@@ -119,12 +119,12 @@ public machine extract_spelled_receiver_chain(
     root: u32,
     out_segments: @mutable [u32]
 ) -> ReceiverChainResult {
-    let rev: ReceiverChainResult = collect_receiver_chain_rev_loop(nodes, root, out_segments, 0u64, 32u32);
-    let outcome: ReceiverChainResult = match !rev.valid || rev.len <= 1u64 {
-        true -> rev,
+    let reverse: ReceiverChainResult = collect_receiver_chain_rev_loop(nodes, root, out_segments, 0u64, 32u32);
+    let outcome: ReceiverChainResult = match !reverse.valid || reverse.len <= 1u64 {
+        true -> reverse,
         false -> {
-            let _done: u64 = reverse_segments_loop(out_segments, 0u64, rev.len - 1u64, rev.len);
-            rev
+            let _done: u64 = reverse_segments_loop(out_segments, 0u64, reverse.len - 1u64, reverse.len);
+            reverse
         }
     };
     outcome

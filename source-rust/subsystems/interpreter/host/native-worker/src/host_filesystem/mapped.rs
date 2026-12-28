@@ -80,9 +80,9 @@ impl Entry {
             Err(error) => return Err(error),
         };
         let mut fd_name_buffer = [0u8; 16];
-        let fd_path_ptr = format_raw_fd_cstr(pinned.as_raw_fd(), &mut fd_name_buffer)?;
+        let fd_path_pointer = format_raw_fd_cstr(pinned.as_raw_fd(), &mut fd_name_buffer)?;
         let flags = (flags & !(libc::O_NOFOLLOW | libc::O_CREAT | libc::O_EXCL)) | libc::O_CLOEXEC;
-        let fd = unsafe { libc::openat(fd_directory.as_raw_fd(), fd_path_ptr, flags) };
+        let fd = unsafe { libc::openat(fd_directory.as_raw_fd(), fd_path_pointer, flags) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }

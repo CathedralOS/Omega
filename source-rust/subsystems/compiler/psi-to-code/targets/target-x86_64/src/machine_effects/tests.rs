@@ -920,19 +920,19 @@ fn tail_call_instantiation_sets_five_byte_jump_without_stack_push() {
         "tail-call constraints must reject rows carrying a result Def operand"
     );
 
-    let base_decl = catalog
+    let base_declaration = catalog
         .declarations
         .iter()
         .find(|row| row.semantic == Semantic::TailCall && row.constraint == unit_key)
         .expect("x86-64 catalog declares TailCall for every unit-call key");
-    let decl = selected_instructions::calls::tail_call::instantiate_declaration(
-        base_decl,
+    let declaration = selected_instructions::calls::tail_call::instantiate_declaration(
+        base_declaration,
         &tail_constraint,
         physical,
     )
     .expect("tail-call declaration instantiates cleanly");
-    assert_eq!(decl.barrier, MachineBarrier::Call);
-    let alt = &decl.alternatives[0];
+    assert_eq!(declaration.barrier, MachineBarrier::Call);
+    let alt = &declaration.alternatives[0];
     assert_eq!(alt.key.family, MachineAlternativeFamily::TailCall);
     assert_eq!(alt.size, Size::ExactBytes(5));
     assert_eq!(alt.encoded.memory, MachineEncodedMemoryEffect::NoneV1);
@@ -947,10 +947,13 @@ fn tail_call_instantiation_sets_five_byte_jump_without_stack_push() {
 fn scan_byte_sequence_declares_compact_low_gpr_minimum_bytes() {
     let constraints = constraints();
     let catalog = x86_64_machine_effect_catalog(NativeTarget::windows_x64(), &constraints).unwrap();
-    let decl = catalog
+    let declaration = catalog
         .declaration_by_semantic(Semantic::ScanByteSequence)
         .expect("ScanByteSequence declaration present");
-    assert_eq!(decl.alternatives[0].size, crate::encoder_resolved(13, None));
+    assert_eq!(
+        declaration.alternatives[0].size,
+        crate::encoder_resolved(13, None)
+    );
 }
 
 #[test]

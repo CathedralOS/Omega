@@ -8,27 +8,28 @@
 // - `helper_selection.omg`: published helper path to a unique machine
 // - `report.omg`: control cycles, report analysis, comparison and rendering
 
-use inputs_and_estimate.omg as ie;
-use lengths_and_summaries.omg as ls;
+use inputs_and_estimate.omg;
+use lengths_and_summaries.omg;
 use paths.omg;
 use helper_selection.omg as helpers;
-use report.omg as rep;
-use work_algebra.omg as wa;
+use report.omg;
+use work_algebra.omg;
 
 // 1. inputs_and_estimate.omg
 public machine complexity_fact_absent(
-) -> |ie|::NumberFact {
-    |ie|::fact_absent()
+) -> |inputs_and_estimate|::NumberFact {
+    |inputs_and_estimate|::fact_absent()
 }
 
 // 2. lengths_and_summaries.omg
 public machine complexity_lengths_get(
-    entries: @[|ls|::SlotLengthEntry],
+    entries: @[|lengths_and_summaries|::SlotLengthEntry],
     count: u64,
     slot_id: u64
-) -> |ls|::LengthLookup
-    requires count <= entries.length {
-    |ls|::lengths_get(entries, count, slot_id)
+) -> |lengths_and_summaries|::LengthLookup
+    requires count <= entries.length
+{
+    |lengths_and_summaries|::lengths_get(entries, count, slot_id)
 }
 
 // 3. paths.omg
@@ -49,7 +50,8 @@ public machine complexity_select_helper_machine(
 ) -> |helpers|::Selection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length {
+    requires machine_count <= name_lengths.length
+{
     |helpers|::select(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
@@ -67,13 +69,14 @@ public machine complexity_detect_machine_control_cycle_slices(
     dfs_edge_cursor_scratch: @mutable [u64],
     out_cycle_blocks: @mutable [u64],
     out_start: u64
-) -> |rep|::CycleDetectOutcome
+) -> |report|::CycleDetectOutcome
     requires blocks_start <=
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length {
-    |rep|::detect_machine_control_cycle_slices(
+    requires out_start <= out_cycle_blocks.length
+{
+    |report|::detect_machine_control_cycle_slices(
         blocks,
         blocks_start,
         blocks_count,
@@ -93,12 +96,12 @@ public machine complexity_analyze_complexity_program_slices(
     machines: @[|paths|::PathMachine],
     machine_count: u64,
     blocks: @[|paths|::PathBlock],
-    header_params: @[|ie|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
     operations: @[|paths|::PathOperation],
     edges: @[|paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
     has_entry: bool8,
@@ -109,23 +112,24 @@ public machine complexity_analyze_complexity_program_slices(
     has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |paths|::WalkConfig,
-    summary_table: @mutable [|ls|::SummaryRecord],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     call_frames: @mutable [|paths|::CallFrameState],
     walk_frames: @mutable [|paths|::WalkFrame],
     active_loops: @mutable [|paths|::LoopEntry],
-    partial_helpers_out: @mutable [|rep|::PartialHelperEntry]
-) -> |rep|::ComplexityReport
-    requires machine_count <= machines.length {
-    |rep|::analyze_complexity_program_slices(
+    partial_helpers_out: @mutable [|report|::PartialHelperEntry]
+) -> |report|::ComplexityReport
+    requires machine_count <= machines.length
+{
+    |report|::analyze_complexity_program_slices(
         machines,
         machine_count,
         blocks,
-        header_params,
-        structural_params,
+        header_parameters,
+        structural_parameters,
         operations,
         edges,
-        scalar_args,
-        view_args,
+        scalar_arguments,
+        view_arguments,
         cleanup_actions,
         cycle_blocks,
         has_entry,
@@ -149,5 +153,5 @@ public machine complexity_effective_analysis_limit(
     has_override: bool8,
     override_limit: u64
 ) -> u64 {
-    |wa|::effective_analysis_limit(has_override, override_limit)
+    |work_algebra|::effective_analysis_limit(has_override, override_limit)
 }

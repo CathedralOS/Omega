@@ -625,27 +625,27 @@ fn write_frame_joins_and_evaluation_match_combined_normalization() {
 fn boolean_dependency_join_is_associative_commutative_idempotent_and_absorbing() {
     use super::ContractDependency;
 
-    let a = ContractDependency::parameter(2u32, true);
-    let b = ContractDependency::parameter(0u32, true);
-    let c = ContractDependency::parameter(1u32, true);
+    let third_parameter = ContractDependency::parameter(2u32, true);
+    let first_parameter = ContractDependency::parameter(0u32, true);
+    let second_parameter = ContractDependency::parameter(1u32, true);
 
-    let mut ab_c = a.clone();
-    ab_c.join(&b);
-    ab_c.join(&c);
+    let mut ab_c = third_parameter.clone();
+    ab_c.join(&first_parameter);
+    ab_c.join(&second_parameter);
 
-    let mut bc = b.clone();
-    bc.join(&c);
-    let mut a_bc = a.clone();
+    let mut bc = first_parameter.clone();
+    bc.join(&second_parameter);
+    let mut a_bc = third_parameter.clone();
     a_bc.join(&bc);
     assert_eq!(ab_c, a_bc);
     assert_eq!(ab_c.parameters, vec![0, 1, 2]);
     assert!(ab_c.is_normalized());
 
     // Commutativity and idempotence
-    let mut ba = b.clone();
-    ba.join(&a);
-    let mut ab = a.clone();
-    ab.join(&b);
+    let mut ba = first_parameter.clone();
+    ba.join(&third_parameter);
+    let mut ab = third_parameter.clone();
+    ab.join(&first_parameter);
     assert_eq!(ab, ba);
     ab.join(&ab.clone());
     assert_eq!(ab, ba);
@@ -658,10 +658,16 @@ fn boolean_dependency_join_is_associative_commutative_idempotent_and_absorbing()
 
     // Substitution through renamed/swapped binders
     let renamed: ContractDependency<bool, Vec<u32>> = ba
-        .substitute(|p| Ok::<_, ()>(ContractDependency::parameter(10 - p, true)))
+        .substitute(|parameter_index| {
+            Ok::<_, ()>(ContractDependency::parameter(10 - parameter_index, true))
+        })
         .unwrap();
     assert_eq!(renamed.parameters, vec![8, 10]);
-    assert!(renamed.evaluate(|p| Ok::<_, ()>(p == 10)).unwrap());
+    assert!(
+        renamed
+            .evaluate(|parameter_index| Ok::<_, ()>(parameter_index == 10))
+            .unwrap()
+    );
     assert!(!renamed.evaluate(|_| Ok::<_, ()>(false)).unwrap());
 }
 
@@ -816,8 +822,8 @@ fn set_dependency_join_and_substitution_normalize() {
     assert!(left.is_normalized());
 
     let substituted: ContractDependency<Vec<u32>, Vec<u32>> = left
-        .substitute(|p| {
-            Ok::<_, ()>(if p == 0 {
+        .substitute(|parameter_index| {
+            Ok::<_, ()>(if parameter_index == 0 {
                 ContractDependency {
                     concrete: vec![2],
                     parameters: vec![5],
@@ -834,7 +840,11 @@ fn set_dependency_join_and_substitution_normalize() {
     assert_eq!(substituted.parameters, vec![5]);
     assert_eq!(
         substituted
-            .evaluate(|p| Ok::<_, ()>(if p == 5 { &[4u32][..] } else { &[] }))
+            .evaluate(|parameter_index| Ok::<_, ()>(if parameter_index == 5 {
+                &[4u32][..]
+            } else {
+                &[]
+            }))
             .unwrap(),
         vec![1, 2, 3, 4]
     );

@@ -1,8 +1,8 @@
 // Exact RIP-relative indirect branch (`ff 25 <disp32>`) used by x86-64 import stubs.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/import_thunk.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_calling_conventions}/vocabulary.omg as voc;
+use {wire}/codec_bytes.omg;
+use {backend_calling_conventions}/vocabulary.omg;
 
 public const X86_64_IMPORT_THUNK_BYTE_COUNT: u64 = 6u64;
 
@@ -16,8 +16,10 @@ public data OptI32 [copy] {
 }
 
 public machine x86_64_import_thunk_footprint_state(
-) -> |voc|::MachineStateSet {
-    |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) }
+) -> |vocabulary|::MachineStateSet {
+    |vocabulary|::MachineStateSet {
+        bits: |vocabulary|::mstate_bit(|vocabulary|::MSTATE_INSTRUCTION_POINTER)
+    }
 }
 
 public machine decode_x86_64_import_thunk(
@@ -29,7 +31,7 @@ public machine decode_x86_64_import_thunk(
             match bytes[0u64] != 255u8 || bytes[1u64] != 37u8 {
                 true -> OptI32 { some: false, value: 0i32 },
                 _ -> {
-                    let raw: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
+                    let raw: u32 = |codec_bytes|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
                     OptI32 { some: true, value: u32_to_i32_bits(raw) }
                 }
             }
@@ -91,12 +93,12 @@ public machine patch_x86_64_import_thunk(
                             match bytes.length != 6u64 {
                                 true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
                                 _ -> {
-                                    let disp_u32: u32 = i32_to_u32_bits(delta as i32);
-                                    let enc: [u8; 4] = |cb|::u32_to_le_bytes(disp_u32);
-                                    bytes[2u64] = enc[0u64];
-                                    bytes[3u64] = enc[1u64];
-                                    bytes[4u64] = enc[2u64];
-                                    bytes[5u64] = enc[3u64];
+                                    let displacement_u32: u32 = i32_to_u32_bits(delta as i32);
+                                    let encoded_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(displacement_u32);
+                                    bytes[2u64] = encoded_bytes[0u64];
+                                    bytes[3u64] = encoded_bytes[1u64];
+                                    bytes[4u64] = encoded_bytes[2u64];
+                                    bytes[5u64] = encoded_bytes[3u64];
                                     THUNK_OK
                                 }
                             }

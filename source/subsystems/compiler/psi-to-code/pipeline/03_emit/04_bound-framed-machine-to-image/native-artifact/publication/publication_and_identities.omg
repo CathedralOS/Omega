@@ -3,8 +3,8 @@
 // Mirrors `publication.rs`, `physical/identity_bytes.rs`, and
 // `component_description.rs` in `native-artifact`.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const SITE_OPERATION: u8 = 0u8;
 public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
@@ -55,7 +55,7 @@ public machine bytes32_eq(
 // Mirrors `publication.rs::executable_container_digest`.
 // Domain: "omega.published-executable-container.blake3.v1\0" (47 bytes)
 public machine executable_container_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     container_bytes: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 47] = [
@@ -63,15 +63,15 @@ public machine executable_container_digest(
         97u8, 98u8, 108u8, 101u8, 45u8, 99u8, 111u8, 110u8, 116u8, 97u8, 105u8, 110u8, 101u8, 114u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8,
         49u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_bytes(enc, container_bytes);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_bytes(enc, container_bytes);
+    |digest_encoder|::dde_finish(enc)
 }
 
 // Mirrors `publication.rs::native_publication_inputs_digest`.
 // Domain: "omega.native-publication-inputs.blake3.v2\0" (42 bytes)
 public machine native_publication_inputs_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     native_artifact_id: [u8; 32],
     semantic_bytes: @[u8],
     target_wire_id: @[u8],
@@ -85,35 +85,35 @@ public machine native_publication_inputs_digest(
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8,
         111u8, 110u8, 45u8, 105u8, 110u8, 112u8, 117u8, 116u8, 115u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 50u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_raw(enc, @native_artifact_id[..]);
-    |de|::dde_u64(enc, semantic_bytes.length);
-    |de|::dde_raw(enc, semantic_bytes);
-    |de|::dde_raw(enc, target_wire_id);
-    |de|::dde_raw(enc, @final_symbol_digest[..]);
-    |de|::dde_byte(
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @native_artifact_id[..]);
+    |digest_encoder|::dde_u64(enc, semantic_bytes.length);
+    |digest_encoder|::dde_raw(enc, semantic_bytes);
+    |digest_encoder|::dde_raw(enc, target_wire_id);
+    |digest_encoder|::dde_raw(enc, @final_symbol_digest[..]);
+    |digest_encoder|::dde_byte(
         enc,
         match has_boundary_report {
             true -> 1u8,
             false -> 0u8
         }
     );
-    |de|::dde_u64(
+    |digest_encoder|::dde_u64(
         enc,
         match has_boundary_report {
             true -> boundary_report_fp,
             false -> 0u64
         }
     );
-    |de|::dde_raw(enc, @inventory_digest[..]);
-    |de|::dde_u64(enc, inventory_report_fp);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_raw(enc, @inventory_digest[..]);
+    |digest_encoder|::dde_u64(enc, inventory_report_fp);
+    |digest_encoder|::dde_finish(enc)
 }
 
 // Mirrors `publication.rs::native_publication_evidence_digest`.
 // Domain: "omega.native-publication-evidence.blake3.v2\0" (44 bytes)
 public machine native_publication_evidence_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     native_artifact_id: [u8; 32],
     inputs_digest: [u8; 32],
     callback_report_fp: u64,
@@ -126,21 +126,21 @@ public machine native_publication_evidence_digest(
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8,
         111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8, 110u8, 99u8, 101u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 50u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_raw(enc, @native_artifact_id[..]);
-    |de|::dde_raw(enc, @inputs_digest[..]);
-    |de|::dde_raw(enc, @inventory_digest[..]);
-    |de|::dde_u64(enc, callback_report_fp);
-    |de|::dde_u64(enc, inventory_report_fp);
-    |de|::dde_u64(enc, container_byte_count);
-    |de|::dde_raw(enc, @container_digest[..]);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @native_artifact_id[..]);
+    |digest_encoder|::dde_raw(enc, @inputs_digest[..]);
+    |digest_encoder|::dde_raw(enc, @inventory_digest[..]);
+    |digest_encoder|::dde_u64(enc, callback_report_fp);
+    |digest_encoder|::dde_u64(enc, inventory_report_fp);
+    |digest_encoder|::dde_u64(enc, container_byte_count);
+    |digest_encoder|::dde_raw(enc, @container_digest[..]);
+    |digest_encoder|::dde_finish(enc)
 }
 
 // Mirrors `publication.rs::executable_installation_evidence_digest`.
 // Domain: "omega.installed-executable-publication-evidence.blake3.v1\0" (58 bytes)
 public machine executable_installation_evidence_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     publication_evidence_digest: [u8; 32],
     callback_report_fp: u64,
     output_path_bytes: @[u8],
@@ -152,47 +152,47 @@ public machine executable_installation_evidence_digest(
         97u8, 98u8, 108u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8, 111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8,
         110u8, 99u8, 101u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 49u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_raw(enc, @publication_evidence_digest[..]);
-    |de|::dde_u64(enc, callback_report_fp);
-    |de|::dde_byte(enc, 0u8);
-    |de|::dde_u64(enc, output_path_bytes.length);
-    |de|::dde_raw(enc, output_path_bytes);
-    |de|::dde_u64(enc, container_byte_count);
-    |de|::dde_raw(enc, @container_digest[..]);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @publication_evidence_digest[..]);
+    |digest_encoder|::dde_u64(enc, callback_report_fp);
+    |digest_encoder|::dde_byte(enc, 0u8);
+    |digest_encoder|::dde_u64(enc, output_path_bytes.length);
+    |digest_encoder|::dde_raw(enc, output_path_bytes);
+    |digest_encoder|::dde_u64(enc, container_byte_count);
+    |digest_encoder|::dde_raw(enc, @container_digest[..]);
+    |digest_encoder|::dde_finish(enc)
 }
 
 machine write_u64_unchecked(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u64
 )
-    requires out.length >= 8u64 && position <= out.length - 8u64
+    requires output_bytes.length >= 8u64 && position <= output_bytes.length - 8u64
 {
-    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
-    out[position] = bytes[0u64];
-    out[position + 1u64] = bytes[1u64];
-    out[position + 2u64] = bytes[2u64];
-    out[position + 3u64] = bytes[3u64];
-    out[position + 4u64] = bytes[4u64];
-    out[position + 5u64] = bytes[5u64];
-    out[position + 6u64] = bytes[6u64];
-    out[position + 7u64] = bytes[7u64];
+    let bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
+    output_bytes[position] = bytes[0u64];
+    output_bytes[position + 1u64] = bytes[1u64];
+    output_bytes[position + 2u64] = bytes[2u64];
+    output_bytes[position + 3u64] = bytes[3u64];
+    output_bytes[position + 4u64] = bytes[4u64];
+    output_bytes[position + 5u64] = bytes[5u64];
+    output_bytes[position + 6u64] = bytes[6u64];
+    output_bytes[position + 7u64] = bytes[7u64];
 }
 
 machine write_u32_unchecked(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
 )
-    requires out.length >= 4u64 && position <= out.length - 4u64
+    requires output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64
 {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    out[position] = bytes[0u64];
-    out[position + 1u64] = bytes[1u64];
-    out[position + 2u64] = bytes[2u64];
-    out[position + 3u64] = bytes[3u64];
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    output_bytes[position] = bytes[0u64];
+    output_bytes[position + 1u64] = bytes[1u64];
+    output_bytes[position + 2u64] = bytes[2u64];
+    output_bytes[position + 3u64] = bytes[3u64];
 }
 
 // Mirrors `physical/identity_bytes.rs::append_operator_occurrence_identity`.
@@ -272,7 +272,7 @@ machine copy_seals_check_strict_slice_loop(
     source: @[SealedProviderEntry],
     count: u64,
     index: u64,
-    prev_hash: u64,
+    previous_hash: u64,
     strict: bool8,
     destination: @mutable [SealedProviderEntry]
 ) -> bool8
@@ -283,7 +283,7 @@ machine copy_seals_check_strict_slice_loop(
         true -> {
             let current: SealedProviderEntry = source[index];
             destination[index] = current;
-            let next_strict: bool8 = strict && (index == 0u64 || prev_hash < current.req_hash);
+            let next_strict: bool8 = strict && (index == 0u64 || previous_hash < current.req_hash);
             copy_seals_check_strict_slice_loop(source, count, index + 1u64, current.req_hash, next_strict, destination)
         },
         false -> strict
@@ -319,20 +319,20 @@ machine dedup_seals_first_wins_slice(
 
 machine seal_order_lt(
     source: @[SealedProviderEntry],
-    left_orig: u64,
-    right_orig: u64
+    left_original: u64,
+    right_original: u64
 ) -> bool8 {
-    let outcome: bool8 = match left_orig < source.length && right_orig < source.length {
+    let outcome: bool8 = match left_original < source.length && right_original < source.length {
         false -> false,
         true -> {
-            let left_hash: u64 = source[left_orig].req_hash;
-            let right_hash: u64 = source[right_orig].req_hash;
+            let left_hash: u64 = source[left_original].req_hash;
+            let right_hash: u64 = source[right_original].req_hash;
             match left_hash < right_hash {
                 true -> true,
                 false ->
                     match left_hash > right_hash {
                         true -> false,
-                        false -> left_orig < right_orig
+                        false -> left_original < right_original
                     }
             }
         }
@@ -360,21 +360,21 @@ machine init_seal_order_loop(
 machine sift_down_seal_order(
     source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= order_scratch.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match seal_order_lt(source, order_scratch[left_child], order_scratch[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -382,12 +382,12 @@ machine sift_down_seal_order(
                 },
                 false -> left_child
             };
-            match heap_len - best_child < heap_len - root_index && seal_order_lt(source, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_length - best_child < heap_length - root_index && seal_order_lt(source, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
                     order_scratch[best_child] = saved;
-                    sift_down_seal_order(source, order_scratch, heap_len, best_child)
+                    sift_down_seal_order(source, order_scratch, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -398,18 +398,18 @@ machine sift_down_seal_order(
 machine build_seal_order_heap(
     source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= order_scratch.length && next_root <= heap_len
+    requires heap_length <= order_scratch.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_seal_order(source, order_scratch, heap_len, root);
-            build_seal_order_heap(source, order_scratch, heap_len, root)
+            sift_down_seal_order(source, order_scratch, heap_length, root);
+            build_seal_order_heap(source, order_scratch, heap_length, root)
         }
     };
 }
@@ -417,15 +417,15 @@ machine build_seal_order_heap(
 machine extract_seal_order_heap(
     source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= order_scratch.length
-    terminates by heap_len
+    requires heap_length <= order_scratch.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
@@ -498,28 +498,28 @@ public machine build_sealed_provider_table_slice_with_scratch(
 machine lookup_seal_slice_loop(
     entries: @[SealedProviderEntry],
     req_hash: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> SealLookup
-    requires lo <= entries.length && span <= entries.length - lo
+    requires lower_bound <= entries.length && span <= entries.length - lower_bound
     terminates by span
 {
     let outcome: SealLookup = match span > 0u64 {
         true -> {
             let half: u64 = span >> 1u64;
-            match half < span && half < entries.length - lo {
+            match half < span && half < entries.length - lower_bound {
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lower_bound + half;
                     let remaining: u64 = span - half;
-                    match mid < entries.length && remaining >= 1u64 {
+                    match midpoint < entries.length && remaining >= 1u64 {
                         true -> {
-                            let row: SealedProviderEntry = entries[mid];
+                            let row: SealedProviderEntry = entries[midpoint];
                             match row.req_hash == req_hash {
                                 true -> SealLookup { found: true, plan_digest: row.plan_digest },
                                 false ->
                                     match row.req_hash < req_hash {
                                         true -> {
-                                            let right_lo: u64 = mid + 1u64;
+                                            let right_lo: u64 = midpoint + 1u64;
                                             let right_span: u64 = remaining - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> lookup_seal_slice_loop(entries, req_hash, right_lo, right_span),
@@ -529,7 +529,7 @@ machine lookup_seal_slice_loop(
                                                 }
                                             }
                                         },
-                                        false -> lookup_seal_slice_loop(entries, req_hash, lo, half)
+                                        false -> lookup_seal_slice_loop(entries, req_hash, lower_bound, half)
                                     }
                             }
                         },

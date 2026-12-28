@@ -53,12 +53,12 @@ impl FunctionImplicitLiveness {
             let mut use_overflow: Vec<RegisterUnitId> = Vec::new();
             let mut kill_overflow_units: Vec<RegisterUnitId> = Vec::new();
 
-            for inst in block
+            for instruction in block
                 .instructions
                 .iter()
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
-                for &unit in &inst.implicit_uses {
+                for &unit in &instruction.implicit_uses {
                     if unit.0 < 128 {
                         let bit = 1u128 << unit.0;
                         if (kill_mask & bit) == 0 {
@@ -69,7 +69,11 @@ impl FunctionImplicitLiveness {
                         use_overflow.push(unit);
                     }
                 }
-                for &unit in inst.implicit_defs.iter().chain(inst.clobbers.iter()) {
+                for &unit in instruction
+                    .implicit_defs
+                    .iter()
+                    .chain(instruction.clobbers.iter())
+                {
                     if unit.0 < 128 {
                         kill_mask |= 1u128 << unit.0;
                     } else if !kill_overflow_units.contains(&unit) {
@@ -292,11 +296,15 @@ impl LiveImplicitUnits {
                     raw_overflow.push((instruction_index, unit));
                 }
             }
-            let inst = &block.instructions[instruction_index];
+            let instruction = &block.instructions[instruction_index];
             if live_mask != 0 || !live_overflow.is_empty() {
                 let mut kill_mask = 0u128;
                 let mut has_high_kill = false;
-                for &unit in inst.implicit_defs.iter().chain(inst.clobbers.iter()) {
+                for &unit in instruction
+                    .implicit_defs
+                    .iter()
+                    .chain(instruction.clobbers.iter())
+                {
                     if unit.0 < 128 {
                         kill_mask |= 1u128 << unit.0;
                     } else {
@@ -306,11 +314,12 @@ impl LiveImplicitUnits {
                 live_mask &= !kill_mask;
                 if has_high_kill && !live_overflow.is_empty() {
                     live_overflow.retain(|unit| {
-                        !inst.implicit_defs.contains(unit) && !inst.clobbers.contains(unit)
+                        !instruction.implicit_defs.contains(unit)
+                            && !instruction.clobbers.contains(unit)
                     });
                 }
             }
-            for &unit in &inst.implicit_uses {
+            for &unit in &instruction.implicit_uses {
                 if unit.0 < 128 {
                     live_mask |= 1u128 << unit.0;
                 } else if !live_overflow.contains(&unit) {
@@ -355,8 +364,8 @@ impl LiveImplicitUnits {
             union_mask |= mask;
         }
         let mut has_high_region_use = false;
-        for inst in region_slice {
-            for &unit in &inst.implicit_uses {
+        for instruction in region_slice {
+            for &unit in &instruction.implicit_uses {
                 if unit.0 < 128 {
                     union_mask |= 1u128 << unit.0;
                 } else {
@@ -379,8 +388,8 @@ impl LiveImplicitUnits {
             }
         }
         if has_high_region_use {
-            for inst in region_slice {
-                for &unit in &inst.implicit_uses {
+            for instruction in region_slice {
+                for &unit in &instruction.implicit_uses {
                     if unit.0 >= 128 && !out.contains(&unit) {
                         out.push(unit);
                     }

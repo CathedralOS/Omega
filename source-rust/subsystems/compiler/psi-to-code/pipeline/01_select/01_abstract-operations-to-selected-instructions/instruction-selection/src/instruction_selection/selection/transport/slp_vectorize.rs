@@ -531,14 +531,14 @@ impl Window<'_> {
         {
             return None;
         }
-        let rhs = row.operands[1].virtual_register;
+        let right_register = row.operands[1].virtual_register;
         let left = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
-        let right = self.trace(rhs, index, depth + 1, emit, packs, tree_arena)?;
+        let right = self.trace(right_register, index, depth + 1, emit, packs, tree_arena)?;
         if emit {
             packs.push(Pack {
                 kind,
                 key,
-                inputs: [base, rhs],
+                inputs: [base, right_register],
                 input_count: 2,
                 scalar: index,
                 output: Some(value),
@@ -761,10 +761,10 @@ fn candidate(
         if let Some(load) = &pack.access {
             has_load = true;
             load.byte_offset.checked_add(PACK_BYTES as u32)?;
-            let addr = pack.inputs[0];
-            if !live_bases[..live_base_count].contains(&addr) {
+            let address = pack.inputs[0];
+            if !live_bases[..live_base_count].contains(&address) {
                 if live_base_count < live_bases.len() {
-                    live_bases[live_base_count] = addr;
+                    live_bases[live_base_count] = address;
                     live_base_count += 1;
                 } else {
                     live_bases_overflow = true;
@@ -886,17 +886,18 @@ pub(crate) fn vectorize(
     }
     let mut occurrences = vec![0u8; function.virtual_registers.len()];
     let mut implicit_reads = ImplicitUnitSet::default();
-    for vreg in &function.virtual_registers {
-        if (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some())
-            && let Some(slot) = occurrences.get_mut(vreg.id.0 as usize)
+    for virtual_register in &function.virtual_registers {
+        if (virtual_register.origin.is_entry_defined()
+            || virtual_register.entry_fixed_view.is_some())
+            && let Some(slot) = occurrences.get_mut(virtual_register.id.0 as usize)
         {
             *slot = slot.saturating_add(1);
         }
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = virtual_register.origin {
             if let Some(slot) = occurrences.get_mut(register.0 as usize) {
                 *slot = slot.saturating_add(1);
             }
-            if let Some(slot) = occurrences.get_mut(vreg.id.0 as usize) {
+            if let Some(slot) = occurrences.get_mut(virtual_register.id.0 as usize) {
                 *slot = slot.saturating_add(1);
             }
         }
@@ -1171,11 +1172,11 @@ fn apply(
     plan: Candidate,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    let ty = ScalarType::Integer(
+    let integer_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 128)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
-    let mut regs = PackedRegisterTable::with_capacity(plan.packs.len());
+    let mut registers = PackedRegisterTable::with_capacity(plan.packs.len());
     let mut output = Vec::with_capacity(plan.packs.len());
     let mut memory = Vec::new();
     let mut provenance_operations = SlpUniqueList::default();
@@ -1203,7 +1204,7 @@ fn apply(
         let mut input_count = pack.input_count;
         for slot_index in 0..input_count {
             let mut register = pack.inputs[slot_index];
-            if let Some(packed) = regs.get(register) {
+            if let Some(packed) = registers.get(register) {
                 register = packed;
             }
             inputs[slot_index] = register;
@@ -1221,7 +1222,7 @@ fn apply(
                     .class;
             function.virtual_registers.push(VirtualRegister {
                 id: reg,
-                scalar_type: ty,
+                scalar_type: integer_type,
                 class,
                 origin: VirtualRegisterOrigin::InstructionScratch {
                     instruction: id,
@@ -1232,7 +1233,7 @@ fn apply(
             });
             inputs[input_count] = reg;
             input_count += 1;
-            regs.insert(old, reg);
+            registers.insert(old, reg);
         }
         output.push(instruction(
             id,
@@ -1324,15 +1325,16 @@ mod tests {
         let catalog = env.constraints().clone();
         let constraints = keys.clone();
         let base = VirtualRegisterId(0);
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let class =
             crate::instruction_selection::selection::constraints::row(&catalog, keys.add_i64)
                 .unwrap()
                 .operands[0]
                 .class;
-        let mut regs = vec![VirtualRegister {
+        let mut registers = vec![VirtualRegister {
             id: base,
-            scalar_type: ty,
+            scalar_type: integer_type,
             class,
             origin: VirtualRegisterOrigin::EntryParameter {
                 source_value: ValueId::new(1).unwrap(),
@@ -1348,11 +1350,11 @@ mod tests {
         let block = BlockId::new(1).unwrap();
         let mut add = |kind: Kind, key, mut inputs: Vec<_>, store: bool| {
             let id = SelectedInstructionId(rows.len() as u32);
-            let reg = VirtualRegisterId(regs.len() as u32);
+            let register = VirtualRegisterId(registers.len() as u32);
             if !store {
-                regs.push(VirtualRegister {
-                    id: reg,
-                    scalar_type: ty,
+                registers.push(VirtualRegister {
+                    id: register,
+                    scalar_type: integer_type,
                     class,
                     origin: VirtualRegisterOrigin::InstructionScratch {
                         instruction: id,
@@ -1361,7 +1363,7 @@ mod tests {
                     definition_site: None,
                     entry_fixed_view: None,
                 });
-                inputs.push(reg);
+                inputs.push(register);
             }
             if let Some((write, byte_offset, byte_size)) = kind.pointer_access() {
                 accesses.push(SelectedMemoryAccess {
@@ -1378,7 +1380,7 @@ mod tests {
                 });
             }
             rows.push(instruction(id, kind, key, &inputs, Default::default(), &catalog).unwrap());
-            reg
+            register
         };
         for lane in 0..16 / width {
             let offset = u32::from(lane * width);
@@ -1420,12 +1422,12 @@ mod tests {
                     vec![extra_left, extra_right],
                     false,
                 );
-                let args = if swap && lane % 2 == 1 {
+                let arguments = if swap && lane % 2 == 1 {
                     vec![product, result]
                 } else {
                     vec![result, product]
                 };
-                add(Kind::BitwiseXorI64, keys.subtract_i64, args, false)
+                add(Kind::BitwiseXorI64, keys.subtract_i64, arguments, false)
             } else {
                 result
             });
@@ -1441,7 +1443,7 @@ mod tests {
                 true,
             );
         }
-        let return_inst = instruction(
+        let return_instruction = instruction(
             SelectedInstructionId(rows.len() as u32),
             Kind::ReturnUnit,
             keys.return_unit,
@@ -1463,7 +1465,7 @@ mod tests {
                 normalized_foreign_calls: vec![],
                 memory_accesses: accesses,
                 boundary_settlements: vec![],
-                virtual_registers: regs,
+                virtual_registers: registers,
             }),
             entry_block: SelectedBlockId(0),
             blocks: vec![SelectedBlock {
@@ -1471,7 +1473,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(block),
                 instructions: rows,
                 terminator: SelectedTerminator::Return {
-                    instruction: return_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]
@@ -1787,19 +1789,19 @@ mod tests {
         assert!(!unique.slots.is_empty());
         assert_eq!(unique.into_vec(), (0u64..32).collect::<Vec<_>>());
 
-        let mut regs = PackedRegisterTable::with_capacity(32);
+        let mut registers = PackedRegisterTable::with_capacity(32);
         for raw in 0u32..32 {
-            regs.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 100));
-            regs.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 900));
+            registers.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 100));
+            registers.insert(VirtualRegisterId(raw), VirtualRegisterId(raw + 900));
         }
-        assert!(!regs.slots.is_empty());
+        assert!(!registers.slots.is_empty());
         for raw in 0u32..32 {
             assert_eq!(
-                regs.get(VirtualRegisterId(raw)),
+                registers.get(VirtualRegisterId(raw)),
                 Some(VirtualRegisterId(raw + 100))
             );
         }
-        assert_eq!(regs.get(VirtualRegisterId(999)), None);
+        assert_eq!(registers.get(VirtualRegisterId(999)), None);
     }
 
     #[test]
@@ -1963,17 +1965,17 @@ mod tests {
         // `offset + 16` for a 16-byte packed access.
         let (mut func, constraints, catalog) = fixture(4, false, false);
         let base_off = u32::MAX - 15;
-        for (lane, inst_idx) in [12usize, 13, 14, 15].into_iter().enumerate() {
+        for (lane, instruction_index) in [12usize, 13, 14, 15].into_iter().enumerate() {
             let byte_offset = base_off + (lane as u32) * 4;
-            func.blocks[0].instructions[inst_idx].kind = Kind::Store {
+            func.blocks[0].instructions[instruction_index].kind = Kind::Store {
                 byte_offset,
                 byte_size: 4,
             };
-            let inst_id = func.blocks[0].instructions[inst_idx].id;
+            let instruction_id = func.blocks[0].instructions[instruction_index].id;
             if let Some(access) = func
                 .memory_accesses
                 .iter_mut()
-                .find(|access| access.instruction == inst_id)
+                .find(|access| access.instruction == instruction_id)
             {
                 access.byte_offset = byte_offset;
             }

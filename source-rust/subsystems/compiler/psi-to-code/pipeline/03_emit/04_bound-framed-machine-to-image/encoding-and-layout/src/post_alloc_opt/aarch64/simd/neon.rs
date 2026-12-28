@@ -36,13 +36,13 @@ fn accumulate(shift: u32, add: u32) -> Option<u32> {
     if add & 0xffe0_fc00 != (0x4e20_8400 | (size << 22)) {
         return None;
     }
-    let temp_reg = shift & REG;
+    let temporary_register = shift & REG;
     let destination = add & REG;
     let left = (add >> 5) & REG;
     let right = (add >> 16) & REG;
-    if temp_reg == destination
-        || !((left == temp_reg && right == destination)
-            || (right == temp_reg && left == destination))
+    if temporary_register == destination
+        || !((left == temporary_register && right == destination)
+            || (right == temporary_register && left == destination))
     {
         return None;
     }
@@ -103,7 +103,7 @@ pub(in crate::post_alloc_opt) fn fold_shift_add(
                 sites.populate_from_rows(rows);
                 checked_sites = true;
             }
-            let temp_reg = shift & REG;
+            let temporary_register = shift & REG;
             if !is_region_eligible(&rows[row_index - 1], Architecture::Aarch64, &sites)
                 || !is_region_eligible(&rows[row_index], Architecture::Aarch64, &sites)
                 || !unused(
@@ -111,8 +111,8 @@ pub(in crate::post_alloc_opt) fn fold_shift_add(
                     edges,
                     block_index,
                     row_index + 1,
-                    temp_reg,
-                    disposable & (1 << temp_reg) != 0,
+                    temporary_register,
+                    disposable & (1 << temporary_register) != 0,
                 )
             {
                 continue;
@@ -164,7 +164,7 @@ pub(in crate::post_alloc_opt) fn unused(
     edges: &SuccessorGraph,
     block_index: usize,
     start: usize,
-    temp_reg: u32,
+    temporary_register: u32,
     discard_on_return: bool,
 ) -> bool {
     let mut pending = [0_u32; 32];
@@ -219,7 +219,7 @@ pub(in crate::post_alloc_opt) fn unused(
                 return false;
             }
             for &bytes in words {
-                match ends_lifetime(u32::from_le_bytes(bytes), temp_reg) {
+                match ends_lifetime(u32::from_le_bytes(bytes), temporary_register) {
                     Some(false) => return false,
                     Some(true) => {
                         killed = true;
@@ -414,15 +414,15 @@ pub(in crate::post_alloc_opt) fn fold_vec_rotates_and_lane_ext(
                     && is_region_eligible(&rows[row1], Architecture::Aarch64, &sites)
                     && is_region_eligible(&rows[row2], Architecture::Aarch64, &sites)
                 {
-                    let temps_dead = [dst1, dst2].into_iter().all(|temp_reg| {
-                        temp_reg == out_reg
+                    let temps_dead = [dst1, dst2].into_iter().all(|temporary_register| {
+                        temporary_register == out_reg
                             || unused(
                                 blocks,
                                 edges,
                                 block_index,
                                 row2 + 1,
-                                temp_reg,
-                                disposable & (1 << temp_reg) != 0,
+                                temporary_register,
+                                disposable & (1 << temporary_register) != 0,
                             )
                     });
                     if temps_dead {
@@ -458,43 +458,44 @@ pub(in crate::post_alloc_opt) fn fold_vec_rotates_and_lane_ext(
 }
 
 // Some(true) proves a full overwrite. None means this word can be skipped.
-fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
+fn ends_lifetime(word: u32, temporary_register: u32) -> Option<bool> {
     let destination = word & REG;
     let source = (word >> 5) & REG;
     // FMOV Dd, Xn clears the high half. INS Vd.D[1], Xn preserves the low half.
     let transfer = word & 0xffff_fc00;
     if matches!(transfer, 0x9e66_0000 | 0x4e18_3c00) {
-        return (source == temp_reg).then_some(false);
+        return (source == temporary_register).then_some(false);
     }
     if matches!(transfer, 0x9e67_0000 | 0x4e18_1c00) {
-        return (destination == temp_reg).then_some(transfer == 0x9e67_0000);
+        return (destination == temporary_register).then_some(transfer == 0x9e67_0000);
     }
     // `rev32 Vd.8h, Vn.8h` reads Vn and fully overwrites Vd.
     if (word & 0xffff_fc00) == 0x6e60_0800 {
-        return if source == temp_reg {
+        return if source == temporary_register {
             Some(false)
         } else {
-            (destination == temp_reg).then_some(true)
+            (destination == temporary_register).then_some(true)
         };
     }
     // `ext Vd.16b, Vn.16b, Vm.16b, #imm4` reads Vn and Vm and fully overwrites Vd.
     if (word & 0xffe0_8400) == 0x6e00_0000 {
         let rhs = (word >> 16) & REG;
-        return if source == temp_reg || rhs == temp_reg {
+        return if source == temporary_register || rhs == temporary_register {
             Some(false)
         } else {
-            (destination == temp_reg).then_some(true)
+            (destination == temporary_register).then_some(true)
         };
     }
     // `sli`/`sri` (Q=1) read both Vn and Vd.
     if (word & 0xff80_ec00) == 0x6f00_4400 && shift_imm_size(word).is_some() {
-        return (source == temp_reg || destination == temp_reg).then_some(false);
+        return (source == temporary_register || destination == temporary_register)
+            .then_some(false);
     }
     if is_vec_shr_imm(word).is_some() || is_vec_shl_imm(word) {
-        return if source == temp_reg {
+        return if source == temporary_register {
             Some(false)
         } else {
-            (destination == temp_reg).then_some(true)
+            (destination == temporary_register).then_some(true)
         };
     }
     // Write-only 128-bit bitwise three-same (`orr`/`eor`/`and`/`bic .16b`).
@@ -503,10 +504,10 @@ fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
         0x4ea0_1c00 | 0x6e20_1c00 | 0x4e20_1c00 | 0x4e60_1c00
     ) {
         let rhs = (word >> 16) & REG;
-        return if source == temp_reg || rhs == temp_reg {
+        return if source == temporary_register || rhs == temporary_register {
             Some(false)
         } else {
-            (destination == temp_reg).then_some(true)
+            (destination == temporary_register).then_some(true)
         };
     }
     // Only plain 128-bit vector add/sub (16B/8H/4S/2D) and mul (16B/8H/4S) have a
@@ -517,7 +518,7 @@ fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
         return Some(false);
     }
     let decoded = decode_aarch64(word);
-    let mask = simd_reg(temp_reg);
+    let mask = simd_reg(temporary_register);
     if decoded.is_barrier || decoded.reads & mask != 0 {
         return Some(false);
     }

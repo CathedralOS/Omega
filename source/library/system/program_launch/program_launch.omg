@@ -5,8 +5,8 @@
 // result storage records no attempt. Every normal return from `ProgramLauncher`
 // guarantees `!(result in RunResult::NotRun)`.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public const LAUNCH_MAX_GRANTS: u64 = 16;
@@ -151,7 +151,7 @@ public machine validate_executable_path(
     path: @[u8]
 ) -> bool8 {
     let outcome: bool8 = match path.length > 0 && path.length <= LAUNCH_MAX_PATH {
-        true -> |slice_ops|::find_byte(path, 0u8, 0u64) == path.length,
+        true -> |slice_operations|::find_byte(path, 0u8, 0u64) == path.length,
         _ -> false
     };
     outcome
@@ -162,8 +162,8 @@ public machine validate_executable_path(
 public machine validate_launch_arg(
     arg: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match |byte_obs|::valid_utf8(arg) {
-        true -> |slice_ops|::find_byte(arg, 0u8, 0u64) == arg.length,
+    let outcome: bool8 = match |byte_observation|::valid_utf8(arg) {
+        true -> |slice_operations|::find_byte(arg, 0u8, 0u64) == arg.length,
         false -> false
     };
     outcome
@@ -174,9 +174,9 @@ public machine validate_launch_arg(
 public machine validate_env_override(
     entry: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match |byte_obs|::valid_utf8(entry) && entry.length >= 2 && |slice_ops|::find_byte(entry, 0u8, 0u64) == entry.length {
+    let outcome: bool8 = match |byte_observation|::valid_utf8(entry) && entry.length >= 2 && |slice_operations|::find_byte(entry, 0u8, 0u64) == entry.length {
         true -> {
-            let equals_offset: u64 = |slice_ops|::find_byte(entry, 61u8, 0u64);
+            let equals_offset: u64 = |slice_operations|::find_byte(entry, 61u8, 0u64);
             equals_offset > 0u64 && equals_offset < entry.length
         },
         false -> false
@@ -190,7 +190,7 @@ machine copy_to_grant_path(
 ) -> bool8 {
     let outcome: bool8 = match source.length <= LAUNCH_MAX_PATH {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(source, @mutable destination.bytes[..], 0u64, 0u64, source.length);
+            _ = |slice_operations|::copy_bytes_range(source, @mutable destination.bytes[..], 0u64, 0u64, source.length);
             destination.len = source.length;
             true
         },
@@ -204,7 +204,7 @@ machine grant_path_equals(
     slice: @[u8]
 ) -> bool8 {
     transition gp.len == slice.length && gp.len <= LAUNCH_MAX_PATH {
-        true -> |slice_ops|::bytes_equal(@gp.bytes[0..gp.len], slice),
+        true -> |slice_operations|::bytes_equal(@gp.bytes[0..gp.len], slice),
         _ -> false
     }
 }
@@ -382,7 +382,7 @@ public machine path_has_dir_prefix(
 ) -> bool8 {
     let outcome: bool8 = match pref.length > 0 && pref.length <= path.length {
         true ->
-            match |slice_ops|::bytes_equal(@path[0..pref.length], pref) {
+            match |slice_operations|::bytes_equal(@path[0..pref.length], pref) {
                 true -> check_boundary(path, pref.length),
                 false -> false
             },
@@ -417,34 +417,34 @@ machine build_remapped_path(
 
     machine apply_remap(
         logical_path: @[u8],
-        from_len: u64,
+        from_length: u64,
         remap_to: @[u8],
-        out: @mutable GrantPath
+        output: @mutable GrantPath
     ) -> bool8
-        requires from_len > 0, from_len <= logical_path.length
+        requires from_length > 0, from_length <= logical_path.length
     {
-        transition from_len < logical_path.length {
-            true -> apply_with_suffix(logical_path, from_len, remap_to, out),
-            _ -> apply_slice(logical_path, from_len, remap_to, out)
+        transition from_length < logical_path.length {
+            true -> apply_with_suffix(logical_path, from_length, remap_to, output),
+            _ -> apply_slice(logical_path, from_length, remap_to, output)
         }
     }
 
     machine apply_with_suffix(
         logical_path: @[u8],
-        from_len: u64,
+        from_length: u64,
         remap_to: @[u8],
-        out: @mutable GrantPath
+        output: @mutable GrantPath
     ) -> bool8
-        requires from_len > 0, from_len < logical_path.length
+        requires from_length > 0, from_length < logical_path.length
     {
         let to_ends_slash: bool8 = remap_to.length > 0 && remap_to[remap_to.length - 1] == 47;
-        let suf_starts_slash: bool8 = logical_path[from_len] == 47;
+        let suf_starts_slash: bool8 = logical_path[from_length] == 47;
         let outcome: bool8 = match to_ends_slash && suf_starts_slash {
-            true -> apply_slice(logical_path, from_len + 1, remap_to, out),
+            true -> apply_slice(logical_path, from_length + 1, remap_to, output),
             _ -> {
                 match !to_ends_slash && !suf_starts_slash {
-                    true -> apply_slice(logical_path, from_len - 1, remap_to, out),
-                    _ -> apply_slice(logical_path, from_len, remap_to, out)
+                    true -> apply_slice(logical_path, from_length - 1, remap_to, output),
+                    _ -> apply_slice(logical_path, from_length, remap_to, output)
                 }
             }
         };
@@ -453,18 +453,18 @@ machine build_remapped_path(
 
     machine apply_slice(
         logical_path: @[u8],
-        eff_from_len: u64,
+        eff_from_length: u64,
         remap_to: @[u8],
-        out: @mutable GrantPath
+        output: @mutable GrantPath
     ) -> bool8
-        requires eff_from_len <= logical_path.length
+        requires eff_from_length <= logical_path.length
     {
-        let suffix_len: u64 = logical_path.length - eff_from_len;
-        let outcome: bool8 = match remap_to.length <= LAUNCH_MAX_PATH && suffix_len <= LAUNCH_MAX_PATH - remap_to.length {
+        let suffix_length: u64 = logical_path.length - eff_from_length;
+        let outcome: bool8 = match remap_to.length <= LAUNCH_MAX_PATH && suffix_length <= LAUNCH_MAX_PATH - remap_to.length {
             true -> {
-                _ = |slice_ops|::copy_bytes_range(remap_to, @mutable out.bytes[..], 0u64, 0u64, remap_to.length);
-                _ = |slice_ops|::copy_bytes_range(logical_path, @mutable out.bytes[..], eff_from_len, remap_to.length, suffix_len);
-                out.len = remap_to.length + suffix_len;
+                _ = |slice_operations|::copy_bytes_range(remap_to, @mutable output.bytes[..], 0u64, 0u64, remap_to.length);
+                _ = |slice_operations|::copy_bytes_range(logical_path, @mutable output.bytes[..], eff_from_length, remap_to.length, suffix_length);
+                output.len = remap_to.length + suffix_length;
                 true
             },
             _ -> false

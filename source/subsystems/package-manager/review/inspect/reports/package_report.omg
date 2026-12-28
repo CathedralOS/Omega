@@ -2,7 +2,7 @@
 // nominal owner name disambiguation, and build-snapshot summary rendering.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_packages/report/report.rs` 1:1.
 
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const REPORT_OK: u8 = 0u8;
 public const REPORT_ERR_ACCEPTED_TARGET_MISMATCH: u8 = 1u8;
@@ -19,7 +19,7 @@ public const SEALED_KIND_FILE: u8 = 1u8;
 public const SEALED_KIND_SYMLINK: u8 = 2u8;
 
 public data BoundedOutput [copy] {
-    writer: |ren|::TextWriter;
+    writer: |rendering|::TextWriter;
     maximum_bytes: u64;
     failed: bool8;
     error_code: u8;
@@ -29,20 +29,20 @@ public data BoundedOutput [copy] {
 public data InspectionPackageRecord [copy] {
     key_digest: [u8; 32];
     resolution_digest: [u8; 32];
-    name: |ren|::TextSpan;
+    name: |rendering|::TextSpan;
 }
 
 public data PackageDisplayEntry [copy] {
     key_digest: [u8; 32];
-    name: |ren|::TextSpan;
+    name: |rendering|::TextSpan;
     ambiguous_name: bool8;
 }
 
 public data InspectionContextRecord [copy] {
     purpose: u8;
-    target: |ren|::TextSpan;
+    target: |rendering|::TextSpan;
     has_build_profile: bool8;
-    build_profile: |ren|::TextSpan;
+    build_profile: |rendering|::TextSpan;
 }
 
 public data InspectionChangeEntry [copy] {
@@ -57,16 +57,16 @@ public data InspectionReviewEntry [copy] {
     key_digest: [u8; 32];
     resolution_digest: [u8; 32];
     policy_owner_digest: [u8; 32];
-    policy_target: |ren|::TextSpan;
+    policy_target: |rendering|::TextSpan;
     context: InspectionContextRecord;
 }
 
 public data SealedOutputEntry [copy] {
-    relative_path: |ren|::TextSpan;
+    relative_path: |rendering|::TextSpan;
     kind: u8;
     byte_len: u64;
     executable: bool8;
-    symlink_target: |ren|::TextSpan;
+    symlink_target: |rendering|::TextSpan;
 }
 
 machine digest32_cmp(
@@ -101,11 +101,11 @@ machine digest32_cmp(
 
 machine span_eq(
     pool: @[u8],
-    left: |ren|::TextSpan,
-    right: |ren|::TextSpan
+    left: |rendering|::TextSpan,
+    right: |rendering|::TextSpan
 ) -> bool8 {
     transition left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
-        true -> |ren|::bytes_eq(@pool[left.start..left.start + left.len], @pool[right.start..right.start + right.len]),
+        true -> |rendering|::bytes_eq(@pool[left.start..left.start + left.len], @pool[right.start..right.start + right.len]),
         _ -> false
     }
 }
@@ -120,14 +120,14 @@ machine context_eq(
 }
 
 machine effective_ceiling(
-    buf_len: u64,
+    buffer_length: u64,
     max_bytes: u64
 ) -> u64
-    ensures result <= buf_len
+    ensures result <= buffer_length
 {
-    transition max_bytes <= buf_len {
+    transition max_bytes <= buffer_length {
         true -> max_bytes,
-        _ -> buf_len
+        _ -> buffer_length
     }
 }
 
@@ -135,7 +135,7 @@ public machine bounded_output_new(
     maximum_bytes: u64
 ) -> BoundedOutput {
     BoundedOutput {
-        writer: |ren|::TextWriter { len: 0u64 },
+        writer: |rendering|::TextWriter { len: 0u64 },
         maximum_bytes: maximum_bytes,
         failed: false,
         error_code: REPORT_OK,
@@ -147,7 +147,7 @@ public machine bounded_output_new_measure(
     maximum_bytes: u64
 ) -> BoundedOutput {
     BoundedOutput {
-        writer: |ren|::TextWriter { len: 0u64 },
+        writer: |rendering|::TextWriter { len: 0u64 },
         maximum_bytes: maximum_bytes,
         failed: false,
         error_code: REPORT_OK,
@@ -156,13 +156,13 @@ public machine bounded_output_new_measure(
 }
 
 public machine bounded_output_measure_clone(
-    out: @BoundedOutput
+    output: @BoundedOutput
 ) -> BoundedOutput {
     BoundedOutput {
-        writer: out.writer,
-        maximum_bytes: out.maximum_bytes,
-        failed: out.failed,
-        error_code: out.error_code,
+        writer: output.writer,
+        maximum_bytes: output.maximum_bytes,
+        failed: output.failed,
+        error_code: output.error_code,
         measure_only: true
     }
 }
@@ -170,31 +170,31 @@ public machine bounded_output_measure_clone(
 // Mirrors `Output::write_str` in `report.rs:396-410`: sticky error latch + strict byte ceiling,
 // leaving `buf` and `out.writer.len` untouched on failure or in `measure_only` mode.
 public machine bounded_push(
-    out: @mutable BoundedOutput,
+    output: @mutable BoundedOutput,
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    let outcome: u8 = match out.failed {
-        true -> out.error_code,
+    let outcome: u8 = match output.failed {
+        true -> output.error_code,
         _ -> {
-            let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
-            match out.writer.len > capacity || bytes.length > capacity - out.writer.len {
+            let capacity: u64 = effective_ceiling(buffer.length, output.maximum_bytes);
+            match output.writer.len > capacity || bytes.length > capacity - output.writer.len {
                 true -> {
-                    out.failed = true;
-                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    output.failed = true;
+                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
                 _ ->
-                    match out.measure_only {
+                    match output.measure_only {
                         true -> {
-                            out.writer.len = out.writer.len + bytes.length;
+                            output.writer.len = output.writer.len + bytes.length;
                             REPORT_OK
                         },
                         _ ->
-                            match |ren|::writer_push(@mutable out.writer, @mutable buffer[0u64..capacity], bytes) != |ren|::RENDER_OK {
+                            match |rendering|::writer_push(@mutable output.writer, @mutable buffer[0u64..capacity], bytes) != |rendering|::RENDER_OK {
                                 true -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    output.failed = true;
+                                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                                     REPORT_ERR_BYTE_LIMIT
                                 },
                                 _ -> REPORT_OK
@@ -207,32 +207,32 @@ public machine bounded_push(
 }
 
 public machine bounded_push_u64(
-    out: @mutable BoundedOutput,
+    output: @mutable BoundedOutput,
     buffer: @mutable [u8],
     value: u64
 ) -> u8 {
-    let outcome: u8 = match out.failed {
-        true -> out.error_code,
+    let outcome: u8 = match output.failed {
+        true -> output.error_code,
         _ -> {
-            let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
-            let needed: u64 = |ren|::measure_u64_bytes(value);
-            match out.writer.len > capacity || needed > capacity - out.writer.len {
+            let capacity: u64 = effective_ceiling(buffer.length, output.maximum_bytes);
+            let needed: u64 = |rendering|::measure_u64_bytes(value);
+            match output.writer.len > capacity || needed > capacity - output.writer.len {
                 true -> {
-                    out.failed = true;
-                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    output.failed = true;
+                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
                 _ ->
-                    match out.measure_only {
+                    match output.measure_only {
                         true -> {
-                            out.writer.len = out.writer.len + needed;
+                            output.writer.len = output.writer.len + needed;
                             REPORT_OK
                         },
                         _ ->
-                            match |ren|::writer_push_u64(@mutable out.writer, @mutable buffer[0u64..capacity], value) != |ren|::RENDER_OK {
+                            match |rendering|::writer_push_u64(@mutable output.writer, @mutable buffer[0u64..capacity], value) != |rendering|::RENDER_OK {
                                 true -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    output.failed = true;
+                                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                                     REPORT_ERR_BYTE_LIMIT
                                 },
                                 _ -> REPORT_OK
@@ -245,32 +245,32 @@ public machine bounded_push_u64(
 }
 
 public machine bounded_push_quoted(
-    out: @mutable BoundedOutput,
+    output: @mutable BoundedOutput,
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    let outcome: u8 = match out.failed {
-        true -> out.error_code,
+    let outcome: u8 = match output.failed {
+        true -> output.error_code,
         _ -> {
-            let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
-            let measured: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(bytes);
-            match measured.status != |ren|::RENDER_OK || out.writer.len > capacity || measured.bytes > capacity - out.writer.len {
+            let capacity: u64 = effective_ceiling(buffer.length, output.maximum_bytes);
+            let measured: |rendering|::RenderMeasureResult = |rendering|::measure_quoted_bytes(bytes);
+            match measured.status != |rendering|::RENDER_OK || output.writer.len > capacity || measured.bytes > capacity - output.writer.len {
                 true -> {
-                    out.failed = true;
-                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    output.failed = true;
+                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
                 _ ->
-                    match out.measure_only {
+                    match output.measure_only {
                         true -> {
-                            out.writer.len = out.writer.len + measured.bytes;
+                            output.writer.len = output.writer.len + measured.bytes;
                             REPORT_OK
                         },
                         _ ->
-                            match |ren|::writer_push_quoted(@mutable out.writer, @mutable buffer[0u64..capacity], bytes) != |ren|::RENDER_OK {
+                            match |rendering|::writer_push_quoted(@mutable output.writer, @mutable buffer[0u64..capacity], bytes) != |rendering|::RENDER_OK {
                                 true -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    output.failed = true;
+                                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                                     REPORT_ERR_BYTE_LIMIT
                                 },
                                 _ -> REPORT_OK
@@ -283,32 +283,32 @@ public machine bounded_push_quoted(
 }
 
 public machine bounded_push_hex(
-    out: @mutable BoundedOutput,
+    output: @mutable BoundedOutput,
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    let outcome: u8 = match out.failed {
-        true -> out.error_code,
+    let outcome: u8 = match output.failed {
+        true -> output.error_code,
         _ -> {
-            let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
-            let measured: |ren|::RenderMeasureResult = |ren|::measure_hex_bytes(bytes.length);
-            match measured.status != |ren|::RENDER_OK || out.writer.len > capacity || measured.bytes > capacity - out.writer.len {
+            let capacity: u64 = effective_ceiling(buffer.length, output.maximum_bytes);
+            let measured: |rendering|::RenderMeasureResult = |rendering|::measure_hex_bytes(bytes.length);
+            match measured.status != |rendering|::RENDER_OK || output.writer.len > capacity || measured.bytes > capacity - output.writer.len {
                 true -> {
-                    out.failed = true;
-                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    output.failed = true;
+                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
                 _ ->
-                    match out.measure_only {
+                    match output.measure_only {
                         true -> {
-                            out.writer.len = out.writer.len + measured.bytes;
+                            output.writer.len = output.writer.len + measured.bytes;
                             REPORT_OK
                         },
                         _ ->
-                            match |ren|::writer_push_hex(@mutable out.writer, @mutable buffer[0u64..capacity], bytes) != |ren|::RENDER_OK {
+                            match |rendering|::writer_push_hex(@mutable output.writer, @mutable buffer[0u64..capacity], bytes) != |rendering|::RENDER_OK {
                                 true -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    output.failed = true;
+                                    output.error_code = REPORT_ERR_BYTE_LIMIT;
                                     REPORT_ERR_BYTE_LIMIT
                                 },
                                 _ -> REPORT_OK
@@ -407,13 +407,13 @@ public machine is_accepted_package_unchanged(
 // coverage, and per-package occurrence context/resolution/policy agreement.
 // `changes` must be sorted by `key_digest` (canonical compare output order).
 public machine validate_package_inspection_context(
-    target: |ren|::TextSpan,
+    target: |rendering|::TextSpan,
     has_accepted: bool8,
-    accepted_target: |ren|::TextSpan,
+    accepted_target: |rendering|::TextSpan,
     accepted_source_fp: @[u8; 32],
     has_fresh: bool8,
     has_unavailable: bool8,
-    fresh_source_target: |ren|::TextSpan,
+    fresh_source_target: |rendering|::TextSpan,
     fresh_source_fp: @[u8; 32],
     change_has_baseline_fp: bool8,
     change_baseline_fp: @[u8; 32],
@@ -437,9 +437,9 @@ public machine validate_package_inspection_context(
                                 accepted_source_fp,
                                 change_baseline_fp
                             ) == 0i8);
-                            let total_ctx: u64 = sum_change_contexts(changes, 0u64, 0u64);
+                            let total_context: u64 = sum_change_contexts(changes, 0u64, 0u64);
                             match !span_eq(pool, fresh_source_target, target) || digest32_cmp(change_candidate_fp, fresh_source_fp) != 0i8 || !baseline_fp_ok
-                                    || reviews.length != total_ctx {
+                                    || reviews.length != total_context {
                                 true -> REPORT_ERR_FRESH_CONTEXT_MISMATCH,
                                 _ -> check_packages(source_packages, changes, change_contexts, reviews, pool, 0u64)
                             }
@@ -508,9 +508,15 @@ public machine validate_package_inspection_context(
                 match r_idx >= reviews.length {
                     true -> false,
                     _ -> {
-                        let rev: InspectionReviewEntry = reviews[r_idx];
-                        let ok: bool8 = context_eq(pool, @rev.context, @check_context) && digest32_cmp(@rev.resolution_digest, @pkg.resolution_digest) == 0i8
-                            && digest32_cmp(@rev.policy_owner_digest, @pkg.key_digest) == 0i8 && span_eq(pool, rev.policy_target, check_context.target);
+                        let inspection_review_entry: InspectionReviewEntry = reviews[r_idx];
+                        let ok: bool8 = context_eq(pool, @inspection_review_entry.context, @check_context) && digest32_cmp(
+                            @inspection_review_entry.resolution_digest,
+                            @pkg.resolution_digest
+                        ) == 0i8 && digest32_cmp(@inspection_review_entry.policy_owner_digest, @pkg.key_digest) == 0i8 && span_eq(
+                            pool,
+                            inspection_review_entry.policy_target,
+                            check_context.target
+                        );
                         match ok {
                             true -> check_contexts(pkg, ctxs, reviews, pool, ci + 1u64),
                             _ -> false
@@ -683,11 +689,11 @@ public machine build_package_display_index(
         match tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_size - rem_after_left;
-                let largest_child: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_size - remaining_after_left;
+                let largest_child: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                        let right_child: u64 = heap_size - (remaining_after_left - 1u64);
                         match digest32_cmp(@entries[left_child].key_digest, @entries[right_child].key_digest) < 0i8 {
                             true -> right_child,
                             false -> left_child
@@ -980,7 +986,7 @@ public machine render_nominal_owner_name(
         pool: @[u8]
     ) -> u8 {
         let sep_cc: [u8; 2] = "::";
-        let p_pkg: [u8; 8] = "package[";
+        let package_prefix: [u8; 8] = "package[";
         let p_tc: [u8; 10] = "toolchain[";
         let p_unres: [u8; 12] = "unresolved::";
         let p_lb: [u8; 1] = "[";
@@ -999,15 +1005,15 @@ public machine render_nominal_owner_name(
                         let index: u64 = find_pkg_by_digest(packages, owner_digest, 0u64);
                         match index < packages.length {
                             true -> {
-                                let pkg_name: |ren|::TextSpan = packages[index].name;
-                                match pkg_name.start <= pool.length && pkg_name.len <= pool.length - pkg_name.start {
+                                let package_name: |rendering|::TextSpan = packages[index].name;
+                                match package_name.start <= pool.length && package_name.len <= pool.length - package_name.start {
                                     false -> {
                                         out.failed = true;
                                         out.error_code = REPORT_ERR_BYTE_LIMIT;
                                         REPORT_ERR_BYTE_LIMIT
                                     },
                                     _ -> {
-                                        let name_bytes: @[u8] = @pool[pkg_name.start..pkg_name.start + pkg_name.len];
+                                        let name_bytes: @[u8] = @pool[package_name.start..package_name.start + package_name.len];
                                         _ = bounded_push_quoted(out, buffer, name_bytes);
                                         _ = bounded_push(out, buffer, @sep_cc[..]);
                                         let dup_count: u64 = count_same_name(packages, pool, name_bytes, 0u64, 0u64);
@@ -1027,7 +1033,7 @@ public machine render_nominal_owner_name(
                                 }
                             },
                             _ -> {
-                                _ = bounded_push(out, buffer, @p_pkg[..]);
+                                _ = bounded_push(out, buffer, @package_prefix[..]);
                                 _ = bounded_push_hex(out, buffer, @owner_digest[..]);
                                 bounded_push(out, buffer, @p_rb_cc[..])
                             }
@@ -1073,16 +1079,16 @@ public machine render_nominal_owner_name(
     {
         let outcome: u64 = match index < packages.length {
             true -> {
-                let span: |ren|::TextSpan = packages[index].name;
+                let span: |rendering|::TextSpan = packages[index].name;
                 let matches: bool8 = match span.start <= pool.length && span.len <= pool.length - span.start {
-                    true -> |ren|::bytes_eq(@pool[span.start..span.start + span.len], name_bytes),
+                    true -> |rendering|::bytes_eq(@pool[span.start..span.start + span.len], name_bytes),
                     _ -> false
                 };
-                let next_acc: u64 = match matches {
+                let next_accumulator: u64 = match matches {
                     true -> accumulator + 1u64,
                     _ -> accumulator
                 };
-                count_same_name(packages, pool, name_bytes, index + 1u64, next_acc)
+                count_same_name(packages, pool, name_bytes, index + 1u64, next_accumulator)
             },
             _ -> accumulator
         };
@@ -1098,7 +1104,7 @@ public machine render_build_snapshot_summary(
     has_captured_inventory: bool8,
     captured_entries: u64,
     captured_file_bytes: u64,
-    settled_paths: @[|ren|::TextSpan],
+    settled_paths: @[|rendering|::TextSpan],
     has_staged_tree: bool8,
     sealed_entries: @[SealedOutputEntry],
     pool: @[u8],
@@ -1170,7 +1176,7 @@ public machine render_build_snapshot_summary(
         has_captured_inventory: bool8,
         captured_entries: u64,
         captured_file_bytes: u64,
-        settled_paths: @[|ren|::TextSpan],
+        settled_paths: @[|rendering|::TextSpan],
         has_staged_tree: bool8,
         sealed_entries: @[SealedOutputEntry],
         pool: @[u8],
@@ -1180,10 +1186,10 @@ public machine render_build_snapshot_summary(
         let p_unb: [u8; 42] = "build-snapshot unbound (live source root)\n";
         let p_cap1: [u8; 32] = "build-snapshot captured-entries ";
         let p_cap2: [u8; 21] = " captured-file-bytes ";
-        let p_set_hdr: [u8; 16] = "settled-outputs ";
+        let settled_outputs_header: [u8; 16] = "settled-outputs ";
         let p_set_item: [u8; 17] = "  settled-output ";
         let p_seal_none: [u8; 20] = "sealed-outputs none\n";
-        let p_seal_hdr: [u8; 15] = "sealed-outputs ";
+        let sealed_outputs_header: [u8; 15] = "sealed-outputs ";
         let p_seal_tail: [u8; 30] = "; each sealed entry: --details";
         let nl: [u8; 1] = "\n";
 
@@ -1202,7 +1208,7 @@ public machine render_build_snapshot_summary(
                         _ = bounded_push(out, buffer, @p_unb[..]);
                     }
                 };
-                _ = bounded_push(out, buffer, @p_set_hdr[..]);
+                _ = bounded_push(out, buffer, @settled_outputs_header[..]);
                 _ = bounded_push_u64(out, buffer, settled_paths.length);
                 _ = bounded_push(out, buffer, @nl[..]);
                 emit_settled(out, buffer, settled_paths, pool, @p_set_item[..], @nl[..], 0u64);
@@ -1211,13 +1217,13 @@ public machine render_build_snapshot_summary(
                     _ ->
                         match !verbose {
                             true -> {
-                                _ = bounded_push(out, buffer, @p_seal_hdr[..]);
+                                _ = bounded_push(out, buffer, @sealed_outputs_header[..]);
                                 _ = bounded_push_u64(out, buffer, sealed_entries.length);
                                 _ = bounded_push(out, buffer, @p_seal_tail[..]);
                                 bounded_push(out, buffer, @nl[..])
                             },
                             _ -> {
-                                _ = bounded_push(out, buffer, @p_seal_hdr[..]);
+                                _ = bounded_push(out, buffer, @sealed_outputs_header[..]);
                                 _ = bounded_push_u64(out, buffer, sealed_entries.length);
                                 _ = bounded_push(out, buffer, @nl[..]);
                                 emit_sealed(out, buffer, sealed_entries, pool, @nl[..], 0u64);
@@ -1236,7 +1242,7 @@ public machine render_build_snapshot_summary(
     machine emit_settled(
         out: @mutable BoundedOutput,
         buffer: @mutable [u8],
-        paths: @[|ren|::TextSpan],
+        paths: @[|rendering|::TextSpan],
         pool: @[u8],
         pfx: @[u8],
         nl: @[u8],
@@ -1247,7 +1253,7 @@ public machine render_build_snapshot_summary(
     {
         match index < paths.length && !out.failed {
             true -> {
-                let span: |ren|::TextSpan = paths[index];
+                let span: |rendering|::TextSpan = paths[index];
                 match span.start <= pool.length && span.len <= pool.length - span.start {
                     false -> {
                         out.failed = true;
@@ -1284,7 +1290,7 @@ public machine render_build_snapshot_summary(
                 let p_file: [u8; 6] = " file ";
                 let p_bytes: [u8; 6] = " bytes";
                 let p_exec: [u8; 11] = " executable";
-                let p_sym: [u8; 9] = " symlink ";
+                let symlink_label: [u8; 9] = " symlink ";
                 match entry.relative_path.start <= pool.length && entry.relative_path.len <= pool.length - entry.relative_path.start {
                     false -> {
                         out.failed = true;
@@ -1311,7 +1317,7 @@ public machine render_build_snapshot_summary(
                                         };
                                     },
                                     _ -> {
-                                        _ = bounded_push(out, buffer, @p_sym[..]);
+                                        _ = bounded_push(out, buffer, @symlink_label[..]);
                                         match entry.symlink_target.start <= pool.length && entry.symlink_target.len <= pool.length - entry.symlink_target.start {
                                             true -> {
                                                 _ = bounded_push_quoted(

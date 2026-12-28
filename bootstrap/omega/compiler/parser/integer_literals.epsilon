@@ -117,43 +117,43 @@ machine omega_natural_magnitude_128(source: @[u8], start: i32, end: i32) -> Omeg
             _ -> digit(start, 10, 0, 0, 0, 0, 0, 0, 0, 0)
         }
     }
-    machine digit(cursor: i32, radix: i32, l7: i32, l6: i32, l5: i32, l4: i32, l3: i32, l2: i32, l1: i32, l0: i32) {
+    machine digit(cursor: i32, radix: i32, limb_7: i32, limb_6: i32, limb_5: i32, limb_4: i32, limb_3: i32, limb_2: i32, limb_1: i32, limb_0: i32) {
         transition cursor < end {
-            true -> byte(cursor, radix, l7, l6, l5, l4, l3, l2, l1, l0, source[cursor])
-            _ -> finish(l7, l6, l5, l4, l3, l2, l1, l0)
+            true -> byte(cursor, radix, limb_7, limb_6, limb_5, limb_4, limb_3, limb_2, limb_1, limb_0, source[cursor])
+            _ -> finish(limb_7, limb_6, limb_5, limb_4, limb_3, limb_2, limb_1, limb_0)
         }
     }
-    machine byte(cursor: i32, radix: i32, l7: i32, l6: i32, l5: i32, l4: i32, l3: i32, l2: i32, l1: i32, l0: i32, value: i32) {
+    machine byte(cursor: i32, radix: i32, limb_7: i32, limb_6: i32, limb_5: i32, limb_4: i32, limb_3: i32, limb_2: i32, limb_1: i32, limb_0: i32, value: i32) {
         transition value == '_' {
-            true -> digit(cursor + 1, radix, l7, l6, l5, l4, l3, l2, l1, l0)
-            _ -> value_digit(cursor, radix, l7, l6, l5, l4, l3, l2, l1, l0, omega_hex_value(value))
+            true -> digit(cursor + 1, radix, limb_7, limb_6, limb_5, limb_4, limb_3, limb_2, limb_1, limb_0)
+            _ -> value_digit(cursor, radix, limb_7, limb_6, limb_5, limb_4, limb_3, limb_2, limb_1, limb_0, omega_hex_value(value))
         }
     }
-    machine value_digit(cursor: i32, radix: i32, l7: i32, l6: i32, l5: i32, l4: i32, l3: i32, l2: i32, l1: i32, l0: i32, value: i32) {
+    machine value_digit(cursor: i32, radix: i32, limb_7: i32, limb_6: i32, limb_5: i32, limb_4: i32, limb_3: i32, limb_2: i32, limb_1: i32, limb_0: i32, value: i32) {
         transition (value >= 0) && (value < radix) {
-            true -> accumulate(cursor, radix, l7, l6, l5, l4, l3, l2, l1, l0 * radix + value)
+            true -> accumulate(cursor, radix, limb_7, limb_6, limb_5, limb_4, limb_3, limb_2, limb_1, limb_0 * radix + value)
             _ -> invalid_digit(cursor)
         }
     }
     machine invalid_digit(cursor: i32) { return OmegaWideMagnitude::Invalid(cursor); }
-    machine accumulate(cursor: i32, radix: i32, l7: i32, l6: i32, l5: i32, l4: i32, l3: i32, l2: i32, l1: i32, s0: i32) {
-        let s1: i32 = l1 * radix + s0 / 65536;
-        let s2: i32 = l2 * radix + s1 / 65536;
-        let s3: i32 = l3 * radix + s2 / 65536;
-        let s4: i32 = l4 * radix + s3 / 65536;
-        let s5: i32 = l5 * radix + s4 / 65536;
-        let s6: i32 = l6 * radix + s5 / 65536;
-        let s7: i32 = l7 * radix + s6 / 65536;
-        transition s7 < 65536 {
-            true -> digit(cursor + 1, radix, s7, s6 % 65536, s5 % 65536, s4 % 65536,
-                s3 % 65536, s2 % 65536, s1 % 65536, s0 % 65536)
+    machine accumulate(cursor: i32, radix: i32, limb_7: i32, limb_6: i32, limb_5: i32, limb_4: i32, limb_3: i32, limb_2: i32, limb_1: i32, scaled_limb_0: i32) {
+        let scaled_limb_1: i32 = limb_1 * radix + scaled_limb_0 / 65536;
+        let scaled_limb_2: i32 = limb_2 * radix + scaled_limb_1 / 65536;
+        let scaled_limb_3: i32 = limb_3 * radix + scaled_limb_2 / 65536;
+        let scaled_limb_4: i32 = limb_4 * radix + scaled_limb_3 / 65536;
+        let scaled_limb_5: i32 = limb_5 * radix + scaled_limb_4 / 65536;
+        let scaled_limb_6: i32 = limb_6 * radix + scaled_limb_5 / 65536;
+        let scaled_limb_7: i32 = limb_7 * radix + scaled_limb_6 / 65536;
+        transition scaled_limb_7 < 65536 {
+            true -> digit(cursor + 1, radix, scaled_limb_7, scaled_limb_6 % 65536, scaled_limb_5 % 65536, scaled_limb_4 % 65536,
+                scaled_limb_3 % 65536, scaled_limb_2 % 65536, scaled_limb_1 % 65536, scaled_limb_0 % 65536)
             _ -> overflow()
         }
     }
-    machine finish(l7: i32, l6: i32, l5: i32, l4: i32, l3: i32, l2: i32, l1: i32, l0: i32) {
+    machine finish(limb_7: i32, limb_6: i32, limb_5: i32, limb_4: i32, limb_3: i32, limb_2: i32, limb_1: i32, limb_0: i32) {
         return OmegaWideMagnitude::Value(
-            omega_literal_word(l1, l0), omega_literal_word(l3, l2),
-            omega_literal_word(l5, l4), omega_literal_word(l7, l6));
+            omega_literal_word(limb_1, limb_0), omega_literal_word(limb_3, limb_2),
+            omega_literal_word(limb_5, limb_4), omega_literal_word(limb_7, limb_6));
     }
     machine overflow() { return OmegaWideMagnitude::OutOfRange; }
 }

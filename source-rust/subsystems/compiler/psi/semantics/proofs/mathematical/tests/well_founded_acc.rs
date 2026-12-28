@@ -264,179 +264,185 @@ struct CoreDeclarations {
 }
 
 fn declare_void(arena: &mut TermArena, base: u32) -> Vec<Declaration> {
-    let t0 = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-    declare_inductive_family(arena, base, 0, 0, t0, &[])
+    let base_universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    declare_inductive_family(arena, base, 0, 0, base_universe, &[])
 }
 
 fn declare_acc(arena: &mut TermArena, base: u32) -> Vec<Declaration> {
-    let mut b = NamedTermBuilder::new(arena);
-    let u = Level::Parameter(0);
-    let v = Level::Parameter(1);
-    let max_uv = u.clone().maximum(v.clone());
-    let tu = b.type_level(u.clone());
-    let tv = b.type_level(v.clone());
-    let tmax = b.type_level(max_uv);
-    let acc_const = b.constant_with_levels(base, vec![u.clone(), v.clone()]);
+    let mut term_builder = NamedTermBuilder::new(arena);
+    let carrier_level = Level::Parameter(0);
+    let relation_level = Level::Parameter(1);
+    let maximum_level = carrier_level.clone().maximum(relation_level.clone());
+    let carrier_sort = term_builder.type_level(carrier_level.clone());
+    let relation_sort = term_builder.type_level(relation_level.clone());
+    let maximum_sort = term_builder.type_level(maximum_level);
+    let accessibility_constant = term_builder
+        .constant_with_levels(base, vec![carrier_level.clone(), relation_level.clone()]);
 
     // Acc<u,v> (A : Type u) (R : A -> A -> Type v) : A -> Type max(u, v)
-    let acc_ty = b.pi("A", tu, |b| {
-        let a = b.bound_variable("A");
-        let r_ty = b.pi("_", a, |b| {
-            let a = b.bound_variable("A");
-            b.arrow(a, tv)
+    let accessibility_type = term_builder.pi("A", carrier_sort, |term_builder| {
+        let a = term_builder.bound_variable("A");
+        let relation_type = term_builder.pi("_", a, |term_builder| {
+            let a = term_builder.bound_variable("A");
+            term_builder.arrow(a, relation_sort)
         });
-        b.pi("R", r_ty, |b| {
-            let a = b.bound_variable("A");
-            b.arrow(a, tmax)
+        term_builder.pi("R", relation_type, |term_builder| {
+            let a = term_builder.bound_variable("A");
+            term_builder.arrow(a, maximum_sort)
         })
     });
 
     // Acc.intro : Π(A : Type u) (R : A -> A -> Type v) (x : A).
     //             (Π(y : A). R y x -> Acc<u,v> A R y) -> Acc<u,v> A R x
-    let intro_ty = b.pi("A", tu, |b| {
-        let a = b.bound_variable("A");
-        let r_ty = b.pi("_", a, |b| {
-            let a = b.bound_variable("A");
-            b.arrow(a, tv)
+    let constructor_type = term_builder.pi("A", carrier_sort, |term_builder| {
+        let a = term_builder.bound_variable("A");
+        let relation_type = term_builder.pi("_", a, |term_builder| {
+            let a = term_builder.bound_variable("A");
+            term_builder.arrow(a, relation_sort)
         });
-        b.pi("R", r_ty, |b| {
-            let a = b.bound_variable("A");
-            b.pi("x", a, |b| {
-                let a = b.bound_variable("A");
-                let f_ty = b.pi("y", a, |b| {
-                    let r = b.bound_variable("R");
-                    let y = b.bound_variable("y");
-                    let x = b.bound_variable("x");
-                    let r_yx = b.apps(r, &[y, x]);
-                    b.pi("_h", r_yx, |b| {
-                        let a = b.bound_variable("A");
-                        let r = b.bound_variable("R");
-                        let y = b.bound_variable("y");
-                        b.apps(acc_const, &[a, r, y])
+        term_builder.pi("R", relation_type, |term_builder| {
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("x", a, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let f_ty = term_builder.pi("y", a, |term_builder| {
+                    let r = term_builder.bound_variable("R");
+                    let related_element = term_builder.bound_variable("y");
+                    let current_element = term_builder.bound_variable("x");
+                    let r_yx = term_builder.apps(r, &[related_element, current_element]);
+                    term_builder.pi("_h", r_yx, |term_builder| {
+                        let a = term_builder.bound_variable("A");
+                        let r = term_builder.bound_variable("R");
+                        let related_element = term_builder.bound_variable("y");
+                        term_builder.apps(accessibility_constant, &[a, r, related_element])
                     })
                 });
-                b.pi("_f", f_ty, |b| {
-                    let a = b.bound_variable("A");
-                    let r = b.bound_variable("R");
-                    let x = b.bound_variable("x");
-                    b.apps(acc_const, &[a, r, x])
+                term_builder.pi("_f", f_ty, |term_builder| {
+                    let a = term_builder.bound_variable("A");
+                    let r = term_builder.bound_variable("R");
+                    let current_element = term_builder.bound_variable("x");
+                    term_builder.apps(accessibility_constant, &[a, r, current_element])
                 })
             })
         })
     });
 
-    declare_inductive_family(arena, base, 2, 2, acc_ty, &[intro_ty])
+    declare_inductive_family(arena, base, 2, 2, accessibility_type, &[constructor_type])
 }
 
 fn declare_nat(arena: &mut TermArena, base: u32) -> Vec<Declaration> {
-    let mut b = NamedTermBuilder::new(arena);
-    let t0 = b.type_at_level(0);
-    let nat = b.constant_without_levels(base);
-    let succ_ty = b.arrow(nat, nat);
-    declare_inductive_family(arena, base, 0, 0, t0, &[nat, succ_ty])
+    let mut term_builder = NamedTermBuilder::new(arena);
+    let t0 = term_builder.type_at_level(0);
+    let nat = term_builder.constant_without_levels(base);
+    let succ_type = term_builder.arrow(nat, nat);
+    declare_inductive_family(arena, base, 0, 0, t0, &[nat, succ_type])
 }
 
-fn declare_le(arena: &mut TermArena, base: u32, nat_decl: u32, succ_decl: u32) -> Vec<Declaration> {
-    let mut b = NamedTermBuilder::new(arena);
-    let t0 = b.type_at_level(0);
-    let nat = b.constant_without_levels(nat_decl);
-    let succ = b.constant_without_levels(succ_decl);
-    let le = b.constant_without_levels(base);
+fn declare_le(
+    arena: &mut TermArena,
+    base: u32,
+    nat_declaration: u32,
+    succ_declaration: u32,
+) -> Vec<Declaration> {
+    let mut term_builder = NamedTermBuilder::new(arena);
+    let t0 = term_builder.type_at_level(0);
+    let nat = term_builder.constant_without_levels(nat_declaration);
+    let succ = term_builder.constant_without_levels(succ_declaration);
+    let le = term_builder.constant_without_levels(base);
 
     // Le (n : Nat) : Nat -> Type 0   (1 uniform param `n`, 1 index `m`)
-    let le_ty = b.pi("n", nat, |b| b.arrow(nat, t0));
+    let le_ty = term_builder.pi("n", nat, |term_builder| term_builder.arrow(nat, t0));
 
     // le_refl : Π(n : Nat). Le n n
-    let refl_ty = b.pi("n", nat, |b| {
-        let n = b.bound_variable("n");
-        b.apps(le, &[n, n])
+    let refl_type = term_builder.pi("n", nat, |term_builder| {
+        let n = term_builder.bound_variable("n");
+        term_builder.apps(le, &[n, n])
     });
 
     // le_step : Π(n : Nat) (m : Nat). Le n m -> Le n (Succ m)
-    let step_ty = b.pi("n", nat, |b| {
-        b.pi("m", nat, |b| {
-            let n = b.bound_variable("n");
-            let m = b.bound_variable("m");
-            let le_nm = b.apps(le, &[n, m]);
-            b.pi("_h", le_nm, |b| {
-                let n = b.bound_variable("n");
-                let m = b.bound_variable("m");
-                let sm = b.apps(succ, &[m]);
-                b.apps(le, &[n, sm])
+    let step_type = term_builder.pi("n", nat, |term_builder| {
+        term_builder.pi("m", nat, |term_builder| {
+            let n = term_builder.bound_variable("n");
+            let natural_argument = term_builder.bound_variable("m");
+            let le_nm = term_builder.apps(le, &[n, natural_argument]);
+            term_builder.pi("_h", le_nm, |term_builder| {
+                let n = term_builder.bound_variable("n");
+                let natural_argument = term_builder.bound_variable("m");
+                let sm = term_builder.apps(succ, &[natural_argument]);
+                term_builder.apps(le, &[n, sm])
             })
         })
     });
 
-    declare_inductive_family(arena, base, 0, 1, le_ty, &[refl_ty, step_ty])
+    declare_inductive_family(arena, base, 0, 1, le_ty, &[refl_type, step_type])
 }
 
 fn declare_sum(arena: &mut TermArena, base: u32) -> Vec<Declaration> {
-    let mut b = NamedTermBuilder::new(arena);
+    let mut term_builder = NamedTermBuilder::new(arena);
     let u = Level::Parameter(0);
     let v = Level::Parameter(1);
     let max_uv = u.clone().maximum(v.clone());
-    let tu = b.type_level(u.clone());
-    let tv = b.type_level(v.clone());
-    let tmax = b.type_level(max_uv);
-    let sum_const = b.constant_with_levels(base, vec![u, v]);
+    let tu = term_builder.type_level(u.clone());
+    let tv = term_builder.type_level(v.clone());
+    let tmax = term_builder.type_level(max_uv);
+    let sum_const = term_builder.constant_with_levels(base, vec![u, v]);
 
-    let sum_ty = b.pi("A", tu, |b| b.pi("B", tv, |_| tmax));
-    let inl_ty = b.pi("A", tu, |b| {
-        b.pi("B", tv, |b| {
-            let a = b.bound_variable("A");
-            b.pi("_a", a, |b| {
-                let a = b.bound_variable("A");
-                let b_ty = b.bound_variable("B");
-                b.apps(sum_const, &[a, b_ty])
+    let sum_type = term_builder.pi("A", tu, |term_builder| term_builder.pi("B", tv, |_| tmax));
+    let inl_type = term_builder.pi("A", tu, |term_builder| {
+        term_builder.pi("B", tv, |term_builder| {
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("_a", a, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let b_ty = term_builder.bound_variable("B");
+                term_builder.apps(sum_const, &[a, b_ty])
             })
         })
     });
-    let inr_ty = b.pi("A", tu, |b| {
-        b.pi("B", tv, |b| {
-            let b_ty = b.bound_variable("B");
-            b.pi("_b", b_ty, |b| {
-                let a = b.bound_variable("A");
-                let b_ty = b.bound_variable("B");
-                b.apps(sum_const, &[a, b_ty])
+    let inr_type = term_builder.pi("A", tu, |term_builder| {
+        term_builder.pi("B", tv, |term_builder| {
+            let b_ty = term_builder.bound_variable("B");
+            term_builder.pi("_b", b_ty, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let b_ty = term_builder.bound_variable("B");
+                term_builder.apps(sum_const, &[a, b_ty])
             })
         })
     });
 
-    declare_inductive_family(arena, base, 2, 2, sum_ty, &[inl_ty, inr_ty])
+    declare_inductive_family(arena, base, 2, 2, sum_type, &[inl_type, inr_type])
 }
 
 fn declare_core_inductives(arena: &mut TermArena) -> (Vec<Declaration>, CoreDeclarations) {
-    let mut decls = Vec::new();
+    let mut declarations = Vec::new();
 
-    let void = decls.len() as u32;
-    decls.extend(declare_void(arena, void));
+    let void = declarations.len() as u32;
+    declarations.extend(declare_void(arena, void));
     let void_rec = void + 1;
 
-    let acc = decls.len() as u32;
-    decls.extend(declare_acc(arena, acc));
+    let acc = declarations.len() as u32;
+    declarations.extend(declare_acc(arena, acc));
     let acc_intro = acc + 1;
     let acc_rec = acc + 2;
 
-    let nat = decls.len() as u32;
-    decls.extend(declare_nat(arena, nat));
+    let nat = declarations.len() as u32;
+    declarations.extend(declare_nat(arena, nat));
     let zero = nat + 1;
     let succ = nat + 2;
     let nat_rec = nat + 3;
 
-    let le = decls.len() as u32;
-    decls.extend(declare_le(arena, le, nat, succ));
+    let le = declarations.len() as u32;
+    declarations.extend(declare_le(arena, le, nat, succ));
     let le_refl = le + 1;
     let le_step = le + 2;
     let le_rec = le + 3;
 
-    let sum = decls.len() as u32;
-    decls.extend(declare_sum(arena, sum));
+    let sum = declarations.len() as u32;
+    declarations.extend(declare_sum(arena, sum));
     let inl = sum + 1;
     let inr = sum + 2;
     let sum_rec = sum + 3;
 
     (
-        decls,
+        declarations,
         CoreDeclarations {
             void,
             void_rec,
@@ -459,13 +465,13 @@ fn declare_core_inductives(arena: &mut TermArena) -> (Vec<Declaration>, CoreDecl
     )
 }
 
-fn nat_lit(arena: &mut TermArena, c: CoreDeclarations, n: u32) -> TermHandle {
+fn nat_lit(arena: &mut TermArena, core_declarations: CoreDeclarations, n: u32) -> TermHandle {
     let mut t = arena.insert(Term::Constant {
-        declaration: c.zero,
+        declaration: core_declarations.zero,
         levels: Vec::new(),
     });
     let succ = arena.insert(Term::Constant {
-        declaration: c.succ,
+        declaration: core_declarations.succ,
         levels: Vec::new(),
     });
     for _ in 0..n {
@@ -475,20 +481,20 @@ fn nat_lit(arena: &mut TermArena, c: CoreDeclarations, n: u32) -> TermHandle {
 }
 
 /// Build a closed proof of `Le (Succ Zero) (nat_lit n)` for `n >= 1`.
-fn proof_lt_zero(arena: &mut TermArena, c: CoreDeclarations, n: u32) -> TermHandle {
+fn proof_lt_zero(arena: &mut TermArena, core_declarations: CoreDeclarations, n: u32) -> TermHandle {
     assert!(n >= 1, "n must be >= 1");
-    let one = nat_lit(arena, c, 1);
+    let one = nat_lit(arena, core_declarations, 1);
     let le_refl = arena.insert(Term::Constant {
-        declaration: c.le_refl,
+        declaration: core_declarations.le_refl,
         levels: Vec::new(),
     });
     let le_step = arena.insert(Term::Constant {
-        declaration: c.le_step,
+        declaration: core_declarations.le_step,
         levels: Vec::new(),
     });
     let mut p = arena.apply_arguments(le_refl, &[one]);
     for m in 1..n {
-        let m_term = nat_lit(arena, c, m);
+        let m_term = nat_lit(arena, core_declarations, m);
         p = arena.apply_arguments(le_step, &[one, m_term, p]);
     }
     p
@@ -503,9 +509,9 @@ fn test_1_acc_declaration_and_higher_order_iota() {
     eprintln!("\n=== Test 1: Acc Declaration & Higher-Order Iota-Reduction ===");
     let mut arena = TermArena::new();
     let t0 = Instant::now();
-    let decls = declare_acc(&mut arena, 0);
+    let declarations = declare_acc(&mut arena, 0);
     let mut budget = Budget::new(WF_BUDGET);
-    let sig = check_signature(&mut arena, &decls, &mut budget).unwrap();
+    let signature = check_signature(&mut arena, &declarations, &mut budget).unwrap();
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     let steps = WF_BUDGET - budget.remaining();
 
@@ -521,7 +527,7 @@ fn test_1_acc_declaration_and_higher_order_iota() {
         declaration: 2,
         levels: vec![Level::Constant(0), Level::Constant(0), Level::Constant(0)],
     });
-    assert!(judgment_assumption_closure(&arena, &sig, &[acc_c, intro_c, rec_c]).is_empty());
+    assert!(judgment_assumption_closure(&arena, &signature, &[acc_c, intro_c, rec_c]).is_empty());
     eprintln!(
         "  Acc<u,v> decl            : {:>7} steps | {:>5} terms | {:>7.2} ms | 0 assumptions",
         steps,
@@ -533,147 +539,149 @@ fn test_1_acc_declaration_and_higher_order_iota() {
     // Acc.rec A R P step x (Acc.intro A R x f)
     //   ==>  step x f (λ (y : A) (h : R y x). Acc.rec A R P step y (f y h))
     let (ctx, lhs, rhs, expected_ty) = {
-        let mut b = NamedTermBuilder::new(&mut arena);
-        let t0 = b.type_at_level(0);
-        let acc00 = b.constant_with_levels(0, vec![Level::Constant(0), Level::Constant(0)]);
-        let intro00 = b.constant_with_levels(1, vec![Level::Constant(0), Level::Constant(0)]);
-        let rec000 = b.constant_with_levels(
+        let mut term_builder = NamedTermBuilder::new(&mut arena);
+        let t0 = term_builder.type_at_level(0);
+        let acc00 =
+            term_builder.constant_with_levels(0, vec![Level::Constant(0), Level::Constant(0)]);
+        let intro00 =
+            term_builder.constant_with_levels(1, vec![Level::Constant(0), Level::Constant(0)]);
+        let rec000 = term_builder.constant_with_levels(
             2,
             vec![Level::Constant(0), Level::Constant(0), Level::Constant(0)],
         );
 
-        let mut ctx = Context::empty().with_signature(sig);
+        let mut ctx = Context::empty().with_signature(signature);
         // Bind A : Type 0
         ctx = ctx.extend(t0);
-        b.scope.push("A");
+        term_builder.scope.push("A");
 
         // Bind R : A -> A -> Type 0
         let r_ty = {
-            let a = b.bound_variable("A");
-            b.pi("_", a, |b| {
-                let a = b.bound_variable("A");
-                b.arrow(a, t0)
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("_", a, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                term_builder.arrow(a, t0)
             })
         };
         ctx = ctx.extend(r_ty);
-        b.scope.push("R");
+        term_builder.scope.push("R");
 
         // Bind P : Π(x : A). Acc A R x -> Type 0
         let p_ty = {
-            let a = b.bound_variable("A");
-            b.pi("x", a, |b| {
-                let a = b.bound_variable("A");
-                let r = b.bound_variable("R");
-                let x = b.bound_variable("x");
-                let acc_x = b.apps(acc00, &[a, r, x]);
-                b.arrow(acc_x, t0)
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("x", a, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let r = term_builder.bound_variable("R");
+                let element = term_builder.bound_variable("x");
+                let acc_x = term_builder.apps(acc00, &[a, r, element]);
+                term_builder.arrow(acc_x, t0)
             })
         };
         ctx = ctx.extend(p_ty);
-        b.scope.push("P");
+        term_builder.scope.push("P");
 
         // Bind step : Π(x : A) (f : Π(y : A). R y x -> Acc A R y).
         //             (Π(y : A) (h : R y x). P y (f y h)) -> P x (Acc.intro A R x f)
-        let step_ty = {
-            let a = b.bound_variable("A");
-            b.pi("x", a, |b| {
-                let a = b.bound_variable("A");
-                let f_ty = b.pi("y", a, |b| {
-                    let r = b.bound_variable("R");
-                    let y = b.bound_variable("y");
-                    let x = b.bound_variable("x");
-                    let r_yx = b.apps(r, &[y, x]);
-                    b.pi("_h", r_yx, |b| {
-                        let a = b.bound_variable("A");
-                        let r = b.bound_variable("R");
-                        let y = b.bound_variable("y");
-                        b.apps(acc00, &[a, r, y])
+        let step_type = {
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("x", a, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let f_ty = term_builder.pi("y", a, |term_builder| {
+                    let r = term_builder.bound_variable("R");
+                    let related_element = term_builder.bound_variable("y");
+                    let element = term_builder.bound_variable("x");
+                    let r_yx = term_builder.apps(r, &[related_element, element]);
+                    term_builder.pi("_h", r_yx, |term_builder| {
+                        let a = term_builder.bound_variable("A");
+                        let r = term_builder.bound_variable("R");
+                        let related_element = term_builder.bound_variable("y");
+                        term_builder.apps(acc00, &[a, r, related_element])
                     })
                 });
-                b.pi("f", f_ty, |b| {
-                    let a = b.bound_variable("A");
-                    let ih_ty = b.pi("y", a, |b| {
-                        let r = b.bound_variable("R");
-                        let y = b.bound_variable("y");
-                        let x = b.bound_variable("x");
-                        let r_yx = b.apps(r, &[y, x]);
-                        b.pi("h", r_yx, |b| {
-                            let p = b.bound_variable("P");
-                            let y = b.bound_variable("y");
-                            let f = b.bound_variable("f");
-                            let h = b.bound_variable("h");
-                            let fyh = b.apps(f, &[y, h]);
-                            b.apps(p, &[y, fyh])
+                term_builder.pi("f", f_ty, |term_builder| {
+                    let a = term_builder.bound_variable("A");
+                    let induction_hypothesis_type = term_builder.pi("y", a, |term_builder| {
+                        let r = term_builder.bound_variable("R");
+                        let related_element = term_builder.bound_variable("y");
+                        let element = term_builder.bound_variable("x");
+                        let r_yx = term_builder.apps(r, &[related_element, element]);
+                        term_builder.pi("h", r_yx, |term_builder| {
+                            let p = term_builder.bound_variable("P");
+                            let related_element = term_builder.bound_variable("y");
+                            let f = term_builder.bound_variable("f");
+                            let hypothesis = term_builder.bound_variable("h");
+                            let fyh = term_builder.apps(f, &[related_element, hypothesis]);
+                            term_builder.apps(p, &[related_element, fyh])
                         })
                     });
-                    b.pi("_ih", ih_ty, |b| {
-                        let p = b.bound_variable("P");
-                        let a = b.bound_variable("A");
-                        let r = b.bound_variable("R");
-                        let x = b.bound_variable("x");
-                        let f = b.bound_variable("f");
-                        let intro = b.apps(intro00, &[a, r, x, f]);
-                        b.apps(p, &[x, intro])
+                    term_builder.pi("_ih", induction_hypothesis_type, |term_builder| {
+                        let p = term_builder.bound_variable("P");
+                        let a = term_builder.bound_variable("A");
+                        let r = term_builder.bound_variable("R");
+                        let element = term_builder.bound_variable("x");
+                        let f = term_builder.bound_variable("f");
+                        let intro = term_builder.apps(intro00, &[a, r, element, f]);
+                        term_builder.apps(p, &[element, intro])
                     })
                 })
             })
         };
-        ctx = ctx.extend(step_ty);
-        b.scope.push("step");
+        ctx = ctx.extend(step_type);
+        term_builder.scope.push("step");
 
         // Bind x : A
-        let a_ty = b.bound_variable("A");
+        let a_ty = term_builder.bound_variable("A");
         ctx = ctx.extend(a_ty);
-        b.scope.push("x");
+        term_builder.scope.push("x");
 
         // Bind f : Π(y : A). R y x -> Acc A R y
         let f_ty = {
-            let a = b.bound_variable("A");
-            b.pi("y", a, |b| {
-                let r = b.bound_variable("R");
-                let y = b.bound_variable("y");
-                let x = b.bound_variable("x");
-                let r_yx = b.apps(r, &[y, x]);
-                b.pi("_h", r_yx, |b| {
-                    let a = b.bound_variable("A");
-                    let r = b.bound_variable("R");
-                    let y = b.bound_variable("y");
-                    b.apps(acc00, &[a, r, y])
+            let a = term_builder.bound_variable("A");
+            term_builder.pi("y", a, |term_builder| {
+                let r = term_builder.bound_variable("R");
+                let related_element = term_builder.bound_variable("y");
+                let element = term_builder.bound_variable("x");
+                let r_yx = term_builder.apps(r, &[related_element, element]);
+                term_builder.pi("_h", r_yx, |term_builder| {
+                    let a = term_builder.bound_variable("A");
+                    let r = term_builder.bound_variable("R");
+                    let related_element = term_builder.bound_variable("y");
+                    term_builder.apps(acc00, &[a, r, related_element])
                 })
             })
         };
         ctx = ctx.extend(f_ty);
-        b.scope.push("f");
+        term_builder.scope.push("f");
 
-        let a = b.bound_variable("A");
-        let r = b.bound_variable("R");
-        let p = b.bound_variable("P");
-        let step = b.bound_variable("step");
-        let x = b.bound_variable("x");
-        let f = b.bound_variable("f");
+        let a = term_builder.bound_variable("A");
+        let r = term_builder.bound_variable("R");
+        let p = term_builder.bound_variable("P");
+        let step = term_builder.bound_variable("step");
+        let element = term_builder.bound_variable("x");
+        let f = term_builder.bound_variable("f");
 
-        let intro_xf = b.apps(intro00, &[a, r, x, f]);
-        let lhs = b.apps(rec000, &[a, r, p, step, x, intro_xf]);
+        let intro_xf = term_builder.apps(intro00, &[a, r, element, f]);
+        let lhs = term_builder.apps(rec000, &[a, r, p, step, element, intro_xf]);
 
-        let rec_ih = b.lam("y", a, |b| {
-            let r = b.bound_variable("R");
-            let y = b.bound_variable("y");
-            let x = b.bound_variable("x");
-            let r_yx = b.apps(r, &[y, x]);
-            b.lam("h", r_yx, |b| {
-                let a = b.bound_variable("A");
-                let r = b.bound_variable("R");
-                let p = b.bound_variable("P");
-                let step = b.bound_variable("step");
-                let y = b.bound_variable("y");
-                let f = b.bound_variable("f");
-                let h = b.bound_variable("h");
-                let fyh = b.apps(f, &[y, h]);
-                b.apps(rec000, &[a, r, p, step, y, fyh])
+        let rec_ih = term_builder.lam("y", a, |term_builder| {
+            let r = term_builder.bound_variable("R");
+            let related_element = term_builder.bound_variable("y");
+            let element = term_builder.bound_variable("x");
+            let r_yx = term_builder.apps(r, &[related_element, element]);
+            term_builder.lam("h", r_yx, |term_builder| {
+                let a = term_builder.bound_variable("A");
+                let r = term_builder.bound_variable("R");
+                let p = term_builder.bound_variable("P");
+                let step = term_builder.bound_variable("step");
+                let related_element = term_builder.bound_variable("y");
+                let f = term_builder.bound_variable("f");
+                let hypothesis = term_builder.bound_variable("h");
+                let fyh = term_builder.apps(f, &[related_element, hypothesis]);
+                term_builder.apps(rec000, &[a, r, p, step, related_element, fyh])
             })
         });
-        let rhs = b.apps(step, &[x, f, rec_ih]);
-        let expected_ty = b.apps(p, &[x, intro_xf]);
+        let rhs = term_builder.apps(step, &[element, f, rec_ih]);
+        let expected_ty = term_builder.apps(p, &[element, intro_xf]);
         (ctx, lhs, rhs, expected_ty)
     };
 
@@ -711,7 +719,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     let t_core = Instant::now();
     let (mut decls, c) = declare_core_inductives(&mut arena);
     let mut b_core = Budget::new(WF_BUDGET);
-    let sig_core = check_signature(&mut arena, &decls, &mut b_core).unwrap();
+    let signature_core = check_signature(&mut arena, &decls, &mut b_core).unwrap();
     let core_ms = t_core.elapsed().as_secs_f64() * 1000.0;
     let core_steps = WF_BUDGET - b_core.remaining();
     let core_roots = [
@@ -732,7 +740,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
             levels: vec![Level::Constant(0), Level::Constant(0)],
         }),
     ];
-    assert!(judgment_assumption_closure(&arena, &sig_core, &core_roots).is_empty());
+    assert!(judgment_assumption_closure(&arena, &signature_core, &core_roots).is_empty());
     eprintln!(
         "  Void+Acc+Nat+Le+Sum decls: {:>7} steps | {:>5} terms | {:>7.2} ms | 0 assumptions",
         core_steps,
@@ -768,7 +776,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 2. pred : Nat -> Nat
-    let pred_decl = {
+    let pred_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
@@ -784,7 +792,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 3. le_trans : Π(a b c : Nat). Le a b -> Le b c -> Le a c
-    let le_trans_decl = {
+    let le_trans_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let le = b.constant_without_levels(c.le);
@@ -795,15 +803,15 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 b.pi("c", nat, |b| {
                     let a = b.bound_variable("a");
                     let bv = b.bound_variable("b");
-                    let cv = b.bound_variable("c");
+                    let third_argument = b.bound_variable("c");
                     let le_ab = b.apps(le, &[a, bv]);
-                    let le_bc = b.apps(le, &[bv, cv]);
+                    let le_bc = b.apps(le, &[bv, third_argument]);
                     b.pi("_hab", le_ab, |b| {
                         let le_bc = shift(b.arena, le_bc, 0, 1);
                         b.pi("_hbc", le_bc, |b| {
                             let a = b.bound_variable("a");
-                            let cv = b.bound_variable("c");
-                            b.apps(le, &[a, cv])
+                            let third_argument = b.bound_variable("c");
+                            b.apps(le, &[a, third_argument])
                         })
                     })
                 })
@@ -814,9 +822,9 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 b.lam("c", nat, |b| {
                     let a = b.bound_variable("a");
                     let bv = b.bound_variable("b");
-                    let cv = b.bound_variable("c");
+                    let third_argument = b.bound_variable("c");
                     let le_ab = b.apps(le, &[a, bv]);
-                    let le_bc = b.apps(le, &[bv, cv]);
+                    let le_bc = b.apps(le, &[bv, third_argument]);
                     b.lam("hab", le_ab, |b| {
                         let le_bc = shift(b.arena, le_bc, 0, 1);
                         b.lam("hbc", le_bc, |b| {
@@ -848,9 +856,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                     })
                                 })
                             });
-                            let cv = b.bound_variable("c");
+                            let third_argument = b.bound_variable("c");
                             let hbc = b.bound_variable("hbc");
-                            b.apps(le_rec, &[bv, motive, minor_refl, minor_step, cv, hbc])
+                            b.apps(
+                                le_rec,
+                                &[bv, motive, minor_refl, minor_step, third_argument, hbc],
+                            )
                         })
                     })
                 })
@@ -860,14 +871,14 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 4. le_pred_self : Π(m : Nat). Le (pred m) m
-    let le_pred_self_decl = {
+    let le_pred_self_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let le = b.constant_without_levels(c.le);
         let le_refl = b.constant_without_levels(c.le_refl);
         let le_step = b.constant_without_levels(c.le_step);
-        let pred = b.constant_without_levels(pred_decl);
+        let pred = b.constant_without_levels(pred_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let ty = b.pi("m", nat, |b| {
             let m = b.bound_variable("m");
@@ -898,15 +909,15 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 5. pred_le : Π(a b : Nat). Le a b -> Le (pred a) (pred b)
-    let pred_le_decl = {
+    let pred_le_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let le = b.constant_without_levels(c.le);
         let le_refl = b.constant_without_levels(c.le_refl);
         let le_rec = b.constant_with_levels(c.le_rec, vec![Level::Constant(0)]);
-        let pred = b.constant_without_levels(pred_decl);
-        let le_trans = b.constant_without_levels(le_trans_decl);
-        let le_pred_self = b.constant_without_levels(le_pred_self_decl);
+        let pred = b.constant_without_levels(pred_declaration);
+        let le_trans = b.constant_without_levels(le_trans_declaration);
+        let le_pred_self = b.constant_without_levels(le_pred_self_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let a = b.bound_variable("a");
@@ -973,7 +984,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 6. is_zero_empty : Nat -> Type 0 (Zero => Void, Succ _ => Two)
-    let is_zero_empty_decl = {
+    let is_zero_empty_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let t0 = b.type_at_level(0);
@@ -991,14 +1002,14 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 7. no_lt_zero : Π(y : Nat). Le (Succ y) Zero -> Void
-    let no_lt_zero_decl = {
+    let no_lt_zero_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let succ = b.constant_without_levels(c.succ);
         let le = b.constant_without_levels(c.le);
         let le_rec = b.constant_with_levels(c.le_rec, vec![Level::Constant(0)]);
-        let ize = b.constant_without_levels(is_zero_empty_decl);
+        let ize = b.constant_without_levels(is_zero_empty_declaration);
         let void = b.constant_without_levels(c.void);
         let two_zero = b.two_zero();
         let ty = b.pi("y", nat, |b| {
@@ -1044,7 +1055,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 8. wf_aux : Π(n : Nat) (y : Nat). lt y n -> Acc<0,0> Nat lt y
-    let wf_aux_decl = {
+    let wf_aux_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let succ = b.constant_without_levels(c.succ);
@@ -1053,9 +1064,9 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
             b.constant_with_levels(c.acc_intro, vec![Level::Constant(0), Level::Constant(0)]);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let lt = b.constant_without_levels(lt_decl);
-        let le_trans = b.constant_without_levels(le_trans_decl);
-        let pred_le = b.constant_without_levels(pred_le_decl);
-        let no_lt_zero = b.constant_without_levels(no_lt_zero_decl);
+        let le_trans = b.constant_without_levels(le_trans_declaration);
+        let pred_le = b.constant_without_levels(pred_le_declaration);
+        let no_lt_zero = b.constant_without_levels(no_lt_zero_declaration);
 
         let ty = b.pi("n", nat, |b| {
             b.pi("y", nat, |b| {
@@ -1142,14 +1153,14 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 9. nat_wf : Π(n : Nat). Acc<0,0> Nat lt n
-    let nat_wf_decl = {
+    let nat_wf_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let lt = b.constant_without_levels(lt_decl);
         let acc00 = b.constant_with_levels(c.acc, vec![Level::Constant(0), Level::Constant(0)]);
         let intro00 =
             b.constant_with_levels(c.acc_intro, vec![Level::Constant(0), Level::Constant(0)]);
-        let wf_aux = b.constant_without_levels(wf_aux_decl);
+        let wf_aux = b.constant_without_levels(wf_aux_declaration);
         let ty = b.pi("n", nat, |b| {
             let n = b.bound_variable("n");
             b.apps(acc00, &[nat, lt, n])
@@ -1168,7 +1179,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     let wf_ms = t_wf.elapsed().as_secs_f64() * 1000.0;
     let wf_steps = WF_BUDGET - b_wf.remaining();
     let nat_wf_c = arena.insert(Term::Constant {
-        declaration: nat_wf_decl,
+        declaration: nat_wf_declaration,
         levels: Vec::new(),
     });
     assert!(judgment_assumption_closure(&arena, &sig_wf, &[nat_wf_c]).is_empty());
@@ -1182,7 +1193,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
 
     // --- Step C: Arithmetic (`plus`, `mul`, `sub`), `lt_dec`, and lemmas ---
     // 10. plus : Nat -> Nat -> Nat
-    let plus_decl = {
+    let plus_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let succ = b.constant_without_levels(c.succ);
@@ -1206,11 +1217,11 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 11. mul : Nat -> Nat -> Nat (mul Zero b = Zero, mul (Succ q) b = plus b (mul q b))
-    let mul_decl = {
+    let mul_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
-        let plus = b.constant_without_levels(plus_decl);
+        let plus = b.constant_without_levels(plus_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let ty = b.pi("_", nat, |b| b.arrow(nat, nat));
         let body = b.lam("a", nat, |b| {
@@ -1234,7 +1245,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     //     sub Zero _ = Zero
     //     sub (Succ a') Zero = Succ a'
     //     sub (Succ a') (Succ b') = sub a' b'
-    let sub_decl = {
+    let sub_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
@@ -1270,7 +1281,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 13. le_zero : Π(n : Nat). Le Zero n
-    let le_zero_decl = {
+    let le_zero_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
@@ -1304,7 +1315,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 14. le_succ_mono : Π(a b : Nat). Le a b -> Le (Succ a) (Succ b)
-    let le_succ_mono_decl = {
+    let le_succ_mono_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let succ = b.constant_without_levels(c.succ);
@@ -1377,7 +1388,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 15. lt_dec : Π(a b : Nat). Sum<0,0> (lt a b) (Le b a)
-    let lt_dec_decl = {
+    let lt_dec_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
@@ -1385,8 +1396,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         let le = b.constant_without_levels(c.le);
         let le_refl = b.constant_without_levels(c.le_refl);
         let lt = b.constant_without_levels(lt_decl);
-        let le_zero = b.constant_without_levels(le_zero_decl);
-        let le_succ_mono = b.constant_without_levels(le_succ_mono_decl);
+        let le_zero = b.constant_without_levels(le_zero_declaration);
+        let le_succ_mono = b.constant_without_levels(le_succ_mono_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let sum00 = b.constant_with_levels(c.sum, vec![Level::Constant(0), Level::Constant(0)]);
         let inl00 = b.constant_with_levels(c.inl, vec![Level::Constant(0), Level::Constant(0)]);
@@ -1535,12 +1546,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 16. sub_zero : Π(a : Nat). Id Nat (sub a Zero) a
-    let sub_zero_decl = {
+    let sub_zero_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let succ = b.constant_without_levels(c.succ);
-        let sub = b.constant_without_levels(sub_decl);
+        let sub = b.constant_without_levels(sub_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let ty = b.pi("a", nat, |b| {
             let a = b.bound_variable("a");
@@ -1571,7 +1582,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 17. sub_le : Π(a b : Nat). Le (sub a b) a
-    let sub_le_decl = {
+    let sub_le_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
@@ -1579,7 +1590,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         let le = b.constant_without_levels(c.le);
         let le_refl = b.constant_without_levels(c.le_refl);
         let le_step = b.constant_without_levels(c.le_step);
-        let sub = b.constant_without_levels(sub_decl);
+        let sub = b.constant_without_levels(sub_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
@@ -1645,17 +1656,17 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 18. sub_lt : Π(a b : Nat). lt Zero b -> Le b a -> lt (sub a b) a
-    let sub_lt_decl = {
+    let sub_lt_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let succ = b.constant_without_levels(c.succ);
         let le = b.constant_without_levels(c.le);
         let lt = b.constant_without_levels(lt_decl);
-        let sub = b.constant_without_levels(sub_decl);
-        let sub_le = b.constant_without_levels(sub_le_decl);
-        let le_succ_mono = b.constant_without_levels(le_succ_mono_decl);
-        let no_lt_zero = b.constant_without_levels(no_lt_zero_decl);
+        let sub = b.constant_without_levels(sub_declaration);
+        let sub_le = b.constant_without_levels(sub_le_declaration);
+        let le_succ_mono = b.constant_without_levels(le_succ_mono_declaration);
+        let no_lt_zero = b.constant_without_levels(no_lt_zero_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
 
         let ty = b.pi("a", nat, |b| {
@@ -1665,8 +1676,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 b.pi("_hb", hb_ty, |b| {
                     let a = b.bound_variable("a");
                     let bv = b.bound_variable("b");
-                    let hle_ty = b.apps(le, &[bv, a]);
-                    b.pi("_hle", hle_ty, |b| {
+                    let hle_type = b.apps(le, &[bv, a]);
+                    b.pi("_hle", hle_type, |b| {
                         let a = b.bound_variable("a");
                         let bv = b.bound_variable("b");
                         let sab = b.apps(sub, &[a, bv]);
@@ -1685,8 +1696,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     b.pi("_hb", hb_ty, |b| {
                         let a = b.bound_variable("a");
                         let y = b.bound_variable("y");
-                        let hle_ty = b.apps(le, &[y, a]);
-                        b.pi("_hle", hle_ty, |b| {
+                        let hle_type = b.apps(le, &[y, a]);
+                        b.pi("_hle", hle_type, |b| {
                             let a = b.bound_variable("a");
                             let y = b.bound_variable("y");
                             let say = b.apps(sub, &[a, y]);
@@ -1697,8 +1708,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 let lt_00 = b.apps(lt, &[zero, zero]);
                 let base_b = b.lam("hb", lt_00, |b| {
                     let a = b.bound_variable("a");
-                    let hle_ty = b.apps(le, &[zero, a]);
-                    b.lam("_hle", hle_ty, |b| {
+                    let hle_type = b.apps(le, &[zero, a]);
+                    b.lam("_hle", hle_type, |b| {
                         let a = b.bound_variable("a");
                         let sa0 = b.apps(sub, &[a, zero]);
                         let goal = b.apps(lt, &[sa0, a]);
@@ -1714,8 +1725,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                         b.pi("_hb", hb_ty, |b| {
                             let a = b.bound_variable("a");
                             let b_p = b.bound_variable("b'");
-                            let hle_ty = b.apps(le, &[b_p, a]);
-                            b.pi("_hle", hle_ty, |b| {
+                            let hle_type = b.apps(le, &[b_p, a]);
+                            b.pi("_hle", hle_type, |b| {
                                 let a = b.bound_variable("a");
                                 let b_p = b.bound_variable("b'");
                                 let sab = b.apps(sub, &[a, b_p]);
@@ -1733,8 +1744,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                 let b_p = b.bound_variable("b'");
                                 let sb_p = b.apps(succ, &[b_p]);
                                 let x = b.bound_variable("x");
-                                let hle_ty = b.apps(le, &[sb_p, x]);
-                                b.pi("_hle", hle_ty, |b| {
+                                let hle_type = b.apps(le, &[sb_p, x]);
+                                b.pi("_hle", hle_type, |b| {
                                     let b_p = b.bound_variable("b'");
                                     let sb_p = b.apps(succ, &[b_p]);
                                     let x = b.bound_variable("x");
@@ -1759,8 +1770,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                     let b_p = b.bound_variable("b'");
                                     let sb_p = b.apps(succ, &[b_p]);
                                     let a_p = b.bound_variable("a'");
-                                    let hle_ty = b.apps(le, &[sb_p, a_p]);
-                                    b.pi("_hle", hle_ty, |b| {
+                                    let hle_type = b.apps(le, &[sb_p, a_p]);
+                                    b.pi("_hle", hle_type, |b| {
                                         let b_p = b.bound_variable("b'");
                                         let sb_p = b.apps(succ, &[b_p]);
                                         let a_p = b.bound_variable("a'");
@@ -1773,8 +1784,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                     let sb_p = b.apps(succ, &[b_p]);
                                     let a_p = b.bound_variable("a'");
                                     let sa_p = b.apps(succ, &[a_p]);
-                                    let hle_ty = b.apps(le, &[sb_p, sa_p]);
-                                    b.lam("_hle", hle_ty, |b| {
+                                    let hle_type = b.apps(le, &[sb_p, sa_p]);
+                                    b.lam("_hle", hle_type, |b| {
                                         let a_p = b.bound_variable("a'");
                                         let b_p = b.bound_variable("b'");
                                         let sab = b.apps(sub, &[a_p, b_p]);
@@ -1796,23 +1807,23 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 19. plus_assoc : Π(a b c : Nat). Id Nat (plus (plus a b) c) (plus a (plus b c))
-    let plus_assoc_decl = {
+    let plus_assoc_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let succ = b.constant_without_levels(c.succ);
-        let plus = b.constant_without_levels(plus_decl);
+        let plus = b.constant_without_levels(plus_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 b.pi("c", nat, |b| {
                     let a = b.bound_variable("a");
                     let bv = b.bound_variable("b");
-                    let cv = b.bound_variable("c");
+                    let third_argument = b.bound_variable("c");
                     let ab = b.apps(plus, &[a, bv]);
-                    let lhs = b.apps(plus, &[ab, cv]);
-                    let bc = b.apps(plus, &[bv, cv]);
-                    let rhs = b.apps(plus, &[a, bc]);
-                    b.id(nat, lhs, rhs)
+                    let left_term = b.apps(plus, &[ab, third_argument]);
+                    let bc = b.apps(plus, &[bv, third_argument]);
+                    let right_term = b.apps(plus, &[a, bc]);
+                    b.id(nat, left_term, right_term)
                 })
             })
         });
@@ -1822,20 +1833,20 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     b.pi("c", nat, |b| {
                         let x = b.bound_variable("x");
                         let bv = b.bound_variable("b");
-                        let cv = b.bound_variable("c");
+                        let third_argument = b.bound_variable("c");
                         let xb = b.apps(plus, &[x, bv]);
-                        let lhs = b.apps(plus, &[xb, cv]);
-                        let bc = b.apps(plus, &[bv, cv]);
-                        let rhs = b.apps(plus, &[x, bc]);
-                        b.id(nat, lhs, rhs)
+                        let left_term = b.apps(plus, &[xb, third_argument]);
+                        let bc = b.apps(plus, &[bv, third_argument]);
+                        let right_term = b.apps(plus, &[x, bc]);
+                        b.id(nat, left_term, right_term)
                     })
                 })
             });
             let base = b.lam("b", nat, |b| {
                 b.lam("c", nat, |b| {
                     let bv = b.bound_variable("b");
-                    let cv = b.bound_variable("c");
-                    let bc = b.apps(plus, &[bv, cv]);
+                    let third_argument = b.bound_variable("c");
+                    let bc = b.apps(plus, &[bv, third_argument]);
                     b.refl(nat, bc)
                 })
             });
@@ -1844,12 +1855,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     b.pi("c", nat, |b| {
                         let k = b.bound_variable("k");
                         let bv = b.bound_variable("b");
-                        let cv = b.bound_variable("c");
+                        let third_argument = b.bound_variable("c");
                         let kb = b.apps(plus, &[k, bv]);
-                        let lhs = b.apps(plus, &[kb, cv]);
-                        let bc = b.apps(plus, &[bv, cv]);
-                        let rhs = b.apps(plus, &[k, bc]);
-                        b.id(nat, lhs, rhs)
+                        let left_term = b.apps(plus, &[kb, third_argument]);
+                        let bc = b.apps(plus, &[bv, third_argument]);
+                        let right_term = b.apps(plus, &[k, bc]);
+                        b.id(nat, left_term, right_term)
                     })
                 });
                 b.lam("ih", ih_ty, |b| {
@@ -1857,13 +1868,13 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                         b.lam("c", nat, |b| {
                             let k = b.bound_variable("k");
                             let bv = b.bound_variable("b");
-                            let cv = b.bound_variable("c");
+                            let third_argument = b.bound_variable("c");
                             let ih = b.bound_variable("ih");
                             let kb = b.apps(plus, &[k, bv]);
-                            let from = b.apps(plus, &[kb, cv]);
-                            let bc = b.apps(plus, &[bv, cv]);
+                            let from = b.apps(plus, &[kb, third_argument]);
+                            let bc = b.apps(plus, &[bv, third_argument]);
                             let to = b.apps(plus, &[k, bc]);
-                            let ih_bc = b.apps(ih, &[bv, cv]);
+                            let ih_bc = b.apps(ih, &[bv, third_argument]);
                             b.cong(nat, nat, succ, from, to, ih_bc)
                         })
                     })
@@ -1876,17 +1887,17 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 20. add_sub_cancel : Π(b a : Nat). Le b a -> Id Nat (plus b (sub a b)) a
-    let add_sub_cancel_decl = {
+    let add_sub_cancel_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let succ = b.constant_without_levels(c.succ);
         let le = b.constant_without_levels(c.le);
-        let plus = b.constant_without_levels(plus_decl);
-        let sub = b.constant_without_levels(sub_decl);
-        let sub_zero = b.constant_without_levels(sub_zero_decl);
-        let pred_le = b.constant_without_levels(pred_le_decl);
-        let no_lt_zero = b.constant_without_levels(no_lt_zero_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let sub = b.constant_without_levels(sub_declaration);
+        let sub_zero = b.constant_without_levels(sub_zero_declaration);
+        let pred_le = b.constant_without_levels(pred_le_declaration);
+        let no_lt_zero = b.constant_without_levels(no_lt_zero_declaration);
         let nat_rec = b.constant_with_levels(c.nat_rec, vec![Level::Constant(0)]);
 
         let ty = b.pi("b", nat, |b| {
@@ -1898,8 +1909,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     let bv = b.bound_variable("b");
                     let a = b.bound_variable("a");
                     let sab = b.apps(sub, &[a, bv]);
-                    let lhs = b.apps(plus, &[bv, sab]);
-                    b.id(nat, lhs, a)
+                    let left_term = b.apps(plus, &[bv, sab]);
+                    b.id(nat, left_term, a)
                 })
             })
         });
@@ -1914,8 +1925,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                         let y = b.bound_variable("y");
                         let a = b.bound_variable("a");
                         let say = b.apps(sub, &[a, y]);
-                        let lhs = b.apps(plus, &[y, say]);
-                        b.id(nat, lhs, a)
+                        let left_term = b.apps(plus, &[y, say]);
+                        b.id(nat, left_term, a)
                     })
                 })
             });
@@ -1936,8 +1947,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                         let b_p = b.bound_variable("b'");
                         let a = b.bound_variable("a");
                         let sab = b.apps(sub, &[a, b_p]);
-                        let lhs = b.apps(plus, &[b_p, sab]);
-                        b.id(nat, lhs, a)
+                        let left_term = b.apps(plus, &[b_p, sab]);
+                        b.id(nat, left_term, a)
                     })
                 });
                 b.lam("ih_b", ih_b_ty, |b| {
@@ -1952,8 +1963,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                 let sb_p = b.apps(succ, &[b_p]);
                                 let x = b.bound_variable("x");
                                 let sxs = b.apps(sub, &[x, sb_p]);
-                                let lhs = b.apps(plus, &[sb_p, sxs]);
-                                b.id(nat, lhs, x)
+                                let left_term = b.apps(plus, &[sb_p, sxs]);
+                                b.id(nat, left_term, x)
                             })
                         });
                         let b_p = b.bound_variable("b'");
@@ -1963,8 +1974,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let b_p = b.bound_variable("b'");
                             let sb_p = b.apps(succ, &[b_p]);
                             let s0s = b.apps(sub, &[zero, sb_p]);
-                            let lhs = b.apps(plus, &[sb_p, s0s]);
-                            let goal = b.id(nat, lhs, zero);
+                            let left_term = b.apps(plus, &[sb_p, s0s]);
+                            let goal = b.id(nat, left_term, zero);
                             let h = b.bound_variable("h");
                             let absurd = b.apps(no_lt_zero, &[b_p, h]);
                             b.eliminate_void(c, goal, absurd)
@@ -1980,8 +1991,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                     let sb_p = b.apps(succ, &[b_p]);
                                     let a_p = b.bound_variable("a'");
                                     let sas = b.apps(sub, &[a_p, sb_p]);
-                                    let lhs = b.apps(plus, &[sb_p, sas]);
-                                    b.id(nat, lhs, a_p)
+                                    let left_term = b.apps(plus, &[sb_p, sas]);
+                                    b.id(nat, left_term, a_p)
                                 })
                             };
                             b.lam("_ih_a", ih_a_ty, |b| {
@@ -2027,8 +2038,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
             let mut b = NamedTermBuilder::new(&mut arena);
             let nat = b.constant_without_levels(c.nat);
             let t0 = b.type_at_level(0);
-            let plus = b.constant_without_levels(plus_decl);
-            let mul = b.constant_without_levels(mul_decl);
+            let plus = b.constant_without_levels(plus_declaration);
+            let mul = b.constant_without_levels(mul_declaration);
             let lt = b.constant_without_levels(lt_decl);
             let dm = b.constant_without_levels(dm_base);
 
@@ -2042,8 +2053,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let q = b.bound_variable("q");
                             let r = b.bound_variable("r");
                             let qb = b.apps(mul, &[q, bv]);
-                            let lhs = b.apps(plus, &[qb, r]);
-                            let eq_ty = b.id(nat, lhs, a);
+                            let left_term = b.apps(plus, &[qb, r]);
+                            let eq_ty = b.id(nat, left_term, a);
                             b.pi("_eq", eq_ty, |b| {
                                 let r = b.bound_variable("r");
                                 let bv = b.bound_variable("b");
@@ -2071,11 +2082,11 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     }
 
     // Projections `dm_q`, `dm_r`, `dm_eq`, `dm_lt`:
-    let dm_q_decl = {
+    let dm_q_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
         let lt = b.constant_without_levels(lt_decl);
         let dm = b.constant_without_levels(dm_base);
         let dm_rec0 = b.constant_with_levels(dm_rec, vec![Level::Constant(0)]);
@@ -2105,8 +2116,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let q = b.bound_variable("q");
                             let r = b.bound_variable("r");
                             let qb = b.apps(mul, &[q, bv]);
-                            let lhs = b.apps(plus, &[qb, r]);
-                            let eq_ty = b.id(nat, lhs, a);
+                            let left_term = b.apps(plus, &[qb, r]);
+                            let eq_ty = b.id(nat, left_term, a);
                             b.lam("_eq", eq_ty, |b| {
                                 let r = b.bound_variable("r");
                                 let bv = b.bound_variable("b");
@@ -2122,11 +2133,11 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         push_def(&mut decls, ty, body)
     };
 
-    let dm_r_decl = {
+    let dm_r_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
         let lt = b.constant_without_levels(lt_decl);
         let dm = b.constant_without_levels(dm_base);
         let dm_rec0 = b.constant_with_levels(dm_rec, vec![Level::Constant(0)]);
@@ -2156,8 +2167,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let q = b.bound_variable("q");
                             let r = b.bound_variable("r");
                             let qb = b.apps(mul, &[q, bv]);
-                            let lhs = b.apps(plus, &[qb, r]);
-                            let eq_ty = b.id(nat, lhs, a);
+                            let left_term = b.apps(plus, &[qb, r]);
+                            let eq_ty = b.id(nat, left_term, a);
                             b.lam("_eq", eq_ty, |b| {
                                 let r = b.bound_variable("r");
                                 let bv = b.bound_variable("b");
@@ -2173,16 +2184,16 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         push_def(&mut decls, ty, body)
     };
 
-    let dm_eq_decl = {
+    let dm_eq_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
         let lt = b.constant_without_levels(lt_decl);
         let dm = b.constant_without_levels(dm_base);
         let dm_rec0 = b.constant_with_levels(dm_rec, vec![Level::Constant(0)]);
-        let dm_q = b.constant_without_levels(dm_q_decl);
-        let dm_r = b.constant_without_levels(dm_r_decl);
+        let dm_q = b.constant_without_levels(dm_q_declaration);
+        let dm_r = b.constant_without_levels(dm_r_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let a = b.bound_variable("a");
@@ -2195,8 +2206,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     let q = b.apps(dm_q, &[a, bv, d]);
                     let r = b.apps(dm_r, &[a, bv, d]);
                     let qb = b.apps(mul, &[q, bv]);
-                    let lhs = b.apps(plus, &[qb, r]);
-                    b.id(nat, lhs, a)
+                    let left_term = b.apps(plus, &[qb, r]);
+                    b.id(nat, left_term, a)
                 })
             })
         });
@@ -2217,8 +2228,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                         let q = b.apps(dm_q, &[a, bv, x]);
                         let r = b.apps(dm_r, &[a, bv, x]);
                         let qb = b.apps(mul, &[q, bv]);
-                        let lhs = b.apps(plus, &[qb, r]);
-                        b.id(nat, lhs, a)
+                        let left_term = b.apps(plus, &[qb, r]);
+                        b.id(nat, left_term, a)
                     });
                     let minor = b.lam("q", nat, |b| {
                         b.lam("r", nat, |b| {
@@ -2227,8 +2238,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let q = b.bound_variable("q");
                             let r = b.bound_variable("r");
                             let qb = b.apps(mul, &[q, bv]);
-                            let lhs = b.apps(plus, &[qb, r]);
-                            let eq_ty = b.id(nat, lhs, a);
+                            let left_term = b.apps(plus, &[qb, r]);
+                            let eq_ty = b.id(nat, left_term, a);
                             b.lam("eq", eq_ty, |b| {
                                 let r = b.bound_variable("r");
                                 let bv = b.bound_variable("b");
@@ -2244,15 +2255,15 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         push_def(&mut decls, ty, body)
     };
 
-    let dm_lt_decl = {
+    let dm_lt_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
         let lt = b.constant_without_levels(lt_decl);
         let dm = b.constant_without_levels(dm_base);
         let dm_rec0 = b.constant_with_levels(dm_rec, vec![Level::Constant(0)]);
-        let dm_r = b.constant_without_levels(dm_r_decl);
+        let dm_r = b.constant_without_levels(dm_r_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let a = b.bound_variable("a");
@@ -2291,8 +2302,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                             let q = b.bound_variable("q");
                             let r = b.bound_variable("r");
                             let qb = b.apps(mul, &[q, bv]);
-                            let lhs = b.apps(plus, &[qb, r]);
-                            let eq_ty = b.id(nat, lhs, a);
+                            let left_term = b.apps(plus, &[qb, r]);
+                            let eq_ty = b.id(nat, left_term, a);
                             b.lam("_eq", eq_ty, |b| {
                                 let r = b.bound_variable("r");
                                 let bv = b.bound_variable("b");
@@ -2309,21 +2320,21 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 21. div_mod_spec : Π(a b : Nat). lt Zero b -> DivModResult a b
-    let div_mod_spec_decl = {
+    let div_mod_spec_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let succ = b.constant_without_levels(c.succ);
         let le = b.constant_without_levels(c.le);
         let lt = b.constant_without_levels(lt_decl);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
-        let sub = b.constant_without_levels(sub_decl);
-        let lt_dec = b.constant_without_levels(lt_dec_decl);
-        let sub_lt = b.constant_without_levels(sub_lt_decl);
-        let plus_assoc = b.constant_without_levels(plus_assoc_decl);
-        let add_sub_cancel = b.constant_without_levels(add_sub_cancel_decl);
-        let nat_wf = b.constant_without_levels(nat_wf_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
+        let sub = b.constant_without_levels(sub_declaration);
+        let lt_dec = b.constant_without_levels(lt_dec_declaration);
+        let sub_lt = b.constant_without_levels(sub_lt_declaration);
+        let plus_assoc = b.constant_without_levels(plus_assoc_declaration);
+        let add_sub_cancel = b.constant_without_levels(add_sub_cancel_declaration);
+        let nat_wf = b.constant_without_levels(nat_wf_declaration);
         let dm = b.constant_without_levels(dm_base);
         let mk_dm = b.constant_without_levels(dm_ctor);
         let dm_rec0 = b.constant_with_levels(dm_rec, vec![Level::Constant(0)]);
@@ -2392,9 +2403,10 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                 let dom_l = b.apps(lt, &[x, bv]);
                                 let dom_r = b.apps(le, &[bv, x]);
                                 let sum_dom = b.apps(sum00, &[dom_l, dom_r]);
-                                let res_ty = b.apps(dm, &[x, bv]);
-                                let sum_motive =
-                                    b.lam("_", sum_dom, |b| shift(b.arena, res_ty, 0, 1));
+                                let division_result_type = b.apps(dm, &[x, bv]);
+                                let sum_motive = b.lam("_", sum_dom, |b| {
+                                    shift(b.arena, division_result_type, 0, 1)
+                                });
 
                                 // Branch 1: x < b  =>  mk_div_mod x b Zero x (refl x) h_lt
                                 let minor_l = b.lam("h_lt", dom_l, |b| {
@@ -2432,12 +2444,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                             let r_p = b.bound_variable("r'");
                                             let qb = b.apps(mul, &[q_p, bv]);
                                             let qbr = b.apps(plus, &[qb, r_p]);
-                                            let eq_p_ty = b.id(nat, qbr, sxb);
-                                            b.lam("eq'", eq_p_ty, |b| {
+                                            let eq_p_type = b.id(nat, qbr, sxb);
+                                            b.lam("eq'", eq_p_type, |b| {
                                                 let r_p = b.bound_variable("r'");
                                                 let bv = b.bound_variable("b");
-                                                let r_lt_ty = b.apps(lt, &[r_p, bv]);
-                                                b.lam("r_lt", r_lt_ty, |b| {
+                                                let r_lt_type = b.apps(lt, &[r_p, bv]);
+                                                b.lam("r_lt", r_lt_type, |b| {
                                                     let x = b.bound_variable("x");
                                                     let bv = b.bound_variable("b");
                                                     let sxb = b.apps(sub, &[x, bv]);
@@ -2460,16 +2472,29 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                                                         let k = b.bound_variable("k");
                                                         b.apps(plus, &[bv, k])
                                                     });
-                                                    let t2 = b.apps(plus, &[bv, sxb]);
-                                                    let eq2 =
+                                                    let multi_argument_application_2 =
+                                                        b.apps(plus, &[bv, sxb]);
+                                                    let congruence_proof_2 =
                                                         b.cong(nat, nat, add_b, qbr, sxb, eq_p);
-                                                    let eq3 =
+                                                    let multi_argument_application_3 =
                                                         b.apps(add_sub_cancel, &[bv, x, h_le]);
 
-                                                    let eq12 =
-                                                        b.id_trans(nat, t0, t1, t2, eq1, eq2);
-                                                    let eq_all =
-                                                        b.id_trans(nat, t0, t2, x, eq12, eq3);
+                                                    let eq12 = b.id_trans(
+                                                        nat,
+                                                        t0,
+                                                        t1,
+                                                        multi_argument_application_2,
+                                                        eq1,
+                                                        congruence_proof_2,
+                                                    );
+                                                    let eq_all = b.id_trans(
+                                                        nat,
+                                                        t0,
+                                                        multi_argument_application_2,
+                                                        x,
+                                                        eq12,
+                                                        multi_argument_application_3,
+                                                    );
 
                                                     let sq_p = b.apps(succ, &[q_p]);
                                                     b.apps(mk_dm, &[x, bv, sq_p, r_p, eq_all, r_lt])
@@ -2499,13 +2524,13 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 22. div : Π(a b : Nat). lt Zero b -> Nat
-    let div_decl = {
+    let div_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let lt = b.constant_without_levels(lt_decl);
-        let spec = b.constant_without_levels(div_mod_spec_decl);
-        let dm_q = b.constant_without_levels(dm_q_decl);
+        let spec = b.constant_without_levels(div_mod_spec_declaration);
+        let dm_q = b.constant_without_levels(dm_q_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let bv = b.bound_variable("b");
@@ -2530,13 +2555,13 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 23. mod : Π(a b : Nat). lt Zero b -> Nat
-    let mod_decl = {
+    let mod_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let lt = b.constant_without_levels(lt_decl);
-        let spec = b.constant_without_levels(div_mod_spec_decl);
-        let dm_r = b.constant_without_levels(dm_r_decl);
+        let spec = b.constant_without_levels(div_mod_spec_declaration);
+        let dm_r = b.constant_without_levels(dm_r_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let bv = b.bound_variable("b");
@@ -2562,17 +2587,17 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
 
     // 24. div_mod_identity : Π(a b : Nat) (hb : lt Zero b).
     //       Id Nat (plus (mul (div a b hb) b) (mod a b hb)) a
-    let div_mod_id_decl = {
+    let div_mod_id_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let lt = b.constant_without_levels(lt_decl);
-        let plus = b.constant_without_levels(plus_decl);
-        let mul = b.constant_without_levels(mul_decl);
-        let spec = b.constant_without_levels(div_mod_spec_decl);
-        let dm_eq = b.constant_without_levels(dm_eq_decl);
-        let div = b.constant_without_levels(div_decl);
-        let rem = b.constant_without_levels(mod_decl);
+        let plus = b.constant_without_levels(plus_declaration);
+        let mul = b.constant_without_levels(mul_declaration);
+        let spec = b.constant_without_levels(div_mod_spec_declaration);
+        let dm_eq = b.constant_without_levels(dm_eq_declaration);
+        let div = b.constant_without_levels(div_declaration);
+        let rem = b.constant_without_levels(mod_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let bv = b.bound_variable("b");
@@ -2584,8 +2609,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                     let q = b.apps(div, &[a, bv, hb]);
                     let r = b.apps(rem, &[a, bv, hb]);
                     let qb = b.apps(mul, &[q, bv]);
-                    let lhs = b.apps(plus, &[qb, r]);
-                    b.id(nat, lhs, a)
+                    let left_term = b.apps(plus, &[qb, r]);
+                    b.id(nat, left_term, a)
                 })
             })
         });
@@ -2606,14 +2631,14 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     };
 
     // 25. mod_lt : Π(a b : Nat) (hb : lt Zero b). lt (mod a b hb) b
-    let mod_lt_decl = {
+    let mod_lt_declaration = {
         let mut b = NamedTermBuilder::new(&mut arena);
         let nat = b.constant_without_levels(c.nat);
         let zero = b.constant_without_levels(c.zero);
         let lt = b.constant_without_levels(lt_decl);
-        let spec = b.constant_without_levels(div_mod_spec_decl);
-        let dm_lt = b.constant_without_levels(dm_lt_decl);
-        let rem = b.constant_without_levels(mod_decl);
+        let spec = b.constant_without_levels(div_mod_spec_declaration);
+        let dm_lt = b.constant_without_levels(dm_lt_declaration);
+        let rem = b.constant_without_levels(mod_declaration);
         let ty = b.pi("a", nat, |b| {
             b.pi("b", nat, |b| {
                 let bv = b.bound_variable("b");
@@ -2646,8 +2671,8 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     // Check full signature up through div/mod/div_mod_identity/mod_lt!
     let t_full = Instant::now();
     let mut b_full = Budget::new(WF_BUDGET);
-    let sig =
-        check_signature_with_attribution(&mut arena, &decls, &mut b_full).unwrap_or_else(|e| {
+    let signature = check_signature_with_attribution(&mut arena, &decls, &mut b_full)
+        .unwrap_or_else(|e| {
             panic!(
                 "check_signature failed at decl {}: {:?}\n  arena dump: {:?}",
                 e.declaration,
@@ -2665,23 +2690,23 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     let full_steps = WF_BUDGET - b_full.remaining();
 
     let div_c = arena.insert(Term::Constant {
-        declaration: div_decl,
+        declaration: div_declaration,
         levels: Vec::new(),
     });
     let mod_c = arena.insert(Term::Constant {
-        declaration: mod_decl,
+        declaration: mod_declaration,
         levels: Vec::new(),
     });
     let id_c = arena.insert(Term::Constant {
-        declaration: div_mod_id_decl,
+        declaration: div_mod_id_declaration,
         levels: Vec::new(),
     });
     let mod_lt_c = arena.insert(Term::Constant {
-        declaration: mod_lt_decl,
+        declaration: mod_lt_declaration,
         levels: Vec::new(),
     });
     assert!(
-        judgment_assumption_closure(&arena, &sig, &[div_c, mod_c, id_c, mod_lt_c]).is_empty(),
+        judgment_assumption_closure(&arena, &signature, &[div_c, mod_c, id_c, mod_lt_c]).is_empty(),
         "div, mod, div_mod_identity, and mod_lt must have 0 assumptions!"
     );
     eprintln!(
@@ -2693,15 +2718,15 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     );
 
     // Check `div_mod_identity` standalone via `check_type` as well for exact isolated measurement:
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
     {
-        let id_decl = &decls[div_mod_id_decl as usize];
+        let id_decl = &decls[div_mod_id_declaration as usize];
         let mut q_arena = arena.clone();
         let t0 = Instant::now();
         let mut type_check_budget = Budget::new(WF_BUDGET);
         check_type(
             &mut q_arena,
-            &ctx,
+            &context,
             id_decl.body.unwrap(),
             id_decl.ty,
             &mut type_check_budget,
@@ -2737,7 +2762,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         assert!(
             convertible(
                 &mut q_arena,
-                &ctx,
+                &context,
                 div_17_5,
                 n3,
                 nat,
@@ -2764,7 +2789,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         assert!(
             convertible(
                 &mut q_arena,
-                &ctx,
+                &context,
                 mod_17_5,
                 n2,
                 nat,
@@ -2798,7 +2823,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         assert!(
             convertible(
                 &mut q_arena,
-                &ctx,
+                &context,
                 div_29_7,
                 n4,
                 nat,
@@ -2809,7 +2834,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         assert!(
             convertible(
                 &mut q_arena,
-                &ctx,
+                &context,
                 mod_29_7,
                 n1,
                 nat,
@@ -2834,7 +2859,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     //     `Acc Nat (λ x y. Id Nat x y) Zero -> Empty`!
     {
         let mut q_arena = arena.clone();
-        let (no_acc_eq_zero_ty, no_acc_eq_zero_proof) = {
+        let (no_acc_eq_zero_type, no_acc_eq_zero_proof) = {
             let mut b = NamedTermBuilder::new(&mut q_arena);
             let t0 = b.type_at_level(0);
             let nat = b.constant_without_levels(c.nat);
@@ -2947,9 +2972,9 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         let mut type_check_budget = Budget::new(WF_BUDGET);
         check_type(
             &mut q_arena,
-            &ctx,
+            &context,
             no_acc_eq_zero_proof,
-            no_acc_eq_zero_ty,
+            no_acc_eq_zero_type,
             &mut type_check_budget,
         )
         .unwrap();
@@ -2962,7 +2987,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     // (2) Trying to build `Acc Nat (λ x y. Id Nat x y) Zero` directly without a decrease is refused.
     {
         let mut q_arena = arena.clone();
-        let (bad_ty, bad_term) = {
+        let (bad_type, bad_term) = {
             let mut b = NamedTermBuilder::new(&mut q_arena);
             let nat = b.constant_without_levels(c.nat);
             let zero = b.constant_without_levels(c.zero);
@@ -2978,7 +3003,7 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
             });
             let ty = b.apps(acc00, &[nat, eq_nat, zero]);
             // Bogus attempt: pass `λ y h. nat_wf y` (wrong relation: `lt` instead of `eq_nat`)
-            let nat_wf = b.constant_without_levels(nat_wf_decl);
+            let nat_wf = b.constant_without_levels(nat_wf_declaration);
             let bogus_f = b.lam("y", nat, |b| {
                 let y = b.bound_variable("y");
                 let eq_y0 = b.id(nat, y, zero);
@@ -2992,9 +3017,9 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         };
         let err = check_type(
             &mut q_arena,
-            &ctx,
+            &context,
             bad_term,
-            bad_ty,
+            bad_type,
             &mut Budget::new(WF_BUDGET),
         )
         .unwrap_err();
@@ -3005,12 +3030,12 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
     //     `lt x x` is required) is refused by typing!
     {
         let mut q_arena = arena.clone();
-        let (fn_ty, bad_rec) = {
+        let (function_type, bad_rec) = {
             let mut b = NamedTermBuilder::new(&mut q_arena);
             let nat = b.constant_without_levels(c.nat);
             let le_refl = b.constant_without_levels(c.le_refl);
             let lt = b.constant_without_levels(lt_decl);
-            let nat_wf = b.constant_without_levels(nat_wf_decl);
+            let nat_wf = b.constant_without_levels(nat_wf_declaration);
             let acc00 = b.constant_with_levels(c.acc, vec![Level::Constant(0), Level::Constant(0)]);
             let acc_rec000 = b.constant_with_levels(
                 c.acc_rec,
@@ -3057,9 +3082,9 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
         };
         let err = check_type(
             &mut q_arena,
-            &ctx,
+            &context,
             bad_rec,
-            fn_ty,
+            function_type,
             &mut Budget::new(WF_BUDGET),
         )
         .unwrap_err();

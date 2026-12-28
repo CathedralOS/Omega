@@ -804,11 +804,11 @@ pub(crate) fn declare<'a, 'b>(
                     cleanup_machine: cleanup.machine,
                     authorized_consumers: cleanup.authorized_consumers.to_vec(),
                 });
-        let nominal_decl = record.declaration_identity.declaration();
+        let nominal_declaration = record.declaration_identity.declaration();
         structural_types.push(StructuralTypeDeclaration {
             declaration_identity: if parameter {
                 identities.intern(&record.identity)
-            } else if let Some(decl) = nominal_decl {
+            } else if let Some(decl) = nominal_declaration {
                 identities.intern(decl)
             } else {
                 Default::default()

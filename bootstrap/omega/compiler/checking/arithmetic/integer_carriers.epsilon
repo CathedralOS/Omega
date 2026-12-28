@@ -161,15 +161,15 @@ machine omega_u64_add_upper(a: OmegaWordUpper, b: OmegaWordUpper) -> OmegaWordUp
         }
     }
     machine sum(a_low: i32, a_high: i32, b_low: i32, b_high: i32) {
-        let l0: i32 = (a_low & 65535) + (b_low & 65535);
-        let l1: i32 = ((a_low >> 16) & 65535) + ((b_low >> 16) & 65535) + (l0 >> 16);
-        let h0: i32 = (a_high & 65535) + (b_high & 65535) + (l1 >> 16);
-        let h1: i32 = ((a_high >> 16) & 65535) + ((b_high >> 16) & 65535) + (h0 >> 16);
-        transition (h1 >> 16) != 0 {
+        let low_word_lower_sum: i32 = (a_low & 65535) + (b_low & 65535);
+        let low_word_upper_sum: i32 = ((a_low >> 16) & 65535) + ((b_low >> 16) & 65535) + (low_word_lower_sum >> 16);
+        let high_word_lower_sum: i32 = (a_high & 65535) + (b_high & 65535) + (low_word_upper_sum >> 16);
+        let high_word_upper_sum: i32 = ((a_high >> 16) & 65535) + ((b_high >> 16) & 65535) + (high_word_lower_sum >> 16);
+        transition (high_word_upper_sum >> 16) != 0 {
             true -> OmegaWordUpper::Unbounded
             _ -> OmegaWordUpper::AtMost(
-                ((l1 & 65535) << 16) | (l0 & 65535),
-                ((h1 & 65535) << 16) | (h0 & 65535))
+                ((low_word_upper_sum & 65535) << 16) | (low_word_lower_sum & 65535),
+                ((high_word_upper_sum & 65535) << 16) | (high_word_lower_sum & 65535))
         }
     }
 }
@@ -319,18 +319,18 @@ machine omega_u64_sub_wide(value: OmegaWordUpper, sub_low: i32, sub_high: i32) -
         }
     }
     machine sub(low: i32, high: i32) {
-        let d0: i32 = (low & 65535) - (sub_low & 65535);
-        let b0: i32 = d0 < 0;
-        let r0: i32 = d0 + (b0 << 16);
-        let d1: i32 = ((low >> 16) & 65535) - ((sub_low >> 16) & 65535) - b0;
-        let b1: i32 = d1 < 0;
-        let r1: i32 = d1 + (b1 << 16);
-        let d2: i32 = (high & 65535) - (sub_high & 65535) - b1;
-        let b2: i32 = d2 < 0;
-        let r2: i32 = d2 + (b2 << 16);
-        let d3: i32 = ((high >> 16) & 65535) - ((sub_high >> 16) & 65535) - b2;
-        let r3: i32 = d3 & 65535;
-        return OmegaWordUpper::AtMost((r1 << 16) | r0, (r3 << 16) | r2);
+        let first_limb_difference: i32 = (low & 65535) - (sub_low & 65535);
+        let borrow_from_first_limb: i32 = first_limb_difference < 0;
+        let first_result_limb: i32 = first_limb_difference + (borrow_from_first_limb << 16);
+        let second_limb_difference: i32 = ((low >> 16) & 65535) - ((sub_low >> 16) & 65535) - borrow_from_first_limb;
+        let borrow_from_second_limb: i32 = second_limb_difference < 0;
+        let second_result_limb: i32 = second_limb_difference + (borrow_from_second_limb << 16);
+        let third_limb_difference: i32 = (high & 65535) - (sub_high & 65535) - borrow_from_second_limb;
+        let borrow_from_third_limb: i32 = third_limb_difference < 0;
+        let third_result_limb: i32 = third_limb_difference + (borrow_from_third_limb << 16);
+        let fourth_limb_difference: i32 = ((high >> 16) & 65535) - ((sub_high >> 16) & 65535) - borrow_from_third_limb;
+        let fourth_result_limb: i32 = fourth_limb_difference & 65535;
+        return OmegaWordUpper::AtMost((second_result_limb << 16) | first_result_limb, (fourth_result_limb << 16) | third_result_limb);
     }
 }
 

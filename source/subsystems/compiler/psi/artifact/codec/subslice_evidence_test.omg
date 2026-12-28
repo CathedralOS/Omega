@@ -286,8 +286,8 @@ public machine test_bounded_range_and_byte_subslice_evidence(
         ..
     };
     buffers.input.structural_type_count = 1;
-    let param_place: u64 = |publish|::push_parameter_place(@mutable buffers.input, 0, 1, |access|::ACCESS_SHARED_BORROW, false);
-    |fixtures|::require_ok(param_place == 1);
+    let parameter_place: u64 = |publish|::push_parameter_place(@mutable buffers.input, 0, 1, |access|::ACCESS_SHARED_BORROW, false);
+    |fixtures|::require_ok(parameter_place == 1);
     buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1, access: |access|::ACCESS_SHARED_BORROW, .. };
     buffers.input.struct_arg_count = 1;
     buffers.input.struct_ops[0] = |publish|::PublishedStructOp {

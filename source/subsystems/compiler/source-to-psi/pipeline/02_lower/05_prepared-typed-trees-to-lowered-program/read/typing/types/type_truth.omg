@@ -341,16 +341,16 @@ machine eval_one_tt_node(
                                     match node.left < position && node.right < position {
                                         false -> TRUTH_NONE,
                                         true -> {
-                                            let lt: u8 = results[node.left];
+                                            let less_than: u8 = results[node.left];
                                             let rt: u8 = results[node.right];
                                             match node.kind == TT_EXPR_EQ {
-                                                true -> combine_eq_truth(nodes, node_count, node.left, node.right, lt, rt),
+                                                true -> combine_eq_truth(nodes, node_count, node.left, node.right, less_than, rt),
                                                 false ->
                                                     match node.kind == TT_EXPR_AND {
-                                                        true -> truth_and(lt, rt),
+                                                        true -> truth_and(less_than, rt),
                                                         false ->
                                                             match node.kind == TT_EXPR_OR {
-                                                                true -> truth_or(lt, rt),
+                                                                true -> truth_or(less_than, rt),
                                                                 false -> TRUTH_NONE
                                                             }
                                                     }

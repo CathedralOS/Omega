@@ -46,9 +46,9 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl core.int))
         := (lam [x: bin_pos_type] {
-            let c0 = (lam [_a: bin_pos_type, ih: int_type] (call core.int_double, (var ih)));
-            let cx1 = (lam [_a: bin_pos_type, ih: int_type] (call core.int_odd, (var ih)));
-            (apply rec, (lam [_: bin_pos_type] int_type), (decl core.int_one), c0, cx1, (var x))
+            let lambda_term_0 = (lam [_a: bin_pos_type, ih: int_type] (call core.int_double, (var ih)));
+            let lambda_term_1 = (lam [_a: bin_pos_type, ih: int_type] (call core.int_odd, (var ih)));
+            (apply rec, (lam [_: bin_pos_type] int_type), (decl core.int_one), lambda_term_0, lambda_term_1, (var x))
         })
     }?;
 

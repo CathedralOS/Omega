@@ -412,14 +412,14 @@ mod tests {
         id: u32,
         kind: SelectedInstructionKind,
         key: register_model::RegisterConstraintKey,
-        regs: &[VirtualRegisterId],
+        registers: &[VirtualRegisterId],
         environment: &register_environment::ValidatedTargetRegisterEnvironment,
     ) -> SelectedInstruction {
         let row = environment.constraint(key).unwrap();
         let operands = row
             .operands
             .iter()
-            .zip(regs.iter())
+            .zip(registers.iter())
             .enumerate()
             .map(|(index, (row_op, &vreg))| SelectedOperand {
                 operand: index as u16,

@@ -1,5 +1,5 @@
 // Ported from:
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/windows_network.rs
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/windows_gui.rs
 //
@@ -79,12 +79,12 @@ machine bytes_equal_loop(
         false -> {
             match {
                 left.length - byte_index >= 8u64 ->
-                    match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                    match |byte_observation|::load_u64_le(left, byte_index) == |byte_observation|::load_u64_le(right, byte_index) {
                         true -> bytes_equal_loop(left, right, byte_index + 8u64),
                         false -> false
                     },
                 left.length - byte_index >= 4u64 ->
-                    match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                    match |byte_observation|::load_u32_le(left, byte_index) == |byte_observation|::load_u32_le(right, byte_index) {
                         true -> bytes_equal_loop(left, right, byte_index + 4u64),
                         false -> false
                     },
@@ -306,18 +306,18 @@ public machine windows_network_expected_scalar_param(
     operation: u8,
     param_index: u64
 ) -> u8 {
-    let is_sock_plus_one_i32: bool8 = operation == WINDOWS_NET_OP_CONNECT || operation == WINDOWS_NET_OP_BIND || operation == WINDOWS_NET_OP_LISTEN
+    let is_socket_plus_one_i32: bool8 = operation == WINDOWS_NET_OP_CONNECT || operation == WINDOWS_NET_OP_BIND || operation == WINDOWS_NET_OP_LISTEN
         || operation == WINDOWS_NET_OP_SHUTDOWN;
-    let is_sock_only: bool8 = operation == WINDOWS_NET_OP_ACCEPT || operation == WINDOWS_NET_OP_GETSOCKNAME || operation == WINDOWS_NET_OP_CLOSESOCKET;
-    let is_sock_plus_three_i32: bool8 = operation == WINDOWS_NET_OP_SETSOCKOPT || operation == WINDOWS_NET_OP_SENDTO;
-    let is_sock_plus_two_i32: bool8 = operation == WINDOWS_NET_OP_SEND || operation == WINDOWS_NET_OP_RECV || operation == WINDOWS_NET_OP_RECVFROM;
+    let is_socket_only: bool8 = operation == WINDOWS_NET_OP_ACCEPT || operation == WINDOWS_NET_OP_GETSOCKNAME || operation == WINDOWS_NET_OP_CLOSESOCKET;
+    let is_socket_plus_three_i32: bool8 = operation == WINDOWS_NET_OP_SETSOCKOPT || operation == WINDOWS_NET_OP_SENDTO;
+    let is_socket_plus_two_i32: bool8 = operation == WINDOWS_NET_OP_SEND || operation == WINDOWS_NET_OP_RECV || operation == WINDOWS_NET_OP_RECVFROM;
     transition {
         operation == WINDOWS_NET_OP_WSA_STARTUP && param_index == 0u64 -> WINDOWS_SCALAR_U16,
         operation == WINDOWS_NET_OP_SOCKET && param_index < 3u64 -> WINDOWS_SCALAR_I32,
-        (is_sock_plus_one_i32 || is_sock_only || is_sock_plus_three_i32 || is_sock_plus_two_i32) && param_index == 0u64 -> WINDOWS_SCALAR_U64,
-        is_sock_plus_one_i32 && param_index == 1u64 -> WINDOWS_SCALAR_I32,
-        is_sock_plus_three_i32 && param_index < 4u64 -> WINDOWS_SCALAR_I32,
-        is_sock_plus_two_i32 && param_index < 3u64 -> WINDOWS_SCALAR_I32,
+        (is_socket_plus_one_i32 || is_socket_only || is_socket_plus_three_i32 || is_socket_plus_two_i32) && param_index == 0u64 -> WINDOWS_SCALAR_U64,
+        is_socket_plus_one_i32 && param_index == 1u64 -> WINDOWS_SCALAR_I32,
+        is_socket_plus_three_i32 && param_index < 4u64 -> WINDOWS_SCALAR_I32,
+        is_socket_plus_two_i32 && param_index < 3u64 -> WINDOWS_SCALAR_I32,
         _ -> WINDOWS_SCALAR_NONE
     }
 }
@@ -432,8 +432,8 @@ machine verify_network_layouts_loop(
     let outcome: bool8 = match index >= observations.length {
         true -> true,
         false -> {
-            let req: StructuralLayoutRequirement = windows_network_layout_requirement(operation, index);
-            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[index]) {
+            let requirement: StructuralLayoutRequirement = windows_network_layout_requirement(operation, index);
+            match requirement.access != 0u8 && satisfies_structural_layout_requirement(requirement, observations[index]) {
                 true -> verify_network_layouts_loop(operation, observations, index + 1u64),
                 false -> false
             }
@@ -472,8 +472,8 @@ machine verify_gui_layouts_loop(
     let outcome: bool8 = match index >= observations.length {
         true -> true,
         false -> {
-            let req: StructuralLayoutRequirement = windows_gui_layout_requirement(operation, index);
-            match req.access != 0u8 && satisfies_structural_layout_requirement(req, observations[index]) {
+            let requirement: StructuralLayoutRequirement = windows_gui_layout_requirement(operation, index);
+            match requirement.access != 0u8 && satisfies_structural_layout_requirement(requirement, observations[index]) {
                 true -> verify_gui_layouts_loop(operation, observations, index + 1u64),
                 false -> false
             }
@@ -491,11 +491,11 @@ public machine admit_windows_network_import(
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
     let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
-    let op_entry: u8 = match input.is_pe_by_name {
+    let operation_entry: u8 = match input.is_pe_by_name {
         true -> select_windows_network_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_NET_OP_NONE
     };
-    let outcome: WindowsImportAdmitResult = match op_entry == WINDOWS_NET_OP_NONE {
+    let outcome: WindowsImportAdmitResult = match operation_entry == WINDOWS_NET_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_NET_OP_NONE,
@@ -505,32 +505,36 @@ public machine admit_windows_network_import(
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
-                                operation: op_entry,
+                                operation: operation_entry,
                                 ..
                             },
                         false -> {
-                            let shape: WindowsContractShape = windows_network_contract_shape(op_entry);
+                            let shape: WindowsContractShape = windows_network_contract_shape(operation_entry);
                             let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
-                            match matches_shape && verify_network_scalars_loop(op_entry, scalar_params, 0u64) && verify_network_layouts_loop(
-                                    op_entry,
+                            match matches_shape && verify_network_scalars_loop(operation_entry, scalar_params, 0u64) && verify_network_layouts_loop(
+                                    operation_entry,
                                     structural_observations,
                                     0u64
                                 ) {
                                 true ->
                                     WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_OK,
-                                        operation: op_entry,
+                                        operation: operation_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
-                                false -> WindowsImportAdmitResult { status: WINDOWS_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
+                                false -> WindowsImportAdmitResult {
+                                        status: WINDOWS_ADMIT_ERR_CONTRACT,
+                                        operation: operation_entry,
+                                        ..
+                                    }
                             }
                         }
                     }
@@ -548,11 +552,11 @@ public machine admit_windows_gui_import(
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
     let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
-    let op_entry: u8 = match input.is_pe_by_name {
+    let operation_entry: u8 = match input.is_pe_by_name {
         true -> select_windows_gui_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_GUI_OP_NONE
     };
-    let outcome: WindowsImportAdmitResult = match op_entry == WINDOWS_GUI_OP_NONE {
+    let outcome: WindowsImportAdmitResult = match operation_entry == WINDOWS_GUI_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_GUI_OP_NONE,
@@ -562,32 +566,36 @@ public machine admit_windows_gui_import(
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
-                                operation: op_entry,
+                                operation: operation_entry,
                                 ..
                             },
                         false -> {
-                            let shape: WindowsContractShape = windows_gui_contract_shape(op_entry);
+                            let shape: WindowsContractShape = windows_gui_contract_shape(operation_entry);
                             let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
-                            match matches_shape && verify_gui_scalars_loop(op_entry, scalar_params, 0u64) && verify_gui_layouts_loop(
-                                    op_entry,
+                            match matches_shape && verify_gui_scalars_loop(operation_entry, scalar_params, 0u64) && verify_gui_layouts_loop(
+                                    operation_entry,
                                     structural_observations,
                                     0u64
                                 ) {
                                 true ->
                                     WindowsImportAdmitResult {
                                         status: WINDOWS_ADMIT_OK,
-                                        operation: op_entry,
+                                        operation: operation_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
-                                false -> WindowsImportAdmitResult { status: WINDOWS_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
+                                false -> WindowsImportAdmitResult {
+                                        status: WINDOWS_ADMIT_ERR_CONTRACT,
+                                        operation: operation_entry,
+                                        ..
+                                    }
                             }
                         }
                     }

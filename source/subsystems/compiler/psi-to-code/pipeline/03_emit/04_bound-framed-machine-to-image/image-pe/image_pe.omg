@@ -10,147 +10,149 @@
 //   - `imports/` : DLL import tables, IAT/ILT, thunk patching, and Windows providers
 //   - `unwind/`  : Windows x64/ARM64 .pdata/.xdata unwind encoding and records
 
-use {native_image}/imports_and_thunks.omg as thk;
-use emit_pe.omg as epe;
-use headers.omg as hdr;
-use imports/imports.omg as imp;
-use sections.omg as sec;
-use shared_component.omg as sc;
-use unwind/unwind.omg as unw;
-use unwind/records.omg as ur;
-use imports/windows_provider.omg as wp;
+use {native_image}/imports_and_thunks.omg;
+use emit_pe.omg;
+use headers.omg;
+use imports/imports.omg;
+use sections.omg;
+use shared_component.omg;
+use unwind/unwind.omg;
+use unwind/records.omg;
+use imports/windows_provider.omg;
 
 public machine pe_emit_container(
-    spec: |epe|::PeContainerSpec,
+    spec: |emit_pe|::PeContainerSpec,
     text_bytes: @[u8],
     rdata_bytes: @[u8],
     data_bytes: @[u8],
     reloc_bytes: @[u8],
     out: @mutable [u8]
-) -> |epe|::PeEmitResult
-    ensures result.bytes_written <= out.length {
-    |epe|::emit_pe_container(spec, text_bytes, rdata_bytes, data_bytes, reloc_bytes, out)
+) -> |emit_pe|::PeEmitResult
+    ensures result.bytes_written <= out.length
+{
+    |emit_pe|::emit_pe_container(spec, text_bytes, rdata_bytes, data_bytes, reloc_bytes, out)
 }
 
 public machine pe_isa_machine_code(
     isa: u8
 ) -> u16 {
-    |hdr|::pe_isa_machine(isa)
+    |headers|::pe_isa_machine(isa)
 }
 
 public machine pe_import_name_is_valid(
     name: @[u8]
 ) -> bool8 {
-    |imp|::pe_import_name_valid(name)
+    |imports|::pe_import_name_valid(name)
 }
 
 public machine pe_align_to_u64(
     value: u64,
     alignment: u64
-) -> |sec|::OptU64 {
-    |sec|::align_to_u64(value, alignment)
+) -> |sections|::OptU64 {
+    |sections|::align_to_u64(value, alignment)
 }
 
 public machine pe_directory_rva_of(
     directory_rva: u32,
     offset: u64
-) -> |sec|::OptU32 {
-    |sc|::directory_rva_of(directory_rva, offset)
+) -> |sections|::OptU32 {
+    |shared_component|::directory_rva_of(directory_rva, offset)
 }
 
 public machine pe_ranges_sorted_disjoint(
-    ranges: @[|unw|::FunctionRangeSpan]
+    ranges: @[|unwind|::FunctionRangeSpan]
 ) -> bool8 {
-    |unw|::ranges_sorted_non_overlapping(ranges)
+    |unwind|::ranges_sorted_non_overlapping(ranges)
 }
 
 public machine pe_decode_x64_unwind_info(
     buffer: @[u8],
     position: u64,
-    saved_out: @mutable [|ur|::X64SavedRegister]
-) -> |ur|::X64DecodeResult {
-    |ur|::decode_x64_unwind_info_into(buffer, position, saved_out)
+    saved_out: @mutable [|records|::X64SavedRegister]
+) -> |records|::X64DecodeResult {
+    |records|::decode_x64_unwind_info_into(buffer, position, saved_out)
 }
 
 public machine pe_read_pe_function_frames_into(
     image: @[u8],
-    sections_scratch: @mutable [|ur|::PeSectionSpan],
-    frames_out: @mutable [|ur|::PeFunctionFrame],
-    saved_out: @mutable [|ur|::PeSavedRegister],
+    sections_scratch: @mutable [|records|::PeSectionSpan],
+    frames_out: @mutable [|records|::PeFunctionFrame],
+    saved_out: @mutable [|records|::PeSavedRegister],
     epilogues_out: @mutable [u32],
-    child_saved_scratch: @mutable [|ur|::X64SavedRegister],
-    epi_saved_scratch: @mutable [|ur|::PeSavedRegister]
-) -> |ur|::PeReadFramesResult {
-    |ur|::read_pe_function_frames_into(image, sections_scratch, frames_out, saved_out, epilogues_out, child_saved_scratch, epi_saved_scratch)
+    child_saved_scratch: @mutable [|records|::X64SavedRegister],
+    epi_saved_scratch: @mutable [|records|::PeSavedRegister]
+) -> |records|::PeReadFramesResult {
+    |records|::read_pe_function_frames_into(image, sections_scratch, frames_out, saved_out, epilogues_out, child_saved_scratch, epi_saved_scratch)
 }
 
 public machine pe_emit_windows_internet_provider(
     make_bytes: @[u8],
     host_bytes: @[u8],
     out: @mutable [u8]
-) -> |wp|::ProviderEmitResult
-    ensures result.bytes_written <= out.length {
-    |wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
+) -> |windows_provider|::ProviderEmitResult
+    ensures result.bytes_written <= out.length
+{
+    |windows_provider|::emit_windows_internet_provider(make_bytes, host_bytes, out)
 }
 
 public machine pe_apply_data_export_patches(
     rdata: @mutable [u8],
     export_directory_rdata_offset: u64,
     data_rva: u32,
-    patches: @[|sc|::DataExportPatch]
+    patches: @[|shared_component|::DataExportPatch]
 ) -> bool8 {
-    |epe|::apply_data_export_patches(rdata, export_directory_rdata_offset, data_rva, patches)
+    |emit_pe|::apply_data_export_patches(rdata, export_directory_rdata_offset, data_rva, patches)
 }
 
 public machine pe_patch_import_thunks(
     isa: u8,
     text_address: u64,
     import_directory_rva: u32,
-    thunks: @[|imp|::PeImportThunkRecord],
+    thunks: @[|imports|::PeImportThunkRecord],
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8 {
-    |imp|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, iat_table_offsets, text)
+    |imports|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, iat_table_offsets, text)
 }
 
 public machine pe_validate_import_thunk_footprints(
     isa: u8,
     text: @[u8],
-    thunks: @[|imp|::PeImportThunkRecord],
+    thunks: @[|imports|::PeImportThunkRecord],
     expected_footprint_hash: u64,
-    regions: @[|thk|::ThunkRegionRecord]
+    regions: @[|imports_and_thunks|::ThunkRegionRecord]
 ) -> u8 {
-    |imp|::validate_pe_import_thunk_footprints(isa, text, thunks, expected_footprint_hash, regions)
+    |imports|::validate_pe_import_thunk_footprints(isa, text, thunks, expected_footprint_hash, regions)
 }
 
 public machine pe_install_import_thunks(
     isa: u8,
     text_length: u64,
     import_count: u64,
-    out_thunks: @mutable [|imp|::PeImportThunkRecord],
+    out_thunks: @mutable [|imports|::PeImportThunkRecord],
     text: @mutable [u8]
-) -> |imp|::PeInstallThunksResult {
-    |imp|::install_pe_import_thunks(isa, text_length, import_count, out_thunks, text)
+) -> |imports|::PeInstallThunksResult {
+    |imports|::install_pe_import_thunks(isa, text_length, import_count, out_thunks, text)
 }
 
 public machine pe_patch_iat_calls(
     isa: u8,
     text_address: u64,
     import_directory_rva: u32,
-    call_sites: @[|thk|::SlotCallSite],
+    call_sites: @[|imports_and_thunks|::SlotCallSite],
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8 {
-    |imp|::patch_pe_iat_calls(isa, text_address, import_directory_rva, call_sites, iat_table_offsets, text)
+    |imports|::patch_pe_iat_calls(isa, text_address, import_directory_rva, call_sites, iat_table_offsets, text)
 }
 
 public machine pe_patch_thunk_calls(
     isa: u8,
-    call_sites: @[|thk|::SlotCallSite],
-    thunks: @[|imp|::PeImportThunkRecord],
+    call_sites: @[|imports_and_thunks|::SlotCallSite],
+    thunks: @[|imports|::PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8 {
-    |imp|::patch_pe_thunk_calls(isa, call_sites, thunks, text)
+    |imports|::patch_pe_thunk_calls(isa, call_sites, thunks, text)
 }
 
 public machine pe_emit_executable_with_imports(
@@ -164,19 +166,20 @@ public machine pe_emit_executable_with_imports(
     data_bytes: @[u8],
     reloc_bytes: @[u8],
     import_name_pool: @[u8],
-    imports: @[|imp|::PeImportSpec],
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    imports: @[|imports|::PeImportSpec],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    scratch_groups: @mutable [|imports|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],
     out_iat_table_offsets: @mutable [u64],
     rdata_scratch: @mutable [u8],
     out: @mutable [u8]
-) -> |epe|::PeEmitWithImportsResult
+) -> |emit_pe|::PeEmitWithImportsResult
     requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length {
-    |epe|::emit_pe_executable_with_imports(
+    ensures result.bytes_written <= out.length
+{
+    |emit_pe|::emit_pe_executable_with_imports(
         isa,
         subsystem,
         stack_reserve,
@@ -204,15 +207,16 @@ public machine pe_build_unwind_tables(
     text_rva: u32,
     base_rva: u32,
     text_len: u64,
-    functions: @[|unw|::PeFunctionUnwindSpan],
-    prologue_steps: @[|unw|::FrameProtocolStep],
-    epilogue_steps: @[|unw|::FrameProtocolStep],
+    functions: @[|unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unwind|::FrameProtocolStep],
+    epilogue_steps: @[|unwind|::FrameProtocolStep],
     epilogue_offsets: @[u32],
-    pdata_scratch: @mutable [|unw|::PePdataRow],
+    pdata_scratch: @mutable [|unwind|::PePdataRow],
     out: @mutable [u8]
-) -> |unw|::PeUnwindTablesResult
-    ensures result.bytes_written <= out.length {
-    |unw|::build_pe_unwind_tables(is_aarch64, text_rva, base_rva, text_len, functions, prologue_steps, epilogue_steps, epilogue_offsets, pdata_scratch, out)
+) -> |unwind|::PeUnwindTablesResult
+    ensures result.bytes_written <= out.length
+{
+    |unwind|::build_pe_unwind_tables(is_aarch64, text_rva, base_rva, text_len, functions, prologue_steps, epilogue_steps, epilogue_offsets, pdata_scratch, out)
 }
 
 public machine pe_emit_executable_with_imports_and_unwind(
@@ -226,24 +230,25 @@ public machine pe_emit_executable_with_imports_and_unwind(
     data_bytes: @[u8],
     reloc_bytes: @[u8],
     import_name_pool: @[u8],
-    imports: @[|imp|::PeImportSpec],
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    imports: @[|imports|::PeImportSpec],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    scratch_groups: @mutable [|imports|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],
     out_iat_table_offsets: @mutable [u64],
-    unwind_functions: @[|unw|::PeFunctionUnwindSpan],
-    prologue_steps: @[|unw|::FrameProtocolStep],
-    epilogue_steps: @[|unw|::FrameProtocolStep],
+    unwind_functions: @[|unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unwind|::FrameProtocolStep],
+    epilogue_steps: @[|unwind|::FrameProtocolStep],
     epilogue_offsets: @[u32],
-    pdata_scratch: @mutable [|unw|::PePdataRow],
+    pdata_scratch: @mutable [|unwind|::PePdataRow],
     rdata_scratch: @mutable [u8],
     out: @mutable [u8]
-) -> |epe|::PeEmitWithUnwindResult
+) -> |emit_pe|::PeEmitWithUnwindResult
     requires text_length <= text_bytes.length
-    ensures result.base.bytes_written <= out.length {
-    |epe|::emit_pe_executable_with_imports_and_unwind(
+    ensures result.base.bytes_written <= out.length
+{
+    |emit_pe|::emit_pe_executable_with_imports_and_unwind(
         isa,
         subsystem,
         stack_reserve,

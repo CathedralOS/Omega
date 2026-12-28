@@ -263,8 +263,8 @@ machine check_generic_use(
             match !root.present {
                 true -> {},
                 false -> {
-                    let def_block: u64 = effective_def_block(root, dom_table.entry_block);
-                    let dominated: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index);
+                    let definition_block: u64 = effective_def_block(root, dom_table.entry_block);
+                    let dominated: bool8 = dom_table_dominates(dom_table, dom_matrix, definition_block, use_block_index);
                     match !dominated || (!allow_owned_home && root.is_owned_home) {
                         true -> {
                             reject_place(rejected, place);
@@ -297,7 +297,7 @@ machine check_store_destination(
                 false -> {
                     let is_view_descriptor: bool8 = (destination_place as u64) < candidates.length && candidates[destination_place as u64].present
                         && candidates[destination_place as u64].access == ACCESS_OWNED;
-                    let dest_ok: bool8 = match destination_kind == STORE_DEST_PARAMETER {
+                    let destination_ok: bool8 = match destination_kind == STORE_DEST_PARAMETER {
                         true -> true,
                         false ->
                             match destination_kind == STORE_DEST_OWNED_BLOCK_PARAM {
@@ -305,9 +305,9 @@ machine check_store_destination(
                                 false -> false
                             }
                     };
-                    let def_block: u64 = effective_def_block(root, dom_table.entry_block);
-                    let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && dest_ok && (!is_view_descriptor || !path_empty)
-                        && root.has_store_destination;
+                    let definition_block: u64 = effective_def_block(root, dom_table.entry_block);
+                    let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, definition_block, use_block_index) && destination_ok && (!is_view_descriptor
+                        || !path_empty) && root.has_store_destination;
                     match ok {
                         true -> {},
                         false -> {
@@ -432,7 +432,7 @@ public machine audit_call_places(
     }
 
     machine audit_single_arg(
-        arg: CallStructuralArgRow,
+        argument: CallStructuralArgRow,
         has_access_bindings: bool8,
         use_block_index: u64,
         dom_table: DominanceTable,
@@ -443,20 +443,20 @@ public machine audit_call_places(
     ) {
         match has_access_bindings {
             true -> {
-                reject_if_resolved(resolved, rejected, arg.semantic_place);
-                reject_if_resolved(resolved, rejected, arg.target_place);
+                reject_if_resolved(resolved, rejected, argument.semantic_place);
+                reject_if_resolved(resolved, rejected, argument.target_place);
             },
             false -> {}
         };
-        let touches: bool8 = is_resolved_candidate(resolved, arg.semantic_place) || is_resolved_candidate(resolved, arg.target_place);
+        let touches: bool8 = is_resolved_candidate(resolved, argument.semantic_place) || is_resolved_candidate(resolved, argument.target_place);
         transition !touches {
             true -> {},
-            false -> audit_touching_arg(arg, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
+            false -> audit_touching_arg(argument, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
         }
     }
 
     machine audit_touching_arg(
-        arg: CallStructuralArgRow,
+        argument: CallStructuralArgRow,
         use_block_index: u64,
         dom_table: DominanceTable,
         dom_matrix: @[bool8],
@@ -464,13 +464,13 @@ public machine audit_call_places(
         resolved: @[ResolvedStructuralRoot],
         rejected: @mutable [bool8]
     ) {
-        match arg.semantic_place != arg.target_place {
+        match argument.semantic_place != argument.target_place {
             true -> {
-                reject_place(rejected, arg.semantic_place);
-                reject_place(rejected, arg.target_place);
+                reject_place(rejected, argument.semantic_place);
+                reject_place(rejected, argument.target_place);
             },
             false -> {
-                let place: u32 = arg.semantic_place;
+                let place: u32 = argument.semantic_place;
                 match place == NO_PLACE_ID || (place as u64) >= resolved.length {
                     true -> {},
                     false -> {
@@ -483,10 +483,10 @@ public machine audit_call_places(
                                         reject_place(rejected, place);
                                     },
                                     false -> {
-                                        let cand: StructuralCandidate = candidates[place as u64];
-                                        let def_block: u64 = effective_def_block(root, dom_table.entry_block);
-                                        let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && arg.root_structural_type_id == cand.structural_type_id
-                                            && arg.target_source_kind == CALL_SOURCE_BLOCK_PARAM && arg.target_source_block == cand.param_block_id;
+                                        let candidate: StructuralCandidate = candidates[place as u64];
+                                        let definition_block: u64 = effective_def_block(root, dom_table.entry_block);
+                                        let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, definition_block, use_block_index) && argument.root_structural_type_id == candidate.structural_type_id
+                                            && argument.target_source_kind == CALL_SOURCE_BLOCK_PARAM && argument.target_source_block == candidate.param_block_id;
                                         match ok {
                                             true -> {},
                                             false -> {
@@ -504,7 +504,7 @@ public machine audit_call_places(
     }
 
     machine audit_args(
-        args: @[CallStructuralArgRow],
+        arguments: @[CallStructuralArgRow],
         start: u64,
         count: u64,
         offset: u64,
@@ -516,14 +516,14 @@ public machine audit_call_places(
         resolved: @[ResolvedStructuralRoot],
         rejected: @mutable [bool8]
     )
-        requires start <= args.length && count <= args.length - start && offset <= count
+        requires start <= arguments.length && count <= arguments.length - start && offset <= count
         terminates by count - offset
     {
         match offset < count {
             false -> {},
             true -> {
-                audit_single_arg(args[start + offset], has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected);
-                audit_args(args, start, count, offset + 1u64, has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
+                audit_single_arg(arguments[start + offset], has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected);
+                audit_args(arguments, start, count, offset + 1u64, has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
             }
         };
     }
@@ -578,7 +578,7 @@ public machine audit_instruction_places(
 
     machine audit_non_single_generic_instruction(
         instruction: InstructionPlaceRow,
-        ref_places: @[u32],
+        reference_places: @[u32],
         use_block_index: u64,
         dom_table: DominanceTable,
         dom_matrix: @[bool8],
@@ -625,7 +625,7 @@ public machine audit_instruction_places(
                                 reject_if_resolved(resolved, rejected, instruction.place_b);
                                 true
                             },
-                            false -> audit_multi_place_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
+                            false -> audit_multi_place_or_fail_closed(instruction, reference_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
                         }
                 }
         };
@@ -634,7 +634,7 @@ public machine audit_instruction_places(
 
     machine audit_multi_place_or_fail_closed(
         instruction: InstructionPlaceRow,
-        ref_places: @[u32],
+        reference_places: @[u32],
         use_block_index: u64,
         dom_table: DominanceTable,
         dom_matrix: @[bool8],
@@ -656,7 +656,7 @@ public machine audit_instruction_places(
                         check_generic_use(instruction.place_c, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
                         true
                     },
-                    false -> audit_ref_slice_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
+                    false -> audit_ref_slice_or_fail_closed(instruction, reference_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
                 }
         };
         outcome
@@ -664,7 +664,7 @@ public machine audit_instruction_places(
 
     machine audit_ref_slice_or_fail_closed(
         instruction: InstructionPlaceRow,
-        ref_places: @[u32],
+        reference_places: @[u32],
         use_block_index: u64,
         dom_table: DominanceTable,
         dom_matrix: @[bool8],
@@ -672,14 +672,14 @@ public machine audit_instruction_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = instruction.instruction_class;
-        let refs_valid: bool8 = instruction.ref_start <= ref_places.length && instruction.ref_count <= ref_places.length - instruction.ref_start;
+        let references_valid: bool8 = instruction.ref_start <= reference_places.length && instruction.ref_count <= reference_places.length - instruction.ref_start;
         let outcome: bool8 = match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY {
             true -> {
-                match refs_valid {
+                match references_valid {
                     false -> false,
                     true -> {
                         check_generic_place_slice(
-                            ref_places,
+                            reference_places,
                             instruction.ref_start,
                             instruction.ref_count,
                             0u64,
@@ -707,9 +707,9 @@ public machine audit_instruction_places(
                                 reject_if_resolved(resolved, rejected, instruction.place_a);
                                 reject_if_resolved(resolved, rejected, instruction.place_b);
                                 reject_if_resolved(resolved, rejected, instruction.place_c);
-                                match refs_valid {
+                                match references_valid {
                                     true -> {
-                                        reject_place_slice(ref_places, instruction.ref_start, instruction.ref_count, 0u64, resolved, rejected);
+                                        reject_place_slice(reference_places, instruction.ref_start, instruction.ref_count, 0u64, resolved, rejected);
                                         kind == INST_CLASS_FAIL_CLOSED_REJECT_ALL
                                     },
                                     false -> false
@@ -728,7 +728,7 @@ machine audit_cleanup_call_slice(
     count: u64,
     offset: u64,
     descriptor_origins: @[DescriptorOriginRow],
-    call_args: @[CallStructuralArgRow],
+    call_arguments: @[CallStructuralArgRow],
     use_block_index: u64,
     dom_table: DominanceTable,
     dom_matrix: @[bool8],
@@ -745,7 +745,7 @@ machine audit_cleanup_call_slice(
             let ok: bool8 = audit_call_places(
                 calls[start + offset],
                 descriptor_origins,
-                call_args,
+                call_arguments,
                 use_block_index,
                 dom_table,
                 dom_matrix,
@@ -762,7 +762,7 @@ machine audit_cleanup_call_slice(
                         count,
                         offset + 1u64,
                         descriptor_origins,
-                        call_args,
+                        call_arguments,
                         use_block_index,
                         dom_table,
                         dom_matrix,
@@ -809,7 +809,7 @@ machine audit_successor(
     succ: SuccessorAuditDesc,
     calls: @[CallAuditDesc],
     descriptor_origins: @[DescriptorOriginRow],
-    call_args: @[CallStructuralArgRow],
+    call_arguments: @[CallStructuralArgRow],
     bindings: @[StructuralBindingRow],
     use_block_index: u64,
     dom_table: DominanceTable,
@@ -828,7 +828,7 @@ machine audit_successor(
                 succ.cleanup_call_count,
                 0u64,
                 descriptor_origins,
-                call_args,
+                call_arguments,
                 use_block_index,
                 dom_table,
                 dom_matrix,
@@ -844,15 +844,15 @@ machine audit_successor(
 }
 
 machine audit_return_value(
-    return_val_kind: u8,
+    return_value_kind: u8,
     return_place: u32,
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) -> bool8 {
-    let outcome: bool8 = match return_val_kind == RET_VAL_UNIT_OR_SCALAR {
+    let outcome: bool8 = match return_value_kind == RET_VAL_UNIT_OR_SCALAR {
         true -> true,
         false ->
-            match return_val_kind == RET_VAL_SHARED_OR_PARAM || return_val_kind == RET_VAL_STRUCTURAL {
+            match return_value_kind == RET_VAL_SHARED_OR_PARAM || return_value_kind == RET_VAL_STRUCTURAL {
                 true -> {
                     reject_if_resolved(resolved, rejected, return_place);
                     true
@@ -931,7 +931,7 @@ public machine audit_terminator_places(
         offset: u64,
         calls: @[CallAuditDesc],
         descriptor_origins: @[DescriptorOriginRow],
-        call_args: @[CallStructuralArgRow],
+        call_arguments: @[CallStructuralArgRow],
         bindings: @[StructuralBindingRow],
         places: @[u32],
         use_block_index: u64,
@@ -965,7 +965,7 @@ public machine audit_terminator_places(
                             call_count,
                             0u64,
                             descriptor_origins,
-                            call_args,
+                            call_arguments,
                             use_block_index,
                             dom_table,
                             dom_matrix,
@@ -984,7 +984,7 @@ public machine audit_terminator_places(
                                     offset + 1u64,
                                     calls,
                                     descriptor_origins,
-                                    call_args,
+                                    call_arguments,
                                     bindings,
                                     places,
                                     use_block_index,
@@ -1008,7 +1008,7 @@ public machine audit_terminator_places(
         case_arms: @[CaseArmAuditDesc],
         calls: @[CallAuditDesc],
         descriptor_origins: @[DescriptorOriginRow],
-        call_args: @[CallStructuralArgRow],
+        call_arguments: @[CallStructuralArgRow],
         bindings: @[StructuralBindingRow],
         places: @[u32],
         use_block_index: u64,
@@ -1028,7 +1028,7 @@ public machine audit_terminator_places(
                             successors[terminator.succ_a_index],
                             calls,
                             descriptor_origins,
-                            call_args,
+                            call_arguments,
                             bindings,
                             use_block_index,
                             dom_table,
@@ -1041,7 +1041,7 @@ public machine audit_terminator_places(
                             successors[terminator.succ_b_index],
                             calls,
                             descriptor_origins,
-                            call_args,
+                            call_arguments,
                             bindings,
                             use_block_index,
                             dom_table,
@@ -1060,7 +1060,7 @@ public machine audit_terminator_places(
                     case_arms,
                     calls,
                     descriptor_origins,
-                    call_args,
+                    call_arguments,
                     bindings,
                     places,
                     use_block_index,
@@ -1082,17 +1082,17 @@ public machine audit_terminator_places(
         resolved: @[ResolvedStructuralRoot],
         rejected: @mutable [bool8]
     ) {
-        let src_place: u32 = terminator.case_source_place;
-        match src_place != NO_PLACE_ID && (src_place as u64) < resolved.length && resolved[src_place as u64].present {
+        let source_place: u32 = terminator.case_source_place;
+        match source_place != NO_PLACE_ID && (source_place as u64) < resolved.length && resolved[source_place as u64].present {
             true -> {
-                let root: ResolvedStructuralRoot = resolved[src_place as u64];
-                let def_block: u64 = effective_def_block(root, dom_table.entry_block);
-                let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && terminator.case_source_kind == CASE_SOURCE_BLOCK_PARAM
+                let root: ResolvedStructuralRoot = resolved[source_place as u64];
+                let definition_block: u64 = effective_def_block(root, dom_table.entry_block);
+                let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, definition_block, use_block_index) && terminator.case_source_kind == CASE_SOURCE_BLOCK_PARAM
                     && root.has_case_source;
                 match ok {
                     true -> {},
                     false -> {
-                        reject_place(rejected, src_place);
+                        reject_place(rejected, source_place);
                     }
                 };
             },
@@ -1105,7 +1105,7 @@ public machine audit_terminator_places(
         case_arms: @[CaseArmAuditDesc],
         calls: @[CallAuditDesc],
         descriptor_origins: @[DescriptorOriginRow],
-        call_args: @[CallStructuralArgRow],
+        call_arguments: @[CallStructuralArgRow],
         bindings: @[StructuralBindingRow],
         places: @[u32],
         use_block_index: u64,
@@ -1129,7 +1129,7 @@ public machine audit_terminator_places(
                             0u64,
                             calls,
                             descriptor_origins,
-                            call_args,
+                            call_arguments,
                             bindings,
                             places,
                             use_block_index,
@@ -1146,7 +1146,7 @@ public machine audit_terminator_places(
                     terminator,
                     calls,
                     descriptor_origins,
-                    call_args,
+                    call_arguments,
                     places,
                     use_block_index,
                     dom_table,
@@ -1163,7 +1163,7 @@ public machine audit_terminator_places(
         terminator: TerminatorAuditDesc,
         calls: @[CallAuditDesc],
         descriptor_origins: @[DescriptorOriginRow],
-        call_args: @[CallStructuralArgRow],
+        call_arguments: @[CallStructuralArgRow],
         places: @[u32],
         use_block_index: u64,
         dom_table: DominanceTable,
@@ -1181,7 +1181,7 @@ public machine audit_terminator_places(
                         audit_call_places(
                             calls[terminator.invoke_call_index],
                             descriptor_origins,
-                            call_args,
+                            call_arguments,
                             use_block_index,
                             dom_table,
                             dom_matrix,
@@ -1213,7 +1213,7 @@ public machine audit_terminator_places(
                                     terminator,
                                     calls,
                                     descriptor_origins,
-                                    call_args,
+                                    call_arguments,
                                     use_block_index,
                                     dom_table,
                                     dom_matrix,
@@ -1231,7 +1231,7 @@ public machine audit_terminator_places(
         terminator: TerminatorAuditDesc,
         calls: @[CallAuditDesc],
         descriptor_origins: @[DescriptorOriginRow],
-        call_args: @[CallStructuralArgRow],
+        call_arguments: @[CallStructuralArgRow],
         use_block_index: u64,
         dom_table: DominanceTable,
         dom_matrix: @[bool8],
@@ -1255,7 +1255,7 @@ public machine audit_terminator_places(
                                     terminator.return_call_count,
                                     0u64,
                                     descriptor_origins,
-                                    call_args,
+                                    call_arguments,
                                     use_block_index,
                                     dom_table,
                                     dom_matrix,
@@ -1315,34 +1315,34 @@ machine lookup_renumbered_position(
 }
 
 machine rewrite_call_arg_slice(
-    call_args: @mutable [CallStructuralArgRow],
+    call_arguments: @mutable [CallStructuralArgRow],
     start: u64,
     count: u64,
     offset: u64,
     resolved: @[ResolvedStructuralRoot]
 )
-    requires start <= call_args.length && count <= call_args.length - start && offset <= count
+    requires start <= call_arguments.length && count <= call_arguments.length - start && offset <= count
     terminates by count - offset
 {
     match offset < count {
         false -> {},
         true -> {
             let index: u64 = start + offset;
-            let arg: CallStructuralArgRow = call_args[index];
-            let sem_place: u32 = arg.semantic_place;
+            let argument: CallStructuralArgRow = call_arguments[index];
+            let sem_place: u32 = argument.semantic_place;
             match sem_place != NO_PLACE_ID && (sem_place as u64) < resolved.length && resolved[sem_place as u64].present {
                 true -> {
                     let root: ResolvedStructuralRoot = resolved[sem_place as u64];
-                    call_args[index] = CallStructuralArgRow {
+                    call_arguments[index] = CallStructuralArgRow {
                         semantic_place: root.root_place,
                         target_place: root.root_place,
-                        root_structural_type_id: arg.root_structural_type_id,
+                        root_structural_type_id: argument.root_structural_type_id,
                         target_source_kind: root.new_call_source_kind,
                         target_source_block: root.new_call_source_block
                     };
-                    rewrite_call_arg_slice(call_args, start, count, offset + 1u64, resolved)
+                    rewrite_call_arg_slice(call_arguments, start, count, offset + 1u64, resolved)
                 },
-                false -> rewrite_call_arg_slice(call_args, start, count, offset + 1u64, resolved)
+                false -> rewrite_call_arg_slice(call_arguments, start, count, offset + 1u64, resolved)
             }
         }
     };
@@ -1362,10 +1362,10 @@ public machine rewrite_instruction_places(
         true -> {
             match instruction.call_index < calls.length {
                 true -> {
-                    let call_desc: CallAuditDesc = calls[instruction.call_index];
-                    match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+                    let call_descriptor: CallAuditDesc = calls[instruction.call_index];
+                    match call_descriptor.arg_start <= call_args.length && call_descriptor.arg_count <= call_args.length - call_descriptor.arg_start {
                         true -> {
-                            rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                            rewrite_call_arg_slice(call_args, call_descriptor.arg_start, call_descriptor.arg_count, 0u64, resolved);
                         },
                         false -> {}
                     };
@@ -1413,13 +1413,13 @@ public machine rewrite_instruction_places(
             true -> resolved[place_a as u64].new_store_dest_place,
             false -> place_a
         };
-        let base_pos: u32 = match use_root && place_a != NO_PLACE_ID && (place_a as u64) < resolved.length {
+        let base_position: u32 = match use_root && place_a != NO_PLACE_ID && (place_a as u64) < resolved.length {
             true -> resolved[place_a as u64].new_store_dest_position,
             false -> instruction.store_dest_position
         };
-        let updated_pos: u32 = match swapped_kind == STORE_DEST_PARAMETER || swapped_kind == STORE_DEST_OWNED_BLOCK_PARAM {
-            true -> lookup_renumbered_position(renumbered_positions, swapped_place, base_pos),
-            false -> base_pos
+        let updated_position: u32 = match swapped_kind == STORE_DEST_PARAMETER || swapped_kind == STORE_DEST_OWNED_BLOCK_PARAM {
+            true -> lookup_renumbered_position(renumbered_positions, swapped_place, base_position),
+            false -> base_position
         };
         InstructionPlaceRow {
             instruction_class: instruction.instruction_class,
@@ -1428,7 +1428,7 @@ public machine rewrite_instruction_places(
             place_b: instruction.place_b,
             place_c: instruction.place_c,
             store_dest_kind: swapped_kind,
-            store_dest_position: updated_pos,
+            store_dest_position: updated_position,
             store_path_empty: instruction.store_path_empty,
             ref_start: instruction.ref_start,
             ref_count: instruction.ref_count
@@ -1437,7 +1437,7 @@ public machine rewrite_instruction_places(
 
     machine rewrite_non_call_instruction(
         instruction: InstructionPlaceRow,
-        ref_places: @mutable [u32],
+        reference_places: @mutable [u32],
         resolved: @[ResolvedStructuralRoot],
         renumbered_positions: @[u32]
     ) -> InstructionPlaceRow {
@@ -1490,9 +1490,9 @@ public machine rewrite_instruction_places(
                                             ref_count: instruction.ref_count
                                         },
                                     false -> {
-                                        match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY && instruction.ref_start <= ref_places.length && instruction.ref_count <= ref_places.length - instruction.ref_start {
+                                        match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY && instruction.ref_start <= reference_places.length && instruction.ref_count <= reference_places.length - instruction.ref_start {
                                             true -> {
-                                                rewrite_place_slice(ref_places, instruction.ref_start, instruction.ref_count, 0u64, resolved);
+                                                rewrite_place_slice(reference_places, instruction.ref_start, instruction.ref_count, 0u64, resolved);
                                             },
                                             false -> {}
                                         };
@@ -1522,13 +1522,13 @@ machine rewrite_binding_slice(
             let index: u64 = start + offset;
             let row: StructuralBindingRow = bindings[index];
             let drop_row: bool8 = is_resolved_candidate(resolved, row.parameter_place);
-            let next_arg: u32 = match drop_row {
+            let next_argument: u32 = match drop_row {
                 true -> row.argument_place,
                 false -> rewrite_place_value(row.argument_place, resolved)
             };
             bindings[index] = StructuralBindingRow {
                 parameter_place: row.parameter_place,
-                argument_place: next_arg,
+                argument_place: next_argument,
                 removed: row.removed || drop_row
             };
             rewrite_binding_slice(bindings, start, count, offset + 1u64, resolved)
@@ -1541,7 +1541,7 @@ machine rewrite_cleanup_call_slice(
     start: u64,
     count: u64,
     offset: u64,
-    call_args: @mutable [CallStructuralArgRow],
+    call_arguments: @mutable [CallStructuralArgRow],
     resolved: @[ResolvedStructuralRoot]
 )
     requires start <= calls.length && count <= calls.length - start && offset <= count
@@ -1550,14 +1550,14 @@ machine rewrite_cleanup_call_slice(
     match offset < count {
         false -> {},
         true -> {
-            let call_desc: CallAuditDesc = calls[start + offset];
-            match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+            let call_descriptor: CallAuditDesc = calls[start + offset];
+            match call_descriptor.arg_start <= call_arguments.length && call_descriptor.arg_count <= call_arguments.length - call_descriptor.arg_start {
                 true -> {
-                    rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                    rewrite_call_arg_slice(call_arguments, call_descriptor.arg_start, call_descriptor.arg_count, 0u64, resolved);
                 },
                 false -> {}
             };
-            rewrite_cleanup_call_slice(calls, start, count, offset + 1u64, call_args, resolved)
+            rewrite_cleanup_call_slice(calls, start, count, offset + 1u64, call_arguments, resolved)
         }
     };
 }
@@ -1565,13 +1565,13 @@ machine rewrite_cleanup_call_slice(
 machine rewrite_successor(
     succ: SuccessorAuditDesc,
     calls: @[CallAuditDesc],
-    call_args: @mutable [CallStructuralArgRow],
+    call_arguments: @mutable [CallStructuralArgRow],
     bindings: @mutable [StructuralBindingRow],
     resolved: @[ResolvedStructuralRoot]
 ) {
     match succ.cleanup_call_start <= calls.length && succ.cleanup_call_count <= calls.length - succ.cleanup_call_start {
         true -> {
-            rewrite_cleanup_call_slice(calls, succ.cleanup_call_start, succ.cleanup_call_count, 0u64, call_args, resolved);
+            rewrite_cleanup_call_slice(calls, succ.cleanup_call_start, succ.cleanup_call_count, 0u64, call_arguments, resolved);
         },
         false -> {}
     };
@@ -1628,7 +1628,7 @@ public machine rewrite_terminator_places(
         count: u64,
         offset: u64,
         calls: @[CallAuditDesc],
-        call_args: @mutable [CallStructuralArgRow],
+        call_arguments: @mutable [CallStructuralArgRow],
         bindings: @mutable [StructuralBindingRow],
         resolved: @[ResolvedStructuralRoot]
     )
@@ -1641,7 +1641,7 @@ public machine rewrite_terminator_places(
                 let arm: CaseArmAuditDesc = arms[start + offset];
                 match arm.cleanup_call_start <= calls.length && arm.cleanup_call_count <= calls.length - arm.cleanup_call_start {
                     true -> {
-                        rewrite_cleanup_call_slice(calls, arm.cleanup_call_start, arm.cleanup_call_count, 0u64, call_args, resolved);
+                        rewrite_cleanup_call_slice(calls, arm.cleanup_call_start, arm.cleanup_call_count, 0u64, call_arguments, resolved);
                     },
                     false -> {}
                 };
@@ -1651,7 +1651,7 @@ public machine rewrite_terminator_places(
                     },
                     false -> {}
                 };
-                rewrite_case_arms(arms, start, count, offset + 1u64, calls, call_args, bindings, resolved)
+                rewrite_case_arms(arms, start, count, offset + 1u64, calls, call_arguments, bindings, resolved)
             }
         };
     }
@@ -1659,18 +1659,18 @@ public machine rewrite_terminator_places(
     machine rewrite_case_fields(
         source_kind: u8,
         source_place: u32,
-        source_pos: u32,
+        source_position: u32,
         resolved: @[ResolvedStructuralRoot],
         renumbered_positions: @[u32]
     ) -> StructuralBindingRow {
-        let valid_idx: bool8 = source_place != NO_PLACE_ID && (source_place as u64) < resolved.length;
-        let outcome: StructuralBindingRow = match !valid_idx {
+        let valid_index: bool8 = source_place != NO_PLACE_ID && (source_place as u64) < resolved.length;
+        let outcome: StructuralBindingRow = match !valid_index {
             true ->
                 StructuralBindingRow {
                     parameter_place: source_place,
                     argument_place: match source_kind == CASE_SOURCE_BLOCK_PARAM {
-                        true -> lookup_renumbered_position(renumbered_positions, source_place, source_pos),
-                        false -> source_pos
+                        true -> lookup_renumbered_position(renumbered_positions, source_place, source_position),
+                        false -> source_position
                     },
                     removed: source_kind == CASE_SOURCE_BLOCK_PARAM
                 },
@@ -1685,17 +1685,17 @@ public machine rewrite_terminator_places(
                     true -> root.new_case_source_place,
                     false -> source_place
                 };
-                let base_pos: u32 = match use_root {
+                let base_position: u32 = match use_root {
                     true -> root.new_case_source_position,
-                    false -> source_pos
+                    false -> source_position
                 };
-                let next_pos: u32 = match next_kind == CASE_SOURCE_BLOCK_PARAM {
-                    true -> lookup_renumbered_position(renumbered_positions, next_place, base_pos),
-                    false -> base_pos
+                let next_position: u32 = match next_kind == CASE_SOURCE_BLOCK_PARAM {
+                    true -> lookup_renumbered_position(renumbered_positions, next_place, base_position),
+                    false -> base_position
                 };
                 StructuralBindingRow {
                     parameter_place: next_place,
-                    argument_place: next_pos,
+                    argument_place: next_position,
                     removed: next_kind == CASE_SOURCE_BLOCK_PARAM
                 }
             }
@@ -1707,7 +1707,7 @@ public machine rewrite_terminator_places(
         terminator: TerminatorAuditDesc,
         case_arms: @[CaseArmAuditDesc],
         calls: @[CallAuditDesc],
-        call_args: @mutable [CallStructuralArgRow],
+        call_arguments: @mutable [CallStructuralArgRow],
         bindings: @mutable [StructuralBindingRow],
         resolved: @[ResolvedStructuralRoot],
         renumbered_positions: @[u32]
@@ -1717,7 +1717,7 @@ public machine rewrite_terminator_places(
             true -> {
                 match terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
                     true -> {
-                        rewrite_case_arms(case_arms, terminator.case_start, terminator.case_count, 0u64, calls, call_args, bindings, resolved);
+                        rewrite_case_arms(case_arms, terminator.case_start, terminator.case_count, 0u64, calls, call_arguments, bindings, resolved);
                     },
                     false -> {}
                 };
@@ -1759,10 +1759,10 @@ public machine rewrite_terminator_places(
             false -> {
                 match kind == TERM_INVOKE_NO_NORMAL && terminator.invoke_call_index < calls.length {
                     true -> {
-                        let call_desc: CallAuditDesc = calls[terminator.invoke_call_index];
-                        match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+                        let call_descriptor: CallAuditDesc = calls[terminator.invoke_call_index];
+                        match call_descriptor.arg_start <= call_arguments.length && call_descriptor.arg_count <= call_arguments.length - call_descriptor.arg_start {
                             true -> {
-                                rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                                rewrite_call_arg_slice(call_arguments, call_descriptor.arg_start, call_descriptor.arg_count, 0u64, resolved);
                             },
                             false -> {}
                         };
@@ -1771,7 +1771,7 @@ public machine rewrite_terminator_places(
                 };
                 match kind == TERM_RETURN_CLEANUP && terminator.return_call_start <= calls.length && terminator.return_call_count <= calls.length - terminator.return_call_start {
                     true -> {
-                        rewrite_cleanup_call_slice(calls, terminator.return_call_start, terminator.return_call_count, 0u64, call_args, resolved);
+                        rewrite_cleanup_call_slice(calls, terminator.return_call_start, terminator.return_call_count, 0u64, call_arguments, resolved);
                     },
                     false -> {}
                 };

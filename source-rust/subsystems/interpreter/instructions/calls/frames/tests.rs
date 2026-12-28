@@ -98,20 +98,20 @@ fn repeated_literals_keep_their_home_but_nested_calls_get_distinct_storage() {
         .machines[0];
     let literal = PlaceId::new(3).unwrap();
     let local = PlaceId::new(4).unwrap();
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     machine.structural_places = vec![
         StructuralPlaceDeclaration {
             id: literal,
             kind: StructuralPlaceKind::ByteSequenceLiteral {
                 declaration_ordinal: 0,
-                structural_type: ty,
+                structural_type: structural_type_id,
             },
         },
         StructuralPlaceDeclaration {
             id: local,
             kind: StructuralPlaceKind::TrivialAffineLocal {
                 declaration_ordinal: 1,
-                structural_type: ty,
+                structural_type: structural_type_id,
                 construction: None,
             },
         },
@@ -200,9 +200,9 @@ fn retired_producers_belong_to_the_call_that_created_them() {
     )
     .unwrap();
     let place = PlaceId::new(1).unwrap();
-    let ty = StructuralTypeId::new(1).unwrap();
-    let outer = TerminalStructuralValue::minted(50, ty, Vec::new());
-    let inner = TerminalStructuralValue::minted(51, ty, Vec::new());
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
+    let outer = TerminalStructuralValue::minted(50, structural_type_id, Vec::new());
+    let inner = TerminalStructuralValue::minted(51, structural_type_id, Vec::new());
     execution
         .retired_structural_homes
         .push((place, outer.clone(), None));

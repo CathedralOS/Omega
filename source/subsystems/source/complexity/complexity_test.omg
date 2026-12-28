@@ -490,7 +490,7 @@ public machine test_lengths_fuel_and_summary_table()
     let context_primary: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 3u64, depth: 1u64, .. };
     let context_colliding: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 19u64, depth: 1u64, .. };
     let arg_bounded: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(32u64, 99u64, true, 100u64),.. }];
-    let arg_too_long: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(200u64, 88u64, false, 0u64),.. }];
+    let argument_too_long: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(200u64, 88u64, false, 0u64),.. }];
     let summary_lengths: [|lengths_and_summaries|::SummaryLength; 1] = [|lengths_and_summaries|::SummaryLength { present: true, length: 64u64 }];
     let saved_channels: |work_algebra|::WorkChannels = |work_algebra|::channels_charge(42u64);
 
@@ -498,7 +498,7 @@ public machine test_lengths_fuel_and_summary_table()
     require_true(!|lengths_and_summaries|::summary_remember(
         @mutable table[..],
         context_primary,
-        @arg_too_long[..],
+        @argument_too_long[..],
         1u64,
         @summary_lengths[..],
         1u64,
@@ -648,14 +648,14 @@ public machine test_inputs_traversals_and_triangular_estimate()
     let op_lt_outer: |inputs_and_estimate|::BlockOp = make_binary_op(7u64, |inputs_and_estimate|::OP_INT_LT, false, 10u64, 6u64, 9u64);
     let op_lt_inner: |inputs_and_estimate|::BlockOp = make_binary_op(8u64, |inputs_and_estimate|::OP_INT_LT, false, 11u64, 8u64, 9u64);
     let jump_ops: [|inputs_and_estimate|::BlockOp; 2] = [op_one, op_add];
-    let jump_args: [u64; 2] = [6u64, 7u64];
-    let dest_params: [u64; 2] = [6u64, 8u64];
+    let jump_arguments: [u64; 2] = [6u64, 7u64];
+    let destination_parameters: [u64; 2] = [6u64, 8u64];
     let guard_ops: [|inputs_and_estimate|::BlockOp; 3] = [op_limit_twenty, op_lt_outer, op_lt_inner];
     let estimate: |inputs_and_estimate|::NestedEstimateOutcome = |inputs_and_estimate|::estimate_nested_triangular(
         @jump_ops[..],
         2u64,
-        @jump_args[..],
-        @dest_params[..],
+        @jump_arguments[..],
+        @destination_parameters[..],
         2u64,
         @guard_ops[..],
         3u64,
@@ -668,11 +668,11 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_parameters: [|inputs_and_estimate|::HeaderParam; 0] = [];
     let empty_scalars: [u64; 0] = [];
     let empty_cleanups: [|paths|::CleanupAction; 0] = [];
     let empty_cycles: [u64; 0] = [];
-    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let empty_initial_arguments: [|lengths_and_summaries|::SummaryArg; 0] = [];
     mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
@@ -700,14 +700,14 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     let diamond_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @diamond_machines[..],
         @diamond_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @diamond_ops[..],
         @diamond_edges[..],
         @empty_scalars[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable summary_table[..],
         config,
@@ -716,7 +716,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     expect_walk_maximum(diamond_outcome, 17u64);
 
     // 2. Countdown loop: 5 * (3u header + 4u body) + (3u header + 2u exit) = 40u.
-    let header_params: [|inputs_and_estimate|::HeaderParam; 1] = [|inputs_and_estimate|::HeaderParam { value_id: 2u64, is_unsigned: true }];
+    let header_parameters: [|inputs_and_estimate|::HeaderParam; 1] = [|inputs_and_estimate|::HeaderParam { value_id: 2u64, is_unsigned: true }];
     let op_const_zero: |inputs_and_estimate|::BlockOp = make_int_const_op(1u64, 1u64, 0u64);
     let op_guard_lt: |inputs_and_estimate|::BlockOp = make_binary_op(2u64, |inputs_and_estimate|::OP_INT_LT, false, 4u64, 1u64, 2u64);
     let op_const_one: |inputs_and_estimate|::BlockOp = make_int_const_op(3u64, 3u64, 1u64);
@@ -727,7 +727,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
         simple_path_op(op_const_one, 1u64, true),
         simple_path_op(op_decrement_counter, 2u64, true)
     ];
-    let backedge_args: [u64; 1] = [5u64];
+    let backedge_arguments: [u64; 1] = [5u64];
     let loop_edges: [|paths|::PathEdge; 3] = [
         make_edge(1u64, 2u64, true),
         make_edge(2u64, 3u64, false),
@@ -763,10 +763,10 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     let loop_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
         @loop_blocks[..],
-        @header_params[..],
+        @header_parameters[..],
         @loop_ops[..],
         @loop_edges[..],
-        @backedge_args[..],
+        @backedge_arguments[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
@@ -784,10 +784,10 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     let zero_trip_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
         @loop_blocks[..],
-        @header_params[..],
+        @header_parameters[..],
         @loop_ops[..],
         @loop_edges[..],
-        @backedge_args[..],
+        @backedge_arguments[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
@@ -809,10 +809,10 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     let bad_header_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
         @loop_blocks[..],
-        @header_params[..],
+        @header_parameters[..],
         @bad_header_ops[..],
         @loop_edges[..],
-        @backedge_args[..],
+        @backedge_arguments[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
@@ -881,11 +881,11 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         make_machine(17u64, 1u64, 7u64, 1u64, 0u64, 0u64),
         make_machine(18u64, 1u64, 8u64, 1u64, 0u64, 0u64)
     ];
-    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_parameters: [|inputs_and_estimate|::HeaderParam; 0] = [];
     let empty_edges: [|paths|::PathEdge; 0] = [];
     let empty_scalars: [u64; 0] = [];
     let empty_cycles: [u64; 0] = [];
-    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let empty_initial_arguments: [|lengths_and_summaries|::SummaryArg; 0] = [];
     mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
@@ -893,14 +893,14 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     let call_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
         @all_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable summary_table[..],
         config,
@@ -913,14 +913,14 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     let no_normal_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
         @all_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
         @cleanups[..],
         @empty_cycles[..],
         17u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable summary_table[..],
         config,
@@ -955,14 +955,14 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     let depth_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
         @all_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable fresh_summary[..],
         |paths|::WalkConfig { depth_limit: 0u64, max_steps: 200u64 },
@@ -974,14 +974,14 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     let fuel_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
         @all_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable fresh_summary[..],
         config,
@@ -1008,22 +1008,22 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         match case_index == entry_ids.length {
             true -> {},
             false -> {
-                let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+                let empty_parameters: [|inputs_and_estimate|::HeaderParam; 0] = [];
                 let empty_edges: [|paths|::PathEdge; 0] = [];
                 let empty_scalars: [u64; 0] = [];
                 let empty_cycles: [u64; 0] = [];
-                let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+                let empty_initial_arguments: [|lengths_and_summaries|::SummaryArg; 0] = [];
                 let outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
                     machines,
                     blocks,
-                    @empty_params[..],
+                    @empty_parameters[..],
                     operations,
                     @empty_edges[..],
                     @empty_scalars[..],
                     cleanups,
                     @empty_cycles[..],
                     entry_ids[case_index],
-                    @empty_init_args[..],
+                    @empty_initial_arguments[..],
                     0u64,
                     summary_table,
                     config,
@@ -1467,13 +1467,13 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_parameters: [|inputs_and_estimate|::HeaderParam; 0] = [];
     let empty_ops: [|paths|::PathOperation; 0] = [];
     let empty_edges: [|paths|::PathEdge; 0] = [];
     let empty_scalars: [u64; 0] = [];
     let empty_cleanups: [|paths|::CleanupAction; 0] = [];
     let empty_cycles: [u64; 0] = [];
-    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let empty_initial_arguments: [|lengths_and_summaries|::SummaryArg; 0] = [];
     let chain_config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 500u64 };
 
     // 1. Linear 28-block jump chain exceeds legacy MAX_WALK_STACK (24).
@@ -1527,14 +1527,14 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     require_true(run_paths_with_legacy_stacks(
         @chain_machines[..],
         @chain_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @empty_ops[..],
         @chain_edges[..],
         @empty_scalars[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable legacy_chain_summaries[..],
         chain_config,
@@ -1599,14 +1599,14 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     require_true(run_paths_with_legacy_stacks(
         @call_machines[..],
         @call_blocks[..],
-        @empty_params[..],
+        @empty_parameters[..],
         @call_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
+        @empty_initial_arguments[..],
         0u64,
         @mutable legacy_call_summaries[..],
         chain_config,

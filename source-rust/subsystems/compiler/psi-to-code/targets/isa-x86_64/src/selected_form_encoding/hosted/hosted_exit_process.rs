@@ -27,8 +27,8 @@ fn request(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs = resolve_registers(physical, operands)?;
-    let &[reg] = regs.as_slice() else {
+    let registers = resolve_registers(physical, operands)?;
+    let &[reg] = registers.as_slice() else {
         return Err(Error::EncodedFormMismatch);
     };
     Ok((reg, syscall))
@@ -59,14 +59,18 @@ pub fn encode_x86_64_selected_hosted_exit_process_form(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (reg, syscall) = request(target, physical, kind, alternative, operands)?;
+    let (register, syscall) = request(target, physical, kind, alternative, operands)?;
     let [s0, s1, s2, s3] = syscall.to_le_bytes();
     // Exit consumes only the i32 status in EDI and cannot return normally.
     // Skip the `mov edi, reg` when the status is already in `rdi` (code 7), and append
     // `ud2` (`0x0f 0x0b`) after `syscall` so execution traps if the kernel ever returns.
     let mut bytes = Vec::with_capacity(12);
-    if reg != 7 {
-        bytes.extend([0x40 | ((reg >> 3) << 2), 0x89, 0xc7 | ((reg & 7) << 3)]);
+    if register != 7 {
+        bytes.extend([
+            0x40 | ((register >> 3) << 2),
+            0x89,
+            0xc7 | ((register & 7) << 3),
+        ]);
     }
     bytes.extend([0xb8, s0, s1, s2, s3, 0x0f, 0x05, 0x0f, 0x0b]);
     finish(target, operands, bytes)
@@ -80,8 +84,10 @@ pub fn validate_x86_64_selected_hosted_exit_process_form(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (reg, _) = request(target, physical, kind, alternative, operands)?;
-    if target_x86_64::inspection::decode_hosted_exit_process_register(target, bytes) != Some(reg) {
+    let (register, _) = request(target, physical, kind, alternative, operands)?;
+    if target_x86_64::inspection::decode_hosted_exit_process_register(target, bytes)
+        != Some(register)
+    {
         return Err(Error::EncodedFormMismatch);
     }
     finish(target, operands, bytes.to_vec())

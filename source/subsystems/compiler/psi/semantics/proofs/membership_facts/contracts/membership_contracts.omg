@@ -246,11 +246,11 @@ public machine collect_structural_declarations(
     whole_domains: @[u64],
     projected: @[ProjectedQual],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact]
+    output: @mutable [EmittedFact]
 ) -> u64 {
-    let after_whole: u64 = emit_whole_loop(root_place, whole_domains, out, 0u64, 0u64);
-    transition after_whole <= out.length {
-        true -> emit_projected_loop(root_place, projected, path_pool, out, 0u64, after_whole),
+    let after_whole: u64 = emit_whole_loop(root_place, whole_domains, output, 0u64, 0u64);
+    transition after_whole <= output.length {
+        true -> emit_projected_loop(root_place, projected, path_pool, output, 0u64, after_whole),
         _ -> after_whole
     }
 }
@@ -264,9 +264,9 @@ public machine restore_mutable_borrow_facts(
     whole_pool: @[u64],
     proj_pool: @[ProjectedQual],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact]
+    output: @mutable [EmittedFact]
 ) -> u64 {
-    restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, 0u64, 0u64)
+    restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, output, 0u64, 0u64)
 }
 
 machine find_domain_carrier(
@@ -332,26 +332,26 @@ machine has_all_elements(
 machine emit_whole_loop(
     root_place: u64,
     whole: @[u64],
-    out: @mutable [EmittedFact],
+    output: @mutable [EmittedFact],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= whole.length && count <= out.length
+    requires index <= whole.length && count <= output.length
     terminates by whole.length - index
 {
     let outcome: u64 = match index >= whole.length {
         true -> count,
         _ ->
-            match count < out.length {
+            match count < output.length {
                 true -> {
-                    out[count] = EmittedFact {
+                    output[count] = EmittedFact {
                         root_place: root_place,
                         path_len: 0u64,
                         first_seg: 0u64,
                         last_seg: 0u64,
                         domain_id: whole[index]
                     };
-                    emit_whole_loop(root_place, whole, out, index + 1u64, count + 1u64)
+                    emit_whole_loop(root_place, whole, output, index + 1u64, count + 1u64)
                 },
                 _ -> count
             }
@@ -363,11 +363,11 @@ machine emit_projected_loop(
     root_place: u64,
     projected: @[ProjectedQual],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact],
+    output: @mutable [EmittedFact],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= projected.length && count <= out.length
+    requires index <= projected.length && count <= output.length
     terminates by projected.length - index
 {
     let outcome: u64 = match index >= projected.length {
@@ -376,11 +376,11 @@ machine emit_projected_loop(
             let position: ProjectedQual = projected[index];
             let range_ok: bool8 = position.path_start <= path_pool.length && position.path_len <= path_pool.length - position.path_start;
             match range_ok {
-                false -> emit_projected_loop(root_place, projected, path_pool, out, index + 1u64, count),
+                false -> emit_projected_loop(root_place, projected, path_pool, output, index + 1u64, count),
                 _ -> {
                     let end: u64 = position.path_start + position.path_len;
                     let skip: bool8 = has_all_elements(path_pool, position.path_start, end);
-                    match !skip && count < out.length {
+                    match !skip && count < output.length {
                         true -> {
                             let first_v: u64 = match position.path_len > 0u64 && position.path_start < path_pool.length {
                                 true -> path_pool[position.path_start].value,
@@ -390,16 +390,16 @@ machine emit_projected_loop(
                                 true -> path_pool[end - 1u64].value,
                                 _ -> 0u64
                             };
-                            out[count] = EmittedFact {
+                            output[count] = EmittedFact {
                                 root_place: root_place,
                                 path_len: position.path_len,
                                 first_seg: first_v,
                                 last_seg: last_v,
                                 domain_id: position.domain_id
                             };
-                            emit_projected_loop(root_place, projected, path_pool, out, index + 1u64, count + 1u64)
+                            emit_projected_loop(root_place, projected, path_pool, output, index + 1u64, count + 1u64)
                         },
-                        _ -> emit_projected_loop(root_place, projected, path_pool, out, index + 1u64, count)
+                        _ -> emit_projected_loop(root_place, projected, path_pool, output, index + 1u64, count)
                     }
                 }
             }
@@ -413,11 +413,11 @@ machine restore_pair_loop(
     whole_pool: @[u64],
     proj_pool: @[ProjectedQual],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact],
+    output: @mutable [EmittedFact],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= pairs.length && count <= out.length
+    requires index <= pairs.length && count <= output.length
     terminates by pairs.length - index
 {
     let outcome: u64 = match index >= pairs.length {
@@ -426,15 +426,15 @@ machine restore_pair_loop(
             let pair: MutableParamPair = pairs[index];
             let eligible: bool8 = pair.formal_access == ACCESS_MUTABLE && pair.actual_access == ACCESS_MUTABLE && (pair.whole_len > 0u64 || pair.proj_len > 0u64);
             match eligible {
-                false -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, index + 1u64, count),
+                false -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, output, index + 1u64, count),
                 _ -> {
-                    let after_whole: u64 = restore_whole_range(pair, whole_pool, path_pool, out, 0u64, count);
-                    let after_proj: u64 = match after_whole <= out.length {
-                        true -> restore_proj_range(pair, proj_pool, path_pool, out, 0u64, after_whole),
+                    let after_whole: u64 = restore_whole_range(pair, whole_pool, path_pool, output, 0u64, count);
+                    let after_proj: u64 = match after_whole <= output.length {
+                        true -> restore_proj_range(pair, proj_pool, path_pool, output, 0u64, after_whole),
                         _ -> after_whole
                     };
-                    match after_proj <= out.length {
-                        true -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, index + 1u64, after_proj),
+                    match after_proj <= output.length {
+                        true -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, output, index + 1u64, after_proj),
                         _ -> after_proj
                     }
                 }
@@ -448,11 +448,11 @@ machine restore_whole_range(
     pair: MutableParamPair,
     whole_pool: @[u64],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact],
+    output: @mutable [EmittedFact],
     offset: u64,
     count: u64
 ) -> u64
-    requires offset <= pair.whole_len && count <= out.length
+    requires offset <= pair.whole_len && count <= output.length
     terminates by pair.whole_len - offset
 {
     let outcome: u64 = match offset >= pair.whole_len {
@@ -460,7 +460,7 @@ machine restore_whole_range(
         _ -> {
             let w_ok: bool8 = pair.whole_start <= whole_pool.length && offset < whole_pool.length - pair.whole_start;
             let p_ok: bool8 = pair.actual_path_start <= path_pool.length && pair.actual_path_len <= path_pool.length - pair.actual_path_start;
-            match w_ok && p_ok && count < out.length {
+            match w_ok && p_ok && count < output.length {
                 true -> {
                     let first_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start < path_pool.length {
                         true -> path_pool[pair.actual_path_start].value,
@@ -470,16 +470,16 @@ machine restore_whole_range(
                         true -> path_pool[pair.actual_path_start + pair.actual_path_len - 1u64].value,
                         _ -> 0u64
                     };
-                    out[count] = EmittedFact {
+                    output[count] = EmittedFact {
                         root_place: pair.actual_place,
                         path_len: pair.actual_path_len,
                         first_seg: first_v,
                         last_seg: last_v,
                         domain_id: whole_pool[pair.whole_start + offset]
                     };
-                    restore_whole_range(pair, whole_pool, path_pool, out, offset + 1u64, count + 1u64)
+                    restore_whole_range(pair, whole_pool, path_pool, output, offset + 1u64, count + 1u64)
                 },
-                _ -> restore_whole_range(pair, whole_pool, path_pool, out, offset + 1u64, count)
+                _ -> restore_whole_range(pair, whole_pool, path_pool, output, offset + 1u64, count)
             }
         }
     };
@@ -490,17 +490,17 @@ machine restore_proj_range(
     pair: MutableParamPair,
     proj_pool: @[ProjectedQual],
     path_pool: @[PathSeg],
-    out: @mutable [EmittedFact],
+    output: @mutable [EmittedFact],
     offset: u64,
     count: u64
 ) -> u64
-    requires offset <= pair.proj_len && count <= out.length
+    requires offset <= pair.proj_len && count <= output.length
     terminates by pair.proj_len - offset
 {
     let outcome: u64 = match {
         offset >= pair.proj_len -> count,
         pair.proj_start > proj_pool.length || offset >= proj_pool.length - pair.proj_start ->
-            restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count),
+            restore_proj_range(pair, proj_pool, path_pool, output, offset + 1u64, count),
         _ -> {
             let position: ProjectedQual = proj_pool[pair.proj_start + offset];
             match position.path_start <= path_pool.length && position.path_len <= path_pool.length - position.path_start && pair.actual_path_start <= path_pool.length
@@ -508,23 +508,23 @@ machine restore_proj_range(
                 true -> {
                     let end: u64 = position.path_start + position.path_len;
                     let skip: bool8 = has_all_elements(path_pool, position.path_start, end);
-                    match !skip && count < out.length && position.path_len <= 1000000u64 && pair.actual_path_len <= 1000000u64 {
+                    match !skip && count < output.length && position.path_len <= 1000000u64 && pair.actual_path_len <= 1000000u64 {
                         true -> {
                             let first_v: u64 = first_path_seg(path_pool, pair.actual_path_start, pair.actual_path_len, position.path_start, position.path_len);
                             let last_v: u64 = last_path_seg(path_pool, end, position.path_len, pair.actual_path_start, pair.actual_path_len);
-                            out[count] = EmittedFact {
+                            output[count] = EmittedFact {
                                 root_place: pair.actual_place,
                                 path_len: pair.actual_path_len + position.path_len,
                                 first_seg: first_v,
                                 last_seg: last_v,
                                 domain_id: position.domain_id
                             };
-                            restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count + 1u64)
+                            restore_proj_range(pair, proj_pool, path_pool, output, offset + 1u64, count + 1u64)
                         },
-                        _ -> restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count)
+                        _ -> restore_proj_range(pair, proj_pool, path_pool, output, offset + 1u64, count)
                     }
                 },
-                _ -> restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count)
+                _ -> restore_proj_range(pair, proj_pool, path_pool, output, offset + 1u64, count)
             }
         }
     };
@@ -534,29 +534,29 @@ machine restore_proj_range(
 machine first_path_seg(
     path_pool: @[PathSeg],
     actual_start: u64,
-    actual_len: u64,
-    pos_start: u64,
-    pos_len: u64
+    actual_length: u64,
+    position_start: u64,
+    position_length: u64
 ) -> u64 {
     transition {
-        actual_len > 0u64 && actual_start < path_pool.length -> path_pool[actual_start].value,
-        pos_len > 0u64 && pos_start < path_pool.length -> path_pool[pos_start].value,
+        actual_length > 0u64 && actual_start < path_pool.length -> path_pool[actual_start].value,
+        position_length > 0u64 && position_start < path_pool.length -> path_pool[position_start].value,
         _ -> 0u64
     }
 }
 
 machine last_path_seg(
     path_pool: @[PathSeg],
-    pos_end: u64,
-    pos_len: u64,
+    position_end: u64,
+    position_length: u64,
     actual_start: u64,
-    actual_len: u64
+    actual_length: u64
 ) -> u64
-    requires actual_start <= path_pool.length && actual_len <= path_pool.length - actual_start
+    requires actual_start <= path_pool.length && actual_length <= path_pool.length - actual_start
 {
     transition {
-        pos_len > 0u64 && pos_end > 0u64 && pos_end - 1u64 < path_pool.length -> path_pool[pos_end - 1u64].value,
-        actual_len > 0u64 && actual_start + actual_len - 1u64 < path_pool.length -> path_pool[actual_start + actual_len - 1u64].value,
+        position_length > 0u64 && position_end > 0u64 && position_end - 1u64 < path_pool.length -> path_pool[position_end - 1u64].value,
+        actual_length > 0u64 && actual_start + actual_length - 1u64 < path_pool.length -> path_pool[actual_start + actual_length - 1u64].value,
         _ -> 0u64
     }
 }

@@ -2,9 +2,9 @@
 // Wires all 3 sibling modules (binder_roles_and_lexical_lookup,
 // declaration_and_trait_scopes, path_and_constructor_lookup).
 
-use binder_roles_and_lexical_lookup.omg as brl;
-use declaration_and_trait_scopes.omg as dts;
-use path_and_constructor_lookup.omg as pcl;
+use binder_roles_and_lexical_lookup.omg;
+use declaration_and_trait_scopes.omg;
+use path_and_constructor_lookup.omg;
 
 public machine namespace_resolution_validate_owned_conformance_realization(
     owns_realization: bool8,
@@ -13,8 +13,8 @@ public machine namespace_resolution_validate_owned_conformance_realization(
     provisional_sym: u32,
     retained_sym: u32,
     selected_is_unique_machine: bool8
-) -> |brl|::RealizationCheckResult {
-    |brl|::validate_owned_conformance_realization(
+) -> |binder_roles_and_lexical_lookup|::RealizationCheckResult {
+    |binder_roles_and_lexical_lookup|::validate_owned_conformance_realization(
         owns_realization,
         has_provisional,
         provisional_in_bounds,
@@ -25,33 +25,33 @@ public machine namespace_resolution_validate_owned_conformance_realization(
 }
 
 public machine namespace_resolution_merge_declaration_type_scope(
-    local_parameters: @[|dts|::ScopedTypeParameterRow],
-    owner_parameters: @[|dts|::ScopedTypeParameterRow],
-    output: @mutable [|dts|::ScopedTypeParameterRow]
+    local_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+    owner_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+    output: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow]
 ) -> u32 {
-    |dts|::merge_declaration_type_scope(local_parameters, owner_parameters, output)
+    |declaration_and_trait_scopes|::merge_declaration_type_scope(local_parameters, owner_parameters, output)
 }
 
 public machine namespace_resolution_merge_declaration_type_scope_indexed(
-    local_parameters: @[|dts|::ScopedTypeParameterRow],
-    owner_parameters: @[|dts|::ScopedTypeParameterRow],
-    output: @mutable [|dts|::ScopedTypeParameterRow],
+    local_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+    owner_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+    output: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow],
     local_hash_slots: @mutable [u64]
-) -> |dts|::ScopeMergeResult {
-    |dts|::merge_declaration_type_scope_indexed(local_parameters, owner_parameters, output, local_hash_slots)
+) -> |declaration_and_trait_scopes|::ScopeMergeResult {
+    |declaration_and_trait_scopes|::merge_declaration_type_scope_indexed(local_parameters, owner_parameters, output, local_hash_slots)
 }
 
 public machine namespace_resolution_collect_trait_lexical_requirements(
     root_trait_index: u32,
-    traits: @[|dts|::LexicalTraitNode],
+    traits: @[|declaration_and_trait_scopes|::LexicalTraitNode],
     trait_requirements: @[u32],
     parent_trait_edges: @[u32],
     visited_traits_bitmap: @mutable [u64],
     seen_requirements_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     output_requirements: @mutable [u32]
-) -> |dts|::TraitRequirementCollectionResult {
-    |dts|::collect_trait_lexical_requirements(
+) -> |declaration_and_trait_scopes|::TraitRequirementCollectionResult {
+    |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
         root_trait_index,
         traits,
         trait_requirements,
@@ -64,67 +64,67 @@ public machine namespace_resolution_collect_trait_lexical_requirements(
 }
 
 public machine namespace_resolution_lookup_trait_lexical_requirement(
-    entries: @[|dts|::TraitRequirementEntry],
+    entries: @[|declaration_and_trait_scopes|::TraitRequirementEntry],
     owner_trait_symbol: u32,
     target_name_hash: u64
-) -> |dts|::RequirementLookupResult {
-    |dts|::lookup_trait_lexical_requirement(entries, owner_trait_symbol, target_name_hash)
+) -> |declaration_and_trait_scopes|::RequirementLookupResult {
+    |declaration_and_trait_scopes|::lookup_trait_lexical_requirement(entries, owner_trait_symbol, target_name_hash)
 }
 
 public machine namespace_resolution_select_first_visible_attached_call_target(
-    candidates: @[|dts|::AttachedMachineCandidate],
+    candidates: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
     owner_data_symbol: u32,
     target_name_hash: u64
 ) -> u32 {
-    |dts|::select_first_visible_attached_call_target(candidates, owner_data_symbol, target_name_hash)
+    |declaration_and_trait_scopes|::select_first_visible_attached_call_target(candidates, owner_data_symbol, target_name_hash)
 }
 
 public machine namespace_resolution_build_attached_call_target_index(
-    candidates: @[|dts|::AttachedMachineCandidate],
+    candidates: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
     target_hash_slots: @mutable [u64]
 ) -> bool8 {
-    |dts|::build_attached_call_target_index(candidates, target_hash_slots)
+    |declaration_and_trait_scopes|::build_attached_call_target_index(candidates, target_hash_slots)
 }
 
 public machine namespace_resolution_select_first_visible_attached_call_target_with_index(
-    candidates: @[|dts|::AttachedMachineCandidate],
+    candidates: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
     target_hash_slots: @[u64],
     owner_data_symbol: u32,
     target_name_hash: u64
 ) -> u32 {
-    |dts|::select_first_visible_attached_call_target_with_index(candidates, target_hash_slots, owner_data_symbol, target_name_hash)
+    |declaration_and_trait_scopes|::select_first_visible_attached_call_target_with_index(candidates, target_hash_slots, owner_data_symbol, target_name_hash)
 }
 
 public machine namespace_resolution_walk_nested_self_chain_type(
     attached_data_symbol: u32,
-    fields: @[|dts|::DataFieldTypeRow],
+    fields: @[|declaration_and_trait_scopes|::DataFieldTypeRow],
     hop_name_hashes: @[u64]
 ) -> u32 {
-    |dts|::walk_nested_self_chain_type(attached_data_symbol, fields, hop_name_hashes)
+    |declaration_and_trait_scopes|::walk_nested_self_chain_type(attached_data_symbol, fields, hop_name_hashes)
 }
 
 public machine namespace_resolution_build_data_field_type_index(
-    fields: @[|dts|::DataFieldTypeRow],
+    fields: @[|declaration_and_trait_scopes|::DataFieldTypeRow],
     field_hash_slots: @mutable [u64]
 ) -> bool8 {
-    |dts|::build_data_field_type_index(fields, field_hash_slots)
+    |declaration_and_trait_scopes|::build_data_field_type_index(fields, field_hash_slots)
 }
 
 public machine namespace_resolution_walk_nested_self_chain_type_with_index(
     attached_data_symbol: u32,
-    fields: @[|dts|::DataFieldTypeRow],
+    fields: @[|declaration_and_trait_scopes|::DataFieldTypeRow],
     field_hash_slots: @[u64],
     hop_name_hashes: @[u64]
 ) -> u32 {
-    |dts|::walk_nested_self_chain_type_with_index(attached_data_symbol, fields, field_hash_slots, hop_name_hashes)
+    |declaration_and_trait_scopes|::walk_nested_self_chain_type_with_index(attached_data_symbol, fields, field_hash_slots, hop_name_hashes)
 }
 
 public machine namespace_resolution_combine_membership_selection(
-    domain_result: |pcl|::DomainMembershipResult,
+    domain_result: |path_and_constructor_lookup|::DomainMembershipResult,
     case_status: u32,
     case_owner_symbol: u32,
     case_first_symbol: u32,
     case_second_symbol: u32
-) -> |pcl|::MembershipSelectionResult {
-    |pcl|::combine_membership_selection(domain_result, case_status, case_owner_symbol, case_first_symbol, case_second_symbol)
+) -> |path_and_constructor_lookup|::MembershipSelectionResult {
+    |path_and_constructor_lookup|::combine_membership_selection(domain_result, case_status, case_owner_symbol, case_first_symbol, case_second_symbol)
 }

@@ -537,18 +537,18 @@ enum InstOriginVregs {
 
 impl InstOriginVregs {
     #[inline]
-    fn record(&mut self, vreg: VirtualRegisterId) {
+    fn record(&mut self, virtual_register: VirtualRegisterId) {
         if let Self::Single(existing) = *self
-            && existing != vreg
+            && existing != virtual_register
         {
             *self = Self::Multiple;
         }
     }
 
     #[inline]
-    fn has_other_than(self, vreg: VirtualRegisterId) -> bool {
+    fn has_other_than(self, virtual_register: VirtualRegisterId) -> bool {
         match self {
-            Self::Single(existing) => existing != vreg,
+            Self::Single(existing) => existing != virtual_register,
             Self::Multiple => true,
         }
     }

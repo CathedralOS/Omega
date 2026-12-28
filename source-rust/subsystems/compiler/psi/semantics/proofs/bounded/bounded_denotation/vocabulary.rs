@@ -910,11 +910,11 @@ pub(super) enum IntegerRelation {
 }
 
 pub(super) fn round_trip_endpoints(
-    ty: IntegerType,
+    value_type: IntegerType,
 ) -> Result<[Option<BigInt>; 2], BoundedDenotationError> {
-    if ty.is_address()
+    if value_type.is_address()
         || matches!(
-            ty.width(),
+            value_type.width(),
             Some(semantic_vocabulary::IntegerWidth::Parameter(_))
         )
     {
@@ -922,7 +922,7 @@ pub(super) fn round_trip_endpoints(
             "unresolved computational integer bounds",
         ));
     }
-    Ok([ty.minimum_big(), ty.maximum_big()])
+    Ok([value_type.minimum_big(), value_type.maximum_big()])
 }
 
 pub(super) fn magnitude_bits(value: &BigInt) -> impl Iterator<Item = bool> + '_ {
@@ -964,17 +964,17 @@ pub(super) fn integer_parts(value: IntegerValue) -> (bool, u128) {
     }
 }
 
-pub(super) fn math_literal_value(lit: IntegerMathLiteral) -> Option<IntegerValue> {
-    if lit.negative() {
-        if lit.magnitude() == (i128::MAX as u128) + 1 {
+pub(super) fn math_literal_value(literal: IntegerMathLiteral) -> Option<IntegerValue> {
+    if literal.negative() {
+        if literal.magnitude() == (i128::MAX as u128) + 1 {
             Some(IntegerValue::Signed(i128::MIN))
         } else {
-            i128::try_from(lit.magnitude())
+            i128::try_from(literal.magnitude())
                 .ok()
                 .map(|magnitude| IntegerValue::Signed(-magnitude))
         }
     } else {
-        Some(IntegerValue::Unsigned(lit.magnitude()))
+        Some(IntegerValue::Unsigned(literal.magnitude()))
     }
 }
 

@@ -55,28 +55,28 @@ public machine binary_search_u16_slice(
 
 machine binary_search_u16_slice_loop(
     buffer: @[u16],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     needle: u16
 ) -> bool8
-    requires lo <= buffer.length && span <= buffer.length - lo
+    requires lower_bound <= buffer.length && span <= buffer.length - lower_bound
     terminates by span
 {
     let outcome: bool8 = match (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < buffer.length - lo) {
+            match (half <= span_m1 && half < buffer.length - lower_bound) {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u16 = buffer[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let value: u16 = buffer[midpoint];
                     match (value == needle) {
                         true -> true,
                         false -> {
                             match (value < needle) {
-                                true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
-                                false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
+                                true -> binary_search_u16_slice_loop(buffer, midpoint + 1u64, span_m1 - half, needle),
+                                false -> binary_search_u16_slice_loop(buffer, lower_bound, half, needle)
                             }
                         }
                     }
@@ -356,20 +356,20 @@ machine at_live_point_loop(
 
 machine sift_down_u16(
     buffer: @mutable [u16],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= buffer.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match (tail_count > root_index + 1u64) {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match (rem_after_left > 1u64) {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match (buffer[right_child] > buffer[left_child]) {
                         true -> right_child,
                         false -> left_child
@@ -377,12 +377,12 @@ machine sift_down_u16(
                 },
                 false -> left_child
             };
-            match (largest_child > root_index && heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index]) {
+            match (largest_child > root_index && heap_length - largest_child < heap_length - root_index && buffer[largest_child] > buffer[root_index]) {
                 true -> {
                     let temporary: u16 = buffer[root_index];
                     buffer[root_index] = buffer[largest_child];
                     buffer[largest_child] = temporary;
-                    sift_down_u16(buffer, heap_len, largest_child)
+                    sift_down_u16(buffer, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -411,14 +411,14 @@ machine build_u16_heap(
 
 machine extract_u16_heap(
     buffer: @mutable [u16],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length
-    terminates by heap_len
+    requires heap_length <= buffer.length
+    terminates by heap_length
 {
-    match (heap_len > 1u64) {
+    match (heap_length > 1u64) {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_value: u16 = buffer[0u64];
             buffer[0u64] = buffer[last_index];
             buffer[last_index] = top_value;
@@ -442,8 +442,8 @@ machine dedup_sorted_u16_loop(
     let outcome: u64 = match (read_index < count) {
         true -> {
             let value: u16 = buffer[read_index];
-            let prev: u16 = buffer[write_index - 1u64];
-            match (value == prev) {
+            let previous: u16 = buffer[write_index - 1u64];
+            match (value == previous) {
                 true -> dedup_sorted_u16_loop(buffer, count, read_index + 1u64, write_index),
                 false -> {
                     buffer[write_index] = value;
@@ -549,29 +549,29 @@ machine collect_distinct_views(
 
 machine emit_transitions_for_constraint(
     pinned: @[u16],
-    pinned_len: u64,
+    pinned_length: u64,
     p_idx: u64,
     third: VirtualFixedConstraint,
-    out: @mutable [EntryFixedViewTransition],
-    out_len: u64
+    output: @mutable [EntryFixedViewTransition],
+    output_length: u64
 ) -> EntryTransitionsResult
-    requires p_idx <= pinned_len
-    terminates by pinned_len - p_idx
+    requires p_idx <= pinned_length
+    terminates by pinned_length - p_idx
 {
-    let outcome: EntryTransitionsResult = match (p_idx >= pinned_len) {
-        true -> EntryTransitionsResult { ok: true, count: out_len },
+    let outcome: EntryTransitionsResult = match (p_idx >= pinned_length) {
+        true -> EntryTransitionsResult { ok: true, count: output_length },
         false -> {
             match (p_idx >= pinned.length) {
                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
                     let from_v: u16 = pinned[p_idx];
                     match (from_v == third.view) {
-                        true -> emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, third, out, out_len),
+                        true -> emit_transitions_for_constraint(pinned, pinned_length, p_idx + 1u64, third, output, output_length),
                         false -> {
-                            match (out_len >= out.length) {
+                            match (output_length >= output.length) {
                                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                                 false -> {
-                                    out[out_len] = EntryFixedViewTransition {
+                                    output[output_length] = EntryFixedViewTransition {
                                         from_view: from_v,
                                         to_position: third.position,
                                         to_instruction: third.instruction,
@@ -579,7 +579,7 @@ machine emit_transitions_for_constraint(
                                         to_point: third.point,
                                         to_view: third.view
                                     };
-                                    emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, third, out, out_len + 1u64)
+                                    emit_transitions_for_constraint(pinned, pinned_length, p_idx + 1u64, third, output, output_length + 1u64)
                                 }
                             }
                         }
@@ -597,15 +597,15 @@ machine emit_transitions_loop(
     c_len: u64,
     offset: u64,
     pinned: @[u16],
-    pinned_len: u64,
-    out: @mutable [EntryFixedViewTransition],
-    out_len: u64
+    pinned_length: u64,
+    output: @mutable [EntryFixedViewTransition],
+    output_length: u64
 ) -> EntryTransitionsResult
     requires offset <= c_len
     terminates by c_len - offset
 {
     let outcome: EntryTransitionsResult = match (offset >= c_len) {
-        true -> EntryTransitionsResult { ok: true, count: out_len },
+        true -> EntryTransitionsResult { ok: true, count: output_length },
         false -> {
             match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
@@ -613,13 +613,13 @@ machine emit_transitions_loop(
                     let third: VirtualFixedConstraint = constraints[c_start + offset];
                     match (third.site_kind == SITE_OPERAND_USE) {
                         true -> {
-                            let step: EntryTransitionsResult = emit_transitions_for_constraint(pinned, pinned_len, 0u64, third, out, out_len);
+                            let step: EntryTransitionsResult = emit_transitions_for_constraint(pinned, pinned_length, 0u64, third, output, output_length);
                             match (!step.ok) {
                                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
-                                false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, step.count)
+                                false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_length, output, step.count)
                             }
                         },
-                        false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, out_len)
+                        false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_length, output, output_length)
                     }
                 }
             }

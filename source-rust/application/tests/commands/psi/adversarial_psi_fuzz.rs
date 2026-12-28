@@ -142,18 +142,18 @@ fn cli_check_rejects_invalid_utf8_and_adversarial_source_cleanly() {
 }
 
 fn emit_valid_psi_seed(scratch: &Path, name: &str, source: &str, entry: &str) -> Vec<u8> {
-    let dir = scratch.join(name);
-    std::fs::create_dir_all(&dir).unwrap();
+    let directory = scratch.join(name);
+    std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
-        dir.join("build.omg"),
+        directory.join("build.omg"),
         format!(
             r#"machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "{name}" }}; }}"#
         ),
     )
     .unwrap();
-    std::fs::write(dir.join("main.omg"), source).unwrap();
-    let artifact = dir.join("seed.psi");
-    let output = omega(&dir)
+    std::fs::write(directory.join("main.omg"), source).unwrap();
+    let artifact = directory.join("seed.psi");
+    let output = omega(&directory)
         .args(["psi", "inspect", "--machine", entry, "--output"])
         .arg(&artifact)
         .arg("main.omg")
@@ -179,30 +179,35 @@ fn opaque_input_semantic_fingerprint_range(bytes: &[u8]) -> Option<std::ops::Ran
     if bytes.len() < 35 || &bytes[0..8] != b"PSIART\0\0" {
         return None;
     }
-    let semantic_len = usize::try_from(u64::from_le_bytes(bytes[10..18].try_into().ok()?)).ok()?;
-    let opt_len = usize::try_from(u64::from_le_bytes(bytes[18..26].try_into().ok()?)).ok()?;
-    let opt_start = match bytes[26] {
+    let semantic_length =
+        usize::try_from(u64::from_le_bytes(bytes[10..18].try_into().ok()?)).ok()?;
+    let optimization_section_length =
+        usize::try_from(u64::from_le_bytes(bytes[18..26].try_into().ok()?)).ok()?;
+    let optimization_start = match bytes[26] {
         0 => 35usize,
         1 => 43usize,
         _ => return None,
     }
-    .checked_add(semantic_len)?;
-    let opt_end = opt_start.checked_add(opt_len)?;
-    let opt = bytes.get(opt_start..opt_end)?;
-    if opt.len() < 18 || &opt[0..8] != b"PSIOEXE\0" {
+    .checked_add(semantic_length)?;
+    let optimization_end = optimization_start.checked_add(optimization_section_length)?;
+    let optimization_section = bytes.get(optimization_start..optimization_end)?;
+    if optimization_section.len() < 18 || &optimization_section[0..8] != b"PSIOEXE\0" {
         return None;
     }
-    let selection_len = usize::try_from(u64::from_le_bytes(opt[10..18].try_into().ok()?)).ok()?;
+    let selection_length = usize::try_from(u64::from_le_bytes(
+        optimization_section[10..18].try_into().ok()?,
+    ))
+    .ok()?;
     let decoded = CanonicalTerminalArtifact::from_bytes(bytes).ok()?;
     if decoded.optimization().selections().is_empty() {
         return None;
     }
-    let fp_start = opt_start
+    let fingerprint_start = optimization_start
         .checked_add(18)?
-        .checked_add(selection_len)?
+        .checked_add(selection_length)?
         .checked_add(2)?;
-    let fp_end = fp_start.checked_add(32)?;
-    (fp_end <= opt_end).then_some(fp_start..fp_end)
+    let fingerprint_end = fingerprint_start.checked_add(32)?;
+    (fingerprint_end <= optimization_end).then_some(fingerprint_start..fingerprint_end)
 }
 
 fn assert_wire_decode_fails_closed(label: &str, bytes: &[u8]) {
@@ -213,7 +218,7 @@ fn assert_wire_decode_fails_closed_or_manifest_changes(
     label: &str,
     bytes: &[u8],
     original: Option<&CanonicalTerminalArtifact>,
-    mutated_in_opaque_input_fp: Option<bool>,
+    mutated_in_opaque_input_fingerprint: Option<bool>,
 ) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         CanonicalTerminalArtifact::from_bytes(bytes)
@@ -221,12 +226,12 @@ fn assert_wire_decode_fails_closed_or_manifest_changes(
     match outcome {
         Ok(Err(_)) => {}
         Ok(Ok(decoded)) => {
-            if mutated_in_opaque_input_fp == Some(true)
-                && let Some(orig) = original
+            if mutated_in_opaque_input_fingerprint == Some(true)
+                && let Some(original_artifact) = original
             {
                 assert_ne!(
                     decoded.manifest(),
-                    orig.manifest(),
+                    original_artifact.manifest(),
                     "{label}: mutation inside input_semantic fingerprint left manifest unchanged"
                 );
                 return;
@@ -237,13 +242,13 @@ fn assert_wire_decode_fails_closed_or_manifest_changes(
             );
         }
         Err(payload) => {
-            let panic_msg = payload
+            let panic_message = payload
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("<non-string panic>");
             panic!(
-                "{label}: terminal-wire decoder panicked with `{panic_msg}` (len={})",
+                "{label}: terminal-wire decoder panicked with `{panic_message}` (len={})",
                 bytes.len()
             );
         }
@@ -284,7 +289,7 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
     );
 
     let seeds = [("seed_a", seed_a.as_slice()), ("seed_b", seed_b.as_slice())];
-    let seed_meta: Vec<_> = seeds
+    let seed_metadata: Vec<_> = seeds
         .iter()
         .map(|(_, bytes)| {
             (
@@ -320,14 +325,14 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
     }
 
     // 2. Deterministic single-bit and multi-byte flips (160 cases).
-    let mut rng = DeterministicRng::new(0xFA22_0011_BEEF_CAFE);
+    let mut generator = DeterministicRng::new(0xFA22_0011_BEEF_CAFE);
     for iteration in 0..160usize {
         let (seed_name, seed) = seeds[iteration % seeds.len()];
         let mut mutated = seed.to_vec();
-        let flips = 1 + rng.next_usize(4);
+        let flips = 1 + generator.next_usize(4);
         for _ in 0..flips {
-            let offset = rng.next_usize(mutated.len());
-            let bit = 1u8 << rng.next_usize(8);
+            let offset = generator.next_usize(mutated.len());
+            let bit = 1u8 << generator.next_usize(8);
             mutated[offset] ^= bit;
         }
         // Only assert fail-closed when mutated actually differs from the valid seed.
@@ -351,25 +356,25 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
         &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01],
     ];
     for iteration in 0..50usize {
-        let seed_idx = iteration % seeds.len();
-        let (seed_name, seed) = seeds[seed_idx];
-        let (ref orig_artifact, ref opaque_fp) = seed_meta[seed_idx];
+        let seed_index = iteration % seeds.len();
+        let (seed_name, seed) = seeds[seed_index];
+        let (ref original_artifact, ref opaque_fingerprint_range) = seed_metadata[seed_index];
         let mut mutated = seed.to_vec();
         let pattern = overflow_patterns[iteration % overflow_patterns.len()];
         if mutated.len() > pattern.len() + 8 {
-            let offset = 8 + rng.next_usize(mutated.len() - pattern.len() - 8);
+            let offset = 8 + generator.next_usize(mutated.len() - pattern.len() - 8);
             mutated[offset..offset + pattern.len()].copy_from_slice(pattern);
-            let only_in_opaque_fp = opaque_fp
+            let only_in_opaque_fingerprint = opaque_fingerprint_range
                 .as_ref()
                 .is_some_and(|range| offset >= range.start && offset + pattern.len() <= range.end);
             let label = format!("{seed_name}-len-overflow-{iteration}");
             assert_wire_decode_fails_closed_or_manifest_changes(
                 &label,
                 &mutated,
-                Some(orig_artifact),
-                Some(only_in_opaque_fp),
+                Some(original_artifact),
+                Some(only_in_opaque_fingerprint),
             );
-            if iteration < 8 && !only_in_opaque_fp {
+            if iteration < 8 && !only_in_opaque_fingerprint {
                 cli_samples.push((label, mutated));
             }
             total_cases += 1;
@@ -393,9 +398,9 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
     for iteration in 0..15usize {
         let (seed_name, seed) = seeds[iteration % seeds.len()];
         let mut mutated = seed.to_vec();
-        let extra = 1 + rng.next_usize(32);
+        let extra = 1 + generator.next_usize(32);
         for _ in 0..extra {
-            mutated.push((rng.next_u64() & 0xFF) as u8);
+            mutated.push((generator.next_u64() & 0xFF) as u8);
         }
         let label = format!("{seed_name}-trailing-garbage-{iteration}");
         assert_wire_decode_fails_closed(&label, &mutated);
@@ -405,10 +410,10 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
         total_cases += 1;
     }
     for iteration in 0..15usize {
-        let len = 1 + rng.next_usize(128);
-        let mut blob = Vec::with_capacity(len);
-        for _ in 0..len {
-            blob.push((rng.next_u64() & 0xFF) as u8);
+        let length = 1 + generator.next_usize(128);
+        let mut blob = Vec::with_capacity(length);
+        for _ in 0..length {
+            blob.push((generator.next_u64() & 0xFF) as u8);
         }
         let label = format!("random-blob-{iteration}");
         assert_wire_decode_fails_closed(&label, &blob);
@@ -424,12 +429,12 @@ machine branchy(flag: bool8, n: u32) -> u32 crashes? Trap {
     );
 
     // 5. Verify representative corrupted artifacts through `omega psi inspect --artifact`.
-    let inspect_dir = scratch.path().join("inspect-cli");
-    std::fs::create_dir_all(&inspect_dir).unwrap();
+    let inspect_directory = scratch.path().join("inspect-cli");
+    std::fs::create_dir_all(&inspect_directory).unwrap();
     for (label, bytes) in &cli_samples {
-        let artifact = inspect_dir.join(format!("{label}.psi"));
+        let artifact = inspect_directory.join(format!("{label}.psi"));
         std::fs::write(&artifact, bytes).unwrap();
-        let output = omega(&inspect_dir)
+        let output = omega(&inspect_directory)
             .args([
                 "psi",
                 "inspect",

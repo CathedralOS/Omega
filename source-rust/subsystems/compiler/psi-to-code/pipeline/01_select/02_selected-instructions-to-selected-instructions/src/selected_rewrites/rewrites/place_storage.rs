@@ -33,7 +33,7 @@ pub(crate) fn local_slot_is_place_storage(
             if slot_place != place {
                 return false;
             }
-            let matches_decl = |declaration: &StructuralPlaceDeclaration| {
+            let matches_declaration = |declaration: &StructuralPlaceDeclaration| {
                 declaration.id == place
                     && matches!(
                         declaration.kind,
@@ -47,9 +47,9 @@ pub(crate) fn local_slot_is_place_storage(
                 && let Some(declaration) = structural_places.get(index)
                 && declaration.id == place
             {
-                return matches_decl(declaration);
+                return matches_declaration(declaration);
             }
-            structural_places.iter().any(matches_decl)
+            structural_places.iter().any(matches_declaration)
         }
         LocalStorageSlotId::Spill { .. }
         | LocalStorageSlotId::Boundary { .. }

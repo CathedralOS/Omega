@@ -519,13 +519,13 @@ mod tests {
         use super::{DependencyCallOrigin, DependencyCallOrigins};
         let pkg_a = crate::PackageKeyIdentity::from_digest([0x11; 32]).unwrap();
         let pkg_b = crate::PackageKeyIdentity::from_digest([0x22; 32]).unwrap();
-        let site_0 = (
+        let first_call_site = (
             crate::MachineId::new(1).unwrap(),
             crate::CallableInvocationSite::Invocation(crate::InvocationSite::Operation(
                 crate::OperationId::new(2).unwrap(),
             )),
         );
-        let site_1 = (
+        let second_call_site = (
             crate::MachineId::new(1).unwrap(),
             crate::CallableInvocationSite::Invocation(crate::InvocationSite::Operation(
                 crate::OperationId::new(5).unwrap(),
@@ -546,29 +546,29 @@ mod tests {
             alias: "beta".into(),
         };
         let origins = DependencyCallOrigins::from_entries(vec![
-            (site_1, origin_b.clone()),
-            (site_0, origin_b.clone()),
-            (site_0, origin_a.clone()),
-            (site_0, origin_a.clone()),
+            (second_call_site, origin_b.clone()),
+            (first_call_site, origin_b.clone()),
+            (first_call_site, origin_a.clone()),
+            (first_call_site, origin_a.clone()),
         ]);
 
         assert!(!origins.is_empty());
         assert_eq!(origins.len(), 2);
         assert!(origins.get(&site_missing).is_none());
 
-        let at_0 = origins.get(&site_0).unwrap();
-        assert_eq!(at_0.len(), 2);
-        assert!(at_0.contains(&origin_a));
-        assert!(at_0.contains(&origin_b));
+        let first_site_origins = origins.get(&first_call_site).unwrap();
+        assert_eq!(first_site_origins.len(), 2);
+        assert!(first_site_origins.contains(&origin_a));
+        assert!(first_site_origins.contains(&origin_b));
         assert_eq!(
-            at_0.into_iter().collect::<Vec<_>>(),
+            first_site_origins.into_iter().collect::<Vec<_>>(),
             vec![&origin_a, &origin_b]
         );
 
-        let at_1 = origins.get(&site_1).unwrap();
-        assert_eq!(at_1.len(), 1);
-        assert!(at_1.contains(&origin_b));
-        assert!(!at_1.contains(&origin_a));
+        let second_site_origins = origins.get(&second_call_site).unwrap();
+        assert_eq!(second_site_origins.len(), 1);
+        assert!(second_site_origins.contains(&origin_b));
+        assert!(!second_site_origins.contains(&origin_a));
 
         let group_sizes: Vec<usize> = origins.values().map(|list| list.len()).collect();
         assert_eq!(group_sizes, vec![2, 1]);

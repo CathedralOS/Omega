@@ -38,11 +38,11 @@ public machine validate_boundary_realization(
     rows: @[ProviderRowKey],
     entry: BoundaryRealizationEntry
 ) -> u8 {
-    let plan_idx: u64 = entry.selected_plan_index as u64;
-    let outcome: u8 = match plan_idx >= plans.length {
+    let plan_index: u64 = entry.selected_plan_index as u64;
+    let outcome: u8 = match plan_index >= plans.length {
         true -> 1u8,
         false -> {
-            let plan: ProviderPlanHeader = plans[plan_idx];
+            let plan: ProviderPlanHeader = plans[plan_index];
             match plan.schema_decl_id != entry.operator_decl_id {
                 true -> 2u8,
                 false ->
@@ -544,12 +544,12 @@ public machine validate_projected_returned_borrows(
                     buffer[0u64] = key;
                 },
                 true -> {
-                    let prev_i: u64 = position - 1u64;
-                    let prev: u32 = buffer[prev_i];
+                    let previous_index: u64 = position - 1u64;
+                    let prev: u32 = buffer[previous_index];
                     match prev > key {
                         true -> {
                             buffer[position] = prev;
-                            insert_down(buffer, prev_i, key)
+                            insert_down(buffer, previous_index, key)
                         },
                         false -> {
                             buffer[position] = key;
@@ -617,10 +617,10 @@ public machine validate_data_members(
             let outcome: bool8 = match index > 0u64 {
                 false -> true,
                 true -> {
-                    let prev: u64 = index - 1u64;
-                    match values[prev] >= values[index] {
+                    let previous_index: u64 = index - 1u64;
+                    match values[previous_index] >= values[index] {
                         true -> false,
-                        false -> step(values, prev)
+                        false -> step(values, previous_index)
                     }
                 }
             };

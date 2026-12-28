@@ -5,7 +5,7 @@
 // `source-rust/.../src/selected_rewrites/vector_promotion/ccmp.rs`.
 
 use {native_selected_instructions}/conditions.omg;
-use ccmp_model.omg as cm;
+use ccmp_model.omg;
 
 public data BlockFoldResult [copy] {
     changed: bool8;
@@ -16,36 +16,36 @@ public data BlockFoldResult [copy] {
 machine clear_u8_val(
     buffer: @mutable [u8],
     value: u8,
-    elem_index: u64
+    element_index: u64
 ) -> u64
-    requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index
+    requires element_index <= buffer.length
+    terminates by buffer.length - element_index
 {
-    let outcome: u64 = match elem_index >= buffer.length {
+    let outcome: u64 = match element_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buffer[elem_index] = value;
-            clear_u8_val(buffer, value, elem_index + 1u64)
+            buffer[element_index] = value;
+            clear_u8_val(buffer, value, element_index + 1u64)
         }
     };
     outcome
 }
 
 machine clear_chains_loop(
-    buffer: @mutable [|cm|::ActiveBoolChain],
+    buffer: @mutable [|ccmp_model|::ActiveBoolChain],
     chain_index: u64
 ) -> u64
     requires chain_index <= buffer.length
     terminates by buffer.length - chain_index
 {
-    let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
+    let empty_m: |ccmp_model|::ChainMeta = |ccmp_model|::ChainMeta {
         inst_id: 0u64,
         head_cond: |conditions|::NONE,
         out_cond: |conditions|::NONE,
-        uniform_op: |cm|::OP_NONE,
+        uniform_op: |ccmp_model|::OP_NONE,
         chain_len: 0u64
     };
-    let empty_c: |cm|::ActiveBoolChain = |cm|::ActiveBoolChain {
+    let empty_c: |ccmp_model|::ActiveBoolChain = |ccmp_model|::ActiveBoolChain {
         valid: false,
         vreg: 0u64,
         mat_idx: 0u64,
@@ -91,21 +91,21 @@ machine set_u8_if(
 
 machine use_count_at(
     use_counts: @[u64],
-    vreg: u64
+    virtual_register: u64
 ) -> u64 {
-    transition vreg < use_counts.length {
-        true -> use_counts[vreg],
-        false -> |cm|::EMPTY_IDX
+    transition virtual_register < use_counts.length {
+        true -> use_counts[virtual_register],
+        false -> |ccmp_model|::EMPTY_IDX
     }
 }
 
 machine dec_use_count(
     use_counts: @mutable [u64],
-    vreg: u64
+    virtual_register: u64
 ) -> u64 {
-    let outcome: u64 = match vreg < use_counts.length && use_counts[vreg] > 0u64 {
+    let outcome: u64 = match virtual_register < use_counts.length && use_counts[virtual_register] > 0u64 {
         true -> {
-            use_counts[vreg] = use_counts[vreg] - 1u64;
+            use_counts[virtual_register] = use_counts[virtual_register] - 1u64;
             1u64
         },
         false -> 0u64
@@ -114,30 +114,30 @@ machine dec_use_count(
 }
 
 machine is_multi_def_at(
-    is_multi_def: @[bool8],
-    vreg: u64
+    is_multi_definition: @[bool8],
+    virtual_register: u64
 ) -> bool8 {
-    transition vreg < is_multi_def.length {
-        true -> is_multi_def[vreg],
+    transition virtual_register < is_multi_definition.length {
+        true -> is_multi_definition[virtual_register],
         false -> true
     }
 }
 
 machine find_chain_meta(
-    metas: @[|cm|::ChainMeta],
-    meta_len: u64,
-    inst_id: u64,
-    meta_index: u64
+    metas: @[|ccmp_model|::ChainMeta],
+    metadata_length: u64,
+    instruction_id: u64,
+    metadata_index: u64
 ) -> u64
-    requires meta_index <= metas.length
-    terminates by metas.length - meta_index
+    requires metadata_index <= metas.length
+    terminates by metas.length - metadata_index
 {
-    let outcome: u64 = match meta_index >= meta_len || meta_index >= metas.length {
-        true -> |cm|::EMPTY_IDX,
+    let outcome: u64 = match metadata_index >= metadata_length || metadata_index >= metas.length {
+        true -> |ccmp_model|::EMPTY_IDX,
         false -> {
-            match metas[meta_index].inst_id == inst_id {
-                true -> meta_index,
-                false -> find_chain_meta(metas, meta_len, inst_id, meta_index + 1u64)
+            match metas[metadata_index].inst_id == instruction_id {
+                true -> metadata_index,
+                false -> find_chain_meta(metas, metadata_length, instruction_id, metadata_index + 1u64)
             }
         }
     };
@@ -145,35 +145,35 @@ machine find_chain_meta(
 }
 
 machine meta_has_slot(
-    metas: @[|cm|::ChainMeta],
-    meta_len: u64,
-    inst_id: u64
+    metas: @[|ccmp_model|::ChainMeta],
+    metadata_length: u64,
+    instruction_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match meta_len > metas.length {
+    let outcome: bool8 = match metadata_length > metas.length {
         true -> false,
-        false -> find_chain_meta(metas, meta_len, inst_id, 0u64) != |cm|::EMPTY_IDX || meta_len < metas.length
+        false -> find_chain_meta(metas, metadata_length, instruction_id, 0u64) != |ccmp_model|::EMPTY_IDX || metadata_length < metas.length
     };
     outcome
 }
 
 machine upsert_chain_meta(
-    metas: @mutable [|cm|::ChainMeta],
-    meta_len: u64,
-    meta_entry: |cm|::ChainMeta
+    metas: @mutable [|ccmp_model|::ChainMeta],
+    metadata_length: u64,
+    metadata_entry: |ccmp_model|::ChainMeta
 ) -> u64 {
-    let position: u64 = find_chain_meta(metas, meta_len, meta_entry.inst_id, 0u64);
-    let outcome: u64 = match position != |cm|::EMPTY_IDX && position < metas.length {
+    let position: u64 = find_chain_meta(metas, metadata_length, metadata_entry.inst_id, 0u64);
+    let outcome: u64 = match position != |ccmp_model|::EMPTY_IDX && position < metas.length {
         true -> {
-            metas[position] = meta_entry;
-            meta_len
+            metas[position] = metadata_entry;
+            metadata_length
         },
         false -> {
-            match meta_len < metas.length {
+            match metadata_length < metas.length {
                 true -> {
-                    metas[meta_len] = meta_entry;
-                    meta_len + 1u64
+                    metas[metadata_length] = metadata_entry;
+                    metadata_length + 1u64
                 },
-                false -> meta_len
+                false -> metadata_length
             }
         }
     };
@@ -181,33 +181,33 @@ machine upsert_chain_meta(
 }
 
 machine remove_inst_at(
-    insts: @mutable [|cm|::InstRec],
-    inst_count: u64,
-    inst_index: u64
+    instructions: @mutable [|ccmp_model|::InstRec],
+    instruction_count: u64,
+    instruction_index: u64
 ) -> u64 {
-    let outcome: u64 = match inst_index >= inst_count || inst_count == 0u64 || inst_index >= insts.length {
-        true -> inst_count,
+    let outcome: u64 = match instruction_index >= instruction_count || instruction_count == 0u64 || instruction_index >= instructions.length {
+        true -> instruction_count,
         false -> {
-            _ = shift_left_loop(insts, inst_index, inst_count - 1u64);
-            inst_count - 1u64
+            _ = shift_left_loop(instructions, instruction_index, instruction_count - 1u64);
+            instruction_count - 1u64
         }
     };
     outcome
 }
 
 machine shift_left_loop(
-    insts: @mutable [|cm|::InstRec],
-    inst_index: u64,
+    instructions: @mutable [|ccmp_model|::InstRec],
+    instruction_index: u64,
     last: u64
 ) -> u64
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: u64 = match inst_index >= last || inst_index + 1u64 >= insts.length {
+    let outcome: u64 = match instruction_index >= last || instruction_index + 1u64 >= instructions.length {
         true -> 0u64,
         false -> {
-            insts[inst_index] = insts[inst_index + 1u64];
-            shift_left_loop(insts, inst_index + 1u64, last)
+            instructions[instruction_index] = instructions[instruction_index + 1u64];
+            shift_left_loop(instructions, instruction_index + 1u64, last)
         }
     };
     outcome
@@ -215,16 +215,16 @@ machine shift_left_loop(
 
 // Rotates `insts[head_idx..=cmp2_idx]` right by 1 so `cmp2` moves to `head_idx`.
 machine hoist_inst_before(
-    insts: @mutable [|cm|::InstRec],
-    head_idx: u64,
-    cmp2_idx: u64
+    instructions: @mutable [|ccmp_model|::InstRec],
+    head_index: u64,
+    cmp2_index: u64
 ) -> u64 {
-    let outcome: u64 = match head_idx >= cmp2_idx || cmp2_idx >= insts.length {
+    let outcome: u64 = match head_index >= cmp2_index || cmp2_index >= instructions.length {
         true -> 0u64,
         false -> {
-            let saved: |cm|::InstRec = insts[cmp2_idx];
-            _ = shift_right_loop(insts, head_idx, cmp2_idx);
-            insts[head_idx] = saved;
+            let saved: |ccmp_model|::InstRec = instructions[cmp2_index];
+            _ = shift_right_loop(instructions, head_index, cmp2_index);
+            instructions[head_index] = saved;
             1u64
         }
     };
@@ -232,48 +232,48 @@ machine hoist_inst_before(
 }
 
 machine shift_right_loop(
-    insts: @mutable [|cm|::InstRec],
-    head_idx: u64,
+    instructions: @mutable [|ccmp_model|::InstRec],
+    head_index: u64,
     current: u64
 ) -> u64
     terminates by current
 {
-    let outcome: u64 = match current <= head_idx || current >= insts.length {
+    let outcome: u64 = match current <= head_index || current >= instructions.length {
         true -> 0u64,
         false -> {
-            insts[current] = insts[current - 1u64];
-            shift_right_loop(insts, head_idx, current - 1u64)
+            instructions[current] = instructions[current - 1u64];
+            shift_right_loop(instructions, head_index, current - 1u64)
         }
     };
     outcome
 }
 
 machine rewrite_compare_to_ccmp(
-    insts: @mutable [|cm|::InstRec],
+    instructions: @mutable [|ccmp_model|::InstRec],
     index: u64,
-    form: |cm|::CcmpFormMatch,
-    ccmp_cond: u8,
+    form: |ccmp_model|::CcmpFormMatch,
+    ccmp_condition: u8,
     nzcv: u8
 ) -> u64 {
-    let outcome: u64 = match index >= insts.length {
+    let outcome: u64 = match index >= instructions.length {
         true -> 0u64,
         false -> {
-            let old: |cm|::InstRec = insts[index];
-            match form.form_kind == |cm|::FORM_IMM {
+            let old: |ccmp_model|::InstRec = instructions[index];
+            match form.form_kind == |ccmp_model|::FORM_IMM {
                 true -> {
-                    insts[index] = |cm|::InstRec {
+                    instructions[index] = |ccmp_model|::InstRec {
                         id: old.id,
-                        kind: |cm|::INST_CCMP_IMM,
-                        cond: ccmp_cond,
+                        kind: |ccmp_model|::INST_CCMP_IMM,
+                        cond: ccmp_condition,
                         nzcv: nzcv,
                         imm_val: form.imm5 as u64,
                         op_count: 1u8,
                         op0: old.op0,
-                        op0_access: |cm|::ACCESS_USE,
+                        op0_access: |ccmp_model|::ACCESS_USE,
                         op1: 0u64,
-                        op1_access: |cm|::ACCESS_NONE,
+                        op1_access: |ccmp_model|::ACCESS_NONE,
                         op2: 0u64,
-                        op2_access: |cm|::ACCESS_NONE,
+                        op2_access: |ccmp_model|::ACCESS_NONE,
                         reads_nzcv: true,
                         writes_nzcv: true,
                         simple: old.simple,
@@ -287,19 +287,19 @@ machine rewrite_compare_to_ccmp(
                 false -> {
                     let o0: u64 = select_u64(form.swap, old.op1, old.op0);
                     let o1: u64 = select_u64(form.swap, old.op0, old.op1);
-                    insts[index] = |cm|::InstRec {
+                    instructions[index] = |ccmp_model|::InstRec {
                         id: old.id,
-                        kind: |cm|::INST_CCMP_REG,
-                        cond: ccmp_cond,
+                        kind: |ccmp_model|::INST_CCMP_REG,
+                        cond: ccmp_condition,
                         nzcv: nzcv,
                         imm_val: 0u64,
                         op_count: 2u8,
                         op0: o0,
-                        op0_access: |cm|::ACCESS_USE,
+                        op0_access: |ccmp_model|::ACCESS_USE,
                         op1: o1,
-                        op1_access: |cm|::ACCESS_USE,
+                        op1_access: |ccmp_model|::ACCESS_USE,
                         op2: 0u64,
-                        op2_access: |cm|::ACCESS_NONE,
+                        op2_access: |ccmp_model|::ACCESS_NONE,
                         reads_nzcv: true,
                         writes_nzcv: true,
                         simple: old.simple,
@@ -317,39 +317,39 @@ machine rewrite_compare_to_ccmp(
 }
 
 machine select_u64(
-    cond: bool8,
+    condition: bool8,
     target: u64,
     field_value: u64
 ) -> u64 {
-    transition cond {
+    transition condition {
         true -> target,
         false -> field_value
     }
 }
 
 machine rewrite_select_to_mat_bool(
-    insts: @mutable [|cm|::InstRec],
+    instructions: @mutable [|ccmp_model|::InstRec],
     index: u64,
-    out_cond: u8,
+    output_condition: u8,
     destination: u64
 ) -> u64 {
-    let outcome: u64 = match index >= insts.length {
+    let outcome: u64 = match index >= instructions.length {
         true -> 0u64,
         false -> {
-            let old: |cm|::InstRec = insts[index];
-            insts[index] = |cm|::InstRec {
+            let old: |ccmp_model|::InstRec = instructions[index];
+            instructions[index] = |ccmp_model|::InstRec {
                 id: old.id,
-                kind: |cm|::INST_MAT_BOOL,
-                cond: out_cond,
+                kind: |ccmp_model|::INST_MAT_BOOL,
+                cond: output_condition,
                 nzcv: 0u8,
                 imm_val: 0u64,
                 op_count: 1u8,
                 op0: destination,
-                op0_access: |cm|::ACCESS_DEF,
+                op0_access: |ccmp_model|::ACCESS_DEF,
                 op1: 0u64,
-                op1_access: |cm|::ACCESS_NONE,
+                op1_access: |ccmp_model|::ACCESS_NONE,
                 op2: 0u64,
-                op2_access: |cm|::ACCESS_NONE,
+                op2_access: |ccmp_model|::ACCESS_NONE,
                 reads_nzcv: true,
                 writes_nzcv: false,
                 simple: old.simple,
@@ -374,61 +374,62 @@ data SelectCand [copy] {
 
 machine classify_bool_select(
     const_01: @[u8],
-    sel_cond: u8,
+    sel_condition: u8,
     t_vreg: u64,
     f_vreg: u64
 ) -> SelectCand {
-    let outcome: SelectCand = match !|conditions|::valid(sel_cond) {
+    let outcome: SelectCand = match !|conditions|::valid(sel_condition) {
         true -> SelectCand {
                 valid: false,
-                op: |cm|::OP_NONE,
+                op: |ccmp_model|::OP_NONE,
                 c2: |conditions|::NONE,
                 inner_vreg: 0u64,
                 const_vreg: 0u64
             },
         false -> {
-            let tc: u8 = get_u8_at(const_01, t_vreg, |cm|::CONST_NONE);
-            let fc: u8 = get_u8_at(const_01, f_vreg, |cm|::CONST_NONE);
-            match tc == 1u8 && fc == |cm|::CONST_NONE {
+            let tc: u8 = get_u8_at(const_01, t_vreg, |ccmp_model|::CONST_NONE);
+            let fc: u8 = get_u8_at(const_01, f_vreg, |ccmp_model|::CONST_NONE);
+            match tc == 1u8 && fc == |ccmp_model|::CONST_NONE {
                 true -> SelectCand {
                         valid: true,
-                        op: |cm|::OP_OR,
-                        c2: sel_cond,
+                        op: |ccmp_model|::OP_OR,
+                        c2: sel_condition,
                         inner_vreg: f_vreg,
                         const_vreg: t_vreg
                     },
                 false -> {
-                    match tc == |cm|::CONST_NONE && fc == 1u8 {
+                    match tc == |ccmp_model|::CONST_NONE && fc == 1u8 {
                         true ->
                             SelectCand {
                                 valid: true,
-                                op: |cm|::OP_OR,
-                                c2: |conditions|::encoding(sel_cond).inverse,
+                                op: |ccmp_model|::OP_OR,
+                                c2: |conditions|::encoding(sel_condition).inverse,
                                 inner_vreg: t_vreg,
                                 const_vreg: f_vreg
                             },
                         false -> {
-                            match tc == |cm|::CONST_NONE && fc == 0u8 {
+                            match tc == |ccmp_model|::CONST_NONE && fc == 0u8 {
                                 true -> SelectCand {
                                         valid: true,
-                                        op: |cm|::OP_AND,
-                                        c2: sel_cond,
+                                        op: |ccmp_model|::OP_AND,
+                                        c2: sel_condition,
                                         inner_vreg: t_vreg,
                                         const_vreg: f_vreg
                                     },
                                 false -> {
-                                    match tc == 0u8 && fc == |cm|::CONST_NONE {
+                                    match tc == 0u8 && fc == |ccmp_model|::CONST_NONE {
                                         true ->
                                             SelectCand {
                                                 valid: true,
-                                                op: |cm|::OP_AND,
-                                                c2: |conditions|::encoding(sel_cond).inverse,
+                                                op: |ccmp_model|::OP_AND,
+                                                c2: |conditions|::encoding(sel_condition).inverse,
                                                 inner_vreg: f_vreg,
                                                 const_vreg: t_vreg
                                             },
-                                        false -> SelectCand {
+                                        false ->
+                                            SelectCand {
                                                 valid: false,
-                                                op: |cm|::OP_NONE,
+                                                op: |ccmp_model|::OP_NONE,
                                                 c2: |conditions|::NONE,
                                                 inner_vreg: 0u64,
                                                 const_vreg: 0u64
@@ -446,34 +447,34 @@ machine classify_bool_select(
 }
 
 machine gap_flags_clean(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    skip_idx: u64
+    skip_index: u64
 ) -> bool8 {
-    transition start > end || end > insts.length {
+    transition start > end || end > instructions.length {
         true -> false,
-        false -> gap_flags_clean_loop(insts, start, end, skip_idx)
+        false -> gap_flags_clean_loop(instructions, start, end, skip_index)
     }
 }
 
 machine gap_flags_clean_loop(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    skip_idx: u64
+    skip_index: u64
 ) -> bool8
     requires start <= end
-    requires end <= insts.length
+    requires end <= instructions.length
     terminates by end - start
 {
     let outcome: bool8 = match start >= end {
         true -> true,
         false -> {
-            let ins: |cm|::InstRec = insts[start];
-            let ok: bool8 = start == skip_idx || (!ins.reads_nzcv && !ins.writes_nzcv);
+            let instruction: |ccmp_model|::InstRec = instructions[start];
+            let ok: bool8 = start == skip_index || (!instruction.reads_nzcv && !instruction.writes_nzcv);
             match ok {
-                true -> gap_flags_clean_loop(insts, start + 1u64, end, skip_idx),
+                true -> gap_flags_clean_loop(instructions, start + 1u64, end, skip_index),
                 false -> false
             }
         }
@@ -482,36 +483,37 @@ machine gap_flags_clean_loop(
 }
 
 machine span_flags_clean_case_b(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    mat_idx: u64,
-    last_idx: u64
+    mat_index: u64,
+    last_index: u64
 ) -> bool8 {
-    transition start > end || end > insts.length {
+    transition start > end || end > instructions.length {
         true -> false,
-        false -> span_flags_clean_case_b_loop(insts, start, end, mat_idx, last_idx)
+        false -> span_flags_clean_case_b_loop(instructions, start, end, mat_index, last_index)
     }
 }
 
 machine span_flags_clean_case_b_loop(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    mat_idx: u64,
-    last_idx: u64
+    mat_index: u64,
+    last_index: u64
 ) -> bool8
     requires start <= end
-    requires end <= insts.length
+    requires end <= instructions.length
     terminates by end - start
 {
     let outcome: bool8 = match start >= end {
         true -> true,
         false -> {
-            let ins: |cm|::InstRec = insts[start];
-            let ok: bool8 = start == mat_idx || (start <= last_idx && |cm|::is_ccmp(ins.kind)) || (!ins.reads_nzcv && !ins.writes_nzcv);
+            let instruction: |ccmp_model|::InstRec = instructions[start];
+            let ok: bool8 = start == mat_index || (start <= last_index && |ccmp_model|::is_ccmp(instruction.kind)) || (!instruction.reads_nzcv
+                && !instruction.writes_nzcv);
             match ok {
-                true -> span_flags_clean_case_b_loop(insts, start + 1u64, end, mat_idx, last_idx),
+                true -> span_flags_clean_case_b_loop(instructions, start + 1u64, end, mat_index, last_index),
                 false -> false
             }
         }
@@ -520,15 +522,18 @@ machine span_flags_clean_case_b_loop(
 }
 
 machine inst_writes_vreg(
-    ins: |cm|::InstRec,
-    vreg: u64
+    instruction: |ccmp_model|::InstRec,
+    virtual_register: u64
 ) -> bool8 {
-    let outcome: bool8 = match ins.op_count > 3u8 {
+    let outcome: bool8 = match instruction.op_count > 3u8 {
         true -> true,
         false -> {
-            let writes_op0: bool8 = ins.op_count >= 1u8 && (ins.op0_access == |cm|::ACCESS_DEF || ins.op0_access == |cm|::ACCESS_USE_DEF) && ins.op0 == vreg;
-            let writes_op1: bool8 = ins.op_count >= 2u8 && (ins.op1_access == |cm|::ACCESS_DEF || ins.op1_access == |cm|::ACCESS_USE_DEF) && ins.op1 == vreg;
-            let writes_op2: bool8 = ins.op_count >= 3u8 && (ins.op2_access == |cm|::ACCESS_DEF || ins.op2_access == |cm|::ACCESS_USE_DEF) && ins.op2 == vreg;
+            let writes_op0: bool8 = instruction.op_count >= 1u8 && (instruction.op0_access == |ccmp_model|::ACCESS_DEF || instruction.op0_access == |ccmp_model|::ACCESS_USE_DEF)
+                && instruction.op0 == virtual_register;
+            let writes_op1: bool8 = instruction.op_count >= 2u8 && (instruction.op1_access == |ccmp_model|::ACCESS_DEF || instruction.op1_access == |ccmp_model|::ACCESS_USE_DEF)
+                && instruction.op1 == virtual_register;
+            let writes_op2: bool8 = instruction.op_count >= 3u8 && (instruction.op2_access == |ccmp_model|::ACCESS_DEF || instruction.op2_access == |ccmp_model|::ACCESS_USE_DEF)
+                && instruction.op2 == virtual_register;
             writes_op0 || writes_op1 || writes_op2
         }
     };
@@ -536,33 +541,33 @@ machine inst_writes_vreg(
 }
 
 machine range_avoids_write_vreg(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    vreg: u64
+    virtual_register: u64
 ) -> bool8 {
-    transition start > end || end > insts.length {
+    transition start > end || end > instructions.length {
         true -> false,
-        false -> range_avoids_write_vreg_loop(insts, start, end, vreg)
+        false -> range_avoids_write_vreg_loop(instructions, start, end, virtual_register)
     }
 }
 
 machine range_avoids_write_vreg_loop(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     start: u64,
     end: u64,
-    vreg: u64
+    virtual_register: u64
 ) -> bool8
     requires start <= end
-    requires end <= insts.length
+    requires end <= instructions.length
     terminates by end - start
 {
     let outcome: bool8 = match start >= end {
         true -> true,
         false -> {
-            match inst_writes_vreg(insts[start], vreg) {
+            match inst_writes_vreg(instructions[start], virtual_register) {
                 true -> false,
-                false -> range_avoids_write_vreg_loop(insts, start + 1u64, end, vreg)
+                false -> range_avoids_write_vreg_loop(instructions, start + 1u64, end, virtual_register)
             }
         }
     };
@@ -570,23 +575,28 @@ machine range_avoids_write_vreg_loop(
 }
 
 machine cmp2_inputs_safe_to_hoist(
-    insts: @[|cm|::InstRec],
-    head_idx: u64,
-    cmp2_idx: u64
+    instructions: @[|ccmp_model|::InstRec],
+    head_index: u64,
+    cmp2_index: u64
 ) -> bool8 {
-    let outcome: bool8 = match head_idx >= cmp2_idx || cmp2_idx >= insts.length {
+    let outcome: bool8 = match head_index >= cmp2_index || cmp2_index >= instructions.length {
         true -> false,
         false -> {
-            let cmp2_inst: |cm|::InstRec = insts[cmp2_idx];
-            match cmp2_inst.op_count == 0u8 || cmp2_inst.op_count > 2u8 {
+            let cmp2_instruction: |ccmp_model|::InstRec = instructions[cmp2_index];
+            match cmp2_instruction.op_count == 0u8 || cmp2_instruction.op_count > 2u8 {
                 true -> false,
                 false -> {
-                    let ok0: bool8 = cmp2_inst.op0_access == |cm|::ACCESS_USE && range_avoids_write_vreg(insts, head_idx, cmp2_idx, cmp2_inst.op0);
-                    let ok1: bool8 = cmp2_inst.op_count < 2u8 || (cmp2_inst.op1_access == |cm|::ACCESS_USE && range_avoids_write_vreg(
-                        insts,
-                        head_idx,
-                        cmp2_idx,
-                        cmp2_inst.op1
+                    let ok0: bool8 = cmp2_instruction.op0_access == |ccmp_model|::ACCESS_USE && range_avoids_write_vreg(
+                        instructions,
+                        head_index,
+                        cmp2_index,
+                        cmp2_instruction.op0
+                    );
+                    let ok1: bool8 = cmp2_instruction.op_count < 2u8 || (cmp2_instruction.op1_access == |ccmp_model|::ACCESS_USE && range_avoids_write_vreg(
+                        instructions,
+                        head_index,
+                        cmp2_index,
+                        cmp2_instruction.op1
                     ));
                     ok0 && ok1
                 }
@@ -613,12 +623,12 @@ machine invalidate_vreg_on_write(
     value: u64,
     access: u8,
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain]
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain]
 ) -> u64 {
-    let outcome: u64 = match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
+    let outcome: u64 = match access == |ccmp_model|::ACCESS_DEF || access == |ccmp_model|::ACCESS_USE_DEF {
         false -> 0u64,
         true -> {
-            _ = set_u8_if(const_01, value, |cm|::CONST_NONE);
+            _ = set_u8_if(const_01, value, |ccmp_model|::CONST_NONE);
             clear_one_chain_if(bool_chains, value)
         }
     };
@@ -626,13 +636,13 @@ machine invalidate_vreg_on_write(
 }
 
 machine clear_one_chain_if(
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain],
     value: u64
 ) -> u64 {
     let outcome: u64 = match value < bool_chains.length {
         true -> {
-            let old: |cm|::ActiveBoolChain = bool_chains[value];
-            bool_chains[value] = |cm|::ActiveBoolChain {
+            let old: |ccmp_model|::ActiveBoolChain = bool_chains[value];
+            bool_chains[value] = |ccmp_model|::ActiveBoolChain {
                 valid: false,
                 vreg: old.vreg,
                 mat_idx: old.mat_idx,
@@ -648,14 +658,14 @@ machine clear_one_chain_if(
 }
 
 machine advance_flag_track(
-    ins: |cm|::InstRec,
+    instruction: |ccmp_model|::InstRec,
     index: u64,
     ft: FlagTrack
 ) -> FlagTrack {
-    let outcome: FlagTrack = match !ins.writes_nzcv {
+    let outcome: FlagTrack = match !instruction.writes_nzcv {
         true -> ft,
         false -> {
-            match |cm|::is_plain_compare(ins.kind) {
+            match |ccmp_model|::is_plain_compare(instruction.kind) {
                 true -> FlagTrack {
                         first_idx: index,
                         last_idx: index,
@@ -663,18 +673,19 @@ machine advance_flag_track(
                         live_plain_cmp: index
                     },
                 false -> {
-                    match |cm|::is_ccmp(ins.kind) && ft.chain_len > 0u64 && ft.chain_len < 18446744073709551615u64 {
+                    match |ccmp_model|::is_ccmp(instruction.kind) && ft.chain_len > 0u64 && ft.chain_len < 18446744073709551615u64 {
                         true -> FlagTrack {
                                 first_idx: ft.first_idx,
                                 last_idx: index,
                                 chain_len: ft.chain_len + 1u64,
-                                live_plain_cmp: |cm|::EMPTY_IDX
+                                live_plain_cmp: |ccmp_model|::EMPTY_IDX
                             },
-                        false -> FlagTrack {
-                                first_idx: |cm|::EMPTY_IDX,
-                                last_idx: |cm|::EMPTY_IDX,
+                        false ->
+                            FlagTrack {
+                                first_idx: |ccmp_model|::EMPTY_IDX,
+                                last_idx: |ccmp_model|::EMPTY_IDX,
                                 chain_len: 0u64,
-                                live_plain_cmp: |cm|::EMPTY_IDX
+                                live_plain_cmp: |ccmp_model|::EMPTY_IDX
                             }
                     }
                 }
@@ -685,40 +696,40 @@ machine advance_flag_track(
 }
 
 machine seed_chain_or_const(
-    ins: |cm|::InstRec,
+    instruction: |ccmp_model|::InstRec,
     index: u64,
     ft: FlagTrack,
-    metas: @[|cm|::ChainMeta],
-    meta_len: u64,
+    metas: @[|ccmp_model|::ChainMeta],
+    metadata_length: u64,
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain]
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain]
 ) -> u64 {
-    let outcome: u64 = match !ins.simple {
+    let outcome: u64 = match !instruction.simple {
         true -> 0u64,
         false -> {
-            match ins.kind == |cm|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF {
+            match instruction.kind == |ccmp_model|::INST_MAT_I64 && instruction.op_count == 1u8 && instruction.op0_access == |ccmp_model|::ACCESS_DEF {
                 true -> {
-                    match ins.imm_val == 0u64 {
-                        true -> set_u8_if(const_01, ins.op0, 0u8),
+                    match instruction.imm_val == 0u64 {
+                        true -> set_u8_if(const_01, instruction.op0, 0u8),
                         false -> {
-                            match ins.imm_val == 1u64 {
-                                true -> set_u8_if(const_01, ins.op0, 1u8),
+                            match instruction.imm_val == 1u64 {
+                                true -> set_u8_if(const_01, instruction.op0, 1u8),
                                 false -> 0u64
                             }
                         }
                     }
                 },
                 false -> {
-                    match ins.kind == |cm|::INST_MAT_BOOL && |cm|::cond_can_materialize_boolean(ins.cond) && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
-                            && ins.reads_nzcv && ft.chain_len > 0u64 && ins.op0 < bool_chains.length {
+                    match instruction.kind == |ccmp_model|::INST_MAT_BOOL && |ccmp_model|::cond_can_materialize_boolean(instruction.cond) && instruction.op_count == 1u8
+                            && instruction.op0_access == |ccmp_model|::ACCESS_DEF && instruction.reads_nzcv && ft.chain_len > 0u64 && instruction.op0 < bool_chains.length {
                         false -> 0u64,
                         true -> {
-                            let position: u64 = find_chain_meta(metas, meta_len, ins.id, 0u64);
-                            match position != |cm|::EMPTY_IDX && position < metas.length && metas[position].chain_len == ft.chain_len {
+                            let position: u64 = find_chain_meta(metas, metadata_length, instruction.id, 0u64);
+                            match position != |ccmp_model|::EMPTY_IDX && position < metas.length && metas[position].chain_len == ft.chain_len {
                                 true -> {
-                                    bool_chains[ins.op0] = |cm|::ActiveBoolChain {
+                                    bool_chains[instruction.op0] = |ccmp_model|::ActiveBoolChain {
                                         valid: true,
-                                        vreg: ins.op0,
+                                        vreg: instruction.op0,
                                         mat_idx: index,
                                         first_idx: ft.first_idx,
                                         last_idx: ft.last_idx,
@@ -729,16 +740,16 @@ machine seed_chain_or_const(
                                 false -> {
                                     match ft.chain_len == 1u64 {
                                         true -> {
-                                            let mask: |cm|::ChainMeta = |cm|::ChainMeta {
-                                                inst_id: ins.id,
-                                                head_cond: ins.cond,
-                                                out_cond: ins.cond,
-                                                uniform_op: |cm|::OP_NONE,
+                                            let mask: |ccmp_model|::ChainMeta = |ccmp_model|::ChainMeta {
+                                                inst_id: instruction.id,
+                                                head_cond: instruction.cond,
+                                                out_cond: instruction.cond,
+                                                uniform_op: |ccmp_model|::OP_NONE,
                                                 chain_len: 1u64
                                             };
-                                            bool_chains[ins.op0] = |cm|::ActiveBoolChain {
+                                            bool_chains[instruction.op0] = |ccmp_model|::ActiveBoolChain {
                                                 valid: true,
-                                                vreg: ins.op0,
+                                                vreg: instruction.op0,
                                                 mat_idx: index,
                                                 first_idx: ft.first_idx,
                                                 last_idx: ft.last_idx,
@@ -760,66 +771,71 @@ machine seed_chain_or_const(
 }
 
 machine try_fold_select_at(
-    select_idx: u64,
-    inst_count: u64,
+    select_index: u64,
+    instruction_count: u64,
     exit_reads_nzcv: bool8,
     ft: FlagTrack,
-    insts: @mutable [|cm|::InstRec],
-    is_multi_def: @[bool8],
+    instructions: @mutable [|ccmp_model|::InstRec],
+    is_multi_definition: @[bool8],
     use_counts: @mutable [u64],
     const_01: @[u8],
-    bool_chains: @[|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
-    meta_len: u64
+    bool_chains: @[|ccmp_model|::ActiveBoolChain],
+    metas: @mutable [|ccmp_model|::ChainMeta],
+    metadata_length: u64
 ) -> StepOutcome {
     let no_fold: StepOutcome = StepOutcome {
         folded: false,
-        new_inst_count: inst_count,
-        new_meta_len: meta_len
+        new_inst_count: instruction_count,
+        new_meta_len: metadata_length
     };
-    let outcome: StepOutcome = match select_idx >= inst_count || inst_count > insts.length || ft.live_plain_cmp == |cm|::EMPTY_IDX || ft.live_plain_cmp >= inst_count {
+    let outcome: StepOutcome = match select_index >= instruction_count || instruction_count > instructions.length || ft.live_plain_cmp == |ccmp_model|::EMPTY_IDX
+            || ft.live_plain_cmp >= instruction_count {
         true -> no_fold,
         false -> {
-            let ins: |cm|::InstRec = insts[select_idx];
-            let sel_ok: bool8 = ins.kind == |cm|::INST_SELECT_I64 && |conditions|::valid(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
-                && ins.op1_access == |cm|::ACCESS_USE && ins.op2_access == |cm|::ACCESS_DEF && ins.reads_nzcv && !ins.writes_nzcv && ins.simple
-                && !|cm|::nzcv_live_after(insts, inst_count, select_idx, exit_reads_nzcv);
+            let instruction: |ccmp_model|::InstRec = instructions[select_index];
+            let sel_ok: bool8 = instruction.kind == |ccmp_model|::INST_SELECT_I64 && |conditions|::valid(instruction.cond) && instruction.op_count == 3u8
+                && instruction.op0_access == |ccmp_model|::ACCESS_USE && instruction.op1_access == |ccmp_model|::ACCESS_USE && instruction.op2_access == |ccmp_model|::ACCESS_DEF
+                && instruction.reads_nzcv && !instruction.writes_nzcv && instruction.simple && !|ccmp_model|::nzcv_live_after(
+                instructions,
+                instruction_count,
+                select_index,
+                exit_reads_nzcv
+            );
             match !sel_ok {
                 true -> no_fold,
                 false -> {
-                    let cand: SelectCand = classify_bool_select(const_01, ins.cond, ins.op0, ins.op1);
-                    match !cand.valid || cand.inner_vreg >= bool_chains.length || cand.const_vreg >= use_counts.length {
+                    let candidate: SelectCand = classify_bool_select(const_01, instruction.cond, instruction.op0, instruction.op1);
+                    match !candidate.valid || candidate.inner_vreg >= bool_chains.length || candidate.const_vreg >= use_counts.length {
                         true -> no_fold,
                         false -> {
-                            let chain1: |cm|::ActiveBoolChain = bool_chains[cand.inner_vreg];
-                            let cmp2_idx: u64 = ft.live_plain_cmp;
-                            let last_idx: u64 = chain1.last_idx;
-                            let elig: bool8 = chain1.valid && chain1.first_idx <= last_idx && last_idx < chain1.mat_idx && last_idx < cmp2_idx
-                                && chain1.mat_idx < cmp2_idx && cmp2_idx < select_idx && use_count_at(use_counts, cand.inner_vreg) == 1u64 && !is_multi_def_at(
-                                is_multi_def,
-                                cand.inner_vreg
-                            ) && !ins.other_origin_dep && !insts[chain1.mat_idx].other_origin_dep && !insts[cmp2_idx].other_origin_dep && insts[chain1.mat_idx].simple
-                                && insts[cmp2_idx].simple && meta_has_slot(metas, meta_len, ins.id);
+                            let chain1: |ccmp_model|::ActiveBoolChain = bool_chains[candidate.inner_vreg];
+                            let cmp2_index: u64 = ft.live_plain_cmp;
+                            let last_index: u64 = chain1.last_idx;
+                            let elig: bool8 = chain1.valid && chain1.first_idx <= last_index && last_index < chain1.mat_idx && last_index < cmp2_index
+                                && chain1.mat_idx < cmp2_index && cmp2_index < select_index && use_count_at(use_counts, candidate.inner_vreg) == 1u64
+                                && !is_multi_def_at(is_multi_definition, candidate.inner_vreg) && !instruction.other_origin_dep && !instructions[chain1.mat_idx].other_origin_dep
+                                && !instructions[cmp2_index].other_origin_dep && instructions[chain1.mat_idx].simple && instructions[cmp2_index].simple
+                                && meta_has_slot(metas, metadata_length, instruction.id);
                             match !elig {
                                 true -> no_fold,
                                 false -> {
-                                    let ga: bool8 = gap_flags_clean(insts, last_idx + 1u64, cmp2_idx, chain1.mat_idx);
-                                    let gb: bool8 = gap_flags_clean(insts, cmp2_idx + 1u64, select_idx, |cm|::EMPTY_IDX);
+                                    let ga: bool8 = gap_flags_clean(instructions, last_index + 1u64, cmp2_index, chain1.mat_idx);
+                                    let gb: bool8 = gap_flags_clean(instructions, cmp2_index + 1u64, select_index, |ccmp_model|::EMPTY_IDX);
                                     match !(ga && gb) {
                                         true -> no_fold,
                                         false ->
                                             try_case_a_then_b(
-                                                select_idx,
-                                                cmp2_idx,
-                                                inst_count,
-                                                ins.id,
-                                                ins.op2,
-                                                cand,
+                                                select_index,
+                                                cmp2_index,
+                                                instruction_count,
+                                                instruction.id,
+                                                instruction.op2,
+                                                candidate,
                                                 chain1,
-                                                insts,
+                                                instructions,
                                                 use_counts,
                                                 metas,
-                                                meta_len
+                                                metadata_length
                                             )
                                     }
                                 }
@@ -834,105 +850,113 @@ machine try_fold_select_at(
 }
 
 machine ccmp_cond_for_op(
-    combine_op: u8,
-    prev_cond: u8
+    combine_operation: u8,
+    previous_condition: u8
 ) -> u8 {
-    let outcome: u8 = match combine_op == |cm|::OP_OR {
-        true -> |conditions|::encoding(prev_cond).inverse,
-        false -> prev_cond
+    let outcome: u8 = match combine_operation == |ccmp_model|::OP_OR {
+        true -> |conditions|::encoding(previous_condition).inverse,
+        false -> previous_condition
     };
     outcome
 }
 
 machine ccmp_nzcv_for_op(
-    combine_op: u8,
-    eff_cond: u8
+    combine_operation: u8,
+    eff_condition: u8
 ) -> u8 {
-    transition combine_op == |cm|::OP_OR {
-        true -> |cm|::cond_aarch64_nzcv_true(eff_cond),
-        false -> |cm|::cond_aarch64_nzcv_false(eff_cond)
+    transition combine_operation == |ccmp_model|::OP_OR {
+        true -> |ccmp_model|::cond_aarch64_nzcv_true(eff_condition),
+        false -> |ccmp_model|::cond_aarch64_nzcv_false(eff_condition)
     }
 }
 
 machine try_case_a_then_b(
-    select_idx: u64,
-    cmp2_idx: u64,
-    inst_count: u64,
+    select_index: u64,
+    cmp2_index: u64,
+    instruction_count: u64,
     sel_id: u64,
-    dst_vreg: u64,
-    cand: SelectCand,
-    chain1: |cm|::ActiveBoolChain,
-    insts: @mutable [|cm|::InstRec],
+    destination_virtual_register: u64,
+    candidate: SelectCand,
+    chain1: |ccmp_model|::ActiveBoolChain,
+    instructions: @mutable [|ccmp_model|::InstRec],
     use_counts: @mutable [u64],
-    metas: @mutable [|cm|::ChainMeta],
-    meta_len: u64
+    metas: @mutable [|ccmp_model|::ChainMeta],
+    metadata_length: u64
 ) -> StepOutcome {
     let no_fold: StepOutcome = StepOutcome {
         folded: false,
-        new_inst_count: inst_count,
-        new_meta_len: meta_len
+        new_inst_count: instruction_count,
+        new_meta_len: metadata_length
     };
-    let outcome: StepOutcome = match cmp2_idx >= insts.length || chain1.first_idx >= insts.length || select_idx >= insts.length || !|cm|::is_valid_combine_op(cand.op)
-            || !|conditions|::valid(cand.c2) || !|conditions|::valid(chain1.meta.head_cond) || !|conditions|::valid(chain1.meta.out_cond) || !meta_has_slot(
-            metas,
-            meta_len,
-            sel_id
-        ) {
+    let outcome: StepOutcome = match cmp2_index >= instructions.length || chain1.first_idx >= instructions.length || select_index >= instructions.length
+            || !|ccmp_model|::is_valid_combine_op(candidate.op) || !|conditions|::valid(candidate.c2) || !|conditions|::valid(chain1.meta.head_cond)
+            || !|conditions|::valid(chain1.meta.out_cond) || !meta_has_slot(metas, metadata_length, sel_id) {
         true -> no_fold,
         false -> {
-            let form_a: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(insts[cmp2_idx], cand.c2, true);
-            match form_a.form_kind != |cm|::FORM_NONE && |cm|::cond_can_materialize_boolean(form_a.eff_cond) {
+            let form_a: |ccmp_model|::CcmpFormMatch = |ccmp_model|::ccmp_form_for(instructions[cmp2_index], candidate.c2, true);
+            match form_a.form_kind != |ccmp_model|::FORM_NONE && |ccmp_model|::cond_can_materialize_boolean(form_a.eff_cond) {
                 true -> {
-                    let ccmp_cond: u8 = ccmp_cond_for_op(cand.op, chain1.meta.out_cond);
-                    let nzcv: u8 = ccmp_nzcv_for_op(cand.op, form_a.eff_cond);
-                    _ = rewrite_compare_to_ccmp(insts, cmp2_idx, form_a, ccmp_cond, nzcv);
-                    _ = rewrite_select_to_mat_bool(insts, select_idx, form_a.eff_cond, dst_vreg);
-                    let new_cnt: u64 = remove_inst_at(insts, inst_count, chain1.mat_idx);
-                    _ = dec_use_count(use_counts, cand.inner_vreg);
-                    _ = dec_use_count(use_counts, cand.const_vreg);
+                    let ccmp_condition: u8 = ccmp_cond_for_op(candidate.op, chain1.meta.out_cond);
+                    let nzcv: u8 = ccmp_nzcv_for_op(candidate.op, form_a.eff_cond);
+                    _ = rewrite_compare_to_ccmp(instructions, cmp2_index, form_a, ccmp_condition, nzcv);
+                    _ = rewrite_select_to_mat_bool(instructions, select_index, form_a.eff_cond, destination_virtual_register);
+                    let new_count: u64 = remove_inst_at(instructions, instruction_count, chain1.mat_idx);
+                    _ = dec_use_count(use_counts, candidate.inner_vreg);
+                    _ = dec_use_count(use_counts, candidate.const_vreg);
                     let next_clen: u64 = sat_inc_u64(chain1.meta.chain_len);
-                    let next_meta: |cm|::ChainMeta = |cm|::ChainMeta {
+                    let next_metadata: |ccmp_model|::ChainMeta = |ccmp_model|::ChainMeta {
                         inst_id: sel_id,
                         head_cond: chain1.meta.head_cond,
                         out_cond: form_a.eff_cond,
-                        uniform_op: |cm|::combine_uniform_op(chain1.meta.chain_len, chain1.meta.uniform_op, cand.op),
+                        uniform_op: |ccmp_model|::combine_uniform_op(chain1.meta.chain_len, chain1.meta.uniform_op, candidate.op),
                         chain_len: next_clen
                     };
-                    let new_ml: u64 = upsert_chain_meta(metas, meta_len, next_meta);
-                    StepOutcome { folded: true, new_inst_count: new_cnt, new_meta_len: new_ml }
+                    let new_ml: u64 = upsert_chain_meta(metas, metadata_length, next_metadata);
+                    StepOutcome {
+                        folded: true,
+                        new_inst_count: new_count,
+                        new_meta_len: new_ml
+                    }
                 },
                 false -> {
                     // Case B: hoist `cmp2` before `chain1.first_idx` and turn head compare into `ccmp`.
-                    let head_idx: u64 = chain1.first_idx;
-                    let uniform_ok: bool8 = chain1.meta.chain_len == 1u64 || chain1.meta.uniform_op == cand.op;
-                    let form_b: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(insts[head_idx], chain1.meta.head_cond, false);
-                    let b_pre_ok: bool8 = uniform_ok && |cm|::cond_can_materialize_boolean(chain1.meta.out_cond) && insts[head_idx].simple && !insts[head_idx].other_origin_dep
-                        && form_b.form_kind != |cm|::FORM_NONE && head_idx < chain1.mat_idx && head_idx < cmp2_idx && cmp2_inputs_safe_to_hoist(
-                        insts,
-                        head_idx,
-                        cmp2_idx
-                    ) && span_flags_clean_case_b(insts, head_idx + 1u64, cmp2_idx, chain1.mat_idx, chain1.last_idx);
-                    match b_pre_ok && chain1.mat_idx < 18446744073709551615u64 && chain1.mat_idx + 1u64 < inst_count {
+                    let head_index: u64 = chain1.first_idx;
+                    let uniform_ok: bool8 = chain1.meta.chain_len == 1u64 || chain1.meta.uniform_op == candidate.op;
+                    let form_b: |ccmp_model|::CcmpFormMatch = |ccmp_model|::ccmp_form_for(instructions[head_index], chain1.meta.head_cond, false);
+                    let b_pre_ok: bool8 = uniform_ok && |ccmp_model|::cond_can_materialize_boolean(chain1.meta.out_cond) && instructions[head_index].simple
+                        && !instructions[head_index].other_origin_dep && form_b.form_kind != |ccmp_model|::FORM_NONE && head_index < chain1.mat_idx
+                        && head_index < cmp2_index && cmp2_inputs_safe_to_hoist(instructions, head_index, cmp2_index) && span_flags_clean_case_b(
+                        instructions,
+                        head_index + 1u64,
+                        cmp2_index,
+                        chain1.mat_idx,
+                        chain1.last_idx
+                    );
+                    match b_pre_ok && chain1.mat_idx < 18446744073709551615u64 && chain1.mat_idx + 1u64 < instruction_count {
                         false -> no_fold,
                         true -> {
-                            let ccmp_cond: u8 = ccmp_cond_for_op(cand.op, cand.c2);
-                            let nzcv: u8 = ccmp_nzcv_for_op(cand.op, chain1.meta.head_cond);
-                            _ = hoist_inst_before(insts, head_idx, cmp2_idx);
-                            _ = rewrite_compare_to_ccmp(insts, head_idx + 1u64, form_b, ccmp_cond, nzcv);
-                            _ = rewrite_select_to_mat_bool(insts, select_idx, chain1.meta.out_cond, dst_vreg);
-                            let new_cnt: u64 = remove_inst_at(insts, inst_count, chain1.mat_idx + 1u64);
-                            _ = dec_use_count(use_counts, cand.inner_vreg);
-                            _ = dec_use_count(use_counts, cand.const_vreg);
+                            let ccmp_condition: u8 = ccmp_cond_for_op(candidate.op, candidate.c2);
+                            let nzcv: u8 = ccmp_nzcv_for_op(candidate.op, chain1.meta.head_cond);
+                            _ = hoist_inst_before(instructions, head_index, cmp2_index);
+                            _ = rewrite_compare_to_ccmp(instructions, head_index + 1u64, form_b, ccmp_condition, nzcv);
+                            _ = rewrite_select_to_mat_bool(instructions, select_index, chain1.meta.out_cond, destination_virtual_register);
+                            let new_count: u64 = remove_inst_at(instructions, instruction_count, chain1.mat_idx + 1u64);
+                            _ = dec_use_count(use_counts, candidate.inner_vreg);
+                            _ = dec_use_count(use_counts, candidate.const_vreg);
                             let next_clen: u64 = sat_inc_u64(chain1.meta.chain_len);
-                            let next_meta: |cm|::ChainMeta = |cm|::ChainMeta {
+                            let next_metadata: |ccmp_model|::ChainMeta = |ccmp_model|::ChainMeta {
                                 inst_id: sel_id,
-                                head_cond: cand.c2,
+                                head_cond: candidate.c2,
                                 out_cond: chain1.meta.out_cond,
-                                uniform_op: cand.op,
+                                uniform_op: candidate.op,
                                 chain_len: next_clen
                             };
-                            let new_ml: u64 = upsert_chain_meta(metas, meta_len, next_meta);
-                            StepOutcome { folded: true, new_inst_count: new_cnt, new_meta_len: new_ml }
+                            let new_ml: u64 = upsert_chain_meta(metas, metadata_length, next_metadata);
+                            StepOutcome {
+                                folded: true,
+                                new_inst_count: new_count,
+                                new_meta_len: new_ml
+                            }
                         }
                     }
                 }
@@ -956,91 +980,91 @@ machine sat_inc_u64(
 
 machine invalidate_operand_if(
     active: bool8,
-    vreg: u64,
+    virtual_register: u64,
     access: u8,
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain]
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain]
 ) -> u64 {
     transition active {
-        true -> invalidate_vreg_on_write(vreg, access, const_01, bool_chains),
+        true -> invalidate_vreg_on_write(virtual_register, access, const_01, bool_chains),
         false -> 0u64
     }
 }
 
 machine invalidate_written_operands(
-    ins: |cm|::InstRec,
+    instruction: |ccmp_model|::InstRec,
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain]
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain]
 ) -> u64 {
-    let outcome: u64 = match ins.op_count > 3u8 {
+    let outcome: u64 = match instruction.op_count > 3u8 {
         true -> {
-            _ = clear_u8_val(const_01, |cm|::CONST_NONE, 0u64);
+            _ = clear_u8_val(const_01, |ccmp_model|::CONST_NONE, 0u64);
             clear_chains_loop(bool_chains, 0u64)
         },
         false -> {
-            _ = invalidate_operand_if(ins.op_count >= 1u8, ins.op0, ins.op0_access, const_01, bool_chains);
-            _ = invalidate_operand_if(ins.op_count >= 2u8, ins.op1, ins.op1_access, const_01, bool_chains);
-            invalidate_operand_if(ins.op_count >= 3u8, ins.op2, ins.op2_access, const_01, bool_chains)
+            _ = invalidate_operand_if(instruction.op_count >= 1u8, instruction.op0, instruction.op0_access, const_01, bool_chains);
+            _ = invalidate_operand_if(instruction.op_count >= 2u8, instruction.op1, instruction.op1_access, const_01, bool_chains);
+            invalidate_operand_if(instruction.op_count >= 3u8, instruction.op2, instruction.op2_access, const_01, bool_chains)
         }
     };
     outcome
 }
 
 machine scan_one_select_loop(
-    inst_index: u64,
-    inst_count: u64,
+    instruction_index: u64,
+    instruction_count: u64,
     exit_reads_nzcv: bool8,
     ft: FlagTrack,
-    insts: @mutable [|cm|::InstRec],
-    is_multi_def: @[bool8],
+    instructions: @mutable [|ccmp_model|::InstRec],
+    is_multi_definition: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
-    meta_len: u64
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain],
+    metas: @mutable [|ccmp_model|::ChainMeta],
+    metadata_length: u64
 ) -> StepOutcome
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: StepOutcome = match inst_index >= inst_count || inst_index >= insts.length {
+    let outcome: StepOutcome = match instruction_index >= instruction_count || instruction_index >= instructions.length {
         true -> StepOutcome {
                 folded: false,
-                new_inst_count: inst_count,
-                new_meta_len: meta_len
+                new_inst_count: instruction_count,
+                new_meta_len: metadata_length
             },
         false -> {
-            let out: StepOutcome = try_fold_select_at(
-                inst_index,
-                inst_count,
+            let output: StepOutcome = try_fold_select_at(
+                instruction_index,
+                instruction_count,
                 exit_reads_nzcv,
                 ft,
-                insts,
-                is_multi_def,
+                instructions,
+                is_multi_definition,
                 use_counts,
                 const_01,
                 bool_chains,
                 metas,
-                meta_len
+                metadata_length
             );
-            match out.folded {
-                true -> out,
+            match output.folded {
+                true -> output,
                 false -> {
-                    let ins: |cm|::InstRec = insts[inst_index];
-                    let ft1: FlagTrack = advance_flag_track(ins, inst_index, ft);
-                    _ = invalidate_written_operands(ins, const_01, bool_chains);
-                    _ = seed_chain_or_const(ins, inst_index, ft1, metas, meta_len, const_01, bool_chains);
+                    let instruction: |ccmp_model|::InstRec = instructions[instruction_index];
+                    let ft1: FlagTrack = advance_flag_track(instruction, instruction_index, ft);
+                    _ = invalidate_written_operands(instruction, const_01, bool_chains);
+                    _ = seed_chain_or_const(instruction, instruction_index, ft1, metas, metadata_length, const_01, bool_chains);
                     scan_one_select_loop(
-                        inst_index + 1u64,
-                        inst_count,
+                        instruction_index + 1u64,
+                        instruction_count,
                         exit_reads_nzcv,
                         ft1,
-                        insts,
-                        is_multi_def,
+                        instructions,
+                        is_multi_definition,
                         use_counts,
                         const_01,
                         bool_chains,
                         metas,
-                        meta_len
+                        metadata_length
                     )
                 }
             }
@@ -1053,24 +1077,24 @@ machine scan_one_select_loop(
 
 machine clear_bool_limit(
     buffer: @mutable [bool8],
-    elem_index: u64,
+    element_index: u64,
     limit: u64
 ) -> u64
-    requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index
+    requires element_index <= buffer.length
+    terminates by buffer.length - element_index
 {
-    let outcome: u64 = match elem_index >= limit || elem_index >= buffer.length {
+    let outcome: u64 = match element_index >= limit || element_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buffer[elem_index] = false;
-            clear_bool_limit(buffer, elem_index + 1u64, limit)
+            buffer[element_index] = false;
+            clear_bool_limit(buffer, element_index + 1u64, limit)
         }
     };
     outcome
 }
 
 machine has_later_kept_host(
-    insts: @[|cm|::InstRec],
+    instructions: @[|ccmp_model|::InstRec],
     delete_flags: @[bool8],
     flag_index: u64,
     limit: u64
@@ -1078,12 +1102,12 @@ machine has_later_kept_host(
     requires flag_index <= delete_flags.length
     terminates by delete_flags.length - flag_index
 {
-    let outcome: bool8 = match flag_index >= limit || flag_index >= delete_flags.length || flag_index >= insts.length {
+    let outcome: bool8 = match flag_index >= limit || flag_index >= delete_flags.length || flag_index >= instructions.length {
         true -> false,
         false -> {
-            match !delete_flags[flag_index] && !insts[flag_index].protected_foreign {
+            match !delete_flags[flag_index] && !instructions[flag_index].protected_foreign {
                 true -> true,
-                false -> has_later_kept_host(insts, delete_flags, flag_index + 1u64, limit)
+                false -> has_later_kept_host(instructions, delete_flags, flag_index + 1u64, limit)
             }
         }
     };
@@ -1092,10 +1116,10 @@ machine has_later_kept_host(
 
 machine cleanup_dead_mat_loop(
     remaining: u64,
-    inst_count: u64,
+    instruction_count: u64,
     can_transfer_work: bool8,
-    insts: @[|cm|::InstRec],
-    is_multi_def: @[bool8],
+    instructions: @[|ccmp_model|::InstRec],
+    is_multi_definition: @[bool8],
     use_counts: @[u64],
     delete_flags: @mutable [bool8]
 ) -> u64
@@ -1104,20 +1128,19 @@ machine cleanup_dead_mat_loop(
     let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let inst_index: u64 = remaining - 1u64;
-            match inst_index >= insts.length || inst_index >= delete_flags.length {
-                true -> cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
+            let instruction_index: u64 = remaining - 1u64;
+            match instruction_index >= instructions.length || instruction_index >= delete_flags.length {
+                true ->
+                    cleanup_dead_mat_loop(instruction_index, instruction_count, can_transfer_work, instructions, is_multi_definition, use_counts, delete_flags),
                 false -> {
-                    let ins: |cm|::InstRec = insts[inst_index];
-                    let ok: bool8 = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.protected_foreign && !ins.writes_nzcv && ins.op_count == 1u8
-                        && ins.op0_access == |cm|::ACCESS_DEF && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(
-                        is_multi_def,
-                        ins.op0
-                    );
-                    let host_ok: bool8 = has_later_kept_host(insts, delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
-                        || !ins.has_work_prov));
-                    _ = set_delete_if(ok && host_ok, delete_flags, inst_index);
-                    cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)
+                    let instruction: |ccmp_model|::InstRec = instructions[instruction_index];
+                    let ok: bool8 = instruction.kind == |ccmp_model|::INST_MAT_I64 && instruction.simple && !instruction.protected_foreign && !instruction.writes_nzcv
+                        && instruction.op_count == 1u8 && instruction.op0_access == |ccmp_model|::ACCESS_DEF && !instruction.other_origin_dep
+                        && use_count_at(use_counts, instruction.op0) == 0u64 && !is_multi_def_at(is_multi_definition, instruction.op0);
+                    let host_ok: bool8 = has_later_kept_host(instructions, delete_flags, instruction_index + 1u64, instruction_count) || (!instruction.has_edge_prov
+                        && (can_transfer_work || !instruction.has_work_prov));
+                    _ = set_delete_if(ok && host_ok, delete_flags, instruction_index);
+                    cleanup_dead_mat_loop(instruction_index, instruction_count, can_transfer_work, instructions, is_multi_definition, use_counts, delete_flags)
                 }
             }
         }
@@ -1126,11 +1149,11 @@ machine cleanup_dead_mat_loop(
 }
 
 machine set_delete_if(
-    cond: bool8,
+    condition: bool8,
     buffer: @mutable [bool8],
     index: u64
 ) -> u64 {
-    let outcome: u64 = match cond && index < buffer.length {
+    let outcome: u64 = match condition && index < buffer.length {
         true -> {
             buffer[index] = true;
             1u64
@@ -1141,24 +1164,24 @@ machine set_delete_if(
 }
 
 machine compact_insts_loop(
-    insts: @mutable [|cm|::InstRec],
+    instructions: @mutable [|ccmp_model|::InstRec],
     delete_flags: @[bool8],
-    inst_count: u64,
+    instruction_count: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires read_index <= insts.length
-    terminates by insts.length - read_index
+    requires read_index <= instructions.length
+    terminates by instructions.length - read_index
 {
-    let outcome: u64 = match read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
+    let outcome: u64 = match read_index >= instruction_count || read_index >= instructions.length || read_index >= delete_flags.length {
         true -> write_index,
         false -> {
             match delete_flags[read_index] {
-                true -> compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, write_index),
+                true -> compact_insts_loop(instructions, delete_flags, instruction_count, read_index + 1u64, write_index),
                 false -> {
-                    let current: |cm|::InstRec = insts[read_index];
-                    let next_w: u64 = write_inst_if(insts, write_index, current);
-                    compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, next_w)
+                    let current: |ccmp_model|::InstRec = instructions[read_index];
+                    let next_w: u64 = write_inst_if(instructions, write_index, current);
+                    compact_insts_loop(instructions, delete_flags, instruction_count, read_index + 1u64, next_w)
                 }
             }
         }
@@ -1167,16 +1190,16 @@ machine compact_insts_loop(
 }
 
 machine write_inst_if(
-    insts: @mutable [|cm|::InstRec],
-    write_pos: u64,
-    inst_value: |cm|::InstRec
+    instructions: @mutable [|ccmp_model|::InstRec],
+    write_position: u64,
+    instruction_value: |ccmp_model|::InstRec
 ) -> u64 {
-    let outcome: u64 = match write_pos < insts.length {
+    let outcome: u64 = match write_position < instructions.length {
         true -> {
-            insts[write_pos] = inst_value;
-            write_pos + 1u64
+            instructions[write_position] = instruction_value;
+            write_position + 1u64
         },
-        false -> write_pos
+        false -> write_position
     };
     outcome
 }
@@ -1188,14 +1211,14 @@ machine write_inst_if(
 // terminator reads flags or when a successor reads flags on entry without the
 // terminator overwriting NZCV.
 public machine fold_block_ccmp_chains(
-    insts: @mutable [|cm|::InstRec],
+    insts: @mutable [|ccmp_model|::InstRec],
     inst_count: u64,
-    context: |cm|::BlockContext,
+    context: |ccmp_model|::BlockContext,
     is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain],
+    metas: @mutable [|ccmp_model|::ChainMeta],
     delete_flags: @mutable [bool8]
 ) -> BlockFoldResult {
     let outcome: BlockFoldResult = match context.has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
@@ -1204,7 +1227,7 @@ public machine fold_block_ccmp_chains(
             fixpoint_loop(
                 insts,
                 inst_count,
-                |cm|::exit_live(context),
+                |ccmp_model|::exit_live(context),
                 context.can_transfer_work,
                 is_multi_def,
                 use_counts,
@@ -1222,17 +1245,17 @@ public machine fold_block_ccmp_chains(
 }
 
 machine fixpoint_loop(
-    insts: @mutable [|cm|::InstRec],
-    inst_count: u64,
+    instructions: @mutable [|ccmp_model|::InstRec],
+    instruction_count: u64,
     exit_reads_nzcv: bool8,
     can_transfer_work: bool8,
-    is_multi_def: @[bool8],
+    is_multi_definition: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
-    bool_chains: @mutable [|cm|::ActiveBoolChain],
-    metas: @mutable [|cm|::ChainMeta],
+    bool_chains: @mutable [|ccmp_model|::ActiveBoolChain],
+    metas: @mutable [|ccmp_model|::ChainMeta],
     delete_flags: @mutable [bool8],
-    meta_len: u64,
+    metadata_length: u64,
     folds: u64,
     round: u64,
     max_rounds: u64
@@ -1240,49 +1263,49 @@ machine fixpoint_loop(
     requires round <= max_rounds
     terminates by max_rounds - round
 {
-    let outcome: BlockFoldResult = match round >= max_rounds || inst_count < 4u64 {
-        true -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds),
+    let outcome: BlockFoldResult = match round >= max_rounds || instruction_count < 4u64 {
+        true -> finish_block_fold(instructions, instruction_count, can_transfer_work, is_multi_definition, use_counts, delete_flags, folds),
         false -> {
-            _ = clear_u8_val(const_01, |cm|::CONST_NONE, 0u64);
+            _ = clear_u8_val(const_01, |ccmp_model|::CONST_NONE, 0u64);
             _ = clear_chains_loop(bool_chains, 0u64);
             let ft0: FlagTrack = FlagTrack {
-                first_idx: |cm|::EMPTY_IDX,
-                last_idx: |cm|::EMPTY_IDX,
+                first_idx: |ccmp_model|::EMPTY_IDX,
+                last_idx: |ccmp_model|::EMPTY_IDX,
                 chain_len: 0u64,
-                live_plain_cmp: |cm|::EMPTY_IDX
+                live_plain_cmp: |ccmp_model|::EMPTY_IDX
             };
-            let out: StepOutcome = scan_one_select_loop(
+            let output: StepOutcome = scan_one_select_loop(
                 0u64,
-                inst_count,
+                instruction_count,
                 exit_reads_nzcv,
                 ft0,
-                insts,
-                is_multi_def,
+                instructions,
+                is_multi_definition,
                 use_counts,
                 const_01,
                 bool_chains,
                 metas,
-                meta_len
+                metadata_length
             );
-            match out.folded {
+            match output.folded {
                 true ->
                     fixpoint_loop(
-                        insts,
-                        out.new_inst_count,
+                        instructions,
+                        output.new_inst_count,
                         exit_reads_nzcv,
                         can_transfer_work,
-                        is_multi_def,
+                        is_multi_definition,
                         use_counts,
                         const_01,
                         bool_chains,
                         metas,
                         delete_flags,
-                        out.new_meta_len,
+                        output.new_meta_len,
                         sat_inc_u64(folds),
                         round + 1u64,
                         max_rounds
                     ),
-                false -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds)
+                false -> finish_block_fold(instructions, instruction_count, can_transfer_work, is_multi_definition, use_counts, delete_flags, folds)
             }
         }
     };
@@ -1290,20 +1313,24 @@ machine fixpoint_loop(
 }
 
 machine finish_block_fold(
-    insts: @mutable [|cm|::InstRec],
-    inst_count: u64,
+    instructions: @mutable [|ccmp_model|::InstRec],
+    instruction_count: u64,
     can_transfer_work: bool8,
-    is_multi_def: @[bool8],
+    is_multi_definition: @[bool8],
     use_counts: @[u64],
     delete_flags: @mutable [bool8],
     folds: u64
 ) -> BlockFoldResult {
     let outcome: BlockFoldResult = match folds == 0u64 {
-        true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
+        true -> BlockFoldResult {
+                changed: false,
+                kept_len: instruction_count,
+                fold_count: 0u64
+            },
         false -> {
-            _ = clear_bool_limit(delete_flags, 0u64, inst_count);
-            _ = cleanup_dead_mat_loop(inst_count, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags);
-            let kept: u64 = compact_insts_loop(insts, delete_flags, inst_count, 0u64, 0u64);
+            _ = clear_bool_limit(delete_flags, 0u64, instruction_count);
+            _ = cleanup_dead_mat_loop(instruction_count, instruction_count, can_transfer_work, instructions, is_multi_definition, use_counts, delete_flags);
+            let kept: u64 = compact_insts_loop(instructions, delete_flags, instruction_count, 0u64, 0u64);
             BlockFoldResult { changed: true, kept_len: kept, fold_count: folds }
         }
     };
@@ -1347,7 +1374,7 @@ public data CcmpEdgeRegister [copy] {
 // Returns `false` (fail-closed) if any referenced virtual register is out of bounds.
 public machine count_ccmp_vreg_uses_and_multi_def(
     vregs: @[CcmpVregOriginMeta],
-    insts: @[|cm|::InstRec],
+    insts: @[|ccmp_model|::InstRec],
     inst_count: u64,
     edge_regs: @[CcmpEdgeRegister],
     spill_slot_vregs: @[u64],
@@ -1371,33 +1398,33 @@ public machine count_ccmp_vreg_uses_and_multi_def(
 
     machine zero_all(
         uses: @mutable [u64],
-        defs: @mutable [u64],
-        seen_params: @mutable [bool8],
+        definitions: @mutable [u64],
+        seen_parameters: @mutable [bool8],
         multi: @mutable [bool8],
         position: u64
     )
-        requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && position <= uses.length
+        requires uses.length == definitions.length && definitions.length == multi.length && multi.length == seen_parameters.length && position <= uses.length
         terminates by uses.length - position
     {
         match position < uses.length {
             false -> {},
             true -> {
                 uses[position] = 0u64;
-                defs[position] = 0u64;
-                seen_params[position] = false;
+                definitions[position] = 0u64;
+                seen_parameters[position] = false;
                 multi[position] = false;
-                zero_all(uses, defs, seen_params, multi, position + 1u64)
+                zero_all(uses, definitions, seen_parameters, multi, position + 1u64)
             }
         };
     }
 
     machine bump_u64(
         buffer: @mutable [u64],
-        vreg: u64
+        virtual_register: u64
     ) -> bool8 {
-        let outcome: bool8 = match vreg < buffer.length {
+        let outcome: bool8 = match virtual_register < buffer.length {
             true -> {
-                buffer[vreg] = sat_inc_u64(buffer[vreg]);
+                buffer[virtual_register] = sat_inc_u64(buffer[virtual_register]);
                 true
             },
             false -> false
@@ -1406,20 +1433,20 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     }
 
     machine bump_block_param_def(
-        defs: @mutable [u64],
-        seen_params: @mutable [bool8],
-        vreg: u64
+        definitions: @mutable [u64],
+        seen_parameters: @mutable [bool8],
+        virtual_register: u64
     ) -> bool8
-        requires defs.length == seen_params.length
+        requires definitions.length == seen_parameters.length
     {
-        let outcome: bool8 = match vreg < defs.length {
+        let outcome: bool8 = match virtual_register < definitions.length {
             false -> false,
             true -> {
-                match seen_params[vreg] {
+                match seen_parameters[virtual_register] {
                     true -> true,
                     false -> {
-                        seen_params[vreg] = true;
-                        defs[vreg] = sat_inc_u64(defs[vreg]);
+                        seen_parameters[virtual_register] = true;
+                        definitions[virtual_register] = sat_inc_u64(definitions[virtual_register]);
                         true
                     }
                 }
@@ -1431,23 +1458,23 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     machine count_entry_origins(
         metas: @[CcmpVregOriginMeta],
         uses: @mutable [u64],
-        defs: @mutable [u64],
-        seen_params: @mutable [bool8],
+        definitions: @mutable [u64],
+        seen_parameters: @mutable [bool8],
         position: u64,
         all_ok: bool8
     ) -> bool8
-        requires defs.length == seen_params.length && position <= metas.length
+        requires definitions.length == seen_parameters.length && position <= metas.length
         terminates by metas.length - position
     {
         let outcome: bool8 = match position < metas.length {
             false -> all_ok,
             true -> {
                 let mask: CcmpVregOriginMeta = metas[position];
-                let def_ok: bool8 = match mask.is_entry_defined || mask.has_entry_fixed_view {
-                    true -> bump_u64(defs, mask.vreg),
+                let definition_ok: bool8 = match mask.is_entry_defined || mask.has_entry_fixed_view {
+                    true -> bump_u64(definitions, mask.vreg),
                     false ->
                         match mask.is_block_parameter {
-                            true -> bump_block_param_def(defs, seen_params, mask.vreg),
+                            true -> bump_block_param_def(definitions, seen_parameters, mask.vreg),
                             false -> true
                         }
                 };
@@ -1455,26 +1482,26 @@ public machine count_ccmp_vreg_uses_and_multi_def(
                     true -> bump_u64(uses, mask.spill_address_register),
                     false -> true
                 };
-                count_entry_origins(metas, uses, defs, seen_params, position + 1u64, all_ok && def_ok && spill_ok)
+                count_entry_origins(metas, uses, definitions, seen_parameters, position + 1u64, all_ok && definition_ok && spill_ok)
             }
         };
         outcome
     }
 
     machine count_spill_vreg_uses(
-        spill_vregs: @[u64],
+        spill_virtual_registers: @[u64],
         uses: @mutable [u64],
         position: u64,
         all_ok: bool8
     ) -> bool8
-        requires position <= spill_vregs.length
-        terminates by spill_vregs.length - position
+        requires position <= spill_virtual_registers.length
+        terminates by spill_virtual_registers.length - position
     {
-        let outcome: bool8 = match position < spill_vregs.length {
+        let outcome: bool8 = match position < spill_virtual_registers.length {
             false -> all_ok,
             true -> {
-                let ok: bool8 = bump_u64(uses, spill_vregs[position]);
-                count_spill_vreg_uses(spill_vregs, uses, position + 1u64, all_ok && ok)
+                let ok: bool8 = bump_u64(uses, spill_virtual_registers[position]);
+                count_spill_vreg_uses(spill_virtual_registers, uses, position + 1u64, all_ok && ok)
             }
         };
         outcome
@@ -1482,33 +1509,33 @@ public machine count_ccmp_vreg_uses_and_multi_def(
 
     machine count_operand(
         active: bool8,
-        vreg: u64,
+        virtual_register: u64,
         access: u8,
         uses: @mutable [u64],
-        defs: @mutable [u64]
+        definitions: @mutable [u64]
     ) -> bool8 {
         let outcome: bool8 = match active {
             false -> true,
             true -> {
-                let use_ok: bool8 = match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
-                    true -> bump_u64(uses, vreg),
+                let use_ok: bool8 = match access == |ccmp_model|::ACCESS_USE || access == |ccmp_model|::ACCESS_USE_DEF {
+                    true -> bump_u64(uses, virtual_register),
                     false -> true
                 };
-                let def_ok: bool8 = match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
-                    true -> bump_u64(defs, vreg),
+                let definition_ok: bool8 = match access == |ccmp_model|::ACCESS_DEF || access == |ccmp_model|::ACCESS_USE_DEF {
+                    true -> bump_u64(definitions, virtual_register),
                     false -> true
                 };
-                use_ok && def_ok
+                use_ok && definition_ok
             }
         };
         outcome
     }
 
     machine count_insts(
-        rows: @[|cm|::InstRec],
+        rows: @[|ccmp_model|::InstRec],
         count: u64,
         uses: @mutable [u64],
-        defs: @mutable [u64],
+        definitions: @mutable [u64],
         position: u64,
         all_ok: bool8
     ) -> bool8
@@ -1518,11 +1545,11 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         let outcome: bool8 = match position < count {
             false -> all_ok,
             true -> {
-                let range_value: |cm|::InstRec = rows[position];
-                let ok0: bool8 = count_operand(range_value.op_count >= 1u8, range_value.op0, range_value.op0_access, uses, defs);
-                let ok1: bool8 = count_operand(range_value.op_count >= 2u8, range_value.op1, range_value.op1_access, uses, defs);
-                let ok2: bool8 = count_operand(range_value.op_count >= 3u8, range_value.op2, range_value.op2_access, uses, defs);
-                count_insts(rows, count, uses, defs, position + 1u64, all_ok && ok0 && ok1 && ok2)
+                let range_value: |ccmp_model|::InstRec = rows[position];
+                let ok0: bool8 = count_operand(range_value.op_count >= 1u8, range_value.op0, range_value.op0_access, uses, definitions);
+                let ok1: bool8 = count_operand(range_value.op_count >= 2u8, range_value.op1, range_value.op1_access, uses, definitions);
+                let ok2: bool8 = count_operand(range_value.op_count >= 3u8, range_value.op2, range_value.op2_access, uses, definitions);
+                count_insts(rows, count, uses, definitions, position + 1u64, all_ok && ok0 && ok1 && ok2)
             }
         };
         outcome
@@ -1531,12 +1558,12 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     machine count_edges(
         edges: @[CcmpEdgeRegister],
         uses: @mutable [u64],
-        defs: @mutable [u64],
-        seen_params: @mutable [bool8],
+        definitions: @mutable [u64],
+        seen_parameters: @mutable [bool8],
         position: u64,
         all_ok: bool8
     ) -> bool8
-        requires defs.length == seen_params.length && position <= edges.length
+        requires definitions.length == seen_parameters.length && position <= edges.length
         terminates by edges.length - position
     {
         let outcome: bool8 = match position < edges.length {
@@ -1544,38 +1571,38 @@ public machine count_ccmp_vreg_uses_and_multi_def(
             true -> {
                 let edge: CcmpEdgeRegister = edges[position];
                 let is_use: bool8 = edge.role == CCMP_EDGE_ROLE_ARGUMENT || edge.role == CCMP_EDGE_ROLE_STRUCTURAL || edge.role == CCMP_EDGE_ROLE_CASE;
-                let is_def: bool8 = edge.role == CCMP_EDGE_ROLE_PARAMETER || edge.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
+                let is_definition: bool8 = edge.role == CCMP_EDGE_ROLE_PARAMETER || edge.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
                 let edge_ok: bool8 = match is_use {
                     true -> bump_u64(uses, edge.vreg),
                     false ->
-                        match is_def {
-                            true -> bump_block_param_def(defs, seen_params, edge.vreg),
+                        match is_definition {
+                            true -> bump_block_param_def(definitions, seen_parameters, edge.vreg),
                             false -> {
                                 let u_ok: bool8 = bump_u64(uses, edge.vreg);
-                                let d_ok: bool8 = bump_u64(defs, edge.vreg);
+                                let d_ok: bool8 = bump_u64(definitions, edge.vreg);
                                 u_ok && d_ok
                             }
                         }
                 };
-                count_edges(edges, uses, defs, seen_params, position + 1u64, all_ok && edge_ok)
+                count_edges(edges, uses, definitions, seen_parameters, position + 1u64, all_ok && edge_ok)
             }
         };
         outcome
     }
 
     machine finalize_multi_def(
-        defs: @[u64],
+        definitions: @[u64],
         multi: @mutable [bool8],
         position: u64
     )
-        requires defs.length == multi.length && position <= defs.length
-        terminates by defs.length - position
+        requires definitions.length == multi.length && position <= definitions.length
+        terminates by definitions.length - position
     {
-        match position < defs.length {
+        match position < definitions.length {
             false -> {},
             true -> {
-                multi[position] = defs[position] > 1u64;
-                finalize_multi_def(defs, multi, position + 1u64)
+                multi[position] = definitions[position] > 1u64;
+                finalize_multi_def(definitions, multi, position + 1u64)
             }
         };
     }

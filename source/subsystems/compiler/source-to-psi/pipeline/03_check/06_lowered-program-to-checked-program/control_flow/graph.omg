@@ -261,11 +261,11 @@ machine prefix_sum_step(
     let outcome: u64 = match slot >= block_count {
         true -> running,
         false -> {
-            let deg: u64 = offsets[slot + 1u64];
+            let degree: u64 = offsets[slot + 1u64];
             cursor[slot] = running;
-            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+            let next_running: u64 = match running <= 18446744073709551615u64 - degree {
                 true -> {
-                    running + deg
+                    running + degree
                 },
                 false -> 18446744073709551615u64
             };
@@ -362,11 +362,11 @@ public machine ordered_blocks(
         true -> dfs_from_root(entry_slot, 0u64, block_count, succ_offsets, succ_targets, visited, stack, out_order),
         false -> 0u64
     };
-    let post_len: u64 = ordered_remaining_roots(0u64, after_entry, block_count, succ_offsets, succ_targets, visited, stack, out_order);
-    let outcome: u64 = match post_len <= out_order.length {
+    let post_length: u64 = ordered_remaining_roots(0u64, after_entry, block_count, succ_offsets, succ_targets, visited, stack, out_order);
+    let outcome: u64 = match post_length <= out_order.length {
         true -> {
-            reverse_u64_prefix(out_order, post_len);
-            post_len
+            reverse_u64_prefix(out_order, post_length);
+            post_length
         },
         false -> 0u64
     };
@@ -457,11 +457,11 @@ machine ordered_remaining_roots(
     let outcome: u64 = match root >= block_count {
         true -> post_len,
         false -> {
-            let next_len: u64 = match visited[root] == 0u8 {
+            let next_length: u64 = match visited[root] == 0u8 {
                 true -> dfs_from_root(root, post_len, block_count, succ_offsets, succ_targets, visited, stack, out_order),
                 false -> post_len
             };
-            ordered_remaining_roots(root + 1u64, next_len, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+            ordered_remaining_roots(root + 1u64, next_length, block_count, succ_offsets, succ_targets, visited, stack, out_order)
         }
     };
     outcome
@@ -525,11 +525,11 @@ machine dfs_loop(
     let outcome: u64 = match sp == 0u64 || budget == 0u64 {
         true -> post_len,
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            match top_idx >= stack.length {
+            let top_index: u64 = sp - 1u64;
+            match top_index >= stack.length {
                 true -> post_len,
                 false -> {
-                    let frame: DfsFrame = stack[top_idx];
+                    let frame: DfsFrame = stack[top_index];
                     match frame.slot >= block_count || frame.slot + 1u64 >= succ_offsets.length {
                         true -> post_len,
                         false -> {
@@ -537,7 +537,7 @@ machine dfs_loop(
                             match frame.next_edge < end_edge && frame.next_edge < succ_targets.length {
                                 true -> {
                                     let target: u64 = succ_targets[frame.next_edge];
-                                    stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge + 1u64 };
+                                    stack[top_index] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge + 1u64 };
                                     let next_sp: u64 = match target < block_count && target < visited.length && target < succ_offsets.length && sp < stack.length
                                             && visited[target] == 0u8 {
                                         true -> {
@@ -557,7 +557,7 @@ machine dfs_loop(
                                         },
                                         false -> post_len
                                     };
-                                    dfs_loop(top_idx, next_post, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+                                    dfs_loop(top_index, next_post, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
                                 }
                             }
                         }
@@ -1257,7 +1257,7 @@ machine cyclic_blocks_step(
                             assigned[root] = 1u8;
                             component_buf[0u64] = root;
                             pending[0u64] = root;
-                            let comp_len: u64 = collect_kosaraju_scc(
+                            let component_length: u64 = collect_kosaraju_scc(
                                 1u64,
                                 1u64,
                                 block_count + 1u64,
@@ -1269,9 +1269,9 @@ machine cyclic_blocks_step(
                                 pending
                             );
                             let has_self_loop: bool8 = slot_has_edge_to(root, root, succ_offsets, succ_targets);
-                            match (comp_len > 1u64 || has_self_loop) && comp_len <= component_buf.length {
+                            match (component_length > 1u64 || has_self_loop) && component_length <= component_buf.length {
                                 true -> {
-                                    mark_component_cyclic(0u64, comp_len, block_count, component_buf, out_cyclic);
+                                    mark_component_cyclic(0u64, component_length, block_count, component_buf, out_cyclic);
                                 },
                                 false -> {}
                             };
@@ -1509,9 +1509,13 @@ public machine locate_program_point(
         1u8 -> {
             match point.primary_id > 0u64 && point.primary_id - 1u64 < op_locations.length {
                 true -> {
-                    let loc: OpLocation = op_locations[point.primary_id - 1u64];
-                    match loc.present && loc.block_slot < block_count && loc.pos < 18446744073709551615u64 {
-                        true -> LocatedPoint { ok: true, block_slot: loc.block_slot, pos: loc.pos + 1u64 },
+                    let local_slot: OpLocation = op_locations[point.primary_id - 1u64];
+                    match local_slot.present && local_slot.block_slot < block_count && local_slot.pos < 18446744073709551615u64 {
+                        true -> LocatedPoint {
+                                ok: true,
+                                block_slot: local_slot.block_slot,
+                                pos: local_slot.pos + 1u64
+                            },
                         false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
                     }
                 },
@@ -1558,8 +1562,12 @@ machine locate_cleanup_point(
                     let edge: EdgeRow = edges[e_slot];
                     match edge.source_block > 0u64 && edge.source_block <= block_count {
                         true -> {
-                            let b_slot: u64 = edge.source_block - 1u64;
-                            LocatedPoint { ok: true, block_slot: b_slot, pos: block_ends[b_slot] }
+                            let block_slot: u64 = edge.source_block - 1u64;
+                            LocatedPoint {
+                                ok: true,
+                                block_slot: block_slot,
+                                pos: block_ends[block_slot]
+                            }
                         },
                         false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
                     }
@@ -1647,26 +1655,26 @@ public machine dominates_program_point(
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= dominance.length
 {
-    let used_loc: LocatedPoint = locate_program_point(used, block_count, op_locations, edges, cleanup_counts, block_ends);
-    let outcome: u8 = match !used_loc.ok || used_loc.block_slot >= block_count {
+    let used_local: LocatedPoint = locate_program_point(used, block_count, op_locations, edges, cleanup_counts, block_ends);
+    let outcome: u8 = match !used_local.ok || used_local.block_slot >= block_count {
         true -> DOM_ERR_FOREIGN,
         false ->
             match points_equal(available, used) {
                 true -> DOM_OK_TRUE,
                 false -> {
-                    let avail_loc: LocatedPoint = locate_program_point(available, block_count, op_locations, edges, cleanup_counts, block_ends);
-                    match !avail_loc.ok || avail_loc.block_slot >= block_count {
+                    let avail_local: LocatedPoint = locate_program_point(available, block_count, op_locations, edges, cleanup_counts, block_ends);
+                    match !avail_local.ok || avail_local.block_slot >= block_count {
                         true -> DOM_ERR_FOREIGN,
                         false -> {
-                            let used_dom: DominanceInterval = dominance[used_loc.block_slot];
-                            let avail_dom: DominanceInterval = dominance[avail_loc.block_slot];
+                            let used_dom: DominanceInterval = dominance[used_local.block_slot];
+                            let avail_dom: DominanceInterval = dominance[avail_local.block_slot];
                             match is_cleanup_kind(available.kind) {
                                 true ->
                                     dominates_from_cleanup(
                                         available,
                                         used,
-                                        avail_loc.block_slot,
-                                        used_loc.block_slot,
+                                        avail_local.block_slot,
+                                        used_local.block_slot,
                                         used_dom,
                                         block_count,
                                         edges,
@@ -1677,8 +1685,8 @@ public machine dominates_program_point(
                                     dominates_non_cleanup(
                                         available,
                                         used,
-                                        avail_loc,
-                                        used_loc,
+                                        avail_local,
+                                        used_local,
                                         avail_dom,
                                         used_dom,
                                         block_count,

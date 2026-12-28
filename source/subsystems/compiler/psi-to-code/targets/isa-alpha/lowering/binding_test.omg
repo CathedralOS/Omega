@@ -3,45 +3,45 @@
 
 use {backend_target}/alpha_abi.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use lowering/binding.omg as ab;
-use encoding.omg as enc;
-use isa_alpha.omg as iae;
-use selection/operands.omg as opd;
+use lowering/binding.omg;
+use encoding.omg;
+use isa_alpha.omg;
+use selection/operands.omg;
 use tape.omg;
 use link.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 
 machine test_iae_encode(
     program: @|bound|::BoundFramedMachineProgram,
-    bf_functions: @[|bound|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound|::ParameterMove],
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bound_functions: @[|bound|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound|::ParameterMove],
+    bound_blocks: @[|bound|::BoundBlockEntry],
+    bound_instructions: @[|bound|::BoundInstructionEntry],
+    bound_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
-    bf_arg_rows: @[|bound|::CallArgument],
-    out: @mutable [u8]
-) -> |enc|::Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    bound_argument_rows: @[|bound|::CallArgument],
+    output_bytes: @mutable [u8]
+) -> |encoding|::Outcome
+    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
 {
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
-    |iae|::alpha_encode(
+    |isa_alpha|::alpha_encode(
         program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
-        out,
+        bound_argument_rows,
+        output_bytes,
         @mutable labels[..],
         @mutable functions[..]
     )
@@ -49,41 +49,41 @@ machine test_iae_encode(
 
 machine test_iae_encode_reloc(
     program: @|bound|::BoundFramedMachineProgram,
-    bf_functions: @[|bound|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound|::ParameterMove],
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bound_functions: @[|bound|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound|::ParameterMove],
+    bound_blocks: @[|bound|::BoundBlockEntry],
+    bound_instructions: @[|bound|::BoundInstructionEntry],
+    bound_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
-    bf_arg_rows: @[|bound|::CallArgument],
+    bound_argument_rows: @[|bound|::CallArgument],
     base_address: u64,
-    imports: @[|enc|::AlphaPackageSymbol],
-    out: @mutable [u8],
-    exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
-    pending_patches: @mutable [|enc|::AlphaCallPatch]
-) -> |enc|::RelocatablePackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    imports: @[|encoding|::AlphaPackageSymbol],
+    output_bytes: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    pending_patches: @mutable [|encoding|::AlphaCallPatch]
+) -> |encoding|::RelocatablePackageOutcome
+    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
 {
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
-    |iae|::alpha_encode_package_relocatable(
+    |isa_alpha|::alpha_encode_package_relocatable(
         program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         base_address,
         imports,
-        out,
+        output_bytes,
         exported_symbols,
         pending_patches,
         @mutable labels[..],
@@ -93,39 +93,39 @@ machine test_iae_encode_reloc(
 
 machine test_iae_link_append(
     program: @|bound|::BoundFramedMachineProgram,
-    bf_functions: @[|bound|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound|::ParameterMove],
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bound_functions: @[|bound|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound|::ParameterMove],
+    bound_blocks: @[|bound|::BoundBlockEntry],
+    bound_instructions: @[|bound|::BoundInstructionEntry],
+    bound_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
-    bf_arg_rows: @[|bound|::CallArgument],
+    bound_argument_rows: @[|bound|::CallArgument],
     first: u64,
     total: u64,
     prior: |link|::Progress,
     output: @mutable [u8],
-    symbols: @mutable [|enc|::AlphaPackageSymbol],
-    patches: @mutable [|enc|::AlphaCallPatch]
+    symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    patches: @mutable [|encoding|::AlphaCallPatch]
 ) -> |link|::Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
 {
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
     |link|::append(
         program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         first,
         total,
         prior,
@@ -167,42 +167,50 @@ public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
     crashes? Trap
 {
     // Frame size 32 bytes: saved R24 @ 24, R25 @ 16; spill slot 0 @ 8; local 0 @ 0.
-    mutable saved: [|ab|::SavedRegEntry; 2];
-    saved[0u64] = |ab|::SavedRegEntry { reg_num: 24u8, offset: 24u64 };
-    saved[1u64] = |ab|::SavedRegEntry { reg_num: 25u8, offset: 16u64 };
+    mutable saved: [|binding|::SavedRegEntry; 2];
+    saved[0u64] = |binding|::SavedRegEntry { reg_num: 24u8, offset: 24u64 };
+    saved[1u64] = |binding|::SavedRegEntry { reg_num: 25u8, offset: 16u64 };
     mutable spill_offsets: [u64; 1];
     spill_offsets[0u64] = 8u64;
     mutable local_offsets: [u64; 1];
     local_offsets[0u64] = 0u64;
 
     // Value 10 -> physical R16; Value 20 -> spill slot 0 (@ offset 8).
-    mutable homes: [|ab|::AlphaHome; 2];
-    homes[0u64] = |ab|::AlphaHome {
+    mutable homes: [|binding|::AlphaHome; 2];
+    homes[0u64] = |binding|::AlphaHome {
         value_id: 10u64,
         is_spill: false,
         phys_reg: 16u8,
         spill_slot: 0u64
     };
-    homes[1u64] = |ab|::AlphaHome {
+    homes[1u64] = |binding|::AlphaHome {
         value_id: 20u64,
         is_spill: true,
         phys_reg: 0u8,
         spill_slot: 0u64
     };
 
-    mutable code: [|ab|::AlphaInst; 8];
-    code[0u64] = |ab|::inst_op0(|ab|::INST_ENTER_FRAME);
-    code[1u64] = |ab|::inst_reg_imm(|ab|::INST_IMM, |ab|::reg_value(20u64), 99u64);
-    code[2u64] = |ab|::inst_reg2(|ab|::INST_ADD, |ab|::reg_value(20u64), |ab|::reg_value(10u64));
+    mutable code: [|binding|::AlphaInst; 8];
+    code[0u64] = |binding|::inst_op0(|binding|::INST_ENTER_FRAME);
+    code[1u64] = |binding|::inst_reg_imm(|binding|::INST_IMM, |binding|::reg_value(20u64), 99u64);
+    code[2u64] = |binding|::inst_reg2(|binding|::INST_ADD, |binding|::reg_value(20u64), |binding|::reg_value(10u64));
     // Self-move on spilled value is elided completely.
-    code[3u64] = |ab|::inst_reg2(|ab|::INST_MOV, |ab|::reg_value(20u64), |ab|::reg_value(20u64));
-    code[4u64] = |ab|::inst_imm_only(|ab|::INST_LOCAL_ADDRESS, 0u64);
-    code[5u64] = |ab|::inst_imm_only(|ab|::INST_INCOMING_STACK_ADDRESS, 16u64);
-    code[6u64] = |ab|::inst_op0(|ab|::INST_LEAVE_FRAME);
-    code[7u64] = |ab|::inst_op0(|ab|::INST_RETURN);
+    code[3u64] = |binding|::inst_reg2(|binding|::INST_MOV, |binding|::reg_value(20u64), |binding|::reg_value(20u64));
+    code[4u64] = |binding|::inst_imm_only(|binding|::INST_LOCAL_ADDRESS, 0u64);
+    code[5u64] = |binding|::inst_imm_only(|binding|::INST_INCOMING_STACK_ADDRESS, 16u64);
+    code[6u64] = |binding|::inst_op0(|binding|::INST_LEAVE_FRAME);
+    code[7u64] = |binding|::inst_op0(|binding|::INST_RETURN);
 
-    mutable out: [|ab|::AlphaInst; 64];
-    let ok: |ab|::BindResult = |ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]);
+    mutable output: [|binding|::AlphaInst; 64];
+    let ok: |binding|::BindResult = |binding|::bind_alpha_instructions(
+        @code[..],
+        @homes[..],
+        32u64,
+        @saved[..],
+        @spill_offsets[..],
+        @local_offsets[..],
+        @mutable output[..]
+    );
     // EnterFrame: 2 + 3 + 3 = 8
     // Imm(v20, 99): 1 + 3 = 4
     // Add(v20, v10): load v20 (3) + Add(LEFT, R16) (1) + store v20 (3) = 7
@@ -212,173 +220,196 @@ public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
     // LeaveFrame: restore R25 (3) + restore R24 (3) + sub frame (2) = 8
     // Return: 1
     // Total = 32 instructions.
-    require_true(ok.status == |ab|::BIND_OK && ok.written == 32u64);
+    require_true(ok.status == |binding|::BIND_OK && ok.written == 32u64);
 
     // EnterFrame bumps R1 by 32 and saves R24 then R25.
-    require_true(out[0u64].kind == |ab|::INST_IMM && out[0u64].dst.reg_num == |ab|::ADDRESS_REG && out[0u64].imm == 32u64);
-    require_true(out[1u64].kind == |ab|::INST_ADD && out[1u64].dst.reg_num == |alpha|::FRAME && out[1u64].src.reg_num == |ab|::ADDRESS_REG);
+    require_true(output[0u64].kind == |binding|::INST_IMM && output[0u64].dst.reg_num == |binding|::ADDRESS_REG && output[0u64].imm == 32u64);
+    require_true(output[1u64].kind == |binding|::INST_ADD && output[1u64].dst.reg_num == |alpha|::FRAME && output[1u64].src.reg_num == |binding|::ADDRESS_REG);
     // Saved R24 @ 24 -> displacement = 24 -% 32 = -8 (u64::MAX - 7).
-    require_true(out[2u64].kind == |ab|::INST_IMM && out[2u64].imm == (24u64 -% 32u64));
-    require_true(out[4u64].kind == |ab|::INST_STORE && out[4u64].src.reg_num == 24u8);
-    require_true(out[7u64].kind == |ab|::INST_STORE && out[7u64].src.reg_num == 25u8);
+    require_true(output[2u64].kind == |binding|::INST_IMM && output[2u64].imm == (24u64 -% 32u64));
+    require_true(output[4u64].kind == |binding|::INST_STORE && output[4u64].src.reg_num == 24u8);
+    require_true(output[7u64].kind == |binding|::INST_STORE && output[7u64].src.reg_num == 25u8);
 
     // Imm into spilled v20 uses LEFT_REG then stores @ offset 8.
-    require_true(out[8u64].kind == |ab|::INST_IMM && out[8u64].dst.reg_num == |ab|::LEFT_REG && out[8u64].imm == 99u64);
-    require_true(out[11u64].kind == |ab|::INST_STORE && out[11u64].src.reg_num == |ab|::LEFT_REG);
+    require_true(output[8u64].kind == |binding|::INST_IMM && output[8u64].dst.reg_num == |binding|::LEFT_REG && output[8u64].imm == 99u64);
+    require_true(output[11u64].kind == |binding|::INST_STORE && output[11u64].src.reg_num == |binding|::LEFT_REG);
 
     // Add(v20, v10) loads v20 into LEFT, adds R16, stores LEFT back.
-    require_true(out[14u64].kind == |ab|::INST_LOAD && out[14u64].dst.reg_num == |ab|::LEFT_REG);
-    require_true(out[15u64].kind == |ab|::INST_ADD && out[15u64].dst.reg_num == |ab|::LEFT_REG && out[15u64].src.reg_num == 16u8);
-    require_true(out[18u64].kind == |ab|::INST_STORE && out[18u64].src.reg_num == |ab|::LEFT_REG);
+    require_true(output[14u64].kind == |binding|::INST_LOAD && output[14u64].dst.reg_num == |binding|::LEFT_REG);
+    require_true(output[15u64].kind == |binding|::INST_ADD && output[15u64].dst.reg_num == |binding|::LEFT_REG && output[15u64].src.reg_num == 16u8);
+    require_true(output[18u64].kind == |binding|::INST_STORE && output[18u64].src.reg_num == |binding|::LEFT_REG);
 
     // LocalAddress(0) computes 0 -% 32 in SCRATCH_REG.
-    require_true(out[19u64].kind == |ab|::INST_IMM && out[19u64].dst.reg_num == |ab|::SCRATCH_REG && out[19u64].imm == (0u64 -% 32u64));
+    require_true(output[19u64].kind == |binding|::INST_IMM && output[19u64].dst.reg_num == |binding|::SCRATCH_REG && output[19u64].imm == (0u64 -% 32u64));
     // IncomingStackAddress(16) computes 0 -% 32 -% 8 -% 16 = -56 in SCRATCH_REG.
-    require_true(out[21u64].kind == |ab|::INST_IMM && out[21u64].dst.reg_num == |ab|::SCRATCH_REG && out[21u64].imm == (0u64 -% 56u64));
+    require_true(output[21u64].kind == |binding|::INST_IMM && output[21u64].dst.reg_num == |binding|::SCRATCH_REG && output[21u64].imm == (0u64 -% 56u64));
 
     // LeaveFrame restores in reverse order (R25 first, then R24), then subtracts 32 from FRAME.
-    require_true(out[25u64].kind == |ab|::INST_LOAD && out[25u64].dst.reg_num == 25u8);
-    require_true(out[28u64].kind == |ab|::INST_LOAD && out[28u64].dst.reg_num == 24u8);
-    require_true(out[30u64].kind == |ab|::INST_SUB && out[30u64].dst.reg_num == |alpha|::FRAME);
-    require_true(out[31u64].kind == |ab|::INST_RETURN);
+    require_true(output[25u64].kind == |binding|::INST_LOAD && output[25u64].dst.reg_num == 25u8);
+    require_true(output[28u64].kind == |binding|::INST_LOAD && output[28u64].dst.reg_num == 24u8);
+    require_true(output[30u64].kind == |binding|::INST_SUB && output[30u64].dst.reg_num == |alpha|::FRAME);
+    require_true(output[31u64].kind == |binding|::INST_RETURN);
 
     // Negative fail-closed twins:
     // 1. Unaligned frame size (24 % 16 != 0).
-    require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 24u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]).status == |ab|::BIND_ERR_UNALIGNED_FRAME);
+    require_true(|binding|::bind_alpha_instructions(@code[..], @homes[..], 24u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable output[..]).status == |binding|::BIND_ERR_UNALIGNED_FRAME);
 
     // 2. Saving a non-callee-saved register (R16).
     saved[0u64].reg_num = 16u8;
-    require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]).status == |ab|::BIND_ERR_INVALID_SAVED_REG);
+    require_true(|binding|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable output[..]).status == |binding|::BIND_ERR_INVALID_SAVED_REG);
     saved[0u64].reg_num = 24u8;
 
     // 3. Assigning a reserved register (R3) to a value home.
     homes[0u64].phys_reg = 3u8;
-    require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]).status == |ab|::BIND_ERR_RESERVED_REG);
+    require_true(|binding|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable output[..]).status == |binding|::BIND_ERR_RESERVED_REG);
     homes[0u64].phys_reg = 16u8;
 
     // 4. Missing spill slot index.
     homes[1u64].spill_slot = 4u64;
-    require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]).status == |ab|::BIND_ERR_MISSING_SPILL_SLOT);
+    require_true(|binding|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable output[..]).status == |binding|::BIND_ERR_MISSING_SPILL_SLOT);
     homes[1u64].spill_slot = 0u64;
 
     // 5. Missing value home during lowering.
-    mutable missing_code: [|ab|::AlphaInst; 1];
-    missing_code[0u64] = |ab|::inst_reg1(|ab|::INST_WRITE, |ab|::reg_value(999u64));
-    require_true(|ab|::bind_alpha_instructions(@missing_code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[..]).status == |ab|::BIND_ERR_MISSING_HOME);
+    mutable missing_code: [|binding|::AlphaInst; 1];
+    missing_code[0u64] = |binding|::inst_reg1(|binding|::INST_WRITE, |binding|::reg_value(999u64));
+    require_true(|binding|::bind_alpha_instructions(
+        @missing_code[..],
+        @homes[..],
+        32u64,
+        @saved[..],
+        @spill_offsets[..],
+        @local_offsets[..],
+        @mutable output[..]
+    ).status == |binding|::BIND_ERR_MISSING_HOME);
 
     // 6. Output buffer too small fails closed.
-    require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[0u64..10u64]).status == |ab|::BIND_ERR_OUTPUT_TOO_SMALL);
+    require_true(|binding|::bind_alpha_instructions(
+        @code[..],
+        @homes[..],
+        32u64,
+        @saved[..],
+        @spill_offsets[..],
+        @local_offsets[..],
+        @mutable output[0u64..10u64]
+    ).status == |binding|::BIND_ERR_OUTPUT_TOO_SMALL);
 
     // 7. Conditional branches preserve target `label_kind` across binding (including spilled operands).
-    mutable branch_code: [|ab|::AlphaInst; 3];
-    branch_code[0u64] = |ab|::AlphaInst {
-        kind: |ab|::INST_JUMP_ZERO,
-        label_kind: |ab|::LABEL_LOCAL,
-        dst: |ab|::reg_value(20u64),
-        src: |ab|::reg_fixed(0u8),
+    mutable branch_code: [|binding|::AlphaInst; 3];
+    branch_code[0u64] = |binding|::AlphaInst {
+        kind: |binding|::INST_JUMP_ZERO,
+        label_kind: |binding|::LABEL_LOCAL,
+        dst: |binding|::reg_value(20u64),
+        src: |binding|::reg_fixed(0u8),
         imm: 11u64
     };
-    branch_code[1u64] = |ab|::AlphaInst {
-        kind: |ab|::INST_JUMP_LESS,
-        label_kind: |ab|::LABEL_INDIRECT_DISPATCH_NODE,
-        dst: |ab|::reg_value(10u64),
-        src: |ab|::reg_value(20u64),
+    branch_code[1u64] = |binding|::AlphaInst {
+        kind: |binding|::INST_JUMP_LESS,
+        label_kind: |binding|::LABEL_INDIRECT_DISPATCH_NODE,
+        dst: |binding|::reg_value(10u64),
+        src: |binding|::reg_value(20u64),
         imm: 3u64
     };
-    branch_code[2u64] = |ab|::AlphaInst {
-        kind: |ab|::INST_JUMP_EQUAL,
-        label_kind: |ab|::LABEL_FUNCTION,
-        dst: |ab|::reg_value(10u64),
-        src: |ab|::reg_fixed(3u8),
+    branch_code[2u64] = |binding|::AlphaInst {
+        kind: |binding|::INST_JUMP_EQUAL,
+        label_kind: |binding|::LABEL_FUNCTION,
+        dst: |binding|::reg_value(10u64),
+        src: |binding|::reg_fixed(3u8),
         imm: 7u64
     };
-    mutable branch_out: [|ab|::AlphaInst; 16];
-    let br_res: |ab|::BindResult = |iae|::alpha_bind_instructions(
+    mutable branch_output: [|binding|::AlphaInst; 16];
+    let br_result: |binding|::BindResult = |isa_alpha|::alpha_bind_instructions(
         @branch_code[..],
         @homes[..],
         32u64,
         @saved[..],
         @spill_offsets[..],
         @local_offsets[..],
-        @mutable branch_out[..]
+        @mutable branch_output[..]
     );
     // JZ(spilled v20): 3 load + 1 JZ = 4; JLT(R16, spilled v20): 3 load + 1 JLT = 4; JEQ(R16, R3): 1 = 9 total.
-    require_true(br_res.status == |ab|::BIND_OK && br_res.written == 9u64);
-    require_true(branch_out[3u64].kind == |ab|::INST_JUMP_ZERO && branch_out[3u64].label_kind == |ab|::LABEL_LOCAL && branch_out[3u64].imm == 11u64);
-    require_true(branch_out[7u64].kind == |ab|::INST_JUMP_LESS && branch_out[7u64].label_kind == |ab|::LABEL_INDIRECT_DISPATCH_NODE && branch_out[7u64].imm == 3u64);
-    require_true(branch_out[8u64].kind == |ab|::INST_JUMP_EQUAL && branch_out[8u64].label_kind == |ab|::LABEL_FUNCTION && branch_out[8u64].imm == 7u64);
+    require_true(br_result.status == |binding|::BIND_OK && br_result.written == 9u64);
+    require_true(branch_output[3u64].kind == |binding|::INST_JUMP_ZERO && branch_output[3u64].label_kind == |binding|::LABEL_LOCAL && branch_output[3u64].imm == 11u64);
+    require_true(branch_output[7u64].kind == |binding|::INST_JUMP_LESS && branch_output[7u64].label_kind == |binding|::LABEL_INDIRECT_DISPATCH_NODE
+        && branch_output[7u64].imm == 3u64);
+    require_true(branch_output[8u64].kind == |binding|::INST_JUMP_EQUAL && branch_output[8u64].label_kind == |binding|::LABEL_FUNCTION && branch_output[8u64].imm == 7u64);
 }
 
 public machine test_alpha_operand_description_and_staging_elision()
     crashes? Trap
 {
-    mutable code: [|ab|::AlphaInst; 11];
+    mutable code: [|binding|::AlphaInst; 11];
     // 0: EnterFrame -> ignored
-    code[0u64] = |ab|::inst_op0(|ab|::INST_ENTER_FRAME);
+    code[0u64] = |binding|::inst_op0(|binding|::INST_ENTER_FRAME);
     // 1: Imm(v1, 7) -> write v1, 0 reads
-    code[1u64] = |ab|::inst_reg_imm(|ab|::INST_IMM, |ab|::reg_value(1u64), 7u64);
+    code[1u64] = |binding|::inst_reg_imm(|binding|::INST_IMM, |binding|::reg_value(1u64), 7u64);
     // 2: Parallel-copy staging move Mov(v2, Fixed(128)) -> elided
-    code[2u64] = |ab|::inst_reg2(|ab|::INST_MOV, |ab|::reg_value(2u64), |ab|::reg_fixed(|opd|::FIRST_STAGING_REG));
+    code[2u64] = |binding|::inst_reg2(|binding|::INST_MOV, |binding|::reg_value(2u64), |binding|::reg_fixed(|operands|::FIRST_STAGING_REG));
     // 3: Regular move Mov(v3, Fixed(16)) -> write v3, 0 reads
-    code[3u64] = |ab|::inst_reg2(|ab|::INST_MOV, |ab|::reg_value(3u64), |ab|::reg_fixed(16u8));
+    code[3u64] = |binding|::inst_reg2(|binding|::INST_MOV, |binding|::reg_value(3u64), |binding|::reg_fixed(16u8));
     // 4: Add(v1, v3) -> reads [v1, v3], write v1
-    code[4u64] = |ab|::inst_reg2(|ab|::INST_ADD, |ab|::reg_value(1u64), |ab|::reg_value(3u64));
+    code[4u64] = |binding|::inst_reg2(|binding|::INST_ADD, |binding|::reg_value(1u64), |binding|::reg_value(3u64));
     // 5: Store(v1, Fixed(0)) -> reads [v1], no write
-    code[5u64] = |ab|::inst_reg2(|ab|::INST_STORE, |ab|::reg_value(1u64), |ab|::reg_fixed(0u8));
+    code[5u64] = |binding|::inst_reg2(|binding|::INST_STORE, |binding|::reg_value(1u64), |binding|::reg_fixed(0u8));
     // 6: Call -> is_call = true, 0 reads, no write
-    code[6u64] = |ab|::inst_imm_only(|ab|::INST_CALL, 0u64);
+    code[6u64] = |binding|::inst_imm_only(|binding|::INST_CALL, 0u64);
     // 7: Jump(LABEL_LOCAL, 9) -> ignored (not a block successor)
-    code[7u64] = |ab|::inst_jump_label(|ab|::LABEL_LOCAL, 9u64);
+    code[7u64] = |binding|::inst_jump_label(|binding|::LABEL_LOCAL, 9u64);
     // 8: Jump(LABEL_BLOCK, 42) -> successor 42
-    code[8u64] = |ab|::inst_jump_label(|ab|::LABEL_BLOCK, 42u64);
+    code[8u64] = |binding|::inst_jump_label(|binding|::LABEL_BLOCK, 42u64);
     // 9: JumpLess(Fixed(3), v3, 5) -> reads [v3], no write
-    code[9u64] = |ab|::inst_reg2_imm(|ab|::INST_JUMP_LESS, |ab|::reg_fixed(3u8), |ab|::reg_value(3u64), 5u64);
+    code[9u64] = |binding|::inst_reg2_imm(|binding|::INST_JUMP_LESS, |binding|::reg_fixed(3u8), |binding|::reg_value(3u64), 5u64);
     // 10: Halt(v1) -> reads [v1], no write
-    code[10u64] = |ab|::inst_reg1(|ab|::INST_HALT, |ab|::reg_value(1u64));
+    code[10u64] = |binding|::inst_reg1(|binding|::INST_HALT, |binding|::reg_value(1u64));
 
-    mutable insts: [|opd|::AlphaScalarInstruction; 8];
+    mutable instructions: [|operands|::AlphaScalarInstruction; 8];
     mutable succs: [u64; 4];
-    let desc: |opd|::AlphaBlockDescription = |opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[..]);
-    require_true(desc.status == |opd|::OPERANDS_OK);
+    let desc: |operands|::AlphaBlockDescription = |operands|::describe_alpha_block(7u64, @code[..], @mutable instructions[..], @mutable succs[..]);
+    require_true(desc.status == |operands|::OPERANDS_OK);
     require_true(desc.source_block == 7u64);
     require_true(desc.instruction_count == 7u64);
     require_true(desc.successor_count == 1u64);
     require_true(succs[0u64] == 42u64);
 
     // 0: Imm(v1)
-    require_true(insts[0u64].read_count == 0u8 && insts[0u64].has_write && insts[0u64].write_value == 1u64 && !insts[0u64].is_call);
+    require_true(instructions[0u64].read_count == 0u8 && instructions[0u64].has_write && instructions[0u64].write_value == 1u64 && !instructions[0u64].is_call);
     // 1: Mov(v3, Fixed(16)) (staging Mov(v2, Fixed(128)) was elided)
-    require_true(insts[1u64].read_count == 0u8 && insts[1u64].has_write && insts[1u64].write_value == 3u64);
+    require_true(instructions[1u64].read_count == 0u8 && instructions[1u64].has_write && instructions[1u64].write_value == 3u64);
     // 2: Add(v1, v3)
-    require_true(insts[2u64].read_count == 2u8 && insts[2u64].read0 == 1u64 && insts[2u64].read1 == 3u64 && insts[2u64].has_write && insts[2u64].write_value == 1u64);
+    require_true(instructions[2u64].read_count == 2u8 && instructions[2u64].read0 == 1u64 && instructions[2u64].read1 == 3u64 && instructions[2u64].has_write
+        && instructions[2u64].write_value == 1u64);
     // 3: Store(v1, Fixed(0))
-    require_true(insts[3u64].read_count == 1u8 && insts[3u64].read0 == 1u64 && !insts[3u64].has_write);
+    require_true(instructions[3u64].read_count == 1u8 && instructions[3u64].read0 == 1u64 && !instructions[3u64].has_write);
     // 4: Call
-    require_true(insts[4u64].is_call && insts[4u64].read_count == 0u8 && !insts[4u64].has_write);
+    require_true(instructions[4u64].is_call && instructions[4u64].read_count == 0u8 && !instructions[4u64].has_write);
     // 5: JumpLess(Fixed(3), v3, 5)
-    require_true(insts[5u64].read_count == 1u8 && insts[5u64].read0 == 3u64 && !insts[5u64].has_write);
+    require_true(instructions[5u64].read_count == 1u8 && instructions[5u64].read0 == 3u64 && !instructions[5u64].has_write);
     // 6: Halt(v1)
-    require_true(insts[6u64].read_count == 1u8 && insts[6u64].read0 == 1u64 && !insts[6u64].has_write);
+    require_true(instructions[6u64].read_count == 1u8 && instructions[6u64].read0 == 1u64 && !instructions[6u64].has_write);
 
     // Negative fail-closed twins: instruction buffer overflow & successor buffer overflow.
-    require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[0u64..3u64], @mutable succs[..]).status == |opd|::OPERANDS_ERR_INST_OVERFLOW);
-    require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[0u64..0u64]).status == |opd|::OPERANDS_ERR_SUCC_OVERFLOW);
+    require_true(|operands|::describe_alpha_block(7u64, @code[..], @mutable instructions[0u64..3u64], @mutable succs[..]).status == |operands|::OPERANDS_ERR_INST_OVERFLOW);
+    require_true(|operands|::describe_alpha_block(7u64, @code[..], @mutable instructions[..], @mutable succs[0u64..0u64]).status == |operands|::OPERANDS_ERR_SUCC_OVERFLOW);
 
     // INST_READ writes its destination value with 0 reads in operand description.
-    let read_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(9u64))];
-    let read_desc: |opd|::AlphaBlockDescription = |opd|::describe_alpha_block(8u64, @read_code[..], @mutable insts[..], @mutable succs[..]);
-    require_true(read_desc.status == |opd|::OPERANDS_OK && read_desc.instruction_count == 1u64);
-    require_true(insts[0u64].read_count == 0u8 && insts[0u64].has_write && insts[0u64].write_value == 9u64 && !insts[0u64].is_call);
+    let read_code: [|binding|::AlphaInst; 1] = [|binding|::inst_reg1(|binding|::INST_READ, |binding|::reg_value(9u64))];
+    let read_descriptor: |operands|::AlphaBlockDescription = |operands|::describe_alpha_block(
+        8u64,
+        @read_code[..],
+        @mutable instructions[..],
+        @mutable succs[..]
+    );
+    require_true(read_descriptor.status == |operands|::OPERANDS_OK && read_descriptor.instruction_count == 1u64);
+    require_true(instructions[0u64].read_count == 0u8 && instructions[0u64].has_write && instructions[0u64].write_value == 9u64 && !instructions[0u64].is_call);
 
     // INST_READ binds directly to register or spills through LEFT_REG; missing home fails closed.
-    let read_homes: [|ab|::AlphaHome; 2] = [
-        |ab|::AlphaHome {
+    let read_homes: [|binding|::AlphaHome; 2] = [
+        |binding|::AlphaHome {
             value_id: 9u64,
             is_spill: false,
             phys_reg: 16u8,
             spill_slot: 0u64
         },
-        |ab|::AlphaHome {
+        |binding|::AlphaHome {
             value_id: 10u64,
             is_spill: true,
             phys_reg: 0u8,
@@ -387,9 +418,9 @@ public machine test_alpha_operand_description_and_staging_elision()
     ];
     let read_spills: [u64; 1] = [0u64];
     let read_locals: [u64; 0] = [];
-    let read_saved: [|ab|::SavedRegEntry; 0] = [];
-    mutable read_bound: [|ab|::AlphaInst; 8];
-    let read_reg_res: |ab|::BindResult = |ab|::bind_alpha_instructions(
+    let read_saved: [|binding|::SavedRegEntry; 0] = [];
+    mutable read_bound: [|binding|::AlphaInst; 8];
+    let read_register_result: |binding|::BindResult = |binding|::bind_alpha_instructions(
         @read_code[..],
         @read_homes[..],
         16u64,
@@ -398,9 +429,10 @@ public machine test_alpha_operand_description_and_staging_elision()
         @read_locals[..],
         @mutable read_bound[..]
     );
-    require_true(read_reg_res.status == |ab|::BIND_OK && read_reg_res.written == 1u64 && read_bound[0u64].kind == |ab|::INST_READ && read_bound[0u64].dst.reg_num == 16u8);
-    let read_spill_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(10u64))];
-    let read_spill_res: |ab|::BindResult = |ab|::bind_alpha_instructions(
+    require_true(read_register_result.status == |binding|::BIND_OK && read_register_result.written == 1u64 && read_bound[0u64].kind == |binding|::INST_READ
+        && read_bound[0u64].dst.reg_num == 16u8);
+    let read_spill_code: [|binding|::AlphaInst; 1] = [|binding|::inst_reg1(|binding|::INST_READ, |binding|::reg_value(10u64))];
+    let read_spill_result: |binding|::BindResult = |binding|::bind_alpha_instructions(
         @read_spill_code[..],
         @read_homes[..],
         16u64,
@@ -409,9 +441,10 @@ public machine test_alpha_operand_description_and_staging_elision()
         @read_locals[..],
         @mutable read_bound[..]
     );
-    require_true(read_spill_res.status == |ab|::BIND_OK && read_spill_res.written == 4u64 && read_bound[0u64].kind == |ab|::INST_READ && read_bound[0u64].dst.reg_num == |ab|::LEFT_REG);
-    let read_missing_code: [|ab|::AlphaInst; 1] = [|ab|::inst_reg1(|ab|::INST_READ, |ab|::reg_value(99u64))];
-    require_true(|ab|::bind_alpha_instructions(
+    require_true(read_spill_result.status == |binding|::BIND_OK && read_spill_result.written == 4u64 && read_bound[0u64].kind == |binding|::INST_READ
+        && read_bound[0u64].dst.reg_num == |binding|::LEFT_REG);
+    let read_missing_code: [|binding|::AlphaInst; 1] = [|binding|::inst_reg1(|binding|::INST_READ, |binding|::reg_value(99u64))];
+    require_true(|binding|::bind_alpha_instructions(
         @read_missing_code[..],
         @read_homes[..],
         16u64,
@@ -419,105 +452,105 @@ public machine test_alpha_operand_description_and_staging_elision()
         @read_spills[..],
         @read_locals[..],
         @mutable read_bound[..]
-    ).status == |ab|::BIND_ERR_MISSING_HOME);
+    ).status == |binding|::BIND_ERR_MISSING_HOME);
 
     // AlphaConsoleReadByte / WriteByte tape emission (positive + negative out-of-range reg) and CoreResident selection.
     mutable console_tape: |tape|::Tape;
     console_tape.writing = true;
-    mutable console_out: [u8; 8];
-    require_true(|iae|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_out[..], 16u8));
-    require_true(|iae|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_out[..], 17u8));
-    require_true(console_tape.length == 4u64 && console_out[0u64] == |tape|::READ && console_out[1u64] == 16u8 && console_out[2u64] == |tape|::WRITE
-        && console_out[3u64] == 17u8);
-    require_true(!|iae|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_out[..], 32u8));
-    require_true(!|iae|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_out[..], 32u8));
-    require_true(|iae|::alpha_select_core_resident_operation(0u8));
-    require_true(|iae|::alpha_select_core_resident_operation(1u8));
-    require_true(|iae|::alpha_select_core_resident_operation(2u8));
-    require_true(!|iae|::alpha_select_core_resident_operation(3u8));
-    require_true(!|iae|::alpha_select_core_resident_operation(99u8));
+    mutable console_output: [u8; 8];
+    require_true(|isa_alpha|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_output[..], 16u8));
+    require_true(|isa_alpha|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_output[..], 17u8));
+    require_true(console_tape.length == 4u64 && console_output[0u64] == |tape|::READ && console_output[1u64] == 16u8 && console_output[2u64] == |tape|::WRITE
+        && console_output[3u64] == 17u8);
+    require_true(!|isa_alpha|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_output[..], 32u8));
+    require_true(!|isa_alpha|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_output[..], 32u8));
+    require_true(|isa_alpha|::alpha_select_core_resident_operation(0u8));
+    require_true(|isa_alpha|::alpha_select_core_resident_operation(1u8));
+    require_true(|isa_alpha|::alpha_select_core_resident_operation(2u8));
+    require_true(!|isa_alpha|::alpha_select_core_resident_operation(3u8));
+    require_true(!|isa_alpha|::alpha_select_core_resident_operation(99u8));
 }
 
 public machine test_wired_all_isa_alpha_entrypoints()
     crashes? Trap
 {
     // 1. binding.omg
-    let r16: |ab|::AlphaReg = |iae|::alpha_reg_fixed(16u8);
+    let r16: |binding|::AlphaReg = |isa_alpha|::alpha_reg_fixed(16u8);
     require_true(!r16.is_value && r16.reg_num == 16u8);
 
     // 2. encoding.omg (fail-closed unadmitted program & unsorted targets)
     mutable bad_prog: |bound|::BoundFramedMachineProgram;
-    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
-    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
-    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
-    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
-    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
-    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
-    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bound_functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bound_parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bound_blocks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bound_instructions: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bound_terminators: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bound_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bound_arguments: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     mutable target: |tape|::Tape;
     target.writing = true;
-    mutable out: [u8; 64];
+    mutable output_bytes: [u8; 64];
     require_true((test_iae_encode(
         @bad_prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable out[..]
-    ) in |enc|::Outcome::Unsupported) == true);
-    let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
-    mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
-    mutable out_patches: [|enc|::AlphaCallPatch; 1];
+        @bound_functions[..],
+        @bound_parameter_moves[..],
+        @bound_blocks[..],
+        @bound_instructions[..],
+        @bound_terminators[..],
+        @bound_traps[..],
+        @bound_arguments[..],
+        @mutable output_bytes[..]
+    ) in |encoding|::Outcome::Unsupported) == true);
+    let empty_symbols: [|encoding|::AlphaPackageSymbol; 0] = [];
+    mutable output_symbols: [|encoding|::AlphaPackageSymbol; 1];
+    mutable output_patches: [|encoding|::AlphaCallPatch; 1];
     require_true((test_iae_encode_reloc(
         @bad_prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
+        @bound_functions[..],
+        @bound_parameter_moves[..],
+        @bound_blocks[..],
+        @bound_instructions[..],
+        @bound_terminators[..],
+        @bound_traps[..],
+        @bound_arguments[..],
         |tape|::ENTRY_STUB_BYTES,
-        @empty_syms[..],
-        @mutable out[..],
-        @mutable out_syms[..],
-        @mutable out_patches[..]
-    ) in |enc|::RelocatablePackageOutcome::Unsupported) == true);
-    let empty_patches: [|enc|::AlphaCallPatch; 0] = [];
-    require_true(|iae|::alpha_patch_package_calls(@mutable out[..], 0u64, @empty_patches[..], @empty_syms[..]));
-    let bad_targets: [|enc|::IndirectDispatchTarget; 2] = [
-        |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 100u64 },
-        |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 200u64 }
+        @empty_symbols[..],
+        @mutable output_bytes[..],
+        @mutable output_symbols[..],
+        @mutable output_patches[..]
+    ) in |encoding|::RelocatablePackageOutcome::Unsupported) == true);
+    let empty_patches: [|encoding|::AlphaCallPatch; 0] = [];
+    require_true(|isa_alpha|::alpha_patch_package_calls(@mutable output_bytes[..], 0u64, @empty_patches[..], @empty_symbols[..]));
+    let bad_targets: [|encoding|::IndirectDispatchTarget; 2] = [
+        |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: 100u64 },
+        |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: 200u64 }
     ];
-    require_true(!|iae|::alpha_emit_indirect_dispatch_stub(@mutable target, @mutable out[..], @bad_targets[..]));
+    require_true(!|isa_alpha|::alpha_emit_indirect_dispatch_stub(@mutable target, @mutable output_bytes[..], @bad_targets[..]));
 
     // 3. frame.omg (positive argument reg move vs fail-closed out-of-range spill slot)
-    mutable func: |bound|::BoundFunctionEntry;
-    func.frame_size_bytes = 16u64;
-    func.spill_slot_count = 1u64;
-    require_true(|iae|::alpha_read_home(@mutable target, @mutable out[..], @func, 16u8, 0u16, 0u8));
-    require_true(!|iae|::alpha_read_home(@mutable target, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2u16, 0u8));
+    mutable function: |bound|::BoundFunctionEntry;
+    function.frame_size_bytes = 16u64;
+    function.spill_slot_count = 1u64;
+    require_true(|isa_alpha|::alpha_read_home(@mutable target, @mutable output_bytes[..], @function, 16u8, 0u16, 0u8));
+    require_true(!|isa_alpha|::alpha_read_home(@mutable target, @mutable output_bytes[..], @function, |bound|::PHYS_REG_NONE, 2u16, 0u8));
 
     // 4. operands.omg
-    let empty_code: [|ab|::AlphaInst; 0] = [];
-    mutable insts: [|opd|::AlphaScalarInstruction; 2];
+    let empty_code: [|binding|::AlphaInst; 0] = [];
+    mutable instructions: [|operands|::AlphaScalarInstruction; 2];
     mutable succs: [u64; 2];
-    let desc: |opd|::AlphaBlockDescription = |iae|::alpha_describe_block(3u64, @empty_code[..], @mutable insts[..], @mutable succs[..]);
-    require_true(desc.status == |opd|::OPERANDS_OK && desc.source_block == 3u64 && desc.instruction_count == 0u64);
+    let desc: |operands|::AlphaBlockDescription = |isa_alpha|::alpha_describe_block(3u64, @empty_code[..], @mutable instructions[..], @mutable succs[..]);
+    require_true(desc.status == |operands|::OPERANDS_OK && desc.source_block == 3u64 && desc.instruction_count == 0u64);
 
     // 5. operations.omg (positive unit fence vs fail-closed fence with result)
-    require_true(|iae|::alpha_emit_atomic_fence(false));
-    require_true(!|iae|::alpha_emit_atomic_fence(true));
+    require_true(|isa_alpha|::alpha_emit_atomic_fence(false));
+    require_true(!|isa_alpha|::alpha_emit_atomic_fence(true));
 
     // 6. tape.omg
     mutable t2: |tape|::Tape;
     t2.writing = true;
-    mutable byte_out: [u8; 4];
-    |iae|::alpha_tape_byte(@mutable t2, @mutable byte_out[..], 0xABu8);
-    require_true(t2.length == 1u64 && byte_out[0u64] == 0xABu8);
+    mutable byte_output: [u8; 4];
+    |isa_alpha|::alpha_tape_byte(@mutable t2, @mutable byte_output[..], 0xABu8);
+    require_true(t2.length == 1u64 && byte_output[0u64] == 0xABu8);
 }
 
 // A new tape starts at the entry stub even if the previous emission failed.
@@ -525,13 +558,13 @@ machine test_alpha_link_bounds()
     crashes? Trap
 {
     mutable program: |bound|::BoundFramedMachineProgram;
-    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
-    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
-    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
-    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
-    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
-    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
-    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bound_functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bound_parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bound_blocks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bound_instructions: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bound_terminators: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bound_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bound_arguments: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     program.admitted = true;
     program.target_arch = |bound|::BOUND_ARCH_ALPHA;
     program.abi = |bound|::BOUND_ABI_ALPHA;
@@ -539,22 +572,22 @@ machine test_alpha_link_bounds()
     program.entry_machine_id = 7;
     program.function_count = 1;
     program.block_count = 1;
-    bf_fns[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
-    bf_blks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
-    bf_terms[0].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
+    bound_functions[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
+    bound_blocks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
+    bound_terminators[0].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     mutable output: [u8; 512];
-    mutable symbols: [|enc|::AlphaPackageSymbol; 1];
-    mutable patches: [|enc|::AlphaCallPatch; 0];
+    mutable symbols: [|encoding|::AlphaPackageSymbol; 1];
+    mutable patches: [|encoding|::AlphaCallPatch; 0];
     let prior: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
     let short: |link|::Outcome = test_iae_link_append(
         @program,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
+        @bound_functions[..],
+        @bound_parameter_moves[..],
+        @bound_blocks[..],
+        @bound_instructions[..],
+        @bound_terminators[..],
+        @bound_traps[..],
+        @bound_arguments[..],
         0,
         1,
         prior,
@@ -571,13 +604,13 @@ machine test_alpha_link_bounds()
     };
     let full: |link|::Outcome = test_iae_link_append(
         @program,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
+        @bound_functions[..],
+        @bound_parameter_moves[..],
+        @bound_blocks[..],
+        @bound_instructions[..],
+        @bound_terminators[..],
+        @bound_traps[..],
+        @bound_arguments[..],
         0,
         1,
         prior,
@@ -598,13 +631,13 @@ machine test_alpha_link_bounds()
     program.entry_machine_id = 8;
     let absent: |link|::Outcome = test_iae_link_append(
         @program,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
+        @bound_functions[..],
+        @bound_parameter_moves[..],
+        @bound_blocks[..],
+        @bound_instructions[..],
+        @bound_terminators[..],
+        @bound_traps[..],
+        @bound_arguments[..],
         0,
         1,
         prior,
@@ -620,41 +653,41 @@ machine test_alpha_link_bounds()
 machine test_alpha_link_symbol_order()
     crashes? Trap
 {
-    let low: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 2, address: 41, .. };
-    let middle: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 101, address: 62, parameter_count: 3u8, .. };
-    let high: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 4003, address: 89, indirect_result: true, .. };
-    let ordered: [|enc|::AlphaPackageSymbol; 3] = [low, middle, high];
-    let permuted: [|enc|::AlphaPackageSymbol; 3] = [high, low, middle];
-    let repeated: [|enc|::AlphaPackageSymbol; 4] = [high, low, middle, high];
-    mutable calls: [|enc|::AlphaCallPatch; 3] = [
-        |enc|::AlphaCallPatch {
+    let low: |encoding|::AlphaPackageSymbol = |encoding|::AlphaPackageSymbol { machine_id: 2, address: 41, .. };
+    let middle: |encoding|::AlphaPackageSymbol = |encoding|::AlphaPackageSymbol { machine_id: 101, address: 62, parameter_count: 3u8, .. };
+    let high: |encoding|::AlphaPackageSymbol = |encoding|::AlphaPackageSymbol { machine_id: 4003, address: 89, indirect_result: true, .. };
+    let ordered: [|encoding|::AlphaPackageSymbol; 3] = [low, middle, high];
+    let permuted: [|encoding|::AlphaPackageSymbol; 3] = [high, low, middle];
+    let repeated: [|encoding|::AlphaPackageSymbol; 4] = [high, low, middle, high];
+    mutable calls: [|encoding|::AlphaCallPatch; 3] = [
+        |encoding|::AlphaCallPatch {
             patch_offset: 100u32,
             target_machine_id: 4003,
             indirect_result: true,
             ..
         },
-        |enc|::AlphaCallPatch {
+        |encoding|::AlphaCallPatch {
             patch_offset: 108u32,
             target_machine_id: 101,
             parameter_count: 3u8,
             ..
         },
-        |enc|::AlphaCallPatch { patch_offset: 116u32, target_machine_id: 2, .. }
+        |encoding|::AlphaCallPatch { patch_offset: 116u32, target_machine_id: 2, .. }
     ];
     mutable bytes: [u8; 24];
     bytes[0] = 170;
     bytes[8] = 171;
-    require_true(!|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @repeated[..]));
+    require_true(!|encoding|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @repeated[..]));
     calls[2].target_machine_id = 100;
-    require_true(!|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
+    require_true(!|encoding|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
     require_true(bytes[0] == 170 && bytes[8] == 171);
     calls[2].target_machine_id = 2;
-    require_true(|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
+    require_true(|encoding|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
     require_true(bytes[0] == 89 && bytes[8] == 62 && bytes[16] == 41);
     bytes[0] = 0;
     bytes[8] = 0;
     bytes[16] = 0;
-    require_true(|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @permuted[..]));
+    require_true(|encoding|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @permuted[..]));
     require_true(bytes[0] == 89 && bytes[8] == 62 && bytes[16] == 41);
 }
 
@@ -664,208 +697,208 @@ machine test_alpha_tape_budget_and_compaction()
     // 1. 128 MiB tape budget (`0ee328bc`).
     require_true(|tape|::MAX_BYTES == 134217728u64);
 
-    let r1: |ab|::AlphaReg = |ab|::reg_fixed(1u8);
-    let r2: |ab|::AlphaReg = |ab|::reg_fixed(2u8);
-    let r3: |ab|::AlphaReg = |ab|::reg_fixed(3u8);
-    let r4: |ab|::AlphaReg = |ab|::reg_fixed(4u8);
-    let r8: |ab|::AlphaReg = |ab|::reg_fixed(8u8);
-    let r16: |ab|::AlphaReg = |ab|::reg_fixed(16u8);
-    let r17: |ab|::AlphaReg = |ab|::reg_fixed(17u8);
-    let r32: |ab|::AlphaReg = |ab|::reg_fixed(32u8);
-    let empty_tail: [|ab|::AlphaInst; 0] = [];
+    let r1: |binding|::AlphaReg = |binding|::reg_fixed(1u8);
+    let r2: |binding|::AlphaReg = |binding|::reg_fixed(2u8);
+    let r3: |binding|::AlphaReg = |binding|::reg_fixed(3u8);
+    let r4: |binding|::AlphaReg = |binding|::reg_fixed(4u8);
+    let r8: |binding|::AlphaReg = |binding|::reg_fixed(8u8);
+    let r16: |binding|::AlphaReg = |binding|::reg_fixed(16u8);
+    let r17: |binding|::AlphaReg = |binding|::reg_fixed(17u8);
+    let r32: |binding|::AlphaReg = |binding|::reg_fixed(32u8);
+    let empty_tail: [|binding|::AlphaInst; 0] = [];
 
     // 2. Self-operand ALU forwarding (`0ee328bc`): when op_src == scratch and target != left,
     // preserve `Mov(target, left); Op(target, target)` instead of dropping the copy.
-    let self_add_diff: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+    let self_add_diff: |encoding|::ForwardAluResult = |encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_ADD, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r17, r3),
         @empty_tail[..],
         0u64,
         false
     );
     // empty_tail makes deadness false; supply a redefining tail so scratch `r3` is dead.
-    let kill_r3: [|ab|::AlphaInst; 1] = [|ab|::inst_reg_imm(|ab|::INST_IMM, r3, 0u64)];
+    let kill_r3: [|binding|::AlphaInst; 1] = [|binding|::inst_reg_imm(|binding|::INST_IMM, r3, 0u64)];
     require_true(!self_add_diff.matched);
-    let self_add_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+    let self_add_ok: |encoding|::ForwardAluResult = |encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_ADD, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r17, r3),
         @kill_r3[..],
         0u64,
         false
     );
     require_true(self_add_ok.matched && self_add_ok.has_second);
-    require_true(self_add_ok.first_out.kind == |ab|::INST_MOV && self_add_ok.first_out.dst.reg_num == 17u8 && self_add_ok.first_out.src.reg_num == 16u8);
-    require_true(self_add_ok.second_out.kind == |ab|::INST_ADD && self_add_ok.second_out.dst.reg_num == 17u8 && self_add_ok.second_out.src.reg_num == 17u8);
+    require_true(self_add_ok.first_out.kind == |binding|::INST_MOV && self_add_ok.first_out.dst.reg_num == 17u8 && self_add_ok.first_out.src.reg_num == 16u8);
+    require_true(self_add_ok.second_out.kind == |binding|::INST_ADD && self_add_ok.second_out.dst.reg_num == 17u8 && self_add_ok.second_out.src.reg_num == 17u8);
 
     // Same for Mul and Sub with target != left.
-    let self_mul_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_MUL, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+    let self_mul_ok: |encoding|::ForwardAluResult = |encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_MUL, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r17, r3),
         @kill_r3[..],
         0u64,
         false
     );
-    require_true(self_mul_ok.matched && self_mul_ok.has_second && self_mul_ok.second_out.kind == |ab|::INST_MUL);
-    let self_sub_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_SUB, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+    require_true(self_mul_ok.matched && self_mul_ok.has_second && self_mul_ok.second_out.kind == |binding|::INST_MUL);
+    let self_sub_ok: |encoding|::ForwardAluResult = |encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_SUB, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r17, r3),
         @kill_r3[..],
         0u64,
         false
     );
-    require_true(self_sub_ok.matched && self_sub_ok.has_second && self_sub_ok.second_out.kind == |ab|::INST_SUB);
+    require_true(self_sub_ok.matched && self_sub_ok.has_second && self_sub_ok.second_out.kind == |binding|::INST_SUB);
 
     // When target == left, emit single `Op(target, target)`.
-    let self_add_same: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r16, r3),
+    let self_add_same: |encoding|::ForwardAluResult = |encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_ADD, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r16, r3),
         @kill_r3[..],
         0u64,
         false
     );
     require_true(self_add_same.matched && !self_add_same.has_second);
-    require_true(self_add_same.first_out.kind == |ab|::INST_ADD && self_add_same.first_out.dst.reg_num == 16u8 && self_add_same.first_out.src.reg_num == 16u8);
+    require_true(self_add_same.first_out.kind == |binding|::INST_ADD && self_add_same.first_out.dst.reg_num == 16u8 && self_add_same.first_out.src.reg_num == 16u8);
 
     // Negative: live scratch or reserved target (`r1`/`r2`) refuses forwarding.
-    let use_r3: [|ab|::AlphaInst; 1] = [|ab|::inst_reg2(|ab|::INST_ADD, r16, r3)];
-    require_true(!|enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+    let use_r3: [|binding|::AlphaInst; 1] = [|binding|::inst_reg2(|binding|::INST_ADD, r16, r3)];
+    require_true(!|encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_ADD, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r17, r3),
         @use_r3[..],
         0u64,
         false
     ).matched);
-    require_true(!|enc|::try_forward_dead_scratch_alu(
-        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
-        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
-        |ab|::inst_reg2(|ab|::INST_MOV, r1, r3),
+    require_true(!|encoding|::try_forward_dead_scratch_alu(
+        |binding|::inst_reg2(|binding|::INST_MOV, r3, r16),
+        |binding|::inst_reg2(|binding|::INST_ADD, r3, r3),
+        |binding|::inst_reg2(|binding|::INST_MOV, r1, r3),
         @kill_r3[..],
         0u64,
         false
     ).matched);
 
     // 3. Dead-scratch identity folding (positive and negative).
-    let id_add0: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_ADD, r16, r3));
+    let id_add0: |encoding|::FoldIdentityResult = |encoding|::try_fold_dead_scratch_identity(r3, 0u64, |binding|::inst_reg2(|binding|::INST_ADD, r16, r3));
     require_true(id_add0.matched && !id_add0.emits);
-    let id_mul0: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_MUL, r16, r3));
-    require_true(id_mul0.matched && id_mul0.emits && id_mul0.inst.kind == |ab|::INST_IMM && id_mul0.inst.imm == 0u64);
-    let id_mod1: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 1u64, |ab|::inst_reg2(|ab|::INST_MOD, r16, r3));
-    require_true(id_mod1.matched && id_mod1.emits && id_mod1.inst.kind == |ab|::INST_IMM && id_mod1.inst.imm == 0u64);
-    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 5u64, |ab|::inst_reg2(|ab|::INST_ADD, r16, r3)).matched);
-    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_ADD, r3, r3)).matched);
-    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_MUL, r2, r3)).matched);
+    let id_mul0: |encoding|::FoldIdentityResult = |encoding|::try_fold_dead_scratch_identity(r3, 0u64, |binding|::inst_reg2(|binding|::INST_MUL, r16, r3));
+    require_true(id_mul0.matched && id_mul0.emits && id_mul0.inst.kind == |binding|::INST_IMM && id_mul0.inst.imm == 0u64);
+    let id_mod1: |encoding|::FoldIdentityResult = |encoding|::try_fold_dead_scratch_identity(r3, 1u64, |binding|::inst_reg2(|binding|::INST_MOD, r16, r3));
+    require_true(id_mod1.matched && id_mod1.emits && id_mod1.inst.kind == |binding|::INST_IMM && id_mod1.inst.imm == 0u64);
+    require_true(!|encoding|::try_fold_dead_scratch_identity(r3, 5u64, |binding|::inst_reg2(|binding|::INST_ADD, r16, r3)).matched);
+    require_true(!|encoding|::try_fold_dead_scratch_identity(r3, 0u64, |binding|::inst_reg2(|binding|::INST_ADD, r3, r3)).matched);
+    require_true(!|encoding|::try_fold_dead_scratch_identity(r3, 0u64, |binding|::inst_reg2(|binding|::INST_MUL, r2, r3)).matched);
 
     // 4. Constant operand folding (positive and negative).
-    let fold_add: |enc|::OptAlphaInst = |enc|::fold_constant_operand(|ab|::inst_reg2(|ab|::INST_ADD, r16, r3), r3, r32);
-    require_true(fold_add.has && fold_add.inst.kind == |ab|::INST_ADD && fold_add.inst.dst.reg_num == 16u8 && fold_add.inst.src.reg_num == 32u8);
-    let fold_halt: |enc|::OptAlphaInst = |enc|::fold_constant_operand(|ab|::inst_reg1(|ab|::INST_HALT, r3), r3, r32);
-    require_true(fold_halt.has && fold_halt.inst.kind == |ab|::INST_HALT && fold_halt.inst.dst.reg_num == 32u8);
-    require_true(!|enc|::fold_constant_operand(|ab|::inst_reg2(|ab|::INST_ADD, r3, r3), r3, r32).has);
+    let fold_add: |encoding|::OptAlphaInst = |encoding|::fold_constant_operand(|binding|::inst_reg2(|binding|::INST_ADD, r16, r3), r3, r32);
+    require_true(fold_add.has && fold_add.inst.kind == |binding|::INST_ADD && fold_add.inst.dst.reg_num == 16u8 && fold_add.inst.src.reg_num == 32u8);
+    let fold_halt: |encoding|::OptAlphaInst = |encoding|::fold_constant_operand(|binding|::inst_reg1(|binding|::INST_HALT, r3), r3, r32);
+    require_true(fold_halt.has && fold_halt.inst.kind == |binding|::INST_HALT && fold_halt.inst.dst.reg_num == 32u8);
+    require_true(!|encoding|::fold_constant_operand(|binding|::inst_reg2(|binding|::INST_ADD, r3, r3), r3, r32).has);
 
     // 5. Fallthrough jump detection & frame-address cache invalidation.
-    let fallthrough_code: [|ab|::AlphaInst; 3] = [
-        |ab|::AlphaInst {
-            kind: |ab|::INST_LABEL,
-            label_kind: |ab|::LABEL_BLOCK,
-            dst: |ab|::reg_fixed(0u8),
-            src: |ab|::reg_fixed(0u8),
+    let fallthrough_code: [|binding|::AlphaInst; 3] = [
+        |binding|::AlphaInst {
+            kind: |binding|::INST_LABEL,
+            label_kind: |binding|::LABEL_BLOCK,
+            dst: |binding|::reg_fixed(0u8),
+            src: |binding|::reg_fixed(0u8),
             imm: 1u64
         },
-        |ab|::AlphaInst {
-            kind: |ab|::INST_LABEL,
-            label_kind: |ab|::LABEL_BLOCK,
-            dst: |ab|::reg_fixed(0u8),
-            src: |ab|::reg_fixed(0u8),
+        |binding|::AlphaInst {
+            kind: |binding|::INST_LABEL,
+            label_kind: |binding|::LABEL_BLOCK,
+            dst: |binding|::reg_fixed(0u8),
+            src: |binding|::reg_fixed(0u8),
             imm: 2u64
         },
-        |ab|::inst_reg_imm(|ab|::INST_IMM, r4, 9u64)
+        |binding|::inst_reg_imm(|binding|::INST_IMM, r4, 9u64)
     ];
-    require_true(|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 0u64));
-    require_true(!|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 9u64, @fallthrough_code[..], 0u64));
-    require_true(!|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 2u64));
+    require_true(|encoding|::is_fallthrough_jump(|binding|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 0u64));
+    require_true(!|encoding|::is_fallthrough_jump(|binding|::LABEL_BLOCK, 9u64, @fallthrough_code[..], 0u64));
+    require_true(!|encoding|::is_fallthrough_jump(|binding|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 2u64));
 
-    mutable cache: |enc|::AlphaFrameCache = |enc|::AlphaFrameCache { has_r3: true, r3_disp: 8u64, has_r8: true, r8_disp: 16u64 };
-    |enc|::update_frame_address_cache(|ab|::inst_reg2(|ab|::INST_STORE, r16, r17), @mutable cache);
+    mutable cache: |encoding|::AlphaFrameCache = |encoding|::AlphaFrameCache { has_r3: true, r3_disp: 8u64, has_r8: true, r8_disp: 16u64 };
+    |encoding|::update_frame_address_cache(|binding|::inst_reg2(|binding|::INST_STORE, r16, r17), @mutable cache);
     require_true(cache.has_r3 && cache.has_r8);
-    |enc|::update_frame_address_cache(|ab|::inst_reg_imm(|ab|::INST_IMM, r3, 0u64), @mutable cache);
+    |encoding|::update_frame_address_cache(|binding|::inst_reg_imm(|binding|::INST_IMM, r3, 0u64), @mutable cache);
     require_true(!cache.has_r3 && cache.has_r8);
-    |enc|::update_frame_address_cache(|ab|::inst_reg_imm(|ab|::INST_IMM, r1, 0u64), @mutable cache);
+    |encoding|::update_frame_address_cache(|binding|::inst_reg_imm(|binding|::INST_IMM, r1, 0u64), @mutable cache);
     require_true(!cache.has_r3 && !cache.has_r8);
 
     // 6. Full `compact_code`: constant pooling for repeated 42, fallthrough elision, and zero-offset frame addr.
-    let raw: [|ab|::AlphaInst; 8] = [
-        |ab|::AlphaInst {
-            kind: |ab|::INST_JUMP,
-            label_kind: |ab|::LABEL_BLOCK,
-            dst: |ab|::reg_fixed(0u8),
-            src: |ab|::reg_fixed(0u8),
+    let raw: [|binding|::AlphaInst; 8] = [
+        |binding|::AlphaInst {
+            kind: |binding|::INST_JUMP,
+            label_kind: |binding|::LABEL_BLOCK,
+            dst: |binding|::reg_fixed(0u8),
+            src: |binding|::reg_fixed(0u8),
             imm: 10u64
         },
-        |ab|::AlphaInst {
-            kind: |ab|::INST_LABEL,
-            label_kind: |ab|::LABEL_BLOCK,
-            dst: |ab|::reg_fixed(0u8),
-            src: |ab|::reg_fixed(0u8),
+        |binding|::AlphaInst {
+            kind: |binding|::INST_LABEL,
+            label_kind: |binding|::LABEL_BLOCK,
+            dst: |binding|::reg_fixed(0u8),
+            src: |binding|::reg_fixed(0u8),
             imm: 10u64
         },
-        |ab|::inst_reg_imm(|ab|::INST_IMM, r8, 0u64),
-        |ab|::inst_reg2(|ab|::INST_ADD, r8, r1),
-        |ab|::inst_reg_imm(|ab|::INST_IMM, r3, 42u64),
-        |ab|::inst_reg2(|ab|::INST_ADD, r16, r3),
-        |ab|::inst_reg_imm(|ab|::INST_IMM, r3, 42u64),
-        |ab|::inst_reg1(|ab|::INST_HALT, r3)
+        |binding|::inst_reg_imm(|binding|::INST_IMM, r8, 0u64),
+        |binding|::inst_reg2(|binding|::INST_ADD, r8, r1),
+        |binding|::inst_reg_imm(|binding|::INST_IMM, r3, 42u64),
+        |binding|::inst_reg2(|binding|::INST_ADD, r16, r3),
+        |binding|::inst_reg_imm(|binding|::INST_IMM, r3, 42u64),
+        |binding|::inst_reg1(|binding|::INST_HALT, r3)
     ];
-    mutable pass1: [|ab|::AlphaInst; 16];
-    mutable const_vals: [u64; 16];
-    mutable pool_vals: [u64; 16];
-    mutable pool_regs: [u8; 16];
-    mutable startup: [|ab|::AlphaInst; 16];
-    mutable compacted: [|ab|::AlphaInst; 16];
-    let compact: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+    mutable pass1: [|binding|::AlphaInst; 16];
+    mutable const_values: [u64; 16];
+    mutable pool_values: [u64; 16];
+    mutable pool_registers: [u8; 16];
+    mutable startup: [|binding|::AlphaInst; 16];
+    mutable compacted: [|binding|::AlphaInst; 16];
+    let compact: |encoding|::AlphaCompactResult = |isa_alpha|::alpha_compact_code(
         @raw[..],
         @mutable pass1[..],
-        @mutable const_vals[..],
-        @mutable pool_vals[..],
-        @mutable pool_regs[..],
+        @mutable const_values[..],
+        @mutable pool_values[..],
+        @mutable pool_registers[..],
         @mutable startup[..],
         @mutable compacted[..]
     );
-    require_true(compact.ok && compact.startup_len == 1u64 && startup[0u64].kind == |ab|::INST_IMM && startup[0u64].imm == 42u64 && startup[0u64].dst.reg_num == 32u8);
+    require_true(compact.ok && compact.startup_len == 1u64 && startup[0u64].kind == |binding|::INST_IMM && startup[0u64].imm == 42u64 && startup[0u64].dst.reg_num == 32u8);
     // Label(10), Mov(r8, r1), Add(r16, r32), Halt(r32).
     require_true(compact.code_len == 4u64);
-    require_true(compacted[0u64].kind == |ab|::INST_LABEL && compacted[0u64].imm == 10u64);
-    require_true(compacted[1u64].kind == |ab|::INST_MOV && compacted[1u64].dst.reg_num == 8u8 && compacted[1u64].src.reg_num == 1u8);
-    require_true(compacted[2u64].kind == |ab|::INST_ADD && compacted[2u64].dst.reg_num == 16u8 && compacted[2u64].src.reg_num == 32u8);
-    require_true(compacted[3u64].kind == |ab|::INST_HALT && compacted[3u64].dst.reg_num == 32u8);
+    require_true(compacted[0u64].kind == |binding|::INST_LABEL && compacted[0u64].imm == 10u64);
+    require_true(compacted[1u64].kind == |binding|::INST_MOV && compacted[1u64].dst.reg_num == 8u8 && compacted[1u64].src.reg_num == 1u8);
+    require_true(compacted[2u64].kind == |binding|::INST_ADD && compacted[2u64].dst.reg_num == 16u8 && compacted[2u64].src.reg_num == 32u8);
+    require_true(compacted[3u64].kind == |binding|::INST_HALT && compacted[3u64].dst.reg_num == 32u8);
 
     // Negative: undersized pass1 buffer fails closed with `ok == false`.
-    mutable tiny_pass1: [|ab|::AlphaInst; 1];
-    let overflow: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+    mutable tiny_pass1: [|binding|::AlphaInst; 1];
+    let overflow: |encoding|::AlphaCompactResult = |isa_alpha|::alpha_compact_code(
         @raw[..],
         @mutable tiny_pass1[..],
-        @mutable const_vals[..],
-        @mutable pool_vals[..],
-        @mutable pool_regs[..],
+        @mutable const_values[..],
+        @mutable pool_values[..],
+        @mutable pool_registers[..],
         @mutable startup[..],
         @mutable compacted[..]
     );
     require_true(!overflow.ok);
 
     // Negative: zero-length pool buffers degrade safely without out-of-bounds panic.
-    mutable empty_pool_vals: [u64; 0];
-    mutable empty_pool_regs: [u8; 0];
-    let no_pool: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+    mutable empty_pool_values: [u64; 0];
+    mutable empty_pool_registers: [u8; 0];
+    let no_pool: |encoding|::AlphaCompactResult = |isa_alpha|::alpha_compact_code(
         @raw[..],
         @mutable pass1[..],
-        @mutable const_vals[..],
-        @mutable empty_pool_vals[..],
-        @mutable empty_pool_regs[..],
+        @mutable const_values[..],
+        @mutable empty_pool_values[..],
+        @mutable empty_pool_registers[..],
         @mutable startup[..],
         @mutable compacted[..]
     );

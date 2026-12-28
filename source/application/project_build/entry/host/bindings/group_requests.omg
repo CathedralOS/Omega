@@ -1,7 +1,7 @@
 // Host checks for BuildBindingOperations.prepare_tests and register_test_group.
 // The publication supplies the sites. The inspected artifact supplies
 // the tests facet and the settings layout for this invocation.
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use activation/returned_tests.omg as tests;
 use host/bindings/binding_requests.omg as bindings;
 use host/bindings/binding_arguments.omg as binding;
@@ -150,7 +150,7 @@ machine capture(
 
     machine read(
         groups: @mutable [|tickets|::Group],
-        vm: @|storage|::InterpreterState,
+        interpreter: @|storage|::InterpreterState,
         disabled: |tests|::Selection,
         private_filesystem: |tests|::Selection,
         index: u64
@@ -162,14 +162,14 @@ machine capture(
             index == groups.length -> true,
             _ -> {
                 let root: u64 = groups[index].settings_root;
-                let offset: |tests|::Setting = |tests|::read(vm, root, disabled);
-                let private_input: |tests|::Setting = |tests|::read(vm, root, private_filesystem);
+                let offset: |tests|::Setting = |tests|::read(interpreter, root, disabled);
+                let private_input: |tests|::Setting = |tests|::read(interpreter, root, private_filesystem);
                 match {
                     root == 0 || (offset in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
                     _ -> {
                         groups[index].disabled = offset in |tests|::Setting::Set;
                         groups[index].private_filesystem = private_input in |tests|::Setting::Set;
-                        read(groups, vm, disabled, private_filesystem, index + 1)
+                        read(groups, interpreter, disabled, private_filesystem, index + 1)
                     }
                 }
             }
@@ -239,7 +239,7 @@ public machine install(
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let entry: u64 = match summary.entry {
         |prefix|::CallableEntry::Machine { id } -> id,
@@ -288,7 +288,7 @@ machine install_rows(
     index: u64
 ) -> bool8
     requires index <= bindings.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by bindings.length - index
 {
     let outcome: bool8 = match {
@@ -318,15 +318,16 @@ machine install_pair(
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let settings_reference: u64 = result_reference(semantic, rows, declarations, prepare.boundary_id, registration.boundary_id);
     let tests: |records|::NamedField = |records|::find_field(semantic, names, rows, host.original.record_type, "tests");
-    let ty: u64 = child(tests);
+    let type_id: u64 = child(tests);
     let outcome: bool8 = match tests {
         |records|::NamedField::Found { value } -> {
             match {
-                settings_reference == 0 || ty == 0 || !|types|::is_ordinary_record_storage_tag(lookup(rows, ty, rows.length).header.shape.shape_tag) -> false,
+                settings_reference == 0 || type_id == 0 || !|types|::is_ordinary_record_storage_tag(lookup(rows, type_id, rows.length).header.shape.shape_tag) ->
+                    false,
                 settings(semantic, names, rows, settings_reference) in Settings::Invalid -> false,
                 _ ->
                     |tickets|::install_group(
@@ -337,7 +338,7 @@ machine install_pair(
                         index,
                         |tickets|::GroupLayout {
                             tests_field: value.header.identity,
-                            tests_type: ty,
+                            tests_type: type_id,
                             settings_reference: settings_reference
                         }
                     )
@@ -395,7 +396,7 @@ public machine dispatch(
     invocation: u64,
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
     let owner: |tickets|::Owner = |tickets|::Owner {
@@ -418,7 +419,7 @@ public machine respond(
     invocation: u64,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
     let outcome: |requests|::Response = match dispatch(host, buffers, invocation, vm) {
@@ -464,31 +465,31 @@ machine configure(
     setting: Setting,
     semantic: @[u8],
     rows: @[|records|::StructuralRow],
-    vm: @|storage|::InterpreterState
+    interpreter: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let call: |requests|::Pending = vm.waiting.call;
-    let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let call: |requests|::Pending = interpreter.waiting.call;
+    let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 0).binding;
     let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
     let outcome: bool8 = match {
         !host.active || invocation == 0 || host.owner.invocation != invocation || host.original.root != call.receiver_root -> false,
-        !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
-        !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.aggregate || call.scoped_reference -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @interpreter.waiting.summary.identity.program_fingerprint) -> false,
+        !call.available || call.serial == 0 || call.serial != interpreter.waiting.serial || call.aggregate || call.scoped_reference -> false,
         call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 || call.result_place != 0 || call.result_type != 0 -> false,
         loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> false,
-        loan.root_id <= call.receiver_root || loan.root_id > vm.next_root_id || loan.type_id == 0 || loan.type_id != reference.target_type -> false,
+        loan.root_id <= call.receiver_root || loan.root_id > interpreter.next_root_id || loan.type_id == 0 || loan.type_id != reference.target_type -> false,
         _ ->
             match |tickets|::issued_group(host, loan.root_id, host.group_count) {
                 |tickets|::ProviderScope::Group { registration } ->
                     match {
                         registration >= host.groups.length -> false,
                         setting in Setting::Tag && call.scalar_count == 0 && call.structural_count == 2 ->
-                            retain_tag(@mutable host.tags, registration, semantic, vm),
+                            retain_tag(@mutable host.tags, registration, semantic, interpreter),
                         setting in Setting::Engine && call.scalar_count == 3 && call.structural_count == 1 ->
-                            retain_engine(@mutable host.groups[registration].engines, vm),
+                            retain_engine(@mutable host.groups[registration].engines, interpreter),
                         setting in Setting::Fixture && call.scalar_count == 1 && call.structural_count == 3 ->
-                            retain_fixture(@mutable buffers.streams, registration, semantic, vm),
+                            retain_fixture(@mutable buffers.streams, registration, semantic, interpreter),
                         _ -> false
                     },
                 _ -> false
@@ -499,11 +500,11 @@ machine configure(
 
 machine retain_engine(
     policies: @mutable |engines|::Settings,
-    vm: @|storage|::InterpreterState
+    interpreter: @|storage|::InterpreterState
 ) -> bool8 {
-    let target: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
-    let selected: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 1).val;
-    let policy: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 2).val;
+    let target: |values|::ScalarVal = |storage|::tmp_scalar_at(interpreter, 0).val;
+    let selected: |values|::ScalarVal = |storage|::tmp_scalar_at(interpreter, 1).val;
+    let policy: |values|::ScalarVal = |storage|::tmp_scalar_at(interpreter, 2).val;
     |binding|::unsigned(target) && |binding|::unsigned(selected) && |binding|::unsigned(policy) && |engines|::configure(
         policies,
         target.lo,
@@ -519,15 +520,15 @@ machine retain_fixture(
     output: @mutable |streams|::Expectations,
     registration: u64,
     semantic: @[u8],
-    vm: @|storage|::InterpreterState
+    interpreter: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let selector: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
-    let payload: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
+    let selector: |values|::ScalarVal = |storage|::tmp_scalar_at(interpreter, 0).val;
+    let payload: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 2).binding;
     let outcome: bool8 = match {
         !|binding|::unsigned(selector) || (selector.lo != |streams|::STDIN && selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
-        !|request_text|::equals(semantic, vm, |storage|::tmp_place_at(vm, 1).binding, "") -> false,
+        !|request_text|::equals(semantic, interpreter, |storage|::tmp_place_at(interpreter, 1).binding, "") -> false,
         payload.len == 0u64 ->
             match selector.lo == |streams|::STDIN {
                 true -> |streams|::set_stdin(output, registration, ""),
@@ -539,7 +540,7 @@ machine retain_fixture(
                 |streams|::PayloadOutcome::Ok { payload as storage } -> {
                     mutable snapshot: |streams|::Payload = move storage;
                     let view: @mutable [u8] = |streams|::mutable_bytes(@mutable snapshot);
-                    let ok: bool8 = match |request_text|::snapshot(semantic, vm, payload, view) {
+                    let ok: bool8 = match |request_text|::snapshot(semantic, interpreter, payload, view) {
                         false -> false,
                         true ->
                             match selector.lo == |streams|::STDIN {
@@ -585,7 +586,7 @@ machine retain_tag(
         bytes: @[u8],
         registration: u64,
         semantic: @[u8],
-        vm: @|storage|::InterpreterState,
+        interpreter: @|storage|::InterpreterState,
         text: |storage|::PlaceBinding,
         index: u64
     ) -> bool8
@@ -598,8 +599,8 @@ machine retain_tag(
                 let row: |tickets|::GroupTag = rows[index];
                 let candidate: bool8 = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
                 match {
-                    candidate && |request_text|::equals(semantic, vm, text, @bytes[row.start..row.start + row.length]) -> true,
-                    _ -> contains_tag(rows, bytes, registration, semantic, vm, text, index + 1)
+                    candidate && |request_text|::equals(semantic, interpreter, text, @bytes[row.start..row.start + row.length]) -> true,
+                    _ -> contains_tag(rows, bytes, registration, semantic, interpreter, text, index + 1)
                 }
             }
         };

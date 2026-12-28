@@ -1,14 +1,14 @@
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {compiler_cases}/sources.omg as source_lib;
+use {compiler_cases}/sources.omg;
 use ocreq.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
 use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
-use {system}/filesystem/filesystem_host.omg as fs_paths;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Captured paths and their immutable file bytes for Alpha request and
 // deployment images. The library tree digest includes modes. Source snapshots
@@ -45,9 +45,10 @@ public machine load_library(
 ) -> LibraryTreeOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: LibraryTreeOutcome = match open_empty_library_tree() {
         LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
         LibraryTreeOutcome::Ok { tree as empty } ->
@@ -62,9 +63,10 @@ public machine load_library(
 public machine library_tree_close(
     tree: LibraryTree
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |byte_buffer|::buffer_close(move tree.paths_buffer);
     |byte_buffer|::buffer_close(move tree.data_buffer);
     |byte_buffer|::buffer_close(move tree.records_buffer);
@@ -74,7 +76,8 @@ public machine sha256_bytes32(
     input_bytes: @[u8],
     out_digest: @mutable [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mutable hex_buffer: [u8; 64];
     let outcome: bool8 = match |alpha_seed|::compute_sha256_hex(input_bytes, @mutable hex_buffer) {
         false -> false,
@@ -85,7 +88,8 @@ public machine sha256_bytes32(
     machine hex_nibble(
         ch: u8
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let outcome: u8 = match ch >= 48u8 && ch <= 57u8 {
             true -> ch - 48u8,
             false ->
@@ -104,30 +108,37 @@ public machine sha256_bytes32(
     ) -> bool8
         requires hex_slice.length == 64u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index
-        reaches none {
+        reaches none
+    {
         transition byte_index < 32u64 {
             false -> true,
             true -> decode_hex_advance(hex_slice, out_digest, byte_index)
         }
 
-        machine decode_hex_advance(hex_slice: @[u8], out_digest: @mutable [u8; 32], byte_index: u64) -> bool8
-        requires hex_slice.length == 64u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-        reaches none
-            requires byte_index < 32u64 {
-                let hi: u8 = hex_nibble(hex_slice[byte_index * 2u64]);
-                let lo: u8 = hex_nibble(hex_slice[byte_index * 2u64 + 1u64]);
-                out_digest[byte_index] = ((hi & 15u8) << 4u8) | (lo & 15u8);
-                decode_hex(hex_slice, out_digest, byte_index + 1u64)
-            }
+        machine decode_hex_advance(
+            hex_slice: @[u8],
+            out_digest: @mutable [u8; 32],
+            byte_index: u64
+        ) -> bool8
+            requires hex_slice.length == 64u64 && byte_index <= 32u64
+            terminates by 32u64 - byte_index
+            reaches none
+            requires byte_index < 32u64
+        {
+            let hi: u8 = hex_nibble(hex_slice[byte_index * 2u64]);
+            let lo: u8 = hex_nibble(hex_slice[byte_index * 2u64 + 1u64]);
+            out_digest[byte_index] = ((hi & 15u8) << 4u8) | (lo & 15u8);
+            decode_hex(hex_slice, out_digest, byte_index + 1u64)
+        }
     }
 }
 
 public machine open_empty_library_tree(
 ) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: LibraryTreeOutcome = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> LibraryTreeOutcome::Failed,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as paths_buffer } ->
@@ -160,14 +171,16 @@ public machine open_empty_library_tree(
 machine record_count(
     records_len: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     records_len / RECORD_BYTES
 }
 
 public machine file_count(
     tree: @LibraryTree
 ) -> u64
-    reaches none {
+    reaches none
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     count_files(raw, 0u64, record_count(tree.records_buffer.length), 0u64)
 
@@ -179,24 +192,31 @@ public machine file_count(
     ) -> u64
         requires index <= count
         terminates by count - index
-        reaches none {
+        reaches none
+    {
         transition index < count {
             false -> total,
             true -> count_files_advance(raw, index, count, total)
         }
 
-        machine count_files_advance(raw: @[u8], index: u64, count: u64, total: u64) -> u64
-        requires index <= count
-        terminates by count - index
-        reaches none
-            requires index < count {
-                let row: EntrySpan = read_record(raw, index);
-                let next: u64 = match row.kind == KIND_FILE {
-                    true -> total +| 1u64,
-                    false -> total
-                };
-                count_files(raw, index + 1u64, count, next)
-            }
+        machine count_files_advance(
+            raw: @[u8],
+            index: u64,
+            count: u64,
+            total: u64
+        ) -> u64
+            requires index <= count
+            terminates by count - index
+            reaches none
+            requires index < count
+        {
+            let row: EntrySpan = read_record(raw, index);
+            let next: u64 = match row.kind == KIND_FILE {
+                true -> total +| 1u64,
+                false -> total
+            };
+            count_files(raw, index + 1u64, count, next)
+        }
     }
 }
 
@@ -204,15 +224,16 @@ machine read_record(
     records: @[u8],
     index: u64
 ) -> EntrySpan
-    reaches none {
+    reaches none
+{
     let offset: u64 = index *| 40u64;
     let off1: u64 = offset +| 1u64;
     let off8: u64 = offset +| 8u64;
     let off16: u64 = offset +| 16u64;
     let off24: u64 = offset +| 24u64;
     let off32: u64 = offset +| 32u64;
-    let outcome: EntrySpan = match records.length >= 40u64 && offset < records.length && off1 < records.length && off8 <= records.length - 8u64 && off16 <= records.length - 8u64
-            && off24 <= records.length - 8u64 && off32 <= records.length - 8u64 {
+    let outcome: EntrySpan = match records.length >= 40u64 && offset < records.length && off1 < records.length && off8 <= records.length - 8u64
+            && off16 <= records.length - 8u64 && off24 <= records.length - 8u64 && off32 <= records.length - 8u64 {
         false -> EntrySpan {
                 ok: false,
                 kind: 0u8,
@@ -241,7 +262,8 @@ machine write_record_at(
     index: u64,
     span: EntrySpan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let offset: u64 = index *| 40u64;
     let off1: u64 = offset +| 1u64;
     let off8: u64 = offset +| 8u64;
@@ -269,7 +291,8 @@ machine write_record_at(
         value: u64
     )
         requires target.length >= 8u64 && offset <= target.length - 8u64
-        reaches none {
+        reaches none
+    {
         target [offset] = (value & 255u64) as u8;
         target [offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
         target [offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -288,9 +311,10 @@ public machine append_entry(
     relative_path: @[u8],
     contents: @[u8]
 ) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let LibraryTree { paths_buffer, data_buffer, records_buffer } = move tree;
     let path_start: u64 = paths_buffer.length;
     let data_start: u64 = data_buffer.length;
@@ -349,7 +373,8 @@ public machine has_entry_path(
     tree: @LibraryTree,
     target_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@tree.paths_buffer.run);
     let count: u64 = record_count(tree.records_buffer.length);
@@ -367,34 +392,45 @@ public machine has_entry_path(
     ) -> bool8
         requires index <= count
         terminates by count - index
-        reaches none {
+        reaches none
+    {
         transition index < count {
             false -> false,
             true -> scan_loop_advance(rec_slice, paths_slice, index, count, target_path)
         }
 
-        machine scan_loop_advance(rec_slice: @[u8], paths_slice: @[u8], index: u64, count: u64, target_path: @[u8]) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none
-            requires index < count {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
-                transition matched {
-                    true -> true,
-                    false -> scan_loop(rec_slice, paths_slice, index + 1u64, count, target_path)
-                }
+        machine scan_loop_advance(
+            rec_slice: @[u8],
+            paths_slice: @[u8],
+            index: u64,
+            count: u64,
+            target_path: @[u8]
+        ) -> bool8
+            requires index <= count
+            terminates by count - index
+            reaches none
+            requires index < count
+        {
+            let span: EntrySpan = read_record(rec_slice, index);
+            let matched: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start && |byte_buffer|::bytes_equal(
+                @paths_slice[span.path_start..(span.path_start + span.path_len)],
+                target_path
+            );
+            transition matched {
+                true -> true,
+                false -> scan_loop(rec_slice, paths_slice, index + 1u64, count, target_path)
             }
+        }
     }
 }
 
 public machine sort_library_tree(
     tree: LibraryTree
 ) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let LibraryTree { paths_buffer, data_buffer, records_buffer } = move tree;
     let count: u64 = record_count(records_buffer.length);
     let rec_len: u64 = records_buffer.length;
@@ -427,7 +463,8 @@ public machine sort_library_tree(
         out_right: @mutable [EntrySpan; 1]
     ) -> bool8
         requires inner_index > 0u64
-        reaches none {
+        reaches none
+    {
         let rec_raw: @[u8] = |pages|::as_slice::<u8>(@records_buffer.run);
         let outcome: bool8 = match rec_len <= rec_raw.length {
             false -> false,
@@ -446,7 +483,8 @@ public machine sort_library_tree(
         left: EntrySpan,
         right: EntrySpan
     ) -> i32
-        reaches none {
+        reaches none
+    {
         let paths_raw: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
         transition paths_len <= paths_raw.length && left.path_start <= paths_len && left.path_len <= paths_len - left.path_start && right.path_start <= paths_len
                 && right.path_len <= paths_len - right.path_start {
@@ -467,7 +505,8 @@ public machine sort_library_tree(
         right: EntrySpan
     ) -> bool8
         requires inner_index > 0u64
-        reaches none {
+        reaches none
+    {
         let rec_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable records_buffer.run);
         let outcome: bool8 = match rec_len <= rec_mut.length {
             false -> false,
@@ -489,21 +528,31 @@ public machine sort_library_tree(
         count: u64
     ) -> bool8
         terminates by count -| outer_index
-        reaches none {
+        reaches none
+    {
         transition outer_index < count {
             false -> true,
-            true ->
-                insertion_sort_outer_advance(records_buffer, rec_len, paths_buffer, paths_len, outer_index, count)
+            true -> insertion_sort_outer_advance(records_buffer, rec_len, paths_buffer, paths_len, outer_index, count)
         }
 
-        machine insertion_sort_outer_advance(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, outer_index: u64, count: u64) -> bool8
-        terminates by count -| outer_index
-        reaches none
-            requires outer_index < count { let selected_branch: bool8 = insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, outer_index);
+        machine insertion_sort_outer_advance(
+            records_buffer: @mutable |byte_buffer|::ByteBuffer,
+            rec_len: u64,
+            paths_buffer: @|byte_buffer|::ByteBuffer,
+            paths_len: u64,
+            outer_index: u64,
+            count: u64
+        ) -> bool8
+            terminates by count -| outer_index
+            reaches none
+            requires outer_index < count
+        {
+            let selected_branch: bool8 = insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, outer_index);
             transition selected_branch {
-                    false -> false,
-                    true -> insertion_sort_outer(records_buffer, rec_len, paths_buffer, paths_len, outer_index + 1u64, count)
-                } }
+                false -> false,
+                true -> insertion_sort_outer(records_buffer, rec_len, paths_buffer, paths_len, outer_index + 1u64, count)
+            }
+        }
     }
 
     machine insertion_sort_inner(
@@ -514,88 +563,141 @@ public machine sort_library_tree(
         inner_index: u64
     ) -> bool8
         terminates by inner_index
-        reaches none {
+        reaches none
+    {
         transition inner_index == 0u64 {
             true -> true,
             false -> insertion_sort_inner_advance(records_buffer, rec_len, paths_buffer, paths_len, inner_index)
         }
 
-        machine insertion_sort_inner_advance(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, inner_index: u64) -> bool8
-        terminates by inner_index
-        reaches none
-            requires inner_index > 0u64 {
-                let empty_span: EntrySpan = EntrySpan {
-                    ok: false,
-                    kind: 0u8,
-                    executable: 0u8,
-                    path_start: 0u64,
-                    path_len: 0u64,
-                    data_start: 0u64,
-                    data_len: 0u64
-                };
-                mutable left_box: [EntrySpan; 1] = [empty_span];
-                mutable right_box: [EntrySpan; 1] = [empty_span];
-                let selected_branch: bool8 = read_pair_spans(records_buffer, rec_len, inner_index, @mutable left_box, @mutable right_box);
-                transition selected_branch {
+        machine insertion_sort_inner_advance(
+            records_buffer: @mutable |byte_buffer|::ByteBuffer,
+            rec_len: u64,
+            paths_buffer: @|byte_buffer|::ByteBuffer,
+            paths_len: u64,
+            inner_index: u64
+        ) -> bool8
+            terminates by inner_index
+            reaches none
+            requires inner_index > 0u64
+        {
+            let empty_span: EntrySpan = EntrySpan {
+                ok: false,
+                kind: 0u8,
+                executable: 0u8,
+                path_start: 0u64,
+                path_len: 0u64,
+                data_start: 0u64,
+                data_len: 0u64
+            };
+            mutable left_box: [EntrySpan; 1] = [empty_span];
+            mutable right_box: [EntrySpan; 1] = [empty_span];
+            let selected_branch: bool8 = read_pair_spans(records_buffer, rec_len, inner_index, @mutable left_box, @mutable right_box);
+            transition selected_branch {
+                false -> false,
+                true -> insertion_sort_inner_step_2(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right_box, left_box)
+            }
+
+            machine insertion_sort_inner_step_2(
+                records_buffer: @mutable |byte_buffer|::ByteBuffer,
+                rec_len: u64,
+                paths_buffer: @|byte_buffer|::ByteBuffer,
+                paths_len: u64,
+                inner_index: u64,
+                selected_branch: bool8,
+                initial_right_box: [EntrySpan; 1],
+                initial_left_box: [EntrySpan; 1]
+            ) -> bool8
+                terminates by inner_index
+                reaches none
+                requires inner_index > 0u64
+                requires selected_branch
+            {
+                mutable right_box: [EntrySpan; 1] = initial_right_box;
+                mutable left_box: [EntrySpan; 1] = initial_left_box;
+
+                let left: EntrySpan = left_box[0];
+                let right: EntrySpan = right_box[0];
+                transition left.ok && right.ok {
                     false -> false,
-                    true -> insertion_sort_inner_step_2(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right_box, left_box)
+                    true -> insertion_sort_inner_step_3(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left)
                 }
 
-                machine insertion_sort_inner_step_2(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, inner_index: u64, selected_branch: bool8, initial_right_box: [EntrySpan; 1], initial_left_box: [EntrySpan; 1]) -> bool8
-        terminates by inner_index
-        reaches none
-            requires inner_index > 0u64
-                    requires selected_branch {
-                    mutable right_box: [EntrySpan; 1] = initial_right_box;
-                    mutable left_box: [EntrySpan; 1] = initial_left_box;
+                machine insertion_sort_inner_step_3(
+                    records_buffer: @mutable |byte_buffer|::ByteBuffer,
+                    rec_len: u64,
+                    paths_buffer: @|byte_buffer|::ByteBuffer,
+                    paths_len: u64,
+                    inner_index: u64,
+                    selected_branch: bool8,
+                    right: EntrySpan,
+                    left: EntrySpan
+                ) -> bool8
+                    terminates by inner_index
+                    reaches none
+                    requires inner_index > 0u64
+                    requires selected_branch
+                    requires left.ok && right.ok
+                {
+                    let cmp: i32 = compare_span_paths(paths_buffer, paths_len, left, right);
+                    transition cmp == -2i32 {
+                        true -> false,
+                        false -> insertion_sort_inner_step_4(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left, cmp)
+                    }
 
-                        let left: EntrySpan = left_box[0];
-                        let right: EntrySpan = right_box[0];
-                        transition left.ok && right.ok {
-                            false -> false,
-                            true -> insertion_sort_inner_step_3(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left)
+                    machine insertion_sort_inner_step_4(
+                        records_buffer: @mutable |byte_buffer|::ByteBuffer,
+                        rec_len: u64,
+                        paths_buffer: @|byte_buffer|::ByteBuffer,
+                        paths_len: u64,
+                        inner_index: u64,
+                        selected_branch: bool8,
+                        right: EntrySpan,
+                        left: EntrySpan,
+                        cmp: i32
+                    ) -> bool8
+                        terminates by inner_index
+                        reaches none
+                        requires inner_index > 0u64
+                        requires selected_branch
+                        requires left.ok && right.ok
+                        requires cmp != -2i32
+                    {
+                        transition cmp > 0i32 {
+                            false -> true,
+                            true ->
+                                insertion_sort_inner_step_5(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left, cmp)
                         }
 
-                        machine insertion_sort_inner_step_3(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, inner_index: u64, selected_branch: bool8, right: EntrySpan, left: EntrySpan) -> bool8
-        terminates by inner_index
-        reaches none
-            requires inner_index > 0u64
-                    requires selected_branch
-                            requires left.ok && right.ok {
-                                let cmp: i32 = compare_span_paths(paths_buffer, paths_len, left, right);
-                                transition cmp == -2i32 {
-                                    true -> false,
-                                    false ->
-                                        insertion_sort_inner_step_4(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left, cmp)
-                                }
-
-                                machine insertion_sort_inner_step_4(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, inner_index: u64, selected_branch: bool8, right: EntrySpan, left: EntrySpan, cmp: i32) -> bool8
-        terminates by inner_index
-        reaches none
-            requires inner_index > 0u64
-                    requires selected_branch
+                        machine insertion_sort_inner_step_5(
+                            records_buffer: @mutable |byte_buffer|::ByteBuffer,
+                            rec_len: u64,
+                            paths_buffer: @|byte_buffer|::ByteBuffer,
+                            paths_len: u64,
+                            inner_index: u64,
+                            selected_branch: bool8,
+                            right: EntrySpan,
+                            left: EntrySpan,
+                            cmp: i32
+                        ) -> bool8
+                            terminates by inner_index
+                            reaches none
+                            requires inner_index > 0u64
+                            requires selected_branch
                             requires left.ok && right.ok
-                                    requires cmp != -2i32 { transition cmp > 0i32 {
-                                            false -> true,
-                                            true ->
-                                                insertion_sort_inner_step_5(records_buffer, rec_len, paths_buffer, paths_len, inner_index, selected_branch, right, left, cmp)
-                                        }
-
-                                    machine insertion_sort_inner_step_5(records_buffer: @mutable |byte_buffer|::ByteBuffer, rec_len: u64, paths_buffer: @|byte_buffer|::ByteBuffer, paths_len: u64, inner_index: u64, selected_branch: bool8, right: EntrySpan, left: EntrySpan, cmp: i32) -> bool8
-        terminates by inner_index
-        reaches none
-            requires inner_index > 0u64
-                    requires selected_branch
-                            requires left.ok && right.ok
-                                    requires cmp != -2i32
-                                        requires cmp > 0i32 { let selected_branch_next: bool8 = write_swapped_spans(records_buffer, rec_len, inner_index, left, right);
-                                        transition selected_branch_next {
-                                                    false -> false,
-                                                    true -> insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, inner_index - 1u64)
-                                                } } }
+                            requires cmp != -2i32
+                            requires cmp > 0i32
+                        {
+                            let selected_branch_next: bool8 = write_swapped_spans(records_buffer, rec_len, inner_index, left, right);
+                            transition selected_branch_next {
+                                false -> false,
+                                true -> insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, inner_index - 1u64)
                             }
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -612,9 +714,10 @@ machine walk_directory_into_tree(
 ) -> LibraryTreeOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let _unused_rel: @[u8] = rel_unused;
     let outcome: LibraryTreeOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -641,24 +744,30 @@ machine walk_directory_into_tree(
     ) -> LibraryTreeOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor >= pending_dirs.length {
             true -> blocks? walk_bfs_queue_finish(move tree, move pending_dirs, cursor),
             false -> blocks? step_one_dir_at(lib_root, move tree, move pending_dirs, cursor)
         }
 
-        machine walk_bfs_queue_finish(tree: LibraryTree, pending_dirs: |byte_buffer|::ByteBuffer, cursor: u64) -> LibraryTreeOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort
-            requires cursor >= pending_dirs.length {
-                |byte_buffer|::buffer_close(move pending_dirs);
-                LibraryTreeOutcome::Ok { tree: move tree }
-            }
+        machine walk_bfs_queue_finish(
+            tree: LibraryTree,
+            pending_dirs: |byte_buffer|::ByteBuffer,
+            cursor: u64
+        ) -> LibraryTreeOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort
+            requires cursor >= pending_dirs.length
+        {
+            |byte_buffer|::buffer_close(move pending_dirs);
+            LibraryTreeOutcome::Ok { tree: move tree }
+        }
     }
 
     machine step_one_dir_at(
@@ -669,9 +778,10 @@ machine walk_directory_into_tree(
     ) -> LibraryTreeOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let queue_slice: @[u8] = |pages|::as_slice::<u8>(@pending_dirs.run);
         let bounds_ok: bool8 = pending_dirs.length >= 4u64 && cursor <= pending_dirs.length - 4u64 && pending_dirs.length <= queue_slice.length;
         let rel_len: u64 = match bounds_ok {
@@ -694,9 +804,10 @@ machine walk_directory_into_tree(
         next_cursor: u64,
         bounds_ok: bool8
     ) -> |byte_buffer|::BufferOpenOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition bounds_ok && rel_start <= next_cursor && next_cursor <= queue_slice.length {
             false -> |byte_buffer|::BufferOpenOutcome::Failed,
             true -> copy_pending_path(@queue_slice[rel_start..next_cursor])
@@ -706,9 +817,10 @@ machine walk_directory_into_tree(
     machine copy_pending_path(
         path: @[u8]
     ) -> |byte_buffer|::BufferOpenOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let opened: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(4096u64);
         transition opened {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferOpenOutcome::Failed,
@@ -720,9 +832,10 @@ machine walk_directory_into_tree(
         path: @[u8],
         init: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferOpenOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move init, path);
         transition pushed {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> close_pending_path(move kept),
@@ -733,9 +846,10 @@ machine walk_directory_into_tree(
     machine close_pending_path(
         kept: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferOpenOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |byte_buffer|::buffer_close(move kept);
         |byte_buffer|::BufferOpenOutcome::Failed
     }
@@ -744,9 +858,10 @@ machine walk_directory_into_tree(
         tree: LibraryTree,
         pending_dirs: |byte_buffer|::ByteBuffer
     ) -> LibraryTreeOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |byte_buffer|::buffer_close(move pending_dirs);
         library_tree_close(move tree);
         LibraryTreeOutcome::Failed
@@ -761,9 +876,10 @@ machine walk_directory_into_tree(
     ) -> LibraryTreeOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: DirQueueState = blocks? process_rel_dir_owned(lib_root, @rel_copy, move tree, move pending_dirs);
         |byte_buffer|::buffer_close(move rel_copy);
         transition outcome.ok {
@@ -780,9 +896,10 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let rel_raw: @[u8] = |pages|::as_slice::<u8>(@rel_copy.run);
         transition rel_copy.length <= rel_raw.length {
             false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
@@ -798,15 +915,16 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: DirQueueState = match |byte_buffer|::buffer_open(lib_root.length +| rel_slice.length +| 4u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as abs_init } -> {
                 let abs_step: |byte_buffer|::BufferGrowOutcome = match rel_slice.length == 0u64 {
                     true -> |byte_buffer|::buffer_push_slice(move abs_init, lib_root),
-                    false -> |source_lib|::join_path(lib_root, rel_slice, move abs_init)
+                    false -> |sources|::join_path(lib_root, rel_slice, move abs_init)
                 };
                 match abs_step {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_abs } -> {
@@ -836,13 +954,14 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
-        let outcome: DirQueueState = match |byte_obs|::no_nul(abs_dir) {
+        crashes? Abort
+    {
+        let outcome: DirQueueState = match |byte_observation|::no_nul(abs_dir) {
             false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
             true ->
-                match blocks? |filesystem|::Filesystem::open_dir(abs_dir as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::open_dir(abs_dir as + |filesystem_paths|::Path) {
                     |filesystem|::OpenDirResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
                     |filesystem|::OpenDirResult::Ok { directory as init_dir } -> {
                         mutable open_dir: |filesystem|::ReadDir = move init_dir;
@@ -864,40 +983,58 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_branch: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(dir_cursor);
         transition selected_branch {
             |filesystem|::DirEntryResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
             |filesystem|::DirEntryResult::End -> DirQueueState { ok: true, tree: move tree, pending_dirs: move pending_dirs },
-            |filesystem|::DirEntryResult::Ok { entry } ->
-                blocks? iterate_dir_advance(abs_dir, rel_prefix, dir_cursor, move tree, move pending_dirs, entry)
+            |filesystem|::DirEntryResult::Ok { entry } -> blocks? iterate_dir_advance(abs_dir, rel_prefix, dir_cursor, move tree, move pending_dirs, entry)
         }
 
-        machine iterate_dir_advance(abs_dir: @[u8], rel_prefix: @[u8], dir_cursor: @mutable |filesystem|::ReadDir, tree: LibraryTree, pending_dirs: |byte_buffer|::ByteBuffer, entry: |filesystem|::DirEntry) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort { transition entry.name_len > 0u64 && entry.name_len <= entry.name.length {
-                    false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                    true -> blocks? iterate_dir_step_2(abs_dir, rel_prefix, dir_cursor, move tree, move pending_dirs, entry)
-                }
+        machine iterate_dir_advance(
+            abs_dir: @[u8],
+            rel_prefix: @[u8],
+            dir_cursor: @mutable |filesystem|::ReadDir,
+            tree: LibraryTree,
+            pending_dirs: |byte_buffer|::ByteBuffer,
+            entry: |filesystem|::DirEntry
+        ) -> DirQueueState
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort
+        {
+            transition entry.name_len > 0u64 && entry.name_len <= entry.name.length {
+                false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
+                true -> blocks? iterate_dir_step_2(abs_dir, rel_prefix, dir_cursor, move tree, move pending_dirs, entry)
+            }
 
-        machine iterate_dir_step_2(abs_dir: @[u8], rel_prefix: @[u8], dir_cursor: @mutable |filesystem|::ReadDir, tree: LibraryTree, pending_dirs: |byte_buffer|::ByteBuffer, entry: |filesystem|::DirEntry) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort
-            requires entry.name_len > 0u64 && entry.name_len <= entry.name.length {
-                        let next_state: DirQueueState = blocks? handle_entry(abs_dir, rel_prefix, @entry.name[0..entry.name_len], move tree, move pending_dirs);
-                        transition next_state.ok {
-                            false -> next_state,
-                            true -> blocks? iterate_dir(abs_dir, rel_prefix, dir_cursor, move next_state.tree, move next_state.pending_dirs)
-                        }
-                    } }
+            machine iterate_dir_step_2(
+                abs_dir: @[u8],
+                rel_prefix: @[u8],
+                dir_cursor: @mutable |filesystem|::ReadDir,
+                tree: LibraryTree,
+                pending_dirs: |byte_buffer|::ByteBuffer,
+                entry: |filesystem|::DirEntry
+            ) -> DirQueueState
+                blocks?
+                terminates?
+                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+                crashes? Trap
+                crashes? Abort
+                requires entry.name_len > 0u64 && entry.name_len <= entry.name.length
+            {
+                let next_state: DirQueueState = blocks? handle_entry(abs_dir, rel_prefix, @entry.name[0..entry.name_len], move tree, move pending_dirs);
+                transition next_state.ok {
+                    false -> next_state,
+                    true -> blocks? iterate_dir(abs_dir, rel_prefix, dir_cursor, move next_state.tree, move next_state.pending_dirs)
+                }
+            }
+        }
     }
 
     machine handle_entry(
@@ -909,13 +1046,14 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: DirQueueState = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as abs_init } ->
-                match |source_lib|::join_path(abs_dir, child_name, move abs_init) {
+                match |sources|::join_path(abs_dir, child_name, move abs_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
@@ -929,7 +1067,7 @@ machine walk_directory_into_tree(
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as rel_init } -> {
                                 let rel_step: |byte_buffer|::BufferGrowOutcome = match rel_prefix.length == 0u64 {
                                     true -> |byte_buffer|::buffer_push_slice(move rel_init, child_name),
-                                    false -> |source_lib|::join_path(rel_prefix, child_name, move rel_init)
+                                    false -> |sources|::join_path(rel_prefix, child_name, move rel_init)
                                 };
                                 match rel_step {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
@@ -970,13 +1108,14 @@ machine walk_directory_into_tree(
     ) -> DirQueueState
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
-        let outcome: DirQueueState = match |byte_obs|::no_nul(child_abs) {
+        crashes? Abort
+    {
+        let outcome: DirQueueState = match |byte_observation|::no_nul(child_abs) {
             false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
             true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(child_abs as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::symlink_metadata(child_abs as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
                     |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
@@ -1030,9 +1169,10 @@ machine walk_directory_into_tree(
 
     machine open_failed_queue_dummy(
     ) -> DirQueueState
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: DirQueueState = match open_empty_library_tree() {
             LibraryTreeOutcome::Failed -> {
                 crash Trap;
@@ -1053,7 +1193,8 @@ machine walk_directory_into_tree(
     machine executable_flag(
         perms: |filesystem|::Permissions
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let outcome: u8 = match perms {
             |filesystem|::Permissions::Posix { mode } ->
                 match (mode & 73u32) != 0u32 {
@@ -1075,9 +1216,10 @@ machine walk_directory_into_tree(
     ) -> LibraryTreeOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let alloc_size: u64 = match file_size <= 4096u64 {
             true -> 4096u64,
             false ->
@@ -1092,13 +1234,13 @@ machine walk_directory_into_tree(
                 LibraryTreeOutcome::Failed
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as file_init } ->
-                match blocks? |source_lib|::read_host_file(child_abs, move file_init) {
-                    |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                match blocks? |sources|::read_host_file(child_abs, move file_init) {
+                    |sources|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         library_tree_close(move tree);
                         LibraryTreeOutcome::Failed
                     },
-                    |source_lib|::ReadFileOutcome::Ok { buffer as content_buffer } -> {
+                    |sources|::ReadFileOutcome::Ok { buffer as content_buffer } -> {
                         let raw: @[u8] = |pages|::as_slice::<u8>(@content_buffer.run);
                         match content_buffer.length <= raw.length {
                             false -> {
@@ -1123,9 +1265,10 @@ public machine compute_tree_identity(
     tree: @LibraryTree,
     out_digest: @mutable [u8; 32]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@tree.paths_buffer.run);
     let data_raw: @[u8] = |pages|::as_slice::<u8>(@tree.data_buffer.run);
@@ -1158,7 +1301,8 @@ public machine compute_tree_identity(
         value: u64
     )
         requires target.length >= 8u64
-        reaches none {
+        reaches none
+    {
         target [0] = (value & 255u64) as u8;
         target [1] = ((value >> 8u64) & 255u64) as u8;
         target [2] = ((value >> 16u64) & 255u64) as u8;
@@ -1174,7 +1318,8 @@ public machine compute_tree_identity(
         src_bytes: @[u8]
     )
         requires src_bytes.length == 32u64
-        reaches none {
+        reaches none
+    {
         step(dest, src_bytes, 0u64);
 
         machine step(
@@ -1184,20 +1329,26 @@ public machine compute_tree_identity(
         )
             requires index <= 32u64 && src_bytes.length == 32u64
             terminates by 32u64 - index
-            reaches none {
+            reaches none
+        {
             transition index < 32u64 {
                 false -> {},
                 true -> step_advance(dest, src_bytes, index)
             }
 
-            machine step_advance(dest: @mutable [u8; 32], src_bytes: @[u8], index: u64)
-            requires index <= 32u64 && src_bytes.length == 32u64
-            terminates by 32u64 - index
-            reaches none
-                requires index < 32u64 {
-                    dest[index] = src_bytes[index];
-                    step(dest, src_bytes, index + 1u64)
-                }
+            machine step_advance(
+                dest: @mutable [u8; 32],
+                src_bytes: @[u8],
+                index: u64
+            )
+                requires index <= 32u64 && src_bytes.length == 32u64
+                terminates by 32u64 - index
+                reaches none
+                requires index < 32u64
+            {
+                dest[index] = src_bytes[index];
+                step(dest, src_bytes, index + 1u64)
+            }
         }
     }
 
@@ -1211,58 +1362,77 @@ public machine compute_tree_identity(
     ) -> bool8
         requires index <= count
         terminates by count - index
-        reaches none {
+        reaches none
+    {
         transition index < count {
             false -> true,
             true -> feed_entries_advance(hasher, rec_slice, paths_slice, data_slice, index, count)
         }
 
-        machine feed_entries_advance(hasher: @mutable |blake3_hash|::Hasher, rec_slice: @[u8], paths_slice: @[u8], data_slice: @[u8], index: u64, count: u64) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none
-            requires index < count {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
-                transition bounds_ok {
-                    false -> false,
-                    true -> feed_entries_step_2(hasher, rec_slice, paths_slice, data_slice, index, count, bounds_ok, span)
-                }
-
-                machine feed_entries_step_2(hasher: @mutable |blake3_hash|::Hasher, rec_slice: @[u8], paths_slice: @[u8], data_slice: @[u8], index: u64, count: u64, bounds_ok: bool8, span: EntrySpan) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none
+        machine feed_entries_advance(
+            hasher: @mutable |blake3_hash|::Hasher,
+            rec_slice: @[u8],
+            paths_slice: @[u8],
+            data_slice: @[u8],
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count
+            terminates by count - index
+            reaches none
             requires index < count
-                    requires bounds_ok
-                    requires span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    requires span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start {
-                        let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
-                        let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        |blake3_hash|::update_slice(hasher, "entry");
-                        mutable len_bytes: [u8; 8];
-                        write_u64_le(@mutable len_bytes[..], path_bytes.length);
-                        |blake3_hash|::update_slice(hasher, @len_bytes[..]);
-                        |blake3_hash|::update_slice(hasher, path_bytes);
-                        match span.kind == KIND_DIR {
-                            true -> {
-                                |blake3_hash|::update_slice(hasher, "directory");
-                                let mode_bytes: [u8; 2] = [109u8, 1u8];
-                                |blake3_hash|::update_slice(hasher, @mode_bytes[..]);
-                            },
-                            false -> {
-                                |blake3_hash|::update_slice(hasher, "file");
-                                let exec_byte: [u8; 1] = [span.executable];
-                                |blake3_hash|::update_slice(hasher, @exec_byte[..]);
-                                write_u64_le(@mutable len_bytes[..], content_bytes.length);
-                                |blake3_hash|::update_slice(hasher, @len_bytes[..]);
-                                |blake3_hash|::update_slice(hasher, content_bytes);
-                            }
-                        };
-                        feed_entries(hasher, rec_slice, paths_slice, data_slice, index + 1u64, count)
-                    }
+        {
+            let span: EntrySpan = read_record(rec_slice, index);
+            let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start && span.data_start <= data_slice.length
+                && span.data_len <= data_slice.length - span.data_start;
+            transition bounds_ok {
+                false -> false,
+                true -> feed_entries_step_2(hasher, rec_slice, paths_slice, data_slice, index, count, bounds_ok, span)
             }
+
+            machine feed_entries_step_2(
+                hasher: @mutable |blake3_hash|::Hasher,
+                rec_slice: @[u8],
+                paths_slice: @[u8],
+                data_slice: @[u8],
+                index: u64,
+                count: u64,
+                bounds_ok: bool8,
+                span: EntrySpan
+            ) -> bool8
+                requires index <= count
+                terminates by count - index
+                reaches none
+                requires index < count
+                requires bounds_ok
+                requires span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                requires span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start
+            {
+                let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
+                let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
+                |blake3_hash|::update_slice(hasher, "entry");
+                mutable len_bytes: [u8; 8];
+                write_u64_le(@mutable len_bytes[..], path_bytes.length);
+                |blake3_hash|::update_slice(hasher, @len_bytes[..]);
+                |blake3_hash|::update_slice(hasher, path_bytes);
+                match span.kind == KIND_DIR {
+                    true -> {
+                        |blake3_hash|::update_slice(hasher, "directory");
+                        let mode_bytes: [u8; 2] = [109u8, 1u8];
+                        |blake3_hash|::update_slice(hasher, @mode_bytes[..]);
+                    },
+                    false -> {
+                        |blake3_hash|::update_slice(hasher, "file");
+                        let exec_byte: [u8; 1] = [span.executable];
+                        |blake3_hash|::update_slice(hasher, @exec_byte[..]);
+                        write_u64_le(@mutable len_bytes[..], content_bytes.length);
+                        |blake3_hash|::update_slice(hasher, @len_bytes[..]);
+                        |blake3_hash|::update_slice(hasher, content_bytes);
+                    }
+                };
+                feed_entries(hasher, rec_slice, paths_slice, data_slice, index + 1u64, count)
+            }
+        }
     }
 }
 
@@ -1270,9 +1440,10 @@ public machine compute_snapshot_identity(
     tree: @LibraryTree,
     out_digest: @mutable [u8; 32]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@tree.paths_buffer.run);
     let data_raw: @[u8] = |pages|::as_slice::<u8>(@tree.data_buffer.run);
@@ -1316,7 +1487,8 @@ public machine compute_snapshot_identity(
         src_bytes: @[u8]
     )
         requires src_bytes.length == 32u64
-        reaches none {
+        reaches none
+    {
         step(dest, src_bytes, 0u64);
 
         machine step(
@@ -1326,20 +1498,26 @@ public machine compute_snapshot_identity(
         )
             requires index <= 32u64 && src_bytes.length == 32u64
             terminates by 32u64 - index
-            reaches none {
+            reaches none
+        {
             transition index < 32u64 {
                 false -> {},
                 true -> step_advance(dest, src_bytes, index)
             }
 
-            machine step_advance(dest: @mutable [u8; 32], src_bytes: @[u8], index: u64)
-            requires index <= 32u64 && src_bytes.length == 32u64
-            terminates by 32u64 - index
-            reaches none
-                requires index < 32u64 {
-                    dest[index] = src_bytes[index];
-                    step(dest, src_bytes, index + 1u64)
-                }
+            machine step_advance(
+                dest: @mutable [u8; 32],
+                src_bytes: @[u8],
+                index: u64
+            )
+                requires index <= 32u64 && src_bytes.length == 32u64
+                terminates by 32u64 - index
+                reaches none
+                requires index < 32u64
+            {
+                dest[index] = src_bytes[index];
+                step(dest, src_bytes, index + 1u64)
+            }
         }
     }
 
@@ -1353,9 +1531,10 @@ public machine compute_snapshot_identity(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires index <= count
         terminates by count - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index < count {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true -> serialize_snapshot_row(rec_slice, paths_slice, data_slice, index, count, move output)
@@ -1371,9 +1550,10 @@ public machine compute_snapshot_identity(
         ) -> |byte_buffer|::BufferGrowOutcome
             requires index < count
             terminates by count - index
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let updated: |byte_buffer|::BufferGrowOutcome = encode_snapshot_entry(rec_slice, paths_slice, data_slice, index, move output);
             transition updated {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -1389,9 +1569,10 @@ public machine compute_snapshot_identity(
             index: u64,
             output: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let span: EntrySpan = read_record(rec_slice, index);
             let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start && span.data_start <= data_slice.length
                 && span.data_len <= data_slice.length - span.data_start && span.path_len <= 4294967295u64;
@@ -1443,15 +1624,16 @@ public machine append_ocreq_snapshot(
     output: |byte_buffer|::ByteBuffer,
     tree: @LibraryTree
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@tree.paths_buffer.run);
     let data_raw: @[u8] = |pages|::as_slice::<u8>(@tree.data_buffer.run);
     let count: u64 = record_count(tree.records_buffer.length);
-    let outcome: |byte_buffer|::BufferGrowOutcome = match tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length && tree.data_buffer.length <= data_raw.length
-            && count <= 4294967295u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length
+            && tree.data_buffer.length <= data_raw.length && count <= 4294967295u64 {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true ->
             match |byte_buffer|::buffer_push_u32_le(move output, count as u32) {
@@ -1479,9 +1661,10 @@ public machine append_ocreq_snapshot(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires index <= count
         terminates by count - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index < count {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true -> push_snap_rows_row(move output, rec_slice, paths_slice, data_slice, index, count)
@@ -1497,9 +1680,10 @@ public machine append_ocreq_snapshot(
         ) -> |byte_buffer|::BufferGrowOutcome
             requires index < count
             terminates by count - index
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let updated: |byte_buffer|::BufferGrowOutcome = encode_request_entry(move output, rec_slice, paths_slice, data_slice, index);
             transition updated {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -1514,9 +1698,10 @@ public machine append_ocreq_snapshot(
             data_slice: @[u8],
             index: u64
         ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let span: EntrySpan = read_record(rec_slice, index);
             let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start && span.data_start <= data_slice.length
                 && span.data_len <= data_slice.length - span.data_start;
@@ -1564,9 +1749,10 @@ public machine append_source(
     relative_path: @[u8],
     contents: @[u8]
 ) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: LibraryTreeOutcome = match add_parent_dirs(relative_path, 0u64, move tree) {
         LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
         LibraryTreeOutcome::Ok { tree as with_parents } -> append_entry(move with_parents, KIND_FILE, 0u8, relative_path, contents)
@@ -1580,56 +1766,76 @@ public machine append_source(
     ) -> LibraryTreeOutcome
         requires slash_scan <= rel_path.length
         terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition slash_scan < rel_path.length {
             false -> LibraryTreeOutcome::Ok { tree: move tree },
-            true ->
-                add_parent_dirs_advance(rel_path, slash_scan, move tree)
+            true -> add_parent_dirs_advance(rel_path, slash_scan, move tree)
         }
 
-        machine add_parent_dirs_advance(rel_path: @[u8], slash_scan: u64, tree: LibraryTree) -> LibraryTreeOutcome
-        requires slash_scan <= rel_path.length
-        terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires slash_scan < rel_path.length { transition rel_path[slash_scan] == 47u8 {
-                    false -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                    true -> add_parent_dirs_step_2(rel_path, slash_scan, move tree)
+        machine add_parent_dirs_advance(
+            rel_path: @[u8],
+            slash_scan: u64,
+            tree: LibraryTree
+        ) -> LibraryTreeOutcome
+            requires slash_scan <= rel_path.length
+            terminates by rel_path.length - slash_scan
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires slash_scan < rel_path.length
+        {
+            transition rel_path[slash_scan] == 47u8 {
+                false -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
+                true -> add_parent_dirs_step_2(rel_path, slash_scan, move tree)
+            }
+
+            machine add_parent_dirs_step_2(
+                rel_path: @[u8],
+                slash_scan: u64,
+                tree: LibraryTree
+            ) -> LibraryTreeOutcome
+                requires slash_scan <= rel_path.length
+                terminates by rel_path.length - slash_scan
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires slash_scan < rel_path.length
+                requires rel_path[slash_scan] == 47u8
+            {
+                let parent_slice: @[u8] = @rel_path[0..slash_scan];
+                let selected_branch: bool8 = has_entry_path(@tree, parent_slice);
+                transition selected_branch {
+                    true -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
+                    false -> add_parent_dirs_step_3(rel_path, slash_scan, move tree, selected_branch, parent_slice)
                 }
 
-            machine add_parent_dirs_step_2(rel_path: @[u8], slash_scan: u64, tree: LibraryTree) -> LibraryTreeOutcome
-        requires slash_scan <= rel_path.length
-        terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires slash_scan < rel_path.length
-                requires rel_path[slash_scan] == 47u8 {
-                        let parent_slice: @[u8] = @rel_path[0..slash_scan];
-                        let selected_branch: bool8 = has_entry_path(@tree, parent_slice);
-                        transition selected_branch {
-                            true -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                            false ->
-                                add_parent_dirs_step_3(rel_path, slash_scan, move tree, selected_branch, parent_slice)
-                        }
-
-                        machine add_parent_dirs_step_3(rel_path: @[u8], slash_scan: u64, tree: LibraryTree, selected_branch: bool8, parent_slice: @[u8]) -> LibraryTreeOutcome
-        requires slash_scan <= rel_path.length
-        terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires slash_scan < rel_path.length
-                requires rel_path[slash_scan] == 47u8
-                            requires !(selected_branch) { let selected_branch_next: LibraryTreeOutcome = append_entry(move tree, KIND_DIR, 0u8, parent_slice, "");
-                            transition selected_branch_next {
-                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                    LibraryTreeOutcome::Ok { tree as updated } -> add_parent_dirs(rel_path, slash_scan + 1u64, move updated)
-                                } }
-                    } }
+                machine add_parent_dirs_step_3(
+                    rel_path: @[u8],
+                    slash_scan: u64,
+                    tree: LibraryTree,
+                    selected_branch: bool8,
+                    parent_slice: @[u8]
+                ) -> LibraryTreeOutcome
+                    requires slash_scan <= rel_path.length
+                    terminates by rel_path.length - slash_scan
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires slash_scan < rel_path.length
+                    requires rel_path[slash_scan] == 47u8
+                    requires !(selected_branch)
+                {
+                    let selected_branch_next: LibraryTreeOutcome = append_entry(move tree, KIND_DIR, 0u8, parent_slice, "");
+                    transition selected_branch_next {
+                        LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
+                        LibraryTreeOutcome::Ok { tree as updated } -> add_parent_dirs(rel_path, slash_scan + 1u64, move updated)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1638,14 +1844,16 @@ public machine project_prefixed_tree(
     dir_prefix: @[u8],
     only_omg_no_exec: bool8
 ) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@library.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@library.paths_buffer.run);
     let data_raw: @[u8] = |pages|::as_slice::<u8>(@library.data_buffer.run);
     let count: u64 = record_count(library.records_buffer.length);
-    let outcome: LibraryTreeOutcome = match library.records_buffer.length <= rec_raw.length && library.paths_buffer.length <= paths_raw.length && library.data_buffer.length <= data_raw.length {
+    let outcome: LibraryTreeOutcome = match library.records_buffer.length <= rec_raw.length && library.paths_buffer.length <= paths_raw.length
+            && library.data_buffer.length <= data_raw.length {
         false -> LibraryTreeOutcome::Failed,
         true ->
             match open_empty_library_tree() {
@@ -1680,9 +1888,10 @@ public machine project_prefixed_tree(
     ) -> LibraryTreeOutcome
         requires index <= count
         terminates by count - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index < count {
             false -> LibraryTreeOutcome::Ok { tree: move tree },
             true -> populate_row(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index, count, move tree)
@@ -1700,9 +1909,10 @@ public machine project_prefixed_tree(
         ) -> LibraryTreeOutcome
             requires index < count
             terminates by count - index
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let updated: LibraryTreeOutcome = project_entry(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index, move tree);
             transition updated {
                 LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
@@ -1720,9 +1930,10 @@ public machine project_prefixed_tree(
             index: u64,
             tree: LibraryTree
         ) -> LibraryTreeOutcome
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let span: EntrySpan = read_record(rec_slice, index);
             let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start && span.data_start <= data_slice.length
                 && span.data_len <= data_slice.length - span.data_start;
@@ -1759,7 +1970,8 @@ public machine find_entry_bytes(
     out_start: @mutable [u64; 1],
     out_len: @mutable [u64; 1]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |pages|::as_slice::<u8>(@tree.paths_buffer.run);
     let count: u64 = record_count(tree.records_buffer.length);
@@ -1779,35 +1991,53 @@ public machine find_entry_bytes(
     ) -> bool8
         requires index <= count
         terminates by count - index
-        reaches none {
+        reaches none
+    {
         transition index < count {
             false -> false,
             true -> scan_advance(rec_slice, paths_slice, target_path, out_start, out_len, index, count)
         }
 
-        machine scan_advance(rec_slice: @[u8], paths_slice: @[u8], target_path: @[u8], out_start: @mutable [u64; 1], out_len: @mutable [u64; 1], index: u64, count: u64) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none
-            requires index < count {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool8 = span.ok && span.kind == KIND_FILE && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
-                transition matched {
-                    true -> scan_step_2(out_start, out_len, index, count, matched, span),
-                    false -> scan(rec_slice, paths_slice, target_path, out_start, out_len, index + 1u64, count)
-                }
-
-                machine scan_step_2(out_start: @mutable [u64; 1], out_len: @mutable [u64; 1], index: u64, count: u64, matched: bool8, span: EntrySpan) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none
+        machine scan_advance(
+            rec_slice: @[u8],
+            paths_slice: @[u8],
+            target_path: @[u8],
+            out_start: @mutable [u64; 1],
+            out_len: @mutable [u64; 1],
+            index: u64,
+            count: u64
+        ) -> bool8
+            requires index <= count
+            terminates by count - index
+            reaches none
             requires index < count
-                    requires matched {
-                        out_start[0] = span.data_start;
-                        out_len[0] = span.data_len;
-                        true
-                    }
+        {
+            let span: EntrySpan = read_record(rec_slice, index);
+            let matched: bool8 = span.ok && span.kind == KIND_FILE && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
+            transition matched {
+                true -> scan_step_2(out_start, out_len, index, count, matched, span),
+                false -> scan(rec_slice, paths_slice, target_path, out_start, out_len, index + 1u64, count)
             }
+
+            machine scan_step_2(
+                out_start: @mutable [u64; 1],
+                out_len: @mutable [u64; 1],
+                index: u64,
+                count: u64,
+                matched: bool8,
+                span: EntrySpan
+            ) -> bool8
+                requires index <= count
+                terminates by count - index
+                reaches none
+                requires index < count
+                requires matched
+            {
+                out_start[0] = span.data_start;
+                out_len[0] = span.data_len;
+                true
+            }
+        }
     }
 }

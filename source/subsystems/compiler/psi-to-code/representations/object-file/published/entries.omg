@@ -1,11 +1,11 @@
 // Entry, private-callable, and foreign-adapter object records issued by stage 14.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/object-file/published/src/entries.rs` 1:1.
 
-use sections.omg as sec;
+use sections.omg;
 
 public data NativeBridgeObjectHeader [copy] {
     code_handle: u64;
-    relocation: |sec|::BridgeCallRelocation;
+    relocation: |sections|::BridgeCallRelocation;
 }
 
 public data ForeignAdapterObjectParts [copy] {
@@ -15,7 +15,7 @@ public data ForeignAdapterObjectParts [copy] {
     imports_handle: u64;
     object_handle: u64;
     relocations_handle: u64;
-    export_name: |sec|::NameSpan;
+    export_name: |sections|::NameSpan;
     export_commitment: [u8; 32];
 }
 
@@ -46,15 +46,15 @@ public data PhysicalProgramObjectHeader [copy] {
 }
 
 public machine bridge_call_relocation_eq(
-    left: |sec|::BridgeCallRelocation,
-    right: |sec|::BridgeCallRelocation
+    left: |sections|::BridgeCallRelocation,
+    right: |sections|::BridgeCallRelocation
 ) -> bool8 {
     left.offset == right.offset && left.kind == right.kind
 }
 
 public machine native_bridge_issue(
     code_handle: u64,
-    relocation: |sec|::BridgeCallRelocation
+    relocation: |sections|::BridgeCallRelocation
 ) -> NativeBridgeObjectHeader {
     NativeBridgeObjectHeader { code_handle: code_handle, relocation: relocation }
 }

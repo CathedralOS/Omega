@@ -4,8 +4,8 @@
 // - `machine_provenance.omg`: machine provenance records
 // - `published_entry.omg`: published entry receipts and summaries
 
-use checked_program_entry.omg as cpe;
-use machine_provenance.omg as mp;
+use checked_program_entry.omg;
+use machine_provenance.omg;
 use published_entry.omg as pe;
 
 public machine publication_receipt_new(
@@ -14,14 +14,14 @@ public machine publication_receipt_new(
     declaration: u32,
     program_fingerprint: [u8; 32],
     terminal_entry: u64,
-    out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
+    output: @mutable |checked_program_entry|::CheckedProgramEntryTerminalReceipt
 ) -> bool8 {
-    |cpe|::receipt_new(source_signature_identity, source_machine_name, declaration, program_fingerprint, terminal_entry, out)
+    |checked_program_entry|::receipt_new(source_signature_identity, source_machine_name, declaration, program_fingerprint, terminal_entry, output)
 }
 
 public machine publication_text_span_empty(
-) -> |mp|::TextSpan {
-    |mp|::text_span_empty()
+) -> |machine_provenance|::TextSpan {
+    |machine_provenance|::text_span_empty()
 }
 
 public machine publication_custody_simple(

@@ -356,8 +356,8 @@ pub fn owned_activation_prepare_invocation_indexed(
     if structural_positions.clone().count() != declaration.structural_parameters.len() {
         return None;
     }
-    let result_decl = type_index.find(out.structural_type)?;
-    let terminal_psi::StructuralTypeShape::Sum { cases } = &result_decl.shape else {
+    let result_declaration = type_index.find(out.structural_type)?;
+    let terminal_psi::StructuralTypeShape::Sum { cases } = &result_declaration.shape else {
         return None;
     };
     let is_mutable_byte_view = |field: &terminal_psi::StructuralFieldDeclaration| {

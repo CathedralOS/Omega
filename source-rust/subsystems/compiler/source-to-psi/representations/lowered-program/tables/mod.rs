@@ -742,9 +742,9 @@ pub struct CheckTables {
 
 impl CheckTables {
     pub fn compact_storage(&mut self) {
-        let len = self.machines.len();
+        let machine_count = self.machines.len();
         let cap = self.machines.capacity();
-        if cap >= 16 && cap > len + len / 8 {
+        if cap >= 16 && cap > machine_count + machine_count / 8 {
             self.machines.shrink_to_fit();
         }
         for (_, machine) in self.machines.iter_mut() {

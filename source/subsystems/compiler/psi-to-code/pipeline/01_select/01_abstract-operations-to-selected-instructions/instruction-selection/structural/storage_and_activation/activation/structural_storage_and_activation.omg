@@ -116,21 +116,21 @@ public machine plan_activation_division(
 }
 
 machine contains_op_loop(
-    existing_ops: @[u64],
-    op_len: u64,
+    existing_operations: @[u64],
+    operation_length: u64,
     index: u64,
-    target_op: u64
+    target_operation: u64
 ) -> bool8
-    requires op_len <= existing_ops.length
-    requires index <= op_len
-    terminates by op_len - index
+    requires operation_length <= existing_operations.length
+    requires index <= operation_length
+    terminates by operation_length - index
 {
-    let outcome: bool8 = match index >= op_len {
+    let outcome: bool8 = match index >= operation_length {
         true -> false,
         false ->
-            match existing_ops[index] == target_op {
+            match existing_operations[index] == target_operation {
                 true -> true,
-                false -> contains_op_loop(existing_ops, op_len, index + 1u64, target_op)
+                false -> contains_op_loop(existing_operations, operation_length, index + 1u64, target_operation)
             }
     };
     outcome

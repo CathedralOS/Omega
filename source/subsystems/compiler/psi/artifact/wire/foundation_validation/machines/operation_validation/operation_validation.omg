@@ -292,16 +292,16 @@ machine route_step_type(
 
 machine advance_case_step(
     cases: @[CaseEntry],
-    decl: TypeNode,
+    declaration: TypeNode,
     step: RouteStep,
     current_type: u64,
     in_case_payload: bool8
 ) -> RouteStepState {
     let outcome: RouteStepState = match {
         in_case_payload -> route_step_err(ERR_CASE_NEEDS_FIELD),
-        decl.shape != SHAPE_SUM -> route_step_err(ERR_CASE_NEEDS_SUM),
+        declaration.shape != SHAPE_SUM -> route_step_err(ERR_CASE_NEEDS_SUM),
         _ -> {
-            let c_lookup: TypeLookup = find_case(cases, decl.case_start, decl.case_count, step.id_or_index);
+            let c_lookup: TypeLookup = find_case(cases, declaration.case_start, declaration.case_count, step.id_or_index);
             match c_lookup.found && c_lookup.index < cases.length {
                 false -> route_step_err(ERR_UNKNOWN_CASE),
                 true -> {
@@ -322,23 +322,23 @@ machine advance_case_step(
 
 machine advance_field_step(
     fields: @[FieldEntry],
-    decl: TypeNode,
+    declaration: TypeNode,
     step: RouteStep,
     in_case_payload: bool8,
     payload_field_start: u64,
     payload_field_count: u64
 ) -> RouteStepState {
     let outcome: RouteStepState = match {
-        !in_case_payload && decl.shape != SHAPE_RECORD -> route_step_err(ERR_FIELD_NEEDS_RECORD),
+        !in_case_payload && declaration.shape != SHAPE_RECORD -> route_step_err(ERR_FIELD_NEEDS_RECORD),
         step.id_or_index == 0u64 -> route_step_err(ERR_FIELD_IDENTITY_EMPTY),
         _ -> {
             let f_start: u64 = match in_case_payload {
                 true -> payload_field_start,
-                false -> decl.field_start
+                false -> declaration.field_start
             };
             let f_count: u64 = match in_case_payload {
                 true -> payload_field_count,
-                false -> decl.field_count
+                false -> declaration.field_count
             };
             let f_lookup: TypeLookup = find_field(fields, f_start, f_count, step.id_or_index);
             match f_lookup.found && f_lookup.index < fields.length {
@@ -358,15 +358,16 @@ machine advance_field_step(
 }
 
 machine advance_index_step(
-    decl: TypeNode,
+    declaration: TypeNode,
     step: RouteStep
 ) -> RouteStepState {
     transition {
         step.kind != SEG_FIXED_INDEX && step.kind != SEG_RUNTIME_INDEX -> route_step_err(ERR_NO_CHILDREN),
-        decl.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && !decl.has_literal_length -> route_step_err(ERR_FIXED_INDEX_OPEN_EXTENT),
-        decl.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && step.id_or_index >= decl.literal_length -> route_step_err(ERR_FIXED_INDEX_OOB),
-        decl.shape == SHAPE_FIXED_ARRAY || decl.shape == SHAPE_ELEMENT_VIEW -> route_step_type(decl.referent_or_element),
-        decl.shape == SHAPE_RECORD -> route_step_err(ERR_INDEX_NEEDS_ARRAY),
+        declaration.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && !declaration.has_literal_length -> route_step_err(ERR_FIXED_INDEX_OPEN_EXTENT),
+        declaration.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && step.id_or_index >= declaration.literal_length ->
+            route_step_err(ERR_FIXED_INDEX_OOB),
+        declaration.shape == SHAPE_FIXED_ARRAY || declaration.shape == SHAPE_ELEMENT_VIEW -> route_step_type(declaration.referent_or_element),
+        declaration.shape == SHAPE_RECORD -> route_step_err(ERR_INDEX_NEEDS_ARRAY),
         _ -> route_step_err(ERR_NO_CHILDREN)
     }
 }
@@ -385,21 +386,21 @@ machine advance_route_step(
     let outcome: RouteStepState = match t_lookup.found && t_lookup.index < types.length {
         false -> route_step_err(ERR_UNKNOWN_TYPE),
         true -> {
-            let decl: TypeNode = types[t_lookup.index];
+            let type_node: TypeNode = types[t_lookup.index];
             match {
-                decl.shape > SHAPE_LEAF -> route_step_err(ERR_UNKNOWN_TYPE),
-                step.kind == SEG_CASE -> advance_case_step(cases, decl, step, current_type, in_case_payload),
+                type_node.shape > SHAPE_LEAF -> route_step_err(ERR_UNKNOWN_TYPE),
+                step.kind == SEG_CASE -> advance_case_step(cases, type_node, step, current_type, in_case_payload),
                 in_case_payload && step.kind != SEG_FIELD -> route_step_err(ERR_CASE_NEEDS_FIELD),
-                decl.shape == SHAPE_OPAQUE -> route_step_err(ERR_OPAQUE_STORAGE),
+                type_node.shape == SHAPE_OPAQUE -> route_step_err(ERR_OPAQUE_STORAGE),
                 step.kind == SEG_ALL_ELEMENTS -> route_step_err(ERR_ALL_ELEMENTS_FORBIDDEN),
                 step.kind == SEG_FIXED_RANGE -> route_step_err(ERR_FIXED_RANGE_FORBIDDEN),
-                step.kind == SEG_REPR_VIEW && (decl.shape == SHAPE_REFERENCE || !step.view_valid) -> route_step_err(ERR_REPR_VIEW_INVALID),
+                step.kind == SEG_REPR_VIEW && (type_node.shape == SHAPE_REFERENCE || !step.view_valid) -> route_step_err(ERR_REPR_VIEW_INVALID),
                 step.kind == SEG_REPR_VIEW -> route_step_type(step.view_target_type),
-                step.kind == SEG_REFERENT && decl.shape == SHAPE_REFERENCE -> route_step_type(decl.referent_or_element),
+                step.kind == SEG_REFERENT && type_node.shape == SHAPE_REFERENCE -> route_step_type(type_node.referent_or_element),
                 step.kind == SEG_REFERENT -> route_step_type(current_type),
-                decl.shape == SHAPE_REFERENCE -> route_step_err(ERR_REFERENT_REQUIRED),
-                step.kind == SEG_FIELD -> advance_field_step(fields, decl, step, in_case_payload, payload_field_start, payload_field_count),
-                _ -> advance_index_step(decl, step)
+                type_node.shape == SHAPE_REFERENCE -> route_step_err(ERR_REFERENT_REQUIRED),
+                step.kind == SEG_FIELD -> advance_field_step(fields, type_node, step, in_case_payload, payload_field_start, payload_field_count),
+                _ -> advance_index_step(type_node, step)
             }
         }
     };
@@ -496,8 +497,8 @@ machine whole_strictly_increasing(
     whole: @[u64],
     start: u64,
     remaining: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     terminates by remaining
 {
@@ -508,9 +509,9 @@ machine whole_strictly_increasing(
                 true -> false,
                 false -> {
                     let value: u64 = whole[start];
-                    match has_prev {
+                    match has_previous {
                         true ->
-                            match value <= prev {
+                            match value <= previous {
                                 true -> false,
                                 false -> whole_strictly_increasing(whole, start + 1u64, remaining - 1u64, true, value)
                             },
@@ -526,8 +527,8 @@ machine proj_strictly_increasing(
     proj: @[ProjectedQualEntry],
     start: u64,
     remaining: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     terminates by remaining
 {
@@ -538,9 +539,9 @@ machine proj_strictly_increasing(
                 true -> false,
                 false -> {
                     let key: u64 = proj[start].sort_key;
-                    match has_prev {
+                    match has_previous {
                         true ->
-                            match key <= prev {
+                            match key <= previous {
                                 true -> false,
                                 false -> proj_strictly_increasing(proj, start + 1u64, remaining - 1u64, true, key)
                             },
@@ -651,21 +652,21 @@ public machine validate_structural_qualifications(
 // --- Structural parameters (zero-alloc prefix duplicate home check) ---
 
 machine prefix_has_home(
-    params: @[ParamDeclItem],
+    parameters: @[ParamDeclItem],
     home_id: u64,
     limit: u64,
     index: u64
 ) -> bool8
     requires index <= limit
-    requires limit <= params.length
+    requires limit <= parameters.length
     terminates by limit - index
 {
     let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
-            match params[index].home_id == home_id {
+            match parameters[index].home_id == home_id {
                 true -> true,
-                false -> prefix_has_home(params, home_id, limit, index + 1u64)
+                false -> prefix_has_home(parameters, home_id, limit, index + 1u64)
             }
     };
     outcome
@@ -674,19 +675,19 @@ machine prefix_has_home(
 machine validate_params_loop(
     types: @[TypeNode],
     domains: @[DomainCarrier],
-    params: @[ParamDeclItem],
+    parameters: @[ParamDeclItem],
     whole_quals: @[u64],
     proj_quals: @[ProjectedQualEntry],
     entry_index: u64
 ) -> u32
-    requires entry_index <= params.length
-    terminates by params.length - entry_index
+    requires entry_index <= parameters.length
+    terminates by parameters.length - entry_index
 {
-    let outcome: u32 = match entry_index >= params.length {
+    let outcome: u32 = match entry_index >= parameters.length {
         true -> OK,
         false -> {
-            let parameter: ParamDeclItem = params[entry_index];
-            match prefix_has_home(params, parameter.home_id, entry_index, 0u64) {
+            let parameter: ParamDeclItem = parameters[entry_index];
+            match prefix_has_home(parameters, parameter.home_id, entry_index, 0u64) {
                 true -> ERR_DUPLICATE_PARAM_HOME,
                 false -> {
                     let type_entry: TypeLookup = find_type(types, parameter.structural_type, 0u64);
@@ -711,7 +712,7 @@ machine validate_params_loop(
                                             );
                                             match q_code == OK {
                                                 false -> q_code,
-                                                true -> validate_params_loop(types, domains, params, whole_quals, proj_quals, entry_index + 1u64)
+                                                true -> validate_params_loop(types, domains, parameters, whole_quals, proj_quals, entry_index + 1u64)
                                             }
                                         }
                                     }
@@ -727,11 +728,11 @@ machine validate_params_loop(
 public machine validate_structural_parameters(
     types: @[TypeNode],
     domains: @[DomainCarrier],
-    params: @[ParamDeclItem],
+    parameters: @[ParamDeclItem],
     whole_quals: @[u64],
     proj_quals: @[ProjectedQualEntry]
 ) -> u32 {
-    validate_params_loop(types, domains, params, whole_quals, proj_quals, 0u64)
+    validate_params_loop(types, domains, parameters, whole_quals, proj_quals, 0u64)
 }
 
 // --- Atomic access, activation ops, element-view write, decompose ---
@@ -963,7 +964,7 @@ machine prefix_has_claim(
 }
 
 machine validate_claim_actions_loop(
-    arg_count: u64,
+    argument_count: u64,
     actions: @[ClaimActionEntry],
     declared_claims: @[u64],
     index: u64
@@ -976,7 +977,7 @@ machine validate_claim_actions_loop(
         false -> {
             let left: ClaimActionEntry = actions[index];
             let arg_idx: u64 = left.argument_index as u64;
-            match arg_idx >= arg_count {
+            match arg_idx >= argument_count {
                 true -> ERR_CLAIM_ACTION_OOB,
                 false ->
                     match prefix_has_claim(actions, left.claim_id, index, 0u64) {
@@ -984,7 +985,7 @@ machine validate_claim_actions_loop(
                         false ->
                             match contains_u64(declared_claims, left.claim_id, 0u64) {
                                 false -> ERR_CLAIM_ACTION_UNDECLARED,
-                                true -> validate_claim_actions_loop(arg_count, actions, declared_claims, index + 1u64)
+                                true -> validate_claim_actions_loop(argument_count, actions, declared_claims, index + 1u64)
                             }
                     }
             }
@@ -994,9 +995,9 @@ machine validate_claim_actions_loop(
 }
 
 public machine validate_claim_actions(
-    arg_count: u64,
+    argument_count: u64,
     actions: @[ClaimActionEntry],
     declared_claims: @[u64]
 ) -> u32 {
-    validate_claim_actions_loop(arg_count, actions, declared_claims, 0u64)
+    validate_claim_actions_loop(argument_count, actions, declared_claims, 0u64)
 }

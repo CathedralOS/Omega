@@ -1,10 +1,10 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use image/alpha_image.omg;
 use image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
-use {native_image}/imports_and_thunks.omg as thk;
+use {native_image}/imports_and_thunks.omg;
 use arm64/arm64_instructions.omg as arm64;
 use image/hosted_stack.omg;
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
@@ -12,7 +12,7 @@ use image/hosted_stack.omg;
 
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {function_identity}/function_identity.omg as fi;
+use {function_identity}/function_identity.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/arithmetic.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
@@ -25,8 +25,8 @@ use x86/x86_instructions.omg as x86;
 use image/text_buffer.omg as text;
 use image/hosted_image.omg as hosted;
 use lowering/frames.omg;
-use {image_pe}/image_pe.omg as pe_ep;
-use {image_pe}/unwind/records.omg as pe_ur;
+use {image_pe}/image_pe.omg;
+use {image_pe}/unwind/records.omg;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
@@ -35,7 +35,7 @@ public data TestEmitWorkspace {
     text_bytes: [u8; 8192];
     functions: [|physical|::PhysicalStackFunction; 32];
     function_offsets: [u32; 32];
-    slot_calls: [|thk|::SlotCallSite; 257];
+    slot_calls: [|imports_and_thunks|::SlotCallSite; 257];
     call_patch_offsets: [u32; 32];
     calls: [|physical|::PhysicalStackCall; 32];
     nodes: [|demand|::VisitNode; 32];
@@ -73,15 +73,15 @@ public data EmitTestFn = machine(bufs: @mutable EmitTestBuffers) crashes? Trap;
 public machine with_emit_bufs<const Test: EmitTestFn>()
     crashes? Trap
 {
-    mutable bufs: EmitTestBuffers;
-    Test(@mutable bufs);
+    mutable buffers: EmitTestBuffers;
+    Test(@mutable buffers);
 }
 
 machine run_emit_subtest<const Test: EmitTestFn>()
     crashes? Trap
 {
-    mutable bufs: EmitTestBuffers;
-    Test(@mutable bufs);
+    mutable buffers: EmitTestBuffers;
+    Test(@mutable buffers);
 }
 
 public trait EmitPipelineTests {
@@ -112,36 +112,36 @@ machine all_opt_selections(
 
 machine emit_image_with_selections(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     profile: u8,
     selected: |selections|::OptimizationSelections,
     workspace: @mutable TestEmitWorkspace,
     image_output: @mutable [u8]
 ) -> |emitter|::EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     |emitter|::emit_batch(
         @mutable workspace.text_bytes[..],
         bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         profile,
         selected,
         @mutable workspace.state,
@@ -171,34 +171,34 @@ machine emit_image_with_selections(
 
 machine emit_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     profile: u8,
     workspace: @mutable TestEmitWorkspace,
     image_output: @mutable [u8]
 ) -> |emitter|::EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     emit_image_with_selections(
         bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         profile,
         all_opt_selections(),
         workspace,
@@ -346,21 +346,21 @@ machine set_bound_target(
 machine seed_bound_add_constants(
     arch: u8,
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     bound.admitted = true;
     bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
@@ -370,7 +370,7 @@ machine seed_bound_add_constants(
     bound.function_count = 1u64;
     bound.block_count = 1u64;
     bound.instruction_count = 3u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 0u64,
@@ -379,8 +379,8 @@ machine seed_bound_add_constants(
         frame_size_bytes: 0u64,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 3u64);
-    bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    bound_blocks[0] = bound_block(1u64, 0u64, 3u64);
+    bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -388,7 +388,7 @@ machine seed_bound_add_constants(
         immediate_value: 19u64,
         ..
     };
-    bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -396,8 +396,8 @@ machine seed_bound_add_constants(
         immediate_value: 23u64,
         ..
     };
-    bf_instructions[2] = binary_instruction(|machine_forms|::OP_ADD_RR, 2u8, 0u8, 1u8);
-    bf_terminators[0] = return_register(2u8);
+    bound_instructions[2] = binary_instruction(|machine_forms|::OP_ADD_RR, 2u8, 0u8, 1u8);
+    bound_terminators[0] = return_register(2u8);
 }
 
 machine seed_add_constants(
@@ -573,7 +573,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
         schema_application: 8,
         ..
     };
-    entry.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    entry.terminal = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     entry.terminal.program_fingerprint[31] = 1;
     entry.physical_source_digest[31] = 9;
     bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
@@ -621,43 +621,43 @@ public machine test_pending_batches_keep_the_admitted_entry(
     require_ok(!emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64).admitted);
 
     machine batch(
-        bufs: @mutable EmitTestBuffers,
+        buffers: @mutable EmitTestBuffers,
         profile: u8,
         all_sel: |selections|::OptimizationSelections,
         first: u64
     ) -> |emitter|::EmittedNativeImage {
         |emitter|::emit_batch(
-            @mutable bufs.workspace.text_bytes[..],
-            @bufs.bound,
-            @bufs.bf_functions[..],
-            @bufs.bf_parameter_moves[..],
-            @bufs.bf_blocks[..],
-            @bufs.bf_instructions[..],
-            @bufs.bf_terminators[..],
-            @bufs.bf_trapping[..],
-            @bufs.bf_arg_rows[..],
+            @mutable buffers.workspace.text_bytes[..],
+            @buffers.bound,
+            @buffers.bf_functions[..],
+            @buffers.bf_parameter_moves[..],
+            @buffers.bf_blocks[..],
+            @buffers.bf_instructions[..],
+            @buffers.bf_terminators[..],
+            @buffers.bf_trapping[..],
+            @buffers.bf_arg_rows[..],
             profile,
             all_sel,
-            @mutable bufs.workspace.state,
-            @mutable bufs.workspace.functions[..],
-            @mutable bufs.workspace.function_offsets[..],
-            @mutable bufs.workspace.slot_calls[..],
-            @mutable bufs.workspace.call_patch_offsets[..],
-            @mutable bufs.workspace.calls[..],
-            @mutable bufs.workspace.nodes[..],
-            @mutable bufs.workspace.stack[..],
-            @mutable bufs.workspace.path[..],
-            @mutable bufs.workspace.contributors[..],
-            @mutable bufs.workspace.block_ids[..],
-            @mutable bufs.workspace.block_offsets[..],
-            @mutable bufs.workspace.patch_text_offsets[..],
-            @mutable bufs.workspace.patch_target_blocks[..],
-            @mutable bufs.workspace.patch_kinds[..],
-            @mutable bufs.workspace.patch_cond_codes[..],
-            @mutable bufs.workspace.flags_dead_after_cache[..],
-            @mutable bufs.workspace.signature_scratch[..],
-            @mutable bufs.workspace.container_scratch[..],
-            @mutable bufs.image_output[..],
+            @mutable buffers.workspace.state,
+            @mutable buffers.workspace.functions[..],
+            @mutable buffers.workspace.function_offsets[..],
+            @mutable buffers.workspace.slot_calls[..],
+            @mutable buffers.workspace.call_patch_offsets[..],
+            @mutable buffers.workspace.calls[..],
+            @mutable buffers.workspace.nodes[..],
+            @mutable buffers.workspace.stack[..],
+            @mutable buffers.workspace.path[..],
+            @mutable buffers.workspace.contributors[..],
+            @mutable buffers.workspace.block_ids[..],
+            @mutable buffers.workspace.block_offsets[..],
+            @mutable buffers.workspace.patch_text_offsets[..],
+            @mutable buffers.workspace.patch_target_blocks[..],
+            @mutable buffers.workspace.patch_kinds[..],
+            @mutable buffers.workspace.patch_cond_codes[..],
+            @mutable buffers.workspace.flags_dead_after_cache[..],
+            @mutable buffers.workspace.signature_scratch[..],
+            @mutable buffers.workspace.container_scratch[..],
+            @mutable buffers.image_output[..],
             first,
             2
         )
@@ -737,11 +737,11 @@ public machine test_arm64_external_calls(
     require_ok(read_le_u32_test(@bytes[..], 8) == 0xD4000001u32 && read_le_u32_test(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
     require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state) == |text|::INVALID_OFFSET);
-    mutable site: [u8; 12] = |thk|::arm64_slot_call();
-    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |thk|::THUNK_OK);
-    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |thk|::THUNK_OK);
+    mutable site: [u8; 12] = |imports_and_thunks|::arm64_slot_call();
+    require_ok(|imports_and_thunks|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |imports_and_thunks|::THUNK_OK);
+    require_ok(|imports_and_thunks|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |imports_and_thunks|::THUNK_OK);
     site[8] = 1;
-    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 4096) != |thk|::THUNK_OK);
+    require_ok(|imports_and_thunks|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 4096) != |imports_and_thunks|::THUNK_OK);
 
     // A published getpid and an explicit exit must reach ELF without dyld slots.
     seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_AARCH64);
@@ -789,42 +789,42 @@ public machine test_arm64_external_calls(
 }
 
 machine test_linux_syscall_arguments(
-    bufs: @mutable EmitTestBuffers
+    buffers: @mutable EmitTestBuffers
 )
     crashes? Trap
 {
-    bufs.bound.external_imports.count = 1;
-    bufs.bound.external_imports.entries[0].is_linux_syscall = true;
+    buffers.bound.external_imports.count = 1;
+    buffers.bound.external_imports.entries[0].is_linux_syscall = true;
     mutable bytes: [u8; 12];
-    let read: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable bufs.workspace.state);
+    let read: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable buffers.workspace.state);
     require_ok(read == 7 && bytes[0] == 184 && bytes[1] == 0 && bytes[5] == 15 && bytes[6] == 5);
-    let four: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 257u32, false, 4, 0, @mutable bufs.workspace.state);
+    let four: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 257u32, false, 4, 0, @mutable buffers.workspace.state);
     require_ok(four == 10 && bytes[0] == 73 && bytes[1] == 137 && bytes[2] == 202);
     require_ok(bytes[3] == 184 && bytes[4] == 1 && bytes[5] == 1 && bytes[8] == 15 && bytes[9] == 5);
-    let excess: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 1u32, false, 7, 0, @mutable bufs.workspace.state);
+    let excess: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 1u32, false, 7, 0, @mutable buffers.workspace.state);
     require_ok(excess == |text|::INVALID_OFFSET);
-    let short: u64 = |x86|::emit_linux_syscall(@mutable bytes[..6], 1u32, false, 3, 0, @mutable bufs.workspace.state);
+    let short: u64 = |x86|::emit_linux_syscall(@mutable bytes[..6], 1u32, false, 3, 0, @mutable buffers.workspace.state);
     require_ok(short == |text|::INVALID_OFFSET);
-    let exit: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable bufs.workspace.state);
+    let exit: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable buffers.workspace.state);
     require_ok(exit == 12 && bytes[4] == 231 && bytes[8] == 15 && bytes[9] == 5 && bytes[10] == 15 && bytes[11] == 11);
     // A zero-argument getpid call must survive the whole ELF path without an IAT patch.
-    bufs.bound.external_imports.entries[0].boundary_id = 1;
-    bufs.bound.external_imports.entries[0].syscall_number = 39;
-    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
-    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    buffers.bound.external_imports.entries[0].boundary_id = 1;
+    buffers.bound.external_imports.entries[0].syscall_number = 39;
+    seed_add_constants(buffers, |bound_ir|::BOUND_ARCH_X86_64);
+    buffers.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 0,
         destination_preg: 0,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
-    let image: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_ok(image.admitted && image.object_format == |target_profile_mod|::FMT_ELF && bufs.workspace.state.slot_call_count == 0);
+    let image: |emitter|::EmittedNativeImage = emit_program(buffers, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(image.admitted && image.object_format == |target_profile_mod|::FMT_ELF && buffers.workspace.state.slot_call_count == 0);
     let getpid: [u8; 7] = [184, 39, 0, 0, 0, 15, 5];
     let length: u64 = image.text_byte_length;
-    require_ok(length >= getpid.length && length <= bufs.workspace.text_bytes.length);
-    require_ok(bytes_contain_at(@bufs.workspace.text_bytes[..length], @getpid[..], 0u64));
-    let windows: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(length >= getpid.length && length <= buffers.workspace.text_bytes.length);
+    require_ok(bytes_contain_at(@buffers.workspace.text_bytes[..length], @getpid[..], 0u64));
+    let windows: |emitter|::EmittedNativeImage = emit_program(buffers, |target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(!windows.admitted && windows.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
 }
 
@@ -855,9 +855,9 @@ public machine test_emit_x86_64_elf_and_pe_images(
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
     require_ok(bufs.image_output[128] == 80u8 && bufs.image_output[129] == 69u8 && bufs.image_output[130] == 0u8 && bufs.image_output[131] == 0u8);
     // Live COFF local symtab appended at PointerToSymbolTable with NumberOfSymbols == 1.
-    let pe_sym_ptr: u64 = (bufs.image_output[140] as u64) | ((bufs.image_output[141] as u64) << 8u64) | ((bufs.image_output[142] as u64) << 16u64) | ((bufs.image_output[143] as u64) << 24u64);
-    let pe_sym_cnt: u64 = (bufs.image_output[144] as u64) | ((bufs.image_output[145] as u64) << 8u64) | ((bufs.image_output[146] as u64) << 16u64) | ((bufs.image_output[147] as u64) << 24u64);
-    require_ok(pe_sym_ptr > 0u64 && pe_sym_ptr < pe_img.image_byte_length && pe_sym_cnt == 1u64);
+    let pe_symbol_pointer: u64 = (bufs.image_output[140] as u64) | ((bufs.image_output[141] as u64) << 8u64) | ((bufs.image_output[142] as u64) << 16u64) | ((bufs.image_output[143] as u64) << 24u64);
+    let pe_symbol_count: u64 = (bufs.image_output[144] as u64) | ((bufs.image_output[145] as u64) << 8u64) | ((bufs.image_output[146] as u64) << 16u64) | ((bufs.image_output[147] as u64) << 24u64);
+    require_ok(pe_symbol_pointer > 0u64 && pe_symbol_pointer < pe_img.image_byte_length && pe_symbol_count == 1u64);
 }
 
 public machine test_emit_crash_terminator_ud2_and_brk0(
@@ -899,29 +899,29 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
 
     machine seed_crash_program(
         arch: u8,
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+        bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
         bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-        bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+        bound_argument_rows: @mutable [|bound_ir|::CallArgument]
     )
-        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     {
-        set_bound_target(out_prog, arch, 3u8);
-        out_prog.entry_machine_id = 1u64;
-        out_prog.function_count = 1u64;
-        out_prog.block_count = 1u64;
-        out_prog.instruction_count = 0u64;
-        bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+        set_bound_target(output_prog, arch, 3u8);
+        output_prog.entry_machine_id = 1u64;
+        output_prog.function_count = 1u64;
+        output_prog.block_count = 1u64;
+        output_prog.instruction_count = 0u64;
+        bound_functions[0] = |bound_ir|::BoundFunctionEntry {
             machine_id: 1u64,
             entry_block_id: 1u64,
             blocks_start: 0u64,
@@ -931,8 +931,8 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
             has_calls: false,
             ..
         };
-        bf_blocks[0] = bound_block(1u64, 0u64, 0u64);
-        bf_terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_CRASH, .. };
+        bound_blocks[0] = bound_block(1u64, 0u64, 0u64);
+        bound_terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_CRASH, .. };
     }
 }
 
@@ -1046,32 +1046,32 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
     machine seed_unit_program(
         arch: u8,
         is_entry: bool8,
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+        bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
         bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-        bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+        bound_argument_rows: @mutable [|bound_ir|::CallArgument]
     )
-        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     {
-        set_bound_target(out_prog, arch, 3u8);
-        out_prog.entry_machine_id = match is_entry {
+        set_bound_target(output_prog, arch, 3u8);
+        output_prog.entry_machine_id = match is_entry {
             true -> 1u64,
             false -> 99u64
         };
-        out_prog.function_count = 1u64;
-        out_prog.block_count = 1u64;
-        out_prog.instruction_count = 0u64;
-        bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+        output_prog.function_count = 1u64;
+        output_prog.block_count = 1u64;
+        output_prog.instruction_count = 0u64;
+        bound_functions[0] = |bound_ir|::BoundFunctionEntry {
             machine_id: 1u64,
             entry_block_id: 1u64,
             blocks_start: 0u64,
@@ -1081,8 +1081,8 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
             has_calls: false,
             ..
         };
-        bf_blocks[0] = bound_block(1u64, 0u64, 0u64);
-        bf_terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
+        bound_blocks[0] = bound_block(1u64, 0u64, 0u64);
+        bound_terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
     }
 }
 
@@ -1130,29 +1130,29 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
 
     machine seed_sext_program(
         arch: u8,
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+        bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
         bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-        bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+        bound_argument_rows: @mutable [|bound_ir|::CallArgument]
     )
-        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     {
-        set_bound_target(out_prog, arch, 3u8);
-        out_prog.entry_machine_id = 1u64;
-        out_prog.function_count = 1u64;
-        out_prog.block_count = 1u64;
-        out_prog.instruction_count = 3u64;
-        bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+        set_bound_target(output_prog, arch, 3u8);
+        output_prog.entry_machine_id = 1u64;
+        output_prog.function_count = 1u64;
+        output_prog.block_count = 1u64;
+        output_prog.instruction_count = 3u64;
+        bound_functions[0] = |bound_ir|::BoundFunctionEntry {
             machine_id: 1u64,
             entry_block_id: 1u64,
             blocks_start: 0u64,
@@ -1162,8 +1162,8 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             has_calls: false,
             ..
         };
-        bf_blocks[0] = bound_block(1u64, 0u64, 3u64);
-        bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        bound_blocks[0] = bound_block(1u64, 0u64, 3u64);
+        bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_SEXT_I8,
             destination_preg: 0u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1172,7 +1172,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             ..
         };
-        bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_SEXT_I16,
             destination_preg: 1u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1181,7 +1181,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             ..
         };
-        bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_SEXT_I32,
             destination_preg: 0u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1190,7 +1190,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             ..
         };
-        bf_terminators[0] = return_register(0u8);
+        bound_terminators[0] = return_register(0u8);
     }
 }
 
@@ -1242,21 +1242,21 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 machine seed_three_block_branch_cfg(
     arch: u8,
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     bound.admitted = true;
     bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
@@ -1266,7 +1266,7 @@ machine seed_three_block_branch_cfg(
     bound.function_count = 1u64;
     bound.block_count = 3u64;
     bound.instruction_count = 3u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 0u64,
@@ -1276,8 +1276,8 @@ machine seed_three_block_branch_cfg(
         ..
     };
     // Block 1: r0 = 1; branch r0 -> block 2 else block 3
-    bf_blocks[0] = bound_block(1u64, 0u64, 1u64);
-    bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    bound_blocks[0] = bound_block(1u64, 0u64, 1u64);
+    bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -1285,7 +1285,7 @@ machine seed_three_block_branch_cfg(
         immediate_value: 1u64,
         ..
     };
-    bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+    bound_terminators[0] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 0u8,
         taken_target_block: 2u64,
@@ -1293,8 +1293,8 @@ machine seed_three_block_branch_cfg(
         ..
     };
     // Block 2: r0 = 42; return r0
-    bf_blocks[1] = bound_block(2u64, 1u64, 1u64);
-    bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+    bound_blocks[1] = bound_block(2u64, 1u64, 1u64);
+    bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -1302,10 +1302,10 @@ machine seed_three_block_branch_cfg(
         immediate_value: 42u64,
         ..
     };
-    bf_terminators[1] = return_register(0u8);
+    bound_terminators[1] = return_register(0u8);
     // Block 3: r0 = 7; return r0
-    bf_blocks[2] = bound_block(3u64, 2u64, 1u64);
-    bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+    bound_blocks[2] = bound_block(3u64, 2u64, 1u64);
+    bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -1313,7 +1313,7 @@ machine seed_three_block_branch_cfg(
         immediate_value: 7u64,
         ..
     };
-    bf_terminators[2] = return_register(0u8);
+    bound_terminators[2] = return_register(0u8);
 }
 
 public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
@@ -1348,70 +1348,70 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
 machine seed_rich_scalar_program(
     arch: u8,
     include_shifted_alu: bool8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    set_bound_target(out_prog, arch, 4u8);
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 1u64;
-    out_prog.block_count = 1u64;
-    let inst_count: u64 = match include_shifted_alu {
+    set_bound_target(output_prog, arch, 4u8);
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 1u64;
+    output_prog.block_count = 1u64;
+    let instruction_count: u64 = match include_shifted_alu {
         true -> 10u64,
         false -> 9u64
     };
-    out_prog.instruction_count = inst_count;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    output_prog.instruction_count = instruction_count;
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         blocks_start: 0u64,
         blocks_len: 1u64,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, inst_count);
+    bound_blocks[0] = bound_block(1u64, 0u64, instruction_count);
     // r0 = 100; r1 = 3; r0 = r0 + 25; r0 = r0 - 5; r0 = r0 >>s 1; r0 = r0 << r1;
     // cmp r0, 10; r2 = mat_bool(EQ); r0 = r0 / r1; r0 = r0 % r1; [optional: r0 = r0 + (r1 << 2)]
-    bf_instructions[0] = move_immediate(0u8, 100u64);
-    bf_instructions[1] = move_immediate(1u8, 3u64);
-    bf_instructions[2] = immediate_instruction(|machine_forms|::OP_ADD_RI, 0u8, 0u8, 25u64);
-    bf_instructions[3] = immediate_instruction(|machine_forms|::OP_SUB_RI, 0u8, 0u8, 5u64);
-    bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[0] = move_immediate(0u8, 100u64);
+    bound_instructions[1] = move_immediate(1u8, 3u64);
+    bound_instructions[2] = immediate_instruction(|machine_forms|::OP_ADD_RI, 0u8, 0u8, 25u64);
+    bound_instructions[3] = immediate_instruction(|machine_forms|::OP_SUB_RI, 0u8, 0u8, 5u64);
+    bound_instructions[4] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SHR_S_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 1u8,
         ..
     };
-    bf_instructions[5] = binary_instruction(|machine_forms|::OP_SHL_RR, 0u8, 0u8, 1u8);
-    bf_instructions[6] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[5] = binary_instruction(|machine_forms|::OP_SHL_RR, 0u8, 0u8, 1u8);
+    bound_instructions[6] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CMP_RI,
         source_left_preg: 0u8,
         immediate_value: 10u64,
         ..
     };
-    bf_instructions[7] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[7] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 2u8,
         auxiliary_kind: 0u8,
         ..
     };
-    bf_instructions[8] = binary_instruction(|machine_forms|::OP_DIV_RR, 0u8, 0u8, 1u8);
+    bound_instructions[8] = binary_instruction(|machine_forms|::OP_DIV_RR, 0u8, 0u8, 1u8);
     match include_shifted_alu {
         true -> {
-            bf_instructions[9] = |bound_ir|::BoundInstructionEntry {
+            bound_instructions[9] = |bound_ir|::BoundInstructionEntry {
                 opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
                 destination_preg: 0u8,
                 source_left_preg: 0u8,
@@ -1423,7 +1423,7 @@ machine seed_rich_scalar_program(
         },
         false -> {}
     };
-    bf_terminators[0] = return_register(0u8);
+    bound_terminators[0] = return_register(0u8);
 }
 
 public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64(
@@ -1475,30 +1475,30 @@ public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch6
 
 machine seed_two_function_call_program(
     arch: u8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    set_bound_target(out_prog, arch, 4u8);
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 2u64;
-    out_prog.block_count = 2u64;
-    out_prog.instruction_count = 3u64;
+    set_bound_target(output_prog, arch, 4u8);
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 2u64;
+    output_prog.block_count = 2u64;
+    output_prog.instruction_count = 3u64;
     // Function 0 (entry, machine_id = 1): calls helper (machine_id = 2), adds 1, returns.
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         blocks_start: 0u64,
@@ -1508,7 +1508,7 @@ machine seed_two_function_call_program(
         ..
     };
     // Function 1 (helper, machine_id = 2): returns 41.
-    bf_functions[1] = |bound_ir|::BoundFunctionEntry {
+    bound_functions[1] = |bound_ir|::BoundFunctionEntry {
         machine_id: 2u64,
         entry_block_id: 2u64,
         blocks_start: 1u64,
@@ -1517,18 +1517,18 @@ machine seed_two_function_call_program(
         has_calls: false,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 2u64);
-    bf_blocks[1] = bound_block(2u64, 2u64, 1u64);
-    bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    bound_blocks[0] = bound_block(1u64, 0u64, 2u64);
+    bound_blocks[1] = bound_block(2u64, 2u64, 1u64);
+    bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 0u8,
         call_target_id: 2u64,
         ..
     };
-    bf_instructions[1] = immediate_instruction(|machine_forms|::OP_ADD_RI, 0u8, 0u8, 1u64);
-    bf_instructions[2] = move_immediate(0u8, 41u64);
-    bf_terminators[0] = return_register(0u8);
-    bf_terminators[1] = return_register(0u8);
+    bound_instructions[1] = immediate_instruction(|machine_forms|::OP_ADD_RI, 0u8, 0u8, 1u64);
+    bound_instructions[2] = move_immediate(0u8, 41u64);
+    bound_terminators[0] = return_register(0u8);
+    bound_terminators[1] = return_register(0u8);
 }
 
 // The same two functions must publish identical images as one range or two
@@ -1558,12 +1558,12 @@ public machine test_streamed_call_images(
         buffers.bf_functions[1].spill_slot_count = 2u64;
         let whole: |emitter|::EmittedNativeImage = emit_program(buffers, profile);
         require_ok(whole.admitted && whole.image_byte_length > 0u64 && whole.image_byte_length <= buffers.image_output.length);
-        match |dyn|::allocate_zeroed::<u8>(buffers.image_output.length) {
-            |dyn|::CreateOutcome::Failed -> {
+        match |dynamic_buffer|::allocate_zeroed::<u8>(buffers.image_output.length) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
                 crash Trap;
             },
-            |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
-                mutable output: |dyn|::DynamicBuffer<u8> = move fresh;
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                mutable output: |dynamic_buffer|::DynamicBuffer<u8> = move fresh;
                 let equal: bool8 = match |hosted|::create_hosted_storage(true) {
                     |hosted|::HostedStorageOutcome::Failed -> false,
                     |hosted|::HostedStorageOutcome::Ok { storage as initial } -> {
@@ -1574,7 +1574,7 @@ public machine test_streamed_call_images(
                         let pending: |emitter|::EmittedNativeImage = append_function(
                             buffers,
                             @mutable storage,
-                            |dyn|::as_mut_slice::<u8>(@mutable output),
+                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable output),
                             profile,
                             0u64
                         );
@@ -1587,7 +1587,7 @@ public machine test_streamed_call_images(
                         let final_image: |emitter|::EmittedNativeImage = append_function(
                             buffers,
                             @mutable storage,
-                            |dyn|::as_mut_slice::<u8>(@mutable output),
+                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable output),
                             profile,
                             1u64
                         );
@@ -1595,12 +1595,12 @@ public machine test_streamed_call_images(
                         pending.status == |emitter|::EMIT_BATCH_PENDING && final_image.admitted && whole.image_byte_length == final_image.image_byte_length
                             && final_image.encoded_instruction_count == whole.encoded_instruction_count && same_image(
                             @buffers.image_output[..],
-                            |dyn|::as_slice::<u8>(@output),
+                            |dynamic_buffer|::as_slice::<u8>(@output),
                             whole.image_byte_length
                         )
                     }
                 };
-                |dyn|::release::<u8>(move output);
+                |dynamic_buffer|::release::<u8>(move output);
                 require_ok(equal);
             }
         };
@@ -1838,29 +1838,29 @@ machine test_call_targets_follow_machine_identity(
 
 machine seed_spill_and_mem_program(
     arch: u8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    set_bound_target(out_prog, arch, 4u8);
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 1u64;
-    out_prog.block_count = 1u64;
-    out_prog.instruction_count = 5u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    set_bound_target(output_prog, arch, 4u8);
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 1u64;
+    output_prog.block_count = 1u64;
+    output_prog.instruction_count = 5u64;
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         blocks_start: 0u64,
@@ -1869,9 +1869,9 @@ machine seed_spill_and_mem_program(
         spill_slot_count: 1u64,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 5u64);
+    bound_blocks[0] = bound_block(1u64, 0u64, 5u64);
     // 0: spill[1] = 42u64 (1-based spilled destination)
-    bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
@@ -1881,7 +1881,7 @@ machine seed_spill_and_mem_program(
         ..
     };
     // 1: r0 = spill[1] & 255u64 (spilled lhs reload + SEL_OP_AND_MASK)
-    bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_AND_MASK,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1892,7 +1892,7 @@ machine seed_spill_and_mem_program(
         ..
     };
     // 2: [r1 + 16] = r0 (8-byte store)
-    bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_STORE_MEM,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 1u8,
@@ -1904,7 +1904,7 @@ machine seed_spill_and_mem_program(
         ..
     };
     // 3: r0 = [r1 + 16] (8-byte load)
-    bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[3] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1916,7 +1916,7 @@ machine seed_spill_and_mem_program(
         ..
     };
     // 4: r2 = byte [r1 + 3] (1-byte load)
-    bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[4] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 2u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1927,7 +1927,7 @@ machine seed_spill_and_mem_program(
         memory_width_bytes: 1u8,
         ..
     };
-    bf_terminators[0] = return_register(0u8);
+    bound_terminators[0] = return_register(0u8);
 }
 
 public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
@@ -2003,14 +2003,14 @@ public machine test_spilled_integer_inputs_and_result(
     check_target(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
 
     machine check_target(
-        bufs: @mutable EmitTestBuffers,
+        buffers: @mutable EmitTestBuffers,
         arch: u8,
         profile: u8
     )
         crashes? Trap
     {
-        seed_spill_and_memory(bufs, arch);
-        bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        seed_spill_and_memory(buffers, arch);
+        buffers.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_SATURATING_INTEGER,
             register_class: |machine_forms|::REG_CLASS_GPR64,
             writes_flags: true,
@@ -2026,38 +2026,38 @@ public machine test_spilled_integer_inputs_and_result(
             source_right_spill_slot: 1,
             ..
         };
-        require_ok(emit_program(bufs, profile).admitted);
-        bufs.bf_instructions[1].source_right_spill_slot = 2;
-        require_ok(!emit_program(bufs, profile).admitted);
+        require_ok(emit_program(buffers, profile).admitted);
+        buffers.bf_instructions[1].source_right_spill_slot = 2;
+        require_ok(!emit_program(buffers, profile).admitted);
     }
 }
 
 machine seed_nonzero_entry_spilled_return_program(
     arch: u8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    set_bound_target(out_prog, arch, 4u8);
+    set_bound_target(output_prog, arch, 4u8);
     // Entry is machine_id = 1, placed SECOND (function index 1) after helper (machine_id = 2).
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 2u64;
-    out_prog.block_count = 2u64;
-    out_prog.instruction_count = 3u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 2u64;
+    output_prog.block_count = 2u64;
+    output_prog.instruction_count = 3u64;
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 2u64,
         entry_block_id: 1u64,
         blocks_start: 0u64,
@@ -2067,7 +2067,7 @@ machine seed_nonzero_entry_spilled_return_program(
         has_calls: false,
         ..
     };
-    bf_functions[1] = |bound_ir|::BoundFunctionEntry {
+    bound_functions[1] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         blocks_start: 1u64,
@@ -2077,11 +2077,11 @@ machine seed_nonzero_entry_spilled_return_program(
         has_calls: true,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 2u64);
-    bf_blocks[1] = bound_block(1u64, 2u64, 1u64);
+    bound_blocks[0] = bound_block(1u64, 0u64, 2u64);
+    bound_blocks[1] = bound_block(1u64, 2u64, 1u64);
     // Helper: r0 = 7u64; r0 = (r0 + (r0 << 2)) << 1 (= 7 * 10 = 70)
-    bf_instructions[0] = move_immediate(0u8, 7u64);
-    bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[0] = move_immediate(0u8, 7u64);
+    bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MUL_ADD_SHIFTED,
         destination_preg: 0u8,
         source_left_preg: 0u8,
@@ -2090,15 +2090,15 @@ machine seed_nonzero_entry_spilled_return_program(
         ..
     };
     // Entry: spill[1] = call machine 2(); return spill[1]
-    bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         call_target_id: 2u64,
         ..
     };
-    bf_terminators[0] = return_register(0u8);
-    bf_terminators[1] = |bound_ir|::BoundTerminatorEntry {
+    bound_terminators[0] = return_register(0u8);
+    bound_terminators[1] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: |bound_ir|::PHYS_REG_NONE,
         condition_spill_slot: 1u16,
@@ -2132,8 +2132,8 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     require_ok(bufs.workspace.text_bytes[8] == 0u8 && bufs.workspace.text_bytes[9] == 248u8 && bufs.workspace.text_bytes[10] == 127u8 && bufs.workspace.text_bytes[11] == 211u8);
     // Entry function (offset 16, frame_bytes = 32): word 1 at offset 20 is `STR X30, [SP, #24]` = 0xF900_0FFE (`fe 0f 00 f9`).
     require_ok(bufs.workspace.functions[0].machine_id == 1 && bufs.workspace.functions[1].machine_id == 2);
-    let entry_off: u64 = bufs.workspace.function_offsets[0] as u64;
-    require_ok(entry_off == 16u64);
+    let entry_offset: u64 = bufs.workspace.function_offsets[0] as u64;
+    require_ok(entry_offset == 16u64);
     require_ok(bufs.workspace.text_bytes[20] == 254u8 && bufs.workspace.text_bytes[21] == 15u8 && bufs.workspace.text_bytes[22] == 0u8 && bufs.workspace.text_bytes[23] == 249u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
@@ -2158,33 +2158,33 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
 
 machine seed_signed_div_rem_program(
     arch: u8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    out_prog.admitted = true;
-    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
-    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
-    out_prog.refusal_site = 0u64;
-    out_prog.target_arch = arch;
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 1u64;
-    out_prog.block_count = 1u64;
-    out_prog.instruction_count = 4u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    output_prog.admitted = true;
+    output_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
+    output_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    output_prog.refusal_site = 0u64;
+    output_prog.target_arch = arch;
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 1u64;
+    output_prog.block_count = 1u64;
+    output_prog.instruction_count = 4u64;
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 0u64,
@@ -2195,11 +2195,11 @@ machine seed_signed_div_rem_program(
         has_calls: false,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 4u64);
+    bound_blocks[0] = bound_block(1u64, 0u64, 4u64);
     // r0 = 84; r1 = 2; r2 = sdiv(r0, r1); r0 = srem(r0, r1) + r2 -> return r2
-    bf_instructions[0] = move_immediate(0u8, 84u64);
-    bf_instructions[1] = move_immediate(1u8, 2u64);
-    bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[0] = move_immediate(0u8, 84u64);
+    bound_instructions[1] = move_immediate(1u8, 2u64);
+    bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_DIV_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
@@ -2207,7 +2207,7 @@ machine seed_signed_div_rem_program(
         auxiliary_kind: 1u8,
         ..
     };
-    bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[3] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_REM_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
@@ -2215,7 +2215,7 @@ machine seed_signed_div_rem_program(
         auxiliary_kind: 1u8,
         ..
     };
-    bf_terminators[0] = return_register(2u8);
+    bound_terminators[0] = return_register(2u8);
 }
 
 public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
@@ -2273,53 +2273,53 @@ public machine test_coalesced_copy_elision(
     check_copy(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
 
     machine check_copy(
-        bufs: @mutable EmitTestBuffers,
+        buffers: @mutable EmitTestBuffers,
         arch: u8,
         profile: u8
     )
         crashes? Trap
     {
-        seed_add_constants(bufs, arch);
-        bufs.bf_instructions[2] = binary_instruction(|machine_forms|::OP_COPY_I64, 1u8, 0u8, |bound_ir|::PHYS_REG_NONE);
-        bufs.bf_terminators[0].condition_preg = 1u8;
-        let distinct: |emitter|::EmittedNativeImage = emit_program(bufs, profile);
-        bufs.bf_instructions[2].destination_preg = 0u8;
-        bufs.bf_terminators[0].condition_preg = 0u8;
-        let same: |emitter|::EmittedNativeImage = emit_program(bufs, profile);
+        seed_add_constants(buffers, arch);
+        buffers.bf_instructions[2] = binary_instruction(|machine_forms|::OP_COPY_I64, 1u8, 0u8, |bound_ir|::PHYS_REG_NONE);
+        buffers.bf_terminators[0].condition_preg = 1u8;
+        let distinct: |emitter|::EmittedNativeImage = emit_program(buffers, profile);
+        buffers.bf_instructions[2].destination_preg = 0u8;
+        buffers.bf_terminators[0].condition_preg = 0u8;
+        let same: |emitter|::EmittedNativeImage = emit_program(buffers, profile);
         require_ok(distinct.admitted && same.admitted && same.text_byte_length < distinct.text_byte_length);
         require_ok(distinct.encoded_instruction_count == 4u64 && same.encoded_instruction_count == 3u64);
-        bufs.bf_instructions[2].destination_preg = |bound_ir|::PHYS_REG_NONE;
-        bufs.bf_instructions[2].source_left_preg = |bound_ir|::PHYS_REG_NONE;
-        let invalid: |emitter|::EmittedNativeImage = emit_program(bufs, profile);
+        buffers.bf_instructions[2].destination_preg = |bound_ir|::PHYS_REG_NONE;
+        buffers.bf_instructions[2].source_left_preg = |bound_ir|::PHYS_REG_NONE;
+        let invalid: |emitter|::EmittedNativeImage = emit_program(buffers, profile);
         require_ok(!invalid.admitted && invalid.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     }
 }
 
 machine seed_saturating_arith_program(
     arch: u8,
-    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    output_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    set_bound_target(out_prog, arch, 3u8);
-    out_prog.entry_machine_id = 1u64;
-    out_prog.function_count = 1u64;
-    out_prog.block_count = 1u64;
-    out_prog.instruction_count = 6u64;
-    bf_functions[0] = |bound_ir|::BoundFunctionEntry {
+    set_bound_target(output_prog, arch, 3u8);
+    output_prog.entry_machine_id = 1u64;
+    output_prog.function_count = 1u64;
+    output_prog.block_count = 1u64;
+    output_prog.instruction_count = 6u64;
+    bound_functions[0] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         blocks_start: 0u64,
@@ -2329,7 +2329,7 @@ machine seed_saturating_arith_program(
         has_calls: false,
         ..
     };
-    bf_blocks[0] = bound_block(1u64, 0u64, 6u64);
+    bound_blocks[0] = bound_block(1u64, 0u64, 6u64);
     // Exercise all 6 saturating 64-bit forms plus aliased dst==lhs and dst==rhs cases
     // (including r14/r15 swap on x86-64 and dst==lhs on AArch64).
     let r_a: u8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
@@ -2340,7 +2340,7 @@ machine seed_saturating_arith_program(
         true -> 15u8,
         false -> 1u8
     };
-    bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: r_a,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2355,7 +2355,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: r_b,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2370,7 +2370,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2385,7 +2385,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[3] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2400,7 +2400,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[4] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 2u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2415,7 +2415,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_instructions[5] = |bound_ir|::BoundInstructionEntry {
+    bound_instructions[5] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -2430,7 +2430,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    bf_terminators[0] = return_register(0u8);
+    bound_terminators[0] = return_register(0u8);
 }
 
 public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
@@ -2579,8 +2579,8 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     let expected_x64_jcc: [u8; 10] = [
         133u8, 132u8, 130u8, 140u8, 131u8, 141u8, 134u8, 135u8, 142u8, 143u8
     ];
-    let expected_arm_cond: [u8; 10] = [1u8, 0u8, 3u8, 11u8, 2u8, 10u8, 9u8, 8u8, 13u8, 12u8];
-    verify_all_conds(bufs, @expected_x64_jcc[..], @expected_arm_cond[..], 0u64);
+    let expected_arm_condition: [u8; 10] = [1u8, 0u8, 3u8, 11u8, 2u8, 10u8, 9u8, 8u8, 13u8, 12u8];
+    verify_all_conds(bufs, @expected_x64_jcc[..], @expected_arm_condition[..], 0u64);
 
     // 2. Verify SEL_TERM_JUMP fallthrough elision saves 5 bytes on x86-64 and 4 bytes on AArch64.
     seed_branch_program(bufs, |bound_ir|::BOUND_ARCH_X86_64);
@@ -2633,8 +2633,8 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     bufs.bf_terminators[0].terminator_kind = |machine_forms|::TERM_COND_BRANCH;
     bufs.bf_terminators[0].condition_preg = 0u8;
     bufs.bf_terminators[0].branch_condition_kind = 5u64;
-    let bad_cond_x64: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_ok(!bad_cond_x64.admitted && bad_cond_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+    let bad_condition_x64: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(!bad_condition_x64.admitted && bad_condition_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     machine verify_all_conds(
         buffer: @mutable EmitTestBuffers,
@@ -2649,7 +2649,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         match index < x64_jccs.length {
             false -> {},
             true -> {
-                let cond_kind: u64 = index + 2u64;
+                let condition_kind: u64 = index + 2u64;
                 seed_branch_program(buffer, |bound_ir|::BOUND_ARCH_X86_64);
                 buffer.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
                     opcode: |machine_forms|::OP_CMP_RR,
@@ -2663,7 +2663,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                 };
                 buffer.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
                     terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
-                    branch_condition_kind: cond_kind,
+                    branch_condition_kind: condition_kind,
                     taken_target_block: 3u64,
                     fallthrough_target_block: 2u64,
                     ..
@@ -2685,7 +2685,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                 };
                 buffer.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
                     terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
-                    branch_condition_kind: cond_kind,
+                    branch_condition_kind: condition_kind,
                     taken_target_block: 3u64,
                     fallthrough_target_block: 2u64,
                     ..
@@ -3240,8 +3240,8 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
         ..
     };
     bufs.bf_terminators[0] = return_register(0u8);
-    let mem_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    require_ok(mem_img.admitted && mem_img.text_byte_length == 12u64);
+    let memory_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(memory_img.admitted && memory_img.text_byte_length == 12u64);
     // MOV RAX, [RDI]: 48 8B 07
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 139u8 && bufs.workspace.text_bytes[2] == 7u8);
     // MOV [RDI + 8], RAX: 48 89 47 08
@@ -3283,13 +3283,13 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
         ..
     };
     let img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    let total_len: u64 = img.text_byte_length;
-    require_ok(img.admitted && total_len >= 14u64 && total_len <= 32u64);
+    let total_length: u64 = img.text_byte_length;
+    require_ok(img.admitted && total_length >= 14u64 && total_length <= 32u64);
     // Prologue: PUSH RBX (53); SUB RSP, 8 (48 83 EC 08)
     require_ok(bufs.workspace.text_bytes[0] == 83u8 && bufs.workspace.text_bytes[1] == 72u8 && bufs.workspace.text_bytes[2] == 131u8 && bufs.workspace.text_bytes[3] == 236u8
         && bufs.workspace.text_bytes[4] == 8u8);
     // Epilogue tail: ADD RSP, 8 (48 83 C4 08); POP RBX (5B); RET (C3)
-    let ep_start: u64 = total_len - 6u64;
+    let ep_start: u64 = total_length - 6u64;
     require_ok(bufs.workspace.text_bytes[ep_start] == 72u8 && bufs.workspace.text_bytes[ep_start + 1u64] == 131u8 && bufs.workspace.text_bytes[ep_start + 2u64] == 196u8
         && bufs.workspace.text_bytes[ep_start + 3u64] == 8u8 && bufs.workspace.text_bytes[ep_start + 4u64] == 91u8 && bufs.workspace.text_bytes[ep_start + 5u64] == 195u8);
 }
@@ -4860,7 +4860,7 @@ public machine test_aarch64_shifted_alu_image_words(
 }
 
 machine check_shift_series(
-    bufs: @mutable EmitTestBuffers,
+    buffers: @mutable EmitTestBuffers,
     operation: u8,
     first_encoding: u8,
     count: u64,
@@ -4869,12 +4869,12 @@ machine check_shift_series(
     requires count > 0u64 && count <= 64u64
     crashes? Trap
 {
-    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_AARCH64);
-    bufs.bound.instruction_count = count;
-    bufs.bf_blocks[0].instructions_len = count;
-    bufs.bf_terminators[0].condition_preg = 0u8;
-    fill_series(@mutable bufs.bound, @mutable bufs.bf_instructions[..], operation, first_encoding, count, 0u64);
-    let image: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
+    seed_add_constants(buffers, |bound_ir|::BOUND_ARCH_AARCH64);
+    buffers.bound.instruction_count = count;
+    buffers.bf_blocks[0].instructions_len = count;
+    buffers.bf_terminators[0].condition_preg = 0u8;
+    fill_series(@mutable buffers.bound, @mutable buffers.bf_instructions[..], operation, first_encoding, count, 0u64);
+    let image: |emitter|::EmittedNativeImage = emit_program(buffers, |target_profile_mod|::PROFILE_LINUX_ARM64);
     // The Linux entry ends with MOV W0, MOV X8, SVC and BRK.
     require_ok(image.admitted && image.text_byte_length == count * 4u64 + 16u64);
     require_ok(image.image_byte_length <= 131072u64 && image.text_file_offset <= image.image_byte_length);
@@ -4882,10 +4882,10 @@ machine check_shift_series(
     let start: u64 = image.text_file_offset;
     let end: u64 = start + image.text_byte_length;
     require_ok(end <= 131072u64 && end >= 20u64);
-    require_ok(matches_series(@bufs.image_output[..], first_word, count, start));
+    require_ok(matches_series(@buffers.image_output[..], first_word, count, start));
     // Flip a high bit of the encoding in the last shifted word while leaving scratch intact.
-    mutate_last_word(@mutable bufs.image_output[..], end - 18u64);
-    require_ok(!matches_series(@bufs.image_output[..], first_word, count, start));
+    mutate_last_word(@mutable buffers.image_output[..], end - 18u64);
+    require_ok(!matches_series(@buffers.image_output[..], first_word, count, start));
 
     machine mutate_last_word(
         bytes: @mutable [u8],
@@ -4905,19 +4905,19 @@ machine check_shift_series(
 
     machine fill_series(
         bound: @mutable |bound_ir|::BoundFramedMachineProgram,
-        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
         operation: u8,
         first_encoding: u8,
         count: u64,
         index: u64
     )
-        requires index <= count && count <= 64u64 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires index <= count && count <= 64u64 && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                bf_instructions[index] = |bound_ir|::BoundInstructionEntry {
+                bound_instructions[index] = |bound_ir|::BoundInstructionEntry {
                     opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
                     destination_preg: 3u8,
                     source_left_preg: 1u8,
@@ -4926,7 +4926,7 @@ machine check_shift_series(
                     shift_amount: first_encoding +% (index as u8),
                     ..
                 };
-                fill_series(bound, bf_instructions, operation, first_encoding, count, index + 1u64)
+                fill_series(bound, bound_instructions, operation, first_encoding, count, index + 1u64)
             }
         };
     }
@@ -4958,15 +4958,15 @@ machine check_shift_series(
 // first byte of the jump's rel32 at 4094. Its target skips a return block.
 machine fill_page(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
     index: u64
 )
-    requires index <= 412 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires index <= 412 && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by 412 - index
 {
     match index < 412 {
         true -> {
-            bf_instructions[index] = |bound_ir|::BoundInstructionEntry {
+            bound_instructions[index] = |bound_ir|::BoundInstructionEntry {
                 opcode: match index < 409 {
                     true -> |machine_forms|::OP_MOV_IMM64,
                     false -> |machine_forms|::OP_NOP
@@ -4977,7 +4977,7 @@ machine fill_page(
                 immediate_value: 0x1234567887654321u64,
                 ..
             };
-            fill_page(bound, bf_instructions, index + 1)
+            fill_page(bound, bound_instructions, index + 1)
         },
         false -> {}
     };
@@ -5248,8 +5248,8 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs.bound.instruction_count = 1u64;
     bufs.bf_blocks[0].instructions_len = 1u64;
     bufs.bf_instructions[0].source_right_preg = 2u8;
-    let arm_bad_rhs: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
-    require_ok(!arm_bad_rhs.admitted && arm_bad_rhs.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    let arm_bad_right_operand: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(!arm_bad_right_operand.admitted && arm_bad_right_operand.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 
     machine check_arm_words(
         bytes: @[u8],
@@ -5469,9 +5469,9 @@ public machine test_emit_pipeline_entrypoints(
     mutable rows: [|bound_ir|::BoundInstructionEntry; 3];
     rows[0u64].opcode = |machine_forms|::OP_CMP_RR;
     rows[1u64].opcode = |machine_forms|::OP_MAT_BOOL;
-    mutable flag_out: [u8; 3] = [0u8, 0u8, 0u8];
-    |x86_flags|::events(@rows[..], @mutable flag_out[..], 0u64);
-    require_ok(flag_out[0u64] != 0u8 && flag_out[1u64] != 0u8 && flag_out[0u64] != flag_out[1u64] && flag_out[2u64] == 0u8);
+    mutable flag_output: [u8; 3] = [0u8, 0u8, 0u8];
+    |x86_flags|::events(@rows[..], @mutable flag_output[..], 0u64);
+    require_ok(flag_output[0u64] != 0u8 && flag_output[1u64] != 0u8 && flag_output[0u64] != flag_output[1u64] && flag_output[2u64] == 0u8);
 
     // x86_flags: dead_after handles empty range safely
     let dead_empty: bool8 = |x86_flags|::dead_after(@bufs.bound, @bufs.bf_blocks[..], @bufs.bf_instructions[..], @bufs.bf_terminators[..], 0u64, 0u64, 0u64);
@@ -5757,7 +5757,7 @@ machine seed_alpha_chain_batch(
     bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
     bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument]
 )
     requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
@@ -5765,7 +5765,7 @@ machine seed_alpha_chain_batch(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires batch_count <= 16u64 && total_functions <= 1024u64 && first_index <= total_functions && batch_count <= total_functions - first_index
 {
     bound.admitted = true;
@@ -5789,65 +5789,65 @@ machine seed_alpha_chain_batch(
         bf_instructions,
         bf_terminators,
         bf_trapping,
-        bf_arg_rows
+        bound_argument_rows
     );
 
     machine fill_chain(
         prog: @mutable |bound_ir|::BoundFramedMachineProgram,
         base: u64,
-        local_idx: u64,
+        local_index: u64,
         count: u64,
         total: u64,
-        inst_cursor: u64,
-        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        instruction_cursor: u64,
+        bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
         bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-        bf_arg_rows: @mutable [|bound_ir|::CallArgument]
+        bf_argument_rows: @mutable [|bound_ir|::CallArgument]
     )
-        requires local_idx <= count
+        requires local_index <= count
             && count <= 16u64
             && total <= 1024u64
             && base <= total
             && count <= total - base
-            && inst_cursor <= local_idx
-            && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-            && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-            && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-            && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        terminates by count - local_idx
+            && instruction_cursor <= local_index
+            && bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+            && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        terminates by count - local_index
     {
-        match local_idx < count {
+        match local_index < count {
             false -> {
-                prog.instruction_count = inst_cursor;
+                prog.instruction_count = instruction_cursor;
             },
             true -> {
-                let global_idx: u64 = base + local_idx;
-                let machine_id: u64 = global_idx + 1u64;
-                let calls_next: bool8 = global_idx + 1u64 < total;
-                let inst_len: u64 = match calls_next {
+                let global_index: u64 = base + local_index;
+                let machine_id: u64 = global_index + 1u64;
+                let calls_next: bool8 = global_index + 1u64 < total;
+                let instruction_length: u64 = match calls_next {
                     true -> 1u64,
                     false -> 0u64
                 };
-                bf_functions[local_idx] = |bound_ir|::BoundFunctionEntry {
+                bound_functions[local_index] = |bound_ir|::BoundFunctionEntry {
                     machine_id: machine_id,
-                    entry_block_id: local_idx + 1u64,
+                    entry_block_id: local_index + 1u64,
                     parameter_count: 0u64,
-                    blocks_start: local_idx,
+                    blocks_start: local_index,
                     blocks_len: 1u64,
                     has_calls: calls_next,
                     ..
                 };
-                bf_blocks[local_idx] = |bound_ir|::BoundBlockEntry {
-                    block_id: local_idx + 1u64,
-                    instructions_start: inst_cursor,
-                    instructions_len: inst_len
+                bound_blocks[local_index] = |bound_ir|::BoundBlockEntry {
+                    block_id: local_index + 1u64,
+                    instructions_start: instruction_cursor,
+                    instructions_len: instruction_length
                 };
                 match calls_next {
                     true -> {
-                        bf_instructions[inst_cursor] = |bound_ir|::BoundInstructionEntry {
+                        bound_instructions[instruction_cursor] = |bound_ir|::BoundInstructionEntry {
                             opcode: |machine_forms|::OP_CALL_DIRECT,
                             destination_preg: |bound_ir|::PHYS_REG_NONE,
                             call_target_id: total,
@@ -5858,21 +5858,21 @@ machine seed_alpha_chain_batch(
                     },
                     false -> {}
                 };
-                bf_terminators[local_idx].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
+                bound_terminators[local_index].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
                 fill_chain(
                     prog,
                     base,
-                    local_idx + 1u64,
+                    local_index + 1u64,
                     count,
                     total,
-                    inst_cursor + inst_len,
-                    bf_functions,
-                    bf_parameter_moves,
-                    bf_blocks,
-                    bf_instructions,
-                    bf_terminators,
+                    instruction_cursor + instruction_length,
+                    bound_functions,
+                    bound_parameter_moves,
+                    bound_blocks,
+                    bound_instructions,
+                    bound_terminators,
                     bf_trapping,
-                    bf_arg_rows
+                    bf_argument_rows
                 )
             }
         };
@@ -5881,13 +5881,13 @@ machine seed_alpha_chain_batch(
 
 machine run_alpha_chain_batches(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    bound_argument_rows: @mutable [|bound_ir|::CallArgument],
     text_store: @mutable [u8],
     workspace: @mutable |emitter|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -5904,13 +5904,13 @@ machine run_alpha_chain_batches(
     first_index: u64,
     total_functions: u64
 ) -> |emitter|::EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires first_index < total_functions && total_functions <= 1024u64
     terminates by total_functions - first_index
 {
@@ -5924,28 +5924,28 @@ machine run_alpha_chain_batches(
         first_index,
         batch_count,
         total_functions,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows
+        bound_argument_rows
     );
     let no_opts: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
-    mutable no_slots: [|thk|::SlotCallSite; 0];
+    mutable no_slots: [|imports_and_thunks|::SlotCallSite; 0];
     let _no_opts_chain: |selections|::OptimizationSelections = no_opts;
     let _no_slots_len: u64 = no_slots.length;
     let outcome: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
         text_store,
         bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         workspace,
         alpha_symbols,
@@ -5958,13 +5958,13 @@ machine run_alpha_chain_batches(
         true ->
             run_alpha_chain_batches(
                 bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
+                bound_functions,
+                bound_parameter_moves,
+                bound_blocks,
+                bound_instructions,
+                bound_terminators,
                 bf_trapping,
-                bf_arg_rows,
+                bound_argument_rows,
                 text_store,
                 workspace,
                 functions,
@@ -6002,7 +6002,7 @@ public machine test_emit_alpha_batched_over_128_functions(
     mutable empty_targets: [|physical|::PhysicalStackCall; 0];
 
     // Positive twin: 160 functions across 10 batches of 16, 159 forward calls.
-    let ok_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
+    let success_result: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
         @mutable bufs.bf_parameter_moves[..],
@@ -6027,14 +6027,14 @@ public machine test_emit_alpha_batched_over_128_functions(
         0u64,
         160u64
     );
-    require_ok(ok_res.admitted && ok_res.status == |emitter|::EMIT_OK);
-    require_ok(ok_res.object_format == |target_profile_mod|::FMT_ALPHA_TAPE && ok_res.architecture == |target_profile_mod|::ARCH_ALPHA);
-    require_ok(ok_res.encoded_instruction_count == 159u64 && bufs.workspace.state.call_patch_count == 144u64);
-    require_ok(ok_res.image_byte_length > 31u64 && bufs.image_output[0u64] == 1u8 && bufs.image_output[1u64] == 1u8 && bufs.image_output[29u64] == 0u8
+    require_ok(success_result.admitted && success_result.status == |emitter|::EMIT_OK);
+    require_ok(success_result.object_format == |target_profile_mod|::FMT_ALPHA_TAPE && success_result.architecture == |target_profile_mod|::ARCH_ALPHA);
+    require_ok(success_result.encoded_instruction_count == 159u64 && bufs.workspace.state.call_patch_count == 144u64);
+    require_ok(success_result.image_byte_length > 31u64 && bufs.image_output[0u64] == 1u8 && bufs.image_output[1u64] == 1u8 && bufs.image_output[29u64] == 0u8
         && bufs.image_output[30u64] == 0u8);
 
     // Negative twin 1: symbol table capped at 128 refuses a 160-function program.
-    let small_syms_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
+    let small_symbol_buffer_result: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
         @mutable bufs.bf_parameter_moves[..],
@@ -6059,7 +6059,7 @@ public machine test_emit_alpha_batched_over_128_functions(
         0u64,
         160u64
     );
-    require_ok(!small_syms_res.admitted && small_syms_res.status == |emitter|::EMIT_REFUSAL_EMPTY_PROGRAM);
+    require_ok(!small_symbol_buffer_result.admitted && small_symbol_buffer_result.status == |emitter|::EMIT_REFUSAL_EMPTY_PROGRAM);
 
     // Negative twin 2: patch table capped at 128 refuses a 159-call program.
     let small_patches_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
@@ -6093,160 +6093,160 @@ public machine test_emit_alpha_batched_over_128_functions(
 // Exercise the last in-budget byte and the first over-budget byte at the
 // emitter boundary. Reverse layout order and leave a larger function dead.
 machine test_hosted_stack_uses_reachable_peak(
-    bufs: @mutable EmitTestBuffers
+    buffers: @mutable EmitTestBuffers
 )
     crashes? Trap
 {
-    bufs.workspace.state.current_frame = |hosted_stack|::frame(9, 9000000, 0);
+    buffers.workspace.state.current_frame = |hosted_stack|::frame(9, 9000000, 0);
     require_ok(|hosted_stack|::insert_function(
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
+        @mutable buffers.workspace.functions[..],
+        @mutable buffers.workspace.function_offsets[..],
         0,
-        bufs.workspace.state.current_frame,
+        buffers.workspace.state.current_frame,
         0
     ));
-    bufs.workspace.state.current_frame = |hosted_stack|::frame(2, 8323056, 0);
+    buffers.workspace.state.current_frame = |hosted_stack|::frame(2, 8323056, 0);
     require_ok(|hosted_stack|::insert_function(
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
+        @mutable buffers.workspace.functions[..],
+        @mutable buffers.workspace.function_offsets[..],
         1,
-        bufs.workspace.state.current_frame,
+        buffers.workspace.state.current_frame,
         0
     ));
-    bufs.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
-    require_ok(|hosted_stack|::record_call(@mutable bufs.workspace.state.current_frame, @mutable bufs.workspace.calls[..], 0, 2, 8));
+    buffers.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
+    require_ok(|hosted_stack|::record_call(@mutable buffers.workspace.state.current_frame, @mutable buffers.workspace.calls[..], 0, 2, 8));
     require_ok(|hosted_stack|::insert_function(
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
+        @mutable buffers.workspace.functions[..],
+        @mutable buffers.workspace.function_offsets[..],
         2,
-        bufs.workspace.state.current_frame,
+        buffers.workspace.state.current_frame,
         0
     ));
     let small: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         3,
         1,
         1,
         |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(small.ok && small.offset == 0 && small.length == 16);
-    bufs.workspace.state.current_frame = |hosted_stack|::frame(2, 8323057, 0);
+    buffers.workspace.state.current_frame = |hosted_stack|::frame(2, 8323057, 0);
     require_ok(|hosted_stack|::insert_function(
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
+        @mutable buffers.workspace.functions[..],
+        @mutable buffers.workspace.function_offsets[..],
         0,
-        bufs.workspace.state.current_frame,
+        buffers.workspace.state.current_frame,
         0
     ));
-    bufs.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
-    require_ok(|hosted_stack|::record_call(@mutable bufs.workspace.state.current_frame, @mutable bufs.workspace.calls[..], 0, 2, 8));
+    buffers.workspace.state.current_frame = |hosted_stack|::frame(1, 8, 0);
+    require_ok(|hosted_stack|::record_call(@mutable buffers.workspace.state.current_frame, @mutable buffers.workspace.calls[..], 0, 2, 8));
     require_ok(|hosted_stack|::insert_function(
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
+        @mutable buffers.workspace.functions[..],
+        @mutable buffers.workspace.function_offsets[..],
         1,
-        bufs.workspace.state.current_frame,
+        buffers.workspace.state.current_frame,
         0
     ));
     let large: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(large.ok && large.offset == 16 && large.length == 118);
-    require_ok(bufs.workspace.text_bytes[113] == 233 && bufs.workspace.text_bytes[114] == 138);
+    require_ok(buffers.workspace.text_bytes[113] == 233 && buffers.workspace.text_bytes[114] == 138);
     let arm: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(arm.ok && arm.offset == 16 && arm.length == 124);
-    require_ok(bufs.workspace.text_bytes[120] == 226 && bufs.workspace.text_bytes[123] == 23);
+    require_ok(buffers.workspace.text_bytes[120] == 226 && buffers.workspace.text_bytes[123] == 23);
     let mac: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(mac.ok && mac.offset == 0 && mac.length == 16 && mac.reserve == 8454144);
     // iOS 1 MiB default: 8.3 MiB demand emits explicit LC_MAIN.stacksize; 458752 B leaves reserve == 0.
     let ios_large: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_IOS_ARM64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(ios_large.ok && ios_large.reserve == 8454144);
-    bufs.workspace.functions[1] = |hosted_stack|::frame(2, 458736, 0);
+    buffers.workspace.functions[1] = |hosted_stack|::frame(2, 458736, 0);
     // Exact reachable peak = 8 (fn1) + 8 (outgoing) + 458736 (fn2) = 458752 = 512 KiB - 64 KiB headroom.
     let ios_small: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_IOS_ARM64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
     require_ok(ios_small.ok && ios_small.reserve == 0);
     require_ok(|hosted_stack|::verify_exported_root_stack_supply(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
@@ -6255,12 +6255,12 @@ machine test_hosted_stack_uses_reachable_peak(
         |target_profile_mod|::LOADER_STACK_HEADROOM_BYTES
     ));
     require_ok(!|hosted_stack|::verify_exported_root_stack_supply(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
@@ -6268,19 +6268,19 @@ machine test_hosted_stack_uses_reachable_peak(
         524287u64,
         |target_profile_mod|::LOADER_STACK_HEADROOM_BYTES
     ));
-    bufs.workspace.functions[1] = |hosted_stack|::frame(2, 8323057, 0);
+    buffers.workspace.functions[1] = |hosted_stack|::frame(2, 8323057, 0);
     let win: |hosted_stack|::Entry = |hosted_stack|::finish(
-        @bufs.workspace.functions[..],
-        @bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
+        @buffers.workspace.functions[..],
+        @buffers.workspace.calls[..],
+        @mutable buffers.workspace.nodes[..],
+        @mutable buffers.workspace.stack[..],
+        @mutable buffers.workspace.path[..],
+        @mutable buffers.workspace.contributors[..],
         2,
         1,
         1,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
-        @mutable bufs.workspace.text_bytes[..],
+        @mutable buffers.workspace.text_bytes[..],
         16,
         0
     );
@@ -6810,21 +6810,21 @@ public machine test_caller_sized_hosted_rows(
     mutable stack: [|demand|::DfsFrame; 257];
     mutable path: [u64; 257];
     mutable contributors: [u64; 257];
-    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     leaves(@mutable functions[..], @mutable offsets[..], 0);
     require_ok(!|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, |hosted_stack|::frame(257, 32, 0), 64));
-    ws.current_frame = |hosted_stack|::frame(1, 16, 0);
-    ws.call_patch_count = 0;
-    forward_calls(ws, code, @mutable sites[..], @mutable calls[..], 0);
-    require_ok(ws.call_patch_count == 1025 && ws.current_frame.call_count == 1025u32);
-    require_ok(!|patches|::record_call_patch(ws, @mutable sites[..], @mutable calls[..], 0, 257, 8));
-    require_ok(!|hosted_stack|::insert_function(@mutable functions[..256], @mutable offsets[..], 256, ws.current_frame, 0));
-    require_ok(|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, ws.current_frame, 0));
+    scratch.current_frame = |hosted_stack|::frame(1, 16, 0);
+    scratch.call_patch_count = 0;
+    forward_calls(scratch, code, @mutable sites[..], @mutable calls[..], 0);
+    require_ok(scratch.call_patch_count == 1025 && scratch.current_frame.call_count == 1025u32);
+    require_ok(!|patches|::record_call_patch(scratch, @mutable sites[..], @mutable calls[..], 0, 257, 8));
+    require_ok(!|hosted_stack|::insert_function(@mutable functions[..256], @mutable offsets[..], 256, scratch.current_frame, 0));
+    require_ok(|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, scratch.current_frame, 0));
     require_ok(functions[0].machine_id == 1 && functions[256].machine_id == 257 && offsets[256] == 5381u32);
     require_ok(|patches|::find_function_text_offset(@functions[..], @offsets[..], 257, 2) == 5126);
     require_ok(|patches|::find_function_text_offset(@functions[..], @offsets[..], 257, 258) == |text|::INVALID_OFFSET);
-    require_ok(|patches|::apply_call_patches(code, ws, @functions[..], @offsets[..], @sites[..], @calls[..], 257, |target_profile_mod|::ARCH_X86_64));
+    require_ok(|patches|::apply_call_patches(code, scratch, @functions[..], @offsets[..], @sites[..], @calls[..], 257, |target_profile_mod|::ARCH_X86_64));
     require_ok(code[1] == 0 && code[2] == 21 && code[5121] == 0 && code[5122] == 1);
     let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
         @functions[..],
@@ -6871,7 +6871,7 @@ public machine test_caller_sized_hosted_rows(
     let zero64: |bound_ir|::BoundInstructionEntry = immediate_instruction(|machine_forms|::OP_ZERO_BYTES, 1u8, 2u8, 64u64);
     let bad_zero: |bound_ir|::BoundInstructionEntry = immediate_instruction(|machine_forms|::OP_ZERO_BYTES, 1u8, 2u8, 257u64);
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
-    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+    let init_current: |text|::EncodeCursor = |text|::EncodeCursor {
         status: |emitter|::EMIT_OK,
         site: 0u64,
         text_len: 0u64,
@@ -6884,8 +6884,8 @@ public machine test_caller_sized_hosted_rows(
         code,
         @copy64,
         0u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -6900,8 +6900,8 @@ public machine test_caller_sized_hosted_rows(
         code,
         @zero64,
         1u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -6915,8 +6915,8 @@ public machine test_caller_sized_hosted_rows(
         code,
         @bad_zero,
         2u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -6931,8 +6931,8 @@ public machine test_caller_sized_hosted_rows(
         true,
         @zero64,
         3u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -6947,8 +6947,8 @@ public machine test_caller_sized_hosted_rows(
         true,
         @copy64,
         4u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -6963,18 +6963,29 @@ public machine test_caller_sized_hosted_rows(
         true,
         @bad_zero,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
     );
     require_ok(x86_bad.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
-    let bse_lc_reg: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 1u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
-    let bse_rc_reg: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 3u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
+    let bse_lc_register: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 1u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
+    let bse_rc_register: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 3u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
     let bse_lc_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 1u16, .. };
     let bse_rc_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 2u16, .. };
-    let a64_eq: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(code, 0u8, 2u8, 10u8, bse_lc_reg, bse_rc_reg, 2u64, 6u64, init_cur, ws);
+    let a64_eq: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
+        code,
+        0u8,
+        2u8,
+        10u8,
+        bse_lc_register,
+        bse_rc_register,
+        2u64,
+        6u64,
+        init_current,
+        scratch
+    );
     require_ok(a64_eq.status == |emitter|::EMIT_OK && a64_eq.text_len > 64u64 && a64_eq.encoded_count == 1u64);
     let a64_eq_sp: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
         code,
@@ -6985,17 +6996,61 @@ public machine test_caller_sized_hosted_rows(
         bse_rc_spill,
         2u64,
         7u64,
-        init_cur,
-        ws
+        init_current,
+        scratch
     );
     require_ok(a64_eq_sp.status == |emitter|::EMIT_OK && a64_eq_sp.text_len > a64_eq.text_len);
-    let a64_eq_bad: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(code, 31u8, 2u8, 0u8, bse_lc_reg, bse_rc_reg, 2u64, 8u64, init_cur, ws);
+    let a64_eq_bad: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
+        code,
+        31u8,
+        2u8,
+        0u8,
+        bse_lc_register,
+        bse_rc_register,
+        2u64,
+        8u64,
+        init_current,
+        scratch
+    );
     require_ok(a64_eq_bad.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
-    let x86_eq: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(code, 7u8, 6u8, 12u8, bse_lc_reg, bse_rc_reg, 2u64, 9u64, init_cur, ws);
+    let x86_eq: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(
+        code,
+        7u8,
+        6u8,
+        12u8,
+        bse_lc_register,
+        bse_rc_register,
+        2u64,
+        9u64,
+        init_current,
+        scratch
+    );
     require_ok(x86_eq.status == |emitter|::EMIT_OK && x86_eq.text_len > 64u64 && x86_eq.encoded_count == 1u64);
-    let x86_eq_sp: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(code, 8u8, 10u8, 15u8, bse_lc_spill, bse_rc_spill, 2u64, 10u64, init_cur, ws);
+    let x86_eq_sp: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(
+        code,
+        8u8,
+        10u8,
+        15u8,
+        bse_lc_spill,
+        bse_rc_spill,
+        2u64,
+        10u64,
+        init_current,
+        scratch
+    );
     require_ok(x86_eq_sp.status == |emitter|::EMIT_OK && x86_eq_sp.text_len > x86_eq.text_len);
-    let x86_eq_bad: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(code, 16u8, 6u8, 0u8, bse_lc_reg, bse_rc_reg, 2u64, 11u64, init_cur, ws);
+    let x86_eq_bad: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(
+        code,
+        16u8,
+        6u8,
+        0u8,
+        bse_lc_register,
+        bse_rc_register,
+        2u64,
+        11u64,
+        init_current,
+        scratch
+    );
     require_ok(x86_eq_bad.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     let a64_utf8_scan: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
@@ -7012,8 +7067,8 @@ public machine test_caller_sized_hosted_rows(
         code,
         @a64_utf8_scan,
         12u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -7034,8 +7089,8 @@ public machine test_caller_sized_hosted_rows(
         code,
         @a64_bad_scan,
         13u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable sites[..],
         @mutable calls[..]
@@ -7138,16 +7193,16 @@ public machine test_nonzero_base_x86_flags_and_call_patch_lookups(
     require_ok(cache[0] == 1u8 && cache[1] == 1u8);
 
     // Function offset lookup: sparse IDs fall back to binary search while contiguous IDs hit O(1) direct index.
-    mutable sparse_fns: [|physical|::PhysicalStackFunction; 3];
-    sparse_fns[0] = |hosted_stack|::frame(1u64, 16u64, 0u64);
-    sparse_fns[1] = |hosted_stack|::frame(4u64, 16u64, 0u64);
-    sparse_fns[2] = |hosted_stack|::frame(9u64, 16u64, 0u64);
+    mutable sparse_functions: [|physical|::PhysicalStackFunction; 3];
+    sparse_functions[0] = |hosted_stack|::frame(1u64, 16u64, 0u64);
+    sparse_functions[1] = |hosted_stack|::frame(4u64, 16u64, 0u64);
+    sparse_functions[2] = |hosted_stack|::frame(9u64, 16u64, 0u64);
     let sparse_offs: [u32; 3] = [100u32, 400u32, 900u32];
-    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 1u64) == 100u64);
-    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 4u64) == 400u64);
-    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 9u64) == 900u64);
-    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 2u64) == |text|::INVALID_OFFSET);
-    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 0u64) == |text|::INVALID_OFFSET);
+    require_ok(|patches|::find_function_text_offset(@sparse_functions[..], @sparse_offs[..], 3u64, 1u64) == 100u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_functions[..], @sparse_offs[..], 3u64, 4u64) == 400u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_functions[..], @sparse_offs[..], 3u64, 9u64) == 900u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_functions[..], @sparse_offs[..], 3u64, 2u64) == |text|::INVALID_OFFSET);
+    require_ok(|patches|::find_function_text_offset(@sparse_functions[..], @sparse_offs[..], 3u64, 0u64) == |text|::INVALID_OFFSET);
 }
 
 public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwarding(
@@ -7164,27 +7219,27 @@ public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwar
     let w1: u32 = 0xf900_27e4u32;
     let w2: u32 = 0xf940_23e5u32;
     let w3: u32 = 0xf940_27e5u32;
-    let second_param: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
-    let p2: u64 = |text|::append_u32_le_text(w1, second_param, @mutable bufs.workspace.text_bytes[..]);
-    let p3: u64 = |text|::append_u32_le_text(w2, p2, @mutable bufs.workspace.text_bytes[..]);
-    let p4: u64 = |text|::append_u32_le_text(w3, p3, @mutable bufs.workspace.text_bytes[..]);
-    let after_opt: u64 = |hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, p4);
+    let write_position_1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_2: u64 = |text|::append_u32_le_text(w1, write_position_1, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_3: u64 = |text|::append_u32_le_text(w2, write_position_2, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_4: u64 = |text|::append_u32_le_text(w3, write_position_3, @mutable bufs.workspace.text_bytes[..]);
+    let after_opt: u64 = |hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, write_position_4);
     require_ok(after_opt == 8u64);
     require_ok(checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xa904_13e5u32);
     require_ok(checked_word(@bufs.workspace.text_bytes[..], 4u64) == 0xaa04_03e5u32);
 
     // 2. Negative twin: block containing a `bl` barrier (0x9400_0001) is left byte-for-byte untouched.
-    let q1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
-    let q2: u64 = |text|::append_u32_le_text(0x9400_0001u32, q1, @mutable bufs.workspace.text_bytes[..]);
-    let q3: u64 = |text|::append_u32_le_text(w2, q2, @mutable bufs.workspace.text_bytes[..]);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, q3) == q3);
+    let write_position_5: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_6: u64 = |text|::append_u32_le_text(0x9400_0001u32, write_position_5, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_7: u64 = |text|::append_u32_le_text(w2, write_position_6, @mutable bufs.workspace.text_bytes[..]);
+    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, write_position_7) == write_position_7);
     require_ok(checked_word(@bufs.workspace.text_bytes[..], 8u64) == w2);
 
     // 3. Negative twin: block containing an `adrp` (0x9000_0000) is left byte-for-byte untouched.
-    let second_value: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
-    let r2: u64 = |text|::append_u32_le_text(0x9000_0000u32, second_value, @mutable bufs.workspace.text_bytes[..]);
-    let r3: u64 = |text|::append_u32_le_text(w2, r2, @mutable bufs.workspace.text_bytes[..]);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, r3) == r3);
+    let write_position_8: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_9: u64 = |text|::append_u32_le_text(0x9000_0000u32, write_position_8, @mutable bufs.workspace.text_bytes[..]);
+    let write_position_10: u64 = |text|::append_u32_le_text(w2, write_position_9, @mutable bufs.workspace.text_bytes[..]);
+    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, write_position_10) == write_position_10);
 }
 
 // Live Stage 04 `OP_SCALAR_FLOAT` encoding across x86-64 and AArch64 with fail-closed twins.
@@ -7194,11 +7249,11 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
-    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+    let init_current: |text|::EncodeCursor = |text|::EncodeCursor {
         status: |emitter|::EMIT_OK,
         site: 0u64,
         text_len: 0u64,
@@ -7211,7 +7266,7 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
     let widen_f32: |bound_ir|::BoundInstructionEntry = float_instruction(0u8, 1u8, |bound_ir|::PHYS_REG_NONE, |machine_forms|::FLOAT_OP_F32_TO_F64);
 
     // Positive x86-64: binary DIV, CMP_LT, unary FROM_I32, TO_I32_SAT, F32_TO_F64.
-    let x1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let x86_64_instruction_encode_result_1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7220,14 +7275,14 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @div_f64,
         0u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(x1.status == |emitter|::EMIT_OK && x1.text_len > 0u64 && x1.encoded_count == 1u64);
-    let x2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    require_ok(x86_64_instruction_encode_result_1.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_1.text_len > 0u64 && x86_64_instruction_encode_result_1.encoded_count == 1u64);
+    let x86_64_instruction_encode_result_2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7236,14 +7291,14 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @cmp_lt,
         1u64,
-        x1,
-        ws,
+        x86_64_instruction_encode_result_1,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(x2.status == |emitter|::EMIT_OK && x2.text_len > x1.text_len);
-    let x3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    require_ok(x86_64_instruction_encode_result_2.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_2.text_len > x86_64_instruction_encode_result_1.text_len);
+    let x86_64_instruction_encode_result_3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7252,14 +7307,14 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @from_i32,
         2u64,
-        x2,
-        ws,
+        x86_64_instruction_encode_result_2,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(x3.status == |emitter|::EMIT_OK && x3.text_len > x2.text_len);
-    let x4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    require_ok(x86_64_instruction_encode_result_3.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_3.text_len > x86_64_instruction_encode_result_2.text_len);
+    let x86_64_instruction_encode_result_4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7268,14 +7323,14 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @to_i32_sat,
         3u64,
-        x3,
-        ws,
+        x86_64_instruction_encode_result_3,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(x4.status == |emitter|::EMIT_OK && x4.text_len > x3.text_len);
-    let x5: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    require_ok(x86_64_instruction_encode_result_4.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_4.text_len > x86_64_instruction_encode_result_3.text_len);
+    let x86_64_instruction_encode_result_5: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7284,85 +7339,87 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @widen_f32,
         4u64,
-        x4,
-        ws,
+        x86_64_instruction_encode_result_4,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(x5.status == |emitter|::EMIT_OK && x5.text_len > x4.text_len && x5.encoded_count == 5u64);
+    require_ok(x86_64_instruction_encode_result_5.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_5.text_len > x86_64_instruction_encode_result_4.text_len
+        && x86_64_instruction_encode_result_5.encoded_count == 5u64);
 
     // Positive AArch64: binary DIV, CMP_LT, unary FROM_I32, TO_I32_SAT, F32_TO_F64.
-    let a1: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    let aarch64_instruction_encode_result_1: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @div_f64,
         0u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(a1.status == |emitter|::EMIT_OK && a1.text_len == 16u64 && a1.encoded_count == 1u64);
-    let a2: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    require_ok(aarch64_instruction_encode_result_1.status == |emitter|::EMIT_OK && aarch64_instruction_encode_result_1.text_len == 16u64 && aarch64_instruction_encode_result_1.encoded_count == 1u64);
+    let aarch64_instruction_encode_result_2: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @cmp_lt,
         1u64,
-        a1,
-        ws,
+        aarch64_instruction_encode_result_1,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(a2.status == |emitter|::EMIT_OK && a2.text_len > a1.text_len);
-    let a3: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    require_ok(aarch64_instruction_encode_result_2.status == |emitter|::EMIT_OK && aarch64_instruction_encode_result_2.text_len > aarch64_instruction_encode_result_1.text_len);
+    let aarch64_instruction_encode_result_3: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @from_i32,
         2u64,
-        a2,
-        ws,
+        aarch64_instruction_encode_result_2,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(a3.status == |emitter|::EMIT_OK && a3.text_len > a2.text_len);
-    let a4: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    require_ok(aarch64_instruction_encode_result_3.status == |emitter|::EMIT_OK && aarch64_instruction_encode_result_3.text_len > aarch64_instruction_encode_result_2.text_len);
+    let aarch64_instruction_encode_result_4: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @to_i32_sat,
         3u64,
-        a3,
-        ws,
+        aarch64_instruction_encode_result_3,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(a4.status == |emitter|::EMIT_OK && a4.text_len > a3.text_len);
-    let a5: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    require_ok(aarch64_instruction_encode_result_4.status == |emitter|::EMIT_OK && aarch64_instruction_encode_result_4.text_len > aarch64_instruction_encode_result_3.text_len);
+    let aarch64_instruction_encode_result_5: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @widen_f32,
         4u64,
-        a4,
-        ws,
+        aarch64_instruction_encode_result_4,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(a5.status == |emitter|::EMIT_OK && a5.text_len > a4.text_len && a5.encoded_count == 5u64);
+    require_ok(aarch64_instruction_encode_result_5.status == |emitter|::EMIT_OK && aarch64_instruction_encode_result_5.text_len > aarch64_instruction_encode_result_4.text_len
+        && aarch64_instruction_encode_result_5.encoded_count == 5u64);
 
     // Negative twin 1: out-of-range sub-op refuses on both x86-64 and AArch64.
     let bad_subop: |bound_ir|::BoundInstructionEntry = float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_COUNT);
@@ -7375,8 +7432,8 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @bad_subop,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7389,8 +7446,8 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         code,
         @bad_subop,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7399,7 +7456,7 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
 
     // Negative twin 2: unary float op with stray right preg fails closed on both targets.
     let bad_unary: |bound_ir|::BoundInstructionEntry = float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_FROM_I32_F64);
-    let bad_x_reg: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let bad_x_register: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7408,27 +7465,27 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
         true,
         @bad_unary,
         6u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(bad_x_reg.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
-    let bad_a_reg: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+    require_ok(bad_x_register.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let bad_a_register: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         code,
         @bad_unary,
         6u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(bad_a_reg.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    require_ok(bad_a_register.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
 }
 
 public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
@@ -7437,11 +7494,11 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
-    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+    let init_current: |text|::EncodeCursor = |text|::EncodeCursor {
         status: |emitter|::EMIT_OK,
         site: 0u64,
         text_len: 0u64,
@@ -7466,8 +7523,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         true,
         @ror16_eax,
         1u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7493,8 +7550,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         true,
         @ror1_r8d,
         2u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7520,8 +7577,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         true,
         @ror0_eax,
         3u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7537,8 +7594,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         code,
         @ror16_eax,
         4u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7562,8 +7619,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         code,
         @ror7_w2_w3,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7589,8 +7646,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         true,
         @bad_sh,
         6u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7603,8 +7660,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         code,
         @bad_sh,
         6u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7629,8 +7686,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         true,
         @bad_aux,
         7u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7643,8 +7700,8 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
         code,
         @bad_aux,
         7u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7658,11 +7715,11 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
-    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+    let init_current: |text|::EncodeCursor = |text|::EncodeCursor {
         status: |emitter|::EMIT_OK,
         site: 0u64,
         text_len: 0u64,
@@ -7676,7 +7733,7 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         source_left_preg: 0u8,
         ..
     };
-    let c1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let x86_64_instruction_encode_result_1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7685,13 +7742,13 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @z32_same,
         1u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(c1.status == |emitter|::EMIT_OK && c1.text_len == 2u64);
+    require_ok(x86_64_instruction_encode_result_1.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_1.text_len == 2u64);
     require_ok(code[0u64] == 137u8 && code[1u64] == 192u8);
 
     // 2. OP_ZEXT_U32 rdi (7) -> rax (0): 2-byte `movl %edi, %eax` = [0x89, 0xF8].
@@ -7701,7 +7758,7 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         source_left_preg: 7u8,
         ..
     };
-    let c2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let x86_64_instruction_encode_result_2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7710,13 +7767,13 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @z32_diff,
         2u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(c2.status == |emitter|::EMIT_OK && c2.text_len == 2u64);
+    require_ok(x86_64_instruction_encode_result_2.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_2.text_len == 2u64);
     require_ok(code[0u64] == 137u8 && code[1u64] == 248u8);
 
     // 2b. OP_SHL_RR dst=rax(0), lhs=rcx(1), rhs=rdx(2) MUST preserve live %rcx via pushq/popq %rcx:
@@ -7731,8 +7788,8 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @shl_save_rcx,
         3u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7742,7 +7799,7 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
 
     // 2c. OP_SHL_RR dst=rcx(1), lhs=r8(8), rhs=rdx(2) shifts (%rsp) in-place without clobbering %r11:
     // [0x41, 0x50, 0x48, 0x89, 0xD1, 0x48, 0xD3, 0x24, 0x24, 0x59] (10 bytes).
-    let shl_dst_rcx: |bound_ir|::BoundInstructionEntry = binary_instruction(|machine_forms|::OP_SHL_RR, 1u8, 8u8, 2u8);
+    let shl_destination_rcx: |bound_ir|::BoundInstructionEntry = binary_instruction(|machine_forms|::OP_SHL_RR, 1u8, 8u8, 2u8);
     let c2c: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
@@ -7750,10 +7807,10 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         empty_layout,
         code,
         true,
-        @shl_dst_rcx,
+        @shl_destination_rcx,
         4u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7773,8 +7830,8 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @shl_bad_rsp,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7788,7 +7845,7 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         source_left_preg: 9u8,
         ..
     };
-    let c3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let x86_64_instruction_encode_result_3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
@@ -7797,38 +7854,38 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @z32_hi,
         3u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(c3.status == |emitter|::EMIT_OK && c3.text_len == 3u64);
+    require_ok(x86_64_instruction_encode_result_3.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_3.text_len == 3u64);
     require_ok(code[0u64] == 69u8 && code[1u64] == 137u8 && code[2u64] == 200u8);
 
     // 4. OP_SEXT_I32 rcx (1) -> rax (0): 3-byte `movslq %ecx, %rax` = [0x48, 0x63, 0xC1].
-    let s32_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+    let s32_instruction: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SEXT_I32,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         ..
     };
-    let c4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+    let x86_64_instruction_encode_result_4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
         @empty_imports,
         @bufs.bound.trapping,
         @bufs.bf_trapping[..],
         empty_layout,
         code,
         true,
-        @s32_inst,
+        @s32_instruction,
         4u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
     );
-    require_ok(c4.status == |emitter|::EMIT_OK && c4.text_len == 3u64);
+    require_ok(x86_64_instruction_encode_result_4.status == |emitter|::EMIT_OK && x86_64_instruction_encode_result_4.text_len == 3u64);
     require_ok(code[0u64] == 72u8 && code[1u64] == 99u8 && code[2u64] == 193u8);
 
     // 5. Negative twin: invalid width (0 bits) on OP_EXTEND_INTEGER_WORD fails closed.
@@ -7847,8 +7904,8 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         true,
         @bad_ext,
         5u64,
-        init_cur,
-        ws,
+        init_current,
+        scratch,
         @mutable bufs.workspace.slot_calls[..],
         @mutable bufs.workspace.call_patch_offsets[..],
         @mutable bufs.workspace.calls[..]
@@ -7935,15 +7992,15 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let scratch: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
     // 1. AArch64 slot 4096 (offset 32760, max imm12) stays a single 4-byte LDR/STR.
-    let a64_imm12_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 0u64, ws);
+    let a64_imm12_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 0u64, scratch);
     require_ok(a64_imm12_load == 4u64);
-    let a64_imm12_store: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 4u64, ws);
+    let a64_imm12_store: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 4u64, scratch);
     require_ok(a64_imm12_store == 8u64);
 
     // 2. AArch64 slot 12290 (offset 98312 = 24*4096 + 1*8 = 96 KiB + 8 B) emits ADD X17, SP, #24, lsl #12 + LDR/STR [X17, #8].
-    let a64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, ws);
+    let a64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, scratch);
     require_ok(a64_big_load == 8u64);
     // ADD X17, SP, #24, lsl #12 = 0x9140_63F1 = [0xF1, 0x63, 0x40, 0x91]
     require_ok(bufs.workspace.text_bytes[0u64] == 0xF1u8 && bufs.workspace.text_bytes[1u64] == 0x63u8 && bufs.workspace.text_bytes[2u64] == 0x40u8
@@ -7953,7 +8010,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         && bufs.workspace.text_bytes[7u64] == 0xF9u8);
 
     // Storing X17 must use X16 as address register so X17 payload is preserved.
-    let a64_big_store17: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, ws);
+    let a64_big_store17: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, scratch);
     require_ok(a64_big_store17 == 8u64);
     // ADD X16, SP, #24, lsl #12 = 0x9140_63F0
     require_ok(bufs.workspace.text_bytes[0u64] == 0xF0u8 && bufs.workspace.text_bytes[1u64] == 0x63u8 && bufs.workspace.text_bytes[2u64] == 0x40u8
@@ -7972,29 +8029,36 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         && bufs.workspace.text_bytes[7u64] == 0x91u8);
 
     // 4. x86-64 disp32 handles slot 12290 (offset 98312 = 0x0001_8008) cleanly.
-    let x64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, 12290u16, 0u64, ws);
+    let x64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, 12290u16, 0u64, scratch);
     require_ok(x64_big_load == 8u64);
     require_ok(bufs.workspace.text_bytes[4u64] == 0x08u8 && bufs.workspace.text_bytes[5u64] == 0x80u8 && bufs.workspace.text_bytes[6u64] == 0x01u8
         && bufs.workspace.text_bytes[7u64] == 0x00u8);
 
     // 5. Negative twins: SPILL_SLOT_NONE (0) and MAX_FRAME_SLOTS + 1 (65,409) fail closed on both targets.
-    require_ok(|frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, |bound_ir|::SPILL_SLOT_NONE, 0u64, ws) == |text|::INVALID_OFFSET);
+    require_ok(|frames|::emit_spill_load(
+        @mutable bufs.workspace.text_bytes[..],
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        0u8,
+        |bound_ir|::SPILL_SLOT_NONE,
+        0u64,
+        scratch
+    ) == |text|::INVALID_OFFSET);
     require_ok(|frames|::emit_spill_store(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         0u8,
         (|bound_ir|::MAX_FRAME_SLOTS + 1u64) as u16,
         0u64,
-        ws
+        scratch
     ) == |text|::INVALID_OFFSET);
-    require_ok(|frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, |bound_ir|::SPILL_SLOT_NONE, 0u64, ws) == |text|::INVALID_OFFSET);
+    require_ok(|frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, |bound_ir|::SPILL_SLOT_NONE, 0u64, scratch) == |text|::INVALID_OFFSET);
     require_ok(|frames|::emit_spill_store(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u8,
         (|bound_ir|::MAX_FRAME_SLOTS + 1u64) as u16,
         0u64,
-        ws
+        scratch
     ) == |text|::INVALID_OFFSET);
 }
 
@@ -8299,9 +8363,9 @@ public machine test_live_emit_pipeline_runs_x86_carry_fusion_with_twins(
     bufs.bf_instructions[2].source_right_preg = 1u8;
     bufs.bound.instruction_count = 3u64;
     bufs.bf_blocks[0].instructions_len = 3u64;
-    let live_tmp_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
-    let live_tmp_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
-    require_ok(live_tmp_base.admitted && live_tmp_opt.admitted && live_tmp_base.text_byte_length >= 5u64 && live_tmp_opt.text_byte_length == live_tmp_base.text_byte_length - 5u64);
+    let live_temporary_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let live_temporary_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(live_temporary_base.admitted && live_temporary_opt.admitted && live_temporary_base.text_byte_length >= 5u64 && live_temporary_opt.text_byte_length == live_temporary_base.text_byte_length - 5u64);
 
     // 4. Negative twin: reading `rcx` before overwriting it keeps `setb; movzbl; sub` intact;
     //    exact exit liveness (`return rdx`) deletes dead `mov rax, rcx` (3B) and `mov ecx, 7` (5B) = 8B (not 13B).
@@ -8321,9 +8385,9 @@ public machine test_live_emit_pipeline_runs_x86_carry_fusion_with_twins(
         immediate_value: 7u64,
         ..
     };
-    let read_tmp_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
-    let read_tmp_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
-    require_ok(read_tmp_base.admitted && read_tmp_opt.admitted && read_tmp_base.text_byte_length >= 8u64 && read_tmp_opt.text_byte_length == read_tmp_base.text_byte_length - 8u64);
+    let read_temporary_base: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let read_temporary_opt: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(read_temporary_base.admitted && read_temporary_opt.admitted && read_temporary_base.text_byte_length >= 8u64 && read_temporary_opt.text_byte_length == read_temporary_base.text_byte_length - 8u64);
 
     // 5. Negative twin: trailing `OP_MAT_BOOL` keeps `RFLAGS` live across `sub` (blocking carry fusion);
     //    exact exit liveness (`return rdx`) deletes dead `movzx eax, al` (3B) and `mov ecx, 7` (5B) = 8B (not 13B).
@@ -8370,12 +8434,12 @@ public machine test_live_emit_pipeline_pe_unwind_x64(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    mutable secs: [|pe_ur|::PeSectionSpan; 4];
-    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
-    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable secs: [|records|::PeSectionSpan; 4];
+    mutable frames: [|records|::PeFunctionFrame; 4];
+    mutable saved: [|records|::PeSavedRegister; 16];
     mutable epis: [u32; 8];
-    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
-    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    mutable child_x64: [|records|::X64SavedRegister; 8];
+    mutable epilogue_register_scratch: [|records|::PeSavedRegister; 8];
 
     // 1. Positive Windows x64: entry with 8208B frame, pushed RBX, and stack probes; helper frameless.
     bufs.bound.external_imports.count = 0u64;
@@ -8389,18 +8453,18 @@ public machine test_live_emit_pipeline_pe_unwind_x64(
     require_ok(x64_img.admitted && x64_img.object_format == |target_profile_mod|::FMT_COFF && x64_img.image_byte_length <= bufs.image_output.length);
     let x64_bytes: @[u8] = @bufs.image_output[..x64_img.image_byte_length];
     require_ok(checked_word(x64_bytes, 0x120u64) != 0u32 && checked_word(x64_bytes, 0x124u64) == 12u32);
-    let x64_dec: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let x64_dec: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         x64_bytes,
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(x64_dec.status == |pe_ur|::PE_UW_OK && x64_dec.frame_count == 1u64 && x64_dec.saved_count == 1u64);
+    require_ok(x64_dec.status == |records|::PE_UW_OK && x64_dec.frame_count == 1u64 && x64_dec.saved_count == 1u64);
     require_ok(frames[0u64].frame_bytes == 8216u64);
-    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_X86_GPR && saved[0u64].reg_num == 3u8 && saved[0u64].offset == 8208u64);
+    require_ok(saved[0u64].reg_class == |records|::PE_REG_X86_GPR && saved[0u64].reg_num == 3u8 && saved[0u64].offset == 8208u64);
 }
 
 public machine test_live_emit_pipeline_pe_unwind_arm64(
@@ -8409,12 +8473,12 @@ public machine test_live_emit_pipeline_pe_unwind_arm64(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    mutable secs: [|pe_ur|::PeSectionSpan; 4];
-    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
-    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable secs: [|records|::PeSectionSpan; 4];
+    mutable frames: [|records|::PeFunctionFrame; 4];
+    mutable saved: [|records|::PeSavedRegister; 16];
     mutable epis: [u32; 8];
-    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
-    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    mutable child_x64: [|records|::X64SavedRegister; 8];
+    mutable epilogue_register_scratch: [|records|::PeSavedRegister; 8];
     bufs.bound.external_imports.count = 0u64;
     bufs.bound.external_imports.name_len = 0u64;
     // 2. Positive Windows ARM64: framed entry (16B, LR saved via STR at +8, non-pre-indexed).
@@ -8427,22 +8491,22 @@ public machine test_live_emit_pipeline_pe_unwind_arm64(
     require_ok(arm_img.admitted && arm_img.object_format == |target_profile_mod|::FMT_COFF && arm_img.image_byte_length <= bufs.image_output.length);
     let arm_bytes: @[u8] = @bufs.image_output[..arm_img.image_byte_length];
     require_ok(checked_word(arm_bytes, 0x120u64) != 0u32 && checked_word(arm_bytes, 0x124u64) == 8u32);
-    let arm_dec: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let arm_dec: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         arm_bytes,
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(arm_dec.status == |pe_ur|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64 && arm_dec.epilogue_count == 1u64);
+    require_ok(arm_dec.status == |records|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64 && arm_dec.epilogue_count == 1u64);
     require_ok(frames[0u64].frame_bytes == 16u64 && frames[0u64].epilogue_count == 1u64);
-    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 8u64);
-    let epi_off: u64 = epis[0u64] as u64;
-    require_ok(epi_off > 0u64 && (epi_off & 3u64) == 0u64 && epi_off <= arm_img.image_byte_length && arm_img.text_file_offset <= arm_img.image_byte_length - epi_off);
+    require_ok(saved[0u64].reg_class == |records|::PE_REG_AARCH64_X && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 8u64);
+    let epi_offset: u64 = epis[0u64] as u64;
+    require_ok(epi_offset > 0u64 && (epi_offset & 3u64) == 0u64 && epi_offset <= arm_img.image_byte_length && arm_img.text_file_offset <= arm_img.image_byte_length - epi_offset);
     // Epilogue starts directly at `ldr x30, [sp, #8]` (`0xf940_07fe`).
-    require_ok(checked_word(arm_bytes, arm_img.text_file_offset + epi_off) == 0xf940_07feu32);
+    require_ok(checked_word(arm_bytes, arm_img.text_file_offset + epi_offset) == 0xf940_07feu32);
 }
 
 public machine test_live_emit_pipeline_pe_unwind_frameless_twin(
@@ -8470,12 +8534,12 @@ public machine test_live_emit_a64_zero_store_pair_and_redundant_fold(
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // movz w8, #0; str x8, [x1, #0]; str x8, [x1, #8]; str wzr, [x1, #0]; movz x8, #1
     // -> stp xzr, xzr, [x1, #0]; movz x8, #1 (20 B -> 8 B live).
-    let z1: u64 = |text|::append_u32_le_text(0x5280_0008u32, 0u64, code);
-    let z2: u64 = |text|::append_u32_le_text(0xf900_0028u32, z1, code);
-    let z3: u64 = |text|::append_u32_le_text(0xf900_0428u32, z2, code);
-    let z4: u64 = |text|::append_u32_le_text(0xb900_003fu32, z3, code);
-    let z5: u64 = |text|::append_u32_le_text(0xd280_0028u32, z4, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, z5) == 8u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x5280_0008u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf900_0028u32, write_position_1, code);
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf900_0428u32, write_position_2, code);
+    let write_position_4: u64 = |text|::append_u32_le_text(0xb900_003fu32, write_position_3, code);
+    let write_position_5: u64 = |text|::append_u32_le_text(0xd280_0028u32, write_position_4, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_5) == 8u64);
     require_ok(checked_word(@code[..], 0u64) == 0xa900_7c3fu32);
     require_ok(checked_word(@code[..], 4u64) == 0xd280_0028u32);
 }
@@ -8488,9 +8552,9 @@ public machine test_live_emit_a64_zero_store_keeps_live_reg(
 {
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // x8 live at block exit (no overwrite) -> untouched (8 B).
-    let zn1: u64 = |text|::append_u32_le_text(0x5280_0008u32, 0u64, code);
-    let zn2: u64 = |text|::append_u32_le_text(0xf900_0028u32, zn1, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, zn2) == 8u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x5280_0008u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf900_0028u32, write_position_1, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_2) == 8u64);
     require_ok(checked_word(@code[..], 0u64) == 0x5280_0008u32);
 }
 
@@ -8502,9 +8566,9 @@ public machine test_live_emit_a64_add_memory_offset_fold(
 {
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // add x8, x1, #16; ldr x8, [x8, #0] -> ldr x8, [x1, #16] (8 B -> 4 B).
-    let a1: u64 = |text|::append_u32_le_text(0x9100_4028u32, 0u64, code);
-    let a2: u64 = |text|::append_u32_le_text(0xf940_0108u32, a1, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, a2) == 4u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x9100_4028u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf940_0108u32, write_position_1, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_2) == 4u64);
     require_ok(checked_word(@code[..], 0u64) == 0xf940_0828u32);
 }
 
@@ -8516,9 +8580,9 @@ public machine test_live_emit_a64_add_memory_offset_keeps_live_reg(
 {
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // x8 still live at block exit after ldr x0, [x8, #0] -> untouched (8 B).
-    let an1: u64 = |text|::append_u32_le_text(0x9100_4028u32, 0u64, code);
-    let an2: u64 = |text|::append_u32_le_text(0xf940_0100u32, an1, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, an2) == 8u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x9100_4028u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf940_0100u32, write_position_1, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_2) == 8u64);
     require_ok(checked_word(@code[..], 0u64) == 0x9100_4028u32);
 }
 
@@ -8530,10 +8594,10 @@ public machine test_live_emit_a64_address_anchor_dedup(
 {
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // Duplicate add x8, sp, #16 elided (12 B -> 8 B).
-    let r1: u64 = |text|::append_u32_le_text(0x9100_43e8u32, 0u64, code);
-    let r2: u64 = |text|::append_u32_le_text(0x9100_43e8u32, r1, code);
-    let r3: u64 = |text|::append_u32_le_text(0xf900_0100u32, r2, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, r3) == 8u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x9100_43e8u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0x9100_43e8u32, write_position_1, code);
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf900_0100u32, write_position_2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_3) == 8u64);
     require_ok(checked_word(@code[..], 0u64) == 0x9100_43e8u32);
     require_ok(checked_word(@code[..], 4u64) == 0xf900_0100u32);
 }
@@ -8548,12 +8612,12 @@ public machine test_live_emit_a64_anchor_invalidates_stale_root(
     // x10 rooted at x9 must NOT be elided after try_other_anchor rewrites
     // `add x9, x19, #28672; ldr x9, [x9, #4104]` to `ldr x9, [x8, #8]`
     // (total 32776 > 32760 so fold_add_memory_offsets leaves it for fold_address_anchors).
-    let s1: u64 = |text|::append_u32_le_text(0x9100_412au32, 0u64, code); // add x10, x9, #16
-    let s2: u64 = |text|::append_u32_le_text(0x9140_2268u32, s1, code); // add x8, x19, #8, lsl #12 (32768)
-    let s3: u64 = |text|::append_u32_le_text(0x9140_1e69u32, s2, code); // add x9, x19, #7, lsl #12 (28672)
-    let s4: u64 = |text|::append_u32_le_text(0xf948_0529u32, s3, code); // ldr x9, [x9, #4104]
-    let s5: u64 = |text|::append_u32_le_text(0x9100_412au32, s4, code); // add x10, x9, #16 (must remain!)
-    let s_after: u64 = |hosted|::optimize_a64_block_text(code, 0u64, s5);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x9100_412au32, 0u64, code); // add x10, x9, #16
+    let write_position_2: u64 = |text|::append_u32_le_text(0x9140_2268u32, write_position_1, code); // add x8, x19, #8, lsl #12 (32768)
+    let write_position_3: u64 = |text|::append_u32_le_text(0x9140_1e69u32, write_position_2, code); // add x9, x19, #7, lsl #12 (28672)
+    let write_position_4: u64 = |text|::append_u32_le_text(0xf948_0529u32, write_position_3, code); // ldr x9, [x9, #4104]
+    let write_position_5: u64 = |text|::append_u32_le_text(0x9100_412au32, write_position_4, code); // add x10, x9, #16 (must remain!)
+    let s_after: u64 = |hosted|::optimize_a64_block_text(code, 0u64, write_position_5);
     require_ok(s_after == 16u64);
     require_ok(checked_word(@code[..], 8u64) == 0xf940_0509u32); // ldr x9, [x8, #8]
     require_ok(checked_word(@code[..], 12u64) == 0x9100_412au32);
@@ -8568,11 +8632,11 @@ public machine test_live_emit_a64_anchor_refuses_base_value_store(
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // Even when x9 is overwritten immediately afterward, `str x9, [x9, #4104]`
     // stores the value of x9 itself, so `add x9, x19, #28672` must NOT be elided.
-    let b1: u64 = |text|::append_u32_le_text(0x9140_2268u32, 0u64, code); // add x8, x19, #8, lsl #12 (32768)
-    let b2: u64 = |text|::append_u32_le_text(0x9140_1e69u32, b1, code); // add x9, x19, #7, lsl #12 (28672)
-    let b3: u64 = |text|::append_u32_le_text(0xf908_0529u32, b2, code); // str x9, [x9, #4104]
-    let b4: u64 = |text|::append_u32_le_text(0xd280_0029u32, b3, code); // movz x9, #1
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, b4) == 16u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x9140_2268u32, 0u64, code); // add x8, x19, #8, lsl #12 (32768)
+    let write_position_2: u64 = |text|::append_u32_le_text(0x9140_1e69u32, write_position_1, code); // add x9, x19, #7, lsl #12 (28672)
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf908_0529u32, write_position_2, code); // str x9, [x9, #4104]
+    let write_position_4: u64 = |text|::append_u32_le_text(0xd280_0029u32, write_position_3, code); // movz x9, #1
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_4) == 16u64);
     require_ok(checked_word(@code[..], 4u64) == 0x9140_1e69u32);
     require_ok(checked_word(@code[..], 8u64) == 0xf908_0529u32);
 }
@@ -8586,10 +8650,10 @@ public machine test_live_emit_a64_q_copy_direct_fmov_fold(
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // str q0, [x1, #0]; ldr x2, [x1, #0]; ldr x3, [x1, #8]
     // -> str q0, [x1, #0]; fmov x2, d0; mov x3, v0.d[1].
-    let q1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
-    let q2: u64 = |text|::append_u32_le_text(0xf940_0022u32, q1, code);
-    let q3: u64 = |text|::append_u32_le_text(0xf940_0423u32, q2, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf940_0022u32, write_position_1, code);
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf940_0423u32, write_position_2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_3) == 12u64);
     require_ok(checked_word(@code[..], 0u64) == 0x3d80_0020u32);
     require_ok(checked_word(@code[..], 4u64) == 0x9e66_0002u32);
     require_ok(checked_word(@code[..], 8u64) == 0x4e18_3c03u32);
@@ -8604,10 +8668,10 @@ public machine test_live_emit_a64_q_copy_disjoint_load_forward(
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // ldr q0, [x1, #0]; str q0, [x1, #16]; ldr x2, [x1, #16]
     // -> ldr q0, [x1, #0]; str q0, [x1, #16]; ldr x2, [x1, #0].
-    let q1: u64 = |text|::append_u32_le_text(0x3dc0_0020u32, 0u64, code);
-    let q2: u64 = |text|::append_u32_le_text(0x3d80_0420u32, q1, code);
-    let q3: u64 = |text|::append_u32_le_text(0xf940_0822u32, q2, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x3dc0_0020u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0x3d80_0420u32, write_position_1, code);
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf940_0822u32, write_position_2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_3) == 12u64);
     require_ok(checked_word(@code[..], 8u64) == 0xf940_0022u32);
 }
 
@@ -8620,10 +8684,10 @@ public machine test_live_emit_a64_q_copy_refuses_aliasing_store(
     let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
     // str q0, [x1, #0]; str x5, [x4, #0]; ldr x2, [x1, #0]
     // Unknown cross-base store invalidates pending q-store -> load stays untouched.
-    let q1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
-    let q2: u64 = |text|::append_u32_le_text(0xf900_0085u32, q1, code);
-    let q3: u64 = |text|::append_u32_le_text(0xf940_0022u32, q2, code);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    let write_position_1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
+    let write_position_2: u64 = |text|::append_u32_le_text(0xf900_0085u32, write_position_1, code);
+    let write_position_3: u64 = |text|::append_u32_le_text(0xf940_0022u32, write_position_2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, write_position_3) == 12u64);
     require_ok(checked_word(@code[..], 8u64) == 0xf940_0022u32);
 }
 
@@ -8633,12 +8697,12 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_large_frame(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    mutable secs: [|pe_ur|::PeSectionSpan; 4];
-    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
-    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable secs: [|records|::PeSectionSpan; 4];
+    mutable frames: [|records|::PeFunctionFrame; 4];
+    mutable saved: [|records|::PeSavedRegister; 16];
     mutable epis: [u32; 8];
-    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
-    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    mutable child_x64: [|records|::X64SavedRegister; 8];
+    mutable epilogue_register_scratch: [|records|::PeSavedRegister; 8];
     bufs.bound.external_imports.count = 0u64;
     bufs.bound.external_imports.name_len = 0u64;
 
@@ -8652,19 +8716,19 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_large_frame(
     let img_528: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
     require_ok(img_528.admitted && img_528.image_byte_length <= bufs.image_output.length);
     let bytes_528: @[u8] = @bufs.image_output[..img_528.image_byte_length];
-    let dec_528: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let dec_528: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         bytes_528,
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(dec_528.status == |pe_ur|::PE_UW_OK && dec_528.frame_count == 1u64 && dec_528.saved_count == 2u64 && dec_528.epilogue_count == 1u64);
+    require_ok(dec_528.status == |records|::PE_UW_OK && dec_528.frame_count == 1u64 && dec_528.saved_count == 2u64 && dec_528.epilogue_count == 1u64);
     require_ok(frames[0u64].frame_bytes == 528u64 && frames[0u64].epilogue_count == 1u64);
-    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 512u64);
-    require_ok(saved[1u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 520u64);
+    require_ok(saved[0u64].reg_class == |records|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 512u64);
+    require_ok(saved[1u64].reg_class == |records|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 520u64);
     let epi_528: u64 = epis[0u64] as u64;
     require_ok(epi_528 > 0u64 && (epi_528 & 3u64) == 0u64 && epi_528 <= img_528.image_byte_length && img_528.text_file_offset <= img_528.image_byte_length - epi_528);
     // Epilogue: `add sp, sp, #512` (0x9108_03ff).
@@ -8676,29 +8740,29 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_large_frame(
     let img_4240: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
     require_ok(img_4240.admitted && img_4240.image_byte_length <= bufs.image_output.length);
     let bytes_4240: @[u8] = @bufs.image_output[..img_4240.image_byte_length];
-    let dec_4240: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let dec_4240: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         bytes_4240,
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(dec_4240.status == |pe_ur|::PE_UW_OK && dec_4240.frame_count == 1u64 && dec_4240.saved_count == 2u64 && dec_4240.epilogue_count == 1u64);
+    require_ok(dec_4240.status == |records|::PE_UW_OK && dec_4240.frame_count == 1u64 && dec_4240.saved_count == 2u64 && dec_4240.epilogue_count == 1u64);
     require_ok(frames[0u64].frame_bytes == 4240u64 && frames[0u64].epilogue_count == 1u64);
-    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 4224u64);
-    require_ok(saved[1u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 4232u64);
+    require_ok(saved[0u64].reg_class == |records|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 4224u64);
+    require_ok(saved[1u64].reg_class == |records|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 4232u64);
     let epi_4240: u64 = epis[0u64] as u64;
     require_ok(epi_4240 > 0u64 && (epi_4240 & 3u64) == 0u64 && epi_4240 <= img_4240.image_byte_length && img_4240.text_file_offset <= img_4240.image_byte_length - epi_4240);
-    let epi_pos: u64 = img_4240.text_file_offset + epi_4240;
-    require_ok(img_4240.image_byte_length >= 20u64 && epi_pos <= img_4240.image_byte_length - 20u64);
+    let epi_position: u64 = img_4240.text_file_offset + epi_4240;
+    require_ok(img_4240.image_byte_length >= 20u64 && epi_position <= img_4240.image_byte_length - 20u64);
     // Epilogue: `add sp, #4096; add sp, #128; ldr x30, [sp, #8]; ldr x19, [sp, #0]; add sp, #16`.
-    require_ok(checked_word(bytes_4240, epi_pos) == 0x9140_07ffu32);
-    require_ok(checked_word(bytes_4240, epi_pos + 4u64) == 0x9102_03ffu32);
-    require_ok(checked_word(bytes_4240, epi_pos + 8u64) == 0xf940_07feu32);
-    require_ok(checked_word(bytes_4240, epi_pos + 12u64) == 0xf940_03f3u32);
-    require_ok(checked_word(bytes_4240, epi_pos + 16u64) == 0x9100_43ffu32);
+    require_ok(checked_word(bytes_4240, epi_position) == 0x9140_07ffu32);
+    require_ok(checked_word(bytes_4240, epi_position + 4u64) == 0x9102_03ffu32);
+    require_ok(checked_word(bytes_4240, epi_position + 8u64) == 0xf940_07feu32);
+    require_ok(checked_word(bytes_4240, epi_position + 12u64) == 0xf940_03f3u32);
+    require_ok(checked_word(bytes_4240, epi_position + 16u64) == 0x9100_43ffu32);
 
     // 3. Odd saved-reg boundary (`saved_count = 1`: X30, `spill_slot_count = 65`, `frame_bytes = 528`):
     //    X30 sits at offset 520 (above highest spill slot 65 at offset 512..519).
@@ -8707,16 +8771,16 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_large_frame(
     bufs.bf_functions[0].callee_saved_mask = 0u32;
     let img_odd: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
     require_ok(img_odd.admitted && img_odd.image_byte_length <= bufs.image_output.length);
-    let dec_odd: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let dec_odd: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         @bufs.image_output[..img_odd.image_byte_length],
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(dec_odd.status == |pe_ur|::PE_UW_OK && dec_odd.frame_count == 1u64 && dec_odd.saved_count == 1u64);
+    require_ok(dec_odd.status == |records|::PE_UW_OK && dec_odd.frame_count == 1u64 && dec_odd.saved_count == 1u64);
     require_ok(frames[0u64].frame_bytes == 528u64 && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 520u64);
 }
 
@@ -8726,12 +8790,12 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_boundary_and_linux_twin(
     satisfies EmitPipelineTests::run
     crashes? Trap
 {
-    mutable secs: [|pe_ur|::PeSectionSpan; 4];
-    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
-    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable secs: [|records|::PeSectionSpan; 4];
+    mutable frames: [|records|::PeFunctionFrame; 4];
+    mutable saved: [|records|::PeSavedRegister; 16];
     mutable epis: [u32; 8];
-    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
-    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    mutable child_x64: [|records|::X64SavedRegister; 8];
+    mutable epilogue_register_scratch: [|records|::PeSavedRegister; 8];
     bufs.bound.external_imports.count = 0u64;
     bufs.bound.external_imports.name_len = 0u64;
     // 1. 512B Windows ARM64 boundary (highest save offset 504): stays on single-SP non-split path.
@@ -8743,16 +8807,16 @@ public machine test_live_emit_pipeline_pe_unwind_arm64_boundary_and_linux_twin(
     let img_512: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
     require_ok(img_512.admitted && img_512.image_byte_length <= bufs.image_output.length);
     let bytes_512: @[u8] = @bufs.image_output[..img_512.image_byte_length];
-    let dec_512: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+    let dec_512: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
         bytes_512,
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
         @mutable epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..]
+        @mutable epilogue_register_scratch[..]
     );
-    require_ok(dec_512.status == |pe_ur|::PE_UW_OK && frames[0u64].frame_bytes == 512u64 && dec_512.saved_count == 2u64);
+    require_ok(dec_512.status == |records|::PE_UW_OK && frames[0u64].frame_bytes == 512u64 && dec_512.saved_count == 2u64);
     require_ok(checked_word(bytes_512, img_512.text_file_offset) == 0xd108_03ffu32);
     let epi_512: u64 = epis[0u64] as u64;
     require_ok(epi_512 <= img_512.image_byte_length && img_512.text_file_offset <= img_512.image_byte_length - epi_512);

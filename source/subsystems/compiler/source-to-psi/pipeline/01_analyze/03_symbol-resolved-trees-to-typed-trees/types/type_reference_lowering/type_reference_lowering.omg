@@ -8,19 +8,24 @@
 // - `const_arguments.omg`: constant generic argument lowering.
 // - `type_reference_lowering_test.omg`: Psi + native verification suite.
 
-use alias_and_operand_unification.omg as aou;
-use arithmetic_and_constraint_subjects.omg as acs;
-use const_argument_normalization.omg as can;
-use const_arguments.omg as ca;
+use alias_and_operand_unification.omg;
+use arithmetic_and_constraint_subjects.omg;
+use const_argument_normalization.omg;
+use const_arguments.omg;
 
 // 1. alias_and_operand_unification.omg
 public machine trl_validate_type_alias_application_arguments(
     expected_type_count: u32,
     expected_lifetime_count: u32,
     actual_lifetime_count: u32,
-    argument_rows: @[|aou|::AliasArgumentCheckRow]
+    argument_rows: @[|alias_and_operand_unification|::AliasArgumentCheckRow]
 ) -> u32 {
-    |aou|::validate_type_alias_application_arguments(expected_type_count, expected_lifetime_count, actual_lifetime_count, argument_rows)
+    |alias_and_operand_unification|::validate_type_alias_application_arguments(
+        expected_type_count,
+        expected_lifetime_count,
+        actual_lifetime_count,
+        argument_rows
+    )
 }
 
 // 2. arithmetic_and_constraint_subjects.omg
@@ -28,59 +33,67 @@ public machine trl_classify_domain_constraint_subject(
     name_bytes: @[u8],
     argument_count: u32
 ) -> u32 {
-    |acs|::classify_domain_constraint_subject(name_bytes, argument_count)
+    |arithmetic_and_constraint_subjects|::classify_domain_constraint_subject(name_bytes, argument_count)
 }
 
 public machine trl_resolve_arithmetic_result_carrier_into(
-    type_nodes: @[|acs|::ArithmeticTypeNode],
-    constraint_nodes: @[|acs|::ArithmeticConstraintNode],
+    type_nodes: @[|arithmetic_and_constraint_subjects|::ArithmeticTypeNode],
+    constraint_nodes: @[|arithmetic_and_constraint_subjects|::ArithmeticConstraintNode],
     root_type_node: u32,
     cast_policy: u32,
-    visited: @mutable [|acs|::EpochSlot],
-    epoch_state: @mutable |acs|::EpochTable
-) -> |acs|::ArithmeticCarrierResolution {
-    |acs|::resolve_arithmetic_result_carrier_into(type_nodes, constraint_nodes, root_type_node, cast_policy, visited, epoch_state)
+    visited: @mutable [|arithmetic_and_constraint_subjects|::EpochSlot],
+    epoch_state: @mutable |arithmetic_and_constraint_subjects|::EpochTable
+) -> |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution {
+    |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier_into(
+        type_nodes,
+        constraint_nodes,
+        root_type_node,
+        cast_policy,
+        visited,
+        epoch_state
+    )
 }
 
 // 3. const_argument_normalization.omg
 public machine trl_plan_domain_index_normalization(
-    indices: @[|can|::IndexSlot],
+    indices: @[|const_argument_normalization|::IndexSlot],
     has_carrier_binding: bool8
-) -> |can|::DomainNormalizationPlan {
-    |can|::plan_domain_index_normalization(indices, has_carrier_binding)
+) -> |const_argument_normalization|::DomainNormalizationPlan {
+    |const_argument_normalization|::plan_domain_index_normalization(indices, has_carrier_binding)
 }
 
 public machine trl_plan_arity_mismatch_demand(
-    arguments: @[|can|::IndexSlot],
+    arguments: @[|const_argument_normalization|::IndexSlot],
     frontier: u32
-) -> |can|::ArityMismatchDemandPlan {
-    |can|::plan_arity_mismatch_demand(arguments, frontier)
+) -> |const_argument_normalization|::ArityMismatchDemandPlan {
+    |const_argument_normalization|::plan_arity_mismatch_demand(arguments, frontier)
 }
 
 public machine trl_dedup_deferred_holders(
     raw_holders: @[u32],
     unique_out: @mutable [u32]
-) -> |can|::HolderDedupSummary
-    requires raw_holders.length <= unique_out.length {
-    |can|::dedup_deferred_holders(raw_holders, unique_out)
+) -> |const_argument_normalization|::HolderDedupSummary
+    requires raw_holders.length <= unique_out.length
+{
+    |const_argument_normalization|::dedup_deferred_holders(raw_holders, unique_out)
 }
 
 public machine trl_classify_application_arg_storage(
     source_kind: u8
 ) -> u8 {
-    |can|::classify_application_arg_storage(source_kind)
+    |const_argument_normalization|::classify_application_arg_storage(source_kind)
 }
 
 public machine trl_should_enter_const_arg_normalization_loop(
     param_is_const_or_value: @[bool8],
     arg_count: u64
 ) -> bool8 {
-    |can|::should_enter_const_arg_normalization_loop(param_is_const_or_value, arg_count)
+    |const_argument_normalization|::should_enter_const_arg_normalization_loop(param_is_const_or_value, arg_count)
 }
 
 // 4. const_arguments.omg
 public machine trl_domain_constraint_has_const_argument(
     argument_node_kinds: @[u32]
 ) -> bool8 {
-    |ca|::domain_constraint_has_const_argument(argument_node_kinds)
+    |const_arguments|::domain_constraint_has_const_argument(argument_node_kinds)
 }

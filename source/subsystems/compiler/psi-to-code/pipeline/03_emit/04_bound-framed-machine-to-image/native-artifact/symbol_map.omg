@@ -479,11 +479,11 @@ machine write_single_row(
                 match step_tab_five.ok {
                     false -> capacity_error(),
                     true -> {
-                        let step_decl: WriteCursor = write_tsv_field(declaration_slice, output, step_tab_five.position);
-                        match step_decl.ok {
+                        let step_declaration: WriteCursor = write_tsv_field(declaration_slice, output, step_tab_five.position);
+                        match step_declaration.ok {
                             false -> capacity_error(),
                             true -> {
-                                let step_newline: WriteCursor = write_byte(output, step_decl.position, 10u8);
+                                let step_newline: WriteCursor = write_byte(output, step_declaration.position, 10u8);
                                 match step_newline.ok {
                                     false -> capacity_error(),
                                     true -> SymbolMapRenderResult {

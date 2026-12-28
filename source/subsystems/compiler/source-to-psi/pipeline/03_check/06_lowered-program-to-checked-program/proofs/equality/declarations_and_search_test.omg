@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Verification suite for Stage 06 mathematical equality declaration resolution,
 // refusal classification, discharge filters, bounded congruence/transitivity search,
 // ground completion, finite-sum equality rules, and product decomposition.
@@ -9,7 +9,7 @@ use declarations.omg as equality_core;
 use finite_sum.omg;
 use product_identity.omg as product_id;
 use search.omg;
-use equality.omg as eq_ep;
+use equality.omg;
 
 public trait DeclarationsAndSearchTests {
     machine run()
@@ -232,7 +232,7 @@ public machine test_declaration_table_gating_and_type_checks()
     let suppliers: [|equality_core|::SupplierId; 1] = [supplier_one];
     let dummy_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(0u64);
 
-    let op_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let operation_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_OPERATION,
         primary_id: 11u64,
         secondary_id: 0u64,
@@ -249,7 +249,7 @@ public machine test_declaration_table_gating_and_type_checks()
         false,
         @suppliers[..],
         1u64,
-        op_key,
+        operation_key,
         0u64
     );
     assert_true(inserted_first.error_code == |equality_core|::DECL_ERR_NONE);
@@ -264,7 +264,7 @@ public machine test_declaration_table_gating_and_type_checks()
         true,
         @suppliers[..],
         1u64,
-        op_key,
+        operation_key,
         0u64
     );
     assert_true(reused.error_code == |equality_core|::DECL_ERR_NONE);
@@ -279,13 +279,13 @@ public machine test_declaration_table_gating_and_type_checks()
         true,
         @suppliers[..],
         1u64,
-        op_key,
+        operation_key,
         1u64
     );
     assert_true(mismatched.error_code == |equality_core|::DECL_ERR_ENTRY_TYPE_MISMATCH);
 
     // With supplier table gating active, a new operation from a listed supplier is refused.
-    let unlisted_supplier_op: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let unlisted_supplier_operation: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_OPERATION,
         primary_id: 12u64,
         secondary_id: 0u64,
@@ -293,7 +293,7 @@ public machine test_declaration_table_gating_and_type_checks()
         supplier: supplier_one,
         carrier: dummy_carrier
     };
-    let blocked_op: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+    let blocked_operation: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
         @mutable nodes[..],
         3u64,
         @mutable entries[..],
@@ -301,10 +301,10 @@ public machine test_declaration_table_gating_and_type_checks()
         true,
         @suppliers[..],
         1u64,
-        unlisted_supplier_op,
+        unlisted_supplier_operation,
         0u64
     );
-    assert_true(blocked_op.error_code == |equality_core|::DECL_ERR_OPERATION_NOT_IN_TABLE);
+    assert_true(blocked_operation.error_code == |equality_core|::DECL_ERR_OPERATION_NOT_IN_TABLE);
 
     // An unlisted law is refused when supplier table gating is active.
     let unlisted_law: |equality_core|::NamedKey = |equality_core|::NamedKey {
@@ -329,7 +329,7 @@ public machine test_declaration_table_gating_and_type_checks()
     assert_true(blocked_law.error_code == |equality_core|::DECL_ERR_LAW_NOT_IN_TABLE);
 
     // An operation from an unlisted supplier is still allowed.
-    let foreign_op: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let foreign_operation: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_OPERATION,
         primary_id: 13u64,
         secondary_id: 0u64,
@@ -337,7 +337,7 @@ public machine test_declaration_table_gating_and_type_checks()
         supplier: supplier_other,
         carrier: dummy_carrier
     };
-    let allowed_op: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+    let allowed_operation: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
         @mutable nodes[..],
         3u64,
         @mutable entries[..],
@@ -345,11 +345,11 @@ public machine test_declaration_table_gating_and_type_checks()
         true,
         @suppliers[..],
         1u64,
-        foreign_op,
+        foreign_operation,
         0u64
     );
-    assert_true(allowed_op.error_code == |equality_core|::DECL_ERR_NONE);
-    assert_true(allowed_op.next_entry_count == 2u64);
+    assert_true(allowed_operation.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(allowed_operation.next_entry_count == 2u64);
 }
 
 public machine test_product_tuples_field_paths_and_cycles()
@@ -546,7 +546,7 @@ public machine test_law_citation_validation_and_identity_table_laws()
             resolved_term: 2u64
         }
     ];
-    mutable args_out: [u64; 4];
+    mutable arguments_output: [u64; 4];
     mutable bound_flags: [bool8; 4];
     let cited_ok: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
         @mutable nodes[..],
@@ -563,12 +563,12 @@ public machine test_law_citation_validation_and_identity_table_laws()
         @binders[..],
         2u64,
         0u64,
-        @mutable args_out[..],
+        @mutable arguments_output[..],
         @mutable bound_flags[..]
     );
     assert_true(cited_ok.error_code == |equality_core|::DECL_ERR_NONE);
     assert_true(cited_ok.argument_count == 2u64);
-    assert_true(args_out[0u64] == 1u64 && args_out[1u64] == 2u64);
+    assert_true(arguments_output[0u64] == 1u64 && arguments_output[1u64] == 2u64);
 
     // Reject changed endpoints.
     let bad_endpoints: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
@@ -586,7 +586,7 @@ public machine test_law_citation_validation_and_identity_table_laws()
         @binders[..],
         2u64,
         0u64,
-        @mutable args_out[..],
+        @mutable arguments_output[..],
         @mutable bound_flags[..]
     );
     assert_true(bad_endpoints.error_code == |equality_core|::DECL_ERR_CITATION_CHANGED_ENDPOINTS);
@@ -703,7 +703,7 @@ public machine test_discharge_filters_and_connected_scalar_closure()
     assert_true(!|equality_core|::is_callee_premise_fresh(false, true, true, true, false, true));
 
     // Copy/literal axiom admission: floats admitted unconditionally; integers require named values.
-    let float_val_left: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+    let float_value_left: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
         kind: |equality_core|::SCALAR_TERM_VALUE,
         term_id: 1u64,
         scalar_type: f64_type,
@@ -712,7 +712,7 @@ public machine test_discharge_filters_and_connected_scalar_closure()
         right_kind: 0u8,
         right_type: dummy_type
     };
-    let float_lit_right: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+    let float_literal_right: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
         kind: |equality_core|::SCALAR_TERM_FLOAT_LITERAL,
         term_id: 2u64,
         scalar_type: f64_type,
@@ -721,9 +721,9 @@ public machine test_discharge_filters_and_connected_scalar_closure()
         right_kind: 0u8,
         right_type: dummy_type
     };
-    assert_true(|equality_core|::should_admit_copy_axiom(float_val_left, float_lit_right, false, false));
+    assert_true(|equality_core|::should_admit_copy_axiom(float_value_left, float_literal_right, false, false));
 
-    let int_val_left: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+    let left_integer_value: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
         kind: |equality_core|::SCALAR_TERM_VALUE,
         term_id: 10u64,
         scalar_type: i32_type,
@@ -732,7 +732,7 @@ public machine test_discharge_filters_and_connected_scalar_closure()
         right_kind: 0u8,
         right_type: dummy_type
     };
-    let int_lit_right: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+    let right_integer_literal: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
         kind: |equality_core|::SCALAR_TERM_INTEGER_LITERAL,
         term_id: 20u64,
         scalar_type: i32_type,
@@ -741,8 +741,8 @@ public machine test_discharge_filters_and_connected_scalar_closure()
         right_kind: 0u8,
         right_type: dummy_type
     };
-    assert_true(!|equality_core|::should_admit_copy_axiom(int_val_left, int_lit_right, false, false));
-    assert_true(|equality_core|::should_admit_copy_axiom(int_val_left, int_lit_right, true, false));
+    assert_true(!|equality_core|::should_admit_copy_axiom(left_integer_value, right_integer_literal, false, false));
+    assert_true(|equality_core|::should_admit_copy_axiom(left_integer_value, right_integer_literal, true, false));
 
     // Connected scalar equality fixpoint: initial={10}; premise0 (10==20, realized); premise1 (20==30); premise2 (40==50 disconnected).
     let term_20: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
@@ -785,7 +785,7 @@ public machine test_discharge_filters_and_connected_scalar_closure()
         |equality_core|::ScalarEqualityPremise {
             row_id: 101u64,
             justification_kind: |equality_core|::JUSTIFICATION_CALLEE_GUARANTEE,
-            left: int_val_left,
+            left: left_integer_value,
             right: term_20
         },
         |equality_core|::ScalarEqualityPremise {
@@ -895,14 +895,14 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     ];
     let quantified: [|equality_core|::QuantifiedCitation; 1] = [|equality_core|::QuantifiedCitation { proof_handle: 0u64, domain_type: 5u64, codomain_is_pi: false, codomain_domain_type: |abstraction|::NO_TERM }];
 
-    match |dyn|::allocate_zeroed::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable instances: |dyn|::DynamicBuffer<u64> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable instances: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
 
-            let inst_res: |equality_core|::InstantiationResult = |search|::instantiate_quantified_citations(
+            let instruction_result: |equality_core|::InstantiationResult = |search|::instantiate_quantified_citations(
                 @mutable nodes[..],
                 rewritten.next_len,
                 @subterms[..],
@@ -911,12 +911,12 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
                 1u64,
                 @mutable instances
             );
-            assert_true(inst_res.count == 2u64);
-            let instances_out: @[u64] = |dyn|::as_slice::<u64>(@instances);
+            assert_true(instruction_result.count == 2u64);
+            let instances_out: @[u64] = |dynamic_buffer|::as_slice::<u64>(@instances);
             assert_true(instances_out.length >= 2u64);
             assert_true(|abstraction|::structurally_equal_shifted_with_scratch(
                 @nodes[..],
-                inst_res.next_node_count,
+                instruction_result.next_node_count,
                 instances_out[0u64],
                 3u64,
                 0u64,
@@ -924,13 +924,13 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
             ));
             assert_true(|abstraction|::structurally_equal_shifted_with_scratch(
                 @nodes[..],
-                inst_res.next_node_count,
+                instruction_result.next_node_count,
                 instances_out[1u64],
                 4u64,
                 0u64,
                 @mutable eq_stack[..]
             ));
-            |dyn|::release::<u64>(move instances);
+            |dynamic_buffer|::release::<u64>(move instances);
         }
     };
 }
@@ -1140,7 +1140,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
                     nodes[bridge_base + 1u64] = make_constant_node(|equality_core|::BUILTIN_TWO_ZERO);
                     nodes[bridge_base + 2u64] = make_apply_node(bridge_base, 1u64);
                     nodes[bridge_base + 3u64] = make_apply_node(bridge_base + 2u64, 2u64);
-                    let cmp_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: bridge_base + 3u64, to_term: bridge_base + 1u64, proof_id: 99u64 }];
+                    let comparison_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: bridge_base + 3u64, to_term: bridge_base + 1u64, proof_id: 99u64 }];
                     let comparisons: [|equality_core|::IntegerComparisonSpec; 1] = [|equality_core|::IntegerComparisonSpec { integer_type: make_int_scalar(true, 64u64, false), left_term: 1u64, right_term: 2u64, applied_term: bridge_base + 3u64 }];
                     mutable bridged_out: [|equality_core|::EqualityRule; 8];
                     let bridged: |equality_core|::IntegerBridgeResult = |search|::collect_integer_bridge_rules(
@@ -1151,7 +1151,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
                         bridge_base,
                         @comparisons[..],
                         1u64,
-                        @cmp_citations[..],
+                        @comparison_citations[..],
                         1u64,
                         @mutable bridged_out[..]
                     );
@@ -1468,7 +1468,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
 
     // 2. Irrelevant distribution (outer_op = unused_op = 7) is skipped cleanly and returns NO_PROOF.
     let dist_unused: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 7u64, inner_op: 0u64, from_left: true, product_first: true }];
-    let skipped_res: |equality_core|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+    let skipped_result: |equality_core|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
         @mutable nodes[..],
         over_budget.next_node_count,
         0u64,
@@ -1487,7 +1487,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
         @mutable one_way_scratch[..],
         @mutable dirs_scratch[..]
     );
-    assert_true(skipped_res.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+    assert_true(skipped_result.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
 }
 
 public machine test_named_entry_bucket_index_lookup_and_collisions()
@@ -1496,7 +1496,7 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
 {
     let empty_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(false, 64u64, false));
     let no_supplier: |equality_core|::SupplierId = |equality_core|::SupplierId { has_supplier: false, arena_index: 0u64, generation: 0u64 };
-    let key0: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let first_named_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_LAW,
         primary_id: 10u64,
         secondary_id: 1u64,
@@ -1504,7 +1504,7 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
         supplier: no_supplier,
         carrier: empty_carrier
     };
-    let key1: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let second_named_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_LAW,
         primary_id: 20u64,
         secondary_id: 2u64,
@@ -1512,7 +1512,7 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
         supplier: no_supplier,
         carrier: empty_carrier
     };
-    let key2: |equality_core|::NamedKey = |equality_core|::NamedKey {
+    let third_named_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
         kind: |equality_core|::NAMED_LAW,
         primary_id: 30u64,
         secondary_id: 3u64,
@@ -1530,19 +1530,19 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
     };
     let entries: [|equality_core|::DeclarationEntry; 3] = [
         |equality_core|::DeclarationEntry {
-            key: key0,
+            key: first_named_key,
             term_handle: 100u64,
             type_handle: 1u64,
             declaration_index: 0u64
         },
         |equality_core|::DeclarationEntry {
-            key: key1,
+            key: second_named_key,
             term_handle: 101u64,
             type_handle: 1u64,
             declaration_index: 1u64
         },
         |equality_core|::DeclarationEntry {
-            key: key2,
+            key: third_named_key,
             term_handle: 102u64,
             type_handle: 1u64,
             declaration_index: 2u64
@@ -1562,14 +1562,14 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
 
     // Force wrap-around collision at bucket 7 for key0 and key1; use real FNV hash for key2.
     let colliding_hash: u64 = 15u64;
-    let hash2: u64 = |equality_core|::hash_named_key(key2);
+    let hash2: u64 = |equality_core|::hash_named_key(third_named_key);
     assert_true(|equality_core|::insert_declaration_entry_bucket(0u64, colliding_hash, @mutable buckets[..], @mutable hashes[..]));
     assert_true(|equality_core|::insert_declaration_entry_bucket(1u64, colliding_hash, @mutable buckets[..], @mutable hashes[..]));
     assert_true(|equality_core|::insert_declaration_entry_bucket(2u64, hash2, @mutable buckets[..], @mutable hashes[..]));
 
-    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key0, colliding_hash) == 0u64);
-    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key1, colliding_hash) == 1u64);
-    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key2, hash2) == 2u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], first_named_key, colliding_hash) == 0u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], second_named_key, colliding_hash) == 1u64);
+    assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], third_named_key, hash2) == 2u64);
     assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], missing_key, colliding_hash) == |equality_core|::NO_INDEX);
 }
 
@@ -1588,8 +1588,8 @@ machine insert_reverse_record_decls_step(
         true -> true,
         false -> {
             let record_id: u64 = base_record_id + remaining;
-            let ok: bool8 = |equality_core|::record_declaration_insert(table, entries, slots, record_id, record_id * 10u64);
-            match ok {
+            let record_declaration_insert_succeeded: bool8 = |equality_core|::record_declaration_insert(table, entries, slots, record_id, record_id * 10u64);
+            match record_declaration_insert_succeeded {
                 false -> false,
                 true -> insert_reverse_record_decls_step(remaining - 1u64, base_record_id, table, entries, slots)
             }
@@ -1621,8 +1621,13 @@ machine verify_record_decls_step(
                         false -> record_id * 10u64
                     }
             };
-            let hit: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(table, entries, slots, record_id);
-            match hit.found && hit.declaration_handle == expected {
+            let record_declaration_lookup: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(
+                table,
+                entries,
+                slots,
+                record_id
+            );
+            match record_declaration_lookup.found && record_declaration_lookup.declaration_handle == expected {
                 false -> false,
                 true -> verify_record_decls_step(record_id, limit, table, entries, slots)
             }
@@ -1743,13 +1748,18 @@ public machine test_record_declaration_table_inline_overwrite_and_spill()
     assert_true(|equality_core|::record_declaration_insert(@mutable table, @mutable entries[..], @mutable slots[..], 20u64, 2020u64));
     assert_true(table.entry_count == 24u64);
 
-    let snap: |equality_core|::RecordDeclarationTableState = |equality_core|::RecordDeclarationTableState {
+    let record_declaration_table_state: |equality_core|::RecordDeclarationTableState = |equality_core|::RecordDeclarationTableState {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots
     };
-    assert_true(verify_record_decls_step(0u64, 24u64, snap, @entries[..], @slots[..]));
+    assert_true(verify_record_decls_step(0u64, 24u64, record_declaration_table_state, @entries[..], @slots[..]));
 
-    let missing: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(snap, @entries[..], @slots[..], 999u64);
+    let missing: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(
+        record_declaration_table_state,
+        @entries[..],
+        @slots[..],
+        999u64
+    );
     assert_true(!missing.found);
 }
 
@@ -1824,7 +1834,7 @@ machine init_scalar_chain_premises_step(
     match index == count {
         true -> {},
         false -> {
-            let lhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+            let left_operand: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
                 kind: |equality_core|::SCALAR_TERM_VALUE,
                 term_id: 1000u64 + index,
                 scalar_type: scalar_type,
@@ -1833,7 +1843,7 @@ machine init_scalar_chain_premises_step(
                 right_kind: 0u8,
                 right_type: dummy_type
             };
-            let rhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+            let second_scalar_term_summary: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
                 kind: |equality_core|::SCALAR_TERM_VALUE,
                 term_id: 1001u64 + index,
                 scalar_type: scalar_type,
@@ -1845,8 +1855,8 @@ machine init_scalar_chain_premises_step(
             premises[index] = |equality_core|::ScalarEqualityPremise {
                 row_id: 200u64 + index,
                 justification_kind: |equality_core|::JUSTIFICATION_ENTRY_REQUIREMENT,
-                left: lhs,
-                right: rhs
+                left: left_operand,
+                right: second_scalar_term_summary
             };
             init_scalar_chain_premises_step(premises, scalar_type, dummy_type, count, index + 1u64)
         }
@@ -1891,10 +1901,10 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable actual_vals: [|equality_core|::ClauseValueSpec; 40];
     init_many_binders_step(@mutable binders[..], @mutable orig_vals[..], @mutable actual_vals[..], struct_carrier, 40u64, 0u64);
 
-    mutable args_out: [u64; 40];
+    mutable arguments_output: [u64; 40];
     mutable bound_flags: [bool8; 40];
     fill_bool_flags_step(@mutable bound_flags[..], true, 0u64);
-    let cited_40: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
+    let cited_40: |equality_core|::LawCitationResult = |equality|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
         2u64,
         true,
@@ -1909,7 +1919,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         @binders[..],
         40u64,
         0u64,
-        @mutable args_out[..],
+        @mutable arguments_output[..],
         @mutable bound_flags[..]
     );
     assert_true(cited_40.error_code == |equality_core|::DECL_ERR_NONE);
@@ -1917,7 +1927,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 
     // Fail-closed negative twin: undersized 32-slot bound_flags rejects 40 binders.
     mutable small_bound_flags: [bool8; 32];
-    let cited_overflow: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
+    let cited_overflow: |equality_core|::LawCitationResult = |equality|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
         2u64,
         true,
@@ -1932,7 +1942,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         @binders[..],
         40u64,
         0u64,
-        @mutable args_out[..],
+        @mutable arguments_output[..],
         @mutable small_bound_flags[..]
     );
     assert_true(cited_overflow.error_code == |equality_core|::DECL_ERR_SIGNATURE_OVERFLOW);
@@ -1947,7 +1957,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable admitted: [u64; 80];
     mutable used_flags: [bool8; 70];
     fill_bool_flags_step(@mutable used_flags[..], true, 0u64);
-    let closed_70: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
+    let closed_70: |equality_core|::ScalarClosureResult = |equality|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
         70u64,
         @mutable connected[..],
@@ -1960,7 +1970,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 
     // Fail-closed negative twin: undersized 64-slot used_flags admits 0 premises for 70-premise input.
     mutable small_used_flags: [bool8; 64];
-    let closed_small: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
+    let closed_small: |equality_core|::ScalarClosureResult = |equality|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
         70u64,
         @mutable connected[..],
@@ -1977,9 +1987,9 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     rw_nodes[1u64] = make_constant_node(2u64);
     rw_nodes[2u64] = make_constant_node(3u64);
     mutable order_stack: [|equality_core|::OrderPair; 80];
-    assert_true(|eq_ep|::equality_compare_term_order_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |equality_core|::ORDER_LESS);
-    assert_true(|eq_ep|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
-    assert_true(!|eq_ep|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
+    assert_true(|equality|::equality_compare_term_order_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |equality_core|::ORDER_LESS);
+    assert_true(|equality|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
+    assert_true(!|equality|::equality_is_larger_term_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
 
     // Build a 10-deep right-apply chain for find_first_rewrite_slice (rule: const(2) -> const(3)).
     mutable short_slots: [u8; 10];
@@ -1993,7 +2003,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     };
     mutable matched_slots: [u8; 16];
     mutable walk_stack: [|equality_core|::RewriteWalkFrame; 80];
-    let rw_hit: |equality_core|::RewriteMatch = |eq_ep|::equality_find_first_rewrite_slice(
+    let rw_hit: |equality_core|::RewriteMatch = |equality|::equality_find_first_rewrite_slice(
         @rw_nodes[..],
         13u64,
         @rules[..],
@@ -2008,7 +2018,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable deep_slots: [u8; 36];
     let root_36: u64 = build_right_apply_chain_step(@mutable rw_nodes[..], 13u64, 0u64, 1u64, @mutable deep_slots[..], 36u64, 0u64);
     mutable path_40: [|equality_core|::SurroundingFrame; 40];
-    let rewritten_36: |abstraction|::ArenaWriteResult = |eq_ep|::equality_apply_slot_rewrite_slice(
+    let rewritten_36: |abstraction|::ArenaWriteResult = |equality|::equality_apply_slot_rewrite_slice(
         @mutable rw_nodes[..],
         49u64,
         root_36,
@@ -2022,7 +2032,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 
     // Fail-closed negative twin: undersized 32-slot path slice rejects 36-deep rewrite path.
     mutable path_32: [|equality_core|::SurroundingFrame; 32];
-    let rewritten_short_fail: |abstraction|::ArenaWriteResult = |eq_ep|::equality_apply_slot_rewrite_slice(
+    let rewritten_short_fail: |abstraction|::ArenaWriteResult = |equality|::equality_apply_slot_rewrite_slice(
         @mutable rw_nodes[..],
         49u64,
         root_36,
@@ -2141,7 +2151,7 @@ public machine test_unbounded_slice_search_equality()
     mutable path: [|equality_core|::SurroundingFrame; 32];
     mutable operands_buffer: [u64; 32];
 
-    let searched_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_search_equality_bounded_slice(
+    let searched_70: |equality_core|::EqualitySearchResult = |equality|::equality_search_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2165,7 +2175,7 @@ public machine test_unbounded_slice_search_equality()
 
     // Fail-closed negative twins: waiting slice of length 1 (< 2) and legacy 64-rule cap return NO_PROOF.
     mutable tiny_waiting: [|equality_core|::WaitingEntry; 1];
-    let searched_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_search_equality_bounded_slice(
+    let searched_fail: |equality_core|::EqualitySearchResult = |equality|::equality_search_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2188,7 +2198,7 @@ public machine test_unbounded_slice_search_equality()
     assert_true(searched_fail.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
 
     mutable small_usable: [|equality_core|::EqualityRule; 64];
-    let searched_small_usable: |equality_core|::EqualitySearchResult = |eq_ep|::equality_search_equality_bounded_slice(
+    let searched_small_usable: |equality_core|::EqualitySearchResult = |equality|::equality_search_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2227,7 +2237,7 @@ public machine test_unbounded_slice_settle_and_completion()
     mutable order_stack: [|equality_core|::OrderPair; 32];
     mutable operands_buffer: [u64; 32];
 
-    let settled_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_settle_term_with_rules_slice(
+    let settled_70: |equality_core|::EqualitySearchResult = |equality|::equality_settle_term_with_rules_slice(
         @mutable nodes[..],
         71u64,
         @chain_rules[..],
@@ -2247,7 +2257,7 @@ public machine test_unbounded_slice_settle_and_completion()
 
     mutable kb_queue: [|equality_core|::EqualityRule; 160];
     mutable kb_rules: [|equality_core|::EqualityRule; 80];
-    let completed_70: |equality_core|::EqualitySearchResult = |eq_ep|::equality_complete_equality_bounded_slice(
+    let completed_70: |equality_core|::EqualitySearchResult = |equality|::equality_complete_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2270,7 +2280,7 @@ public machine test_unbounded_slice_settle_and_completion()
 
     // Fail-closed negative twin: undersized queue (60 < 70) returns SEARCH_STATUS_NO_PROOF instead of dropping rules.
     mutable small_queue: [|equality_core|::EqualityRule; 60];
-    let completed_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_complete_equality_bounded_slice(
+    let completed_fail: |equality_core|::EqualitySearchResult = |equality|::equality_complete_equality_bounded_slice(
         @mutable nodes[..],
         71u64,
         0u64,
@@ -2307,7 +2317,7 @@ public machine test_unbounded_slice_licensed_equality()
     mutable entries: [u64; 256];
     mutable one_way: [u64; 40];
     mutable dirs: [u64; 40];
-    let licensed_ok: |equality_core|::EqualitySearchResult = |eq_ep|::equality_prove_equality_licensed_slice(
+    let licensed_ok: |equality_core|::EqualitySearchResult = |equality|::equality_prove_equality_licensed_slice(
         @mutable nodes[..],
         4u64,
         0u64,
@@ -2329,7 +2339,7 @@ public machine test_unbounded_slice_licensed_equality()
     assert_true(licensed_ok.status == |equality_core|::SEARCH_STATUS_PROVED);
 
     mutable tiny_offsets: [u64; 1];
-    let licensed_fail: |equality_core|::EqualitySearchResult = |eq_ep|::equality_prove_equality_licensed_slice(
+    let licensed_fail: |equality_core|::EqualitySearchResult = |equality|::equality_prove_equality_licensed_slice(
         @mutable nodes[..],
         4u64,
         0u64,
@@ -2371,7 +2381,7 @@ public machine test_unbounded_slice_product_decomposition()
     mutable decomp_stack: [|equality_core|::ProductDecomposeFrame; 24];
     let outer_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(2000u64);
 
-    let decomp_18: |equality_core|::IdentityProveResult = |eq_ep|::equality_prove_identity_with_decomposition_slice(
+    let decomp_18: |equality_core|::IdentityProveResult = |equality|::equality_prove_identity_with_decomposition_slice(
         @mutable deep_nodes[..],
         2u64,
         outer_carrier,
@@ -2402,7 +2412,7 @@ public machine test_unbounded_slice_product_decomposition()
 
     // Negative twin: undersized 16-frame stack slice stops at depth 16 on the same 18-level product chain.
     mutable small_decomp_stack: [|equality_core|::ProductDecomposeFrame; 16];
-    let decomp_small_stack: |equality_core|::IdentityProveResult = |eq_ep|::equality_prove_identity_with_decomposition_slice(
+    let decomp_small_stack: |equality_core|::IdentityProveResult = |equality|::equality_prove_identity_with_decomposition_slice(
         @mutable deep_nodes[..],
         2u64,
         outer_carrier,
@@ -2441,12 +2451,12 @@ public machine test_quantified_instances_grow_and_check_the_last_domain()
     mutable subterms: [|equality_core|::TypedSubterm; 65];
     let citation: [|equality_core|::QuantifiedCitation; 1] = [|equality_core|::QuantifiedCitation { proof_handle: 0u64, domain_type: 0u64, codomain_is_pi: false, codomain_domain_type: |abstraction|::NO_TERM }];
 
-    match |dyn|::allocate_zeroed::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable instances: |dyn|::DynamicBuffer<u64> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable instances: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
             let accepted: |equality_core|::InstantiationResult = |search|::instantiate_quantified_citations(
                 @mutable nodes[..],
                 2u64,
@@ -2468,7 +2478,7 @@ public machine test_quantified_instances_grow_and_check_the_last_domain()
                 @mutable instances
             );
             assert_true(refused.count == 64u64);
-            |dyn|::release::<u64>(move instances);
+            |dynamic_buffer|::release::<u64>(move instances);
         }
     };
 }

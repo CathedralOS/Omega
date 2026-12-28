@@ -4,7 +4,7 @@
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public data SubjectFrame [copy] {
     cursor: |input|::ParserCursor;
@@ -14,7 +14,7 @@ public data SubjectFrame [copy] {
 
 public data SubjectStep [copy] {
     case Expression(frame: SubjectFrame, context: u8);
-    case Ready(captures: |rel|::PageHandleSpan, block_pos: u64);
+    case Ready(captures: |relocation|::PageHandleSpan, block_pos: u64);
     case ExpectedBlock;
     case ExpectedSubject(pos: u64);
     case ExpectedRightParen(pos: u64);
@@ -41,9 +41,9 @@ public machine begin_dispatch_subjects(
 public machine accept_dispatch_subject(
     stream: @|tokens|::CompactTokenStream,
     frame: SubjectFrame,
-    value: |rel|::PageHandle,
+    value: |relocation|::PageHandle,
     next_pos: u64,
-    pending: @mutable [|rel|::PageHandle],
+    pending: @mutable [|relocation|::PageHandle],
     captures: @mutable [|values|::MatchSubjectCapture],
     used: u32,
     generation: u32
@@ -54,7 +54,7 @@ public machine accept_dispatch_subject(
             SubjectStep::ExpectedSubject { pos: (frame.cursor.pos as u64) },
         !frame.list && next_pos != end -> SubjectStep::ExpectedSubject { pos: next_pos },
         !frame.list -> {
-            let single: [|rel|::PageHandle; 1] = [value];
+            let single: [|relocation|::PageHandle; 1] = [value];
             publish(@single[..], captures, used, generation, end)
         },
         frame.count >= pending.length -> SubjectStep::Full,
@@ -90,7 +90,7 @@ public machine accept_dispatch_subject(
 }
 
 machine publish(
-    subjects: @[|rel|::PageHandle],
+    subjects: @[|relocation|::PageHandle],
     captures: @mutable [|values|::MatchSubjectCapture],
     used: u32,
     generation: u32,

@@ -83,10 +83,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins(
 pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into(
     function: &SelectedFunction,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    out: &mut PtrOriginInfo,
+    pointer_origins: &mut PtrOriginInfo,
     scratch: &mut PtrOriginScratch,
 ) {
-    build_pointer_origins_with_publication_into(function, None, is_multi_def, out, scratch);
+    build_pointer_origins_with_publication_into(
+        function,
+        None,
+        is_multi_def,
+        pointer_origins,
+        scratch,
+    );
 }
 
 pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with_publication_into(
@@ -101,12 +107,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     scratch.stack_by_value_places.clear();
     scratch.abi_transport_zero_place.clear();
     scratch.incoming_addr_vregs.clear();
-    let param_access_by_place = &mut scratch.param_access_by_place;
+    let parameter_access_by_place = &mut scratch.param_access_by_place;
     let stack_by_value_places = &mut scratch.stack_by_value_places;
     if let Some(structural) = &function.structural {
         for parameter in structural.parameters.iter() {
-            if !param_access_by_place.contains_key(&parameter.semantic.place) {
-                param_access_by_place.insert(parameter.semantic.place, parameter.semantic.access);
+            if !parameter_access_by_place.contains_key(&parameter.semantic.place) {
+                parameter_access_by_place
+                    .insert(parameter.semantic.place, parameter.semantic.access);
             }
             if matches!(
                 parameter.target.placement.locations.first(),
@@ -116,16 +123,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
             }
         }
     }
-    for (_, params) in &function.structural_block_parameters {
-        for parameter in params.iter() {
-            if !param_access_by_place.contains_key(&parameter.place) {
-                param_access_by_place.insert(parameter.place, parameter.access);
+    for (_, parameters) in &function.structural_block_parameters {
+        for parameter in parameters.iter() {
+            if !parameter_access_by_place.contains_key(&parameter.place) {
+                parameter_access_by_place.insert(parameter.place, parameter.access);
             }
         }
     }
 
     let origins = &mut out.origins;
-    let param_root_vreg = &mut out.param_root_vreg;
+    let parameter_root_vreg = &mut out.param_root_vreg;
     let abi_transport_zero_place = &mut scratch.abi_transport_zero_place;
     let escaped_locals = &mut out.escaped_locals;
     let escaped_incoming = &mut out.escaped_incoming;
@@ -168,7 +175,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     for register in &function.virtual_registers {
         match register.origin {
             VirtualRegisterOrigin::StructuralParameter { place, .. } => {
-                if let Some(&access) = param_access_by_place.get(&place) {
+                if let Some(&access) = parameter_access_by_place.get(&place) {
                     if is_multi_def(register.id) {
                         mark_escaped(
                             LicmPtrRoot::StructuralParam { place, access },
@@ -183,8 +190,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                             register.id,
                             (LicmPtrRoot::StructuralParam { place, access }, 0),
                         );
-                        if !param_root_vreg.contains_key(&place) {
-                            param_root_vreg.insert(place, (register.id, None));
+                        if !parameter_root_vreg.contains_key(&place) {
+                            parameter_root_vreg.insert(place, (register.id, None));
                         }
                     }
                 }
@@ -215,7 +222,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     let literal_alignments = &mut out.literal_alignments;
     let mut literal_interner = cleanup::LiteralContentInterner::default();
     let incoming_addr_vregs = &mut scratch.incoming_addr_vregs;
-    let mut any_incoming_addr = false;
+    let mut any_incoming_address = false;
     let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -283,7 +290,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                                 && let Some(&place) =
                                     abi_transport_zero_place.get(dst_op.virtual_register.0)
                                 && stack_by_value_places.contains(&place)
-                                && let Some(&access) = param_access_by_place.get(&place)
+                                && let Some(&access) = parameter_access_by_place.get(&place)
                             {
                                 Some(LicmPtrRoot::StructuralParam { place, access })
                             } else {
@@ -326,7 +333,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                     }
                     if matches!(slot, FrameStorageSlotId::Incoming { .. }) && byte_offset == 0 {
                         incoming_addr_vregs.insert(destination.0);
-                        any_incoming_addr = true;
+                        any_incoming_address = true;
                     }
                     origins.insert(destination, (root, byte_offset));
                 }
@@ -353,7 +360,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
         }
     }
 
-    if any_incoming_addr {
+    if any_incoming_address {
         for (b_idx, block) in function.blocks.iter().enumerate() {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::Load64 { byte_offset: 0 } = inst.kind
@@ -363,7 +370,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                     let destination = inst.operands[1].virtual_register;
                     if let Some(&place) = abi_transport_zero_place.get(destination.0)
                         && !stack_by_value_places.contains(&place)
-                        && let Some(&access) = param_access_by_place.get(&place)
+                        && let Some(&access) = parameter_access_by_place.get(&place)
                     {
                         let root = LicmPtrRoot::StructuralParam { place, access };
                         if is_multi_def(destination) {
@@ -377,8 +384,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                             );
                         } else {
                             origins.insert(destination, (root, 0));
-                            if !param_root_vreg.contains_key(&place) {
-                                param_root_vreg.insert(place, (destination, Some(b_idx)));
+                            if !parameter_root_vreg.contains_key(&place) {
+                                parameter_root_vreg.insert(place, (destination, Some(b_idx)));
                             }
                         }
                     }
@@ -573,8 +580,8 @@ pub(super) fn analyze_loop_writes_with_scratch(
     let rostered_write_insts = &mut scratch.rostered_write_insts;
     if has_mem_accesses {
         for &block_idx in ordered_loop_blocks {
-            for inst in &function.blocks[block_idx].instructions {
-                loop_inst_ids.insert(inst.id.0);
+            for instruction in &function.blocks[block_idx].instructions {
+                loop_inst_ids.insert(instruction.id.0);
             }
         }
         for access in &function.memory_accesses {
@@ -659,8 +666,8 @@ pub(super) fn analyze_loop_writes_with_scratch(
     };
 
     for &block_idx in ordered_loop_blocks {
-        for inst in &function.blocks[block_idx].instructions {
-            if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
+        for instruction in &function.blocks[block_idx].instructions {
+            if let Some((slot, true, ..)) = direct_frame_access(&instruction.kind) {
                 summary.has_any_write = true;
                 match slot {
                     FrameStorageSlotId::Local(slot) => {
@@ -678,40 +685,40 @@ pub(super) fn analyze_loop_writes_with_scratch(
                         summary.has_unknown_write = true;
                     }
                 }
-            } else if matches!(inst.kind, SelectedInstructionKind::CopyBytes) {
+            } else if matches!(instruction.kind, SelectedInstructionKind::CopyBytes) {
                 summary.has_any_write = true;
-                if let Some(destination) = inst.operands.get(1) {
-                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
+                if let Some(destination) = instruction.operands.get(1) {
+                    record_ptr_write(instruction.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
             } else if matches!(
-                inst.kind,
+                instruction.kind,
                 SelectedInstructionKind::ZeroBytes
                     | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
                     | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
                     | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
                     | SelectedInstructionKind::StorePacked { .. }
                     | SelectedInstructionKind::StoreEncodedScalar
-            ) || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+            ) || pointer_access(&instruction.kind).is_some_and(|(writes, ..)| writes)
             {
                 summary.has_any_write = true;
-                if let Some(destination) = inst.operands.first() {
-                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
+                if let Some(destination) = instruction.operands.first() {
+                    record_ptr_write(instruction.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
-            } else if let Some(spec) = packed_op_spec(&inst.kind) {
+            } else if let Some(spec) = packed_op_spec(&instruction.kind) {
                 summary.has_any_write = true;
-                if let Some(destination) = inst.operands.get(spec.in_count) {
-                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
+                if let Some(destination) = instruction.operands.get(spec.in_count) {
+                    record_ptr_write(instruction.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
             } else if ignore_direct_internal_calls
-                && inst.kind.call_target().is_some()
+                && instruction.kind.call_target().is_some()
                 && !matches!(
-                    inst.kind,
+                    instruction.kind,
                     SelectedInstructionKind::NormalizedForeignCall { .. }
                 )
             {
@@ -719,7 +726,7 @@ pub(super) fn analyze_loop_writes_with_scratch(
                 // fields around direct internal calls in the loop body.
                 summary.has_any_write = true;
             } else {
-                match unrostered_reach(inst) {
+                match unrostered_reach(instruction) {
                     UnrosteredReach::Private => {}
                     UnrosteredReach::Store | UnrosteredReach::Unaccounted => {
                         summary.has_any_write = true;

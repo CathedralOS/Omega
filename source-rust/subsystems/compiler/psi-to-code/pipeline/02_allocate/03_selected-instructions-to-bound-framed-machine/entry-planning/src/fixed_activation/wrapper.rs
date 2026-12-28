@@ -649,14 +649,14 @@ impl Wrapper<'_> {
         }
         Ok(())
     }
-    fn load(&self, code: &mut Ops, reg: R, offset: u32) -> Result<()> {
+    fn load(&self, code: &mut Ops, register: R, offset: u32) -> Result<()> {
         self.encoding
-            .memory(code, reg, offset, 8, true)
+            .memory(code, register, offset, 8, true)
             .map_err(|_| TRANSPORT)
     }
-    fn address(&self, code: &mut Ops, reg: R, offset: u32) -> Result<()> {
+    fn address(&self, code: &mut Ops, register: R, offset: u32) -> Result<()> {
         self.encoding
-            .address_register(code, reg, offset)
+            .address_register(code, register, offset)
             .map_err(|_| TRANSPORT)
     }
     fn tag<const N: usize>(

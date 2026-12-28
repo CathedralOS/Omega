@@ -20,22 +20,22 @@ use {interpreter_memory_extents}/mapping.omg as mext_map;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
 use {interpreter_memory_storage}/scalars/scalar_slots.omg as mstor_slots;
 use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
-use {interpreter_memory_storage}/structures/structural_identities.omg as mstor_id;
-use {interpreter_memory_storage}/arena/resident_custody.omg as mstor_res;
+use {interpreter_memory_storage}/structures/structural_identities.omg;
+use {interpreter_memory_storage}/arena/resident_custody.omg;
 use {interpreter_host_filesystem}/guest_descriptors.omg as descriptors;
 use {interpreter_original_homes}/original_homes.omg;
 use {interpreter_embedding_boundary_effects}/original_storage.omg;
 use {native_worker}/runtime/ipc_wire.omg as worker_wire;
-use {interpreter_record_constructors}/record_establish.omg as rcons_rec;
+use {interpreter_record_constructors}/record_establish.omg;
 use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
-use {interpreter_record_constructors}/structural_array_establish.omg as rcons_arr;
+use {interpreter_record_constructors}/structural_array_establish.omg;
 use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.omg as rbytes_carr;
 use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
 use {interpreter_record_storage_bytes}/constructor_storage.omg as rbytes_stor;
-use {interpreter_structural_storage}/runtime_structural_storage.omg as sstor_rt;
-use {interpreter_structural_copy_observe}/byte_record.omg as scopy_rec;
+use {interpreter_structural_storage}/runtime_structural_storage.omg;
+use {interpreter_structural_copy_observe}/byte_record.omg;
 use {interpreter_structural_copy_observe}/leaf_copy.omg as scopy_leaf;
-use {interpreter_structural_copy_observe}/structural_observations.omg as scopy_obs;
+use {interpreter_structural_copy_observe}/structural_observations.omg;
 use {interpreter_structural_establish_mutate}/structural_establishment.omg as sestab;
 use {interpreter_structural_establish_mutate}/field_mutations.omg as smut_field;
 use {interpreter_structural_establish_mutate}/store_validation.omg as smut_store;
@@ -105,7 +105,7 @@ public data MemoryCustodyAndSlotsRequest [copy] {
     first_loan: |mstor_scalar|::ScalarLoanAccess;
     second_loan: |mstor_scalar|::ScalarLoanAccess;
     host_identity: u64;
-    resident_transfer: |mstor_res|::ResidentTransferInput;
+    resident_transfer: |resident_custody|::ResidentTransferInput;
 }
 
 public data MemoryCustodyAndSlotsOutcome [copy] {
@@ -382,10 +382,10 @@ machine admit_extent_home(
 public machine execute_memory_custody_and_slots(
     request: @MemoryCustodyAndSlotsRequest
 ) -> MemoryCustodyAndSlotsOutcome {
-    let scalar_params: [|mcust_bind|::ScalarParameterDecl; 1] = [|mcust_bind|::ScalarParameterDecl { value_id: 1u64, scalar_type: request.scalar_param_type }];
-    let scalar_args: [|mcust_bind|::ScalarArgumentInput; 1] = [|mcust_bind|::ScalarArgumentInput { scalar_type: request.scalar_arg_type, is_integer: true, integer_admitted: true, raw_value: request.scalar_arg_value }];
+    let scalar_parameters: [|mcust_bind|::ScalarParameterDecl; 1] = [|mcust_bind|::ScalarParameterDecl { value_id: 1u64, scalar_type: request.scalar_param_type }];
+    let scalar_arguments: [|mcust_bind|::ScalarArgumentInput; 1] = [|mcust_bind|::ScalarArgumentInput { scalar_type: request.scalar_arg_type, is_integer: true, integer_admitted: true, raw_value: request.scalar_arg_value }];
     mutable bound_ids: [u64; 1] = [0u64];
-    let bind_res: |mcust_bind|::ScalarBindResult = |mcust_bind|::bind_scalar_arguments(@scalar_params[..], @scalar_args[..], @mutable bound_ids[..]);
+    let bind_res: |mcust_bind|::ScalarBindResult = |mcust_bind|::bind_scalar_arguments(@scalar_parameters[..], @scalar_arguments[..], @mutable bound_ids[..]);
     let outcome: MemoryCustodyAndSlotsOutcome = match bind_res.status != |mcust_bind|::BIND_OK {
         true -> MemoryCustodyAndSlotsOutcome {
                 status: MEMORY_ERR_ARGUMENT_BINDING,
@@ -420,7 +420,7 @@ public machine execute_memory_custody_and_slots(
                 false -> {
                     let read_slot: |mstor_slots|::SlotEntry = |mstor_slots|::scalar_slot_get_dense(@slot_table[..], request.slot_index);
                     let reserved_ids: [u64; 2] = [10u64, 20u64];
-                    let reserve_status: u8 = |mstor_id|::validate_reserve_host_at_cursor(
+                    let reserve_status: u8 = |structural_identities|::validate_reserve_host_at_cursor(
                         @reserved_ids[..],
                         2u64,
                         true,
@@ -429,14 +429,18 @@ public machine execute_memory_custody_and_slots(
                         101u64,
                         request.host_identity
                     );
-                    let empty_claims: [|mstor_res|::ProjectedClaimEntry; 0] = [];
-                    let empty_receipts: [|mstor_res|::CompletionReceiptEntry; 0] = [];
-                    let resident_status: u8 = |mstor_res|::validate_resident_custody_transfer(request.resident_transfer, @empty_claims[..], @empty_receipts[..]);
-                    match reserve_status != |mstor_id|::RESERVE_OK || resident_status != |mstor_res|::RESIDENT_CUSTODY_OK {
+                    let empty_claims: [|resident_custody|::ProjectedClaimEntry; 0] = [];
+                    let empty_receipts: [|resident_custody|::CompletionReceiptEntry; 0] = [];
+                    let resident_status: u8 = |resident_custody|::validate_resident_custody_transfer(
+                        request.resident_transfer,
+                        @empty_claims[..],
+                        @empty_receipts[..]
+                    );
+                    match reserve_status != |structural_identities|::RESERVE_OK || resident_status != |resident_custody|::RESIDENT_CUSTODY_OK {
                         true ->
                             MemoryCustodyAndSlotsOutcome {
                                 status: MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY,
-                                detail_code: match reserve_status != |mstor_id|::RESERVE_OK {
+                                detail_code: match reserve_status != |structural_identities|::RESERVE_OK {
                                     true -> reserve_status,
                                     false -> resident_status
                                 },
@@ -481,32 +485,32 @@ public machine construct_and_verify_record(
                 leaf_coord_0: 0u64
             },
         false -> {
-            let decls: [|rcons_rec|::RecordDeclField; 1] = [|rcons_rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: request.expected_field_type }];
-            let inits: [|rcons_rec|::RecordInitField; 1] = [|rcons_rec|::RecordInitField { field_id: 1u64, kind: |rcons_rec|::INIT_SCALAR, actual_type: request.actual_field_type, is_owned: true, replaces_public_owner: false }];
-            let rec_res: |rcons_rec|::RecordEstablishResult = |rcons_rec|::validate_record_establishment_slices(
+            let declarations: [|record_establish|::RecordDeclField; 1] = [|record_establish|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: request.expected_field_type }];
+            let inits: [|record_establish|::RecordInitField; 1] = [|record_establish|::RecordInitField { field_id: 1u64, kind: |record_establish|::INIT_SCALAR, actual_type: request.actual_field_type, is_owned: true, replaces_public_owner: false }];
+            let record_res: |record_establish|::RecordEstablishResult = |record_establish|::validate_record_establishment_slices(
                 request.dest_occupied,
-                @decls[..],
+                @declarations[..],
                 1u64,
                 @inits[..],
                 1u64
             );
-            let elems: [|rcons_arr|::ArrayElementInput; 1] = [|rcons_arr|::ArrayElementInput { place_id: 2u64, is_owned: true, element_type: request.array_element_type, whole_qual_mask: 0u64, proj_qual_mask: 0u64, inactive_proj_mask: 0u64 }];
-            let arr_res: |rcons_arr|::ArrayEstablishOutcome = |rcons_arr|::validate_structural_array_establishment_slice(
-                |rcons_arr|::SHAPE_FIXED_ARRAY,
+            let elements: [|structural_array_establish|::ArrayElementInput; 1] = [|structural_array_establish|::ArrayElementInput { place_id: 2u64, is_owned: true, element_type: request.array_element_type, whole_qual_mask: 0u64, proj_qual_mask: 0u64, inactive_proj_mask: 0u64 }];
+            let array_res: |structural_array_establish|::ArrayEstablishOutcome = |structural_array_establish|::validate_structural_array_establishment_slice(
+                |structural_array_establish|::SHAPE_FIXED_ARRAY,
                 request.array_declared_length,
                 5u64,
                 request.array_element_type,
                 0u64,
                 0u64,
-                @elems[..],
+                @elements[..],
                 1u64
             );
-            match rec_res.status != |rcons_rec|::REC_OK || arr_res.status != |rcons_arr|::ARR_OK {
+            match record_res.status != |record_establish|::REC_OK || array_res.status != |structural_array_establish|::ARR_OK {
                 true ->
                     RecordConstructionOutcome {
                         status: MEMORY_ERR_RECORD_ESTABLISH,
-                        staged_scalars: rec_res.staged_scalars,
-                        array_elements_validated: arr_res.elements_validated,
+                        staged_scalars: record_res.staged_scalars,
+                        array_elements_validated: array_res.elements_validated,
                         leaf_coord_0: 0u64
                     },
                 false -> {
@@ -514,26 +518,26 @@ public machine construct_and_verify_record(
                     let carrier_valid: bool8 = |rbytes_carr|::validate_byte_carrier_fields(@carrier_fields[..], 1u64, request.byte_layout_size);
                     let byte_field_status: u64 = |rbytes_field|::prepare_constructor_byte_field_check(request.byte_field_input);
                     let dims: [u64; 2] = [2u64, 4u64];
-                    mutable coords_out: [u64; 2];
+                    mutable coords_output: [u64; 2];
                     let coords: |rbytes_stor|::LeafCoordsSliceResult = |rbytes_stor|::leaf_coords_for_ordinal_into(
                         @dims[..],
                         request.leaf_ordinal,
-                        @mutable coords_out[..]
+                        @mutable coords_output[..]
                     );
                     match !carrier_valid || byte_field_status == |rbytes_field|::BYTE_FIELD_MALFORMED || !coords.ok {
                         true ->
                             RecordConstructionOutcome {
                                 status: MEMORY_ERR_RECORD_BYTE_LAYOUT,
-                                staged_scalars: rec_res.staged_scalars,
-                                array_elements_validated: arr_res.elements_validated,
+                                staged_scalars: record_res.staged_scalars,
+                                array_elements_validated: array_res.elements_validated,
                                 leaf_coord_0: 0u64
                             },
                         false ->
                             RecordConstructionOutcome {
                                 status: MEMORY_OK,
-                                staged_scalars: rec_res.staged_scalars,
-                                array_elements_validated: arr_res.elements_validated,
-                                leaf_coord_0: coords_out[0u64]
+                                staged_scalars: record_res.staged_scalars,
+                                array_elements_validated: array_res.elements_validated,
+                                leaf_coord_0: coords_output[0u64]
                             }
                     }
                 }
@@ -569,9 +573,16 @@ public machine execute_structural_storage_copy_observe_mutate(
                 mutation_route: 0u64
             },
         false -> {
-            let lent_atoms: [|sstor_rt|::HostAtomRow; 1] = [|sstor_rt|::HostAtomRow { opaque_identity: request.lent_host_identity, path_len: 0u64, seg0: 0u64, seg1: 0u64, payload_kind: |sstor_rt|::HOST_OPAQUE, host_identity: request.lent_host_identity }];
-            let mutation_guard: u8 = |sstor_rt|::require_guest_storage_mutation(@lent_atoms[..], 1u64, request.mutated_identity, 0u64, 0u64, 0u64);
-            match mutation_guard != |sstor_rt|::SS_OK {
+            let lent_atoms: [|runtime_structural_storage|::HostAtomRow; 1] = [|runtime_structural_storage|::HostAtomRow { opaque_identity: request.lent_host_identity, path_len: 0u64, seg0: 0u64, seg1: 0u64, payload_kind: |runtime_structural_storage|::HOST_OPAQUE, host_identity: request.lent_host_identity }];
+            let mutation_guard: u8 = |runtime_structural_storage|::require_guest_storage_mutation(
+                @lent_atoms[..],
+                1u64,
+                request.mutated_identity,
+                0u64,
+                0u64,
+                0u64
+            );
+            match mutation_guard != |runtime_structural_storage|::SS_OK {
                 true ->
                     StructuralStorageAndMutateOutcome {
                         status: MEMORY_ERR_STRUCTURAL_STORAGE_GUARD,
@@ -581,10 +592,10 @@ public machine execute_structural_storage_copy_observe_mutate(
                     },
                 false -> {
                     let record_bytes: [u64; 2] = [request.byte_record_byte_0, request.byte_record_byte_1];
-                    let decoded: |scopy_rec|::DecodedField = |scopy_rec|::read_record_field(
+                    let decoded: |byte_record|::DecodedField = |byte_record|::read_record_field(
                         @record_bytes[..],
-                        |scopy_rec|::RecordWindow { length: 2, start: 0, size: 2, implicit_zero: false },
-                        |scopy_rec|::ByteRecordLeaf {
+                        |byte_record|::RecordWindow { length: 2, start: 0, size: 2, implicit_zero: false },
+                        |byte_record|::ByteRecordLeaf {
                             field_id: 1,
                             scalar_type_tag: 16,
                             offset: 0,
@@ -600,7 +611,7 @@ public machine execute_structural_storage_copy_observe_mutate(
                         false,
                         false
                     );
-                    let read_res: |scopy_obs|::ByteSeqReadResult = |scopy_obs|::execute_byte_sequence_read(
+                    let read_res: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(
                         @record_bytes[..],
                         request.byte_read_index,
                         request.byte_read_length,
@@ -612,7 +623,7 @@ public machine execute_structural_storage_copy_observe_mutate(
                         true -> decoded.value as u64,
                         false -> 0u64
                     };
-                    match !fits_field || decoded.status != |scopy_rec|::DECODE_OK || copy_status != |scopy_leaf|::COPY_OK || read_res.status != |scopy_obs|::OBS_OK {
+                    match !fits_field || decoded.status != |byte_record|::DECODE_OK || copy_status != |scopy_leaf|::COPY_OK || read_res.status != |structural_observations|::OBS_OK {
                         true ->
                             StructuralStorageAndMutateOutcome {
                                 status: MEMORY_ERR_STRUCTURAL_COPY_OBSERVE,

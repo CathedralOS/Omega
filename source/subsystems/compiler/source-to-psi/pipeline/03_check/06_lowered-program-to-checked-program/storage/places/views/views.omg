@@ -2,11 +2,11 @@
 // Wires all 5 sibling modules (alignment_and_arrivals, backing_and_writes,
 // byte_views_and_predicates, origin_algebra, view_cells).
 
-use alignment_and_arrivals.omg as aa;
-use backing_and_writes.omg as bw;
-use byte_views_and_predicates.omg as bvp;
-use origin_algebra.omg as oa;
-use view_cells.omg as vc;
+use alignment_and_arrivals.omg;
+use backing_and_writes.omg;
+use byte_views_and_predicates.omg;
+use origin_algebra.omg;
+use view_cells.omg;
 
 public machine views_is_borrowed_arrival_param(
     is_block_param: bool8,
@@ -14,15 +14,15 @@ public machine views_is_borrowed_arrival_param(
     param_access: u64,
     param_type_is_descriptor: bool8
 ) -> bool8 {
-    |aa|::is_borrowed_arrival_param(is_block_param, param_place_matches, param_access, param_type_is_descriptor)
+    |alignment_and_arrivals|::is_borrowed_arrival_param(is_block_param, param_place_matches, param_access, param_type_is_descriptor)
 }
 
 public machine views_enclosing_allocation_prefix_count(
-    segment_pool: @[|bw|::BackingSegment],
+    segment_pool: @[|backing_and_writes|::BackingSegment],
     segment_offset: u64,
     segment_count: u64
 ) -> u64 {
-    |bw|::enclosing_allocation_prefix_count(segment_pool, segment_offset, segment_count)
+    |backing_and_writes|::enclosing_allocation_prefix_count(segment_pool, segment_offset, segment_count)
 }
 
 public machine views_is_plain_byte_carrier(
@@ -31,13 +31,13 @@ public machine views_is_plain_byte_carrier(
     is_address: bool8,
     bits: u64
 ) -> bool8 {
-    |bvp|::is_plain_byte_carrier(is_integer, is_unsigned, is_address, bits)
+    |byte_views_and_predicates|::is_plain_byte_carrier(is_integer, is_unsigned, is_address, bits)
 }
 
 public machine views_is_plain_byte_element(
-    elem: |vc|::ElementTypeSpec
+    elem: |view_cells|::ElementTypeSpec
 ) -> bool8 {
-    |vc|::is_plain_byte_element(elem)
+    |view_cells|::is_plain_byte_element(elem)
 }
 
 public machine views_bytes_slice_is_valid_utf8(
@@ -45,7 +45,7 @@ public machine views_bytes_slice_is_valid_utf8(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    |bvp|::bytes_slice_is_valid_utf8(bytes, start_offset, byte_count)
+    |byte_views_and_predicates|::bytes_slice_is_valid_utf8(bytes, start_offset, byte_count)
 }
 
 public machine views_bytes_slice_has_no_nul(
@@ -53,7 +53,7 @@ public machine views_bytes_slice_has_no_nul(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    |bvp|::bytes_slice_has_no_nul(bytes, start_offset, byte_count)
+    |byte_views_and_predicates|::bytes_slice_has_no_nul(bytes, start_offset, byte_count)
 }
 
 public machine views_bytes_slice_is_ascii_only(
@@ -61,7 +61,7 @@ public machine views_bytes_slice_is_ascii_only(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    |bvp|::bytes_slice_is_ascii_only(bytes, start_offset, byte_count)
+    |byte_views_and_predicates|::bytes_slice_is_ascii_only(bytes, start_offset, byte_count)
 }
 
 public machine views_byte_predicate_holds_for_slice(
@@ -70,7 +70,7 @@ public machine views_byte_predicate_holds_for_slice(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    |bvp|::byte_predicate_holds_for_slice(predicate_kind, bytes, start_offset, byte_count)
+    |byte_views_and_predicates|::byte_predicate_holds_for_slice(predicate_kind, bytes, start_offset, byte_count)
 }
 
 public machine views_predicate_set_holds_for_slice(
@@ -79,38 +79,39 @@ public machine views_predicate_set_holds_for_slice(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    |bvp|::predicate_set_holds_for_slice(predicate_mask, bytes, start_offset, byte_count)
+    |byte_views_and_predicates|::predicate_set_holds_for_slice(predicate_mask, bytes, start_offset, byte_count)
 }
 
 public machine views_resolve_literal_bytes_slice(
     place_id: u64,
     root_kind: u64,
-    literal_defs: @[|bvp|::LiteralDefinitionEntry]
-) -> |bvp|::LiteralBytesRangeResult {
-    |bvp|::resolve_literal_bytes_slice(place_id, root_kind, literal_defs)
+    literal_defs: @[|byte_views_and_predicates|::LiteralDefinitionEntry]
+) -> |byte_views_and_predicates|::LiteralBytesRangeResult {
+    |byte_views_and_predicates|::resolve_literal_bytes_slice(place_id, root_kind, literal_defs)
 }
 
 public machine views_origin_set_covered_by(
-    child_atoms: @[|oa|::OriginAtom],
+    child_atoms: @[|origin_algebra|::OriginAtom],
     child_count: u64,
-    child_steps: @[|oa|::OriginStep],
-    parent_atoms: @[|oa|::OriginAtom],
+    child_steps: @[|origin_algebra|::OriginStep],
+    parent_atoms: @[|origin_algebra|::OriginAtom],
     parent_count: u64,
-    parent_steps: @[|oa|::OriginStep],
+    parent_steps: @[|origin_algebra|::OriginStep],
     upgrades_shared: bool8
 ) -> u64
     requires child_count <= child_atoms.length
-    requires parent_count <= parent_atoms.length {
-    |oa|::origin_set_covered_by(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, upgrades_shared)
+    requires parent_count <= parent_atoms.length
+{
+    |origin_algebra|::origin_set_covered_by(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, upgrades_shared)
 }
 
 public machine views_check_readable_byte_recast_coverage(
-    nodes: @[|bvp|::RecastStructuralNode],
-    fields: @[|bvp|::RecastFieldSpan],
+    nodes: @[|byte_views_and_predicates|::RecastStructuralNode],
+    fields: @[|byte_views_and_predicates|::RecastFieldSpan],
     root_type_index: u64,
     requested_byte_length: u64
-) -> |bvp|::ByteRecastCoverageResult {
-    |bvp|::check_readable_byte_recast_coverage(nodes, fields, root_type_index, requested_byte_length)
+) -> |byte_views_and_predicates|::ByteRecastCoverageResult {
+    |byte_views_and_predicates|::check_readable_byte_recast_coverage(nodes, fields, root_type_index, requested_byte_length)
 }
 
 // Wires `#24272` and `#24338` rules through the views facade.
@@ -120,16 +121,23 @@ public machine views_classify_pointwise_byte_element_write(
     has_sibling_ascii_requirement: bool8,
     has_overlapping_open_ascii_window: bool8
 ) -> u8
-    reaches none {
-    |bvp|::classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
+    reaches none
+{
+    |byte_views_and_predicates|::classify_pointwise_byte_element_write(
+        predicate_kind,
+        byte_value,
+        has_sibling_ascii_requirement,
+        has_overlapping_open_ascii_window
+    )
 }
 
 public machine views_classify_sum_case_vacancy_equalization(
     has_active_case: bool8,
     vacancy_matches_active_case: bool8
 ) -> u8
-    reaches none {
-    |bvp|::classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
+    reaches none
+{
+    |byte_views_and_predicates|::classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
 }
 
 public machine views_multi_case_sum_is_fully_vacated(
@@ -139,32 +147,39 @@ public machine views_multi_case_sum_is_fully_vacated(
     all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
 ) -> bool8
-    reaches none {
-    |bvp|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
+    reaches none
+{
+    |byte_views_and_predicates|::multi_case_sum_is_fully_vacated(
+        has_regions,
+        max_residuals,
+        emit_cleanup,
+        all_declared_cases_have_payloads,
+        remaining_residual_count
+    )
 }
 
 public machine views_single_exact_access_formation(
-    regions: @[|bw|::CapturedStorageRegion],
-    backing: |bw|::StorageBacking
-) -> |bw|::ExactAccessFormationMatch {
-    |bw|::single_exact_access_formation(regions, backing)
+    regions: @[|backing_and_writes|::CapturedStorageRegion],
+    backing: |backing_and_writes|::StorageBacking
+) -> |backing_and_writes|::ExactAccessFormationMatch {
+    |backing_and_writes|::single_exact_access_formation(regions, backing)
 }
 
 public machine views_native_referent_origin_supported(
     origin_kind: u64,
     provider_is_access_view: bool8
 ) -> bool8 {
-    |bw|::native_referent_origin_supported(origin_kind, provider_is_access_view)
+    |backing_and_writes|::native_referent_origin_supported(origin_kind, provider_is_access_view)
 }
 
 public machine views_resolve_native_referent_origin(
-    input: |bw|::NativeReferentOriginInput
-) -> |bw|::NativeReferentOriginResult {
-    |bw|::resolve_native_referent_origin(input)
+    input: |backing_and_writes|::NativeReferentOriginInput
+) -> |backing_and_writes|::NativeReferentOriginResult {
+    |backing_and_writes|::resolve_native_referent_origin(input)
 }
 
 public machine views_descriptor_prefix_len(
-    steps: @[|bw|::SegmentDescriptorStep]
+    steps: @[|backing_and_writes|::SegmentDescriptorStep]
 ) -> u64 {
-    |bw|::descriptor_prefix_len(steps)
+    |backing_and_writes|::descriptor_prefix_len(steps)
 }

@@ -243,25 +243,25 @@ machine find_carrier_key(
 }
 
 machine scope_matches_scalar(
-    params: @[ScalarParam],
+    parameters: @[ScalarParam],
     count: u64,
     value_id: u64,
     scalar_type: u64,
     index: u64,
     found: bool8
 ) -> bool8
-    requires count <= params.length && index <= count
+    requires count <= parameters.length && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         true ->
-            match params[index].value_id == value_id {
+            match parameters[index].value_id == value_id {
                 true ->
-                    match params[index].scalar_type != scalar_type {
+                    match parameters[index].scalar_type != scalar_type {
                         true -> false,
-                        false -> scope_matches_scalar(params, count, value_id, scalar_type, index + 1u64, true)
+                        false -> scope_matches_scalar(parameters, count, value_id, scalar_type, index + 1u64, true)
                     },
-                false -> scope_matches_scalar(params, count, value_id, scalar_type, index + 1u64, found)
+                false -> scope_matches_scalar(parameters, count, value_id, scalar_type, index + 1u64, found)
             },
         false -> found
     };
@@ -269,28 +269,28 @@ machine scope_matches_scalar(
 }
 
 machine resolve_arg_carrier_key_slice(
-    arg: MathArg,
+    math_argument: MathArg,
     caller: @[ErasedFormal],
     trusted_caller: @[ErasedFormal],
-    slot_params: @[ScalarParam],
-    trusted_slot_params: @[ScalarParam],
+    slot_parameters: @[ScalarParam],
+    trusted_slot_parameters: @[ScalarParam],
     actual_carriers: @[CarrierRow],
     actual_sorted: bool8,
     expected_carriers: @[CarrierRow],
     expected_sorted: bool8
 ) -> u64 {
-    let outcome: u64 = match arg.kind == ARG_FORMAL {
+    let outcome: u64 = match math_argument.kind == ARG_FORMAL {
         true ->
-            match arg.formal_position >= caller.length || arg.formal_position >= trusted_caller.length {
+            match math_argument.formal_position >= caller.length || math_argument.formal_position >= trusted_caller.length {
                 true -> 0u64,
                 false -> {
-                    let src_id: u64 = caller[arg.formal_position].type_identity;
-                    let exp_id: u64 = trusted_caller[arg.formal_position].type_identity;
-                    match exp_id == 0u64 || src_id != exp_id {
+                    let source_id: u64 = caller[math_argument.formal_position].type_identity;
+                    let exp_id: u64 = trusted_caller[math_argument.formal_position].type_identity;
+                    match exp_id == 0u64 || source_id != exp_id {
                         true -> 0u64,
                         false -> {
                             let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, exp_id);
-                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, src_id);
+                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, source_id);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
                                 false -> exp_key
@@ -300,20 +300,21 @@ machine resolve_arg_carrier_key_slice(
                 }
             },
         false ->
-            match arg.kind == ARG_SCALAR {
+            match math_argument.kind == ARG_SCALAR {
                 true ->
-                    match !scope_matches_scalar(slot_params, slot_params.length, arg.scalar_value_id, arg.scalar_type, 0u64, false) || !scope_matches_scalar(
-                            trusted_slot_params,
-                            trusted_slot_params.length,
-                            arg.scalar_value_id,
-                            arg.scalar_type,
+                    match !scope_matches_scalar(slot_parameters, slot_parameters.length, math_argument.scalar_value_id, math_argument.scalar_type, 0u64, false)
+                            || !scope_matches_scalar(
+                            trusted_slot_parameters,
+                            trusted_slot_parameters.length,
+                            math_argument.scalar_value_id,
+                            math_argument.scalar_type,
                             0u64,
                             false
                         ) {
                         true -> 0u64,
                         false -> {
-                            let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, arg.scalar_type_identity);
-                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, arg.scalar_type_identity);
+                            let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, math_argument.scalar_type_identity);
+                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, math_argument.scalar_type_identity);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
                                 false -> exp_key
@@ -328,11 +329,11 @@ machine resolve_arg_carrier_key_slice(
 
 machine prepare_args_loop_slice(
     expected_result_key: u64,
-    args: @[MathArg],
+    arguments: @[MathArg],
     caller: @[ErasedFormal],
     trusted_caller: @[ErasedFormal],
-    slot_params: @[ScalarParam],
-    trusted_slot_params: @[ScalarParam],
+    slot_parameters: @[ScalarParam],
+    trusted_slot_parameters: @[ScalarParam],
     actual_carriers: @[CarrierRow],
     actual_sorted: bool8,
     expected_carriers: @[CarrierRow],
@@ -341,18 +342,18 @@ machine prepare_args_loop_slice(
     index: u64,
     result_term: u64
 ) -> u64
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: u64 = match index < args.length {
+    let outcome: u64 = match index < arguments.length {
         true -> {
-            let arg: MathArg = args[index];
+            let math_argument: MathArg = arguments[index];
             let carrier_key: u64 = resolve_arg_carrier_key_slice(
-                arg,
+                math_argument,
                 caller,
                 trusted_caller,
-                slot_params,
-                trusted_slot_params,
+                slot_parameters,
+                trusted_slot_parameters,
                 actual_carriers,
                 actual_sorted,
                 expected_carriers,
@@ -377,11 +378,11 @@ machine prepare_args_loop_slice(
                                                 false ->
                                                     prepare_args_loop_slice(
                                                         expected_result_key,
-                                                        args,
+                                                        arguments,
                                                         caller,
                                                         trusted_caller,
-                                                        slot_params,
-                                                        trusted_slot_params,
+                                                        slot_parameters,
+                                                        trusted_slot_parameters,
                                                         actual_carriers,
                                                         actual_sorted,
                                                         expected_carriers,
@@ -402,11 +403,11 @@ machine prepare_args_loop_slice(
             match result_term >= terms.length {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                 false -> {
-                    let res_node: TermNode = terms[result_term];
-                    match res_node.sort_valid == 0u64 {
+                    let result_node: TermNode = terms[result_term];
+                    match result_node.sort_valid == 0u64 {
                         true -> ERR_APP_KERNEL_SORT_FAILED,
                         false ->
-                            match res_node.carrier_key != expected_result_key {
+                            match result_node.carrier_key != expected_result_key {
                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
                                 false -> APP_OK
                             }
@@ -419,16 +420,16 @@ machine prepare_args_loop_slice(
 
 public machine prepare_mathematical_application_slice(
     header: @MathApplicationHeader,
-    args: @[MathArg],
+    arguments: @[MathArg],
     caller: @[ErasedFormal],
     trusted_caller: @[ErasedFormal],
-    slot_params: @[ScalarParam],
-    trusted_slot_params: @[ScalarParam],
+    slot_parameters: @[ScalarParam],
+    trusted_slot_parameters: @[ScalarParam],
     actual_carriers: @[CarrierRow],
     expected_carriers: @[CarrierRow],
     terms: @[TermNode]
 ) -> u64 {
-    let outcome: u64 = match args.length == 0u64 {
+    let outcome: u64 = match arguments.length == 0u64 {
         true -> ERR_APP_SOURCE_CARRIER_MISMATCH,
         false ->
             match header.level_arity != 0u64 || header.context_len != 0u64 {
@@ -438,11 +439,11 @@ public machine prepare_mathematical_application_slice(
                     let expected_sorted: bool8 = carriers_are_sorted(expected_carriers);
                     prepare_args_loop_slice(
                         header.expected_result_key,
-                        args,
+                        arguments,
                         caller,
                         trusted_caller,
-                        slot_params,
-                        trusted_slot_params,
+                        slot_parameters,
+                        trusted_slot_parameters,
                         actual_carriers,
                         actual_sorted,
                         expected_carriers,
@@ -656,11 +657,15 @@ machine receive_catalog_rows_flat(
                                                     match row.declaration >= signature.length {
                                                         true -> ERR_DECL_ABSENT,
                                                         false -> {
-                                                            let decl: KernelDeclaration = signature[row.declaration];
-                                                            match decl.has_body == 0u64 {
+                                                            let kernel_declaration: KernelDeclaration = signature[row.declaration];
+                                                            match kernel_declaration.has_body == 0u64 {
                                                                 true -> ERR_DECL_ASSUMPTION,
                                                                 false -> {
-                                                                    let peeled: u64 = peel_lambda_binders_unbounded(terms, decl.body_term, s_count);
+                                                                    let peeled: u64 = peel_lambda_binders_unbounded(
+                                                                        terms,
+                                                                        kernel_declaration.body_term,
+                                                                        s_count
+                                                                    );
                                                                     match peeled >= terms.length {
                                                                         true -> ERR_LOST_SUBJECT_BINDER,
                                                                         false ->
@@ -814,18 +819,24 @@ machine verify_rows_against_expected_flat(
                             match !flat_subjects_match(subject_carriers, s_base, subject_origins, o_base, expected_carriers, e_base, expected_origins, sc, 0u64) {
                                 true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
                                 false -> {
-                                    let decl: KernelDeclaration = signature[row.declaration];
-                                    match decl.has_body == 0u64 {
+                                    let kernel_declaration: KernelDeclaration = signature[row.declaration];
+                                    match kernel_declaration.has_body == 0u64 {
                                         true -> ERR_DECL_ASSUMPTION,
                                         false -> {
-                                            let tel: TelescopeResult = peel_lambda_pi_telescope_unbounded(terms, decl.body_term, decl.ty_term, sc, 0u64);
+                                            let tel: TelescopeResult = peel_lambda_pi_telescope_unbounded(
+                                                terms,
+                                                kernel_declaration.body_term,
+                                                kernel_declaration.ty_term,
+                                                sc,
+                                                0u64
+                                            );
                                             match tel.status != ID_OK {
                                                 true -> tel.status,
                                                 false ->
                                                     match tel.term_id >= terms.length || tel.ty_id >= terms.length {
                                                         true -> ERR_TELESCOPE_TYPE_MISMATCH,
                                                         false -> {
-                                                            let actual_judgment: u64 = decl.level_arity ^ tel.context_hash ^ terms[tel.term_id].structural_hash ^ terms[tel.ty_id].structural_hash;
+                                                            let actual_judgment: u64 = kernel_declaration.level_arity ^ tel.context_hash ^ terms[tel.term_id].structural_hash ^ terms[tel.ty_id].structural_hash;
                                                             match actual_judgment != trusted.judgment_hash {
                                                                 true -> ERR_JUDGMENT_MISMATCH,
                                                                 false ->

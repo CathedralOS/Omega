@@ -29,7 +29,7 @@ public machine join_reads_new(
     next_block_id: u64,
     next_value_id: u64
 ) -> JoinReadsState {
-    mutable arg_counts: [u64; 4];
+    mutable argument_counts: [u64; 4];
     let active: bool8 = (arrival_count > 1u64) && (arrival_count <= 4u64) && (writes_after > before.writes);
     JoinReadsState {
         active: active,
@@ -37,7 +37,7 @@ public machine join_reads_new(
         before: before,
         arrival_count: arrival_count,
         arrival_blocks: arrival_blocks,
-        arrival_jump_arg_counts: arg_counts,
+        arrival_jump_arg_counts: argument_counts,
         split: false,
         join_param_count: 0u64,
         next_block_id: next_block_id,
@@ -196,10 +196,10 @@ machine append_arrival_reads_loop(
                 },
                 false -> {}
             };
-            let cur_args: u64 = join.arrival_jump_arg_counts[index];
-            match cur_args < 1000u64 {
+            let current_arguments: u64 = join.arrival_jump_arg_counts[index];
+            match current_arguments < 1000u64 {
                 true -> {
-                    join.arrival_jump_arg_counts[index] = cur_args + 1u64;
+                    join.arrival_jump_arg_counts[index] = current_arguments + 1u64;
                 },
                 false -> {}
             };
@@ -254,10 +254,10 @@ public machine incoming_read(
                             mutable splits_done: u64 = 0u64;
                             _ = append_arrival_reads_loop(join, 0u64, @mutable splits_done);
                             join.split = true;
-                            let val_id: u64 = join.next_value_id;
+                            let value_id: u64 = join.next_value_id;
                             match join.next_value_id < 10000u64 {
                                 true -> {
-                                    join.next_value_id = val_id + 1u64;
+                                    join.next_value_id = value_id + 1u64;
                                 },
                                 false -> {}
                             };
@@ -269,7 +269,7 @@ public machine incoming_read(
                             };
                             IncomingReadResult {
                                 emitted: true,
-                                value_id: val_id,
+                                value_id: value_id,
                                 cleared_join_reads: false,
                                 splits_performed: splits_done
                             }

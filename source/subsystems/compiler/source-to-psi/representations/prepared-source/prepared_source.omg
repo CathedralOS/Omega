@@ -11,7 +11,7 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/lib.rs`
 // in the self-host Omega subset with zero heap allocations.
 
-use finite_family.omg as ff;
+use finite_family.omg;
 use values.omg as val;
 
 public data EntryApplication [copy] {
@@ -187,14 +187,14 @@ public machine prepared_entry_for_application_slice(
 }
 
 public machine prepared_finite_family_is_valid(
-    roster: @|ff|::FiniteFamilyRoster
+    roster: @|finite_family|::FiniteFamilyRoster
 ) -> bool8 {
     roster.count > 0u64 && roster.count <= 31u64
 }
 
 public machine prepared_finite_family_contains(
-    roster: @|ff|::FiniteFamilyRoster,
+    roster: @|finite_family|::FiniteFamilyRoster,
     wanted: u64
 ) -> bool8 {
-    prepared_finite_family_is_valid(roster) && |ff|::contains (roster, wanted)
+    prepared_finite_family_is_valid(roster) && |finite_family|::contains (roster, wanted)
 }

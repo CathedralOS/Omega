@@ -161,7 +161,7 @@ pub(crate) fn emit_interleaved_loop(
                 if source.len() != constraint_row.operands.len() {
                     return None;
                 }
-                let inst_id = SelectedInstructionId(next_instruction_id);
+                let instruction_id = SelectedInstructionId(next_instruction_id);
                 next_instruction_id += 1;
 
                 let mut operands = Vec::with_capacity(original.operands.len());
@@ -173,7 +173,7 @@ pub(crate) fn emit_interleaved_loop(
                     if row_operand.access != orig_operand.access {
                         return None;
                     }
-                    let vreg = match orig_operand.access {
+                    let virtual_register = match orig_operand.access {
                         RegisterOperandAccess::Use
                             if operand_position == 0 && address.is_some() =>
                         {
@@ -184,7 +184,7 @@ pub(crate) fn emit_interleaved_loop(
                                 &mut staged_vregs,
                                 row_operand.class,
                                 scalar_type,
-                                inst_id,
+                                instruction_id,
                                 operand_position as u16,
                             );
                             vreg_map.push((orig_operand.virtual_register, fresh));
@@ -197,7 +197,7 @@ pub(crate) fn emit_interleaved_loop(
                     };
                     operands.push(SelectedOperand {
                         operand: operand_position as u16,
-                        virtual_register: vreg,
+                        virtual_register,
                         access: row_operand.access,
                         class: row_operand.class,
                         fixed_view: row_operand.fixed_view,
@@ -217,7 +217,7 @@ pub(crate) fn emit_interleaved_loop(
                 {
                     let extra_bytes = u32::try_from(stream_byte_displacement).ok()?;
                     group_memory_accesses.push(SelectedMemoryAccess {
-                        instruction: inst_id,
+                        instruction: instruction_id,
                         byte_offset: existing_access.byte_offset.checked_add(extra_bytes)?,
                         byte_count: existing_access
                             .byte_count
@@ -227,7 +227,7 @@ pub(crate) fn emit_interleaved_loop(
                 }
 
                 group_body_instructions.push(SelectedInstruction {
-                    id: inst_id,
+                    id: instruction_id,
                     kind,
                     constraint: key,
                     operands: operands.into(),
@@ -244,12 +244,12 @@ pub(crate) fn emit_interleaved_loop(
                     continue;
                 }
                 let kind = offset_indexed_kind(original.kind, stream_byte_displacement)?;
-                let inst_id = SelectedInstructionId(next_instruction_id);
+                let instruction_id = SelectedInstructionId(next_instruction_id);
                 next_instruction_id += 1;
 
                 let mut operands = Vec::with_capacity(original.operands.len());
                 for (operand_position, orig_operand) in original.operands.iter().enumerate() {
-                    let vreg = match orig_operand.access {
+                    let virtual_register = match orig_operand.access {
                         RegisterOperandAccess::Def => {
                             let scalar_type = staged_vregs
                                 .iter()
@@ -259,7 +259,7 @@ pub(crate) fn emit_interleaved_loop(
                                 &mut staged_vregs,
                                 orig_operand.class,
                                 scalar_type,
-                                inst_id,
+                                instruction_id,
                                 operand_position as u16,
                             );
                             vreg_map.push((orig_operand.virtual_register, fresh));
@@ -271,7 +271,7 @@ pub(crate) fn emit_interleaved_loop(
                         }
                     };
                     operands.push(SelectedOperand {
-                        virtual_register: vreg,
+                        virtual_register,
                         ..*orig_operand
                     });
                 }
@@ -288,14 +288,14 @@ pub(crate) fn emit_interleaved_loop(
                 {
                     let extra_bytes = u32::try_from(stream_byte_displacement).ok()?;
                     group_memory_accesses.push(SelectedMemoryAccess {
-                        instruction: inst_id,
+                        instruction: instruction_id,
                         byte_offset: existing_access.byte_offset.checked_add(extra_bytes)?,
                         ..existing_access
                     });
                 }
 
                 group_body_instructions.push(SelectedInstruction {
-                    id: inst_id,
+                    id: instruction_id,
                     kind,
                     constraint: original.constraint,
                     operands: operands.into(),
@@ -309,8 +309,8 @@ pub(crate) fn emit_interleaved_loop(
     }
 
     // Emit the group induction-variable step (`iv = iv + group_step`).
-    let orig_step_inst = &original_body_instructions[candidate.step_instruction_index];
-    let group_step_inst = build_instruction(
+    let original_step_instruction = &original_body_instructions[candidate.step_instruction_index];
+    let group_step_instruction = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::WrappingAddI64Immediate {
             offset: group_step_offset,
@@ -318,9 +318,9 @@ pub(crate) fn emit_interleaved_loop(
         keys.add_i64_immediate,
         &[candidate.induction_variable, candidate.induction_variable],
         environment,
-        orig_step_inst.provenance.clone(),
+        original_step_instruction.provenance.clone(),
     )?;
-    group_body_instructions.push(group_step_inst);
+    group_body_instructions.push(group_step_instruction);
 
     let group_body_jump = build_instruction(
         &mut next_instruction_id,
@@ -347,7 +347,7 @@ pub(crate) fn emit_interleaved_loop(
         LoopBound::Constant(limit) => {
             let max_start = limit.checked_sub(group_step)?;
             let exclusive_cutoff = max_start.checked_add(1)?;
-            let compare_inst = build_instruction(
+            let compare_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
@@ -357,7 +357,7 @@ pub(crate) fn emit_interleaved_loop(
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
-            let branch_inst = build_instruction(
+            let branch_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
@@ -368,9 +368,9 @@ pub(crate) fn emit_interleaved_loop(
             new_blocks.push(SelectedBlock {
                 id: group_guard_id,
                 origin: header_origin,
-                instructions: vec![compare_inst],
+                instructions: vec![compare_instruction],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
-                    instruction: branch_inst,
+                    instruction: branch_instruction,
                     when_less: edge_to(group_body_id),
                     when_not_less: edge_to(candidate.header_block),
                 },
@@ -408,18 +408,18 @@ pub(crate) fn emit_interleaved_loop(
             let sub_row = environment.constraint(keys.subtract_i64)?;
             let rem_class = sub_row.operands.get(2)?.class;
             let rem_inst_id = SelectedInstructionId(next_instruction_id);
-            let remaining_reg = push_staged_vreg(
+            let remaining_register = push_staged_vreg(
                 &mut staged_vregs,
                 rem_class,
                 u64_scalar_type(),
                 rem_inst_id,
                 2,
             );
-            let sub_inst = build_instruction(
+            let subtraction_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::WrappingSubtractI64,
                 keys.subtract_i64,
-                &[limit_reg, candidate.induction_variable, remaining_reg],
+                &[limit_reg, candidate.induction_variable, remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -429,7 +429,7 @@ pub(crate) fn emit_interleaved_loop(
                     immediate: IntegerValue::Unsigned(u128::from(group_step)),
                 },
                 keys.compare_i64_immediate,
-                &[remaining_reg],
+                &[remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -444,7 +444,7 @@ pub(crate) fn emit_interleaved_loop(
             new_blocks.push(SelectedBlock {
                 id: rem_block_id,
                 origin: header_origin,
-                instructions: vec![sub_inst, cmp_rem],
+                instructions: vec![subtraction_instruction, cmp_rem],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                     instruction: branch_rem,
                     when_less: edge_to(candidate.header_block),

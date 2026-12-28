@@ -85,8 +85,8 @@ impl<'types> StorageTypeGraph<'types> {
         &self,
         roots: impl IntoIterator<Item = StructuralTypeId>,
     ) -> Result<Vec<StructuralTypeId>, StorageGraphError> {
-        let n = self.rows.len();
-        let mut in_degree = vec![0usize; n];
+        let row_count = self.rows.len();
+        let mut in_degree = vec![0usize; row_count];
         let mut total_edges = 0usize;
         for declaration in &self.rows {
             for_each_owned_child(&declaration.shape, |child| {
@@ -95,8 +95,8 @@ impl<'types> StorageTypeGraph<'types> {
                 Ok(())
             })?;
         }
-        let mut offsets = Vec::with_capacity(n + 1);
-        let mut cursor = Vec::with_capacity(n);
+        let mut offsets = Vec::with_capacity(row_count + 1);
+        let mut cursor = Vec::with_capacity(row_count);
         let mut running = 0usize;
         for &deg in &in_degree {
             offsets.push(running);
@@ -118,7 +118,7 @@ impl<'types> StorageTypeGraph<'types> {
             .into_iter()
             .map(|id| self.row(id))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut visited = vec![false; n];
+        let mut visited = vec![false; row_count];
         while let Some(row) = pending.pop() {
             if !std::mem::replace(&mut visited[row], true) {
                 pending.extend_from_slice(&callers[offsets[row]..offsets[row + 1]]);

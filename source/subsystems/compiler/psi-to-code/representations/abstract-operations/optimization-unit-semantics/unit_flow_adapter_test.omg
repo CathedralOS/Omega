@@ -246,9 +246,9 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
     mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
     mutable empty_cleanups: [|flow_ops|::CleanupActionInputRow; 1];
-    mutable empty_params: [|flow_ops|::StructuralParameterRow; 1];
+    mutable empty_parameters: [|flow_ops|::StructuralParameterRow; 1];
 
-    let borrow_place_decl: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [|flow_ops|::StructuralPlaceDeclarationRow { place_id: 1u64, kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT, block_id: 1u64, position: 0u32, producer_operation_id: 100u64, structural_type_id: 11u64 }];
+    let borrow_place_declaration: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [|flow_ops|::StructuralPlaceDeclarationRow { place_id: 1u64, kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT, block_id: 1u64, position: 0u32, producer_operation_id: 100u64, structural_type_id: 11u64 }];
     let cohort_two_functions: [|flow_ops|::FunctionSummaryInputRow; 2] = [
         make_basic_function(1u64, 1u64),
         make_basic_function(2u64, 2u64)
@@ -322,10 +322,10 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
         |flow_ops|::SLOT_KIND_REFERENCES,
-        borrow_place_decl[0..1],
-        empty_params[0..0],
+        borrow_place_declaration[0..1],
+        empty_parameters[0..0],
         cohort_blocks[0..2],
-        empty_params[0..0],
+        empty_parameters[0..0],
         nodes_with_borrow[0..2],
         empty_call_arguments[0..0],
         empty_successors[0..0],
@@ -363,10 +363,10 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
         |flow_ops|::SLOT_KIND_REFERENCES,
-        borrow_place_decl[0..1],
-        empty_params[0..0],
+        borrow_place_declaration[0..1],
+        empty_parameters[0..0],
         cohort_blocks[0..2],
-        empty_params[0..0],
+        empty_parameters[0..0],
         nodes_without_borrow[0..2],
         empty_call_arguments[0..0],
         empty_successors[0..0],
@@ -459,8 +459,8 @@ public machine test_place_lookup_and_five_pass_registration(
             structural_type_id: 1u64
         }
     ];
-    let function_params: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 50u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_SHARED_BORROW, multiplicity: |storage_access|::MULT_UNRESTRICTED }];
-    let block_params: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 30u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_OWNED, multiplicity: |storage_access|::MULT_AFFINE }];
+    let function_parameters: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 50u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_SHARED_BORROW, multiplicity: |storage_access|::MULT_UNRESTRICTED }];
+    let block_parameters: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 30u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_OWNED, multiplicity: |storage_access|::MULT_AFFINE }];
     let blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 1u64, node_offset: 0u64, node_count: 2u64 }];
     mutable literal_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL);
     literal_node.result_place_id = 20u64;
@@ -491,9 +491,9 @@ public machine test_place_lookup_and_five_pass_registration(
         |flow_ops|::SLOT_KIND_VIEWS,
         false,
         unsorted_declarations[0..5],
-        function_params[0..1],
+        function_parameters[0..1],
         blocks[0..1],
-        block_params[0..1],
+        block_parameters[0..1],
         nodes[0..2],
         empty_call_arguments[0..0],
         empty_successors[0..0],
@@ -550,28 +550,28 @@ public machine test_place_lookup_and_five_pass_registration(
     // Negative twin 2a: duplicate place_id in structural_places refuses.
     let duplicate_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 2] = [unsorted_declarations[0], unsorted_declarations[0]];
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
-    let dup_decl_status: u8 = |adapter|::register_unit_structural_places(
+    let dup_declaration_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
         @mutable declarations_scratch[..],
         types[0..2],
         duplicate_declarations[0..2],
         0u64,
         2u64,
-        function_params[0..1],
+        function_parameters[0..1],
         0u64,
         1u64,
         blocks[0..0],
         0u64,
         0u64,
-        block_params[0..0],
+        block_parameters[0..0],
         nodes[0..0]
     );
-    require_true(dup_decl_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION);
+    require_true(dup_declaration_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION);
 
     // Negative twin 2b: mismatched StructuralPlaceKind refuses.
-    mutable wrong_kind_decl: |flow_ops|::StructuralPlaceDeclarationRow = unsorted_declarations[0];
-    wrong_kind_decl.kind = |flow_ops|::PLACE_KIND_OPERATION_RESULT;
-    let mismatch_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [wrong_kind_decl];
+    mutable wrong_kind_declaration: |flow_ops|::StructuralPlaceDeclarationRow = unsorted_declarations[0];
+    wrong_kind_declaration.kind = |flow_ops|::PLACE_KIND_OPERATION_RESULT;
+    let mismatch_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [wrong_kind_declaration];
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let mismatch_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
@@ -580,13 +580,13 @@ public machine test_place_lookup_and_five_pass_registration(
         mismatch_declarations[0..1],
         0u64,
         1u64,
-        function_params[0..1],
+        function_parameters[0..1],
         0u64,
         1u64,
         blocks[0..0],
         0u64,
         0u64,
-        block_params[0..0],
+        block_parameters[0..0],
         nodes[0..0]
     );
     require_true(mismatch_status == |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION);
@@ -629,9 +629,9 @@ public machine test_place_lookup_and_five_pass_registration(
     };
 
     // Negative twin 2d: unknown structural type on standalone TrivialAffineLocal refuses.
-    mutable unknown_type_decl: |flow_ops|::StructuralPlaceDeclarationRow = unsorted_declarations[1];
-    unknown_type_decl.structural_type_id = 999u64;
-    let unknown_type_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [unknown_type_decl];
+    mutable unknown_type_declaration: |flow_ops|::StructuralPlaceDeclarationRow = unsorted_declarations[1];
+    unknown_type_declaration.structural_type_id = 999u64;
+    let unknown_type_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 1] = [unknown_type_declaration];
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let unknown_type_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
@@ -640,13 +640,13 @@ public machine test_place_lookup_and_five_pass_registration(
         unknown_type_declarations[0..1],
         0u64,
         1u64,
-        function_params[0..0],
+        function_parameters[0..0],
         0u64,
         0u64,
         blocks[0..0],
         0u64,
         0u64,
-        block_params[0..0],
+        block_parameters[0..0],
         nodes[0..0]
     );
     require_true(unknown_type_status == |flow_ops|::ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE);
@@ -743,13 +743,13 @@ public machine test_flow_authority_derivations_and_case_constructors(
     case_node.result_case_id = 1u64;
     case_node.exact_structural_initializer_count = 1u64;
 
-    mutable ref_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 2u32, |flow_ops|::OPERATION_ESTABLISH_REFERENCE);
-    ref_node.psi_operation_id = 3u64;
-    ref_node.has_structural_result = true;
-    ref_node.result_place_id = 3u64;
-    ref_node.result_type_id = 2u64;
-    ref_node.source_place_id = 2u64;
-    ref_node.source_exact_location = true;
+    mutable reference_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 2u32, |flow_ops|::OPERATION_ESTABLISH_REFERENCE);
+    reference_node.psi_operation_id = 3u64;
+    reference_node.has_structural_result = true;
+    reference_node.result_place_id = 3u64;
+    reference_node.result_type_id = 2u64;
+    reference_node.source_place_id = 2u64;
+    reference_node.source_exact_location = true;
 
     mutable move_field_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 3u32, |flow_ops|::OPERATION_MOVE_STRUCTURAL_FIELD);
     move_field_node.psi_operation_id = 4u64;
@@ -760,13 +760,13 @@ public machine test_flow_authority_derivations_and_case_constructors(
     move_field_node.source_exact_location = true;
 
     let blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 4u64 }];
-    let nodes: [|flow_ops|::UnitNodeInputRow; 4] = [zeroed_node, case_node, ref_node, move_field_node];
+    let nodes: [|flow_ops|::UnitNodeInputRow; 4] = [zeroed_node, case_node, reference_node, move_field_node];
     let current_function: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
     let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 1] = [current_function];
     mutable empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 1];
     mutable empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 1];
     mutable empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 1];
-    mutable empty_params: [|flow_ops|::StructuralParameterRow; 1];
+    mutable empty_parameters: [|flow_ops|::StructuralParameterRow; 1];
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
@@ -788,9 +788,9 @@ public machine test_flow_authority_derivations_and_case_constructors(
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
         declarations[0..4],
-        empty_params[0..0],
+        empty_parameters[0..0],
         blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         nodes[0..4],
         empty_call_arguments[0..0],
         empty_successors[0..0],
@@ -874,9 +874,9 @@ public machine test_flow_authority_derivations_and_case_constructors(
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
         declarations[0..4],
-        empty_params[0..0],
+        empty_parameters[0..0],
         bad_case_blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         bad_case_nodes[0..1],
         empty_call_arguments[0..0],
         empty_successors[0..0],
@@ -888,12 +888,12 @@ public machine test_flow_authority_derivations_and_case_constructors(
     require_true(bad_case_status == |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT);
 
     // Negative twin 3b: duplicate flow position (block 1, node 0) refuses.
-    let dup_pos_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
-    let dup_pos_nodes: [|flow_ops|::UnitNodeInputRow; 2] = [
+    let dup_position_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
+    let dup_position_nodes: [|flow_ops|::UnitNodeInputRow; 2] = [
         make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_OTHER),
         make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_OTHER)
     ];
-    let dup_pos_status: u8 = |adapter|::adapt_function_unit(
+    let dup_position_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[1],
         @mutable declarations_scratch[..],
         types[0..2],
@@ -907,10 +907,10 @@ public machine test_flow_authority_derivations_and_case_constructors(
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
         declarations[0..0],
-        empty_params[0..0],
-        dup_pos_blocks[0..1],
-        empty_params[0..0],
-        dup_pos_nodes[0..2],
+        empty_parameters[0..0],
+        dup_position_blocks[0..1],
+        empty_parameters[0..0],
+        dup_position_nodes[0..2],
         empty_call_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
@@ -918,7 +918,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
-    require_true(dup_pos_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_FLOW_POSITION);
+    require_true(dup_position_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_FLOW_POSITION);
 }
 
 // ============================================================================
@@ -935,9 +935,9 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     // Types from owned_cleanup_graph_tests.rs:
     // 1: Boolean, 2: MutableBorrow Reference(1), 3: Affine Resource with nominal cleanup -> machine 2.
     let boolean_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
-    mutable ref_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(2u64, 2u32);
-    ref_type.is_reference = true;
-    ref_type.reference_slot_count = 1u64;
+    mutable reference_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(2u64, 2u32);
+    reference_type.is_reference = true;
+    reference_type.reference_slot_count = 1u64;
     mutable resource_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(3u64, 3u32);
     resource_type.reference_slot_count = 1u64;
     resource_type.has_nominal_cleanup = true;
@@ -945,23 +945,23 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     resource_type.cleanup_machine_id = 2u64;
     resource_type.declared_owned_multiplicity = |storage_access|::MULT_AFFINE;
 
-    let types: [|flow_ops|::StructuralTypeMetadataRow; 3] = [boolean_type, ref_type, resource_type];
+    let types: [|flow_ops|::StructuralTypeMetadataRow; 3] = [boolean_type, reference_type, resource_type];
 
     // Cohort of 3 functions: caller (machine 1), consumer (machine 2), returning (machine 3).
-    mutable caller_fn: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
-    caller_fn.structural_parameter_count = 2u64;
-    mutable consumer_fn: |flow_ops|::FunctionSummaryInputRow = make_basic_function(2u64, 1u64);
-    consumer_fn.structural_parameter_count = 1u64;
-    consumer_fn.first_structural_param_position = 0u32;
-    consumer_fn.first_structural_param_type_id = 3u64;
-    consumer_fn.first_structural_param_access = |storage_access|::ACCESS_OWNED;
-    consumer_fn.first_structural_param_multiplicity = |storage_access|::MULT_AFFINE;
-    mutable returning_fn: |flow_ops|::FunctionSummaryInputRow = make_basic_function(3u64, 1u64);
-    returning_fn.structural_parameter_count = 1u64;
+    mutable caller_function: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
+    caller_function.structural_parameter_count = 2u64;
+    mutable consumer_function: |flow_ops|::FunctionSummaryInputRow = make_basic_function(2u64, 1u64);
+    consumer_function.structural_parameter_count = 1u64;
+    consumer_function.first_structural_param_position = 0u32;
+    consumer_function.first_structural_param_type_id = 3u64;
+    consumer_function.first_structural_param_access = |storage_access|::ACCESS_OWNED;
+    consumer_function.first_structural_param_multiplicity = |storage_access|::MULT_AFFINE;
+    mutable returning_function: |flow_ops|::FunctionSummaryInputRow = make_basic_function(3u64, 1u64);
+    returning_function.structural_parameter_count = 1u64;
 
-    let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 3] = [caller_fn, consumer_fn, returning_fn];
+    let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 3] = [caller_function, consumer_function, returning_function];
 
-    let all_place_decls: [|flow_ops|::StructuralPlaceDeclarationRow; 4] = [
+    let all_place_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 4] = [
         // caller: place 1 (param 0), place 2 (param 1)
         |flow_ops|::StructuralPlaceDeclarationRow {
             place_id: 1u64,
@@ -998,7 +998,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
             structural_type_id: 3u64
         }
     ];
-    let all_fn_params: [|flow_ops|::StructuralParameterRow; 4] = [
+    let all_function_parameters: [|flow_ops|::StructuralParameterRow; 4] = [
         |flow_ops|::StructuralParameterRow {
             place_id: 1u64,
             position: 0u32,
@@ -1260,9 +1260,9 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     ];
 
     let caller_bool_const: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_OTHER);
-    mutable caller_cond: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 1u32, |flow_ops|::OPERATION_CONDITIONAL);
-    caller_cond.successor_offset = 0u64;
-    caller_cond.successor_count = 2u64;
+    mutable caller_condition: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 1u32, |flow_ops|::OPERATION_CONDITIONAL);
+    caller_condition.successor_offset = 0u64;
+    caller_condition.successor_count = 2u64;
 
     let caller_ret_2: |flow_ops|::UnitNodeInputRow = make_basic_node(2u64, 0u32, |flow_ops|::OPERATION_RETURN_SCALAR_OR_UNIT);
     let caller_ret_3: |flow_ops|::UnitNodeInputRow = make_basic_node(3u64, 0u32, |flow_ops|::OPERATION_RETURN_SCALAR_OR_UNIT);
@@ -1284,7 +1284,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
 
     let all_nodes: [|flow_ops|::UnitNodeInputRow; 8] = [
         caller_bool_const,
-        caller_cond,
+        caller_condition,
         caller_ret_2,
         caller_ret_3,
         consumer_decompose,
@@ -1297,7 +1297,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     mutable empty_boundaries: [|flow_ops|::BoundaryDeclarationRow; 1];
     mutable empty_formal_scalars: [|flow_ops|::ScalarParameterTypeRow; 1];
     mutable empty_actual_scalars: [|flow_ops|::ScalarArgumentInputRow; 1];
-    mutable empty_block_params: [|flow_ops|::StructuralParameterRow; 1];
+    mutable empty_block_parameters: [|flow_ops|::StructuralParameterRow; 1];
     mutable empty_call_arguments: [|flow_ops|::CallArgumentInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
     mutable empty_indices: [u64; 1];
@@ -1325,10 +1325,10 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
         |flow_ops|::SLOT_KIND_REFERENCES,
-        all_place_decls[0..4],
-        all_fn_params[0..4],
+        all_place_declarations[0..4],
+        all_function_parameters[0..4],
         all_blocks[0..5],
-        empty_block_params[0..0],
+        empty_block_parameters[0..0],
         all_nodes[0..8],
         empty_call_arguments[0..0],
         successor_edges[0..2],
@@ -1383,11 +1383,11 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         }
     };
     require_true(outputs[0].flow_steps[1].successor_count == 2u64);
-    let cond_edge_start: u64 = outputs[0].flow_steps[1].successor_start;
-    match cond_edge_start < outputs[0].flow_edges.length && cond_edge_start + 1u64 < outputs[0].flow_edges.length {
+    let condition_edge_start: u64 = outputs[0].flow_steps[1].successor_start;
+    match condition_edge_start < outputs[0].flow_edges.length && condition_edge_start + 1u64 < outputs[0].flow_edges.length {
         true -> {
-            require_true(outputs[0].flow_edges[cond_edge_start].psi_edge_id == 1u64);
-            require_true(outputs[0].flow_edges[cond_edge_start + 1u64].psi_edge_id == 2u64);
+            require_true(outputs[0].flow_edges[condition_edge_start].psi_edge_id == 1u64);
+            require_true(outputs[0].flow_edges[condition_edge_start + 1u64].psi_edge_id == 2u64);
         },
         _ -> {
             crash Trap;
@@ -1443,13 +1443,13 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         cohort_functions[0..3],
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
-        consumer_fn,
+        consumer_function,
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
-        all_place_decls[2..3],
-        all_fn_params[2..3],
+        all_place_declarations[2..3],
+        all_function_parameters[2..3],
         bad_decompose_block[0..1],
-        empty_block_params[0..0],
+        empty_block_parameters[0..0],
         bad_decompose_nodes[0..1],
         empty_call_arguments[0..0],
         successor_edges[0..0],
@@ -1473,13 +1473,13 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
         cohort_functions[0..3],
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
-        consumer_fn,
+        consumer_function,
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
-        all_place_decls[2..3],
-        all_fn_params[2..3],
+        all_place_declarations[2..3],
+        all_function_parameters[2..3],
         bad_decompose_block[0..1],
-        empty_block_params[0..0],
+        empty_block_parameters[0..0],
         bad_referent_nodes[0..1],
         empty_call_arguments[0..0],
         successor_edges[0..0],
@@ -1505,7 +1505,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
             bad_cleanup_claim.has_nonzero_claim_transfer = true;
             require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_claim, types[0..3], cohort_functions[0..3], @outputs[1]));
 
-            mutable non_unit_callee: |flow_ops|::FunctionSummaryInputRow = consumer_fn;
+            mutable non_unit_callee: |flow_ops|::FunctionSummaryInputRow = consumer_function;
             non_unit_callee.is_unit_result = false;
             let bad_callee_cohort: [|flow_ops|::FunctionSummaryInputRow; 1] = [non_unit_callee];
             require_true(!|flow_ops|::validate_owned_cleanup_action(cleanup_actions[0], types[0..3], bad_callee_cohort[0..1], @outputs[1]));
@@ -1658,10 +1658,10 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     require_true(!|flow_ops|::validate_scalar_call_guarantees(erased_cohort[0..1], formal_scalars[0..2], matching_actuals[0..2], 2u64, 3u64, 7u64, 0u64, 2u64));
 
     // External closed-storage module call vs duplicate cohort callee vs BoundaryCall preservation vs expired BorrowAt.
-    mutable ref_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
-    ref_type.is_reference = true;
-    ref_type.reference_slot_count = 1u64;
-    let types: [|flow_ops|::StructuralTypeMetadataRow; 1] = [ref_type];
+    mutable reference_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
+    reference_type.is_reference = true;
+    reference_type.reference_slot_count = 1u64;
+    let types: [|flow_ops|::StructuralTypeMetadataRow; 1] = [reference_type];
 
     let boundaries: [|flow_ops|::BoundaryDeclarationRow; 2] = [
         |flow_ops|::BoundaryDeclarationRow {
@@ -1679,10 +1679,10 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
             has_reference_outputs: false
         }
     ];
-    let closed_args: [|flow_ops|::CallArgumentInputRow; 1] = [|flow_ops|::CallArgumentInputRow { place_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE, tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER, tip_is_descriptor: false, storage_is_closed: true, may_write_indirect_contents: false, writable_slot_count: 1u64 }];
+    let closed_arguments: [|flow_ops|::CallArgumentInputRow; 1] = [|flow_ops|::CallArgumentInputRow { place_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE, tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER, tip_is_descriptor: false, storage_is_closed: true, may_write_indirect_contents: false, writable_slot_count: 1u64 }];
     mutable empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 1];
     mutable empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 1];
-    mutable empty_params: [|flow_ops|::StructuralParameterRow; 1];
+    mutable empty_parameters: [|flow_ops|::StructuralParameterRow; 1];
     mutable empty_successors: [|flow_ops|::SuccessorEdgeInputRow; 1];
     mutable empty_bindings: [|flow_ops|::StructuralBindingInputRow; 1];
     mutable empty_indices: [u64; 1];
@@ -1729,8 +1729,8 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
 
     let blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 3u64 }];
     let nodes: [|flow_ops|::UnitNodeInputRow; 3] = [external_closed_call, lease_get_boundary, unpreserved_boundary];
-    let current_fn: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
-    let cohort_fns: [|flow_ops|::FunctionSummaryInputRow; 1] = [current_fn];
+    let current_function: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
+    let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 1] = [current_function];
 
     let status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
@@ -1739,18 +1739,18 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         boundaries[0..2],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         formal_scalars[0..2],
         matching_actuals[0..2],
-        current_fn,
+        current_function,
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
         place_declarations[0..2],
-        empty_params[0..0],
+        empty_parameters[0..0],
         blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         nodes[0..3],
-        closed_args[0..1],
+        closed_arguments[0..1],
         empty_successors[0..0],
         empty_bindings[0..0],
         empty_indices[0..0],
@@ -1795,7 +1795,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     mutable view_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(2u64, 2u32);
     view_type.is_view_descriptor = true;
     view_type.view_slot_count = 1u64;
-    let res_types: [|flow_ops|::StructuralTypeMetadataRow; 2] = [ref_type, view_type];
+    let res_types: [|flow_ops|::StructuralTypeMetadataRow; 2] = [reference_type, view_type];
     let res_boundaries: [|flow_ops|::BoundaryDeclarationRow; 3] = [
         |flow_ops|::BoundaryDeclarationRow {
             boundary_id: 30u64,
@@ -1819,7 +1819,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
             has_reference_outputs: true
         }
     ];
-    let res_decls: [|flow_ops|::StructuralPlaceDeclarationRow; 3] = [
+    let result_place_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 3] = [
         |flow_ops|::StructuralPlaceDeclarationRow {
             place_id: 1u64,
             kind: |flow_ops|::PLACE_KIND_OPERATION_RESULT,
@@ -1845,46 +1845,46 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
             structural_type_id: 1u64
         }
     ];
-    mutable borrow_ref_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
-    borrow_ref_node.psi_operation_id = 30u64;
-    borrow_ref_node.boundary_id = 30u64;
-    borrow_ref_node.has_structural_result = true;
-    borrow_ref_node.result_place_id = 1u64;
-    borrow_ref_node.result_type_id = 1u64;
+    mutable borrow_reference_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
+    borrow_reference_node.psi_operation_id = 30u64;
+    borrow_reference_node.boundary_id = 30u64;
+    borrow_reference_node.has_structural_result = true;
+    borrow_reference_node.result_place_id = 1u64;
+    borrow_reference_node.result_type_id = 1u64;
     mutable borrow_pinned_node: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 1u32, |flow_ops|::OPERATION_BOUNDARY_CALL);
     borrow_pinned_node.psi_operation_id = 32u64;
     borrow_pinned_node.boundary_id = 32u64;
     borrow_pinned_node.has_structural_result = true;
     borrow_pinned_node.result_place_id = 3u64;
     borrow_pinned_node.result_type_id = 1u64;
-    let ref_nodes: [|flow_ops|::UnitNodeInputRow; 2] = [borrow_ref_node, borrow_pinned_node];
-    let ref_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
-    let ref_status: u8 = |adapter|::adapt_function_unit(
+    let reference_nodes: [|flow_ops|::UnitNodeInputRow; 2] = [borrow_reference_node, borrow_pinned_node];
+    let reference_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
+    let reference_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
         @mutable declarations_scratch[..],
         res_types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         res_boundaries[0..3],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         formal_scalars[0..2],
         matching_actuals[0..2],
-        current_fn,
+        current_function,
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
-        res_decls[0..3],
-        empty_params[0..0],
-        ref_blocks[0..1],
-        empty_params[0..0],
-        ref_nodes[0..2],
-        closed_args[0..1],
+        result_place_declarations[0..3],
+        empty_parameters[0..0],
+        reference_blocks[0..1],
+        empty_parameters[0..0],
+        reference_nodes[0..2],
+        closed_arguments[0..1],
         empty_successors[0..0],
         empty_bindings[0..0],
         empty_indices[0..0],
         empty_cases[0..0],
         empty_cleanups[0..0]
     );
-    require_true(ref_status == |flow_ops|::ADAPT_STATUS_OK);
+    require_true(reference_status == |flow_ops|::ADAPT_STATUS_OK);
     // BorrowRef originates CALL_ORIGIN_NATIVE_ADDRESS, preserves storage, and suppresses provider invocation; BorrowPinnedMut preserves and keeps provider invocation.
     require_true(!test_buffers.outputs[0].flow_steps[0].may_escape && !test_buffers.outputs[0].flow_steps[1].may_escape);
     require_true(test_buffers.outputs[0].origination_count == 1u64);
@@ -1905,8 +1905,8 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         && test_buffers.outputs[0].calls[1].owner_id == 32u64);
 
     // BorrowSlice under SLOT_KIND_VIEWS derives from its registered argument place and suppresses provider invocation.
-    let slice_params: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 1u64, structural_type_id: 1u64, position: 0u32, access: |storage_access|::ACCESS_MUTABLE_BORROW, multiplicity: 0u8 }];
-    let slice_decls: [|flow_ops|::StructuralPlaceDeclarationRow; 2] = [
+    let slice_parameters: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 1u64, structural_type_id: 1u64, position: 0u32, access: |storage_access|::ACCESS_MUTABLE_BORROW, multiplicity: 0u8 }];
+    let slice_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 2] = [
         |flow_ops|::StructuralPlaceDeclarationRow {
             place_id: 1u64,
             kind: |flow_ops|::PLACE_KIND_PARAMETER,
@@ -1942,18 +1942,18 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         res_boundaries[0..3],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         formal_scalars[0..2],
         matching_actuals[0..2],
-        current_fn,
+        current_function,
         |flow_ops|::SLOT_KIND_VIEWS,
         false,
-        slice_decls[0..2],
-        slice_params[0..1],
+        slice_declarations[0..2],
+        slice_parameters[0..1],
         slice_blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         slice_nodes_ok[0..1],
-        closed_args[0..1],
+        closed_arguments[0..1],
         empty_successors[0..0],
         empty_bindings[0..0],
         empty_indices[0..0],
@@ -1974,18 +1974,18 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         res_boundaries[0..3],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         formal_scalars[0..2],
         matching_actuals[0..2],
-        current_fn,
+        current_function,
         |flow_ops|::SLOT_KIND_VIEWS,
         false,
-        slice_decls[0..2],
-        slice_params[0..1],
+        slice_declarations[0..2],
+        slice_parameters[0..1],
         slice_blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         slice_nodes_bad[0..1],
-        closed_args[0..1],
+        closed_arguments[0..1],
         empty_successors[0..0],
         empty_bindings[0..0],
         empty_indices[0..0],
@@ -2018,7 +2018,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         @mutable test_buffers.outputs[1],
         dup_callee_cohort[0..2],
         dup_callee_node,
-        closed_args[0..0],
+        closed_arguments[0..0],
         @mutable dummy_step
     );
     require_true(dup_callee_status == |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT);
@@ -2039,18 +2039,18 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         boundaries[0..0],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         formal_scalars[0..0],
         matching_actuals[0..0],
-        current_fn,
+        current_function,
         |flow_ops|::SLOT_KIND_REFERENCES,
         true,
         place_declarations[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         expired_blocks[0..1],
-        empty_params[0..0],
+        empty_parameters[0..0],
         expired_nodes[0..1],
-        closed_args[0..0],
+        closed_arguments[0..0],
         empty_successors[0..0],
         empty_bindings[0..0],
         empty_indices[0..0],
@@ -2078,13 +2078,13 @@ machine adapt_case_dispatch(
     let other_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(2u64, 2u32);
     let types: [|flow_ops|::StructuralTypeMetadataRow; 2] = [sum_type, other_type];
 
-    mutable fn_with_return: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
-    fn_with_return.is_unit_result = false;
-    fn_with_return.has_structural_result = true;
-    fn_with_return.return_structural_type_id = 1u64;
-    fn_with_return.structural_parameter_count = 2u64;
+    mutable function_with_return: |flow_ops|::FunctionSummaryInputRow = make_basic_function(1u64, 1u64);
+    function_with_return.is_unit_result = false;
+    function_with_return.has_structural_result = true;
+    function_with_return.return_structural_type_id = 1u64;
+    function_with_return.structural_parameter_count = 2u64;
 
-    let cohort_fns: [|flow_ops|::FunctionSummaryInputRow; 1] = [fn_with_return];
+    let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 1] = [function_with_return];
     let place_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 3] = [
         |flow_ops|::StructuralPlaceDeclarationRow {
             place_id: 1u64,
@@ -2111,7 +2111,7 @@ machine adapt_case_dispatch(
             structural_type_id: 1u64
         }
     ];
-    let fn_params: [|flow_ops|::StructuralParameterRow; 2] = [
+    let function_parameters: [|flow_ops|::StructuralParameterRow; 2] = [
         |flow_ops|::StructuralParameterRow {
             place_id: 1u64,
             position: 0u32,
@@ -2127,7 +2127,7 @@ machine adapt_case_dispatch(
             multiplicity: |storage_access|::MULT_AFFINE
         }
     ];
-    let block_params: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 3u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, multiplicity: |storage_access|::MULT_UNRESTRICTED }];
+    let block_parameters: [|flow_ops|::StructuralParameterRow; 1] = [|flow_ops|::StructuralParameterRow { place_id: 3u64, position: 0u32, structural_type_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, multiplicity: |storage_access|::MULT_UNRESTRICTED }];
     let blocks: [|flow_ops|::BlockSummaryInputRow; 2] = [
         // Block 1: 3 integer constants (unsorted IDs 20, 5, 10) + StructuralCase over RuntimeIndex -> Block 2
         |flow_ops|::BlockSummaryInputRow {
@@ -2166,16 +2166,16 @@ machine adapt_case_dispatch(
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
         empty_boundaries[0..0],
-        cohort_fns[0..1],
+        cohort_functions[0..1],
         empty_formal_scalars[0..0],
         empty_actual_scalars[0..0],
-        fn_with_return,
+        function_with_return,
         |flow_ops|::SLOT_KIND_REFERENCES,
         false,
         place_declarations[0..3],
-        fn_params[0..2],
+        function_parameters[0..2],
         blocks[0..2],
-        block_params[0..1],
+        block_parameters[0..1],
         nodes,
         empty_call_arguments[0..0],
         successor_edges[0..1],
@@ -2346,8 +2346,8 @@ public machine test_module_call_contents_query_summary_vs_escape(
     crashes? Trap
 {
     let callee: |flow_ops|::FunctionSummaryInputRow = make_basic_function(2u64, 1u64);
-    let cohort_fns: [|flow_ops|::FunctionSummaryInputRow; 1] = [callee];
-    let args: [|flow_ops|::CallArgumentInputRow; 1] = [|flow_ops|::CallArgumentInputRow { place_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE, tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER, tip_is_descriptor: false, storage_is_closed: true, may_write_indirect_contents: false, writable_slot_count: 1u64 }];
+    let cohort_functions: [|flow_ops|::FunctionSummaryInputRow; 1] = [callee];
+    let arguments: [|flow_ops|::CallArgumentInputRow; 1] = [|flow_ops|::CallArgumentInputRow { place_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE, tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER, tip_is_descriptor: false, storage_is_closed: true, may_write_indirect_contents: false, writable_slot_count: 1u64 }];
     mutable call_with_contents: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_CALL_MODULE);
     call_with_contents.psi_operation_id = 41u64;
     call_with_contents.callee_machine_id = 2u64;
@@ -2355,7 +2355,13 @@ public machine test_module_call_contents_query_summary_vs_escape(
 
     mutable step_ok: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[0], 1u64, 1u64, false, false);
-    let st_ok: u8 = |flow_ops|::adapt_module_call_flow(@mutable test_buffers.outputs[0], @cohort_fns[..], call_with_contents, @args[..0u64], @mutable step_ok);
+    let st_ok: u8 = |flow_ops|::adapt_module_call_flow(
+        @mutable test_buffers.outputs[0],
+        @cohort_functions[..],
+        call_with_contents,
+        @arguments[..0u64],
+        @mutable step_ok
+    );
     require_true(st_ok == |flow_ops|::ADAPT_STATUS_OK && !step_ok.may_escape && test_buffers.outputs[0].call_count == 1u64);
 
     mutable call_missing_contents: |flow_ops|::UnitNodeInputRow = call_with_contents;
@@ -2365,9 +2371,9 @@ public machine test_module_call_contents_query_summary_vs_escape(
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let st_esc: u8 = |flow_ops|::adapt_module_call_flow(
         @mutable test_buffers.outputs[1],
-        @cohort_fns[..],
+        @cohort_functions[..],
         call_missing_contents,
-        @args[..0u64],
+        @arguments[..0u64],
         @mutable step_esc
     );
     require_true(st_esc == |flow_ops|::ADAPT_STATUS_OK && step_esc.may_escape && test_buffers.outputs[1].call_count == 1u64);

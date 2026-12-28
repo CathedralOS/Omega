@@ -1,19 +1,19 @@
 // Unit tests for `source/subsystems/compiler/psi/identities/applications/`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use encoding.omg;
 use closed_callables.omg as closed;
 use {wire}/hashes/sha256.omg;
 use {wire}/codec_bytes.omg as bytes;
 use opaque_representations.omg as orep;
-use conformance_identity.omg as ci;
-use callback_declarations.omg as cb;
-use applications.omg as aep;
-use system_boundary.omg as sb;
+use conformance_identity.omg;
+use callback_declarations.omg;
+use applications.omg;
+use system_boundary.omg;
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
 public data AppIdTestBufs {
-    dde: |dde|::DomainDigestEncoder;
+    dde: |digest_encoder|::DomainDigestEncoder;
 }
 
 public trait PsiApplicationIdentityTests {
@@ -79,31 +79,64 @@ machine digest_eq(
 }
 
 public machine test_source_v4_and_callback_validation(
-    bufs: @mutable AppIdTestBufs
+    buffers: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
     crashes? Trap
 {
     let preimage: [u8; 12] = "PickSlotData";
-    let c1: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(@mutable bufs.dde, @preimage[..]);
-    require_true(|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 4u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
+    let source_identity_commitments_2: |conformance_identity|::SourceIdentityCommitments = |conformance_identity|::source_identity_commitments(
+        @mutable buffers.dde,
+        @preimage[..]
+    );
+    require_true(|callback_declarations|::private_callback_slot_validate(
+        @mutable buffers.dde,
+        4u64,
+        4u64,
+        4u64,
+        4u64,
+        4u64,
+        source_identity_commitments_2.report_fingerprint,
+        source_identity_commitments_2.commitment,
+        @preimage[..]
+    ));
     // Rejects flipped byte in preimage.
     mutable tampered: [u8; 12] = preimage;
     tampered[0u64] = tampered[0u64] ^ 1u8;
-    require_true(!|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 4u64, c1.report_fingerprint, c1.commitment, @tampered[..]));
+    require_true(!|callback_declarations|::private_callback_slot_validate(
+        @mutable buffers.dde,
+        4u64,
+        4u64,
+        4u64,
+        4u64,
+        4u64,
+        source_identity_commitments_2.report_fingerprint,
+        source_identity_commitments_2.commitment,
+        @tampered[..]
+    ));
     // Rejects missing requirement identity.
-    require_true(!|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 0u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
+    require_true(!|callback_declarations|::private_callback_slot_validate(
+        @mutable buffers.dde,
+        4u64,
+        4u64,
+        4u64,
+        4u64,
+        0u64,
+        source_identity_commitments_2.report_fingerprint,
+        source_identity_commitments_2.commitment,
+        @preimage[..]
+    ));
     // Opaque representation selected commitment differs by copy disposition.
     let o_place: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
-        @mutable bufs.dde,
-        c1.commitment,
+        @mutable buffers.dde,
+        source_identity_commitments_2.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
     );
     let o_copy: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
-        @mutable bufs.dde,
-        c1.commitment,
+        @mutable buffers.dde,
+        source_identity_commitments_2.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         |orep|::OPAQUE_COPY_CHECKED_SEMANTIC,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
@@ -111,22 +144,22 @@ public machine test_source_v4_and_callback_validation(
     require_true(o_place.ok && o_copy.ok && !digest_eq(o_place.commitment, o_copy.commitment));
     // Negative twins: unknown lifecycle, copy disposition, or origin fail closed.
     let o_bad_life: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
-        @mutable bufs.dde,
-        c1.commitment,
+        @mutable buffers.dde,
+        source_identity_commitments_2.commitment,
         99u8,
         |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
     );
     let o_bad_copy: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
-        @mutable bufs.dde,
-        c1.commitment,
+        @mutable buffers.dde,
+        source_identity_commitments_2.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         99u8,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
     );
     let o_bad_orig: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
-        @mutable bufs.dde,
-        c1.commitment,
+        @mutable buffers.dde,
+        source_identity_commitments_2.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
         99u8
@@ -135,28 +168,57 @@ public machine test_source_v4_and_callback_validation(
 }
 
 public machine test_requirement_application_commitments(
-    bufs: @mutable AppIdTestBufs
+    buffers: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
     crashes? Trap
 {
     let callable: [u8; 8] = "template";
     let pool: [u8; 10] = "u8Handler1";
-    let args_type: [|ci|::MachineOperandArgView; 2] = [
-        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_TYPE, start: 0u64, len: 2u64 },
-        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_MACHINE, start: 2u64, len: 8u64 }
+    let arguments_type: [|conformance_identity|::MachineOperandArgView; 2] = [
+        |conformance_identity|::MachineOperandArgView {
+            kind: |conformance_identity|::MACHINE_OP_SEL_TYPE,
+            start: 0u64,
+            len: 2u64
+        },
+        |conformance_identity|::MachineOperandArgView {
+            kind: |conformance_identity|::MACHINE_OP_SEL_MACHINE,
+            start: 2u64,
+            len: 8u64
+        }
     ];
-    let args_val: [|ci|::MachineOperandArgView; 2] = [
-        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_CONST, start: 0u64, len: 2u64 },
-        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_MACHINE, start: 2u64, len: 8u64 }
+    let arguments_value: [|conformance_identity|::MachineOperandArgView; 2] = [
+        |conformance_identity|::MachineOperandArgView {
+            kind: |conformance_identity|::MACHINE_OP_SEL_CONST,
+            start: 0u64,
+            len: 2u64
+        },
+        |conformance_identity|::MachineOperandArgView {
+            kind: |conformance_identity|::MACHINE_OP_SEL_MACHINE,
+            start: 2u64,
+            len: 8u64
+        }
     ];
-    let second_value: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_type[..], @pool[..]);
-    let r2: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_val[..], @pool[..]);
-    require_true(second_value.ok && r2.ok && !digest_eq(second_value.commitment, r2.commitment));
+    let requirement_application_commitment_result: |conformance_identity|::OptCommitment = |conformance_identity|::requirement_application_commitment(
+        @mutable buffers.dde,
+        @callable[..],
+        @arguments_type[..],
+        @pool[..]
+    );
+    let optional_commitment: |conformance_identity|::OptCommitment = |conformance_identity|::requirement_application_commitment(
+        @mutable buffers.dde,
+        @callable[..],
+        @arguments_value[..],
+        @pool[..]
+    );
+    require_true(requirement_application_commitment_result.ok && optional_commitment.ok && !digest_eq(
+        requirement_application_commitment_result.commitment,
+        optional_commitment.commitment
+    ));
 
     // Rejects empty callable.
     let empty: [u8; 0] = [];
-    require_true(!|ci|::requirement_application_commitment(@mutable bufs.dde, @empty[..], @args_type[..], @pool[..]).ok);
+    require_true(!|conformance_identity|::requirement_application_commitment(@mutable buffers.dde, @empty[..], @arguments_type[..], @pool[..]).ok);
 }
 
 // Rust --emit-psi for f(x: u13, y: i64) -> u13 in main.omg. The path and
@@ -307,15 +369,15 @@ public machine test_named_declaration(
         _ -> require_true(false)
     };
     require_true(declaration_writer.ok && declaration_writer.length == expected.length && declaration_writer.length <= 512);
-    |dde|::dde_init(@mutable buffers.dde, "");
+    |digest_encoder|::dde_init(@mutable buffers.dde, "");
     match declaration_writer.length <= 512 {
-        true -> |dde|::dde_bytes(@mutable buffers.dde, @output[0..declaration_writer.length]),
+        true -> |digest_encoder|::dde_bytes(@mutable buffers.dde, @output[0..declaration_writer.length]),
         _ -> require_true(false)
     };
-    let got: [u8; 32] = |dde|::dde_finish(@buffers.dde);
-    |dde|::dde_init(@mutable buffers.dde, "");
-    |dde|::dde_bytes(@mutable buffers.dde, expected);
-    require_true(digest_eq(got, |dde|::dde_finish(@buffers.dde)));
+    let got: [u8; 32] = |digest_encoder|::dde_finish(@buffers.dde);
+    |digest_encoder|::dde_init(@mutable buffers.dde, "");
+    |digest_encoder|::dde_bytes(@mutable buffers.dde, expected);
+    require_true(digest_eq(got, |digest_encoder|::dde_finish(@buffers.dde)));
 
     mutable short: |encoding|::Writer = |encoding|::start();
     |encoding|::atom(@mutable output[0..4], @mutable short, "x", ",");
@@ -330,45 +392,45 @@ public machine test_wired_application_identity_subpackages(
     crashes? Trap
 {
     // 1. const_and_framing (`psi_application_identity_const_and_framing`)
-    require_true(|aep|::framing_is_canonical_decimal("42"));
-    require_true(!|aep|::framing_is_canonical_decimal("00"));
+    require_true(|applications|::framing_is_canonical_decimal("42"));
+    require_true(!|applications|::framing_is_canonical_decimal("00"));
 
     // 2. display_and_package_apps (`psi_application_identity_display_and_package_apps`)
-    require_true(|aep|::display_call_bounds_ok("named(u64)"));
-    require_true(!|aep|::display_call_bounds_ok("(u64)"));
+    require_true(|applications|::display_call_bounds_ok("named(u64)"));
+    require_true(!|applications|::display_call_bounds_ok("(u64)"));
 
     // 3. type_identity_grammar (`psi_application_identity_type_identity_grammar`)
-    require_true(|aep|::grammar_source_type_valid("named(name(u64))"));
-    require_true(!|aep|::grammar_source_type_valid("named(name())"));
+    require_true(|applications|::grammar_source_type_valid("named(name(u64))"));
+    require_true(!|applications|::grammar_source_type_valid("named(name())"));
 
     // 4. type_identity_index (`psi_application_identity_type_identity_index`)
-    require_true(|aep|::index_array_length_valid("literal(16)"));
-    require_true(!|aep|::index_array_length_valid("const-parameter()"));
+    require_true(|applications|::index_array_length_valid("literal(16)"));
+    require_true(!|applications|::index_array_length_valid("const-parameter()"));
 }
 
 public machine test_wired_all_applications_direct_modules(
-    bufs: @mutable AppIdTestBufs
+    buffers: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
     crashes? Trap
 {
     // 1. callback_declarations.omg (fail-closed zero commitment)
     mutable zero_commit: [u8; 32];
-    require_true(!|aep|::apps_private_callback_slot_validate(@mutable bufs.dde, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, zero_commit, "app"));
+    require_true(!|applications|::apps_private_callback_slot_validate(@mutable buffers.dde, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, zero_commit, "app"));
 
     // 2. closed_callables.omg + 4. encoding.omg
-    mutable writer: |encoding|::Writer = |aep|::apps_encoding_start();
+    mutable writer: |encoding|::Writer = |applications|::apps_encoding_start();
     mutable out: [u8; 1024];
     let no_params: [|closed|::Scalar; 0] = [];
-    |aep|::apps_encode_closed_callable_contract(@mutable out[..], @mutable writer, @no_params[..], |closed|::Scalar::Unit);
+    |applications|::apps_encode_closed_callable_contract(@mutable out[..], @mutable writer, @no_params[..], |closed|::Scalar::Unit);
     require_true(writer.ok && writer.length > 0u64);
 
     // 3. conformance_identity.omg (positive non-empty callable vs fail-closed empty callable)
-    require_true(|aep|::apps_machine_app_commitment_init(@mutable bufs.dde, "pkg::f"));
-    require_true(!|aep|::apps_machine_app_commitment_init(@mutable bufs.dde, ""));
+    require_true(|applications|::apps_machine_app_commitment_init(@mutable buffers.dde, "pkg::f"));
+    require_true(!|applications|::apps_machine_app_commitment_init(@mutable buffers.dde, ""));
 
     // 5. opaque_representations.omg (fail-closed invalid origin tag)
-    let bad_op: |orep|::OpaqueCommitmentResult = |aep|::apps_selected_application_commitment(@mutable bufs.dde, zero_commit, 255u8, 255u8, 255u8);
+    let bad_op: |orep|::OpaqueCommitmentResult = |applications|::apps_selected_application_commitment(@mutable buffers.dde, zero_commit, 255u8, 255u8, 255u8);
     require_true(!bad_op.ok);
 }
 
@@ -411,25 +473,28 @@ public machine test_callable_display_unwraps_side_table_nominal_owners(
     mutable output: [u8; 256];
     let expected: @[u8] = "main.omg::release::entry";
     let unescaped: @[u8] = "side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
-    let second_value: |cdisp|::DisplayResult = |cdisp|::callable_display_path(unescaped, @mutable output[..]);
-    require_true(second_value.ok && second_value.length <= output.length && bytes_equal(@output[0..second_value.length], expected));
+    let callable_display_path_result: |cdisp|::DisplayResult = |cdisp|::callable_display_path(unescaped, @mutable output[..]);
+    require_true(callable_display_path_result.ok && callable_display_path_result.length <= output.length && bytes_equal(
+        @output[0..callable_display_path_result.length],
+        expected
+    ));
 
     let prefixed: @[u8] = "machine side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
-    let r2: |cdisp|::DisplayResult = |cdisp|::callable_display_path(prefixed, @mutable output[..]);
-    require_true(r2.ok && r2.length <= output.length && bytes_equal(@output[0..r2.length], expected));
+    let display_result: |cdisp|::DisplayResult = |cdisp|::callable_display_path(prefixed, @mutable output[..]);
+    require_true(display_result.ok && display_result.length <= output.length && bytes_equal(@output[0..display_result.length], expected));
 
     let no_ordinal: @[u8] = "side_table::nominal(toolchain-owner,path(main.omg::release::entry))";
-    let r3: |cdisp|::DisplayResult = |cdisp|::callable_display_path(no_ordinal, @mutable output[..]);
-    require_true(r3.ok && r3.length <= output.length && bytes_equal(@output[0..r3.length], expected));
+    let display_result_2: |cdisp|::DisplayResult = |cdisp|::callable_display_path(no_ordinal, @mutable output[..]);
+    require_true(display_result_2.ok && display_result_2.length <= output.length && bytes_equal(@output[0..display_result_2.length], expected));
 
     let wrapped: @[u8] = "named-callable(path(side_table::nominal\\(toolchain-owner\\,path\\(main.omg::release::entry\\)\\)#1501),parameters())";
-    let r4: |cdisp|::DisplayResult = |cdisp|::callable_display_path(wrapped, @mutable output[..]);
-    require_true(r4.ok && r4.length <= output.length && bytes_equal(@output[0..r4.length], expected));
+    let display_result_3: |cdisp|::DisplayResult = |cdisp|::callable_display_path(wrapped, @mutable output[..]);
+    require_true(display_result_3.ok && display_result_3.length <= output.length && bytes_equal(@output[0..display_result_3.length], expected));
 
     // Malformed nominal input falls back verbatim instead of stripping prefixes blindly.
     let malformed: @[u8] = "side_table::nominal(toolchain-owner";
-    let r5: |cdisp|::DisplayResult = |cdisp|::callable_display_path(malformed, @mutable output[..]);
-    require_true(r5.ok && r5.length <= output.length && bytes_equal(@output[0..r5.length], malformed));
+    let display_result_4: |cdisp|::DisplayResult = |cdisp|::callable_display_path(malformed, @mutable output[..]);
+    require_true(display_result_4.ok && display_result_4.length <= output.length && bytes_equal(@output[0..display_result_4.length], malformed));
 }
 
 public machine test_system_boundary_entries(
@@ -438,34 +503,34 @@ public machine test_system_boundary_entries(
     satisfies PsiApplicationIdentityTests::run
     crashes? Trap
 {
-    check_boundary(|sb|::SystemBoundary::LinuxX64Openat, "nominal(toolchain-owner,path(system::LinuxX64Openat::entry))");
-    check_boundary(|sb|::SystemBoundary::LinuxX64Read, "nominal(toolchain-owner,path(system::LinuxX64Read::entry))");
-    check_boundary(|sb|::SystemBoundary::LinuxX64Close, "nominal(toolchain-owner,path(system::LinuxX64Close::entry))");
-    check_boundary(|sb|::SystemBoundary::LinuxArm64Openat, "nominal(toolchain-owner,path(system::LinuxArm64Openat::entry))");
-    check_boundary(|sb|::SystemBoundary::LinuxArm64Read, "nominal(toolchain-owner,path(system::LinuxArm64Read::entry))");
-    check_boundary(|sb|::SystemBoundary::LinuxArm64Close, "nominal(toolchain-owner,path(system::LinuxArm64Close::entry))");
-    check_boundary(|sb|::SystemBoundary::MacosGetpid, "nominal(toolchain-owner,path(system::MacosGetpid::entry))");
-    check_boundary(|sb|::SystemBoundary::MacosSysctl, "nominal(toolchain-owner,path(system::MacosSysctl::entry))");
-    check_boundary(|sb|::SystemBoundary::TopologyOpen, "nominal(toolchain-owner,path(system::TopologyOpen::entry))");
-    check_boundary(|sb|::SystemBoundary::TopologyRead, "nominal(toolchain-owner,path(system::TopologyRead::entry))");
-    check_boundary(|sb|::SystemBoundary::TopologyClose, "nominal(toolchain-owner,path(system::TopologyClose::entry))");
-    check_boundary(|sb|::SystemBoundary::TopologySysconf, "nominal(toolchain-owner,path(system::TopologySysconf::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxX64Openat, "nominal(toolchain-owner,path(system::LinuxX64Openat::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxX64Read, "nominal(toolchain-owner,path(system::LinuxX64Read::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxX64Close, "nominal(toolchain-owner,path(system::LinuxX64Close::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxArm64Openat, "nominal(toolchain-owner,path(system::LinuxArm64Openat::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxArm64Read, "nominal(toolchain-owner,path(system::LinuxArm64Read::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::LinuxArm64Close, "nominal(toolchain-owner,path(system::LinuxArm64Close::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::MacosGetpid, "nominal(toolchain-owner,path(system::MacosGetpid::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::MacosSysctl, "nominal(toolchain-owner,path(system::MacosSysctl::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::TopologyOpen, "nominal(toolchain-owner,path(system::TopologyOpen::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::TopologyRead, "nominal(toolchain-owner,path(system::TopologyRead::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::TopologyClose, "nominal(toolchain-owner,path(system::TopologyClose::entry))");
+    check_boundary(|system_boundary|::SystemBoundary::TopologySysconf, "nominal(toolchain-owner,path(system::TopologySysconf::entry))");
 
     // Truncated buffer fails closed with `!writer.ok`.
     mutable short_output: [u8; 8];
     mutable short_writer: |encoding|::Writer = |encoding|::start();
-    |aep|::apps_system_boundary_entry(@mutable short_output[..], @mutable short_writer, |sb|::SystemBoundary::LinuxX64Openat);
+    |applications|::apps_system_boundary_entry(@mutable short_output[..], @mutable short_writer, |system_boundary|::SystemBoundary::LinuxX64Openat);
     require_true(!short_writer.ok && short_writer.length <= short_output.length);
 
     machine check_boundary(
-        boundary: |sb|::SystemBoundary,
+        boundary: |system_boundary|::SystemBoundary,
         expected: @[u8]
     )
         crashes? Trap
     {
         mutable output: [u8; 128];
         mutable writer: |encoding|::Writer = |encoding|::start();
-        |aep|::apps_system_boundary_entry(@mutable output[..], @mutable writer, boundary);
+        |applications|::apps_system_boundary_entry(@mutable output[..], @mutable writer, boundary);
         match writer.ok && writer.length == expected.length && writer.length <= output.length {
             true -> require_true(bytes_equal(@output[0..writer.length], expected)),
             _ -> require_true(false)

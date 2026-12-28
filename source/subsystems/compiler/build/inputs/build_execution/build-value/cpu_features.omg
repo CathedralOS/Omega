@@ -1,12 +1,12 @@
 // Per-profile Build.cpu_features policy schema, case decoding, and preset-reconciled extraction.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/build_value/cpu_features.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/features/x86_features.omg as xf;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_target}/features/simd_features.omg as sf;
-use {backend_target}/features/cpu_feature_policies.omg as cfp;
-use {compiler_build_settings}/normalized_settings.omg as ns;
+use {backend_target}/target_profile.omg;
+use {backend_target}/features/x86_features.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/features/simd_features.omg;
+use {backend_target}/features/cpu_feature_policies.omg;
+use {compiler_build_settings}/normalized_settings.omg;
 
 // CPU feature decoding status codes (`cpu_features.rs`).
 public const CPU_EXTRACT_OK: u8 = 0u8;
@@ -22,12 +22,12 @@ public const CPU_EXTRACT_ERR_CAPACITY: u8 = 9u8;
 public const CPU_EXTRACT_ERR_UNKNOWN_PRESET: u8 = 10u8;
 
 // The largest supported profile has one setting per x86 feature.
-public const MAX_CPU_FEATURE_OVERRIDES: u64 = |xf|::X86_FEATURE_COUNT;
+public const MAX_CPU_FEATURE_OVERRIDES: u64 = |x86_features|::X86_FEATURE_COUNT;
 
 public data DecodedCpuFeatureSetting [copy] {
     status: u8;
     is_set: bool8;
-    override_entry: |cfp|::CpuFeatureOverride;
+    override_entry: |cpu_feature_policies|::CpuFeatureOverride;
 }
 
 public data ExtractedCpuFeatureRow [copy] {
@@ -35,9 +35,9 @@ public data ExtractedCpuFeatureRow [copy] {
     profile: u8;
     has_overrides: bool8;
     override_count: u64;
-    overrides: [|cfp|::CpuFeatureOverride; |xf|::X86_FEATURE_COUNT];
-    policies: |cfp|::TargetCpuFeaturePolicies;
-    conflict_feature: |cfp|::CpuFeature;
+    overrides: [|cpu_feature_policies|::CpuFeatureOverride; |x86_features|::X86_FEATURE_COUNT];
+    policies: |cpu_feature_policies|::TargetCpuFeaturePolicies;
+    conflict_feature: |cpu_feature_policies|::CpuFeature;
 }
 
 // Returns the initial `CpuFeaturePolicies` array length for `profile`, or 0 when `profile`
@@ -45,10 +45,10 @@ public data ExtractedCpuFeatureRow [copy] {
 public machine initial_cpu_feature_slot_count(
     profile: u8
 ) -> u64 {
-    let baseline: |sf|::TargetBaselineFeatures = |sf|::target_profile_baseline_features(profile);
+    let baseline: |simd_features|::TargetBaselineFeatures = |simd_features|::target_profile_baseline_features(profile);
     transition {
-        baseline.kind == |sf|::BASELINE_KIND_X86_64 -> |xf|::X86_FEATURE_COUNT,
-        baseline.kind == |sf|::BASELINE_KIND_AARCH64 -> |af|::AARCH64_FEATURE_COUNT,
+        baseline.kind == |simd_features|::BASELINE_KIND_X86_64 -> |x86_features|::X86_FEATURE_COUNT,
+        baseline.kind == |simd_features|::BASELINE_KIND_AARCH64 -> |aarch64_features|::AARCH64_FEATURE_COUNT,
         _ -> 0u64
     }
 }
@@ -56,7 +56,7 @@ public machine initial_cpu_feature_slot_count(
 // Count every profile that receives a row in the initial Build value.
 public machine initial_cpu_feature_profile_count(
 ) -> u64 {
-    walk(@|tp|::PROFILE_ALL_ORDER[..], 0u64, 0u64)
+    walk(@|target_profile|::PROFILE_ALL_ORDER[..], 0u64, 0u64)
 
     // Each profile has a distinct u8 tag, which bounds the count as the catalog grows.
     machine walk(
@@ -81,10 +81,10 @@ public machine decode_cpu_feature_policy(
     policy_case: @[u8]
 ) -> u8 {
     let outcome: u8 = match {
-        |tp|::bytes_eq(policy_case, "Runtime") -> |cfp|::CPU_POLICY_RUNTIME,
-        |tp|::bytes_eq(policy_case, "Guaranteed") -> |cfp|::CPU_POLICY_GUARANTEED,
-        |tp|::bytes_eq(policy_case, "Disabled") -> |cfp|::CPU_POLICY_DISABLED,
-        _ -> |cfp|::CPU_POLICY_NONE
+        |target_profile|::bytes_eq(policy_case, "Runtime") -> |cpu_feature_policies|::CPU_POLICY_RUNTIME,
+        |target_profile|::bytes_eq(policy_case, "Guaranteed") -> |cpu_feature_policies|::CPU_POLICY_GUARANTEED,
+        |target_profile|::bytes_eq(policy_case, "Disabled") -> |cpu_feature_policies|::CPU_POLICY_DISABLED,
+        _ -> |cpu_feature_policies|::CPU_POLICY_NONE
     };
     outcome
 }
@@ -100,14 +100,14 @@ public machine decode_cpu_feature_setting(
     policy_has_payload: bool8
 ) -> DecodedCpuFeatureSetting {
     let outcome: DecodedCpuFeatureSetting = match {
-        payload_count == 0u64 && |tp|::bytes_eq(setting_variant, "Unset") -> DecodedCpuFeatureSetting { .. },
+        payload_count == 0u64 && |target_profile|::bytes_eq(setting_variant, "Unset") -> DecodedCpuFeatureSetting { .. },
         payload_count != 2u64 -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
-        !|tp|::bytes_eq(setting_variant, "Set") -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_SETTING, .. },
+        !|target_profile|::bytes_eq(setting_variant, "Set") -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_SETTING, .. },
         feature_has_payload -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
         _ -> {
-            let feature: |cfp|::CpuFeature = |cfp|::cpu_feature_from_source_case(architecture, feature_variant);
+            let feature: |cpu_feature_policies|::CpuFeature = |cpu_feature_policies|::cpu_feature_from_source_case(architecture, feature_variant);
             match {
-                !|cfp|::cpu_feature_is_valid(feature) -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_INVALID_FEATURE, .. },
+                !|cpu_feature_policies|::cpu_feature_is_valid(feature) -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_INVALID_FEATURE, .. },
                 policy_has_payload -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_BAD_PAYLOAD, .. },
                 _ -> apply_policy(feature, decode_cpu_feature_policy(policy_variant))
             }
@@ -116,15 +116,16 @@ public machine decode_cpu_feature_setting(
     outcome
 
     machine apply_policy(
-        feature: |cfp|::CpuFeature,
+        feature: |cpu_feature_policies|::CpuFeature,
         policy: u8
     ) -> DecodedCpuFeatureSetting {
         let outcome: DecodedCpuFeatureSetting = match {
-            policy == |cfp|::CPU_POLICY_NONE -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_POLICY, .. },
-            _ -> DecodedCpuFeatureSetting {
+            policy == |cpu_feature_policies|::CPU_POLICY_NONE -> DecodedCpuFeatureSetting { status: CPU_EXTRACT_ERR_UNKNOWN_POLICY, .. },
+            _ ->
+                DecodedCpuFeatureSetting {
                     status: CPU_EXTRACT_OK,
                     is_set: true,
-                    override_entry: |cfp|::cpu_feature_override(feature, policy)
+                    override_entry: |cpu_feature_policies|::cpu_feature_override(feature, policy)
                 }
         };
         outcome
@@ -137,13 +138,13 @@ public machine extract_cpu_feature_row(
     preset: u8,
     decoded_settings: @[DecodedCpuFeatureSetting]
 ) -> ExtractedCpuFeatureRow {
-    let profile: u8 = |tp|::profile_from_target_name(target_name);
+    let profile: u8 = |target_profile|::profile_from_target_name(target_name);
     mutable row: ExtractedCpuFeatureRow;
     row.profile = profile;
     let status: u8 = match {
-        profile == |tp|::PROFILE_NONE -> CPU_EXTRACT_ERR_UNKNOWN_TARGET,
+        profile == |target_profile|::PROFILE_NONE -> CPU_EXTRACT_ERR_UNKNOWN_TARGET,
         initial_cpu_feature_slot_count(profile) == 0u64 -> CPU_EXTRACT_ERR_NO_SCHEMA,
-        preset > |ns|::X86_CLAIM_AVX512F -> CPU_EXTRACT_ERR_UNKNOWN_PRESET,
+        preset > |normalized_settings|::X86_CLAIM_AVX512F -> CPU_EXTRACT_ERR_UNKNOWN_PRESET,
         _ -> collect(decoded_settings, preset, @mutable row, 0u64, 0u64)
     };
     transition {
@@ -186,19 +187,23 @@ public machine extract_cpu_feature_row(
     ) -> u8
         requires count <= MAX_CPU_FEATURE_OVERRIDES
     {
-        let preset_features: |xf|::X86FeatureSet = |ns|::x86_deployment_claim_features(preset, row.profile);
-        let resolved: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(row.profile, preset_features, @row.overrides[0u64..count]);
+        let preset_features: |x86_features|::X86FeatureSet = |normalized_settings|::x86_deployment_claim_features(preset, row.profile);
+        let resolved: |cpu_feature_policies|::TargetCpuFeaturePoliciesResult = |cpu_feature_policies|::target_cpu_feature_policies(
+            row.profile,
+            preset_features,
+            @row.overrides[0u64..count]
+        );
         row.conflict_feature = resolved.conflict_feature;
         let error: u8 = resolved.error;
         let outcome: u8 = match {
-            error == |cfp|::CPU_POLICY_ERR_NONE -> {
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_NONE -> {
                 row.has_overrides = count > 0u64;
                 row.override_count = count;
                 row.policies = resolved.policies;
                 CPU_EXTRACT_OK
             },
-            error == |cfp|::CPU_POLICY_ERR_DUPLICATE_OVERRIDE -> CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE,
-            error == |cfp|::CPU_POLICY_ERR_FOREIGN_ARCHITECTURE -> CPU_EXTRACT_ERR_INVALID_FEATURE,
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_DUPLICATE_OVERRIDE -> CPU_EXTRACT_ERR_DUPLICATE_OVERRIDE,
+            error == |cpu_feature_policies|::CPU_POLICY_ERR_FOREIGN_ARCHITECTURE -> CPU_EXTRACT_ERR_INVALID_FEATURE,
             _ -> CPU_EXTRACT_ERR_CONFLICT
         };
         outcome

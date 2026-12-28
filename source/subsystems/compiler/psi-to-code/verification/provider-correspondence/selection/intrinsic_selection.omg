@@ -2,8 +2,8 @@
 // and exact declaring Terminal boundary callables.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/intrinsic_selection.rs` 1:1.
 
-use selection/external_providers.omg as ep;
-use boundary.omg as bnd;
+use selection/external_providers.omg;
+use boundary.omg;
 
 public const ISEL_OK: u32 = 0u32;
 public const ISEL_ERR_MISALIGNED_PROVENANCE: u32 = 1u32;
@@ -54,8 +54,8 @@ public data VisitIntrinsicsOutcome [copy] {
 }
 
 machine verify_intrinsic_provenance_iter(
-    plans: @[|ep|::PlanSummary],
-    provenance: @[|bnd|::PlanProvenanceEntry],
+    plans: @[|external_providers|::PlanSummary],
+    provenance: @[|boundary|::PlanProvenanceEntry],
     index: u64
 ) -> u32
     requires index <= plans.length && plans.length == provenance.length
@@ -64,8 +64,8 @@ machine verify_intrinsic_provenance_iter(
     let outcome: u32 = match (index >= plans.length) {
         true -> ISEL_OK,
         false -> {
-            let position: |ep|::PlanSummary = plans[index];
-            let prov: |bnd|::PlanProvenanceEntry = provenance[index];
+            let position: |external_providers|::PlanSummary = plans[index];
+            let prov: |boundary|::PlanProvenanceEntry = provenance[index];
             let bad: bool8 = position.plan_digest != prov.plan_digest || prov.row_executions_len != prov.rows_len || prov.row_realizations_len != prov.rows_len;
             match (bad) {
                 true -> ISEL_ERR_MISALIGNED_PROVENANCE,
@@ -86,19 +86,19 @@ machine find_intrinsic_row_iter(
     query: DemandedBoundaryQuery,
     index: u64,
     match_count: u64,
-    matched_idx: u64
+    matched_index: u64
 ) -> MatchIntrinsicOutcome
     requires index <= rows.length && match_count <= index
     terminates by rows.length - index
 {
     let outcome: MatchIntrinsicOutcome = match (index >= rows.length) {
-        true -> MatchIntrinsicOutcome { match_count: match_count, matched_idx: matched_idx },
+        true -> MatchIntrinsicOutcome { match_count: match_count, matched_idx: matched_index },
         false -> {
             let row: SelectedIntrinsicRow = rows[index];
             let fp_ok: bool8 = !query.has_pinned_plan_fingerprint || row.plan_fingerprint == query.pinned_plan_fingerprint;
             let hit: bool8 = row.requirement_identity_id == query.actual_requirement_id && fp_ok;
             match (!hit) {
-                true -> find_intrinsic_row_iter(rows, query, index + 1u64, match_count, matched_idx),
+                true -> find_intrinsic_row_iter(rows, query, index + 1u64, match_count, matched_index),
                 false -> find_intrinsic_row_iter(rows, query, index + 1u64, match_count + 1u64, index)
             }
         }
@@ -111,20 +111,20 @@ machine find_unique_boundary_iter(
     identity_id: u32,
     index: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> MatchIntrinsicOutcome
     requires index <= boundaries.length
     terminates by boundaries.length - index
 {
     let outcome: MatchIntrinsicOutcome = match (index >= boundaries.length) {
-        true -> MatchIntrinsicOutcome { match_count: found_count, matched_idx: first_idx },
+        true -> MatchIntrinsicOutcome { match_count: found_count, matched_idx: first_index },
         false -> {
             match (boundaries[index].identity_id != identity_id) {
-                true -> find_unique_boundary_iter(boundaries, identity_id, index + 1u64, found_count, first_idx),
+                true -> find_unique_boundary_iter(boundaries, identity_id, index + 1u64, found_count, first_index),
                 false -> {
                     match (found_count == 0u64) {
                         true -> find_unique_boundary_iter(boundaries, identity_id, index + 1u64, 1u64, index),
-                        false -> MatchIntrinsicOutcome { match_count: 2u64, matched_idx: first_idx }
+                        false -> MatchIntrinsicOutcome { match_count: 2u64, matched_idx: first_index }
                     }
                 }
             }
@@ -138,43 +138,52 @@ machine visit_demanded_iter(
     demanded: @[DemandedBoundaryQuery],
     boundaries: @[TerminalBoundaryDeclaration],
     index: u64,
-    out_visits: @mutable [MatchedIntrinsicVisit],
-    visits_len: u64,
-    out_diags: @mutable [u32],
-    diags_len: u64
+    output_visits: @mutable [MatchedIntrinsicVisit],
+    visits_length: u64,
+    output_diags: @mutable [u32],
+    diags_length: u64
 ) -> VisitIntrinsicsOutcome
-    requires index <= demanded.length && visits_len <= out_visits.length && diags_len <= out_diags.length
+    requires index <= demanded.length && visits_length <= output_visits.length && diags_length <= output_diags.length
     terminates by demanded.length - index
 {
     let outcome: VisitIntrinsicsOutcome = match (index >= demanded.length) {
         true -> {
-            let status: u32 = match (diags_len == 0u64) {
+            let status: u32 = match (diags_length == 0u64) {
                 true -> ISEL_OK,
                 false -> ISEL_ERR_DIAGNOSTICS
             };
             VisitIntrinsicsOutcome {
                 status: status,
-                visits_len: visits_len,
-                diagnostics_len: diags_len
+                visits_len: visits_length,
+                diagnostics_len: diags_length
             }
         },
         false -> {
             let quotient: DemandedBoundaryQuery = demanded[index];
             let found_row: MatchIntrinsicOutcome = find_intrinsic_row_iter(rows, quotient, 0u64, 0u64, 0u64);
             match (found_row.match_count == 0u64) {
-                true -> visit_demanded_iter(rows, demanded, boundaries, index + 1u64, out_visits, visits_len, out_diags, diags_len),
+                true -> visit_demanded_iter(rows, demanded, boundaries, index + 1u64, output_visits, visits_length, output_diags, diags_length),
                 false -> {
                     match (found_row.match_count > 1u64 || found_row.matched_idx >= rows.length) {
                         true -> {
-                            match (diags_len >= out_diags.length) {
+                            match (diags_length >= output_diags.length) {
                                 true -> VisitIntrinsicsOutcome {
                                         status: ISEL_ERR_CAPACITY,
-                                        visits_len: visits_len,
-                                        diagnostics_len: diags_len
+                                        visits_len: visits_length,
+                                        diagnostics_len: diags_length
                                     },
                                 false -> {
-                                    out_diags[diags_len] = IDIAG_AMBIGUOUS_INTRINSIC_ROWS;
-                                    visit_demanded_iter(rows, demanded, boundaries, index + 1u64, out_visits, visits_len, out_diags, diags_len + 1u64)
+                                    output_diags[diags_length] = IDIAG_AMBIGUOUS_INTRINSIC_ROWS;
+                                    visit_demanded_iter(
+                                        rows,
+                                        demanded,
+                                        boundaries,
+                                        index + 1u64,
+                                        output_visits,
+                                        visits_length,
+                                        output_diags,
+                                        diags_length + 1u64
+                                    )
                                 }
                             }
                         },
@@ -183,57 +192,68 @@ machine visit_demanded_iter(
                             let found_bnd: MatchIntrinsicOutcome = find_unique_boundary_iter(boundaries, quotient.requirement_id, 0u64, 0u64, 0u64);
                             match (found_bnd.match_count != 1u64 || found_bnd.matched_idx >= boundaries.length) {
                                 true -> {
-                                    match (diags_len >= out_diags.length) {
+                                    match (diags_length >= output_diags.length) {
                                         true -> VisitIntrinsicsOutcome {
                                                 status: ISEL_ERR_CAPACITY,
-                                                visits_len: visits_len,
-                                                diagnostics_len: diags_len
+                                                visits_len: visits_length,
+                                                diagnostics_len: diags_length
                                             },
                                         false -> {
-                                            out_diags[diags_len] = IDIAG_BOUNDARY_REJOIN_FAILED;
-                                            visit_demanded_iter(rows, demanded, boundaries, index + 1u64, out_visits, visits_len, out_diags, diags_len + 1u64)
+                                            output_diags[diags_length] = IDIAG_BOUNDARY_REJOIN_FAILED;
+                                            visit_demanded_iter(
+                                                rows,
+                                                demanded,
+                                                boundaries,
+                                                index + 1u64,
+                                                output_visits,
+                                                visits_length,
+                                                output_diags,
+                                                diags_length + 1u64
+                                            )
                                         }
                                     }
                                 },
                                 false -> {
-                                    let bnd_decl: TerminalBoundaryDeclaration = boundaries[found_bnd.matched_idx];
-                                    match (!bnd_decl.has_checked_callable) {
+                                    let bnd_declaration: TerminalBoundaryDeclaration = boundaries[found_bnd.matched_idx];
+                                    match (!bnd_declaration.has_checked_callable) {
                                         true -> {
-                                            match (diags_len >= out_diags.length) {
-                                                true -> VisitIntrinsicsOutcome {
+                                            match (diags_length >= output_diags.length) {
+                                                true ->
+                                                    VisitIntrinsicsOutcome {
                                                         status: ISEL_ERR_CAPACITY,
-                                                        visits_len: visits_len,
-                                                        diagnostics_len: diags_len
+                                                        visits_len: visits_length,
+                                                        diagnostics_len: diags_length
                                                     },
                                                 false -> {
-                                                    out_diags[diags_len] = IDIAG_MISSING_CHECKED_CALLABLE;
+                                                    output_diags[diags_length] = IDIAG_MISSING_CHECKED_CALLABLE;
                                                     visit_demanded_iter(
                                                         rows,
                                                         demanded,
                                                         boundaries,
                                                         index + 1u64,
-                                                        out_visits,
-                                                        visits_len,
-                                                        out_diags,
-                                                        diags_len + 1u64
+                                                        output_visits,
+                                                        visits_length,
+                                                        output_diags,
+                                                        diags_length + 1u64
                                                     )
                                                 }
                                             }
                                         },
                                         false -> {
-                                            match (visits_len >= out_visits.length) {
-                                                true -> VisitIntrinsicsOutcome {
+                                            match (visits_length >= output_visits.length) {
+                                                true ->
+                                                    VisitIntrinsicsOutcome {
                                                         status: ISEL_ERR_CAPACITY,
-                                                        visits_len: visits_len,
-                                                        diagnostics_len: diags_len
+                                                        visits_len: visits_length,
+                                                        diagnostics_len: diags_length
                                                     },
                                                 false -> {
-                                                    out_visits[visits_len] = MatchedIntrinsicVisit {
+                                                    output_visits[visits_length] = MatchedIntrinsicVisit {
                                                         requirement_id: quotient.requirement_id,
                                                         plan_index: srow.plan_index,
                                                         row_index: srow.row_index,
-                                                        boundary_id: bnd_decl.boundary_id,
-                                                        callable_id: bnd_decl.callable_id,
+                                                        boundary_id: bnd_declaration.boundary_id,
+                                                        callable_id: bnd_declaration.callable_id,
                                                         has_execution: srow.has_execution,
                                                         execution_id: srow.execution_id
                                                     };
@@ -242,10 +262,10 @@ machine visit_demanded_iter(
                                                         demanded,
                                                         boundaries,
                                                         index + 1u64,
-                                                        out_visits,
-                                                        visits_len + 1u64,
-                                                        out_diags,
-                                                        diags_len
+                                                        output_visits,
+                                                        visits_length + 1u64,
+                                                        output_diags,
+                                                        diags_length
                                                     )
                                                 }
                                             }
@@ -263,8 +283,8 @@ machine visit_demanded_iter(
 }
 
 public machine visit_selected_intrinsics(
-    plans: @[|ep|::PlanSummary],
-    provenance: @[|bnd|::PlanProvenanceEntry],
+    plans: @[|external_providers|::PlanSummary],
+    provenance: @[|boundary|::PlanProvenanceEntry],
     intrinsic_rows: @[SelectedIntrinsicRow],
     demanded: @[DemandedBoundaryQuery],
     boundaries: @[TerminalBoundaryDeclaration],

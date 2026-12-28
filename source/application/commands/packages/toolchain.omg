@@ -4,18 +4,18 @@
 use commands/packages/packages.omg as capture;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_declarations_and_library}/toolchain_library.omg as policy;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/arguments/arguments.omg as argv;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
 use {pm_bundled_build_store}/member.omg;
 use commands/packages/toolchain_snapshot.omg as snapshot;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 data Location [copy] {
     case Missing;
@@ -78,18 +78,18 @@ machine scan(
 }
 
 machine read_override(
-    file: |fs|::File,
+    file: |filesystem|::File,
     buffer: @mutable [u8],
     path: @mutable [u8],
     cursor: @mutable Cursor
 ) -> Location
-    reaches |auth|::FilesystemContentRead
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
 {
     let limit: u64 = buffer.length;
-    let outcome: Location = match blocks? |fs|::Filesystem::read(file, buffer, limit) {
-        |fs|::IoResult::Ok { count } -> {
+    let outcome: Location = match blocks? |filesystem|::Filesystem::read(file, buffer, limit) {
+        |filesystem|::IoResult::Ok { count } -> {
             match {
                 count > buffer.length -> Location::Invalid,
                 count == 0 && (cursor.skip || cursor.matched != 0) -> Location::Invalid,
@@ -113,16 +113,16 @@ machine explicit_root(
     path: @mutable [u8]
 ) -> Location
     requires |bytes|::no_nul(source)
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let outcome: Location = match blocks? |fs|::Filesystem::open(source as + |paths|::Path) {
-        |fs|::OpenResult::Ok { file } -> {
+    let outcome: Location = match blocks? |filesystem|::Filesystem::open(source as + |paths|::Path) {
+        |filesystem|::OpenResult::Ok { file } -> {
             mutable buffer: [u8; 1024];
             mutable cursor: Cursor;
             let result: Location = blocks? read_override(file, @mutable buffer[..], path, @mutable cursor);
-            _ = blocks? |fs|::Filesystem::close(file);
+            _ = blocks? |filesystem|::Filesystem::close(file);
             result
         },
         _ -> Location::Invalid
@@ -207,19 +207,19 @@ data Probe [copy] {
 machine probe(
     path: @[u8]
 ) -> Probe
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
     let outcome: Probe = match blocks? |capture|::source_entry_metadata(path) {
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_dir(@meta) {
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_dir(@meta) {
                 true -> Probe::Directory,
                 false -> Probe::Other
             },
-        |fs|::MetadataResult::Error { kind } ->
+        |filesystem|::MetadataResult::Error { kind } ->
             match kind {
-                |fs|::ErrorKind::NotFound -> Probe::Missing,
+                |filesystem|::ErrorKind::NotFound -> Probe::Missing,
                 _ -> Probe::Other
             }
     };
@@ -230,7 +230,7 @@ machine inspect(
     base: @[u8],
     suffix: @[u8]
 ) -> Probe
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -247,7 +247,7 @@ machine development(
     windows: bool8,
     path: @mutable [u8]
 ) -> Location
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -280,7 +280,7 @@ machine installed_from_executable(
     windows: bool8,
     path: @mutable [u8]
 ) -> Location
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -333,13 +333,13 @@ machine installed(
     path: @mutable [u8]
 ) -> Location
     requires |bytes|::no_nul(link)
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
     mutable executable: [u8; 4096];
-    let outcome: Location = match blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
-        |fs|::IoResult::Ok { count } -> {
+    let outcome: Location = match blocks? |filesystem|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
+        |filesystem|::IoResult::Ok { count } -> {
             match count == 0 || count >= executable.length {
                 true -> Location::Invalid,
                 false -> blocks? installed_from_executable(@executable[..count], allow_development, false, path)
@@ -377,11 +377,11 @@ machine verify_captured(
     windows: bool8,
     expected: @[u8],
     allowed_top_names: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -399,10 +399,10 @@ machine verify_captured(
             };
             match result {
                 |capture|::FrozenLibrary::Captured { count, used, identity } -> {
-                    let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@audit_buffers.records);
+                    let records_view: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@audit_buffers.records);
                     match {
                         used > payload.length || count > records_view.length -> |snapshot|::Snapshot::Unavailable,
-                        !has_core(@|db|::as_slice::<u8>(@$payload)[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
+                        !has_core(@|dynamic_buffer|::as_slice::<u8>(@$payload)[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
                         expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
                             |snapshot|::Snapshot::InvalidDigest,
                         _ -> |snapshot|::Snapshot::Verified { count: count, used: used, identity: identity }
@@ -419,11 +419,11 @@ machine verify_captured(
 // uses an empty slice. Never retry another root after a validation failure.
 public machine capture_linux(
     expected: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -456,11 +456,11 @@ machine capture_environment(
     windows: bool8,
     expected: @[u8],
     allowed_top_names: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -503,11 +503,11 @@ machine capture_environment(
 
 public machine capture_windows(
     expected: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -516,11 +516,11 @@ public machine capture_windows(
 
 public machine capture_darwin(
     expected: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -530,11 +530,11 @@ public machine capture_darwin(
 public machine capture_host_filtered(
     profile: u8,
     allowed_top_names: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -567,11 +567,11 @@ public machine capture_host_filtered(
 public machine capture_host(
     profile: u8,
     expected: @[u8],
-    payload: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {

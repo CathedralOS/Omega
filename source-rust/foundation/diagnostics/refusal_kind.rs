@@ -1714,7 +1714,7 @@ mod tests {
 
     #[test]
     fn psi_package_and_cli_refusal_kinds_attach_with_stable_identities_and_unchanged_text() {
-        for (plain_msg, kind, expected_id) in [
+        for (plain_message, kind, expected_id) in [
             (
                 "invalid Psi artifact header",
                 RefusalKind::Psi(PsiRefusalKind::ArtifactCodecInvalid),
@@ -1731,8 +1731,8 @@ mod tests {
                 "cli:saved_program_invalid",
             ),
         ] {
-            let plain = Diagnostic::error(plain_msg);
-            let structured = Diagnostic::error(plain_msg).with_refusal_kind(kind);
+            let plain = Diagnostic::error(plain_message);
+            let structured = Diagnostic::error(plain_message).with_refusal_kind(kind);
             assert_eq!(structured.refusal_kind, Some(kind));
             assert_eq!(structured.refusal_kind.unwrap().identity(), expected_id);
 

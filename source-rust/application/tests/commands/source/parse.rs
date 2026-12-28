@@ -6,29 +6,29 @@ use std::process::Command;
 
 #[test]
 fn parses_the_whole_file_without_loading_imports_and_reports_byte_locations() {
-    let dir = TemporaryDirectory::create("source-parse", false).unwrap();
-    let run = |args: &[&str]| {
+    let directory = TemporaryDirectory::create("source-parse", false).unwrap();
+    let run = |arguments: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .args(["source", "parse"])
-            .args(args)
-            .current_dir(dir.path())
+            .args(arguments)
+            .current_dir(directory.path())
             .output()
             .unwrap()
     };
-    let file = dir.path().join("-sample.omg");
-    let args = ["--", "-sample.omg"];
+    let file = directory.path().join("-sample.omg");
+    let arguments = ["--", "-sample.omg"];
     let valid = "use {absent}/unavailable.omg;\n";
     fs::write(&file, valid).unwrap();
-    let parsed = run(&args);
+    let parsed = run(&arguments);
     assert!(parsed.status.success(), "{parsed:?}");
     assert!(parsed.stdout.is_empty() && parsed.stderr.is_empty());
 
-    for (bad, line, column, start, end) in [
+    for (invalid_source, line, column, start, end) in [
         ("machine", 2, 8, valid.len() + 7, valid.len() + 7),
         ("/*é*/ `", 2, 7, valid.len() + 7, valid.len() + 8),
     ] {
-        fs::write(&file, format!("{valid}{bad}")).unwrap();
-        let refused = run(&args);
+        fs::write(&file, format!("{valid}{invalid_source}")).unwrap();
+        let refused = run(&arguments);
         assert_eq!(refused.status.code(), Some(1), "{refused:?}");
         let stderr = String::from_utf8(refused.stderr).unwrap();
         assert!(
@@ -41,14 +41,14 @@ fn parses_the_whole_file_without_loading_imports_and_reports_byte_locations() {
         );
     }
     fs::write(&file, b"//\n\xff").unwrap();
-    let invalid = run(&args);
+    let invalid = run(&arguments);
     assert_eq!(invalid.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&invalid.stderr)
             .contains("-sample.omg:2:1: invalid UTF-8 (bytes 3..4)")
     );
     fs::remove_file(file).unwrap();
-    let missing = run(&args);
+    let missing = run(&arguments);
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("-sample.omg"));
     for invalid in [&[][..], &["-sample.omg"], &["--"], &["a.omg", "b.omg"]] {
@@ -58,7 +58,7 @@ fn parses_the_whole_file_without_loading_imports_and_reports_byte_locations() {
 
 #[test]
 fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
-    let dir = TemporaryDirectory::create("source-parse-deep", false).unwrap();
+    let directory = TemporaryDirectory::create("source-parse-deep", false).unwrap();
     let run = |path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .args(["source", "parse"])
@@ -67,12 +67,12 @@ fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
             .unwrap()
     };
 
-    let accepted = dir.path().join("accepted.omg");
+    let accepted = directory.path().join("accepted.omg");
     let accepted_type = format!("{}u8{}", "[".repeat(1000), "]".repeat(1000));
-    let accepted_expr = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
+    let accepted_expression = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
     fs::write(
         &accepted,
-        format!("data Deep {{ value: {accepted_type} }}\nconst X: u64 = {accepted_expr};\n"),
+        format!("data Deep {{ value: {accepted_type} }}\nconst X: u64 = {accepted_expression};\n"),
     )
     .unwrap();
     let output = run(&accepted);
@@ -81,7 +81,7 @@ fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
         "1,000-level nested source must parse on the default main stack: {output:?}"
     );
 
-    let rejected = dir.path().join("rejected.omg");
+    let rejected = directory.path().join("rejected.omg");
     let rejected_type = format!("{}u8{}", "[".repeat(1030), "]".repeat(1030));
     fs::write(
         &rejected,
@@ -99,34 +99,34 @@ fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
 
 #[test]
 fn compiles_and_runs_deeply_nested_source_and_diagnostics_on_ordinary_worker_stacks() {
-    let dir = TemporaryDirectory::create("compile-deep-ordinary-stack", false).unwrap();
-    let run_omega = |args: &[&str], path: &std::path::Path| {
+    let directory = TemporaryDirectory::create("compile-deep-ordinary-stack", false).unwrap();
+    let run_omega = |arguments: &[&str], path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(args)
+            .args(arguments)
             .arg(path)
             .output()
             .unwrap()
     };
 
-    let deep_type = dir.path().join("deep_type.omg");
+    let deep_type = directory.path().join("deep_type.omg");
     let nested_type = format!("{}u8{}", "[".repeat(1000), "]".repeat(1000));
     fs::write(
         &deep_type,
         format!("data Deep {{ value: {nested_type} }}\nmachine main() {{}}\n"),
     )
     .unwrap();
-    let out = run_omega(&["--check"], &deep_type);
+    let command_output = run_omega(&["--check"], &deep_type);
     assert!(
-        out.status.success(),
-        "1,000-level nested type must check on ordinary worker stack: {out:?}"
+        command_output.status.success(),
+        "1,000-level nested type must check on ordinary worker stack: {command_output:?}"
     );
-    let out = run_omega(&["run"], &deep_type);
+    let command_output = run_omega(&["run"], &deep_type);
     assert!(
-        out.status.success(),
-        "1,000-level nested type must run in Psi on ordinary worker stack: {out:?}"
+        command_output.status.success(),
+        "1,000-level nested type must run in Psi on ordinary worker stack: {command_output:?}"
     );
 
-    let deep_add = dir.path().join("deep_add.omg");
+    let deep_add = directory.path().join("deep_add.omg");
     let mut nested_add = String::from("0");
     for _ in 0..1000 {
         nested_add = format!("({nested_add} + 1)");
@@ -136,37 +136,37 @@ fn compiles_and_runs_deeply_nested_source_and_diagnostics_on_ordinary_worker_sta
         format!("machine main() {{\n    let x: u64 = {nested_add};\n}}\n"),
     )
     .unwrap();
-    let out = run_omega(&["run"], &deep_add);
+    let command_output = run_omega(&["run"], &deep_add);
     assert!(
-        out.status.success(),
-        "1,000-level nested arithmetic must compile and run on ordinary worker stack: {out:?}"
+        command_output.status.success(),
+        "1,000-level nested arithmetic must compile and run on ordinary worker stack: {command_output:?}"
     );
 
-    let too_deep_expr = dir.path().join("too_deep_expr.omg");
-    let bad_expr = format!("{}1{}", "(".repeat(1030), ")".repeat(1030));
+    let too_deep_expression = directory.path().join("too_deep_expr.omg");
+    let bad_expression = format!("{}1{}", "(".repeat(1030), ")".repeat(1030));
     fs::write(
-        &too_deep_expr,
-        format!("machine main() {{\n    let x: u64 = {bad_expr};\n}}\n"),
+        &too_deep_expression,
+        format!("machine main() {{\n    let x: u64 = {bad_expression};\n}}\n"),
     )
     .unwrap();
-    let out = run_omega(&["--check"], &too_deep_expr);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let command_output = run_omega(&["--check"], &too_deep_expression);
+    assert_eq!(command_output.status.code(), Some(1), "{command_output:?}");
+    let stderr = String::from_utf8(command_output.stderr).unwrap();
     assert!(
         stderr.contains("nesting is too deep"),
         "expected depth diagnostic for deep expression, got: {stderr}"
     );
 
-    let too_deep_type = dir.path().join("too_deep_type.omg");
+    let too_deep_type = directory.path().join("too_deep_type.omg");
     let bad_type = format!("{}u8{}", "[".repeat(1030), "]".repeat(1030));
     fs::write(
         &too_deep_type,
         format!("data TooDeep {{ value: {bad_type} }}\nmachine main() {{}}\n"),
     )
     .unwrap();
-    let out = run_omega(&["--check"], &too_deep_type);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let stderr = String::from_utf8(out.stderr).unwrap();
+    let command_output = run_omega(&["--check"], &too_deep_type);
+    assert_eq!(command_output.status.code(), Some(1), "{command_output:?}");
+    let stderr = String::from_utf8(command_output.stderr).unwrap();
     assert!(
         stderr.contains("nesting is too deep"),
         "expected depth diagnostic for deep type, got: {stderr}"
@@ -175,12 +175,12 @@ fn compiles_and_runs_deeply_nested_source_and_diagnostics_on_ordinary_worker_sta
 
 #[test]
 fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
-    let dir = TemporaryDirectory::create("compile-deep-typed-chain", false).unwrap();
+    let directory = TemporaryDirectory::create("compile-deep-typed-chain", false).unwrap();
     let chain = format!("0i32{}", " + 1".repeat(250));
 
-    let accepted_dir = dir.path().join("accepted");
-    fs::create_dir_all(&accepted_dir).unwrap();
-    let accepted = accepted_dir.join("main.omg");
+    let accepted_directory = directory.path().join("accepted");
+    fs::create_dir_all(&accepted_directory).unwrap();
+    let accepted = accepted_directory.join("main.omg");
     fs::write(
         &accepted,
         format!(
@@ -190,7 +190,7 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["run", "main.omg"])
-        .current_dir(&accepted_dir)
+        .current_dir(&accepted_directory)
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -199,9 +199,9 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
         "250-deep typed binary chain must compile, prove, and run on ordinary worker stacks: {output:?}"
     );
 
-    let rejected_dir = dir.path().join("rejected");
-    fs::create_dir_all(&rejected_dir).unwrap();
-    let rejected = rejected_dir.join("main.omg");
+    let rejected_directory = directory.path().join("rejected");
+    fs::create_dir_all(&rejected_directory).unwrap();
+    let rejected = rejected_directory.join("main.omg");
     fs::write(
         &rejected,
         format!("machine main() {{\n    let _x: i32 = {chain} + true;\n}}\n"),
@@ -209,7 +209,7 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["--check", "main.omg"])
-        .current_dir(&rejected_dir)
+        .current_dir(&rejected_directory)
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -229,13 +229,13 @@ fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
 // Give both parsers the same file name so locations and diagnostics compare
 // byte for byte. The Rust CLI must satisfy the expected outcome independently.
 fn parser_comparison() -> impl Fn(&str, Option<&str>) {
-    let dir = TemporaryDirectory::create("source-parse-comparison", false).unwrap();
+    let directory = TemporaryDirectory::create("source-parse-comparison", false).unwrap();
     let hosted = std::env::var_os("OMEGA_HOSTED_CLI")
         .map(fs::canonicalize)
         .transpose()
         .expect("resolve OMEGA_HOSTED_CLI");
     move |source, diagnostic| {
-        let path = dir.path().join("input.omg");
+        let path = directory.path().join("input.omg");
         let run = |compiler: &std::path::Path| {
             Command::new(compiler)
                 .args(["source", "parse"])

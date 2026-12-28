@@ -56,7 +56,7 @@ pub(super) fn layout_query_operand(
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || unavailable("the layout query operand");
-    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+    let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
         if !call.machine_arguments.is_empty() {
             call.machine_arguments.as_ref()
         } else if call.callee.is_valid()
@@ -69,7 +69,7 @@ pub(super) fn layout_query_operand(
         } else {
             &[]
         };
-    let [type_arg] = static_args else {
+    let [type_arg] = static_arguments else {
         return Err(incomplete());
     };
     if type_arg.type_reference.is_valid() {
@@ -982,13 +982,13 @@ pub(super) fn open_type(
                 }
             };
             let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
-            let arg_handles = ast.type_references.type_reference_handles(*arguments);
-            if arg_handles.len() != target_parameters.len() {
+            let argument_handles = ast.type_references.type_reference_handles(*arguments);
+            if argument_handles.len() != target_parameters.len() {
                 return Err(unavailable("the open generic argument count"));
             }
-            let mut parts = Vec::with_capacity(1 + arg_handles.len());
+            let mut parts = Vec::with_capacity(1 + argument_handles.len());
             parts.push(atom(Label::Name, &nominal));
-            for (target_parameter, &arg_handle) in target_parameters.iter().zip(arg_handles) {
+            for (target_parameter, &arg_handle) in target_parameters.iter().zip(argument_handles) {
                 let encoded = match target_parameter.kind {
                     TypeParameterKind::Type => open_type(
                         declarations,

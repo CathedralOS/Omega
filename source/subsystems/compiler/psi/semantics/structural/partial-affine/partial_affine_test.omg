@@ -1,4 +1,4 @@
-use partial_affine.omg as pa;
+use partial_affine.omg;
 use sum_and_vacancy.omg as sum_vacancy;
 
 public trait PartialAffineTests {
@@ -9,7 +9,8 @@ public trait PartialAffineTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,76 +20,79 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_prefix_free_and_syntax()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    let segments: [|pa|::PathSeg; 7] = [
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIXED_INDEX, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 3u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_OTHER, id: 9u64 }
+    crashes? Trap
+{
+    let segments: [|partial_affine|::PathSeg; 7] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIXED_INDEX, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 3u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 3u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_OTHER, id: 9u64 }
     ];
-    let parent_field: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
-    let indexed_field: |pa|::PathSlice = |pa|::PathSlice { start: 1u64, len: 2u64 };
-    let case_field: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 2u64 };
-    let invalid_field: |pa|::PathSlice = |pa|::PathSlice { start: 5u64, len: 2u64 };
-    let empty: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 0u64 };
+    let parent_field: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 1u64 };
+    let indexed_field: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 1u64, len: 2u64 };
+    let case_field: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 3u64, len: 2u64 };
+    let invalid_field: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 5u64, len: 2u64 };
+    let empty: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 0u64 };
 
-    require_true(|pa|::is_partial_affine_path_syntax(@segments[..], indexed_field, false));
-    require_true(|pa|::is_partial_affine_path_syntax(@segments[..], case_field, false));
-    require_true(!|pa|::is_partial_affine_path_syntax(@segments[..], invalid_field, false));
-    require_true(!|pa|::is_partial_affine_path_syntax(@segments[..], empty, false));
-    require_true(|pa|::is_partial_affine_path_syntax(@segments[..], empty, true));
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segments[..], indexed_field, false));
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segments[..], case_field, false));
+    require_true(!|partial_affine|::is_partial_affine_path_syntax(@segments[..], invalid_field, false));
+    require_true(!|partial_affine|::is_partial_affine_path_syntax(@segments[..], empty, false));
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segments[..], empty, true));
 
-    require_true(|pa|::path_starts_with(@segments[..], indexed_field, parent_field));
-    require_true(!|pa|::path_starts_with(@segments[..], case_field, parent_field));
+    require_true(|partial_affine|::path_starts_with(@segments[..], indexed_field, parent_field));
+    require_true(!|partial_affine|::path_starts_with(@segments[..], case_field, parent_field));
 
-    let disjoint: [|pa|::PathSlice; 2] = [indexed_field, case_field];
-    let overlapping: [|pa|::PathSlice; 3] = [parent_field, indexed_field, case_field];
-    require_true(|pa|::is_prefix_free_sorted(@segments[..], @disjoint[..]));
-    require_true(!|pa|::is_prefix_free_sorted(@segments[..], @overlapping[..]));
+    let disjoint: [|partial_affine|::PathSlice; 2] = [indexed_field, case_field];
+    let overlapping: [|partial_affine|::PathSlice; 3] = [parent_field, indexed_field, case_field];
+    require_true(|partial_affine|::is_prefix_free_sorted(@segments[..], @disjoint[..]));
+    require_true(!|partial_affine|::is_prefix_free_sorted(@segments[..], @overlapping[..]));
 }
 
 public machine test_path_order_and_bounds()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    let segments: [|pa|::PathSeg; 4] = [
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 7u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 5u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIXED_INDEX, id: 0u64 }
+    crashes? Trap
+{
+    let segments: [|partial_affine|::PathSeg; 4] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 7u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 5u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIXED_INDEX, id: 0u64 }
     ];
-    let payload: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 2u64 };
-    let common: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 1u64 };
-    let element: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 1u64 };
-    let ordered: [|pa|::PathSlice; 3] = [payload, common, element];
-    let reversed: [|pa|::PathSlice; 2] = [common, payload];
+    let payload: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 2u64 };
+    let common: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 2u64, len: 1u64 };
+    let element: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 3u64, len: 1u64 };
+    let ordered: [|partial_affine|::PathSlice; 3] = [payload, common, element];
+    let reversed: [|partial_affine|::PathSlice; 2] = [common, payload];
     require_true(|sum_vacancy|::compare_path_slices(@segments[..], payload, common) < 0i8);
     require_true(|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @ordered[..]));
-    require_true(|pa|::is_prefix_free_sorted(@segments[..], @ordered[..]));
+    require_true(|partial_affine|::is_prefix_free_sorted(@segments[..], @ordered[..]));
     require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @reversed[..]));
-    require_true(!|pa|::is_prefix_free_sorted(@segments[..], @reversed[..]));
-    let root: |pa|::PathSlice = |pa|::PathSlice { start: 4u64, len: 0u64 };
-    let invalid_root: |pa|::PathSlice = |pa|::PathSlice { start: 5u64, len: 0u64 };
-    let truncated: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 2u64 };
-    let invalid: [|pa|::PathSlice; 2] = [common, truncated];
-    require_true(|pa|::is_partial_affine_path_syntax(@segments[..], root, true));
-    require_true(!|pa|::is_partial_affine_path_syntax(@segments[..], invalid_root, true));
-    require_true(!|pa|::is_prefix_free_sorted(@segments[..], @invalid[1u64..]));
+    require_true(!|partial_affine|::is_prefix_free_sorted(@segments[..], @reversed[..]));
+    let root: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 4u64, len: 0u64 };
+    let invalid_root: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 5u64, len: 0u64 };
+    let truncated: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 3u64, len: 2u64 };
+    let invalid: [|partial_affine|::PathSlice; 2] = [common, truncated];
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segments[..], root, true));
+    require_true(!|partial_affine|::is_partial_affine_path_syntax(@segments[..], invalid_root, true));
+    require_true(!|partial_affine|::is_prefix_free_sorted(@segments[..], @invalid[1u64..]));
     require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @invalid[..]));
     require_true(|sum_vacancy|::compare_path_slices(@segments[..], root, payload) < 0i8);
-    require_true(|pa|::path_starts_with(@segments[..], payload, root));
-    require_true(!|pa|::path_starts_with(@segments[..], truncated, element));
-    let equal: |pa|::PathComparison = |pa|::compare_paths(@segments[..], payload, payload);
-    let malformed: |pa|::PathComparison = |pa|::compare_paths(@segments[..], truncated, truncated);
+    require_true(|partial_affine|::path_starts_with(@segments[..], payload, root));
+    require_true(!|partial_affine|::path_starts_with(@segments[..], truncated, element));
+    let equal: |partial_affine|::PathComparison = |partial_affine|::compare_paths(@segments[..], payload, payload);
+    let malformed: |partial_affine|::PathComparison = |partial_affine|::compare_paths(@segments[..], truncated, truncated);
     require_true(equal.order == 0i8 && equal.prefix_overlap);
     require_true(malformed.order == 0i8 && !malformed.prefix_overlap);
     require_true(!|sum_vacancy|::static_paths_overlap(@segments[..], payload, common));
@@ -96,18 +100,19 @@ public machine test_path_order_and_bounds()
 }
 
 machine record_residuals_u64(
-    fields: @[|pa|::RecordFieldDesc],
+    fields: @[|partial_affine|::RecordFieldDesc],
     field_count: u64,
     moved_mask: u64,
     has_regions: bool8,
     region_mask: u64,
     max_residuals: u64,
-    output: @mutable [|pa|::ResidualItem]
-) -> |pa|::ResidualResult
-    requires field_count <= fields.length && max_residuals <= output.length {
+    output: @mutable [|partial_affine|::ResidualItem]
+) -> |partial_affine|::ResidualResult
+    requires field_count <= fields.length && max_residuals <= output.length
+{
     let moved_words: [u64; 1] = [moved_mask];
     let region_words: [u64; 1] = [region_mask];
-    |pa|::record_field_residuals_slices(fields, field_count, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
+    |partial_affine|::record_field_residuals_slices(fields, field_count, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
 }
 
 machine array_residuals_u64(
@@ -117,17 +122,18 @@ machine array_residuals_u64(
     has_regions: bool8,
     region_mask: u64,
     max_residuals: u64,
-    output: @mutable [|pa|::ResidualItem]
-) -> |pa|::ResidualResult
-    requires max_residuals <= output.length {
+    output: @mutable [|partial_affine|::ResidualItem]
+) -> |partial_affine|::ResidualResult
+    requires max_residuals <= output.length
+{
     let moved_words: [u64; 1] = [moved_mask];
     let region_words: [u64; 1] = [region_mask];
-    |pa|::fixed_array_residuals_slices(array_length, element_type, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
+    |partial_affine|::fixed_array_residuals_slices(array_length, element_type, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
 }
 
 machine select_sum_case_u64(
-    segments: @[|pa|::PathSeg],
-    moved_paths: @[|pa|::PathSlice],
+    segments: @[|partial_affine|::PathSeg],
+    moved_paths: @[|partial_affine|::PathSlice],
     cases: @[|sum_vacancy|::SumCaseDescriptor],
     has_direct_fields: bool8,
     admitted_case_mask: u64
@@ -137,11 +143,11 @@ machine select_sum_case_u64(
 }
 
 machine sum_residuals_u64(
-    segments: @[|pa|::PathSeg],
-    moved_paths: @[|pa|::PathSlice],
+    segments: @[|partial_affine|::PathSeg],
+    moved_paths: @[|partial_affine|::PathSlice],
     cases: @[|sum_vacancy|::SumCaseDescriptor],
-    payload_fields: @[|pa|::RecordFieldDesc],
-    common_fields: @[|pa|::RecordFieldDesc],
+    payload_fields: @[|partial_affine|::RecordFieldDesc],
+    common_fields: @[|partial_affine|::RecordFieldDesc],
     has_direct_fields: bool8,
     admitted_case_mask: u64,
     payload_moved_mask: u64,
@@ -152,8 +158,9 @@ machine sum_residuals_u64(
     common_region_mask: u64,
     max_residuals: u64,
     output_residuals: @mutable [|sum_vacancy|::SumResidualItem]
-) -> |pa|::ResidualResult
-    requires max_residuals <= output_residuals.length {
+) -> |partial_affine|::ResidualResult
+    requires max_residuals <= output_residuals.length
+{
     let admitted_words: [u64; 1] = [admitted_case_mask];
     let payload_moved_words: [u64; 1] = [payload_moved_mask];
     let common_moved_words: [u64; 1] = [common_moved_mask];
@@ -180,40 +187,41 @@ machine sum_residuals_u64(
 
 public machine test_record_and_array_residuals()
     satisfies PartialAffineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Record with 4 fields:
     //   0: field 10 (structural, type 100)
     //   1: field 20 (scalar, no structural child)
     //   2: field 30 (structural, type 300)
     //   3: field 40 (erased!)
-    let fields: [|pa|::RecordFieldDesc; 4] = [
-        |pa|::RecordFieldDesc {
+    let fields: [|partial_affine|::RecordFieldDesc; 4] = [
+        |partial_affine|::RecordFieldDesc {
             field_id: 10u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 100u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 20u64,
             is_erased: false,
             has_structural_child: false,
             child_type: 0u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 30u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 300u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 40u64,
             is_erased: true,
             has_structural_child: true,
             child_type: 400u64
         }
     ];
-    let zero_item: |pa|::ResidualItem = |pa|::ResidualItem { seg_kind: 0u32, seg_id: 0u64, child_type: 0u64 };
-    mutable out: [|pa|::ResidualItem; 8] = [
+    let zero_item: |partial_affine|::ResidualItem = |partial_affine|::ResidualItem { seg_kind: 0u32, seg_id: 0u64, child_type: 0u64 };
+    mutable output: [|partial_affine|::ResidualItem; 8] = [
         zero_item,
         zero_item,
         zero_item,
@@ -225,126 +233,145 @@ public machine test_record_and_array_residuals()
     ];
 
     // Unscoped partition fails because field 3 is erased.
-    let unscoped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, false, 0u64, 8u64, @mutable out[..]);
-    require_true(unscoped.status == |pa|::PART_ERR_INVALID);
+    let unscoped: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, false, 0u64, 8u64, @mutable output[..]);
+    require_true(unscoped.status == |partial_affine|::PART_ERR_INVALID);
 
     // Scoped partition covering fields {0, 1, 2} (excluding erased sibling 3) succeeds in reverse order!
-    let scope012: u64 = |pa|::bit_u64(0u64) | |pa|::bit_u64(1u64) | |pa|::bit_u64(2u64);
-    let scoped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, true, scope012, 8u64, @mutable out[..]);
-    require_true(scoped.status == |pa|::PART_OK && scoped.count == 2u64);
-    require_true(out[0u64].seg_id == 30u64 && out[0u64].child_type == 300u64);
-    require_true(out[1u64].seg_id == 10u64 && out[1u64].child_type == 100u64);
+    let scope012: u64 = |partial_affine|::bit_u64(0u64) | |partial_affine|::bit_u64(1u64) | |partial_affine|::bit_u64(2u64);
+    let scoped: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, true, scope012, 8u64, @mutable output[..]);
+    require_true(scoped.status == |partial_affine|::PART_OK && scoped.count == 2u64);
+    require_true(output[0u64].seg_id == 30u64 && output[0u64].child_type == 300u64);
+    require_true(output[1u64].seg_id == 10u64 && output[1u64].child_type == 100u64);
 
     // Moving field 2 leaves only field 0.
-    let moved2: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, |pa|::bit_u64(2u64), true, scope012, 8u64, @mutable out[..]);
-    require_true(moved2.status == |pa|::PART_OK && moved2.count == 1u64);
-    require_true(out[0u64].seg_id == 10u64);
+    let moved2: |partial_affine|::ResidualResult = record_residuals_u64(
+        @fields[..],
+        4u64,
+        |partial_affine|::bit_u64(2u64),
+        true,
+        scope012,
+        8u64,
+        @mutable output[..]
+    );
+    require_true(moved2.status == |partial_affine|::PART_OK && moved2.count == 1u64);
+    require_true(output[0u64].seg_id == 10u64);
 
     // FixedArray of length 4 with elements {1, 3} moved leaves {2, 0} in reverse order.
-    let arr_res: |pa|::ResidualResult = array_residuals_u64(4u64, 77u64, |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64), false, 0u64, 8u64, @mutable out[..]);
-    require_true(arr_res.status == |pa|::PART_OK && arr_res.count == 2u64);
-    require_true(out[0u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[0u64].seg_id == 2u64 && out[0u64].child_type == 77u64);
-    require_true(out[1u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[1u64].seg_id == 0u64 && out[1u64].child_type == 77u64);
-
-    // Region vacancy: when moved covers all requested regions, count == 0.
-    let vacant: |pa|::ResidualResult = array_residuals_u64(
+    let array_result: |partial_affine|::ResidualResult = array_residuals_u64(
         4u64,
         77u64,
-        |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64),
-        true,
-        |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64),
+        |partial_affine|::bit_u64(1u64) | |partial_affine|::bit_u64(3u64),
+        false,
         0u64,
-        @mutable out[..]
+        8u64,
+        @mutable output[..]
     );
-    require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
+    require_true(array_result.status == |partial_affine|::PART_OK && array_result.count == 2u64);
+    require_true(output[0u64].seg_kind == |partial_affine|::SEG_FIXED_INDEX && output[0u64].seg_id == 2u64 && output[0u64].child_type == 77u64);
+    require_true(output[1u64].seg_kind == |partial_affine|::SEG_FIXED_INDEX && output[1u64].seg_id == 0u64 && output[1u64].child_type == 77u64);
+
+    // Region vacancy: when moved covers all requested regions, count == 0.
+    let vacant: |partial_affine|::ResidualResult = array_residuals_u64(
+        4u64,
+        77u64,
+        |partial_affine|::bit_u64(1u64) | |partial_affine|::bit_u64(3u64),
+        true,
+        |partial_affine|::bit_u64(1u64) | |partial_affine|::bit_u64(3u64),
+        0u64,
+        @mutable output[..]
+    );
+    require_true(vacant.status == |partial_affine|::PART_OK && vacant.count == 0u64);
 }
 
 public machine test_sparse_field_cleanup()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    mutable fields: [|pa|::RecordFieldDesc; 64];
-    fields[0] = |pa|::RecordFieldDesc {
+    crashes? Trap
+{
+    mutable fields: [|partial_affine|::RecordFieldDesc; 64];
+    fields[0] = |partial_affine|::RecordFieldDesc {
         field_id: 90u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 100u64
     };
-    fields[31] = |pa|::RecordFieldDesc {
+    fields[31] = |partial_affine|::RecordFieldDesc {
         field_id: 50u64,
         is_erased: true,
         has_structural_child: true,
         child_type: 200u64
     };
-    fields[63] = |pa|::RecordFieldDesc {
+    fields[63] = |partial_affine|::RecordFieldDesc {
         field_id: 10u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 300u64
     };
-    mutable output: [|pa|::ResidualItem; 2];
-    let last: u64 = |pa|::bit_u64(63u64);
-    let erased: u64 = |pa|::bit_u64(31u64);
+    mutable output: [|partial_affine|::ResidualItem; 2];
+    let last: u64 = |partial_affine|::bit_u64(63u64);
+    let erased: u64 = |partial_affine|::bit_u64(31u64);
     let scope: u64 = last | 1u64;
-    let both: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, scope, 2u64, @mutable output[..]);
-    require_true(both.status == |pa|::PART_OK && both.count == 2u64);
+    let both: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    require_true(both.status == |partial_affine|::PART_OK && both.count == 2u64);
     require_true(output[0].seg_id == 10u64 && output[1].seg_id == 90u64);
-    let clipped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 32u64, 0u64, true, scope, 2u64, @mutable output[..]);
-    require_true(clipped.status == |pa|::PART_OK && clipped.count == 1u64 && output[0].seg_id == 90u64);
-    let moved: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, scope, true, scope, 0u64, @mutable output[..]);
-    require_true(moved.status == |pa|::PART_OK && moved.count == 0u64);
-    let invalid: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, erased, true, erased, 0u64, @mutable output[..]);
-    require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
-    let limited: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, last | erased, 0u64, @mutable output[..]);
-    require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 0u64);
+    let clipped: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 32u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    require_true(clipped.status == |partial_affine|::PART_OK && clipped.count == 1u64 && output[0].seg_id == 90u64);
+    let moved: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 64u64, scope, true, scope, 0u64, @mutable output[..]);
+    require_true(moved.status == |partial_affine|::PART_OK && moved.count == 0u64);
+    let invalid: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 64u64, erased, true, erased, 0u64, @mutable output[..]);
+    require_true(invalid.status == |partial_affine|::PART_ERR_INVALID && invalid.count == 0u64);
+    let limited: |partial_affine|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, last | erased, 0u64, @mutable output[..]);
+    require_true(limited.status == |partial_affine|::PART_ERR_LIMIT && limited.count == 0u64);
 }
 
 public machine test_array_residual_mask_boundaries()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    mutable output: [|pa|::ResidualItem; 3];
-    let high: u64 = |pa|::bit_u64(63u64);
+    crashes? Trap
+{
+    mutable output: [|partial_affine|::ResidualItem; 3];
+    let high: u64 = |partial_affine|::bit_u64(63u64);
     let scope: u64 = high | 7u64;
-    let selected: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, 2u64, true, scope, 3u64, @mutable output[..]);
-    require_true(selected.status == |pa|::PART_OK && selected.count == 3u64);
+    let selected: |partial_affine|::ResidualResult = array_residuals_u64(64u64, 77u64, 2u64, true, scope, 3u64, @mutable output[..]);
+    require_true(selected.status == |partial_affine|::PART_OK && selected.count == 3u64);
     require_true(output[0].seg_id == 63u64 && output[1].seg_id == 2u64 && output[2].seg_id == 0u64);
-    let limited: |pa|::ResidualResult = array_residuals_u64(3u64, 77u64, 2u64, true, scope, 1u64, @mutable output[..]);
-    require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 1u64 && output[0].seg_id == 2u64);
-    let vacant: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
-    require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
-    let empty_scope: |pa|::ResidualResult = array_residuals_u64(63u64, 77u64, 0u64, true, high, 0u64, @mutable output[..]);
-    require_true(empty_scope.status == |pa|::PART_OK && empty_scope.count == 0u64);
+    let limited: |partial_affine|::ResidualResult = array_residuals_u64(3u64, 77u64, 2u64, true, scope, 1u64, @mutable output[..]);
+    require_true(limited.status == |partial_affine|::PART_ERR_LIMIT && limited.count == 1u64 && output[0].seg_id == 2u64);
+    let vacant: |partial_affine|::ResidualResult = array_residuals_u64(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
+    require_true(vacant.status == |partial_affine|::PART_OK && vacant.count == 0u64);
+    let empty_scope: |partial_affine|::ResidualResult = array_residuals_u64(63u64, 77u64, 0u64, true, high, 0u64, @mutable output[..]);
+    require_true(empty_scope.status == |partial_affine|::PART_OK && empty_scope.count == 0u64);
     let ends: u64 = high | 1u64;
-    let unscoped: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, ~ends, false, 0u64, 2u64, @mutable output[..]);
-    require_true(unscoped.status == |pa|::PART_OK && unscoped.count == 2u64);
+    let unscoped: |partial_affine|::ResidualResult = array_residuals_u64(64u64, 77u64, ~ends, false, 0u64, 2u64, @mutable output[..]);
+    require_true(unscoped.status == |partial_affine|::PART_OK && unscoped.count == 2u64);
     require_true(output[0].seg_id == 63u64 && output[1].seg_id == 0u64);
-    let invalid: |pa|::ResidualResult = array_residuals_u64(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
-    require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
+    let invalid: |partial_affine|::ResidualResult = array_residuals_u64(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
+    require_true(invalid.status == |partial_affine|::PART_ERR_INVALID && invalid.count == 0u64);
 }
 
 public machine test_mixed_case_selection_reuses_the_selected_payload()
     satisfies PartialAffineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cases: [|sum_vacancy|::SumCaseDescriptor; 64];
     cases[0].case_id = 10u64;
     cases[63].case_id = 90u64;
-    let segments: [|pa|::PathSeg; 5] = [
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 90u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 90u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 }
+    let segments: [|partial_affine|::PathSeg; 5] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 90u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 90u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 3u64 }
     ];
-    mutable moves: [|pa|::PathSlice; 3];
-    moves[0] = |pa|::PathSlice { start: 0u64, len: 2u64 };
-    moves[1] = |pa|::PathSlice { start: 2u64, len: 1u64 };
-    moves[2] = |pa|::PathSlice { start: 3u64, len: 2u64 };
+    mutable moves: [|partial_affine|::PathSlice; 3];
+    moves[0] = |partial_affine|::PathSlice { start: 0u64, len: 2u64 };
+    moves[1] = |partial_affine|::PathSlice { start: 2u64, len: 1u64 };
+    moves[2] = |partial_affine|::PathSlice { start: 3u64, len: 2u64 };
     let selected: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[..], @cases[..], true, 0u64);
     require_true(selected.status == |sum_vacancy|::CASE_SELECT_OK && selected.selected_case_id == 90u64 && selected.selected_case_index == 63u64);
     moves[2].len = 18446744073709551615u64;
     let invalid: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[..], @cases[..], true, 0u64);
     require_true(invalid.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
 
-    let high: u64 = |pa|::bit_u64(63u64);
+    let high: u64 = |partial_affine|::bit_u64(63u64);
     let admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[0u64..0u64], @cases[..], true, high);
     require_true(admitted.status == |sum_vacancy|::CASE_SELECT_OK && admitted.selected_case_id == 90u64);
     let clipped: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[0u64..0u64], @cases[0u64..1u64], true, high | 1u64);
@@ -355,19 +382,20 @@ public machine test_mixed_case_selection_reuses_the_selected_payload()
 
 public machine test_vacancy_requires_complete_paths()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    let segments: [|pa|::PathSeg; 2] = [
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 }
+    crashes? Trap
+{
+    let segments: [|partial_affine|::PathSeg; 2] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 }
     ];
-    let root: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 0u64 };
-    let child: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
-    let truncated: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 1u64 };
-    let outside: |pa|::PathSlice = |pa|::PathSlice { start: 0xFFFF_FFFF_FFFF_FFFFu64, len: 0u64 };
-    let invalid_root: [|pa|::PathSlice; 1] = [outside];
+    let root: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 2u64, len: 0u64 };
+    let child: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 1u64 };
+    let truncated: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 2u64, len: 1u64 };
+    let outside: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0xFFFF_FFFF_FFFF_FFFFu64, len: 0u64 };
+    let invalid_root: [|partial_affine|::PathSlice; 1] = [outside];
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @invalid_root[..], root) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @invalid_root[..], outside) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
-    let missing: [|pa|::PathSlice; 3] = [root, child, truncated];
+    let missing: [|partial_affine|::PathSlice; 3] = [root, child, truncated];
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @missing[2u64..], child) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @missing[1u64..2u64], truncated) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @missing[1u64..], child) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
@@ -378,7 +406,8 @@ public machine test_vacancy_requires_complete_paths()
 
 public machine test_vacancy_preflight_and_sum_mixed_residuals()
     satisfies PartialAffineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Segments:
     //   ancestor = [Field(1)]                 (0..1)
     //   child_a  = [Field(1), Field(3)]       (1..3)
@@ -386,30 +415,30 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     //   sibling  = [Field(2)]                 (5..6)
     //   case1_f2 = [Case(10), Field(2)]       (6..8)
     //   case2_f5 = [Case(20), Field(5)]       (8..10)
-    let segments: [|pa|::PathSeg; 10] = [
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 4u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 10u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 20u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 5u64 }
+    let segments: [|partial_affine|::PathSeg; 10] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 3u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 4u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 10u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 20u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 5u64 }
     ];
-    let ancestor: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
-    let child_a: |pa|::PathSlice = |pa|::PathSlice { start: 1u64, len: 2u64 };
-    let child_b: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 2u64 };
-    let sibling: |pa|::PathSlice = |pa|::PathSlice { start: 5u64, len: 1u64 };
-    let case1_move: |pa|::PathSlice = |pa|::PathSlice { start: 6u64, len: 2u64 };
-    let case2_move: |pa|::PathSlice = |pa|::PathSlice { start: 8u64, len: 2u64 };
+    let ancestor: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 1u64 };
+    let child_a: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 1u64, len: 2u64 };
+    let child_b: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 3u64, len: 2u64 };
+    let sibling: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 5u64, len: 1u64 };
+    let case1_move: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 6u64, len: 2u64 };
+    let case2_move: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 8u64, len: 2u64 };
 
     // Strict sortedness and prefix-free validation (positive and negative twins).
-    let sorted_disjoint: [|pa|::PathSlice; 3] = [child_a, child_b, sibling];
-    let unsorted_disjoint: [|pa|::PathSlice; 2] = [sibling, child_a];
-    let duplicate_paths: [|pa|::PathSlice; 2] = [child_a, child_a];
-    let overlapping_paths: [|pa|::PathSlice; 2] = [ancestor, child_a];
+    let sorted_disjoint: [|partial_affine|::PathSlice; 3] = [child_a, child_b, sibling];
+    let unsorted_disjoint: [|partial_affine|::PathSlice; 2] = [sibling, child_a];
+    let duplicate_paths: [|partial_affine|::PathSlice; 2] = [child_a, child_a];
+    let overlapping_paths: [|partial_affine|::PathSlice; 2] = [ancestor, child_a];
     require_true(|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @sorted_disjoint[..]));
     require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @unsorted_disjoint[..]));
     require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @duplicate_paths[..]));
@@ -418,9 +447,9 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     // Vacancy preflight: exact match, child complement check, and missing-ancestor overlap refusal.
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @sorted_disjoint[..], sibling) == |sum_vacancy|::VACANCY_EXACT_MATCH);
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @sorted_disjoint[..], ancestor) == |sum_vacancy|::VACANCY_CHECK_CHILDREN);
-    let missing_ancestor: [|pa|::PathSlice; 1] = [ancestor];
+    let missing_ancestor: [|partial_affine|::PathSlice; 1] = [ancestor];
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @missing_ancestor[..], child_a) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
-    let competing_cases: [|pa|::PathSlice; 2] = [case1_move, case2_move];
+    let competing_cases: [|partial_affine|::PathSlice; 2] = [case1_move, case2_move];
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @competing_cases[..], case1_move) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
 
     // Sum/Mixed active case selection and residual partitioning.
@@ -428,34 +457,34 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         |sum_vacancy|::SumCaseDescriptor { case_id: 10u64, field_start: 0u64, field_count: 2u64 },
         |sum_vacancy|::SumCaseDescriptor { case_id: 20u64, field_start: 2u64, field_count: 1u64 }
     ];
-    let payload_fields: [|pa|::RecordFieldDesc; 3] = [
-        |pa|::RecordFieldDesc {
+    let payload_fields: [|partial_affine|::RecordFieldDesc; 3] = [
+        |partial_affine|::RecordFieldDesc {
             field_id: 101u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 1001u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 102u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 1002u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 201u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 2001u64
         }
     ];
-    let common_fields: [|pa|::RecordFieldDesc; 2] = [
-        |pa|::RecordFieldDesc {
+    let common_fields: [|partial_affine|::RecordFieldDesc; 2] = [
+        |partial_affine|::RecordFieldDesc {
             field_id: 1u64,
             is_erased: false,
             has_structural_child: true,
             child_type: 501u64
         },
-        |pa|::RecordFieldDesc {
+        |partial_affine|::RecordFieldDesc {
             field_id: 2u64,
             is_erased: false,
             has_structural_child: true,
@@ -463,10 +492,10 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         }
     ];
 
-    let empty_moves: [|pa|::PathSlice; 0] = [];
-    let only_case1: [|pa|::PathSlice; 1] = [case1_move];
-    let conflicting_cases: [|pa|::PathSlice; 2] = [case1_move, case2_move];
-    let direct_field_move: [|pa|::PathSlice; 1] = [ancestor];
+    let empty_moves: [|partial_affine|::PathSlice; 0] = [];
+    let only_case1: [|partial_affine|::PathSlice; 1] = [case1_move];
+    let conflicting_cases: [|partial_affine|::PathSlice; 2] = [case1_move, case2_move];
+    let direct_field_move: [|partial_affine|::PathSlice; 1] = [ancestor];
 
     // Moved case selects case 10; conflicting cases refuse; field move refused on pure Sum, allowed on Mixed.
     let from_move: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @only_case1[..], @cases[..], false, 0u64);
@@ -475,10 +504,22 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     let conflict: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @conflicting_cases[..], @cases[..], true, 0u64);
     require_true(conflict.status == |sum_vacancy|::CASE_SELECT_CONFLICTING_CASES);
 
-    let pure_sum_field: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @direct_field_move[..], @cases[..], false, |pa|::bit_u64(0u64));
+    let pure_sum_field: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(
+        @segments[..],
+        @direct_field_move[..],
+        @cases[..],
+        false,
+        |partial_affine|::bit_u64(0u64)
+    );
     require_true(pure_sum_field.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
 
-    let mixed_admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @direct_field_move[..], @cases[..], true, |pa|::bit_u64(1u64));
+    let mixed_admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(
+        @segments[..],
+        @direct_field_move[..],
+        @cases[..],
+        true,
+        |partial_affine|::bit_u64(1u64)
+    );
     require_true(mixed_admitted.status == |sum_vacancy|::CASE_SELECT_OK && mixed_admitted.selected_case_id == 20u64 && mixed_admitted.selected_case_index == 1u64);
 
     // Ambiguous (both admitted) or absent (none admitted) refuses.
@@ -487,7 +528,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         @empty_moves[..],
         @cases[..],
         true,
-        |pa|::bit_u64(0u64) | |pa|::bit_u64(1u64)
+        |partial_affine|::bit_u64(0u64) | |partial_affine|::bit_u64(1u64)
     );
     require_true(both_admitted.status == |sum_vacancy|::CASE_SELECT_AMBIGUOUS_OR_NONE);
 
@@ -500,7 +541,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     mutable residuals: [|sum_vacancy|::SumResidualItem; 4] = [zero_residual, zero_residual, zero_residual, zero_residual];
 
     // Common-field-only scoped cleanup on Mixed succeeds without establishing any active case.
-    let common_only: |pa|::ResidualResult = sum_residuals_u64(
+    let common_only: |partial_affine|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @empty_moves[..],
         @cases[..],
@@ -513,15 +554,15 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         true,
         false,
         0u64,
-        |pa|::bit_u64(0u64),
+        |partial_affine|::bit_u64(0u64),
         4u64,
         @mutable residuals[..]
     );
-    require_true(common_only.status == |pa|::PART_OK && common_only.count == 1u64);
+    require_true(common_only.status == |partial_affine|::PART_OK && common_only.count == 1u64);
     require_true((!residuals[0u64].is_payload_field) && residuals[0u64].field_id == 1u64 && residuals[0u64].child_type == 501u64);
 
     // Payload-scoped cleanup without an established case fails closed.
-    let unproved_payload: |pa|::ResidualResult = sum_residuals_u64(
+    let unproved_payload: |partial_affine|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @empty_moves[..],
         @cases[..],
@@ -533,16 +574,16 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         0u64,
         true,
         true,
-        |pa|::bit_u64(0u64),
+        |partial_affine|::bit_u64(0u64),
         0u64,
         4u64,
         @mutable residuals[..]
     );
-    require_true(unproved_payload.status == |pa|::PART_ERR_INVALID);
+    require_true(unproved_payload.status == |partial_affine|::PART_ERR_INVALID);
 
     // Unscoped Mixed partition with case 10 selected and payload field 0 + common field 1 moved
     // emits payload field 1 (102) then common field 0 (1).
-    let mixed_full: |pa|::ResidualResult = sum_residuals_u64(
+    let mixed_full: |partial_affine|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @only_case1[..],
         @cases[..],
@@ -550,8 +591,8 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         @common_fields[..],
         true,
         0u64,
-        |pa|::bit_u64(0u64),
-        |pa|::bit_u64(1u64),
+        |partial_affine|::bit_u64(0u64),
+        |partial_affine|::bit_u64(1u64),
         false,
         false,
         0u64,
@@ -559,12 +600,12 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         4u64,
         @mutable residuals[..]
     );
-    require_true(mixed_full.status == |pa|::PART_OK && mixed_full.count == 2u64);
+    require_true(mixed_full.status == |partial_affine|::PART_OK && mixed_full.count == 2u64);
     require_true(residuals[0u64].is_payload_field && residuals[0u64].case_id == 10u64 && residuals[0u64].field_id == 102u64);
     require_true((!residuals[1u64].is_payload_field) && residuals[1u64].field_id == 1u64);
 
     // Tight max_residuals budget fails closed with PART_ERR_LIMIT.
-    let over_budget: |pa|::ResidualResult = sum_residuals_u64(
+    let over_budget: |partial_affine|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @only_case1[..],
         @cases[..],
@@ -572,8 +613,8 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         @common_fields[..],
         true,
         0u64,
-        |pa|::bit_u64(0u64),
-        |pa|::bit_u64(1u64),
+        |partial_affine|::bit_u64(0u64),
+        |partial_affine|::bit_u64(1u64),
         false,
         false,
         0u64,
@@ -581,103 +622,105 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         1u64,
         @mutable residuals[..]
     );
-    require_true(over_budget.status == |pa|::PART_ERR_LIMIT);
+    require_true(over_budget.status == |partial_affine|::PART_ERR_LIMIT);
 }
 
 public machine test_partial_affine_entrypoints_wiring()
     satisfies PartialAffineTests::run
-    crashes? Trap {
-    let segs: [|pa|::PathSeg; 3] = [
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
-        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 }
+    crashes? Trap
+{
+    let segs: [|partial_affine|::PathSeg; 3] = [
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 2u64 },
+        |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 3u64 }
     ];
-    let p_parent: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
-    let p_child: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 2u64 };
-    let p_sib: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 1u64 };
-    let p_empty: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 0u64 };
-    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], p_child, false));
-    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], p_empty, false));
-    require_true(|pa|::path_starts_with(@segs[..], p_child, p_parent));
-    require_true(!|pa|::path_starts_with(@segs[..], p_sib, p_parent));
+    let p_parent: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 1u64 };
+    let p_child: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 2u64 };
+    let p_sib: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 2u64, len: 1u64 };
+    let p_empty: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 0u64, len: 0u64 };
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segs[..], p_child, false));
+    require_true(!|partial_affine|::is_partial_affine_path_syntax(@segs[..], p_empty, false));
+    require_true(|partial_affine|::path_starts_with(@segs[..], p_child, p_parent));
+    require_true(!|partial_affine|::path_starts_with(@segs[..], p_sib, p_parent));
     require_true(|sum_vacancy|::static_paths_overlap(@segs[..], p_parent, p_child));
     require_true(!|sum_vacancy|::static_paths_overlap(@segs[..], p_parent, p_sib));
 }
 
 public machine test_unbounded_partial_affine_past_caps()
     satisfies PartialAffineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Segment buffers past legacy MAX_SEGMENT_BUFFER (256) work end-to-end.
-    mutable segs: [|pa|::PathSeg; 280];
-    segs[260] = |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 750u64 };
-    segs[261] = |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 74u64 };
-    segs[262] = |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 };
-    segs[263] = |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 };
-    segs[264] = |pa|::PathSeg { kind: |pa|::SEG_FIXED_INDEX, id: 139u64 };
-    segs[265] = |pa|::PathSeg { kind: |pa|::SEG_OTHER, id: 99u64 };
+    mutable segs: [|partial_affine|::PathSeg; 280];
+    segs[260] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_CASE, id: 750u64 };
+    segs[261] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 74u64 };
+    segs[262] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 };
+    segs[263] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIELD, id: 1u64 };
+    segs[264] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_FIXED_INDEX, id: 139u64 };
+    segs[265] = |partial_affine|::PathSeg { kind: |partial_affine|::SEG_OTHER, id: 99u64 };
 
-    let case_path: |pa|::PathSlice = |pa|::PathSlice { start: 260u64, len: 2u64 };
-    let parent_path: |pa|::PathSlice = |pa|::PathSlice { start: 262u64, len: 1u64 };
-    let child_path: |pa|::PathSlice = |pa|::PathSlice { start: 263u64, len: 2u64 };
-    let bad_path: |pa|::PathSlice = |pa|::PathSlice { start: 264u64, len: 2u64 };
+    let case_path: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 260u64, len: 2u64 };
+    let parent_path: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 262u64, len: 1u64 };
+    let child_path: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 263u64, len: 2u64 };
+    let bad_path: |partial_affine|::PathSlice = |partial_affine|::PathSlice { start: 264u64, len: 2u64 };
 
-    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], case_path, false));
-    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], bad_path, false));
-    require_true(|pa|::path_starts_with(@segs[..], child_path, parent_path));
+    require_true(|partial_affine|::is_partial_affine_path_syntax(@segs[..], case_path, false));
+    require_true(!|partial_affine|::is_partial_affine_path_syntax(@segs[..], bad_path, false));
+    require_true(|partial_affine|::path_starts_with(@segs[..], child_path, parent_path));
     require_true(|sum_vacancy|::static_paths_overlap(@segs[..], parent_path, child_path));
     require_true(!|sum_vacancy|::static_paths_overlap(@segs[..], case_path, child_path));
     require_true(|sum_vacancy|::compare_path_slices(@segs[..], case_path, child_path) < 0i8);
     require_true(|sum_vacancy|::compare_path_slices(@segs[..], child_path, case_path) > 0i8);
     require_true(|sum_vacancy|::compare_path_slices(@segs[..], child_path, child_path) == 0i8);
 
-    let ordered_large: [|pa|::PathSlice; 2] = [case_path, child_path];
-    let overlap_large: [|pa|::PathSlice; 2] = [parent_path, child_path];
+    let ordered_large: [|partial_affine|::PathSlice; 2] = [case_path, child_path];
+    let overlap_large: [|partial_affine|::PathSlice; 2] = [parent_path, child_path];
     require_true(|sum_vacancy|::is_strictly_sorted_prefix_free(@segs[..], @ordered_large[..]));
     require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segs[..], @overlap_large[..]));
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segs[..], @ordered_large[..], child_path) == |sum_vacancy|::VACANCY_EXACT_MATCH);
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segs[..], @ordered_large[..], parent_path) == |sum_vacancy|::VACANCY_CHECK_CHILDREN);
-    let missing_parent: [|pa|::PathSlice; 1] = [parent_path];
+    let missing_parent: [|partial_affine|::PathSlice; 1] = [parent_path];
     require_true(|sum_vacancy|::check_region_vacancy_preflight(@segs[..], @missing_parent[..], child_path) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
 
     // 2. Record with 80 fields (> 64) spanning 2 bitset words.
-    require_true(|pa|::bitset_words_needed(0u64) == 0u64);
-    require_true(|pa|::bitset_words_needed(64u64) == 1u64);
-    require_true(|pa|::bitset_words_needed(80u64) == 2u64);
-    require_true(|pa|::bitset_words_needed(140u64) == 3u64);
+    require_true(|partial_affine|::bitset_words_needed(0u64) == 0u64);
+    require_true(|partial_affine|::bitset_words_needed(64u64) == 1u64);
+    require_true(|partial_affine|::bitset_words_needed(80u64) == 2u64);
+    require_true(|partial_affine|::bitset_words_needed(140u64) == 3u64);
 
-    mutable rec_fields: [|pa|::RecordFieldDesc; 80];
-    rec_fields[1] = |pa|::RecordFieldDesc {
+    mutable rec_fields: [|partial_affine|::RecordFieldDesc; 80];
+    rec_fields[1] = |partial_affine|::RecordFieldDesc {
         field_id: 101u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 1001u64
     };
-    rec_fields[40] = |pa|::RecordFieldDesc {
+    rec_fields[40] = |partial_affine|::RecordFieldDesc {
         field_id: 140u64,
         is_erased: true,
         has_structural_child: true,
         child_type: 1040u64
     };
-    rec_fields[75] = |pa|::RecordFieldDesc {
+    rec_fields[75] = |partial_affine|::RecordFieldDesc {
         field_id: 175u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 1075u64
     };
-    rec_fields[79] = |pa|::RecordFieldDesc {
+    rec_fields[79] = |partial_affine|::RecordFieldDesc {
         field_id: 179u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 1079u64
     };
 
-    mutable rec_out: [|pa|::ResidualItem; 4];
+    mutable rec_out: [|partial_affine|::ResidualItem; 4];
     let empty_words: [u64; 0] = [];
     let rec_scope: [u64; 2] = [
-        |pa|::bit_u64(1u64),
-        |pa|::bit_u64(11u64) | |pa|::bit_u64(15u64)
+        |partial_affine|::bit_u64(1u64),
+        |partial_affine|::bit_u64(11u64) | |partial_affine|::bit_u64(15u64)
     ];
-    let rec_res: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
+    let rec_result: |partial_affine|::ResidualResult = |partial_affine|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @empty_words[..],
@@ -686,12 +729,12 @@ public machine test_unbounded_partial_affine_past_caps()
         4u64,
         @mutable rec_out[..]
     );
-    require_true(rec_res.status == |pa|::PART_OK && rec_res.count == 3u64);
+    require_true(rec_result.status == |partial_affine|::PART_OK && rec_result.count == 3u64);
     require_true(rec_out[0].seg_id == 179u64 && rec_out[1].seg_id == 175u64 && rec_out[2].seg_id == 101u64);
 
     // Moving field 75 (word 1, bit 11) leaves [179, 101].
-    let rec_moved: [u64; 2] = [0u64, |pa|::bit_u64(11u64)];
-    let rec_after_move: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
+    let rec_moved: [u64; 2] = [0u64, |partial_affine|::bit_u64(11u64)];
+    let rec_after_move: |partial_affine|::ResidualResult = |partial_affine|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @rec_moved[..],
@@ -700,19 +743,22 @@ public machine test_unbounded_partial_affine_past_caps()
         4u64,
         @mutable rec_out[..]
     );
-    require_true(rec_after_move.status == |pa|::PART_OK && rec_after_move.count == 2u64);
+    require_true(rec_after_move.status == |partial_affine|::PART_OK && rec_after_move.count == 2u64);
     require_true(rec_out[0].seg_id == 179u64 && rec_out[1].seg_id == 101u64);
-    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 80u64, @rec_moved[..], true, @rec_scope[..]) == 80u64);
-    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 79u64, @rec_moved[..], true, @rec_scope[..]) == 2u64);
-    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 1u64, @rec_moved[..], true, @rec_scope[..]) == 0u64);
+    require_true(|partial_affine|::next_cleanup_field_slices(@rec_fields[..], 80u64, @rec_moved[..], true, @rec_scope[..]) == 80u64);
+    require_true(|partial_affine|::next_cleanup_field_slices(@rec_fields[..], 79u64, @rec_moved[..], true, @rec_scope[..]) == 2u64);
+    require_true(|partial_affine|::next_cleanup_field_slices(@rec_fields[..], 1u64, @rec_moved[..], true, @rec_scope[..]) == 0u64);
     // Negative twin: erased field 40 (1-based pos 41) is never hidden by a move.
-    let erased_only: [u64; 2] = [|pa|::bit_u64(40u64), 0u64];
-    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 80u64, @erased_only[..], true, @erased_only[..]) == 41u64);
+    let erased_only: [u64; 2] = [|partial_affine|::bit_u64(40u64), 0u64];
+    require_true(|partial_affine|::next_cleanup_field_slices(@rec_fields[..], 80u64, @erased_only[..], true, @erased_only[..]) == 41u64);
 
     // Negative twin: erased field 40 in scope fails closed even when marked moved.
-    let erased_scope: [u64; 2] = [|pa|::bit_u64(40u64), |pa|::bit_u64(15u64)];
-    let erased_moved: [u64; 2] = [|pa|::bit_u64(40u64), 0u64];
-    let rec_erased_err: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
+    let erased_scope: [u64; 2] = [
+        |partial_affine|::bit_u64(40u64),
+        |partial_affine|::bit_u64(15u64)
+    ];
+    let erased_moved: [u64; 2] = [|partial_affine|::bit_u64(40u64), 0u64];
+    let rec_erased_err: |partial_affine|::ResidualResult = |partial_affine|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @erased_moved[..],
@@ -721,10 +767,10 @@ public machine test_unbounded_partial_affine_past_caps()
         4u64,
         @mutable rec_out[..]
     );
-    require_true(rec_erased_err.status == |pa|::PART_ERR_INVALID && rec_erased_err.count == 0u64);
+    require_true(rec_erased_err.status == |partial_affine|::PART_ERR_INVALID && rec_erased_err.count == 0u64);
 
     // Negative twin: tight residual cap fails closed with PART_ERR_LIMIT.
-    let rec_limit_err: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
+    let rec_limit_err: |partial_affine|::ResidualResult = |partial_affine|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @empty_words[..],
@@ -733,31 +779,39 @@ public machine test_unbounded_partial_affine_past_caps()
         1u64,
         @mutable rec_out[..]
     );
-    require_true(rec_limit_err.status == |pa|::PART_ERR_LIMIT && rec_limit_err.count == 1u64);
+    require_true(rec_limit_err.status == |partial_affine|::PART_ERR_LIMIT && rec_limit_err.count == 1u64);
 
     // 3. FixedArray with 140 elements spanning 3 bitset words.
-    let arr_scope: [u64; 3] = [
-        |pa|::bit_u64(2u64) | |pa|::bit_u64(63u64),
-        |pa|::bit_u64(6u64),
-        |pa|::bit_u64(11u64)
+    let array_scope: [u64; 3] = [
+        |partial_affine|::bit_u64(2u64) | |partial_affine|::bit_u64(63u64),
+        |partial_affine|::bit_u64(6u64),
+        |partial_affine|::bit_u64(11u64)
     ];
-    let arr_moved: [u64; 2] = [0u64, |pa|::bit_u64(6u64)];
-    let arr_res: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(140u64, 999u64, @arr_moved[..], true, @arr_scope[..], 4u64, @mutable rec_out[..]);
-    require_true(arr_res.status == |pa|::PART_OK && arr_res.count == 3u64);
+    let array_moved: [u64; 2] = [0u64, |partial_affine|::bit_u64(6u64)];
+    let array_result: |partial_affine|::ResidualResult = |partial_affine|::fixed_array_residuals_slices(
+        140u64,
+        999u64,
+        @array_moved[..],
+        true,
+        @array_scope[..],
+        4u64,
+        @mutable rec_out[..]
+    );
+    require_true(array_result.status == |partial_affine|::PART_OK && array_result.count == 3u64);
     require_true(rec_out[0].seg_id == 139u64 && rec_out[1].seg_id == 63u64 && rec_out[2].seg_id == 2u64);
 
     // Negative twins for fixed_array_residuals_slices.
-    let arr_limit_err: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
+    let array_limit_error: |partial_affine|::ResidualResult = |partial_affine|::fixed_array_residuals_slices(
         140u64,
         999u64,
-        @arr_moved[..],
+        @array_moved[..],
         true,
-        @arr_scope[..],
+        @array_scope[..],
         2u64,
         @mutable rec_out[..]
     );
-    require_true(arr_limit_err.status == |pa|::PART_ERR_LIMIT && arr_limit_err.count == 2u64);
-    let arr_empty_scope: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
+    require_true(array_limit_error.status == |partial_affine|::PART_ERR_LIMIT && array_limit_error.count == 2u64);
+    let array_empty_scope: |partial_affine|::ResidualResult = |partial_affine|::fixed_array_residuals_slices(
         140u64,
         999u64,
         @empty_words[..],
@@ -766,8 +820,8 @@ public machine test_unbounded_partial_affine_past_caps()
         0u64,
         @mutable rec_out[..]
     );
-    require_true(arr_empty_scope.status == |pa|::PART_OK && arr_empty_scope.count == 0u64);
-    let arr_zero_err: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
+    require_true(array_empty_scope.status == |partial_affine|::PART_OK && array_empty_scope.count == 0u64);
+    let array_zero_error: |partial_affine|::ResidualResult = |partial_affine|::fixed_array_residuals_slices(
         0u64,
         999u64,
         @empty_words[..],
@@ -776,37 +830,37 @@ public machine test_unbounded_partial_affine_past_caps()
         0u64,
         @mutable rec_out[..]
     );
-    require_true(arr_zero_err.status == |pa|::PART_ERR_INVALID);
+    require_true(array_zero_error.status == |partial_affine|::PART_ERR_INVALID);
 
     // 4. Sum/Mixed with 80 cases, 75 payload fields, and 70 common fields (> 64 each).
     mutable cases: [|sum_vacancy|::SumCaseDescriptor; 80];
     cases[0] = |sum_vacancy|::SumCaseDescriptor { case_id: 10u64, field_start: 0u64, field_count: 0u64 };
     cases[75] = |sum_vacancy|::SumCaseDescriptor { case_id: 750u64, field_start: 0u64, field_count: 75u64 };
 
-    mutable payload_fields: [|pa|::RecordFieldDesc; 75];
-    payload_fields[74] = |pa|::RecordFieldDesc {
+    mutable payload_fields: [|partial_affine|::RecordFieldDesc; 75];
+    payload_fields[74] = |partial_affine|::RecordFieldDesc {
         field_id: 7400u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 7401u64
     };
-    payload_fields[2] = |pa|::RecordFieldDesc {
+    payload_fields[2] = |partial_affine|::RecordFieldDesc {
         field_id: 200u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 201u64
     };
 
-    mutable common_fields: [|pa|::RecordFieldDesc; 70];
-    common_fields[69] = |pa|::RecordFieldDesc {
+    mutable common_fields: [|partial_affine|::RecordFieldDesc; 70];
+    common_fields[69] = |partial_affine|::RecordFieldDesc {
         field_id: 6900u64,
         is_erased: false,
         has_structural_child: true,
         child_type: 6901u64
     };
 
-    let no_moves: [|pa|::PathSlice; 0] = [];
-    let unique_admitted: [u64; 2] = [0u64, |pa|::bit_u64(11u64)];
+    let no_moves: [|partial_affine|::PathSlice; 0] = [];
+    let unique_admitted: [u64; 2] = [0u64, |partial_affine|::bit_u64(11u64)];
     let sel_ok: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case_slices(
         @segs[..],
         @no_moves[..],
@@ -817,7 +871,10 @@ public machine test_unbounded_partial_affine_past_caps()
     require_true(sel_ok.status == |sum_vacancy|::CASE_SELECT_OK && sel_ok.selected_case_id == 750u64 && sel_ok.selected_case_index == 75u64);
 
     // Negative twin: admitted cases in two different bitset words fail closed as ambiguous.
-    let ambig_admitted: [u64; 2] = [|pa|::bit_u64(0u64), |pa|::bit_u64(11u64)];
+    let ambig_admitted: [u64; 2] = [
+        |partial_affine|::bit_u64(0u64),
+        |partial_affine|::bit_u64(11u64)
+    ];
     let sel_ambig: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case_slices(
         @segs[..],
         @no_moves[..],
@@ -828,9 +885,9 @@ public machine test_unbounded_partial_affine_past_caps()
     require_true(sel_ambig.status == |sum_vacancy|::CASE_SELECT_AMBIGUOUS_OR_NONE);
 
     // Emit payload + common residuals past index 64 with payload field 2 moved.
-    let payload_moved: [u64; 2] = [|pa|::bit_u64(2u64), 0u64];
+    let payload_moved: [u64; 2] = [|partial_affine|::bit_u64(2u64), 0u64];
     mutable sum_out: [|sum_vacancy|::SumResidualItem; 4];
-    let sum_res: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
+    let sum_result: |partial_affine|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],
@@ -847,18 +904,18 @@ public machine test_unbounded_partial_affine_past_caps()
         4u64,
         @mutable sum_out[..]
     );
-    require_true(sum_res.status == |pa|::PART_OK && sum_res.count == 2u64);
+    require_true(sum_result.status == |partial_affine|::PART_OK && sum_result.count == 2u64);
     require_true(sum_out[0].is_payload_field && sum_out[0].case_id == 750u64 && sum_out[0].field_id == 7400u64);
     require_true((!sum_out[1].is_payload_field) && sum_out[1].field_id == 6900u64);
 
     // Negative twin: erased payload field at index 70 fails closed.
-    payload_fields[70] = |pa|::RecordFieldDesc {
+    payload_fields[70] = |partial_affine|::RecordFieldDesc {
         field_id: 7000u64,
         is_erased: true,
         has_structural_child: false,
         child_type: 0u64
     };
-    let sum_erased_err: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
+    let sum_erased_err: |partial_affine|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],
@@ -875,5 +932,5 @@ public machine test_unbounded_partial_affine_past_caps()
         4u64,
         @mutable sum_out[..]
     );
-    require_true(sum_erased_err.status == |pa|::PART_ERR_INVALID);
+    require_true(sum_erased_err.status == |partial_affine|::PART_ERR_INVALID);
 }

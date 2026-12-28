@@ -80,9 +80,9 @@ machine policies(
 public machine admits(
     rows: @|catalog|::QualificationRows,
     set: u64,
-    ty: |places|::ScalarTypeWire
+    scalar_type_wire: |places|::ScalarTypeWire
 ) -> bool8 {
-    set == 0 || admitted_domain(rows, set, ty) != 0
+    set == 0 || admitted_domain(rows, set, scalar_type_wire) != 0
 }
 
 // Qualification set IDs and domain IDs have separate namespaces. A

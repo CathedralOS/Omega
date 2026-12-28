@@ -53,7 +53,7 @@ fn process_exit_rechecks_program_domain_and_requirement_before_work() {
         frontier_lower_bound: vec![],
     };
     let program = publish_fixture(body);
-    let args = [TerminalScalarValue::Integer {
+    let arguments = [TerminalScalarValue::Integer {
         scalar_type: int,
         value: IntegerValue::Signed(7),
     }];
@@ -61,7 +61,7 @@ fn process_exit_rechecks_program_domain_and_requirement_before_work() {
         program
             .instantiate(crate::TerminalInstantiation {
                 float_evaluation: Default::default(),
-                scalar_arguments: &args,
+                scalar_arguments: &arguments,
                 structural_inputs: Default::default(),
                 installation: None,
                 account: None,

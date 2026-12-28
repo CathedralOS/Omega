@@ -79,13 +79,13 @@ pub(super) fn emit_bitwise_ops(
         let nrec = (decl_level core.nat_rec, 0);
         (arrow (arrow two, two, two), nat_type, nat_type, nat_type, nat_type)
         := {
-            let ih_ty = (arrow nat_type, nat_type, nat_type);
+            let induction_hypothesis_type = (arrow nat_type, nat_type, nat_type);
             (lam [op: (arrow two, two, two), fuel: nat_type] {
                 let zero_case = (lam [_a: nat_type, _y: nat_type] (decl core.nat_zero));
-                let succ_case = (lam [_f: nat_type, ih: ih_ty, a: nat_type, y: nat_type]
+                let succ_case = (lam [_f: nat_type, ih: induction_hypothesis_type, a: nat_type, y: nat_type]
                     (call nat_bit_cons, (apply (var op), (call nat_lsb, (var a)), (call nat_lsb, (var y))),
                         (apply (var ih), (call nat_half, (var a)), (call nat_half, (var y)))));
-                (apply nrec, (lam [_: nat_type] ih_ty), zero_case, succ_case, (var fuel))
+                (apply nrec, (lam [_: nat_type] induction_hypothesis_type), zero_case, succ_case, (var fuel))
             })
         }
     }?;

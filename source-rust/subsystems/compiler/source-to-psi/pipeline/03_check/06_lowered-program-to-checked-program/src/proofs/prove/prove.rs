@@ -1333,8 +1333,8 @@ fn exact_constant_offset(
         return Some(bignum::BigInt::zero());
     }
     let literal = |term: &ScalarTerm| {
-        let (ty, value) = term.integer_big()?;
-        (ty == integer).then_some(value)
+        let (value_type, value) = term.integer_big()?;
+        (value_type == integer).then_some(value)
     };
     match term {
         ScalarTerm::ExactIntegerAdd {

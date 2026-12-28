@@ -504,8 +504,8 @@ fn package_places_release_the_stored_carrier_and_read_its_declared_descriptor() 
             path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
         },
     );
-    let ops = &mut program.machines[0].blocks[0].operations;
-    ops.push(release);
+    let operations = &mut program.machines[0].blocks[0].operations;
+    operations.push(release);
     check_package_sites(&program).expect("the stored reference may be ended");
     let O::ReleaseReference { path, .. } = &mut program.machines[0].blocks[0].operations[2].kind
     else {
@@ -722,11 +722,11 @@ fn shared_pair_projections() -> TerminalModule {
     program
 }
 
-fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
+fn result(slot: u64, type_id: StructuralTypeId) -> OperationResult {
     use terminal_psi::StructuralOperationResult;
     OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
         place: place(slot),
-        structural_type: ty,
+        structural_type: type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         qualifications: vec![],
         projected_qualifications: vec![],

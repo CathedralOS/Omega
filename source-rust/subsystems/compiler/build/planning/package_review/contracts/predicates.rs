@@ -497,8 +497,9 @@ impl<'a> Scope<'a> {
                 let subject_handles = ast.expressions.match_subject_values(*match_expr);
                 let mut subjects = Vec::new();
                 for subject_handle in subject_handles {
-                    let (subject_expr, _) = self.place_expression(declarations, subject_handle)?;
-                    subjects.push(subject_expr);
+                    let (subject_expression, _) =
+                        self.place_expression(declarations, subject_handle)?;
+                    subjects.push(subject_expression);
                 }
                 let captures = ast.expressions.match_captures(*match_expr);
                 let mut arms = Vec::new();
@@ -1025,10 +1026,10 @@ impl<'a> Scope<'a> {
                         matches!(tp.kind, TypeParameterKind::Type)
                             && tp.name.as_str(ast) == name.as_str(ast)
                     }) {
-                        let static_arg = &call_static_arguments[type_param_index];
-                        if static_arg.type_reference.is_valid() {
-                            comparison_scalar(declarations, static_arg.type_reference).ok()
-                        } else if let [ident] = static_arg.path.as_ref() {
+                        let static_argument = &call_static_arguments[type_param_index];
+                        if static_argument.type_reference.is_valid() {
+                            comparison_scalar(declarations, static_argument.type_reference).ok()
+                        } else if let [ident] = static_argument.path.as_ref() {
                             primitive_operand_type(ident.as_str(ast))
                         } else {
                             None
@@ -1093,12 +1094,12 @@ impl<'a> Scope<'a> {
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
     ) -> Result<Expression, Vec<Diagnostic>> {
-        let (expr, carrier) =
+        let (expression, carrier) =
             self.machine_value_call(declarations, files, public_contract, handle, call, 0)?;
         if carrier != OperandType::Boolean {
             return Err(unavailable("a boolean predicate"));
         }
-        Ok(expr)
+        Ok(expression)
     }
 
     pub(super) fn proof_or_callback_predicate_call(
@@ -1211,8 +1212,10 @@ impl<'a> Scope<'a> {
                 if actual.len() != 2 {
                     return Err(incomplete());
                 }
-                let lhs = self.contract_argument(declarations, files, actual[0], depth + 1)?;
-                let rhs = self.contract_argument(declarations, files, actual[1], depth + 1)?;
+                let left_operand =
+                    self.contract_argument(declarations, files, actual[0], depth + 1)?;
+                let right_operand =
+                    self.contract_argument(declarations, files, actual[1], depth + 1)?;
                 return Ok(Some(Expression::Call {
                     receiver: None,
                     target: PackageReviewContractCallTarget::ProofView {
@@ -1222,7 +1225,7 @@ impl<'a> Scope<'a> {
                         PackageReviewTypeIdentity { canonical },
                     )],
                     evidence_arguments: Vec::new(),
-                    arguments: vec![lhs, rhs],
+                    arguments: vec![left_operand, right_operand],
                 }));
             }
             if super::super::domains::library_member(
@@ -1242,7 +1245,7 @@ impl<'a> Scope<'a> {
                 let [inner] = ast.expressions.expression_handles(call.arguments) else {
                     return Err(incomplete());
                 };
-                let inner_expr = self.predicate(declarations, *inner, depth + 1)?;
+                let inner_expression = self.predicate(declarations, *inner, depth + 1)?;
                 return Ok(Some(Expression::Call {
                     receiver: None,
                     target: PackageReviewContractCallTarget::ProofView {
@@ -1250,7 +1253,7 @@ impl<'a> Scope<'a> {
                     },
                     static_arguments: Vec::new(),
                     evidence_arguments: Vec::new(),
-                    arguments: vec![inner_expr],
+                    arguments: vec![inner_expression],
                 }));
             }
         }

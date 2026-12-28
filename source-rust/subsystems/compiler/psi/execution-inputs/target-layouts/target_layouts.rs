@@ -658,22 +658,22 @@ mod tests {
         assert!(find_unique_field(&dup_fields, false, f2).is_err());
 
         // Duplicate record or application ids in closures are rejected across both small and large paths.
-        let r1 = StructuralTypeId::new(1).unwrap();
-        let r2 = StructuralTypeId::new(2).unwrap();
+        let structural_type_1 = StructuralTypeId::new(1).unwrap();
+        let structural_type_2 = StructuralTypeId::new(2).unwrap();
         let dup_record_closures = [
             TargetLayoutClosure {
                 application: LayoutApplicationId(1),
-                record: r1,
+                record: structural_type_1,
                 policy: TerminalIdentityIndex::default(),
             },
             TargetLayoutClosure {
                 application: LayoutApplicationId(2),
-                record: r2,
+                record: structural_type_2,
                 policy: TerminalIdentityIndex::default(),
             },
             TargetLayoutClosure {
                 application: LayoutApplicationId(3),
-                record: r1,
+                record: structural_type_1,
                 policy: TerminalIdentityIndex::default(),
             },
         ];

@@ -190,7 +190,7 @@ pub fn verify_identity_formations(
         let mut term = declaration
             .body
             .ok_or_else(|| fail("Id formation has no checked body"))?;
-        let mut ty = declaration.ty;
+        let mut value_type = declaration.ty;
         row_evidence.context.clear();
         for _ in &row.subject_carriers {
             let (
@@ -199,7 +199,7 @@ pub fn verify_identity_formations(
                     domain: expected,
                     codomain,
                 },
-            ) = (decoded.arena.get(term), decoded.arena.get(ty))
+            ) = (decoded.arena.get(term), decoded.arena.get(value_type))
             else {
                 return Err(fail("Id formation source telescope differs from its type"));
             };
@@ -208,11 +208,11 @@ pub fn verify_identity_formations(
             }
             row_evidence.context.push(domain);
             term = body;
-            ty = codomain;
+            value_type = codomain;
         }
         row_evidence.level_arity = declaration.level_arity;
         row_evidence.term = term;
-        row_evidence.expected = ty;
+        row_evidence.expected = value_type;
         let actual = crate::encode_mathematical_proof_evidence(&decoded.arena, &row_evidence)?;
         if actual != trusted.judgment {
             return Err(fail(
@@ -356,7 +356,7 @@ mod tests {
             declaration: 2,
             levels: vec![Level::Constant(1)],
         });
-        let motive_ty = arena.insert(Term::Pi {
+        let motive_type = arena.insert(Term::Pi {
             domain: unit,
             codomain: type_u0,
         });
@@ -376,8 +376,8 @@ mod tests {
             domain: p_tt,
             codomain: major_pi,
         });
-        let rec_ty = arena.insert(Term::Pi {
-            domain: motive_ty,
+        let rec_type = arena.insert(Term::Pi {
+            domain: motive_type,
             codomain: inner_pi,
         });
         let id_term = arena.insert(Term::Id {
@@ -404,7 +404,7 @@ mod tests {
         let prefix = vec![
             Declaration::inductive(0, 0, 1, type0),
             Declaration::constructor(0, 0, 0, unit),
-            Declaration::recursor(1, 0, rec_ty),
+            Declaration::recursor(1, 0, rec_type),
         ];
         let mut full_signature = prefix.clone();
         full_signature.push(Declaration::definition(0, type0, iota_body));

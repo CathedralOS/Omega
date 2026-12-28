@@ -42,11 +42,11 @@ pub(crate) fn verify_function_places(
             contract.structural_places.iter().map(|row| row.id),
             contract.structural_places.len(),
         );
-        let has_block_params = source
+        let has_block_parameters = source
             .blocks
             .iter()
             .any(|block| !block.structural_parameters.is_empty());
-        let parameters_unique = if !has_block_params {
+        let parameters_unique = if !has_block_parameters {
             are_places_unique(
                 contract.parameters.iter().map(|row| row.semantic.place),
                 contract.parameters.len(),

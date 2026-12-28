@@ -385,9 +385,9 @@ impl IpraContext {
     }
 
     #[inline]
-    fn available_for_class(&self, class_idx: usize) -> &[AvailableViewUnits] {
+    fn available_for_class(&self, class_index: usize) -> &[AvailableViewUnits] {
         &self.available_views
-            [self.available_offsets[class_idx]..self.available_offsets[class_idx + 1]]
+            [self.available_offsets[class_index]..self.available_offsets[class_index + 1]]
     }
 
     /// Scratch preferences must follow the same per-machine calling plan
@@ -574,14 +574,14 @@ impl IpraClobberTable {
     /// already-allocated acyclic internal function `func` with finalized `homes`.
     pub(crate) fn record_function(
         &mut self,
-        func: &SelectedFunction,
+        function: &SelectedFunction,
         homes: &FunctionRegisterHomes,
         physical: &ValidatedPhysicalRegisterModel,
         context: &IpraContext,
         private_windows_x64: bool,
     ) {
         let model = physical.model();
-        let max_reg_id = func
+        let max_reg_id = function
             .virtual_registers
             .iter()
             .map(|register| register.id.0 as usize)
@@ -596,11 +596,11 @@ impl IpraClobberTable {
         }
 
         let mut clobbered = UnitBitSet::default();
-        for block in &func.blocks {
+        for block in &function.blocks {
             let term = terminator_instruction(&block.terminator);
-            for inst in block.instructions.iter().chain(std::iter::once(term)) {
+            for instruction in block.instructions.iter().chain(std::iter::once(term)) {
                 // 1. Explicit operand writes (Def / UseDef) resolved to physical units.
-                for operand in &inst.operands {
+                for operand in &instruction.operands {
                     if !matches!(
                         operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -618,7 +618,7 @@ impl IpraClobberTable {
                     // Fail closed if a written operand has neither a valid assigned home
                     // nor a valid fixed view; callers must fall back to full ABI clobbers.
                     if assigned_view.is_none() && fixed_view.is_none() {
-                        self.remove(func.machine);
+                        self.remove(function.machine);
                         return;
                     }
                     if let Some(view) = assigned_view {
@@ -631,21 +631,21 @@ impl IpraClobberTable {
                     }
                 }
                 // 2. Implicit definitions of the instruction.
-                clobbered.extend_slice(&inst.implicit_defs);
+                clobbered.extend_slice(&instruction.implicit_defs);
                 // 3. Instruction clobbers: narrow direct internal calls to finalized
                 //    callees; keep all other clobbers (FFI, indirect, recursive, ALU) intact.
-                if let Some(callee_id) = inst.kind.machine_callee()
+                if let Some(callee_id) = instruction.kind.machine_callee()
                     && let Some(callee_clobbers) = self.get(callee_id)
                 {
                     clobbered.extend_slice(callee_clobbers);
-                    extended_argument_writes(&mut clobbered, inst, physical);
-                    for &unit in &inst.clobbers {
+                    extended_argument_writes(&mut clobbered, instruction, physical);
+                    for &unit in &instruction.clobbers {
                         if !context.is_allocatable_unit(unit) {
                             clobbered.insert(unit);
                         }
                     }
                 } else {
-                    clobbered.extend_slice(&inst.clobbers);
+                    clobbered.extend_slice(&instruction.clobbers);
                 }
             }
         }
@@ -660,7 +660,7 @@ impl IpraClobberTable {
         //    clobbered for 128-bit callers while `d8` stays preserved.)
         if private_windows_x64 {
             let Some(units) = register_environment::private_x64_saved_units(physical) else {
-                self.remove(func.machine);
+                self.remove(function.machine);
                 return;
             };
             let mut preserved = UnitBitSet::default();
@@ -670,18 +670,18 @@ impl IpraClobberTable {
             clobbered.subtract(&context.callee_saved);
         }
 
-        self.insert(func.machine, clobbered.to_sorted_vec());
+        self.insert(function.machine, clobbered.to_sorted_vec());
     }
 }
 
 /// Argument setup can overwrite a private input even when the callee never reads it.
 fn extended_argument_writes(
     clobbers: &mut UnitBitSet,
-    inst: &selected_instructions::SelectedInstruction,
+    instruction: &selected_instructions::SelectedInstruction,
     physical: &ValidatedPhysicalRegisterModel,
 ) {
     let architecture = physical.model().architecture;
-    for operand in &inst.operands {
+    for operand in &instruction.operands {
         if operand.access != RegisterOperandAccess::Use {
             continue;
         }
@@ -720,8 +720,8 @@ pub(crate) fn refine_caller_legality<'a>(
 
     // 1. Collect all IPRA-narrowed direct internal call sites in `caller`.
     let mut narrowed_sites: Vec<((SelectedBlockId, LiveRangePoint), UnitBitSet)> = Vec::new();
-    for (block_idx, sb) in caller.blocks.iter().enumerate() {
-        let Some(domain) = ranges.block_domains.get(block_idx) else {
+    for (block_index, sb) in caller.blocks.iter().enumerate() {
+        let Some(domain) = ranges.block_domains.get(block_index) else {
             continue;
         };
         if domain.block != sb.id {
@@ -736,24 +736,24 @@ pub(crate) fn refine_caller_legality<'a>(
             continue;
         }
         let term = terminator_instruction(&sb.terminator);
-        for (inst_idx, inst) in sb
+        for (instruction_index, instruction) in sb
             .instructions
             .iter()
             .chain(std::iter::once(term))
             .enumerate()
         {
-            let Some(callee_id) = inst.kind.machine_callee() else {
+            let Some(callee_id) = instruction.kind.machine_callee() else {
                 continue;
             };
             let Some(callee_clobbers) = ipra.get(callee_id) else {
                 continue;
             };
-            let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
+            let after_point = LiveRangePoint(domain.start.0 + (instruction_index as u32) * 2 + 1);
             let mut effective = UnitBitSet::default();
             effective.extend_slice(callee_clobbers);
-            extended_argument_writes(&mut effective, inst, physical);
-            effective.extend_slice(&inst.implicit_defs);
-            for &unit in &inst.clobbers {
+            extended_argument_writes(&mut effective, instruction, physical);
+            effective.extend_slice(&instruction.implicit_defs);
+            for &unit in &instruction.clobbers {
                 if !context.is_allocatable_unit(unit) {
                     effective.insert(unit);
                 }
@@ -893,8 +893,8 @@ pub(crate) fn refine_caller_legality<'a>(
         for span in &v_spans[..first_pos] {
             push_span(span, legality.span_candidates_arc(span));
         }
-        for (rel_idx, span) in v_spans[first_pos..].iter().enumerate() {
-            let site_match = if rel_idx == 0 {
+        for (rel_index, span) in v_spans[first_pos..].iter().enumerate() {
+            let site_match = if rel_index == 0 {
                 Some(first_site_idx)
             } else if span.end.0 == span.start.0 + 1 {
                 narrowed_sites
@@ -918,8 +918,8 @@ pub(crate) fn refine_caller_legality<'a>(
                                 ..
                             } => point == span.start,
                         });
-                let class_idx = usize::from(v_legality.class.0);
-                if has_fixed_at_point || class_idx >= class_count {
+                let class_index = usize::from(v_legality.class.0);
+                if has_fixed_at_point || class_index >= class_count {
                     push_span(span, legality.span_candidates_arc(span));
                     continue;
                 }
@@ -927,9 +927,9 @@ pub(crate) fn refine_caller_legality<'a>(
                     .occurrences(v_range)
                     .iter()
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
-                let table_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);
+                let table_slot = (class_index * site_count + site_idx) * 2 + usize::from(is_write);
                 let refined_cands = site_candidates[table_slot].get_or_insert_with(|| {
-                    let base = context.available_for_class(class_idx);
+                    let base = context.available_for_class(class_index);
                     let filtered: Vec<RegisterViewId> = base
                         .iter()
                         .filter(|view_units| {
@@ -1001,19 +1001,28 @@ mod tests {
         env: &ValidatedTargetRegisterEnvironment,
         key: RegisterConstraintKey,
         kind: SelectedInstructionKind,
-        vregs: &[VirtualRegisterId],
+        virtual_registers: &[VirtualRegisterId],
     ) -> SelectedInstruction {
         let row = env.constraint(key).unwrap();
-        crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, vregs)
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            kind,
+            row,
+            virtual_registers,
+        )
     }
 
-    fn make_vreg(id: u32, class: register_model::RegisterClassId, inst: u32) -> VirtualRegister {
+    fn make_vreg(
+        id: u32,
+        class: register_model::RegisterClassId,
+        instruction: u32,
+    ) -> VirtualRegister {
         VirtualRegister {
             id: VirtualRegisterId(id),
             class,
             scalar_type: unsigned64(),
             origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst),
+                instruction: SelectedInstructionId(instruction),
                 source_value: ValueId::new(u64::from(id) + 1).unwrap(),
             },
             definition_site: None,
@@ -1123,11 +1132,11 @@ mod tests {
         (availability, legality, ranges)
     }
 
-    fn home_view(homes: &FunctionRegisterHomes, vreg: u32) -> RegisterViewId {
+    fn home_view(homes: &FunctionRegisterHomes, virtual_register: u32) -> RegisterViewId {
         homes
             .assignments
             .iter()
-            .find(|assignment| assignment.virtual_register == VirtualRegisterId(vreg))
+            .find(|assignment| assignment.virtual_register == VirtualRegisterId(virtual_register))
             .unwrap()
             .view
     }
@@ -1155,7 +1164,7 @@ mod tests {
         id: u32,
         env: &ValidatedTargetRegisterEnvironment,
         value: u64,
-        dst: VirtualRegisterId,
+        destination_register: VirtualRegisterId,
     ) -> SelectedInstruction {
         make_inst(
             id,
@@ -1164,7 +1173,7 @@ mod tests {
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::for_sign(IntegerSign::Unsigned, value.into()).unwrap(),
             },
-            &[dst],
+            &[destination_register],
         )
     }
 
@@ -1173,7 +1182,7 @@ mod tests {
         env: &ValidatedTargetRegisterEnvironment,
         key: RegisterConstraintKey,
         target: MachineId,
-        args: &[VirtualRegisterId],
+        arguments: &[VirtualRegisterId],
     ) -> SelectedInstruction {
         make_inst(
             id,
@@ -1182,7 +1191,7 @@ mod tests {
             SelectedInstructionKind::CallUnit {
                 target: SelectedCallTarget::Machine(target),
             },
-            args,
+            arguments,
         )
     }
 
@@ -1373,9 +1382,9 @@ mod tests {
         let direct = |raw_id| SelectedCallTarget::Machine(id(raw_id));
         for count in [16, 17] {
             let mut leaf = make_leaf_fn(id(3), &env);
-            let regs = &mut Arc::make_mut(&mut leaf.contracts).virtual_registers;
-            let class = regs[0].class;
-            regs.extend((1..count).map(|reg_index| make_vreg(reg_index, class, reg_index)));
+            let registers = &mut Arc::make_mut(&mut leaf.contracts).virtual_registers;
+            let class = registers[0].class;
+            registers.extend((1..count).map(|reg_index| make_vreg(reg_index, class, reg_index)));
             let program = make_program(
                 target,
                 vec![caller(1, direct(2)), caller(2, direct(3)), leaf],
@@ -1407,7 +1416,7 @@ mod tests {
         }
         // A tail-only leaf has no non-tail internal caller: avoiding arg regs in the
         // tail-callee would widen the transitive clobber set of its non-leaf wrapper.
-        let tail_inst = make_inst(
+        let tail_instruction = make_inst(
             0,
             &env,
             env.selected_keys().call_unit[0],
@@ -1419,7 +1428,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             SelectedTerminator::TailCall {
-                instruction: tail_inst,
+                instruction: tail_instruction,
                 psi_return_edge: EdgeId::new(1).unwrap(),
             },
         );
@@ -1715,9 +1724,9 @@ mod tests {
             })
             .unwrap();
         let inputs: Vec<_> = (0..12).map(VirtualRegisterId).collect();
-        let inst = call_machine(0, &env, key, MachineId::new(1).unwrap(), &inputs);
+        let instruction = call_machine(0, &env, key, MachineId::new(1).unwrap(), &inputs);
         let mut writes = UnitBitSet::default();
-        extended_argument_writes(&mut writes, &inst, env.physical());
+        extended_argument_writes(&mut writes, &instruction, env.physical());
         assert_units_written(
             model,
             &writes,
@@ -1737,7 +1746,7 @@ mod tests {
     fn private_argument_setup_writes_only_the_extra_inputs_in_use() {
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
         let inputs: Vec<_> = (0..13).map(VirtualRegisterId).collect();
-        let inst = call_machine(
+        let instruction = call_machine(
             0,
             &env,
             env.selected_keys().call_unit[13],
@@ -1745,7 +1754,7 @@ mod tests {
             &inputs,
         );
         let mut written = UnitBitSet::default();
-        extended_argument_writes(&mut written, &inst, env.physical());
+        extended_argument_writes(&mut written, &instruction, env.physical());
         assert_units_written(
             env.physical().model(),
             &written,

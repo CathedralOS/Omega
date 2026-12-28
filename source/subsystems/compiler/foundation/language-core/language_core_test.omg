@@ -3,19 +3,19 @@
 // `callable_contract.rs`, `call_acknowledgement_tests.rs`, and `place_root/tests.rs`,
 // plus exhaustive catalog roundtrips for all 104 float operations and 126 builtin functions.
 
-use language-core/intrinsics/atomic.omg as at;
-use language-core/intrinsics/byte_predicates.omg as bp;
-use language-core/intrinsics/float_operations.omg as fo;
-use language-core/intrinsics/builtin_function.omg as bf;
-use language-core/source_semantics.omg as ss;
-use language-core/build_ops.omg as bo;
+use language-core/intrinsics/atomic.omg;
+use language-core/intrinsics/byte_predicates.omg;
+use language-core/intrinsics/float_operations.omg;
+use language-core/intrinsics/builtin_function.omg;
+use language-core/source_semantics.omg;
+use language-core/build_ops.omg as build_operations;
 use language-core/bundled_files.omg as bfiles;
-use language-core/machine/cpu_features.omg as cf;
-use language-core/machine/native_arch.omg as na;
-use language-core/machine/scratch_registers.omg as sr;
-use language-core/machine/register_operations.omg as ro;
-use language-core/intrinsics/sealed_intrinsics.omg as si;
-use language-core/core_vocabulary.omg as cv;
+use language-core/machine/cpu_features.omg;
+use language-core/machine/native_arch.omg as native_architecture;
+use language-core/machine/scratch_registers.omg;
+use language-core/machine/register_operations.omg;
+use language-core/intrinsics/sealed_intrinsics.omg;
+use language-core/core_vocabulary.omg;
 
 public trait LanguageCoreTests {
     machine run()
@@ -69,70 +69,76 @@ public machine test_atomic_orderings_and_compare_exchange_schemas()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
-    let load_ok: bool8 = |at|::memory_ordering_valid_for_load(|at|::MEM_NO_ORDERING) && |at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE)
-        && |at|::memory_ordering_valid_for_load(|at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_for_load(|at|::MEM_PUBLISH) && !|at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE_PUBLISH);
+    let load_ok: bool8 = |atomic|::memory_ordering_valid_for_load(|atomic|::MEM_NO_ORDERING) && |atomic|::memory_ordering_valid_for_load(|atomic|::MEM_RECEIVE)
+        && |atomic|::memory_ordering_valid_for_load(|atomic|::MEM_GLOBAL_ORDER) && !|atomic|::memory_ordering_valid_for_load(|atomic|::MEM_PUBLISH)
+        && !|atomic|::memory_ordering_valid_for_load(|atomic|::MEM_RECEIVE_PUBLISH);
 
-    let store_ok: bool8 = |at|::memory_ordering_valid_for_store(|at|::MEM_NO_ORDERING) && |at|::memory_ordering_valid_for_store(|at|::MEM_PUBLISH)
-        && |at|::memory_ordering_valid_for_store(|at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_for_store(|at|::MEM_RECEIVE) && !|at|::memory_ordering_valid_for_store(|at|::MEM_RECEIVE_PUBLISH);
+    let store_ok: bool8 = |atomic|::memory_ordering_valid_for_store(|atomic|::MEM_NO_ORDERING) && |atomic|::memory_ordering_valid_for_store(|atomic|::MEM_PUBLISH)
+        && |atomic|::memory_ordering_valid_for_store(|atomic|::MEM_GLOBAL_ORDER) && !|atomic|::memory_ordering_valid_for_store(|atomic|::MEM_RECEIVE)
+        && !|atomic|::memory_ordering_valid_for_store(|atomic|::MEM_RECEIVE_PUBLISH);
 
-    let fail_ok: bool8 = |at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_RECEIVE, |at|::MEM_RECEIVE_PUBLISH) && |at|::memory_ordering_valid_compare_exchange_failure(
-        |at|::MEM_GLOBAL_ORDER,
-        |at|::MEM_GLOBAL_ORDER
-    ) && !|at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_PUBLISH, |at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_compare_exchange_failure(
-        |at|::MEM_GLOBAL_ORDER,
-        |at|::MEM_RECEIVE
-    ) && !|at|::memory_ordering_valid_compare_exchange_failure(|at|::MEM_RECEIVE, |at|::MEM_PUBLISH);
+    let fail_ok: bool8 = |atomic|::memory_ordering_valid_compare_exchange_failure(|atomic|::MEM_RECEIVE, |atomic|::MEM_RECEIVE_PUBLISH) && |atomic|::memory_ordering_valid_compare_exchange_failure(
+        |atomic|::MEM_GLOBAL_ORDER,
+        |atomic|::MEM_GLOBAL_ORDER
+    ) && !|atomic|::memory_ordering_valid_compare_exchange_failure(|atomic|::MEM_PUBLISH, |atomic|::MEM_GLOBAL_ORDER) && !|atomic|::memory_ordering_valid_compare_exchange_failure(
+        |atomic|::MEM_GLOBAL_ORDER,
+        |atomic|::MEM_RECEIVE
+    ) && !|atomic|::memory_ordering_valid_compare_exchange_failure(|atomic|::MEM_RECEIVE, |atomic|::MEM_PUBLISH);
 
-    let mo_res: |at|::MemoryOrderingResult = |at|::memory_ordering_from_name("ReceivePublish");
-    let mo_bad: |at|::MemoryOrderingResult = |at|::memory_ordering_from_name("Acquire");
-    let mo_ok: bool8 = mo_res.found && mo_res.ordering == |at|::MEM_RECEIVE_PUBLISH && !mo_bad.found && bytes_eq(
-        |at|::memory_ordering_name(|at|::MEM_GLOBAL_ORDER),
+    let memory_ordering_result: |atomic|::MemoryOrderingResult = |atomic|::memory_ordering_from_name("ReceivePublish");
+    let mo_bad: |atomic|::MemoryOrderingResult = |atomic|::memory_ordering_from_name("Acquire");
+    let mo_ok: bool8 = memory_ordering_result.found && memory_ordering_result.ordering == |atomic|::MEM_RECEIVE_PUBLISH && !mo_bad.found && bytes_eq(
+        |atomic|::memory_ordering_name(|atomic|::MEM_GLOBAL_ORDER),
         "GlobalOrder"
-    ) && |at|::memory_ordering_publishes(|at|::MEM_PUBLISH) && !|at|::memory_ordering_publishes(|at|::MEM_RECEIVE) && |at|::memory_ordering_receives(|at|::MEM_RECEIVE)
-        && !|at|::memory_ordering_receives(|at|::MEM_PUBLISH) && |at|::fence_ordering_publishes(|at|::FENCE_RECEIVE_PUBLISH) && !|at|::fence_ordering_publishes(|at|::FENCE_RECEIVE)
-        && |at|::fence_ordering_receives(|at|::FENCE_RECEIVE) && !|at|::fence_ordering_receives(|at|::FENCE_PUBLISH);
+    ) && |atomic|::memory_ordering_publishes(|atomic|::MEM_PUBLISH) && !|atomic|::memory_ordering_publishes(|atomic|::MEM_RECEIVE) && |atomic|::memory_ordering_receives(|atomic|::MEM_RECEIVE)
+        && !|atomic|::memory_ordering_receives(|atomic|::MEM_PUBLISH) && |atomic|::fence_ordering_publishes(|atomic|::FENCE_RECEIVE_PUBLISH) && !|atomic|::fence_ordering_publishes(|atomic|::FENCE_RECEIVE)
+        && |atomic|::fence_ordering_receives(|atomic|::FENCE_RECEIVE) && !|atomic|::fence_ordering_receives(|atomic|::FENCE_PUBLISH);
 
-    let decisive: |at|::AtomicOrderingPlan = |at|::plan_compare_exchange(|at|::MEM_RECEIVE_PUBLISH, |at|::MEM_RECEIVE);
-    let single: |at|::AtomicOrderingPlan = |at|::plan_compare_exchange_once(|at|::MEM_RECEIVE_PUBLISH, |at|::MEM_RECEIVE);
-    let load_plan: |at|::AtomicOrderingPlan = |at|::plan_single(|at|::PLAN_LOAD, |at|::MEM_GLOBAL_ORDER);
-    let plan_ok: bool8 = !|at|::plan_same(decisive, single) && |at|::plan_success(decisive) == |at|::MEM_RECEIVE_PUBLISH && |at|::plan_failure(decisive).found
-        && |at|::plan_failure(decisive).ordering == |at|::MEM_RECEIVE && |at|::plan_failure(single).found && |at|::plan_failure(single).ordering == |at|::MEM_RECEIVE
-        && !|at|::plan_failure(load_plan).found;
+    let decisive: |atomic|::AtomicOrderingPlan = |atomic|::plan_compare_exchange(|atomic|::MEM_RECEIVE_PUBLISH, |atomic|::MEM_RECEIVE);
+    let single: |atomic|::AtomicOrderingPlan = |atomic|::plan_compare_exchange_once(|atomic|::MEM_RECEIVE_PUBLISH, |atomic|::MEM_RECEIVE);
+    let load_plan: |atomic|::AtomicOrderingPlan = |atomic|::plan_single(|atomic|::PLAN_LOAD, |atomic|::MEM_GLOBAL_ORDER);
+    let plan_ok: bool8 = !|atomic|::plan_same(decisive, single) && |atomic|::plan_success(decisive) == |atomic|::MEM_RECEIVE_PUBLISH && |atomic|::plan_failure(decisive).found
+        && |atomic|::plan_failure(decisive).ordering == |atomic|::MEM_RECEIVE && |atomic|::plan_failure(single).found && |atomic|::plan_failure(single).ordering == |atomic|::MEM_RECEIVE
+        && !|atomic|::plan_failure(load_plan).found;
 
-    let m_cx: |at|::AtomicCellMember = |at|::cell_member_from_name("compare_exchange");
-    let m_tx: |at|::AtomicCellMember = |at|::cell_member_from_name("try_exchange");
-    let m_cx1: |at|::AtomicCellMember = |at|::cell_member_from_name("compare_exchange_once");
-    let m_tx1: |at|::AtomicCellMember = |at|::cell_member_from_name("try_exchange_once");
-    let m_load: |at|::AtomicCellMember = |at|::cell_member_from_name("load");
-    let m_bad: |at|::AtomicCellMember = |at|::cell_member_from_name("bogus");
+    let m_cx: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("compare_exchange");
+    let m_tx: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("try_exchange");
+    let m_cx1: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("compare_exchange_once");
+    let m_tx1: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("try_exchange_once");
+    let m_load: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("load");
+    let m_bad: |atomic|::AtomicCellMember = |atomic|::cell_member_from_name("bogus");
 
-    let scalar: |at|::AtomicExpressionResultCustody = |at|::custody_scalar();
-    let cx_custody: |at|::AtomicExpressionResultCustody = |at|::custody_exchange(|at|::OUTCOME_COMPARE_EXCHANGE);
-    let tx1_custody: |at|::AtomicExpressionResultCustody = |at|::custody_exchange(|at|::OUTCOME_TRY_EXCHANGE_ONCE);
-    let custody_ok: bool8 = m_cx.found && m_cx.tag == |at|::CELL_MEMBER_EXCHANGE && m_cx.exchange_outcome == |at|::OUTCOME_COMPARE_EXCHANGE && m_tx.found
-        && m_tx.exchange_outcome == |at|::OUTCOME_TRY_EXCHANGE && m_cx1.found && m_cx1.exchange_outcome == |at|::OUTCOME_COMPARE_EXCHANGE_ONCE
-        && m_tx1.found && m_tx1.exchange_outcome == |at|::OUTCOME_TRY_EXCHANGE_ONCE && m_load.found && m_load.tag == |at|::CELL_MEMBER_LOAD && !m_bad.found
-        && !|at|::custody_is_valid_for(scalar, decisive) && !|at|::custody_is_valid_for(scalar, single) && |at|::custody_is_valid_for(scalar, load_plan)
-        && |at|::custody_is_valid_for(cx_custody, decisive) && !|at|::custody_is_valid_for(cx_custody, single) && |at|::custody_is_valid_for(
+    let scalar: |atomic|::AtomicExpressionResultCustody = |atomic|::custody_scalar();
+    let cx_custody: |atomic|::AtomicExpressionResultCustody = |atomic|::custody_exchange(|atomic|::OUTCOME_COMPARE_EXCHANGE);
+    let tx1_custody: |atomic|::AtomicExpressionResultCustody = |atomic|::custody_exchange(|atomic|::OUTCOME_TRY_EXCHANGE_ONCE);
+    let custody_ok: bool8 = m_cx.found && m_cx.tag == |atomic|::CELL_MEMBER_EXCHANGE && m_cx.exchange_outcome == |atomic|::OUTCOME_COMPARE_EXCHANGE
+        && m_tx.found && m_tx.exchange_outcome == |atomic|::OUTCOME_TRY_EXCHANGE && m_cx1.found && m_cx1.exchange_outcome == |atomic|::OUTCOME_COMPARE_EXCHANGE_ONCE
+        && m_tx1.found && m_tx1.exchange_outcome == |atomic|::OUTCOME_TRY_EXCHANGE_ONCE && m_load.found && m_load.tag == |atomic|::CELL_MEMBER_LOAD
+        && !m_bad.found && !|atomic|::custody_is_valid_for(scalar, decisive) && !|atomic|::custody_is_valid_for(scalar, single) && |atomic|::custody_is_valid_for(
+        scalar,
+        load_plan
+    ) && |atomic|::custody_is_valid_for(cx_custody, decisive) && !|atomic|::custody_is_valid_for(cx_custody, single) && |atomic|::custody_is_valid_for(
         tx1_custody,
         single
-    ) && !|at|::custody_is_valid_for(tx1_custody, decisive) && |at|::custody_has_structural_result(cx_custody) && !|at|::custody_has_structural_result(scalar)
-        && |at|::cx_once_custody_is_canonical(|at|::cx_once_custody_for_observation(|at|::OBSERVATION_OBSERVING)) && |at|::cx_once_custody_is_canonical(|at|::cx_once_custody_for_observation(|at|::OBSERVATION_NON_OBSERVING));
+    ) && !|atomic|::custody_is_valid_for(tx1_custody, decisive) && |atomic|::custody_has_structural_result(cx_custody) && !|atomic|::custody_has_structural_result(scalar)
+        && |atomic|::cx_once_custody_is_canonical(|atomic|::cx_once_custody_for_observation(|atomic|::OBSERVATION_OBSERVING)) && |atomic|::cx_once_custody_is_canonical(|atomic|::cx_once_custody_for_observation(|atomic|::OBSERVATION_NON_OBSERVING));
 
     // Verify all 4 outcome identities and their case schemas.
-    let c_obs_0: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_COMPARE_EXCHANGE, 0u64);
-    let c_obs_1: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_COMPARE_EXCHANGE, 1u64);
-    let c_non_2: |at|::AtomicCompareExchangeOutcomeCaseSchema = |at|::outcome_identity_case_at(|at|::OUTCOME_TRY_EXCHANGE_ONCE, 2u64);
-    let schema_ok: bool8 = |at|::outcome_identity_case_count(|at|::OUTCOME_COMPARE_EXCHANGE) == 2u64 && |at|::outcome_identity_case_count(|at|::OUTCOME_COMPARE_EXCHANGE_ONCE) == 3u64
-        && |at|::outcome_identity_case_count(|at|::OUTCOME_TRY_EXCHANGE) == 2u64 && |at|::outcome_identity_case_count(|at|::OUTCOME_TRY_EXCHANGE_ONCE) == 3u64
-        && c_obs_0.case_kind == |at|::OUTCOME_CASE_MISMATCHED && c_obs_0.tag == 0u8 && c_obs_0.payload == |at|::OUTCOME_PAYLOAD_OBSERVED && c_obs_1.case_kind == |at|::OUTCOME_CASE_EXCHANGED
-        && c_obs_1.tag == 1u8 && c_obs_1.payload == |at|::OUTCOME_PAYLOAD_NONE && c_non_2.case_kind == |at|::OUTCOME_CASE_UNCOMMITTED && c_non_2.tag == 2u8
-        && c_non_2.payload == |at|::OUTCOME_PAYLOAD_PROPOSED && bytes_eq(|at|::outcome_identity_name(|at|::OUTCOME_TRY_EXCHANGE), "AtomicTryExchangeOutcome")
-        && bytes_eq(|at|::outcome_case_name(|at|::OUTCOME_CASE_UNCOMMITTED), "Uncommitted") && bytes_eq(
-        |at|::outcome_payload_field_name(|at|::OUTCOME_PAYLOAD_DISPLACED),
+    let c_obs_0: |atomic|::AtomicCompareExchangeOutcomeCaseSchema = |atomic|::outcome_identity_case_at(|atomic|::OUTCOME_COMPARE_EXCHANGE, 0u64);
+    let c_obs_1: |atomic|::AtomicCompareExchangeOutcomeCaseSchema = |atomic|::outcome_identity_case_at(|atomic|::OUTCOME_COMPARE_EXCHANGE, 1u64);
+    let c_non_2: |atomic|::AtomicCompareExchangeOutcomeCaseSchema = |atomic|::outcome_identity_case_at(|atomic|::OUTCOME_TRY_EXCHANGE_ONCE, 2u64);
+    let schema_ok: bool8 = |atomic|::outcome_identity_case_count(|atomic|::OUTCOME_COMPARE_EXCHANGE) == 2u64 && |atomic|::outcome_identity_case_count(|atomic|::OUTCOME_COMPARE_EXCHANGE_ONCE) == 3u64
+        && |atomic|::outcome_identity_case_count(|atomic|::OUTCOME_TRY_EXCHANGE) == 2u64 && |atomic|::outcome_identity_case_count(|atomic|::OUTCOME_TRY_EXCHANGE_ONCE) == 3u64
+        && c_obs_0.case_kind == |atomic|::OUTCOME_CASE_MISMATCHED && c_obs_0.tag == 0u8 && c_obs_0.payload == |atomic|::OUTCOME_PAYLOAD_OBSERVED
+        && c_obs_1.case_kind == |atomic|::OUTCOME_CASE_EXCHANGED && c_obs_1.tag == 1u8 && c_obs_1.payload == |atomic|::OUTCOME_PAYLOAD_NONE && c_non_2.case_kind == |atomic|::OUTCOME_CASE_UNCOMMITTED
+        && c_non_2.tag == 2u8 && c_non_2.payload == |atomic|::OUTCOME_PAYLOAD_PROPOSED && bytes_eq(
+        |atomic|::outcome_identity_name(|atomic|::OUTCOME_TRY_EXCHANGE),
+        "AtomicTryExchangeOutcome"
+    ) && bytes_eq(|atomic|::outcome_case_name(|atomic|::OUTCOME_CASE_UNCOMMITTED), "Uncommitted") && bytes_eq(
+        |atomic|::outcome_payload_field_name(|atomic|::OUTCOME_PAYLOAD_DISPLACED),
         "displaced"
-    ) && |at|::observing_op_outcome_identity(|at|::OBSERVING_OP_DECISIVE) == |at|::observing_shape_outcome_identity(|at|::observing_op_result_shape(|at|::OBSERVING_OP_DECISIVE))
-        && |at|::observing_op_outcome_identity(|at|::OBSERVING_OP_SINGLE_ATTEMPT) == |at|::observing_shape_outcome_identity(|at|::observing_op_result_shape(|at|::OBSERVING_OP_SINGLE_ATTEMPT));
+    ) && |atomic|::observing_op_outcome_identity(|atomic|::OBSERVING_OP_DECISIVE) == |atomic|::observing_shape_outcome_identity(|atomic|::observing_op_result_shape(|atomic|::OBSERVING_OP_DECISIVE))
+        && |atomic|::observing_op_outcome_identity(|atomic|::OBSERVING_OP_SINGLE_ATTEMPT) == |atomic|::observing_shape_outcome_identity(|atomic|::observing_op_result_shape(|atomic|::OBSERVING_OP_SINGLE_ATTEMPT));
 
     require_true(load_ok && store_ok && fail_ok && mo_ok && plan_ok && custody_ok && schema_ok);
 }
@@ -143,67 +149,76 @@ public machine test_byte_predicates_float_ops_and_builtin_functions()
     crashes? Trap
 {
     // Byte predicates: valid ASCII, valid multi-byte UTF-8, invalid UTF-8 (overlong/surrogate/truncated), NUL, empty.
-    mutable utf8_ok_buf: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8]; // U+1F600
+    mutable utf8_ok_buffer: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8]; // U+1F600
     mutable utf8_bad_surrogate: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8]; // U+D800 surrogate
     mutable utf8_bad_overlong: [u8; 2] = [0xC0u8, 0xAFu8];
     mutable has_nul: [u8; 3] = [97u8, 0u8, 98u8];
 
-    let bp_ok: bool8 = |bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, "hello") && |bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, "hello") && |bp|::pred_holds_for(
-        |bp|::PRED_NO_NUL,
+    let bp_ok: bool8 = |byte_predicates|::pred_holds_for(|byte_predicates|::PRED_VALID_UTF8, "hello") && |byte_predicates|::pred_holds_for(
+        |byte_predicates|::PRED_ASCII_ONLY,
         "hello"
-    ) && |bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, "hello") && !|bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, "") && |bp|::pred_holds_for(
-        |bp|::PRED_VALID_UTF8,
-        @utf8_ok_buf[..]
-    ) && !|bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, @utf8_ok_buf[..]) && !|bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @utf8_bad_surrogate[..])
-        && !|bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @utf8_bad_overlong[..]) && !|bp|::pred_holds_for(|bp|::PRED_NO_NUL, @has_nul[..]) && |bp|::pred_implies(
-        |bp|::PRED_ASCII_ONLY,
-        |bp|::PRED_VALID_UTF8
-    ) && !|bp|::pred_implies(|bp|::PRED_VALID_UTF8, |bp|::PRED_ASCII_ONLY) && |bp|::pred_is_subslice_preserving(|bp|::PRED_NO_NUL) && !|bp|::pred_is_subslice_preserving(|bp|::PRED_VALID_UTF8)
-        && |bp|::pred_in_mask(|bp|::pred_mask_bit(|bp|::PRED_NO_NUL) | |bp|::pred_mask_bit(|bp|::PRED_NON_EMPTY), |bp|::PRED_NO_NUL) && !|bp|::pred_in_mask(
-        |bp|::pred_mask_bit(|bp|::PRED_NO_NUL),
-        |bp|::PRED_ASCII_ONLY
-    );
+    ) && |byte_predicates|::pred_holds_for(|byte_predicates|::PRED_NO_NUL, "hello") && |byte_predicates|::pred_holds_for(
+        |byte_predicates|::PRED_NON_EMPTY,
+        "hello"
+    ) && !|byte_predicates|::pred_holds_for(|byte_predicates|::PRED_NON_EMPTY, "") && |byte_predicates|::pred_holds_for(
+        |byte_predicates|::PRED_VALID_UTF8,
+        @utf8_ok_buffer[..]
+    ) && !|byte_predicates|::pred_holds_for(|byte_predicates|::PRED_ASCII_ONLY, @utf8_ok_buffer[..]) && !|byte_predicates|::pred_holds_for(
+        |byte_predicates|::PRED_VALID_UTF8,
+        @utf8_bad_surrogate[..]
+    ) && !|byte_predicates|::pred_holds_for(|byte_predicates|::PRED_VALID_UTF8, @utf8_bad_overlong[..]) && !|byte_predicates|::pred_holds_for(
+        |byte_predicates|::PRED_NO_NUL,
+        @has_nul[..]
+    ) && |byte_predicates|::pred_implies(|byte_predicates|::PRED_ASCII_ONLY, |byte_predicates|::PRED_VALID_UTF8) && !|byte_predicates|::pred_implies(
+        |byte_predicates|::PRED_VALID_UTF8,
+        |byte_predicates|::PRED_ASCII_ONLY
+    ) && |byte_predicates|::pred_is_subslice_preserving(|byte_predicates|::PRED_NO_NUL) && !|byte_predicates|::pred_is_subslice_preserving(|byte_predicates|::PRED_VALID_UTF8)
+        && |byte_predicates|::pred_in_mask(
+        |byte_predicates|::pred_mask_bit(|byte_predicates|::PRED_NO_NUL) | |byte_predicates|::pred_mask_bit(|byte_predicates|::PRED_NON_EMPTY),
+        |byte_predicates|::PRED_NO_NUL
+    ) && !|byte_predicates|::pred_in_mask(|byte_predicates|::pred_mask_bit(|byte_predicates|::PRED_NO_NUL), |byte_predicates|::PRED_ASCII_ONLY);
 
     // Exhaustive roundtrip over all 104 canonical float operations.
     walk_float_ops(0u64);
 
     // Boundary extraction & longest-match / catalog-index tie-breaker checks.
-    let e_neg: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("operator::F32::negate(x)");
-    let e_bound_bad: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("my_F32::negate_extra");
-    let e_longest: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("Float::add + F64::fused_multiply_add_toward_negative");
-    let e_tie: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("F32::add_toward_zero vs F64::add_toward_zero");
-    let e_tie_rev: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name("F64::add_toward_zero vs F32::add_toward_zero");
-    let e_missing: |fo|::FloatOperationEntry = |fo|::float_declaration_lookup("I7::from_f32");
-    let float_ok: bool8 = e_neg.found && bytes_eq(|fo|::float_operation_name(e_neg.index), "F32::negate") && !e_bound_bad.found && e_longest.found
-        && bytes_eq(|fo|::float_operation_name(e_longest.index), "F64::fused_multiply_add_toward_negative") && e_tie.found && bytes_eq(
-        |fo|::float_operation_name(e_tie.index),
+    let e_neg: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name("operator::F32::negate(x)");
+    let e_bound_bad: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name("my_F32::negate_extra");
+    let e_longest: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name("Float::add + F64::fused_multiply_add_toward_negative");
+    let e_tie: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name("F32::add_toward_zero vs F64::add_toward_zero");
+    let e_tie_rev: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name("F64::add_toward_zero vs F32::add_toward_zero");
+    let e_missing: |float_operations|::FloatOperationEntry = |float_operations|::float_declaration_lookup("I7::from_f32");
+    let float_ok: bool8 = e_neg.found && bytes_eq(|float_operations|::float_operation_name(e_neg.index), "F32::negate") && !e_bound_bad.found
+        && e_longest.found && bytes_eq(|float_operations|::float_operation_name(e_longest.index), "F64::fused_multiply_add_toward_negative") && e_tie.found
+        && bytes_eq(|float_operations|::float_operation_name(e_tie.index), "F64::add_toward_zero") && e_tie_rev.found && bytes_eq(
+        |float_operations|::float_operation_name(e_tie_rev.index),
         "F64::add_toward_zero"
-    ) && e_tie_rev.found && bytes_eq(|fo|::float_operation_name(e_tie_rev.index), "F64::add_toward_zero") && !e_missing.found;
+    ) && !e_missing.found;
 
     // Exhaustive roundtrip over all 126 builtin functions, counting float-family and asm-intrinsic totals.
     walk_builtins(0u64, 0u64, 0u64);
 
-    let bf_oob: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(|bf|::BUILTIN_FUNCTION_COUNT);
-    let bf_bad: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("not_a_builtin");
-    let bf_cpu_pause: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#pause");
-    let bf_cpu_t0: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#prefetch_read_t0");
-    let bf_cpu_nta: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#prefetch_read_nta");
-    let bf_cpu_bad: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#unknown");
-    let bf_ok: bool8 = !bf_oob.found && !bf_bad.found && bf_cpu_pause.found && bf_cpu_pause.ordinal == |bf|::BF_CPU_PAUSE && bf_cpu_t0.found && bf_cpu_t0.ordinal == |bf|::BF_PREFETCH_READ_T0
-        && bf_cpu_nta.found && bf_cpu_nta.ordinal == |bf|::BF_PREFETCH_READ_NTA && !bf_cpu_bad.found && |bf|::builtin_fn_is_source_special_form(|bf|::BF_ADDRESS_OF)
-        && !|bf|::builtin_fn_is_source_special_form(|bf|::BF_CONTENT_OLD) && |bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_READ_TSC)
-        && !|bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_HLT);
+    let bf_oob: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_ordinal(|builtin_function|::BUILTIN_FUNCTION_COUNT);
+    let bf_bad: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name("not_a_builtin");
+    let bf_cpu_pause: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name("cpu#pause");
+    let bf_cpu_t0: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name("cpu#prefetch_read_t0");
+    let bf_cpu_nta: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name("cpu#prefetch_read_nta");
+    let bf_cpu_bad: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name("cpu#unknown");
+    let bf_ok: bool8 = !bf_oob.found && !bf_bad.found && bf_cpu_pause.found && bf_cpu_pause.ordinal == |builtin_function|::BF_CPU_PAUSE && bf_cpu_t0.found
+        && bf_cpu_t0.ordinal == |builtin_function|::BF_PREFETCH_READ_T0 && bf_cpu_nta.found && bf_cpu_nta.ordinal == |builtin_function|::BF_PREFETCH_READ_NTA
+        && !bf_cpu_bad.found && |builtin_function|::builtin_fn_is_source_special_form(|builtin_function|::BF_ADDRESS_OF) && !|builtin_function|::builtin_fn_is_source_special_form(|builtin_function|::BF_CONTENT_OLD)
+        && |builtin_function|::builtin_fn_is_value_position_asm_intrinsic(|builtin_function|::BF_ASM_READ_TSC) && !|builtin_function|::builtin_fn_is_value_position_asm_intrinsic(|builtin_function|::BF_ASM_HLT);
 
     require_true(bp_ok && float_ok && bf_ok);
 
     machine walk_float_ops(
         operation_index: u64
     )
-        requires operation_index <= |fo|::CANONICAL_FLOAT_OPERATION_COUNT
+        requires operation_index <= |float_operations|::CANONICAL_FLOAT_OPERATION_COUNT
         crashes? Trap
-        terminates by |fo|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
+        terminates by |float_operations|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
     {
-        transition operation_index >= |fo|::CANONICAL_FLOAT_OPERATION_COUNT {
+        transition operation_index >= |float_operations|::CANONICAL_FLOAT_OPERATION_COUNT {
             true -> {},
             _ -> walk_float_ops_advance(operation_index)
         }
@@ -211,14 +226,14 @@ public machine test_byte_predicates_float_ops_and_builtin_functions()
         machine walk_float_ops_advance(
             operation_index: u64
         )
-            requires operation_index < |fo|::CANONICAL_FLOAT_OPERATION_COUNT
+            requires operation_index < |float_operations|::CANONICAL_FLOAT_OPERATION_COUNT
             crashes? Trap
-            terminates by |fo|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
+            terminates by |float_operations|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
         {
-            let row: |fo|::FloatOperationEntry = |fo|::float_operation_at(operation_index);
-            let row_name: @[u8] = |fo|::float_operation_name(operation_index);
-            let back: |fo|::FloatOperationEntry = |fo|::float_declaration_lookup(row_name);
-            let ext: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name(row_name);
+            let row: |float_operations|::FloatOperationEntry = |float_operations|::float_operation_at(operation_index);
+            let row_name: @[u8] = |float_operations|::float_operation_name(operation_index);
+            let back: |float_operations|::FloatOperationEntry = |float_operations|::float_declaration_lookup(row_name);
+            let ext: |float_operations|::FloatOperationEntry = |float_operations|::canonical_float_operation_name(row_name);
             require_true(row.found && row.name_len == row_name.length && back.found && back.index == operation_index && ext.found && ext.index == operation_index);
             walk_float_ops(operation_index + 1u64)
         }
@@ -229,11 +244,11 @@ public machine test_byte_predicates_float_ops_and_builtin_functions()
         float_cnt: u64,
         asm_cnt: u64
     )
-        requires builtin_ordinal <= |bf|::BUILTIN_FUNCTION_COUNT, float_cnt <= builtin_ordinal, asm_cnt <= builtin_ordinal
+        requires builtin_ordinal <= |builtin_function|::BUILTIN_FUNCTION_COUNT, float_cnt <= builtin_ordinal, asm_cnt <= builtin_ordinal
         crashes? Trap
-        terminates by |bf|::BUILTIN_FUNCTION_COUNT - builtin_ordinal
+        terminates by |builtin_function|::BUILTIN_FUNCTION_COUNT - builtin_ordinal
     {
-        transition builtin_ordinal >= |bf|::BUILTIN_FUNCTION_COUNT {
+        transition builtin_ordinal >= |builtin_function|::BUILTIN_FUNCTION_COUNT {
             true -> require_true(float_cnt == 50u64 && asm_cnt == 63u64),
             _ -> walk_builtins_advance(builtin_ordinal, float_cnt, asm_cnt)
         }
@@ -243,15 +258,15 @@ public machine test_byte_predicates_float_ops_and_builtin_functions()
             float_cnt: u64,
             asm_cnt: u64
         )
-            requires builtin_ordinal < |bf|::BUILTIN_FUNCTION_COUNT, float_cnt <= builtin_ordinal, asm_cnt <= builtin_ordinal
+            requires builtin_ordinal < |builtin_function|::BUILTIN_FUNCTION_COUNT, float_cnt <= builtin_ordinal, asm_cnt <= builtin_ordinal
             crashes? Trap
-            terminates by |bf|::BUILTIN_FUNCTION_COUNT - builtin_ordinal
+            terminates by |builtin_function|::BUILTIN_FUNCTION_COUNT - builtin_ordinal
         {
-            let range_value: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(builtin_ordinal);
-            let nm: @[u8] = |bf|::builtin_fn_name(builtin_ordinal);
-            let back: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name(nm);
-            let is_f: bool8 = |bf|::builtin_fn_is_float_family(builtin_ordinal);
-            let is_a: bool8 = |bf|::builtin_fn_is_asm_intrinsic(builtin_ordinal);
+            let range_value: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_ordinal(builtin_ordinal);
+            let nm: @[u8] = |builtin_function|::builtin_fn_name(builtin_ordinal);
+            let back: |builtin_function|::BuiltinFunctionResult = |builtin_function|::builtin_fn_from_name(nm);
+            let is_f: bool8 = |builtin_function|::builtin_fn_is_float_family(builtin_ordinal);
+            let is_a: bool8 = |builtin_function|::builtin_fn_is_asm_intrinsic(builtin_ordinal);
             let starts_asm: bool8 = nm.length >= 4u64 && bytes_eq(@nm[0..4], "asm#");
             let starts_float: bool8 = nm.length >= 6u64 && bytes_eq(@nm[0..6], "float#");
             require_true(range_value.found && range_value.ordinal == builtin_ordinal && nm.length > 0u64 && back.found && back.ordinal == builtin_ordinal
@@ -275,82 +290,105 @@ public machine test_source_semantics_contracts_and_places()
     crashes? Trap
 {
     // CallableContractAxes
-    let open_axes: |ss|::CallableContractAxes = |ss|::callable_axes_open();
-    let closed_none: |ss|::CallableContractAxes = |ss|::callable_axes_closed_none();
-    let reach_only: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, false, false);
-    let crash_only: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(false, true, false);
-    let closed_routes: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, false, true);
-    let conflicting: |ss|::CallableContractAxesResult = |ss|::callable_axes_from_clauses(true, true, true);
-    let axes_ok: bool8 = |ss|::callable_axes_require_closed(open_axes) == |ss|::OPEN_AXIS_REACHES && reach_only.ok && |ss|::callable_axes_require_closed(reach_only.axes) == |ss|::OPEN_AXIS_CRASHES
-        && crash_only.ok && |ss|::callable_axes_require_closed(crash_only.axes) == |ss|::OPEN_AXIS_REACHES && |ss|::callable_axes_require_closed(closed_none) == |ss|::OPEN_AXIS_NONE
-        && |ss|::callable_axes_is_closed(closed_none) && |ss|::callable_axes_declares_no_crash_route(closed_none) && closed_routes.ok && |ss|::callable_axes_require_closed(closed_routes.axes) == |ss|::OPEN_AXIS_NONE
-        && |ss|::callable_axes_has_crash_routes(closed_routes.axes) && !conflicting.ok && bytes_eq(
-        |ss|::open_axis_empty_clause(|ss|::OPEN_AXIS_REACHES),
+    let open_axes: |source_semantics|::CallableContractAxes = |source_semantics|::callable_axes_open();
+    let closed_none: |source_semantics|::CallableContractAxes = |source_semantics|::callable_axes_closed_none();
+    let reach_only: |source_semantics|::CallableContractAxesResult = |source_semantics|::callable_axes_from_clauses(true, false, false);
+    let crash_only: |source_semantics|::CallableContractAxesResult = |source_semantics|::callable_axes_from_clauses(false, true, false);
+    let closed_routes: |source_semantics|::CallableContractAxesResult = |source_semantics|::callable_axes_from_clauses(true, false, true);
+    let conflicting: |source_semantics|::CallableContractAxesResult = |source_semantics|::callable_axes_from_clauses(true, true, true);
+    let axes_ok: bool8 = |source_semantics|::callable_axes_require_closed(open_axes) == |source_semantics|::OPEN_AXIS_REACHES && reach_only.ok
+        && |source_semantics|::callable_axes_require_closed(reach_only.axes) == |source_semantics|::OPEN_AXIS_CRASHES && crash_only.ok && |source_semantics|::callable_axes_require_closed(crash_only.axes) == |source_semantics|::OPEN_AXIS_REACHES
+        && |source_semantics|::callable_axes_require_closed(closed_none) == |source_semantics|::OPEN_AXIS_NONE && |source_semantics|::callable_axes_is_closed(closed_none)
+        && |source_semantics|::callable_axes_declares_no_crash_route(closed_none) && closed_routes.ok && |source_semantics|::callable_axes_require_closed(closed_routes.axes) == |source_semantics|::OPEN_AXIS_NONE
+        && |source_semantics|::callable_axes_has_crash_routes(closed_routes.axes) && !conflicting.ok && bytes_eq(
+        |source_semantics|::open_axis_empty_clause(|source_semantics|::OPEN_AXIS_REACHES),
         "reaches none"
-    ) && bytes_eq(|ss|::open_axis_empty_clause(|ss|::OPEN_AXIS_CRASHES), "crashes none");
+    ) && bytes_eq(|source_semantics|::open_axis_empty_clause(|source_semantics|::OPEN_AXIS_CRASHES), "crashes none");
 
     // OperationalModality & CallOperationalAcknowledgement
-    let ack_suspend_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
-        origin: |ss|::ACK_ORIGIN_SOURCE,
-        suspend_modality: |ss|::MODALITY_MAY,
-        block_modality: |ss|::MODALITY_NEVER
+    let ack_suspend_may: |source_semantics|::CallOperationalAcknowledgement = |source_semantics|::CallOperationalAcknowledgement {
+        origin: |source_semantics|::ACK_ORIGIN_SOURCE,
+        suspend_modality: |source_semantics|::MODALITY_MAY,
+        block_modality: |source_semantics|::MODALITY_NEVER
     };
-    let ack_block_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
-        origin: |ss|::ACK_ORIGIN_SOURCE,
-        suspend_modality: |ss|::MODALITY_NEVER,
-        block_modality: |ss|::MODALITY_MAY
+    let ack_block_may: |source_semantics|::CallOperationalAcknowledgement = |source_semantics|::CallOperationalAcknowledgement {
+        origin: |source_semantics|::ACK_ORIGIN_SOURCE,
+        suspend_modality: |source_semantics|::MODALITY_NEVER,
+        block_modality: |source_semantics|::MODALITY_MAY
     };
-    let ack_both_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
-        origin: |ss|::ACK_ORIGIN_SOURCE,
-        suspend_modality: |ss|::MODALITY_MAY,
-        block_modality: |ss|::MODALITY_MAY
+    let ack_both_may: |source_semantics|::CallOperationalAcknowledgement = |source_semantics|::CallOperationalAcknowledgement {
+        origin: |source_semantics|::ACK_ORIGIN_SOURCE,
+        suspend_modality: |source_semantics|::MODALITY_MAY,
+        block_modality: |source_semantics|::MODALITY_MAY
     };
-    let ack_suspend_must: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
-        origin: |ss|::ACK_ORIGIN_SOURCE,
-        suspend_modality: |ss|::MODALITY_MUST,
-        block_modality: |ss|::MODALITY_NEVER
+    let ack_suspend_must: |source_semantics|::CallOperationalAcknowledgement = |source_semantics|::CallOperationalAcknowledgement {
+        origin: |source_semantics|::ACK_ORIGIN_SOURCE,
+        suspend_modality: |source_semantics|::MODALITY_MUST,
+        block_modality: |source_semantics|::MODALITY_NEVER
     };
-    let ack_ok: bool8 = !|ss|::ack_has_waiting_acknowledgement(|ss|::ack_default()) && |ss|::ack_has_waiting_acknowledgement(ack_suspend_may)
-        && |ss|::ack_has_waiting_acknowledgement(ack_block_may) && |ss|::ack_require_modalities(ack_suspend_may, |ss|::MODALITY_MAY, |ss|::MODALITY_MAY) == |ss|::ACK_CHECK_NEED_BLOCK
-        && |ss|::ack_require_modalities(ack_block_may, |ss|::MODALITY_MAY, |ss|::MODALITY_MAY) == |ss|::ACK_CHECK_NEED_SUSPEND && |ss|::ack_require_modalities(
+    let ack_ok: bool8 = !|source_semantics|::ack_has_waiting_acknowledgement(|source_semantics|::ack_default()) && |source_semantics|::ack_has_waiting_acknowledgement(ack_suspend_may)
+        && |source_semantics|::ack_has_waiting_acknowledgement(ack_block_may) && |source_semantics|::ack_require_modalities(
+        ack_suspend_may,
+        |source_semantics|::MODALITY_MAY,
+        |source_semantics|::MODALITY_MAY
+    ) == |source_semantics|::ACK_CHECK_NEED_BLOCK && |source_semantics|::ack_require_modalities(
+        ack_block_may,
+        |source_semantics|::MODALITY_MAY,
+        |source_semantics|::MODALITY_MAY
+    ) == |source_semantics|::ACK_CHECK_NEED_SUSPEND && |source_semantics|::ack_require_modalities(
         ack_both_may,
-        |ss|::MODALITY_MAY,
-        |ss|::MODALITY_MAY
-    ) == |ss|::ACK_CHECK_OK && |ss|::ack_require_modalities(ack_both_may, |ss|::MODALITY_NEVER, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK && |ss|::ack_require_modalities(
-        |ss|::ack_default(),
-        |ss|::MODALITY_NEVER,
-        |ss|::MODALITY_MAY
-    ) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_modalities(ack_suspend_must, |ss|::MODALITY_MAY, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST
-        && |ss|::ack_require_modalities(ack_suspend_must, |ss|::MODALITY_MUST, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK && |ss|::modality_join_branch(
-        |ss|::MODALITY_NEVER,
-        |ss|::MODALITY_MUST
-    ) == |ss|::MODALITY_MAY && |ss|::modality_compose_seq(|ss|::MODALITY_MAY, |ss|::MODALITY_MUST) == |ss|::MODALITY_MUST;
+        |source_semantics|::MODALITY_MAY,
+        |source_semantics|::MODALITY_MAY
+    ) == |source_semantics|::ACK_CHECK_OK && |source_semantics|::ack_require_modalities(
+        ack_both_may,
+        |source_semantics|::MODALITY_NEVER,
+        |source_semantics|::MODALITY_NEVER
+    ) == |source_semantics|::ACK_CHECK_OK && |source_semantics|::ack_require_modalities(
+        |source_semantics|::ack_default(),
+        |source_semantics|::MODALITY_NEVER,
+        |source_semantics|::MODALITY_MAY
+    ) == |source_semantics|::ACK_CHECK_NEED_BLOCK && |source_semantics|::ack_require_modalities(
+        ack_suspend_must,
+        |source_semantics|::MODALITY_MAY,
+        |source_semantics|::MODALITY_NEVER
+    ) == |source_semantics|::ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST && |source_semantics|::ack_require_modalities(
+        ack_suspend_must,
+        |source_semantics|::MODALITY_MUST,
+        |source_semantics|::MODALITY_NEVER
+    ) == |source_semantics|::ACK_CHECK_OK && |source_semantics|::modality_join_branch(|source_semantics|::MODALITY_NEVER, |source_semantics|::MODALITY_MUST) == |source_semantics|::MODALITY_MAY
+        && |source_semantics|::modality_compose_seq(|source_semantics|::MODALITY_MAY, |source_semantics|::MODALITY_MUST) == |source_semantics|::MODALITY_MUST;
 
     // ReferenceAccess & CarryPolicy
-    let strict: |ss|::CarryPolicy = |ss|::carry_policy_strict();
-    let perm: |ss|::CarryPolicy = |ss|::carry_policy_permissive();
-    let ref_carry_ok: bool8 = |ss|::ref_access_forms(|ss|::REF_MUTABLE, |ss|::REF_SHARED) && |ss|::ref_access_forms(|ss|::REF_MUTABLE, |ss|::REF_WRITE_ONLY)
-        && !|ss|::ref_access_forms(|ss|::REF_SHARED, |ss|::REF_MUTABLE) && !|ss|::ref_access_is_readable(|ss|::REF_WRITE_ONLY) && |ss|::ref_access_is_exclusive(|ss|::REF_WRITE_ONLY)
-        && |ss|::carry_policy_permits(perm, strict) && !|ss|::carry_policy_permits(strict, perm) && |ss|::carry_policy_same(
-        |ss|::carry_policy_intersect(perm, strict),
+    let strict: |source_semantics|::CarryPolicy = |source_semantics|::carry_policy_strict();
+    let perm: |source_semantics|::CarryPolicy = |source_semantics|::carry_policy_permissive();
+    let ref_carry_ok: bool8 = |source_semantics|::ref_access_forms(|source_semantics|::REF_MUTABLE, |source_semantics|::REF_SHARED) && |source_semantics|::ref_access_forms(
+        |source_semantics|::REF_MUTABLE,
+        |source_semantics|::REF_WRITE_ONLY
+    ) && !|source_semantics|::ref_access_forms(|source_semantics|::REF_SHARED, |source_semantics|::REF_MUTABLE) && !|source_semantics|::ref_access_is_readable(|source_semantics|::REF_WRITE_ONLY)
+        && |source_semantics|::ref_access_is_exclusive(|source_semantics|::REF_WRITE_ONLY) && |source_semantics|::carry_policy_permits(perm, strict)
+        && !|source_semantics|::carry_policy_permits(strict, perm) && |source_semantics|::carry_policy_same(
+        |source_semantics|::carry_policy_intersect(perm, strict),
         strict
     );
 
     // place_root & logical_filename & OperatorSpelling roundtrip
     mutable lbl_buf: [u8; 32];
-    let lbl_len: u64 = |ss|::write_place_label("main", "items[0]", @mutable lbl_buf[..]);
-    let lbl_ok: bool8 = match lbl_len == 13u64 {
+    let label_length: u64 = |source_semantics|::write_place_label("main", "items[0]", @mutable lbl_buf[..]);
+    let lbl_ok: bool8 = match label_length == 13u64 {
         true -> bytes_eq(@lbl_buf[0..13], "main.items[0]"),
         _ -> false
     };
-    let pf_ok_span: |ss|::PlaceFieldSpan = |ss|::place_field_span("main", "main.a.b");
-    let pf_bad_span: |ss|::PlaceFieldSpan = |ss|::place_field_span("main", "mainline.a");
-    let place_ok: bool8 = lbl_ok && pf_ok_span.found && pf_ok_span.start == 5u64 && pf_ok_span.length == 3u64 && !pf_bad_span.found && |ss|::is_rooted_at(
+    let pf_ok_span: |source_semantics|::PlaceFieldSpan = |source_semantics|::place_field_span("main", "main.a.b");
+    let pf_bad_span: |source_semantics|::PlaceFieldSpan = |source_semantics|::place_field_span("main", "mainline.a");
+    let place_ok: bool8 = lbl_ok && pf_ok_span.found && pf_ok_span.start == 5u64 && pf_ok_span.length == 3u64 && !pf_bad_span.found && |source_semantics|::is_rooted_at(
         "main",
         "main"
-    ) && |ss|::is_rooted_at("main", "main.count") && !|ss|::is_rooted_at("main", "mainline") && !|ss|::is_rooted_at("self", "main.count") && |ss|::is_reserved_result("result")
-        && !|ss|::is_reserved_result("res") && |ss|::is_self_receiver("self") && !|ss|::is_self_receiver("this") && |ss|::logical_filename_is_valid("compiler/foo-bar_1.omg")
-        && !|ss|::logical_filename_is_valid("compiler//foo.omg") && !|ss|::logical_filename_is_valid("compiler/foo.rs") && !|ss|::logical_filename_is_valid(".omg");
+    ) && |source_semantics|::is_rooted_at("main", "main.count") && !|source_semantics|::is_rooted_at("main", "mainline") && !|source_semantics|::is_rooted_at(
+        "self",
+        "main.count"
+    ) && |source_semantics|::is_reserved_result("result") && !|source_semantics|::is_reserved_result("res") && |source_semantics|::is_self_receiver("self")
+        && !|source_semantics|::is_self_receiver("this") && |source_semantics|::logical_filename_is_valid("compiler/foo-bar_1.omg") && !|source_semantics|::logical_filename_is_valid("compiler//foo.omg")
+        && !|source_semantics|::logical_filename_is_valid("compiler/foo.rs") && !|source_semantics|::logical_filename_is_valid(".omg");
 
     walk_ops(0u64);
 
@@ -359,11 +397,11 @@ public machine test_source_semantics_contracts_and_places()
     machine walk_ops(
         operator_index: u64
     )
-        requires operator_index <= |ss|::OP_COUNT
+        requires operator_index <= |source_semantics|::OP_COUNT
         crashes? Trap
-        terminates by |ss|::OP_COUNT - operator_index
+        terminates by |source_semantics|::OP_COUNT - operator_index
     {
-        transition operator_index >= |ss|::OP_COUNT {
+        transition operator_index >= |source_semantics|::OP_COUNT {
             true -> {},
             _ -> walk_ops_advance(operator_index)
         }
@@ -371,14 +409,14 @@ public machine test_source_semantics_contracts_and_places()
         machine walk_ops_advance(
             operator_index: u64
         )
-            requires operator_index < |ss|::OP_COUNT
+            requires operator_index < |source_semantics|::OP_COUNT
             crashes? Trap
-            terminates by |ss|::OP_COUNT - operator_index
+            terminates by |source_semantics|::OP_COUNT - operator_index
         {
             let op8: u8 = operator_index as u8;
-            let sym: @[u8] = |ss|::operator_symbol(op8);
-            let back: |ss|::OperatorSpellingResult = |ss|::operator_from_symbol(sym);
-            require_true(sym.length > 0u64 && back.found && back.op == op8);
+            let symbol: @[u8] = |source_semantics|::operator_symbol(op8);
+            let back: |source_semantics|::OperatorSpellingResult = |source_semantics|::operator_from_symbol(symbol);
+            require_true(symbol.length > 0u64 && back.found && back.op == op8);
             walk_ops(operator_index + 1u64)
         }
     }
@@ -396,40 +434,47 @@ public machine test_build_ops_and_bundled_files()
     walk_bundled_files(0u64, 0u64);
     walk_companions(0u64);
 
-    let proto_ok: bool8 = bytes_eq(|bo|::selection_protocol_name(), "BuildBindingOperations") && |bo|::selection_protocol_prepares(|bo|::SEL_PROTO_PREPARE)
-        && |bo|::selection_protocol_prepares(|bo|::SEL_PROTO_PREPARE_TESTS) && !|bo|::selection_protocol_prepares(|bo|::SEL_PROTO_SELECT) && bytes_eq(
-        |bo|::selection_protocol_requirement_name(|bo|::SEL_PROTO_REGISTER_TEST_GROUP),
-        "register_test_group"
-    );
+    let proto_ok: bool8 = bytes_eq(|build_operations|::selection_protocol_name(), "BuildBindingOperations") && |build_operations|::selection_protocol_prepares(|build_operations|::SEL_PROTO_PREPARE)
+        && |build_operations|::selection_protocol_prepares(|build_operations|::SEL_PROTO_PREPARE_TESTS) && !|build_operations|::selection_protocol_prepares(|build_operations|::SEL_PROTO_SELECT)
+        && bytes_eq(|build_operations|::selection_protocol_requirement_name(|build_operations|::SEL_PROTO_REGISTER_TEST_GROUP), "register_test_group");
 
-    let r_prov: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_PROVIDER_SELECTION, 1u64);
-    let r_wire4: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST, 4u64);
-    let r_bad: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_LOG_WRITE_LINE, 0u64);
-    let rec_prov: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_PROVIDER_SELECTION);
-    let rec_audit: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_SERVICE_AUDIT);
-    let rec_log: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_LOG_WRITE_LINE);
-    let ops_ok: bool8 = r_prov.found && r_prov.role == |bo|::ROLE_PROVIDER && r_wire4.found && r_wire4.role == |bo|::ROLE_WIRE_COMPATIBILITY_FACT
-        && !r_bad.found && |bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_TEST_GROUP_REGISTRATION, 1u64) && |bo|::build_op_product_operand_count_valid(
-        |bo|::BUILD_OP_TEST_GROUP_REGISTRATION,
-        2u64
-    ) && !|bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_TEST_GROUP_REGISTRATION, 3u64) && |bo|::build_op_product_operand_count_valid(
-        |bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
-        5u64
-    ) && !|bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST, 4u64) && rec_prov.found && rec_prov.protocol_op == |bo|::SEL_PROTO_SELECT_PROVIDER
-        && rec_prov.ordinary_operand_count == 3u64 && rec_audit.found && rec_audit.protocol_op == |bo|::SEL_PROTO_SELECT && rec_audit.ordinary_operand_count == 1u64
-        && !rec_log.found && !|bo|::build_op_from_call_target("unknown_op").found && !|bfiles|::bundled_file_from_core_relative_path("user/custom.omg").found
-        && !|bfiles|::companion_from_package_path("core", "program.omg").found;
+    let r_prov: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(
+        |build_operations|::BUILD_OP_PROVIDER_SELECTION,
+        1u64
+    );
+    let r_wire4: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(
+        |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        4u64
+    );
+    let r_bad: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(
+        |build_operations|::BUILD_OP_LOG_WRITE_LINE,
+        0u64
+    );
+    let rec_prov: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_PROVIDER_SELECTION);
+    let rec_audit: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_SERVICE_AUDIT);
+    let rec_log: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(|build_operations|::BUILD_OP_LOG_WRITE_LINE);
+    let ops_ok: bool8 = r_prov.found && r_prov.role == |build_operations|::ROLE_PROVIDER && r_wire4.found && r_wire4.role == |build_operations|::ROLE_WIRE_COMPATIBILITY_FACT
+        && !r_bad.found && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION, 1u64)
+        && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION, 2u64) && !|build_operations|::build_op_product_operand_count_valid(
+        |build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION,
+        3u64
+    ) && |build_operations|::build_op_product_operand_count_valid(|build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST, 5u64) && !|build_operations|::build_op_product_operand_count_valid(
+        |build_operations|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        4u64
+    ) && rec_prov.found && rec_prov.protocol_op == |build_operations|::SEL_PROTO_SELECT_PROVIDER && rec_prov.ordinary_operand_count == 3u64 && rec_audit.found
+        && rec_audit.protocol_op == |build_operations|::SEL_PROTO_SELECT && rec_audit.ordinary_operand_count == 1u64 && !rec_log.found && !|build_operations|::build_op_from_call_target("unknown_op").found
+        && !|bfiles|::bundled_file_from_core_relative_path("user/custom.omg").found && !|bfiles|::companion_from_package_path("core", "program.omg").found;
 
     require_true(proto_ok && ops_ok);
 
     machine walk_build_ops(
         operation_index: u64
     )
-        requires operation_index <= |bo|::BUILD_OP_CALL_TARGET_COUNT
+        requires operation_index <= |build_operations|::BUILD_OP_CALL_TARGET_COUNT
         crashes? Trap
-        terminates by |bo|::BUILD_OP_CALL_TARGET_COUNT - operation_index
+        terminates by |build_operations|::BUILD_OP_CALL_TARGET_COUNT - operation_index
     {
-        transition operation_index >= |bo|::BUILD_OP_CALL_TARGET_COUNT {
+        transition operation_index >= |build_operations|::BUILD_OP_CALL_TARGET_COUNT {
             true -> {},
             _ -> walk_build_ops_advance(operation_index)
         }
@@ -437,13 +482,13 @@ public machine test_build_ops_and_bundled_files()
         machine walk_build_ops_advance(
             operation_index: u64
         )
-            requires operation_index < |bo|::BUILD_OP_CALL_TARGET_COUNT
+            requires operation_index < |build_operations|::BUILD_OP_CALL_TARGET_COUNT
             crashes? Trap
-            terminates by |bo|::BUILD_OP_CALL_TARGET_COUNT - operation_index
+            terminates by |build_operations|::BUILD_OP_CALL_TARGET_COUNT - operation_index
         {
-            let row: |bo|::BuildOperationResult = |bo|::build_op_all_at(operation_index);
-            let sp: @[u8] = |bo|::build_op_authored_spelling(row.op);
-            let back: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(sp);
+            let row: |build_operations|::BuildOperationResult = |build_operations|::build_op_all_at(operation_index);
+            let sp: @[u8] = |build_operations|::build_op_authored_spelling(row.op);
+            let back: |build_operations|::BuildOperationResult = |build_operations|::build_op_from_call_target(sp);
             require_true(row.found && sp.length > 0u64 && back.found && back.op == row.op);
             walk_build_ops(operation_index + 1u64)
         }
@@ -516,69 +561,79 @@ public machine test_native_arch_and_scratch_registers()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
-    let t_mac_arm: |na|::TargetPlatformResult = |na|::target_platform("macos_arm64");
-    let t_win_x64: |na|::TargetPlatformResult = |na|::target_platform("windows_x86_64");
-    let t_lin_x64: |na|::TargetPlatformResult = |na|::target_platform("linux_x86_64");
-    let t_lin_rv64: |na|::TargetPlatformResult = |na|::target_platform("linux_riscv64");
-    let t_wasm_p2: |na|::TargetPlatformResult = |na|::target_platform("wasm32_wasi_p2");
-    let t_bad: |na|::TargetPlatformResult = |na|::target_platform("plan9_mips");
+    let t_mac_arm: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("macos_arm64");
+    let t_win_x64: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("windows_x86_64");
+    let t_lin_x64: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("linux_x86_64");
+    let t_lin_rv64: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("linux_riscv64");
+    let t_wasm_p2: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("wasm32_wasi_p2");
+    let t_bad: |native_architecture|::TargetPlatformResult = |native_architecture|::target_platform("plan9_mips");
 
-    let abi_mac: u8 = |na|::calling_convention_for_target(t_mac_arm.architecture, t_mac_arm.object_format);
-    let abi_win: u8 = |na|::calling_convention_for_target(t_win_x64.architecture, t_win_x64.object_format);
-    let abi_lin: u8 = |na|::calling_convention_for_target(t_lin_x64.architecture, t_lin_x64.object_format);
-    let abi_rv: u8 = |na|::calling_convention_for_target(t_lin_rv64.architecture, t_lin_rv64.object_format);
-    let abi_rv_bad: u8 = |na|::calling_convention_for_target(|na|::ARCH_RISCV64, |na|::OBJ_MACHO);
-    let abi_p2: u8 = |na|::calling_convention_for_target(t_wasm_p2.architecture, t_wasm_p2.object_format);
+    let abi_mac: u8 = |native_architecture|::calling_convention_for_target(t_mac_arm.architecture, t_mac_arm.object_format);
+    let abi_win: u8 = |native_architecture|::calling_convention_for_target(t_win_x64.architecture, t_win_x64.object_format);
+    let abi_lin: u8 = |native_architecture|::calling_convention_for_target(t_lin_x64.architecture, t_lin_x64.object_format);
+    let abi_rv: u8 = |native_architecture|::calling_convention_for_target(t_lin_rv64.architecture, t_lin_rv64.object_format);
+    let abi_rv_bad: u8 = |native_architecture|::calling_convention_for_target(|native_architecture|::ARCH_RISCV64, |native_architecture|::OBJ_MACHO);
+    let abi_p2: u8 = |native_architecture|::calling_convention_for_target(t_wasm_p2.architecture, t_wasm_p2.object_format);
 
-    let r_rax: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
-    let r_xmm3: |na|::MachineRegister = |na|::reg_x86_xmm(3u8);
-    let r_x1: |na|::MachineRegister = |na|::reg_aarch64_x(1u8);
-    let r_v7: |na|::MachineRegister = |na|::reg_aarch64_v(7u8);
-    let r_rv_a0: |na|::MachineRegister = |na|::reg_riscv_x(10u8);
-    let r_rv_fa0: |na|::MachineRegister = |na|::reg_riscv_f(10u8);
+    let r_rax: |native_architecture|::MachineRegister = |native_architecture|::reg_x86_gpr(0u8);
+    let r_xmm3: |native_architecture|::MachineRegister = |native_architecture|::reg_x86_xmm(3u8);
+    let r_x1: |native_architecture|::MachineRegister = |native_architecture|::reg_aarch64_x(1u8);
+    let r_v7: |native_architecture|::MachineRegister = |native_architecture|::reg_aarch64_v(7u8);
+    let r_rv_a0: |native_architecture|::MachineRegister = |native_architecture|::reg_riscv_x(10u8);
+    let r_rv_fa0: |native_architecture|::MachineRegister = |native_architecture|::reg_riscv_f(10u8);
 
-    let rv_ok: bool8 = t_lin_rv64.found && t_lin_rv64.architecture == |na|::ARCH_RISCV64 && t_lin_rv64.object_format == |na|::OBJ_ELF && abi_rv == |na|::ABI_RISCV_LP64D
-        && abi_rv_bad == |na|::ABI_INVALID && |na|::reg_codec_index(r_rv_a0) == 170u8 && |na|::reg_codec_index(r_rv_fa0) == 202u8 && |na|::reg_architecture(r_rv_a0) == |na|::ARCH_RISCV64
-        && |na|::reg_architecture(r_rv_fa0) == |na|::ARCH_RISCV64 && |na|::abi_integer_result_register_count(abi_rv) == 2u64 && |na|::abi_integer_result_register_at(
+    let rv_ok: bool8 = t_lin_rv64.found && t_lin_rv64.architecture == |native_architecture|::ARCH_RISCV64 && t_lin_rv64.object_format == |native_architecture|::OBJ_ELF
+        && abi_rv == |native_architecture|::ABI_RISCV_LP64D && abi_rv_bad == |native_architecture|::ABI_INVALID && |native_architecture|::reg_codec_index(r_rv_a0) == 170u8
+        && |native_architecture|::reg_codec_index(r_rv_fa0) == 202u8 && |native_architecture|::reg_architecture(r_rv_a0) == |native_architecture|::ARCH_RISCV64
+        && |native_architecture|::reg_architecture(r_rv_fa0) == |native_architecture|::ARCH_RISCV64 && |native_architecture|::abi_integer_result_register_count(abi_rv) == 2u64
+        && |native_architecture|::abi_integer_result_register_at(abi_rv, 0u64).wire_class == |native_architecture|::REG_CLASS_RISCV_X && |native_architecture|::abi_integer_result_register_at(
         abi_rv,
         0u64
-    ).wire_class == |na|::REG_CLASS_RISCV_X && |na|::abi_integer_result_register_at(abi_rv, 0u64).index == 10u8 && |na|::abi_integer_result_register_at(
-        abi_rv,
-        1u64
-    ).index == 11u8;
+    ).index == 10u8 && |native_architecture|::abi_integer_result_register_at(abi_rv, 1u64).index == 11u8;
 
-    let arch_ok: bool8 = t_mac_arm.found && abi_mac == |na|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |na|::ABI_MICROSOFT_X64 && t_lin_x64.found
-        && abi_lin == |na|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |na|::ABI_WASM_CANONICAL && !t_bad.found && |na|::reg_codec_index(r_rax) == 0u8
-        && |na|::reg_architecture(r_rax) == |na|::ARCH_X86_64 && |na|::reg_codec_index(r_xmm3) == 35u8 && |na|::reg_architecture(r_xmm3) == |na|::ARCH_X86_64
-        && |na|::reg_codec_index(r_x1) == 65u8 && |na|::reg_architecture(r_x1) == |na|::ARCH_AARCH64 && |na|::reg_codec_index(r_v7) == 135u8 && |na|::reg_architecture(r_v7) == |na|::ARCH_AARCH64
-        && |na|::abi_integer_result_register_count(abi_win) == 1u64 && |na|::abi_integer_result_register_count(abi_lin) == 2u64 && |na|::abi_integer_result_register_count(abi_p2) == 0u64
-        && |na|::abi_integer_result_register_at(abi_lin, 1u64).index == 2u8 && |na|::segment_reload_from_code(1u8).found && !|na|::segment_reload_from_code(2u8).found
-        && |na|::segment_register_from_code(5u8).found && !|na|::segment_register_from_code(6u8).found && |na|::static_interrupt_requires_service(|na|::STATIC_INT_INSTALL)
-        && bytes_eq(|na|::static_interrupt_required_service_identity(|na|::STATIC_INT_INSTALL), "toolchain::MachineControl") && !|na|::static_interrupt_requires_service(|na|::STATIC_INT_CONTEXT)
-        && |na|::is_data_layout_query_spelling("size_of", false, false) && |na|::is_data_layout_query_spelling("align_of", false, false) && !|na|::is_data_layout_query_spelling(
+    let arch_ok: bool8 = t_mac_arm.found && abi_mac == |native_architecture|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |native_architecture|::ABI_MICROSOFT_X64
+        && t_lin_x64.found && abi_lin == |native_architecture|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |native_architecture|::ABI_WASM_CANONICAL
+        && !t_bad.found && |native_architecture|::reg_codec_index(r_rax) == 0u8 && |native_architecture|::reg_architecture(r_rax) == |native_architecture|::ARCH_X86_64
+        && |native_architecture|::reg_codec_index(r_xmm3) == 35u8 && |native_architecture|::reg_architecture(r_xmm3) == |native_architecture|::ARCH_X86_64
+        && |native_architecture|::reg_codec_index(r_x1) == 65u8 && |native_architecture|::reg_architecture(r_x1) == |native_architecture|::ARCH_AARCH64
+        && |native_architecture|::reg_codec_index(r_v7) == 135u8 && |native_architecture|::reg_architecture(r_v7) == |native_architecture|::ARCH_AARCH64
+        && |native_architecture|::abi_integer_result_register_count(abi_win) == 1u64 && |native_architecture|::abi_integer_result_register_count(abi_lin) == 2u64
+        && |native_architecture|::abi_integer_result_register_count(abi_p2) == 0u64 && |native_architecture|::abi_integer_result_register_at(abi_lin, 1u64).index == 2u8
+        && |native_architecture|::segment_reload_from_code(1u8).found && !|native_architecture|::segment_reload_from_code(2u8).found && |native_architecture|::segment_register_from_code(5u8).found
+        && !|native_architecture|::segment_register_from_code(6u8).found && |native_architecture|::static_interrupt_requires_service(|native_architecture|::STATIC_INT_INSTALL)
+        && bytes_eq(|native_architecture|::static_interrupt_required_service_identity(|native_architecture|::STATIC_INT_INSTALL), "toolchain::MachineControl")
+        && !|native_architecture|::static_interrupt_requires_service(|native_architecture|::STATIC_INT_CONTEXT) && |native_architecture|::is_data_layout_query_spelling(
+        "size_of",
+        false,
+        false
+    ) && |native_architecture|::is_data_layout_query_spelling("align_of", false, false) && !|native_architecture|::is_data_layout_query_spelling(
         "size_of",
         true,
         false
-    ) && !|na|::is_data_layout_query_spelling("size_of", false, true) && !|na|::is_data_layout_query_spelling("offset_of", false, false);
+    ) && !|native_architecture|::is_data_layout_query_spelling("size_of", false, true) && !|native_architecture|::is_data_layout_query_spelling(
+        "offset_of",
+        false,
+        false
+    );
 
     // Exhaustive 51-slot scratch register contract check.
     walk_scratch(0u64);
 
-    let sr_ok: bool8 = !|sr|::scratch_register("zf").found && !|sr|::scratch_register("w00").found && !|sr|::scratch_register("w29").found && |sr|::is_unmodeled_x86_scratch_view("rax")
-        && |sr|::is_unmodeled_x86_scratch_view("rflags") && !|sr|::is_unmodeled_x86_scratch_view("eax") && |sr|::is_unmodeled_aarch64_scratch_view("x0")
-        && |sr|::is_unmodeled_aarch64_scratch_view("x30") && |sr|::is_unmodeled_aarch64_scratch_view("wsp") && |sr|::is_unmodeled_aarch64_scratch_view("w29")
-        && !|sr|::is_unmodeled_aarch64_scratch_view("x32") && !|sr|::is_unmodeled_aarch64_scratch_view("w0");
+    let sr_ok: bool8 = !|scratch_registers|::scratch_register("zf").found && !|scratch_registers|::scratch_register("w00").found && !|scratch_registers|::scratch_register("w29").found
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("rax") && |scratch_registers|::is_unmodeled_x86_scratch_view("rflags") && !|scratch_registers|::is_unmodeled_x86_scratch_view("eax")
+        && |scratch_registers|::is_unmodeled_aarch64_scratch_view("x0") && |scratch_registers|::is_unmodeled_aarch64_scratch_view("x30") && |scratch_registers|::is_unmodeled_aarch64_scratch_view("wsp")
+        && |scratch_registers|::is_unmodeled_aarch64_scratch_view("w29") && !|scratch_registers|::is_unmodeled_aarch64_scratch_view("x32") && !|scratch_registers|::is_unmodeled_aarch64_scratch_view("w0");
 
     require_true(arch_ok && rv_ok && sr_ok);
 
     machine walk_scratch(
         slot_index: u64
     )
-        requires slot_index <= |sr|::ASM_SCRATCH_SLOT_COUNT
+        requires slot_index <= |scratch_registers|::ASM_SCRATCH_SLOT_COUNT
         crashes? Trap
-        terminates by |sr|::ASM_SCRATCH_SLOT_COUNT - slot_index
+        terminates by |scratch_registers|::ASM_SCRATCH_SLOT_COUNT - slot_index
     {
-        transition slot_index >= |sr|::ASM_SCRATCH_SLOT_COUNT {
+        transition slot_index >= |scratch_registers|::ASM_SCRATCH_SLOT_COUNT {
             true -> {},
             _ -> walk_scratch_advance(slot_index)
         }
@@ -586,18 +641,18 @@ public machine test_native_arch_and_scratch_registers()
         machine walk_scratch_advance(
             slot_index: u64
         )
-            requires slot_index < |sr|::ASM_SCRATCH_SLOT_COUNT
+            requires slot_index < |scratch_registers|::ASM_SCRATCH_SLOT_COUNT
             crashes? Trap
-            terminates by |sr|::ASM_SCRATCH_SLOT_COUNT - slot_index
+            terminates by |scratch_registers|::ASM_SCRATCH_SLOT_COUNT - slot_index
         {
-            let nm: @[u8] = |sr|::asm_scratch_name(slot_index);
-            let outcome: |sr|::ScratchRegisterResult = |sr|::scratch_register(nm);
-            let clob: @[u8] = |sr|::asm_scratch_clobber_name(slot_index);
-            let ok: bool8 = match slot_index < |sr|::ASM_ZERO_FLAG_SLOT {
-                true -> outcome.found && outcome.slot == slot_index && outcome.target == |sr|::ASM_TARGET_X86_64 && clob.length > 0u64,
+            let nm: @[u8] = |scratch_registers|::asm_scratch_name(slot_index);
+            let outcome: |scratch_registers|::ScratchRegisterResult = |scratch_registers|::scratch_register(nm);
+            let clob: @[u8] = |scratch_registers|::asm_scratch_clobber_name(slot_index);
+            let ok: bool8 = match slot_index < |scratch_registers|::ASM_ZERO_FLAG_SLOT {
+                true -> outcome.found && outcome.slot == slot_index && outcome.target == |scratch_registers|::ASM_TARGET_X86_64 && clob.length > 0u64,
                 _ ->
-                    match slot_index >= |sr|::ASM_ARM_REGISTER_START {
-                        true -> outcome.found && outcome.slot == slot_index && outcome.target == |sr|::ASM_TARGET_AARCH64 && clob.length > 0u64,
+                    match slot_index >= |scratch_registers|::ASM_ARM_REGISTER_START {
+                        true -> outcome.found && outcome.slot == slot_index && outcome.target == |scratch_registers|::ASM_TARGET_AARCH64 && clob.length > 0u64,
                         _ -> !outcome.found && clob.length == 0u64
                     }
             };
@@ -616,24 +671,26 @@ public machine test_register_operations_and_hardware_contracts()
     walk_sysregs(0u64);
 
     // Verify x86 port/MSR/TSC/halt/swapgs/cli/sti/software-interrupt catalog tags & carriers.
-    let r_hlt: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#hlt");
-    let r_in16: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#port_in16");
-    let r_out32: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#port_out32");
-    let r_tsc: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#rdtsc");
-    let r_dmb: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name("asm#dmb_sy");
-    let sw_int: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SOFTWARE_INTERRUPT, 0x80u8);
-    let sw_tag: u16 = |ro|::regop_catalog_tag(sw_int);
-    let sw_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(sw_tag);
-    let entry_wr: |ro|::AsmRegisterOperation = |ro|::regop_simple(|ro|::REGOP_MSR_ENTRY_WRITE);
-    let entry_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(entry_wr));
+    let r_hlt: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name("asm#hlt");
+    let r_in16: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name("asm#port_in16");
+    let r_out32: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name("asm#port_out32");
+    let r_tsc: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name("asm#rdtsc");
+    let r_dmb: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name("asm#dmb_sy");
+    let sw_int: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(|register_operations|::REGOP_SOFTWARE_INTERRUPT, 0x80u8);
+    let sw_tag: u16 = |register_operations|::regop_catalog_tag(sw_int);
+    let sw_back: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(sw_tag);
+    let entry_wr: |register_operations|::AsmRegisterOperation = |register_operations|::regop_simple(|register_operations|::REGOP_MSR_ENTRY_WRITE);
+    let entry_back: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(|register_operations|::regop_catalog_tag(entry_wr));
 
-    let ops_ok: bool8 = r_hlt.found && |ro|::regop_catalog_tag(r_hlt.op) == 0x400u16 && |ro|::regop_requires_service_authority(r_hlt.op) && r_in16.found
-        && |ro|::regop_result_carrier(r_in16.op).found && |ro|::regop_result_carrier(r_in16.op).carrier == |ro|::CARRIER_U16 && |ro|::regop_input_count(r_in16.op) == 1u64
-        && r_out32.found && !|ro|::regop_result_carrier(r_out32.op).found && |ro|::regop_input_count(r_out32.op) == 2u64 && r_tsc.found && !|ro|::regop_requires_service_authority(r_tsc.op)
-        && |ro|::regop_result_carrier(r_tsc.op).carrier == |ro|::CARRIER_U64 && r_dmb.found && !|ro|::regop_requires_service_authority(r_dmb.op)
-        && |ro|::regop_target_applicability(r_dmb.op) == |sr|::ASM_TARGET_AARCH64 && sw_tag == 0x780u16 && sw_back.found && |ro|::regop_same(sw_back.op, sw_int)
-        && |ro|::regop_requires_service_authority(sw_int) && entry_back.found && |ro|::regop_same(entry_back.op, entry_wr) && |ro|::regop_input_count(entry_wr) == 1u64
-        && !|ro|::regop_from_catalog_tag(0x206u16).found && !|ro|::regop_from_catalog_tag(0x304u16).found && !|ro|::regop_from_catalog_tag(0x404u16).found;
+    let ops_ok: bool8 = r_hlt.found && |register_operations|::regop_catalog_tag(r_hlt.op) == 0x400u16 && |register_operations|::regop_requires_service_authority(r_hlt.op)
+        && r_in16.found && |register_operations|::regop_result_carrier(r_in16.op).found && |register_operations|::regop_result_carrier(r_in16.op).carrier == |register_operations|::CARRIER_U16
+        && |register_operations|::regop_input_count(r_in16.op) == 1u64 && r_out32.found && !|register_operations|::regop_result_carrier(r_out32.op).found
+        && |register_operations|::regop_input_count(r_out32.op) == 2u64 && r_tsc.found && !|register_operations|::regop_requires_service_authority(r_tsc.op)
+        && |register_operations|::regop_result_carrier(r_tsc.op).carrier == |register_operations|::CARRIER_U64 && r_dmb.found && !|register_operations|::regop_requires_service_authority(r_dmb.op)
+        && |register_operations|::regop_target_applicability(r_dmb.op) == |scratch_registers|::ASM_TARGET_AARCH64 && sw_tag == 0x780u16 && sw_back.found
+        && |register_operations|::regop_same(sw_back.op, sw_int) && |register_operations|::regop_requires_service_authority(sw_int) && entry_back.found
+        && |register_operations|::regop_same(entry_back.op, entry_wr) && |register_operations|::regop_input_count(entry_wr) == 1u64 && !|register_operations|::regop_from_catalog_tag(0x206u16).found
+        && !|register_operations|::regop_from_catalog_tag(0x304u16).found && !|register_operations|::regop_from_catalog_tag(0x404u16).found;
 
     // Architectural x86-64 predicates (CR3, canonical addr, trap RFLAGS, IRET selectors, STAR/LSTAR, FXSAVE).
     mutable fx_buf: [u8; 32];
@@ -644,25 +701,26 @@ public machine test_register_operations_and_hardware_contracts()
     fx_buf[26] = 0u8;
     fx_buf[27] = 0u8;
     let star_valid: u64 = (0x0010u64 << 48u64) | (0x0008u64 << 32u64);
-    let arch_preds_ok: bool8 = |ro|::is_valid_x86_cr3_root(0x1000u64) && !|ro|::is_valid_x86_cr3_root(0x1001u64) && |ro|::is_canonical_x86_address(0x00007fffffffffffu64)
-        && |ro|::is_canonical_x86_address(0xffff800000000000u64) && !|ro|::is_canonical_x86_address(0x0000800000000000u64) && |ro|::is_safe_x86_trap_rflags(0x202u64)
-        && !|ro|::is_safe_x86_trap_rflags(0x3002u64) && |ro|::is_valid_x86_iret_selectors(0x08u64, 0x10u64) && |ro|::is_valid_x86_iret_selectors(
-        0x1bu64,
-        0x23u64
-    ) && !|ro|::is_valid_x86_iret_selectors(0x08u64, 0x23u64) && !|ro|::is_valid_x86_iret_selectors(0x00u64, 0x00u64) && |ro|::is_valid_x86_star_msr(star_valid)
-        && !|ro|::is_valid_x86_star_msr(0u64) && |ro|::is_valid_x86_lstar_msr(0xffffffff80001000u64) && !|ro|::is_valid_x86_lstar_msr(0u64) && |ro|::is_canonical_fxsave_control_state(@fx_buf[..])
-        && |ro|::hw_entry_frame_bytes(|ro|::HW_ENTRY_IDT_NO_ERROR) == 40u32 && |ro|::hw_entry_frame_bytes(|ro|::HW_ENTRY_IDT_ERROR) == 48u32 && |ro|::hw_entry_enters_with_user_gs(|ro|::HW_ENTRY_SYSCALL);
+    let arch_preds_ok: bool8 = |register_operations|::is_valid_x86_cr3_root(0x1000u64) && !|register_operations|::is_valid_x86_cr3_root(0x1001u64)
+        && |register_operations|::is_canonical_x86_address(0x00007fffffffffffu64) && |register_operations|::is_canonical_x86_address(0xffff800000000000u64)
+        && !|register_operations|::is_canonical_x86_address(0x0000800000000000u64) && |register_operations|::is_safe_x86_trap_rflags(0x202u64)
+        && !|register_operations|::is_safe_x86_trap_rflags(0x3002u64) && |register_operations|::is_valid_x86_iret_selectors(0x08u64, 0x10u64)
+        && |register_operations|::is_valid_x86_iret_selectors(0x1bu64, 0x23u64) && !|register_operations|::is_valid_x86_iret_selectors(0x08u64, 0x23u64)
+        && !|register_operations|::is_valid_x86_iret_selectors(0x00u64, 0x00u64) && |register_operations|::is_valid_x86_star_msr(star_valid) && !|register_operations|::is_valid_x86_star_msr(0u64)
+        && |register_operations|::is_valid_x86_lstar_msr(0xffffffff80001000u64) && !|register_operations|::is_valid_x86_lstar_msr(0u64) && |register_operations|::is_canonical_fxsave_control_state(@fx_buf[..])
+        && |register_operations|::hw_entry_frame_bytes(|register_operations|::HW_ENTRY_IDT_NO_ERROR) == 40u32 && |register_operations|::hw_entry_frame_bytes(|register_operations|::HW_ENTRY_IDT_ERROR) == 48u32
+        && |register_operations|::hw_entry_enters_with_user_gs(|register_operations|::HW_ENTRY_SYSCALL);
 
     require_true(ops_ok && arch_preds_ok);
 
     machine walk_sysregs(
         register_index: u64
     )
-        requires register_index <= |ro|::SYSREG_COUNT
+        requires register_index <= |register_operations|::SYSREG_COUNT
         crashes? Trap
-        terminates by |ro|::SYSREG_COUNT - register_index
+        terminates by |register_operations|::SYSREG_COUNT - register_index
     {
-        transition register_index >= |ro|::SYSREG_COUNT {
+        transition register_index >= |register_operations|::SYSREG_COUNT {
             true -> {},
             _ -> walk_sysregs_advance(register_index)
         }
@@ -670,28 +728,33 @@ public machine test_register_operations_and_hardware_contracts()
         machine walk_sysregs_advance(
             register_index: u64
         )
-            requires register_index < |ro|::SYSREG_COUNT
+            requires register_index < |register_operations|::SYSREG_COUNT
             crashes? Trap
-            terminates by |ro|::SYSREG_COUNT - register_index
+            terminates by |register_operations|::SYSREG_COUNT - register_index
         {
             let id8: u8 = register_index as u8;
-            let rd_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, id8);
-            let rd_name: @[u8] = |ro|::sysreg_read_intrinsic_name(id8);
-            let rd_by_name: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name(rd_name);
-            let rd_by_tag: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(rd_op));
-            let wr_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_WRITE, id8);
-            let wr_by_tag: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(|ro|::regop_catalog_tag(wr_op));
-            let writable: bool8 = |ro|::sysreg_is_writable(id8);
-            let wr_name: @[u8] = |ro|::sysreg_write_intrinsic_name(id8);
+            let rd_op: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(|register_operations|::REGOP_SYSTEM_READ, id8);
+            let rd_name: @[u8] = |register_operations|::sysreg_read_intrinsic_name(id8);
+            let rd_by_name: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name(rd_name);
+            let rd_by_tag: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(|register_operations|::regop_catalog_tag(rd_op));
+            let wr_op: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(|register_operations|::REGOP_SYSTEM_WRITE, id8);
+            let wr_by_tag: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(|register_operations|::regop_catalog_tag(wr_op));
+            let writable: bool8 = |register_operations|::sysreg_is_writable(id8);
+            let wr_name: @[u8] = |register_operations|::sysreg_write_intrinsic_name(id8);
             let wr_ok: bool8 = match writable {
                 true -> {
-                    let wr_by_name: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name(wr_name);
-                    wr_by_tag.found && |ro|::regop_same(wr_by_tag.op, wr_op) && wr_by_name.found && |ro|::regop_same(wr_by_name.op, wr_op)
+                    let wr_by_name: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_intrinsic_name(wr_name);
+                    wr_by_tag.found && |register_operations|::regop_same(wr_by_tag.op, wr_op) && wr_by_name.found && |register_operations|::regop_same(
+                        wr_by_name.op,
+                        wr_op
+                    )
                 },
                 _ -> !wr_by_tag.found && wr_name.length == 0u64
             };
-            require_true(rd_by_name.found && |ro|::regop_same(rd_by_name.op, rd_op) && rd_by_tag.found && |ro|::regop_same(rd_by_tag.op, rd_op)
-                && |ro|::regop_is_admitted(wr_op) == writable && wr_ok);
+            require_true(rd_by_name.found && |register_operations|::regop_same(rd_by_name.op, rd_op) && rd_by_tag.found && |register_operations|::regop_same(
+                rd_by_tag.op,
+                rd_op
+            ) && |register_operations|::regop_is_admitted(wr_op) == writable && wr_ok);
             walk_sysregs(register_index + 1u64)
         }
     }
@@ -703,20 +766,20 @@ public machine test_alpha_stream_primitives()
 {
     let file: |bfiles|::BundledFileResult = |bfiles|::bundled_file_from_core_relative_path("alpha_primitives.omg");
     require_true(file.found && file.file == |bfiles|::BF_CORE_ALPHA_PRIMITIVES && |bfiles|::bundled_file_has_pinned_revision(file.file));
-    let read: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleReadBytePrimitive");
-    let write: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleWriteBytePrimitive");
-    require_true(read.found && |si|::sealed_intrinsic_eq(
+    let read: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleReadBytePrimitive");
+    let write: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleWriteBytePrimitive");
+    require_true(read.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         read.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_ALPHA_PRIMITIVE, |si|::ALPHA_OP_CONSOLE_READ_BYTE, 0u8)
+        |sealed_intrinsics|::sealed_intrinsic_new(|sealed_intrinsics|::SI_ALPHA_PRIMITIVE, |sealed_intrinsics|::ALPHA_OP_CONSOLE_READ_BYTE, 0u8)
     ));
-    require_true(write.found && |si|::sealed_intrinsic_eq(
+    require_true(write.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         write.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_ALPHA_PRIMITIVE, |si|::ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8)
+        |sealed_intrinsics|::sealed_intrinsic_new(|sealed_intrinsics|::SI_ALPHA_PRIMITIVE, |sealed_intrinsics|::ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8)
     ));
-    require_true(!|si|::sealed_intrinsic_specializes_bodyless_header(read.intrinsic) && !|si|::sealed_intrinsic_specializes_bodyless_header(write.intrinsic));
-    require_true(!|si|::sealed_intrinsic_classify_bundled(file.file, "Console::AlphaConsoleReadBytePrimitive").found);
-    require_true(!|si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_WASM_PRIMITIVES, "AlphaConsoleWriteBytePrimitive").found);
-    require_true(|si|::alpha_is_target("alpha_bootstrap") && !|si|::alpha_is_target("alpha_bootstrap_v5") && !|si|::alpha_is_target("linux_x86_64"));
+    require_true(!|sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(read.intrinsic) && !|sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(write.intrinsic));
+    require_true(!|sealed_intrinsics|::sealed_intrinsic_classify_bundled(file.file, "Console::AlphaConsoleReadBytePrimitive").found);
+    require_true(!|sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_WASM_PRIMITIVES, "AlphaConsoleWriteBytePrimitive").found);
+    require_true(|sealed_intrinsics|::alpha_is_target("alpha_bootstrap") && !|sealed_intrinsics|::alpha_is_target("alpha_bootstrap_v5") && !|sealed_intrinsics|::alpha_is_target("linux_x86_64"));
 }
 
 // Tests for `sealed_intrinsics.omg` CPU hints, cpu_supports, slice native borrows, and wasm_is_target.
@@ -724,59 +787,123 @@ public machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
-    let si_pause: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "cpu_pause");
-    let si_t0: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "prefetch_read_t0");
-    let si_nta: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "prefetch_read_nta");
-    let si_u8x16: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "store_stream_u8x16");
-    let si_f32x8: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "store_stream_f32x8");
-    let si_cache_bad: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "unknown_hint");
+    let si_pause: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "cpu_pause"
+    );
+    let si_t0: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "prefetch_read_t0"
+    );
+    let si_nta: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "prefetch_read_nta"
+    );
+    let si_u8x16: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "store_stream_u8x16"
+    );
+    let si_f32x8: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "store_stream_f32x8"
+    );
+    let si_cache_bad: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_CACHE_MEMORY,
+        "unknown_hint"
+    );
 
-    let si_x86: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "cpu_supports");
-    let si_arm: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_AARCH64, "cpu_supports");
-    let si_arch_bad: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "other_fn");
+    let si_x86: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "cpu_supports");
+    let si_arm: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_AARCH64, "cpu_supports");
+    let si_arch_bad: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "other_fn");
 
-    let si_slice_sh: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_slice_at");
-    let si_slice_mut: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_slice_mut_at");
-    let si_shared: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_at");
-    let si_upgrade: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "upgrade_mutability");
+    let si_slice_sh: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_UNSAFE,
+        "borrow_slice_at"
+    );
+    let si_slice_mut: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_UNSAFE,
+        "borrow_slice_mut_at"
+    );
+    let si_shared: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_at");
+    let si_upgrade: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bfiles|::BF_CORE_UNSAFE,
+        "upgrade_mutability"
+    );
 
-    let hints_ok: bool8 = si_pause.found && |si|::sealed_intrinsic_eq(
+    let hints_ok: bool8 = si_pause.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_pause.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_CPU_PAUSE)
-    ) && si_t0.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_HINT,
+            |sealed_intrinsics|::CPU_HINT_CPU_PAUSE
+        )
+    ) && si_t0.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_t0.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_PREFETCH_READ_T0)
-    ) && si_nta.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_HINT,
+            |sealed_intrinsics|::CPU_HINT_PREFETCH_READ_T0
+        )
+    ) && si_nta.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_nta.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_PREFETCH_READ_NTA)
-    ) && si_u8x16.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_HINT,
+            |sealed_intrinsics|::CPU_HINT_PREFETCH_READ_NTA
+        )
+    ) && si_u8x16.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_u8x16.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_STORE_STREAM_U8X16)
-    ) && si_f32x8.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_HINT,
+            |sealed_intrinsics|::CPU_HINT_STORE_STREAM_U8X16
+        )
+    ) && si_f32x8.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_f32x8.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_STORE_STREAM_F32X8)
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_HINT,
+            |sealed_intrinsics|::CPU_HINT_STORE_STREAM_F32X8
+        )
     ) && !si_cache_bad.found;
 
-    let supports_ok: bool8 = si_x86.found && |si|::sealed_intrinsic_eq(
+    let supports_ok: bool8 = si_x86.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_x86.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64)
-    ) && si_arm.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_SUPPORTS,
+            |cpu_features|::CPU_ARCH_X86_64
+        )
+    ) && si_arm.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_arm.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64)
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_CPU_SUPPORTS,
+            |cpu_features|::CPU_ARCH_AARCH64
+        )
     ) && !si_arch_bad.found;
 
-    let borrow_ok: bool8 = si_slice_sh.found && |si|::sealed_intrinsic_eq(
+    let borrow_ok: bool8 = si_slice_sh.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_slice_sh.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_NATIVE_BORROW, |si|::NATIVE_BORROW_SHARED_SLICE_AT)
-    ) && si_slice_mut.found && |si|::sealed_intrinsic_eq(
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_NATIVE_BORROW,
+            |sealed_intrinsics|::NATIVE_BORROW_SHARED_SLICE_AT
+        )
+    ) && si_slice_mut.found && |sealed_intrinsics|::sealed_intrinsic_eq(
         si_slice_mut.intrinsic,
-        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_NATIVE_BORROW, |si|::NATIVE_BORROW_MUTABLE_SLICE_AT)
-    ) && si_shared.found && si_upgrade.found && |si|::native_borrow_is_slice(|si|::NATIVE_BORROW_SHARED_SLICE_AT) && |si|::native_borrow_is_slice(|si|::NATIVE_BORROW_MUTABLE_SLICE_AT)
-        && !|si|::native_borrow_is_slice(|si|::NATIVE_BORROW_SHARED_AT) && |si|::native_borrow_is_shared(|si|::NATIVE_BORROW_SHARED_AT) && |si|::native_borrow_is_shared(|si|::NATIVE_BORROW_SHARED_SLICE_AT)
-        && !|si|::native_borrow_is_shared(|si|::NATIVE_BORROW_MUTABLE_SLICE_AT);
+        |sealed_intrinsics|::sealed_intrinsic_new(
+            |sealed_intrinsics|::SI_COMPILER_PRIMITIVE,
+            |sealed_intrinsics|::CP_NATIVE_BORROW,
+            |sealed_intrinsics|::NATIVE_BORROW_MUTABLE_SLICE_AT
+        )
+    ) && si_shared.found && si_upgrade.found && |sealed_intrinsics|::native_borrow_is_slice(|sealed_intrinsics|::NATIVE_BORROW_SHARED_SLICE_AT)
+        && |sealed_intrinsics|::native_borrow_is_slice(|sealed_intrinsics|::NATIVE_BORROW_MUTABLE_SLICE_AT) && !|sealed_intrinsics|::native_borrow_is_slice(|sealed_intrinsics|::NATIVE_BORROW_SHARED_AT)
+        && |sealed_intrinsics|::native_borrow_is_shared(|sealed_intrinsics|::NATIVE_BORROW_SHARED_AT) && |sealed_intrinsics|::native_borrow_is_shared(|sealed_intrinsics|::NATIVE_BORROW_SHARED_SLICE_AT)
+        && !|sealed_intrinsics|::native_borrow_is_shared(|sealed_intrinsics|::NATIVE_BORROW_MUTABLE_SLICE_AT);
 
-    let wasm_ok: bool8 = |si|::wasm_is_target("wasm32_wasi") && |si|::wasm_is_target("wasm32_wasi_p2") && |si|::wasm_is_target("wasm32_freestanding")
-        && |si|::wasm_is_target("wasm64_wasi") && |si|::wasm_is_target("wasm64_freestanding") && !|si|::wasm_is_target("linux_x86_64");
+    let wasm_ok: bool8 = |sealed_intrinsics|::wasm_is_target("wasm32_wasi") && |sealed_intrinsics|::wasm_is_target("wasm32_wasi_p2") && |sealed_intrinsics|::wasm_is_target("wasm32_freestanding")
+        && |sealed_intrinsics|::wasm_is_target("wasm64_wasi") && |sealed_intrinsics|::wasm_is_target("wasm64_freestanding") && !|sealed_intrinsics|::wasm_is_target("linux_x86_64");
 
     require_true(hints_ok && supports_ok && borrow_ok && wasm_ok);
 }
@@ -787,58 +914,80 @@ public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
     crashes? Trap
 {
     // 1. CPU pause, prefetch read (temporal + streaming), and CPU feature probe ops.
-    let op_pause: |ro|::AsmRegisterOperation = |ro|::regop_simple(|ro|::REGOP_CPU_PAUSE);
-    let op_pref_t0: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, |ro|::PREFETCH_TEMPORAL);
-    let op_pref_nta: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, |ro|::PREFETCH_STREAMING);
-    let op_probe_x86: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_CPU_FEATURE_PROBE_X86_64, 3u8);
-    let op_probe_arm: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_CPU_FEATURE_PROBE_AARCH64, 2u8);
+    let op_pause: |register_operations|::AsmRegisterOperation = |register_operations|::regop_simple(|register_operations|::REGOP_CPU_PAUSE);
+    let op_pref_t0: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(
+        |register_operations|::REGOP_PREFETCH_READ,
+        |register_operations|::PREFETCH_TEMPORAL
+    );
+    let op_pref_nta: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(
+        |register_operations|::REGOP_PREFETCH_READ,
+        |register_operations|::PREFETCH_STREAMING
+    );
+    let op_probe_x86: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(
+        |register_operations|::REGOP_CPU_FEATURE_PROBE_X86_64,
+        3u8
+    );
+    let op_probe_arm: |register_operations|::AsmRegisterOperation = |register_operations|::regop_with_sub(
+        |register_operations|::REGOP_CPU_FEATURE_PROBE_AARCH64,
+        2u8
+    );
 
-    let pause_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x506u16);
-    let t0_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x507u16);
-    let nta_back: |ro|::AsmRegisterOpResult = |ro|::regop_from_catalog_tag(0x508u16);
+    let pause_back: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(0x506u16);
+    let t0_back: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(0x507u16);
+    let nta_back: |register_operations|::AsmRegisterOpResult = |register_operations|::regop_from_catalog_tag(0x508u16);
 
-    let cpu_ops_ok: bool8 = |ro|::regop_catalog_tag(op_pause) == 0x506u16 && pause_back.found && |ro|::regop_same(pause_back.op, op_pause) && !|ro|::regop_requires_service_authority(op_pause)
-        && |ro|::regop_input_count(op_pause) == 0u64 && !|ro|::regop_result_carrier(op_pause).found && |ro|::regop_target_applicability(op_pause) == |sr|::ASM_TARGET_ANY
-        && |ro|::regop_is_admitted(op_pause) && |ro|::regop_catalog_tag(op_pref_t0) == 0x507u16 && t0_back.found && |ro|::regop_same(t0_back.op, op_pref_t0)
-        && |ro|::regop_catalog_tag(op_pref_nta) == 0x508u16 && nta_back.found && |ro|::regop_same(nta_back.op, op_pref_nta) && !|ro|::regop_requires_service_authority(op_pref_t0)
-        && |ro|::regop_input_count(op_pref_t0) == 1u64 && !|ro|::regop_result_carrier(op_pref_t0).found && |ro|::regop_target_applicability(op_pref_t0) == |sr|::ASM_TARGET_ANY
-        && |ro|::regop_is_admitted(op_pref_t0) && |ro|::regop_catalog_tag(op_probe_x86) == 0x803u16 && |ro|::regop_catalog_tag(op_probe_arm) == 0x902u16
-        && !|ro|::regop_from_catalog_tag(0x803u16).found && !|ro|::regop_from_catalog_tag(0x902u16).found && !|ro|::regop_requires_service_authority(op_probe_x86)
-        && |ro|::regop_input_count(op_probe_x86) == 0u64 && |ro|::regop_result_carrier(op_probe_x86).found && |ro|::regop_result_carrier(op_probe_x86).carrier == |ro|::CARRIER_U8
-        && |ro|::regop_target_applicability(op_probe_x86) == |sr|::ASM_TARGET_X86_64 && |ro|::regop_target_applicability(op_probe_arm) == |sr|::ASM_TARGET_AARCH64
-        && !|ro|::regop_is_admitted(op_probe_x86) && !|ro|::regop_is_admitted(op_probe_arm);
-    require_true(!|ro|::regop_is_admitted(|ro|::regop_simple(255u8)));
-    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, 255u8)));
-    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, 255u8)));
-    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_MEMORY_FENCE, 6u8)));
+    let cpu_ops_ok: bool8 = |register_operations|::regop_catalog_tag(op_pause) == 0x506u16 && pause_back.found && |register_operations|::regop_same(
+        pause_back.op,
+        op_pause
+    ) && !|register_operations|::regop_requires_service_authority(op_pause) && |register_operations|::regop_input_count(op_pause) == 0u64 && !|register_operations|::regop_result_carrier(op_pause).found
+        && |register_operations|::regop_target_applicability(op_pause) == |scratch_registers|::ASM_TARGET_ANY && |register_operations|::regop_is_admitted(op_pause)
+        && |register_operations|::regop_catalog_tag(op_pref_t0) == 0x507u16 && t0_back.found && |register_operations|::regop_same(t0_back.op, op_pref_t0)
+        && |register_operations|::regop_catalog_tag(op_pref_nta) == 0x508u16 && nta_back.found && |register_operations|::regop_same(nta_back.op, op_pref_nta)
+        && !|register_operations|::regop_requires_service_authority(op_pref_t0) && |register_operations|::regop_input_count(op_pref_t0) == 1u64
+        && !|register_operations|::regop_result_carrier(op_pref_t0).found && |register_operations|::regop_target_applicability(op_pref_t0) == |scratch_registers|::ASM_TARGET_ANY
+        && |register_operations|::regop_is_admitted(op_pref_t0) && |register_operations|::regop_catalog_tag(op_probe_x86) == 0x803u16 && |register_operations|::regop_catalog_tag(op_probe_arm) == 0x902u16
+        && !|register_operations|::regop_from_catalog_tag(0x803u16).found && !|register_operations|::regop_from_catalog_tag(0x902u16).found && !|register_operations|::regop_requires_service_authority(op_probe_x86)
+        && |register_operations|::regop_input_count(op_probe_x86) == 0u64 && |register_operations|::regop_result_carrier(op_probe_x86).found && |register_operations|::regop_result_carrier(op_probe_x86).carrier == |register_operations|::CARRIER_U8
+        && |register_operations|::regop_target_applicability(op_probe_x86) == |scratch_registers|::ASM_TARGET_X86_64 && |register_operations|::regop_target_applicability(op_probe_arm) == |scratch_registers|::ASM_TARGET_AARCH64
+        && !|register_operations|::regop_is_admitted(op_probe_x86) && !|register_operations|::regop_is_admitted(op_probe_arm);
+    require_true(!|register_operations|::regop_is_admitted(|register_operations|::regop_simple(255u8)));
+    require_true(!|register_operations|::regop_is_admitted(|register_operations|::regop_with_sub(|register_operations|::REGOP_SYSTEM_READ, 255u8)));
+    require_true(!|register_operations|::regop_is_admitted(|register_operations|::regop_with_sub(|register_operations|::REGOP_PREFETCH_READ, 255u8)));
+    require_true(!|register_operations|::regop_is_admitted(|register_operations|::regop_with_sub(|register_operations|::REGOP_MEMORY_FENCE, 6u8)));
 
     // 2. Compact 1-byte UnsafeAtomSet bitset (mirrors Rust e1a2d3d8c).
-    let s0: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_empty();
-    let s1: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s0, |cv|::UNSAFE_RAW_MEMORY_READ);
-    let s2: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s1, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION);
-    let s2_dup: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s2, |cv|::UNSAFE_RAW_MEMORY_READ);
-    let s_other: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_insert(s0, |cv|::UNSAFE_RAW_MEMORY_WRITE);
-    let s_union: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_union(s2, s_other);
-    let s_all: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_from_bits(0xffu8);
-    let unsafe_set_ok: bool8 = |cv|::unsafe_atom_set_is_empty(s0) && |cv|::unsafe_atom_set_len(s0) == 0u64 && !|cv|::unsafe_atom_set_is_empty(s1)
-        && |cv|::unsafe_atom_set_len(s1) == 1u64 && |cv|::unsafe_atom_set_contains(s1, |cv|::UNSAFE_RAW_MEMORY_READ) && !|cv|::unsafe_atom_set_contains(
-        s1,
-        |cv|::UNSAFE_RAW_MEMORY_WRITE
-    ) && |cv|::unsafe_atom_set_len(s2) == 2u64 && |cv|::unsafe_atom_set_eq(s2, s2_dup) && |cv|::unsafe_atom_set_len(s_union) == 3u64 && |cv|::unsafe_atom_set_is_subset(
-        s1,
-        s2
-    ) && |cv|::unsafe_atom_set_is_subset(s2, s_union) && !|cv|::unsafe_atom_set_is_subset(s_union, s2) && |cv|::unsafe_atom_set_len(s_all) == 4u64
-        && s_all.bits == 0x0fu8;
+    let unsafe_atom_set: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_empty();
+    let unsafe_atom_set_2: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_insert(
+        unsafe_atom_set,
+        |core_vocabulary|::UNSAFE_RAW_MEMORY_READ
+    );
+    let unsafe_atom_set_3: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_insert(
+        unsafe_atom_set_2,
+        |core_vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION
+    );
+    let s2_dup: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_insert(unsafe_atom_set_3, |core_vocabulary|::UNSAFE_RAW_MEMORY_READ);
+    let s_other: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_insert(unsafe_atom_set, |core_vocabulary|::UNSAFE_RAW_MEMORY_WRITE);
+    let s_union: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_union(unsafe_atom_set_3, s_other);
+    let s_all: |core_vocabulary|::UnsafeAtomSet = |core_vocabulary|::unsafe_atom_set_from_bits(0xffu8);
+    let unsafe_set_ok: bool8 = |core_vocabulary|::unsafe_atom_set_is_empty(unsafe_atom_set) && |core_vocabulary|::unsafe_atom_set_len(unsafe_atom_set) == 0u64
+        && !|core_vocabulary|::unsafe_atom_set_is_empty(unsafe_atom_set_2) && |core_vocabulary|::unsafe_atom_set_len(unsafe_atom_set_2) == 1u64
+        && |core_vocabulary|::unsafe_atom_set_contains(unsafe_atom_set_2, |core_vocabulary|::UNSAFE_RAW_MEMORY_READ) && !|core_vocabulary|::unsafe_atom_set_contains(
+        unsafe_atom_set_2,
+        |core_vocabulary|::UNSAFE_RAW_MEMORY_WRITE
+    ) && |core_vocabulary|::unsafe_atom_set_len(unsafe_atom_set_3) == 2u64 && |core_vocabulary|::unsafe_atom_set_eq(unsafe_atom_set_3, s2_dup)
+        && |core_vocabulary|::unsafe_atom_set_len(s_union) == 3u64 && |core_vocabulary|::unsafe_atom_set_is_subset(unsafe_atom_set_2, unsafe_atom_set_3)
+        && |core_vocabulary|::unsafe_atom_set_is_subset(unsafe_atom_set_3, s_union) && !|core_vocabulary|::unsafe_atom_set_is_subset(s_union, unsafe_atom_set_3)
+        && |core_vocabulary|::unsafe_atom_set_len(s_all) == 4u64 && s_all.bits == 0x0fu8;
 
     // 3. O(1) length/first-byte unmodeled x86 scratch-view checks across 2..6 byte buckets.
-    let views_ok: bool8 = |sr|::is_unmodeled_x86_scratch_view("ax") && |sr|::is_unmodeled_x86_scratch_view("r9") && |sr|::is_unmodeled_x86_scratch_view("cf")
-        && |sr|::is_unmodeled_x86_scratch_view("rax") && |sr|::is_unmodeled_x86_scratch_view("rbp") && |sr|::is_unmodeled_x86_scratch_view("esp")
-        && |sr|::is_unmodeled_x86_scratch_view("sil") && |sr|::is_unmodeled_x86_scratch_view("dil") && |sr|::is_unmodeled_x86_scratch_view("bpl")
-        && |sr|::is_unmodeled_x86_scratch_view("r15") && |sr|::is_unmodeled_x86_scratch_view("r8w") && |sr|::is_unmodeled_x86_scratch_view("r9b")
-        && |sr|::is_unmodeled_x86_scratch_view("r10w") && |sr|::is_unmodeled_x86_scratch_view("r15b") && |sr|::is_unmodeled_x86_scratch_view("flags")
-        && |sr|::is_unmodeled_x86_scratch_view("rflags") && |sr|::is_unmodeled_x86_scratch_view("eflags") && !|sr|::is_unmodeled_x86_scratch_view("eax")
-        && !|sr|::is_unmodeled_x86_scratch_view("r8d") && !|sr|::is_unmodeled_x86_scratch_view("r16") && !|sr|::is_unmodeled_x86_scratch_view("zf")
-        && !|sr|::is_unmodeled_x86_scratch_view("w0") && !|sr|::is_unmodeled_x86_scratch_view("rap");
+    let views_ok: bool8 = |scratch_registers|::is_unmodeled_x86_scratch_view("ax") && |scratch_registers|::is_unmodeled_x86_scratch_view("r9")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("cf") && |scratch_registers|::is_unmodeled_x86_scratch_view("rax") && |scratch_registers|::is_unmodeled_x86_scratch_view("rbp")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("esp") && |scratch_registers|::is_unmodeled_x86_scratch_view("sil") && |scratch_registers|::is_unmodeled_x86_scratch_view("dil")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("bpl") && |scratch_registers|::is_unmodeled_x86_scratch_view("r15") && |scratch_registers|::is_unmodeled_x86_scratch_view("r8w")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("r9b") && |scratch_registers|::is_unmodeled_x86_scratch_view("r10w") && |scratch_registers|::is_unmodeled_x86_scratch_view("r15b")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("flags") && |scratch_registers|::is_unmodeled_x86_scratch_view("rflags") && |scratch_registers|::is_unmodeled_x86_scratch_view("eflags")
+        && !|scratch_registers|::is_unmodeled_x86_scratch_view("eax") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r8d") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r16")
+        && !|scratch_registers|::is_unmodeled_x86_scratch_view("zf") && !|scratch_registers|::is_unmodeled_x86_scratch_view("w0") && !|scratch_registers|::is_unmodeled_x86_scratch_view("rap");
 
     require_true(cpu_ops_ok && unsafe_set_ok && views_ok);
 }
@@ -847,10 +996,10 @@ public machine test_atomic_interruption_fence_vocabulary()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
-    require_true(|at|::is_atomic_interruption_fence("Atomic", "interruption_fence"));
-    require_true(!|at|::is_atomic_interruption_fence("Atomic", "fence"));
-    require_true(!|at|::is_atomic_interruption_fence("Other", "interruption_fence"));
-    require_true(|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT));
-    require_true(!|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_COHERENT_MEMORY));
-    require_true(!|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_DEVICE_DMA));
+    require_true(|atomic|::is_atomic_interruption_fence("Atomic", "interruption_fence"));
+    require_true(!|atomic|::is_atomic_interruption_fence("Atomic", "fence"));
+    require_true(!|atomic|::is_atomic_interruption_fence("Other", "interruption_fence"));
+    require_true(|atomic|::atomic_interruption_fence_scope_valid(|atomic|::ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT));
+    require_true(!|atomic|::atomic_interruption_fence_scope_valid(|atomic|::ATOMIC_ORDERING_SCOPE_COHERENT_MEMORY));
+    require_true(!|atomic|::atomic_interruption_fence_scope_valid(|atomic|::ATOMIC_ORDERING_SCOPE_DEVICE_DMA));
 }

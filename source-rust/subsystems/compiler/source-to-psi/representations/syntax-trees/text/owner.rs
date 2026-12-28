@@ -351,9 +351,9 @@ mod generation_index_tests {
         let mut even = SyntaxTextOwner::default();
         let mut odd = SyntaxTextOwner::default();
         let mut handles = Vec::new();
-        for i in 0..48 {
-            let label = format!("file_{i:02}");
-            let handle = if i % 2 == 0 {
+        for source_index in 0..48 {
+            let label = format!("file_{source_index:02}");
+            let handle = if source_index % 2 == 0 {
                 even.retain(SlabStr::from(label.as_str()))
             } else {
                 odd.retain(SlabStr::from(label.as_str()))
@@ -379,8 +379,8 @@ mod generation_index_tests {
     #[should_panic(expected = "does not belong to this forest")]
     fn indexed_owner_rejects_foreign_handle() {
         let mut owner = SyntaxTextOwner::default();
-        for i in 0..16 {
-            owner.retain(SlabStr::from(format!("source_{i}")));
+        for source_index in 0..16 {
+            owner.retain(SlabStr::from(format!("source_{source_index}")));
         }
         let mut foreign = SyntaxTextOwner::default();
         let missing = foreign.retain(SlabStr::from("foreign"));

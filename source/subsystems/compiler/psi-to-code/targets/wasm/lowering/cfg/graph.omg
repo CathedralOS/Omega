@@ -1,7 +1,7 @@
 // Function-local offsets are zero based. Stage 00's resolved targets are
 // one based across the program. Convert once, before either graph walk.
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use lowering/cfg/cfg_stackifier.omg as cfg;
+use {native_abstract_operations}/abstract_operation_program.omg;
+use lowering/cfg/cfg_stackifier.omg;
 
 public data OrderHeader [copy] {
     count: u64;
@@ -67,14 +67,14 @@ machine zero_u64_prefix(
 // (and `out_edges` of length >= actual edge count, at most `2 * terms.length`).
 // Scratch slices may be reused across calls without caller-side zeroing.
 public machine order_slices(
-    terms: @[|ir|::AbstractTerminatorEntry],
+    terms: @[|abstract_operation_program|::AbstractTerminatorEntry],
     first: u64,
     entry: u64,
     out_header: @mutable OrderHeader,
     out_block: @mutable [u64],
     out_position: @mutable [u64],
     out_conditional: @mutable [bool8],
-    out_edges: @mutable [|cfg|::CfgEdgePair],
+    out_edges: @mutable [|cfg_stackifier|::CfgEdgePair],
     nodes: @mutable [Node],
     frames: @mutable [Visit],
     reachable: @mutable [bool8],
@@ -106,7 +106,7 @@ public machine order_slices(
                     match mask > out_edges.length {
                         true -> false,
                         false -> {
-                            out_header.dispatch = |cfg|::is_any_scc_irreducible(
+                            out_header.dispatch = |cfg_stackifier|::is_any_scc_irreducible(
                                 total_count,
                                 walk.components,
                                 @reachable[..],
@@ -138,39 +138,39 @@ public machine order_slices(
 // Keep the original successor order in the edge table for both arms of a
 // branch. Traversal order changes only the numbering, never the condition.
 machine read_slice(
-    terms: @[|ir|::AbstractTerminatorEntry],
+    terms: @[|abstract_operation_program|::AbstractTerminatorEntry],
     base: u64,
     count: u64,
     index: u64,
     nodes: @mutable [Node],
-    out_conditional: @mutable [bool8],
-    out_header: @mutable OrderHeader,
-    out_edges: @mutable [|cfg|::CfgEdgePair]
+    output_conditional: @mutable [bool8],
+    output_header: @mutable OrderHeader,
+    output_edges: @mutable [|cfg_stackifier|::CfgEdgePair]
 ) -> bool8
-    requires index <= terms.length && terms.length == count && count <= nodes.length && count <= out_conditional.length
+    requires index <= terms.length && terms.length == count && count <= nodes.length && count <= output_conditional.length
     terminates by terms.length - index
 {
     let outcome: bool8 = match {
         index == terms.length -> true,
         _ -> {
-            let term: |ir|::AbstractTerminatorEntry = terms[index];
-            let branch: bool8 = term.terminator_kind == |ir|::ADMIT_TERM_BRANCH;
-            let start: u64 = out_header.edge_count;
-            out_conditional[index] = branch;
+            let terminator: |abstract_operation_program|::AbstractTerminatorEntry = terms[index];
+            let branch: bool8 = terminator.terminator_kind == |abstract_operation_program|::ADMIT_TERM_BRANCH;
+            let start: u64 = output_header.edge_count;
+            output_conditional[index] = branch;
             match {
-                (branch || term.terminator_kind == |ir|::ADMIT_TERM_JUMP) && !append_slice(out_header, out_edges, index, term.true_target_block, base, count) ->
+                (branch || terminator.terminator_kind == |abstract_operation_program|::ADMIT_TERM_JUMP) && !append_slice(output_header, output_edges, index, terminator.true_target_block, base, count) ->
                     false,
-                branch && !append_slice(out_header, out_edges, index, term.false_target_block, base, count) -> false,
+                branch && !append_slice(output_header, output_edges, index, terminator.false_target_block, base, count) -> false,
                 _ -> {
                     nodes[index] = Node {
                         start: start,
-                        count: out_header.edge_count -| start,
+                        count: output_header.edge_count -| start,
                         discovery: 0,
                         low: 0,
                         active: false,
                         ordered: false
                     };
-                    read_slice(terms, base, count, index + 1, nodes, out_conditional, out_header, out_edges)
+                    read_slice(terms, base, count, index + 1, nodes, output_conditional, output_header, output_edges)
                 }
             }
         }
@@ -179,19 +179,19 @@ machine read_slice(
 }
 
 machine append_slice(
-    out_header: @mutable OrderHeader,
-    out_edges: @mutable [|cfg|::CfgEdgePair],
+    output_header: @mutable OrderHeader,
+    output_edges: @mutable [|cfg_stackifier|::CfgEdgePair],
     source: u64,
     target: u64,
     base: u64,
     count: u64
 ) -> bool8 {
-    let index: u64 = out_header.edge_count;
+    let index: u64 = output_header.edge_count;
     let outcome: bool8 = match {
-        target <= base || target -base > count || index >= out_edges.length -> false,
+        target <= base || target -base > count || index >= output_edges.length -> false,
         _ -> {
-            out_edges[index] = |cfg|::CfgEdgePair { src_node: source, dst_node: target -base - 1 };
-            out_header.edge_count = index + 1;
+            output_edges[index] = |cfg_stackifier|::CfgEdgePair { src_node: source, dst_node: target -base - 1 };
+            output_header.edge_count = index + 1;
             true
         }
     };
@@ -208,7 +208,7 @@ machine visit_slice(
     frames: @mutable [Visit],
     reachable: @mutable [bool8],
     members: @mutable [u64],
-    out_header: @mutable OrderHeader
+    output_header: @mutable OrderHeader
 ) -> bool8
     requires total_count <= nodes.length && total_count <= frames.length && total_count <= reachable.length && total_count <= members.length
 {
@@ -222,13 +222,13 @@ machine visit_slice(
                     nodes[id].ordered = true;
                     true
                 },
-                top >= total_count || out_header.count >= total_count -> false,
+                top >= total_count || output_header.count >= total_count -> false,
                 _ -> {
                     reachable[id] = true;
                     nodes[id].active = true;
-                    nodes[id].discovery = out_header.count;
-                    nodes[id].low = out_header.count;
-                    out_header.count = out_header.count + 1;
+                    nodes[id].discovery = output_header.count;
+                    nodes[id].low = output_header.count;
+                    output_header.count = output_header.count + 1;
                     members[top] = id;
                     state.pending = top + 1;
                     true
@@ -250,10 +250,10 @@ machine dfs_slice(
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64],
-    out_header: @mutable OrderHeader,
-    out_block: @mutable [u64],
-    out_position: @mutable [u64],
-    out_edges: @[|cfg|::CfgEdgePair],
+    output_header: @mutable OrderHeader,
+    output_block: @mutable [u64],
+    output_position: @mutable [u64],
+    output_edges: @[|cfg_stackifier|::CfgEdgePair],
     remaining: u64
 ) -> bool8
     requires total_count <= 1073741824
@@ -263,8 +263,8 @@ machine dfs_slice(
         && total_count <= component.length
         && total_count <= sizes.length
         && total_count <= members.length
-        && total_count <= out_block.length
-        && total_count <= out_position.length
+        && total_count <= output_block.length
+        && total_count <= output_position.length
     terminates by remaining
 {
     let outcome: bool8 = match {
@@ -291,9 +291,9 @@ machine dfs_slice(
                                     component,
                                     sizes,
                                     @members[..],
-                                    out_header,
-                                    out_block,
-                                    out_position
+                                    output_header,
+                                    output_block,
+                                    output_position
                                 ) {
                                 true ->
                                     dfs_slice(
@@ -307,17 +307,17 @@ machine dfs_slice(
                                         component,
                                         sizes,
                                         members,
-                                        out_header,
-                                        out_block,
-                                        out_position,
-                                        out_edges,
+                                        output_header,
+                                        output_block,
+                                        output_position,
+                                        output_edges,
                                         remaining - 1
                                     ),
                                 false -> false
                             }
                         },
                         _ -> {
-                            let child: u64 = successor_slice(out_edges, @component[..], total_count, id, node, frame.next, ordering);
+                            let child: u64 = successor_slice(output_edges, @component[..], total_count, id, node, frame.next, ordering);
                             match child >= total_count || frame.next >= 2 {
                                 true -> false,
                                 false -> {
@@ -327,7 +327,7 @@ machine dfs_slice(
                                         false -> !reachable[child]
                                     };
                                     match {
-                                        fresh && !visit_slice(child, depth, ordering, total_count, state, nodes, frames, reachable, members, out_header) ->
+                                        fresh && !visit_slice(child, depth, ordering, total_count, state, nodes, frames, reachable, members, output_header) ->
                                             false,
                                         fresh ->
                                             dfs_slice(
@@ -341,17 +341,17 @@ machine dfs_slice(
                                                 component,
                                                 sizes,
                                                 members,
-                                                out_header,
-                                                out_block,
-                                                out_position,
-                                                out_edges,
+                                                output_header,
+                                                output_block,
+                                                output_position,
+                                                output_edges,
                                                 remaining - 1
                                             ),
                                         _ -> {
-                                            let dest: Node = nodes[child];
-                                            match !ordering && dest.active && dest.discovery < node.low {
+                                            let destination: Node = nodes[child];
+                                            match !ordering && destination.active && destination.discovery < node.low {
                                                 true -> {
-                                                    nodes[id].low = dest.discovery;
+                                                    nodes[id].low = destination.discovery;
                                                 },
                                                 false -> {}
                                             };
@@ -366,10 +366,10 @@ machine dfs_slice(
                                                 component,
                                                 sizes,
                                                 members,
-                                                out_header,
-                                                out_block,
-                                                out_position,
-                                                out_edges,
+                                                output_header,
+                                                output_block,
+                                                output_position,
+                                                output_edges,
                                                 remaining - 1
                                             )
                                         }
@@ -386,7 +386,7 @@ machine dfs_slice(
 }
 
 machine successor_slice(
-    out_edges: @[|cfg|::CfgEdgePair],
+    output_edges: @[|cfg_stackifier|::CfgEdgePair],
     component: @[u64],
     total_count: u64,
     id: u64,
@@ -398,12 +398,12 @@ machine successor_slice(
 {
     let at: u64 = node.start +| index;
     let outcome: u64 = match {
-        at >= out_edges.length -> total_count,
-        !ordering || node.count != 2 -> out_edges[at].dst_node,
-        out_edges.length < 2 || node.start >= out_edges.length - 1 || id >= total_count -> total_count,
+        at >= output_edges.length -> total_count,
+        !ordering || node.count != 2 -> output_edges[at].dst_node,
+        output_edges.length < 2 || node.start >= output_edges.length - 1 || id >= total_count -> total_count,
         _ -> {
-            let left: u64 = out_edges[node.start].dst_node;
-            let right: u64 = out_edges[node.start + 1].dst_node;
+            let left: u64 = output_edges[node.start].dst_node;
+            let right: u64 = output_edges[node.start + 1].dst_node;
             match {
                 left >= total_count || right >= total_count -> total_count,
                 component[id] == component[left] && component[id] != component[right] ->
@@ -411,7 +411,7 @@ machine successor_slice(
                         true -> right,
                         false -> left
                     },
-                _ -> out_edges[at].dst_node
+                _ -> output_edges[at].dst_node
             }
         }
     };
@@ -430,26 +430,26 @@ machine complete_slice(
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @[u64],
-    out_header: @mutable OrderHeader,
-    out_block: @mutable [u64],
-    out_position: @mutable [u64]
+    output_header: @mutable OrderHeader,
+    output_block: @mutable [u64],
+    output_position: @mutable [u64]
 ) -> bool8
     requires total_count <= nodes.length
         && total_count <= frames.length
         && total_count <= component.length
         && total_count <= sizes.length
         && total_count <= members.length
-        && total_count <= out_block.length
-        && total_count <= out_position.length
+        && total_count <= output_block.length
+        && total_count <= output_position.length
 {
-    let count: u64 = out_header.count;
+    let count: u64 = output_header.count;
     let outcome: bool8 = match {
         id >= total_count || depth >= total_count -> false,
         ordering && (count == 0 || count > total_count) -> false,
         ordering -> {
-            out_header.count = count - 1;
-            out_block[count - 1] = id;
-            out_position[id] = count - 1;
+            output_header.count = count - 1;
+            output_block[count - 1] = id;
+            output_position[id] = count - 1;
             true
         },
         node.discovery == node.low && !pop_component_slice(total_count, state, nodes, component, sizes, members, id, total_count) -> false,
@@ -515,35 +515,35 @@ machine pop_component_slice(
 
 machine remap_slice(
     count: u64,
-    out_header: @mutable OrderHeader,
-    out_position: @[u64],
-    out_edges: @mutable [|cfg|::CfgEdgePair],
+    output_header: @mutable OrderHeader,
+    output_position: @[u64],
+    output_edges: @mutable [|cfg_stackifier|::CfgEdgePair],
     live: @[bool8],
     index: u64,
     cursor: u64,
     end: u64
 ) -> bool8
-    requires count <= out_position.length && count <= live.length && index <= end && end <= out_edges.length && cursor <= index
+    requires count <= output_position.length && count <= live.length && index <= end && end <= output_edges.length && cursor <= index
     terminates by end - index
 {
     let outcome: bool8 = match index == end {
         true -> {
-            out_header.edge_count = cursor;
+            output_header.edge_count = cursor;
             true
         },
         false -> {
-            let edge: |cfg|::CfgEdgePair = out_edges[index];
+            let edge: |cfg_stackifier|::CfgEdgePair = output_edges[index];
             let source: u64 = edge.src_node;
             let destination: u64 = edge.dst_node;
             match {
-                cursor >= out_edges.length || source >= count || destination >= count -> false,
-                !live[source] -> remap_slice(count, out_header, out_position, out_edges, live, index + 1, cursor, end),
+                cursor >= output_edges.length || source >= count || destination >= count -> false,
+                !live[source] -> remap_slice(count, output_header, output_position, output_edges, live, index + 1, cursor, end),
                 _ -> {
-                    out_edges[cursor] = |cfg|::CfgEdgePair {
-                        src_node: out_position[source],
-                        dst_node: out_position[destination]
+                    output_edges[cursor] = |cfg_stackifier|::CfgEdgePair {
+                        src_node: output_position[source],
+                        dst_node: output_position[destination]
                     };
-                    remap_slice(count, out_header, out_position, out_edges, live, index + 1, cursor + 1, end)
+                    remap_slice(count, output_header, output_position, output_edges, live, index + 1, cursor + 1, end)
                 }
             }
         }

@@ -652,9 +652,9 @@ impl BoundaryCallingApplication {
 mod tests {
     use super::*;
 
-    fn field_place(param: u64, layout: u64, slots: &[u64]) -> NativePlace {
+    fn field_place(parameter: u64, layout: u64, slots: &[u64]) -> NativePlace {
         NativePlace::Field {
-            parameter: crate::NativeParameterId::new(param).unwrap(),
+            parameter: crate::NativeParameterId::new(parameter).unwrap(),
             layout: LayoutPlanId::new(layout).unwrap(),
             field_path: slots
                 .iter()
@@ -767,9 +767,9 @@ mod tests {
                 alignment: 8,
             },
         );
-        let err = layout
+        let error = layout
             .field_placements(target::TargetProfile::MacosArm64.native_target())
             .expect_err("duplicate inline record identity must be rejected");
-        assert_eq!(err, "callback catalog inline field geometry is invalid");
+        assert_eq!(error, "callback catalog inline field geometry is invalid");
     }
 }

@@ -38,10 +38,10 @@ pub(crate) fn validate(
     scope: &ProofApplicationScope,
     identities: &TerminalIdentityTable,
 ) -> Result<(), CodecError> {
-    let decl_count = scope.declarations.storage_slice().len();
+    let declaration_count = scope.declarations.storage_slice().len();
     let decl_slot = |identity: ProofDeclarationId| -> Option<usize> {
         let position = usize::try_from(identity.0.checked_sub(1)?).ok()?;
-        (position < decl_count).then_some(position)
+        (position < declaration_count).then_some(position)
     };
     let declaration = |identity: ProofDeclarationId| -> Result<usize, CodecError> {
         decl_slot(identity).ok_or(CodecError::MalformedStructuralFoundation(
@@ -144,7 +144,7 @@ pub(crate) fn validate(
             Err(_) => {}
         }
     }
-    let mut decl_flags = vec![0u8; decl_count];
+    let mut declaration_flags = vec![0u8; declaration_count];
     for (_, owner) in scope.pending_evaluation_conditions.iter() {
         if owner.0 != 0 {
             declaration(*owner)?;
@@ -161,10 +161,10 @@ pub(crate) fn validate(
         }
         for member in members {
             let slot = declaration(*member)?;
-            if decl_flags[slot] & FLAG_RECURSIVE_BODY != 0 {
+            if declaration_flags[slot] & FLAG_RECURSIVE_BODY != 0 {
                 return malformed("checked recursive body belongs to competing components");
             }
-            decl_flags[slot] |= FLAG_RECURSIVE_BODY;
+            declaration_flags[slot] |= FLAG_RECURSIVE_BODY;
         }
         let calls = scope.recursive_calls.span(component.calls).ok_or(
             CodecError::MalformedStructuralFoundation("checked recursive component lost its calls"),
@@ -215,10 +215,10 @@ pub(crate) fn validate(
             return malformed("proof scope callable association is absent");
         };
         let slot = declaration(*owner)?;
-        if decl_flags[slot] & FLAG_BOUND_DECL != 0 {
+        if declaration_flags[slot] & FLAG_BOUND_DECL != 0 {
             return malformed("proof scope has an ambiguous emitted callable association");
         }
-        decl_flags[slot] |= FLAG_BOUND_DECL;
+        declaration_flags[slot] |= FLAG_BOUND_DECL;
         callables.push(*callable);
     }
     if !all_distinct_by(&callables, |callable| *callable) {
@@ -228,7 +228,7 @@ pub(crate) fn validate(
     for (_, identity) in plan.symbols.iter() {
         declaration(*identity)?;
     }
-    let mut state_owners = vec![ProofDeclarationId(0); decl_count];
+    let mut state_owners = vec![ProofDeclarationId(0); declaration_count];
     for (_, row) in plan.machines.iter() {
         if let Some(slot) = decl_slot(row.machine) {
             state_owners[slot] = row.machine;
@@ -236,10 +236,10 @@ pub(crate) fn validate(
     }
     for (_, row) in plan.machines.iter() {
         let machine_slot = declaration(row.machine)?;
-        if decl_flags[machine_slot] & FLAG_MACHINE != 0 {
+        if declaration_flags[machine_slot] & FLAG_MACHINE != 0 {
             return malformed("proof scope repeats a machine");
         }
-        decl_flags[machine_slot] |= FLAG_MACHINE;
+        declaration_flags[machine_slot] |= FLAG_MACHINE;
         let states =
             plan.symbols
                 .span(row.states)
@@ -304,10 +304,12 @@ pub(crate) fn validate(
         let Some(slot) = decl_slot(row.machine) else {
             return malformed("proof scope has an unknown or repeated call summary");
         };
-        if decl_flags[slot] & FLAG_MACHINE == 0 || decl_flags[slot] & FLAG_SUMMARY != 0 {
+        if declaration_flags[slot] & FLAG_MACHINE == 0
+            || declaration_flags[slot] & FLAG_SUMMARY != 0
+        {
             return malformed("proof scope has an unknown or repeated call summary");
         }
-        decl_flags[slot] |= FLAG_SUMMARY;
+        declaration_flags[slot] |= FLAG_SUMMARY;
         graph
             .calls
             .span(row.calls)
@@ -359,14 +361,14 @@ pub(crate) fn validate(
             if binding_state[root_slot] != 0 {
                 continue;
             }
-            let root_args = graph.bindings.get(handle).arguments;
-            let start = if root_args.is_empty() {
+            let root_arguments = graph.bindings.get(handle).arguments;
+            let start = if root_arguments.is_empty() {
                 0
             } else {
-                root_args.start().arena_index()
+                root_arguments.start().arena_index()
             };
             binding_state[root_slot] = 1;
-            stack.push((root_slot, start, root_args.count()));
+            stack.push((root_slot, start, root_arguments.count()));
             while let Some((slot, next_index, remaining)) = stack.last_mut() {
                 if *remaining == 0 {
                     binding_state[*slot] = 2;
@@ -381,14 +383,14 @@ pub(crate) fn validate(
                     1 => return malformed("proof scope static binding arguments form a cycle"),
                     2 => continue,
                     _ => {
-                        let child_args = graph.bindings.storage_slice()[child_slot].arguments;
-                        let child_start = if child_args.is_empty() {
+                        let child_arguments = graph.bindings.storage_slice()[child_slot].arguments;
+                        let child_start = if child_arguments.is_empty() {
                             0
                         } else {
-                            child_args.start().arena_index()
+                            child_arguments.start().arena_index()
                         };
                         binding_state[child_slot] = 1;
-                        stack.push((child_slot, child_start, child_args.count()));
+                        stack.push((child_slot, child_start, child_arguments.count()));
                     }
                 }
             }

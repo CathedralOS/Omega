@@ -252,11 +252,11 @@ public machine preserves_range(
                 let receiver: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                 mutable path: |homes|::FieldPath;
                 let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
-                let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+                let integer_type_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
                 let depth: u64 = path.len;
                 match {
                     receiver.status != |err|::CODEC_OK || receiver.value != 1 || status != |err|::CODEC_OK -> RangeOperand::Invalid,
-                    ty.status != |err|::CODEC_OK || reader.offset != bytes.length -> RangeOperand::Invalid,
+                    integer_type_read.status != |err|::CODEC_OK || reader.offset != bytes.length -> RangeOperand::Invalid,
                     depth == 0 || depth > path.segments.length -> RangeOperand::Invalid,
                     _ -> {
                         let indexed: bool8 = path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX;
@@ -272,7 +272,7 @@ public machine preserves_range(
                         let member: |homes|::Member = |homes|::member_in_prefix(locals, place, @path, path.segments[last].value, locals.total);
                         let offset: u64 = member.first +| element;
                         let absolute: u64 = locals.slots[place - 1].first +| offset;
-                        let carrier: |scalar|::ScalarType = |scalar|::admitted_type(ty.value);
+                        let carrier: |scalar|::ScalarType = |scalar|::admitted_type(integer_type_read.value);
                         match {
                             path.segments[last].tag != |paths|::SEG_FIELD || member.id == 0 || element >= member.width -> RangeOperand::Invalid,
                             indexed && (member.storage == 0 || member.nested || member.array_rank != 1 || member.width != member.array_dims[0] as u64) ->
@@ -306,11 +306,11 @@ public machine payload_range(
     clauses: @[u8],
     selected: u64,
     id: u64,
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
     let outcome: |ranges|::ScalarInterval = match selected == 0 {
         true -> |ranges|::ScalarInterval { .. },
-        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, |homes|::direct_field(id), ty)
+        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, |homes|::direct_field(id), scalar_type)
     };
     outcome
 }
@@ -367,9 +367,9 @@ public machine field_range(
     subject: |predicates|::Subject,
     numbered: bool8,
     key: |homes|::FieldKey,
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
-    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(scalar_type);
     mutable fields: [|predicates|::Field; 1];
     fields[0] = |predicates|::Field { key: key, value: full, .. };
     mutable reader: |wire|::WireReader;
@@ -617,18 +617,18 @@ machine atom(
         _ -> {
             let left_slice: @[u8] = @bytes[operands.left..operands.right];
             let right_slice: @[u8] = @bytes[operands.right..];
-            let lhs: |predicates|::Field = |predicates|::evaluate(left_slice, subject, fields);
-            let rhs: |predicates|::Field = |predicates|::evaluate(right_slice, subject, fields);
-            let left: |ranges|::ScalarInterval = lhs.value;
-            let right: |ranges|::ScalarInterval = rhs.value;
-            let same: bool8 = lhs.source != 0 && lhs.source == rhs.source;
+            let field: |predicates|::Field = |predicates|::evaluate(left_slice, subject, fields);
+            let field_2: |predicates|::Field = |predicates|::evaluate(right_slice, subject, fields);
+            let left: |ranges|::ScalarInterval = field.value;
+            let right: |ranges|::ScalarInterval = field_2.value;
+            let same: bool8 = field.source != 0 && field.source == field_2.source;
             match {
                 !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
                 !full.valid ->
                     Fact {
                         proved: |ranges|::satisfy(left, right, same, tag),
                         possible: possible_order(left, right, same, tag),
-                        dependency: |predicates|::dependencies(lhs.dependency, rhs.dependency),
+                        dependency: |predicates|::dependencies(field.dependency, field_2.dependency),
                         bounds: full
                     },
                 single_field(left_slice) && right.lo == right.hi -> Fact {

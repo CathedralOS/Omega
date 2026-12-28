@@ -123,16 +123,16 @@ machine scan_referent_step(
 // Mirrors `Psi::foreign_reference_descriptor`.
 public machine foreign_reference_descriptor(
     types: @[IdRow],
-    types_len: u64,
+    types_length: u64,
     referents: @[StructuralReferentRow],
-    referents_len: u64,
+    referents_length: u64,
     referent_id: u64
 ) -> BoolLookup
-    requires types_len <= types.length
-    requires referents_len <= referents.length
+    requires types_length <= types.length
+    requires referents_length <= referents.length
 {
-    let position: u64 = find_by_identity(types, types_len, referent_id);
-    let outcome: BoolLookup = match position < types_len {
+    let position: u64 = find_by_identity(types, types_length, referent_id);
+    let outcome: BoolLookup = match position < types_length {
         true -> {
             let row: IdRow = types[position];
             BoolLookup {
@@ -140,7 +140,7 @@ public machine foreign_reference_descriptor(
                 value: row.shape_kind == SHAPE_BYTE_SEQUENCE || row.shape_kind == SHAPE_ELEMENT_VIEW
             }
         },
-        false -> scan_referent_step(referents, 0u64, referents_len, referent_id)
+        false -> scan_referent_step(referents, 0u64, referents_length, referent_id)
     };
     outcome
 }

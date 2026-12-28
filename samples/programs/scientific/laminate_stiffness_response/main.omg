@@ -21,7 +21,8 @@ machine main(
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
     transition observed {
         |console|::LineReadResult::LineComplete { count } -> input_count(main, count),
@@ -33,7 +34,8 @@ machine main(
         main: @mutable Main,
         count: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         transition count == 2 && main.input[1] == 10 {
             true -> choose(main),
             false -> bad_input(main)
@@ -44,7 +46,8 @@ machine main(
         main: @mutable Main,
         count: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         transition count == 1 {
             true -> choose(main),
             false -> bad_input(main)
@@ -54,7 +57,8 @@ machine main(
     machine choose(
         main: @mutable Main
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let mode: u8 = main.input[0];
         transition mode >= 48 && mode <= 56 {
             true -> initialize(main, mode),
@@ -66,7 +70,8 @@ machine main(
         main: @mutable Main,
         mode: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |fixtures|::fixture(@mutable main.model, mode);
         transition main.model.count > 0 && main.model.count <= 4 {
             true -> validate(main, mode, 0, 0.0),
@@ -82,12 +87,14 @@ machine main(
     )
         requires layer_index <= 3
         terminates by layer_index -> |nat|::Nat::IncreasingTo(3)
-        crashes? Trap {
+        crashes? Trap
+    {
         let thickness: f64 = main.model.thickness[layer_index];
-        let m2: f64 = main.model.m2[layer_index];
-        let n2: f64 = main.model.n2[layer_index];
-        let mn: f64 = main.model.mn[layer_index];
-        let selected_branch: bool8 = thickness > 0.0 && thickness <= 1.0 && m2 >= 0.0 && n2 >= 0.0 && |model|::absolute(m2 + n2 - 1.0) < 0.000000000001 && |model|::absolute(mn * mn - m2 * n2) < 0.000000000001;
+        let squared_cosine: f64 = main.model.m2[layer_index];
+        let squared_sine: f64 = main.model.n2[layer_index];
+        let cosine_sine_product: f64 = main.model.mn[layer_index];
+        let selected_branch: bool8 = thickness > 0.0 && thickness <= 1.0 && squared_cosine >= 0.0 && squared_sine >= 0.0 && |model|::absolute(squared_cosine + squared_sine - 1.0) < 0.000000000001
+            && |model|::absolute(cosine_sine_product * cosine_sine_product - squared_cosine * squared_sine) < 0.000000000001;
         transition selected_branch {
             true -> validated(main, mode, layer_index, total + thickness),
             false -> bad_model(main)
@@ -102,7 +109,8 @@ machine main(
     )
         requires layer_index <= 3
         terminates by layer_index -> |nat|::Nat::IncreasingTo(3)
-        crashes? Trap {
+        crashes? Trap
+    {
         let next: u64 = layer_index + 1;
         transition next < main.model.count && next <= 3 {
             true -> validate(main, mode, next, total),
@@ -115,7 +123,8 @@ machine main(
         mode: u8,
         total: f64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         main.model.z[0] = 0.0 - total / 2.0;
         transition mode == 53 {
             true -> layers(main, 0, 0.0),
@@ -130,7 +139,8 @@ machine main(
     )
         requires layer_index <= 3
         terminates by layer_index -> |nat|::Nat::IncreasingTo(3)
-        crashes? Trap {
+        crashes? Trap
+    {
         main.model.z[layer_index + 1] = main.model.z[layer_index] + main.model.thickness[layer_index];
         |model|::transform(
             @mutable main.model.stiffness[layer_index],
@@ -149,7 +159,8 @@ machine main(
     machine calculation(
         main: @mutable Main
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |model|::assemble(@mutable main.model);
         |model|::prepare_system(@mutable main.model);
         |solve|::solve(@mutable main.model);
@@ -171,7 +182,8 @@ machine main(
     machine accepted_report(
         main: @mutable Main
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line("LAMINATE micro-units v1");
         transition {
             _ -> stiffness_report(main, 0)
@@ -184,7 +196,8 @@ machine main(
     )
         requires layer_index <= 3
         terminates by layer_index -> |nat|::Nat::IncreasingTo(3)
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line("Q");
         |report|::matrix(@mutable main.reporter, @main.model.stiffness[layer_index]);
         let next: u64 = layer_index + 1;
@@ -197,7 +210,8 @@ machine main(
     machine assembled_report(
         main: @mutable Main
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line("A");
         |report|::matrix(@mutable main.reporter, @main.model.a);
         |console|::Console::write_line("B");
@@ -213,7 +227,8 @@ machine main(
     machine stresses(
         main: @mutable Main
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line("RESPONSE");
         transition {
             _ -> response_report(main, 0)
@@ -226,7 +241,8 @@ machine main(
     )
         requires index <= 5
         terminates by index -> |nat|::Nat::IncreasingTo(5)
-        crashes? Trap {
+        crashes? Trap
+    {
         |report|::number(@mutable main.reporter, main.model.response[index]);
         let next: u64 = index + 1;
         transition next <= 5 {
@@ -241,7 +257,8 @@ machine main(
     )
         requires layer_index <= 3
         terminates by layer_index -> |nat|::Nat::IncreasingTo(3)
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line("STRESS");
         |report|::number(@mutable main.reporter, main.model.stress[layer_index][0]);
         |report|::number(@mutable main.reporter, main.model.stress[layer_index][1]);
@@ -287,7 +304,8 @@ machine entry_start()
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

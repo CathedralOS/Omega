@@ -274,18 +274,18 @@ machine bsearch_emitted_loop(
     let outcome: u64 = match span == 0u64 {
         true -> array.length,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_minus_one && half < array.length - lo {
                 false -> array.length,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let row: EmittedCallRow = array[mid];
+                    let midpoint: u64 = lo + half;
+                    let row: EmittedCallRow = array[midpoint];
                     match row.caller == caller && row.site == site {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match site_key_lt(row.caller, row.site, caller, site) {
-                                true -> bsearch_emitted_loop(array, caller, site, mid + 1u64, span_m1 - half),
+                                true -> bsearch_emitted_loop(array, caller, site, midpoint + 1u64, span_minus_one - half),
                                 false -> bsearch_emitted_loop(array, caller, site, lo, half)
                             }
                     }
@@ -447,15 +447,15 @@ machine match_source_calls_loop(
                 already_sorted: already_sorted
             },
         true -> {
-            let sc: SourceCallRow = source_calls[index];
-            match !sc.is_sealed_private_decl {
+            let source_call_row: SourceCallRow = source_calls[index];
+            match !source_call_row.is_sealed_private_decl {
                 true -> MatchSourceLoopResult {
                         error: CALLBACK_ERR_NOT_SEALED_DECL,
                         count: out_len,
                         already_sorted: already_sorted
                     },
                 false -> {
-                    let epos: u64 = bsearch_emitted_loop(@emitted[0u64..emitted_len], sc.caller, sc.site, 0u64, emitted_len);
+                    let epos: u64 = bsearch_emitted_loop(@emitted[0u64..emitted_len], source_call_row.caller, source_call_row.site, 0u64, emitted_len);
                     match epos < emitted_len {
                         false -> MatchSourceLoopResult {
                                 error: CALLBACK_ERR_NO_EMITTED,
@@ -463,8 +463,8 @@ machine match_source_calls_loop(
                                 already_sorted: already_sorted
                             },
                         true -> {
-                            let em: EmittedCallRow = emitted[epos];
-                            match em.callee_symbol != sc.target_parent_symbol {
+                            let emitted_call_row: EmittedCallRow = emitted[epos];
+                            match emitted_call_row.callee_symbol != source_call_row.target_parent_symbol {
                                 true -> MatchSourceLoopResult {
                                         error: CALLBACK_ERR_WRONG_CALLEE,
                                         count: out_len,
@@ -479,12 +479,17 @@ machine match_source_calls_loop(
                                             },
                                         true -> {
                                             out_sites[out_len] = MatchedSiteRow {
-                                                caller: sc.caller,
-                                                site: sc.site,
-                                                callee: em.callee,
-                                                slot_symbol: sc.slot_symbol
+                                                caller: source_call_row.caller,
+                                                site: source_call_row.site,
+                                                callee: emitted_call_row.callee,
+                                                slot_symbol: source_call_row.slot_symbol
                                             };
-                                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, sc.caller, sc.site));
+                                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(
+                                                prev_caller,
+                                                prev_site,
+                                                source_call_row.caller,
+                                                source_call_row.site
+                                            ));
                                             match_source_calls_loop(
                                                 source_calls,
                                                 emitted,
@@ -494,8 +499,8 @@ machine match_source_calls_loop(
                                                 out_len + 1u64,
                                                 next_sorted,
                                                 true,
-                                                sc.caller,
-                                                sc.site
+                                                source_call_row.caller,
+                                                source_call_row.site
                                             )
                                         }
                                     }
@@ -518,23 +523,23 @@ public machine match_executed_sites(
 ) -> MatchSitesOutcome
     ensures result.site_count <= out_sites.length
 {
-    let ce: CollectEmittedResult = collect_emitted_callbacks_loop(emitted, 0u64, filtered_scratch, 0u64, true, false, 0u64, 0u64);
-    let outcome: MatchSitesOutcome = match ce.overflow {
+    let collect_emitted_result: CollectEmittedResult = collect_emitted_callbacks_loop(emitted, 0u64, filtered_scratch, 0u64, true, false, 0u64, 0u64);
+    let outcome: MatchSitesOutcome = match collect_emitted_result.overflow {
         true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
         false ->
-            match ce.count == 0u64 && source_calls.length == 0u64 {
+            match collect_emitted_result.count == 0u64 && source_calls.length == 0u64 {
                 true -> MatchSitesOutcome { error: CALLBACK_OK, site_count: 0u64 },
                 false -> {
-                    match !ce.already_sorted {
+                    match !collect_emitted_result.already_sorted {
                         true -> {
-                            sort_emitted_heapsort(filtered_scratch, ce.count);
+                            sort_emitted_heapsort(filtered_scratch, collect_emitted_result.count);
                         },
                         false -> {}
                     };
-                    let ms: MatchSourceLoopResult = match_source_calls_loop(
+                    let match_source_loop_result: MatchSourceLoopResult = match_source_calls_loop(
                         source_calls,
                         @filtered_scratch[..],
-                        ce.count,
+                        collect_emitted_result.count,
                         0u64,
                         out_sites,
                         0u64,
@@ -543,21 +548,24 @@ public machine match_executed_sites(
                         0u64,
                         0u64
                     );
-                    match ms.error != CALLBACK_OK {
-                        true -> MatchSitesOutcome { error: ms.error, site_count: 0u64 },
+                    match match_source_loop_result.error != CALLBACK_OK {
+                        true -> MatchSitesOutcome { error: match_source_loop_result.error, site_count: 0u64 },
                         false -> {
-                            match !ms.already_sorted {
+                            match !match_source_loop_result.already_sorted {
                                 true -> {
-                                    sort_sites_heapsort(out_sites, ms.count);
+                                    sort_sites_heapsort(out_sites, match_source_loop_result.count);
                                 },
                                 false -> {}
                             };
-                            match has_dup_site_loop(@out_sites[..], ms.count, 0u64) {
+                            match has_dup_site_loop(@out_sites[..], match_source_loop_result.count, 0u64) {
                                 true -> MatchSitesOutcome { error: CALLBACK_ERR_DUPLICATE_SITE, site_count: 0u64 },
                                 false ->
-                                    match ce.count != ms.count {
+                                    match collect_emitted_result.count != match_source_loop_result.count {
                                         true -> MatchSitesOutcome { error: CALLBACK_ERR_MISSING_SLOT_DECL, site_count: 0u64 },
-                                        false -> MatchSitesOutcome { error: CALLBACK_OK, site_count: ms.count }
+                                        false -> MatchSitesOutcome {
+                                                error: CALLBACK_OK,
+                                                site_count: match_source_loop_result.count
+                                            }
                                     }
                             }
                         }
@@ -903,9 +911,9 @@ machine close_chunk_loop(
                             match step.error != CALLBACK_OK {
                                 true -> CloseReceiptsOutcome { error: step.error, group_count: glen, plan_count: plen },
                                 false -> {
-                                    let next_idx: u64 = step.next_idx;
+                                    let next_index: u64 = step.next_idx;
                                     let next_plen: u64 = step.next_plen;
-                                    match next_plen >= plen && next_idx > index && byte_length - next_idx < byte_length - index {
+                                    match next_plen >= plen && next_index > index && byte_length - next_index < byte_length - index {
                                         false -> CloseReceiptsOutcome {
                                                 error: CALLBACK_ERR_CAPACITY,
                                                 group_count: glen,
@@ -922,7 +930,7 @@ machine close_chunk_loop(
                                             close_chunk_loop(
                                                 sorted,
                                                 byte_length,
-                                                next_idx,
+                                                next_index,
                                                 expected_layout,
                                                 expected_semantic,
                                                 out_groups,

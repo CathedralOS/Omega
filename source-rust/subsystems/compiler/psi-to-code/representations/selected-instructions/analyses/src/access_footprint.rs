@@ -520,11 +520,11 @@ pub fn analyze_loop_access_footprints(
 
     // Resolve each latch-carried induction variable (`parameter <- step(parameter)`).
     for &(latch_argument, header_parameter) in &latch_bindings {
-        let param_slot = header_parameter.0 as usize;
-        if param_slot >= vreg_table_len || preheader_ambiguous[param_slot] {
+        let parameter_slot = header_parameter.0 as usize;
+        if parameter_slot >= vreg_table_len || preheader_ambiguous[parameter_slot] {
             continue;
         }
-        let init_value = match preheader_init[param_slot] {
+        let init_value = match preheader_init[parameter_slot] {
             Some(init_reg) => values
                 .get(init_reg.0 as usize)
                 .copied()
@@ -539,7 +539,7 @@ pub fn analyze_loop_access_footprints(
             &values,
             &loop_defined,
         ) {
-            values[param_slot] = match (init_value, step) {
+            values[parameter_slot] = match (init_value, step) {
                 (TrackedValue::Constant(base), InductionStep::Constant(delta)) => {
                     TrackedValue::ScalarAffine {
                         base,
@@ -1209,8 +1209,9 @@ fn resolve_memory_footprint(
             base_use_index,
             byte_offset,
         } => {
-            let base_reg = *uses.get(base_use_index)?;
-            let TrackedValue::Pointer { root, displacement } = read_value(values, base_reg) else {
+            let base_register = *uses.get(base_use_index)?;
+            let TrackedValue::Pointer { root, displacement } = read_value(values, base_register)
+            else {
                 return None;
             };
             let adjusted = displacement.offset_by(byte_offset)?;
@@ -1229,9 +1230,9 @@ fn resolve_memory_footprint(
             scale,
             byte_offset,
         } => {
-            let base_reg = *uses.get(base_use_index)?;
-            let index_reg = *uses.get(index_use_index)?;
-            let base_tracked = match read_value(values, base_reg) {
+            let base_register = *uses.get(base_use_index)?;
+            let index_register = *uses.get(index_use_index)?;
+            let base_tracked = match read_value(values, base_register) {
                 TrackedValue::Pointer { root, displacement } => {
                     TrackedValue::Pointer { root, displacement }
                 }
@@ -1246,7 +1247,7 @@ fn resolve_memory_footprint(
                     }
                 }
             };
-            let scaled_index = scale_tracked(read_value(values, index_reg), scale);
+            let scaled_index = scale_tracked(read_value(values, index_register), scale);
             let combined = add_tracked_values(base_tracked, scaled_index);
             let TrackedValue::Pointer { root, displacement } =
                 add_constant_to_tracked(combined, byte_offset)
@@ -1579,7 +1580,7 @@ mod tests {
         // v0: dst param (place 1), v1: src param (place 2)
         // v2: dst_ptr (loop header param), v3: src_ptr (loop header param)
         // v4: loaded vector, v5: dst_ptr_next = dst_ptr + 16, v6: src_ptr_next = src_ptr + 16
-        let vregs = vec![
+        let virtual_registers = vec![
             VirtualRegister {
                 id: VirtualRegisterId(0),
                 scalar_type: u64_scalar(),
@@ -1685,7 +1686,7 @@ mod tests {
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: block_id(0),
             blocks: SelectedBlocks::from(vec![

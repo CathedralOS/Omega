@@ -35,8 +35,8 @@ fn request(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs = resolve_registers(physical, operands)?;
-    let &[reg] = regs.as_slice() else {
+    let registers = resolve_registers(physical, operands)?;
+    let &[reg] = registers.as_slice() else {
         return Err(Error::EncodedFormMismatch);
     };
     let disp = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
@@ -63,7 +63,7 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
+    let (register, disp) = request(target, physical, kind, alternative, operands, displacement)?;
     let kernel = crate::hosted_kernel::hosted_kernel(target).ok_or(Error::EncodedFormMismatch)?;
     let disp_bytes = disp.to_le_bytes();
     let write_bytes = kernel.write.to_le_bytes();
@@ -72,9 +72,9 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
     // while all targets require `rax > 0` (`test rax, rax; jg +2; ud2`).
     let mut bytes = Vec::with_capacity(if kernel.carry_reports_failure { 42 } else { 40 });
     bytes.extend_from_slice(&[
-        0x40 | ((reg >> 3) << 2),
+        0x40 | ((register >> 3) << 2),
         0x88,
-        0x84 | ((reg & 7) << 3),
+        0x84 | ((register & 7) << 3),
         0x24,
         disp_bytes[0],
         disp_bytes[1],
@@ -122,9 +122,9 @@ pub fn validate_x86_64_selected_hosted_write_byte_form(
     displacement: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
+    let (register, disp) = request(target, physical, kind, alternative, operands, displacement)?;
     if target_x86_64::inspection::decode_hosted_write_byte_register(target, bytes)
-        != Some((reg, disp as u32))
+        != Some((register, disp as u32))
     {
         return Err(Error::EncodedFormMismatch);
     }

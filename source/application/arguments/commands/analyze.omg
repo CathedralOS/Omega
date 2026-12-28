@@ -46,14 +46,14 @@ machine set_flag(
 }
 
 machine take_index(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     kind: |cursor|::ValueKind,
     slot: @mutable u64
 ) -> Step
     reaches |process|::ProcessArguments
 {
-    let outcome: Step = match |cursor|::option_value(args, scratch, kind, $slot != 0) {
+    let outcome: Step = match |cursor|::option_value(arguments, scratch, kind, $slot != 0) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             Step::Next
@@ -65,7 +65,7 @@ machine take_index(
 }
 
 machine take_number(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     present: @mutable bool8,
     slot: @mutable u64,
@@ -73,7 +73,7 @@ machine take_number(
 ) -> Step
     reaches |process|::ProcessArguments
 {
-    let outcome: Step = match |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, $present) {
+    let outcome: Step = match |cursor|::option_value(arguments, scratch, |cursor|::ValueKind::Number, $present) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             $present = true;
@@ -87,7 +87,7 @@ machine take_number(
 }
 
 machine take_threshold(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     present: @mutable bool8,
     slot: @mutable u32
@@ -95,7 +95,7 @@ machine take_threshold(
     reaches |process|::ProcessArguments
 {
     mutable value: u64;
-    let outcome: Step = match take_number(args, scratch, present, @mutable value, |request|::AnalyzeUsageReason::InvalidNumber) {
+    let outcome: Step = match take_number(arguments, scratch, present, @mutable value, |request|::AnalyzeUsageReason::InvalidNumber) {
         Step::Next -> {
             match value <= 4294967295u64 {
                 false -> Step::Refused { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -111,13 +111,13 @@ machine take_threshold(
 }
 
 machine take_finding(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     slot: @mutable u64
 ) -> Step
     reaches |process|::ProcessArguments
 {
-    let outcome: Step = match |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, false) {
+    let outcome: Step = match |cursor|::option_value(arguments, scratch, |cursor|::ValueKind::Number, false) {
         |cursor|::OptionValue::Ready { value } -> {
             match value == 0 {
                 true -> Step::Refused { reason: |request|::AnalyzeUsageReason::FindingStartsAtOne },
@@ -135,7 +135,7 @@ machine take_finding(
 }
 
 machine take_view(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     result: @mutable |request|::AnalyzeRequest,
     view: u8
@@ -149,7 +149,7 @@ machine take_view(
             result.view_kind = view;
             match view == |request|::ANALYZE_VIEW_FINDING {
                 false -> Step::Next,
-                true -> take_finding(args, scratch, @mutable result.finding_number)
+                true -> take_finding(arguments, scratch, @mutable result.finding_number)
             }
         }
     };
@@ -157,42 +157,54 @@ machine take_view(
 }
 
 machine take_argument(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     token: @[u8],
     scratch: @mutable [u8],
     state: @mutable AnalyzeParseState
 ) -> Step
-    requires args.index > 0
+    requires arguments.index > 0
     reaches |process|::ProcessArguments
 {
     let outcome: Step = match {
         |tokens|::bytes_equal(token, "--help") -> Step::Help,
-        |tokens|::bytes_equal(token, "--artifact") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.artifact_arg_index),
-        |tokens|::bytes_equal(token, "--wire") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.wire_arg_index),
-        |tokens|::bytes_equal(token, "--target") -> take_index(args, scratch, |cursor|::ValueKind::Text, @mutable state.result.target_arg_index),
+        |tokens|::bytes_equal(token, "--artifact") -> take_index(arguments, scratch, |cursor|::ValueKind::Path, @mutable state.result.artifact_arg_index),
+        |tokens|::bytes_equal(token, "--wire") -> take_index(arguments, scratch, |cursor|::ValueKind::Path, @mutable state.result.wire_arg_index),
+        |tokens|::bytes_equal(token, "--target") -> take_index(arguments, scratch, |cursor|::ValueKind::Text, @mutable state.result.target_arg_index),
         |tokens|::bytes_equal(token, "--max-psi-input-bytes") ->
-            take_number(args, scratch, @mutable state.result.has_max_bytes, @mutable state.result.max_bytes, |request|::AnalyzeUsageReason::InvalidMaxBytes),
+            take_number(
+                arguments,
+                scratch,
+                @mutable state.result.has_max_bytes,
+                @mutable state.result.max_bytes,
+                |request|::AnalyzeUsageReason::InvalidMaxBytes
+            ),
         |tokens|::bytes_equal(token, "--timings") -> set_flag(@mutable state.result.timings),
         |tokens|::bytes_equal(token, "--all") -> set_flag(@mutable state.all),
         |tokens|::bytes_equal(token, "--padding") -> set_flag(@mutable state.result.padding),
         |tokens|::bytes_equal(token, "--sparse-access") -> set_flag(@mutable state.result.sparse),
         |tokens|::bytes_equal(token, "--allocations") -> set_flag(@mutable state.result.allocations),
-        |tokens|::bytes_equal(token, "--min-padding") -> take_threshold(args, scratch, @mutable state.has_min_padding, @mutable state.result.min_padding),
+        |tokens|::bytes_equal(token, "--min-padding") -> take_threshold(arguments, scratch, @mutable state.has_min_padding, @mutable state.result.min_padding),
         |tokens|::bytes_equal(token, "--min-padding-percent") ->
-            take_threshold(args, scratch, @mutable state.has_min_padding_percent, @mutable state.result.min_padding_percent),
+            take_threshold(arguments, scratch, @mutable state.has_min_padding_percent, @mutable state.result.min_padding_percent),
         |tokens|::bytes_equal(token, "--min-element-size") ->
-            take_threshold(args, scratch, @mutable state.has_min_element_size, @mutable state.result.min_element_size),
+            take_threshold(arguments, scratch, @mutable state.has_min_element_size, @mutable state.result.min_element_size),
         |tokens|::bytes_equal(token, "--max-access-percent") ->
-            take_threshold(args, scratch, @mutable state.has_max_access_percent, @mutable state.result.max_access_percent),
+            take_threshold(arguments, scratch, @mutable state.has_max_access_percent, @mutable state.result.max_access_percent),
         |tokens|::bytes_equal(token, "--min-allocation") ->
-            take_number(args, scratch, @mutable state.has_min_allocation, @mutable state.result.min_allocation, |request|::AnalyzeUsageReason::InvalidNumber),
-        |tokens|::bytes_equal(token, "--summary") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_SUMMARY),
-        |tokens|::bytes_equal(token, "--details") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_DETAILS),
-        |tokens|::bytes_equal(token, "--finding") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_FINDING),
+            take_number(
+                arguments,
+                scratch,
+                @mutable state.has_min_allocation,
+                @mutable state.result.min_allocation,
+                |request|::AnalyzeUsageReason::InvalidNumber
+            ),
+        |tokens|::bytes_equal(token, "--summary") -> take_view(arguments, scratch, @mutable state.result, |request|::ANALYZE_VIEW_SUMMARY),
+        |tokens|::bytes_equal(token, "--details") -> take_view(arguments, scratch, @mutable state.result, |request|::ANALYZE_VIEW_DETAILS),
+        |tokens|::bytes_equal(token, "--finding") -> take_view(arguments, scratch, @mutable state.result, |request|::ANALYZE_VIEW_FINDING),
         token.length > 0 && token[0] == 45 -> Step::UnknownOption,
         state.result.root_arg_index != 0 -> option_error(|request|::OptionIssue::UnexpectedPositional),
         _ -> {
-            state.result.root_arg_index = args.index - 1;
+            state.result.root_arg_index = arguments.index - 1;
             Step::Next
         }
     };
@@ -241,7 +253,7 @@ machine finish(
 }
 
 machine parse_arguments(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     scratch: @mutable [u8],
     state: @mutable AnalyzeParseState
@@ -249,14 +261,14 @@ machine parse_arguments(
     reaches |process|::ProcessArguments
     terminates?
 {
-    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
-        |argv|::ArgumentRead::End -> finish(@mutable state.result, state.all, args.verbose),
+    let outcome: |request|::Invocation = match |cursor|::next_argument(arguments, output, false) {
+        |argv|::ArgumentRead::End -> finish(@mutable state.result, state.all, arguments.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            match length <= output.length && args.index > 0 {
+            match length <= output.length && arguments.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    match take_argument(args, @output[..length], scratch, state) {
-                        Step::Next -> parse_arguments(args, output, scratch, state),
+                    match take_argument(arguments, @output[..length], scratch, state) {
+                        Step::Next -> parse_arguments(arguments, output, scratch, state),
                         Step::Refused { reason } -> |request|::Invocation::AnalyzeUsage { reason: reason, length: length },
                         Step::Help -> |request|::Invocation::AnalyzeHelp,
                         Step::UnknownOption -> |request|::Invocation::UnknownOption { command: |request|::OptionCommand::Analyze, length: length },

@@ -41,27 +41,27 @@ pub(super) fn compact_body(body: &mut Vec<Instruction>, local_count: usize) {
 
 pub(super) fn optimize_function_locals(
     body: &mut Vec<Instruction>,
-    param_count: usize,
+    parameter_count: usize,
     locals: &mut Vec<ValType>,
 ) {
-    let total_locals = param_count + locals.len();
+    let total_locals = parameter_count + locals.len();
     if body.is_empty() || total_locals == 0 {
         return;
     }
 
     for _ in 0..2 {
         let mut changed = false;
-        changed |= propagate_constant_locals(body, param_count, total_locals);
+        changed |= propagate_constant_locals(body, parameter_count, total_locals);
         changed |= fold_constant_casts_and_comparisons(body);
         let len_before = body.len();
         compact_body(body, total_locals);
         changed |= body.len() != len_before;
-        changed |= eliminate_dead_local_writes(body, param_count, total_locals);
+        changed |= eliminate_dead_local_writes(body, parameter_count, total_locals);
         if !changed {
             break;
         }
     }
-    compact_live_locals(body, param_count, locals);
+    compact_live_locals(body, parameter_count, locals);
 }
 
 #[derive(Clone, Copy)]
@@ -102,7 +102,7 @@ fn as_scalar_const(instruction: &Instruction) -> Option<ScalarConst> {
 /// structured control tree, then removes the dead initializer pair.
 fn propagate_constant_locals(
     body: &mut Vec<Instruction>,
-    param_count: usize,
+    parameter_count: usize,
     total_locals: usize,
 ) -> bool {
     let mut write_count = vec![0u32; total_locals];
@@ -134,7 +134,7 @@ fn propagate_constant_locals(
             }
         } else if let Instruction::LocalSet(local) = body[index] {
             let local_index = local as usize;
-            if local_index >= param_count && local_index < total_locals {
+            if local_index >= parameter_count && local_index < total_locals {
                 write_count[local_index] = write_count[local_index].saturating_add(1);
                 if write_count[local_index] == 1 && index > 0 {
                     if let Some(constant) = as_scalar_const(&body[index - 1]) {
@@ -148,13 +148,13 @@ fn propagate_constant_locals(
             }
         } else if let Instruction::LocalTee(local) = body[index] {
             let local_index = local as usize;
-            if local_index >= param_count && local_index < total_locals {
+            if local_index >= parameter_count && local_index < total_locals {
                 write_count[local_index] = write_count[local_index].saturating_add(2);
                 const_value[local_index] = None;
             }
         } else if let Instruction::LocalGet(local) = body[index] {
             let local_index = local as usize;
-            if local_index >= param_count && local_index < total_locals {
+            if local_index >= parameter_count && local_index < total_locals {
                 let def_scope = write_scope_id[local_index];
                 // Safe iff written before this read AND the defining lexical scope
                 // is still active on `scope_stack` (strictly dominates this read).
@@ -167,7 +167,7 @@ fn propagate_constant_locals(
 
     let mut propagatable = vec![false; total_locals];
     let mut any_propagatable = false;
-    for local_index in param_count..total_locals {
+    for local_index in parameter_count..total_locals {
         if write_count[local_index] == 1
             && const_value[local_index].is_some()
             && read_safe[local_index]
@@ -181,7 +181,7 @@ fn propagate_constant_locals(
     }
 
     let mut dead_positions = vec![false; body.len()];
-    for local_index in param_count..total_locals {
+    for local_index in parameter_count..total_locals {
         if propagatable[local_index] {
             let pos = write_position[local_index];
             dead_positions[pos - 1] = true;
@@ -273,7 +273,7 @@ fn fold_constant_casts_and_comparisons(body: &mut Vec<Instruction>) -> bool {
 
 fn eliminate_dead_local_writes(
     body: &mut Vec<Instruction>,
-    param_count: usize,
+    parameter_count: usize,
     total_locals: usize,
 ) -> bool {
     let mut read_count = vec![0u32; total_locals];
@@ -290,7 +290,7 @@ fn eliminate_dead_local_writes(
     let mut changed = false;
     for read in 0..body.len() {
         if let Instruction::LocalTee(local) = body[read]
-            && (local as usize) >= param_count
+            && (local as usize) >= parameter_count
             && (local as usize) < total_locals
             && read_count[local as usize] == 0
         {
@@ -299,7 +299,7 @@ fn eliminate_dead_local_writes(
             continue;
         }
         if let Instruction::LocalSet(local) = body[read]
-            && (local as usize) >= param_count
+            && (local as usize) >= parameter_count
             && (local as usize) < total_locals
             && read_count[local as usize] == 0
         {
@@ -328,8 +328,12 @@ fn eliminate_dead_local_writes(
     changed
 }
 
-fn compact_live_locals(body: &mut [Instruction], param_count: usize, locals: &mut Vec<ValType>) {
-    let total_locals = param_count + locals.len();
+fn compact_live_locals(
+    body: &mut [Instruction],
+    parameter_count: usize,
+    locals: &mut Vec<ValType>,
+) {
+    let total_locals = parameter_count + locals.len();
     let mut used = vec![false; total_locals];
     for instruction in body.iter() {
         if let Instruction::LocalGet(local)
@@ -344,15 +348,15 @@ fn compact_live_locals(body: &mut [Instruction], param_count: usize, locals: &mu
     }
 
     let mut remap = vec![u32::MAX; total_locals];
-    for (index, slot) in remap.iter_mut().enumerate().take(param_count) {
+    for (index, slot) in remap.iter_mut().enumerate().take(parameter_count) {
         *slot = index as u32;
     }
     let mut new_locals = Vec::with_capacity(locals.len());
-    for old_index in param_count..total_locals {
+    for old_index in parameter_count..total_locals {
         if used[old_index] {
-            let new_index = (param_count + new_locals.len()) as u32;
+            let new_index = (parameter_count + new_locals.len()) as u32;
             remap[old_index] = new_index;
-            new_locals.push(locals[old_index - param_count]);
+            new_locals.push(locals[old_index - parameter_count]);
         }
     }
     if new_locals.len() == locals.len() {

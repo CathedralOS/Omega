@@ -359,7 +359,7 @@ impl Scope<'_, '_> {
         index: usize,
         root: Root,
         path: Vec<Segment>,
-        ty: semantic_vocabulary::IntegerType,
+        value_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, BindingError> {
         let selected =
             terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
@@ -392,7 +392,7 @@ impl Scope<'_, '_> {
         };
         self.observe(
             Observation::Extent(version, index, path),
-            ScalarType::Integer(ty),
+            ScalarType::Integer(value_type),
         )
     }
 
@@ -650,8 +650,8 @@ impl Scope<'_, '_> {
         else {
             return Ok(integer);
         };
-        let width_ty = ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder());
-        let ScalarTerm::Value { id, .. } = self.value(parameter.value, width_ty)? else {
+        let width_type = ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder());
+        let ScalarTerm::Value { id, .. } = self.value(parameter.value, width_type)? else {
             return Err(BindingError::Malformed(
                 "contract width parameter is not a scalar input",
             ));
@@ -663,8 +663,11 @@ impl Scope<'_, '_> {
         ))
     }
 
-    pub(super) fn remap_scalar_type(&mut self, ty: ScalarType) -> Result<ScalarType, BindingError> {
-        match ty {
+    pub(super) fn remap_scalar_type(
+        &mut self,
+        value_type: ScalarType,
+    ) -> Result<ScalarType, BindingError> {
+        match value_type {
             ScalarType::Integer(integer) => {
                 Ok(ScalarType::Integer(self.remap_integer_type(integer)?))
             }

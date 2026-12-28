@@ -3,13 +3,13 @@
 // BLAKE3 identity (`RegisterReservationProfileIdentity`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/reservation_profiles.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/features/aarch64_features.omg as af;
-use register_vocabulary.omg as rv;
-use register_model.omg as rm;
-use identities.omg as id;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
+use {backend_target}/features/aarch64_features.omg;
+use register_vocabulary.omg;
+use register_model.omg;
+use identities.omg;
 
 // ReservationReason tags (0..=8).
 public const RES_REASON_ARCHITECTURAL: u8 = 0u8;
@@ -39,18 +39,18 @@ public data ReservationProfileResult [copy] {
 
 machine fail_res(
     failure: u8,
-    bad_idx: u64
+    bad_index: u64
 ) -> ReservationProfileResult {
     ReservationProfileResult {
         error: failure,
-        bad_overlay_index: bad_idx,
+        bad_overlay_index: bad_index,
         reserved_count: 0u64,
-        identity: |af|::digest32_zero()
+        identity: |aarch64_features|::digest32_zero()
     }
 }
 
 machine active_overlays_strictly_sorted(
-    overlays: @[|rv|::SliceRange],
+    overlays: @[|register_vocabulary|::SliceRange],
     pool: @[u8]
 ) -> bool8 {
     let outcome: bool8 = match overlays.length == 0u64 {
@@ -65,7 +65,7 @@ machine active_overlays_strictly_sorted(
     outcome
 
     machine walk(
-        overlays: @[|rv|::SliceRange],
+        overlays: @[|register_vocabulary|::SliceRange],
         pool: @[u8],
         overlay_index: u64
     ) -> bool8
@@ -74,13 +74,13 @@ machine active_overlays_strictly_sorted(
     {
         let outcome: bool8 = match overlay_index < overlays.length - 1u64 {
             true -> {
-                let left: |rv|::SliceRange = overlays[overlay_index];
-                let right: |rv|::SliceRange = overlays[overlay_index + 1u64];
+                let left: |register_vocabulary|::SliceRange = overlays[overlay_index];
+                let right: |register_vocabulary|::SliceRange = overlays[overlay_index + 1u64];
                 match left.start <= left.end && left.end <= pool.length {
                     true -> {
                         match right.start <= right.end && right.end <= pool.length {
                             true -> {
-                                let cmp: i8 = |rv|::bytes_cmp(pool[left.start..left.end], pool[right.start..right.end]);
+                                let cmp: i8 = |register_vocabulary|::bytes_cmp(pool[left.start..left.end], pool[right.start..right.end]);
                                 match cmp < 0i8 {
                                     true -> walk(overlays, pool, overlay_index + 1u64),
                                     false -> false
@@ -100,7 +100,7 @@ machine active_overlays_strictly_sorted(
 
 machine find_reservation_by_name(
     name: @[u8],
-    reservations: @[|rm|::RegisterReservationOverlay],
+    reservations: @[|register_model|::RegisterReservationOverlay],
     model_name_pool: @[u8],
     reservation_index: u64
 ) -> u64
@@ -109,10 +109,10 @@ machine find_reservation_by_name(
 {
     let outcome: u64 = match reservation_index < reservations.length {
         true -> {
-            let range_value: |rv|::SliceRange = reservations[reservation_index].name;
+            let range_value: |register_vocabulary|::SliceRange = reservations[reservation_index].name;
             match range_value.start <= range_value.end && range_value.end <= model_name_pool.length {
                 true -> {
-                    match |rv|::bytes_eq(name, model_name_pool[range_value.start..range_value.end]) {
+                    match |register_vocabulary|::bytes_eq(name, model_name_pool[range_value.start..range_value.end]) {
                         true -> reservation_index,
                         false -> find_reservation_by_name(name, reservations, model_name_pool, reservation_index + 1u64)
                     }
@@ -132,47 +132,47 @@ data AppendU16Result [copy] {
 
 machine append_u16_slice(
     destination: @mutable [u16],
-    dst_len: u64,
+    destination_length: u64,
     source: @[u16],
     element_index: u64
 ) -> AppendU16Result
-    requires dst_len <= destination.length && element_index <= source.length
+    requires destination_length <= destination.length && element_index <= source.length
     ensures !result.ok || result.next_len <= destination.length
     terminates by source.length - element_index
 {
     let outcome: AppendU16Result = match element_index < source.length {
         true -> {
-            match dst_len < destination.length {
+            match destination_length < destination.length {
                 true -> {
-                    destination[dst_len] = source[element_index];
-                    append_u16_slice(destination, dst_len + 1u64, source, element_index + 1u64)
+                    destination[destination_length] = source[element_index];
+                    append_u16_slice(destination, destination_length + 1u64, source, element_index + 1u64)
                 },
-                false -> AppendU16Result { ok: false, next_len: dst_len }
+                false -> AppendU16Result { ok: false, next_len: destination_length }
             }
         },
-        false -> AppendU16Result { ok: true, next_len: dst_len }
+        false -> AppendU16Result { ok: true, next_len: destination_length }
     };
     outcome
 }
 
 public machine validate_register_reservation_profile(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     reserved_out: @mutable [u16],
     profile_name: @[u8],
-    active_overlays: @[|rv|::SliceRange],
+    active_overlays: @[|register_vocabulary|::SliceRange],
     active_name_pool: @[u8],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     model_architecture: u8,
     physical_identity: @[u8; 32],
-    model_reservations: @[|rm|::RegisterReservationOverlay],
+    model_reservations: @[|register_model|::RegisterReservationOverlay],
     model_name_pool: @[u8],
     model_unit_pool: @[u16]
 ) -> ReservationProfileResult {
     let outcome: ReservationProfileResult = match profile_name.length == 0u64 {
         true -> fail_res(RES_PROF_ERR_EMPTY_NAME, 0u64),
         false -> {
-            match target.architecture > |tp|::ARCH_RISCV64 || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
+            match target.architecture > |target_profile|::ARCH_RISCV64 || target.object_format > |target_profile|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
                 true -> fail_res(RES_PROF_ERR_TARGET_ARCH_MISMATCH, 0u64),
                 false -> {
                     match !active_overlays_strictly_sorted(active_overlays, active_name_pool) {
@@ -201,29 +201,30 @@ public machine validate_register_reservation_profile(
     outcome
 
     machine collect_units(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         scratch: @mutable [u8],
-        reserved_out: @mutable [u16],
-        out_len: u64,
+        reserved_output: @mutable [u16],
+        output_length: u64,
         profile_name: @[u8],
-        active_overlays: @[|rv|::SliceRange],
+        active_overlays: @[|register_vocabulary|::SliceRange],
         active_name_pool: @[u8],
-        target: |tp|::NativeTarget,
+        target: |target_profile|::NativeTarget,
         physical_identity: @[u8; 32],
-        model_reservations: @[|rm|::RegisterReservationOverlay],
+        model_reservations: @[|register_model|::RegisterReservationOverlay],
         model_name_pool: @[u8],
         model_unit_pool: @[u16],
         overlay_index: u64
     ) -> ReservationProfileResult
-        requires out_len <= reserved_out.length && overlay_index <= active_overlays.length
+        requires output_length <= reserved_output.length && overlay_index <= active_overlays.length
         terminates by active_overlays.length - overlay_index
     {
         let outcome: ReservationProfileResult = match overlay_index < active_overlays.length {
-            false -> finalize(enc, scratch, reserved_out, out_len, profile_name, active_overlays, active_name_pool, target, physical_identity),
+            false ->
+                finalize(digest_encoder, scratch, reserved_output, output_length, profile_name, active_overlays, active_name_pool, target, physical_identity),
             true -> {
                 let step: AppendU16Result = append_overlay_units(
-                    reserved_out,
-                    out_len,
+                    reserved_output,
+                    output_length,
                     active_overlays[overlay_index],
                     active_name_pool,
                     model_reservations,
@@ -233,9 +234,9 @@ public machine validate_register_reservation_profile(
                 match {
                     step.ok ->
                         collect_units(
-                            enc,
+                            digest_encoder,
                             scratch,
-                            reserved_out,
+                            reserved_output,
                             step.next_len,
                             profile_name,
                             active_overlays,
@@ -256,16 +257,16 @@ public machine validate_register_reservation_profile(
     }
 
     machine append_overlay_units(
-        reserved_out: @mutable [u16],
-        out_len: u64,
-        nr: |rv|::SliceRange,
+        reserved_output: @mutable [u16],
+        output_length: u64,
+        nr: |register_vocabulary|::SliceRange,
         active_name_pool: @[u8],
-        model_reservations: @[|rm|::RegisterReservationOverlay],
+        model_reservations: @[|register_model|::RegisterReservationOverlay],
         model_name_pool: @[u8],
         model_unit_pool: @[u16]
     ) -> AppendU16Result
-        requires out_len <= reserved_out.length
-        ensures !result.ok || result.next_len <= reserved_out.length
+        requires output_length <= reserved_output.length
+        ensures !result.ok || result.next_len <= reserved_output.length
     {
         let outcome: AppendU16Result = match {
             nr.start > nr.end || nr.end > active_name_pool.length -> AppendU16Result { ok: false, next_len: 0u64 },
@@ -275,11 +276,11 @@ public machine validate_register_reservation_profile(
                 match {
                     found >= model_reservations.length -> AppendU16Result { ok: false, next_len: 0u64 },
                     _ -> {
-                        let ur: |rv|::SliceRange = model_reservations[found].units;
+                        let ur: |register_vocabulary|::SliceRange = model_reservations[found].units;
                         match {
                             ur.start > ur.end || ur.end > model_unit_pool.length -> AppendU16Result { ok: false, next_len: 1u64 },
                             _ -> {
-                                let app: AppendU16Result = append_u16_slice(reserved_out, out_len, model_unit_pool[ur.start..ur.end], 0u64);
+                                let app: AppendU16Result = append_u16_slice(reserved_output, output_length, model_unit_pool[ur.start..ur.end], 0u64);
                                 match app.ok {
                                     true -> app,
                                     false -> AppendU16Result { ok: false, next_len: 1u64 }
@@ -294,46 +295,46 @@ public machine validate_register_reservation_profile(
     }
 
     machine finalize(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         scratch: @mutable [u8],
-        reserved_out: @mutable [u16],
-        raw_len: u64,
+        reserved_output: @mutable [u16],
+        raw_length: u64,
         profile_name: @[u8],
-        active_overlays: @[|rv|::SliceRange],
+        active_overlays: @[|register_vocabulary|::SliceRange],
         active_name_pool: @[u8],
-        target: |tp|::NativeTarget,
+        target: |target_profile|::NativeTarget,
         physical_identity: @[u8; 32]
     ) -> ReservationProfileResult
-        requires raw_len <= reserved_out.length
+        requires raw_length <= reserved_output.length
     {
-        let dedup_len: u64 = |rv|::sort_dedup_u16(reserved_out, raw_len);
-        let w0: |cb|::WriteResult = |id|::encode_native_target(scratch, 0u64, target);
-        let w1: |cb|::WriteResult = match w0.ok {
-            true -> |cb|::write_bytes(scratch, w0.next_pos, @physical_identity[..]),
-            false -> w0
+        let dedup_length: u64 = |register_vocabulary|::sort_dedup_u16(reserved_output, raw_length);
+        let field_write_0: |codec_bytes|::WriteResult = |identities|::encode_native_target(scratch, 0u64, target);
+        let field_write_1: |codec_bytes|::WriteResult = match field_write_0.ok {
+            true -> |codec_bytes|::write_bytes(scratch, field_write_0.next_pos, @physical_identity[..]),
+            false -> field_write_0
         };
-        let w2: |cb|::WriteResult = match w1.ok {
-            true -> |id|::encode_string(scratch, w1.next_pos, profile_name),
-            false -> w1
+        let field_write_2: |codec_bytes|::WriteResult = match field_write_1.ok {
+            true -> |identities|::encode_string(scratch, field_write_1.next_pos, profile_name),
+            false -> field_write_1
         };
-        let w3: |cb|::WriteResult = match w2.ok {
-            true -> |cb|::write_u64(scratch, w2.next_pos, active_overlays.length),
-            false -> w2
+        let field_write_3: |codec_bytes|::WriteResult = match field_write_2.ok {
+            true -> |codec_bytes|::write_u64(scratch, field_write_2.next_pos, active_overlays.length),
+            false -> field_write_2
         };
-        let w4: |cb|::WriteResult = encode_overlay_names(scratch, w3, active_overlays, active_name_pool, 0u64);
-        let w5: |cb|::WriteResult = match w4.ok {
-            true -> |id|::encode_u16_list(scratch, w4.next_pos, @reserved_out[0u64..dedup_len]),
-            false -> w4
+        let field_write_4: |codec_bytes|::WriteResult = encode_overlay_names(scratch, field_write_3, active_overlays, active_name_pool, 0u64);
+        let field_write_5: |codec_bytes|::WriteResult = match field_write_4.ok {
+            true -> |identities|::encode_u16_list(scratch, field_write_4.next_pos, @reserved_output[0u64..dedup_length]),
+            false -> field_write_4
         };
-        let outcome: ReservationProfileResult = match !w5.ok || w5.next_pos > scratch.length {
+        let outcome: ReservationProfileResult = match !field_write_5.ok || field_write_5.next_pos > scratch.length {
             true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
             false -> {
                 let domain: [u8; 47] = "omega.register-reservation-profile-identity.v1\0";
-                let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+                let dig: [u8; 32] = |identities|::domain_digest(digest_encoder, @domain[..], @scratch[0u64..field_write_5.next_pos]);
                 ReservationProfileResult {
                     error: RES_PROF_OK,
                     bad_overlay_index: 0u64,
-                    reserved_count: dedup_len,
+                    reserved_count: dedup_length,
                     identity: dig
                 }
             }
@@ -342,20 +343,20 @@ public machine validate_register_reservation_profile(
     }
 
     machine encode_overlay_names(
-        out: @mutable [u8],
-        current: |cb|::WriteResult,
-        overlays: @[|rv|::SliceRange],
+        output_bytes: @mutable [u8],
+        current: |codec_bytes|::WriteResult,
+        overlays: @[|register_vocabulary|::SliceRange],
         pool: @[u8],
         overlay_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires overlay_index <= overlays.length
         terminates by overlays.length - overlay_index
     {
-        let outcome: |cb|::WriteResult = match !current.ok || overlay_index >= overlays.length {
+        let outcome: |codec_bytes|::WriteResult = match !current.ok || overlay_index >= overlays.length {
             true -> current,
             false -> {
-                let writer: |cb|::WriteResult = |id|::encode_string_range(out, current.next_pos, overlays[overlay_index], pool);
-                encode_overlay_names(out, writer, overlays, pool, overlay_index + 1u64)
+                let writer: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, current.next_pos, overlays[overlay_index], pool);
+                encode_overlay_names(output_bytes, writer, overlays, pool, overlay_index + 1u64)
             }
         };
         outcome

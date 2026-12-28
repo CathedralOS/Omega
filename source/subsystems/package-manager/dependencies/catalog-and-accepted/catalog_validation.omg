@@ -116,22 +116,22 @@ machine coord_strictly_before(
 
 machine has_anchored_member_slice_loop(
     sources: @[SourceCustodyEntry],
-    src_len: u64,
+    source_length: u64,
     lineage: u64,
     resolution_id: u64,
     index: u64
 ) -> bool8
-    requires src_len <= sources.length && index <= src_len
-    terminates by src_len - index
+    requires source_length <= sources.length && index <= source_length
+    terminates by source_length - index
 {
-    let outcome: bool8 = match index < src_len {
+    let outcome: bool8 = match index < source_length {
         false -> false,
         true -> {
             let slice: SourceCustodyEntry = sources[index];
             let hit: bool8 = slice.is_member_nav && slice.lineage == lineage && slice.resolution_id == resolution_id;
             match hit {
                 true -> true,
-                false -> has_anchored_member_slice_loop(sources, src_len, lineage, resolution_id, index + 1u64)
+                false -> has_anchored_member_slice_loop(sources, source_length, lineage, resolution_id, index + 1u64)
             }
         }
     };
@@ -216,11 +216,11 @@ machine sift_down_sources_slice(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match items[left].key_id < items[right].key_id {
                         true -> right,
                         false -> left
@@ -340,12 +340,12 @@ machine check_prev_dep_slice(
     let outcome: u64 = match index == 0u64 || index >= deps.length {
         true -> CAT_OK,
         false -> {
-            let prev: CatalogDepRow = deps[index - 1u64];
-            match !coord_strictly_before(prev, current) {
+            let previous_catalog_dependency_row: CatalogDepRow = deps[index - 1u64];
+            match !coord_strictly_before(previous_catalog_dependency_row, current) {
                 true -> CAT_ERR_ORDER,
                 false -> {
-                    let bad_succ: bool8 = prev.observer_id == current.observer_id && prev.has_preparation && current.has_preparation && prev.prep_ordinal == current.prep_ordinal
-                        && prev.prep_successor != current.prep_successor;
+                    let bad_succ: bool8 = previous_catalog_dependency_row.observer_id == current.observer_id && previous_catalog_dependency_row.has_preparation
+                        && current.has_preparation && previous_catalog_dependency_row.prep_ordinal == current.prep_ordinal && previous_catalog_dependency_row.prep_successor != current.prep_successor;
                     match bad_succ {
                         true -> CAT_ERR_PREP_SUCCESSOR,
                         false -> CAT_OK
@@ -360,12 +360,12 @@ machine check_prev_dep_slice(
 machine check_observer_and_ledger_slice(
     depth: CatalogDepRow,
     sources: @[SourceCustodyEntry],
-    src_len: u64,
+    source_length: u64,
     has_previous_anchored_workspace: bool8,
     previous_anchored_lineage: u64,
     previous_anchored_resolution_id: u64
 ) -> u64
-    requires src_len <= sources.length
+    requires source_length <= sources.length
 {
     let outcome: u64 = match depth.observer_kind == OBS_WORKSPACE {
         true -> {
@@ -377,7 +377,7 @@ machine check_observer_and_ledger_slice(
                     match matches_previous {
                         true -> CAT_OK,
                         false -> {
-                            match has_anchored_member_slice_loop(sources, src_len, depth.observer_lineage, depth.observer_resolution_id, 0u64) {
+                            match has_anchored_member_slice_loop(sources, source_length, depth.observer_lineage, depth.observer_resolution_id, 0u64) {
                                 true -> CAT_OK,
                                 false -> CAT_ERR_UNANCHORED_GIT_ROOT
                             }
@@ -420,23 +420,23 @@ machine checked_add_within_limit(
 
 machine validate_deps_slice_loop(
     deps: @[CatalogDepRow],
-    dep_len: u64,
+    dependency_length: u64,
     sources: @[SourceCustodyEntry],
-    src_len: u64,
+    source_length: u64,
     subject_target: u64,
     max_pkgs: u64,
     max_reqs: u64,
     index: u64,
-    acc_pkgs: u64,
-    acc_reqs: u64,
+    accumulator_packages: u64,
+    accumulator_requests: u64,
     has_previous_anchored_workspace: bool8,
     previous_anchored_lineage: u64,
     previous_anchored_resolution_id: u64
 ) -> u64
-    requires dep_len <= deps.length && src_len <= sources.length && index <= dep_len
-    terminates by dep_len - index
+    requires dependency_length <= deps.length && source_length <= sources.length && index <= dependency_length
+    terminates by dependency_length - index
 {
-    let outcome: u64 = match index < dep_len {
+    let outcome: u64 = match index < dependency_length {
         false -> CAT_OK,
         true -> {
             let depth: CatalogDepRow = deps[index];
@@ -445,24 +445,24 @@ machine validate_deps_slice_loop(
             match !shape_ok {
                 true -> CAT_ERR_PROVIDER_SHAPE,
                 false -> {
-                    let after_one_pkg: CheckedAddResult = checked_add_within_limit(acc_pkgs, 1u64, max_pkgs);
-                    let next_pkgs_res: CheckedAddResult = match after_one_pkg.ok {
-                        true -> checked_add_within_limit(after_one_pkg.value, depth.provider_pkg_count, max_pkgs),
+                    let after_one_package: CheckedAddResult = checked_add_within_limit(accumulator_packages, 1u64, max_pkgs);
+                    let next_packages_result: CheckedAddResult = match after_one_package.ok {
+                        true -> checked_add_within_limit(after_one_package.value, depth.provider_pkg_count, max_pkgs),
                         false -> CheckedAddResult { ok: false, value: 0u64 }
                     };
-                    match !next_pkgs_res.ok {
+                    match !next_packages_result.ok {
                         true -> CAT_ERR_PKG_LIMIT,
                         false -> {
-                            let after_one_req: CheckedAddResult = checked_add_within_limit(acc_reqs, 1u64, max_reqs);
-                            let next_reqs_res: CheckedAddResult = match after_one_req.ok {
-                                true -> checked_add_within_limit(after_one_req.value, depth.provider_req_count, max_reqs),
+                            let after_one_request: CheckedAddResult = checked_add_within_limit(accumulator_requests, 1u64, max_reqs);
+                            let next_requests_result: CheckedAddResult = match after_one_request.ok {
+                                true -> checked_add_within_limit(after_one_request.value, depth.provider_req_count, max_reqs),
                                 false -> CheckedAddResult { ok: false, value: 0u64 }
                             };
-                            match !next_reqs_res.ok {
+                            match !next_requests_result.ok {
                                 true -> CAT_ERR_REQ_LIMIT,
                                 false -> {
-                                    let next_pkgs: u64 = next_pkgs_res.value;
-                                    let next_reqs: u64 = next_reqs_res.value;
+                                    let next_pkgs: u64 = next_packages_result.value;
+                                    let next_reqs: u64 = next_requests_result.value;
                                     let order_err: u64 = check_prev_dep_slice(deps, index, depth);
                                     match order_err != CAT_OK {
                                         true -> order_err,
@@ -470,7 +470,7 @@ machine validate_deps_slice_loop(
                                             let obs_err: u64 = check_observer_and_ledger_slice(
                                                 depth,
                                                 sources,
-                                                src_len,
+                                                source_length,
                                                 has_previous_anchored_workspace,
                                                 previous_anchored_lineage,
                                                 previous_anchored_resolution_id
@@ -482,9 +482,9 @@ machine validate_deps_slice_loop(
                                                         true ->
                                                             validate_deps_slice_loop(
                                                                 deps,
-                                                                dep_len,
+                                                                dependency_length,
                                                                 sources,
-                                                                src_len,
+                                                                source_length,
                                                                 subject_target,
                                                                 max_pkgs,
                                                                 max_reqs,
@@ -498,9 +498,9 @@ machine validate_deps_slice_loop(
                                                         false ->
                                                             validate_deps_slice_loop(
                                                                 deps,
-                                                                dep_len,
+                                                                dependency_length,
                                                                 sources,
-                                                                src_len,
+                                                                source_length,
                                                                 subject_target,
                                                                 max_pkgs,
                                                                 max_reqs,
@@ -529,9 +529,9 @@ machine validate_deps_slice_loop(
 
 public machine validate_catalog_dependencies_with_scratch(
     deps: @[CatalogDepRow],
-    dep_len: u64,
+    dep_length: u64,
     sources: @[SourceCustodyEntry],
-    src_len: u64,
+    source_length: u64,
     subject_target: u64,
     subject_pkgs: u64,
     subject_reqs: u64,
@@ -539,21 +539,21 @@ public machine validate_catalog_dependencies_with_scratch(
     max_reqs: u64,
     sorted_sources_scratch: @mutable [SourceCustodyEntry]
 ) -> u64 {
-    let outcome: u64 = match dep_len > deps.length {
+    let outcome: u64 = match dep_length > deps.length {
         true -> CAT_ERR_REQ_LIMIT,
         false -> {
-            match src_len > sources.length {
+            match source_length > sources.length {
                 true -> CAT_ERR_PKG_LIMIT,
                 false -> {
                     // Empty-dependencies fast path matching Rust backport.
-                    match dep_len == 0u64 {
+                    match dep_length == 0u64 {
                         true -> CAT_OK,
                         false -> {
                             let error: u64 = validate_deps_slice_loop(
                                 deps,
-                                dep_len,
+                                dep_length,
                                 sources,
-                                src_len,
+                                source_length,
                                 subject_target,
                                 max_pkgs,
                                 max_reqs,
@@ -566,7 +566,7 @@ public machine validate_catalog_dependencies_with_scratch(
                             );
                             match error != CAT_OK {
                                 true -> error,
-                                false -> check_custody_conflict_with_scratch(sources, src_len, sorted_sources_scratch)
+                                false -> check_custody_conflict_with_scratch(sources, source_length, sorted_sources_scratch)
                             }
                         }
                     }

@@ -1,5 +1,5 @@
 use driver/source_batch/tests/page_rows.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
@@ -10,7 +10,7 @@ use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
@@ -81,15 +81,15 @@ machine file(
 }
 
 machine test_program(
-) -> |ir|::LoweredProgram
+) -> |lowered_program|::LoweredProgram
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-        |ir|::LoweredProgramCreateOutcome::Failed -> {
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
     };
     outcome
 }
@@ -300,7 +300,7 @@ machine lower_pair(
     bytes: @[u8],
     split: u64,
     pair: @mutable PreparedPair,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> |lower|::ModuleResult
     requires split <= bytes.length
 {
@@ -311,7 +311,7 @@ machine lower_files(
     bytes: @[u8],
     entry: @[u8],
     pair: @mutable PreparedPair,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> |lower|::ModuleResult {
     |lower|::lower_with_entry(
         entry,
@@ -463,7 +463,7 @@ machine check_provider_pair(
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_files(bytes, entry, @files[..], @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             let binding: @|resolve_batch|::ResolvedPage = @pair.bindings[page];
             let subject: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 0);
@@ -476,22 +476,22 @@ machine check_provider_pair(
             check(program.boundary_provider_selection_count == 0);
             check(|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, actual));
             check(program.boundary_provider_selection_count == 1);
-            let row: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0);
+            let row: |lowered_program|::BoundaryProviderSelection = |lowered_program|::boundary_provider_selections_at(@program, 0);
             check(row.requirement_member != 0);
-            let id: u64 = row.provider_machine as u64;
-            check(id > 0);
-            check(id <= program.machines.length);
-            check(id <= (program.machine_count as u64));
-            check(id <= program.machine_meta.length);
-            check(|ir|::machine_requirement_at(@program, id - 1) == row.requirement_member);
-            let symbol: u64 = |ir|::machines_at(@program, id - 1).sym_id as u64;
+            let provider_machine_id: u64 = row.provider_machine as u64;
+            check(provider_machine_id > 0);
+            check(provider_machine_id <= program.machines.length);
+            check(provider_machine_id <= (program.machine_count as u64));
+            check(provider_machine_id <= program.machine_meta.length);
+            check(|lowered_program|::machine_requirement_at(@program, provider_machine_id - 1) == row.requirement_member);
+            let symbol: u64 = |lowered_program|::machines_at(@program, provider_machine_id - 1).sym_id as u64;
             check(symbol > 0);
             check(symbol <= pair.symbols.symbol_parent.length);
             check(|side|::symbol_parent_get(@pair.symbols, symbol - 1) == actual);
             check(|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, actual));
             check(!|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, other));
             check(program.boundary_provider_selection_count == 1);
-            check(|ir|::boundary_provider_selections_at(@program, 0).provider_machine == row.provider_machine);
+            check(|lowered_program|::boundary_provider_selections_at(@program, 0).provider_machine == row.provider_machine);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -500,7 +500,7 @@ machine check_provider_pair(
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -673,12 +673,12 @@ public machine test_finalization_preserves_program_refusals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let complete: |ir|::LowerRefusal = |ir|::LowerRefusal { kind: |ir|::LOWER_REFUSAL_NONE, .. };
-    let capacity: |ir|::LowerRefusal = |ir|::LowerRefusal { kind: |ir|::LOWER_REFUSAL_CAPACITY, .. };
+    let complete: |lowered_program|::LowerRefusal = |lowered_program|::LowerRefusal { kind: |lowered_program|::LOWER_REFUSAL_NONE, .. };
+    let capacity: |lowered_program|::LowerRefusal = |lowered_program|::LowerRefusal { kind: |lowered_program|::LOWER_REFUSAL_CAPACITY, .. };
     check(|lower|::finalization_result(complete) in |lower|::ModuleResult::Complete);
     check(|lower|::finalization_result(capacity) in |lower|::ModuleResult::Capacity);
-    let missing: |ir|::LowerRefusal = |ir|::LowerRefusal {
-        kind: |ir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+    let missing: |lowered_program|::LowerRefusal = |lowered_program|::LowerRefusal {
+        kind: |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL,
         related_symbol: 7,
         span_start: 3,
         span_end: 9
@@ -708,18 +708,18 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
             // needs no element list and retains the full bound on a local read.
             let source: @[u8] = "machine last() -> u64 { mutable values: [u64; 1025]; values[1024] }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let zero: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
+            let zero: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             check(work.lowered.arg_count == 0);
-            check(zero.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(zero.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             check(zero.arg_a == 0);
             check(zero.arg_b == 0);
             check(zero.imm_u64 == 0);
-            check(zero.type_id == |ir|::locals_at(@work.lowered, 0).type_id);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 1).arg_b == 1);
-            mutable updated_row_546: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
+            check(zero.type_id == |lowered_program|::locals_at(@work.lowered, 0).type_id);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 1).arg_b == 1);
+            mutable updated_row_546: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             updated_row_546.type_id = |types|::TYPE_U64;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, updated_row_546);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_546);
             check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
@@ -788,36 +788,36 @@ public machine test_runtime_call_keeps_the_loaded_callee_ahead_of_its_arguments(
             mutable work: |envelope|::Stage05Workspace = move work_init;
             let local: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(next()) } machine read(x: i32) -> i32 { x } machine next() -> i32 { 7 }";
             check(|envelope|::parse_through_lower_text(local, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_MACHINE_VALUE);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 2).op == |ir|::OP_LOAD_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 2).type_id == |ir|::insts_at(@work.lowered, 0).type_id);
-            check(|ir|::insts_at(@work.lowered, 3).op == |ir|::OP_CALL);
-            let call: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 4);
-            check(call.op == |ir|::OP_INDIRECT_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_MACHINE_VALUE);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 2).op == |lowered_program|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 2).type_id == |lowered_program|::insts_at(@work.lowered, 0).type_id);
+            check(|lowered_program|::insts_at(@work.lowered, 3).op == |lowered_program|::OP_CALL);
+            let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 4);
+            check(call.op == |lowered_program|::OP_INDIRECT_CALL);
             check(call.type_id == |types|::TYPE_I32);
             check(call.arg_a == 3);
             check(call.arg_b == 0);
             check(call.imm_u64 == 1);
             check(work.lowered.arg_count == 1);
-            check(|ir|::args_at(@work.lowered, 0) == 4);
+            check(|lowered_program|::args_at(@work.lowered, 0) == 4);
 
             let parameter: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine via(op: Read, x: i32) -> i32 { op(x) }";
             check(|envelope|::parse_through_lower_text(parameter, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
             check(work.lowered.machine_count == 1);
             check(work.lowered.inst_count == 5);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_PARAM);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_PARAM);
-            check(|ir|::insts_at(@work.lowered, 2).op == |ir|::OP_LOAD_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 2).arg_a == |ir|::insts_at(@work.lowered, 0).arg_a);
-            check(|ir|::insts_at(@work.lowered, 3).op == |ir|::OP_LOAD_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 3).arg_a == |ir|::insts_at(@work.lowered, 1).arg_a);
-            let indirect: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 4);
-            check(indirect.op == |ir|::OP_INDIRECT_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_PARAM);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_PARAM);
+            check(|lowered_program|::insts_at(@work.lowered, 2).op == |lowered_program|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 2).arg_a == |lowered_program|::insts_at(@work.lowered, 0).arg_a);
+            check(|lowered_program|::insts_at(@work.lowered, 3).op == |lowered_program|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 3).arg_a == |lowered_program|::insts_at(@work.lowered, 1).arg_a);
+            let indirect: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 4);
+            check(indirect.op == |lowered_program|::OP_INDIRECT_CALL);
             check(indirect.arg_a == 3);
             check(indirect.imm_u64 == 1);
             check(work.lowered.arg_count == 1);
-            check(|ir|::args_at(@work.lowered, 0) == 4);
+            check(|lowered_program|::args_at(@work.lowered, 0) == 4);
             |envelope|::stage05_workspace_release(move work);
         }
     };
@@ -835,36 +835,36 @@ public machine test_named_local_call_checks_the_binding_and_scalar_operands()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let local: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(next()) } machine read(x: i32) -> i32 { x } machine next() -> i32 { 7 }";
             check(|envelope|::parse_through_check_text(local, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let call: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 4);
-            check(call.op == |ir|::OP_INDIRECT_CALL);
+            let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 4);
+            check(call.op == |lowered_program|::OP_INDIRECT_CALL);
             check(call.arg_a == 3);
-            check(|ir|::args_at(@work.lowered, 0) == 4);
-            check(|ir|::stored_callee(@work.lowered, 0, 4) == |ir|::insts_at(@work.lowered, 0).arg_a);
-            check(|ir|::stored_callee(@work.lowered, 1, 4) == 0);
-            let binding: u64 = |ir|::locals_at(@work.lowered, 0).sym_id as u64;
+            check(|lowered_program|::args_at(@work.lowered, 0) == 4);
+            check(|lowered_program|::stored_callee(@work.lowered, 0, 4) == |lowered_program|::insts_at(@work.lowered, 0).arg_a);
+            check(|lowered_program|::stored_callee(@work.lowered, 1, 4) == 0);
+            let binding: u64 = |lowered_program|::locals_at(@work.lowered, 0).sym_id as u64;
             check(binding > 0);
             check(binding <= work.typed.callable_contracts.length);
             check(|types|::callable_contracts_get(@work.typed, binding - 1).plain_closed);
 
-            mutable updated_row_664: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 4);
+            mutable updated_row_664: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 4);
             updated_row_664.arg_a = 4;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 4, updated_row_664);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 4, updated_row_664);
             refuse(@mutable work);
-            _ = |ir|::set_insts_at(@mutable work.lowered, 4, call);
-            mutable updated_row_667: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 4);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 4, call);
+            mutable updated_row_667: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 4);
             updated_row_667.type_id = |types|::TYPE_BOOL;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 4, updated_row_667);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 4, updated_row_667);
             refuse(@mutable work);
-            _ = |ir|::set_insts_at(@mutable work.lowered, 4, call);
-            _ = |ir|::set_args_at(@mutable work.lowered, 0, 3);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 4, call);
+            _ = |lowered_program|::set_args_at(@mutable work.lowered, 0, 3);
             refuse(@mutable work);
-            _ = |ir|::set_args_at(@mutable work.lowered, 0, 4);
-            let locals_mut: @mutable [|ir|::LoweredLocal] = |ir|::locals_mut_slice(@mutable work.lowered);
+            _ = |lowered_program|::set_args_at(@mutable work.lowered, 0, 4);
+            let mutable_locals: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable work.lowered);
 
-            check(locals_mut.length > 0);
+            check(mutable_locals.length > 0);
 
-            locals_mut[0].is_mutable = true;
-            check(|ir|::stored_callee(@work.lowered, 0, 4) == 0);
+            mutable_locals[0].is_mutable = true;
+            check(|lowered_program|::stored_callee(@work.lowered, 0, 4) == 0);
 
             let unit: @[u8] = "data F = machine() reaches none; machine main() { let op: F = done; op(); } machine done() {}";
             check(|envelope|::parse_through_check_text(unit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -959,49 +959,49 @@ public machine test_stored_machine_has_a_value_and_a_checked_declaration()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let source: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine main() { let stored: Read = read; } machine read(x: i32) -> i32 { x }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let value: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
-            check(value.op == |ir|::OP_MACHINE_VALUE);
+            let value: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
+            check(value.op == |lowered_program|::OP_MACHINE_VALUE);
             check(work.lowered.machine_count == 2);
-            check(value.arg_a == |ir|::machines_at(@work.lowered, 1).spec_id);
-            check(value.arg_b == |ir|::machines_at(@work.lowered, 1).sym_id);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 1).arg_b == 1);
-            check(|ir|::insts_at(@work.lowered, 1).type_id == value.type_id);
+            check(value.arg_a == |lowered_program|::machines_at(@work.lowered, 1).spec_id);
+            check(value.arg_b == |lowered_program|::machines_at(@work.lowered, 1).sym_id);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 1).arg_b == 1);
+            check(|lowered_program|::insts_at(@work.lowered, 1).type_id == value.type_id);
             check(work.lowered.arg_count == 0);
 
-            mutable updated_row_768: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
+            mutable updated_row_768: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             updated_row_768.arg_a = 0;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, updated_row_768);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_768);
             refuse(@mutable work);
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, value);
-            mutable updated_row_771: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
-            updated_row_771.arg_b = |ir|::machines_at(@work.lowered, 0).sym_id;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, updated_row_771);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, value);
+            mutable updated_row_771: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
+            updated_row_771.arg_b = |lowered_program|::machines_at(@work.lowered, 0).sym_id;
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_771);
             refuse(@mutable work);
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, value);
-            mutable updated_row_774: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, value);
+            mutable updated_row_774: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             updated_row_774.type_id = |types|::TYPE_I32;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, updated_row_774);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_774);
             refuse(@mutable work);
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, value);
-            let start: u32 = |ir|::machines_at(@work.lowered, 1).param_start;
-            mutable updated_row_778: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, value);
+            let start: u32 = |lowered_program|::machines_at(@work.lowered, 1).param_start;
+            mutable updated_row_778: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             updated_row_778.param_start = work.lowered.local_count;
-            _ = |ir|::set_machines_at(@mutable work.lowered, 1, updated_row_778);
+            _ = |lowered_program|::set_machines_at(@mutable work.lowered, 1, updated_row_778);
             refuse(@mutable work);
-            mutable updated_row_780: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            mutable updated_row_780: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             updated_row_780.param_start = start;
-            _ = |ir|::set_machines_at(@mutable work.lowered, 1, updated_row_780);
-            mutable updated_row_781: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            _ = |lowered_program|::set_machines_at(@mutable work.lowered, 1, updated_row_780);
+            mutable updated_row_781: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             updated_row_781.return_type = |types|::TYPE_BOOL;
-            _ = |ir|::set_machines_at(@mutable work.lowered, 1, updated_row_781);
+            _ = |lowered_program|::set_machines_at(@mutable work.lowered, 1, updated_row_781);
             refuse(@mutable work);
 
             let returned: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine read(x: i32) -> i32 { x } machine give() -> Read { read }";
             check(|envelope|::parse_through_check_text(returned, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             let direct: @[u8] = "machine main() { read(); } machine read() {}";
             check(|envelope|::parse_through_check_text(direct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_CALL);
 
             |envelope|::stage06_workspace_release(move work);
         }
@@ -1031,18 +1031,18 @@ public machine test_record_defaults_follow_the_declaring_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 1);
             check(program.field_count == 2);
             check(program.arg_count == 0);
-            check(|ir|::fields_at(@program, 0).type_id == |types|::TYPE_I32);
-            check(|ir|::fields_at(@program, 1).type_id == |types|::find_boolean(@pair.typed.pool, 8));
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            check(|ir|::insts_at(@program, 0).arg_a == 0);
-            check(|ir|::insts_at(@program, 0).arg_b == 0);
-            check(|ir|::insts_at(@program, 1).op == |ir|::OP_STORE_LOCAL);
-            check(|ir|::insts_at(@program, 1).arg_b == 1);
+            check(|lowered_program|::fields_at(@program, 0).type_id == |types|::TYPE_I32);
+            check(|lowered_program|::fields_at(@program, 1).type_id == |types|::find_boolean(@pair.typed.pool, 8));
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::insts_at(@program, 0).arg_a == 0);
+            check(|lowered_program|::insts_at(@program, 0).arg_b == 0);
+            check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_STORE_LOCAL);
+            check(|lowered_program|::insts_at(@program, 1).arg_b == 1);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1051,21 +1051,21 @@ public machine test_record_defaults_follow_the_declaring_page()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            mutable updated_row_828: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
+            mutable updated_row_828: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, 0);
             updated_row_828.arg_b = 1;
-            _ = |ir|::set_insts_at(@mutable program, 0, updated_row_828);
+            _ = |lowered_program|::set_insts_at(@mutable program, 0, updated_row_828);
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
-            mutable updated_row_831: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
+            mutable updated_row_831: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, 0);
             updated_row_831.arg_b = 0;
-            _ = |ir|::set_insts_at(@mutable program, 0, updated_row_831);
+            _ = |lowered_program|::set_insts_at(@mutable program, 0, updated_row_831);
             let owner: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0) as u64;
             check(owner > 0);
-            check(owner <= |ir|::MAX_RECORD_SYMBOLS);
-            |ir|::set_zeroable_record(@mutable program, owner - 1u64, false);
+            check(owner <= |lowered_program|::MAX_RECORD_SYMBOLS);
+            |lowered_program|::set_zeroable_record(@mutable program, owner - 1u64, false);
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1086,14 +1086,14 @@ public machine test_default_dependencies_cross_source_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.record_candidate_count == 0);
-            check(|ir|::locals_at(@program, 0).defaulted);
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0)));
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
+            check(|lowered_program|::locals_at(@program, 0).defaulted);
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1102,7 +1102,7 @@ public machine test_default_dependencies_cross_source_pages()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1123,10 +1123,10 @@ public machine test_evaluated_extents_support_nested_record_defaults()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1135,7 +1135,7 @@ public machine test_evaluated_extents_support_nested_record_defaults()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1156,10 +1156,10 @@ public machine test_record_defaults_follow_named_aliases_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
-            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|lowered_program|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2)));
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1168,7 +1168,7 @@ public machine test_record_defaults_follow_named_aliases_across_pages()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1189,10 +1189,10 @@ public machine test_local_defaults_follow_record_aliases_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::locals_at(@program, 0).defaulted);
-            check(|ir|::locals_at(@program, 1).defaulted);
+            check(|lowered_program|::locals_at(@program, 0).defaulted);
+            check(|lowered_program|::locals_at(@program, 1).defaulted);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1201,7 +1201,7 @@ public machine test_local_defaults_follow_record_aliases_across_pages()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1254,8 +1254,8 @@ public machine test_structural_default_walks_the_full_array_type()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let rows: @[u8] = "data Nested [copy] { values: [[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; } machine create() -> Nested { let x: Nested; x }";
             check(|envelope|::parse_through_check_text(rows, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -1273,18 +1273,18 @@ public machine test_default_dependencies_follow_the_active_payload()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let rows: @[u8] = "data Table [copy] { entries: [Entry; 4]; } data Entry [copy] { case Ready(item: Row); case Missing; } data Row [copy] { a: [u32; 2]; } machine new_table() -> Table { let table: Table; table }";
             check(|envelope|::parse_through_check_text(rows, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             let inactive: @[u8] = "data Entry [copy] { case Empty; case Full(item: Row); } data Row [copy] requires self.n > 0 { n: u64; } machine empty() -> Entry { let x: Entry; x }";
             check(|envelope|::parse_through_check_text(inactive, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let active: @[u8] = "data Entry [copy] { case Full(item: Row); case Empty; } data Row [copy] requires self.n > 0 { n: u64; } machine empty() -> Entry { let x: Entry; x }";
             check(!(|envelope|::parse_through_check_text(active, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             let constrained: @[u8] = "data Table [copy] { entries: [Row; 2]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
             check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             let empty: @[u8] = "data Table [copy] { entries: [Row; 0]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
             check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let qualified: @[u8] = "domain u64::Positive requires self > 0; data Table [copy] { entries: [u64 in Positive; 2]; } machine fresh() -> Table { let x: Table; x }";
             check(!(|envelope|::parse_through_check_text(qualified, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             |envelope|::stage06_workspace_release(move work);
@@ -1304,14 +1304,14 @@ public machine test_first_case_can_establish_a_guarded_default()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let guarded: @[u8] = "data Place [copy] requires (self in Place::Parameter) || false { case Parameter(index: u64); case Field(index: u64, count: u64); } machine fresh() -> Place { let x: Place; x }";
             check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             check(work.lowered.field_bound_count == 1);
-            check(|ir|::field_bounds_at(@work.lowered, 0).depth == 0);
-            check(|ir|::field_bounds_at(@work.lowered, 0).sufficient_case != 0);
-            check(|ir|::field_bounds_at(@work.lowered, 0).sufficient_case == |ir|::cases_at(@work.lowered, 0).symbol);
+            check(|lowered_program|::field_bounds_at(@work.lowered, 0).depth == 0);
+            check(|lowered_program|::field_bounds_at(@work.lowered, 0).sufficient_case != 0);
+            check(|lowered_program|::field_bounds_at(@work.lowered, 0).sufficient_case == |lowered_program|::cases_at(@work.lowered, 0).symbol);
             let direct: @[u8] = "data Table [copy] { rows: [Place; 2]; } data Place [copy] requires self in Place::Parameter { case Parameter(index: u64); case Field; } machine fresh() -> Table { let x: Table; x }";
             check(|envelope|::parse_through_check_text(direct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let other: @[u8] = "data Place [copy] requires (self in Place::Field) || false { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
             check(!(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             let extra: @[u8] = "data Place [copy] requires self in Place::Parameter, self in Place::Field { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
@@ -1336,13 +1336,13 @@ public machine test_default_bounds_and_restoration_agree()
             let nested: @[u8] = "data Table [copy] { rows: [Row; 3]; } data Row [copy] requires count <= 8, used < 2 { count: u64; used: u64; } machine fresh() -> Table { let x: Table; x }";
             check(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.field_bound_count == 2);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let limit: @[u8] = "data Row [copy] requires self.count <= 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
             check(|envelope|::parse_through_check_text(limit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let strict: @[u8] = "data Row [copy] requires self.count < 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
             check(|envelope|::parse_through_check_text(strict, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             let excluded: @[u8] = "data Row [copy] requires count <= 8, used > 0 { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
             check(!(|envelope|::parse_through_check_text(excluded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             let residual: @[u8] = "data Row [copy] requires count <= 8, used < count { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
@@ -1387,18 +1387,18 @@ public machine test_record_fields_reject_wrong_projection_ordinal()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let source: @[u8] = "data Status { code: u64; active: bool8; } machine code(x: @Status) -> u64 { x.code }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let value: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            let value: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(value > 0);
             check(value <= work.lowered.insts.length);
-            check(|ir|::insts_at(@work.lowered, value - 1).op == |ir|::OP_FIELD_READ);
-            mutable updated_row_1098: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, value - 1);
+            check(|lowered_program|::insts_at(@work.lowered, value - 1).op == |lowered_program|::OP_FIELD_READ);
+            mutable updated_row_1098: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, value - 1);
             updated_row_1098.arg_b = 1;
-            _ = |ir|::set_insts_at(@mutable work.lowered, value - 1, updated_row_1098);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, value - 1, updated_row_1098);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(!|verdict|::is_admitted(@work.verdict));
-            mutable updated_row_1101: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, value - 1);
+            mutable updated_row_1101: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, value - 1);
             updated_row_1101.arg_b = 2;
-            _ = |ir|::set_insts_at(@mutable work.lowered, value - 1, updated_row_1101);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, value - 1, updated_row_1101);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(!|verdict|::is_admitted(@work.verdict));
             |envelope|::stage06_workspace_release(move work);
@@ -1420,35 +1420,35 @@ public machine test_record_fields_keep_their_page_owner()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             let first: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0);
             let second: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0);
             let mode: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1);
             check(first != second);
             check(program.field_count == 3);
-            check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Fields);
-            check(|ir|::record_for(@program, mode) in |ir|::SourceRecord::Cases);
+            check(|lowered_program|::record_for(@program, first) in |lowered_program|::SourceRecord::Fields);
+            check(|lowered_program|::record_for(@program, mode) in |lowered_program|::SourceRecord::Cases);
             check(program.case_count == 2);
-            check(|ir|::cases_at(@program, 0).count == 0);
-            check(|ir|::cases_at(@program, 1).count == 0);
-            check(|ir|::cases_at(@program, 0).symbol != |ir|::cases_at(@program, 1).symbol);
-            match |ir|::record_for(@program, second) {
-                |ir|::SourceRecord::Fields { first as offset, count } -> check(offset == 2 && count == 1),
+            check(|lowered_program|::cases_at(@program, 0).count == 0);
+            check(|lowered_program|::cases_at(@program, 1).count == 0);
+            check(|lowered_program|::cases_at(@program, 0).symbol != |lowered_program|::cases_at(@program, 1).symbol);
+            match |lowered_program|::record_for(@program, second) {
+                |lowered_program|::SourceRecord::Fields { first as offset, count } -> check(offset == 2 && count == 1),
                 _ -> check(false)
             };
-            check(|ir|::fields_at(@program, 0).type_id == |types|::TYPE_U64);
-            check(|ir|::fields_at(@program, 1).type_id == |types|::find_boolean(@pair.typed.pool, 8));
-            check(|ir|::fields_at(@program, 2).type_id == |types|::TYPE_U8);
-            check(|ir|::fields_at(@program, 0).symbol != |ir|::fields_at(@program, 2).symbol);
-            let symbol: u64 = |ir|::fields_at(@program, 1).symbol as u64;
+            check(|lowered_program|::fields_at(@program, 0).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::fields_at(@program, 1).type_id == |types|::find_boolean(@pair.typed.pool, 8));
+            check(|lowered_program|::fields_at(@program, 2).type_id == |types|::TYPE_U8);
+            check(|lowered_program|::fields_at(@program, 0).symbol != |lowered_program|::fields_at(@program, 2).symbol);
+            let symbol: u64 = |lowered_program|::fields_at(@program, 1).symbol as u64;
             check(symbol > 0);
             check(symbol <= pair.prepared.sym_field_offset.length);
             |prep|::sym_field_offset_set(@mutable pair.prepared, symbol - 1, 0);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.field_count == 0);
-            check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Absent);
-            |ir|::lowered_program_release(move program);
+            check(|lowered_program|::record_for(@program, first) in |lowered_program|::SourceRecord::Absent);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -1473,16 +1473,16 @@ public machine test_cross_page_const_string_array_lowers_and_checks()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.const_string_literal_count == 1);
             check(program.literal_count == 6);
-            check(|ir|::literal_bytes_at(@program, 0) == 97u8);
-            check(|ir|::literal_bytes_at(@program, 1) == 98u8);
-            check(|ir|::literal_bytes_at(@program, 2) == 99u8);
-            check(|ir|::literal_bytes_at(@program, 3) == 0u8);
-            check(|ir|::literal_bytes_at(@program, 4) == 100u8);
-            check(|ir|::literal_bytes_at(@program, 5) == 101u8);
+            check(|lowered_program|::literal_bytes_at(@program, 0) == 97u8);
+            check(|lowered_program|::literal_bytes_at(@program, 1) == 98u8);
+            check(|lowered_program|::literal_bytes_at(@program, 2) == 99u8);
+            check(|lowered_program|::literal_bytes_at(@program, 3) == 0u8);
+            check(|lowered_program|::literal_bytes_at(@program, 4) == 100u8);
+            check(|lowered_program|::literal_bytes_at(@program, 5) == 101u8);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -1492,10 +1492,10 @@ public machine test_cross_page_const_string_array_lowers_and_checks()
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             // Negative twin: out-of-range recorded byte span must fail closed.
-            let bad: u32 = |ir|::append_recorded_bytes(@mutable program, 1u32, |types|::TYPE_U8, 0u32, 7u32);
-            check(bad == |ir|::VALUE_NONE);
-            check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
-            |ir|::lowered_program_release(move program);
+            let bad: u32 = |lowered_program|::append_recorded_bytes(@mutable program, 1u32, |types|::TYPE_U8, 0u32, 7u32);
+            check(bad == |lowered_program|::VALUE_NONE);
+            check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -1514,8 +1514,8 @@ public machine test_constants_keep_the_selected_nullary_case()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let source: @[u8] = "public data Target [copy] { case Host; case Device; } const first: Target = Target::Device; const next: Target = first; machine get() -> Target { next }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let value: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
-            check(value.op == |ir|::OP_CASE_INIT);
+            let value: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
+            check(value.op == |lowered_program|::OP_CASE_INIT);
             check(value.arg_b == 0);
             let device: u32 = |side|::expr_syms_get(@work.resolved, 0);
             check(device != 0);
@@ -1577,9 +1577,9 @@ public machine test_wide_integer_literals_retain_both_words()
             exercise("machine main() { let x: u128 = 0o2000000000000000000000u128; }", 1u64, 0u64, @mutable work);
 
             // The high word cannot be discarded by changing the result carrier.
-            mutable updated_row_1250: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
+            mutable updated_row_1250: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             updated_row_1250.type_id = |types|::TYPE_U64;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 0, updated_row_1250);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_1250);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
             check(|envelope|::parse_through_check_text("machine main() { let x: i128 = 170141183460469231731687303715884105728i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
@@ -1602,8 +1602,8 @@ public machine test_wide_integer_literals_retain_both_words()
         crashes? Trap
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
-        let literal: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 0);
-        check(literal.op == |ir|::OP_CONST_INTEGER128);
+        let literal: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
+        check(literal.op == |lowered_program|::OP_CONST_INTEGER128);
         check(literal.imm_u64 == low);
         check((literal.arg_a as u64) == high % 4294967296u64);
         check((literal.arg_b as u64) == high / 4294967296u64);
@@ -1809,7 +1809,7 @@ public machine test_checked_trapping_arithmetic_application(
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
         check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
-        check(work.verdict.refusal.related_id == |ir|::CRASH_TRAP);
+        check(work.verdict.refusal.related_id == |lowered_program|::CRASH_TRAP);
     }
 
     machine publish(
@@ -1922,12 +1922,12 @@ public machine test_sized_boolean_record_storage_preserves_each_carrier(
             mutable bytes: [u8; 16384];
             let code: @[u8] = "data Row [copy] { ready: bool8; valid: bool<8>; flags: [bool24; 2]; } machine main() { let row: Row; let flag: bool8 = row.ready; }";
             check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             check(work.lowered.field_count == 3);
-            let ready: u32 = |ir|::fields_at(@work.lowered, 0).type_id;
-            let flags: u32 = |ir|::fields_at(@work.lowered, 2).type_id;
+            let ready: u32 = |lowered_program|::fields_at(@work.lowered, 0).type_id;
+            let flags: u32 = |lowered_program|::fields_at(@work.lowered, 2).type_id;
             check(|types|::boolean_width(@work.typed.pool, ready) == 8);
-            check(|ir|::fields_at(@work.lowered, 1).type_id == ready);
+            check(|lowered_program|::fields_at(@work.lowered, 1).type_id == ready);
             check(|types|::boolean_width(@work.typed.pool, |types|::type_data_a(@work.typed.pool, flags)) == 24);
             let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
             check(result.ok);
@@ -1937,13 +1937,13 @@ public machine test_sized_boolean_record_storage_preserves_each_carrier(
 
             let local: @[u8] = "machine fresh() -> bool8 { let flag: bool<8>; flag }";
             check(|envelope|::parse_through_check_text(local, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|types|::boolean_width(@work.typed.pool, |ir|::locals_at(@work.lowered, 0).type_id as u32) == 8);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|types|::boolean_width(@work.typed.pool, |lowered_program|::locals_at(@work.lowered, 0).type_id as u32) == 8);
 
             let payload: @[u8] = "data State [copy] { case Ready(flag: bool1); case Empty; } machine fresh() -> State { let state: State; state }";
             check(|envelope|::parse_through_check_text(payload, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|types|::boolean_width(@work.typed.pool, |ir|::fields_at(@work.lowered, 0).type_id) == 1);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|types|::boolean_width(@work.typed.pool, |lowered_program|::fields_at(@work.lowered, 0).type_id) == 1);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -2107,8 +2107,8 @@ public machine test_structured_call_operands()
             ) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.machine_count == 3);
             check(work.prepared.closed_count == 1);
-            check(|ir|::machines_at(@work.lowered, 0).return_type == |ir|::machines_at(@work.lowered, 2).return_type);
-            check(|ir|::insts_at(@work.lowered, 4).arg_a == |ir|::machines_at(@work.lowered, 0).spec_id);
+            check(|lowered_program|::machines_at(@work.lowered, 0).return_type == |lowered_program|::machines_at(@work.lowered, 2).return_type);
+            check(|lowered_program|::insts_at(@work.lowered, 4).arg_a == |lowered_program|::machines_at(@work.lowered, 0).spec_id);
             check(|envelope|::parse_through_check_text(
                 "data Box<T> { item: T; } machine second<A, B>(x: A, y: B) -> B { y } machine run(x: Box<u64>) -> Box<u64> { second::<bool8, Box<u64>>(true,x) }",
                 @mutable work
@@ -2116,9 +2116,9 @@ public machine test_structured_call_operands()
             check(|prep|::spec_type_args_get(@work.prepared.specs, 0) != 0);
             check(|prep|::spec_structured_types_get(@work.prepared.specs, 0) == 0);
             check(|prep|::spec_type_args_get(@work.prepared.specs, 1) == 0);
-            check(|prep|::spec_structured_types_get(@work.prepared.specs, 1) == |ir|::machines_at(@work.lowered, 1).return_type);
-            check(|ir|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::locals_at(@work.lowered, 1).type_id == |ir|::machines_at(@work.lowered, 1).return_type);
+            check(|prep|::spec_structured_types_get(@work.prepared.specs, 1) == |lowered_program|::machines_at(@work.lowered, 1).return_type);
+            check(|lowered_program|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::locals_at(@work.lowered, 1).type_id == |lowered_program|::machines_at(@work.lowered, 1).return_type);
 
             |envelope|::stage06_workspace_release(move work);
         }
@@ -2132,17 +2132,17 @@ public machine test_structured_call_operands()
         crashes? Trap
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
-        let concrete: u32 = |ir|::machines_at(@work.lowered, 1).return_type;
+        let concrete: u32 = |lowered_program|::machines_at(@work.lowered, 1).return_type;
         check(concrete != 0);
         check(|prep|::spec_type_args_get(@work.prepared.specs, 0) == 0);
         check(|prep|::spec_structured_types_get(@work.prepared.specs, 0) == concrete);
-        check(|ir|::machines_at(@work.lowered, 0).return_type == concrete);
-        check(|ir|::insts_at(@work.lowered, 1).type_id == concrete);
-        check(|ir|::insts_at(@work.lowered, 4).op == |ir|::OP_CALL);
-        check(|ir|::insts_at(@work.lowered, 4).type_id == concrete);
+        check(|lowered_program|::machines_at(@work.lowered, 0).return_type == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 1).type_id == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 4).op == |lowered_program|::OP_CALL);
+        check(|lowered_program|::insts_at(@work.lowered, 4).type_id == concrete);
         |prep|::spec_structured_types_set(@mutable work.prepared.specs, 0, |types|::TYPE_BOOL);
         |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
-        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+        check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL);
         check(|envelope|::parse_through_check_text(wrong_argument, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
@@ -2176,20 +2176,20 @@ public machine test_omitted_fields_ignore_earlier_literals()
     };
 
     machine check_pairs(
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     )
         crashes? Trap
     {
         check(program.arg_count >= 4);
-        check_constant(program, |ir|::args_at(program, 0), 3);
-        check_constant(program, |ir|::args_at(program, 1), 7);
-        check_constant(program, |ir|::args_at(program, 2), 0);
-        check_constant(program, |ir|::args_at(program, 3), 9);
-        check(|ir|::args_at(program, 2) != |ir|::args_at(program, 0));
+        check_constant(program, |lowered_program|::args_at(program, 0), 3);
+        check_constant(program, |lowered_program|::args_at(program, 1), 7);
+        check_constant(program, |lowered_program|::args_at(program, 2), 0);
+        check_constant(program, |lowered_program|::args_at(program, 3), 9);
+        check(|lowered_program|::args_at(program, 2) != |lowered_program|::args_at(program, 0));
     }
 
     machine check_constant(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         value: u32,
         expected: u64
     )
@@ -2198,8 +2198,8 @@ public machine test_omitted_fields_ignore_earlier_literals()
         check(value > 0);
         check(value <= program.inst_count);
         check((value as u64) <= program.insts.length);
-        let instruction: |ir|::LoweredInst = |ir|::insts_at(program, (value - 1) as u64);
-        check(instruction.op == |ir|::OP_CONST_UINT);
+        let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (value - 1) as u64);
+        check(instruction.op == |lowered_program|::OP_CONST_UINT);
         check(instruction.imm_u64 == expected);
     }
 }
@@ -2218,17 +2218,17 @@ public machine test_structured_operand_identity_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(source, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 5);
             check(pair.prepared.specs.type_args_count == 2);
-            let first: |ir|::LoweredMachine = |ir|::machines_at(@program, 0);
-            let second: |ir|::LoweredMachine = |ir|::machines_at(@program, 1);
+            let first: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, 0);
+            let second: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, 1);
             check(first.sym_id == second.sym_id);
             check(first.return_type != second.return_type);
-            check(|ir|::insts_at(@program, 6).arg_a == first.spec_id);
-            check(|ir|::insts_at(@program, 9).arg_a == second.spec_id);
-            check(|ir|::insts_at(@program, 12).arg_a == first.spec_id);
+            check(|lowered_program|::insts_at(@program, 6).arg_a == first.spec_id);
+            check(|lowered_program|::insts_at(@program, 9).arg_a == second.spec_id);
+            check(|lowered_program|::insts_at(@program, 12).arg_a == first.spec_id);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -2259,7 +2259,7 @@ public machine test_structured_operand_identity_across_pages()
                     check(|types|::structured_argument(@pair.symbols, @pair.typed.pool, pair.typed.pool.count) == |types|::TYPE_NONE);
                 }
             };
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -2336,27 +2336,27 @@ public machine test_closed_machine_structured_types()
         check(work.lowered.local_count == 2);
         check(work.lowered.inst_count == 5);
         // The nongeneric caller spells the closed result independently.
-        let concrete: u32 = |ir|::machines_at(@work.lowered, 1).return_type;
+        let concrete: u32 = |lowered_program|::machines_at(@work.lowered, 1).return_type;
         check(|types|::type_kind(@work.typed.pool, concrete) == expected);
-        check(|ir|::machines_at(@work.lowered, 0).return_type == concrete);
-        check(|ir|::locals_at(@work.lowered, 0).type_id == concrete);
-        check(|ir|::locals_at(@work.lowered, 1).type_id == concrete);
-        check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_PARAM);
-        check(|ir|::insts_at(@work.lowered, 0).type_id == concrete);
-        check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_LOAD_LOCAL);
-        check(|ir|::insts_at(@work.lowered, 1).type_id == concrete);
-        check(|ir|::insts_at(@work.lowered, 4).op == |ir|::OP_CALL);
-        check(|ir|::insts_at(@work.lowered, 4).type_id == concrete);
-        check(|ir|::insts_at(@work.lowered, 4).arg_a == |ir|::machines_at(@work.lowered, 0).spec_id);
+        check(|lowered_program|::machines_at(@work.lowered, 0).return_type == concrete);
+        check(|lowered_program|::locals_at(@work.lowered, 0).type_id == concrete);
+        check(|lowered_program|::locals_at(@work.lowered, 1).type_id == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_PARAM);
+        check(|lowered_program|::insts_at(@work.lowered, 0).type_id == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
+        check(|lowered_program|::insts_at(@work.lowered, 1).type_id == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 4).op == |lowered_program|::OP_CALL);
+        check(|lowered_program|::insts_at(@work.lowered, 4).type_id == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 4).arg_a == |lowered_program|::machines_at(@work.lowered, 0).spec_id);
 
         // If the closed shape is missing, neither the generic row nor its
         // inner scalar can stand in for that result.
-        let id: u64 = concrete as u64;
-        check(id > 0);
-        check(id <= work.typed.pool.kind.length);
-        |types|::pool_kind_set(@mutable work.typed.pool, id - 1, 0);
+        let concrete_id: u64 = concrete as u64;
+        check(concrete_id > 0);
+        check(concrete_id <= work.typed.pool.kind.length);
+        |types|::pool_kind_set(@mutable work.typed.pool, concrete_id - 1, 0);
         |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
-        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+        check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
         check(|envelope|::parse_through_check_text(wrong_argument, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
@@ -2378,40 +2378,40 @@ public machine test_closed_calls_share_one_body_per_argument_list()
             check(work.verdict.checked_machine_count == 5);
             check(work.lowered.inst_count == 10);
             check(work.lowered.local_count == 2);
-            let boolean: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 0);
-            let unsigned: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            let boolean: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 0);
+            let unsigned: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             check(boolean.sym_id != 0);
             check(boolean.sym_id == unsigned.sym_id);
             check(boolean.spec_id != unsigned.spec_id);
             check(boolean.return_type == |types|::find_boolean(@work.typed.pool, 8));
             check(unsigned.return_type == |types|::TYPE_U64);
-            check(|ir|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_PARAM);
-            check(|ir|::insts_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_LOAD_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 1).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::insts_at(@work.lowered, 1).arg_a == 1);
-            check(|ir|::insts_at(@work.lowered, 2).op == |ir|::OP_PARAM);
-            check(|ir|::insts_at(@work.lowered, 2).type_id == |types|::TYPE_U64);
-            check(|ir|::insts_at(@work.lowered, 3).op == |ir|::OP_LOAD_LOCAL);
-            check(|ir|::insts_at(@work.lowered, 3).type_id == |types|::TYPE_U64);
-            check(|ir|::insts_at(@work.lowered, 3).arg_a == 2);
-            check(|ir|::insts_at(@work.lowered, 5).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 5).arg_a == boolean.spec_id);
-            check(|ir|::insts_at(@work.lowered, 7).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 7).arg_a == unsigned.spec_id);
-            check(|ir|::insts_at(@work.lowered, 9).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 9).arg_a == boolean.spec_id);
+            check(|lowered_program|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_PARAM);
+            check(|lowered_program|::insts_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 1).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::insts_at(@work.lowered, 1).arg_a == 1);
+            check(|lowered_program|::insts_at(@work.lowered, 2).op == |lowered_program|::OP_PARAM);
+            check(|lowered_program|::insts_at(@work.lowered, 2).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::insts_at(@work.lowered, 3).op == |lowered_program|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@work.lowered, 3).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::insts_at(@work.lowered, 3).arg_a == 2);
+            check(|lowered_program|::insts_at(@work.lowered, 5).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 5).arg_a == boolean.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 7).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 7).arg_a == unsigned.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 9).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 9).arg_a == boolean.spec_id);
 
             // The ordered span must stay inside the live argument prefix.
             work.prepared.specs.type_args_count = 1;
             |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
-            check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+            check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL);
             work.prepared.specs.type_args_count = 2;
             |prep|::spec_type_args_set(@mutable work.prepared.specs, 0, boolean.sym_id);
             |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
-            check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+            check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL);
             check(|envelope|::parse_through_check_text(
                 "machine identity<T>(value: T) -> T { value } machine run() -> bool8 { identity::<bool8>(7u64) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool8 { identity::<bool8>(false) }",
                 @mutable work
@@ -2433,8 +2433,8 @@ public machine test_result_lifetime_selects_only_matching_inputs()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let selected: @[u8] = "machine pick<'a, 'b>(n: u64, x: @'a u64, y: @'b u64) -> @'b u64 { y }";
             check(|envelope|::parse_through_check_text(selected, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::machine_result_lifetime_binder_at(@work.lowered, 0));
-            check(|ir|::machine_result_lifetime_params_at(@work.lowered, 0) == 4u64);
+            check(|lowered_program|::machine_result_lifetime_binder_at(@work.lowered, 0));
+            check(|lowered_program|::machine_result_lifetime_params_at(@work.lowered, 0) == 4u64);
             let unrelated: @[u8] = "machine pick<'a, 'b>(n: u64, x: @'a u64, y: @'b u64) -> @'b u64 { x }";
             check(|envelope|::parse_through_check_text(unrelated, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
             |envelope|::stage06_workspace_release(move work);
@@ -2456,11 +2456,11 @@ public machine test_specialization_follows_parameter_order_into_locals()
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.machine_count == 2);
             check(work.lowered.local_count == 3);
-            check(|ir|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
-            check(!|ir|::locals_at(@work.lowered, 2).is_param);
-            check(|ir|::locals_at(@work.lowered, 2).type_id == |types|::TYPE_U64);
-            check(|ir|::machines_at(@work.lowered, 0).return_type == |types|::TYPE_U64);
+            check(|lowered_program|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
+            check(!|lowered_program|::locals_at(@work.lowered, 2).is_param);
+            check(|lowered_program|::locals_at(@work.lowered, 2).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::machines_at(@work.lowered, 0).return_type == |types|::TYPE_U64);
             check(|envelope|::parse_through_check_text(
                 "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<u64, bool8>(true, 7u64) }",
                 @mutable work
@@ -2484,15 +2484,15 @@ public machine test_closed_call_into_another_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(source, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 2);
             check(program.local_count == 1);
             check(program.inst_count == 4);
-            check(|ir|::insts_at(@program, 1).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@program, 1).arg_a == |ir|::machines_at(@program, 1).spec_id);
-            check(|ir|::locals_at(@program, 0).type_id == |types|::find_boolean(@pair.typed.pool, 8));
-            check(|ir|::machines_at(@program, 1).return_type == |types|::find_boolean(@pair.typed.pool, 8));
+            check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@program, 1).arg_a == |lowered_program|::machines_at(@program, 1).spec_id);
+            check(|lowered_program|::locals_at(@program, 0).type_id == |types|::find_boolean(@pair.typed.pool, 8));
+            check(|lowered_program|::machines_at(@program, 1).return_type == |types|::find_boolean(@pair.typed.pool, 8));
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -2502,7 +2502,7 @@ public machine test_closed_call_into_another_page()
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             check(checked.checked_machine_count == 2);
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -2537,7 +2537,7 @@ public machine test_unapplied_machines_require_supply()
         crashes? Trap
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::LowerRefused);
-        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY);
+        check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_MACHINE_SUPPLY);
     }
 }
 
@@ -2554,17 +2554,17 @@ public machine test_only_installed_headers_can_be_omitted()
         },
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             prepare_pair(bytes, split, true, @mutable pair);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 1);
-            check(|ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0));
+            check(|lowered_program|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0));
             prepare_pair(bytes, split, false, @mutable pair);
             let result: |lower|::ModuleResult = lower_pair(bytes, split, @mutable pair, @mutable program);
             match result {
                 |lower|::ModuleResult::Refused { source_id, refusal } -> {
                     check(source_id == 1);
-                    check(refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY);
+                    check(refusal.kind == |lowered_program|::LOWER_REFUSAL_MACHINE_SUPPLY);
                     check(refusal.related_symbol == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0));
                     check(refusal.kind == program.refusal.kind);
                     check(refusal.related_symbol == program.refusal.related_symbol);
@@ -2572,7 +2572,7 @@ public machine test_only_installed_headers_can_be_omitted()
                 _ -> check(false)
             };
             check(program.machine_count == 0);
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -2592,25 +2592,25 @@ public machine test_lower_calls_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             // Both pages use the same root and expression ordinals. The second
             // page must call h, not repeat f's call to g.
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::is_ok(@program));
+            check(|lowered_program|::is_ok(@program));
             check(program.machine_count == 3);
-            check(|ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1));
-            check(|ir|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1));
-            check(|ir|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2));
-            let group: u32 = |ir|::machines_at(@program, 1).spec_id;
-            let handle: u32 = |ir|::machines_at(@program, 2).spec_id;
+            check(|lowered_program|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1));
+            check(|lowered_program|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1));
+            check(|lowered_program|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2));
+            let group: u32 = |lowered_program|::machines_at(@program, 1).spec_id;
+            let handle: u32 = |lowered_program|::machines_at(@program, 2).spec_id;
             check(group != 0);
             check(handle != 0);
             check(group != handle);
             check(program.inst_count >= 2);
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@program, 0).arg_a == group);
-            check(|ir|::insts_at(@program, 1).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@program, 1).arg_a == handle);
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@program, 0).arg_a == group);
+            check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@program, 1).arg_a == handle);
             check(|side|::expr_syms_get(@pair.symbols, 0) == |side|::SYMBOL_NONE);
             check(|types|::expr_types_get(@pair.typed, 0) == |types|::TYPE_NONE);
             check(|prep|::expr_const_get(@pair.prepared, 0).kind == |prep|::CONST_NONE);
@@ -2624,31 +2624,31 @@ public machine test_lower_calls_across_pages()
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             check(checked.checked_machine_count == 3);
-            mutable updated_row_2117: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
+            mutable updated_row_2117: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, 0);
             updated_row_2117.arg_a = |prep|::SPEC_NONE;
-            _ = |ir|::set_insts_at(@mutable program, 0, updated_row_2117);
+            _ = |lowered_program|::set_insts_at(@mutable program, 0, updated_row_2117);
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
             check(checked.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
-            let ranges: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
+            let ranges: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
             check(ranges.length == 2);
             ranges[1].generation = ranges[0].generation;
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::InvalidPage);
             check(program.machine_count == 0);
             check(program.inst_count == 0);
-            check(!|ir|::is_ok(@program));
+            check(!|lowered_program|::is_ok(@program));
             check(|side|::expr_syms_get(@pair.symbols, 0) == |side|::SYMBOL_NONE);
             check(|types|::expr_types_get(@pair.typed, 0) == |types|::TYPE_NONE);
             check(|prep|::expr_const_get(@pair.prepared, 0).kind == |prep|::CONST_NONE);
-            let restored_ranges: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
+            let restored_ranges: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
             check(restored_ranges.length == 2);
             restored_ranges[1].generation = 6;
             |resolve_batch|::set_symbol(@mutable pair.symbols, pair.bindings[1].root_syms, 1, 0);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
-            check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
-            |ir|::lowered_program_release(move program);
+            check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -2674,7 +2674,7 @@ public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file(
             check(published.ok);
             check(published.written > 0);
             check(published.entry_machine_id != 0);
-            _ = |ir|::set_literal_bytes_at(@mutable work.lowered, 2, 255);
+            _ = |lowered_program|::set_literal_bytes_at(@mutable work.lowered, 2, 255);
             check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
             check(!|envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]).ok);
@@ -2712,10 +2712,10 @@ machine lower_byte_domain(
             check(lower_files(bytes, entry, @mutable pair, @mutable work.lowered) in |lower|::ModuleResult::Complete);
             check(work.lowered.literal_count == 4);
             check(pair.symbols.domain_count == 2);
-            check(|ir|::literal_bytes_at(@work.lowered, 0) == 111);
-            check(|ir|::literal_bytes_at(@work.lowered, 1) == 107);
-            check(|ir|::literal_bytes_at(@work.lowered, 2) == 195);
-            check(|ir|::literal_bytes_at(@work.lowered, 3) == 169);
+            check(|lowered_program|::literal_bytes_at(@work.lowered, 0) == 111);
+            check(|lowered_program|::literal_bytes_at(@work.lowered, 1) == 107);
+            check(|lowered_program|::literal_bytes_at(@work.lowered, 2) == 195);
+            check(|lowered_program|::literal_bytes_at(@work.lowered, 3) == 169);
             // Move the linear front-end tables out of `pair` into `work` so `load_application_entry` inspects them zero-copy.
             check(load_entry_from_pair(@mutable pair, work));
             prepared_pair_release(move pair);
@@ -2750,7 +2750,7 @@ public machine test_installed_byte_observations_read_shared_slices(
 machine lower_byte_module(
     words: bool8,
     pair: @mutable PreparedPair,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
     crashes? Trap
 {
@@ -2787,7 +2787,7 @@ public machine test_installed_float_operations_retain_catalog_and_operands()
     let bytes: @[u8] = "use {omega}/language/core/float/float_operations.omg as ops; machine main() { let x: f32 = |ops|::F32::from_u8(42); let y: f32 = |ops|::F32::divide_toward_positive(x, x); let z: f32 = |ops|::F32::fused_multiply_add(x, y, x); }language/core/float/float_operations.omgpublic boundary machine F32::from_u8(value: u8) -> f32; public boundary machine F32::divide_toward_positive(left: f32, right: f32) -> f32; public boundary machine F32::fused_multiply_add(left: f32, right: f32, addend: f32) -> f32;";
     let expected: [u32; 3] = [28, 88, 14];
     let arity: [u64; 3] = [1, 2, 3];
-    check_installed_calls(bytes, 226, 40, |core_files|::BF_CORE_FLOAT_OPERATIONS, |ir|::OP_FLOAT_OPERATION, @expected[..], @arity[..]);
+    check_installed_calls(bytes, 226, 40, |core_files|::BF_CORE_FLOAT_OPERATIONS, |lowered_program|::OP_FLOAT_OPERATION, @expected[..], @arity[..]);
 }
 
 public machine test_installed_scalar_bits_retain_catalog_and_operands()
@@ -2797,7 +2797,7 @@ public machine test_installed_scalar_bits_retain_catalog_and_operands()
     let bytes: @[u8] = "use {omega}/language/core/numeric/integer.omg as ops; machine main() { let x: u64 = |ops|::trailing_zeros_u64(42); let y: u64 = |ops|::leading_zeros_u64(x); let z: u64 = |ops|::swap_bytes_u64(y); let w: u64 = |ops|::count_ones_u64(z); }language/core/numeric/integer.omgpublic machine trailing_zeros_u64(value: u64) -> u64 reaches none; public machine leading_zeros_u64(value: u64) -> u64 reaches none; public machine swap_bytes_u64(value: u64) -> u64 reaches none; public machine count_ones_u64(value: u64) -> u64 reaches none;";
     let expected: [u32; 4] = [0, 1, 2, 3];
     let arity: [u64; 4] = [0, 0, 0, 0];
-    check_installed_calls(bytes, 236, 33, |core_files|::BF_CORE_INTEGER, |ir|::OP_SCALAR_BIT, @expected[..], @arity[..]);
+    check_installed_calls(bytes, 236, 33, |core_files|::BF_CORE_INTEGER, |lowered_program|::OP_SCALAR_BIT, @expected[..], @arity[..]);
 }
 
 public machine test_installed_aarch64_cpu_query_retains_feature()
@@ -2807,7 +2807,7 @@ public machine test_installed_aarch64_cpu_query_retains_feature()
     let bytes: @[u8] = "use {omega}/language/core/hardware/aarch64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Neon); }language/core/hardware/aarch64.omg// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
     let expected: [u32; 1] = [|cpu|::CPU_ARCH_AARCH64 as u32];
     let arity: [u64; 1] = [0];
-    check_installed_calls(bytes, 139, 34, 0, |ir|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
+    check_installed_calls(bytes, 139, 34, 0, |lowered_program|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
 }
 
 public machine test_installed_x86_64_cpu_query_retains_feature()
@@ -2817,7 +2817,7 @@ public machine test_installed_x86_64_cpu_query_retains_feature()
     let bytes: @[u8] = "use {omega}/language/core/hardware/x86_64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Ssse3); }language/core/hardware/x86_64.omg// Closed CPU features for the x86_64 instruction catalog.\npublic data Feature [copy] {\n    case Sse2;\n    case Sse3;\n    case Ssse3;\n    case Sse4_1;\n    case Sse4_2;\n    case Avx;\n    case Avx2;\n    case Fma;\n    case Pclmulqdq;\n    case Avx512f;\n    case Avx512bw;\n    case Avx512dq;\n    case Avx512vl;\n    case F16c;\n    case AvxVnni;\n    case AesNi;\n    case ShaNi;\n    case CompareExchange16Bytes;\n    case Avx512Vnni;\n    case Bmi2;\n    case Bmi1;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
     let expected: [u32; 1] = [|cpu|::CPU_ARCH_X86_64 as u32];
     let arity: [u64; 1] = [0];
-    check_installed_calls(bytes, 139, 33, 0, |ir|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
+    check_installed_calls(bytes, 139, 33, 0, |lowered_program|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
 }
 
 machine check_installed_calls(
@@ -2846,7 +2846,7 @@ machine check_installed_calls(
             ..
         }
     ];
-    mutable program: |ir|::LoweredProgram = test_program();
+    mutable program: |lowered_program|::LoweredProgram = test_program();
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
             crash Trap;
@@ -2867,7 +2867,7 @@ machine check_installed_calls(
             prepared_pair_release(move pair);
         }
     };
-    |ir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 
     machine check_module_intrinsic_file(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
@@ -2887,7 +2887,7 @@ machine check_installed_calls(
     }
 
     machine scan(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         opcode: u8,
         expected: @[u32],
         arity: @[u64],
@@ -2901,9 +2901,9 @@ machine check_installed_calls(
             at >= (program.inst_count as u64) -> count,
             at >= program.insts.length -> 0,
             _ -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
-                check(inst.op != |ir|::OP_CALL);
-                check(inst.op != |ir|::OP_BOUNDARY_CALL);
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                check(inst.op != |lowered_program|::OP_CALL);
+                check(inst.op != |lowered_program|::OP_BOUNDARY_CALL);
                 match inst.op == opcode {
                     false -> scan(program, opcode, expected, arity, at + 1, count),
                     true -> {
@@ -2912,8 +2912,8 @@ machine check_installed_calls(
                         check(inst.arg_a == expected[count]);
                         check(inst.imm_u64 == arity[count]);
                         match opcode {
-                            |ir|::OP_FLOAT_OPERATION -> check((inst.arg_b as u64) +| inst.imm_u64 <= (program.arg_count as u64)),
-                            |ir|::OP_SCALAR_BIT -> check(inst.arg_b > 0 && (inst.arg_b as u64) <= at),
+                            |lowered_program|::OP_FLOAT_OPERATION -> check((inst.arg_b as u64) +| inst.imm_u64 <= (program.arg_count as u64)),
+                            |lowered_program|::OP_SCALAR_BIT -> check(inst.arg_b > 0 && (inst.arg_b as u64) <= at),
                             _ -> check(inst.arg_b > 0)
                         };
                         scan(program, opcode, expected, arity, at + 1, count +| 1)
@@ -2929,7 +2929,7 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    mutable program: |ir|::LoweredProgram = test_program();
+    mutable program: |lowered_program|::LoweredProgram = test_program();
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
             crash Trap;
@@ -2942,10 +2942,10 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
             prepared_pair_release(move pair);
         }
     };
-    |ir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 
     machine accesses(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         at: u64,
         count: u32,
         read: u64
@@ -2957,19 +2957,19 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
             at >= (program.inst_count as u64) -> count,
             at >= program.insts.length -> 0,
             _ -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
-                check(inst.op != |ir|::OP_CALL);
-                let load: bool8 = inst.op == |ir|::OP_BYTE_WORD_READ;
-                match load || inst.op == |ir|::OP_BYTE_WORD_WRITE {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                check(inst.op != |lowered_program|::OP_CALL);
+                let load: bool8 = inst.op == |lowered_program|::OP_BYTE_WORD_READ;
+                match load || inst.op == |lowered_program|::OP_BYTE_WORD_WRITE {
                     false -> accesses(program, at + 1, count, read),
                     true -> {
                         check(inst.arg_a > 0);
                         check((inst.arg_a as u64) <= at);
                         check(inst.arg_b > 0);
                         check((inst.arg_b as u64) <= at);
-                        let offset: |ir|::LoweredInst = |ir|::insts_at(program, (inst.arg_b as u64) - 1);
+                        let offset: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (inst.arg_b as u64) - 1);
                         check(offset.type_id == |types|::TYPE_U64);
-                        check(offset.op == |ir|::OP_CONST_UINT);
+                        check(offset.op == |lowered_program|::OP_CONST_UINT);
                         match load {
                             true -> {
                                 check(inst.imm_u64 == 0);
@@ -3016,7 +3016,7 @@ machine lower_observations(
     };
 
     machine observations(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         result: u32,
         at: u64,
         found: u32
@@ -3028,9 +3028,9 @@ machine lower_observations(
             at >= (program.inst_count as u64) -> found,
             at >= program.insts.length -> 0,
             _ -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
-                check(inst.op != |ir|::OP_CALL);
-                match inst.op == |ir|::OP_BYTE_PREDICATE {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                check(inst.op != |lowered_program|::OP_CALL);
+                match inst.op == |lowered_program|::OP_BYTE_PREDICATE {
                     true -> {
                         check(inst.arg_a > 0);
                         check((inst.arg_a as u64) <= at);
@@ -3060,22 +3060,22 @@ public machine test_decoded_bytes_from_distinct_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             // Both pages use the same root and expression ordinals. The second
             // page must call h, not repeat f's call to g.
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.literal_count == 4);
             check(program.inst_count == 2);
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_CONST_BYTES);
-            check(|ir|::insts_at(@program, 0).arg_a == 0);
-            check(|ir|::insts_at(@program, 0).arg_b == 2);
-            check(|ir|::insts_at(@program, 1).op == |ir|::OP_CONST_BYTES);
-            check(|ir|::insts_at(@program, 1).arg_a == 2);
-            check(|ir|::insts_at(@program, 1).arg_b == 2);
-            check(|ir|::literal_bytes_at(@program, 0) == 65);
-            check(|ir|::literal_bytes_at(@program, 1) == 10);
-            check(|ir|::literal_bytes_at(@program, 2) == 66);
-            check(|ir|::literal_bytes_at(@program, 3) == 67);
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_CONST_BYTES);
+            check(|lowered_program|::insts_at(@program, 0).arg_a == 0);
+            check(|lowered_program|::insts_at(@program, 0).arg_b == 2);
+            check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_CONST_BYTES);
+            check(|lowered_program|::insts_at(@program, 1).arg_a == 2);
+            check(|lowered_program|::insts_at(@program, 1).arg_b == 2);
+            check(|lowered_program|::literal_bytes_at(@program, 0) == 65);
+            check(|lowered_program|::literal_bytes_at(@program, 1) == 10);
+            check(|lowered_program|::literal_bytes_at(@program, 2) == 66);
+            check(|lowered_program|::literal_bytes_at(@program, 3) == 67);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -3084,7 +3084,7 @@ public machine test_decoded_bytes_from_distinct_pages()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
-            let _e_dlen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pair.pages.entries);
+            let _e_dlen: @mutable [|packed|::DirectoryEntry] = |dynamic_buffer|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pair.pages.entries);
             match 1 < _e_dlen.length {
                 true -> {
                     _e_dlen[1].tokens_decoded_bytes.len = 1;
@@ -3094,8 +3094,8 @@ public machine test_decoded_bytes_from_distinct_pages()
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.literal_count == 0);
             check(program.inst_count == 0);
-            check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
-            |ir|::lowered_program_release(move program);
+            check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -3115,9 +3115,9 @@ public machine test_clamped_record_field_distance()
             let scan: @[u8] = "data Row [copy] { end: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i >= row.end -> {}, _ -> scan(row, i + 1) } }";
             let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(scan, @mutable work);
             check(work.lowered.rank_component_count == 1);
-            check(|ir|::rank_components_at(@work.lowered, 0).bounded_distance);
-            check(|ir|::rank_components_at(@work.lowered, 0).rank_upper_path.field != 0);
-            check(|ir|::rank_components_at(@work.lowered, 0).rank_upper_path.prefix == 0);
+            check(|lowered_program|::rank_components_at(@work.lowered, 0).bounded_distance);
+            check(|lowered_program|::rank_components_at(@work.lowered, 0).rank_upper_path.field != 0);
+            check(|lowered_program|::rank_components_at(@work.lowered, 0).rank_upper_path.prefix == 0);
             check(result in |envelope|::ParseThroughCheckResult::Complete);
             let other: @[u8] = "data Row [copy] { end: u64; other: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i < row.other -> scan(row, i + 1), _ -> {} } }";
             check(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3142,16 +3142,16 @@ public machine test_lexicographic_rank_calls()
             let natural: @[u8] = "machine walk(n: u64, m: u64) terminates by (n, m) { transition { m > 0 -> walk(n, m - 1), n > 0 -> walk(n - 1, 7), _ -> {} } }";
             check(|envelope|::parse_through_check_text(natural, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.rank_component_count == 2);
-            check(|ir|::progress_at(@work.lowered, 0).rank_count == 2);
+            check(|lowered_program|::progress_at(@work.lowered, 0).rank_count == 2);
             let cycle: @[u8] = "machine walk(n: u64, m: u64) terminates by (n, m) { transition { m > 0 -> walk(7, m - 1), _ -> {} } }";
             check(|envelope|::parse_through_check_text(cycle, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
             let plan: @[u8] = "data Plan { groups: [u8; 4]; tests: [u8; 8]; } machine walk(p: @Plan, i: u64, j: u64) requires i <= p.groups.length && j <= p.tests.length terminates by (p.groups.length - i, p.tests.length - j) { transition { i < p.groups.length -> walk(p, i + 1, j), j < p.tests.length -> walk(p, i, j + 1), _ -> {} } }";
             let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(plan, @mutable work);
             check(work.lowered.rank_component_count == 2);
-            check(|ir|::progress_at(@work.lowered, 0).rank_count == 2);
-            check(|ir|::rank_components_at(@work.lowered, 0).fixed_limit == 4);
-            check(|ir|::rank_components_at(@work.lowered, 1).fixed_limit == 8);
+            check(|lowered_program|::progress_at(@work.lowered, 0).rank_count == 2);
+            check(|lowered_program|::rank_components_at(@work.lowered, 0).fixed_limit == 4);
+            check(|lowered_program|::rank_components_at(@work.lowered, 1).fixed_limit == 8);
             check(result in |envelope|::ParseThroughCheckResult::Complete);
             |envelope|::stage06_workspace_release(move work);
         }
@@ -3238,7 +3238,7 @@ public machine test_lower_selected_rankings()
                                     },
                                     |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                         mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                        mutable program: |ir|::LoweredProgram = test_program();
+                                        mutable program: |lowered_program|::LoweredProgram = test_program();
                                         check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                         |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
                                         check(|side|::is_ok(@symbols));
@@ -3249,9 +3249,9 @@ public machine test_lower_selected_rankings()
                                         |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
                                         check(program.machine_count == emitted);
                                         match refused {
-                                            false -> check(|ir|::is_ok(@program)),
+                                            false -> check(|lowered_program|::is_ok(@program)),
                                             true -> {
-                                                check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+                                                check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
                                                 check(program.refusal.related_symbol != 0);
                                                 check(program.refusal.span_end > program.refusal.span_start);
                                                 match emitted == 0 {
@@ -3261,7 +3261,7 @@ public machine test_lower_selected_rankings()
                                             }
                                         };
                                         |syntax|::parsed_text_release(move file);
-                                        |ir|::lowered_program_release(move program);
+                                        |lowered_program|::lowered_program_release(move program);
                                         |prep|::prepared_syntax_side_table_release(move prepared);
                                     }
                                 };
@@ -3550,7 +3550,7 @@ public machine test_lower_folded_ranking_pages()
         },
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             prepare_pair(bytes, split, false, @mutable pair);
             // Both upper bounds occupy the fifth expression slot, after the
             // subject, lower bound, and two operands. Only the first must fit u8.
@@ -3564,19 +3564,19 @@ public machine test_lower_folded_ranking_pages()
             check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 4).u64_val == 65535);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 2);
-            let invalid_values: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
+            let invalid_values: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
             check(invalid_values.length > 4);
             invalid_values[4] = |prep|::const_uint(256);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
-            check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
-            let cleared_values: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
+            check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+            let cleared_values: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
             check(cleared_values.length > 4);
             cleared_values[4] = |prep|::const_none();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
-            check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
-            |ir|::lowered_program_release(move program);
+            check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -3615,7 +3615,7 @@ machine check_catalog(
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable program: |ir|::LoweredProgram = test_program();
+                                    mutable program: |lowered_program|::LoweredProgram = test_program();
                                     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                     let roots: @|parser|::ParsedRootItems = @file.roots;
                                     check(roots.count == 2);
@@ -3680,12 +3680,12 @@ machine check_catalog(
                                     check(|prep|::has_sym_flag_bits(@prepared, target, |prep|::SYM_FLAG_BODYLESS));
                                     |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
                                     check_ranking_view_outcome(accepted, walk, source, @file, @mutable symbols, @mutable typed, @prepared, @mutable program);
-                                    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+                                    check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
                                     check(program.refusal.related_symbol == walk);
                                     check(program.machine_count == 0);
                                     check(program.block_count == 0);
                                     |syntax|::parsed_text_release(move file);
-                                    |ir|::lowered_program_release(move program);
+                                    |lowered_program|::lowered_program_release(move program);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };
@@ -3706,14 +3706,14 @@ machine check_catalog(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
         prepared: @|prep|::PreparedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     )
         crashes? Trap
     {
         match accepted {
             false -> {},
             true -> {
-                check(|ir|::is_ok(program));
+                check(|lowered_program|::is_ok(program));
                 check(program.machine_count == 1);
                 check(walk > 0);
                 check((walk as u64) <= symbols.ranking_views.length);
@@ -3735,7 +3735,7 @@ machine check_catalog(
         symbols: @|side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
         prepared: @|prep|::PreparedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     )
         crashes? Trap
     {
@@ -3746,7 +3746,7 @@ machine check_catalog(
                 row_w_2389.view_arguments.start.generation = 0;
                 |types|::ranking_expression_custody_set(typed, slot, row_w_2389);
                 |lower|::lower_prepared_file(source, file, symbols, typed, prepared, program);
-                check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+                check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                 check(program.machine_count == 0);
                 |types|::ranking_expression_custody_set(typed, slot, rank);
             }
@@ -3796,7 +3796,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable program: |ir|::LoweredProgram = test_program();
+                                    mutable program: |lowered_program|::LoweredProgram = test_program();
                                     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
                                     check(|side|::is_ok(@symbols));
@@ -3820,7 +3820,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
                                     row_w_2444.subjects.start.generation = 0;
                                     |types|::ranking_expression_custody_set(@mutable typed, owner - 1, row_w_2444);
                                     |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
-                                    check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+                                    check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(program.refusal.related_symbol == walk);
                                     check(program.machine_count == 0);
                                     check(program.block_count == 0);
@@ -3829,12 +3829,12 @@ public machine test_lower_refuses_foreign_ranking_handles()
                                     row_w_2449.view = |side|::RankingViewSelection::Unresolved;
                                     |types|::ranking_expression_custody_set(@mutable typed, owner - 1, row_w_2449);
                                     |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
-                                    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+                                    check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
                                     check(program.refusal.related_symbol == walk);
                                     check(program.machine_count == 0);
                                     check(program.block_count == 0);
                                     |syntax|::parsed_text_release(move file);
-                                    |ir|::lowered_program_release(move program);
+                                    |lowered_program|::lowered_program_release(move program);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };
@@ -3865,29 +3865,29 @@ public machine test_forwarded_call_uses_the_current_specialization()
             check(work.lowered.machine_count == 6);
             check(work.verdict.checked_machine_count == 6);
             check(work.lowered.inst_count == 14);
-            let boolean: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 0);
-            let unsigned: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            let boolean: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 0);
+            let unsigned: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             check(boolean.sym_id == unsigned.sym_id);
             check(boolean.spec_id != unsigned.spec_id);
             check(boolean.return_type == |types|::find_boolean(@work.typed.pool, 8));
             check(unsigned.return_type == |types|::TYPE_U64);
-            let left: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 2);
-            let right: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 3);
+            let left: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 2);
+            let right: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 3);
             check(left.sym_id == right.sym_id);
             check(left.sym_id != boolean.sym_id);
             check(left.spec_id != right.spec_id);
             check(left.return_type == boolean.return_type);
             check(right.return_type == unsigned.return_type);
-            check(|ir|::insts_at(@work.lowered, 6).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 6).arg_a == boolean.spec_id);
-            check(|ir|::insts_at(@work.lowered, 6).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::insts_at(@work.lowered, 9).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 9).arg_a == unsigned.spec_id);
-            check(|ir|::insts_at(@work.lowered, 9).type_id == |types|::TYPE_U64);
-            check(|ir|::insts_at(@work.lowered, 11).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 11).arg_a == left.spec_id);
-            check(|ir|::insts_at(@work.lowered, 13).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 13).arg_a == right.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 6).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 6).arg_a == boolean.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 6).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::insts_at(@work.lowered, 9).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 9).arg_a == unsigned.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 9).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::insts_at(@work.lowered, 11).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 11).arg_a == left.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 13).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 13).arg_a == right.spec_id);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -3910,17 +3910,17 @@ public machine test_direct_call_inference_reuses_the_explicit_specialization()
             check(work.lowered.machine_count == 4);
             check(work.verdict.checked_machine_count == 4);
             check(work.lowered.inst_count == 13);
-            let target: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 0);
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 0);
             check(target.return_type == |types|::TYPE_U64);
             check(target.spec_id > 0);
-            check(|ir|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
-            check(|ir|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
-            check(|ir|::insts_at(@work.lowered, 5).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 5).arg_a == target.spec_id);
-            check(|ir|::insts_at(@work.lowered, 9).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 9).arg_a == target.spec_id);
-            check(|ir|::insts_at(@work.lowered, 12).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 12).arg_a == target.spec_id);
+            check(|lowered_program|::locals_at(@work.lowered, 0).type_id == |types|::find_boolean(@work.typed.pool, 8));
+            check(|lowered_program|::locals_at(@work.lowered, 1).type_id == |types|::TYPE_U64);
+            check(|lowered_program|::insts_at(@work.lowered, 5).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 5).arg_a == target.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 9).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 9).arg_a == target.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 12).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 12).arg_a == target.spec_id);
             check(|envelope|::parse_through_check_text(
                 "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(3u64, 4u64); }",
                 @mutable work
@@ -4012,11 +4012,11 @@ public machine test_returned_binder_lands_a_bare_integer_argument()
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
         check(work.verdict.checked_machine_count == 2);
-        check(|ir|::machines_at(@work.lowered, 0).return_type == destination);
-        check(|ir|::locals_at(@work.lowered, 1).type_id == destination);
-        check(|ir|::insts_at(@work.lowered, 4).type_id == destination);
-        check(|ir|::insts_at(@work.lowered, 5).op == |ir|::OP_CALL);
-        check(|ir|::insts_at(@work.lowered, 5).type_id == destination);
+        check(|lowered_program|::machines_at(@work.lowered, 0).return_type == destination);
+        check(|lowered_program|::locals_at(@work.lowered, 1).type_id == destination);
+        check(|lowered_program|::insts_at(@work.lowered, 4).type_id == destination);
+        check(|lowered_program|::insts_at(@work.lowered, 5).op == |lowered_program|::OP_CALL);
+        check(|lowered_program|::insts_at(@work.lowered, 5).type_id == destination);
     }
 }
 
@@ -4072,16 +4072,16 @@ public machine test_inferred_structures_share_explicit_machine_keys()
             ) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.verdict.checked_machine_count == 5);
             check(work.prepared.specs.type_args_count == 2);
-            let first: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 0);
-            let second: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+            let first: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 0);
+            let second: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
             check(first.return_type != second.return_type);
             check(first.spec_id != second.spec_id);
-            check(|ir|::insts_at(@work.lowered, 6).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 6).arg_a == first.spec_id);
-            check(|ir|::insts_at(@work.lowered, 9).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 9).arg_a == first.spec_id);
-            check(|ir|::insts_at(@work.lowered, 12).op == |ir|::OP_CALL);
-            check(|ir|::insts_at(@work.lowered, 12).arg_a == second.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 6).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 6).arg_a == first.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 9).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 9).arg_a == first.spec_id);
+            check(|lowered_program|::insts_at(@work.lowered, 12).op == |lowered_program|::OP_CALL);
+            check(|lowered_program|::insts_at(@work.lowered, 12).arg_a == second.spec_id);
 
             check(|envelope|::parse_through_check_text(
                 "data Box<T> { item: T; } machine take<T, U>(v: T, w: U) -> U { w } machine run(x: Box<u64>) -> Box<u64> { take::<bool8>(true, x) }",
@@ -4090,7 +4090,7 @@ public machine test_inferred_structures_share_explicit_machine_keys()
             check(|prep|::spec_type_args_get(@work.prepared.specs, 0) != 0);
             check(|prep|::spec_structured_types_get(@work.prepared.specs, 0) == 0);
             check(|prep|::spec_type_args_get(@work.prepared.specs, 1) == 0);
-            check(|prep|::spec_structured_types_get(@work.prepared.specs, 1) == |ir|::machines_at(@work.lowered, 0).return_type);
+            check(|prep|::spec_structured_types_get(@work.prepared.specs, 1) == |lowered_program|::machines_at(@work.lowered, 0).return_type);
 
             |envelope|::stage06_workspace_release(move work);
         }
@@ -4104,12 +4104,12 @@ public machine test_inferred_structures_share_explicit_machine_keys()
         crashes? Trap
     {
         check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
-        let concrete: u32 = |ir|::machines_at(@work.lowered, 1).return_type;
+        let concrete: u32 = |lowered_program|::machines_at(@work.lowered, 1).return_type;
         check(concrete != 0);
         check(|prep|::spec_type_args_get(@work.prepared.specs, 0) == 0);
         check(|prep|::spec_structured_types_get(@work.prepared.specs, 0) == concrete);
-        check(|ir|::machines_at(@work.lowered, 0).return_type == concrete);
-        check(|ir|::insts_at(@work.lowered, 4).type_id == concrete);
+        check(|lowered_program|::machines_at(@work.lowered, 0).return_type == concrete);
+        check(|lowered_program|::insts_at(@work.lowered, 4).type_id == concrete);
         check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
@@ -4175,7 +4175,7 @@ public machine test_declared_inference_matches_nested_formals()
                 @mutable work
             ) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.prepared.specs.type_args_count == 1);
-            check(|ir|::machines_at(@work.lowered, 0).return_type == |types|::TYPE_U64);
+            check(|lowered_program|::machines_at(@work.lowered, 0).return_type == |types|::TYPE_U64);
             check(|envelope|::parse_through_check_text(
                 "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 3]) -> [u64; 2] { carry(x) }",
                 @mutable work
@@ -4204,11 +4204,11 @@ public machine test_declared_inference_matches_nested_formals()
         check(work.prepared.specs.type_args_count == 1);
         check(|prep|::spec_type_args_get(@work.prepared.specs, 0) != 0);
         check(|prep|::spec_structured_types_get(@work.prepared.specs, 0) == 0);
-        let result_type: u32 = |ir|::machines_at(@work.lowered, 1).return_type;
-        check(|ir|::machines_at(@work.lowered, 0).return_type == result_type);
-        check(|ir|::insts_at(@work.lowered, 4).type_id == result_type);
-        check(|ir|::insts_at(@work.lowered, 4).op == |ir|::OP_CALL);
-        check(|ir|::insts_at(@work.lowered, 4).arg_a == |ir|::machines_at(@work.lowered, 0).spec_id);
+        let result_type: u32 = |lowered_program|::machines_at(@work.lowered, 1).return_type;
+        check(|lowered_program|::machines_at(@work.lowered, 0).return_type == result_type);
+        check(|lowered_program|::insts_at(@work.lowered, 4).type_id == result_type);
+        check(|lowered_program|::insts_at(@work.lowered, 4).op == |lowered_program|::OP_CALL);
+        check(|lowered_program|::insts_at(@work.lowered, 4).arg_a == |lowered_program|::machines_at(@work.lowered, 0).spec_id);
         check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
@@ -4228,13 +4228,13 @@ public machine test_successor_transitions_return_from_each_machine()
             // Each successor owns its decision and both return edges.
             check(work.lowered.machine_count == 3);
             check(work.lowered.block_count == 9);
-            check(|ir|::blocks_at(@work.lowered, 0).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 3).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 4).terminator_kind == |ir|::TERM_RETURN);
-            check(|ir|::blocks_at(@work.lowered, 5).terminator_kind == |ir|::TERM_RETURN);
-            check(|ir|::blocks_at(@work.lowered, 6).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 7).terminator_kind == |ir|::TERM_RETURN);
-            check(|ir|::blocks_at(@work.lowered, 8).terminator_kind == |ir|::TERM_RETURN);
+            check(|lowered_program|::blocks_at(@work.lowered, 0).terminator_kind == |lowered_program|::TERM_BRANCH);
+            check(|lowered_program|::blocks_at(@work.lowered, 3).terminator_kind == |lowered_program|::TERM_BRANCH);
+            check(|lowered_program|::blocks_at(@work.lowered, 4).terminator_kind == |lowered_program|::TERM_RETURN);
+            check(|lowered_program|::blocks_at(@work.lowered, 5).terminator_kind == |lowered_program|::TERM_RETURN);
+            check(|lowered_program|::blocks_at(@work.lowered, 6).terminator_kind == |lowered_program|::TERM_BRANCH);
+            check(|lowered_program|::blocks_at(@work.lowered, 7).terminator_kind == |lowered_program|::TERM_RETURN);
+            check(|lowered_program|::blocks_at(@work.lowered, 8).terminator_kind == |lowered_program|::TERM_RETURN);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -4390,18 +4390,18 @@ public machine test_applied_case_payloads_keep_their_receiver()
             check(|envelope|::parse_through_check_text(generic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.case_count == 2);
             check(work.lowered.field_count == 1);
-            check(|ir|::cases_at(@work.lowered, 0).first == 0);
-            check(|ir|::cases_at(@work.lowered, 0).count == 1);
-            check(|ir|::cases_at(@work.lowered, 1).count == 0);
-            let payload: u32 = |ir|::fields_at(@work.lowered, 0).symbol;
-            mutable updated_row_3678: |ir|::SourceField = |ir|::fields_at(@work.lowered, 0);
+            check(|lowered_program|::cases_at(@work.lowered, 0).first == 0);
+            check(|lowered_program|::cases_at(@work.lowered, 0).count == 1);
+            check(|lowered_program|::cases_at(@work.lowered, 1).count == 0);
+            let payload: u32 = |lowered_program|::fields_at(@work.lowered, 0).symbol;
+            mutable updated_row_3678: |lowered_program|::SourceField = |lowered_program|::fields_at(@work.lowered, 0);
             updated_row_3678.symbol = 0;
-            _ = |ir|::set_fields_at(@mutable work.lowered, 0, updated_row_3678);
+            _ = |lowered_program|::set_fields_at(@mutable work.lowered, 0, updated_row_3678);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-            mutable updated_row_3681: |ir|::SourceField = |ir|::fields_at(@work.lowered, 0);
+            mutable updated_row_3681: |lowered_program|::SourceField = |lowered_program|::fields_at(@work.lowered, 0);
             updated_row_3681.symbol = payload;
-            _ = |ir|::set_fields_at(@mutable work.lowered, 0, updated_row_3681);
+            _ = |lowered_program|::set_fields_at(@mutable work.lowered, 0, updated_row_3681);
             check(work.typed.field_application_count == 1);
             check(|types|::field_applications_get(@work.typed, 0).type_id == |types|::TYPE_U64);
             mutable app_row: |types|::FieldApplication = |types|::field_applications_get(@work.typed, 0);
@@ -4451,33 +4451,33 @@ public machine test_named_scalar_aliases_establish_the_declared_zero()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let size: @[u8] = "data Size = u64; machine main() crashes? Trap { mutable x: Size; transition x == 0 { true -> {}, false -> { crash Trap; } } }";
             check(|envelope|::parse_through_check_text(size, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check_zero(@work.lowered, |ir|::OP_CONST_UINT, |types|::TYPE_U64);
+            check_zero(@work.lowered, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64);
             let delta: @[u8] = "data Delta = i32; machine read() -> i32 { let x: Delta; x }";
             check(|envelope|::parse_through_check_text(delta, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check_zero(@work.lowered, |ir|::OP_CONST_INT, |types|::TYPE_I32);
+            check_zero(@work.lowered, |lowered_program|::OP_CONST_INT, |types|::TYPE_I32);
             let flag: @[u8] = "data Flag = bool8; machine read() -> bool8 { mutable x: Flag; x }";
             check(|envelope|::parse_through_check_text(flag, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check_zero(@work.lowered, |ir|::OP_CONST_BOOL, |types|::find_boolean(@work.typed.pool, 8));
+            check_zero(@work.lowered, |lowered_program|::OP_CONST_BOOL, |types|::find_boolean(@work.typed.pool, 8));
 
             |envelope|::stage06_workspace_release(move work);
         }
     };
 
     machine check_zero(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         operation: u8,
         carrier: u32
     )
         crashes? Trap
     {
         check(program.inst_count >= 2);
-        check(|ir|::insts_at(program, 0).op == operation);
-        check(|ir|::insts_at(program, 0).imm_u64 == 0);
-        check(|ir|::insts_at(program, 0).type_id == carrier);
-        check(|ir|::insts_at(program, 1).op == |ir|::OP_STORE_LOCAL);
-        check(|ir|::insts_at(program, 1).type_id == carrier);
-        check(|ir|::insts_at(program, 1).arg_a == 1);
-        check(|ir|::insts_at(program, 1).arg_b == 1);
+        check(|lowered_program|::insts_at(program, 0).op == operation);
+        check(|lowered_program|::insts_at(program, 0).imm_u64 == 0);
+        check(|lowered_program|::insts_at(program, 0).type_id == carrier);
+        check(|lowered_program|::insts_at(program, 1).op == |lowered_program|::OP_STORE_LOCAL);
+        check(|lowered_program|::insts_at(program, 1).type_id == carrier);
+        check(|lowered_program|::insts_at(program, 1).arg_a == 1);
+        check(|lowered_program|::insts_at(program, 1).arg_b == 1);
     }
 }
 
@@ -4525,11 +4525,11 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram = test_program();
+            mutable program: |lowered_program|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.inst_count >= 2);
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_CONST_UINT);
-            check(|ir|::insts_at(@program, 1).op == |ir|::OP_STORE_LOCAL);
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_CONST_UINT);
+            check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_STORE_LOCAL);
             let size: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0) as u64;
             let wrong: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1) as u64;
             check(size > 0);
@@ -4544,7 +4544,7 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
             |types|::scalar_alias_targets_set(@mutable pair.typed, size_slot, target);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.inst_count > 0);
-            check(|ir|::insts_at(@program, 0).op == |ir|::OP_LOAD_LOCAL);
+            check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_LOAD_LOCAL);
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
                     crash Trap;
@@ -4553,7 +4553,7 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
             };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
-            |ir|::lowered_program_release(move program);
+            |lowered_program|::lowered_program_release(move program);
             prepared_pair_release(move pair);
             |verdict|::verdict_release(move checked);
         }
@@ -4628,7 +4628,8 @@ public machine test_prefix_read_uses_the_checked_window_end(
     {
         let outcome: u64 = match {
             count == 0 || count > work.lowered.insts.length -> |verdict|::MAX_CHECKED_VALUES,
-            |ir|::insts_at(@work.lowered, count - 1).op == |ir|::OP_COLLECTION_WINDOW && |ir|::insts_at(@work.lowered, count - 1).imm_u64 != 0 -> count - 1,
+            |lowered_program|::insts_at(@work.lowered, count - 1).op == |lowered_program|::OP_COLLECTION_WINDOW && |lowered_program|::insts_at(@work.lowered, count - 1).imm_u64 != 0 ->
+                count - 1,
             _ -> prefix(work, count - 1)
         };
         outcome
@@ -4860,34 +4861,34 @@ public machine test_collection_lengths_are_not_field_projections()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let fixed: @[u8] = "machine extent(xs: @[u8; 5]) -> u64 { xs.length }";
             check(|envelope|::parse_through_check_text(fixed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let id: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
-            check(id > 0);
-            check(id <= work.lowered.insts.length);
-            check(id <= |verdict|::MAX_CHECKED_VALUES);
-            check(|ir|::insts_at(@work.lowered, id - 1).op == |ir|::OP_COLLECTION_LENGTH);
-            let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, id - 1);
+            let entry_id: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            check(entry_id > 0);
+            check(entry_id <= work.lowered.insts.length);
+            check(entry_id <= |verdict|::MAX_CHECKED_VALUES);
+            check(|lowered_program|::insts_at(@work.lowered, entry_id - 1).op == |lowered_program|::OP_COLLECTION_LENGTH);
+            let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, entry_id - 1);
             check(result_range.known);
             check(result_range.minimum == 5);
             check(result_range.maximum == 5);
 
             let dynamic: @[u8] = "machine extent(n: u64, xs: @[u8]) -> u64 { xs.length }";
             check(|envelope|::parse_through_check_text(dynamic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let read: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            let read: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(read > 0);
             check(read <= work.lowered.insts.length);
-            check(|ir|::insts_at(@work.lowered, read - 1).op == |ir|::OP_COLLECTION_LENGTH);
-            mutable updated_row_4101: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, read - 1);
+            check(|lowered_program|::insts_at(@work.lowered, read - 1).op == |lowered_program|::OP_COLLECTION_LENGTH);
+            mutable updated_row_4101: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, read - 1);
             updated_row_4101.arg_a = 1;
-            _ = |ir|::set_insts_at(@mutable work.lowered, read - 1, updated_row_4101);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, read - 1, updated_row_4101);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
             let record: @[u8] = "data Row { length: u64; } machine extent(xs: @Row) -> u64 { xs.length }";
             check(|envelope|::parse_through_check_text(record, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let field: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            let field: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(field > 0);
             check(field <= work.lowered.insts.length);
-            check(|ir|::insts_at(@work.lowered, field - 1).op == |ir|::OP_FIELD_READ);
+            check(|lowered_program|::insts_at(@work.lowered, field - 1).op == |lowered_program|::OP_FIELD_READ);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -4905,7 +4906,7 @@ public machine test_window_extent_and_inclusive_end()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let text: @[u8] = "machine extent(xs: @[u8; 5]) -> u64 { xs[1..=3].length }";
             check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let length: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            let length: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(length > 0);
             check(length <= work.lowered.insts.length);
             check(length <= |verdict|::MAX_CHECKED_VALUES);
@@ -4913,13 +4914,13 @@ public machine test_window_extent_and_inclusive_end()
             check(result_range.known);
             check(result_range.minimum == 3);
             check(result_range.maximum == 3);
-            let view: u64 = |ir|::insts_at(@work.lowered, length - 1).arg_a as u64;
+            let view: u64 = |lowered_program|::insts_at(@work.lowered, length - 1).arg_a as u64;
             check(view > 0);
             check(view <= work.lowered.insts.length);
-            check(|ir|::insts_at(@work.lowered, view - 1).op == |ir|::OP_COLLECTION_WINDOW);
-            mutable updated_row_4137: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, view - 1);
+            check(|lowered_program|::insts_at(@work.lowered, view - 1).op == |lowered_program|::OP_COLLECTION_WINDOW);
+            mutable updated_row_4137: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, view - 1);
             updated_row_4137.imm_u64 = length;
-            _ = |ir|::set_insts_at(@mutable work.lowered, view - 1, updated_row_4137);
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, view - 1, updated_row_4137);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
             |envelope|::stage06_workspace_release(move work);
@@ -5027,12 +5028,12 @@ public machine test_window_direct_borrow_is_one_view()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let text: @[u8] = "machine tail(xs: @[u8]) -> @[u8] { @xs[..] }";
             check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let view: u64 = |ir|::blocks_at(@work.lowered, 0).term_val_a as u64;
+            let view: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(view > 0);
             check(view <= work.lowered.insts.length);
-            check(|ir|::insts_at(@work.lowered, view - 1).op == |ir|::OP_COLLECTION_WINDOW);
-            check(|ir|::insts_at(@work.lowered, view - 1).arg_b == 0);
-            check(|ir|::insts_at(@work.lowered, view - 1).imm_u64 == 0);
+            check(|lowered_program|::insts_at(@work.lowered, view - 1).op == |lowered_program|::OP_COLLECTION_WINDOW);
+            check(|lowered_program|::insts_at(@work.lowered, view - 1).arg_b == 0);
+            check(|lowered_program|::insts_at(@work.lowered, view - 1).imm_u64 == 0);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -5051,12 +5052,12 @@ public machine test_payload_ordinal_belongs_to_its_case()
             let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { let selected_output: u64 = match x { Packet::Hit { item, .. } -> item, _ -> 0u64 }; selected_output }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.case_count == 2);
-            check(|ir|::insts_at(@work.lowered, 3).op == |ir|::OP_FIELD_READ);
-            check(|ir|::insts_at(@work.lowered, 3).imm_u64 == |ir|::insts_at(@work.lowered, 2).imm_u64);
-            check(|ir|::insts_at(@work.lowered, 3).arg_b == 1);
-            mutable updated_row_4253: |ir|::LoweredInst = |ir|::insts_at(@work.lowered, 3);
-            updated_row_4253.imm_u64 = |ir|::cases_at(@work.lowered, 1).symbol as u64;
-            _ = |ir|::set_insts_at(@mutable work.lowered, 3, updated_row_4253);
+            check(|lowered_program|::insts_at(@work.lowered, 3).op == |lowered_program|::OP_FIELD_READ);
+            check(|lowered_program|::insts_at(@work.lowered, 3).imm_u64 == |lowered_program|::insts_at(@work.lowered, 2).imm_u64);
+            check(|lowered_program|::insts_at(@work.lowered, 3).arg_b == 1);
+            mutable updated_row_4253: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 3);
+            updated_row_4253.imm_u64 = |lowered_program|::cases_at(@work.lowered, 1).symbol as u64;
+            _ = |lowered_program|::set_insts_at(@mutable work.lowered, 3, updated_row_4253);
             |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
             |envelope|::stage06_workspace_release(move work);
@@ -5075,7 +5076,7 @@ data MultiFileLowerWorkspace [linear] {
     symbols: |side|::ResolvedSyntaxSideTable;
     typed: |types|::TypedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
-    program: |ir|::LoweredProgram;
+    program: |lowered_program|::LoweredProgram;
 }
 
 data MultiFileLowerWorkspaceCreateOutcome {
@@ -5130,8 +5131,8 @@ machine multi_file_lower_workspace_create(
                                                     MultiFileLowerWorkspaceCreateOutcome::Failed
                                                 },
                                                 |prepare|::BatchAllocation::Ready { storage as facts } ->
-                                                    match |ir|::lowered_program_create() {
-                                                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                                    match |lowered_program|::lowered_program_create() {
+                                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                                             |prepare|::release_batch(move facts);
                                                             |prep|::prepared_syntax_side_table_release(move prepared);
                                                             |types|::typed_syntax_side_table_release(move typed);
@@ -5140,10 +5141,10 @@ machine multi_file_lower_workspace_create(
                                                             |packed|::block_release(move pages);
                                                             MultiFileLowerWorkspaceCreateOutcome::Failed
                                                         },
-                                                        |ir|::LoweredProgramCreateOutcome::Ok { program } ->
+                                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } ->
                                                             match |type_batch|::create_batch() {
                                                                 |type_batch|::BatchAllocation::Failed -> {
-                                                                    |ir|::lowered_program_release(move program);
+                                                                    |lowered_program|::lowered_program_release(move program);
                                                                     |prepare|::release_batch(move facts);
                                                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                                                     |types|::typed_syntax_side_table_release(move typed);
@@ -5197,7 +5198,7 @@ machine multi_file_lower_workspace_release(
         program,
         ..
     } = move work;
-    |ir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
     |type_batch|::release_batch(move typed_pages);
     |prepare|::release_batch(move facts);
     |prep|::prepared_syntax_side_table_release(move prepared);
@@ -5719,7 +5720,7 @@ public machine test_imported_record_array_keeps_field_and_case_order()
     };
 
     machine check_rows(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         index: u64
     )
         crashes? Trap
@@ -5730,9 +5731,9 @@ public machine test_imported_record_array_keeps_field_and_case_order()
             index >= program.insts.length || index >= program.inst_count as u64 -> {
                 crash Trap;
             },
-            |ir|::insts_at(program, index).op == |ir|::OP_ARRAY_INIT -> {
-                let start: u64 = |ir|::insts_at(program, index).arg_a as u64;
-                check(|ir|::insts_at(program, index).arg_b == 2);
+            |lowered_program|::insts_at(program, index).op == |lowered_program|::OP_ARRAY_INIT -> {
+                let start: u64 = |lowered_program|::insts_at(program, index).arg_a as u64;
+                check(|lowered_program|::insts_at(program, index).arg_b == 2);
                 let second: u64 = check_row(program, start, 17);
                 let first: u64 = check_row(program, start + 1, 42);
                 check(first != 0);
@@ -5744,31 +5745,31 @@ public machine test_imported_record_array_keeps_field_and_case_order()
     }
 
     machine check_row(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         slot: u64,
         code: u64
     ) -> u64
         crashes? Trap
     {
-        let row: |ir|::LoweredInst = argument(program, slot);
-        check(row.op == |ir|::OP_STRUCT_INIT);
+        let row: |lowered_program|::LoweredInst = argument(program, slot);
+        check(row.op == |lowered_program|::OP_STRUCT_INIT);
         check(row.arg_b == 2);
         let start: u64 = row.arg_a as u64;
-        let tag: |ir|::LoweredInst = argument(program, start);
-        check(tag.op == |ir|::OP_CASE_INIT);
+        let tag: |lowered_program|::LoweredInst = argument(program, start);
+        check(tag.op == |lowered_program|::OP_CASE_INIT);
         check(tag.arg_b == 0);
         check(argument(program, start + 1).imm_u64 == code);
         tag.imm_u64
     }
 
     machine argument(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         slot: u64
-    ) -> |ir|::LoweredInst
+    ) -> |lowered_program|::LoweredInst
         crashes? Trap
     {
-        let outcome: |ir|::LoweredInst = match slot < program.arg_count as u64 && slot < program.args.length {
-            true -> instruction(program, |ir|::args_at(program, slot)),
+        let outcome: |lowered_program|::LoweredInst = match slot < program.arg_count as u64 && slot < program.args.length {
+            true -> instruction(program, |lowered_program|::args_at(program, slot)),
             false -> {
                 crash Trap;
             }
@@ -5777,13 +5778,13 @@ public machine test_imported_record_array_keeps_field_and_case_order()
     }
 
     machine instruction(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         id: u32
-    ) -> |ir|::LoweredInst
+    ) -> |lowered_program|::LoweredInst
         crashes? Trap
     {
         transition id != 0 && id <= program.inst_count && id as u64 <= program.insts.length {
-            true -> |ir|::insts_at(program, (id - 1) as u64),
+            true -> |lowered_program|::insts_at(program, (id - 1) as u64),
             false -> {
                 crash Trap;
             }
@@ -5947,7 +5948,7 @@ machine check_package_batch(
 }
 
 machine check_program_page_backed(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     checked: @mutable |verdict|::CheckedProgramVerdict
 ) -> bool8
     reaches |vmem|::OsPageMemory
@@ -6055,9 +6056,9 @@ public machine test_record_default_requires_bound_field_domains_and_zero()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let plain: @[u8] = "data Row { code: i32; values: [i32; 2]; } machine read() -> Row { let row: Row; row }";
             check(|envelope|::parse_through_check_text(plain, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
             let fields: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Row { code: i32 in |numeric_policy|::Wrapping; values: [i32 in |numeric_policy|::Wrapping; 2]; } machine read() -> Row { let row: Row; row }";
             check(!(|envelope|::parse_through_check_text(fields, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
             let other: @[u8] = "use {other}/language/core/numeric/numeric_policy.omg; data Row { code: i32 in |numeric_policy|::Wrapping; } machine read() -> Row { let row: Row; row }";
@@ -6109,13 +6110,13 @@ public machine test_default_checks_the_exact_const_application()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let good: @[u8] = "data Gate<const Key: u64> requires Key == 7 { code: u8; } machine read() -> u8 { let gate: Gate<7>; gate.code }";
             check(|envelope|::parse_through_check_text(good, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
             let mixed: @[u8] = "data Gate<const Key: u64> requires Key == 7 { code: u8; } machine read() -> u8 { let first: Gate<7>; let second: Gate<8>; second.code }";
             check(|envelope|::parse_through_check_text(mixed, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(!|ir|::locals_at(@work.lowered, 1).defaulted);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(!|lowered_program|::locals_at(@work.lowered, 1).defaulted);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
             |envelope|::stage06_workspace_release(move work);
         }
@@ -6189,7 +6190,7 @@ public machine test_single_file_core_rankings()
                 match accepted {
                     true -> check(result in |envelope|::ParseThroughLowerResult::Complete),
                     false ->
-                        check((result in |envelope|::ParseThroughLowerResult::LowerRefused) && work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR)
+                        check((result in |envelope|::ParseThroughLowerResult::LowerRefused) && work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR)
                 };
                 |envelope|::stage05_workspace_release(move work);
             }
@@ -6229,18 +6230,18 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
             mutable work: |envelope|::Stage05Workspace = move work_init;
 
             // `-(+0.0f32)` must lower to `OP_CONST_FLOAT` with `0x8000_0000` (2147483648u64), not `+0.0`.
-            let neg_zero_f32: @[u8] = "machine f() -> f32 { -(0.0f32) }";
-            check(|envelope|::parse_through_lower_text(neg_zero_f32, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+            let negative_zero_f32: @[u8] = "machine f() -> f32 { -(0.0f32) }";
+            check(|envelope|::parse_through_lower_text(negative_zero_f32, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
             check(has_float_const_bits(@work.lowered, 0u32, 2147483648u64));
 
             // `-(+0.0f64)` must lower to `OP_CONST_FLOAT` with `0x8000_0000_0000_0000` (9223372036854775808u64).
-            let neg_zero_f64: @[u8] = "machine f() -> f64 { -(0.0f64) }";
-            check(|envelope|::parse_through_lower_text(neg_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+            let negative_zero_f64: @[u8] = "machine f() -> f64 { -(0.0f64) }";
+            check(|envelope|::parse_through_lower_text(negative_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
             check(has_float_const_bits(@work.lowered, 1u32, 9223372036854775808u64));
 
             // `-(-0.0f64)` must flip back to `+0.0f64` (`0u64`).
-            let pos_zero_f64: @[u8] = "machine f() -> f64 { -(-0.0f64) }";
-            check(|envelope|::parse_through_lower_text(pos_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+            let positive_zero_f64: @[u8] = "machine f() -> f64 { -(-0.0f64) }";
+            check(|envelope|::parse_through_lower_text(positive_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
             check(has_float_const_bits(@work.lowered, 1u32, 0u64));
 
             |envelope|::stage05_workspace_release(move work);
@@ -6248,7 +6249,7 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
     };
 
     machine has_float_const_bits(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         width_flag: u32,
         bits: u64
     ) -> bool8 {
@@ -6256,7 +6257,7 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
     }
 
     machine scan(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         width_flag: u32,
         bits: u64,
         index: u64
@@ -6267,10 +6268,8 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
         let outcome: bool8 = match index < program.insts.length && index < (program.inst_count as u64) {
             false -> false,
             true -> {
-                match |ir|::insts_at(program, index).op == |ir|::OP_CONST_FLOAT && |ir|::insts_at(program, index).arg_a == width_flag && |ir|::insts_at(
-                        program,
-                        index
-                    ).imm_u64 == bits {
+                match |lowered_program|::insts_at(program, index).op == |lowered_program|::OP_CONST_FLOAT && |lowered_program|::insts_at(program, index).arg_a == width_flag
+                        && |lowered_program|::insts_at(program, index).imm_u64 == bits {
                     true -> true,
                     false -> scan(program, width_flag, bits, index + 1u64)
                 }
@@ -6333,7 +6332,7 @@ public machine test_direct_recursion_cannot_hide_a_negative_function_field()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let source: @[u8] = "data Children = machine(index: Tree) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+            check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
             check(work.lowered.refusal.related_symbol != 0);
             |envelope|::stage06_workspace_release(move work);
         }
@@ -6352,7 +6351,7 @@ public machine test_direct_recursion_cannot_hide_a_negative_array_element()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let source: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+            check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
             check(work.lowered.refusal.related_symbol != 0);
             |envelope|::stage06_workspace_release(move work);
         }
@@ -6387,7 +6386,7 @@ public machine test_selected_layout_policy_publication(
             check(owner != 0);
             check(member != 0);
             check(work.lowered.machine_count == 2);
-            check(|ir|::machines_at(@work.lowered, 1).sym_id == member);
+            check(|lowered_program|::machines_at(@work.lowered, 1).sym_id == member);
             let record: u32 = |types|::sym_types_get(@work.typed, (alias - 1) as u64);
             check(record != |types|::TYPE_NONE);
             check(!|envelope|::publish_selected_layout(record, 2, @work, publishing, @mutable bytes[..]).ok);
@@ -6398,9 +6397,9 @@ public machine test_selected_layout_policy_publication(
             check(result.entry_machine_id == 2);
             check(result.written > 0);
             check(result.written <= bytes.length);
-            mutable updated_row_5403: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
-            updated_row_5403.sym_id = |ir|::machines_at(@work.lowered, 0).sym_id;
-            _ = |ir|::set_machines_at(@mutable work.lowered, 1, updated_row_5403);
+            mutable updated_row_5403: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@work.lowered, 1);
+            updated_row_5403.sym_id = |lowered_program|::machines_at(@work.lowered, 0).sym_id;
+            _ = |lowered_program|::set_machines_at(@mutable work.lowered, 1, updated_row_5403);
             let stale: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, publishing, @mutable bytes[..]);
             check(!stale.ok);
             check(stale.written == 0);
@@ -6451,7 +6450,7 @@ public machine test_prepared_layout_survives_record_lowering()
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable output: |ir|::LoweredProgram = test_program();
+                                    mutable output: |lowered_program|::LoweredProgram = test_program();
                                     |side|::init_side_table(@mutable resolved);
                                     |types|::init_typed_side_table(@mutable typed);
                                     |prep|::init_prepared_side_table(@mutable prepared);
@@ -6517,11 +6516,17 @@ public machine test_prepared_layout_survives_record_lowering()
                                         requirement,
                                         schema
                                     );
-                                    let args: u32 = typed.pool.args_count;
+                                    let argument_count: u32 = typed.pool.args_count;
                                     check(|types|::append_type_arg(@mutable typed.pool, schema));
                                     check(|types|::append_type_arg(@mutable typed.pool, policy));
-                                    let incomplete: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, args, 1);
-                                    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, args, 2);
+                                    let incomplete: u32 = |types|::intern_type(
+                                        @mutable typed.pool,
+                                        |types|::TY_KIND_GENERIC_INSTANCE,
+                                        storage,
+                                        argument_count,
+                                        1
+                                    );
+                                    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, argument_count, 2);
                                     let application: |plans|::Application = |plans|::Application {
                                         record_type: record,
                                         schema_type: schema,
@@ -6586,28 +6591,28 @@ public machine test_prepared_layout_survives_record_lowering()
                                     prepared.record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
                                     // Same spelling, but this application has no installed declaration yet.
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(output.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+                                    check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
                                     |side|::layout_types_set(@mutable resolved, (storage - 1) as u64, |side|::LAYOUT_STORAGE);
                                     prepared.record_plans.entries[0].application.record_type = incomplete;
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(output.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+                                    check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
                                     prepared.record_plans.entries[0].application.record_type = record;
                                     prepared.record_plans.entries[0].application.schema_type = |types|::TYPE_U8;
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(output.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+                                    check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
                                     check(output.record_plans.count == 0);
                                     prepared.record_plans.entries[0].application = application;
                                     prepared.record_plans.placement_count = prepared.record_plans.placements.length +| 1;
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(output.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY);
+                                    check(output.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY);
                                     check(output.record_plans.count == 0);
                                     prepared.record_plans.placement_count = 2;
                                     prepared.record_plans.fields[2].key = 91;
                                     output.record_plans.fields[2].key = 99;
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(|ir|::is_ok(@output));
+                                    check(|lowered_program|::is_ok(@output));
                                     check(output.record_plans.count == 1);
                                     check(output.record_plans.field_count == 2);
                                     check(output.record_plans.entries[0].application.record_type == record);
@@ -6629,13 +6634,13 @@ public machine test_prepared_layout_survives_record_lowering()
                                         }
                                     );
                                     |lower|::lower_file_records("", @parsed, @resolved, @typed, @prepared, @mutable output);
-                                    check(|ir|::is_ok(@output));
+                                    check(|lowered_program|::is_ok(@output));
                                     check(output.record_plans.count == 0);
                                     check(output.record_plans.field_count == 0);
                                     check(output.record_plans.placement_count == 0);
                                     check(output.record_plans.retired_count == 0);
                                     |syntax|::parsed_text_release(move parsed);
-                                    |ir|::lowered_program_release(move output);
+                                    |lowered_program|::lowered_program_release(move output);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };
@@ -6666,15 +6671,15 @@ public machine test_mutable_borrow_requires_a_zero_constructible_local()
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let empty: @[u8] = "data State {} machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
             check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             let nested: @[u8] = "data Point [copy] { position: f64; } data State { point: Point; buffer: [u8; 256]; } machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
             check(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            check(|ir|::locals_at(@work.lowered, 0).defaulted);
-            check(|ir|::insts_at(@work.lowered, 1).op == |ir|::OP_STORE_LOCAL);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(|lowered_program|::insts_at(@work.lowered, 1).op == |lowered_program|::OP_STORE_LOCAL);
             let borrowed: @[u8] = "data Point [copy] { position: @f64; } data State { point: Point; buffer: [u8; 256]; } machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
             check(|envelope|::parse_through_check_text(borrowed, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
-            check(!|ir|::locals_at(@work.lowered, 0).defaulted);
+            check(!|lowered_program|::locals_at(@work.lowered, 0).defaulted);
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
             |envelope|::stage06_workspace_release(move work);
         }

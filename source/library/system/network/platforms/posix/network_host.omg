@@ -6,7 +6,7 @@
 //   negative returns carry negated `errno` (`-ECONNREFUSED`, etc.).
 // - Transfer calls return byte counts (`>= 0`) or negated `errno`.
 
-use network/network.omg as net;
+use network/network.omg;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
 public const POSIX_EINTR: i32 = 4;
@@ -157,28 +157,28 @@ public boundary trait PosixNetworkTarget {
 
     machine error_kind(
         neg_errno: i32
-    ) -> |net|::NetworkErrorKind
+    ) -> |network|::NetworkErrorKind
         reaches none;
 }
 
 public machine posix_errno_to_kind(
     neg_errno: i32
-) -> |net|::NetworkErrorKind {
+) -> |network|::NetworkErrorKind {
     transition neg_errno {
-        -4 -> |net|::NetworkErrorKind::Interrupted,
-        -11 -> |net|::NetworkErrorKind::WouldBlock,
-        -13 -> |net|::NetworkErrorKind::PermissionDenied,
-        -22 -> |net|::NetworkErrorKind::InvalidInput,
-        -90 -> |net|::NetworkErrorKind::BufferTooSmall,
-        -95 -> |net|::NetworkErrorKind::Unsupported,
-        -98 -> |net|::NetworkErrorKind::AddrInUse,
-        -99 -> |net|::NetworkErrorKind::AddrNotAvailable,
-        -101 -> |net|::NetworkErrorKind::Unreachable,
-        -104 -> |net|::NetworkErrorKind::Reset,
-        -107 -> |net|::NetworkErrorKind::Closed,
-        -110 -> |net|::NetworkErrorKind::TimedOut,
-        -111 -> |net|::NetworkErrorKind::Refused,
-        -113 -> |net|::NetworkErrorKind::Unreachable,
-        _ -> |net|::NetworkErrorKind::Other
+        -4 -> |network|::NetworkErrorKind::Interrupted,
+        -11 -> |network|::NetworkErrorKind::WouldBlock,
+        -13 -> |network|::NetworkErrorKind::PermissionDenied,
+        -22 -> |network|::NetworkErrorKind::InvalidInput,
+        -90 -> |network|::NetworkErrorKind::BufferTooSmall,
+        -95 -> |network|::NetworkErrorKind::Unsupported,
+        -98 -> |network|::NetworkErrorKind::AddrInUse,
+        -99 -> |network|::NetworkErrorKind::AddrNotAvailable,
+        -101 -> |network|::NetworkErrorKind::Unreachable,
+        -104 -> |network|::NetworkErrorKind::Reset,
+        -107 -> |network|::NetworkErrorKind::Closed,
+        -110 -> |network|::NetworkErrorKind::TimedOut,
+        -111 -> |network|::NetworkErrorKind::Refused,
+        -113 -> |network|::NetworkErrorKind::Unreachable,
+        _ -> |network|::NetworkErrorKind::Other
     }
 }

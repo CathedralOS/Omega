@@ -10,28 +10,29 @@
 //   physical calling compatibility (`physical_calling.omg`), and reference
 //   outputs & requirements (`reference_outputs_and_requirements.omg`)
 
-use bindings/crash_routes_and_bindings.omg as crb;
-use calling/inventory_and_calling.omg as ic;
-use bindings/native_bindings_and_projection.omg as nbp;
-use calling/physical_calling.omg as pc;
-use bindings/preparation_and_structural.omg as ps;
-use bindings/provider_closure_and_lifetimes.omg as pcl;
-use calling/reference_outputs_and_requirements.omg as ror;
+use bindings/crash_routes_and_bindings.omg;
+use calling/inventory_and_calling.omg;
+use bindings/native_bindings_and_projection.omg;
+use calling/physical_calling.omg;
+use bindings/preparation_and_structural.omg;
+use bindings/provider_closure_and_lifetimes.omg;
+use calling/reference_outputs_and_requirements.omg;
 
 public machine prv_crash_routes_within(
     signatures_match_and_formals_distinct: bool8,
-    supplied_routes: @[|crb|::CrashRouteEntry],
+    supplied_routes: @[|crash_routes_and_bindings|::CrashRouteEntry],
     supplied_count: u64,
-    required_routes: @[|crb|::CrashRouteEntry],
+    required_routes: @[|crash_routes_and_bindings|::CrashRouteEntry],
     required_count: u64
 ) -> bool8
     requires supplied_count <= supplied_routes.length
-    requires required_count <= required_routes.length {
-    |crb|::crash_routes_within(signatures_match_and_formals_distinct, supplied_routes, supplied_count, required_routes, required_count)
+    requires required_count <= required_routes.length
+{
+    |crash_routes_and_bindings|::crash_routes_within(signatures_match_and_formals_distinct, supplied_routes, supplied_count, required_routes, required_count)
 }
 
 public machine prv_validate_service_inventory(
-    declared_services: @[|ic|::DeclaredServiceInventoryEntry],
+    declared_services: @[|inventory_and_calling|::DeclaredServiceInventoryEntry],
     declared_count: u64,
     sorted_provider_services: @[u64],
     provider_service_count: u64,
@@ -40,8 +41,9 @@ public machine prv_validate_service_inventory(
 ) -> bool8
     requires declared_count <= declared_services.length
     requires provider_service_count <= sorted_provider_services.length
-    requires cited_service_count <= sorted_cited_services.length {
-    |ic|::validate_service_inventory(
+    requires cited_service_count <= sorted_cited_services.length
+{
+    |inventory_and_calling|::validate_service_inventory(
         declared_services,
         declared_count,
         sorted_provider_services,
@@ -57,8 +59,9 @@ public machine prv_validate_native_binding_producer(
     sorted_closure_packages: @[u64],
     closure_package_count: u64
 ) -> bool8
-    requires closure_package_count <= sorted_closure_packages.length {
-    |nbp|::validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
+    requires closure_package_count <= sorted_closure_packages.length
+{
+    |native_bindings_and_projection|::validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
 }
 
 public machine prv_classify_native_binding_policy_row(
@@ -68,19 +71,25 @@ public machine prv_classify_native_binding_policy_row(
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
-    |nbp|::classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
+    |native_bindings_and_projection|::classify_native_binding_policy_row(
+        requirement_matches,
+        abi_matches,
+        has_producer_package,
+        producer_package_id,
+        reviewed_package_id
+    )
 }
 
 public machine prv_project_machine_state_set_mask(
     native_state_mask: u16
 ) -> u16 {
-    |pc|::project_machine_state_set_mask(native_state_mask)
+    |physical_calling|::project_machine_state_set_mask(native_state_mask)
 }
 
 public machine prv_project_value_class(
     native_value_class: u8
 ) -> u8 {
-    |pc|::project_value_class(native_value_class)
+    |physical_calling|::project_value_class(native_value_class)
 }
 
 public machine prv_may_omit_unreached_generic_method(
@@ -89,31 +98,37 @@ public machine prv_may_omit_unreached_generic_method(
     has_required_instance: bool8,
     has_candidate: bool8
 ) -> bool8 {
-    |ps|::may_omit_unreached_generic_method(canonical_contains_template_marker, has_type_parameters, has_required_instance, has_candidate)
+    |preparation_and_structural|::may_omit_unreached_generic_method(
+        canonical_contains_template_marker,
+        has_type_parameters,
+        has_required_instance,
+        has_candidate
+    )
 }
 
 public machine prv_expand_declared_domains_sorted(
-    defs: @[|ps|::DomainDefinitionEntry],
+    defs: @[|preparation_and_structural|::DomainDefinitionEntry],
     def_count: u64,
     edges: @[u64],
     roots: @[u64],
     root_count: u64,
     has_private_owner: bool8,
-    private_owner_pkg: u64,
+    private_owner_package: u64,
     work_stack: @mutable [u64],
     visited_flags: @mutable [bool8],
     declared_sorted: @mutable [u64]
-) -> |ps|::ExpandDomainsOutcome
+) -> |preparation_and_structural|::ExpandDomainsOutcome
     requires def_count <= defs.length
-    requires root_count <= roots.length {
-    |ps|::expand_declared_domains_sorted(
+    requires root_count <= roots.length
+{
+    |preparation_and_structural|::expand_declared_domains_sorted(
         defs,
         def_count,
         edges,
         roots,
         root_count,
         has_private_owner,
-        private_owner_pkg,
+        private_owner_package,
         work_stack,
         visited_flags,
         declared_sorted
@@ -126,14 +141,20 @@ public machine prv_project_boundary_callable_policy(
     declared_may_suspend: bool8,
     declared_may_block: bool8,
     termination_kind: u8
-) -> |pcl|::BoundaryCallableProjection {
-    |pcl|::project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
+) -> |provider_closure_and_lifetimes|::BoundaryCallableProjection {
+    |provider_closure_and_lifetimes|::project_boundary_callable_policy(
+        is_installation,
+        declared_reach_count,
+        declared_may_suspend,
+        declared_may_block,
+        termination_kind
+    )
 }
 
 public machine prv_structural_access_from_reference_access(
     reference_access: u8
 ) -> u8 {
-    |ror|::structural_access_from_reference_access(reference_access)
+    |reference_outputs_and_requirements|::structural_access_from_reference_access(reference_access)
 }
 
 public machine prv_validate_reviewed_service_declaration(
@@ -141,19 +162,19 @@ public machine prv_validate_reviewed_service_declaration(
     has_owner_symbol: bool8,
     unique_trait_match: bool8,
     is_boundary: bool8,
-    lifetime_param_count: u32,
+    lifetime_parameter_count: u32,
     is_public: bool8,
-    type_param_count: u32,
+    type_parameter_count: u32,
     source_is_selected: bool8
 ) -> u8 {
-    |ic|::validate_reviewed_service_declaration(
+    |inventory_and_calling|::validate_reviewed_service_declaration(
         parent_count,
         has_owner_symbol,
         unique_trait_match,
         is_boundary,
-        lifetime_param_count,
+        lifetime_parameter_count,
         is_public,
-        type_param_count,
+        type_parameter_count,
         source_is_selected
     )
 }
@@ -165,28 +186,28 @@ public machine prv_validate_checked_adapter_provider_plan_header(
     unique_trait_match: bool8,
     unique_conformance_match: bool8,
     trait_is_boundary: bool8,
-    trait_lifetime_param_count: u32,
+    trait_lifetime_parameter_count: u32,
     trait_parent_count: u32,
-    conf_lifetime_param_count: u32,
-    conf_type_param_count: u32,
-    conf_trait_lifetime_arg_count: u32,
+    conf_lifetime_parameter_count: u32,
+    conf_type_parameter_count: u32,
+    conf_trait_lifetime_argument_count: u32,
     static_conformance_matches_selection: bool8,
     trait_source_selected: bool8,
     conf_has_alias: bool8,
     conf_source_selected: bool8
 ) -> u8 {
-    |ic|::validate_checked_adapter_provider_plan_header(
+    |inventory_and_calling|::validate_checked_adapter_provider_plan_header(
         target_matches,
         row_count,
         unique_active_selection,
         unique_trait_match,
         unique_conformance_match,
         trait_is_boundary,
-        trait_lifetime_param_count,
+        trait_lifetime_parameter_count,
         trait_parent_count,
-        conf_lifetime_param_count,
-        conf_type_param_count,
-        conf_trait_lifetime_arg_count,
+        conf_lifetime_parameter_count,
+        conf_type_parameter_count,
+        conf_trait_lifetime_argument_count,
         static_conformance_matches_selection,
         trait_source_selected,
         conf_has_alias,
@@ -204,14 +225,14 @@ public machine prv_validate_checked_adapter_provider_row(
     result_claim_count: u32,
     domain_membership_count: u32,
     unique_trait_signature: bool8,
-    all_static_params_type_or_const: bool8,
-    source_param_count: u64,
-    surface_param_count: u64,
+    all_static_parameters_type_or_const: bool8,
+    source_parameter_count: u64,
+    surface_parameter_count: u64,
     has_result: bool8,
     result_type_valid: bool8,
     all_reach_services_reviewed: bool8
 ) -> u8 {
-    |ic|::validate_checked_adapter_provider_row(
+    |inventory_and_calling|::validate_checked_adapter_provider_row(
         binding_kind,
         has_nonempty_machine_identity,
         has_surface_method,
@@ -221,9 +242,9 @@ public machine prv_validate_checked_adapter_provider_row(
         result_claim_count,
         domain_membership_count,
         unique_trait_signature,
-        all_static_params_type_or_const,
-        source_param_count,
-        surface_param_count,
+        all_static_parameters_type_or_const,
+        source_parameter_count,
+        surface_parameter_count,
         has_result,
         result_type_valid,
         all_reach_services_reviewed

@@ -147,21 +147,21 @@ machine walk_machines(
                 && pl_cnt <= input.structural_place_count - pl_first && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
                 && be_first <= input.block_ext_count && be_cnt <= input.block_ext_count - be_first && ((sp_cnt == 0u64 && po_cnt == 0u64) || (spec.param_count <= |canon|::CANONICAL_MAX_PARAMS
                 && sp_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && po_cnt == spec.param_count + sp_cnt && po_cnt <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS));
-            let res_type_slot: u64 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL {
+            let result_type_slot: u64 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL {
                 true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0u64),
                 false -> input.structural_type_count
             };
-            let res_meta_ok: bool8 = match {
+            let result_metadata_ok: bool8 = match {
                 spec.result_kind == 0u8 -> spec.result_place_id == 0u64 && spec.result_structural_type == 0u64 && spec.result_multiplicity == 0u8,
                 spec.result_kind == |contract|::MACHINE_RESULT_SCALAR ->
                     spec.result.id != 0u64 && spec.result_place_id == 0u64 && spec.result_structural_type == 0u64 && spec.result_multiplicity == 0u8,
                 spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL ->
-                    spec.result.id == 0u64 && spec.result_place_id != 0u64 && res_type_slot < input.structural_type_count && |decl_tags|::decode_multiplicity_tag(spec.result_multiplicity).status == |decl_err|::CODEC_OK,
+                    spec.result.id == 0u64 && spec.result_place_id != 0u64 && result_type_slot < input.structural_type_count && |decl_tags|::decode_multiplicity_tag(spec.result_multiplicity).status == |decl_err|::CODEC_OK,
                 _ -> false
             };
             match {
                 |machine_decl|::is_zero_digest(@spec.package_key) -> false,
-                !att_ok || !d1_slices_ok || !res_meta_ok -> false,
+                !att_ok || !d1_slices_ok || !result_metadata_ok -> false,
                 spec.id != machine_index + 1u64 || spec.name_len == 0u64 || spec.name_start > input.name_len || spec.name_len > input.name_len - spec.name_start ->
                     false,
                 spec.first_param > |canon|::CANONICAL_MAX_PARAMS || spec.param_count > |canon|::CANONICAL_MAX_PARAMS - spec.first_param -> false,
@@ -186,11 +186,11 @@ machine walk_machines(
                                 text_c
                             )
                     };
-                    let res_idx: u32 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && res_type_slot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
-                        true -> scratch.structural_type_id_idx[res_type_slot],
+                    let result_index: u32 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && result_type_slot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                        true -> scratch.structural_type_id_idx[result_type_slot],
                         false -> |identity_table|::intern_scalar_type(scratch, spec.result.scalar_type)
                     };
-                    scratch.result_type_idx[machine_index] = res_idx;
+                    scratch.result_type_idx[machine_index] = result_index;
                     scratch.crash_count[machine_index] = |machine_graph|::count_crashes_in_machine(input, spec, 0, 0);
                     // A machine can also own obligations for results, operations or argument transfers.
                     scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || scratch.crash_count[machine_index] != 0
@@ -198,7 +198,7 @@ machine walk_machines(
                         true -> 1,
                         false -> 0
                     };
-                    match identified && res_idx != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 {
+                    match identified && result_index != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 {
                         true -> walk_machines(input, scratch, machine_index + 1u64, text_a, text_b, text_c),
                         _ -> false
                     }

@@ -2,7 +2,7 @@
 // independent of whether either engine met the authored expectations.
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {omega_interpreter}/engine.omg;
-use {build_registered_tests_observations}/file_observations.omg as file_obs;
+use {build_registered_tests_observations}/file_observations.omg;
 use {build_registered_tests_observations}/plan_and_wasm.omg as plan_wasm;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {psi_declaration_encoding}/tags.omg;
@@ -136,10 +136,10 @@ public machine pair(
     host_is_unix: bool8
 ) -> |diagnostic|::Failure {
     let native_status: u8 = |assess|::native_expect_return(native_term);
-    let psi_out_len: u64 = psi_run.stdout_length;
-    let psi_err_len: u64 = psi_run.stderr_length;
+    let psi_output_length: u64 = psi_run.stdout_length;
+    let psi_error_length: u64 = psi_run.stderr_length;
     let outcome: |diagnostic|::Failure = match {
-        psi_run.stdout_overflow || psi_run.stderr_overflow || psi_out_len > psi_stdout.length || psi_err_len > psi_stderr.length || native_out_len > native_stdout.length || native_err_len > native_stderr.length ->
+        psi_run.stdout_overflow || psi_run.stderr_overflow || psi_output_length > psi_stdout.length || psi_error_length > psi_stderr.length || native_out_len > native_stdout.length || native_err_len > native_stderr.length ->
             |diagnostic|::partial(
                 psi(expected, registration, psi_run, psi_stdout, psi_stderr),
                 native(expected, registration, native_term, native_out_len, native_err_len, native_stdout, native_stderr),
@@ -157,8 +157,8 @@ public machine pair(
                     let psi_report: |diff|::Report = |diff|::observe(
                         expected,
                         registration,
-                        @psi_stdout[..psi_out_len],
-                        @psi_stderr[..psi_err_len],
+                        @psi_stdout[..psi_output_length],
+                        @psi_stderr[..psi_error_length],
                         termination
                     );
                     let native_report: |diff|::Report = |diff|::observe(
@@ -173,11 +173,11 @@ public machine pair(
                     match compare {
                         false -> independent(psi_report, native_report),
                         true -> {
-                            let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
+                            let empty_files: [|file_observations|::ObservedFileEntry; 0] = [];
                             let comparison: |assess|::CompareObservationsResult = |assess|::compare_observations(
                                 term,
-                                @psi_stdout[..psi_out_len],
-                                @psi_stderr[..psi_err_len],
+                                @psi_stdout[..psi_output_length],
+                                @psi_stderr[..psi_error_length],
                                 "",
                                 @empty_files[..],
                                 native_term,

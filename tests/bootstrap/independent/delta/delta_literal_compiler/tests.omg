@@ -1,6 +1,6 @@
 // Pure unit tests for `delta_literal_compiler_pkg` (`omega run --tests`).
 
-use delta_literal_compiler.omg as compiler_mod;
+use delta_literal_compiler.omg;
 
 public trait DeltaLiteralCompilerUnitTests {
     machine run()
@@ -12,7 +12,8 @@ public trait DeltaLiteralCompilerUnitTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,57 +26,20 @@ public machine test_limits_and_reframe_header()
     satisfies DeltaLiteralCompilerUnitTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    require_true(|compiler_mod|::CONSTRUCTION_SOURCE_LIMIT == 67108864u64);
-    require_true(|compiler_mod|::DEPLOYMENT_SOURCE_LIMIT == 134217728u64);
-    require_true(|compiler_mod|::DEPLOYMENT_OUTPUT_LIMIT == 268435456u64);
+    crashes? Trap
+{
+    require_true(|delta_literal_compiler|::CONSTRUCTION_SOURCE_LIMIT == 67108864u64);
+    require_true(|delta_literal_compiler|::DEPLOYMENT_SOURCE_LIMIT == 134217728u64);
+    require_true(|delta_literal_compiler|::DEPLOYMENT_OUTPUT_LIMIT == 268435456u64);
 
     let valid_p2: [u8; 20] = [
-        68u8,
-        67u8,
-        82u8,
-        69u8,
-        81u8,
-        1u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8
+        68u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 65u8, 66u8, 67u8, 68u8
     ];
-    require_true(|compiler_mod|::reframe_header_valid(@valid_p2[..], |compiler_mod|::CONSTRUCTION_SOURCE_LIMIT));
-    require_true(!|compiler_mod|::reframe_header_valid(@valid_p2[..], 3u64));
+    require_true(|delta_literal_compiler|::reframe_header_valid(@valid_p2[..], |delta_literal_compiler|::CONSTRUCTION_SOURCE_LIMIT));
+    require_true(!|delta_literal_compiler|::reframe_header_valid(@valid_p2[..], 3u64));
 
     let wrong_p1: [u8; 20] = [
-        68u8,
-        67u8,
-        82u8,
-        69u8,
-        81u8,
-        1u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8
+        68u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 65u8, 66u8, 67u8, 68u8
     ];
-    require_true(!|compiler_mod|::reframe_header_valid(@wrong_p1[..], |compiler_mod|::CONSTRUCTION_SOURCE_LIMIT));
+    require_true(!|delta_literal_compiler|::reframe_header_valid(@wrong_p1[..], |delta_literal_compiler|::CONSTRUCTION_SOURCE_LIMIT));
 }

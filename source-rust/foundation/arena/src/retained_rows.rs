@@ -288,14 +288,14 @@ impl<T: Clone> IndexMut<usize> for RetainedRows<T> {
 }
 impl<T> Extend<T> for RetainedRows<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
-        let mut iter = values.into_iter();
-        let Some(first) = iter.next() else {
+        let mut iterator = values.into_iter();
+        let Some(first) = iterator.next() else {
             return;
         };
         let order = Arc::make_mut(&mut self.order);
-        order.reserve(1 + iter.size_hint().0);
+        order.reserve(1 + iterator.size_hint().0);
         order.push(self.records.insert(Some(first)));
-        for value in iter {
+        for value in iterator {
             order.push(self.records.insert(Some(value)));
         }
     }
@@ -659,16 +659,16 @@ mod tests {
     #[test]
     fn unique_retain_reuses_roster_arc_and_empty_fast_paths_avoid_work() {
         let mut rows = RetainedRows::from(vec![10u32, 20, 30, 40, 50]);
-        let initial_ptr = Arc::as_ptr(&rows.order);
+        let initial_pointer = Arc::as_ptr(&rows.order);
 
         // Unique tail-drop truncates existing Arc<Vec> in place.
         rows.retain(|&value| value <= 30);
-        assert_eq!(Arc::as_ptr(&rows.order), initial_ptr);
+        assert_eq!(Arc::as_ptr(&rows.order), initial_pointer);
         assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![10, 20, 30]);
 
         // Unique middle-drop compacts existing Arc<Vec> in place.
         rows.retain(|&value| value != 20);
-        assert_eq!(Arc::as_ptr(&rows.order), initial_ptr);
+        assert_eq!(Arc::as_ptr(&rows.order), initial_pointer);
         assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![10, 30]);
 
         // Shared fork allocates exact-sized replacement roster without touching predecessor.
@@ -680,22 +680,22 @@ mod tests {
 
         // Empty prefix fast path & clear-on-empty no-op.
         let mut empty = RetainedRows::<u32>::default();
-        let empty_ptr = Arc::as_ptr(&empty.order);
+        let empty_pointer = Arc::as_ptr(&empty.order);
         assert!(fork.starts_with_shared(&empty));
         empty.clear();
-        assert_eq!(Arc::as_ptr(&empty.order), empty_ptr);
+        assert_eq!(Arc::as_ptr(&empty.order), empty_pointer);
 
         // O(1) DoubleEndedIterator::nth_back & ExactSizeIterator::len + empty FromIterator.
         let from_empty: RetainedRows<u32> = std::iter::empty().collect();
         assert!(from_empty.is_empty());
-        let seq = RetainedRows::from(vec![10u32, 20, 30, 40, 50]);
-        let mut iter = seq.iter();
-        assert_eq!(iter.len(), 5);
-        assert_eq!(iter.nth_back(1), Some(&40));
-        assert_eq!(iter.len(), 3);
-        assert_eq!(iter.nth(1), Some(&20));
-        assert_eq!(iter.len(), 1);
-        assert_eq!(iter.next_back(), Some(&30));
-        assert_eq!(iter.next(), None);
+        let retained_rows = RetainedRows::from(vec![10u32, 20, 30, 40, 50]);
+        let mut iterator = retained_rows.iter();
+        assert_eq!(iterator.len(), 5);
+        assert_eq!(iterator.nth_back(1), Some(&40));
+        assert_eq!(iterator.len(), 3);
+        assert_eq!(iterator.nth(1), Some(&20));
+        assert_eq!(iterator.len(), 1);
+        assert_eq!(iterator.next_back(), Some(&30));
+        assert_eq!(iterator.next(), None);
     }
 }

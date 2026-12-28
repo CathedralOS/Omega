@@ -99,13 +99,13 @@ impl WasmImportPlan {
         }) {
             Ok(position) => self.by_module_name[position],
             Err(insert_at) => {
-                let type_idx = intern_type_ref(types, &sig);
+                let type_index = intern_type_ref(types, &sig);
                 let fidx = self.imports.len() as u32;
                 self.imports.push(Import {
                     provider,
                     module: Arc::clone(&module),
                     name: Arc::clone(&name),
-                    desc: ImportDesc::Func(type_idx),
+                    desc: ImportDesc::Func(type_index),
                 });
                 self.expected_imports.push(ExpectedWasmImport {
                     module: Arc::clone(&module),
@@ -118,7 +118,7 @@ impl WasmImportPlan {
             }
         };
 
-        let entry_idx = self.entries.len();
+        let entry_index = self.entries.len();
         self.entries.push(AdmittedWasmImport {
             boundary_id,
             module,
@@ -126,7 +126,7 @@ impl WasmImportPlan {
             sig,
             func_idx,
         });
-        self.by_boundary.insert(boundary_id, entry_idx);
+        self.by_boundary.insert(boundary_id, entry_index);
     }
 
     pub fn get_by_boundary(&self, boundary: BoundaryMachineId) -> Option<&AdmittedWasmImport> {
@@ -150,22 +150,22 @@ impl WasmImportPlan {
     }
 }
 
-pub fn intern_type_vec(types: &mut Vec<FuncType>, sig: FuncType) -> u32 {
-    if let Some(position) = types.iter().position(|existing| existing == &sig) {
+pub fn intern_type_vec(types: &mut Vec<FuncType>, signature: FuncType) -> u32 {
+    if let Some(position) = types.iter().position(|existing| existing == &signature) {
         position as u32
     } else {
         let position = types.len() as u32;
-        types.push(sig);
+        types.push(signature);
         position
     }
 }
 
-pub fn intern_type_ref(types: &mut Vec<FuncType>, sig: &FuncType) -> u32 {
-    if let Some(position) = types.iter().position(|existing| existing == sig) {
+pub fn intern_type_ref(types: &mut Vec<FuncType>, signature: &FuncType) -> u32 {
+    if let Some(position) = types.iter().position(|existing| existing == signature) {
         position as u32
     } else {
         let position = types.len() as u32;
-        types.push(sig.clone());
+        types.push(signature.clone());
         position
     }
 }
@@ -183,19 +183,19 @@ pub fn collect_foreign_exports(
     let ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) = image_request else {
         return Vec::new();
     };
-    let mut out = Vec::with_capacity(shared.exports.len());
+    let mut wasm_export_specifications = Vec::with_capacity(shared.exports.len());
     for exp in &shared.exports {
         if let ForeignSharedLibraryExportTarget::Function { machine_id } = exp.target
             && let Some(mid) = MachineId::new(machine_id)
             && let Ok(name) = core::str::from_utf8(&exp.export_name)
         {
-            out.push(WasmExportSpec {
+            wasm_export_specifications.push(WasmExportSpec {
                 export_name: Arc::from(name),
                 machine_id: mid,
             });
         }
     }
-    out
+    wasm_export_specifications
 }
 
 #[cfg(test)]
@@ -206,43 +206,49 @@ mod tests {
     fn import_plan_deduplicates_module_name_and_finds_proc_exit_via_binary_search() {
         let mut plan = WasmImportPlan::default();
         let mut types = Vec::new();
-        let exit_sig = FuncType {
+        let exit_signature = FuncType {
             params: vec![ValType::I32],
             results: vec![],
         };
-        let b1 = BoundaryMachineId::new(1).unwrap();
-        let b2 = BoundaryMachineId::new(2).unwrap();
-        let b3 = BoundaryMachineId::new(3).unwrap();
+        let boundary_machine_1 = BoundaryMachineId::new(1).unwrap();
+        let boundary_machine_2 = BoundaryMachineId::new(2).unwrap();
+        let boundary_machine_3 = BoundaryMachineId::new(3).unwrap();
 
         plan.push_import(
-            b1,
+            boundary_machine_1,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("log"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("env", "log"),
         );
         plan.push_import(
-            b2,
+            boundary_machine_2,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("log"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("env", "log"),
         );
         plan.push_import(
-            b3,
+            boundary_machine_3,
             std::sync::Arc::from("wasi_snapshot_preview1"),
             std::sync::Arc::from("proc_exit"),
-            exit_sig,
+            exit_signature,
             &mut types,
             WasmProvider::for_import("wasi_snapshot_preview1", "proc_exit"),
         );
 
         assert_eq!(plan.imports.len(), 2);
         assert_eq!(plan.entries.len(), 3);
-        assert_eq!(plan.get_by_boundary(b1).unwrap().func_idx, 0);
-        assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 0);
+        assert_eq!(
+            plan.get_by_boundary(boundary_machine_1).unwrap().func_idx,
+            0
+        );
+        assert_eq!(
+            plan.get_by_boundary(boundary_machine_2).unwrap().func_idx,
+            0
+        );
         assert_eq!(plan.proc_exit_func(), Some(1));
         assert_eq!(types.len(), 1);
     }
@@ -251,7 +257,7 @@ mod tests {
     fn import_plan_indexed_lookup_handles_unsorted_inserts_and_wasi_unstable_fallback() {
         let mut plan = WasmImportPlan::default();
         let mut types = Vec::new();
-        let exit_sig = FuncType {
+        let exit_signature = FuncType {
             params: vec![ValType::I32],
             results: vec![],
         };
@@ -265,7 +271,7 @@ mod tests {
             b1,
             std::sync::Arc::from("wasi_unstable"),
             std::sync::Arc::from("proc_exit"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("wasi_unstable", "proc_exit"),
         );
@@ -273,7 +279,7 @@ mod tests {
             b2,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("zeta"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("env", "zeta"),
         );
@@ -281,7 +287,7 @@ mod tests {
             b3,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("alpha"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("env", "alpha"),
         );
@@ -290,7 +296,7 @@ mod tests {
             b3,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("ignored"),
-            exit_sig.clone(),
+            exit_signature.clone(),
             &mut types,
             WasmProvider::for_import("env", "ignored"),
         );
@@ -299,7 +305,7 @@ mod tests {
             b4,
             std::sync::Arc::from("env"),
             std::sync::Arc::from("alpha"),
-            exit_sig,
+            exit_signature,
             &mut types,
             WasmProvider::for_import("env", "alpha"),
         );

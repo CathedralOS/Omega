@@ -1389,7 +1389,7 @@ mod refusal_tests {
     #[test]
     fn unseparated_generic_templates_or_witnesses_refuse_as_foreign_identity() {
         let base = minimal_elaboration();
-        let sym = base
+        let symbol = base
             .machines
             .values()
             .next()
@@ -1397,8 +1397,8 @@ mod refusal_tests {
             .unwrap_or_else(|| symbols::SymbolHandle::from_arena_index(0));
 
         let mut with_template = base.clone();
-        with_template.generic_templates.push(sym);
-        let err = examine(
+        with_template.generic_templates.push(symbol);
+        let error = examine(
             Ok(with_template),
             &[],
             &[],
@@ -1410,18 +1410,18 @@ mod refusal_tests {
         .err()
         .expect("unseparated generic template must stop examine")
         .expect_err("unseparated generic template is a handoff defect, not FallBack");
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
 
         let mut with_witness = base;
         with_witness.conformance_witnesses.push(
             terminal_check_tables::program::ConformanceWitness {
-                declaring_trait: sym,
-                requirement: sym,
-                implementation: sym,
+                declaring_trait: symbol,
+                requirement: symbol,
+                implementation: symbol,
                 value_arguments: Vec::new(),
             },
         );
-        let err = examine(
+        let error = examine(
             Ok(with_witness),
             &[],
             &[],
@@ -1433,6 +1433,6 @@ mod refusal_tests {
         .err()
         .expect("unseparated conformance witness must stop examine")
         .expect_err("unseparated conformance witness is a handoff defect, not FallBack");
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
     }
 }

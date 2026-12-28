@@ -1,4 +1,4 @@
-use simd_masks.omg as sm;
+use simd_masks.omg;
 
 public data SimdMasksFixture [copy] {
     dummy: u64;
@@ -66,23 +66,23 @@ machine scalar_find_escaped_step(
     bit: u64,
     prev: u64,
     accumulator: u64
-) -> |sm|::EscapedMaskResult
+) -> |simd_masks|::EscapedMaskResult
     requires bit <= 64u64 && prev <= 1u64
     ensures result.next_prev_escaped <= 1u64
     reaches none
     terminates by 64u64 - bit
 {
-    let outcome: |sm|::EscapedMaskResult = match bit < 64u64 {
+    let outcome: |simd_masks|::EscapedMaskResult = match bit < 64u64 {
         true -> {
             let next_acc: u64 = accumulator | (prev <<% bit);
             let is_bs: u64 = (bs_mask >> bit) & 1u64;
-            let next_prev: u64 = match prev == 0u64 && is_bs != 0u64 {
+            let next_previous: u64 = match prev == 0u64 && is_bs != 0u64 {
                 true -> 1u64,
                 _ -> 0u64
             };
-            scalar_find_escaped_step(bs_mask, bit + 1u64, next_prev, next_acc)
+            scalar_find_escaped_step(bs_mask, bit + 1u64, next_previous, next_acc)
         },
-        _ -> |sm|::EscapedMaskResult { escaped: accumulator, next_prev_escaped: prev }
+        _ -> |simd_masks|::EscapedMaskResult { escaped: accumulator, next_prev_escaped: prev }
     };
     outcome
 }
@@ -92,7 +92,7 @@ machine check_prefix_xor_eq(
 ) -> bool8
     reaches none
 {
-    |sm|::prefix_xor_u64(mask) == scalar_prefix_xor_step(mask, 0u64, 0u64, 0u64)
+    |simd_masks|::prefix_xor_u64(mask) == scalar_prefix_xor_step(mask, 0u64, 0u64, 0u64)
 }
 
 machine check_find_escaped_eq(
@@ -102,8 +102,8 @@ machine check_find_escaped_eq(
     requires init_prev <= 1u64
     reaches none
 {
-    let got: |sm|::EscapedMaskResult = |sm|::find_escaped(bs_mask, init_prev);
-    let expected: |sm|::EscapedMaskResult = scalar_find_escaped_step(bs_mask, 0u64, init_prev, 0u64);
+    let got: |simd_masks|::EscapedMaskResult = |simd_masks|::find_escaped(bs_mask, init_prev);
+    let expected: |simd_masks|::EscapedMaskResult = scalar_find_escaped_step(bs_mask, 0u64, init_prev, 0u64);
     got.escaped == expected.escaped && got.next_prev_escaped == expected.next_prev_escaped
 }
 
@@ -139,16 +139,27 @@ public machine test_classify_string_chunk_cross_boundary(
 {
     // Chunk 0: opening quote at bit 2, escaped quote at bit 5 (backslash at bit 4),
     // trailing unescaped backslash at bit 63 carrying into Chunk 1.
-    let c0: |sm|::StringChunkMasks = |sm|::classify_string_chunk((1u64 << 2u64) | (1u64 << 5u64), (1u64 << 4u64) | (1u64 << 63u64), 0u64, 0u64);
+    let first_string_chunk_masks: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(
+        (1u64 << 2u64) | (1u64 << 5u64),
+        (1u64 << 4u64) | (1u64 << 63u64),
+        0u64,
+        0u64
+    );
     // Chunk 1: escaped quote at bit 0 (via prev_escaped=1), real closing quote at bit 6.
-    let c1: |sm|::StringChunkMasks = |sm|::classify_string_chunk((1u64 << 0u64) | (1u64 << 6u64), 0u64, c0.next_prev_escaped, c0.next_prev_in_string);
+    let second_string_chunk_masks: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(
+        (1u64 << 0u64) | (1u64 << 6u64),
+        0u64,
+        first_string_chunk_masks.next_prev_escaped,
+        first_string_chunk_masks.next_prev_in_string
+    );
     // Negative twin: even backslash run (bits 62..=63) must NOT carry prev_escaped=1.
-    let c_even: |sm|::StringChunkMasks = |sm|::classify_string_chunk(1u64 << 0u64, 3u64 << 62u64, 0u64, 0u64);
+    let c_even: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(1u64 << 0u64, 3u64 << 62u64, 0u64, 0u64);
 
-    let ok: bool8 = c0.unescaped_quotes == (1u64 << 2u64) && c0.string_starts == (1u64 << 2u64) && c0.next_prev_escaped == 1u64 && c0.next_prev_in_string == 18446744073709551615u64
-        && c1.escaped == 1u64 && c1.unescaped_quotes == (1u64 << 6u64) && c1.string_starts == 0u64 && c1.next_prev_escaped == 0u64 && c1.next_prev_in_string == 0u64
-        && ((c1.in_string & (1u64 << 5u64)) != 0u64) && ((c1.in_string & (1u64 << 6u64)) == 0u64) && ((c1.string_interior & (1u64 << 6u64)) != 0u64)
-        && c_even.next_prev_escaped == 0u64 && c_even.unescaped_quotes == 1u64;
+    let check_passed: bool8 = first_string_chunk_masks.unescaped_quotes == (1u64 << 2u64) && first_string_chunk_masks.string_starts == (1u64 << 2u64)
+        && first_string_chunk_masks.next_prev_escaped == 1u64 && first_string_chunk_masks.next_prev_in_string == 18446744073709551615u64 && second_string_chunk_masks.escaped == 1u64
+        && second_string_chunk_masks.unescaped_quotes == (1u64 << 6u64) && second_string_chunk_masks.string_starts == 0u64 && second_string_chunk_masks.next_prev_escaped == 0u64
+        && second_string_chunk_masks.next_prev_in_string == 0u64 && ((second_string_chunk_masks.in_string & (1u64 << 5u64)) != 0u64) && ((second_string_chunk_masks.in_string & (1u64 << 6u64)) == 0u64)
+        && ((second_string_chunk_masks.string_interior & (1u64 << 6u64)) != 0u64) && c_even.next_prev_escaped == 0u64 && c_even.unescaped_quotes == 1u64;
 
-    require_true(ok);
+    require_true(check_passed);
 }

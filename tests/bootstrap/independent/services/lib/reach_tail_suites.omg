@@ -1,6 +1,6 @@
 use deployment_suites.omg as suites;
 use packet_helpers.omg as helpers;
-use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/buffer.omg;
 use {construct_lib}/wire_v2.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -11,7 +11,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 // and rooted_application_cases).
 public machine suite_reach_tail_count(
 ) -> u64
-    reaches none {
+    reaches none
+{
     213u64
 }
 
@@ -31,7 +32,8 @@ public machine suite_reach_tail_case(
 ) -> |suites|::DeploymentCase
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |suites|::DeploymentCase = match case_index < 11u64 {
         true -> build_terminal_tail_case(case_index, process_exit_bytes, never_bytes),
         false ->
@@ -105,15 +107,16 @@ public machine suite_reach_tail_case(
     outcome
 
     machine push_piece(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         fragment: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move target, fragment) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
+        crashes? Abort
+    {
+        let outcome: |buffer|::ByteBuffer = match |buffer|::buffer_push_slice(move target, fragment) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
         };
         outcome
     }
@@ -124,34 +127,36 @@ public machine suite_reach_tail_case(
         part_three: @[u8],
         part_four: @[u8],
         part_five: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let step_a: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(part_one);
-        let step_b: |buffer_lib|::ByteBuffer = push_piece(move step_a, part_two);
-        let step_c: |buffer_lib|::ByteBuffer = push_piece(move step_b, part_three);
-        let step_d: |buffer_lib|::ByteBuffer = push_piece(move step_c, part_four);
+        crashes? Abort
+    {
+        let step_a: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(part_one);
+        let step_b: |buffer|::ByteBuffer = push_piece(move step_a, part_two);
+        let step_c: |buffer|::ByteBuffer = push_piece(move step_b, part_three);
+        let step_d: |buffer|::ByteBuffer = push_piece(move step_c, part_four);
         push_piece(move step_d, part_five)
     }
 
     machine push_and_close_buffer(
-        target: |buffer_lib|::ByteBuffer,
-        source_buffer: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::ByteBuffer
+        target: |buffer|::ByteBuffer,
+        source_buffer: |buffer|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let byte_count: u64 = source_buffer.length;
-        let outcome: |buffer_lib|::ByteBuffer = match byte_count <= storage.length {
+        let outcome: |buffer|::ByteBuffer = match byte_count <= storage.length {
             false -> {
-                |buffer_lib|::buffer_close(move source_buffer);
+                |buffer|::buffer_close(move source_buffer);
                 move target
             },
             true -> {
-                let appended: |buffer_lib|::ByteBuffer = push_piece(move target, @storage[0..byte_count]);
-                |buffer_lib|::buffer_close(move source_buffer);
+                let appended: |buffer|::ByteBuffer = push_piece(move target, @storage[0..byte_count]);
+                |buffer|::buffer_close(move source_buffer);
                 move appended
             }
         };
@@ -160,14 +165,15 @@ public machine suite_reach_tail_case(
 
     machine compose_with_mid_buffer(
         prefix_bytes: @[u8],
-        middle_buffer: |buffer_lib|::ByteBuffer,
+        middle_buffer: |buffer|::ByteBuffer,
         suffix_bytes: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let step_prefix: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix_bytes);
-        let step_mid: |buffer_lib|::ByteBuffer = push_and_close_buffer(move step_prefix, move middle_buffer);
+        crashes? Abort
+    {
+        let step_prefix: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix_bytes);
+        let step_mid: |buffer|::ByteBuffer = push_and_close_buffer(move step_prefix, move middle_buffer);
         push_piece(move step_mid, suffix_bytes)
     }
 
@@ -175,12 +181,13 @@ public machine suite_reach_tail_case(
         source_bytes: @[u8],
         needle: @[u8],
         replacement: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let found: i64 = |helpers|::find_substring_index(source_bytes, needle);
-        let outcome: |buffer_lib|::ByteBuffer = match found < 0i64 {
+        let outcome: |buffer|::ByteBuffer = match found < 0i64 {
             true -> |helpers|::open_buffer_from_slice(source_bytes),
             false -> {
                 let split_pos: u64 = found as u64;
@@ -188,8 +195,8 @@ public machine suite_reach_tail_case(
                 match split_pos <= source_bytes.length && tail_pos <= source_bytes.length {
                     false -> |helpers|::open_buffer_from_slice(source_bytes),
                     true -> {
-                        let step_head: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@source_bytes[0..split_pos]);
-                        let step_mid: |buffer_lib|::ByteBuffer = push_piece(move step_head, replacement);
+                        let step_head: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(@source_bytes[0..split_pos]);
+                        let step_mid: |buffer|::ByteBuffer = push_piece(move step_head, replacement);
                         push_piece(move step_mid, @source_bytes[tail_pos..source_bytes.length])
                     }
                 }
@@ -199,13 +206,14 @@ public machine suite_reach_tail_case(
     }
 
     machine replace_first_in_buffer(
-        source_ref: @|buffer_lib|::ByteBuffer,
+        source_ref: @|buffer|::ByteBuffer,
         needle: @[u8],
         replacement: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
         let byte_count: u64 = source_ref.length;
         transition byte_count <= storage.length {
@@ -215,13 +223,14 @@ public machine suite_reach_tail_case(
     }
 
     machine replace_all_in_buffer(
-        source_ref: @|buffer_lib|::ByteBuffer,
+        source_ref: @|buffer|::ByteBuffer,
         needle: @[u8],
         replacement: @[u8]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
         let byte_count: u64 = source_ref.length;
         transition byte_count <= storage.length {
@@ -231,11 +240,12 @@ public machine suite_reach_tail_case(
     }
 
     machine write_u32_le_into(
-        target: @mutable |buffer_lib|::ByteBuffer,
+        target: @mutable |buffer|::ByteBuffer,
         byte_offset: u64,
         word_value: u32
     )
-        reaches none {
+        reaches none
+    {
         let storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target.run);
         let byte_total: u64 = target.length;
         match byte_total <= storage.length && byte_total >= 4u64 && byte_offset <= byte_total - 4u64 {
@@ -253,7 +263,8 @@ public machine suite_reach_tail_case(
         bytes: @[u8],
         byte_offset: u64
     ) -> u32
-        reaches none {
+        reaches none
+    {
         transition bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64 {
             false -> 0u32,
             true ->
@@ -268,7 +279,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let nested: @[u8] = "machine choose(outer:bool8, matched:bool8, inner:bool8)->u8 {let selected_output: u8 = match outer {true -> match matched {true -> 3u8, false -> {match inner {true -> hit(), false -> miss()}}}, false -> 1u8}; selected_output machine hit()->u8{42} machine miss()->u8{7}} ";
         let import_exit: @[u8] = "use {omega}/language/core/process/process_exit.omg;\n";
         let import_never: @[u8] = "use {omega}/language/core/types/never.omg;\n";
@@ -276,7 +288,7 @@ public machine suite_reach_tail_case(
         let stop: @[u8] = "machine stop()->|never|::Never crashes? Trap {crash Trap;}\n";
         let outcome: |suites|::DeploymentCase = match sub_index {
             0u64 -> {
-                let app_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(
+                let app_buffer: |buffer|::ByteBuffer = compose_five_parts(
                     nested,
                     "machine main()->u8 {let selected_subject: bool8 = choose(true,false,true)==42 && choose(true,false,false)==7 && choose(true,true,false)==3 && choose(false,false,false)==1; transition selected_subject {true -> 42, false -> 0}}",
                     "",
@@ -284,31 +296,24 @@ public machine suite_reach_tail_case(
                     ""
                 );
                 let out_case: |suites|::DeploymentCase = encode_standalone_v1("nested-match-arm", @app_buffer, false, 42i32, 0u32, "");
-                |buffer_lib|::buffer_close(move app_buffer);
+                |buffer|::buffer_close(move app_buffer);
                 move out_case
             },
             1u64 -> {
-                let reversed: |buffer_lib|::ByteBuffer = replace_first_bytes(nested, "true -> hit(), false -> miss()", "false -> miss(), _ -> hit()");
-                let full_buffer: |buffer_lib|::ByteBuffer = push_piece(
+                let reversed: |buffer|::ByteBuffer = replace_first_bytes(nested, "true -> hit(), false -> miss()", "false -> miss(), _ -> hit()");
+                let full_buffer: |buffer|::ByteBuffer = push_piece(
                     move reversed,
                     "machine main()->u8 {let selected_subject: bool8 = choose(true,false,false)==7; transition selected_subject {true -> choose(true,false,true), false -> 0}}"
                 );
                 let out_case: |suites|::DeploymentCase = encode_standalone_v1("nested-match-arm-fallback", @full_buffer, false, 42i32, 0u32, "");
-                |buffer_lib|::buffer_close(move full_buffer);
+                |buffer|::buffer_close(move full_buffer);
                 move out_case
             },
             2u64 -> {
-                let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(nested, "false -> miss()", "false -> false");
-                let full_buffer: |buffer_lib|::ByteBuffer = push_piece(move mutated, "machine main()->u8 {choose(true,false,true)}");
-                let out_case: |suites|::DeploymentCase = encode_standalone_v1(
-                    "nested-match-arm-wrong-result",
-                    @full_buffer,
-                    false,
-                    42i32,
-                    1u32,
-                    "false}}}"
-                );
-                |buffer_lib|::buffer_close(move full_buffer);
+                let mutated: |buffer|::ByteBuffer = replace_first_bytes(nested, "false -> miss()", "false -> false");
+                let full_buffer: |buffer|::ByteBuffer = push_piece(move mutated, "machine main()->u8 {choose(true,false,true)}");
+                let out_case: |suites|::DeploymentCase = encode_standalone_v1("nested-match-arm-wrong-result", @full_buffer, false, 42i32, 1u32, "false}}}");
+                |buffer|::buffer_close(move full_buffer);
                 move out_case
             },
             3u64 ->
@@ -327,7 +332,7 @@ public machine suite_reach_tail_case(
                     "boundary trait ProcessExit"
                 ),
             4u64 -> {
-                let bad_service: |buffer_lib|::ByteBuffer = replace_first_bytes(process_exit_bytes, "return_code: i32", "return_code: u32");
+                let bad_service: |buffer|::ByteBuffer = replace_first_bytes(process_exit_bytes, "return_code: i32", "return_code: u32");
                 let out_case: |suites|::DeploymentCase = encode_core_three_unit_buffer(
                     "wrong-requirement-parameter",
                     import_exit,
@@ -336,11 +341,11 @@ public machine suite_reach_tail_case(
                     never_bytes,
                     "boundary trait ProcessExit"
                 );
-                |buffer_lib|::buffer_close(move bad_service);
+                |buffer|::buffer_close(move bad_service);
                 move out_case
             },
             5u64 -> {
-                let bad_service: |buffer_lib|::ByteBuffer = replace_first_bytes(process_exit_bytes, "reaches\n        ProcessExit", "reaches none");
+                let bad_service: |buffer|::ByteBuffer = replace_first_bytes(process_exit_bytes, "reaches\n        ProcessExit", "reaches none");
                 let out_case: |suites|::DeploymentCase = encode_core_three_unit_buffer(
                     "missing-requirement-reach",
                     import_exit,
@@ -349,7 +354,7 @@ public machine suite_reach_tail_case(
                     never_bytes,
                     "boundary trait ProcessExit"
                 );
-                |buffer_lib|::buffer_close(move bad_service);
+                |buffer|::buffer_close(move bad_service);
                 move out_case
             },
             6u64 ->
@@ -368,15 +373,15 @@ public machine suite_reach_tail_case(
                     ""
                 ),
             7u64 -> {
-                let app_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("data Void requires false {}\nmachine fail()->Void crashes? Trap {crash Trap;} machine main()->u8 crashes? Trap {fail();}");
+                let app_buffer: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("data Void requires false {}\nmachine fail()->Void crashes? Trap {crash Trap;} machine main()->u8 crashes? Trap {fail();}");
                 let out_case: |suites|::DeploymentCase = encode_standalone_v1("uninhabited-unrelated-name", @app_buffer, true, 0i32, 0u32, "");
-                |buffer_lib|::buffer_close(move app_buffer);
+                |buffer|::buffer_close(move app_buffer);
                 move out_case
             },
             8u64 -> {
-                let app_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("data Never [copy] {} machine fake()->Never {Never {}} machine main()->u8 {fake()}");
+                let app_buffer: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("data Never [copy] {} machine fake()->Never {Never {}} machine main()->u8 {fake()}");
                 let out_case: |suites|::DeploymentCase = encode_standalone_v1("normal-result-lookalike", @app_buffer, false, 42i32, 1u32, "fake()");
-                |buffer_lib|::buffer_close(move app_buffer);
+                |buffer|::buffer_close(move app_buffer);
                 move out_case
             },
             9u64 ->
@@ -414,7 +419,7 @@ public machine suite_reach_tail_case(
 
         machine encode_standalone_v1(
             name: @[u8],
-            source_ref: @|buffer_lib|::ByteBuffer,
+            source_ref: @|buffer|::ByteBuffer,
             is_trap: bool8,
             exit_status: i32,
             refusal_code: u32,
@@ -422,7 +427,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
             let byte_count: u64 = source_ref.length;
             let outcome: |suites|::DeploymentCase = match byte_count <= storage.length {
@@ -474,13 +480,14 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let app_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(app_part1, app_part2, app_part3, "", "");
+            crashes? Abort
+        {
+            let app_buffer: |buffer|::ByteBuffer = compose_five_parts(app_part1, app_part2, app_part3, "", "");
             let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_buffer.run);
             let app_len: u64 = app_buffer.length;
             let selected_outcome: |suites|::DeploymentCase = match app_len <= app_storage.length {
                 false -> {
-                    |buffer_lib|::buffer_close(move app_buffer);
+                    |buffer|::buffer_close(move app_buffer);
                     |suites|::invalid_deployment_case()
                 },
                 true -> {
@@ -528,7 +535,7 @@ public machine suite_reach_tail_case(
                                 false -> |suites|::build_exit_case(name, move pkt_res, "", exit_status)
                             }
                     };
-                    |buffer_lib|::buffer_close(move app_buffer);
+                    |buffer|::buffer_close(move app_buffer);
                     move outcome
                 }
             };
@@ -539,13 +546,14 @@ public machine suite_reach_tail_case(
             name: @[u8],
             app_part1: @[u8],
             app_part2: @[u8],
-            service_ref: @|buffer_lib|::ByteBuffer,
+            service_ref: @|buffer|::ByteBuffer,
             result_bytes: @[u8],
             refusal_token: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let svc_storage: @[u8] = |pages|::as_slice::<u8>(@service_ref.run);
             let svc_len: u64 = service_ref.length;
             transition svc_len <= svc_storage.length {
@@ -565,10 +573,11 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let marker: @[u8] = "use {omega}/language/core/process/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}";
         let relay: @[u8] = "machine status(code:i32)->i32 {code}\n";
-        let selected_map: |buffer_lib|::ByteBuffer = build_selected_map(system_process_exit_bytes);
+        let selected_map: |buffer|::ByteBuffer = build_selected_map(system_process_exit_bytes);
         let selected_outcome: |suites|::DeploymentCase = match sub_index < 25u64 {
             true -> {
                 let outcome: |suites|::DeploymentCase = dispatch_provider_matrix(
@@ -580,11 +589,11 @@ public machine suite_reach_tail_case(
                     never_bytes,
                     process_exit_native_bytes
                 );
-                |buffer_lib|::buffer_close(move selected_map);
+                |buffer|::buffer_close(move selected_map);
                 move outcome
             },
             false -> {
-                |buffer_lib|::buffer_close(move selected_map);
+                |buffer|::buffer_close(move selected_map);
                 let standalone_app: @[u8] = match sub_index {
                     25u64 -> "machine ProcessExitPrimitive(x:u8)->u8{x} machine main()->u8{ProcessExitPrimitive(42)}",
                     26u64 ->
@@ -637,12 +646,13 @@ public machine suite_reach_tail_case(
 
         machine build_selected_map(
             provider_bytes: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let split_pos: i64 = |helpers|::find_substring_index(provider_bytes, "\n    machine exit_process(");
-            let outcome: |buffer_lib|::ByteBuffer = match split_pos <= 0i64 {
+            let outcome: |buffer|::ByteBuffer = match split_pos <= 0i64 {
                 true -> |helpers|::open_buffer_from_slice(provider_bytes),
                 false -> {
                     let header_end: u64 = split_pos as u64;
@@ -664,13 +674,14 @@ public machine suite_reach_tail_case(
 
         machine build_forwarding_slice(
             provider_bytes: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let start_pos: i64 = |helpers|::find_substring_index(provider_bytes, "    machine exit_process");
             let end_pos: i64 = |helpers|::find_last_substring_index(provider_bytes, "}");
-            let outcome: |buffer_lib|::ByteBuffer = match start_pos < 0i64 || end_pos < start_pos {
+            let outcome: |buffer|::ByteBuffer = match start_pos < 0i64 || end_pos < start_pos {
                 true -> |helpers|::open_buffer_from_slice(""),
                 false -> {
                     let start_u: u64 = start_pos as u64;
@@ -685,59 +696,65 @@ public machine suite_reach_tail_case(
         }
 
         machine build_padded_from_buffer(
-            selected_map: @|buffer_lib|::ByteBuffer,
+            selected_map: @|buffer|::ByteBuffer,
             suffix: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let storage: @[u8] = |pages|::as_slice::<u8>(@selected_map.run);
             let byte_count: u64 = selected_map.length;
-            let outcome: |buffer_lib|::ByteBuffer = match byte_count <= storage.length {
+            let outcome: |buffer|::ByteBuffer = match byte_count <= storage.length {
                 false -> |helpers|::open_buffer_from_slice(""),
                 true -> {
-                    let base: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@storage[0..byte_count]);
-                    let padded: |buffer_lib|::ByteBuffer = push_spaces(move base, 262144u64);
+                    let base: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(@storage[0..byte_count]);
+                    let padded: |buffer|::ByteBuffer = push_spaces(move base, 262144u64);
                     push_piece(move padded, suffix)
                 }
             };
             outcome
 
             machine push_spaces(
-                target: |buffer_lib|::ByteBuffer,
+                target: |buffer|::ByteBuffer,
                 remaining: u64
-            ) -> |buffer_lib|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
-                terminates by remaining {
+                terminates by remaining
+            {
                 transition remaining == 0u64 {
                     true -> move target,
                     false -> push_spaces_advance(move target, remaining)
                 }
 
-                machine push_spaces_advance(target: |buffer_lib|::ByteBuffer, remaining: u64) -> |buffer_lib|::ByteBuffer
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                terminates by remaining
-                    requires remaining > 0u64 {
-                        let step_next: |buffer_lib|::ByteBuffer = match remaining >= 64u64 {
-                            true -> push_piece(move target, "                                                                "),
-                            false -> push_piece(move target, " ")
-                        };
-                        let dec: u64 = match remaining >= 64u64 {
-                            true -> remaining - 64u64,
-                            false -> remaining - 1u64
-                        };
-                        push_spaces(move step_next, dec)
-                    }
+                machine push_spaces_advance(
+                    target: |buffer|::ByteBuffer,
+                    remaining: u64
+                ) -> |buffer|::ByteBuffer
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    terminates by remaining
+                    requires remaining > 0u64
+                {
+                    let step_next: |buffer|::ByteBuffer = match remaining >= 64u64 {
+                        true -> push_piece(move target, "                                                                "),
+                        false -> push_piece(move target, " ")
+                    };
+                    let dec: u64 = match remaining >= 64u64 {
+                        true -> remaining - 64u64,
+                        false -> remaining - 1u64
+                    };
+                    push_spaces(move step_next, dec)
+                }
             }
         }
 
         machine dispatch_provider_matrix(
             index_value: u64,
-            selected_map: @|buffer_lib|::ByteBuffer,
+            selected_map: @|buffer|::ByteBuffer,
             marker: @[u8],
             system_process_exit_bytes: @[u8],
             process_exit_bytes: @[u8],
@@ -746,7 +763,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let map_storage: @[u8] = |pages|::as_slice::<u8>(@selected_map.run);
             let map_len: u64 = selected_map.length;
             let outcome: |suites|::DeploymentCase = match map_len <= map_storage.length {
@@ -769,11 +787,7 @@ public machine suite_reach_tail_case(
                                 ""
                             ),
                         1u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
-                                map_slice,
-                                "NativeProcessExit satisfies",
-                                "NativeProcessExit<T> satisfies"
-                            );
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "NativeProcessExit satisfies", "NativeProcessExit<T> satisfies");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "unapplied-provider-family",
                                 0u8,
@@ -786,11 +800,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "NativeProcessExit<T>"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         2u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = build_padded_from_buffer(selected_map, "machine (");
+                            let mutated: |buffer|::ByteBuffer = build_padded_from_buffer(selected_map, "machine (");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "large-file-late-error",
                                 0u8,
@@ -803,7 +817,7 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "("
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         3u64 ->
@@ -820,7 +834,7 @@ public machine suite_reach_tail_case(
                                 "NativeProcessExit satisfies"
                             ),
                         4u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(map_slice, "::exit_process =", "::other =");
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "::exit_process =", "::other =");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-wrong-slot",
                                 0u8,
@@ -833,11 +847,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "other ="
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         5u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 map_slice,
                                 "|process_exit|::ProcessExit::",
                                 "|exit_primitive|::ProcessExit::"
@@ -854,11 +868,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "|exit_primitive|::ProcessExit::"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         6u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "absent");
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "absent");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-unknown-target",
                                 0u8,
@@ -871,14 +885,14 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "absent"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         7u64 -> {
-                            let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "lookalike");
-                            let full: |buffer_lib|::ByteBuffer = compose_five_parts("machine lookalike(x:u8)->u8{x}\n", "", "", "", "");
-                            let step_out: |buffer_lib|::ByteBuffer = push_buffer_back(move full, @rep);
-                            |buffer_lib|::buffer_close(move rep);
+                            let rep: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "lookalike");
+                            let full: |buffer|::ByteBuffer = compose_five_parts("machine lookalike(x:u8)->u8{x}\n", "", "", "", "");
+                            let step_out: |buffer|::ByteBuffer = push_buffer_back(move full, @rep);
+                            |buffer|::buffer_close(move rep);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-lookalike-target",
                                 0u8,
@@ -891,16 +905,16 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "lookalike;"
                             );
-                            |buffer_lib|::buffer_close(move step_out);
+                            |buffer|::buffer_close(move step_out);
                             move out_case
                         },
                         8u64 -> {
-                            let fwd: |buffer_lib|::ByteBuffer = build_forwarding_slice(system_process_exit_bytes);
-                            let free_fwd: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@fwd, "machine exit_process", "machine terminate");
-                            |buffer_lib|::buffer_close(move fwd);
-                            let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "terminate");
-                            let combined: |buffer_lib|::ByteBuffer = push_buffer_back(move rep, @free_fwd);
-                            |buffer_lib|::buffer_close(move free_fwd);
+                            let fwd: |buffer|::ByteBuffer = build_forwarding_slice(system_process_exit_bytes);
+                            let free_fwd: |buffer|::ByteBuffer = replace_first_in_buffer(@fwd, "machine exit_process", "machine terminate");
+                            |buffer|::buffer_close(move fwd);
+                            let rep: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "terminate");
+                            let combined: |buffer|::ByteBuffer = push_buffer_back(move rep, @free_fwd);
+                            |buffer|::buffer_close(move free_fwd);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-forwarding-target",
                                 0u8,
@@ -913,18 +927,18 @@ public machine suite_reach_tail_case(
                                 3u64,
                                 "public boundary machine"
                             );
-                            |buffer_lib|::buffer_close(move combined);
+                            |buffer|::buffer_close(move combined);
                             move out_case
                         },
                         9u64 -> {
-                            let fwd: |buffer_lib|::ByteBuffer = build_forwarding_slice(system_process_exit_bytes);
-                            let free_fwd: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@fwd, "machine exit_process", "machine terminate");
-                            |buffer_lib|::buffer_close(move fwd);
-                            let inv_fwd: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@free_fwd, "Primitive(return_code)", "Primitive(17)");
-                            |buffer_lib|::buffer_close(move free_fwd);
-                            let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "terminate");
-                            let combined: |buffer_lib|::ByteBuffer = push_buffer_back(move rep, @inv_fwd);
-                            |buffer_lib|::buffer_close(move inv_fwd);
+                            let fwd: |buffer|::ByteBuffer = build_forwarding_slice(system_process_exit_bytes);
+                            let free_fwd: |buffer|::ByteBuffer = replace_first_in_buffer(@fwd, "machine exit_process", "machine terminate");
+                            |buffer|::buffer_close(move fwd);
+                            let inv_fwd: |buffer|::ByteBuffer = replace_first_in_buffer(@free_fwd, "Primitive(return_code)", "Primitive(17)");
+                            |buffer|::buffer_close(move free_fwd);
+                            let rep: |buffer|::ByteBuffer = replace_first_bytes(map_slice, "|exit_primitive|::ProcessExitPrimitive", "terminate");
+                            let combined: |buffer|::ByteBuffer = push_buffer_back(move rep, @inv_fwd);
+                            |buffer|::buffer_close(move inv_fwd);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-invalid-forwarding",
                                 0u8,
@@ -937,13 +951,13 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "terminate;"
                             );
-                            |buffer_lib|::buffer_close(move combined);
+                            |buffer|::buffer_close(move combined);
                             move out_case
                         },
                         10u64 -> {
-                            let dup_binding: |buffer_lib|::ByteBuffer = compose_five_parts(binding, binding, "", "", "");
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes_buffer(map_slice, binding, @dup_binding);
-                            |buffer_lib|::buffer_close(move dup_binding);
+                            let dup_binding: |buffer|::ByteBuffer = compose_five_parts(binding, binding, "", "", "");
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes_buffer(map_slice, binding, @dup_binding);
+                            |buffer|::buffer_close(move dup_binding);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "named-duplicate-binding",
                                 0u8,
@@ -956,13 +970,13 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "NativeProcessExit satisfies"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         11u64 -> {
-                            let rep_str: |buffer_lib|::ByteBuffer = compose_five_parts(binding, "\n    machine exit_process", "", "", "");
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes_buffer(system_process_exit_bytes, "    machine exit_process", @rep_str);
-                            |buffer_lib|::buffer_close(move rep_str);
+                            let rep_str: |buffer|::ByteBuffer = compose_five_parts(binding, "\n    machine exit_process", "", "", "");
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes_buffer(system_process_exit_bytes, "    machine exit_process", @rep_str);
+                            |buffer|::buffer_close(move rep_str);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "mixed-duplicate-binding",
                                 0u8,
@@ -975,11 +989,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "NativeProcessExit satisfies"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         12u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(system_process_exit_bytes, "return_code", "status");
+                            let mutated: |buffer|::ByteBuffer = |helpers|::open_replaced_all(system_process_exit_bytes, "return_code", "status");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "forwarded-name",
                                 0u8,
@@ -992,7 +1006,7 @@ public machine suite_reach_tail_case(
                                 0u64,
                                 ""
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         13u64 ->
@@ -1048,7 +1062,7 @@ public machine suite_reach_tail_case(
                                 "exit_process"
                             ),
                         17u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 system_process_exit_bytes,
                                 "ProcessExitPrimitive(return_code)",
                                 "ProcessExitPrimitive(7)"
@@ -1065,21 +1079,21 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "exit_process("
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         18u64 -> {
-                            let step1: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let step1: |buffer|::ByteBuffer = replace_first_bytes(
                                 system_process_exit_bytes,
                                 "public NativeProcessExit satisfies",
                                 "machine ProcessExitPrimitive(x:i32)->i32{x}\npublic NativeProcessExit satisfies"
                             );
-                            let step2: |buffer_lib|::ByteBuffer = replace_first_in_buffer(
+                            let step2: |buffer|::ByteBuffer = replace_first_in_buffer(
                                 @step1,
                                 "|exit_primitive|::ProcessExitPrimitive(return_code)",
                                 "ProcessExitPrimitive(return_code)"
                             );
-                            |buffer_lib|::buffer_close(move step1);
+                            |buffer|::buffer_close(move step1);
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "shadowed-forwarding-call",
                                 0u8,
@@ -1092,11 +1106,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "exit_process("
                             );
-                            |buffer_lib|::buffer_close(move step2);
+                            |buffer|::buffer_close(move step2);
                             move out_case
                         },
                         19u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 system_process_exit_bytes,
                                 "ProcessExitPrimitive(return_code)",
                                 "ProcessExitPrimitive(other)"
@@ -1113,11 +1127,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "exit_process("
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         20u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 process_exit_native_bytes,
                                 "ProcessExitPrimitive(",
                                 "ProcessExitPrimitive<Unused>("
@@ -1133,11 +1147,11 @@ public machine suite_reach_tail_case(
                                 3u64,
                                 "public boundary machine"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         21u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 process_exit_native_bytes,
                                 "satisfies |process_exit|::ProcessExit::exit_process",
                                 "satisfies |process_exit|::ProcessExit::other"
@@ -1153,11 +1167,11 @@ public machine suite_reach_tail_case(
                                 3u64,
                                 "ProcessExitPrimitive("
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         22u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(system_process_exit_bytes, ") -> |never|::Never", ") -> u8");
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(system_process_exit_bytes, ") -> |never|::Never", ") -> u8");
                             let out_case: |suites|::DeploymentCase = encode_provider_buffer(
                                 "wrong-provider-result",
                                 0u8,
@@ -1170,11 +1184,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "exit_process("
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         23u64 -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 system_process_exit_bytes,
                                 "satisfies |process_exit|::ProcessExit {",
                                 "satisfies |process_exit|::ProcessExit<u8> {"
@@ -1191,11 +1205,11 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "NativeProcessExit satisfies"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         },
                         _ -> {
-                            let mutated: |buffer_lib|::ByteBuffer = replace_first_bytes(
+                            let mutated: |buffer|::ByteBuffer = replace_first_bytes(
                                 system_process_exit_bytes,
                                 "public NativeProcessExit satisfies |process_exit|::ProcessExit",
                                 "boundary trait Other {} public NativeProcessExit satisfies Other"
@@ -1212,7 +1226,7 @@ public machine suite_reach_tail_case(
                                 4u64,
                                 "NativeProcessExit satisfies"
                             );
-                            |buffer_lib|::buffer_close(move mutated);
+                            |buffer|::buffer_close(move mutated);
                             move out_case
                         }
                     }
@@ -1221,12 +1235,13 @@ public machine suite_reach_tail_case(
             outcome
 
             machine push_buffer_back(
-                target: |buffer_lib|::ByteBuffer,
-                extra: @|buffer_lib|::ByteBuffer
-            ) -> |buffer_lib|::ByteBuffer
+                target: |buffer|::ByteBuffer,
+                extra: @|buffer|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let storage: @[u8] = |pages|::as_slice::<u8>(@extra.run);
                 let count_value: u64 = extra.length;
                 transition count_value <= storage.length {
@@ -1238,11 +1253,12 @@ public machine suite_reach_tail_case(
             machine replace_first_bytes_buffer(
                 source_bytes: @[u8],
                 needle: @[u8],
-                rep_ref: @|buffer_lib|::ByteBuffer
-            ) -> |buffer_lib|::ByteBuffer
+                rep_ref: @|buffer|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let storage: @[u8] = |pages|::as_slice::<u8>(@rep_ref.run);
                 let count_value: u64 = rep_ref.length;
                 transition count_value <= storage.length {
@@ -1259,14 +1275,15 @@ public machine suite_reach_tail_case(
             service_bytes: @[u8],
             never_bytes: @[u8],
             primitive_bytes: @[u8],
-            wrapper_ref: @|buffer_lib|::ByteBuffer,
+            wrapper_ref: @|buffer|::ByteBuffer,
             refusal_code: u32,
             refusal_unit: u64,
             refusal_token: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let storage: @[u8] = |pages|::as_slice::<u8>(@wrapper_ref.run);
             let count_value: u64 = wrapper_ref.length;
             transition count_value <= storage.length {
@@ -1292,7 +1309,7 @@ public machine suite_reach_tail_case(
             app_bytes: @[u8],
             service_bytes: @[u8],
             never_bytes: @[u8],
-            boundary_ref: @|buffer_lib|::ByteBuffer,
+            boundary_ref: @|buffer|::ByteBuffer,
             wrapper_bytes: @[u8],
             refusal_code: u32,
             refusal_unit: u64,
@@ -1300,7 +1317,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let storage: @[u8] = |pages|::as_slice::<u8>(@boundary_ref.run);
             let count_value: u64 = boundary_ref.length;
             transition count_value <= storage.length {
@@ -1335,7 +1353,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let sys_pkgs: [|helpers|::PackageSpec; 2] = [
                 |helpers|::PackageSpec { package_name: "system", package_role: 2u32 },
                 |helpers|::PackageSpec { package_name: "omega_language_core", package_role: 1u32 }
@@ -1475,7 +1494,8 @@ public machine suite_reach_tail_case(
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |suites|::DeploymentCase = match refusal_code == 0u32 {
                     true -> |suites|::build_exit_case(name, move pkt_res, "", 42i32),
                     false ->
@@ -1498,7 +1518,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let reference_spelling: @[u8] = match sub_index {
             0u64 -> "@Atomic<i16>",
             1u64 -> "@AtomicU128",
@@ -1512,13 +1533,13 @@ public machine suite_reach_tail_case(
             _ -> "atomic-borrow-invalid-width"
         };
         let accepts: bool8 = sub_index < 2u64;
-        let replaced_contract: |buffer_lib|::ByteBuffer = replace_first_bytes(wait_wake_contract_bytes, "@AtomicU64", reference_spelling);
-        let full_app: |buffer_lib|::ByteBuffer = push_piece(move replaced_contract, "\nmachine main()->u8 {42}\n");
+        let replaced_contract: |buffer|::ByteBuffer = replace_first_bytes(wait_wake_contract_bytes, "@AtomicU64", reference_spelling);
+        let full_app: |buffer|::ByteBuffer = push_piece(move replaced_contract, "\nmachine main()->u8 {42}\n");
         let app_storage: @[u8] = |pages|::as_slice::<u8>(@full_app.run);
         let app_len: u64 = full_app.length;
         let selected_outcome: |suites|::DeploymentCase = match app_len <= app_storage.length {
             false -> {
-                |buffer_lib|::buffer_close(move full_app);
+                |buffer|::buffer_close(move full_app);
                 |suites|::invalid_deployment_case()
             },
             true -> {
@@ -1557,7 +1578,7 @@ public machine suite_reach_tail_case(
                     true -> |suites|::build_exit_case(case_name, move pkt_res, "", 42i32),
                     false -> |suites|::build_unit_refusal_case(case_name, move pkt_res, "", 2u32, 0u64, app_slice, "word:", false)
                 };
-                |buffer_lib|::buffer_close(move full_app);
+                |buffer|::buffer_close(move full_app);
                 move outcome
             }
         };
@@ -1571,7 +1592,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let console_src: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process;\nuse filesystem/filesystem.omg;\npublic data ByteRead\n    requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255))\n{\n    case Eof;\n    case Byte(value: i32);\n    case Error;\n}\npublic boundary trait Console {\n    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks?;\n    machine write_byte(value: i32) reaches |process|::StandardOutput;\n    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult reaches |process|::StandardInput blocks?;\n    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult reaches |process|::StandardOutput;\n}\n";
         let header: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process;\nuse {system}/console/console.omg;\nuse {system}/filesystem/filesystem.omg as fs;\n";
         let entry_basic: @[u8] = "use {system}/console/console.omg;\nmachine main() -> u8 { 42u8 }\n";
@@ -1588,18 +1610,18 @@ public machine suite_reach_tail_case(
             6u64 -> "console-unrelated-root",
             _ -> "console-untrusted-package"
         };
-        let app_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let app_buffer: |buffer|::ByteBuffer = match sub_index {
             1u64 -> compose_five_parts(header, read_body, "", "", ""),
             2u64 -> compose_five_parts(header, write_body, "", "", ""),
             3u64 -> compose_five_parts(header, missing_blocks_body, "", "", ""),
             6u64 -> replace_first_bytes(entry_basic, "console/console.omg", "console.omg"),
             _ -> |helpers|::open_buffer_from_slice(entry_basic)
         };
-        let console_buffer: |buffer_lib|::ByteBuffer = match sub_index >= 5u64 {
+        let console_buffer: |buffer|::ByteBuffer = match sub_index >= 5u64 {
             true -> replace_first_bytes(console_src, "buf: @mutable [u8]", "buf: @[u8]"),
             false -> |helpers|::open_buffer_from_slice(console_src)
         };
-        let filesystem_buffer: |buffer_lib|::ByteBuffer = match sub_index == 4u64 {
+        let filesystem_buffer: |buffer|::ByteBuffer = match sub_index == 4u64 {
             true -> replace_first_bytes(sys_filesystem_slice_bytes, "case Ok(count: u64);", "case Ok(count: u32);"),
             false -> |helpers|::open_buffer_from_slice(sys_filesystem_slice_bytes)
         };
@@ -1611,22 +1633,23 @@ public machine suite_reach_tail_case(
             @filesystem_buffer,
             core_process_authority_bytes
         );
-        |buffer_lib|::buffer_close(move filesystem_buffer);
-        |buffer_lib|::buffer_close(move console_buffer);
-        |buffer_lib|::buffer_close(move app_buffer);
+        |buffer|::buffer_close(move filesystem_buffer);
+        |buffer|::buffer_close(move console_buffer);
+        |buffer|::buffer_close(move app_buffer);
         move outcome
 
         machine encode_console_buffers(
             sub_index: u64,
             name: @[u8],
-            app_ref: @|buffer_lib|::ByteBuffer,
-            console_ref: @|buffer_lib|::ByteBuffer,
-            fs_ref: @|buffer_lib|::ByteBuffer,
+            app_ref: @|buffer|::ByteBuffer,
+            console_ref: @|buffer|::ByteBuffer,
+            fs_ref: @|buffer|::ByteBuffer,
             proc_auth_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_ref.run);
             let con_storage: @[u8] = |pages|::as_slice::<u8>(@console_ref.run);
             let fs_storage: @[u8] = |pages|::as_slice::<u8>(@fs_ref.run);
@@ -1704,8 +1727,9 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let app_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        crashes? Abort
+    {
+        let app_buffer: |buffer|::ByteBuffer = match sub_index {
             0u64 ->
                 compose_five_parts(
                     core_numeric_conversion_narrow_bytes,
@@ -1727,17 +1751,18 @@ public machine suite_reach_tail_case(
             _ -> "zero-mask-still-evaluates"
         };
         let outcome: |suites|::DeploymentCase = encode_byte_output_buffer(name, @app_buffer, sub_index == 3u64);
-        |buffer_lib|::buffer_close(move app_buffer);
+        |buffer|::buffer_close(move app_buffer);
         move outcome
 
         machine encode_byte_output_buffer(
             name: @[u8],
-            app_ref: @|buffer_lib|::ByteBuffer,
+            app_ref: @|buffer|::ByteBuffer,
             is_trap: bool8
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_ref.run);
             let outcome: |suites|::DeploymentCase = match app_ref.length <= app_storage.length {
                 false -> |suites|::invalid_deployment_case(),
@@ -1774,7 +1799,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let authored: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"application\"};}";
         let packages: [|helpers|::PackageSpec; 3] = [
             |helpers|::PackageSpec { package_name: "application", package_role: 0u32 },
@@ -1875,15 +1901,16 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |suites|::DeploymentCase = match move base_pkt {
                 |helpers|::PacketBuildOutcome::Failed { detail } -> {
-                    |buffer_lib|::buffer_close(move detail);
+                    |buffer|::buffer_close(move detail);
                     |suites|::invalid_deployment_case()
                 },
                 |helpers|::PacketBuildOutcome::Ok { packet } -> {
                     let arena_len: u32 = read_u32_in_buffer(@packet, 32u64);
-                    let final_wire: |buffer_lib|::ByteBuffer = apply_scope_wire_mutation(sub_index, move packet, arena_len);
+                    let final_wire: |buffer|::ByteBuffer = apply_scope_wire_mutation(sub_index, move packet, arena_len);
                     let malformed_bytes: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
                     let malformed_out: |helpers|::PacketBuildOutcome = |helpers|::PacketBuildOutcome::Ok { packet: move final_wire };
                     // Reuse malformed envelope via DeploymentCase directly.
@@ -1894,17 +1921,18 @@ public machine suite_reach_tail_case(
 
             machine apply_scope_wire_mutation(
                 sub_index: u64,
-                packet: |buffer_lib|::ByteBuffer,
+                packet: |buffer|::ByteBuffer,
                 arena_len: u32
-            ) -> |buffer_lib|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                mutable wire_buffer: |buffer_lib|::ByteBuffer = move packet;
+                crashes? Abort
+            {
+                mutable wire_buffer: |buffer|::ByteBuffer = move packet;
                 // entries = 10 + 3*3 + 5*2 = 29; units = 29 + 2*3 = 35
                 let entries_word: u64 = 29u64;
                 let units_word: u64 = 35u64;
-                let outcome: |buffer_lib|::ByteBuffer = match sub_index {
+                let outcome: |buffer|::ByteBuffer = match sub_index {
                     1u64 -> {
                         write_u32_le_into(@mutable wire_buffer, 4u64 * entries_word, 1u32);
                         move wire_buffer
@@ -1954,10 +1982,11 @@ public machine suite_reach_tail_case(
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |suites|::DeploymentCase = match move pkt_res {
                     |helpers|::PacketBuildOutcome::Failed { detail } -> {
-                        |buffer_lib|::buffer_close(move detail);
+                        |buffer|::buffer_close(move detail);
                         |suites|::invalid_deployment_case()
                     },
                     |helpers|::PacketBuildOutcome::Ok { packet } ->
@@ -1975,10 +2004,11 @@ public machine suite_reach_tail_case(
             }
 
             machine read_u32_in_buffer(
-                target: @|buffer_lib|::ByteBuffer,
+                target: @|buffer|::ByteBuffer,
                 offset_value: u64
             ) -> u32
-                reaches none {
+                reaches none
+            {
                 let storage: @[u8] = |pages|::as_slice::<u8>(@target.run);
                 transition target.length <= storage.length {
                     false -> 0u32,
@@ -1987,11 +2017,12 @@ public machine suite_reach_tail_case(
             }
 
             machine copy_two_words(
-                target: @mutable |buffer_lib|::ByteBuffer,
+                target: @mutable |buffer|::ByteBuffer,
                 dest_offset: u64,
                 source_offset: u64
             )
-                reaches none {
+                reaches none
+            {
                 let first_word: u32 = read_u32_in_buffer(target, source_offset);
                 let second_word: u32 = read_u32_in_buffer(target, source_offset +| 4u64);
                 write_u32_le_into(target, dest_offset, first_word);
@@ -1999,31 +2030,33 @@ public machine suite_reach_tail_case(
             }
 
             machine replace_slice_and_close(
-                source_buffer: |buffer_lib|::ByteBuffer,
+                source_buffer: |buffer|::ByteBuffer,
                 needle: @[u8],
                 replacement: @[u8]
-            ) -> |buffer_lib|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                let next_buffer: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@source_buffer, needle, replacement);
-                |buffer_lib|::buffer_close(move source_buffer);
+                crashes? Abort
+            {
+                let next_buffer: |buffer|::ByteBuffer = replace_first_in_buffer(@source_buffer, needle, replacement);
+                |buffer|::buffer_close(move source_buffer);
                 move next_buffer
             }
 
             machine truncate_last_byte(
-                source_buffer: |buffer_lib|::ByteBuffer
-            ) -> |buffer_lib|::ByteBuffer
+                source_buffer: |buffer|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                 let byte_count: u64 = source_buffer.length;
-                let outcome: |buffer_lib|::ByteBuffer = match byte_count > 0u64 && byte_count <= storage.length {
+                let outcome: |buffer|::ByteBuffer = match byte_count > 0u64 && byte_count <= storage.length {
                     false -> move source_buffer,
                     true -> {
-                        let output_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@storage[0..byte_count - 1u64]);
-                        |buffer_lib|::buffer_close(move source_buffer);
+                        let output_buffer: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(@storage[0..byte_count - 1u64]);
+                        |buffer|::buffer_close(move source_buffer);
                         move output_buffer
                     }
                 };
@@ -2031,14 +2064,15 @@ public machine suite_reach_tail_case(
             }
 
             machine push_nul_byte(
-                source_buffer: |buffer_lib|::ByteBuffer
-            ) -> |buffer_lib|::ByteBuffer
+                source_buffer: |buffer|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_byte(move source_buffer, 0u8) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
+                crashes? Abort
+            {
+                let outcome: |buffer|::ByteBuffer = match |buffer|::buffer_push_byte(move source_buffer, 0u8) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
                 };
                 outcome
             }
@@ -2072,8 +2106,9 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let app_unit_buffer: |buffer_lib|::ByteBuffer = match entry_prefix.length > 0u64 {
+        crashes? Abort
+    {
+        let app_unit_buffer: |buffer|::ByteBuffer = match entry_prefix.length > 0u64 {
             true -> compose_five_parts(entry_prefix, "\n", entry_src, "", ""),
             false -> |helpers|::open_buffer_from_slice(entry_src)
         };
@@ -2100,13 +2135,13 @@ public machine suite_reach_tail_case(
             never_bytes,
             process_exit_native_bytes
         );
-        |buffer_lib|::buffer_close(move app_unit_buffer);
+        |buffer|::buffer_close(move app_unit_buffer);
         move outcome
 
         machine finish_rooted_with_app(
             name: @[u8],
             build_src: @[u8],
-            app_unit_ref: @|buffer_lib|::ByteBuffer,
+            app_unit_ref: @|buffer|::ByteBuffer,
             fallback_src: @[u8],
             entry_unit: u32,
             core_path_one: @[u8],
@@ -2128,7 +2163,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_unit_ref.run);
             let app_len: u64 = app_unit_ref.length;
             let outcome: |suites|::DeploymentCase = match app_len <= app_storage.length {
@@ -2214,7 +2250,8 @@ public machine suite_reach_tail_case(
             ) -> |helpers|::PacketBuildOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
                 let byte_count: u64 = finished.packet_buffer.length;
                 let outcome: |helpers|::PacketBuildOutcome = match byte_count <= storage.length {
@@ -2248,7 +2285,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |wire_v2|::EncoderStepResult = match |wire_v2|::encoder_add_package(move encoder, "app", 0u32) {
                     |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                     |wire_v2|::EncoderStepResult::Ok { encoder as step1 } ->
@@ -2318,7 +2356,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |wire_v2|::EncoderStepResult = match maybe_add_unit(move encoder, 1u32, core_path_one, core_src_one) {
                     |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                     |wire_v2|::EncoderStepResult::Ok { encoder as step1 } ->
@@ -2352,7 +2391,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 transition path.length == 0u64 {
                     true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
                     false -> |wire_v2|::encoder_add_unit(move encoder, owner, source_bytes, path)
@@ -2367,7 +2407,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 transition path.length == 0u64 {
                     true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
                     false -> |wire_v2|::encoder_add_build_source(move encoder, owner, path, source_bytes)
@@ -2386,7 +2427,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |wire_v2|::EncoderStepResult = match |wire_v2|::encoder_add_build_source(move encoder, 0u32, "build.omg", build_src) {
                     |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                     |wire_v2|::EncoderStepResult::Ok { encoder as step1 } ->
@@ -2436,7 +2478,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let config_open: @[u8] = "use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);";
         let native_imp: @[u8] = "use {omega}/language/core/process/external_binding.omg as link; ";
         let slot_wasm: @[u8] = "Build::bind_native::<|files|::Files::path_open>(builder,wasm32_wasi,";
@@ -2467,7 +2510,7 @@ public machine suite_reach_tail_case(
             21u64 -> "build-wasm-non-string",
             _ -> "build-wasm-inactive-invalid"
         };
-        let call_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let call_buffer: |buffer|::ByteBuffer = match sub_index {
             0u64 -> replace_first_bytes(op_default, "wasm32_wasi", "wasm32_freestanding"),
             1u64 -> replace_first_bytes(op_default, "wasm32_wasi", "wasm32_wasi_p2"),
             2u64 -> replace_first_bytes(op_default, "wasm32_wasi", "wasm64_wasi"),
@@ -2497,14 +2540,14 @@ public machine suite_reach_tail_case(
             true -> "use substitute.omg as link; ",
             false -> native_imp
         };
-        let build_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(imp_prefix, "use files.omg; ", config_open, "", "");
-        let full_build: |buffer_lib|::ByteBuffer = compose_with_mid_buffer("", move call_buffer, "}");
-        let prefixed_build: |buffer_lib|::ByteBuffer = push_and_close_buffer(move build_buffer, move full_build);
+        let build_buffer: |buffer|::ByteBuffer = compose_five_parts(imp_prefix, "use files.omg; ", config_open, "", "");
+        let full_build: |buffer|::ByteBuffer = compose_with_mid_buffer("", move call_buffer, "}");
+        let prefixed_build: |buffer|::ByteBuffer = push_and_close_buffer(move build_buffer, move full_build);
         let fb_storage: @[u8] = |pages|::as_slice::<u8>(@prefixed_build.run);
         let expects_ok: bool8 = sub_index < 5u64;
         let selected_outcome: |suites|::DeploymentCase = match prefixed_build.length <= fb_storage.length {
             false -> {
-                |buffer_lib|::buffer_close(move prefixed_build);
+                |buffer|::buffer_close(move prefixed_build);
                 |suites|::invalid_deployment_case()
             },
             true -> {
@@ -2562,7 +2605,7 @@ public machine suite_reach_tail_case(
                             process_exit_native_bytes
                         )
                 };
-                |buffer_lib|::buffer_close(move prefixed_build);
+                |buffer|::buffer_close(move prefixed_build);
                 move outcome
             }
         };
@@ -2580,7 +2623,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let pe_lit: @[u8] = "|link|::ForeignBinding::DllImport{import:|link|::DllImport::PeByName{library:\"files.dll\",export:\"path_open\"}}";
         let ord_lit: @[u8] = "|link|::ForeignBinding::DllImport{import:|link|::DllImport::PeByOrdinal{ordinal:1,library:\"files.dll\"}}";
         let elf_lit: @[u8] = "|link|::ForeignBinding::DllImport{import:|link|::DllImport::ElfVersioned{version:\"LIB_1\",symbol:\"path_open\",object:\"libfiles.so\"}}";
@@ -2654,7 +2698,7 @@ public machine suite_reach_tail_case(
             37u64 -> "windows_x86_64",
             _ -> "linux_x86_64"
         };
-        let value_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let value_buffer: |buffer|::ByteBuffer = match sub_index {
             0u64 -> |helpers|::open_buffer_from_slice(ord_lit),
             1u64 -> replace_first_bytes(ord_lit, "ordinal:1", "ordinal:65535"),
             2u64 -> |helpers|::open_buffer_from_slice(elf_lit),
@@ -2694,7 +2738,7 @@ public machine suite_reach_tail_case(
             36u64 -> replace_first_bytes(sys_lit, "number:", "ordinal:"),
             _ -> replace_first_bytes(pe_lit, "export:", "library:")
         };
-        let schema_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let schema_buffer: |buffer|::ByteBuffer = match sub_index {
             12u64 -> replace_first_bytes(external_binding_decls_bytes, "case Syscall(number: u64);", ""),
             13u64 -> replace_first_bytes(external_binding_decls_bytes, "number: u64", "number: u32"),
             14u64 -> replace_first_bytes(external_binding_decls_bytes, "object: [u8; ObjectLength]", "object: [u8; SymbolLength]"),
@@ -2732,15 +2776,15 @@ public machine suite_reach_tail_case(
             process_exit_native_bytes,
             core_default_build_bytes
         );
-        |buffer_lib|::buffer_close(move schema_buffer);
-        |buffer_lib|::buffer_close(move value_buffer);
+        |buffer|::buffer_close(move schema_buffer);
+        |buffer|::buffer_close(move value_buffer);
         move outcome
 
         machine finish_native_literal(
             name: @[u8],
             target_name: @[u8],
-            value_reference: @|buffer_lib|::ByteBuffer,
-            schema_ref: @|buffer_lib|::ByteBuffer,
+            value_reference: @|buffer|::ByteBuffer,
+            schema_ref: @|buffer|::ByteBuffer,
             orig_decl_bytes: @[u8],
             has_other: bool8,
             call_open: @[u8],
@@ -2753,7 +2797,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let value_storage: @[u8] = |pages|::as_slice::<u8>(@value_reference.run);
             let sch_storage: @[u8] = |pages|::as_slice::<u8>(@schema_ref.run);
             let selected_outcome: |suites|::DeploymentCase = match value_reference.length <= value_storage.length && schema_ref.length <= sch_storage.length {
@@ -2764,13 +2809,13 @@ public machine suite_reach_tail_case(
                         false -> "use {omega}/language/core/process/external_binding.omg as link; use files.omg; "
                     };
                     let config_open: @[u8] = "use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);";
-                    let call_prefix: |buffer_lib|::ByteBuffer = compose_five_parts(imp_base, config_open, call_open, target_name, ",");
-                    let full_call: |buffer_lib|::ByteBuffer = push_piece(push_piece(move call_prefix, @value_storage[0..value_reference.length]), ");}");
+                    let call_prefix: |buffer|::ByteBuffer = compose_five_parts(imp_base, config_open, call_open, target_name, ",");
+                    let full_call: |buffer|::ByteBuffer = push_piece(push_piece(move call_prefix, @value_storage[0..value_reference.length]), ");}");
                     let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_call.run);
                     let files_src: @[u8] = "public boundary trait Files { machine path_open() -> u8 reaches Files; }";
                     match full_call.length <= full_storage.length {
                         false -> {
-                            |buffer_lib|::buffer_close(move full_call);
+                            |buffer|::buffer_close(move full_call);
                             |suites|::invalid_deployment_case()
                         },
                         true -> {
@@ -2828,7 +2873,7 @@ public machine suite_reach_tail_case(
                                         process_exit_native_bytes
                                     )
                             };
-                            |buffer_lib|::buffer_close(move full_call);
+                            |buffer|::buffer_close(move full_call);
                             move outcome
                         }
                     }
@@ -2848,7 +2893,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let layout_data: @[u8] = "public boundary data LayoutStorage<T, const Policy: Layout<T>>; public trait Layout<T> { machine plan()->u64; }";
         let base_family: @[u8] = "use memory/layout.omg; public data CLayout<T> = |layout|::LayoutStorage<T, Policy<T>>; public Policy<T> satisfies |layout|::Layout<T> { machine plan()->u64{0} }";
         let ext_binding_tmpl: @[u8] = "use types/reflect.omg as reflection; public data FunctionFieldBinding<'text> {table:|reflection|::ParameterInfo<'text>; field:|reflection|::FieldInfo<'text>; }";
@@ -2897,7 +2943,7 @@ public machine suite_reach_tail_case(
             _ -> "build-table-other-scope"
         };
         let expects_ok: bool8 = (sub_index <= 3u64) || sub_index == 6u64 || sub_index == 11u64 || sub_index == 31u64;
-        let family_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let family_buffer: |buffer|::ByteBuffer = match sub_index {
             6u64 -> build_renamed_family(base_family),
             7u64 -> replace_first_bytes(base_family, "LayoutStorage<T,", "LayoutStorage<u64,"),
             8u64 -> replace_first_bytes(base_family, "Policy<T>>", "Policy<u64>>"),
@@ -2905,7 +2951,7 @@ public machine suite_reach_tail_case(
             10u64 -> |helpers|::open_buffer_from_slice("public data Storage<T>{ value:T; } public data CLayout<T> = Storage<T>;"),
             _ -> |helpers|::open_buffer_from_slice(base_family)
         };
-        let forward_final_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let forward_final_buffer: |buffer|::ByteBuffer = match sub_index {
             3u64 ->
                 compose_with_mid_buffer(
                     "use memory/c_layout.omg; ",
@@ -2919,11 +2965,11 @@ public machine suite_reach_tail_case(
             13u64 -> replace_first_bytes(base_firmware, "public boundary", "boundary"),
             _ -> |helpers|::open_buffer_from_slice(base_firmware)
         };
-        let tables_final: |buffer_lib|::ByteBuffer = match sub_index == 6u64 {
+        let tables_final: |buffer|::ByteBuffer = match sub_index == 6u64 {
             true -> |helpers|::open_replaced_all(tables_src, "CLayout", "Envelope"),
             false -> |helpers|::open_buffer_from_slice(tables_src)
         };
-        let import_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+        let import_buffer: |buffer|::ByteBuffer = match sub_index {
             25u64 -> replace_first_bytes(imports_base, "{omega}/language/core/process/external_binding.omg", "impostor.omg"),
             26u64 -> replace_first_bytes(imports_base, "{omega}/language/core/types/reflect.omg", "impostor.omg"),
             _ -> |helpers|::open_buffer_from_slice(imports_base)
@@ -2932,12 +2978,12 @@ public machine suite_reach_tail_case(
             true -> "impostor.omg",
             false -> ""
         };
-        let other_buffer: |buffer_lib|::ByteBuffer = match sub_index == 25u64 {
+        let other_buffer: |buffer|::ByteBuffer = match sub_index == 25u64 {
             true -> replace_first_bytes(ext_binding_tmpl, "types/reflect.omg", "{omega}/language/core/types/reflect.omg"),
             false -> |helpers|::open_buffer_from_slice(reflect_src)
         };
-        let body_buffer: |buffer_lib|::ByteBuffer = build_table_body(sub_index, local_default, issue_default);
-        let helper_buffer: |buffer_lib|::ByteBuffer = build_table_helper(sub_index, local_default, issue_default);
+        let body_buffer: |buffer|::ByteBuffer = build_table_body(sub_index, local_default, issue_default);
+        let helper_buffer: |buffer|::ByteBuffer = build_table_helper(sub_index, local_default, issue_default);
         let out_case: |suites|::DeploymentCase = finish_table_buffers(
             name,
             expects_ok,
@@ -2959,28 +3005,29 @@ public machine suite_reach_tail_case(
             process_exit_native_bytes,
             core_default_build_bytes
         );
-        |buffer_lib|::buffer_close(move helper_buffer);
-        |buffer_lib|::buffer_close(move body_buffer);
-        |buffer_lib|::buffer_close(move other_buffer);
-        |buffer_lib|::buffer_close(move import_buffer);
-        |buffer_lib|::buffer_close(move tables_final);
-        |buffer_lib|::buffer_close(move forward_final_buffer);
-        |buffer_lib|::buffer_close(move family_buffer);
+        |buffer|::buffer_close(move helper_buffer);
+        |buffer|::buffer_close(move body_buffer);
+        |buffer|::buffer_close(move other_buffer);
+        |buffer|::buffer_close(move import_buffer);
+        |buffer|::buffer_close(move tables_final);
+        |buffer|::buffer_close(move forward_final_buffer);
+        |buffer|::buffer_close(move family_buffer);
         move out_case
 
         machine build_renamed_family(
             base_family: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let fam_renamed: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(base_family, "CLayout", "Envelope");
-            let fam_updated: |buffer_lib|::ByteBuffer = replace_first_in_buffer(
+            crashes? Abort
+        {
+            let fam_renamed: |buffer|::ByteBuffer = |helpers|::open_replaced_all(base_family, "CLayout", "Envelope");
+            let fam_updated: |buffer|::ByteBuffer = replace_first_in_buffer(
                 @fam_renamed,
                 "Policy<T> satisfies |layout|::Layout<T>",
                 "Policy<U> satisfies |layout|::Layout<U>"
             );
-            |buffer_lib|::buffer_close(move fam_renamed);
+            |buffer|::buffer_close(move fam_renamed);
             move fam_updated
         }
 
@@ -2988,13 +3035,14 @@ public machine suite_reach_tail_case(
             base_firmware: @[u8],
             needle: @[u8],
             replacement: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let fw_step: |buffer_lib|::ByteBuffer = replace_first_bytes(base_firmware, "|tables|::Table", "|c_layout|::CLayout<|tables|::Fields>");
-            let fw_next: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@fw_step, needle, replacement);
-            |buffer_lib|::buffer_close(move fw_step);
+            crashes? Abort
+        {
+            let fw_step: |buffer|::ByteBuffer = replace_first_bytes(base_firmware, "|tables|::Table", "|c_layout|::CLayout<|tables|::Fields>");
+            let fw_next: |buffer|::ByteBuffer = replace_first_in_buffer(@fw_step, needle, replacement);
+            |buffer|::buffer_close(move fw_step);
             compose_with_mid_buffer("use memory/c_layout.omg; ", move fw_next, "")
         }
 
@@ -3002,11 +3050,12 @@ public machine suite_reach_tail_case(
             sub_index: u64,
             local_default: @[u8],
             issue_default: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |buffer_lib|::ByteBuffer = match sub_index {
+            crashes? Abort
+        {
+            let outcome: |buffer|::ByteBuffer = match sub_index {
                 1u64 ->
                     compose_five_parts(
                         "let slot:|native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {field:|reflect|::field(|tables|::Fields::read),table:|reflect|::parameter(|firmware|::Firmware::read::this)};",
@@ -3019,47 +3068,47 @@ public machine suite_reach_tail_case(
                 15u64 -> compose_five_parts(issue_default, local_default, "", "", ""),
                 16u64 -> compose_five_parts("let slot: Source = Source::Bundled{name:\"system\"};", issue_default, "", "", ""),
                 17u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "::this", "::value");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "::this", "::value");
                     push_piece(move rep, issue_default)
                 },
                 18u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "::this", "::unknown");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "::this", "::unknown");
                     push_piece(move rep, issue_default)
                 },
                 19u64 -> {
-                    let base: |buffer_lib|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@base, "Firmware::read", "Firmware::next");
-                    |buffer_lib|::buffer_close(move base);
+                    let base: |buffer|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
+                    let rep: |buffer|::ByteBuffer = replace_first_in_buffer(@base, "Firmware::read", "Firmware::next");
+                    |buffer|::buffer_close(move base);
                     move rep
                 },
                 20u64 -> {
-                    let base: |buffer_lib|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
-                    let rep: |buffer_lib|::ByteBuffer = replace_all_in_buffer(@base, "Firmware::read", "Firmware::consume");
-                    |buffer_lib|::buffer_close(move base);
+                    let base: |buffer|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
+                    let rep: |buffer|::ByteBuffer = replace_all_in_buffer(@base, "Firmware::read", "Firmware::consume");
+                    |buffer|::buffer_close(move base);
                     move rep
                 },
                 21u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Other::read");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Other::read");
                     push_piece(move rep, issue_default)
                 },
                 22u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Fields::status");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Fields::status");
                     push_piece(move rep, issue_default)
                 },
                 23u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Fields::absent");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Fields::absent");
                     push_piece(move rep, issue_default)
                 },
                 24u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "::parameter(", "::field(");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "::parameter(", "::field(");
                     push_piece(move rep, issue_default)
                 },
                 27u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "field:", "table:");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "field:", "table:");
                     push_piece(move rep, issue_default)
                 },
                 28u64 -> {
-                    let rep: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "'selection", "'missing");
+                    let rep: |buffer|::ByteBuffer = replace_first_bytes(local_default, "'selection", "'missing");
                     push_piece(move rep, issue_default)
                 },
                 29u64 -> compose_with_mid_buffer(local_default, replace_first_bytes(issue_default, "uefi_x86_64", "alpha_bootstrap"), ""),
@@ -3069,11 +3118,11 @@ public machine suite_reach_tail_case(
                 33u64 -> |helpers|::open_buffer_from_slice(""),
                 34u64 -> |helpers|::open_buffer_from_slice(issue_default),
                 _ -> {
-                    let base: |buffer_lib|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
+                    let base: |buffer|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
                     match sub_index >= 2u64 && sub_index <= 10u64 {
                         true -> {
-                            let rep: |buffer_lib|::ByteBuffer = replace_all_in_buffer(@base, "Firmware::read", "Firmware::next");
-                            |buffer_lib|::buffer_close(move base);
+                            let rep: |buffer|::ByteBuffer = replace_all_in_buffer(@base, "Firmware::read", "Firmware::next");
+                            |buffer|::buffer_close(move base);
                             move rep
                         },
                         false -> move base
@@ -3087,40 +3136,41 @@ public machine suite_reach_tail_case(
             sub_index: u64,
             local_default: @[u8],
             issue_default: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let helper_head: @[u8] = "machine other<'selection>(builder:@mutable BuildPlan){";
-            let outcome: |buffer_lib|::ByteBuffer = match sub_index < 31u64 {
+            let outcome: |buffer|::ByteBuffer = match sub_index < 31u64 {
                 true -> |helpers|::open_buffer_from_slice(""),
                 false -> {
-                    let combined: |buffer_lib|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
-                    let step_next: |buffer_lib|::ByteBuffer = replace_all_in_buffer(@combined, "Firmware::read", "Firmware::next");
-                    let second: |buffer_lib|::ByteBuffer = replace_all_in_buffer(@step_next, "slot", "another");
-                    |buffer_lib|::buffer_close(move step_next);
-                    |buffer_lib|::buffer_close(move combined);
+                    let combined: |buffer|::ByteBuffer = compose_five_parts(local_default, issue_default, "", "", "");
+                    let step_next: |buffer|::ByteBuffer = replace_all_in_buffer(@combined, "Firmware::read", "Firmware::next");
+                    let second: |buffer|::ByteBuffer = replace_all_in_buffer(@step_next, "slot", "another");
+                    |buffer|::buffer_close(move step_next);
+                    |buffer|::buffer_close(move combined);
                     match sub_index {
                         31u64 -> {
-                            let first_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(helper_head, local_default, issue_default, "", "");
-                            let with_second: |buffer_lib|::ByteBuffer = push_and_close_buffer(move first_buffer, move second);
+                            let first_buffer: |buffer|::ByteBuffer = compose_five_parts(helper_head, local_default, issue_default, "", "");
+                            let with_second: |buffer|::ByteBuffer = push_and_close_buffer(move first_buffer, move second);
                             push_piece(move with_second, "}")
                         },
                         32u64 -> {
-                            let third: |buffer_lib|::ByteBuffer = replace_first_in_buffer(@second, ",another);", ",slot);");
-                            |buffer_lib|::buffer_close(move second);
-                            let first_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(helper_head, local_default, issue_default, "", "");
-                            let with_third: |buffer_lib|::ByteBuffer = push_and_close_buffer(move first_buffer, move third);
+                            let third: |buffer|::ByteBuffer = replace_first_in_buffer(@second, ",another);", ",slot);");
+                            |buffer|::buffer_close(move second);
+                            let first_buffer: |buffer|::ByteBuffer = compose_five_parts(helper_head, local_default, issue_default, "", "");
+                            let with_third: |buffer|::ByteBuffer = push_and_close_buffer(move first_buffer, move third);
                             push_piece(move with_third, "}")
                         },
                         33u64 -> {
-                            |buffer_lib|::buffer_close(move second);
-                            let bad_local: |buffer_lib|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Other::read");
-                            let step_body: |buffer_lib|::ByteBuffer = compose_with_mid_buffer(helper_head, move bad_local, issue_default);
+                            |buffer|::buffer_close(move second);
+                            let bad_local: |buffer|::ByteBuffer = replace_first_bytes(local_default, "Fields::read", "Other::read");
+                            let step_body: |buffer|::ByteBuffer = compose_with_mid_buffer(helper_head, move bad_local, issue_default);
                             push_piece(move step_body, "}")
                         },
                         _ -> {
-                            |buffer_lib|::buffer_close(move second);
+                            |buffer|::buffer_close(move second);
                             compose_five_parts(helper_head, local_default, "}", "", "")
                         }
                     }
@@ -3133,17 +3183,17 @@ public machine suite_reach_tail_case(
             name: @[u8],
             expects_ok: bool8,
             config_lifetime: @[u8],
-            imp_ref: @|buffer_lib|::ByteBuffer,
-            body_ref: @|buffer_lib|::ByteBuffer,
-            helper_ref: @|buffer_lib|::ByteBuffer,
+            imp_ref: @|buffer|::ByteBuffer,
+            body_ref: @|buffer|::ByteBuffer,
+            helper_ref: @|buffer|::ByteBuffer,
             ext_binding_tmpl: @[u8],
             reflect_src: @[u8],
             layout_data: @[u8],
-            fam_ref: @|buffer_lib|::ByteBuffer,
-            tables_ref: @|buffer_lib|::ByteBuffer,
-            fw_ref: @|buffer_lib|::ByteBuffer,
+            fam_ref: @|buffer|::ByteBuffer,
+            tables_ref: @|buffer|::ByteBuffer,
+            fw_ref: @|buffer|::ByteBuffer,
             other_path: @[u8],
-            other_ref: @|buffer_lib|::ByteBuffer,
+            other_ref: @|buffer|::ByteBuffer,
             system_process_exit_bytes: @[u8],
             process_exit_bytes: @[u8],
             never_bytes: @[u8],
@@ -3152,7 +3202,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let imp_s: @[u8] = |pages|::as_slice::<u8>(@imp_ref.run);
             let body_s: @[u8] = |pages|::as_slice::<u8>(@body_ref.run);
             let help_s: @[u8] = |pages|::as_slice::<u8>(@helper_ref.run);
@@ -3165,7 +3216,7 @@ public machine suite_reach_tail_case(
             let outcome: |suites|::DeploymentCase = match sizes_ok {
                 false -> |suites|::invalid_deployment_case(),
                 true -> {
-                    let full_build: |buffer_lib|::ByteBuffer = compose_five_parts(
+                    let full_build: |buffer|::ByteBuffer = compose_five_parts(
                         @imp_s[0..imp_ref.length],
                         config_lifetime,
                         @body_s[0..body_ref.length],
@@ -3175,7 +3226,7 @@ public machine suite_reach_tail_case(
                     let fb_s: @[u8] = |pages|::as_slice::<u8>(@full_build.run);
                     match full_build.length <= fb_s.length {
                         false -> {
-                            |buffer_lib|::buffer_close(move full_build);
+                            |buffer|::buffer_close(move full_build);
                             |suites|::invalid_deployment_case()
                         },
                         true -> {
@@ -3183,7 +3234,7 @@ public machine suite_reach_tail_case(
                                 |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
                                 |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
                             ];
-                            let app_src: |buffer_lib|::ByteBuffer = compose_five_parts(
+                            let app_src: |buffer|::ByteBuffer = compose_five_parts(
                                 system_process_exit_bytes,
                                 "\n",
                                 "public machine entry_start()->u8 {42}",
@@ -3193,8 +3244,8 @@ public machine suite_reach_tail_case(
                             let app_s: @[u8] = |pages|::as_slice::<u8>(@app_src.run);
                             match app_src.length <= app_s.length {
                                 false -> {
-                                    |buffer_lib|::buffer_close(move app_src);
-                                    |buffer_lib|::buffer_close(move full_build);
+                                    |buffer|::buffer_close(move app_src);
+                                    |buffer|::buffer_close(move full_build);
                                     |suites|::invalid_deployment_case()
                                 },
                                 true -> {
@@ -3216,8 +3267,8 @@ public machine suite_reach_tail_case(
                                         never_bytes,
                                         process_exit_native_bytes
                                     );
-                                    |buffer_lib|::buffer_close(move app_src);
-                                    |buffer_lib|::buffer_close(move full_build);
+                                    |buffer|::buffer_close(move app_src);
+                                    |buffer|::buffer_close(move full_build);
                                     move out_case
                                 }
                             }
@@ -3247,7 +3298,8 @@ public machine suite_reach_tail_case(
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |suites|::DeploymentCase = match |wire_v2|::encoder_open() {
                     |wire_v2|::EncoderOpenResult::Failed -> |suites|::invalid_deployment_case(),
                     |wire_v2|::EncoderOpenResult::Ok { encoder } -> {
@@ -3292,7 +3344,8 @@ public machine suite_reach_tail_case(
                 ) -> |helpers|::PacketBuildOutcome
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
                     let pkt_len: u64 = finished.packet_buffer.length;
                     let outcome: |helpers|::PacketBuildOutcome = match pkt_len <= pkt_storage.length {
@@ -3324,7 +3377,8 @@ public machine suite_reach_tail_case(
             ) -> |wire_v2|::EncoderStepResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let step1: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_package(move encoder, "app", 0u32);
                 let step2: |wire_v2|::EncoderStepResult = add_pkg_if(move step1, "core", 1u32);
                 let step3: |wire_v2|::EncoderStepResult = add_unit_if(move step2, 0u32, "main.omg", app_src);
@@ -3361,7 +3415,8 @@ public machine suite_reach_tail_case(
                 ) -> |wire_v2|::EncoderStepResult
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition path.length > 0u64 {
                         false -> move prev,
                         true -> add_unit_if(move prev, owner, path, source_bytes)
@@ -3375,7 +3430,8 @@ public machine suite_reach_tail_case(
                 ) -> |wire_v2|::EncoderStepResult
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move prev {
                         |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                         |wire_v2|::EncoderStepResult::Ok { encoder as active } -> |wire_v2|::encoder_add_package(move active, pkg_name, role)
@@ -3390,7 +3446,8 @@ public machine suite_reach_tail_case(
                 ) -> |wire_v2|::EncoderStepResult
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move prev {
                         |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                         |wire_v2|::EncoderStepResult::Ok { encoder as active } -> |wire_v2|::encoder_add_unit(move active, owner, source_bytes, path)
@@ -3405,7 +3462,8 @@ public machine suite_reach_tail_case(
                 ) -> |wire_v2|::EncoderStepResult
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move prev {
                         |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                         |wire_v2|::EncoderStepResult::Ok { encoder as active } -> |wire_v2|::encoder_add_build_source(move active, owner, path, source_bytes)
@@ -3419,7 +3477,8 @@ public machine suite_reach_tail_case(
                 ) -> |wire_v2|::EncoderStepResult
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move prev {
                         |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> |wire_v2|::EncoderStepResult::Failed { encoder: move kept },
                         |wire_v2|::EncoderStepResult::Ok { encoder as active } -> |wire_v2|::encoder_add_build_entry(move active, owner, build_index)
@@ -3439,7 +3498,8 @@ public machine suite_reach_tail_case(
     ) -> |suites|::DeploymentCase
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let bind_text: @[u8] = "Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);";
         let selection_text: @[u8] = "Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);";
         let config_open: @[u8] = "use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);";
@@ -3511,7 +3571,7 @@ public machine suite_reach_tail_case(
                     true -> 1u32,
                     false -> 0u32
                 };
-                let build_buffer: |buffer_lib|::ByteBuffer = match sub_index {
+                let build_buffer: |buffer|::ByteBuffer = match sub_index {
                     0u64 -> replace_first_bytes(config_text, "|process_exit|::ProcessExit,", "4096,"),
                     1u64 -> replace_first_bytes(config_text, "|main_file|::NativeProcessExit>", "true>"),
                     2u64 ->
@@ -3616,7 +3676,7 @@ public machine suite_reach_tail_case(
                     never_bytes,
                     process_exit_native_bytes
                 );
-                |buffer_lib|::buffer_close(move build_buffer);
+                |buffer|::buffer_close(move build_buffer);
                 move outcome
             }
         };
@@ -3624,24 +3684,25 @@ public machine suite_reach_tail_case(
 
         machine build_missing_provider_cfg(
             called_base: @[u8]
-        ) -> |buffer_lib|::ByteBuffer
+        ) -> |buffer|::ByteBuffer
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let without_call: |buffer_lib|::ByteBuffer = replace_first_bytes(called_base, "configure(builder);", "");
-            let missing_prov: |buffer_lib|::ByteBuffer = replace_first_in_buffer(
+            crashes? Abort
+        {
+            let without_call: |buffer|::ByteBuffer = replace_first_bytes(called_base, "configure(builder);", "");
+            let missing_prov: |buffer|::ByteBuffer = replace_first_in_buffer(
                 @without_call,
                 "Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(handle,linux_x86_64);",
                 "Build::select_provider::<|process_exit|::ProcessExit,|main_file|::Missing>(handle,linux_x86_64);"
             );
-            |buffer_lib|::buffer_close(move without_call);
+            |buffer|::buffer_close(move without_call);
             move missing_prov
         }
 
         machine finish_rooted_tail(
             sub_index: u64,
             name: @[u8],
-            build_ref: @|buffer_lib|::ByteBuffer,
+            build_ref: @|buffer|::ByteBuffer,
             config_text: @[u8],
             succ_final: @[u8],
             pure_entry: @[u8],
@@ -3656,7 +3717,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let b_storage: @[u8] = |pages|::as_slice::<u8>(@build_ref.run);
             let outcome: |suites|::DeploymentCase = match build_ref.length <= b_storage.length {
                 false -> |suites|::invalid_deployment_case(),
@@ -3815,12 +3877,13 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let app_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(system_process_exit_bytes, "\n", pure_entry, "", "");
+            crashes? Abort
+        {
+            let app_buffer: |buffer|::ByteBuffer = compose_five_parts(system_process_exit_bytes, "\n", pure_entry, "", "");
             let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_buffer.run);
             let outcome: |suites|::DeploymentCase = match app_buffer.length <= app_storage.length {
                 false -> {
-                    |buffer_lib|::buffer_close(move app_buffer);
+                    |buffer|::buffer_close(move app_buffer);
                     |suites|::invalid_deployment_case()
                 },
                 true -> {
@@ -3892,7 +3955,7 @@ public machine suite_reach_tail_case(
                         "",
                         false
                     );
-                    |buffer_lib|::buffer_close(move app_buffer);
+                    |buffer|::buffer_close(move app_buffer);
                     move out_case
                 }
             };
@@ -3910,7 +3973,8 @@ public machine suite_reach_tail_case(
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let name: @[u8] = match deferred_index {
                 0u64 -> "build-imported-missing-name",
                 1u64 -> "build-imported-missing-expression",
@@ -3921,8 +3985,8 @@ public machine suite_reach_tail_case(
                 true -> 2u32,
                 false -> 1u32
             };
-            let build_src: |buffer_lib|::ByteBuffer = compose_five_parts("use helpers.omg; ", config_open, "|helpers|::configure(builder);}", "", "");
-            let helper_src: |buffer_lib|::ByteBuffer = match deferred_index {
+            let build_src: |buffer|::ByteBuffer = compose_five_parts("use helpers.omg; ", config_open, "|helpers|::configure(builder);}", "", "");
+            let helper_src: |buffer|::ByteBuffer = match deferred_index {
                 0u64 -> |helpers|::open_buffer_from_slice("machine configure(builder:@mutable BuildPlan){let : u8 = 3;}"),
                 1u64 -> |helpers|::open_buffer_from_slice("machine configure(builder:@mutable BuildPlan){let value: u8 = ;}"),
                 2u64 -> build_invalid_utf8_helper(),
@@ -3940,32 +4004,34 @@ public machine suite_reach_tail_case(
                 process_exit_native_bytes,
                 core_default_build_bytes
             );
-            |buffer_lib|::buffer_close(move helper_src);
-            |buffer_lib|::buffer_close(move build_src);
+            |buffer|::buffer_close(move helper_src);
+            |buffer|::buffer_close(move build_src);
             move outcome
 
             machine build_invalid_utf8_helper(
-            ) -> |buffer_lib|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                let prefix_b: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("machine configure(builder:@mutable BuildPlan){let : u8 = 3; // ");
-                let with_ff: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_byte(move prefix_b, 0xFFu8) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
+                crashes? Abort
+            {
+                let prefix_b: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("machine configure(builder:@mutable BuildPlan){let : u8 = 3; // ");
+                let with_ff: |buffer|::ByteBuffer = match |buffer|::buffer_push_byte(move prefix_b, 0xFFu8) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
                 };
                 push_piece(move with_ff, "\n}")
             }
 
             machine build_invalid_utf8_token(
-            ) -> |buffer_lib|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                let single: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_byte(move single, 0xFFu8) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
+                crashes? Abort
+            {
+                let single: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                let outcome: |buffer|::ByteBuffer = match |buffer|::buffer_push_byte(move single, 0xFFu8) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
                 };
                 outcome
             }
@@ -3974,8 +4040,8 @@ public machine suite_reach_tail_case(
                 deferred_index: u64,
                 name: @[u8],
                 refusal_code: u32,
-                build_ref: @|buffer_lib|::ByteBuffer,
-                helper_ref: @|buffer_lib|::ByteBuffer,
+                build_ref: @|buffer|::ByteBuffer,
+                helper_ref: @|buffer|::ByteBuffer,
                 system_process_exit_bytes: @[u8],
                 process_exit_bytes: @[u8],
                 never_bytes: @[u8],
@@ -3984,7 +4050,8 @@ public machine suite_reach_tail_case(
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let b_storage: @[u8] = |pages|::as_slice::<u8>(@build_ref.run);
                 let h_storage: @[u8] = |pages|::as_slice::<u8>(@helper_ref.run);
                 let outcome: |suites|::DeploymentCase = match build_ref.length <= b_storage.length && helper_ref.length <= h_storage.length {
@@ -3992,7 +4059,7 @@ public machine suite_reach_tail_case(
                     true -> {
                         let b_slice: @[u8] = @b_storage[0..build_ref.length];
                         let h_slice: @[u8] = @h_storage[0..helper_ref.length];
-                        let app_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(
+                        let app_buffer: |buffer|::ByteBuffer = compose_five_parts(
                             system_process_exit_bytes,
                             "\npublic machine entry_start()->u8 {42}",
                             "",
@@ -4002,7 +4069,7 @@ public machine suite_reach_tail_case(
                         let a_storage: @[u8] = |pages|::as_slice::<u8>(@app_buffer.run);
                         match app_buffer.length <= a_storage.length {
                             false -> {
-                                |buffer_lib|::buffer_close(move app_buffer);
+                                |buffer|::buffer_close(move app_buffer);
                                 |suites|::invalid_deployment_case()
                             },
                             true -> {
@@ -4065,7 +4132,7 @@ public machine suite_reach_tail_case(
                                     |wire_v2|::PURPOSE_EXECUTABLE,
                                     true
                                 );
-                                let token_buffer: |buffer_lib|::ByteBuffer = match deferred_index {
+                                let token_buffer: |buffer|::ByteBuffer = match deferred_index {
                                     0u64 -> |helpers|::open_buffer_from_slice(": u8"),
                                     1u64 -> |helpers|::open_buffer_from_slice(";"),
                                     2u64 -> build_invalid_utf8_token(),
@@ -4075,8 +4142,8 @@ public machine suite_reach_tail_case(
                                 match token_buffer.length <= t_storage.length {
                                     false -> {
                                         |helpers|::packet_build_outcome_close(move pkt_res);
-                                        |buffer_lib|::buffer_close(move token_buffer);
-                                        |buffer_lib|::buffer_close(move app_buffer);
+                                        |buffer|::buffer_close(move token_buffer);
+                                        |buffer|::buffer_close(move app_buffer);
                                         |suites|::invalid_deployment_case()
                                     },
                                     true -> {
@@ -4089,8 +4156,8 @@ public machine suite_reach_tail_case(
                                             @t_storage[0..token_buffer.length],
                                             false
                                         );
-                                        |buffer_lib|::buffer_close(move token_buffer);
-                                        |buffer_lib|::buffer_close(move app_buffer);
+                                        |buffer|::buffer_close(move token_buffer);
+                                        |buffer|::buffer_close(move app_buffer);
                                         move out_case
                                     }
                                 }

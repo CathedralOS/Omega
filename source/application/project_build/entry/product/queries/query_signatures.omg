@@ -1,5 +1,5 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // typed_trees_methods.rs::trait_requirement_callable_identity_parts.
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
@@ -41,7 +41,7 @@ machine encode(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -123,22 +123,22 @@ machine encode_callable(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // Both intermediate encodings are embedded in the final declaration.
     // Bound each slice by the caller's remaining output space.
     let available: u64 = output.length -| writer.length;
-    let outcome: bool8 = match |db|::allocate_zeroed::<u8>(available) {
-        |db|::CreateOutcome::Failed -> false,
-        |db|::CreateOutcome::Ok { buffer as first } ->
-            match |db|::allocate_zeroed::<u8>(available) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move first);
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(available) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as first } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(available) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move first);
                     false
                 },
-                |db|::CreateOutcome::Ok { buffer as second } -> {
-                    mutable nominal: |db|::DynamicBuffer<u8> = move first;
-                    mutable callable: |db|::DynamicBuffer<u8> = move second;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as second } -> {
+                    mutable nominal: |dynamic_buffer|::DynamicBuffer<u8> = move first;
+                    mutable callable: |dynamic_buffer|::DynamicBuffer<u8> = move second;
                     let ok: bool8 = encode_callable_in(
                         file,
                         local_path,
@@ -148,11 +148,11 @@ machine encode_callable(
                         child,
                         output,
                         writer,
-                        |db|::as_mut_slice::<u8>(@mutable nominal),
-                        |db|::as_mut_slice::<u8>(@mutable callable)
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable nominal),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable callable)
                     );
-                    |db|::release::<u8>(move callable);
-                    |db|::release::<u8>(move nominal);
+                    |dynamic_buffer|::release::<u8>(move callable);
+                    |dynamic_buffer|::release::<u8>(move nominal);
                     ok
                 }
             }
@@ -181,7 +181,7 @@ machine parameter_type(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ParamOut
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let reference: |syntax|::PageHandle = parameter.type_reference;
     let slot: u64 = (reference.arena_index as u64) -| 1;
@@ -272,22 +272,22 @@ machine signature_parameters(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> u8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
 {
     let offset: u32 = span.count -| remaining;
     let at: u64 = ((span.start.arena_index as u64) -| 1) + (offset as u64);
-    let arg: u64 = (first as u64) + (offset as u64);
+    let argument: u64 = (first as u64) + (offset as u64);
     let outcome: u8 = match {
         !writer.ok || remaining > span.count -> 1u8,
         remaining == 0 -> 0u8,
-        at >= (parameters.used as u64) || at > 4294967295u64 || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length ->
+        at >= (parameters.used as u64) || at > 4294967295u64 || at >= parameters.items.length || argument >= (typed.pool.args_count as u64) || argument >= typed.pool.args.length ->
             2u8,
         _ -> {
             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER);
             let slot: u64 = (symbol as u64) -| 1;
-            let expected: u32 = |typing|::pool_args_get(@typed.pool, arg);
+            let expected: u32 = |typing|::pool_args_get(@typed.pool, argument);
             match {
                 parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> 3u8,
                 |typing|::sym_types_get(typed, slot) != expected -> 4u8,
@@ -367,7 +367,7 @@ public machine prepare(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
 {
     prepare_reason(file, source_pool, product, typed, tables, definition, signatures, parameters, members, selected, rows, output) == 0u8
@@ -387,7 +387,7 @@ public machine prepare_reason(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
 {
     rows[0] = |answers|::Declaration { .. };
@@ -517,7 +517,7 @@ machine encode_signature(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
         && outer < |symbols|::MAX_SYMBOLS
         && index < |symbols|::MAX_SYMBOLS
@@ -525,11 +525,11 @@ machine encode_signature(
         && slot < typed.sym_types.length
 {
     mutable names: |encoding|::Writer = |encoding|::start();
-    let outcome: u8 = match |db|::allocate_zeroed::<u8>(output.length) {
-        |db|::CreateOutcome::Failed -> 23u8,
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable backing: |db|::DynamicBuffer<u8> = move buffer;
-            let text: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable backing);
+    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(output.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 23u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable backing: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let text: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable backing);
             let parameter_error: u8 = signature_parameters(
                 file,
                 source,
@@ -572,7 +572,7 @@ machine encode_signature(
                         output
                     )
             };
-            |db|::release::<u8>(move backing);
+            |dynamic_buffer|::release::<u8>(move backing);
             result
         }
     };
@@ -597,11 +597,11 @@ machine finish_prepared_signature(
     selected: u32,
     slot: u64,
     position: u64,
-    param_names: @[u8],
+    parameter_names: @[u8],
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
         && outer < |symbols|::MAX_SYMBOLS
         && index < |symbols|::MAX_SYMBOLS
@@ -632,7 +632,7 @@ machine finish_prepared_signature(
     let outcome: u8 = match {
         !writer.ok -> OUTPUT_FULL,
         child.qualified_type.len == 0 -> 24u8,
-        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), param_names, @mutable parent, @mutable child, output, @mutable writer) ->
+        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), parameter_names, @mutable parent, @mutable child, output, @mutable writer) ->
             match writer.ok {
                 true -> 25u8,
                 false -> OUTPUT_FULL

@@ -83,16 +83,16 @@ impl GuestAddressTable {
         {
             return Some(existing);
         }
-        let addr = self.machine_cursor;
-        let next = addr
+        let address = self.machine_cursor;
+        let next = address
             .checked_add(8)
             .filter(|&next_address| next_address <= GUEST_MACHINE_LIMIT)?;
         self.machine_cursor = next;
         if index >= self.by_machine.len() {
             self.by_machine.resize(index + 1, UNALLOCATED_GUEST_MACHINE);
         }
-        self.by_machine[index] = addr;
-        Some(addr)
+        self.by_machine[index] = address;
+        Some(address)
     }
 
     pub(crate) fn get_storage(&self, key: &ScalarStorageAddress) -> Option<u32> {
@@ -823,9 +823,9 @@ impl TerminalExecution<'_> {
             total = chunk;
             current_type = elem;
         }
-        let leaf_ty = structural_type.unwrap_or(current_type);
+        let leaf_type = structural_type.unwrap_or(current_type);
         let (leaf_scalar, _) = types
-            .scalar_array_leaf_shape(leaf_ty)
+            .scalar_array_leaf_shape(leaf_type)
             .ok_or_else(malformed)?;
         let (elem_bytes, _) = scalar_size_align(leaf_scalar, pointer_bytes);
         let elem_size = usize::try_from(elem_bytes)
@@ -1150,11 +1150,11 @@ impl TerminalExecution<'_> {
         bytes: &[u8],
     ) -> Result<(), TerminalInterpretError> {
         let req_end = req_offset.checked_add(bytes.len()).ok_or_else(malformed)?;
-        let decl = self.structural_types().get(&structural_type).cloned();
-        let Some(decl) = decl else {
+        let declaration = self.structural_types().get(&structural_type).cloned();
+        let Some(declaration) = declaration else {
             return Ok(());
         };
-        match &decl.shape {
+        match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => {
                 let (entry_size, _) = scalar_size_align(*scalar, pointer_bytes);
                 let entry_size = usize::try_from(entry_size).map_err(|_| malformed())?;
@@ -1442,7 +1442,7 @@ mod tests {
     #[test]
     fn write_structural_range_guards_host_lent_storage_and_invalidates_provenance() {
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-        let scalar_ty = StructuralTypeId::new(1).unwrap();
+        let scalar_type = StructuralTypeId::new(1).unwrap();
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
         module
@@ -1450,7 +1450,7 @@ mod tests {
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: scalar_ty,
+                id: scalar_type,
                 identity: Default::default(),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -1490,7 +1490,7 @@ mod tests {
             .insert(place.clone(), ())
             .unwrap();
         assert!(matches!(
-            execution.write_structural_range(&place, scalar_ty, 8, 0, 0, &42_u32.to_le_bytes()),
+            execution.write_structural_range(&place, scalar_type, 8, 0, 0, &42_u32.to_le_bytes()),
             Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
         ));
         assert_eq!(
@@ -1512,7 +1512,7 @@ mod tests {
             .insert(place.clone(), HostStructuralPayload::Opaque(9))
             .unwrap();
         execution
-            .write_structural_range(&place, scalar_ty, 8, 0, 0, &42_u32.to_le_bytes())
+            .write_structural_range(&place, scalar_type, 8, 0, 0, &42_u32.to_le_bytes())
             .unwrap();
         assert_eq!(
             execution
@@ -1737,11 +1737,11 @@ mod tests {
     #[test]
     fn read_structural_range_rejects_arithmetic_overflow() {
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-        let scalar_ty = StructuralTypeId::new(1).unwrap();
+        let scalar_type = StructuralTypeId::new(1).unwrap();
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
         module.types.structural_types.push(make_type_decl(
-            scalar_ty,
+            scalar_type,
             StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u32_ty)),
         ));
         let execution = TerminalExecution::start_with_program(
@@ -1758,11 +1758,11 @@ mod tests {
         };
         let mut out = [0u8; 4];
         assert!(matches!(
-            execution.read_structural_range(&place, scalar_ty, 8, 0, usize::MAX - 1, &mut out),
+            execution.read_structural_range(&place, scalar_type, 8, 0, usize::MAX - 1, &mut out),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
         assert!(matches!(
-            execution.read_structural_range(&place, scalar_ty, 8, usize::MAX - 1, 0, &mut out),
+            execution.read_structural_range(&place, scalar_type, 8, usize::MAX - 1, 0, &mut out),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
     }

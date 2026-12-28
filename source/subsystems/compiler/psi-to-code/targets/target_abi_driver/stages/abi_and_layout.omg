@@ -245,7 +245,7 @@ public machine plan_and_verify_boundary_layout(
             fail_boundary_layout_plan(refusal, ids.error)
         },
         false -> {
-            mutable hdr: |boundary_values|::BoundaryValueLayoutHeader = |boundary_values|::init_boundary_layout_header(native_target);
+            mutable header: |boundary_values|::BoundaryValueLayoutHeader = |boundary_values|::init_boundary_layout_header(native_target);
             mutable shapes: [|boundary_values|::BoundaryValueShape; 8];
             mutable fields: [|boundary_values|::BoundaryValueField; 8];
             mutable opaques: [|boundary_values|::BoundaryOpaqueOccurrence; 4];
@@ -270,7 +270,7 @@ public machine plan_and_verify_boundary_layout(
                 |boundary_values|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: true, byte_offset: 8u64 }
             ];
             let layout_result: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
-                @mutable hdr,
+                @mutable header,
                 @mutable shapes[..],
                 @mutable fields[..],
                 @mutable opaques[..],
@@ -283,8 +283,8 @@ public machine plan_and_verify_boundary_layout(
             match layout_result.error != |boundary_values|::BV_OK {
                 true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, layout_result.error),
                 false -> {
-                    let shape_count: u64 = hdr.shape_len;
-                    let field_count: u64 = hdr.field_len;
+                    let shape_count: u64 = header.shape_len;
+                    let field_count: u64 = header.field_len;
                     match shape_count == 0u64 || shape_count > shapes.length || field_count > fields.length {
                         true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 255u8),
                         false -> {
@@ -461,9 +461,9 @@ public machine verify_runtime_abi_contracts(
                     match !descriptor_match.some || descriptor_match.operation != |descriptor_io|::DESC_OP_WRITE {
                         true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH, query_profile),
                         false -> {
-                            let ref_layout: |scalar_reference|::ScalarReferenceLayout = |scalar_reference|::scalar_reference_layout_for_pointer_width(8u32);
+                            let reference_layout: |scalar_reference|::ScalarReferenceLayout = |scalar_reference|::scalar_reference_layout_for_pointer_width(8u32);
                             let opt_codec: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(scalar_desc);
-                            match !opt_codec.some || ref_layout.byte_size != 16u32 || ref_layout.alignment != 8u16 {
+                            match !opt_codec.some || reference_layout.byte_size != 16u32 || reference_layout.alignment != 8u16 {
                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_SCALAR_REF_INVALID, 1u8),
                                 false -> {
                                     let encoded_word: |scalar_reference|::OptU64 = |scalar_reference|::scalar_storage_codec_encode(opt_codec.value);
@@ -531,11 +531,11 @@ public machine verify_runtime_abi_contracts(
                                                                 decoded_storage.error
                                                             ),
                                                         false -> {
-                                                            let host_addr: |network_address|::HostInternetAddress = |network_address|::host_internet_address_make(
+                                                            let host_address: |network_address|::HostInternetAddress = |network_address|::host_internet_address_make(
                                                                 10u32,
                                                                 42u32
                                                             );
-                                                            let recovered_host: u32 = |network_address|::host_internet_address_host_number(host_addr);
+                                                            let recovered_host: u32 = |network_address|::host_internet_address_host_number(host_address);
                                                             match recovered_host != 42u32 {
                                                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_OWNER_INVALID, 2u8),
                                                                 false ->

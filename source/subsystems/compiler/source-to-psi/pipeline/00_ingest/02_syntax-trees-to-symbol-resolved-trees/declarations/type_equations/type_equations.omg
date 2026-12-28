@@ -7,15 +7,15 @@
 // - `type_structure_matching.omg`: structural type matching helpers.
 // - `type_equations_test.omg`: Psi + native verification suite.
 
-use application_planning.omg as ap;
-use solver_and_classification.omg as sc;
-use type_structure_matching.omg as tsm;
+use application_planning.omg;
+use solver_and_classification.omg;
+use type_structure_matching.omg;
 
 public machine type_equations_classify_application_name_need(
     mode: u32,
     app_kind: u32
-) -> |ap|::NameMaterializationPlan {
-    |ap|::classify_application_name_need(mode, app_kind)
+) -> |application_planning|::NameMaterializationPlan {
+    |application_planning|::classify_application_name_need(mode, app_kind)
 }
 
 public machine type_equations_classify_equality_fact(
@@ -24,14 +24,14 @@ public machine type_equations_classify_equality_fact(
     left_binder_or_type: u32,
     right_side: u32,
     right_binder_or_type: u32
-) -> |sc|::ClassifiedFact {
-    |sc|::classify_equality_fact(operation, left_side, left_binder_or_type, right_side, right_binder_or_type)
+) -> |solver_and_classification|::ClassifiedFact {
+    |solver_and_classification|::classify_equality_fact(operation, left_side, left_binder_or_type, right_side, right_binder_or_type)
 }
 
 public machine type_equations_distinct_constructors(
     actual: u32,
     pattern: u32,
-    types: @[|tsm|::TypeNode]
+    types: @[|type_structure_matching|::TypeNode]
 ) -> bool8 {
-    |tsm|::distinct_constructors(actual, pattern, types)
+    |type_structure_matching|::distinct_constructors(actual, pattern, types)
 }

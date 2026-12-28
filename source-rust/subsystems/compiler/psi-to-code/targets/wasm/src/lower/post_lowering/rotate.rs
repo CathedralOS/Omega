@@ -496,19 +496,19 @@ pub(in crate::wasm::lower) fn select_rotates(
 mod tests {
     use super::*;
 
-    fn function(body: Vec<Instruction>, ty: ValType) -> DefinedFunction {
+    fn function(body: Vec<Instruction>, value_type: ValType) -> DefinedFunction {
         DefinedFunction {
             type_idx: 0,
             name: None,
-            locals: vec![ty; 8],
+            locals: vec![value_type; 8],
             body,
         }
     }
 
-    fn signature(ty: ValType) -> FuncType {
+    fn signature(value_type: ValType) -> FuncType {
         FuncType {
-            params: vec![ty, ty],
-            results: vec![ty],
+            params: vec![value_type, value_type],
+            results: vec![value_type],
         }
     }
 

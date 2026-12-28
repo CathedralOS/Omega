@@ -238,16 +238,16 @@ public machine flush_reversed_block_fragments(
         source: @[RegisterFragmentPair],
         count: u64,
         destination: @mutable [RegisterFragmentPair],
-        dst_base: u64,
+        destination_base: u64,
         index: u64
     )
-        requires count <= source.length && dst_base <= destination.length && count <= destination.length - dst_base && index <= count
+        requires count <= source.length && destination_base <= destination.length && count <= destination.length - destination_base && index <= count
         terminates by count - index
     {
         match index < count {
             true -> {
-                destination[dst_base + index] = source[count - 1u64 - index];
-                copy_rev(source, count, destination, dst_base, index + 1u64)
+                destination[destination_base + index] = source[count - 1u64 - index];
+                copy_rev(source, count, destination, destination_base, index + 1u64)
             },
             false -> {}
         };

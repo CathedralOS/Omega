@@ -52,9 +52,9 @@ machine check_value(
 )
     crashes? Trap
 {
-    let id: u64 = alias as u64;
-    let instance: u32 = match id > 0 && id <= typed.sym_types.length {
-        true -> |types|::sym_types_get(typed, id - 1),
+    let alias_id: u64 = alias as u64;
+    let instance: u32 = match alias_id > 0 && alias_id <= typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, alias_id - 1),
         false -> |types|::TYPE_NONE
     };
     check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
@@ -507,9 +507,9 @@ machine symbol_type(
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let id: u64 = symbol as u64;
-    transition id > 0 && id <= typed.sym_types.length {
-        true -> |types|::sym_types_get(typed, id - 1),
+    let symbol_id: u64 = symbol as u64;
+    transition symbol_id > 0 && symbol_id <= typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, symbol_id - 1),
         false -> |types|::TYPE_NONE
     }
 }
@@ -547,9 +547,9 @@ machine check_targets(
 )
     crashes? Trap
 {
-    let id: u64 = alias as u64;
-    check(id > 0 && id <= typed.provider_alias_targets.length && |types|::provider_alias_targets_get(typed, id - 1) == template);
-    check(id > 0 && id <= typed.direct_provider_targets.length && |types|::direct_provider_targets_get(typed, id - 1) == direct);
+    let alias_id: u64 = alias as u64;
+    check(alias_id > 0 && alias_id <= typed.provider_alias_targets.length && |types|::provider_alias_targets_get(typed, alias_id - 1) == template);
+    check(alias_id > 0 && alias_id <= typed.direct_provider_targets.length && |types|::direct_provider_targets_get(typed, alias_id - 1) == direct);
 }
 
 machine check_instance(

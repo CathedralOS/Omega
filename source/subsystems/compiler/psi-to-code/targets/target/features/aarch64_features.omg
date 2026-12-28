@@ -3,8 +3,8 @@
 // capabilities from the build host.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/aarch64_features.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use target_profile.omg as tp;
+use {wire}/hashes/digest_encoder.omg;
+use target_profile.omg;
 
 public const AARCH64_FEAT_NEON: u8 = 1u8;
 public const AARCH64_FEAT_DOT_PROD: u8 = 2u8;
@@ -106,7 +106,7 @@ public machine aarch64_feature_from_source_case(
         let outcome: u8 = match feature_index < AARCH64_FEATURE_COUNT {
             true -> {
                 let feature_tag: u8 = AARCH64_ALL_FEATURES[feature_index];
-                match |tp|::bytes_eq(target_name, aarch64_feature_source_case(feature_tag)) {
+                match |target_profile|::bytes_eq(target_name, aarch64_feature_source_case(feature_tag)) {
                     true -> feature_tag,
                     false -> scan_features(target_name, feature_index + 1u64)
                 }
@@ -263,18 +263,18 @@ public machine aarch64_set_count(
 }
 
 machine aarch64_requirement_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     profile: u8,
     features: Aarch64FeatureSet
 ) -> [u8; 32] {
-    |dde|::dde_init(enc, "omega.aarch64-feature-requirement.v1");
-    |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
-    |dde|::dde_u64(enc, aarch64_set_count(features));
+    |digest_encoder|::dde_init(enc, "omega.aarch64-feature-requirement.v1");
+    |digest_encoder|::dde_bytes(enc, |target_profile|::profile_identity(profile));
+    |digest_encoder|::dde_u64(enc, aarch64_set_count(features));
     feed_features(enc, features, 0u64);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_finish(enc)
 
     machine feed_features(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         features: Aarch64FeatureSet,
         feature_index: u64
     )
@@ -284,20 +284,20 @@ machine aarch64_requirement_identity(
         match feature_index < 5u64 {
             true -> {
                 let tag: u8 = AARCH64_ALL_FEATURES[feature_index];
-                maybe_feed(enc, features, tag);
-                feed_features(enc, features, feature_index + 1u64)
+                maybe_feed(digest_encoder, features, tag);
+                feed_features(digest_encoder, features, feature_index + 1u64)
             },
             false -> {}
         };
     }
 
     machine maybe_feed(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         features: Aarch64FeatureSet,
         tag: u8
     ) {
         match aarch64_set_contains(features, tag) {
-            true -> |dde|::dde_byte(enc, tag),
+            true -> |digest_encoder|::dde_byte(digest_encoder, tag),
             false -> {}
         };
     }
@@ -306,11 +306,12 @@ machine aarch64_requirement_identity(
 machine profile_is_aarch64(
     profile: u8
 ) -> bool8 {
-    profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || |tp|::profile_is_ios(profile) || profile == |tp|::PROFILE_WINDOWS_ARM64
+    profile == |target_profile|::PROFILE_LINUX_ARM64 || profile == |target_profile|::PROFILE_MACOS_ARM64 || |target_profile|::profile_is_ios(profile)
+        || profile == |target_profile|::PROFILE_WINDOWS_ARM64
 }
 
 public machine aarch64_requirement_for_profile(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     profile: u8,
     features: Aarch64FeatureSet
 ) -> Aarch64FeatureRequirement {
@@ -336,7 +337,7 @@ public machine aarch64_requirement_for_profile(
 }
 
 public machine aarch64_requirement_has_canonical_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     req: @Aarch64FeatureRequirement
 ) -> bool8 {
     let outcome: bool8 = match req.valid && profile_is_aarch64(req.profile) {

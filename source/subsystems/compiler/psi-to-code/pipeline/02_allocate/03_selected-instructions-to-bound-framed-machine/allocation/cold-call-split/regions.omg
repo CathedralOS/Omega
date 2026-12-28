@@ -108,16 +108,16 @@ public machine region_dom_contains(
     dominator: u64,
     block: u64
 ) -> bool8 {
-    let word_idx: u64 = dominator >> 6u64;
-    let bit_idx: u64 = dominator & 63u64;
-    let outcome: bool8 = match dom_stride == 0u64 || word_idx >= dom_stride {
+    let word_index: u64 = dominator >> 6u64;
+    let bit_index: u64 = dominator & 63u64;
+    let outcome: bool8 = match dom_stride == 0u64 || word_index >= dom_stride {
         true -> false,
         false -> {
             let row_base: u64 = block *% dom_stride;
-            let slot: u64 = row_base +% word_idx;
+            let slot: u64 = row_base +% word_index;
             match (row_base / dom_stride) == block && slot >= row_base && slot < dom_words.length {
                 false -> false,
-                true -> (dom_words[slot] & (1u64 << bit_idx)) != 0u64
+                true -> (dom_words[slot] & (1u64 << bit_index)) != 0u64
             }
         }
     };
@@ -154,29 +154,29 @@ public machine include_region_header(
     machine link_nested_header(
         blk: u64,
         hdr: u64,
-        prev_hdr: u64,
+        previous_header: u64,
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         doms: @[u64],
         stride: u64
     ) -> bool8 {
-        let outcome: bool8 = match blk >= enc.length || hdr >= out_arr.length || prev_hdr >= out_arr.length {
+        let outcome: bool8 = match blk >= enc.length || hdr >= output_arr.length || previous_header >= output_arr.length {
             true -> false,
             false -> {
-                let prev_doms_hdr: bool8 = region_dom_contains(doms, stride, prev_hdr, hdr);
-                let inner: u64 = match prev_doms_hdr {
+                let previous_doms_header: bool8 = region_dom_contains(doms, stride, previous_header, hdr);
+                let inner: u64 = match previous_doms_header {
                     true -> hdr,
-                    false -> prev_hdr
+                    false -> previous_header
                 };
-                let parent: u64 = match prev_doms_hdr {
-                    true -> prev_hdr,
+                let parent: u64 = match previous_doms_header {
+                    true -> previous_header,
                     false -> hdr
                 };
-                let known: u64 = out_arr[inner];
+                let known: u64 = output_arr[inner];
                 match known != REGION_NONE && known != parent {
                     true -> false,
                     false -> {
-                        out_arr[inner] = parent;
+                        output_arr[inner] = parent;
                         enc[blk] = inner;
                         true
                     }
@@ -215,14 +215,14 @@ public machine build_region_forest(
     out_owner: @mutable [u64],
     out_regions: @mutable [RegionEntry]
 ) -> RegionBuildResult {
-    let fail_res: RegionBuildResult = RegionBuildResult { ok: false, region_count: 0u64, order_count: 0u64 };
+    let failure_result: RegionBuildResult = RegionBuildResult { ok: false, region_count: 0u64, order_count: 0u64 };
     let sizes_ok: bool8 = block_count > 0u64 && entry_block < block_count && dom_stride > 0u64 && block_count <= block_is_jump.length && block_count <= peaks.length
         && block_count <= pending.length && block_count <= incoming.length && block_count <= dag_pred_count.length && block_count < dag_pred_offsets.length
         && block_count <= dag_pred_cursors.length && edges.length <= dag_pred_sources.length && block_count <= headers.length && block_count <= enclosing.length
         && block_count <= outer.length && block_count <= boundary.length && block_count <= ready_stack.length && block_count <= region_index_by_block.length
         && block_count <= out_order.length && block_count <= out_owner.length && block_count <= out_regions.length;
     transition sizes_ok {
-        false -> fail_res,
+        false -> failure_result,
         true ->
             run_forest_build(
                 block_count,
@@ -252,7 +252,7 @@ public machine build_region_forest(
     }
 
     machine run_forest_build(
-        cnt: u64,
+        count: u64,
         entry_blk: u64,
         edge_list: @[RegionCfgEdge],
         is_jump: @[bool8],
@@ -262,74 +262,83 @@ public machine build_region_forest(
         cap: u64,
         pend: @mutable [u64],
         inc: @mutable [u64],
-        pred_cnt: @mutable [u64],
-        pred_off: @mutable [u64],
-        pred_cur: @mutable [u64],
-        pred_src: @mutable [u64],
+        pred_count: @mutable [u64],
+        pred_offset: @mutable [u64],
+        pred_current: @mutable [u64],
+        pred_source: @mutable [u64],
         hdrs: @mutable [bool8],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         bnd: @mutable [RegionBoundary],
         ready: @mutable [u64],
-        reg_idx: @mutable [u64],
+        register_index: @mutable [u64],
         order: @mutable [u64],
         owner: @mutable [u64],
         regions: @mutable [RegionEntry]
     ) -> RegionBuildResult
-        requires cnt > 0u64
-            && entry_blk < cnt
-            && cnt <= peak_arr.length
-            && cnt <= is_jump.length
-            && cnt <= pend.length
-            && cnt <= inc.length
-            && cnt <= pred_cnt.length
-            && cnt < pred_off.length
-            && cnt <= pred_cur.length
-            && edge_list.length <= pred_src.length
-            && cnt <= hdrs.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && cnt <= bnd.length
-            && cnt <= ready.length
-            && cnt <= reg_idx.length
-            && cnt <= order.length
-            && cnt <= owner.length
-            && cnt <= regions.length
+        requires count > 0u64
+            && entry_blk < count
+            && count <= peak_arr.length
+            && count <= is_jump.length
+            && count <= pend.length
+            && count <= inc.length
+            && count <= pred_count.length
+            && count < pred_offset.length
+            && count <= pred_current.length
+            && edge_list.length <= pred_source.length
+            && count <= hdrs.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && count <= bnd.length
+            && count <= ready.length
+            && count <= register_index.length
+            && count <= order.length
+            && count <= owner.length
+            && count <= regions.length
     {
         let bad: RegionBuildResult = RegionBuildResult { ok: false, region_count: 0u64, order_count: 0u64 };
-        init_blocks(cnt, peak_arr, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, reg_idx, owner, 0u64);
-        let pass1_ok: bool8 = classify_edges(cnt, edge_list, doms, stride, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, 0u64);
+        init_blocks(count, peak_arr, pend, inc, pred_count, hdrs, enc, output_arr, bnd, register_index, owner, 0u64);
+        let pass1_ok: bool8 = classify_edges(count, edge_list, doms, stride, pend, inc, pred_count, hdrs, enc, output_arr, bnd, 0u64);
         let outcome: RegionBuildResult = match pass1_ok {
             false -> bad,
             true -> {
-                let total_preds: u64 = build_pred_offsets(cnt, pred_cnt, pred_off, pred_cur, 0u64, 0u64);
-                let fill_ok: bool8 = total_preds <= pred_src.length && fill_dag_preds(cnt, edge_list, doms, stride, pred_off, pred_cur, pred_src, 0u64);
+                let total_preds: u64 = build_pred_offsets(count, pred_count, pred_offset, pred_current, 0u64, 0u64);
+                let fill_ok: bool8 = total_preds <= pred_source.length && fill_dag_preds(
+                    count,
+                    edge_list,
+                    doms,
+                    stride,
+                    pred_offset,
+                    pred_current,
+                    pred_source,
+                    0u64
+                );
                 match fill_ok {
                     false -> bad,
                     true -> {
-                        let ready_len: u64 = seed_ready(cnt, pend, ready, 0u64, 0u64);
-                        match ready_len <= cnt {
+                        let ready_length: u64 = seed_ready(count, pend, ready, 0u64, 0u64);
+                        match ready_length <= count {
                             false -> bad,
                             true ->
                                 finish_forest_fold(
-                                    cnt,
+                                    count,
                                     entry_blk,
                                     is_jump,
                                     doms,
                                     stride,
                                     cap,
-                                    ready_len,
+                                    ready_length,
                                     pend,
                                     inc,
-                                    pred_cnt,
-                                    pred_off,
-                                    pred_src,
+                                    pred_count,
+                                    pred_offset,
+                                    pred_source,
                                     hdrs,
                                     enc,
-                                    out_arr,
+                                    output_arr,
                                     bnd,
                                     ready,
-                                    reg_idx,
+                                    register_index,
                                     order,
                                     owner,
                                     regions
@@ -343,66 +352,66 @@ public machine build_region_forest(
     }
 
     machine finish_forest_fold(
-        cnt: u64,
+        count: u64,
         entry_blk: u64,
         is_jump: @[bool8],
         doms: @[u64],
         stride: u64,
         cap: u64,
-        ready_len: u64,
+        ready_length: u64,
         pend: @mutable [u64],
         inc: @[u64],
-        pred_cnt: @[u64],
-        pred_off: @[u64],
-        pred_src: @[u64],
+        pred_count: @[u64],
+        pred_offset: @[u64],
+        pred_source: @[u64],
         hdrs: @[bool8],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         bnd: @mutable [RegionBoundary],
         ready: @mutable [u64],
-        reg_idx: @mutable [u64],
+        register_index: @mutable [u64],
         order: @mutable [u64],
         owner: @mutable [u64],
         regions: @mutable [RegionEntry]
     ) -> RegionBuildResult
-        requires cnt > 0u64
-            && entry_blk < cnt
-            && ready_len <= cnt
-            && cnt <= is_jump.length
-            && cnt <= pend.length
-            && cnt <= inc.length
-            && cnt <= pred_cnt.length
-            && cnt < pred_off.length
-            && cnt <= hdrs.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && cnt <= bnd.length
-            && cnt <= ready.length
-            && cnt <= reg_idx.length
-            && cnt <= order.length
-            && cnt <= owner.length
-            && cnt <= regions.length
+        requires count > 0u64
+            && entry_blk < count
+            && ready_length <= count
+            && count <= is_jump.length
+            && count <= pend.length
+            && count <= inc.length
+            && count <= pred_count.length
+            && count < pred_offset.length
+            && count <= hdrs.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && count <= bnd.length
+            && count <= ready.length
+            && count <= register_index.length
+            && count <= order.length
+            && count <= owner.length
+            && count <= regions.length
     {
         let bad: RegionBuildResult = RegionBuildResult { ok: false, region_count: 0u64, order_count: 0u64 };
-        let order_len: u64 = topo_walk(cnt, ready_len, ready, order, pred_off, pred_src, pend, enc, out_arr, doms, stride, 0u64);
-        let outcome: RegionBuildResult = match order_len != cnt {
+        let order_length: u64 = topo_walk(count, ready_length, ready, order, pred_offset, pred_source, pend, enc, output_arr, doms, stride, 0u64);
+        let outcome: RegionBuildResult = match order_length != count {
             true -> bad,
             false -> {
-                let reg_count: u64 = assign_region_indices(cnt, order, hdrs, reg_idx, regions, 0u64, 0u64);
-                match reg_count <= regions.length {
+                let register_count: u64 = assign_region_indices(count, order, hdrs, register_index, regions, 0u64, 0u64);
+                match register_count <= regions.length {
                     false -> bad,
                     true -> {
                         let fold_ok: bool8 = fold_regions(
-                            cnt,
+                            count,
                             entry_blk,
                             order,
                             enc,
-                            reg_idx,
+                            register_index,
                             owner,
                             bnd,
                             regions,
-                            reg_count,
-                            pred_cnt,
+                            register_count,
+                            pred_count,
                             inc,
                             is_jump,
                             doms,
@@ -411,7 +420,11 @@ public machine build_region_forest(
                             0u64
                         );
                         match fold_ok {
-                            true -> RegionBuildResult { ok: true, region_count: reg_count, order_count: order_len },
+                            true -> RegionBuildResult {
+                                    ok: true,
+                                    region_count: register_count,
+                                    order_count: order_length
+                                },
                             false -> bad
                         }
                     }
@@ -422,75 +435,75 @@ public machine build_region_forest(
     }
 
     machine init_blocks(
-        cnt: u64,
+        count: u64,
         peak_arr: @[u64],
         pend: @mutable [u64],
         inc: @mutable [u64],
-        pred_cnt: @mutable [u64],
+        pred_count: @mutable [u64],
         hdrs: @mutable [bool8],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         bnd: @mutable [RegionBoundary],
-        reg_idx: @mutable [u64],
+        register_index: @mutable [u64],
         owner: @mutable [u64],
         index: u64
     )
-        requires cnt <= peak_arr.length
-            && cnt <= pend.length
-            && cnt <= inc.length
-            && cnt <= pred_cnt.length
-            && cnt <= hdrs.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && cnt <= bnd.length
-            && cnt <= reg_idx.length
-            && cnt <= owner.length
-            && index <= cnt
-        terminates by cnt - index
+        requires count <= peak_arr.length
+            && count <= pend.length
+            && count <= inc.length
+            && count <= pred_count.length
+            && count <= hdrs.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && count <= bnd.length
+            && count <= register_index.length
+            && count <= owner.length
+            && index <= count
+        terminates by count - index
     {
-        match index < cnt {
+        match index < count {
             false -> {},
             true -> {
                 pend[index] = 0u64;
                 inc[index] = 0u64;
-                pred_cnt[index] = 0u64;
+                pred_count[index] = 0u64;
                 hdrs[index] = false;
                 enc[index] = REGION_NONE;
-                out_arr[index] = REGION_NONE;
+                output_arr[index] = REGION_NONE;
                 bnd[index] = RegionBoundary {
                     incoming: 0u64,
                     outgoing: 0u64,
                     targets: 0u64,
                     peak: peak_arr[index]
                 };
-                reg_idx[index] = REGION_NONE;
+                register_index[index] = REGION_NONE;
                 owner[index] = REGION_NONE;
-                init_blocks(cnt, peak_arr, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, reg_idx, owner, index + 1u64)
+                init_blocks(count, peak_arr, pend, inc, pred_count, hdrs, enc, output_arr, bnd, register_index, owner, index + 1u64)
             }
         };
     }
 
     machine classify_edges(
-        cnt: u64,
+        count: u64,
         edge_list: @[RegionCfgEdge],
         doms: @[u64],
         stride: u64,
         pend: @mutable [u64],
         inc: @mutable [u64],
-        pred_cnt: @mutable [u64],
+        pred_count: @mutable [u64],
         hdrs: @mutable [bool8],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         bnd: @mutable [RegionBoundary],
         index: u64
     ) -> bool8
-        requires cnt <= pend.length
-            && cnt <= inc.length
-            && cnt <= pred_cnt.length
-            && cnt <= hdrs.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && cnt <= bnd.length
+        requires count <= pend.length
+            && count <= inc.length
+            && count <= pred_count.length
+            && count <= hdrs.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && count <= bnd.length
             && index <= edge_list.length
         terminates by edge_list.length - index
     {
@@ -498,14 +511,14 @@ public machine build_region_forest(
             false -> true,
             true -> {
                 let edge: RegionCfgEdge = edge_list[index];
-                let src: u64 = edge.source;
-                let dst: u64 = edge.target;
-                match src >= cnt || dst >= cnt {
+                let source: u64 = edge.source;
+                let destination: u64 = edge.target;
+                match source >= count || destination >= count {
                     true -> false,
                     false -> {
-                        let edge_ok: bool8 = record_one_edge(src, dst, doms, stride, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd);
+                        let edge_ok: bool8 = record_one_edge(source, destination, doms, stride, pend, inc, pred_count, hdrs, enc, output_arr, bnd);
                         match edge_ok {
-                            true -> classify_edges(cnt, edge_list, doms, stride, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, index + 1u64),
+                            true -> classify_edges(count, edge_list, doms, stride, pend, inc, pred_count, hdrs, enc, output_arr, bnd, index + 1u64),
                             false -> false
                         }
                     }
@@ -516,42 +529,47 @@ public machine build_region_forest(
     }
 
     machine record_one_edge(
-        src: u64,
-        dst: u64,
+        source: u64,
+        destination: u64,
         doms: @[u64],
         stride: u64,
         pend: @mutable [u64],
         inc: @mutable [u64],
-        pred_cnt: @mutable [u64],
+        pred_count: @mutable [u64],
         hdrs: @mutable [bool8],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         bnd: @mutable [RegionBoundary]
     ) -> bool8
-        requires src < pend.length && dst < inc.length && dst < pred_cnt.length && dst < hdrs.length && src < bnd.length && dst < bnd.length
+        requires source < pend.length
+            && destination < inc.length
+            && destination < pred_count.length
+            && destination < hdrs.length
+            && source < bnd.length
+            && destination < bnd.length
     {
-        let cur_inc: u64 = inc[dst];
-        let src_out: u64 = bnd[src].outgoing;
-        let dst_in: u64 = bnd[dst].incoming;
-        let src_pend: u64 = pend[src];
-        let dst_pcnt: u64 = pred_cnt[dst];
+        let current_inc: u64 = inc[destination];
+        let source_output: u64 = bnd[source].outgoing;
+        let destination_in: u64 = bnd[destination].incoming;
+        let source_pend: u64 = pend[source];
+        let destination_pcnt: u64 = pred_count[destination];
         let max_u64: u64 = 18446744073709551615u64;
-        let outcome: bool8 = match cur_inc == max_u64 || src_out == max_u64 || dst_in == max_u64 || src_pend == max_u64 || dst_pcnt == max_u64 {
+        let outcome: bool8 = match current_inc == max_u64 || source_output == max_u64 || destination_in == max_u64 || source_pend == max_u64 || destination_pcnt == max_u64 {
             true -> false,
             false -> {
-                inc[dst] = cur_inc + 1u64;
-                bnd[src].outgoing = src_out + 1u64;
-                bnd[src].targets = bnd[src].targets ^ dst;
-                bnd[dst].incoming = dst_in + 1u64;
-                bnd[dst].targets = bnd[dst].targets ^ dst;
-                match region_dom_contains(doms, stride, dst, src) {
+                inc[destination] = current_inc + 1u64;
+                bnd[source].outgoing = source_output + 1u64;
+                bnd[source].targets = bnd[source].targets ^ destination;
+                bnd[destination].incoming = destination_in + 1u64;
+                bnd[destination].targets = bnd[destination].targets ^ destination;
+                match region_dom_contains(doms, stride, destination, source) {
                     true -> {
-                        hdrs[dst] = true;
-                        include_region_header(src, dst, enc, out_arr, doms, stride)
+                        hdrs[destination] = true;
+                        include_region_header(source, destination, enc, output_arr, doms, stride)
                     },
                     false -> {
-                        pend[src] = src_pend + 1u64;
-                        pred_cnt[dst] = dst_pcnt + 1u64;
+                        pend[source] = source_pend + 1u64;
+                        pred_count[destination] = destination_pcnt + 1u64;
                         true
                     }
                 }
@@ -561,28 +579,28 @@ public machine build_region_forest(
     }
 
     machine build_pred_offsets(
-        cnt: u64,
-        pred_cnt: @[u64],
-        pred_off: @mutable [u64],
-        pred_cur: @mutable [u64],
+        count: u64,
+        pred_count: @[u64],
+        pred_offset: @mutable [u64],
+        pred_current: @mutable [u64],
         index: u64,
         running: u64
     ) -> u64
-        requires cnt <= pred_cnt.length && cnt < pred_off.length && cnt <= pred_cur.length && index <= cnt
-        terminates by cnt - index
+        requires count <= pred_count.length && count < pred_offset.length && count <= pred_current.length && index <= count
+        terminates by count - index
     {
-        let outcome: u64 = match index < cnt {
+        let outcome: u64 = match index < count {
             false -> {
-                pred_off[cnt] = running;
+                pred_offset[count] = running;
                 running
             },
             true -> {
-                pred_off[index] = running;
-                pred_cur[index] = running;
-                let count_here: u64 = pred_cnt[index];
+                pred_offset[index] = running;
+                pred_current[index] = running;
+                let count_here: u64 = pred_count[index];
                 let next_running: u64 = running +% count_here;
                 match next_running >= running {
-                    true -> build_pred_offsets(cnt, pred_cnt, pred_off, pred_cur, index + 1u64, next_running),
+                    true -> build_pred_offsets(count, pred_count, pred_offset, pred_current, index + 1u64, next_running),
                     false -> 18446744073709551615u64
                 }
             }
@@ -591,38 +609,38 @@ public machine build_region_forest(
     }
 
     machine fill_dag_preds(
-        cnt: u64,
+        count: u64,
         edge_list: @[RegionCfgEdge],
         doms: @[u64],
         stride: u64,
-        pred_off: @[u64],
-        pred_cur: @mutable [u64],
-        pred_src: @mutable [u64],
+        pred_offset: @[u64],
+        pred_current: @mutable [u64],
+        pred_source: @mutable [u64],
         index: u64
     ) -> bool8
-        requires cnt < pred_off.length && cnt <= pred_cur.length && index <= edge_list.length
+        requires count < pred_offset.length && count <= pred_current.length && index <= edge_list.length
         terminates by edge_list.length - index
     {
         let outcome: bool8 = match index < edge_list.length {
             false -> true,
             true -> {
                 let edge: RegionCfgEdge = edge_list[index];
-                let src: u64 = edge.source;
-                let dst: u64 = edge.target;
-                match src >= cnt || dst >= cnt {
+                let source: u64 = edge.source;
+                let destination: u64 = edge.target;
+                match source >= count || destination >= count {
                     true -> false,
                     false -> {
-                        let is_backedge: bool8 = region_dom_contains(doms, stride, dst, src);
+                        let is_backedge: bool8 = region_dom_contains(doms, stride, destination, source);
                         match is_backedge {
-                            true -> fill_dag_preds(cnt, edge_list, doms, stride, pred_off, pred_cur, pred_src, index + 1u64),
+                            true -> fill_dag_preds(count, edge_list, doms, stride, pred_offset, pred_current, pred_source, index + 1u64),
                             false -> {
-                                let write_pos: u64 = pred_cur[dst];
-                                match write_pos < pred_off[dst + 1u64] && write_pos < pred_src.length {
+                                let write_position: u64 = pred_current[destination];
+                                match write_position < pred_offset[destination + 1u64] && write_position < pred_source.length {
                                     false -> false,
                                     true -> {
-                                        pred_src[write_pos] = src;
-                                        pred_cur[dst] = write_pos + 1u64;
-                                        fill_dag_preds(cnt, edge_list, doms, stride, pred_off, pred_cur, pred_src, index + 1u64)
+                                        pred_source[write_position] = source;
+                                        pred_current[destination] = write_position + 1u64;
+                                        fill_dag_preds(count, edge_list, doms, stride, pred_offset, pred_current, pred_source, index + 1u64)
                                     }
                                 }
                             }
@@ -635,24 +653,24 @@ public machine build_region_forest(
     }
 
     machine seed_ready(
-        cnt: u64,
+        count: u64,
         pend: @[u64],
         ready: @mutable [u64],
         index: u64,
-        ready_len: u64
+        ready_length: u64
     ) -> u64
-        requires cnt <= pend.length && cnt <= ready.length && index <= cnt && ready_len <= index
-        terminates by cnt - index
+        requires count <= pend.length && count <= ready.length && index <= count && ready_length <= index
+        terminates by count - index
     {
-        let outcome: u64 = match index < cnt {
-            false -> ready_len,
+        let outcome: u64 = match index < count {
+            false -> ready_length,
             true -> {
                 match pend[index] == 0u64 {
                     true -> {
-                        ready[ready_len] = index;
-                        seed_ready(cnt, pend, ready, index + 1u64, ready_len + 1u64)
+                        ready[ready_length] = index;
+                        seed_ready(count, pend, ready, index + 1u64, ready_length + 1u64)
                     },
-                    false -> seed_ready(cnt, pend, ready, index + 1u64, ready_len)
+                    false -> seed_ready(count, pend, ready, index + 1u64, ready_length)
                 }
             }
         };
@@ -660,69 +678,82 @@ public machine build_region_forest(
     }
 
     machine topo_walk(
-        cnt: u64,
-        ready_len: u64,
+        count: u64,
+        ready_length: u64,
         ready: @mutable [u64],
         order: @mutable [u64],
-        pred_off: @[u64],
-        pred_src: @[u64],
+        pred_offset: @[u64],
+        pred_source: @[u64],
         pend: @mutable [u64],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         doms: @[u64],
         stride: u64,
-        order_len: u64
+        order_length: u64
     ) -> u64
-        requires cnt <= ready.length
-            && cnt <= order.length
-            && cnt < pred_off.length
-            && cnt <= pend.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && ready_len <= cnt
-            && order_len <= cnt
-        terminates by cnt - order_len
+        requires count <= ready.length
+            && count <= order.length
+            && count < pred_offset.length
+            && count <= pend.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && ready_length <= count
+            && order_length <= count
+        terminates by count - order_length
     {
-        let outcome: u64 = match ready_len == 0u64 || order_len == cnt {
-            true -> order_len,
+        let outcome: u64 = match ready_length == 0u64 || order_length == count {
+            true -> order_length,
             false -> {
-                let top_idx: u64 = ready_len - 1u64;
-                let block: u64 = ready[top_idx];
-                order[order_len] = block;
-                match block >= cnt {
-                    true -> order_len,
+                let top_index: u64 = ready_length - 1u64;
+                let block: u64 = ready[top_index];
+                order[order_length] = block;
+                match block >= count {
+                    true -> order_length,
                     false -> {
-                        let parent_hdr: u64 = out_arr[block];
-                        let parent_ok: bool8 = match parent_hdr != REGION_NONE {
-                            true -> include_region_header(block, parent_hdr, enc, out_arr, doms, stride),
+                        let parent_header: u64 = output_arr[block];
+                        let parent_ok: bool8 = match parent_header != REGION_NONE {
+                            true -> include_region_header(block, parent_header, enc, output_arr, doms, stride),
                             false -> true
                         };
                         match !parent_ok {
-                            true -> order_len,
+                            true -> order_length,
                             false -> {
-                                let p_start: u64 = pred_off[block];
-                                let p_end: u64 = pred_off[block + 1u64];
-                                match p_start <= p_end && p_end <= pred_src.length {
-                                    false -> order_len,
+                                let p_start: u64 = pred_offset[block];
+                                let p_end: u64 = pred_offset[block + 1u64];
+                                match p_start <= p_end && p_end <= pred_source.length {
+                                    false -> order_length,
                                     true -> {
                                         let next_ready: u64 = relax_preds(
-                                            cnt,
+                                            count,
                                             block,
                                             p_start,
                                             p_end,
-                                            pred_src,
+                                            pred_source,
                                             pend,
                                             enc,
-                                            out_arr,
+                                            output_arr,
                                             doms,
                                             stride,
                                             ready,
-                                            top_idx
+                                            top_index
                                         );
-                                        match next_ready <= cnt {
-                                            false -> order_len,
+                                        match next_ready <= count {
+                                            false -> order_length,
                                             true ->
-                                                topo_walk(cnt, next_ready, ready, order, pred_off, pred_src, pend, enc, out_arr, doms, stride, order_len + 1u64)
+                                                topo_walk(
+                                                    count,
+                                                    next_ready,
+                                                    ready,
+                                                    order,
+                                                    pred_offset,
+                                                    pred_source,
+                                                    pend,
+                                                    enc,
+                                                    output_arr,
+                                                    doms,
+                                                    stride,
+                                                    order_length + 1u64
+                                                )
                                         }
                                     }
                                 }
@@ -736,56 +767,70 @@ public machine build_region_forest(
     }
 
     machine relax_preds(
-        cnt: u64,
+        count: u64,
         block: u64,
         scan: u64,
-        end_idx: u64,
-        pred_src: @[u64],
+        end_index: u64,
+        pred_source: @[u64],
         pend: @mutable [u64],
         enc: @mutable [u64],
-        out_arr: @mutable [u64],
+        output_arr: @mutable [u64],
         doms: @[u64],
         stride: u64,
         ready: @mutable [u64],
-        ready_len: u64
+        ready_length: u64
     ) -> u64
-        requires cnt <= pend.length
-            && cnt <= enc.length
-            && cnt <= out_arr.length
-            && cnt <= ready.length
-            && block < cnt
-            && scan <= end_idx
-            && end_idx <= pred_src.length
-        terminates by end_idx - scan
+        requires count <= pend.length
+            && count <= enc.length
+            && count <= output_arr.length
+            && count <= ready.length
+            && block < count
+            && scan <= end_index
+            && end_index <= pred_source.length
+        terminates by end_index - scan
     {
-        let outcome: u64 = match scan < end_idx {
-            false -> ready_len,
+        let outcome: u64 = match scan < end_index {
+            false -> ready_length,
             true -> {
-                let src: u64 = pred_src[scan];
-                match src >= cnt {
+                let source: u64 = pred_source[scan];
+                match source >= count {
                     true -> REGION_NONE,
                     false -> {
-                        let pval: u64 = pend[src];
+                        let pval: u64 = pend[source];
                         match pval == 0u64 {
                             true -> REGION_NONE,
                             false -> {
                                 let hdr: u64 = enc[block];
-                                let hdr_ok: bool8 = match hdr != REGION_NONE {
-                                    true -> include_region_header(src, hdr, enc, out_arr, doms, stride),
+                                let header_ok: bool8 = match hdr != REGION_NONE {
+                                    true -> include_region_header(source, hdr, enc, output_arr, doms, stride),
                                     false -> true
                                 };
                                 let next_pval: u64 = pval - 1u64;
-                                pend[src] = next_pval;
-                                let pushed_len: u64 = match next_pval == 0u64 && ready_len < cnt {
+                                pend[source] = next_pval;
+                                let pushed_length: u64 = match next_pval == 0u64 && ready_length < count {
                                     true -> {
-                                        ready[ready_len] = src;
-                                        ready_len + 1u64
+                                        ready[ready_length] = source;
+                                        ready_length + 1u64
                                     },
-                                    false -> ready_len
+                                    false -> ready_length
                                 };
-                                match !hdr_ok || (next_pval == 0u64 && pushed_len == ready_len) {
+                                match !header_ok || (next_pval == 0u64 && pushed_length == ready_length) {
                                     true -> REGION_NONE,
-                                    false -> relax_preds(cnt, block, scan + 1u64, end_idx, pred_src, pend, enc, out_arr, doms, stride, ready, pushed_len)
+                                    false ->
+                                        relax_preds(
+                                            count,
+                                            block,
+                                            scan + 1u64,
+                                            end_index,
+                                            pred_source,
+                                            pend,
+                                            enc,
+                                            output_arr,
+                                            doms,
+                                            stride,
+                                            ready,
+                                            pushed_length
+                                        )
                                 }
                             }
                         }
@@ -797,25 +842,30 @@ public machine build_region_forest(
     }
 
     machine assign_region_indices(
-        cnt: u64,
+        count: u64,
         order: @[u64],
         hdrs: @[bool8],
-        reg_idx: @mutable [u64],
+        register_index: @mutable [u64],
         regions: @mutable [RegionEntry],
         index: u64,
-        reg_count: u64
+        register_count: u64
     ) -> u64
-        requires cnt <= order.length && cnt <= hdrs.length && cnt <= reg_idx.length && cnt <= regions.length && index <= cnt && reg_count <= index
-        terminates by cnt - index
+        requires count <= order.length
+            && count <= hdrs.length
+            && count <= register_index.length
+            && count <= regions.length
+            && index <= count
+            && register_count <= index
+        terminates by count - index
     {
-        let outcome: u64 = match index < cnt {
-            false -> reg_count,
+        let outcome: u64 = match index < count {
+            false -> register_count,
             true -> {
                 let block: u64 = order[index];
-                match block < cnt && hdrs[block] {
+                match block < count && hdrs[block] {
                     true -> {
-                        reg_idx[block] = reg_count;
-                        regions[reg_count] = RegionEntry {
+                        register_index[block] = register_count;
+                        regions[register_count] = RegionEntry {
                             header: block,
                             parent: REGION_NONE,
                             entry_gate: 0u64,
@@ -823,9 +873,9 @@ public machine build_region_forest(
                             excess: 0u64,
                             has_gates: false
                         };
-                        assign_region_indices(cnt, order, hdrs, reg_idx, regions, index + 1u64, reg_count + 1u64)
+                        assign_region_indices(count, order, hdrs, register_index, regions, index + 1u64, register_count + 1u64)
                     },
-                    false -> assign_region_indices(cnt, order, hdrs, reg_idx, regions, index + 1u64, reg_count)
+                    false -> assign_region_indices(count, order, hdrs, register_index, regions, index + 1u64, register_count)
                 }
             }
         };
@@ -833,16 +883,16 @@ public machine build_region_forest(
     }
 
     machine fold_regions(
-        cnt: u64,
+        count: u64,
         entry_blk: u64,
         order: @[u64],
         enc: @[u64],
-        reg_idx: @[u64],
+        register_index: @[u64],
         owner: @mutable [u64],
         bnd: @mutable [RegionBoundary],
         regions: @mutable [RegionEntry],
-        reg_count: u64,
-        pred_cnt: @[u64],
+        register_count: u64,
+        pred_count: @[u64],
         inc: @[u64],
         is_jump: @[bool8],
         doms: @[u64],
@@ -850,49 +900,49 @@ public machine build_region_forest(
         cap: u64,
         index: u64
     ) -> bool8
-        requires cnt <= order.length
-            && cnt <= enc.length
-            && cnt <= reg_idx.length
-            && cnt <= owner.length
-            && cnt <= bnd.length
-            && reg_count <= regions.length
-            && cnt <= pred_cnt.length
-            && cnt <= inc.length
-            && cnt <= is_jump.length
-            && index <= cnt
-        terminates by cnt - index
+        requires count <= order.length
+            && count <= enc.length
+            && count <= register_index.length
+            && count <= owner.length
+            && count <= bnd.length
+            && register_count <= regions.length
+            && count <= pred_count.length
+            && count <= inc.length
+            && count <= is_jump.length
+            && index <= count
+        terminates by count - index
     {
-        let outcome: bool8 = match index < cnt {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let block: u64 = order[index];
-                match block >= cnt {
+                match block >= count {
                     true -> false,
                     false -> {
-                        let parent_hdr: u64 = enc[block];
-                        let absorb_ok: bool8 = match parent_hdr != REGION_NONE {
+                        let parent_header: u64 = enc[block];
+                        let absorb_ok: bool8 = match parent_header != REGION_NONE {
                             false -> true,
-                            true -> absorb_into_parent(cnt, block, parent_hdr, reg_idx, owner, bnd, doms, stride)
+                            true -> absorb_into_parent(count, block, parent_header, register_index, owner, bnd, doms, stride)
                         };
                         match !absorb_ok {
                             true -> false,
                             false -> {
-                                let my_reg: u64 = reg_idx[block];
-                                match my_reg < reg_count {
-                                    true -> update_region_gates(cnt, entry_blk, block, my_reg, owner, bnd, regions, pred_cnt, inc, is_jump, cap),
+                                let my_register: u64 = register_index[block];
+                                match my_register < register_count {
+                                    true -> update_region_gates(count, entry_blk, block, my_register, owner, bnd, regions, pred_count, inc, is_jump, cap),
                                     false -> {}
                                 };
                                 fold_regions(
-                                    cnt,
+                                    count,
                                     entry_blk,
                                     order,
                                     enc,
-                                    reg_idx,
+                                    register_index,
                                     owner,
                                     bnd,
                                     regions,
-                                    reg_count,
-                                    pred_cnt,
+                                    register_count,
+                                    pred_count,
                                     inc,
                                     is_jump,
                                     doms,
@@ -910,23 +960,23 @@ public machine build_region_forest(
     }
 
     machine absorb_into_parent(
-        cnt: u64,
+        count: u64,
         block: u64,
-        parent_hdr: u64,
-        reg_idx: @[u64],
+        parent_header: u64,
+        register_index: @[u64],
         owner: @mutable [u64],
         bnd: @mutable [RegionBoundary],
         doms: @[u64],
         stride: u64
     ) -> bool8
-        requires block < cnt && cnt <= reg_idx.length && cnt <= owner.length && cnt <= bnd.length
+        requires block < count && count <= register_index.length && count <= owner.length && count <= bnd.length
     {
-        let outcome: bool8 = match parent_hdr >= cnt || !region_dom_contains(doms, stride, parent_hdr, block) {
+        let outcome: bool8 = match parent_header >= count || !region_dom_contains(doms, stride, parent_header, block) {
             true -> false,
             false -> {
                 let child_bnd: RegionBoundary = bnd[block];
-                let ok: bool8 = region_boundary_absorb(@mutable bnd[parent_hdr], child_bnd);
-                owner[block] = reg_idx[parent_hdr];
+                let ok: bool8 = region_boundary_absorb(@mutable bnd[parent_header], child_bnd);
+                owner[block] = register_index[parent_header];
                 ok
             }
         };
@@ -934,43 +984,43 @@ public machine build_region_forest(
     }
 
     machine update_region_gates(
-        cnt: u64,
+        count: u64,
         entry_blk: u64,
         block: u64,
-        my_reg: u64,
+        my_register: u64,
         owner: @mutable [u64],
         bnd: @[RegionBoundary],
         regions: @mutable [RegionEntry],
-        pred_cnt: @[u64],
+        pred_count: @[u64],
         inc: @[u64],
         is_jump: @[bool8],
         cap: u64
     )
-        requires block < cnt
-            && cnt <= owner.length
-            && cnt <= bnd.length
-            && my_reg < regions.length
-            && cnt <= pred_cnt.length
-            && cnt <= inc.length
-            && cnt <= is_jump.length
+        requires block < count
+            && count <= owner.length
+            && count <= bnd.length
+            && my_register < regions.length
+            && count <= pred_count.length
+            && count <= inc.length
+            && count <= is_jump.length
     {
-        regions[my_reg].parent = owner[block];
-        owner[block] = my_reg;
+        regions[my_register].parent = owner[block];
+        owner[block] = my_register;
         let summary: RegionBoundary = bnd[block];
-        regions[my_reg].excess = match summary.peak > cap {
+        regions[my_register].excess = match summary.peak > cap {
             true -> summary.peak - cap,
             false -> 0u64
         };
-        match pred_cnt[block] == 1u64 && summary.incoming == summary.outgoing {
+        match pred_count[block] == 1u64 && summary.incoming == summary.outgoing {
             false -> {},
             true -> {
-                let exit_blk: u64 = summary.targets ^ block;
+                let exit_block: u64 = summary.targets ^ block;
                 // Caller supplies the single DAG predecessor in `entry_gate` when pre-populated.
-                let entry_gate: u64 = regions[my_reg].entry_gate;
-                match entry_gate < cnt && is_jump[entry_gate] && exit_blk < cnt && inc[exit_blk] == 1u64 && exit_blk != entry_blk && entry_gate != exit_blk {
+                let entry_gate: u64 = regions[my_register].entry_gate;
+                match entry_gate < count && is_jump[entry_gate] && exit_block < count && inc[exit_block] == 1u64 && exit_block != entry_blk && entry_gate != exit_block {
                     true -> {
-                        regions[my_reg].exit_gate = exit_blk;
-                        regions[my_reg].has_gates = true;
+                        regions[my_register].exit_gate = exit_block;
+                        regions[my_register].has_gates = true;
                     },
                     false -> {}
                 }
@@ -1000,11 +1050,11 @@ public machine plan_region_word_splits(
     reloads_at_exit: @mutable [u32],
     out_edits: @mutable [RegionSplitEdit]
 ) -> RegionSplitResult {
-    let no_reg: u32 = 4294967295u32;
-    let fail_res: RegionSplitResult = RegionSplitResult {
+    let no_register: u32 = 4294967295u32;
+    let failure_result: RegionSplitResult = RegionSplitResult {
         ok: false,
         changed: false,
-        first_register: no_reg,
+        first_register: no_register,
         edit_count: 0u64,
         saved_region_count: 0u64
     };
@@ -1012,7 +1062,7 @@ public machine plan_region_word_splits(
         && region_count <= touched.length && block_count <= live_in.length && block_count <= live_out.length && region_count <= saved.length && region_count <= local_saves.length
         && region_count <= inherited.length && block_count <= saves_at_entry.length && block_count <= reloads_at_exit.length;
     transition sizes_ok {
-        false -> fail_res,
+        false -> failure_result,
         true ->
             run_split_plan(
                 block_count,
@@ -1043,7 +1093,7 @@ public machine plan_region_word_splits(
         setl: @[bool8],
         cands: @[RegionCandidateSpec],
         f_off: @[u64],
-        frag_list: @[RegionFragmentSpan],
+        fragment_list: @[RegionFragmentSpan],
         tch: @mutable [bool8],
         lin: @mutable [bool8],
         lout: @mutable [bool8],
@@ -1081,7 +1131,7 @@ public machine plan_region_word_splits(
             setl,
             cands,
             f_off,
-            frag_list,
+            fragment_list,
             tch,
             lin,
             lout,
@@ -1099,51 +1149,51 @@ public machine plan_region_word_splits(
     }
 
     machine clear_bool_slice(
-        buf: @mutable [bool8],
-        len: u64,
+        buffer: @mutable [bool8],
+        length: u64,
         index: u64
     )
-        requires len <= buf.length && index <= len
-        terminates by len - index
+        requires length <= buffer.length && index <= length
+        terminates by length - index
     {
-        match index < len {
+        match index < length {
             true -> {
-                buf[index] = false;
-                clear_bool_slice(buf, len, index + 1u64)
+                buffer[index] = false;
+                clear_bool_slice(buffer, length, index + 1u64)
             },
             false -> {}
         };
     }
 
     machine clear_u64_slice(
-        buf: @mutable [u64],
-        len: u64,
+        buffer: @mutable [u64],
+        length: u64,
         index: u64
     )
-        requires len <= buf.length && index <= len
-        terminates by len - index
+        requires length <= buffer.length && index <= length
+        terminates by length - index
     {
-        match index < len {
+        match index < length {
             true -> {
-                buf[index] = 0u64;
-                clear_u64_slice(buf, len, index + 1u64)
+                buffer[index] = 0u64;
+                clear_u64_slice(buffer, length, index + 1u64)
             },
             false -> {}
         };
     }
 
     machine fill_u32_none(
-        buf: @mutable [u32],
-        len: u64,
+        buffer: @mutable [u32],
+        length: u64,
         index: u64
     )
-        requires len <= buf.length && index <= len
-        terminates by len - index
+        requires length <= buffer.length && index <= length
+        terminates by length - index
     {
-        match index < len {
+        match index < length {
             true -> {
-                buf[index] = 4294967295u32;
-                fill_u32_none(buf, len, index + 1u64)
+                buffer[index] = 4294967295u32;
+                fill_u32_none(buffer, length, index + 1u64)
             },
             false -> {}
         };
@@ -1157,7 +1207,7 @@ public machine plan_region_word_splits(
         setl: @[bool8],
         cands: @[RegionCandidateSpec],
         f_off: @[u64],
-        frag_list: @[RegionFragmentSpan],
+        fragment_list: @[RegionFragmentSpan],
         tch: @mutable [bool8],
         lin: @mutable [bool8],
         lout: @mutable [bool8],
@@ -1168,8 +1218,8 @@ public machine plan_region_word_splits(
         r_ext: @mutable [u32],
         edits: @mutable [RegionSplitEdit],
         cidx: u64,
-        first_reg: u32,
-        edit_len: u64,
+        first_register: u32,
+        edit_length: u64,
         saved_total: u64
     ) -> RegionSplitResult
         requires bcnt <= own.length
@@ -1188,16 +1238,18 @@ public machine plan_region_word_splits(
         terminates by cands.length - cidx
     {
         let outcome: RegionSplitResult = match cidx < cands.length {
-            false -> RegionSplitResult {
+            false ->
+                RegionSplitResult {
                     ok: true,
-                    changed: edit_len > 0u64,
-                    first_register: first_reg,
-                    edit_count: edit_len,
+                    changed: edit_length > 0u64,
+                    first_register: first_register,
+                    edit_count: edit_length,
                     saved_region_count: saved_total
                 },
             true -> {
-                let cand: RegionCandidateSpec = cands[cidx];
-                let allowed: bool8 = cand.eligible && cand.is_word_class && !cand.has_entry_fixed_view && cand.origin_allowed && cand.width_is_word;
+                let candidate: RegionCandidateSpec = cands[cidx];
+                let allowed: bool8 = candidate.eligible && candidate.is_word_class && !candidate.has_entry_fixed_view && candidate.origin_allowed
+                    && candidate.width_is_word;
                 match allowed {
                     false ->
                         walk_candidates(
@@ -1208,7 +1260,7 @@ public machine plan_region_word_splits(
                             setl,
                             cands,
                             f_off,
-                            frag_list,
+                            fragment_list,
                             tch,
                             lin,
                             lout,
@@ -1219,14 +1271,14 @@ public machine plan_region_word_splits(
                             r_ext,
                             edits,
                             cidx + 1u64,
-                            first_reg,
-                            edit_len,
+                            first_register,
+                            edit_length,
                             saved_total
                         ),
                     true -> {
                         let f_start: u64 = f_off[cidx];
                         let f_end: u64 = f_off[cidx + 1u64];
-                        match f_start <= f_end && f_end <= frag_list.length {
+                        match f_start <= f_end && f_end <= fragment_list.length {
                             false -> RegionSplitResult {
                                     ok: false,
                                     changed: false,
@@ -1236,14 +1288,14 @@ public machine plan_region_word_splits(
                                 },
                             true -> {
                                 clear_bool_slice(tch, rcnt, 0u64);
-                                let mark_ok: bool8 = mark_fragments(bcnt, rcnt, own, frag_list, f_start, f_end, tch, lin, lout);
+                                let mark_ok: bool8 = mark_fragments(bcnt, rcnt, own, fragment_list, f_start, f_end, tch, lin, lout);
                                 propagate_touched_up(rcnt, regs, tch, 0u64);
-                                let res: RegionSplitResult = sweep_regions_desc(
+                                let region_split_result: RegionSplitResult = sweep_regions_desc(
                                     bcnt,
                                     rcnt,
                                     regs,
                                     setl,
-                                    cand,
+                                    candidate,
                                     tch,
                                     lin,
                                     lout,
@@ -1254,12 +1306,12 @@ public machine plan_region_word_splits(
                                     r_ext,
                                     edits,
                                     rcnt,
-                                    first_reg,
-                                    edit_len,
+                                    first_register,
+                                    edit_length,
                                     saved_total
                                 );
-                                clear_fragments_liveness(bcnt, frag_list, f_start, f_end, lin, lout);
-                                match !mark_ok || !res.ok {
+                                clear_fragments_liveness(bcnt, fragment_list, f_start, f_end, lin, lout);
+                                match !mark_ok || !region_split_result.ok {
                                     true ->
                                         RegionSplitResult {
                                             ok: false,
@@ -1277,7 +1329,7 @@ public machine plan_region_word_splits(
                                             setl,
                                             cands,
                                             f_off,
-                                            frag_list,
+                                            fragment_list,
                                             tch,
                                             lin,
                                             lout,
@@ -1288,9 +1340,9 @@ public machine plan_region_word_splits(
                                             r_ext,
                                             edits,
                                             cidx + 1u64,
-                                            res.first_register,
-                                            res.edit_count,
-                                            res.saved_region_count
+                                            region_split_result.first_register,
+                                            region_split_result.edit_count,
+                                            region_split_result.saved_region_count
                                         )
                                 }
                             }
@@ -1306,43 +1358,43 @@ public machine plan_region_word_splits(
         bcnt: u64,
         rcnt: u64,
         own: @[u64],
-        frag_list: @[RegionFragmentSpan],
+        fragment_list: @[RegionFragmentSpan],
         scan: u64,
-        end_idx: u64,
+        end_index: u64,
         tch: @mutable [bool8],
         lin: @mutable [bool8],
         lout: @mutable [bool8]
     ) -> bool8
-        requires bcnt <= own.length && rcnt <= tch.length && bcnt <= lin.length && bcnt <= lout.length && scan <= end_idx && end_idx <= frag_list.length
-        terminates by end_idx - scan
+        requires bcnt <= own.length && rcnt <= tch.length && bcnt <= lin.length && bcnt <= lout.length && scan <= end_index && end_index <= fragment_list.length
+        terminates by end_index - scan
     {
-        let outcome: bool8 = match scan < end_idx {
+        let outcome: bool8 = match scan < end_index {
             false -> true,
             true -> {
-                let frag: RegionFragmentSpan = frag_list[scan];
-                match frag.block >= bcnt {
+                let fragment: RegionFragmentSpan = fragment_list[scan];
+                match fragment.block >= bcnt {
                     true -> false,
                     false -> {
-                        let owner_reg: u64 = own[frag.block];
-                        match owner_reg < rcnt && frag.references_reg {
+                        let owner_register: u64 = own[fragment.block];
+                        match owner_register < rcnt && fragment.references_reg {
                             true -> {
-                                tch[owner_reg] = true;
+                                tch[owner_register] = true;
                             },
                             false -> {}
                         };
-                        match frag.live_in_block {
+                        match fragment.live_in_block {
                             true -> {
-                                lin[frag.block] = true;
+                                lin[fragment.block] = true;
                             },
                             false -> {}
                         };
-                        match frag.live_out_block {
+                        match fragment.live_out_block {
                             true -> {
-                                lout[frag.block] = true;
+                                lout[fragment.block] = true;
                             },
                             false -> {}
                         };
-                        mark_fragments(bcnt, rcnt, own, frag_list, scan + 1u64, end_idx, tch, lin, lout)
+                        mark_fragments(bcnt, rcnt, own, fragment_list, scan + 1u64, end_index, tch, lin, lout)
                     }
                 }
             }
@@ -1352,19 +1404,19 @@ public machine plan_region_word_splits(
 
     machine clear_fragments_liveness(
         bcnt: u64,
-        frag_list: @[RegionFragmentSpan],
+        fragment_list: @[RegionFragmentSpan],
         scan: u64,
-        end_idx: u64,
+        end_index: u64,
         lin: @mutable [bool8],
         lout: @mutable [bool8]
     )
-        requires bcnt <= lin.length && bcnt <= lout.length && scan <= end_idx && end_idx <= frag_list.length
-        terminates by end_idx - scan
+        requires bcnt <= lin.length && bcnt <= lout.length && scan <= end_index && end_index <= fragment_list.length
+        terminates by end_index - scan
     {
-        match scan < end_idx {
+        match scan < end_index {
             false -> {},
             true -> {
-                let blk: u64 = frag_list[scan].block;
+                let blk: u64 = fragment_list[scan].block;
                 match blk < bcnt {
                     true -> {
                         lin[blk] = false;
@@ -1372,7 +1424,7 @@ public machine plan_region_word_splits(
                     },
                     false -> {}
                 };
-                clear_fragments_liveness(bcnt, frag_list, scan + 1u64, end_idx, lin, lout)
+                clear_fragments_liveness(bcnt, fragment_list, scan + 1u64, end_index, lin, lout)
             }
         };
     }
@@ -1406,7 +1458,7 @@ public machine plan_region_word_splits(
         rcnt: u64,
         regs: @[RegionEntry],
         setl: @[bool8],
-        cand: RegionCandidateSpec,
+        candidate: RegionCandidateSpec,
         tch: @[bool8],
         lin: @[bool8],
         lout: @[bool8],
@@ -1417,8 +1469,8 @@ public machine plan_region_word_splits(
         r_ext: @mutable [u32],
         edits: @mutable [RegionSplitEdit],
         remaining: u64,
-        first_reg: u32,
-        edit_len: u64,
+        first_register: u32,
+        edit_length: u64,
         saved_total: u64
     ) -> RegionSplitResult
         requires bcnt <= setl.length
@@ -1435,11 +1487,12 @@ public machine plan_region_word_splits(
         terminates by remaining
     {
         let outcome: RegionSplitResult = match remaining == 0u64 {
-            true -> RegionSplitResult {
+            true ->
+                RegionSplitResult {
                     ok: true,
-                    changed: edit_len > 0u64,
-                    first_register: first_reg,
-                    edit_count: edit_len,
+                    changed: edit_length > 0u64,
+                    first_register: first_register,
+                    edit_count: edit_length,
                     saved_region_count: saved_total
                 },
             false -> {
@@ -1473,9 +1526,9 @@ public machine plan_region_word_splits(
                             false ->
                                 RegionSplitResult {
                                     ok: true,
-                                    changed: edit_len > 0u64,
-                                    first_register: first_reg,
-                                    edit_count: edit_len,
+                                    changed: edit_length > 0u64,
+                                    first_register: first_register,
+                                    edit_count: edit_length,
                                     saved_region_count: saved_total
                                 },
                             true -> {
@@ -1486,9 +1539,9 @@ public machine plan_region_word_splits(
                                     false ->
                                         RegionSplitResult {
                                             ok: true,
-                                            changed: edit_len > 0u64,
-                                            first_register: first_reg,
-                                            edit_count: edit_len,
+                                            changed: edit_length > 0u64,
+                                            first_register: first_register,
+                                            edit_count: edit_length,
                                             saved_region_count: saved_total
                                         },
                                     true ->
@@ -1496,7 +1549,7 @@ public machine plan_region_word_splits(
                                             bcnt,
                                             rcnt,
                                             setl,
-                                            cand,
+                                            candidate,
                                             tch,
                                             lin,
                                             lout,
@@ -1512,8 +1565,8 @@ public machine plan_region_word_splits(
                                             reg.excess,
                                             parent_saved,
                                             parent_inh,
-                                            first_reg,
-                                            edit_len,
+                                            first_register,
+                                            edit_length,
                                             saved_total
                                         )
                                 }
@@ -1524,7 +1577,7 @@ public machine plan_region_word_splits(
                             rcnt,
                             regs,
                             setl,
-                            cand,
+                            candidate,
                             tch,
                             lin,
                             lout,
@@ -1550,7 +1603,7 @@ public machine plan_region_word_splits(
         bcnt: u64,
         rcnt: u64,
         setl: @[bool8],
-        cand: RegionCandidateSpec,
+        candidate: RegionCandidateSpec,
         tch: @[bool8],
         lin: @[bool8],
         lout: @[bool8],
@@ -1566,8 +1619,8 @@ public machine plan_region_word_splits(
         excess: u64,
         parent_saved: bool8,
         parent_inh: u64,
-        first_reg: u32,
-        edit_len: u64,
+        first_register: u32,
+        edit_length: u64,
         saved_total: u64
     ) -> RegionSplitResult
         requires bcnt <= setl.length
@@ -1585,9 +1638,9 @@ public machine plan_region_word_splits(
     {
         let keep: RegionSplitResult = RegionSplitResult {
             ok: true,
-            changed: edit_len > 0u64,
-            first_register: first_reg,
-            edit_count: edit_len,
+            changed: edit_length > 0u64,
+            first_register: first_register,
+            edit_count: edit_length,
             saved_region_count: saved_total
         };
         let bad: RegionSplitResult = RegionSplitResult {
@@ -1603,12 +1656,28 @@ public machine plan_region_word_splits(
             && lin[header] && lout[header];
         transition !can_split {
             true -> keep,
-            false -> apply_one_region_split(cand, svd, lsv, s_ent, r_ext, edits, ord, entry_gate, exit_gate, local_here, first_reg, edit_len, saved_total, bad)
+            false ->
+                apply_one_region_split(
+                    candidate,
+                    svd,
+                    lsv,
+                    s_ent,
+                    r_ext,
+                    edits,
+                    ord,
+                    entry_gate,
+                    exit_gate,
+                    local_here,
+                    first_register,
+                    edit_length,
+                    saved_total,
+                    bad
+                )
         }
     }
 
     machine apply_one_region_split(
-        cand: RegionCandidateSpec,
+        candidate: RegionCandidateSpec,
         svd: @mutable [bool8],
         lsv: @mutable [u64],
         s_ent: @mutable [u32],
@@ -1618,8 +1687,8 @@ public machine plan_region_word_splits(
         entry_gate: u64,
         exit_gate: u64,
         local_here: u64,
-        first_reg: u32,
-        edit_len: u64,
+        first_register: u32,
+        edit_length: u64,
         saved_total: u64,
         bad: RegionSplitResult
     ) -> RegionSplitResult
@@ -1630,32 +1699,32 @@ public machine plan_region_word_splits(
             && exit_gate < s_ent.length
             && exit_gate < r_ext.length
     {
-        let outcome: RegionSplitResult = match !cand.direct_frame_only || local_here == 18446744073709551615u64 || saved_total == 18446744073709551615u64 {
+        let outcome: RegionSplitResult = match !candidate.direct_frame_only || local_here == 18446744073709551615u64 || saved_total == 18446744073709551615u64 {
             true -> bad,
             false -> {
                 svd[ord] = true;
                 lsv[ord] = local_here + 1u64;
-                let next_first: u32 = match first_reg == 4294967295u32 {
-                    true -> cand.register,
-                    false -> first_reg
+                let next_first: u32 = match first_register == 4294967295u32 {
+                    true -> candidate.register,
+                    false -> first_register
                 };
-                let save_at: u64 = cand.last_preheader_gap;
-                let need_store: bool8 = save_at != 0u64 || r_ext[entry_gate] != cand.register;
-                let need_reload: bool8 = s_ent[exit_gate] != cand.register;
+                let save_at: u64 = candidate.last_preheader_gap;
+                let need_store: bool8 = save_at != 0u64 || r_ext[entry_gate] != candidate.register;
+                let need_reload: bool8 = s_ent[exit_gate] != candidate.register;
                 match save_at == 0u64 {
                     true -> {
-                        s_ent[entry_gate] = cand.register;
+                        s_ent[entry_gate] = candidate.register;
                     },
                     false -> {}
                 };
-                r_ext[exit_gate] = cand.register;
+                r_ext[exit_gate] = candidate.register;
                 let after_store: u64 = match need_store {
-                    true -> append_edit(edits, edit_len, entry_gate, save_at, true, cand.register, 0u32, false),
-                    false -> edit_len
+                    true -> append_edit(edits, edit_length, entry_gate, save_at, true, candidate.register, 0u32, false),
+                    false -> edit_length
                 };
-                let use_rename: bool8 = need_reload && !cand.has_live_in_entry && save_at > 0u64 && cand.single_dom_exit_rename;
+                let use_rename: bool8 = need_reload && !candidate.has_live_in_entry && save_at > 0u64 && candidate.single_dom_exit_rename;
                 let after_reload: u64 = match need_reload && after_store != REGION_NONE {
-                    true -> append_edit(edits, after_store, exit_gate, 0u64, false, cand.register, cand.register, use_rename),
+                    true -> append_edit(edits, after_store, exit_gate, 0u64, false, candidate.register, candidate.register, use_rename),
                     false -> after_store
                 };
                 match after_reload == REGION_NONE {
@@ -1676,26 +1745,26 @@ public machine plan_region_word_splits(
 
     machine append_edit(
         edits: @mutable [RegionSplitEdit],
-        len: u64,
+        length: u64,
         blk: u64,
-        gap_pos: u64,
+        gap_position: u64,
         is_store: bool8,
-        reg: u32,
+        register_number: u32,
         renamed_from: u32,
         has_rename: bool8
     ) -> u64 {
-        let outcome: u64 = match len < edits.length {
+        let outcome: u64 = match length < edits.length {
             false -> REGION_NONE,
             true -> {
-                edits[len] = RegionSplitEdit {
+                edits[length] = RegionSplitEdit {
                     block: blk,
-                    gap_pos: gap_pos,
+                    gap_pos: gap_position,
                     is_store: is_store,
-                    register: reg,
+                    register: register_number,
                     renamed_from: renamed_from,
                     has_rename: has_rename
                 };
-                len + 1u64
+                length + 1u64
             }
         };
         outcome
@@ -1734,7 +1803,7 @@ public machine region_edits_preserve_live_units(
     machine gap_clobbers(
         checks: @[RegionApplyGapCheck],
         blk: u64,
-        pos: u64,
+        position: u64,
         index: u64
     ) -> bool8
         requires index <= checks.length
@@ -1744,9 +1813,9 @@ public machine region_edits_preserve_live_units(
             false -> false,
             true -> {
                 let row: RegionApplyGapCheck = checks[index];
-                match row.block == blk && row.gap_pos == pos && row.clobbers_live_units {
+                match row.block == blk && row.gap_pos == position && row.clobbers_live_units {
                     true -> true,
-                    false -> gap_clobbers(checks, blk, pos, index + 1u64)
+                    false -> gap_clobbers(checks, blk, position, index + 1u64)
                 }
             }
         };

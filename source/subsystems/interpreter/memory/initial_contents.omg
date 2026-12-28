@@ -1,13 +1,13 @@
 // embedding/boundary_inputs/contents.rs. A packed span table supplies one
 // immutable byte view at every fixed index of an immutable element view.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/record_views.omg as views;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_declaration_encoding}/tags.omg;
-use memory/storage.omg as st;
+use memory/storage.omg;
 
 machine row_index(
     rows: @[|catalog|::StructuralRow],
@@ -91,8 +91,8 @@ machine validate_spans(
 // Build each descriptor outside the live prefix. A rejected span cannot
 // expose a partial list or consume arena bytes or a root identity.
 machine descriptors(
-    cells: @mutable [|st|::ByteFieldCell],
-    sequence: |st|::PlaceBinding,
+    cells: @mutable [|storage|::ByteFieldCell],
+    sequence: |storage|::PlaceBinding,
     spans: @[|views|::FieldSpan],
     start: u64,
     end: u64,
@@ -107,11 +107,11 @@ machine descriptors(
         index >= cells.length || used > end || start > 18446744073709551615u64 || end > 18446744073709551615u64 - start -> false,
         spans[index].offset != used || spans[index].length > end - used -> false,
         _ -> {
-            let path: |st|::PathKey = |st|::path_append(sequence.path, |st|::SEG_KIND_INDEX, index);
+            let path: |storage|::PathKey = |storage|::path_append(sequence.path, |storage|::SEG_KIND_INDEX, index);
             let length: u64 = spans[index].length;
-            let bytes: |st|::PlaceBinding = |st|::PlaceBinding {
+            let bytes: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 access: |tags|::ACCESS_SHARED_BORROW,
-                kind: |st|::PLACE_BYTES_ARENA,
+                kind: |storage|::PLACE_BYTES_ARENA,
                 root_id: sequence.root_id,
                 type_id: sequence.type_id,
                 path: path,
@@ -120,7 +120,7 @@ machine descriptors(
                 cap: length,
                 ..
             };
-            cells[index] = |st|::ByteFieldCell { root_id: sequence.root_id, path: path, binding: bytes };
+            cells[index] = |storage|::ByteFieldCell { root_id: sequence.root_id, path: path, binding: bytes };
             descriptors(cells, sequence, spans, start, end, used + length, index + 1)
         }
     };
@@ -130,27 +130,27 @@ machine descriptors(
 public machine stage_byte_sequence_field(
     semantic: @[u8],
     rows: @[|catalog|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    vm: @mutable |storage|::InterpreterState,
     zeroed: @[bool8],
     argument_index: u32,
     field_id: u64,
     spans: @[|views|::FieldSpan],
     backing: @[u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let position: u64 = argument_index as u64;
-    let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
-    let tmp_places: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+    let index: u64 = |storage|::staged_field_index(vm, zeroed, position, |storage|::empty_path(), field_id);
+    let temporary_places: @[|storage|::PlaceBinding] = |storage|::opt_as_slice::<|storage|::PlaceBinding>(@vm.tmp_places);
+    let meta: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     let outcome: bool8 = match {
-        index >= vm.field_map_count || index >= meta.length || position >= tmp_places.length -> false,
+        index >= vm.field_map_count || index >= meta.length || position >= temporary_places.length -> false,
         _ -> {
-            let root: u64 = tmp_places[position].root_id;
-            let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, meta[index].identity as u64);
+            let root: u64 = temporary_places[position].root_id;
+            let field: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, meta[index].identity as u64);
             let element: u64 = shared_element(rows, meta[index].target_type);
             match {
-                root == 0 || |st|::byte_field_get(vm, root, field).found || !readable_bytes(semantic, rows, element) -> false,
+                root == 0 || |storage|::byte_field_get(vm, root, field).found || !readable_bytes(semantic, rows, element) -> false,
                 _ -> stage_byte_sequence(vm, element, root, field, spans, backing)
             }
         }
@@ -161,75 +161,74 @@ public machine stage_byte_sequence_field(
 // The CLI parameter is itself the list. A Build receiver instead reserves
 // one additional descriptor pointing from its field to the same list.
 machine stage_byte_sequence(
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     element: u64,
     root: u64,
-    field: |st|::PathKey,
+    field: |storage|::PathKey,
     spans: @[|views|::FieldSpan],
     backing: @[u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let count: u64 = vm.byte_field_count;
-    let start: u64 = vm.byte_arena_used;
-    let last_root: u64 = vm.next_root_id;
-    let max_u64: u64 = 18446744073709551615u64;
+    let count: u64 = interpreter.byte_field_count;
+    let start: u64 = interpreter.byte_arena_used;
+    let last_root: u64 = interpreter.next_root_id;
+    let maximum_u64: u64 = 18446744073709551615u64;
     let outcome: bool8 = match {
-        element == 0 || count >= max_u64 - 1u64 -> false,
-        backing.length > max_u64 - start -> false,
-        last_root == max_u64 -> false,
+        element == 0 || count >= maximum_u64 - 1u64 -> false,
+        backing.length > maximum_u64 - start -> false,
+        last_root == maximum_u64 -> false,
         _ -> {
             let first: u64 = match root == 0 {
                 true -> count,
                 false -> count + 1u64
             };
-            let sequence: |st|::PlaceBinding = |st|::PlaceBinding {
+            let sequence: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 access: |tags|::ACCESS_SHARED_BORROW,
-                kind: |st|::PLACE_ELEM_VIEW,
+                kind: |storage|::PLACE_ELEM_VIEW,
                 root_id: last_root + 1u64,
                 type_id: element,
                 len: spans.length,
                 cap: spans.length,
                 ..
             };
-            match spans.length <= max_u64 - first && validate_spans(spans, backing.length, 0u64, 0u64) {
+            match spans.length <= maximum_u64 - first && validate_spans(spans, backing.length, 0u64, 0u64) {
                 false -> false,
                 true -> {
                     let needed_views: u64 = first + spans.length;
                     let needed_arena: u64 = start + backing.length;
-                    match |dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |dyn|::ensure_len_zeroed_in_place::<u8>(
-                            @mutable vm.byte_arena,
-                            needed_arena
-                        ) && (root != 0u64 || |st|::ensure_tmp_place_slots(vm, 1u64)) {
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::ByteFieldCell>(@mutable interpreter.byte_fields, needed_views)
+                            && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable interpreter.byte_arena, needed_arena) && (root != 0u64
+                            || |storage|::ensure_tmp_place_slots(interpreter, 1u64)) {
                         false -> false,
                         true -> {
-                            let views_mut: @mutable [|st|::ByteFieldCell] = |dyn|::as_mut_slice::<|st|::ByteFieldCell>(@mutable vm.byte_fields);
-                            let arena_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                            match first <= views_mut.length && needed_views <= views_mut.length && start <= arena_mut.length && backing.length <= arena_mut.length - start
-                                    && descriptors(@mutable views_mut[first..], sequence, spans, start, backing.length, 0, 0) {
+                            let mutable_views: @mutable [|storage|::ByteFieldCell] = |dynamic_buffer|::as_mut_slice::<|storage|::ByteFieldCell>(@mutable interpreter.byte_fields);
+                            let mutable_arena: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable interpreter.byte_arena);
+                            match first <= mutable_views.length && needed_views <= mutable_views.length && start <= mutable_arena.length && backing.length <= mutable_arena.length - start
+                                    && descriptors(@mutable mutable_views[first..], sequence, spans, start, backing.length, 0, 0) {
                                 false -> false,
                                 true -> {
-                                    |st|::copy_slice_to_out(backing, arena_mut, start, 0u64);
+                                    |storage|::copy_slice_to_out(backing, mutable_arena, start, 0u64);
                                     match root == 0u64 {
                                         true -> {
-                                            match |st|::set_tmp_place_plain(vm, 0u64, sequence) {
+                                            match |storage|::set_tmp_place_plain(interpreter, 0u64, sequence) {
                                                 false -> false,
                                                 true -> {
-                                                    vm.byte_arena_used = needed_arena;
-                                                    vm.byte_field_count = needed_views;
-                                                    vm.next_root_id = sequence.root_id;
+                                                    interpreter.byte_arena_used = needed_arena;
+                                                    interpreter.byte_field_count = needed_views;
+                                                    interpreter.next_root_id = sequence.root_id;
                                                     true
                                                 }
                                             }
                                         },
                                         false -> {
-                                            match count < views_mut.length {
+                                            match count < mutable_views.length {
                                                 false -> false,
                                                 true -> {
-                                                    views_mut[count] = |st|::ByteFieldCell { root_id: root, path: field, binding: sequence };
-                                                    vm.byte_arena_used = needed_arena;
-                                                    vm.byte_field_count = needed_views;
-                                                    vm.next_root_id = sequence.root_id;
+                                                    mutable_views[count] = |storage|::ByteFieldCell { root_id: root, path: field, binding: sequence };
+                                                    interpreter.byte_arena_used = needed_arena;
+                                                    interpreter.byte_field_count = needed_views;
+                                                    interpreter.next_root_id = sequence.root_id;
                                                     true
                                                 }
                                             }

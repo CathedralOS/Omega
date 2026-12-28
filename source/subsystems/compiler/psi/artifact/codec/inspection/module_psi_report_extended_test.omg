@@ -8,10 +8,10 @@
 // - multi-row/non-leaf proposition tables including tags 7, 8, 10, 14, 24-27, 30
 // - fail-closed rejection on retired/unknown operation, proposition, and terminator tags
 
-use inspection/module_psi_report/format_primitives.omg as fmt;
+use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
-use inspection/module_psi_report/extended_operation_writers.omg as ext_w;
-use inspection/module_psi_report/block_and_sync_writers.omg as blk_w;
+use inspection/module_psi_report/extended_operation_writers.omg;
+use inspection/module_psi_report/block_and_sync_writers.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
@@ -194,9 +194,9 @@ machine check_ext_op_exact(
     crashes? Trap
 {
     mutable out: [u8; 2048];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-    |ext_w|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
+    |extended_operation_writers|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
     require_true(cursor.ok);
     require_true(reader.offset == input.length);
     require_true(cursor.pos <= out.length);
@@ -210,9 +210,9 @@ machine check_ext_op_rejected(
     crashes? Trap
 {
     mutable out: [u8; 512];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-    |ext_w|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
+    |extended_operation_writers|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
     require_true(!cursor.ok);
 }
 
@@ -223,7 +223,7 @@ machine check_prop_exact(
     crashes? Trap
 {
     mutable out: [u8; 1024];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
     |term_w|::write_proposition_table_debug(@mutable cursor, @mutable out[..], @mutable reader, input);
     require_true(cursor.ok);
@@ -238,7 +238,7 @@ machine check_prop_rejected(
     crashes? Trap
 {
     mutable out: [u8; 512];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
     |term_w|::write_proposition_table_debug(@mutable cursor, @mutable out[..], @mutable reader, input);
     require_true(!cursor.ok);
@@ -251,9 +251,9 @@ machine check_term_exact(
     crashes? Trap
 {
     mutable out: [u8; 2048];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-    |blk_w|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
+    |block_and_sync_writers|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
     require_true(cursor.ok);
     require_true(reader.offset == input.length);
     require_true(cursor.pos <= out.length);
@@ -266,9 +266,9 @@ machine check_term_rejected(
     crashes? Trap
 {
     mutable out: [u8; 512];
-    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-    |blk_w|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
+    |block_and_sync_writers|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
     require_true(!cursor.ok);
 }
 

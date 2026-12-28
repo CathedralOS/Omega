@@ -1083,7 +1083,7 @@ pub(super) struct ProviderMemberTypeContext<'a> {
 }
 
 pub(super) fn provider_member_type(
-    ctx: ProviderMemberTypeContext<'_>,
+    context: ProviderMemberTypeContext<'_>,
     reference: TypeReferenceHandle,
     regions: &mut ProviderRegions<'_>,
     result: bool,
@@ -1092,11 +1092,12 @@ pub(super) fn provider_member_type(
     if depth > 64 {
         return Err(unavailable("a bounded provider requirement type"));
     }
-    let syntax = &ctx.declarations.syntax.ast;
+    let syntax = &context.declarations.syntax.ast;
     let is_param = |name: &str| {
-        ctx.trait_params
+        context
+            .trait_params
             .iter()
-            .chain(ctx.sig_params.iter())
+            .chain(context.sig_params.iter())
             .any(|param| param.name.as_str(syntax) == name)
     };
     match syntax.type_references.type_reference(reference) {
@@ -1140,7 +1141,7 @@ pub(super) fn provider_member_type(
             Ok(compound(
                 form,
                 [
-                    provider_member_type(ctx, *referee, regions, result, depth + 1)?,
+                    provider_member_type(context, *referee, regions, result, depth + 1)?,
                     schema_region(ordinal),
                 ],
             ))
@@ -1148,7 +1149,7 @@ pub(super) fn provider_member_type(
         TypeReferenceNode::Slice { element_type } => Ok(compound(
             TypeForm::Slice,
             [provider_member_type(
-                ctx,
+                context,
                 *element_type,
                 regions,
                 result,
@@ -1161,7 +1162,7 @@ pub(super) fn provider_member_type(
         } => Ok(compound(
             TypeForm::Array,
             [
-                provider_member_type(ctx, *element_type, regions, result, depth + 1)?,
+                provider_member_type(context, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::Literal, &length.to_string()),
             ],
         )),
@@ -1169,7 +1170,7 @@ pub(super) fn provider_member_type(
             element_type,
             length: syntax_trees::types::FixedArrayLength::ConstParameter(name),
         } if is_param(name.as_str(syntax)) => {
-            let length_atom = if let Some(&(_, digits)) = ctx
+            let length_atom = if let Some(&(_, digits)) = context
                 .const_substitutions
                 .iter()
                 .find(|&&(param_name, _)| param_name == name.as_str(syntax))
@@ -1181,20 +1182,20 @@ pub(super) fn provider_member_type(
             Ok(compound(
                 TypeForm::Array,
                 [
-                    provider_member_type(ctx, *element_type, regions, result, depth + 1)?,
+                    provider_member_type(context, *element_type, regions, result, depth + 1)?,
                     length_atom,
                 ],
             ))
         }
         TypeReferenceNode::Constrained { base_type, .. }
-            if !ctx.sig_params.is_empty()
-                || ctx
+            if !context.sig_params.is_empty()
+                || context
                     .declarations
                     .syntax
                     .type_reference_type(reference)
                     .is_none() =>
         {
-            provider_member_type(ctx, *base_type, regions, result, depth + 1)
+            provider_member_type(context, *base_type, regions, result, depth + 1)
         }
         TypeReferenceNode::Constrained { .. }
         | TypeReferenceNode::FixedArray { .. }
@@ -1206,7 +1207,7 @@ pub(super) fn provider_member_type(
         | TypeReferenceNode::Named(_)
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => {
-            callables::declared_type(ctx.declarations, ctx.files, reference, None)
+            callables::declared_type(context.declarations, context.files, reference, None)
         }
     }
 }

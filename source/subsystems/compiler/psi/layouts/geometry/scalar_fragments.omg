@@ -154,9 +154,9 @@ public machine layout_target_facts_validate(
     profile: @[u8],
     facts: LayoutTargetFactsHeader
 ) -> bool8 {
-    let ptr_ok: bool8 = facts.pointer_size > 0u64 && |geom|::is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
+    let pointer_ok: bool8 = facts.pointer_size > 0u64 && |geom|::is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
     let tag_ok: bool8 = facts.case_tag_size > 0u64 && |geom|::is_aligned_pow2(facts.case_tag_size, facts.case_tag_alignment);
-    profile.length > 0u64 && ptr_ok && tag_ok
+    profile.length > 0u64 && pointer_ok && tag_ok
 }
 
 public machine low_mask(
@@ -230,16 +230,16 @@ public machine materializer_scalar_window(
     access_width_bits: u16
 ) -> ScalarWindowResult {
     let unpacked: UnpackedPlacement = unpack_placement(placement, access_width_bits as u64);
-    let src_end: |geom|::CheckedU64 = |geom|::checked_add_u64(unpacked.src_lsb, unpacked.width);
-    let dest_end: |geom|::CheckedU64 = |geom|::checked_add_u64(unpacked.dest_lsb, unpacked.width);
+    let source_end: |geom|::CheckedU64 = |geom|::checked_add_u64(unpacked.src_lsb, unpacked.width);
+    let destination_end: |geom|::CheckedU64 = |geom|::checked_add_u64(unpacked.dest_lsb, unpacked.width);
     let empty: ScalarFragment = empty_scalar_fragment();
     transition {
         !(unpacked.container_width > 0u64 && unpacked.container_width <= 64u64 && (unpacked.container_width & 7u64) == 0u64 && unpacked.width > 0u64) ->
             ScalarWindowResult { error: MAT_ERR_INCOMPATIBLE_PLACEMENT, fragment: empty },
-        !src_end.ok -> ScalarWindowResult { error: MAT_ERR_SOURCE_RANGE_OVERFLOW, fragment: empty },
-        src_end.value >(access_width_bits as u64) -> ScalarWindowResult { error: MAT_ERR_SOURCE_OUT_OF_BOUNDS, fragment: empty },
-        !dest_end.ok -> ScalarWindowResult { error: MAT_ERR_DEST_RANGE_OVERFLOW, fragment: empty },
-        dest_end.value <= unpacked.container_width && unpacked.src_lsb <= 65535u64 && unpacked.dest_lsb <= 65535u64 && unpacked.width <= 65535u64 ->
+        !source_end.ok -> ScalarWindowResult { error: MAT_ERR_SOURCE_RANGE_OVERFLOW, fragment: empty },
+        source_end.value >(access_width_bits as u64) -> ScalarWindowResult { error: MAT_ERR_SOURCE_OUT_OF_BOUNDS, fragment: empty },
+        !destination_end.ok -> ScalarWindowResult { error: MAT_ERR_DEST_RANGE_OVERFLOW, fragment: empty },
+        destination_end.value <= unpacked.container_width && unpacked.src_lsb <= 65535u64 && unpacked.dest_lsb <= 65535u64 && unpacked.width <= 65535u64 ->
             ScalarWindowResult {
                 error: MAT_ERR_NONE,
                 fragment: ScalarFragment {
@@ -255,7 +255,7 @@ public machine materializer_scalar_window(
 }
 
 public machine validate_fragment(
-    materialization_len: u64,
+    materialization_length: u64,
     container_byte_offset: u64,
     container_width_bits: u16,
     destination_lsb: u16,
@@ -268,14 +268,14 @@ public machine validate_fragment(
         !(width > 0u16 && width <= 64u16 && (source_lsb as u64) + (width as u64) <= 64u64 && (destination_lsb as u64) + (width as u64) <= (container_width_bits as u64)) ->
             MAT_ERR_INVALID_BIT_RANGE,
         !end.ok -> MAT_ERR_CONTAINER_OVERFLOW,
-        end.value <= materialization_len -> MAT_ERR_NONE,
+        end.value <= materialization_length -> MAT_ERR_NONE,
         _ -> MAT_ERR_MATERIALIZATION_OOB
     }
 }
 
 public machine private_address_fragment(
     placement: LayoutPlacementReport,
-    materialization_len: u64
+    materialization_length: u64
 ) -> PrivateAddressResult {
     let unpacked: UnpackedPlacement = unpack_placement(placement, 64u64);
     let outcome: PrivateAddressResult = match unpacked.container_width <= 65535u64 && unpacked.dest_lsb <= 65535u64 && unpacked.src_lsb <= 65535u64
@@ -289,7 +289,7 @@ public machine private_address_fragment(
                 width: unpacked.width as u16
             };
             match validate_fragment(
-                    materialization_len,
+                    materialization_length,
                     frag.container_byte_offset,
                     frag.container_width_bits,
                     frag.destination_lsb,
@@ -494,18 +494,18 @@ public machine validate_private_callback_placements(
                     && placement.width <= 65535u64;
                 let source_end: |geom|::CheckedU64 = |geom|::checked_add_u64(placement.source_lsb, placement.width);
                 let base_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(placement.offset, 8u64);
-                let dest_start: |geom|::CheckedU64 = |geom|::checked_add_u64(base_bits.value, placement.destination_lsb);
-                let dest_end: |geom|::CheckedU64 = |geom|::checked_add_u64(dest_start.value, placement.width);
+                let destination_start: |geom|::CheckedU64 = |geom|::checked_add_u64(base_bits.value, placement.destination_lsb);
+                let destination_end: |geom|::CheckedU64 = |geom|::checked_add_u64(destination_start.value, placement.width);
                 match {
                     placement.kind != PLACEMENT_BITS -> PrivateCallbackResult { error: CB_ERR_MIXED_PLACEMENT_KINDS, count: 0u64 },
                     !width_in_u16 -> PrivateCallbackResult { error: CB_ERR_FRAGMENT_WIDTH_RANGE, count: 0u64 },
                     validate_fragment(storage_size, placement.offset, placement.container_width as u16, placement.destination_lsb as u16, placement.source_lsb as u16, placement.width as u16) != MAT_ERR_NONE ->
                         PrivateCallbackResult { error: CB_ERR_INVALID_FRAGMENT, count: 0u64 },
                     !(source_end.ok && source_end.value <= source_bits) -> PrivateCallbackResult { error: CB_ERR_EXCEEDS_POINTER_WIDTH, count: 0u64 },
-                    !(base_bits.ok && dest_start.ok && dest_end.ok) -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 },
+                    !(base_bits.ok && destination_start.ok && destination_end.ok) -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 },
                     _ -> {
                         source_scratch[placement_index] = |tag|::byte_range(placement.source_lsb, source_end.value);
-                        out_destinations[placement_index] = |tag|::byte_range(dest_start.value, dest_end.value);
+                        out_destinations[placement_index] = |tag|::byte_range(destination_start.value, destination_end.value);
                         collect_fragment_at(placements, source_bits, storage_size, source_scratch, out_destinations, placement_index + 1u64)
                     }
                 }

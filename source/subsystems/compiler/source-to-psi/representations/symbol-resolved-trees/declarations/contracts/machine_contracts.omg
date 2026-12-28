@@ -1,7 +1,7 @@
 // Source supply, ranking, and termination contracts carried by resolved declarations.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs` 1:1.
 
-use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/declaration-identity/symbol.omg;
 
 // --- MachineSupplyMode ------------------------------------------------------
 
@@ -24,7 +24,8 @@ public data MachineSupplyMode [copy] {
 public machine machine_supply_mode_simple(
     kind: u8
 ) -> MachineSupplyMode
-    reaches none {
+    reaches none
+{
     MachineSupplyMode {
         kind: kind,
         has_binding: false,
@@ -37,7 +38,8 @@ public machine machine_supply_mode_simple(
 public machine machine_supply_is_boundary_declaration(
     mode: MachineSupplyMode
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mode.kind == SUPPLY_TOP_LEVEL_REQUIREMENT || mode.kind == SUPPLY_BOUNDARY || mode.kind == SUPPLY_ADMISSION_CLAIM
 }
 
@@ -55,7 +57,8 @@ public data TerminationGuarantee [copy] {
 public machine termination_promises_termination(
     group: TerminationGuarantee
 ) -> bool8
-    reaches none {
+    reaches none
+{
     group.kind == TERM_TERMINATES
 }
 
@@ -70,13 +73,14 @@ public data TerminationInterface [copy] {
 public machine termination_interface_is_published(
     iface: TerminationInterface
 ) -> bool8
-    reaches none {
+    reaches none
+{
     iface.kind == TERM_IFACE_PUBLISHED
 }
 
 public data ProgressPremise [copy] {
     profile: u32;
-    root: |sym|::SymbolHandle;
+    root: |symbol|::SymbolHandle;
     projection_start: u32;
     projection_len: u32;
 }

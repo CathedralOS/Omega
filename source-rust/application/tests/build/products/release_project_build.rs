@@ -36,9 +36,9 @@ fn write_project(directory: &Path, name: &str, main_source: &str) -> PathBuf {
 
 fn pack_release(
     kernel_build: &Path,
-    kernel_out: &Path,
+    kernel_output: &Path,
     bootloader_build: &Path,
-    bootloader_out: &Path,
+    bootloader_output: &Path,
     packed_image: &Path,
     packer_called: &mut bool,
 ) -> Result<PackedRelease, ReleaseError> {
@@ -46,7 +46,7 @@ fn pack_release(
         &ProjectBuildRequest::new(kernel_build)
             .staged_build(true)
             .target(TargetProfile::LinuxX64)
-            .build_dir(kernel_out),
+            .build_dir(kernel_output),
     )
     .map_err(|failure| ReleaseError {
         producer: "kernel",
@@ -57,18 +57,18 @@ fn pack_release(
         &ProjectBuildRequest::new(bootloader_build)
             .staged_build(true)
             .target(TargetProfile::LinuxX64)
-            .build_dir(bootloader_out),
+            .build_dir(bootloader_output),
     )
     .map_err(|failure| ReleaseError {
         producer: "bootloader",
         failure,
     })?;
 
-    let kernel_exe = kernel
+    let kernel_executable = kernel
         .single_target()
         .and_then(|target| target.executable_path.as_deref())
         .expect("committed kernel executable");
-    let bootloader_exe = bootloader
+    let bootloader_executable = bootloader
         .single_target()
         .and_then(|target| target.executable_path.as_deref())
         .expect("committed bootloader executable");
@@ -76,8 +76,10 @@ fn pack_release(
     *packer_called = true;
     let mut image = Vec::new();
     image.extend_from_slice(b"OMEGA-RELEASE\0");
-    image.extend_from_slice(&std::fs::read(kernel_exe).expect("read committed kernel"));
-    image.extend_from_slice(&std::fs::read(bootloader_exe).expect("read committed bootloader"));
+    image.extend_from_slice(&std::fs::read(kernel_executable).expect("read committed kernel"));
+    image.extend_from_slice(
+        &std::fs::read(bootloader_executable).expect("read committed bootloader"),
+    );
     std::fs::write(packed_image, &image).expect("write packed release image");
 
     Ok(PackedRelease {
@@ -100,16 +102,16 @@ fn release_caller_packs_two_committed_artifacts_from_independent_producers() {
         "bootloader",
         "machine main() { let stage: i32 = 1; }\n",
     );
-    let kernel_out = scratch.path().join("out/kernel");
-    let bootloader_out = scratch.path().join("out/bootloader");
+    let kernel_output = scratch.path().join("out/kernel");
+    let bootloader_output = scratch.path().join("out/bootloader");
     let packed_image = scratch.path().join("release.img");
     let mut packer_called = false;
 
     let packed = pack_release(
         &kernel_build,
-        &kernel_out,
+        &kernel_output,
         &bootloader_build,
-        &bootloader_out,
+        &bootloader_output,
         &packed_image,
         &mut packer_called,
     )
@@ -131,22 +133,22 @@ fn release_caller_packs_two_committed_artifacts_from_independent_producers() {
     assert!(kernel_target.wrote_output);
     assert!(bootloader_target.wrote_output);
 
-    let kernel_exe = kernel_target
+    let kernel_executable = kernel_target
         .executable_path
         .as_deref()
         .expect("kernel executable path");
-    let bootloader_exe = bootloader_target
+    let bootloader_executable = bootloader_target
         .executable_path
         .as_deref()
         .expect("bootloader executable path");
-    assert!(kernel_exe.starts_with(std::fs::canonicalize(&kernel_out).unwrap()));
-    assert!(bootloader_exe.starts_with(std::fs::canonicalize(&bootloader_out).unwrap()));
-    assert!(kernel_exe.is_file());
-    assert!(bootloader_exe.is_file());
-    assert_ne!(kernel_exe, bootloader_exe);
+    assert!(kernel_executable.starts_with(std::fs::canonicalize(&kernel_output).unwrap()));
+    assert!(bootloader_executable.starts_with(std::fs::canonicalize(&bootloader_output).unwrap()));
+    assert!(kernel_executable.is_file());
+    assert!(bootloader_executable.is_file());
+    assert_ne!(kernel_executable, bootloader_executable);
 
-    let kernel_bytes = std::fs::read(kernel_exe).unwrap();
-    let bootloader_bytes = std::fs::read(bootloader_exe).unwrap();
+    let kernel_bytes = std::fs::read(kernel_executable).unwrap();
+    let bootloader_bytes = std::fs::read(bootloader_executable).unwrap();
     assert!(kernel_bytes.starts_with(b"\x7fELF"));
     assert!(bootloader_bytes.starts_with(b"\x7fELF"));
 
@@ -170,16 +172,16 @@ fn release_caller_reports_failed_producer_before_packing() {
         "bootloader",
         "machine main() { let stage: i32 = missing_entry_value; }\n",
     );
-    let kernel_out = scratch.path().join("out/kernel");
-    let bootloader_out = scratch.path().join("out/bootloader");
+    let kernel_output = scratch.path().join("out/kernel");
+    let bootloader_output = scratch.path().join("out/bootloader");
     let packed_image = scratch.path().join("release.img");
     let mut packer_called = false;
 
     let error = pack_release(
         &kernel_build,
-        &kernel_out,
+        &kernel_output,
         &bootloader_build,
-        &bootloader_out,
+        &bootloader_output,
         &packed_image,
         &mut packer_called,
     )
@@ -202,7 +204,7 @@ fn release_caller_reports_failed_producer_before_packing() {
         "failure must report the broken producer's diagnostic: {diagnostics}"
     );
     assert!(
-        !bootloader_out.join("bootloader").exists(),
+        !bootloader_output.join("bootloader").exists(),
         "failed producer must not publish an executable"
     );
 }

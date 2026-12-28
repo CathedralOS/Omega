@@ -524,11 +524,11 @@ impl Selector<'_> {
                 self.code.push(Instruction::Mov(P0, SCRATCH));
                 let lane_regs = [P1, P2, P3, P4];
                 for (lane, &reg) in lane_regs.iter().enumerate() {
-                    let src_idx = usize::from((control >> (lane * 2)) & 3);
+                    let source_index = usize::from((control >> (lane * 2)) & 3);
                     self.code.push(Instruction::Mov(SCRATCH, P0));
-                    if src_idx > 0 {
+                    if source_index > 0 {
                         self.code.extend([
-                            Instruction::Imm(RIGHT_SCRATCH, (src_idx * 4) as u64),
+                            Instruction::Imm(RIGHT_SCRATCH, (source_index * 4) as u64),
                             Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                         ]);
                     }

@@ -1,8 +1,8 @@
 // Materialize plain host records as ordinary interpreter storage. The wire
 // declaration identifies each field. The caller supplies its value, never
 // a root, field identity, memory location or lifetime.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -10,7 +10,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-use engine/indexing.omg as idx;
+use engine/indexing.omg;
 use instructions/values.omg;
 use memory/storage.omg;
 use record_requests.omg as requests;
@@ -30,7 +30,7 @@ machine shape(
     rows: @[|records|::StructuralRow],
     type_id: u64
 ) -> |storage|::IndexLookupResult {
-    let found: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(rows, type_id, 0);
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(rows, type_id, 0);
     let absent: |storage|::IndexLookupResult = |storage|::IndexLookupResult { .. };
     let outcome: |storage|::IndexLookupResult = match {
         type_id == 0 || !found.found || found.index >= rows.length -> absent,
@@ -56,27 +56,27 @@ machine bind(
     call: |requests|::Pending,
     cells: @[Field],
     bytes: @[u8],
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let found: |storage|::IndexLookupResult = shape(rows, call.result_type);
     let outcome: bool8 = match {
-        !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(vm, call.result_place).found -> false,
-        call.structural_count != 0 || call.scalar_count != 0 || vm.next_root_id == 18446744073709551615 -> false,
+        !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(interpreter, call.result_place).found -> false,
+        call.structural_count != 0 || call.scalar_count != 0 || interpreter.next_root_id == 18446744073709551615 -> false,
         _ -> {
             let row: |records|::StructuralRow = rows[found.index];
             let end: u64 = row.payload_end;
-            let root: u64 = vm.next_root_id + 1;
+            let root: u64 = interpreter.next_root_id + 1;
             match {
                 row.field_count != cells.length || end > semantic.length || row.header.shape.offset >= end -> false,
                 _ -> {
                     let declarations: @[u8] = @semantic[..end];
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
                     let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, declarations);
-                    let scalars: u64 = vm.cell_count;
-                    let views: u64 = vm.byte_field_count;
-                    let used: u64 = vm.byte_arena_used;
+                    let scalars: u64 = interpreter.cell_count;
+                    let views: u64 = interpreter.byte_field_count;
+                    let used: u64 = interpreter.byte_arena_used;
                     let home: |storage|::PlaceBinding = |storage|::PlaceBinding {
                         kind: |storage|::PLACE_HOME,
                         root_id: root,
@@ -87,14 +87,14 @@ machine bind(
                     };
                     match {
                         count.status != |codec|::CODEC_OK || (count.value as u64) != cells.length -> false,
-                        write_fields(declarations, reader.offset, cells, bytes, root, 0, vm) && |storage|::frame_set_place(vm, call.result_place, home) -> {
-                            vm.next_root_id = root;
+                        write_fields(declarations, reader.offset, cells, bytes, root, 0, interpreter) && |storage|::frame_set_place(interpreter, call.result_place, home) -> {
+                            interpreter.next_root_id = root;
                             true
                         },
                         _ -> {
-                            vm.cell_count = scalars;
-                            vm.byte_field_count = views;
-                            vm.byte_arena_used = used;
+                            interpreter.cell_count = scalars;
+                            interpreter.byte_field_count = views;
+                            interpreter.byte_arena_used = used;
                             false
                         }
                     }
@@ -112,9 +112,9 @@ machine write_fields(
     bytes: @[u8],
     root: u64,
     index: u64,
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= cells.length
     terminates by cells.length - index
 {
@@ -123,7 +123,7 @@ machine write_fields(
         index == cells.length -> 0u32,
         |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> 1u32,
         field.header.field_id != cells[index].id || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> 2u32,
-        !write_field(@field, cells[index].value, bytes, root, vm) -> 3u32,
+        !write_field(@field, cells[index].value, bytes, root, interpreter) -> 3u32,
         _ -> 4u32
     };
     transition chosen_arm {
@@ -131,7 +131,7 @@ machine write_fields(
         1u32 -> false,
         2u32 -> false,
         3u32 -> false,
-        _ -> write_fields(declarations, field.end, cells, bytes, root, index + 1, vm)
+        _ -> write_fields(declarations, field.end, cells, bytes, root, index + 1, interpreter)
     }
 }
 
@@ -140,9 +140,9 @@ machine write_field(
     supplied: Value,
     bytes: @[u8],
     root: u64,
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, field.header.identity as u64);
     let outcome: bool8 = match field.field_type {
@@ -150,12 +150,13 @@ machine write_field(
             match supplied {
                 Value::Word { value } ->
                     kind.tag == |places|::SCALAR_INTEGER && kind.sub_tag == |places|::INT_WIRE_UNSIGNED && kind.width_bits == 64u16 && |storage|::cell_set(
-                        vm,
+                        interpreter,
                         root,
                         path,
                         |values|::u64_val(value)
                     ),
-                Value::Boolean { value } -> |places|::boolean_width(kind) != 0 && |storage|::cell_set(vm, root, path, |values|::bool_val_from_type(kind, value)),
+                Value::Boolean { value } ->
+                    |places|::boolean_width(kind) != 0 && |storage|::cell_set(interpreter, root, path, |values|::bool_val_from_type(kind, value)),
                 _ -> false
             }
         },
@@ -167,15 +168,15 @@ machine write_field(
                             false,
                         offset > bytes.length || length > bytes.length - offset -> false,
                         _ -> {
-                            let block: |storage|::ArenaAllocResult = |storage|::arena_alloc(vm, length);
+                            let block: |storage|::ArenaAllocResult = |storage|::arena_alloc(interpreter, length);
                             match {
-                                !block.ok || block.offset > |dyn|::len::<u8>(@vm.byte_arena) || length > |dyn|::len::<u8>(@vm.byte_arena) - block.offset ->
+                                !block.ok || block.offset > |dynamic_buffer|::len::<u8>(@interpreter.byte_arena) || length > |dynamic_buffer|::len::<u8>(@interpreter.byte_arena) - block.offset ->
                                     false,
                                 _ -> {
-                                    let arena_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                                    |storage|::copy_slice_to_out(@bytes[offset..offset + length], arena_mut, block.offset, 0);
+                                    let mutable_arena: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable interpreter.byte_arena);
+                                    |storage|::copy_slice_to_out(@bytes[offset..offset + length], mutable_arena, block.offset, 0);
                                     |storage|::byte_field_set(
-                                        vm,
+                                        interpreter,
                                         root,
                                         path,
                                         |storage|::PlaceBinding {

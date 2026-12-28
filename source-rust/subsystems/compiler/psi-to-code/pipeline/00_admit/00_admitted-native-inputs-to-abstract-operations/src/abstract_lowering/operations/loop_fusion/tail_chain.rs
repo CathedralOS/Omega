@@ -291,16 +291,16 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     let mut param_idx_to_body_val = FlatMap::new();
     for param in &header.parameters {
         let entry_arg = *entry_scalar.get(&param.value)?;
-        let param_index = function
+        let parameter_index = function
             .parameters
             .iter()
             .position(|fp| fp.value == entry_arg)?;
-        header_val_to_param_idx.insert(param.value, param_index);
+        header_val_to_param_idx.insert(param.value, parameter_index);
         let body_val = h_to_b_scalar
             .iter()
             .find_map(|(&bp, &arg)| (arg == param.value).then_some(bp))
             .unwrap_or(param.value);
-        param_idx_to_body_val.insert(param_index, body_val);
+        param_idx_to_body_val.insert(parameter_index, body_val);
     }
     let iv_param_idx = *header_val_to_param_idx.get(&iv_header)?;
     let bound_param_idx = *header_val_to_param_idx.get(&bound_header)?;
@@ -335,8 +335,11 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
         if param.value == iv_header {
             continue;
         }
-        let back_arg = *back_scalar.get(&param.value)?;
-        let resolved = h_to_b_scalar.get(&back_arg).copied().unwrap_or(back_arg);
+        let back_argument = *back_scalar.get(&param.value)?;
+        let resolved = h_to_b_scalar
+            .get(&back_argument)
+            .copied()
+            .unwrap_or(back_argument);
         if resolved != param.value {
             return None;
         }
@@ -387,26 +390,26 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     let mut cur_id = when_false.target;
     let mut exit = None;
     for _ in 0..4 {
-        let blk = function.block(cur_id)?;
+        let block = function.block(cur_id)?;
         if cur_id == function.entry || cur_id == *header_id || cur_id == body_id {
             return None;
         }
-        let blk_preds = preds.get(&cur_id)?;
-        if blk_preds.len() != 1 {
+        let block_preds = preds.get(&cur_id)?;
+        if block_preds.len() != 1 {
             return None;
         }
-        let ops = &blk.operations;
+        let operations = &block.operations;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "exit chain recognizer only admits Jump and ReturnUnit terminators"
         )]
-        match ops.last()? {
+        match operations.last()? {
             AbstractOperation::Jump {
                 target,
                 cleanup_actions,
                 ..
             } if cleanup_actions.is_empty() => {
-                for operation in &ops[..ops.len() - 1] {
+                for operation in &operations[..operations.len() - 1] {
                     if !is_pure_header_op(operation) {
                         return None;
                     }
@@ -417,7 +420,9 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
                 cleanup_actions, ..
             } if cleanup_actions.is_empty() => {
                 let mut tail_call = None;
-                for (operation_index, operation) in ops[..ops.len() - 1].iter().enumerate() {
+                for (operation_index, operation) in
+                    operations[..operations.len() - 1].iter().enumerate()
+                {
                     if is_pure_header_op(operation) {
                         continue;
                     }
@@ -941,10 +946,10 @@ fn apply_tail_chain_fusion(functions: &mut [AbstractFunction], plan: TailChainFu
         .blocks
         .binary_search_by_key(&plan.f1_body, |block| block.block)
     {
-        let ops = &mut f1.blocks[b1_idx].operations;
-        let term = ops.pop().expect("F1 body has terminator");
-        ops.extend(plan.cloned_b2_ops.into_vec());
-        ops.push(term);
+        let operations = &mut f1.blocks[b1_idx].operations;
+        let term = operations.pop().expect("F1 body has terminator");
+        operations.extend(plan.cloned_b2_ops.into_vec());
+        operations.push(term);
     }
     // 2. Remove the tail call to F2 from F1's exit block.
     if let Ok(exit_idx) = f1
@@ -960,11 +965,11 @@ fn max_value_id(function: &AbstractFunction) -> u64 {
     for parameter in function.parameters.iter() {
         max = max.max(parameter.value.get());
     }
-    for blk in &function.blocks {
-        for parameter in &blk.parameters {
+    for block in &function.blocks {
+        for parameter in &block.parameters {
             max = max.max(parameter.value.get());
         }
-        for operation in &blk.operations {
+        for operation in &block.operations {
             if let Some(value) = defined_scalar_value(operation) {
                 max = max.max(value.get());
             }

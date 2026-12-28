@@ -215,7 +215,7 @@ machine apply_child_verdict(
     child_val: bool8
 ) -> DfsFrame {
     let next_dec_set: bool8 = frame.decisive_set || (any_mode && child_val) || (!any_mode && !child_val);
-    let next_dec_val: bool8 = match frame.decisive_set {
+    let next_dec_value: bool8 = match frame.decisive_set {
         true -> frame.decisive_val,
         false ->
             match any_mode {
@@ -228,7 +228,7 @@ machine apply_child_verdict(
         next_edge: frame.next_edge,
         relevant: true,
         decisive_set: next_dec_set,
-        decisive_val: next_dec_val
+        decisive_val: next_dec_value
     }
 }
 
@@ -277,9 +277,9 @@ machine ancestry_finish_frame(
                 false -> ancestry_step_stop(ANC_OK_FALSE)
             },
         false -> {
-            let parent_pos: u64 = top_idx - 1u64;
-            let pframe: DfsFrame = stack[parent_pos];
-            stack[parent_pos] = apply_child_verdict(pframe, any_mode, verdict);
+            let parent_position: u64 = top_idx - 1u64;
+            let pframe: DfsFrame = stack[parent_position];
+            stack[parent_position] = apply_child_verdict(pframe, any_mode, verdict);
             ancestry_step_continue(top_idx)
         }
     };
@@ -340,9 +340,9 @@ machine ancestry_step_edge(
                             ancestry_step_continue(depth)
                         },
                         st == STATE_CHECKED_TRUE || st == STATE_CHECKED_FALSE -> {
-                            let cached_val: bool8 = st == STATE_CHECKED_TRUE;
+                            let cached_value: bool8 = st == STATE_CHECKED_TRUE;
                             let updated: DfsFrame = stack[top_idx];
-                            stack[top_idx] = apply_child_verdict(updated, any_mode, cached_val);
+                            stack[top_idx] = apply_child_verdict(updated, any_mode, cached_value);
                             ancestry_step_continue(depth)
                         },
                         !(depth < stack.length) -> ancestry_step_stop(ANC_ERR_STACK_OVERFLOW),
@@ -390,8 +390,8 @@ machine ancestry_dfs_step(
         depth == 0u64 -> ANC_OK_FALSE,
         steps_left == 0u64 -> ANC_ERR_CYCLE,
         _ -> {
-            let top_idx: u64 = depth - 1u64;
-            let frame: DfsFrame = stack[top_idx];
+            let top_index: u64 = depth - 1u64;
+            let frame: DfsFrame = stack[top_index];
             match frame.loan_idx < formed_count {
                 false -> ANC_ERR_MISSING_PARENT,
                 true -> {
@@ -404,9 +404,9 @@ machine ancestry_dfs_step(
                                 node.lender_kind == |conf|::LENDER_SELECTED -> node.selected_count,
                                 _ -> 0u64
                             };
-                            let edge_idx: u64 = frame.next_edge;
-                            let step: AncestryStepOut = match frame.decisive_set || edge_idx >= edge_count {
-                                true -> ancestry_finish_frame(frame, edge_count, any_mode, visited, stack, top_idx),
+                            let edge_index: u64 = frame.next_edge;
+                            let step: AncestryStepOut = match frame.decisive_set || edge_index >= edge_count {
+                                true -> ancestry_finish_frame(frame, edge_count, any_mode, visited, stack, top_index),
                                 false ->
                                     ancestry_step_edge(
                                         formed,
@@ -415,13 +415,13 @@ machine ancestry_dfs_step(
                                         by_obligation,
                                         node,
                                         frame,
-                                        edge_idx,
+                                        edge_index,
                                         target_idx,
                                         target_ob,
                                         any_mode,
                                         visited,
                                         stack,
-                                        top_idx,
+                                        top_index,
                                         depth
                                     )
                             };
@@ -545,11 +545,21 @@ machine check_release_children_step(
     let selected_outcome: u64 = match index < holding_count {
         false -> |conf|::CONFLICT_NONE,
         true -> {
-            let child_idx: u64 = holding_loans[index];
-            match child_idx < formed_count {
+            let child_index: u64 = holding_loans[index];
+            match child_index < formed_count {
                 false -> |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
                 true -> {
-                    let outcome: u64 = check_loan_ancestry(child_idx, released_idx, true, formed, formed_count, selected_parents, by_obligation, visited, stack);
+                    let outcome: u64 = check_loan_ancestry(
+                        child_index,
+                        released_idx,
+                        true,
+                        formed,
+                        formed_count,
+                        selected_parents,
+                        by_obligation,
+                        visited,
+                        stack
+                    );
                     match outcome == ANC_OK_FALSE {
                         false -> |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
                         true ->

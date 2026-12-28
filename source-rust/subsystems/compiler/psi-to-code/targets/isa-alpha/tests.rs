@@ -222,14 +222,14 @@ fn tape_rejects_symbolic_operands_and_missing_or_duplicate_labels() {
 
 #[test]
 fn tape_resolves_out_of_order_function_block_and_local_labels() {
-    let m1 = MachineId::new(1).unwrap();
-    let m2 = MachineId::new(2).unwrap();
-    let b1 = Label::Block(m1, BlockId::new(1).unwrap());
-    let b3 = Label::Block(m1, BlockId::new(3).unwrap());
-    let l0 = Label::Local(m1, 0);
-    let l2 = Label::Local(m1, 2);
-    let f1 = Label::Function(m1);
-    let f2 = Label::Function(m2);
+    let machine_1 = MachineId::new(1).unwrap();
+    let machine_2 = MachineId::new(2).unwrap();
+    let b1 = Label::Block(machine_1, BlockId::new(1).unwrap());
+    let b3 = Label::Block(machine_1, BlockId::new(3).unwrap());
+    let l0 = Label::Local(machine_1, 0);
+    let l2 = Label::Local(machine_1, 2);
+    let f1 = Label::Function(machine_1);
+    let f2 = Label::Function(machine_2);
     let mut tape = Tape::default();
     tape.append(&[
         Instruction::Label(f2),
@@ -257,18 +257,18 @@ fn tape_resolves_out_of_order_function_block_and_local_labels() {
 
 #[test]
 fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
-    let addr = ValueId::new(1).unwrap();
-    let val = ValueId::new(2).unwrap();
+    let address = ValueId::new(1).unwrap();
+    let value = ValueId::new(2).unwrap();
     let out = ValueId::new(3).unwrap();
     let frame = allocation::plan_scalar_frame(0, 2, &[]).unwrap();
     let bound = bind(
         &[
-            Instruction::StoreByte(Value(addr), Value(val)),
-            Instruction::LoadByte(Value(out), Value(addr)),
+            Instruction::StoreByte(Value(address), Value(value)),
+            Instruction::LoadByte(Value(out), Value(address)),
         ],
         &[
-            (addr, ScalarHome::Spill(0)),
-            (val, ScalarHome::Spill(1)),
+            (address, ScalarHome::Spill(0)),
+            (value, ScalarHome::Spill(1)),
             (out, register_home(16)),
         ],
         &frame,
@@ -288,11 +288,14 @@ fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
 
 #[test]
 fn write_binds_spills_and_encodes_opcode_12() {
-    let val = ValueId::new(1).unwrap();
+    let value = ValueId::new(1).unwrap();
     let frame = allocation::plan_scalar_frame(0, 1, &[]).unwrap();
     let bound = bind(
-        &[Instruction::Write(Value(val)), Instruction::Halt(Fixed(0))],
-        &[(val, ScalarHome::Spill(0))],
+        &[
+            Instruction::Write(Value(value)),
+            Instruction::Halt(Fixed(0)),
+        ],
+        &[(value, ScalarHome::Spill(0))],
         &frame,
     )
     .unwrap();
@@ -305,11 +308,11 @@ fn write_binds_spills_and_encodes_opcode_12() {
 
 #[test]
 fn read_binds_spills_and_encodes_opcode_11() {
-    let val = ValueId::new(1).unwrap();
+    let value = ValueId::new(1).unwrap();
     let frame = allocation::plan_scalar_frame(0, 1, &[]).unwrap();
     let bound = bind(
-        &[Instruction::Read(Value(val)), Instruction::Halt(Fixed(0))],
-        &[(val, ScalarHome::Spill(0))],
+        &[Instruction::Read(Value(value)), Instruction::Halt(Fixed(0))],
+        &[(value, ScalarHome::Spill(0))],
         &frame,
     )
     .unwrap();

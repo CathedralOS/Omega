@@ -1,7 +1,7 @@
 use filesystem/platforms/windows/raw/control.omg;
 use filesystem/platforms/windows/raw/position_pins.omg as pins;
 use filesystem/platforms/windows/raw/transfer.omg;
-use filesystem/platforms/windows/raw/transfer_native.omg as transfer_io;
+use filesystem/platforms/windows/raw/transfer_native.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Positioned transfers run on a synchronous duplicate of the caller's file
@@ -18,7 +18,8 @@ machine windows_filesystem_native_read_at(
     offset: i64
 ) -> i64
     reaches |authority|::FilesystemContentRead
-    blocks? {
+    blocks?
+{
     transition offset >= 0 && count <= buffer.length && count <= 4294967295 {
         true -> blocks? pin(handle, buffer, count, offset),
         false -> (-87)
@@ -30,7 +31,8 @@ machine windows_filesystem_native_read_at(
         count: u64,
         offset: i64
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let pinned: |pins|::WindowsPinnedAccessResult = blocks? |pins|::windows_positioned_pin(handle);
         transition pinned {
             |pins|::WindowsPinnedAccessResult::Error { code } -> (|pins|::windows_positioned_error(code)),
@@ -39,28 +41,30 @@ machine windows_filesystem_native_read_at(
     }
 
     machine check_handle(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         granted: u32,
         buffer: @mutable [u8],
         count: u64,
         offset: i64
     ) -> i64
-        blocks? {
-        transition (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+        blocks?
+    {
+        transition (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 {
             true -> blocks? check_access(handle, granted, buffer, count, offset),
             false -> (-31)
         }
     }
 
     machine check_access(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         granted: u32,
         buffer: @mutable [u8],
         count: u64,
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         transition (granted & 1048577) == 1048577 {
             true -> blocks? save_cursor(handle, buffer, count, offset),
             false -> blocks? denied(handle)
@@ -68,21 +72,23 @@ machine windows_filesystem_native_read_at(
     }
 
     machine denied(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? |pins|::windows_positioned_close(handle);
         -5
     }
 
     machine save_cursor(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         buffer: @mutable [u8],
         count: u64,
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let saved: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(|pins|::windows_positioned_handle(handle), 0, 1);
         transition saved >= 0 {
             true -> blocks? position(handle, saved, buffer, count, offset),
@@ -91,23 +97,25 @@ machine windows_filesystem_native_read_at(
     }
 
     machine save_failed(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? |pins|::windows_positioned_close(handle);
         |transfer|::windows_transfer_completion(saved, released)
     }
 
     machine position(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64,
         buffer: @mutable [u8],
         count: u64,
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let positioned: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(|pins|::windows_positioned_handle(handle), offset, 0);
         transition positioned == offset {
             true -> blocks? transfer(handle, saved, buffer, count),
@@ -116,13 +124,14 @@ machine windows_filesystem_native_read_at(
     }
 
     machine transfer(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64,
         buffer: @mutable [u8],
         count: u64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let result: i64 = blocks? |transfer|::windows_read_pinned(handle, buffer, count);
         blocks? |pins|::windows_positioned_finish(handle, saved, result)
     }
@@ -134,7 +143,8 @@ machine windows_filesystem_native_write_at(
     offset: i64
 ) -> i64
     reaches |authority|::FilesystemContentWrite
-    blocks? {
+    blocks?
+{
     transition offset >= 0 && bytes.length <= 4294967295 {
         true -> blocks? pin(handle, bytes, offset),
         false -> (-87)
@@ -145,7 +155,8 @@ machine windows_filesystem_native_write_at(
         bytes: @[u8],
         offset: i64
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let pinned: |pins|::WindowsPinnedAccessResult = blocks? |pins|::windows_positioned_pin(handle);
         transition pinned {
             |pins|::WindowsPinnedAccessResult::Error { code } -> (|pins|::windows_positioned_error(code)),
@@ -154,26 +165,28 @@ machine windows_filesystem_native_write_at(
     }
 
     machine check_handle(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         granted: u32,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        blocks? {
-        transition (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+        blocks?
+    {
+        transition (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 {
             true -> blocks? check_access(handle, granted, bytes, offset),
             false -> (-31)
         }
     }
 
     machine check_access(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         granted: u32,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         transition (granted & 1048578) == 1048578 {
             true -> blocks? save_cursor(handle, bytes, offset),
             false -> blocks? denied(handle)
@@ -181,20 +194,22 @@ machine windows_filesystem_native_write_at(
     }
 
     machine denied(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? |pins|::windows_positioned_close(handle);
         -5
     }
 
     machine save_cursor(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let saved: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(|pins|::windows_positioned_handle(handle), 0, 1);
         transition saved >= 0 {
             true -> blocks? position(handle, saved, bytes, offset),
@@ -203,22 +218,24 @@ machine windows_filesystem_native_write_at(
     }
 
     machine save_failed(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64
     ) -> i64
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? |pins|::windows_positioned_close(handle);
         |transfer|::windows_transfer_completion(saved, released)
     }
 
     machine position(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let positioned: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(|pins|::windows_positioned_handle(handle), offset, 0);
         transition positioned == offset {
             true -> blocks? transfer(handle, saved, bytes),
@@ -227,12 +244,13 @@ machine windows_filesystem_native_write_at(
     }
 
     machine transfer(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         saved: i64,
         bytes: @[u8]
     ) -> i64
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         let result: i64 = blocks? |transfer|::windows_write_pinned(handle, bytes);
         blocks? |pins|::windows_positioned_finish(handle, saved, result)
     }

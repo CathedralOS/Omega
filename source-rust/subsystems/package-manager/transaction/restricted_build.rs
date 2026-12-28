@@ -302,12 +302,12 @@ const REVIEW_HEADER: &str =
 
 fn encode_hex_key(key: &Key) -> [u8; 64] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = [0u8; 64];
+    let mut output_bytes = [0u8; 64];
     for (index, &byte) in key.iter().enumerate() {
-        out[index * 2] = HEX[(byte >> 4) as usize];
-        out[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        output_bytes[index * 2] = HEX[(byte >> 4) as usize];
+        output_bytes[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    out
+    output_bytes
 }
 
 pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, PackageCommandError> {

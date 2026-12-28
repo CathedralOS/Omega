@@ -11,7 +11,7 @@ use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/types/types.omg as syntax_types;
@@ -19,10 +19,10 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/lookup/implementation_arguments.omg as implementations;
@@ -69,12 +69,12 @@ public machine stage02_workspace_create(
     let outcome: Stage02WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage02WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     Stage02WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } ->
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } ->
                     Stage02WorkspaceCreateOutcome::Ok {
                         workspace: Stage02Workspace { parsed: move parsed, resolved: move resolved }
                     }
@@ -90,7 +90,7 @@ public machine stage02_workspace_release(
     reaches |vmem|::OsPageMemory
 {
     let { parsed, resolved } = move workspace;
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
 }
 
@@ -150,14 +150,14 @@ public const STAGE02_REFUSAL_UNDECLARED_IDENTIFIER: u8 = |stage02_resolve|::REFU
 public data ParseResolveAndTypeResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
+    case ResolveRefused(refusal: |resolved_syntax_side_table|::ResolveRefusal);
+    case TypeRefused(refusal: |typed_syntax_side_table|::TypeRefusal);
 }
 
 public data Stage03Workspace [linear] {
     parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable;
 }
 
 public data Stage03WorkspaceCreateOutcome {
@@ -172,19 +172,19 @@ public machine stage03_workspace_create(
     let outcome: Stage03WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage03WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     Stage03WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-                    match |tside|::typed_syntax_side_table_create() {
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            |rside|::resolved_syntax_side_table_release(move resolved);
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                             |syntax|::parsed_text_release(move parsed);
                             Stage03WorkspaceCreateOutcome::Failed
                         },
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } ->
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } ->
                             Stage03WorkspaceCreateOutcome::Ok {
                                 workspace: Stage03Workspace {
                                     parsed: move parsed,
@@ -206,8 +206,8 @@ public machine stage03_workspace_release(
     reaches |vmem|::OsPageMemory
 {
     let { parsed, resolved, typed } = move workspace;
-    |tside|::typed_syntax_side_table_release(move typed);
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
 }
 
@@ -216,8 +216,8 @@ public machine stage03_workspace_release(
 public machine type_resolved_file(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     |type_batch|::type_resolved_file(source, roots, resolved, typed);
 }
@@ -232,11 +232,11 @@ public machine parse_resolve_and_type_text(
     let outcome: ParseResolveAndTypeResult = match parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            match |rside|::is_ok(@workspace.resolved) {
+            match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
                 false -> ParseResolveAndTypeResult::ResolveRefused { refusal: workspace.resolved.refusal },
                 true -> {
                     type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    match |tside|::is_ok(@workspace.typed) {
+                    match |typed_syntax_side_table|::is_ok(@workspace.typed) {
                         true -> ParseResolveAndTypeResult::Complete,
                         false -> ParseResolveAndTypeResult::TypeRefused { refusal: workspace.typed.refusal }
                     }
@@ -254,35 +254,35 @@ public machine typed_lookup_symbol_type(
     name: @[u8],
     namespace_mask: u32
 ) -> u32 {
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, name);
-    let sym: u32 = |rside|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, namespace_mask);
-    |stage03_type|::get_sym_type(@workspace.typed, sym)
+    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@workspace.resolved.names, name);
+    let symbol_id: u32 = |resolved_syntax_side_table|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, namespace_mask);
+    |stage03_type|::get_sym_type(@workspace.typed, symbol_id)
 }
 
-public const STAGE03_TYPE_U64: u32 = |tside|::TYPE_U64;
-public const STAGE03_TYPE_BOOL: u32 = |tside|::TYPE_BOOL;
-public const STAGE03_TY_KIND_DATA: u8 = |tside|::TY_KIND_DATA;
-public const STAGE03_TY_KIND_MACHINE: u8 = |tside|::TY_KIND_MACHINE;
-public const STAGE03_REFUSAL_DOMAIN_CARRIER: u8 = |tside|::TYPE_REFUSAL_DOMAIN_CARRIER;
-public const STAGE03_REFUSAL_DOMAIN_AMBIGUOUS: u8 = |tside|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS;
-public const STAGE03_REFUSAL_TYPE_MISMATCH: u8 = |tside|::TYPE_REFUSAL_TYPE_MISMATCH;
-public const STAGE03_REFUSAL_ARITY_MISMATCH: u8 = |tside|::TYPE_REFUSAL_ARITY_MISMATCH;
-public const STAGE03_REFUSAL_UNKNOWN_FIELD: u8 = |tside|::TYPE_REFUSAL_UNKNOWN_FIELD;
-public const STAGE03_REFUSAL_NON_BOOL_CONDITION: u8 = |tside|::TYPE_REFUSAL_NON_BOOL_CONDITION;
+public const STAGE03_TYPE_U64: u32 = |typed_syntax_side_table|::TYPE_U64;
+public const STAGE03_TYPE_BOOL: u32 = |typed_syntax_side_table|::TYPE_BOOL;
+public const STAGE03_TY_KIND_DATA: u8 = |typed_syntax_side_table|::TY_KIND_DATA;
+public const STAGE03_TY_KIND_MACHINE: u8 = |typed_syntax_side_table|::TY_KIND_MACHINE;
+public const STAGE03_REFUSAL_DOMAIN_CARRIER: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CARRIER;
+public const STAGE03_REFUSAL_DOMAIN_AMBIGUOUS: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS;
+public const STAGE03_REFUSAL_TYPE_MISMATCH: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH;
+public const STAGE03_REFUSAL_ARITY_MISMATCH: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH;
+public const STAGE03_REFUSAL_UNKNOWN_FIELD: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_UNKNOWN_FIELD;
+public const STAGE03_REFUSAL_NON_BOOL_CONDITION: u8 = |typed_syntax_side_table|::TYPE_REFUSAL_NON_BOOL_CONDITION;
 
 public data ParseThroughPrepareResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
-    case PrepareRefused(refusal: |pside|::PrepareRefusal);
+    case ResolveRefused(refusal: |resolved_syntax_side_table|::ResolveRefusal);
+    case TypeRefused(refusal: |typed_syntax_side_table|::TypeRefusal);
+    case PrepareRefused(refusal: |prepared_syntax_side_table|::PrepareRefusal);
 }
 
 public data Stage04Workspace [linear] {
     parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable;
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
 }
 
 public data Stage04WorkspaceCreateOutcome {
@@ -297,27 +297,27 @@ public machine stage04_workspace_create(
     let outcome: Stage04WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage04WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     Stage04WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-                    match |tside|::typed_syntax_side_table_create() {
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            |rside|::resolved_syntax_side_table_release(move resolved);
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                             |syntax|::parsed_text_release(move parsed);
                             Stage04WorkspaceCreateOutcome::Failed
                         },
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                            match |pside|::prepared_syntax_side_table_create() {
-                                |pside|::PreparedCreateOutcome::Failed -> {
-                                    |tside|::typed_syntax_side_table_release(move typed);
-                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
+                            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                                     |syntax|::parsed_text_release(move parsed);
                                     Stage04WorkspaceCreateOutcome::Failed
                                 },
-                                |pside|::PreparedCreateOutcome::Ok { prepared } ->
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared } ->
                                     Stage04WorkspaceCreateOutcome::Ok {
                                         workspace: Stage04Workspace {
                                             parsed: move parsed,
@@ -342,9 +342,9 @@ public machine stage04_workspace_release(
     reaches |vmem|::OsPageMemory
 {
     let { parsed, resolved, typed, prepared } = move workspace;
-    |pside|::prepared_syntax_side_table_release(move prepared);
-    |tside|::typed_syntax_side_table_release(move typed);
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
 }
 
@@ -360,11 +360,11 @@ public machine parse_through_prepare_text(
     let outcome: ParseThroughPrepareResult = match parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            match |rside|::is_ok(@workspace.resolved) {
+            match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
                 false -> ParseThroughPrepareResult::ResolveRefused { refusal: workspace.resolved.refusal },
                 true -> {
                     type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    match |tside|::is_ok(@workspace.typed) {
+                    match |typed_syntax_side_table|::is_ok(@workspace.typed) {
                         false -> ParseThroughPrepareResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
                             |prepare_batch|::prepare_typed_file(
@@ -373,7 +373,7 @@ public machine parse_through_prepare_text(
                                 @mutable workspace.typed,
                                 @mutable workspace.prepared
                             );
-                            match |pside|::is_ok(@workspace.prepared) {
+                            match |prepared_syntax_side_table|::is_ok(@workspace.prepared) {
                                 true -> ParseThroughPrepareResult::Complete,
                                 false -> ParseThroughPrepareResult::PrepareRefused { refusal: workspace.prepared.refusal }
                             }
@@ -394,25 +394,25 @@ public data ScalarRecordSchema = |record_plans|::ScalarRecordSchema;
 public machine reflect_scalar_record(
     roots: @|parser|::ParsedRootItems,
     symbols: @[u32],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     subject: u32,
     target: |record_layouts|::Target,
     output: @mutable ScalarRecordSchema
 ) -> bool8 {
     |record_plans|::begin_schema(output);
-    let owner: u64 = |tside|::type_data_a(@typed.pool, subject) as u64;
-    let kind: u8 = |tside|::type_kind(@typed.pool, subject);
+    let owner: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, subject) as u64;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject);
     let outcome: bool8 = match {
-        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_decl_index.length ->
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_decl_index.length ->
             false,
-        kind != |tside|::TY_KIND_DATA && !|tside|::valid_data_application(typed, subject) -> false,
+        kind != |typed_syntax_side_table|::TY_KIND_DATA && !|typed_syntax_side_table|::valid_data_application(typed, subject) -> false,
         target.name == 0 || target.name > resolved.names.count || target.pointer_size == 0 || target.pointer_alignment == 0 -> false,
         _ -> {
-            let root: u64 = |rside|::symbol_decl_index_get(resolved, owner - 1) as u64;
+            let root: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, owner - 1) as u64;
             match {
                 root >= roots.count || root >= roots.items.length -> false,
-                |type_batch|::lookup_root(resolved, symbols, root, |rside|::KIND_DATA) != owner as u32 -> false,
+                |type_batch|::lookup_root(resolved, symbols, root, |resolved_syntax_side_table|::KIND_DATA) != owner as u32 -> false,
                 _ ->
                     match |parser|::root_items_get(roots, root) {
                         |parser|::Root::Data { item } ->
@@ -431,8 +431,8 @@ public machine reflect_scalar_record(
 machine reflect_fields(
     roots: @|parser|::ParsedRootItems,
     definition: |syntax_decl|::DataDefinition,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     subject: u32,
     target: |record_layouts|::Target,
     output: @mutable ScalarRecordSchema
@@ -465,8 +465,8 @@ machine reflect_fields(
 
     machine collect(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         subject: u32,
         target: |record_layouts|::Target,
         index: u64,
@@ -482,9 +482,14 @@ machine reflect_fields(
             false ->
                 match |trees|::tables_data_members_get(@roots.tables, index) {
                     |syntax_decl|::DataMember::Field { value } -> {
-                        let owner: u32 = |tside|::type_data_a(@typed.pool, subject);
-                        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, index as u32, |rside|::KIND_FIELD);
-                        let field: u32 = |tside|::applied_field_type(typed, subject, symbol);
+                        let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, subject);
+                        let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                            resolved,
+                            owner,
+                            index as u32,
+                            |resolved_syntax_side_table|::KIND_FIELD
+                        );
+                        let field: u32 = |typed_syntax_side_table|::applied_field_type(typed, subject, symbol);
                         let accepted: bool8 = value.is_erased || (symbol != 0 && |record_plans|::append_scalar(
                             target,
                             scalar_row(@typed.pool, field),
@@ -506,32 +511,33 @@ machine reflect_fields(
 }
 
 machine scalar_row(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     field: u32
 ) -> |reflection|::ReflectedTypeRow {
-    let kind: u8 = |tside|::type_kind(pool, field);
-    let carrier: u32 = match kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_POLICY_INTEGER {
-        true -> |tside|::type_data_a(pool, field),
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, field);
+    let carrier: u32 = match kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER {
+        true -> |typed_syntax_side_table|::type_data_a(pool, field),
         false -> field
     };
-    let bits: u64 = |tside|::type_data_b(pool, carrier) as u64;
+    let bits: u64 = |typed_syntax_side_table|::type_data_b(pool, carrier) as u64;
     let outcome: |reflection|::ReflectedTypeRow = match {
-        field == |tside|::TYPE_BOOL -> |reflection|::ReflectedTypeRow {
+        field == |typed_syntax_side_table|::TYPE_BOOL -> |reflection|::ReflectedTypeRow {
                 kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
                 value_bits: 1,
                 ..
             },
-        kind == |tside|::TY_KIND_BOOL ->
+        kind == |typed_syntax_side_table|::TY_KIND_BOOL ->
             |reflection|::ReflectedTypeRow {
                 kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
-                value_bits: |tside|::boolean_width(pool, field),
+                value_bits: |typed_syntax_side_table|::boolean_width(pool, field),
                 ..
             },
-        field == |tside|::TYPE_F32 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F32, .. },
-        field == |tside|::TYPE_F64 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F64, .. },
-        field == |tside|::TYPE_UNIT || field == |tside|::TYPE_NEVER -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_UNIT, .. },
-        carrier == |tside|::TYPE_ADDRESS -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_ADDR, .. },
-        |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_INT ->
+        field == |typed_syntax_side_table|::TYPE_F32 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F32, .. },
+        field == |typed_syntax_side_table|::TYPE_F64 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F64, .. },
+        field == |typed_syntax_side_table|::TYPE_UNIT || field == |typed_syntax_side_table|::TYPE_NEVER ->
+            |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_UNIT, .. },
+        carrier == |typed_syntax_side_table|::TYPE_ADDRESS -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_ADDR, .. },
+        |typed_syntax_side_table|::type_kind(pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT ->
             |reflection|::ReflectedTypeRow {
                 kind: |reflection|::TYPE_KIND_PRIMITIVE_INT,
                 value_bits: bits,
@@ -580,21 +586,22 @@ public const LAYOUT_FULL: u8 = |record_plans|::FULL;
 // Keep the target, declaration order and field widths bound to the
 // policy input. A rejected return must leave earlier targets intact.
 public machine prepare_record_result(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     application: |record_layouts|::Application,
     schema: @ScalarRecordSchema,
     returned: @ReturnedRecordLayout,
     spans: @mutable [LayoutBitSpan],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> RecordLayoutOutcome {
     let count: u64 = schema.count;
     let retired: u64 = schema.retired_count;
     let active: u64 = returned.entry_count;
     mutable placements: [|layout_validation|::ReturnedRecordEntry; 64];
     let outcome: RecordLayoutOutcome = match {
-        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
-        schema.subject != application.schema_type || !|tside|::bound_record_layout(resolved, @typed.pool, application, schema.target.name) ->
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared) ->
+            |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        schema.subject != application.schema_type || !|typed_syntax_side_table|::bound_record_layout(resolved, @typed.pool, application, schema.target.name) ->
             |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
         count > schema.fields.length || count > schema.positions.length || count > schema.declarations.length || retired > schema.retired.length ->
             |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
@@ -623,15 +630,20 @@ public machine prepare_record_result(
     outcome
 }
 
-public data Stage04ConstValue = |pside|::ConstValue;
+public data Stage04ConstValue = |prepared_syntax_side_table|::ConstValue;
 
 public machine prepared_lookup_const(
     workspace: @Stage04Workspace,
     name: @[u8]
 ) -> Stage04ConstValue {
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, name);
-    let sym: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
-    |pside|::get_sym_const(@workspace.prepared, sym)
+    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@workspace.resolved.names, name);
+    let symbol_id: u32 = |resolved_syntax_side_table|::lookup_lexical(
+        @workspace.resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        name_id,
+        |resolved_syntax_side_table|::NS_VALUE
+    );
+    |prepared_syntax_side_table|::get_sym_const(@workspace.prepared, symbol_id)
 }
 
 public machine prepared_lookup_spec_id(
@@ -639,31 +651,31 @@ public machine prepared_lookup_spec_id(
     scope_symbol: u32,
     name: @[u8]
 ) -> u32 {
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, name);
-    let sym: u32 = |rside|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, |rside|::NS_VALUE);
-    |pside|::find_monomorphic_spec(@workspace.prepared.specs, sym)
+    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@workspace.resolved.names, name);
+    let symbol_id: u32 = |resolved_syntax_side_table|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, |resolved_syntax_side_table|::NS_VALUE);
+    |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol_id)
 }
 
-public const STAGE04_CONST_UINT: u8 = |pside|::CONST_UINT;
-public const STAGE04_SPEC_NONE: u32 = |pside|::SPEC_NONE;
-public const STAGE04_REFUSAL_DIV_BY_ZERO: u8 = |pside|::PREP_REFUSAL_DIV_BY_ZERO;
-public const STAGE04_REFUSAL_CONST_OVERFLOW: u8 = |pside|::PREP_REFUSAL_CONST_OVERFLOW;
+public const STAGE04_CONST_UINT: u8 = |prepared_syntax_side_table|::CONST_UINT;
+public const STAGE04_SPEC_NONE: u32 = |prepared_syntax_side_table|::SPEC_NONE;
+public const STAGE04_REFUSAL_DIV_BY_ZERO: u8 = |prepared_syntax_side_table|::PREP_REFUSAL_DIV_BY_ZERO;
+public const STAGE04_REFUSAL_CONST_OVERFLOW: u8 = |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW;
 
 public data ParseThroughLowerResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
-    case PrepareRefused(refusal: |pside|::PrepareRefusal);
-    case LowerRefused(refusal: |lpir|::LowerRefusal);
+    case ResolveRefused(refusal: |resolved_syntax_side_table|::ResolveRefusal);
+    case TypeRefused(refusal: |typed_syntax_side_table|::TypeRefusal);
+    case PrepareRefused(refusal: |prepared_syntax_side_table|::PrepareRefusal);
+    case LowerRefused(refusal: |lowered_program|::LowerRefusal);
 }
 
 public data Stage05Workspace [linear] {
     parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
-    lowered: |lpir|::LoweredProgram;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable;
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
+    lowered: |lowered_program|::LoweredProgram;
 }
 
 public data Stage05WorkspaceCreateOutcome {
@@ -678,27 +690,27 @@ public machine stage05_workspace_create(
     let outcome: Stage05WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage05WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     Stage05WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-                    match |tside|::typed_syntax_side_table_create() {
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            |rside|::resolved_syntax_side_table_release(move resolved);
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                             |syntax|::parsed_text_release(move parsed);
                             Stage05WorkspaceCreateOutcome::Failed
                         },
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                            match |pside|::prepared_syntax_side_table_create() {
-                                |pside|::PreparedCreateOutcome::Failed -> {
-                                    |tside|::typed_syntax_side_table_release(move typed);
-                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
+                            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                                     |syntax|::parsed_text_release(move parsed);
                                     Stage05WorkspaceCreateOutcome::Failed
                                 },
-                                |pside|::PreparedCreateOutcome::Ok { prepared } ->
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared } ->
                                     finish_stage05_workspace_create(move parsed, move resolved, move typed, move prepared)
                             }
                         }
@@ -712,21 +724,21 @@ public machine stage05_workspace_create(
 
 machine finish_stage05_workspace_create(
     parsed: |syntax|::ParsedText,
-    resolved: |rside|::ResolvedSyntaxSideTable,
-    typed: |tside|::TypedSyntaxSideTable,
-    prepared: |pside|::PreparedSyntaxSideTable
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> Stage05WorkspaceCreateOutcome
     reaches |vmem|::OsPageMemory
 {
-    let outcome: Stage05WorkspaceCreateOutcome = match |lpir|::lowered_program_create() {
-        |lpir|::LoweredProgramCreateOutcome::Failed -> {
-            |pside|::prepared_syntax_side_table_release(move prepared);
-            |tside|::typed_syntax_side_table_release(move typed);
-            |rside|::resolved_syntax_side_table_release(move resolved);
+    let outcome: Stage05WorkspaceCreateOutcome = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
             |syntax|::parsed_text_release(move parsed);
             Stage05WorkspaceCreateOutcome::Failed
         },
-        |lpir|::LoweredProgramCreateOutcome::Ok { program as lowered } ->
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered } ->
             Stage05WorkspaceCreateOutcome::Ok {
                 workspace: Stage05Workspace {
                     parsed: move parsed,
@@ -746,10 +758,10 @@ public machine stage05_workspace_release(
     reaches |vmem|::OsPageMemory
 {
     let { parsed, resolved, typed, prepared, lowered } = move workspace;
-    |lpir|::lowered_program_release(move lowered);
-    |pside|::prepared_syntax_side_table_release(move prepared);
-    |tside|::typed_syntax_side_table_release(move typed);
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |lowered_program|::lowered_program_release(move lowered);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
 }
 
@@ -763,11 +775,11 @@ public machine parse_through_lower_text(
     let outcome: ParseThroughLowerResult = match parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            match |rside|::is_ok(@workspace.resolved) {
+            match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
                 false -> ParseThroughLowerResult::ResolveRefused { refusal: workspace.resolved.refusal },
                 true -> {
                     type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    match |tside|::is_ok(@workspace.typed) {
+                    match |typed_syntax_side_table|::is_ok(@workspace.typed) {
                         false -> ParseThroughLowerResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
                             |prepare_batch|::prepare_typed_file(
@@ -776,7 +788,7 @@ public machine parse_through_lower_text(
                                 @mutable workspace.typed,
                                 @mutable workspace.prepared
                             );
-                            match |pside|::is_ok(@workspace.prepared) {
+                            match |prepared_syntax_side_table|::is_ok(@workspace.prepared) {
                                 false -> ParseThroughLowerResult::PrepareRefused { refusal: workspace.prepared.refusal },
                                 true -> {
                                     |lower_batch|::lower_prepared_file(
@@ -787,7 +799,7 @@ public machine parse_through_lower_text(
                                         @workspace.prepared,
                                         @mutable workspace.lowered
                                     );
-                                    match |lpir|::is_ok(@workspace.lowered) {
+                                    match |lowered_program|::is_ok(@workspace.lowered) {
                                         true -> ParseThroughLowerResult::Complete,
                                         false -> ParseThroughLowerResult::LowerRefused { refusal: workspace.lowered.refusal }
                                     }
@@ -803,28 +815,28 @@ public machine parse_through_lower_text(
     outcome
 }
 
-public const STAGE05_OP_ADD: u8 = |lpir|::OP_ADD;
-public const STAGE05_OP_CALL: u8 = |lpir|::OP_CALL;
-public const STAGE05_OP_FIELD_READ: u8 = |lpir|::OP_FIELD_READ;
-public const STAGE05_OP_CONST_UINT: u8 = |lpir|::OP_CONST_UINT;
-public const STAGE05_TERM_RETURN: u8 = |lpir|::TERM_RETURN;
+public const STAGE05_OP_ADD: u8 = |lowered_program|::OP_ADD;
+public const STAGE05_OP_CALL: u8 = |lowered_program|::OP_CALL;
+public const STAGE05_OP_FIELD_READ: u8 = |lowered_program|::OP_FIELD_READ;
+public const STAGE05_OP_CONST_UINT: u8 = |lowered_program|::OP_CONST_UINT;
+public const STAGE05_TERM_RETURN: u8 = |lowered_program|::TERM_RETURN;
 
 public data ParseThroughCheckResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
-    case PrepareRefused(refusal: |pside|::PrepareRefusal);
-    case LowerRefused(refusal: |lpir|::LowerRefusal);
+    case ResolveRefused(refusal: |resolved_syntax_side_table|::ResolveRefusal);
+    case TypeRefused(refusal: |typed_syntax_side_table|::TypeRefusal);
+    case PrepareRefused(refusal: |prepared_syntax_side_table|::PrepareRefusal);
+    case LowerRefused(refusal: |lowered_program|::LowerRefusal);
     case CheckRefused(refusal: |cverdict|::CheckRefusal);
 }
 
 public data Stage06Workspace [linear] {
     parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
-    lowered: |lpir|::LoweredProgram;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable;
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
+    lowered: |lowered_program|::LoweredProgram;
     verdict: |cverdict|::CheckedProgramVerdict;
 }
 
@@ -840,27 +852,27 @@ public machine stage06_workspace_create(
     let outcome: Stage06WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage06WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     Stage06WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-                    match |tside|::typed_syntax_side_table_create() {
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            |rside|::resolved_syntax_side_table_release(move resolved);
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                             |syntax|::parsed_text_release(move parsed);
                             Stage06WorkspaceCreateOutcome::Failed
                         },
-                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                            match |pside|::prepared_syntax_side_table_create() {
-                                |pside|::PreparedCreateOutcome::Failed -> {
-                                    |tside|::typed_syntax_side_table_release(move typed);
-                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
+                            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                                     |syntax|::parsed_text_release(move parsed);
                                     Stage06WorkspaceCreateOutcome::Failed
                                 },
-                                |pside|::PreparedCreateOutcome::Ok { prepared } ->
+                                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared } ->
                                     finish_stage06_workspace_create(move parsed, move resolved, move typed, move prepared)
                             }
                         }
@@ -874,27 +886,27 @@ public machine stage06_workspace_create(
 
 machine finish_stage06_workspace_create(
     parsed: |syntax|::ParsedText,
-    resolved: |rside|::ResolvedSyntaxSideTable,
-    typed: |tside|::TypedSyntaxSideTable,
-    prepared: |pside|::PreparedSyntaxSideTable
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> Stage06WorkspaceCreateOutcome
     reaches |vmem|::OsPageMemory
 {
-    let outcome: Stage06WorkspaceCreateOutcome = match |lpir|::lowered_program_create() {
-        |lpir|::LoweredProgramCreateOutcome::Failed -> {
-            |pside|::prepared_syntax_side_table_release(move prepared);
-            |tside|::typed_syntax_side_table_release(move typed);
-            |rside|::resolved_syntax_side_table_release(move resolved);
+    let outcome: Stage06WorkspaceCreateOutcome = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
             |syntax|::parsed_text_release(move parsed);
             Stage06WorkspaceCreateOutcome::Failed
         },
-        |lpir|::LoweredProgramCreateOutcome::Ok { program as lowered } -> {
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered } -> {
             match |cverdict|::verdict_create() {
                 |cverdict|::VerdictCreateOutcome::Failed -> {
-                    |lpir|::lowered_program_release(move lowered);
-                    |pside|::prepared_syntax_side_table_release(move prepared);
-                    |tside|::typed_syntax_side_table_release(move typed);
-                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |lowered_program|::lowered_program_release(move lowered);
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                     |syntax|::parsed_text_release(move parsed);
                     Stage06WorkspaceCreateOutcome::Failed
                 },
@@ -922,10 +934,10 @@ public machine stage06_workspace_release(
 {
     let { parsed, resolved, typed, prepared, lowered, verdict } = move workspace;
     |cverdict|::verdict_release(move verdict);
-    |lpir|::lowered_program_release(move lowered);
-    |pside|::prepared_syntax_side_table_release(move prepared);
-    |tside|::typed_syntax_side_table_release(move typed);
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |lowered_program|::lowered_program_release(move lowered);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
 }
 
@@ -933,8 +945,8 @@ public machine stage06_workspace_release(
 // Stage 06 reads its type facts exclusively from the completed program.
 // All frontends retain the same checked verdict for publication or execution.
 public machine check_lowered(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     |stage06_check|::check_lowered_program(program, verdict);
@@ -977,8 +989,8 @@ public machine stage06_scratch_release(
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |stage06_check|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 
 public machine check_lowered_in_with_policy(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
     index_expansion_terms: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -988,8 +1000,8 @@ public machine check_lowered_in_with_policy(
 }
 
 public machine check_lowered_in(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8 {
@@ -1004,8 +1016,8 @@ public data Stage06PriorDepResult [copy] {
 }
 
 public machine check_lowered_in_with_prior_deps_and_policy(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
     index_expansion_terms: u64,
     prior_reused_mask: @[u8],
@@ -1041,8 +1053,8 @@ public machine check_lowered_in_with_prior_deps_and_policy(
 }
 
 public machine check_lowered_in_with_prior_and_deps(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
     prior_reused_mask: @[u8],
     prior_abi_rev_row_count: u32,
@@ -1085,7 +1097,7 @@ public data LoweredProofDigests [copy] {
 // `arg_count`) are intentionally excluded from `declarations_digest` so a
 // body-only edit triggers `PARTIAL_RECHECK` instead of `FULL_RECHECK`.
 public machine compute_lowered_proof_digests(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     out_decl_ids: @mutable [u64],
     out_abi_hashes: @mutable [u64],
     out_content_digests: @mutable [[u8; 32]]
@@ -1096,7 +1108,7 @@ public machine compute_lowered_proof_digests(
     ];
     let machine_count: u64 = program.machine_count as u64;
     let outcome: LoweredProofDigests = match machine_count > out_decl_ids.length || machine_count > out_abi_hashes.length || machine_count > out_content_digests.length
-            || machine_count > |lpir|::MAX_LOWERED_MACHINES {
+            || machine_count > |lowered_program|::MAX_LOWERED_MACHINES {
         true -> LoweredProofDigests {
                 ok: false,
                 machine_count: 0u64,
@@ -1104,58 +1116,58 @@ public machine compute_lowered_proof_digests(
                 program_fingerprint: zero32
             },
         false -> {
-            mutable enc: |digest_enc|::DomainDigestEncoder;
-            |digest_enc|::dde_init(@mutable enc, "omega-tier6a-pure-declarations-v2\0");
-            |digest_enc|::dde_len(@mutable enc, machine_count);
-            |digest_enc|::dde_u64(@mutable enc, program.literal_count);
-            let lit_bytes: @[u8] = |lpir|::literal_bytes_slice(program);
-            |digest_enc|::dde_bytes(@mutable enc, @lit_bytes[..clamp_extent(program.literal_count, lit_bytes.length)]);
-            |digest_enc|::dde_u64(@mutable enc, program.types.symbol_count);
-            |digest_enc|::dde_u64(@mutable enc, program.types.selection_count);
-            |digest_enc|::dde_u64(@mutable enc, program.types.boundary_count);
-            |digest_enc|::dde_u64(@mutable enc, program.requirement_count);
-            |digest_enc|::dde_u64(@mutable enc, program.crash_route_count);
-            |digest_enc|::dde_u64(@mutable enc, program.guard_count);
-            |digest_enc|::dde_u64(@mutable enc, program.comparison_count);
-            |digest_enc|::dde_u64(@mutable enc, program.ensures_comparison_count);
-            |digest_enc|::dde_u64(@mutable enc, program.ensures_guard_count);
-            |digest_enc|::dde_u64(@mutable enc, program.field_bound_count);
-            |digest_enc|::dde_u64(@mutable enc, program.param_field_bound_count);
-            |digest_enc|::dde_u64(@mutable enc, program.boundary_requires_count);
-            |digest_enc|::dde_u64(@mutable enc, program.boundary_crash_count);
-            |digest_enc|::dde_u64(@mutable enc, program.requirement_crash_ceiling_count);
-            |digest_enc|::dde_u64(@mutable enc, program.case_type_equation_count);
-            |digest_enc|::dde_u64(@mutable enc, program.boundary_provider_selection_count);
-            |digest_enc|::dde_u64(@mutable enc, program.native_binding_count);
-            |digest_enc|::dde_u64(@mutable enc, program.native_binding_bytes_used);
-            let nb_bytes: @[u8] = |lpir|::native_binding_bytes_slice(program);
-            |digest_enc|::dde_bytes(@mutable enc, @nb_bytes[..clamp_extent(program.native_binding_bytes_used, nb_bytes.length)]);
-            |digest_enc|::dde_u64(@mutable enc, program.service_closure_count);
-            |digest_enc|::dde_u64(@mutable enc, program.case_count);
-            |digest_enc|::dde_u64(@mutable enc, program.field_count);
-            |digest_enc|::dde_u64(@mutable enc, program.result_field_identity_count);
-            |digest_enc|::dde_u32(@mutable enc, program.rank_component_count);
-            |digest_enc|::dde_u32(@mutable enc, program.field_prefix_count);
-            |digest_enc|::dde_u64(@mutable enc, program.record_candidate_count);
-            |digest_enc|::dde_u64(@mutable enc, program.embed_equation_count);
-            |digest_enc|::dde_u64(@mutable enc, program.domain_element_bound_count);
-            |digest_enc|::dde_u64(@mutable enc, program.ensures_field_bound_count);
-            |digest_enc|::dde_u64(@mutable enc, program.predicate_summary_count);
-            |digest_enc|::dde_u64(@mutable enc, program.predicate_conjunct_count);
-            let decl_digest: [u8; 32] = |digest_enc|::dde_finish(@enc);
+            mutable domain_digest_encoder: |digest_enc|::DomainDigestEncoder;
+            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-declarations-v2\0");
+            |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.literal_count);
+            let literal_bytes: @[u8] = |lowered_program|::literal_bytes_slice(program);
+            |digest_enc|::dde_bytes(@mutable domain_digest_encoder, @literal_bytes[..clamp_extent(program.literal_count, literal_bytes.length)]);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.symbol_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.selection_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.boundary_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.requirement_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.crash_route_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.guard_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.comparison_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_comparison_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_guard_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.field_bound_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.param_field_bound_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_requires_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_crash_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.requirement_crash_ceiling_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.case_type_equation_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_provider_selection_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.native_binding_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.native_binding_bytes_used);
+            let nb_bytes: @[u8] = |lowered_program|::native_binding_bytes_slice(program);
+            |digest_enc|::dde_bytes(@mutable domain_digest_encoder, @nb_bytes[..clamp_extent(program.native_binding_bytes_used, nb_bytes.length)]);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.service_closure_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.case_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.field_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.result_field_identity_count);
+            |digest_enc|::dde_u32(@mutable domain_digest_encoder, program.rank_component_count);
+            |digest_enc|::dde_u32(@mutable domain_digest_encoder, program.field_prefix_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.record_candidate_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.embed_equation_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.domain_element_bound_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_field_bound_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.predicate_summary_count);
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.predicate_conjunct_count);
+            let declaration_digest: [u8; 32] = |digest_enc|::dde_finish(@domain_digest_encoder);
 
-            hash_all_machines(program, @mutable enc, machine_count, 0u64, out_decl_ids, out_abi_hashes, out_content_digests);
+            hash_all_machines(program, @mutable domain_digest_encoder, machine_count, 0u64, out_decl_ids, out_abi_hashes, out_content_digests);
 
-            |digest_enc|::dde_init(@mutable enc, "omega-tier6a-pure-program-fp-v2\0");
-            |digest_enc|::dde_raw(@mutable enc, @decl_digest[..]);
-            |digest_enc|::dde_len(@mutable enc, machine_count);
-            fold_program_fp(@mutable enc, @out_decl_ids[..], @out_abi_hashes[..], @out_content_digests[..], machine_count, 0u64);
-            let program_fp: [u8; 32] = |digest_enc|::dde_finish(@enc);
+            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-program-fp-v2\0");
+            |digest_enc|::dde_raw(@mutable domain_digest_encoder, @declaration_digest[..]);
+            |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
+            fold_program_fp(@mutable domain_digest_encoder, @out_decl_ids[..], @out_abi_hashes[..], @out_content_digests[..], machine_count, 0u64);
+            let program_fp: [u8; 32] = |digest_enc|::dde_finish(@domain_digest_encoder);
 
             LoweredProofDigests {
                 ok: true,
                 machine_count: machine_count,
-                declarations_digest: decl_digest,
+                declarations_digest: declaration_digest,
                 program_fingerprint: program_fp
             }
         }
@@ -1185,7 +1197,7 @@ public machine compute_lowered_proof_digests(
     }
 
     machine hash_param_locals(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         local_cursor: u64,
         local_end: u64
@@ -1196,7 +1208,7 @@ public machine compute_lowered_proof_digests(
         match local_cursor < local_end {
             false -> {},
             true -> {
-                let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, local_cursor);
+                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_cursor);
                 match row.is_param {
                     true -> {
                         |digest_enc|::dde_u32(enc, row.type_id);
@@ -1214,7 +1226,7 @@ public machine compute_lowered_proof_digests(
     }
 
     machine hash_all_locals(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         local_cursor: u64,
         local_end: u64
@@ -1225,7 +1237,7 @@ public machine compute_lowered_proof_digests(
         match local_cursor < local_end {
             false -> {},
             true -> {
-                let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, local_cursor);
+                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_cursor);
                 |digest_enc|::dde_u32(enc, row.sym_id);
                 |digest_enc|::dde_u32(enc, row.type_id);
                 |digest_enc|::dde_byte(enc, row.numeric_policy);
@@ -1241,7 +1253,7 @@ public machine compute_lowered_proof_digests(
     }
 
     machine hash_block_insts(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         inst_cursor: u64,
         inst_end: u64
@@ -1252,21 +1264,21 @@ public machine compute_lowered_proof_digests(
         match inst_cursor < inst_end {
             false -> {},
             true -> {
-                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_cursor);
-                |digest_enc|::dde_u64(enc, inst.imm_u64);
-                |digest_enc|::dde_u32(enc, inst.selection);
-                |digest_enc|::dde_u32(enc, inst.arg_a);
-                |digest_enc|::dde_u32(enc, inst.arg_b);
-                |digest_enc|::dde_u32(enc, inst.type_id);
-                |digest_enc|::dde_byte(enc, inst.op);
-                |digest_enc|::dde_bool(enc, inst.implicit_discard);
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_cursor);
+                |digest_enc|::dde_u64(enc, instruction.imm_u64);
+                |digest_enc|::dde_u32(enc, instruction.selection);
+                |digest_enc|::dde_u32(enc, instruction.arg_a);
+                |digest_enc|::dde_u32(enc, instruction.arg_b);
+                |digest_enc|::dde_u32(enc, instruction.type_id);
+                |digest_enc|::dde_byte(enc, instruction.op);
+                |digest_enc|::dde_bool(enc, instruction.implicit_discard);
                 hash_block_insts(program, enc, inst_cursor + 1u64, inst_end)
             }
         };
     }
 
     machine hash_machine_blocks(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         block_start_u32: u32,
         block_cursor: u64,
@@ -1279,7 +1291,7 @@ public machine compute_lowered_proof_digests(
         match block_cursor < block_end {
             false -> {},
             true -> {
-                let block_row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_cursor);
+                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_cursor);
                 |digest_enc|::dde_byte(enc, block_row.terminator_kind);
                 |digest_enc|::dde_u32(enc, block_row.inst_count);
                 |digest_enc|::dde_u32(enc, block_row.term_val_a);
@@ -1294,10 +1306,10 @@ public machine compute_lowered_proof_digests(
                 };
                 |digest_enc|::dde_u32(enc, rel_true);
                 |digest_enc|::dde_u32(enc, rel_false);
-                let inst_start: u64 = block_row.inst_start as u64;
-                let inst_count: u64 = block_row.inst_count as u64;
-                match inst_start <= program.insts.length && inst_count <= program.insts.length - inst_start {
-                    true -> hash_block_insts(program, enc, inst_start, inst_start + inst_count),
+                let instruction_start: u64 = block_row.inst_start as u64;
+                let instruction_count: u64 = block_row.inst_count as u64;
+                match instruction_start <= program.insts.length && instruction_count <= program.insts.length - instruction_start {
+                    true -> hash_block_insts(program, enc, instruction_start, instruction_start + instruction_count),
                     false -> {}
                 };
                 hash_machine_blocks(program, enc, block_start_u32, block_cursor + 1u64, block_end)
@@ -1306,7 +1318,7 @@ public machine compute_lowered_proof_digests(
     }
 
     machine hash_all_machines(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         count: u64,
         slot: u64,
@@ -1314,7 +1326,7 @@ public machine compute_lowered_proof_digests(
         out_abi_hashes: @mutable [u64],
         out_content_digests: @mutable [[u8; 32]]
     )
-        requires count <= |lpir|::MAX_LOWERED_MACHINES
+        requires count <= |lowered_program|::MAX_LOWERED_MACHINES
             && count <= out_decl_ids.length
             && count <= out_abi_hashes.length
             && count <= out_content_digests.length
@@ -1324,7 +1336,7 @@ public machine compute_lowered_proof_digests(
         match slot < count {
             false -> {},
             true -> {
-                let machine_row: |lpir|::LoweredMachine = |lpir|::machines_at(program, slot);
+                let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
                 let local_start: u64 = machine_row.local_start as u64;
                 let local_count: u64 = machine_row.local_count as u64;
                 let block_start: u64 = machine_row.block_start as u64;
@@ -1338,17 +1350,17 @@ public machine compute_lowered_proof_digests(
                 |digest_enc|::dde_u32(enc, machine_row.spec_id);
                 |digest_enc|::dde_u32(enc, machine_row.param_count);
                 |digest_enc|::dde_u32(enc, machine_row.return_type);
-                |digest_enc|::dde_u32(enc, |lpir|::machine_requirement_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lpir|::callback_symbol_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lpir|::impossible_return_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lpir|::residual_ensures_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lpir|::residual_requires_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lpir|::result_embedding_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lpir|::result_upper_param_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lpir|::result_upper_param_is_length_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lpir|::machine_result_lifetime_binder_at(program, slot));
-                |digest_enc|::dde_u64(enc, |lpir|::machine_result_lifetime_params_at(program, slot));
-                let prog: |lpir|::MachineProgress = |lpir|::progress_at(program, slot);
+                |digest_enc|::dde_u32(enc, |lowered_program|::machine_requirement_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lowered_program|::callback_symbol_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lowered_program|::impossible_return_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lowered_program|::residual_ensures_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lowered_program|::residual_requires_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lowered_program|::result_embedding_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lowered_program|::result_upper_param_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lowered_program|::result_upper_param_is_length_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lowered_program|::machine_result_lifetime_binder_at(program, slot));
+                |digest_enc|::dde_u64(enc, |lowered_program|::machine_result_lifetime_params_at(program, slot));
+                let prog: |lowered_program|::MachineProgress = |lowered_program|::progress_at(program, slot);
                 |digest_enc|::dde_bool(enc, prog.may_diverge);
                 |digest_enc|::dde_bool(enc, prog.derive_termination);
                 |digest_enc|::dde_u32(enc, prog.rank_count);
@@ -1450,15 +1462,15 @@ public machine check_parsed_text(
     // Stage 06 must leave no permission to publish that earlier program.
     workspace.verdict.admitted = false;
     resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-    let outcome: ParseThroughCheckResult = match |rside|::is_ok(@workspace.resolved) {
+    let outcome: ParseThroughCheckResult = match |resolved_syntax_side_table|::is_ok(@workspace.resolved) {
         false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
         true -> {
             type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-            match |tside|::is_ok(@workspace.typed) {
+            match |typed_syntax_side_table|::is_ok(@workspace.typed) {
                 false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
                 true -> {
                     |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
-                    match |pside|::is_ok(@workspace.prepared) {
+                    match |prepared_syntax_side_table|::is_ok(@workspace.prepared) {
                         false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {
                             |lower_batch|::lower_prepared_file(
@@ -1469,7 +1481,7 @@ public machine check_parsed_text(
                                 @workspace.prepared,
                                 @mutable workspace.lowered
                             );
-                            match |lpir|::is_ok(@workspace.lowered) {
+                            match |lowered_program|::is_ok(@workspace.lowered) {
                                 false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
                                 true -> {
                                     match check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
@@ -1518,8 +1530,8 @@ public machine compile_source_to_canonical_psiart_v4(
 ) -> CanonicalPsiartResult
     crashes? Trap
 {
-    let check_res: ParseThroughCheckResult = parse_through_check_text(source, workspace);
-    let outcome: CanonicalPsiartResult = match check_res {
+    let check_result: ParseThroughCheckResult = parse_through_check_text(source, workspace);
+    let outcome: CanonicalPsiartResult = match check_result {
         ParseThroughCheckResult::Complete -> {
             let published: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::publish_canonical_psiart(
                 @workspace.lowered,
@@ -1562,7 +1574,8 @@ public machine load_application_entry(
     let generation: u32 = entry.generation;
     let outcome: bool8 = match {
         !workspace.resolved.has_file_selection || workspace.parsed.roots.tables.text.count != 1 -> false,
-        entry.module_scope != |rside|::ROOT_SYMBOL || entry.module_scope != types.module_scope || entry.module_scope != facts.module_scope -> false,
+        entry.module_scope != |resolved_syntax_side_table|::ROOT_SYMBOL || entry.module_scope != types.module_scope || entry.module_scope != facts.module_scope ->
+            false,
         types.source_id != entry.source_id || facts.source_id != entry.source_id -> false,
         generation == 0 || types.generation != generation || facts.generation != generation -> false,
         workspace.parsed.roots.tables.text.sources[0].generation != generation -> false,
@@ -1580,7 +1593,7 @@ public machine load_application_entry(
 // can be sparse and can include other files with the same local ordinal.
 machine selected_import(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     ordinal: u64
 ) -> bool8 {
     let outcome: bool8 = match {
@@ -1597,7 +1610,7 @@ machine selected_import(
     outcome
 
     machine bound(
-        table: @|rside|::ResolvedSyntaxSideTable,
+        table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         source: u64,
         ordinal: u64,
         generation: u32,
@@ -1609,14 +1622,14 @@ machine selected_import(
         let outcome: bool8 = match {
             index >= table.file_alias_count || index >= table.file_aliases.length -> false,
             _ -> {
-                let alias: |rside|::FileAlias = |rside|::file_aliases_get(table, index);
+                let alias: |resolved_syntax_side_table|::FileAlias = |resolved_syntax_side_table|::file_aliases_get(table, index);
                 let owner: u64 = alias.scope as u64;
                 match {
                     alias.importer != source || alias.import_ordinal != ordinal -> bound(table, source, ordinal, generation, index + 1),
                     alias.generation != generation || alias.name == 0 || alias.name > table.names.count -> false,
-                    alias.scope == |rside|::ROOT_SYMBOL -> alias.same_instance,
+                    alias.scope == |resolved_syntax_side_table|::ROOT_SYMBOL -> alias.same_instance,
                     owner == 0 || owner > table.symbol_count as u64 || owner > table.symbol_kind.length -> false,
-                    _ -> |rside|::symbol_kind_get(table, owner - 1) == |rside|::KIND_MODULE
+                    _ -> |resolved_syntax_side_table|::symbol_kind_get(table, owner - 1) == |resolved_syntax_side_table|::KIND_MODULE
                 }
             }
         };
@@ -1732,13 +1745,18 @@ machine callable_alias(
 ) -> bool8 {
     let outcome: bool8 = match item {
         |records|::DataItem::Alias { definition } -> {
-            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_TYPE_ALIAS);
+            let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                @workspace.resolved,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                index,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+            );
             let slot: u64 = symbol as u64;
             definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && slot > 0 && slot <= workspace.typed.callable_contracts.length
-                && |tside|::callable_contracts_get(@workspace.typed, slot - 1).signature != 0 && |tside|::type_kind(
+                && |typed_syntax_side_table|::callable_contracts_get(@workspace.typed, slot - 1).signature != 0 && |typed_syntax_side_table|::type_kind(
                 @workspace.typed.pool,
                 |stage03_type|::get_sym_type(@workspace.typed, symbol)
-            ) == |tside|::TY_KIND_MACHINE
+            ) == |typed_syntax_side_table|::TY_KIND_MACHINE
         },
         _ -> false
     };
@@ -1758,7 +1776,12 @@ machine specialized_machine(
     let outcome: bool8 = match arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(workspace, declaration, arity, 0) {
         false -> false,
         true -> {
-            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
+            let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                @workspace.resolved,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                index,
+                |resolved_syntax_side_table|::KIND_MACHINE
+            );
             symbol != 0 && instances(workspace, symbol, arity, 0)
         }
     };
@@ -1776,18 +1799,24 @@ machine specialized_machine(
         let outcome: bool8 = match {
             index == workspace.lowered.machine_count as u64 -> true,
             index >= workspace.lowered.machines.length -> false,
-            |lpir|::machines_at(@workspace.lowered, index).sym_id != symbol -> instances(workspace, symbol, arity, index + 1),
+            |lowered_program|::machines_at(@workspace.lowered, index).sym_id != symbol -> instances(workspace, symbol, arity, index + 1),
             _ -> {
-                let spec: u64 = |lpir|::machines_at(@workspace.lowered, index).spec_id as u64;
-                let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
+                let spec: u64 = |lowered_program|::machines_at(@workspace.lowered, index).spec_id as u64;
+                let specs: @|prepared_syntax_side_table|::SpecializationTable = @workspace.prepared.specs;
                 // Runtime indices occupy trailing parameter slots. Only
                 // static arguments contribute to the specialization key.
-                let indices: u32 = |pside|::value_formals(@workspace.prepared, symbol);
-                match spec > 0 && spec <= (specs.count as u64) && spec <= specs.template_sym.length && |pside|::spec_template_sym_get(specs, spec - 1) == symbol
-                        && (|pside|::spec_arg_count_get(specs, spec - 1) as u64) + (indices as u64) == (arity as u64) && |lpir|::machines_at(
-                        @workspace.lowered,
-                        index
-                    ).param_count >= indices && |stage05|::closed_instance(@workspace.resolved, @workspace.typed, @workspace.prepared, symbol as u64, spec - 1) {
+                let indices: u32 = |prepared_syntax_side_table|::value_formals(@workspace.prepared, symbol);
+                match spec > 0 && spec <= (specs.count as u64) && spec <= specs.template_sym.length && |prepared_syntax_side_table|::spec_template_sym_get(
+                        specs,
+                        spec - 1
+                    ) == symbol && (|prepared_syntax_side_table|::spec_arg_count_get(specs, spec - 1) as u64) + (indices as u64) == (arity as u64)
+                        && |lowered_program|::machines_at(@workspace.lowered, index).param_count >= indices && |stage05|::closed_instance(
+                        @workspace.resolved,
+                        @workspace.typed,
+                        @workspace.prepared,
+                        symbol as u64,
+                        spec - 1
+                    ) {
                     true -> instances(workspace, symbol, arity, index + 1),
                     false -> false
                 }
@@ -1798,7 +1827,7 @@ machine specialized_machine(
 }
 
 machine has_field_bounds(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u32,
     offset: u64,
     missing: u32
@@ -1813,7 +1842,7 @@ machine has_field_bounds(
         offset == program.field_bound_count -> missing == 0,
         offset >= program.field_bounds.length -> false,
         _ -> {
-            let bound: |lpir|::FieldBound = |lpir|::field_bounds_at(program, offset);
+            let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, offset);
             match bound.owner == owner {
                 true ->
                     match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || retained_alternative(program, bound.alternative as u64) {
@@ -1830,27 +1859,32 @@ machine has_field_bounds(
 // An alternative has no unconditional field bound. Stage 06 checks the
 // complete pair of field predicates through this record-owned guard.
 machine retained_alternative(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.guard_count && id <= program.guards.length && |lpir|::guards_at(program, id - 1).machine_id == 0 && (|lpir|::guards_at(
+    id > 0 && id <= program.guard_count && id <= program.guards.length && |lowered_program|::guards_at(program, id - 1).machine_id == 0 && (|lowered_program|::guards_at(
         program,
         id - 1
-    ).predicate in |lpir|::ScalarGuard::Alternative || |lpir|::guards_at(program, id - 1).predicate in |lpir|::ScalarGuard::NoWrap)
+    ).predicate in |lowered_program|::ScalarGuard::Alternative || |lowered_program|::guards_at(program, id - 1).predicate in |lowered_program|::ScalarGuard::NoWrap)
 }
 
 machine direct_case_storage(
     index: u32,
     item: |records|::DataItem,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    program: @|lpir|::LoweredProgram
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram
 ) -> bool8 {
-    let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
+    let owner: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        index,
+        |resolved_syntax_side_table|::KIND_DATA
+    );
     let outcome: bool8 = match item {
         |records|::DataItem::Definition { definition } -> {
             let no_generics: bool8 = definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32;
-            match |lpir|::record_for(program, owner) {
-                |lpir|::SourceRecord::Cases { first, count } ->
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Cases { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length
                         && definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length && has_field_bounds(
                         program,
@@ -1858,7 +1892,7 @@ machine direct_case_storage(
                         0u64,
                         definition.requires_facts.count
                     ),
-                |lpir|::SourceRecord::Fields { first, count } ->
+                |lowered_program|::SourceRecord::Fields { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length
                         && ((count == 0u32 && definition.requires_facts.count == 0u32) || (definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length
                         && has_field_bounds(program, owner, 0u64, definition.requires_facts.count))),
@@ -1876,14 +1910,19 @@ machine supported_constant(
     workspace: @Stage06Workspace,
     declaration: u32
 ) -> bool8 {
-    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, declaration, |rside|::KIND_CONSTANT);
+    let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+        @workspace.resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        declaration,
+        |resolved_syntax_side_table|::KIND_CONSTANT
+    );
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
-    let value: |pside|::ConstValue = |pside|::get_sym_const(@workspace.prepared, symbol);
+    let value: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_sym_const(@workspace.prepared, symbol);
     let outcome: bool8 = match {
-        |pside|::get_const_eval_state(@workspace.prepared, symbol) != |pside|::CONST_STATE_EVALUATED -> false,
-        value.kind == |pside|::CONST_BOOL -> |application|::boolean(@workspace.typed, carrier),
-        value.kind == |pside|::CONST_UINT -> |application|::integer_scalar(carrier),
-        value.kind == |pside|::CONST_INT -> |application|::signed_scalar(carrier),
+        |prepared_syntax_side_table|::get_const_eval_state(@workspace.prepared, symbol) != |prepared_syntax_side_table|::CONST_STATE_EVALUATED -> false,
+        value.kind == |prepared_syntax_side_table|::CONST_BOOL -> |application|::boolean(@workspace.typed, carrier),
+        value.kind == |prepared_syntax_side_table|::CONST_UINT -> |application|::integer_scalar(carrier),
+        value.kind == |prepared_syntax_side_table|::CONST_INT -> |application|::signed_scalar(carrier),
         _ -> false
     };
     outcome
@@ -1918,34 +1957,34 @@ machine supported_helpers(
 machine permits_abort(
     workspace: @Stage06Workspace,
     owner: u32,
-    reference: |rel|::PageHandle,
+    reference: |relocation|::PageHandle,
     member: u32
 ) -> bool8 {
-    let resolved: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
+    let resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable = @workspace.resolved;
     let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
-    let id: u64 = reference.arena_index as u64;
-    let method: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, member, |rside|::KIND_MACHINE);
+    let reference_index: u64 = reference.arena_index as u64;
+    let method: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, owner, member, |resolved_syntax_side_table|::KIND_MACHINE);
     let outcome: bool8 = match {
         owner == 0 || method == 0 || method as u64 > resolved.symbol_name.length -> false,
-        reference.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length ->
+        reference.generation != roots.tables.text.sources[0].generation || reference_index == 0 || reference_index > roots.tables.type_references.count || reference_index > roots.tables.type_references.nodes.length ->
             false,
-        !(|syntax_types|::tref_nodes_get(@roots.tables.type_references, id - 1) in |syntax_types|::TypeReferenceNode::Named) -> false,
+        !(|syntax_types|::tref_nodes_get(@roots.tables.type_references, reference_index - 1) in |syntax_types|::TypeReferenceNode::Named) -> false,
         _ -> {
             // Stage 02 indexes the trait on the conformance. A file-local
             // type reference need not retain a symbol after preparation.
             let provider: u32 = |implementations|::trait_symbol(resolved, owner);
-            let name: u32 = |rside|::symbol_name_get(resolved, (method - 1) as u64);
-            let requirement: u32 = |rside|::find_child_by_name_and_kind(resolved, provider, name, |rside|::KIND_STATE);
+            let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, (method - 1) as u64);
+            let requirement: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, provider, name, |resolved_syntax_side_table|::KIND_STATE);
             let signature: u32 = |stage03_type|::get_sym_type(@workspace.typed, method);
             match {
-                !names_kind(|rside|::symbol_kind_slice(resolved), provider, |rside|::KIND_TRAIT) || provider == 0 || provider as u64 > resolved.symbol_is_boundary_trait.length ->
+                !names_kind(|resolved_syntax_side_table|::symbol_kind_slice(resolved), provider, |resolved_syntax_side_table|::KIND_TRAIT) || provider == 0 || provider as u64 > resolved.symbol_is_boundary_trait.length ->
                     false,
                 requirement == 0 || requirement as u64 > resolved.symbol_decl_index.length -> false,
-                |rside|::symbol_is_boundary_trait_get(resolved, (provider - 1) as u64) && (requirement as u64 > workspace.typed.boundary_owner.length || |tside|::boundary_owner_get(@workspace.typed, (requirement - 1) as u64) != provider) ->
+                |resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, (provider - 1) as u64) && (requirement as u64 > workspace.typed.boundary_owner.length || |typed_syntax_side_table|::boundary_owner_get(@workspace.typed, (requirement - 1) as u64) != provider) ->
                     false,
-                signature == |tside|::TYPE_NONE || signature != |stage03_type|::get_sym_type(@workspace.typed, requirement) -> false,
+                signature == |typed_syntax_side_table|::TYPE_NONE || signature != |stage03_type|::get_sym_type(@workspace.typed, requirement) -> false,
                 _ -> {
-                    let slot: u64 = |rside|::symbol_decl_index_get(resolved, (requirement - 1) as u64) as u64;
+                    let slot: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, (requirement - 1) as u64) as u64;
                     match slot < (roots.signatures.used as u64) && slot < roots.signatures.items.length {
                         false -> false,
                         true -> {
@@ -1976,7 +2015,7 @@ machine has_abort_crash_clause(
             let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(page, first - 1);
             let is_abort: bool8 = match clause.kind {
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
-                    cause == |lpir|::CRASH_ABORT && (!ceiling || (modality == |semantics|::MODALITY_MAY && clause.facts.count == 0)),
+                    cause == |lowered_program|::CRASH_ABORT && (!ceiling || (modality == |semantics|::MODALITY_MAY && clause.facts.count == 0)),
                 _ -> false
             };
             match is_abort {
@@ -2004,7 +2043,12 @@ machine supported_conformance(
             walk(
                 roots,
                 workspace,
-                |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_CONFORMANCE),
+                |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    @workspace.resolved,
+                    |resolved_syntax_side_table|::ROOT_SYMBOL,
+                    index,
+                    |resolved_syntax_side_table|::KIND_CONFORMANCE
+                ),
                 declaration.trait_reference,
                 first - 1,
                 0,
@@ -2017,7 +2061,7 @@ machine supported_conformance(
         roots: @|parser|::ParsedRootItems,
         workspace: @Stage06Workspace,
         owner: u32,
-        reference: |rel|::PageHandle,
+        reference: |relocation|::PageHandle,
         base: u64,
         offset: u64,
         count: u64
@@ -2029,7 +2073,7 @@ machine supported_conformance(
             true -> true,
             false -> {
                 let member: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, base + offset);
-                let ok: bool8 = match member {
+                let check_passed: bool8 = match member {
                     |machine_decl|::ConformanceMember::Selection { .. } -> true,
                     |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
                         supported_machine(workspace, method) && (!has_abort_crash_clause(
@@ -2039,7 +2083,7 @@ machine supported_conformance(
                             false
                         ) || permits_abort(workspace, owner, reference, (base + offset) as u32))
                 };
-                match ok {
+                match check_passed {
                     true -> walk(roots, workspace, owner, reference, base, offset + 1, count),
                     false -> false
                 }
@@ -2068,34 +2112,41 @@ machine borrowed_result(
     let outcome: bool8 = match {
         lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(workspace, declaration, 0, lifetimes) -> false,
         _ -> {
-            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
-            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
-            let id: u64 = |lpir|::find_machine_by_spec(@workspace.lowered, spec) as u64;
+            let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                @workspace.resolved,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                index,
+                |resolved_syntax_side_table|::KIND_MACHINE
+            );
+            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+            let machine_id: u64 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec) as u64;
             match {
-                symbol == 0 || id == 0 || id > workspace.lowered.machines.length || id > workspace.lowered.machine_count as u64 -> false,
+                symbol == 0 || machine_id == 0 || machine_id > workspace.lowered.machines.length || machine_id > workspace.lowered.machine_count as u64 -> false,
                 _ -> {
-                    let body: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, id - 1);
+                    let body: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@workspace.lowered, machine_id - 1);
                     let result: u32 = body.return_type;
-                    let element: u32 = |tside|::type_data_a(@workspace.typed.pool, result);
-                    let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
-                    let result_kind: u8 = |tside|::type_kind(@workspace.typed.pool, result);
+                    let element: u32 = |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, result);
+                    let access: u32 = |typed_syntax_side_table|::type_data_b(@workspace.typed.pool, result);
+                    let result_kind: u8 = |typed_syntax_side_table|::type_kind(@workspace.typed.pool, result);
                     match {
                         body.sym_id != symbol -> false,
-                        (result_kind == |tside|::TY_KIND_DATA || result_kind == |tside|::TY_KIND_GENERIC_INSTANCE) ->
-                            |lpir|::machine_result_lifetime_binder_at(@workspace.lowered, id - 1) && |lpir|::machine_result_lifetime_params_at(
+                        (result_kind == |typed_syntax_side_table|::TY_KIND_DATA || result_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) ->
+                            |lowered_program|::machine_result_lifetime_binder_at(@workspace.lowered, machine_id - 1) && |lowered_program|::machine_result_lifetime_params_at(
                                 @workspace.lowered,
-                                id - 1
+                                machine_id - 1
                             ) != 0,
-                        result_kind != |tside|::TY_KIND_REFERENCE -> false,
+                        result_kind != |typed_syntax_side_table|::TY_KIND_REFERENCE -> false,
                         |application|::scalar_referent(@workspace.typed, element) ->
-                            (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && |lpir|::machine_result_lifetime_binder_at(
+                            (access == |typed_syntax_side_table|::REF_ACCESS_SHARED || access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE)
+                                && |lowered_program|::machine_result_lifetime_binder_at(@workspace.lowered, machine_id - 1) && |lowered_program|::machine_result_lifetime_params_at(
                                 @workspace.lowered,
-                                id - 1
-                            ) && |lpir|::machine_result_lifetime_params_at(@workspace.lowered, id - 1) != 0,
+                                machine_id - 1
+                            ) != 0,
                         lifetimes != 1 -> false,
-                        access != |tside|::REF_ACCESS_SHARED || |tside|::type_kind(@workspace.typed.pool, element) != |tside|::TY_KIND_SLICE -> false,
+                        access != |typed_syntax_side_table|::REF_ACCESS_SHARED || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) != |typed_syntax_side_table|::TY_KIND_SLICE ->
+                            false,
                         _ ->
-                            |tside|::type_data_a(@workspace.typed.pool, element) == |tside|::TYPE_U8 && literal_returns(
+                            |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element) == |typed_syntax_side_table|::TYPE_U8 && literal_returns(
                                 @workspace.lowered,
                                 body.block_start as u64,
                                 body.block_count,
@@ -2109,7 +2160,7 @@ machine borrowed_result(
     outcome
 
     machine literal_returns(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         slot: u64,
         remaining: u32,
         found: bool8
@@ -2120,13 +2171,14 @@ machine borrowed_result(
             remaining == 0 -> found,
             slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
             _ -> {
-                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
                 let value: u64 = block.term_val_a as u64;
                 match {
-                    block.terminator_kind == |lpir|::TERM_BRANCH || block.terminator_kind == |lpir|::TERM_JUMP ->
+                    block.terminator_kind == |lowered_program|::TERM_BRANCH || block.terminator_kind == |lowered_program|::TERM_JUMP ->
                         literal_returns(program, slot + 1, remaining - 1, found),
-                    block.terminator_kind != |lpir|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length -> false,
-                    |lpir|::insts_at(program, value - 1).op != |lpir|::OP_CONST_BYTES -> false,
+                    block.terminator_kind != |lowered_program|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length ->
+                        false,
+                    |lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_CONST_BYTES -> false,
                     _ -> literal_returns(program, slot + 1, remaining - 1, true)
                 }
             }
@@ -2142,7 +2194,7 @@ machine supported_shape(
     lifetime_arity: u32
 ) -> bool8 {
     let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
-    let children: |rel|::PageHandleSpan = declaration.nested_machines;
+    let children: |relocation|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
     let used: u64 = roots.tables.nested_machines.used as u64;
     let valid_children: bool8 = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
@@ -2170,7 +2222,8 @@ machine supported_clauses(
             let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(page, first - 1);
             let supported: bool8 = match clause.kind {
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
-                    (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
+                    (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lowered_program|::CRASH_TRAP
+                        || cause == |lowered_program|::CRASH_ABORT),
                 |machine_decl|::ClauseKind::Invokes -> true,
                 |machine_decl|::ClauseKind::Requires ->
                     has_parameters || |closed_contracts|::proven(@workspace.parsed.roots, @workspace.typed, @workspace.prepared, clause.facts),
@@ -2206,12 +2259,15 @@ machine names_kind(
 // Stage 06 checks loan lifetimes. Stage 07's field projection keeps
 // the base place and field path and checks the final access again.
 machine record_reference(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    let access: u32 = |tside|::type_data_b(@typed.pool, ty);
-    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE
-        || access == (|semantics|::REF_WRITE_ONLY as u32)) && |application|::nominal_value(typed, |tside|::type_data_a(@typed.pool, ty))
+    let access: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, ty);
+    |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_REFERENCE && (access == |typed_syntax_side_table|::REF_ACCESS_SHARED
+        || access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE || access == (|semantics|::REF_WRITE_ONLY as u32)) && |application|::nominal_value(
+        typed,
+        |typed_syntax_side_table|::type_data_a(@typed.pool, ty)
+    )
 }
 
 machine local_receiver(
@@ -2229,7 +2285,11 @@ machine local_receiver(
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver - 1u64);
             match node {
                 |values|::ExpressionNode::Indexed { expression } ->
-                    writable_indexed_store(workspace, expression.collection.arena_index as u64, |tside|::expr_types_get(@workspace.typed, receiver - 1u64)),
+                    writable_indexed_store(
+                        workspace,
+                        expression.collection.arena_index as u64,
+                        |typed_syntax_side_table|::expr_types_get(@workspace.typed, receiver - 1u64)
+                    ),
                 |values|::ExpressionNode::Member { slot as member_slot } ->
                     match (member_slot as u64) < roots.tables.expressions.member_expressions.length {
                         true ->
@@ -2242,14 +2302,22 @@ machine local_receiver(
                         false -> false
                     },
                 _ -> {
-                    let symbol: u32 = |rside|::expr_syms_get(@workspace.resolved, receiver - 1u64);
+                    let symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, receiver - 1u64);
                     match {
-                        !record_reference(@workspace.typed, |tside|::expr_types_get(@workspace.typed, receiver - 1u64)) ->
-                            names_kind(|rside|::symbol_kind_slice(@workspace.resolved), symbol, |rside|::KIND_LOCAL),
+                        !record_reference(@workspace.typed, |typed_syntax_side_table|::expr_types_get(@workspace.typed, receiver - 1u64)) ->
+                            names_kind(|resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved), symbol, |resolved_syntax_side_table|::KIND_LOCAL),
                         _ ->
-                            (|tside|::type_data_b(@workspace.typed.pool, |tside|::expr_types_get(@workspace.typed, receiver - 1u64)) == |tside|::REF_ACCESS_MUTABLE
-                                || |tside|::type_data_b(@workspace.typed.pool, |tside|::expr_types_get(@workspace.typed, receiver - 1u64)) == (|semantics|::REF_WRITE_ONLY as u32))
-                                && names_kind(|rside|::symbol_kind_slice(@workspace.resolved), symbol, |rside|::KIND_PARAMETER)
+                            (|typed_syntax_side_table|::type_data_b(
+                                @workspace.typed.pool,
+                                |typed_syntax_side_table|::expr_types_get(@workspace.typed, receiver - 1u64)
+                            ) == |typed_syntax_side_table|::REF_ACCESS_MUTABLE || |typed_syntax_side_table|::type_data_b(
+                                @workspace.typed.pool,
+                                |typed_syntax_side_table|::expr_types_get(@workspace.typed, receiver - 1u64)
+                            ) == (|semantics|::REF_WRITE_ONLY as u32)) && names_kind(
+                                |resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved),
+                                symbol,
+                                |resolved_syntax_side_table|::KIND_PARAMETER
+                            )
                     }
                 }
             }
@@ -2262,24 +2330,29 @@ machine local_receiver(
 // record field with that spelling carries a nonzero field symbol.
 machine direct_array_length(
     roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     member: |values|::TableMemberExpression,
     index: u64
 ) -> bool8 {
     let receiver: u64 = member.receiver.arena_index as u64;
-    let outcome: bool8 = match index < typed.member_fields.length && |tside|::member_fields_get(typed, index) == 0 && index < typed.expr_types.length
-            && |tside|::expr_types_get(typed, index) == |tside|::TYPE_U64 && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length
-            && receiver <= typed.expr_types.length && (|values|::expr_nodes_get(@roots.tables.expressions, receiver - 1) in |values|::ExpressionNode::Name
-            || |values|::expr_nodes_get(@roots.tables.expressions, receiver - 1) in |values|::ExpressionNode::Member || |values|::expr_nodes_get(
+    let outcome: bool8 = match index < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, index) == 0 && index < typed.expr_types.length
+            && |typed_syntax_side_table|::expr_types_get(typed, index) == |typed_syntax_side_table|::TYPE_U64 && receiver > 0 && receiver <= roots.tables.expressions.count
+            && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length && (|values|::expr_nodes_get(
             @roots.tables.expressions,
             receiver - 1
-        ) in |values|::ExpressionNode::SavedSubject) {
+        ) in |values|::ExpressionNode::Name || |values|::expr_nodes_get(@roots.tables.expressions, receiver - 1) in |values|::ExpressionNode::Member
+            || |values|::expr_nodes_get(@roots.tables.expressions, receiver - 1) in |values|::ExpressionNode::SavedSubject) {
         false -> false,
         true -> {
-            let receiver_type: u32 = |tside|::expr_types_get(typed, receiver - 1);
-            let carrier_type: u32 = |tside|::reference_carrier(@typed.pool, receiver_type);
-            |tside|::array_length(@typed.pool, carrier_type) in |tside|::FixedArrayLength::Literal || (|tside|::type_kind(@typed.pool, receiver_type) == |tside|::TY_KIND_REFERENCE
-                && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, receiver_type)) == |tside|::TY_KIND_SLICE)
+            let receiver_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, receiver - 1);
+            let carrier_type: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, receiver_type);
+            |typed_syntax_side_table|::array_length(@typed.pool, carrier_type) in |typed_syntax_side_table|::FixedArrayLength::Literal || (|typed_syntax_side_table|::type_kind(
+                @typed.pool,
+                receiver_type
+            ) == |typed_syntax_side_table|::TY_KIND_REFERENCE && |typed_syntax_side_table|::type_kind(
+                @typed.pool,
+                |typed_syntax_side_table|::type_data_a(@typed.pool, receiver_type)
+            ) == |typed_syntax_side_table|::TY_KIND_SLICE)
         }
     };
     outcome
@@ -2289,28 +2362,28 @@ machine direct_array_length(
 // resolves its ordinal in the immediately enclosing declaration.
 machine direct_field(
     roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     member: |values|::TableMemberExpression,
     ty: u32,
     allow_aggregate: bool8
 ) -> bool8 {
     // A call has its own checked result place. Project it just like
     // the local that would hold the result. Stores still need a local.
-    let id: u64 = member.receiver.arena_index as u64;
+    let receiver_index: u64 = member.receiver.arena_index as u64;
     // Use the wire field declaration for both reads and writes. Integer
     // widths outside the built-in roster have interned type IDs.
     let scalar: bool8 = |application|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     let outcome: bool8 = match member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (scalar || (allow_aggregate && (|application|::nominal_value(typed, ty) || |application|::fixed_nested_scalar_array(typed, ty)
-            || (|tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal && |application|::direct_value(
+            || (|typed_syntax_side_table|::array_length(@typed.pool, ty) in |typed_syntax_side_table|::FixedArrayLength::Literal && |application|::direct_value(
             typed,
-            |tside|::type_data_a(@typed.pool, ty)
-        )) || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && id > 0 && id <= roots.tables.expressions.count
-            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            |typed_syntax_side_table|::type_data_a(@typed.pool, ty)
+        )) || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && receiver_index > 0 && receiver_index <= roots.tables.expressions.count
+            && receiver_index <= roots.tables.expressions.nodes.length && receiver_index <= typed.expr_types.length {
         false -> false,
         true -> {
-            let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, id - 1);
-            let receiver_type: u32 = |tside|::expr_types_get(typed, id - 1);
+            let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver_index - 1);
+            let receiver_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, receiver_index - 1);
             let nominal: bool8 = |application|::nominal_value(typed, receiver_type);
             // A saved arm subject keeps the borrow of the matched value.
             // Its case and field have already been selected by typing.
@@ -2335,11 +2408,11 @@ machine writable_scalar_deref(
     let outcome: bool8 = match operand > 0u64 && operand <= workspace.typed.expr_types.length {
         false -> false,
         true -> {
-            let ref_ty: u32 = |tside|::expr_types_get(@workspace.typed, operand - 1u64);
-            let access: u32 = |tside|::type_data_b(@workspace.typed.pool, ref_ty);
-            |tside|::type_kind(@workspace.typed.pool, ref_ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_MUTABLE || access == (|semantics|::REF_WRITE_ONLY as u32))
-                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (|application|::scalar_referent(@workspace.typed, type_id)
-                || |application|::float_scalar(@workspace.typed, type_id))
+            let reference_type: u32 = |typed_syntax_side_table|::expr_types_get(@workspace.typed, operand - 1u64);
+            let access: u32 = |typed_syntax_side_table|::type_data_b(@workspace.typed.pool, reference_type);
+            |typed_syntax_side_table|::type_kind(@workspace.typed.pool, reference_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE && (access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE
+                || access == (|semantics|::REF_WRITE_ONLY as u32)) && |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, reference_type) == type_id
+                && (|application|::scalar_referent(@workspace.typed, type_id) || |application|::float_scalar(@workspace.typed, type_id))
         }
     };
     outcome
@@ -2353,21 +2426,23 @@ machine writable_indexed_store(
     let outcome: bool8 = match source > 0u64 && source <= workspace.typed.expr_types.length {
         false -> false,
         true -> {
-            let collection: u32 = |tside|::expr_types_get(@workspace.typed, source - 1u64);
-            let is_ref: bool8 = |tside|::type_kind(@workspace.typed.pool, collection) == |tside|::TY_KIND_REFERENCE;
-            let referent: u32 = match is_ref {
-                true -> |tside|::type_data_a(@workspace.typed.pool, collection),
+            let collection: u32 = |typed_syntax_side_table|::expr_types_get(@workspace.typed, source - 1u64);
+            let is_reference: bool8 = |typed_syntax_side_table|::type_kind(@workspace.typed.pool, collection) == |typed_syntax_side_table|::TY_KIND_REFERENCE;
+            let referent: u32 = match is_reference {
+                true -> |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, collection),
                 false -> collection
             };
-            let writable_ref: bool8 = !is_ref || |tside|::type_data_b(@workspace.typed.pool, collection) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
-                @workspace.typed.pool,
-                collection
-            ) == (|semantics|::REF_WRITE_ONLY as u32);
-            let is_seq: bool8 = (|tside|::array_length(@workspace.typed.pool, referent) in |tside|::FixedArrayLength::Literal || |tside|::type_kind(
+            let writable_reference: bool8 = !is_reference || |typed_syntax_side_table|::type_data_b(@workspace.typed.pool, collection) == |typed_syntax_side_table|::REF_ACCESS_MUTABLE
+                || |typed_syntax_side_table|::type_data_b(@workspace.typed.pool, collection) == (|semantics|::REF_WRITE_ONLY as u32);
+            let is_seq: bool8 = (|typed_syntax_side_table|::array_length(@workspace.typed.pool, referent) in |typed_syntax_side_table|::FixedArrayLength::Literal
+                || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, referent) == |typed_syntax_side_table|::TY_KIND_SLICE) && |typed_syntax_side_table|::type_data_a(
                 @workspace.typed.pool,
                 referent
-            ) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, referent) == type_id;
-            writable_ref && is_seq && (|application|::direct_value(@workspace.typed, type_id) || |application|::fixed_scalar_array(@workspace.typed, type_id))
+            ) == type_id;
+            writable_reference && is_seq && (|application|::direct_value(@workspace.typed, type_id) || |application|::fixed_scalar_array(
+                @workspace.typed,
+                type_id
+            ))
         }
     };
     outcome
@@ -2385,14 +2460,13 @@ machine supported_local_store(
             false,
         _ -> {
             let slot: u64 = target -1;
-            let symbol: u32 = |rside|::expr_syms_get(@workspace.resolved, slot);
-            let type_id: u32 = |tside|::expr_types_get(@workspace.typed, slot);
+            let symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, slot);
+            let type_id: u32 = |typed_syntax_side_table|::expr_types_get(@workspace.typed, slot);
             match |values|::expr_nodes_get(@roots.tables.expressions, slot) {
                 |values|::ExpressionNode::Name { .. } ->
-                    names_kind(|rside|::symbol_kind_slice(@workspace.resolved), symbol, |rside|::KIND_LOCAL) && (|application|::local_scalar(
-                        @workspace.typed,
-                        type_id
-                    ) || |application|::nominal_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)),
+                    names_kind(|resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved), symbol, |resolved_syntax_side_table|::KIND_LOCAL)
+                        && (|application|::local_scalar(@workspace.typed, type_id) || |application|::nominal_value(@workspace.typed, type_id)
+                        || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)),
                 |values|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
@@ -2425,12 +2499,12 @@ machine dormant_local(
     workspace: @Stage06Workspace,
     symbol: u32
 ) -> bool8 {
-    let table: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
-    let id: u64 = symbol as u64;
-    id > 0 && id <= table.symbol_count && id <= table.symbol_kind.length && |rside|::symbol_kind_get(table, id - 1) == |rside|::KIND_LOCAL && owner(
-        workspace,
-        |rside|::symbol_parent_get(table, id - 1)
-    )
+    let table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable = @workspace.resolved;
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0 && symbol_id <= table.symbol_count && symbol_id <= table.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+        table,
+        symbol_id - 1
+    ) == |resolved_syntax_side_table|::KIND_LOCAL && owner(workspace, |resolved_syntax_side_table|::symbol_parent_get(table, symbol_id - 1))
 
     machine owner(
         workspace: @Stage06Workspace,
@@ -2438,20 +2512,21 @@ machine dormant_local(
     ) -> bool8
         terminates by scope
     {
-        let table: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
-        let id: u64 = scope as u64;
+        let table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable = @workspace.resolved;
+        let scope_id: u64 = scope as u64;
         let outcome: bool8 = match {
-            scope <= |rside|::ROOT_SYMBOL || scope > table.symbol_count || id > |rside|::MAX_SYMBOLS -> false,
-            |rside|::symbol_kind_get(table, id - 1) == |rside|::KIND_BLOCK_SCOPE -> {
-                let parent: u32 = |rside|::symbol_parent_get(table, id - 1);
+            scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || scope > table.symbol_count || scope_id > |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+            |resolved_syntax_side_table|::symbol_kind_get(table, scope_id - 1) == |resolved_syntax_side_table|::KIND_BLOCK_SCOPE -> {
+                let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(table, scope_id - 1);
                 match parent < scope {
                     true -> owner(workspace, parent),
                     false -> false
                 }
             },
-            |rside|::symbol_kind_get(table, id - 1) != |rside|::KIND_MACHINE || |rside|::symbol_parent_get(table, id - 1) != |rside|::ROOT_SYMBOL -> false,
+            |resolved_syntax_side_table|::symbol_kind_get(table, scope_id - 1) != |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_parent_get(table, scope_id - 1) != |resolved_syntax_side_table|::ROOT_SYMBOL ->
+                false,
             _ -> {
-                let index: u64 = |rside|::symbol_decl_index_get(table, id - 1) as u64;
+                let index: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(table, scope_id - 1) as u64;
                 let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
                 match index < roots.count && index < roots.items.length {
                     false -> false,
@@ -2469,7 +2544,7 @@ machine dormant_local(
     }
 
     machine unused(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         symbol: u32,
         index: u64
     ) -> bool8
@@ -2478,7 +2553,7 @@ machine dormant_local(
     {
         let outcome: bool8 = match {
             index == program.machine_count as u64 -> true,
-            index >= program.machines.length || |lpir|::machines_at(program, index).sym_id == symbol -> false,
+            index >= program.machines.length || |lowered_program|::machines_at(program, index).sym_id == symbol -> false,
             _ -> unused(program, symbol, index + 1)
         };
         outcome
@@ -2492,28 +2567,29 @@ machine supported_default(
     workspace: @Stage06Workspace,
     statement: u64
 ) -> bool8 {
-    let symbol: u32 = |rside|::local_symbol(@workspace.resolved, statement);
-    let id: u64 = |lpir|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
-    let outcome: bool8 = match id > 0 && id <= workspace.lowered.locals.length {
-        false -> id == 0 && dormant_local(workspace, symbol),
+    let symbol: u32 = |resolved_syntax_side_table|::local_symbol(@workspace.resolved, statement);
+    let local_id: u64 = |lowered_program|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
+    let outcome: bool8 = match local_id > 0 && local_id <= workspace.lowered.locals.length {
+        false -> local_id == 0 && dormant_local(workspace, symbol),
         true -> {
-            let local: |lpir|::LoweredLocal = |lpir|::locals_at(@workspace.lowered, id - 1);
-            let ty: u32 = local.type_id as u32;
-            let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
-            let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
-            let is_data: bool8 = kind == |tside|::TY_KIND_DATA || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_c(@workspace.typed.pool, ty) == 0u32);
+            let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(@workspace.lowered, local_id - 1);
+            let type_id: u32 = local.type_id as u32;
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id);
+            let element: u32 = |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id);
+            let is_data: bool8 = kind == |typed_syntax_side_table|::TY_KIND_DATA || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                && |typed_syntax_side_table|::type_data_c(@workspace.typed.pool, type_id) == 0u32);
             !local.is_param && match {
-                is_data && |lpir|::record_for(@workspace.lowered, element) in |lpir|::SourceRecord::Fields ->
-                    local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
+                is_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
+                    local.defaulted == |lowered_program|::can_zero_record(@workspace.lowered, element),
                 !local.defaulted -> false,
-                is_data -> |lpir|::can_zero_record(@workspace.lowered, element),
-                kind == |tside|::TY_KIND_ARRAY ->
-                    |application|::fixed_nested_scalar_array(@workspace.typed, ty) || (|tside|::array_length(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal
-                        && |tside|::type_kind(@workspace.typed.pool, element) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(
-                        @workspace.lowered,
-                        |tside|::type_data_a(@workspace.typed.pool, element)
-                    )),
-                _ -> |application|::local_scalar(@workspace.typed, ty)
+                is_data -> |lowered_program|::can_zero_record(@workspace.lowered, element),
+                kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
+                    |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || (|typed_syntax_side_table|::array_length(
+                        @workspace.typed.pool,
+                        type_id
+                    ) in |typed_syntax_side_table|::FixedArrayLength::Literal && |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_DATA
+                        && |lowered_program|::can_zero_record(@workspace.lowered, |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element))),
+                _ -> |application|::local_scalar(@workspace.typed, type_id)
             }
         }
     };
@@ -2598,10 +2674,10 @@ machine scalar_index_parameters(
                     match reference > 0 && reference <= workspace.typed.type_ref_types.length {
                         false -> false,
                         true -> {
-                            let ty: u32 = |tside|::type_ref_types_get(@workspace.typed, reference - 1);
+                            let type_id: u32 = |typed_syntax_side_table|::type_ref_types_get(@workspace.typed, reference - 1);
                             // Signed indices are folded constants. The carrier and every
                             // operation in the predicate still have their own checks.
-                            match ty == |tside|::TYPE_BOOL || |application|::integer_scalar(ty) {
+                            match type_id == |typed_syntax_side_table|::TYPE_BOOL || |application|::integer_scalar(type_id) {
                                 true -> scalar_index_parameters(workspace, first, remaining - 1),
                                 false -> false
                             }
@@ -2617,8 +2693,8 @@ machine scalar_index_parameters(
 // Symbolic arguments have no expression. Only publish the closed constants
 // Stage 04 folded and checked at the destination width.
 machine closed_domain_indices(
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     first: u32,
     remaining: u32
 ) -> bool8
@@ -2632,12 +2708,12 @@ machine closed_domain_indices(
             match slot < typed.domain_indices.length {
                 false -> false,
                 true -> {
-                    let argument: u64 = |tside|::domain_indices_get(typed, slot).value.arena_index as u64;
+                    let argument: u64 = |typed_syntax_side_table|::domain_indices_get(typed, slot).value.arena_index as u64;
                     match argument > 0 {
                         false -> false,
                         true -> {
                             let value_slot: u64 = argument - 1;
-                            match value_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, value_slot).kind != |pside|::CONST_NONE {
+                            match value_slot < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(prepared, value_slot).kind != |prepared_syntax_side_table|::CONST_NONE {
                                 true -> closed_domain_indices(typed, prepared, first, remaining - 1),
                                 false -> false
                             }
@@ -2657,10 +2733,15 @@ machine supported_domain(
     index: u32,
     declaration: |syntax_decl|::DomainDefinition
 ) -> bool8 {
-    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DOMAIN);
+    let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+        @workspace.resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        index,
+        |resolved_syntax_side_table|::KIND_DOMAIN
+    );
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
     let direct: bool8 = match symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length {
-        true -> |tside|::domain_predicates_get(@workspace.typed, (symbol - 1) as u64).direct_const_indices,
+        true -> |typed_syntax_side_table|::domain_predicates_get(@workspace.typed, (symbol - 1) as u64).direct_const_indices,
         false -> false
     };
     let fact: u64 = declaration.requires_facts.start.arena_index as u64;
@@ -2669,24 +2750,24 @@ machine supported_domain(
         !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> false,
         // Typing has already identified the sealed whole-subject predicate.
         // Membership still needs the matching checked cast at publication.
-        (|tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_ARRAY || |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, carrier) == |tside|::TYPE_U8 ->
+        (|typed_syntax_side_table|::type_kind(@workspace.typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_ARRAY || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_SLICE) && |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, carrier) == |typed_syntax_side_table|::TYPE_U8 ->
             symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length && declaration.generics.type_parameters.count == 0 && declaration.index_arguments.count == 0
-                && (declaration.requires_facts.count == 0 || |tside|::domain_predicates_get(@workspace.typed, (symbol - 1) as u64).byte_mask != 0),
+                && (declaration.requires_facts.count == 0 || |typed_syntax_side_table|::domain_predicates_get(@workspace.typed, (symbol - 1) as u64).byte_mask != 0),
         // Record predicates are retained as field paths owned by the domain.
         // Require complete lowering, including every conjunct, before admission.
-        |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_DATA -> {
-            let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(@workspace.lowered, symbol as u64);
+        |typed_syntax_side_table|::type_kind(@workspace.typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(@workspace.lowered, symbol as u64);
             declaration.generics.type_parameters.count == 0 && declaration.requires_facts.count > 0 && bounds.complete && bounds.carrier == carrier
                 && has_field_bounds(@workspace.lowered, symbol, 0, 1)
         },
-        carrier != |tside|::TYPE_BOOL && !|application|::unsigned_scalar(carrier) -> false,
+        carrier != |typed_syntax_side_table|::TYPE_BOOL && !|application|::unsigned_scalar(carrier) -> false,
         !scalar_index_parameters(workspace, declaration.generics.type_parameters.start.arena_index, declaration.generics.type_parameters.count) -> false,
         declaration.requires_facts.count == 0 -> true,
         declaration.requires_facts.count == 1 && fact > 0 && fact <= workspace.typed.fact_targets.length && fact <= workspace.typed.fact_indices.length -> {
             // Direct membership facts have no Membership node in the expression table.
-            let target: u32 = |tside|::fact_targets_get(@workspace.typed, fact - 1);
-            let indices: |rel|::PageHandleSpan = |tside|::fact_indices_get(@workspace.typed, fact - 1);
-            target == 0 || (|tside|::domain_arity_matches(@workspace.typed, target, indices.count) && closed_domain_indices(
+            let target: u32 = |typed_syntax_side_table|::fact_targets_get(@workspace.typed, fact - 1);
+            let indices: |relocation|::PageHandleSpan = |typed_syntax_side_table|::fact_indices_get(@workspace.typed, fact - 1);
+            target == 0 || (|typed_syntax_side_table|::domain_arity_matches(@workspace.typed, target, indices.count) && closed_domain_indices(
                 @workspace.typed,
                 @workspace.prepared,
                 indices.start.arena_index,
@@ -2699,9 +2780,9 @@ machine supported_domain(
 }
 
 machine supported_membership(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     index: u64,
     expression: |values|::TableMembershipExpression
 ) -> bool8 {
@@ -2711,23 +2792,24 @@ machine supported_membership(
         subject == 0 || subject > typed.expr_types.length -> false,
         // Stage 05 uses the resolved variant symbol for a case test.
         // Check its owner before emitting a tag.
-        |tside|::membership_domains_get(typed, index) == 0 && index < resolved.expr_syms.length ->
-            expression.domain_arguments.count == 0 && |tside|::case_matches_subject(
+        |typed_syntax_side_table|::membership_domains_get(typed, index) == 0 && index < resolved.expr_syms.length ->
+            expression.domain_arguments.count == 0 && |typed_syntax_side_table|::case_matches_subject(
                 typed,
-                |rside|::expr_syms_get(resolved, index),
-                |tside|::expr_types_get(typed, subject - 1)
+                |resolved_syntax_side_table|::expr_syms_get(resolved, index),
+                |typed_syntax_side_table|::expr_types_get(typed, subject - 1)
             ),
         _ -> {
-            let selected: u32 = |tside|::membership_domains_get(typed, index);
-            let indices: |rel|::PageHandleSpan = expression.domain_arguments;
-            match selected > 0 && (selected as u64) <= typed.sym_types.length && |tside|::domain_arity_matches(typed, selected, indices.count)
+            let selected: u32 = |typed_syntax_side_table|::membership_domains_get(typed, index);
+            let indices: |relocation|::PageHandleSpan = expression.domain_arguments;
+            match selected > 0 && (selected as u64) <= typed.sym_types.length && |typed_syntax_side_table|::domain_arity_matches(typed, selected, indices.count)
                     && closed_domain_indices(typed, prepared, indices.start.arena_index, indices.count) {
                 false -> false,
                 true -> {
-                    let carrier: u32 = |tside|::sym_types_get(typed, (selected - 1) as u64);
-                    let operand: u32 = |tside|::expr_types_get(typed, subject - 1);
-                    (carrier == |tside|::TYPE_BOOL && operand == carrier) || (|application|::unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
-                        || (|tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_DATA && operand == carrier)
+                    let carrier: u32 = |typed_syntax_side_table|::sym_types_get(typed, (selected - 1) as u64);
+                    let operand: u32 = |typed_syntax_side_table|::expr_types_get(typed, subject - 1);
+                    (carrier == |typed_syntax_side_table|::TYPE_BOOL && operand == carrier) || (|application|::unsigned_scalar(carrier) && (operand == carrier
+                        || operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT)) || (|typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_DATA
+                        && operand == carrier)
                 }
             }
         }
@@ -2755,12 +2837,12 @@ machine callable_alias_clause_fact(
         || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo
         || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd
         || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor;
-    let boolean_op: bool8 = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
-    let arith_op: bool8 = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
-        || expression.policy == |numeric|::ARITH_TRAPPING);
-    transition (!boolean_op && !arith_op) || expression.negation {
+    let boolean_operation: bool8 = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
+    let arith_operation: bool8 = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING
+        || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_TRAPPING);
+    transition (!boolean_operation && !arith_operation) || expression.negation {
         true -> false,
-        false -> scan_roots(roots, index + 1, boolean_op, 0)
+        false -> scan_roots(roots, index + 1, boolean_operation, 0)
     }
 
     machine scan_roots(
@@ -2797,20 +2879,23 @@ machine callable_alias_clause_fact(
                     true ->
                         match item {
                             |records|::DataItem::Alias { definition } -> {
-                                let ref_id: u64 = definition.expansion.arena_index as u64;
-                                match ref_id > 0 && ref_id <= roots.tables.type_references.count && ref_id <= roots.tables.type_references.nodes.length {
+                                let reference_id: u64 = definition.expansion.arena_index as u64;
+                                match reference_id > 0 && reference_id <= roots.tables.type_references.count && reference_id <= roots.tables.type_references.nodes.length {
                                     false -> false,
                                     true -> {
-                                        let ref_slot: u64 = ref_id - 1;
-                                        let node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@roots.tables.type_references, ref_slot);
+                                        let reference_slot: u64 = reference_id - 1;
+                                        let node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(
+                                            @roots.tables.type_references,
+                                            reference_slot
+                                        );
                                         match node {
                                             |syntax_types|::TypeReferenceNode::Callable { signature } -> {
-                                                let sig_id: u64 = signature.arena_index as u64;
-                                                match sig_id > 0 && sig_id <= (roots.signatures.used as u64) && sig_id <= roots.signatures.items.length {
+                                                let signature_id: u64 = signature.arena_index as u64;
+                                                match signature_id > 0 && signature_id <= (roots.signatures.used as u64) && signature_id <= roots.signatures.items.length {
                                                     false -> false,
                                                     true -> {
-                                                        let sig_slot: u64 = sig_id - 1;
-                                                        let decl: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, sig_slot);
+                                                        let signature_slot: u64 = signature_id - 1;
+                                                        let decl: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, signature_slot);
                                                         scan_clauses(roots, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target, false)
                                                     }
                                                 }
@@ -2971,21 +3056,22 @@ machine callable_alias_clause_fact(
 
 machine supported_capture(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     saved: |values|::TableSavedSubject
 ) -> bool8 {
-    let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, saved.capture, saved.capture.generation);
-    let id: u64 = original.arena_index as u64;
+    let original: |relocation|::PageHandle = |values|::captured_subject(@roots.tables.expressions, saved.capture, saved.capture.generation);
+    let original_index: u64 = original.arena_index as u64;
     let head: u64 = saved.pattern_head.arena_index as u64;
-    let outcome: bool8 = match saved.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= roots.tables.expressions.count && id <= typed.expr_types.length {
+    let outcome: bool8 = match saved.component == |semantics|::PATTERN_COMPONENT_FIELDS && original_index > 0 && original_index <= roots.tables.expressions.count
+            && original_index <= typed.expr_types.length {
         false -> false,
         true -> {
-            let subject: u32 = |tside|::expr_types_get(typed, id - 1);
+            let subject: u32 = |typed_syntax_side_table|::expr_types_get(typed, original_index - 1);
             match {
                 head == 0 -> |application|::boolean(typed, subject) || |application|::integer_scalar(subject),
                 saved.pattern_head.generation != original.generation || head > roots.tables.expressions.count || head > resolved.expr_syms.length -> false,
-                _ -> |saved_subjects|::matches(typed, subject, |rside|::expr_syms_get(resolved, head - 1))
+                _ -> |saved_subjects|::matches(typed, subject, |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1))
             }
         }
     };
@@ -2996,23 +3082,24 @@ machine supported_capture(
 // Keep this read separate from direct_field, which also admits stores.
 machine argument_length(
     roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     index: u64,
     member: |values|::TableMemberExpression
 ) -> bool8 {
-    let id: u64 = member.receiver.arena_index as u64;
+    let receiver_index: u64 = member.receiver.arena_index as u64;
     let outcome: bool8 = match {
-        index >= typed.expr_types.length || index >= typed.member_fields.length || |tside|::member_fields_get(typed, index) != 0 || |tside|::expr_types_get(typed, index) != |tside|::TYPE_U64 ->
+        index >= typed.expr_types.length || index >= typed.member_fields.length || |typed_syntax_side_table|::member_fields_get(typed, index) != 0 || |typed_syntax_side_table|::expr_types_get(typed, index) != |typed_syntax_side_table|::TYPE_U64 ->
             false,
         member.selector.tag != |semantics|::PATTERN_SELECTOR_NAME || member.qualifier.start != member.qualifier.end || member.file_qualifier.start != member.file_qualifier.end ->
             false,
-        id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length || id > typed.expr_types.length -> false,
+        receiver_index == 0 || receiver_index > roots.tables.expressions.count || receiver_index > roots.tables.expressions.nodes.length || receiver_index > typed.expr_types.length ->
+            false,
         _ -> {
-            let ty: u32 = |tside|::expr_types_get(typed, id - 1);
-            let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, id - 1);
-            (receiver in |values|::ExpressionNode::Name && |application|::shared_byte_list(@typed.pool, ty)) || ((receiver in |values|::ExpressionNode::Name
+            let type_id: u32 = |typed_syntax_side_table|::expr_types_get(typed, receiver_index - 1);
+            let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver_index - 1);
+            (receiver in |values|::ExpressionNode::Name && |application|::shared_byte_list(@typed.pool, type_id)) || ((receiver in |values|::ExpressionNode::Name
                 || receiver in |values|::ExpressionNode::Indexed || receiver in |values|::ExpressionNode::Member || receiver in |values|::ExpressionNode::SavedSubject)
-                && |application|::shared_bytes(@typed.pool, ty))
+                && |application|::shared_bytes(@typed.pool, type_id))
         }
     };
     outcome
@@ -3020,9 +3107,9 @@ machine argument_length(
 
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     index: u64
 ) -> bool8
     requires index <= roots.tables.expressions.nodes.length
@@ -3047,24 +3134,22 @@ machine supported_expressions(
                         roots,
                         typed,
                         value,
-                        |tside|::expr_types_get(typed, index),
+                        |typed_syntax_side_table|::expr_types_get(typed, index),
                         true
                     ) || direct_array_length(roots, typed, value, index) || argument_length(roots, typed, index, value))
                 },
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
-                    index < typed.expr_types.length && |application|::nominal_value(typed, |tside|::expr_types_get(typed, index)),
+                    index < typed.expr_types.length && |application|::nominal_value(typed, |typed_syntax_side_table|::expr_types_get(typed, index)),
                 // Stage 07 checks each owned array element against its declared
                 // storage and binds the selector to a fixed path or a checked index.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
-                    let array: u32 = |tside|::expr_types_get(typed, index);
-                    match |tside|::array_length(@typed.pool, array) {
-                        |tside|::FixedArrayLength::Literal { value } ->
-                            value == elements.count as u64 && (|application|::direct_value(typed, |tside|::type_data_a(@typed.pool, array)) || |application|::fixed_scalar_array(
-                                typed,
-                                |tside|::type_data_a(@typed.pool, array)
-                            )),
+                    let array: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
+                    match |typed_syntax_side_table|::array_length(@typed.pool, array) {
+                        |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
+                            value == elements.count as u64 && (|application|::direct_value(typed, |typed_syntax_side_table|::type_data_a(@typed.pool, array))
+                                || |application|::fixed_scalar_array(typed, |typed_syntax_side_table|::type_data_a(@typed.pool, array))),
                         _ -> false
                     }
                 },
@@ -3072,7 +3157,7 @@ machine supported_expressions(
                 // Stage 07 checks every incoming place and requires
                 // unrestricted storage for a nominal match result.
                 |values|::ExpressionNode::Match { .. } ->
-                    index < typed.expr_types.length && |application|::expression_result(typed, |tside|::expr_types_get(typed, index)),
+                    index < typed.expr_types.length && |application|::expression_result(typed, |typed_syntax_side_table|::expr_types_get(typed, index)),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
@@ -3088,19 +3173,26 @@ machine supported_expressions(
                 // checks that operation, including subtraction from zero for
                 // signed negation. Only the result carrier matters here.
                 |values|::ExpressionNode::Binary { expression } -> {
-                    let result: u32 = |tside|::expr_types_get(typed, index);
+                    let result: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
                     match {
-                        result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
+                        result == |typed_syntax_side_table|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
                         |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
                         _ ->
-                            |application|::local_integer(typed, result) || |application|::float_scalar(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
-                                || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_INTEGER
+                            |application|::local_integer(typed, result) || |application|::float_scalar(typed, result) || |typed_syntax_side_table|::type_kind(
+                                @typed.pool,
+                                result
+                            ) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER
                     }
                 },
                 |values|::ExpressionNode::Unary { expression } ->
-                    index < typed.expr_types.length && ((|application|::boolean(typed, |tside|::expr_types_get(typed, index)) && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (|application|::local_integer(typed, |tside|::expr_types_get(typed, index)) && expression.operator in |values|::UnaryOperator::BitwiseNot)
-                        || (|application|::scalar_referent(typed, |tside|::expr_types_get(typed, index)) && expression.operator in |values|::UnaryOperator::Dereference)),
+                    index < typed.expr_types.length && ((|application|::boolean(typed, |typed_syntax_side_table|::expr_types_get(typed, index))
+                        && expression.operator in |values|::UnaryOperator::LogicalNot) || (|application|::local_integer(
+                        typed,
+                        |typed_syntax_side_table|::expr_types_get(typed, index)
+                    ) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (|application|::scalar_referent(
+                        typed,
+                        |typed_syntax_side_table|::expr_types_get(typed, index)
+                    ) && expression.operator in |values|::UnaryOperator::Dereference)),
                 // The statement walk checks the entire block, including each
                 // local initializer. Use its checked exit type just as for a
                 // match arm. A terminal dispatch or crash has no value to store.
@@ -3108,14 +3200,14 @@ machine supported_expressions(
                     let tail: u64 = value.tail.arena_index as u64;
                     match {
                         tail == 0 ->
-                            |tside|::expr_types_get(typed, index) == |tside|::TYPE_UNIT || |flow|::ends_in_crash(@roots.tables.statements, value)
-                                || |flow|::ends_in_dispatch(@roots.tables.statements, value),
+                            |typed_syntax_side_table|::expr_types_get(typed, index) == |typed_syntax_side_table|::TYPE_UNIT || |flow|::ends_in_crash(
+                                @roots.tables.statements,
+                                value
+                            ) || |flow|::ends_in_dispatch(@roots.tables.statements, value),
                         tail > roots.tables.expressions.count || tail > typed.expr_types.length -> false,
                         _ ->
-                            |tside|::expr_types_get(typed, tail - 1) == |tside|::expr_types_get(typed, index) && |application|::expression_result(
-                                typed,
-                                |tside|::expr_types_get(typed, index)
-                            )
+                            |typed_syntax_side_table|::expr_types_get(typed, tail - 1) == |typed_syntax_side_table|::expr_types_get(typed, index)
+                                && |application|::expression_result(typed, |typed_syntax_side_table|::expr_types_get(typed, index))
                     }
                 },
                 |values|::ExpressionNode::Integer { .. } -> true,
@@ -3123,10 +3215,14 @@ machine supported_expressions(
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { extra,.. } ->
                     !|values|::has_application(|values|::name_application(@roots.tables.expressions, extra)) || (index < resolved.expr_syms.length
-                        && (names_kind(|rside|::symbol_kind_slice(resolved), |rside|::expr_syms_get(resolved, index), |rside|::KIND_MACHINE) || names_kind(
-                        |rside|::symbol_kind_slice(resolved),
-                        |rside|::expr_syms_get(resolved, index),
-                        |rside|::KIND_VARIANT
+                        && (names_kind(
+                        |resolved_syntax_side_table|::symbol_kind_slice(resolved),
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index),
+                        |resolved_syntax_side_table|::KIND_MACHINE
+                    ) || names_kind(
+                        |resolved_syntax_side_table|::symbol_kind_slice(resolved),
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index),
+                        |resolved_syntax_side_table|::KIND_VARIANT
                     ))),
                 |values|::ExpressionNode::Call { .. } -> true,
                 _ -> false
@@ -3215,8 +3311,8 @@ public machine has_free_machine(
 ) -> bool8 {
     let name_id: u32 = |stage02_resolve|::lookup_name_id(@workspace.resolved.names, name);
     let symbol: u32 = |stage02_resolve|::lookup_lexical(@workspace.resolved, STAGE02_ROOT_SYMBOL, name_id, STAGE02_NS_VALUE);
-    let outcome: bool8 = match symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |rside|::MAX_SYMBOLS {
-        true -> |rside|::symbol_kind_get(@workspace.resolved, (symbol - 1u32) as u64) == |rside|::KIND_MACHINE,
+    let outcome: bool8 = match symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        true -> |resolved_syntax_side_table|::symbol_kind_get(@workspace.resolved, (symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE,
         false -> false
     };
     outcome
@@ -3245,25 +3341,33 @@ public machine publish_selected_layout(
 {
     publish_workspace.publication.boundaries.requests.entry_id = 0;
     publish_workspace.publication.application_target = 0;
-    let selection: |tside|::RecordLayoutSelection = |tside|::select_record_layout(@workspace.resolved, @workspace.typed.pool, record);
+    let selection: |typed_syntax_side_table|::RecordLayoutSelection = |typed_syntax_side_table|::select_record_layout(
+        @workspace.resolved,
+        @workspace.typed.pool,
+        record
+    );
     let symbol: u32 = selection.plan_symbol;
-    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
-    let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
-    let index: u64 = (id as u64) -| 1;
+    let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
+    let index: u64 = (machine_id as u64) -| 1;
     let outcome: ApplicationPublication = match {
-        target == 0 || symbol == |rside|::SYMBOL_NONE || spec == |pside|::SPEC_NONE -> ApplicationPublication { .. },
-        id == |lpir|::MACHINE_NONE || id > workspace.lowered.machine_count || index >= workspace.lowered.machines.length -> ApplicationPublication { .. },
+        target == 0 || symbol == |resolved_syntax_side_table|::SYMBOL_NONE || spec == |prepared_syntax_side_table|::SPEC_NONE -> ApplicationPublication { .. },
+        machine_id == |lowered_program|::MACHINE_NONE || machine_id > workspace.lowered.machine_count || index >= workspace.lowered.machines.length ->
+            ApplicationPublication { .. },
         _ -> {
-            let row: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, index);
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@workspace.lowered, index);
             let context: u64 = (row.param_start as u64) + 1;
             match {
                 row.sym_id != symbol || row.spec_id != spec || row.param_count != 2 -> ApplicationPublication { .. },
                 context >= (workspace.lowered.local_count as u64) || context >= workspace.lowered.locals.length -> ApplicationPublication { .. },
                 _ -> {
-                    let ty: u32 = |lpir|::locals_at(@workspace.lowered, context).type_id as u32;
-                    let owner: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
-                    match |tside|::type_kind(@workspace.typed.pool, ty) == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, owner) in |lpir|::SourceRecord::Opaque {
-                        true -> publish_callable(id, symbol, target, workspace, publish_workspace, output),
+                    let type_id: u32 = |lowered_program|::locals_at(@workspace.lowered, context).type_id as u32;
+                    let owner: u32 = |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id);
+                    match |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_DATA && |lowered_program|::record_for(
+                            @workspace.lowered,
+                            owner
+                        ) in |lowered_program|::SourceRecord::Opaque {
+                        true -> publish_callable(machine_id, symbol, target, workspace, publish_workspace, output),
                         false -> ApplicationPublication { .. }
                     }
                 }
@@ -3317,21 +3421,26 @@ public machine publish_checked_cli_application(
 {
     publish_workspace.preflight = ApplicationPreflight::Entry;
     let entries: [|tests|::Entry; 0] = [];
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
-    let symbol: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
+    let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@workspace.resolved.names, entry_name);
+    let symbol: u32 = |resolved_syntax_side_table|::lookup_lexical(
+        @workspace.resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        name_id,
+        |resolved_syntax_side_table|::NS_VALUE
+    );
     let outcome: ApplicationPublication = match {
-        entry_name.length == 0 || target == 0 || symbol == |rside|::SYMBOL_NONE -> ApplicationPublication { .. },
+        entry_name.length == 0 || target == 0 || symbol == |resolved_syntax_side_table|::SYMBOL_NONE -> ApplicationPublication { .. },
         expected == 0 || expected > workspace.lowered.machines.length || expected >(workspace.lowered.machine_count as u64) -> ApplicationPublication { .. },
         _ -> {
-            let row: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, expected - 1);
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@workspace.lowered, expected - 1);
             let parameter: u64 = row.param_start as u64;
-            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
             match {
-                spec == |pside|::SPEC_NONE || row.spec_id != spec || row.sym_id != symbol || row.return_type != |tside|::TYPE_UNIT ->
+                spec == |prepared_syntax_side_table|::SPEC_NONE || row.spec_id != spec || row.sym_id != symbol || row.return_type != |typed_syntax_side_table|::TYPE_UNIT ->
                     ApplicationPublication { .. },
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
-                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, |lpir|::locals_at(@workspace.lowered, parameter).type_id as u32) ->
+                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, |lowered_program|::locals_at(@workspace.lowered, parameter).type_id as u32) ->
                     ApplicationPublication { .. },
                 _ -> {
                     publish_workspace.preflight = direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0);
@@ -3382,8 +3491,8 @@ machine test_body_id(
     symbol: u32,
     workspace: @Stage06Workspace
 ) -> u32 {
-    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
-    |lpir|::find_machine_by_spec(@workspace.lowered, spec)
+    let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    |lowered_program|::find_machine_by_spec(@workspace.lowered, spec)
 }
 
 machine adapter_entry(
@@ -3564,12 +3673,13 @@ public machine publish_checked_test(
     let slot: u64 = (symbol as u64) -| 1;
     let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
     let outcome: ApplicationPublication = match {
-        requirement == 0 || symbol <= |rside|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |rside|::MAX_SYMBOLS -> refused,
+        requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS ->
+            refused,
         !|tests|::discover(source, @workspace.parsed.roots, binding, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, @workspace.verdict, @mutable entries[..]) ->
             refused,
         _ -> {
-            let root: u64 = |rside|::symbol_decl_index_get(@workspace.resolved, slot) as u64;
-            let span: |rel|::SyntaxSpan = |rside|::machine_name_spans_get(@workspace.resolved, slot).span;
+            let root: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(@workspace.resolved, slot) as u64;
+            let span: |relocation|::SyntaxSpan = |resolved_syntax_side_table|::machine_name_spans_get(@workspace.resolved, slot).span;
             match {
                 root >= workspace.parsed.roots.count || root >= entries.length || !entries[root].direct || entries[root].symbol != symbol || entries[root].requirement != requirement ->
                     refused,
@@ -3578,7 +3688,7 @@ public machine publish_checked_test(
                     let name: @[u8] = @source[(span.start as u64)..(span.end as u64)];
                     let selected: u64 = |stage07_canonical|::select_application_entry(@workspace.lowered, name);
                     match {
-                        selected == 0 || selected != (entries[root].machine_id as u64) || !|rside|::name_equals(@workspace.resolved.names, |rside|::symbol_name_get(@workspace.resolved, slot), name) ->
+                        selected == 0 || selected != (entries[root].machine_id as u64) || !|resolved_syntax_side_table|::name_equals(@workspace.resolved.names, |resolved_syntax_side_table|::symbol_name_get(@workspace.resolved, slot), name) ->
                             refused,
                         _ -> publish_direct(@entries[..], name, target, workspace, publish_workspace, output)
                     }
@@ -3609,31 +3719,31 @@ public machine publish_checked_imported_test(
     mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let refused: ApplicationPublication = ApplicationPublication { .. };
     let outcome: ApplicationPublication = match {
-        target == 0 || requirement == 0 || symbol <= |rside|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |rside|::MAX_SYMBOLS ->
+        target == 0 || requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |resolved_syntax_side_table|::MAX_SYMBOLS ->
             refused,
         _ ->
             match |tests|::discover_imported(source, roots, binding, page, facts, workspace, @mutable entries[..]) {
                 |tests|::Discovery::Refused -> refused,
                 |tests|::Discovery::Discovered { count } -> {
-                    let root: u64 = |rside|::symbol_decl_index_get(@workspace.resolved, (symbol - 1) as u64) as u64;
+                    let root: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(@workspace.resolved, (symbol - 1) as u64) as u64;
                     match {
                         root >= count || root >= entries.length || entries[root].root != root || !entries[root].direct || entries[root].symbol != symbol || entries[root].requirement != requirement ->
                             refused,
                         _ -> {
-                            let id: u32 = entries[root].machine_id;
+                            let machine_id: u32 = entries[root].machine_id;
                             let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
                             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_test(
                                 @workspace.lowered,
                                 @workspace.verdict,
                                 @custody,
-                                id,
+                                machine_id,
                                 symbol,
                                 requirement,
                                 @mutable publication.publication,
                                 output
                             );
                             ApplicationPublication {
-                                ok: published.result.ok && published.result.entry_machine_id == id as u64,
+                                ok: published.result.ok && published.result.entry_machine_id == machine_id as u64,
                                 written: published.result.written,
                                 entry_machine_id: published.result.entry_machine_id,
                                 fingerprint: published.fingerprint
@@ -3647,7 +3757,7 @@ public machine publish_checked_imported_test(
 }
 
 machine application_custody(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     target: u8
 ) -> |stage07_canonical|::CanonicalPublicationCustody {
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
@@ -3672,7 +3782,7 @@ machine application_preflight(
     let outcome: ApplicationPreflight = match {
         entry_name.length == 0 || target == 0 -> ApplicationPreflight::Entry,
         _ -> {
-            let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
+            let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@workspace.resolved.names, entry_name);
             direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0)
         }
     };
@@ -3775,13 +3885,13 @@ public machine publish_selected_build(
     let outcome: BuildPublication = match {
         symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) -> BuildPublication::MissingBody,
         _ -> {
-            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
-            let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
+            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
+            let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
             match {
-                id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                machine_id == |lowered_program|::MACHINE_NONE || (machine_id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
+                (|lowered_program|::machines_at(@workspace.lowered, (machine_id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_workspace_lowered(workspace) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, companion_names, output)
+                _ -> publish_admitted_build(machine_id, symbol as u32, entry, host, workspace, publication, companion_names, output)
             }
         }
     };
@@ -3806,13 +3916,13 @@ public machine publish_selected_build_in(
     let outcome: BuildPublication = match {
         symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) -> BuildPublication::MissingBody,
         _ -> {
-            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
-            let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
+            let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
+            let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
             match {
-                id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                machine_id == |lowered_program|::MACHINE_NONE || (machine_id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
+                (|lowered_program|::machines_at(@workspace.lowered, (machine_id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_lowered_in(@workspace.lowered, @workspace.typed, scratch, @mutable workspace.verdict) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, companion_names, output)
+                _ -> publish_admitted_build(machine_id, symbol as u32, entry, host, workspace, publication, companion_names, output)
             }
         }
     };

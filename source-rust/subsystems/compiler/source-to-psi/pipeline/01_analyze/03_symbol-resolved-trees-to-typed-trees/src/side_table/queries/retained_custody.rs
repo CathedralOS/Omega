@@ -572,8 +572,8 @@ impl<'input> SideTableTyper<'input> {
                 if signature.is_valid() {
                     let sig = ast.items.state_signature(*signature);
                     for &param_handle in ast.items.state_parameters(sig.parameters) {
-                        let param = ast.items.state_parameter(param_handle);
-                        Self::collect_written_lifetimes(ast, param.type_reference, lifetimes);
+                        let parameter = ast.items.state_parameter(param_handle);
+                        Self::collect_written_lifetimes(ast, parameter.type_reference, lifetimes);
                     }
                     Self::collect_written_lifetimes(ast, sig.return_type, lifetimes);
                 }
@@ -873,7 +873,7 @@ impl<'input> SideTableTyper<'input> {
             .last()?;
         let name = ident.as_str(self.ast);
         let symbol = self.resolved.expression_symbol(self.dense_index, target);
-        let is_local_non_param = self
+        let is_local_non_parameter = self
             .local_bindings
             .iter()
             .rev()
@@ -885,7 +885,7 @@ impl<'input> SideTableTyper<'input> {
                             && self.typed.type_pool.kind(binding.type_id)
                                 == Some(super::TypeKind::Array)))
             });
-        is_local_non_param.then(|| name.to_owned())
+        is_local_non_parameter.then(|| name.to_owned())
     }
 
     fn callee_signature_refs(
@@ -903,10 +903,10 @@ impl<'input> SideTableTyper<'input> {
             && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
         {
-            let sig = self.ast.items.state_signature(method.signature_handle);
+            let signature = self.ast.items.state_signature(method.signature_handle);
             return Some((
-                self.ast.items.state_parameters(sig.parameters),
-                sig.return_type,
+                self.ast.items.state_parameters(signature.parameters),
+                signature.return_type,
             ));
         }
         let symbol = resolved_owner
@@ -1120,8 +1120,8 @@ impl<'input> SideTableTyper<'input> {
             && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
         {
-            let sig = self.ast.items.state_signature(method.signature_handle);
-            return Some(&sig.lifetime_parameters);
+            let signature = self.ast.items.state_signature(method.signature_handle);
+            return Some(&signature.lifetime_parameters);
         }
         let symbol = resolved_owner
             .and_then(SymbolId::new)
@@ -1242,8 +1242,8 @@ impl<'input> SideTableTyper<'input> {
                         let sig = ast.items.state_signature(*signature);
                         // Contravariant callback parameters require exact lifetime match.
                         for &param_handle in ast.items.state_parameters(sig.parameters) {
-                            let param = ast.items.state_parameter(param_handle);
-                            stack.push((param.type_reference, true));
+                            let parameter = ast.items.state_parameter(param_handle);
+                            stack.push((parameter.type_reference, true));
                         }
                         if sig.return_type.is_valid() {
                             stack.push((sig.return_type, writable));
@@ -1394,16 +1394,16 @@ impl<'input> SideTableTyper<'input> {
             TypeReferenceNode::StaticSelection(selection)
             | TypeReferenceNode::ConstructorCarrier(selection) => {
                 if let Some(app) = &selection.application {
-                    let mut type_args = Vec::with_capacity(app.arguments.len());
-                    for arg in app.arguments.iter() {
-                        type_args.push(arg.type_reference);
+                    let mut type_arguments = Vec::with_capacity(app.arguments.len());
+                    for argument in app.arguments.iter() {
+                        type_arguments.push(argument.type_reference);
                     }
                     Some((
                         app.lifetime_arguments
                             .iter()
                             .map(|ident| ident.as_str(self.ast))
                             .collect(),
-                        type_args,
+                        type_arguments,
                     ))
                 } else {
                     Some((Vec::new(), Vec::new()))
@@ -1438,13 +1438,13 @@ impl<'input> SideTableTyper<'input> {
 
     fn resolve_member_projected_type_and_env(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<(
         TypeReferenceHandle,
         Option<Vec<(&'input str, Option<LifetimeBinding>)>>,
     )> {
         let mut chain: Vec<(Option<u32>, &'input str)> = Vec::new();
-        let mut cursor = expr;
+        let mut cursor = expression;
         for _ in 0..FIELD_DEPTH {
             let unwrapped = self.unwrap_transparent_return_expr(cursor);
             let unwrapped = if let ExpressionNode::Borrow(borrow) =
@@ -1539,7 +1539,7 @@ impl<'input> SideTableTyper<'input> {
                                     };
                                 }
                                 Item::Data(data) => {
-                                    let (lt_args, type_args) =
+                                    let (lt_args, type_arguments) =
                                         self.carrier_generic_arguments(carrier)?;
                                     if lt_args.len() != data.lifetime_parameters.len() {
                                         return None;
@@ -1561,7 +1561,7 @@ impl<'input> SideTableTyper<'input> {
                                         field_ordinal += 1;
                                     }
                                     let field_ref = field_ref?;
-                                    let external_type_params: Vec<_> = self
+                                    let external_type_parameters: Vec<_> = self
                                         .ast
                                         .items
                                         .type_parameters(data.type_parameters)
@@ -1577,18 +1577,18 @@ impl<'input> SideTableTyper<'input> {
                                     if let TypeReferenceNode::Named(ident) =
                                         self.ast.type_references.type_reference(peeled_field)
                                         && let Some(param_idx) =
-                                            external_type_params.iter().position(|p| {
+                                            external_type_parameters.iter().position(|p| {
                                                 p.name.as_str(self.ast) == ident.as_str(self.ast)
                                             })
                                     {
-                                        let &arg_ref = type_args.get(param_idx)?;
+                                        let &arg_ref = type_arguments.get(param_idx)?;
                                         if !arg_ref.is_valid() {
                                             return None;
                                         }
                                         current_ref = arg_ref;
                                         break;
                                     }
-                                    if !external_type_params.is_empty() {
+                                    if !external_type_parameters.is_empty() {
                                         let mut written_types = Vec::new();
                                         Self::collect_written_type_names(
                                             self.ast,
@@ -1596,13 +1596,13 @@ impl<'input> SideTableTyper<'input> {
                                             &mut written_types,
                                         );
                                         for (param_idx, param) in
-                                            external_type_params.iter().enumerate()
+                                            external_type_parameters.iter().enumerate()
                                         {
-                                            let param_name = param.name.as_str(self.ast);
-                                            if !written_types.contains(&param_name) {
+                                            let parameter_name = param.name.as_str(self.ast);
+                                            if !written_types.contains(&parameter_name) {
                                                 continue;
                                             }
-                                            let &arg_ref = type_args.get(param_idx)?;
+                                            let &arg_ref = type_arguments.get(param_idx)?;
                                             if arg_ref.is_valid() {
                                                 let mut arg_lts = Vec::new();
                                                 Self::collect_written_lifetimes(
@@ -1686,13 +1686,13 @@ impl<'input> SideTableTyper<'input> {
             return false;
         }
         let unwrapped = self.unwrap_transparent_return_expr(actual);
-        let target_expr =
+        let target_expression =
             if let ExpressionNode::Borrow(borrow) = self.ast.expressions.expression(unwrapped) {
                 self.unwrap_transparent_return_expr(borrow.target)
             } else {
                 unwrapped
             };
-        let (type_ref, env) = match self.ast.expressions.expression(target_expr) {
+        let (type_ref, env) = match self.ast.expressions.expression(target_expression) {
             ExpressionNode::Name { members, .. } => {
                 let Some(ident) = self
                     .ast
@@ -1715,7 +1715,7 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::Member(_) => {
                 let Some((projected_ref, env)) =
-                    self.resolve_member_projected_type_and_env(target_expr)
+                    self.resolve_member_projected_type_and_env(target_expression)
                 else {
                     return false;
                 };
@@ -1884,33 +1884,33 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let actuals = self.ast.expressions.expression_handles(call.arguments);
                     for (&parameter, &actual) in params.iter().zip(actuals).rev() {
-                        let mut param_ref =
+                        let mut parameter_ref =
                             self.ast.items.state_parameter(parameter).type_reference;
                         for _ in 0..8 {
                             if let TypeReferenceNode::Constrained { base_type, .. } =
-                                self.ast.type_references.type_reference(param_ref)
+                                self.ast.type_references.type_reference(parameter_ref)
                             {
-                                param_ref = *base_type;
+                                parameter_ref = *base_type;
                             } else {
                                 break;
                             }
                         }
-                        let (param_outer, param_inner_ref) =
+                        let (parameter_outer, parameter_inner_ref) =
                             if let TypeReferenceNode::Reference {
                                 referee, lifetime, ..
-                            } = self.ast.type_references.type_reference(param_ref)
+                            } = self.ast.type_references.type_reference(parameter_ref)
                             {
                                 (lifetime.as_ref().map(|lt| lt.as_str(self.ast)), *referee)
                             } else {
-                                (None, param_ref)
+                                (None, parameter_ref)
                             };
-                        if param_outer.is_some_and(|lt| result_lifetimes.contains(&lt)) {
+                        if parameter_outer.is_some_and(|lt| result_lifetimes.contains(&lt)) {
                             pending.push((actual, true));
                         }
                         param_inner_lifetimes.clear();
                         Self::collect_written_lifetimes(
                             self.ast,
-                            param_inner_ref,
+                            parameter_inner_ref,
                             &mut param_inner_lifetimes,
                         );
                         if param_inner_lifetimes
@@ -2196,14 +2196,15 @@ impl<'input> SideTableTyper<'input> {
         }) {
             return;
         }
-        let callee_lifetime_params =
+        let callee_lifetime_parameters =
             self.callee_lifetime_parameters(call_handle, callee_handle, resolved_owner);
-        let mut param_outer_lifetimes: Vec<Option<&'input str>> = Vec::with_capacity(params.len());
-        let mut param_inner_lifetimes: Vec<Vec<&'input str>> = Vec::with_capacity(params.len());
+        let mut parameter_outer_lifetimes: Vec<Option<&'input str>> =
+            Vec::with_capacity(params.len());
+        let mut parameter_inner_lifetimes: Vec<Vec<&'input str>> = Vec::with_capacity(params.len());
         let mut distinct_lifetimes: Vec<&'input str> = Vec::new();
         for &param_handle in params {
-            let param = self.ast.items.state_parameter(param_handle);
-            let mut type_ref = param.type_reference;
+            let parameter = self.ast.items.state_parameter(param_handle);
+            let mut type_ref = parameter.type_reference;
             while type_ref.is_valid() {
                 if let TypeReferenceNode::Constrained { base_type, .. } =
                     self.ast.type_references.type_reference(type_ref)
@@ -2233,8 +2234,8 @@ impl<'input> SideTableTyper<'input> {
                     distinct_lifetimes.push(name);
                 }
             }
-            param_outer_lifetimes.push(outer);
-            param_inner_lifetimes.push(inner);
+            parameter_outer_lifetimes.push(outer);
+            parameter_inner_lifetimes.push(inner);
         }
         for &lifetime in &distinct_lifetimes {
             let mut has_parameter_region = false;
@@ -2243,10 +2244,10 @@ impl<'input> SideTableTyper<'input> {
             let mut pinned_lifetimes: Vec<LifetimeBinding> = Vec::new();
             let mut all_lifetimes: Vec<LifetimeBinding> = Vec::new();
 
-            if let Some(lt_params) = callee_lifetime_params
+            if let Some(lt_params) = callee_lifetime_parameters
                 && let Some(pos) = lt_params
                     .iter()
-                    .position(|param| param.as_str(self.ast) == lifetime)
+                    .position(|parameter| parameter.as_str(self.ast) == lifetime)
                 && let Some(explicit_arg) = explicit_call_lifetimes.get(pos)
                 && let Some(binding) = self.lifetime_binding(explicit_arg.as_str(self.ast))
             {
@@ -2255,8 +2256,8 @@ impl<'input> SideTableTyper<'input> {
             }
 
             for index in 0..params.len() {
-                let on_outer = param_outer_lifetimes[index] == Some(lifetime);
-                let on_inner = param_inner_lifetimes[index].contains(&lifetime);
+                let on_outer = parameter_outer_lifetimes[index] == Some(lifetime);
+                let on_inner = parameter_inner_lifetimes[index].contains(&lifetime);
                 if !on_outer && !on_inner {
                     continue;
                 }
@@ -2264,7 +2265,7 @@ impl<'input> SideTableTyper<'input> {
                 if self.expression_carries_parameter_lifetime(actual, on_outer) {
                     has_parameter_region = true;
                 } else {
-                    let check_expr = if !on_outer
+                    let check_expression = if !on_outer
                         && let ExpressionNode::Borrow(borrow) = self
                             .ast
                             .expressions
@@ -2274,13 +2275,16 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         actual
                     };
-                    if self.expression_borrows_local(check_expr) {
+                    if self.expression_borrows_local(check_expression) {
                         has_local_borrow = true;
                     }
                 }
-                let param_ref = self.ast.items.state_parameter(params[index]).type_reference;
+                let parameter_ref = self.ast.items.state_parameter(params[index]).type_reference;
                 let pins_here = Self::type_ref_pins_lifetime_behind_writable(
-                    self.ast, param_ref, lifetime, false,
+                    self.ast,
+                    parameter_ref,
+                    lifetime,
+                    false,
                 );
                 if pins_here {
                     pinned_by_writable = true;
@@ -2298,7 +2302,7 @@ impl<'input> SideTableTyper<'input> {
                 if on_inner {
                     if !self.collect_positional_inner_lifetimes(
                         actual,
-                        &param_inner_lifetimes[index],
+                        &parameter_inner_lifetimes[index],
                         lifetime,
                         &mut all_lifetimes,
                     ) {
@@ -2311,7 +2315,7 @@ impl<'input> SideTableTyper<'input> {
                     if pins_here
                         && !self.collect_positional_inner_lifetimes(
                             actual,
-                            &param_inner_lifetimes[index],
+                            &parameter_inner_lifetimes[index],
                             lifetime,
                             &mut pinned_lifetimes,
                         )

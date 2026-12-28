@@ -194,7 +194,7 @@ public machine call_memory_stack_effects_match(
                 _ -> false
             }
     };
-    let mem_ok: bool8 = match {
+    let memory_ok: bool8 = match {
         eff_control == EFF_CTRL_INDIRECT_EXTERNAL -> eff_memory == EFF_MEM_READ_TABLE_FIELD,
         eff_control == EFF_CTRL_INDIRECT_TABLE -> eff_memory == EFF_MEM_READ_PTR_8 && has_selector_read,
         eff_control == EFF_CTRL_DIRECT_TAIL_CALL -> eff_memory == EFF_MEM_NONE,
@@ -203,7 +203,7 @@ public machine call_memory_stack_effects_match(
         eff_control == EFF_CTRL_DIRECT_CALL && arch == ARCH_AARCH64 -> eff_memory == EFF_MEM_NONE,
         _ -> false
     };
-    stack_ok && mem_ok
+    stack_ok && memory_ok
 }
 
 // Mirrors `instructions.rs::validate_return`.
@@ -230,7 +230,7 @@ machine rows_strictly_increasing_loop(
     rows: @[ExitInstRow],
     byte_length: u64,
     index: u64,
-    prev_id: u32
+    previous_id: u32
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
     terminates by byte_length - index
@@ -239,7 +239,7 @@ machine rows_strictly_increasing_loop(
         false -> true,
         true -> {
             let current: u32 = rows[index].instruction_id;
-            match current > prev_id {
+            match current > previous_id {
                 true -> rows_strictly_increasing_loop(rows, byte_length, index + 1u64, current),
                 false -> false
             }
@@ -421,18 +421,18 @@ machine check_exit_rows_loop(
     row_count: u64,
     index: u64,
     modified: UnitMask,
-    ret_cnt: u64,
-    exit_cnt: u64,
-    trap_cnt: u64
+    ret_count: u64,
+    exit_count: u64,
+    trap_count: u64
 ) -> ExitCheckResult
-    requires row_count <= rows.length && index <= row_count && ret_cnt <= index && exit_cnt <= index && trap_cnt <= index
+    requires row_count <= rows.length && index <= row_count && ret_count <= index && exit_count <= index && trap_count <= index
     terminates by row_count - index
 {
     let outcome: ExitCheckResult = match (index < row_count) {
         false ->
             match has_frame && !unit_mask_eq(modified, allowed_callee_saved) {
-                true -> exit_check_result(EXIT_ERR_FRAME_PRESERVATION_MISMATCH, 0u32, 0u16, modified, ret_cnt, exit_cnt, trap_cnt),
-                false -> exit_check_result(EXIT_OK, 0u32, 0u16, modified, ret_cnt, exit_cnt, trap_cnt)
+                true -> exit_check_result(EXIT_ERR_FRAME_PRESERVATION_MISMATCH, 0u32, 0u16, modified, ret_count, exit_count, trap_count),
+                false -> exit_check_result(EXIT_OK, 0u32, 0u16, modified, ret_count, exit_count, trap_count)
             },
         true -> {
             let row: ExitInstRow = rows[index];
@@ -446,35 +446,43 @@ machine check_exit_rows_loop(
             let illegal_link: bool8 = !exact_control_privileged_exit && !allow_link_write && !unit_mask_is_empty(link_written);
             match {
                 !unit_mask_is_empty(illegal_cs) ->
-                    exit_check_result(EXIT_ERR_CALLEE_SAVED_WRITE, row.instruction_id, unit_mask_first_unit(illegal_cs), modified, ret_cnt, exit_cnt, trap_cnt),
+                    exit_check_result(
+                        EXIT_ERR_CALLEE_SAVED_WRITE,
+                        row.instruction_id,
+                        unit_mask_first_unit(illegal_cs),
+                        modified,
+                        ret_count,
+                        exit_count,
+                        trap_count
+                    ),
                 illegal_link ->
                     exit_check_result(
                         EXIT_ERR_LINK_REGISTER_WRITE,
                         row.instruction_id,
                         unit_mask_first_unit(link_written),
                         modified,
-                        ret_cnt,
-                        exit_cnt,
-                        trap_cnt
+                        ret_count,
+                        exit_count,
+                        trap_count
                     ),
                 _ -> {
                     let next_mod: UnitMask = unit_mask_union(modified, cs_written);
                     let writes_stack: bool8 = !unit_mask_is_empty(unit_mask_intersect(row.writes, stack_units));
                     let row_status: u32 = validate_exit_row_control(arch, has_frame, exact_control_privileged_exit, writes_stack, row);
                     match row_status != EXIT_OK {
-                        true -> exit_check_result(row_status, row.instruction_id, 0u16, next_mod, ret_cnt, exit_cnt, trap_cnt),
+                        true -> exit_check_result(row_status, row.instruction_id, 0u16, next_mod, ret_count, exit_count, trap_count),
                         false -> {
-                            let next_ret_cnt: u64 = match row.control_kind == CTRL_RETURN {
-                                true -> ret_cnt + 1u64,
-                                false -> ret_cnt
+                            let next_ret_count: u64 = match row.control_kind == CTRL_RETURN {
+                                true -> ret_count + 1u64,
+                                false -> ret_count
                             };
-                            let next_exit_cnt: u64 = match row.control_kind == CTRL_PROCESS_EXIT {
-                                true -> exit_cnt + 1u64,
-                                false -> exit_cnt
+                            let next_exit_count: u64 = match row.control_kind == CTRL_PROCESS_EXIT {
+                                true -> exit_count + 1u64,
+                                false -> exit_count
                             };
-                            let next_trap_cnt: u64 = match row.control_kind == CTRL_TRAP {
-                                true -> trap_cnt + 1u64,
-                                false -> trap_cnt
+                            let next_trap_count: u64 = match row.control_kind == CTRL_TRAP {
+                                true -> trap_count + 1u64,
+                                false -> trap_count
                             };
                             check_exit_rows_loop(
                                 arch,
@@ -489,9 +497,9 @@ machine check_exit_rows_loop(
                                 row_count,
                                 index + 1u64,
                                 next_mod,
-                                next_ret_cnt,
-                                next_exit_cnt,
-                                next_trap_cnt
+                                next_ret_count,
+                                next_exit_count,
+                                next_trap_count
                             )
                         }
                     }
@@ -528,12 +536,12 @@ public machine verify_function_exit_contract(
                 trap_count: 0u64
             },
         true -> {
-            let dup_pos: u64 = find_dup_inst(rows, row_count);
-            match dup_pos < row_count {
+            let dup_position: u64 = find_dup_inst(rows, row_count);
+            match dup_position < row_count {
                 true ->
                     ExitCheckResult {
                         status: EXIT_ERR_DUPLICATE_INSTRUCTION,
-                        bad_instruction: rows[dup_pos].instruction_id,
+                        bad_instruction: rows[dup_position].instruction_id,
                         bad_unit: 0u16,
                         modified_callee_saved: unit_mask_empty(),
                         return_count: 0u64,
@@ -583,9 +591,9 @@ public machine exit_instruction_ids_strictly_increasing(
         let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
-                let prev: u32 = ids[index - 1u64];
+                let previous: u32 = ids[index - 1u64];
                 let curr: u32 = ids[index];
-                match prev < curr {
+                match previous < curr {
                     false -> false,
                     true -> scan_strictly_increasing(ids, index + 1u64)
                 }
@@ -643,24 +651,24 @@ public machine find_exit_instruction_index(
     machine lower_bound_u32(
         ids: @[u32],
         target: u32,
-        lo: u64,
+        lower_bound: u64,
         byte_length: u64
     ) -> u64
-        requires lo <= ids.length && byte_length <= ids.length - lo
+        requires lower_bound <= ids.length && byte_length <= ids.length - lower_bound
         ensures result <= ids.length
         terminates by byte_length
     {
         let outcome: u64 = match byte_length == 0u64 {
-            true -> lo,
+            true -> lower_bound,
             false -> {
                 let half: u64 = byte_length / 2u64;
-                match half < byte_length && half < ids.length - lo {
-                    false -> lo,
+                match half < byte_length && half < ids.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match ids[mid] < target {
-                            true -> lower_bound_u32(ids, target, mid + 1u64, byte_length - half - 1u64),
-                            false -> lower_bound_u32(ids, target, lo, half)
+                        let midpoint: u64 = lower_bound + half;
+                        match ids[midpoint] < target {
+                            true -> lower_bound_u32(ids, target, midpoint + 1u64, byte_length - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lower_bound, half)
                         }
                     }
                 }

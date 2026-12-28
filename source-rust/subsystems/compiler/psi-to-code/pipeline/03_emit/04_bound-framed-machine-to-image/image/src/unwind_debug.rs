@@ -152,18 +152,18 @@ impl UnwindTable {
     /// Permutes all six SoA columns in place via cycle decomposition so column
     /// backing allocations and capacities are preserved across `reset_dirty`.
     pub fn ensure_sorted_by_code_start(&mut self) {
-        let len = self.code_starts.len();
-        if self.sorted || len <= 1 {
+        let code_start_count = self.code_starts.len();
+        if self.sorted || code_start_count <= 1 {
             self.sorted = true;
             return;
         }
-        self.sort_order.extend(0..len);
+        self.sort_order.extend(0..code_start_count);
         self.sort_order
             .sort_unstable_by_key(|&index| self.code_starts[index]);
         // Permute all six columns in place via cycle decomposition, marking
         // visited positions with `usize::MAX` in `sort_order` so every column's
         // heap buffer and capacity survive across `reset_dirty`.
-        for start in 0..len {
+        for start in 0..code_start_count {
             let first_src = self.sort_order[start];
             if first_src == start || first_src == usize::MAX {
                 continue;
@@ -691,7 +691,7 @@ mod tests {
             assert_eq!(entry.flags, rank as u8);
         }
 
-        let sort_order_ptr = table.sort_order.as_ptr();
+        let sort_order_pointer = table.sort_order.as_ptr();
         let sort_order_cap = table.sort_order.capacity();
         assert_eq!(table.reset_dirty(), 6);
         assert!(table.sort_order.is_empty());
@@ -701,7 +701,7 @@ mod tests {
         table.push(entries[2]);
         table.ensure_sorted_by_code_start();
         assert_eq!(table.code_starts.as_ptr(), before_ptrs.0);
-        assert_eq!(table.sort_order.as_ptr(), sort_order_ptr);
+        assert_eq!(table.sort_order.as_ptr(), sort_order_pointer);
         assert_eq!(table.sort_order.capacity(), sort_order_cap);
         assert_eq!(table.get(0).unwrap().code_start, 0x200);
         assert_eq!(table.get(1).unwrap().code_start, 0x600);

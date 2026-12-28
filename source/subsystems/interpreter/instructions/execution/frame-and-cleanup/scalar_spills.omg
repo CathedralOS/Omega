@@ -126,9 +126,9 @@ public machine encode_spill_scalar(
 
 machine mul256_add_sp(
     accumulator: u64,
-    byte_val: u64
+    byte_value: u64
 ) -> u64
-    requires accumulator <= 72057594037927935u64 && byte_val <= 255u64
+    requires accumulator <= 72057594037927935u64 && byte_value <= 255u64
 {
     let a2: u64 = accumulator + accumulator;
     let a4: u64 = a2 + a2;
@@ -138,7 +138,7 @@ machine mul256_add_sp(
     let a64: u64 = a32 + a32;
     let a128: u64 = a64 + a64;
     let a256: u64 = a128 + a128;
-    a256 + byte_val
+    a256 + byte_value
 }
 
 machine fill_tail_loop(
@@ -206,8 +206,8 @@ public machine decode_spill_scalar(
                 false -> {
                     let last_b: u8 = encoded[width - 1u64];
                     let need_sign_ext: bool8 = kind == SPILL_SINT && last_b >= 128u8;
-                    let full_buf: [u8; 8] = extend_tail_bytes(need_sign_ext, encoded, width);
-                    let bits: u64 = decode_le_8_loop(full_buf, 8u64, 0u64);
+                    let full_buffer: [u8; 8] = extend_tail_bytes(need_sign_ext, encoded, width);
+                    let bits: u64 = decode_le_8_loop(full_buffer, 8u64, 0u64);
                     match (kind == SPILL_BOOL) {
                         true -> {
                             match (bits > 1u64) {

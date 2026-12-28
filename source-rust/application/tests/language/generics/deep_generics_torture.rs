@@ -266,11 +266,11 @@ machine main() crashes? Trap {
     assert_native_psi_and_validators(source);
 
     // Negative twin 1: wrong resulting const-arithmetic length (5u64 instead of 4u64).
-    let wrong_len = source.replace(
+    let wrong_length = source.replace(
         "let grown: SizedBuf<u32, 4u64> = push_tail::<3u64>(base, 13u32);",
         "let grown: SizedBuf<u32, 5u64> = push_tail::<3u64>(base, 13u32);",
     );
-    assert_rejected_cleanly(&wrong_len, "const_arith_wrong_len");
+    assert_rejected_cleanly(&wrong_length, "const_arith_wrong_len");
 
     // Negative twin 2: underflow precondition violation on N - 1 (calling drop_last::<1u64>).
     let underflow_call = source.replace(

@@ -39,20 +39,20 @@ public machine extract_qualified_alias(
         let outcome: AliasSpanResult = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
-                let next_idx: u64 = index + 1u64;
+                let next_index: u64 = index + 1u64;
                 match state {
                     0u8 ->
                         match byte == 124u8 {
-                            true -> scan_delim(bytes, next_idx, 1u8),
-                            false -> scan_delim(bytes, next_idx, 0u8)
+                            true -> scan_delim(bytes, next_index, 1u8),
+                            false -> scan_delim(bytes, next_index, 0u8)
                         },
                     1u8 ->
                         match byte == 58u8 {
-                            true -> scan_delim(bytes, next_idx, 2u8),
+                            true -> scan_delim(bytes, next_index, 2u8),
                             false ->
                                 match byte == 124u8 {
-                                    true -> scan_delim(bytes, next_idx, 1u8),
-                                    false -> scan_delim(bytes, next_idx, 0u8)
+                                    true -> scan_delim(bytes, next_index, 1u8),
+                                    false -> scan_delim(bytes, next_index, 0u8)
                                 }
                         },
                     _ ->
@@ -65,8 +65,8 @@ public machine extract_qualified_alias(
                             },
                             false ->
                                 match byte == 124u8 {
-                                    true -> scan_delim(bytes, next_idx, 1u8),
-                                    false -> scan_delim(bytes, next_idx, 0u8)
+                                    true -> scan_delim(bytes, next_index, 1u8),
+                                    false -> scan_delim(bytes, next_index, 0u8)
                                 }
                         }
                 }
@@ -156,20 +156,20 @@ public machine declaration_alias_span_valid(
 public machine insert_unique_declaration_lookup(
     row: DeclarationLookupRow,
     pool: @[u8],
-    out: @mutable [DeclarationLookupRow],
+    output: @mutable [DeclarationLookupRow],
     count: u64
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
     let outcome: u64 = match !declaration_alias_span_valid(row, pool) {
         true -> count,
         false -> {
-            let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
-            match dup || count >= out.length {
+            let duplicate: bool8 = contains_row(@output[0u64..count], row, pool, 0u64);
+            match duplicate || count >= output.length {
                 true -> count,
                 false -> {
-                    out[count] = row;
+                    output[count] = row;
                     count + 1u64
                 }
             }
@@ -202,22 +202,22 @@ public machine insert_unique_declaration_lookup(
 public machine try_insert_unique_declaration_lookup(
     row: DeclarationLookupRow,
     pool: @[u8],
-    out: @mutable [DeclarationLookupRow],
+    output: @mutable [DeclarationLookupRow],
     count: u64
 ) -> CountResult
-    requires count <= out.length
+    requires count <= output.length
 {
-    let outcome: CountResult = match !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
+    let outcome: CountResult = match !declaration_alias_span_valid(row, pool) || !all_spans_valid(@output[0u64..count], pool, 0u64) {
         true -> CountResult { ok: false, count: count },
         false -> {
-            let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
-            match dup {
+            let duplicate: bool8 = contains_row(@output[0u64..count], row, pool, 0u64);
+            match duplicate {
                 true -> CountResult { ok: true, count: count },
                 false -> {
-                    match count >= out.length {
+                    match count >= output.length {
                         true -> CountResult { ok: false, count: count },
                         false -> {
-                            out[count] = row;
+                            output[count] = row;
                             CountResult { ok: true, count: count + 1u64 }
                         }
                     }
@@ -270,11 +270,11 @@ public machine try_insert_unique_declaration_lookup(
 // First-seen deduplication of `TargetProfile` list (`source_targets.rs:74-79`).
 public machine dedup_source_target_profiles(
     profiles: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
+    ensures result <= output_bytes.length
 {
-    walk(profiles, out, 0u64, 0u64)
+    walk(profiles, output_bytes, 0u64, 0u64)
 
     machine contains_u8(
         xs: @[u8],
@@ -326,12 +326,12 @@ public machine dedup_source_target_profiles(
 // Checked atomic variant: verifies all unique profiles fit in `out` before mutating `out`.
 public machine try_dedup_source_target_profiles(
     profiles: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> CountResult {
-    let outcome: CountResult = match fits_unique(profiles, out.length, 0u64, 0u64) {
+    let outcome: CountResult = match fits_unique(profiles, output_bytes.length, 0u64, 0u64) {
         false -> CountResult { ok: false, count: 0u64 },
         true -> {
-            let written: u64 = dedup_source_target_profiles(profiles, out);
+            let written: u64 = dedup_source_target_profiles(profiles, output_bytes);
             CountResult { ok: true, count: written }
         }
     };

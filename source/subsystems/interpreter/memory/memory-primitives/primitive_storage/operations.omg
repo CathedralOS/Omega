@@ -5,7 +5,7 @@
 // CaseTagByte extraction, read/commit endpoint validation, streaming RFC 3629
 // UTF-8 byte-array write validation, and reentered-block retirement custody checks.
 
-use primitive_storage/primitive_storage.omg as ps;
+use primitive_storage/primitive_storage.omg;
 
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
@@ -261,7 +261,7 @@ public machine validate_read_primitive_storage_dispatch(
     let outcome: ReadStorageDispatchOutcome = match input.expected_scalar_type != input.storage_scalar_type {
         true -> ReadStorageDispatchOutcome { status: PSO_ERR_MALFORMED, dispatch_kind: 0u8 },
         false ->
-            match input.endpoint_kind == |ps|::ENDPOINT_PROJECTION {
+            match input.endpoint_kind == |primitive_storage|::ENDPOINT_PROJECTION {
                 true ->
                     match input.projection_logical_matches {
                         true -> ReadStorageDispatchOutcome { status: PSO_OK, dispatch_kind: READ_DISPATCH_PROJECTION },
@@ -275,28 +275,28 @@ public machine validate_read_primitive_storage_dispatch(
                                 false -> ReadStorageDispatchOutcome { status: PSO_OK, dispatch_kind: READ_DISPATCH_ENCODED_DIRECT }
                             },
                         false -> {
-                            let endpoint_err: u8 = match input.endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT || input.endpoint_kind == |ps|::ENDPOINT_SCALAR {
+                            let endpoint_error: u8 = match input.endpoint_kind == |primitive_storage|::ENDPOINT_OWNED_ARRAY_ELEMENT || input.endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR {
                                 true ->
                                     match input.cell_present {
                                         true -> PSO_OK,
                                         false -> PSO_ERR_PRIMITIVE_STORAGE_MISSING
                                     },
                                 false ->
-                                    match input.endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
+                                    match input.endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR_FIELD {
                                         true ->
                                             match input.cell_present {
                                                 true -> PSO_OK,
                                                 false -> PSO_ERR_SCALAR_FIELD_MISSING
                                             },
                                         false ->
-                                            match input.endpoint_kind == |ps|::ENDPOINT_VIEW_BYTE {
+                                            match input.endpoint_kind == |primitive_storage|::ENDPOINT_VIEW_BYTE {
                                                 true ->
                                                     match input.scalar_is_integer && input.view_byte_in_bounds {
                                                         true -> PSO_OK,
                                                         false -> PSO_ERR_MALFORMED
                                                     },
                                                 false ->
-                                                    match input.endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT {
+                                                    match input.endpoint_kind == |primitive_storage|::ENDPOINT_ARRAY_ELEMENT {
                                                         true ->
                                                             match input.scalar_is_integer {
                                                                 true -> PSO_OK,
@@ -307,8 +307,8 @@ public machine validate_read_primitive_storage_dispatch(
                                             }
                                     }
                             };
-                            match endpoint_err != PSO_OK {
-                                true -> ReadStorageDispatchOutcome { status: endpoint_err, dispatch_kind: 0u8 },
+                            match endpoint_error != PSO_OK {
+                                true -> ReadStorageDispatchOutcome { status: endpoint_error, dispatch_kind: 0u8 },
                                 false ->
                                     match !input.read_value_belongs_to_type {
                                         true -> ReadStorageDispatchOutcome { status: PSO_ERR_MALFORMED, dispatch_kind: 0u8 },
@@ -349,94 +349,81 @@ machine utf8_step_byte(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match state == 0u8 {
-        true ->
-            match byte <= 127u8 {
+    let outcome: u8 = match
+    state == 0u8 {
+        true -> match byte <= 127u8 {
+            true -> 0u8,
+            false ->
+                match byte >= 194u8 && byte <= 223u8 {
+                    true -> 1u8,
+                    false ->
+                        match byte == 224u8 {
+                            true -> 2u8,
+                            false ->
+                                match (byte >= 225u8 && byte <= 236u8) || byte == 238u8 || byte == 239u8 {
+                                    true -> 3u8,
+                                    false ->
+                                        match byte == 237u8 {
+                                            true -> 4u8,
+                                            false ->
+                                                match byte == 240u8 {
+                                                    true -> 5u8,
+                                                    false ->
+                                                        match byte >= 241u8 && byte <= 243u8 {
+                                                            true -> 6u8,
+                                                            false ->
+                                                                match byte == 244u8 {
+                                                                    true -> 7u8,
+                                                                    false -> 255u8
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }, false -> match
+        state == 1u8 {
+            true -> match byte >= 128u8 && byte <= 191u8 {
                 true -> 0u8,
-                false ->
-                    match byte >= 194u8 && byte <= 223u8 {
+                false -> 255u8
+            }, false -> match
+            state == 2u8 {
+                true -> match byte >= 160u8 && byte <= 191u8 {
+                    true -> 1u8,
+                    false -> 255u8
+                }, false -> match
+                state == 3u8 {
+                    true -> match byte >= 128u8 && byte <= 191u8 {
                         true -> 1u8,
-                        false ->
-                            match byte == 224u8 {
-                                true -> 2u8,
-                                false ->
-                                    match (byte >= 225u8 && byte <= 236u8) || byte == 238u8 || byte == 239u8 {
-                                        true -> 3u8,
-                                        false ->
-                                            match byte == 237u8 {
-                                                true -> 4u8,
-                                                false ->
-                                                    match byte == 240u8 {
-                                                        true -> 5u8,
-                                                        false ->
-                                                            match byte >= 241u8 && byte <= 243u8 {
-                                                                true -> 6u8,
-                                                                false ->
-                                                                    match byte == 244u8 {
-                                                                        true -> 7u8,
-                                                                        false -> 255u8
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            },
-        false ->
-            match state == 1u8 {
-                true ->
-                    match byte >= 128u8 && byte <= 191u8 {
-                        true -> 0u8,
                         false -> 255u8
-                    },
-                false ->
-                    match state == 2u8 {
-                        true ->
-                            match byte >= 160u8 && byte <= 191u8 {
-                                true -> 1u8,
+                    }, false -> match
+                    state == 4u8 {
+                        true -> match byte >= 128u8 && byte <= 159u8 {
+                            true -> 1u8,
+                            false -> 255u8
+                        }, false -> match
+                        state == 5u8 {
+                            true -> match byte >= 144u8 && byte <= 191u8 {
+                                true -> 3u8,
                                 false -> 255u8
-                            },
-                        false ->
-                            match state == 3u8 {
-                                true ->
-                                    match byte >= 128u8 && byte <= 191u8 {
-                                        true -> 1u8,
-                                        false -> 255u8
-                                    },
-                                false ->
-                                    match state == 4u8 {
-                                        true ->
-                                            match byte >= 128u8 && byte <= 159u8 {
-                                                true -> 1u8,
-                                                false -> 255u8
-                                            },
-                                        false ->
-                                            match state == 5u8 {
-                                                true ->
-                                                    match byte >= 144u8 && byte <= 191u8 {
-                                                        true -> 3u8,
-                                                        false -> 255u8
-                                                    },
-                                                false ->
-                                                    match state == 6u8 {
-                                                        true ->
-                                                            match byte >= 128u8 && byte <= 191u8 {
-                                                                true -> 3u8,
-                                                                false -> 255u8
-                                                            },
-                                                        false ->
-                                                            match state == 7u8 && byte >= 128u8 && byte <= 143u8 {
-                                                                true -> 3u8,
-                                                                false -> 255u8
-                                                            }
-                                                    }
-                                            }
-                                    }
+                            }, false -> match
+                            state == 6u8 {
+                                true -> match byte >= 128u8 && byte <= 191u8 {
+                                    true -> 3u8,
+                                    false -> 255u8
+                                }, false -> match
+                                state == 7u8 && byte >= 128u8 && byte <= 143u8 {
+                                    true -> 3u8, false -> 255u8
+                                }
                             }
+                        }
                     }
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -502,24 +489,24 @@ public machine validate_commit_primitive_store_endpoint(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
+    let outcome: u8 = match endpoint_kind == |primitive_storage|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match owned_array_backing_present {
                 true -> PSO_OK,
                 false -> PSO_ERR_PRIMITIVE_STORAGE_MISSING
             },
         false ->
-            match endpoint_kind == |ps|::ENDPOINT_SCALAR || endpoint_kind == |ps|::ENDPOINT_REPRESENTATION_BYTE {
+            match endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR || endpoint_kind == |primitive_storage|::ENDPOINT_REPRESENTATION_BYTE {
                 true -> PSO_OK,
                 false ->
-                    match endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
+                    match endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR_FIELD {
                         true ->
                             match scalar_field_cell_present {
                                 true -> PSO_OK,
                                 false -> PSO_ERR_SCALAR_FIELD_MISSING
                             },
                         false ->
-                            match endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT {
+                            match endpoint_kind == |primitive_storage|::ENDPOINT_ARRAY_ELEMENT {
                                 true ->
                                     match scalar_is_unsigned_byte {
                                         true -> PSO_OK,
@@ -538,12 +525,12 @@ machine collect_reentered_retirements_loop(
     entries: @[BlockPlaceEntry],
     entry_count: u64,
     index: u64,
-    out_retired_places: @mutable [u64],
+    output_retired_places: @mutable [u64],
     written: u64
 ) -> ReenteredRetirementOutcome
     requires entry_count <= entries.length
     requires index <= entry_count
-    requires written <= out_retired_places.length
+    requires written <= output_retired_places.length
     terminates by entry_count - index
     reaches none
 {
@@ -554,7 +541,7 @@ machine collect_reentered_retirements_loop(
             let should_retire: bool8 = (entry.block_id == target_block_id && !entry.is_block_parameter) || (entry.block_id != target_block_id
                 && !entry.block_dominates_target);
             match !should_retire {
-                true -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, out_retired_places, written),
+                true -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, output_retired_places, written),
                 false ->
                     match entry.has_live_affine_discard || entry.has_live_claim {
                         true -> ReenteredRetirementOutcome {
@@ -563,15 +550,22 @@ machine collect_reentered_retirements_loop(
                                 offending_place: entry.place_id
                             },
                         false ->
-                            match written < out_retired_places.length {
+                            match written < output_retired_places.length {
                                 false -> ReenteredRetirementOutcome {
                                         status: PSO_ERR_CAPACITY,
                                         retired_count: written,
                                         offending_place: entry.place_id
                                     },
                                 true -> {
-                                    out_retired_places[written] = entry.place_id;
-                                    collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, out_retired_places, written + 1u64)
+                                    output_retired_places[written] = entry.place_id;
+                                    collect_reentered_retirements_loop(
+                                        target_block_id,
+                                        entries,
+                                        entry_count,
+                                        index + 1u64,
+                                        output_retired_places,
+                                        written + 1u64
+                                    )
                                 }
                             }
                     }

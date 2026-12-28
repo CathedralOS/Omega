@@ -1,6 +1,6 @@
-use reference_and_record_inputs.omg as rri;
-use reference_input.omg as ref_in;
-use address_join_input.omg as aj;
+use reference_and_record_inputs.omg;
+use reference_input.omg;
+use address_join_input.omg;
 
 public trait ReferenceAndRecordInputsTests {
     machine run()
@@ -16,11 +16,11 @@ public machine run_reference_and_record_inputs_test<const Test: ReferenceAndReco
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -33,64 +33,145 @@ public machine test_record_field_layout_and_descriptor_readability()
     crashes? Trap
 {
     // Field 0: 1 byte at offset 0 -> next_cursor = 1.
-    let f0: |rri|::FieldStepResult = |rri|::place_record_field_offset(0u64, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 1u64, 1u64, 16u64);
-    assert_true(f0.valid && f0.field_offset == 0u64 && f0.next_cursor == 1u64);
+    let field_step_result_0: |reference_and_record_inputs|::FieldStepResult = |reference_and_record_inputs|::place_record_field_offset(
+        0u64,
+        |reference_and_record_inputs|::FieldLayoutMode::NaturalAligned,
+        0u64,
+        1u64,
+        1u64,
+        16u64
+    );
+    assert_true(field_step_result_0.valid && field_step_result_0.field_offset == 0u64 && field_step_result_0.next_cursor == 1u64);
 
     // Field 1: 8-byte aligned after cursor=1 -> offset 8, next_cursor = 16.
-    let f1: |rri|::FieldStepResult = |rri|::place_record_field_offset(f0.next_cursor, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 8u64, 8u64, 16u64);
-    assert_true(f1.valid && f1.field_offset == 8u64 && f1.next_cursor == 16u64);
+    let field_step_result_1: |reference_and_record_inputs|::FieldStepResult = |reference_and_record_inputs|::place_record_field_offset(
+        field_step_result_0.next_cursor,
+        |reference_and_record_inputs|::FieldLayoutMode::NaturalAligned,
+        0u64,
+        8u64,
+        8u64,
+        16u64
+    );
+    assert_true(field_step_result_1.valid && field_step_result_1.field_offset == 8u64 && field_step_result_1.next_cursor == 16u64);
 
     // Exceeding record_total_bytes rejected.
-    let f_over: |rri|::FieldStepResult = |rri|::place_record_field_offset(16u64, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 4u64, 4u64, 16u64);
+    let f_over: |reference_and_record_inputs|::FieldStepResult = |reference_and_record_inputs|::place_record_field_offset(
+        16u64,
+        |reference_and_record_inputs|::FieldLayoutMode::NaturalAligned,
+        0u64,
+        4u64,
+        4u64,
+        16u64
+    );
     assert_true(!f_over.valid);
 
     // Authored direct offset bypasses alignment cursor.
-    let f_dir: |rri|::FieldStepResult = |rri|::place_record_field_offset(1u64, |rri|::FieldLayoutMode::AuthoredDirectOffset, 2u64, 4u64, 8u64, 16u64);
+    let f_dir: |reference_and_record_inputs|::FieldStepResult = |reference_and_record_inputs|::place_record_field_offset(
+        1u64,
+        |reference_and_record_inputs|::FieldLayoutMode::AuthoredDirectOffset,
+        2u64,
+        4u64,
+        8u64,
+        16u64
+    );
     assert_true(f_dir.valid && f_dir.field_offset == 2u64 && f_dir.next_cursor == 6u64);
 
-    assert_true(|rri|::package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
-    assert_true(|rri|::package_reference_slot_compatible(16u64, 8u64, 16u64, 8u64));
-    assert_true(!|rri|::package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
+    assert_true(|reference_and_record_inputs|::package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
+    assert_true(|reference_and_record_inputs|::package_reference_slot_compatible(16u64, 8u64, 16u64, 8u64));
+    assert_true(!|reference_and_record_inputs|::package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
 
-    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::SharedBorrow, |rri|::MultiplicityKind::Unrestricted, false));
-    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Affine, false));
-    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Unrestricted, true));
-    assert_true(!|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Unrestricted, false));
-    assert_true(!|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::WriteOnlyBorrow, |rri|::MultiplicityKind::Affine, true));
+    assert_true(|reference_and_record_inputs|::descriptor_field_is_readable(
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
+        false
+    ));
+    assert_true(|reference_and_record_inputs|::descriptor_field_is_readable(
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Affine,
+        false
+    ));
+    assert_true(|reference_and_record_inputs|::descriptor_field_is_readable(
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
+        true
+    ));
+    assert_true(!|reference_and_record_inputs|::descriptor_field_is_readable(
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
+        false
+    ));
+    assert_true(!|reference_and_record_inputs|::descriptor_field_is_readable(
+        |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Affine,
+        true
+    ));
 }
 
 public machine test_address_joins_owner_loans_and_codec_lattice()
     satisfies ReferenceAndRecordInputsTests::run
     crashes? Trap
 {
-    let sc: |rri|::CarrierShape = |rri|::address_join_carrier_shape(true);
+    let sc: |reference_and_record_inputs|::CarrierShape = |reference_and_record_inputs|::address_join_carrier_shape(true);
     assert_true(sc.byte_size == 16u64 && sc.alignment == 8u64);
-    let st: |rri|::CarrierShape = |rri|::address_join_carrier_shape(false);
+    let st: |reference_and_record_inputs|::CarrierShape = |reference_and_record_inputs|::address_join_carrier_shape(false);
     assert_true(st.byte_size == 8u64 && st.alignment == 8u64);
 
-    assert_true(|rri|::address_join_storage_bytes(true, true, true, 4u64, 32u64) == 8u64);
-    assert_true(|rri|::address_join_storage_bytes(false, true, true, 4u64, 32u64) == 16u64);
-    assert_true(|rri|::address_join_storage_bytes(false, false, true, 4u64, 32u64) == 4u64);
-    assert_true(|rri|::address_join_storage_bytes(false, false, false, 0u64, 32u64) == 32u64);
+    assert_true(|reference_and_record_inputs|::address_join_storage_bytes(true, true, true, 4u64, 32u64) == 8u64);
+    assert_true(|reference_and_record_inputs|::address_join_storage_bytes(false, true, true, 4u64, 32u64) == 16u64);
+    assert_true(|reference_and_record_inputs|::address_join_storage_bytes(false, false, true, 4u64, 32u64) == 4u64);
+    assert_true(|reference_and_record_inputs|::address_join_storage_bytes(false, false, false, 0u64, 32u64) == 32u64);
 
-    assert_true(|rri|::bounded_owner_loan_eligible(true, true, true, false, |rri|::MultiplicityKind::Unrestricted, false));
-    assert_true(!|rri|::bounded_owner_loan_eligible(true, true, true, false, |rri|::MultiplicityKind::Linear, false));
-    assert_true(!|rri|::bounded_owner_loan_eligible(false, true, true, false, |rri|::MultiplicityKind::Unrestricted, false));
+    assert_true(|reference_and_record_inputs|::bounded_owner_loan_eligible(
+        true,
+        true,
+        true,
+        false,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
+        false
+    ));
+    assert_true(!|reference_and_record_inputs|::bounded_owner_loan_eligible(
+        true,
+        true,
+        true,
+        false,
+        |reference_and_record_inputs|::MultiplicityKind::Linear,
+        false
+    ));
+    assert_true(!|reference_and_record_inputs|::bounded_owner_loan_eligible(
+        false,
+        true,
+        true,
+        false,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
+        false
+    ));
 
-    let c0: |rri|::CodecLatticeState = |rri|::CodecLatticeState { kind: |rri|::CodecLatticeKind::Unset, codec_id: 0u64 };
-    let c1: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c0, 42u64);
-    let c2: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c1, 42u64);
-    match c2.kind {
-        |rri|::CodecLatticeKind::Uniform -> {
-            assert_true(c2.codec_id == 42u64);
+    let codec_lattice_state_0: |reference_and_record_inputs|::CodecLatticeState = |reference_and_record_inputs|::CodecLatticeState {
+        kind: |reference_and_record_inputs|::CodecLatticeKind::Unset,
+        codec_id: 0u64
+    };
+    let codec_lattice_state_1: |reference_and_record_inputs|::CodecLatticeState = |reference_and_record_inputs|::merge_uniform_codec(
+        codec_lattice_state_0,
+        42u64
+    );
+    let codec_lattice_state_2: |reference_and_record_inputs|::CodecLatticeState = |reference_and_record_inputs|::merge_uniform_codec(
+        codec_lattice_state_1,
+        42u64
+    );
+    match codec_lattice_state_2.kind {
+        |reference_and_record_inputs|::CodecLatticeKind::Uniform -> {
+            assert_true(codec_lattice_state_2.codec_id == 42u64);
         },
         _ -> {
             crash Trap;
         }
     };
-    let c3: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c2, 99u64);
-    match c3.kind {
-        |rri|::CodecLatticeKind::Conflict -> {},
+    let codec_lattice_state_3: |reference_and_record_inputs|::CodecLatticeState = |reference_and_record_inputs|::merge_uniform_codec(
+        codec_lattice_state_2,
+        99u64
+    );
+    match codec_lattice_state_3.kind {
+        |reference_and_record_inputs|::CodecLatticeKind::Conflict -> {},
         _ -> {
             crash Trap;
         }
@@ -102,40 +183,40 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     crashes? Trap
 {
     // Source access unwrapping for owned descriptor parameter vs non-descriptor operation result.
-    let desc_param: |ref_in|::SourceAccessResult = |ref_in|::resolve_source_access(
-        |ref_in|::SOURCE_ORIGIN_PARAMETER,
-        |rri|::BorrowAccessKind::Owned,
-        |rri|::MultiplicityKind::Unrestricted,
+    let descriptor_parameter: |reference_input|::SourceAccessResult = |reference_input|::resolve_source_access(
+        |reference_input|::SOURCE_ORIGIN_PARAMETER,
+        |reference_and_record_inputs|::BorrowAccessKind::Owned,
+        |reference_and_record_inputs|::MultiplicityKind::Unrestricted,
         true,
         true,
-        |rri|::BorrowAccessKind::SharedBorrow
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
     );
-    let desc_is_shared: bool8 = match desc_param.access {
-        |rri|::BorrowAccessKind::SharedBorrow -> true,
+    let descriptor_is_shared: bool8 = match descriptor_parameter.access {
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow -> true,
         _ -> false
     };
-    assert_true(desc_param.valid && desc_is_shared);
+    assert_true(descriptor_parameter.valid && descriptor_is_shared);
 
-    let owned_res: |ref_in|::SourceAccessResult = |ref_in|::resolve_source_access(
-        |ref_in|::SOURCE_ORIGIN_OPERATION_RESULT,
-        |rri|::BorrowAccessKind::SharedBorrow,
-        |rri|::MultiplicityKind::Affine,
+    let owned_result: |reference_input|::SourceAccessResult = |reference_input|::resolve_source_access(
+        |reference_input|::SOURCE_ORIGIN_OPERATION_RESULT,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        |reference_and_record_inputs|::MultiplicityKind::Affine,
         false,
         false,
-        |rri|::BorrowAccessKind::SharedBorrow
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
     );
-    let res_is_owned: bool8 = match owned_res.access {
-        |rri|::BorrowAccessKind::Owned -> true,
+    let res_is_owned: bool8 = match owned_result.access {
+        |reference_and_record_inputs|::BorrowAccessKind::Owned -> true,
         _ -> false
     };
-    assert_true(owned_res.valid && res_is_owned);
+    assert_true(owned_result.valid && res_is_owned);
 
     // Native BorrowAt admission (scalar reference carries codec; native slice does not).
-    let native_scalar: |ref_in|::NativeAddressPlan = |ref_in|::validate_native_address_borrow(|ref_in|::NativeAddressRequest {
+    let native_scalar: |reference_input|::NativeAddressPlan = |reference_input|::validate_native_address_borrow(|reference_input|::NativeAddressRequest {
         has_element_count: false,
         destination_is_native_slice: false,
         destination_is_shared_or_mutable_ref: true,
-        multiplicity: |rri|::MultiplicityKind::Affine,
+        multiplicity: |reference_and_record_inputs|::MultiplicityKind::Affine,
         has_qualification_establishments: false,
         has_claims: false,
         has_scalar_result: false,
@@ -146,11 +227,11 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     });
     assert_true(native_scalar.valid && native_scalar.carries_scalar_codec);
 
-    let native_slice: |ref_in|::NativeAddressPlan = |ref_in|::validate_native_address_borrow(|ref_in|::NativeAddressRequest {
+    let native_slice: |reference_input|::NativeAddressPlan = |reference_input|::validate_native_address_borrow(|reference_input|::NativeAddressRequest {
         has_element_count: true,
         destination_is_native_slice: true,
         destination_is_shared_or_mutable_ref: false,
-        multiplicity: |rri|::MultiplicityKind::Affine,
+        multiplicity: |reference_and_record_inputs|::MultiplicityKind::Affine,
         has_qualification_establishments: false,
         has_claims: false,
         has_scalar_result: false,
@@ -162,30 +243,30 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     assert_true(native_slice.valid && !native_slice.carries_scalar_codec);
 
     // Establishment access rules: UpgradeMutability shared->mutable allowed, EstablishReference shared->mutable rejected.
-    assert_true(|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_UPGRADE_MUTABILITY,
-        |rri|::BorrowAccessKind::SharedBorrow,
-        |rri|::BorrowAccessKind::MutableBorrow
+    assert_true(|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_UPGRADE_MUTABILITY,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow
     ));
-    assert_true(!|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_REFERENCE,
-        |rri|::BorrowAccessKind::SharedBorrow,
-        |rri|::BorrowAccessKind::MutableBorrow
+    assert_true(!|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_REFERENCE,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow
     ));
-    assert_true(|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_REFERENCE,
-        |rri|::BorrowAccessKind::MutableBorrow,
-        |rri|::BorrowAccessKind::WriteOnlyBorrow
+    assert_true(|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_REFERENCE,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow
     ));
 
     // Establishment address planning: same-width storage view reinterprets logical codec; borrowed scalar source loads pointer + codec.
-    let storage_plan: |ref_in|::EstablishmentPlan = |ref_in|::plan_establishment_address(|ref_in|::EstablishmentRequest {
-        kind: |ref_in|::ESTABLISH_KIND_REFERENCE,
-        source_access: |rri|::BorrowAccessKind::SharedBorrow,
-        target_access: |rri|::BorrowAccessKind::SharedBorrow,
+    let storage_plan: |reference_input|::EstablishmentPlan = |reference_input|::plan_establishment_address(|reference_input|::EstablishmentRequest {
+        kind: |reference_input|::ESTABLISH_KIND_REFERENCE,
+        source_access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        target_access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
         has_scalar_result: false,
         shape_matches: true,
-        multiplicity: |rri|::MultiplicityKind::Affine,
+        multiplicity: |reference_and_record_inputs|::MultiplicityKind::Affine,
         has_qualification_establishments: false,
         has_claims: false,
         home_matches: true,
@@ -208,13 +289,13 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     });
     assert_true(storage_plan.valid && !storage_plan.load_pointer && !storage_plan.load_codec && storage_plan.use_logical_scalar_codec);
 
-    let load_codec_plan: |ref_in|::EstablishmentPlan = |ref_in|::plan_establishment_address(|ref_in|::EstablishmentRequest {
-        kind: |ref_in|::ESTABLISH_KIND_REFERENCE,
-        source_access: |rri|::BorrowAccessKind::MutableBorrow,
-        target_access: |rri|::BorrowAccessKind::SharedBorrow,
+    let load_codec_plan: |reference_input|::EstablishmentPlan = |reference_input|::plan_establishment_address(|reference_input|::EstablishmentRequest {
+        kind: |reference_input|::ESTABLISH_KIND_REFERENCE,
+        source_access: |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        target_access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
         has_scalar_result: false,
         shape_matches: true,
-        multiplicity: |rri|::MultiplicityKind::Affine,
+        multiplicity: |reference_and_record_inputs|::MultiplicityKind::Affine,
         has_qualification_establishments: false,
         has_claims: false,
         home_matches: true,
@@ -238,14 +319,14 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     assert_true(load_codec_plan.valid && load_codec_plan.load_pointer && load_codec_plan.load_codec);
 
     // Borrowed argument validation: opened package admitted; fixed array rejected early.
-    let pkg_arg: |ref_in|::BorrowedArgumentPlan = |ref_in|::validate_borrowed_argument_reference(|ref_in|::BorrowedArgumentRequest {
+    let pkg_argument: |reference_input|::BorrowedArgumentPlan = |reference_input|::validate_borrowed_argument_reference(|reference_input|::BorrowedArgumentRequest {
         place_matches: true,
         path_matches: true,
         access_matches: true,
         has_fixed_array_length: false,
         has_element_stride: false,
         root_type_matches: true,
-        source_kind: |ref_in|::BORROWED_SOURCE_PLACEMENT,
+        source_kind: |reference_input|::BORROWED_SOURCE_PLACEMENT,
         source_contract_matches: true,
         parameter_is_write_only: false,
         has_opened_referent: true,
@@ -261,16 +342,16 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
         source_byte_offset_matches: true,
         runtime_indices_match: true
     });
-    assert_true(pkg_arg.valid && pkg_arg.opened_package && pkg_arg.expected_shape_kind == |ref_in|::BORROWED_SHAPE_REFERENCE);
+    assert_true(pkg_argument.valid && pkg_argument.opened_package && pkg_argument.expected_shape_kind == |reference_input|::BORROWED_SHAPE_REFERENCE);
 
-    let fixed_arr_arg: |ref_in|::BorrowedArgumentPlan = |ref_in|::validate_borrowed_argument_reference(|ref_in|::BorrowedArgumentRequest {
+    let fixed_arr_argument: |reference_input|::BorrowedArgumentPlan = |reference_input|::validate_borrowed_argument_reference(|reference_input|::BorrowedArgumentRequest {
         place_matches: true,
         path_matches: true,
         access_matches: true,
         has_fixed_array_length: true,
         has_element_stride: false,
         root_type_matches: true,
-        source_kind: |ref_in|::BORROWED_SOURCE_STRUCTURAL_HOME,
+        source_kind: |reference_input|::BORROWED_SOURCE_STRUCTURAL_HOME,
         source_contract_matches: true,
         parameter_is_write_only: false,
         has_opened_referent: false,
@@ -286,18 +367,26 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
         source_byte_offset_matches: true,
         runtime_indices_match: true
     });
-    assert_true(!fixed_arr_arg.valid);
+    assert_true(!fixed_arr_argument.valid);
 
     // Last Referent crossing search.
-    let segs: [u64; 4] = [
-        |ref_in|::PATH_SEGMENT_FIELD,
-        |ref_in|::PATH_SEGMENT_REFERENT,
-        |ref_in|::PATH_SEGMENT_REFERENT,
-        |ref_in|::PATH_SEGMENT_ELEMENT
+    let segments: [u64; 4] = [
+        |reference_input|::PATH_SEGMENT_FIELD,
+        |reference_input|::PATH_SEGMENT_REFERENT,
+        |reference_input|::PATH_SEGMENT_REFERENT,
+        |reference_input|::PATH_SEGMENT_ELEMENT
     ];
-    let cross: |ref_in|::ReferentCrossingResult = |ref_in|::find_last_referent_crossing(@segs[..], |rri|::MultiplicityKind::Affine, false);
+    let cross: |reference_input|::ReferentCrossingResult = |reference_input|::find_last_referent_crossing(
+        @segments[..],
+        |reference_and_record_inputs|::MultiplicityKind::Affine,
+        false
+    );
     assert_true(cross.found && cross.crossing_index == 2u64);
-    let lin_cross: |ref_in|::ReferentCrossingResult = |ref_in|::find_last_referent_crossing(@segs[..], |rri|::MultiplicityKind::Linear, false);
+    let lin_cross: |reference_input|::ReferentCrossingResult = |reference_input|::find_last_referent_crossing(
+        @segments[..],
+        |reference_and_record_inputs|::MultiplicityKind::Linear,
+        false
+    );
     assert_true(!lin_cross.found);
 }
 
@@ -306,66 +395,66 @@ public machine test_address_join_base_root_and_projection()
     crashes? Trap
 {
     // carrier_shape: 16 bytes for scalar storage, 8 bytes otherwise.
-    let cs_scalar: |aj|::CarrierShape = |aj|::carrier_shape(true);
-    let cs_agg: |aj|::CarrierShape = |aj|::carrier_shape(false);
+    let cs_scalar: |address_join_input|::CarrierShape = |address_join_input|::carrier_shape(true);
+    let cs_agg: |address_join_input|::CarrierShape = |address_join_input|::carrier_shape(false);
     assert_true(cs_scalar.byte_size == 16u32 && cs_scalar.alignment == 8u16);
     assert_true(cs_agg.byte_size == 8u32 && cs_agg.alignment == 8u16);
 
     // find_address_join: accepts unique non-entry join; rejects entry block and duplicates.
-    let arrivals: [|aj|::ArrivalParamRow; 4] = [
-        |aj|::ArrivalParamRow {
+    let arrivals: [|address_join_input|::ArrivalParamRow; 4] = [
+        |address_join_input|::ArrivalParamRow {
             block_id: 0u64,
             place_id: 1u64,
             position: 0u32,
             structural_type: 10u64,
-            access: |aj|::ACCESS_MUTABLE_BORROW,
+            access: |address_join_input|::ACCESS_MUTABLE_BORROW,
             is_address_join: true,
             declares_block_parameter: true
         },
-        |aj|::ArrivalParamRow {
+        |address_join_input|::ArrivalParamRow {
             block_id: 2u64,
             place_id: 2u64,
             position: 0u32,
             structural_type: 20u64,
-            access: |aj|::ACCESS_MUTABLE_BORROW,
+            access: |address_join_input|::ACCESS_MUTABLE_BORROW,
             is_address_join: true,
             declares_block_parameter: true
         },
-        |aj|::ArrivalParamRow {
+        |address_join_input|::ArrivalParamRow {
             block_id: 3u64,
             place_id: 3u64,
             position: 0u32,
             structural_type: 30u64,
-            access: |aj|::ACCESS_SHARED_BORROW,
+            access: |address_join_input|::ACCESS_SHARED_BORROW,
             is_address_join: true,
             declares_block_parameter: true
         },
-        |aj|::ArrivalParamRow {
+        |address_join_input|::ArrivalParamRow {
             block_id: 4u64,
             place_id: 3u64,
             position: 1u32,
             structural_type: 30u64,
-            access: |aj|::ACCESS_SHARED_BORROW,
+            access: |address_join_input|::ACCESS_SHARED_BORROW,
             is_address_join: true,
             declares_block_parameter: true
         }
     ];
-    assert_true(!|aj|::find_address_join(0u64, @arrivals[..], 1u64).found);
-    let j2: |aj|::OptAddressJoin = |aj|::find_address_join(0u64, @arrivals[..], 2u64);
+    assert_true(!|address_join_input|::find_address_join(0u64, @arrivals[..], 1u64).found);
+    let j2: |address_join_input|::OptAddressJoin = |address_join_input|::find_address_join(0u64, @arrivals[..], 2u64);
     assert_true(j2.found && j2.block_id == 2u64 && j2.structural_type == 20u64);
-    assert_true(!|aj|::find_address_join(0u64, @arrivals[..], 3u64).found);
+    assert_true(!|address_join_input|::find_address_join(0u64, @arrivals[..], 3u64).found);
 
     // storage_base: pointer fast path, unique local slot with bounds & overflow checks, block param excluded.
-    let ptrs: [|aj|::PointerBindingRow; 1] = [|aj|::PointerBindingRow { place_id: 50u64, vreg_id: 500u64 }];
-    let slots: [|aj|::LocalStorageSlotRow; 2] = [
-        |aj|::LocalStorageSlotRow {
+    let pointers: [|address_join_input|::PointerBindingRow; 1] = [|address_join_input|::PointerBindingRow { place_id: 50u64, vreg_id: 500u64 }];
+    let slots: [|address_join_input|::LocalStorageSlotRow; 2] = [
+        |address_join_input|::LocalStorageSlotRow {
             slot_id: 70u64,
             has_structural_place: true,
             structural_place: 60u64,
             is_structural_block_param: false,
             byte_size: 32u32
         },
-        |aj|::LocalStorageSlotRow {
+        |address_join_input|::LocalStorageSlotRow {
             slot_id: 71u64,
             has_structural_place: true,
             structural_place: 61u64,
@@ -373,46 +462,67 @@ public machine test_address_join_base_root_and_projection()
             byte_size: 32u32
         }
     ];
-    let sb_ptr: |aj|::AddressBaseResult = |aj|::storage_base(50u64, 0u32, 8u32, @ptrs[..], @slots[..]);
-    let sb_loc: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 16u32, 16u32, @ptrs[..], @slots[..]);
-    let sb_oob: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 24u32, 16u32, @ptrs[..], @slots[..]);
-    let sb_ovf: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 4294967290u32, 16u32, @ptrs[..], @slots[..]);
-    let sb_bp: |aj|::AddressBaseResult = |aj|::storage_base(61u64, 0u32, 8u32, @ptrs[..], @slots[..]);
-    assert_true(sb_ptr.kind == |aj|::BASE_KIND_REGISTER && sb_ptr.id == 500u64);
-    assert_true(sb_loc.kind == |aj|::BASE_KIND_LOCAL && sb_loc.id == 70u64);
-    assert_true(sb_oob.kind == |aj|::BASE_KIND_NONE);
-    assert_true(sb_ovf.kind == |aj|::BASE_KIND_NONE);
-    assert_true(sb_bp.kind == |aj|::BASE_KIND_NONE);
+    let sb_pointer: |address_join_input|::AddressBaseResult = |address_join_input|::storage_base(50u64, 0u32, 8u32, @pointers[..], @slots[..]);
+    let sb_location: |address_join_input|::AddressBaseResult = |address_join_input|::storage_base(60u64, 16u32, 16u32, @pointers[..], @slots[..]);
+    let sb_oob: |address_join_input|::AddressBaseResult = |address_join_input|::storage_base(60u64, 24u32, 16u32, @pointers[..], @slots[..]);
+    let sb_ovf: |address_join_input|::AddressBaseResult = |address_join_input|::storage_base(60u64, 4294967290u32, 16u32, @pointers[..], @slots[..]);
+    let sb_bp: |address_join_input|::AddressBaseResult = |address_join_input|::storage_base(61u64, 0u32, 8u32, @pointers[..], @slots[..]);
+    assert_true(sb_pointer.kind == |address_join_input|::BASE_KIND_REGISTER && sb_pointer.id == 500u64);
+    assert_true(sb_location.kind == |address_join_input|::BASE_KIND_LOCAL && sb_location.id == 70u64);
+    assert_true(sb_oob.kind == |address_join_input|::BASE_KIND_NONE);
+    assert_true(sb_ovf.kind == |address_join_input|::BASE_KIND_NONE);
+    assert_true(sb_bp.kind == |address_join_input|::BASE_KIND_NONE);
 
     // projection_base consumes first pointer slot (offset 0, empty indices, non-scalar-descriptor) for element view.
-    let pslots: [|aj|::PointerSlotRow; 2] = [
-        |aj|::PointerSlotRow {
+    let pslots: [|address_join_input|::PointerSlotRow; 2] = [
+        |address_join_input|::PointerSlotRow {
             byte_offset: 0u32,
             indices_empty: true,
             scalar_descriptor: false
         },
-        |aj|::PointerSlotRow {
+        |address_join_input|::PointerSlotRow {
             byte_offset: 12u32,
             indices_empty: true,
             scalar_descriptor: true
         }
     ];
-    let elem_views: [|aj|::ViewHomeRow; 1] = [|aj|::ViewHomeRow { place_id: 80u64, backing_pointer_vreg: 801u64, byte_offset_vreg: 802u64 }];
-    let no_views: [|aj|::ViewHomeRow; 0] = [];
-    let pb_ev: |aj|::AddressBaseResult = |aj|::projection_base(80u64, 0u32, 8u32, @pslots[..], @ptrs[..], @slots[..], @elem_views[..], @no_views[..]);
-    assert_true(pb_ev.kind == |aj|::BASE_KIND_REGISTER && pb_ev.id == 801u64 && pb_ev.has_base_byte_offset && pb_ev.base_byte_offset_vreg == 802u64
+    let element_views: [|address_join_input|::ViewHomeRow; 1] = [|address_join_input|::ViewHomeRow { place_id: 80u64, backing_pointer_vreg: 801u64, byte_offset_vreg: 802u64 }];
+    let no_views: [|address_join_input|::ViewHomeRow; 0] = [];
+    let pb_ev: |address_join_input|::AddressBaseResult = |address_join_input|::projection_base(
+        80u64,
+        0u32,
+        8u32,
+        @pslots[..],
+        @pointers[..],
+        @slots[..],
+        @element_views[..],
+        @no_views[..]
+    );
+    assert_true(pb_ev.kind == |address_join_input|::BASE_KIND_REGISTER && pb_ev.id == 801u64 && pb_ev.has_base_byte_offset && pb_ev.base_byte_offset_vreg == 802u64
         && pb_ev.consumed_first_pointer_slot);
 
     // loan_declaration: falls back to address join only for exclusive borrows.
-    let no_sig_params: [|aj|::SigParamRow; 0] = [];
-    let ld_mut: |aj|::OptLoanDecl = |aj|::find_loan_declaration(0u64, @no_sig_params[..], @arrivals[..], 2u64, |aj|::ACCESS_MUTABLE_BORROW);
-    let ld_shr: |aj|::OptLoanDecl = |aj|::find_loan_declaration(0u64, @no_sig_params[..], @arrivals[..], 2u64, |aj|::ACCESS_SHARED_BORROW);
+    let no_sig_parameters: [|address_join_input|::SigParamRow; 0] = [];
+    let ld_mut: |address_join_input|::OptLoanDecl = |address_join_input|::find_loan_declaration(
+        0u64,
+        @no_sig_parameters[..],
+        @arrivals[..],
+        2u64,
+        |address_join_input|::ACCESS_MUTABLE_BORROW
+    );
+    let ld_shr: |address_join_input|::OptLoanDecl = |address_join_input|::find_loan_declaration(
+        0u64,
+        @no_sig_parameters[..],
+        @arrivals[..],
+        2u64,
+        |address_join_input|::ACCESS_SHARED_BORROW
+    );
     assert_true(ld_mut.found && ld_mut.from_join && ld_mut.structural_type == 20u64);
     assert_true(!ld_shr.found);
 
     // root_type: linear agg_home rejected for exclusive borrow, accepted for shared borrow.
-    let rt_lin_mut: |aj|::RootTypeSpec = |aj|::RootTypeSpec {
-        requested_access: |aj|::ACCESS_MUTABLE_BORROW,
+    let rt_lin_mut: |address_join_input|::RootTypeSpec = |address_join_input|::RootTypeSpec {
+        requested_access: |address_join_input|::ACCESS_MUTABLE_BORROW,
         has_agg_home: true,
         agg_home_is_linear: true,
         agg_home_type: 99u64,
@@ -436,20 +546,20 @@ public machine test_address_join_base_root_and_projection()
         sig_param_type: 0u64,
         sig_param_access: 0u8
     };
-    assert_true(!|aj|::resolve_root_type(rt_lin_mut).found);
-    mutable rt_lin_shr: |aj|::RootTypeSpec = rt_lin_mut;
-    rt_lin_shr.requested_access = |aj|::ACCESS_SHARED_BORROW;
-    let rt_shr_res: |aj|::OptTypeId = |aj|::resolve_root_type(rt_lin_shr);
+    assert_true(!|address_join_input|::resolve_root_type(rt_lin_mut).found);
+    mutable rt_lin_shr: |address_join_input|::RootTypeSpec = rt_lin_mut;
+    rt_lin_shr.requested_access = |address_join_input|::ACCESS_SHARED_BORROW;
+    let rt_shr_res: |address_join_input|::OptTypeId = |address_join_input|::resolve_root_type(rt_lin_shr);
     assert_true(rt_shr_res.found && rt_shr_res.type_id == 99u64);
 
     // compute_address_join_projection: retained scalar descriptor pops last slot and requires path ending with Referent.
-    let proj_spec: |aj|::AddressJoinProjectionSpec = |aj|::AddressJoinProjectionSpec {
+    let proj_spec: |address_join_input|::AddressJoinProjectionSpec = |address_join_input|::AddressJoinProjectionSpec {
         target_block: 2u64,
         param_place: 2u64,
         param_type: 20u64,
-        param_access: |aj|::ACCESS_MUTABLE_BORROW,
+        param_access: |address_join_input|::ACCESS_MUTABLE_BORROW,
         arg_place: 80u64,
-        arg_access: |aj|::ACCESS_MUTABLE_BORROW,
+        arg_access: |address_join_input|::ACCESS_MUTABLE_BORROW,
         arg_path_empty: false,
         arg_path_is_address_projection: true,
         arg_path_last_is_referent: true,
@@ -473,33 +583,33 @@ public machine test_address_join_base_root_and_projection()
         scalar_codec_byte_size: 0u32,
         scalar_codec_encoded: 0u64
     };
-    let res_ok: |aj|::AddressJoinProjectionResult = |aj|::compute_address_join_projection(
+    let res_ok: |address_join_input|::AddressJoinProjectionResult = |address_join_input|::compute_address_join_projection(
         0u64,
         @arrivals[..],
         proj_spec,
         @pslots[..],
-        @ptrs[..],
+        @pointers[..],
         @slots[..],
-        @elem_views[..],
+        @element_views[..],
         @no_views[..]
     );
-    assert_true(res_ok.transport_kind == |aj|::TRANSPORT_SCALAR_REF_DESCRIPTOR && res_ok.byte_offset == 12u32 && res_ok.remaining_pointer_slot_start == 1u64
+    assert_true(res_ok.transport_kind == |address_join_input|::TRANSPORT_SCALAR_REF_DESCRIPTOR && res_ok.byte_offset == 12u32 && res_ok.remaining_pointer_slot_start == 1u64
         && res_ok.remaining_pointer_slot_end == 1u64);
 
     // Negative control: retained scalar descriptor without trailing Referent fails closed.
-    mutable proj_bad: |aj|::AddressJoinProjectionSpec = proj_spec;
+    mutable proj_bad: |address_join_input|::AddressJoinProjectionSpec = proj_spec;
     proj_bad.arg_path_last_is_referent = false;
-    let res_bad: |aj|::AddressJoinProjectionResult = |aj|::compute_address_join_projection(
+    let res_bad: |address_join_input|::AddressJoinProjectionResult = |address_join_input|::compute_address_join_projection(
         0u64,
         @arrivals[..],
         proj_bad,
         @pslots[..],
-        @ptrs[..],
+        @pointers[..],
         @slots[..],
-        @elem_views[..],
+        @element_views[..],
         @no_views[..]
     );
-    assert_true(res_bad.transport_kind == |aj|::TRANSPORT_NONE);
+    assert_true(res_bad.transport_kind == |address_join_input|::TRANSPORT_NONE);
 }
 
 public machine test_wired_all_reference_and_record_inputs_entrypoints()
@@ -507,30 +617,30 @@ public machine test_wired_all_reference_and_record_inputs_entrypoints()
     crashes? Trap
 {
     // 1. reference_and_record_inputs.omg (positive 16B slot vs fail-closed 8B slot)
-    assert_true(|rri|::package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
-    assert_true(!|rri|::package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
+    assert_true(|reference_and_record_inputs|::package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
+    assert_true(!|reference_and_record_inputs|::package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
 
     // 2. reference_input.omg (positive mutable->shared vs fail-closed owned->shared and shared->mutable)
-    assert_true(|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_REFERENCE,
-        |rri|::BorrowAccessKind::MutableBorrow,
-        |rri|::BorrowAccessKind::SharedBorrow
+    assert_true(|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_REFERENCE,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
     ));
-    assert_true(!|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_REFERENCE,
-        |rri|::BorrowAccessKind::Owned,
-        |rri|::BorrowAccessKind::SharedBorrow
+    assert_true(!|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_REFERENCE,
+        |reference_and_record_inputs|::BorrowAccessKind::Owned,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
     ));
-    assert_true(!|ref_in|::establishment_access_compatible(
-        |ref_in|::ESTABLISH_KIND_REFERENCE,
-        |rri|::BorrowAccessKind::SharedBorrow,
-        |rri|::BorrowAccessKind::MutableBorrow
+    assert_true(!|reference_input|::establishment_access_compatible(
+        |reference_input|::ESTABLISH_KIND_REFERENCE,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow
     ));
 
     // 3. address_join_input.omg (exclusive vs shared borrow + scalar vs aggregate carrier shape)
-    assert_true(|aj|::is_exclusive_borrow(|aj|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|aj|::is_exclusive_borrow(|aj|::ACCESS_SHARED_BORROW));
-    let sc_shape: |aj|::CarrierShape = |aj|::carrier_shape(true);
-    let ag_shape: |aj|::CarrierShape = |aj|::carrier_shape(false);
+    assert_true(|address_join_input|::is_exclusive_borrow(|address_join_input|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|address_join_input|::is_exclusive_borrow(|address_join_input|::ACCESS_SHARED_BORROW));
+    let sc_shape: |address_join_input|::CarrierShape = |address_join_input|::carrier_shape(true);
+    let ag_shape: |address_join_input|::CarrierShape = |address_join_input|::carrier_shape(false);
     assert_true(sc_shape.byte_size == 16u32 && ag_shape.byte_size == 8u32);
 }

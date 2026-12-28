@@ -124,15 +124,15 @@ fn format_decimal_usize(mut value: usize, digits: &mut [u8; 20]) -> &[u8] {
     &digits[cursor..]
 }
 
-fn encode_lower_hex<'a>(bytes: &[u8], out: &'a mut [u8; 64]) -> &'a [u8] {
+fn encode_lower_hex<'a>(bytes: &[u8], output_bytes: &'a mut [u8; 64]) -> &'a [u8] {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut cursor = 0usize;
     for &byte in bytes {
-        out[cursor] = HEX[(byte >> 4) as usize];
-        out[cursor + 1] = HEX[(byte & 0x0f) as usize];
+        output_bytes[cursor] = HEX[(byte >> 4) as usize];
+        output_bytes[cursor + 1] = HEX[(byte & 0x0f) as usize];
         cursor += 2;
     }
-    &out[..cursor]
+    &output_bytes[..cursor]
 }
 
 #[cfg(test)]
@@ -161,7 +161,7 @@ pub(crate) fn git_object_algorithm(oid: &str) -> Result<GitObjectIdAlgorithm, So
 pub(super) fn decode_git_object_id_into(
     oid: &str,
     algorithm: GitObjectIdAlgorithm,
-    out: &mut Vec<u8>,
+    output_bytes: &mut Vec<u8>,
 ) -> Result<(), SourceResolveError> {
     let expected_len = match algorithm {
         GitObjectIdAlgorithm::Sha1 => 40,
@@ -174,13 +174,13 @@ pub(super) fn decode_git_object_id_into(
             "child object uses a different hash algorithm than its tree",
         ));
     }
-    out.reserve(expected_len / 2);
+    output_bytes.reserve(expected_len / 2);
     for &[hi, lo] in oid.as_bytes().as_chunks::<2>().0 {
         let high = crate::source_acquisition::identity::hex_value(hi)
             .ok_or_else(|| git_object_invalid(oid, "object ID has an invalid spelling"))?;
         let low = crate::source_acquisition::identity::hex_value(lo)
             .ok_or_else(|| git_object_invalid(oid, "object ID has an invalid spelling"))?;
-        out.push((high << 4) | low);
+        output_bytes.push((high << 4) | low);
     }
     Ok(())
 }

@@ -97,10 +97,10 @@ public machine component_export_symbol(
 
     machine write_hex(
         commitment: @[u8; 32],
-        out_bytes: @mutable [u8],
+        output_bytes: @mutable [u8],
         byte_index: u64
     )
-        requires byte_index <= 32u64 && out_bytes.length >= 77u64
+        requires byte_index <= 32u64 && output_bytes.length >= 77u64
         terminates by 32u64 - byte_index
     {
         match byte_index < 32u64 {
@@ -110,9 +110,9 @@ public machine component_export_symbol(
                 let high_nibble: u8 = (raw_byte >> 4u8) & 15u8;
                 let low_nibble: u8 = raw_byte & 15u8;
                 let output_offset: u64 = 13u64 + byte_index * 2u64;
-                out_bytes[output_offset] = hex_nibble(high_nibble);
-                out_bytes[output_offset + 1u64] = hex_nibble(low_nibble);
-                write_hex(commitment, out_bytes, byte_index + 1u64)
+                output_bytes[output_offset] = hex_nibble(high_nibble);
+                output_bytes[output_offset + 1u64] = hex_nibble(low_nibble);
+                write_hex(commitment, output_bytes, byte_index + 1u64)
             }
         };
     }
@@ -241,9 +241,9 @@ public machine find_matching_region_soa(
                 match half < byte_length && half < section_offsets.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match section_offsets[mid] < target {
-                            true -> lower_bound(section_offsets, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match section_offsets[midpoint] < target {
+                            true -> lower_bound(section_offsets, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(section_offsets, lo, half, target)
                         }
                     }

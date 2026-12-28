@@ -372,8 +372,8 @@ machine is_valid_utf8_loop(
                                         true -> {
                                             let b1: u8 = bytes[index + 1u64];
                                             let b2: u8 = bytes[index + 2u64];
-                                            let b3: u8 = bytes[index + 3u64];
-                                            let ok_cont: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8;
+                                            let input_byte_3: u8 = bytes[index + 3u64];
+                                            let ok_cont: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && (input_byte_3 & 192u8) == 128u8;
                                             let ok_range: bool8 = (lead != 240u8 || b1 >= 144u8) && (lead != 244u8 || b1 <= 143u8);
                                             match ok_cont && ok_range {
                                                 true -> is_valid_utf8_loop(bytes, index + 4u64),
@@ -606,42 +606,42 @@ machine parse_ipv6_side(
         requires base <= 8u64 && room <= 8u64 - base && count <= room
         terminates by limit - pos
     {
-        let colon_pos: u64 = find_byte(text, pos, limit, 58u8);
-        let seg_len: u64 = colon_pos - pos;
-        let has_dot: bool8 = find_byte(text, pos, colon_pos, 46u8) < colon_pos;
+        let colon_position: u64 = find_byte(text, pos, limit, 58u8);
+        let segment_length: u64 = colon_position - pos;
+        let has_dot: bool8 = find_byte(text, pos, colon_position, 46u8) < colon_position;
         let outcome: u64 = match {
-            seg_len == 0u64 -> 99u64,
+            segment_length == 0u64 -> 99u64,
             has_dot ->
-                match ipv4_tail_ok && colon_pos == limit && room - count >= 2u64 && base + count <= 6u64 {
+                match ipv4_tail_ok && colon_position == limit && room - count >= 2u64 && base + count <= 6u64 {
                     false -> 99u64,
                     true -> {
-                        let parsed_v4: Ipv4ParseOutcome = parse_ipv4_range(text, pos, colon_pos);
+                        let parsed_v4: Ipv4ParseOutcome = parse_ipv4_range(text, pos, colon_position);
                         match parsed_v4.ok {
                             false -> 99u64,
                             true -> {
-                                let w0: u16 = ((parsed_v4.octets[0u64] as u16) << 8u16) | (parsed_v4.octets[1u64] as u16);
-                                let w1: u16 = ((parsed_v4.octets[2u64] as u16) << 8u16) | (parsed_v4.octets[3u64] as u16);
+                                let packed_word_0: u16 = ((parsed_v4.octets[0u64] as u16) << 8u16) | (parsed_v4.octets[1u64] as u16);
+                                let packed_word_1: u16 = ((parsed_v4.octets[2u64] as u16) << 8u16) | (parsed_v4.octets[3u64] as u16);
                                 let slot: u64 = base + count;
-                                words[slot] = w0;
-                                words[slot + 1u64] = w1;
+                                words[slot] = packed_word_0;
+                                words[slot + 1u64] = packed_word_1;
                                 count + 2u64
                             }
                         }
                     }
                 },
-            seg_len > 4u64 || count >= room -> 99u64,
+            segment_length > 4u64 || count >= room -> 99u64,
             _ -> {
-                let raw_word: u32 = parse_ipv6_hextet(text, pos, colon_pos, 0u16);
+                let raw_word: u32 = parse_ipv6_hextet(text, pos, colon_position, 0u16);
                 match raw_word > 65535u32 {
                     true -> 99u64,
                     false -> {
                         words[base + count] = raw_word as u16;
-                        match colon_pos == limit {
+                        match colon_position == limit {
                             true -> count + 1u64,
                             false ->
-                                match colon_pos + 1u64 == limit {
+                                match colon_position + 1u64 == limit {
                                     true -> 99u64,
-                                    false -> scan_side(text, colon_pos + 1u64, limit, ipv4_tail_ok, words, base, room, count + 1u64)
+                                    false -> scan_side(text, colon_position + 1u64, limit, ipv4_tail_ok, words, base, room, count + 1u64)
                                 }
                         }
                     }
@@ -772,15 +772,15 @@ public machine parse_peer_address(
     ) -> PeerAddressOutcome
         requires bytes.length > 0u64
     {
-        let close_pos: u64 = find_byte(bytes, 1u64, bytes.length, 93u8);
-        let outcome: PeerAddressOutcome = match close_pos < bytes.length && close_pos + 1u64 < bytes.length && bytes[close_pos + 1u64] == 58u8 {
+        let close_position: u64 = find_byte(bytes, 1u64, bytes.length, 93u8);
+        let outcome: PeerAddressOutcome = match close_position < bytes.length && close_position + 1u64 < bytes.length && bytes[close_position + 1u64] == 58u8 {
             false -> peer_fail(PEER_ERR_INVALID_ADDRESS),
             true -> {
-                let ip_res: Ipv6ParseOutcome = parse_ipv6_range(bytes, 1u64, close_pos);
+                let ip_res: Ipv6ParseOutcome = parse_ipv6_range(bytes, 1u64, close_position);
                 match ip_res.status != PEER_OK {
                     true -> peer_fail(ip_res.status),
                     false -> {
-                        let port_res: PortParseOutcome = parse_port_range(bytes, close_pos + 2u64, bytes.length);
+                        let port_res: PortParseOutcome = parse_port_range(bytes, close_position + 2u64, bytes.length);
                         match {
                             port_res.status != PEER_OK -> peer_fail(port_res.status),
                             ip_res.is_unspecified -> peer_fail(PEER_ERR_UNSPECIFIED_OR_ZERO_PORT),
@@ -796,15 +796,15 @@ public machine parse_peer_address(
     machine parse_ipv4_peer(
         bytes: @[u8]
     ) -> PeerAddressOutcome {
-        let colon_pos: u64 = find_last_byte(bytes, 0u64, bytes.length, 58u8, bytes.length);
-        let outcome: PeerAddressOutcome = match colon_pos == 0u64 || colon_pos >= bytes.length {
+        let colon_position: u64 = find_last_byte(bytes, 0u64, bytes.length, 58u8, bytes.length);
+        let outcome: PeerAddressOutcome = match colon_position == 0u64 || colon_position >= bytes.length {
             true -> peer_fail(PEER_ERR_INVALID_ADDRESS),
             false -> {
-                let ip_res: Ipv4ParseOutcome = parse_ipv4_range(bytes, 0u64, colon_pos);
+                let ip_res: Ipv4ParseOutcome = parse_ipv4_range(bytes, 0u64, colon_position);
                 match ip_res.ok {
                     false -> peer_fail(PEER_ERR_INVALID_ADDRESS),
                     true -> {
-                        let port_res: PortParseOutcome = parse_port_range(bytes, colon_pos + 1u64, bytes.length);
+                        let port_res: PortParseOutcome = parse_port_range(bytes, colon_position + 1u64, bytes.length);
                         match {
                             port_res.status != PEER_OK -> peer_fail(port_res.status),
                             ip_res.all_zero -> peer_fail(PEER_ERR_UNSPECIFIED_OR_ZERO_PORT),

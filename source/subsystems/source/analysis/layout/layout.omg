@@ -223,18 +223,18 @@ machine build_layouts_step(
 public machine build_layouts(
     target_family: u8,
     declarations: @[RecordDeclSpec],
-    decl_count: u64,
+    declaration_count: u64,
     field_specs: @[FieldSpec],
     records_out: @mutable [MeasuredRecord],
     placements_out: @mutable [|ordering|::Placement]
 ) -> BuildLayoutsOutcome
-    requires decl_count <= declarations.length
+    requires declaration_count <= declarations.length
 {
-    let active: @[RecordDeclSpec] = @declarations[..decl_count];
+    let active: @[RecordDeclSpec] = @declarations[..declaration_count];
     let outcome: BuildLayoutsOutcome = match {
         !target_is_hosted_native(target_family) -> BuildLayoutsOutcome { status: LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
         !dense_type_ids(active, 0) -> BuildLayoutsOutcome { status: LAYOUT_ERR_TYPE_IDS, .. },
-        decl_count > records_out.length -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
+        declaration_count > records_out.length -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
         _ -> build_layouts_step(active, 0, field_specs, records_out, placements_out, 0)
     };
     outcome

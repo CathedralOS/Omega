@@ -1078,14 +1078,14 @@ fn coordinates(
         if count == 0 {
             return String::new();
         }
-        let mut out = String::with_capacity(item.len() * count + count - 1);
+        let mut output_text = String::with_capacity(item.len() * count + count - 1);
         for index in 0..count {
             if index > 0 {
-                out.push(',');
+                output_text.push(',');
             }
-            out.push_str(item);
+            output_text.push_str(item);
         }
-        out
+        output_text
     };
     let callable = if kind == semantic_vocabulary::BoundaryRequirementKind::Operator {
         let operand = ordinary(format);
@@ -1202,7 +1202,7 @@ mod tests {
         // A user machine with the same display path must fail verification
         // because its nominal owner digest does not match Core.
         let mut ids = std::mem::take(&mut module.identities).into_builder();
-        let fake_decl = terminal_psi::NominalDeclarationIdentity::new(ids.intern(
+        let fake_declaration = terminal_psi::NominalDeclarationIdentity::new(ids.intern(
             "nominal(package-owner(0000000000000000000000000000000000000000000000000000000000000000),path(FloatSoftware::multiply_then_add_f32))",
         ));
         let provider_id = ids.intern(expected.machine);
@@ -1219,7 +1219,7 @@ mod tests {
                 receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
                 receiving_region_arguments: Vec::new(),
                 provider_identity: provider_id,
-                provider_declaration: fake_decl,
+                provider_declaration: fake_declaration,
                 candidate_identity: callable_id,
                 source_candidate_identity: callable_id,
                 source_candidate_package_identity: None,

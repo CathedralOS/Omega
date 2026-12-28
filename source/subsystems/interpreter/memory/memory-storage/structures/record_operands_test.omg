@@ -1,6 +1,6 @@
 // Constructor claims must match by typed path and identity before publication.
-use structures/record_operands.omg as op;
-use structures/record_construction.omg as rec;
+use structures/record_operands.omg;
+use structures/record_construction.omg;
 
 public trait RecordOperandsTests {
     machine run()
@@ -24,126 +24,157 @@ machine claim(
     id: u64,
     start: u64,
     end: u64
-) -> |op|::Claim {
-    |op|::Claim { id: id, path: |op|::ClaimPath { start: start, end: end } }
+) -> |record_operands|::Claim {
+    |record_operands|::Claim {
+        id: id,
+        path: |record_operands|::ClaimPath { start: start, end: end }
+    }
 }
 
 machine active(
-    row: |op|::Claim
-) -> |op|::RequestedClaim {
-    |op|::RequestedClaim { claim: row, membership: |op|::CaseMembership::Active, .. }
+    row: |record_operands|::Claim
+) -> |record_operands|::RequestedClaim {
+    |record_operands|::RequestedClaim {
+        claim: row,
+        membership: |record_operands|::CaseMembership::Active,
+        ..
+    }
 }
 
 public machine test_typed_paths_and_atomic_binding()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
-    let steps: [|op|::ClaimStep; 10] = [
-        |op|::ClaimStep::Field { identity: 1u64 },
-        |op|::ClaimStep::Case { identity: 2u64 },
-        |op|::ClaimStep::FixedIndex { index: 0u64 },
-        |op|::ClaimStep::Field { identity: 3u64 },
-        |op|::ClaimStep::Field { identity: 1u64 },
-        |op|::ClaimStep::Case { identity: 2u64 },
-        |op|::ClaimStep::FixedIndex { index: 0u64 },
-        |op|::ClaimStep::Field { identity: 3u64 },
-        |op|::ClaimStep::Field { identity: 9u64 },
-        |op|::ClaimStep::FixedIndex { index: 9u64 }
+    let steps: [|record_operands|::ClaimStep; 10] = [
+        |record_operands|::ClaimStep::Field { identity: 1u64 },
+        |record_operands|::ClaimStep::Case { identity: 2u64 },
+        |record_operands|::ClaimStep::FixedIndex { index: 0u64 },
+        |record_operands|::ClaimStep::Field { identity: 3u64 },
+        |record_operands|::ClaimStep::Field { identity: 1u64 },
+        |record_operands|::ClaimStep::Case { identity: 2u64 },
+        |record_operands|::ClaimStep::FixedIndex { index: 0u64 },
+        |record_operands|::ClaimStep::Field { identity: 3u64 },
+        |record_operands|::ClaimStep::Field { identity: 9u64 },
+        |record_operands|::ClaimStep::FixedIndex { index: 9u64 }
     ];
-    let deep: |op|::Claim = claim(73u64, 0u64, 4u64);
-    let sibling: |op|::Claim = claim(2u64, 8u64, 9u64);
-    mutable source: [|op|::Claim; 2] = [deep, sibling];
-    mutable requested: [|op|::RequestedClaim; 2] = [active(sibling), active(claim(73u64, 4u64, 8u64))];
-    mutable scratch: [|op|::Claim; 4];
-    mutable out: [|op|::BoundClaim; 2];
-    let transfer: |op|::ClaimOrigin = |op|::ClaimOrigin::Transfer;
-    let good: |op|::BindingResult = |op|::bind_constructor_claims(
+    let deep: |record_operands|::Claim = claim(73u64, 0u64, 4u64);
+    let sibling: |record_operands|::Claim = claim(2u64, 8u64, 9u64);
+    mutable source: [|record_operands|::Claim; 2] = [deep, sibling];
+    mutable requested: [|record_operands|::RequestedClaim; 2] = [active(sibling), active(claim(73u64, 4u64, 8u64))];
+    mutable scratch: [|record_operands|::Claim; 4];
+    mutable output: [|record_operands|::BoundClaim; 2];
+    let transfer: |record_operands|::ClaimOrigin = |record_operands|::ClaimOrigin::Transfer;
+    let good: |record_operands|::BindingResult = |record_operands|::bind_constructor_claims(
         transfer,
         5u64,
         @steps[..],
         @source[..],
         @requested[..],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    check(good.status == |rec|::RC_OK && good.bound_count == 2u64);
-    check(out[0u64].claim.id == 2u64 && out[1u64].claim.id == 73u64 && out[1u64].claim.path.start == 4u64 && out[1u64].result_slot == 5u64);
-    let bad: u32 = |rec|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
-    check(|op|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[0u64..1u64]).status == bad);
-    check(|op|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[0u64..3u64], @mutable out[..]).status == bad);
+    check(good.status == |record_construction|::RC_OK && good.bound_count == 2u64);
+    check(output[0u64].claim.id == 2u64 && output[1u64].claim.id == 73u64 && output[1u64].claim.path.start == 4u64 && output[1u64].result_slot == 5u64);
+    let bad: u32 = |record_construction|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
+    check(|record_operands|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[0u64..1u64]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[0u64..3u64], @mutable output[..]).status == bad);
     requested[0u64] = active(claim(2u64, 9u64, 10u64));
-    check(|op|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[0u64] = requested[1u64];
-    check(|op|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[0u64] = active(sibling);
     source[1u64] = deep;
-    check(|op|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
-    check(out[0u64].result_slot == 5u64 && out[1u64].result_slot == 5u64);
+    check(|record_operands|::bind_constructor_claims(transfer, 9u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
+    check(output[0u64].result_slot == 5u64 && output[1u64].result_slot == 5u64);
 }
 
 public machine test_nominal_root_and_case_membership()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
-    let steps: [|op|::ClaimStep; 1] = [|op|::ClaimStep::Case { identity: 8u64 }];
-    let root: |op|::Claim = claim(7u64, 0u64, 0u64);
-    let leaf: |op|::Claim = claim(9u64, 0u64, 1u64);
-    let source: [|op|::Claim; 2] = [root, leaf];
-    mutable requested: [|op|::RequestedClaim; 2] = [active(root), active(leaf)];
-    mutable scratch: [|op|::Claim; 4];
-    mutable out: [|op|::BoundClaim; 2];
-    let nominal: |op|::ClaimOrigin = |op|::ClaimOrigin::NominalConstruction { root_id: 7u64 };
-    let bad: u32 = |rec|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
-    let transfer: |op|::ClaimOrigin = |op|::ClaimOrigin::Transfer;
-    let built: |op|::BindingResult = |op|::bind_constructor_claims(
+    let steps: [|record_operands|::ClaimStep; 1] = [|record_operands|::ClaimStep::Case { identity: 8u64 }];
+    let root: |record_operands|::Claim = claim(7u64, 0u64, 0u64);
+    let leaf: |record_operands|::Claim = claim(9u64, 0u64, 1u64);
+    let source: [|record_operands|::Claim; 2] = [root, leaf];
+    mutable requested: [|record_operands|::RequestedClaim; 2] = [active(root), active(leaf)];
+    mutable scratch: [|record_operands|::Claim; 4];
+    mutable output: [|record_operands|::BoundClaim; 2];
+    let nominal: |record_operands|::ClaimOrigin = |record_operands|::ClaimOrigin::NominalConstruction { root_id: 7u64 };
+    let bad: u32 = |record_construction|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
+    let transfer: |record_operands|::ClaimOrigin = |record_operands|::ClaimOrigin::Transfer;
+    let built: |record_operands|::BindingResult = |record_operands|::bind_constructor_claims(
         nominal,
         3u64,
         @steps[..],
         @source[0u64..0u64],
         @requested[0u64..1u64],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    check(built.status == |rec|::RC_OK && built.bound_count == 1u64 && out[0u64].claim.id == 7u64);
-    check(|op|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[0u64..0u64], @requested[0u64..1u64], @mutable scratch[..], @mutable out[..]).status == bad);
-    check(|op|::bind_constructor_claims(nominal, 5u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(built.status == |record_construction|::RC_OK && built.bound_count == 1u64 && output[0u64].claim.id == 7u64);
+    check(|record_operands|::bind_constructor_claims(
+        transfer,
+        5u64,
+        @steps[..],
+        @source[0u64..0u64],
+        @requested[0u64..1u64],
+        @mutable scratch[..],
+        @mutable output[..]
+    ).status == bad);
+    check(|record_operands|::bind_constructor_claims(nominal, 5u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[0u64].already_live = true;
-    check(|op|::bind_constructor_claims(nominal, 5u64, @steps[..], @source[0u64..0u64], @requested[0u64..1u64], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(
+        nominal,
+        5u64,
+        @steps[..],
+        @source[0u64..0u64],
+        @requested[0u64..1u64],
+        @mutable scratch[..],
+        @mutable output[..]
+    ).status == bad);
     requested[0u64] = active(claim(7u64, 0u64, 1u64));
-    check(|op|::bind_constructor_claims(nominal, 5u64, @steps[..], @source[0u64..0u64], @requested[0u64..1u64], @mutable scratch[..], @mutable out[..]).status == bad);
-    check(out[0u64].result_slot == 3u64);
+    check(|record_operands|::bind_constructor_claims(
+        nominal,
+        5u64,
+        @steps[..],
+        @source[0u64..0u64],
+        @requested[0u64..1u64],
+        @mutable scratch[..],
+        @mutable output[..]
+    ).status == bad);
+    check(output[0u64].result_slot == 3u64);
     requested[0u64] = active(root);
-    requested[1u64].membership = |op|::CaseMembership::Inactive;
-    let subset: |op|::BindingResult = |op|::bind_constructor_claims(
-        |op|::ClaimOrigin::Construction,
+    requested[1u64].membership = |record_operands|::CaseMembership::Inactive;
+    let subset: |record_operands|::BindingResult = |record_operands|::bind_constructor_claims(
+        |record_operands|::ClaimOrigin::Construction,
         8u64,
         @steps[..],
         @source[0u64..1u64],
         @requested[..],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    check(subset.status == |rec|::RC_OK && subset.bound_count == 1u64);
-    check(|op|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(subset.status == |record_construction|::RC_OK && subset.bound_count == 1u64);
+    check(|record_operands|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[1u64].already_live = true;
-    check(|op|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[0u64..1u64], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[0u64..1u64], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[1u64].already_live = false;
-    requested[1u64].membership = |op|::CaseMembership::Unresolved;
-    check(|op|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[0u64..1u64], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
-    check(out[0u64].result_slot == 8u64);
+    requested[1u64].membership = |record_operands|::CaseMembership::Unresolved;
+    check(|record_operands|::bind_constructor_claims(transfer, 5u64, @steps[..], @source[0u64..1u64], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
+    check(output[0u64].result_slot == 8u64);
 }
 
 machine fill_claims(
-    steps: @mutable [|op|::ClaimStep],
-    source: @mutable [|op|::Claim],
-    requested: @mutable [|op|::RequestedClaim]
+    steps: @mutable [|record_operands|::ClaimStep],
+    source: @mutable [|record_operands|::Claim],
+    requested: @mutable [|record_operands|::RequestedClaim]
 )
     requires source.length == requested.length && source.length == steps.length
     terminates by source.length
 {
     match (source.length > 0u64 && requested.length > 0u64 && steps.length > 0u64) {
         true -> {
-            steps[0u64] = |op|::ClaimStep::FixedIndex { index: steps.length - 1u64 };
+            steps[0u64] = |record_operands|::ClaimStep::FixedIndex { index: steps.length - 1u64 };
             source[0u64] = claim(source.length, source.length - 1u64, source.length);
             requested[0u64] = active(source[0u64]);
             fill_claims(@mutable steps[1u64..], @mutable source[1u64..], @mutable requested[1u64..])
@@ -156,44 +187,44 @@ public machine test_unsorted_claims_and_invalid_extents()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
-    mutable steps: [|op|::ClaimStep; 40];
-    mutable source: [|op|::Claim; 40];
-    mutable requested: [|op|::RequestedClaim; 40];
-    mutable scratch: [|op|::Claim; 80];
-    mutable out: [|op|::BoundClaim; 40];
+    mutable steps: [|record_operands|::ClaimStep; 40];
+    mutable source: [|record_operands|::Claim; 40];
+    mutable requested: [|record_operands|::RequestedClaim; 40];
+    mutable scratch: [|record_operands|::Claim; 80];
+    mutable output: [|record_operands|::BoundClaim; 40];
     fill_claims(@mutable steps[..], @mutable source[..], @mutable requested[..]);
-    let transfer: |op|::ClaimOrigin = |op|::ClaimOrigin::Transfer;
-    let built: |op|::BindingResult = |op|::bind_constructor_claims(
+    let transfer: |record_operands|::ClaimOrigin = |record_operands|::ClaimOrigin::Transfer;
+    let built: |record_operands|::BindingResult = |record_operands|::bind_constructor_claims(
         transfer,
         9u64,
         @steps[..],
         @source[..],
         @requested[..],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    check(built.status == |rec|::RC_OK && built.bound_count == 40u64);
-    check(out[0u64].claim.id == 1u64 && out[20u64].claim.id == 21u64 && out[39u64].claim.id == 40u64);
-    let bad: u32 = |rec|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
-    check(|op|::bind_constructor_claims(transfer, 0u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(built.status == |record_construction|::RC_OK && built.bound_count == 40u64);
+    check(output[0u64].claim.id == 1u64 && output[20u64].claim.id == 21u64 && output[39u64].claim.id == 40u64);
+    let bad: u32 = |record_construction|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
+    check(|record_operands|::bind_constructor_claims(transfer, 0u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[39u64] = active(claim(1u64, 1u64, 0u64));
-    check(|op|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[39u64] = active(claim(0u64, 0u64, 1u64));
-    check(|op|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
+    check(|record_operands|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
     requested[39u64] = active(source[39u64]);
     source[39u64] = claim(1u64, 0u64, 41u64);
-    check(|op|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable out[..]).status == bad);
-    check(out[0u64].result_slot == 9u64 && out[39u64].result_slot == 9u64);
+    check(|record_operands|::bind_constructor_claims(transfer, 6u64, @steps[..], @source[..], @requested[..], @mutable scratch[..], @mutable output[..]).status == bad);
+    check(output[0u64].result_slot == 9u64 && output[39u64].result_slot == 9u64);
 }
 
 machine operand(
     place: u64,
     start: u64,
     end: u64
-) -> |op|::Operand {
-    |op|::Operand {
+) -> |record_operands|::Operand {
+    |record_operands|::Operand {
         place: place,
-        path: |op|::ClaimPath { start: start, end: end }
+        path: |record_operands|::ClaimPath { start: start, end: end }
     }
 }
 
@@ -201,18 +232,18 @@ public machine test_staging_checks_only_the_selected_place_and_requires_frontier
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
-    let steps: [|op|::ClaimStep; 4] = [
-        |op|::ClaimStep::Field { identity: 1u64 },
-        |op|::ClaimStep::Field { identity: 2u64 },
-        |op|::ClaimStep::Case { identity: 3u64 },
-        |op|::ClaimStep::Case { identity: 4u64 }
+    let steps: [|record_operands|::ClaimStep; 4] = [
+        |record_operands|::ClaimStep::Field { identity: 1u64 },
+        |record_operands|::ClaimStep::Field { identity: 2u64 },
+        |record_operands|::ClaimStep::Case { identity: 3u64 },
+        |record_operands|::ClaimStep::Case { identity: 4u64 }
     ];
-    let earlier: |op|::Operand = operand(6u64, 0u64, 0u64);
-    let whole: |op|::Operand = operand(45u64, 0u64, 0u64);
-    let field: |op|::Operand = operand(45u64, 0u64, 1u64);
-    let sibling: |op|::Operand = operand(45u64, 1u64, 2u64);
-    let later: |op|::Operand = operand(70u64, 0u64, 0u64);
-    mutable frontier: [|op|::Operand; 17] = [
+    let earlier: |record_operands|::Operand = operand(6u64, 0u64, 0u64);
+    let whole: |record_operands|::Operand = operand(45u64, 0u64, 0u64);
+    let field: |record_operands|::Operand = operand(45u64, 0u64, 1u64);
+    let sibling: |record_operands|::Operand = operand(45u64, 1u64, 2u64);
+    let later: |record_operands|::Operand = operand(70u64, 0u64, 0u64);
+    mutable frontier: [|record_operands|::Operand; 17] = [
         earlier,
         earlier,
         earlier,
@@ -231,12 +262,12 @@ public machine test_staging_checks_only_the_selected_place_and_requires_frontier
         field,
         later
     ];
-    mutable claims: [|op|::BoundClaim; 1];
-    let none: |op|::FrontierChange = |op|::FrontierChange::Unchanged;
-    let projected: |op|::FrontierChange = |op|::FrontierChange::ProjectedComplement;
-    let removed: |op|::FrontierChange = |op|::FrontierChange::RemovedRoot { count: 2u64 };
-    let bad: u32 = |rec|::RC_ERR_AFFINE_FRONTIER_MISMATCH;
-    let hit: |rec|::StageOperandOutcome = |op|::stage_constructor_operand(
+    mutable claims: [|record_operands|::BoundClaim; 1];
+    let none: |record_operands|::FrontierChange = |record_operands|::FrontierChange::Unchanged;
+    let projected: |record_operands|::FrontierChange = |record_operands|::FrontierChange::ProjectedComplement;
+    let removed: |record_operands|::FrontierChange = |record_operands|::FrontierChange::RemovedRoot { count: 2u64 };
+    let bad: u32 = |record_construction|::RC_ERR_AFFINE_FRONTIER_MISMATCH;
+    let hit: |record_construction|::StageOperandOutcome = |record_operands|::stage_constructor_operand(
         field,
         @steps[..],
         @frontier[..],
@@ -245,21 +276,29 @@ public machine test_staging_checks_only_the_selected_place_and_requires_frontier
         true,
         projected
     );
-    check(hit.status == |rec|::RC_OK && hit.transfers_custody);
-    check(|op|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, none).status == bad);
-    check(|op|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, removed).status == bad);
-    check(|op|::stage_constructor_operand(whole, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, removed).status == |rec|::RC_OK);
-    check(|op|::stage_constructor_operand(
+    check(hit.status == |record_construction|::RC_OK && hit.transfers_custody);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, none).status == bad);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, removed).status == bad);
+    check(|record_operands|::stage_constructor_operand(whole, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, removed).status == |record_construction|::RC_OK);
+    check(|record_operands|::stage_constructor_operand(
         whole,
         @steps[..],
         @frontier[..],
         @claims[0u64..0u64],
         @frontier[0u64..0u64],
         true,
-        |op|::FrontierChange::RemovedRoot { count: 0u64 }
+        |record_operands|::FrontierChange::RemovedRoot { count: 0u64 }
     ).status == bad);
-    check(|op|::stage_constructor_operand(operand(99u64, 0u64, 1u64), @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, none).status == bad);
-    let miss: |rec|::StageOperandOutcome = |op|::stage_constructor_operand(
+    check(|record_operands|::stage_constructor_operand(
+        operand(99u64, 0u64, 1u64),
+        @steps[..],
+        @frontier[..],
+        @claims[0u64..0u64],
+        @frontier[0u64..0u64],
+        true,
+        none
+    ).status == bad);
+    let miss: |record_construction|::StageOperandOutcome = |record_operands|::stage_constructor_operand(
         operand(44u64, 0u64, 0u64),
         @steps[..],
         @frontier[..],
@@ -268,32 +307,48 @@ public machine test_staging_checks_only_the_selected_place_and_requires_frontier
         true,
         none
     );
-    check(miss.status == |rec|::RC_OK && !miss.transfers_custody);
+    check(miss.status == |record_construction|::RC_OK && !miss.transfers_custody);
     frontier[15u64] = operand(45u64, 2u64, 3u64);
-    check(|op|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, projected).status == bad);
-    check(|op|::stage_constructor_operand(operand(45u64, 3u64, 4u64), @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, projected).status == |rec|::RC_OK);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @frontier[..], @claims[0u64..0u64], @frontier[0u64..0u64], true, projected).status == bad);
+    check(|record_operands|::stage_constructor_operand(
+        operand(45u64, 3u64, 4u64),
+        @steps[..],
+        @frontier[..],
+        @claims[0u64..0u64],
+        @frontier[0u64..0u64],
+        true,
+        projected
+    ).status == |record_construction|::RC_OK);
 }
 
 public machine test_claim_custody_conflicts_by_prefix_and_place()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
-    let steps: [|op|::ClaimStep; 3] = [
-        |op|::ClaimStep::Field { identity: 1u64 },
-        |op|::ClaimStep::FixedIndex { index: 2u64 },
-        |op|::ClaimStep::Field { identity: 3u64 }
+    let steps: [|record_operands|::ClaimStep; 3] = [
+        |record_operands|::ClaimStep::Field { identity: 1u64 },
+        |record_operands|::ClaimStep::FixedIndex { index: 2u64 },
+        |record_operands|::ClaimStep::Field { identity: 3u64 }
     ];
-    let field: |op|::Operand = operand(6u64, 0u64, 1u64);
-    let claims: [|op|::BoundClaim; 1] = [|op|::BoundClaim { claim: claim(4u64, 0u64, 2u64), result_slot: 6u64 }];
-    mutable consumed: [|op|::Operand; 2] = [operand(5u64, 0u64, 0u64), operand(6u64, 2u64, 3u64)];
-    let none: |op|::FrontierChange = |op|::FrontierChange::Unchanged;
-    let bad: u32 = |rec|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
-    let stage: |rec|::StageOperandOutcome = |op|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none);
-    check(stage.status == |rec|::RC_OK && stage.transfers_custody);
-    check(|op|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], false, none).status == bad);
+    let field: |record_operands|::Operand = operand(6u64, 0u64, 1u64);
+    let claims: [|record_operands|::BoundClaim; 1] = [|record_operands|::BoundClaim { claim: claim(4u64, 0u64, 2u64), result_slot: 6u64 }];
+    mutable consumed: [|record_operands|::Operand; 2] = [operand(5u64, 0u64, 0u64), operand(6u64, 2u64, 3u64)];
+    let none: |record_operands|::FrontierChange = |record_operands|::FrontierChange::Unchanged;
+    let bad: u32 = |record_construction|::RC_ERR_CLAIM_TRANSFER_MISMATCH;
+    let stage: |record_construction|::StageOperandOutcome = |record_operands|::stage_constructor_operand(
+        field,
+        @steps[..],
+        @consumed[0u64..0u64],
+        @claims[..],
+        @consumed[..],
+        true,
+        none
+    );
+    check(stage.status == |record_construction|::RC_OK && stage.transfers_custody);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], false, none).status == bad);
     consumed[1u64] = operand(6u64, 0u64, 2u64);
-    check(|op|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
     consumed[1u64] = operand(6u64, 0u64, 0u64);
-    check(|op|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
-    check(|op|::stage_constructor_operand(operand(6u64, 1u64, 4u64), @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
+    check(|record_operands|::stage_constructor_operand(field, @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
+    check(|record_operands|::stage_constructor_operand(operand(6u64, 1u64, 4u64), @steps[..], @consumed[0u64..0u64], @claims[..], @consumed[..], true, none).status == bad);
 }

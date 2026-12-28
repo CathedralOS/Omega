@@ -30,7 +30,7 @@ fn automatic_cleanup_observes_its_provider_permission_and_retains_its_input_loan
         "provider-result-cleanup",
         &[("main.omg", SOURCE), ("build.omg", build)],
     );
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         scratch.path(),
         &[
             "psi",
@@ -42,7 +42,7 @@ fn automatic_cleanup_observes_its_provider_permission_and_retains_its_input_loan
             "build.omg",
         ],
     ));
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
     let bytes = std::fs::read(scratch.path().join("result.psi")).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     let module = artifact.semantic_module();
@@ -62,26 +62,29 @@ fn automatic_cleanup_observes_its_provider_permission_and_retains_its_input_loan
         .count();
     assert_eq!(cleanups, 2);
 
-    let bad = SOURCE
+    let invalid_source = SOURCE
         .replace("first: @Cell", "first: @mutable Cell")
         .replace("let inner: View = Loan::lend(second);", "first.word = 7;");
     // Named locals with nominal cleanup (`dropped by end`) stay live until scope
     // exit (#23845), so mutating `first` is refused until `outer` is explicitly moved/ended.
-    let explicitly_ended = bad.replace(
+    let explicitly_ended = invalid_source.replace(
         "first.word = 7;\n    let kept: View = move outer;",
         "end(move outer);\n    first.word = 7;",
     );
     for (program, expected) in [
-        (bad.clone(), false),
-        (bad.replace("let kept: View = move outer;", ""), false),
+        (invalid_source.clone(), false),
+        (
+            invalid_source.replace("let kept: View = move outer;", ""),
+            false,
+        ),
         (explicitly_ended, true),
     ] {
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "provider-cleanup-input-debt",
             &[("main.omg", &program), ("build.omg", build)],
             &["--check", "main.omg"],
         );
-        assert_eq!(ok, expected, "{report}");
+        assert_eq!(command_succeeded, expected, "{report}");
         if !expected {
             assert!(
                 report.contains("storage is changed while a conflicting reference remains live"),

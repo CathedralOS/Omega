@@ -3,7 +3,7 @@
 
 use foundation/bytes.omg;
 use host_ceiling/host_ceiling.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -72,7 +72,8 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |core_wait|::WaitWake + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    {
         let active_u32: u32 = WindowsHostCeilingIo::get_active_processor_count(ALL_PROCESSOR_GROUPS);
         let logical_cpus: u64 = |bytes|::max_u64(active_u32 as u64, 1u64);
         let process_handle: u64 = WindowsHostCeilingIo::get_current_process();
@@ -115,7 +116,8 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
     machine count_set_bits(
         mask: u64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         step(mask, 0u64, 0u64)
 
         machine step(
@@ -125,7 +127,8 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         ) -> u64
             requires bit_index <= 64u64
             reaches none
-            terminates by 64u64 - bit_index {
+            terminates by 64u64 - bit_index
+        {
             let outcome: u64 = match bit_index < 64u64 {
                 false -> total,
                 true -> {

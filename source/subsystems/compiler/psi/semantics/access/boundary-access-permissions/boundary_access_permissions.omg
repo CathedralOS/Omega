@@ -2,26 +2,26 @@
 // Wires all 3 sibling modules (boundary_access_rules, isolated_exposure_and_tables,
 // operation_permission_checks).
 
-use boundary_access_rules.omg as bar;
-use isolated_exposure_and_tables.omg as iet;
-use operation_permission_checks.omg as opc;
+use boundary_access_rules.omg;
+use isolated_exposure_and_tables.omg;
+use operation_permission_checks.omg;
 
 public machine boundary_access_non_address_scalar(
     scalar_kind: u64
 ) -> bool8 {
-    |bar|::non_address_scalar(scalar_kind)
+    |boundary_access_rules|::non_address_scalar(scalar_kind)
 }
 
 public machine boundary_access_inline_data_with_scratch(
-    declarations: @[|bar|::InlineTypeDecl],
+    declarations: @[|boundary_access_rules|::InlineTypeDecl],
     root: u64,
     scheduled: @mutable [u64]
 ) -> bool8 {
-    |bar|::inline_data_with_scratch(declarations, root, scheduled)
+    |boundary_access_rules|::inline_data_with_scratch(declarations, root, scheduled)
 }
 
 public machine boundary_access_inline_view_elements_admitted_with_scratch(
-    declarations: @[|bar|::InlineTypeDecl],
+    declarations: @[|boundary_access_rules|::InlineTypeDecl],
     is_element_view: bool8,
     view_has_declared_access: bool8,
     descriptor_value_access_known: bool8,
@@ -34,7 +34,7 @@ public machine boundary_access_inline_view_elements_admitted_with_scratch(
     target_access: u64,
     scheduled: @mutable [u64]
 ) -> bool8 {
-    |bar|::inline_view_elements_admitted_with_scratch(
+    |boundary_access_rules|::inline_view_elements_admitted_with_scratch(
         declarations,
         is_element_view,
         view_has_declared_access,
@@ -54,69 +54,76 @@ public machine boundary_access_sorted_u64_contains(
     xs: @[u64],
     target: u64
 ) -> bool8
-    reaches none {
-    |iet|::sorted_u64_contains(xs, target)
+    reaches none
+{
+    |isolated_exposure_and_tables|::sorted_u64_contains(xs, target)
 }
 
 public machine boundary_access_exposed_contains_slice(
     positions: @[u64],
     length: u64,
-    pos_id: u64
+    position_id: u64
 ) -> bool8
-    reaches none {
-    |iet|::exposed_contains_slice(positions, length, pos_id)
+    reaches none
+{
+    |isolated_exposure_and_tables|::exposed_contains_slice(positions, length, position_id)
 }
 
 public machine boundary_access_exposed_insert_slice(
     positions: @mutable [u64],
     length: u64,
-    pos_id: u64
-) -> |iet|::ExposedInsertSliceResult
-    reaches none {
-    |iet|::exposed_insert_slice(positions, length, pos_id)
+    position_id: u64
+) -> |isolated_exposure_and_tables|::ExposedInsertSliceResult
+    reaches none
+{
+    |isolated_exposure_and_tables|::exposed_insert_slice(positions, length, position_id)
 }
 
 public machine boundary_access_visit_enter_slice(
-    rows: @mutable [|iet|::SubjectVisitRow],
+    rows: @mutable [|isolated_exposure_and_tables|::SubjectVisitRow],
     length: u64,
     subject_id: u64,
     completed_immediately: bool8
-) -> |iet|::VisitEnterSliceResult
-    reaches none {
-    |iet|::visit_enter_slice(rows, length, subject_id, completed_immediately)
+) -> |isolated_exposure_and_tables|::VisitEnterSliceResult
+    reaches none
+{
+    |isolated_exposure_and_tables|::visit_enter_slice(rows, length, subject_id, completed_immediately)
 }
 
 public machine boundary_access_visit_complete_slice(
-    rows: @mutable [|iet|::SubjectVisitRow],
+    rows: @mutable [|isolated_exposure_and_tables|::SubjectVisitRow],
     length: u64,
     subject_id: u64
 ) -> bool8
-    reaches none {
-    |iet|::visit_complete_slice(rows, length, subject_id)
+    reaches none
+{
+    |isolated_exposure_and_tables|::visit_complete_slice(rows, length, subject_id)
 }
 
 public machine boundary_access_filter_isolated_with_scratch(
     seeds: @[u64],
-    edges: @[|iet|::FlowEdge],
-    candidates: @mutable [|iet|::CandidateRow],
+    edges: @[|isolated_exposure_and_tables|::FlowEdge],
+    candidates: @mutable [|isolated_exposure_and_tables|::CandidateRow],
     candidate_count: u64,
     positions: @mutable [u64]
 ) -> u64
     requires candidate_count <= candidates.length
     ensures result <= candidate_count
-    reaches none {
-    |iet|::filter_isolated_with_scratch(seeds, edges, candidates, candidate_count, positions)
+    reaches none
+{
+    |isolated_exposure_and_tables|::filter_isolated_with_scratch(seeds, edges, candidates, candidate_count, positions)
 }
 
 public machine boundary_access_filter_private_helpers(
     helpers: @mutable [u64],
-    helper_len: u64,
+    helper_length: u64,
     separately_callable: @[u64]
 ) -> u64
-    requires helper_len <= helpers.length
-    ensures result <= helper_len
-    reaches none {
-    |iet|::filter_private_helpers(helpers, helper_len, separately_callable)
+    requires helper_length <= helpers.length
+    ensures result <= helper_length
+    reaches none
+{
+    |isolated_exposure_and_tables|::filter_private_helpers(helpers, helper_length, separately_callable)
 }
 
 public machine boundary_access_is_entry_machine(
@@ -127,7 +134,14 @@ public machine boundary_access_is_entry_machine(
     sorted_private_helpers: @[u64],
     routed_boundary: u64
 ) -> bool8 {
-    |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, routed_boundary)
+    |operation_permission_checks|::is_entry_machine(
+        module_has_entry,
+        is_module_entry,
+        is_callback_application,
+        machine_id,
+        sorted_private_helpers,
+        routed_boundary
+    )
 }
 
 public machine boundary_access_is_read_only_compiler_primitive_boundary(
@@ -135,8 +149,9 @@ public machine boundary_access_is_read_only_compiler_primitive_boundary(
     sub_op: u8,
     has_attachment: bool8
 ) -> bool8
-    reaches none {
-    |bar|::is_read_only_compiler_primitive_boundary(execution_kind, sub_op, has_attachment)
+    reaches none
+{
+    |boundary_access_rules|::is_read_only_compiler_primitive_boundary(execution_kind, sub_op, has_attachment)
 }
 
 public machine boundary_access_classify_borrowed_provider_permission_access(
@@ -145,14 +160,16 @@ public machine boundary_access_classify_borrowed_provider_permission_access(
     is_extent_or_backed_range_view: bool8,
     view_param0_access: u8
 ) -> u8
-    reaches none {
-    |opc|::classify_borrowed_provider_permission_access(execution_kind, sub_op, is_extent_or_backed_range_view, view_param0_access)
+    reaches none
+{
+    |operation_permission_checks|::classify_borrowed_provider_permission_access(execution_kind, sub_op, is_extent_or_backed_range_view, view_param0_access)
 }
 
 public machine boundary_access_is_sealed_borrow_view_permission_execution(
     execution_kind: u8,
     sub_op: u8
 ) -> bool8
-    reaches none {
-    |opc|::is_sealed_borrow_view_permission_execution(execution_kind, sub_op)
+    reaches none
+{
+    |operation_permission_checks|::is_sealed_borrow_view_permission_execution(execution_kind, sub_op)
 }

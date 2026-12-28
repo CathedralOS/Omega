@@ -9,11 +9,15 @@ use crate::expression::{
     UnaryOperator,
 };
 
-fn write_expression(table: &crate::SyntaxTrees, handle: ExpressionHandle, out: &mut String) {
+fn write_expression(
+    table: &crate::SyntaxTrees,
+    handle: ExpressionHandle,
+    output_text: &mut String,
+) {
     table
         .expressions
         .expression(handle)
-        .write_display_name(table, out);
+        .write_display_name(table, output_text);
 }
 
 fn write_joined_path(
@@ -37,31 +41,31 @@ impl ExpressionNode {
         out
     }
 
-    pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
+    pub fn write_display_name(&self, table: &crate::SyntaxTrees, output_text: &mut String) {
         match self {
             Self::Match(dispatch) => {
                 let subjects = table.expressions.match_captures(*dispatch);
-                out.push_str("match ");
+                output_text.push_str("match ");
                 if !subjects.is_empty() {
                     if subjects.len() > 1 {
-                        out.push('(');
+                        output_text.push('(');
                     }
                     for (index, &capture) in subjects.iter().enumerate() {
                         if index > 0 {
-                            out.push_str(", ");
+                            output_text.push_str(", ");
                         }
                         write_expression(
                             table,
                             table.expressions.match_subject(capture).subject,
-                            out,
+                            output_text,
                         );
                     }
                     if subjects.len() > 1 {
-                        out.push(')');
+                        output_text.push(')');
                     }
-                    out.push(' ');
+                    output_text.push(' ');
                 }
-                out.push_str("{ ");
+                output_text.push_str("{ ");
                 for (arm_index, arm) in table
                     .expressions
                     .match_arms(dispatch.arms)
@@ -69,62 +73,66 @@ impl ExpressionNode {
                     .enumerate()
                 {
                     if arm_index > 0 {
-                        out.push_str(", ");
+                        output_text.push_str(", ");
                     }
                     let components = table.expressions.match_patterns(arm.patterns);
                     match components {
                         [] if subjects.is_empty() && arm.guard.is_valid() => {
-                            write_expression(table, arm.guard, out);
+                            write_expression(table, arm.guard, output_text);
                         }
-                        [] => out.push('_'),
+                        [] => output_text.push('_'),
                         _ => {
                             if components.len() > 1 {
-                                out.push('(');
+                                output_text.push('(');
                             }
                             for (index, &pattern) in components.iter().enumerate() {
                                 if index > 0 {
-                                    out.push_str(", ");
+                                    output_text.push_str(", ");
                                 }
                                 match pattern {
                                     MatchPattern::Value(value) => {
-                                        write_expression(table, value, out);
+                                        write_expression(table, value, output_text);
                                     }
                                     MatchPattern::Destructure(pattern) => {
-                                        write_destructure_pattern(table, pattern, out);
+                                        write_destructure_pattern(table, pattern, output_text);
                                     }
-                                    MatchPattern::Wildcard => out.push('_'),
+                                    MatchPattern::Wildcard => output_text.push('_'),
                                 }
                             }
                             if components.len() > 1 {
-                                out.push(')');
+                                output_text.push(')');
                             }
                         }
                     }
                     if !subjects.is_empty() && arm.guard.is_valid() {
-                        out.push_str(" if ");
-                        write_expression(table, arm.guard, out);
+                        output_text.push_str(" if ");
+                        write_expression(table, arm.guard, output_text);
                     }
-                    out.push_str(" -> ");
-                    write_expression(table, arm.value, out);
+                    output_text.push_str(" -> ");
+                    write_expression(table, arm.value, output_text);
                 }
-                out.push_str(" }");
+                output_text.push_str(" }");
             }
             Self::Block(block) => {
                 if block.statements.is_empty() {
-                    out.push_str("{ ");
+                    output_text.push_str("{ ");
                 } else {
-                    out.push_str("{ ...; ");
+                    output_text.push_str("{ ...; ");
                 }
                 if block.tail.is_valid() {
-                    write_expression(table, block.tail, out);
+                    write_expression(table, block.tail, output_text);
                 }
-                out.push_str(" }");
+                output_text.push_str(" }");
             }
             Self::SavedSubject(saved) => {
-                let _ = write!(out, "<saved subject #{}>", saved.capture.arena_index());
+                let _ = write!(
+                    output_text,
+                    "<saved subject #{}>",
+                    saved.capture.arena_index()
+                );
             }
             Self::ArrayLiteral(values) => {
-                out.push('[');
+                output_text.push('[');
                 for (index, &value) in table
                     .expressions
                     .expression_handles(*values)
@@ -132,64 +140,64 @@ impl ExpressionNode {
                     .enumerate()
                 {
                     if index > 0 {
-                        out.push_str(", ");
+                        output_text.push_str(", ");
                     }
-                    write_expression(table, value, out);
+                    write_expression(table, value, output_text);
                 }
-                out.push(']');
+                output_text.push(']');
             }
             Self::Atomic(atomic) => {
-                let _ = write!(out, "atomic[{:?}](", atomic.ordering);
-                write_expression(table, atomic.value, out);
-                out.push(')');
+                let _ = write!(output_text, "atomic[{:?}](", atomic.ordering);
+                write_expression(table, atomic.value, output_text);
+                output_text.push(')');
             }
-            Self::Binary(binary) => binary.write_display_name(table, out),
-            Self::Boolean(value) => out.push_str(if *value { "true" } else { "false" }),
+            Self::Binary(binary) => binary.write_display_name(table, output_text),
+            Self::Boolean(value) => output_text.push_str(if *value { "true" } else { "false" }),
             Self::Cast(cast_handle) => table
                 .expressions
                 .cast(*cast_handle)
-                .write_display_name(table, out),
-            Self::Call(call) => call.write_display_name(table, out),
-            Self::Float(value) => out.push_str(value.as_str(table)),
+                .write_display_name(table, output_text),
+            Self::Call(call) => call.write_display_name(table, output_text),
+            Self::Float(value) => output_text.push_str(value.as_str(table)),
             Self::UndeterminedNaN(format) => {
-                out.push_str("<undetermined NaN ");
-                out.push_str(format.name());
-                out.push('>');
+                output_text.push_str("<undetermined NaN ");
+                output_text.push_str(format.name());
+                output_text.push('>');
             }
             Self::Indexed(indexed) => {
-                write_expression(table, indexed.collection, out);
-                out.push('[');
-                write_expression(table, indexed.index, out);
-                out.push(']');
+                write_expression(table, indexed.collection, output_text);
+                output_text.push('[');
+                write_expression(table, indexed.index, output_text);
+                output_text.push(']');
             }
             Self::Integer(value) => {
-                let _ = write!(out, "{value}");
+                let _ = write!(output_text, "{value}");
             }
             Self::Membership(membership_handle) => {
                 let membership = table.expressions.membership(*membership_handle);
-                write_expression(table, membership.value, out);
-                out.push_str(" in ");
+                write_expression(table, membership.value, output_text);
+                output_text.push_str(" in ");
                 write_joined_path(
                     table,
                     table.expressions.identifier_path_members(membership.domain),
                     "::",
-                    &mut |part| out.push_str(part),
+                    &mut |part| output_text.push_str(part),
                 );
             }
             Self::Member(member_handle) => {
                 let member = table.expressions.member(*member_handle);
-                write_expression(table, member.receiver, out);
-                out.push('.');
+                write_expression(table, member.receiver, output_text);
+                output_text.push('.');
                 match member.position {
                     Some(position) => {
-                        let _ = write!(out, "{position}");
+                        let _ = write!(output_text, "{position}");
                     }
-                    None => out.push_str(member.member.as_str(table)),
+                    None => output_text.push_str(member.member.as_str(table)),
                 }
             }
             Self::Borrow(expression) => {
-                out.push_str(expression.access.borrow_prefix());
-                write_expression(table, expression.target, out);
+                output_text.push_str(expression.access.borrow_prefix());
+                write_expression(table, expression.target, output_text);
             }
             Self::Name {
                 members: path,
@@ -199,27 +207,27 @@ impl ExpressionNode {
                 path_application.as_deref(),
                 table,
                 "::<",
-                &mut |part| out.push_str(part),
+                &mut |part| output_text.push_str(part),
             ),
             Self::Range(range) => {
                 let separator = if range.end_inclusive { "..=" } else { ".." };
                 if range.start.is_valid() {
-                    write_expression(table, range.start, out);
+                    write_expression(table, range.start, output_text);
                 }
-                out.push_str(separator);
+                output_text.push_str(separator);
                 if range.end.is_valid() {
-                    write_expression(table, range.end, out);
+                    write_expression(table, range.end, output_text);
                 }
             }
             Self::StructLiteral(struct_literal_handle) => {
                 let struct_literal = table.expressions.struct_literal(*struct_literal_handle);
-                out.push_str(struct_literal.constructor_name.as_str(table));
+                output_text.push_str(struct_literal.constructor_name.as_str(table));
             }
-            Self::String(value) => out.push_str(&source_text::display_literal_bytes(value)),
-            Self::Unary(unary) => unary.write_display_name(table, out),
-            Self::ZeroValue(_) => out.push_str("zero_value::<type>()"),
-            Self::TypeExpression(_) => out.push_str("<type expression>"),
-            Self::RequirementBinding(_) => out.push_str("<requirement binding>"),
+            Self::String(value) => output_text.push_str(&source_text::display_literal_bytes(value)),
+            Self::Unary(unary) => unary.write_display_name(table, output_text),
+            Self::ZeroValue(_) => output_text.push_str("zero_value::<type>()"),
+            Self::TypeExpression(_) => output_text.push_str("<type expression>"),
+            Self::RequirementBinding(_) => output_text.push_str("<requirement binding>"),
         }
     }
 }
@@ -227,55 +235,55 @@ impl ExpressionNode {
 fn write_destructure_pattern(
     table: &crate::SyntaxTrees,
     pattern: crate::expression::TableDestructurePattern,
-    out: &mut String,
+    output_text: &mut String,
 ) {
     use crate::expression::MatchFieldAction;
-    write_expression(table, pattern.head, out);
-    out.push_str(" { ");
+    write_expression(table, pattern.head, output_text);
+    output_text.push_str(" { ");
     let fields = table.expressions.match_fields(pattern.fields);
     for (index, field) in fields.iter().enumerate() {
         if index > 0 {
-            out.push_str(", ");
+            output_text.push_str(", ");
         }
         let member = field.member.as_str(table);
-        out.push_str(member);
+        output_text.push_str(member);
         match &field.action {
             MatchFieldAction::Bind(binding) if binding.as_str(table) == member => {}
             MatchFieldAction::Bind(binding) => {
-                out.push_str(" as ");
-                out.push_str(binding.as_str(table));
+                output_text.push_str(" as ");
+                output_text.push_str(binding.as_str(table));
             }
             MatchFieldAction::Equal(value) => {
-                out.push_str(": ");
-                write_expression(table, *value, out);
+                output_text.push_str(": ");
+                write_expression(table, *value, output_text);
             }
-            MatchFieldAction::Waive => out.push_str(" as _"),
+            MatchFieldAction::Waive => output_text.push_str(" as _"),
         }
     }
     if pattern.has_rest {
         if !fields.is_empty() {
-            out.push_str(", ");
+            output_text.push_str(", ");
         }
-        out.push_str("..");
+        output_text.push_str("..");
     }
     let selectors = table
         .statements
         .outcome_proof_selectors(pattern.proof_selectors);
     if !selectors.is_empty() {
-        out.push_str("; ");
+        output_text.push_str("; ");
         for (index, selector) in selectors.iter().enumerate() {
             if index > 0 {
-                out.push_str(", ");
+                output_text.push_str(", ");
             }
-            out.push_str(selector.output_field.as_str(table));
-            out.push_str(": ");
-            out.push_str(selector.binding.as_str(table));
+            output_text.push_str(selector.output_field.as_str(table));
+            output_text.push_str(": ");
+            output_text.push_str(selector.binding.as_str(table));
         }
     }
-    out.push_str(" }");
+    output_text.push_str(" }");
     if pattern.guard.is_valid() {
-        out.push_str(" if ");
-        write_expression(table, pattern.guard, out);
+        output_text.push_str(" if ");
+        write_expression(table, pattern.guard, output_text);
     }
 }
 
@@ -286,13 +294,13 @@ impl TableBinaryExpression {
         out
     }
 
-    pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
-        write_expression(table, self.left, out);
-        out.push(' ');
-        out.push_str(self.operator.display_name());
-        out.push_str(self.policy.operator_suffix());
-        out.push(' ');
-        write_expression(table, self.right, out);
+    pub fn write_display_name(&self, table: &crate::SyntaxTrees, output_text: &mut String) {
+        write_expression(table, self.left, output_text);
+        output_text.push(' ');
+        output_text.push_str(self.operator.display_name());
+        output_text.push_str(self.policy.operator_suffix());
+        output_text.push(' ');
+        write_expression(table, self.right, output_text);
     }
 }
 
@@ -303,9 +311,9 @@ impl TableUnaryExpression {
         out
     }
 
-    pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
-        out.push_str(self.operator.display_name());
-        write_expression(table, self.operand, out);
+    pub fn write_display_name(&self, table: &crate::SyntaxTrees, output_text: &mut String) {
+        output_text.push_str(self.operator.display_name());
+        write_expression(table, self.operand, output_text);
     }
 }
 
@@ -316,14 +324,14 @@ impl TableCastExpression {
         out
     }
 
-    pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
-        write_expression(table, self.value, out);
-        out.push_str(" as ");
+    pub fn write_display_name(&self, table: &crate::SyntaxTrees, output_text: &mut String) {
+        write_expression(table, self.value, output_text);
+        output_text.push_str(" as ");
         write_joined_path(
             table,
             table.expressions.identifier_path_members(self.target_label),
             "::",
-            &mut |part| out.push_str(part),
+            &mut |part| output_text.push_str(part),
         );
     }
 }
@@ -335,36 +343,36 @@ impl TableCallExpression {
         out
     }
 
-    pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
+    pub fn write_display_name(&self, table: &crate::SyntaxTrees, output_text: &mut String) {
         if self.is_runtime_invoke {
-            out.push_str("invoke ");
+            output_text.push_str("invoke ");
         }
         if self.receiver.is_valid() {
-            write_expression(table, self.receiver, out);
-            out.push('.');
+            write_expression(table, self.receiver, output_text);
+            output_text.push('.');
         }
-        out.push_str(self.target.as_str(table));
+        output_text.push_str(self.target.as_str(table));
         if !self.lifetime_arguments.is_empty() || !self.machine_arguments.is_empty() {
-            out.push_str("::<");
+            output_text.push_str("::<");
             let mut first = true;
             for lifetime in self.lifetime_arguments.iter() {
                 if !first {
-                    out.push_str(", ");
+                    output_text.push_str(", ");
                 }
                 first = false;
-                out.push('\'');
-                out.push_str(lifetime.as_str(table));
+                output_text.push('\'');
+                output_text.push_str(lifetime.as_str(table));
             }
             for argument in self.machine_arguments.iter() {
                 if !first {
-                    out.push_str(", ");
+                    output_text.push_str(", ");
                 }
                 first = false;
-                argument.write_display_path(table, "<", &mut |part| out.push_str(part));
+                argument.write_display_path(table, "<", &mut |part| output_text.push_str(part));
             }
-            out.push('>');
+            output_text.push('>');
         }
-        out.push('(');
+        output_text.push('(');
         for (index, &argument) in table
             .expressions
             .expression_handles(self.arguments)
@@ -372,11 +380,11 @@ impl TableCallExpression {
             .enumerate()
         {
             if index > 0 {
-                out.push_str(", ");
+                output_text.push_str(", ");
             }
-            write_expression(table, argument, out);
+            write_expression(table, argument, output_text);
         }
-        out.push(')');
+        output_text.push(')');
     }
 }
 

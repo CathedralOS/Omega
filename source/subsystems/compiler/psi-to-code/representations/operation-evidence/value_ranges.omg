@@ -324,9 +324,9 @@ public machine i128_checked_add(
         false -> 0i64
     };
     let high_word: i64 = (left.hi +% right.hi) +% carry;
-    let overflow_pos: bool8 = left.hi >= 0i64 && right.hi >= 0i64 && high_word < 0i64;
+    let overflow_position: bool8 = left.hi >= 0i64 && right.hi >= 0i64 && high_word < 0i64;
     let overflow_neg: bool8 = left.hi < 0i64 && right.hi < 0i64 && high_word >= 0i64;
-    transition overflow_pos || overflow_neg {
+    transition overflow_position || overflow_neg {
         true -> i128_none(),
         false -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
     }
@@ -342,9 +342,9 @@ public machine i128_checked_sub(
         false -> 0i64
     };
     let high_word: i64 = (left.hi -% right.hi) -% borrow;
-    let overflow_pos: bool8 = left.hi >= 0i64 && right.hi < 0i64 && high_word < 0i64;
+    let overflow_position: bool8 = left.hi >= 0i64 && right.hi < 0i64 && high_word < 0i64;
     let overflow_neg: bool8 = left.hi < 0i64 && right.hi >= 0i64 && high_word >= 0i64;
-    transition overflow_pos || overflow_neg {
+    transition overflow_position || overflow_neg {
         true -> i128_none(),
         false -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
     }
@@ -1426,11 +1426,11 @@ public machine machine_ranges_push_param(
     value_id: u64,
     range: ValueRange
 ) -> bool8 {
-    let param_index: u64 = ranges.param_count;
-    let outcome: bool8 = match param_index < VR_MAX_PARAMS {
+    let parameter_index: u64 = ranges.param_count;
+    let outcome: bool8 = match parameter_index < VR_MAX_PARAMS {
         true -> {
-            ranges.params[param_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
-            ranges.param_count = param_index + 1u64;
+            ranges.params[parameter_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
+            ranges.param_count = parameter_index + 1u64;
             true
         },
         false -> false
@@ -1469,18 +1469,18 @@ public machine machine_ranges_sort_params(
 
         machine params_are_sorted(
             ranges: @mutable MachineValueRanges,
-            param_count: u64,
-            param_index: u64
+            parameter_count: u64,
+            parameter_index: u64
         ) -> bool8
-            requires param_count <= VR_MAX_PARAMS && param_index >= 1u64 && param_index <= param_count
-            terminates by param_count - param_index
+            requires parameter_count <= VR_MAX_PARAMS && parameter_index >= 1u64 && parameter_index <= parameter_count
+            terminates by parameter_count - parameter_index
         {
-            let outcome: bool8 = match param_index < param_count {
+            let outcome: bool8 = match parameter_index < parameter_count {
                 false -> true,
                 true ->
-                    match ranges.params[param_index - 1u64].value_id <= ranges.params[param_index].value_id {
+                    match ranges.params[parameter_index - 1u64].value_id <= ranges.params[parameter_index].value_id {
                         false -> false,
-                        true -> params_are_sorted(ranges, param_count, param_index + 1u64)
+                        true -> params_are_sorted(ranges, parameter_count, parameter_index + 1u64)
                     }
             };
             outcome
@@ -1578,16 +1578,16 @@ public machine machine_ranges_parameter(
         target_value_id: u64,
         low_index: u64,
         span: u64,
-        param_count: u64
+        parameter_count: u64
     ) -> OptValueRange
-        requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
+        requires low_index <= parameter_count && span <= parameter_count - low_index && parameter_count <= VR_MAX_PARAMS
         terminates by span
     {
         let outcome: OptValueRange = match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_minus_one && half < param_count - low_index {
+                match half <= span_minus_one && half < parameter_count - low_index {
                     false -> vr_none(),
                     true -> {
                         let mid_index: u64 = low_index + half;
@@ -1600,8 +1600,8 @@ public machine machine_ranges_parameter(
                                 },
                             false ->
                                 match entry.value_id < target_value_id {
-                                    true -> binary_search_param(ranges, target_value_id, mid_index + 1u64, span_minus_one - half, param_count),
-                                    false -> binary_search_param(ranges, target_value_id, low_index, half, param_count)
+                                    true -> binary_search_param(ranges, target_value_id, mid_index + 1u64, span_minus_one - half, parameter_count),
+                                    false -> binary_search_param(ranges, target_value_id, low_index, half, parameter_count)
                                 }
                         }
                     }
@@ -1630,16 +1630,16 @@ machine tighten_param(
         bound: ValueRange,
         low_index: u64,
         span: u64,
-        param_count: u64
+        parameter_count: u64
     )
-        requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
+        requires low_index <= parameter_count && span <= parameter_count - low_index && parameter_count <= VR_MAX_PARAMS
         terminates by span
     {
         match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_minus_one && half < param_count - low_index {
+                match half <= span_minus_one && half < parameter_count - low_index {
                     false -> {},
                     true -> {
                         let mid_index: u64 = low_index + half;
@@ -1656,8 +1656,8 @@ machine tighten_param(
                                 },
                             false ->
                                 match mid_value_id < target_value_id {
-                                    true -> find_and_tighten(ranges, target_value_id, bound, mid_index + 1u64, span_minus_one - half, param_count),
-                                    false -> find_and_tighten(ranges, target_value_id, bound, low_index, half, param_count)
+                                    true -> find_and_tighten(ranges, target_value_id, bound, mid_index + 1u64, span_minus_one - half, parameter_count),
+                                    false -> find_and_tighten(ranges, target_value_id, bound, low_index, half, parameter_count)
                                 }
                         }
                     }
@@ -1680,7 +1680,7 @@ public machine apply_constraints(
         ranges: @mutable MachineValueRanges,
         constraint: RangeConstraint
     ) {
-        let effective_op: u8 = match constraint.negated {
+        let effective_operation: u8 = match constraint.negated {
             true ->
                 match constraint.op {
                     0u8 -> CMP_LE,
@@ -1689,16 +1689,16 @@ public machine apply_constraints(
                 },
             false -> constraint.op
         };
-        let effective_lhs_is_val: bool8 = match constraint.negated {
+        let effective_left_operand_is_value: bool8 = match constraint.negated {
             true -> !constraint.lhs_is_val,
             false -> constraint.lhs_is_val
         };
-        match effective_op <= 2u8 {
+        match effective_operation <= 2u8 {
             false -> {},
             true ->
-                match effective_op {
+                match effective_operation {
                     0u8 ->
-                        match effective_lhs_is_val {
+                        match effective_left_operand_is_value {
                             true ->
                                 match !i128_eq(constraint.constant, i128_min_val()) {
                                     true ->
@@ -1727,7 +1727,7 @@ public machine apply_constraints(
                                 }
                         },
                     1u8 ->
-                        match effective_lhs_is_val {
+                        match effective_left_operand_is_value {
                             true -> tighten_param(ranges, constraint.value_id, ValueRange { min: i128_min_val(), max: constraint.constant }),
                             false -> tighten_param(ranges, constraint.value_id, ValueRange { min: constraint.constant, max: i128_max_val() })
                         },
@@ -1771,7 +1771,7 @@ public machine proved_ranges_from_entries(
 
     machine retain_nonempty(
         entries: @[MachineRangesRow],
-        out_proved: @mutable ProvedValueRanges,
+        output_proved: @mutable ProvedValueRanges,
         rows: @mutable [MachineRangesRow],
         entry_index: u64
     )
@@ -1781,15 +1781,15 @@ public machine proved_ranges_from_entries(
         match entry_index < entries.length {
             true -> {
                 let row: MachineRangesRow = entries[entry_index];
-                let write_count: u64 = out_proved.count;
+                let write_count: u64 = output_proved.count;
                 match !machine_ranges_is_empty(@row.ranges) && write_count < rows.length {
                     true -> {
                         rows[write_count] = row;
-                        out_proved.count = write_count + 1u64;
+                        output_proved.count = write_count + 1u64;
                     },
                     false -> {}
                 };
-                retain_nonempty(entries, out_proved, rows, entry_index + 1u64)
+                retain_nonempty(entries, output_proved, rows, entry_index + 1u64)
             },
             false -> {}
         };
@@ -2189,9 +2189,9 @@ machine machine_ranges_has_param(
     ranges: @MachineValueRanges,
     target_value_id: u64
 ) -> bool8 {
-    let param_count: u64 = ranges.param_count;
-    transition param_count <= VR_MAX_PARAMS {
-        true -> search(ranges, target_value_id, 0u64, param_count),
+    let parameter_count: u64 = ranges.param_count;
+    transition parameter_count <= VR_MAX_PARAMS {
+        true -> search(ranges, target_value_id, 0u64, parameter_count),
         false -> false
     }
 
@@ -2270,8 +2270,8 @@ public machine apply_parameter_order_constraints(
         machine_id: u64,
         ranges: @MachineValueRanges,
         constraints: @[ParameterOrderConstraint],
-        out_orders: @mutable [ParameterOrder],
-        out_count: @mutable u64,
+        output_orders: @mutable [ParameterOrder],
+        output_count: @mutable u64,
         constraint_index: u64
     ) -> bool8
         requires constraint_index <= constraints.length
@@ -2284,17 +2284,22 @@ public machine apply_parameter_order_constraints(
                 match opt_order.some && constraint.left_value_id != constraint.right_value_id && machine_ranges_has_param(ranges, constraint.left_value_id)
                         && machine_ranges_has_param(ranges, constraint.right_value_id) {
                     true -> {
-                        let write_index: u64 = $out_count;
-                        match write_index < out_orders.length {
+                        let write_index: u64 = $output_count;
+                        match write_index < output_orders.length {
                             true -> {
-                                out_orders[write_index] = value_order_ordered(machine_id, opt_order.value, constraint.left_value_id, constraint.right_value_id);
-                                $out_count = write_index + 1u64;
-                                loop_constraints(machine_id, ranges, constraints, out_orders, out_count, constraint_index + 1u64)
+                                output_orders[write_index] = value_order_ordered(
+                                    machine_id,
+                                    opt_order.value,
+                                    constraint.left_value_id,
+                                    constraint.right_value_id
+                                );
+                                $output_count = write_index + 1u64;
+                                loop_constraints(machine_id, ranges, constraints, output_orders, output_count, constraint_index + 1u64)
                             },
                             false -> false
                         }
                     },
-                    false -> loop_constraints(machine_id, ranges, constraints, out_orders, out_count, constraint_index + 1u64)
+                    false -> loop_constraints(machine_id, ranges, constraints, output_orders, output_count, constraint_index + 1u64)
                 }
             },
             false -> true
@@ -2429,14 +2434,14 @@ public machine canonicalize_parameter_orders(
         let outcome: u64 = match read_index < total_count {
             true -> {
                 let current_entry: ParameterOrder = orders[read_index];
-                let prev_entry: ParameterOrder = orders[write_index];
-                match parameter_order_key_eq(prev_entry, current_entry) {
+                let previous_entry: ParameterOrder = orders[write_index];
+                match parameter_order_key_eq(previous_entry, current_entry) {
                     true -> {
                         orders[write_index] = ParameterOrder {
-                            machine_id: prev_entry.machine_id,
-                            left_value_id: prev_entry.left_value_id,
-                            right_value_id: prev_entry.right_value_id,
-                            order: value_order_intersect(prev_entry.order, current_entry.order)
+                            machine_id: previous_entry.machine_id,
+                            left_value_id: previous_entry.left_value_id,
+                            right_value_id: previous_entry.right_value_id,
+                            order: value_order_intersect(previous_entry.order, current_entry.order)
                         };
                         dedup_sorted(orders, total_count, read_index + 1u64, write_index)
                     },
@@ -2874,36 +2879,36 @@ public machine verify_proved_ranges_transport_integrity(
     machine check_duplicate_params(
         ranges: @MachineValueRanges,
         machine_id: u64,
-        param_count: u64,
-        param_index: u64
+        parameter_count: u64,
+        parameter_index: u64
     ) -> TransportIntegrityCheck
-        requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index
+        requires parameter_count <= VR_MAX_PARAMS && parameter_index <= parameter_count
+        terminates by parameter_count - parameter_index
     {
-        let outcome: TransportIntegrityCheck = match param_index + 1u64 < param_count {
+        let outcome: TransportIntegrityCheck = match parameter_index + 1u64 < parameter_count {
             true -> {
-                let first_val: u64 = ranges.params[param_index].value_id;
-                let second_val: u64 = ranges.params[param_index + 1u64].value_id;
-                match first_val == second_val {
+                let first_value: u64 = ranges.params[parameter_index].value_id;
+                let second_value: u64 = ranges.params[parameter_index + 1u64].value_id;
+                match first_value == second_value {
                     true ->
                         TransportIntegrityCheck {
                             status: TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER,
                             machine_id: machine_id,
-                            value_id: first_val,
+                            value_id: first_value,
                             operation_id: 0u64,
                             obligation_id: 0u64
                         },
                     false ->
-                        match first_val > second_val {
+                        match first_value > second_value {
                             true ->
                                 TransportIntegrityCheck {
                                     status: TRANSPORT_INTEGRITY_UNSORTED_ORDER,
                                     machine_id: machine_id,
-                                    value_id: second_val,
+                                    value_id: second_value,
                                     operation_id: 0u64,
                                     obligation_id: 0u64
                                 },
-                            false -> check_duplicate_params(ranges, machine_id, param_count, param_index + 1u64)
+                            false -> check_duplicate_params(ranges, machine_id, parameter_count, parameter_index + 1u64)
                         }
                 }
             },
@@ -2915,15 +2920,15 @@ public machine verify_proved_ranges_transport_integrity(
     machine check_param_ranges(
         ranges: @MachineValueRanges,
         machine_id: u64,
-        param_count: u64,
-        param_index: u64
+        parameter_count: u64,
+        parameter_index: u64
     ) -> TransportIntegrityCheck
-        requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index
+        requires parameter_count <= VR_MAX_PARAMS && parameter_index <= parameter_count
+        terminates by parameter_count - parameter_index
     {
-        let outcome: TransportIntegrityCheck = match param_index < param_count {
+        let outcome: TransportIntegrityCheck = match parameter_index < parameter_count {
             true -> {
-                let entry: ParamRangeEntry = ranges.params[param_index];
+                let entry: ParamRangeEntry = ranges.params[parameter_index];
                 match entry.has_range && i128_gt(entry.range.min, entry.range.max) {
                     true ->
                         TransportIntegrityCheck {
@@ -2933,7 +2938,7 @@ public machine verify_proved_ranges_transport_integrity(
                             operation_id: 0u64,
                             obligation_id: 0u64
                         },
-                    false -> check_param_ranges(ranges, machine_id, param_count, param_index + 1u64)
+                    false -> check_param_ranges(ranges, machine_id, parameter_count, parameter_index + 1u64)
                 }
             },
             false -> ok_check()
@@ -2962,11 +2967,11 @@ public machine verify_proved_ranges_transport_integrity(
                             obligation_id: 0u64
                         },
                     false -> {
-                        let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
-                        let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
+                        let dup_parameter: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
+                        let invalid_parameter: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
                         match {
-                            dup_param.status != TRANSPORT_INTEGRITY_OK -> dup_param,
-                            invalid_param.status != TRANSPORT_INTEGRITY_OK -> invalid_param,
+                            dup_parameter.status != TRANSPORT_INTEGRITY_OK -> dup_parameter,
+                            invalid_parameter.status != TRANSPORT_INTEGRITY_OK -> invalid_parameter,
                             row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) ->
                                 TransportIntegrityCheck {
                                     status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,

@@ -1,8 +1,8 @@
 // Canonical target-neutral Psi optimization request records, wire codec, and identity.
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_OPT_COUNT: u64 = 9u64;
 public const PSI_OPT_NONE: u8 = 0u8;
@@ -76,9 +76,9 @@ public machine psi_selections_empty(
 }
 
 public machine psi_selections_is_empty(
-    sel: PsiOptimizationSelections
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> bool8 {
-    sel.mask == 0u16
+    psi_optimization_selections.mask == 0u16
 }
 
 public machine psi_selections_eq(
@@ -89,11 +89,11 @@ public machine psi_selections_eq(
 }
 
 public machine psi_selections_contains(
-    sel: PsiOptimizationSelections,
+    psi_optimization_selections: PsiOptimizationSelections,
     tag: u8
 ) -> bool8 {
     let outcome: bool8 = match tag >= 1u8 && tag <= 9u8 {
-        true -> (sel.mask & psi_opt_bit(tag)) != 0u16,
+        true -> (psi_optimization_selections.mask & psi_opt_bit(tag)) != 0u16,
         false -> false
     };
     outcome
@@ -102,11 +102,11 @@ public machine psi_selections_contains(
 const VALID_PSI_OPT_MASK: u16 = 1022u16;
 
 public machine psi_selections_count(
-    sel: PsiOptimizationSelections
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> u64
     ensures result <= 9u64
 {
-    count_loop(sel.mask & VALID_PSI_OPT_MASK, 0u64, 0u64)
+    count_loop(psi_optimization_selections.mask & VALID_PSI_OPT_MASK, 0u64, 0u64)
 
     machine count_loop(
         mask: u16,
@@ -195,13 +195,13 @@ public machine psi_selections_from_tags(
 }
 
 public machine psi_selections_to_tags(
-    sel: PsiOptimizationSelections,
+    psi_optimization_selections: PsiOptimizationSelections,
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 9u64
     ensures result <= 9u64
 {
-    emit(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 0u64)
+    emit(psi_optimization_selections.mask & VALID_PSI_OPT_MASK, 1u8, out, 0u64)
 
     machine emit(
         mask: u16,
@@ -231,25 +231,25 @@ public machine psi_selections_to_tags(
 }
 
 public machine psi_selections_encode(
-    sel: PsiOptimizationSelections,
+    psi_optimization_selections: PsiOptimizationSelections,
     out: @mutable [u8]
 ) -> PsiEncodeResult {
-    let count: u64 = psi_selections_count(sel);
+    let count: u64 = psi_selections_count(psi_optimization_selections);
     let total: u64 = 16u64 + count;
     let outcome: PsiEncodeResult = match out.length >= total {
         true -> {
             copy_magic(out, 0u64);
-            let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PSI_ENCODING_VERSION);
+            let ver_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(PSI_ENCODING_VERSION);
             out[8u64] = ver_bytes[0u64];
             out[9u64] = ver_bytes[1u64];
             out[10u64] = ver_bytes[2u64];
             out[11u64] = ver_bytes[3u64];
-            let cnt_bytes: [u8; 4] = |cb|::u32_to_le_bytes(count as u32);
-            out[12u64] = cnt_bytes[0u64];
-            out[13u64] = cnt_bytes[1u64];
-            out[14u64] = cnt_bytes[2u64];
-            out[15u64] = cnt_bytes[3u64];
-            let written: u64 = emit_tags(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 16u64, total);
+            let count_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(count as u32);
+            out[12u64] = count_bytes[0u64];
+            out[13u64] = count_bytes[1u64];
+            out[14u64] = count_bytes[2u64];
+            out[15u64] = count_bytes[3u64];
+            let written: u64 = emit_tags(psi_optimization_selections.mask & VALID_PSI_OPT_MASK, 1u8, out, 16u64, total);
             PsiEncodeResult { ok: true, written: written }
         },
         false -> PsiEncodeResult { ok: false, written: 0u64 }
@@ -348,7 +348,7 @@ public machine psi_selections_decode(
     ) -> PsiDecodeResult
         requires encoded.length >= 16u64
     {
-        let version: u32 = |cb|::u32_from_le_bytes(encoded[8u64], encoded[9u64], encoded[10u64], encoded[11u64]);
+        let version: u32 = |codec_bytes|::u32_from_le_bytes(encoded[8u64], encoded[9u64], encoded[10u64], encoded[11u64]);
         let outcome: PsiDecodeResult = match version != PSI_ENCODING_VERSION {
             true -> PsiDecodeResult {
                     status: PSI_DEC_UNSUPPORTED_VERSION,
@@ -357,7 +357,7 @@ public machine psi_selections_decode(
                     selections: psi_selections_empty()
                 },
             false -> {
-                let count: u64 = |cb|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]) as u64;
+                let count: u64 = |codec_bytes|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]) as u64;
                 let expected: u64 = 16u64 + count;
                 match encoded.length < expected {
                     true -> PsiDecodeResult {
@@ -435,16 +435,16 @@ public machine psi_selections_decode(
 }
 
 public machine psi_selections_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    sel: PsiOptimizationSelections
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> [u8; 32] {
     mutable buffer: [u8; 25];
-    let outcome: PsiEncodeResult = psi_selections_encode(sel, @mutable buffer[..]);
+    let outcome: PsiEncodeResult = psi_selections_encode(psi_optimization_selections, @mutable buffer[..]);
     let length: u64 = match outcome.written <= 25u64 {
         true -> outcome.written,
         false -> 25u64
     };
-    |dde|::dde_init(enc, @PSI_IDENTITY_DOMAIN[..]);
-    |dde|::dde_bytes(enc, @buffer[..length]);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @PSI_IDENTITY_DOMAIN[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @buffer[..length]);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }

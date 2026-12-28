@@ -1,8 +1,8 @@
 // Ordinary and shifted comparisons share a depth-first walk. Checked DAGs
 // may skip identical handles. Unchecked terms must visit them to detect
 // cycles, and shifts must also distinguish occurrences at different depths.
-use core/levels.omg as lv;
-use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg;
+use reduction/terms_and_whnf.omg as term_reduction;
 
 public data Comparison [copy] {
     case CheckedDag;
@@ -61,37 +61,37 @@ machine lookup(
 // A constant is identified by its declaration and the ordered universe
 // arguments. Independent applications need not share arena handles.
 public machine constants_equal(
-    nodes: @[|lv|::LevelNode],
+    nodes: @[|levels|::LevelNode],
     length: u32,
-    left: |tw|::TermNode,
-    right: |tw|::TermNode,
-    visits: @mutable [|lv|::LevelVisit],
-    params: @mutable [|lv|::NormalParameter]
+    left: |term_reduction|::TermNode,
+    right: |term_reduction|::TermNode,
+    visits: @mutable [|levels|::LevelVisit],
+    params: @mutable [|levels|::NormalParameter]
 ) -> bool8 {
-    let left_value: |lv|::Arguments = |tw|::constant_arguments(left);
-    let second: |lv|::Arguments = |tw|::constant_arguments(right);
+    let left_value: |levels|::Arguments = |term_reduction|::constant_arguments(left);
+    let second: |levels|::Arguments = |term_reduction|::constant_arguments(right);
     let outcome: bool8 = match {
         left.payload != right.payload || left_value.count != second.count -> false,
-        !|lv|::valid_arguments(left_value, length) || !|lv|::valid_arguments(second, length) -> false,
+        !|levels|::valid_arguments(left_value, length) || !|levels|::valid_arguments(second, length) -> false,
         _ -> same(nodes, length, left_value.first, second.first, left_value.count, visits, params)
     };
     outcome
 
     machine same(
-        nodes: @[|lv|::LevelNode],
+        nodes: @[|levels|::LevelNode],
         length: u32,
         left: u32,
         right: u32,
         remaining: u32,
-        visits: @mutable [|lv|::LevelVisit],
-        params: @mutable [|lv|::NormalParameter]
+        visits: @mutable [|levels|::LevelVisit],
+        params: @mutable [|levels|::NormalParameter]
     ) -> bool8
         terminates by remaining
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
             left >= length || right >= length -> false,
-            !|lv|::compare_levels(nodes, length, left, right, |lv|::Relation::Equal, visits, params).holds -> false,
+            !|levels|::compare_levels(nodes, length, left, right, |levels|::Relation::Equal, visits, params).holds -> false,
             _ -> same(nodes, length, left + 1, right + 1, remaining - 1, visits, params)
         };
         outcome
@@ -99,42 +99,43 @@ public machine constants_equal(
 }
 
 machine payloads_equal(
-    levels: @[|lv|::LevelNode],
+    levels: @[|levels|::LevelNode],
     level_len: u32,
-    left: |tw|::TermNode,
-    right: |tw|::TermNode,
+    left: |term_reduction|::TermNode,
+    right: |term_reduction|::TermNode,
     depth: u32,
     inserted: u32,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter]
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> bool8 {
     let outcome: bool8 = match {
-        left.tag != right.tag || left.tag == |tw|::TERM_DUMMY || left.tag > |tw|::TERM_CONSTANT -> false,
-        left.tag == |tw|::TERM_VARIABLE && left.payload >= depth -> inserted <= |lv|::U32_MAX - left.payload && left.payload + inserted == right.payload,
-        left.tag == |tw|::TERM_VARIABLE -> left.payload == right.payload,
-        left.tag == |tw|::TERM_CONSTANT -> constants_equal(levels, level_len, left, right, level_visits, normal_params),
-        left.tag == |tw|::TERM_SORT -> {
+        left.tag != right.tag || left.tag == |term_reduction|::TERM_DUMMY || left.tag > |term_reduction|::TERM_CONSTANT -> false,
+        left.tag == |term_reduction|::TERM_VARIABLE && left.payload >= depth ->
+            inserted <= |levels|::U32_MAX - left.payload && left.payload + inserted == right.payload,
+        left.tag == |term_reduction|::TERM_VARIABLE -> left.payload == right.payload,
+        left.tag == |term_reduction|::TERM_CONSTANT -> constants_equal(levels, level_len, left, right, level_visits, normal_params),
+        left.tag == |term_reduction|::TERM_SORT -> {
             let lk: u8 = match left.payload == 0 {
-                true -> |lv|::SORT_TYPE,
-                false -> |lv|::SORT_STRICT
+                true -> |levels|::SORT_TYPE,
+                false -> |levels|::SORT_STRICT
             };
             let rk: u8 = match right.payload == 0 {
-                true -> |lv|::SORT_TYPE,
-                false -> |lv|::SORT_STRICT
+                true -> |levels|::SORT_TYPE,
+                false -> |levels|::SORT_STRICT
             };
-            left.payload <= 1 && right.payload <= 1 && |lv|::compare_sorts(
+            left.payload <= 1 && right.payload <= 1 && |levels|::compare_sorts(
                 levels,
                 level_len,
-                |lv|::Sort { kind: lk, level: left.c0 },
-                |lv|::Sort { kind: rk, level: right.c0 },
+                |levels|::Sort { kind: lk, level: left.c0 },
+                |levels|::Sort { kind: rk, level: right.c0 },
                 level_visits,
                 normal_params
             ).holds
         },
         // The remaining constructors carry only children or are nullary.
         _ ->
-            |tw|::term_child_count(left.tag) > 0 || left.tag == |tw|::TERM_TWO || left.tag == |tw|::TERM_TWO_ZERO || left.tag == |tw|::TERM_TWO_ONE
-                || left.tag == |tw|::TERM_EMPTY
+            |term_reduction|::term_child_count(left.tag) > 0 || left.tag == |term_reduction|::TERM_TWO || left.tag == |term_reduction|::TERM_TWO_ZERO
+                || left.tag == |term_reduction|::TERM_TWO_ONE || left.tag == |term_reduction|::TERM_EMPTY
     };
     outcome
 }
@@ -142,14 +143,19 @@ machine payloads_equal(
 machine within_input(
     mode: Comparison,
     left: u32,
-    node: |tw|::TermNode,
-    levels: @[|lv|::LevelNode],
-    visits: @mutable [|lv|::LevelVisit]
+    node: |term_reduction|::TermNode,
+    levels: @[|levels|::LevelNode],
+    visits: @mutable [|levels|::LevelVisit]
 ) -> bool8 {
     let outcome: bool8 = match mode {
         Comparison::Derived { input_terms, input_levels } -> {
-            left < input_terms && (node.tag != |tw|::TERM_SORT || |lv|::index_level(levels, input_levels, node.c0, visits).status == |lv|::LEVEL_OK)
-                && (node.tag != |tw|::TERM_CONSTANT || |lv|::argument_arity(levels, input_levels, |tw|::constant_arguments(node), visits).status == |lv|::LEVEL_OK)
+            left < input_terms && (node.tag != |term_reduction|::TERM_SORT || |levels|::index_level(levels, input_levels, node.c0, visits).status == |levels|::LEVEL_OK)
+                && (node.tag != |term_reduction|::TERM_CONSTANT || |levels|::argument_arity(
+                levels,
+                input_levels,
+                |term_reduction|::constant_arguments(node),
+                visits
+            ).status == |levels|::LEVEL_OK)
         },
         Comparison::CheckedDag -> true,
         Comparison::Shifted { inserted } -> true
@@ -158,16 +164,16 @@ machine within_input(
 }
 
 machine enter(
-    terms: @[|tw|::TermNode],
-    levels: @[|lv|::LevelNode],
+    terms: @[|term_reduction|::TermNode],
+    levels: @[|levels|::LevelNode],
     level_len: u32,
     mode: Comparison,
     inserted: u32,
     visits: @mutable [PairVisit],
     walk: Walk,
     pair: Pair,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter]
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> Walk {
     let left_bound: u64 = pair.left as u64;
     let range_value: u64 = pair.right as u64;
@@ -175,8 +181,9 @@ machine enter(
     let outcome: Walk = match {
         left_bound >= terms.length || range_value >= terms.length || walk.used > visits.length -> rejected,
         mode in Comparison::CheckedDag && left_bound == range_value -> {
-            let node: |tw|::TermNode = terms[left_bound];
-            match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (node.tag == |tw|::TERM_SORT && node.payload > 1) {
+            let node: |term_reduction|::TermNode = terms[left_bound];
+            match node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT || (node.tag == |term_reduction|::TERM_SORT
+                    && node.payload > 1) {
                 true -> rejected,
                 false -> walk
             }
@@ -215,17 +222,17 @@ public machine visit_budget(
 }
 
 public machine structurally_equal(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     term_len: u32,
-    levels: @[|lv|::LevelNode],
+    levels: @[|levels|::LevelNode],
     level_len: u32,
     left: u32,
     right: u32,
     mode: Comparison,
     visits: @mutable [PairVisit],
     max_steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter]
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> bool8 {
     let shift: u32 = match mode {
         Comparison::Shifted { inserted } -> inserted,
@@ -243,16 +250,16 @@ public machine structurally_equal(
     outcome
 
     machine traverse(
-        terms: @[|tw|::TermNode],
-        levels: @[|lv|::LevelNode],
+        terms: @[|term_reduction|::TermNode],
+        levels: @[|levels|::LevelNode],
         level_len: u32,
         mode: Comparison,
         inserted: u32,
         visits: @mutable [PairVisit],
         walk: Walk,
         remaining: u64,
-        level_visits: @mutable [|lv|::LevelVisit],
-        normal_params: @mutable [|lv|::NormalParameter]
+        level_visits: @mutable [|levels|::LevelVisit],
+        normal_params: @mutable [|levels|::NormalParameter]
     ) -> bool8
         terminates by remaining
     {
@@ -267,7 +274,7 @@ public machine structurally_equal(
                 let range_value: u64 = row.pair.right as u64;
                 match {
                     left_bound >= terms.length || range_value >= terms.length -> false,
-                    row.next_child >= |tw|::term_child_count(terms[left_bound].tag) -> {
+                    row.next_child >= |term_reduction|::term_child_count(terms[left_bound].tag) -> {
                         visits[index].complete = true;
                         let up: Walk = Walk { current: row.parent, used: walk.used, failed: false };
                         traverse(terms, levels, level_len, mode, inserted, visits, up, remaining - 1, level_visits, normal_params)
@@ -276,15 +283,15 @@ public machine structurally_equal(
                         let slot: u64 = row.next_child;
                         let binders: u32 = match inserted == 0 {
                             true -> 0,
-                            false -> |tw|::term_child_binders(terms[left_bound].tag, slot)
+                            false -> |term_reduction|::term_child_binders(terms[left_bound].tag, slot)
                         };
                         match {
-                            binders > |lv|::U32_MAX - row.pair.depth || slot >= 4 -> false,
+                            binders > |levels|::U32_MAX - row.pair.depth || slot >= 4 -> false,
                             _ -> {
                                 visits[index].next_child = slot + 1;
                                 let child: Pair = Pair {
-                                    left: |tw|::term_child_at(terms[left_bound], slot),
-                                    right: |tw|::term_child_at(terms[range_value], slot),
+                                    left: |term_reduction|::term_child_at(terms[left_bound], slot),
+                                    right: |term_reduction|::term_child_at(terms[range_value], slot),
                                     depth: row.pair.depth + binders
                                 };
                                 let down: Walk = enter(terms, levels, level_len, mode, inserted, visits, walk, child, level_visits, normal_params);

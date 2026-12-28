@@ -88,9 +88,9 @@ fn assert_project_native_psi_parity(case_name: &str, files: &[(&str, &str)]) {
     );
 
     let scratch_native = program::project::stage(case_name, files);
-    let mut build_cmd = omega_command(scratch_native.path());
-    build_cmd.args(["build", "build.omg"]);
-    let built = program::project::build_and_run_command(&mut build_cmd);
+    let mut build_command = omega_command(scratch_native.path());
+    build_command.args(["build", "build.omg"]);
+    let built = program::project::build_and_run_command(&mut build_command);
     let compiler_report = assert_no_ice(case_name, &built.compiler);
     assert!(
         built.compiler.status.success(),

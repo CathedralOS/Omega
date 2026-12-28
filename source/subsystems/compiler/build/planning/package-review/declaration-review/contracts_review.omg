@@ -67,20 +67,20 @@ machine find_static_binder(
 }
 
 machine find_param_binder(
-    params: @[ParamBinderEntry],
+    parameters: @[ParamBinderEntry],
     symbol_id: u32,
     index: u64
 ) -> u64
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: u64 = match index < params.length {
+    let outcome: u64 = match index < parameters.length {
         true ->
-            match params[index].symbol_id == symbol_id {
+            match parameters[index].symbol_id == symbol_id {
                 true -> index,
-                false -> find_param_binder(params, symbol_id, index + 1u64)
+                false -> find_param_binder(parameters, symbol_id, index + 1u64)
             },
-        false -> params.length
+        false -> parameters.length
     };
     outcome
 }
@@ -96,13 +96,13 @@ public machine resolve_contract_name_binding(
     has_subject_field: bool8,
     subject_field_type_ref: u32,
     statics: @[StaticBinderEntry],
-    params: @[ParamBinderEntry],
+    parameters: @[ParamBinderEntry],
     has_result: bool8,
     result_type_ref: u32,
     name_symbol: u32,
     reserved_result_of: u32,
-    has_const_decl: bool8,
-    const_decl_type_ref: u32
+    has_const_declaration: bool8,
+    const_declaration_type_ref: u32
 ) -> NameResolutionResult {
     let outcome: NameResolutionResult = match has_subject && subject_symbol != 0u32 && name_symbol == subject_symbol {
         true -> NameResolutionResult {
@@ -150,8 +150,8 @@ public machine resolve_contract_name_binding(
                                     }
                             },
                         false -> {
-                            let pidx: u64 = find_param_binder(params, name_symbol, 0u64);
-                            match pidx < params.length {
+                            let pidx: u64 = find_param_binder(parameters, name_symbol, 0u64);
+                            match pidx < parameters.length {
                                 true ->
                                     match pidx <= 4294967295u64 {
                                         true ->
@@ -159,7 +159,7 @@ public machine resolve_contract_name_binding(
                                                 status: CONTRACT_OK,
                                                 binding_kind: NAME_BIND_PARAMETER,
                                                 position: pidx as u32,
-                                                type_ref_id: params[pidx].type_ref_id
+                                                type_ref_id: parameters[pidx].type_ref_id
                                             },
                                         false ->
                                             NameResolutionResult {
@@ -179,13 +179,13 @@ public machine resolve_contract_name_binding(
                                                 type_ref_id: result_type_ref
                                             },
                                         false ->
-                                            match name_symbol != 0u32 && has_const_decl {
+                                            match name_symbol != 0u32 && has_const_declaration {
                                                 true ->
                                                     NameResolutionResult {
                                                         status: CONTRACT_OK,
                                                         binding_kind: NAME_BIND_CONST_DECL,
                                                         position: 0u32,
-                                                        type_ref_id: const_decl_type_ref
+                                                        type_ref_id: const_declaration_type_ref
                                                     },
                                                 false ->
                                                     NameResolutionResult {
@@ -324,12 +324,12 @@ public machine resolve_saved_match_subject(
 // domains on public callables.
 public machine validate_callable_domain_membership_clause(
     is_callable_scope: bool8,
-    domain_arg_count: u32,
+    domain_argument_count: u32,
     value_is_simple_name: bool8,
     unique_domain_match: bool8,
     target_is_domain_item: bool8,
-    domain_type_param_count: u32,
-    domain_index_arg_count: u32,
+    domain_type_parameter_count: u32,
+    domain_index_argument_count: u32,
     domain_is_alias: bool8,
     domain_source_selected: bool8,
     callable_is_public: bool8,
@@ -337,8 +337,8 @@ public machine validate_callable_domain_membership_clause(
     domain_is_toolchain: bool8,
     target_type_matches_subject: bool8
 ) -> u8 {
-    let basic_invalid: bool8 = !is_callable_scope || domain_arg_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
-        || domain_type_param_count != 0u32 || domain_index_arg_count != 0u32 || domain_is_alias || !domain_source_selected || !target_type_matches_subject;
+    let basic_invalid: bool8 = !is_callable_scope || domain_argument_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
+        || domain_type_parameter_count != 0u32 || domain_index_argument_count != 0u32 || domain_is_alias || !domain_source_selected || !target_type_matches_subject;
     let outcome: u8 = match basic_invalid {
         true -> CONTRACT_ERR_INVALID_MEMBERSHIP,
         false ->
@@ -356,14 +356,14 @@ public machine validate_callable_domain_membership_clause(
 public machine validate_callable_machine_predicate_call(
     is_callable_scope: bool8,
     has_receiver: bool8,
-    lifetime_arg_count: u32,
-    machine_arg_count: u32,
-    evidence_arg_count: u32,
+    lifetime_argument_count: u32,
+    machine_argument_count: u32,
+    evidence_argument_count: u32,
     unique_machine_match: bool8,
     callee_bodyless: bool8,
     callee_boundary: bool8,
-    callee_type_param_count: u32,
-    callee_lifetime_param_count: u32,
+    callee_type_parameter_count: u32,
+    callee_lifetime_parameter_count: u32,
     callee_satisfies_count: u32,
     callee_conformance_bound_count: u32,
     public_contract: bool8,
@@ -372,14 +372,14 @@ public machine validate_callable_machine_predicate_call(
     callee_is_toolchain: bool8,
     callee_has_package_identity: bool8,
     return_is_bool: bool8,
-    actual_arg_count: u64,
-    formal_param_count: u64,
-    all_params_non_const_non_mutable_compatible: bool8
+    actual_argument_count: u64,
+    formal_parameter_count: u64,
+    all_parameters_non_const_non_mutable_compatible: bool8
 ) -> u8 {
-    let shape_invalid: bool8 = !is_callable_scope || has_receiver || lifetime_arg_count != 0u32 || machine_arg_count != 0u32 || evidence_arg_count != 0u32
-        || !unique_machine_match || callee_bodyless || callee_boundary || callee_type_param_count != 0u32 || callee_lifetime_param_count != 0u32
+    let shape_invalid: bool8 = !is_callable_scope || has_receiver || lifetime_argument_count != 0u32 || machine_argument_count != 0u32 || evidence_argument_count != 0u32
+        || !unique_machine_match || callee_bodyless || callee_boundary || callee_type_parameter_count != 0u32 || callee_lifetime_parameter_count != 0u32
         || callee_satisfies_count != 0u32 || callee_conformance_bound_count != 0u32 || !callee_source_selected || callee_is_toolchain || !callee_has_package_identity
-        || actual_arg_count != formal_param_count || !all_params_non_const_non_mutable_compatible;
+        || actual_argument_count != formal_parameter_count || !all_parameters_non_const_non_mutable_compatible;
     let outcome: u8 = match shape_invalid {
         true -> CONTRACT_ERR_INVALID_MACHINE_PREMISE,
         false ->

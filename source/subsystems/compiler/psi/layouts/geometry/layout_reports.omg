@@ -4,8 +4,8 @@
 // and `materialization_records.rs::field_identities` 1:1.
 
 use {omega_source_text}/source_text.omg;
-use {wire}/hashes/fnv1a.omg as fnv;
-use scalar_fragments.omg as sf;
+use {wire}/hashes/fnv1a.omg;
+use scalar_fragments.omg;
 
 public const CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT: u64 = 64u64;
 
@@ -22,7 +22,7 @@ public data LayoutFieldEntryReport [copy] {
     field: NameSpan;
     has_member_identity: bool8;
     member_identity: u64;
-    placement: |sf|::LayoutPlacementReport;
+    placement: |scalar_fragments|::LayoutPlacementReport;
 }
 
 public data LayoutPlanReportHeader [copy] {
@@ -161,14 +161,14 @@ machine cmp_u64(
 }
 
 public machine layout_placement_sort_key_cmp(
-    left: |sf|::LayoutPlacementReport,
-    right: |sf|::LayoutPlacementReport
+    left: |scalar_fragments|::LayoutPlacementReport,
+    right: |scalar_fragments|::LayoutPlacementReport
 ) -> i32 {
-    let left_tag: u64 = match left.kind == |sf|::PLACEMENT_AT {
+    let left_tag: u64 = match left.kind == |scalar_fragments|::PLACEMENT_AT {
         true -> 0u64,
         false -> 1u64
     };
-    let right_tag: u64 = match right.kind == |sf|::PLACEMENT_AT {
+    let right_tag: u64 = match right.kind == |scalar_fragments|::PLACEMENT_AT {
         true -> 0u64,
         false -> 1u64
     };
@@ -399,7 +399,7 @@ machine sort_entry_indices(
 }
 
 machine hash_optional_member_identity(
-    hasher: @mutable |fnv|::Fnv1a,
+    hasher: @mutable |fnv1a|::Fnv1a,
     has_identity: bool8,
     identity: u64,
     name: NameSpan,
@@ -407,28 +407,28 @@ machine hash_optional_member_identity(
 ) {
     match has_identity {
         true -> {
-            |fnv|::fnv1a_byte(hasher, 1u8);
-            |fnv|::fnv1a_u64(hasher, identity);
+            |fnv1a|::fnv1a_byte(hasher, 1u8);
+            |fnv1a|::fnv1a_u64(hasher, identity);
         },
         false -> {
-            |fnv|::fnv1a_byte(hasher, 0u8);
+            |fnv1a|::fnv1a_byte(hasher, 0u8);
             hash_name_span(hasher, name, name_pool);
         }
     };
 }
 
 machine hash_name_span(
-    hasher: @mutable |fnv|::Fnv1a,
+    hasher: @mutable |fnv1a|::Fnv1a,
     name: NameSpan,
     name_pool: @[u8]
 ) {
     match name.start <= name_pool.length && name.len <= name_pool.length - name.start {
         true -> {
-            |fnv|::fnv1a_u64(hasher, name.len);
-            |fnv|::fnv1a_bytes(hasher, name_pool[name.start..name.start + name.len]);
+            |fnv1a|::fnv1a_u64(hasher, name.len);
+            |fnv1a|::fnv1a_bytes(hasher, name_pool[name.start..name.start + name.len]);
         },
         false -> {
-            |fnv|::fnv1a_u64(hasher, 0u64);
+            |fnv1a|::fnv1a_u64(hasher, 0u64);
         }
     };
 }
@@ -442,51 +442,51 @@ public machine normalized_layout_plan_report_fingerprint(
     requires entries.length <= order_scratch.length
 {
     sort_entry_indices(entries, name_pool, order_scratch);
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable hasher, "omega.layout-plan.v3");
-    |fnv|::fnv1a_u64(@mutable hasher, header.schema_report_fingerprint);
-    |fnv|::fnv1a_flag(@mutable hasher, header.has_size);
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hasher, "omega.layout-plan.v3");
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.schema_report_fingerprint);
+    |fnv1a|::fnv1a_flag(@mutable hasher, header.has_size);
     hash_optional_size(@mutable hasher, header.has_size, header.size);
-    |fnv|::fnv1a_u64(@mutable hasher, header.align);
-    |fnv|::fnv1a_u64(@mutable hasher, entries.length);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.align);
+    |fnv1a|::fnv1a_u64(@mutable hasher, entries.length);
     hash_entries(@mutable hasher, entries, name_pool, @order_scratch[..], 0u64);
-    |fnv|::fnv1a_finish_or(hasher, 1u64)
+    |fnv1a|::fnv1a_finish_or(hasher, 1u64)
 
     machine hash_optional_size(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         has_size: bool8,
         size: u64
     ) {
         match has_size {
             true -> {
-                |fnv|::fnv1a_u64(hasher, size);
+                |fnv1a|::fnv1a_u64(hasher, size);
             },
             false -> {}
         };
     }
 
     machine hash_placement(
-        hasher: @mutable |fnv|::Fnv1a,
-        placement: |sf|::LayoutPlacementReport
+        hasher: @mutable |fnv1a|::Fnv1a,
+        placement: |scalar_fragments|::LayoutPlacementReport
     ) {
-        match placement.kind == |sf|::PLACEMENT_AT {
+        match placement.kind == |scalar_fragments|::PLACEMENT_AT {
             true -> {
-                |fnv|::fnv1a_byte(hasher, 0u8);
-                |fnv|::fnv1a_u64(hasher, placement.offset);
+                |fnv1a|::fnv1a_byte(hasher, 0u8);
+                |fnv1a|::fnv1a_u64(hasher, placement.offset);
             },
             false -> {
-                |fnv|::fnv1a_byte(hasher, 1u8);
-                |fnv|::fnv1a_u64(hasher, placement.offset);
-                |fnv|::fnv1a_u64(hasher, placement.container_width);
-                |fnv|::fnv1a_u64(hasher, placement.destination_lsb);
-                |fnv|::fnv1a_u64(hasher, placement.source_lsb);
-                |fnv|::fnv1a_u64(hasher, placement.width);
+                |fnv1a|::fnv1a_byte(hasher, 1u8);
+                |fnv1a|::fnv1a_u64(hasher, placement.offset);
+                |fnv1a|::fnv1a_u64(hasher, placement.container_width);
+                |fnv1a|::fnv1a_u64(hasher, placement.destination_lsb);
+                |fnv1a|::fnv1a_u64(hasher, placement.source_lsb);
+                |fnv1a|::fnv1a_u64(hasher, placement.width);
             }
         };
     }
 
     machine hash_entries(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         entries: @[LayoutFieldEntryReport],
         name_pool: @[u8],
         order: @[u64],
@@ -520,27 +520,27 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     payload_fields: @[ConventionalSumPayloadFieldLayoutReport],
     name_pool: @[u8]
 ) -> u64 {
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable hasher, "omega.conventional-sum-layout.v1");
-    |fnv|::fnv1a_u64(@mutable hasher, header.schema_report_fingerprint);
-    |fnv|::fnv1a_u64(@mutable hasher, header.tag_offset);
-    |fnv|::fnv1a_u64(@mutable hasher, header.tag_size);
-    |fnv|::fnv1a_u64(@mutable hasher, header.tag_align);
-    |fnv|::fnv1a_u64(@mutable hasher, header.size);
-    |fnv|::fnv1a_u64(@mutable hasher, header.align);
-    |fnv|::fnv1a_u64(@mutable hasher, cases.length);
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hasher, "omega.conventional-sum-layout.v1");
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.schema_report_fingerprint);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.tag_offset);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.tag_size);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.tag_align);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.size);
+    |fnv1a|::fnv1a_u64(@mutable hasher, header.align);
+    |fnv1a|::fnv1a_u64(@mutable hasher, cases.length);
     hash_common_if_any(@mutable hasher, common_fields, name_pool);
     hash_cases(@mutable hasher, cases, payload_fields, name_pool, 0u64);
-    |fnv|::fnv1a_finish_or(hasher, 1u64)
+    |fnv1a|::fnv1a_finish_or(hasher, 1u64)
 
     machine hash_common_if_any(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         common_fields: @[ConventionalSumPayloadFieldLayoutReport],
         name_pool: @[u8]
     ) {
         match common_fields.length > 0u64 {
             true -> {
-                |fnv|::fnv1a_u64(hasher, common_fields.length);
+                |fnv1a|::fnv1a_u64(hasher, common_fields.length);
                 hash_fields(hasher, common_fields, name_pool, 0u64, common_fields.length);
             },
             false -> {}
@@ -548,7 +548,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     }
 
     machine hash_fields(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         fields: @[ConventionalSumPayloadFieldLayoutReport],
         name_pool: @[u8],
         start: u64,
@@ -561,7 +561,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     }
 
     machine hash_field_at(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         fields: @[ConventionalSumPayloadFieldLayoutReport],
         name_pool: @[u8],
         start: u64,
@@ -575,9 +575,9 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
             true -> {
                 let field_report: ConventionalSumPayloadFieldLayoutReport = fields[start + field_index];
                 hash_optional_member_identity(hasher, field_report.has_member_identity, field_report.member_identity, field_report.field, name_pool);
-                |fnv|::fnv1a_u64(hasher, field_report.offset);
-                |fnv|::fnv1a_u64(hasher, field_report.size);
-                |fnv|::fnv1a_u64(hasher, field_report.align);
+                |fnv1a|::fnv1a_u64(hasher, field_report.offset);
+                |fnv1a|::fnv1a_u64(hasher, field_report.size);
+                |fnv1a|::fnv1a_u64(hasher, field_report.align);
                 hash_field_at(hasher, fields, name_pool, start, byte_length, field_index + 1u64)
             },
             false -> {}
@@ -585,7 +585,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     }
 
     machine hash_cases(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         cases: @[ConventionalSumCaseLayoutReport],
         payload_fields: @[ConventionalSumPayloadFieldLayoutReport],
         name_pool: @[u8],
@@ -597,9 +597,9 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
         match case_index < cases.length {
             true -> {
                 let case_report: ConventionalSumCaseLayoutReport = cases[case_index];
-                |fnv|::fnv1a_u64(hasher, case_report.ordinal as u64);
+                |fnv1a|::fnv1a_u64(hasher, case_report.ordinal as u64);
                 hash_optional_member_identity(hasher, case_report.has_member_identity, case_report.member_identity, case_report.case_name, name_pool);
-                |fnv|::fnv1a_u64(hasher, case_report.payload_len);
+                |fnv1a|::fnv1a_u64(hasher, case_report.payload_len);
                 hash_fields(hasher, payload_fields, name_pool, case_report.payload_start, case_report.payload_len);
                 hash_cases(hasher, cases, payload_fields, name_pool, case_index + 1u64)
             },
@@ -770,9 +770,9 @@ machine u64_slices_eq(
 }
 
 public machine layout_plan_reports_match_for_replay(
-    cur_header: LayoutPlanReportHeader,
+    current_header: LayoutPlanReportHeader,
     cur_entries: @[LayoutFieldEntryReport],
-    cur_offsets: @[u64],
+    current_offsets: @[u64],
     cur_names: @[u8],
     ret_header: LayoutPlanReportHeader,
     ret_entries: @[LayoutFieldEntryReport],
@@ -783,12 +783,10 @@ public machine layout_plan_reports_match_for_replay(
 ) -> bool8
     requires cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length
 {
-    let headers_match: bool8 = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.has_size == ret_header.has_size
-        && (!cur_header.has_size || cur_header.size == ret_header.size) && cur_header.align == ret_header.align && cur_entries.length == ret_entries.length
-        && cur_header.has_offsets == ret_header.has_offsets && (!cur_header.has_offsets || u64_slices_eq(cur_offsets, ret_offsets)) && validate_materialization_field_identities(
-        cur_entries,
-        cur_names
-    ) == ID_ERR_NONE && validate_materialization_field_identities(ret_entries, ret_names) == ID_ERR_NONE;
+    let headers_match: bool8 = current_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && current_header.has_size == ret_header.has_size
+        && (!current_header.has_size || current_header.size == ret_header.size) && current_header.align == ret_header.align && cur_entries.length == ret_entries.length
+        && current_header.has_offsets == ret_header.has_offsets && (!current_header.has_offsets || u64_slices_eq(current_offsets, ret_offsets))
+        && validate_materialization_field_identities(cur_entries, cur_names) == ID_ERR_NONE && validate_materialization_field_identities(ret_entries, ret_names) == ID_ERR_NONE;
     let outcome: bool8 = match headers_match {
         true -> {
             let current_sorted: bool8 = entries_are_sorted(cur_entries, cur_names, 0u64);
@@ -822,7 +820,7 @@ public machine layout_plan_reports_match_for_replay(
             retained_entry.member_identity,
             retained_entry.field,
             ret_names
-        ) && |sf|::placement_eq(current_entry.placement, retained_entry.placement)
+        ) && |scalar_fragments|::placement_eq(current_entry.placement, retained_entry.placement)
     }
 
     machine compare_ordered(
@@ -1125,17 +1123,17 @@ machine sum_member_identities_unambiguous(
 machine sum_field_slices_match(
     cur_fields: @[ConventionalSumPayloadFieldLayoutReport],
     cur_start: u64,
-    cur_len: u64,
+    current_length: u64,
     cur_names: @[u8],
     ret_fields: @[ConventionalSumPayloadFieldLayoutReport],
     ret_start: u64,
-    ret_len: u64,
+    ret_length: u64,
     ret_names: @[u8]
 ) -> bool8 {
-    let bounds_ok: bool8 = cur_len == ret_len && cur_start <= cur_fields.length && cur_len <= cur_fields.length - cur_start && ret_start <= ret_fields.length
-        && ret_len <= ret_fields.length - ret_start;
+    let bounds_ok: bool8 = current_length == ret_length && cur_start <= cur_fields.length && current_length <= cur_fields.length - cur_start && ret_start <= ret_fields.length
+        && ret_length <= ret_fields.length - ret_start;
     transition bounds_ok {
-        true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, cur_len, 0u64),
+        true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, current_length, 0u64),
         false -> false
     }
 
@@ -1178,8 +1176,8 @@ machine sum_field_slices_match(
 }
 
 public machine conventional_sum_layout_reports_match_for_replay(
-    cur_header: ConventionalSumLayoutReportHeader,
-    cur_common: @[ConventionalSumPayloadFieldLayoutReport],
+    current_header: ConventionalSumLayoutReportHeader,
+    current_common: @[ConventionalSumPayloadFieldLayoutReport],
     cur_cases: @[ConventionalSumCaseLayoutReport],
     cur_payloads: @[ConventionalSumPayloadFieldLayoutReport],
     cur_names: @[u8],
@@ -1189,17 +1187,17 @@ public machine conventional_sum_layout_reports_match_for_replay(
     ret_payloads: @[ConventionalSumPayloadFieldLayoutReport],
     ret_names: @[u8]
 ) -> bool8 {
-    let headers_match: bool8 = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.tag_offset == ret_header.tag_offset
-        && cur_header.tag_size == ret_header.tag_size && cur_header.tag_align == ret_header.tag_align && cur_header.size == ret_header.size && cur_header.align == ret_header.align
-        && cur_cases.length == ret_cases.length && cur_common.length == ret_common.length && sum_member_identities_unambiguous(
-        cur_common,
+    let headers_match: bool8 = current_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && current_header.tag_offset == ret_header.tag_offset
+        && current_header.tag_size == ret_header.tag_size && current_header.tag_align == ret_header.tag_align && current_header.size == ret_header.size
+        && current_header.align == ret_header.align && cur_cases.length == ret_cases.length && current_common.length == ret_common.length && sum_member_identities_unambiguous(
+        current_common,
         cur_cases,
         cur_payloads,
         cur_names
     ) && sum_member_identities_unambiguous(ret_common, ret_cases, ret_payloads, ret_names);
     let outcome: bool8 = match headers_match {
         true -> {
-            match sum_field_slices_match(cur_common, 0u64, cur_common.length, cur_names, ret_common, 0u64, ret_common.length, ret_names) {
+            match sum_field_slices_match(current_common, 0u64, current_common.length, cur_names, ret_common, 0u64, ret_common.length, ret_names) {
                 true -> compare_case_at(cur_cases, cur_payloads, cur_names, ret_cases, ret_payloads, ret_names, 0u64),
                 false -> false
             }
@@ -1399,7 +1397,7 @@ machine sort_demand_indices(
 }
 
 machine placements_prefix_is_sorted(
-    placements: @[|sf|::LayoutPlacementReport],
+    placements: @[|scalar_fragments|::LayoutPlacementReport],
     count: u64,
     placement_index: u64
 ) -> bool8
@@ -1418,7 +1416,7 @@ machine placements_prefix_is_sorted(
 }
 
 machine sort_placements(
-    placements: @mutable [|sf|::LayoutPlacementReport],
+    placements: @mutable [|scalar_fragments|::LayoutPlacementReport],
     count: u64
 )
     requires count <= placements.length
@@ -1432,7 +1430,7 @@ machine sort_placements(
     };
 
     machine sift_down(
-        placements: @mutable [|sf|::LayoutPlacementReport],
+        placements: @mutable [|scalar_fragments|::LayoutPlacementReport],
         current_index: u64,
         end_index: u64
     )
@@ -1458,7 +1456,7 @@ machine sort_placements(
                                 placements[current_index]
                             ) > 0i32 {
                             true -> {
-                                let swapped_placement: |sf|::LayoutPlacementReport = placements[current_index];
+                                let swapped_placement: |scalar_fragments|::LayoutPlacementReport = placements[current_index];
                                 placements[current_index] = placements[best_child];
                                 placements[best_child] = swapped_placement;
                                 sift_down(placements, best_child, end_index)
@@ -1474,7 +1472,7 @@ machine sort_placements(
     }
 
     machine heapify(
-        placements: @mutable [|sf|::LayoutPlacementReport],
+        placements: @mutable [|scalar_fragments|::LayoutPlacementReport],
         count: u64,
         remaining_roots: u64
     )
@@ -1491,7 +1489,7 @@ machine sort_placements(
     }
 
     machine extract(
-        placements: @mutable [|sf|::LayoutPlacementReport],
+        placements: @mutable [|scalar_fragments|::LayoutPlacementReport],
         last_index: u64
     )
         requires last_index < placements.length
@@ -1499,7 +1497,7 @@ machine sort_placements(
     {
         match last_index > 0u64 {
             true -> {
-                let swapped_placement: |sf|::LayoutPlacementReport = placements[0u64];
+                let swapped_placement: |scalar_fragments|::LayoutPlacementReport = placements[0u64];
                 placements[0u64] = placements[last_index];
                 placements[last_index] = swapped_placement;
                 sift_down(placements, 0u64, last_index);
@@ -1514,28 +1512,28 @@ public machine normalized_native_layout_plan_report_fingerprint(
     layout_header: LayoutPlanReportHeader,
     layout_entries: @[LayoutFieldEntryReport],
     demands: @[PrivateCallbackLayoutDemandReport],
-    demand_placements: @[|sf|::LayoutPlacementReport],
+    demand_placements: @[|scalar_fragments|::LayoutPlacementReport],
     name_pool: @[u8],
     entry_order_scratch: @mutable [u64],
     demand_order_scratch: @mutable [u64],
-    placement_scratch: @mutable [|sf|::LayoutPlacementReport]
+    placement_scratch: @mutable [|scalar_fragments|::LayoutPlacementReport]
 ) -> u64
     requires layout_entries.length <= entry_order_scratch.length, demands.length <= demand_order_scratch.length
 {
     let base_fingerprint: u64 = normalized_layout_plan_report_fingerprint(layout_header, layout_entries, name_pool, entry_order_scratch);
     sort_demand_indices(demands, name_pool, demand_order_scratch);
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable hasher, "omega.native-layout-plan.v2");
-    |fnv|::fnv1a_u64(@mutable hasher, base_fingerprint);
-    |fnv|::fnv1a_u64(@mutable hasher, demands.length);
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hasher, "omega.native-layout-plan.v2");
+    |fnv1a|::fnv1a_u64(@mutable hasher, base_fingerprint);
+    |fnv1a|::fnv1a_u64(@mutable hasher, demands.length);
     hash_demands(@mutable hasher, demands, demand_placements, name_pool, @demand_order_scratch[..], placement_scratch, 0u64);
-    |fnv|::fnv1a_finish_or(hasher, 1u64)
+    |fnv1a|::fnv1a_finish_or(hasher, 1u64)
 
     machine copy_placements(
-        source: @[|sf|::LayoutPlacementReport],
+        source: @[|scalar_fragments|::LayoutPlacementReport],
         start: u64,
         byte_length: u64,
-        destination: @mutable [|sf|::LayoutPlacementReport],
+        destination: @mutable [|scalar_fragments|::LayoutPlacementReport],
         placement_index: u64
     )
         requires start <= source.length, byte_length <= source.length - start, byte_length <= destination.length, placement_index <= byte_length
@@ -1551,8 +1549,8 @@ public machine normalized_native_layout_plan_report_fingerprint(
     }
 
     machine hash_sorted_placements(
-        hasher: @mutable |fnv|::Fnv1a,
-        placements: @[|sf|::LayoutPlacementReport],
+        hasher: @mutable |fnv1a|::Fnv1a,
+        placements: @[|scalar_fragments|::LayoutPlacementReport],
         byte_length: u64,
         placement_index: u64
     )
@@ -1561,13 +1559,13 @@ public machine normalized_native_layout_plan_report_fingerprint(
     {
         match placement_index < byte_length {
             true -> {
-                let placement: |sf|::LayoutPlacementReport = placements[placement_index];
-                let tag: u64 = match placement.kind == |sf|::PLACEMENT_AT {
+                let placement: |scalar_fragments|::LayoutPlacementReport = placements[placement_index];
+                let tag: u64 = match placement.kind == |scalar_fragments|::PLACEMENT_AT {
                     true -> 0u64,
                     false -> 1u64
                 };
-                |fnv|::fnv1a_u64(hasher, tag);
-                |fnv|::fnv1a_u64(hasher, placement.offset);
+                |fnv1a|::fnv1a_u64(hasher, tag);
+                |fnv1a|::fnv1a_u64(hasher, placement.offset);
                 let container_width: u64 = match tag == 0u64 {
                     true -> 0u64,
                     false -> placement.container_width
@@ -1584,10 +1582,10 @@ public machine normalized_native_layout_plan_report_fingerprint(
                     true -> 0u64,
                     false -> placement.width
                 };
-                |fnv|::fnv1a_u64(hasher, container_width);
-                |fnv|::fnv1a_u64(hasher, destination_lsb);
-                |fnv|::fnv1a_u64(hasher, source_lsb);
-                |fnv|::fnv1a_u64(hasher, width);
+                |fnv1a|::fnv1a_u64(hasher, container_width);
+                |fnv1a|::fnv1a_u64(hasher, destination_lsb);
+                |fnv1a|::fnv1a_u64(hasher, source_lsb);
+                |fnv1a|::fnv1a_u64(hasher, width);
                 hash_sorted_placements(hasher, placements, byte_length, placement_index + 1u64)
             },
             false -> {}
@@ -1595,32 +1593,32 @@ public machine normalized_native_layout_plan_report_fingerprint(
     }
 
     machine hash_one_demand_placements(
-        hasher: @mutable |fnv|::Fnv1a,
-        demand_placements: @[|sf|::LayoutPlacementReport],
+        hasher: @mutable |fnv1a|::Fnv1a,
+        demand_placements: @[|scalar_fragments|::LayoutPlacementReport],
         start: u64,
         byte_length: u64,
-        placement_scratch: @mutable [|sf|::LayoutPlacementReport]
+        placement_scratch: @mutable [|scalar_fragments|::LayoutPlacementReport]
     ) {
         match start <= demand_placements.length && byte_length <= demand_placements.length - start && byte_length <= placement_scratch.length {
             true -> {
                 copy_placements(demand_placements, start, byte_length, placement_scratch, 0u64);
                 sort_placements(placement_scratch, byte_length);
-                |fnv|::fnv1a_u64(hasher, byte_length);
+                |fnv1a|::fnv1a_u64(hasher, byte_length);
                 hash_sorted_placements(hasher, @placement_scratch[..], byte_length, 0u64);
             },
             false -> {
-                |fnv|::fnv1a_u64(hasher, 0u64);
+                |fnv1a|::fnv1a_u64(hasher, 0u64);
             }
         };
     }
 
     machine hash_demands(
-        hasher: @mutable |fnv|::Fnv1a,
+        hasher: @mutable |fnv1a|::Fnv1a,
         demands: @[PrivateCallbackLayoutDemandReport],
-        demand_placements: @[|sf|::LayoutPlacementReport],
+        demand_placements: @[|scalar_fragments|::LayoutPlacementReport],
         name_pool: @[u8],
         order: @[u64],
-        placement_scratch: @mutable [|sf|::LayoutPlacementReport],
+        placement_scratch: @mutable [|scalar_fragments|::LayoutPlacementReport],
         demand_index: u64
     )
         requires demands.length <= order.length, demand_index <= demands.length

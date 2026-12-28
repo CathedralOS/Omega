@@ -1,6 +1,6 @@
 use {psi_interfaces_provider_contracts}/providers.omg as contracts;
 use {psi_semantics_logical_providers}/conservation.omg as cons;
-use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 
 // Parity and behavioral tests for `psi_provider_selections`.
 // Ports `provider_admission_enforces_boundary_termination_guarantee` from
@@ -12,10 +12,10 @@ use {psi_semantics_sync_linear}/linear.omg;
 use {psi_semantics_sync_linear}/verdict.omg;
 use {sync_model}/token_wait.omg as token;
 use bindings/component.omg as comp;
-use reach/call_paths.omg as cp;
-use reach/logical_reach.omg as lr;
-use reach/dependency_reach.omg as dr;
-use bindings/memberships.omg as mem;
+use reach/call_paths.omg;
+use reach/logical_reach.omg;
+use reach/dependency_reach.omg;
+use bindings/memberships.omg;
 
 const REQ_WORK_RUN: [u8; 14] = "pkg::Work::run";
 const PROV_IMPL_RUN: [u8; 14] = "pkg::Impl::run";
@@ -34,10 +34,10 @@ const ROUTE_ISSUE_TEXT: [u8; 19] = "test::Issuer::issue";
 public data TestModule {
     parameters: [|cons|::ParamSlot; 2];
     positions: [|contracts|::ProviderParameterRefinement; 1];
-    laws: [|fw|::ContentLaw; 2];
-    claims: [|fw|::EntryClaimRow; 1];
-    operations: [|fw|::ForwardingOp; 1];
-    returns: [|fw|::ForwardingBlockTerm; 2];
+    laws: [|content_forwarding|::ContentLaw; 2];
+    claims: [|content_forwarding|::EntryClaimRow; 1];
+    operations: [|content_forwarding|::ForwardingOp; 1];
+    returns: [|content_forwarding|::ForwardingBlockTerm; 2];
     identities: |prov|::IdentityTable;
     boundaries: [|prov|::BoundaryMachineDecl; 2];
     boundary_count: u64;
@@ -57,7 +57,7 @@ public data TestInstallation {
 data TestDomainModuleView [copy] {
     identities: |prov|::IdentityTable;
     domain_count: u64;
-    domains: [|mem|::StructuralDomainEntry; 16];
+    domains: [|memberships|::StructuralDomainEntry; 16];
 }
 
 data TestMembershipScratch {
@@ -65,8 +65,8 @@ data TestMembershipScratch {
     visited: [u8; 16];
     stack_idx: [u64; 16];
     stack_child: [u64; 16];
-    pending: [|mem|::IndexPair; 64];
-    paired: [|mem|::DomainPair; 16];
+    pending: [|memberships|::IndexPair; 64];
+    paired: [|memberships|::DomainPair; 16];
 }
 
 public data ProviderTestBufs {
@@ -133,15 +133,15 @@ machine setup_fixture(
 ) -> |prov|::ProviderInstallationSelection {
     module_entry.identities.byte_len = 0u64;
     module_entry.identities.count = 0u64;
-    let req_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @REQ_WORK_RUN[..]);
+    let requirement_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @REQ_WORK_RUN[..]);
     let prov_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_RUN[..]);
-    let prov_decl: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_DECL[..]);
+    let prov_declaration: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_DECL[..]);
     let owner_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @OWNER_WORK[..]);
 
     module_entry.boundary_count = 1u64;
     module_entry.boundaries[0u64] = |prov|::BoundaryMachineDecl {
         id: 1u32,
-        identity: req_id,
+        identity: requirement_id,
         owner: owner_id,
         role: |prov|::ROLE_CALLABLE,
         unconditional_termination: boundary_terminates,
@@ -168,14 +168,14 @@ machine setup_fixture(
     module_entry.candidate_count = 1u64;
     module_entry.candidates[0u64] = |contracts|::ProviderCandidateConformance {
         boundary: 1u32,
-        requirement_identity: req_id,
-        source_requirement_identity: req_id,
+        requirement_identity: requirement_id,
+        source_requirement_identity: requirement_id,
         declaration_application: 7u32,
         receiving_application: 9u32,
         receiving_region_args_start: 0u64,
         receiving_region_args_len: 2u64,
         provider_identity: prov_id,
-        provider_declaration: prov_decl,
+        provider_declaration: prov_declaration,
         candidate_machine: 1u32,
         ..
     };
@@ -183,7 +183,7 @@ machine setup_fixture(
     |prov|::ProviderInstallationSelection {
         boundary: 1u32,
         provider_identity: prov_id,
-        provider_declaration: prov_decl,
+        provider_declaration: prov_declaration,
         candidate: 1u32
     }
 }
@@ -191,7 +191,7 @@ machine setup_fixture(
 machine install_fixture(
     module_entry: @TestModule,
     selected: @[|prov|::ProviderInstallationSelection],
-    out: @mutable TestInstallation
+    output: @mutable TestInstallation
 ) -> |prov|::AdmitProvidersResult {
     mutable mappings: [|cons|::FormalMapping; 2];
     |prov|::admit_provider_selections(
@@ -215,9 +215,9 @@ machine install_fixture(
         @module_entry.returns[..],
         @mutable mappings[..],
         selected,
-        @mutable out.providers[..],
-        @mutable out.region_args[..],
-        @mutable out.installation
+        @mutable output.providers[..],
+        @mutable output.region_args[..],
+        @mutable output.installation
     )
 }
 
@@ -244,7 +244,7 @@ machine subset(
 }
 
 public machine test_provider_admission_enforces_boundary_termination_guarantee(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
@@ -252,35 +252,35 @@ public machine test_provider_admission_enforces_boundary_termination_guarantee(
     mutable sels: [|prov|::ProviderInstallationSelection; 1];
 
     // Terminating candidate satisfies terminating boundary.
-    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, true);
-    let second_value: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
-    require_true(second_value.error == |prov|::PROV_OK);
-    require_true(bufs.admitted_a.providers[0].receiving_application == 9u32);
+    sels[0u64] = setup_fixture(@mutable buffers.prov_mod, true, true);
+    let install_fixture_result: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @sels[..], @mutable buffers.admitted_a);
+    require_true(install_fixture_result.error == |prov|::PROV_OK);
+    require_true(buffers.admitted_a.providers[0].receiving_application == 9u32);
 
     // Non-terminating candidate is refused for terminating boundary.
-    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, false);
-    let r2: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
-    require_true(r2.error == |prov|::PROV_ERR_TERMINATION_GUARANTEE);
+    sels[0u64] = setup_fixture(@mutable buffers.prov_mod, true, false);
+    let admit_providers_result: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @sels[..], @mutable buffers.admitted_a);
+    require_true(admit_providers_result.error == |prov|::PROV_ERR_TERMINATION_GUARANTEE);
 
     // Terminating candidate satisfies a terminates? boundary.
-    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, false, true);
-    let r3: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
-    require_true(r3.error == |prov|::PROV_OK);
+    sels[0u64] = setup_fixture(@mutable buffers.prov_mod, false, true);
+    let admit_providers_result_2: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @sels[..], @mutable buffers.admitted_a);
+    require_true(admit_providers_result_2.error == |prov|::PROV_OK);
 }
 
 public machine test_admit_provider_selections_duplicate_unknown_and_subset(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    let sel1: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
+    let provider_installation_selection: |prov|::ProviderInstallationSelection = setup_fixture(@mutable buffers.prov_mod, true, true);
 
     // Add a second boundary (id 5) and candidate (machine 5) so we can test sorted install & subset.
-    let other_prov: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @OTHER_IMPL_RUN[..]);
-    let other_decl: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @OTHER_IMPL_DECL[..]);
-    bufs.prov_mod.boundary_count = 2u64;
-    bufs.prov_mod.boundaries[1u64] = |prov|::BoundaryMachineDecl {
+    let other_prov: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_RUN[..]);
+    let other_declaration: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_DECL[..]);
+    buffers.prov_mod.boundary_count = 2u64;
+    buffers.prov_mod.boundaries[1u64] = |prov|::BoundaryMachineDecl {
         id: 5u32,
         identity: 0u32,
         owner: 3u32,
@@ -293,10 +293,10 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
         lifetimes_ok: true,
         ..
     };
-    bufs.prov_mod.machine_count = 2u64;
-    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false, .. };
-    bufs.prov_mod.candidate_count = 2u64;
-    bufs.prov_mod.candidates[1u64] = |contracts|::ProviderCandidateConformance {
+    buffers.prov_mod.machine_count = 2u64;
+    buffers.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false, .. };
+    buffers.prov_mod.candidate_count = 2u64;
+    buffers.prov_mod.candidates[1u64] = |contracts|::ProviderCandidateConformance {
         boundary: 5u32,
         requirement_identity: 0u32,
         source_requirement_identity: 0u32,
@@ -305,86 +305,87 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
         receiving_region_args_start: 0u64,
         receiving_region_args_len: 0u64,
         provider_identity: other_prov,
-        provider_declaration: other_decl,
+        provider_declaration: other_declaration,
         candidate_machine: 5u32,
         ..
     };
-    let sel5: |prov|::ProviderInstallationSelection = |prov|::ProviderInstallationSelection {
+    let provider_installation_selection_2: |prov|::ProviderInstallationSelection = |prov|::ProviderInstallationSelection {
         boundary: 5u32,
         provider_identity: other_prov,
-        provider_declaration: other_decl,
+        provider_declaration: other_declaration,
         candidate: 5u32
     };
 
     // Sorted candidate catalog takes the binary-search path.
-    require_true(|prov|::candidates_sorted_by_boundary_slice(@bufs.prov_mod.candidates[..], 2));
+    require_true(|prov|::candidates_sorted_by_boundary_slice(@buffers.prov_mod.candidates[..], 2));
 
     // Install in reverse order (5 then 1) to verify sorted insertion.
     mutable pair: [|prov|::ProviderInstallationSelection; 2];
-    pair[0u64] = sel5;
-    pair[1u64] = sel1;
-    let res_pair: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_b);
-    require_true(res_pair.error == |prov|::PROV_OK);
-    require_true(bufs.admitted_b.installation.provider_count == 2u64);
-    require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
-    require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
-    require_true(bufs.admitted_b.installation.region_arg_count <= bufs.admitted_b.region_args.length && |prov|::admitted_contains_candidate_slice(
-        @bufs.admitted_b.providers[..],
+    pair[0u64] = provider_installation_selection_2;
+    pair[1u64] = provider_installation_selection;
+    let result_pair: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @pair[..], @mutable buffers.admitted_b);
+    require_true(result_pair.error == |prov|::PROV_OK);
+    require_true(buffers.admitted_b.installation.provider_count == 2u64);
+    require_true(buffers.admitted_b.providers[0u64].boundary == 1u32);
+    require_true(buffers.admitted_b.providers[1u64].boundary == 5u32);
+    require_true(buffers.admitted_b.installation.region_arg_count <= buffers.admitted_b.region_args.length && |prov|::admitted_contains_candidate_slice(
+        @buffers.admitted_b.providers[..],
         2,
-        @bufs.admitted_b.region_args[..],
-        bufs.admitted_b.installation.region_arg_count,
-        @bufs.prov_mod.candidates[0u64],
-        @bufs.prov_mod.region_args[..]
+        @buffers.admitted_b.region_args[..],
+        buffers.admitted_b.installation.region_arg_count,
+        @buffers.prov_mod.candidates[0u64],
+        @buffers.prov_mod.region_args[..]
     ));
-    let e1: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 1u32);
-    let e5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 5u32);
-    let e3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 3u32);
-    let e0: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 0u32);
-    let e9: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 9u32);
-    require_true(e1.found && e1.index == 0u64 && e5.found && e5.index == 1u64 && !e3.found && e3.index == 1u64 && !e0.found && e0.index == 0u64
-        && !e9.found && e9.index == 2u64);
+    let optional_provider_selection: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@buffers.admitted_b.providers[..], 2, 1u32);
+    let optional_provider_selection_2: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@buffers.admitted_b.providers[..], 2, 5u32);
+    let optional_provider_selection_3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@buffers.admitted_b.providers[..], 2, 3u32);
+    let optional_provider_selection_4: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@buffers.admitted_b.providers[..], 2, 0u32);
+    let optional_provider_selection_5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@buffers.admitted_b.providers[..], 2, 9u32);
+    require_true(optional_provider_selection.found && optional_provider_selection.index == 0u64 && optional_provider_selection_2.found && optional_provider_selection_2.index == 1u64
+        && !optional_provider_selection_3.found && optional_provider_selection_3.index == 1u64 && !optional_provider_selection_4.found && optional_provider_selection_4.index == 0u64
+        && !optional_provider_selection_5.found && optional_provider_selection_5.index == 2u64);
     // Equal-length self-subset fast path.
-    require_true(subset(@bufs.admitted_b, @bufs.admitted_b));
+    require_true(subset(@buffers.admitted_b, @buffers.admitted_b));
 
     // Unsorted candidate catalog falls back to linear scan with identical results.
-    let first_candidate: |contracts|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
-    bufs.prov_mod.candidates[0u64] = bufs.prov_mod.candidates[1u64];
-    bufs.prov_mod.candidates[1u64] = first_candidate;
-    require_true(!|prov|::candidates_sorted_by_boundary_slice(@bufs.prov_mod.candidates[..], 2));
-    let res_unsorted: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_b);
-    require_true(res_unsorted.error == |prov|::PROV_OK);
-    require_true(bufs.admitted_b.installation.provider_count == 2u64);
-    require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
-    require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
-    bufs.prov_mod.candidates[1u64] = bufs.prov_mod.candidates[0u64];
-    bufs.prov_mod.candidates[0u64] = first_candidate;
+    let first_candidate: |contracts|::ProviderCandidateConformance = buffers.prov_mod.candidates[0u64];
+    buffers.prov_mod.candidates[0u64] = buffers.prov_mod.candidates[1u64];
+    buffers.prov_mod.candidates[1u64] = first_candidate;
+    require_true(!|prov|::candidates_sorted_by_boundary_slice(@buffers.prov_mod.candidates[..], 2));
+    let result_unsorted: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @pair[..], @mutable buffers.admitted_b);
+    require_true(result_unsorted.error == |prov|::PROV_OK);
+    require_true(buffers.admitted_b.installation.provider_count == 2u64);
+    require_true(buffers.admitted_b.providers[0u64].boundary == 1u32);
+    require_true(buffers.admitted_b.providers[1u64].boundary == 5u32);
+    buffers.prov_mod.candidates[1u64] = buffers.prov_mod.candidates[0u64];
+    buffers.prov_mod.candidates[0u64] = first_candidate;
 
     // Install single selection and verify subset relation is asymmetric.
     mutable single: [|prov|::ProviderInstallationSelection; 1];
-    single[0u64] = sel1;
-    let res_single: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @single[..], @mutable bufs.admitted_a);
-    require_true(res_single.error == |prov|::PROV_OK);
-    require_true(subset(@bufs.admitted_a, @bufs.admitted_b));
-    require_true(!subset(@bufs.admitted_b, @bufs.admitted_a));
+    single[0u64] = provider_installation_selection;
+    let result_single: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @single[..], @mutable buffers.admitted_a);
+    require_true(result_single.error == |prov|::PROV_OK);
+    require_true(subset(@buffers.admitted_a, @buffers.admitted_b));
+    require_true(!subset(@buffers.admitted_b, @buffers.admitted_a));
 
-    bufs.admitted_b.installation.code_identity = make_exec_id(4u8);
-    require_true(!subset(@bufs.admitted_a, @bufs.admitted_b));
+    buffers.admitted_b.installation.code_identity = make_exec_id(4u8);
+    require_true(!subset(@buffers.admitted_a, @buffers.admitted_b));
 
     // Duplicate selection for boundary 1 is rejected.
-    pair[0u64] = sel1;
-    pair[1u64] = sel1;
-    let res_dup: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_a);
-    require_true(res_dup.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE && bufs.admitted_a.installation.provider_count == 0 && bufs.admitted_a.installation.region_arg_count == 0);
+    pair[0u64] = provider_installation_selection;
+    pair[1u64] = provider_installation_selection;
+    let result_duplicate: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @pair[..], @mutable buffers.admitted_a);
+    require_true(result_duplicate.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE && buffers.admitted_a.installation.provider_count == 0 && buffers.admitted_a.installation.region_arg_count == 0);
 
     // Empty provider identity is rejected.
-    single[0u64] = sel1;
-    single[0u64].provider_identity = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @EMPTY_TEXT[..]);
-    let res_empty: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @single[..], @mutable bufs.admitted_a);
-    require_true(res_empty.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    single[0u64] = provider_installation_selection;
+    single[0u64].provider_identity = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @EMPTY_TEXT[..]);
+    let result_empty: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @single[..], @mutable buffers.admitted_a);
+    require_true(result_empty.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
 }
 
 public machine test_complete_provider_names(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
@@ -392,28 +393,28 @@ public machine test_complete_provider_names(
     let first: [u8; 65] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA";
     let other: [u8; 65] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxB";
     mutable selected: [|prov|::ProviderInstallationSelection; 1];
-    selected[0] = setup_fixture(@mutable bufs.prov_mod, true, true);
-    let provider: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @first[..]);
-    let different: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @other[..]);
-    let equivalent: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @first[..]);
-    bufs.prov_mod.candidates[0].provider_identity = provider;
+    selected[0] = setup_fixture(@mutable buffers.prov_mod, true, true);
+    let provider: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
+    let different: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @other[..]);
+    let equivalent: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
+    buffers.prov_mod.candidates[0].provider_identity = provider;
     selected[0].provider_identity = equivalent;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_OK);
     selected[0].provider_identity = different;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
     selected[0].provider_identity = equivalent;
-    bufs.prov_mod.candidates[0].provider_declaration = different;
+    buffers.prov_mod.candidates[0].provider_declaration = different;
     selected[0].provider_declaration = equivalent;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
     selected[0].provider_declaration = different;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_OK);
     selected[0].provider_declaration = 99u32;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
 }
 
 machine install_component(
-    bufs: @mutable ProviderTestBufs,
-    sel: |prov|::ProviderInstallationSelection,
+    buffers: @mutable ProviderTestBufs,
+    provider_installation_selection: |prov|::ProviderInstallationSelection,
     tokens: @[|token|::LiveToken],
     sites: @[|linear|::TokenSiteMeta]
 ) -> u8 {
@@ -423,61 +424,61 @@ machine install_component(
         make_exec_id(20u8),
         tokens,
         sites,
-        @mutable bufs.component,
-        @bufs.recv_mod.identities.bytes[..],
-        @bufs.recv_mod.identities.spans[..],
-        bufs.recv_mod.identities.count,
-        @bufs.recv_mod.boundaries[..],
-        bufs.recv_mod.boundary_count,
+        @mutable buffers.component,
+        @buffers.recv_mod.identities.bytes[..],
+        @buffers.recv_mod.identities.spans[..],
+        buffers.recv_mod.identities.count,
+        @buffers.recv_mod.boundaries[..],
+        buffers.recv_mod.boundary_count,
         1u32,
-        @bufs.prov_mod.identities.bytes[..],
-        @bufs.prov_mod.identities.spans[..],
-        bufs.prov_mod.identities.count,
-        @bufs.prov_mod.boundaries[..],
-        bufs.prov_mod.boundary_count,
-        @bufs.prov_mod.machines[..],
-        bufs.prov_mod.machine_count,
-        @bufs.prov_mod.candidates[..],
-        bufs.prov_mod.candidate_count,
-        @bufs.prov_mod.region_args[..],
-        bufs.prov_mod.region_arg_count,
-        @bufs.prov_mod.parameters[..],
-        @bufs.prov_mod.positions[..],
-        @bufs.prov_mod.laws[..],
-        @bufs.prov_mod.claims[..],
-        @bufs.prov_mod.operations[..],
-        @bufs.prov_mod.returns[..],
+        @buffers.prov_mod.identities.bytes[..],
+        @buffers.prov_mod.identities.spans[..],
+        buffers.prov_mod.identities.count,
+        @buffers.prov_mod.boundaries[..],
+        buffers.prov_mod.boundary_count,
+        @buffers.prov_mod.machines[..],
+        buffers.prov_mod.machine_count,
+        @buffers.prov_mod.candidates[..],
+        buffers.prov_mod.candidate_count,
+        @buffers.prov_mod.region_args[..],
+        buffers.prov_mod.region_arg_count,
+        @buffers.prov_mod.parameters[..],
+        @buffers.prov_mod.positions[..],
+        @buffers.prov_mod.laws[..],
+        @buffers.prov_mod.claims[..],
+        @buffers.prov_mod.operations[..],
+        @buffers.prov_mod.returns[..],
         @mutable mappings[..],
-        sel,
-        @mutable bufs.admitted_a.providers[..],
-        @mutable bufs.admitted_a.region_args[..]
+        provider_installation_selection,
+        @mutable buffers.admitted_a.providers[..],
+        @mutable buffers.admitted_a.region_args[..]
     )
 }
 
 public machine test_component_provider_admission_and_invocation_scope(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    _ = setup_fixture(@mutable bufs.recv_mod, true, true);
-    let sel: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
+    _ = setup_fixture(@mutable buffers.recv_mod, true, true);
+    let provider_installation_selection: |prov|::ProviderInstallationSelection = setup_fixture(@mutable buffers.prov_mod, true, true);
 
     mutable tokens: [|token|::LiveToken; 1];
     mutable sites: [|linear|::TokenSiteMeta; 1];
-    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
-    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_EXECUTABLE && bufs.component.candidate == sel.candidate);
+    require_true(install_component(buffers, provider_installation_selection, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(buffers.component.invocation_scope == |verdict|::SCOPE_EXECUTABLE && buffers.component.candidate == provider_installation_selection.candidate);
     tokens[0].internal_wait = true;
-    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
-    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
+    require_true(install_component(buffers, provider_installation_selection, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(buffers.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
     tokens[0].internal_wait = false;
     sites[0].is_callback = true;
-    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
-    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
-    require_true(install_component(bufs, sel, @tokens[..0], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
-    require_true(bufs.component.installation.provider_count == 0 && bufs.component.installation.region_arg_count == 0);
-    bufs.prov_mod.boundaries[0].contract_hash = 999u64;
-    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_ERR_CONTRACT_MISMATCH);
+    require_true(install_component(buffers, provider_installation_selection, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(buffers.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
+    require_true(install_component(buffers, provider_installation_selection, @tokens[..0], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
+    require_true(buffers.component.installation.provider_count == 0 && buffers.component.installation.region_arg_count == 0);
+    buffers.prov_mod.boundaries[0].contract_hash = 999u64;
+    require_true(install_component(buffers, provider_installation_selection, @tokens[..], @sites[..]) == |comp|::COMP_ERR_CONTRACT_MISMATCH);
 }
 
 public machine test_dependency_reach_complete_paths_and_call_path(
@@ -486,32 +487,32 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    let n_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
-    let n_mid: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 2u32 };
-    let n_dep_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
-    let n_leaf: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 4u32 };
+    let n_entry: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 1u32 };
+    let n_mid: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 2u32 };
+    let n_dep_entry: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 3u32 };
+    let n_leaf: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 4u32 };
 
     // Graph: entry(1) -> boundary(2) -> dep_entry(3) -> leaf(4).
-    let edges: [|cp|::CallEdge; 3] = [
-        |cp|::CallEdge { caller: n_entry, callee: n_mid },
-        |cp|::CallEdge { caller: n_mid, callee: n_dep_entry },
-        |cp|::CallEdge { caller: n_dep_entry, callee: n_leaf }
+    let edges: [|call_paths|::CallEdge; 3] = [
+        |call_paths|::CallEdge { caller: n_entry, callee: n_mid },
+        |call_paths|::CallEdge { caller: n_mid, callee: n_dep_entry },
+        |call_paths|::CallEdge { caller: n_dep_entry, callee: n_leaf }
     ];
 
-    mutable root_entries: [|cp|::PathEntry; 8];
+    mutable root_entries: [|call_paths|::PathEntry; 8];
     mutable root_count: u64 = 0u64;
-    mutable path_entries: [|cp|::PathEntry; 8];
+    mutable path_entries: [|call_paths|::PathEntry; 8];
     mutable path_count: u64 = 0u64;
-    mutable q_items: [|cp|::CallableId; 8];
+    mutable q_items: [|call_paths|::CallableId; 8];
     mutable q_head: u64 = 0u64;
     mutable q_tail: u64 = 0u64;
-    mutable reached: [|cp|::CallableId; 8];
-    mutable path_out: [|cp|::CallableId; 8];
+    mutable reached: [|call_paths|::CallableId; 8];
+    mutable path_out: [|call_paths|::CallableId; 8];
 
     // Build root_paths from n_entry.
-    _ = |cp|::path_table_insert_if_vacant_slice(@mutable root_entries[..], @mutable root_count, n_entry, |cp|::VIA_IMPORT_ROOT, n_entry);
-    _ = |cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_entry);
-    let root_reached: u64 = |cp|::complete_paths_slice(
+    _ = |call_paths|::path_table_insert_if_vacant_slice(@mutable root_entries[..], @mutable root_count, n_entry, |call_paths|::VIA_IMPORT_ROOT, n_entry);
+    _ = |call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_entry);
+    let root_reached: u64 = |call_paths|::complete_paths_slice(
         @edges[..],
         3u64,
         @mutable root_entries[..],
@@ -526,9 +527,9 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     // Build edge-scoped paths imported at n_dep_entry via requester n_mid.
     q_head = 0u64;
     q_tail = 0u64;
-    _ = |cp|::path_table_insert_if_vacant_slice(@mutable path_entries[..], @mutable path_count, n_dep_entry, |cp|::VIA_IMPORT_REQUESTER, n_mid);
-    _ = |cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_dep_entry);
-    let dep_reached: u64 = |cp|::complete_paths_slice(
+    _ = |call_paths|::path_table_insert_if_vacant_slice(@mutable path_entries[..], @mutable path_count, n_dep_entry, |call_paths|::VIA_IMPORT_REQUESTER, n_mid);
+    _ = |call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_dep_entry);
+    let dep_reached: u64 = |call_paths|::complete_paths_slice(
         @edges[..],
         3u64,
         @mutable path_entries[..],
@@ -541,12 +542,12 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     require_true(dep_reached == 2u64 && path_count == 2u64);
 
     // Reconstruct full call path from n_leaf bridging across Via::Import(Some(n_mid)) into roots.
-    let plen: u64 = |cp|::call_path_slice(@path_entries[..], 2u64, @root_entries[..], 4u64, n_leaf, @mutable path_out[..]);
+    let plen: u64 = |call_paths|::call_path_slice(@path_entries[..], 2u64, @root_entries[..], 4u64, n_leaf, @mutable path_out[..]);
     require_true(plen == 4u64);
-    require_true(|cp|::callable_eq(path_out[0u64], n_entry));
-    require_true(|cp|::callable_eq(path_out[1u64], n_mid));
-    require_true(|cp|::callable_eq(path_out[2u64], n_dep_entry));
-    require_true(|cp|::callable_eq(path_out[3u64], n_leaf));
+    require_true(|call_paths|::callable_eq(path_out[0u64], n_entry));
+    require_true(|call_paths|::callable_eq(path_out[1u64], n_mid));
+    require_true(|call_paths|::callable_eq(path_out[2u64], n_dep_entry));
+    require_true(|call_paths|::callable_eq(path_out[3u64], n_leaf));
 }
 
 public machine test_logical_reach_closure_and_interpreter_admission(
@@ -556,74 +557,82 @@ public machine test_logical_reach_closure_and_interpreter_admission(
     crashes? Trap
 {
     // 1. Sort & dedup bindings, detect competing bodies vs convergence vs monotonicity violation.
-    mutable b1: [|lr|::BindingPair; 3] = [
-        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
-        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
-        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 }
+    mutable b1: [|logical_reach|::BindingPair; 3] = [
+        |logical_reach|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |logical_reach|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |logical_reach|::BindingPair { boundary: 2u32, machine_id: 20u32 }
     ];
-    let n1: u64 = |lr|::sort_and_dedup_bindings(@mutable b1[..], 3u64);
-    require_true(n1 == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
+    let sort_and_dedup_bindings_result: u64 = |logical_reach|::sort_and_dedup_bindings(@mutable b1[..], 3u64);
+    require_true(sort_and_dedup_bindings_result == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
     // Already strictly-ascending fast path preserves exact order without rewriting.
-    let n1_sorted: u64 = |lr|::sort_and_dedup_bindings(@mutable b1[..], 2u64);
+    let n1_sorted: u64 = |logical_reach|::sort_and_dedup_bindings(@mutable b1[..], 2u64);
     require_true(n1_sorted == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
 
-    let prev: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 10u32 }];
-    require_true(|lr|::advance_binding_closure_step(@prev[..], @prev[..]) == |lr|::CLOSURE_CONVERGED);
-    require_true(|lr|::advance_binding_closure_step(@prev[..], @b1[0u64..2u64]) == |lr|::CLOSURE_CONTINUE);
+    let previous: [|logical_reach|::BindingPair; 1] = [|logical_reach|::BindingPair { boundary: 1u32, machine_id: 10u32 }];
+    require_true(|logical_reach|::advance_binding_closure_step(@previous[..], @previous[..]) == |logical_reach|::CLOSURE_CONVERGED);
+    require_true(|logical_reach|::advance_binding_closure_step(@previous[..], @b1[0u64..2u64]) == |logical_reach|::CLOSURE_CONTINUE);
     // Multi-element sorted subset merge check (interleaved retention, endpoint out-of-range, & shrunk-set rejection).
-    let widened: [|lr|::BindingPair; 3] = [
-        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
-        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
-        |lr|::BindingPair { boundary: 4u32, machine_id: 40u32 }
+    let widened: [|logical_reach|::BindingPair; 3] = [
+        |logical_reach|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |logical_reach|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |logical_reach|::BindingPair { boundary: 4u32, machine_id: 40u32 }
     ];
-    let high_only: [|lr|::BindingPair; 2] = [
-        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
-        |lr|::BindingPair { boundary: 4u32, machine_id: 40u32 }
+    let high_only: [|logical_reach|::BindingPair; 2] = [
+        |logical_reach|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |logical_reach|::BindingPair { boundary: 4u32, machine_id: 40u32 }
     ];
-    require_true(|lr|::advance_binding_closure_step(@b1[0u64..2u64], @widened[..]) == |lr|::CLOSURE_CONTINUE);
-    require_true(|lr|::advance_binding_closure_step(@widened[..], @b1[0u64..2u64]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
-    require_true(|lr|::advance_binding_closure_step(@prev[..], @high_only[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
+    require_true(|logical_reach|::advance_binding_closure_step(@b1[0u64..2u64], @widened[..]) == |logical_reach|::CLOSURE_CONTINUE);
+    require_true(|logical_reach|::advance_binding_closure_step(@widened[..], @b1[0u64..2u64]) == |logical_reach|::CLOSURE_ERR_CHANGED_BODY);
+    require_true(|logical_reach|::advance_binding_closure_step(@previous[..], @high_only[..]) == |logical_reach|::CLOSURE_ERR_CHANGED_BODY);
 
-    let changed: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 99u32 }];
-    require_true(|lr|::advance_binding_closure_step(@prev[..], @changed[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
+    let changed: [|logical_reach|::BindingPair; 1] = [|logical_reach|::BindingPair { boundary: 1u32, machine_id: 99u32 }];
+    require_true(|logical_reach|::advance_binding_closure_step(@previous[..], @changed[..]) == |logical_reach|::CLOSURE_ERR_CHANGED_BODY);
 
-    let competing: [|lr|::BindingPair; 2] = [
-        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
-        |lr|::BindingPair { boundary: 1u32, machine_id: 11u32 }
+    let competing: [|logical_reach|::BindingPair; 2] = [
+        |logical_reach|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |logical_reach|::BindingPair { boundary: 1u32, machine_id: 11u32 }
     ];
-    require_true(|lr|::advance_binding_closure_step(@prev[..], @competing[..]) == |lr|::CLOSURE_ERR_COMPETING_BODIES);
+    require_true(|logical_reach|::advance_binding_closure_step(@previous[..], @competing[..]) == |logical_reach|::CLOSURE_ERR_COMPETING_BODIES);
 
     // 2. Callback-free selected provider roots ordered before callback-taking roots.
-    let all_impls: [|lr|::CallableBoundaryImpl; 3] = [
-        |lr|::CallableBoundaryImpl { boundary: 1u32, machine_id: 10u32, has_callable_formal: true },
-        |lr|::CallableBoundaryImpl {
+    let all_impls: [|logical_reach|::CallableBoundaryImpl; 3] = [
+        |logical_reach|::CallableBoundaryImpl { boundary: 1u32, machine_id: 10u32, has_callable_formal: true },
+        |logical_reach|::CallableBoundaryImpl {
             boundary: 2u32,
             machine_id: 20u32,
             has_callable_formal: false
         },
-        |lr|::CallableBoundaryImpl {
+        |logical_reach|::CallableBoundaryImpl {
             boundary: 3u32,
             machine_id: 30u32,
             has_callable_formal: false
         }
     ];
     let sel_reqs: [u32; 2] = [1u32, 3u32];
-    mutable ordered: [|lr|::CallableBoundaryImpl; 3];
-    let ord_res: |lr|::SelectedRootOrderResult = |lr|::order_selected_provider_roots(@all_impls[..], @sel_reqs[..], @mutable ordered[..]);
-    require_true(ord_res.ok && ord_res.count == 2u64);
+    mutable ordered: [|logical_reach|::CallableBoundaryImpl; 3];
+    let root_order_result: |logical_reach|::SelectedRootOrderResult = |logical_reach|::order_selected_provider_roots(
+        @all_impls[..],
+        @sel_reqs[..],
+        @mutable ordered[..]
+    );
+    require_true(root_order_result.ok && root_order_result.count == 2u64);
     require_true(ordered[0u64].boundary == 3u32 && !ordered[0u64].has_callable_formal);
     require_true(ordered[1u64].boundary == 1u32 && ordered[1u64].has_callable_formal);
     // Dense 1-based requirement lookup path.
     let dense_reqs: [u32; 2] = [1u32, 2u32];
-    let ord_dense: |lr|::SelectedRootOrderResult = |lr|::order_selected_provider_roots(@all_impls[..], @dense_reqs[..], @mutable ordered[..]);
-    require_true(ord_dense.ok && ord_dense.count == 2u64 && ordered[0u64].boundary == 2u32 && ordered[1u64].boundary == 1u32);
+    let dense_root_order_result: |logical_reach|::SelectedRootOrderResult = |logical_reach|::order_selected_provider_roots(
+        @all_impls[..],
+        @dense_reqs[..],
+        @mutable ordered[..]
+    );
+    require_true(dense_root_order_result.ok && dense_root_order_result.count == 2u64 && ordered[0u64].boundary == 2u32 && ordered[1u64].boundary == 1u32);
 
     // 3. Interpreter provider admission gates.
-    require_true(|lr|::check_interpreted_provider_admission(false, false, |lr|::COMP_MODE_INDEPENDENT, |lr|::REALIZE_EXTERNAL) == |lr|::INTERP_OK);
-    require_true(|lr|::check_interpreted_provider_admission(true, false, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_CHECKED) == |lr|::INTERP_ERR_REQUIRES_MACHINE_ENTRY);
-    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_INDEPENDENT, |lr|::REALIZE_CHECKED) == |lr|::INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT);
-    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_EXTERNAL) == |lr|::INTERP_ERR_NO_EXTERNAL_BACKING);
-    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_CHECKED) == |lr|::INTERP_OK);
+    require_true(|logical_reach|::check_interpreted_provider_admission(false, false, |logical_reach|::COMP_MODE_INDEPENDENT, |logical_reach|::REALIZE_EXTERNAL) == |logical_reach|::INTERP_OK);
+    require_true(|logical_reach|::check_interpreted_provider_admission(true, false, |logical_reach|::COMP_MODE_CHECKED, |logical_reach|::REALIZE_CHECKED) == |logical_reach|::INTERP_ERR_REQUIRES_MACHINE_ENTRY);
+    require_true(|logical_reach|::check_interpreted_provider_admission(true, true, |logical_reach|::COMP_MODE_INDEPENDENT, |logical_reach|::REALIZE_CHECKED) == |logical_reach|::INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT);
+    require_true(|logical_reach|::check_interpreted_provider_admission(true, true, |logical_reach|::COMP_MODE_CHECKED, |logical_reach|::REALIZE_EXTERNAL) == |logical_reach|::INTERP_ERR_NO_EXTERNAL_BACKING);
+    require_true(|logical_reach|::check_interpreted_provider_admission(true, true, |logical_reach|::COMP_MODE_CHECKED, |logical_reach|::REALIZE_CHECKED) == |logical_reach|::INTERP_OK);
 }
 
 public machine test_dependency_reach_toolchain_boundary_and_gates(
@@ -633,13 +642,13 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
     crashes? Trap
 {
     // 1. Mirrors `toolchain_boundary_provider_is_attributed_only_to_calling_package_edge`.
-    let root_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
-    let child_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
-    let proc_exit: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
-    let dep_leaf: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
+    let root_m: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 1u32 };
+    let child_m: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 2u32 };
+    let proc_exit: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 1u32 };
+    let dep_leaf: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 3u32 };
 
-    let owners: [|dr|::CallablePackageOwner; 4] = [
-        |dr|::CallablePackageOwner {
+    let owners: [|dependency_reach|::CallablePackageOwner; 4] = [
+        |dependency_reach|::CallablePackageOwner {
             node: root_m,
             has_package: true,
             package_id: 1u64,
@@ -647,7 +656,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
             body_services_mask: 0u64,
             intrinsic_unsafe_mask: 0u64
         },
-        |dr|::CallablePackageOwner {
+        |dependency_reach|::CallablePackageOwner {
             node: child_m,
             has_package: true,
             package_id: 2u64,
@@ -655,7 +664,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
             body_services_mask: 0u64,
             intrinsic_unsafe_mask: 0u64
         },
-        |dr|::CallablePackageOwner {
+        |dependency_reach|::CallablePackageOwner {
             node: proc_exit,
             has_package: false,
             package_id: 0u64,
@@ -663,7 +672,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
             body_services_mask: 0u64,
             intrinsic_unsafe_mask: 0u64
         },
-        |dr|::CallablePackageOwner {
+        |dependency_reach|::CallablePackageOwner {
             node: dep_leaf,
             has_package: true,
             package_id: 3u64,
@@ -673,31 +682,31 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         }
     ];
 
-    mutable edges: [|cp|::CallEdge; 4];
-    edges[0u64] = |cp|::CallEdge { caller: root_m, callee: proc_exit };
-    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 1u64));
-    require_true(!|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 2u64));
+    mutable edges: [|call_paths|::CallEdge; 4];
+    edges[0u64] = |call_paths|::CallEdge { caller: root_m, callee: proc_exit };
+    require_true(|dependency_reach|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 1u64));
+    require_true(!|dependency_reach|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 2u64));
 
     // Negative twin: once child also invokes proc_exit, child's edge must check it.
-    edges[1u64] = |cp|::CallEdge { caller: child_m, callee: proc_exit };
-    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 2u64, @owners[..], proc_exit, true, 2u64));
+    edges[1u64] = |call_paths|::CallEdge { caller: child_m, callee: proc_exit };
+    require_true(|dependency_reach|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 2u64, @owners[..], proc_exit, true, 2u64));
 
     // 2. Sorted generated accessor boundary lookup.
     let accessors: [u32; 3] = [4u32, 9u32, 17u32];
-    require_true(|dr|::is_generated_accessor_boundary_sorted(@accessors[..], 9u32));
-    require_true(!|dr|::is_generated_accessor_boundary_sorted(@accessors[..], 10u32));
+    require_true(|dependency_reach|::is_generated_accessor_boundary_sorted(@accessors[..], 9u32));
+    require_true(!|dependency_reach|::is_generated_accessor_boundary_sorted(@accessors[..], 10u32));
 
     // 3. Edge crossing gate: root(pkg 1) -> dep_leaf(pkg 3) with service bit 1 + intrinsic unsafe bit 2.
-    edges[0u64] = |cp|::CallEdge { caller: root_m, callee: dep_leaf };
-    mutable path_entries: [|cp|::PathEntry; 8];
+    edges[0u64] = |call_paths|::CallEdge { caller: root_m, callee: dep_leaf };
+    mutable path_entries: [|call_paths|::PathEntry; 8];
     mutable path_count: u64 = 0u64;
-    mutable queue_items: [|cp|::CallableId; 8];
+    mutable queue_items: [|call_paths|::CallableId; 8];
     mutable queue_head: u64 = 0u64;
     mutable queue_tail: u64 = 0u64;
-    mutable reached: [|cp|::CallableId; 8];
+    mutable reached: [|call_paths|::CallableId; 8];
 
     // Unsafe bit 2 not enabled in product and withheld by edge -> DEP_ERR_UNSAFE_EDGE at dep_leaf.
-    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_unsafe_edge: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         1u64,
         @owners[..],
@@ -716,10 +725,11 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, dep_leaf) && r_unsafe_edge.offending_service_bit == 2u64);
+    require_true(r_unsafe_edge.status == |dependency_reach|::DEP_ERR_UNSAFE_EDGE && |call_paths|::callable_eq(r_unsafe_edge.offending_node, dep_leaf)
+        && r_unsafe_edge.offending_service_bit == 2u64);
 
     // Edge allows bit 1 + bit 2, but product did not enable unsafe bit 2 -> DEP_ERR_UNSAFE_PRODUCT.
-    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_unsafe_prod: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         1u64,
         @owners[..],
@@ -738,10 +748,10 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && r_unsafe_prod.offending_service_bit == 2u64);
+    require_true(r_unsafe_prod.status == |dependency_reach|::DEP_ERR_UNSAFE_PRODUCT && r_unsafe_prod.offending_service_bit == 2u64);
 
     // Product enables unsafe bit 2, edge allows bit 2 but withholds ordinary service bit 1 -> DEP_ERR_REACH_CEILING.
-    let r_ceil: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_ceil: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         1u64,
         @owners[..],
@@ -760,10 +770,10 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_ceil.status == |dr|::DEP_ERR_REACH_CEILING && r_ceil.offending_service_bit == 1u64);
+    require_true(r_ceil.status == |dependency_reach|::DEP_ERR_REACH_CEILING && r_ceil.offending_service_bit == 1u64);
 
     // Both edge (bits 1+2 = 6) and product (unsafe bit 2 = 4) admit -> DEP_OK.
-    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_ok: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         1u64,
         @owners[..],
@@ -782,7 +792,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_ok.status == |dr|::DEP_OK);
+    require_true(r_ok.status == |dependency_reach|::DEP_OK);
 }
 
 machine setup_domain_fixture(
@@ -810,9 +820,9 @@ machine setup_domain_fixture(
     let route_ident: u32 = |prov|::intern_identity(@mutable view.identities, @ROUTE_ISSUE_TEXT[..]);
 
     mutable req_parents: [u32; 4];
-    mutable routes_arr: [|mem|::EstablishmentRouteEntry; 4];
-    routes_arr[0u64] = |mem|::EstablishmentRouteEntry {
-        kind: |mem|::ROUTE_EXACT_MACHINE,
+    mutable routes_arr: [|memberships|::EstablishmentRouteEntry; 4];
+    routes_arr[0u64] = |memberships|::EstablishmentRouteEntry {
+        kind: |memberships|::ROUTE_EXACT_MACHINE,
         declaration_identity: owner_ident,
         route_identity: route_ident,
         declaration_is_invocation_local: false,
@@ -822,7 +832,7 @@ machine setup_domain_fixture(
     let parent_sem: u32 = domain_id + 100u32;
     req_parents[0u64] = parent_sem;
 
-    view.domains[0u64] = |mem|::StructuralDomainEntry {
+    view.domains[0u64] = |memberships|::StructuralDomainEntry {
         id: domain_id,
         semantic_domain: domain_id,
         identity: ctrl_ident,
@@ -852,7 +862,7 @@ machine setup_domain_fixture(
     match with_parent {
         true -> {
             mutable no_parents: [u32; 4];
-            view.domains[1u64] = |mem|::StructuralDomainEntry {
+            view.domains[1u64] = |memberships|::StructuralDomainEntry {
                 id: parent_sem,
                 semantic_domain: parent_sem,
                 identity: base_ident,
@@ -885,28 +895,28 @@ machine setup_domain_fixture(
 
 machine test_admit_memberships(
     source: @TestDomainModuleView,
-    src_type: u32,
-    src_req: @[u32],
+    source_type: u32,
+    source_requirements: @[u32],
     destination: @TestDomainModuleView,
-    dst_type: u32,
-    dst_req: @[u32],
+    destination_type: u32,
+    destination_requirements: @[u32],
     input_index: u32,
-    out: @mutable [|comp|::MembershipMapEntry],
+    output: @mutable [|comp|::MembershipMapEntry],
     sc: @mutable TestMembershipScratch
-) -> |mem|::AdmitMembershipsResult {
-    |mem|::admit_memberships_slice(
+) -> |memberships|::AdmitMembershipsResult {
+    |memberships|::admit_memberships_slice(
         @source.identities,
         @source.domains[..],
         source.domain_count,
-        src_type,
-        src_req,
+        source_type,
+        source_requirements,
         @destination.identities,
         @destination.domains[..],
         destination.domain_count,
-        dst_type,
-        dst_req,
+        destination_type,
+        destination_requirements,
         input_index,
-        out,
+        output,
         0u64,
         @mutable sc.mapped[..],
         @mutable sc.visited[..],
@@ -919,266 +929,267 @@ machine test_admit_memberships(
 }
 
 public machine test_component_memberships_admission_and_denial_distinction(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
     // 1. Distinguish empty issuer denial (`has_establishment_routes = true`, `route_count = 0`)
     // from unrestricted issuance (`has_establishment_routes = false`) across different local IDs.
-    setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, false, false);
-    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, false, false);
-    require_true(bufs.recv_dom.domains[0u64].identity != bufs.prov_dom.domains[0u64].identity);
+    setup_domain_fixture(@mutable buffers.recv_dom, 1u32, 1u32, false, false, false);
+    setup_domain_fixture(@mutable buffers.prov_dom, 7u32, 9u32, true, false, false);
+    require_true(buffers.recv_dom.domains[0u64].identity != buffers.prov_dom.domains[0u64].identity);
 
-    let recv_req: [u32; 1] = [1u32];
-    let prov_req: [u32; 1] = [7u32];
-    let ok_unrestricted: |mem|::AdmitMembershipsResult = test_admit_memberships(
-        @bufs.recv_dom,
+    let receiver_requirements: [u32; 1] = [1u32];
+    let provider_requirements: [u32; 1] = [7u32];
+    let ok_unrestricted: |memberships|::AdmitMembershipsResult = test_admit_memberships(
+        @buffers.recv_dom,
         1u32,
-        @recv_req[..],
-        @bufs.prov_dom,
+        @receiver_requirements[..],
+        @buffers.prov_dom,
         9u32,
-        @prov_req[..],
+        @provider_requirements[..],
         0u32,
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch
     );
-    require_true(ok_unrestricted.status == |mem|::MEM_OK && ok_unrestricted.binding_count == 1u64 && bufs.mem_out[0u64].source_domain == 1u32
-        && bufs.mem_out[0u64].target_domain == 7u32);
+    require_true(ok_unrestricted.status == |memberships|::MEM_OK && ok_unrestricted.binding_count == 1u64 && buffers.mem_out[0u64].source_domain == 1u32
+        && buffers.mem_out[0u64].target_domain == 7u32);
 
     // Empty denial vs empty denial also succeeds.
-    setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, true, false);
-    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, true, false);
-    let ok_denied: |mem|::AdmitMembershipsResult = test_admit_memberships(
-        @bufs.recv_dom,
+    setup_domain_fixture(@mutable buffers.recv_dom, 1u32, 1u32, false, true, false);
+    setup_domain_fixture(@mutable buffers.prov_dom, 7u32, 9u32, true, true, false);
+    let ok_denied: |memberships|::AdmitMembershipsResult = test_admit_memberships(
+        @buffers.recv_dom,
         1u32,
-        @recv_req[..],
-        @bufs.prov_dom,
+        @receiver_requirements[..],
+        @buffers.prov_dom,
         9u32,
-        @prov_req[..],
+        @provider_requirements[..],
         0u32,
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch
     );
-    require_true(ok_denied.status == |mem|::MEM_OK && ok_denied.binding_count == 1u64);
+    require_true(ok_denied.status == |memberships|::MEM_OK && ok_denied.binding_count == 1u64);
 
     // Negative twin: empty denial cannot substitute for unrestricted issuance.
-    setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, false, false);
-    let mismatch_denial: |mem|::AdmitMembershipsResult = test_admit_memberships(
-        @bufs.recv_dom,
+    setup_domain_fixture(@mutable buffers.prov_dom, 7u32, 9u32, true, false, false);
+    let mismatch_denial: |memberships|::AdmitMembershipsResult = test_admit_memberships(
+        @buffers.recv_dom,
         1u32,
-        @recv_req[..],
-        @bufs.prov_dom,
+        @receiver_requirements[..],
+        @buffers.prov_dom,
         9u32,
-        @prov_req[..],
+        @provider_requirements[..],
         0u32,
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch
     );
-    require_true(mismatch_denial.status == |mem|::MEM_ERR_THEORIES_DIFFER);
+    require_true(mismatch_denial.status == |memberships|::MEM_ERR_THEORIES_DIFFER);
 
     // 2. Transitive required-parent bijection + canonical establishment routes across different IDs.
-    setup_domain_fixture(@mutable bufs.recv_dom, 2u32, 3u32, false, true, true);
-    setup_domain_fixture(@mutable bufs.prov_dom, 8u32, 11u32, true, true, true);
+    setup_domain_fixture(@mutable buffers.recv_dom, 2u32, 3u32, false, true, true);
+    setup_domain_fixture(@mutable buffers.prov_dom, 8u32, 11u32, true, true, true);
     let r_quals: [u32; 1] = [2u32];
     let p_quals: [u32; 1] = [8u32];
-    let r_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 1u64 }];
-    let p_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 11u32, qualification_start: 0u64, qualification_len: 1u64 }];
-    let ok_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
+    let r_params: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 1u64 }];
+    let p_params: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 11u32, qualification_start: 0u64, qualification_len: 1u64 }];
+    let ok_in: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
         @r_params[..],
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
         @p_params[..],
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(ok_in.status == |mem|::MEM_OK && ok_in.binding_count == 2u64);
+    require_true(ok_in.status == |memberships|::MEM_OK && ok_in.binding_count == 2u64);
 
     // Negative twin: invocation-local establishment route on parent rejects the parent theory.
-    bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = true;
-    let bad_route: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
+    buffers.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = true;
+    let bad_route: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
         @r_params[..],
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
         @p_params[..],
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(bad_route.status == |mem|::MEM_ERR_THEORIES_DIFFER);
-    bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = false;
+    require_true(bad_route.status == |memberships|::MEM_ERR_THEORIES_DIFFER);
+    buffers.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = false;
 
     // 3. Result memberships: projected rejection, scalar mismatch, and structural provider->receiver mapping.
-    let proj_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
-        kind: |mem|::RESULT_STRUCTURAL,
+    let projection_result: |memberships|::BoundaryResultSlice = |memberships|::BoundaryResultSlice {
+        kind: |memberships|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: true,
         qualification_start: 0u64,
         qualification_len: 1u64
     };
-    let clean_prov_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
-        kind: |mem|::RESULT_STRUCTURAL,
+    let clean_provider_result: |memberships|::BoundaryResultSlice = |memberships|::BoundaryResultSlice {
+        kind: |memberships|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 11u32,
         has_projected_qualifications: false,
         qualification_start: 0u64,
         qualification_len: 1u64
     };
-    let clean_recv_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
-        kind: |mem|::RESULT_STRUCTURAL,
+    let clean_receiver_result: |memberships|::BoundaryResultSlice = |memberships|::BoundaryResultSlice {
+        kind: |memberships|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: false,
         qualification_start: 0u64,
         qualification_len: 1u64
     };
-    let r_proj: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
-        proj_res,
+    let r_proj: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
+        projection_result,
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
-        clean_prov_res,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
+        clean_provider_result,
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(r_proj.status == |mem|::MEM_ERR_PROJECTED_RESULT_TRANSFER);
+    require_true(r_proj.status == |memberships|::MEM_ERR_PROJECTED_RESULT_TRANSFER);
 
-    let r_struct_ok: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
-        clean_recv_res,
+    let r_struct_ok: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
+        clean_receiver_result,
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
-        clean_prov_res,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
+        clean_provider_result,
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(r_struct_ok.status == |mem|::MEM_OK && r_struct_ok.binding_count == 2u64 && bufs.mem_out[0u64].source_domain == 8u32 && bufs.mem_out[0u64].target_domain == 2u32);
+    require_true(r_struct_ok.status == |memberships|::MEM_OK && r_struct_ok.binding_count == 2u64 && buffers.mem_out[0u64].source_domain == 8u32
+        && buffers.mem_out[0u64].target_domain == 2u32);
 
     // 4. Out-of-bounds qualification spans and domain_count fail closed with MEM_ERR_CAPACITY_EXCEEDED.
-    let bad_r_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 2u64 }];
-    let r_over_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
-        @bad_r_params[..],
+    let bad_r_parameters: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 2u64 }];
+    let r_over_in: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
+        @bad_r_parameters[..],
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
         @p_params[..],
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(r_over_in.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
-    let bad_recv_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
-        kind: |mem|::RESULT_STRUCTURAL,
+    require_true(r_over_in.status == |memberships|::MEM_ERR_CAPACITY_EXCEEDED);
+    let bad_receiver_result: |memberships|::BoundaryResultSlice = |memberships|::BoundaryResultSlice {
+        kind: |memberships|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: false,
         qualification_start: 0u64,
         qualification_len: 2u64
     };
-    let r_over_res: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
-        @bufs.recv_dom.identities,
-        @bufs.recv_dom.domains[..],
-        bufs.recv_dom.domain_count,
-        bad_recv_res,
+    let r_over_result: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
+        @buffers.recv_dom.identities,
+        @buffers.recv_dom.domains[..],
+        buffers.recv_dom.domain_count,
+        bad_receiver_result,
         @r_quals[..],
-        @bufs.prov_dom.identities,
-        @bufs.prov_dom.domains[..],
-        bufs.prov_dom.domain_count,
-        clean_prov_res,
+        @buffers.prov_dom.identities,
+        @buffers.prov_dom.domains[..],
+        buffers.prov_dom.domain_count,
+        clean_provider_result,
         @p_quals[..],
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch.mapped[..],
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
-        @mutable bufs.mem_scratch.pending[..],
-        @mutable bufs.mem_scratch.paired[..],
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch.mapped[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.pending[..],
+        @mutable buffers.mem_scratch.paired[..],
         128u64
     );
-    require_true(r_over_res.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
-    let saved_dom_count: u64 = bufs.recv_dom.domain_count;
-    bufs.recv_dom.domain_count = 17u64;
-    let r_over_dom: |mem|::AdmitMembershipsResult = test_admit_memberships(
-        @bufs.recv_dom,
+    require_true(r_over_result.status == |memberships|::MEM_ERR_CAPACITY_EXCEEDED);
+    let saved_dom_count: u64 = buffers.recv_dom.domain_count;
+    buffers.recv_dom.domain_count = 17u64;
+    let r_over_dom: |memberships|::AdmitMembershipsResult = test_admit_memberships(
+        @buffers.recv_dom,
         3u32,
-        @recv_req[..],
-        @bufs.prov_dom,
+        @receiver_requirements[..],
+        @buffers.prov_dom,
         11u32,
-        @prov_req[..],
+        @provider_requirements[..],
         0u32,
-        @mutable bufs.mem_out[..],
-        @mutable bufs.mem_scratch
+        @mutable buffers.mem_out[..],
+        @mutable buffers.mem_scratch
     );
-    require_true(r_over_dom.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
-    bufs.recv_dom.domain_count = saved_dom_count;
+    require_true(r_over_dom.status == |memberships|::MEM_ERR_CAPACITY_EXCEEDED);
+    buffers.recv_dom.domain_count = saved_dom_count;
 
     // 5. Cyclic required-membership closure is rejected.
-    require_true(bufs.recv_dom.domain_count == 2u64);
-    bufs.recv_dom.domains[1u64].required_count = 1u64;
-    bufs.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
-    require_true(!|mem|::has_valid_required_closure_slice(
-        @bufs.recv_dom.domains[..],
+    require_true(buffers.recv_dom.domain_count == 2u64);
+    buffers.recv_dom.domains[1u64].required_count = 1u64;
+    buffers.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
+    require_true(!|memberships|::has_valid_required_closure_slice(
+        @buffers.recv_dom.domains[..],
         2u64,
         0u64,
-        @mutable bufs.mem_scratch.visited[..],
-        @mutable bufs.mem_scratch.stack_idx[..],
-        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable buffers.mem_scratch.visited[..],
+        @mutable buffers.mem_scratch.stack_idx[..],
+        @mutable buffers.mem_scratch.stack_child[..],
         128u64
     ));
 }
@@ -1189,36 +1200,44 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    let m1: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
-    let m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
-    let b1: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
-    let m3: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
+    let callable_id: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 1u32 };
+    let callable_id_2: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 2u32 };
+    let callable_id_3: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 1u32 };
+    let callable_id_4: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 3u32 };
 
     // Graph: m1 -> m2, m2 -> m1 (cycle), b1 -> m3, m3 -> b1 (cycle).
-    let edges: [|cp|::CallEdge; 4] = [
-        |cp|::CallEdge { caller: m1, callee: m2 },
-        |cp|::CallEdge { caller: m2, callee: m1 },
-        |cp|::CallEdge { caller: b1, callee: m3 },
-        |cp|::CallEdge { caller: m3, callee: b1 }
+    let edges: [|call_paths|::CallEdge; 4] = [
+        |call_paths|::CallEdge { caller: callable_id, callee: callable_id_2 },
+        |call_paths|::CallEdge { caller: callable_id_2, callee: callable_id },
+        |call_paths|::CallEdge { caller: callable_id_3, callee: callable_id_4 },
+        |call_paths|::CallEdge { caller: callable_id_4, callee: callable_id_3 }
     ];
 
     mutable root_via: [u8; 16];
-    mutable root_pred: [|cp|::CallableId; 16];
+    mutable root_pred: [|call_paths|::CallableId; 16];
     mutable root_pop: u64 = 0u64;
     mutable dep_via: [u8; 16];
-    mutable dep_pred: [|cp|::CallableId; 16];
+    mutable dep_pred: [|call_paths|::CallableId; 16];
     mutable dep_pop: u64 = 0u64;
-    mutable q_items: [|cp|::CallableId; 8];
+    mutable q_items: [|call_paths|::CallableId; 8];
     mutable q_head: u64 = 0u64;
     mutable q_tail: u64 = 0u64;
-    mutable reached: [|cp|::CallableId; 8];
-    mutable path_out: [|cp|::CallableId; 8];
+    mutable reached: [|call_paths|::CallableId; 8];
+    mutable path_out: [|call_paths|::CallableId; 8];
 
     // Root table BFS from m1 -> reaches [m1, m2].
-    |cp|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
-    require_true(|cp|::dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 8u64, m1, |cp|::VIA_IMPORT_ROOT, m1));
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m1));
-    let root_reached: u64 = |cp|::dense_complete_paths_slice(
+    |call_paths|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
+    require_true(|call_paths|::dense_path_upsert_slice(
+        @mutable root_via[..],
+        @mutable root_pred[..],
+        @mutable root_pop,
+        8u64,
+        callable_id,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id));
+    let root_reached: u64 = |call_paths|::dense_complete_paths_slice(
         @edges[..],
         4u64,
         @mutable root_via[..],
@@ -1233,21 +1252,29 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     require_true(root_reached == 2u64 && root_pop == 2u64);
 
     // Dependency gate BFS starting at imported boundary b1 requested by m2 -> reaches [b1, m3].
-    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|cp|::dense_path_insert_if_vacant_slice(
+    |call_paths|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|call_paths|::dense_path_insert_if_vacant_slice(
         @mutable dep_via[..],
         @mutable dep_pred[..],
         @mutable dep_pop,
         8u64,
-        b1,
-        |cp|::VIA_IMPORT_REQUESTER,
-        m2
+        callable_id_3,
+        |call_paths|::VIA_IMPORT_REQUESTER,
+        callable_id_2
     ));
-    require_true(!|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 8u64, b1, |cp|::VIA_IMPORT_ROOT, m1));
+    require_true(!|call_paths|::dense_path_insert_if_vacant_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        8u64,
+        callable_id_3,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, b1));
-    let dep_reached: u64 = |cp|::dense_complete_paths_slice(
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id_3));
+    let dep_reached: u64 = |call_paths|::dense_complete_paths_slice(
         @edges[..],
         4u64,
         @mutable dep_via[..],
@@ -1262,19 +1289,45 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     require_true(dep_reached == 2u64 && dep_pop == 2u64);
 
     // Cross-table path reconstruction: m1 -> m2 -> b1 -> m3.
-    let plen: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 8u64, m3, @mutable path_out[..]);
+    let plen: u64 = |call_paths|::dense_call_path_slice(
+        @dep_via[..],
+        @dep_pred[..],
+        @root_via[..],
+        @root_pred[..],
+        root_pop,
+        8u64,
+        callable_id_4,
+        @mutable path_out[..]
+    );
     require_true(plen == 4u64);
-    require_true(|cp|::callable_eq(path_out[0u64], m1));
-    require_true(|cp|::callable_eq(path_out[1u64], m2));
-    require_true(|cp|::callable_eq(path_out[2u64], b1));
-    require_true(|cp|::callable_eq(path_out[3u64], m3));
+    require_true(|call_paths|::callable_eq(path_out[0u64], callable_id));
+    require_true(|call_paths|::callable_eq(path_out[1u64], callable_id_2));
+    require_true(|call_paths|::callable_eq(path_out[2u64], callable_id_3));
+    require_true(|call_paths|::callable_eq(path_out[3u64], callable_id_4));
 
     // Reuse dense_paths cleanly after re-init.
-    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    |call_paths|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
     require_true(dep_pop == 0u64);
-    require_true(|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 8u64, b1, |cp|::VIA_IMPORT_ROOT, b1));
-    let plen2: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 8u64, b1, @mutable path_out[..]);
-    require_true(plen2 == 1u64 && |cp|::callable_eq(path_out[0u64], b1));
+    require_true(|call_paths|::dense_path_insert_if_vacant_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        8u64,
+        callable_id_3,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id_3
+    ));
+    let plen2: u64 = |call_paths|::dense_call_path_slice(
+        @dep_via[..],
+        @dep_pred[..],
+        @root_via[..],
+        @root_pred[..],
+        root_pop,
+        8u64,
+        callable_id_3,
+        @mutable path_out[..]
+    );
+    require_true(plen2 == 1u64 && |call_paths|::callable_eq(path_out[0u64], callable_id_3));
 }
 
 public machine test_dependency_reach_lookup_and_accessor_fast_paths(
@@ -1285,106 +1338,111 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
 {
     // 1. normalize_accessor_boundaries handles both unsorted duplicates and already-sorted input.
     mutable accumulator: [u32; 5] = [9u32, 3u32, 9u32, 1u32, 3u32];
-    let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable accumulator[..], 5u64);
-    require_true(n1 == 3u64 && accumulator[0u64] == 1u32 && accumulator[1u64] == 3u32 && accumulator[2u64] == 9u32);
-    let n2: u64 = |dr|::normalize_accessor_boundaries(@mutable accumulator[..], n1);
-    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 1u32) && |dr|::is_generated_accessor_boundary_sorted(
-        @accumulator[0u64..n2],
-        3u32
-    ) && |dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 9u32) && !|dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 0u32)
-        && !|dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 5u32) && !|dr|::is_generated_accessor_boundary_sorted(
-        @accumulator[0u64..n2],
-        12u32
-    ));
+    let normalize_accessor_boundaries_result: u64 = |dependency_reach|::normalize_accessor_boundaries(@mutable accumulator[..], 5u64);
+    require_true(normalize_accessor_boundaries_result == 3u64 && accumulator[0u64] == 1u32 && accumulator[1u64] == 3u32 && accumulator[2u64] == 9u32);
+    let normalize_accessor_boundaries_result_2: u64 = |dependency_reach|::normalize_accessor_boundaries(
+        @mutable accumulator[..],
+        normalize_accessor_boundaries_result
+    );
+    require_true(normalize_accessor_boundaries_result_2 == 3u64 && |dependency_reach|::is_generated_accessor_boundary_sorted(
+        @accumulator[0u64..normalize_accessor_boundaries_result_2],
+        1u32
+    ) && |dependency_reach|::is_generated_accessor_boundary_sorted(@accumulator[0u64..normalize_accessor_boundaries_result_2], 3u32) && |dependency_reach|::is_generated_accessor_boundary_sorted(
+        @accumulator[0u64..normalize_accessor_boundaries_result_2],
+        9u32
+    ) && !|dependency_reach|::is_generated_accessor_boundary_sorted(@accumulator[0u64..normalize_accessor_boundaries_result_2], 0u32) && !|dependency_reach|::is_generated_accessor_boundary_sorted(
+        @accumulator[0u64..normalize_accessor_boundaries_result_2],
+        5u32
+    ) && !|dependency_reach|::is_generated_accessor_boundary_sorted(@accumulator[0u64..normalize_accessor_boundaries_result_2], 12u32));
 
     // 2. Adaptive dense-probe + endpoint-guarded sorted vs unsorted implementation lookup.
-    let sorted_impls: [|dr|::ImplementationBinding; 3] = [
-        |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 },
-        |dr|::ImplementationBinding { boundary_id: 5u32, machine_id: 50u32 },
-        |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 }
+    let sorted_impls: [|dependency_reach|::ImplementationBinding; 3] = [
+        |dependency_reach|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 },
+        |dependency_reach|::ImplementationBinding { boundary_id: 5u32, machine_id: 50u32 },
+        |dependency_reach|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 }
     ];
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 2u32) == 0u64);
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 5u32) == 1u64);
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 9u32) == 2u64);
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 1u32) == 3u64);
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 7u32) == 3u64);
-    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 12u32) == 3u64);
-    let unsorted_impls: [|dr|::ImplementationBinding; 2] = [
-        |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 },
-        |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 }
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 2u32) == 0u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 5u32) == 1u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 9u32) == 2u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 1u32) == 3u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 7u32) == 3u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@sorted_impls[..], true, 12u32) == 3u64);
+    let unsorted_impls: [|dependency_reach|::ImplementationBinding; 2] = [
+        |dependency_reach|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 },
+        |dependency_reach|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 }
     ];
-    require_true(|dr|::lookup_implementation_boundary(@unsorted_impls[..], false, 2u32) == 1u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@unsorted_impls[..], false, 2u32) == 1u64);
 
     // 3. Compact UnsafeAtom -> ServiceId lookup.
-    let atoms: [|dr|::AtomServiceEntry; 2] = [
-        |dr|::AtomServiceEntry { atom_tag: 1u8, service_id: 11u32 },
-        |dr|::AtomServiceEntry { atom_tag: 3u8, service_id: 33u32 }
+    let atoms: [|dependency_reach|::AtomServiceEntry; 2] = [
+        |dependency_reach|::AtomServiceEntry { atom_tag: 1u8, service_id: 11u32 },
+        |dependency_reach|::AtomServiceEntry { atom_tag: 3u8, service_id: 33u32 }
     ];
-    let a_hit: u64 = |dr|::lookup_atom_service(@atoms[..], 3u8);
+    let a_hit: u64 = |dependency_reach|::lookup_atom_service(@atoms[..], 3u8);
     require_true(a_hit == 1u64 && atoms[a_hit].service_id == 33u32);
-    require_true(|dr|::lookup_atom_service(@atoms[..], 2u8) == 2u64);
+    require_true(|dependency_reach|::lookup_atom_service(@atoms[..], 2u8) == 2u64);
 
     // 4. O(1) dense probe (0-based and 1-based) + endpoint-guarded binary-search fallback on declaration headers.
-    let decls: [|dr|::DeclarationHeaderEntry; 3] = [
-        |dr|::DeclarationHeaderEntry { declaration_id: 1u32, header_index: 10u32 },
-        |dr|::DeclarationHeaderEntry { declaration_id: 2u32, header_index: 20u32 },
-        |dr|::DeclarationHeaderEntry { declaration_id: 7u32, header_index: 70u32 }
+    let declarations: [|dependency_reach|::DeclarationHeaderEntry; 3] = [
+        |dependency_reach|::DeclarationHeaderEntry { declaration_id: 1u32, header_index: 10u32 },
+        |dependency_reach|::DeclarationHeaderEntry { declaration_id: 2u32, header_index: 20u32 },
+        |dependency_reach|::DeclarationHeaderEntry { declaration_id: 7u32, header_index: 70u32 }
     ];
-    require_true(|dr|::lookup_declaration_header(@decls[..], 1u32) == 0u64);
-    require_true(|dr|::lookup_declaration_header(@decls[..], 2u32) == 1u64);
-    require_true(|dr|::lookup_declaration_header(@decls[..], 7u32) == 2u64);
-    require_true(|dr|::lookup_declaration_header(@decls[..], 0u32) == 3u64);
-    require_true(|dr|::lookup_declaration_header(@decls[..], 4u32) == 3u64);
-    require_true(|dr|::lookup_declaration_header(@decls[..], 9u32) == 3u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 1u32) == 0u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 2u32) == 1u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 7u32) == 2u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 0u32) == 3u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 4u32) == 3u64);
+    require_true(|dependency_reach|::lookup_declaration_header(@declarations[..], 9u32) == 3u64);
 
     // 5. Dense 256-bit bitset + open-addressed overflow InvokedMachineSet (mirrors logical_reach.rs).
-    mutable invoked: |lr|::InvokedMachineSet = |lr|::invoked_machine_set_new();
+    mutable invoked: |logical_reach|::InvokedMachineSet = |logical_reach|::invoked_machine_set_new();
     mutable overflow: [u64; 16];
-    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 1u64));
-    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 64u64));
-    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 255u64));
+    require_true(|logical_reach|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 1u64));
+    require_true(|logical_reach|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 64u64));
+    require_true(|logical_reach|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 255u64));
     require_true(!invoked.has_overflow);
-    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 1u64));
-    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
-    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 255u64));
-    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 128u64));
+    require_true(|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 1u64));
+    require_true(|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
+    require_true(|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 255u64));
+    require_true(!|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 128u64));
 
-    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5000u64));
-    require_true(|lr|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5013u64));
+    require_true(|logical_reach|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5000u64));
+    require_true(|logical_reach|::invoked_machine_set_insert(@mutable invoked, @mutable overflow[..], 5013u64));
     require_true(invoked.has_overflow);
-    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
-    require_true(|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5013u64));
-    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 9999u64));
+    require_true(|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
+    require_true(|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 5013u64));
+    require_true(!|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 9999u64));
 
-    |lr|::invoked_machine_set_clear(@mutable invoked, @mutable overflow[..]);
+    |logical_reach|::invoked_machine_set_clear(@mutable invoked, @mutable overflow[..]);
     require_true(!invoked.has_overflow);
-    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
-    require_true(!|lr|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
+    require_true(!|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 64u64));
+    require_true(!|logical_reach|::invoked_machine_set_contains(@invoked, @overflow[..], 5000u64));
 
     // 6. Append-then-finalize caller edge normalization (mirrors dependency_reach.rs::CallGraph::finalize).
-    let target_m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
-    let target_m5: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 5u32 };
-    let target_b1: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
-    mutable raw_edges: [|dr|::CallTargetOriginEdge; 6] = [
-        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 20u32 },
-        |dr|::CallTargetOriginEdge { callee: target_m2, has_origin: false, origin_id: 0u32 },
-        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
-        |dr|::CallTargetOriginEdge { callee: target_b1, has_origin: false, origin_id: 0u32 },
-        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
-        |dr|::CallTargetOriginEdge { callee: target_m5, has_origin: false, origin_id: 0u32 }
+    let target_m2: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 2u32 };
+    let target_m5: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 5u32 };
+    let target_b1: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 1u32 };
+    mutable raw_edges: [|dependency_reach|::CallTargetOriginEdge; 6] = [
+        |dependency_reach|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 20u32 },
+        |dependency_reach|::CallTargetOriginEdge { callee: target_m2, has_origin: false, origin_id: 0u32 },
+        |dependency_reach|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
+        |dependency_reach|::CallTargetOriginEdge { callee: target_b1, has_origin: false, origin_id: 0u32 },
+        |dependency_reach|::CallTargetOriginEdge { callee: target_m5, has_origin: true, origin_id: 10u32 },
+        |dependency_reach|::CallTargetOriginEdge { callee: target_m5, has_origin: false, origin_id: 0u32 }
     ];
-    let finalized_len: u64 = |dr|::finalize_caller_edges(@mutable raw_edges[..], 6u64);
-    require_true(finalized_len == 5u64);
-    require_true(|cp|::callable_eq(raw_edges[0u64].callee, target_m2) && !raw_edges[0u64].has_origin);
-    require_true(|cp|::callable_eq(raw_edges[1u64].callee, target_m5) && !raw_edges[1u64].has_origin);
-    require_true(|cp|::callable_eq(raw_edges[2u64].callee, target_m5) && raw_edges[2u64].has_origin && raw_edges[2u64].origin_id == 10u32);
-    require_true(|cp|::callable_eq(raw_edges[3u64].callee, target_m5) && raw_edges[3u64].has_origin && raw_edges[3u64].origin_id == 20u32);
-    require_true(|cp|::callable_eq(raw_edges[4u64].callee, target_b1) && !raw_edges[4u64].has_origin);
+    let finalized_length: u64 = |dependency_reach|::finalize_caller_edges(@mutable raw_edges[..], 6u64);
+    require_true(finalized_length == 5u64);
+    require_true(|call_paths|::callable_eq(raw_edges[0u64].callee, target_m2) && !raw_edges[0u64].has_origin);
+    require_true(|call_paths|::callable_eq(raw_edges[1u64].callee, target_m5) && !raw_edges[1u64].has_origin);
+    require_true(|call_paths|::callable_eq(raw_edges[2u64].callee, target_m5) && raw_edges[2u64].has_origin && raw_edges[2u64].origin_id == 10u32);
+    require_true(|call_paths|::callable_eq(raw_edges[3u64].callee, target_m5) && raw_edges[3u64].has_origin && raw_edges[3u64].origin_id == 20u32);
+    require_true(|call_paths|::callable_eq(raw_edges[4u64].callee, target_b1) && !raw_edges[4u64].has_origin);
 }
 
 machine fill_unbounded_csr_chain(
     edge_offsets: @mutable [u64],
-    edge_callees: @mutable [|cp|::CallableId],
+    edge_callees: @mutable [|call_paths|::CallableId],
     index: u64
 )
     requires index <= 161u64 && edge_offsets.length == 161u64 && edge_callees.length == 144u64
@@ -1399,8 +1457,8 @@ machine fill_unbounded_csr_chain(
                     edge_offsets[index] = index * 2u64;
                     match index < 69u64 {
                         true -> {
-                            edge_callees[index * 2u64] = |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 };
-                            edge_callees[index * 2u64 + 1u64] = |cp|::CallableId { is_boundary: false, id: 0u32 };
+                            edge_callees[index * 2u64] = |call_paths|::CallableId { is_boundary: false, id: (index + 1u64) as u32 };
+                            edge_callees[index * 2u64 + 1u64] = |call_paths|::CallableId { is_boundary: false, id: 0u32 };
                         },
                         _ -> {}
                     };
@@ -1413,13 +1471,13 @@ machine fill_unbounded_csr_chain(
                         _ ->
                             match index == 151u64 {
                                 true -> {
-                                    edge_callees[138u64] = |cp|::CallableId { is_boundary: true, id: 71u32 };
+                                    edge_callees[138u64] = |call_paths|::CallableId { is_boundary: true, id: 71u32 };
                                     edge_offsets[index] = 139u64;
                                 },
                                 _ ->
                                     match index == 152u64 {
                                         true -> {
-                                            edge_callees[139u64] = |cp|::CallableId { is_boundary: true, id: 72u32 };
+                                            edge_callees[139u64] = |call_paths|::CallableId { is_boundary: true, id: 72u32 };
                                             edge_offsets[index] = 140u64;
                                         },
                                         _ -> {
@@ -1436,7 +1494,7 @@ machine fill_unbounded_csr_chain(
 }
 
 machine fill_unbounded_flat_chain(
-    edges: @mutable [|cp|::CallEdge],
+    edges: @mutable [|call_paths|::CallEdge],
     index: u64
 )
     requires index <= 69u64 && edges.length >= 69u64
@@ -1444,9 +1502,9 @@ machine fill_unbounded_flat_chain(
 {
     match index < 69u64 {
         true -> {
-            edges[index] = |cp|::CallEdge {
-                caller: |cp|::CallableId { is_boundary: false, id: index as u32 },
-                callee: |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
+            edges[index] = |call_paths|::CallEdge {
+                caller: |call_paths|::CallableId { is_boundary: false, id: index as u32 },
+                callee: |call_paths|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
             };
             fill_unbounded_flat_chain(edges, index + 1u64)
         },
@@ -1462,27 +1520,35 @@ public machine test_unbounded_call_paths_csr_and_slices(
 {
     // 1. O(V + E) dense CSR BFS and cross-table reconstruction with half_cap = 80 (> 64), total_cap = 160 (> 128).
     mutable edge_offsets: [u64; 161];
-    mutable edge_callees: [|cp|::CallableId; 144];
+    mutable edge_callees: [|call_paths|::CallableId; 144];
     fill_unbounded_csr_chain(@mutable edge_offsets[..], @mutable edge_callees[..], 0u64);
 
     mutable root_via: [u8; 160];
-    mutable root_pred: [|cp|::CallableId; 160];
+    mutable root_pred: [|call_paths|::CallableId; 160];
     mutable root_pop: u64 = 0u64;
-    |cp|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
+    |call_paths|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
 
-    let m0: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 0u32 };
-    let m69: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 69u32 };
-    let b70: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 70u32 };
-    let b71: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 71u32 };
-    let b72: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 72u32 };
+    let callable_id: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 0u32 };
+    let callable_id_2: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 69u32 };
+    let callable_id_3: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 70u32 };
+    let callable_id_4: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 71u32 };
+    let callable_id_5: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 72u32 };
 
-    require_true(|cp|::dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
-    mutable q_items: [|cp|::CallableId; 80];
+    require_true(|call_paths|::dense_path_upsert_slice(
+        @mutable root_via[..],
+        @mutable root_pred[..],
+        @mutable root_pop,
+        80u64,
+        callable_id,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
+    mutable q_items: [|call_paths|::CallableId; 80];
     mutable q_head: u64 = 0u64;
     mutable q_tail: u64 = 0u64;
-    mutable reached: [|cp|::CallableId; 80];
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let root_reached: u64 = |cp|::dense_complete_paths_csr(
+    mutable reached: [|call_paths|::CallableId; 80];
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id));
+    let root_reached: u64 = |call_paths|::dense_complete_paths_csr(
         @edge_offsets[..],
         @edge_callees[..],
         @mutable root_via[..],
@@ -1497,22 +1563,22 @@ public machine test_unbounded_call_paths_csr_and_slices(
     require_true(root_reached == 70u64 && root_pop == 70u64);
 
     mutable dep_via: [u8; 160];
-    mutable dep_pred: [|cp|::CallableId; 160];
+    mutable dep_pred: [|call_paths|::CallableId; 160];
     mutable dep_pop: u64 = 0u64;
-    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|cp|::dense_path_insert_if_vacant_slice(
+    |call_paths|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|call_paths|::dense_path_insert_if_vacant_slice(
         @mutable dep_via[..],
         @mutable dep_pred[..],
         @mutable dep_pop,
         80u64,
-        b70,
-        |cp|::VIA_IMPORT_REQUESTER,
-        m69
+        callable_id_3,
+        |call_paths|::VIA_IMPORT_REQUESTER,
+        callable_id_2
     ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, b70));
-    let dep_reached: u64 = |cp|::dense_complete_paths_csr(
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id_3));
+    let dep_reached: u64 = |call_paths|::dense_complete_paths_csr(
         @edge_offsets[..],
         @edge_callees[..],
         @mutable dep_via[..],
@@ -1527,26 +1593,41 @@ public machine test_unbounded_call_paths_csr_and_slices(
     require_true(dep_reached == 3u64 && dep_pop == 3u64);
 
     // Full path spans 73 callables (> MAX_NODES = 64): m0 -> ... -> m69 -> b70 -> b71 -> b72.
-    mutable out_path: [|cp|::CallableId; 80];
-    let plen: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 80u64, b72, @mutable out_path[..]);
+    mutable out_path: [|call_paths|::CallableId; 80];
+    let plen: u64 = |call_paths|::dense_call_path_slice(
+        @dep_via[..],
+        @dep_pred[..],
+        @root_via[..],
+        @root_pred[..],
+        root_pop,
+        80u64,
+        callable_id_5,
+        @mutable out_path[..]
+    );
     require_true(plen == 73u64);
-    require_true(|cp|::callable_eq(out_path[0u64], m0));
-    require_true(|cp|::callable_eq(out_path[69u64], m69));
-    require_true(|cp|::callable_eq(out_path[70u64], b70));
-    require_true(|cp|::callable_eq(out_path[71u64], b71));
-    require_true(|cp|::callable_eq(out_path[72u64], b72));
+    require_true(|call_paths|::callable_eq(out_path[0u64], callable_id));
+    require_true(|call_paths|::callable_eq(out_path[69u64], callable_id_2));
+    require_true(|call_paths|::callable_eq(out_path[70u64], callable_id_3));
+    require_true(|call_paths|::callable_eq(out_path[71u64], callable_id_4));
+    require_true(|call_paths|::callable_eq(out_path[72u64], callable_id_5));
 
     // 2. Unbounded flat PathEntry slice BFS + path reconstruction past MAX_NODES = 64.
-    mutable flat_edges: [|cp|::CallEdge; 70];
+    mutable flat_edges: [|call_paths|::CallEdge; 70];
     fill_unbounded_flat_chain(@mutable flat_edges[..], 0u64);
-    mutable entries: [|cp|::PathEntry; 80];
+    mutable entries: [|call_paths|::PathEntry; 80];
     mutable entry_count: u64 = 0u64;
-    mutable empty_roots: [|cp|::PathEntry; 1];
-    require_true(|cp|::path_table_insert_if_vacant_slice(@mutable entries[..], @mutable entry_count, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    mutable empty_roots: [|call_paths|::PathEntry; 1];
+    require_true(|call_paths|::path_table_insert_if_vacant_slice(
+        @mutable entries[..],
+        @mutable entry_count,
+        callable_id,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let flat_reached: u64 = |cp|::complete_paths_slice(
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id));
+    let flat_reached: u64 = |call_paths|::complete_paths_slice(
         @flat_edges[..],
         69u64,
         @mutable entries[..],
@@ -1557,17 +1638,25 @@ public machine test_unbounded_call_paths_csr_and_slices(
         @mutable reached[..]
     );
     require_true(flat_reached == 70u64 && entry_count == 70u64);
-    require_true(|cp|::path_table_find_slice(@entries[..], 70u64, m69) < 70u64);
-    let flat_plen: u64 = |cp|::call_path_slice(@entries[..], 70u64, @empty_roots[..], 0u64, m69, @mutable out_path[..]);
-    require_true(flat_plen == 70u64 && |cp|::callable_eq(out_path[0u64], m0) && |cp|::callable_eq(out_path[69u64], m69));
+    require_true(|call_paths|::path_table_find_slice(@entries[..], 70u64, callable_id_2) < 70u64);
+    let flat_plen: u64 = |call_paths|::call_path_slice(@entries[..], 70u64, @empty_roots[..], 0u64, callable_id_2, @mutable out_path[..]);
+    require_true(flat_plen == 70u64 && |call_paths|::callable_eq(out_path[0u64], callable_id) && |call_paths|::callable_eq(out_path[69u64], callable_id_2));
 
     // Direct facade coverage for dense_complete_paths_slice over flat_edges.
-    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    |call_paths|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|call_paths|::dense_path_upsert_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        callable_id,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let dense_flat_reached: u64 = |cp|::dense_complete_paths_slice(
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id));
+    let dense_flat_reached: u64 = |call_paths|::dense_complete_paths_slice(
         @flat_edges[..],
         69u64,
         @mutable dep_via[..],
@@ -1582,21 +1671,45 @@ public machine test_unbounded_call_paths_csr_and_slices(
     require_true(dense_flat_reached == 70u64 && dep_pop == 70u64);
 
     // 3. Fail-closed negative twins: out-of-range node ID (>= half_cap) and malformed CSR span.
-    let oob_node: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 80u32 };
+    let oob_node: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 80u32 };
     let pop_before: u64 = dep_pop;
-    require_true(!|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
-    require_true(!|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
+    require_true(!|call_paths|::dense_path_insert_if_vacant_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        oob_node,
+        |call_paths|::VIA_CALL,
+        callable_id_5
+    ));
+    require_true(!|call_paths|::dense_path_upsert_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        oob_node,
+        |call_paths|::VIA_CALL,
+        callable_id_5
+    ));
     require_true(dep_pop == pop_before);
 
     mutable bad_offsets: [u64; 161];
     bad_offsets[0u64] = 999u64;
     bad_offsets[1u64] = 5u64;
-    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    |call_paths|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|call_paths|::dense_path_upsert_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        callable_id,
+        |call_paths|::VIA_IMPORT_ROOT,
+        callable_id
+    ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let bad_reached: u64 = |cp|::dense_complete_paths_csr(
+    require_true(|call_paths|::queue_push_slice(@mutable q_items[..], @mutable q_tail, callable_id));
+    let bad_reached: u64 = |call_paths|::dense_complete_paths_csr(
         @bad_offsets[..],
         @edge_callees[..],
         @mutable dep_via[..],
@@ -1612,8 +1725,8 @@ public machine test_unbounded_call_paths_csr_and_slices(
 }
 
 machine fill_unbounded_dep_gate_fixture(
-    edges: @mutable [|cp|::CallEdge],
-    owners: @mutable [|dr|::CallablePackageOwner],
+    edges: @mutable [|call_paths|::CallEdge],
+    owners: @mutable [|dependency_reach|::CallablePackageOwner],
     index: u64
 )
     requires index <= 70u64 && edges.length >= 70u64 && owners.length >= 71u64
@@ -1621,9 +1734,9 @@ machine fill_unbounded_dep_gate_fixture(
 {
     match index < 70u64 {
         true -> {
-            let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: index as u32 };
+            let node: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: index as u32 };
             let is_last: bool8 = index == 69u64;
-            owners[index] = |dr|::CallablePackageOwner {
+            owners[index] = |dependency_reach|::CallablePackageOwner {
                 node: node,
                 has_package: true,
                 package_id: 2u64,
@@ -1639,9 +1752,9 @@ machine fill_unbounded_dep_gate_fixture(
             };
             match index < 69u64 {
                 true -> {
-                    edges[index + 1u64] = |cp|::CallEdge {
+                    edges[index + 1u64] = |call_paths|::CallEdge {
                         caller: node,
-                        callee: |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
+                        callee: |call_paths|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
                     };
                 },
                 _ -> {}
@@ -1653,7 +1766,7 @@ machine fill_unbounded_dep_gate_fixture(
 }
 
 machine fill_wide_toolchain_edges(
-    edges: @mutable [|cp|::CallEdge],
+    edges: @mutable [|call_paths|::CallEdge],
     index: u64
 )
     requires index <= 258u64 && edges.length >= 260u64
@@ -1661,9 +1774,9 @@ machine fill_wide_toolchain_edges(
 {
     match index < 258u64 {
         true -> {
-            edges[index] = |cp|::CallEdge {
-                caller: |cp|::CallableId { is_boundary: false, id: 900u32 },
-                callee: |cp|::CallableId { is_boundary: false, id: (index + 1000u64) as u32 }
+            edges[index] = |call_paths|::CallEdge {
+                caller: |call_paths|::CallableId { is_boundary: false, id: 900u32 },
+                callee: |call_paths|::CallableId { is_boundary: false, id: (index + 1000u64) as u32 }
             };
             fill_wide_toolchain_edges(edges, index + 1u64)
         },
@@ -1678,16 +1791,16 @@ public machine test_unbounded_dependency_gate_slice(
     crashes? Trap
 {
     // 1. 70-node chain (> MAX_NODES = 64) where node 69 requires safe bit 1 and unsafe intrinsic bit 3.
-    mutable edges: [|cp|::CallEdge; 70];
-    mutable owners: [|dr|::CallablePackageOwner; 71];
-    let req_root: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 500u32 };
-    let m0: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 0u32 };
-    let m69: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 69u32 };
+    mutable edges: [|call_paths|::CallEdge; 70];
+    mutable owners: [|dependency_reach|::CallablePackageOwner; 71];
+    let request_root: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 500u32 };
+    let callable_id: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 0u32 };
+    let callable_id_2: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 69u32 };
 
-    edges[0u64] = |cp|::CallEdge { caller: req_root, callee: m0 };
+    edges[0u64] = |call_paths|::CallEdge { caller: request_root, callee: callable_id };
     fill_unbounded_dep_gate_fixture(@mutable edges[..], @mutable owners[..], 0u64);
-    owners[70u64] = |dr|::CallablePackageOwner {
-        node: req_root,
+    owners[70u64] = |dependency_reach|::CallablePackageOwner {
+        node: request_root,
         has_package: true,
         package_id: 1u64,
         published_services_mask: 0u64,
@@ -1695,18 +1808,18 @@ public machine test_unbounded_dependency_gate_slice(
         intrinsic_unsafe_mask: 0u64
     };
 
-    mutable path_entries: [|cp|::PathEntry; 80];
+    mutable path_entries: [|call_paths|::PathEntry; 80];
     mutable path_count: u64 = 0u64;
-    mutable queue_items: [|cp|::CallableId; 80];
+    mutable queue_items: [|call_paths|::CallableId; 80];
     mutable queue_head: u64 = 0u64;
     mutable queue_tail: u64 = 0u64;
-    mutable reached: [|cp|::CallableId; 80];
+    mutable reached: [|call_paths|::CallableId; 80];
 
-    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_ok: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
-        req_root,
+        request_root,
         true,
         true,
         1u64,
@@ -1721,14 +1834,14 @@ public machine test_unbounded_dependency_gate_slice(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_ok.status == |dr|::DEP_OK);
+    require_true(r_ok.status == |dependency_reach|::DEP_OK);
 
     // Negative twin: unsafe edge refusal pinpoints node 69 (> 64) and bit 3.
-    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_unsafe_edge: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
-        req_root,
+        request_root,
         true,
         true,
         1u64,
@@ -1743,14 +1856,15 @@ public machine test_unbounded_dependency_gate_slice(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, m69) && r_unsafe_edge.offending_service_bit == 3u64);
+    require_true(r_unsafe_edge.status == |dependency_reach|::DEP_ERR_UNSAFE_EDGE && |call_paths|::callable_eq(r_unsafe_edge.offending_node, callable_id_2)
+        && r_unsafe_edge.offending_service_bit == 3u64);
 
     // Negative twin: unsafe product refusal pinpoints node 69 (> 64) and bit 3.
-    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_unsafe_prod: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
-        req_root,
+        request_root,
         true,
         true,
         1u64,
@@ -1765,14 +1879,15 @@ public machine test_unbounded_dependency_gate_slice(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && |cp|::callable_eq(r_unsafe_prod.offending_node, m69) && r_unsafe_prod.offending_service_bit == 3u64);
+    require_true(r_unsafe_prod.status == |dependency_reach|::DEP_ERR_UNSAFE_PRODUCT && |call_paths|::callable_eq(r_unsafe_prod.offending_node, callable_id_2)
+        && r_unsafe_prod.offending_service_bit == 3u64);
 
     // Negative twin: safe reach ceiling refusal pinpoints node 69 (> 64) and bit 1.
-    let r_ceiling: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+    let r_ceiling: |dependency_reach|::EdgeCheckResult = |dependency_reach|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
-        req_root,
+        request_root,
         true,
         true,
         1u64,
@@ -1787,26 +1902,27 @@ public machine test_unbounded_dependency_gate_slice(
         @mutable queue_tail,
         @mutable reached[..]
     );
-    require_true(r_ceiling.status == |dr|::DEP_ERR_REACH_CEILING && |cp|::callable_eq(r_ceiling.offending_node, m69) && r_ceiling.offending_service_bit == 1u64);
+    require_true(r_ceiling.status == |dependency_reach|::DEP_ERR_REACH_CEILING && |call_paths|::callable_eq(r_ceiling.offending_node, callable_id_2)
+        && r_ceiling.offending_service_bit == 1u64);
 
     // 2. toolchain_boundary_invoked_by_requester_slice observes callers past MAX_EDGES = 256.
-    mutable wide_edges: [|cp|::CallEdge; 260];
+    mutable wide_edges: [|call_paths|::CallEdge; 260];
     fill_wide_toolchain_edges(@mutable wide_edges[..], 0u64);
-    let tc_bnd: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 7u32 };
-    let other_caller: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 501u32 };
-    wide_edges[258u64] = |cp|::CallEdge { caller: other_caller, callee: tc_bnd };
-    wide_edges[259u64] = |cp|::CallEdge { caller: req_root, callee: tc_bnd };
+    let tc_bnd: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: true, id: 7u32 };
+    let other_caller: |call_paths|::CallableId = |call_paths|::CallableId { is_boundary: false, id: 501u32 };
+    wide_edges[258u64] = |call_paths|::CallEdge { caller: other_caller, callee: tc_bnd };
+    wide_edges[259u64] = |call_paths|::CallEdge { caller: request_root, callee: tc_bnd };
 
-    mutable wide_owners: [|dr|::CallablePackageOwner; 2];
-    wide_owners[0u64] = |dr|::CallablePackageOwner {
-        node: req_root,
+    mutable wide_owners: [|dependency_reach|::CallablePackageOwner; 2];
+    wide_owners[0u64] = |dependency_reach|::CallablePackageOwner {
+        node: request_root,
         has_package: true,
         package_id: 1u64,
         published_services_mask: 0u64,
         body_services_mask: 0u64,
         intrinsic_unsafe_mask: 0u64
     };
-    wide_owners[1u64] = |dr|::CallablePackageOwner {
+    wide_owners[1u64] = |dependency_reach|::CallablePackageOwner {
         node: other_caller,
         has_package: true,
         package_id: 9u64,
@@ -1816,13 +1932,13 @@ public machine test_unbounded_dependency_gate_slice(
     };
 
     // With 259 edges only `other_caller` (pkg 9) calls `tc_bnd` -> requester pkg 1 returns false.
-    require_true(!|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 259u64, @wide_owners[..], tc_bnd, true, 1u64));
+    require_true(!|dependency_reach|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 259u64, @wide_owners[..], tc_bnd, true, 1u64));
     // With 260 edges `req_root` (pkg 1) at index 259 calls `tc_bnd` -> returns true.
-    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
+    require_true(|dependency_reach|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
 }
 
 machine fill_unbounded_domains(
-    domains: @mutable [|mem|::StructuralDomainEntry],
+    domains: @mutable [|memberships|::StructuralDomainEntry],
     base_id: u32,
     carrier_id: u32,
     dom_ident: u32,
@@ -1841,15 +1957,15 @@ machine fill_unbounded_domains(
             };
             let local_id: u32 = base_id + (index as u32);
             mutable req_parents: [u32; 4];
-            let req_cnt: u64 = match index > 0u64 {
+            let required_domain_count: u64 = match index > 0u64 {
                 true -> {
                     req_parents[0u64] = base_id + ((index - 1u64) as u32);
                     1u64
                 },
                 _ -> 0u64
             };
-            mutable routes_arr: [|mem|::EstablishmentRouteEntry; 4];
-            domains[slot] = |mem|::StructuralDomainEntry {
+            mutable routes_arr: [|memberships|::EstablishmentRouteEntry; 4];
+            domains[slot] = |memberships|::StructuralDomainEntry {
                 id: local_id,
                 semantic_domain: local_id,
                 identity: dom_ident,
@@ -1866,7 +1982,7 @@ machine fill_unbounded_domains(
                 has_access_policy: false,
                 access_policy_hash: 0u64,
                 has_required_memberships: true,
-                required_count: req_cnt,
+                required_count: required_domain_count,
                 required_semantic_domains: req_parents,
                 has_establishment_routes: false,
                 route_count: 0u64,
@@ -1879,38 +1995,38 @@ machine fill_unbounded_domains(
 }
 
 public machine test_unbounded_memberships_slice(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    bufs.recv_dom.identities.byte_len = 0u64;
-    bufs.recv_dom.identities.count = 0u64;
-    let src_carrier_ident: u32 = |prov|::intern_identity(@mutable bufs.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
-    let src_dom_ident: u32 = |prov|::intern_identity(@mutable bufs.recv_dom.identities, @CELL_CTRL_TEXT[..]);
+    buffers.recv_dom.identities.byte_len = 0u64;
+    buffers.recv_dom.identities.count = 0u64;
+    let source_carrier_identifier: u32 = |prov|::intern_identity(@mutable buffers.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let source_dom_identifier: u32 = |prov|::intern_identity(@mutable buffers.recv_dom.identities, @CELL_CTRL_TEXT[..]);
 
-    bufs.prov_dom.identities.byte_len = 0u64;
-    bufs.prov_dom.identities.count = 0u64;
-    _ = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @UNRELATED_TEXT[..]);
-    let dst_carrier_ident: u32 = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @CELL_CARRIER_TEXT[..]);
-    let dst_dom_ident: u32 = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @CELL_CTRL_TEXT[..]);
+    buffers.prov_dom.identities.byte_len = 0u64;
+    buffers.prov_dom.identities.count = 0u64;
+    _ = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @UNRELATED_TEXT[..]);
+    let destination_carrier_identifier: u32 = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let destination_dom_identifier: u32 = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @CELL_CTRL_TEXT[..]);
 
     // 20-domain transitive parent chain (> MAX_DOMAINS = 16), reversed in target module.
-    mutable src_domains: [|mem|::StructuralDomainEntry; 20];
-    mutable dst_domains: [|mem|::StructuralDomainEntry; 20];
-    fill_unbounded_domains(@mutable src_domains[..], 1u32, 10u32, src_dom_ident, src_carrier_ident, false, 0u64);
-    fill_unbounded_domains(@mutable dst_domains[..], 101u32, 20u32, dst_dom_ident, dst_carrier_ident, true, 0u64);
+    mutable src_domains: [|memberships|::StructuralDomainEntry; 20];
+    mutable dst_domains: [|memberships|::StructuralDomainEntry; 20];
+    fill_unbounded_domains(@mutable src_domains[..], 1u32, 10u32, source_dom_identifier, source_carrier_identifier, false, 0u64);
+    fill_unbounded_domains(@mutable dst_domains[..], 101u32, 20u32, destination_dom_identifier, destination_carrier_identifier, true, 0u64);
 
     mutable visited: [u8; 20];
     mutable stack_idx: [u64; 20];
     mutable stack_child: [u64; 20];
-    mutable pending: [|mem|::IndexPair; 64];
-    mutable paired: [|mem|::DomainPair; 20];
+    mutable pending: [|memberships|::IndexPair; 64];
+    mutable paired: [|memberships|::DomainPair; 20];
     mutable mapped_scratch: [u32; 10];
     mutable out_entries: [|comp|::MembershipMapEntry; 24];
 
     // 1. 20-deep closure succeeds and detects cycle past 16.
-    require_true(|mem|::has_valid_required_closure_slice(
+    require_true(|memberships|::has_valid_required_closure_slice(
         @src_domains[..],
         20u64,
         19u64,
@@ -1919,13 +2035,13 @@ public machine test_unbounded_memberships_slice(
         @mutable stack_child[..],
         256u64
     ));
-    require_true(|mem|::same_domain_definition_slice(@bufs.recv_dom.identities, src_domains[0u64], @bufs.recv_dom.identities, src_domains[0u64]));
-    require_true(|mem|::same_domain_slice(
-        @bufs.recv_dom.identities,
+    require_true(|memberships|::same_domain_definition_slice(@buffers.recv_dom.identities, src_domains[0u64], @buffers.recv_dom.identities, src_domains[0u64]));
+    require_true(|memberships|::same_domain_slice(
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         19u64,
-        @bufs.recv_dom.identities,
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         19u64,
@@ -1936,10 +2052,10 @@ public machine test_unbounded_memberships_slice(
         @mutable paired[..],
         256u64
     ));
-    mutable cyclic_domains: [|mem|::StructuralDomainEntry; 20] = src_domains;
+    mutable cyclic_domains: [|memberships|::StructuralDomainEntry; 20] = src_domains;
     cyclic_domains[0u64].required_count = 1u64;
     cyclic_domains[0u64].required_semantic_domains[0u64] = 20u32;
-    require_true(!|mem|::has_valid_required_closure_slice(
+    require_true(!|memberships|::has_valid_required_closure_slice(
         @cyclic_domains[..],
         20u64,
         19u64,
@@ -1950,24 +2066,24 @@ public machine test_unbounded_memberships_slice(
     ));
 
     // 2. Admit 20 domains + 10 required qualifications (> MAX_QUALIFICATIONS = 8, unsorted in source).
-    let src_req: [u32; 10] = [
+    let source_requirements: [u32; 10] = [
         20u32, 19u32, 18u32, 17u32, 16u32, 15u32, 14u32, 13u32, 12u32, 11u32
     ];
-    let dst_req: [u32; 10] = [
+    let destination_requirements: [u32; 10] = [
         111u32, 112u32, 113u32, 114u32, 115u32, 116u32, 117u32, 118u32, 119u32, 120u32
     ];
 
-    let r_ok: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
-        @bufs.recv_dom.identities,
+    let r_ok: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         10u32,
-        @src_req[..],
-        @bufs.prov_dom.identities,
+        @source_requirements[..],
+        @buffers.prov_dom.identities,
         @dst_domains[..],
         20u64,
         20u32,
-        @dst_req[..],
+        @destination_requirements[..],
         0u32,
         @mutable out_entries[..],
         0u64,
@@ -1979,23 +2095,23 @@ public machine test_unbounded_memberships_slice(
         @mutable paired[..],
         256u64
     );
-    require_true(r_ok.status == |mem|::MEM_OK && r_ok.binding_count == 20u64);
+    require_true(r_ok.status == |memberships|::MEM_OK && r_ok.binding_count == 20u64);
     require_true(out_entries[0u64].source_domain == 1u32 && out_entries[0u64].target_domain == 101u32);
     require_true(out_entries[19u64].source_domain == 20u32 && out_entries[19u64].target_domain == 120u32);
 
     // 3. Fail-closed negative twins beyond 16/8.
     mutable small_mapped: [u32; 9];
-    let r_small_map: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
-        @bufs.recv_dom.identities,
+    let r_small_map: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         10u32,
-        @src_req[..],
-        @bufs.prov_dom.identities,
+        @source_requirements[..],
+        @buffers.prov_dom.identities,
         @dst_domains[..],
         20u64,
         20u32,
-        @dst_req[..],
+        @destination_requirements[..],
         0u32,
         @mutable out_entries[..],
         0u64,
@@ -2007,20 +2123,20 @@ public machine test_unbounded_memberships_slice(
         @mutable paired[..],
         256u64
     );
-    require_true(r_small_map.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED && r_small_map.binding_count == 0u64);
+    require_true(r_small_map.status == |memberships|::MEM_ERR_CAPACITY_EXCEEDED && r_small_map.binding_count == 0u64);
 
     mutable small_visited: [u8; 19];
-    let r_small_vis: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
-        @bufs.recv_dom.identities,
+    let r_small_vis: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         10u32,
-        @src_req[..],
-        @bufs.prov_dom.identities,
+        @source_requirements[..],
+        @buffers.prov_dom.identities,
         @dst_domains[..],
         20u64,
         20u32,
-        @dst_req[..],
+        @destination_requirements[..],
         0u32,
         @mutable out_entries[..],
         0u64,
@@ -2032,21 +2148,21 @@ public machine test_unbounded_memberships_slice(
         @mutable paired[..],
         256u64
     );
-    require_true(r_small_vis.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED && r_small_vis.binding_count == 0u64);
+    require_true(r_small_vis.status == |memberships|::MEM_ERR_CAPACITY_EXCEEDED && r_small_vis.binding_count == 0u64);
 
-    mutable bad_dst_req: [u32; 10] = dst_req;
-    bad_dst_req[9u64] = 999u32;
-    let r_mismatch: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
-        @bufs.recv_dom.identities,
+    mutable invalid_destination_requirements: [u32; 10] = destination_requirements;
+    invalid_destination_requirements[9u64] = 999u32;
+    let r_mismatch: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
+        @buffers.recv_dom.identities,
         @src_domains[..],
         20u64,
         10u32,
-        @src_req[..],
-        @bufs.prov_dom.identities,
+        @source_requirements[..],
+        @buffers.prov_dom.identities,
         @dst_domains[..],
         20u64,
         20u32,
-        @bad_dst_req[..],
+        @invalid_destination_requirements[..],
         0u32,
         @mutable out_entries[..],
         0u64,
@@ -2058,26 +2174,26 @@ public machine test_unbounded_memberships_slice(
         @mutable paired[..],
         256u64
     );
-    require_true(r_mismatch.status == |mem|::MEM_ERR_REQUIREMENTS_DIFFER && r_mismatch.binding_count == 0u64);
+    require_true(r_mismatch.status == |memberships|::MEM_ERR_REQUIREMENTS_DIFFER && r_mismatch.binding_count == 0u64);
 }
 
 machine fill_unbounded_provider_fixture(
     boundaries: @mutable [|prov|::BoundaryMachineDecl],
     machines: @mutable [|prov|::MachineDecl],
     candidates: @mutable [|contracts|::ProviderCandidateConformance],
-    region_args: @mutable [u32],
+    region_arguments: @mutable [u32],
     selections: @mutable [|prov|::ProviderInstallationSelection],
-    req_id: u32,
+    requirement_id: u32,
     owner_id: u32,
     prov_id: u32,
-    decl_id: u32,
+    declaration_id: u32,
     index: u64
 )
     requires index <= 70u64
         && boundaries.length >= 70u64
         && machines.length >= 70u64
         && candidates.length >= 130u64
-        && region_args.length >= 280u64
+        && region_arguments.length >= 280u64
         && selections.length >= 70u64
     terminates by 70u64 - index
 {
@@ -2087,7 +2203,7 @@ machine fill_unbounded_provider_fixture(
             let m_id: u32 = (index + 1u64) as u32;
             boundaries[index] = |prov|::BoundaryMachineDecl {
                 id: b_id,
-                identity: req_id,
+                identity: requirement_id,
                 owner: owner_id,
                 role: |prov|::ROLE_CALLABLE,
                 unconditional_termination: true,
@@ -2100,10 +2216,10 @@ machine fill_unbounded_provider_fixture(
             };
             machines[index] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false, .. };
             let r_base: u64 = index * 4u64;
-            region_args[r_base] = b_id;
-            region_args[r_base + 1u64] = b_id + 100u32;
-            region_args[r_base + 2u64] = b_id + 200u32;
-            region_args[r_base + 3u64] = b_id + 300u32;
+            region_arguments[r_base] = b_id;
+            region_arguments[r_base + 1u64] = b_id + 100u32;
+            region_arguments[r_base + 2u64] = b_id + 200u32;
+            region_arguments[r_base + 3u64] = b_id + 300u32;
 
             // 130 total candidates (> MAX_CANDIDATES = 128), sorted by boundary:
             // boundaries 1..60 get 2 candidates each (120 rows), boundaries 61..70 get 1 each (10 rows).
@@ -2112,27 +2228,27 @@ machine fill_unbounded_provider_fixture(
                     let c_idx: u64 = index * 2u64;
                     candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
-                        requirement_identity: req_id,
-                        source_requirement_identity: req_id,
+                        requirement_identity: requirement_id,
+                        source_requirement_identity: requirement_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
                         receiving_region_args_start: r_base,
                         receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
-                        provider_declaration: decl_id,
+                        provider_declaration: declaration_id,
                         candidate_machine: m_id,
                         ..
                     };
                     candidates[c_idx + 1u64] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
-                        requirement_identity: req_id,
-                        source_requirement_identity: req_id,
+                        requirement_identity: requirement_id,
+                        source_requirement_identity: requirement_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 2000u32,
                         receiving_region_args_start: r_base,
                         receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
-                        provider_declaration: decl_id,
+                        provider_declaration: declaration_id,
                         candidate_machine: m_id + 500u32,
                         ..
                     };
@@ -2141,14 +2257,14 @@ machine fill_unbounded_provider_fixture(
                     let c_idx: u64 = 120u64 + (index - 60u64);
                     candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
-                        requirement_identity: req_id,
-                        source_requirement_identity: req_id,
+                        requirement_identity: requirement_id,
+                        source_requirement_identity: requirement_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
                         receiving_region_args_start: r_base,
                         receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
-                        provider_declaration: decl_id,
+                        provider_declaration: declaration_id,
                         candidate_machine: m_id,
                         ..
                     };
@@ -2159,10 +2275,21 @@ machine fill_unbounded_provider_fixture(
             selections[sel_slot] = |prov|::ProviderInstallationSelection {
                 boundary: b_id,
                 provider_identity: prov_id,
-                provider_declaration: decl_id,
+                provider_declaration: declaration_id,
                 candidate: m_id
             };
-            fill_unbounded_provider_fixture(boundaries, machines, candidates, region_args, selections, req_id, owner_id, prov_id, decl_id, index + 1u64)
+            fill_unbounded_provider_fixture(
+                boundaries,
+                machines,
+                candidates,
+                region_arguments,
+                selections,
+                requirement_id,
+                owner_id,
+                prov_id,
+                declaration_id,
+                index + 1u64
+            )
         },
         _ -> {}
     };
@@ -2195,41 +2322,50 @@ public machine test_unbounded_provider_and_component_admission(
     crashes? Trap
 {
     mutable ident_bytes: [u8; 256];
-    mutable ident_byte_len: u64 = 0u64;
+    mutable identifier_byte_length: u64 = 0u64;
     mutable ident_spans: [|prov|::TextSpan; 8];
     mutable ident_count: u64 = 0u64;
 
-    let req_id: u32 = |prov|::intern_identity_slice(
+    let requirement_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
-        @mutable ident_byte_len,
+        @mutable identifier_byte_length,
         @mutable ident_spans[..],
         @mutable ident_count,
         @CELL_BASE_TEXT[..]
     );
     let owner_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
-        @mutable ident_byte_len,
+        @mutable identifier_byte_length,
         @mutable ident_spans[..],
         @mutable ident_count,
         @ROUTE_OWNER_TEXT[..]
     );
     let prov_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
-        @mutable ident_byte_len,
+        @mutable identifier_byte_length,
         @mutable ident_spans[..],
         @mutable ident_count,
         @CELL_CTRL_TEXT[..]
     );
-    let decl_id: u32 = |prov|::intern_identity_slice(
+    let declaration_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
-        @mutable ident_byte_len,
+        @mutable identifier_byte_length,
         @mutable ident_spans[..],
         @mutable ident_count,
         @ROUTE_ISSUE_TEXT[..]
     );
     require_true(ident_count == 4u64);
     require_true(|prov|::bytes_eq_slice(@CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length, @CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length));
-    require_true(|prov|::identity_tables_same_nonempty_slice(@ident_bytes[..], @ident_spans[..], 4u64, req_id, @ident_bytes[..], @ident_spans[..], 4u64, req_id));
+    require_true(|prov|::identity_tables_same_nonempty_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        4u64,
+        requirement_id,
+        @ident_bytes[..],
+        @ident_spans[..],
+        4u64,
+        requirement_id
+    ));
 
     mutable boundaries: [|prov|::BoundaryMachineDecl; 70];
     mutable machines: [|prov|::MachineDecl; 70];
@@ -2242,10 +2378,10 @@ public machine test_unbounded_provider_and_component_admission(
         @mutable candidates[..],
         @mutable region_args[..],
         @mutable selections[..],
-        req_id,
+        requirement_id,
         owner_id,
         prov_id,
-        decl_id,
+        declaration_id,
         0u64
     );
 
@@ -2287,8 +2423,9 @@ public machine test_unbounded_provider_and_component_admission(
     require_true(r_ok.error == |prov|::PROV_OK && |prov|::exec_identity_eq(@published.code_identity, @code_id) && published.provider_count == 70u64
         && published.region_arg_count == 280u64);
 
-    let hit70: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@out_providers[..], 70u64, 70u32);
-    require_true(hit70.found && hit70.index == 69u64 && hit70.selection.candidate == 70u32 && hit70.selection.receiving_application == 1070u32);
+    let optional_provider_selection: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@out_providers[..], 70u64, 70u32);
+    require_true(optional_provider_selection.found && optional_provider_selection.index == 69u64 && optional_provider_selection.selection.candidate == 70u32
+        && optional_provider_selection.selection.receiving_application == 1070u32);
     require_true(|prov|::admitted_contains_candidate_slice(@out_providers[..], 70u64, @out_region_args[..], 280u64, @candidates[129u64], @region_args[..]));
 
     // Subset check beyond 64 selections (equal count and strict subset).
@@ -2371,8 +2508,8 @@ public machine test_unbounded_provider_and_component_admission(
     mutable mem_entries: [|comp|::MembershipMapEntry; 70];
     fill_unbounded_membership_map(@mutable mem_entries[..], 0u64);
     let in_hit: |comp|::OptDomainId = |comp|::component_input_membership_slice(@mem_entries[..], 70u64, 2u32, 70u32);
-    let res_hit: |comp|::OptDomainId = |comp|::component_result_membership_slice(@mem_entries[..], 70u64, 70u32);
-    require_true(in_hit.found && in_hit.domain == 270u32 && res_hit.found && res_hit.domain == 270u32);
+    let result_hit: |comp|::OptDomainId = |comp|::component_result_membership_slice(@mem_entries[..], 70u64, 70u32);
+    require_true(in_hit.found && in_hit.domain == 270u32 && result_hit.found && result_hit.domain == 270u32);
 
     // 3. Fail-closed negative twins beyond 64/128/256.
     mutable small_out_providers: [|prov|::AdmittedProviderSelection; 69];
@@ -2471,22 +2608,22 @@ public machine test_unbounded_provider_and_component_admission(
 }
 
 public machine test_installation_checks_every_return(
-    bufs: @mutable ProviderTestBufs
+    buffers: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
 {
-    _ = setup_fixture(@mutable bufs.recv_mod, true, true);
+    _ = setup_fixture(@mutable buffers.recv_mod, true, true);
     mutable selected: [|prov|::ProviderInstallationSelection; 1];
-    selected[0] = setup_fixture(@mutable bufs.prov_mod, true, true);
-    bufs.prov_mod.boundaries[0].content = |cons|::ContentContract {
+    selected[0] = setup_fixture(@mutable buffers.prov_mod, true, true);
+    buffers.prov_mod.boundaries[0].content = |cons|::ContentContract {
         parameters: |cons|::Range { start: 0, end: 1 },
         laws: |cons|::Range { start: 0, end: 1 },
         has_structural_result: true,
         result_place: 30u32,
         result_type: 16u32
     };
-    bufs.prov_mod.machines[0].content = |cons|::ContentBody {
+    buffers.prov_mod.machines[0].content = |cons|::ContentBody {
         contract: |cons|::ContentContract {
             parameters: |cons|::Range { start: 1, end: 2 },
             laws: |cons|::Range { start: 1, end: 2 },
@@ -2498,17 +2635,17 @@ public machine test_installation_checks_every_return(
         operations: |cons|::Range { start: 0, end: 1 },
         returns: |cons|::Range { start: 0, end: 2 }
     };
-    bufs.prov_mod.parameters[0] = |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true };
-    bufs.prov_mod.parameters[1] = |cons|::ParamSlot {
+    buffers.prov_mod.parameters[0] = |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true };
+    buffers.prov_mod.parameters[1] = |cons|::ParamSlot {
         place_id: 200u32,
         type_id: 15u32,
         position: 0u32,
         owned: true
     };
-    bufs.prov_mod.candidates[0].refinement.positional_params_len = 1;
-    bufs.prov_mod.laws[0] = |fw|::ContentLaw {
+    buffers.prov_mod.candidates[0].refinement.positional_params_len = 1;
+    buffers.prov_mod.laws[0] = |content_forwarding|::ContentLaw {
         algebra: 12,
-        left: |fw|::ContentLawSide {
+        left: |content_forwarding|::ContentLawSide {
             is_projection: true,
             projection: 2,
             root_place: 20,
@@ -2516,7 +2653,7 @@ public machine test_installation_checks_every_return(
             path_tag: 3,
             ..
         },
-        right: |fw|::ContentLawSide {
+        right: |content_forwarding|::ContentLawSide {
             is_projection: true,
             projection: 2,
             root_place: 30,
@@ -2525,10 +2662,10 @@ public machine test_installation_checks_every_return(
             ..
         }
     };
-    bufs.prov_mod.laws[1] = bufs.prov_mod.laws[0];
-    bufs.prov_mod.laws[1].left.root_place = 200;
-    bufs.prov_mod.laws[1].right.root_place = 300;
-    bufs.prov_mod.claims[0] = |fw|::EntryClaimRow {
+    buffers.prov_mod.laws[1] = buffers.prov_mod.laws[0];
+    buffers.prov_mod.laws[1].left.root_place = 200;
+    buffers.prov_mod.laws[1].right.root_place = 300;
+    buffers.prov_mod.claims[0] = |content_forwarding|::EntryClaimRow {
         claim: 9,
         input_place: 200,
         path_tag: 3,
@@ -2536,20 +2673,20 @@ public machine test_installation_checks_every_return(
         algebra: 12,
         owned_entry_matches: true
     };
-    bufs.prov_mod.returns[0] = |fw|::ForwardingBlockTerm {
+    buffers.prov_mod.returns[0] = |content_forwarding|::ForwardingBlockTerm {
         kind: 1,
         has_unique_returned_claim_at_path: true,
         returned_single_root_claim: 9,
         ..
     };
-    bufs.prov_mod.returns[1] = bufs.prov_mod.returns[0];
+    buffers.prov_mod.returns[1] = buffers.prov_mod.returns[0];
     mutable tokens: [|token|::LiveToken; 1];
     mutable sites: [|linear|::TokenSiteMeta; 1];
-    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_OK);
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
-    require_true(bufs.admitted_a.installation.provider_count == 1 && bufs.admitted_a.installation.region_arg_count == 2);
-    bufs.prov_mod.returns[1].returned_single_root_claim = 10;
-    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_CONSERVATION);
-    require_true(bufs.admitted_a.installation.provider_count == 0 && bufs.admitted_a.installation.region_arg_count == 0);
-    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
+    require_true(install_component(buffers, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_OK);
+    require_true(buffers.admitted_a.installation.provider_count == 1 && buffers.admitted_a.installation.region_arg_count == 2);
+    buffers.prov_mod.returns[1].returned_single_root_claim = 10;
+    require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_ERR_CONSERVATION);
+    require_true(buffers.admitted_a.installation.provider_count == 0 && buffers.admitted_a.installation.region_arg_count == 0);
+    require_true(install_component(buffers, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
 }

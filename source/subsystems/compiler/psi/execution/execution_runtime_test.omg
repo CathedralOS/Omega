@@ -1,11 +1,11 @@
-use semantics/contracts.omg as ct;
-use semantics/packages.omg as pkg;
+use semantics/contracts.omg;
+use semantics/packages.omg;
 use semantics/suspension.omg as susp;
 use semantics/unoptimized_behavior.omg as unob;
-use reach/callable_reach.omg as cr;
-use reach/callable_values.omg as cv;
-use reach/roots.omg as rt;
-use reach/static_reach_and_activation.omg as sra;
+use reach/callable_reach.omg;
+use reach/callable_values.omg;
+use reach/roots.omg;
+use reach/static_reach_and_activation.omg;
 use execution.omg as exec_ep;
 
 public trait PsiExecutionRuntimeTests {
@@ -30,8 +30,8 @@ public machine execution_contracts_and_packages_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {
-    let decl_contracts: [|ct|::DeclarationContractRow; 2] = [
-        |ct|::DeclarationContractRow {
+    let declaration_contracts: [|contracts|::DeclarationContractRow; 2] = [
+        |contracts|::DeclarationContractRow {
             id: 100u64,
             has_selected_application: true,
             selected_realization: 10u64,
@@ -40,7 +40,7 @@ public machine execution_contracts_and_packages_test()
             structural_params_start: 3u64,
             structural_params_len: 4u64
         },
-        |ct|::DeclarationContractRow {
+        |contracts|::DeclarationContractRow {
             id: 200u64,
             has_selected_application: true,
             selected_realization: 99u64,
@@ -50,150 +50,157 @@ public machine execution_contracts_and_packages_test()
             structural_params_len: 8u64
         }
     ];
-    let machines: [|ct|::MachineContractSummary; 1] = [|ct|::MachineContractSummary { machine_id: 10u64, contract_requires_start: 10u64, contract_requires_len: 1u64, contract_params_start: 20u64, contract_params_len: 2u64, body_params_start: 30u64, body_params_len: 3u64 }];
-    let boundaries: [|ct|::BoundaryContractSummary; 1] = [|ct|::BoundaryContractSummary { boundary_id: 50u64, scalar_requires_start: 40u64, scalar_requires_len: 5u64, structural_params_start: 50u64, structural_params_len: 6u64 }];
+    let machines: [|contracts|::MachineContractSummary; 1] = [|contracts|::MachineContractSummary { machine_id: 10u64, contract_requires_start: 10u64, contract_requires_len: 1u64, contract_params_start: 20u64, contract_params_len: 2u64, body_params_start: 30u64, body_params_len: 3u64 }];
+    let boundaries: [|contracts|::BoundaryContractSummary; 1] = [|contracts|::BoundaryContractSummary { boundary_id: 50u64, scalar_requires_start: 40u64, scalar_requires_len: 5u64, structural_params_start: 50u64, structural_params_len: 6u64 }];
 
     // Without required contract: uses machine's own contract
-    let req_own: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let own_requires_span: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_MACHINE,
+        |contracts|::TARGET_MACHINE,
         10u64,
         false,
         0u64
     );
-    expect(req_own.found && req_own.start == 10u64 && req_own.len == 1u64);
+    expect(own_requires_span.found && own_requires_span.start == 10u64 && own_requires_span.len == 1u64);
 
     // With matching required declaration contract: uses declaration contract
-    let req_decl: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let declaration_requires_span: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_MACHINE,
+        |contracts|::TARGET_MACHINE,
         10u64,
         true,
         100u64
     );
-    expect(req_decl.found && req_decl.start == 1u64 && req_decl.len == 2u64);
+    expect(declaration_requires_span.found && declaration_requires_span.start == 1u64 && declaration_requires_span.len == 2u64);
 
     // Mismatched realization (contract 200 targets 99, not 10): refused
-    let req_bad: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let invalid_requires_span: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_MACHINE,
+        |contracts|::TARGET_MACHINE,
         10u64,
         true,
         200u64
     );
-    expect(!req_bad.found);
+    expect(!invalid_requires_span.found);
 
     // Boundary with required contract: refused; without required: returns boundary scalar_requires
-    let b_bad: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let b_bad: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_BOUNDARY,
+        |contracts|::TARGET_BOUNDARY,
         50u64,
         true,
         100u64
     );
-    let b_ok: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let b_ok: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_BOUNDARY,
+        |contracts|::TARGET_BOUNDARY,
         50u64,
         false,
         0u64
     );
     expect(!b_bad.found && b_ok.found && b_ok.start == 40u64 && b_ok.len == 5u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 50u64) == 2u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 100u64) == 0u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 150u64) == 2u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 200u64) == 1u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 2u64, 300u64) == 2u64);
-    expect(|ct|::find_declaration_contract(@decl_contracts[..], 0u64, 100u64) == 0u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 2u64, 50u64) == 2u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 2u64, 100u64) == 0u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 2u64, 150u64) == 2u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 2u64, 200u64) == 1u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 2u64, 300u64) == 2u64);
+    expect(|contracts|::find_declaration_contract(@declaration_contracts[..], 0u64, 100u64) == 0u64);
 
     // Structural parameters for invocation vs callable
-    let inv_p: |ct|::SpanLookup = |ct|::invocation_structural_params_span(
+    let inv_p: |contracts|::SpanLookup = |contracts|::invocation_structural_params_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
-        |ct|::TARGET_MACHINE,
+        |contracts|::TARGET_MACHINE,
         10u64,
         true,
         100u64
     );
-    let call_p: |ct|::SpanLookup = |ct|::callable_structural_params_span(@machines[..], 1u64, @boundaries[..], 1u64, |ct|::TARGET_MACHINE, 10u64);
-    expect(inv_p.found && inv_p.start == 3u64 && inv_p.len == 4u64);
-    expect(call_p.found && call_p.start == 30u64 && call_p.len == 3u64);
-
-    // Invalid target_kind tags must fail closed instead of falling back to boundary lookup.
-    let bad_req_zero: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let call_p: |contracts|::SpanLookup = |contracts|::callable_structural_params_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        |contracts|::TARGET_MACHINE,
+        10u64
+    );
+    expect(inv_p.found && inv_p.start == 3u64 && inv_p.len == 4u64);
+    expect(call_p.found && call_p.start == 30u64 && call_p.len == 3u64);
+
+    // Invalid target_kind tags must fail closed instead of falling back to boundary lookup.
+    let zero_requires_span: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
+        @machines[..],
+        1u64,
+        @boundaries[..],
+        1u64,
+        @declaration_contracts[..],
         2u64,
         0u8,
         50u64,
         false,
         0u64
     );
-    let bad_req_unknown: |ct|::SpanLookup = |ct|::invocation_requires_span(
+    let unknown_requires_span: |contracts|::SpanLookup = |contracts|::invocation_requires_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
         99u8,
         50u64,
         false,
         0u64
     );
-    let bad_call_p: |ct|::SpanLookup = |ct|::callable_structural_params_span(@machines[..], 1u64, @boundaries[..], 1u64, 99u8, 50u64);
-    let bad_inv_p: |ct|::SpanLookup = |ct|::invocation_structural_params_span(
+    let bad_call_p: |contracts|::SpanLookup = |contracts|::callable_structural_params_span(@machines[..], 1u64, @boundaries[..], 1u64, 99u8, 50u64);
+    let bad_inv_p: |contracts|::SpanLookup = |contracts|::invocation_structural_params_span(
         @machines[..],
         1u64,
         @boundaries[..],
         1u64,
-        @decl_contracts[..],
+        @declaration_contracts[..],
         2u64,
         99u8,
         50u64,
         false,
         0u64
     );
-    expect(!bad_req_zero.found && !bad_req_unknown.found && !bad_call_p.found && !bad_inv_p.found);
+    expect(!zero_requires_span.found && !unknown_requires_span.found && !bad_call_p.found && !bad_inv_p.found);
 
     // Package abstract witnesses: sorted and deduplicated across schemas + openings
     let pool: [u64; 6] = [30u64, 10u64, 20u64, 10u64, 40u64, 20u64];
-    let schemas: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 3u64 }];
-    let openings: [|pkg|::TerminalPackageOpening; 1] = [|pkg|::TerminalPackageOpening { machine_id: 2u64, record_type: 1u64, subject_place: 5u64, witnesses_start: 3u64, witnesses_len: 3u64 }];
+    let schemas: [|packages|::TerminalPackageSchema; 1] = [|packages|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 3u64 }];
+    let openings: [|packages|::TerminalPackageOpening; 1] = [|packages|::TerminalPackageOpening { machine_id: 2u64, record_type: 1u64, subject_place: 5u64, witnesses_start: 3u64, witnesses_len: 3u64 }];
     mutable witnesses: [u64; 8];
-    let wn: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 1u64, @openings[..], 1u64, @pool[..], @mutable witnesses[..]);
+    let wn: u64 = |packages|::collect_abstract_witnesses(@schemas[..], 1u64, @openings[..], 1u64, @pool[..], @mutable witnesses[..]);
     expect(wn == 4u64 && witnesses[0u64] == 10u64 && witnesses[1u64] == 20u64 && witnesses[2u64] == 30u64 && witnesses[3u64] == 40u64);
 }
 
@@ -276,16 +283,16 @@ public machine suspension_plan_value_ids_and_fingerprint_test()
     let rid_p2: u64 = |susp|::suspension_place_report_identity(1u64, lives[1u64], @segments[..]);
     expect(rid_f1 != rid_f2 && rid_f1 != rid_p2);
 
-    let fp1: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
-    let fp2: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
-    expect(fp1 == fp2 && fp1 != 0u64);
+    let suspension_frontier_fingerprint_result: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
+    let suspension_frontier_fingerprint_result_2: u64 = |susp|::suspension_frontier_fingerprint(plan, @lives[..], @segments[..]);
+    expect(suspension_frontier_fingerprint_result == suspension_frontier_fingerprint_result_2 && suspension_frontier_fingerprint_result != 0u64);
 }
 
 public machine unoptimized_behavior_and_task_activation_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {
-    let ops: [|unob|::OperationReachRow; 5] = [
+    let operations: [|unob|::OperationReachRow; 5] = [
         |unob|::OperationReachRow {
             operation_id: 1u64,
             reach_kind: |unob|::REACH_MACHINE,
@@ -324,7 +331,7 @@ public machine unoptimized_behavior_and_task_activation_test()
     let blocks: [|unob|::BlockBehaviorSummary; 1] = [|unob|::BlockBehaviorSummary { block_id: 7u64, ops_start: 0u64, ops_len: 5u64, term_reach_kind: |unob|::REACH_BOUNDARY, term_reach_target: 55u64, term_is_crash: true, term_crash_cause: 1u8, cleanups_start: 0u64, cleanups_len: 2u64 }];
 
     mutable captured: [|unob|::UnoptimizedBehaviorOp; 10];
-    let count: u64 = |unob|::capture_unoptimized_behavior(@blocks[..], 1u64, @ops[..], @cleanups[..], @mutable captured[..]);
+    let count: u64 = |unob|::capture_unoptimized_behavior(@blocks[..], 1u64, @operations[..], @cleanups[..], @mutable captured[..]);
     // 3 ops (Machine, Boundary, InstructionService(Some)) + 1 term Boundary + 1 Crash + 1 InvokeOwned cleanup = 6
     expect(count == 6u64);
     expect(captured[0u64].kind == |unob|::BEHAVIOR_INVOCATION && captured[0u64].target_or_cause == 10u64);
@@ -370,23 +377,23 @@ public machine test_wired_all_psi_execution_entrypoints()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {
-    let emp: |cr|::PossibilitiesSpan = |exec_ep|::exec_possibilities_span_empty();
-    expect(|cr|::possibilities_span_is_bottom(emp));
-    let empty_cv: [|cv|::TerminalCallableContract; 0] = [];
-    expect(|exec_ep|::exec_catalog_contract_index(@empty_cv[..], 0u64, 1u32) == |cv|::CATALOG_NOT_FOUND);
-    let empty_ct: [|ct|::DeclarationContractRow; 0] = [];
+    let emp: |callable_reach|::PossibilitiesSpan = |exec_ep|::exec_possibilities_span_empty();
+    expect(|callable_reach|::possibilities_span_is_bottom(emp));
+    let empty_cv: [|callable_values|::TerminalCallableContract; 0] = [];
+    expect(|exec_ep|::exec_catalog_contract_index(@empty_cv[..], 0u64, 1u32) == |callable_values|::CATALOG_NOT_FOUND);
+    let empty_ct: [|contracts|::DeclarationContractRow; 0] = [];
     expect(|exec_ep|::exec_find_declaration_contract(@empty_ct[..], 0u64, 1u64) == 0u64);
-    let empty_sc: [|pkg|::TerminalPackageSchema; 0] = [];
-    let empty_op: [|pkg|::TerminalPackageOpening; 0] = [];
+    let empty_sc: [|packages|::TerminalPackageSchema; 0] = [];
+    let empty_op: [|packages|::TerminalPackageOpening; 0] = [];
     let empty_wp: [u64; 0] = [];
     mutable out_w: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     expect(|exec_ep|::exec_collect_abstract_witnesses(@empty_sc[..], 0u64, @empty_op[..], 0u64, @empty_wp[..], @mutable out_w[..]) == 0u64);
-    let empty_m: [|rt|::ModuleMachineEntry; 0] = [];
-    let nres: |rt|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 0u64);
-    expect(nres.status == |rt|::NOMINAL_MISSING_DECL);
-    let nres_mult: |rt|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 99u64);
-    expect(nres_mult.status == |rt|::NOMINAL_MULTIPLICITY && nres_mult.multiplicity == 0u64);
-    let hdr_ok: |sra|::ExecutionDeclarationsHeader = |sra|::ExecutionDeclarationsHeader {
+    let empty_m: [|roots|::ModuleMachineEntry; 0] = [];
+    let nres: |roots|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 0u64);
+    expect(nres.status == |roots|::NOMINAL_MISSING_DECL);
+    let nres_mult: |roots|::NominalResolveResult = |exec_ep|::exec_nominal_root_resolve(@empty_m[..], 0u64, 99u64);
+    expect(nres_mult.status == |roots|::NOMINAL_MULTIPLICITY && nres_mult.multiplicity == 0u64);
+    let header_ok: |static_reach_and_activation|::ExecutionDeclarationsHeader = |static_reach_and_activation|::ExecutionDeclarationsHeader {
         callable_count: 1u32,
         package_count: 0u32,
         unoptimized_behavior_count: 0u32,
@@ -396,7 +403,7 @@ public machine test_wired_all_psi_execution_entrypoints()
         suspension_call_plans_len: 0u32,
         task_activation_demand_count: 0u32
     };
-    expect(|exec_ep|::exec_declarations_consistent(hdr_ok));
+    expect(|exec_ep|::exec_declarations_consistent(header_ok));
     let plan: |susp|::SuspensionCallPlan = |susp|::SuspensionCallPlan {
         operation: 0u64,
         crossing: 0u64,
@@ -432,27 +439,27 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     mutable pool: [u64; 72];
     fill_unsorted_pool(@mutable pool[..], 0u64);
 
-    let schemas: [|pkg|::TerminalPackageSchema; 2] = [
-        |pkg|::TerminalPackageSchema {
+    let schemas: [|packages|::TerminalPackageSchema; 2] = [
+        |packages|::TerminalPackageSchema {
             record_type: 1u64,
             witnesses_start: 0u64,
             witnesses_len: 20u64
         },
-        |pkg|::TerminalPackageSchema {
+        |packages|::TerminalPackageSchema {
             record_type: 2u64,
             witnesses_start: 20u64,
             witnesses_len: 16u64
         }
     ];
-    let openings: [|pkg|::TerminalPackageOpening; 2] = [
-        |pkg|::TerminalPackageOpening {
+    let openings: [|packages|::TerminalPackageOpening; 2] = [
+        |packages|::TerminalPackageOpening {
             machine_id: 10u64,
             record_type: 1u64,
             subject_place: 1u64,
             witnesses_start: 36u64,
             witnesses_len: 20u64
         },
-        |pkg|::TerminalPackageOpening {
+        |packages|::TerminalPackageOpening {
             machine_id: 11u64,
             record_type: 2u64,
             subject_place: 2u64,
@@ -463,37 +470,37 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
 
     // Generous buffer (72 slots): collects all 72 then heapsorts + dedups to 48.
     mutable out_wide: [u64; 72];
-    let wide_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_wide[..]);
+    let wide_n: u64 = |packages|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_wide[..]);
     expect(wide_n == 48u64);
     verify_expected_48(@out_wide[..], 0u64);
 
     // Exact-fit buffer (48 slots < 72 raw inputs): triggers mid-stream compact-on-full
     // and still produces all 48 sorted unique witnesses.
     mutable out_tight: [u64; 48];
-    let tight_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_tight[..]);
+    let tight_n: u64 = |packages|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_tight[..]);
     expect(tight_n == 48u64);
     verify_expected_48(@out_tight[..], 0u64);
 
     // Strictly sorted fast path (48 ascending witnesses).
     mutable sorted_pool: [u64; 48];
     fill_sorted_pool(@mutable sorted_pool[..], 0u64);
-    let one_schema: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 48u64 }];
-    let no_openings: [|pkg|::TerminalPackageOpening; 0] = [];
+    let one_schema: [|packages|::TerminalPackageSchema; 1] = [|packages|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 48u64 }];
+    let no_openings: [|packages|::TerminalPackageOpening; 0] = [];
     mutable out_fast: [u64; 48];
-    let fast_n: u64 = |pkg|::collect_abstract_witnesses(@one_schema[..], 1u64, @no_openings[..], 0u64, @sorted_pool[..], @mutable out_fast[..]);
+    let fast_n: u64 = |packages|::collect_abstract_witnesses(@one_schema[..], 1u64, @no_openings[..], 0u64, @sorted_pool[..], @mutable out_fast[..]);
     expect(fast_n == 48u64);
     verify_expected_48(@out_fast[..], 0u64);
 
     // Non-decreasing with duplicates fast path.
     let dup_sorted_pool: [u64; 8] = [10u64, 10u64, 20u64, 20u64, 20u64, 30u64, 40u64, 40u64];
-    let dup_schema: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 8u64 }];
+    let dup_schema: [|packages|::TerminalPackageSchema; 1] = [|packages|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 8u64 }];
     mutable out_dup: [u64; 8];
-    let dup_n: u64 = |pkg|::collect_abstract_witnesses(@dup_schema[..], 1u64, @no_openings[..], 0u64, @dup_sorted_pool[..], @mutable out_dup[..]);
+    let dup_n: u64 = |packages|::collect_abstract_witnesses(@dup_schema[..], 1u64, @no_openings[..], 0u64, @dup_sorted_pool[..], @mutable out_dup[..]);
     expect(dup_n == 4u64 && out_dup[0u64] == 10u64 && out_dup[1u64] == 20u64 && out_dup[2u64] == 30u64 && out_dup[3u64] == 40u64);
 
     // Undersized 16-slot output buffer saturates cleanly without OOB.
     mutable out_cap: [u64; 16];
-    let cap_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_cap[..]);
+    let cap_n: u64 = |packages|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_cap[..]);
     expect(cap_n == 16u64);
     verify_strictly_increasing(@out_cap[..], 16u64, 1u64);
 

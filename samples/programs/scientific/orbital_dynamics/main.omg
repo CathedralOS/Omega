@@ -22,7 +22,8 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     blocks?
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: bool8 = blocks? |protocol|::read(@mutable main.protocol);
     transition valid {
         true -> validate(main),
@@ -39,7 +40,8 @@ machine main(
     machine validate(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         let steps: f64 = main.protocol.fields[6];
         transition main.protocol.fields[0] > 0.0 && main.protocol.fields[0] <= 1000000.0 && main.protocol.fields[1] >= -1000000.0 && main.protocol.fields[1] <= 1000000.0
                 && main.protocol.fields[2] >= -1000000.0 && main.protocol.fields[2] <= 1000000.0 && main.protocol.fields[3] >= -1000000.0 && main.protocol.fields[3] <= 1000000.0
@@ -62,7 +64,8 @@ machine main(
         count: f64
     )
         requires count == count && count >= 1.0 && count <= 4096.0
-        terminates? {
+        terminates?
+    {
         let steps: i32 = |float_operations|::I32::from_f64(count);
         match |float_operations|::F64::from_i32(steps) == count {
             true -> configure(main, steps),
@@ -74,7 +77,8 @@ machine main(
         main: @mutable Main,
         steps: i32
     )
-        terminates? {
+        terminates?
+    {
         main.steps = steps as i32 + |numeric_policy|::Wrapping;
         main.step = 0 as + |numeric_policy|::Wrapping;
         main.time = 0.0;
@@ -85,41 +89,43 @@ machine main(
         main.orbit.vy = main.protocol.fields[4];
         main.orbit.timestep = main.protocol.fields[5];
         main.orbit.collision = false;
-        let first_value: f64 = main.orbit.x;
-        let second_value: f64 = main.orbit.y;
-        transition first_value * first_value + second_value * second_value > 0.0 {
-            true -> coordinates(main, first_value, second_value),
+        let initial_x: f64 = main.orbit.x;
+        let initial_y: f64 = main.orbit.y;
+        transition initial_x * initial_x + initial_y * initial_y > 0.0 {
+            true -> coordinates(main, initial_x, initial_y),
             false -> range(main)
         }
     }
 
     machine coordinates(
         main: @mutable Main,
-        first_value: f64,
-        second_value: f64
+        initial_x: f64,
+        initial_y: f64
     )
-        terminates? {
-        transition first_value == first_value && first_value >= -1000000.0 && first_value <= 1000000.0 && second_value == second_value && second_value >= -1000000.0
-                && second_value <= 1000000.0 {
-            true -> bounded(main, first_value, second_value),
+        terminates?
+    {
+        transition initial_x == initial_x && initial_x >= -1000000.0 && initial_x <= 1000000.0 && initial_y == initial_y && initial_y >= -1000000.0
+                && initial_y <= 1000000.0 {
+            true -> bounded(main, initial_x, initial_y),
             false -> range(main)
         }
     }
 
     machine bounded(
         main: @mutable Main,
-        first_value: f64,
-        second_value: f64
+        initial_x: f64,
+        initial_y: f64
     )
-        requires first_value == first_value
-            && first_value >= -1000000.0
-            && first_value <= 1000000.0
-            && second_value == second_value
-            && second_value >= -1000000.0
-            && second_value <= 1000000.0
-        terminates? {
-        main.orbit.x = |orbit|::coordinate(first_value);
-        main.orbit.y = |orbit|::coordinate(second_value);
+        requires initial_x == initial_x
+            && initial_x >= -1000000.0
+            && initial_x <= 1000000.0
+            && initial_y == initial_y
+            && initial_y >= -1000000.0
+            && initial_y <= 1000000.0
+        terminates?
+    {
+        main.orbit.x = |orbit|::coordinate(initial_x);
+        main.orbit.y = |orbit|::coordinate(initial_y);
         transition {
             _ -> radius(main)
         }
@@ -128,7 +134,8 @@ machine main(
     machine radius(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         transition main.orbit.x * main.orbit.x + main.orbit.y * main.orbit.y > 0.000000000001 {
             true -> initial(main),
             false -> collision(main)
@@ -138,7 +145,8 @@ machine main(
     machine initial(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         |orbit|::diagnostics(@mutable main.orbit);
         main.orbit.initial_energy = main.orbit.energy;
         main.orbit.initial_momentum = main.orbit.momentum;
@@ -151,7 +159,8 @@ machine main(
     machine checkpoint(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         |console|::Console::write("checkpoint,");
         |protocol|::integer(@mutable main.protocol, main.step);
         |console|::Console::write(",");
@@ -182,7 +191,8 @@ machine main(
     machine advance(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         |orbit|::step(@mutable main.orbit);
         transition main.orbit.collision {
             true -> collision(main),
@@ -193,7 +203,8 @@ machine main(
     machine advanced(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.step = main.step + 1;
         main.time = main.time + main.orbit.timestep;
         transition main.orbit.periapsis {
@@ -205,7 +216,8 @@ machine main(
     machine event(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         |console|::Console::write("periapsis,");
         let time: f64 = main.time - main.orbit.timestep + main.orbit.event_fraction * main.orbit.timestep;
         |protocol|::number(@mutable main.protocol, time);
@@ -235,7 +247,8 @@ machine entry_start()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     blocks?
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

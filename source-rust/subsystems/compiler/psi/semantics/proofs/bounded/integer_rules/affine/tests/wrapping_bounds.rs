@@ -543,27 +543,32 @@ fn signed_wrapping_add_demands_evidence_on_the_side_its_addend_can_cross() {
 
 #[test]
 fn an_unsigned_zero_add_keeps_its_existing_guard_in_a_relative_order_proof() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let root = value(1, ty);
-    let same = value(2, ty);
-    let target = value(3, ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let root = value(1, integer_type);
+    let same = value(2, integer_type);
+    let target = value(3, integer_type);
     let add = |operand: &ScalarTerm, amount| {
-        ScalarTerm::wrapping_integer_add(ty, operand.clone(), unsigned_literal(ty, amount)).unwrap()
+        ScalarTerm::wrapping_integer_add(
+            integer_type,
+            operand.clone(),
+            unsigned_literal(integer_type, amount),
+        )
+        .unwrap()
     };
     let axioms = [
         Proposition::Equal(same.clone(), add(&root, 0)),
         Proposition::Equal(target.clone(), add(&same, 1)),
     ];
     let form = check_integer_affine_witness(
-        &value_context(ScalarType::Integer(ty), 3),
+        &value_context(ScalarType::Integer(integer_type), 3),
         &axioms,
         &affine_witness(root.clone(), target.clone(), vec![0, 1], vec![None, None]),
     )
     .unwrap();
     let guards = Proposition::Conjunction(vec![
         Proposition::LessOrEqual(root.clone(), root.clone()),
-        Proposition::LessOrEqual(root.clone(), unsigned_literal(ty, 255)),
-        Proposition::LessOrEqual(same, unsigned_literal(ty, 254)),
+        Proposition::LessOrEqual(root.clone(), unsigned_literal(integer_type, 255)),
+        Proposition::LessOrEqual(same, unsigned_literal(integer_type, 254)),
     ]);
     assert_eq!(
         map_integer_affine_bound(&form, &guards),
@@ -573,17 +578,17 @@ fn an_unsigned_zero_add_keeps_its_existing_guard_in_a_relative_order_proof() {
 
 #[test]
 fn wrapping_division_and_remainder_bounds_require_constant_nonzero_divisor_and_no_min_overflow() {
-    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let context = value_context(ScalarType::Integer(ty), 2);
-    let left = value(1, ty);
-    let right = value(2, ty);
+    let integer_type = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let context = value_context(ScalarType::Integer(integer_type), 2);
+    let left = value(1, integer_type);
+    let right = value(2, integer_type);
     let div = ScalarTerm::WrappingIntegerDivide {
-        scalar_type: ty,
+        scalar_type: integer_type,
         left: Box::new(left.clone()),
         right: Box::new(right.clone()),
     };
     let rem = ScalarTerm::WrappingIntegerRemainder {
-        scalar_type: ty,
+        scalar_type: integer_type,
         left: Box::new(left.clone()),
         right: Box::new(right.clone()),
     };
@@ -602,32 +607,38 @@ fn wrapping_division_and_remainder_bounds_require_constant_nonzero_divisor_and_n
 
     // Positive: left in [10, 127], right in [10, 10] => left /% right >= 1 and left %% right <= 9.
     let lower_evidence = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
-        Proposition::LessOrEqual(left.clone(), literal(ty, 127)),
-        Proposition::LessOrEqual(literal(ty, 10), right.clone()),
-        Proposition::LessOrEqual(right.clone(), literal(ty, 10)),
+        Proposition::LessOrEqual(literal(integer_type, 10), left.clone()),
+        Proposition::LessOrEqual(left.clone(), literal(integer_type, 127)),
+        Proposition::LessOrEqual(literal(integer_type, 10), right.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(integer_type, 10)),
     ]);
     assert_eq!(
         map!(&div_form => &lower_evidence),
-        Ok(Proposition::LessOrEqual(literal(ty, 1), div.clone()))
+        Ok(Proposition::LessOrEqual(
+            literal(integer_type, 1),
+            div.clone()
+        ))
     );
     let upper_evidence = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(left.clone(), literal(ty, 127)),
-        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
-        Proposition::LessOrEqual(right.clone(), literal(ty, 10)),
-        Proposition::LessOrEqual(literal(ty, 10), right.clone()),
+        Proposition::LessOrEqual(left.clone(), literal(integer_type, 127)),
+        Proposition::LessOrEqual(literal(integer_type, 10), left.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(integer_type, 10)),
+        Proposition::LessOrEqual(literal(integer_type, 10), right.clone()),
     ]);
     assert_eq!(
         map!(&rem_form => &upper_evidence),
-        Ok(Proposition::LessOrEqual(rem.clone(), literal(ty, 9)))
+        Ok(Proposition::LessOrEqual(
+            rem.clone(),
+            literal(integer_type, 9)
+        ))
     );
 
     // Negative twin 1: signed MIN /% -1 and MIN %% -1 must reject for overflow.
     let overflow_evidence = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(literal(ty, -128), left.clone()),
-        Proposition::LessOrEqual(left.clone(), literal(ty, 0)),
-        Proposition::LessOrEqual(literal(ty, -2), right.clone()),
-        Proposition::LessOrEqual(right.clone(), literal(ty, -1)),
+        Proposition::LessOrEqual(literal(integer_type, -128), left.clone()),
+        Proposition::LessOrEqual(left.clone(), literal(integer_type, 0)),
+        Proposition::LessOrEqual(literal(integer_type, -2), right.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(integer_type, -1)),
     ]);
     assert_eq!(
         map!(&div_form => &overflow_evidence),
@@ -640,10 +651,10 @@ fn wrapping_division_and_remainder_bounds_require_constant_nonzero_divisor_and_n
 
     // Negative twin 2: divisor interval spanning zero must reject.
     let zero_spanning = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
-        Proposition::LessOrEqual(left, literal(ty, 20)),
-        Proposition::LessOrEqual(literal(ty, -1), right.clone()),
-        Proposition::LessOrEqual(right, literal(ty, 1)),
+        Proposition::LessOrEqual(literal(integer_type, 10), left.clone()),
+        Proposition::LessOrEqual(left, literal(integer_type, 20)),
+        Proposition::LessOrEqual(literal(integer_type, -1), right.clone()),
+        Proposition::LessOrEqual(right, literal(integer_type, 1)),
     ]);
     assert_eq!(
         map!(&div_form => &zero_spanning),

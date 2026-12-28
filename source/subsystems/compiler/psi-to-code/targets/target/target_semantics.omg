@@ -3,10 +3,10 @@
 // `TargetEntryStackGuarantee`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/target_semantics.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use target_profile.omg as tp;
-use features/aarch64_features.omg as af;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use target_profile.omg;
+use features/aarch64_features.omg;
 
 public const PROJECTION_GUARANTEED_ENTRY_STACK: u8 = 1u8;
 public const SUBJECT_UEFI_X86_64: u8 = 1u8;
@@ -64,19 +64,19 @@ public machine subject_name(
 // Closes the selected profile's address model (`u32` or `u64` address carrier)
 // with raw BLAKE3 commitment matching `TargetSemantics::close_address_model`.
 public machine close_address_model(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     profile: u8
 ) -> TargetAddressModel {
-    let bits_opt: |tp|::OptU32 = |tp|::profile_address_bits(profile);
+    let bits_opt: |target_profile|::OptU32 = |target_profile|::profile_address_bits(profile);
     let outcome: TargetAddressModel = match bits_opt.some && (bits_opt.value == 32u32 || bits_opt.value == 64u32) {
         true -> {
             let carrier_bits: u16 = bits_opt.value as u16;
             let version: u32 = 1u32;
-            |dde|::dde_init(enc, "omega.target-semantics.default-address-model.v1");
-            |dde|::dde_raw(enc, |tp|::profile_identity(profile));
-            |dde|::dde_u32(enc, version);
-            |dde|::dde_u16(enc, carrier_bits);
-            let commitment: [u8; 32] = |dde|::dde_finish(enc);
+            |digest_encoder|::dde_init(enc, "omega.target-semantics.default-address-model.v1");
+            |digest_encoder|::dde_raw(enc, |target_profile|::profile_identity(profile));
+            |digest_encoder|::dde_u32(enc, version);
+            |digest_encoder|::dde_u16(enc, carrier_bits);
+            let commitment: [u8; 32] = |digest_encoder|::dde_finish(enc);
             TargetAddressModel {
                 valid: true,
                 profile: profile,
@@ -90,51 +90,51 @@ public machine close_address_model(
                 profile: profile,
                 carrier_bits: 0u16,
                 semantics_version: 0u32,
-                commitment: |af|::digest32_zero()
+                commitment: |aarch64_features|::digest32_zero()
             }
     };
     outcome
 }
 
 machine observation_commitment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     subject: @[u8],
     profile: u8
 ) -> [u8; 32] {
-    let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PROJECTION_SEMANTICS_VERSION);
-    |dde|::dde_init(enc, "");
-    |dde|::dde_bytes(enc, "omega.target-semantics.observation-application.v1");
-    |dde|::dde_bytes(enc, projection_name(PROJECTION_GUARANTEED_ENTRY_STACK));
-    |dde|::dde_bytes(enc, subject);
-    |dde|::dde_bytes(enc, @ver_bytes[..]);
-    |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
-    |dde|::dde_finish(enc)
+    let ver_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(PROJECTION_SEMANTICS_VERSION);
+    |digest_encoder|::dde_init(enc, "");
+    |digest_encoder|::dde_bytes(enc, "omega.target-semantics.observation-application.v1");
+    |digest_encoder|::dde_bytes(enc, projection_name(PROJECTION_GUARANTEED_ENTRY_STACK));
+    |digest_encoder|::dde_bytes(enc, subject);
+    |digest_encoder|::dde_bytes(enc, @ver_bytes[..]);
+    |digest_encoder|::dde_bytes(enc, |target_profile|::profile_identity(profile));
+    |digest_encoder|::dde_finish(enc)
 }
 
 machine closed_commitment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     app_commitment: @[u8; 32],
     available_bytes: u64,
     required_alignment: u64,
     reserve_bytes: u64
 ) -> [u8; 32] {
-    let avail_b: [u8; 8] = |cb|::u64_to_le_bytes(available_bytes);
-    let align_b: [u8; 8] = |cb|::u64_to_le_bytes(required_alignment);
-    let res_b: [u8; 8] = |cb|::u64_to_le_bytes(reserve_bytes);
-    |dde|::dde_init(enc, "");
-    |dde|::dde_bytes(enc, "omega.target-semantics.closed-entry-stack-guarantee.v2");
-    |dde|::dde_bytes(enc, @app_commitment[..]);
-    |dde|::dde_bytes(enc, @avail_b[..]);
-    |dde|::dde_bytes(enc, @align_b[..]);
-    |dde|::dde_bytes(enc, @res_b[..]);
-    |dde|::dde_finish(enc)
+    let avail_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(available_bytes);
+    let align_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(required_alignment);
+    let res_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(reserve_bytes);
+    |digest_encoder|::dde_init(enc, "");
+    |digest_encoder|::dde_bytes(enc, "omega.target-semantics.closed-entry-stack-guarantee.v2");
+    |digest_encoder|::dde_bytes(enc, @app_commitment[..]);
+    |digest_encoder|::dde_bytes(enc, @avail_b[..]);
+    |digest_encoder|::dde_bytes(enc, @align_b[..]);
+    |digest_encoder|::dde_bytes(enc, @res_b[..]);
+    |digest_encoder|::dde_finish(enc)
 }
 
 public machine guaranteed_entry_stack_uefi_x64(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     selected_profile: u8
 ) -> SymbolicTargetObservationApplication {
-    let outcome: SymbolicTargetObservationApplication = match selected_profile != |tp|::PROFILE_UEFI_X64 {
+    let outcome: SymbolicTargetObservationApplication = match selected_profile != |target_profile|::PROFILE_UEFI_X64 {
         true ->
             SymbolicTargetObservationApplication {
                 ok: false,
@@ -142,8 +142,8 @@ public machine guaranteed_entry_stack_uefi_x64(
                 subject_id: SUBJECT_UEFI_X86_64,
                 projection_semantics_version: PROJECTION_SEMANTICS_VERSION,
                 selected_profile: selected_profile,
-                required_profile: |tp|::PROFILE_UEFI_X64,
-                compatibility_commitment: |af|::digest32_zero()
+                required_profile: |target_profile|::PROFILE_UEFI_X64,
+                compatibility_commitment: |aarch64_features|::digest32_zero()
             },
         _ -> {
             let subj: @[u8] = subject_name(SUBJECT_UEFI_X86_64);
@@ -154,7 +154,7 @@ public machine guaranteed_entry_stack_uefi_x64(
                 subject_id: SUBJECT_UEFI_X86_64,
                 projection_semantics_version: PROJECTION_SEMANTICS_VERSION,
                 selected_profile: selected_profile,
-                required_profile: |tp|::PROFILE_UEFI_X64,
+                required_profile: |target_profile|::PROFILE_UEFI_X64,
                 compatibility_commitment: commit
             }
         }
@@ -163,7 +163,7 @@ public machine guaranteed_entry_stack_uefi_x64(
 }
 
 public machine close_guaranteed_entry_stack_uefi_x64(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     selected_profile: u8
 ) -> TargetEntryStackGuarantee {
     let app: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, selected_profile);
@@ -175,7 +175,7 @@ public machine close_guaranteed_entry_stack_uefi_x64(
                 guaranteed_available_bytes: 0u64,
                 required_alignment: 0u64,
                 admission_reserve_bytes: 0u64,
-                compatibility_commitment: |af|::digest32_zero()
+                compatibility_commitment: |aarch64_features|::digest32_zero()
             },
         _ -> {
             let commit: [u8; 32] = closed_commitment(
@@ -228,26 +228,26 @@ public machine application_eq(
     right: @SymbolicTargetObservationApplication
 ) -> bool8 {
     left.ok == right.ok && left.projection_id == right.projection_id && left.subject_id == right.subject_id && left.projection_semantics_version == right.projection_semantics_version
-        && left.selected_profile == right.selected_profile && left.required_profile == right.required_profile && |af|::digest32_eq(
+        && left.selected_profile == right.selected_profile && left.required_profile == right.required_profile && |aarch64_features|::digest32_eq(
         @left.compatibility_commitment,
         @right.compatibility_commitment
     )
 }
 
 public machine application_matches_exact_uefi_x64(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     app: @SymbolicTargetObservationApplication
 ) -> bool8 {
-    let expected: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
+    let expected: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, |target_profile|::PROFILE_UEFI_X64);
     expected.ok && application_eq(app, @expected)
 }
 
 public machine guarantee_matches_exact_uefi_x64(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     guarantee: @TargetEntryStackGuarantee
 ) -> bool8 {
-    let expected: TargetEntryStackGuarantee = close_guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
+    let expected: TargetEntryStackGuarantee = close_guaranteed_entry_stack_uefi_x64(enc, |target_profile|::PROFILE_UEFI_X64);
     expected.ok && guarantee.ok && application_eq(@guarantee.application, @expected.application) && guarantee.guaranteed_available_bytes == expected.guaranteed_available_bytes
         && guarantee.required_alignment == expected.required_alignment && guarantee.admission_reserve_bytes == expected.admission_reserve_bytes
-        && |af|::digest32_eq(@guarantee.compatibility_commitment, @expected.compatibility_commitment)
+        && |aarch64_features|::digest32_eq(@guarantee.compatibility_commitment, @expected.compatibility_commitment)
 }

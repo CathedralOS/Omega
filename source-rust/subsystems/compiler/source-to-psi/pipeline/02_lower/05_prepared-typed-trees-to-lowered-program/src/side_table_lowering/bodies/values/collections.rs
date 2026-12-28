@@ -120,21 +120,21 @@ impl BodyLowerer<'_, '_> {
                         qualification,
                         terminal_psi::StructuralAccess::SharedBorrow,
                     );
-                    let view_ty = Some(ValueType::record(view_record));
-                    let view_expr = Expression::new(
+                    let view_type = Some(ValueType::record(view_record));
+                    let view_expression = Expression::new(
                         ExpressionKind::CollectionView {
                             base: std::sync::Arc::new(self.shared_borrow_place(collection, base)),
                             access: language_core::ReferenceAccess::Shared,
                             element,
                             contract: None,
                         },
-                        view_ty,
+                        view_type,
                         source,
                     );
                     if start.is_none() && end.is_none() {
-                        return Ok(view_expr);
+                        return Ok(view_expression);
                     }
-                    view_expr
+                    view_expression
                 } else {
                     base
                 };
@@ -473,5 +473,73 @@ impl BodyLowerer<'_, '_> {
             source,
         });
         Ok(true)
+    }
+}
+
+pub(super) fn element_value_type_for_record(
+    context: &SideTableContext<'_>,
+    element_record: semantic_vocabulary::StructuralTypeId,
+    qualification: crate::body::Qualification,
+) -> Option<ValueType> {
+    let row = context.records.get(element_record)?;
+    match row.shape {
+        StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification: element_qualification,
+        } => {
+            let effective_qualification = if qualification.is_none() {
+                element_qualification
+            } else {
+                qualification
+            };
+            Some(ValueType::Scalar(scalar_type, effective_qualification))
+        }
+        _ => Some(ValueType::Record(
+            element_record,
+            qualification,
+            crate::body::Regions::NONE,
+        )),
+    }
+}
+
+pub(super) fn default_index_contract(primitive: CollectionPrimitive) -> CollectionContract {
+    let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let u64_scalar = ScalarType::Integer(u64_type);
+    CollectionContract {
+        primitive,
+        requires: std::sync::Arc::from([Proposition::LessThan(
+            ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
+            ScalarTerm::ViewExtent {
+                root: PlaceId::new(1).expect("place1"),
+                path: Vec::new(),
+                scalar_type: u64_type,
+            },
+        )]),
+        ensures: std::sync::Arc::from([]),
+        extent: None,
+    }
+}
+
+fn default_range_contract() -> CollectionContract {
+    let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let u64_scalar = ScalarType::Integer(u64_type);
+    CollectionContract {
+        primitive: CollectionPrimitive::Range,
+        requires: std::sync::Arc::from([Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
+                ScalarTerm::value(ValueId::new(2).expect("val2"), u64_scalar),
+            ),
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(2).expect("val2"), u64_scalar),
+                ScalarTerm::ViewExtent {
+                    root: PlaceId::new(1).expect("place1"),
+                    path: Vec::new(),
+                    scalar_type: u64_type,
+                },
+            ),
+        ])]),
+        ensures: std::sync::Arc::from([]),
+        extent: None,
     }
 }

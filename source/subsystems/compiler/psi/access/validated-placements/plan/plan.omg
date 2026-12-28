@@ -392,26 +392,26 @@ public data AutoCleanupSelection [copy] {
 }
 
 public machine validate_auto_cleanup_selection(
-    sel: AutoCleanupSelection
+    auto_cleanup_selection: AutoCleanupSelection
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match !sel.has_auto_cleanup {
+    let outcome: u8 = match !auto_cleanup_selection.has_auto_cleanup {
         true -> AUTO_CLEANUP_OK,
         false ->
-            match sel.domain_package_id == 0u64 || sel.carrier_package_id == 0u64 {
+            match auto_cleanup_selection.domain_package_id == 0u64 || auto_cleanup_selection.carrier_package_id == 0u64 {
                 true -> AUTO_CLEANUP_ERR_MISSING_OWNER,
                 false ->
-                    match sel.domain_package_id != sel.carrier_package_id {
+                    match auto_cleanup_selection.domain_package_id != auto_cleanup_selection.carrier_package_id {
                         true -> AUTO_CLEANUP_ERR_PACKAGE_MISMATCH,
                         false ->
-                            match sel.cleanup_callable_id == 0u64 {
+                            match auto_cleanup_selection.cleanup_callable_id == 0u64 {
                                 true -> AUTO_CLEANUP_ERR_MISSING_CALLABLE,
                                 false ->
-                                    match !sel.authorized_in_allow_consumers {
+                                    match !auto_cleanup_selection.authorized_in_allow_consumers {
                                         true -> AUTO_CLEANUP_ERR_UNLISTED_CONSUMER,
                                         false ->
-                                            match sel.existing_cleanup_callable_id != 0u64 && sel.existing_cleanup_callable_id != sel.cleanup_callable_id {
+                                            match auto_cleanup_selection.existing_cleanup_callable_id != 0u64 && auto_cleanup_selection.existing_cleanup_callable_id != auto_cleanup_selection.cleanup_callable_id {
                                                 true -> AUTO_CLEANUP_ERR_CONFLICTING_SELECTION,
                                                 false -> AUTO_CLEANUP_OK
                                             }
@@ -507,7 +507,7 @@ public machine validate_dma_transfer_confinement(
     direction: u8,
     space_id: u64,
     addr_start: u64,
-    addr_len: u64,
+    address_length: u64,
     mapping_era: u64,
     lineage_id: u64,
     required_rights_mask: u32
@@ -524,7 +524,7 @@ public machine validate_dma_transfer_confinement(
                     match (receipt.granted_rights_mask & required_rights_mask) != required_rights_mask {
                         true -> DMA_ERR_RIGHTS_INSUFFICIENT,
                         false ->
-                            match addr_start < receipt.confined_start || addr_len > receipt.confined_len || (addr_start - receipt.confined_start) >(receipt.confined_len - addr_len) {
+                            match addr_start < receipt.confined_start || address_length > receipt.confined_len || (addr_start - receipt.confined_start) >(receipt.confined_len - address_length) {
                                 true -> DMA_ERR_RANGE_OVERBROAD,
                                 false -> DMA_OK
                             }

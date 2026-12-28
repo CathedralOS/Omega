@@ -1,4 +1,4 @@
-use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/buffer.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -18,7 +18,8 @@ machine hex_lower_digit(
     nibble: u8
 ) -> u8
     requires nibble < 16u8
-    reaches none {
+    reaches none
+{
     transition nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -30,7 +31,8 @@ public machine epsilon_literal_into_slice(
     destination: @mutable [u8],
     written_out: @mutable [u64; 1]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let destination_capacity: u64 = destination.length;
     let outcome: bool8 = match destination_capacity < 2u64 {
         true -> false,
@@ -51,208 +53,288 @@ public machine epsilon_literal_into_slice(
     ) -> bool8
         requires index <= data.length && destination_capacity == destination.length
         reaches none
-        terminates by data.length - index {
+        terminates by data.length - index
+    {
         transition index == data.length {
             true -> emit_bytes_finish(data, index, destination, offset, destination_capacity, written_out),
             false -> emit_bytes_advance(data, index, destination, offset, destination_capacity, written_out)
         }
 
-        machine emit_bytes_finish(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1]) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index == data.length {
-                let outcome: bool8 = match offset < destination_capacity {
-                    false -> false,
-                    true -> {
-                        destination[offset] = 34u8;
-                        written_out[0] = offset + 1u64;
-                        true
-                    }
-                };
-                outcome
+        machine emit_bytes_finish(
+            data: @[u8],
+            index: u64,
+            destination: @mutable [u8],
+            offset: u64,
+            destination_capacity: u64,
+            written_out: @mutable [u64; 1]
+        ) -> bool8
+            requires index <= data.length && destination_capacity == destination.length
+            reaches none
+            terminates by data.length - index
+            requires index == data.length
+        {
+            let outcome: bool8 = match offset < destination_capacity {
+                false -> false,
+                true -> {
+                    destination[offset] = 34u8;
+                    written_out[0] = offset + 1u64;
+                    true
+                }
+            };
+            outcome
+        }
+
+        machine emit_bytes_advance(
+            data: @[u8],
+            index: u64,
+            destination: @mutable [u8],
+            offset: u64,
+            destination_capacity: u64,
+            written_out: @mutable [u64; 1]
+        ) -> bool8
+            requires index <= data.length && destination_capacity == destination.length
+            reaches none
+            terminates by data.length - index
+            requires index != data.length
+        {
+            let current_byte: u8 = data [index];
+            let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+            transition printable {
+                true -> emit_bytes_step_2(data, index, destination, offset, destination_capacity, written_out, printable, current_byte),
+                false -> emit_bytes_step_3(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
             }
 
-        machine emit_bytes_advance(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1]) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index != data.length {
-                let current_byte: u8 = data [index];
-                let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
-                transition printable {
-                    true -> emit_bytes_step_2(data, index, destination, offset, destination_capacity, written_out, printable, current_byte),
-                    false -> emit_bytes_step_3(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
+            machine emit_bytes_step_2(
+                data: @[u8],
+                index: u64,
+                destination: @mutable [u8],
+                offset: u64,
+                destination_capacity: u64,
+                written_out: @mutable [u64; 1],
+                printable: bool8,
+                current_byte: u8
+            ) -> bool8
+                requires index <= data.length && destination_capacity == destination.length
+                reaches none
+                terminates by data.length - index
+                requires index != data.length
+                requires printable
+            {
+                transition offset < destination_capacity {
+                    false -> false,
+                    true -> emit_bytes_step_4(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
                 }
 
-                machine emit_bytes_step_2(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1], printable: bool8, current_byte: u8) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index != data.length
-                    requires printable {
-                        transition offset < destination_capacity {
-                            false -> false,
-                            true -> emit_bytes_step_4(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
-                        }
-
-                        machine emit_bytes_step_4(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1], printable: bool8, current_byte: u8) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index != data.length
+                machine emit_bytes_step_4(
+                    data: @[u8],
+                    index: u64,
+                    destination: @mutable [u8],
+                    offset: u64,
+                    destination_capacity: u64,
+                    written_out: @mutable [u64; 1],
+                    printable: bool8,
+                    current_byte: u8
+                ) -> bool8
+                    requires index <= data.length && destination_capacity == destination.length
+                    reaches none
+                    terminates by data.length - index
+                    requires index != data.length
                     requires printable
-                            requires offset < destination_capacity {
-                                destination[offset] = current_byte;
-                                emit_bytes(data, index + 1u64, destination, offset + 1u64, destination_capacity, written_out)
-                            }
-                    }
-
-                machine emit_bytes_step_3(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1], printable: bool8, current_byte: u8) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index != data.length
-                    requires !(printable) {
-                        transition destination_capacity >= 4u64 && offset <= destination_capacity - 4u64 {
-                            false -> false,
-                            true -> emit_bytes_step_4(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
-                        }
-
-                        machine emit_bytes_step_4(data: @[u8], index: u64, destination: @mutable [u8], offset: u64, destination_capacity: u64, written_out: @mutable [u64; 1], printable: bool8, current_byte: u8) -> bool8
-        requires index <= data.length && destination_capacity == destination.length
-        reaches none
-        terminates by data.length - index
-            requires index != data.length
-                    requires !(printable)
-                            requires destination_capacity >= 4u64 && offset <= destination_capacity - 4u64 {
-                                destination[offset] = 92u8;
-                                destination[offset + 1u64] = 120u8;
-                                destination[offset + 2u64] = hex_lower_digit((current_byte >> 4u8) & 15u8);
-                                destination[offset + 3u64] = hex_lower_digit(current_byte & 15u8);
-                                emit_bytes(data, index + 1u64, destination, offset + 4u64, destination_capacity, written_out)
-                            }
-                    }
+                    requires offset < destination_capacity
+                {
+                    destination[offset] = current_byte;
+                    emit_bytes(data, index + 1u64, destination, offset + 1u64, destination_capacity, written_out)
+                }
             }
+
+            machine emit_bytes_step_3(
+                data: @[u8],
+                index: u64,
+                destination: @mutable [u8],
+                offset: u64,
+                destination_capacity: u64,
+                written_out: @mutable [u64; 1],
+                printable: bool8,
+                current_byte: u8
+            ) -> bool8
+                requires index <= data.length && destination_capacity == destination.length
+                reaches none
+                terminates by data.length - index
+                requires index != data.length
+                requires !(printable)
+            {
+                transition destination_capacity >= 4u64 && offset <= destination_capacity - 4u64 {
+                    false -> false,
+                    true -> emit_bytes_step_4(data, index, destination, offset, destination_capacity, written_out, printable, current_byte)
+                }
+
+                machine emit_bytes_step_4(
+                    data: @[u8],
+                    index: u64,
+                    destination: @mutable [u8],
+                    offset: u64,
+                    destination_capacity: u64,
+                    written_out: @mutable [u64; 1],
+                    printable: bool8,
+                    current_byte: u8
+                ) -> bool8
+                    requires index <= data.length && destination_capacity == destination.length
+                    reaches none
+                    terminates by data.length - index
+                    requires index != data.length
+                    requires !(printable)
+                    requires destination_capacity >= 4u64 && offset <= destination_capacity - 4u64
+                {
+                    destination[offset] = 92u8;
+                    destination[offset + 1u64] = 120u8;
+                    destination[offset + 2u64] = hex_lower_digit((current_byte >> 4u8) & 15u8);
+                    destination[offset + 3u64] = hex_lower_digit(current_byte & 15u8);
+                    emit_bytes(data, index + 1u64, destination, offset + 4u64, destination_capacity, written_out)
+                }
+            }
+        }
     }
 }
 
 public machine epsilon_literal(
     data: @[u8],
-    output: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    output: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_byte(move output, 34u8) {
-        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-        |buffer_lib|::BufferGrowOutcome::Ok { buffer as opened } -> append_escaped(data, 0u64, move opened)
+    crashes? Abort
+{
+    let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_byte(move output, 34u8) {
+        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer|::BufferGrowOutcome::Ok { buffer as opened } -> append_escaped(data, 0u64, move opened)
     };
     outcome
 
     machine append_escaped(
         data: @[u8],
         index: u64,
-        buffer: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::BufferGrowOutcome
+        buffer: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
         requires index <= data.length
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates by data.length - index {
+        terminates by data.length - index
+    {
         transition index == data.length {
-            true -> |buffer_lib|::buffer_push_byte(move buffer, 34u8),
+            true -> |buffer|::buffer_push_byte(move buffer, 34u8),
             false -> append_escaped_advance(data, index, move buffer)
         }
 
-        machine append_escaped_advance(data: @[u8], index: u64, buffer: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= data.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by data.length - index
-            requires index != data.length {
-                let current_byte: u8 = data [index];
-                let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
-                transition printable {
-                    true ->
-                        append_escaped_step_2(data, index, move buffer, printable, current_byte),
-                    false -> append_escaped_step_3(data, index, move buffer, printable, current_byte)
-                }
-
-                machine append_escaped_step_2(data: @[u8], index: u64, buffer: |buffer_lib|::ByteBuffer, printable: bool8, current_byte: u8) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= data.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by data.length - index
+        machine append_escaped_advance(
+            data: @[u8],
+            index: u64,
+            buffer: |buffer|::ByteBuffer
+        ) -> |buffer|::BufferGrowOutcome
+            requires index <= data.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by data.length - index
             requires index != data.length
-                    requires printable { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_byte(move buffer, current_byte);
-                    transition selected_branch {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_escaped(data, index + 1u64, move next_buffer)
-                        } }
-
-                machine append_escaped_step_3(data: @[u8], index: u64, buffer: |buffer_lib|::ByteBuffer, printable: bool8, current_byte: u8) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= data.length
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by data.length - index
-            requires index != data.length
-                    requires !(printable) {
-                        let escaped: [u8; 4] = [
-                            92u8,
-                            120u8,
-                            hex_lower_digit((current_byte >> 4u8) & 15u8),
-                            hex_lower_digit(current_byte & 15u8)
-                        ];
-                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @escaped[..]);
-                        transition selected_branch {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_escaped(data, index + 1u64, move next_buffer)
-                        }
-                    }
+        {
+            let current_byte: u8 = data [index];
+            let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+            transition printable {
+                true -> append_escaped_step_2(data, index, move buffer, printable, current_byte),
+                false -> append_escaped_step_3(data, index, move buffer, printable, current_byte)
             }
+
+            machine append_escaped_step_2(
+                data: @[u8],
+                index: u64,
+                buffer: |buffer|::ByteBuffer,
+                printable: bool8,
+                current_byte: u8
+            ) -> |buffer|::BufferGrowOutcome
+                requires index <= data.length
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by data.length - index
+                requires index != data.length
+                requires printable
+            {
+                let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_byte(move buffer, current_byte);
+                transition selected_branch {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_escaped(data, index + 1u64, move next_buffer)
+                }
+            }
+
+            machine append_escaped_step_3(
+                data: @[u8],
+                index: u64,
+                buffer: |buffer|::ByteBuffer,
+                printable: bool8,
+                current_byte: u8
+            ) -> |buffer|::BufferGrowOutcome
+                requires index <= data.length
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by data.length - index
+                requires index != data.length
+                requires !(printable)
+            {
+                let escaped: [u8; 4] = [
+                    92u8,
+                    120u8,
+                    hex_lower_digit((current_byte >> 4u8) & 15u8),
+                    hex_lower_digit(current_byte & 15u8)
+                ];
+                let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move buffer, @escaped[..]);
+                transition selected_branch {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_escaped(data, index + 1u64, move next_buffer)
+                }
+            }
+        }
     }
 }
 
 public machine pack_space_runs(
     packet: @[u8],
-    output: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    output: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let selected_outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_open(WORK_TABLE_BYTES) {
-        |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
-        |buffer_lib|::BufferOpenOutcome::Ok { buffer as work_init } -> {
-            let prep_prior: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_repeat(move work_init, 255u8, PRIOR_TABLE_BYTES);
+    crashes? Abort
+{
+    let selected_outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_open(WORK_TABLE_BYTES) {
+        |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |buffer|::BufferOpenOutcome::Ok { buffer as work_init } -> {
+            let prep_prior: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_repeat(move work_init, 255u8, PRIOR_TABLE_BYTES);
             match prep_prior {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_work } -> {
-                    |buffer_lib|::buffer_close(move kept_work);
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept_work } -> {
+                    |buffer|::buffer_close(move kept_work);
+                    |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_prior } -> {
-                    let prep_hash: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_repeat(move with_prior, 0u8, HASH_TABLE_BYTES);
+                |buffer|::BufferGrowOutcome::Ok { buffer as with_prior } -> {
+                    let prep_hash: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_repeat(move with_prior, 0u8, HASH_TABLE_BYTES);
                     match prep_hash {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_work } -> {
-                            |buffer_lib|::buffer_close(move kept_work);
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept_work } -> {
+                            |buffer|::buffer_close(move kept_work);
+                            |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as filled_work } -> {
-                            mutable work_buffer: |buffer_lib|::ByteBuffer = move filled_work;
+                        |buffer|::BufferGrowOutcome::Ok { buffer as filled_work } -> {
+                            mutable work_buffer: |buffer|::ByteBuffer = move filled_work;
                             let work_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable work_buffer.run);
                             let work_cap: u64 = work_slice.length;
                             match work_cap >= WORK_TABLE_BYTES {
                                 false -> {
-                                    |buffer_lib|::buffer_close(move work_buffer);
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                                    |buffer|::buffer_close(move work_buffer);
+                                    |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 true -> {
-                                    let outcome: |buffer_lib|::BufferGrowOutcome = encode_loop(packet, 0u64, SPACE_RUN_WINDOW, 1u32, move output, work_slice);
-                                    |buffer_lib|::buffer_close(move work_buffer);
+                                    let outcome: |buffer|::BufferGrowOutcome = encode_loop(packet, 0u64, SPACE_RUN_WINDOW, 1u32, move output, work_slice);
+                                    |buffer|::buffer_close(move work_buffer);
                                     move outcome
                                 }
                             }
@@ -269,7 +351,8 @@ public machine pack_space_runs(
         start: u64
     ) -> u64
         requires packet.length >= 6u64 && start <= packet.length - 6u64
-        reaches none {
+        reaches none
+    {
         let lane_a: u64 = ((packet[start] as u64) *| 0x9e3779b185ebca87u64) ^ ((packet[start + 1u64] as u64) *| 0xc2b2ae3d27d4eb4fu64);
         let lane_b: u64 = ((packet[start + 2u64] as u64) *| 0x165667b19e3779f9u64) ^ ((packet[start + 3u64] as u64) *| 0x85ebca77c2b2ae63u64);
         let lane_c: u64 = ((packet[start + 4u64] as u64) *| 0x27d4eb2f165667c5u64) ^ ((packet[start + 5u64] as u64) *| 0x94d049bb133111ebu64);
@@ -283,7 +366,8 @@ public machine pack_space_runs(
         second_pos: u64
     ) -> bool8
         requires packet.length >= 6u64 && first_pos <= packet.length - 6u64 && second_pos <= packet.length - 6u64
-        reaches none {
+        reaches none
+    {
         packet[first_pos] == packet[second_pos] && packet[first_pos + 1u64] == packet[second_pos + 1u64] && packet[first_pos + 2u64] == packet[second_pos + 2u64]
             && packet[first_pos + 3u64] == packet[second_pos + 3u64] && packet[first_pos + 4u64] == packet[second_pos + 4u64] && packet[first_pos + 5u64] == packet[second_pos + 5u64]
     }
@@ -293,7 +377,8 @@ public machine pack_space_runs(
         slot_index: u64
     ) -> u32
         requires work_table.length >= WORK_TABLE_BYTES && slot_index < SPACE_RUN_WINDOW
-        reaches none {
+        reaches none
+    {
         let base: u64 = slot_index * 4u64;
         (work_table[base] as u32) | ((work_table[base + 1u64] as u32) << 8u32) | ((work_table[base + 2u64] as u32) << 16u32) | ((work_table[base + 3u64] as u32) << 24u32)
     }
@@ -304,7 +389,8 @@ public machine pack_space_runs(
         value: u32
     )
         requires work_table.length >= WORK_TABLE_BYTES && slot_index < SPACE_RUN_WINDOW
-        reaches none {
+        reaches none
+    {
         let base: u64 = slot_index * 4u64;
         work_table[base] = (value & 255u32) as u8;
         work_table[base + 1u64] = ((value >> 8u32) & 255u32) as u8;
@@ -319,7 +405,8 @@ public machine pack_space_runs(
         pos_out: @mutable [u32; 1]
     )
         requires work_table.length >= WORK_TABLE_BYTES && slot_index < SPACE_HASH_SLOTS
-        reaches none {
+        reaches none
+    {
         let base: u64 = PRIOR_TABLE_BYTES + (slot_index * 8u64);
         epoch_out[0] = (work_table[base] as u32) | ((work_table[base + 1u64] as u32) << 8u32) | ((work_table[base + 2u64] as u32) << 16u32) | ((work_table[base + 3u64] as u32) << 24u32);
         pos_out[0] = (work_table[base + 4u64] as u32) | ((work_table[base + 5u64] as u32) << 8u32) | ((work_table[base + 6u64] as u32) << 16u32) | ((work_table[base + 7u64] as u32) << 24u32);
@@ -332,7 +419,8 @@ public machine pack_space_runs(
         pos_value: u32
     )
         requires work_table.length >= WORK_TABLE_BYTES && slot_index < SPACE_HASH_SLOTS
-        reaches none {
+        reaches none
+    {
         let base: u64 = PRIOR_TABLE_BYTES + (slot_index * 8u64);
         work_table[base] = (epoch & 255u32) as u8;
         work_table[base + 1u64] = ((epoch >> 8u32) & 255u32) as u8;
@@ -351,7 +439,8 @@ public machine pack_space_runs(
         target_start: u64
     ) -> u32
         requires packet.length >= 6u64 && target_start <= packet.length - 6u64 && work_table.length >= WORK_TABLE_BYTES
-        reaches none {
+        reaches none
+    {
         let start_slot: u64 = hash_six_bytes(packet, target_start) & SPACE_HASH_MASK;
         probe_slot(packet, work_table, epoch, target_start, start_slot, 0u64)
 
@@ -369,65 +458,95 @@ public machine pack_space_runs(
                 && slot < SPACE_HASH_SLOTS
                 && steps <= SPACE_HASH_SLOTS
             reaches none
-            terminates by SPACE_HASH_SLOTS - steps {
+            terminates by SPACE_HASH_SLOTS - steps
+        {
             transition steps == SPACE_HASH_SLOTS {
                 true -> SENTINEL_EMPTY,
                 false -> probe_slot_advance(packet, work_table, epoch, target_start, slot, steps)
             }
 
-            machine probe_slot_advance(packet: @[u8], work_table: @[u8], epoch: u32, target_start: u64, slot: u64, steps: u64) -> u32
-            requires packet.length >= 6u64
-                && target_start <= packet.length - 6u64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS {
-                    mutable entry_epoch: [u32; 1] = [0u32];
-                    mutable entry_pos: [u32; 1] = [SENTINEL_EMPTY];
-                    read_hash_slot_pair(work_table, slot, @mutable entry_epoch, @mutable entry_pos);
-                    transition entry_epoch[0] != epoch {
-                        true -> SENTINEL_EMPTY,
-                        false -> probe_slot_step_2(packet, work_table, epoch, target_start, slot, steps, entry_pos, entry_epoch)
+            machine probe_slot_advance(
+                packet: @[u8],
+                work_table: @[u8],
+                epoch: u32,
+                target_start: u64,
+                slot: u64,
+                steps: u64
+            ) -> u32
+                requires packet.length >= 6u64
+                    && target_start <= packet.length - 6u64
+                    && work_table.length >= WORK_TABLE_BYTES
+                    && slot < SPACE_HASH_SLOTS
+                    && steps <= SPACE_HASH_SLOTS
+                reaches none
+                terminates by SPACE_HASH_SLOTS - steps
+                requires steps != SPACE_HASH_SLOTS
+            {
+                mutable entry_epoch: [u32; 1] = [0u32];
+                mutable entry_pos: [u32; 1] = [SENTINEL_EMPTY];
+                read_hash_slot_pair(work_table, slot, @mutable entry_epoch, @mutable entry_pos);
+                transition entry_epoch[0] != epoch {
+                    true -> SENTINEL_EMPTY,
+                    false -> probe_slot_step_2(packet, work_table, epoch, target_start, slot, steps, entry_pos, entry_epoch)
+                }
+
+                machine probe_slot_step_2(
+                    packet: @[u8],
+                    work_table: @[u8],
+                    epoch: u32,
+                    target_start: u64,
+                    slot: u64,
+                    steps: u64,
+                    initial_entry_pos: [u32; 1],
+                    entry_epoch: [u32; 1]
+                ) -> u32
+                    requires packet.length >= 6u64
+                        && target_start <= packet.length - 6u64
+                        && work_table.length >= WORK_TABLE_BYTES
+                        && slot < SPACE_HASH_SLOTS
+                        && steps <= SPACE_HASH_SLOTS
+                    reaches none
+                    terminates by SPACE_HASH_SLOTS - steps
+                    requires steps != SPACE_HASH_SLOTS
+                    requires entry_epoch[0] == epoch
+                {
+                    mutable entry_pos: [u32; 1] = initial_entry_pos;
+
+                    let stored: u32 = entry_pos[0];
+                    transition stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 {
+                        false -> SENTINEL_EMPTY,
+                        true -> probe_slot_step_3(packet, work_table, epoch, target_start, slot, steps, entry_epoch, stored)
                     }
 
-                    machine probe_slot_step_2(packet: @[u8], work_table: @[u8], epoch: u32, target_start: u64, slot: u64, steps: u64, initial_entry_pos: [u32; 1], entry_epoch: [u32; 1]) -> u32
-            requires packet.length >= 6u64
-                && target_start <= packet.length - 6u64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] == epoch {
-                        mutable entry_pos: [u32; 1] = initial_entry_pos;
-
-                            let stored: u32 = entry_pos[0];
-                            transition stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 {
-                                false -> SENTINEL_EMPTY,
-                                true ->
-                                    probe_slot_step_3(packet, work_table, epoch, target_start, slot, steps, entry_epoch, stored)
-                            }
-
-                            machine probe_slot_step_3(packet: @[u8], work_table: @[u8], epoch: u32, target_start: u64, slot: u64, steps: u64, entry_epoch: [u32; 1], stored: u32) -> u32
-            requires packet.length >= 6u64
-                && target_start <= packet.length - 6u64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
+                    machine probe_slot_step_3(
+                        packet: @[u8],
+                        work_table: @[u8],
+                        epoch: u32,
+                        target_start: u64,
+                        slot: u64,
+                        steps: u64,
+                        entry_epoch: [u32; 1],
+                        stored: u32
+                    ) -> u32
+                        requires packet.length >= 6u64
+                            && target_start <= packet.length - 6u64
+                            && work_table.length >= WORK_TABLE_BYTES
+                            && slot < SPACE_HASH_SLOTS
+                            && steps <= SPACE_HASH_SLOTS
+                        reaches none
+                        terminates by SPACE_HASH_SLOTS - steps
+                        requires steps != SPACE_HASH_SLOTS
                         requires entry_epoch[0] == epoch
-                                requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 { let selected_branch: bool8 = six_bytes_equal(packet, stored as u64, target_start);
-                                transition selected_branch {
-                                        true -> stored,
-                                        false -> probe_slot(packet, work_table, epoch, target_start, (slot + 1u64) & SPACE_HASH_MASK, steps + 1u64)
-                                    } }
+                        requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64
+                    {
+                        let selected_branch: bool8 = six_bytes_equal(packet, stored as u64, target_start);
+                        transition selected_branch {
+                            true -> stored,
+                            false -> probe_slot(packet, work_table, epoch, target_start, (slot + 1u64) & SPACE_HASH_MASK, steps + 1u64)
                         }
+                    }
                 }
+            }
         }
     }
 
@@ -438,7 +557,8 @@ public machine pack_space_runs(
         pos_value: u64
     ) -> u32
         requires packet.length >= 6u64 && pos_value <= packet.length - 6u64 && pos_value <= 0xFFFFFFFEu64 && work_table.length >= WORK_TABLE_BYTES
-        reaches none {
+        reaches none
+    {
         let start_slot: u64 = hash_six_bytes(packet, pos_value) & SPACE_HASH_MASK;
         insert_probe(packet, work_table, epoch, pos_value, start_slot, 0u64)
 
@@ -457,116 +577,176 @@ public machine pack_space_runs(
                 && slot < SPACE_HASH_SLOTS
                 && steps <= SPACE_HASH_SLOTS
             reaches none
-            terminates by SPACE_HASH_SLOTS - steps {
+            terminates by SPACE_HASH_SLOTS - steps
+        {
             transition steps == SPACE_HASH_SLOTS {
                 true -> SENTINEL_EMPTY,
                 false -> insert_probe_advance(packet, work_table, epoch, pos_value, slot, steps)
             }
 
-            machine insert_probe_advance(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS {
-                    mutable entry_epoch: [u32; 1] = [0u32];
-                    mutable entry_pos: [u32; 1] = [SENTINEL_EMPTY];
-                    read_hash_slot_pair(@work_table[..], slot, @mutable entry_epoch, @mutable entry_pos);
-                    transition entry_epoch[0] != epoch {
-                        true -> insert_probe_step_2(packet, work_table, epoch, pos_value, slot, steps, entry_epoch),
-                        false -> insert_probe_step_3(packet, work_table, epoch, pos_value, slot, steps, entry_pos, entry_epoch)
+            machine insert_probe_advance(
+                packet: @[u8],
+                work_table: @mutable [u8],
+                epoch: u32,
+                pos_value: u64,
+                slot: u64,
+                steps: u64
+            ) -> u32
+                requires packet.length >= 6u64
+                    && pos_value <= packet.length - 6u64
+                    && pos_value <= 0xFFFFFFFEu64
+                    && work_table.length >= WORK_TABLE_BYTES
+                    && slot < SPACE_HASH_SLOTS
+                    && steps <= SPACE_HASH_SLOTS
+                reaches none
+                terminates by SPACE_HASH_SLOTS - steps
+                requires steps != SPACE_HASH_SLOTS
+            {
+                mutable entry_epoch: [u32; 1] = [0u32];
+                mutable entry_pos: [u32; 1] = [SENTINEL_EMPTY];
+                read_hash_slot_pair(@work_table[..], slot, @mutable entry_epoch, @mutable entry_pos);
+                transition entry_epoch[0] != epoch {
+                    true -> insert_probe_step_2(packet, work_table, epoch, pos_value, slot, steps, entry_epoch),
+                    false -> insert_probe_step_3(packet, work_table, epoch, pos_value, slot, steps, entry_pos, entry_epoch)
+                }
+
+                machine insert_probe_step_2(
+                    packet: @[u8],
+                    work_table: @mutable [u8],
+                    epoch: u32,
+                    pos_value: u64,
+                    slot: u64,
+                    steps: u64,
+                    entry_epoch: [u32; 1]
+                ) -> u32
+                    requires packet.length >= 6u64
+                        && pos_value <= packet.length - 6u64
+                        && pos_value <= 0xFFFFFFFEu64
+                        && work_table.length >= WORK_TABLE_BYTES
+                        && slot < SPACE_HASH_SLOTS
+                        && steps <= SPACE_HASH_SLOTS
+                    reaches none
+                    terminates by SPACE_HASH_SLOTS - steps
+                    requires steps != SPACE_HASH_SLOTS
+                    requires entry_epoch[0] != epoch
+                {
+                    write_hash_slot_pair(work_table, slot, epoch, pos_value as u32);
+                    SENTINEL_EMPTY
+                }
+
+                machine insert_probe_step_3(
+                    packet: @[u8],
+                    work_table: @mutable [u8],
+                    epoch: u32,
+                    pos_value: u64,
+                    slot: u64,
+                    steps: u64,
+                    initial_entry_pos: [u32; 1],
+                    entry_epoch: [u32; 1]
+                ) -> u32
+                    requires packet.length >= 6u64
+                        && pos_value <= packet.length - 6u64
+                        && pos_value <= 0xFFFFFFFEu64
+                        && work_table.length >= WORK_TABLE_BYTES
+                        && slot < SPACE_HASH_SLOTS
+                        && steps <= SPACE_HASH_SLOTS
+                    reaches none
+                    terminates by SPACE_HASH_SLOTS - steps
+                    requires steps != SPACE_HASH_SLOTS
+                    requires entry_epoch[0] == epoch
+                {
+                    mutable entry_pos: [u32; 1] = initial_entry_pos;
+
+                    let stored: u32 = entry_pos[0];
+                    transition stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 {
+                        false -> insert_probe_step_4(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored),
+                        true -> insert_probe_step_5(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored)
                     }
 
-                    machine insert_probe_step_2(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64, entry_epoch: [u32; 1]) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] != epoch {
+                    machine insert_probe_step_4(
+                        packet: @[u8],
+                        work_table: @mutable [u8],
+                        epoch: u32,
+                        pos_value: u64,
+                        slot: u64,
+                        steps: u64,
+                        entry_epoch: [u32; 1],
+                        stored: u32
+                    ) -> u32
+                        requires packet.length >= 6u64
+                            && pos_value <= packet.length - 6u64
+                            && pos_value <= 0xFFFFFFFEu64
+                            && work_table.length >= WORK_TABLE_BYTES
+                            && slot < SPACE_HASH_SLOTS
+                            && steps <= SPACE_HASH_SLOTS
+                        reaches none
+                        terminates by SPACE_HASH_SLOTS - steps
+                        requires steps != SPACE_HASH_SLOTS
+                        requires entry_epoch[0] == epoch
+                        requires !(stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64)
+                    {
+                        write_hash_slot_pair(work_table, slot, epoch, pos_value as u32);
+                        SENTINEL_EMPTY
+                    }
+
+                    machine insert_probe_step_5(
+                        packet: @[u8],
+                        work_table: @mutable [u8],
+                        epoch: u32,
+                        pos_value: u64,
+                        slot: u64,
+                        steps: u64,
+                        entry_epoch: [u32; 1],
+                        stored: u32
+                    ) -> u32
+                        requires packet.length >= 6u64
+                            && pos_value <= packet.length - 6u64
+                            && pos_value <= 0xFFFFFFFEu64
+                            && work_table.length >= WORK_TABLE_BYTES
+                            && slot < SPACE_HASH_SLOTS
+                            && steps <= SPACE_HASH_SLOTS
+                        reaches none
+                        terminates by SPACE_HASH_SLOTS - steps
+                        requires steps != SPACE_HASH_SLOTS
+                        requires entry_epoch[0] == epoch
+                        requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64
+                    {
+                        let selected_branch: bool8 = six_bytes_equal(packet, stored as u64, pos_value);
+                        transition selected_branch {
+                            true -> insert_probe_step_6(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored, selected_branch),
+                            false -> insert_probe(packet, work_table, epoch, pos_value, (slot + 1u64) & SPACE_HASH_MASK, steps + 1u64)
+                        }
+
+                        machine insert_probe_step_6(
+                            packet: @[u8],
+                            work_table: @mutable [u8],
+                            epoch: u32,
+                            pos_value: u64,
+                            slot: u64,
+                            steps: u64,
+                            entry_epoch: [u32; 1],
+                            stored: u32,
+                            selected_branch: bool8
+                        ) -> u32
+                            requires packet.length >= 6u64
+                                && pos_value <= packet.length - 6u64
+                                && pos_value <= 0xFFFFFFFEu64
+                                && work_table.length >= WORK_TABLE_BYTES
+                                && slot < SPACE_HASH_SLOTS
+                                && steps <= SPACE_HASH_SLOTS
+                            reaches none
+                            terminates by SPACE_HASH_SLOTS - steps
+                            requires steps != SPACE_HASH_SLOTS
+                            requires entry_epoch[0] == epoch
+                            requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64
+                            requires selected_branch
+                        {
                             write_hash_slot_pair(work_table, slot, epoch, pos_value as u32);
-                            SENTINEL_EMPTY
+                            stored
                         }
-
-                    machine insert_probe_step_3(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64, initial_entry_pos: [u32; 1], entry_epoch: [u32; 1]) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] == epoch {
-                        mutable entry_pos: [u32; 1] = initial_entry_pos;
-
-                            let stored: u32 = entry_pos[0];
-                            transition stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 {
-                                false -> insert_probe_step_4(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored),
-                                true ->
-                                    insert_probe_step_5(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored)
-                            }
-
-                            machine insert_probe_step_4(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64, entry_epoch: [u32; 1], stored: u32) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] == epoch
-                                requires !(stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64) {
-                                    write_hash_slot_pair(work_table, slot, epoch, pos_value as u32);
-                                    SENTINEL_EMPTY
-                                }
-
-                            machine insert_probe_step_5(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64, entry_epoch: [u32; 1], stored: u32) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] == epoch
-                                requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64 { let selected_branch: bool8 = six_bytes_equal(packet, stored as u64, pos_value);
-                                transition selected_branch {
-                                        true -> insert_probe_step_6(packet, work_table, epoch, pos_value, slot, steps, entry_epoch, stored, selected_branch),
-                                        false -> insert_probe(packet, work_table, epoch, pos_value, (slot + 1u64) & SPACE_HASH_MASK, steps + 1u64)
-                                    }
-
-                                machine insert_probe_step_6(packet: @[u8], work_table: @mutable [u8], epoch: u32, pos_value: u64, slot: u64, steps: u64, entry_epoch: [u32; 1], stored: u32, selected_branch: bool8) -> u32
-            requires packet.length >= 6u64
-                && pos_value <= packet.length - 6u64
-                && pos_value <= 0xFFFFFFFEu64
-                && work_table.length >= WORK_TABLE_BYTES
-                && slot < SPACE_HASH_SLOTS
-                && steps <= SPACE_HASH_SLOTS
-            reaches none
-            terminates by SPACE_HASH_SLOTS - steps
-                requires steps != SPACE_HASH_SLOTS
-                        requires entry_epoch[0] == epoch
-                                requires stored != SENTINEL_EMPTY && (stored as u64) <= packet.length - 6u64
-                                    requires selected_branch {
-                                            write_hash_slot_pair(work_table, slot, epoch, pos_value as u32);
-                                            stored
-                                        } }
-                        }
+                    }
                 }
+            }
         }
     }
 
@@ -577,7 +757,8 @@ public machine pack_space_runs(
         new_epoch: u32
     )
         requires start >= SPACE_RUN_WINDOW && start <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        reaches none {
+        reaches none
+    {
         let min_pos: u64 = start - SPACE_RUN_WINDOW;
         reinsert_loop(packet, min_pos, start, work_table, new_epoch)
 
@@ -590,33 +771,48 @@ public machine pack_space_runs(
         )
             requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
             reaches none
-            terminates by end_pos - pos {
+            terminates by end_pos - pos
+        {
             transition pos == end_pos {
                 true -> {},
                 false -> reinsert_loop_advance(packet, pos, end_pos, work_table, new_epoch)
             }
 
-            machine reinsert_loop_advance(packet: @[u8], pos: u64, end_pos: u64, work_table: @mutable [u8], new_epoch: u32)
-            requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
-            reaches none
-            terminates by end_pos - pos
-                requires pos != end_pos {
-                    transition packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
-                        false -> {},
-                        true -> reinsert_loop_step_2(packet, pos, end_pos, work_table, new_epoch)
-                    }
-
-                    machine reinsert_loop_step_2(packet: @[u8], pos: u64, end_pos: u64, work_table: @mutable [u8], new_epoch: u32)
-            requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
-            reaches none
-            terminates by end_pos - pos
+            machine reinsert_loop_advance(
+                packet: @[u8],
+                pos: u64,
+                end_pos: u64,
+                work_table: @mutable [u8],
+                new_epoch: u32
+            )
+                requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                reaches none
+                terminates by end_pos - pos
                 requires pos != end_pos
-                        requires packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
-                            let prev_pos: u32 = hash_insert_and_get_prev(packet, work_table, new_epoch, pos);
-                            write_prior_slot(work_table, pos % SPACE_RUN_WINDOW, prev_pos);
-                            reinsert_loop(packet, pos + 1u64, end_pos, work_table, new_epoch)
-                        }
+            {
+                transition packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
+                    false -> {},
+                    true -> reinsert_loop_step_2(packet, pos, end_pos, work_table, new_epoch)
                 }
+
+                machine reinsert_loop_step_2(
+                    packet: @[u8],
+                    pos: u64,
+                    end_pos: u64,
+                    work_table: @mutable [u8],
+                    new_epoch: u32
+                )
+                    requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                    reaches none
+                    terminates by end_pos - pos
+                    requires pos != end_pos
+                    requires packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64
+                {
+                    let prev_pos: u32 = hash_insert_and_get_prev(packet, work_table, new_epoch, pos);
+                    write_prior_slot(work_table, pos % SPACE_RUN_WINDOW, prev_pos);
+                    reinsert_loop(packet, pos + 1u64, end_pos, work_table, new_epoch)
+                }
+            }
         }
     }
 
@@ -628,22 +824,29 @@ public machine pack_space_runs(
         requires pos <= limit_end && limit_end <= packet.length
         ensures result >= pos && result <= limit_end
         reaches none
-        terminates by limit_end - pos {
+        terminates by limit_end - pos
+    {
         transition pos == limit_end {
             true -> pos,
-            false ->
-                count_spaces_from_advance(packet, pos, limit_end)
+            false -> count_spaces_from_advance(packet, pos, limit_end)
         }
 
-        machine count_spaces_from_advance(packet: @[u8], pos: u64, limit_end: u64) -> u64
-        requires pos <= limit_end && limit_end <= packet.length
-        ensures result >= pos && result <= limit_end
-        reaches none
-        terminates by limit_end - pos
-            requires pos != limit_end { transition packet[pos] == 32u8 {
-                    true -> count_spaces_from(packet, pos + 1u64, limit_end),
-                    false -> pos
-                } }
+        machine count_spaces_from_advance(
+            packet: @[u8],
+            pos: u64,
+            limit_end: u64
+        ) -> u64
+            requires pos <= limit_end && limit_end <= packet.length
+            ensures result >= pos && result <= limit_end
+            reaches none
+            terminates by limit_end - pos
+            requires pos != limit_end
+        {
+            transition packet[pos] == 32u8 {
+                true -> count_spaces_from(packet, pos + 1u64, limit_end),
+                false -> pos
+            }
+        }
     }
 
     machine extend_match(
@@ -656,25 +859,33 @@ public machine pack_space_runs(
         requires count <= limit && start <= packet.length && limit <= packet.length - start && candidate <= start && limit <= packet.length - candidate
         ensures result >= count && result <= limit
         reaches none
-        terminates by limit - count {
+        terminates by limit - count
+    {
         transition count == limit {
             true -> count,
             false -> extend_match_advance(packet, candidate, start, count, limit)
         }
 
-        machine extend_match_advance(packet: @[u8], candidate: u64, start: u64, count: u64, limit: u64) -> u64
-        requires count <= limit && start <= packet.length && limit <= packet.length - start && candidate <= start && limit <= packet.length - candidate
-        ensures result >= count && result <= limit
-        reaches none
-        terminates by limit - count
-            requires count != limit {
-                let call_index: u64 = candidate + count;
-                let space_index: u64 = start + count;
-                transition call_index < packet.length && space_index < packet.length && packet[call_index] == packet[space_index] {
-                    true -> extend_match(packet, candidate, start, count + 1u64, limit),
-                    false -> count
-                }
+        machine extend_match_advance(
+            packet: @[u8],
+            candidate: u64,
+            start: u64,
+            count: u64,
+            limit: u64
+        ) -> u64
+            requires count <= limit && start <= packet.length && limit <= packet.length - start && candidate <= start && limit <= packet.length - candidate
+            ensures result >= count && result <= limit
+            reaches none
+            terminates by limit - count
+            requires count != limit
+        {
+            let call_index: u64 = candidate + count;
+            let space_index: u64 = start + count;
+            transition call_index < packet.length && space_index < packet.length && packet[call_index] == packet[space_index] {
+                true -> extend_match(packet, candidate, start, count + 1u64, limit),
+                false -> count
             }
+        }
     }
 
     machine slices_match(
@@ -684,7 +895,8 @@ public machine pack_space_runs(
         length: u64
     ) -> bool8
         requires candidate <= packet.length && length <= packet.length - candidate && start <= packet.length && length <= packet.length - start
-        reaches none {
+        reaches none
+    {
         check_step(packet, candidate, start, 0u64, length)
 
         machine check_step(
@@ -700,25 +912,34 @@ public machine pack_space_runs(
                 && start <= packet.length
                 && length <= packet.length - start
             reaches none
-            terminates by length - offset {
+            terminates by length - offset
+        {
             transition offset == length {
                 true -> true,
-                false ->
-                    check_step_advance(packet, candidate, start, offset, length)
+                false -> check_step_advance(packet, candidate, start, offset, length)
             }
 
-            machine check_step_advance(packet: @[u8], candidate: u64, start: u64, offset: u64, length: u64) -> bool8
-            requires offset <= length
-                && candidate <= packet.length
-                && length <= packet.length - candidate
-                && start <= packet.length
-                && length <= packet.length - start
-            reaches none
-            terminates by length - offset
-                requires offset != length { transition packet[candidate + offset] == packet[start + offset] {
-                        true -> check_step(packet, candidate, start, offset + 1u64, length),
-                        false -> false
-                    } }
+            machine check_step_advance(
+                packet: @[u8],
+                candidate: u64,
+                start: u64,
+                offset: u64,
+                length: u64
+            ) -> bool8
+                requires offset <= length
+                    && candidate <= packet.length
+                    && length <= packet.length - candidate
+                    && start <= packet.length
+                    && length <= packet.length - start
+                reaches none
+                terminates by length - offset
+                requires offset != length
+            {
+                transition packet[candidate + offset] == packet[start + offset] {
+                    true -> check_step(packet, candidate, start, offset + 1u64, length),
+                    false -> false
+                }
+            }
         }
     }
 
@@ -740,21 +961,26 @@ public machine pack_space_runs(
             && steps <= MAX_MATCH_CHAIN_STEPS
         ensures result <= limit
         reaches none
-        terminates by MAX_MATCH_CHAIN_STEPS - steps {
+        terminates by MAX_MATCH_CHAIN_STEPS - steps
+    {
         let position: u64 = candidate as u64;
         let probe_len: u64 = best_count +| 1u64;
         transition {
             steps == MAX_MATCH_CHAIN_STEPS || candidate == SENTINEL_EMPTY -> finish(best_prev_out, best_prev, best_count),
             position >= start || start - position > SPACE_RUN_WINDOW || best_count >= limit -> finish(best_prev_out, best_prev, best_count),
-            position <= packet.length && limit <= packet.length - position && probe_len <= limit
-                && probe_len <= packet.length - position && probe_len <= packet.length - start ->
+            position <= packet.length && limit <= packet.length - position && probe_len <= limit && probe_len <= packet.length - position && probe_len <= packet.length - start ->
                 probe(packet, work_table, start, position, best_count, best_prev, limit, steps, best_prev_out, probe_len),
             _ -> finish(best_prev_out, best_prev, best_count)
         }
 
-        machine finish(best_prev_out: @mutable [u64; 1], best_prev: u64, best_count: u64) -> u64
+        machine finish(
+            best_prev_out: @mutable [u64; 1],
+            best_prev: u64,
+            best_count: u64
+        ) -> u64
             ensures result == best_count
-            reaches none {
+            reaches none
+        {
             best_prev_out[0] = best_prev;
             best_count
         }
@@ -774,14 +1000,18 @@ public machine pack_space_runs(
             requires work_table.length >= WORK_TABLE_BYTES
                 && start <= packet.length
                 && limit <= packet.length - start
-                && position < start && position <= packet.length
+                && position < start
+                && position <= packet.length
                 && limit <= packet.length - position
-                && probe_len <= packet.length - position && probe_len <= packet.length - start
-                && probe_len <= limit && best_count < limit
+                && probe_len <= packet.length - position
+                && probe_len <= packet.length - start
+                && probe_len <= limit
+                && best_count < limit
                 && steps < MAX_MATCH_CHAIN_STEPS
             ensures result <= limit
             reaches none
-            terminates by MAX_MATCH_CHAIN_STEPS - steps {
+            terminates by MAX_MATCH_CHAIN_STEPS - steps
+        {
             let next_candidate: u32 = read_prior_slot(work_table, position % SPACE_RUN_WINDOW);
             let found: bool8 = slices_match(packet, position, start, probe_len);
             let next_count: u64 = match found {
@@ -807,33 +1037,48 @@ public machine pack_space_runs(
     )
         requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
         reaches none
-        terminates by end_pos - pos {
+        terminates by end_pos - pos
+    {
         transition pos == end_pos {
             true -> {},
             false -> record_window_positions_advance(packet, pos, end_pos, epoch, work_table)
         }
 
-        machine record_window_positions_advance(packet: @[u8], pos: u64, end_pos: u64, epoch: u32, work_table: @mutable [u8])
-        requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        reaches none
-        terminates by end_pos - pos
-            requires pos != end_pos {
-                transition packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
-                    false -> {},
-                    true -> record_window_positions_step_2(packet, pos, end_pos, epoch, work_table)
-                }
-
-                machine record_window_positions_step_2(packet: @[u8], pos: u64, end_pos: u64, epoch: u32, work_table: @mutable [u8])
-        requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        reaches none
-        terminates by end_pos - pos
+        machine record_window_positions_advance(
+            packet: @[u8],
+            pos: u64,
+            end_pos: u64,
+            epoch: u32,
+            work_table: @mutable [u8]
+        )
+            requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
+            reaches none
+            terminates by end_pos - pos
             requires pos != end_pos
-                    requires packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
-                        let prev_pos: u32 = hash_insert_and_get_prev(packet, work_table, epoch, pos);
-                        write_prior_slot(work_table, pos % SPACE_RUN_WINDOW, prev_pos);
-                        record_window_positions(packet, pos + 1u64, end_pos, epoch, work_table)
-                    }
+        {
+            transition packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64 {
+                false -> {},
+                true -> record_window_positions_step_2(packet, pos, end_pos, epoch, work_table)
             }
+
+            machine record_window_positions_step_2(
+                packet: @[u8],
+                pos: u64,
+                end_pos: u64,
+                epoch: u32,
+                work_table: @mutable [u8]
+            )
+                requires pos <= end_pos && end_pos <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                reaches none
+                terminates by end_pos - pos
+                requires pos != end_pos
+                requires packet.length >= 6u64 && pos <= packet.length - 6u64 && pos <= 0xFFFFFFFEu64
+            {
+                let prev_pos: u32 = hash_insert_and_get_prev(packet, work_table, epoch, pos);
+                write_prior_slot(work_table, pos % SPACE_RUN_WINDOW, prev_pos);
+                record_window_positions(packet, pos + 1u64, end_pos, epoch, work_table)
+            }
+        }
     }
 
     machine encode_loop(
@@ -841,85 +1086,121 @@ public machine pack_space_runs(
         start: u64,
         expire: u64,
         epoch: u32,
-        output: |buffer_lib|::ByteBuffer,
+        output: |buffer|::ByteBuffer,
         work_table: @mutable [u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition start == packet.length {
-            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
+            true -> |buffer|::BufferGrowOutcome::Ok { buffer: move output },
             false -> encode_loop_finish(packet, start, expire, epoch, move output, work_table)
         }
 
-        machine encode_loop_finish(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8]) -> |buffer_lib|::BufferGrowOutcome
-        requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires start != packet.length {
-                let need_prune: bool8 = start >= expire && start >= SPACE_RUN_WINDOW;
-                let active_epoch: u32 = match need_prune {
-                    true ->
-                        match epoch == 0xFFFFFFFFu32 {
-                            true -> 1u32,
-                            false -> epoch + 1u32
-                        },
-                    false -> epoch
-                };
-                let active_expire: u64 = match need_prune {
-                    true -> start +| SPACE_RUN_WINDOW,
-                    false -> expire
-                };
-                transition need_prune {
-                    true -> encode_loop_step_2(packet, start, move output, work_table, active_expire, active_epoch, need_prune),
-                    false -> encode_step(packet, start, active_expire, active_epoch, move output, work_table)
+        machine encode_loop_finish(
+            packet: @[u8],
+            start: u64,
+            expire: u64,
+            epoch: u32,
+            output: |buffer|::ByteBuffer,
+            work_table: @mutable [u8]
+        ) -> |buffer|::BufferGrowOutcome
+            requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires start != packet.length
+        {
+            let need_prune: bool8 = start >= expire && start >= SPACE_RUN_WINDOW;
+            let active_epoch: u32 = match need_prune {
+                true ->
+                    match epoch == 0xFFFFFFFFu32 {
+                        true -> 1u32,
+                        false -> epoch + 1u32
+                    },
+                false -> epoch
+            };
+            let active_expire: u64 = match need_prune {
+                true -> start +| SPACE_RUN_WINDOW,
+                false -> expire
+            };
+            transition need_prune {
+                true -> encode_loop_step_2(packet, start, move output, work_table, active_expire, active_epoch, need_prune),
+                false -> encode_step(packet, start, active_expire, active_epoch, move output, work_table)
+            }
+
+            machine encode_loop_step_2(
+                packet: @[u8],
+                start: u64,
+                output: |buffer|::ByteBuffer,
+                work_table: @mutable [u8],
+                active_expire: u64,
+                active_epoch: u32,
+                need_prune: bool8
+            ) -> |buffer|::BufferGrowOutcome
+                requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires start != packet.length
+                requires need_prune && start >= SPACE_RUN_WINDOW
+            {
+                transition active_epoch == 1u32 {
+                    true -> encode_loop_step_3(packet, start, move output, work_table, active_expire, active_epoch, need_prune),
+                    false -> encode_loop_step_4(packet, start, move output, work_table, active_expire, active_epoch, need_prune)
                 }
 
-                machine encode_loop_step_2(packet: @[u8], start: u64, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], active_expire: u64, active_epoch: u32, need_prune: bool8) -> |buffer_lib|::BufferGrowOutcome
-        requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires start != packet.length
-                    requires need_prune && start >= SPACE_RUN_WINDOW {
-                        transition active_epoch == 1u32 {
-                            true -> encode_loop_step_3(packet, start, move output, work_table, active_expire, active_epoch, need_prune),
-                            false -> encode_loop_step_4(packet, start, move output, work_table, active_expire, active_epoch, need_prune)
-                        }
-
-                        machine encode_loop_step_3(packet: @[u8], start: u64, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], active_expire: u64, active_epoch: u32, need_prune: bool8) -> |buffer_lib|::BufferGrowOutcome
-        requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires start != packet.length
+                machine encode_loop_step_3(
+                    packet: @[u8],
+                    start: u64,
+                    output: |buffer|::ByteBuffer,
+                    work_table: @mutable [u8],
+                    active_expire: u64,
+                    active_epoch: u32,
+                    need_prune: bool8
+                ) -> |buffer|::BufferGrowOutcome
+                    requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires start != packet.length
                     requires need_prune && start >= SPACE_RUN_WINDOW
-                            requires active_epoch == 1u32 {
-                                zero_hash_bytes(work_table, PRIOR_TABLE_BYTES);
-                                rebuild_epoch_entries(packet, start, work_table, active_epoch);
-                                encode_step(packet, start, active_expire, active_epoch, move output, work_table)
-                            }
+                    requires active_epoch == 1u32
+                {
+                    zero_hash_bytes(work_table, PRIOR_TABLE_BYTES);
+                    rebuild_epoch_entries(packet, start, work_table, active_epoch);
+                    encode_step(packet, start, active_expire, active_epoch, move output, work_table)
+                }
 
-                        machine encode_loop_step_4(packet: @[u8], start: u64, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], active_expire: u64, active_epoch: u32, need_prune: bool8) -> |buffer_lib|::BufferGrowOutcome
-        requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires start != packet.length
+                machine encode_loop_step_4(
+                    packet: @[u8],
+                    start: u64,
+                    output: |buffer|::ByteBuffer,
+                    work_table: @mutable [u8],
+                    active_expire: u64,
+                    active_epoch: u32,
+                    need_prune: bool8
+                ) -> |buffer|::BufferGrowOutcome
+                    requires start <= packet.length && work_table.length >= WORK_TABLE_BYTES
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires start != packet.length
                     requires need_prune && start >= SPACE_RUN_WINDOW
-                            requires active_epoch != 1u32 {
-                                rebuild_epoch_entries(packet, start, work_table, active_epoch);
-                                encode_step(packet, start, active_expire, active_epoch, move output, work_table)
-                            }
-                    }
+                    requires active_epoch != 1u32
+                {
+                    rebuild_epoch_entries(packet, start, work_table, active_epoch);
+                    encode_step(packet, start, active_expire, active_epoch, move output, work_table)
+                }
             }
+        }
     }
 
     machine zero_hash_bytes(
@@ -928,20 +1209,25 @@ public machine pack_space_runs(
     )
         requires index <= WORK_TABLE_BYTES && work_table.length >= WORK_TABLE_BYTES
         reaches none
-        terminates by WORK_TABLE_BYTES - index {
+        terminates by WORK_TABLE_BYTES - index
+    {
         transition index == WORK_TABLE_BYTES {
             true -> {},
             false -> zero_hash_bytes_advance(work_table, index)
         }
 
-        machine zero_hash_bytes_advance(work_table: @mutable [u8], index: u64)
-        requires index <= WORK_TABLE_BYTES && work_table.length >= WORK_TABLE_BYTES
-        reaches none
-        terminates by WORK_TABLE_BYTES - index
-            requires index != WORK_TABLE_BYTES {
-                work_table[index] = 0u8;
-                zero_hash_bytes(work_table, index + 1u64)
-            }
+        machine zero_hash_bytes_advance(
+            work_table: @mutable [u8],
+            index: u64
+        )
+            requires index <= WORK_TABLE_BYTES && work_table.length >= WORK_TABLE_BYTES
+            reaches none
+            terminates by WORK_TABLE_BYTES - index
+            requires index != WORK_TABLE_BYTES
+        {
+            work_table[index] = 0u8;
+            zero_hash_bytes(work_table, index + 1u64)
+        }
     }
 
     machine encode_step(
@@ -949,14 +1235,15 @@ public machine pack_space_runs(
         start: u64,
         expire: u64,
         epoch: u32,
-        output: |buffer_lib|::ByteBuffer,
+        output: |buffer|::ByteBuffer,
         work_table: @mutable [u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_four_spaces: bool8 = packet.length >= 4u64 && start <= packet.length - 4u64 && packet[start] == 32u8 && packet[start + 1u64] == 32u8
             && packet[start + 2u64] == 32u8 && packet[start + 3u64] == 32u8;
         transition is_four_spaces {
@@ -964,122 +1251,197 @@ public machine pack_space_runs(
             false -> encode_step_finish_2(packet, start, expire, epoch, move output, work_table, is_four_spaces)
         }
 
-        machine encode_step_finish(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], is_four_spaces: bool8) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires is_four_spaces && packet.length >= 4u64 && start <= packet.length - 4u64 {
-                let remaining: u64 = packet.length - start;
-                let space_cap: u64 = match remaining < 94u64 {
-                    true -> packet.length,
-                    false -> start + 94u64
-                };
-                let space_end: u64 = count_spaces_from(packet, start + 4u64, space_cap);
-                let run_len: u64 = space_end - start;
-                let clamped_run: u64 = match run_len <= 94u64 {
-                    true -> run_len,
-                    false -> 94u64
-                };
-                let token: [u8; 2] = [126u8, (clamped_run + 31u64) as u8];
-                transition space_end <= packet.length {
-                    false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
-                    true ->
-                        encode_step_2(packet, start, expire, epoch, move output, work_table, is_four_spaces, token, space_end)
-                }
-
-                machine encode_step_2(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], is_four_spaces: bool8, token: [u8; 2], space_end: u64) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires is_four_spaces
-                    requires space_end <= packet.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, @token[..]);
-                    transition selected_branch {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                encode_loop(packet, space_end, expire, epoch, move next_out, work_table)
-                        } }
+        machine encode_step_finish(
+            packet: @[u8],
+            start: u64,
+            expire: u64,
+            epoch: u32,
+            output: |buffer|::ByteBuffer,
+            work_table: @mutable [u8],
+            is_four_spaces: bool8
+        ) -> |buffer|::BufferGrowOutcome
+            requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires is_four_spaces && packet.length >= 4u64 && start <= packet.length - 4u64
+        {
+            let remaining: u64 = packet.length - start;
+            let space_cap: u64 = match remaining < 94u64 {
+                true -> packet.length,
+                false -> start + 94u64
+            };
+            let space_end: u64 = count_spaces_from(packet, start + 4u64, space_cap);
+            let run_len: u64 = space_end - start;
+            let clamped_run: u64 = match run_len <= 94u64 {
+                true -> run_len,
+                false -> 94u64
+            };
+            let token: [u8; 2] = [126u8, (clamped_run + 31u64) as u8];
+            transition space_end <= packet.length {
+                false -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                true -> encode_step_2(packet, start, expire, epoch, move output, work_table, is_four_spaces, token, space_end)
             }
 
-        machine encode_step_finish_2(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], is_four_spaces: bool8) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires !(is_four_spaces) {
-                let remaining: u64 = packet.length - start;
-                let limit: u64 = match remaining < 96u64 {
-                    true -> remaining,
-                    false -> 96u64
-                };
-                let pkt_len: u64 = packet.length;
-                transition pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 {
+            machine encode_step_2(
+                packet: @[u8],
+                start: u64,
+                expire: u64,
+                epoch: u32,
+                output: |buffer|::ByteBuffer,
+                work_table: @mutable [u8],
+                is_four_spaces: bool8,
+                token: [u8; 2],
+                space_end: u64
+            ) -> |buffer|::BufferGrowOutcome
+                requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires is_four_spaces
+                requires space_end <= packet.length
+            {
+                let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, @token[..]);
+                transition selected_branch {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> encode_loop(packet, space_end, expire, epoch, move next_out, work_table)
+                }
+            }
+        }
+
+        machine encode_step_finish_2(
+            packet: @[u8],
+            start: u64,
+            expire: u64,
+            epoch: u32,
+            output: |buffer|::ByteBuffer,
+            work_table: @mutable [u8],
+            is_four_spaces: bool8
+        ) -> |buffer|::BufferGrowOutcome
+            requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires !(is_four_spaces)
+        {
+            let remaining: u64 = packet.length - start;
+            let limit: u64 = match remaining < 96u64 {
+                true -> remaining,
+                false -> 96u64
+            };
+            let pkt_len: u64 = packet.length;
+            transition pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 {
+                false -> emit_literal_step(packet, start, expire, epoch, move output, work_table),
+                true -> encode_step_2(packet, start, expire, epoch, move output, work_table, is_four_spaces, pkt_len, limit)
+            }
+
+            machine encode_step_2(
+                packet: @[u8],
+                start: u64,
+                expire: u64,
+                epoch: u32,
+                output: |buffer|::ByteBuffer,
+                work_table: @mutable [u8],
+                is_four_spaces: bool8,
+                pkt_len: u64,
+                limit: u64
+            ) -> |buffer|::BufferGrowOutcome
+                requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires !(is_four_spaces)
+                requires pkt_len == packet.length && pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 && limit <= packet.length - start
+            {
+                mutable best_prev_box: [u64; 1] = [0u64];
+                let initial_cand: u32 = hash_lookup_latest(packet, @work_table[..], epoch, start);
+                let best_count: u64 = search_chain(packet, @work_table[..], start, initial_cand, 5u64, 0u64, limit, 0u64, @mutable best_prev_box);
+                let best_prev: u64 = best_prev_box[0];
+                transition best_count >= 6u64 && best_count <= 96u64 && best_count <= pkt_len - start && start > best_prev && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW {
                     false -> emit_literal_step(packet, start, expire, epoch, move output, work_table),
-                    true -> encode_step_2(packet, start, expire, epoch, move output, work_table, is_four_spaces, pkt_len, limit)
+                    true -> encode_step_3(packet, start, expire, epoch, move output, work_table, is_four_spaces, pkt_len, limit, best_prev, best_count)
                 }
 
-                machine encode_step_2(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], is_four_spaces: bool8, pkt_len: u64, limit: u64) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires !(is_four_spaces)
-                    requires pkt_len == packet.length && pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 && limit <= packet.length - start {
-                        mutable best_prev_box: [u64; 1] = [0u64];
-                        let initial_cand: u32 = hash_lookup_latest(packet, @work_table[..], epoch, start);
-                        let best_count: u64 = search_chain(packet, @work_table[..], start, initial_cand, 5u64, 0u64, limit, 0u64, @mutable best_prev_box);
-                        let best_prev: u64 = best_prev_box[0];
-                        transition best_count >= 6u64 && best_count <= 96u64 && best_count <= pkt_len - start && start > best_prev && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW {
-                            false -> emit_literal_step(packet, start, expire, epoch, move output, work_table),
-                            true -> encode_step_3(packet, start, expire, epoch, move output, work_table, is_four_spaces, pkt_len, limit, best_prev, best_count)
-                        }
-
-                        machine encode_step_3(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], is_four_spaces: bool8, pkt_len: u64, limit: u64, best_prev: u64, best_count: u64) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires !(is_four_spaces)
+                machine encode_step_3(
+                    packet: @[u8],
+                    start: u64,
+                    expire: u64,
+                    epoch: u32,
+                    output: |buffer|::ByteBuffer,
+                    work_table: @mutable [u8],
+                    is_four_spaces: bool8,
+                    pkt_len: u64,
+                    limit: u64,
+                    best_prev: u64,
+                    best_count: u64
+                ) -> |buffer|::BufferGrowOutcome
+                    requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires !(is_four_spaces)
                     requires pkt_len == packet.length && pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 && limit <= packet.length - start
-                            requires best_count >= 6u64 && best_count <= 96u64 && best_count <= pkt_len - start && start > best_prev && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW {
-                                let distance: u64 = (start - best_prev) - 1u64;
-                                let high: u64 = distance / 91u64;
-                                let low: u64 = distance % 91u64;
-                                let code: [u8; 5] = [
-                                    126u8,
-                                    33u8,
-                                    (high + 35u64) as u8,
-                                    (low + 35u64) as u8,
-                                    (best_count + 29u64) as u8
-                                ];
-                                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, @code[..]);
-                                transition selected_branch {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> encode_step_4(packet, start, expire, epoch, work_table, is_four_spaces, pkt_len, limit, best_prev, best_count, move next_out)
-                                }
-
-                                machine encode_step_4(packet: @[u8], start: u64, expire: u64, epoch: u32, work_table: @mutable [u8], is_four_spaces: bool8, pkt_len: u64, limit: u64, best_prev: u64, best_count: u64, next_out: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires !(is_four_spaces)
-                    requires pkt_len == packet.length && pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 && limit <= packet.length - start
-                            requires best_count >= 6u64 && best_count <= 96u64 && best_count <= pkt_len - start && start > best_prev && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW {
-                                        let next_start: u64 = start + best_count;
-                                        record_window_positions(packet, start, next_start, epoch, work_table);
-                                        encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
-                                    }
-                            }
+                    requires best_count >= 6u64
+                        && best_count <= 96u64
+                        && best_count <= pkt_len - start
+                        && start > best_prev
+                        && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW
+                {
+                    let distance: u64 = (start - best_prev) - 1u64;
+                    let high: u64 = distance / 91u64;
+                    let low: u64 = distance % 91u64;
+                    let code: [u8; 5] = [
+                        126u8,
+                        33u8,
+                        (high + 35u64) as u8,
+                        (low + 35u64) as u8,
+                        (best_count + 29u64) as u8
+                    ];
+                    let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, @code[..]);
+                    transition selected_branch {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                            encode_step_4(packet, start, expire, epoch, work_table, is_four_spaces, pkt_len, limit, best_prev, best_count, move next_out)
                     }
+
+                    machine encode_step_4(
+                        packet: @[u8],
+                        start: u64,
+                        expire: u64,
+                        epoch: u32,
+                        work_table: @mutable [u8],
+                        is_four_spaces: bool8,
+                        pkt_len: u64,
+                        limit: u64,
+                        best_prev: u64,
+                        best_count: u64,
+                        next_out: |buffer|::ByteBuffer
+                    ) -> |buffer|::BufferGrowOutcome
+                        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires !(is_four_spaces)
+                        requires pkt_len == packet.length && pkt_len >= 6u64 && start <= pkt_len - 6u64 && limit >= 6u64 && limit <= packet.length - start
+                        requires best_count >= 6u64
+                            && best_count <= 96u64
+                            && best_count <= pkt_len - start
+                            && start > best_prev
+                            && (start - best_prev) - 1u64 < SPACE_RUN_WINDOW
+                    {
+                        let next_start: u64 = start + best_count;
+                        record_window_positions(packet, start, next_start, epoch, work_table);
+                        encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
+                    }
+                }
             }
+        }
     }
 
     machine emit_literal_step(
@@ -1087,71 +1449,109 @@ public machine pack_space_runs(
         start: u64,
         expire: u64,
         epoch: u32,
-        output: |buffer_lib|::ByteBuffer,
+        output: |buffer|::ByteBuffer,
         work_table: @mutable [u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let octet: u8 = packet[start];
         transition octet == 126u8 {
             true -> emit_literal_step_finish(packet, start, expire, epoch, move output, work_table, octet),
-            false ->
-                emit_literal_step_finish_2(packet, start, expire, epoch, move output, work_table, octet)
+            false -> emit_literal_step_finish_2(packet, start, expire, epoch, move output, work_table, octet)
         }
 
-        machine emit_literal_step_finish(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], octet: u8) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires octet == 126u8 {
-                let doubled: [u8; 2] = [126u8, 126u8];
-                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, @doubled[..]);
-                transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> emit_literal_step_2(packet, start, expire, epoch, work_table, octet, move next_out)
-                }
-
-                machine emit_literal_step_2(packet: @[u8], start: u64, expire: u64, epoch: u32, work_table: @mutable [u8], octet: u8, next_out: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires octet == 126u8 {
-                        let next_start: u64 = start + 1u64;
-                        record_window_positions(packet, start, next_start, epoch, work_table);
-                        encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
-                    }
+        machine emit_literal_step_finish(
+            packet: @[u8],
+            start: u64,
+            expire: u64,
+            epoch: u32,
+            output: |buffer|::ByteBuffer,
+            work_table: @mutable [u8],
+            octet: u8
+        ) -> |buffer|::BufferGrowOutcome
+            requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires octet == 126u8
+        {
+            let doubled: [u8; 2] = [126u8, 126u8];
+            let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, @doubled[..]);
+            transition selected_branch {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> emit_literal_step_2(packet, start, expire, epoch, work_table, octet, move next_out)
             }
 
-        machine emit_literal_step_finish_2(packet: @[u8], start: u64, expire: u64, epoch: u32, output: |buffer_lib|::ByteBuffer, work_table: @mutable [u8], octet: u8) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires octet != 126u8 { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_byte(move output, octet);
-            transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> emit_literal_step_2(packet, start, expire, epoch, work_table, octet, move next_out)
-                }
+            machine emit_literal_step_2(
+                packet: @[u8],
+                start: u64,
+                expire: u64,
+                epoch: u32,
+                work_table: @mutable [u8],
+                octet: u8,
+                next_out: |buffer|::ByteBuffer
+            ) -> |buffer|::BufferGrowOutcome
+                requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires octet == 126u8
+            {
+                let next_start: u64 = start + 1u64;
+                record_window_positions(packet, start, next_start, epoch, work_table);
+                encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
+            }
+        }
 
-            machine emit_literal_step_2(packet: @[u8], start: u64, expire: u64, epoch: u32, work_table: @mutable [u8], octet: u8, next_out: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires octet != 126u8 {
-                        let next_start: u64 = start + 1u64;
-                        record_window_positions(packet, start, next_start, epoch, work_table);
-                        encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
-                    } }
+        machine emit_literal_step_finish_2(
+            packet: @[u8],
+            start: u64,
+            expire: u64,
+            epoch: u32,
+            output: |buffer|::ByteBuffer,
+            work_table: @mutable [u8],
+            octet: u8
+        ) -> |buffer|::BufferGrowOutcome
+            requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires octet != 126u8
+        {
+            let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_byte(move output, octet);
+            transition selected_branch {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> emit_literal_step_2(packet, start, expire, epoch, work_table, octet, move next_out)
+            }
+
+            machine emit_literal_step_2(
+                packet: @[u8],
+                start: u64,
+                expire: u64,
+                epoch: u32,
+                work_table: @mutable [u8],
+                octet: u8,
+                next_out: |buffer|::ByteBuffer
+            ) -> |buffer|::BufferGrowOutcome
+                requires start < packet.length && work_table.length >= WORK_TABLE_BYTES
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires octet != 126u8
+            {
+                let next_start: u64 = start + 1u64;
+                record_window_positions(packet, start, next_start, epoch, work_table);
+                encode_loop(packet, next_start, expire, epoch, move next_out, work_table)
+            }
+        }
     }
 }
 
@@ -1160,43 +1560,44 @@ public machine embed_deployment_source(
     construct_entry_bytes: @[u8],
     deployment_bytes: @[u8],
     roots_bytes: @[u8],
-    output: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    output: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let hook: @[u8] = "self.construct_standalone(\"\");";
-    let hook_count: u64 = |buffer_lib|::bytes_count(construct_entry_bytes, hook);
-    let outcome: |buffer_lib|::BufferGrowOutcome = match hook_count == 1u64 {
-        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+    let hook_count: u64 = |buffer|::bytes_count(construct_entry_bytes, hook);
+    let outcome: |buffer|::BufferGrowOutcome = match hook_count == 1u64 {
+        false -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
-            match |buffer_lib|::buffer_open(deployment_bytes.length +| 4096u64) {
-                |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
-                |buffer_lib|::BufferOpenOutcome::Ok { buffer as decl_init } -> {
-                    let decl_built: |buffer_lib|::BufferGrowOutcome = build_declaration(move decl_init, deployment_bytes, roots_bytes);
+            match |buffer|::buffer_open(deployment_bytes.length +| 4096u64) {
+                |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                |buffer|::BufferOpenOutcome::Ok { buffer as decl_init } -> {
+                    let decl_built: |buffer|::BufferGrowOutcome = build_declaration(move decl_init, deployment_bytes, roots_bytes);
                     match decl_built {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_decl } -> {
-                            |buffer_lib|::buffer_close(move kept_decl);
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept_decl } -> {
+                            |buffer|::buffer_close(move kept_decl);
+                            |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as declaration_buffer } -> {
+                        |buffer|::BufferGrowOutcome::Ok { buffer as declaration_buffer } -> {
                             let decl_storage: @[u8] = |pages|::as_slice::<u8>(@declaration_buffer.run);
                             let decl_cap: u64 = decl_storage.length;
                             let decl_len: u64 = declaration_buffer.length;
                             match decl_len <= decl_cap {
                                 false -> {
-                                    |buffer_lib|::buffer_close(move declaration_buffer);
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                                    |buffer|::buffer_close(move declaration_buffer);
+                                    |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 true -> {
-                                    let assembled: |buffer_lib|::BufferGrowOutcome = append_library_and_replaced_entry(
+                                    let assembled: |buffer|::BufferGrowOutcome = append_library_and_replaced_entry(
                                         library_bytes,
                                         construct_entry_bytes,
                                         hook,
                                         @decl_storage[0..decl_len],
                                         move output
                                     );
-                                    |buffer_lib|::buffer_close(move declaration_buffer);
+                                    |buffer|::buffer_close(move declaration_buffer);
                                     move assembled
                                 }
                             }
@@ -1209,13 +1610,14 @@ public machine embed_deployment_source(
     outcome
 
     machine build_declaration(
-        declaration_buffer: |buffer_lib|::ByteBuffer,
+        declaration_buffer: |buffer|::ByteBuffer,
         deployment_bytes: @[u8],
         roots_bytes: @[u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition roots_bytes.length == 0u64 {
             true -> build_with_prefix(move declaration_buffer, "self.construct_standalone(", deployment_bytes, roots_bytes),
             false -> build_with_prefix(move declaration_buffer, "self.construct_deployment(", deployment_bytes, roots_bytes)
@@ -1223,31 +1625,30 @@ public machine embed_deployment_source(
     }
 
     machine build_with_prefix(
-        declaration_buffer: |buffer_lib|::ByteBuffer,
+        declaration_buffer: |buffer|::ByteBuffer,
         prefix: @[u8],
         deployment_bytes: @[u8],
         roots_bytes: @[u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move declaration_buffer, prefix) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_prefix } ->
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move declaration_buffer, prefix) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as with_prefix } ->
                 match epsilon_literal(deployment_bytes, move with_prefix) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_dep } ->
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as with_dep } ->
                         match roots_bytes.length == 0u64 {
-                            true -> |buffer_lib|::buffer_push_slice(move with_dep, ");"),
+                            true -> |buffer|::buffer_push_slice(move with_dep, ");"),
                             false ->
-                                match |buffer_lib|::buffer_push_slice(move with_dep, ", ") {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_comma } ->
+                                match |buffer|::buffer_push_slice(move with_dep, ", ") {
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as with_comma } ->
                                         match epsilon_literal(roots_bytes, move with_comma) {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_roots } ->
-                                                |buffer_lib|::buffer_push_slice(move with_roots, ");")
+                                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer|::BufferGrowOutcome::Ok { buffer as with_roots } -> |buffer|::buffer_push_slice(move with_roots, ");")
                                         }
                                 }
                         }
@@ -1261,15 +1662,16 @@ public machine embed_deployment_source(
         construct_entry_bytes: @[u8],
         hook: @[u8],
         declaration_bytes: @[u8],
-        output: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::BufferGrowOutcome
+        output: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move output, library_bytes) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_lib } ->
-                |buffer_lib|::buffer_replace_all(construct_entry_bytes, hook, declaration_bytes, move with_lib)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move output, library_bytes) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as with_lib } ->
+                |buffer|::buffer_replace_all(construct_entry_bytes, hook, declaration_bytes, move with_lib)
         };
         outcome
     }
@@ -1283,20 +1685,21 @@ public machine specialize_deployment_constructor(
     has_probe_target: bool8,
     pack_spaces: bool8,
     plan_tail_bytes: @[u8],
-    output: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    output: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |buffer_lib|::BufferGrowOutcome = match has_plan_target && has_probe_target {
-        true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+    crashes? Abort
+{
+    let outcome: |buffer|::BufferGrowOutcome = match has_plan_target && has_probe_target {
+        true -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
         false -> {
             match !pack_spaces && !has_plan_target && !has_probe_target {
-                true -> |buffer_lib|::buffer_push_slice(move output, embedded_source),
+                true -> |buffer|::buffer_push_slice(move output, embedded_source),
                 false -> {
                     let hook: @[u8] = "self.construct_deployment(\"";
-                    match |buffer_lib|::bytes_count(embedded_source, hook) == 1u64 {
-                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+                    match |buffer|::bytes_count(embedded_source, hook) == 1u64 {
+                        false -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
                         true ->
                             apply_hook(
                                 embedded_source,
@@ -1325,13 +1728,14 @@ public machine specialize_deployment_constructor(
         has_probe_target: bool8,
         pack_spaces: bool8,
         plan_tail_bytes: @[u8],
-        output: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::BufferGrowOutcome
+        output: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match !has_plan_target && !has_probe_target {
-            true -> |buffer_lib|::buffer_replace_all(embedded_source, hook, "self.construct_packed_deployment(\"", move output),
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match !has_plan_target && !has_probe_target {
+            true -> |buffer|::buffer_replace_all(embedded_source, hook, "self.construct_packed_deployment(\"", move output),
             false -> {
                 match has_probe_target {
                     true ->
@@ -1375,30 +1779,31 @@ public machine specialize_deployment_constructor(
         target_bytes: @[u8],
         has_plan_target: bool8,
         plan_tail_bytes: @[u8],
-        output: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::BufferGrowOutcome
+        output: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_open(256u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as call_init } ->
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_open(256u64) {
+            |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferGrowOutcome::Failed { buffer: move output },
+            |buffer|::BufferOpenOutcome::Ok { buffer as call_init } ->
                 match build_specialized_call(move call_init, prefix, target_bytes) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_call } -> {
-                        |buffer_lib|::buffer_close(move kept_call);
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_call } -> {
+                        |buffer|::buffer_close(move kept_call);
+                        |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as call_buffer } -> {
+                    |buffer|::BufferGrowOutcome::Ok { buffer as call_buffer } -> {
                         let call_storage: @[u8] = |pages|::as_slice::<u8>(@call_buffer.run);
                         let call_cap: u64 = call_storage.length;
                         let call_len: u64 = call_buffer.length;
                         match call_len <= call_cap {
                             false -> {
-                                |buffer_lib|::buffer_close(move call_buffer);
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                                |buffer|::buffer_close(move call_buffer);
+                                |buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             true -> {
-                                let replaced: |buffer_lib|::BufferGrowOutcome = replace_and_tail(
+                                let replaced: |buffer|::BufferGrowOutcome = replace_and_tail(
                                     embedded_source,
                                     hook,
                                     @call_storage[0..call_len],
@@ -1406,7 +1811,7 @@ public machine specialize_deployment_constructor(
                                     plan_tail_bytes,
                                     move output
                                 );
-                                |buffer_lib|::buffer_close(move call_buffer);
+                                |buffer|::buffer_close(move call_buffer);
                                 move replaced
                             }
                         }
@@ -1417,19 +1822,20 @@ public machine specialize_deployment_constructor(
     }
 
     machine build_specialized_call(
-        call_buffer: |buffer_lib|::ByteBuffer,
+        call_buffer: |buffer|::ByteBuffer,
         prefix: @[u8],
         target_bytes: @[u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move call_buffer, prefix) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move call_buffer, prefix) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as step_one } ->
                 match epsilon_literal(target_bytes, move step_one) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } -> |buffer_lib|::buffer_push_slice(move step_two, ", \"")
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as step_two } -> |buffer|::buffer_push_slice(move step_two, ", \"")
                 }
         };
         outcome
@@ -1441,17 +1847,18 @@ public machine specialize_deployment_constructor(
         replacement_call: @[u8],
         has_plan_target: bool8,
         plan_tail_bytes: @[u8],
-        output: |buffer_lib|::ByteBuffer
-    ) -> |buffer_lib|::BufferGrowOutcome
+        output: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_replace_all(embedded_source, hook, replacement_call, move output) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_call } ->
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_replace_all(embedded_source, hook, replacement_call, move output) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as with_call } ->
                 match has_plan_target {
-                    false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move with_call },
-                    true -> |buffer_lib|::buffer_push_slice(move with_call, plan_tail_bytes)
+                    false -> |buffer|::BufferGrowOutcome::Ok { buffer: move with_call },
+                    true -> |buffer|::buffer_push_slice(move with_call, plan_tail_bytes)
                 }
         };
         outcome

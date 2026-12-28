@@ -3,11 +3,11 @@ use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {compiler_foundation}/test-selection/selection.omg;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait GroupCatalogTests {
     machine run()
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -27,7 +27,7 @@ machine check(
 
 public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
     satisfies GroupCatalogTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |companion_names|::companion_names_create() {
@@ -75,7 +75,7 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
 
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
     satisfies GroupCatalogTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |companion_names|::companion_names_create() {
@@ -116,7 +116,7 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
 
 public machine test_selection_preserves_ordinals_and_validates_before_writing()
     satisfies GroupCatalogTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let text: @[u8] = "A::runB::runfastslowmissing";

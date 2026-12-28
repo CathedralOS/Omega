@@ -2,7 +2,7 @@
 // published roster and prepare one settlement per distinct selected import
 // or syscall, even when multiple boundaries use the same provider row.
 use {native_provider_admission}/admission_and_handles.omg as review;
-use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg;
 use {provider_admission_source_evaluated_bindings}/verify_settlements.omg as evidence;
 use {provider_admission_source_imports}/source_imports.omg as imports;
 
@@ -96,8 +96,8 @@ machine admitted(
 machine record(
     plan: |imports|::SelectedPlanRow,
     expected_index: u64,
-    slots: @mutable [|seb|::Demand],
-    selected: @mutable [|seb|::PlanRow],
+    slots: @mutable [|source_evaluated_bindings|::Demand],
+    selected: @mutable [|source_evaluated_bindings|::PlanRow],
     keys: @mutable [u32],
     count: @mutable u64
 ) -> bool8 {
@@ -106,14 +106,14 @@ machine record(
     let outcome: bool8 = match key < slots.length {
         false -> false,
         true -> {
-            let slot: |seb|::Demand = slots[key];
+            let slot: |source_evaluated_bindings|::Demand = slots[key];
             match slot {
-                |seb|::Demand::Selected { index } -> index == expected_index,
-                |seb|::Demand::Ignored ->
+                |source_evaluated_bindings|::Demand::Selected { index } -> index == expected_index,
+                |source_evaluated_bindings|::Demand::Ignored ->
                     match total_count < selected.length && total_count < keys.length {
                         false -> false,
                         true -> {
-                            slots[key] = |seb|::Demand::Selected { index: expected_index };
+                            slots[key] = |source_evaluated_bindings|::Demand::Selected { index: expected_index };
                             selected[total_count] = plan.selected;
                             keys[total_count] = plan.selected.requirement;
                             $count = total_count + 1;
@@ -132,8 +132,8 @@ machine replay(
     plans: @[|imports|::SelectedPlanRow],
     derived: @[|imports|::AdmittedMechanismRow],
     published: @[|imports|::AdmittedMechanismRow],
-    slots: @mutable [|seb|::Demand],
-    selected: @mutable [|seb|::PlanRow],
+    slots: @mutable [|source_evaluated_bindings|::Demand],
+    selected: @mutable [|source_evaluated_bindings|::PlanRow],
     keys: @mutable [u32],
     count: @mutable u64,
     entry_index: u64
@@ -169,7 +169,7 @@ public machine verify(
     mechanisms: @[u32],
     native_bindings: @[u32],
     source_text: @[u8],
-    source_names: @[|seb|::Name],
+    source_names: @[|source_evaluated_bindings|::Name],
     source_boundaries: @[|imports|::BoundaryInfo],
     source_operations: @[|imports|::PlanOp],
     source_targets: @[|imports|::RequirementTarget],
@@ -185,11 +185,11 @@ public machine verify(
     key_scratch: @mutable [|imports|::ExpectedReqKey],
     derived_mechanisms: @mutable [|imports|::AdmittedMechanismRow],
     derived_clocks: @mutable [u64],
-    selected_rows: @mutable [|seb|::PlanRow],
+    selected_rows: @mutable [|source_evaluated_bindings|::PlanRow],
     demand_keys: @mutable [u32],
-    source_settlements: @[|seb|::Settlement],
-    source_slots: @mutable [|seb|::Demand],
-    source_prepared: @mutable [|seb|::Settlement]
+    source_settlements: @[|source_evaluated_bindings|::Settlement],
+    source_slots: @mutable [|source_evaluated_bindings|::Demand],
+    source_prepared: @mutable [|source_evaluated_bindings|::Settlement]
 ) -> bool8 {
     let result: |imports|::SourceImportsHeader = |imports|::derive_source_evaluated_mechanisms_into(
         source_boundaries,
@@ -222,7 +222,7 @@ public machine verify(
         !clocks_match(@derived_clocks[..third], source_clocks, 0) -> false,
         !all_reviewed(declarations, source_boundaries, 0) -> false,
         _ -> {
-            |seb|::clear_demand(source_slots, 0);
+            |source_evaluated_bindings|::clear_demand(source_slots, 0);
             mutable count: u64 = 0;
             let valid: bool8 = replay(
                 mechanisms,

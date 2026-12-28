@@ -8,7 +8,7 @@ use verification/operation_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
-use codecs/sections/structure/machine_body/operation_kinds.omg as mb_ops;
+use codecs/sections/structure/machine_body/operation_kinds.omg;
 use codecs/sections/structure/machine_body_catalog.omg as cat_root;
 
 // ============================================================================
@@ -191,14 +191,14 @@ machine decode_single_proof_row(
                         scope_tag.status != |codec|::CODEC_OK -> scope_tag.status,
                         scope_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
-                            let min_arg_bytes: u64 = match is_mixed {
+                            let minimum_argument_bytes: u64 = match is_mixed {
                                 true -> 5u64,
                                 false -> 4u64
                             };
-                            let arg_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_arg_bytes);
-                            match arg_count.status != |codec|::CODEC_OK {
-                                true -> arg_count.status,
-                                false -> skip_mathematical_arguments(reader, bytes, arg_count.value, is_mixed)
+                            let argument_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, minimum_argument_bytes);
+                            match argument_count.status != |codec|::CODEC_OK {
+                                true -> argument_count.status,
+                                false -> skip_mathematical_arguments(reader, bytes, argument_count.value, is_mixed)
                             }
                         }
                     }
@@ -233,7 +233,7 @@ machine skip_mathematical_arguments(
     let outcome: u8 = match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let arg_status: u8 = match is_mixed {
+            let argument_status: u8 = match is_mixed {
                 false -> |wire|::read_u32(reader, bytes).status,
                 true -> {
                     let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -251,8 +251,8 @@ machine skip_mathematical_arguments(
                     }
                 }
             };
-            match arg_status != |codec|::CODEC_OK {
-                true -> arg_status,
+            match argument_status != |codec|::CODEC_OK {
+                true -> argument_status,
                 false -> skip_mathematical_arguments(reader, bytes, remaining_arguments - 1u64, is_mixed)
             }
         }
@@ -879,7 +879,7 @@ machine read_path_segments(
                         _ -> {
                             match operand_only && tag_result.value == |places|::SEG_RUNTIME_INDEX {
                                 true -> {
-                                    |mb_ops|::bind_projection(keys, sites, goals, operation, segment_result.value.u64_a, segment_result.value.u64_b);
+                                    |operation_kinds|::bind_projection(keys, sites, goals, operation, segment_result.value.u64_a, segment_result.value.u64_b);
                                 },
                                 false -> {}
                             };
@@ -1106,7 +1106,7 @@ public machine read_claim_bindings(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    out: @mutable |cat_root|::ClaimBindings
+    output: @mutable |cat_root|::ClaimBindings
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
     let start: u64 = reader.offset;
@@ -1116,9 +1116,9 @@ public machine read_claim_bindings(
     };
     let outcome: u8 = match status == |codec|::CODEC_OK {
         true -> {
-            out.start = start;
-            out.end = reader.offset;
-            out.count = count.value;
+            output.start = start;
+            output.end = reader.offset;
+            output.count = count.value;
             status
         },
         false -> status

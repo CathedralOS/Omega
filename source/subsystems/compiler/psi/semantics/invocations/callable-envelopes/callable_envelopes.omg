@@ -324,12 +324,12 @@ public machine projected_callable(
     root: u64,
     path: @[PathStep],
     path_start: u64,
-    path_len: u64,
+    path_length: u64,
     out_steps: @mutable [PathStep]
 ) -> u64 {
     transition {
-        path_len > out_steps.length -> 0u64,
-        _ -> projected_callable_contract(types, dense, fields, cases, root, path, path_start, path_len, out_steps)
+        path_length > out_steps.length -> 0u64,
+        _ -> projected_callable_contract(types, dense, fields, cases, root, path, path_start, path_length, out_steps)
     }
 }
 
@@ -701,12 +701,12 @@ public machine qualification_path_carrier(
     root: u64,
     path: @[PathStep],
     path_start: u64,
-    path_len: u64
+    path_length: u64
 ) -> u64 {
     transition {
         path_start > path.length -> 0u64,
-        path_len > path.length - path_start -> 0u64,
-        _ -> walk(types, dense, fields, cases, root, @path[path_start..path_start + path_len], 0u64)
+        path_length > path.length - path_start -> 0u64,
+        _ -> walk(types, dense, fields, cases, root, @path[path_start..path_start + path_length], 0u64)
     }
 
     machine walk(
@@ -1491,36 +1491,36 @@ public machine validate_envelope(
 public machine callable_envelope_refines(
     req_services: @[u64],
     sel_services: @[u64],
-    req_invocations: @[TerminalCallableInvocation],
-    req_inv_pool: @[PathStep],
+    required_invocations: @[TerminalCallableInvocation],
+    required_invocation_paths: @[PathStep],
     sel_invocations: @[TerminalCallableInvocation],
     sel_inv_pool: @[PathStep],
-    req_flags: EnvelopeFlags,
+    required_flags: EnvelopeFlags,
     sel_flags: EnvelopeFlags,
-    req_premises: @[TerminalCallableTerminationPremise],
-    req_prem_pool: @[PathStep],
+    required_premises: @[TerminalCallableTerminationPremise],
+    required_premise_paths: @[PathStep],
     sel_premises: @[TerminalCallableTerminationPremise],
     sel_prem_pool: @[PathStep]
 ) -> u32 {
     let outcome: u32 = match services_subset(req_services, sel_services) {
         false -> REFINE_ERR_SERVICE_CEILING,
         true ->
-            match invocations_subset(req_invocations, req_inv_pool, sel_invocations, sel_inv_pool) {
+            match invocations_subset(required_invocations, required_invocation_paths, sel_invocations, sel_inv_pool) {
                 false -> REFINE_ERR_INVOCATION_CEILING,
                 true ->
-                    match sel_flags.suspends && !req_flags.suspends {
+                    match sel_flags.suspends && !required_flags.suspends {
                         true -> REFINE_ERR_SUSPENDS,
                         false ->
-                            match sel_flags.blocks && !req_flags.blocks {
+                            match sel_flags.blocks && !required_flags.blocks {
                                 true -> REFINE_ERR_BLOCKS,
                                 false ->
-                                    match req_flags.terminates {
+                                    match required_flags.terminates {
                                         false -> ENV_OK,
                                         true ->
                                             match sel_flags.terminates {
                                                 false -> REFINE_ERR_TERMINATION,
                                                 true ->
-                                                    match premises_subset(req_premises, req_prem_pool, sel_premises, sel_prem_pool, 0u64) {
+                                                    match premises_subset(required_premises, required_premise_paths, sel_premises, sel_prem_pool, 0u64) {
                                                         false -> REFINE_ERR_PREMISE,
                                                         true -> ENV_OK
                                                     }
@@ -1845,7 +1845,7 @@ machine domain_decl_exists(
 machine verify_premises_subjects_loop(
     premises: @[TerminalCallableTerminationPremise],
     paths: @[PathStep],
-    structural_param_count: u64,
+    structural_parameter_count: u64,
     domains: @[StructuralDomainDecl],
     index: u64
 ) -> TerminationPremiseSubjectResult
@@ -1868,12 +1868,12 @@ machine verify_premises_subjects_loop(
                                 failing_index: index
                             },
                         false ->
-                            match (prem.parameter as u64) >= structural_param_count {
+                            match (prem.parameter as u64) >= structural_parameter_count {
                                 true -> TerminationPremiseSubjectResult { status: TERM_PREMISE_ERR_PARAMETER_OOB, failing_index: index },
                                 false ->
                                     match prem.path_start > paths.length || prem.path_len > paths.length - prem.path_start {
                                         true -> TerminationPremiseSubjectResult { status: TERM_PREMISE_ERR_PATH_OOB, failing_index: index },
-                                        false -> verify_premises_subjects_loop(premises, paths, structural_param_count, domains, index + 1u64)
+                                        false -> verify_premises_subjects_loop(premises, paths, structural_parameter_count, domains, index + 1u64)
                                     }
                             }
                     }
@@ -1886,8 +1886,8 @@ machine verify_premises_subjects_loop(
 public machine verify_termination_premises_subjects(
     premises: @[TerminalCallableTerminationPremise],
     paths: @[PathStep],
-    structural_param_count: u64,
+    structural_parameter_count: u64,
     domains: @[StructuralDomainDecl]
 ) -> TerminationPremiseSubjectResult {
-    verify_premises_subjects_loop(premises, paths, structural_param_count, domains, 0u64)
+    verify_premises_subjects_loop(premises, paths, structural_parameter_count, domains, 0u64)
 }

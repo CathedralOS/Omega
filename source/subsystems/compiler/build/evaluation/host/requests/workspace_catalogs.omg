@@ -73,11 +73,11 @@ public machine extend_workspace_catalog(
     prior_identity: u64,
     prior_type: u64,
     path_offset: u64,
-    path_len: u64,
+    path_length: u64,
     structural_type: u64
 ) -> CatalogExtendResult {
     let outcome: CatalogExtendResult = match prior_identity == 0u64 {
-        true -> append_member_entry(members, member_count, NO_PRIOR_MEMBER, path_offset, path_len, structural_type),
+        true -> append_member_entry(members, member_count, NO_PRIOR_MEMBER, path_offset, path_length, structural_type),
         false -> {
             let count: u64 = $member_count;
             let prefix: u64 = lookup_snapshot_index(@members[..], count, prior_identity, prior_type);
@@ -87,7 +87,7 @@ public machine extend_workspace_catalog(
                         opaque_identity: 0u64,
                         structural_type: 0u64
                     },
-                false -> append_member_entry(members, member_count, prefix, path_offset, path_len, structural_type)
+                false -> append_member_entry(members, member_count, prefix, path_offset, path_length, structural_type)
             }
         }
     };
@@ -179,17 +179,17 @@ machine spans_equal(
     let outcome: bool8 = match left.len == right.len {
         true -> {
             let a_off: u64 = left.offset;
-            let a_len: u64 = left.len;
+            let left_length: u64 = left.len;
             let b_off: u64 = right.offset;
-            let b_len: u64 = right.len;
+            let right_length: u64 = right.len;
             match a_off <= pool.length {
                 true ->
-                    match a_len <= pool.length - a_off {
+                    match left_length <= pool.length - a_off {
                         true ->
                             match b_off <= pool.length {
                                 true ->
-                                    match b_len <= pool.length - b_off {
-                                        true -> slices_equal_loop(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64),
+                                    match right_length <= pool.length - b_off {
+                                        true -> slices_equal_loop(@pool[a_off..a_off + left_length], @pool[b_off..b_off + right_length], 0u64),
                                         false -> false
                                     },
                                 false -> false
@@ -208,22 +208,22 @@ machine span_in_chain_prefix_loop(
     members: @[WorkspaceMemberEntry],
     member_count: u64,
     pool: @[u8],
-    scan_idx: u64,
-    stop_idx: u64,
+    scan_index: u64,
+    stop_index: u64,
     needle: PathSpan
 ) -> bool8
-    terminates by scan_idx
+    terminates by scan_index
 {
-    let outcome: bool8 = match scan_idx <= stop_idx || scan_idx >= member_count || scan_idx >= members.length {
+    let outcome: bool8 = match scan_index <= stop_index || scan_index >= member_count || scan_index >= members.length {
         true -> false,
         false -> {
-            let mask: WorkspaceMemberEntry = members[scan_idx];
-            let sp: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
-            match spans_equal(pool, sp, needle) {
+            let mask: WorkspaceMemberEntry = members[scan_index];
+            let path_span: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
+            match spans_equal(pool, path_span, needle) {
                 true -> true,
                 false ->
-                    match mask.prior != NO_PRIOR_MEMBER && mask.prior < scan_idx {
-                        true -> span_in_chain_prefix_loop(members, member_count, pool, mask.prior, stop_idx, needle),
+                    match mask.prior != NO_PRIOR_MEMBER && mask.prior < scan_index {
+                        true -> span_in_chain_prefix_loop(members, member_count, pool, mask.prior, stop_index, needle),
                         false -> false
                     }
             }
@@ -236,23 +236,23 @@ machine validate_catalog_chain_loop(
     members: @[WorkspaceMemberEntry],
     member_count: u64,
     pool: @[u8],
-    head_idx: u64,
-    cur_idx: u64,
+    head_index: u64,
+    current_index: u64,
     seen_count: u64,
     out_capacity: u64
 ) -> CatalogResolveResult
     requires seen_count <= out_capacity
-    terminates by cur_idx
+    terminates by current_index
 {
-    let outcome: CatalogResolveResult = match cur_idx < member_count && cur_idx < members.length {
+    let outcome: CatalogResolveResult = match current_index < member_count && current_index < members.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
-            let mask: WorkspaceMemberEntry = members[cur_idx];
-            let sp: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
-            match sp.len == 0u64 || sp.offset > pool.length || sp.len > pool.length - sp.offset {
+            let mask: WorkspaceMemberEntry = members[current_index];
+            let path_span: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
+            match path_span.len == 0u64 || path_span.offset > pool.length || path_span.len > pool.length - path_span.offset {
                 true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
                 false ->
-                    match span_in_chain_prefix_loop(members, member_count, pool, head_idx, cur_idx, sp) {
+                    match span_in_chain_prefix_loop(members, member_count, pool, head_index, current_index, path_span) {
                         true -> CatalogResolveResult { status: CATALOG_ERR_DUPLICATE, count: 0u64 },
                         false ->
                             match seen_count < out_capacity {
@@ -262,8 +262,9 @@ machine validate_catalog_chain_loop(
                                     match mask.prior == NO_PRIOR_MEMBER {
                                         true -> CatalogResolveResult { status: CATALOG_OK, count: next_seen },
                                         false ->
-                                            match mask.prior < cur_idx {
-                                                true -> validate_catalog_chain_loop(members, member_count, pool, head_idx, mask.prior, next_seen, out_capacity),
+                                            match mask.prior < current_index {
+                                                true ->
+                                                    validate_catalog_chain_loop(members, member_count, pool, head_index, mask.prior, next_seen, out_capacity),
                                                 false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
                                             }
                                     }
@@ -299,22 +300,22 @@ machine write_catalog_chain_loop(
     members: @[WorkspaceMemberEntry],
     member_count: u64,
     out_spans: @mutable [PathSpan],
-    cur_idx: u64,
+    current_index: u64,
     out_count: u64
 ) -> CatalogResolveResult
     requires out_count <= out_spans.length
-    terminates by cur_idx
+    terminates by current_index
 {
-    let outcome: CatalogResolveResult = match cur_idx < member_count && cur_idx < members.length && out_count < out_spans.length {
+    let outcome: CatalogResolveResult = match current_index < member_count && current_index < members.length && out_count < out_spans.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
-            let mask: WorkspaceMemberEntry = members[cur_idx];
+            let mask: WorkspaceMemberEntry = members[current_index];
             out_spans[out_count] = PathSpan { offset: mask.path_offset, len: mask.path_len };
             let next_out: u64 = out_count + 1u64;
             match mask.prior == NO_PRIOR_MEMBER {
                 true -> CatalogResolveResult { status: CATALOG_OK, count: next_out },
                 false ->
-                    match mask.prior < cur_idx {
+                    match mask.prior < current_index {
                         true -> write_catalog_chain_loop(members, member_count, out_spans, mask.prior, next_out),
                         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
                     }

@@ -71,18 +71,18 @@ public machine flat_id_position(
         let outcome: u64 = match low == high {
             true -> low,
             false -> {
-                let mid: u64 = low + (high - low) / 2;
-                let next: u64 = mid + 1;
+                let midpoint: u64 = low + (high - low) / 2;
+                let next: u64 = midpoint + 1;
                 match {
-                    rows[mid].key == wanted -> mid,
-                    rows[mid].key < wanted -> {
+                    rows[midpoint].key == wanted -> midpoint,
+                    rows[midpoint].key < wanted -> {
                         match high - next < high - low {
                             true -> search(rows, wanted, next, high),
                             false -> next
                         }
                     },
-                    mid - low < high - low -> search(rows, wanted, low, mid),
-                    _ -> mid
+                    midpoint - low < high - low -> search(rows, wanted, low, midpoint),
+                    _ -> midpoint
                 }
             }
         };
@@ -278,18 +278,18 @@ public machine flat_set_insert_slice(
 
     machine shift_set_right(
         rows: @mutable [u64],
-        insert_pos: u64,
+        insert_position: u64,
         cursor: u64
     )
         reaches none
-        requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos
+        requires insert_position <= cursor && cursor < rows.length
+        terminates by cursor - insert_position
     {
-        match cursor == insert_pos {
+        match cursor == insert_position {
             true -> {},
             false -> {
                 rows[cursor] = rows[cursor - 1u64];
-                shift_set_right(rows, insert_pos, cursor - 1u64)
+                shift_set_right(rows, insert_position, cursor - 1u64)
             }
         };
     }
@@ -313,7 +313,7 @@ public machine import_plan_find_module_name_slice(
         low_index: u64,
         high_index: u64,
         found_flag: @mutable bool8,
-        out_pos: @mutable u64
+        output_position: @mutable u64
     )
         reaches none
         requires low_index <= high_index && high_index <= rows.length
@@ -322,7 +322,7 @@ public machine import_plan_find_module_name_slice(
         match low_index < high_index {
             false -> {
                 $found_flag = false;
-                $out_pos = low_index;
+                $output_position = low_index;
             },
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -331,7 +331,7 @@ public machine import_plan_find_module_name_slice(
                 match is_equal {
                     true -> {
                         $found_flag = true;
-                        $out_pos = midpoint;
+                        $output_position = midpoint;
                     },
                     false -> {
                         let is_less: bool8 = row.module_id < mod_id || (row.module_id == mod_id && row.name_id < nm_id);
@@ -339,19 +339,19 @@ public machine import_plan_find_module_name_slice(
                             true -> {
                                 let next_low: u64 = midpoint + 1u64;
                                 match next_low <= high_index && high_index - next_low < high_index - low_index {
-                                    true -> search_keys(rows, mod_id, nm_id, next_low, high_index, found_flag, out_pos),
+                                    true -> search_keys(rows, mod_id, nm_id, next_low, high_index, found_flag, output_position),
                                     false -> {
                                         $found_flag = false;
-                                        $out_pos = next_low;
+                                        $output_position = next_low;
                                     }
                                 }
                             },
                             false ->
                                 match midpoint - low_index < high_index - low_index {
-                                    true -> search_keys(rows, mod_id, nm_id, low_index, midpoint, found_flag, out_pos),
+                                    true -> search_keys(rows, mod_id, nm_id, low_index, midpoint, found_flag, output_position),
                                     false -> {
                                         $found_flag = false;
-                                        $out_pos = midpoint;
+                                        $output_position = midpoint;
                                     }
                                 }
                         }
@@ -375,48 +375,48 @@ public machine import_plan_push_slice(
 ) -> bool8
     reaches none
 {
-    let boundary_cnt: u64 = $by_boundary_count;
-    let unique_cnt: u64 = $unique_import_count;
-    let current_entry_cnt: u64 = $entry_count;
-    let outcome: bool8 = match boundary_cnt > by_boundary_entries.length || unique_cnt > by_module_name.length || current_entry_cnt > entry_func_indices.length {
+    let boundary_count: u64 = $by_boundary_count;
+    let unique_count: u64 = $unique_import_count;
+    let current_entry_count: u64 = $entry_count;
+    let outcome: bool8 = match boundary_count > by_boundary_entries.length || unique_count > by_module_name.length || current_entry_count > entry_func_indices.length {
         true -> false,
         false -> {
-            let existing_at: u64 = flat_id_position(@by_boundary_entries[..boundary_cnt], boundary_id);
-            match existing_at < boundary_cnt && by_boundary_entries[existing_at].key == boundary_id {
+            let existing_at: u64 = flat_id_position(@by_boundary_entries[..boundary_count], boundary_id);
+            match existing_at < boundary_count && by_boundary_entries[existing_at].key == boundary_id {
                 true -> true,
                 false -> {
                     mutable found_key: bool8 = false;
-                    mutable key_pos: u64 = 0u64;
-                    import_plan_find_module_name_slice(@by_module_name[..unique_cnt], module_id, name_id, @mutable found_key, @mutable key_pos);
-                    let need_new_key: bool8 = !(found_key && key_pos < unique_cnt);
-                    let has_key_room: bool8 = !need_new_key || (unique_cnt < by_module_name.length && key_pos <= unique_cnt);
-                    match !has_key_room || current_entry_cnt >= entry_func_indices.length || boundary_cnt >= by_boundary_entries.length {
+                    mutable key_position: u64 = 0u64;
+                    import_plan_find_module_name_slice(@by_module_name[..unique_count], module_id, name_id, @mutable found_key, @mutable key_position);
+                    let need_new_key: bool8 = !(found_key && key_position < unique_count);
+                    let has_key_room: bool8 = !need_new_key || (unique_count < by_module_name.length && key_position <= unique_count);
+                    match !has_key_room || current_entry_count >= entry_func_indices.length || boundary_count >= by_boundary_entries.length {
                         true -> false,
                         false -> {
-                            let func_index: u64 = match found_key && key_pos < unique_cnt {
-                                true -> by_module_name[key_pos].func_index,
+                            let function_index: u64 = match found_key && key_position < unique_count {
+                                true -> by_module_name[key_position].func_index,
                                 false -> {
-                                    let allocated_func: u64 = unique_cnt;
-                                    match unique_cnt < by_module_name.length && key_pos <= unique_cnt {
+                                    let allocated_function: u64 = unique_count;
+                                    match unique_count < by_module_name.length && key_position <= unique_count {
                                         true -> {
-                                            shift_keys_right(by_module_name, key_pos, unique_cnt);
-                                            by_module_name[key_pos] = WasmImportKeyEntry {
+                                            shift_keys_right(by_module_name, key_position, unique_count);
+                                            by_module_name[key_position] = WasmImportKeyEntry {
                                                 module_id: module_id,
                                                 name_id: name_id,
-                                                func_index: allocated_func
+                                                func_index: allocated_function
                                             };
-                                            $unique_import_count = unique_cnt + 1u64;
+                                            $unique_import_count = unique_count + 1u64;
                                         },
                                         false -> {}
                                     };
-                                    allocated_func
+                                    allocated_function
                                 }
                             };
-                            entry_func_indices[current_entry_cnt] = func_index;
-                            $entry_count = current_entry_cnt + 1u64;
-                            match insert_id(by_boundary_entries, boundary_cnt, boundary_id, current_entry_cnt) {
+                            entry_func_indices[current_entry_count] = function_index;
+                            $entry_count = current_entry_count + 1u64;
+                            match insert_id(by_boundary_entries, boundary_count, boundary_id, current_entry_count) {
                                 IdInsertion::Inserted -> {
-                                    $by_boundary_count = boundary_cnt + 1u64;
+                                    $by_boundary_count = boundary_count + 1u64;
                                     true
                                 },
                                 IdInsertion::Full -> false,
@@ -432,18 +432,18 @@ public machine import_plan_push_slice(
 
     machine shift_keys_right(
         rows: @mutable [WasmImportKeyEntry],
-        insert_pos: u64,
+        insert_position: u64,
         cursor: u64
     )
         reaches none
-        requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos
+        requires insert_position <= cursor && cursor < rows.length
+        terminates by cursor - insert_position
     {
-        match cursor == insert_pos {
+        match cursor == insert_position {
             true -> {},
             false -> {
                 rows[cursor] = rows[cursor - 1u64];
-                shift_keys_right(rows, insert_pos, cursor - 1u64)
+                shift_keys_right(rows, insert_position, cursor - 1u64)
             }
         };
     }
@@ -488,7 +488,7 @@ public machine plan_boundary_func_signature_slice(
 )
     reaches none
 {
-    let addr_ty: u64 = match is_memory64 {
+    let address_type: u64 = match is_memory64 {
         true -> VAL_TYPE_I64,
         false -> VAL_TYPE_I32
     };
@@ -498,17 +498,17 @@ public machine plan_boundary_func_signature_slice(
     out_header.result_val_type = VAL_TYPE_I32;
     let needs_sret: bool8 = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
     let valid_result_kind: bool8 = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
-    let valid_result_ty: bool8 = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
+    let valid_result_type: bool8 = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
     let sret_extra: u64 = match needs_sret {
         true -> 1u64,
         false -> 0u64
     };
-    match !valid_result_kind || !valid_result_ty || params.length > out_param_types.length || sret_extra > out_param_types.length - params.length {
+    match !valid_result_kind || !valid_result_type || params.length > out_param_types.length || sret_extra > out_param_types.length - params.length {
         true -> {
             out_header.ok = false;
         },
         false -> {
-            lower_params(params, addr_ty, 0u64, out_param_types, out_header);
+            lower_params(params, address_type, 0u64, out_param_types, out_header);
             match !out_header.ok {
                 true -> {
                     out_header.param_count = 0u64;
@@ -526,7 +526,7 @@ public machine plan_boundary_func_signature_slice(
                                     let count: u64 = out_header.param_count;
                                     match count < out_param_types.length {
                                         true -> {
-                                            out_param_types[count] = addr_ty;
+                                            out_param_types[count] = address_type;
                                             out_header.param_count = count + 1u64;
                                         },
                                         false -> {
@@ -544,9 +544,9 @@ public machine plan_boundary_func_signature_slice(
 
     machine lower_params(
         rows: @[BoundaryParamSpec],
-        pointer_val_type: u64,
+        pointer_value_type: u64,
         row_index: u64,
-        dst_param_types: @mutable [u64],
+        destination_parameter_types: @mutable [u64],
         header: @mutable LoweredBoundarySignatureHeader
     )
         reaches none
@@ -559,24 +559,24 @@ public machine plan_boundary_func_signature_slice(
                 let row: BoundaryParamSpec = rows[row_index];
                 match row.param_kind == PARAM_KIND_SCALAR {
                     true ->
-                        match row.scalar_val_type <= VAL_TYPE_F64 && header.param_count < dst_param_types.length {
+                        match row.scalar_val_type <= VAL_TYPE_F64 && header.param_count < destination_parameter_types.length {
                             true -> {
                                 let write_index: u64 = header.param_count;
-                                dst_param_types[write_index] = row.scalar_val_type;
+                                destination_parameter_types[write_index] = row.scalar_val_type;
                                 header.param_count = write_index + 1u64;
-                                lower_params(rows, pointer_val_type, row_index + 1u64, dst_param_types, header)
+                                lower_params(rows, pointer_value_type, row_index + 1u64, destination_parameter_types, header)
                             },
                             false -> {
                                 header.ok = false;
                             }
                         },
                     false ->
-                        match row.param_kind == PARAM_KIND_STRUCTURAL && header.param_count < dst_param_types.length {
+                        match row.param_kind == PARAM_KIND_STRUCTURAL && header.param_count < destination_parameter_types.length {
                             true -> {
                                 let write_index: u64 = header.param_count;
-                                dst_param_types[write_index] = pointer_val_type;
+                                destination_parameter_types[write_index] = pointer_value_type;
                                 header.param_count = write_index + 1u64;
-                                lower_params(rows, pointer_val_type, row_index + 1u64, dst_param_types, header)
+                                lower_params(rows, pointer_value_type, row_index + 1u64, destination_parameter_types, header)
                             },
                             false -> {
                                 header.ok = false;

@@ -1,8 +1,8 @@
 // Raw Alpha tape admission, BLAKE3 identity derivation, and hex formatting.
 // 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/alpha.rs`.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use publication/publication_and_identities.omg as pi;
+use {wire}/hashes/digest_encoder.omg;
+use publication/publication_and_identities.omg;
 
 public const ALPHA_TAPE_OK: u8 = 0u8;
 public const ALPHA_TAPE_ERR_PROVIDER_MISMATCH: u8 = 1u8;
@@ -22,21 +22,21 @@ public machine alpha_tape_file_name(
 // Mirrors `AlphaTape::from_emitted` BLAKE3 identity derivation.
 // Domain: "omega.alpha-bootstrap-tape.blake3.v1\0" (37 bytes).
 public machine alpha_tape_identity(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     psi_manifest_identity: [u8; 32],
     tape_bytes: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 37] = "omega.alpha-bootstrap-tape.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_bytes(encoder, @psi_manifest_identity[..]);
-    |de|::dde_bytes(encoder, tape_bytes);
-    |de|::dde_finish(encoder)
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_bytes(encoder, @psi_manifest_identity[..]);
+    |digest_encoder|::dde_bytes(encoder, tape_bytes);
+    |digest_encoder|::dde_finish(encoder)
 }
 
 // Mirrors `AlphaTape::from_emitted`: validates AlphaBootstrap profile, matching
 // Psi semantic identity between providers and artifact, and non-empty tape bytes.
 public machine admit_alpha_tape(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     is_alpha_bootstrap_profile: bool8,
     provider_psi_identity: [u8; 32],
     artifact_psi_identity: [u8; 32],
@@ -47,7 +47,10 @@ public machine admit_alpha_tape(
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
     ];
-    let outcome: AlphaTapeAdmissionResult = match !is_alpha_bootstrap_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) {
+    let outcome: AlphaTapeAdmissionResult = match !is_alpha_bootstrap_profile || !|publication_and_identities|::bytes32_eq(
+            provider_psi_identity,
+            artifact_psi_identity
+        ) {
         true -> AlphaTapeAdmissionResult {
                 status: ALPHA_TAPE_ERR_PROVIDER_MISMATCH,
                 identity: zero_id,
@@ -89,12 +92,12 @@ machine hex_nibble(
 public machine format_alpha_tape_identity_hex(
     identity: [u8; 32],
     out: @mutable [u8]
-) -> |pi|::EncodeResult {
-    let outcome: |pi|::EncodeResult = match out.length < 64u64 {
-        true -> |pi|::EncodeResult { ok: false, len: 0u64 },
+) -> |publication_and_identities|::EncodeResult {
+    let outcome: |publication_and_identities|::EncodeResult = match out.length < 64u64 {
+        true -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             encode_loop(identity, out, 0u64);
-            |pi|::EncodeResult { ok: true, len: 64u64 }
+            |publication_and_identities|::EncodeResult { ok: true, len: 64u64 }
         }
     };
     outcome

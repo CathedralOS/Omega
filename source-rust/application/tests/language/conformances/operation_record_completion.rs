@@ -79,7 +79,7 @@ machine main() {
     );
 
     // Negative twin 3: binding a parameter/value instead of a plain machine rejects.
-    let bind_param = r#"
+    let bind_parameter = r#"
 data Unary = machine(x: u32) -> u32 reaches none;
 trait Op { machine apply(x: u32) -> u32 reaches none; }
 machine bad(f: Unary) {
@@ -87,7 +87,7 @@ machine bad(f: Unary) {
 }
 machine main() {}
 "#;
-    let (output, report) = program::invoke(bind_param, &["--check"]);
+    let (output, report) = program::invoke(bind_parameter, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("only a plain machine can be bound"),
@@ -178,7 +178,7 @@ machine main() crashes? Trap {
     program::assert_silent_return(positive);
 
     // Negative twin 1: violating schema `requires` at construction rejects.
-    let bad_init = r#"
+    let invalid_initializer = r#"
 trait PositiveBias requires bias > 0u32 {
     machine apply(x: u32) -> u32 reaches none;
     bias: u32;
@@ -188,7 +188,7 @@ machine main() {
     let _op: PositiveBias = PositiveBias { apply: add_one, bias: 0u32 };
 }
 "#;
-    let (output, report) = program::invoke(bad_init, &["--check"]);
+    let (output, report) = program::invoke(invalid_initializer, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("cannot prove requires clause"), "{report}");
 

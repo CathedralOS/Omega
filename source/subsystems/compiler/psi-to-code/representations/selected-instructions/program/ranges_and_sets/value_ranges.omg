@@ -168,14 +168,14 @@ machine binary_search_entries_slice(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> empty_opt_value_range(),
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let entry: RegisterRangeEntry = entries[mid];
+                    let midpoint: u64 = low_index + half_span;
+                    let entry: RegisterRangeEntry = entries[midpoint];
                     match entry.register == register {
                         true -> OptValueRange { some: true, value: entry.range },
                         false ->
                             match entry.register < register {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                         true -> binary_search_entries_slice(entries, next_low, upper_bound, next_span, register),
@@ -201,10 +201,10 @@ public machine register_range_slice(
 ) -> OptValueRange
     requires count <= entries.length
 {
-    let direct_idx: u64 = register as u64;
-    let outcome: OptValueRange = match direct_idx < count {
+    let direct_index: u64 = register as u64;
+    let outcome: OptValueRange = match direct_index < count {
         true -> {
-            let candidate: RegisterRangeEntry = entries[direct_idx];
+            let candidate: RegisterRangeEntry = entries[direct_index];
             match candidate.register == register {
                 true -> OptValueRange { some: true, value: candidate.range },
                 false -> binary_search_entries_slice(entries, 0u64, count, count, register)
@@ -232,10 +232,10 @@ public machine block_refinements_slices(
             match next_index < block_offset_count {
                 false -> BlockRangeSpan { start: 0u64, end: 0u64 },
                 true -> {
-                    let start_idx: u64 = block_offsets[block_index] as u64;
-                    let end_idx: u64 = block_offsets[next_index] as u64;
-                    match start_idx <= end_idx && end_idx <= block_entry_count {
-                        true -> BlockRangeSpan { start: start_idx, end: end_idx },
+                    let start_index: u64 = block_offsets[block_index] as u64;
+                    let end_index: u64 = block_offsets[next_index] as u64;
+                    match start_index <= end_index && end_index <= block_entry_count {
+                        true -> BlockRangeSpan { start: start_index, end: end_index },
                         false -> BlockRangeSpan { start: 0u64, end: 0u64 }
                     }
                 }
@@ -298,8 +298,8 @@ machine verify_sorted_register_ranges_slice(
         entries: @[RegisterRangeEntry],
         index: u64,
         end: u64,
-        has_prev: bool8,
-        prev_reg: u32,
+        has_previous: bool8,
+        previous_register: u32,
         unsorted: bool8
     ) -> u8
         requires end <= entries.length && index <= end
@@ -316,7 +316,7 @@ machine verify_sorted_register_ranges_slice(
                 match i128_gt(entry.range.min, entry.range.max) {
                     true -> SVR_ERR_INVERTED_BOUNDS,
                     false -> {
-                        let next_unsorted: bool8 = unsorted || (has_prev && prev_reg >= entry.register);
+                        let next_unsorted: bool8 = unsorted || (has_previous && previous_register >= entry.register);
                         scan(entries, index + 1u64, end, true, entry.register, next_unsorted)
                     }
                 }
@@ -339,9 +339,9 @@ public machine verify_invariants_slices(
     requires block_offset_count <= block_offsets.length
     requires block_entry_count <= block_entries.length
 {
-    let reg_status: u8 = verify_sorted_register_ranges_slice(register_ranges, 0u64, register_range_count);
-    let outcome: u8 = match reg_status == SVR_OK {
-        false -> reg_status,
+    let register_status: u8 = verify_sorted_register_ranges_slice(register_ranges, 0u64, register_range_count);
+    let outcome: u8 = match register_status == SVR_OK {
+        false -> register_status,
         true ->
             match block_offset_count == 0u64 {
                 true ->
@@ -377,19 +377,19 @@ public machine verify_invariants_slices(
         let outcome: u8 = match index < block_offset_count {
             false -> SVR_OK,
             true -> {
-                let next_idx: u64 = index + 1u64;
-                match next_idx < block_offset_count {
+                let next_index: u64 = index + 1u64;
+                match next_index < block_offset_count {
                     false -> SVR_OK,
                     true -> {
                         let start: u64 = block_offsets[index] as u64;
-                        let end: u64 = block_offsets[next_idx] as u64;
+                        let end: u64 = block_offsets[next_index] as u64;
                         match start <= end && end <= block_entry_count {
                             false -> SVR_ERR_CSR_NON_MONOTONIC_OR_OOB,
                             true -> {
                                 let slice_status: u8 = verify_sorted_register_ranges_slice(block_entries, start, end);
                                 match slice_status == SVR_OK {
                                     false -> slice_status,
-                                    true -> check_windows(block_offsets, block_offset_count, block_entries, block_entry_count, next_idx)
+                                    true -> check_windows(block_offsets, block_offset_count, block_entries, block_entry_count, next_index)
                                 }
                             }
                         }
@@ -442,14 +442,14 @@ machine binary_search_u32_slice(
             match half_span < remaining_span && half_span < ids.length - low_index {
                 false -> false,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let current: u32 = ids[mid];
+                    let midpoint: u64 = low_index + half_span;
+                    let current: u32 = ids[midpoint];
                     match current == target {
                         true -> true,
                         false ->
                             match current < target {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
                                         true -> binary_search_u32_slice(ids, next_low, next_span, target),
@@ -488,7 +488,7 @@ machine linear_contains_u32_slice(
 
 machine register_declared_slice(
     ids_are_positions: bool8,
-    vregs_sorted: bool8,
+    virtual_registers_sorted: bool8,
     virtual_register_ids: @[u32],
     virtual_register_count: u64,
     register: u32
@@ -498,7 +498,7 @@ machine register_declared_slice(
     let outcome: bool8 = match ids_are_positions {
         true -> (register as u64) < virtual_register_count,
         false ->
-            match vregs_sorted {
+            match virtual_registers_sorted {
                 true -> binary_search_u32_slice(virtual_register_ids, 0u64, virtual_register_count, register),
                 false -> linear_contains_u32_slice(virtual_register_ids, 0u64, virtual_register_count, register)
             }
@@ -551,7 +551,7 @@ public machine verify_for_function_slices(
     let outcome: u8 = match inv == SVR_OK {
         false -> inv,
         true -> {
-            let vregs_sorted: bool8 = match ids_are_positions {
+            let virtual_registers_sorted: bool8 = match ids_are_positions {
                 true -> true,
                 false -> u32_slice_strictly_sorted(virtual_register_ids, 0u64, virtual_register_count)
             };
@@ -559,7 +559,7 @@ public machine verify_for_function_slices(
                     register_ranges,
                     register_range_count,
                     ids_are_positions,
-                    vregs_sorted,
+                    virtual_registers_sorted,
                     virtual_register_ids,
                     virtual_register_count,
                     0u64
@@ -585,7 +585,7 @@ public machine verify_for_function_slices(
                                     block_entries,
                                     block_entry_count,
                                     ids_are_positions,
-                                    vregs_sorted,
+                                    virtual_registers_sorted,
                                     virtual_register_ids,
                                     virtual_register_count,
                                     0u64
@@ -604,7 +604,7 @@ public machine verify_for_function_slices(
         entries: @[RegisterRangeEntry],
         count: u64,
         ids_are_positions: bool8,
-        vregs_sorted: bool8,
+        virtual_registers_sorted: bool8,
         virtual_register_ids: @[u32],
         virtual_register_count: u64,
         index: u64
@@ -615,9 +615,24 @@ public machine verify_for_function_slices(
         let outcome: bool8 = match index < count {
             false -> true,
             true ->
-                match register_declared_slice(ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, entries[index].register) {
+                match register_declared_slice(
+                        ids_are_positions,
+                        virtual_registers_sorted,
+                        virtual_register_ids,
+                        virtual_register_count,
+                        entries[index].register
+                    ) {
                     false -> false,
-                    true -> check_entries_declared(entries, count, ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, index + 1u64)
+                    true ->
+                        check_entries_declared(
+                            entries,
+                            count,
+                            ids_are_positions,
+                            virtual_registers_sorted,
+                            virtual_register_ids,
+                            virtual_register_count,
+                            index + 1u64
+                        )
                 }
         };
         outcome

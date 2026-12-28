@@ -3,8 +3,8 @@
 // instruction/pointer fixup patching for x86-64 and AArch64.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_relocation.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_target}/target_profile.omg as tp;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
 
 public const R_X86_64_JUMP_SLOT: u32 = 7u32;
 public const R_AARCH64_JUMP_SLOT: u32 = 1026u32;
@@ -45,7 +45,7 @@ machine read_le_u32(
     requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
     reaches none
 {
-    |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64])
+    |codec_bytes|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64])
 }
 
 machine read_le_u64(
@@ -55,7 +55,7 @@ machine read_le_u64(
     requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
     reaches none
 {
-    |cb|::u64_from_le_bytes(
+    |codec_bytes|::u64_from_le_bytes(
         buffer[offset],
         buffer[offset + 1u64],
         buffer[offset + 2u64],
@@ -75,7 +75,7 @@ machine put_le_u32(
     requires destination.length >= 4u64 && offset <= destination.length - 4u64
     reaches none
 {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
     destination[offset] = bytes[0];
     destination[offset + 1u64] = bytes[1];
     destination[offset + 2u64] = bytes[2];
@@ -90,7 +90,7 @@ machine put_le_u64(
     requires destination.length >= 8u64 && offset <= destination.length - 8u64
     reaches none
 {
-    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    let bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
     destination[offset] = bytes[0];
     destination[offset + 1u64] = bytes[1];
     destination[offset + 2u64] = bytes[2];
@@ -119,7 +119,7 @@ public machine validate_call_site(
                 relocation_offset: 0u64
             },
         false ->
-            match arch == |tp|::ARCH_X86_64 {
+            match arch == |target_profile|::ARCH_X86_64 {
                 true ->
                     match reloc_offset == 0u64 {
                         true -> CallSiteResult {
@@ -128,12 +128,12 @@ public machine validate_call_site(
                                 relocation_offset: 0u64
                             },
                         false -> {
-                            let instr_off: u64 = reloc_offset - 1u64;
-                            match text[instr_off] == 0xe8u8 && text[reloc_offset] == 0u8 && text[reloc_offset + 1u64] == 0u8 && text[reloc_offset + 2u64] == 0u8
+                            let instruction_offset: u64 = reloc_offset - 1u64;
+                            match text[instruction_offset] == 0xe8u8 && text[reloc_offset] == 0u8 && text[reloc_offset + 1u64] == 0u8 && text[reloc_offset + 2u64] == 0u8
                                     && text[reloc_offset + 3u64] == 0u8 {
                                 true -> CallSiteResult {
                                         status: RELOC_OK,
-                                        instruction_offset: instr_off,
+                                        instruction_offset: instruction_offset,
                                         relocation_offset: reloc_offset
                                     },
                                 false -> CallSiteResult {
@@ -145,7 +145,7 @@ public machine validate_call_site(
                         }
                     },
                 false ->
-                    match arch == |tp|::ARCH_AARCH64 {
+                    match arch == |target_profile|::ARCH_AARCH64 {
                         false -> CallSiteResult {
                                 status: RELOC_ERR_INVALID,
                                 instruction_offset: 0u64,
@@ -191,42 +191,42 @@ public machine encode_rela_table(
     out: @mutable [u8],
     position: u64,
     entries: @[ElfRelaEntry]
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires position <= out.length
     reaches none
 {
     loop (out, position, entries, 0u64)
 
     machine loop(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         entries: @[ElfRelaEntry],
         index: u64
-    ) -> |cb|::WriteResult
-        requires position <= out.length && index <= entries.length
+    ) -> |codec_bytes|::WriteResult
+        requires position <= output_bytes.length && index <= entries.length
         reaches none
         terminates by entries.length - index
     {
-        let outcome: |cb|::WriteResult = match index < entries.length {
-            false -> |cb|::WriteResult { ok: true, next_pos: position },
+        let outcome: |codec_bytes|::WriteResult = match index < entries.length {
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
             true ->
-                match out.length < 24u64 || position > out.length - 24u64 {
-                    true -> |cb|::WriteResult { ok: false, next_pos: position },
+                match output_bytes.length < 24u64 || position > output_bytes.length - 24u64 {
+                    true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
                     false -> {
                         let entry: ElfRelaEntry = entries[index];
                         let info: u64 = ((entry.symbol_index as u64) << 32u64) | (entry.reloc_type as u64);
-                        put_le_u64(out, position, entry.offset);
-                        put_le_u64(out, position + 8u64, info);
-                        let add_bytes: [u8; 8] = |cb|::i64_to_le_bytes(entry.addend);
-                        out[position + 16u64] = add_bytes[0];
-                        out[position + 17u64] = add_bytes[1];
-                        out[position + 18u64] = add_bytes[2];
-                        out[position + 19u64] = add_bytes[3];
-                        out[position + 20u64] = add_bytes[4];
-                        out[position + 21u64] = add_bytes[5];
-                        out[position + 22u64] = add_bytes[6];
-                        out[position + 23u64] = add_bytes[7];
-                        loop (out, position + 24u64, entries, index + 1u64)
+                        put_le_u64(output_bytes, position, entry.offset);
+                        put_le_u64(output_bytes, position + 8u64, info);
+                        let add_bytes: [u8; 8] = |codec_bytes|::i64_to_le_bytes(entry.addend);
+                        output_bytes[position + 16u64] = add_bytes[0];
+                        output_bytes[position + 17u64] = add_bytes[1];
+                        output_bytes[position + 18u64] = add_bytes[2];
+                        output_bytes[position + 19u64] = add_bytes[3];
+                        output_bytes[position + 20u64] = add_bytes[4];
+                        output_bytes[position + 21u64] = add_bytes[5];
+                        output_bytes[position + 22u64] = add_bytes[6];
+                        output_bytes[position + 23u64] = add_bytes[7];
+                        loop (output_bytes, position + 24u64, entries, index + 1u64)
                     }
                 }
         };
@@ -324,8 +324,8 @@ public machine apply_elf_fixup(
                                 match back > 2147483648u64 {
                                     true -> RELOC_ERR_RANGE,
                                     false -> {
-                                        let enc: u32 = ((4294967296u64 - back) & 0xffffffffu64) as u32;
-                                        put_le_u32(buffer, offset, enc);
+                                        let encoding: u32 = ((4294967296u64 - back) & 0xffffffffu64) as u32;
+                                        put_le_u32(buffer, offset, encoding);
                                         RELOC_OK
                                     }
                                 }
@@ -334,28 +334,28 @@ public machine apply_elf_fixup(
                     }
                 },
             1u8 -> {
-                let src_pg: u64 = source_address >> 12u64;
-                let dst_pg: u64 = target_address >> 12u64;
-                match dst_pg >= src_pg {
+                let source_pg: u64 = source_address >> 12u64;
+                let destination_pg: u64 = target_address >> 12u64;
+                match destination_pg >= source_pg {
                     true -> {
-                        let dp: u64 = dst_pg - src_pg;
+                        let dp: u64 = destination_pg - source_pg;
                         match dp >= 1048576u64 {
                             true -> RELOC_ERR_RANGE,
                             false -> {
-                                let imm: u32 = dp as u32;
-                                let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
+                                let immediate_value: u32 = dp as u32;
+                                let bits: u32 = ((immediate_value & 3u32) << 29u32) | (((immediate_value >> 2u32) & 0x7ffffu32) << 5u32);
                                 put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                 RELOC_OK
                             }
                         }
                     },
                     false -> {
-                        let bp: u64 = src_pg - dst_pg;
+                        let bp: u64 = source_pg - destination_pg;
                         match bp > 1048576u64 {
                             true -> RELOC_ERR_RANGE,
                             false -> {
-                                let imm: u32 = ((2097152u64 - bp) & 0x1fffffu64) as u32;
-                                let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
+                                let immediate_value: u32 = ((2097152u64 - bp) & 0x1fffffu64) as u32;
+                                let bits: u32 = ((immediate_value & 3u32) << 29u32) | (((immediate_value >> 2u32) & 0x7ffffu32) << 5u32);
                                 put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                 RELOC_OK
                             }
@@ -364,11 +364,11 @@ public machine apply_elf_fixup(
                 }
             },
             2u8 -> {
-                let page_off: u64 = target_address & 0xfffu64;
-                match (page_off & 7u64) != 0u64 {
+                let page_offset: u64 = target_address & 0xfffu64;
+                match (page_offset & 7u64) != 0u64 {
                     true -> RELOC_ERR_ALIGNMENT,
                     false -> {
-                        let imm12: u32 = (page_off >> 3u64) as u32;
+                        let imm12: u32 = (page_offset >> 3u64) as u32;
                         let bits: u32 = (imm12 & 0xfffu32) << 10u32;
                         put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                         RELOC_OK
@@ -506,8 +506,8 @@ public machine check_call_sites_non_overlapping(
     machine scan_sites(
         sorted_sites: @[DirectCallSiteSpan],
         site_index: u64,
-        has_prev: bool8,
-        prev_end: u64
+        has_previous: bool8,
+        previous_end: u64
     ) -> u8
         requires site_index <= sorted_sites.length
         reaches none
@@ -523,7 +523,7 @@ public machine check_call_sites_non_overlapping(
                         match site.relocation_offset > 18446744073709551615u64 - site.byte_width {
                             true -> RELOC_ERR_RANGE,
                             false ->
-                                match has_prev && prev_end > site.instruction_offset {
+                                match has_previous && previous_end > site.instruction_offset {
                                     true -> RELOC_ERR_OVERLAP,
                                     false -> scan_sites(sorted_sites, site_index + 1u64, true, site.relocation_offset + site.byte_width)
                                 }
@@ -547,8 +547,8 @@ public machine check_general_relocations_non_overlapping(
     machine scan_slots(
         sorted_offsets: @[u64],
         slot_index: u64,
-        has_prev: bool8,
-        prev_end: u64
+        has_previous: bool8,
+        previous_end: u64
     ) -> u8
         requires slot_index <= sorted_offsets.length
         reaches none
@@ -561,7 +561,7 @@ public machine check_general_relocations_non_overlapping(
                 match offset > 18446744073709551607u64 {
                     true -> RELOC_ERR_RANGE,
                     false ->
-                        match has_prev && prev_end > offset {
+                        match has_previous && previous_end > offset {
                             true -> RELOC_ERR_OVERLAP,
                             false -> scan_slots(sorted_offsets, slot_index + 1u64, true, offset + 8u64)
                         }
@@ -583,14 +583,14 @@ public machine patch_binding_ordinal_bytes(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match arch == |tp|::ARCH_X86_64 {
+    let outcome: u8 = match arch == |target_profile|::ARCH_X86_64 {
         true ->
             match logical_ordinal > 2147483647u32 {
                 true -> RELOC_ERR_RANGE,
                 false -> scan_x86(entry_bytes, operands, logical_ordinal, 0u64, false, 0u64)
             },
         false ->
-            match arch == |tp|::ARCH_AARCH64 {
+            match arch == |target_profile|::ARCH_AARCH64 {
                 true -> reject_any_ordinal(operands, 0u64),
                 false -> RELOC_ERR_INVALID
             }
@@ -885,7 +885,7 @@ public machine encode_got_plt_initial_words(
             match got_plt.length < 24u64 || got_plt.length < required_bytes {
                 true -> RELOC_ERR_INVALID,
                 false ->
-                    match arch == |tp|::ARCH_X86_64 {
+                    match arch == |target_profile|::ARCH_X86_64 {
                         true -> {
                             put_le_u64(got_plt, 0u64, addresses.dynamic_address);
                             put_le_u64(got_plt, 8u64, 0u64);
@@ -893,7 +893,7 @@ public machine encode_got_plt_initial_words(
                             write_slots_loop(arch, got_plt, 24u64, addresses, plt_entry_offsets, 0u64)
                         },
                         false ->
-                            match arch == |tp|::ARCH_AARCH64 {
+                            match arch == |target_profile|::ARCH_AARCH64 {
                                 true -> {
                                     put_le_u64(got_plt, 0u64, 0u64);
                                     put_le_u64(got_plt, 8u64, 0u64);
@@ -927,7 +927,7 @@ public machine encode_got_plt_initial_words(
                     true -> RELOC_ERR_INVALID,
                     false -> {
                         let slot_slice: @mutable [u8] = @mutable got_plt[word_offset..word_offset + ELF64_GOT_WORD_SIZE];
-                        match arch == |tp|::ARCH_X86_64 {
+                        match arch == |target_profile|::ARCH_X86_64 {
                             true -> {
                                 let entry_offset: u64 = plt_entry_offsets[slot_index];
                                 match entry_offset > 18446744073709551615u64 - X86_PLT_LAZY_TAIL_OFFSET {

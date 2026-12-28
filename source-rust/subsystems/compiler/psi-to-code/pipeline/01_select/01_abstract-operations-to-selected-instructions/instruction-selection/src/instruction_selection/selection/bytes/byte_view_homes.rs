@@ -176,22 +176,34 @@ fn bound_view_roots_recurse(
                 if binding.semantic.argument.path.is_empty() || projected_byte_view(source, binding)
                 {
                     bound = true;
-                    let arg_place = binding.semantic.argument.place;
-                    if views.iter().any(|view| view.place == arg_place) {
-                        transitive_view_roots(source, views, arg_place, extent, explored, roots)?;
+                    let argument_place = binding.semantic.argument.place;
+                    if views.iter().any(|view| view.place == argument_place) {
+                        transitive_view_roots(
+                            source,
+                            views,
+                            argument_place,
+                            extent,
+                            explored,
+                            roots,
+                        )?;
                     } else {
                         match contract
-                            .structural_place(arg_place)
+                            .structural_place(argument_place)
                             .map(|declaration| declaration.kind)
                         {
                             Some(
                                 StructuralPlaceKind::Parameter { .. }
                                 | StructuralPlaceKind::ByteSequenceLiteral { .. }
                                 | StructuralPlaceKind::OperationResult { .. },
-                            ) => push_unique_root(roots, (arg_place, extent)),
+                            ) => push_unique_root(roots, (argument_place, extent)),
                             Some(StructuralPlaceKind::BlockParameter { .. }) => {
                                 transitive_view_roots(
-                                    source, views, arg_place, extent, explored, roots,
+                                    source,
+                                    views,
+                                    argument_place,
+                                    extent,
+                                    explored,
+                                    roots,
                                 )?;
                             }
                             _ => return Err(SelectedInstructionError::custody()),

@@ -98,10 +98,10 @@ impl Denotation {
             }
             None => self.declare_data(&subject.shape)?,
         };
-        let ty = self.constant(entry);
+        let value_type = self.constant(entry);
         let position = self.position()?;
         self.declarations
-            .push(mathematical_kernel::Declaration::assumption(0, ty));
+            .push(mathematical_kernel::Declaration::assumption(0, value_type));
         self.data
             .subjects
             .push((subject.place, structural_type, position));
@@ -185,8 +185,8 @@ impl Denotation {
         mut body: impl FnMut(&mut Self, &PlainData, usize) -> Result<TermHandle, BoundedDenotationError>,
         scrutinee: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let ty = self.constant(entry);
-        let motive = self.lam(ty, motive);
+        let value_type = self.constant(entry);
+        let motive = self.lam(value_type, motive);
         let mut branches = Vec::with_capacity(data.cases());
         for case in 0..data.cases() {
             let value = body(self, data, case)?;
@@ -426,9 +426,9 @@ impl Denotation {
             ));
         };
         let entry = declared.entry;
-        let ty = self.constant(entry);
+        let value_type = self.constant(entry);
         let (left, right) = (self.constant(left_entry), self.constant(right_entry));
-        Ok(Some(self.id(ty, left, right)))
+        Ok(Some(self.id(value_type, left, right)))
     }
 
     /// The two sides of an Identity whose values are both whole inputs at

@@ -58,9 +58,9 @@ pub fn encode_aarch64_selected_form(
     }
     validate_request(physical, kind, alternative, operands)?;
     let (regs_buf, regs_len) = resolve_scalar_registers(physical, kind, operands)?;
-    let regs = &regs_buf[..regs_len];
-    validate_return_home(kind, regs)?;
-    let bytes = encode_words(kind, regs)?;
+    let registers = &regs_buf[..regs_len];
+    validate_return_home(kind, registers)?;
+    let bytes = encode_words(kind, registers)?;
     let footprint = try_footprint(kind, operands).ok_or(Error::LayoutDependentForm)?;
     Ok(Encoded { bytes, footprint })
 }
@@ -155,78 +155,87 @@ impl SimpleForm {
         }
     }
 
-    fn emit(self, words: &mut enc::WordBuf<16>, regs: &[u8]) -> Result<(), Error> {
+    fn emit(self, words: &mut enc::WordBuf<16>, registers: &[u8]) -> Result<(), Error> {
         match self {
             Self::Fixed(word) => words.push(word),
             Self::Cset(cond) => {
                 // `cset Xd, cond` is an alias for `csinc Xd, xzr, xzr, invert(cond)`,
                 // so we flip bit 0 of `cond` (`cond ^ 1`).
-                words.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(regs[0]));
+                words.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(registers[0]));
             }
-            Self::Csel(cond, bits) => words.push(enc::csel(regs[2], regs[0], regs[1], cond) | bits),
-            Self::Rr(opcode) => words.push(enc::rr(opcode, regs[1], regs[0])),
+            Self::Csel(cond, bits) => {
+                words.push(enc::csel(registers[2], registers[0], registers[1], cond) | bits)
+            }
+            Self::Rr(opcode) => words.push(enc::rr(opcode, registers[1], registers[0])),
             Self::Ror(base, shift) => words.push(
-                base | (u32::from(regs[0]) << 16)
+                base | (u32::from(registers[0]) << 16)
                     | (u32::from(shift) << 10)
-                    | (u32::from(regs[0]) << 5)
-                    | u32::from(regs[1]),
+                    | (u32::from(registers[0]) << 5)
+                    | u32::from(registers[1]),
             ),
             Self::Rr2(op1, op2) => {
-                words.push(enc::rr(op1, regs[1], regs[0]));
-                words.push(enc::rr(op2, regs[1], regs[1]));
+                words.push(enc::rr(op1, registers[1], registers[0]));
+                words.push(enc::rr(op2, registers[1], registers[1]));
             }
             Self::Copy => {
                 // Elide self-moves (`mov Xd, Xd`) so coalesced copies emit 0 bytes.
-                if regs[0] != regs[1] {
-                    words.push(0xaa00_03e0 | (u32::from(regs[0]) << 16) | u32::from(regs[1]));
+                if registers[0] != registers[1] {
+                    words.push(
+                        0xaa00_03e0 | (u32::from(registers[0]) << 16) | u32::from(registers[1]),
+                    );
                 }
             }
             Self::RmRd(opcode) => {
-                words.push(opcode | (u32::from(regs[0]) << 16) | u32::from(regs[1]))
+                words.push(opcode | (u32::from(registers[0]) << 16) | u32::from(registers[1]))
             }
-            Self::Cmp0 => words.push(enc::cmp_imm(true, regs[0], 0)),
-            Self::CmpImm(imm) => words.push(enc::cmp_imm(true, regs[0], add_sub_field(imm)?)),
-            Self::CmpReg(bits) => words.push(enc::rrr(bits, 31, regs[0], regs[1])),
+            Self::Cmp0 => words.push(enc::cmp_imm(true, registers[0], 0)),
+            Self::CmpImm(imm) => words.push(enc::cmp_imm(true, registers[0], add_sub_field(imm)?)),
+            Self::CmpReg(bits) => words.push(enc::rrr(bits, 31, registers[0], registers[1])),
             Self::CcmpReg(cond, nzcv) | Self::CcmpImm(_, cond, nzcv) => {
-                let (base, rhs) = if let Self::CcmpImm(imm5, ..) = self {
+                let (base, right_operand) = if let Self::CcmpImm(imm5, ..) = self {
                     if imm5 > 31 {
                         return Err(Error::EncodedFormMismatch);
                     }
                     (0xfa40_0800_u32, imm5)
                 } else {
-                    (0xfa40_0000_u32, regs[1])
+                    (0xfa40_0000_u32, registers[1])
                 };
                 if nzcv > 15 {
                     return Err(Error::EncodedFormMismatch);
                 }
                 words.push(
-                    base | (u32::from(rhs) << 16)
+                    base | (u32::from(right_operand) << 16)
                         | (u32::from(cond) << 12)
-                        | (u32::from(regs[0]) << 5)
+                        | (u32::from(registers[0]) << 5)
                         | u32::from(nzcv),
                 );
             }
-            Self::Rri12(opcode, imm) => {
-                words.push(enc::rri12(opcode, regs[1], regs[0], add_sub_field(imm)?))
+            Self::Rri12(opcode, imm) => words.push(enc::rri12(
+                opcode,
+                registers[1],
+                registers[0],
+                add_sub_field(imm)?,
+            )),
+            Self::Rrr(opcode) => {
+                words.push(enc::rrr(opcode, registers[2], registers[0], registers[1]))
             }
-            Self::Rrr(opcode) => words.push(enc::rrr(opcode, regs[2], regs[0], regs[1])),
             Self::Rrrr(opcode) => words.push(
                 opcode
-                    | (u32::from(regs[1]) << 16)
-                    | (u32::from(regs[2]) << 10)
-                    | (u32::from(regs[0]) << 5)
-                    | u32::from(regs[3]),
+                    | (u32::from(registers[1]) << 16)
+                    | (u32::from(registers[2]) << 10)
+                    | (u32::from(registers[0]) << 5)
+                    | u32::from(registers[3]),
             ),
             Self::Rem(div_op) => {
                 // `udiv`/`sdiv` writes the quotient into `regs[2]` before `msub`
                 // reads `regs[0]` (dividend) and `regs[1]` (divisor), so `regs[2]` must
                 // not alias either source.
-                if regs[2] == regs[0] || regs[2] == regs[1] {
+                if registers[2] == registers[0] || registers[2] == registers[1] {
                     return Err(Error::EncodedFormMismatch);
                 }
                 words.extend_slice(&[
-                    enc::rrr(div_op, regs[2], regs[0], regs[1]),
-                    enc::msub(regs[2], regs[2], regs[1], regs[0]),
+                    enc::rrr(div_op, registers[2], registers[0], registers[1]),
+                    enc::msub(registers[2], registers[2], registers[1], registers[0]),
                 ]);
             }
         }
@@ -520,12 +529,13 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
     })
 }
 
-fn validate_return_home(kind: Kind, regs: &[u8]) -> Result<(), Error> {
-    if matches!(kind, Kind::ReturnScalar) && regs != [0] {
+fn validate_return_home(kind: Kind, registers: &[u8]) -> Result<(), Error> {
+    if matches!(kind, Kind::ReturnScalar) && registers != [0] {
         return Err(Error::EncodedFormMismatch);
     }
     if let Kind::ReturnAggregate { fragment_count } = kind
-        && (!(1..=2).contains(&fragment_count) || regs != &([0, 1][..usize::from(fragment_count)]))
+        && (!(1..=2).contains(&fragment_count)
+            || registers != &([0, 1][..usize::from(fragment_count)]))
     {
         return Err(Error::EncodedFormMismatch);
     }
@@ -552,11 +562,11 @@ fn resolve_scalar_registers(
     {
         return Ok(([0; 8], 1));
     }
-    let mut regs = [0u8; 8];
+    let mut registers = [0u8; 8];
     for (index, &id) in operands.iter().enumerate() {
-        regs[index] = resolve_gpr64(physical, id)?;
+        registers[index] = resolve_gpr64(physical, id)?;
     }
-    Ok((regs, operands.len()))
+    Ok((registers, operands.len()))
 }
 
 pub(in crate::selected_form_encoding) fn request_registers<const COUNT: usize>(
@@ -572,20 +582,20 @@ pub(in crate::selected_form_encoding) fn request_registers<const COUNT: usize>(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
-    let mut regs = [0u8; COUNT];
+    let mut registers = [0u8; COUNT];
     for (index, &id) in operands.iter().enumerate() {
-        let reg = resolve_gpr64(physical, id)?;
+        let register = resolve_gpr64(physical, id)?;
         if index < COUNT {
-            regs[index] = reg;
+            registers[index] = register;
         }
     }
     if operands.len() != COUNT {
         return Err(Error::OperandCountMismatch);
     }
-    if (first_early..COUNT).any(|slot| regs[..slot].contains(&regs[slot])) {
+    if (first_early..COUNT).any(|slot| registers[..slot].contains(&registers[slot])) {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 #[inline]
@@ -623,27 +633,27 @@ fn add_sub_field(value: IntegerValue) -> Result<u16, Error> {
         .ok_or(Error::ImmediateOutsideU12)
 }
 
-fn encode_words(kind: Kind, regs: &[u8]) -> Result<Vec<u8>, Error> {
+fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
     if let Some((_, form)) = simple_form(kind) {
         let mut words = enc::WordBuf::<16>::new();
-        form.emit(&mut words, regs)?;
+        form.emit(&mut words, registers)?;
         return Ok(words.into_bytes());
     }
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::AccessorScalarAccess { .. } => return Err(Error::EncodedFormMismatch),
-        Kind::AtomicAccess { form } => return super::super::atomic::encode(form, regs),
+        Kind::AtomicAccess { form } => return super::super::atomic::encode(form, registers),
         Kind::NearestIeeeFloatArithmetic { form } => {
-            return super::super::ieee_float_arithmetic::encode(form, regs);
+            return super::super::ieee_float_arithmetic::encode(form, registers);
         }
         Kind::FloatResultPolicy { form } => {
-            return super::super::float_result_policy::encode(form, regs);
+            return super::super::float_result_policy::encode(form, registers);
         }
         Kind::RegisterAccess {
             operation: RegisterOperation::MemoryFence(fence),
         } => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             return super::super::register_access::encode_fence(fence)
@@ -652,7 +662,7 @@ fn encode_words(kind: Kind, regs: &[u8]) -> Result<Vec<u8>, Error> {
         Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { streaming },
         } => {
-            let [base] = regs else {
+            let [base] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if *base > 30 {
@@ -662,7 +672,7 @@ fn encode_words(kind: Kind, regs: &[u8]) -> Result<Vec<u8>, Error> {
             return Ok(word.to_le_bytes().to_vec());
         }
         Kind::RegisterAccess { operation } => {
-            return super::super::register_access::encode(operation, regs);
+            return super::super::register_access::encode(operation, registers);
         }
         _ => {}
     }
@@ -672,44 +682,47 @@ fn encode_words(kind: Kind, regs: &[u8]) -> Result<Vec<u8>, Error> {
     match kind {
         Kind::TrappingInteger { form } => {
             let source_count = form.source_count();
-            if regs[source_count..]
+            if registers[source_count..]
                 .iter()
                 .enumerate()
                 .any(|(offset, late)| {
-                    regs[..source_count].contains(late)
-                        || regs[source_count + offset + 1..].contains(late)
+                    registers[..source_count].contains(late)
+                        || registers[source_count + offset + 1..].contains(late)
                 })
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            super::super::trapping_forms::append_words(&mut words, form, regs);
+            super::super::trapping_forms::append_words(&mut words, form, registers);
         }
         Kind::MaterializeI64 { value } => {
             let (materialization_words, word_count) =
-                canonical_materialization_words(regs[0], integer_bits(value)?);
+                canonical_materialization_words(registers[0], integer_bits(value)?);
             words.extend_slice(&materialization_words[..word_count]);
         }
         Kind::ImageAddress { .. } => {
             words.extend_slice(&[
-                0x9000_0000 | u32::from(regs[0]),
-                enc::rri12(0x9100_0000, regs[0], regs[0], 0),
+                0x9000_0000 | u32::from(registers[0]),
+                enc::rri12(0x9100_0000, registers[0], registers[0], 0),
             ]);
         }
         selected_instructions::saturating_add_or_subtract_pattern!()
         | Kind::SaturatingDivide { .. }
         | Kind::SaturatingRemainder { .. }
-        | Kind::SaturatingMultiply { .. } => append_saturating(&mut words, kind, regs)?,
+        | Kind::SaturatingMultiply { .. } => append_saturating(&mut words, kind, registers)?,
         Kind::Load64Pair { byte_offset } | Kind::Store64Pair { byte_offset } => {
             let is_load = matches!(kind, Kind::Load64Pair { .. });
-            if byte_offset % 8 != 0 || byte_offset > 504 || (is_load && regs[1] == regs[2]) {
+            if byte_offset % 8 != 0
+                || byte_offset > 504
+                || (is_load && registers[1] == registers[2])
+            {
                 return Err(Error::EncodedFormMismatch);
             }
             let base = if is_load { 0xa940_0000 } else { 0xa900_0000 };
             words.push(
                 base | ((byte_offset / 8) << 15)
-                    | (u32::from(regs[2]) << 10)
-                    | (u32::from(regs[0]) << 5)
-                    | u32::from(regs[1]),
+                    | (u32::from(registers[2]) << 10)
+                    | (u32::from(registers[0]) << 5)
+                    | u32::from(registers[1]),
             );
         }
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
@@ -728,11 +741,18 @@ fn bound_word(bound: u64, rd: u8) -> Result<u32, Error> {
         .ok_or(Error::EncodedFormMismatch)
 }
 
-fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> Result<(), Error> {
+fn append_saturating(
+    words: &mut enc::WordBuf<16>,
+    kind: Kind,
+    registers: &[u8],
+) -> Result<(), Error> {
     let real = SaturatingRealization::of_kind(kind).ok_or(Error::EncodedFormMismatch)?;
-    let (left, right, result_register) = (regs[0], regs[1], regs[2]);
+    let (left, right, result_register) = (registers[0], registers[1], registers[2]);
     if real.operand_count() == 4
-        && (regs[2..].iter().any(|late| regs[..2].contains(late)) || regs[2] == regs[3])
+        && (registers[2..]
+            .iter()
+            .any(|late| registers[..2].contains(late))
+            || registers[2] == registers[3])
     {
         return Err(Error::EncodedFormMismatch);
     }
@@ -763,7 +783,7 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
             ]);
         }
         SaturatingRealization::ClampNarrow { operation, .. } => {
-            let scratch = regs[3];
+            let scratch = registers[3];
             let opcode = match operation {
                 selected_instructions::SaturatingOperation::Add => 0x8b00_0000,
                 selected_instructions::SaturatingOperation::Subtract => 0xcb00_0000,
@@ -792,7 +812,7 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
             // signed overflow occurs iff `high != (low >> 63)` (`subs xzr, s, res, asr #63`).
             // On overflow, `asr s, s, #63` + `eor s, s, #i64::MAX` produces
             // `i64::MIN` when `high < 0` and `i64::MAX` when `high >= 0`.
-            let scratch = regs[3];
+            let scratch = registers[3];
             words.extend_slice(&[
                 enc::rrr(0x9b40_7c00, scratch, left, right),
                 enc::rrr(0x9b00_7c00, result_register, left, right),
@@ -803,7 +823,7 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
             ]);
         }
         SaturatingRealization::MultiplyU64 => {
-            let scratch = regs[3];
+            let scratch = registers[3];
             words.extend_slice(&[
                 enc::rrr(0x9bc0_7c00, scratch, left, right),
                 enc::rrr(0x9b00_7c00, result_register, left, right),
@@ -815,7 +835,7 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
             // Pre-compute the signed clamp bound from `left`'s sign (`asr` +
             // `eor #i64::MAX` -> `i64::MIN` if `left < 0`, else `i64::MAX`)
             // before `adds`/`subs` sets `V`, then select it on overflow (`VS`).
-            let scratch = regs[3];
+            let scratch = registers[3];
             words.extend_slice(&[
                 enc::rr(0x937f_fc00, scratch, left),
                 enc::rr(0xd240_f800, scratch, scratch),
@@ -833,7 +853,7 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
             // which AArch64 `sdiv` yields `i64::MIN`. `cmp res, #i64::MIN`
             // followed by `ccmn right, #1, #0, eq` sets `EQ` iff both hold,
             // letting `csel` clamp the result to `i64::MAX`.
-            let scratch = regs[3];
+            let scratch = registers[3];
             words.extend_slice(&[
                 enc::rrr(0x9ac0_0c00, result_register, left, right),
                 bound_word(i64::MIN as u64, scratch)?,

@@ -63,18 +63,18 @@ machine check_pred_scope_loop(
     let outcome: bool8 = match (index < spec.pred_value_count) && (index < 8u64) {
         false -> true,
         true -> {
-            let vid: u64 = spec.pred_values[index];
-            let ok: bool8 = match (vid > 0u64) && (vid <= spec.value_count) && (vid <= 8u64) {
+            let value_id: u64 = spec.pred_values[index];
+            let check_passed: bool8 = match (value_id > 0u64) && (value_id <= spec.value_count) && (value_id <= 8u64) {
                 false -> false,
                 true -> {
-                    let row: ValueOriginRow = spec.value_origins[vid - 1u64];
+                    let row: ValueOriginRow = spec.value_origins[value_id - 1u64];
                     match row.origin_kind == 0u64 {
                         true -> true,
                         false -> (row.origin_kind == 1u64) && (row.block_id == spec.header)
                     }
                 }
             };
-            match ok {
+            match check_passed {
                 false -> false,
                 true ->
                     match index < 7u64 {
@@ -260,15 +260,15 @@ machine partition_point_u64(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let diff: u64 = hi - lo;
-            let mid: u64 = lo + (diff / 2u64);
-            let next_lo: u64 = mid + 1u64;
-            match (lo <= mid) && (mid < hi) && (mid < array.length) && (next_lo <= hi) && (hi - next_lo < hi - lo) && (mid - lo < hi - lo) {
+            let difference: u64 = hi - lo;
+            let midpoint: u64 = lo + (difference / 2u64);
+            let next_lo: u64 = midpoint + 1u64;
+            match (lo <= midpoint) && (midpoint < hi) && (midpoint < array.length) && (next_lo <= hi) && (hi - next_lo < hi - lo) && (midpoint - lo < hi - lo) {
                 false -> lo,
                 true ->
-                    match array[mid] < target {
+                    match array[midpoint] < target {
                         true -> partition_point_u64(array, target, next_lo, hi),
-                        false -> partition_point_u64(array, target, lo, mid)
+                        false -> partition_point_u64(array, target, lo, midpoint)
                     }
             }
         }

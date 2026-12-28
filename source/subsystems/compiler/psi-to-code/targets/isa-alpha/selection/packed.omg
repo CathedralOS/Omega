@@ -1,6 +1,6 @@
 // Software scalar fallbacks for 128-bit `PackedInteger` operations on Alpha,
 // mirroring `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/scalars/packed.rs`.
-use selection/float.omg as flt;
+use selection/float.omg;
 use selection/operations.omg as ops;
 use tape.omg;
 
@@ -490,99 +490,99 @@ machine lane_max_bound(
 
 machine emit_lane_binary_body(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    lane_op: u8,
+    output_bytes: @mutable [u8],
+    lane_operation: u8,
     lane_bytes: u8,
     signed: bool8
 ) {
     // Operates on left=R132, right=R133 -> result=R134.
     match {
-        lane_op == ALPHA_PACKED_LANE_WRAP_ADD -> {
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 132u8);
-            |tape|::pair(table, out, |tape|::ADD, 134u8, 133u8);
+        lane_operation == ALPHA_PACKED_LANE_WRAP_ADD -> {
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 132u8);
+            |tape|::pair(table, output_bytes, |tape|::ADD, 134u8, 133u8);
         },
-        lane_op == ALPHA_PACKED_LANE_WRAP_SUB -> {
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 132u8);
-            |tape|::pair(table, out, |tape|::SUB, 134u8, 133u8);
+        lane_operation == ALPHA_PACKED_LANE_WRAP_SUB -> {
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 132u8);
+            |tape|::pair(table, output_bytes, |tape|::SUB, 134u8, 133u8);
         },
-        lane_op == ALPHA_PACKED_LANE_WRAP_MUL -> {
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 132u8);
-            |tape|::pair(table, out, |tape|::MUL, 134u8, 133u8);
+        lane_operation == ALPHA_PACKED_LANE_WRAP_MUL -> {
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 132u8);
+            |tape|::pair(table, output_bytes, |tape|::MUL, 134u8, 133u8);
         },
-        lane_op == ALPHA_PACKED_LANE_SAT_ADD || lane_op == ALPHA_PACKED_LANE_SAT_SUB -> {
+        lane_operation == ALPHA_PACKED_LANE_SAT_ADD || lane_operation == ALPHA_PACKED_LANE_SAT_SUB -> {
             let min_b: u64 = lane_min_bound(lane_bytes, signed);
             let max_b: u64 = lane_max_bound(lane_bytes, signed);
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 132u8);
-            match lane_op == ALPHA_PACKED_LANE_SAT_ADD {
-                true -> |tape|::pair(table, out, |tape|::ADD, 134u8, 133u8),
-                false -> |tape|::pair(table, out, |tape|::SUB, 134u8, 133u8)
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 132u8);
+            match lane_operation == ALPHA_PACKED_LANE_SAT_ADD {
+                true -> |tape|::pair(table, output_bytes, |tape|::ADD, 134u8, 133u8),
+                false -> |tape|::pair(table, output_bytes, |tape|::SUB, 134u8, 133u8)
             };
-            |tape|::immediate(table, out, 3u8, min_b);
-            |tape|::pair(table, out, |tape|::JLT, 134u8, 3u8);
-            let clamp_lo: u64 = |tape|::forward(table, out);
-            |tape|::immediate(table, out, 4u8, max_b);
-            |tape|::pair(table, out, |tape|::JLT, 4u8, 134u8);
-            let clamp_hi: u64 = |tape|::forward(table, out);
-            |tape|::byte(table, out, |tape|::JMP);
-            let sat_done: u64 = |tape|::forward(table, out);
-            |tape|::resolve(table, out, clamp_lo);
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 3u8);
-            |tape|::byte(table, out, |tape|::JMP);
-            let sat_done_2: u64 = |tape|::forward(table, out);
-            |tape|::resolve(table, out, clamp_hi);
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 4u8);
-            |tape|::resolve(table, out, sat_done);
-            |tape|::resolve(table, out, sat_done_2);
+            |tape|::immediate(table, output_bytes, 3u8, min_b);
+            |tape|::pair(table, output_bytes, |tape|::JLT, 134u8, 3u8);
+            let clamp_lo: u64 = |tape|::forward(table, output_bytes);
+            |tape|::immediate(table, output_bytes, 4u8, max_b);
+            |tape|::pair(table, output_bytes, |tape|::JLT, 4u8, 134u8);
+            let clamp_hi: u64 = |tape|::forward(table, output_bytes);
+            |tape|::byte(table, output_bytes, |tape|::JMP);
+            let sat_done: u64 = |tape|::forward(table, output_bytes);
+            |tape|::resolve(table, output_bytes, clamp_lo);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 3u8);
+            |tape|::byte(table, output_bytes, |tape|::JMP);
+            let sat_done_2: u64 = |tape|::forward(table, output_bytes);
+            |tape|::resolve(table, output_bytes, clamp_hi);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 4u8);
+            |tape|::resolve(table, output_bytes, sat_done);
+            |tape|::resolve(table, output_bytes, sat_done_2);
         },
-        lane_op == ALPHA_PACKED_LANE_MIN || lane_op == ALPHA_PACKED_LANE_MAX -> {
+        lane_operation == ALPHA_PACKED_LANE_MIN || lane_operation == ALPHA_PACKED_LANE_MAX -> {
             let need_u64_bias: bool8 = !signed && lane_bytes == 8u8;
-            |tape|::pair(table, out, |tape|::MOV, 3u8, 132u8);
-            |tape|::pair(table, out, |tape|::MOV, 4u8, 133u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 3u8, 132u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, 133u8);
             match need_u64_bias {
                 true -> {
-                    |tape|::immediate(table, out, 5u8, ALPHA_SIGN_BIT_64);
-                    |tape|::pair(table, out, |tape|::ADD, 3u8, 5u8);
-                    |tape|::pair(table, out, |tape|::ADD, 4u8, 5u8);
+                    |tape|::immediate(table, output_bytes, 5u8, ALPHA_SIGN_BIT_64);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 4u8, 5u8);
                 },
                 false -> {}
             };
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 132u8);
-            match lane_op == ALPHA_PACKED_LANE_MIN {
-                true -> |tape|::pair(table, out, |tape|::JLT, 3u8, 4u8),
-                false -> |tape|::pair(table, out, |tape|::JLT, 4u8, 3u8)
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 132u8);
+            match lane_operation == ALPHA_PACKED_LANE_MIN {
+                true -> |tape|::pair(table, output_bytes, |tape|::JLT, 3u8, 4u8),
+                false -> |tape|::pair(table, output_bytes, |tape|::JLT, 4u8, 3u8)
             };
-            let keep_left: u64 = |tape|::forward(table, out);
-            |tape|::pair(table, out, |tape|::MOV, 134u8, 133u8);
-            |tape|::resolve(table, out, keep_left);
+            let keep_left: u64 = |tape|::forward(table, output_bytes);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 134u8, 133u8);
+            |tape|::resolve(table, output_bytes, keep_left);
         },
-        lane_op == ALPHA_PACKED_LANE_CMP_EQ -> {
-            |tape|::immediate(table, out, 134u8, ALPHA_ALL_ONES);
-            |tape|::pair(table, out, |tape|::JEQ, 132u8, 133u8);
-            let is_eq: u64 = |tape|::forward(table, out);
-            |tape|::immediate(table, out, 134u8, 0u64);
-            |tape|::resolve(table, out, is_eq);
+        lane_operation == ALPHA_PACKED_LANE_CMP_EQ -> {
+            |tape|::immediate(table, output_bytes, 134u8, ALPHA_ALL_ONES);
+            |tape|::pair(table, output_bytes, |tape|::JEQ, 132u8, 133u8);
+            let is_eq: u64 = |tape|::forward(table, output_bytes);
+            |tape|::immediate(table, output_bytes, 134u8, 0u64);
+            |tape|::resolve(table, output_bytes, is_eq);
         },
         _ -> {
             // CMP_LT or CMP_GT
             let need_u64_bias: bool8 = !signed && lane_bytes == 8u8;
-            |tape|::pair(table, out, |tape|::MOV, 3u8, 132u8);
-            |tape|::pair(table, out, |tape|::MOV, 4u8, 133u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 3u8, 132u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, 133u8);
             match need_u64_bias {
                 true -> {
-                    |tape|::immediate(table, out, 5u8, ALPHA_SIGN_BIT_64);
-                    |tape|::pair(table, out, |tape|::ADD, 3u8, 5u8);
-                    |tape|::pair(table, out, |tape|::ADD, 4u8, 5u8);
+                    |tape|::immediate(table, output_bytes, 5u8, ALPHA_SIGN_BIT_64);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 3u8, 5u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 4u8, 5u8);
                 },
                 false -> {}
             };
-            |tape|::immediate(table, out, 134u8, ALPHA_ALL_ONES);
-            match lane_op == ALPHA_PACKED_LANE_CMP_LT {
-                true -> |tape|::pair(table, out, |tape|::JLT, 3u8, 4u8),
-                false -> |tape|::pair(table, out, |tape|::JLT, 4u8, 3u8)
+            |tape|::immediate(table, output_bytes, 134u8, ALPHA_ALL_ONES);
+            match lane_operation == ALPHA_PACKED_LANE_CMP_LT {
+                true -> |tape|::pair(table, output_bytes, |tape|::JLT, 3u8, 4u8),
+                false -> |tape|::pair(table, output_bytes, |tape|::JLT, 4u8, 3u8)
             };
-            let is_true: u64 = |tape|::forward(table, out);
-            |tape|::immediate(table, out, 134u8, 0u64);
-            |tape|::resolve(table, out, is_true);
+            let is_true: u64 = |tape|::forward(table, output_bytes);
+            |tape|::immediate(table, output_bytes, 134u8, 0u64);
+            |tape|::resolve(table, output_bytes, is_true);
         }
     };
 }
@@ -778,37 +778,37 @@ public machine emit_packed_ternary(
 
 machine emit_packed_float_binary_lane(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    op_kind: u8,
+    output_bytes: @mutable [u8],
+    operation_kind: u8,
     format: u8
 ) -> bool8 {
     // Operates on left=R6, right=R7 -> result=R6.
     let outcome: bool8 = match {
-        op_kind == ALPHA_PACKED_FLOAT_BIN_ADD -> |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, format, false),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_SUB -> |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, format, true),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_MUL -> |flt|::emit_ieee_float_multiply(table, out, 6u8, 6u8, 7u8, format),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_DIV -> |flt|::emit_ieee_float_divide(table, out, 6u8, 6u8, 7u8, format),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_MIN -> |flt|::emit_ieee_float_min_max(table, out, 6u8, 6u8, 7u8, format, false),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_MAX -> |flt|::emit_ieee_float_min_max(table, out, 6u8, 6u8, 7u8, format, true),
-        op_kind == ALPHA_PACKED_FLOAT_BIN_CMP_EQ || op_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LT || op_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LE -> {
-            let cmp_kind: u8 = match op_kind == ALPHA_PACKED_FLOAT_BIN_CMP_EQ {
-                true -> |flt|::ALPHA_FLOAT_CMP_EQ,
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_ADD -> |float|::emit_ieee_float_add_sub(table, output_bytes, 6u8, 6u8, 7u8, format, false),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_SUB -> |float|::emit_ieee_float_add_sub(table, output_bytes, 6u8, 6u8, 7u8, format, true),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_MUL -> |float|::emit_ieee_float_multiply(table, output_bytes, 6u8, 6u8, 7u8, format),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_DIV -> |float|::emit_ieee_float_divide(table, output_bytes, 6u8, 6u8, 7u8, format),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_MIN -> |float|::emit_ieee_float_min_max(table, output_bytes, 6u8, 6u8, 7u8, format, false),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_MAX -> |float|::emit_ieee_float_min_max(table, output_bytes, 6u8, 6u8, 7u8, format, true),
+        operation_kind == ALPHA_PACKED_FLOAT_BIN_CMP_EQ || operation_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LT || operation_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LE -> {
+            let cmp_kind: u8 = match operation_kind == ALPHA_PACKED_FLOAT_BIN_CMP_EQ {
+                true -> |float|::ALPHA_FLOAT_CMP_EQ,
                 false ->
-                    match op_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LT {
-                        true -> |flt|::ALPHA_FLOAT_CMP_LT,
-                        false -> |flt|::ALPHA_FLOAT_CMP_LE
+                    match operation_kind == ALPHA_PACKED_FLOAT_BIN_CMP_LT {
+                        true -> |float|::ALPHA_FLOAT_CMP_LT,
+                        false -> |float|::ALPHA_FLOAT_CMP_LE
                     }
             };
-            let ok: bool8 = |flt|::emit_ieee_float_compare(table, out, 6u8, 6u8, 7u8, format, cmp_kind);
-            let mask: u64 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let ok: bool8 = |float|::emit_ieee_float_compare(table, output_bytes, 6u8, 6u8, 7u8, format, cmp_kind);
+            let mask: u64 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4294967295u64,
                 false -> ALPHA_ALL_ONES
             };
-            |tape|::byte(table, out, |tape|::JZ);
-            |tape|::byte(table, out, 6u8);
-            let is_zero: u64 = |tape|::forward(table, out);
-            |tape|::immediate(table, out, 6u8, mask);
-            |tape|::resolve(table, out, is_zero);
+            |tape|::byte(table, output_bytes, |tape|::JZ);
+            |tape|::byte(table, output_bytes, 6u8);
+            let is_zero: u64 = |tape|::forward(table, output_bytes);
+            |tape|::immediate(table, output_bytes, 6u8, mask);
+            |tape|::resolve(table, output_bytes, is_zero);
             ok
         },
         _ -> false
@@ -831,9 +831,9 @@ public machine emit_packed_float_binary(
 ) -> bool8 {
     let outcome: bool8 = match {
         !is_alloc_reg(left_ptr_reg) || !is_alloc_reg(right_ptr_reg) || !is_alloc_reg(dst_ptr_reg) -> false,
-        format > |flt|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_BIN_CMP_LE -> false,
+        format > |float|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_BIN_CMP_LE -> false,
         _ -> {
-            let lane_bytes: u8 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u8 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u8,
                 false -> 8u8
             };
@@ -880,9 +880,9 @@ public machine emit_packed_float_ternary(
 ) -> bool8 {
     let outcome: bool8 = match {
         !is_alloc_reg(a_ptr_reg) || !is_alloc_reg(b_ptr_reg) || !is_alloc_reg(c_ptr_reg) || !is_alloc_reg(dst_ptr_reg) -> false,
-        format > |flt|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_TERN_BIT_SELECT -> false,
+        format > |float|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_TERN_BIT_SELECT -> false,
         op_kind == ALPHA_PACKED_FLOAT_TERN_BIT_SELECT -> {
-            let lane_bytes: u64 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u64 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u64,
                 false -> 8u64
             };
@@ -931,7 +931,7 @@ public machine emit_packed_float_ternary(
             }
         },
         _ -> {
-            let lane_bytes: u8 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u8 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u8,
                 false -> 8u8
             };
@@ -948,8 +948,8 @@ public machine emit_packed_float_ternary(
             emit_load_le_lane(table, out, 129u8, 7u8, lane_bytes, false);
             emit_load_le_lane(table, out, 130u8, 15u8, lane_bytes, false);
             let ok: bool8 = match op_kind == ALPHA_PACKED_FLOAT_TERN_FMA_ACC_FIRST {
-                true -> |flt|::emit_ieee_float_fma(table, out, 6u8, 7u8, 15u8, 6u8, format),
-                false -> |flt|::emit_ieee_float_fma(table, out, 6u8, 6u8, 7u8, 15u8, format)
+                true -> |float|::emit_ieee_float_fma(table, out, 6u8, 7u8, 15u8, 6u8, format),
+                false -> |float|::emit_ieee_float_fma(table, out, 6u8, 6u8, 7u8, 15u8, format)
             };
             emit_store_le_lane(table, out, 131u8, 6u8, lane_bytes);
             |tape|::immediate(table, out, 3u8, lane_bytes as u64);
@@ -973,218 +973,218 @@ public machine emit_packed_float_ternary(
 // Clobbers `R3..R5`, `R8..R12`.
 machine emit_half_to_single_r6(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) {
     // R8 = sign_32 = (R6 / 32768) * 0x8000_0000
-    |tape|::pair(table, out, |tape|::MOV, 8u8, 6u8);
-    |tape|::immediate(table, out, 3u8, 32768u64);
-    |tape|::pair(table, out, |tape|::DIV, 8u8, 3u8);
-    |tape|::immediate(table, out, 4u8, 2147483648u64);
-    |tape|::pair(table, out, |tape|::MUL, 8u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 8u8, 6u8);
+    |tape|::immediate(table, output_bytes, 3u8, 32768u64);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 8u8, 3u8);
+    |tape|::immediate(table, output_bytes, 4u8, 2147483648u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 8u8, 4u8);
     // R9 = abs16 = R6 % 32768
-    |tape|::pair(table, out, |tape|::MOV, 9u8, 6u8);
-    |tape|::pair(table, out, |tape|::MOD, 9u8, 3u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 9u8, 6u8);
+    |tape|::pair(table, output_bytes, |tape|::MOD, 9u8, 3u8);
     // R10 = exp = abs16 / 1024; R11 = frac = abs16 % 1024
-    |tape|::immediate(table, out, 3u8, 1024u64);
-    |tape|::pair(table, out, |tape|::MOV, 10u8, 9u8);
-    |tape|::pair(table, out, |tape|::DIV, 10u8, 3u8);
-    |tape|::pair(table, out, |tape|::MOV, 11u8, 9u8);
-    |tape|::pair(table, out, |tape|::MOD, 11u8, 3u8);
-    |tape|::byte(table, out, |tape|::JZ);
-    |tape|::byte(table, out, 10u8);
-    let exp_zero: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 4u8, 31u64);
-    |tape|::pair(table, out, |tape|::JEQ, 10u8, 4u8);
-    let exp_max: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, 3u8, 1024u64);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 10u8, 9u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 10u8, 3u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, 9u8);
+    |tape|::pair(table, output_bytes, |tape|::MOD, 11u8, 3u8);
+    |tape|::byte(table, output_bytes, |tape|::JZ);
+    |tape|::byte(table, output_bytes, 10u8);
+    let exp_zero: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 4u8, 31u64);
+    |tape|::pair(table, output_bytes, |tape|::JEQ, 10u8, 4u8);
+    let exp_max: u64 = |tape|::forward(table, output_bytes);
     // Normal: sign32 + (exp + 112) * 2^23 + frac * 8192
-    |tape|::immediate(table, out, 4u8, 112u64);
-    |tape|::pair(table, out, |tape|::ADD, 10u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 8388608u64);
-    |tape|::pair(table, out, |tape|::MUL, 10u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 8192u64);
-    |tape|::pair(table, out, |tape|::MUL, 11u8, 4u8);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 10u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_norm: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, 4u8, 112u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 10u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 8388608u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 10u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 8192u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 11u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 10u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_norm: u64 = |tape|::forward(table, output_bytes);
     // exp == 0: signed zero or subnormal
-    |tape|::resolve(table, out, exp_zero);
-    |tape|::byte(table, out, |tape|::JZ);
-    |tape|::byte(table, out, 11u8);
-    let is_zero: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 12u8, 113u64);
+    |tape|::resolve(table, output_bytes, exp_zero);
+    |tape|::byte(table, output_bytes, |tape|::JZ);
+    |tape|::byte(table, output_bytes, 11u8);
+    let is_zero: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 12u8, 113u64);
     let sub_loop: u64 = table.length;
-    |tape|::immediate(table, out, 3u8, 1024u64);
-    |tape|::pair(table, out, |tape|::JLT, 11u8, 3u8);
-    let sub_step: u64 = |tape|::forward(table, out);
-    |tape|::byte(table, out, |tape|::JMP);
-    let sub_exit: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, sub_step);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 11u8);
-    |tape|::immediate(table, out, 4u8, 1u64);
-    |tape|::pair(table, out, |tape|::SUB, 12u8, 4u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    |tape|::word(table, out, sub_loop);
-    |tape|::resolve(table, out, sub_exit);
-    |tape|::pair(table, out, |tape|::SUB, 11u8, 3u8);
-    |tape|::immediate(table, out, 4u8, 8192u64);
-    |tape|::pair(table, out, |tape|::MUL, 11u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 8388608u64);
-    |tape|::pair(table, out, |tape|::MUL, 12u8, 4u8);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 12u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_sub: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, is_zero);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_zero: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, 3u8, 1024u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 11u8, 3u8);
+    let sub_step: u64 = |tape|::forward(table, output_bytes);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let sub_exit: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, sub_step);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 11u8);
+    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 12u8, 4u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    |tape|::word(table, output_bytes, sub_loop);
+    |tape|::resolve(table, output_bytes, sub_exit);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 11u8, 3u8);
+    |tape|::immediate(table, output_bytes, 4u8, 8192u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 11u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 8388608u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 12u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 12u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_sub: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, is_zero);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_zero: u64 = |tape|::forward(table, output_bytes);
     // exp == 31: inf or NaN
-    |tape|::resolve(table, out, exp_max);
-    |tape|::byte(table, out, |tape|::JZ);
-    |tape|::byte(table, out, 11u8);
-    let is_inf: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 4u8, 8192u64);
-    |tape|::pair(table, out, |tape|::MUL, 11u8, 4u8);
-    |tape|::immediate(table, out, 6u8, 2143289344u64);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 8u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_nan: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, is_inf);
-    |tape|::immediate(table, out, 6u8, 2139095040u64);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 8u8);
-    |tape|::resolve(table, out, done_norm);
-    |tape|::resolve(table, out, done_sub);
-    |tape|::resolve(table, out, done_zero);
-    |tape|::resolve(table, out, done_nan);
+    |tape|::resolve(table, output_bytes, exp_max);
+    |tape|::byte(table, output_bytes, |tape|::JZ);
+    |tape|::byte(table, output_bytes, 11u8);
+    let is_inf: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 4u8, 8192u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 11u8, 4u8);
+    |tape|::immediate(table, output_bytes, 6u8, 2143289344u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 8u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_nan: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, is_inf);
+    |tape|::immediate(table, output_bytes, 6u8, 2139095040u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 8u8);
+    |tape|::resolve(table, output_bytes, done_norm);
+    |tape|::resolve(table, output_bytes, done_sub);
+    |tape|::resolve(table, output_bytes, done_zero);
+    |tape|::resolve(table, output_bytes, done_nan);
 }
 
 // Converts an IEEE 754 binary32 bit pattern in `R6` to binary16 bits in `R6`
 // with exact round-to-nearest-even and NaN quieting. Clobbers `R3..R5`, `R8..R14`.
 machine emit_single_to_half_r6(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) {
     // R8 = sign16 = (R6 >= 2^31 ? 0x8000 : 0); R9 = abs32 = R6 & 0x7fff_ffff
-    |tape|::immediate(table, out, 8u8, 0u64);
-    |tape|::pair(table, out, |tape|::MOV, 9u8, 6u8);
-    |tape|::immediate(table, out, 4u8, 2147483648u64);
-    |tape|::pair(table, out, |tape|::JLT, 9u8, 4u8);
-    let pos_sign: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 8u8, 32768u64);
-    |tape|::pair(table, out, |tape|::SUB, 9u8, 4u8);
-    |tape|::resolve(table, out, pos_sign);
+    |tape|::immediate(table, output_bytes, 8u8, 0u64);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 9u8, 6u8);
+    |tape|::immediate(table, output_bytes, 4u8, 2147483648u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 9u8, 4u8);
+    let position_sign: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 8u8, 32768u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 9u8, 4u8);
+    |tape|::resolve(table, output_bytes, position_sign);
     // R10 = exp_raw = abs32 / 2^23; R11 = frac = abs32 % 2^23
-    |tape|::immediate(table, out, 3u8, 8388608u64);
-    |tape|::pair(table, out, |tape|::MOV, 10u8, 9u8);
-    |tape|::pair(table, out, |tape|::DIV, 10u8, 3u8);
-    |tape|::pair(table, out, |tape|::MOV, 11u8, 9u8);
-    |tape|::pair(table, out, |tape|::MOD, 11u8, 3u8);
-    |tape|::immediate(table, out, 4u8, 255u64);
-    |tape|::pair(table, out, |tape|::JEQ, 10u8, 4u8);
-    let is_exp_max: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 4u8, 143u64);
-    |tape|::pair(table, out, |tape|::JLT, 10u8, 4u8);
-    let not_ovf: u64 = |tape|::forward(table, out);
-    |tape|::byte(table, out, |tape|::JMP);
-    let to_inf: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, not_ovf);
-    |tape|::immediate(table, out, 4u8, 113u64);
-    |tape|::pair(table, out, |tape|::JLT, 10u8, 4u8);
-    let check_sub: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, 3u8, 8388608u64);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 10u8, 9u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 10u8, 3u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, 9u8);
+    |tape|::pair(table, output_bytes, |tape|::MOD, 11u8, 3u8);
+    |tape|::immediate(table, output_bytes, 4u8, 255u64);
+    |tape|::pair(table, output_bytes, |tape|::JEQ, 10u8, 4u8);
+    let is_exp_max: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 4u8, 143u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 10u8, 4u8);
+    let not_ovf: u64 = |tape|::forward(table, output_bytes);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let to_inf: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, not_ovf);
+    |tape|::immediate(table, output_bytes, 4u8, 113u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 10u8, 4u8);
+    let check_sub: u64 = |tape|::forward(table, output_bytes);
     // Normal: mag = (exp_raw - 112) * 1024 + (frac + 4095 + ((frac / 8192) % 2)) / 8192
-    |tape|::immediate(table, out, 4u8, 112u64);
-    |tape|::pair(table, out, |tape|::SUB, 10u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 1024u64);
-    |tape|::pair(table, out, |tape|::MUL, 10u8, 4u8);
-    |tape|::pair(table, out, |tape|::MOV, 12u8, 11u8);
-    |tape|::immediate(table, out, 3u8, 8192u64);
-    |tape|::pair(table, out, |tape|::DIV, 12u8, 3u8);
-    |tape|::immediate(table, out, 4u8, 2u64);
-    |tape|::pair(table, out, |tape|::MOD, 12u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 4095u64);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 12u8);
-    |tape|::pair(table, out, |tape|::DIV, 11u8, 3u8);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 10u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_norm: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, 4u8, 112u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 10u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 1024u64);
+    |tape|::pair(table, output_bytes, |tape|::MUL, 10u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 12u8, 11u8);
+    |tape|::immediate(table, output_bytes, 3u8, 8192u64);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 12u8, 3u8);
+    |tape|::immediate(table, output_bytes, 4u8, 2u64);
+    |tape|::pair(table, output_bytes, |tape|::MOD, 12u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 4095u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 12u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 11u8, 3u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 10u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_norm: u64 = |tape|::forward(table, output_bytes);
     // Subnormal: 102 <= exp_raw < 113
-    |tape|::resolve(table, out, check_sub);
-    |tape|::immediate(table, out, 4u8, 102u64);
-    |tape|::pair(table, out, |tape|::JLT, 10u8, 4u8);
-    let underflow: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 13u8, 126u64);
-    |tape|::pair(table, out, |tape|::SUB, 13u8, 10u8);
-    |tape|::immediate(table, out, 12u8, 1u64);
+    |tape|::resolve(table, output_bytes, check_sub);
+    |tape|::immediate(table, output_bytes, 4u8, 102u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 10u8, 4u8);
+    let underflow: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 13u8, 126u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 13u8, 10u8);
+    |tape|::immediate(table, output_bytes, 12u8, 1u64);
     let pow_loop: u64 = table.length;
-    |tape|::byte(table, out, |tape|::JZ);
-    |tape|::byte(table, out, 13u8);
-    let pow_done: u64 = |tape|::forward(table, out);
-    |tape|::pair(table, out, |tape|::ADD, 12u8, 12u8);
-    |tape|::immediate(table, out, 4u8, 1u64);
-    |tape|::pair(table, out, |tape|::SUB, 13u8, 4u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    |tape|::word(table, out, pow_loop);
-    |tape|::resolve(table, out, pow_done);
-    |tape|::immediate(table, out, 4u8, 8388608u64);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-    |tape|::pair(table, out, |tape|::MOV, 13u8, 11u8);
-    |tape|::pair(table, out, |tape|::DIV, 13u8, 12u8);
-    |tape|::immediate(table, out, 4u8, 2u64);
-    |tape|::pair(table, out, |tape|::MOD, 13u8, 4u8);
-    |tape|::pair(table, out, |tape|::MOV, 14u8, 12u8);
-    |tape|::pair(table, out, |tape|::DIV, 14u8, 4u8);
-    |tape|::immediate(table, out, 4u8, 1u64);
-    |tape|::pair(table, out, |tape|::SUB, 14u8, 4u8);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 14u8);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 13u8);
-    |tape|::pair(table, out, |tape|::DIV, 11u8, 12u8);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_sub: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, output_bytes, |tape|::JZ);
+    |tape|::byte(table, output_bytes, 13u8);
+    let pow_done: u64 = |tape|::forward(table, output_bytes);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 12u8, 12u8);
+    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 13u8, 4u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    |tape|::word(table, output_bytes, pow_loop);
+    |tape|::resolve(table, output_bytes, pow_done);
+    |tape|::immediate(table, output_bytes, 4u8, 8388608u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 13u8, 11u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 13u8, 12u8);
+    |tape|::immediate(table, output_bytes, 4u8, 2u64);
+    |tape|::pair(table, output_bytes, |tape|::MOD, 13u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 14u8, 12u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 14u8, 4u8);
+    |tape|::immediate(table, output_bytes, 4u8, 1u64);
+    |tape|::pair(table, output_bytes, |tape|::SUB, 14u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 14u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 13u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 11u8, 12u8);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_sub: u64 = |tape|::forward(table, output_bytes);
     // Underflow -> signed zero
-    |tape|::resolve(table, out, underflow);
-    |tape|::pair(table, out, |tape|::MOV, 6u8, 8u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_uf: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, output_bytes, underflow);
+    |tape|::pair(table, output_bytes, |tape|::MOV, 6u8, 8u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_uf: u64 = |tape|::forward(table, output_bytes);
     // exp_raw == 255
-    |tape|::resolve(table, out, is_exp_max);
-    |tape|::byte(table, out, |tape|::JZ);
-    |tape|::byte(table, out, 11u8);
-    let is_inf: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 3u8, 8192u64);
-    |tape|::pair(table, out, |tape|::DIV, 11u8, 3u8);
-    |tape|::immediate(table, out, 4u8, 512u64);
-    |tape|::pair(table, out, |tape|::JLT, 11u8, 4u8);
-    let set_qbit: u64 = |tape|::forward(table, out);
-    |tape|::immediate(table, out, 6u8, 31744u64);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 8u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_nan1: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, set_qbit);
-    |tape|::immediate(table, out, 6u8, 32256u64);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 11u8);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 8u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_nan2: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, output_bytes, is_exp_max);
+    |tape|::byte(table, output_bytes, |tape|::JZ);
+    |tape|::byte(table, output_bytes, 11u8);
+    let is_inf: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 3u8, 8192u64);
+    |tape|::pair(table, output_bytes, |tape|::DIV, 11u8, 3u8);
+    |tape|::immediate(table, output_bytes, 4u8, 512u64);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 11u8, 4u8);
+    let set_qbit: u64 = |tape|::forward(table, output_bytes);
+    |tape|::immediate(table, output_bytes, 6u8, 31744u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 8u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_nan1: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, set_qbit);
+    |tape|::immediate(table, output_bytes, 6u8, 32256u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 11u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 8u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_nan2: u64 = |tape|::forward(table, output_bytes);
     // Inf
-    |tape|::resolve(table, out, to_inf);
-    |tape|::resolve(table, out, is_inf);
-    |tape|::immediate(table, out, 6u8, 31744u64);
-    |tape|::pair(table, out, |tape|::ADD, 6u8, 8u8);
-    |tape|::resolve(table, out, done_norm);
-    |tape|::resolve(table, out, done_sub);
-    |tape|::resolve(table, out, done_uf);
-    |tape|::resolve(table, out, done_nan1);
-    |tape|::resolve(table, out, done_nan2);
+    |tape|::resolve(table, output_bytes, to_inf);
+    |tape|::resolve(table, output_bytes, is_inf);
+    |tape|::immediate(table, output_bytes, 6u8, 31744u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 6u8, 8u8);
+    |tape|::resolve(table, output_bytes, done_norm);
+    |tape|::resolve(table, output_bytes, done_sub);
+    |tape|::resolve(table, output_bytes, done_uf);
+    |tape|::resolve(table, output_bytes, done_nan1);
+    |tape|::resolve(table, output_bytes, done_nan2);
 }
 
 // Emits a packed float unary operation (`SQRT`, `NEG`, `ABS`, `HSUM`, `HMIN`,
@@ -1202,7 +1202,7 @@ public machine emit_packed_float_unary(
 ) -> bool8 {
     let outcome: bool8 = match {
         !is_alloc_reg(src_ptr_reg) || !is_alloc_reg(dst_ptr_reg) -> false,
-        format > |flt|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_F16 -> false,
+        format > |float|::ALPHA_FLOAT_F64 || lane_count == 0u64 || op_kind > ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_F16 -> false,
         op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_I32_TO_F32 || op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_I32_SAT -> {
             let to_float: bool8 = op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_I32_TO_F32;
             |tape|::pair(table, out, |tape|::MOV, 128u8, src_ptr_reg);
@@ -1214,9 +1214,18 @@ public machine emit_packed_float_unary(
             let done_conv: u64 = |tape|::forward(table, out);
             emit_load_le_lane(table, out, 128u8, 6u8, 4u8, to_float);
             let ok: bool8 = match to_float {
-                true -> |flt|::emit_ieee_float_from_integer(table, out, 6u8, 6u8, |flt|::ALPHA_FLOAT_F32, true, 32u8),
+                true -> |float|::emit_ieee_float_from_integer(table, out, 6u8, 6u8, |float|::ALPHA_FLOAT_F32, true, 32u8),
                 false ->
-                    |flt|::emit_ieee_float_truncate_to_integer(table, out, 6u8, 6u8, |flt|::ALPHA_FLOAT_F32, true, 32u8, |flt|::ALPHA_FLOAT_TRUNC_SATURATING)
+                    |float|::emit_ieee_float_truncate_to_integer(
+                        table,
+                        out,
+                        6u8,
+                        6u8,
+                        |float|::ALPHA_FLOAT_F32,
+                        true,
+                        32u8,
+                        |float|::ALPHA_FLOAT_TRUNC_SATURATING
+                    )
             };
             emit_store_le_lane(table, out, 129u8, 6u8, 4u8);
             |tape|::immediate(table, out, 3u8, 4u64);
@@ -1231,11 +1240,11 @@ public machine emit_packed_float_unary(
         },
         op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_F16_TO_F32 || op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_F16 -> {
             let widen: bool8 = op_kind == ALPHA_PACKED_FLOAT_UN_CONVERT_F16_TO_F32;
-            let src_bytes: u8 = match widen {
+            let source_bytes: u8 = match widen {
                 true -> 2u8,
                 false -> 4u8
             };
-            let dst_bytes: u8 = match widen {
+            let destination_bytes: u8 = match widen {
                 true -> 4u8,
                 false -> 2u8
             };
@@ -1246,15 +1255,15 @@ public machine emit_packed_float_unary(
             |tape|::byte(table, out, |tape|::JZ);
             |tape|::byte(table, out, 130u8);
             let done_half: u64 = |tape|::forward(table, out);
-            emit_load_le_lane(table, out, 128u8, 6u8, src_bytes, false);
+            emit_load_le_lane(table, out, 128u8, 6u8, source_bytes, false);
             match widen {
                 true -> emit_half_to_single_r6(table, out),
                 false -> emit_single_to_half_r6(table, out)
             };
-            emit_store_le_lane(table, out, 129u8, 6u8, dst_bytes);
-            |tape|::immediate(table, out, 3u8, src_bytes as u64);
+            emit_store_le_lane(table, out, 129u8, 6u8, destination_bytes);
+            |tape|::immediate(table, out, 3u8, source_bytes as u64);
             |tape|::pair(table, out, |tape|::ADD, 128u8, 3u8);
-            |tape|::immediate(table, out, 3u8, dst_bytes as u64);
+            |tape|::immediate(table, out, 3u8, destination_bytes as u64);
             |tape|::pair(table, out, |tape|::ADD, 129u8, 3u8);
             |tape|::immediate(table, out, 4u8, 1u64);
             |tape|::pair(table, out, |tape|::SUB, 130u8, 4u8);
@@ -1281,23 +1290,23 @@ public machine emit_packed_float_unary(
             true
         },
         op_kind == ALPHA_PACKED_FLOAT_UN_NEG || op_kind == ALPHA_PACKED_FLOAT_UN_ABS -> {
-            let lane_bytes: u8 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u8 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u8,
                 false -> 8u8
             };
-            let is_neg: bool8 = op_kind == ALPHA_PACKED_FLOAT_UN_NEG;
-            let bit_kind: u8 = match is_neg {
+            let is_negation: bool8 = op_kind == ALPHA_PACKED_FLOAT_UN_NEG;
+            let bit_kind: u8 = match is_negation {
                 true -> 2u8, // XOR
                 false -> 0u8 // AND
             };
-            let mask: u64 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let mask: u64 = match format == |float|::ALPHA_FLOAT_F32 {
                 true ->
-                    match is_neg {
+                    match is_negation {
                         true -> 2147483648u64,
                         false -> 2147483647u64
                     },
                 false ->
-                    match is_neg {
+                    match is_negation {
                         true -> ALPHA_SIGN_BIT_64,
                         false -> ALPHA_SIGN_BIT_64 -% 1u64
                     }
@@ -1325,7 +1334,7 @@ public machine emit_packed_float_unary(
             true
         },
         op_kind == ALPHA_PACKED_FLOAT_UN_SQRT -> {
-            let lane_bytes: u8 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u8 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u8,
                 false -> 8u8
             };
@@ -1337,7 +1346,7 @@ public machine emit_packed_float_unary(
             |tape|::byte(table, out, 130u8);
             let done_sqrt: u64 = |tape|::forward(table, out);
             emit_load_le_lane(table, out, 128u8, 6u8, lane_bytes, false);
-            let ok: bool8 = |flt|::emit_ieee_float_square_root(table, out, 6u8, 6u8, format);
+            let ok: bool8 = |float|::emit_ieee_float_square_root(table, out, 6u8, 6u8, format);
             emit_store_le_lane(table, out, 129u8, 6u8, lane_bytes);
             |tape|::immediate(table, out, 3u8, lane_bytes as u64);
             |tape|::pair(table, out, |tape|::ADD, 128u8, 3u8);
@@ -1351,11 +1360,11 @@ public machine emit_packed_float_unary(
         },
         _ -> {
             // Horizontal reductions: HSUM, HMIN, HMAX over `lane_count` lanes.
-            let lane_bytes: u8 = match format == |flt|::ALPHA_FLOAT_F32 {
+            let lane_bytes: u8 = match format == |float|::ALPHA_FLOAT_F32 {
                 true -> 4u8,
                 false -> 8u8
             };
-            let bin_op: u8 = match op_kind == ALPHA_PACKED_FLOAT_UN_HSUM {
+            let bin_operation: u8 = match op_kind == ALPHA_PACKED_FLOAT_UN_HSUM {
                 true -> ALPHA_PACKED_FLOAT_BIN_ADD,
                 false ->
                     match op_kind == ALPHA_PACKED_FLOAT_UN_HMIN {
@@ -1373,7 +1382,7 @@ public machine emit_packed_float_unary(
             |tape|::byte(table, out, 129u8);
             let done_red: u64 = |tape|::forward(table, out);
             emit_load_le_lane(table, out, 128u8, 7u8, lane_bytes, false);
-            let ok: bool8 = emit_packed_float_binary_lane(table, out, bin_op, format);
+            let ok: bool8 = emit_packed_float_binary_lane(table, out, bin_operation, format);
             |tape|::immediate(table, out, 3u8, lane_bytes as u64);
             |tape|::pair(table, out, |tape|::ADD, 128u8, 3u8);
             |tape|::immediate(table, out, 4u8, 1u64);

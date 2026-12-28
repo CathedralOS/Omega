@@ -6,11 +6,11 @@
 // - `ranges/` — live-range fragments and scalar ranges (`fragments`, `scalar_ranges`)
 // - `interference/` — physical and virtual register interference graphs (`interference`, `virtual_interferences`)
 
-use constraints_and_affinities.omg as ca;
-use ranges/fragments.omg as fr;
+use constraints_and_affinities.omg;
+use ranges/fragments.omg;
 use interference/interference.omg as intf;
-use ranges/scalar_ranges.omg as sr;
-use interference/virtual_interferences.omg as vi;
+use ranges/scalar_ranges.omg;
+use interference/virtual_interferences.omg;
 
 // 1. constraints_and_affinities.omg
 public machine lr_build_consecutive_tuple(
@@ -19,46 +19,48 @@ public machine lr_build_consecutive_tuple(
     second_value: u32,
     r2: u32,
     r3: u32
-) -> |ca|::ConsecutiveTuple {
-    |ca|::build_consecutive_tuple(count, first_value, second_value, r2, r3)
+) -> |constraints_and_affinities|::ConsecutiveTuple {
+    |constraints_and_affinities|::build_consecutive_tuple(count, first_value, second_value, r2, r3)
 }
 
 public machine lr_unit_in_mask_or_slice(
     unit_id: u16,
     units: @[u16],
     unit_count: u64,
-    mask: |ca|::UnitLowMask128
+    mask: |constraints_and_affinities|::UnitLowMask128
 ) -> bool8
-    requires unit_count <= units.length {
-    |ca|::unit_in_mask_or_slice(unit_id, units, unit_count, mask)
+    requires unit_count <= units.length
+{
+    |constraints_and_affinities|::unit_in_mask_or_slice(unit_id, units, unit_count, mask)
 }
 
 // 2. fragments.omg
 public machine lr_before_point(
     position: u32
-) -> |fr|::PointResult {
-    |fr|::before_point(position)
+) -> |fragments|::PointResult {
+    |fragments|::before_point(position)
 }
 
 public machine lr_build_register_fragment_csr(
     register_count: u64,
-    pairs: @[|fr|::RegisterFragmentPair],
+    pairs: @[|fragments|::RegisterFragmentPair],
     pair_count: u64,
     offsets_out: @mutable [u32],
     write_scratch: @mutable [u32],
-    items_out: @mutable [|fr|::LiveRangeFragment]
-) -> |fr|::RegisterFragmentCsrOutcome
+    items_out: @mutable [|fragments|::LiveRangeFragment]
+) -> |fragments|::RegisterFragmentCsrOutcome
     requires pair_count <= pairs.length
     requires register_count < offsets_out.length && write_scratch.length >= register_count
-    ensures result.total_fragments <= items_out.length {
-    |fr|::build_register_fragment_csr(register_count, pairs, pair_count, offsets_out, write_scratch, items_out)
+    ensures result.total_fragments <= items_out.length
+{
+    |fragments|::build_register_fragment_csr(register_count, pairs, pair_count, offsets_out, write_scratch, items_out)
 }
 
 // 3. interference.omg
 public machine lr_compute_interference(
     rows: @[|intf|::VregRangeHeader],
     row_len: u64,
-    frags: @[|fr|::LiveRangeFragment],
+    frags: @[|fragments|::LiveRangeFragment],
     out: @mutable [|intf|::InterferencePair]
 ) -> u64 {
     |intf|::compute_interference(rows, row_len, frags, out)
@@ -69,33 +71,33 @@ public machine lr_vi_contains_sorted(
     lower_ids: @[u32],
     run_ends: @[u64],
     higher_ids: @[u32],
-    header: |vi|::VirtualInterferencesHeader,
+    header: |virtual_interferences|::VirtualInterferencesHeader,
     pair: |intf|::InterferencePair
 ) -> bool8 {
-    |vi|::vi_contains_sorted(lower_ids, run_ends, higher_ids, header, pair)
+    |virtual_interferences|::vi_contains_sorted(lower_ids, run_ends, higher_ids, header, pair)
 }
 
 // 5. scalar_ranges.omg
 public machine lr_compute_scalar_ranges(
-    blocks: @[|sr|::ScalarBlockSpan],
+    blocks: @[|scalar_ranges|::ScalarBlockSpan],
     block_count: u64,
     block_params: @[u64],
-    insts: @[|sr|::ScalarInstSpan],
+    insts: @[|scalar_ranges|::ScalarInstSpan],
     inst_reads: @[u64],
     succs: @[u64],
     pred_head: @mutable [u32],
-    pred_nodes: @mutable [|sr|::PredEdgeNode],
+    pred_nodes: @mutable [|scalar_ranges|::PredEdgeNode],
     call_offsets: @mutable [u32],
     call_points: @mutable [u32],
-    definitions: @mutable [|sr|::ScalarEvent],
-    reads: @mutable [|sr|::ScalarEvent],
+    definitions: @mutable [|scalar_ranges|::ScalarEvent],
+    reads: @mutable [|scalar_ranges|::ScalarEvent],
     ends: @mutable [u32],
     touched: @mutable [u32],
-    out_domains: @mutable [|fr|::BlockPointDomain],
-    out_vregs: @mutable [|sr|::ScalarVregSummary],
-    out_frags: @mutable [|fr|::LiveRangeFragment]
-) -> |sr|::ScalarRangesOutcome {
-    |sr|::compute_scalar_ranges(
+    out_domains: @mutable [|fragments|::BlockPointDomain],
+    out_vregs: @mutable [|scalar_ranges|::ScalarVregSummary],
+    out_frags: @mutable [|fragments|::LiveRangeFragment]
+) -> |scalar_ranges|::ScalarRangesOutcome {
+    |scalar_ranges|::compute_scalar_ranges(
         blocks,
         block_count,
         block_params,

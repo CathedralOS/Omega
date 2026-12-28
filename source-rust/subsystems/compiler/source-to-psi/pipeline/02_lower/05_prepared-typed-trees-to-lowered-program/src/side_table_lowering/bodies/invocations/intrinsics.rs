@@ -631,11 +631,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if def.name.source_span().source_id == reflect_source_id
                     && def.name.as_str(self.context.syntax) == data_name
                 {
-                    let sym = self
+                    let symbol = self
                         .context
                         .resolved
                         .item_symbol(self.context.dense_index, item_handle)?;
-                    Some((sym.raw(), def.clone()))
+                    Some((symbol.raw(), def.clone()))
                 } else {
                     None
                 }
@@ -706,8 +706,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             let owner_name = def.name.as_str(syntax).to_owned();
             for &sig_handle in syntax.items.state_signatures(def.machines) {
-                let sig = syntax.items.state_signature(sig_handle);
-                if sig.name.as_str(syntax) == req_name {
+                let signature = syntax.items.state_signature(sig_handle);
+                if signature.name.as_str(syntax) == req_name {
                     found.push((owner_name.clone(), sig_handle));
                 }
             }
@@ -735,17 +735,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn lower_reflect_callable_query(
         &mut self,
         reflect_source_id: source_text::SourceId,
-        expr_handle: ExpressionHandle,
+        expression_handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let arg_handles = self
+        let argument_handles = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments);
-        let &[operand] = arg_handles else {
+        let &[operand] = argument_handles else {
             return Err(crate::reject(
                 self.machine_id,
                 source,
@@ -782,19 +782,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .map_or(Handle::default(), |nested| nested.member);
             }
         }
-        let caller_source_id = syntax.expressions.source_span(expr_handle).source_id;
-        let str_ty = self
+        let caller_source_id = syntax.expressions.source_span(expression_handle).source_id;
+        let string_type = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?
             .ok_or_else(|| {
                 Unserved::Type("reflection byte slice type unavailable").at_machine(self.machine_id)
             })?;
-        let callable_info_ty =
+        let callable_info_type =
             self.reflection_data_type_in_source(reflect_source_id, "CallableInfo", result_type)?;
-        let byte_lit = |text: String| {
+        let byte_literal = |text: String| {
             Expression::new(
                 ExpressionKind::ByteLiteral(std::sync::Arc::from(text.into_bytes())),
-                Some(str_ty),
+                Some(string_type),
                 source,
             )
         };
@@ -819,13 +819,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         mutable_omission: None,
                         case: 1,
                         fields: std::sync::Arc::from([
-                            (0, byte_lit(decl_id)),
-                            (1, byte_lit(callable_id)),
-                            (2, byte_lit(String::new())),
+                            (0, byte_literal(decl_id)),
+                            (1, byte_literal(callable_id)),
+                            (2, byte_literal(String::new())),
                         ]),
                         erased: std::sync::Arc::from([]),
                     },
-                    Some(callable_info_ty),
+                    Some(callable_info_type),
                     source,
                 ));
             }
@@ -846,13 +846,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         mutable_omission: None,
                         case: 0,
                         fields: std::sync::Arc::from([
-                            (0, byte_lit(joined.clone())),
-                            (1, byte_lit(joined)),
-                            (2, byte_lit(String::new())),
+                            (0, byte_literal(joined.clone())),
+                            (1, byte_literal(joined)),
+                            (2, byte_literal(String::new())),
                         ]),
                         erased: std::sync::Arc::from([]),
                     },
-                    Some(callable_info_ty),
+                    Some(callable_info_type),
                     source,
                 ));
             }
@@ -867,7 +867,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn lower_reflect_parameter_query(
         &mut self,
         reflect_source_id: source_text::SourceId,
-        expr_handle: ExpressionHandle,
+        expression_handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
@@ -879,12 +879,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 "a parameter query selects a boundary requirement's declared formal",
             )
         };
-        let arg_handles = self
+        let argument_handles = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments);
-        let &[operand] = arg_handles else {
+        let &[operand] = argument_handles else {
             return Err(reject_kind());
         };
         let syntax = self.context.syntax;
@@ -919,7 +919,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let trait_name = &segments[segments.len() - 3];
         let req_name = &segments[segments.len() - 2];
         let param_name = &segments[segments.len() - 1];
-        let caller_source_id = syntax.expressions.source_span(expr_handle).source_id;
+        let caller_source_id = syntax.expressions.source_span(expression_handle).source_id;
         let Some(matches) =
             self.collect_trait_requirements(caller_source_id, trait_name, req_name, true)
         else {
@@ -928,11 +928,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if matches.len() != 1 {
             return Err(reject_kind());
         }
-        let (owner_name, sig_handle) = &matches[0];
-        let sig = syntax.items.state_signature(*sig_handle);
-        let params = syntax.items.state_parameters(sig.parameters);
+        let (owner_name, signature_handle) = &matches[0];
+        let signature = syntax.items.state_signature(*signature_handle);
+        let parameters = syntax.items.state_parameters(signature.parameters);
         let Some((decl_pos, &param_handle)) =
-            params.iter().enumerate().find(|(_, param_handle)| {
+            parameters.iter().enumerate().find(|(_, param_handle)| {
                 syntax
                     .items
                     .state_parameter(**param_handle)
@@ -943,13 +943,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Err(reject_kind());
         };
-        let param = syntax.items.state_parameter(param_handle);
+        let parameter = syntax.items.state_parameter(param_handle);
         let qualified_type = self
             .context
-            .format_schema_type_reference(param.type_reference);
-        let param_info_ty =
+            .format_schema_type_reference(parameter.type_reference);
+        let parameter_info_type =
             self.reflection_data_type_in_source(reflect_source_id, "ParameterInfo", result_type)?;
-        let str_ty = self
+        let string_type = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?
             .ok_or_else(|| {
@@ -958,10 +958,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let u64_ty = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         ));
-        let byte_lit = |text: String| {
+        let byte_literal = |text: String| {
             Expression::new(
                 ExpressionKind::ByteLiteral(std::sync::Arc::from(text.into_bytes())),
-                Some(str_ty),
+                Some(string_type),
                 source,
             )
         };
@@ -973,10 +973,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 mutable_omission: None,
                 package_witnesses: std::sync::Arc::from([]),
                 fields: std::sync::Arc::from([
-                    (0, byte_lit(req_id)),
-                    (1, byte_lit(req_app)),
-                    (2, byte_lit(param_id)),
-                    (3, byte_lit(qualified_type)),
+                    (0, byte_literal(req_id)),
+                    (1, byte_literal(req_app)),
+                    (2, byte_literal(param_id)),
+                    (3, byte_literal(qualified_type)),
                     (
                         4,
                         Expression::new(
@@ -985,22 +985,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         ),
                     ),
-                    (5, byte_lit(String::new())),
+                    (5, byte_literal(String::new())),
                 ]),
                 erased: std::sync::Arc::from([]),
             },
-            Some(param_info_ty),
+            Some(parameter_info_type),
             source,
         ))
     }
 
     pub(super) fn try_lower_reflection_field_visit(
         &mut self,
-        expr_handle: ExpressionHandle,
+        expression_handle: ExpressionHandle,
         out: &mut Vec<Statement>,
     ) -> Checked<bool> {
-        let ExpressionNode::Call(ref call) =
-            *self.context.syntax.expressions.expression(expr_handle)
+        let ExpressionNode::Call(ref call) = *self
+            .context
+            .syntax
+            .expressions
+            .expression(expression_handle)
         else {
             return Ok(false);
         };
@@ -1013,12 +1016,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
         let Some(primitive) = self
             .context
-            .effective_expression_symbol(self.active_spec, expr_handle)
+            .effective_expression_symbol(self.active_spec, expression_handle)
             .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()))
         else {
             return Ok(false);
         };
-        let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
             } else if let Some(app) = application.as_deref() {
@@ -1040,24 +1043,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     language_core::ReferenceAccess::Shared
                 };
-                self.lower_active_visit(expr_handle, call, static_args, access, out)?;
+                self.lower_active_visit(expression_handle, call, static_arguments, access, out)?;
                 return Ok(true);
             }
             _ => None,
         }) else {
             return Ok(false);
         };
-        if static_args.len() < 2 {
+        if static_arguments.len() < 2 {
             return Err(Unserved::Call(
                 "reflection field visitation requires <Subject, Visitor> static arguments",
             )
             .at_machine(self.machine_id));
         }
-        let subject_arg = &static_args[0];
+        let subject_argument = &static_arguments[0];
         let subject = self
             .context
             .resolved
-            .static_argument_symbol(self.context.dense_index, subject_arg)
+            .static_argument_symbol(self.context.dense_index, subject_argument)
             .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
             .map(|item| self.context.syntax.items.item(item));
         let Some(syntax_trees::item::Item::Data(subject_def)) = subject else {
@@ -1078,8 +1081,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             );
         }
 
-        let field_info_ty = self.reflection_info_type(Intrinsic::FieldInfo, expr_handle)?;
-        let str_ty = self
+        let field_info_type = self.reflection_info_type(Intrinsic::FieldInfo, expression_handle)?;
+        let string_type = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?
             .ok_or_else(|| {
@@ -1088,44 +1091,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let visitor_symbol_id = self
             .context
             .dense_index
-            .expression_slot(expr_handle)
+            .expression_slot(expression_handle)
             .and_then(|slot| self.context.typed.visitors(slot))
             .ok_or_else(|| {
                 Unserved::Call("unresolved reflection visitor").at_machine(self.machine_id)
             })?
             .field_symbol;
         // Lower runtime arguments once.
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments)
             .to_vec();
-        let source = self.origin_for_expression(expr_handle);
-        let (value_place_opt, context_expr) = match runtime_value_access {
+        let source = self.origin_for_expression(expression_handle);
+        let (value_place_opt, context_expression) = match runtime_value_access {
             None => {
-                if arg_handles.len() != 1 {
+                if argument_handles.len() != 1 {
                     return Err(Unserved::Call(
                         "inspect_record_fields requires exactly 1 runtime argument",
                     )
                     .at_machine(self.machine_id));
                 }
-                (None, self.lower_expression(arg_handles[0])?)
+                (None, self.lower_expression(argument_handles[0])?)
             }
             Some(_) => {
-                if arg_handles.len() != 2 {
+                if argument_handles.len() != 2 {
                     return Err(Unserved::Call(
                         "visit_runtime_fields requires exactly 2 runtime arguments",
                     )
                     .at_machine(self.machine_id));
                 }
-                let raw_val = self.lower_expression(arg_handles[0])?;
+                let raw_val = self.lower_expression(argument_handles[0])?;
                 let val_place = match raw_val.kind {
                     ExpressionKind::Borrow { place, .. } => std::sync::Arc::unwrap_or_clone(place),
                     _ => raw_val,
                 };
-                let ctx_expr = self.lower_expression(arg_handles[1])?;
-                (Some(val_place), ctx_expr)
+                let context_expression = self.lower_expression(argument_handles[1])?;
+                (Some(val_place), context_expression)
             }
         };
 
@@ -1137,7 +1140,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 continue;
             };
             let is_erased = field.relevance == language_core::BindingRelevance::Erased;
-            let field_ty = self
+            let field_type = self
                 .context
                 .type_reference_type(field.type_reference)
                 .ok_or_else(|| {
@@ -1157,37 +1160,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 field.name.as_str(self.context.syntax).to_owned(),
                 field.identity,
                 is_erased,
-                field_ty,
+                field_type,
                 self.context
                     .format_schema_type_reference(field.type_reference),
             ));
         }
 
         let reusable_context = if matches!(
-            context_expr.kind,
+            context_expression.kind,
             ExpressionKind::Borrow { .. } | ExpressionKind::Slot(_)
         ) {
-            context_expr
-        } else if let Some(ctx_ty) = context_expr.result {
+            context_expression
+        } else if let Some(ctx_ty) = context_expression.result {
             let ctx_slot = self
                 .scope
                 .push_local(ctx_ty, None, "__reflect_context".to_owned());
             out.push(Statement::Bind {
                 slot: ctx_slot,
-                value: context_expr,
+                value: context_expression,
             });
             Expression::new(ExpressionKind::Slot(ctx_slot), Some(ctx_ty), source)
         } else {
-            context_expr
+            context_expression
         };
 
-        for (decl_pos, rt_index, field_name, stable_number, is_erased, field_ty, qualified_type) in
-            field_entries
+        for (
+            decl_pos,
+            rt_index,
+            field_name,
+            stable_number,
+            is_erased,
+            field_type,
+            qualified_type,
+        ) in field_entries
         {
             let visitor_machine_id = self
                 .context
                 .prepared
-                .find_specialization(visitor_symbol_id, &[field_ty.raw()])
+                .find_specialization(visitor_symbol_id, &[field_type.raw()])
                 .and_then(|spec_id| self.context.machine_for_spec(spec_id))
                 .or_else(|| {
                     self.context
@@ -1202,64 +1212,65 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })?;
 
             let member_identity = format!("{subject_name}.{field_name}");
-            let field_info_expr = active_visitation::Description {
+            let field_info_expression = active_visitation::Description {
                 owner: &subject_name,
                 name: &field_name,
                 identity: &member_identity,
                 position: decl_pos,
                 number: stable_number,
-                bytes: str_ty,
+                bytes: string_type,
                 source,
             }
-            .record(field_info_ty, Some(("", &qualified_type, is_erased)));
+            .record(field_info_type, Some(("", &qualified_type, is_erased)));
             let info_slot = self.scope.push_local(
-                field_info_ty,
+                field_info_type,
                 None,
                 format!("__reflect_field_info_{decl_pos}"),
             );
             out.push(Statement::Bind {
                 slot: info_slot,
-                value: field_info_expr,
+                value: field_info_expression,
             });
             let info_borrow = Expression::new(
                 ExpressionKind::Borrow {
                     access: language_core::ReferenceAccess::Shared,
                     place: std::sync::Arc::new(Expression::new(
                         ExpressionKind::Slot(info_slot),
-                        Some(field_info_ty),
+                        Some(field_info_type),
                         source,
                     )),
                     home: None,
                     window: None,
                 },
-                Some(field_info_ty),
+                Some(field_info_type),
                 source,
             );
 
-            let mut call_args = Vec::with_capacity(3);
-            let ctx_arg = if matches!(reusable_context.kind, ExpressionKind::Borrow { .. }) {
+            let mut call_arguments = Vec::with_capacity(3);
+            let context_argument = if matches!(reusable_context.kind, ExpressionKind::Borrow { .. })
+            {
                 reusable_context.clone()
             } else if let Some(ValueType::Record(record, qualification, regions)) =
                 reusable_context.result
                 && let Some(StorageShape::Reference { referent, .. }) =
                     self.context.records.get(record).map(|row| &row.shape)
             {
-                let referent_ty =
+                let referent_type =
                     element_value_type_for_record(self.context, *referent, qualification)
                         .unwrap_or(ValueType::Record(*referent, qualification, regions));
-                let referent_expr = Expression::new(
+                let referent_expression = Expression::new(
                     ExpressionKind::Referent(std::sync::Arc::new(reusable_context.clone())),
-                    Some(referent_ty),
+                    Some(referent_type),
                     source,
                 );
                 Expression::new(
                     ExpressionKind::Borrow {
                         access: language_core::ReferenceAccess::Mutable,
-                        place: std::sync::Arc::new(referent_expr),
+                        place: std::sync::Arc::new(referent_expression),
                         home: None,
                         window: None,
                     },
-                    Some(referent_ty),
+                    Some(referent_type),
                     source,
                 )
             } else {
@@ -1274,41 +1285,41 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 )
             };
-            call_args.push(ctx_arg);
-            call_args.push(info_borrow);
+            call_arguments.push(context_argument);
+            call_arguments.push(info_borrow);
 
             if let (Some(val_place), Some(field_access)) =
                 (value_place_opt.as_ref(), runtime_value_access)
             {
-                let lowered_field_ty = self
+                let lowered_field_type = self
                     .context
-                    .lower_type(self.machine_id, field_ty, self.spec_type_args)?
+                    .lower_type(self.machine_id, field_type, self.spec_type_args)?
                     .ok_or_else(|| {
                         Unserved::Type("reflection visited field has unit type")
                             .at_machine(self.machine_id)
                     })?;
-                let field_proj = Expression::new(
+                let field_projection = Expression::new(
                     ExpressionKind::Field {
                         base: std::sync::Arc::new(val_place.clone()),
                         field: rt_index,
                     },
-                    Some(lowered_field_ty),
+                    Some(lowered_field_type),
                     source,
                 );
-                let home = match lowered_field_ty {
+                let home = match lowered_field_type {
                     ValueType::Scalar(scalar, qualification) => {
                         Some(self.context.scalar_home_identity(scalar, qualification))
                     }
                     _ => None,
                 };
-                call_args.push(Expression::new(
+                call_arguments.push(Expression::new(
                     ExpressionKind::Borrow {
                         access: field_access,
-                        place: std::sync::Arc::new(field_proj),
+                        place: std::sync::Arc::new(field_projection),
                         home,
                         window: None,
                     },
-                    Some(lowered_field_ty),
+                    Some(lowered_field_type),
                     source,
                 ));
             }
@@ -1322,7 +1333,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         static_reach_arguments: std::sync::Arc::from([]),
                         forwarded_binders: std::sync::Arc::from([]),
                         proof_arguments: std::sync::Arc::from([]),
-                        arguments: std::sync::Arc::from(call_args),
+                        arguments: std::sync::Arc::from(call_arguments),
                         designated: None,
                     },
                     None,
@@ -1368,7 +1379,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         ) {
             return Ok(None);
         }
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
@@ -1376,13 +1387,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .to_vec();
         match intrinsic {
             symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationTryClaim => {
-                let [committed_arg] = arg_handles.as_slice() else {
+                let [committed_arg] = argument_handles.as_slice() else {
                     return Err(Unserved::Call(
                         "Activation::try_claim requires one committed-length argument",
                     )
                     .at_machine(self.machine_id));
                 };
-                let static_args = if !call.machine_arguments.is_empty() {
+                let static_arguments = if !call.machine_arguments.is_empty() {
                     &call.machine_arguments[..]
                 } else if call.callee.is_valid()
                     && let ExpressionNode::Name {
@@ -1394,7 +1405,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     &[]
                 };
-                let [bound_arg] = static_args else {
+                let [bound_arg] = static_arguments else {
                     return Err(Unserved::Call(
                         "Activation::try_claim requires one closed const Bound argument",
                     )
@@ -1420,7 +1431,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     false,
                 )?;
                 let backing = self.context.intern_bounded_owned_bytes_record(bound);
-                let attempt_ty = result_type.or(expected).ok_or_else(|| {
+                let attempt_type = result_type.or(expected).ok_or_else(|| {
                     Unserved::Call(
                         "Activation::try_claim missing ActivationClaimAttempt result type",
                     )
@@ -1432,12 +1443,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         committed: std::sync::Arc::new(committed),
                         backing,
                     },
-                    Some(attempt_ty),
+                    Some(attempt_type),
                     source,
                 )))
             }
             symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimRelease => {
-                let [claim_arg] = arg_handles.as_slice() else {
+                let [claim_arg] = argument_handles.as_slice() else {
                     return Err(Unserved::Call(
                         "ActivationClaim::release requires one claim argument",
                     )
@@ -1453,13 +1464,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )))
             }
             symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimBytes => {
-                let [claim_arg] = arg_handles.as_slice() else {
+                let [claim_arg] = argument_handles.as_slice() else {
                     return Err(Unserved::Call(
                         "ActivationClaim::bytes requires one borrowed claim argument",
                     )
                     .at_machine(self.machine_id));
                 };
-                let place_expr = match self
+                let place_expression = match self
                     .context
                     .syntax
                     .expressions
@@ -1482,17 +1493,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     crate::body::Qualification::NONE,
                     terminal_psi::StructuralAccess::MutableBorrow,
                 );
-                let view_ty = result_type
+                let view_type = result_type
                     .or(expected)
                     .unwrap_or_else(|| ValueType::record(view_record));
                 Ok(Some(Expression::new(
                     ExpressionKind::CollectionView {
-                        base: std::sync::Arc::new(place_expr),
+                        base: std::sync::Arc::new(place_expression),
                         access: language_core::ReferenceAccess::Mutable,
                         element: u8_ty,
                         contract: None,
                     },
-                    Some(view_ty),
+                    Some(view_type),
                     source,
                 )))
             }
@@ -1500,13 +1511,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn is_native_borrow_call_expr(&self, expr_handle: ExpressionHandle) -> bool {
-        let Some(call) = self.context.syntax.expressions.call_if_present(expr_handle) else {
+    pub(super) fn is_native_borrow_call_expr(&self, expression_handle: ExpressionHandle) -> bool {
+        let Some(call) = self
+            .context
+            .syntax
+            .expressions
+            .call_if_present(expression_handle)
+        else {
             return false;
         };
         let target_symbol = self
             .context
-            .effective_expression_symbol(self.active_spec, expr_handle)
+            .effective_expression_symbol(self.active_spec, expression_handle)
             .or_else(|| {
                 call.callee
                     .is_valid()
@@ -1585,7 +1601,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .into_iter()
             .map(|id| semantic_vocabulary::ServiceReachId(id.get() as u32))
             .collect();
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
@@ -1593,7 +1609,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .to_vec();
         let (operand, element_count) = match operation {
             NativeBorrow::SharedSliceAt | NativeBorrow::MutableSliceAt => {
-                let [addr_arg, count_arg] = arg_handles.as_slice() else {
+                let [addr_arg, count_arg] = argument_handles.as_slice() else {
                     return Err(Unserved::Call(
                         "native slice borrow requires address and element count",
                     )
@@ -1617,7 +1633,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 (operand, Some(std::sync::Arc::new(count)))
             }
             NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
-                let [addr_arg] = arg_handles.as_slice() else {
+                let [addr_arg] = argument_handles.as_slice() else {
                     return Err(
                         Unserved::Call("native borrow requires one address argument")
                             .at_machine(self.machine_id),
@@ -1627,7 +1643,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 (operand, None)
             }
             NativeBorrow::Upgrade => {
-                let [ref_arg] = arg_handles.as_slice() else {
+                let [ref_arg] = argument_handles.as_slice() else {
                     return Err(Unserved::Call(
                         "upgrade_mutability requires one shared reference argument",
                     )
@@ -1663,14 +1679,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let ref_rec =
                         self.context
                             .intern_reference_record(self.machine_id, op_ty, ref_access)?;
-                    let ref_ty = ValueType::Record(ref_rec, op_qual, crate::body::Regions::NONE);
+                    let reference_type =
+                        ValueType::Record(ref_rec, op_qual, crate::body::Regions::NONE);
                     if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
-                        operand.result = Some(ref_ty);
+                        operand.result = Some(reference_type);
                     } else {
                         operand = Expression {
                             call_context: None,
                             source: operand.source,
-                            result: Some(ref_ty),
+                            result: Some(reference_type),
                             kind: ExpressionKind::Borrow {
                                 access: language_core::ReferenceAccess::Shared,
                                 place: std::sync::Arc::new(operand),
@@ -2002,7 +2019,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
@@ -2016,7 +2033,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .effective_expression_symbol(self.active_spec, expression)
             .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()));
         if intrinsic == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::AtomicFence)
-            && let [argument] = arg_handles.as_slice()
+            && let [argument] = argument_handles.as_slice()
         {
             let value = self.lower_expression(*argument)?;
             let ordering = self.parse_fence_ordering(&value).ok_or_else(|| {
@@ -2073,13 +2090,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(None);
         };
-        let resident_ty = ValueType::Scalar(cell.scalar_type(), resident_qual);
+        let resident_type = ValueType::Scalar(cell.scalar_type(), resident_qual);
 
         let lower_resident = |lowerer: &mut Self, handle| -> Checked<Expression> {
             let mut value = lowerer.lower_expression(handle)?;
-            if value.result != Some(resident_ty) && resident_qual.domains.is_empty() {
-                lowerer.coerce_literal_expression(handle, &mut value, resident_ty);
-            } else if value.result != Some(resident_ty)
+            if value.result != Some(resident_type) && resident_qual.domains.is_empty() {
+                lowerer.coerce_literal_expression(handle, &mut value, resident_type);
+            } else if value.result != Some(resident_type)
                 && let ExpressionNode::Cast(cast_handle) =
                     lowerer.context.syntax.expressions.expression(handle)
                 && let cast = lowerer.context.syntax.expressions.cast(*cast_handle)
@@ -2098,7 +2115,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 );
                 if operand.result == Some(plain) {
                     *clauses = std::sync::Arc::from(predicate);
-                    value.result = Some(resident_ty);
+                    value.result = Some(resident_type);
                 }
             }
             if let Some(ValueType::Scalar(actual, _)) = value.result
@@ -2115,7 +2132,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ),
                 ));
             }
-            if value.result != Some(resident_ty) {
+            if value.result != Some(resident_type) {
                 return Err(crate::reject(
                     lowerer.machine_id,
                     value.source,
@@ -2126,27 +2143,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let (event, operands, custody, expr_result) = match member {
             AtomicCellMember::Load => {
-                if arg_handles.len() != 1 {
+                if argument_handles.len() != 1 {
                     return Ok(None);
                 }
-                let Some(ordering) = self.parse_memory_ordering(arg_handles[0]) else {
+                let Some(ordering) = self.parse_memory_ordering(argument_handles[0]) else {
                     return Ok(None);
                 };
                 (
                     terminal_psi::AtomicAccessEvent::Load { ordering },
                     Vec::new(),
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    Some(resident_ty),
+                    Some(resident_type),
                 )
             }
             AtomicCellMember::Store => {
-                if arg_handles.len() != 2 {
+                if argument_handles.len() != 2 {
                     return Ok(None);
                 }
-                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                let Some(ordering) = self.parse_memory_ordering(argument_handles[1]) else {
                     return Ok(None);
                 };
-                let stored_value = lower_resident(self, arg_handles[0])?;
+                let stored_value = lower_resident(self, argument_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Store { value: 0, ordering },
                     vec![stored_value],
@@ -2155,18 +2172,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )
             }
             AtomicCellMember::Swap => {
-                if arg_handles.len() != 2 {
+                if argument_handles.len() != 2 {
                     return Ok(None);
                 }
-                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                let Some(ordering) = self.parse_memory_ordering(argument_handles[1]) else {
                     return Ok(None);
                 };
-                let swapped_value = lower_resident(self, arg_handles[0])?;
+                let swapped_value = lower_resident(self, argument_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering },
                     vec![swapped_value],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    Some(resident_ty),
+                    Some(resident_type),
                 )
             }
             AtomicCellMember::FetchAdd
@@ -2174,17 +2191,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | AtomicCellMember::FetchAnd
             | AtomicCellMember::FetchOr
             | AtomicCellMember::FetchXor => {
-                if arg_handles.len() != 2 {
+                if argument_handles.len() != 2 {
                     return Ok(None);
                 }
-                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                let Some(ordering) = self.parse_memory_ordering(argument_handles[1]) else {
                     return Ok(None);
                 };
-                let mut operand_value = self.lower_expression(arg_handles[0])?;
+                let mut operand_value = self.lower_expression(argument_handles[0])?;
                 let operand_type = ValueType::plain(cell.scalar_type());
                 if operand_value.result != Some(operand_type) {
                     self.coerce_literal_expression(
-                        arg_handles[0],
+                        argument_handles[0],
                         &mut operand_value,
                         operand_type,
                     );
@@ -2211,21 +2228,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                     vec![operand_value],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    Some(resident_ty),
+                    Some(resident_type),
                 )
             }
             AtomicCellMember::Exchange(outcome) => {
-                if arg_handles.len() != 4 {
+                if argument_handles.len() != 4 {
                     return Ok(None);
                 }
-                let Some(success) = self.parse_memory_ordering(arg_handles[2]) else {
+                let Some(success) = self.parse_memory_ordering(argument_handles[2]) else {
                     return Ok(None);
                 };
-                let Some(failure) = self.parse_memory_ordering(arg_handles[3]) else {
+                let Some(failure) = self.parse_memory_ordering(argument_handles[3]) else {
                     return Ok(None);
                 };
-                let expected = lower_resident(self, arg_handles[0])?;
-                let replacement = lower_resident(self, arg_handles[1])?;
+                let expected = lower_resident(self, argument_handles[0])?;
+                let replacement = lower_resident(self, argument_handles[1])?;
                 let custody = AtomicExpressionResultCustody::Exchange(outcome);
                 let event = match outcome.attempt() {
                     AtomicCompareExchangeAttemptAxis::Decisive => {
@@ -2310,9 +2327,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn parse_memory_ordering(
         &self,
-        expr_handle: ExpressionHandle,
+        expression_handle: ExpressionHandle,
     ) -> Option<language_core::atomic::MemoryOrdering> {
-        let leaf = match self.context.syntax.expressions.expression(expr_handle) {
+        let leaf = match self
+            .context
+            .syntax
+            .expressions
+            .expression(expression_handle)
+        {
             ExpressionNode::Name { members, .. } => self
                 .context
                 .syntax
@@ -2388,7 +2410,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(None);
         };
-        let first_static_arg = call.machine_arguments.first().or_else(|| {
+        let first_static_argument = call.machine_arguments.first().or_else(|| {
             if call.callee.is_valid()
                 && let ExpressionNode::Name {
                     application: Some(app),
@@ -2418,13 +2440,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 None
             }
         });
-        let (type_arg_ref, lowered_ty) = if let Some(fixed_ty) = direct_fixed_width {
+        let (type_arg_ref, lowered_type) = if let Some(fixed_ty) = direct_fixed_width {
             (
                 syntax_trees::types::TypeReferenceHandle::default(),
                 fixed_ty,
             )
         } else {
-            let (type_arg_ref, concrete_type_id) = if let Some(first_arg) = first_static_arg
+            let (type_arg_ref, concrete_type_id) = if let Some(first_arg) = first_static_argument
                 && first_arg.type_reference.is_valid()
                 && let Some(raw_type_id) =
                     self.context.type_reference_type(first_arg.type_reference)
@@ -2439,7 +2461,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 return Ok(None);
             };
-            let Some(lowered_ty) = self.context.lower_type_for_reference(
+            let Some(lowered_type) = self.context.lower_type_for_reference(
                 self.machine_id,
                 type_arg_ref,
                 concrete_type_id,
@@ -2448,11 +2470,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             else {
                 return Ok(None);
             };
-            (type_arg_ref, lowered_ty)
+            (type_arg_ref, lowered_type)
         };
         let field_name = member.member.as_str(self.context.syntax);
         if query_kind == IntrinsicDeclaration::IntegerBounds {
-            let ValueType::Scalar(ScalarType::Integer(int_ty), qual) = lowered_ty else {
+            let ValueType::Scalar(ScalarType::Integer(int_ty), qual) = lowered_type else {
                 return Ok(None);
             };
             if !qual.is_none() {
@@ -2482,7 +2504,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             return Ok(Some(Expression::new(
                 kind,
-                Some(result_type.unwrap_or(lowered_ty)),
+                Some(result_type.unwrap_or(lowered_type)),
                 source,
             )));
         }
@@ -2490,7 +2512,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let u64_ty = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         ));
-        let bool_ty = ValueType::plain(ScalarType::Boolean);
+        let boolean_type = ValueType::plain(ScalarType::Boolean);
         let mut is_ref_qualified = false;
         let mut cursor = type_arg_ref;
         for _ in 0..16 {
@@ -2523,7 +2545,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 _ => break,
             }
         }
-        let (is_int, is_signed, is_fixed, is_qual, width_bits) = match lowered_ty {
+        let (is_int, is_signed, is_fixed, is_qual, width_bits) = match lowered_type {
             ValueType::Scalar(ScalarType::Integer(int_ty), qual) if !int_ty.is_address() => (
                 true,
                 int_ty.sign() == IntegerSign::Signed,
@@ -2533,25 +2555,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ),
             _ => (false, false, false, is_ref_qualified, 0u64),
         };
-        let expr = match field_name {
+        let expression = match field_name {
             "integer" => Some(Expression::new(
                 ExpressionKind::Boolean(is_int),
-                Some(bool_ty),
+                Some(boolean_type),
                 source,
             )),
             "signed" => Some(Expression::new(
                 ExpressionKind::Boolean(is_signed),
-                Some(bool_ty),
+                Some(boolean_type),
                 source,
             )),
             "fixed_width" => Some(Expression::new(
                 ExpressionKind::Boolean(is_fixed),
-                Some(bool_ty),
+                Some(boolean_type),
                 source,
             )),
             "qualified" => Some(Expression::new(
                 ExpressionKind::Boolean(is_qual),
-                Some(bool_ty),
+                Some(boolean_type),
                 source,
             )),
             "width_bits" => Some(Expression::new(
@@ -2561,13 +2583,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             )),
             _ => None,
         };
-        Ok(expr)
+        Ok(expression)
     }
 
     pub(super) fn expression_semantic_domain(
         &self,
         handle: ExpressionHandle,
-        expr: &Expression,
+        expression: &Expression,
     ) -> Option<symbol_resolved_trees::side_table::SymbolId> {
         if let ExpressionNode::Cast(cast_handle) =
             self.context.syntax.expressions.expression(handle)
@@ -2586,7 +2608,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             // semantic domain carried by the inner slot operand.
             return None;
         }
-        if let ExpressionKind::Slot(slot) = expr.kind
+        if let ExpressionKind::Slot(slot) = expression.kind
             && let Some(dom) = self.scope.domain_of(slot)
         {
             return Some(dom);

@@ -35,7 +35,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             let base_k = (apply frec, (lam [_: ft] pos_type), (expr pos_lit(builder, bin, 25)), (expr pos_lit(builder, bin, 54)),
                 (var fmt));
             let md = (lam [_: dec] pos_type);
-            let br1 = (lam [s1: pos_type, _e1: bi] {
+            let lambda_term_1 = (lam [s1: pos_type, _e1: bi] {
                 let br2 = (lam [s2: pos_type, _e2: bi] {
                     let bk = (shift base_k, 0, 4);
                     (apply brec, (lam [_: bi] pos_type), bk, (lam [d: pos_type] (call arith.pos_add, (shift bk, 0, 1), (var d))),
@@ -44,7 +44,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 });
                 (apply drec, md, br2, (call ia.ieee_decode, (var fmt), (var mag2)))
             });
-            (apply drec, md, br1, (call ia.ieee_decode, (var fmt), (var mag1)))
+            (apply drec, md, lambda_term_1, (call ia.ieee_decode, (var fmt), (var mag1)))
         })
     }?;
 
@@ -85,13 +85,13 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
         => (arrow (decl bin.bin_pos), (decl bin.bin_pos), (decl bin.bin_int))
         := (lam [mag1: pos_type, mag2: pos_type] {
             let md = (lam [_: dec] bi);
-            let br1 = (lam [_s1: pos_type, e1: bi] {
+            let lambda_term_1 = (lam [_s1: pos_type, e1: bi] {
                 let br2 = (lam [_s2: pos_type, e2: bi]
                     (call arith.bin_sub, (call arith.bin_sub, (var e1), (var e2)),
                         (call bin.bin_pos_ctor, (call div_shift, (var fmt), (var mag1), (var mag2)))));
                 (apply drec, md, br2, (call ia.ieee_decode, (var fmt), (var mag2)))
             });
-            (apply drec, md, br1, (call ia.ieee_decode, (var fmt), (var mag1)))
+            (apply drec, md, lambda_term_1, (call ia.ieee_decode, (var fmt), (var mag1)))
         })
     }?;
 
@@ -354,7 +354,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 let pos_type = (decl bin.bin_pos);
                 let two = (two);
                 let meaning_type = (decl ieee.ieee_meaning);
-                let params = (expr [
+                let parameters = (expr [
                     ("fmt", ft),
                     ("dir", dt),
                     ("q1", bi),
@@ -368,7 +368,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                     ("exp_q", bi),
                     ("neg", two),
                 ]);
-                (expr bind_pis(builder, &params, |builder| {
+                (expr bind_pis(builder, &parameters, |builder| {
                     let fmt = kernel_term!(builder, (var fmt));
                     let dir = kernel_term!(builder, (var dir));
                     let q1 = kernel_term!(builder, (var q1));
@@ -376,7 +376,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                     let mag1 = kernel_term!(builder, (var mag1));
                     let mag2 = kernel_term!(builder, (var mag2));
                     let num = kernel_term!(builder, (var num));
-                    let sig2 = kernel_term!(builder, (var sig2));
+                    let divisor_significand = kernel_term!(builder, (var sig2));
                     let quotient_term = kernel_term!(builder, (var q));
                     let remainder_term = kernel_term!(builder, (var r));
                     let exp_q = kernel_term!(builder, (var exp_q));
@@ -393,14 +393,14 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                             kernel_term!(builder, (call bin_is_neg, q2)),
                         )),
         neg));
-                    let h4 = kernel_term!(builder, (id pos_type, (call div_num, fmt, mag1, mag2), num));
-                    let h5 = kernel_term!(builder, (id pos_type, (call div_den, fmt, mag2), sig2));
-                    let h6 = kernel_term!(builder, (id bi, (call div_exp, fmt, mag1, mag2), exp_q));
-                    let h7 = kernel_term!(builder, (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, quotient_term, sig2)), remainder_term),
+                    let equality_type_4 = kernel_term!(builder, (id pos_type, (call div_num, fmt, mag1, mag2), num));
+                    let equality_type_5 = kernel_term!(builder, (id pos_type, (call div_den, fmt, mag2), divisor_significand));
+                    let equality_type_6 = kernel_term!(builder, (id bi, (call div_exp, fmt, mag1, mag2), exp_q));
+                    let equality_type_7 = kernel_term!(builder, (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, quotient_term, divisor_significand)), remainder_term),
         (call bin.bin_pos_ctor, num)));
-                    let h8 = kernel_term!(builder, (id two, (call bin.bin_le, (decl bin.bin_zero), remainder_term), (two_one)));
-                    let h9 = kernel_term!(builder, (id two, (call bin.bin_lt, remainder_term, (call bin.bin_pos_ctor, sig2)), (two_one)));
-                    fold_arrows(builder, &[h1, h2, h3, h4, h5, h6, h7, h8, h9], goal)
+                    let equality_type_8 = kernel_term!(builder, (id two, (call bin.bin_le, (decl bin.bin_zero), remainder_term), (two_one)));
+                    let equality_type_9 = kernel_term!(builder, (id two, (call bin.bin_lt, remainder_term, (call bin.bin_pos_ctor, divisor_significand)), (two_one)));
+                    fold_arrows(builder, &[h1, h2, h3, equality_type_4, equality_type_5, equality_type_6, equality_type_7, equality_type_8, equality_type_9], goal)
                 }))
             }
             := {
@@ -417,9 +417,9 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                                   eq: TermHandle,
                                   goal: TermHandle| kernel_term!(builder, {
         let mot = (lam [_z: bi, _p: (id bi, (decl bin.bin_zero), (var _z))] {
-            let goal2 = (shift goal, 0, 2);
+            let shifted_term_2 = (shift goal, 0, 2);
             (apply (decl_level bin.bin_int_rec, 1), (lam [_: bi] (type_sort 0)), (id two, (two_zero), (two_zero)),
-                (lam [_: pos_type] (shift goal2, 0, 1)), (lam [_: pos_type] (shift goal2, 0, 1)), (var _z))
+                (lam [_: pos_type] (shift shifted_term_2, 0, 1)), (lam [_: pos_type] (shift shifted_term_2, 0, 1)), (var _z))
         });
         (id_elim mot, (refl two, (two_zero)), (call bin.bin_pos_ctor, x), eq)
     }));
@@ -457,22 +457,22 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             neg_val, neg, h3);
         let dn = (call div_num, fmt, mag1, mag2);
         let dd = (call div_den, fmt, mag2);
-        let s4 = (cong bi, meaning_type,
+        let congruence_proof_4 = (cong bi, meaning_type,
             (lam [_w: bi]
                 (call ieee_div_from_qr, (var fmt), (var dir), (var neg), (var _w),
                     (call bds.pos_div_rem, (shift dn, 0, 1), (shift dd, 0, 1)))),
             (call div_exp, fmt, mag1, mag2), (var exp_q), (var h6));
-        let s5 = (cong pos_type, meaning_type,
+        let congruence_proof_5 = (cong pos_type, meaning_type,
             (lam [_w: pos_type]
                 (call ieee_div_from_qr, (var fmt), (var dir), (var neg), (var exp_q),
                     (call bds.pos_div_rem, (var _w), (shift dd, 0, 1)))),
             dn, (var num), (var h4));
-        let s6 = (cong pos_type, meaning_type,
+        let congruence_proof_6 = (cong pos_type, meaning_type,
             (lam [_w: pos_type]
                 (call ieee_div_from_qr, (var fmt), (var dir), (var neg), (var exp_q),
                     (call bds.pos_div_rem, (var num), (var _w)))),
             dd, (var sig2), (var h5));
-        let s7 = (cong bdr, meaning_type,
+        let congruence_proof_7 = (cong bdr, meaning_type,
             (lam [_w: bdr] (call ieee_div_from_qr, (var fmt), (var dir), (var neg), (var exp_q), (var _w))),
             (call bds.pos_div_rem, (var num), (var sig2)),
             (call bds.bin_div_rem_mk, (call bin.bin_pos_ctor, (var q)), (var r)),
@@ -480,11 +480,11 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
         (trans_chain meaning_type, (expr raw_t(builder, neg_val, a1, a2)),
             [(expr raw_t(builder, neg_val, mag1, a2)), s1], [(expr raw_t(builder, neg_val, mag1, mag2)), s2],
             [(expr raw_t(builder, neg, mag1, mag2)), s3],
-            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, dn, dd)), s4],
-            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, (var num), dd)), s5],
-            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, (var num), (var sig2))), s6],
+            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, dn, dd)), congruence_proof_4],
+            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, (var num), dd)), congruence_proof_5],
+            [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q), (call bds.pos_div_rem, (var num), (var sig2))), congruence_proof_6],
             [(call ieee_div_from_qr, fmt, dir, neg, (var exp_q),
-                    (call bds.bin_div_rem_mk, (call bin.bin_pos_ctor, (var q)), (var r))), s7])
+                    (call bds.bin_div_rem_mk, (call bin.bin_pos_ctor, (var q)), (var r))), congruence_proof_7])
     }));
                 let body_for = (expr |builder: &Builder<'_>, q1: TermHandle, q2: TermHandle| kernel_term!(builder, {
         let goal = (id meaning_type,
@@ -500,21 +500,21 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                             kernel_term!(builder, (call bin_is_neg, q2)),
                         )),
             (var neg));
-        let h4 = (id pos_type, (call div_num, (var fmt), (var mag1), (var mag2)), (var num));
-        let h5 = (id pos_type, (call div_den, (var fmt), (var mag2)), (var sig2));
-        let h6 = (id bi, (call div_exp, (var fmt), (var mag1), (var mag2)), (var exp_q));
-        let h7 = (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, (var q), (var sig2))), (var r)),
+        let equality_type_4 = (id pos_type, (call div_num, (var fmt), (var mag1), (var mag2)), (var num));
+        let equality_type_5 = (id pos_type, (call div_den, (var fmt), (var mag2)), (var sig2));
+        let equality_type_6 = (id bi, (call div_exp, (var fmt), (var mag1), (var mag2)), (var exp_q));
+        let equality_type_7 = (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, (var q), (var sig2))), (var r)),
             (call bin.bin_pos_ctor, (var num)));
-        let h8 = (id two, (call bin.bin_le, (decl bin.bin_zero), (var r)), (two_one));
-        let h9 = (id two, (call bin.bin_lt, (var r), (call bin.bin_pos_ctor, (var sig2))), (two_one));
-        (expr fold_arrows(builder, &[h1, h2, h3, h4, h5, h6, h7, h8, h9], goal))
+        let equality_type_8 = (id two, (call bin.bin_le, (decl bin.bin_zero), (var r)), (two_one));
+        let equality_type_9 = (id two, (call bin.bin_lt, (var r), (call bin.bin_pos_ctor, (var sig2))), (two_one));
+        (expr fold_arrows(builder, &[h1, h2, h3, equality_type_4, equality_type_5, equality_type_6, equality_type_7, equality_type_8, equality_type_9], goal))
     }));
                 let build_hyps = (expr |builder: &Builder<'_>, q1: TermHandle, q2: TermHandle| kernel_term!(builder, {
         let fmt = (var fmt);
         let mag1 = (var mag1);
         let mag2 = (var mag2);
         let num = (var num);
-        let sig2 = (var sig2);
+        let divisor_significand = (var sig2);
         let quotient_term = (var q);
         let remainder_term = (var r);
         let exp_q = (var exp_q);
@@ -544,7 +544,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                         ),
                         (
                             "h5",
-                            kernel_term!(builder, (id pos_type, (call div_den, fmt, mag2), sig2)),
+                            kernel_term!(builder, (id pos_type, (call div_den, fmt, mag2), divisor_significand)),
                         ),
                         (
                             "h6",
@@ -552,7 +552,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                         ),
                         (
                             "h7",
-                            kernel_term!(builder, (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, quotient_term, sig2)), remainder_term),
+                            kernel_term!(builder, (id bi, (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, quotient_term, divisor_significand)), remainder_term),
         (call bin.bin_pos_ctor, num))),
                         ),
                         (
@@ -561,7 +561,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                         ),
                         (
                             "h9",
-                            kernel_term!(builder, (id two, (call bin.bin_lt, remainder_term, (call bin.bin_pos_ctor, sig2)), (two_one))),
+                            kernel_term!(builder, (id two, (call bin.bin_lt, remainder_term, (call bin.bin_pos_ctor, divisor_significand)), (two_one))),
                         ),
                     ])
     }));
@@ -569,7 +569,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
         (call ieee_div, (var fmt), (var dir), (call ieee.ieee_finite, q1), (call ieee.ieee_finite, q2)),
         (call ieee_div_from_qr, (var fmt), (var dir), (var neg), (var exp_q),
             (call bds.bin_div_rem_mk, (call bin.bin_pos_ctor, (var q)), (var r))))));
-                let params = (expr [
+                let parameters = (expr [
                     ("fmt", ft),
                     ("dir", dt),
                     ("q1", bi),
@@ -583,7 +583,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                     ("exp_q", bi),
                     ("neg", two),
                 ]);
-                (expr bind_lams(builder, &params, |builder| {
+                (expr bind_lams(builder, &parameters, |builder| {
                     let m1 = kernel_term!(builder, (lam [q1_: bi] (expr body_for(builder, kernel_term!(builder, (var q1_)), kernel_term!(builder, (var q2))))));
                     let q1_z_hyps = build_hyps(builder, kernel_term!(builder, (decl bin.bin_zero)), kernel_term!(builder, (var q2)));
                     let q1_z = bind_lams_shifted(builder, &q1_z_hyps, 0, |builder| {
@@ -686,7 +686,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             let pos_type = (decl bin.bin_pos);
             let two = (two);
             let meaning_type = (decl ieee.ieee_meaning);
-            let params = (expr [
+            let parameters = (expr [
                 ("fmt", ft),
                 ("dir", dt),
                 ("mag", pos_type),
@@ -695,7 +695,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 ("r", bi),
                 ("half_exp", bi),
             ]);
-            (expr bind_pis(builder, &params, |builder| {
+            (expr bind_pis(builder, &parameters, |builder| {
                 let fmt = kernel_term!(builder, (var fmt));
                 let dir = kernel_term!(builder, (var dir));
                 let mag = kernel_term!(builder, (var mag));
@@ -711,9 +711,9 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 let h3 = kernel_term!(builder, (id bi,
     (call arith.bin_add, (call bin.bin_pos_ctor, (call arith.pos_mul, root_term, root_term)), remainder_term),
     (call bin.bin_pos_ctor, rad)));
-                let h4 = kernel_term!(builder, (id two, (call bin.bin_le, (decl bin.bin_zero), remainder_term), (two_one)));
-                let h5 = kernel_term!(builder, (id two, (call bin.bin_le, remainder_term, (call bin.bin_pos_ctor, (call bin.pos_x0, root_term))), (two_one)));
-                fold_arrows(builder, &[h1, h2, h3, h4, h5], goal)
+                let equality_type_4 = kernel_term!(builder, (id two, (call bin.bin_le, (decl bin.bin_zero), remainder_term), (two_one)));
+                let equality_type_5 = kernel_term!(builder, (id two, (call bin.bin_le, remainder_term, (call bin.bin_pos_ctor, (call bin.pos_x0, root_term))), (two_one)));
+                fold_arrows(builder, &[h1, h2, h3, equality_type_4, equality_type_5], goal)
             }))
         }
         := {
@@ -724,7 +724,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             let two = (two);
             let bdr = (decl bds.bin_div_rem_ty);
             let meaning_type = (decl ieee.ieee_meaning);
-            let params = (expr [
+            let parameters = (expr [
                 ("fmt", ft),
                 ("dir", dt),
                 ("mag", pos_type),
@@ -733,7 +733,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 ("r", bi),
                 ("half_exp", bi),
             ]);
-            (expr bind_lams(builder, &params, |builder| {
+            (expr bind_lams(builder, &parameters, |builder| {
                 let fmt = kernel_term!(builder, (var fmt));
                 let mag = kernel_term!(builder, (var mag));
                 let rad = kernel_term!(builder, (var rad));

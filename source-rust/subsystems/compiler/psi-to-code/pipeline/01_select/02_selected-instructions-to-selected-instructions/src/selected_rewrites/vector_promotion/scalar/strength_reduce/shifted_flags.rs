@@ -14,13 +14,13 @@ fn observations<'a>(
     flags: &[RegisterUnitId],
 ) -> (u8, bool) {
     let mut readers = 0;
-    for inst in instructions {
-        if inst_reads_flags(inst, flags) {
-            let cond = if let SelectedInstructionKind::SelectI64 { condition } = inst.kind {
+    for instruction in instructions {
+        if inst_reads_flags(instruction, flags) {
+            let cond = if let SelectedInstructionKind::SelectI64 { condition } = instruction.kind {
                 Some(condition)
             } else {
-                SelectI64Condition::from_materialize_boolean(inst.kind)
-                    .or_else(|| SelectI64Condition::from_conditional_branch(inst.kind))
+                SelectI64Condition::from_materialize_boolean(instruction.kind)
+                    .or_else(|| SelectI64Condition::from_conditional_branch(instruction.kind))
             };
             use SelectI64Condition as C;
             readers |= match cond {
@@ -34,7 +34,7 @@ fn observations<'a>(
                 None => UNKNOWN,
             };
         }
-        if inst_writes_flags(inst, flags) {
+        if inst_writes_flags(instruction, flags) {
             return (readers, false);
         }
     }

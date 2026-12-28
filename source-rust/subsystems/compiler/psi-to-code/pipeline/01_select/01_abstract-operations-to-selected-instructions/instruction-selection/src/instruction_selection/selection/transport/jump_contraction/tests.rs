@@ -128,16 +128,19 @@ fn jump_term(instruction: SelectedInstruction, successor: SelectedSuccessor) -> 
     }
 }
 
-fn res_origin(inst_id: u32, val_id: u64) -> selected_instructions::VirtualRegisterOrigin {
+fn res_origin(instruction_id: u32, val_id: u64) -> selected_instructions::VirtualRegisterOrigin {
     selected_instructions::VirtualRegisterOrigin::InstructionResult {
-        instruction: SelectedInstructionId(inst_id),
+        instruction: SelectedInstructionId(instruction_id),
         source_value: semantic_vocabulary::ValueId::new(val_id).unwrap(),
     }
 }
 
-fn scratch_origin(inst_id: u32, operand: u16) -> selected_instructions::VirtualRegisterOrigin {
+fn scratch_origin(
+    instruction_id: u32,
+    operand: u16,
+) -> selected_instructions::VirtualRegisterOrigin {
     selected_instructions::VirtualRegisterOrigin::InstructionScratch {
-        instruction: SelectedInstructionId(inst_id),
+        instruction: SelectedInstructionId(instruction_id),
         operand,
     }
 }
@@ -232,14 +235,14 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     // v2: CopyI64(v1 -> v2) in E1 (id=3)
     // v3: MaterializeBooleanEqual in arm2 (id=6)
     // v4: BlockParameter of J (block 3)
-    let v0 = VirtualRegisterId(0);
-    let v1 = VirtualRegisterId(1);
-    let v2 = VirtualRegisterId(2);
-    let v3 = VirtualRegisterId(3);
-    let v4 = VirtualRegisterId(4);
-    let vregs = vec![
+    let virtual_register_0 = VirtualRegisterId(0);
+    let virtual_register_1 = VirtualRegisterId(1);
+    let virtual_register_2 = VirtualRegisterId(2);
+    let virtual_register_3 = VirtualRegisterId(3);
+    let virtual_register_4 = VirtualRegisterId(4);
+    let virtual_registers = vec![
         make_vreg(
-            v0,
+            virtual_register_0,
             ScalarType::Boolean,
             gpr_class,
             VirtualRegisterOrigin::EntryParameter {
@@ -247,11 +250,26 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
                 parameter_index: 0,
             },
         ),
-        make_vreg(v1, ScalarType::Boolean, gpr_class, scratch_origin(2, 0)),
-        make_vreg(v2, ScalarType::Boolean, gpr_class, res_origin(3, 2)),
-        make_vreg(v3, ScalarType::Boolean, gpr_class, res_origin(6, 3)),
         make_vreg(
-            v4,
+            virtual_register_1,
+            ScalarType::Boolean,
+            gpr_class,
+            scratch_origin(2, 0),
+        ),
+        make_vreg(
+            virtual_register_2,
+            ScalarType::Boolean,
+            gpr_class,
+            res_origin(3, 2),
+        ),
+        make_vreg(
+            virtual_register_3,
+            ScalarType::Boolean,
+            gpr_class,
+            res_origin(6, 3),
+        ),
+        make_vreg(
+            virtual_register_4,
             ScalarType::Boolean,
             gpr_class,
             VirtualRegisterOrigin::BlockParameter {
@@ -271,8 +289,8 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
             scalar_type: ScalarType::Boolean,
         },
         transport: SelectedValueTransport::Registers {
-            argument: v2,
-            parameter: v4,
+            argument: virtual_register_2,
+            parameter: virtual_register_4,
         },
     });
     let mut arm2_to_j = jump_edge(3, 4, 13);
@@ -283,8 +301,8 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
             scalar_type: ScalarType::Boolean,
         },
         transport: SelectedValueTransport::Registers {
-            argument: v3,
-            parameter: v4,
+            argument: virtual_register_3,
+            parameter: virtual_register_4,
         },
     });
 
@@ -299,7 +317,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
                     immediate: IntegerValue::Unsigned(32),
                 },
                 keys.compare_i64_immediate,
-                &[v0],
+                &[virtual_register_0],
             )],
             SelectedTerminator::ConditionalBranchZero {
                 instruction: inst(
@@ -326,13 +344,13 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
                         value: IntegerValue::Unsigned(1),
                     },
                     keys.materialize_i64,
-                    &[v1],
+                    &[virtual_register_1],
                 ),
                 inst(
                     3,
                     SelectedInstructionKind::CopyI64,
                     keys.copy_i64,
-                    &[v1, v2],
+                    &[virtual_register_1, virtual_register_2],
                 ),
             ],
             terminator: jump_term(jump_inst(4, keys.jump, catalog), e1_to_j),
@@ -348,13 +366,13 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
                         immediate: IntegerValue::Unsigned(13),
                     },
                     keys.compare_i64_immediate,
-                    &[v0],
+                    &[virtual_register_0],
                 ),
                 inst(
                     6,
                     SelectedInstructionKind::MaterializeBooleanEqual,
                     keys.materialize_boolean,
-                    &[v3],
+                    &[virtual_register_3],
                 ),
             ],
             jump_term(jump_inst(7, keys.jump, catalog), arm2_to_j),
@@ -367,7 +385,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
                 8,
                 SelectedInstructionKind::CompareI64Zero,
                 keys.compare_i64_zero,
-                &[v4],
+                &[virtual_register_4],
             )],
             SelectedTerminator::ConditionalBranch {
                 instruction: inst(
@@ -397,7 +415,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     ];
 
     let mut function = SelectedFunction {
-        contracts: empty_contracts(vregs),
+        contracts: empty_contracts(virtual_registers),
         entry_block: SelectedBlockId(0),
         blocks: blocks.into(),
     };
@@ -484,12 +502,12 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
     // Case 1 (positive): `x <= 5` with `ConditionalBranchZero` (fallthrough = T)
     // must bump immediate to `6` and invert to `ConditionalBranchU64GreaterOrEqual`
     // so `T` stays in the fallthrough slot (`when_less`).
-    let v0 = VirtualRegisterId(0);
-    let v1 = VirtualRegisterId(1);
+    let virtual_register_0 = VirtualRegisterId(0);
+    let virtual_register_1 = VirtualRegisterId(1);
     let mut function = SelectedFunction {
         contracts: empty_contracts(vec![
             make_vreg(
-                v0,
+                virtual_register_0,
                 ScalarType::Boolean,
                 gpr_class,
                 VirtualRegisterOrigin::EntryParameter {
@@ -497,7 +515,12 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
                     parameter_index: 0,
                 },
             ),
-            make_vreg(v1, ScalarType::Boolean, gpr_class, res_origin(1, 2)),
+            make_vreg(
+                virtual_register_1,
+                ScalarType::Boolean,
+                gpr_class,
+                res_origin(1, 2),
+            ),
         ]),
         entry_block: SelectedBlockId(0),
         blocks: vec![
@@ -511,19 +534,19 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
                             immediate: IntegerValue::Unsigned(5),
                         },
                         keys.compare_i64_immediate,
-                        &[v0],
+                        &[virtual_register_0],
                     ),
                     inst(
                         1,
                         SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
                         keys.materialize_boolean,
-                        &[v1],
+                        &[virtual_register_1],
                     ),
                     inst(
                         2,
                         SelectedInstructionKind::CompareI64Zero,
                         keys.compare_i64_zero,
-                        &[v1],
+                        &[virtual_register_1],
                     ),
                 ],
                 SelectedTerminator::ConditionalBranchZero {
@@ -578,7 +601,7 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
 
     // Case 2 (negative): when the materialized boolean `v1` has a live edge use,
     // `MaterializeBooleanEqual` must be preserved while only `CompareI64Zero` is removed.
-    let v2 = VirtualRegisterId(2);
+    let virtual_register_2 = VirtualRegisterId(2);
     let mut live_edge = jump_edge(1, 2, 20);
     live_edge.bindings.push(SelectedValueBinding {
         semantic: ValueBinding {
@@ -587,14 +610,14 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
             scalar_type: ScalarType::Boolean,
         },
         transport: SelectedValueTransport::Registers {
-            argument: v1,
-            parameter: v2,
+            argument: virtual_register_1,
+            parameter: virtual_register_2,
         },
     });
     let mut live_fn = SelectedFunction {
         contracts: empty_contracts(vec![
             make_vreg(
-                v0,
+                virtual_register_0,
                 ScalarType::Boolean,
                 gpr_class,
                 VirtualRegisterOrigin::EntryParameter {
@@ -602,9 +625,14 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
                     parameter_index: 0,
                 },
             ),
-            make_vreg(v1, ScalarType::Boolean, gpr_class, res_origin(1, 2)),
             make_vreg(
-                v2,
+                virtual_register_1,
+                ScalarType::Boolean,
+                gpr_class,
+                res_origin(1, 2),
+            ),
+            make_vreg(
+                virtual_register_2,
                 ScalarType::Boolean,
                 gpr_class,
                 VirtualRegisterOrigin::BlockParameter {
@@ -626,19 +654,19 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
                             immediate: IntegerValue::Unsigned(7),
                         },
                         keys.compare_i64_immediate,
-                        &[v0],
+                        &[virtual_register_0],
                     ),
                     inst(
                         1,
                         SelectedInstructionKind::MaterializeBooleanEqual,
                         keys.materialize_boolean,
-                        &[v1],
+                        &[virtual_register_1],
                     ),
                     inst(
                         2,
                         SelectedInstructionKind::CompareI64Zero,
                         keys.compare_i64_zero,
-                        &[v1],
+                        &[virtual_register_1],
                     ),
                 ],
                 SelectedTerminator::ConditionalBranch {
@@ -855,7 +883,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
             catalog,
         )
         .expect("copy entry");
-        let copy_arg = crate::instruction_selection::selection::constraints::instruction(
+        let copy_argument = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(1),
             SelectedInstructionKind::CopyI64,
             keys.copy_i64,
@@ -877,8 +905,8 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
         consumer.operands[0].fixed_view = Some(target_view);
         consumer.clobbers.push(env.physical().model().units[0].id);
 
-        let mut insts = vec![copy_entry, copy_arg, consumer];
-        let mut vregs = vec![
+        let mut instructions = vec![copy_entry, copy_argument, consumer];
+        let mut virtual_registers = vec![
             VirtualRegister {
                 id: v_entry,
                 scalar_type: u64_ty,
@@ -905,8 +933,8 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
                 catalog,
             )
             .expect("after");
-            insts.push(after);
-            vregs.push(make_vreg(v_after, u64_ty, gpr_class, res_origin(3, 3)));
+            instructions.push(after);
+            virtual_registers.push(make_vreg(v_after, u64_ty, gpr_class, res_origin(3, 3)));
             4
         } else {
             3
@@ -922,9 +950,9 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
             early_clobber: false,
         });
         SelectedFunction {
-            contracts: empty_contracts(vregs),
+            contracts: empty_contracts(virtual_registers),
             entry_block: SelectedBlockId(0),
-            blocks: vec![make_block(0, 1, insts, return_term(ret, 10))].into(),
+            blocks: vec![make_block(0, 1, instructions, return_term(ret, 10))].into(),
         }
     };
 
@@ -1076,8 +1104,8 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
             consumer.operands[0].fixed_view = Some(target_view);
             consumer.clobbers.push(x0_unit);
 
-            let mut insts = vec![producer, save, mid, reload, consumer];
-            let mut vregs = vec![
+            let mut instructions = vec![producer, save, mid, reload, consumer];
+            let mut virtual_registers = vec![
                 VirtualRegister {
                     id: v_seed,
                     scalar_type: u64_ty,
@@ -1107,8 +1135,8 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
                     catalog,
                 )
                 .expect("after");
-                insts.push(after);
-                vregs.push(make_vreg(v_after, u64_ty, gpr_class, res_origin(6, 5)));
+                instructions.push(after);
+                virtual_registers.push(make_vreg(v_after, u64_ty, gpr_class, res_origin(6, 5)));
                 7
             } else {
                 6
@@ -1137,11 +1165,11 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
             };
 
             SelectedFunction {
-                contracts: empty_contracts(vregs),
+                contracts: empty_contracts(virtual_registers),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![
                     make_block(0, 1, Vec::new(), jump_term(entry_jump, jump_edge(1, 2, 1))),
-                    make_block(1, 2, insts, return_term(ret, 10)),
+                    make_block(1, 2, instructions, return_term(ret, 10)),
                 ]
                 .into(),
             }
@@ -1241,7 +1269,7 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
         let v_param = VirtualRegisterId(3);
         let v_ret = VirtualRegisterId(4);
 
-        let vregs = vec![
+        let virtual_registers = vec![
             make_vreg(
                 v_in,
                 i64_scalar,
@@ -1380,7 +1408,7 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: b0,
             blocks: vec![
@@ -1511,7 +1539,7 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
             &catalog,
         )
         .unwrap();
-        let branch_inst = crate::instruction_selection::selection::constraints::instruction(
+        let branch_instruction = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(1),
             if branch_on_zero {
                 SelectedInstructionKind::ConditionalBranchZero
@@ -1547,18 +1575,18 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
         };
         let terminator = if branch_on_zero {
             SelectedTerminator::ConditionalBranchZero {
-                instruction: branch_inst,
+                instruction: branch_instruction,
                 when_zero: succ(1, 10, 2),
                 when_nonzero: succ(2, 11, 3),
             }
         } else {
             SelectedTerminator::ConditionalBranch {
-                instruction: branch_inst,
+                instruction: branch_instruction,
                 when_nonzero: succ(1, 10, 2),
                 when_zero: succ(2, 11, 3),
             }
         };
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: empty_contracts(vec![make_vreg(
                 v_in,
                 i64_scalar,
@@ -1576,7 +1604,7 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
             ]
             .into(),
         };
-        (func, constraints, catalog)
+        (function, constraints, catalog)
     };
 
     // Positive 1: AArch64 CompareI64Zero + ConditionalBranchZero -> BranchIfZeroI64 (cbz).
@@ -1740,35 +1768,50 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
             instructions.push(add2);
             virtual_registers.push(v(5, scratch_origin(2, 2)));
         }
-        let ret_reg = VirtualRegisterId(if extra_prod_use { 5 } else { 4 });
-        let ret_inst = crate::instruction_selection::selection::constraints::instruction(
+        let return_register = VirtualRegisterId(if extra_prod_use { 5 } else { 4 });
+        let return_instruction = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(instructions.len() as u32),
             SelectedInstructionKind::ReturnScalar,
             keys.return_i64,
-            &[ret_reg],
+            &[return_register],
             SelectedInstructionProvenance::default(),
             &catalog,
         )
         .unwrap();
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: empty_contracts(virtual_registers),
             entry_block: SelectedBlockId(0),
-            blocks: vec![make_block(0, 1, instructions, return_term(ret_inst, 10))].into(),
+            blocks: vec![make_block(
+                0,
+                1,
+                instructions,
+                return_term(return_instruction, 10),
+            )]
+            .into(),
         };
-        (func, constraints, catalog)
+        (function, constraints, catalog)
     };
 
     // Positive: AArch64 single-use mul + add -> MultiplyAddI64 (madd).
     let (mut fused, c, cat) = build(NativeTarget::macos_arm64(), false);
     super::fuse_multiply_add(&mut fused, &c, &cat, None).unwrap();
     assert_eq!(fused.blocks[0].instructions.len(), 1);
-    let inst = &fused.blocks[0].instructions[0];
-    assert_eq!(inst.kind, SelectedInstructionKind::MultiplyAddI64);
-    assert_eq!(inst.constraint, c.multiply_add_i64.unwrap());
-    assert_eq!(inst.operands.len(), 4);
-    assert_eq!(inst.operands[0].virtual_register, VirtualRegisterId(0));
-    assert_eq!(inst.operands[1].virtual_register, VirtualRegisterId(1));
-    assert_eq!(inst.operands[2].virtual_register, VirtualRegisterId(2));
+    let instruction = &fused.blocks[0].instructions[0];
+    assert_eq!(instruction.kind, SelectedInstructionKind::MultiplyAddI64);
+    assert_eq!(instruction.constraint, c.multiply_add_i64.unwrap());
+    assert_eq!(instruction.operands.len(), 4);
+    assert_eq!(
+        instruction.operands[0].virtual_register,
+        VirtualRegisterId(0)
+    );
+    assert_eq!(
+        instruction.operands[1].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        instruction.operands[2].virtual_register,
+        VirtualRegisterId(2)
+    );
 
     // Negative 1: AArch64 multi-use product must stay unfused.
     let (mut multi_use, c, cat) = build(NativeTarget::macos_arm64(), true);
@@ -1857,7 +1900,7 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         VirtualRegisterId(4),
         VirtualRegisterId(5),
     );
-    let vregs = vec![
+    let virtual_registers = vec![
         make_vreg(
             v0,
             u64_ty,
@@ -1929,7 +1972,7 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         },
     });
     let mut func = SelectedFunction {
-        contracts: empty_contracts(vregs),
+        contracts: empty_contracts(virtual_registers),
         entry_block: SelectedBlockId(0),
         blocks: vec![
             make_block(
@@ -3536,7 +3579,7 @@ fn thread_boolean_joins_forwards_live_param_to_matching_branch_and_drops_dead_co
             )
             .unwrap(),
         ];
-        let mut vregs = vec![
+        let mut virtual_registers = vec![
             mk_vreg(
                 0,
                 VirtualRegisterOrigin::EntryParameter {
@@ -3575,10 +3618,10 @@ fn thread_boolean_joins_forwards_live_param_to_matching_branch_and_drops_dead_co
                 )
                 .unwrap(),
             );
-            vregs.push(mk_vreg(5, res_origin(12, 6)));
+            virtual_registers.push(mk_vreg(5, res_origin(12, 6)));
         }
         SelectedFunction {
-            contracts: empty_contracts(vregs),
+            contracts: empty_contracts(virtual_registers),
             entry_block: SelectedBlockId(0),
             blocks: vec![
                 // B0: branches to B1 (const 1) or B2 (const 0)

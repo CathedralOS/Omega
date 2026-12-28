@@ -2029,7 +2029,7 @@ mod operand_visitor_tests {
 
     fn dummy_call(
         target: target_vocabulary::NativeCallTarget,
-        arg: Option<ValueId>,
+        argument: Option<ValueId>,
     ) -> LegalizedScalarCall {
         let u64_ty =
             ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -2037,7 +2037,7 @@ mod operand_visitor_tests {
         let call_plan = evaluate_call_plan(
             CallingPolicy::Aapcs64,
             &CallSignature {
-                parameters: if arg.is_some() {
+                parameters: if argument.is_some() {
                     vec![shape]
                 } else {
                     Vec::new()
@@ -2054,7 +2054,7 @@ mod operand_visitor_tests {
             source: target_vocabulary::NativeCallOrigin::Authored,
             target,
             call_plan,
-            arguments: arg
+            arguments: argument
                 .into_iter()
                 .map(|value| LegalizedScalarArgument::Scalar {
                     source: operation_operands::values::AbstractResult {
@@ -2080,9 +2080,9 @@ mod operand_visitor_tests {
     #[test]
     fn references_value_tracks_invoke_callable_selector_cleanup_calls_and_install_calls() {
         let callee_val = ValueId::new(10).unwrap();
-        let cleanup_arg = ValueId::new(11).unwrap();
-        let install_arg = ValueId::new(12).unwrap();
-        let work_arg = ValueId::new(13).unwrap();
+        let cleanup_argument = ValueId::new(11).unwrap();
+        let install_argument = ValueId::new(12).unwrap();
+        let work_argument = ValueId::new(13).unwrap();
         let unused_val = ValueId::new(99).unwrap();
 
         let invoke_term = LegalizedScalarTerminator::InvokeNoNormal {
@@ -2123,15 +2123,15 @@ mod operand_visitor_tests {
                 },
                 dummy_call(
                     target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
-                    Some(cleanup_arg),
+                    Some(cleanup_argument),
                 ),
             )]
             .into(),
         };
-        assert!(cleanup_term.references_value(cleanup_arg));
+        assert!(cleanup_term.references_value(cleanup_argument));
         assert!(!cleanup_term.references_value(unused_val));
 
-        let install_inst = LegalizedScalarInstruction {
+        let install_instruction = LegalizedScalarInstruction {
             operation: OperationId::new(5).unwrap(),
             result: None,
             kind: LegalizedScalarInstructionKind::InstallStaticInterrupt {
@@ -2141,11 +2141,11 @@ mod operand_visitor_tests {
                 calls: std::sync::Arc::new([
                     dummy_call(
                         target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
-                        Some(install_arg),
+                        Some(install_argument),
                     ),
                     dummy_call(
                         target_vocabulary::NativeCallTarget::Machine(MachineId::new(4).unwrap()),
-                        Some(work_arg),
+                        Some(work_argument),
                     ),
                 ]),
             },
@@ -2156,11 +2156,11 @@ mod operand_visitor_tests {
             },
             ownership: Vec::new().into(),
         };
-        assert!(install_inst.references_value(install_arg));
-        assert!(install_inst.references_value(work_arg));
-        assert!(!install_inst.references_value(unused_val));
+        assert!(install_instruction.references_value(install_argument));
+        assert!(install_instruction.references_value(work_argument));
+        assert!(!install_instruction.references_value(unused_val));
 
-        let read_inst = LegalizedScalarInstruction {
+        let read_instruction = LegalizedScalarInstruction {
             operation: OperationId::new(6).unwrap(),
             result: None,
             kind: LegalizedScalarInstructionKind::StructuralScalarFieldRead {
@@ -2168,7 +2168,7 @@ mod operand_visitor_tests {
                     place: PlaceId::new(1).unwrap(),
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                     path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
-                        index: cleanup_arg,
+                        index: cleanup_argument,
                         obligation: ObligationId::new(1).unwrap(),
                     }],
                 },
@@ -2182,7 +2182,7 @@ mod operand_visitor_tests {
             },
             ownership: Vec::new().into(),
         };
-        assert!(read_inst.references_value(cleanup_arg));
-        assert!(!read_inst.references_value(unused_val));
+        assert!(read_instruction.references_value(cleanup_argument));
+        assert!(!read_instruction.references_value(unused_val));
     }
 }

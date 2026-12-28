@@ -9,9 +9,9 @@ use {psi_declaration_encoding}/declarations/places.omg as decl_places;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_values.omg as decl_integers;
-use publication/sections/tables/semantic_extension_tables.omg as ext;
-use publication/sections/tables/semantic_extension_tables_prelude.omg as pre;
-use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg as pre_thm;
+use publication/sections/tables/semantic_extension_tables.omg;
+use publication/sections/tables/semantic_extension_tables_prelude.omg;
+use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg;
 
 public trait SemanticExtensionPreludeTests {
     machine run()
@@ -21,7 +21,8 @@ public trait SemanticExtensionPreludeTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -185,10 +186,10 @@ machine fill_payload_pool(
 machine test_theorem_sections(
     pool: @[u8]
 ) -> bool8 {
-    let empty_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
-    let val_decls: [|pre_thm|::TheoremValueDeclEntry; 1] = [|pre_thm|::TheoremValueDeclEntry { value_id: 1u64, scalar_type: make_scalar_u32(), qualification_set: 2u64 }];
-    let subjects: [|pre_thm|::TheoremDataSubjectEntry; 1] = [|pre_thm|::TheoremDataSubjectEntry { place_id: 3u64, type_id: 4u64 }];
-    let hyp: |pre_thm|::TheoremHypothesisEntry = |pre_thm|::TheoremHypothesisEntry {
+    let empty_span: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let value_declarations: [|semantic_extension_tables_prelude_theorems|::TheoremValueDeclEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremValueDeclEntry { value_id: 1u64, scalar_type: make_scalar_u32(), qualification_set: 2u64 }];
+    let subjects: [|semantic_extension_tables_prelude_theorems|::TheoremDataSubjectEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremDataSubjectEntry { place_id: 3u64, type_id: 4u64 }];
+    let hyp: |semantic_extension_tables_prelude_theorems|::TheoremHypothesisEntry = |semantic_extension_tables_prelude_theorems|::TheoremHypothesisEntry {
         param_start: 0u64,
         param_len: 1u64,
         subject_start: 0u64,
@@ -196,59 +197,85 @@ machine test_theorem_sections(
         requires_claims: empty_span,
         ensures_claims: empty_span
     };
-    let nested: [|pre_thm|::TheoremHypothesisEntry; 1] = [hyp];
-    let params: [|pre_thm|::TheoremParameterEntry; 1] = [|pre_thm|::TheoremParameterEntry { machine_id: 5u64, proof_position: 2u32, body: hyp, nested_start: 0u64, nested_len: 1u64 }];
+    let nested: [|semantic_extension_tables_prelude_theorems|::TheoremHypothesisEntry; 1] = [hyp];
+    let parameters: [|semantic_extension_tables_prelude_theorems|::TheoremParameterEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremParameterEntry { machine_id: 5u64, proof_position: 2u32, body: hyp, nested_start: 0u64, nested_len: 1u64 }];
     mutable buf: [u8; 512];
-    let enc_p: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_parameters_section(
+    let enc_p: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_theorem_parameters_section(
         @mutable buf[..],
         0u64,
-        @params[..],
+        @parameters[..],
         @nested[..],
-        @val_decls[..],
+        @value_declarations[..],
         @subjects[..],
         pool
     );
     let dec_p: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_parameters(@buf[..], 0u64);
     let trunc_p: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_parameters(@buf[..20u64], 0u64);
-    let p_ok: bool8 = enc_p.code == |ext|::EXT_OK && dec_p.status == |decl_err|::CODEC_OK && dec_p.count == 1u64 && dec_p.next == enc_p.next_pos
+    let p_ok: bool8 = enc_p.code == |semantic_extension_tables|::EXT_OK && dec_p.status == |decl_err|::CODEC_OK && dec_p.count == 1u64 && dec_p.next == enc_p.next_pos
         && trunc_p.status != |decl_err|::CODEC_OK;
 
     // Applications
     let ids: [u64; 2] = [10u64, 11u64];
-    let insts: [|pre_thm|::TheoremInstantiationEntry; 1] = [|pre_thm|::TheoremInstantiationEntry { source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_HYPOTHESIS, declared_id: 0u64, hypothesis_index: 3u32 }, derivations: empty_span }];
-    let apps: [|pre_thm|::TheoremApplicationEntry; 1] = [|pre_thm|::TheoremApplicationEntry { machine_id: 1u64, edge_id: 2u64, successor_id: 3u64, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 9u64, hypothesis_index: 0u32 }, scalar_args: empty_span, data_arg_start: 0u64, data_arg_len: 1u64, requirement_start: 1u64, requirement_len: 1u64, instantiation_start: 0u64, instantiation_len: 1u64 }];
-    let enc_a: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_applications_section(@mutable buf[..], 0u64, @apps[..], @ids[..], @insts[..], pool);
+    let insts: [|semantic_extension_tables_prelude_theorems|::TheoremInstantiationEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremInstantiationEntry { source: |semantic_extension_tables_prelude_theorems|::TheoremSourceSpec { tag: |semantic_extension_tables_prelude_theorems|::THEOREM_SOURCE_HYPOTHESIS, declared_id: 0u64, hypothesis_index: 3u32 }, derivations: empty_span }];
+    let apps: [|semantic_extension_tables_prelude_theorems|::TheoremApplicationEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremApplicationEntry { machine_id: 1u64, edge_id: 2u64, successor_id: 3u64, source: |semantic_extension_tables_prelude_theorems|::TheoremSourceSpec { tag: |semantic_extension_tables_prelude_theorems|::THEOREM_SOURCE_DECLARED, declared_id: 9u64, hypothesis_index: 0u32 }, scalar_args: empty_span, data_arg_start: 0u64, data_arg_len: 1u64, requirement_start: 1u64, requirement_len: 1u64, instantiation_start: 0u64, instantiation_len: 1u64 }];
+    let enc_a: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_theorem_applications_section(
+        @mutable buf[..],
+        0u64,
+        @apps[..],
+        @ids[..],
+        @insts[..],
+        pool
+    );
     let dec_a: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_applications(@buf[..], 0u64);
-    let a_ok: bool8 = enc_a.code == |ext|::EXT_OK && dec_a.status == |decl_err|::CODEC_OK && dec_a.count == 1u64 && dec_a.next == enc_a.next_pos;
+    let a_ok: bool8 = enc_a.code == |semantic_extension_tables|::EXT_OK && dec_a.status == |decl_err|::CODEC_OK && dec_a.count == 1u64 && dec_a.next == enc_a.next_pos;
 
     // Citations
-    let cites: [|pre_thm|::TheoremCitationEntry; 1] = [|pre_thm|::TheoremCitationEntry { machine_id: 1u64, site_tag: |pre_thm|::INVOCATION_SITE_WITH_ORDINAL, site_id: 8u64, site_ordinal: 4u32, proof_position: 1u32, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 1u64 }];
-    let enc_c: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_citations_section(@mutable buf[..], 0u64, @cites[..], @insts[..], pool);
+    let cites: [|semantic_extension_tables_prelude_theorems|::TheoremCitationEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremCitationEntry { machine_id: 1u64, site_tag: |semantic_extension_tables_prelude_theorems|::INVOCATION_SITE_WITH_ORDINAL, site_id: 8u64, site_ordinal: 4u32, proof_position: 1u32, source: |semantic_extension_tables_prelude_theorems|::TheoremSourceSpec { tag: |semantic_extension_tables_prelude_theorems|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 1u64 }];
+    let enc_c: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_theorem_citations_section(
+        @mutable buf[..],
+        0u64,
+        @cites[..],
+        @insts[..],
+        pool
+    );
     let dec_c: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_citations(@buf[..], 0u64);
-    let c_ok: bool8 = enc_c.code == |ext|::EXT_OK && dec_c.status == |decl_err|::CODEC_OK && dec_c.count == 1u64 && dec_c.next == enc_c.next_pos;
+    let c_ok: bool8 = enc_c.code == |semantic_extension_tables|::EXT_OK && dec_c.status == |decl_err|::CODEC_OK && dec_c.count == 1u64 && dec_c.next == enc_c.next_pos;
 
     // Bad source tag fails closed
-    let bad_cites: [|pre_thm|::TheoremCitationEntry; 1] = [|pre_thm|::TheoremCitationEntry { machine_id: 1u64, site_tag: 9u8, site_id: 8u64, site_ordinal: 0u32, proof_position: 1u32, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 0u64 }];
-    let bad_c: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_citations_section(@mutable buf[..], 0u64, @bad_cites[..], @insts[..], pool);
-    p_ok && a_ok && c_ok && bad_c.code == |ext|::EXT_ERR_INVALID_TAG
+    let bad_cites: [|semantic_extension_tables_prelude_theorems|::TheoremCitationEntry; 1] = [|semantic_extension_tables_prelude_theorems|::TheoremCitationEntry { machine_id: 1u64, site_tag: 9u8, site_id: 8u64, site_ordinal: 0u32, proof_position: 1u32, source: |semantic_extension_tables_prelude_theorems|::TheoremSourceSpec { tag: |semantic_extension_tables_prelude_theorems|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 0u64 }];
+    let bad_c: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_theorem_citations_section(
+        @mutable buf[..],
+        0u64,
+        @bad_cites[..],
+        @insts[..],
+        pool
+    );
+    p_ok && a_ok && c_ok && bad_c.code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG
 }
 
 machine test_indexed_carriers_formations(
     pool: @[u8]
 ) -> bool8 {
-    let carrier_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 4u64, len: 35u64 };
-    let form_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 39u64, len: 46u64 };
-    let zero_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 0u64 };
+    let carrier_ev: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 4u64, len: 35u64 };
+    let form_ev: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 39u64, len: 46u64 };
+    let zero_ev: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 0u64 };
     let ptypes: [u32; 1] = [1u32];
     let closures: [u32; 2] = [2u32, 7u32];
     let bad_closures: [u32; 2] = [7u32, 7u32];
-    let indexed: [|pre_thm|::IndexedTheoremEntry; 1] = [|pre_thm|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 1u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 2u64 }];
+    let indexed: [|semantic_extension_tables_prelude_theorems|::IndexedTheoremEntry; 1] = [|semantic_extension_tables_prelude_theorems|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 1u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 2u64 }];
     mutable buf: [u8; 512];
     mutable pscratch: [u32; 8];
-    let enc_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(@mutable buf[..], 0u64, @indexed[..], @ptypes[..], @closures[..], pool);
+    let enc_i: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_indexed_theorems_section(
+        @mutable buf[..],
+        0u64,
+        @indexed[..],
+        @ptypes[..],
+        @closures[..],
+        pool
+    );
     let dec_i: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_indexed_theorems(@buf[..], 0u64, 4u64, @mutable pscratch[..]);
     let trunc_i: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_indexed_theorems(@buf[..20u64], 0u64, 4u64, @mutable pscratch[..]);
-    let bad_order_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(
+    let bad_order_i: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_indexed_theorems_section(
         @mutable buf[..],
         0u64,
         @indexed[..],
@@ -256,8 +283,8 @@ machine test_indexed_carriers_formations(
         @bad_closures[..],
         pool
     );
-    let zero_id_indexed: [|pre_thm|::IndexedTheoremEntry; 1] = [|pre_thm|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 0u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 0u64 }];
-    let bad_zid_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(
+    let zero_id_indexed: [|semantic_extension_tables_prelude_theorems|::IndexedTheoremEntry; 1] = [|semantic_extension_tables_prelude_theorems|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 0u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 0u64 }];
+    let bad_zid_i: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_indexed_theorems_section(
         @mutable buf[..],
         0u64,
         @zero_id_indexed[..],
@@ -265,25 +292,35 @@ machine test_indexed_carriers_formations(
         @closures[..],
         pool
     );
-    let i_ok: bool8 = enc_i.code == |ext|::EXT_OK && dec_i.status == |decl_err|::CODEC_OK && dec_i.count == 1u64 && dec_i.next == enc_i.next_pos
-        && trunc_i.status != |decl_err|::CODEC_OK && bad_order_i.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && bad_zid_i.code == |ext|::EXT_ERR_ZERO_IDENTITY;
+    let i_ok: bool8 = enc_i.code == |semantic_extension_tables|::EXT_OK && dec_i.status == |decl_err|::CODEC_OK && dec_i.count == 1u64 && dec_i.next == enc_i.next_pos
+        && trunc_i.status != |decl_err|::CODEC_OK && bad_order_i.code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER && bad_zid_i.code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY;
 
     // Mathematical carriers
-    let carriers: [|pre_thm|::MathematicalCarrierEntry; 1] = [|pre_thm|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: carrier_ev }];
-    let enc_m: |ext|::ExtensionWriteStatus = |pre_thm|::encode_mathematical_carriers_section(@mutable buf[..], 0u64, @carriers[..], pool);
+    let carriers: [|semantic_extension_tables_prelude_theorems|::MathematicalCarrierEntry; 1] = [|semantic_extension_tables_prelude_theorems|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: carrier_ev }];
+    let enc_m: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_mathematical_carriers_section(
+        @mutable buf[..],
+        0u64,
+        @carriers[..],
+        pool
+    );
     let dec_m: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_mathematical_carriers(@buf[..], 0u64, 4u64);
-    let bad_carriers: [|pre_thm|::MathematicalCarrierEntry; 1] = [|pre_thm|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: zero_ev }];
-    let bad_m: |ext|::ExtensionWriteStatus = |pre_thm|::encode_mathematical_carriers_section(@mutable buf[..], 0u64, @bad_carriers[..], pool);
-    let m_ok: bool8 = enc_m.code == |ext|::EXT_OK && dec_m.status == |decl_err|::CODEC_OK && dec_m.count == 1u64 && dec_m.next == enc_m.next_pos
-        && bad_m.code == |ext|::EXT_ERR_EMPTY_REQUIRED_TEXT;
+    let bad_carriers: [|semantic_extension_tables_prelude_theorems|::MathematicalCarrierEntry; 1] = [|semantic_extension_tables_prelude_theorems|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: zero_ev }];
+    let bad_m: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_mathematical_carriers_section(
+        @mutable buf[..],
+        0u64,
+        @bad_carriers[..],
+        pool
+    );
+    let m_ok: bool8 = enc_m.code == |semantic_extension_tables|::EXT_OK && dec_m.status == |decl_err|::CODEC_OK && dec_m.count == 1u64 && dec_m.next == enc_m.next_pos
+        && bad_m.code == |semantic_extension_tables|::EXT_ERR_EMPTY_REQUIRED_TEXT;
 
     // Identity formations (empty + populated + negatives)
-    let empty_rows: [|pre_thm|::IdentityFormationRow; 0] = [];
-    let origins: [|pre_thm|::IdentityFormationOrigin; 1] = [|pre_thm|::IdentityFormationOrigin { start_pos: 2u32, end_pos: 5u32 }];
-    let bad_origins: [|pre_thm|::IdentityFormationOrigin; 1] = [|pre_thm|::IdentityFormationOrigin { start_pos: 5u32, end_pos: 2u32 }];
+    let empty_rows: [|semantic_extension_tables_prelude_theorems|::IdentityFormationRow; 0] = [];
+    let origins: [|semantic_extension_tables_prelude_theorems|::IdentityFormationOrigin; 1] = [|semantic_extension_tables_prelude_theorems|::IdentityFormationOrigin { start_pos: 2u32, end_pos: 5u32 }];
+    let bad_origins: [|semantic_extension_tables_prelude_theorems|::IdentityFormationOrigin; 1] = [|semantic_extension_tables_prelude_theorems|::IdentityFormationOrigin { start_pos: 5u32, end_pos: 2u32 }];
     let subj_cars: [u32; 1] = [1u32];
-    let rows: [|pre_thm|::IdentityFormationRow; 1] = [|pre_thm|::IdentityFormationRow { source_owner: 1u32, source_carrier: 2u32, declaration: 0u32, origin_start: 0u64, origin_len: 1u64, carrier_start: 0u64, carrier_len: 1u64 }];
-    let enc_fe: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+    let rows: [|semantic_extension_tables_prelude_theorems|::IdentityFormationRow; 1] = [|semantic_extension_tables_prelude_theorems|::IdentityFormationRow { source_owner: 1u32, source_carrier: 2u32, declaration: 0u32, origin_start: 0u64, origin_len: 1u64, carrier_start: 0u64, carrier_len: 1u64 }];
+    let enc_fe: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_identity_formations_section(
         @mutable buf[..],
         0u64,
         @empty_rows[..],
@@ -293,7 +330,7 @@ machine test_indexed_carriers_formations(
         pool
     );
     let dec_fe: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_identity_formations(@buf[..], 0u64, 4u64);
-    let bad_fe: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+    let bad_fe: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_identity_formations_section(
         @mutable buf[..],
         0u64,
         @empty_rows[..],
@@ -302,7 +339,7 @@ machine test_indexed_carriers_formations(
         form_ev,
         pool
     );
-    let enc_f: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+    let enc_f: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_identity_formations_section(
         @mutable buf[..],
         0u64,
         @rows[..],
@@ -312,7 +349,7 @@ machine test_indexed_carriers_formations(
         pool
     );
     let dec_f: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_identity_formations(@buf[..], 0u64, 4u64);
-    let bad_fo: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+    let bad_fo: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_identity_formations_section(
         @mutable buf[..],
         0u64,
         @rows[..],
@@ -321,8 +358,8 @@ machine test_indexed_carriers_formations(
         form_ev,
         pool
     );
-    let dup_rows: [|pre_thm|::IdentityFormationRow; 2] = [rows[0u64], rows[0u64]];
-    let bad_fd: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+    let dup_rows: [|semantic_extension_tables_prelude_theorems|::IdentityFormationRow; 2] = [rows[0u64], rows[0u64]];
+    let bad_fd: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude_theorems|::encode_identity_formations_section(
         @mutable buf[..],
         0u64,
         @dup_rows[..],
@@ -331,25 +368,25 @@ machine test_indexed_carriers_formations(
         form_ev,
         pool
     );
-    let f_ok: bool8 = enc_fe.code == |ext|::EXT_OK && dec_fe.status == |decl_err|::CODEC_OK && dec_fe.count == 0u64 && dec_fe.next == enc_fe.next_pos
-        && bad_fe.code == |ext|::EXT_ERR_INVALID_SPAN && enc_f.code == |ext|::EXT_OK && dec_f.status == |decl_err|::CODEC_OK && dec_f.count == 1u64
-        && dec_f.next == enc_f.next_pos && bad_fo.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && bad_fd.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER;
+    let f_ok: bool8 = enc_fe.code == |semantic_extension_tables|::EXT_OK && dec_fe.status == |decl_err|::CODEC_OK && dec_fe.count == 0u64 && dec_fe.next == enc_fe.next_pos
+        && bad_fe.code == |semantic_extension_tables|::EXT_ERR_INVALID_SPAN && enc_f.code == |semantic_extension_tables|::EXT_OK && dec_f.status == |decl_err|::CODEC_OK
+        && dec_f.count == 1u64 && dec_f.next == enc_f.next_pos && bad_fo.code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER && bad_fd.code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER;
     i_ok && m_ok && f_ok
 }
 
 machine test_scalar_qualifications(
     pool: @[u8]
 ) -> bool8 {
-    let absent_pol: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 85u64, len: 1u64 };
-    let bad_pol: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 86u64, len: 1u64 };
-    let zero_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 0u64 };
+    let absent_pol: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 85u64, len: 1u64 };
+    let bad_pol: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 86u64, len: 1u64 };
+    let zero_span: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 0u64, len: 0u64 };
     let memberships: [u64; 1] = [5u64];
-    let routes: [|pre|::EstablishmentRouteEntry; 2] = [
-        |pre|::EstablishmentRouteEntry { tag: 4u8, declaration_identity: 1u32, route_identity: 1u32 },
-        |pre|::EstablishmentRouteEntry { tag: 5u8, declaration_identity: 0u32, route_identity: 1u32 }
+    let routes: [|semantic_extension_tables_prelude|::EstablishmentRouteEntry; 2] = [
+        |semantic_extension_tables_prelude|::EstablishmentRouteEntry { tag: 4u8, declaration_identity: 1u32, route_identity: 1u32 },
+        |semantic_extension_tables_prelude|::EstablishmentRouteEntry { tag: 5u8, declaration_identity: 0u32, route_identity: 1u32 }
     ];
-    let domains: [|pre|::ScalarDomainEntry; 2] = [
-        |pre|::ScalarDomainEntry {
+    let domains: [|semantic_extension_tables_prelude|::ScalarDomainEntry; 2] = [
+        |semantic_extension_tables_prelude|::ScalarDomainEntry {
             domain_id: 10u64,
             semantic_domain_id: 1u64,
             has_memberships: false,
@@ -365,7 +402,7 @@ machine test_scalar_qualifications(
             route_len: 0u64,
             access_policy: absent_pol
         },
-        |pre|::ScalarDomainEntry {
+        |semantic_extension_tables_prelude|::ScalarDomainEntry {
             domain_id: 20u64,
             semantic_domain_id: 2u64,
             has_memberships: true,
@@ -382,24 +419,24 @@ machine test_scalar_qualifications(
             access_policy: absent_pol
         }
     ];
-    let origins: [|pre|::ReturnOriginEntry; 2] = [
-        |pre|::ReturnOriginEntry { tag: 0u8, route_ordinal: 0u32 },
-        |pre|::ReturnOriginEntry { tag: 1u8, route_ordinal: 4u32 }
+    let origins: [|semantic_extension_tables_prelude|::ReturnOriginEntry; 2] = [
+        |semantic_extension_tables_prelude|::ReturnOriginEntry { tag: 0u8, route_ordinal: 0u32 },
+        |semantic_extension_tables_prelude|::ReturnOriginEntry { tag: 1u8, route_ordinal: 4u32 }
     ];
-    let returns: [|pre|::ScalarReturnEntry; 1] = [|pre|::ScalarReturnEntry { machine_id: 1u64, edge_id: 2u64, source_id: 3u64, result_id: 4u64, site_tag: 1u8, completion_ordinal: 2u32, domain_id: 10u64, origin_start: 0u64, origin_len: 2u64 }];
+    let returns: [|semantic_extension_tables_prelude|::ScalarReturnEntry; 1] = [|semantic_extension_tables_prelude|::ScalarReturnEntry { machine_id: 1u64, edge_id: 2u64, source_id: 3u64, result_id: 4u64, site_tag: 1u8, completion_ordinal: 2u32, domain_id: 10u64, origin_start: 0u64, origin_len: 2u64 }];
     let set_doms: [u64; 2] = [10u64, 20u64];
-    let sets: [|pre|::QualificationSetEntry; 1] = [|pre|::QualificationSetEntry { set_id: 3u64, domain_start: 0u64, domain_len: 2u64 }];
-    let fields: [|pre|::QualifiedCarrierRow; 1] = [|pre|::QualifiedCarrierRow { key_id: 7u64, scalar_type: make_scalar_u32(), qualification_set: 3u64 }];
-    let prims: [|pre|::QualifiedCarrierRow; 1] = [|pre|::QualifiedCarrierRow { key_id: 8u64, scalar_type: make_scalar_bool(), qualification_set: 3u64 }];
-    let coercions: [|pre|::ScalarCoercionEntry; 2] = [
-        |pre|::ScalarCoercionEntry {
+    let sets: [|semantic_extension_tables_prelude|::QualificationSetEntry; 1] = [|semantic_extension_tables_prelude|::QualificationSetEntry { set_id: 3u64, domain_start: 0u64, domain_len: 2u64 }];
+    let fields: [|semantic_extension_tables_prelude|::QualifiedCarrierRow; 1] = [|semantic_extension_tables_prelude|::QualifiedCarrierRow { key_id: 7u64, scalar_type: make_scalar_u32(), qualification_set: 3u64 }];
+    let prims: [|semantic_extension_tables_prelude|::QualifiedCarrierRow; 1] = [|semantic_extension_tables_prelude|::QualifiedCarrierRow { key_id: 8u64, scalar_type: make_scalar_bool(), qualification_set: 3u64 }];
+    let coercions: [|semantic_extension_tables_prelude|::ScalarCoercionEntry; 2] = [
+        |semantic_extension_tables_prelude|::ScalarCoercionEntry {
             machine_id: 1u64,
             edge_id: 2u64,
             argument_ordinal: 0u32,
             source_id: 1u64,
             destination_id: 2u64
         },
-        |pre|::ScalarCoercionEntry {
+        |semantic_extension_tables_prelude|::ScalarCoercionEntry {
             machine_id: 1u64,
             edge_id: 2u64,
             argument_ordinal: 1u32,
@@ -407,10 +444,10 @@ machine test_scalar_qualifications(
             destination_id: 2u64
         }
     ];
-    let floats: [|pre|::FloatEntryRangeRow; 1] = [|pre|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 2u8, min_bits: 0u64, max_format: 2u8, max_bits: 4607182418800017408u64, max_inclusive: true }];
-    let ints: [|pre|::IntegerEntryRangeRow; 1] = [|pre|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 1u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 100u64, high: 0u64 } } }];
+    let floats: [|semantic_extension_tables_prelude|::FloatEntryRangeRow; 1] = [|semantic_extension_tables_prelude|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 2u8, min_bits: 0u64, max_format: 2u8, max_bits: 4607182418800017408u64, max_inclusive: true }];
+    let ints: [|semantic_extension_tables_prelude|::IntegerEntryRangeRow; 1] = [|semantic_extension_tables_prelude|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 1u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 100u64, high: 0u64 } } }];
     mutable buf: [u8; 1024];
-    let enc_q: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+    let enc_q: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_qualifications_section(
         @mutable buf[..],
         0u64,
         @domains[..],
@@ -429,15 +466,15 @@ machine test_scalar_qualifications(
     );
     let dec_q: |prelude_dec|::ScalarQualificationsResult = |prelude_dec|::decode_scalar_qualifications(@buf[..], 0u64, 4u64);
     let trunc_q: |prelude_dec|::ScalarQualificationsResult = |prelude_dec|::decode_scalar_qualifications(@buf[..40u64], 0u64, 4u64);
-    let q_ok: bool8 = enc_q.code == |ext|::EXT_OK && dec_q.status == |decl_err|::CODEC_OK && dec_q.domain_count == 2u64 && dec_q.return_count == 1u64
-        && dec_q.set_count == 1u64 && dec_q.field_count == 1u64 && dec_q.primitive_count == 1u64 && dec_q.coercion_count == 2u64 && dec_q.float_entry_range_count == 1u64
-        && dec_q.integer_entry_range_count == 1u64 && dec_q.next == enc_q.next_pos && trunc_q.status != |decl_err|::CODEC_OK;
+    let q_ok: bool8 = enc_q.code == |semantic_extension_tables|::EXT_OK && dec_q.status == |decl_err|::CODEC_OK && dec_q.domain_count == 2u64
+        && dec_q.return_count == 1u64 && dec_q.set_count == 1u64 && dec_q.field_count == 1u64 && dec_q.primitive_count == 1u64 && dec_q.coercion_count == 2u64
+        && dec_q.float_entry_range_count == 1u64 && dec_q.integer_entry_range_count == 1u64 && dec_q.next == enc_q.next_pos && trunc_q.status != |decl_err|::CODEC_OK;
 
     // Negatives: invalid access policy, mismatched float formats, inverted integer range
-    let bad_doms: [|pre|::ScalarDomainEntry; 1] = [|pre|::ScalarDomainEntry { domain_id: 10u64, semantic_domain_id: 1u64, has_memberships: false, membership_start: 0u64, membership_len: 0u64, domain_identity: 1u32, carrier: make_scalar_u32(), has_predicate: false, predicate_subject_id: 0u64, predicate_proposition: zero_span, has_routes: false, route_start: 0u64, route_len: 0u64, access_policy: bad_pol }];
-    let bad_floats: [|pre|::FloatEntryRangeRow; 1] = [|pre|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 1u8, min_bits: 0u64, max_format: 2u8, max_bits: 0u64, max_inclusive: false }];
-    let bad_ints: [|pre|::IntegerEntryRangeRow; 1] = [|pre|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 50u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 } } }];
-    let r_bad_pol: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+    let bad_doms: [|semantic_extension_tables_prelude|::ScalarDomainEntry; 1] = [|semantic_extension_tables_prelude|::ScalarDomainEntry { domain_id: 10u64, semantic_domain_id: 1u64, has_memberships: false, membership_start: 0u64, membership_len: 0u64, domain_identity: 1u32, carrier: make_scalar_u32(), has_predicate: false, predicate_subject_id: 0u64, predicate_proposition: zero_span, has_routes: false, route_start: 0u64, route_len: 0u64, access_policy: bad_pol }];
+    let bad_floats: [|semantic_extension_tables_prelude|::FloatEntryRangeRow; 1] = [|semantic_extension_tables_prelude|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 1u8, min_bits: 0u64, max_format: 2u8, max_bits: 0u64, max_inclusive: false }];
+    let bad_ints: [|semantic_extension_tables_prelude|::IntegerEntryRangeRow; 1] = [|semantic_extension_tables_prelude|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 50u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 } } }];
+    let r_bad_pol: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_qualifications_section(
         @mutable buf[..],
         0u64,
         @bad_doms[..],
@@ -454,7 +491,7 @@ machine test_scalar_qualifications(
         @ints[..],
         pool
     );
-    let r_bad_flt: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+    let r_bad_flt: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_qualifications_section(
         @mutable buf[..],
         0u64,
         @domains[..],
@@ -471,7 +508,7 @@ machine test_scalar_qualifications(
         @ints[..],
         pool
     );
-    let r_bad_int: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+    let r_bad_int: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_qualifications_section(
         @mutable buf[..],
         0u64,
         @domains[..],
@@ -488,61 +525,92 @@ machine test_scalar_qualifications(
         @bad_ints[..],
         pool
     );
-    q_ok && r_bad_pol.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_flt.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_int.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+    q_ok && r_bad_pol.code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG && r_bad_flt.code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG
+        && r_bad_int.code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER
 }
 
 machine test_quotients_and_folded(
     pool: @[u8]
 ) -> bool8 {
-    let quot_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 87u64, len: 4u64 };
-    let tgt_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 91u64, len: 12u64 };
-    let rel: |pre|::RelationIdentitySpec = |pre|::RelationIdentitySpec {
+    let quot_txt: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 87u64, len: 4u64 };
+    let tgt_txt: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 91u64, len: 12u64 };
+    let rel: |semantic_extension_tables_prelude|::RelationIdentitySpec = |semantic_extension_tables_prelude|::RelationIdentitySpec {
         first: quot_txt,
         second: quot_txt,
         third: quot_txt,
         fourth: quot_txt
     };
-    let reps: [|pre|::QuotientRepresentationEntry; 1] = [|pre|::QuotientRepresentationEntry { quotient_id: 1u64, carrier_id: 2u64, quotient_identity: 1u32, carrier_identity: 2u32, relation: rel }];
-    let pos_in: [|pre|::PositionalRelationSpec; 1] = [|pre|::PositionalRelationSpec { tag: |pre|::QUOTIENT_POS_RELATION, relation: rel, public_type: quot_txt, representation_type: quot_txt }];
-    let ops: [|pre|::QuotientOperationEntry; 1] = [|pre|::QuotientOperationEntry { public_machine: 3u64, representation_machine: 4u64, call_id: 5u64, input_start: 0u64, input_len: 1u64, result: |pre|::PositionalRelationSpec { tag: |pre|::QUOTIENT_POS_EXACT, relation: rel, public_type: quot_txt, representation_type: quot_txt } }];
+    let reps: [|semantic_extension_tables_prelude|::QuotientRepresentationEntry; 1] = [|semantic_extension_tables_prelude|::QuotientRepresentationEntry { quotient_id: 1u64, carrier_id: 2u64, quotient_identity: 1u32, carrier_identity: 2u32, relation: rel }];
+    let position_in: [|semantic_extension_tables_prelude|::PositionalRelationSpec; 1] = [|semantic_extension_tables_prelude|::PositionalRelationSpec { tag: |semantic_extension_tables_prelude|::QUOTIENT_POS_RELATION, relation: rel, public_type: quot_txt, representation_type: quot_txt }];
+    let operations: [|semantic_extension_tables_prelude|::QuotientOperationEntry; 1] = [|semantic_extension_tables_prelude|::QuotientOperationEntry { public_machine: 3u64, representation_machine: 4u64, call_id: 5u64, input_start: 0u64, input_len: 1u64, result: |semantic_extension_tables_prelude|::PositionalRelationSpec { tag: |semantic_extension_tables_prelude|::QUOTIENT_POS_EXACT, relation: rel, public_type: quot_txt, representation_type: quot_txt } }];
     let adapts: [|decl_tags|::QuotientAdaptationRecord; 1] = [|decl_tags|::QuotientAdaptationRecord { machine_id: 1u64, copy_id: 2u64, source_id: 3u64, result_id: 4u64, source_type: 5u64, result_type: 6u64, representation: 0u32, license_tag: |decl_tags|::QUOTIENT_LICENSE_INPUT, license_operation: 1u32, license_position: 2u32 }];
     mutable buf: [u8; 512];
-    let enc_qt: |ext|::ExtensionWriteStatus = |pre|::encode_quotient_catalog_section(
+    let enc_qt: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_quotient_catalog_section(
         @mutable buf[..],
         0u64,
         @reps[..],
-        @ops[..],
-        @pos_in[..],
+        @operations[..],
+        @position_in[..],
         @adapts[..],
         pool
     );
     let dec_qt: |prelude_dec|::QuotientCatalogResult = |prelude_dec|::decode_quotient_catalog(@buf[..], 0u64, 4u64);
     let trunc_qt: |prelude_dec|::QuotientCatalogResult = |prelude_dec|::decode_quotient_catalog(@buf[..20u64], 0u64, 4u64);
-    let qt_ok: bool8 = enc_qt.code == |ext|::EXT_OK && dec_qt.status == |decl_err|::CODEC_OK && dec_qt.representation_count == 1u64 && dec_qt.operation_count == 1u64
-        && dec_qt.adaptation_count == 1u64 && dec_qt.next == enc_qt.next_pos && trunc_qt.status != |decl_err|::CODEC_OK;
+    let qt_ok: bool8 = enc_qt.code == |semantic_extension_tables|::EXT_OK && dec_qt.status == |decl_err|::CODEC_OK && dec_qt.representation_count == 1u64
+        && dec_qt.operation_count == 1u64 && dec_qt.adaptation_count == 1u64 && dec_qt.next == enc_qt.next_pos && trunc_qt.status != |decl_err|::CODEC_OK;
 
     // Folded constants
-    let deps: [|pre|::FoldedDependencyEntry; 1] = [|pre|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 1u32, plan_digest: make_nonzero_digest(), has_candidate: true, boundary_id: 4u64, machine_id: 5u64, declaration_identity: 2u32 }];
-    let enc_fc: |ext|::ExtensionWriteStatus = |pre|::encode_folded_constants_section(@mutable buf[..], 0u64, true, tgt_txt, @deps[..], pool);
+    let deps: [|semantic_extension_tables_prelude|::FoldedDependencyEntry; 1] = [|semantic_extension_tables_prelude|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 1u32, plan_digest: make_nonzero_digest(), has_candidate: true, boundary_id: 4u64, machine_id: 5u64, declaration_identity: 2u32 }];
+    let enc_fc: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_folded_constants_section(
+        @mutable buf[..],
+        0u64,
+        true,
+        tgt_txt,
+        @deps[..],
+        pool
+    );
     let dec_fc: |prelude_dec|::FoldedConstantsResult = |prelude_dec|::decode_folded_constants(@buf[..], 0u64, 4u64);
-    let bad_deps: [|pre|::FoldedDependencyEntry; 1] = [|pre|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 0u32, plan_digest: make_nonzero_digest(), has_candidate: false, boundary_id: 0u64, machine_id: 0u64, declaration_identity: 0u32 }];
-    let bad_fc: |ext|::ExtensionWriteStatus = |pre|::encode_folded_constants_section(@mutable buf[..], 0u64, false, tgt_txt, @bad_deps[..], pool);
-    qt_ok && enc_fc.code == |ext|::EXT_OK && dec_fc.status == |decl_err|::CODEC_OK && dec_fc.has_target && dec_fc.dependency_count == 1u64 && dec_fc.next == enc_fc.next_pos
-        && bad_fc.code == |ext|::EXT_ERR_ZERO_IDENTITY
+    let bad_deps: [|semantic_extension_tables_prelude|::FoldedDependencyEntry; 1] = [|semantic_extension_tables_prelude|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 0u32, plan_digest: make_nonzero_digest(), has_candidate: false, boundary_id: 0u64, machine_id: 0u64, declaration_identity: 0u32 }];
+    let bad_fc: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_folded_constants_section(
+        @mutable buf[..],
+        0u64,
+        false,
+        tgt_txt,
+        @bad_deps[..],
+        pool
+    );
+    qt_ok && enc_fc.code == |semantic_extension_tables|::EXT_OK && dec_fc.status == |decl_err|::CODEC_OK && dec_fc.has_target && dec_fc.dependency_count == 1u64
+        && dec_fc.next == enc_fc.next_pos && bad_fc.code == |semantic_extension_tables|::EXT_ERR_ZERO_IDENTITY
 }
 
 machine test_scalar_applications(
     pool: @[u8]
 ) -> bool8 {
-    let pred_desc: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 103u64, len: 4u64 };
+    let pred_desc: |semantic_extension_tables|::ExtensionByteSpan = |semantic_extension_tables|::ExtensionByteSpan { start: 103u64, len: 4u64 };
     let words: [u64; 2] = [5u64, 10u64];
-    let bi_zero: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 0u64, word_len: 0u64 };
-    let bi_five: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 0u64, word_len: 1u64 };
-    let bi_ten: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 1u64, word_len: 1u64 };
-    let bi_neg_zero: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: true, word_start: 0u64, word_len: 0u64 };
-    let decls: [|pre|::ScalarApplicationDeclEntry; 2] = [
-        |pre|::ScalarApplicationDeclEntry {
-            tag: |pre|::SCALAR_APP_LAYOUT,
+    let bi_zero: |semantic_extension_tables_prelude|::BigIntSpec = |semantic_extension_tables_prelude|::BigIntSpec {
+        negative: false,
+        word_start: 0u64,
+        word_len: 0u64
+    };
+    let bi_five: |semantic_extension_tables_prelude|::BigIntSpec = |semantic_extension_tables_prelude|::BigIntSpec {
+        negative: false,
+        word_start: 0u64,
+        word_len: 1u64
+    };
+    let bi_ten: |semantic_extension_tables_prelude|::BigIntSpec = |semantic_extension_tables_prelude|::BigIntSpec {
+        negative: false,
+        word_start: 1u64,
+        word_len: 1u64
+    };
+    let bi_neg_zero: |semantic_extension_tables_prelude|::BigIntSpec = |semantic_extension_tables_prelude|::BigIntSpec {
+        negative: true,
+        word_start: 0u64,
+        word_len: 0u64
+    };
+    let declarations: [|semantic_extension_tables_prelude|::ScalarApplicationDeclEntry; 2] = [
+        |semantic_extension_tables_prelude|::ScalarApplicationDeclEntry {
+            tag: |semantic_extension_tables_prelude|::SCALAR_APP_LAYOUT,
             subject_id: 1u64,
             measurement_tag: 1u8,
             semantics_version: 2u32,
@@ -550,8 +618,8 @@ machine test_scalar_applications(
             entry_id: 0u64,
             scalar_type: make_scalar_u32()
         },
-        |pre|::ScalarApplicationDeclEntry {
-            tag: |pre|::SCALAR_APP_EVALUATE,
+        |semantic_extension_tables_prelude|::ScalarApplicationDeclEntry {
+            tag: |semantic_extension_tables_prelude|::SCALAR_APP_EVALUATE,
             subject_id: 0u64,
             measurement_tag: 0u8,
             semantics_version: 0u32,
@@ -560,8 +628,8 @@ machine test_scalar_applications(
             scalar_type: make_scalar_bool()
         }
     ];
-    let obs_id: |pre|::RangeObservationSpec = |pre|::RangeObservationSpec {
-        tag: |pre|::RANGE_OBS_ID,
+    let obs_id: |semantic_extension_tables_prelude|::RangeObservationSpec = |semantic_extension_tables_prelude|::RangeObservationSpec {
+        tag: |semantic_extension_tables_prelude|::RANGE_OBS_ID,
         bigint_value: bi_zero,
         observed_id: 7u64,
         application_id: 0u64,
@@ -569,36 +637,40 @@ machine test_scalar_applications(
         result_id: 0u64,
         scalar_type: make_scalar_u32()
     };
-    let steps: [|pre|::BoundStepEntry; 3] = [
-        |pre|::BoundStepEntry {
-            tag: |pre|::BOUND_STEP_CONST,
+    let steps: [|semantic_extension_tables_prelude|::BoundStepEntry; 3] = [
+        |semantic_extension_tables_prelude|::BoundStepEntry {
+            tag: |semantic_extension_tables_prelude|::BOUND_STEP_CONST,
             low_bound: bi_zero,
             high_bound: bi_five,
             observation: obs_id
         },
-        |pre|::BoundStepEntry {
-            tag: |pre|::BOUND_STEP_OBS,
+        |semantic_extension_tables_prelude|::BoundStepEntry {
+            tag: |semantic_extension_tables_prelude|::BOUND_STEP_OBS,
             low_bound: bi_zero,
             high_bound: bi_zero,
             observation: obs_id
         },
-        |pre|::BoundStepEntry {
+        |semantic_extension_tables_prelude|::BoundStepEntry {
             tag: 3u8,
             low_bound: bi_zero,
             high_bound: bi_zero,
             observation: obs_id
         }
     ];
-    let subj_self: |pre|::ConditionSubjectSpec = |pre|::ConditionSubjectSpec {
-        tag: |pre|::COND_SUBJECT_SELF,
+    let subj_self: |semantic_extension_tables_prelude|::ConditionSubjectSpec = |semantic_extension_tables_prelude|::ConditionSubjectSpec {
+        tag: |semantic_extension_tables_prelude|::COND_SUBJECT_SELF,
         ordinal: 0u32,
         target_id: 0u64
     };
-    let subj_id: |pre|::ConditionSubjectSpec = |pre|::ConditionSubjectSpec { tag: |pre|::COND_SUBJECT_ID, ordinal: 0u32, target_id: 9u64 };
-    let ranges: [|pre|::RangeConditionEntry; 1] = [|pre|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |pre|::RANGE_REQ_BOUNDED, minimum: bi_zero, maximum: bi_ten, step_start: 0u64, step_len: 3u64 }];
-    let nodes: [|pre|::PredicateNodeEntry; 3] = [
-        |pre|::PredicateNodeEntry {
-            tag: |pre|::PRED_NODE_OBS,
+    let subj_id: |semantic_extension_tables_prelude|::ConditionSubjectSpec = |semantic_extension_tables_prelude|::ConditionSubjectSpec {
+        tag: |semantic_extension_tables_prelude|::COND_SUBJECT_ID,
+        ordinal: 0u32,
+        target_id: 9u64
+    };
+    let ranges: [|semantic_extension_tables_prelude|::RangeConditionEntry; 1] = [|semantic_extension_tables_prelude|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |semantic_extension_tables_prelude|::RANGE_REQ_BOUNDED, minimum: bi_zero, maximum: bi_ten, step_start: 0u64, step_len: 3u64 }];
+    let nodes: [|semantic_extension_tables_prelude|::PredicateNodeEntry; 3] = [
+        |semantic_extension_tables_prelude|::PredicateNodeEntry {
+            tag: |semantic_extension_tables_prelude|::PRED_NODE_OBS,
             bigint_value: bi_zero,
             bool_value: false,
             observation: obs_id,
@@ -607,8 +679,8 @@ machine test_scalar_applications(
             left_index: 0u32,
             right_index: 0u32
         },
-        |pre|::PredicateNodeEntry {
-            tag: |pre|::PRED_NODE_BIGINT,
+        |semantic_extension_tables_prelude|::PredicateNodeEntry {
+            tag: |semantic_extension_tables_prelude|::PRED_NODE_BIGINT,
             bigint_value: bi_five,
             bool_value: false,
             observation: obs_id,
@@ -617,8 +689,8 @@ machine test_scalar_applications(
             left_index: 0u32,
             right_index: 0u32
         },
-        |pre|::PredicateNodeEntry {
-            tag: |pre|::PRED_NODE_BINOP,
+        |semantic_extension_tables_prelude|::PredicateNodeEntry {
+            tag: |semantic_extension_tables_prelude|::PRED_NODE_BINOP,
             bigint_value: bi_zero,
             bool_value: false,
             observation: obs_id,
@@ -628,14 +700,14 @@ machine test_scalar_applications(
             right_index: 1u32
         }
     ];
-    let preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 2u32 }];
-    let comps: [|pre|::CompletionConditionEntry; 1] = [|pre|::CompletionConditionEntry { subject: subj_id, application_id: 9u64 }];
+    let preds: [|semantic_extension_tables_prelude|::PredicateConditionEntry; 1] = [|semantic_extension_tables_prelude|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 2u32 }];
+    let comps: [|semantic_extension_tables_prelude|::CompletionConditionEntry; 1] = [|semantic_extension_tables_prelude|::CompletionConditionEntry { subject: subj_id, application_id: 9u64 }];
     mutable buf: [u8; 512];
     mutable kind_scratch: [bool8; 8];
-    let enc_sa: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+    let enc_sa: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_applications_section(
         @mutable buf[..],
         0u64,
-        @decls[..],
+        @declarations[..],
         @ranges[..],
         @steps[..],
         @preds[..],
@@ -651,15 +723,15 @@ machine test_scalar_applications(
     //   plans=0 (4), deps=0 (4), ordinals=0 (4), owners=0 (4), calls=0 (4),
     //   summaries=0 (4), rec_components=0 (4) => 38 zero bytes.
     // Negatives checked via encoder error codes!
-    let bad_ranges: [|pre|::RangeConditionEntry; 1] = [|pre|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |pre|::RANGE_REQ_BOUNDED, minimum: bi_ten, maximum: bi_zero, step_start: 0u64, step_len: 3u64 }];
-    let bad_preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 0u32 }];
-    let bad_neg_zero: [|pre|::PredicateNodeEntry; 1] = [|pre|::PredicateNodeEntry { tag: |pre|::PRED_NODE_BIGINT, bigint_value: bi_neg_zero, bool_value: false, observation: obs_id, child_index: 0u32, op_tag: 0u8, left_index: 0u32, right_index: 0u32 }];
-    let bad_neg_preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 1u64, root_index: 0u32 }];
+    let bad_ranges: [|semantic_extension_tables_prelude|::RangeConditionEntry; 1] = [|semantic_extension_tables_prelude|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |semantic_extension_tables_prelude|::RANGE_REQ_BOUNDED, minimum: bi_ten, maximum: bi_zero, step_start: 0u64, step_len: 3u64 }];
+    let bad_preds: [|semantic_extension_tables_prelude|::PredicateConditionEntry; 1] = [|semantic_extension_tables_prelude|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 0u32 }];
+    let bad_neg_zero: [|semantic_extension_tables_prelude|::PredicateNodeEntry; 1] = [|semantic_extension_tables_prelude|::PredicateNodeEntry { tag: |semantic_extension_tables_prelude|::PRED_NODE_BIGINT, bigint_value: bi_neg_zero, bool_value: false, observation: obs_id, child_index: 0u32, op_tag: 0u8, left_index: 0u32, right_index: 0u32 }];
+    let bad_neg_preds: [|semantic_extension_tables_prelude|::PredicateConditionEntry; 1] = [|semantic_extension_tables_prelude|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 1u64, root_index: 0u32 }];
     mutable bad_buf: [u8; 256];
-    let r_bad_rng: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+    let r_bad_rng: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_applications_section(
         @mutable bad_buf[..],
         0u64,
-        @decls[..],
+        @declarations[..],
         @bad_ranges[..],
         @steps[..],
         @preds[..],
@@ -669,10 +741,10 @@ machine test_scalar_applications(
         @words[..],
         pool
     );
-    let r_bad_root: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+    let r_bad_root: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_applications_section(
         @mutable bad_buf[..],
         0u64,
-        @decls[..],
+        @declarations[..],
         @ranges[..],
         @steps[..],
         @bad_preds[..],
@@ -682,10 +754,10 @@ machine test_scalar_applications(
         @words[..],
         pool
     );
-    let r_bad_bi: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+    let r_bad_bi: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables_prelude|::encode_scalar_applications_section(
         @mutable bad_buf[..],
         0u64,
-        @decls[..],
+        @declarations[..],
         @ranges[..],
         @steps[..],
         @bad_neg_preds[..],
@@ -698,32 +770,48 @@ machine test_scalar_applications(
     // Short-buffer checks for prelude header minimums in `semantic_sections.omg`.
     mutable short_71: [u8; 71];
     mutable short_20: [u8; 20];
-    let rej_71: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable bad_buf[..], 0u64, @short_71[..], 72u64);
-    let rej_20: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable bad_buf[..], 0u64, @short_20[..], 21u64);
+    let rej_71: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::copy_encoded_sections(
+        @mutable bad_buf[..],
+        0u64,
+        @short_71[..],
+        72u64
+    );
+    let rej_20: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::copy_encoded_sections(
+        @mutable bad_buf[..],
+        0u64,
+        @short_20[..],
+        21u64
+    );
 
     // Decode scalar_applications + empty proof_scope trailer:
     //   11 u32 counts + 2 bool flags (has_obligations, unscoped_recipe) = 46 zero bytes.
     mutable pscratch: [u32; 8];
-    let dec_sa: |prelude_dec|::ScalarApplicationsResult = match enc_sa.code == |ext|::EXT_OK && enc_sa.next_pos <= 450u64 {
+    let dec_sa: |prelude_dec|::ScalarApplicationsResult = match enc_sa.code == |semantic_extension_tables|::EXT_OK && enc_sa.next_pos <= 450u64 {
         true -> {
             mutable zero_trailer: [u8; 46];
-            let app_res: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable buf[..], enc_sa.next_pos, @zero_trailer[..], 46u64);
-            match app_res.code == |ext|::EXT_OK {
+            let trailer_write_result: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::copy_encoded_sections(
+                @mutable buf[..],
+                enc_sa.next_pos,
+                @zero_trailer[..],
+                46u64
+            );
+            match trailer_write_result.code == |semantic_extension_tables|::EXT_OK {
                 true -> |prelude_dec|::decode_scalar_applications(@buf[..], 0u64, 4u64, @mutable pscratch[..]),
                 false -> |prelude_dec|::ScalarApplicationsResult { status: |decl_err|::CODEC_ERR_UNEXPECTED_END, .. }
             }
         },
         false -> |prelude_dec|::ScalarApplicationsResult { status: |decl_err|::CODEC_ERR_UNEXPECTED_END, .. }
     };
-    enc_sa.code == |ext|::EXT_OK && dec_sa.status == |decl_err|::CODEC_OK && dec_sa.application_count == 2u64 && dec_sa.range_condition_count == 1u64
-        && dec_sa.predicate_condition_count == 1u64 && dec_sa.completion_condition_count == 1u64 && r_bad_rng.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
-        && r_bad_root.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_bi.code == |ext|::EXT_ERR_INVALID_SPAN && rej_71.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
-        && rej_20.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
+    enc_sa.code == |semantic_extension_tables|::EXT_OK && dec_sa.status == |decl_err|::CODEC_OK && dec_sa.application_count == 2u64 && dec_sa.range_condition_count == 1u64
+        && dec_sa.predicate_condition_count == 1u64 && dec_sa.completion_condition_count == 1u64 && r_bad_rng.code == |semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER
+        && r_bad_root.code == |semantic_extension_tables|::EXT_ERR_INVALID_TAG && r_bad_bi.code == |semantic_extension_tables|::EXT_ERR_INVALID_SPAN
+        && rej_71.code == |semantic_extension_tables|::EXT_ERR_TRAILING_OR_TRUNCATED && rej_20.code == |semantic_extension_tables|::EXT_ERR_TRAILING_OR_TRUNCATED
 }
 
 machine run_all_prelude_tests()
     satisfies SemanticExtensionPreludeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 110];
     fill_payload_pool(@mutable pool);
     require_true(test_theorem_sections(@pool[..]));

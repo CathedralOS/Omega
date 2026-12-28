@@ -416,8 +416,8 @@ fn computed_scalars_follow_typed_operations_and_memoize_shared_inputs() {
 #[test]
 fn scalar_constants_keep_arithmetic_failures_cycles_and_unknown_inputs_unknown() {
     use semantic_vocabulary::ScalarTerm;
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let integer = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer = ScalarType::Integer(integer_type);
     let id = |raw| ValueId::new(raw).unwrap();
     let mut constants = ScalarConstants::for_values((1..=8).map(id));
     let mut origin = |value: ValueId| {
@@ -425,12 +425,12 @@ fn scalar_constants_keep_arithmetic_failures_cycles_and_unknown_inputs_unknown()
             1 => ScalarConstantOrigin::Literal(integer, IntegerValue::Unsigned(255)),
             2 => ScalarConstantOrigin::Literal(integer, IntegerValue::Unsigned(1)),
             3 => ScalarConstantOrigin::Computed(ScalarTerm::ExactIntegerAdd {
-                scalar_type: ty,
+                scalar_type: integer_type,
                 left: Box::new(ScalarTerm::value(id(1), integer)),
                 right: Box::new(ScalarTerm::value(id(2), integer)),
             }),
             4 => ScalarConstantOrigin::Computed(ScalarTerm::WrappingIntegerAdd {
-                scalar_type: ty,
+                scalar_type: integer_type,
                 left: Box::new(ScalarTerm::value(id(1), integer)),
                 right: Box::new(ScalarTerm::value(id(2), integer)),
             }),

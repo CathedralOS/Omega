@@ -7,7 +7,7 @@
 // - `runtime_callables_and_predicates_test.omg`: Psi + native verification suite.
 
 use runtime_callable_scopes_and_types.omg as rcst;
-use type_predicates.omg as tp;
+use type_predicates.omg;
 
 public machine runtime_callables_bind_scopes(
     scopes: @[|rcst|::CallableScopeRow],
@@ -18,9 +18,9 @@ public machine runtime_callables_bind_scopes(
 }
 
 public machine runtime_callables_has_type_role(
-    expressions: @[|tp|::PredicateExpressionRow],
+    expressions: @[|type_predicates|::PredicateExpressionRow],
     type_parameter_bitmap: @[u64],
     expression_index: u32
 ) -> bool8 {
-    |tp|::has_type_role(expressions, type_parameter_bitmap, expression_index)
+    |type_predicates|::has_type_role(expressions, type_parameter_bitmap, expression_index)
 }

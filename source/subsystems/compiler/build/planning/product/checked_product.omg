@@ -454,13 +454,13 @@ public machine checked_product_for_target(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> TargetQueryOutcome {
-    let outcome: TargetQueryOutcome = match state.deployment_count <= rows.length {
+    let outcome: TargetQueryOutcome = match
+    state.deployment_count <= rows.length {
         false -> TargetQueryOutcome {
-                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
-                advisory_count: 0u64,
-                error_count: 0u64
-            },
-        true -> {
+            status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+            advisory_count: 0u64,
+            error_count: 0u64
+        }, true -> {
             let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
             match found < state.deployment_count {
                 false -> TargetQueryOutcome {
@@ -494,7 +494,8 @@ public machine checked_product_for_target(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -505,13 +506,13 @@ public machine checked_product_outgoing_operations_program(
     rows: @[CheckedDeploymentRow],
     target: u8
 ) -> ProgramQueryOutcome {
-    let outcome: ProgramQueryOutcome = match state.deployment_count <= rows.length {
+    let outcome: ProgramQueryOutcome = match
+    state.deployment_count <= rows.length {
         false -> ProgramQueryOutcome {
-                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
-                program_id: 0u64,
-                error_count: 0u64
-            },
-        true -> {
+            status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+            program_id: 0u64,
+            error_count: 0u64
+        }, true -> {
             let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
             match found < state.deployment_count {
                 false -> ProgramQueryOutcome {
@@ -553,7 +554,8 @@ public machine checked_product_outgoing_operations_program(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -770,7 +772,7 @@ machine validate_repr_selections_loop(
 
 machine find_repr_for_opaque(
     selections: @[OpaqueRepresentationSelection],
-    opaque_decl_id: u64,
+    opaque_declaration_id: u64,
     index: u64
 ) -> bool8
     requires index <= selections.length
@@ -779,9 +781,9 @@ machine find_repr_for_opaque(
     let outcome: bool8 = match index < selections.length {
         false -> false,
         true ->
-            match selections[index].opaque_decl_id == opaque_decl_id {
+            match selections[index].opaque_decl_id == opaque_declaration_id {
                 true -> true,
-                false -> find_repr_for_opaque(selections, opaque_decl_id, index + 1u64)
+                false -> find_repr_for_opaque(selections, opaque_declaration_id, index + 1u64)
             }
     };
     outcome
@@ -818,9 +820,9 @@ public machine validate_opaque_representation_selections(
     active_activation_id: u64,
     target_profile: u8
 ) -> RepresentationValidationResult {
-    let sel_res: RepresentationValidationResult = validate_repr_selections_loop(selections, active_activation_id, target_profile, 0u64);
-    transition sel_res.status != REPR_OK {
-        true -> sel_res,
+    let selection_result: RepresentationValidationResult = validate_repr_selections_loop(selections, active_activation_id, target_profile, 0u64);
+    transition selection_result.status != REPR_OK {
+        true -> selection_result,
         false -> check_repr_demands_loop(selections, required_by_value_opaques, 0u64)
     }
 }

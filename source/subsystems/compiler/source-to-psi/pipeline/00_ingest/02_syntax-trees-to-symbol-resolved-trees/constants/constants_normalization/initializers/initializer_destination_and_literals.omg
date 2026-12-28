@@ -90,10 +90,10 @@ machine compute_step_budget(
         false -> 4294967294u64
     };
     let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
-    let max_u64: u64 = 18446744073709551615u64;
-    transition initial_depth <= max_u64 - worst_pushes {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition initial_depth <= maximum_u64 - worst_pushes {
         true -> initial_depth + worst_pushes,
-        false -> max_u64
+        false -> maximum_u64
     }
 }
 
@@ -105,10 +105,10 @@ data PushDepthResult [copy] {
 machine sat_inc_u64(
     value: u64
 ) -> u64 {
-    let max_u64: u64 = 18446744073709551615u64;
-    transition value < max_u64 {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition value < maximum_u64 {
         true -> value + 1u64,
-        false -> max_u64
+        false -> maximum_u64
     }
 }
 
@@ -308,12 +308,12 @@ machine step_destination_nominal_item(
     popped_depth: u64,
     leaf_count: u64
 ) -> DestinationStepState {
-    let is_nominal_expr: bool8 = expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT || expression_node.node_kind == DESTINATION_EXPRESSION_VARIANT_NAME;
+    let is_nominal_expression: bool8 = expression_node.node_kind == DESTINATION_EXPRESSION_STRUCT || expression_node.node_kind == DESTINATION_EXPRESSION_VARIANT_NAME;
     let nominal_matches: bool8 = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT && destination.type_symbol == expression_node.actual_type_symbol;
     let declared_start: u64 = destination.field_start as u64;
     let declared_count: u64 = destination.field_count as u64;
     let outcome: DestinationStepState = match {
-        !is_nominal_expr -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count },
+        !is_nominal_expression -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count },
         !nominal_matches -> DestinationStepState { ok: false, depth: popped_depth, leaf_count: leaf_count },
         expression_node.node_kind != DESTINATION_EXPRESSION_STRUCT -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count },
         declared_start > declared_fields.length || declared_count > declared_fields.length - declared_start ->

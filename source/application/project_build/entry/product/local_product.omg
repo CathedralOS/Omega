@@ -4,13 +4,13 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // The interpreter never supplies a file, a symbol or a machine index.
 use {wire}/codec_bytes.omg as wire;
 use activation/returned_plan.omg as returned;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_planning_product}/checked_product.omg as checked;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use product/declarations/imported_member.omg as imported;
 use host/bindings/installed_requests.omg as installed;
 use host/dependencies/dependency_requests.omg as requests;
@@ -34,16 +34,16 @@ use {backend_target}/target_profile.omg as targets;
 
 public data ArityMismatch [copy] {
     index: u64;
-    name: |rel|::SyntaxSpan;
+    name: |relocation|::SyntaxSpan;
     expected: u8;
     actual: u32;
 }
 
 public data Selection [copy] {
     case Unknown(index: u64);
-    case WrongArguments(name: |rel|::SyntaxSpan, index: u64, actual: u32, mode: bool8);
+    case WrongArguments(name: |relocation|::SyntaxSpan, index: u64, actual: u32, mode: bool8);
     case WrongArity(problem: ArityMismatch);
-    case UnexpectedResult(name: |rel|::SyntaxSpan, index: u64);
+    case UnexpectedResult(name: |relocation|::SyntaxSpan, index: u64);
     case Refused;
     case Missing;
     case Selected(slot: |targets|::EntrySlotInfo, symbol: u64);
@@ -59,7 +59,7 @@ public data Parameters [copy] {
 }
 
 public data ParameterPool [linear] {
-    restricted: |db|::DynamicBuffer<bool8>;
+    restricted: |dynamic_buffer|::DynamicBuffer<bool8>;
 }
 
 public data ParameterPoolOutcome {
@@ -69,11 +69,12 @@ public data ParameterPoolOutcome {
 
 public machine allocate_parameter_pool(
 ) -> ParameterPoolOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ParameterPoolOutcome = match |db|::allocate::<bool8>(0u64) {
-        |db|::CreateOutcome::<bool8>::Failed -> ParameterPoolOutcome::Failed,
-        |db|::CreateOutcome::<bool8>::Ok { buffer as restricted } -> ParameterPoolOutcome::Ok { pool: ParameterPool { restricted: move restricted } }
+    let outcome: ParameterPoolOutcome = match |dynamic_buffer|::allocate::<bool8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> ParameterPoolOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as restricted } ->
+            ParameterPoolOutcome::Ok { pool: ParameterPool { restricted: move restricted } }
     };
     outcome
 }
@@ -81,10 +82,10 @@ public machine allocate_parameter_pool(
 public machine release_parameter_pool(
     pool: ParameterPool
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { restricted } = move pool;
-    |db|::release::<bool8>(move restricted);
+    |dynamic_buffer|::release::<bool8>(move restricted);
 }
 
 public machine capture_modes(
@@ -92,20 +93,20 @@ public machine capture_modes(
     pool: @mutable ParameterPool,
     output: @mutable Parameters
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let start: u64 = |db|::len::<bool8>(@pool.restricted);
+    let start: u64 = |dynamic_buffer|::len::<bool8>(@pool.restricted);
     let end: u64 = start +| items.length;
     output.offset = start;
     output.count = 0;
     let outcome: bool8 = match {
-        end < start || end - start != items.length || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable pool.restricted, end) -> false,
+        end < start || end - start != items.length || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable pool.restricted, end) -> false,
         _ -> {
-            let dest: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable pool.restricted);
-            match end > dest.length {
+            let destination: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable pool.restricted);
+            match end > destination.length {
                 true -> false,
                 false -> {
-                    modes(items, @mutable dest[start..end], 0);
+                    modes(items, @mutable destination[start..end], 0);
                     output.count = items.length;
                     true
                 }
@@ -144,7 +145,7 @@ public machine select(
     target: u8,
     planned_index: u64
 ) -> Selection
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable missing: |imported|::MissingMember;
     mutable admitted: |bindings|::AdmittedRootBindingTable;
@@ -236,7 +237,7 @@ machine parameter_mode(
     position: u64,
     argument: u32
 ) -> ParameterMode {
-    let restricted_slice: @[bool8] = |db|::as_slice::<bool8>(@parameter_pool.restricted);
+    let restricted_slice: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@parameter_pool.restricted);
     let index: u64 = parameters.offset +| (position -| 1u64);
     let outcome: ParameterMode = match {
         position == 0 || position > parameters.count || index >= restricted_slice.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
@@ -265,7 +266,7 @@ public machine argument_type(
 
     machine render(
         pool: @|types|::TypePool,
-        ty: u32,
+        type_id: u32,
         buffer: @mutable [u8],
         at: u64,
         slices: u64,
@@ -274,14 +275,14 @@ public machine argument_type(
         requires slices <= at
         terminates by remaining
     {
-        let kind: u8 = |types|::type_kind(pool, ty);
-        let access: u32 = |types|::type_data_b(pool, ty);
+        let kind: u8 = |types|::type_kind(pool, type_id);
+        let access: u32 = |types|::type_data_b(pool, type_id);
         let text: @[u8] = match {
             kind == |types|::TY_KIND_SLICE -> "[",
             kind == |types|::TY_KIND_REFERENCE && access == |types|::REF_ACCESS_SHARED -> "@",
             kind == |types|::TY_KIND_REFERENCE && access == |types|::REF_ACCESS_MUTABLE -> "@mutable ",
             _ ->
-                match ty {
+                match type_id {
                     |types|::TYPE_U8 -> "u8",
                     |types|::TYPE_U16 -> "u16",
                     |types|::TYPE_U32 -> "u32",
@@ -303,8 +304,8 @@ public machine argument_type(
                 let written: |wire|::WriteResult = |wire|::write_bytes(buffer, at, text);
                 match {
                     !written.ok || written.next_pos <= at -> 0,
-                    kind == |types|::TY_KIND_SLICE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices + 1, remaining - 1),
-                    kind == |types|::TY_KIND_REFERENCE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices, remaining - 1),
+                    kind == |types|::TY_KIND_SLICE -> render(pool, |types|::type_data_a(pool, type_id), buffer, written.next_pos, slices + 1, remaining - 1),
+                    kind == |types|::TY_KIND_REFERENCE -> render(pool, |types|::type_data_a(pool, type_id), buffer, written.next_pos, slices, remaining - 1),
                     _ -> close(buffer, written.next_pos, slices)
                 }
             }
@@ -507,7 +508,7 @@ public machine admit(
     policy_bufs: @mutable |providers|::ExecutedBuffers,
     selected: @mutable SelectedRoots
 ) -> Admission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
@@ -691,7 +692,7 @@ public machine plan_test_package(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     begin_plan(entries, planning);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
@@ -744,7 +745,7 @@ public machine plan(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     begin_plan(entries, planning);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
@@ -780,7 +781,7 @@ machine validate_application(
     manifest_buffers: @|planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |planner|::plan_build_manifest(
         @planning.manifest,
@@ -836,7 +837,7 @@ machine bind(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by roots.count - index
 {
     let outcome: bool8 = match {
@@ -845,7 +846,7 @@ machine bind(
         _ -> {
             let row: |tickets|::Request = roots.rows[index];
             let resolved: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
-            let handle: |rel|::PageHandle = operand(expressions, row, 0, |rel|::PageHandle { .. });
+            let handle: |relocation|::PageHandle = operand(expressions, row, 0, |relocation|::PageHandle { .. });
             match {
                 row.source_id != 0 || row.start >= row.end || handle.arena_index == 0 -> false,
                 resolved.error != |targets|::SLOT_RESOLVE_OK || !resolved.slot.exists -> false,
@@ -862,14 +863,14 @@ machine operand(
     table: @|values|::ExpressionTable,
     row: |tickets|::Request,
     index: u64,
-    found: |rel|::PageHandle
-) -> |rel|::PageHandle
+    found: |relocation|::PageHandle
+) -> |relocation|::PageHandle
     requires index <= |values|::EXPRESSION_CAPACITY
     terminates by |values|::EXPRESSION_CAPACITY - index
 {
-    let outcome: |rel|::PageHandle = match {
+    let outcome: |relocation|::PageHandle = match {
         index == table.count -> found,
-        index >= |values|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |rel|::PageHandle { .. },
+        index >= |values|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |relocation|::PageHandle { .. },
         _ -> {
             // The variant test and payload must refer to the same value,
             // even when another operand uses a different table index.
@@ -877,18 +878,19 @@ machine operand(
             match node {
                 |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
                     let value: |values|::TableCallExpression = |values|::expr_call_expressions_get(table, call_slot as u64);
-                    let site: |rel|::SyntaxSourceSpan = value.target.source_span;
+                    let site: |relocation|::SyntaxSourceSpan = value.target.source_span;
                     let start: u64 = value.arguments.start.arena_index as u64;
                     match {
                         site.source_id != row.source_id || site.span.start != row.start || site.span.end != row.end -> operand(table, row, index + 1, found),
-                        found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |rel|::PageHandle { .. },
-                        start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) -> |rel|::PageHandle { .. },
+                        found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |relocation|::PageHandle { .. },
+                        start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) ->
+                            |relocation|::PageHandle { .. },
                         _ -> {
-                            let handle: |rel|::PageHandle = |values|::expr_expression_handles_get(table, start + 1);
+                            let handle: |relocation|::PageHandle = |values|::expr_expression_handles_get(table, start + 1);
                             let id: u64 = handle.arena_index as u64;
                             match {
-                                handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |rel|::PageHandle { .. },
-                                !(|values|::expr_nodes_get(table, id - 1) in |values|::ExpressionNode::Name) -> |rel|::PageHandle { .. },
+                                handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |relocation|::PageHandle { .. },
+                                !(|values|::expr_nodes_get(table, id - 1) in |values|::ExpressionNode::Name) -> |relocation|::PageHandle { .. },
                                 _ -> operand(table, row, index + 1, handle)
                             }
                         }
@@ -910,7 +912,7 @@ public machine slot_error(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     roots: @|executed|::Executed,
     output: @mutable [u8],
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |relocation|::SyntaxSpan
 ) -> u64 {
     repeated.start = 0;
     repeated.end = 0;
@@ -967,7 +969,7 @@ machine write_conflicts(
     index: u64,
     output: @mutable [u8],
     cursor: u64,
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |relocation|::SyntaxSpan
 ) -> u64
     requires index <= indices.length
     terminates by indices.length - index
@@ -1030,7 +1032,7 @@ machine duplicate(
     second: u64,
     slot: |targets|::EntrySlotInfo,
     output: @mutable [u8],
-    repeated: @mutable |rel|::SyntaxSpan
+    repeated: @mutable |relocation|::SyntaxSpan
 ) -> u64 {
     let outcome: u64 = match {
         first >= roots.count || second >= roots.count || first >= roots.rows.length || second >= roots.rows.length -> 0,

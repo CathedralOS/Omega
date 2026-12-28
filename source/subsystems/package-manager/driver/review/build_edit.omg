@@ -478,30 +478,30 @@ public machine format_git_revision_manual_patch(
     current_output: @mutable [u8],
     proposal_output: @mutable [u8]
 ) -> GitManualPatchResult {
-    let cur1: |rendering|::WriteResult = |rendering|::append_bytes(current_output, 0u64, "revision: ");
-    let cur2: |rendering|::WriteResult = match cur1.ok && cur1.len <= current_output.length {
-        true -> |rendering|::append_display_literal_bytes(current_output, cur1.len, current_revision),
+    let separator_write_result: |rendering|::WriteResult = |rendering|::append_bytes(current_output, 0u64, "revision: ");
+    let current_revision_write_result: |rendering|::WriteResult = match separator_write_result.ok && separator_write_result.len <= current_output.length {
+        true -> |rendering|::append_display_literal_bytes(current_output, separator_write_result.len, current_revision),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
     };
-    let outcome: GitManualPatchResult = match !cur2.ok {
+    let outcome: GitManualPatchResult = match !current_revision_write_result.ok {
         true -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 },
         false -> {
             let owner_prefix: @[u8] = match purpose_is_product {
                 true -> "In the Build that supplies ",
                 false -> "In the preparing Build that supplies "
             };
-            let second_param: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
-            let p2: |rendering|::WriteResult = match second_param.ok && second_param.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, second_param.len, repository),
+            let owner_prefix_write_result: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
+            let repository_write_result: |rendering|::WriteResult = match owner_prefix_write_result.ok && owner_prefix_write_result.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, owner_prefix_write_result.len, repository),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            let p3: |rendering|::WriteResult = match p2.ok && p2.len <= proposal_output.length {
+            let separator_write_result_2: |rendering|::WriteResult = match repository_write_result.ok && repository_write_result.len <= proposal_output.length {
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 },
                 true ->
                     match !has_alias {
-                        true -> p2,
+                        true -> repository_write_result,
                         false -> {
-                            let p3a: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, p2.len, " as `");
+                            let p3a: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, repository_write_result.len, " as `");
                             let p3b: |rendering|::WriteResult = match p3a.ok && p3a.len <= proposal_output.length {
                                 true -> |rendering|::append_bytes(proposal_output, p3a.len, alias),
                                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
@@ -513,28 +513,32 @@ public machine format_git_revision_manual_patch(
                         }
                     }
             };
-            let p4: |rendering|::WriteResult = match p3.ok && p3.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, p3.len, ", change revision "),
+            let separator_write_result_3: |rendering|::WriteResult = match separator_write_result_2.ok && separator_write_result_2.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, separator_write_result_2.len, ", change revision "),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            let p5: |rendering|::WriteResult = match p4.ok && p4.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, p4.len, current_revision),
+            let current_revision_write_result_2: |rendering|::WriteResult = match separator_write_result_3.ok && separator_write_result_3.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, separator_write_result_3.len, current_revision),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            let p6: |rendering|::WriteResult = match p5.ok && p5.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, p5.len, " to "),
+            let separator_write_result_4: |rendering|::WriteResult = match current_revision_write_result_2.ok && current_revision_write_result_2.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, current_revision_write_result_2.len, " to "),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            let p7: |rendering|::WriteResult = match p6.ok && p6.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, p6.len, next_revision),
+            let next_revision_write_result: |rendering|::WriteResult = match separator_write_result_4.ok && separator_write_result_4.len <= proposal_output.length {
+                true -> |rendering|::append_display_literal_bytes(proposal_output, separator_write_result_4.len, next_revision),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            let p8: |rendering|::WriteResult = match p7.ok && p7.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, p7.len, "."),
+            let separator_write_result_5: |rendering|::WriteResult = match next_revision_write_result.ok && next_revision_write_result.len <= proposal_output.length {
+                true -> |rendering|::append_bytes(proposal_output, next_revision_write_result.len, "."),
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
             };
-            match p8.ok {
-                true -> GitManualPatchResult { ok: true, current_length: cur2.len, proposal_length: p8.len },
+            match separator_write_result_5.ok {
+                true -> GitManualPatchResult {
+                        ok: true,
+                        current_length: current_revision_write_result.len,
+                        proposal_length: separator_write_result_5.len
+                    },
                 false -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 }
             }
         }
@@ -548,24 +552,24 @@ public machine format_manual_patch_diagnostic(
     proposed_statement: @[u8],
     output: @mutable [u8]
 ) -> |rendering|::WriteResult {
-    let second_param: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
-    let p2: |rendering|::WriteResult = match second_param.ok && second_param.len <= output.length {
-        true -> |rendering|::append_bytes(output, second_param.len, manual_reason_message(reason)),
+    let separator_write_result: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
+    let write_result: |rendering|::WriteResult = match separator_write_result.ok && separator_write_result.len <= output.length {
+        true -> |rendering|::append_bytes(output, separator_write_result.len, manual_reason_message(reason)),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
     };
-    let p3: |rendering|::WriteResult = match p2.ok && p2.len <= output.length {
-        true -> |rendering|::append_bytes(output, p2.len, "\n"),
+    let separator_write_result_2: |rendering|::WriteResult = match write_result.ok && write_result.len <= output.length {
+        true -> |rendering|::append_bytes(output, write_result.len, "\n"),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
     };
-    let p4: |rendering|::WriteResult = match p3.ok && p3.len <= output.length {
-        true -> |rendering|::append_bytes(output, p3.len, proposed_statement),
+    let proposed_statement_write_result: |rendering|::WriteResult = match separator_write_result_2.ok && separator_write_result_2.len <= output.length {
+        true -> |rendering|::append_bytes(output, separator_write_result_2.len, proposed_statement),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
     };
-    transition p4.ok && p4.len <= output.length {
+    transition proposed_statement_write_result.ok && proposed_statement_write_result.len <= output.length {
         true ->
             |rendering|::append_bytes(
                 output,
-                p4.len,
+                proposed_statement_write_result.len,
                 "\nAccepted project files are unchanged; edit the declaration and run omega packages update to review it."
             ),
         false -> |rendering|::WriteResult { ok: false, len: 0u64 }
@@ -656,7 +660,7 @@ public machine plan_dependency_addition_from_projected(
                             mutable scratch_base: [u8; 64];
                             mutable scratch_reg: [u8; 80];
                             mutable scratch_dep: [u8; 80];
-                            let statement_res: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
+                            let statement_result: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
                                 request.source_kind,
                                 request.has_alias,
                                 alias_slice,
@@ -672,17 +676,17 @@ public machine plan_dependency_addition_from_projected(
                                 @mutable scratch_dep,
                                 statement_scratch
                             );
-                            match !statement_res.ok || statement_res.len > statement_scratch.length {
+                            match !statement_result.ok || statement_result.len > statement_scratch.length {
                                 true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                                 false -> {
-                                    let statement: @[u8] = @statement_scratch[0u64..statement_res.len];
-                                    let proposal_res: |rendering|::WriteResult = format_manual_proposal_with_import(
+                                    let statement: @[u8] = @statement_scratch[0u64..statement_result.len];
+                                    let proposal_result: |rendering|::WriteResult = format_manual_proposal_with_import(
                                         import_alias,
                                         import_choice.insert,
                                         statement,
                                         manual_proposal_output
                                     );
-                                    match !proposal_res.ok {
+                                    match !proposal_result.ok {
                                         true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                                         false -> {
                                             match layout_discovery {
@@ -692,7 +696,7 @@ public machine plan_dependency_addition_from_projected(
                                                         expected_sha256: digest,
                                                         replacement_length: 0u64,
                                                         manual_current_length: 0u64,
-                                                        manual_proposal_length: proposal_res.len,
+                                                        manual_proposal_length: proposal_result.len,
                                                         matched_row_index: 0u64
                                                     },
                                                 LayoutDiscovery::NonCanonicalSignature ->
@@ -701,42 +705,42 @@ public machine plan_dependency_addition_from_projected(
                                                         expected_sha256: digest,
                                                         replacement_length: 0u64,
                                                         manual_current_length: 0u64,
-                                                        manual_proposal_length: proposal_res.len,
+                                                        manual_proposal_length: proposal_result.len,
                                                         matched_row_index: 0u64
                                                     },
                                                 LayoutDiscovery::Found { layout } -> {
-                                                    let inserted_res: |rendering|::WriteResult = |rendering|::layout_insert_statement(
+                                                    let inserted_result: |rendering|::WriteResult = |rendering|::layout_insert_statement(
                                                         layout,
                                                         source,
                                                         statement,
                                                         inserted_scratch
                                                     );
-                                                    match !inserted_res.ok || inserted_res.len > inserted_scratch.length {
+                                                    match !inserted_result.ok || inserted_result.len > inserted_scratch.length {
                                                         true ->
                                                             EditPlanOutcome {
                                                                 status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildBodyLayout },
                                                                 expected_sha256: digest,
                                                                 replacement_length: 0u64,
                                                                 manual_current_length: 0u64,
-                                                                manual_proposal_length: proposal_res.len,
+                                                                manual_proposal_length: proposal_result.len,
                                                                 matched_row_index: 0u64
                                                             },
                                                         false -> {
-                                                            let included_res: |rendering|::WriteResult = |rendering|::dependency_import_include_in(
+                                                            let included_result: |rendering|::WriteResult = |rendering|::dependency_import_include_in(
                                                                 import_alias,
                                                                 import_choice.insert,
-                                                                @inserted_scratch[0u64..inserted_res.len],
+                                                                @inserted_scratch[0u64..inserted_result.len],
                                                                 replacement_output
                                                             );
-                                                            match !included_res.ok {
+                                                            match !included_result.ok {
                                                                 true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                                                                 false ->
                                                                     EditPlanOutcome {
                                                                         status: EditPlanStatus::Automatic,
                                                                         expected_sha256: digest,
-                                                                        replacement_length: included_res.len,
+                                                                        replacement_length: included_result.len,
                                                                         manual_current_length: 0u64,
-                                                                        manual_proposal_length: proposal_res.len,
+                                                                        manual_proposal_length: proposal_result.len,
                                                                         matched_row_index: 0u64
                                                                     }
                                                             }
@@ -920,22 +924,31 @@ public machine plan_git_revision_from_projected(
                                         _ -> {
                                             let span_start: u64 = revision_value_span.offset;
                                             let span_end: u64 = span_start + revision_value_span.length;
-                                            let s1: |rendering|::WriteResult = |rendering|::append_bytes(replacement_output, 0u64, @source[0u64..span_start]);
-                                            let s2: |rendering|::WriteResult = match s1.ok && s1.len <= replacement_output.length {
-                                                true -> |rendering|::append_display_literal_bytes(replacement_output, s1.len, next_revision),
+                                            let source_write_result: |rendering|::WriteResult = |rendering|::append_bytes(
+                                                replacement_output,
+                                                0u64,
+                                                @source[0u64..span_start]
+                                            );
+                                            let next_revision_write_result: |rendering|::WriteResult = match source_write_result.ok && source_write_result.len <= replacement_output.length {
+                                                true -> |rendering|::append_display_literal_bytes(replacement_output, source_write_result.len, next_revision),
                                                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
                                             };
-                                            let s3: |rendering|::WriteResult = match s2.ok && s2.len <= replacement_output.length {
-                                                true -> |rendering|::append_bytes(replacement_output, s2.len, @source[span_end..source.length]),
+                                            let source_write_result_2: |rendering|::WriteResult = match next_revision_write_result.ok && next_revision_write_result.len <= replacement_output.length {
+                                                true ->
+                                                    |rendering|::append_bytes(
+                                                        replacement_output,
+                                                        next_revision_write_result.len,
+                                                        @source[span_end..source.length]
+                                                    ),
                                                 false -> |rendering|::WriteResult { ok: false, len: 0u64 }
                                             };
-                                            match s3.ok {
+                                            match source_write_result_2.ok {
                                                 false -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                                                 true ->
                                                     EditPlanOutcome {
                                                         status: EditPlanStatus::Automatic,
                                                         expected_sha256: digest,
-                                                        replacement_length: s3.len,
+                                                        replacement_length: source_write_result_2.len,
                                                         manual_current_length: patch.current_length,
                                                         manual_proposal_length: patch.proposal_length,
                                                         matched_row_index: scan.first_index

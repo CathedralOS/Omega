@@ -106,7 +106,7 @@ machine inst_defines_reg_loop(
     operands: @[SpillInstOperand],
     ostart: u64,
     olen: u64,
-    target_reg: u32,
+    target_register: u32,
     offset: u64
 ) -> bool8
     requires offset <= olen
@@ -117,11 +117,11 @@ machine inst_defines_reg_loop(
             let position: u64 = index_in_bounds(ostart, offset, operands.length);
             match position < operands.length {
                 true -> {
-                    let operation: SpillInstOperand = operands[position];
-                    let writes: bool8 = operation.access == SNAP_ACCESS_DEF || operation.access == SNAP_ACCESS_USE_DEF;
-                    match operation.virtual_register == target_reg && writes {
+                    let operand: SpillInstOperand = operands[position];
+                    let writes: bool8 = operand.access == SNAP_ACCESS_DEF || operand.access == SNAP_ACCESS_USE_DEF;
+                    match operand.virtual_register == target_register && writes {
                         true -> true,
-                        _ -> inst_defines_reg_loop(operands, ostart, olen, target_reg, offset + 1u64)
+                        _ -> inst_defines_reg_loop(operands, ostart, olen, target_register, offset + 1u64)
                     }
                 },
                 _ -> false
@@ -139,14 +139,14 @@ data DefWalkResult [copy] {
 }
 
 machine find_definition_budgeted_loop(
-    insts: @[SpillBlockInst],
+    instructions: @[SpillBlockInst],
     operands: @[SpillInstOperand],
-    target_reg: u32,
+    target_register: u32,
     remaining: u64,
     steps: @mutable u64,
     ceiling: u64
 ) -> DefWalkResult
-    requires remaining <= insts.length
+    requires remaining <= instructions.length
     terminates by remaining
 {
     let outcome: DefWalkResult = match remaining > 0u64 {
@@ -163,7 +163,7 @@ machine find_definition_budgeted_loop(
                             },
                         _ -> {
                             let index: u64 = remaining - 1u64;
-                            let row: SpillBlockInst = insts[index];
+                            let row: SpillBlockInst = instructions[index];
                             let ostart: u64 = row.operands_start as u64;
                             let olen: u64 = row.operands_len as u64;
                             match operand_span_in_bounds(ostart, olen, operands.length) {
@@ -173,9 +173,9 @@ machine find_definition_budgeted_loop(
                                         def_index: 0u64
                                     },
                                 true ->
-                                    match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
+                                    match inst_defines_reg_loop(operands, ostart, olen, target_register, 0u64) {
                                         true -> DefWalkResult { status: SNAP_STATUS_OK, found: true, def_index: index },
-                                        _ -> find_definition_budgeted_loop(insts, operands, target_reg, remaining - 1u64, steps, ceiling)
+                                        _ -> find_definition_budgeted_loop(instructions, operands, target_register, remaining - 1u64, steps, ceiling)
                                     }
                             }
                         }
@@ -188,46 +188,47 @@ machine find_definition_budgeted_loop(
 }
 
 machine resolve_snapshot_copy_source_address(
-    insts: @[SpillBlockInst],
+    instructions: @[SpillBlockInst],
     operands: @[SpillInstOperand],
     copy_index: u64,
-    src_vreg: u32,
-    target_reg: u32,
+    source_virtual_register: u32,
+    target_register: u32,
     source_offset: u32,
     steps: @mutable u64,
     ceiling: u64
 ) -> SnapshotSourceUseResult
-    requires copy_index <= insts.length
+    requires copy_index <= instructions.length
 {
     let unsupported: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_UNSUPPORTED_USE, use_index: 0u64 };
-    let none_res: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_NONE, use_index: 0u64 };
-    let outcome: SnapshotSourceUseResult = match src_vreg == target_reg {
+    let absent_result: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_NONE, use_index: 0u64 };
+    let outcome: SnapshotSourceUseResult = match source_virtual_register == target_register {
         true ->
             match source_offset != 0u32 {
                 true -> unsupported,
                 false -> SnapshotSourceUseResult { status: SNAP_STATUS_OK, use_index: copy_index }
             },
         false -> {
-            let def_walk: DefWalkResult = find_definition_budgeted_loop(insts, operands, src_vreg, copy_index, steps, ceiling);
+            let definition_walk: DefWalkResult = find_definition_budgeted_loop(instructions, operands, source_virtual_register, copy_index, steps, ceiling);
             match {
-                def_walk.status != SNAP_STATUS_OK -> SnapshotSourceUseResult { status: def_walk.status, use_index: 0u64 },
-                !def_walk.found || def_walk.def_index >= insts.length -> none_res,
+                definition_walk.status != SNAP_STATUS_OK -> SnapshotSourceUseResult { status: definition_walk.status, use_index: 0u64 },
+                !definition_walk.found || definition_walk.def_index >= instructions.length -> absent_result,
                 _ -> {
-                    let addr_inst: SpillBlockInst = insts[def_walk.def_index];
-                    let astart: u64 = addr_inst.operands_start as u64;
+                    let address_instruction: SpillBlockInst = instructions[definition_walk.def_index];
+                    let astart: u64 = address_instruction.operands_start as u64;
                     let ap0: u64 = index_in_bounds(astart, 0u64, operands.length);
                     let ap1: u64 = index_in_bounds(astart, 1u64, operands.length);
-                    match addr_inst.operands_len == 2u32 && ap0 < operands.length && ap1 < operands.length {
-                        false -> none_res,
+                    match address_instruction.operands_len == 2u32 && ap0 < operands.length && ap1 < operands.length {
+                        false -> absent_result,
                         true -> {
-                            let in_op: SpillInstOperand = operands[ap0];
-                            let out_op: SpillInstOperand = operands[ap1];
-                            let valid_addr: bool8 = addr_inst.kind == SNAP_KIND_ADDRESS_OFFSET && addr_inst.byte_offset == source_offset && source_offset != 0u32
-                                && in_op.access == SNAP_ACCESS_USE && out_op.virtual_register == src_vreg && out_op.access == SNAP_ACCESS_DEF;
+                            let in_operand: SpillInstOperand = operands[ap0];
+                            let output_operand: SpillInstOperand = operands[ap1];
+                            let valid_address: bool8 = address_instruction.kind == SNAP_KIND_ADDRESS_OFFSET && address_instruction.byte_offset == source_offset
+                                && source_offset != 0u32 && in_operand.access == SNAP_ACCESS_USE && output_operand.virtual_register == source_virtual_register
+                                && output_operand.access == SNAP_ACCESS_DEF;
                             match {
-                                in_op.virtual_register != target_reg -> none_res,
-                                !valid_addr -> unsupported,
-                                _ -> SnapshotSourceUseResult { status: SNAP_STATUS_OK, use_index: def_walk.def_index }
+                                in_operand.virtual_register != target_register -> absent_result,
+                                !valid_address -> unsupported,
+                                _ -> SnapshotSourceUseResult { status: SNAP_STATUS_OK, use_index: definition_walk.def_index }
                             }
                         }
                     }
@@ -239,27 +240,27 @@ machine resolve_snapshot_copy_source_address(
 }
 
 machine verify_snapshot_copy_count(
-    insts: @[SpillBlockInst],
+    instructions: @[SpillBlockInst],
     operands: @[SpillInstOperand],
     copy_index: u64,
-    cnt_vreg: u32,
+    count_virtual_register: u32,
     byte_size: u32,
     resolved: SnapshotSourceUseResult,
     steps: @mutable u64,
     ceiling: u64
 ) -> SnapshotSourceUseResult
-    requires copy_index <= insts.length
+    requires copy_index <= instructions.length
 {
     let unsupported: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_UNSUPPORTED_USE, use_index: 0u64 };
-    let cnt_walk: DefWalkResult = find_definition_budgeted_loop(insts, operands, cnt_vreg, copy_index, steps, ceiling);
+    let count_walk: DefWalkResult = find_definition_budgeted_loop(instructions, operands, count_virtual_register, copy_index, steps, ceiling);
     let outcome: SnapshotSourceUseResult = match {
-        cnt_walk.status != SNAP_STATUS_OK -> SnapshotSourceUseResult { status: cnt_walk.status, use_index: 0u64 },
-        !cnt_walk.found || cnt_walk.def_index >= insts.length -> unsupported,
+        count_walk.status != SNAP_STATUS_OK -> SnapshotSourceUseResult { status: count_walk.status, use_index: 0u64 },
+        !count_walk.found || count_walk.def_index >= instructions.length -> unsupported,
         _ -> {
-            let mat_inst: SpillBlockInst = insts[cnt_walk.def_index];
-            let mp0: u64 = index_in_bounds(mat_inst.operands_start as u64, 0u64, operands.length);
-            match mat_inst.kind == SNAP_KIND_MATERIALIZE_I64_UNSIGNED && mat_inst.imm_u64 == (byte_size as u64) && mat_inst.operands_len == 1u32
-                    && mp0 < operands.length && operands[mp0].virtual_register == cnt_vreg && operands[mp0].access == SNAP_ACCESS_DEF {
+            let mat_instruction: SpillBlockInst = instructions[count_walk.def_index];
+            let mp0: u64 = index_in_bounds(mat_instruction.operands_start as u64, 0u64, operands.length);
+            match mat_instruction.kind == SNAP_KIND_MATERIALIZE_I64_UNSIGNED && mat_instruction.imm_u64 == (byte_size as u64) && mat_instruction.operands_len == 1u32
+                    && mp0 < operands.length && operands[mp0].virtual_register == count_virtual_register && operands[mp0].access == SNAP_ACCESS_DEF {
                 false -> unsupported,
                 true -> resolved
             }
@@ -283,24 +284,24 @@ public machine snapshot_copy_source_use(
     let outcome: SnapshotSourceUseResult = match copy_index < insts.length {
         false -> unsupported,
         true -> {
-            let copy_inst: SpillBlockInst = insts[copy_index];
-            let ostart: u64 = copy_inst.operands_start as u64;
+            let copy_instruction: SpillBlockInst = insts[copy_index];
+            let ostart: u64 = copy_instruction.operands_start as u64;
             let first_param: u64 = index_in_bounds(ostart, 0u64, operands.length);
             let third_param: u64 = index_in_bounds(ostart, 2u64, operands.length);
-            match copy_inst.kind == SNAP_KIND_COPY_BYTES && copy_inst.operands_len == 5u32 && ostart <= operands.length && 5u64 <= operands.length - ostart
+            match copy_instruction.kind == SNAP_KIND_COPY_BYTES && copy_instruction.operands_len == 5u32 && ostart <= operands.length && 5u64 <= operands.length - ostart
                     && first_param < operands.length && third_param < operands.length {
                 false -> unsupported,
                 true -> {
-                    let src_op: SpillInstOperand = operands[first_param];
-                    let cnt_op: SpillInstOperand = operands[third_param];
-                    match src_op.access == SNAP_ACCESS_USE && cnt_op.access == SNAP_ACCESS_USE {
+                    let source_operand: SpillInstOperand = operands[first_param];
+                    let count_operand: SpillInstOperand = operands[third_param];
+                    match source_operand.access == SNAP_ACCESS_USE && count_operand.access == SNAP_ACCESS_USE {
                         false -> unsupported,
                         true -> {
                             let resolved: SnapshotSourceUseResult = resolve_snapshot_copy_source_address(
                                 insts,
                                 operands,
                                 copy_index,
-                                src_op.virtual_register,
+                                source_operand.virtual_register,
                                 target_reg,
                                 source_offset,
                                 steps,
@@ -308,7 +309,8 @@ public machine snapshot_copy_source_use(
                             );
                             match resolved.status != SNAP_STATUS_OK {
                                 true -> resolved,
-                                false -> verify_snapshot_copy_count(insts, operands, copy_index, cnt_op.virtual_register, byte_size, resolved, steps, ceiling)
+                                false ->
+                                    verify_snapshot_copy_count(insts, operands, copy_index, count_operand.virtual_register, byte_size, resolved, steps, ceiling)
                             }
                         }
                     }
@@ -322,10 +324,11 @@ public machine snapshot_copy_source_use(
 // ---------- Case payload address correspondence (`case_payload_address.rs`) ----------
 
 machine is_clean_edge_instruction(
-    inst: SpillBlockInst,
+    instruction: SpillBlockInst,
     edge: u64
 ) -> bool8 {
-    inst.edge_count == 1u8 && inst.edge0 == edge && inst.implicit_uses_mask == 0u64 && inst.implicit_defs_mask == 0u64 && inst.clobbers_mask == 0u64
+    instruction.edge_count == 1u8 && instruction.edge0 == edge && instruction.implicit_uses_mask == 0u64 && instruction.implicit_defs_mask == 0u64
+        && instruction.clobbers_mask == 0u64
 }
 
 data AccessFindResult [copy] {
@@ -335,7 +338,7 @@ data AccessFindResult [copy] {
 
 machine find_load_memory_access_loop(
     accesses: @[CaseMemoryAccess],
-    load_inst_id: u32,
+    load_instruction_id: u32,
     access_index: u64,
     accumulator: AccessFindResult
 ) -> AccessFindResult
@@ -344,7 +347,7 @@ machine find_load_memory_access_loop(
 {
     let outcome: AccessFindResult = match access_index < accesses.length {
         true -> {
-            let next_acc: AccessFindResult = match accesses[access_index].inst_id == load_inst_id {
+            let next_acc: AccessFindResult = match accesses[access_index].inst_id == load_instruction_id {
                 true -> {
                     let next_c: u64 = match accumulator.count < 1000u64 {
                         true -> accumulator.count + 1u64,
@@ -357,7 +360,7 @@ machine find_load_memory_access_loop(
                 },
                 _ -> accumulator
             };
-            find_load_memory_access_loop(accesses, load_inst_id, access_index + 1u64, next_acc)
+            find_load_memory_access_loop(accesses, load_instruction_id, access_index + 1u64, next_acc)
         },
         _ -> accumulator
     };
@@ -371,28 +374,28 @@ data UnbudgetedDefResult [copy] {
 }
 
 machine find_last_def_unbudgeted_loop(
-    insts: @[SpillBlockInst],
+    instructions: @[SpillBlockInst],
     operands: @[SpillInstOperand],
     limit: u64,
-    target_reg: u32,
+    target_register: u32,
     remaining: u64
 ) -> UnbudgetedDefResult
-    requires limit <= insts.length && remaining <= limit
+    requires limit <= instructions.length && remaining <= limit
     ensures result.def_index <= limit
     terminates by remaining
 {
     let outcome: UnbudgetedDefResult = match remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
-            let row: SpillBlockInst = insts[index];
+            let row: SpillBlockInst = instructions[index];
             let ostart: u64 = row.operands_start as u64;
             let olen: u64 = row.operands_len as u64;
             match operand_span_in_bounds(ostart, olen, operands.length) {
                 false -> UnbudgetedDefResult { ok: false, found: false, def_index: limit },
                 true ->
-                    match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
+                    match inst_defines_reg_loop(operands, ostart, olen, target_register, 0u64) {
                         true -> UnbudgetedDefResult { ok: true, found: true, def_index: index },
-                        _ -> find_last_def_unbudgeted_loop(insts, operands, limit, target_reg, remaining - 1u64)
+                        _ -> find_last_def_unbudgeted_loop(instructions, operands, limit, target_register, remaining - 1u64)
                     }
             }
         },
@@ -426,7 +429,7 @@ machine check_case_payload_frame_address(
 }
 
 machine walk_case_payload_address_loop(
-    insts: @[SpillBlockInst],
+    instructions: @[SpillBlockInst],
     operands: @[SpillInstOperand],
     source: CaseDispatchSourceSpec,
     frame_constraint: FrameAddressConstraintSpec,
@@ -436,20 +439,20 @@ machine walk_case_payload_address_loop(
     pointer: u32,
     offset: u32
 ) -> bool8
-    requires position <= insts.length
+    requires position <= instructions.length
     terminates by position
 {
-    let def_res: UnbudgetedDefResult = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
-    let def_pos: u64 = def_res.def_index;
-    let has_def: bool8 = def_res.found && def_pos < position;
+    let definition_result: UnbudgetedDefResult = find_last_def_unbudgeted_loop(instructions, operands, position, pointer, position);
+    let definition_position: u64 = definition_result.def_index;
+    let has_definition: bool8 = definition_result.found && definition_position < position;
     let selected_outcome: bool8 = match {
-        !def_res.ok -> false,
-        source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer -> !has_def && offset == field_byte_offset,
+        !definition_result.ok -> false,
+        source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer -> !has_definition && offset == field_byte_offset,
         _ ->
-            match has_def {
+            match has_definition {
                 false -> false,
                 true -> {
-                    let producer: SpillBlockInst = insts[def_pos];
+                    let producer: SpillBlockInst = instructions[definition_position];
                     let pstart: u64 = producer.operands_start as u64;
                     match {
                         producer.kind == SNAP_KIND_ADDRESS_OFFSET -> {
@@ -465,13 +468,13 @@ machine walk_case_payload_address_loop(
                                         false -> false,
                                         true ->
                                             walk_case_payload_address_loop(
-                                                insts,
+                                                instructions,
                                                 operands,
                                                 source,
                                                 frame_constraint,
                                                 edge,
                                                 field_byte_offset,
-                                                def_pos,
+                                                definition_position,
                                                 base.virtual_register,
                                                 offset + producer.byte_offset
                                             )
@@ -529,10 +532,10 @@ public machine case_payload_address_corresponds(
                                     && lp0 < operands.length && lp1 < operands.length {
                                 false -> false,
                                 true -> {
-                                    let ptr_op: SpillInstOperand = operands[lp0];
-                                    let res_op: SpillInstOperand = operands[lp1];
-                                    match ptr_op.operand_ordinal == 0u16 && ptr_op.access == SNAP_ACCESS_USE && res_op.operand_ordinal == 1u16
-                                            && res_op.access == SNAP_ACCESS_DEF {
+                                    let pointer_operand: SpillInstOperand = operands[lp0];
+                                    let result_operand: SpillInstOperand = operands[lp1];
+                                    match pointer_operand.operand_ordinal == 0u16 && pointer_operand.access == SNAP_ACCESS_USE && result_operand.operand_ordinal == 1u16
+                                            && result_operand.access == SNAP_ACCESS_DEF {
                                         false -> false,
                                         true ->
                                             walk_case_payload_address_loop(
@@ -543,7 +546,7 @@ public machine case_payload_address_corresponds(
                                                 edge,
                                                 field_byte_offset,
                                                 load_index,
-                                                ptr_op.virtual_register,
+                                                pointer_operand.virtual_register,
                                                 displacement
                                             )
                                     }

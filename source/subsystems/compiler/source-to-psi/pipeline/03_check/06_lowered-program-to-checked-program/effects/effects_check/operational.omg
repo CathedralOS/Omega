@@ -774,17 +774,17 @@ machine bsearch_u64(
         true -> false,
         false -> {
             let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+            let midpoint: u64 = lo + (span / 2u64);
+            match midpoint >= lo && midpoint < hi && (midpoint - lo) < span && (hi - (midpoint + 1u64)) < span {
                 false -> false,
                 true -> {
-                    let value: u64 = array[mid];
+                    let value: u64 = array[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> bsearch_u64(array, count, target, mid + 1u64, hi),
-                                false -> bsearch_u64(array, count, target, lo, mid)
+                                true -> bsearch_u64(array, count, target, midpoint + 1u64, hi),
+                                false -> bsearch_u64(array, count, target, lo, midpoint)
                             }
                     }
                 }
@@ -904,11 +904,11 @@ machine check_row_services_step(
                         true -> {
                             let ps: u64 = decls[position].parent_start as u64;
                             let pe: u64 = decls[position].parent_end as u64;
-                            let ok: bool8 = match ps <= pe && pe <= parent_ids.length {
+                            let within_bounds: bool8 = match ps <= pe && pe <= parent_ids.length {
                                 true -> check_parents_present(ps, pe, parent_ids, row, row_len),
                                 false -> false
                             };
-                            match ok {
+                            match within_bounds {
                                 false -> 3u8,
                                 true -> check_row_services_step(index + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents)
                             }

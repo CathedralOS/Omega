@@ -1321,13 +1321,13 @@ mod span_tests {
 
     fn mk_op(
         operand: u16,
-        reg: u32,
+        register: u32,
         access: RegisterOperandAccess,
         fixed_view: Option<register_model::RegisterViewId>,
     ) -> SelectedOperand {
         SelectedOperand {
             operand,
-            virtual_register: VirtualRegisterId(reg),
+            virtual_register: VirtualRegisterId(register),
             access,
             class: RegisterClassId(0),
             fixed_view,
@@ -1373,9 +1373,10 @@ mod span_tests {
         }
     }
 
-    fn has_word_bit(words: &[(u32, u64)], reg: VirtualRegisterId) -> bool {
+    fn has_word_bit(words: &[(u32, u64)], virtual_register_id: VirtualRegisterId) -> bool {
         words.iter().any(|&(word, mask)| {
-            word as usize == (reg.0 as usize) / 64 && (mask & (1u64 << (reg.0 % 64))) != 0
+            word as usize == (virtual_register_id.0 as usize) / 64
+                && (mask & (1u64 << (virtual_register_id.0 % 64))) != 0
         })
     }
 
@@ -1626,14 +1627,19 @@ mod span_tests {
     #[test]
     fn slot_summary_tracks_borrowed_case_pointer_and_lookup_tracks_usedef_and_terminator_fixed_defs()
      {
-        let borrowed_ptr = VirtualRegisterId(5);
-        let usedef_reg = VirtualRegisterId(9);
+        let borrowed_pointer = VirtualRegisterId(5);
+        let usedef_register = VirtualRegisterId(9);
         let term_fixed_def = VirtualRegisterId(12);
         let blocks = mk_single_block(
             vec![mk_inst(
                 0,
                 SelectedInstructionKind::CopyI64,
-                vec![mk_op(0, usedef_reg.0, RegisterOperandAccess::UseDef, None)],
+                vec![mk_op(
+                    0,
+                    usedef_register.0,
+                    RegisterOperandAccess::UseDef,
+                    None,
+                )],
             )],
             SelectedTerminator::Jump {
                 instruction: mk_inst(
@@ -1656,7 +1662,7 @@ mod span_tests {
                     structural_case: Some(crate::SelectedStructuralCaseEdge {
                         source: crate::SelectedCaseDispatchSource::Borrowed {
                             place: semantic_vocabulary::PlaceId::new(1).unwrap(),
-                            pointer: borrowed_ptr,
+                            pointer: borrowed_pointer,
                             byte_size: 8,
                         },
                         case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
@@ -1695,16 +1701,16 @@ mod span_tests {
         let summary = blocks.block_slot_summary(0).unwrap();
         assert!(has_word_bit(
             summary.non_load_register_words(),
-            borrowed_ptr
+            borrowed_pointer
         ));
 
         // Terminator fixed-view definitions must appear in `has_fixed_definition`.
         assert!(blocks.has_fixed_definition(term_fixed_def));
-        assert!(!blocks.has_fixed_definition(usedef_reg));
+        assert!(!blocks.has_fixed_definition(usedef_register));
 
         // UseDef operands are both upward-exposed uses (when unkilled) and kills.
         let (uses, kills) = blocks.block_virtual_transfer(0).unwrap();
-        assert!(has_word_bit(uses, usedef_reg));
-        assert!(has_word_bit(kills, usedef_reg));
+        assert!(has_word_bit(uses, usedef_register));
+        assert!(has_word_bit(kills, usedef_register));
     }
 }

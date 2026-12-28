@@ -3,11 +3,11 @@
 
 use backing/provider_backing.omg as backing;
 use backing/provider_storage.omg as storage;
-use {interpreter_memory_materialization}/fragment_writes.omg as fw;
-use {interpreter_memory_materialization}/materialization.omg as mat;
-use {interpreter_memory_materialization}/field_codec.omg as fc;
+use {interpreter_memory_materialization}/fragment_writes.omg;
+use {interpreter_memory_materialization}/materialization.omg;
+use {interpreter_memory_materialization}/field_codec.omg;
 use lifecycle/lifecycle.omg as life;
-use lifecycle/profiles.omg as prof;
+use lifecycle/profiles.omg;
 
 public const RESIDENT_OK: u8 = 0u8;
 public const RESIDENT_ERR_MALFORMED: u8 = 1u8;
@@ -114,7 +114,7 @@ public data ProviderScalarFieldRequest [copy] {
     region_length: u64;
     footprint_byte_offset: u64;
     footprint_length_bytes: u64;
-    field: |mat|::ScalarFieldSchema;
+    field: |materialization|::ScalarFieldSchema;
     content_bytes: u64;
     little_endian: bool8;
     has_write_value: bool8;
@@ -169,20 +169,20 @@ machine segments_equal(
 machine path_prefix_equal_slice_loop(
     left: @[PathSegment],
     right: @[PathSegment],
-    prefix_len: u64,
+    prefix_length: u64,
     segment_index: u64
 ) -> bool8
-    requires prefix_len <= left.length
-    requires prefix_len <= right.length
-    requires segment_index <= prefix_len
-    terminates by prefix_len - segment_index
+    requires prefix_length <= left.length
+    requires prefix_length <= right.length
+    requires segment_index <= prefix_length
+    terminates by prefix_length - segment_index
 {
-    let outcome: bool8 = match (segment_index == prefix_len) {
+    let outcome: bool8 = match (segment_index == prefix_length) {
         true -> true,
         false -> {
             match (segments_equal(left[segment_index], right[segment_index])) {
                 false -> false,
-                true -> path_prefix_equal_slice_loop(left, right, prefix_len, segment_index + 1u64)
+                true -> path_prefix_equal_slice_loop(left, right, prefix_length, segment_index + 1u64)
             }
         }
     };
@@ -215,11 +215,11 @@ public machine structural_paths_may_overlap(
     requires left_length <= left.length
     requires right_length <= right.length
 {
-    let shared_len: u64 = match (left_length <= right_length) {
+    let shared_length: u64 = match (left_length <= right_length) {
         true -> left_length,
         false -> right_length
     };
-    path_prefix_equal_slice_loop(left, right, shared_len, 0u64)
+    path_prefix_equal_slice_loop(left, right, shared_length, 0u64)
 }
 
 data OverlapScan [copy] {
@@ -479,8 +479,8 @@ machine fail_scalar_field(
 // The decoder checks logical coverage. Claim container bits separately so
 // distinct source bits cannot silently overwrite the same destination bit.
 machine claim_field_fragments(
-    entries: @[|fw|::LayoutEntry],
-    field: |mat|::ScalarFieldSchema,
+    entries: @[|fragment_writes|::LayoutEntry],
+    field: |materialization|::ScalarFieldSchema,
     length: u64,
     order: u8,
     empty: @[u8],
@@ -493,14 +493,22 @@ machine claim_field_fragments(
     let outcome: bool8 = match (index == entries.length) {
         true -> true,
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
-            let parsed: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, field.width_bits);
-            let frag: |fw|::ScalarFragment = parsed.fragment;
-            match (!parsed.ok || entry.field_key != field.field_key || !|fw|::validate_fragment(length, frag) || frag.width > U64_MAX_RESIDENT - frag.destination_lsb) {
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
+            let parsed: |fragment_writes|::ScalarFragmentResult = |fragment_writes|::scalar_fragment(entry, field.width_bits);
+            let fragment: |fragment_writes|::ScalarFragment = parsed.fragment;
+            match (!parsed.ok || entry.field_key != field.field_key || !|fragment_writes|::validate_fragment(length, fragment) || fragment.width > U64_MAX_RESIDENT - fragment.destination_lsb) {
                 true -> false,
                 false -> {
-                    let status: u8 = |mat|::claim_fragment_bits_loop(empty, masks, length, order, frag, frag.destination_lsb, frag.destination_lsb + frag.width);
-                    match (status == |mat|::MAT_OK) {
+                    let status: u8 = |materialization|::claim_fragment_bits_loop(
+                        empty,
+                        masks,
+                        length,
+                        order,
+                        fragment,
+                        fragment.destination_lsb,
+                        fragment.destination_lsb + fragment.width
+                    );
+                    match (status == |materialization|::MAT_OK) {
                         false -> false,
                         true -> claim_field_fragments(entries, field, length, order, empty, masks, index + 1u64)
                     }
@@ -583,12 +591,12 @@ machine validate_scalar_supply(
                     match (is_resident && !request.image_field_matches) {
                         true -> RESIDENT_ERR_MALFORMED,
                         false -> {
-                            let is_write_op: bool8 = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
-                            let args_ok: bool8 = match (is_write_op) {
+                            let is_write_operation: bool8 = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
+                            let arguments_ok: bool8 = match (is_write_operation) {
                                 true -> request.has_write_value && request.write_value_valid,
                                 false -> !request.has_write_value
                             };
-                            match (!args_ok) {
+                            match (!arguments_ok) {
                                 true -> RESIDENT_ERR_MALFORMED,
                                 false -> {
                                     let mutation_blocked: bool8 = request.accessor_kind != ACCESSOR_READ && is_resident && (request.has_root_qualifications
@@ -597,7 +605,7 @@ machine validate_scalar_supply(
                                         true -> RESIDENT_ERR_UNSUPPORTED,
                                         false -> {
                                             let needs_read: bool8 = needs_scalar_read(request);
-                                            let external_rpw: bool8 = request.observation_model != OBSERVATION_STABLE && is_write_op && needs_read;
+                                            let external_rpw: bool8 = request.observation_model != OBSERVATION_STABLE && is_write_operation && needs_read;
                                             match (external_rpw) {
                                                 true -> RESIDENT_ERR_UNSUPPORTED,
                                                 false -> {
@@ -626,25 +634,25 @@ machine stage_scalar_field_io(
     request: ProviderScalarFieldRequest,
     header: |backing|::BackingHeader,
     backing_bytes: @[u8],
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     window: @mutable [u8],
     masks: @mutable [u8],
     vacancies: FlatSegmentSpansState,
     start: u64,
-    is_write_op: bool8
+    is_write_operation: bool8
 ) -> ProviderScalarFieldResult {
     let length: u64 = request.footprint_length_bytes;
-    let field: |mat|::ScalarFieldSchema = request.field;
+    let field: |materialization|::ScalarFieldSchema = request.field;
     let order: u8 = match (request.little_endian) {
-        true -> |fw|::BYTE_ORDER_LITTLE,
-        false -> |fw|::BYTE_ORDER_BIG
+        true -> |fragment_writes|::BYTE_ORDER_LITTLE,
+        false -> |fragment_writes|::BYTE_ORDER_BIG
     };
     let outcome: ProviderScalarFieldResult = match (length > window.length || length > masks.length || length == 0u64 || field.width_bits == 0u64
-            || field.width_bits > 64u64 || (is_write_op && field.width_bits < 64u64 && (request.write_value_bits >> field.width_bits) != 0u64)) {
+            || field.width_bits > 64u64 || (is_write_operation && field.width_bits < 64u64 && (request.write_value_bits >> field.width_bits) != 0u64)) {
         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
         false -> {
-            |mat|::zero_bytes_loop(window, length, 0u64);
-            |mat|::zero_bytes_loop(masks, length, 0u64);
+            |materialization|::zero_bytes_loop(window, length, 0u64);
+            |materialization|::zero_bytes_loop(masks, length, 0u64);
             match (!claim_field_fragments(entries, field, length, order, @window[..], masks, 0u64)) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                 false -> {
@@ -655,13 +663,20 @@ machine stage_scalar_field_io(
                     match (!ready) {
                         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                         false -> {
-                            let decoded: |mat|::ScalarDecodeResult = |mat|::decode_scalar_field(entries, entries.length, length, field, order, @window[..]);
-                            match (decoded.status != |mat|::MAT_OK) {
+                            let decoded: |materialization|::ScalarDecodeResult = |materialization|::decode_scalar_field(
+                                entries,
+                                entries.length,
+                                length,
+                                field,
+                                order,
+                                @window[..]
+                            );
+                            match (decoded.status != |materialization|::MAT_OK) {
                                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                 false -> {
-                                    let staged: u8 = match (is_write_op) {
+                                    let staged: u8 = match (is_write_operation) {
                                         true ->
-                                            |fc|::stage_scalar_field(
+                                            |field_codec|::stage_scalar_field(
                                                 entries,
                                                 entries.length,
                                                 length,
@@ -671,9 +686,9 @@ machine stage_scalar_field_io(
                                                 order,
                                                 window
                                             ),
-                                        false -> |mat|::MAT_OK
+                                        false -> |materialization|::MAT_OK
                                     };
-                                    match (staged == |mat|::MAT_OK) {
+                                    match (staged == |materialization|::MAT_OK) {
                                         false -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                         true ->
                                             ProviderScalarFieldResult {
@@ -704,7 +719,7 @@ public machine execute_provider_scalar_field(
     residents: @[|storage|::ResidentSlotMeta],
     header: |backing|::BackingHeader,
     backing_bytes: @mutable [u8],
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     window: @mutable [u8],
     masks: @mutable [u8],
     vacancies: FlatSegmentSpansState,
@@ -785,7 +800,7 @@ public machine execute_provider_scalar_field(
 }
 
 machine check_stable_read_supply_loop(
-    regions: @[|prof|::ResourceRegion],
+    regions: @[|profiles|::ResourceRegion],
     region_count: u64,
     required_bytes: u64,
     region_index: u64,
@@ -801,8 +816,8 @@ machine check_stable_read_supply_loop(
             match (region_index == region_count) {
                 true -> false,
                 false -> {
-                    let region: |prof|::ResourceRegion = regions[region_index];
-                    let readable: bool8 = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
+                    let region: |profiles|::ResourceRegion = regions[region_index];
+                    let readable: bool8 = region.stable == |profiles|::STABLE_READ || region.stable == |profiles|::STABLE_READ_WRITE;
                     match (region.offset != covered || !readable) {
                         true -> false,
                         false -> {
@@ -827,7 +842,7 @@ machine check_stable_read_supply_loop(
 }
 
 public machine check_complete_stable_read_supply(
-    regions: @[|prof|::ResourceRegion],
+    regions: @[|profiles|::ResourceRegion],
     required_bytes: u64
 ) -> bool8 {
     check_stable_read_supply_loop(regions, regions.length, required_bytes, 0u64, 0u64)
@@ -928,7 +943,7 @@ public machine execute_resident_extraction(
     owner_domains: @[u64],
     extent_domains: @mutable [u64],
     extent_domain_count: u64,
-    regions: @[|prof|::ResourceRegion],
+    regions: @[|profiles|::ResourceRegion],
     request: ResidentExtractionRequest
 ) -> ResidentExtractionResult
     requires extent_domain_count <= extent_domains.length
@@ -1021,22 +1036,22 @@ public machine flat_spans_is_empty(
 
 machine copy_segments_loop(
     source: @[PathSegment],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [PathSegment],
-    dst_start: u64,
+    destination_start: u64,
     byte_length: u64,
     index: u64
 )
-    requires src_start <= source.length && byte_length <= source.length - src_start
-    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires source_start <= source.length && byte_length <= source.length - source_start
+    requires destination_start <= destination.length && byte_length <= destination.length - destination_start
     requires index <= byte_length
     terminates by byte_length - index
 {
     match index < byte_length {
         false -> {},
         true -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_segments_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_segments_loop(source, source_start, destination, destination_start, byte_length, index + 1u64)
         }
     };
 }
@@ -1048,9 +1063,9 @@ public machine flat_spans_push(
     segments: @mutable [PathSegment],
     path: @[PathSegment]
 ) -> FlatSpanMutationResult {
-    let outcome: FlatSpanMutationResult = match state.span_count < spans.length && state.segment_count <= segments.length && path.length <= segments.length - state.segment_count {
-        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
-        true -> {
+    let outcome: FlatSpanMutationResult = match
+    state.span_count < spans.length && state.segment_count <= segments.length && path.length <= segments.length - state.segment_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state }, true -> {
             copy_segments_loop(path, 0u64, segments, state.segment_count, path.length, 0u64);
             spans[state.span_count] = SegmentSpan { start: state.segment_count, len: path.length };
             FlatSpanMutationResult {
@@ -1061,7 +1076,8 @@ public machine flat_spans_push(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1075,32 +1091,33 @@ public machine flat_spans_push_joined(
     prefix: @[PathSegment],
     suffix: @[PathSegment]
 ) -> FlatSpanMutationResult {
-    let seg_count: u64 = state.segment_count;
-    let p_len: u64 = prefix.length;
-    let s_len: u64 = suffix.length;
-    let outcome: FlatSpanMutationResult = match state.span_count < spans.length && seg_count <= segments.length && p_len <= segments.length - seg_count {
-        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
-        true -> {
-            let after_prefix: u64 = seg_count + p_len;
-            match after_prefix <= segments.length && s_len <= segments.length - after_prefix && p_len <= U64_MAX_RESIDENT - s_len && s_len <= U64_MAX_RESIDENT - after_prefix {
+    let segment_count: u64 = state.segment_count;
+    let p_length: u64 = prefix.length;
+    let s_length: u64 = suffix.length;
+    let outcome: FlatSpanMutationResult = match
+    state.span_count < spans.length && segment_count <= segments.length && p_length <= segments.length - segment_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state }, true -> {
+            let after_prefix: u64 = segment_count + p_length;
+            match after_prefix <= segments.length && s_length <= segments.length - after_prefix && p_length <= U64_MAX_RESIDENT - s_length && s_length <= U64_MAX_RESIDENT - after_prefix {
                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
                 true -> {
-                    let total_len: u64 = p_len + s_len;
-                    let next_seg_count: u64 = after_prefix + s_len;
-                    copy_segments_loop(prefix, 0u64, segments, seg_count, p_len, 0u64);
-                    copy_segments_loop(suffix, 0u64, segments, after_prefix, s_len, 0u64);
-                    spans[state.span_count] = SegmentSpan { start: seg_count, len: total_len };
+                    let total_length: u64 = p_length + s_length;
+                    let next_segment_count: u64 = after_prefix + s_length;
+                    copy_segments_loop(prefix, 0u64, segments, segment_count, p_length, 0u64);
+                    copy_segments_loop(suffix, 0u64, segments, after_prefix, s_length, 0u64);
+                    spans[state.span_count] = SegmentSpan { start: segment_count, len: total_length };
                     FlatSpanMutationResult {
                         status: RESIDENT_OK,
                         state: FlatSegmentSpansState {
                             span_count: state.span_count + 1u64,
-                            segment_count: next_seg_count
+                            segment_count: next_segment_count
                         }
                     }
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1120,9 +1137,9 @@ public machine flat_spans_swap_remove(
     compact_scratch: @mutable [PathSegment],
     index: u64
 ) -> FlatSpanMutationResult {
-    let outcome: FlatSpanMutationResult = match state.span_count <= spans.length && state.segment_count <= segments.length && index < state.span_count {
-        false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
-        true -> {
+    let outcome: FlatSpanMutationResult = match
+    state.span_count <= spans.length && state.segment_count <= segments.length && index < state.span_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state }, true -> {
             let removed: SegmentSpan = spans[index];
             match removed.start <= state.segment_count && removed.len <= state.segment_count - removed.start {
                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
@@ -1184,7 +1201,7 @@ public machine flat_spans_swap_remove(
                                                                 }
                                                             },
                                                         true -> {
-                                                            let compacted_len: u64 = compact_into_scratch(
+                                                            let compacted_length: u64 = compact_into_scratch(
                                                                 spans,
                                                                 new_span_count,
                                                                 @segments[..],
@@ -1193,7 +1210,7 @@ public machine flat_spans_swap_remove(
                                                                 0u64,
                                                                 0u64
                                                             );
-                                                            match compacted_len == live_segments && compacted_len <= segments.length && compacted_len <= compact_scratch.length {
+                                                            match compacted_length == live_segments && compacted_length <= segments.length && compacted_length <= compact_scratch.length {
                                                                 false ->
                                                                     FlatSpanMutationResult {
                                                                         status: RESIDENT_ERR_MALFORMED,
@@ -1203,12 +1220,12 @@ public machine flat_spans_swap_remove(
                                                                         }
                                                                     },
                                                                 true -> {
-                                                                    copy_segments_loop(@compact_scratch[..], 0u64, segments, 0u64, compacted_len, 0u64);
+                                                                    copy_segments_loop(@compact_scratch[..], 0u64, segments, 0u64, compacted_length, 0u64);
                                                                     FlatSpanMutationResult {
                                                                         status: RESIDENT_OK,
                                                                         state: FlatSegmentSpansState {
                                                                             span_count: new_span_count,
-                                                                            segment_count: compacted_len
+                                                                            segment_count: compacted_length
                                                                         }
                                                                     }
                                                                 }
@@ -1226,18 +1243,19 @@ public machine flat_spans_swap_remove(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 
     machine validate_surviving_spans(
-        sp: @[SegmentSpan],
+        path_spans: @[SegmentSpan],
         span_count: u64,
         removed_index: u64,
         segment_limit: u64,
         index: u64,
         accumulator: u64
     ) -> SurvivingSpansScan
-        requires span_count <= sp.length
+        requires span_count <= path_spans.length
         requires index <= span_count
         terminates by span_count - index
     {
@@ -1245,12 +1263,12 @@ public machine flat_spans_swap_remove(
             false -> SurvivingSpansScan { valid: true, live_segments: accumulator },
             true -> {
                 match index == removed_index {
-                    true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator),
+                    true -> validate_surviving_spans(path_spans, span_count, removed_index, segment_limit, index + 1u64, accumulator),
                     false -> {
-                        let span: SegmentSpan = sp[index];
+                        let span: SegmentSpan = path_spans[index];
                         match span.start <= segment_limit && span.len <= segment_limit - span.start && span.len <= U64_MAX_RESIDENT - accumulator {
                             false -> SurvivingSpansScan { valid: false, live_segments: 0u64 },
-                            true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator + span.len)
+                            true -> validate_surviving_spans(path_spans, span_count, removed_index, segment_limit, index + 1u64, accumulator + span.len)
                         }
                     }
                 }
@@ -1260,31 +1278,31 @@ public machine flat_spans_swap_remove(
     }
 
     machine compact_into_scratch(
-        sp: @mutable [SegmentSpan],
+        path_span: @mutable [SegmentSpan],
         count: u64,
-        src_segs: @[PathSegment],
+        source_segments: @[PathSegment],
         seg_limit: u64,
-        dst_scratch: @mutable [PathSegment],
+        destination_scratch: @mutable [PathSegment],
         index: u64,
         cursor: u64
     ) -> u64
-        requires count <= sp.length
-        requires seg_limit <= src_segs.length
+        requires count <= path_span.length
+        requires seg_limit <= source_segments.length
         requires index <= count
-        requires cursor <= dst_scratch.length
+        requires cursor <= destination_scratch.length
         terminates by count - index
     {
         let outcome: u64 = match index < count {
             false -> cursor,
             true -> {
-                let span: SegmentSpan = sp[index];
-                match span.start <= seg_limit && span.start <= src_segs.length && span.len <= seg_limit - span.start && span.len <= src_segs.length - span.start
-                        && span.len <= dst_scratch.length - cursor {
+                let span: SegmentSpan = path_span[index];
+                match span.start <= seg_limit && span.start <= source_segments.length && span.len <= seg_limit - span.start && span.len <= source_segments.length - span.start
+                        && span.len <= destination_scratch.length - cursor {
                     false -> cursor,
                     true -> {
-                        copy_segments_loop(src_segs, span.start, dst_scratch, cursor, span.len, 0u64);
-                        sp[index] = SegmentSpan { start: cursor, len: span.len };
-                        compact_into_scratch(sp, count, src_segs, seg_limit, dst_scratch, index + 1u64, cursor + span.len)
+                        copy_segments_loop(source_segments, span.start, destination_scratch, cursor, span.len, 0u64);
+                        path_span[index] = SegmentSpan { start: cursor, len: span.len };
+                        compact_into_scratch(path_span, count, source_segments, seg_limit, destination_scratch, index + 1u64, cursor + span.len)
                     }
                 }
             }
@@ -1303,9 +1321,9 @@ public machine prepare_occupancy_change(
     accessor_kind: u8
 ) -> OccupancyPrepareResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    let outcome: OccupancyPrepareResult = match state.span_count <= spans.length && state.segment_count <= segments.length && accessor_kind <= ACCESSOR_SWAP {
-        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
-        true -> {
+    let outcome: OccupancyPrepareResult = match
+    state.span_count <= spans.length && state.segment_count <= segments.length && accessor_kind <= ACCESSOR_SWAP {
+        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change }, true -> {
             let scan: OverlapScan = scan_csr_overlaps(spans, state.span_count, segments, state.segment_count, path, 0u64, 0u64, 0u64);
             match scan.overlap_count == U64_MAX_RESIDENT {
                 true -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
@@ -1329,13 +1347,13 @@ public machine prepare_occupancy_change(
                                 true -> {
                                     let hole: SegmentSpan = spans[scan.first_index];
                                     let h_start: u64 = hole.start;
-                                    let h_len: u64 = hole.len;
-                                    match h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
-                                            && h_len <= segments.length - h_start {
+                                    let h_length: u64 = hole.len;
+                                    match h_start <= state.segment_count && h_start <= segments.length && h_length <= state.segment_count - h_start
+                                            && h_length <= segments.length - h_start {
                                         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
                                         true -> {
-                                            let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
-                                            match structural_paths_equal(hole_slice, h_len, path, path.length) {
+                                            let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_length];
+                                            match structural_paths_equal(hole_slice, h_length, path, path.length) {
                                                 true ->
                                                     OccupancyPrepareResult {
                                                         status: RESIDENT_OK,
@@ -1355,34 +1373,35 @@ public machine prepare_occupancy_change(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 
     machine scan_csr_overlaps(
-        sp: @[SegmentSpan],
+        path_spans: @[SegmentSpan],
         count: u64,
         segs: @[PathSegment],
-        seg_limit: u64,
+        segment_limit: u64,
         target: @[PathSegment],
         index: u64,
         overlap_count: u64,
         first_index: u64
     ) -> OverlapScan
-        requires count <= sp.length
-        requires seg_limit <= segs.length
+        requires count <= path_spans.length
+        requires segment_limit <= segs.length
         requires index <= count
         terminates by count - index
     {
         let outcome: OverlapScan = match index < count {
             false -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
             true -> {
-                let span: SegmentSpan = sp[index];
-                match span.start <= seg_limit && span.len <= seg_limit - span.start {
+                let span: SegmentSpan = path_spans[index];
+                match span.start <= segment_limit && span.len <= segment_limit - span.start {
                     false -> OverlapScan { overlap_count: U64_MAX_RESIDENT, first_index: 0u64 },
                     true -> {
                         let cand: @[PathSegment] = @segs[span.start..span.start + span.len];
                         match structural_paths_may_overlap(cand, span.len, target, target.length) {
-                            false -> scan_csr_overlaps(sp, count, segs, seg_limit, target, index + 1u64, overlap_count, first_index),
+                            false -> scan_csr_overlaps(path_spans, count, segs, segment_limit, target, index + 1u64, overlap_count, first_index),
                             true -> {
                                 let next_first: u64 = match overlap_count == 0u64 {
                                     true -> index,
@@ -1392,7 +1411,7 @@ public machine prepare_occupancy_change(
                                     true -> overlap_count + 1u64,
                                     false -> overlap_count
                                 };
-                                scan_csr_overlaps(sp, count, segs, seg_limit, target, index + 1u64, next_count, next_first)
+                                scan_csr_overlaps(path_spans, count, segs, segment_limit, target, index + 1u64, next_count, next_first)
                             }
                         }
                     }
@@ -1424,12 +1443,12 @@ public machine commit_occupancy_change(
                         true -> {
                             let hole: SegmentSpan = spans[change.refill_index];
                             let h_start: u64 = hole.start;
-                            let h_len: u64 = hole.len;
-                            match h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start && h_len <= segments.length - h_start {
+                            let h_length: u64 = hole.len;
+                            match h_start <= state.segment_count && h_start <= segments.length && h_length <= state.segment_count - h_start && h_length <= segments.length - h_start {
                                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                 true -> {
-                                    let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
-                                    match structural_paths_equal(hole_slice, h_len, path, path.length) {
+                                    let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_length];
+                                    match structural_paths_equal(hole_slice, h_length, path, path.length) {
                                         false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                         true -> flat_spans_swap_remove(state, spans, segments, compact_scratch, change.refill_index)
                                     }

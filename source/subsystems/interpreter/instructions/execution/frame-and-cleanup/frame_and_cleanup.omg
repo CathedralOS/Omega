@@ -5,109 +5,112 @@
 // - `frame_store.omg`: intrusive free-list frame store parking/re-entry.
 // - `scalar_spills.omg`: concrete scalar spill codecs.
 
-use cleanup_delta.omg as cd;
-use frame_store.omg as fs;
-use scalar_spills.omg as sp;
+use cleanup_delta.omg;
+use frame_store.omg;
+use scalar_spills.omg;
 
 public machine delta_contains(
-    st: |cd|::CleanupDeltaState,
+    st: |cleanup_delta|::CleanupDeltaState,
     id: u64
 ) -> bool8
-    requires id <= 62u64 {
-    |cd|::delta_contains(st, id)
+    requires id <= 62u64
+{
+    |cleanup_delta|::delta_contains(st, id)
 }
 
 public machine delta_add(
-    st: |cd|::CleanupDeltaState,
+    st: |cleanup_delta|::CleanupDeltaState,
     id: u64
-) -> |cd|::DeltaEditResult
-    requires id <= 62u64 {
-    |cd|::delta_add(st, id)
+) -> |cleanup_delta|::DeltaEditResult
+    requires id <= 62u64
+{
+    |cleanup_delta|::delta_add(st, id)
 }
 
 public machine delta_discard(
-    st: |cd|::CleanupDeltaState,
+    st: |cleanup_delta|::CleanupDeltaState,
     id: u64
-) -> |cd|::CleanupDeltaState
-    requires id <= 62u64 {
-    |cd|::delta_discard(st, id)
+) -> |cleanup_delta|::CleanupDeltaState
+    requires id <= 62u64
+{
+    |cleanup_delta|::delta_discard(st, id)
 }
 
 public machine classify_home_retirement(
     has_structural: bool8,
     has_packed_array: bool8
 ) -> u8 {
-    |cd|::classify_home_retirement(has_structural, has_packed_array)
+    |cleanup_delta|::classify_home_retirement(has_structural, has_packed_array)
 }
 
 public machine new_frame_store_state(
-) -> |fs|::FrameStoreState {
-    |fs|::new_frame_store_state()
+) -> |frame_store|::FrameStoreState {
+    |frame_store|::new_frame_store_state()
 }
 
 public machine init_frame_slots_slice(
-    slots: @mutable [|fs|::FrameSlot]
+    slots: @mutable [|frame_store|::FrameSlot]
 ) {
-    |fs|::init_frame_slots_slice(slots)
+    |frame_store|::init_frame_slots_slice(slots)
 }
 
 public machine empty_frame_slot_unbounded(
-) -> |fs|::FrameSlot {
-    |fs|::empty_frame_slot_unbounded()
+) -> |frame_store|::FrameSlot {
+    |frame_store|::empty_frame_slot_unbounded()
 }
 
 public machine get_frame_slot_slice(
-    slots: @[|fs|::FrameSlot],
+    slots: @[|frame_store|::FrameSlot],
     home: u64
-) -> |fs|::FrameSlot {
-    |fs|::get_frame_slot_slice(slots, home)
+) -> |frame_store|::FrameSlot {
+    |frame_store|::get_frame_slot_slice(slots, home)
 }
 
 public machine push_frame_slice(
-    state: |fs|::FrameStoreState,
-    slots: @mutable [|fs|::FrameSlot],
+    state: |frame_store|::FrameStoreState,
+    slots: @mutable [|frame_store|::FrameSlot],
     caller_tag: u64
-) -> |fs|::PushSliceResult {
-    |fs|::push_frame_slice(state, slots, caller_tag)
+) -> |frame_store|::PushSliceResult {
+    |frame_store|::push_frame_slice(state, slots, caller_tag)
 }
 
 public machine pop_frame_slice(
-    state: |fs|::FrameStoreState,
-    slots: @mutable [|fs|::FrameSlot]
-) -> |fs|::PopSliceResult {
-    |fs|::pop_frame_slice(state, slots)
+    state: |frame_store|::FrameStoreState,
+    slots: @mutable [|frame_store|::FrameSlot]
+) -> |frame_store|::PopSliceResult {
+    |frame_store|::pop_frame_slice(state, slots)
 }
 
 public machine park_frames_slice(
-    state: |fs|::FrameStoreState,
-    slots: @mutable [|fs|::FrameSlot],
+    state: |frame_store|::FrameStoreState,
+    slots: @mutable [|frame_store|::FrameSlot],
     root: u64,
     leaf_tag: u64
-) -> |fs|::ParkSliceResult {
-    |fs|::park_frames_slice(state, slots, root, leaf_tag)
+) -> |frame_store|::ParkSliceResult {
+    |frame_store|::park_frames_slice(state, slots, root, leaf_tag)
 }
 
 public machine enter_parked_frames_slice(
-    state: |fs|::FrameStoreState,
-    slots: @mutable [|fs|::FrameSlot],
+    state: |frame_store|::FrameStoreState,
+    slots: @mutable [|frame_store|::FrameSlot],
     caller_tag: u64,
-    parked: |fs|::ParkedFrames
-) -> |fs|::PopSliceResult {
-    |fs|::enter_parked_frames_slice(state, slots, caller_tag, parked)
+    parked: |frame_store|::ParkedFrames
+) -> |frame_store|::PopSliceResult {
+    |frame_store|::enter_parked_frames_slice(state, slots, caller_tag, parked)
 }
 
 public machine encode_spill_scalar(
     kind: u8,
     bit_width: u64,
     raw_bits: u64
-) -> |sp|::SpillEncoded {
-    |sp|::encode_spill_scalar(kind, bit_width, raw_bits)
+) -> |scalar_spills|::SpillEncoded {
+    |scalar_spills|::encode_spill_scalar(kind, bit_width, raw_bits)
 }
 
 public machine decode_spill_scalar(
     kind: u8,
     encoded: [u8; 8],
     width: u64
-) -> |sp|::SpillDecoded {
-    |sp|::decode_spill_scalar(kind, encoded, width)
+) -> |scalar_spills|::SpillDecoded {
+    |scalar_spills|::decode_spill_scalar(kind, encoded, width)
 }

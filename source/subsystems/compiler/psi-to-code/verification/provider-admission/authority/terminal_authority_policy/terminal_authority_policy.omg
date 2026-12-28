@@ -307,20 +307,20 @@ machine is_sorted_by_key(
 
 machine sift_down_rows(
     rows: @mutable [PolicyRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= rows.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match rows[right_child].mechanism.canonical_key > rows[left_child].mechanism.canonical_key {
                         true -> right_child,
                         false -> left_child
@@ -328,12 +328,12 @@ machine sift_down_rows(
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
+            match largest_child < heap_length && heap_length - largest_child < heap_length - root_index && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
                 true -> {
                     let temporary: PolicyRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
                     rows[largest_child] = temporary;
-                    sift_down_rows(rows, heap_len, largest_child)
+                    sift_down_rows(rows, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -362,14 +362,14 @@ machine build_rows_heap(
 
 machine extract_rows_heap(
     rows: @mutable [PolicyRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length
-    terminates by heap_len
+    requires heap_length <= rows.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: PolicyRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
@@ -529,26 +529,26 @@ public machine terminal_authority_policy_with_rows_into(
 
 machine binary_search_policy_row(
     rows: @[PolicyRow],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     key: u64
 ) -> u64
-    requires lo <= hi && hi <= rows.length
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
     ensures result <= rows.length
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let current: u64 = rows[mid].mechanism.canonical_key;
+                    let current: u64 = rows[midpoint].mechanism.canonical_key;
                     match current == key {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match current < key {
-                                true -> binary_search_policy_row(rows, mid + 1, hi, key),
-                                false -> binary_search_policy_row(rows, lo, mid, key)
+                                true -> binary_search_policy_row(rows, midpoint + 1, upper_bound, key),
+                                false -> binary_search_policy_row(rows, lower_bound, midpoint, key)
                             }
                     }
                 },
@@ -643,29 +643,29 @@ machine merge_reviewed_loop(
     incoming_count: u64,
     index: u64,
     buffer: @mutable [PolicyRow],
-    cur_count: u64
+    current_count: u64
 ) -> MergeReviewedResult
-    requires base_count <= base_rows.length && incoming_count <= incoming.length && index <= incoming_count && cur_count <= buffer.length
+    requires base_count <= base_rows.length && incoming_count <= incoming.length && index <= incoming_count && current_count <= buffer.length
     ensures result.count <= buffer.length
     terminates by incoming_count - index
 {
     let outcome: MergeReviewedResult = match index < incoming_count {
         true -> {
             let row: PolicyRow = incoming[index];
-            let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, row.mechanism.canonical_key);
-            match base_idx < base_count {
-                true -> merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, cur_count),
+            let base_index: u64 = binary_search_policy_row(base_rows, 0, base_count, row.mechanism.canonical_key);
+            match base_index < base_count {
+                true -> merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, current_count),
                 false ->
-                    match cur_count < buffer.length {
+                    match current_count < buffer.length {
                         true -> {
-                            buffer[cur_count] = row;
-                            merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, cur_count + 1)
+                            buffer[current_count] = row;
+                            merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, current_count + 1)
                         },
-                        false -> MergeReviewedResult { ok: false, count: cur_count }
+                        false -> MergeReviewedResult { ok: false, count: current_count }
                     }
             }
         },
-        false -> MergeReviewedResult { ok: true, count: cur_count }
+        false -> MergeReviewedResult { ok: true, count: current_count }
     };
     outcome
 }
@@ -824,20 +824,20 @@ machine rev_order_is_sorted(
 
 machine sift_down_rev_order(
     array: @mutable [ReviewedOrderEntry],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= array.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= array.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match rev_order_gt(array[right_child], array[left_child]) {
                         true -> right_child,
                         false -> left_child
@@ -845,12 +845,12 @@ machine sift_down_rev_order(
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rev_order_gt(array[largest_child], array[root_index]) {
+            match largest_child < heap_length && heap_length - largest_child < heap_length - root_index && rev_order_gt(array[largest_child], array[root_index]) {
                 true -> {
                     let temporary: ReviewedOrderEntry = array[root_index];
                     array[root_index] = array[largest_child];
                     array[largest_child] = temporary;
-                    sift_down_rev_order(array, heap_len, largest_child)
+                    sift_down_rev_order(array, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -879,14 +879,14 @@ machine build_rev_order_heap(
 
 machine extract_rev_order_heap(
     array: @mutable [ReviewedOrderEntry],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length
-    terminates by heap_len
+    requires heap_length <= array.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: ReviewedOrderEntry = array[0u64];
             array[0u64] = array[last_index];
             array[last_index] = top_row;
@@ -919,12 +919,12 @@ machine collect_non_base_reviewed(
     reviewed_count: u64,
     index: u64,
     order_scratch: @mutable [ReviewedOrderEntry],
-    out_i: u64
+    output_i: u64
 ) -> u64
     requires base_count <= base_rows.length
         && index <= reviewed_count
         && reviewed_count <= reviewed.length
-        && out_i <= index
+        && output_i <= index
         && reviewed_count <= order_scratch.length
     ensures result <= reviewed_count && result <= order_scratch.length
     terminates by reviewed_count - index
@@ -932,16 +932,16 @@ machine collect_non_base_reviewed(
     let outcome: u64 = match index < reviewed_count {
         true -> {
             let key: u64 = reviewed[index].mechanism.canonical_key;
-            let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, key);
-            match base_idx < base_count {
-                true -> collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, out_i),
+            let base_index: u64 = binary_search_policy_row(base_rows, 0, base_count, key);
+            match base_index < base_count {
+                true -> collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, output_i),
                 false -> {
-                    order_scratch[out_i] = ReviewedOrderEntry { canonical_key: key, source_index: index };
-                    collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, out_i + 1)
+                    order_scratch[output_i] = ReviewedOrderEntry { canonical_key: key, source_index: index };
+                    collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, output_i + 1)
                 }
             }
         },
-        false -> out_i
+        false -> output_i
     };
     outcome
 }
@@ -981,7 +981,7 @@ machine merge_sorted_policy_rows_loop(
     added_order: @[ReviewedOrderEntry],
     added_count: u64,
     ai: u64,
-    out_rows: @mutable [PolicyRow],
+    output_rows: @mutable [PolicyRow],
     oi: u64,
     final_n: u64
 )
@@ -991,7 +991,7 @@ machine merge_sorted_policy_rows_loop(
         && ai <= added_count
         && added_count <= added_order.length
         && oi <= final_n
-        && final_n <= out_rows.length
+        && final_n <= output_rows.length
     terminates by final_n - oi
 {
     match oi < final_n {
@@ -1002,7 +1002,7 @@ machine merge_sorted_policy_rows_loop(
                     let a_ord: ReviewedOrderEntry = added_order[ai];
                     match b_row.mechanism.canonical_key <= a_ord.canonical_key {
                         true -> {
-                            out_rows[oi] = b_row;
+                            output_rows[oi] = b_row;
                             merge_sorted_policy_rows_loop(
                                 base_rows,
                                 base_count,
@@ -1012,7 +1012,7 @@ machine merge_sorted_policy_rows_loop(
                                 added_order,
                                 added_count,
                                 ai,
-                                out_rows,
+                                output_rows,
                                 oi + 1,
                                 final_n
                             )
@@ -1020,7 +1020,7 @@ machine merge_sorted_policy_rows_loop(
                         false ->
                             match a_ord.source_index < reviewed_count {
                                 true -> {
-                                    out_rows[oi] = reviewed[a_ord.source_index];
+                                    output_rows[oi] = reviewed[a_ord.source_index];
                                     merge_sorted_policy_rows_loop(
                                         base_rows,
                                         base_count,
@@ -1030,7 +1030,7 @@ machine merge_sorted_policy_rows_loop(
                                         added_order,
                                         added_count,
                                         ai + 1,
-                                        out_rows,
+                                        output_rows,
                                         oi + 1,
                                         final_n
                                     )
@@ -1042,7 +1042,7 @@ machine merge_sorted_policy_rows_loop(
                 false ->
                     match bi < base_count {
                         true -> {
-                            out_rows[oi] = base_rows[bi];
+                            output_rows[oi] = base_rows[bi];
                             merge_sorted_policy_rows_loop(
                                 base_rows,
                                 base_count,
@@ -1052,7 +1052,7 @@ machine merge_sorted_policy_rows_loop(
                                 added_order,
                                 added_count,
                                 ai,
-                                out_rows,
+                                output_rows,
                                 oi + 1,
                                 final_n
                             )
@@ -1063,7 +1063,7 @@ machine merge_sorted_policy_rows_loop(
                                     let a_ord: ReviewedOrderEntry = added_order[ai];
                                     match a_ord.source_index < reviewed_count {
                                         true -> {
-                                            out_rows[oi] = reviewed[a_ord.source_index];
+                                            output_rows[oi] = reviewed[a_ord.source_index];
                                             merge_sorted_policy_rows_loop(
                                                 base_rows,
                                                 base_count,
@@ -1073,7 +1073,7 @@ machine merge_sorted_policy_rows_loop(
                                                 added_order,
                                                 added_count,
                                                 ai + 1,
-                                                out_rows,
+                                                output_rows,
                                                 oi + 1,
                                                 final_n
                                             )
@@ -1137,8 +1137,16 @@ public machine with_reviewed_operations_dedup_into(
                                     match rev_rc != POLICY_OK {
                                         true -> TerminalAuthorityPolicyHeader { status: rev_rc, version: 0, commitment_hash: 0, row_count: 0 },
                                         false -> {
-                                            let cand_n: u64 = collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, 0, order_scratch, 0);
-                                            match cand_n == 0 {
+                                            let candidate_n: u64 = collect_non_base_reviewed(
+                                                base_rows,
+                                                base_count,
+                                                reviewed,
+                                                reviewed_count,
+                                                0,
+                                                order_scratch,
+                                                0
+                                            );
+                                            match candidate_n == 0 {
                                                 true -> {
                                                     copy_rows_loop(base_rows, out_rows, base_count, 0);
                                                     TerminalAuthorityPolicyHeader {
@@ -1149,11 +1157,11 @@ public machine with_reviewed_operations_dedup_into(
                                                     }
                                                 },
                                                 false -> {
-                                                    match cand_n > 1 && !rev_order_is_sorted(@order_scratch[..], 0, cand_n) {
-                                                        true -> sort_rev_order_heapsort(order_scratch, cand_n),
+                                                    match candidate_n > 1 && !rev_order_is_sorted(@order_scratch[..], 0, candidate_n) {
+                                                        true -> sort_rev_order_heapsort(order_scratch, candidate_n),
                                                         false -> {}
                                                     };
-                                                    let dedup_n: u64 = compact_first_seen_order(order_scratch, cand_n, 0, 0);
+                                                    let dedup_n: u64 = compact_first_seen_order(order_scratch, candidate_n, 0, 0);
                                                     match base_count > out_rows.length || dedup_n > out_rows.length - base_count {
                                                         true ->
                                                             TerminalAuthorityPolicyHeader {

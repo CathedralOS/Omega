@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Carry preservation, selection, witness validation, relation lifting, and matching.
 
 use model.omg;
@@ -19,7 +19,7 @@ machine rigid_binding_matches_scalar_step(
     requires binding_index <= binding_count
     terminates by binding_count - binding_index
 {
-    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
+    let bindings: @[|model|::RigidTypeBinding] = |dynamic_buffer|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
     let outcome: bool8 = match binding_index < binding_count {
         false -> false,
         true -> {
@@ -237,9 +237,9 @@ public machine carry_verify_correspondence(
     spec_invocations: @[|model|::InvocationTableRow],
     spec_actuals: @[|model|::InvocationActualRow]
 ) -> u8 {
-    let outcome: u8 = match template_values.length >= state.rigid_value_parameter_count {
-        false -> |model|::STATUS_FOREIGN_IDENTITY,
-        true -> {
+    let outcome: u8 = match template_values.length >=
+    state.rigid_value_parameter_count {
+        false -> |model|::STATUS_FOREIGN_IDENTITY, true -> {
             let matched_count: u64 = template_values.length - state.rigid_value_parameter_count;
             match specialization_values.length >= matched_count && spec_invocations.length == template_invocations.length {
                 false -> |model|::STATUS_FOREIGN_IDENTITY,
@@ -266,7 +266,8 @@ public machine carry_verify_correspondence(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -446,13 +447,13 @@ public machine carry_validate_witness(
                     match forward_check.forwards && forward_check.scalar_formal_count == witness.lowered_parameter_count {
                         false -> foreign,
                         true -> {
-                            let has_op_result: bool8 = witness.invocation_site_kind == |model|::INVOCATION_SITE_OPERATION && witness.has_result_value;
+                            let has_operation_result: bool8 = witness.invocation_site_kind == |model|::INVOCATION_SITE_OPERATION && witness.has_result_value;
                             |model|::WitnessValidationResult {
                                 status: |model|::STATUS_OK,
                                 invocation_id: witness.invocation_id,
                                 formal_count: forward_check.scalar_formal_count,
-                                has_result_value: has_op_result,
-                                result_value_id: match has_op_result {
+                                has_result_value: has_operation_result,
+                                result_value_id: match has_operation_result {
                                     true -> witness.result_value_id,
                                     false -> 0u64
                                 }
@@ -1125,7 +1126,7 @@ machine finish_lifted_fixed_integer_relation(
     match prop_kind == |model|::PROP_EQUAL {
         true -> {
             lifted_kind = |model|::PROP_INT_MATH_EQUAL;
-            let cmp: u8 = |terms_and_equality|::compare_math_terms_slice(
+            let comparison: u8 = |terms_and_equality|::compare_math_terms_slice(
                 dest_maths,
                 lifted_left,
                 dest_maths,
@@ -1134,7 +1135,7 @@ machine finish_lifted_fixed_integer_relation(
                 cmp_right_stack,
                 max_steps
             );
-            match cmp == |model|::CMP_GREATER {
+            match comparison == |model|::CMP_GREATER {
                 true -> {
                     final_left = lifted_right;
                     final_right = lifted_left;
@@ -1218,7 +1219,7 @@ public machine lift_fixed_integer_relation_slice(
                         node_index: prop.left_index,
                         phase: |model|::WORK_PHASE_ENTER
                     };
-                    let left_res: |model|::NodeTransportResult = lift_fixed_integer_term_step(
+                    let left_result: |model|::NodeTransportResult = lift_fixed_integer_term_step(
                         source_terms,
                         dest_maths,
                         counts.math_term_count,
@@ -1228,41 +1229,41 @@ public machine lift_fixed_integer_relation_slice(
                         0u64,
                         max_steps
                     );
-                    match left_res.status == |model|::STATUS_OK && left_res.result_node_index <= local_map.length {
+                    match left_result.status == |model|::STATUS_OK && left_result.result_node_index <= local_map.length {
                         false -> lift_relation_unmapped(counts),
                         true -> {
-                            let lifted_left: u64 = |term_transport|::lookup_local_map_step(@local_map[..], left_res.result_node_index, prop.left_index, 0u64);
+                            let lifted_left: u64 = |term_transport|::lookup_local_map_step(@local_map[..], left_result.result_node_index, prop.left_index, 0u64);
                             work_stack[0u64] = |model|::WorkFrame {
                                 node_index: prop.right_index,
                                 phase: |model|::WORK_PHASE_ENTER
                             };
-                            let right_res: |model|::NodeTransportResult = lift_fixed_integer_term_step(
+                            let right_result: |model|::NodeTransportResult = lift_fixed_integer_term_step(
                                 source_terms,
                                 dest_maths,
-                                left_res.counts.math_term_count,
+                                left_result.counts.math_term_count,
                                 work_stack,
                                 1u64,
                                 local_map,
                                 0u64,
                                 max_steps
                             );
-                            match right_res.status == |model|::STATUS_OK && right_res.result_node_index <= local_map.length && lifted_left < left_res.counts.math_term_count {
+                            match right_result.status == |model|::STATUS_OK && right_result.result_node_index <= local_map.length && lifted_left < left_result.counts.math_term_count {
                                 false -> lift_relation_unmapped(counts),
                                 true -> {
                                     let lifted_right: u64 = |term_transport|::lookup_local_map_step(
                                         @local_map[..],
-                                        right_res.result_node_index,
+                                        right_result.result_node_index,
                                         prop.right_index,
                                         0u64
                                     );
-                                    match lifted_right < right_res.counts.math_term_count {
+                                    match lifted_right < right_result.counts.math_term_count {
                                         false -> lift_relation_unmapped(counts),
                                         true ->
                                             finish_lifted_fixed_integer_relation(
                                                 prop.kind,
                                                 lifted_left,
                                                 lifted_right,
-                                                right_res.counts.math_term_count,
+                                                right_result.counts.math_term_count,
                                                 @dest_maths[..],
                                                 dest_props,
                                                 counts,
@@ -1402,57 +1403,57 @@ machine local_carry_same_relation(
     right_prop: u64
 ) -> bool8 {
     let slots: u64 = (terms.length +| maths.length +| props.length +| prop_children.length +| 1u64) *| 3u64;
-    let selected_outcome: bool8 = match |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
-            mutable scratch_maths: |dyn|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
-            match |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
+            mutable scratch_maths: |dynamic_buffer|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
+            match |dynamic_buffer|::allocate_zeroed::<|model|::PropositionNode>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                     false
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
-                    mutable scratch_props: |dyn|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
-                    match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
+                    mutable scratch_props: |dynamic_buffer|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
+                    match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                            |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                             false
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-                            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-                            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+                            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+                            match |dynamic_buffer|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                                     false
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
-                                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
-                                    match |dyn|::allocate_zeroed::<u64>(slots) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                            |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                                    mutable local_map: |dynamic_buffer|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                            |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                            |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                            |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                                             false
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
-                                            mutable cmp_left_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_left_stack;
-                                            match |dyn|::allocate_zeroed::<u64>(slots) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<u64>(move cmp_left_stack);
-                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
+                                            mutable comparison_left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_cmp_left_stack;
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move comparison_left_stack);
+                                                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                                                     false
                                                 },
-                                                |dyn|::CreateOutcome::Ok { buffer as created_cmp_right_stack } -> {
-                                                    mutable cmp_right_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_right_stack;
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_cmp_right_stack } -> {
+                                                    mutable comparison_right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_cmp_right_stack;
                                                     let outcome: bool8 = carry_same_relation_slice(
                                                         terms,
                                                         maths,
@@ -1460,20 +1461,20 @@ machine local_carry_same_relation(
                                                         prop_children,
                                                         left_prop,
                                                         right_prop,
-                                                        |dyn|::as_mut_slice::<|model|::IntegerMathTermNode>(@mutable scratch_maths),
-                                                        |dyn|::as_mut_slice::<|model|::PropositionNode>(@mutable scratch_props),
-                                                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                                                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
-                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_left_stack),
-                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_right_stack),
+                                                        |dynamic_buffer|::as_mut_slice::<|model|::IntegerMathTermNode>(@mutable scratch_maths),
+                                                        |dynamic_buffer|::as_mut_slice::<|model|::PropositionNode>(@mutable scratch_props),
+                                                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                                                        |dynamic_buffer|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable comparison_left_stack),
+                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable comparison_right_stack),
                                                         |model|::transport_steps(slots)
                                                     );
-                                                    |dyn|::release::<u64>(move cmp_right_stack);
-                                                    |dyn|::release::<u64>(move cmp_left_stack);
-                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                    |dynamic_buffer|::release::<u64>(move comparison_right_stack);
+                                                    |dynamic_buffer|::release::<u64>(move comparison_left_stack);
+                                                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                                                     outcome
                                                 }
                                             }
@@ -1820,11 +1821,11 @@ public machine carry_resolve_carried_assumption(
     source_assumption_index: u64,
     concluded_prop: u64
 ) -> |model|::CitedResolutionResult {
-    let target_len: u64 = target_assumption_props.length;
+    let target_length: u64 = target_assumption_props.length;
     let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
-            match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+            match target_length <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
                 false ->
                     |model|::CitedResolutionResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1837,7 +1838,7 @@ public machine carry_resolve_carried_assumption(
                     |model|::CitedResolutionResult {
                         status: |model|::STATUS_OK,
                         cited_kind: |model|::CITED_INDEX,
-                        target_index: |proof_dag_transport|::add_bounded_indices(target_len, local_offset),
+                        target_index: |proof_dag_transport|::add_bounded_indices(target_length, local_offset),
                         invocation_id: 0u64,
                         selection_index: |model|::INVALID_INDEX
                     }
@@ -1903,11 +1904,11 @@ public machine carry_resolve_witness_assumption(
     source_assumption_index: u64,
     concluded_prop: u64
 ) -> |model|::CitedResolutionResult {
-    let target_len: u64 = target_assumption_props.length;
+    let target_length: u64 = target_assumption_props.length;
     let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
-            match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY {
+            match target_length <= |model|::MAX_PROOF_ARENA_CAPACITY {
                 false ->
                     |model|::CitedResolutionResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1930,7 +1931,7 @@ public machine carry_resolve_witness_assumption(
                             |model|::CitedResolutionResult {
                                 status: |model|::STATUS_OK,
                                 cited_kind: |model|::CITED_INDEX,
-                                target_index: |proof_dag_transport|::add_bounded_indices(target_len, local_offset),
+                                target_index: |proof_dag_transport|::add_bounded_indices(target_length, local_offset),
                                 invocation_id: caller_invocation_id,
                                 selection_index: |model|::INVALID_INDEX
                             }
@@ -2112,7 +2113,7 @@ machine candidate_match_try_lifted(
                         counts: counts
                     },
                 false -> {
-                    let restated_res: |model|::NodeTransportResult = restate_integer_relation(
+                    let restated_result: |model|::NodeTransportResult = restate_integer_relation(
                         goal_prop,
                         candidate_proof_id,
                         target_assumption_count,
@@ -2120,28 +2121,28 @@ machine candidate_match_try_lifted(
                         proofs,
                         counts
                     );
-                    match restated_res.status == |model|::STATUS_OK {
+                    match restated_result.status == |model|::STATUS_OK {
                         false ->
                             CandidateMatchStep {
                                 abort: true,
-                                abort_status: restated_res.status,
+                                abort_status: restated_result.status,
                                 matched: false,
                                 matched_proof_id: |model|::INVALID_INDEX,
                                 matched_restated: false,
                                 refused: false,
                                 refused_status: |model|::STATUS_OK,
-                                counts: restated_res.counts
+                                counts: restated_result.counts
                             },
                         true ->
                             CandidateMatchStep {
                                 abort: false,
                                 abort_status: |model|::STATUS_OK,
                                 matched: true,
-                                matched_proof_id: restated_res.result_node_index,
+                                matched_proof_id: restated_result.result_node_index,
                                 matched_restated: true,
                                 refused: false,
                                 refused_status: |model|::STATUS_OK,
-                                counts: restated_res.counts
+                                counts: restated_result.counts
                             }
                     }
                 }

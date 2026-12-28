@@ -690,12 +690,12 @@ impl CallingPolicy {
             MachineRegister::Aarch64X(8),
         ];
         const RISCV_LP64D: [MachineRegister; 36] = {
-            let mut regs = [MachineRegister::RiscvX(0); 36];
+            let mut registers = [MachineRegister::RiscvX(0); 36];
             let mut cursor = 0usize;
             let mut register_number = 0u8;
             while register_number < 32 {
                 if crate::riscv_caller_saved(register_number) {
-                    regs[cursor] = MachineRegister::RiscvX(register_number);
+                    registers[cursor] = MachineRegister::RiscvX(register_number);
                     cursor += 1;
                 }
                 register_number += 1;
@@ -703,13 +703,13 @@ impl CallingPolicy {
             let mut float_register = 0u8;
             while float_register < 32 {
                 if crate::riscv_float_caller_saved(float_register) {
-                    regs[cursor] = MachineRegister::RiscvF(float_register);
+                    registers[cursor] = MachineRegister::RiscvF(float_register);
                     cursor += 1;
                 }
                 float_register += 1;
             }
             assert!(cursor == 36);
-            regs
+            registers
         };
         const LINUX_SYSCALL_RISCV64: &[MachineRegister] = &[
             MachineRegister::RiscvX(10),
@@ -721,19 +721,19 @@ impl CallingPolicy {
             MachineRegister::RiscvX(17),
         ];
         const ALPHA: [MachineRegister; 246] = {
-            let mut regs = [MachineRegister::Alpha(0); 246];
+            let mut registers = [MachineRegister::Alpha(0); 246];
             let mut cursor = 0usize;
             let mut register_number = 0u16;
             while register_number <= u8::MAX as u16 {
                 let register = register_number as u8;
                 if crate::alpha_caller_saved(register) {
-                    regs[cursor] = MachineRegister::Alpha(register);
+                    registers[cursor] = MachineRegister::Alpha(register);
                     cursor += 1;
                 }
                 register_number += 1;
             }
             assert!(cursor == 246);
-            regs
+            registers
         };
         match self {
             Self::RiscvLp64d => RegisterSet(RISCV_LP64D.to_vec()),

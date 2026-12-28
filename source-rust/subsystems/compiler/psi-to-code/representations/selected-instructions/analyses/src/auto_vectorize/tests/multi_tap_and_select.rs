@@ -216,7 +216,10 @@ fn multi_tap_stencil_vectorizes_across_x86_widths_and_aarch64_neon() {
         &constraints,
         &catalog,
     );
-    let zmm_kinds: Vec<Kind> = zmm_fn.instructions().map(|inst| inst.kind).collect();
+    let zmm_kinds: Vec<Kind> = zmm_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(
         zmm_kinds.contains(&Kind::PackedLoadInteger512 { lane_bytes: 4 }),
         "expected tap-0 ZMM load"
@@ -248,7 +251,10 @@ fn multi_tap_stencil_vectorizes_across_x86_widths_and_aarch64_neon() {
         &constraints,
         &catalog,
     );
-    let avx2_kinds: Vec<Kind> = avx2_fn.instructions().map(|inst| inst.kind).collect();
+    let avx2_kinds: Vec<Kind> = avx2_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     for expected_offset in [0, 4, 8] {
         assert!(
             avx2_kinds.contains(&Kind::PackedLoad256Indexed {
@@ -270,7 +276,10 @@ fn multi_tap_stencil_vectorizes_across_x86_widths_and_aarch64_neon() {
         &constraints,
         &catalog,
     );
-    let sse_kinds: Vec<Kind> = sse_fn.instructions().map(|inst| inst.kind).collect();
+    let sse_kinds: Vec<Kind> = sse_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     for expected_offset in [0, 4, 8] {
         assert!(
             sse_kinds.contains(&Kind::PackedLoad128Indexed {
@@ -293,7 +302,10 @@ fn multi_tap_stencil_vectorizes_across_x86_widths_and_aarch64_neon() {
         &constraints,
         &catalog,
     );
-    let neon_kinds: Vec<Kind> = neon_fn.instructions().map(|inst| inst.kind).collect();
+    let neon_kinds: Vec<Kind> = neon_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(
         neon_kinds.contains(&Kind::AddressOffset { byte_offset: 4 }),
         "expected NEON preheader tap-1 bias"
@@ -398,7 +410,10 @@ fn branchless_select_clamp_lowers_across_avx512_avx2_sse41_and_neon() {
         &constraints,
         &catalog,
     );
-    let zmm_kinds: Vec<Kind> = zmm_fn.instructions().map(|inst| inst.kind).collect();
+    let zmm_kinds: Vec<Kind> = zmm_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(zmm_kinds.contains(&Kind::PackedIntegerBinary512 {
         operation: IntegerBinary512::MaxSignedDword,
     }));
@@ -420,7 +435,10 @@ fn branchless_select_clamp_lowers_across_avx512_avx2_sse41_and_neon() {
         &constraints,
         &catalog,
     );
-    let avx2_kinds: Vec<Kind> = avx2_fn.instructions().map(|inst| inst.kind).collect();
+    let avx2_kinds: Vec<Kind> = avx2_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(avx2_kinds.contains(&Kind::PackedMaxI32x8Reg));
     assert!(avx2_kinds.contains(&Kind::PackedMinI32x8Reg));
 
@@ -438,7 +456,10 @@ fn branchless_select_clamp_lowers_across_avx512_avx2_sse41_and_neon() {
         &constraints,
         &catalog,
     );
-    let sse41_kinds: Vec<Kind> = sse41_fn.instructions().map(|inst| inst.kind).collect();
+    let sse41_kinds: Vec<Kind> = sse41_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(sse41_kinds.contains(&Kind::PackedSseBinary128Reg {
         operation: SseIntegerOp::MaxDoublewordsSigned,
     }));
@@ -474,7 +495,10 @@ fn branchless_select_clamp_lowers_across_avx512_avx2_sse41_and_neon() {
         &constraints,
         &catalog,
     );
-    let neon_kinds: Vec<Kind> = neon_fn.instructions().map(|inst| inst.kind).collect();
+    let neon_kinds: Vec<Kind> = neon_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(neon_kinds.contains(&Kind::PackedMaxI32x4Reg));
     assert!(neon_kinds.contains(&Kind::PackedMinI32x4Reg));
 }
@@ -492,7 +516,10 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         &constraints,
         &catalog,
     );
-    let neon_kinds: Vec<Kind> = neon_fn.instructions().map(|inst| inst.kind).collect();
+    let neon_kinds: Vec<Kind> = neon_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(neon_kinds.contains(&Kind::PackedCmpGtI32x4Reg));
     assert!(neon_kinds.contains(&Kind::PackedBitSelectI16x8Reg));
 
@@ -510,7 +537,10 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         &constraints,
         &catalog,
     );
-    let x86_i32_kinds: Vec<Kind> = x86_i32_fn.instructions().map(|inst| inst.kind).collect();
+    let x86_i32_kinds: Vec<Kind> = x86_i32_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(x86_i32_kinds.contains(&Kind::PackedCmpGtI32x4Reg));
     assert!(x86_i32_kinds.contains(&Kind::PackedBitSelectI16x8Reg));
 
@@ -528,7 +558,10 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         &constraints,
         &catalog,
     );
-    let x86_i16_kinds: Vec<Kind> = x86_i16_fn.instructions().map(|inst| inst.kind).collect();
+    let x86_i16_kinds: Vec<Kind> = x86_i16_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(x86_i16_kinds.contains(&Kind::PackedCmpGtI16x16Reg));
     assert!(x86_i16_kinds.contains(&Kind::PackedAndU8x32Reg));
     assert!(x86_i16_kinds.contains(&Kind::PackedAndNotU8x32Reg));
@@ -582,7 +615,10 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         &constraints,
         &catalog,
     );
-    let zmm_i32_kinds: Vec<Kind> = zmm_i32_fn.instructions().map(|inst| inst.kind).collect();
+    let zmm_i32_kinds: Vec<Kind> = zmm_i32_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(zmm_i32_kinds.contains(&Kind::PackedIntegerBinary512 {
         operation: selected_instructions::instructions::IntegerBinary512::CmpGtSignedDword,
     }));
@@ -610,7 +646,10 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         &constraints,
         &catalog,
     );
-    let zmm_i16_kinds: Vec<Kind> = zmm_i16_fn.instructions().map(|inst| inst.kind).collect();
+    let zmm_i16_kinds: Vec<Kind> = zmm_i16_fn
+        .instructions()
+        .map(|instruction| instruction.kind)
+        .collect();
     assert!(zmm_i16_kinds.contains(&Kind::PackedIntegerBinary512 {
         operation: selected_instructions::instructions::IntegerBinary512::CmpGtSignedWord,
     }));

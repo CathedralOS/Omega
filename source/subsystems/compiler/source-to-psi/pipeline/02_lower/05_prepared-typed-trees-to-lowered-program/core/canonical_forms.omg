@@ -96,8 +96,8 @@ machine compact_clauses_loop(
     let outcome: CanonicalClausesResult = match read < count {
         true -> {
             let item: AssociatedClause = clauses[read];
-            let prev: AssociatedClause = clauses[write - 1u64];
-            match item.order_key == prev.order_key {
+            let previous: AssociatedClause = clauses[write - 1u64];
+            match item.order_key == previous.order_key {
                 true ->
                     match repeated == REPEATED_REFUSE {
                         true -> CanonicalClausesResult { status: CANON_ERR_DUPLICATE, out_len: 0u64 },
@@ -190,25 +190,25 @@ machine merge_clauses_pass(
     requires width > 0u64 && width <= byte_length && position <= byte_length
     terminates by byte_length - position
 {
-    let remaining_after_pos: u64 = byte_length - position;
-    match remaining_after_pos <= width {
+    let remaining_after_position: u64 = byte_length - position;
+    match remaining_after_position <= width {
         true -> copy_clauses_range(source, destination, position, byte_length),
         false -> {
-            let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = byte_length - tail_after_mid;
+            let tail_after_mid: u64 = remaining_after_position - width;
+            let midpoint: u64 = byte_length - tail_after_mid;
             match tail_after_mid <= width {
                 true -> {
-                    match position <= mid && mid <= byte_length {
-                        true -> merge_clauses_run(source, destination, mid, byte_length, position, mid, position),
+                    match position <= midpoint && midpoint <= byte_length {
+                        true -> merge_clauses_run(source, destination, midpoint, byte_length, position, midpoint, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= midpoint && midpoint <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            merge_clauses_run(source, destination, mid, right, position, mid, position);
+                            merge_clauses_run(source, destination, midpoint, right, position, midpoint, position);
                             merge_clauses_pass(source, destination, byte_length, width, right)
                         },
                         false -> {}

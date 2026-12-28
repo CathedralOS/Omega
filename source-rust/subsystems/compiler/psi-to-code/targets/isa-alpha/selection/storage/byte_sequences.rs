@@ -265,10 +265,10 @@ impl Selector<'_> {
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha byte field operation")?;
-            let leaf_decl = resolver.declaration(leaf_type).map_err(|error| {
+            let leaf_declaration = resolver.declaration(leaf_type).map_err(|error| {
                 format!("unknown Alpha byte field type {leaf_type:?}: {error:?}")
             })?;
-            let StructuralTypeShape::ByteSequence(carrier) = leaf_decl.shape else {
+            let StructuralTypeShape::ByteSequence(carrier) = leaf_declaration.shape else {
                 return Err(format!(
                     "Alpha expected byte sequence field type, got {leaf_type:?}"
                 ));
@@ -494,8 +494,8 @@ impl Selector<'_> {
         else {
             return Err("Alpha ByteSequenceSubslice requires a local view slot".into());
         };
-        let src_kind = self.byte_sequence_backing_ptr(source, TEMP1)?;
-        if dst_writable && matches!(src_kind, LocalByteSequence::ViewSlot { writable: false }) {
+        let source_kind = self.byte_sequence_backing_ptr(source, TEMP1)?;
+        if dst_writable && matches!(source_kind, LocalByteSequence::ViewSlot { writable: false }) {
             return Err("Alpha cannot derive a mutable byte view from a shared view".into());
         }
         self.code.extend([
@@ -605,7 +605,7 @@ impl Selector<'_> {
 
     pub(super) fn emit_byte_range_check(
         &mut self,
-        reg: Register,
+        register: Register,
         low: u64,
         hi_exclusive: u64,
         fail: Label,
@@ -613,9 +613,9 @@ impl Selector<'_> {
         let ok = self.label();
         self.code.extend([
             Instruction::Imm(AUXILIARY, low),
-            Instruction::JumpLess(reg, AUXILIARY, fail),
+            Instruction::JumpLess(register, AUXILIARY, fail),
             Instruction::Imm(AUXILIARY, hi_exclusive),
-            Instruction::JumpLess(reg, AUXILIARY, ok),
+            Instruction::JumpLess(register, AUXILIARY, ok),
             Instruction::Jump(fail),
             Instruction::Label(ok),
         ]);

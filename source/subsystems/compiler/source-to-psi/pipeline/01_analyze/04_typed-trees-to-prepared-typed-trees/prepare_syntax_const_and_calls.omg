@@ -1,48 +1,48 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Worklist stepping, constant arithmetic evaluation, applied operands, and call type-arg extraction.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/numerics/integer_carrier.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as type_nodes;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
 use static_arguments.omg as static_args;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
-use prepare_syntax_templates_and_layouts.omg as ps_tpl;
-use prepare_syntax_worklist_and_constants.omg as ps_wc;
+use prepare_syntax_templates_and_layouts.omg;
+use prepare_syntax_worklist_and_constants.omg;
 use prepare_syntax.omg as ps_root;
 
 public machine next_work(
     tables: @|trees|::SyntaxTreeTables,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     top: u64,
-    out_work: @mutable |pside|::PreparedWorkItem
+    out_work: @mutable |prepared_syntax_side_table|::PreparedWorkItem
 )
     requires top < prepared.prep_work_items.length
 {
-    let cursor_kind: u8 = |pside|::prep_work_items_get(prepared, top).kind;
-    let cursor_arena: u32 = |pside|::prep_work_items_get(prepared, top).arena_index;
-    let cursor_gen: u32 = |pside|::prep_work_items_get(prepared, top).generation;
-    let cursor_remaining: u32 = |pside|::prep_work_items_get(prepared, top).remaining;
-    let cursor_req_const: bool8 = |pside|::prep_work_items_get(prepared, top).require_const;
+    let cursor_kind: u8 = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).kind;
+    let cursor_arena: u32 = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).arena_index;
+    let cursor_gen: u32 = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).generation;
+    let cursor_remaining: u32 = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).remaining;
+    let cursor_requirement_constant: bool8 = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).require_const;
     let index: u64 = cursor_arena as u64;
     match {
         cursor_remaining == 0 -> {
             out_work.kind = cursor_kind;
-            out_work.require_const = cursor_req_const;
-            out_work.explicit_cast = |pside|::prep_work_items_get(prepared, top).explicit_cast;
+            out_work.require_const = cursor_requirement_constant;
+            out_work.explicit_cast = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).explicit_cast;
             out_work.arena_index = cursor_arena;
             out_work.generation = cursor_gen;
-            out_work.destination_symbol = |pside|::prep_work_items_get(prepared, top).destination_symbol;
-            out_work.aux_arena = |pside|::prep_work_items_get(prepared, top).aux_arena;
+            out_work.destination_symbol = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).destination_symbol;
+            out_work.aux_arena = |prepared_syntax_side_table|::prep_work_items_get(prepared, top).aux_arena;
             out_work.remaining = 0u32;
         },
         index == 0 -> {
@@ -59,17 +59,17 @@ public machine next_work(
             let slot: u64 = index - 1;
             match cursor_remaining > 1 && index < |ps_root|::MAX_U32_U64 {
                 true -> {
-                    mutable row_w_60: |pside|::PreparedWorkItem = |pside|::prep_work_items_get(prepared, top);
+                    mutable row_w_60: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::prep_work_items_get(prepared, top);
                     row_w_60.arena_index = (index + 1) as u32;
-                    |pside|::prep_work_items_set(prepared, top, row_w_60);
-                    mutable row_w_61: |pside|::PreparedWorkItem = |pside|::prep_work_items_get(prepared, top);
+                    |prepared_syntax_side_table|::prep_work_items_set(prepared, top, row_w_60);
+                    mutable row_w_61: |prepared_syntax_side_table|::PreparedWorkItem = |prepared_syntax_side_table|::prep_work_items_get(prepared, top);
                     row_w_61.remaining = cursor_remaining - 1;
-                    |pside|::prep_work_items_set(prepared, top, row_w_61);
+                    |prepared_syntax_side_table|::prep_work_items_set(prepared, top, row_w_61);
                     prepared.prep_work_length = top + 1;
                 },
                 false -> {}
             };
-            let handle: |rel|::PageHandle = match {
+            let handle: |relocation|::PageHandle = match {
                 cursor_kind == |ps_root|::SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length ->
                     |exprs|::expr_expression_handles_get(@tables.expressions, slot),
                 cursor_kind == |ps_root|::SPAN_SUBJECTS && slot < tables.statements.dispatches.subjects.length ->
@@ -78,8 +78,8 @@ public machine next_work(
                 cursor_kind == |ps_root|::SPAN_STATEMENTS && slot < tables.statements.handles.length -> |flow|::stmt_handles_get(@tables.statements, slot),
                 cursor_kind == |ps_root|::SPAN_BLOCK && slot < tables.statements.block_statements.length ->
                     |flow|::stmt_block_statements_get(@tables.statements, slot),
-                cursor_kind == |ps_root|::WORK_DISPATCH_ARM -> |rel|::PageHandle { arena_index: cursor_arena, generation: cursor_gen },
-                _ -> |rel|::PageHandle { .. }
+                cursor_kind == |ps_root|::WORK_DISPATCH_ARM -> |relocation|::PageHandle { arena_index: cursor_arena, generation: cursor_gen },
+                _ -> |relocation|::PageHandle { .. }
             };
             let kind: u8 = match {
                 cursor_kind == |ps_root|::SPAN_STATEMENTS || cursor_kind == |ps_root|::SPAN_BLOCK -> |ps_root|::WORK_STMT,
@@ -87,7 +87,7 @@ public machine next_work(
                 _ -> |ps_root|::WORK_EXPR_EXPAND
             };
             out_work.kind = kind;
-            out_work.require_const = cursor_req_const;
+            out_work.require_const = cursor_requirement_constant;
             out_work.explicit_cast = false;
             out_work.arena_index = handle.arena_index;
             out_work.generation = handle.generation;
@@ -103,7 +103,7 @@ public machine next_work(
 // with its declaration's binder before evaluating it on the worklist.
 machine cast_index(
     tables: @|trees|::SyntaxTreeTables,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     offset: u32
 ) -> u64 {
     let first: u64 = arguments.start.arena_index as u64;
@@ -113,7 +113,7 @@ machine cast_index(
         offset >= arguments.count || generation == 0 || arguments.start.generation != generation || first == 0 -> 0,
         position >= tables.type_references.argument_count || position >= tables.type_references.arguments.length -> 0,
         _ -> {
-            let handle: |rel|::PageHandle = |type_nodes|::tref_arguments_get(@tables.type_references, position);
+            let handle: |relocation|::PageHandle = |type_nodes|::tref_arguments_get(@tables.type_references, position);
             let index: u64 = handle.arena_index as u64;
             match handle.generation == generation && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
                 true -> index,
@@ -126,49 +126,49 @@ machine cast_index(
 
 machine constant_index_expression(
     node: |type_nodes|::TypeReferenceNode
-) -> |rel|::PageHandle {
+) -> |relocation|::PageHandle {
     transition node {
         |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> expression,
-        _ -> |rel|::PageHandle { .. }
+        _ -> |relocation|::PageHandle { .. }
     }
 }
 
 public machine push_cast_indices(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     domain: u32,
-    supplied: |rel|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
     remaining: u32,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     terminates by remaining
 {
     let owner: u64 = domain as u64;
     match {
-        !|pside|::is_ok(prepared) || owner == 0 || owner > typed.domain_predicates.length -> {},
-        |tside|::domain_predicates_get(typed, owner - 1).facts.count == 0 -> {},
-        !|tside|::domain_arity_matches(typed, domain, supplied.count) ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
+        !|prepared_syntax_side_table|::is_ok(prepared) || owner == 0 || owner > typed.domain_predicates.length -> {},
+        |typed_syntax_side_table|::domain_predicates_get(typed, owner - 1).facts.count == 0 -> {},
+        !|typed_syntax_side_table|::domain_arity_matches(typed, domain, supplied.count) ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
         remaining == 0 -> {},
         _ -> {
-            let predicate: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, owner - 1);
+            let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, owner - 1);
             let formal: u64 = cast_index(tables, predicate.indices, remaining - 1);
             let actual: u64 = cast_index(tables, supplied, remaining - 1);
             match {
                 !predicate.direct_const_indices || predicate.subject == 0 || formal == 0 || formal > resolved.type_syms.length || actual == 0 || actual > tables.type_references.nodes.length ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
                 _ -> {
-                    let binder: u32 = |rside|::type_syms_get(resolved, formal - 1);
+                    let binder: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, formal - 1);
                     let index: u64 = (binder as u64) -| 1;
-                    let term: |rel|::PageHandle = constant_index_expression(|type_nodes|::tref_nodes_get(@tables.type_references, actual - 1));
+                    let term: |relocation|::PageHandle = constant_index_expression(|type_nodes|::tref_nodes_get(@tables.type_references, actual - 1));
                     match {
                         binder == 0 || index >= resolved.symbol_parent.length || index >= typed.sym_types.length || index >= resolved.symbol_kind.length ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
-                        |rside|::symbol_parent_get(resolved, index) != domain || |rside|::symbol_kind_get(resolved, index) != |rside|::KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, |tside|::sym_types_get(typed, index)) != |tside|::TY_KIND_INT || term.generation != supplied.start.generation || term.arena_index == 0 ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
+                        |resolved_syntax_side_table|::symbol_parent_get(resolved, index) != domain || |resolved_syntax_side_table|::symbol_kind_get(resolved, index) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM || |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::sym_types_get(typed, index)) != |typed_syntax_side_table|::TY_KIND_INT || term.generation != supplied.start.generation || term.arena_index == 0 ->
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION, 0, 0, domain),
                         _ -> {
-                            |ps_tpl|::push_constant(term, binder, prepared);
+                            |prepare_syntax_templates_and_layouts|::push_constant(term, binder, prepared);
                             push_cast_indices(tables, resolved, typed, domain, supplied, remaining - 1, prepared)
                         }
                     }
@@ -182,18 +182,18 @@ public machine push_cast_indices(
 // needs the indexed predicate in lowering, so never fold the cast itself.
 public machine valid_indexed_entry(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     domain: u64,
     expression: |exprs|::TableCastExpression
 ) -> bool8 {
-    let arguments: |rel|::PageHandleSpan = expression.semantic_domain.arguments;
-    let operand: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.value.arena_index);
+    let arguments: |relocation|::PageHandleSpan = expression.semantic_domain.arguments;
+    let operand: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(prepared, expression.value.arena_index);
     let outcome: bool8 = match {
         domain == 0 || domain > typed.domain_predicates.length || arguments.count != 1 -> false,
         _ -> {
-            let predicate: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, domain - 1);
+            let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, domain - 1);
             let formal: u64 = cast_index(tables, predicate.indices, 0);
             let actual: u64 = cast_index(tables, arguments, 0);
             let fact: u64 = predicate.facts.start.arena_index as u64;
@@ -201,14 +201,15 @@ public machine valid_indexed_entry(
                 predicate.facts.count != 1 || fact == 0 || fact > typed.fact_values.length || predicate.facts.start.generation != arguments.start.generation || formal == 0 || formal > resolved.type_syms.length || actual == 0 || actual > tables.type_references.nodes.length ->
                     false,
                 _ -> {
-                    let handle: |rel|::PageHandle = |tside|::fact_values_get(typed, fact - 1);
+                    let handle: |relocation|::PageHandle = |typed_syntax_side_table|::fact_values_get(typed, fact - 1);
                     let site: u64 = handle.arena_index as u64;
-                    let bound: |pside|::ConstValue = match |type_nodes|::tref_nodes_get(@tables.type_references, actual - 1) {
-                        |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } -> |pside|::get_expr_const(prepared, term.arena_index),
-                        _ -> |pside|::const_none()
+                    let bound: |prepared_syntax_side_table|::ConstValue = match |type_nodes|::tref_nodes_get(@tables.type_references, actual - 1) {
+                        |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } ->
+                            |prepared_syntax_side_table|::get_expr_const(prepared, term.arena_index),
+                        _ -> |prepared_syntax_side_table|::const_none()
                     };
                     match {
-                        handle.generation != arguments.start.generation || site == 0 || site > tables.expressions.count || site > tables.expressions.nodes.length || site > typed.call_targets.length || |tside|::call_targets_get(typed, site - 1) != 0 || bound.kind != |pside|::CONST_UINT ->
+                        handle.generation != arguments.start.generation || site == 0 || site > tables.expressions.count || site > tables.expressions.nodes.length || site > typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(typed, site - 1) != 0 || bound.kind != |prepared_syntax_side_table|::CONST_UINT ->
                             false,
                         _ ->
                             match |exprs|::expr_nodes_get(@tables.expressions, site - 1) {
@@ -219,17 +220,20 @@ public machine valid_indexed_entry(
                                     match {
                                         comparison.left.arena_index == 0 || comparison.right.arena_index == 0 || left >= resolved.expr_syms.length || right >= resolved.expr_syms.length ->
                                             false,
-                                        comparison.left.generation != handle.generation || comparison.right.generation != handle.generation || |rside|::expr_syms_get(resolved, left) != predicate.subject || |rside|::expr_syms_get(resolved, right) != |rside|::type_syms_get(resolved, formal - 1) || (!strict && !(comparison.operator in |exprs|::BinaryOperator::LessOrEqual)) ->
+                                        comparison.left.generation != handle.generation || comparison.right.generation != handle.generation || |resolved_syntax_side_table|::expr_syms_get(resolved, left) != predicate.subject || |resolved_syntax_side_table|::expr_syms_get(resolved, right) != |resolved_syntax_side_table|::type_syms_get(resolved, formal - 1) || (!strict && !(comparison.operator in |exprs|::BinaryOperator::LessOrEqual)) ->
                                             false,
-                                        operand.kind == |pside|::CONST_NONE -> {
+                                        operand.kind == |prepared_syntax_side_table|::CONST_NONE -> {
                                             let subject: u64 = expression.value.arena_index as u64;
                                             subject > 0 && subject <= typed.expr_types.length && expression.value.generation == handle.generation
-                                                && domain <= typed.sym_types.length && |tside|::expr_types_get(typed, subject - 1) == |tside|::sym_types_get(
+                                                && domain <= typed.sym_types.length && |typed_syntax_side_table|::expr_types_get(typed, subject - 1) == |typed_syntax_side_table|::sym_types_get(
                                                 typed,
                                                 domain - 1
-                                            ) && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, subject - 1)) == |tside|::TY_KIND_INT
+                                            ) && |typed_syntax_side_table|::type_kind(
+                                                @typed.pool,
+                                                |typed_syntax_side_table|::expr_types_get(typed, subject - 1)
+                                            ) == |typed_syntax_side_table|::TY_KIND_INT
                                         },
-                                        operand.kind != |pside|::CONST_UINT -> false,
+                                        operand.kind != |prepared_syntax_side_table|::CONST_UINT -> false,
                                         strict -> operand.u64_val < bound.u64_val,
                                         _ -> operand.u64_val <= bound.u64_val
                                     }
@@ -248,24 +252,24 @@ public machine valid_indexed_entry(
 // can run first, followed by the written arguments in declaration order.
 public machine push_domain_indices(
     tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     first: u32,
     remaining: u32,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     terminates by remaining
 {
     match {
-        remaining == 0 || !|pside|::is_ok(prepared) -> {},
-        first == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        remaining == 0 || !|prepared_syntax_side_table|::is_ok(prepared) -> {},
+        first == 0 -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
             match slot < tables.type_references.argument_count && slot < typed.domain_indices.length {
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
-                    let binding: |tside|::DomainIndex = |tside|::domain_indices_get(typed, slot);
+                    let binding: |typed_syntax_side_table|::DomainIndex = |typed_syntax_side_table|::domain_indices_get(typed, slot);
                     match binding.value.arena_index != 0 {
-                        true -> |ps_tpl|::push_constant(binding.value, binding.binder, prepared),
+                        true -> |prepare_syntax_templates_and_layouts|::push_constant(binding.value, binding.binder, prepared),
                         false -> {}
                     };
                     push_domain_indices(tables, typed, first, remaining - 1, prepared)
@@ -281,47 +285,48 @@ public machine push_domain_indices(
 public machine push_exit(
     statements: @|flow|::StatementTable,
     guard: |flow|::TransitionGuardNode,
-    target: |rel|::PageHandle,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    target: |relocation|::PageHandle,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    let id: u64 = target.arena_index as u64;
+    let target_index: u64 = target.arena_index as u64;
     match {
-        id == 0 -> {},
-        id > statements.target_count as u64 || id > statements.targets.length ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        target_index == 0 -> {},
+        target_index > statements.target_count as u64 || target_index > statements.targets.length ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
-            let exit: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(statements, id - 1);
+            let exit: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(statements, target_index - 1);
             match exit in |flow|::TransitionTargetNode::Terminal {
                 true -> {},
-                false -> |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, |flow|::target_expression(exit), false, prepared)
+                false -> |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, |flow|::target_expression(exit), false, prepared)
             };
         }
     };
     match guard {
-        |flow|::TransitionGuardNode::When { condition } -> |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, condition, false, prepared),
+        |flow|::TransitionGuardNode::When { condition } ->
+            |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, condition, false, prepared),
         |flow|::TransitionGuardNode::Always -> {}
     };
 }
 
 public machine push_dispatch(
     page: @|flow|::DispatchPage,
-    handle: |rel|::PageHandle,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    handle: |relocation|::PageHandle,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     let index: u64 = handle.arena_index as u64;
     let used: u64 = page.used.subjects as u64;
     match index > 0 && index <= (page.used.count as u64) && index <= page.items.length && used <= page.subjects.length {
-        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             let item: |flow|::TableDispatch = |flow|::disp_items_get(page, index - 1);
-            let first: |rel|::PageHandle = item.arms.start;
+            let first: |relocation|::PageHandle = item.arms.start;
             let end: u64 = (first.arena_index as u64) + (item.arms.count as u64);
             match {
                 item.arms.count == 0 || first.arena_index == 0 || first.generation != handle.generation || end >(page.used.arms as u64) + 1 || end > page.arms.length + 1 ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 _ -> {
-                    |ps_tpl|::push_span(|ps_root|::WORK_DISPATCH_ARM, item.arms, page.used.arms as u64, false, prepared);
-                    |ps_tpl|::push_span(|ps_root|::SPAN_SUBJECTS, item.subjects, used, false, prepared);
+                    |prepare_syntax_templates_and_layouts|::push_span(|ps_root|::WORK_DISPATCH_ARM, item.arms, page.used.arms as u64, false, prepared);
+                    |prepare_syntax_templates_and_layouts|::push_span(|ps_root|::SPAN_SUBJECTS, item.subjects, used, false, prepared);
                 }
             }
         }
@@ -332,21 +337,21 @@ public machine push_dispatch(
 // stack. Leave only the next row queued while visiting the current one.
 public machine expand_dispatch_arm(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    work: @|pside|::PreparedWorkItem,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    work: @|prepared_syntax_side_table|::PreparedWorkItem,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    let id: u64 = work.arena_index as u64;
-    match id > 0 && id <= tables.statements.dispatches.arms.length && id <= tables.statements.dispatches.used.arms as u64 {
-        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+    let work_index: u64 = work.arena_index as u64;
+    match work_index > 0 && work_index <= tables.statements.dispatches.arms.length && work_index <= tables.statements.dispatches.used.arms as u64 {
+        false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, id - 1);
+            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, work_index - 1);
             match arm.target.arena_index != 0 && arm.target.generation == work.generation {
                 true -> {
                     push_exit(@tables.statements, arm.guard, arm.target, prepared);
-                    |ps_wc|::push_patterns(tables, resolved, true, arm.patterns, arm.patterns.count, prepared);
+                    |prepare_syntax_worklist_and_constants|::push_patterns(tables, resolved, true, arm.patterns, arm.patterns.count, prepared);
                 },
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
         }
     };
@@ -361,14 +366,14 @@ machine checked_shift(
     shift_amount: u64,
     span_start: u64,
     span_end: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> |pside|::ConstValue {
-    let outcome: |pside|::ConstValue = match {
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
         shift_amount >= 64u64 || shift_amount >= (limits.width as u64) -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+            |prepared_syntax_side_table|::const_none()
         },
-        !left_shift -> |pside|::const_uint(left_value >> shift_amount),
+        !left_shift -> |prepared_syntax_side_table|::const_uint(left_value >> shift_amount),
         _ -> shift_step(left_value, shift_amount, limits, span_start, span_end, prepared)
     };
     outcome
@@ -379,17 +384,23 @@ machine checked_shift(
         limits: IntegerRange,
         span_start: u64,
         span_end: u64,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    ) -> |pside|::ConstValue
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> |prepared_syntax_side_table|::ConstValue
         terminates by remaining
     {
-        let outcome: |pside|::ConstValue = match remaining == 0u64 {
+        let outcome: |prepared_syntax_side_table|::ConstValue = match remaining == 0u64 {
             true -> integer_result(false, accumulator, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
             false -> {
                 match accumulator > |ps_root|::MAX_U64 - accumulator {
                     true -> {
-                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                        |pside|::const_none()
+                        |prepared_syntax_side_table|::record_refusal(
+                            prepared,
+                            |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW,
+                            span_start,
+                            span_end,
+                            0u32
+                        );
+                        |prepared_syntax_side_table|::const_none()
                     },
                     false -> shift_step(accumulator + accumulator, remaining - 1u64, limits, span_start, span_end, prepared)
                 }
@@ -410,12 +421,12 @@ public data IntegerRange [copy] {
 }
 
 public machine integer_range(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> IntegerRange {
-    let kind: u8 = |tside|::type_kind(@typed.pool, type_id);
-    let width: u32 = match kind == |tside|::TY_KIND_INT {
-        true -> |tside|::type_data_b(@typed.pool, type_id),
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
+    let width: u32 = match kind == |typed_syntax_side_table|::TY_KIND_INT {
+        true -> |typed_syntax_side_table|::type_data_b(@typed.pool, type_id),
         false -> 64
     };
     let mask: u64 = match width > 0 && width < 64 {
@@ -425,11 +436,11 @@ public machine integer_range(
     let outcome: IntegerRange = match {
         // Mathematical integers use 0 for signed and 1 for unsigned.
         // Preserve the full prepared magnitude until a fixed-width landing.
-        kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+        kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
             IntegerRange {
                 width: width,
                 positive: |ps_root|::MAX_U64,
-                negative: match |tside|::type_data_a(@typed.pool, type_id) == 0 {
+                negative: match |typed_syntax_side_table|::type_data_a(@typed.pool, type_id) == 0 {
                     true -> |ps_root|::MIN_I64_MAGNITUDE,
                     false -> 0
                 },
@@ -437,31 +448,31 @@ public machine integer_range(
             },
         // Unbounded computational integers `i` (data_a == 1) and `u` (data_a == 0)
         // preserve full prepared magnitude without falling through to fixed-width masking.
-        |tside|::is_unbounded_int_type(@typed.pool, type_id) ->
+        |typed_syntax_side_table|::is_unbounded_int_type(@typed.pool, type_id) ->
             IntegerRange {
                 width: width,
                 positive: |ps_root|::MAX_U64,
-                negative: match |tside|::type_data_a(@typed.pool, type_id) == 1u32 {
+                negative: match |typed_syntax_side_table|::type_data_a(@typed.pool, type_id) == 1u32 {
                     true -> |ps_root|::MIN_I64_MAGNITUDE,
                     false -> 0u64
                 },
                 anonymous: false
             },
-        kind == |tside|::TY_KIND_UNTYPED_INT ->
+        kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT ->
             IntegerRange {
                 width: width,
                 positive: |ps_root|::MAX_U64,
                 negative: |ps_root|::MIN_I64_MAGNITUDE,
                 anonymous: true
             },
-        kind == |tside|::TY_KIND_INT && width == 128 && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
+        kind == |typed_syntax_side_table|::TY_KIND_INT && width == 128 && |typed_syntax_side_table|::type_data_a(@typed.pool, type_id) == 1 ->
             IntegerRange {
                 width: width,
                 positive: |ps_root|::MAX_U64,
                 negative: |ps_root|::MIN_I64_MAGNITUDE,
                 anonymous: false
             },
-        kind == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
+        kind == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, type_id) == 1 ->
             IntegerRange {
                 width: width,
                 positive: match width > 64 {
@@ -480,15 +491,15 @@ public machine integer_range(
 }
 
 public machine is_integer(
-    value: |pside|::ConstValue
+    value: |prepared_syntax_side_table|::ConstValue
 ) -> bool8 {
-    value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT
+    value.kind == |prepared_syntax_side_table|::CONST_UINT || value.kind == |prepared_syntax_side_table|::CONST_INT
 }
 
 public machine as_literal(
-    value: |pside|::ConstValue
+    value: |prepared_syntax_side_table|::ConstValue
 ) -> |numbers|::IntegerLiteral {
-    transition value.kind == |pside|::CONST_INT {
+    transition value.kind == |prepared_syntax_side_table|::CONST_INT {
         true -> |numbers|::int_lit_from_value(value.i64_val),
         false -> |numbers|::IntegerLiteral { magnitude: value.u64_val, .. }
     }
@@ -507,12 +518,12 @@ public machine admits(
 // A folded integer has to fit at each landing, even when a later cast
 // widens it again or the declaration is never read.
 public machine integer_overflows(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     destination: u32,
-    value: |pside|::ConstValue
+    value: |prepared_syntax_side_table|::ConstValue
 ) -> bool8 {
-    let kind: u8 = |tside|::type_kind(@typed.pool, destination);
-    is_integer(value) && (kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER) && !admits(
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, destination);
+    is_integer(value) && (kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER) && !admits(
         integer_range(typed, destination),
         as_literal(value)
     )
@@ -521,18 +532,19 @@ public machine integer_overflows(
 // Explicit integer operands retain their own ranges. Only an anonymous
 // integer adopts its partner's carrier before the mathematical comparison.
 public machine comparison_refusal(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     expression: |exprs|::TableBinaryExpression,
-    left: |pside|::ConstValue,
-    right: |pside|::ConstValue
+    left: |prepared_syntax_side_table|::ConstValue,
+    right: |prepared_syntax_side_table|::ConstValue
 ) -> u8 {
-    let lhs: u64 = expression.left.arena_index as u64;
-    let rhs: u64 = expression.right.arena_index as u64;
+    let left_operand: u64 = expression.left.arena_index as u64;
+    let right_operand: u64 = expression.right.arena_index as u64;
     let outcome: u8 = match {
-        lhs == 0 || lhs > typed.expr_types.length || rhs == 0 || rhs > typed.expr_types.length -> |pside|::PREP_REFUSAL_NON_CONST_EXPR,
+        left_operand == 0 || left_operand > typed.expr_types.length || right_operand == 0 || right_operand > typed.expr_types.length ->
+            |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
         _ -> {
-            let left_value: u32 = |tside|::expr_types_get(typed, lhs - 1);
-            let right_value: u32 = |tside|::expr_types_get(typed, rhs - 1);
+            let left_value: u32 = |typed_syntax_side_table|::expr_types_get(typed, left_operand - 1);
+            let right_value: u32 = |typed_syntax_side_table|::expr_types_get(typed, right_operand - 1);
             let first: IntegerRange = integer_range(typed, left_value);
             let second: IntegerRange = integer_range(typed, right_value);
             let left_range: IntegerRange = match first.anonymous {
@@ -544,10 +556,10 @@ public machine comparison_refusal(
                 false -> second
             };
             match {
-                !|tside|::is_int_type(@typed.pool, left_value) || !|tside|::is_int_type(@typed.pool, right_value) || (first.anonymous && second.anonymous) ->
-                    |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                !admits(left_range, as_literal(left)) || !admits(right_range, as_literal(right)) -> |pside|::PREP_REFUSAL_CONST_OVERFLOW,
-                _ -> |pside|::PREP_REFUSAL_NONE
+                !|typed_syntax_side_table|::is_int_type(@typed.pool, left_value) || !|typed_syntax_side_table|::is_int_type(@typed.pool, right_value) || (first.anonymous && second.anonymous) ->
+                    |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                !admits(left_range, as_literal(left)) || !admits(right_range, as_literal(right)) -> |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW,
+                _ -> |prepared_syntax_side_table|::PREP_REFUSAL_NONE
             }
         }
     };
@@ -559,17 +571,17 @@ public machine comparison_refusal(
 public machine fits_integer_suffix(
     literal: |numbers|::IntegerLiteral
 ) -> bool8 {
-    let lt: |numbers|::LandedIntegerType = literal.landing.landed_type;
-    let kind: u8 = lt.kind;
-    let width: u64 = lt.carrier.width;
+    let landed_integer_type: |numbers|::LandedIntegerType = literal.landing.landed_type;
+    let kind: u8 = landed_integer_type.kind;
+    let width: u64 = landed_integer_type.carrier.width;
     let outcome: bool8 = match {
         literal.is_large -> false,
         !literal.negative ->
             match {
                 kind == |numbers|::LANDED_FIXED && width > 0u64 ->
                     match {
-                        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> width >= 64u64 || (literal.magnitude >> width) == 0u64,
-                        lt.carrier.sign == |ic|::SIGN_SIGNED -> width >= 65u64 || (literal.magnitude >>(width - 1u64)) == 0u64,
+                        landed_integer_type.carrier.sign == |integer_carrier|::SIGN_UNSIGNED -> width >= 64u64 || (literal.magnitude >> width) == 0u64,
+                        landed_integer_type.carrier.sign == |integer_carrier|::SIGN_SIGNED -> width >= 65u64 || (literal.magnitude >>(width - 1u64)) == 0u64,
                         _ -> false
                     },
                 kind == |numbers|::LANDED_ADDR || kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED || kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> true,
@@ -594,21 +606,21 @@ public machine integer_result(
     policy: u8,
     span_start: u64,
     span_end: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> |pside|::ConstValue {
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue {
     let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
         negative: negative && magnitude != 0,
         magnitude: magnitude,
         ..
     };
-    let outcome: |pside|::ConstValue = match {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
         !admits(limits, literal) -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |prepared_syntax_side_table|::const_none()
         },
-        policy == |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
-        literal.negative -> |pside|::const_int(|numbers|::int_lit_value_i64(literal).value),
-        _ -> |pside|::const_uint(magnitude)
+        policy == |numeric|::ARITH_TRAPPING -> |prepared_syntax_side_table|::const_none(),
+        literal.negative -> |prepared_syntax_side_table|::const_int(|numbers|::int_lit_value_i64(literal).value),
+        _ -> |prepared_syntax_side_table|::const_uint(magnitude)
     };
     outcome
 }
@@ -624,22 +636,22 @@ machine prepare_arithmetic(
     span_start: u64,
     span_end: u64,
     require_const: bool8,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> |pside|::ConstValue {
-    let selected_outcome: |pside|::ConstValue = match {
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue {
+    let selected_outcome: |prepared_syntax_side_table|::ConstValue = match {
         require_const && policy != |numeric|::ARITH_EXACT -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32);
+            |prepared_syntax_side_table|::const_none()
         },
-        policy != |numeric|::ARITH_EXACT && policy != |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
+        policy != |numeric|::ARITH_EXACT && policy != |numeric|::ARITH_TRAPPING -> |prepared_syntax_side_table|::const_none(),
         !admits(limits, left) || !admits(limits, right) -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |prepared_syntax_side_table|::const_none()
         },
         _ -> {
             let product: bool8 = operation == |const_sub|::BINOP_MUL;
             let right_negative: bool8 = right.negative != (operation == |const_sub|::BINOP_SUB);
-            let magnitude_op: u8 = match {
+            let magnitude_operation: u8 = match {
                 product -> |const_sub|::BINOP_MUL,
                 left.negative == right_negative -> |const_sub|::BINOP_ADD,
                 _ -> |const_sub|::BINOP_SUB
@@ -651,13 +663,19 @@ machine prepare_arithmetic(
                 _ -> left.negative
             };
             let outcome: |const_sub|::ConstIntEvalOutcome = match swap {
-                true -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_op, right.magnitude, left.magnitude, |ps_root|::MAX_U64),
-                false -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_op, left.magnitude, right.magnitude, |ps_root|::MAX_U64)
+                true -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_operation, right.magnitude, left.magnitude, |ps_root|::MAX_U64),
+                false -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_operation, left.magnitude, right.magnitude, |ps_root|::MAX_U64)
             };
             match outcome.status == |const_sub|::EVAL_VALUE {
                 false -> {
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                    |pside|::const_none()
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW,
+                        span_start,
+                        span_end,
+                        0u32
+                    );
+                    |prepared_syntax_side_table|::const_none()
                 },
                 true -> integer_result(negative, outcome.value, limits, policy, span_start, span_end, prepared)
             }
@@ -675,27 +693,28 @@ machine prepare_division(
     span_start: u64,
     span_end: u64,
     require_const: bool8,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> |pside|::ConstValue {
-    let outcome: |pside|::ConstValue = match {
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
         policy != |numeric|::ARITH_EXACT && (require_const || policy != |numeric|::ARITH_TRAPPING) -> {
             match require_const {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                true ->
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
                 false -> {}
             };
-            |pside|::const_none()
+            |prepared_syntax_side_table|::const_none()
         },
         right.magnitude == 0 -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0);
+            |prepared_syntax_side_table|::const_none()
         },
         !admits(limits, left) || !admits(limits, right) || (!limits.anonymous && left.negative && left.magnitude == limits.negative && right.negative && right.magnitude == 1) -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |prepared_syntax_side_table|::const_none()
         },
         limits.anonymous && (remainder || left.magnitude % right.magnitude != 0) -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0);
-            |pside|::const_none()
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0);
+            |prepared_syntax_side_table|::const_none()
         },
         remainder -> integer_result(left.negative, left.magnitude % right.magnitude, limits, policy, span_start, span_end, prepared),
         _ -> integer_result(left.negative != right.negative, left.magnitude / right.magnitude, limits, policy, span_start, span_end, prepared)
@@ -707,86 +726,140 @@ public machine eval_binary_const(
     operator: |exprs|::BinaryOperator,
     policy: u8,
     limits: IntegerRange,
-    left: |pside|::ConstValue,
-    right: |pside|::ConstValue,
+    left: |prepared_syntax_side_table|::ConstValue,
+    right: |prepared_syntax_side_table|::ConstValue,
     span_start: u64,
     span_end: u64,
     require_const: bool8,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> |pside|::ConstValue {
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue {
     let shift: bool8 = operator in |exprs|::BinaryOperator::ShiftLeft || operator in |exprs|::BinaryOperator::ShiftRight;
-    let outcome: |pside|::ConstValue = match {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
         // Suffixed shifts execute with their written count and overflow
         // policies. Folding them as exact shifts can reject valid counts.
-        left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE || (shift && policy != |numeric|::ARITH_EXACT) -> {
+        left.kind == |prepared_syntax_side_table|::CONST_NONE || right.kind == |prepared_syntax_side_table|::CONST_NONE || (shift && policy != |numeric|::ARITH_EXACT) -> {
             match require_const {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                true ->
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
                 false -> {}
             };
-            |pside|::const_none()
+            |prepared_syntax_side_table|::const_none()
         },
-        left.kind == |pside|::CONST_BOOL && right.kind == |pside|::CONST_BOOL ->
+        left.kind == |prepared_syntax_side_table|::CONST_BOOL && right.kind == |prepared_syntax_side_table|::CONST_BOOL ->
             match operator {
-                |exprs|::BinaryOperator::And -> |pside|::const_bool(left.bool_val && right.bool_val),
-                |exprs|::BinaryOperator::Or -> |pside|::const_bool(left.bool_val || right.bool_val),
-                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(left.bool_val == right.bool_val),
-                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(left.bool_val != right.bool_val),
+                |exprs|::BinaryOperator::And -> |prepared_syntax_side_table|::const_bool(left.bool_val && right.bool_val),
+                |exprs|::BinaryOperator::Or -> |prepared_syntax_side_table|::const_bool(left.bool_val || right.bool_val),
+                |exprs|::BinaryOperator::Equal -> |prepared_syntax_side_table|::const_bool(left.bool_val == right.bool_val),
+                |exprs|::BinaryOperator::NotEqual -> |prepared_syntax_side_table|::const_bool(left.bool_val != right.bool_val),
                 _ -> {
                     match require_const {
-                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                        true ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                                span_start,
+                                span_end,
+                                0u32
+                            ),
                         false -> {}
                     };
-                    |pside|::const_none()
+                    |prepared_syntax_side_table|::const_none()
                 }
             },
         is_integer(left) && is_integer(right) -> {
-            let lhs: |numbers|::IntegerLiteral = as_literal(left);
-            let rhs: |numbers|::IntegerLiteral = as_literal(right);
-            let left_value: u64 = lhs.magnitude;
-            let right_value: u64 = rhs.magnitude;
-            let equal: bool8 = lhs.negative == rhs.negative && left_value == right_value;
+            let left_operand: |numbers|::IntegerLiteral = as_literal(left);
+            let second_integer_literal: |numbers|::IntegerLiteral = as_literal(right);
+            let left_value: u64 = left_operand.magnitude;
+            let right_value: u64 = second_integer_literal.magnitude;
+            let equal: bool8 = left_operand.negative == second_integer_literal.negative && left_value == right_value;
             let less: bool8 = match {
-                lhs.negative != rhs.negative -> lhs.negative,
-                lhs.negative -> left_value > right_value,
+                left_operand.negative != second_integer_literal.negative -> left_operand.negative,
+                left_operand.negative -> left_value > right_value,
                 _ -> left_value < right_value
             };
             match operator {
                 |exprs|::BinaryOperator::Add ->
-                    prepare_arithmetic(|const_sub|::BINOP_ADD, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                    prepare_arithmetic(
+                        |const_sub|::BINOP_ADD,
+                        policy,
+                        left_operand,
+                        second_integer_literal,
+                        limits,
+                        span_start,
+                        span_end,
+                        require_const,
+                        prepared
+                    ),
                 |exprs|::BinaryOperator::Subtract ->
-                    prepare_arithmetic(|const_sub|::BINOP_SUB, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                    prepare_arithmetic(
+                        |const_sub|::BINOP_SUB,
+                        policy,
+                        left_operand,
+                        second_integer_literal,
+                        limits,
+                        span_start,
+                        span_end,
+                        require_const,
+                        prepared
+                    ),
                 |exprs|::BinaryOperator::Multiply ->
-                    prepare_arithmetic(|const_sub|::BINOP_MUL, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
-                |exprs|::BinaryOperator::Divide -> prepare_division(false, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
-                |exprs|::BinaryOperator::Modulo -> prepare_division(true, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
-                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(equal),
-                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(!equal),
-                |exprs|::BinaryOperator::Less -> |pside|::const_bool(less),
-                |exprs|::BinaryOperator::LessOrEqual -> |pside|::const_bool(less || equal),
-                |exprs|::BinaryOperator::Greater -> |pside|::const_bool(!less && !equal),
-                |exprs|::BinaryOperator::GreaterOrEqual -> |pside|::const_bool(!less),
+                    prepare_arithmetic(
+                        |const_sub|::BINOP_MUL,
+                        policy,
+                        left_operand,
+                        second_integer_literal,
+                        limits,
+                        span_start,
+                        span_end,
+                        require_const,
+                        prepared
+                    ),
+                |exprs|::BinaryOperator::Divide ->
+                    prepare_division(false, policy, left_operand, second_integer_literal, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Modulo ->
+                    prepare_division(true, policy, left_operand, second_integer_literal, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Equal -> |prepared_syntax_side_table|::const_bool(equal),
+                |exprs|::BinaryOperator::NotEqual -> |prepared_syntax_side_table|::const_bool(!equal),
+                |exprs|::BinaryOperator::Less -> |prepared_syntax_side_table|::const_bool(less),
+                |exprs|::BinaryOperator::LessOrEqual -> |prepared_syntax_side_table|::const_bool(less || equal),
+                |exprs|::BinaryOperator::Greater -> |prepared_syntax_side_table|::const_bool(!less && !equal),
+                |exprs|::BinaryOperator::GreaterOrEqual -> |prepared_syntax_side_table|::const_bool(!less),
                 _ ->
-                    match lhs.negative || rhs.negative {
+                    match left_operand.negative || second_integer_literal.negative {
                         true -> {
                             match require_const {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                                true ->
+                                    |prepared_syntax_side_table|::record_refusal(
+                                        prepared,
+                                        |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                                        span_start,
+                                        span_end,
+                                        0
+                                    ),
                                 false -> {}
                             };
-                            |pside|::const_none()
+                            |prepared_syntax_side_table|::const_none()
                         },
                         false ->
                             match operator {
-                                |exprs|::BinaryOperator::BitwiseAnd -> |pside|::const_uint(left_value & right_value),
-                                |exprs|::BinaryOperator::BitwiseOr -> |pside|::const_uint(left_value | right_value),
-                                |exprs|::BinaryOperator::BitwiseXor -> |pside|::const_uint(left_value ^ right_value),
+                                |exprs|::BinaryOperator::BitwiseAnd -> |prepared_syntax_side_table|::const_uint(left_value & right_value),
+                                |exprs|::BinaryOperator::BitwiseOr -> |prepared_syntax_side_table|::const_uint(left_value | right_value),
+                                |exprs|::BinaryOperator::BitwiseXor -> |prepared_syntax_side_table|::const_uint(left_value ^ right_value),
                                 |exprs|::BinaryOperator::ShiftLeft -> checked_shift(true, limits, left_value, right_value, span_start, span_end, prepared),
                                 |exprs|::BinaryOperator::ShiftRight -> checked_shift(false, limits, left_value, right_value, span_start, span_end, prepared),
                                 _ -> {
                                     match require_const {
-                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                        true ->
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                                                span_start,
+                                                span_end,
+                                                0u32
+                                            ),
                                         false -> {}
                                     };
-                                    |pside|::const_none()
+                                    |prepared_syntax_side_table|::const_none()
                                 }
                             }
                     }
@@ -794,10 +867,17 @@ public machine eval_binary_const(
         },
         _ -> {
             match require_const {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                true ->
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                        span_start,
+                        span_end,
+                        0u32
+                    ),
                 false -> {}
             };
-            |pside|::const_none()
+            |prepared_syntax_side_table|::const_none()
         }
     };
     outcome
@@ -805,29 +885,32 @@ public machine eval_binary_const(
 
 // Resolves a single call target symbol directly without staging a temporary array.
 public machine resolve_entered_machine(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     callee_symbol: u32
 ) -> |call_sites|::EnteredMachineResult {
-    let outcome: |call_sites|::EnteredMachineResult = match callee_symbol == |rside|::SYMBOL_NONE {
+    let outcome: |call_sites|::EnteredMachineResult = match callee_symbol == |resolved_syntax_side_table|::SYMBOL_NONE {
         true -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
         false -> {
             let symbol_slot: u64 = (callee_symbol - 1u32) as u64;
-            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |rside|::MAX_SYMBOLS {
+            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
                 false -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
                 true -> {
-                    let kind: u8 = |rside|::symbol_kind_get(resolved, symbol_slot);
-                    let has_own_generics: bool8 = symbol_slot < resolved.type_parameters.length && |rside|::type_parameters_get(resolved, symbol_slot).count > 0u32;
+                    let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
+                    let has_own_generics: bool8 = symbol_slot < resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(
+                        resolved,
+                        symbol_slot
+                    ).count > 0u32;
                     match {
-                        kind == |rside|::KIND_MACHINE || (kind == |rside|::KIND_STATE && has_own_generics) ->
+                        kind == |resolved_syntax_side_table|::KIND_MACHINE || (kind == |resolved_syntax_side_table|::KIND_STATE && has_own_generics) ->
                             |call_sites|::EnteredMachineResult {
                                 found: true,
                                 machine_symbol: callee_symbol as u64,
                                 entered_via_state: false
                             },
-                        kind == |rside|::KIND_STATE ->
+                        kind == |resolved_syntax_side_table|::KIND_STATE ->
                             |call_sites|::EnteredMachineResult {
                                 found: true,
-                                machine_symbol: |rside|::symbol_parent_get(resolved, symbol_slot) as u64,
+                                machine_symbol: |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_slot) as u64,
                                 entered_via_state: true
                             },
                         _ -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false }
@@ -840,18 +923,18 @@ public machine resolve_entered_machine(
 }
 
 machine applied_template_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let id: u64 = symbol as u64;
-    let outcome: u32 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
-        false -> |rside|::SYMBOL_NONE,
+    let symbol_id: u64 = symbol as u64;
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
-            let kind: u8 = |rside|::symbol_kind_get(resolved, id - 1);
-            match (kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE)
-                    && |rside|::type_parameters_get(resolved, id - 1).count > 0 {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
+            match (kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_TRAIT
+                    || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE) && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count > 0 {
                 true -> symbol,
-                false -> |rside|::SYMBOL_NONE
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }
         }
     };
@@ -868,13 +951,13 @@ public data PendingApplication [copy] {
 // applications of the same machine cannot share a callback binding.
 machine applied_operand(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     symbol: u32,
     application: |exprs|::StaticSymbolApplication,
     pending: @mutable PendingApplication,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> u32 {
     let template: u32 = applied_template_symbol(resolved, symbol);
     let owner: u64 = template as u64;
@@ -882,10 +965,11 @@ machine applied_operand(
     let count: u64 = application.arguments.count as u64;
     let outcome: u32 = match {
         owner == 0 || owner > resolved.symbol_kind.length -> 0,
-        |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_MACHINE -> template,
-        application.lifetime_arguments.count != 0 || count == 0 || first == 0 || count != (|rside|::type_parameters_get(resolved, owner - 1).count as u64) -> 0,
-        !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_TEMPLATE_VALIDATED) -> template,
-        application.arguments.start.generation != tables.text.sources[0].generation || !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_COPYABLE) || |pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) || application.arguments.count != |pside|::get_sym_generic_param_count(prepared, template) ->
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE -> template,
+        application.lifetime_arguments.count != 0 || count == 0 || first == 0 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count as u64) ->
+            0,
+        !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_TEMPLATE_VALIDATED) -> template,
+        application.arguments.start.generation != tables.text.sources[0].generation || !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) || |prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) || application.arguments.count != |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, template) ->
             0,
         _ -> {
             match count <= |static_args|::INLINE_ARGUMENTS {
@@ -914,7 +998,7 @@ machine applied_operand(
                 false ->
                     match |static_args|::allocate_arguments(count) {
                         |static_args|::WideAllocation::Failed -> {
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                             0u32
                         },
                         |static_args|::WideAllocation::Ready { columns } -> {
@@ -930,10 +1014,10 @@ machine applied_operand(
                                 owner,
                                 first,
                                 count,
-                                |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
-                                |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
-                                |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
-                                |dyn|::as_mut_slice::<u64>(@mutable wide.values)
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable wide.structures),
+                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable wide.values)
                             );
                             |static_args|::release_arguments(move wide);
                             completed
@@ -946,8 +1030,8 @@ machine applied_operand(
 
     machine names(
         expressions: @|exprs|::ExpressionTable,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         caller: u32,
         slot: u64,
         output: @mutable [u32],
@@ -966,7 +1050,7 @@ machine applied_operand(
                 let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(expressions, slot);
                 match argument {
                     |exprs|::StaticMachineArgument::Name { path, application } -> {
-                        let raw: u32 = |rside|::static_syms_get(resolved, slot);
+                        let raw: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, slot);
                         let bound: bool8 = |static_args|::caller_binder(resolved, caller, raw);
                         let operand: u32 = match bound {
                             true -> raw,
@@ -975,10 +1059,10 @@ machine applied_operand(
                         match operand == 0 || path.count == 0 || application.member.arena_index != 0 || |exprs|::has_application(application) {
                             true -> false,
                             false -> {
-                                match !bound && |tside|::type_kind(@typed.pool, |tside|::static_types_get(typed, slot)) == |tside|::TY_KIND_CONST_INTEGER {
+                                match !bound && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::static_types_get(typed, slot)) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER {
                                     true -> {
                                         output[position] = 0;
-                                        structures[position] = |tside|::static_types_get(typed, slot);
+                                        structures[position] = |typed_syntax_side_table|::static_types_get(typed, slot);
                                     },
                                     false -> {
                                         output[position] = operand;
@@ -1003,11 +1087,11 @@ machine applied_operand(
 
     machine apply_operand_arguments(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         caller: u32,
         pending: @mutable PendingApplication,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         template: u32,
         owner: u64,
         first: u64,
@@ -1021,7 +1105,7 @@ machine applied_operand(
     {
         let outcome: u32 = match count <= arguments.length && count <= structures.length && count <= constants.length && count <= values.length {
             false -> {
-                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                 0u32
             },
             true -> {
@@ -1045,26 +1129,32 @@ machine applied_operand(
                                 callback_instance(
                                     prepared,
                                     template,
-                                    |rside|::symbol_decl_index_get(resolved, owner - 1),
+                                    |resolved_syntax_side_table|::symbol_decl_index_get(resolved, owner - 1),
                                     @arguments[..count],
                                     @structures[..count],
                                     @constants[..count],
                                     @values[..count]
                                 )
                             },
-                            base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) -> {
-                                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                            base > 4294967295u64 - count || !|prepared_syntax_side_table|::ensure_open_arguments_len(prepared, base + count) -> {
+                                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                                 0
                             },
                             _ -> {
-                                let dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
-                                match base <= dst.length && count <= dst.length - base {
+                                let destination: @mutable [|prepared_syntax_side_table|::OpenArgument] = |prepared_syntax_side_table|::open_arguments_mut_slice(prepared);
+                                match base <= destination.length && count <= destination.length - base {
                                     false -> {
-                                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                                        |prepared_syntax_side_table|::record_refusal(
+                                            prepared,
+                                            |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                                            0,
+                                            0,
+                                            template
+                                        );
                                         0
                                     },
                                     true -> {
-                                        store_names(@arguments[..count], @structures[..count], @mutable dst[base..base + count], 0);
+                                        store_names(@arguments[..count], @structures[..count], @mutable destination[base..base + count], 0);
                                         prepared.open_argument_count = (base + count) as u32;
                                         pending.first = base as u32;
                                         pending.count = count as u32;
@@ -1085,7 +1175,7 @@ machine applied_operand(
 machine store_names(
     symbols: @[u32],
     structures: @[u32],
-    output: @mutable [|pside|::OpenArgument],
+    output: @mutable [|prepared_syntax_side_table|::OpenArgument],
     position: u64
 )
     requires position <= output.length && output.length == structures.length && output.length == symbols.length
@@ -1095,8 +1185,8 @@ machine store_names(
         false -> {},
         true -> {
             output[position] = match structures[position] == 0 {
-                true -> |pside|::OpenArgument::Symbol { symbol: symbols[position] },
-                false -> |pside|::OpenArgument::Structure { type_id: structures[position] }
+                true -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: symbols[position] },
+                false -> |prepared_syntax_side_table|::OpenArgument::Structure { type_id: structures[position] }
             };
             store_names(symbols, structures, output, position + 1)
         }
@@ -1104,7 +1194,7 @@ machine store_names(
 }
 
 public machine callback_instance(
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     template: u32,
     declaration: u32,
     symbols: @[u32],
@@ -1114,37 +1204,47 @@ public machine callback_instance(
 ) -> u32
     requires symbols.length <= 4294967295u64 && symbols.length == structures.length && symbols.length == constants.length && symbols.length == values.length
 {
-    let key: u64 = |ps_tpl|::application_hash_with_consts(template, symbols, structures, constants, values);
-    |pside|::callback_argument(|pside|::register_application_with_consts(prepared, template, declaration, false, key, symbols, structures, constants, values))
+    let key: u64 = |prepare_syntax_templates_and_layouts|::application_hash_with_consts(template, symbols, structures, constants, values);
+    |prepared_syntax_side_table|::callback_argument(|prepared_syntax_side_table|::register_application_with_consts(
+        prepared,
+        template,
+        declaration,
+        false,
+        key,
+        symbols,
+        structures,
+        constants,
+        values
+    ))
 }
 
 public machine resolve_callable_machine_type(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32,
     fuel: u64
 ) -> u32
     terminates by fuel
 {
-    let outcome: u32 = match fuel == 0u64 || type_id == |tside|::TYPE_NONE {
-        true -> |tside|::TYPE_NONE,
+    let outcome: u32 = match fuel == 0u64 || type_id == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |typed_syntax_side_table|::TYPE_NONE,
         false -> {
-            let kind: u8 = |tside|::type_kind(@typed.pool, type_id);
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
             match {
-                kind == |tside|::TY_KIND_MACHINE -> type_id,
-                kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
-                    let data_sym: u32 = |tside|::type_data_a(@typed.pool, type_id);
-                    match data_sym > 0u32 && (data_sym as u64) <= typed.sym_types.length {
-                        false -> |tside|::TYPE_NONE,
+                kind == |typed_syntax_side_table|::TY_KIND_MACHINE -> type_id,
+                kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
+                    let data_symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, type_id);
+                    match data_symbol > 0u32 && (data_symbol as u64) <= typed.sym_types.length {
+                        false -> |typed_syntax_side_table|::TYPE_NONE,
                         true -> {
-                            let aliased: u32 = |tside|::sym_types_get(typed, (data_sym - 1u32) as u64);
+                            let aliased: u32 = |typed_syntax_side_table|::sym_types_get(typed, (data_symbol - 1u32) as u64);
                             match aliased != type_id {
                                 true -> resolve_callable_machine_type(typed, aliased, fuel - 1u64),
-                                false -> |tside|::TYPE_NONE
+                                false -> |typed_syntax_side_table|::TYPE_NONE
                             }
                         }
                     }
                 },
-                _ -> |tside|::TYPE_NONE
+                _ -> |typed_syntax_side_table|::TYPE_NONE
             }
         }
     };
@@ -1153,27 +1253,27 @@ public machine resolve_callable_machine_type(
 
 public machine value_arguments(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     target: u32,
-    supplied: |rel|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
     site: u64,
     start: u64,
     end: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
-    requires site < |tside|::PAGE_ROW_LIMIT
+    requires site < |typed_syntax_side_table|::PAGE_ROW_LIMIT
 {
     let count: u64 = supplied.count as u64;
     let base: u64 = (supplied.start.arena_index as u64) -| 1;
-    let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target);
+    let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, target);
     match {
-        supplied.count != |pside|::value_formals(prepared, target) || count == 0 ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, target),
+        supplied.count != |prepared_syntax_side_table|::value_formals(prepared, target) || count == 0 ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, target),
         spec == 0 || target == 0 || (target as u64) > resolved.type_parameters.length || supplied.start.arena_index == 0 || supplied.start.generation == 0 || supplied.start.generation != tables.text.sources[0].generation ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, target),
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, start, end, target),
         _ -> {
-            let formals: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, (target -1) as u64);
+            let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (target -1) as u64);
             match formals.count == supplied.count && formals.start.arena_index > 0 && bind(
                     tables,
                     resolved,
@@ -1184,18 +1284,18 @@ public machine value_arguments(
                     count,
                     0
                 ) {
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, target),
+                false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, start, end, target),
                 true -> {
-                    mutable row_w_1071: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
-                    row_w_1071.target = |pside|::CallTarget::Machine { spec: spec };
-                    |pside|::calls_set(prepared, site, row_w_1071);
-                    mutable row_w_1072: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
+                    mutable row_w_1071: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, site);
+                    row_w_1071.target = |prepared_syntax_side_table|::CallTarget::Machine { spec: spec };
+                    |prepared_syntax_side_table|::calls_set(prepared, site, row_w_1071);
+                    mutable row_w_1072: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, site);
                     row_w_1072.first_value = supplied.start.arena_index - 1;
-                    |pside|::calls_set(prepared, site, row_w_1072);
-                    mutable row_w_1073: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
+                    |prepared_syntax_side_table|::calls_set(prepared, site, row_w_1072);
+                    mutable row_w_1073: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, site);
                     row_w_1073.value_count = supplied.count;
-                    |pside|::calls_set(prepared, site, row_w_1073);
-                    prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                    |prepared_syntax_side_table|::calls_set(prepared, site, row_w_1073);
+                    prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
             }
         }
@@ -1203,8 +1303,8 @@ public machine value_arguments(
 
     machine bind(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         target: u32,
         formal: u32,
         base: u64,
@@ -1220,43 +1320,47 @@ public machine value_arguments(
             slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || index > |ps_root|::MAX_U32_U64 ->
                 false,
             _ -> {
-                let symbol: u32 = |rside|::static_syms_get(resolved, slot);
-                let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, target, formal +| (index as u32), |rside|::KIND_GENERIC_PARAM);
+                let symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, slot);
+                let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    target,
+                    formal +| (index as u32),
+                    |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                );
                 let carrier: u32 = match binder > 0 && (binder as u64) <= typed.sym_types.length {
-                    true -> |tside|::sym_types_get(typed, (binder - 1) as u64),
-                    false -> |tside|::TYPE_NONE
+                    true -> |typed_syntax_side_table|::sym_types_get(typed, (binder - 1) as u64),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                let id: u64 = (symbol as u64) -| 1;
-                let kind: u8 = match symbol != 0 && id < resolved.symbol_kind.length {
-                    true -> |rside|::symbol_kind_get(resolved, id),
+                let entry_id: u64 = (symbol as u64) -| 1;
+                let kind: u8 = match symbol != 0 && entry_id < resolved.symbol_kind.length {
+                    true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, entry_id),
                     false -> 0
                 };
-                let storage: bool8 = kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_PATTERN_BINDING || kind == |rside|::KIND_GENERIC_PARAM;
-                let ok: bool8 = match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
+                let storage: bool8 = kind == |resolved_syntax_side_table|::KIND_LOCAL || kind == |resolved_syntax_side_table|::KIND_PARAMETER
+                    || kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING || kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM;
+                let check_passed: bool8 = match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match storage && id < typed.sym_types.length {
-                            true -> path.count == 1 && !|exprs|::has_application(application) && |tside|::sym_types_get(typed, id) == carrier,
+                        match storage && entry_id < typed.sym_types.length {
+                            true ->
+                                path.count == 1 && !|exprs|::has_application(application) && |typed_syntax_side_table|::sym_types_get(typed, entry_id) == carrier,
                             false -> false
                         },
                     |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
                         match storage && slot < typed.static_fields.length && slot < typed.static_types.length {
-                            true -> |tside|::static_fields_get(typed, slot) != 0 && |tside|::static_types_get(typed, slot) == carrier,
+                            true ->
+                                |typed_syntax_side_table|::static_fields_get(typed, slot) != 0 && |typed_syntax_side_table|::static_types_get(typed, slot) == carrier,
                             false -> false
                         },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        let is_signed_carrier: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
-                            @typed.pool,
-                            carrier
-                        ) == 1u32;
-                        (!value.negative || is_signed_carrier) && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && literal_landing_matches_carrier(
-                            @typed.pool,
-                            carrier,
-                            value
-                        ) && (!value.has_landing || fits_integer_suffix(value)) && admits(integer_range(typed, carrier), value)
+                        let is_signed_carrier: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT
+                            && |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) == 1u32;
+                        (!value.negative || is_signed_carrier) && !value.is_large && |typed_syntax_side_table|::is_int_type(@typed.pool, carrier)
+                            && literal_landing_matches_carrier(@typed.pool, carrier, value) && (!value.has_landing || fits_integer_suffix(value))
+                            && admits(integer_range(typed, carrier), value)
                     },
                     _ -> false
                 };
-                match ok && carrier != |tside|::TYPE_NONE {
+                match check_passed && carrier != |typed_syntax_side_table|::TYPE_NONE {
                     true -> bind(tables, resolved, typed, target, formal, base, count, index + 1),
                     false -> false
                 }
@@ -1269,19 +1373,19 @@ public machine value_arguments(
 // Require a landed StaticMachineArgument::ConstLiteral to carry ARITH_EXACT and
 // match the formal binder's integer carrier (including width-0 address, u, and i).
 machine literal_landing_matches_carrier(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     carrier: u32,
     literal: |numbers|::IntegerLiteral
 ) -> bool8 {
     let outcome: bool8 = match !literal.has_landing {
         true -> true,
         false ->
-            match literal.landing.domain != |numeric|::ARITH_EXACT || |tside|::type_kind(pool, carrier) != |tside|::TY_KIND_INT {
+            match literal.landing.domain != |numeric|::ARITH_EXACT || |typed_syntax_side_table|::type_kind(pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT {
                 true -> false,
                 false -> {
-                    let sign: u32 = |tside|::type_data_a(pool, carrier);
-                    let width: u32 = |tside|::type_data_b(pool, carrier);
-                    let unbounded: u32 = |tside|::type_data_c(pool, carrier);
+                    let sign: u32 = |typed_syntax_side_table|::type_data_a(pool, carrier);
+                    let width: u32 = |typed_syntax_side_table|::type_data_b(pool, carrier);
+                    let unbounded: u32 = |typed_syntax_side_table|::type_data_c(pool, carrier);
                     let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
                     match width == 0u32 {
                         true ->
@@ -1293,7 +1397,7 @@ machine literal_landing_matches_carrier(
                             },
                         false ->
                             unbounded == 0u32 && landed.kind == |numbers|::LANDED_FIXED && landed.carrier.width == (width as u64) && ((sign == 1u32
-                                && landed.carrier.sign == |ic|::SIGN_SIGNED) || (sign == 0u32 && landed.carrier.sign == |ic|::SIGN_UNSIGNED))
+                                && landed.carrier.sign == |integer_carrier|::SIGN_SIGNED) || (sign == 0u32 && landed.carrier.sign == |integer_carrier|::SIGN_UNSIGNED))
                     }
                 }
             }
@@ -1302,25 +1406,33 @@ machine literal_landing_matches_carrier(
 }
 
 machine target_generic_param_is_value(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     target_sym: u32,
     offset: u64
 ) -> bool8 {
     let outcome: bool8 = match target_sym == 0u32 || ((target_sym - 1u32) as u64) >= resolved.type_parameters.length {
         true -> false,
         false -> {
-            let params: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, (target_sym - 1u32) as u64);
+            let params: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (target_sym - 1u32) as u64);
             match params.start.arena_index == 0u32 || offset >= (params.count as u64) {
                 true -> false,
                 false -> {
                     let base: u64 = (params.start.arena_index - 1u32) as u64;
-                    let param_slot: u64 = base +| offset;
-                    match param_slot > |ps_root|::MAX_U32_U64 {
+                    let parameter_slot: u64 = base +| offset;
+                    match parameter_slot > |ps_root|::MAX_U32_U64 {
                         true -> false,
                         false -> {
-                            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, target_sym, param_slot as u32, |rside|::KIND_GENERIC_PARAM);
+                            let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                resolved,
+                                target_sym,
+                                parameter_slot as u32,
+                                |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                            );
                             let binder_slot: u64 = (binder as u64) -| 1u64;
-                            binder != 0u32 && binder_slot < resolved.parameter_role.length && |rside|::parameter_role_get(resolved, binder_slot) == |rside|::PARAMETER_VALUE
+                            binder != 0u32 && binder_slot < resolved.parameter_role.length && |resolved_syntax_side_table|::parameter_role_get(
+                                resolved,
+                                binder_slot
+                            ) == |resolved_syntax_side_table|::PARAMETER_VALUE
                         }
                     }
                 }
@@ -1334,17 +1446,17 @@ machine target_generic_param_is_value(
 // for structured arguments. An applied data name alone loses its children.
 public machine extract_call_static_type_args(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     target_sym: u32,
-    static_span: |rel|::PageHandleSpan,
+    static_span: |relocation|::PageHandleSpan,
     type_args_out: @mutable [u32],
     structures: @mutable [u32],
     has_const_out: @mutable [bool8],
     const_vals_out: @mutable [u64],
     pending: @mutable [PendingApplication],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> u64
     ensures result <= type_args_out.length
 {
@@ -1353,7 +1465,7 @@ public machine extract_call_static_type_args(
         false -> {
             match static_span.start.arena_index == 0u32 {
                 true -> {
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                     0u64
                 },
                 false -> {
@@ -1363,7 +1475,7 @@ public machine extract_call_static_type_args(
                             && argument_count <= type_args_out.length && argument_count <= structures.length && argument_count <= has_const_out.length
                             && argument_count <= const_vals_out.length && argument_count <= pending.length && base_slot + argument_count <= (tables.expressions.static_count as u64) {
                         false -> {
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                             0u64
                         },
                         true ->
@@ -1392,13 +1504,13 @@ public machine extract_call_static_type_args(
 
     machine unwrap_constrained_type_ref(
         tables: @|trees|::SyntaxTreeTables,
-        handle: |rel|::PageHandle,
+        handle: |relocation|::PageHandle,
         remaining: u64
-    ) -> |rel|::PageHandle
+    ) -> |relocation|::PageHandle
         terminates by remaining
     {
         let slot: u64 = (handle.arena_index as u64) -| 1u64;
-        let outcome: |rel|::PageHandle = match remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
+        let outcome: |relocation|::PageHandle = match remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
             true -> handle,
             false ->
                 match |type_nodes|::tref_nodes_get(@tables.type_references, slot) {
@@ -1411,8 +1523,8 @@ public machine extract_call_static_type_args(
 
     machine extract_loop(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         caller: u32,
         target_sym: u32,
         base_slot: u64,
@@ -1423,7 +1535,7 @@ public machine extract_call_static_type_args(
         has_const_out: @mutable [bool8],
         const_vals_out: @mutable [u64],
         pending: @mutable [PendingApplication],
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) -> u64
         requires offset <= argument_count
             && argument_count <= type_args_out.length
@@ -1436,136 +1548,152 @@ public machine extract_call_static_type_args(
         ensures result <= type_args_out.length
         terminates by argument_count - offset
     {
-        let outcome: u64 = match offset < argument_count && |pside|::is_ok(prepared) {
+        let outcome: u64 = match offset < argument_count && |prepared_syntax_side_table|::is_ok(prepared) {
             false -> offset,
             true -> {
-                let static_arg: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, base_slot + offset);
+                let static_argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, base_slot + offset);
                 let index: u64 = base_slot + offset;
-                let supplied: u32 = |tside|::static_types_get(typed, index);
-                let resolved_arg_sym: u32 = match static_arg {
+                let supplied: u32 = |typed_syntax_side_table|::static_types_get(typed, index);
+                let resolved_argument_symbol: u32 = match static_argument {
                     |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
-                        let effective_ref: |rel|::PageHandle = match |tside|::type_kind(@typed.pool, supplied) == |tside|::TY_KIND_POLICY_INTEGER {
+                        let effective_reference: |relocation|::PageHandle = match |typed_syntax_side_table|::type_kind(@typed.pool, supplied) == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER {
                             true -> type_reference,
                             false -> unwrap_constrained_type_ref(tables, type_reference, 16u64)
                         };
-                        match effective_ref.arena_index > 0u32 {
+                        match effective_reference.arena_index > 0u32 {
                             true -> {
-                                let type_slot: u64 = (effective_ref.arena_index - 1u32) as u64;
-                                let folded_const_expr: |pside|::ConstValue = match type_slot < tables.type_references.nodes.length {
+                                let type_slot: u64 = (effective_reference.arena_index - 1u32) as u64;
+                                let folded_constant_expression: |prepared_syntax_side_table|::ConstValue = match type_slot < tables.type_references.nodes.length {
                                     true -> {
                                         match |type_nodes|::tref_nodes_get(@tables.type_references, type_slot) {
                                             |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
-                                                |pside|::get_expr_const(prepared, expression.arena_index),
-                                            _ -> |pside|::const_none()
+                                                |prepared_syntax_side_table|::get_expr_const(prepared, expression.arena_index),
+                                            _ -> |prepared_syntax_side_table|::const_none()
                                         }
                                     },
-                                    false -> |pside|::const_none()
+                                    false -> |prepared_syntax_side_table|::const_none()
                                 };
                                 match {
-                                    (folded_const_expr.kind == |pside|::CONST_UINT && folded_const_expr.u64_val <= |ps_root|::MAX_U32_U64) || folded_const_expr.kind == |pside|::CONST_BOOL ->
-                                        |rside|::SYMBOL_NONE,
-                                    type_slot < |rside|::EXPRESSION_SLOT_LIMIT ->
-                                        |static_args|::canonical_type_symbol(resolved, typed, |rside|::type_syms_get(resolved, type_slot)),
-                                    _ -> |rside|::SYMBOL_NONE
+                                    (folded_constant_expression.kind == |prepared_syntax_side_table|::CONST_UINT && folded_constant_expression.u64_val <= |ps_root|::MAX_U32_U64) || folded_constant_expression.kind == |prepared_syntax_side_table|::CONST_BOOL ->
+                                        |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    type_slot < |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT ->
+                                        |static_args|::canonical_type_symbol(resolved, typed, |resolved_syntax_side_table|::type_syms_get(resolved, type_slot)),
+                                    _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                                 }
                             },
-                            false -> |rside|::SYMBOL_NONE
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         }
                     },
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count >= 1 && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
                             true -> {
-                                let raw_sym: u32 = |rside|::static_syms_get(resolved, base_slot + offset);
+                                let raw_symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, base_slot + offset);
                                 match |exprs|::has_application(application) {
-                                    true -> applied_operand(tables, resolved, typed, caller, raw_sym, application, @mutable pending[offset], prepared),
+                                    true -> applied_operand(tables, resolved, typed, caller, raw_symbol, application, @mutable pending[offset], prepared),
                                     false -> {
                                         let concrete: u32 = |static_args|::concrete_type_symbol(
                                             resolved,
-                                            |static_args|::canonical_type_symbol(resolved, typed, raw_sym)
+                                            |static_args|::canonical_type_symbol(resolved, typed, raw_symbol)
                                         );
                                         match {
-                                            concrete != |rside|::SYMBOL_NONE -> concrete,
-                                            |static_args|::caller_binder(resolved, caller, raw_sym) -> raw_sym,
-                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && (|rside|::symbol_kind_get(resolved, (raw_sym - 1u32) as u64) == |rside|::KIND_LOCAL || |rside|::symbol_kind_get(resolved, (raw_sym - 1u32) as u64) == |rside|::KIND_PARAMETER || |rside|::symbol_kind_get(resolved, (raw_sym - 1u32) as u64) == |rside|::KIND_PATTERN_BINDING) ->
-                                                raw_sym,
-                                            _ -> |rside|::SYMBOL_NONE
+                                            concrete != |resolved_syntax_side_table|::SYMBOL_NONE -> concrete,
+                                            |static_args|::caller_binder(resolved, caller, raw_symbol) -> raw_symbol,
+                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
+                                                raw_symbol,
+                                            _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                                         }
                                     }
                                 }
                             },
-                            false -> |rside|::SYMBOL_NONE
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         },
-                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> |rside|::SYMBOL_NONE,
-                    _ -> |rside|::SYMBOL_NONE
+                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                 };
-                let const_val_opt: |pside|::ConstValue = match static_arg {
+                let optional_constant_value: |prepared_syntax_side_table|::ConstValue = match static_argument {
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
                         match !value.negative && !value.is_large && value.magnitude <= |ps_root|::MAX_U32_U64 {
-                            true -> |pside|::const_uint(value.magnitude),
-                            false -> |pside|::const_none()
+                            true -> |prepared_syntax_side_table|::const_uint(value.magnitude),
+                            false -> |prepared_syntax_side_table|::const_none()
                         },
                     |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
                         match type_reference.arena_index > 0u32 && ((type_reference.arena_index - 1u32) as u64) < tables.type_references.nodes.length {
                             true -> {
                                 match |type_nodes|::tref_nodes_get(@tables.type_references, (type_reference.arena_index - 1u32) as u64) {
                                     |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
-                                        let folded: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.arena_index);
-                                        match (folded.kind == |pside|::CONST_UINT && folded.u64_val <= |ps_root|::MAX_U32_U64) || folded.kind == |pside|::CONST_BOOL {
+                                        let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                            prepared,
+                                            expression.arena_index
+                                        );
+                                        match (folded.kind == |prepared_syntax_side_table|::CONST_UINT && folded.u64_val <= |ps_root|::MAX_U32_U64)
+                                                || folded.kind == |prepared_syntax_side_table|::CONST_BOOL {
                                             true -> folded,
-                                            false -> |pside|::const_none()
+                                            false -> |prepared_syntax_side_table|::const_none()
                                         }
                                     },
-                                    _ -> |pside|::const_none()
+                                    _ -> |prepared_syntax_side_table|::const_none()
                                 }
                             },
-                            false -> |pside|::const_none()
+                            false -> |prepared_syntax_side_table|::const_none()
                         },
-                    _ -> |pside|::const_none()
+                    _ -> |prepared_syntax_side_table|::const_none()
                 };
-                let literal: bool8 = static_arg in |exprs|::StaticMachineArgument::ConstLiteral;
-                let typed_integer: bool8 = |tside|::type_kind(@typed.pool, supplied) == |tside|::TY_KIND_CONST_INTEGER;
-                let consistent: bool8 = match |tside|::argument_extent(@typed.pool, supplied) {
-                    |tside|::FixedArrayLength::Literal { value } ->
-                        match static_arg {
+                let literal: bool8 = static_argument in |exprs|::StaticMachineArgument::ConstLiteral;
+                let typed_integer: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, supplied) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER;
+                let consistent: bool8 = match |typed_syntax_side_table|::argument_extent(@typed.pool, supplied) {
+                    |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
+                        match static_argument {
                             |exprs|::StaticMachineArgument::ConstLiteral { value as written,.. } ->
                                 !written.negative && !written.is_large && written.magnitude == value,
-                            _ -> const_val_opt.kind == |pside|::CONST_NONE || (const_val_opt.kind == |pside|::CONST_UINT && const_val_opt.u64_val == value)
+                            _ ->
+                                optional_constant_value.kind == |prepared_syntax_side_table|::CONST_NONE || (optional_constant_value.kind == |prepared_syntax_side_table|::CONST_UINT
+                                    && optional_constant_value.u64_val == value)
                         },
-                    |tside|::FixedArrayLength::Missing -> !typed_integer,
-                    |tside|::FixedArrayLength::ConstParameter { .. } -> !typed_integer,
-                    |tside|::FixedArrayLength::Expression { .. } -> !typed_integer
+                    |typed_syntax_side_table|::FixedArrayLength::Missing -> !typed_integer,
+                    |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> !typed_integer,
+                    |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> !typed_integer
                 };
                 // A typed u64 index already owns the full value. Never publish
                 // both a type-pool ID and a second literal in one operand.
-                let is_valid_const_arg: bool8 = !typed_integer && (const_val_opt.kind == |pside|::CONST_UINT || const_val_opt.kind == |pside|::CONST_BOOL);
+                let is_valid_constant_argument: bool8 = !typed_integer && (optional_constant_value.kind == |prepared_syntax_side_table|::CONST_UINT
+                    || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
                 let structured: u32 = match {
-                    pending[offset].count != 0 || |pside|::callback_spec(@prepared.specs, resolved_arg_sym) != 0 -> |tside|::TYPE_NONE,
+                    pending[offset].count != 0 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
+                        |typed_syntax_side_table|::TYPE_NONE,
                     typed_integer -> supplied,
-                    literal || is_valid_const_arg || |static_args|::caller_binder(resolved, caller, resolved_arg_sym) -> |tside|::TYPE_NONE,
-                    static_arg in |exprs|::StaticMachineArgument::TypeReference || static_arg in |exprs|::StaticMachineArgument::Name ->
+                    literal || is_valid_constant_argument || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
+                        |typed_syntax_side_table|::TYPE_NONE,
+                    static_argument in |exprs|::StaticMachineArgument::TypeReference || static_argument in |exprs|::StaticMachineArgument::Name ->
                         |static_args|::static_structure(resolved, typed, caller, supplied),
-                    _ -> |tside|::TYPE_NONE
+                    _ -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                match !consistent || (resolved_arg_sym == |rside|::SYMBOL_NONE && structured == |tside|::TYPE_NONE && !is_valid_const_arg) {
+                match !consistent || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structured == |typed_syntax_side_table|::TYPE_NONE
+                        && !is_valid_constant_argument) {
                     true -> {
-                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, 0u64, 0u64, 0u32);
+                        |prepared_syntax_side_table|::record_refusal(
+                            prepared,
+                            |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                            0u64,
+                            0u64,
+                            0u32
+                        );
                         offset
                     },
                     false -> {
-                        type_args_out[offset] = match structured == |tside|::TYPE_NONE && !is_valid_const_arg {
-                            true -> resolved_arg_sym,
-                            false -> |rside|::SYMBOL_NONE
+                        type_args_out[offset] = match structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument {
+                            true -> resolved_argument_symbol,
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         };
                         structures[offset] = structured;
-                        has_const_out[offset] = is_valid_const_arg;
+                        has_const_out[offset] = is_valid_constant_argument;
                         const_vals_out[offset] = match {
-                            !is_valid_const_arg -> 0u64,
-                            const_val_opt.kind == |pside|::CONST_BOOL ->
-                                match const_val_opt.bool_val {
+                            !is_valid_constant_argument -> 0u64,
+                            optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL ->
+                                match optional_constant_value.bool_val {
                                     true -> 1u64,
                                     false -> 0u64
                                 },
-                            _ -> const_val_opt.u64_val
+                            _ -> optional_constant_value.u64_val
                         };
                         extract_loop(
                             tables,
@@ -1595,16 +1723,16 @@ public machine extract_call_static_type_args(
 // waiting. Record its binder while the declaration's page is available.
 public machine forwarded_callback(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32,
-    statements: |rel|::PageHandleSpan
+    statements: |relocation|::PageHandleSpan
 ) -> u32 {
     let generation: u32 = tables.text.sources[0].generation;
     let first: u64 = statements.start.arena_index as u64;
     let outcome: u32 = match {
         statements.count != 1 || first == 0 || first > tables.statements.handles.length || statements.start.generation != generation -> 0,
         _ -> {
-            let handle: |rel|::PageHandle = |flow|::stmt_handles_get(@tables.statements, first - 1);
+            let handle: |relocation|::PageHandle = |flow|::stmt_handles_get(@tables.statements, first - 1);
             let slot: u64 = handle.arena_index as u64;
             match {
                 handle.generation != generation || slot == 0 || slot > tables.statements.statements.length || slot > tables.statements.count as u64 -> 0,
@@ -1624,7 +1752,7 @@ public machine forwarded_callback(
 
     machine tail(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         owner: u32,
         exit: |flow|::TableTransition
     ) -> u32 {
@@ -1639,9 +1767,9 @@ public machine forwarded_callback(
 
     machine direct(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         owner: u32,
-        handle: |rel|::PageHandle
+        handle: |relocation|::PageHandle
     ) -> u32 {
         let slot: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
@@ -1666,14 +1794,14 @@ public machine forwarded_callback(
 
     machine name(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        handle: |rel|::PageHandle
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        handle: |relocation|::PageHandle
     ) -> u32 {
         let slot: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
             handle.generation == tables.text.sources[0].generation && slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length && slot <= resolved.expr_syms.length ->
                 match |exprs|::expr_kind(@tables.expressions, slot - 1) == |exprs|::EXPR_NAME {
-                    true -> |rside|::expr_syms_get(resolved, slot - 1),
+                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot - 1),
                     false -> 0
                 },
             _ -> 0
@@ -1683,22 +1811,22 @@ public machine forwarded_callback(
 
     machine parameters(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         owner: u32,
-        span: |rel|::PageHandleSpan,
+        span: |relocation|::PageHandleSpan,
         remaining: u32
     ) -> bool8
         terminates by remaining
     {
-        let at: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
+        let span_index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
         let outcome: bool8 = match {
             remaining == 0 -> true,
-            span.start.arena_index == 0 || span.start.generation != tables.text.sources[0].generation || at >= tables.expressions.expression_handles.length || at >= (tables.expressions.handle_count as u64) ->
+            span.start.arena_index == 0 || span.start.generation != tables.text.sources[0].generation || span_index >= tables.expressions.expression_handles.length || span_index >= (tables.expressions.handle_count as u64) ->
                 false,
             _ -> {
-                let symbol: u64 = name(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, at)) as u64;
-                match symbol > 0 && symbol <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, symbol - 1) == |rside|::KIND_PARAMETER
-                        && |rside|::symbol_parent_get(resolved, symbol - 1) == owner {
+                let symbol: u64 = name(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, span_index)) as u64;
+                match symbol > 0 && symbol <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol - 1) == |resolved_syntax_side_table|::KIND_PARAMETER
+                        && |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol - 1) == owner {
                     true -> parameters(tables, resolved, owner, span, remaining - 1),
                     false -> false
                 }
@@ -1710,12 +1838,12 @@ public machine forwarded_callback(
 
 public machine permits_forwarded_wait(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: u32,
     target: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     acknowledgement: |semantics|::CallOperationalAcknowledgement
 ) -> bool8 {
     let member: u64 = target as u64;
@@ -1724,15 +1852,15 @@ public machine permits_forwarded_wait(
         member == 0 || member > prepared.forwarded_callback.length || member > typed.waiting.length || arguments.count != 1 || first == 0 || first > resolved.static_syms.length || first > tables.expressions.static_arguments.length || arguments.start.generation != tables.text.sources[0].generation ->
             false,
         _ -> {
-            let binder: u32 = |pside|::forwarded_callback_get(prepared, member - 1);
+            let binder: u32 = |prepared_syntax_side_table|::forwarded_callback_get(prepared, member - 1);
             let signature: u32 = signature_of(typed, binder);
-            let actual: u32 = |static_args|::concrete_type_symbol(resolved, |rside|::static_syms_get(resolved, first - 1));
+            let actual: u32 = |static_args|::concrete_type_symbol(resolved, |resolved_syntax_side_table|::static_syms_get(resolved, first - 1));
             let supplied: u64 = actual as u64;
-            let contract: |tside|::WaitingContract = |tside|::waiting_get(typed, member - 1);
+            let contract: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(typed, member - 1);
             match {
                 contract.suspend_modality == |semantics|::MODALITY_MUST || contract.block_modality == |semantics|::MODALITY_MUST || |semantics|::ack_has_waiting_acknowledgement(acknowledgement) ->
                     false,
-                supplied > 0 && supplied <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, supplied - 1) == |rside|::KIND_MACHINE && signature != 0 && signature == signature_of(typed, actual) ->
+                supplied > 0 && supplied <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, supplied - 1) == |resolved_syntax_side_table|::KIND_MACHINE && signature != 0 && signature == signature_of(typed, actual) ->
                     match |exprs|::expr_static_arguments_get(@tables.expressions, first - 1) {
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
                             application.member.arena_index == 0 && !|exprs|::has_application(application) && permits_call_wait(
@@ -1751,12 +1879,12 @@ public machine permits_forwarded_wait(
     outcome
 
     machine signature_of(
-        typed: @|tside|::TypedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         symbol: u32
     ) -> u32 {
         let index: u64 = (symbol as u64) -| 1;
         transition symbol != 0 && index < typed.sym_types.length {
-            true -> |tside|::sym_types_get(typed, index),
+            true -> |typed_syntax_side_table|::sym_types_get(typed, index),
             false -> 0
         }
     }
@@ -1765,7 +1893,7 @@ public machine permits_forwarded_wait(
 // Check acknowledgements before uses of the same application share a
 // lowered target. A conservative marker does not itself introduce waiting.
 public machine permits_call_wait(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     callee: u32,
     acknowledgement: |semantics|::CallOperationalAcknowledgement,
@@ -1779,13 +1907,13 @@ public machine permits_call_wait(
         boundary_call && (acknowledgement.suspend_modality == |semantics|::MODALITY_MUST || acknowledgement.block_modality == |semantics|::MODALITY_MUST) ->
             false,
         _ -> {
-            let contract: |tside|::WaitingContract = |tside|::waiting_get(typed, member - 1);
+            let contract: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(typed, member - 1);
             match {
                 |semantics|::ack_require_modalities(acknowledgement, contract.suspend_modality, contract.block_modality) != |semantics|::ACK_CHECK_OK -> false,
                 contract.suspend_modality == |semantics|::MODALITY_NEVER && contract.block_modality == |semantics|::MODALITY_NEVER -> true,
                 owner == 0 || owner > typed.waiting.length -> false,
                 _ -> {
-                    let ceiling: |tside|::WaitingContract = |tside|::waiting_get(typed, owner - 1);
+                    let ceiling: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(typed, owner - 1);
                     // Stage 06 checks guarantees on every normal return path.
                     (contract.suspend_modality == |semantics|::MODALITY_NEVER || ceiling.suspend_modality != |semantics|::MODALITY_NEVER) && (contract.block_modality == |semantics|::MODALITY_NEVER
                         || ceiling.block_modality != |semantics|::MODALITY_NEVER)
@@ -1799,12 +1927,12 @@ public machine permits_call_wait(
 // Preparation needs a runtime arity, not a contiguous argument span.
 // An operator keeps its operands in the binary syntax node.
 public data CallSite [copy] {
-    callee: |rel|::PageHandle;
-    receiver: |rel|::PageHandle;
+    callee: |relocation|::PageHandle;
+    receiver: |relocation|::PageHandle;
     target_is_static: bool8;
     is_runtime_invoke: bool8;
-    machine_arguments: |rel|::PageHandleSpan;
-    arguments: |rel|::PageHandleSpan;
+    machine_arguments: |relocation|::PageHandleSpan;
+    arguments: |relocation|::PageHandleSpan;
     arity: u32;
     lifetime_count: u32;
     evidence_count: u32;
@@ -1816,9 +1944,9 @@ public data CallSite [copy] {
 public machine written_arguments(
     tables: @|trees|::SyntaxTreeTables,
     call: @|exprs|::TableCallExpression
-) -> |rel|::PageHandleSpan {
+) -> |relocation|::PageHandleSpan {
     let head: u64 = call.callee.arena_index as u64;
-    let outcome: |rel|::PageHandleSpan = match {
+    let outcome: |relocation|::PageHandleSpan = match {
         call.machine_arguments.count != 0 || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length -> call.machine_arguments,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, head - 1) {
@@ -1839,38 +1967,50 @@ public machine written_arguments(
 // Keep the named value and its resolved callable signature together. The
 // binding can have a transparent alias as its written type.
 public machine prepare_value_call(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     site: u64,
     call: CallSite,
     symbol: u32,
     signature: u32,
     start: u64,
     end: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
-    requires site < |tside|::PAGE_ROW_LIMIT
+    requires site < |typed_syntax_side_table|::PAGE_ROW_LIMIT
 {
     let head: u64 = call.callee.arena_index as u64;
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     match {
-        head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || id == 0 || id > typed.sym_types.length || site >= typed.expr_types.length ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, symbol),
+        head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || symbol_id == 0 || symbol_id > typed.sym_types.length || site >= typed.expr_types.length ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, start, end, symbol),
         _ -> {
             match {
-                |rside|::expr_syms_get(resolved, head - 1) != symbol || |tside|::expr_types_get(typed, head - 1) != |tside|::sym_types_get(typed, id - 1) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, symbol),
+                |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1) != symbol || |typed_syntax_side_table|::expr_types_get(typed, head - 1) != |typed_syntax_side_table|::sym_types_get(typed, symbol_id - 1) ->
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                        start,
+                        end,
+                        symbol
+                    ),
                 call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_count != 0 || call.evidence_count != 0 ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, symbol),
-                call.arity != |tside|::type_data_b(@typed.pool, signature) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, start, end, symbol),
-                |tside|::expr_types_get(typed, site) != |tside|::type_data_c(@typed.pool, signature) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, symbol),
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                        start,
+                        end,
+                        symbol
+                    ),
+                call.arity != |typed_syntax_side_table|::type_data_b(@typed.pool, signature) ->
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CALL_ARITY_MISMATCH, start, end, symbol),
+                |typed_syntax_side_table|::expr_types_get(typed, site) != |typed_syntax_side_table|::type_data_c(@typed.pool, signature) ->
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, start, end, symbol),
                 _ -> {
-                    mutable row_w_1685: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
-                    row_w_1685.target = |pside|::CallTarget::Value { symbol: symbol, signature: signature };
-                    |pside|::calls_set(prepared, site, row_w_1685);
-                    prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                    mutable row_w_1685: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, site);
+                    row_w_1685.target = |prepared_syntax_side_table|::CallTarget::Value { symbol: symbol, signature: signature };
+                    |prepared_syntax_side_table|::calls_set(prepared, site, row_w_1685);
+                    prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
             };
         }
@@ -1881,63 +2021,95 @@ public machine prepare_value_call(
 // the callee value, never a static machine or builtin target.
 public machine prepare_runtime_invoke_call(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     site: u64,
     call: CallSite,
     raw_callee_sym: u32,
     start: u64,
     end: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
-    requires site < |tside|::PAGE_ROW_LIMIT
+    requires site < |typed_syntax_side_table|::PAGE_ROW_LIMIT
 {
     let head: u64 = call.callee.arena_index as u64;
     match head == 0u64 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > typed.expr_types.length || site >= typed.expr_types.length {
-        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, raw_callee_sym),
+        true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, start, end, raw_callee_sym),
         false -> {
             let callee_is_name: bool8 = |exprs|::expr_kind(@tables.expressions, head - 1u64) == |exprs|::EXPR_NAME;
-            let callee_kind: u8 = match callee_is_name && raw_callee_sym != |rside|::SYMBOL_NONE && ((raw_callee_sym - 1u32) as u64) < (resolved.symbol_count as u64)
-                    && ((raw_callee_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
-                true -> |rside|::symbol_kind_get(resolved, (raw_callee_sym - 1u32) as u64),
+            let callee_kind: u8 = match callee_is_name && raw_callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((raw_callee_sym - 1u32) as u64) < (resolved.symbol_count as u64)
+                    && ((raw_callee_sym - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_callee_sym - 1u32) as u64),
                 false -> 0u8
             };
-            let is_named_value_binding: bool8 = callee_is_name && (callee_kind == |rside|::KIND_PARAMETER || callee_kind == |rside|::KIND_LOCAL
-                || callee_kind == |rside|::KIND_PATTERN_BINDING);
-            let is_named_static_target: bool8 = callee_is_name && (callee_kind == |rside|::KIND_MACHINE || callee_kind == |rside|::KIND_STATE
-                || callee_kind == |rside|::KIND_BUILTIN_FUNCTION || callee_kind == |rside|::KIND_GENERIC_PARAM || callee_kind == |rside|::KIND_MATHEMATICAL_DEFINITION
-                || callee_kind == |rside|::KIND_REQUIREMENT_SELECTION);
+            let is_named_value_binding: bool8 = callee_is_name && (callee_kind == |resolved_syntax_side_table|::KIND_PARAMETER || callee_kind == |resolved_syntax_side_table|::KIND_LOCAL
+                || callee_kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING);
+            let is_named_static_target: bool8 = callee_is_name && (callee_kind == |resolved_syntax_side_table|::KIND_MACHINE || callee_kind == |resolved_syntax_side_table|::KIND_STATE
+                || callee_kind == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION || callee_kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                || callee_kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION || callee_kind == |resolved_syntax_side_table|::KIND_REQUIREMENT_SELECTION);
             match {
-                is_named_static_target -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, raw_callee_sym),
+                is_named_static_target ->
+                    |prepared_syntax_side_table|::record_refusal(
+                        prepared,
+                        |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                        start,
+                        end,
+                        raw_callee_sym
+                    ),
                 is_named_value_binding && call.machine_arguments.count == 0u32 -> {
-                    let sym_ty: u32 = match raw_callee_sym > 0u32 && (raw_callee_sym as u64) <= typed.sym_types.length {
-                        true -> |tside|::sym_types_get(typed, (raw_callee_sym - 1u32) as u64),
-                        false -> |tside|::TYPE_NONE
+                    let symbol_type: u32 = match raw_callee_sym > 0u32 && (raw_callee_sym as u64) <= typed.sym_types.length {
+                        true -> |typed_syntax_side_table|::sym_types_get(typed, (raw_callee_sym - 1u32) as u64),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
                     };
-                    let signature: u32 = resolve_callable_machine_type(typed, sym_ty, 8u64);
-                    match signature == |tside|::TYPE_NONE {
-                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, raw_callee_sym),
+                    let signature: u32 = resolve_callable_machine_type(typed, symbol_type, 8u64);
+                    match signature == |typed_syntax_side_table|::TYPE_NONE {
+                        true ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                start,
+                                end,
+                                raw_callee_sym
+                            ),
                         false -> prepare_value_call(resolved, typed, site, call, raw_callee_sym, signature, start, end, prepared)
                     }
                 },
                 _ -> {
-                    let signature: u32 = resolve_callable_machine_type(typed, |tside|::expr_types_get(typed, head - 1u64), 8u64);
-                    let binding_sym: u32 = match is_named_value_binding {
+                    let signature: u32 = resolve_callable_machine_type(typed, |typed_syntax_side_table|::expr_types_get(typed, head - 1u64), 8u64);
+                    let binding_symbol: u32 = match is_named_value_binding {
                         true -> raw_callee_sym,
                         false -> 0u32
                     };
                     match {
-                        signature == |tside|::TYPE_NONE || call.receiver.arena_index != 0u32 || call.lifetime_count != 0u32 || call.evidence_count != 0u32 ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, binding_sym),
-                        call.arity != |tside|::type_data_b(@typed.pool, signature) ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, start, end, binding_sym),
-                        |tside|::expr_types_get(typed, site) != |tside|::type_data_c(@typed.pool, signature) ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, binding_sym),
+                        signature == |typed_syntax_side_table|::TYPE_NONE || call.receiver.arena_index != 0u32 || call.lifetime_count != 0u32 || call.evidence_count != 0u32 ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                start,
+                                end,
+                                binding_symbol
+                            ),
+                        call.arity != |typed_syntax_side_table|::type_data_b(@typed.pool, signature) ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_CALL_ARITY_MISMATCH,
+                                start,
+                                end,
+                                binding_symbol
+                            ),
+                        |typed_syntax_side_table|::expr_types_get(typed, site) != |typed_syntax_side_table|::type_data_c(@typed.pool, signature) ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
+                                start,
+                                end,
+                                binding_symbol
+                            ),
                         _ -> {
-                            mutable prepared_call_row: |pside|::PreparedCall = |pside|::calls_get(prepared, site);
-                            prepared_call_row.target = |pside|::CallTarget::Value { symbol: binding_sym, signature: signature };
-                            |pside|::calls_set(prepared, site, prepared_call_row);
-                            prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                            mutable prepared_call_row: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, site);
+                            prepared_call_row.target = |prepared_syntax_side_table|::CallTarget::Value { symbol: binding_symbol, signature: signature };
+                            |prepared_syntax_side_table|::calls_set(prepared, site, prepared_call_row);
+                            prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                         }
                     }
                 }
@@ -1948,8 +2120,8 @@ public machine prepare_runtime_invoke_call(
 
 public machine layout_operand(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     call: CallSite
 ) -> bool8 {
@@ -1963,8 +2135,8 @@ public machine layout_operand(
             false,
         _ -> {
             let written: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, operand - 1);
-            let symbol: u32 = |rside|::static_syms_get(resolved, operand - 1);
-            let argument: u32 = |tside|::static_types_get(typed, operand - 1);
+            let symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, operand - 1);
+            let argument: u32 = |typed_syntax_side_table|::static_types_get(typed, operand - 1);
             match written {
                 |exprs|::StaticMachineArgument::Name { path, application } ->
                     path.count > 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && layout_type(
@@ -1982,8 +2154,8 @@ public machine layout_operand(
 }
 
 machine layout_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     symbol: u32,
     argument: u32
@@ -1992,14 +2164,15 @@ machine layout_type(
     let outcome: bool8 = match {
         slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
         |static_args|::caller_binder(resolved, caller, symbol) -> {
-            let declared: u32 = |tside|::sym_types_get(typed, slot);
-            declared != |tside|::TYPE_NONE && argument == declared && |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM
+            let declared: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+            declared != |typed_syntax_side_table|::TYPE_NONE && argument == declared && |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
         },
         |static_args|::concrete_type_symbol(resolved, symbol) == 0 -> false,
         _ -> {
-            let kind: u8 = |rside|::symbol_kind_get(resolved, slot);
-            let declared: u32 = |tside|::sym_types_get(typed, slot);
-            (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE) && declared != |tside|::TYPE_NONE && argument == declared
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
+            let declared: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+            (kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) && declared != |typed_syntax_side_table|::TYPE_NONE
+                && argument == declared
         }
     };
     outcome

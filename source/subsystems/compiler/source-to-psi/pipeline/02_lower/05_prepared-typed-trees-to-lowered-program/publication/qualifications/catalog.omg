@@ -539,13 +539,13 @@ machine emit_normal_exits_for_domain_loop(
             match out_len < out_rows.length {
                 false -> CompleteOutcome { status: QUAL_ERR_CAPACITY, emitted_count: out_len },
                 true -> {
-                    let ret: ReturnEdgeRow = return_edges[edge_pos];
+                    let return_edge_row: ReturnEdgeRow = return_edges[edge_pos];
                     out_rows[out_len] = ReturnQualificationOut {
                         site_kind: SITE_NORMAL_EXIT,
                         argument_ordinal: 0u64,
                         machine_id: machine_id,
-                        edge_id: ret.edge_id,
-                        source_val: ret.value_id,
+                        edge_id: return_edge_row.edge_id,
+                        source_val: return_edge_row.value_id,
                         result_val: result_val_id,
                         domain_id: dom_id,
                         origin_kind: ORIGIN_FORWARDED,
@@ -651,8 +651,8 @@ public machine complete_machine_qualifications(
             match has_scalar_result && result_set_id != 0u64 && return_edges.length > 0u64 {
                 false -> after_coercions,
                 true -> {
-                    let res_slice: SetSliceLookup = resolve_set_slice(sets, set_members, result_set_id);
-                    match res_slice.found {
+                    let result_slice: SetSliceLookup = resolve_set_slice(sets, set_members, result_set_id);
+                    match result_slice.found {
                         false -> after_coercions,
                         true ->
                             emit_normal_exit_domains_loop(
@@ -660,8 +660,8 @@ public machine complete_machine_qualifications(
                                 result_val_id,
                                 domains,
                                 set_members,
-                                res_slice.start,
-                                res_slice.len,
+                                result_slice.start,
+                                result_slice.len,
                                 0u64,
                                 return_edges,
                                 out_rows,
@@ -1012,11 +1012,11 @@ machine resolve_scalar_domains_loop(
             match bound.found {
                 false -> QUAL_ERR_MISSING_DOMAIN,
                 true -> {
-                    let row_idx: FoundIdx = find_scalar_domain_idx(domains, bound.index);
-                    match row_idx.found {
+                    let row_index: FoundIdx = find_scalar_domain_idx(domains, bound.index);
+                    match row_index.found {
                         false -> QUAL_ERR_MISSING_DOMAIN,
                         true ->
-                            match domains[row_idx.index].carrier == carrier {
+                            match domains[row_index.index].carrier == carrier {
                                 false -> QUAL_ERR_MISSING_DOMAIN,
                                 true -> {
                                     out_ids[position] = bound.index;

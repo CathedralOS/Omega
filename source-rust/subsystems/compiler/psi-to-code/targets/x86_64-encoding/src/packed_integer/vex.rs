@@ -929,7 +929,7 @@ impl Instruction {
             match leading_prefix_byte {
                 0xc5 => {
                     let (&first_prefix_payload, tail) = bytes_after_prefix_lead.split_first()?;
-                    let is_256 = (first_prefix_payload & 0x04) != 0;
+                    let uses_256_bit_vectors = (first_prefix_payload & 0x04) != 0;
                     let reg_high = ((first_prefix_payload >> 7) ^ 1) << 3;
                     let vvvv = (!(first_prefix_payload >> 3)) & 0x0f;
                     (
@@ -937,7 +937,7 @@ impl Instruction {
                         reg_high,
                         0_u8,
                         false,
-                        is_256,
+                        uses_256_bit_vectors,
                         vvvv,
                         first_prefix_payload & 3,
                         tail,
@@ -953,13 +953,22 @@ impl Instruction {
                     let reg_high = ((first_prefix_payload >> 7) ^ 1) << 3;
                     let base_high = (((first_prefix_payload >> 5) & 1) ^ 1) << 3;
                     let wide_bit = (second_prefix_payload >> 7) != 0;
-                    let is_256 = (second_prefix_payload & 0x04) != 0;
+                    let uses_256_bit_vectors = (second_prefix_payload & 0x04) != 0;
                     let vvvv = (!(second_prefix_payload >> 3)) & 0x0f;
                     let pp = second_prefix_payload & 3;
                     if map == 1 && !wide_bit && base_high == 0 {
                         return None; // Non-canonical 3-byte VEX when 2-byte applies
                     }
-                    (map, reg_high, base_high, wide_bit, is_256, vvvv, pp, tail)
+                    (
+                        map,
+                        reg_high,
+                        base_high,
+                        wide_bit,
+                        uses_256_bit_vectors,
+                        vvvv,
+                        pp,
+                        tail,
+                    )
                 }
                 _ => return None,
             };

@@ -2,8 +2,8 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // Float projection contract identities and rules (`Float::meaning32`, `Float::meaning64`).
 // Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const FLOAT_PROJ_NONE: u8 = 0u8;
 public const FLOAT_PROJ_MEANING32: u8 = 1u8;
@@ -59,7 +59,7 @@ public machine float_proj_from_source_identity(
 }
 
 public machine float_proj_contract_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     op_entry: u8
 ) -> FloatProjectionContractIdentity {
     let is64: bool8 = op_entry == FLOAT_PROJ_MEANING64;
@@ -71,30 +71,30 @@ public machine float_proj_contract_identity(
         true -> 2u8,
         false -> 1u8
     };
-    |dde|::dde_init(enc, @FLOAT_PROJ_DOMAIN[..]);
-    let fmt_bytes: [u8; 2] = |cb|::u16_to_le_bytes(format);
-    |dde|::dde_raw(enc, @fmt_bytes[..]);
-    |dde|::dde_byte(enc, op_byte);
-    |dde|::dde_byte(enc, op_byte);
-    let ver_bytes: [u8; 2] = |cb|::u16_to_le_bytes(FLOAT_PROJECTION_CATALOG_VERSION);
-    |dde|::dde_raw(enc, @ver_bytes[..]);
-    |dde|::dde_bytes(enc, @CORE_SOURCE[..]);
-    |dde|::dde_bytes(enc, @MEANING_SOURCE[..]);
+    |digest_encoder|::dde_init(domain_digest_encoder, @FLOAT_PROJ_DOMAIN[..]);
+    let fmt_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(format);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @fmt_bytes[..]);
+    |digest_encoder|::dde_byte(domain_digest_encoder, op_byte);
+    |digest_encoder|::dde_byte(domain_digest_encoder, op_byte);
+    let ver_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(FLOAT_PROJECTION_CATALOG_VERSION);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @ver_bytes[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @CORE_SOURCE[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @MEANING_SOURCE[..]);
     match is64 {
-        true -> |dde|::dde_bytes(enc, @OP_ID_64[..]),
-        false -> |dde|::dde_bytes(enc, @OP_ID_32[..])
+        true -> |digest_encoder|::dde_bytes(domain_digest_encoder, @OP_ID_64[..]),
+        false -> |digest_encoder|::dde_bytes(domain_digest_encoder, @OP_ID_32[..])
     };
-    |dde|::dde_bytes(enc, @SHAPE_TAG[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @SHAPE_TAG[..]);
     match is64 {
-        true -> |dde|::dde_bytes(enc, @CARRIER_F64[..]),
-        false -> |dde|::dde_bytes(enc, @CARRIER_F32[..])
+        true -> |digest_encoder|::dde_bytes(domain_digest_encoder, @CARRIER_F64[..]),
+        false -> |digest_encoder|::dde_bytes(domain_digest_encoder, @CARRIER_F32[..])
     };
-    |dde|::dde_bytes(enc, @RESULT_ID[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @RESULT_ID[..]);
     FloatProjectionContractIdentity {
         format: format,
         operation: op_byte,
         declaration: op_byte,
         catalog_version: FLOAT_PROJECTION_CATALOG_VERSION,
-        commitment: |dde|::dde_finish(enc)
+        commitment: |digest_encoder|::dde_finish(domain_digest_encoder)
     }
 }

@@ -320,7 +320,7 @@ machine entry() reaches Svc {
         let boundary_id = boundary.id;
         let requirement_identity = boundary.identity;
         let completion = boundary.completion;
-        let decl = boundary
+        let declaration = boundary
             .declaration
             .as_ref()
             .expect("boundary declaration expected")
@@ -345,21 +345,21 @@ machine entry() reaches Svc {
         let envelope = TerminalCallableEnvelope {
             service_reach: Vec::new(),
             invocations: Vec::new(),
-            suspends: decl.published_may_suspend,
-            blocks: decl.published_may_block,
+            suspends: declaration.published_may_suspend,
+            blocks: declaration.published_may_block,
             termination: TerminalCallableTermination::Terminates {
                 premises: Vec::new(),
             },
         };
         let conformance = ExternalProviderConformance {
-            requirement: decl.machine.clone(),
+            requirement: declaration.machine.clone(),
             requirement_identity,
             requirement_package: None,
             numeric_intrinsic: None,
             sealed_intrinsic: None,
             requirement_schema: None,
             target: None,
-            realization: decl,
+            realization: declaration,
             realization_package: None,
             provider: None,
             binding: ExternalBindingIdentity::CompilerIntrinsic,

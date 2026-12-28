@@ -95,14 +95,14 @@ const EVALUATION_RECORD_TAG: u32 = u32::from_le_bytes(*b"BER3");
 impl Record for NativeBuildEvaluation {
     fn write(
         &self,
-        out: &mut record_storage::RecordWriter,
+        output_record_writer: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        out.record(|out| {
-            self.terminal_code.write(out)?;
-            EVALUATION_RECORD_TAG.write(out)?;
-            self.usage.write(out)?;
-            self.observation_digest.write(out)?;
-            self.dependency_preparations.write(out)
+        output_record_writer.record(|output_record_writer| {
+            self.terminal_code.write(output_record_writer)?;
+            EVALUATION_RECORD_TAG.write(output_record_writer)?;
+            self.usage.write(output_record_writer)?;
+            self.observation_digest.write(output_record_writer)?;
+            self.dependency_preparations.write(output_record_writer)
         })
     }
 

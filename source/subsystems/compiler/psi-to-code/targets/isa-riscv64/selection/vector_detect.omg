@@ -159,33 +159,33 @@ public machine rv_rvv_header_structural_access(
     header_block_id: u64,
     place_id: u64
 ) -> RvRvvAccessResult {
-    let hdr_res: RvRvvAccessResult = scan_params(params, header_block_id, false, place_id, 0u64);
-    transition hdr_res.found {
-        true -> hdr_res,
+    let header_result: RvRvvAccessResult = scan_params(params, header_block_id, false, place_id, 0u64);
+    transition header_result.found {
+        true -> header_result,
         false -> scan_params(params, 0u64, true, place_id, 0u64)
     }
 
     machine scan_params(
-        params: @[RvRvvStructuralParam],
+        parameters: @[RvRvvStructuralParam],
         block_id: u64,
-        want_fn_level: bool8,
+        want_function_level: bool8,
         place_id: u64,
         index: u64
     ) -> RvRvvAccessResult
-        requires index <= params.length
-        terminates by params.length - index
+        requires index <= parameters.length
+        terminates by parameters.length - index
     {
-        let outcome: RvRvvAccessResult = match index < params.length {
+        let outcome: RvRvvAccessResult = match index < parameters.length {
             false -> RvRvvAccessResult { found: false, access: 0u8 },
             true -> {
-                let param: RvRvvStructuralParam = params[index];
-                let scope_ok: bool8 = match want_fn_level {
-                    true -> param.is_function_level,
-                    false -> !param.is_function_level && param.block_id == block_id
+                let parameter: RvRvvStructuralParam = parameters[index];
+                let scope_ok: bool8 = match want_function_level {
+                    true -> parameter.is_function_level,
+                    false -> !parameter.is_function_level && parameter.block_id == block_id
                 };
-                match scope_ok && param.place_id == place_id {
-                    true -> RvRvvAccessResult { found: true, access: param.access },
-                    false -> scan_params(params, block_id, want_fn_level, place_id, index + 1u64)
+                match scope_ok && parameter.place_id == place_id {
+                    true -> RvRvvAccessResult { found: true, access: parameter.access },
+                    false -> scan_params(parameters, block_id, want_function_level, place_id, index + 1u64)
                 }
             }
         };
@@ -203,24 +203,24 @@ public machine rv_rvv_block_has_value_parameter(
     scan_loop(params, entry_block_id, block_id, value_id, 0u64)
 
     machine scan_loop(
-        params: @[RvRvvValueParam],
+        parameters: @[RvRvvValueParam],
         entry_block_id: u64,
         block_id: u64,
         value_id: u64,
         index: u64
     ) -> bool8
-        requires index <= params.length
-        terminates by params.length - index
+        requires index <= parameters.length
+        terminates by parameters.length - index
     {
-        let outcome: bool8 = match index < params.length {
+        let outcome: bool8 = match index < parameters.length {
             false -> false,
             true -> {
-                let param: RvRvvValueParam = params[index];
-                let match_block: bool8 = !param.is_function_level && param.block_id == block_id;
-                let match_entry: bool8 = param.is_function_level && block_id == entry_block_id;
-                match (match_block || match_entry) && param.value_id == value_id {
+                let parameter: RvRvvValueParam = parameters[index];
+                let match_block: bool8 = !parameter.is_function_level && parameter.block_id == block_id;
+                let match_entry: bool8 = parameter.is_function_level && block_id == entry_block_id;
+                match (match_block || match_entry) && parameter.value_id == value_id {
                     true -> true,
-                    false -> scan_loop(params, entry_block_id, block_id, value_id, index + 1u64)
+                    false -> scan_loop(parameters, entry_block_id, block_id, value_id, index + 1u64)
                 }
             }
         };
@@ -250,27 +250,27 @@ machine block_in_slice(
 }
 
 machine inst_references_value(
-    inst: RvRvvCfgInst,
+    instruction: RvRvvCfgInst,
     target_value_id: u64
 ) -> bool8 {
-    (inst.has_left_value && inst.left_value_id == target_value_id) || (inst.has_right_value && inst.right_value_id == target_value_id)
+    (instruction.has_left_value && instruction.left_value_id == target_value_id) || (instruction.has_right_value && instruction.right_value_id == target_value_id)
 }
 
 machine block_insts_reference_value(
-    insts: @[RvRvvCfgInst],
+    instructions: @[RvRvvCfgInst],
     start: u64,
     end: u64,
     target_value_id: u64
 ) -> bool8
-    requires start <= end && end <= insts.length
+    requires start <= end && end <= instructions.length
     terminates by end - start
 {
     let outcome: bool8 = match start < end {
         false -> false,
         true -> {
-            match inst_references_value(insts[start], target_value_id) {
+            match inst_references_value(instructions[start], target_value_id) {
                 true -> true,
-                false -> block_insts_reference_value(insts, start + 1u64, end, target_value_id)
+                false -> block_insts_reference_value(instructions, start + 1u64, end, target_value_id)
             }
         }
     };
@@ -292,7 +292,7 @@ public machine rv_rvv_value_used_outside(
 
     machine scan_blocks(
         blocks: @[RvRvvCfgBlock],
-        insts: @[RvRvvCfgInst],
+        instructions: @[RvRvvCfgInst],
         header_block_id: u64,
         body_blocks: @[u64],
         body_count: u64,
@@ -307,19 +307,19 @@ public machine rv_rvv_value_used_outside(
         let outcome: bool8 = match index < blocks.length {
             false -> false,
             true -> {
-                let blk: RvRvvCfgBlock = blocks[index];
-                let inside: bool8 = blk.block_id == header_block_id || block_in_slice(body_blocks, body_count, blk.block_id, 0u64);
+                let block: RvRvvCfgBlock = blocks[index];
+                let inside: bool8 = block.block_id == header_block_id || block_in_slice(body_blocks, body_count, block.block_id, 0u64);
                 match inside {
-                    true -> scan_blocks(blocks, insts, header_block_id, body_blocks, body_count, target_value_id, index + 1u64),
+                    true -> scan_blocks(blocks, instructions, header_block_id, body_blocks, body_count, target_value_id, index + 1u64),
                     false -> {
-                        let term_hit: bool8 = blk.terminator_kind == RVV_TERM_CONDITIONAL && blk.condition_value_id == target_value_id;
-                        let inst_hit: bool8 = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
-                            true -> block_insts_reference_value(insts, blk.inst_start, blk.inst_start + blk.inst_len, target_value_id),
+                        let term_hit: bool8 = block.terminator_kind == RVV_TERM_CONDITIONAL && block.condition_value_id == target_value_id;
+                        let instruction_hit: bool8 = match block.inst_start <= instructions.length && block.inst_len <= instructions.length - block.inst_start {
+                            true -> block_insts_reference_value(instructions, block.inst_start, block.inst_start + block.inst_len, target_value_id),
                             false -> true
                         };
-                        match term_hit || inst_hit {
+                        match term_hit || instruction_hit {
                             true -> true,
-                            false -> scan_blocks(blocks, insts, header_block_id, body_blocks, body_count, target_value_id, index + 1u64)
+                            false -> scan_blocks(blocks, instructions, header_block_id, body_blocks, body_count, target_value_id, index + 1u64)
                         }
                     }
                 }
@@ -345,23 +345,23 @@ public machine rv_rvv_any_body_def_used_outside(
 
     machine scan_defs(
         blocks: @[RvRvvCfgBlock],
-        insts: @[RvRvvCfgInst],
+        instructions: @[RvRvvCfgInst],
         header_block_id: u64,
         body_blocks: @[u64],
         body_count: u64,
-        body_defs: @[u64],
-        def_count: u64,
+        body_definitions: @[u64],
+        definition_count: u64,
         index: u64
     ) -> bool8
-        requires body_count <= body_blocks.length && def_count <= body_defs.length && index <= def_count
-        terminates by def_count - index
+        requires body_count <= body_blocks.length && definition_count <= body_definitions.length && index <= definition_count
+        terminates by definition_count - index
     {
-        let outcome: bool8 = match index < def_count {
+        let outcome: bool8 = match index < definition_count {
             false -> false,
             true -> {
-                match rv_rvv_value_used_outside(blocks, insts, header_block_id, body_blocks, body_count, body_defs[index]) {
+                match rv_rvv_value_used_outside(blocks, instructions, header_block_id, body_blocks, body_count, body_definitions[index]) {
                     true -> true,
-                    false -> scan_defs(blocks, insts, header_block_id, body_blocks, body_count, body_defs, def_count, index + 1u64)
+                    false -> scan_defs(blocks, instructions, header_block_id, body_blocks, body_count, body_definitions, definition_count, index + 1u64)
                 }
             }
         };
@@ -428,11 +428,11 @@ public machine rv_rvv_compute_pred_counts(
     machine init_preds(
         blocks: @[RvRvvCfgBlock],
         entry_block_id: u64,
-        out_preds: @mutable [RvRvvPredCount],
+        output_preds: @mutable [RvRvvPredCount],
         index: u64
     )
         requires
-        blocks.length <= out_preds.length && index <=
+        blocks.length <= output_preds.length && index <=
         blocks.length
         terminates by
         blocks.length - index
@@ -440,13 +440,13 @@ public machine rv_rvv_compute_pred_counts(
         match index < blocks.length {
             false -> {},
             true -> {
-                let blk_id: u64 = blocks[index].block_id;
-                let init_c: u64 = match blk_id == entry_block_id {
+                let block_id: u64 = blocks[index].block_id;
+                let init_c: u64 = match block_id == entry_block_id {
                     true -> 1u64,
                     false -> 0u64
                 };
-                out_preds[index] = RvRvvPredCount { block_id: blk_id, count: init_c };
-                init_preds(blocks, entry_block_id, out_preds, index + 1u64)
+                output_preds[index] = RvRvvPredCount { block_id: block_id, count: init_c };
+                init_preds(blocks, entry_block_id, output_preds, index + 1u64)
             }
         };
     }
@@ -455,17 +455,17 @@ public machine rv_rvv_compute_pred_counts(
         case_targets: @[u64],
         start: u64,
         end: u64,
-        out_preds: @mutable [RvRvvPredCount],
+        output_preds: @mutable [RvRvvPredCount],
         active: u64
     )
-        requires start <= end && end <= case_targets.length && active <= out_preds.length
+        requires start <= end && end <= case_targets.length && active <= output_preds.length
         terminates by end - start
     {
         match start < end {
             false -> {},
             true -> {
-                bump_pred(out_preds, active, case_targets[start]);
-                bump_case_targets(case_targets, start + 1u64, end, out_preds, active)
+                bump_pred(output_preds, active, case_targets[start]);
+                bump_case_targets(case_targets, start + 1u64, end, output_preds, active)
             }
         };
     }
@@ -473,11 +473,11 @@ public machine rv_rvv_compute_pred_counts(
     machine count_edges(
         blocks: @[RvRvvCfgBlock],
         case_targets: @[u64],
-        out_preds: @mutable [RvRvvPredCount],
+        output_preds: @mutable [RvRvvPredCount],
         index: u64
     )
         requires
-        blocks.length <= out_preds.length && index <=
+        blocks.length <= output_preds.length && index <=
         blocks.length
         terminates by
         blocks.length - index
@@ -485,23 +485,23 @@ public machine rv_rvv_compute_pred_counts(
         match index < blocks.length {
             false -> {},
             true -> {
-                let blk: RvRvvCfgBlock = blocks[index];
-                match blk.terminator_kind == RVV_TERM_JUMP {
-                    true -> bump_pred(out_preds, blocks.length, blk.when_true_target),
+                let block: RvRvvCfgBlock = blocks[index];
+                match block.terminator_kind == RVV_TERM_JUMP {
+                    true -> bump_pred(output_preds, blocks.length, block.when_true_target),
                     false -> {
-                        match blk.terminator_kind == RVV_TERM_CONDITIONAL {
+                        match block.terminator_kind == RVV_TERM_CONDITIONAL {
                             true -> {
-                                bump_pred(out_preds, blocks.length, blk.when_true_target);
-                                bump_pred(out_preds, blocks.length, blk.when_false_target);
+                                bump_pred(output_preds, blocks.length, block.when_true_target);
+                                bump_pred(output_preds, blocks.length, block.when_false_target);
                             },
                             false -> {
-                                match blk.terminator_kind == RVV_TERM_STRUCTURAL_CASE && blk.case_target_start <= case_targets.length && blk.case_target_len <= case_targets.length - blk.case_target_start {
+                                match block.terminator_kind == RVV_TERM_STRUCTURAL_CASE && block.case_target_start <= case_targets.length && block.case_target_len <= case_targets.length - block.case_target_start {
                                     true ->
                                         bump_case_targets(
                                             case_targets,
-                                            blk.case_target_start,
-                                            blk.case_target_start + blk.case_target_len,
-                                            out_preds,
+                                            block.case_target_start,
+                                            block.case_target_start + block.case_target_len,
+                                            output_preds,
                                             blocks.length
                                         ),
                                     false -> {}
@@ -510,7 +510,7 @@ public machine rv_rvv_compute_pred_counts(
                         }
                     }
                 };
-                count_edges(blocks, case_targets, out_preds, index + 1u64)
+                count_edges(blocks, case_targets, output_preds, index + 1u64)
             }
         };
     }
@@ -556,13 +556,13 @@ data BodyChainResult [copy] {
 }
 
 machine find_header_compare(
-    insts: @[RvRvvCfgInst],
+    instructions: @[RvRvvCfgInst],
     start: u64,
     end: u64,
     condition_value_id: u64,
     index: u64
 ) -> HeaderCompareResult
-    requires start <= index && index <= end && end <= insts.length
+    requires start <= index && index <= end && end <= instructions.length
     terminates by end - index
 {
     let outcome: HeaderCompareResult = match index < end {
@@ -574,19 +574,19 @@ machine find_header_compare(
                 iv_signed: false
             },
         true -> {
-            let inst: RvRvvCfgInst = insts[index];
-            let valid_cmp: bool8 = inst.has_result && inst.result_value_id == condition_value_id && inst.kind == RVV_INST_COMPARE_LT && inst.has_left_value
-                && inst.has_right_value && inst.left_is_signed == inst.right_is_signed && inst.operand_bits == 64u16;
+            let instruction: RvRvvCfgInst = instructions[index];
+            let valid_cmp: bool8 = instruction.has_result && instruction.result_value_id == condition_value_id && instruction.kind == RVV_INST_COMPARE_LT
+                && instruction.has_left_value && instruction.has_right_value && instruction.left_is_signed == instruction.right_is_signed && instruction.operand_bits == 64u16;
             match valid_cmp {
                 true ->
                     HeaderCompareResult {
                         found: true,
                         inst_index: index,
-                        iv_value_id: inst.left_value_id,
-                        limit_value_id: inst.right_value_id,
-                        iv_signed: inst.left_is_signed
+                        iv_value_id: instruction.left_value_id,
+                        limit_value_id: instruction.right_value_id,
+                        iv_signed: instruction.left_is_signed
                     },
-                false -> find_header_compare(insts, start, end, condition_value_id, index + 1u64)
+                false -> find_header_compare(instructions, start, end, condition_value_id, index + 1u64)
             }
         }
     };
@@ -594,17 +594,17 @@ machine find_header_compare(
 }
 
 machine scan_body_insts(
-    insts: @[RvRvvCfgInst],
+    instructions: @[RvRvvCfgInst],
     start: u64,
     end: u64,
-    body_defs: @mutable [u64],
-    def_count: u64,
+    body_definitions: @mutable [u64],
+    definition_count: u64,
     found_vec: bool8,
-    elem_width: u8,
-    elem_is_float: bool8
+    element_width: u8,
+    element_is_float: bool8
 ) -> BodyChainResult
-    requires start <= end && end <= insts.length && def_count <= body_defs.length
-    ensures result.def_count <= body_defs.length
+    requires start <= end && end <= instructions.length && definition_count <= body_definitions.length
+    ensures result.def_count <= body_definitions.length
     terminates by end - start
 {
     let outcome: BodyChainResult = match start < end {
@@ -612,63 +612,84 @@ machine scan_body_insts(
             BodyChainResult {
                 ok: true,
                 body_count: 0u64,
-                def_count: def_count,
+                def_count: definition_count,
                 found_vec_compute: found_vec,
-                elem_width: elem_width,
-                elem_is_float: elem_is_float
+                elem_width: element_width,
+                elem_is_float: element_is_float
             },
         true -> {
-            let inst: RvRvvCfgInst = insts[start];
-            let is_ignorable: bool8 = rv_rvv_is_pure_ignorable_body_inst(inst.kind);
-            let is_vec: bool8 = inst.kind == RVV_INST_VEC_COMPUTE;
+            let instruction: RvRvvCfgInst = instructions[start];
+            let is_ignorable: bool8 = rv_rvv_is_pure_ignorable_body_inst(instruction.kind);
+            let is_vec: bool8 = instruction.kind == RVV_INST_VEC_COMPUTE;
             match !is_ignorable && !is_vec {
-                true -> BodyChainResult {
+                true ->
+                    BodyChainResult {
                         ok: false,
                         body_count: 0u64,
-                        def_count: def_count,
+                        def_count: definition_count,
                         found_vec_compute: false,
                         elem_width: 0u8,
                         elem_is_float: false
                     },
                 false -> {
-                    let next_defs: u64 = match inst.has_result && def_count < body_defs.length {
+                    let next_definitions: u64 = match instruction.has_result && definition_count < body_definitions.length {
                         true -> {
-                            body_defs[def_count] = inst.result_value_id;
-                            def_count + 1u64
+                            body_definitions[definition_count] = instruction.result_value_id;
+                            definition_count + 1u64
                         },
-                        false -> def_count
+                        false -> definition_count
                     };
-                    let defs_ok: bool8 = !inst.has_result || def_count < body_defs.length;
-                    match !defs_ok {
+                    let definitions_ok: bool8 = !instruction.has_result || definition_count < body_definitions.length;
+                    match !definitions_ok {
                         true ->
                             BodyChainResult {
                                 ok: false,
                                 body_count: 0u64,
-                                def_count: next_defs,
+                                def_count: next_definitions,
                                 found_vec_compute: false,
                                 elem_width: 0u8,
                                 elem_is_float: false
                             },
                         false -> {
                             match is_vec {
-                                false -> scan_body_insts(insts, start + 1u64, end, body_defs, next_defs, found_vec, elem_width, elem_is_float),
+                                false ->
+                                    scan_body_insts(
+                                        instructions,
+                                        start + 1u64,
+                                        end,
+                                        body_definitions,
+                                        next_definitions,
+                                        found_vec,
+                                        element_width,
+                                        element_is_float
+                                    ),
                                 true -> {
-                                    let width_res: |vsel|::RvVecElementWidthResult = |vsel|::rv_vec_element_width_for_scalar(
-                                        inst.operand_is_float,
-                                        inst.operand_bits
+                                    let width_result: |vsel|::RvVecElementWidthResult = |vsel|::rv_vec_element_width_for_scalar(
+                                        instruction.operand_is_float,
+                                        instruction.operand_bits
                                     );
-                                    let width_ok: bool8 = width_res.valid && (!found_vec || (width_res.width == elem_width && width_res.is_float == elem_is_float));
+                                    let width_ok: bool8 = width_result.valid && (!found_vec || (width_result.width == element_width && width_result.is_float == element_is_float));
                                     match !width_ok {
                                         true ->
                                             BodyChainResult {
                                                 ok: false,
                                                 body_count: 0u64,
-                                                def_count: next_defs,
+                                                def_count: next_definitions,
                                                 found_vec_compute: false,
                                                 elem_width: 0u8,
                                                 elem_is_float: false
                                             },
-                                        false -> scan_body_insts(insts, start + 1u64, end, body_defs, next_defs, true, width_res.width, width_res.is_float)
+                                        false ->
+                                            scan_body_insts(
+                                                instructions,
+                                                start + 1u64,
+                                                end,
+                                                body_definitions,
+                                                next_definitions,
+                                                true,
+                                                width_result.width,
+                                                width_result.is_float
+                                            )
                                     }
                                 }
                             }
@@ -683,21 +704,21 @@ machine scan_body_insts(
 
 machine advance_after_body_block(
     blocks: @[RvRvvCfgBlock],
-    insts: @[RvRvvCfgInst],
+    instructions: @[RvRvvCfgInst],
     preds: @[RvRvvPredCount],
     header_block_id: u64,
-    blk: RvRvvCfgBlock,
+    block: RvRvvCfgBlock,
     body_blocks: @mutable [u64],
     next_body_count: u64,
-    body_defs: @mutable [u64],
+    body_definitions: @mutable [u64],
     scan: BodyChainResult,
     hops_left: u64
 ) -> BodyChainResult
     requires
-    blocks.length <= preds.length && next_body_count <= body_blocks.length && scan.def_count <= body_defs.length && hops_left > 0u64
-    ensures result.body_count <= body_blocks.length && result.def_count <= body_defs.length
+    blocks.length <= preds.length && next_body_count <= body_blocks.length && scan.def_count <= body_definitions.length && hops_left > 0u64
+    ensures result.body_count <= body_blocks.length && result.def_count <= body_definitions.length
 {
-    let outcome: BodyChainResult = match blk.when_true_target == header_block_id {
+    let outcome: BodyChainResult = match block.when_true_target == header_block_id {
         true ->
             BodyChainResult {
                 ok: scan.found_vec_compute,
@@ -708,7 +729,7 @@ machine advance_after_body_block(
                 elem_is_float: scan.elem_is_float
             },
         false -> {
-            match blk.jump_has_scalar_bindings {
+            match block.jump_has_scalar_bindings {
                 true ->
                     BodyChainResult {
                         ok: false,
@@ -721,13 +742,13 @@ machine advance_after_body_block(
                 false ->
                     walk_body_chain(
                         blocks,
-                        insts,
+                        instructions,
                         preds,
                         header_block_id,
-                        blk.when_true_target,
+                        block.when_true_target,
                         body_blocks,
                         next_body_count,
-                        body_defs,
+                        body_definitions,
                         scan.def_count,
                         scan.found_vec_compute,
                         scan.elem_width,
@@ -742,42 +763,43 @@ machine advance_after_body_block(
 
 machine walk_body_chain(
     blocks: @[RvRvvCfgBlock],
-    insts: @[RvRvvCfgInst],
+    instructions: @[RvRvvCfgInst],
     preds: @[RvRvvPredCount],
     header_block_id: u64,
     current_id: u64,
     body_blocks: @mutable [u64],
     body_count: u64,
-    body_defs: @mutable [u64],
-    def_count: u64,
+    body_definitions: @mutable [u64],
+    definition_count: u64,
     found_vec: bool8,
-    elem_width: u8,
-    elem_is_float: bool8,
+    element_width: u8,
+    element_is_float: bool8,
     hops_left: u64
 ) -> BodyChainResult
     requires
-    blocks.length <= preds.length && body_count <= body_blocks.length && def_count <= body_defs.length
-    ensures result.body_count <= body_blocks.length && result.def_count <= body_defs.length
+    blocks.length <= preds.length && body_count <= body_blocks.length && definition_count <= body_definitions.length
+    ensures result.body_count <= body_blocks.length && result.def_count <= body_definitions.length
     terminates by hops_left
 {
     let outcome: BodyChainResult = match hops_left == 0u64 {
-        true -> BodyChainResult {
+        true ->
+            BodyChainResult {
                 ok: false,
                 body_count: body_count,
-                def_count: def_count,
+                def_count: definition_count,
                 found_vec_compute: false,
                 elem_width: 0u8,
                 elem_is_float: false
             },
         false -> {
             let pred_slot: u64 = find_pred_slot(preds, blocks.length, current_id, 0u64);
-            let blk_idx: u64 = find_block_index(blocks, current_id, 0u64);
-            match pred_slot >= blocks.length || blk_idx >= blocks.length || body_count >= body_blocks.length {
+            let block_index: u64 = find_block_index(blocks, current_id, 0u64);
+            match pred_slot >= blocks.length || block_index >= blocks.length || body_count >= body_blocks.length {
                 true ->
                     BodyChainResult {
                         ok: false,
                         body_count: body_count,
-                        def_count: def_count,
+                        def_count: definition_count,
                         found_vec_compute: false,
                         elem_width: 0u8,
                         elem_is_float: false
@@ -789,37 +811,37 @@ machine walk_body_chain(
                             BodyChainResult {
                                 ok: false,
                                 body_count: body_count,
-                                def_count: def_count,
+                                def_count: definition_count,
                                 found_vec_compute: false,
                                 elem_width: 0u8,
                                 elem_is_float: false
                             },
                         false -> {
-                            let blk: RvRvvCfgBlock = blocks[blk_idx];
+                            let block: RvRvvCfgBlock = blocks[block_index];
                             body_blocks[body_count] = current_id;
                             let next_body_count: u64 = body_count + 1u64;
-                            let blk_end: u64 = blk.inst_start +% blk.inst_len;
-                            match blk.terminator_kind != RVV_TERM_JUMP || blk.jump_has_cleanup || blk.inst_start > insts.length || blk.inst_len > insts.length - blk.inst_start
-                                    || blk.inst_start > blk_end || blk_end > insts.length {
+                            let block_end: u64 = block.inst_start +% block.inst_len;
+                            match block.terminator_kind != RVV_TERM_JUMP || block.jump_has_cleanup || block.inst_start > instructions.length || block.inst_len > instructions.length - block.inst_start
+                                    || block.inst_start > block_end || block_end > instructions.length {
                                 true ->
                                     BodyChainResult {
                                         ok: false,
                                         body_count: next_body_count,
-                                        def_count: def_count,
+                                        def_count: definition_count,
                                         found_vec_compute: false,
                                         elem_width: 0u8,
                                         elem_is_float: false
                                     },
                                 false -> {
                                     let scan: BodyChainResult = scan_body_insts(
-                                        insts,
-                                        blk.inst_start,
-                                        blk_end,
-                                        body_defs,
-                                        def_count,
+                                        instructions,
+                                        block.inst_start,
+                                        block_end,
+                                        body_definitions,
+                                        definition_count,
                                         found_vec,
-                                        elem_width,
-                                        elem_is_float
+                                        element_width,
+                                        element_is_float
                                     );
                                     match !scan.ok {
                                         true ->
@@ -834,13 +856,13 @@ machine walk_body_chain(
                                         false ->
                                             advance_after_body_block(
                                                 blocks,
-                                                insts,
+                                                instructions,
                                                 preds,
                                                 header_block_id,
-                                                blk,
+                                                block,
                                                 body_blocks,
                                                 next_body_count,
-                                                body_defs,
+                                                body_definitions,
                                                 scan,
                                                 hops_left
                                             )
@@ -880,30 +902,30 @@ public machine rv_rvv_detect_loops(
 
     machine try_record_header(
         blocks: @[RvRvvCfgBlock],
-        insts: @[RvRvvCfgInst],
+        instructions: @[RvRvvCfgInst],
         preds: @[RvRvvPredCount],
         body_blocks_scratch: @mutable [u64],
-        body_defs_scratch: @mutable [u64],
-        out_loops: @mutable [RvRvvDetectedLoop],
+        body_definitions_scratch: @mutable [u64],
+        output_loops: @mutable [RvRvvDetectedLoop],
         header_index: u64,
-        out_count: u64,
+        output_count: u64,
         hdr: RvRvvCfgBlock,
         cmp: HeaderCompareResult
     ) -> RvRvvDetectResult
         requires
         blocks.length <= preds.length && header_index <
-        blocks.length && out_count <= out_loops.length
-        ensures result.loop_count <= out_loops.length
+        blocks.length && output_count <= output_loops.length
+        ensures result.loop_count <= output_loops.length
     {
         let chain: BodyChainResult = walk_body_chain(
             blocks,
-            insts,
+            instructions,
             preds,
             hdr.block_id,
             hdr.when_true_target,
             body_blocks_scratch,
             0u64,
-            body_defs_scratch,
+            body_definitions_scratch,
             0u64,
             false,
             0u8,
@@ -913,20 +935,20 @@ public machine rv_rvv_detect_loops(
         let exit_in_body: bool8 = block_in_slice(body_blocks_scratch, chain.body_count, hdr.when_false_target, 0u64);
         let escaped: bool8 = rv_rvv_any_body_def_used_outside(
             blocks,
-            insts,
+            instructions,
             hdr.block_id,
             body_blocks_scratch,
             chain.body_count,
-            body_defs_scratch,
+            body_definitions_scratch,
             chain.def_count
         );
         let outcome: RvRvvDetectResult = match !chain.ok || exit_in_body || escaped {
-            true -> scan_headers(blocks, insts, preds, body_blocks_scratch, body_defs_scratch, out_loops, header_index + 1u64, out_count),
+            true -> scan_headers(blocks, instructions, preds, body_blocks_scratch, body_definitions_scratch, output_loops, header_index + 1u64, output_count),
             false -> {
-                match out_count >= out_loops.length {
-                    true -> RvRvvDetectResult { status: RVV_DETECT_ERR_CAPACITY, loop_count: out_count },
+                match output_count >= output_loops.length {
+                    true -> RvRvvDetectResult { status: RVV_DETECT_ERR_CAPACITY, loop_count: output_count },
                     false -> {
-                        out_loops[out_count] = RvRvvDetectedLoop {
+                        output_loops[output_count] = RvRvvDetectedLoop {
                             header_block_id: hdr.block_id,
                             body_start_block_id: hdr.when_true_target,
                             exit_block_id: hdr.when_false_target,
@@ -937,7 +959,16 @@ public machine rv_rvv_detect_loops(
                             element_width: chain.elem_width,
                             element_is_float: chain.elem_is_float
                         };
-                        scan_headers(blocks, insts, preds, body_blocks_scratch, body_defs_scratch, out_loops, header_index + 1u64, out_count + 1u64)
+                        scan_headers(
+                            blocks,
+                            instructions,
+                            preds,
+                            body_blocks_scratch,
+                            body_definitions_scratch,
+                            output_loops,
+                            header_index + 1u64,
+                            output_count + 1u64
+                        )
                     }
                 }
             }
@@ -947,42 +978,74 @@ public machine rv_rvv_detect_loops(
 
     machine scan_headers(
         blocks: @[RvRvvCfgBlock],
-        insts: @[RvRvvCfgInst],
+        instructions: @[RvRvvCfgInst],
         preds: @[RvRvvPredCount],
         body_blocks_scratch: @mutable [u64],
-        body_defs_scratch: @mutable [u64],
-        out_loops: @mutable [RvRvvDetectedLoop],
+        body_definitions_scratch: @mutable [u64],
+        output_loops: @mutable [RvRvvDetectedLoop],
         header_index: u64,
-        out_count: u64
+        output_count: u64
     ) -> RvRvvDetectResult
         requires
         blocks.length <= preds.length && header_index <=
-        blocks.length && out_count <= out_loops.length
-        ensures result.loop_count <= out_loops.length
+        blocks.length && output_count <= output_loops.length
+        ensures result.loop_count <= output_loops.length
         terminates by
         blocks.length - header_index
     {
         let outcome: RvRvvDetectResult = match header_index < blocks.length {
-            false -> RvRvvDetectResult { status: RVV_DETECT_OK, loop_count: out_count },
+            false -> RvRvvDetectResult { status: RVV_DETECT_OK, loop_count: output_count },
             true -> {
                 let hdr: RvRvvCfgBlock = blocks[header_index];
-                let hdr_end: u64 = hdr.inst_start +% hdr.inst_len;
+                let header_end: u64 = hdr.inst_start +% hdr.inst_len;
                 let shape_ok: bool8 = hdr.terminator_kind == RVV_TERM_CONDITIONAL && hdr.when_true_trivial && hdr.when_true_target != hdr.block_id
                     && hdr.when_false_target != hdr.block_id && hdr.when_false_target != hdr.when_true_target && !hdr.when_false_refs_condition
-                    && hdr.inst_start <= insts.length && hdr.inst_len <= insts.length - hdr.inst_start && hdr.inst_start <= hdr_end && hdr_end <= insts.length;
+                    && hdr.inst_start <= instructions.length && hdr.inst_len <= instructions.length - hdr.inst_start && hdr.inst_start <= header_end
+                    && header_end <= instructions.length;
                 match !shape_ok {
-                    true -> scan_headers(blocks, insts, preds, body_blocks_scratch, body_defs_scratch, out_loops, header_index + 1u64, out_count),
+                    true ->
+                        scan_headers(
+                            blocks,
+                            instructions,
+                            preds,
+                            body_blocks_scratch,
+                            body_definitions_scratch,
+                            output_loops,
+                            header_index + 1u64,
+                            output_count
+                        ),
                     false -> {
-                        let cmp: HeaderCompareResult = find_header_compare(insts, hdr.inst_start, hdr_end, hdr.condition_value_id, hdr.inst_start);
+                        let cmp: HeaderCompareResult = find_header_compare(instructions, hdr.inst_start, header_end, hdr.condition_value_id, hdr.inst_start);
                         let cmp_next: u64 = cmp.inst_index +% 1u64;
-                        let cond_after_cmp: bool8 = match cmp.found && cmp.inst_index < hdr_end && cmp_next <= hdr_end && hdr_end <= insts.length {
-                            true -> block_insts_reference_value(insts, cmp_next, hdr_end, hdr.condition_value_id),
+                        let condition_after_cmp: bool8 = match cmp.found && cmp.inst_index < header_end && cmp_next <= header_end && header_end <= instructions.length {
+                            true -> block_insts_reference_value(instructions, cmp_next, header_end, hdr.condition_value_id),
                             false -> true
                         };
-                        match !cmp.found || cond_after_cmp {
-                            true -> scan_headers(blocks, insts, preds, body_blocks_scratch, body_defs_scratch, out_loops, header_index + 1u64, out_count),
+                        match !cmp.found || condition_after_cmp {
+                            true ->
+                                scan_headers(
+                                    blocks,
+                                    instructions,
+                                    preds,
+                                    body_blocks_scratch,
+                                    body_definitions_scratch,
+                                    output_loops,
+                                    header_index + 1u64,
+                                    output_count
+                                ),
                             false ->
-                                try_record_header(blocks, insts, preds, body_blocks_scratch, body_defs_scratch, out_loops, header_index, out_count, hdr, cmp)
+                                try_record_header(
+                                    blocks,
+                                    instructions,
+                                    preds,
+                                    body_blocks_scratch,
+                                    body_definitions_scratch,
+                                    output_loops,
+                                    header_index,
+                                    output_count,
+                                    hdr,
+                                    cmp
+                                )
                         }
                     }
                 }

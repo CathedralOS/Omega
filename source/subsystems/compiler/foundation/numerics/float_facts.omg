@@ -203,20 +203,20 @@ public machine transfer_from_finite_int(
     known_nonzero: bool8,
     known_const: bool8
 ) -> FloatFactFlags {
-    let b0: u8 = FLT_KNOWN_FINITE;
-    let b1: u8 = match known_zero {
-        true -> b0 | FLT_KNOWN_ZERO,
-        false -> b0
+    let finite_facts: u8 = FLT_KNOWN_FINITE;
+    let facts_after_zero_check: u8 = match known_zero {
+        true -> finite_facts | FLT_KNOWN_ZERO,
+        false -> finite_facts
     };
-    let b2: u8 = match known_nonzero {
-        true -> b1 | FLT_KNOWN_NONZERO,
-        false -> b1
+    let facts_after_nonzero_check: u8 = match known_nonzero {
+        true -> facts_after_zero_check | FLT_KNOWN_NONZERO,
+        false -> facts_after_zero_check
     };
-    let b3: u8 = match known_const {
-        true -> b2 | FLT_KNOWN_CONST,
-        false -> b2
+    let facts_after_constant_check: u8 = match known_const {
+        true -> facts_after_nonzero_check | FLT_KNOWN_CONST,
+        false -> facts_after_nonzero_check
     };
-    FloatFactFlags { bits: b3 }
+    FloatFactFlags { bits: facts_after_constant_check }
 }
 
 // Exact `f32 -> f64` widening preserves all classification facts verbatim.

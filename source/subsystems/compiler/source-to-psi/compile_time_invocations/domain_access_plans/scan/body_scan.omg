@@ -80,12 +80,12 @@ machine run_body_worklist_loop(
                     };
                     match |demanded|::decode_work_kind(item.kind) {
                         |demanded|::WorkKindTag::Expression -> {
-                            let expr_position: u64 = item.handle as u64;
-                            match expr_position < expr_nodes.length && expr_position < seen_expr_epochs.length && seen_expr_epochs[expr_position] != seen_expr_epoch {
+                            let expression_position: u64 = item.handle as u64;
+                            match expression_position < expr_nodes.length && expression_position < seen_expr_epochs.length && seen_expr_epochs[expression_position] != seen_expr_epoch {
                                 false -> {},
                                 true -> {
-                                    seen_expr_epochs[expr_position] = seen_expr_epoch;
-                                    let node: |demanded|::ExpressionNodeRecord = expr_nodes[expr_position];
+                                    seen_expr_epochs[expression_position] = seen_expr_epoch;
+                                    let node: |demanded|::ExpressionNodeRecord = expr_nodes[expression_position];
                                     match node.resolved_cast_domains_start <= expr_side_domains.length && node.resolved_cast_domains_length <= expr_side_domains.length - node.resolved_cast_domains_start {
                                         true -> {
                                             |body_worklist|::demand_symbol_slice_loop(
@@ -1213,27 +1213,27 @@ machine run_body_worklist_loop(
                             };
                         },
                         |demanded|::WorkKindTag::Statement -> {
-                            let stmt_position: u64 = item.handle as u64;
-                            match stmt_position < statement_nodes.length {
+                            let statement_position: u64 = item.handle as u64;
+                            match statement_position < statement_nodes.length {
                                 false -> {},
                                 true -> {
-                                    let stmt: |demanded|::StatementNodeRecord = statement_nodes[stmt_position];
-                                    match |demanded|::decode_stmt_kind(stmt.kind) {
+                                    let statement: |demanded|::StatementNodeRecord = statement_nodes[statement_position];
+                                    match |demanded|::decode_stmt_kind(statement.kind) {
                                         |demanded|::StmtKindTag::LocalData -> { // |demanded|::STMT_KIND_LOCAL_DATA
-                                            match |reflection|::symbol_key_is_valid(stmt.local_symbol) && stmt.local_type != |demanded|::INVALID_HANDLE
+                                            match |reflection|::symbol_key_is_valid(statement.local_symbol) && statement.local_type != |demanded|::INVALID_HANDLE
                                                     && current_local_count < locals.length {
                                                 true -> {
                                                     locals[current_local_count] = |demanded|::LocalBinding {
-                                                        symbol: stmt.local_symbol,
-                                                        type_reference: stmt.local_type
+                                                        symbol: statement.local_symbol,
+                                                        type_reference: statement.local_type
                                                     };
                                                     $local_count = current_local_count + 1u64;
                                                 },
                                                 false -> {}
                                             };
-                                            match stmt.local_type != |demanded|::INVALID_HANDLE {
+                                            match statement.local_type != |demanded|::INVALID_HANDLE {
                                                 true ->
-                                                    match stmt.primary_expr == |demanded|::INVALID_HANDLE {
+                                                    match statement.primary_expr == |demanded|::INVALID_HANDLE {
                                                         true -> {
                                                             |data_domains|::scan_zeroed_type_domains(
                                                                 symbol_metas,
@@ -1247,7 +1247,7 @@ machine run_body_worklist_loop(
                                                                 type_arg_pool,
                                                                 data_defs,
                                                                 data_fields,
-                                                                stmt.local_type,
+                                                                statement.local_type,
                                                                 candidates,
                                                                 candidate_index,
                                                                 candidate_count,
@@ -1266,7 +1266,7 @@ machine run_body_worklist_loop(
                                                             );
                                                         },
                                                         false -> {
-                                                            let needs_plan: bool8 = stmt.local_is_mutable || stmt.local_has_pattern_fields;
+                                                            let needs_plan: bool8 = statement.local_is_mutable || statement.local_has_pattern_fields;
                                                             |demanded|::scan_type_domains(
                                                                 symbol_metas,
                                                                 static_args,
@@ -1277,7 +1277,7 @@ machine run_body_worklist_loop(
                                                                 alias_app_symbols,
                                                                 constraint_domains,
                                                                 type_arg_pool,
-                                                                stmt.local_type,
+                                                                statement.local_type,
                                                                 !needs_plan,
                                                                 false,
                                                                 candidates,
@@ -1296,13 +1296,13 @@ machine run_body_worklist_loop(
                                                     },
                                                 false -> {}
                                             };
-                                            match stmt.primary_expr != |demanded|::INVALID_HANDLE {
+                                            match statement.primary_expr != |demanded|::INVALID_HANDLE {
                                                 true -> {
                                                     let updated_local_count: u64 = match $local_count <= locals.length {
                                                         true -> $local_count,
                                                         false -> locals.length
                                                     };
-                                                    match stmt.local_has_pattern_fields {
+                                                    match statement.local_has_pattern_fields {
                                                         true -> {
                                                             |expression_types|::scan_expr_type_domains(
                                                                 symbol_metas,
@@ -1322,7 +1322,7 @@ machine run_body_worklist_loop(
                                                                 trait_sigs,
                                                                 const_decls,
                                                                 expr_nodes,
-                                                                stmt.primary_expr,
+                                                                statement.primary_expr,
                                                                 locals,
                                                                 updated_local_count,
                                                                 params,
@@ -1348,7 +1348,12 @@ machine run_body_worklist_loop(
                                                         },
                                                         false -> {}
                                                     };
-                                                    |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                                    |body_worklist|::push_work_item(
+                                                        worklist,
+                                                        work_count,
+                                                        |demanded|::WORK_KIND_EXPRESSION,
+                                                        statement.primary_expr
+                                                    );
                                                 },
                                                 false -> {}
                                             };
@@ -1372,7 +1377,7 @@ machine run_body_worklist_loop(
                                                 trait_sigs,
                                                 const_decls,
                                                 expr_nodes,
-                                                stmt.primary_expr,
+                                                statement.primary_expr,
                                                 locals,
                                                 current_local_count,
                                                 params,
@@ -1395,13 +1400,13 @@ machine run_body_worklist_loop(
                                                 zero_epoch_counter,
                                                 scratch_zero_types
                                             );
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.secondary_expr);
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.secondary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.primary_expr);
                                         },
                                         |demanded|::StmtKindTag::Call -> { // |demanded|::STMT_KIND_CALL
                                             // CRITICAL: StatementNode::Call strictly reads `statement_arg_pool`!
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
-                                            match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, stmt.target_symbol) {
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.primary_expr);
+                                            match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, statement.target_symbol) {
                                                 true -> {
                                                     |type_domains|::scan_call_static_bindings(
                                                         symbol_metas,
@@ -1414,8 +1419,8 @@ machine run_body_worklist_loop(
                                                         constraint_domains,
                                                         type_arg_pool,
                                                         static_type_bindings,
-                                                        stmt.target_symbol,
-                                                        stmt.authored_machine_application,
+                                                        statement.target_symbol,
+                                                        statement.authored_machine_application,
                                                         candidates,
                                                         candidate_index,
                                                         candidate_count,
@@ -1428,7 +1433,7 @@ machine run_body_worklist_loop(
                                                         next_epoch,
                                                         scratch_type_frames
                                                     );
-                                                    match stmt.stmt_args_start <= statement_arg_pool.length && stmt.stmt_args_length <= statement_arg_pool.length - stmt.stmt_args_start {
+                                                    match statement.stmt_args_start <= statement_arg_pool.length && statement.stmt_args_length <= statement_arg_pool.length - statement.stmt_args_start {
                                                         true -> {
                                                             |body_worklist|::scan_expr_list_types_loop(
                                                                 symbol_metas,
@@ -1449,8 +1454,8 @@ machine run_body_worklist_loop(
                                                                 const_decls,
                                                                 expr_nodes,
                                                                 statement_arg_pool,
-                                                                stmt.stmt_args_start,
-                                                                stmt.stmt_args_length,
+                                                                statement.stmt_args_start,
+                                                                statement.stmt_args_length,
                                                                 0u64,
                                                                 locals,
                                                                 current_local_count,
@@ -1479,13 +1484,13 @@ machine run_body_worklist_loop(
                                                 },
                                                 false -> {}
                                             };
-                                            match stmt.stmt_args_start <= statement_arg_pool.length && stmt.stmt_args_length <= statement_arg_pool.length - stmt.stmt_args_start {
+                                            match statement.stmt_args_start <= statement_arg_pool.length && statement.stmt_args_length <= statement_arg_pool.length - statement.stmt_args_start {
                                                 true -> {
                                                     |body_worklist|::push_work_slice_reverse_loop(
                                                         statement_arg_pool,
-                                                        stmt.stmt_args_start,
-                                                        stmt.stmt_args_length,
-                                                        stmt.stmt_args_length,
+                                                        statement.stmt_args_start,
+                                                        statement.stmt_args_length,
+                                                        statement.stmt_args_length,
                                                         |demanded|::WORK_KIND_EXPRESSION,
                                                         worklist,
                                                         work_count
@@ -1495,8 +1500,8 @@ machine run_body_worklist_loop(
                                             };
                                         },
                                         |demanded|::StmtKindTag::Transition -> { // |demanded|::STMT_KIND_TRANSITION
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
-                                            match stmt.transition_patterns_start <= transition_patterns.length && stmt.transition_patterns_length <= transition_patterns.length - stmt.transition_patterns_start {
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.primary_expr);
+                                            match statement.transition_patterns_start <= transition_patterns.length && statement.transition_patterns_length <= transition_patterns.length - statement.transition_patterns_start {
                                                 true -> {
                                                     |body_worklist|::scan_transition_patterns_loop(
                                                         symbol_metas,
@@ -1517,8 +1522,8 @@ machine run_body_worklist_loop(
                                                         const_decls,
                                                         expr_nodes,
                                                         transition_patterns,
-                                                        stmt.transition_patterns_start,
-                                                        stmt.transition_patterns_length,
+                                                        statement.transition_patterns_start,
+                                                        statement.transition_patterns_length,
                                                         0u64,
                                                         locals,
                                                         current_local_count,
@@ -1546,12 +1551,12 @@ machine run_body_worklist_loop(
                                                 },
                                                 false -> {}
                                             };
-                                            match stmt.transition_targets_start <= transition_targets.length && stmt.transition_targets_length <= transition_targets.length - stmt.transition_targets_start {
+                                            match statement.transition_targets_start <= transition_targets.length && statement.transition_targets_length <= transition_targets.length - statement.transition_targets_start {
                                                 true -> {
                                                     |body_worklist|::scan_transition_targets_loop(
                                                         transition_targets,
-                                                        stmt.transition_targets_start,
-                                                        stmt.transition_targets_length,
+                                                        statement.transition_targets_start,
+                                                        statement.transition_targets_length,
                                                         0u64,
                                                         statement_arg_pool,
                                                         worklist,
@@ -1562,7 +1567,7 @@ machine run_body_worklist_loop(
                                             };
                                         },
                                         |demanded|::StmtKindTag::AssemblyFact -> { // |demanded|::STMT_KIND_ASSEMBLY_FACT
-                                            match stmt.has_assembly_fact {
+                                            match statement.has_assembly_fact {
                                                 true -> {
                                                     |type_domains|::demand_proof_facts(
                                                         symbol_metas,
@@ -1570,7 +1575,7 @@ machine run_body_worklist_loop(
                                                         static_arg_children,
                                                         domain_arena,
                                                         proof_facts,
-                                                        stmt.assembly_fact_index,
+                                                        statement.assembly_fact_index,
                                                         1u64,
                                                         candidates,
                                                         candidate_index,
@@ -1585,10 +1590,10 @@ machine run_body_worklist_loop(
                                             };
                                         },
                                         |demanded|::StmtKindTag::Expression -> { // |demanded|::STMT_KIND_EXPRESSION
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.primary_expr);
                                         },
                                         |demanded|::StmtKindTag::Evaluate -> { // |demanded|::STMT_KIND_EVALUATE
-                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
+                                            |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, statement.primary_expr);
                                         },
                                         |demanded|::StmtKindTag::Other -> {}
                                     };

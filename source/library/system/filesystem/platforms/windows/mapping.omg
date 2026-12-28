@@ -1,6 +1,6 @@
 use filesystem/platforms/windows/mapping_io.omg as windows_mapping_io;
-use filesystem/filesystem.omg as fs;
-use virtual_memory/virtual_memory.omg as vm;
+use filesystem/filesystem.omg;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use filesystem/mapping.omg;
 
@@ -9,12 +9,12 @@ use filesystem/mapping.omg;
 
 Provider satisfies |mapping|::NativeMapping {
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead
     {
         let section: u64 = blocks? |windows_mapping_io|::Views::create(file.handle, 0, 2, 0, 0, 0);
         let outcome: u64 = match section != 0 {
@@ -29,12 +29,12 @@ Provider satisfies |mapping|::NativeMapping {
     }
 
     machine install_shared(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     {
         let section: u64 = blocks? |windows_mapping_io|::WritableViews::create_shared(file.handle, 0, 4, 0, 0, 0);
         let outcome: u64 = match section != 0 {
@@ -98,7 +98,7 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let status: i32 = blocks? |windows_mapping_io|::Views::release(base);
         status != 0

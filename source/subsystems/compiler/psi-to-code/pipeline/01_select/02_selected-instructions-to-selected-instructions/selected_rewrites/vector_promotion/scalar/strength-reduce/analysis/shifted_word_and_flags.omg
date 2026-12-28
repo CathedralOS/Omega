@@ -407,17 +407,17 @@ public machine resolve_word_shift_direction(
 }
 
 machine instruction_defines_register(
-    inst: WordInstruction,
+    instruction: WordInstruction,
     register_id: u32
 ) -> bool8 {
-    let outcome: bool8 = match inst.kind == INST_COMPARE_I64 || inst.kind == INST_COMPARE_I64_ZERO {
+    let outcome: bool8 = match instruction.kind == INST_COMPARE_I64 || instruction.kind == INST_COMPARE_I64_ZERO {
         true -> false,
         false ->
-            match inst.operand_count == 2u8 {
-                true -> inst.operand_1 == register_id,
+            match instruction.operand_count == 2u8 {
+                true -> instruction.operand_1 == register_id,
                 false -> {
-                    match inst.operand_count == 3u8 {
-                        true -> inst.operand_2 == register_id,
+                    match instruction.operand_count == 3u8 {
+                        true -> instruction.operand_2 == register_id,
                         false -> false
                     }
                 }
@@ -455,12 +455,12 @@ machine find_definition_before(
 
 machine is_single_def_use(
     register_id: u32,
-    defs: @[u32],
+    definitions: @[u32],
     uses: @[u32],
     pinned: @[bool8]
 ) -> bool8 {
     let index: u64 = register_id as u64;
-    index < defs.length && index < uses.length && index < pinned.length && defs[index] == 1u32 && uses[index] == 1u32 && !pinned[index]
+    index < definitions.length && index < uses.length && index < pinned.length && definitions[index] == 1u32 && uses[index] == 1u32 && !pinned[index]
 }
 
 machine register_stable_in_range(
@@ -472,8 +472,8 @@ machine register_stable_in_range(
 ) -> bool8
     requires end_index <= instructions.length
 {
-    let def_pos: u64 = find_definition_before(instructions, deleted, register_id, end_index);
-    def_pos == instructions.length || def_pos < start_index
+    let definition_position: u64 = find_definition_before(instructions, deleted, register_id, end_index);
+    definition_position == instructions.length || definition_position < start_index
 }
 
 machine range_has_barrier_or_crash(
@@ -506,13 +506,13 @@ machine position_can_move_to_end(
     let outcome: bool8 = match position == NO_POS {
         true -> true,
         false -> {
-            let pos_u64: u64 = position as u64;
-            match pos_u64 < end_index {
+            let position_u64: u64 = position as u64;
+            match position_u64 < end_index {
                 false -> false,
                 true -> {
-                    match !instructions[pos_u64].has_work_or_obligation {
+                    match !instructions[position_u64].has_work_or_obligation {
                         true -> true,
-                        false -> !range_has_barrier_or_crash(instructions, pos_u64 + 1u64, end_index)
+                        false -> !range_has_barrier_or_crash(instructions, position_u64 + 1u64, end_index)
                     }
                 }
             }
@@ -552,24 +552,24 @@ public machine match_word_test_fold(
             && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
-            let tested_reg: u32 = cmp.operand_0;
-            match is_single_def_use(tested_reg, defs, uses, pinned) {
+            let tested_register: u32 = cmp.operand_0;
+            match is_single_def_use(tested_register, defs, uses, pinned) {
                 false -> empty_word_fold(),
                 true -> {
-                    let prod_pos: u64 = find_definition_before(instructions, deleted, tested_reg, end_index);
-                    match prod_pos < end_index && prod_pos < 4294967295u64 {
+                    let prod_position: u64 = find_definition_before(instructions, deleted, tested_register, end_index);
+                    match prod_position < end_index && prod_position < 4294967295u64 {
                         false -> empty_word_fold(),
                         true -> {
-                            let producer: WordInstruction = instructions[prod_pos];
+                            let producer: WordInstruction = instructions[prod_position];
                             let valid_dir: bool8 = producer.shift_direction <= SHIFT_DIR_RIGHT_SIGNED;
                             let is_shifted_and_64: bool8 = producer.kind == INST_SHIFTED_ALU_I64 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 64u8;
                             let is_shifted_and_32: bool8 = producer.kind == INST_SHIFTED_ALU_I32 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 32u8;
                             match producer.is_clean_row && producer.operand_count == 3u8 && valid_dir && (is_shifted_and_64 || is_shifted_and_32)
-                                    && register_stable_in_range(instructions, deleted, producer.operand_0, prod_pos, end_index) && register_stable_in_range(
+                                    && register_stable_in_range(instructions, deleted, producer.operand_0, prod_position, end_index) && register_stable_in_range(
                                     instructions,
                                     deleted,
                                     producer.operand_1,
-                                    prod_pos,
+                                    prod_position,
                                     end_index
                                 ) {
                                 false -> empty_word_fold(),
@@ -585,7 +585,7 @@ public machine match_word_test_fold(
                                         shift_amount: producer.shift_amount,
                                         lhs_register: producer.operand_0,
                                         rhs_register: producer.operand_1,
-                                        removed_0: prod_pos as u32,
+                                        removed_0: prod_position as u32,
                                         removed_1: NO_POS,
                                         removed_2: NO_POS,
                                         is_narrow_or_signed: is_shifted_and_32
@@ -626,7 +626,7 @@ machine no_shift_source(
 machine resolve_shift_source(
     instructions: @[WordInstruction],
     deleted: @[bool8],
-    defs: @[u32],
+    definitions: @[u32],
     uses: @[u32],
     pinned: @[bool8],
     register_id: u32,
@@ -634,7 +634,7 @@ machine resolve_shift_source(
 ) -> ShiftSourceMatch
     requires before_index <= instructions.length
 {
-    let outcome: ShiftSourceMatch = match !is_single_def_use(register_id, defs, uses, pinned) {
+    let outcome: ShiftSourceMatch = match !is_single_def_use(register_id, definitions, uses, pinned) {
         true -> no_shift_source(),
         false -> {
             let pos0: u64 = find_definition_before(instructions, deleted, register_id, before_index);
@@ -643,7 +643,7 @@ machine resolve_shift_source(
                 true -> {
                     let inst0: WordInstruction = instructions[pos0];
                     let has_norm: bool8 = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 < 4294967295u64;
-                    let norm_pos: u32 = match has_norm {
+                    let norm_position: u32 = match has_norm {
                         true -> pos0 as u32,
                         false -> NO_POS
                     };
@@ -651,28 +651,28 @@ machine resolve_shift_source(
                         true -> inst0.kind,
                         false -> INST_OTHER
                     };
-                    let shift_pos: u64 = match has_norm {
+                    let shift_position: u64 = match has_norm {
                         true ->
-                            match is_single_def_use(inst0.operand_0, defs, uses, pinned) {
+                            match is_single_def_use(inst0.operand_0, definitions, uses, pinned) {
                                 true -> find_definition_before(instructions, deleted, inst0.operand_0, pos0),
                                 false -> instructions.length
                             },
                         false -> pos0
                     };
-                    match shift_pos < before_index && instructions[shift_pos].is_clean_row && instructions[shift_pos].operand_count == 2u8 {
+                    match shift_position < before_index && instructions[shift_position].is_clean_row && instructions[shift_position].operand_count == 2u8 {
                         false -> no_shift_source(),
                         true -> {
-                            let shift_inst: WordInstruction = instructions[shift_pos];
-                            let dir: u8 = match shift_inst.kind == INST_EXTRACT_BITS_U64 && shift_inst.extract_width == 32u8 {
+                            let shift_instruction: WordInstruction = instructions[shift_position];
+                            let dir: u8 = match shift_instruction.kind == INST_EXTRACT_BITS_U64 && shift_instruction.extract_width == 32u8 {
                                 true -> SHIFT_DIR_RIGHT_UNSIGNED,
                                 false -> {
-                                    match shift_inst.kind == INST_SHL_IMM && shift_inst.shift_amount < 64u8 {
+                                    match shift_instruction.kind == INST_SHL_IMM && shift_instruction.shift_amount < 64u8 {
                                         true -> SHIFT_DIR_LEFT,
                                         false -> {
-                                            match shift_inst.kind == INST_SHR_U64_IMM && shift_inst.shift_amount < 64u8 {
+                                            match shift_instruction.kind == INST_SHR_U64_IMM && shift_instruction.shift_amount < 64u8 {
                                                 true -> SHIFT_DIR_RIGHT_UNSIGNED,
                                                 false -> {
-                                                    match shift_inst.kind == INST_SHR_I64_IMM && shift_inst.shift_amount < 64u8 {
+                                                    match shift_instruction.kind == INST_SHR_I64_IMM && shift_instruction.shift_amount < 64u8 {
                                                         true -> SHIFT_DIR_RIGHT_SIGNED,
                                                         false -> SHIFT_DIR_NONE
                                                     }
@@ -687,11 +687,11 @@ machine resolve_shift_source(
                                 false ->
                                     ShiftSourceMatch {
                                         matched: true,
-                                        raw_register: shift_inst.operand_0,
+                                        raw_register: shift_instruction.operand_0,
                                         direction: dir,
-                                        shift_amount: shift_inst.shift_amount,
-                                        producer_pos: shift_pos,
-                                        normalization_pos: norm_pos,
+                                        shift_amount: shift_instruction.shift_amount,
+                                        producer_pos: shift_position,
+                                        normalization_pos: norm_position,
                                         normalization_kind: norm_kind
                                     }
                             }
@@ -720,33 +720,39 @@ public machine match_word_compare_fold(
             && cmp.operand_0 != cmp.operand_1 && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
-            let rhs_shift: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, cmp.operand_1, end_index);
-            match rhs_shift.matched && rhs_shift.producer_pos < end_index && rhs_shift.producer_pos < 4294967295u64 {
+            let right_operand_shift: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, cmp.operand_1, end_index);
+            match right_operand_shift.matched && right_operand_shift.producer_pos < end_index && right_operand_shift.producer_pos < 4294967295u64 {
                 false -> empty_word_fold(),
                 true -> {
-                    let prod_inst: WordInstruction = instructions[rhs_shift.producer_pos];
-                    let expected_norm: u8 = match rhs_shift.normalization_pos != NO_POS {
-                        true -> rhs_shift.normalization_kind,
+                    let prod_instruction: WordInstruction = instructions[right_operand_shift.producer_pos];
+                    let expected_norm: u8 = match right_operand_shift.normalization_pos != NO_POS {
+                        true -> right_operand_shift.normalization_kind,
                         false ->
-                            match prod_inst.kind == INST_EXTRACT_BITS_U64 && prod_inst.extract_width == 32u8 {
+                            match prod_instruction.kind == INST_EXTRACT_BITS_U64 && prod_instruction.extract_width == 32u8 {
                                 true -> INST_ZERO_EXTEND_U32,
                                 false -> INST_OTHER
                             }
                     };
-                    let lhs_def_pos: u64 = find_definition_before(instructions, deleted, cmp.operand_0, end_index);
-                    let raw_def_pos: u64 = find_definition_before(instructions, deleted, rhs_shift.raw_register, rhs_shift.producer_pos);
-                    let raw_def_kind: u8 = match raw_def_pos < instructions.length {
-                        true -> instructions[raw_def_pos].kind,
+                    let left_operand_definition_position: u64 = find_definition_before(instructions, deleted, cmp.operand_0, end_index);
+                    let raw_definition_position: u64 = find_definition_before(
+                        instructions,
+                        deleted,
+                        right_operand_shift.raw_register,
+                        right_operand_shift.producer_pos
+                    );
+                    let raw_definition_kind: u8 = match raw_definition_position < instructions.length {
+                        true -> instructions[raw_definition_position].kind,
                         false -> INST_OTHER
                     };
-                    let word_dir: u8 = resolve_word_shift_direction(raw_def_kind, rhs_shift.direction, rhs_shift.shift_amount);
-                    let lhs_overlaps_removed: bool8 = lhs_def_pos == rhs_shift.producer_pos || (rhs_shift.normalization_pos != NO_POS && lhs_def_pos == (rhs_shift.normalization_pos as u64));
-                    match expected_norm != INST_OTHER && lhs_def_pos < end_index && !lhs_overlaps_removed && instructions[lhs_def_pos].kind == expected_norm
+                    let word_dir: u8 = resolve_word_shift_direction(raw_definition_kind, right_operand_shift.direction, right_operand_shift.shift_amount);
+                    let left_operand_overlaps_removed: bool8 = left_operand_definition_position == right_operand_shift.producer_pos || (right_operand_shift.normalization_pos != NO_POS
+                        && left_operand_definition_position == (right_operand_shift.normalization_pos as u64));
+                    match expected_norm != INST_OTHER && left_operand_definition_position < end_index && !left_operand_overlaps_removed && instructions[left_operand_definition_position].kind == expected_norm
                             && word_dir != SHIFT_DIR_NONE && register_stable_in_range(
                             instructions,
                             deleted,
-                            rhs_shift.raw_register,
-                            rhs_shift.producer_pos,
+                            right_operand_shift.raw_register,
+                            right_operand_shift.producer_pos,
                             end_index
                         ) {
                         false -> empty_word_fold(),
@@ -756,11 +762,11 @@ public machine match_word_compare_fold(
                                 fold_kind: FOLD_KIND_COMPARE_SHIFTED_I32,
                                 alu_op: ALU_OP_NONE,
                                 shift_direction: word_dir,
-                                shift_amount: rhs_shift.shift_amount,
+                                shift_amount: right_operand_shift.shift_amount,
                                 lhs_register: cmp.operand_0,
-                                rhs_register: rhs_shift.raw_register,
-                                removed_0: rhs_shift.producer_pos as u32,
-                                removed_1: rhs_shift.normalization_pos,
+                                rhs_register: right_operand_shift.raw_register,
+                                removed_0: right_operand_shift.producer_pos as u32,
+                                removed_1: right_operand_shift.normalization_pos,
                                 removed_2: NO_POS,
                                 is_narrow_or_signed: expected_norm == INST_SIGN_EXTEND_I32
                             }
@@ -773,25 +779,25 @@ public machine match_word_compare_fold(
 }
 
 machine ring_alu_op_for_kind(
-    inst: WordInstruction
+    instruction: WordInstruction
 ) -> u8 {
-    let outcome: u8 = match inst.kind == INST_ADD_I64 || inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
+    let outcome: u8 = match instruction.kind == INST_ADD_I64 || instruction.kind == INST_ADD_SHIFTED_LEFT_I64 {
         true -> ALU_OP_ADD,
         false -> {
-            match inst.kind == INST_SUB_I64 {
+            match instruction.kind == INST_SUB_I64 {
                 true -> ALU_OP_SUBTRACT,
                 false -> {
-                    match inst.kind == INST_AND_I64 {
+                    match instruction.kind == INST_AND_I64 {
                         true -> ALU_OP_BITWISE_AND,
                         false -> {
-                            match inst.kind == INST_OR_I64 {
+                            match instruction.kind == INST_OR_I64 {
                                 true -> ALU_OP_BITWISE_OR,
                                 false -> {
-                                    match inst.kind == INST_XOR_I64 {
+                                    match instruction.kind == INST_XOR_I64 {
                                         true -> ALU_OP_BITWISE_XOR,
                                         false -> {
-                                            match inst.kind == INST_SHIFTED_ALU_I64 && inst.alu_op >= ALU_OP_ADD && inst.alu_op <= ALU_OP_BITWISE_XOR {
-                                                true -> inst.alu_op,
+                                            match instruction.kind == INST_SHIFTED_ALU_I64 && instruction.alu_op >= ALU_OP_ADD && instruction.alu_op <= ALU_OP_BITWISE_XOR {
+                                                true -> instruction.alu_op,
                                                 false -> ALU_OP_NONE
                                             }
                                         }
@@ -810,49 +816,44 @@ machine ring_alu_op_for_kind(
 machine try_word_fold_pair(
     instructions: @[WordInstruction],
     deleted: @[bool8],
-    defs: @[u32],
+    definitions: @[u32],
     uses: @[u32],
     pinned: @[bool8],
-    alu_pos: u64,
+    alu_position: u64,
     end_index: u64,
-    alu_op: u8,
-    lhs_reg: u32,
-    other_reg: u32,
+    alu_operation: u8,
+    left_operand_register: u32,
+    other_register: u32,
     already_fused: bool8,
     fused_dir: u8,
     fused_shift: u8
 ) -> WordFoldResult
-    requires alu_pos < end_index && end_index < instructions.length
+    requires alu_position < end_index && end_index < instructions.length
 {
-    let outcome: WordFoldResult = match alu_pos >= 4294967295u64 {
+    let outcome: WordFoldResult = match alu_position >= 4294967295u64 {
         true -> empty_word_fold(),
         false -> {
             match already_fused {
                 true -> {
-                    let raw_def: u64 = find_definition_before(instructions, deleted, other_reg, alu_pos);
-                    let raw_kind: u8 = match raw_def < instructions.length {
-                        true -> instructions[raw_def].kind,
+                    let raw_definition: u64 = find_definition_before(instructions, deleted, other_register, alu_position);
+                    let raw_kind: u8 = match raw_definition < instructions.length {
+                        true -> instructions[raw_definition].kind,
                         false -> INST_OTHER
                     };
                     let word_dir: u8 = resolve_word_shift_direction(raw_kind, fused_dir, fused_shift);
-                    match word_dir != SHIFT_DIR_NONE && register_stable_in_range(instructions, deleted, other_reg, alu_pos, end_index) && register_stable_in_range(
-                            instructions,
-                            deleted,
-                            lhs_reg,
-                            alu_pos,
-                            end_index
-                        ) {
+                    match word_dir != SHIFT_DIR_NONE && register_stable_in_range(instructions, deleted, other_register, alu_position, end_index)
+                            && register_stable_in_range(instructions, deleted, left_operand_register, alu_position, end_index) {
                         false -> empty_word_fold(),
                         true ->
                             WordFoldResult {
                                 matched: true,
                                 fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
-                                alu_op: alu_op,
+                                alu_op: alu_operation,
                                 shift_direction: word_dir,
                                 shift_amount: fused_shift,
-                                lhs_register: lhs_reg,
-                                rhs_register: other_reg,
-                                removed_0: alu_pos as u32,
+                                lhs_register: left_operand_register,
+                                rhs_register: other_register,
+                                removed_0: alu_position as u32,
                                 removed_1: NO_POS,
                                 removed_2: NO_POS,
                                 is_narrow_or_signed: false
@@ -860,39 +861,52 @@ machine try_word_fold_pair(
                     }
                 },
                 false ->
-                    match lhs_reg == other_reg {
+                    match left_operand_register == other_register {
                         true -> empty_word_fold(),
                         false -> {
-                            let shift_src: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, other_reg, alu_pos);
-                            match shift_src.matched && shift_src.producer_pos < alu_pos && shift_src.producer_pos < 4294967295u64 {
+                            let shift_source: ShiftSourceMatch = resolve_shift_source(
+                                instructions,
+                                deleted,
+                                definitions,
+                                uses,
+                                pinned,
+                                other_register,
+                                alu_position
+                            );
+                            match shift_source.matched && shift_source.producer_pos < alu_position && shift_source.producer_pos < 4294967295u64 {
                                 false -> empty_word_fold(),
                                 true -> {
-                                    let raw_def: u64 = find_definition_before(instructions, deleted, shift_src.raw_register, shift_src.producer_pos);
-                                    let raw_kind: u8 = match raw_def < instructions.length {
-                                        true -> instructions[raw_def].kind,
+                                    let raw_definition: u64 = find_definition_before(
+                                        instructions,
+                                        deleted,
+                                        shift_source.raw_register,
+                                        shift_source.producer_pos
+                                    );
+                                    let raw_kind: u8 = match raw_definition < instructions.length {
+                                        true -> instructions[raw_definition].kind,
                                         false -> INST_OTHER
                                     };
-                                    let word_dir: u8 = resolve_word_shift_direction(raw_kind, shift_src.direction, shift_src.shift_amount);
+                                    let word_dir: u8 = resolve_word_shift_direction(raw_kind, shift_source.direction, shift_source.shift_amount);
                                     match word_dir != SHIFT_DIR_NONE && register_stable_in_range(
                                             instructions,
                                             deleted,
-                                            shift_src.raw_register,
-                                            shift_src.producer_pos,
+                                            shift_source.raw_register,
+                                            shift_source.producer_pos,
                                             end_index
-                                        ) && register_stable_in_range(instructions, deleted, lhs_reg, alu_pos, end_index) {
+                                        ) && register_stable_in_range(instructions, deleted, left_operand_register, alu_position, end_index) {
                                         false -> empty_word_fold(),
                                         true ->
                                             WordFoldResult {
                                                 matched: true,
                                                 fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
-                                                alu_op: alu_op,
+                                                alu_op: alu_operation,
                                                 shift_direction: word_dir,
-                                                shift_amount: shift_src.shift_amount,
-                                                lhs_register: lhs_reg,
-                                                rhs_register: shift_src.raw_register,
-                                                removed_0: alu_pos as u32,
-                                                removed_1: shift_src.producer_pos as u32,
-                                                removed_2: shift_src.normalization_pos,
+                                                shift_amount: shift_source.shift_amount,
+                                                lhs_register: left_operand_register,
+                                                rhs_register: shift_source.raw_register,
+                                                removed_0: alu_position as u32,
+                                                removed_1: shift_source.producer_pos as u32,
+                                                removed_2: shift_source.normalization_pos,
                                                 is_narrow_or_signed: false
                                             }
                                     }
@@ -917,28 +931,28 @@ public machine match_word_alu_fold(
 ) -> WordFoldResult
     requires end_index < instructions.length
 {
-    let end_inst: WordInstruction = instructions[end_index];
-    let outcome: WordFoldResult = match end_index < deleted.length && !deleted[end_index] && end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8
-            && end_inst.is_clean_row {
+    let end_instruction: WordInstruction = instructions[end_index];
+    let outcome: WordFoldResult = match end_index < deleted.length && !deleted[end_index] && end_instruction.kind == INST_ZERO_EXTEND_U32 && end_instruction.operand_count == 2u8
+            && end_instruction.is_clean_row {
         false -> empty_word_fold(),
         true -> {
-            let temp_reg: u32 = end_inst.operand_0;
-            match !is_single_def_use(temp_reg, defs, uses, pinned) {
+            let temporary_register: u32 = end_instruction.operand_0;
+            match !is_single_def_use(temporary_register, defs, uses, pinned) {
                 true -> empty_word_fold(),
                 false -> {
-                    let alu_pos: u64 = find_definition_before(instructions, deleted, temp_reg, end_index);
-                    match alu_pos < end_index && instructions[alu_pos].is_clean_row && instructions[alu_pos].operand_count == 3u8 {
+                    let alu_position: u64 = find_definition_before(instructions, deleted, temporary_register, end_index);
+                    match alu_position < end_index && instructions[alu_position].is_clean_row && instructions[alu_position].operand_count == 3u8 {
                         false -> empty_word_fold(),
                         true -> {
-                            let alu_inst: WordInstruction = instructions[alu_pos];
-                            let alu_op: u8 = ring_alu_op_for_kind(alu_inst);
-                            match alu_op == ALU_OP_NONE {
+                            let alu_instruction: WordInstruction = instructions[alu_position];
+                            let alu_operation: u8 = ring_alu_op_for_kind(alu_instruction);
+                            match alu_operation == ALU_OP_NONE {
                                 true -> empty_word_fold(),
                                 false -> {
-                                    let already_fused: bool8 = alu_inst.kind == INST_SHIFTED_ALU_I64 || alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64;
-                                    let fused_dir: u8 = match alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
+                                    let already_fused: bool8 = alu_instruction.kind == INST_SHIFTED_ALU_I64 || alu_instruction.kind == INST_ADD_SHIFTED_LEFT_I64;
+                                    let fused_dir: u8 = match alu_instruction.kind == INST_ADD_SHIFTED_LEFT_I64 {
                                         true -> SHIFT_DIR_LEFT,
-                                        false -> alu_inst.shift_direction
+                                        false -> alu_instruction.shift_direction
                                     };
                                     let first: WordFoldResult = try_word_fold_pair(
                                         instructions,
@@ -946,16 +960,16 @@ public machine match_word_alu_fold(
                                         defs,
                                         uses,
                                         pinned,
-                                        alu_pos,
+                                        alu_position,
                                         end_index,
-                                        alu_op,
-                                        alu_inst.operand_0,
-                                        alu_inst.operand_1,
+                                        alu_operation,
+                                        alu_instruction.operand_0,
+                                        alu_instruction.operand_1,
                                         already_fused,
                                         fused_dir,
-                                        alu_inst.shift_amount
+                                        alu_instruction.shift_amount
                                     );
-                                    match first.matched || already_fused || alu_op == ALU_OP_SUBTRACT || alu_inst.operand_0 == alu_inst.operand_1 {
+                                    match first.matched || already_fused || alu_operation == ALU_OP_SUBTRACT || alu_instruction.operand_0 == alu_instruction.operand_1 {
                                         true -> first,
                                         false ->
                                             try_word_fold_pair(
@@ -964,11 +978,11 @@ public machine match_word_alu_fold(
                                                 defs,
                                                 uses,
                                                 pinned,
-                                                alu_pos,
+                                                alu_position,
                                                 end_index,
-                                                alu_op,
-                                                alu_inst.operand_1,
-                                                alu_inst.operand_0,
+                                                alu_operation,
+                                                alu_instruction.operand_1,
+                                                alu_instruction.operand_0,
                                                 false,
                                                 SHIFT_DIR_NONE,
                                                 0u8
@@ -1049,7 +1063,7 @@ machine build_flag_worklist_and_preds_loop(
     pred_nodes: @mutable [FlagPredNode],
     node_count: @mutable u64,
     pending: @mutable [u32],
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     block_index: u64
 ) -> bool8
     requires
@@ -1108,11 +1122,11 @@ machine build_flag_worklist_and_preds_loop(
                     entries[block_index] = seed_bits;
                     match seed_bits != 0u8 {
                         true ->
-                            match $pending_len >= pending.length {
+                            match $pending_length >= pending.length {
                                 true -> false,
                                 false -> {
-                                    pending[$pending_len] = block_index as u32;
-                                    $pending_len = $pending_len + 1u64;
+                                    pending[$pending_length] = block_index as u32;
+                                    $pending_length = $pending_length + 1u64;
                                     build_flag_worklist_and_preds_loop(
                                         blocks,
                                         entries,
@@ -1120,13 +1134,13 @@ machine build_flag_worklist_and_preds_loop(
                                         pred_nodes,
                                         node_count,
                                         pending,
-                                        pending_len,
+                                        pending_length,
                                         block_index + 1u64
                                     )
                                 }
                             },
                         false ->
-                            build_flag_worklist_and_preds_loop(blocks, entries, pred_head, pred_nodes, node_count, pending, pending_len, block_index + 1u64)
+                            build_flag_worklist_and_preds_loop(blocks, entries, pred_head, pred_nodes, node_count, pending, pending_length, block_index + 1u64)
                     }
                 }
             }
@@ -1136,22 +1150,22 @@ machine build_flag_worklist_and_preds_loop(
 }
 
 machine relax_flag_preds_chain_loop(
-    cur_u32: u32,
+    current_u32: u32,
     bits: u8,
     block_count: u64,
     entries: @mutable [u8],
     pred_nodes: @[FlagPredNode],
     node_count: u64,
     pending: @mutable [u32],
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires block_count <= entries.length && node_count <= pred_nodes.length
     terminates by steps_left
 {
-    let current: u64 = cur_u32 as u64;
-    let outcome: bool8 = match steps_left > 0u64 && cur_u32 != NO_POS && current < node_count {
-        false -> cur_u32 == NO_POS,
+    let current: u64 = current_u32 as u64;
+    let outcome: bool8 = match steps_left > 0u64 && current_u32 != NO_POS && current < node_count {
+        false -> current_u32 == NO_POS,
         true -> {
             let node: FlagPredNode = pred_nodes[current];
             let pred_u32: u32 = node.pred;
@@ -1159,16 +1173,16 @@ machine relax_flag_preds_chain_loop(
             match pred >= block_count {
                 true -> false,
                 false -> {
-                    let prev_bits: u8 = entries[pred];
-                    let next_bits: u8 = prev_bits | bits;
-                    match next_bits != prev_bits {
+                    let previous_bits: u8 = entries[pred];
+                    let next_bits: u8 = previous_bits | bits;
+                    match next_bits != previous_bits {
                         true ->
-                            match $pending_len >= pending.length {
+                            match $pending_length >= pending.length {
                                 true -> false,
                                 false -> {
                                     entries[pred] = next_bits;
-                                    pending[$pending_len] = pred_u32;
-                                    $pending_len = $pending_len + 1u64;
+                                    pending[$pending_length] = pred_u32;
+                                    $pending_length = $pending_length + 1u64;
                                     relax_flag_preds_chain_loop(
                                         node.next,
                                         bits,
@@ -1177,13 +1191,23 @@ machine relax_flag_preds_chain_loop(
                                         pred_nodes,
                                         node_count,
                                         pending,
-                                        pending_len,
+                                        pending_length,
                                         steps_left - 1u64
                                     )
                                 }
                             },
                         false ->
-                            relax_flag_preds_chain_loop(node.next, bits, block_count, entries, pred_nodes, node_count, pending, pending_len, steps_left - 1u64)
+                            relax_flag_preds_chain_loop(
+                                node.next,
+                                bits,
+                                block_count,
+                                entries,
+                                pred_nodes,
+                                node_count,
+                                pending,
+                                pending_length,
+                                steps_left - 1u64
+                            )
                     }
                 }
             }
@@ -1199,26 +1223,27 @@ machine drain_flag_worklist_u32_loop(
     pred_nodes: @[FlagPredNode],
     node_count: u64,
     pending: @mutable [u32],
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires block_count <= entries.length && block_count <= pred_head.length && node_count <= pred_nodes.length
     terminates by steps_left
 {
-    let outcome: bool8 = match steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
-        false -> $pending_len == 0u64,
+    let outcome: bool8 = match steps_left > 0u64 && $pending_length > 0u64 && $pending_length <= pending.length {
+        false -> $pending_length == 0u64,
         true -> {
-            let pop_pos: u64 = $pending_len - 1u64;
-            $pending_len = pop_pos;
-            let index: u64 = pending[pop_pos] as u64;
+            let pop_position: u64 = $pending_length - 1u64;
+            $pending_length = pop_position;
+            let index: u64 = pending[pop_position] as u64;
             match index >= block_count {
                 true -> false,
                 false -> {
                     let bits: u8 = entries[index];
                     let head: u32 = pred_head[index];
-                    match !relax_flag_preds_chain_loop(head, bits, block_count, entries, pred_nodes, node_count, pending, pending_len, node_count) {
+                    match !relax_flag_preds_chain_loop(head, bits, block_count, entries, pred_nodes, node_count, pending, pending_length, node_count) {
                         true -> false,
-                        false -> drain_flag_worklist_u32_loop(block_count, entries, pred_head, pred_nodes, node_count, pending, pending_len, steps_left - 1u64)
+                        false ->
+                            drain_flag_worklist_u32_loop(block_count, entries, pred_head, pred_nodes, node_count, pending, pending_length, steps_left - 1u64)
                     }
                 }
             }
@@ -1246,7 +1271,7 @@ public machine compute_flag_users_worklist_u32(
         false -> {
             init_pred_head_loop(pred_head, count, 0u64);
             mutable node_count: u64 = 0u64;
-            mutable pending_len: u64 = 0u64;
+            mutable pending_length: u64 = 0u64;
             let built: bool8 = build_flag_worklist_and_preds_loop(
                 blocks,
                 entries,
@@ -1254,7 +1279,7 @@ public machine compute_flag_users_worklist_u32(
                 pred_nodes,
                 @mutable node_count,
                 pending,
-                @mutable pending_len,
+                @mutable pending_length,
                 0u64
             );
             match !built || node_count > pred_nodes.length {
@@ -1271,7 +1296,7 @@ public machine compute_flag_users_worklist_u32(
                         @pred_nodes[..],
                         node_count,
                         pending,
-                        @mutable pending_len,
+                        @mutable pending_length,
                         max_steps
                     );
                     match !drained {

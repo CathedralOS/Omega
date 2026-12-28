@@ -364,12 +364,12 @@ public machine encode_inv(
     inv_z: @[i64; 10],
     out: @mutable [u8; 32]
 ) {
-    mutable first_value: [i64; 10];
-    mutable second_value: [i64; 10];
-    |field|::fe_mul_shared(@position.x, inv_z, @mutable first_value);
-    |field|::fe_mul_shared(@position.y, inv_z, @mutable second_value);
-    let sign_bit: u8 = ((first_value[0] ^ |field|::fe_product_sign(@first_value)) & 1i64) as u8;
-    |field|::fe_product_tobytes(@second_value, out);
+    mutable x_product: [i64; 10];
+    mutable y_product: [i64; 10];
+    |field|::fe_mul_shared(@position.x, inv_z, @mutable x_product);
+    |field|::fe_mul_shared(@position.y, inv_z, @mutable y_product);
+    let sign_bit: u8 = ((x_product[0] ^ |field|::fe_product_sign(@x_product)) & 1i64) as u8;
+    |field|::fe_product_tobytes(@y_product, out);
     out[31] = out[31] | ((sign_bit & 1u8) << 7u8);
 }
 
@@ -853,11 +853,11 @@ public machine sc_muladd_32(
             terminates by 12u64 - inner_index
             requires (inner_index + 4u64 <= 12u64)
         {
-            let dst: u64 = index + inner_index;
-            slice[dst] = slice[dst] +% (ki *% aa[inner_index]);
-            slice[dst + 1u64] = slice[dst + 1u64] +% (ki *% aa[inner_index + 1u64]);
-            slice[dst + 2u64] = slice[dst + 2u64] +% (ki *% aa[inner_index + 2u64]);
-            slice[dst + 3u64] = slice[dst + 3u64] +% (ki *% aa[inner_index + 3u64]);
+            let destination_index: u64 = index + inner_index;
+            slice[destination_index] = slice[destination_index] +% (ki *% aa[inner_index]);
+            slice[destination_index + 1u64] = slice[destination_index + 1u64] +% (ki *% aa[inner_index + 1u64]);
+            slice[destination_index + 2u64] = slice[destination_index + 2u64] +% (ki *% aa[inner_index + 2u64]);
+            slice[destination_index + 3u64] = slice[destination_index + 3u64] +% (ki *% aa[inner_index + 3u64]);
             mul_inner(ki, aa, slice, index, inner_index + 4u64)
         }
     }

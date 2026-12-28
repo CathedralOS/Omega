@@ -84,9 +84,9 @@ public machine slot_cmp(
     let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         false -> {
-            let c1: i8 = bool_cmp(left.has_owner_seg, right.has_owner_seg);
-            match c1 != 0i8 {
-                true -> c1,
+            let bool_comparison_result: i8 = bool_cmp(left.has_owner_seg, right.has_owner_seg);
+            match bool_comparison_result != 0i8 {
+                true -> bool_comparison_result,
                 false -> {
                     let c2: i8 = u64_cmp(left.owner_seg, right.owner_seg);
                     match c2 != 0i8 {
@@ -100,9 +100,9 @@ public machine slot_cmp(
                                     match c4 != 0i8 {
                                         true -> c4,
                                         false -> {
-                                            let c5: i8 = bool_cmp(left.has_elem_seg, right.has_elem_seg);
-                                            match c5 != 0i8 {
-                                                true -> c5,
+                                            let bool_comparison_result_2: i8 = bool_cmp(left.has_elem_seg, right.has_elem_seg);
+                                            match bool_comparison_result_2 != 0i8 {
+                                                true -> bool_comparison_result_2,
                                                 false -> u64_cmp(left.elem_seg, right.elem_seg)
                                             }
                                         }
@@ -285,11 +285,11 @@ public machine rc_insert_slice(
 ) -> bool8
     reaches none
 {
-    let cur_len: u64 = $byte_length;
-    let outcome: bool8 = match cur_len <= entries.length {
+    let current_length: u64 = $byte_length;
+    let outcome: bool8 = match current_length <= entries.length {
         true -> {
-            let position: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, entry.slot);
-            let hit: bool8 = match position < cur_len {
+            let position: u64 = rc_lower_bound(@entries[0u64..current_length], 0u64, current_length, entry.slot);
+            let hit: bool8 = match position < current_length {
                 true -> slot_cmp(entries[position].slot, entry.slot) == 0i8,
                 false -> false
             };
@@ -299,11 +299,11 @@ public machine rc_insert_slice(
                     true
                 },
                 false -> {
-                    match cur_len < entries.length && position <= cur_len {
+                    match current_length < entries.length && position <= current_length {
                         true -> {
-                            rc_shift_right_slice(entries, position, cur_len);
+                            rc_shift_right_slice(entries, position, current_length);
                             entries[position] = entry;
-                            $byte_length = cur_len + 1u64;
+                            $byte_length = current_length + 1u64;
                             true
                         },
                         false -> false
@@ -326,15 +326,15 @@ public machine rc_remove_slice(
 ) -> bool8
     reaches none
 {
-    let cur_len: u64 = $byte_length;
-    let outcome: bool8 = match cur_len > 0u64 && cur_len <= entries.length {
+    let current_length: u64 = $byte_length;
+    let outcome: bool8 = match current_length > 0u64 && current_length <= entries.length {
         true -> {
-            let position: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, slot);
-            match position < cur_len {
+            let position: u64 = rc_lower_bound(@entries[0u64..current_length], 0u64, current_length, slot);
+            match position < current_length {
                 true -> {
                     match slot_cmp(entries[position].slot, slot) == 0i8 {
                         true -> {
-                            let last: u64 = cur_len - 1u64;
+                            let last: u64 = current_length - 1u64;
                             rc_shift_left_slice(entries, position, last);
                             $byte_length = last;
                             true
@@ -593,17 +593,17 @@ machine rc_meet_slice_loop(
 // Caller-owned slice variant of `rc_meet_agrees` with no fixed slot cap.
 public machine rc_meet_agrees_slice(
     left_slice: @[ResidentEntry],
-    a_len: u64,
+    left_length: u64,
     bytes: @[ResidentEntry],
-    b_len: u64,
+    right_length: u64,
     claims: @[u64]
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match a_len != b_len || a_len > left_slice.length || b_len > bytes.length {
+    let outcome: u8 = match left_length != right_length || left_length > left_slice.length || right_length > bytes.length {
         true -> RC_ERR_MEET_MISMATCH,
         false -> {
-            match rc_meet_slice_loop(left_slice, bytes, claims, 0u64, a_len) {
+            match rc_meet_slice_loop(left_slice, bytes, claims, 0u64, left_length) {
                 true -> RC_OK,
                 false -> RC_ERR_MEET_MISMATCH
             }
@@ -616,18 +616,18 @@ machine rc_owner_aliases(
     slot: ResidentSlot,
     place: u64,
     has_seg: bool8,
-    seg: u64
+    segment: u64
 ) -> bool8
     reaches none
 {
-    slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == seg))
+    slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == segment))
 }
 
 machine rc_has_aliased_vacancy_slice(
     entries: @[ResidentEntry],
     place: u64,
     has_seg: bool8,
-    seg: u64,
+    segment: u64,
     index: u64,
     byte_length: u64
 ) -> bool8
@@ -638,9 +638,9 @@ machine rc_has_aliased_vacancy_slice(
     let outcome: bool8 = match index < byte_length {
         true -> {
             let entry: ResidentEntry = entries[index];
-            match entry.field_kind == RC_FIELD_VACANT && rc_owner_aliases(entry.slot, place, has_seg, seg) {
+            match entry.field_kind == RC_FIELD_VACANT && rc_owner_aliases(entry.slot, place, has_seg, segment) {
                 true -> true,
-                false -> rc_has_aliased_vacancy_slice(entries, place, has_seg, seg, index + 1u64, byte_length)
+                false -> rc_has_aliased_vacancy_slice(entries, place, has_seg, segment, index + 1u64, byte_length)
             }
         },
         false -> false
@@ -652,25 +652,25 @@ machine rc_retain_unaliased_slice(
     entries: @mutable [ResidentEntry],
     place: u64,
     has_seg: bool8,
-    seg: u64,
-    read_idx: u64,
-    write_idx: u64,
+    segment: u64,
+    read_index: u64,
+    write_index: u64,
     byte_length: u64
 ) -> u64
-    requires byte_length <= entries.length && read_idx <= byte_length && write_idx <= byte_length
+    requires byte_length <= entries.length && read_index <= byte_length && write_index <= byte_length
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length || write_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length || write_index >= byte_length {
+        true -> write_index,
         false -> {
-            let entry: ResidentEntry = entries[read_idx];
-            match rc_owner_aliases(entry.slot, place, has_seg, seg) {
-                true -> rc_retain_unaliased_slice(entries, place, has_seg, seg, read_idx + 1u64, write_idx, byte_length),
+            let entry: ResidentEntry = entries[read_index];
+            match rc_owner_aliases(entry.slot, place, has_seg, segment) {
+                true -> rc_retain_unaliased_slice(entries, place, has_seg, segment, read_index + 1u64, write_index, byte_length),
                 false -> {
-                    entries[write_idx] = entry;
-                    rc_retain_unaliased_slice(entries, place, has_seg, seg, read_idx + 1u64, write_idx + 1u64, byte_length)
+                    entries[write_index] = entry;
+                    rc_retain_unaliased_slice(entries, place, has_seg, segment, read_index + 1u64, write_index + 1u64, byte_length)
                 }
             }
         }
@@ -685,23 +685,23 @@ public machine rc_expose_owner_slice(
     may_replace: bool8,
     place: u64,
     has_seg: bool8,
-    seg: u64
+    segment: u64
 ) -> u8
     reaches none
 {
-    let cur_len: u64 = $byte_length;
-    let outcome: u8 = match cur_len == 0u64 {
+    let current_length: u64 = $byte_length;
+    let outcome: u8 = match current_length == 0u64 {
         true -> RC_OK,
         false -> {
-            match cur_len <= entries.length {
+            match current_length <= entries.length {
                 true -> {
-                    match rc_has_aliased_vacancy_slice(@entries[..], place, has_seg, seg, 0u64, cur_len) {
+                    match rc_has_aliased_vacancy_slice(@entries[..], place, has_seg, segment, 0u64, current_length) {
                         true -> RC_ERR_UNRESTORED,
                         false -> {
                             match may_replace {
                                 true -> {
-                                    let new_len: u64 = rc_retain_unaliased_slice(entries, place, has_seg, seg, 0u64, 0u64, cur_len);
-                                    $byte_length = new_len;
+                                    let new_length: u64 = rc_retain_unaliased_slice(entries, place, has_seg, segment, 0u64, 0u64, current_length);
+                                    $byte_length = new_length;
                                     RC_OK
                                 },
                                 false -> RC_OK

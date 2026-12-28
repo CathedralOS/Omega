@@ -2,8 +2,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/versioning.rs`
 // using fail-closed overflow checks and flat CFG block plan records.
 
-use {selected_analyses_dataflow}/feature_availability.omg as fa;
-use counted_loop.omg as cl;
+use {selected_analyses_dataflow}/feature_availability.omg;
+use counted_loop.omg;
 
 public data VersioningCfgPlan [copy] {
     valid: bool8;
@@ -16,11 +16,11 @@ public data VersioningCfgPlan [copy] {
     entry_target_block: u32;
     wide_guard_block: u32;
     fallback_header_block: u32;
-    probe_feature: |fa|::CpuFeatureRef;
+    probe_feature: |feature_availability|::CpuFeatureRef;
 }
 
 machine invalid_plan(
-    feature: |fa|::CpuFeatureRef
+    feature: |feature_availability|::CpuFeatureRef
 ) -> VersioningCfgPlan
     reaches none
 {
@@ -42,8 +42,8 @@ machine invalid_plan(
 public machine plan_runtime_versioned_loop_cfg(
     has_probe_constraint: bool8,
     preheader_is_jump: bool8,
-    candidate: @|cl|::CountedVectorLoop,
-    feature: |fa|::CpuFeatureRef,
+    candidate: @|counted_loop|::CountedVectorLoop,
+    feature: |feature_availability|::CpuFeatureRef,
     minimum_groups: u64,
     wide_guard_block: u32,
     next_block_id: u32
@@ -62,8 +62,8 @@ public machine plan_runtime_versioned_loop_cfg(
                         false -> {
                             let min_span: u64 = minimum_groups *| wide_step;
                             let is_runtime_bound: bool8 = match candidate.bound {
-                                |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                                |cl|::LoopBound::Constant { limit as _ } -> false
+                                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                                |counted_loop|::LoopBound::Constant { limit as _ } -> false
                             };
                             let emit_trip_guard: bool8 = is_runtime_bound && minimum_groups > 1u64;
                             let probe_block: u32 = next_block_id;

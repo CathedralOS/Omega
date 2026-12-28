@@ -478,11 +478,11 @@ machine request_slices(
     ordinal: u64,
     allow_external: bool8,
     header: @mutable |authored|::EntryImportsHeader,
-    edges_buf: @mutable [|authored|::Occurrence],
+    edges_buffer: @mutable [|authored|::Occurrence],
     paths: @mutable [u8],
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64],
-    packages_buf: @mutable [|authored|::PendingPackage]
+    packages_buffer: @mutable [|authored|::PendingPackage]
 ) -> bool8 {
     let route: |imports|::Route = |imports|::route(item);
     let at: u64 = route.first;
@@ -499,11 +499,11 @@ machine request_slices(
                 @members[at..limit],
                 ordinal,
                 header,
-                edges_buf,
+                edges_buffer,
                 paths,
                 local_paths,
                 owners,
-                packages_buf
+                packages_buffer
             )
     };
     outcome

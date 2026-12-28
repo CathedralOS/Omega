@@ -262,49 +262,49 @@ machine OmegaScalarCompiler::capture_mono_type_node(
         // Peel left-associated Applied chain (1..4 args).
         transition true { true -> peel(root, 0, -1, -1, -1, -1) }
     }
-    machine peel(cur: i32, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine peel(cur: i32, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         let node: OmegaTypeReferenceSyntax = self.parser.type_references[cur];
         transition node.kind {
-            OmegaTypeReferenceKind::Applied -> peel_push(node, arity, r0, r1, r2, r3)
-            OmegaTypeReferenceKind::Named -> peel_head(node, arity, r0, r1, r2, r3)
+            OmegaTypeReferenceKind::Applied -> peel_push(node, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
+            OmegaTypeReferenceKind::Named -> peel_head(node, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
             _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
         }
     }
-    machine peel_push(node: OmegaTypeReferenceSyntax, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine peel_push(node: OmegaTypeReferenceSyntax, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         transition arity {
             0 -> peel(node.payload0, 1, node.payload1, -1, -1, -1)
-            1 -> peel(node.payload0, 2, node.payload1, r0, -1, -1)
-            2 -> peel(node.payload0, 3, node.payload1, r0, r1, -1)
-            3 -> peel(node.payload0, 4, node.payload1, r0, r1, r2)
+            1 -> peel(node.payload0, 2, node.payload1, first_type_reference, -1, -1)
+            2 -> peel(node.payload0, 3, node.payload1, first_type_reference, second_type_reference, -1)
+            3 -> peel(node.payload0, 4, node.payload1, first_type_reference, second_type_reference, third_type_reference)
             _ -> self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Unsupported, 0, 0, 0)
         }
     }
-    machine peel_head(head: OmegaTypeReferenceSyntax, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine peel_head(head: OmegaTypeReferenceSyntax, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         let target: i32 = self.resolve_declaration(source, head.payload0, head.payload1, OmegaDeclarationKind::Data);
         transition (target >= 0) && (arity >= 1) && (self.mono_type_arg_count + arity <= 65536) {
-            true -> capture_args(target, arity, r0, r1, r2, r3)
+            true -> capture_args(target, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
             _ -> concrete_fallback()
         }
     }
-    machine capture_args(target: i32, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
-        let n0: i32 = self.capture_mono_type_node(source, r0, first_sp, sp_count, depth + 1);
-        let n1: i32 = self.capture_optional_mono_type_node(source, r1, first_sp, sp_count, depth + 1);
-        let n2: i32 = self.capture_optional_mono_type_node(source, r2, first_sp, sp_count, depth + 1);
-        let n3: i32 = self.capture_optional_mono_type_node(source, r3, first_sp, sp_count, depth + 1);
+    machine capture_args(target: i32, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
+        let first_captured_node: i32 = self.capture_mono_type_node(source, first_type_reference, first_sp, sp_count, depth + 1);
+        let second_captured_node: i32 = self.capture_optional_mono_type_node(source, second_type_reference, first_sp, sp_count, depth + 1);
+        let third_captured_node: i32 = self.capture_optional_mono_type_node(source, third_type_reference, first_sp, sp_count, depth + 1);
+        let fourth_captured_node: i32 = self.capture_optional_mono_type_node(source, fourth_type_reference, first_sp, sp_count, depth + 1);
         let base: i32 = self.mono_type_arg_count;
-        self.mono_type_args[base] = n0;
-        transition arity > 1 { true -> store_a1(target, arity, base, n1, n2, n3) _ -> finish_applied(target, arity, base) }
+        self.mono_type_args[base] = first_captured_node;
+        transition arity > 1 { true -> store_a1(target, arity, base, second_captured_node, third_captured_node, fourth_captured_node) _ -> finish_applied(target, arity, base) }
     }
-    machine store_a1(target: i32, arity: i32, base: i32, n1: i32, n2: i32, n3: i32) {
-        self.mono_type_args[base + 1] = n1;
-        transition arity > 2 { true -> store_a2(target, arity, base, n2, n3) _ -> finish_applied(target, arity, base) }
+    machine store_a1(target: i32, arity: i32, base: i32, second_captured_node: i32, third_captured_node: i32, fourth_captured_node: i32) {
+        self.mono_type_args[base + 1] = second_captured_node;
+        transition arity > 2 { true -> store_a2(target, arity, base, third_captured_node, fourth_captured_node) _ -> finish_applied(target, arity, base) }
     }
-    machine store_a2(target: i32, arity: i32, base: i32, n2: i32, n3: i32) {
-        self.mono_type_args[base + 2] = n2;
-        transition arity > 3 { true -> store_a3(target, arity, base, n3) _ -> finish_applied(target, arity, base) }
+    machine store_a2(target: i32, arity: i32, base: i32, third_captured_node: i32, fourth_captured_node: i32) {
+        self.mono_type_args[base + 2] = third_captured_node;
+        transition arity > 3 { true -> store_a3(target, arity, base, fourth_captured_node) _ -> finish_applied(target, arity, base) }
     }
-    machine store_a3(target: i32, arity: i32, base: i32, n3: i32) {
-        self.mono_type_args[base + 3] = n3;
+    machine store_a3(target: i32, arity: i32, base: i32, fourth_captured_node: i32) {
+        self.mono_type_args[base + 3] = fourth_captured_node;
         transition true { true -> finish_applied(target, arity, base) }
     }
     machine finish_applied(target: i32, arity: i32, base: i32) {
@@ -409,23 +409,23 @@ machine OmegaScalarCompiler::capture_generic_data_template(
         }
     }
     machine capture_field(row: OmegaDataSyntax, id: i32, offset: i32, field: OmegaDataFieldSyntax) {
-        let dst: i32 = self.mono_data_field_count;
-        self.mono_data_fields[dst].name = field.name;
-        self.mono_data_fields[dst].is_erased = field.is_erased;
-        self.mono_data_field_count = dst + 1;
+        let template_field_index: i32 = self.mono_data_field_count;
+        self.mono_data_fields[template_field_index].name = field.name;
+        self.mono_data_fields[template_field_index].is_erased = field.is_erased;
+        self.mono_data_field_count = template_field_index + 1;
         transition field.is_erased {
-            1 -> field_erased(row, id, offset, dst)
-            _ -> field_runtime(row, id, offset, dst, field.type_reference)
+            1 -> field_erased(row, id, offset, template_field_index)
+            _ -> field_runtime(row, id, offset, template_field_index, field.type_reference)
         }
     }
-    machine field_erased(row: OmegaDataSyntax, id: i32, offset: i32, dst: i32) {
-        self.mono_data_fields[dst].type_node = self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Erased, 0, 0, 0);
+    machine field_erased(row: OmegaDataSyntax, id: i32, offset: i32, template_field_index: i32) {
+        self.mono_data_fields[template_field_index].type_node = self.alloc_mono_type_node(OmegaMonoTypeNodeKind::Erased, 0, 0, 0);
         transition true { true -> capture_fields(row, id, offset + 1) }
     }
-    machine field_runtime(row: OmegaDataSyntax, id: i32, offset: i32, dst: i32, type_ref: i32) {
-        self.mono_data_fields[dst].type_node = self.capture_mono_type_node(
+    machine field_runtime(row: OmegaDataSyntax, id: i32, offset: i32, template_field_index: i32, type_ref: i32) {
+        self.mono_data_fields[template_field_index].type_node = self.capture_mono_type_node(
             source, type_ref, row.first_static_parameter, row.static_parameter_count, 0);
-        transition self.mono_data_fields[dst].type_node >= 0 {
+        transition self.mono_data_fields[template_field_index].type_node >= 0 {
             true -> capture_fields(row, id, offset + 1)
             _ -> unsupported(row.start)
         }
@@ -477,9 +477,9 @@ machine OmegaScalarCompiler::capture_generic_data_template(
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
 }
 
-// Evaluate a retained OmegaMonoTypeNode under concrete type arguments (a0..a3).
+// Evaluate a retained OmegaMonoTypeNode under up to four concrete type arguments.
 machine OmegaScalarCompiler::eval_mono_type_node(
-    @mutable self, source: @[u8], node_id: i32, a0: i32, a1: i32, a2: i32, a3: i32, arity: i32
+    @mutable self, source: @[u8], node_id: i32, first_type_argument: i32, second_type_argument: i32, third_type_argument: i32, fourth_type_argument: i32, arity: i32
 ) -> i32 {
     transition (node_id >= 0) && (self.mono_eval_depth < 16) {
         true -> step(self.mono_type_nodes[node_id])
@@ -504,16 +504,16 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine pick_param(index: i32) {
         transition index {
-            0 -> a0
-            1 -> a1
-            2 -> a2
-            3 -> a3
+            0 -> first_type_argument
+            1 -> second_type_argument
+            2 -> third_type_argument
+            3 -> fourth_type_argument
             _ -> 0
         }
     }
     machine eval_ref(access: i32, target_node: i32) {
         self.mono_eval_depth = self.mono_eval_depth + 1;
-        let inner: i32 = self.eval_mono_type_node(source, target_node, a0, a1, a2, a3, arity);
+        let inner: i32 = self.eval_mono_type_node(source, target_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         self.mono_eval_depth = self.mono_eval_depth - 1;
         transition inner > 0 {
             true -> make_ref(access, inner)
@@ -541,7 +541,7 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine eval_slice(access: i32, elem_node: i32) {
         self.mono_eval_depth = self.mono_eval_depth + 1;
-        let elem: i32 = self.eval_mono_type_node(source, elem_node, a0, a1, a2, a3, arity);
+        let elem: i32 = self.eval_mono_type_node(source, elem_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         self.mono_eval_depth = self.mono_eval_depth - 1;
         transition elem > 0 {
             true -> omega_slice_type(elem, access)
@@ -550,7 +550,7 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine eval_array(elem_node: i32, count: i32) {
         self.mono_eval_depth = self.mono_eval_depth + 1;
-        let elem: i32 = self.eval_mono_type_node(source, elem_node, a0, a1, a2, a3, arity);
+        let elem: i32 = self.eval_mono_type_node(source, elem_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         self.mono_eval_depth = self.mono_eval_depth - 1;
         transition (elem > 0) && (omega_plain_zero_scalar(elem) == 1) {
             true -> self.scalar_array_shape(elem, count)
@@ -559,11 +559,11 @@ machine OmegaScalarCompiler::eval_mono_type_node(
     }
     machine eval_applied(target: i32, arg_base: i32, count: i32) {
         self.mono_eval_depth = self.mono_eval_depth + 1;
-        let e0: i32 = self.eval_mono_type_node(source, self.mono_type_args[arg_base], a0, a1, a2, a3, arity);
-        let e1: i32 = self.eval_optional_mono_arg(source, arg_base, 1, count, a0, a1, a2, a3, arity);
-        let e2: i32 = self.eval_optional_mono_arg(source, arg_base, 2, count, a0, a1, a2, a3, arity);
-        let e3: i32 = self.eval_optional_mono_arg(source, arg_base, 3, count, a0, a1, a2, a3, arity);
-        let result: i32 = self.intern_generic_data(source, target, e0, e1, e2, e3, count);
+        let first_evaluated_argument: i32 = self.eval_mono_type_node(source, self.mono_type_args[arg_base], first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
+        let second_evaluated_argument: i32 = self.eval_optional_mono_arg(source, arg_base, 1, count, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
+        let third_evaluated_argument: i32 = self.eval_optional_mono_arg(source, arg_base, 2, count, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
+        let fourth_evaluated_argument: i32 = self.eval_optional_mono_arg(source, arg_base, 3, count, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
+        let result: i32 = self.intern_generic_data(source, target, first_evaluated_argument, second_evaluated_argument, third_evaluated_argument, fourth_evaluated_argument, count);
         self.mono_eval_depth = self.mono_eval_depth - 1;
         return result;
     }
@@ -571,10 +571,10 @@ machine OmegaScalarCompiler::eval_mono_type_node(
 
 machine OmegaScalarCompiler::eval_optional_mono_arg(
     @mutable self, source: @[u8], arg_base: i32, idx: i32, count: i32,
-    a0: i32, a1: i32, a2: i32, a3: i32, arity: i32
+    first_type_argument: i32, second_type_argument: i32, third_type_argument: i32, fourth_type_argument: i32, arity: i32
 ) -> i32 {
     transition idx < count {
-        true -> self.eval_mono_type_node(source, self.mono_type_args[arg_base + idx], a0, a1, a2, a3, arity)
+        true -> self.eval_mono_type_node(source, self.mono_type_args[arg_base + idx], first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity)
         _ -> 0
     }
 }
@@ -635,41 +635,41 @@ machine OmegaScalarCompiler::resolve_generic_data_application(
         OmegaTypeReferenceKind::Applied -> peel(ref.payload0, 1, ref.payload1, -1, -1, -1)
         _ -> 0
     }
-    machine peel(cur: i32, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine peel(cur: i32, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         let node: OmegaTypeReferenceSyntax = self.parser.type_references[cur];
         transition node.kind {
-            OmegaTypeReferenceKind::Applied -> push(node, arity, r0, r1, r2, r3)
-            OmegaTypeReferenceKind::Named -> head(node, arity, r0, r1, r2, r3)
+            OmegaTypeReferenceKind::Applied -> push(node, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
+            OmegaTypeReferenceKind::Named -> head(node, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
             _ -> 0
         }
     }
-    machine push(node: OmegaTypeReferenceSyntax, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine push(node: OmegaTypeReferenceSyntax, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         transition arity {
-            1 -> peel(node.payload0, 2, node.payload1, r0, -1, -1)
-            2 -> peel(node.payload0, 3, node.payload1, r0, r1, -1)
-            3 -> peel(node.payload0, 4, node.payload1, r0, r1, r2)
+            1 -> peel(node.payload0, 2, node.payload1, first_type_reference, -1, -1)
+            2 -> peel(node.payload0, 3, node.payload1, first_type_reference, second_type_reference, -1)
+            3 -> peel(node.payload0, 4, node.payload1, first_type_reference, second_type_reference, third_type_reference)
             _ -> 0
         }
     }
-    machine head(node: OmegaTypeReferenceSyntax, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine head(node: OmegaTypeReferenceSyntax, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         let owner: i32 = self.resolve_declaration(source, node.payload0, node.payload1, OmegaDeclarationKind::Data);
         transition (owner >= 0) && (self.demand.types[owner] == 1) && (self.mono_data_tmpl_of_decl[owner] > 0) {
-            true -> visibility(owner, arity, r0, r1, r2, r3)
+            true -> visibility(owner, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
             _ -> 0
         }
     }
-    machine visibility(owner: i32, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
+    machine visibility(owner: i32, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
         transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
-            true -> resolve_args(owner, arity, r0, r1, r2, r3)
+            true -> resolve_args(owner, arity, first_type_reference, second_type_reference, third_type_reference, fourth_type_reference)
             _ -> -1
         }
     }
-    machine resolve_args(owner: i32, arity: i32, r0: i32, r1: i32, r2: i32, r3: i32) {
-        let a0: i32 = self.scalar_type(source, r0);
-        let a1: i32 = self.resolve_optional_type_ref(source, r1);
-        let a2: i32 = self.resolve_optional_type_ref(source, r2);
-        let a3: i32 = self.resolve_optional_type_ref(source, r3);
-        return self.intern_generic_data(source, owner, a0, a1, a2, a3, arity);
+    machine resolve_args(owner: i32, arity: i32, first_type_reference: i32, second_type_reference: i32, third_type_reference: i32, fourth_type_reference: i32) {
+        let first_type_argument: i32 = self.scalar_type(source, first_type_reference);
+        let second_type_argument: i32 = self.resolve_optional_type_ref(source, second_type_reference);
+        let third_type_argument: i32 = self.resolve_optional_type_ref(source, third_type_reference);
+        let fourth_type_argument: i32 = self.resolve_optional_type_ref(source, fourth_type_reference);
+        return self.intern_generic_data(source, owner, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
     }
 }
 
@@ -682,7 +682,7 @@ machine OmegaScalarCompiler::resolve_optional_type_ref(@mutable self, source: @[
 
 // Intern a concrete GenericData instantiation and compute its layout.
 machine OmegaScalarCompiler::intern_generic_data(
-    @mutable self, source: @[u8], owner: i32, a0: i32, a1: i32, a2: i32, a3: i32, arity: i32
+    @mutable self, source: @[u8], owner: i32, first_type_argument: i32, second_type_argument: i32, third_type_argument: i32, fourth_type_argument: i32, arity: i32
 ) -> i32 {
     transition (owner >= 0) && (owner < self.parser.data_count) &&
         (self.mono_data_tmpl_of_decl[owner] > 0) {
@@ -696,25 +696,25 @@ machine OmegaScalarCompiler::intern_generic_data(
         }
     }
     machine check_a0(tmpl: OmegaMonoDataTemplate) {
-        transition self.check_mono_type_arg(source, a0, tmpl.param_copy0) {
+        transition self.check_mono_type_arg(source, first_type_argument, tmpl.param_copy0) {
             1 -> check_a1(tmpl)
             _ -> 0
         }
     }
     machine check_a1(tmpl: OmegaMonoDataTemplate) {
-        transition (arity < 2) || (self.check_mono_type_arg(source, a1, tmpl.param_copy1) == 1) {
+        transition (arity < 2) || (self.check_mono_type_arg(source, second_type_argument, tmpl.param_copy1) == 1) {
             true -> check_a2(tmpl)
             _ -> 0
         }
     }
     machine check_a2(tmpl: OmegaMonoDataTemplate) {
-        transition (arity < 3) || (self.check_mono_type_arg(source, a2, tmpl.param_copy2) == 1) {
+        transition (arity < 3) || (self.check_mono_type_arg(source, third_type_argument, tmpl.param_copy2) == 1) {
             true -> check_a3(tmpl)
             _ -> 0
         }
     }
     machine check_a3(tmpl: OmegaMonoDataTemplate) {
-        transition (arity < 4) || (self.check_mono_type_arg(source, a3, tmpl.param_copy3) == 1) {
+        transition (arity < 4) || (self.check_mono_type_arg(source, fourth_type_argument, tmpl.param_copy3) == 1) {
             true -> find(tmpl, 0)
             _ -> 0
         }
@@ -727,7 +727,7 @@ machine OmegaScalarCompiler::intern_generic_data(
     }
     machine compare(tmpl: OmegaMonoDataTemplate, idx: i32, inst: OmegaMonoDataInstance) {
         transition (inst.owner == owner) && (inst.arity == arity) &&
-            (inst.arg0 == a0) && (inst.arg1 == a1) && (inst.arg2 == a2) && (inst.arg3 == a3) {
+            (inst.arg0 == first_type_argument) && (inst.arg1 == second_type_argument) && (inst.arg2 == third_type_argument) && (inst.arg3 == fourth_type_argument) {
             true -> 1000000 + inst.slot
             _ -> find(tmpl, idx + 1)
         }
@@ -743,10 +743,10 @@ machine OmegaScalarCompiler::intern_generic_data(
         self.mono_data_instances[inst_id].owner = owner;
         self.mono_data_instances[inst_id].slot = slot;
         self.mono_data_instances[inst_id].arity = arity;
-        self.mono_data_instances[inst_id].arg0 = a0;
-        self.mono_data_instances[inst_id].arg1 = a1;
-        self.mono_data_instances[inst_id].arg2 = a2;
-        self.mono_data_instances[inst_id].arg3 = a3;
+        self.mono_data_instances[inst_id].arg0 = first_type_argument;
+        self.mono_data_instances[inst_id].arg1 = second_type_argument;
+        self.mono_data_instances[inst_id].arg2 = third_type_argument;
+        self.mono_data_instances[inst_id].arg3 = fourth_type_argument;
         self.mono_data_instance_count = inst_id + 1;
         self.application_count = self.application_count + 1;
         self.mono_data_of_slot[slot] = inst_id + 1;
@@ -788,29 +788,29 @@ machine OmegaScalarCompiler::intern_generic_data(
         }
     }
     machine set_field(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, f: OmegaMonoDataFieldTemplate) {
-        let dst: i32 = first + offset;
-        self.parser.data_fields[dst].name = f.name;
-        self.parser.data_fields[dst].is_erased = f.is_erased;
-        self.parser.data_fields[dst].type_reference = -1;
+        let instance_field_index: i32 = first + offset;
+        self.parser.data_fields[instance_field_index].name = f.name;
+        self.parser.data_fields[instance_field_index].is_erased = f.is_erased;
+        self.parser.data_fields[instance_field_index].type_reference = -1;
         transition f.is_erased {
-            1 -> erased_field(tmpl, slot, first, offset, dst)
-            _ -> runtime_field(tmpl, slot, first, offset, dst, f.type_node)
+            1 -> erased_field(tmpl, slot, first, offset, instance_field_index)
+            _ -> runtime_field(tmpl, slot, first, offset, instance_field_index, f.type_node)
         }
     }
-    machine erased_field(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, dst: i32) {
-        self.field_types[dst] = 0;
-        self.field_offsets[dst] = -1;
+    machine erased_field(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, instance_field_index: i32) {
+        self.field_types[instance_field_index] = 0;
+        self.field_offsets[instance_field_index] = -1;
         transition true { true -> populate_field(tmpl, slot, first, offset + 1) }
     }
-    machine runtime_field(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, dst: i32, node: i32) {
-        let kind: i32 = self.eval_mono_type_node(source, node, a0, a1, a2, a3, arity);
+    machine runtime_field(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, instance_field_index: i32, node: i32) {
+        let kind: i32 = self.eval_mono_type_node(source, node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         transition kind > 0 {
-            true -> store_field_kind(tmpl, slot, first, offset, dst, kind)
+            true -> store_field_kind(tmpl, slot, first, offset, instance_field_index, kind)
             _ -> 0
         }
     }
-    machine store_field_kind(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, dst: i32, kind: i32) {
-        self.field_types[dst] = kind;
+    machine store_field_kind(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, offset: i32, instance_field_index: i32, kind: i32) {
+        self.field_types[instance_field_index] = kind;
         transition true { true -> populate_field(tmpl, slot, first, offset + 1) }
     }
     machine reserve_cases(tmpl: OmegaMonoDataTemplate, slot: i32) {
@@ -861,7 +861,7 @@ machine OmegaScalarCompiler::intern_generic_data(
         self.parser.data_payload_fields[pdst].name = pf.name;
         self.parser.data_payload_fields[pdst].is_erased = pf.is_erased;
         self.parser.data_payload_fields[pdst].type_reference = -1;
-        let kind: i32 = self.eval_mono_type_node(source, pf.type_node, a0, a1, a2, a3, arity);
+        let kind: i32 = self.eval_mono_type_node(source, pf.type_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         transition kind > 0 {
             true -> store_payload(tmpl, slot, first, case_off, ct, pfirst, poff, pdst, kind)
             _ -> 0
@@ -1077,9 +1077,9 @@ machine OmegaScalarCompiler::capture_generic_machine_template(
     machine capture_param(id: i32, offset: i32, param: OmegaMachineParameterSyntax) {
         let pnode: i32 = self.capture_mono_type_node(
             source, param.type_reference, row.first_static_parameter, row.static_parameter_count, 0);
-        let dst: i32 = self.mono_machine_param_node_count;
-        self.mono_machine_param_nodes[dst] = pnode;
-        self.mono_machine_param_node_count = dst + 1;
+        let parameter_node_index: i32 = self.mono_machine_param_node_count;
+        self.mono_machine_param_nodes[parameter_node_index] = pnode;
+        self.mono_machine_param_node_count = parameter_node_index + 1;
         // Record the first reference/slice parameter as the returned view source when returning a slice.
         transition self.mono_machine_templates[id].return_view_input < 0 {
             true -> check_view_kind(id, offset, pnode, self.parser.type_references[param.type_reference].kind)
@@ -1121,11 +1121,11 @@ machine OmegaScalarCompiler::instantiate_generic_machine_call(
         }
     }
     machine resolve_args(tmpl: OmegaMonoMachineTemplate) {
-        let a0: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[first_arg]);
-        let a1: i32 = self.resolve_optional_static_arg(source, first_arg, 1, arg_count);
-        let a2: i32 = self.resolve_optional_static_arg(source, first_arg, 2, arg_count);
-        let a3: i32 = self.resolve_optional_static_arg(source, first_arg, 3, arg_count);
-        return self.intern_mono_machine(source, callee, a0, a1, a2, a3, arg_count);
+        let first_type_argument: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[first_arg]);
+        let second_type_argument: i32 = self.resolve_optional_static_arg(source, first_arg, 1, arg_count);
+        let third_type_argument: i32 = self.resolve_optional_static_arg(source, first_arg, 2, arg_count);
+        let fourth_type_argument: i32 = self.resolve_optional_static_arg(source, first_arg, 3, arg_count);
+        return self.intern_mono_machine(source, callee, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arg_count);
     }
 }
 
@@ -1139,7 +1139,7 @@ machine OmegaScalarCompiler::resolve_optional_static_arg(
 }
 
 machine OmegaScalarCompiler::intern_mono_machine(
-    @mutable self, source: @[u8], callee: i32, a0: i32, a1: i32, a2: i32, a3: i32, arity: i32
+    @mutable self, source: @[u8], callee: i32, first_type_argument: i32, second_type_argument: i32, third_type_argument: i32, fourth_type_argument: i32, arity: i32
 ) -> i32 {
     let tmpl: OmegaMonoMachineTemplate = self.mono_machine_templates[self.mono_tmpl_of_machine[callee] - 1];
     transition arity == tmpl.type_param_count {
@@ -1147,25 +1147,25 @@ machine OmegaScalarCompiler::intern_mono_machine(
         _ -> -1
     }
     machine check_a0(tmpl: OmegaMonoMachineTemplate) {
-        transition self.check_mono_type_arg(source, a0, tmpl.param_copy0) {
+        transition self.check_mono_type_arg(source, first_type_argument, tmpl.param_copy0) {
             1 -> check_a1(tmpl)
             _ -> -1
         }
     }
     machine check_a1(tmpl: OmegaMonoMachineTemplate) {
-        transition (arity < 2) || (self.check_mono_type_arg(source, a1, tmpl.param_copy1) == 1) {
+        transition (arity < 2) || (self.check_mono_type_arg(source, second_type_argument, tmpl.param_copy1) == 1) {
             true -> check_a2(tmpl)
             _ -> -1
         }
     }
     machine check_a2(tmpl: OmegaMonoMachineTemplate) {
-        transition (arity < 3) || (self.check_mono_type_arg(source, a2, tmpl.param_copy2) == 1) {
+        transition (arity < 3) || (self.check_mono_type_arg(source, third_type_argument, tmpl.param_copy2) == 1) {
             true -> check_a3(tmpl)
             _ -> -1
         }
     }
     machine check_a3(tmpl: OmegaMonoMachineTemplate) {
-        transition (arity < 4) || (self.check_mono_type_arg(source, a3, tmpl.param_copy3) == 1) {
+        transition (arity < 4) || (self.check_mono_type_arg(source, fourth_type_argument, tmpl.param_copy3) == 1) {
             true -> find(tmpl, 0)
             _ -> -1
         }
@@ -1178,7 +1178,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
     }
     machine compare(tmpl: OmegaMonoMachineTemplate, idx: i32, item: OmegaMonoMachine) {
         transition (item.owner == callee) && (item.arity == arity) &&
-            (item.arg0 == a0) && (item.arg1 == a1) && (item.arg2 == a2) && (item.arg3 == a3) {
+            (item.arg0 == first_type_argument) && (item.arg1 == second_type_argument) && (item.arg2 == third_type_argument) && (item.arg3 == fourth_type_argument) {
             true -> item.entry_state
             _ -> find(tmpl, idx + 1)
         }
@@ -1196,7 +1196,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
     machine eval_return(tmpl: OmegaMonoMachineTemplate, entry: i32, first_p: i32) {
         transition tmpl.return_node < 0 {
             true -> install(tmpl, entry, first_p, 2)
-            _ -> eval_ret_node(tmpl, entry, first_p, self.eval_mono_type_node(source, tmpl.return_node, a0, a1, a2, a3, arity))
+            _ -> eval_ret_node(tmpl, entry, first_p, self.eval_mono_type_node(source, tmpl.return_node, first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity))
         }
     }
     machine eval_ret_node(tmpl: OmegaMonoMachineTemplate, entry: i32, first_p: i32, ret_kind: i32) {
@@ -1210,10 +1210,10 @@ machine OmegaScalarCompiler::intern_mono_machine(
         self.mono_machines[id].owner = callee;
         self.mono_machines[id].unit = tmpl.unit;
         self.mono_machines[id].arity = arity;
-        self.mono_machines[id].arg0 = a0;
-        self.mono_machines[id].arg1 = a1;
-        self.mono_machines[id].arg2 = a2;
-        self.mono_machines[id].arg3 = a3;
+        self.mono_machines[id].arg0 = first_type_argument;
+        self.mono_machines[id].arg1 = second_type_argument;
+        self.mono_machines[id].arg2 = third_type_argument;
+        self.mono_machines[id].arg3 = fourth_type_argument;
         self.mono_machines[id].entry_state = entry;
         self.mono_machines[id].state_count = tmpl.state_count;
         self.mono_machines[id].checked = 0;
@@ -1248,7 +1248,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
     }
     machine eval_param(tmpl: OmegaMonoMachineTemplate, id: i32, entry: i32, first_p: i32, offset: i32) {
         let kind: i32 = self.eval_mono_type_node(source, self.mono_machine_param_nodes[tmpl.first_param_node + offset],
-            a0, a1, a2, a3, arity);
+            first_type_argument, second_type_argument, third_type_argument, fourth_type_argument, arity);
         transition kind > 0 {
             true -> store_param(tmpl, id, entry, first_p, offset, kind)
             _ -> -1

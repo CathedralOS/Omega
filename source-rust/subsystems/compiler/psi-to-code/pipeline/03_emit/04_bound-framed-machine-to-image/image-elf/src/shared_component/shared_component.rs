@@ -356,22 +356,22 @@ mod tests {
             assert!(
                 bytes
                     .windows(b"libplugin.so\0".len())
-                    .any(|w| w == b"libplugin.so\0")
+                    .any(|byte_window| byte_window == b"libplugin.so\0")
             );
             assert!(
                 bytes
                     .windows(b"factory_table\0".len())
-                    .any(|w| w == b"factory_table\0")
+                    .any(|byte_window| byte_window == b"factory_table\0")
             );
             assert!(
                 bytes
                     .windows(b"get_factory\0".len())
-                    .any(|w| w == b"get_factory\0")
+                    .any(|byte_window| byte_window == b"get_factory\0")
             );
             assert!(
                 bytes
                     .windows(b".rela.dyn\0".len())
-                    .any(|w| w == b".rela.dyn\0")
+                    .any(|byte_window| byte_window == b".rela.dyn\0")
             );
 
             // Read .rela.dyn section header (index 12) and verify all 3 R_*_RELATIVE entries.
@@ -388,8 +388,8 @@ mod tests {
                     .unwrap(),
             ) as usize;
             assert_eq!(rela_size, 3 * 24);
-            for i in 0..3 {
-                let entry = rela_off + i * 24;
+            for relocation_index in 0..3 {
+                let entry = rela_off + relocation_index * 24;
                 let r_info = u64::from_le_bytes(bytes[entry + 8..entry + 16].try_into().unwrap());
                 assert_eq!(r_info, expected_rel_type);
             }

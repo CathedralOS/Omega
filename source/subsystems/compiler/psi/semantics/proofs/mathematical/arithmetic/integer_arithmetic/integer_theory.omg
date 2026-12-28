@@ -20,9 +20,9 @@ use ieee/basic.omg as ieee_basic;
 use ieee/order.omg as ieee_order;
 use ieee/operations.omg as ieee_operations;
 use binary/operations.omg as binary_operations;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
-use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
+use integer_core_and_order.omg;
 use group_laws.omg;
 
 use order_laws.omg;
@@ -39,25 +39,25 @@ use mul_laws.omg;
 use pow2_laws.omg;
 
 public machine ensure_integer_order_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match |ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match |integer_core_and_order|::ensure_integer_core(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
             match theory.has_order_laws {
-                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                 false -> {
-                    let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                    let core_table: |ico|::IntegerCore = theory.core;
-                    mutable order_table: |ico|::IntegerOrderLaws;
-                    |group_laws|::emit(arena, terms, memo, work, decls, core_table, @mutable order_table);
-                    |order_laws|::emit_relations(arena, terms, memo, work, decls, core_table, @mutable order_table);
-                    match |ico|::complete(arena, before) {
+                    let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                    let core_table: |integer_core_and_order|::IntegerCore = theory.core;
+                    mutable order_table: |integer_core_and_order|::IntegerOrderLaws;
+                    |group_laws|::emit(arena, terms, memo, work, declarations, core_table, @mutable order_table);
+                    |order_laws|::emit_relations(arena, terms, memo, work, declarations, core_table, @mutable order_table);
+                    match |integer_core_and_order|::complete(arena, before) {
                         false -> false,
                         true -> {
                             theory.order_laws = order_table;
@@ -74,23 +74,23 @@ public machine ensure_integer_order_laws(
 // IntegerCompareOps
 
 public machine ensure_integer_compare_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match |ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match |integer_core_and_order|::ensure_integer_core(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
             match theory.has_compare_ops {
-                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                 false -> {
-                    let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                    mutable ops: |ico|::IntegerCompareOps;
-                    |comparison_operations|::emit_ops(arena, terms, memo, work, decls, theory.core, @mutable ops);
-                    match |ico|::complete(arena, before) {
+                    let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                    mutable ops: |integer_core_and_order|::IntegerCompareOps;
+                    |comparison_operations|::emit_ops(arena, terms, memo, work, declarations, theory.core, @mutable ops);
+                    match |integer_core_and_order|::complete(arena, before) {
                         false -> false,
                         true -> {
                             theory.compare_ops = ops;
@@ -105,26 +105,36 @@ public machine ensure_integer_compare_ops(
 }
 
 public machine ensure_integer_compare_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match ensure_integer_compare_ops(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match ensure_integer_compare_ops(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
-            match ensure_integer_order_laws(arena, terms, memo, work, decls, theory) {
+            match ensure_integer_order_laws(arena, terms, memo, work, declarations, theory) {
                 false -> false,
                 true ->
                     match theory.has_compare_laws {
-                        true -> arena.status == |ico|::ARITH_STATUS_OK,
+                        true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                         false -> {
-                            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                            mutable laws: |ico|::IntegerCompareLaws;
-                            |compare_laws|::emit_compare(arena, terms, memo, work, decls, theory.core, theory.order_laws, theory.compare_ops, @mutable laws);
-                            match |ico|::complete(arena, before) {
+                            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                            mutable laws: |integer_core_and_order|::IntegerCompareLaws;
+                            |compare_laws|::emit_compare(
+                                arena,
+                                terms,
+                                memo,
+                                work,
+                                declarations,
+                                theory.core,
+                                theory.order_laws,
+                                theory.compare_ops,
+                                @mutable laws
+                            );
+                            match |integer_core_and_order|::complete(arena, before) {
                                 false -> false,
                                 true -> {
                                     theory.compare_laws = laws;
@@ -142,23 +152,23 @@ public machine ensure_integer_compare_laws(
 // IntegerClampLaws
 
 public machine ensure_integer_clamp_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match ensure_integer_order_laws(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match ensure_integer_order_laws(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
             match theory.has_clamp_laws {
-                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                 false -> {
-                    let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                    mutable laws: |ico|::IntegerClampLaws;
-                    |clamp_laws|::emit_clamp(arena, terms, memo, work, decls, theory.core, theory.order_laws, @mutable laws);
-                    match |ico|::complete(arena, before) {
+                    let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                    mutable laws: |integer_core_and_order|::IntegerClampLaws;
+                    |clamp_laws|::emit_clamp(arena, terms, memo, work, declarations, theory.core, theory.order_laws, @mutable laws);
+                    match |integer_core_and_order|::complete(arena, before) {
                         false -> false,
                         true -> {
                             theory.clamp_laws = laws;
@@ -173,23 +183,23 @@ public machine ensure_integer_clamp_laws(
 }
 
 public machine ensure_integer_mul_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match ensure_integer_order_laws(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match ensure_integer_order_laws(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
             match theory.has_mul_laws {
-                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                 false -> {
-                    let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                    mutable laws: |ico|::IntegerMulLaws;
-                    |mul_laws|::emit_mul(arena, terms, memo, work, decls, theory.core, theory.order_laws, @mutable laws);
-                    match |ico|::complete(arena, before) {
+                    let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                    mutable laws: |integer_core_and_order|::IntegerMulLaws;
+                    |mul_laws|::emit_mul(arena, terms, memo, work, declarations, theory.core, theory.order_laws, @mutable laws);
+                    match |integer_core_and_order|::complete(arena, before) {
                         false -> false,
                         true -> {
                             theory.mul_laws = laws;
@@ -204,23 +214,23 @@ public machine ensure_integer_mul_laws(
 }
 
 public machine ensure_integer_pow2_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match ensure_integer_mul_laws(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match ensure_integer_mul_laws(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
             match theory.has_pow2_laws {
-                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                true -> arena.status == |integer_core_and_order|::ARITH_STATUS_OK,
                 false -> {
-                    let before: |ico|::Prefix = |ico|::checkpoint(arena);
-                    mutable laws: |ico|::IntegerPow2Laws;
-                    |pow2_laws|::emit_pow2(arena, terms, memo, work, decls, theory.core, theory.order_laws, theory.mul_laws, @mutable laws);
-                    match |ico|::complete(arena, before) {
+                    let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+                    mutable laws: |integer_core_and_order|::IntegerPow2Laws;
+                    |pow2_laws|::emit_pow2(arena, terms, memo, work, declarations, theory.core, theory.order_laws, theory.mul_laws, @mutable laws);
+                    match |integer_core_and_order|::complete(arena, before) {
                         false -> false,
                         true -> {
                             theory.pow2_laws = laws;
@@ -237,40 +247,40 @@ public machine ensure_integer_pow2_laws(
 // Emits the complete standard integer theory stack (`core`, `order`, `compare_ops`,
 // `compare_laws`, `clamp`, `mul`, `pow2`) mirroring `checked_standard_prefix`.
 public machine ensure_standard_integer_theory(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
-    let outcome: bool8 = match ensure_integer_pow2_laws(arena, terms, memo, work, decls, theory) {
+    let outcome: bool8 = match ensure_integer_pow2_laws(arena, terms, memo, work, declarations, theory) {
         false -> false,
         true ->
-            match ensure_integer_clamp_laws(arena, terms, memo, work, decls, theory) {
+            match ensure_integer_clamp_laws(arena, terms, memo, work, declarations, theory) {
                 false -> false,
-                true -> ensure_integer_compare_laws(arena, terms, memo, work, decls, theory)
+                true -> ensure_integer_compare_laws(arena, terms, memo, work, declarations, theory)
             }
     };
     outcome
 }
 
 public machine ensure_integer_div_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_compare_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_compare_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_div_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable ops: |ico|::IntegerDivOps;
-            |division_operations|::emit(arena, terms, memo, work, decls, theory.core, theory.compare_ops, @mutable ops);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable ops: |integer_core_and_order|::IntegerDivOps;
+            |division_operations|::emit(arena, terms, memo, work, declarations, theory.core, theory.compare_ops, @mutable ops);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.div_ops = ops;
@@ -284,29 +294,29 @@ public machine ensure_integer_div_ops(
 }
 
 public machine ensure_integer_div_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_div_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_integer_mul_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_div_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_integer_mul_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_div_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable laws: |ico|::IntegerDivLaws;
-            let core: |ico|::IntegerCore = theory.core;
-            let order: |ico|::IntegerOrderLaws = theory.order_laws;
-            let mul: |ico|::IntegerMulLaws = theory.mul_laws;
-            let ops: |ico|::IntegerDivOps = theory.div_ops;
-            let cmp: |ico|::IntegerCompareOps = theory.compare_ops;
-            |quot_rem|::emit(arena, terms, memo, work, decls, core, order, mul, ops, cmp, @mutable laws);
-            |bounds|::emit(arena, terms, memo, work, decls, core, order, mul, ops, cmp, @mutable laws);
-            |strict_bounds|::emit(arena, terms, memo, work, decls, core, order, mul, ops, @mutable laws);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable laws: |integer_core_and_order|::IntegerDivLaws;
+            let core: |integer_core_and_order|::IntegerCore = theory.core;
+            let order: |integer_core_and_order|::IntegerOrderLaws = theory.order_laws;
+            let mul: |integer_core_and_order|::IntegerMulLaws = theory.mul_laws;
+            let ops: |integer_core_and_order|::IntegerDivOps = theory.div_ops;
+            let cmp: |integer_core_and_order|::IntegerCompareOps = theory.compare_ops;
+            |quot_rem|::emit(arena, terms, memo, work, declarations, core, order, mul, ops, cmp, @mutable laws);
+            |bounds|::emit(arena, terms, memo, work, declarations, core, order, mul, ops, cmp, @mutable laws);
+            |strict_bounds|::emit(arena, terms, memo, work, declarations, core, order, mul, ops, @mutable laws);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.div_laws = laws;
@@ -320,26 +330,26 @@ public machine ensure_integer_div_laws(
 }
 
 public machine ensure_integer_wrap_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_div_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_div_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_wrap_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable laws: |ico|::IntegerWrapLaws;
-            let core: |ico|::IntegerCore = theory.core;
-            let order: |ico|::IntegerOrderLaws = theory.order_laws;
-            let mul: |ico|::IntegerMulLaws = theory.mul_laws;
-            let ops: |ico|::IntegerDivOps = theory.div_ops;
-            let div: |ico|::IntegerDivLaws = theory.div_laws;
-            |wrap|::emit(arena, terms, memo, work, decls, core, order, mul, ops, div, @mutable laws);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable laws: |integer_core_and_order|::IntegerWrapLaws;
+            let core: |integer_core_and_order|::IntegerCore = theory.core;
+            let order: |integer_core_and_order|::IntegerOrderLaws = theory.order_laws;
+            let mul: |integer_core_and_order|::IntegerMulLaws = theory.mul_laws;
+            let ops: |integer_core_and_order|::IntegerDivOps = theory.div_ops;
+            let div: |integer_core_and_order|::IntegerDivLaws = theory.div_laws;
+            |wrap|::emit(arena, terms, memo, work, declarations, core, order, mul, ops, div, @mutable laws);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.wrap_laws = laws;
@@ -353,27 +363,27 @@ public machine ensure_integer_wrap_laws(
 }
 
 public machine ensure_integer_floor_div_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_div_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_div_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_floor_div_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable laws: |ico|::IntegerFloorDivLaws;
-            let core: |ico|::IntegerCore = theory.core;
-            let order: |ico|::IntegerOrderLaws = theory.order_laws;
-            let mul: |ico|::IntegerMulLaws = theory.mul_laws;
-            let ops: |ico|::IntegerDivOps = theory.div_ops;
-            let cmp: |ico|::IntegerCompareOps = theory.compare_ops;
-            let div: |ico|::IntegerDivLaws = theory.div_laws;
-            |floor_div|::emit(arena, terms, memo, work, decls, core, order, mul, ops, cmp, div, @mutable laws);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable laws: |integer_core_and_order|::IntegerFloorDivLaws;
+            let core: |integer_core_and_order|::IntegerCore = theory.core;
+            let order: |integer_core_and_order|::IntegerOrderLaws = theory.order_laws;
+            let mul: |integer_core_and_order|::IntegerMulLaws = theory.mul_laws;
+            let ops: |integer_core_and_order|::IntegerDivOps = theory.div_ops;
+            let cmp: |integer_core_and_order|::IntegerCompareOps = theory.compare_ops;
+            let div: |integer_core_and_order|::IntegerDivLaws = theory.div_laws;
+            |floor_div|::emit(arena, terms, memo, work, declarations, core, order, mul, ops, cmp, div, @mutable laws);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.floor_div_laws = laws;
@@ -387,20 +397,20 @@ public machine ensure_integer_floor_div_laws(
 }
 
 public machine ensure_binary_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !|ico|::valid_prefix(arena, @terms[..], @decls[..]) -> false,
+        !|integer_core_and_order|::valid_prefix(arena, @terms[..], @declarations[..]) -> false,
         theory.has_binary_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::BinaryOps = |binary_operations|::emit(terms, decls, arena, memo, work);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::BinaryOps = |binary_operations|::emit(terms, declarations, arena, memo, work);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_ops = result;
@@ -414,20 +424,20 @@ public machine ensure_binary_ops(
 }
 
 public machine ensure_ieee_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_binary_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeOps = |ieee_operations|::emit(terms, decls, arena, theory.binary_ops, memo, work);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeOps = |ieee_operations|::emit(terms, declarations, arena, theory.binary_ops, memo, work);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_ops = result;
@@ -441,21 +451,30 @@ public machine ensure_ieee_ops(
 }
 
 public machine ensure_ieee_order_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_ieee_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_order_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_ieee_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_order_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_order_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeOrderLaws = |ieee_order|::emit(arena, terms, memo, work, decls, theory.binary_ops, theory.binary_order_laws, theory.ieee_ops);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeOrderLaws = |ieee_order|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                declarations,
+                theory.binary_ops,
+                theory.binary_order_laws,
+                theory.ieee_ops
+            );
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_order_laws = result;
@@ -469,21 +488,30 @@ public machine ensure_ieee_order_laws(
 }
 
 public machine ensure_ieee_basic_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_ieee_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_arith_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_ieee_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_arith_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_basic_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeBasicOps = |ieee_basic|::emit(arena, terms, memo, work, decls, theory.binary_ops, theory.binary_arith_ops, theory.ieee_ops);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeBasicOps = |ieee_basic|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                declarations,
+                theory.binary_ops,
+                theory.binary_arith_ops,
+                theory.ieee_ops
+            );
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_basic_ops = result;
@@ -497,30 +525,30 @@ public machine ensure_ieee_basic_ops(
 }
 
 public machine ensure_ieee_narrow_widen_law(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_ieee_basic_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_ieee_basic_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_narrow_widen_law -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeNarrowWidenLaw = |narrow_widen|::emit(
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeNarrowWidenLaw = |narrow_widen|::emit(
                 arena,
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.binary_ops,
                 theory.binary_arith_ops,
                 theory.ieee_ops,
                 @theory.ieee_basic_ops
             );
-            match |ico|::complete(arena, before) {
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_narrow_widen_law = result;
@@ -534,30 +562,30 @@ public machine ensure_ieee_narrow_widen_law(
 }
 
 public machine ensure_ieee_arith_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_ieee_basic_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_ieee_basic_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_arith_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeArithOps = |ieee_arithmetic|::emit(
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeArithOps = |ieee_arithmetic|::emit(
                 arena,
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.binary_ops,
                 theory.binary_arith_ops,
                 theory.ieee_ops,
                 @theory.ieee_basic_ops
             );
-            match |ico|::complete(arena, before) {
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_arith_ops = result;
@@ -571,25 +599,25 @@ public machine ensure_ieee_arith_ops(
 }
 
 public machine ensure_ieee_div_sqrt_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_binary_div_sqrt_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_ieee_arith_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_div_sqrt_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_ieee_arith_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_ieee_div_sqrt_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::IeeeDivSqrtOps = |ieee_div_sqrt|::emit(
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::IeeeDivSqrtOps = |ieee_div_sqrt|::emit(
                 arena,
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.binary_ops,
                 theory.binary_arith_ops,
                 theory.ieee_ops,
@@ -597,7 +625,7 @@ public machine ensure_ieee_div_sqrt_ops(
                 theory.ieee_arith_ops,
                 theory.binary_div_sqrt
             );
-            match |ico|::complete(arena, before) {
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.ieee_div_sqrt_ops = result;
@@ -611,20 +639,20 @@ public machine ensure_ieee_div_sqrt_ops(
 }
 
 public machine ensure_binary_arith_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_binary_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_binary_arith_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::BinaryArithOps = |binary_arithmetic|::emit(terms, decls, arena, theory.binary_ops, memo, work);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::BinaryArithOps = |binary_arithmetic|::emit(terms, declarations, arena, theory.binary_ops, memo, work);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_arith_ops = result;
@@ -638,20 +666,20 @@ public machine ensure_binary_arith_ops(
 }
 
 public machine ensure_binary_order_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_binary_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_binary_order_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            let result: |ico|::BinaryOrderLaws = |binary_order|::emit(terms, decls, arena, theory.binary_ops, memo, work);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            let result: |integer_core_and_order|::BinaryOrderLaws = |binary_order|::emit(terms, declarations, arena, theory.binary_ops, memo, work);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_order_laws = result;
@@ -665,22 +693,22 @@ public machine ensure_binary_order_laws(
 }
 
 public machine ensure_binary_int_bridge(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !|ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_arith_ops(arena, terms, memo, work, decls, theory) -> false,
+        !|integer_core_and_order|::ensure_integer_core(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_arith_ops(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_binary_int_bridge -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable bridge: |ico|::BinaryIntBridge;
-            |int_bridge|::emit(arena, terms, memo, work, decls, theory.core, theory.binary_ops, theory.binary_arith_ops, @mutable bridge);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable bridge: |integer_core_and_order|::BinaryIntBridge;
+            |int_bridge|::emit(arena, terms, memo, work, declarations, theory.core, theory.binary_ops, theory.binary_arith_ops, @mutable bridge);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_int_bridge = bridge;
@@ -694,21 +722,21 @@ public machine ensure_binary_int_bridge(
 }
 
 public machine ensure_binary_add_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_order_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_order_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_binary_add_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable laws: |ico|::IntegerBinaryAddLaws;
-            |binary_add_laws|::emit(arena, terms, memo, work, decls, theory.core, theory.order_laws, @mutable laws);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable laws: |integer_core_and_order|::IntegerBinaryAddLaws;
+            |binary_add_laws|::emit(arena, terms, memo, work, declarations, theory.core, theory.order_laws, @mutable laws);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_add_laws = laws;
@@ -722,21 +750,21 @@ public machine ensure_binary_add_laws(
 }
 
 public machine ensure_integer_bitwise_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !|ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) -> false,
+        !|integer_core_and_order|::ensure_integer_core(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_bitwise_ops -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable ops: |ico|::IntegerBitwiseOps;
-            |bitwise_ops|::emit(arena, terms, memo, work, decls, theory.core, @mutable ops);
-            match |ico|::complete(arena, before) {
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable ops: |integer_core_and_order|::IntegerBitwiseOps;
+            |bitwise_ops|::emit(arena, terms, memo, work, declarations, theory.core, @mutable ops);
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.bitwise_ops = ops;
@@ -750,31 +778,31 @@ public machine ensure_integer_bitwise_ops(
 }
 
 public machine ensure_integer_bitwise_laws(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_bitwise_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_add_laws(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_integer_pow2_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_bitwise_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_add_laws(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_integer_pow2_laws(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_bitwise_laws -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
             mutable bits: |nat_bits|::NatBitLemmas;
             mutable steps: |comm_zero|::CommZeroLaws;
             mutable bounds: |order_pow2|::OrderPow2Laws;
-            mutable laws: |ico|::IntegerBitwiseLaws;
-            |nat_bits|::emit(arena, terms, memo, work, decls, theory.core, theory.order_laws, theory.bitwise_ops, @mutable bits);
+            mutable laws: |integer_core_and_order|::IntegerBitwiseLaws;
+            |nat_bits|::emit(arena, terms, memo, work, declarations, theory.core, theory.order_laws, theory.bitwise_ops, @mutable bits);
             |comm_zero|::emit(
                 arena,
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.mul_laws,
@@ -788,7 +816,7 @@ public machine ensure_integer_bitwise_laws(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.pow2_laws,
@@ -802,7 +830,7 @@ public machine ensure_integer_bitwise_laws(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.mul_laws,
@@ -814,7 +842,7 @@ public machine ensure_integer_bitwise_laws(
                 @bounds,
                 @mutable laws
             );
-            match |ico|::complete(arena, before) {
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.bitwise_laws = laws;
@@ -828,22 +856,22 @@ public machine ensure_integer_bitwise_laws(
 }
 
 public machine ensure_binary_div_sqrt_ops(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    theory: @mutable |ico|::IntegerTheory
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    theory: @mutable |integer_core_and_order|::IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match {
-        !ensure_integer_mul_laws(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_integer_compare_ops(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_add_laws(arena, terms, memo, work, decls, theory) -> false,
-        !ensure_binary_int_bridge(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_mul_laws(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_integer_compare_ops(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_add_laws(arena, terms, memo, work, declarations, theory) -> false,
+        !ensure_binary_int_bridge(arena, terms, memo, work, declarations, theory) -> false,
         theory.has_binary_div_sqrt -> true,
         _ -> {
-            let before: |ico|::Prefix = |ico|::checkpoint(arena);
-            mutable ops: |ico|::BinaryDivSqrtOps;
+            let before: |integer_core_and_order|::Prefix = |integer_core_and_order|::checkpoint(arena);
+            mutable ops: |integer_core_and_order|::BinaryDivSqrtOps;
             mutable division: |nat_div|::NatDivOps;
             mutable root: |nat_isqrt|::NatIsqrtOps;
             mutable hom: |pos_homomorphisms|::PosHomomorphisms;
@@ -852,7 +880,7 @@ public machine ensure_binary_div_sqrt_ops(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.mul_laws,
@@ -861,13 +889,25 @@ public machine ensure_binary_div_sqrt_ops(
                 theory.binary_ops,
                 @mutable division
             );
-            |nat_isqrt|::emit(arena, terms, memo, work, decls, theory.core, theory.order_laws, theory.mul_laws, theory.compare_ops, @division, @mutable root);
+            |nat_isqrt|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                declarations,
+                theory.core,
+                theory.order_laws,
+                theory.mul_laws,
+                theory.compare_ops,
+                @division,
+                @mutable root
+            );
             |pos_homomorphisms|::emit(
                 arena,
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.mul_laws,
@@ -882,7 +922,7 @@ public machine ensure_binary_div_sqrt_ops(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 theory.core,
                 theory.order_laws,
                 theory.binary_add_laws,
@@ -894,7 +934,7 @@ public machine ensure_binary_div_sqrt_ops(
                 @hom,
                 @mutable ops
             );
-            match |ico|::complete(arena, before) {
+            match |integer_core_and_order|::complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.binary_div_sqrt = ops;

@@ -106,8 +106,8 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     assert_eq!(fragments(2), [(0, 8, 0, 0, 5)]);
     assert_eq!(member(3), &AuthoredFieldStorage::Direct { byte_offset: 1 });
     let run = project::omega(artifact.path(), &["run", "--target", target, "header.psi"]);
-    let (ok, stderr) = project::status(&run);
-    assert!(ok && stderr.is_empty(), "{run:?}");
+    let (command_succeeded, stderr) = project::status(&run);
+    assert!(command_succeeded && stderr.is_empty(), "{run:?}");
 
     let mut corrupt = module.clone();
     let recipe = corrupt.layouts.target_layout_applications[application_index].realizations
@@ -194,10 +194,11 @@ fn one_bit_placement_cannot_store_a_byte_boolean() {
             &[("main.omg", &source), ("build.omg", BUILD)],
         );
         let check = project::omega(program.path(), &["--check", "build.omg"]);
-        let (ok, stderr) = project::status(&check);
+        let (command_succeeded, stderr) = project::status(&check);
         assert!(
-            !ok && stderr
-                .contains("fragment source ranges do not tile the declaration representation"),
+            !command_succeeded
+                && stderr
+                    .contains("fragment source ranges do not tile the declaration representation"),
             "{spelling}: {check:?}"
         );
     }
@@ -259,8 +260,11 @@ fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
             &[("main.omg", &source), ("build.omg", BUILD)],
         );
         let check = project::omega(program.path(), &["--check", "build.omg"]);
-        let (ok, stderr) = project::status(&check);
-        assert!(!ok && stderr.contains(expected), "{expected}: {check:?}");
+        let (command_succeeded, stderr) = project::status(&check);
+        assert!(
+            !command_succeeded && stderr.contains(expected),
+            "{expected}: {check:?}"
+        );
     }
     let complete = refined
         .replace(
@@ -328,10 +332,11 @@ fn an_exclusive_raw_view_requires_establishment_and_handback_evidence() {
         &[("main.omg", &source), ("build.omg", BUILD)],
     );
     let output = project::omega(program.path(), &["--check", "build.omg"]);
-    let (ok, stderr) = project::status(&output);
+    let (command_succeeded, stderr) = project::status(&output);
     assert!(
-        !ok && stderr
-            .contains("exclusive storage view without establishment and handback evidence"),
+        !command_succeeded
+            && stderr
+                .contains("exclusive storage view without establishment and handback evidence"),
         "{output:?}"
     );
 }

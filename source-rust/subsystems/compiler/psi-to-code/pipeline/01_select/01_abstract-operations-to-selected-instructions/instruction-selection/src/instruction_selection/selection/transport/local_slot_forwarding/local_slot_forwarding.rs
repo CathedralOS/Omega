@@ -192,11 +192,11 @@ pub(super) struct LocalSlotScratch {
 
 fn inst_belongs_to_foreign_call(
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
-    inst: &selected_instructions::SelectedInstruction,
+    instruction: &selected_instructions::SelectedInstruction,
 ) -> bool {
     !sorted_foreign_ops.is_empty()
-        && !inst.provenance.operations.is_empty()
-        && inst
+        && !instruction.provenance.operations.is_empty()
+        && instruction
             .provenance
             .operations
             .iter()
@@ -280,10 +280,13 @@ fn compute_known_zero_extended_bytes_into(
                         && !inst.operands[0].early_clobber
                         && inst.implicit_defs.is_empty() =>
                 {
-                    let dst = inst.operands[0].virtual_register;
-                    if usage.is_ssa_value(dst) && (dst.0 as usize) < vreg_count {
+                    let destination_register = inst.operands[0].virtual_register;
+                    if usage.is_ssa_value(destination_register)
+                        && (destination_register.0 as usize) < vreg_count
+                    {
                         let w = zero_extended_width_for_constant(value);
-                        width[dst.0 as usize] = width[dst.0 as usize].min(w);
+                        width[destination_register.0 as usize] =
+                            width[destination_register.0 as usize].min(w);
                     }
                 }
                 SelectedInstructionKind::Load8 { .. }
@@ -297,8 +300,10 @@ fn compute_known_zero_extended_bytes_into(
                         && !inst.operands[1].early_clobber
                         && inst.implicit_defs.is_empty() =>
                 {
-                    let dst = inst.operands[1].virtual_register;
-                    if usage.is_ssa_value(dst) && (dst.0 as usize) < vreg_count {
+                    let destination_register = inst.operands[1].virtual_register;
+                    if usage.is_ssa_value(destination_register)
+                        && (destination_register.0 as usize) < vreg_count
+                    {
                         #[allow(
                             clippy::wildcard_enum_match_arm,
                             reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -308,7 +313,8 @@ fn compute_known_zero_extended_bytes_into(
                             SelectedInstructionKind::Load16 { .. } => 2,
                             _ => 4,
                         };
-                        width[dst.0 as usize] = width[dst.0 as usize].min(w);
+                        width[destination_register.0 as usize] =
+                            width[destination_register.0 as usize].min(w);
                     }
                 }
                 SelectedInstructionKind::CopyI64
@@ -325,10 +331,12 @@ fn compute_known_zero_extended_bytes_into(
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if src != dst && usage.is_ssa_value(dst) {
-                        copy_edges.push((src, dst));
+                    let source_register = inst.operands[0].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
+                    if source_register != destination_register
+                        && usage.is_ssa_value(destination_register)
+                    {
+                        copy_edges.push((source_register, destination_register));
                     }
                 }
                 _ => {}
@@ -339,7 +347,7 @@ fn compute_known_zero_extended_bytes_into(
         && build_vreg_edge_csr_into(
             vreg_count,
             copy_edges,
-            |(src, _)| src.0 as usize,
+            |(source_register, _)| source_register.0 as usize,
             csr_offsets,
             csr_cursor,
             csr_edge_indices,
@@ -356,21 +364,21 @@ fn compute_known_zero_extended_bytes_into(
         }
         let mut head = 0usize;
         while head < worklist.len() {
-            let src_index = worklist[head] as usize;
+            let source_index = worklist[head] as usize;
             head += 1;
-            in_worklist[src_index] = false;
-            let src_width = width[src_index];
-            let start = csr_offsets[src_index] as usize;
-            let end = csr_offsets[src_index + 1] as usize;
+            in_worklist[source_index] = false;
+            let source_width = width[source_index];
+            let start = csr_offsets[source_index] as usize;
+            let end = csr_offsets[source_index + 1] as usize;
             for &edge_index in &csr_edge_indices[start..end] {
-                let dst_index = copy_edges[edge_index as usize].1.0 as usize;
-                if dst_index < vreg_count && src_width < width[dst_index] {
-                    width[dst_index] = src_width;
-                    if csr_offsets[dst_index] < csr_offsets[dst_index + 1]
-                        && !in_worklist[dst_index]
+                let destination_index = copy_edges[edge_index as usize].1.0 as usize;
+                if destination_index < vreg_count && source_width < width[destination_index] {
+                    width[destination_index] = source_width;
+                    if csr_offsets[destination_index] < csr_offsets[destination_index + 1]
+                        && !in_worklist[destination_index]
                     {
-                        in_worklist[dst_index] = true;
-                        worklist.push(dst_index as u32);
+                        in_worklist[destination_index] = true;
+                        worklist.push(destination_index as u32);
                     }
                 }
             }
@@ -416,8 +424,14 @@ fn build_vreg_edge_csr_into<T>(
     true
 }
 
-fn can_take_return_fixed_use(function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
-    let Some(vreg) = function.virtual_registers.get(reg.0 as usize) else {
+fn can_take_return_fixed_use(
+    function: &SelectedFunction,
+    virtual_register_id: VirtualRegisterId,
+) -> bool {
+    let Some(vreg) = function
+        .virtual_registers
+        .get(virtual_register_id.0 as usize)
+    else {
         return false;
     };
     !matches!(
@@ -433,11 +447,11 @@ fn analyze_fixed_uses_into(
     non_return_fixed: &mut Vec<bool>,
     return_fixed_uses: &mut Vec<u32>,
 ) {
-    let n = function.virtual_registers.len();
+    let virtual_register_count = function.virtual_registers.len();
     non_return_fixed.clear();
-    non_return_fixed.resize(n, false);
+    non_return_fixed.resize(virtual_register_count, false);
     return_fixed_uses.clear();
-    return_fixed_uses.resize(n, 0);
+    return_fixed_uses.resize(virtual_register_count, 0);
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -452,7 +466,7 @@ fn analyze_fixed_uses_into(
         for op in &terminator_instruction(&block.terminator).operands {
             if op.fixed_view.is_some() {
                 let idx = op.virtual_register.0 as usize;
-                if idx < n {
+                if idx < virtual_register_count {
                     if is_return && op.access == RegisterOperandAccess::Use {
                         return_fixed_uses[idx] = return_fixed_uses[idx].saturating_add(1);
                     } else {
@@ -479,13 +493,13 @@ fn invalidate_range(
 }
 
 fn resolve_if_active(
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     substitutions: &[Option<VirtualRegisterId>],
 ) -> VirtualRegisterId {
     if substitutions.is_empty() {
-        reg
+        virtual_register_id
     } else {
-        resolve_substitution(reg, substitutions)
+        resolve_substitution(virtual_register_id, substitutions)
     }
 }
 

@@ -123,8 +123,8 @@ public machine take_retained_scope_for_extension(
             match requested.has_target {
                 false -> TakeScopeResult { status: SCOPE_OK, slot: base },
                 true -> {
-                    let r_idx: u64 = find_root_override(roots, requested.target_hash, 0u64);
-                    match r_idx < roots.length {
+                    let root_override_index: u64 = find_root_override(roots, requested.target_hash, 0u64);
+                    match root_override_index < roots.length {
                         true ->
                             TakeScopeResult {
                                 status: SCOPE_OK,
@@ -135,7 +135,7 @@ public machine take_retained_scope_for_extension(
                                     carrier_layout_hash: base.carrier_layout_hash,
                                     address_model_hash: base.address_model_hash,
                                     has_application_roots: true,
-                                    application_roots_hash: roots[r_idx].roots_hash
+                                    application_roots_hash: roots[root_override_index].roots_hash
                                 }
                             },
                         false -> TakeScopeResult { status: SCOPE_OK, slot: base }

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Comprehensive positive and negative unit tests for the Stage 06 linear
 // arithmetic prover (`linear.omg`): checked integer arithmetic, affine
 // expression normalization and cancellation, unimodular Gaussian elimination
@@ -163,7 +163,7 @@ machine make_value_atom_desc(
 }
 
 machine fill_distinct_atoms_step(
-    term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
     current_form: |linear_prover|::LinearForm,
     current_index: u64,
     target_count: u64
@@ -239,13 +239,13 @@ public machine test_affine_expression_normalization_and_cancellation()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             mutable nodes: [|linear_prover|::LinearExprNode; 24];
             mutable atoms: [|linear_prover|::AtomDescriptor; 16];
 
@@ -399,7 +399,7 @@ public machine test_affine_expression_normalization_and_cancellation()
             assert_condition(embedded_opaque.form.term_count == 1u64);
             assert_condition(embedded_opaque.next_atom_count == 3u64);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -408,18 +408,18 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             // 1:1 port of Rust `linear.rs::elimination_requires_whole_uses_even_with_an_exact_rational_solution`.
             let unit_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);
-            let doubled_res: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_scale(term_store, @unit_form, 2i64);
-            assert_condition(doubled_res.succeeded);
-            let doubled_form: |linear_prover|::LinearForm = doubled_res.form;
+            let doubled_result: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_scale(term_store, @unit_form, 2i64);
+            assert_condition(doubled_result.succeeded);
+            let doubled_form: |linear_prover|::LinearForm = doubled_result.form;
 
             mutable working_uses: [i64; 4];
             mutable contradiction_uses: [i64; 4];
@@ -633,7 +633,7 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
             );
             assert_condition(inconsistent_built.succeeded && inconsistent_built.has_contradiction && inconsistent_built.contradiction_constant != 0i64);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -642,13 +642,13 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             // Atom 0: remaining (unsigned u64, nonnegative)
             // Atom 1: index (unsigned u64, nonnegative)
             // Atom 2: length (unsigned u64, nonnegative)
@@ -863,7 +863,7 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
             );
             assert_condition(signed_sub_check.no_underflow && !signed_sub_check.no_overflow && !signed_sub_check.safe);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -872,13 +872,13 @@ public machine test_linear_inequality_chaining_and_contradictions()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             // Atom 0: first_var (signed), Atom 1: second_var (signed), Atom 2: third_var (signed), Atom 3: unsigned_count (unsigned)
             let atoms: [|linear_prover|::AtomDescriptor; 4] = [
                 make_value_atom_desc(20u64, |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL, false),
@@ -1211,7 +1211,7 @@ public machine test_linear_inequality_chaining_and_contradictions()
                 @mutable exact_coeffs[..]
             ).contradictory);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -1220,13 +1220,13 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             // Grow past the old inline capacity and preserve earlier snapshots.
             let empty_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_zero();
             let full_form_result: |linear_prover|::LinearFormResult = fill_distinct_atoms_step(term_store, empty_form, 0u64, 32u64);
@@ -1384,39 +1384,39 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
             equality_definitions[4u64].dep_start = 4u64;
             dependencies[4u64] = 5u64;
 
-            mutable kept_defs_scratch: [u64; 8];
+            mutable kept_definitions_scratch: [u64; 8];
             mutable worklist_scratch: [u64; 8];
             mutable seen_scratch: [u64; 8];
 
             mutable kept_all: [u64; 8];
-            let kept_all_res: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+            let kept_all_result: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
                 @dependencies[..],
                 @equality_definitions[..],
                 5u64,
                 false,
-                @mutable kept_defs_scratch[..],
+                @mutable kept_definitions_scratch[..],
                 @mutable worklist_scratch[..],
                 @mutable seen_scratch[..],
                 @mutable kept_all[..]
             );
-            assert_condition(kept_all_res.succeeded && kept_all_res.kept_count == 3u64);
+            assert_condition(kept_all_result.succeeded && kept_all_result.kept_count == 3u64);
             assert_condition(kept_all[0u64] == 10u64 && kept_all[1u64] == 11u64 && kept_all[2u64] == 13u64);
 
             mutable kept_linear: [u64; 8];
-            let kept_linear_res: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+            let kept_linear_result: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
                 @dependencies[..],
                 @equality_definitions[..],
                 5u64,
                 true,
-                @mutable kept_defs_scratch[..],
+                @mutable kept_definitions_scratch[..],
                 @mutable worklist_scratch[..],
                 @mutable seen_scratch[..],
                 @mutable kept_linear[..]
             );
-            assert_condition(kept_linear_res.succeeded && kept_linear_res.kept_count == 2u64);
+            assert_condition(kept_linear_result.succeeded && kept_linear_result.kept_count == 2u64);
             assert_condition(kept_linear[0u64] == 10u64 && kept_linear[1u64] == 11u64);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -1481,7 +1481,7 @@ machine build_deep_add_chain(
 }
 
 machine build_chain_equations(
-    term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
     equations: @mutable [|linear_prover|::LinearForm],
     count: u64,
     index: u64
@@ -1496,11 +1496,11 @@ machine build_chain_equations(
         false -> {},
         true -> {
             let cur_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(index);
-            let prev_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(index - 1u64);
-            let diff: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @cur_atom, @prev_atom);
-            assert_condition(diff.succeeded);
+            let previous_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(index - 1u64);
+            let difference: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @cur_atom, @previous_atom);
+            assert_condition(difference.succeeded);
             let one_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(1i64);
-            let eq_form: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @diff.form, @one_form);
+            let eq_form: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @difference.form, @one_form);
             assert_condition(eq_form.succeeded);
             equations[index] = eq_form.form;
             build_chain_equations(term_store, equations, count, index + 1u64)
@@ -1541,13 +1541,13 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
-            let term_store: @mutable |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = @mutable store;
             // 1. Regression for Euclidean odd-swap pivot_atom preservation:
             // eq0: 2*x - 4 = 0, eq1: x - 2 = 0 -> single swap must preserve basis[0].pivot_atom == 0.
             let atom_x: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);
@@ -1697,9 +1697,9 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
             // a_0 = 10, a_k = a_{k-1} + 1 for k = 1..39 => a_39 = 49.
             mutable chain_eqs: [|linear_prover|::LinearForm; 40];
             let const_ten: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(10i64);
-            let eq0_res: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @atom_x, @const_ten);
-            assert_condition(eq0_res.succeeded);
-            chain_eqs[0u64] = eq0_res.form;
+            let fourth_linear_form_result: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(term_store, @atom_x, @const_ten);
+            assert_condition(fourth_linear_form_result.succeeded);
+            chain_eqs[0u64] = fourth_linear_form_result.form;
             build_chain_equations(term_store, @mutable chain_eqs[..], 40u64, 1u64);
 
             mutable flat_basis: [|linear_prover|::LinearBasisRow; 40];
@@ -1726,7 +1726,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
             let atom_39: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(39u64);
             let atom_38: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(38u64);
-            let val_39: |linear_prover|::OptionalI64 = |arith_ep|::arithmetic_solve_linear_constant_slice(
+            let value_39: |linear_prover|::OptionalI64 = |arith_ep|::arithmetic_solve_linear_constant_slice(
                 term_store,
                 @flat_basis[..],
                 @flat_basis_uses[..],
@@ -1736,10 +1736,10 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
                 @mutable flat_working_uses[..],
                 @mutable flat_exact_coeffs[..]
             );
-            assert_condition(val_39.present && val_39.value == 49i64);
+            assert_condition(value_39.present && value_39.value == 49i64);
 
             // This equality requires the complete 40-row chain.
-            let const_49: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(49i64);
+            let constant_49: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(49i64);
             let over_chain_eq: |linear_prover|::TargetReductionSliceResult = |arith_ep|::arithmetic_solve_linear_equality_from_basis_slice(
                 term_store,
                 @flat_basis[..],
@@ -1747,7 +1747,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
                 flat_built.basis_count,
                 40u64,
                 @atom_39,
-                @const_49,
+                @constant_49,
                 @mutable flat_working_uses[..],
                 @mutable flat_exact_coeffs[..]
             );
@@ -1786,7 +1786,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
             );
             assert_condition(local_order.solved && local_order.residual == -1i64 && local_order.used_equation_count == 1u64);
 
-            let const_50: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(50i64);
+            let constant_50: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(50i64);
             assert_condition(|arith_ep|::arithmetic_check_linear_equality_contradiction_slice(
                 term_store,
                 @flat_basis[..],
@@ -1794,7 +1794,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
                 flat_built.basis_count,
                 40u64,
                 @atom_39,
-                @const_50,
+                @constant_50,
                 @mutable flat_working_uses[..],
                 @mutable flat_exact_coeffs[..]
             ));
@@ -1824,65 +1824,65 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
             // 4. Acyclic value equality filtering beyond legacy 64-definition cap (72-node chain + 1 cycle).
             mutable dependencies: [u64; 73];
-            mutable chain_defs: [|linear_prover|::ValueEqualityDef; 73];
-            build_acyclic_chain_defs(@mutable dependencies[..], @mutable chain_defs[..], 72u64, 0u64);
-            chain_defs[72u64].fact_index = 999u64;
-            chain_defs[72u64].subject_id = 72u64;
-            chain_defs[72u64].is_value_subject = true;
-            chain_defs[72u64].is_integer_subject = true;
-            chain_defs[72u64].is_linear_rhs = true;
-            chain_defs[72u64].is_self_equal = false;
-            chain_defs[72u64].dep_count = 1u64;
-            chain_defs[72u64].dep_start = 72u64;
+            mutable chain_definitions: [|linear_prover|::ValueEqualityDef; 73];
+            build_acyclic_chain_defs(@mutable dependencies[..], @mutable chain_definitions[..], 72u64, 0u64);
+            chain_definitions[72u64].fact_index = 999u64;
+            chain_definitions[72u64].subject_id = 72u64;
+            chain_definitions[72u64].is_value_subject = true;
+            chain_definitions[72u64].is_integer_subject = true;
+            chain_definitions[72u64].is_linear_rhs = true;
+            chain_definitions[72u64].is_self_equal = false;
+            chain_definitions[72u64].dep_count = 1u64;
+            chain_definitions[72u64].dep_start = 72u64;
             dependencies[72u64] = 0u64;
 
-            mutable kept_defs_buf: [u64; 80];
-            mutable worklist_buf: [u64; 80];
-            mutable seen_buf: [u64; 80];
-            mutable kept_facts_buf: [u64; 80];
-            fill_u64_dirty(@mutable kept_defs_buf[..], 8888u64, 0u64);
-            fill_u64_dirty(@mutable worklist_buf[..], 8888u64, 0u64);
-            fill_u64_dirty(@mutable seen_buf[..], 8888u64, 0u64);
-            fill_u64_dirty(@mutable kept_facts_buf[..], 8888u64, 0u64);
+            mutable kept_definitions_buffer: [u64; 80];
+            mutable worklist_buffer: [u64; 80];
+            mutable seen_buffer: [u64; 80];
+            mutable kept_facts_buffer: [u64; 80];
+            fill_u64_dirty(@mutable kept_definitions_buffer[..], 8888u64, 0u64);
+            fill_u64_dirty(@mutable worklist_buffer[..], 8888u64, 0u64);
+            fill_u64_dirty(@mutable seen_buffer[..], 8888u64, 0u64);
+            fill_u64_dirty(@mutable kept_facts_buffer[..], 8888u64, 0u64);
 
             let filtered_ok: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
                 @dependencies[..],
-                @chain_defs[..],
+                @chain_definitions[..],
                 73u64,
                 true,
-                @mutable kept_defs_buf[..],
-                @mutable worklist_buf[..],
-                @mutable seen_buf[..],
-                @mutable kept_facts_buf[..]
+                @mutable kept_definitions_buffer[..],
+                @mutable worklist_buffer[..],
+                @mutable seen_buffer[..],
+                @mutable kept_facts_buffer[..]
             );
             assert_condition(filtered_ok.succeeded && filtered_ok.kept_count == 72u64);
-            assert_condition(kept_facts_buf[0u64] == 100u64 && kept_facts_buf[71u64] == 171u64);
+            assert_condition(kept_facts_buffer[0u64] == 100u64 && kept_facts_buffer[71u64] == 171u64);
 
             // Fail-closed twins for undersized kept_defs_buf and seen_buf.
             let short_kept_fail: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
                 @dependencies[..],
-                @chain_defs[..],
+                @chain_definitions[..],
                 73u64,
                 true,
-                @mutable kept_defs_buf[0u64..64u64],
-                @mutable worklist_buf[..],
-                @mutable seen_buf[..],
-                @mutable kept_facts_buf[..]
+                @mutable kept_definitions_buffer[0u64..64u64],
+                @mutable worklist_buffer[..],
+                @mutable seen_buffer[..],
+                @mutable kept_facts_buffer[..]
             );
             assert_condition(!short_kept_fail.succeeded);
             let short_seen_fail: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
                 @dependencies[..],
-                @chain_defs[..],
+                @chain_definitions[..],
                 73u64,
                 true,
-                @mutable kept_defs_buf[..],
-                @mutable worklist_buf[..],
-                @mutable seen_buf[0u64..4u64],
-                @mutable kept_facts_buf[..]
+                @mutable kept_definitions_buffer[..],
+                @mutable worklist_buffer[..],
+                @mutable seen_buffer[0u64..4u64],
+                @mutable kept_facts_buffer[..]
             );
             assert_condition(!short_seen_fail.succeeded);
 
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -1959,12 +1959,12 @@ public machine test_wide_equation_and_dependency_ranges()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable store: |dyn|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
             mutable equations: [|linear_prover|::LinearForm; 257];
             equations[256u64] = |linear_prover|::linear_form_atom(7u64);
             mutable basis: [|linear_prover|::LinearBasisRow; 1];
@@ -1991,7 +1991,7 @@ public machine test_wide_equation_and_dependency_ranges()
                 @mutable contradiction[..]
             );
             assert_condition(!short.succeeded);
-            |dyn|::release::<|linear_prover|::LinearTerm>(move store);
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move store);
         }
     };
 }
@@ -2000,12 +2000,12 @@ public machine test_cycle_in_ninth_dependency()
     satisfies LinearArithmeticTests::run
     crashes? Trap
 {
-    match |dyn|::allocate_zeroed::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable edges: |dyn|::DynamicBuffer<u64> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable edges: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
             mutable definitions: [|linear_prover|::ValueEqualityDef; 1];
             definitions[0u64].is_integer_subject = true;
             definitions[0u64].subject_id = 9u64;
@@ -2014,9 +2014,9 @@ public machine test_cycle_in_ninth_dependency()
             mutable worklist: [u64; 9];
             mutable seen: [u64; 9];
             mutable facts: [u64; 1];
-            assert_condition(|dyn|::resize_zeroed_in_place::<u64>(@mutable edges, 9u64));
+            assert_condition(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable edges, 9u64));
             let before: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
-                |dyn|::as_slice::<u64>(@edges),
+                |dynamic_buffer|::as_slice::<u64>(@edges),
                 @definitions[..],
                 1u64,
                 false,
@@ -2026,11 +2026,11 @@ public machine test_cycle_in_ninth_dependency()
                 @mutable facts[..]
             );
             assert_condition(before.succeeded && before.kept_count == 1u64);
-            let dependencies: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable edges);
+            let dependencies: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable edges);
             assert_condition(dependencies.length == 9u64);
             dependencies[8u64] = 9u64;
             let after: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
-                |dyn|::as_slice::<u64>(@edges),
+                |dynamic_buffer|::as_slice::<u64>(@edges),
                 @definitions[..],
                 1u64,
                 false,
@@ -2040,7 +2040,7 @@ public machine test_cycle_in_ninth_dependency()
                 @mutable facts[..]
             );
             assert_condition(after.succeeded && after.kept_count == 0u64);
-            |dyn|::release::<u64>(move edges);
+            |dynamic_buffer|::release::<u64>(move edges);
         }
     };
 }

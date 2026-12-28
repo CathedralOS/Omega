@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/vectorize/diff.rs`
 // 1:1 with zero heap allocation and proved totality.
 
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use integer_arithmetic.omg as integer;
 
 public const DIFF_PATTERN_NONE: u8 = 0u8;
@@ -64,7 +64,7 @@ machine no_diamond_match(
         result_value_id: 0u64,
         left_value_id: 0u64,
         right_value_id: 0u64,
-        scalar_type: |ir|::SCALAR_TYPE_INVALID,
+        scalar_type: |abstract_operation_program|::SCALAR_TYPE_INVALID,
         merge_block_index: 0u64
     }
 }
@@ -72,12 +72,12 @@ machine no_diamond_match(
 machine is_vectorizable_diff_width(
     scalar_type: u8
 ) -> bool8 {
-    let bits: u16 = |ir|::integer_bits(scalar_type);
+    let bits: u16 = |abstract_operation_program|::integer_bits(scalar_type);
     bits == 8u16 || bits == 16u16 || bits == 32u16
 }
 
 machine find_block_index_by_id(
-    blocks: @[|ir|::AbstractBlockEntry],
+    blocks: @[|abstract_operation_program|::AbstractBlockEntry],
     block_count: u64,
     target_id: u64
 ) -> OptBlockIndex
@@ -88,7 +88,7 @@ machine find_block_index_by_id(
     scan(blocks, block_count, target_id, 0u64)
 
     machine scan(
-        items: @[|ir|::AbstractBlockEntry],
+        items: @[|abstract_operation_program|::AbstractBlockEntry],
         limit: u64,
         wanted: u64,
         entry_index: u64
@@ -111,16 +111,16 @@ machine find_block_index_by_id(
 }
 
 machine find_boolean_constant(
-    ops: @[|ir|::AbstractOperationEntry],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
     limit: u64,
     value_id: u64
 ) -> OptBool
-    requires limit <= ops.length
+    requires limit <= operations.length
 {
-    scan(ops, limit, value_id, 0u64)
+    scan(operations, limit, value_id, 0u64)
 
     machine scan(
-        items: @[|ir|::AbstractOperationEntry],
+        items: @[|abstract_operation_program|::AbstractOperationEntry],
         end: u64,
         wanted: u64,
         index: u64
@@ -131,8 +131,8 @@ machine find_boolean_constant(
         let outcome: OptBool = match index >= end {
             true -> OptBool { found: false, value: false },
             false -> {
-                let operation: |ir|::AbstractOperationEntry = items[index];
-                match operation.operation_kind == |ir|::ADMIT_OP_CONST_BOOL && operation.result_value_id == wanted {
+                let operation: |abstract_operation_program|::AbstractOperationEntry = items[index];
+                match operation.operation_kind == |abstract_operation_program|::ADMIT_OP_CONST_BOOL && operation.result_value_id == wanted {
                     true -> OptBool { found: true, value: operation.immediate_magnitude != 0u64 },
                     false -> scan(items, end, wanted, index + 1u64)
                 }
@@ -143,17 +143,17 @@ machine find_boolean_constant(
 }
 
 machine is_zero_int_constant(
-    ops: @[|ir|::AbstractOperationEntry],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
     limit: u64,
     value_id: u64,
     signed_only: bool8
 ) -> bool8
-    requires limit <= ops.length
+    requires limit <= operations.length
 {
-    scan(ops, limit, value_id, signed_only, 0u64)
+    scan(operations, limit, value_id, signed_only, 0u64)
 
     machine scan(
-        items: @[|ir|::AbstractOperationEntry],
+        items: @[|abstract_operation_program|::AbstractOperationEntry],
         end: u64,
         wanted: u64,
         require_signed: bool8,
@@ -165,9 +165,9 @@ machine is_zero_int_constant(
         let outcome: bool8 = match index >= end {
             true -> false,
             false -> {
-                let operation: |ir|::AbstractOperationEntry = items[index];
-                let matches_zero: bool8 = operation.operation_kind == |ir|::ADMIT_OP_CONST_INT && operation.result_value_id == wanted && operation.immediate_magnitude == 0u64
-                    && !operation.immediate_negative && (!require_signed || |ir|::signed_integer(operation.result_scalar_type));
+                let operation: |abstract_operation_program|::AbstractOperationEntry = items[index];
+                let matches_zero: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_CONST_INT && operation.result_value_id == wanted
+                    && operation.immediate_magnitude == 0u64 && !operation.immediate_negative && (!require_signed || |abstract_operation_program|::signed_integer(operation.result_scalar_type));
                 match matches_zero {
                     true -> true,
                     false -> scan(items, end, wanted, require_signed, index + 1u64)
@@ -191,22 +191,22 @@ machine min_u64(
 }
 
 machine resolve_comparison(
-    body_ops: @[|ir|::AbstractOperationEntry],
+    body_operations: @[|abstract_operation_program|::AbstractOperationEntry],
     condition_id: u64
 ) -> ComparisonMatch
-    ensures result.consumed_start <= body_ops.length
+    ensures result.consumed_start <= body_operations.length
 {
-    step(body_ops, body_ops.length, condition_id, false, body_ops.length)
+    step(body_operations, body_operations.length, condition_id, false, body_operations.length)
 
     machine step(
-        ops: @[|ir|::AbstractOperationEntry],
+        operations: @[|abstract_operation_program|::AbstractOperationEntry],
         remaining: u64,
         target: u64,
         inverted: bool8,
         consumed_end: u64
     ) -> ComparisonMatch
-        requires remaining <= ops.length && consumed_end <= ops.length
-        ensures result.consumed_start <= ops.length
+        requires remaining <= operations.length && consumed_end <= operations.length
+        ensures result.consumed_start <= operations.length
         terminates by remaining
     {
         let outcome: ComparisonMatch = match remaining == 0u64 {
@@ -219,31 +219,31 @@ machine resolve_comparison(
                 },
             false -> {
                 let index: u64 = remaining - 1u64;
-                let operation: |ir|::AbstractOperationEntry = ops[index];
+                let operation: |abstract_operation_program|::AbstractOperationEntry = operations[index];
                 match operation.result_value_id != target {
-                    true -> step(ops, index, target, inverted, consumed_end),
+                    true -> step(operations, index, target, inverted, consumed_end),
                     false -> {
-                        match operation.operation_kind == |ir|::ADMIT_OP_NOT {
-                            true -> step(ops, index, operation.left_value_id, !inverted, index),
+                        match operation.operation_kind == |abstract_operation_program|::ADMIT_OP_NOT {
+                            true -> step(operations, index, operation.left_value_id, !inverted, index),
                             false -> {
-                                match operation.operation_kind == |ir|::ADMIT_OP_COMPARE {
-                                    false -> step(ops, index, target, inverted, consumed_end),
+                                match operation.operation_kind == |abstract_operation_program|::ADMIT_OP_COMPARE {
+                                    false -> step(operations, index, target, inverted, consumed_end),
                                     true -> {
-                                        match operation.comparison.predicate == |ir|::COMPARE_EQUAL && operation.comparison.left_type == |ir|::SCALAR_TYPE_BOOL
-                                                && operation.comparison.right_type == |ir|::SCALAR_TYPE_BOOL {
+                                        match operation.comparison.predicate == |abstract_operation_program|::COMPARE_EQUAL && operation.comparison.left_type == |abstract_operation_program|::SCALAR_TYPE_BOOL
+                                                && operation.comparison.right_type == |abstract_operation_program|::SCALAR_TYPE_BOOL {
                                             true -> {
-                                                let rhs_const: OptBool = find_boolean_constant(ops, index, operation.right_value_id);
-                                                match rhs_const.found {
+                                                let right_operand_const: OptBool = find_boolean_constant(operations, index, operation.right_value_id);
+                                                match right_operand_const.found {
                                                     true -> {
-                                                        let next_inv: bool8 = match rhs_const.value {
+                                                        let next_inv: bool8 = match right_operand_const.value {
                                                             true -> inverted,
                                                             false -> !inverted
                                                         };
-                                                        step(ops, index, operation.left_value_id, next_inv, index)
+                                                        step(operations, index, operation.left_value_id, next_inv, index)
                                                     },
                                                     false -> {
-                                                        let lhs_const: OptBool = find_boolean_constant(ops, index, operation.left_value_id);
-                                                        match lhs_const.found {
+                                                        let left_operand_const: OptBool = find_boolean_constant(operations, index, operation.left_value_id);
+                                                        match left_operand_const.found {
                                                             false ->
                                                                 ComparisonMatch {
                                                                     found: false,
@@ -253,18 +253,18 @@ machine resolve_comparison(
                                                                     true_when_left_ge: false
                                                                 },
                                                             true -> {
-                                                                let next_inv: bool8 = match lhs_const.value {
+                                                                let next_inv: bool8 = match left_operand_const.value {
                                                                     true -> inverted,
                                                                     false -> !inverted
                                                                 };
-                                                                step(ops, index, operation.right_value_id, next_inv, index)
+                                                                step(operations, index, operation.right_value_id, next_inv, index)
                                                             }
                                                         }
                                                     }
                                                 }
                                             },
                                             false -> {
-                                                match operation.comparison.predicate == |ir|::COMPARE_LESS_THAN || operation.comparison.predicate == |ir|::COMPARE_LESS_OR_EQUAL {
+                                                match operation.comparison.predicate == |abstract_operation_program|::COMPARE_LESS_THAN || operation.comparison.predicate == |abstract_operation_program|::COMPARE_LESS_OR_EQUAL {
                                                     true ->
                                                         ComparisonMatch {
                                                             found: true,
@@ -273,7 +273,7 @@ machine resolve_comparison(
                                                             right: operation.right_value_id,
                                                             true_when_left_ge: inverted
                                                         },
-                                                    false -> step(ops, index, target, inverted, consumed_end)
+                                                    false -> step(operations, index, target, inverted, consumed_end)
                                                 }
                                             }
                                         }
@@ -296,15 +296,15 @@ data PrefixZeroScan [copy] {
 }
 
 machine scan_zero_prefix(
-    ops: @[|ir|::AbstractOperationEntry],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
     count: u64
 ) -> PrefixZeroScan
-    requires count <= ops.length
+    requires count <= operations.length
 {
-    step(ops, count, 0u64, false, 0u64)
+    step(operations, count, 0u64, false, 0u64)
 
     machine step(
-        items: @[|ir|::AbstractOperationEntry],
+        items: @[|abstract_operation_program|::AbstractOperationEntry],
         limit: u64,
         index: u64,
         has_zero: bool8,
@@ -316,8 +316,9 @@ machine scan_zero_prefix(
         let outcome: PrefixZeroScan = match index >= limit {
             true -> PrefixZeroScan { ok: true, has_zero: has_zero, zero_value_id: zero_id },
             false -> {
-                let operation: |ir|::AbstractOperationEntry = items[index];
-                let is_zero: bool8 = operation.operation_kind == |ir|::ADMIT_OP_CONST_INT && operation.immediate_magnitude == 0u64 && !operation.immediate_negative;
+                let operation: |abstract_operation_program|::AbstractOperationEntry = items[index];
+                let is_zero: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_CONST_INT && operation.immediate_magnitude == 0u64
+                    && !operation.immediate_negative;
                 match is_zero {
                     true -> step(items, limit, index + 1u64, true, operation.result_value_id),
                     false -> PrefixZeroScan { ok: false, has_zero: false, zero_value_id: 0u64 }
@@ -334,7 +335,7 @@ machine no_subtract_arm(
         found: false,
         left: 0u64,
         right: 0u64,
-        scalar_type: |ir|::SCALAR_TYPE_INVALID,
+        scalar_type: |abstract_operation_program|::SCALAR_TYPE_INVALID,
         policy: 0u8,
         left_is_local_zero: false,
         merge_param: 0u64
@@ -342,58 +343,58 @@ machine no_subtract_arm(
 }
 
 machine match_subtract_arm(
-    block: |ir|::AbstractBlockEntry,
-    term: |ir|::AbstractTerminatorEntry,
+    block: |abstract_operation_program|::AbstractBlockEntry,
+    terminator: |abstract_operation_program|::AbstractTerminatorEntry,
     expected_merge_id: u64,
-    operations: @[|ir|::AbstractOperationEntry],
-    op_count: u64,
-    bindings: @[|ir|::ScalarBinding],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
+    operation_count: u64,
+    bindings: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64
 ) -> SubtractArmMatch
-    requires op_count <= operations.length && binding_count <= bindings.length
+    requires operation_count <= operations.length && binding_count <= bindings.length
 {
-    let jump_ok: bool8 = term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id && term.edge_structural_arg_count == 0u32
-        && term.scalar_edges.taken.count == 1u64;
+    let jump_ok: bool8 = terminator.terminator_kind == |abstract_operation_program|::ADMIT_TERM_JUMP && terminator.true_target_block == expected_merge_id
+        && terminator.edge_structural_arg_count == 0u32 && terminator.scalar_edges.taken.count == 1u64;
     let arm_start: u64 = block.operations_start as u64;
-    let arm_len: u64 = block.operations_len as u64;
+    let arm_length: u64 = block.operations_len as u64;
     let outcome: SubtractArmMatch = match jump_ok {
         false -> no_subtract_arm(),
         true -> {
-            match arm_len >= 1u64 {
+            match arm_length >= 1u64 {
                 false -> no_subtract_arm(),
                 true -> {
-                    match arm_start <= op_count {
+                    match arm_start <= operation_count {
                         false -> no_subtract_arm(),
                         true -> {
-                            match arm_len <= op_count - arm_start && arm_start <= operations.length && arm_len <= operations.length - arm_start {
+                            match arm_length <= operation_count - arm_start && arm_start <= operations.length && arm_length <= operations.length - arm_start {
                                 false -> no_subtract_arm(),
                                 true -> {
-                                    let bind_idx: u64 = term.scalar_edges.taken.start as u64;
-                                    match bind_idx < binding_count {
+                                    let bind_index: u64 = terminator.scalar_edges.taken.start as u64;
+                                    match bind_index < binding_count {
                                         false -> no_subtract_arm(),
                                         true -> {
-                                            let arm_end: u64 = arm_start + arm_len;
-                                            let arm_ops: @[|ir|::AbstractOperationEntry] = @operations[arm_start..arm_end];
-                                            let binding: |ir|::ScalarBinding = bindings[bind_idx];
-                                            let prefix_len: u64 = arm_ops.length - 1u64;
-                                            let sub_op: |ir|::AbstractOperationEntry = arm_ops[prefix_len];
-                                            let sub_ok: bool8 = sub_op.operation_kind == |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && sub_op.arithmetic.operator == |integer|::OP_SUBTRACT
-                                                && (sub_op.arithmetic.policy == |integer|::OVERFLOW_EXACT || sub_op.arithmetic.policy == |integer|::OVERFLOW_WRAPPING)
-                                                && (binding.argument as u64) == sub_op.result_value_id;
+                                            let arm_end: u64 = arm_start + arm_length;
+                                            let arm_operations: @[|abstract_operation_program|::AbstractOperationEntry] = @operations[arm_start..arm_end];
+                                            let binding: |abstract_operation_program|::ScalarBinding = bindings[bind_index];
+                                            let prefix_length: u64 = arm_operations.length - 1u64;
+                                            let sub_operation: |abstract_operation_program|::AbstractOperationEntry = arm_operations[prefix_length];
+                                            let sub_ok: bool8 = sub_operation.operation_kind == |abstract_operation_program|::ABSTRACT_OP_INTEGER_ARITHMETIC
+                                                && sub_operation.arithmetic.operator == |integer|::OP_SUBTRACT && (sub_operation.arithmetic.policy == |integer|::OVERFLOW_EXACT
+                                                || sub_operation.arithmetic.policy == |integer|::OVERFLOW_WRAPPING) && (binding.argument as u64) == sub_operation.result_value_id;
                                             match sub_ok {
                                                 false -> no_subtract_arm(),
                                                 true -> {
-                                                    let prefix_scan: PrefixZeroScan = scan_zero_prefix(@arm_ops[0u64..prefix_len], prefix_len);
+                                                    let prefix_scan: PrefixZeroScan = scan_zero_prefix(@arm_operations[0u64..prefix_length], prefix_length);
                                                     match prefix_scan.ok {
                                                         false -> no_subtract_arm(),
                                                         true ->
                                                             SubtractArmMatch {
                                                                 found: true,
-                                                                left: sub_op.left_value_id,
-                                                                right: sub_op.right_value_id,
-                                                                scalar_type: sub_op.result_scalar_type,
-                                                                policy: sub_op.arithmetic.policy,
-                                                                left_is_local_zero: prefix_scan.has_zero && prefix_scan.zero_value_id == sub_op.left_value_id,
+                                                                left: sub_operation.left_value_id,
+                                                                right: sub_operation.right_value_id,
+                                                                scalar_type: sub_operation.result_scalar_type,
+                                                                policy: sub_operation.arithmetic.policy,
+                                                                left_is_local_zero: prefix_scan.has_zero && prefix_scan.zero_value_id == sub_operation.left_value_id,
                                                                 merge_param: binding.parameter as u64
                                                             }
                                                     }
@@ -413,24 +414,24 @@ machine match_subtract_arm(
 }
 
 machine match_identity_arm(
-    block: |ir|::AbstractBlockEntry,
-    term: |ir|::AbstractTerminatorEntry,
+    block: |abstract_operation_program|::AbstractBlockEntry,
+    terminator: |abstract_operation_program|::AbstractTerminatorEntry,
     expected_merge_id: u64,
-    bindings: @[|ir|::ScalarBinding],
+    bindings: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64
 ) -> IdentityArmMatch
     requires binding_count <= bindings.length
 {
-    let ok: bool8 = (block.operations_len as u64) == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
-        && term.edge_structural_arg_count == 0u32 && term.scalar_edges.taken.count == 1u64;
+    let ok: bool8 = (block.operations_len as u64) == 0u64 && terminator.terminator_kind == |abstract_operation_program|::ADMIT_TERM_JUMP && terminator.true_target_block == expected_merge_id
+        && terminator.edge_structural_arg_count == 0u32 && terminator.scalar_edges.taken.count == 1u64;
     let outcome: IdentityArmMatch = match ok {
         false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
         true -> {
-            let bind_idx: u64 = term.scalar_edges.taken.start as u64;
-            match bind_idx < binding_count {
+            let bind_index: u64 = terminator.scalar_edges.taken.start as u64;
+            match bind_index < binding_count {
                 false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
                 true -> {
-                    let binding: |ir|::ScalarBinding = bindings[bind_idx];
+                    let binding: |abstract_operation_program|::ScalarBinding = bindings[bind_index];
                     IdentityArmMatch {
                         found: true,
                         argument: binding.argument as u64,
@@ -444,24 +445,24 @@ machine match_identity_arm(
 }
 
 machine match_diamond_patterns(
-    body_ops: @[|ir|::AbstractOperationEntry],
+    body_operations: @[|abstract_operation_program|::AbstractOperationEntry],
     cmp: ComparisonMatch,
-    ge_block: |ir|::AbstractBlockEntry,
-    ge_term: |ir|::AbstractTerminatorEntry,
-    lt_block: |ir|::AbstractBlockEntry,
-    lt_term: |ir|::AbstractTerminatorEntry,
+    ge_block: |abstract_operation_program|::AbstractBlockEntry,
+    ge_term: |abstract_operation_program|::AbstractTerminatorEntry,
+    lt_block: |abstract_operation_program|::AbstractBlockEntry,
+    lt_term: |abstract_operation_program|::AbstractTerminatorEntry,
     merge_block_id: u64,
     merge_block_index: u64,
-    operations: @[|ir|::AbstractOperationEntry],
-    op_count: u64,
-    bindings: @[|ir|::ScalarBinding],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
+    operation_count: u64,
+    bindings: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64
 ) -> DiamondMatchResult
-    requires op_count <= operations.length && binding_count <= bindings.length
+    requires operation_count <= operations.length && binding_count <= bindings.length
 {
     // Pattern 1: Ordered absolute difference `if a >= b { a - b } else { b - a }`.
-    let ge_sub: SubtractArmMatch = match_subtract_arm(ge_block, ge_term, merge_block_id, operations, op_count, bindings, binding_count);
-    let lt_sub: SubtractArmMatch = match_subtract_arm(lt_block, lt_term, merge_block_id, operations, op_count, bindings, binding_count);
+    let ge_sub: SubtractArmMatch = match_subtract_arm(ge_block, ge_term, merge_block_id, operations, operation_count, bindings, binding_count);
+    let lt_sub: SubtractArmMatch = match_subtract_arm(lt_block, lt_term, merge_block_id, operations, operation_count, bindings, binding_count);
     let ordered_ok: bool8 = ge_sub.found && lt_sub.found && ge_sub.merge_param == lt_sub.merge_param && ge_sub.scalar_type == lt_sub.scalar_type
         && is_vectorizable_diff_width(ge_sub.scalar_type) && ge_sub.left == cmp.left && ge_sub.right == cmp.right && lt_sub.left == cmp.right
         && lt_sub.right == cmp.left;
@@ -480,15 +481,11 @@ machine match_diamond_patterns(
         false -> {
             // Pattern 2a: `if x < 0 { 0 -% x } else { x }`.
             let ge_id: IdentityArmMatch = match_identity_arm(ge_block, ge_term, merge_block_id, bindings, binding_count);
-            let rhs_abs_ok: bool8 = is_zero_int_constant(body_ops, body_ops.length, cmp.right, false) && lt_sub.found && ge_id.found && lt_sub.merge_param == ge_id.merge_param
-                && lt_sub.policy == |integer|::OVERFLOW_WRAPPING && |ir|::signed_integer(lt_sub.scalar_type) && is_vectorizable_diff_width(lt_sub.scalar_type)
-                && lt_sub.right == cmp.left && ge_id.argument == cmp.left && (lt_sub.left == cmp.right || lt_sub.left_is_local_zero || is_zero_int_constant(
-                body_ops,
-                body_ops.length,
-                lt_sub.left,
-                true
-            ));
-            match rhs_abs_ok {
+            let right_operand_abs_ok: bool8 = is_zero_int_constant(body_operations, body_operations.length, cmp.right, false) && lt_sub.found
+                && ge_id.found && lt_sub.merge_param == ge_id.merge_param && lt_sub.policy == |integer|::OVERFLOW_WRAPPING && |abstract_operation_program|::signed_integer(lt_sub.scalar_type)
+                && is_vectorizable_diff_width(lt_sub.scalar_type) && lt_sub.right == cmp.left && ge_id.argument == cmp.left && (lt_sub.left == cmp.right
+                || lt_sub.left_is_local_zero || is_zero_int_constant(body_operations, body_operations.length, lt_sub.left, true));
+            match right_operand_abs_ok {
                 true ->
                     DiamondMatchResult {
                         found: true,
@@ -503,15 +500,11 @@ machine match_diamond_patterns(
                 false -> {
                     // Pattern 2b: `if 0 < x { x } else { 0 -% x }`.
                     let lt_id: IdentityArmMatch = match_identity_arm(lt_block, lt_term, merge_block_id, bindings, binding_count);
-                    let lhs_abs_ok: bool8 = is_zero_int_constant(body_ops, body_ops.length, cmp.left, false) && ge_sub.found && lt_id.found && ge_sub.merge_param == lt_id.merge_param
-                        && ge_sub.policy == |integer|::OVERFLOW_WRAPPING && |ir|::signed_integer(ge_sub.scalar_type) && is_vectorizable_diff_width(ge_sub.scalar_type)
-                        && ge_sub.right == cmp.right && lt_id.argument == cmp.right && (ge_sub.left == cmp.left || ge_sub.left_is_local_zero || is_zero_int_constant(
-                        body_ops,
-                        body_ops.length,
-                        ge_sub.left,
-                        true
-                    ));
-                    match lhs_abs_ok {
+                    let left_operand_abs_ok: bool8 = is_zero_int_constant(body_operations, body_operations.length, cmp.left, false) && ge_sub.found
+                        && lt_id.found && ge_sub.merge_param == lt_id.merge_param && ge_sub.policy == |integer|::OVERFLOW_WRAPPING && |abstract_operation_program|::signed_integer(ge_sub.scalar_type)
+                        && is_vectorizable_diff_width(ge_sub.scalar_type) && ge_sub.right == cmp.right && lt_id.argument == cmp.right && (ge_sub.left == cmp.left
+                        || ge_sub.left_is_local_zero || is_zero_int_constant(body_operations, body_operations.length, ge_sub.left, true));
+                    match left_operand_abs_ok {
                         true ->
                             DiamondMatchResult {
                                 found: true,
@@ -533,12 +526,12 @@ machine match_diamond_patterns(
 }
 
 public machine match_vectorize_diff_diamond(
-    blocks: @[|ir|::AbstractBlockEntry],
-    terminators: @[|ir|::AbstractTerminatorEntry],
+    blocks: @[|abstract_operation_program|::AbstractBlockEntry],
+    terminators: @[|abstract_operation_program|::AbstractTerminatorEntry],
     block_count: u64,
-    operations: @[|ir|::AbstractOperationEntry],
+    operations: @[|abstract_operation_program|::AbstractOperationEntry],
     op_count: u64,
-    bindings: @[|ir|::ScalarBinding],
+    bindings: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64,
     body_block_index: u64
 ) -> DiamondMatchResult
@@ -549,62 +542,62 @@ public machine match_vectorize_diff_diamond(
     let outcome: DiamondMatchResult = match body_block_index < block_count {
         false -> no_diamond_match(),
         true -> {
-            let body: |ir|::AbstractBlockEntry = blocks[body_block_index];
-            let body_term: |ir|::AbstractTerminatorEntry = terminators[body_block_index];
-            let branch_ok: bool8 = body_term.terminator_kind == |ir|::ADMIT_TERM_BRANCH && body_term.scalar_edges.taken.count == 0u64 && body_term.scalar_edges.other.count == 0u64
-                && body_term.edge_structural_arg_count == 0u32;
+            let body: |abstract_operation_program|::AbstractBlockEntry = blocks[body_block_index];
+            let body_term: |abstract_operation_program|::AbstractTerminatorEntry = terminators[body_block_index];
+            let branch_ok: bool8 = body_term.terminator_kind == |abstract_operation_program|::ADMIT_TERM_BRANCH && body_term.scalar_edges.taken.count == 0u64
+                && body_term.scalar_edges.other.count == 0u64 && body_term.edge_structural_arg_count == 0u32;
             let body_start: u64 = body.operations_start as u64;
-            let body_len: u64 = body.operations_len as u64;
+            let body_length: u64 = body.operations_len as u64;
             match branch_ok && body_start <= op_count {
                 false -> no_diamond_match(),
                 true -> {
-                    match body_len <= op_count - body_start && body_start <= operations.length && body_len <= operations.length - body_start {
+                    match body_length <= op_count - body_start && body_start <= operations.length && body_length <= operations.length - body_start {
                         false -> no_diamond_match(),
                         true -> {
-                            let true_idx: OptBlockIndex = find_block_index_by_id(blocks, block_count, body_term.true_target_block);
-                            let false_idx: OptBlockIndex = find_block_index_by_id(blocks, block_count, body_term.false_target_block);
-                            match true_idx.found {
+                            let true_index: OptBlockIndex = find_block_index_by_id(blocks, block_count, body_term.true_target_block);
+                            let false_index: OptBlockIndex = find_block_index_by_id(blocks, block_count, body_term.false_target_block);
+                            match true_index.found {
                                 false -> no_diamond_match(),
                                 true -> {
-                                    match false_idx.found {
+                                    match false_index.found {
                                         false -> no_diamond_match(),
                                         true -> {
-                                            let true_term: |ir|::AbstractTerminatorEntry = terminators[true_idx.index];
-                                            match true_term.terminator_kind == |ir|::ADMIT_TERM_JUMP {
+                                            let true_term: |abstract_operation_program|::AbstractTerminatorEntry = terminators[true_index.index];
+                                            match true_term.terminator_kind == |abstract_operation_program|::ADMIT_TERM_JUMP {
                                                 false -> no_diamond_match(),
                                                 true -> {
                                                     let merge_id: u64 = true_term.true_target_block;
-                                                    let merge_idx: OptBlockIndex = find_block_index_by_id(blocks, block_count, merge_id);
-                                                    match merge_idx.found {
+                                                    let merge_index: OptBlockIndex = find_block_index_by_id(blocks, block_count, merge_id);
+                                                    match merge_index.found {
                                                         false -> no_diamond_match(),
                                                         true -> {
-                                                            let merge: |ir|::AbstractBlockEntry = blocks[merge_idx.index];
+                                                            let merge: |abstract_operation_program|::AbstractBlockEntry = blocks[merge_index.index];
                                                             match merge.scalar_param_count == 1u64 && merge.structural_param_count == 0u64 {
                                                                 false -> no_diamond_match(),
                                                                 true -> {
-                                                                    let body_end: u64 = body_start + body_len;
-                                                                    let body_ops: @[|ir|::AbstractOperationEntry] = @operations[body_start..body_end];
-                                                                    let cmp: ComparisonMatch = resolve_comparison(body_ops, body_term.value_id as u64);
+                                                                    let body_end: u64 = body_start + body_length;
+                                                                    let body_operations: @[|abstract_operation_program|::AbstractOperationEntry] = @operations[body_start..body_end];
+                                                                    let cmp: ComparisonMatch = resolve_comparison(body_operations, body_term.value_id as u64);
                                                                     match cmp.found {
                                                                         false -> no_diamond_match(),
                                                                         true -> {
-                                                                            let ge_idx: u64 = match cmp.true_when_left_ge {
-                                                                                true -> true_idx.index,
-                                                                                false -> false_idx.index
+                                                                            let ge_index: u64 = match cmp.true_when_left_ge {
+                                                                                true -> true_index.index,
+                                                                                false -> false_index.index
                                                                             };
-                                                                            let lt_idx: u64 = match cmp.true_when_left_ge {
-                                                                                true -> false_idx.index,
-                                                                                false -> true_idx.index
+                                                                            let lt_index: u64 = match cmp.true_when_left_ge {
+                                                                                true -> false_index.index,
+                                                                                false -> true_index.index
                                                                             };
                                                                             match_diamond_patterns(
-                                                                                body_ops,
+                                                                                body_operations,
                                                                                 cmp,
-                                                                                blocks[ge_idx],
-                                                                                terminators[ge_idx],
-                                                                                blocks[lt_idx],
-                                                                                terminators[lt_idx],
+                                                                                blocks[ge_index],
+                                                                                terminators[ge_index],
+                                                                                blocks[lt_index],
+                                                                                terminators[lt_index],
                                                                                 merge_id,
-                                                                                merge_idx.index,
+                                                                                merge_index.index,
                                                                                 operations,
                                                                                 op_count,
                                                                                 bindings,

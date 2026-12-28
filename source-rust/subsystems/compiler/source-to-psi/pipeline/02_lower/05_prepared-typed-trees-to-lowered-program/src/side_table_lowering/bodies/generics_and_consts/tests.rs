@@ -1,10 +1,10 @@
 use super::*;
 
-fn argument(kind: ExpressionKind, ty: ValueType) -> Expression {
+fn argument(kind: ExpressionKind, value_type: ValueType) -> Expression {
     Expression {
         call_context: None,
         kind,
-        result: Some(ty),
+        result: Some(value_type),
         source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
     }
 }
@@ -43,12 +43,13 @@ fn destination_type_does_not_certify_a_runtime_literal() {
             IntegerValue::Signed(128),
         ),
     ] {
-        let ty = ValueType::plain(ScalarType::Integer(IntegerType::new(sign, 8).unwrap()));
+        let integer_type =
+            ValueType::plain(ScalarType::Integer(IntegerType::new(sign, 8).unwrap()));
         let check = |value| {
             check_runtime_argument(
                 machine,
-                Some(ty),
-                &argument(ExpressionKind::Integer(value), ty),
+                Some(integer_type),
+                &argument(ExpressionKind::Integer(value), integer_type),
             )
         };
         assert!(check(last).is_ok());

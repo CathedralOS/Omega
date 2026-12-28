@@ -63,39 +63,39 @@ fn selected_loop_optimization_portable_128b_parity_across_targets() {
         ("macos-arm64", "macos_arm64", None, "out-macos-arm64"),
     ];
 
-    for (label, target, profile, out_dir) in matrix {
-        let mut args = vec![
+    for (label, target, profile, output_directory) in matrix {
+        let mut arguments = vec![
             "build",
             "--every-validator",
             "--target",
             target,
             "--build-dir",
-            out_dir,
+            output_directory,
         ];
         if let Some(profile_name) = profile {
-            args.push("--profile");
-            args.push(profile_name);
+            arguments.push("--profile");
+            arguments.push(profile_name);
         }
-        args.push("build.omg");
-        let output = project::omega(scratch.path(), &args);
-        let (ok, report) = project::status(&output);
+        arguments.push("build.omg");
+        let output = project::omega(scratch.path(), &arguments);
+        let (command_succeeded, report) = project::status(&output);
         assert!(
-            ok,
+            command_succeeded,
             "build `{label}` with --every-validator failed:\n{report}"
         );
     }
 
     // Run every variant built for this host against the same Psi reference.
     let host = format!("{}_{}", std::env::consts::OS, std::env::consts::ARCH);
-    for (label, target, _, out_dir) in matrix {
+    for (label, target, _, output_directory) in matrix {
         if *target != host {
             continue;
         }
-        let bin = scratch.path().join(out_dir).join(format!(
+        let binary_path = scratch.path().join(output_directory).join(format!(
             "selected_loop_opt_widening{}",
             std::env::consts::EXE_SUFFIX
         ));
-        let run = std::process::Command::new(&bin)
+        let run = std::process::Command::new(&binary_path)
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));

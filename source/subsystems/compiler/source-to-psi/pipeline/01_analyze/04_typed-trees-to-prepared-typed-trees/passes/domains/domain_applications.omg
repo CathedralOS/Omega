@@ -86,13 +86,13 @@ public machine domain_needs_self_schema_words(
     demanded_words: @[u64],
     has_demand_filter: bool8
 ) -> bool8 {
-    let sym: u64 = declaration.symbol as u64;
-    let word_index: u64 = sym / 64u64;
+    let symbol_id: u64 = declaration.symbol as u64;
+    let word_index: u64 = symbol_id / 64u64;
     let is_demanded: bool8 = match has_demand_filter {
         false -> true,
         _ ->
             match word_index < demanded_words.length {
-                true -> ((demanded_words[word_index] >>(sym % 64u64)) & 1u64) != 0u64,
+                true -> ((demanded_words[word_index] >>(symbol_id % 64u64)) & 1u64) != 0u64,
                 _ -> false
             }
     };
@@ -227,17 +227,17 @@ machine find_domain_decl(
 {
     let outcome: u64 = match offset == 0u64 && declarations.length > 0u64 {
         true -> {
-            let s64: u64 = symbol as u64;
-            match s64 > 0u64 && s64 - 1u64 < declarations.length && declarations[s64 - 1u64].symbol == symbol {
-                true -> s64 - 1u64,
+            let symbol_index: u64 = symbol as u64;
+            match symbol_index > 0u64 && symbol_index - 1u64 < declarations.length && declarations[symbol_index - 1u64].symbol == symbol {
+                true -> symbol_index - 1u64,
                 false ->
-                    match s64 < declarations.length && declarations[s64].symbol == symbol {
-                        true -> s64,
+                    match symbol_index < declarations.length && declarations[symbol_index].symbol == symbol {
+                        true -> symbol_index,
                         false -> {
-                            let first_sym: u64 = declarations[0u64].symbol as u64;
-                            match s64 >= first_sym {
+                            let first_symbol: u64 = declarations[0u64].symbol as u64;
+                            match symbol_index >= first_symbol {
                                 true -> {
-                                    let delta: u64 = s64 - first_sym;
+                                    let delta: u64 = symbol_index - first_symbol;
                                     match delta < declarations.length && declarations[delta].symbol == symbol {
                                         true -> delta,
                                         false -> scan(declarations, symbol, 0u64)

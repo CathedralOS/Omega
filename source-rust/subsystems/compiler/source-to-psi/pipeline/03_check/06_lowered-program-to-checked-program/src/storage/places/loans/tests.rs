@@ -340,7 +340,7 @@ machine entry() -> i32 {
         matches!(
             &verdict,
             Ok(RouteVerdict::Rejected { violations, .. })
-                if violations.iter().any(|v| v.statement.contains(
+                if violations.iter().any(|violation| violation.statement.contains(
                     "reference view requires target validity not established by its source bits"
                 ))
         ),
@@ -363,7 +363,7 @@ machine entry() {
         matches!(
             &verdict,
             Ok(RouteVerdict::Rejected { violations, .. })
-                if violations.iter().any(|v| v.statement.contains(
+                if violations.iter().any(|violation| violation.statement.contains(
                     "writable reference view cannot preserve the source's validity"
                 ))
         ),
@@ -387,11 +387,11 @@ machine entry(storage: @Raw) -> i32 {
         .module
         .machines
         .iter_mut()
-        .find(|m| {
-            m.blocks.iter().any(|b| {
-                b.operations.iter().any(|op| {
+        .find(|candidate_machine| {
+            candidate_machine.blocks.iter().any(|candidate_block| {
+                candidate_block.operations.iter().any(|operation| {
                     matches!(
-                        op.kind,
+                        operation.kind,
                         OperationKind::EstablishReference {
                             storage: Some(_),
                             ..
@@ -404,11 +404,14 @@ machine entry(storage: @Raw) -> i32 {
     let non_zero = machine
         .blocks
         .iter()
-        .flat_map(|b| &b.operations)
-        .find_map(|op| match op.kind {
+        .flat_map(|candidate_block| &candidate_block.operations)
+        .find_map(|operation| match operation.kind {
             OperationKind::IntegerConstant {
                 value: semantic_vocabulary::IntegerValue::Unsigned(1),
-            } => op.result.as_scalar().map(|r| r.id),
+            } => operation
+                .result
+                .as_scalar()
+                .map(|scalar_result| scalar_result.id),
             OperationKind::CpuSupports { .. }
             | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::PackedIntegerUnary { .. }
@@ -534,11 +537,11 @@ machine entry(storage: @Raw) -> i32 {
         })
         .expect("u64 constant 1");
     for block in &mut machine.blocks {
-        for op in &mut block.operations {
+        for operation in &mut block.operations {
             if let OperationKind::EstablishReference {
                 storage: Some(view),
                 ..
-            } = &mut op.kind
+            } = &mut operation.kind
             {
                 view.byte_offset = non_zero;
             }
@@ -598,9 +601,9 @@ machine entry() -> i64 {
     let (release_op, release_source) = lowered
         .blocks
         .iter()
-        .flat_map(|b| &b.operations)
-        .find_map(|op| match &op.kind {
-            OperationKind::ReleaseReference { source, .. } => Some((op.id, *source)),
+        .flat_map(|candidate_block| &candidate_block.operations)
+        .find_map(|operation| match &operation.kind {
+            OperationKind::ReleaseReference { source, .. } => Some((operation.id, *source)),
             OperationKind::CpuSupports { .. }
             | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::PackedIntegerUnary { .. }

@@ -57,7 +57,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     arm_origin,
                 )?;
                 arm_bindings.extend(bindings);
-                arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                arm_cond = conjoin_optional_conditions(arm_cond, pat_cond, arm_origin);
             }
             if let TransitionGuardNode::When(guard_handle) = arm.guard {
                 arm_cond = self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
@@ -680,14 +680,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 )
                         );
                         if is_non_write_match {
-                            let referent_expr = Expression::new(
+                            let referent_expression = Expression::new(
                                 ExpressionKind::Referent(std::sync::Arc::new(init_expr)),
                                 Some(value_type),
                                 self.origin_for_expression(local.initial_value),
                             );
                             out.push(Statement::Observe {
                                 slot,
-                                value: referent_expr,
+                                value: referent_expression,
                                 home: None,
                             });
                         } else {
@@ -860,7 +860,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             ),
                             other => other,
                         };
-                        let zero_expr = Expression::new(
+                        let zero_expression = Expression::new(
                             ExpressionKind::Zero,
                             Some(unqualified_zero),
                             decl_source,
@@ -868,7 +868,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         out.push(Statement::Bind {
                             slot,
                             value: Expression::new(ExpressionKind::Establish {
-                                    operand: std::sync::Arc::new(zero_expr),
+                                    operand: std::sync::Arc::new(zero_expression),
                                     clauses: std::sync::Arc::from([predicate]),
                                     const_values: std::sync::Arc::from([]),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement.into_boxed_str()),
@@ -1313,19 +1313,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     }
                                 },
                             );
-                            let slot_expr = Expression::new(
+                            let slot_expression = Expression::new(
                                 ExpressionKind::Slot(temp_slot),
                                 Some(slot_type),
                                 SourceOrigin::of(dispatch.source_span),
                             );
                             subject_expr = if borrow_access.is_some() {
                                 Expression::new(
-                                    ExpressionKind::Referent(std::sync::Arc::new(slot_expr)),
+                                    ExpressionKind::Referent(std::sync::Arc::new(slot_expression)),
                                     Some(subject_type),
                                     SourceOrigin::of(dispatch.source_span),
                                 )
                             } else {
-                                slot_expr
+                                slot_expression
                             };
                         }
                         // Stabilize the selector before projecting. Binding the referent
@@ -2219,7 +2219,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             path: std::sync::Arc::from(name),
                             span,
                         });
-                        let call_expr = Expression::new(
+                        let call_expression = Expression::new(
                             ExpressionKind::Call {
                                 callee: CallTarget::Machine(state_machine_id),
                                 required_contract: None,
@@ -2233,7 +2233,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             result_type,
                             source,
                         );
-                        return Ok(Target::Value(call_expr));
+                        return Ok(Target::Value(call_expression));
                     }
                 }
                 let expr = self.lower_suspension_root(expr_handle)?;
@@ -2255,5 +2255,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         }
+    }
+}
+
+pub(super) fn wrap_target_with_bindings(
+    bindings: Vec<Statement>,
+    target: Target,
+    origin: SourceOrigin,
+) -> Target {
+    if bindings.is_empty() {
+        return target;
+    }
+    match target {
+        Target::Value(value_expression) => {
+            let result = value_expression.result;
+            Target::Value(Expression::new(
+                ExpressionKind::Block {
+                    statements: std::sync::Arc::from(bindings),
+                    value: Some(std::sync::Arc::new(value_expression)),
+                },
+                result,
+                origin,
+            ))
+        }
+        Target::Unit => Target::Value(Expression::new(
+            ExpressionKind::Block {
+                statements: std::sync::Arc::from(bindings),
+                value: None,
+            },
+            None,
+            origin,
+        )),
+        Target::Crash(cause) => Target::Crash(cause),
+        Target::AssemblyReturn(view, expression) => Target::AssemblyReturn(view, expression),
+    }
+}
+
+pub(super) fn lower_crash_cause(cause: SyntaxCrashCause) -> CrashCause {
+    match cause {
+        SyntaxCrashCause::Trap => CrashCause::Trap,
+        SyntaxCrashCause::Abort => CrashCause::Abort,
     }
 }

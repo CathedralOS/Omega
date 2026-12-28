@@ -1,6 +1,6 @@
 // A single-use scalar register either has a movemask producer or has
 // no candidate. Each copy links back to its input without copying a list.
-use instruction.omg as inst;
+use instruction.omg;
 
 public data Chain [copy] {
     valid: bool8;
@@ -28,7 +28,7 @@ public data Result [copy] {
 }
 
 public machine fuse(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     supports_or: bool8,
     supports_and: bool8,
     uses: @[u32],
@@ -37,7 +37,7 @@ public machine fuse(
     next_vreg: u32,
     defs: @mutable [Chain],
     plan: @mutable [Rewrite],
-    output: @mutable [|inst|::BlockInstructionItem]
+    output: @mutable [|instruction|::BlockInstructionItem]
 ) -> Result
     ensures result.instruction_count <= output.length
 {
@@ -63,23 +63,23 @@ public machine fuse(
 }
 
 machine clear(
-    defs: @mutable [Chain],
+    definitions: @mutable [Chain],
     index: u64
 )
-    requires index <= defs.length
-    terminates by defs.length - index
+    requires index <= definitions.length
+    terminates by definitions.length - index
 {
-    match index < defs.length {
+    match index < definitions.length {
         true -> {
-            defs[index].valid = false;
-            clear(defs, index + 1u64)
+            definitions[index].valid = false;
+            clear(definitions, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine prepare(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     plan: @mutable [Rewrite],
     index: u64,
     found: bool8
@@ -98,23 +98,23 @@ machine prepare(
 }
 
 machine remember(
-    item: |inst|::BlockInstructionItem,
+    item: |instruction|::BlockInstructionItem,
     index: u64,
     uses: @[u32],
     multiple: @[bool8],
-    defs: @mutable [Chain],
+    definitions: @mutable [Chain],
     plan: @mutable [Rewrite]
 )
-    requires index < plan.length && uses.length == multiple.length && uses.length <= defs.length
+    requires index < plan.length && uses.length == multiple.length && uses.length <= definitions.length
 {
     let source: u64 = item.operand_0 as u64;
     let destination: u64 = item.operand_1 as u64;
     match {
         source >= uses.length || destination >= uses.length || item.has_origin_dependent -> {},
         multiple[source] || multiple[destination] || uses[destination] != 1u32 -> {},
-        item.kind_tag == |inst|::INST_PACKED_MOVEMASK_U8X16 -> {
+        item.kind_tag == |instruction|::INST_PACKED_MOVEMASK_U8X16 -> {
             plan[index] = Rewrite::Link { previous: index };
-            defs[destination] = Chain {
+            definitions[destination] = Chain {
                 valid: true,
                 vector: item.operand_0,
                 head: index,
@@ -123,12 +123,12 @@ machine remember(
             };
         },
         _ -> {
-            let prior: Chain = defs[source];
+            let prior: Chain = definitions[source];
             match prior.valid && prior.head < index {
                 false -> {},
                 true -> {
                     plan[index] = Rewrite::Link { previous: prior.head };
-                    defs[destination] = Chain {
+                    definitions[destination] = Chain {
                         valid: true,
                         vector: prior.vector,
                         head: index,
@@ -187,21 +187,21 @@ machine consume(
 }
 
 machine combine(
-    item: |inst|::BlockInstructionItem,
+    item: |instruction|::BlockInstructionItem,
     index: u64,
     kind: u8,
-    defs: @[Chain],
+    definitions: @[Chain],
     plan: @mutable [Rewrite]
 ) -> bool8
     requires index < plan.length
 {
-    let lhs: u64 = item.operand_0 as u64;
-    let rhs: u64 = item.operand_1 as u64;
+    let left_operand: u64 = item.operand_0 as u64;
+    let right_operand: u64 = item.operand_1 as u64;
     let outcome: bool8 = match {
-        item.flags_read_downstream || lhs == rhs || lhs >= defs.length || rhs >= defs.length -> false,
+        item.flags_read_downstream || left_operand == right_operand || left_operand >= definitions.length || right_operand >= definitions.length -> false,
         _ -> {
-            let left: Chain = defs[lhs];
-            let right: Chain = defs[rhs];
+            let left: Chain = definitions[left_operand];
+            let right: Chain = definitions[right_operand];
             match {
                 left.root == right.root || left.head >= index || right.head >= index -> false,
                 !available(@plan[..], left) || !available(@plan[..], right) -> false,
@@ -222,39 +222,55 @@ machine combine(
 }
 
 machine scan(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     supports_or: bool8,
     supports_and: bool8,
     uses: @[u32],
     multiple: @[bool8],
-    next_inst: u32,
-    next_vreg: u32,
-    defs: @mutable [Chain],
+    next_instruction: u32,
+    next_virtual_register: u32,
+    definitions: @mutable [Chain],
     plan: @mutable [Rewrite],
     index: u64,
     changed: bool8
 ) -> bool8
-    requires index <= input.length && input.length <= plan.length && uses.length == multiple.length && uses.length <= defs.length
+    requires index <= input.length && input.length <= plan.length && uses.length == multiple.length && uses.length <= definitions.length
     terminates by input.length - index
 {
     let outcome: bool8 = match {
-        index >= input.length || next_inst == 4294967295u32 || next_vreg == 4294967295u32 -> changed,
+        index >= input.length || next_instruction == 4294967295u32 || next_virtual_register == 4294967295u32 -> changed,
         _ -> {
-            let item: |inst|::BlockInstructionItem = input[index];
+            let item: |instruction|::BlockInstructionItem = input[index];
             let kind: u8 = item.kind_tag;
             let fused: bool8 = match {
                 item.has_fixed_view || item.has_tied_operand || item.has_obligations -> false,
-                kind == |inst|::INST_PACKED_MOVEMASK_U8X16 || kind == |inst|::INST_COPY_I64 || kind == |inst|::INST_ZERO_EXTEND_U32 -> {
-                    remember(item, index, uses, multiple, defs, plan);
+                kind == |instruction|::INST_PACKED_MOVEMASK_U8X16 || kind == |instruction|::INST_COPY_I64 || kind == |instruction|::INST_ZERO_EXTEND_U32 -> {
+                    remember(item, index, uses, multiple, definitions, plan);
                     false
                 },
-                kind == |inst|::INST_BITWISE_OR_I64 && supports_or -> combine(item, index, |inst|::INST_PACKED_BIT_OR_U8X16, @defs[..], plan),
-                kind == |inst|::INST_BITWISE_AND_I64 && supports_and -> combine(item, index, |inst|::INST_PACKED_BIT_AND_U8X16, @defs[..], plan),
+                kind == |instruction|::INST_BITWISE_OR_I64 && supports_or ->
+                    combine(item, index, |instruction|::INST_PACKED_BIT_OR_U8X16, @definitions[..], plan),
+                kind == |instruction|::INST_BITWISE_AND_I64 && supports_and ->
+                    combine(item, index, |instruction|::INST_PACKED_BIT_AND_U8X16, @definitions[..], plan),
                 _ -> false
             };
             match fused {
-                true -> scan(input, supports_or, supports_and, uses, multiple, next_inst + 1u32, next_vreg + 1u32, defs, plan, index + 1u64, true),
-                false -> scan(input, supports_or, supports_and, uses, multiple, next_inst, next_vreg, defs, plan, index + 1u64, changed)
+                true ->
+                    scan(
+                        input,
+                        supports_or,
+                        supports_and,
+                        uses,
+                        multiple,
+                        next_instruction + 1u32,
+                        next_virtual_register + 1u32,
+                        definitions,
+                        plan,
+                        index + 1u64,
+                        true
+                    ),
+                false ->
+                    scan(input, supports_or, supports_and, uses, multiple, next_instruction, next_virtual_register, definitions, plan, index + 1u64, changed)
             }
         }
     };
@@ -290,13 +306,13 @@ machine fits(
 }
 
 machine emit(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     plan: @[Rewrite],
-    output: @mutable [|inst|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     index: u64,
     out: u64,
-    next_inst: u32,
-    next_vreg: u32,
+    next_instruction: u32,
+    next_virtual_register: u32,
     changed: bool8
 ) -> Result
     requires input.length <= plan.length && index <= input.length && out <= output.length
@@ -305,44 +321,45 @@ machine emit(
 {
     let failed: Result = Result {
         overflow: true,
-        next_instruction_id: next_inst,
-        next_vreg_id: next_vreg,
+        next_instruction_id: next_instruction,
+        next_vreg_id: next_virtual_register,
         ..
     };
     let outcome: Result = match index < input.length {
         false -> Result {
                 changed: changed,
                 instruction_count: out,
-                next_instruction_id: next_inst,
-                next_vreg_id: next_vreg,
+                next_instruction_id: next_instruction,
+                next_vreg_id: next_virtual_register,
                 ..
             },
         true -> {
-            let item: |inst|::BlockInstructionItem = input[index];
+            let item: |instruction|::BlockInstructionItem = input[index];
             let step: Rewrite = plan[index];
             match step {
-                Rewrite::Remove -> emit(input, plan, output, index + 1u64, out, next_inst, next_vreg, changed),
+                Rewrite::Remove -> emit(input, plan, output, index + 1u64, out, next_instruction, next_virtual_register, changed),
                 Rewrite::Combine { kind, lhs, rhs, provenance } -> {
                     match {
-                        out >= output.length || out + 1u64 >= output.length || next_inst == 4294967295u32 || next_vreg == 4294967295u32 -> failed,
+                        out >= output.length || out + 1u64 >= output.length || next_instruction == 4294967295u32 || next_virtual_register == 4294967295u32 ->
+                            failed,
                         _ -> {
-                            output[out] = |inst|::BlockInstructionItem {
-                                instruction_id: next_inst,
+                            output[out] = |instruction|::BlockInstructionItem {
+                                instruction_id: next_instruction,
                                 kind_tag: kind,
                                 operand_0: lhs,
                                 operand_1: rhs,
-                                operand_2: next_vreg,
+                                operand_2: next_virtual_register,
                                 ..
                             };
-                            output[out + 1u64] = |inst|::BlockInstructionItem {
+                            output[out + 1u64] = |instruction|::BlockInstructionItem {
                                 instruction_id: item.instruction_id,
-                                kind_tag: |inst|::INST_PACKED_MOVEMASK_U8X16,
-                                operand_0: next_vreg,
+                                kind_tag: |instruction|::INST_PACKED_MOVEMASK_U8X16,
+                                operand_0: next_virtual_register,
                                 operand_1: item.operand_2,
                                 provenance_mask: provenance,
                                 ..
                             };
-                            emit(input, plan, output, index + 1u64, out + 2u64, next_inst + 1u32, next_vreg + 1u32, changed)
+                            emit(input, plan, output, index + 1u64, out + 2u64, next_instruction + 1u32, next_virtual_register + 1u32, changed)
                         }
                     }
                 },
@@ -351,7 +368,7 @@ machine emit(
                         false -> failed,
                         true -> {
                             output[out] = item;
-                            emit(input, plan, output, index + 1u64, out + 1u64, next_inst, next_vreg, changed)
+                            emit(input, plan, output, index + 1u64, out + 1u64, next_instruction, next_virtual_register, changed)
                         }
                     }
                 }

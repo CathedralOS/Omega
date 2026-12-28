@@ -110,8 +110,8 @@ public machine resolve_operation_origin(
                 match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: operation },
                     true -> {
-                        let mid: u64 = low + half;
-                        let current: InlinedOperationOrigin = rows[mid];
+                        let midpoint: u64 = low + half;
+                        let current: InlinedOperationOrigin = rows[midpoint];
                         match current.operation == operation {
                             true -> ResolvedPair {
                                     origin_machine: current.origin_machine,
@@ -119,7 +119,7 @@ public machine resolve_operation_origin(
                                 },
                             false ->
                                 match current.operation < operation {
-                                    true -> search_loop(rows, owner_machine, operation, mid + 1u64, (span - 1u64) - half),
+                                    true -> search_loop(rows, owner_machine, operation, midpoint + 1u64, (span - 1u64) - half),
                                     false -> search_loop(rows, owner_machine, operation, low, half)
                                 }
                         }
@@ -191,8 +191,8 @@ public machine resolve_edge_origin(
                 match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: edge },
                     true -> {
-                        let mid: u64 = low + half;
-                        let current: InlinedEdgeOrigin = rows[mid];
+                        let midpoint: u64 = low + half;
+                        let current: InlinedEdgeOrigin = rows[midpoint];
                         match current.edge == edge {
                             true -> ResolvedPair {
                                     origin_machine: current.origin_machine,
@@ -200,7 +200,7 @@ public machine resolve_edge_origin(
                                 },
                             false ->
                                 match current.edge < edge {
-                                    true -> search_loop(rows, owner_machine, edge, mid + 1u64, (span - 1u64) - half),
+                                    true -> search_loop(rows, owner_machine, edge, midpoint + 1u64, (span - 1u64) - half),
                                     false -> search_loop(rows, owner_machine, edge, low, half)
                                 }
                         }
@@ -237,8 +237,8 @@ public machine resolve_block_origin(
                 match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: block },
                     true -> {
-                        let mid: u64 = low + half;
-                        let current: InlinedBlockOrigin = rows[mid];
+                        let midpoint: u64 = low + half;
+                        let current: InlinedBlockOrigin = rows[midpoint];
                         match current.block == block {
                             true -> ResolvedPair {
                                     origin_machine: current.origin_machine,
@@ -246,7 +246,7 @@ public machine resolve_block_origin(
                                 },
                             false ->
                                 match current.block < block {
-                                    true -> search_loop(rows, owner_machine, block, mid + 1u64, (span - 1u64) - half),
+                                    true -> search_loop(rows, owner_machine, block, midpoint + 1u64, (span - 1u64) - half),
                                     false -> search_loop(rows, owner_machine, block, low, half)
                                 }
                         }
@@ -283,10 +283,10 @@ public machine resolve_obligation_origin(
     {
         let outcome: ResolvedObligation = match span > 0u64 {
             false -> {
-                let op_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
+                let operation_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
                 ResolvedObligation {
-                    origin_machine: op_origin.origin_machine,
-                    origin_operation: op_origin.origin_id,
+                    origin_machine: operation_origin.origin_machine,
+                    origin_operation: operation_origin.origin_id,
                     origin_obligation: obligation
                 }
             },
@@ -294,16 +294,16 @@ public machine resolve_obligation_origin(
                 let half: u64 = (span - 1u64) / 2u64;
                 match half <= span - 1u64 && half <= obligation_rows.length - low {
                     false -> {
-                        let op_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
+                        let operation_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
                         ResolvedObligation {
-                            origin_machine: op_origin.origin_machine,
-                            origin_operation: op_origin.origin_id,
+                            origin_machine: operation_origin.origin_machine,
+                            origin_operation: operation_origin.origin_id,
                             origin_obligation: obligation
                         }
                     },
                     true -> {
-                        let mid: u64 = low + half;
-                        let current: InlinedObligationOrigin = obligation_rows[mid];
+                        let midpoint: u64 = low + half;
+                        let current: InlinedObligationOrigin = obligation_rows[midpoint];
                         match current.operation == operation && current.obligation == obligation {
                             true ->
                                 ResolvedObligation {
@@ -314,7 +314,16 @@ public machine resolve_obligation_origin(
                             false -> {
                                 let goes_right: bool8 = current.operation < operation || (current.operation == operation && current.obligation < obligation);
                                 match goes_right {
-                                    true -> search_loop(obligation_rows, operation_rows, owner_machine, operation, obligation, mid + 1u64, (span - 1u64) - half),
+                                    true ->
+                                        search_loop(
+                                            obligation_rows,
+                                            operation_rows,
+                                            owner_machine,
+                                            operation,
+                                            obligation,
+                                            midpoint + 1u64,
+                                            (span - 1u64) - half
+                                        ),
                                     false -> search_loop(obligation_rows, operation_rows, owner_machine, operation, obligation, low, half)
                                 }
                             }
@@ -355,10 +364,10 @@ public machine resolve_obligation_origin_unsorted(
     {
         let outcome: ResolvedObligation = match index < obligation_count {
             false -> {
-                let op_origin: ResolvedPair = resolve_operation_origin_unsorted(operation_rows, operation_count, owner_machine, operation);
+                let operation_origin: ResolvedPair = resolve_operation_origin_unsorted(operation_rows, operation_count, owner_machine, operation);
                 ResolvedObligation {
-                    origin_machine: op_origin.origin_machine,
-                    origin_operation: op_origin.origin_id,
+                    origin_machine: operation_origin.origin_machine,
+                    origin_operation: operation_origin.origin_id,
                     origin_obligation: obligation
                 }
             },
@@ -395,25 +404,25 @@ public machine sort_inlined_operation_origins(
 
     machine shift_insert(
         rows: @mutable [InlinedOperationOrigin],
-        pos: u64,
+        position: u64,
         entry: InlinedOperationOrigin
     )
-        requires pos < rows.length
-        terminates by pos
+        requires position < rows.length
+        terminates by position
     {
-        match pos == 0u64 {
+        match position == 0u64 {
             true -> {
                 rows[0u64] = entry;
             },
             false -> {
-                let prev: InlinedOperationOrigin = rows[pos - 1u64];
-                match prev.operation > entry.operation {
+                let previous: InlinedOperationOrigin = rows[position - 1u64];
+                match previous.operation > entry.operation {
                     true -> {
-                        rows[pos] = prev;
-                        shift_insert(rows, pos - 1u64, entry)
+                        rows[position] = previous;
+                        shift_insert(rows, position - 1u64, entry)
                     },
                     false -> {
-                        rows[pos] = entry;
+                        rows[position] = entry;
                     }
                 }
             }
@@ -442,25 +451,25 @@ public machine sort_inlined_operation_origins(
 machine paths_equal(
     segments: @[|compat|::StructuralPathSegmentDesc],
     left_start: u64,
-    left_len: u64,
+    left_length: u64,
     right_start: u64,
-    right_len: u64,
+    right_length: u64,
     offset: u64
 ) -> bool8
-    requires left_len == right_len && offset <= left_len
-    terminates by left_len - offset
+    requires left_length == right_length && offset <= left_length
+    terminates by left_length - offset
 {
-    let outcome: bool8 = match offset < left_len {
+    let outcome: bool8 = match offset < left_length {
         false -> true,
         true -> {
             match left_start <= segments.length && offset < segments.length - left_start && right_start <= segments.length && offset < segments.length - right_start {
                 false -> false,
                 true -> {
-                    let left_seg: |compat|::StructuralPathSegmentDesc = segments[left_start + offset];
-                    let right_seg: |compat|::StructuralPathSegmentDesc = segments[right_start + offset];
-                    match left_seg.kind == right_seg.kind && left_seg.field_identity == right_seg.field_identity {
+                    let left_segment: |compat|::StructuralPathSegmentDesc = segments[left_start + offset];
+                    let right_segment: |compat|::StructuralPathSegmentDesc = segments[right_start + offset];
+                    match left_segment.kind == right_segment.kind && left_segment.field_identity == right_segment.field_identity {
                         false -> false,
-                        true -> paths_equal(segments, left_start, left_len, right_start, right_len, offset + 1u64)
+                        true -> paths_equal(segments, left_start, left_length, right_start, right_length, offset + 1u64)
                     }
                 }
             }
@@ -476,7 +485,7 @@ machine find_existing_copy_place(
     structural_type_id: u64,
     source_place: u64,
     path_start: u64,
-    path_len: u64,
+    path_length: u64,
     index: u64
 ) -> u64
     requires copy_count <= copies.length && index <= copy_count
@@ -486,14 +495,14 @@ machine find_existing_copy_place(
         false -> |compat|::NO_PLACE,
         true -> {
             let existing: MaterializedCopyPlan = copies[index];
-            let same_meta: bool8 = existing.structural_type_id == structural_type_id && existing.source_place == source_place && existing.path_len == path_len;
-            match same_meta {
+            let same_metadata: bool8 = existing.structural_type_id == structural_type_id && existing.source_place == source_place && existing.path_len == path_length;
+            match same_metadata {
                 true ->
-                    match paths_equal(segments, existing.path_start, existing.path_len, path_start, path_len, 0u64) {
+                    match paths_equal(segments, existing.path_start, existing.path_len, path_start, path_length, 0u64) {
                         true -> existing.copy_place,
-                        false -> find_existing_copy_place(copies, copy_count, segments, structural_type_id, source_place, path_start, path_len, index + 1u64)
+                        false -> find_existing_copy_place(copies, copy_count, segments, structural_type_id, source_place, path_start, path_length, index + 1u64)
                     },
-                false -> find_existing_copy_place(copies, copy_count, segments, structural_type_id, source_place, path_start, path_len, index + 1u64)
+                false -> find_existing_copy_place(copies, copy_count, segments, structural_type_id, source_place, path_start, path_length, index + 1u64)
             }
         }
     };
@@ -566,29 +575,29 @@ public machine emit_materialized_shared_borrow_copies(
 
     machine emit_loop(
         call_origin: ResolvedPair,
-        params: @[|compat|::CalleeParamDesc],
-        args: @[|compat|::CallSiteArgDesc],
+        parameters: @[|compat|::CalleeParamDesc],
+        arguments: @[|compat|::CallSiteArgDesc],
         segments: @[|compat|::StructuralPathSegmentDesc],
-        materialized_params: @[u64],
+        materialized_parameters: @[u64],
         materialized_count: u64,
         pair_count: u64,
         index: u64,
-        out_copies: @mutable [MaterializedCopyPlan],
+        output_copies: @mutable [MaterializedCopyPlan],
         copy_count: u64,
-        out_bindings: @mutable [ParamCopyBinding],
+        output_bindings: @mutable [ParamCopyBinding],
         binding_count: u64,
-        out_origins: @mutable [InlinedOperationOrigin],
+        output_origins: @mutable [InlinedOperationOrigin],
         origin_count: u64,
-        next_op_id: u64,
+        next_operation_id: u64,
         next_place_id: u64
     ) -> MaterializedCopyEmitResult
-        requires materialized_count <= materialized_params.length
-            && pair_count <= params.length
-            && pair_count <= args.length
+        requires materialized_count <= materialized_parameters.length
+            && pair_count <= parameters.length
+            && pair_count <= arguments.length
             && index <= pair_count
-            && copy_count <= out_copies.length
-            && binding_count <= out_bindings.length
-            && origin_count <= out_origins.length
+            && copy_count <= output_copies.length
+            && binding_count <= output_bindings.length
+            && origin_count <= output_origins.length
         terminates by pair_count - index
     {
         let outcome: MaterializedCopyEmitResult = match index < pair_count {
@@ -598,123 +607,126 @@ public machine emit_materialized_shared_borrow_copies(
                     copy_count: copy_count,
                     binding_count: binding_count,
                     origin_count: origin_count,
-                    next_op_id: next_op_id,
+                    next_op_id: next_operation_id,
                     next_place_id: next_place_id
                 },
             true -> {
-                let param: |compat|::CalleeParamDesc = params[index];
-                let arg: |compat|::CallSiteArgDesc = args[index];
-                match !contains_place(materialized_params, materialized_count, param.place_id, 0u64) {
+                let parameter: |compat|::CalleeParamDesc = parameters[index];
+                let argument: |compat|::CallSiteArgDesc = arguments[index];
+                match !contains_place(materialized_parameters, materialized_count, parameter.place_id, 0u64) {
                     true ->
                         emit_loop(
                             call_origin,
-                            params,
-                            args,
+                            parameters,
+                            arguments,
                             segments,
-                            materialized_params,
+                            materialized_parameters,
                             materialized_count,
                             pair_count,
                             index + 1u64,
-                            out_copies,
+                            output_copies,
                             copy_count,
-                            out_bindings,
+                            output_bindings,
                             binding_count,
-                            out_origins,
+                            output_origins,
                             origin_count,
-                            next_op_id,
+                            next_operation_id,
                             next_place_id
                         ),
                     false -> {
                         let existing_place: u64 = find_existing_copy_place(
-                            @out_copies[..],
+                            @output_copies[..],
                             copy_count,
                             segments,
-                            param.structural_type_id,
-                            arg.arg_place_id,
-                            arg.path_start,
-                            arg.path_len,
+                            parameter.structural_type_id,
+                            argument.arg_place_id,
+                            argument.path_start,
+                            argument.path_len,
                             0u64
                         );
                         match existing_place != |compat|::NO_PLACE {
                             true -> {
-                                match binding_count < out_bindings.length {
+                                match binding_count < output_bindings.length {
                                     false ->
                                         MaterializedCopyEmitResult {
                                             ok: false,
                                             copy_count: copy_count,
                                             binding_count: binding_count,
                                             origin_count: origin_count,
-                                            next_op_id: next_op_id,
+                                            next_op_id: next_operation_id,
                                             next_place_id: next_place_id
                                         },
                                     true -> {
-                                        out_bindings[binding_count] = ParamCopyBinding { param_place: param.place_id, mapped_place: existing_place };
+                                        output_bindings[binding_count] = ParamCopyBinding {
+                                            param_place: parameter.place_id,
+                                            mapped_place: existing_place
+                                        };
                                         emit_loop(
                                             call_origin,
-                                            params,
-                                            args,
+                                            parameters,
+                                            arguments,
                                             segments,
-                                            materialized_params,
+                                            materialized_parameters,
                                             materialized_count,
                                             pair_count,
                                             index + 1u64,
-                                            out_copies,
+                                            output_copies,
                                             copy_count,
-                                            out_bindings,
+                                            output_bindings,
                                             binding_count + 1u64,
-                                            out_origins,
+                                            output_origins,
                                             origin_count,
-                                            next_op_id,
+                                            next_operation_id,
                                             next_place_id
                                         )
                                     }
                                 }
                             },
                             false -> {
-                                match copy_count < out_copies.length && binding_count < out_bindings.length && origin_count < out_origins.length
-                                        && next_op_id < 18446744073709551615u64 && next_place_id < 18446744073709551615u64 {
+                                match copy_count < output_copies.length && binding_count < output_bindings.length && origin_count < output_origins.length
+                                        && next_operation_id < 18446744073709551615u64 && next_place_id < 18446744073709551615u64 {
                                     false ->
                                         MaterializedCopyEmitResult {
                                             ok: false,
                                             copy_count: copy_count,
                                             binding_count: binding_count,
                                             origin_count: origin_count,
-                                            next_op_id: next_op_id,
+                                            next_op_id: next_operation_id,
                                             next_place_id: next_place_id
                                         },
                                     true -> {
-                                        out_copies[copy_count] = MaterializedCopyPlan {
-                                            copy_operation: next_op_id,
+                                        output_copies[copy_count] = MaterializedCopyPlan {
+                                            copy_operation: next_operation_id,
                                             copy_place: next_place_id,
-                                            structural_type_id: param.structural_type_id,
-                                            source_place: arg.arg_place_id,
-                                            path_start: arg.path_start,
-                                            path_len: arg.path_len,
+                                            structural_type_id: parameter.structural_type_id,
+                                            source_place: argument.arg_place_id,
+                                            path_start: argument.path_start,
+                                            path_len: argument.path_len,
                                             origin_machine: call_origin.origin_machine,
                                             origin_operation: call_origin.origin_id
                                         };
-                                        out_bindings[binding_count] = ParamCopyBinding { param_place: param.place_id, mapped_place: next_place_id };
-                                        out_origins[origin_count] = InlinedOperationOrigin {
-                                            operation: next_op_id,
+                                        output_bindings[binding_count] = ParamCopyBinding { param_place: parameter.place_id, mapped_place: next_place_id };
+                                        output_origins[origin_count] = InlinedOperationOrigin {
+                                            operation: next_operation_id,
                                             origin_machine: call_origin.origin_machine,
                                             origin_operation: call_origin.origin_id
                                         };
                                         emit_loop(
                                             call_origin,
-                                            params,
-                                            args,
+                                            parameters,
+                                            arguments,
                                             segments,
-                                            materialized_params,
+                                            materialized_parameters,
                                             materialized_count,
                                             pair_count,
                                             index + 1u64,
-                                            out_copies,
+                                            output_copies,
                                             copy_count + 1u64,
-                                            out_bindings,
+                                            output_bindings,
                                             binding_count + 1u64,
-                                            out_origins,
+                                            output_origins,
                                             origin_count + 1u64,
-                                            next_op_id + 1u64,
+                                            next_operation_id + 1u64,
                                             next_place_id + 1u64
                                         )
                                     }

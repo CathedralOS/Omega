@@ -1,11 +1,11 @@
 use driver/source_batch/tests/page_rows.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use driver/source_batch/imports/foundation_import.omg as foundation;
@@ -192,9 +192,9 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
                             check(strict != 0);
                             check((strict as u64) == (symbols.first_fixed_core as u64) + (|builtin|::CORE_STRICT as u64));
                             check(|resolve_batch|::symbol_at(@symbols, first.type_syms, 0) == strict || |resolve_batch|::symbol_at(@symbols, first.type_syms, 1) == strict);
-                            mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1.origin = |custody|::SOURCE_ORIGIN_USER;
-                            |packed|::set_source_file(@mutable pages, 1, sf1);
+                            mutable source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            source_file.origin = |custody|::SOURCE_ORIGIN_USER;
+                            |packed|::set_source_file(@mutable pages, 1, source_file);
                             match |resolve_batch|::resolve_imported_with_entry(
                                     entry,
                                     files[0],
@@ -307,7 +307,7 @@ machine identity_call(
                             let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
                             check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                            let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                            let module_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                                 entry,
                                 files[0],
                                 @pages_entry.roots,
@@ -319,7 +319,7 @@ machine identity_call(
                                 @mutable bindings[..],
                                 @mutable symbols
                             );
-                            check_identity_resolution(res, expected, @first, @mutable symbols);
+                            check_identity_resolution(module_result, expected, @first, @mutable symbols);
                             |side|::resolved_syntax_side_table_release(move symbols);
                         }
                     };
@@ -499,7 +499,12 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
                             ) in |resolve_batch|::ModuleResult::Complete);
 
                             let embed_id: u32 = |side|::lookup_name_id(@symbols.names, "embed");
-                            let embed_fn: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, embed_id, |side|::NS_BUILTIN_FUNCTION);
+                            let embed_function: u32 = |side|::find_direct_child_in_namespace(
+                                @symbols,
+                                |side|::ROOT_SYMBOL,
+                                embed_id,
+                                |side|::NS_BUILTIN_FUNCTION
+                            );
                             let owner: u32 = |side|::lookup_lexical(
                                 @symbols,
                                 |side|::ROOT_SYMBOL,
@@ -512,11 +517,11 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
                                 |side|::lookup_name_id(@symbols.names, "Bound"),
                                 |side|::NS_MATHEMATICAL
                             );
-                            check(embed_fn != 0);
+                            check(embed_function != 0);
                             check(owner != 0);
                             check(bound != 0);
                             |resolve_batch|::load_binding(@first, @mutable symbols);
-                            check(count_uses(|side|::expr_syms_slice(@symbols), embed_fn, 0, 0) == 2);
+                            check(count_uses(|side|::expr_syms_slice(@symbols), embed_function, 0, 0) == 2);
                             check(count_uses(|side|::expr_syms_slice(@symbols), bound, 0, 0) == 1);
                             check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, embed_id, |side|::NS_VALUE) == 0);
 
@@ -876,7 +881,7 @@ public machine test_negated_identity_forms_a_domain_fact()
                     check(type_foundation(bytes, 167, @mutable symbols, @mutable typed, @mutable output) in |type_batch|::ModuleResult::Complete);
                     let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
                     check(entry_types.valid);
-                    let root: u64 = |page_rows|::at::<|rel|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
+                    let root: u64 = |page_rows|::at::<|relocation|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
                     match root > 0 && root <= entry_types.expr_types.length && root <= entry_types.call_targets.length {
                         true -> {
                             let sort: u32 = entry_types.expr_types[root - 1];
@@ -1002,7 +1007,7 @@ machine identity_case(
                             check(refusal_kind == |typed_side|::TYPE_REFUSAL_NONE);
                             let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
                             check(entry_types.valid);
-                            let call: u64 = |page_rows|::at::<|rel|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
+                            let call: u64 = |page_rows|::at::<|relocation|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
                             match call > 0 && call <= entry_types.call_targets.length && call <= entry_types.expr_types.length {
                                 true -> {
                                     let sort: u32 = entry_types.expr_types[call - 1];
@@ -1167,12 +1172,12 @@ machine check_call(
                                         @mutable typed,
                                         @mutable output
                                     ) in |type_batch|::ModuleResult::Complete);
-                                    match |pside|::prepared_syntax_side_table_create() {
-                                        |pside|::PreparedCreateOutcome::Failed -> {
+                                    match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                                        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
-                                        |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
-                                            mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                                        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                                            mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move prepared_init;
                                             mutable states: |preparation|::PreparedBatch = match |preparation|::create_batch() {
                                                 |preparation|::BatchAllocation::Failed -> {
                                                     crash Trap;
@@ -1196,23 +1201,24 @@ machine check_call(
                                             let entry_facts: |preparation|::PreparedPage = |preparation|::page_at(@states, 0);
                                             check(entry_facts.valid);
                                             |preparation|::load_page(@entry_facts, @mutable prepared);
-                                            let id: u64 = |typed_side|::fact_values_get(@typed, 0).arena_index as u64;
-                                            match id > 0 && id <= prepared.calls.length {
-                                                true -> check(|pside|::calls_get(@prepared, id - 1).target in |pside|::CallTarget::Missing),
+                                            let arena_index: u64 = |typed_side|::fact_values_get(@typed, 0).arena_index as u64;
+                                            match arena_index > 0 && arena_index <= prepared.calls.length {
+                                                true ->
+                                                    check(|prepared_syntax_side_table|::calls_get(@prepared, arena_index - 1).target in |prepared_syntax_side_table|::CallTarget::Missing),
                                                 false -> {
                                                     crash Trap;
                                                 }
                                             };
-                                            mutable lowered: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
-                                                |lpir|::LoweredProgramCreateOutcome::Failed -> {
+                                            mutable lowered: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+                                                |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                                     crash Trap;
                                                 },
-                                                |lpir|::LoweredProgramCreateOutcome::Ok { program as created_lowered } -> move created_lowered
+                                                |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_lowered } -> move created_lowered
                                             };
                                             |lower_batch|::lower_prepared_file(entry, @pages_entry, @symbols, @typed, @prepared, @mutable lowered);
-                                            check(|lpir|::is_ok(@lowered));
+                                            check(|lowered_program|::is_ok(@lowered));
                                             check(lowered.comparison_count == identities);
-                                            check(|lpir|::residual_requires_at(@lowered, 0) == residual);
+                                            check(|lowered_program|::residual_requires_at(@lowered, 0) == residual);
                                             check(identities <= lowered.comparisons.length);
                                             check_equalities(@lowered, identities);
                                             mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -1228,9 +1234,9 @@ machine check_call(
                                             };
 
                                             |preparation|::release_batch(move states);
-                                            |pside|::prepared_syntax_side_table_release(move prepared);
+                                            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
                                             |cverdict|::verdict_release(move verdict);
-                                            |lpir|::lowered_program_release(move lowered);
+                                            |lowered_program|::lowered_program_release(move lowered);
                                         }
                                     };
                                     |type_batch|::release_batch(move output);
@@ -1248,7 +1254,7 @@ machine check_call(
     };
 
     machine check_equalities(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         count: u64
     )
         crashes? Trap
@@ -1256,7 +1262,7 @@ machine check_call(
     {
         match count > 0 && count <= program.comparisons.length {
             true -> {
-                check(|lpir|::comparisons_at(program, count - 1).relation in |lpir|::ParameterRelation::Equal);
+                check(|lowered_program|::comparisons_at(program, count - 1).relation in |lowered_program|::ParameterRelation::Equal);
                 check_equalities(program, count - 1)
             },
             false -> {}

@@ -1,12 +1,12 @@
 // Functional tests for `pm_review_document_and_report`.
 
-use review_document_and_report.omg as rd;
+use review_document_and_report.omg;
 
 public data DocTestBufs {
-    tmpl_lines: [|rd|::LineSpan; 16];
-    edit_lines: [|rd|::LineSpan; 16];
+    tmpl_lines: [|review_document_and_report|::LineSpan; 16];
+    edit_lines: [|review_document_and_report|::LineSpan; 16];
     dispositions: [u8; 16];
-    pkgs: [|rd|::PackageSummary; 16];
+    pkgs: [|review_document_and_report|::PackageSummary; 16];
 }
 
 public trait ReviewDocumentAndReportTests {
@@ -19,7 +19,8 @@ public trait ReviewDocumentAndReportTests {
 public data TestFn = machine(bufs: @mutable DocTestBufs) crashes? Trap;
 
 public machine with_doc_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: DocTestBufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_doc_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -38,104 +40,107 @@ machine require_true(
 
 // Test 1: Review document recovery (accept/reject, unresolved pending, wrong comparison, tampered findings, invalid token, CRLF, byte limit).
 public machine test_review_document_recovery(
-    bufs: @mutable DocTestBufs
+    buffers: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let tmpl: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role pending\ndecision row 01 pending\nend-review\n";
 
     // Valid edit: accept first, reject second.
     let edited_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 reject\nend-review\n";
-    let second_value: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recover_review_document_into_result: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
         edited_ok,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(second_value.err == |rd|::DOC_OK && second_value.decision_count == 2u64 && bufs.dispositions[0] == |rd|::DISP_ACCEPT && bufs.dispositions[1] == |rd|::DISP_REJECT);
+    require_true(recover_review_document_into_result.err == |review_document_and_report|::DOC_OK && recover_review_document_into_result.decision_count == 2u64
+        && buffers.dispositions[0] == |review_document_and_report|::DISP_ACCEPT && buffers.dispositions[1] == |review_document_and_report|::DISP_REJECT);
 
     // Second choice left pending -> ERR_UNRESOLVED_DECISION at index 1.
     let edited_pend: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 pending\nend-review\n";
-    let r2: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recovery_result: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
         edited_pend,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r2.err == |rd|::ERR_UNRESOLVED_DECISION && r2.first_unresolved_idx == 1u64);
+    require_true(recovery_result.err == |review_document_and_report|::ERR_UNRESOLVED_DECISION && recovery_result.first_unresolved_idx == 1u64);
 
     // Changed comparison line -> ERR_WRONG_COMPARISON.
     let edited_comp: @[u8] = "omega-package-review 1\ncomparison cafebabe\ndecision root-role accept\ndecision row 01 reject\nend-review\n";
-    let r3: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recovery_result_2: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
         edited_comp,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r3.err == |rd|::ERR_WRONG_COMPARISON);
+    require_true(recovery_result_2.err == |review_document_and_report|::ERR_WRONG_COMPARISON);
 
     // Invalid decision token -> ERR_INVALID_DECISION.
-    let edited_tok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role maybe\ndecision row 01 reject\nend-review\n";
-    let r4: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let edited_token: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role maybe\ndecision row 01 reject\nend-review\n";
+    let recovery_result_3: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
-        edited_tok,
+        edited_token,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r4.err == |rd|::ERR_INVALID_DECISION);
+    require_true(recovery_result_3.err == |review_document_and_report|::ERR_INVALID_DECISION);
 
     // Tampered framing / extra line -> ERR_CHANGED_FINDINGS.
     let edited_extra: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 reject\nend-review\nextra\n";
-    let r5: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recovery_result_4: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
         edited_extra,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r5.err == |rd|::ERR_CHANGED_FINDINGS);
+    require_true(recovery_result_4.err == |review_document_and_report|::ERR_CHANGED_FINDINGS);
 
     // Byte limit exceeded -> ERR_BYTE_LIMIT.
-    let r6: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recovery_result_5: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl,
         edited_ok,
         10u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r6.err == |rd|::ERR_BYTE_LIMIT);
+    require_true(recovery_result_5.err == |review_document_and_report|::ERR_BYTE_LIMIT);
 
     // Documents exceeding line buffer capacity (17 lines > 16-entry scratch) fail closed with ERR_BYTE_LIMIT instead of truncating line 17.
     let too_many_a: @[u8] = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\n";
     let too_many_b: @[u8] = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nTAMPERED\n";
-    let r7: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let recovery_result_6: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         too_many_a,
         too_many_b,
         1024u64,
-        @mutable bufs.tmpl_lines[..],
-        @mutable bufs.edit_lines[..],
-        @mutable bufs.dispositions[..]
+        @mutable buffers.tmpl_lines[..],
+        @mutable buffers.edit_lines[..],
+        @mutable buffers.dispositions[..]
     );
-    require_true(r7.err == |rd|::ERR_BYTE_LIMIT);
+    require_true(recovery_result_6.err == |review_document_and_report|::ERR_BYTE_LIMIT);
 }
 
 // Test 2: Report context validation & short-circuit package name disambiguation.
 public machine test_report_validation_and_disambiguation(
-    bufs: @mutable DocTestBufs
+    buffers: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap {
-    mutable inp: |rd|::ReportCheckInput = |rd|::ReportCheckInput {
+    crashes? Trap
+{
+    mutable inp: |review_document_and_report|::ReportCheckInput = |review_document_and_report|::ReportCheckInput {
         requested_target: 1u32,
         has_accepted: true,
         accepted_target: 1u32,
@@ -151,44 +156,52 @@ public machine test_report_validation_and_disambiguation(
         expected_occurrence_count: 3u64,
         all_occurrences_consistent: true
     };
-    require_true(|rd|::validate_report_inputs(inp) == |rd|::REPORT_OK);
+    require_true(|review_document_and_report|::validate_report_inputs(inp) == |review_document_and_report|::REPORT_OK);
 
     // Accepted target mismatch refuses.
     inp.accepted_target = 2u32;
-    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_ACCEPTED_TARGET_MISMATCH);
+    require_true(|review_document_and_report|::validate_report_inputs(inp) == |review_document_and_report|::ERR_ACCEPTED_TARGET_MISMATCH);
     inp.accepted_target = 1u32;
 
     // Fresh + unavailable refuses.
     inp.has_unavailable = true;
-    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_FRESH_AND_UNAVAILABLE);
+    require_true(|review_document_and_report|::validate_report_inputs(inp) == |review_document_and_report|::ERR_FRESH_AND_UNAVAILABLE);
     inp.has_unavailable = false;
 
     // Candidate fingerprint mismatch refuses.
     inp.changes_candidate_fp = 201u64;
-    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_FRESH_CONTEXT_MISMATCH);
+    require_true(|review_document_and_report|::validate_report_inputs(inp) == |review_document_and_report|::ERR_FRESH_CONTEXT_MISMATCH);
     inp.changes_candidate_fp = 200u64;
 
     // Package name disambiguation: name 10 is unique, name 20 has two distinct identities (200 & 201).
-    bufs.pkgs[0] = |rd|::PackageSummary { name_id: 10, identity_id: 100 };
-    bufs.pkgs[1] = |rd|::PackageSummary { name_id: 20, identity_id: 200 };
-    bufs.pkgs[2] = |rd|::PackageSummary { name_id: 20, identity_id: 201 };
-    require_true(!|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 10u64, 100u64));
-    require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 200u64));
-    require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 201u64));
+    buffers.pkgs[0] = |review_document_and_report|::PackageSummary { name_id: 10, identity_id: 100 };
+    buffers.pkgs[1] = |review_document_and_report|::PackageSummary { name_id: 20, identity_id: 200 };
+    buffers.pkgs[2] = |review_document_and_report|::PackageSummary { name_id: 20, identity_id: 201 };
+    require_true(!|review_document_and_report|::package_name_needs_disambiguation(@buffers.pkgs[..], 3u64, 10u64, 100u64));
+    require_true(|review_document_and_report|::package_name_needs_disambiguation(@buffers.pkgs[..], 3u64, 20u64, 200u64));
+    require_true(|review_document_and_report|::package_name_needs_disambiguation(@buffers.pkgs[..], 3u64, 20u64, 201u64));
 
     // DirectSorted review lookup over key-sorted review entries (no index permutation allocation).
     let sorted_keys: [u64; 5] = [10u64, 20u64, 20u64, 30u64, 40u64];
     let unsorted_keys: [u64; 3] = [20u64, 10u64, 30u64];
-    require_true(|rd|::reviews_sorted_by_key(@sorted_keys[..], 5u64));
-    require_true(!|rd|::reviews_sorted_by_key(@unsorted_keys[..], 3u64));
+    require_true(|review_document_and_report|::reviews_sorted_by_key(@sorted_keys[..], 5u64));
+    require_true(!|review_document_and_report|::reviews_sorted_by_key(@unsorted_keys[..], 3u64));
 
-    let pair_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 20u64);
+    let pair_range: |review_document_and_report|::ReviewKeyRange = |review_document_and_report|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 20u64);
     require_true(pair_range.start_index == 1u64 && pair_range.match_count == 2u64);
 
-    let single_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 40u64);
+    let single_range: |review_document_and_report|::ReviewKeyRange = |review_document_and_report|::find_review_range_direct_sorted(
+        @sorted_keys[..],
+        5u64,
+        40u64
+    );
     require_true(single_range.start_index == 4u64 && single_range.match_count == 1u64);
 
-    let absent_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 25u64);
+    let absent_range: |review_document_and_report|::ReviewKeyRange = |review_document_and_report|::find_review_range_direct_sorted(
+        @sorted_keys[..],
+        5u64,
+        25u64
+    );
     require_true(absent_range.match_count == 0u64);
 }
 
@@ -196,19 +209,20 @@ public machine test_unbounded_review_document_recovery_slices(
     _bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 25-line review document (> MAX_LINES = 16): header + comparison + 22 decisions + end-review.
     let tmpl25: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 pending\ndecision r01 pending\ndecision r02 pending\ndecision r03 pending\ndecision r04 pending\ndecision r05 pending\ndecision r06 pending\ndecision r07 pending\ndecision r08 pending\ndecision r09 pending\ndecision r10 pending\ndecision r11 pending\ndecision r12 pending\ndecision r13 pending\ndecision r14 pending\ndecision r15 pending\ndecision r16 pending\ndecision r17 pending\ndecision r18 pending\ndecision r19 pending\ndecision r20 pending\ndecision r21 pending\nend-review\n";
     let edit25_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 reject\nend-review\n";
     let edit25_pend21: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 pending\nend-review\n";
     let edit25_bad21: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 maybe\nend-review\n";
 
-    mutable t_lines32: [|rd|::LineSpan; 32];
-    mutable e_lines32: [|rd|::LineSpan; 32];
+    mutable t_lines32: [|review_document_and_report|::LineSpan; 32];
+    mutable e_lines32: [|review_document_and_report|::LineSpan; 32];
     mutable disps32: [u8; 32];
 
     // Positive: recovers all 22 decisions across 25 lines.
-    let ok_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let success_recovery_result: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl25,
         edit25_ok,
         4096u64,
@@ -216,11 +230,11 @@ public machine test_unbounded_review_document_recovery_slices(
         @mutable e_lines32[..],
         @mutable disps32[..]
     );
-    require_true(ok_res.err == |rd|::DOC_OK && ok_res.decision_count == 22u64);
-    require_true(disps32[0u64] == |rd|::DISP_ACCEPT && disps32[20u64] == |rd|::DISP_ACCEPT && disps32[21u64] == |rd|::DISP_REJECT);
+    require_true(success_recovery_result.err == |review_document_and_report|::DOC_OK && success_recovery_result.decision_count == 22u64);
+    require_true(disps32[0u64] == |review_document_and_report|::DISP_ACCEPT && disps32[20u64] == |review_document_and_report|::DISP_ACCEPT && disps32[21u64] == |review_document_and_report|::DISP_REJECT);
 
     // Negative twin 1: unresolved 22nd decision reports exact index 21 (past MAX_LINES = 16).
-    let pend_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let pend_result: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl25,
         edit25_pend21,
         4096u64,
@@ -228,10 +242,10 @@ public machine test_unbounded_review_document_recovery_slices(
         @mutable e_lines32[..],
         @mutable disps32[..]
     );
-    require_true(pend_res.err == |rd|::ERR_UNRESOLVED_DECISION && pend_res.first_unresolved_idx == 21u64);
+    require_true(pend_result.err == |review_document_and_report|::ERR_UNRESOLVED_DECISION && pend_result.first_unresolved_idx == 21u64);
 
     // Negative twin 2: invalid token on 22nd decision fails closed with ERR_INVALID_DECISION.
-    let bad_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let bad_result: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl25,
         edit25_bad21,
         4096u64,
@@ -239,11 +253,11 @@ public machine test_unbounded_review_document_recovery_slices(
         @mutable e_lines32[..],
         @mutable disps32[..]
     );
-    require_true(bad_res.err == |rd|::ERR_INVALID_DECISION);
+    require_true(bad_result.err == |review_document_and_report|::ERR_INVALID_DECISION);
 
     // Negative twin 3: undersized line scratch (16 < 25) fails closed with ERR_BYTE_LIMIT.
-    mutable short_lines: [|rd|::LineSpan; 16];
-    let over_lines: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    mutable short_lines: [|review_document_and_report|::LineSpan; 16];
+    let over_lines: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl25,
         edit25_ok,
         4096u64,
@@ -251,11 +265,11 @@ public machine test_unbounded_review_document_recovery_slices(
         @mutable e_lines32[..],
         @mutable disps32[..]
     );
-    require_true(over_lines.err == |rd|::ERR_BYTE_LIMIT);
+    require_true(over_lines.err == |review_document_and_report|::ERR_BYTE_LIMIT);
 
     // Negative twin 4: undersized dispositions slice (16 < 22) fails closed with ERR_BYTE_LIMIT.
     mutable short_disps: [u8; 16];
-    let over_disps: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let over_disps: |review_document_and_report|::RecoveryResult = |review_document_and_report|::recover_review_document_into(
         tmpl25,
         edit25_ok,
         4096u64,
@@ -263,5 +277,5 @@ public machine test_unbounded_review_document_recovery_slices(
         @mutable e_lines32[..],
         @mutable short_disps[..]
     );
-    require_true(over_disps.err == |rd|::ERR_BYTE_LIMIT);
+    require_true(over_disps.err == |review_document_and_report|::ERR_BYTE_LIMIT);
 }

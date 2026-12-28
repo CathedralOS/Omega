@@ -176,9 +176,9 @@ machine find_slash_slice(
 machine is_dot_segment(
     buffer: @[u8],
     position: u64,
-    seg_len: u64
+    segment_length: u64
 ) -> bool8 {
-    transition (seg_len == 1u64 && position < buffer.length) {
+    transition (segment_length == 1u64 && position < buffer.length) {
         true -> buffer[position] == 46u8,
         false -> false
     }
@@ -187,9 +187,9 @@ machine is_dot_segment(
 machine is_dotdot_segment(
     buffer: @[u8],
     position: u64,
-    seg_len: u64
+    segment_length: u64
 ) -> bool8 {
-    transition (seg_len == 2u64 && position < buffer.length && position + 1u64 < buffer.length) {
+    transition (segment_length == 2u64 && position < buffer.length && position + 1u64 < buffer.length) {
         true -> buffer[position] == 46u8 && buffer[position + 1u64] == 46u8,
         false -> false
     }
@@ -209,12 +209,12 @@ machine seed_requester_into_loop(
         true -> PathStep { err: PATH_OK, seg_count: seg_count },
         false -> {
             let next_slash: u64 = find_slash_slice(req, position);
-            let seg_len: u64 = next_slash - position;
-            match (seg_len == 0u64) {
+            let segment_length: u64 = next_slash - position;
+            match (segment_length == 0u64) {
                 true -> PathStep { err: PATH_EMPTY_COMPONENT, seg_count: seg_count },
                 false -> {
-                    let is_dot: bool8 = is_dot_segment(req, position, seg_len);
-                    let is_dotdot: bool8 = is_dotdot_segment(req, position, seg_len);
+                    let is_dot: bool8 = is_dot_segment(req, position, segment_length);
+                    let is_dotdot: bool8 = is_dotdot_segment(req, position, segment_length);
                     let portable: bool8 = segment_all_portable_slice_loop(req, position, next_slash);
                     match (is_dot || is_dotdot || !portable) {
                         true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: seg_count },
@@ -222,13 +222,13 @@ machine seed_requester_into_loop(
                             match (seg_count < segments_out.length) {
                                 false -> PathStep { err: PATH_ERR_CAPACITY, seg_count: seg_count },
                                 true -> {
-                                    segments_out[seg_count] = PathSegment { start: position, len: seg_len, from_req: true };
+                                    segments_out[seg_count] = PathSegment { start: position, len: segment_length, from_req: true };
                                     let next_count: u64 = seg_count + 1u64;
                                     match (next_slash >= req.length) {
                                         true -> PathStep { err: PATH_OK, seg_count: next_count },
                                         false -> {
-                                            let next_pos: u64 = next_slash + 1u64;
-                                            seed_requester_into_loop(req, next_pos, segments_out, next_count)
+                                            let next_position: u64 = next_slash + 1u64;
+                                            seed_requester_into_loop(req, next_position, segments_out, next_count)
                                         }
                                     }
                                 }
@@ -255,8 +255,8 @@ machine maybe_seed_requester_into(
             match (requester.length == 0u64) {
                 true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: 0u64 },
                 false -> {
-                    let last_idx: u64 = requester.length - 1u64;
-                    let bad_edge: bool8 = requester[0u64] == 47u8 || requester[last_idx] == 47u8;
+                    let last_index: u64 = requester.length - 1u64;
+                    let bad_edge: bool8 = requester[0u64] == 47u8 || requester[last_index] == 47u8;
                     match (bad_edge || has_bad_location_bytes_slice_loop(requester, 0u64)) {
                         true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: 0u64 },
                         false -> seed_requester_into_loop(requester, 0u64, segments_out, 0u64)
@@ -282,12 +282,12 @@ machine apply_location_into_loop(
         true -> PathStep { err: PATH_OK, seg_count: seg_count },
         false -> {
             let next_slash: u64 = find_slash_slice(loc, position);
-            let seg_len: u64 = next_slash - position;
-            match (seg_len == 0u64) {
+            let segment_length: u64 = next_slash - position;
+            match (segment_length == 0u64) {
                 true -> PathStep { err: PATH_EMPTY_COMPONENT, seg_count: seg_count },
                 false -> {
-                    let is_dot: bool8 = is_dot_segment(loc, position, seg_len);
-                    let is_dotdot: bool8 = is_dotdot_segment(loc, position, seg_len);
+                    let is_dot: bool8 = is_dot_segment(loc, position, segment_length);
+                    let is_dotdot: bool8 = is_dotdot_segment(loc, position, segment_length);
                     match (is_dot) {
                         true -> {
                             match (next_slash >= loc.length) {
@@ -319,7 +319,7 @@ machine apply_location_into_loop(
                                     match (seg_count < segments_out.length) {
                                         false -> PathStep { err: PATH_ERR_CAPACITY, seg_count: seg_count },
                                         true -> {
-                                            segments_out[seg_count] = PathSegment { start: position, len: seg_len, from_req: false };
+                                            segments_out[seg_count] = PathSegment { start: position, len: segment_length, from_req: false };
                                             let inc_count: u64 = seg_count + 1u64;
                                             match (next_slash >= loc.length) {
                                                 true -> PathStep { err: PATH_OK, seg_count: inc_count },
@@ -484,8 +484,8 @@ machine has_duplicate_package_key_slice_loop(
     let outcome: bool8 = match (index >= count) {
         true -> false,
         false -> {
-            let dup: u64 = find_package_linear_slice(packages, count, packages[index].key, index + 1u64);
-            match (dup < count) {
+            let duplicate: u64 = find_package_linear_slice(packages, count, packages[index].key, index + 1u64);
+            match (duplicate < count) {
                 true -> true,
                 false -> has_duplicate_package_key_slice_loop(packages, count, index + 1u64)
             }
@@ -496,19 +496,23 @@ machine has_duplicate_package_key_slice_loop(
 
 machine check_packages_slice_loop(
     current: @[PackageEntry],
-    cur_count: u64,
+    current_count: u64,
     accepted: @[PackageEntry],
-    acc_count: u64,
-    acc_sorted: bool8,
+    accepted_package_count: u64,
+    accepted_packages_sorted: bool8,
     expected_compiler: u64,
     index: u64,
     aligned_hits: u64,
     linear_fallbacks: u64
 ) -> AcceptanceResult
-    requires cur_count <= current.length && acc_count <= accepted.length && index <= cur_count && aligned_hits <= index && linear_fallbacks <= index
-    terminates by cur_count - index
+    requires current_count <= current.length
+        && accepted_package_count <= accepted.length
+        && index <= current_count
+        && aligned_hits <= index
+        && linear_fallbacks <= index
+    terminates by current_count - index
 {
-    let outcome: AcceptanceResult = match (index >= cur_count) {
+    let outcome: AcceptanceResult = match (index >= current_count) {
         true -> AcceptanceResult {
                 err: ACCEPT_OK,
                 aligned_hits: aligned_hits,
@@ -517,7 +521,7 @@ machine check_packages_slice_loop(
         false -> {
             let current_value: PackageEntry = current[index];
             // O(1) aligned index fast path before sorted binary search or linear fallback
-            let aligned: bool8 = index < acc_count && accepted[index].key == current_value.key;
+            let aligned: bool8 = index < accepted_package_count && accepted[index].key == current_value.key;
             match (aligned) {
                 true -> {
                     let prev: PackageEntry = accepted[index];
@@ -545,10 +549,10 @@ machine check_packages_slice_loop(
                                         false ->
                                             check_packages_slice_loop(
                                                 current,
-                                                cur_count,
+                                                current_count,
                                                 accepted,
-                                                acc_count,
-                                                acc_sorted,
+                                                accepted_package_count,
+                                                accepted_packages_sorted,
                                                 expected_compiler,
                                                 index + 1u64,
                                                 next_hits,
@@ -561,12 +565,12 @@ machine check_packages_slice_loop(
                     }
                 },
                 false -> {
-                    let found: u64 = match (acc_sorted) {
-                        true -> find_package_bsearch_slice(accepted, acc_count, current_value.key, 0u64, acc_count),
-                        false -> find_package_linear_slice(accepted, acc_count, current_value.key, 0u64)
+                    let found: u64 = match (accepted_packages_sorted) {
+                        true -> find_package_bsearch_slice(accepted, accepted_package_count, current_value.key, 0u64, accepted_package_count),
+                        false -> find_package_linear_slice(accepted, accepted_package_count, current_value.key, 0u64)
                     };
                     let next_fallbacks: u64 = linear_fallbacks + 1u64;
-                    match (found >= acc_count) {
+                    match (found >= accepted_package_count) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_MISSING_PACKAGE,
                                 aligned_hits: aligned_hits,
@@ -598,10 +602,10 @@ machine check_packages_slice_loop(
                                                 false ->
                                                     check_packages_slice_loop(
                                                         current,
-                                                        cur_count,
+                                                        current_count,
                                                         accepted,
-                                                        acc_count,
-                                                        acc_sorted,
+                                                        accepted_package_count,
+                                                        accepted_packages_sorted,
                                                         expected_compiler,
                                                         index + 1u64,
                                                         aligned_hits,
@@ -626,9 +630,9 @@ public machine require_current_acceptance_in_slice(
     root_matches: bool8,
     deps_match: bool8,
     current: @[PackageEntry],
-    cur_count: u64,
+    current_count: u64,
     accepted: @[PackageEntry],
-    acc_count: u64,
+    accepted_package_count: u64,
     expected_compiler: u64
 ) -> AcceptanceResult {
     let outcome: AcceptanceResult = match (!context_matches) {
@@ -645,52 +649,52 @@ public machine require_current_acceptance_in_slice(
                         linear_fallbacks: 0u64
                     },
                 false -> {
-                    match (cur_count > current.length || acc_count > accepted.length) {
+                    match (current_count > current.length || accepted_package_count > accepted.length) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_DEPS_CHANGED,
                                 aligned_hits: 0u64,
                                 linear_fallbacks: 0u64
                             },
                         false -> {
-                            let cur_sorted: bool8 = is_strictly_ascending_keys_loop(current, cur_count, 0u64);
-                            let acc_sorted: bool8 = is_strictly_ascending_keys_loop(accepted, acc_count, 0u64);
-                            let cur_has_dup: bool8 = match (cur_sorted) {
+                            let current_sorted: bool8 = is_strictly_ascending_keys_loop(current, current_count, 0u64);
+                            let accepted_packages_sorted: bool8 = is_strictly_ascending_keys_loop(accepted, accepted_package_count, 0u64);
+                            let current_has_duplicate: bool8 = match (current_sorted) {
                                 true -> false,
-                                false -> has_duplicate_package_key_slice_loop(current, cur_count, 0u64)
+                                false -> has_duplicate_package_key_slice_loop(current, current_count, 0u64)
                             };
-                            let acc_has_dup: bool8 = match (acc_sorted) {
+                            let accepted_packages_have_duplicate_key: bool8 = match (accepted_packages_sorted) {
                                 true -> false,
-                                false -> has_duplicate_package_key_slice_loop(accepted, acc_count, 0u64)
+                                false -> has_duplicate_package_key_slice_loop(accepted, accepted_package_count, 0u64)
                             };
-                            match (cur_has_dup || acc_has_dup) {
+                            match (current_has_duplicate || accepted_packages_have_duplicate_key) {
                                 true -> AcceptanceResult {
                                         err: ACCEPT_DEPS_CHANGED,
                                         aligned_hits: 0u64,
                                         linear_fallbacks: 0u64
                                     },
                                 false -> {
-                                    let pkg_res: AcceptanceResult = check_packages_slice_loop(
+                                    let package_result: AcceptanceResult = check_packages_slice_loop(
                                         current,
-                                        cur_count,
+                                        current_count,
                                         accepted,
-                                        acc_count,
-                                        acc_sorted,
+                                        accepted_package_count,
+                                        accepted_packages_sorted,
                                         expected_compiler,
                                         0u64,
                                         0u64,
                                         0u64
                                     );
-                                    match (pkg_res.err != ACCEPT_OK) {
-                                        true -> pkg_res,
+                                    match (package_result.err != ACCEPT_OK) {
+                                        true -> package_result,
                                         false -> {
-                                            match (acc_count != cur_count || !deps_match) {
+                                            match (accepted_package_count != current_count || !deps_match) {
                                                 true ->
                                                     AcceptanceResult {
                                                         err: ACCEPT_DEPS_CHANGED,
-                                                        aligned_hits: pkg_res.aligned_hits,
-                                                        linear_fallbacks: pkg_res.linear_fallbacks
+                                                        aligned_hits: package_result.aligned_hits,
+                                                        linear_fallbacks: package_result.linear_fallbacks
                                                     },
-                                                false -> pkg_res
+                                                false -> package_result
                                             }
                                         }
                                     }
@@ -734,22 +738,22 @@ machine ascii_hex_nibble(
 machine decode_hex_pin_slice_loop(
     source: @[u8],
     destination: @mutable [u8; 32],
-    pair_idx: u64
+    pair_index: u64
 ) -> bool8
-    requires source.length == 64u64 && pair_idx <= 32u64
-    terminates by 32u64 - pair_idx
+    requires source.length == 64u64 && pair_index <= 32u64
+    terminates by 32u64 - pair_index
 {
-    let outcome: bool8 = match (pair_idx >= 32u64) {
+    let outcome: bool8 = match (pair_index >= 32u64) {
         true -> true,
         false -> {
-            let hi_idx: u64 = pair_idx * 2u64;
+            let hi_idx: u64 = pair_index * 2u64;
             let hi: u8 = ascii_hex_nibble(source[hi_idx]);
             let lo: u8 = ascii_hex_nibble(source[hi_idx + 1u64]);
             match (hi <= 15u8 && lo <= 15u8) {
                 false -> false,
                 true -> {
-                    destination[pair_idx] = (hi * 16u8) + lo;
-                    decode_hex_pin_slice_loop(source, destination, pair_idx + 1u64)
+                    destination[pair_index] = (hi * 16u8) + lo;
+                    decode_hex_pin_slice_loop(source, destination, pair_index + 1u64)
                 }
             }
         }
@@ -760,12 +764,12 @@ machine decode_hex_pin_slice_loop(
 public machine decode_hex_digest_ignore_case_slice(
     source: @[u8]
 ) -> PinDecodeResult {
-    mutable out: [u8; 32] = zero32();
+    mutable output_bytes: [u8; 32] = zero32();
     let outcome: PinDecodeResult = match (source.length != 64u64) {
-        true -> PinDecodeResult { ok: false, bytes: out, heap_allocs: 0u64 },
+        true -> PinDecodeResult { ok: false, bytes: output_bytes, heap_allocs: 0u64 },
         false -> {
-            let ok: bool8 = decode_hex_pin_slice_loop(source, @mutable out, 0u64);
-            PinDecodeResult { ok: ok, bytes: out, heap_allocs: 0u64 }
+            let ok: bool8 = decode_hex_pin_slice_loop(source, @mutable output_bytes, 0u64);
+            PinDecodeResult { ok: ok, bytes: output_bytes, heap_allocs: 0u64 }
         }
     };
     outcome

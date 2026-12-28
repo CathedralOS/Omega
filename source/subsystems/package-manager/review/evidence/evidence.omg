@@ -14,38 +14,38 @@
 // `review_evidence`.
 
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
-use {pm_review_evidence_membership_and_acceptance}/review_evidence_membership_and_acceptance.omg as ev_mem;
-use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg as ev_rec;
+use {pm_review_evidence_membership_and_acceptance}/review_evidence_membership_and_acceptance.omg;
+use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg;
 use {pm_review_evidence_rows_and_text}/review_evidence_rows_and_text.omg as ev_rows;
 use {review_evidence_baseline_and_domain_encoding}/baseline_and_domain_encoding.omg as enc_base;
 use {encoder_and_declarations}/encoder_and_declarations.omg as enc_decl;
 use {framing_and_permission_acceptance}/bounded_reader_and_escaped_atoms.omg as enc_frame;
 use {policy_rows_encoding}/policy_rows_encoding.omg as enc_rows;
-use {recovery_clauses_and_external}/recovery_clauses_and_external.omg as rec_cl;
+use {recovery_clauses_and_external}/recovery_clauses_and_external.omg;
 use {review_evidence_recovery_terminal_and_physical_calling}/recovery_terminal_and_physical_calling.omg as rec_term;
-use {text_recovery_and_external_validation}/text_framing_scanner.omg as rec_txt;
+use {text_recovery_and_external_validation}/text_framing_scanner.omg;
 use {review_evidence_baseline_and_external_checks}/baseline_and_external_checks.omg as val_base;
-use {baseline_inventory_and_data_validation}/baseline_inventory_and_data_validation.omg as val_inv;
+use {baseline_inventory_and_data_validation}/baseline_inventory_and_data_validation.omg;
 use {review_evidence_provider_and_calling_checks}/provider_and_calling_checks.omg as val_prov;
-use {review_evidence_public_and_signature_checks}/public_and_signature_checks.omg as val_pub;
-use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg as val_rep;
+use {review_evidence_public_and_signature_checks}/public_and_signature_checks.omg;
+use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg;
 use {shapes_and_policy_validation}/policy_validation_helpers.omg as val_shape;
-use {signature_and_declaration_validation}/signature_telescope.omg as val_sig;
-use encoding/callables/calling_and_representation.omg as dir_car;
-use encoding/callables/encode_callable_and_calling.omg as dir_ecc;
-use encoding/callables/encode_public_providers_and_values.omg as dir_epv;
-use encoding/policy/framing_and_operator_policy.omg as dir_fop;
-use encoding/policy/policy_rows.omg as dir_pr;
-use encoding/policy/record_contracts_and_expressions.omg as dir_rce;
-use encoding/policy/record_policy_records_and_signatures.omg as dir_rps;
-use encoding/policy/text_encoder_and_membership.omg as dir_tem;
-use recovery/recovery_calling_and_clauses.omg as dir_rcc;
-use recovery/recovery_policy_components.omg as dir_rpc;
-use recovery/recovery_reader_and_intrinsics.omg as dir_rri;
-use validation/baseline_validation.omg as dir_bv;
-use validation/permission_acceptance.omg as dir_pa;
-use validation/provider_and_boundary_validation.omg as dir_pbv;
-use validation/public_and_callable_validation.omg as dir_pcv;
+use {signature_and_declaration_validation}/signature_telescope.omg;
+use encoding/callables/calling_and_representation.omg;
+use encoding/callables/encode_callable_and_calling.omg;
+use encoding/callables/encode_public_providers_and_values.omg;
+use encoding/policy/framing_and_operator_policy.omg;
+use encoding/policy/policy_rows.omg;
+use encoding/policy/record_contracts_and_expressions.omg;
+use encoding/policy/record_policy_records_and_signatures.omg;
+use encoding/policy/text_encoder_and_membership.omg;
+use recovery/recovery_calling_and_clauses.omg;
+use recovery/recovery_policy_components.omg;
+use recovery/recovery_reader_and_intrinsics.omg;
+use validation/baseline_validation.omg;
+use validation/permission_acceptance.omg;
+use validation/provider_and_boundary_validation.omg;
+use validation/public_and_callable_validation.omg;
 
 public machine ev_keys_unique_u64(
     keys: @[u64]
@@ -57,15 +57,15 @@ public machine ev_keys_unique_u64(
 public machine ev_parse_canonical_u32_ordinal(
     buffer: @[u8]
 ) -> bool8 {
-    |ev_mem|::parse_canonical_u32_ordinal(buffer)
+    |review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(buffer)
 }
 
 public machine ev_bound_max_depth(
     requested_depth: u64
 ) -> u64 {
-    mutable limit: |ev_rec|::RecoveryLimits = |ev_rec|::default_limits();
+    mutable limit: |review_evidence_recovery_framing|::RecoveryLimits = |review_evidence_recovery_framing|::default_limits();
     limit.maximum_depth = requested_depth;
-    let bounded: |ev_rec|::RecoveryLimits = |ev_rec|::bound_limits(limit);
+    let bounded: |review_evidence_recovery_framing|::RecoveryLimits = |review_evidence_recovery_framing|::bound_limits(limit);
     bounded.maximum_depth
 }
 
@@ -77,38 +77,38 @@ public machine ev_is_valid_row_kind_tag(
 
 public machine ev_enc_baseline_slice_push_u8_ok(
     max_bytes: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     value: u8
 ) -> bool8 {
-    mutable st: |enc_base|::WireSliceState = |enc_base|::wire_slice_new(max_bytes);
-    |enc_base|::wire_slice_push_u8(@mutable st, out, value);
-    st.status == |enc_base|::ENC_OK && st.len == 1u64
+    mutable wire_slice_state: |enc_base|::WireSliceState = |enc_base|::wire_slice_new(max_bytes);
+    |enc_base|::wire_slice_push_u8(@mutable wire_slice_state, output_bytes, value);
+    wire_slice_state.status == |enc_base|::ENC_OK && wire_slice_state.len == 1u64
 }
 
 public machine ev_enc_baseline_encode_domain_uses_slice(
-    st: @mutable |enc_base|::WireSliceState,
-    out: @mutable [u8],
+    wire_slice_state: @mutable |enc_base|::WireSliceState,
+    output_bytes: @mutable [u8],
     uses: @[|enc_base|::DomainUse]
 ) {
-    |enc_base|::encode_domain_uses_slice(st, out, uses);
+    |enc_base|::encode_domain_uses_slice(wire_slice_state, output_bytes, uses);
 }
 
 public machine ev_enc_decl_slice_append_byte_ok(
     max_bytes: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     value: u8
 ) -> bool8 {
     mutable encoder: |enc_decl|::ReviewSliceEncoder = |enc_decl|::slice_encoder_init_bounded(max_bytes);
-    |enc_decl|::slice_encoder_append_byte(@mutable encoder, out, value);
+    |enc_decl|::slice_encoder_append_byte(@mutable encoder, output_bytes, value);
     !encoder.exceeded && encoder.output_len == 1u64
 }
 
 public machine ev_enc_frame_reader_finish_ok(
-    input_len: u64,
+    input_length: u64,
     max_bytes: u64
 ) -> bool8 {
-    let state: |enc_frame|::BoundedReaderState = |enc_frame|::reader_new(input_len, max_bytes, 64u64, 64u64, 128u64, 16u64);
-    |enc_frame|::reader_finish(state, input_len) == 0u8
+    let state: |enc_frame|::BoundedReaderState = |enc_frame|::reader_new(input_length, max_bytes, 64u64, 64u64, 128u64, 16u64);
+    |enc_frame|::reader_finish(state, input_length) == 0u8
 }
 
 public machine ev_enc_policy_row_kind_valid(
@@ -122,7 +122,8 @@ public machine ev_enc_policy_row_slice_builder_finish(
     rows: @mutable [|enc_rows|::ProjectedRow]
 ) -> u8
     requires builder.row_count <= rows.length
-    ensures builder.row_count <= rows.length {
+    ensures builder.row_count <= rows.length
+{
     |enc_rows|::row_slice_builder_finish(builder, rows)
 }
 
@@ -130,7 +131,7 @@ public machine ev_rec_clauses_slice_cursor_finish_ok(
     bytes: @[u8],
     position: u64
 ) -> bool8 {
-    |rec_cl|::slice_cursor_finish(bytes, position) == |rec_cl|::REC_OK
+    |recovery_clauses_and_external|::slice_cursor_finish(bytes, position) == |recovery_clauses_and_external|::REC_OK
 }
 
 public machine ev_rec_terminal_slice_cursor_finish_ok(
@@ -143,7 +144,7 @@ public machine ev_rec_terminal_slice_cursor_finish_ok(
 public machine ev_rec_text_hex_nibble(
     byte_value: u8
 ) -> u8 {
-    |rec_txt|::hex_nibble(byte_value)
+    |text_framing_scanner|::hex_nibble(byte_value)
 }
 
 public machine ev_val_baseline_headers_ok(
@@ -169,9 +170,12 @@ public machine ev_val_baseline_headers_ok(
 
 public machine ev_val_inventory_omitted_callback_count(
     ordinals: @[u32],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64 {
-    let outcome: |val_inv|::OmittedOrdinalsSliceResult = |val_inv|::collect_omitted_callback_ordinals_into(ordinals, out);
+    let outcome: |baseline_inventory_and_data_validation|::OmittedOrdinalsSliceResult = |baseline_inventory_and_data_validation|::collect_omitted_callback_ordinals_into(
+        ordinals,
+        output
+    );
     outcome.count
 }
 
@@ -179,7 +183,8 @@ public machine ev_val_provider_normalized_lifetime_partition(
     partition: @[u32],
     count: u64
 ) -> bool8
-    requires count <= partition.length {
+    requires count <= partition.length
+{
     |val_prov|::is_normalized_lifetime_partition(partition, count)
 }
 
@@ -188,8 +193,9 @@ public machine ev_val_public_matches_lifetime_partition(
     partition: @[u32],
     entry_count: u64
 ) -> bool8
-    requires entry_count <= arguments.length && entry_count <= partition.length {
-    |val_pub|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
+    requires entry_count <= arguments.length && entry_count <= partition.length
+{
+    |public_and_signature_checks|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
 }
 
 public machine ev_val_representation_target_ok(
@@ -197,14 +203,14 @@ public machine ev_val_representation_target_ok(
     pointer_size: u16,
     pointer_alignment: u16
 ) -> bool8 {
-    let target: |val_rep|::RepresentationTarget = |val_rep|::RepresentationTarget {
+    let target: |representation_and_terminal_checks|::RepresentationTarget = |representation_and_terminal_checks|::RepresentationTarget {
         profile: profile,
         architecture: 0u8,
         object_format: 0u8,
         pointer_size: pointer_size,
         pointer_alignment: pointer_alignment
     };
-    |val_rep|::validate_representation_target(target) == |val_rep|::CHECK_OK
+    |representation_and_terminal_checks|::validate_representation_target(target) == |representation_and_terminal_checks|::CHECK_OK
 }
 
 public machine ev_val_shapes_sorted_subset_u32(
@@ -218,44 +224,44 @@ public machine ev_val_sig_matches_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
 ) -> bool8 {
-    |val_sig|::matches_normalized_lifetime_partition(arguments, partition)
+    |signature_telescope|::matches_normalized_lifetime_partition(arguments, partition)
 }
 
 public machine ev_dir_is_power_of_two_u64(
     value: u64
 ) -> bool8 {
-    |dir_car|::is_power_of_two_u64(value)
+    |calling_and_representation|::is_power_of_two_u64(value)
 }
 
 public machine ev_dir_validate_shape_graph_into(
-    shapes: @[|dir_car|::BoundaryShape],
-    fields: @[|dir_car|::BoundaryShapeField],
-    param_roots: @[u16],
+    shapes: @[|calling_and_representation|::BoundaryShape],
+    fields: @[|calling_and_representation|::BoundaryShapeField],
+    parameter_roots: @[u16],
     has_result: bool8,
     result_root: u16,
     colors: @mutable [u8],
-    occupied: @mutable [|dir_car|::ByteSpan],
+    occupied: @mutable [|calling_and_representation|::ByteSpan],
     stack_node: @mutable [u16],
     stack_child: @mutable [u16]
 ) -> u8 {
-    |dir_car|::validate_shape_graph_into(shapes, fields, param_roots, has_result, result_root, colors, occupied, stack_node, stack_child)
+    |calling_and_representation|::validate_shape_graph_into(shapes, fields, parameter_roots, has_result, result_root, colors, occupied, stack_node, stack_child)
 }
 
 public machine ev_dir_validate_calling_native_formal_correspondence_into(
-    target: |dir_car|::RepresentationTarget,
-    shapes: @[|dir_car|::BoundaryShape],
-    semantic_formals: @[|dir_car|::SemanticFormalSummary],
-    native_params: @[|dir_car|::NativeParamSummary],
+    target: |calling_and_representation|::RepresentationTarget,
+    shapes: @[|calling_and_representation|::BoundaryShape],
+    semantic_formals: @[|calling_and_representation|::SemanticFormalSummary],
+    native_parameters: @[|calling_and_representation|::NativeParamSummary],
     callback_binder_count: u64,
     has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     formal_counts: @mutable [u16]
 ) -> u8 {
-    |dir_car|::validate_calling_native_formal_correspondence_into(
+    |calling_and_representation|::validate_calling_native_formal_correspondence_into(
         target,
         shapes,
         semantic_formals,
-        native_params,
+        native_parameters,
         callback_binder_count,
         has_dispatch_only,
         dispatch_only_formal,
@@ -266,45 +272,45 @@ public machine ev_dir_validate_calling_native_formal_correspondence_into(
 public machine ev_dir_writer_new(
     byte_limit: u64,
     max_nesting_depth: u64
-) -> |dir_ecc|::PolicyBinaryWriter {
-    |dir_ecc|::writer_new(byte_limit, max_nesting_depth)
+) -> |encode_callable_and_calling|::PolicyBinaryWriter {
+    |encode_callable_and_calling|::writer_new(byte_limit, max_nesting_depth)
 }
 
 public machine ev_dir_writer_push_raw_slice(
-    writer: @mutable |dir_ecc|::PolicyBinaryWriter,
+    writer: @mutable |encode_callable_and_calling|::PolicyBinaryWriter,
     output_buffer: @mutable [u8],
     source_bytes: @[u8]
 ) -> u8 {
-    |dir_ecc|::writer_push_raw_slice(writer, output_buffer, source_bytes)
+    |encode_callable_and_calling|::writer_push_raw_slice(writer, output_buffer, source_bytes)
 }
 
 public machine ev_dir_selected_provider_policy_magic(
 ) -> @[u8] {
-    |dir_epv|::selected_provider_policy_magic()
+    |encode_public_providers_and_values|::selected_provider_policy_magic()
 }
 
 public machine ev_dir_policy_reader_init(
-    input_len: u64,
-    limits: |dir_fop|::PolicyRecoveryLimits
-) -> |dir_fop|::ReaderInitResult {
-    |dir_fop|::policy_reader_init(input_len, limits)
+    input_length: u64,
+    limits: |framing_and_operator_policy|::PolicyRecoveryLimits
+) -> |framing_and_operator_policy|::ReaderInitResult {
+    |framing_and_operator_policy|::policy_reader_init(input_length, limits)
 }
 
 public machine ev_dir_row_kind_requires_runtime_consent(
     kind: u8
 ) -> bool8 {
-    |dir_pr|::row_kind_requires_runtime_consent(kind)
+    |policy_rows|::row_kind_requires_runtime_consent(kind)
 }
 
 public machine ev_dir_primitive_is_integer(
     primitive_type: u8
 ) -> bool8 {
-    |dir_rce|::primitive_is_integer(primitive_type)
+    |record_contracts_and_expressions|::primitive_is_integer(primitive_type)
 }
 
 public machine ev_dir_validate_structural_scalar_with_scratch(
-    scalar_nodes: @[|dir_rce|::StructuralScalarNode],
-    path_segments: @[|dir_rce|::StructuralPathSegmentRecord],
+    scalar_nodes: @[|record_contracts_and_expressions|::StructuralScalarNode],
+    path_segments: @[|record_contracts_and_expressions|::StructuralPathSegmentRecord],
     root_index: u64,
     parameter_count: u64,
     initial_depth: u64,
@@ -312,8 +318,9 @@ public machine ev_dir_validate_structural_scalar_with_scratch(
     work_depths: @mutable [u64],
     step_budget: u64
 ) -> u8
-    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING {
-    |dir_rce|::validate_structural_scalar_with_scratch(
+    requires initial_depth <= |record_contracts_and_expressions|::MAX_STRUCTURAL_NESTING
+{
+    |record_contracts_and_expressions|::validate_structural_scalar_with_scratch(
         scalar_nodes,
         path_segments,
         root_index,
@@ -326,9 +333,9 @@ public machine ev_dir_validate_structural_scalar_with_scratch(
 }
 
 public machine ev_dir_validate_structural_boolean_with_scratch(
-    boolean_nodes: @[|dir_rce|::StructuralBooleanNode],
-    scalar_nodes: @[|dir_rce|::StructuralScalarNode],
-    path_segments: @[|dir_rce|::StructuralPathSegmentRecord],
+    boolean_nodes: @[|record_contracts_and_expressions|::StructuralBooleanNode],
+    scalar_nodes: @[|record_contracts_and_expressions|::StructuralScalarNode],
+    path_segments: @[|record_contracts_and_expressions|::StructuralPathSegmentRecord],
     root_index: u64,
     parameter_count: u64,
     initial_depth: u64,
@@ -339,8 +346,9 @@ public machine ev_dir_validate_structural_boolean_with_scratch(
     bool_step_budget: u64,
     scalar_step_budget: u64
 ) -> u8
-    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING {
-    |dir_rce|::validate_structural_boolean_with_scratch(
+    requires initial_depth <= |record_contracts_and_expressions|::MAX_STRUCTURAL_NESTING
+{
+    |record_contracts_and_expressions|::validate_structural_boolean_with_scratch(
         boolean_nodes,
         scalar_nodes,
         path_segments,
@@ -359,49 +367,49 @@ public machine ev_dir_validate_structural_boolean_with_scratch(
 public machine ev_dir_is_power_of_two_u32(
     value: u32
 ) -> bool8 {
-    |dir_rps|::is_power_of_two_u32(value)
+    |record_policy_records_and_signatures|::is_power_of_two_u32(value)
 }
 
 public machine ev_dir_label_is_valid(
     value: @[u8]
 ) -> bool8 {
-    |dir_tem|::label_is_valid(value)
+    |text_encoder_and_membership|::label_is_valid(value)
 }
 
 public machine ev_dir_validate_framed_name_with_scratch(
-    st: @mutable |dir_tem|::MembershipState,
+    membership_state: @mutable |text_encoder_and_membership|::MembershipState,
     allowed: @[[u8; 32]],
     name: @[u8],
-    stack: @mutable [|dir_tem|::WorkFrame]
+    stack: @mutable [|text_encoder_and_membership|::WorkFrame]
 ) -> u8 {
-    |dir_tem|::validate_framed_name_with_scratch(st, allowed, name, stack)
+    |text_encoder_and_membership|::validate_framed_name_with_scratch(membership_state, allowed, name, stack)
 }
 
 public machine ev_dir_validate_topology_with_scratch(
-    st: @mutable |dir_tem|::MembershipState,
+    membership_state: @mutable |text_encoder_and_membership|::MembershipState,
     allowed: @[[u8; 32]],
     topology: @[u8],
-    stack: @mutable [|dir_tem|::WorkFrame]
+    stack: @mutable [|text_encoder_and_membership|::WorkFrame]
 ) -> u8 {
-    |dir_tem|::validate_topology_with_scratch(st, allowed, topology, stack)
+    |text_encoder_and_membership|::validate_topology_with_scratch(membership_state, allowed, topology, stack)
 }
 
 public machine ev_dir_recover_nominal_owner(
-    recovery_reader: @mutable |dir_rri|::PolicyRecoveryReader,
+    recovery_reader: @mutable |recovery_reader_and_intrinsics|::PolicyRecoveryReader,
     input_bytes: @[u8]
-) -> |dir_rcc|::DecodedNominalIdentity {
-    |dir_rcc|::recover_nominal_owner(recovery_reader, input_bytes)
+) -> |recovery_calling_and_clauses|::DecodedNominalIdentity {
+    |recovery_calling_and_clauses|::recover_nominal_owner(recovery_reader, input_bytes)
 }
 
 public machine ev_dir_component_envelope_magic(
     component_kind: u8
 ) -> @[u8] {
-    |dir_rpc|::component_envelope_magic(component_kind)
+    |recovery_policy_components|::component_envelope_magic(component_kind)
 }
 
 public machine ev_dir_recovery_limits_default(
-) -> |dir_rri|::PackagePolicyRecoveryLimits {
-    |dir_rri|::recovery_limits_default()
+) -> |recovery_reader_and_intrinsics|::PackagePolicyRecoveryLimits {
+    |recovery_reader_and_intrinsics|::recovery_limits_default()
 }
 
 public machine ev_dir_binary_search_u64_slice(
@@ -410,29 +418,29 @@ public machine ev_dir_binary_search_u64_slice(
     length: u64,
     needle: u64
 ) -> bool8 {
-    |dir_bv|::binary_search_u64_slice(pool, start, length, needle)
+    |baseline_validation|::binary_search_u64_slice(pool, start, length, needle)
 }
 
 public machine ev_dir_policy_row_accepted_entry(
-    row: |dir_pr|::PackagePolicyRow,
+    row: |policy_rows|::PackagePolicyRow,
     key_pool: @[u8]
-) -> |dir_pa|::AcceptedEntryResult {
-    |dir_pa|::policy_row_accepted_entry(row, key_pool)
+) -> |permission_acceptance|::AcceptedEntryResult {
+    |permission_acceptance|::policy_row_accepted_entry(row, key_pool)
 }
 
 public machine ev_dir_matches_owner(
     owner_kind: u8,
-    owner_pkg: u64,
-    has_expected_pkg: bool8,
-    expected_pkg: u64
+    owner_package: u64,
+    has_expected_package: bool8,
+    expected_package: u64
 ) -> bool8 {
-    |dir_pbv|::matches_owner(owner_kind, owner_pkg, has_expected_pkg, expected_pkg)
+    |provider_and_boundary_validation|::matches_owner(owner_kind, owner_package, has_expected_package, expected_package)
 }
 
 public machine ev_dir_crash_guards_contain_truth(
-    guards: @[|dir_pcv|::CrashGuardSummary],
+    guards: @[|public_and_callable_validation|::CrashGuardSummary],
     start: u64,
     length: u64
 ) -> bool8 {
-    |dir_pcv|::crash_guards_contain_truth(guards, start, length)
+    |public_and_callable_validation|::crash_guards_contain_truth(guards, start, length)
 }

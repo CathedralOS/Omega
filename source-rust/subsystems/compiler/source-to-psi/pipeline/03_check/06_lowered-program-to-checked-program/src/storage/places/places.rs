@@ -820,12 +820,12 @@ impl<'a> Storage<'a> {
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         plan: std::sync::Arc<StoragePlan>,
     ) -> Self {
-        let total_params: usize = lowered
+        let total_parameters: usize = lowered
             .blocks
             .iter()
             .map(|block| block.structural_parameters.len())
             .sum();
-        let (arrival_offsets, arrivals) = if total_params == 0 {
+        let (arrival_offsets, arrivals) = if total_parameters == 0 {
             (Vec::new(), Vec::new())
         } else {
             let mut offsets = Vec::with_capacity(lowered.blocks.len());
@@ -836,8 +836,8 @@ impl<'a> Storage<'a> {
                     .checked_add(block.structural_parameters.len() as u32)
                     .expect("structural block parameter count exceeds u32");
             }
-            let mut flat = Vec::with_capacity(total_params);
-            flat.resize_with(total_params, structure::arrivals::Arrival::default);
+            let mut flat = Vec::with_capacity(total_parameters);
+            flat.resize_with(total_parameters, structure::arrivals::Arrival::default);
             (offsets, flat)
         };
         Self {

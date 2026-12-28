@@ -66,16 +66,16 @@ public machine read(
     cursor_position: @mutable |cursor|::Cursor,
     formals: |inputs|::Formals,
     scalars: u64,
-    out: @mutable Projections,
+    output: @mutable Projections,
     total_count: u64
 ) -> bool8 {
     let arity: u64 = scalars +| (formals.span.count as u64);
     let end: u64 = formals.start;
-    out.count = total_count;
+    output.count = total_count;
     transition {
         total_count == 0 -> true,
-        total_count > out.rows.length || end < arity || end > input.length -> false,
-        _ -> decode(input, cursor_position, @input[end - arity..end], @mutable out.rows[..total_count], 0)
+        total_count > output.rows.length || end < arity || end > input.length -> false,
+        _ -> decode(input, cursor_position, @input[end - arity..end], @mutable output.rows[..total_count], 0)
     }
 
     machine decode(

@@ -328,13 +328,13 @@ pub(crate) fn foreign_export_directory_bytes(
         let eat_slot = usize::from(ordinals[index] - ordinal_base);
         let eat_offset = functions_at + eat_slot * 4;
         let symbol = image.symbol_table.symbols.get(export.symbol);
-        let sym_offset = u32::try_from(symbol.offset).map_err(|_| {
+        let symbol_offset = u32::try_from(symbol.offset).map_err(|_| {
             Diagnostic::error("PE export offset exceeds a 32-bit RVA")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
         })?;
         match symbol.section {
             FinalImageSection::Text => {
-                let rva = TEXT_RVA.checked_add(sym_offset).ok_or_else(|| {
+                let rva = TEXT_RVA.checked_add(symbol_offset).ok_or_else(|| {
                     Diagnostic::error("PE text export RVA overflows")
                         .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
                 })?;
@@ -343,7 +343,7 @@ pub(crate) fn foreign_export_directory_bytes(
             FinalImageSection::Data => {
                 // `.data` RVA depends on the final `.rdata` size, so defer
                 // patching this EAT slot until `plan_pe_sections` fixes it.
-                data_patches.push((eat_offset, sym_offset));
+                data_patches.push((eat_offset, symbol_offset));
             }
             FinalImageSection::Bss | FinalImageSection::None => {
                 return Err(Diagnostic::error(
@@ -1125,12 +1125,12 @@ mod tests {
             name: b"overflow".to_vec(),
             ordinal: None,
         });
-        let err = foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
+        let error = foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
             .expect_err("65536th export must fail instead of duplicating ordinal 65535");
         assert!(
-            err.message.contains("PE export ordinal space exhausted"),
+            error.message.contains("PE export ordinal space exhausted"),
             "unexpected diagnostic: {}",
-            err.message
+            error.message
         );
     }
 
@@ -1140,12 +1140,12 @@ mod tests {
 
         let (image, symbol) = answer_image(target::NativeTarget::windows_x64());
         let exports = vec![answer_export(symbol); usize::from(u16::MAX) + 1];
-        let err = export_directory_bytes(&image, &exports, 0x2000)
+        let error = export_directory_bytes(&image, &exports, 0x2000)
             .expect_err("more than u16::MAX component exports must be rejected");
         assert!(
-            err.message.contains("16-bit PE ordinal table"),
+            error.message.contains("16-bit PE ordinal table"),
             "unexpected diagnostic: {}",
-            err.message
+            error.message
         );
     }
 }

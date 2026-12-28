@@ -185,24 +185,31 @@ public machine build_layout_storage_candidates(
 ) -> CandidateCounts
     ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length
 {
-    let layout_res: CollectSymsOutcome = collect_layout_data(defs, out_layout_syms, 0u64, 0u64);
-    let outcome: CandidateCounts = match !layout_res.ok {
+    let layout_result: CollectSymsOutcome = collect_layout_data(defs, out_layout_syms, 0u64, 0u64);
+    let outcome: CandidateCounts = match !layout_result.ok {
         true -> CandidateCounts { ok: false, layout_count: 0u64, instance_count: 0u64 },
         _ ->
-            match layout_res.count == 0u64 {
+            match layout_result.count == 0u64 {
                 true -> CandidateCounts { ok: true, layout_count: 0u64, instance_count: 0u64 },
                 _ -> {
-                    let inst_res: CollectSymsOutcome = collect_instances(defs, @out_layout_syms[..], layout_res.count, out_instance_syms, 0u64, 0u64);
-                    match !inst_res.ok {
+                    let collected_instances: CollectSymsOutcome = collect_instances(
+                        defs,
+                        @out_layout_syms[..],
+                        layout_result.count,
+                        out_instance_syms,
+                        0u64,
+                        0u64
+                    );
+                    match !collected_instances.ok {
                         true -> CandidateCounts {
                                 ok: false,
-                                layout_count: layout_res.count,
+                                layout_count: layout_result.count,
                                 instance_count: 0u64
                             },
                         _ -> CandidateCounts {
                                 ok: true,
-                                layout_count: layout_res.count,
-                                instance_count: inst_res.count
+                                layout_count: layout_result.count,
+                                instance_count: collected_instances.count
                             }
                     }
                 }
@@ -460,32 +467,32 @@ public machine build_layout_storage_candidates_indexed(
     ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length
 {
     clear_bool_flags_loop(is_layout_flags, 0u64);
-    let layout_res: CollectSymsOutcome = collect_layout_data(defs, is_layout_flags, out_layout_syms, 0u64, 0u64);
-    let outcome: CandidateCounts = match !layout_res.ok {
+    let layout_result: CollectSymsOutcome = collect_layout_data(defs, is_layout_flags, out_layout_syms, 0u64, 0u64);
+    let outcome: CandidateCounts = match !layout_result.ok {
         true -> CandidateCounts { ok: false, layout_count: 0u64, instance_count: 0u64 },
         false ->
-            match layout_res.count == 0u64 {
+            match layout_result.count == 0u64 {
                 true -> CandidateCounts { ok: true, layout_count: 0u64, instance_count: 0u64 },
                 false -> {
-                    let inst_res: CollectSymsOutcome = collect_instances(
+                    let collected_instances: CollectSymsOutcome = collect_instances(
                         defs,
                         @out_layout_syms[..],
-                        layout_res.count,
+                        layout_result.count,
                         @is_layout_flags[..],
                         out_instance_syms,
                         0u64,
                         0u64
                     );
-                    match !inst_res.ok {
+                    match !collected_instances.ok {
                         true -> CandidateCounts {
                                 ok: false,
-                                layout_count: layout_res.count,
+                                layout_count: layout_result.count,
                                 instance_count: 0u64
                             },
                         false -> CandidateCounts {
                                 ok: true,
-                                layout_count: layout_res.count,
-                                instance_count: inst_res.count
+                                layout_count: layout_result.count,
+                                instance_count: collected_instances.count
                             }
                     }
                 }
@@ -515,10 +522,10 @@ public machine build_layout_storage_candidates_indexed(
                             false -> CollectSymsOutcome { ok: false, count: out_len },
                             true -> {
                                 out_syms[out_len] = data_value.symbol;
-                                let sym_idx: u64 = data_value.symbol as u64;
-                                match sym_idx < is_layout_flags.length {
+                                let symbol_index: u64 = data_value.symbol as u64;
+                                match symbol_index < is_layout_flags.length {
                                     true -> {
-                                        is_layout_flags[sym_idx] = true;
+                                        is_layout_flags[symbol_index] = true;
                                     },
                                     false -> {}
                                 };
@@ -643,14 +650,14 @@ public machine propagate_specialized_scope_entries(
         let outcome: ScopePropOutcome = match index >= end_idx {
             true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             _ -> {
-                let inst: u32 = captured_instances[index];
-                match contains_sym(@scope_entries[..], count, inst) {
+                let captured_instance: u32 = captured_instances[index];
+                match contains_sym(@scope_entries[..], count, captured_instance) {
                     true -> append_captured_decls(captured_instances, end_idx, index + 1u64, scope_entries, count),
                     _ ->
                         match count >= scope_entries.length {
                             true -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
                             _ -> {
-                                scope_entries[count] = inst;
+                                scope_entries[count] = captured_instance;
                                 append_captured_decls(captured_instances, end_idx, index + 1u64, scope_entries, count + 1u64)
                             }
                         }
@@ -769,10 +776,10 @@ public machine propagate_specialized_scope_entries_indexed(
         match index < count {
             false -> {},
             true -> {
-                let sym_idx: u64 = scope_entries[index] as u64;
-                match sym_idx < flags.length {
+                let symbol_index: u64 = scope_entries[index] as u64;
+                match symbol_index < flags.length {
                     true -> {
-                        flags[sym_idx] = true;
+                        flags[symbol_index] = true;
                     },
                     false -> {}
                 };
@@ -810,10 +817,10 @@ public machine propagate_specialized_scope_entries_indexed(
                                     false -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
                                     true -> {
                                         scope_entries[count] = entry.closed_symbol;
-                                        let closed_idx: u64 = entry.closed_symbol as u64;
-                                        match closed_idx < flags.length {
+                                        let closed_index: u64 = entry.closed_symbol as u64;
+                                        match closed_index < flags.length {
                                             true -> {
-                                                flags[closed_idx] = true;
+                                                flags[closed_index] = true;
                                             },
                                             false -> {}
                                         };
@@ -843,18 +850,18 @@ public machine propagate_specialized_scope_entries_indexed(
         let outcome: ScopePropOutcome = match index < end_idx {
             false -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             true -> {
-                let inst: u32 = captured_instances[index];
-                match sym_in_indexed_set(@scope_entries[..], count, @flags[..], inst) {
+                let captured_instance: u32 = captured_instances[index];
+                match sym_in_indexed_set(@scope_entries[..], count, @flags[..], captured_instance) {
                     true -> append_captured_decls(captured_instances, end_idx, index + 1u64, scope_entries, flags, count),
                     false ->
                         match count < scope_entries.length {
                             false -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
                             true -> {
-                                scope_entries[count] = inst;
-                                let inst_idx: u64 = inst as u64;
-                                match inst_idx < flags.length {
+                                scope_entries[count] = captured_instance;
+                                let instance_index: u64 = captured_instance as u64;
+                                match instance_index < flags.length {
                                     true -> {
-                                        flags[inst_idx] = true;
+                                        flags[instance_index] = true;
                                     },
                                     false -> {}
                                 };

@@ -680,8 +680,8 @@ impl ReachedSolver<'_, '_> {
         )?;
         for &callee in &*selected_scratch {
             if insert_ordered(&mut self.invocations[position].selected_machines, callee) {
-                let callee_idx = self.machine_index(callee)?;
-                self.push_incoming_edge(callee_idx, position);
+                let callee_index = self.machine_index(callee)?;
+                self.push_incoming_edge(callee_index, position);
                 changed = true;
             }
             changed |= self.mark_reached(callee)?;
@@ -780,8 +780,8 @@ fn machine_call_sites(
     dense_bodies: bool,
     machine: MachineId,
 ) -> CallableValueResult<Vec<CallableInvocation>> {
-    let body_idx = machine_body_index(program, dense_bodies, machine)?;
-    let body = &program.bodies[body_idx].1;
+    let body_index = machine_body_index(program, dense_bodies, machine)?;
+    let body = &program.bodies[body_index].1;
     let flow = program.flow(machine)?;
     let has_equal_predicate =
         |position: crate::descriptors::descriptor_results::DescriptorPosition,
@@ -831,7 +831,7 @@ fn machine_call_sites(
         }
         let mut indices = Vec::with_capacity(body.invocations.len());
         let mut incoming = None;
-        for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
+        for (occ_index, occurrence) in body.invocations.iter().enumerate() {
             let position = occurrence.position;
             let Ok(query_index) = positions.binary_search(&position) else {
                 return Err("reached callable invocation has a stale control-flow position");
@@ -889,13 +889,13 @@ fn machine_call_sites(
                     continue;
                 }
             }
-            indices.push(occ_idx);
+            indices.push(occ_index);
         }
         Ok(indices)
     };
     let owned_indices;
     let indices: &[usize] = match program.reachable_sites {
-        Some(cache) => cache[body_idx]
+        Some(cache) => cache[body_index]
             .get_or_init(compute_indices)
             .as_ref()
             .map_err(|error| *error)?,

@@ -518,9 +518,9 @@ mod tests {
         census[0] = 1;
         before.push(copy(&rows, 0, 81));
         census[81] = 1;
-        for reg in (2u32..=80).rev() {
-            before.push(copy(&rows, reg + 1, reg));
-            census[reg as usize] = 1;
+        for register in (2u32..=80).rev() {
+            before.push(copy(&rows, register + 1, register));
+            census[register as usize] = 1;
         }
         let collapsed = [copy(&rows, 0, 2)];
         check(&before, &collapsed, &census, &rows).unwrap();

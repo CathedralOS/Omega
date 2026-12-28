@@ -530,17 +530,17 @@ mod tests {
 
     #[test]
     fn local_storage_slot_predicates_and_identity_bytes_are_distinct_and_exact() {
-        let op = OperationId::new(11).expect("op");
+        let operation_id = OperationId::new(11).expect("op");
         let place = PlaceId::new(22).expect("place");
         let edge = EdgeId::new(33).expect("edge");
         let block = BlockId::new(44).expect("block");
         let value = ValueId::new(55).expect("value");
 
         let structural = LocalStorageSlotId::Structural {
-            operation: op,
+            operation: operation_id,
             place,
         };
-        assert_eq!(structural.operation(), Some(op));
+        assert_eq!(structural.operation(), Some(operation_id));
         assert_eq!(structural.structural_place(), Some(place));
         let mut bytes = Vec::new();
         structural.encode_identity(&mut bytes);
@@ -558,19 +558,23 @@ mod tests {
 
         let all = [
             structural,
-            LocalStorageSlotId::Boundary { operation: op },
+            LocalStorageSlotId::Boundary {
+                operation: operation_id,
+            },
             spill,
             LocalStorageSlotId::StructuralBlockParameter { block, place },
             LocalStorageSlotId::StructuralParameter { place },
             LocalStorageSlotId::StructuralCallArgument {
-                operation: op,
+                operation: operation_id,
                 argument_index: 1,
             },
             LocalStorageSlotId::EdgeSnapshot {
                 edge,
                 binding_index: 2,
             },
-            LocalStorageSlotId::BoundaryResult { operation: op },
+            LocalStorageSlotId::BoundaryResult {
+                operation: operation_id,
+            },
             LocalStorageSlotId::InvocationResult { edge },
             LocalStorageSlotId::InvocationArgument {
                 edge,
@@ -582,7 +586,7 @@ mod tests {
             },
             LocalStorageSlotId::WideScalar { value },
             LocalStorageSlotId::WideScratch {
-                operation: op,
+                operation: operation_id,
                 slot: 6,
             },
         ];
@@ -600,10 +604,10 @@ mod tests {
 
     #[test]
     fn outgoing_argument_slot_reservation_sizing_handles_roles_and_overflow() {
-        let op = OperationId::new(1).expect("op");
-        let arg = SelectedOutgoingArgumentSlot {
+        let operation_id = OperationId::new(1).expect("op");
+        let argument = SelectedOutgoingArgumentSlot {
             id: OutgoingArgumentSlotId {
-                invocation_site: InvocationSite::from(op),
+                invocation_site: InvocationSite::from(operation_id),
                 argument_index: 0,
                 role: OutgoingArgumentSlotRole::Argument,
             },
@@ -611,15 +615,15 @@ mod tests {
             alignment: 32,
             abi_stack_byte_offset: 0,
         };
-        assert_eq!(arg.reserved_byte_size(16), Some(24));
-        assert_eq!(arg.reservation_alignment(16), 32);
+        assert_eq!(argument.reserved_byte_size(16), Some(24));
+        assert_eq!(argument.reservation_alignment(16), 32);
 
         let value_copy = SelectedOutgoingArgumentSlot {
             id: OutgoingArgumentSlotId {
                 role: OutgoingArgumentSlotRole::ValueCopy,
-                ..arg.id
+                ..argument.id
             },
-            ..arg
+            ..argument
         };
         assert_eq!(value_copy.reserved_byte_size(16), Some(40));
         assert_eq!(value_copy.reservation_alignment(16), 16);

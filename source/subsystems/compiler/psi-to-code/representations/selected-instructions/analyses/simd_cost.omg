@@ -152,11 +152,11 @@ machine div_ceil_u32(
     let outcome: u32 = match depth == 0u32 {
         true -> 4294967295u32,
         false -> {
-            let n64: u64 = count as u64;
-            let d64: u64 = depth as u64;
-            let q64: u64 = (n64 + (d64 - 1u64)) / d64;
-            match q64 <= 4294967295u64 {
-                true -> q64 as u32,
+            let wide_numerator: u64 = count as u64;
+            let wide_divisor: u64 = depth as u64;
+            let wide_quotient: u64 = (wide_numerator + (wide_divisor - 1u64)) / wide_divisor;
+            match wide_quotient <= 4294967295u64 {
+                true -> wide_quotient as u32,
                 false -> 4294967295u32
             }
         }
@@ -287,35 +287,35 @@ public machine wasm_simd128_group_width(
     demand: @WasmSimd128,
     max_vectors: u64
 ) -> u32 {
-    let c1: WasmSimd128Cost = wasm_simd128_cost(demand, 1u32);
+    let single_vector_cost: WasmSimd128Cost = wasm_simd128_cost(demand, 1u32);
     let outcome: u32 = match max_vectors < 2u64 {
         true -> 1u32,
         false -> {
-            let scaled1: WasmSimd128Cost = WasmSimd128Cost {
-                cycles: sat_mul_u32(c1.cycles, 2u32),
-                instructions: sat_mul_u32(c1.instructions, 2u32)
+            let two_single_vector_cost: WasmSimd128Cost = WasmSimd128Cost {
+                cycles: sat_mul_u32(single_vector_cost.cycles, 2u32),
+                instructions: sat_mul_u32(single_vector_cost.instructions, 2u32)
             };
-            let c2: WasmSimd128Cost = wasm_simd128_cost(demand, 2u32);
-            let pick2: bool8 = wasm_cost_lt(@c2, @scaled1);
-            let best_width_2: u32 = match pick2 {
+            let pair_cost: WasmSimd128Cost = wasm_simd128_cost(demand, 2u32);
+            let prefer_pair: bool8 = wasm_cost_lt(@pair_cost, @two_single_vector_cost);
+            let best_width_for_two: u32 = match prefer_pair {
                 true -> 2u32,
                 false -> 1u32
             };
-            let best_2: WasmSimd128Cost = match pick2 {
-                true -> c2,
-                false -> scaled1
+            let best_cost_for_two: WasmSimd128Cost = match prefer_pair {
+                true -> pair_cost,
+                false -> two_single_vector_cost
             };
             match max_vectors < 4u64 {
-                true -> best_width_2,
+                true -> best_width_for_two,
                 false -> {
-                    let scaled2: WasmSimd128Cost = WasmSimd128Cost {
-                        cycles: sat_mul_u32(best_2.cycles, 2u32),
-                        instructions: sat_mul_u32(best_2.instructions, 2u32)
+                    let two_pair_groups_cost: WasmSimd128Cost = WasmSimd128Cost {
+                        cycles: sat_mul_u32(best_cost_for_two.cycles, 2u32),
+                        instructions: sat_mul_u32(best_cost_for_two.instructions, 2u32)
                     };
-                    let c4: WasmSimd128Cost = wasm_simd128_cost(demand, 4u32);
-                    match wasm_cost_lt(@c4, @scaled2) {
+                    let four_vector_cost: WasmSimd128Cost = wasm_simd128_cost(demand, 4u32);
+                    match wasm_cost_lt(@four_vector_cost, @two_pair_groups_cost) {
                         true -> 4u32,
-                        false -> best_width_2
+                        false -> best_width_for_two
                     }
                 }
             }

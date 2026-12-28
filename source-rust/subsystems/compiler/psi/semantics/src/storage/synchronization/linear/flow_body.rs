@@ -163,17 +163,18 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     let result_kind = result_kinds.first().copied();
                     let input = call.structural_arguments.first().and_then(|arg| {
                         let root = machine.structural_place_type(arg.place)?;
-                        let ty = crate::runtime_structural_path_tip(
+                        let value_type = crate::runtime_structural_path_tip(
                             self.module.types.structural_types.iter(),
                             root,
                             &arg.path,
                         )?;
-                        let identity =
-                            if let StructuralTypeShape::Reference { referent, .. } = ty.shape {
-                                referent
-                            } else {
-                                ty.id
-                            };
+                        let identity = if let StructuralTypeShape::Reference { referent, .. } =
+                            value_type.shape
+                        {
+                            referent
+                        } else {
+                            value_type.id
+                        };
                         owner(self.module, identity)
                     });
                     let callee_core = match call.callee {
@@ -189,7 +190,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         call.structural_arguments.iter().skip(1).any(|argument| {
                             machine
                                 .structural_place_type(argument.place)
-                                .is_some_and(|ty| self.carries_token(ty))
+                                .is_some_and(|value_type| self.carries_token(value_type))
                         });
                     let first_actual = actuals.first().copied().unwrap_or(OriginHandle::Unknown);
                     if let Some(primitive) = callee_core {
@@ -547,7 +548,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                                     || matches!(
                                         self.module
                                             .structural_type(output.structural_type)
-                                            .map(|ty| &ty.shape),
+                                            .map(|value_type| &value_type.shape),
                                         Some(StructuralTypeShape::Reference { .. })
                                     )
                             }))
@@ -593,7 +594,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         && call.structural_arguments.iter().all(|argument| {
                             machine
                                 .structural_place_type(argument.place)
-                                .is_some_and(|ty| !self.carries_token(ty))
+                                .is_some_and(|value_type| !self.carries_token(value_type))
                         })
                     {
                         // Verified pure callback contract cannot wait, block, suspend,
@@ -649,7 +650,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                     if (state.live.iter().any(|(place, _)| *place == value.place)
                         || machine
                             .structural_place_type(value.place)
-                            .is_some_and(|ty| self.carries_token(ty)))
+                            .is_some_and(|value_type| self.carries_token(value_type)))
                         && (machine.structural_parameter(*destination).is_some()
                             || path.contains(&StructuralPathSegment::Referent))
                     {

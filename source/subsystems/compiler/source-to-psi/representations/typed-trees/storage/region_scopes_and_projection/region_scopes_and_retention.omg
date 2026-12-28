@@ -90,10 +90,10 @@ machine partition_point_le_loop(
             match half_span < remaining_span && half_span < starts.length - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match starts[mid] <= ordinal {
+                    let midpoint: u64 = low_index + half_span;
+                    match starts[midpoint] <= ordinal {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= starts.length && next_span <= starts.length - next_low && next_span < remaining_span {
                                 true -> partition_point_le_loop(starts, ordinal, next_low, next_span),
@@ -157,7 +157,7 @@ machine build_flat_scopes_loop(
         false -> limit,
         true -> {
             let start: u64 = scope_starts[index];
-            let end_val: u64 = match index + 1u64 < scope_starts.length {
+            let end_value: u64 = match index + 1u64 < scope_starts.length {
                 true -> scope_starts[index + 1u64],
                 false -> total_substitutions
             };
@@ -165,8 +165,8 @@ machine build_flat_scopes_loop(
                 true -> start,
                 false -> total_substitutions
             };
-            let clamped_end: u64 = match end_val >= clamped_start && end_val <= total_substitutions {
-                true -> end_val,
+            let clamped_end: u64 = match end_value >= clamped_start && end_value <= total_substitutions {
+                true -> end_value,
                 false -> clamped_start
             };
             let region: RegionScopeHeader = regions[index];

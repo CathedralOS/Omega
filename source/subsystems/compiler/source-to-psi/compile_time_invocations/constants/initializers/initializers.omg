@@ -122,11 +122,11 @@ machine retain_entries_loop(
                     match !declaration.evaluation_entry_valid {
                         true -> RetainOutcome { error: INIT_ERR_MISSING_ENTRY, added_count: out_len },
                         false -> {
-                            let sym: u64 = declaration.evaluation_entry_symbol;
-                            let already_present: bool8 = contains_u64_loop(existing_machines, existing_machines.length, sym, 0u64) || contains_u64_loop(
+                            let symbol_id: u64 = declaration.evaluation_entry_symbol;
+                            let already_present: bool8 = contains_u64_loop(existing_machines, existing_machines.length, symbol_id, 0u64) || contains_u64_loop(
                                 @out_symbols[..],
                                 out_len,
-                                sym,
+                                symbol_id,
                                 0u64
                             );
                             match already_present {
@@ -135,7 +135,7 @@ machine retain_entries_loop(
                                     match out_len < out_symbols.length {
                                         false -> RetainOutcome { error: INIT_ERR_CAPACITY, added_count: out_len },
                                         true -> {
-                                            out_symbols[out_len] = sym;
+                                            out_symbols[out_len] = symbol_id;
                                             retain_entries_loop(decls, existing_machines, index + 1u64, out_symbols, out_len + 1u64)
                                         }
                                     }
@@ -710,23 +710,23 @@ public machine plan_demanded_initializers_with_scratch(
     ensures result.value_count <= out_values.length
     ensures result.job_count <= out_jobs.length
 {
-    let sel: SelectedDeclsResult = collect_selected_decls_loop(decls, 0u64, selected_scratch, 0u64, true, false, 0u64);
-    let outcome: DemandedInitOutcome = match sel.error != INIT_OK {
-        true -> DemandedInitOutcome { error: sel.error, value_count: 0u64, job_count: 0u64 },
+    let selection: SelectedDeclsResult = collect_selected_decls_loop(decls, 0u64, selected_scratch, 0u64, true, false, 0u64);
+    let outcome: DemandedInitOutcome = match selection.error != INIT_OK {
+        true -> DemandedInitOutcome { error: selection.error, value_count: 0u64, job_count: 0u64 },
         false ->
-            match sel.count == 0u64 {
+            match selection.count == 0u64 {
                 true -> DemandedInitOutcome { error: INIT_OK, value_count: 0u64, job_count: 0u64 },
                 false ->
-                    match sel.count <= out_values.length {
+                    match selection.count <= out_values.length {
                         false -> DemandedInitOutcome { error: INIT_ERR_CAPACITY, value_count: 0u64, job_count: 0u64 },
                         true -> {
-                            match !sel.already_sorted {
+                            match !selection.already_sorted {
                                 true -> {
-                                    sort_decls_by_symbol_heapsort(selected_scratch, sel.count);
+                                    sort_decls_by_symbol_heapsort(selected_scratch, selection.count);
                                 },
                                 false -> {}
                             };
-                            emit_demanded_values_and_jobs_loop(@selected_scratch[..], sel.count, 0u64, out_values, out_jobs, 0u64)
+                            emit_demanded_values_and_jobs_loop(@selected_scratch[..], selection.count, 0u64, out_values, out_jobs, 0u64)
                         }
                     }
             }

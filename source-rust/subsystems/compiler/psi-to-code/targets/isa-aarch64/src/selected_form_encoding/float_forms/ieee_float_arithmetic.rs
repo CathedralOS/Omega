@@ -178,10 +178,10 @@ fn append_narrow_truncation(
 fn append_predicate_words(
     words: &mut enc::WordBuf<32>,
     form: IeeeFloatArithmeticForm,
-    regs: &[u8],
+    registers: &[u8],
 ) {
     let double = !form.is_binary32();
-    let (source, result_register) = (regs[0], regs[1]);
+    let (source, result_register) = (registers[0], registers[1]);
     let (exp_first, exp_w, exp_max, mag_w, frac_w) = if double {
         (52_u8, 11_u8, 2047_u16, 63_u8, 52_u8)
     } else {
@@ -275,9 +275,13 @@ fn append_predicate_words(
     }
 }
 
-fn append_classify_words(words: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
+fn append_classify_words(
+    words: &mut enc::WordBuf<32>,
+    form: IeeeFloatArithmeticForm,
+    registers: &[u8],
+) {
     let double = !form.is_binary32();
-    let result_register = regs[1];
+    let result_register = registers[1];
     let restore = enc::fmov_to_g(true, result_register, L);
     let output = |cls: u16| enc::movz(result_register, cls, 0);
     let (exp_first, exp_w, exp_max, mag_w, frac_w) = if double {
@@ -287,11 +291,11 @@ fn append_classify_words(words: &mut enc::WordBuf<32>, form: IeeeFloatArithmetic
     };
     // Static layout: sub=7, zero=12, nonfin=14, inf=19, end=20, done=28.
     words.extend_slice(&[
-        enc::fmov_to_v(double, L, regs[0]),
+        enc::fmov_to_v(double, L, registers[0]),
         enc::ubfm(
             true,
             result_register,
-            regs[0],
+            registers[0],
             exp_first,
             exp_first + exp_w - 1,
         ),
@@ -362,16 +366,16 @@ fn append_directed_wrap(
     ]);
 }
 
-pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode(form: IeeeFloatArithmeticForm, registers: &[u8]) -> Result<Vec<u8>, Error> {
     let input_count = form.operand_count();
-    if regs.len() != input_count + 1 {
+    if registers.len() != input_count + 1 {
         return Err(Error::OperandCountMismatch);
     }
-    if regs.iter().any(|register| *register > 30) {
+    if registers.iter().any(|register| *register > 30) {
         return Err(Error::EncodedFormMismatch);
     }
     let double = !form.is_binary32();
-    let result_register = regs[input_count];
+    let result_register = registers[input_count];
     let mut words = enc::WordBuf::<32>::new();
     match form.operation {
         Op::DirectedBinary {
@@ -380,8 +384,8 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
         } => {
             let opcode = [2, 3, 0, 1][usize::from(operation.ordinal())];
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
-                enc::fmov_to_v(double, R, regs[1]),
+                enc::fmov_to_v(double, L, registers[0]),
+                enc::fmov_to_v(double, R, registers[1]),
             ]);
             append_directed_wrap(
                 &mut words,
@@ -392,7 +396,7 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             );
         }
         Op::DirectedSquareRoot { rounding } => {
-            words.push(enc::fmov_to_v(double, L, regs[0]));
+            words.push(enc::fmov_to_v(double, L, registers[0]));
             append_directed_wrap(
                 &mut words,
                 rounding,
@@ -402,9 +406,9 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             );
         }
         Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
-            append_predicate_words(&mut words, form, regs)
+            append_predicate_words(&mut words, form, registers)
         }
-        Op::Classify => append_classify_words(&mut words, form, regs),
+        Op::Classify => append_classify_words(&mut words, form, registers),
         Op::Compare(cmp) => {
             let cmp_word = match cmp {
                 Rel::Equal | Rel::NotEqual => f_cmp(true, double, M, L, R),
@@ -424,8 +428,8 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
                 enc::ubfm(true, result_register, result_register, 0, 0)
             };
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
-                enc::fmov_to_v(double, R, regs[1]),
+                enc::fmov_to_v(double, L, registers[0]),
+                enc::fmov_to_v(double, R, registers[1]),
                 cmp_word,
                 enc::fmov_to_g(double, result_register, M),
                 finish,
@@ -433,9 +437,9 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
         }
         Op::FusedMultiplyAdd | Op::DirectedFusedMultiplyAdd { .. } => {
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
-                enc::fmov_to_v(double, R, regs[1]),
-                enc::fmov_to_v(double, M, regs[2]),
+                enc::fmov_to_v(double, L, registers[0]),
+                enc::fmov_to_v(double, R, registers[1]),
+                enc::fmov_to_v(double, M, registers[2]),
             ]);
             let fused = fmadd(double, L, L, R, M);
             if let Some(rounding) = form.operation.rounding_direction() {
@@ -445,10 +449,10 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             }
         }
         Op::MultiplyThenAdd => words.extend_slice(&[
-            enc::fmov_to_v(double, L, regs[0]),
-            enc::fmov_to_v(double, R, regs[1]),
+            enc::fmov_to_v(double, L, registers[0]),
+            enc::fmov_to_v(double, R, registers[1]),
             f_two(double, 0b0000, L, L, R),
-            enc::fmov_to_v(double, R, regs[2]),
+            enc::fmov_to_v(double, R, registers[2]),
             f_two(double, 0b0010, L, L, R),
             enc::fmov_to_g(double, result_register, L),
         ]),
@@ -461,15 +465,15 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
                 (L, R)
             };
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
-                enc::fmov_to_v(double, R, regs[1]),
+                enc::fmov_to_v(double, L, registers[0]),
+                enc::fmov_to_v(double, R, registers[1]),
                 f_cmp(false, double, M, first, second),
                 enc::rrr(0x2e60_1c00, M, L, R),
                 enc::fmov_to_g(double, result_register, M),
             ]);
         }
         Op::Negate | Op::SquareRoot => words.extend_slice(&[
-            enc::fmov_to_v(double, L, regs[0]),
+            enc::fmov_to_v(double, L, registers[0]),
             f_one(
                 double,
                 if form.operation == Op::Negate {
@@ -483,23 +487,23 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             enc::fmov_to_g(double, result_register, L),
         ]),
         Op::ConvertFormat => words.extend_slice(&[
-            enc::fmov_to_v(!double, L, regs[0]),
+            enc::fmov_to_v(!double, L, registers[0]),
             f_one(!double, if double { 0b00_0101 } else { 0b00_0100 }, L, L),
             enc::fmov_to_g(double, result_register, L),
         ]),
         Op::TruncateToInteger {
             target,
             domain: IeeeFloatToIntegerDomain::Trapping,
-        } => append_trapping_truncation(&mut words, double, target, regs[0], result_register),
+        } => append_trapping_truncation(&mut words, double, target, registers[0], result_register),
         Op::TruncateToInteger { target, .. } if target.bits() < 32 => {
-            append_narrow_truncation(&mut words, double, target, regs[0], result_register);
+            append_narrow_truncation(&mut words, double, target, registers[0], result_register);
         }
         Op::FromInteger(source) if source.bits() < 32 => words.extend_slice(&[
             if source.is_signed() {
                 enc::sbfm(
                     false,
                     result_register,
-                    regs[0],
+                    registers[0],
                     0,
                     if source.bits() == 16 { 15 } else { 7 },
                 )
@@ -507,7 +511,7 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
                 enc::ubfm(
                     false,
                     result_register,
-                    regs[0],
+                    registers[0],
                     0,
                     if source.bits() == 16 { 15 } else { 7 },
                 )
@@ -517,7 +521,7 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
         ]),
         Op::TruncateToInteger { target, .. } => {
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
+                enc::fmov_to_v(double, L, registers[0]),
                 f_to_i(
                     target.bits() == 64,
                     double,
@@ -531,7 +535,13 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             }
         }
         Op::FromInteger(source) => words.extend_slice(&[
-            i_to_f(source.bits() == 64, double, !source.is_signed(), L, regs[0]),
+            i_to_f(
+                source.bits() == 64,
+                double,
+                !source.is_signed(),
+                L,
+                registers[0],
+            ),
             enc::fmov_to_g(double, result_register, L),
         ]),
         operation @ Op::Add
@@ -564,8 +574,8 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
                 | Op::Compare(_) => unreachable!("two-source float arithmetic"),
             };
             words.extend_slice(&[
-                enc::fmov_to_v(double, L, regs[0]),
-                enc::fmov_to_v(double, R, regs[1]),
+                enc::fmov_to_v(double, L, registers[0]),
+                enc::fmov_to_v(double, R, registers[1]),
                 f_two(double, code, L, L, R),
                 enc::fmov_to_g(double, result_register, L),
             ]);

@@ -1,5 +1,5 @@
-use {backend_target}/target_profile.omg as tp;
-use {function_identity}/function_identity.omg as fi;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
 // Hosted entry operations, templates, failure conditions, and symbolic destinations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/src/hosted_entry.rs` 1:1.
 // X86Reference kinds.
@@ -99,10 +99,10 @@ public data HostedEntryOperation [copy] {
 
 // Only loader entries can switch to a mapped Linux stack. Zero keeps the original SP.
 public data ReceiverReceipt [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
+    terminal: |function_identity|::TerminalPsiIdentity;
     entry_machine: u64;
-    source_slot: |tp|::EntrySlotInfo;
-    physical_slot: |tp|::EntrySlotInfo;
+    source_slot: |target_profile|::EntrySlotInfo;
+    physical_slot: |target_profile|::EntrySlotInfo;
 }
 
 public data HostedStackLayout [copy] {
@@ -138,19 +138,19 @@ public machine count_failure_labels(
 }
 
 machine count_failure_labels_loop(
-    ops: @[HostedEntryOperation],
+    operations: @[HostedEntryOperation],
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= ops.length && accumulator <= index
-    terminates by ops.length - index
+    requires index <= operations.length && accumulator <= index
+    terminates by operations.length - index
 {
-    let outcome: u64 = match index < ops.length {
+    let outcome: u64 = match index < operations.length {
         false -> accumulator,
         _ ->
-            match ops[index] {
-                HostedEntryOperation::FailureLabel -> count_failure_labels_loop(ops, index + 1u64, accumulator + 1u64),
-                _ -> count_failure_labels_loop(ops, index + 1u64, accumulator)
+            match operations[index] {
+                HostedEntryOperation::FailureLabel -> count_failure_labels_loop(operations, index + 1u64, accumulator + 1u64),
+                _ -> count_failure_labels_loop(operations, index + 1u64, accumulator)
             }
     };
     outcome
@@ -163,19 +163,19 @@ public machine count_calls(
 }
 
 machine count_calls_loop(
-    ops: @[HostedEntryOperation],
+    operations: @[HostedEntryOperation],
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= ops.length && accumulator <= index
-    terminates by ops.length - index
+    requires index <= operations.length && accumulator <= index
+    terminates by operations.length - index
 {
-    let outcome: u64 = match index < ops.length {
+    let outcome: u64 = match index < operations.length {
         false -> accumulator,
         _ ->
-            match ops[index] {
-                HostedEntryOperation::Call { destination } -> count_calls_loop(ops, index + 1u64, accumulator + 1u64),
-                _ -> count_calls_loop(ops, index + 1u64, accumulator)
+            match operations[index] {
+                HostedEntryOperation::Call { destination } -> count_calls_loop(operations, index + 1u64, accumulator + 1u64),
+                _ -> count_calls_loop(operations, index + 1u64, accumulator)
             }
     };
     outcome

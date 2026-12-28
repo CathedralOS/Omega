@@ -42,8 +42,8 @@ public machine verifier_verify_affine_partial_and_shapes_slices(
     shape_types: @[|shape_transfers|::ShapeType],
     shape_fields: @[|shape_transfers|::ShapeField],
     shape_state_scratch: @mutable [u8],
-    shape_stack_idx_scratch: @mutable [u64],
-    shape_stack_cur_scratch: @mutable [u64],
+    shape_stack_index_scratch: @mutable [u64],
+    shape_stack_current_scratch: @mutable [u64],
     domains: @[|shape_transfers|::DomainInfo],
     domain_edges: @[|shape_transfers|::DomainReqEdge],
     claimed_domains: @[u64],
@@ -59,8 +59,8 @@ public machine verifier_verify_affine_partial_and_shapes_slices(
         shape_types,
         shape_fields,
         shape_state_scratch,
-        shape_stack_idx_scratch,
-        shape_stack_cur_scratch,
+        shape_stack_index_scratch,
+        shape_stack_current_scratch,
         domains,
         domain_edges,
         claimed_domains,
@@ -96,13 +96,14 @@ public machine verifier_verify_linear_sync_slices(
     interrupt_locks: @[|token_wait|::PlacePath],
     wait_edges: @mutable [|token_wait|::WaitEdge]
 ) -> |refusals|::PillarVerifyOutcome
-    requires live_tokens.length == sites.length {
+    requires live_tokens.length == sites.length
+{
     |sync_and_borrows_verifier|::verify_linear_sync_slices(live_tokens, sites, projections, interrupt_locks, wait_edges)
 }
 
 public machine verifier_verify_suspension_loans_and_frontier_slices(
     config: @|sync_and_borrows_verifier|::SyncSuspensionScalarConfig,
-    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_argument_path: @[|suspension_loans|::ArgPathSeg],
     loan_births: @[|suspension_loans|::BirthNode],
     loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
     materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
@@ -114,7 +115,7 @@ public machine verifier_verify_suspension_loans_and_frontier_slices(
 ) -> |refusals|::PillarVerifyOutcome {
     |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
         config,
-        loan_arg_path,
+        loan_argument_path,
         loan_births,
         loan_surviving,
         materialized_loans_scratch,

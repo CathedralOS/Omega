@@ -1,4 +1,4 @@
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/tags.omg;
@@ -7,7 +7,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/wire.omg;
 use engine.omg;
-use engine/indexing.omg as idx;
+use engine/indexing.omg;
 use engine_test.omg as fixtures;
 use memory/aggregate_results.omg as results;
 use memory/storage.omg;
@@ -24,12 +24,12 @@ public trait AggregateResultTests {
 
 machine declaration(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs
+    buffers: @mutable |fixtures|::EngineTestBufs
 )
     crashes? Trap
 {
     let offset: u64 = writer.offset;
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 3);
     mutable field: |fields|::FieldDeclaration = |fields|::FieldDeclaration {
         header: |fields|::StructuralFieldHeader {
             field_id: 1,
@@ -48,7 +48,7 @@ machine declaration(
         },
         ..
     };
-    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable buffers.semantic[..], @field) == 0);
     field.header = |fields|::StructuralFieldHeader {
         field_id: 2,
         identity: 7,
@@ -58,7 +58,7 @@ machine declaration(
     field.field_type = |fields|::FieldType::Scalar {
         value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
     };
-    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable buffers.semantic[..], @field) == 0);
     field.header.field_id = 3;
     field.header.identity = 5;
     field.field_type = |fields|::FieldType::Scalar {
@@ -69,9 +69,9 @@ machine declaration(
             ..
         }
     };
-    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
-    let cat_73: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_73[0] = |records|::StructuralRow {
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable buffers.semantic[..], @field) == 0);
+    let type_rows_to_initialize_at_0: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_to_initialize_at_0[0] = |records|::StructuralRow {
         header: |types|::DeclarationHeader {
             type_id: 22,
             multiplicity: |tags|::MULTIPLICITY_AFFINE,
@@ -103,23 +103,23 @@ machine call(
 }
 
 machine begin(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    declaration(@mutable writer, bufs);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    declaration(@mutable writer, buffers);
     let result: u64 = writer.offset;
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 22);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    let cat_119: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_119[0] = |calling|::BoundaryMachineRow {
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 22);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    let boundary_rows_to_initialize_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_to_initialize_at_0[0] = |calling|::BoundaryMachineRow {
         start: result,
         result_start: result,
         end: writer.offset,
@@ -134,48 +134,48 @@ machine begin(
     };
     // Synchronization scans the whole body, including the header.
     let start: u64 = writer.offset;
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], false, 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10);
     let blocks: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
-    call(@mutable writer, @mutable bufs.semantic[..], 202, 9);
-    call(@mutable writer, @mutable bufs.semantic[..], 203, 10);
-    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
-    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
-    let cat_151: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_151[0].body.start = start;
-    |fixtures|::require_ok(|tests|::launch(bufs, calls));
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 12);
+    |fixtures|::write_block_prefix(@mutable writer, @mutable buffers.semantic[..], 10, 2);
+    call(@mutable writer, @mutable buffers.semantic[..], 202, 9);
+    call(@mutable writer, @mutable buffers.semantic[..], 203, 10);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable buffers.semantic[..], 902);
+    |fixtures|::register_entry_machine(buffers, 0, blocks, writer.offset);
+    let machine_rows_for_body_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_0[0].body.start = start;
+    |fixtures|::require_ok(|tests|::launch(buffers, calls));
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 12);
     summary.counts.structural_type_count = 1;
     summary.sections.semantic_len = writer.offset;
     summary.expanded_length = writer.offset;
-    |fixtures|::retain_semantic(@mutable bufs.tables, @bufs.semantic[..], writer.offset);
-    bufs.vm.next_root_id = 41;
+    |fixtures|::retain_semantic(@mutable buffers.tables, @buffers.semantic[..], writer.offset);
+    buffers.vm.next_root_id = 41;
     mutable pending: |requests|::Pending;
     let event: |engine|::RunEvent = |engine|::step_until_event(
-        @bufs.semantic[..],
+        @buffers.semantic[..],
         @summary,
-        @bufs.tables,
-        @bufs.catalog_bufs,
-        @mutable bufs.vm,
+        @buffers.tables,
+        @buffers.catalog_bufs,
+        @mutable buffers.vm,
         calls,
         @mutable pending
     );
-    bufs.vm.waiting.summary = summary;
-    |tests|::require_request(|engine|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+    buffers.vm.waiting.summary = summary;
+    |tests|::require_request(|engine|::finish_record(@buffers.semantic[..], calls, 41, pending, event, @mutable buffers.vm))
 }
 
 machine reply(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     serial: u64,
     cells: @[|results|::Field],
@@ -183,7 +183,7 @@ machine reply(
 ) -> |engine|::RecordStart
     terminates?
 {
-    |engine|::resume_record_with_fields(@bufs.semantic[..], calls, serial, 22, cells, bytes, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+    |engine|::resume_record_with_fields(@buffers.semantic[..], calls, serial, 22, cells, bytes, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
 }
 
 machine fields_for_reply(
@@ -345,12 +345,12 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     crashes? Trap
 {
     // Machine IDs: sequential 1-based fast path, non-sequential fallback, and miss.
-    let cat_316: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_316[0].body.machine_id = 1u64;
-    let cat_317: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_317[1].body.machine_id = 2u64;
-    let cat_318: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_318[2].body.machine_id = 15u64;
+    let machine_rows_for_machine_id_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_machine_id_at_0[0].body.machine_id = 1u64;
+    let machine_rows_for_machine_id_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_machine_id_at_1[1].body.machine_id = 2u64;
+    let machine_rows_for_machine_id_at_2: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_machine_id_at_2[2].body.machine_id = 15u64;
     let m1: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 1u64);
     let m2: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 2u64);
     let m15: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 15u64);
@@ -386,15 +386,19 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(b2.found && b2.offset == 200u64 && b9.found && b9.offset == 900u64 && !b_miss.found);
 
     // Structural rows: sequential fast path, non-sequential fallback, and miss.
-    let cat_345: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_345[0].header.type_id = 1u64;
-    let cat_346: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_346[1].header.type_id = 2u64;
-    let cat_347: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_347[2].header.type_id = 11u64;
-    let s2: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 2u64, 0u64);
-    let s11: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 11u64, 0u64);
-    let s_miss: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 7u64, 0u64);
+    let type_rows_for_type_id_at_0: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_type_id_at_0[0].header.type_id = 1u64;
+    let type_rows_for_type_id_at_1: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_type_id_at_1[1].header.type_id = 2u64;
+    let type_rows_for_type_id_at_2: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_type_id_at_2[2].header.type_id = 11u64;
+    let s2: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 2u64, 0u64);
+    let s11: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 11u64, 0u64);
+    let s_miss: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(
+        |storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3),
+        7u64,
+        0u64
+    );
     |fixtures|::require_ok(s2.found && s2.index == 1u64 && s11.found && s11.index == 2u64 && !s_miss.found);
 
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];

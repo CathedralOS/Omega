@@ -1,8 +1,8 @@
 // Unit tests for interpreter memory extents: extent carrier, activation claims,
 // external loans, ordering events, and address-space mappings.
 
-use extent.omg as ext;
-use loans_and_claims.omg as lc;
+use extent.omg;
+use loans_and_claims.omg;
 use mapping.omg as map;
 use memory_extents.omg as entry;
 
@@ -14,7 +14,8 @@ public trait InterpreterMemoryExtentsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -25,8 +26,9 @@ machine assert_true(
 
 public machine test_extent_split_partition_merge_and_loans()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
-    let root: |ext|::Extent = |ext|::Extent {
+    crashes? Trap
+{
+    let root: |extent|::Extent = |extent|::Extent {
         base: 4096u64,
         length: 64u64,
         address_space: 10u64,
@@ -35,36 +37,36 @@ public machine test_extent_split_partition_merge_and_loans()
         era: 30u64,
         origin_id: 1u64,
         lineage_root: 1u64,
-        lineage_path: |ext|::empty_split_path(),
-        sharing: |ext|::SHARING_EXCLUSIVE
+        lineage_path: |extent|::empty_split_path(),
+        sharing: |extent|::SHARING_EXCLUSIVE
     };
 
     // Split + merge conserves base, length, and restores root lineage path.
-    let sp: |ext|::SplitResult = |ext|::extent_split_at(root, 24u64);
-    assert_true(sp.status == |ext|::EXT_OK);
-    assert_true(sp.lower.base == 4096u64 && sp.lower.length == 24u64 && sp.lower.lineage_path.depth == 1u64);
-    assert_true(sp.upper.base == 4120u64 && sp.upper.length == 40u64 && sp.upper.lineage_path.depth == 1u64);
-    let merged: |ext|::ExtentResult = |ext|::extent_merge(sp.upper, sp.lower);
-    assert_true(merged.status == |ext|::EXT_OK);
+    let split_result: |extent|::SplitResult = |extent|::extent_split_at(root, 24u64);
+    assert_true(split_result.status == |extent|::EXT_OK);
+    assert_true(split_result.lower.base == 4096u64 && split_result.lower.length == 24u64 && split_result.lower.lineage_path.depth == 1u64);
+    assert_true(split_result.upper.base == 4120u64 && split_result.upper.length == 40u64 && split_result.upper.lineage_path.depth == 1u64);
+    let merged: |extent|::ExtentResult = |extent|::extent_merge(split_result.upper, split_result.lower);
+    assert_true(merged.status == |extent|::EXT_OK);
     assert_true(merged.extent.base == 4096u64 && merged.extent.length == 64u64 && merged.extent.lineage_path.depth == 0u64);
 
     // Partition middle range [16..48] and rejoin after + before.
-    let part: |ext|::PartitionResult = |ext|::extent_partition_owned(root, 16u64, 32u64);
-    assert_true(part.status == |ext|::EXT_OK && part.has_before && part.has_after);
+    let part: |extent|::PartitionResult = |extent|::extent_partition_owned(root, 16u64, 32u64);
+    assert_true(part.status == |extent|::EXT_OK && part.has_before && part.has_after);
     assert_true(part.selected.base == 4112u64 && part.selected.length == 32u64);
-    let second_value: |ext|::ExtentResult = |ext|::extent_merge(part.selected, part.after);
-    assert_true(second_value.status == |ext|::EXT_OK);
-    let r2: |ext|::ExtentResult = |ext|::extent_merge(part.before, second_value.extent);
-    assert_true(r2.status == |ext|::EXT_OK && r2.extent.base == 4096u64 && r2.extent.length == 64u64);
+    let second_value: |extent|::ExtentResult = |extent|::extent_merge(part.selected, part.after);
+    assert_true(second_value.status == |extent|::EXT_OK);
+    let r2: |extent|::ExtentResult = |extent|::extent_merge(part.before, second_value.extent);
+    assert_true(r2.status == |extent|::EXT_OK && r2.extent.base == 4096u64 && r2.extent.length == 64u64);
 
     // Attenuate succeeds on subset and rejects adding rights.
-    let att_ok: |ext|::ExtentResult = |ext|::extent_attenuate(root, 3u64);
-    assert_true(att_ok.status == |ext|::EXT_OK && att_ok.extent.rights_mask == 3u64);
-    let att_bad: |ext|::ExtentResult = |ext|::extent_attenuate(att_ok.extent, 7u64);
-    assert_true(att_bad.status == |ext|::EXT_ERR_RIGHTS);
+    let att_ok: |extent|::ExtentResult = |extent|::extent_attenuate(root, 3u64);
+    assert_true(att_ok.status == |extent|::EXT_OK && att_ok.extent.rights_mask == 3u64);
+    let att_bad: |extent|::ExtentResult = |extent|::extent_attenuate(att_ok.extent, 7u64);
+    assert_true(att_bad.status == |extent|::EXT_ERR_RIGHTS);
 
     // Peer-shared extent rejects exclusive loan, permits shared loan.
-    let peer: |ext|::Extent = |ext|::Extent {
+    let peer: |extent|::Extent = |extent|::Extent {
         base: 4096u64,
         length: 64u64,
         address_space: 10u64,
@@ -73,12 +75,12 @@ public machine test_extent_split_partition_merge_and_loans()
         era: 30u64,
         origin_id: 2u64,
         lineage_root: 2u64,
-        lineage_path: |ext|::empty_split_path(),
-        sharing: |ext|::SHARING_PEER_SHARED
+        lineage_path: |extent|::empty_split_path(),
+        sharing: |extent|::SHARING_PEER_SHARED
     };
-    assert_true(|ext|::extent_loan(peer, 0u64, 16u64, |ext|::POLARITY_EXCLUSIVE).status == |ext|::EXT_ERR_PEER_EXCLUSIVE);
-    assert_true(|ext|::extent_loan(peer, 0u64, 16u64, 2u8).status == |ext|::EXT_ERR_INVALID_POLARITY);
-    let bad_sharing: |ext|::Extent = |ext|::Extent {
+    assert_true(|extent|::extent_loan(peer, 0u64, 16u64, |extent|::POLARITY_EXCLUSIVE).status == |extent|::EXT_ERR_PEER_EXCLUSIVE);
+    assert_true(|extent|::extent_loan(peer, 0u64, 16u64, 2u8).status == |extent|::EXT_ERR_INVALID_POLARITY);
+    let bad_sharing: |extent|::Extent = |extent|::Extent {
         base: 4096u64,
         length: 64u64,
         address_space: 10u64,
@@ -87,18 +89,19 @@ public machine test_extent_split_partition_merge_and_loans()
         era: 30u64,
         origin_id: 2u64,
         lineage_root: 2u64,
-        lineage_path: |ext|::empty_split_path(),
+        lineage_path: |extent|::empty_split_path(),
         sharing: 2u8
     };
-    assert_true(|ext|::extent_loan(bad_sharing, 0u64, 16u64, |ext|::POLARITY_SHARED).status == |ext|::EXT_ERR_METADATA_MISMATCH);
-    let sh_loan: |ext|::LoanResult = |ext|::extent_loan(peer, 8u64, 16u64, |ext|::POLARITY_SHARED);
-    assert_true(sh_loan.status == |ext|::EXT_OK && sh_loan.loan.base == 4104u64 && sh_loan.loan.length == 16u64);
+    assert_true(|extent|::extent_loan(bad_sharing, 0u64, 16u64, |extent|::POLARITY_SHARED).status == |extent|::EXT_ERR_METADATA_MISMATCH);
+    let sh_loan: |extent|::LoanResult = |extent|::extent_loan(peer, 8u64, 16u64, |extent|::POLARITY_SHARED);
+    assert_true(sh_loan.status == |extent|::EXT_OK && sh_loan.loan.base == 4104u64 && sh_loan.loan.length == 16u64);
 }
 
 public machine test_activation_claims_external_loans_and_ordering_events()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
-    let empty_claim: |lc|::ActivationClaim = |lc|::ActivationClaim {
+    crashes? Trap
+{
+    let empty_claim: |loans_and_claims|::ActivationClaim = |loans_and_claims|::ActivationClaim {
         id: 0u64,
         site_id: 0u64,
         branch_id: 0u64,
@@ -106,57 +109,85 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         alignment: 1u64,
         committed: 0u64,
         lineage_root: 0u64,
-        lineage_path: |ext|::empty_split_path()
+        lineage_path: |extent|::empty_split_path()
     };
-    mutable live: [|lc|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+    mutable live: [|loans_and_claims|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
 
     // Establish rejects non-power-of-two alignment and committed > bound.
-    let bad_align: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 3u64, 40u64);
-    assert_true(bad_align.status == |lc|::LC_ERR_INVALID_ALIGN);
-    let bad_bound: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 65u64);
-    assert_true(bad_bound.status == |lc|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
+    let bad_align: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 3u64, 40u64);
+    assert_true(bad_align.status == |loans_and_claims|::LC_ERR_INVALID_ALIGN);
+    let bad_bound: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 65u64);
+    assert_true(bad_bound.status == |loans_and_claims|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
 
     // Establish parent, split, merge, and LIFO release.
-    let est: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 40u64);
-    assert_true(est.status == |lc|::LC_OK && est.new_len == 1u64 && est.id_a == 1u64);
-    let spl: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable live[..], est.new_len, est.next_id, est.id_a, 16u64, 24u64);
-    assert_true(spl.status == |lc|::LC_OK && spl.new_len == 2u64 && spl.id_a == 2u64 && spl.id_b == 3u64);
+    let est: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 40u64);
+    assert_true(est.status == |loans_and_claims|::LC_OK && est.new_len == 1u64 && est.id_a == 1u64);
+    let spl: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_split_claim(
+        @mutable live[..],
+        est.new_len,
+        est.next_id,
+        est.id_a,
+        16u64,
+        24u64
+    );
+    assert_true(spl.status == |loans_and_claims|::LC_OK && spl.new_len == 2u64 && spl.id_a == 2u64 && spl.id_b == 3u64);
     assert_true(live[0u64].bound == 24u64 && live[1u64].bound == 40u64);
     assert_true(live[0u64].committed == 16u64 && live[1u64].committed == 24u64);
 
     // Direct ledger_find_claim checks: newest, first, below-first, and above-last misses.
-    let f_first: |lc|::ClaimLookupResult = |lc|::ledger_find_claim(@live[..], spl.new_len, spl.id_a);
+    let f_first: |loans_and_claims|::ClaimLookupResult = |loans_and_claims|::ledger_find_claim(@live[..], spl.new_len, spl.id_a);
     assert_true(f_first.found && f_first.index == 0u64);
-    let f_newest: |lc|::ClaimLookupResult = |lc|::ledger_find_claim(@live[..], spl.new_len, spl.id_b);
+    let f_newest: |loans_and_claims|::ClaimLookupResult = |loans_and_claims|::ledger_find_claim(@live[..], spl.new_len, spl.id_b);
     assert_true(f_newest.found && f_newest.index == 1u64);
-    assert_true(!|lc|::ledger_find_claim(@live[..], spl.new_len, 1u64).found);
-    assert_true(!|lc|::ledger_find_claim(@live[..], spl.new_len, 99u64).found);
+    assert_true(!|loans_and_claims|::ledger_find_claim(@live[..], spl.new_len, 1u64).found);
+    assert_true(!|loans_and_claims|::ledger_find_claim(@live[..], spl.new_len, 99u64).found);
 
     // Releasing lower before upper fails LIFO.
-    assert_true(|lc|::ledger_release(@live[..], spl.new_len, spl.next_id, spl.id_a).status == |lc|::LC_ERR_NOT_NEWEST);
+    assert_true(|loans_and_claims|::ledger_release(@live[..], spl.new_len, spl.next_id, spl.id_a).status == |loans_and_claims|::LC_ERR_NOT_NEWEST);
 
     // Merging the two newest split siblings restores bound=64, committed=40.
-    let mrg: |lc|::ClaimLedgerOpResult = |lc|::ledger_merge_claims(@mutable live[..], spl.new_len, spl.next_id, spl.id_a, spl.id_b);
-    assert_true(mrg.status == |lc|::LC_OK && mrg.new_len == 1u64);
+    let mrg: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_merge_claims(@mutable live[..], spl.new_len, spl.next_id, spl.id_a, spl.id_b);
+    assert_true(mrg.status == |loans_and_claims|::LC_OK && mrg.new_len == 1u64);
     assert_true(live[0u64].bound == 64u64 && live[0u64].committed == 40u64);
 
     // Splitting a buried (non-newest) claim while a newer claim stays live must fail LIFO.
-    let est_second: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], mrg.new_len, mrg.next_id, 2u64, 0u64, 32u64, 8u64, 20u64);
-    assert_true(est_second.status == |lc|::LC_OK && est_second.new_len == 2u64);
-    let buried_split: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable live[..], est_second.new_len, est_second.next_id, mrg.id_a, 16u64, 24u64);
-    assert_true(buried_split.status == |lc|::LC_ERR_NOT_NEWEST && buried_split.new_len == 2u64);
+    let est_second: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_establish(
+        @mutable live[..],
+        mrg.new_len,
+        mrg.next_id,
+        2u64,
+        0u64,
+        32u64,
+        8u64,
+        20u64
+    );
+    assert_true(est_second.status == |loans_and_claims|::LC_OK && est_second.new_len == 2u64);
+    let buried_split: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_split_claim(
+        @mutable live[..],
+        est_second.new_len,
+        est_second.next_id,
+        mrg.id_a,
+        16u64,
+        24u64
+    );
+    assert_true(buried_split.status == |loans_and_claims|::LC_ERR_NOT_NEWEST && buried_split.new_len == 2u64);
     assert_true(live[0u64].id == mrg.id_a && live[1u64].id == est_second.id_a);
-    let rel_second: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], est_second.new_len, est_second.next_id, est_second.id_a);
-    assert_true(rel_second.status == |lc|::LC_OK && rel_second.new_len == 1u64);
+    let rel_second: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_release(
+        @live[..],
+        est_second.new_len,
+        est_second.next_id,
+        est_second.id_a
+    );
+    assert_true(rel_second.status == |loans_and_claims|::LC_OK && rel_second.new_len == 1u64);
 
-    let rel: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], rel_second.new_len, rel_second.next_id, mrg.id_a);
-    assert_true(rel.status == |lc|::LC_OK && rel.new_len == 0u64);
+    let rel: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_release(@live[..], rel_second.new_len, rel_second.next_id, mrg.id_a);
+    assert_true(rel.status == |loans_and_claims|::LC_OK && rel.new_len == 0u64);
 
     // External loan start + completion obligations.
-    let loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+    let loan: |extent|::ExtentLoan = |extent|::ExtentLoan {
         base: 4096u64,
         length: 32u64,
-        polarity: |ext|::POLARITY_SHARED,
+        polarity: |extent|::POLARITY_SHARED,
         address_space: 10u64,
         rights_mask: 5u64,
         provenance: 20u64,
@@ -164,19 +195,19 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         origin_id: 1u64,
         lineage_root: 1u64
     };
-    let egrant: |lc|::ExternalLoanGrant = |lc|::ExternalLoanGrant {
+    let egrant: |loans_and_claims|::ExternalLoanGrant = |loans_and_claims|::ExternalLoanGrant {
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         address_space: 10u64,
         provenance: 20u64,
         required_rights: 1u64,
         completion_mask: 3u64
     };
-    let reach: |lc|::ExternalReachReceipt = |lc|::ExternalReachReceipt {
+    let reach: |loans_and_claims|::ExternalReachReceipt = |loans_and_claims|::ExternalReachReceipt {
         identity: 800u64,
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         address_space: 10u64,
         provenance: 20u64,
         era: 30u64,
@@ -186,11 +217,11 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         length: 32u64,
         confined_to_range: true
     };
-    assert_true(|lc|::validate_begin_external_loan(loan, 600u64, egrant, true, reach) == |lc|::LC_OK);
-    let inc_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+    assert_true(|loans_and_claims|::validate_begin_external_loan(loan, 600u64, egrant, true, reach) == |loans_and_claims|::LC_OK);
+    let inc_comp: |loans_and_claims|::ExternalCompletionReceipt = |loans_and_claims|::ExternalCompletionReceipt {
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         reach_receipt: 800u64,
         address_space: 10u64,
         provenance: 20u64,
@@ -202,11 +233,11 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         borrow_released: true,
         established_mask: 1u64
     };
-    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, inc_comp) == |lc|::LC_ERR_OBLIGATIONS_MISSING);
-    let ok_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+    assert_true(|loans_and_claims|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, inc_comp) == |loans_and_claims|::LC_ERR_OBLIGATIONS_MISSING);
+    let ok_comp: |loans_and_claims|::ExternalCompletionReceipt = |loans_and_claims|::ExternalCompletionReceipt {
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         reach_receipt: 800u64,
         address_space: 10u64,
         provenance: 20u64,
@@ -218,24 +249,24 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         borrow_released: true,
         established_mask: 3u64
     };
-    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, ok_comp) == |lc|::LC_OK);
+    assert_true(|loans_and_claims|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, ok_comp) == |loans_and_claims|::LC_OK);
 
     // Invalid external loan direction or mismatched polarity fails closed on completion too.
-    mutable bad_dir_grant: |lc|::ExternalLoanGrant = egrant;
-    bad_dir_grant.direction = 99u8;
-    mutable bad_dir_comp: |lc|::ExternalCompletionReceipt = ok_comp;
-    bad_dir_comp.direction = 99u8;
-    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, bad_dir_grant, 800u64, bad_dir_comp) == |lc|::LC_ERR_POLARITY);
+    mutable bad_directory_grant: |loans_and_claims|::ExternalLoanGrant = egrant;
+    bad_directory_grant.direction = 99u8;
+    mutable bad_directory_comp: |loans_and_claims|::ExternalCompletionReceipt = ok_comp;
+    bad_directory_comp.direction = 99u8;
+    assert_true(|loans_and_claims|::validate_complete_external_loan(loan, 600u64, bad_directory_grant, 800u64, bad_directory_comp) == |loans_and_claims|::LC_ERR_POLARITY);
 
-    mutable write_grant: |lc|::ExternalLoanGrant = egrant;
-    write_grant.direction = |lc|::DIR_DEVICE_WRITES;
-    mutable write_comp: |lc|::ExternalCompletionReceipt = ok_comp;
-    write_comp.direction = |lc|::DIR_DEVICE_WRITES;
-    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, write_grant, 800u64, write_comp) == |lc|::LC_ERR_POLARITY);
+    mutable write_grant: |loans_and_claims|::ExternalLoanGrant = egrant;
+    write_grant.direction = |loans_and_claims|::DIR_DEVICE_WRITES;
+    mutable write_comp: |loans_and_claims|::ExternalCompletionReceipt = ok_comp;
+    write_comp.direction = |loans_and_claims|::DIR_DEVICE_WRITES;
+    assert_true(|loans_and_claims|::validate_complete_external_loan(loan, 600u64, write_grant, 800u64, write_comp) == |loans_and_claims|::LC_ERR_POLARITY);
 
     // Ordering event flat 6-slot coordinates + 5-bit role coverage.
-    let empty_slot: |lc|::OrderingCoordSlot = |lc|::OrderingCoordSlot { present: false, mapping_id: 0u64, base: 0u64, length: 0u64 };
-    mutable coords: [|lc|::OrderingCoordSlot; 6] = [
+    let empty_slot: |loans_and_claims|::OrderingCoordSlot = |loans_and_claims|::OrderingCoordSlot { present: false, mapping_id: 0u64, base: 0u64, length: 0u64 };
+    mutable coords: [|loans_and_claims|::OrderingCoordSlot; 6] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -243,11 +274,11 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         empty_slot,
         empty_slot
     ];
-    assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_OK);
-    assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_ERR_DUPLICATE_COORD);
+    assert_true(|loans_and_claims|::bind_ordering_coordinate(@mutable coords[..], |loans_and_claims|::COORD_DATA, 1u64, 4096u64, 64u64) == |loans_and_claims|::LC_OK);
+    assert_true(|loans_and_claims|::bind_ordering_coordinate(@mutable coords[..], |loans_and_claims|::COORD_DATA, 1u64, 4096u64, 64u64) == |loans_and_claims|::LC_ERR_DUPLICATE_COORD);
 
     // Unknown ordering coordinate kind > COORD_COMPLETION fails closed even on a 7-slot slice.
-    mutable oversized_coords: [|lc|::OrderingCoordSlot; 7] = [
+    mutable oversized_coords: [|loans_and_claims|::OrderingCoordSlot; 7] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -256,41 +287,42 @@ public machine test_activation_claims_external_loans_and_ordering_events()
         empty_slot,
         empty_slot
     ];
-    assert_true(|lc|::bind_ordering_coordinate(@mutable oversized_coords[..], 6u64, 1u64, 4096u64, 64u64) == |lc|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::bind_ordering_coordinate(@mutable oversized_coords[..], 6u64, 1u64, 4096u64, 64u64) == |loans_and_claims|::LC_ERR_MISMATCH);
 
-    let auth: |lc|::OrderingAuthority = |lc|::OrderingAuthority {
+    let auth: |loans_and_claims|::OrderingAuthority = |loans_and_claims|::OrderingAuthority {
         address_space: 10u64,
         provenance: 20u64,
         era: 30u64,
         lineage_root: 4u64
     };
-    let ev_comp: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_comp: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 1u64,
-        role_bit: |lc|::ROLE_COMPLETION,
+        role_bit: |loans_and_claims|::ROLE_COMPLETION,
         device: 7u64,
         scope: 8u64,
         request: 9u64,
         authority: auth
     };
-    let ev_acq: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_acq: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 2u64,
-        role_bit: |lc|::ROLE_ACQUISITION,
+        role_bit: |loans_and_claims|::ROLE_ACQUISITION,
         device: 7u64,
         scope: 8u64,
         request: 9u64,
         authority: auth
     };
-    let evs: [|lc|::OrderingEvent; 2] = [ev_comp, ev_acq];
-    let req_roles: u8 = |lc|::ROLE_COMPLETION | |lc|::ROLE_ACQUISITION;
-    assert_true(|lc|::admit_role_coverage(7u64, 8u64, 9u64, auth, req_roles, @evs[..], 2u64) == |lc|::LC_OK);
-    assert_true(|lc|::admit_role_coverage(7u64, 8u64, 9u64, auth, req_roles, @evs[..], 1u64) == |lc|::LC_ERR_MISSING_ROLE);
-    assert_true(|lc|::admit_acquisition_after_completion(ev_acq, ev_comp) == |lc|::LC_OK);
+    let evs: [|loans_and_claims|::OrderingEvent; 2] = [ev_comp, ev_acq];
+    let request_roles: u8 = |loans_and_claims|::ROLE_COMPLETION | |loans_and_claims|::ROLE_ACQUISITION;
+    assert_true(|loans_and_claims|::admit_role_coverage(7u64, 8u64, 9u64, auth, request_roles, @evs[..], 2u64) == |loans_and_claims|::LC_OK);
+    assert_true(|loans_and_claims|::admit_role_coverage(7u64, 8u64, 9u64, auth, request_roles, @evs[..], 1u64) == |loans_and_claims|::LC_ERR_MISSING_ROLE);
+    assert_true(|loans_and_claims|::admit_acquisition_after_completion(ev_acq, ev_comp) == |loans_and_claims|::LC_OK);
 }
 
 public machine test_mapping_activation_revocation_and_unmap()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
-    let dest: |ext|::Extent = |ext|::Extent {
+    crashes? Trap
+{
+    let destination: |extent|::Extent = |extent|::Extent {
         base: 8192u64,
         length: 64u64,
         address_space: 2u64,
@@ -299,8 +331,8 @@ public machine test_mapping_activation_revocation_and_unmap()
         era: 31u64,
         origin_id: 2u64,
         lineage_root: 2u64,
-        lineage_path: |ext|::empty_split_path(),
-        sharing: |ext|::SHARING_EXCLUSIVE
+        lineage_path: |extent|::empty_split_path(),
+        sharing: |extent|::SHARING_EXCLUSIVE
     };
     let mgrant: |map|::MappingGrant = |map|::MappingGrant {
         identity: 90u64,
@@ -320,13 +352,13 @@ public machine test_mapping_activation_revocation_and_unmap()
     // Unknown source_mode and zero/overflowing ranges fail closed in begin_mapping.
     mutable bad_mode_grant: |map|::MappingGrant = mgrant;
     bad_mode_grant.source_mode = 99u8;
-    assert_true(|map|::begin_mapping(99u8, 4096u64, 64u64, 1u64, 5u64, dest, 100u64, bad_mode_grant).status == |map|::MAP_ERR_SOURCE_MODE);
-    mutable zero_dest: |ext|::Extent = dest;
-    zero_dest.length = 0u64;
-    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 0u64, 1u64, 5u64, zero_dest, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
-    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 18446744073709551600u64, 64u64, 1u64, 5u64, dest, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
+    assert_true(|map|::begin_mapping(99u8, 4096u64, 64u64, 1u64, 5u64, destination, 100u64, bad_mode_grant).status == |map|::MAP_ERR_SOURCE_MODE);
+    mutable zero_destination: |extent|::Extent = destination;
+    zero_destination.length = 0u64;
+    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 0u64, 1u64, 5u64, zero_destination, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
+    assert_true(|map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 18446744073709551600u64, 64u64, 1u64, 5u64, destination, 100u64, mgrant).status == |map|::MAP_ERR_LENGTH);
 
-    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 64u64, 1u64, 5u64, dest, 100u64, mgrant);
+    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 64u64, 1u64, 5u64, destination, 100u64, mgrant);
     assert_true(started.status == |map|::MAP_OK);
 
     let act_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
@@ -384,50 +416,51 @@ public machine test_mapping_activation_revocation_and_unmap()
 
 public machine test_role_set_bitmask_and_detailed_coverage()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_roles: [u8; 4] = [
-        |lc|::ROLE_ACQUISITION,
-        |lc|::ROLE_PUBLICATION,
-        |lc|::ROLE_ACQUISITION,
-        |lc|::ROLE_COMPLETION
+        |loans_and_claims|::ROLE_ACQUISITION,
+        |loans_and_claims|::ROLE_PUBLICATION,
+        |loans_and_claims|::ROLE_ACQUISITION,
+        |loans_and_claims|::ROLE_COMPLETION
     ];
-    let required: u8 = |lc|::role_set_from_bits(@raw_roles[..], 4u64);
-    let expected_mask: u8 = |lc|::ROLE_PUBLICATION | |lc|::ROLE_COMPLETION | |lc|::ROLE_ACQUISITION;
+    let required: u8 = |loans_and_claims|::role_set_from_bits(@raw_roles[..], 4u64);
+    let expected_mask: u8 = |loans_and_claims|::ROLE_PUBLICATION | |loans_and_claims|::ROLE_COMPLETION | |loans_and_claims|::ROLE_ACQUISITION;
     assert_true(required == expected_mask);
 
-    let auth: |lc|::OrderingAuthority = |lc|::OrderingAuthority {
+    let auth: |loans_and_claims|::OrderingAuthority = |loans_and_claims|::OrderingAuthority {
         address_space: 1u64,
         provenance: 2u64,
         era: 3u64,
         lineage_root: 4u64
     };
-    let ev_pub: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_pub: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 1u64,
-        role_bit: |lc|::ROLE_PUBLICATION,
+        role_bit: |loans_and_claims|::ROLE_PUBLICATION,
         device: 10u64,
         scope: 20u64,
         request: 30u64,
         authority: auth
     };
-    let ev_comp: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_comp: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 2u64,
-        role_bit: |lc|::ROLE_COMPLETION,
+        role_bit: |loans_and_claims|::ROLE_COMPLETION,
         device: 10u64,
         scope: 20u64,
         request: 30u64,
         authority: auth
     };
-    let ev_acq: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_acq: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 3u64,
-        role_bit: |lc|::ROLE_ACQUISITION,
+        role_bit: |loans_and_claims|::ROLE_ACQUISITION,
         device: 10u64,
         scope: 20u64,
         request: 30u64,
         authority: auth
     };
-    let ev_extra: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_extra: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 4u64,
-        role_bit: |lc|::ROLE_NOTIFICATION,
+        role_bit: |loans_and_claims|::ROLE_NOTIFICATION,
         device: 10u64,
         scope: 20u64,
         request: 30u64,
@@ -435,27 +468,51 @@ public machine test_role_set_bitmask_and_detailed_coverage()
     };
 
     // Positive: complete roster covers required bitmask with zero missing roles.
-    let complete: [|lc|::OrderingEvent; 3] = [ev_pub, ev_comp, ev_acq];
-    let ok: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @complete[..], 3u64);
-    assert_true(ok.status == |lc|::LC_OK && ok.covered_mask == expected_mask && ok.missing_mask == 0u8);
+    let complete: [|loans_and_claims|::OrderingEvent; 3] = [ev_pub, ev_comp, ev_acq];
+    let ok: |loans_and_claims|::RoleCoverageOutcome = |loans_and_claims|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @complete[..], 3u64);
+    assert_true(ok.status == |loans_and_claims|::LC_OK && ok.covered_mask == expected_mask && ok.missing_mask == 0u8);
 
     // Negative twin 1: missing Acquisition reports exact missing_mask == ROLE_ACQUISITION.
-    let partial: [|lc|::OrderingEvent; 2] = [ev_pub, ev_comp];
-    let miss: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @partial[..], 2u64);
-    assert_true(miss.status == |lc|::LC_ERR_MISSING_ROLE && miss.missing_mask == |lc|::ROLE_ACQUISITION);
+    let partial: [|loans_and_claims|::OrderingEvent; 2] = [ev_pub, ev_comp];
+    let miss: |loans_and_claims|::RoleCoverageOutcome = |loans_and_claims|::admit_role_coverage_detailed(
+        10u64,
+        20u64,
+        30u64,
+        auth,
+        required,
+        @partial[..],
+        2u64
+    );
+    assert_true(miss.status == |loans_and_claims|::LC_ERR_MISSING_ROLE && miss.missing_mask == |loans_and_claims|::ROLE_ACQUISITION);
 
     // Negative twin 2: extra unrequired role rejected.
-    let with_extra: [|lc|::OrderingEvent; 2] = [ev_pub, ev_extra];
-    let extra: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @with_extra[..], 2u64);
-    assert_true(extra.status == |lc|::LC_ERR_EXTRA_ROLE);
+    let with_extra: [|loans_and_claims|::OrderingEvent; 2] = [ev_pub, ev_extra];
+    let extra: |loans_and_claims|::RoleCoverageOutcome = |loans_and_claims|::admit_role_coverage_detailed(
+        10u64,
+        20u64,
+        30u64,
+        auth,
+        required,
+        @with_extra[..],
+        2u64
+    );
+    assert_true(extra.status == |loans_and_claims|::LC_ERR_EXTRA_ROLE);
 
     // Negative twin 3: duplicate role rejected.
-    let with_dup: [|lc|::OrderingEvent; 2] = [ev_pub, ev_pub];
-    let dup: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @with_dup[..], 2u64);
-    assert_true(dup.status == |lc|::LC_ERR_DUPLICATE_ROLE);
+    let with_dup: [|loans_and_claims|::OrderingEvent; 2] = [ev_pub, ev_pub];
+    let dup: |loans_and_claims|::RoleCoverageOutcome = |loans_and_claims|::admit_role_coverage_detailed(
+        10u64,
+        20u64,
+        30u64,
+        auth,
+        required,
+        @with_dup[..],
+        2u64
+    );
+    assert_true(dup.status == |loans_and_claims|::LC_ERR_DUPLICATE_ROLE);
 
     // Negative twin 4: forged multi-bit role_bit, zero role_bit, invalid required_roles, and oversized event_count fail closed.
-    let ev_forged_multi: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_forged_multi: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 5u64,
         role_bit: expected_mask,
         device: 10u64,
@@ -463,7 +520,7 @@ public machine test_role_set_bitmask_and_detailed_coverage()
         request: 30u64,
         authority: auth
     };
-    let ev_forged_zero: |lc|::OrderingEvent = |lc|::OrderingEvent {
+    let ev_forged_zero: |loans_and_claims|::OrderingEvent = |loans_and_claims|::OrderingEvent {
         identity: 6u64,
         role_bit: 0u8,
         device: 10u64,
@@ -471,25 +528,26 @@ public machine test_role_set_bitmask_and_detailed_coverage()
         request: 30u64,
         authority: auth
     };
-    let forged_multi_arr: [|lc|::OrderingEvent; 1] = [ev_forged_multi];
-    let forged_zero_arr: [|lc|::OrderingEvent; 1] = [ev_forged_zero];
-    assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @forged_multi_arr[..], 1u64) == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, expected_mask, @forged_multi_arr[..], 1u64).status == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @forged_zero_arr[..], 1u64) == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, expected_mask, @forged_zero_arr[..], 1u64).status == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64) == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64).status == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @complete[..], 4u64) == |lc|::LC_ERR_MISMATCH);
+    let forged_multi_array: [|loans_and_claims|::OrderingEvent; 1] = [ev_forged_multi];
+    let forged_zero_array: [|loans_and_claims|::OrderingEvent; 1] = [ev_forged_zero];
+    assert_true(|loans_and_claims|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @forged_multi_array[..], 1u64) == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, expected_mask, @forged_multi_array[..], 1u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @forged_zero_array[..], 1u64) == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, expected_mask, @forged_zero_array[..], 1u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64) == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @complete[..], 4u64) == |loans_and_claims|::LC_ERR_MISMATCH);
 }
 
 public machine test_unified_memory_extents_entrypoints()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // extent: split path push and last query.
-    let first_param: |ext|::SplitPath = |entry|::empty_split_path();
-    let second_param: |ext|::SplitPath = |entry|::split_path_push(first_param, 1u64);
-    assert_true(second_param.depth == 1u64 && |entry|::split_path_last(second_param) == 1u64);
-    assert_true(first_param.depth == 0u64);
+    let first_parameter: |extent|::SplitPath = |entry|::empty_split_path();
+    let second_parameter: |extent|::SplitPath = |entry|::split_path_push(first_parameter, 1u64);
+    assert_true(second_parameter.depth == 1u64 && |entry|::split_path_last(second_parameter) == 1u64);
+    assert_true(first_parameter.depth == 0u64);
 
     // loans_and_claims: power-of-two positive + fail-closed zero/non-power-of-two.
     assert_true(|entry|::is_power_of_two_u64(4096u64));
@@ -497,7 +555,7 @@ public machine test_unified_memory_extents_entrypoints()
     assert_true(!|entry|::is_power_of_two_u64(6u64));
 
     // mapping: begin_mapping rejects mismatched source_mode fail-closed.
-    let dest: |ext|::Extent = |ext|::Extent {
+    let destination: |extent|::Extent = |extent|::Extent {
         base: 0x1000u64,
         length: 0x1000u64,
         address_space: 2u64,
@@ -506,7 +564,7 @@ public machine test_unified_memory_extents_entrypoints()
         era: 1u64,
         origin_id: 1u64,
         lineage_root: 1u64,
-        lineage_path: first_param,
+        lineage_path: first_parameter,
         sharing: 0u8
     };
     let grant: |map|::MappingGrant = |map|::MappingGrant {
@@ -523,20 +581,21 @@ public machine test_unified_memory_extents_entrypoints()
         unmap_obligations: 1u64,
         peer_revocation_obligations: 1u64
     };
-    let ok_map: |map|::MapStartResult = |entry|::begin_mapping(1u8, 0x2000u64, 0x1000u64, 1u64, 3u64, dest, 9u64, grant);
-    let bad_map: |map|::MapStartResult = |entry|::begin_mapping(2u8, 0x2000u64, 0x1000u64, 1u64, 3u64, dest, 9u64, grant);
+    let ok_map: |map|::MapStartResult = |entry|::begin_mapping(1u8, 0x2000u64, 0x1000u64, 1u64, 3u64, destination, 9u64, grant);
+    let bad_map: |map|::MapStartResult = |entry|::begin_mapping(2u8, 0x2000u64, 0x1000u64, 1u64, 3u64, destination, 9u64, grant);
     assert_true(ok_map.status == 0u8);
     assert_true(bad_map.status != 0u8);
 }
 
 public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
     satisfies InterpreterMemoryExtentsTests::run
-    crashes? Trap {
-    let max_u64: u64 = |ext|::U64_MAX_VALUE;
+    crashes? Trap
+{
+    let maximum_u64: u64 = |extent|::U64_MAX_VALUE;
 
     // 1. Overflowing extent rejected by extent_split_at, extent_partition_owned, extent_loan, and extent_merge.
-    let overflow_ext: |ext|::Extent = |ext|::Extent {
-        base: max_u64 - 4u64,
+    let overflow_ext: |extent|::Extent = |extent|::Extent {
+        base: maximum_u64 - 4u64,
         length: 16u64,
         address_space: 1u64,
         rights_mask: 7u64,
@@ -544,17 +603,17 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         era: 1u64,
         origin_id: 1u64,
         lineage_root: 1u64,
-        lineage_path: |ext|::empty_split_path(),
-        sharing: |ext|::SHARING_EXCLUSIVE
+        lineage_path: |extent|::empty_split_path(),
+        sharing: |extent|::SHARING_EXCLUSIVE
     };
-    assert_true(|ext|::extent_split_at(overflow_ext, 2u64).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
-    assert_true(|ext|::extent_partition_owned(overflow_ext, 0u64, 16u64).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
-    assert_true(|ext|::extent_loan(overflow_ext, 0u64, 8u64, |ext|::POLARITY_SHARED).status == |ext|::EXT_ERR_OUT_OF_RANGE);
-    assert_true(|ext|::extent_loan(overflow_ext, 0u64, 4u64, |ext|::POLARITY_SHARED).status == |ext|::EXT_OK);
+    assert_true(|extent|::extent_split_at(overflow_ext, 2u64).status == |extent|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(|extent|::extent_partition_owned(overflow_ext, 0u64, 16u64).status == |extent|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(|extent|::extent_loan(overflow_ext, 0u64, 8u64, |extent|::POLARITY_SHARED).status == |extent|::EXT_ERR_OUT_OF_RANGE);
+    assert_true(|extent|::extent_loan(overflow_ext, 0u64, 4u64, |extent|::POLARITY_SHARED).status == |extent|::EXT_OK);
 
     // Sibling merge rejects overflowing upper extent, corrupted depth > 64, and invalid sharing.
-    let lower_sib: |ext|::Extent = |ext|::Extent {
-        base: max_u64 - 4u64,
+    let lower_sib: |extent|::Extent = |extent|::Extent {
+        base: maximum_u64 - 4u64,
         length: 4u64,
         address_space: 1u64,
         rights_mask: 7u64,
@@ -562,11 +621,11 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         era: 1u64,
         origin_id: 1u64,
         lineage_root: 1u64,
-        lineage_path: |ext|::SplitPath { bits: 0u64, depth: 1u64 },
-        sharing: |ext|::SHARING_EXCLUSIVE
+        lineage_path: |extent|::SplitPath { bits: 0u64, depth: 1u64 },
+        sharing: |extent|::SHARING_EXCLUSIVE
     };
-    let upper_overflow: |ext|::Extent = |ext|::Extent {
-        base: max_u64,
+    let upper_overflow: |extent|::Extent = |extent|::Extent {
+        base: maximum_u64,
         length: 10u64,
         address_space: 1u64,
         rights_mask: 7u64,
@@ -574,19 +633,19 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         era: 1u64,
         origin_id: 1u64,
         lineage_root: 1u64,
-        lineage_path: |ext|::SplitPath { bits: 1u64, depth: 1u64 },
-        sharing: |ext|::SHARING_EXCLUSIVE
+        lineage_path: |extent|::SplitPath { bits: 1u64, depth: 1u64 },
+        sharing: |extent|::SHARING_EXCLUSIVE
     };
-    assert_true(|ext|::extent_merge(lower_sib, upper_overflow).status == |ext|::EXT_ERR_EMPTY_OR_OVERFLOW);
-    assert_true(!|ext|::split_path_are_ordered_siblings(|ext|::SplitPath { bits: 0u64, depth: 65u64 }, |ext|::SplitPath { bits: 1u64, depth: 65u64 }));
-    mutable bad_share_l: |ext|::Extent = lower_sib;
+    assert_true(|extent|::extent_merge(lower_sib, upper_overflow).status == |extent|::EXT_ERR_EMPTY_OR_OVERFLOW);
+    assert_true(!|extent|::split_path_are_ordered_siblings(|extent|::SplitPath { bits: 0u64, depth: 65u64 }, |extent|::SplitPath { bits: 1u64, depth: 65u64 }));
+    mutable bad_share_l: |extent|::Extent = lower_sib;
     bad_share_l.sharing = 99u8;
-    mutable bad_share_u: |ext|::Extent = upper_overflow;
+    mutable bad_share_u: |extent|::Extent = upper_overflow;
     bad_share_u.sharing = 99u8;
-    assert_true(|ext|::extent_merge(bad_share_l, bad_share_u).status == |ext|::EXT_ERR_METADATA_MISMATCH);
+    assert_true(|extent|::extent_merge(bad_share_l, bad_share_u).status == |extent|::EXT_ERR_METADATA_MISMATCH);
 
     // 2. mapping rejects invalid destination.sharing and corrupted state.source_mode.
-    let bad_dest: |ext|::Extent = |ext|::Extent {
+    let bad_destination: |extent|::Extent = |extent|::Extent {
         base: 8192u64,
         length: 64u64,
         address_space: 2u64,
@@ -595,7 +654,7 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         era: 31u64,
         origin_id: 2u64,
         lineage_root: 2u64,
-        lineage_path: |ext|::empty_split_path(),
+        lineage_path: |extent|::empty_split_path(),
         sharing: 99u8
     };
     let mgrant: |map|::MappingGrant = |map|::MappingGrant {
@@ -612,11 +671,11 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         unmap_obligations: 4u64,
         peer_revocation_obligations: 2u64
     };
-    assert_true(|map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, bad_dest, 100u64, mgrant).status == |map|::MAP_ERR_SOURCE_MODE);
+    assert_true(|map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, bad_destination, 100u64, mgrant).status == |map|::MAP_ERR_SOURCE_MODE);
 
-    mutable ok_dest: |ext|::Extent = bad_dest;
-    ok_dest.sharing = |ext|::SHARING_EXCLUSIVE;
-    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, ok_dest, 100u64, mgrant);
+    mutable ok_destination: |extent|::Extent = bad_destination;
+    ok_destination.sharing = |extent|::SHARING_EXCLUSIVE;
+    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_OWNED, 4096u64, 64u64, 1u64, 5u64, ok_destination, 100u64, mgrant);
     assert_true(started.status == |map|::MAP_OK);
     mutable corrupt_active: |map|::MappingState = started.state;
     corrupt_active.activated = true;
@@ -625,8 +684,8 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
     assert_true(|map|::mapped_stable_loan(corrupt_active, 0u64, 16u64) == |map|::MAP_ERR_SOURCE_MODE);
 
     // 3. ledger_merge_claims rejects mismatched alignment or committed > bound; external loans reject invalid range.
-    mutable bad_claims: [|lc|::ActivationClaim; 2] = [
-        |lc|::ActivationClaim {
+    mutable bad_claims: [|loans_and_claims|::ActivationClaim; 2] = [
+        |loans_and_claims|::ActivationClaim {
             id: 1u64,
             site_id: 1u64,
             branch_id: 0u64,
@@ -634,9 +693,9 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
             alignment: 8u64,
             committed: 16u64,
             lineage_root: 1u64,
-            lineage_path: |ext|::SplitPath { bits: 0u64, depth: 1u64 }
+            lineage_path: |extent|::SplitPath { bits: 0u64, depth: 1u64 }
         },
-        |lc|::ActivationClaim {
+        |loans_and_claims|::ActivationClaim {
             id: 2u64,
             site_id: 1u64,
             branch_id: 0u64,
@@ -644,18 +703,18 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
             alignment: 16u64,
             committed: 16u64,
             lineage_root: 1u64,
-            lineage_path: |ext|::SplitPath { bits: 1u64, depth: 1u64 }
+            lineage_path: |extent|::SplitPath { bits: 1u64, depth: 1u64 }
         }
     ];
-    assert_true(|lc|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |lc|::LC_ERR_INVALID_ALIGN);
+    assert_true(|loans_and_claims|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |loans_and_claims|::LC_ERR_INVALID_ALIGN);
     bad_claims[1u64].alignment = 8u64;
     bad_claims[1u64].committed = 40u64;
-    assert_true(|lc|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |lc|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
+    assert_true(|loans_and_claims|::ledger_merge_claims(@mutable bad_claims[..], 2u64, 2u64, 1u64, 2u64).status == |loans_and_claims|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
 
-    let zero_loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+    let zero_loan: |extent|::ExtentLoan = |extent|::ExtentLoan {
         base: 4096u64,
         length: 0u64,
-        polarity: |ext|::POLARITY_SHARED,
+        polarity: |extent|::POLARITY_SHARED,
         address_space: 10u64,
         rights_mask: 5u64,
         provenance: 20u64,
@@ -663,19 +722,19 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         origin_id: 1u64,
         lineage_root: 1u64
     };
-    let egrant: |lc|::ExternalLoanGrant = |lc|::ExternalLoanGrant {
+    let egrant: |loans_and_claims|::ExternalLoanGrant = |loans_and_claims|::ExternalLoanGrant {
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         address_space: 10u64,
         provenance: 20u64,
         required_rights: 1u64,
         completion_mask: 3u64
     };
-    let reach: |lc|::ExternalReachReceipt = |lc|::ExternalReachReceipt {
+    let reach: |loans_and_claims|::ExternalReachReceipt = |loans_and_claims|::ExternalReachReceipt {
         identity: 800u64,
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         address_space: 10u64,
         provenance: 20u64,
         era: 30u64,
@@ -685,10 +744,10 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         length: 0u64,
         confined_to_range: true
     };
-    let comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+    let comp: |loans_and_claims|::ExternalCompletionReceipt = |loans_and_claims|::ExternalCompletionReceipt {
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         reach_receipt: 800u64,
         address_space: 10u64,
         provenance: 20u64,
@@ -700,14 +759,14 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         borrow_released: true,
         established_mask: 3u64
     };
-    assert_true(|lc|::validate_begin_external_loan(zero_loan, 600u64, egrant, true, reach) == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::validate_complete_external_loan(zero_loan, 600u64, egrant, 800u64, comp) == |lc|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::validate_begin_external_loan(zero_loan, 600u64, egrant, true, reach) == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::validate_complete_external_loan(zero_loan, 600u64, egrant, 800u64, comp) == |loans_and_claims|::LC_ERR_MISMATCH);
 
     // 4. External loan completion enforces grant address_space, provenance, and required_rights.
-    let valid_loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+    let valid_loan: |extent|::ExtentLoan = |extent|::ExtentLoan {
         base: 4096u64,
         length: 32u64,
-        polarity: |ext|::POLARITY_SHARED,
+        polarity: |extent|::POLARITY_SHARED,
         address_space: 10u64,
         rights_mask: 5u64,
         provenance: 20u64,
@@ -715,10 +774,10 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         origin_id: 1u64,
         lineage_root: 1u64
     };
-    let valid_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+    let valid_comp: |loans_and_claims|::ExternalCompletionReceipt = |loans_and_claims|::ExternalCompletionReceipt {
         loan_id: 600u64,
         borrower: 500u64,
-        direction: |lc|::DIR_DEVICE_READS,
+        direction: |loans_and_claims|::DIR_DEVICE_READS,
         reach_receipt: 800u64,
         address_space: 10u64,
         provenance: 20u64,
@@ -730,28 +789,28 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         borrow_released: true,
         established_mask: 3u64
     };
-    assert_true(|lc|::validate_complete_external_loan(valid_loan, 600u64, egrant, 800u64, valid_comp) == |lc|::LC_OK);
+    assert_true(|loans_and_claims|::validate_complete_external_loan(valid_loan, 600u64, egrant, 800u64, valid_comp) == |loans_and_claims|::LC_OK);
 
-    mutable wrong_space_loan: |ext|::ExtentLoan = valid_loan;
+    mutable wrong_space_loan: |extent|::ExtentLoan = valid_loan;
     wrong_space_loan.address_space = 99u64;
-    mutable wrong_space_comp: |lc|::ExternalCompletionReceipt = valid_comp;
+    mutable wrong_space_comp: |loans_and_claims|::ExternalCompletionReceipt = valid_comp;
     wrong_space_comp.address_space = 99u64;
-    assert_true(|lc|::validate_complete_external_loan(wrong_space_loan, 600u64, egrant, 800u64, wrong_space_comp) == |lc|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::validate_complete_external_loan(wrong_space_loan, 600u64, egrant, 800u64, wrong_space_comp) == |loans_and_claims|::LC_ERR_MISMATCH);
 
-    mutable wrong_prov_loan: |ext|::ExtentLoan = valid_loan;
-    wrong_prov_loan.provenance = 88u64;
-    mutable wrong_prov_comp: |lc|::ExternalCompletionReceipt = valid_comp;
-    wrong_prov_comp.provenance = 88u64;
-    assert_true(|lc|::validate_complete_external_loan(wrong_prov_loan, 600u64, egrant, 800u64, wrong_prov_comp) == |lc|::LC_ERR_MISMATCH);
+    mutable wrong_provider_loan: |extent|::ExtentLoan = valid_loan;
+    wrong_provider_loan.provenance = 88u64;
+    mutable wrong_provider_comp: |loans_and_claims|::ExternalCompletionReceipt = valid_comp;
+    wrong_provider_comp.provenance = 88u64;
+    assert_true(|loans_and_claims|::validate_complete_external_loan(wrong_provider_loan, 600u64, egrant, 800u64, wrong_provider_comp) == |loans_and_claims|::LC_ERR_MISMATCH);
 
-    mutable weak_rights_loan: |ext|::ExtentLoan = valid_loan;
+    mutable weak_rights_loan: |extent|::ExtentLoan = valid_loan;
     weak_rights_loan.rights_mask = 4u64;
-    mutable weak_rights_comp: |lc|::ExternalCompletionReceipt = valid_comp;
+    mutable weak_rights_comp: |loans_and_claims|::ExternalCompletionReceipt = valid_comp;
     weak_rights_comp.rights_mask = 4u64;
-    assert_true(|lc|::validate_complete_external_loan(weak_rights_loan, 600u64, egrant, 800u64, weak_rights_comp) == |lc|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::validate_complete_external_loan(weak_rights_loan, 600u64, egrant, 800u64, weak_rights_comp) == |loans_and_claims|::LC_ERR_MISMATCH);
 
     // 5. Claim ledger establish, split, and merge fail closed on regressed next_id without mutating live claims.
-    let empty_claim: |lc|::ActivationClaim = |lc|::ActivationClaim {
+    let empty_claim: |loans_and_claims|::ActivationClaim = |loans_and_claims|::ActivationClaim {
         id: 0u64,
         site_id: 0u64,
         branch_id: 0u64,
@@ -759,16 +818,29 @@ public machine test_extents_mapping_and_claims_overflow_and_bounds_hardening()
         alignment: 1u64,
         committed: 0u64,
         lineage_root: 0u64,
-        lineage_path: |ext|::empty_split_path()
+        lineage_path: |extent|::empty_split_path()
     };
-    mutable mono_live: [|lc|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
-    let e1: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable mono_live[..], 0u64, 4u64, 1u64, 0u64, 64u64, 8u64, 40u64);
-    assert_true(e1.status == |lc|::LC_OK && e1.id_a == 5u64 && e1.new_len == 1u64);
-    assert_true(|lc|::ledger_establish(@mutable mono_live[..], e1.new_len, 4u64, 2u64, 0u64, 32u64, 8u64, 16u64).status == |lc|::LC_ERR_MISMATCH);
-    assert_true(|lc|::ledger_split_claim(@mutable mono_live[..], e1.new_len, 4u64, 5u64, 16u64, 24u64).status == |lc|::LC_ERR_MISMATCH);
-    let sp_ok: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable mono_live[..], e1.new_len, e1.next_id, 5u64, 16u64, 24u64);
-    assert_true(sp_ok.status == |lc|::LC_OK && sp_ok.id_a == 6u64 && sp_ok.id_b == 7u64 && sp_ok.new_len == 2u64);
-    assert_true(|lc|::ledger_merge_claims(@mutable mono_live[..], sp_ok.new_len, 6u64, 6u64, 7u64).status == |lc|::LC_ERR_MISMATCH);
-    let mrg_ok: |lc|::ClaimLedgerOpResult = |lc|::ledger_merge_claims(@mutable mono_live[..], sp_ok.new_len, sp_ok.next_id, 6u64, 7u64);
-    assert_true(mrg_ok.status == |lc|::LC_OK && mrg_ok.id_a == 8u64 && mrg_ok.new_len == 1u64);
+    mutable mono_live: [|loans_and_claims|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+    let e1: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_establish(@mutable mono_live[..], 0u64, 4u64, 1u64, 0u64, 64u64, 8u64, 40u64);
+    assert_true(e1.status == |loans_and_claims|::LC_OK && e1.id_a == 5u64 && e1.new_len == 1u64);
+    assert_true(|loans_and_claims|::ledger_establish(@mutable mono_live[..], e1.new_len, 4u64, 2u64, 0u64, 32u64, 8u64, 16u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    assert_true(|loans_and_claims|::ledger_split_claim(@mutable mono_live[..], e1.new_len, 4u64, 5u64, 16u64, 24u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    let sp_ok: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_split_claim(
+        @mutable mono_live[..],
+        e1.new_len,
+        e1.next_id,
+        5u64,
+        16u64,
+        24u64
+    );
+    assert_true(sp_ok.status == |loans_and_claims|::LC_OK && sp_ok.id_a == 6u64 && sp_ok.id_b == 7u64 && sp_ok.new_len == 2u64);
+    assert_true(|loans_and_claims|::ledger_merge_claims(@mutable mono_live[..], sp_ok.new_len, 6u64, 6u64, 7u64).status == |loans_and_claims|::LC_ERR_MISMATCH);
+    let mrg_ok: |loans_and_claims|::ClaimLedgerOpResult = |loans_and_claims|::ledger_merge_claims(
+        @mutable mono_live[..],
+        sp_ok.new_len,
+        sp_ok.next_id,
+        6u64,
+        7u64
+    );
+    assert_true(mrg_ok.status == |loans_and_claims|::LC_OK && mrg_ok.id_a == 8u64 && mrg_ok.new_len == 1u64);
 }

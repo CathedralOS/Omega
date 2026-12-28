@@ -10,31 +10,31 @@ pub(super) fn push(
     flag: &str,
     arguments: &mut Arguments,
 ) -> Result<(), String> {
-    let value = option_value(arguments)
-        .and_then(|value| value.into_string().ok())
-        .filter(|value| !value.is_empty())
+    let selector_name = option_value(arguments)
+        .and_then(|argument| argument.into_string().ok())
+        .filter(|selector_name| !selector_name.is_empty())
         .ok_or_else(|| format!("{flag} requires a nonempty UTF-8 name"))?;
-    let names = match flag {
+    let selector_names = match flag {
         "--group" => &mut selection.groups,
         "--tag" => &mut selection.tags,
         "--exclude-tag" => &mut selection.excluded_tags,
         _ => unreachable!("only registered test selectors reach this parser"),
     };
-    if !names.contains(&value) {
-        names.push(value);
+    if !selector_names.contains(&selector_name) {
+        selector_names.push(selector_name);
     }
     Ok(())
 }
 
 pub(super) fn finish(
     selection: TestSelection,
-    enabled: bool,
+    test_mode_enabled: bool,
     required_mode: &str,
 ) -> Result<Option<TestSelection>, String> {
-    if !enabled && !selection.is_empty() {
+    if !test_mode_enabled && !selection.is_empty() {
         return Err(format!(
             "--group, --tag, and --exclude-tag require {required_mode}"
         ));
     }
-    Ok(enabled.then_some(selection))
+    Ok(test_mode_enabled.then_some(selection))
 }

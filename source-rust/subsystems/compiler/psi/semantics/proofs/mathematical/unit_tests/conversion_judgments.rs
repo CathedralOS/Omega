@@ -295,15 +295,22 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
         declaration: pow2.int_pow2,
         levels: Vec::new(),
     });
-    let lhs = apply(&mut arena, pow2_fn, decl_16);
+    let left_term = apply(&mut arena, pow2_fn, decl_16);
     let expanded_16 = apply(&mut arena, dbl, decl_8);
-    let rhs = apply(&mut arena, pow2_fn, expanded_16);
+    let right_term = apply(&mut arena, pow2_fn, expanded_16);
 
     // Positive: `int_pow2 decl_16 == int_pow2 (int_double decl_8)` closes in 1 delta step
     // without unfolding `int_pow2` to 2^16 unary Nat constructors.
     let mut one_step = Budget::new(1);
     assert_eq!(
-        convertible(&mut arena, &context, lhs, rhs, int, &mut one_step),
+        convertible(
+            &mut arena,
+            &context,
+            left_term,
+            right_term,
+            int,
+            &mut one_step
+        ),
         Ok(true),
     );
     assert_eq!(one_step.remaining(), 0);
@@ -311,7 +318,14 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
     // Zero budget still reports StepCeiling honestly.
     let mut zero_steps = Budget::new(0);
     assert_eq!(
-        convertible(&mut arena, &context, lhs, rhs, int, &mut zero_steps),
+        convertible(
+            &mut arena,
+            &context,
+            left_term,
+            right_term,
+            int,
+            &mut zero_steps
+        ),
         Err(CoreError::StepCeiling),
     );
 
@@ -321,8 +335,8 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
         convertible_retaining(
             &mut arena,
             &context,
-            lhs,
-            rhs,
+            left_term,
+            right_term,
             int,
             &mut retained_budget,
             &|index| index == decl_16_index || index == pow2.int_pow2,
@@ -331,19 +345,19 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
     );
 
     // Completeness: a constant function with distinct arguments still falls back to WHNF.
-    let const_zero_ty = pi(&mut arena, int, int);
+    let const_zero_type = pi(&mut arena, int, int);
     let int_zero = arena.insert(Term::Constant {
         declaration: core.int_zero,
         levels: Vec::new(),
     });
     let const_zero_body = lambda(&mut arena, int, int_zero);
-    let const_zero_idx = declarations.len() as u32;
-    declarations.push(Declaration::definition(0, const_zero_ty, const_zero_body));
+    let const_zero_index = declarations.len() as u32;
+    declarations.push(Declaration::definition(0, const_zero_type, const_zero_body));
     let signature2 = check_signature(&mut arena, &declarations, &mut default_budget())
         .expect("valid signature with const_zero");
     let context2 = Context::empty().with_signature(signature2);
     let const_zero = arena.insert(Term::Constant {
-        declaration: const_zero_idx,
+        declaration: const_zero_index,
         levels: Vec::new(),
     });
     let cz_16 = apply(&mut arena, const_zero, decl_16);
@@ -366,7 +380,7 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
         convertible_retaining(
             &mut arena,
             &context,
-            lhs,
+            left_term,
             bad_rhs,
             int,
             &mut Budget::new(256),
@@ -379,27 +393,27 @@ fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head(
 #[test]
 fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
     let mut arena = TermArena::new();
-    let two_ty = two(&mut arena);
+    let two_type = two(&mut arena);
     let zero = two_zero(&mut arena);
     let one = two_one(&mut arena);
     let sort0 = type_sort(&mut arena, 0);
-    let two_to_two = pi(&mut arena, two_ty, two_ty);
+    let two_to_two = pi(&mut arena, two_type, two_type);
 
     // T(b: Two) := case_two (λ_. Type0) Two (Two -> Two) b
     let b0 = arena.insert(Term::Variable(0));
-    let ty_motive = lambda(&mut arena, two_ty, sort0);
+    let ty_motive = lambda(&mut arena, two_type, sort0);
     let family_at_b = arena.insert(Term::CaseTwo {
         motive: ty_motive,
-        zero_branch: two_ty,
+        zero_branch: two_type,
         one_branch: two_to_two,
         scrutinee: b0,
     });
-    let family_to_two = pi(&mut arena, family_at_b, two_ty);
-    let dep_ty = pi(&mut arena, two_ty, family_to_two);
+    let family_to_two = pi(&mut arena, family_at_b, two_type);
+    let dep_type = pi(&mut arena, two_type, family_to_two);
 
     // c := λ(b: Two). case_two (λb. T(b) -> Two) (λ(x: Two). x) (λ(f: Two -> Two). f Zero) b
-    let case_motive = lambda(&mut arena, two_ty, family_to_two);
-    let zero_branch = lambda(&mut arena, two_ty, b0);
+    let case_motive = lambda(&mut arena, two_type, family_to_two);
+    let zero_branch = lambda(&mut arena, two_type, b0);
     let apply_f_zero = apply(&mut arena, b0, zero);
     let one_branch = lambda(&mut arena, two_to_two, apply_f_zero);
     let c_case = arena.insert(Term::CaseTwo {
@@ -408,9 +422,9 @@ fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
         one_branch,
         scrutinee: b0,
     });
-    let c_body = lambda(&mut arena, two_ty, c_case);
+    let c_body = lambda(&mut arena, two_type, c_case);
 
-    let declarations = vec![Declaration::definition(0, dep_ty, c_body)];
+    let declarations = vec![Declaration::definition(0, dep_type, c_body)];
     let signature =
         check_signature(&mut arena, &declarations, &mut default_budget()).expect("valid dep fn");
     let context = Context::empty().with_signature(signature);
@@ -420,22 +434,22 @@ fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
     });
 
     let c_zero = apply(&mut arena, c, zero);
-    let lhs = apply(&mut arena, c_zero, zero);
+    let left_term = apply(&mut arena, c_zero, zero);
 
-    let const_zero_fn = lambda(&mut arena, two_ty, zero);
-    let const_one_fn = lambda(&mut arena, two_ty, one);
+    let const_zero_fn = lambda(&mut arena, two_type, zero);
+    let const_one_fn = lambda(&mut arena, two_type, one);
     let c_one = apply(&mut arena, c, one);
-    let rhs_equal = apply(&mut arena, c_one, const_zero_fn);
-    let rhs_distinct = apply(&mut arena, c_one, const_one_fn);
+    let right_equal = apply(&mut arena, c_one, const_zero_fn);
+    let right_distinct = apply(&mut arena, c_one, const_one_fn);
 
     // Positive: `c Zero Zero` and `c One (λ_. Zero)` both reduce to `Zero`.
     assert_eq!(
         convertible(
             &mut arena,
             &context,
-            lhs,
-            rhs_equal,
-            two_ty,
+            left_term,
+            right_equal,
+            two_type,
             &mut default_budget()
         ),
         Ok(true),
@@ -446,9 +460,9 @@ fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
         convertible(
             &mut arena,
             &context,
-            lhs,
-            rhs_distinct,
-            two_ty,
+            left_term,
+            right_distinct,
+            two_type,
             &mut default_budget()
         ),
         Ok(false),
@@ -458,15 +472,15 @@ fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
 #[test]
 fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependent_subterms() {
     let mut arena = TermArena::new();
-    let two_ty = two(&mut arena);
+    let two_type = two(&mut arena);
     let zero = two_zero(&mut arena);
-    let empty_ty = empty(&mut arena);
+    let empty_type = empty(&mut arena);
     let sort0 = type_sort(&mut arena, 0);
-    let squashed_two = squash(&mut arena, two_ty);
-    let squash_witness = squash_intro(&mut arena, two_ty, zero);
+    let squashed_two = squash(&mut arena, two_type);
+    let squash_witness = squash_intro(&mut arena, two_type, zero);
 
     // P : Squash Two -> Type0 (assumption 0), p0 : P (squash_intro Two Zero) (assumption 1).
-    let family_ty = pi(&mut arena, squashed_two, sort0);
+    let family_type = pi(&mut arena, squashed_two, sort0);
     let family = arena.insert(Term::Constant {
         declaration: 0,
         levels: Vec::new(),
@@ -493,32 +507,32 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
         first: squash_witness,
         second: p0,
     });
-    let f_sigma_ty = pi(&mut arena, dependent_sigma, two_ty);
-    let f_two_ty = pi(&mut arena, two_ty, two_ty);
-    let id_sigma_ty = arena.insert(Term::Id {
+    let f_sigma_type = pi(&mut arena, dependent_sigma, two_type);
+    let f_two_type = pi(&mut arena, two_type, two_type);
+    let id_sigma_type = arena.insert(Term::Id {
         ty: dependent_sigma,
         left: pair_val,
         right: pair_val,
     });
-    let id_two_ty = arena.insert(Term::Id {
-        ty: two_ty,
+    let id_two_type = arena.insert(Term::Id {
+        ty: two_type,
         left: zero,
         right: zero,
     });
-    let box_sq_ty = arena.insert(Term::Box { ty: squashed_two });
-    let box_emp_ty = arena.insert(Term::Box { ty: empty_ty });
+    let box_sq_type = arena.insert(Term::Box { ty: squashed_two });
+    let box_emp_type = arena.insert(Term::Box { ty: empty_type });
 
     let signature = check_signature(
         &mut arena,
         &[
-            Declaration::assumption(0, family_ty),
+            Declaration::assumption(0, family_type),
             Declaration::assumption(0, family_at_witness),
-            Declaration::assumption(0, f_sigma_ty),
-            Declaration::assumption(0, f_two_ty),
-            Declaration::assumption(0, id_sigma_ty),
-            Declaration::assumption(0, id_two_ty),
-            Declaration::assumption(0, box_sq_ty),
-            Declaration::assumption(0, box_emp_ty),
+            Declaration::assumption(0, f_sigma_type),
+            Declaration::assumption(0, f_two_type),
+            Declaration::assumption(0, id_sigma_type),
+            Declaration::assumption(0, id_two_type),
+            Declaration::assumption(0, box_sq_type),
+            Declaration::assumption(0, box_emp_type),
         ],
         &mut default_budget(),
     )
@@ -560,7 +574,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             app_left,
             app_right,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(false),
@@ -571,7 +585,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             app_left,
             app_left,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(true),
@@ -584,7 +598,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
         left: pair_val,
         right: v0,
     });
-    let id_sigma_motive_inner = lambda(&mut arena, id_sigma_motive_inner_dom, two_ty);
+    let id_sigma_motive_inner = lambda(&mut arena, id_sigma_motive_inner_dom, two_type);
     let id_sigma_motive = lambda(&mut arena, dependent_sigma, id_sigma_motive_inner);
     let id_elim_left = arena.insert(Term::IdElim {
         motive: id_sigma_motive,
@@ -593,12 +607,12 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
         proof: q_sigma,
     });
     let id_two_motive_inner_dom = arena.insert(Term::Id {
-        ty: two_ty,
+        ty: two_type,
         left: zero,
         right: v0,
     });
-    let id_two_motive_inner = lambda(&mut arena, id_two_motive_inner_dom, two_ty);
-    let id_two_motive = lambda(&mut arena, two_ty, id_two_motive_inner);
+    let id_two_motive_inner = lambda(&mut arena, id_two_motive_inner_dom, two_type);
+    let id_two_motive = lambda(&mut arena, two_type, id_two_motive_inner);
     let id_elim_right = arena.insert(Term::IdElim {
         motive: id_two_motive,
         base: zero,
@@ -611,7 +625,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             id_elim_left,
             id_elim_right,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(false),
@@ -622,7 +636,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             id_elim_left,
             id_elim_left,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(true),
@@ -630,19 +644,19 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
 
     // 3. Neutral `BoxElim` over distinct strict payloads (`Squash Two` vs `Empty`):
     //    must check payload equality before comparing motives/bodies.
-    let box_sq_motive = lambda(&mut arena, box_sq_ty, two_ty);
+    let box_sq_motive = lambda(&mut arena, box_sq_type, two_type);
     let box_sq_body = lambda(&mut arena, squashed_two, zero);
     let box_elim_left = arena.insert(Term::BoxElim {
         motive: box_sq_motive,
         body: box_sq_body,
         scrutinee: box_sq,
     });
-    let box_emp_motive = lambda(&mut arena, box_emp_ty, two_ty);
+    let box_emp_motive = lambda(&mut arena, box_emp_type, two_type);
     let empty_elim_two = arena.insert(Term::EmptyElim {
-        ty: two_ty,
+        ty: two_type,
         scrutinee: v0,
     });
-    let box_emp_body = lambda(&mut arena, empty_ty, empty_elim_two);
+    let box_emp_body = lambda(&mut arena, empty_type, empty_elim_two);
     let box_elim_right = arena.insert(Term::BoxElim {
         motive: box_emp_motive,
         body: box_emp_body,
@@ -654,7 +668,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             box_elim_left,
             box_elim_right,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(false),
@@ -665,7 +679,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
             &context,
             box_elim_left,
             box_elim_left,
-            two_ty,
+            two_type,
             &mut default_budget()
         ),
         Ok(true),

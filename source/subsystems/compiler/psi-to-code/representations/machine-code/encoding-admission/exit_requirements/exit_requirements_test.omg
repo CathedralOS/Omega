@@ -1,4 +1,4 @@
-use exit_requirements.omg as er;
+use exit_requirements.omg;
 
 public trait ExitRequirementsTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_exit_requirements_test<const Test: ExitRequirementsTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,87 +30,101 @@ public machine test_return_views_and_aggregate_evidence()
     satisfies ExitRequirementsTests::run
     crashes? Trap
 {
-    assert_true(!|er|::needs_special_exit_box(false, false, false, |er|::KIND_ORDINARY, false));
-    assert_true(|er|::needs_special_exit_box(false, false, false, |er|::KIND_RETURN_SCALAR, false));
-    assert_true(|er|::needs_special_exit_box(false, false, false, |er|::KIND_CRASH, false));
+    assert_true(!|exit_requirements|::needs_special_exit_box(false, false, false, |exit_requirements|::KIND_ORDINARY, false));
+    assert_true(|exit_requirements|::needs_special_exit_box(false, false, false, |exit_requirements|::KIND_RETURN_SCALAR, false));
+    assert_true(|exit_requirements|::needs_special_exit_box(false, false, false, |exit_requirements|::KIND_CRASH, false));
 
-    let vregs: [|er|::VirtualRegInfo; 2] = [
-        |er|::VirtualRegInfo {
+    let virtual_registers: [|exit_requirements|::VirtualRegInfo; 2] = [
+        |exit_requirements|::VirtualRegInfo {
             id: 10u64,
-            scalar_kind: |er|::SCALAR_INTEGER,
+            scalar_kind: |exit_requirements|::SCALAR_INTEGER,
             reg_class: 1u64
         },
-        |er|::VirtualRegInfo {
+        |exit_requirements|::VirtualRegInfo {
             id: 11u64,
-            scalar_kind: |er|::SCALAR_IEEE_FLOAT,
+            scalar_kind: |exit_requirements|::SCALAR_IEEE_FLOAT,
             reg_class: 2u64
         }
     ];
-    let float_op: [|er|::SelectedOperandInfo; 1] = [|er|::SelectedOperandInfo { virtual_register: 11u64, reg_class: 2u64, has_fixed_view: true, fixed_view: 32u64, access: |er|::ACCESS_USE }];
-    let float_view: |er|::ReturnViewResult = |er|::scalar_return_view(
-        |er|::ARCH_X86_64,
-        |er|::KIND_RETURN_SCALAR,
+    let float_operand: [|exit_requirements|::SelectedOperandInfo; 1] = [|exit_requirements|::SelectedOperandInfo { virtual_register: 11u64, reg_class: 2u64, has_fixed_view: true, fixed_view: 32u64, access: |exit_requirements|::ACCESS_USE }];
+    let float_view: |exit_requirements|::ReturnViewResult = |exit_requirements|::scalar_return_view(
+        |exit_requirements|::ARCH_X86_64,
+        |exit_requirements|::KIND_RETURN_SCALAR,
         0u64,
         1u64,
         32u64,
         2u64,
         true,
-        @vregs[..],
-        @float_op[..]
+        @virtual_registers[..],
+        @float_operand[..]
     );
-    assert_true(float_view.status == |er|::STATUS_OK && float_view.view_id == 32u64);
+    assert_true(float_view.status == |exit_requirements|::STATUS_OK && float_view.view_id == 32u64);
 
-    let float_mach: [|er|::MachineOperandFootprint; 1] = [|er|::MachineOperandFootprint { operand_ordinal: 0u64, virtual_register: 11u64, view: 32u64, access: |er|::ACCESS_USE, read_units_mask: 0x04u64, storage_units_mask: 0x04u64, write_units_mask: 0u64 }];
-    let scalar_ev: |er|::ReturnEvidenceResult = |er|::prepare_return_value(|er|::KIND_RETURN_SCALAR, 1u64, true, 32u64, @float_op[..], @float_mach[..]);
-    assert_true(scalar_ev.status == |er|::STATUS_OK && scalar_ev.evidence_kind == |er|::RETURN_SCALAR_V1);
+    let float_mach: [|exit_requirements|::MachineOperandFootprint; 1] = [|exit_requirements|::MachineOperandFootprint { operand_ordinal: 0u64, virtual_register: 11u64, view: 32u64, access: |exit_requirements|::ACCESS_USE, read_units_mask: 0x04u64, storage_units_mask: 0x04u64, write_units_mask: 0u64 }];
+    let scalar_ev: |exit_requirements|::ReturnEvidenceResult = |exit_requirements|::prepare_return_value(
+        |exit_requirements|::KIND_RETURN_SCALAR,
+        1u64,
+        true,
+        32u64,
+        @float_operand[..],
+        @float_mach[..]
+    );
+    assert_true(scalar_ev.status == |exit_requirements|::STATUS_OK && scalar_ev.evidence_kind == |exit_requirements|::RETURN_SCALAR_V1);
 
-    let agg_sel: [|er|::SelectedOperandInfo; 2] = [
-        |er|::SelectedOperandInfo {
+    let agg_sel: [|exit_requirements|::SelectedOperandInfo; 2] = [
+        |exit_requirements|::SelectedOperandInfo {
             virtual_register: 10u64,
             reg_class: 1u64,
             has_fixed_view: true,
             fixed_view: 0u64,
-            access: |er|::ACCESS_USE
+            access: |exit_requirements|::ACCESS_USE
         },
-        |er|::SelectedOperandInfo {
+        |exit_requirements|::SelectedOperandInfo {
             virtual_register: 11u64,
             reg_class: 1u64,
             has_fixed_view: true,
             fixed_view: 2u64,
-            access: |er|::ACCESS_USE
+            access: |exit_requirements|::ACCESS_USE
         }
     ];
-    let agg_mach: [|er|::MachineOperandFootprint; 2] = [
-        |er|::MachineOperandFootprint {
+    let agg_mach: [|exit_requirements|::MachineOperandFootprint; 2] = [
+        |exit_requirements|::MachineOperandFootprint {
             operand_ordinal: 0u64,
             virtual_register: 10u64,
             view: 0u64,
-            access: |er|::ACCESS_USE,
+            access: |exit_requirements|::ACCESS_USE,
             read_units_mask: 0x01u64,
             storage_units_mask: 0x01u64,
             write_units_mask: 0u64
         },
-        |er|::MachineOperandFootprint {
+        |exit_requirements|::MachineOperandFootprint {
             operand_ordinal: 1u64,
             virtual_register: 11u64,
             view: 2u64,
-            access: |er|::ACCESS_USE,
+            access: |exit_requirements|::ACCESS_USE,
             read_units_mask: 0x02u64,
             storage_units_mask: 0x02u64,
             write_units_mask: 0u64
         }
     ];
-    let agg_ev: |er|::ReturnEvidenceResult = |er|::prepare_return_value(|er|::KIND_RETURN_AGGREGATE, 2u64, false, 0u64, @agg_sel[..], @agg_mach[..]);
-    assert_true(agg_ev.status == |er|::STATUS_OK && agg_ev.evidence_kind == |er|::RETURN_AGGREGATE_V1 && agg_ev.fragment_count == 2u64);
+    let agg_ev: |exit_requirements|::ReturnEvidenceResult = |exit_requirements|::prepare_return_value(
+        |exit_requirements|::KIND_RETURN_AGGREGATE,
+        2u64,
+        false,
+        0u64,
+        @agg_sel[..],
+        @agg_mach[..]
+    );
+    assert_true(agg_ev.status == |exit_requirements|::STATUS_OK && agg_ev.evidence_kind == |exit_requirements|::RETURN_AGGREGATE_V1 && agg_ev.fragment_count == 2u64);
 }
 
 public machine test_traps_and_temporary_stack_validation()
     satisfies ExitRequirementsTests::run
     crashes? Trap
 {
-    let crash_res: |er|::TrapCheckResult = |er|::prepare_trap(|er|::TrapCheckInput {
-        architecture: |er|::ARCH_X86_64,
-        instruction_kind: |er|::KIND_PRIVILEGED_CRASH,
+    let crash_result: |exit_requirements|::TrapCheckResult = |exit_requirements|::prepare_trap(|exit_requirements|::TrapCheckInput {
+        architecture: |exit_requirements|::ARCH_X86_64,
+        instruction_kind: |exit_requirements|::KIND_PRIVILEGED_CRASH,
         counter_units_mask: 0x80u64,
         flags_units_mask: 0x40u64,
         selected_operand_count: 0u64,
@@ -126,12 +140,12 @@ public machine test_traps_and_temporary_stack_validation()
         machine_implicit_defs: 0x80u64,
         machine_implicit_clobbers: 0x40u64
     });
-    assert_true(crash_res.status == |er|::STATUS_OK && crash_res.control_effect == |er|::CTRL_PRIVILEGED_STOP && crash_res.trap_behavior == |er|::TRAP_MAY_ARCH_FAULT
-        && crash_res.clobbers_mask == 0x40u64);
+    assert_true(crash_result.status == |exit_requirements|::STATUS_OK && crash_result.control_effect == |exit_requirements|::CTRL_PRIVILEGED_STOP
+        && crash_result.trap_behavior == |exit_requirements|::TRAP_MAY_ARCH_FAULT && crash_result.clobbers_mask == 0x40u64);
 
-    let arm_priv: |er|::TrapCheckResult = |er|::prepare_trap(|er|::TrapCheckInput {
-        architecture: |er|::ARCH_AARCH64,
-        instruction_kind: |er|::KIND_PRIVILEGED_CRASH,
+    let arm_priv: |exit_requirements|::TrapCheckResult = |exit_requirements|::prepare_trap(|exit_requirements|::TrapCheckInput {
+        architecture: |exit_requirements|::ARCH_AARCH64,
+        instruction_kind: |exit_requirements|::KIND_PRIVILEGED_CRASH,
         counter_units_mask: 0x80u64,
         flags_units_mask: 0x40u64,
         selected_operand_count: 0u64,
@@ -147,15 +161,15 @@ public machine test_traps_and_temporary_stack_validation()
         machine_implicit_defs: 0x80u64,
         machine_implicit_clobbers: 0x40u64
     });
-    assert_true(arm_priv.status == |er|::ERR_NON_RETURN_CONTROL_EFFECT);
+    assert_true(arm_priv.status == |exit_requirements|::ERR_NON_RETURN_CONTROL_EFFECT);
 
-    let seg_eff: |er|::EncodedEffectsSummary = |er|::EncodedEffectsSummary {
-        control: |er|::CTRL_FALL_THROUGH,
-        trap: |er|::TRAP_MAY_ARCH_FAULT,
-        stack_kind: |er|::STACK_TEMPORARY_BYTES,
+    let segment_eff: |exit_requirements|::EncodedEffectsSummary = |exit_requirements|::EncodedEffectsSummary {
+        control: |exit_requirements|::CTRL_FALL_THROUGH,
+        trap: |exit_requirements|::TRAP_MAY_ARCH_FAULT,
+        stack_kind: |exit_requirements|::STACK_TEMPORARY_BYTES,
         stack_pointer_view: 4u64,
         stack_temp_bytes: 16u64,
-        memory_kind: |er|::MEM_SEGMENT_RELOAD,
+        memory_kind: |exit_requirements|::MEM_SEGMENT_RELOAD,
         memory_stack_pointer_view: 4u64,
         memory_temp_bytes: 16u64,
         external_read_count: 4u64,
@@ -163,6 +177,16 @@ public machine test_traps_and_temporary_stack_validation()
         external_reads_sequential: true,
         external_writes_match_expected: true
     };
-    assert_true(|er|::validate_non_return_effects(|er|::ARCH_X86_64, |er|::KIND_SEGMENT_RELOAD_CODE, 4u64, seg_eff) == |er|::STATUS_OK);
-    assert_true(|er|::validate_non_return_effects(|er|::ARCH_AARCH64, |er|::KIND_SEGMENT_RELOAD_CODE, 4u64, seg_eff) == |er|::ERR_NON_RETURN_STACK_EFFECT);
+    assert_true(|exit_requirements|::validate_non_return_effects(
+        |exit_requirements|::ARCH_X86_64,
+        |exit_requirements|::KIND_SEGMENT_RELOAD_CODE,
+        4u64,
+        segment_eff
+    ) == |exit_requirements|::STATUS_OK);
+    assert_true(|exit_requirements|::validate_non_return_effects(
+        |exit_requirements|::ARCH_AARCH64,
+        |exit_requirements|::KIND_SEGMENT_RELOAD_CODE,
+        4u64,
+        segment_eff
+    ) == |exit_requirements|::ERR_NON_RETURN_STACK_EFFECT);
 }

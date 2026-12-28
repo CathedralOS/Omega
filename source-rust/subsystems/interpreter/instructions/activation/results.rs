@@ -316,23 +316,23 @@ impl ActivationCase {
         &mut self,
         exec: &TerminalExecution<'_>,
         id: StructuralFieldId,
-        arg: &StructuralArgument,
+        argument: &StructuralArgument,
     ) -> Result<()> {
         let field = self.field(exec, id)?;
         let member = self.member(field);
-        let child = ConstructorValue::resolve(exec, arg)?;
+        let child = ConstructorValue::resolve(exec, argument)?;
         if !field_matches_carrier(&exec.program.catalogs, field, child.structural_type()) {
             return Err(malformed());
         }
         child.append_memberships(&member.path, &mut self.value.projected_qualifications);
         for (_, claim) in
-            crate::engine::custody::projected_ownership_claims(&exec.live_claims, arg)?
+            crate::engine::custody::projected_ownership_claims(&exec.live_claims, argument)?
         {
             self.claim_paths.push_joined(&member.path, &claim.path);
         }
         if let Some(bytes) = exec.prepare_constructor_byte_field(
             field,
-            arg,
+            argument,
             &child,
             &mut self.frontier,
             &mut self.consumed,
@@ -346,7 +346,8 @@ impl ActivationCase {
                 bytes,
             );
         }
-        let moving = exec.stage_constructor_operand(arg, &mut self.frontier, &mut self.consumed)?;
+        let moving =
+            exec.stage_constructor_operand(argument, &mut self.frontier, &mut self.consumed)?;
         if let Some(scalar) = field.field_type.scalar_type() {
             let ConstructorValue::Access(ref value) = child else {
                 return Err(malformed());
@@ -354,10 +355,10 @@ impl ActivationCase {
             return self.scalar(
                 exec,
                 id,
-                exec.read_primitive_argument(arg, value, &[], scalar)?,
+                exec.read_primitive_argument(argument, value, &[], scalar)?,
             );
         }
-        self.storage.stage(exec, arg, &child, &member, moving)
+        self.storage.stage(exec, argument, &child, &member, moving)
     }
 
     fn backing(
@@ -588,10 +589,11 @@ impl TerminalExecution<'_> {
             }
             ([], [arg]) => {
                 let child = ConstructorValue::resolve(self, arg)?;
-                let ty = child.structural_type();
-                let multiplicity = self.structural_declaration(ty)?.multiplicity;
+                let value_type = child.structural_type();
+                let multiplicity = self.structural_declaration(value_type)?.multiplicity;
                 let mut cursor = self.local_structural_identities.cursor();
-                let retained = self.stage_owned_value(arg, ty, multiplicity, &mut cursor)?;
+                let retained =
+                    self.stage_owned_value(arg, value_type, multiplicity, &mut cursor)?;
                 let claims =
                     crate::engine::custody::projected_ownership_claims(&self.live_claims, arg)?;
                 let bindings = claims
@@ -601,7 +603,8 @@ impl TerminalExecution<'_> {
                         path: live.path.clone(),
                     })
                     .collect();
-                let (bytes, view) = match (&self.structural_declaration(ty)?.shape, &child) {
+                let (bytes, view) = match (&self.structural_declaration(value_type)?.shape, &child)
+                {
                     (StructuralTypeShape::ByteSequence(_), ConstructorValue::Access(value)) => (
                         Some(
                             self.byte_descriptor_binding(arg, value)?
@@ -893,10 +896,11 @@ impl TerminalExecution<'_> {
             }
             ([], [arg]) => {
                 let child = ConstructorValue::resolve(self, arg)?;
-                let ty = child.structural_type();
-                let multiplicity = self.structural_declaration(ty)?.multiplicity;
+                let value_type = child.structural_type();
+                let multiplicity = self.structural_declaration(value_type)?.multiplicity;
                 let mut cursor = self.local_structural_identities.cursor();
-                let retained = self.stage_owned_value(arg, ty, multiplicity, &mut cursor)?;
+                let retained =
+                    self.stage_owned_value(arg, value_type, multiplicity, &mut cursor)?;
                 let claims =
                     crate::engine::custody::projected_ownership_claims(&self.live_claims, arg)?;
                 let bindings = claims
@@ -908,7 +912,8 @@ impl TerminalExecution<'_> {
                     .collect();
                 // A descriptor returned as the whole reply also needs its normal
                 // local binding when the stopped park installs its result.
-                let (bytes, view) = match (&self.structural_declaration(ty)?.shape, &child) {
+                let (bytes, view) = match (&self.structural_declaration(value_type)?.shape, &child)
+                {
                     (StructuralTypeShape::ByteSequence(_), ConstructorValue::Access(value)) => (
                         Some(
                             self.byte_descriptor_binding(arg, value)?

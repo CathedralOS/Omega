@@ -273,14 +273,16 @@ impl SideTableTyper<'_> {
             && let Some(owner_name) = self.data_names.get(formal_row.data_first).copied()
         {
             let owner_sym = formal_row.data_first;
-            let formal_args: Vec<u32> = pool
+            let formal_arguments: Vec<u32> = pool
                 .arguments_slice(formal_row.data_second, formal_row.data_third)
                 .to_vec();
-            let supplied_args: Vec<u32> = pool
+            let supplied_arguments: Vec<u32> = pool
                 .arguments_slice(supplied_row.data_second, supplied_row.data_third)
                 .to_vec();
-            for (index, (&e_raw, &a_raw)) in
-                formal_args.iter().zip(supplied_args.iter()).enumerate()
+            for (index, (&e_raw, &a_raw)) in formal_arguments
+                .iter()
+                .zip(supplied_arguments.iter())
+                .enumerate()
             {
                 if e_raw == a_raw {
                     continue;
@@ -778,8 +780,8 @@ impl SideTableTyper<'_> {
                                 .any(|sym| sym.raw() == row.data_first)
                     })
                     .and_then(|row| {
-                        let args = pool.arguments_slice(row.data_second, row.data_third);
-                        args.first().copied().and_then(TypeId::new)
+                        let arguments = pool.arguments_slice(row.data_second, row.data_third);
+                        arguments.first().copied().and_then(TypeId::new)
                     })
                     .filter(|_| {
                         !pool.row(found).is_some_and(|row| {
@@ -837,13 +839,13 @@ impl SideTableTyper<'_> {
                     if expected_row.kind == TypeKind::GenericInstance
                         && found_row.kind == TypeKind::GenericInstance
                     {
-                        let left_args =
+                        let left_arguments =
                             pool.arguments_slice(expected_row.data_second, expected_row.data_third);
-                        let right_args =
+                        let right_arguments =
                             pool.arguments_slice(found_row.data_second, found_row.data_third);
                         let owner = expected_row.data_first;
                         for (arg_index, (&left_raw, &right_raw)) in
-                            left_args.iter().zip(right_args).enumerate()
+                            left_arguments.iter().zip(right_arguments).enumerate()
                         {
                             if left_raw != right_raw
                                 && let (Some(left_id), Some(right_id)) =
@@ -864,9 +866,9 @@ impl SideTableTyper<'_> {
                                         param.param_name
                                     );
                                 }
-                                let is_const_param =
+                                let is_const_parameter =
                                     self.generic_params.is_const_param(owner, arg_index as u32);
-                                if is_const_param
+                                if is_const_parameter
                                     && self.const_type_to_affine(left_id).is_some()
                                     && self.const_type_to_affine(right_id).is_some()
                                 {

@@ -45,11 +45,11 @@ public machine validate_projection_header(
     row: ProjectionHeaderRow
 ) -> u64 {
     let domain_ok: bool8 = row.proj_domain_id == row.decl_domain_id;
-    let param_ok: bool8 = row.parameter_len > 0u64;
+    let parameter_valid: bool8 = row.parameter_len > 0u64;
     let kind_ok: bool8 = (row.expr_kind == EXPR_COUNTED_QUANTITY && row.algebra_kind == ALGEBRA_COUNTED_QUANTITY) || (row.expr_kind == EXPR_INTERVAL_SET
         && row.algebra_kind == ALGEBRA_INTERVAL_SET);
     let fp_ok: bool8 = row.stored_fingerprint == row.expected_fingerprint;
-    transition domain_ok && param_ok && kind_ok && fp_ok {
+    transition domain_ok && parameter_valid && kind_ok && fp_ok {
         true -> PROJ_OK,
         false -> PROJ_FOREIGN_IDENTITY
     }

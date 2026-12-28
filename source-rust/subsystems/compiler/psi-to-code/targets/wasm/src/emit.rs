@@ -97,7 +97,7 @@ pub(crate) fn emit_wasm_module(
                     spec.export_name
                 ))]);
             }
-            let exported_func_idx = request
+            let exported_function_index = request
                 .plan
                 .functions
                 .iter()
@@ -127,7 +127,7 @@ pub(crate) fn emit_wasm_module(
             exports.push(Export {
                 name: spec.export_name.clone(),
                 kind: ExportKind::Func,
-                index: exported_func_idx,
+                index: exported_function_index,
             });
             exported_symbols.push(spec.export_name.clone());
         }
@@ -165,7 +165,7 @@ pub(crate) fn emit_wasm_module(
             })
             .unwrap_or_default();
         if is_component_target {
-            let run_type_idx = intern_type_vec(
+            let run_type_index = intern_type_vec(
                 &mut types,
                 FuncType {
                     params: Vec::new(),
@@ -185,10 +185,10 @@ pub(crate) fn emit_wasm_module(
             )?;
             emit_component_run_epilogue(entry_meta.sig.results.first().copied(), &mut body);
 
-            let run_func_idx = imported_count + functions.len() as u32;
+            let run_function_index = imported_count + functions.len() as u32;
             let run_name: std::sync::Arc<str> = std::sync::Arc::from("wasi:cli/run@0.2.0#run");
             functions.push(DefinedFunction {
-                type_idx: run_type_idx,
+                type_idx: run_type_index,
                 name: Some(std::sync::Arc::clone(&run_name)),
                 locals,
                 body,
@@ -201,12 +201,12 @@ pub(crate) fn emit_wasm_module(
             exports.push(Export {
                 name: std::sync::Arc::clone(&run_name),
                 kind: ExportKind::Func,
-                index: run_func_idx,
+                index: run_function_index,
             });
             exported_symbols.push(run_name);
             has_run_export = true;
         } else {
-            let start_type_idx = intern_type_vec(
+            let start_type_index = intern_type_vec(
                 &mut types,
                 FuncType {
                     params: Vec::new(),
@@ -229,10 +229,10 @@ pub(crate) fn emit_wasm_module(
                 import_plan.proc_exit_func(),
                 &mut body,
             );
-            let start_func_idx = imported_count + functions.len() as u32;
+            let start_function_index = imported_count + functions.len() as u32;
             let start_name: std::sync::Arc<str> = std::sync::Arc::from("_start");
             functions.push(DefinedFunction {
-                type_idx: start_type_idx,
+                type_idx: start_type_index,
                 name: Some(std::sync::Arc::clone(&start_name)),
                 locals,
                 body,
@@ -245,7 +245,7 @@ pub(crate) fn emit_wasm_module(
             exports.push(Export {
                 name: std::sync::Arc::clone(&start_name),
                 kind: ExportKind::Func,
-                index: start_func_idx,
+                index: start_function_index,
             });
             exported_symbols.push(start_name);
         }
@@ -259,7 +259,7 @@ pub(crate) fn emit_wasm_module(
         );
         let cabi_fn =
             crate::wasm::component::cabi_realloc::build_cabi_realloc_function(cabi_type_idx);
-        let cabi_func_idx = imported_count + functions.len() as u32;
+        let cabi_function_index = imported_count + functions.len() as u32;
         functions.push(cabi_fn);
         if !exported_names.insert("cabi_realloc".to_string()) {
             return Err(vec![Diagnostic::error(
@@ -270,7 +270,7 @@ pub(crate) fn emit_wasm_module(
         exports.push(Export {
             name: std::sync::Arc::clone(&cabi_name),
             kind: ExportKind::Func,
-            index: cabi_func_idx,
+            index: cabi_function_index,
         });
         exported_symbols.push(cabi_name);
         crate::wasm::component::wit::prepare_wit_exports(
@@ -279,7 +279,7 @@ pub(crate) fn emit_wasm_module(
             &layouts,
             &fn_metas,
             imported_count,
-            cabi_func_idx,
+            cabi_function_index,
             layout.stack_limit,
             is_memory64,
             &mut types,
@@ -313,7 +313,7 @@ pub(crate) fn emit_wasm_module(
     }
 
     let final_layout = arena.finalize_layout();
-    let start_func_idx = if is_shared {
+    let start_function_index = if is_shared {
         let init_type_idx = intern_type_vec(
             &mut types,
             FuncType {
@@ -321,22 +321,22 @@ pub(crate) fn emit_wasm_module(
                 results: Vec::new(),
             },
         );
-        let flag_addr = arena.shared_init_flag_addr(&final_layout);
+        let flag_address = arena.shared_init_flag_addr(&final_layout);
         let passive_targets = arena.passive_segment_targets();
         let init_body = crate::wasm::atomics::build_shared_memory_init_body(
-            flag_addr,
+            flag_address,
             &passive_targets,
             is_memory64,
             0,
         );
-        let func_idx = (import_plan.imports.len() + functions.len()) as u32;
+        let function_index = (import_plan.imports.len() + functions.len()) as u32;
         functions.push(crate::wasm::codec::module::DefinedFunction {
             type_idx: init_type_idx,
             name: Some(std::sync::Arc::from("__wasm_init_memory")),
             locals: vec![ValType::I32],
             body: init_body,
         });
-        Some(func_idx)
+        Some(function_index)
     } else {
         None
     };
@@ -362,7 +362,7 @@ pub(crate) fn emit_wasm_module(
         memories: vec![arena.memory_type(&final_layout)],
         globals: arena.globals(&final_layout),
         exports,
-        start: start_func_idx,
+        start: start_function_index,
         elements,
         data: arena.data_segments(),
         emit_name_section: request.emit_name_section,
@@ -577,8 +577,8 @@ fn verify_wasm_shadow_stack_wcsu(
 }
 
 fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryArena) {
-    for func in &plan.functions {
-        for blk in &func.blocks {
+    for function in &plan.functions {
+        for blk in &function.blocks {
             for operation in &blk.operations {
                 if let AbstractOperation::EstablishByteSequenceLiteral { bytes, .. } = operation {
                     arena.intern_static(bytes, 1);
@@ -916,7 +916,7 @@ fn resolve_foreign_export_function_index(
         return target_meta.wasm_func_idx;
     }
 
-    let mut wrapper_params = Vec::with_capacity(expected_internal_param_count);
+    let mut wrapper_parameters = Vec::with_capacity(expected_internal_param_count);
     let mut scalar_wrapper_indices = Vec::with_capacity(scalar_parameter_count);
     let mut structural_wrapper_indices = Vec::with_capacity(structural_parameter_count);
     let mut scalar_cursor = 0usize;
@@ -925,30 +925,30 @@ fn resolve_foreign_export_function_index(
         let wrapper_local_index = wrapper_param_position as u32;
         match parameter_kind {
             BoundaryParameterKind::Scalar => {
-                wrapper_params.push(target_meta.sig.params[scalar_cursor]);
+                wrapper_parameters.push(target_meta.sig.params[scalar_cursor]);
                 scalar_wrapper_indices.push(wrapper_local_index);
                 scalar_cursor += 1;
             }
             BoundaryParameterKind::Structural => {
-                wrapper_params.push(address_val_type);
+                wrapper_parameters.push(address_val_type);
                 structural_wrapper_indices.push(wrapper_local_index);
             }
         }
     }
 
     let sret_wrapper_index = if has_sret_parameter {
-        let index = wrapper_params.len() as u32;
-        wrapper_params.push(address_val_type);
+        let index = wrapper_parameters.len() as u32;
+        wrapper_parameters.push(address_val_type);
         Some(index)
     } else {
         None
     };
 
     let wrapper_signature = FuncType {
-        params: wrapper_params,
+        params: wrapper_parameters,
         results: target_meta.sig.results.clone(),
     };
-    let wrapper_type_idx = intern_type_vec(types, wrapper_signature);
+    let wrapper_type_index = intern_type_vec(types, wrapper_signature);
 
     let mut body = Vec::with_capacity(expected_internal_param_count + 1);
     for local_index in scalar_wrapper_indices {
@@ -962,14 +962,14 @@ fn resolve_foreign_export_function_index(
     }
     body.push(Instruction::Call(target_meta.wasm_func_idx));
 
-    let wrapper_func_idx = imported_function_count + functions.len() as u32;
+    let wrapper_function_index = imported_function_count + functions.len() as u32;
     functions.push(DefinedFunction {
-        type_idx: wrapper_type_idx,
+        type_idx: wrapper_type_index,
         name: Some(format!("{export_name}$export_order_adapter").into()),
         locals: Vec::new(),
         body,
     });
-    wrapper_func_idx
+    wrapper_function_index
 }
 
 #[cfg(test)]
@@ -983,10 +983,10 @@ mod tests {
 
     #[test]
     fn entry_wrapper_materializes_non_null_extents_for_wasm32_and_wasm64() {
-        let extent_ty = StructuralTypeId::new(1).expect("valid id");
+        let extent_type = StructuralTypeId::new(1).expect("valid id");
         let f0 = StructuralFieldId::new(1).expect("valid field");
         let f1 = StructuralFieldId::new(2).expect("valid field");
-        let addr_int = IntegerType::address(64).expect("address int");
+        let address_int = IntegerType::address(64).expect("address int");
         let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 int");
 
         for (target, is_mem64) in [
@@ -995,7 +995,7 @@ mod tests {
         ] {
             let mut layouts = WasmLayouts::build(&[], &target);
             layouts.insert_test_layout(WasmTypeLayout {
-                id: extent_ty,
+                id: extent_type,
                 size: 16,
                 align: 8,
                 kind: WasmTypeLayoutKind::Record {
@@ -1005,7 +1005,9 @@ mod tests {
                             offset: 0,
                             size: layouts.pointer_size,
                             align: layouts.pointer_align,
-                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(addr_int)),
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                                address_int,
+                            )),
                         },
                         WasmFieldLayout {
                             id: f1,
@@ -1017,13 +1019,13 @@ mod tests {
                     ],
                 },
             });
-            let addr_ty = if is_mem64 { ValType::I64 } else { ValType::I32 };
+            let address_type = if is_mem64 { ValType::I64 } else { ValType::I32 };
             let entry_meta = CompiledFunctionMeta {
                 machine_id: MachineId::new(10).expect("valid machine id"),
                 wasm_func_idx: 0,
                 type_idx: 0,
                 sig: FuncType {
-                    params: vec![addr_ty, addr_ty],
+                    params: vec![address_type, address_type],
                     results: Vec::new(),
                 },
                 sret_size: None,
@@ -1034,7 +1036,7 @@ mod tests {
             let mut body = Vec::new();
             emit_materialized_entry_call(
                 0,
-                &[extent_ty, extent_ty],
+                &[extent_type, extent_type],
                 &entry_meta,
                 &layouts,
                 is_mem64,
@@ -1042,7 +1044,7 @@ mod tests {
                 &mut body,
             )
             .expect("entry wrapper should materialize Extent args");
-            assert_eq!(locals, vec![addr_ty]);
+            assert_eq!(locals, vec![address_type]);
             assert!(
                 body.contains(&if is_mem64 {
                     Instruction::I64Const(NULL_GUARD_END as i64)
@@ -1163,7 +1165,7 @@ mod tests {
                 2
             ];
 
-            let exported_idx = resolve_foreign_export_function_index(
+            let exported_index = resolve_foreign_export_function_index(
                 ForeignExportAdapterRequest {
                     export_name: "mixed_export",
                     declared_parameter_order: Some(&declared_order),
@@ -1177,7 +1179,7 @@ mod tests {
                 &mut functions,
             );
 
-            assert_eq!(exported_idx, 4);
+            assert_eq!(exported_index, 4);
             let adapter = functions.last().expect("adapter emitted");
             assert_eq!(
                 types[adapter.type_idx as usize],
@@ -1227,7 +1229,7 @@ mod tests {
         let mut types = vec![target_meta.sig.clone()];
         let mut functions = Vec::new();
 
-        let exported_idx = resolve_foreign_export_function_index(
+        let exported_index = resolve_foreign_export_function_index(
             ForeignExportAdapterRequest {
                 export_name: "already_ordered",
                 declared_parameter_order: Some(&declared_order),
@@ -1241,7 +1243,7 @@ mod tests {
             &mut functions,
         );
 
-        assert_eq!(exported_idx, 5);
+        assert_eq!(exported_index, 5);
         assert!(functions.is_empty());
     }
 

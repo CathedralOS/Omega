@@ -1,5 +1,5 @@
 // Bounded, symlink-safe record persistence, exclusive file locks, staged output
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // publication, identity verification, stage filename formatting, and replay.
 // Mirrors `source-rust/foundation/filesystem/record_file/{record_file.rs, stage.rs, lock.rs, output.rs}` 1:1.
 
@@ -151,7 +151,7 @@ machine bytes_equal_loop(
         terminates by expected_bytes.length - byte_index
         requires expected_bytes.length - byte_index >= 8u64
     {
-        let selected_branch: bool8 = |byte_obs|::load_u64_le(expected_bytes, byte_index) == |byte_obs|::load_u64_le(actual_bytes, byte_index);
+        let selected_branch: bool8 = |byte_observation|::load_u64_le(expected_bytes, byte_index) == |byte_observation|::load_u64_le(actual_bytes, byte_index);
         transition selected_branch {
             true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 8u64),
             false -> false
@@ -168,7 +168,7 @@ machine bytes_equal_loop(
         terminates by expected_bytes.length - byte_index
         requires expected_bytes.length - byte_index >= 4u64
     {
-        let selected_branch: bool8 = |byte_obs|::load_u32_le(expected_bytes, byte_index) == |byte_obs|::load_u32_le(actual_bytes, byte_index);
+        let selected_branch: bool8 = |byte_observation|::load_u32_le(expected_bytes, byte_index) == |byte_observation|::load_u32_le(actual_bytes, byte_index);
         transition selected_branch {
             true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 4u64),
             false -> false
@@ -245,7 +245,7 @@ public machine copy_slice_bytes(
         terminates by source.length - byte_index
         requires source.length - byte_index >= 8u64
     {
-        |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+        |byte_observation|::store_u64_le(destination, byte_index, |byte_observation|::load_u64_le(source, byte_index));
         copy_slice_bytes(destination, source, byte_index + 8u64)
     }
 
@@ -259,7 +259,7 @@ public machine copy_slice_bytes(
         terminates by source.length - byte_index
         requires source.length - byte_index >= 4u64
     {
-        |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+        |byte_observation|::store_u32_le(destination, byte_index, |byte_observation|::load_u32_le(source, byte_index));
         copy_slice_bytes(destination, source, byte_index + 4u64)
     }
 

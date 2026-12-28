@@ -795,11 +795,11 @@ fn saved_applied_providers_keep_static_arguments_and_check_owner_membership() {
     assert!(wrong_provider.validate_canonical_structure().is_err());
 
     let foreign = semantic_vocabulary::PackageKeyIdentity::from_digest([0x42; 32]).unwrap();
-    let mut foreign_arg = current;
-    foreign_arg.selected_providers.plans[0].provider_application = Some(type_identity(
+    let mut foreign_argument = current;
+    foreign_argument.selected_providers.plans[0].provider_application = Some(type_identity(
         &provider_app(named_type(&"42".repeat(32), "ForeignHolder")),
     ));
-    let missing = foreign_arg
+    let missing = foreign_argument
         .validate_package_membership(|candidate| candidate != foreign, Default::default())
         .unwrap_err();
     assert_eq!(

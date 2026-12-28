@@ -6,7 +6,7 @@
 // All collections operate on caller-owned slices with zero fixed hard caps and
 // O(log K) binary search over symbol-sorted bindings.
 
-use resolved_syntax_side_table.omg as rside;
+use resolved_syntax_side_table.omg;
 
 // Strongly-typed public declaration kinds projected from a verified Section 6
 // `.psi` (`PSISUM\0\0`) interface summary into Stage 02.
@@ -133,14 +133,14 @@ public machine imported_decl_kind_to_symbol_kind(
     reaches none
 {
     transition {
-        kind == IMPORTED_DECL_KIND_DATA -> |rside|::KIND_DATA,
-        kind == IMPORTED_DECL_KIND_MACHINE -> |rside|::KIND_MACHINE,
-        kind == IMPORTED_DECL_KIND_TRAIT -> |rside|::KIND_TRAIT,
-        kind == IMPORTED_DECL_KIND_CONFORMANCE -> |rside|::KIND_CONFORMANCE,
-        kind == IMPORTED_DECL_KIND_DOMAIN -> |rside|::KIND_DOMAIN,
-        kind == IMPORTED_DECL_KIND_CONST -> |rside|::KIND_CONSTANT,
-        kind == IMPORTED_DECL_KIND_PROPOSITION -> |rside|::KIND_PROPOSITION,
-        _ -> |rside|::KIND_ROOT
+        kind == IMPORTED_DECL_KIND_DATA -> |resolved_syntax_side_table|::KIND_DATA,
+        kind == IMPORTED_DECL_KIND_MACHINE -> |resolved_syntax_side_table|::KIND_MACHINE,
+        kind == IMPORTED_DECL_KIND_TRAIT -> |resolved_syntax_side_table|::KIND_TRAIT,
+        kind == IMPORTED_DECL_KIND_CONFORMANCE -> |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        kind == IMPORTED_DECL_KIND_DOMAIN -> |resolved_syntax_side_table|::KIND_DOMAIN,
+        kind == IMPORTED_DECL_KIND_CONST -> |resolved_syntax_side_table|::KIND_CONSTANT,
+        kind == IMPORTED_DECL_KIND_PROPOSITION -> |resolved_syntax_side_table|::KIND_PROPOSITION,
+        _ -> |resolved_syntax_side_table|::KIND_ROOT
     }
 }
 

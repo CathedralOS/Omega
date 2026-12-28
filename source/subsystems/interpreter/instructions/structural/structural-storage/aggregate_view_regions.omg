@@ -58,8 +58,8 @@ public machine single_fragment_matches_direct_scalar_cell(
     selected_byte_length: u64,
     fragment: SingleFragmentMatch
 ) -> bool8 {
-    let max_bytes_for_bits: u64 = U64_MAXIMUM / 8u64;
-    transition translated_byte_offset <= max_bytes_for_bits && selected_byte_length <= max_bytes_for_bits {
+    let maximum_bytes_for_bits: u64 = U64_MAXIMUM / 8u64;
+    transition translated_byte_offset <= maximum_bytes_for_bits && selected_byte_length <= maximum_bytes_for_bits {
         false -> false,
         true ->
             fragment.fragment_count == 1u64 && fragment.addressable_cell && fragment.fragment_bit_offset == translated_byte_offset * 8u64 && fragment.source_bit_offset == 0u64

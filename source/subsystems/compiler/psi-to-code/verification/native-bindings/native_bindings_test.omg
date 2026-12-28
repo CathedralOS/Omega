@@ -3,17 +3,17 @@
 // function-pointer field resolution.
 
 use {backend_target}/target_profile.omg as native_target;
-use bindings.omg as bd;
+use bindings.omg;
 use realization.omg as physical;
 use {backend_calling_conventions}/plans.omg;
 use {backend_calling_conventions}/plans/call_plan_evaluation.omg as plan_eval;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_calling_conventions}/vocabulary.omg as cc;
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
-use function_field.omg as ff;
-use function_field_provenance.omg as ffp;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_calling_conventions}/vocabulary.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg;
+use function_field.omg;
+use function_field_provenance.omg;
 use provenance.omg as prov;
-use native_bindings.omg as nbe;
+use native_bindings.omg;
 
 public trait NativeBindingsTests {
     machine run()
@@ -29,11 +29,11 @@ public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -117,21 +117,21 @@ public machine test_unknown_supplier_refuses_entire_digest()
     satisfies NativeBindingsTests::run
     crashes? Trap
 {
-    mutable rows: [|bd|::RetainedNativeBinding; 1];
-    let suppliers: [|bd|::EntryTableSupplier; 3] = [
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+    mutable rows: [|bindings|::RetainedNativeBinding; 1];
+    let suppliers: [|bindings|::EntryTableSupplier; 3] = [
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_PHYSICAL_ENTRY,
             machine_id: 11u64,
             boundary_id: 7u64
         },
-        |bd|::EntryTableSupplier { kind: 255u8, machine_id: 12u64, boundary_id: 0u64 },
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+        |bindings|::EntryTableSupplier { kind: 255u8, machine_id: 12u64, boundary_id: 0u64 },
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_FOREIGN_EXPORT,
             machine_id: 13u64,
             boundary_id: 0u64
         }
     ];
-    let result: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[0u64..0u64], @suppliers[..]);
+    let result: |bindings|::BindingsDigestResult = |bindings|::identity_digest(@rows[0u64..0u64], @suppliers[..]);
     let zero: [u8; 32] = d32(0u8);
     require_true(!result.ok);
     require_true(digests_eq(@result.digest, @zero));
@@ -141,27 +141,27 @@ public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
     crashes? Trap
 {
-    let rows: [|bd|::RetainedNativeBinding; 1] = [|bd|::RetainedNativeBinding { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8),.. }];
-    let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
-    let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
-    let sup_bad: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: 99u8, machine_id: 11, boundary_id: 0 }];
-    let second_value: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
-    let r1_again: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
-    let r2: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_b[..]);
-    let r_bad: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_bad[..]);
-    require_true(second_value.ok && r1_again.ok && r2.ok && !r_bad.ok);
-    require_true(digests_eq(@second_value.digest, @r1_again.digest));
-    require_true(!digests_eq(@second_value.digest, @r2.digest));
+    let rows: [|bindings|::RetainedNativeBinding; 1] = [|bindings|::RetainedNativeBinding { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8),.. }];
+    let sup_a: [|bindings|::EntryTableSupplier; 1] = [|bindings|::EntryTableSupplier { kind: |bindings|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
+    let sup_b: [|bindings|::EntryTableSupplier; 1] = [|bindings|::EntryTableSupplier { kind: |bindings|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
+    let sup_bad: [|bindings|::EntryTableSupplier; 1] = [|bindings|::EntryTableSupplier { kind: 99u8, machine_id: 11, boundary_id: 0 }];
+    let second_bindings_digest_result: |bindings|::BindingsDigestResult = |bindings|::identity_digest(@rows[..], @sup_a[..]);
+    let r1_again: |bindings|::BindingsDigestResult = |bindings|::identity_digest(@rows[..], @sup_a[..]);
+    let bindings_digest_result_2: |bindings|::BindingsDigestResult = |bindings|::identity_digest(@rows[..], @sup_b[..]);
+    let r_bad: |bindings|::BindingsDigestResult = |bindings|::identity_digest(@rows[..], @sup_bad[..]);
+    require_true(second_bindings_digest_result.ok && r1_again.ok && bindings_digest_result_2.ok && !r_bad.ok);
+    require_true(digests_eq(@second_bindings_digest_result.digest, @r1_again.digest));
+    require_true(!digests_eq(@second_bindings_digest_result.digest, @bindings_digest_result_2.digest));
 
-    mutable batch: [|bd|::RetainedNativeBinding; 3] = [rows[0], rows[0], rows[0]];
+    mutable batch: [|bindings|::RetainedNativeBinding; 3] = [rows[0], rows[0], rows[0]];
     batch[1].boundary_id = 1;
     batch[2].boundary_id = 9;
     mutable unused: [u64; 0];
-    require_true(|bd|::check_unique_boundaries(@batch[..], @mutable unused[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    require_true(|bindings|::check_unique_boundaries(@batch[..], @mutable unused[..]) == |bindings|::BOUNDARY_UNIQUE_OK);
     batch[2].boundary_id = batch[0].boundary_id;
-    require_true(|bd|::check_unique_boundaries(@batch[..], @mutable unused[..]) == |bd|::BOUNDARY_UNIQUE_DUPLICATE);
+    require_true(|bindings|::check_unique_boundaries(@batch[..], @mutable unused[..]) == |bindings|::BOUNDARY_UNIQUE_DUPLICATE);
 
-    let good: |bd|::BindingContractCheck = |bd|::BindingContractCheck {
+    let good: |bindings|::BindingContractCheck = |bindings|::BindingContractCheck {
         target_matches: true,
         schema_commitment_nonzero: true,
         schema_commitment_matches: true,
@@ -183,9 +183,9 @@ public machine test_bindings_digest_and_admission()
         signature_nonzero: true,
         signature_matches: true
     };
-    require_true(|bd|::validate_binding_contract(good) == |bd|::ADMIT_OK);
+    require_true(|bindings|::validate_binding_contract(good) == |bindings|::ADMIT_OK);
 
-    let bad_spec: |bd|::BindingContractCheck = |bd|::BindingContractCheck {
+    let bad_spec: |bindings|::BindingContractCheck = |bindings|::BindingContractCheck {
         target_matches: true,
         schema_commitment_nonzero: true,
         schema_commitment_matches: true,
@@ -207,30 +207,30 @@ public machine test_bindings_digest_and_admission()
         signature_nonzero: true,
         signature_matches: true
     };
-    require_true(|bd|::validate_binding_contract(bad_spec) == |bd|::ADMIT_SPECIALIZATION_INVALID);
+    require_true(|bindings|::validate_binding_contract(bad_spec) == |bindings|::ADMIT_SPECIALIZATION_INVALID);
 
-    mutable spec_ok: |bd|::BindingContractCheck = good;
+    mutable spec_ok: |bindings|::BindingContractCheck = good;
     spec_ok.is_specialized = true;
     spec_ok.method_arg_count = 1;
     spec_ok.signature_matches = false;
-    require_true(|bd|::validate_binding_contract(spec_ok) == |bd|::ADMIT_OK);
+    require_true(|bindings|::validate_binding_contract(spec_ok) == |bindings|::ADMIT_OK);
 
-    mutable spec_missing_result_type: |bd|::BindingContractCheck = spec_ok;
+    mutable spec_missing_result_type: |bindings|::BindingContractCheck = spec_ok;
     spec_missing_result_type.method_result_type_valid = false;
-    require_true(|bd|::validate_binding_contract(spec_missing_result_type) == |bd|::ADMIT_RESULT_TYPE_INVALID);
+    require_true(|bindings|::validate_binding_contract(spec_missing_result_type) == |bindings|::ADMIT_RESULT_TYPE_INVALID);
 
     // Structural result erasure
-    require_true(|bd|::validate_erased_structural_result(true, false));
-    require_true(|bd|::validate_erased_structural_result(false, true));
-    require_true(!|bd|::validate_erased_structural_result(false, false));
+    require_true(|bindings|::validate_erased_structural_result(true, false));
+    require_true(|bindings|::validate_erased_structural_result(false, true));
+    require_true(!|bindings|::validate_erased_structural_result(false, false));
 }
 
 public machine test_function_field_resolution()
     satisfies NativeBindingsTests::run
     crashes? Trap
 {
-    let fields: [|ff|::FunctionFieldCandidate; 3] = [
-        |ff|::FunctionFieldCandidate {
+    let fields: [|function_field|::FunctionFieldCandidate; 3] = [
+        |function_field|::FunctionFieldCandidate {
             member_hash: 100,
             is_address: true,
             is_erased: false,
@@ -239,7 +239,7 @@ public machine test_function_field_resolution()
             byte_offset: 16,
             byte_length: 8
         },
-        |ff|::FunctionFieldCandidate {
+        |function_field|::FunctionFieldCandidate {
             member_hash: 200,
             is_address: true,
             is_erased: false,
@@ -248,7 +248,7 @@ public machine test_function_field_resolution()
             byte_offset: 24,
             byte_length: 8
         },
-        |ff|::FunctionFieldCandidate {
+        |function_field|::FunctionFieldCandidate {
             member_hash: 300,
             is_address: true,
             is_erased: true,
@@ -258,27 +258,27 @@ public machine test_function_field_resolution()
             byte_length: 8
         }
     ];
-    let ok_r: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 100, 8, true, @fields[..]);
-    require_true(ok_r.status == |ff|::FF_OK && ok_r.byte_offset == 16u32);
+    let ok_r: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 100, 8, true, @fields[..]);
+    require_true(ok_r.status == |function_field|::FF_OK && ok_r.byte_offset == 16u32);
 
-    let unread: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 200, 8, true, @fields[..]);
-    require_true(unread.status == |ff|::FF_NOT_READABLE);
+    let unread: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 200, 8, true, @fields[..]);
+    require_true(unread.status == |function_field|::FF_NOT_READABLE);
 
-    let ok_plain: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 200, 8, false, @fields[..]);
-    require_true(ok_plain.status == |ff|::FF_OK && ok_plain.byte_offset == 24u32);
+    let ok_plain: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 200, 8, false, @fields[..]);
+    require_true(ok_plain.status == |function_field|::FF_OK && ok_plain.byte_offset == 24u32);
 
-    let erased: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 300, 8, false, @fields[..]);
-    require_true(erased.status == |ff|::FF_NOT_LIVE_ADDRESS);
+    let erased: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 300, 8, false, @fields[..]);
+    require_true(erased.status == |function_field|::FF_NOT_LIVE_ADDRESS);
 
-    let bad_ptr: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 100, 4, true, @fields[..]);
-    require_true(bad_ptr.status == |ff|::FF_POINTER_WIDTH_MISMATCH);
+    let bad_pointer: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 100, 4, true, @fields[..]);
+    require_true(bad_pointer.status == |function_field|::FF_POINTER_WIDTH_MISMATCH);
 
-    let bad_owner: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(false, 100, 8, true, @fields[..]);
-    require_true(bad_owner.status == |ff|::FF_OWNER_MISMATCH);
+    let bad_owner: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(false, 100, 8, true, @fields[..]);
+    require_true(bad_owner.status == |function_field|::FF_OWNER_MISMATCH);
 
-    let zero_len_field: [|ff|::FunctionFieldCandidate; 1] = [|ff|::FunctionFieldCandidate { member_hash: 400, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 0, byte_length: 0 }];
-    let zero_ptr: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 400, 0, true, @zero_len_field[..]);
-    require_true(zero_ptr.status == |ff|::FF_POINTER_WIDTH_MISMATCH);
+    let zero_length_field: [|function_field|::FunctionFieldCandidate; 1] = [|function_field|::FunctionFieldCandidate { member_hash: 400, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 0, byte_length: 0 }];
+    let zero_pointer: |function_field|::FunctionFieldResult = |function_field|::resolve_function_field_candidate(true, 400, 0, true, @zero_length_field[..]);
+    require_true(zero_pointer.status == |function_field|::FF_POINTER_WIDTH_MISMATCH);
 }
 
 public machine test_native_calling_realization_and_opaque_roster()
@@ -288,17 +288,17 @@ public machine test_native_calling_realization_and_opaque_roster()
     // 1. Calling application gates: dispatch_only_formal requires function_field binding;
     // retained calling apps must match commitment and promise; callback binders must be closed.
     let target: |native_target|::NativeTarget = |native_target|::target_linux_x64();
-    let row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+    let row: |bindings|::RetainedNativeBinding = |bindings|::RetainedNativeBinding {
         requirement_id: 77,
         abi_id: 10,
         receipt_digest: d32(1),
         contract: d32(2),
         calling_count: 1,
-        binding: |bd|::EvaluatedNativeBinding::FunctionField { formal: 2, byte_offset: 8, table_operand: 1 },
+        binding: |bindings|::EvaluatedNativeBinding::FunctionField { formal: 2, byte_offset: 8, table_operand: 1 },
         ..
     };
-    let retained_apps: [|bd|::RetainedCallingAppEntry; 1] = [|bd|::RetainedCallingAppEntry { requirement_id: 77, abi_id: 10, report_fingerprint: 20, commitment: d32(30), promise: d32(40) }];
-    let good_call: |bd|::CallingApplication = |bd|::CallingApplication {
+    let retained_apps: [|bindings|::RetainedCallingAppEntry; 1] = [|bindings|::RetainedCallingAppEntry { requirement_id: 77, abi_id: 10, report_fingerprint: 20, commitment: d32(30), promise: d32(40) }];
+    let good_call: |bindings|::CallingApplication = |bindings|::CallingApplication {
         target: target,
         entry: retained_apps[0],
         has_dispatch_only_formal: true,
@@ -310,42 +310,42 @@ public machine test_native_calling_realization_and_opaque_roster()
         binders_match: true,
         callback_materialization_count: 1u64
     };
-    let accepted: |bd|::CallingResult = |bd|::validate_native_calling(row, target, good_call, @retained_apps[..]);
-    require_true(accepted.status == |bd|::CALL_OK && accepted.execution.valid && accepted.execution.receipt[0] == 1 && accepted.execution.contract[0] == 2
+    let accepted: |bindings|::CallingResult = |bindings|::validate_native_calling(row, target, good_call, @retained_apps[..]);
+    require_true(accepted.status == |bindings|::CALL_OK && accepted.execution.valid && accepted.execution.receipt[0] == 1 && accepted.execution.contract[0] == 2
         && accepted.execution.calling[0] == 30);
-    mutable bad_disp: |bd|::RetainedNativeBinding = row;
-    bad_disp.binding = |bd|::EvaluatedNativeBinding::Import { locator: 4 };
-    require_true(|bd|::validate_native_calling(bad_disp, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
-    require_true(|bd|::validate_native_calling(row, |native_target|::target_linux_arm64(), good_call, @retained_apps[..]).status == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
-    mutable missing: |bd|::RetainedNativeBinding = row;
+    mutable bad_displacement: |bindings|::RetainedNativeBinding = row;
+    bad_displacement.binding = |bindings|::EvaluatedNativeBinding::Import { locator: 4 };
+    require_true(|bindings|::validate_native_calling(bad_displacement, target, good_call, @retained_apps[..]).status == |bindings|::CALL_ERR_ABI_TARGET_DISPATCH);
+    require_true(|bindings|::validate_native_calling(row, |native_target|::target_linux_arm64(), good_call, @retained_apps[..]).status == |bindings|::CALL_ERR_ABI_TARGET_DISPATCH);
+    mutable missing: |bindings|::RetainedNativeBinding = row;
     missing.contract = d32(0);
-    require_true(|bd|::validate_native_calling(missing, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_INCOMPLETE_COMMITMENT);
-    mutable changed_call: |bd|::CallingApplication = good_call;
+    require_true(|bindings|::validate_native_calling(missing, target, good_call, @retained_apps[..]).status == |bindings|::CALL_ERR_INCOMPLETE_COMMITMENT);
+    mutable changed_call: |bindings|::CallingApplication = good_call;
     changed_call.entry.promise[31] = 99;
-    require_true(|bd|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    require_true(|bindings|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bindings|::CALL_ERR_RETAINED_CALLING_MISMATCH);
     changed_call = good_call;
     changed_call.entry.commitment[31] = 99;
-    require_true(|bd|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
-    mutable beyond: |bd|::RetainedNativeBinding = row;
+    require_true(|bindings|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bindings|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    mutable beyond: |bindings|::RetainedNativeBinding = row;
     beyond.calling_start = 1;
-    require_true(|bd|::validate_native_calling(beyond, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
-    mutable unrelated: |bd|::RetainedCallingAppEntry = retained_apps[0];
+    require_true(|bindings|::validate_native_calling(beyond, target, good_call, @retained_apps[..]).status == |bindings|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    mutable unrelated: |bindings|::RetainedCallingAppEntry = retained_apps[0];
     unrelated.requirement_id = 80;
     unrelated.promise[31] = 90;
-    let mixed: [|bd|::RetainedCallingAppEntry; 2] = [unrelated, retained_apps[0]];
-    require_true(|bd|::validate_native_calling(beyond, target, good_call, @mixed[..]).status == |bd|::CALL_OK);
-    mutable open_cb: |bd|::CallingApplication = good_call;
+    let mixed: [|bindings|::RetainedCallingAppEntry; 2] = [unrelated, retained_apps[0]];
+    require_true(|bindings|::validate_native_calling(beyond, target, good_call, @mixed[..]).status == |bindings|::CALL_OK);
+    mutable open_cb: |bindings|::CallingApplication = good_call;
     open_cb.callback_context_closed = false;
-    require_true(|bd|::validate_native_calling(row, target, open_cb, @retained_apps[..]).status == |bd|::CALL_ERR_CALLBACK_BINDERS);
+    require_true(|bindings|::validate_native_calling(row, target, open_cb, @retained_apps[..]).status == |bindings|::CALL_ERR_CALLBACK_BINDERS);
 
     let profile: u8 = |native_target|::PROFILE_LINUX_X64;
     mutable installed: |physical|::InstalledCalling;
     installed.application = good_call;
-    installed.call.policy = |cc|::policy_native_for_target(target);
-    installed.call.entry_control.kind = |cc|::ENTRY_CTRL_CALL_RETURN;
+    installed.call.policy = |vocabulary|::policy_native_for_target(target);
+    installed.call.entry_control.kind = |vocabulary|::ENTRY_CTRL_CALL_RETURN;
     installed.call.param_count = 1;
-    mutable placements: [|pi|::PlacementRef; 1];
-    mutable shapes: [|cc|::ValueShape; 1];
+    mutable placements: [|plan_identity|::PlacementRef; 1];
+    mutable shapes: [|vocabulary|::ValueShape; 1];
     match |physical|::realize(row, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
         |physical|::Outcome::Admitted { value } -> {
             require_true(|physical|::same_realization(value, value));
@@ -390,8 +390,8 @@ public machine test_native_calling_realization_and_opaque_roster()
             crash Trap;
         }
     };
-    installed.call.policy = |cc|::policy_native_for_target(|native_target|::target_windows_x64());
-    match |physical|::realize(bad_disp, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
+    installed.call.policy = |vocabulary|::policy_native_for_target(|native_target|::target_windows_x64());
+    match |physical|::realize(bad_displacement, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
         |physical|::Outcome::InvalidPlan -> {},
         _ -> {
             crash Trap;
@@ -399,17 +399,17 @@ public machine test_native_calling_realization_and_opaque_roster()
     };
 
     // 3. Foreign reference shape: scalar referent uses 8-byte address; non-scalar keeps 16-byte descriptor.
-    require_true(|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 8u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
-    require_true(!|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 16u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
-    require_true(|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 16u32, 8u16, false, 8u32, 8u16, 16u32, 8u16));
+    require_true(|bindings|::validate_foreign_reference_shape(|bindings|::VALUE_CLASS_REFERENCE, 8u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
+    require_true(!|bindings|::validate_foreign_reference_shape(|bindings|::VALUE_CLASS_REFERENCE, 16u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
+    require_true(|bindings|::validate_foreign_reference_shape(|bindings|::VALUE_CLASS_REFERENCE, 16u32, 8u16, false, 8u32, 8u16, 16u32, 8u16));
 
     // 4. Opaque custody roster: empty fast path, reordered match, and duplicate rejection.
-    mutable ordered: [|bd|::OpaqueCustodyRow; 2];
+    mutable ordered: [|bindings|::OpaqueCustodyRow; 2];
     mutable seen: [bool8; 2];
-    let empty_op: [|bd|::OpaqueCustodyRow; 0] = [];
-    require_true(|bd|::validate_opaque_applications_roster(@empty_op[..], @empty_op[..], @mutable ordered[..], @mutable seen[..]) == |bd|::OPAQUE_OK);
+    let empty_operation: [|bindings|::OpaqueCustodyRow; 0] = [];
+    require_true(|bindings|::validate_opaque_applications_roster(@empty_operation[..], @empty_operation[..], @mutable ordered[..], @mutable seen[..]) == |bindings|::OPAQUE_OK);
 
-    let o1: |bd|::OpaqueCustodyRow = |bd|::OpaqueCustodyRow {
+    let opaque_custody_row_1: |bindings|::OpaqueCustodyRow = |bindings|::OpaqueCustodyRow {
         shape_root: 1u16,
         report_fingerprint: 11u64,
         selected_commitment: d32(12u8),
@@ -417,7 +417,7 @@ public machine test_native_calling_realization_and_opaque_roster()
         schema_version: 1u16,
         checked_semantic_copy: true
     };
-    let o2: |bd|::OpaqueCustodyRow = |bd|::OpaqueCustodyRow {
+    let opaque_custody_row_2: |bindings|::OpaqueCustodyRow = |bindings|::OpaqueCustodyRow {
         shape_root: 2u16,
         report_fingerprint: 21u64,
         selected_commitment: d32(22u8),
@@ -425,17 +425,17 @@ public machine test_native_calling_realization_and_opaque_roster()
         schema_version: 1u16,
         checked_semantic_copy: false
     };
-    let exp_op: [|bd|::OpaqueCustodyRow; 2] = [o1, o2];
-    let act_reordered: [|bd|::OpaqueCustodyRow; 2] = [o2, o1];
-    mutable drift: [|bd|::OpaqueCustodyRow; 2] = exp_op;
+    let exp_operation: [|bindings|::OpaqueCustodyRow; 2] = [opaque_custody_row_1, opaque_custody_row_2];
+    let act_reordered: [|bindings|::OpaqueCustodyRow; 2] = [opaque_custody_row_2, opaque_custody_row_1];
+    mutable drift: [|bindings|::OpaqueCustodyRow; 2] = exp_operation;
     drift[0].selected_commitment[31] = 99;
-    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @drift[..], @mutable ordered[..], @mutable seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
-    drift[0] = exp_op[0];
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_operation[..], @drift[..], @mutable ordered[..], @mutable seen[..]) == |bindings|::OPAQUE_ERR_MISSING_CUSTODY);
+    drift[0] = exp_operation[0];
     drift[0].conformance_commitment[31] = 98;
-    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @drift[..], @mutable ordered[..], @mutable seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
-    let act_dup: [|bd|::OpaqueCustodyRow; 2] = [o1, o1];
-    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @act_reordered[..], @mutable ordered[..], @mutable seen[..]) == |bd|::OPAQUE_OK);
-    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @act_dup[..], @mutable ordered[..], @mutable seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_operation[..], @drift[..], @mutable ordered[..], @mutable seen[..]) == |bindings|::OPAQUE_ERR_MISSING_CUSTODY);
+    let act_dup: [|bindings|::OpaqueCustodyRow; 2] = [opaque_custody_row_1, opaque_custody_row_1];
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_operation[..], @act_reordered[..], @mutable ordered[..], @mutable seen[..]) == |bindings|::OPAQUE_OK);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_operation[..], @act_dup[..], @mutable ordered[..], @mutable seen[..]) == |bindings|::OPAQUE_ERR_MISSING_CUSTODY);
 }
 
 public machine test_table_formal_selects_the_declared_structural_lane()
@@ -443,47 +443,47 @@ public machine test_table_formal_selects_the_declared_structural_lane()
     crashes? Trap
 {
     let order: [u8; 4] = [
-        |ff|::PARAM_KIND_SCALAR,
-        |ff|::PARAM_KIND_STRUCTURAL,
-        |ff|::PARAM_KIND_SCALAR,
-        |ff|::PARAM_KIND_STRUCTURAL
+        |function_field|::PARAM_KIND_SCALAR,
+        |function_field|::PARAM_KIND_STRUCTURAL,
+        |function_field|::PARAM_KIND_SCALAR,
+        |function_field|::PARAM_KIND_STRUCTURAL
     ];
-    let structural_parameters: [|ff|::StructuralParamSlot; 2] = [
-        |ff|::StructuralParamSlot {
+    let structural_parameters: [|function_field|::StructuralParamSlot; 2] = [
+        |function_field|::StructuralParamSlot {
             position: 0u32,
             is_readable_borrow: false,
             structural_type: 10u32
         },
-        |ff|::StructuralParamSlot {
+        |function_field|::StructuralParamSlot {
             position: 1u32,
             is_readable_borrow: true,
             structural_type: 20u32
         }
     ];
-    let selection: |ff|::TableFormalSelection = |ff|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..]);
-    require_true(selection.status == |ff|::SEL_OK && selection.formal == 3u32 && selection.structural_lane == 1u64 && selection.structural_type == 20u32);
-    require_true(|ff|::select_table_formal(true, 2u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
-    require_true(|ff|::select_table_formal(true, 1u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
-    require_true(|ff|::select_table_formal(true, 0u64, @order[..0], @structural_parameters[..0]).status == |ff|::SEL_ERR_OUT_OF_RANGE);
-    require_true(|ff|::select_table_formal(true, 4u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_OUT_OF_RANGE);
-    require_true(|ff|::select_table_formal(false, 4u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_REQ_MISMATCH);
-    require_true(|ff|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..1]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
+    let selection: |function_field|::TableFormalSelection = |function_field|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..]);
+    require_true(selection.status == |function_field|::SEL_OK && selection.formal == 3u32 && selection.structural_lane == 1u64 && selection.structural_type == 20u32);
+    require_true(|function_field|::select_table_formal(true, 2u64, @order[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_NOT_STRUCTURAL);
+    require_true(|function_field|::select_table_formal(true, 1u64, @order[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_NOT_READABLE_BORROW);
+    require_true(|function_field|::select_table_formal(true, 0u64, @order[..0], @structural_parameters[..0]).status == |function_field|::SEL_ERR_OUT_OF_RANGE);
+    require_true(|function_field|::select_table_formal(true, 4u64, @order[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_OUT_OF_RANGE);
+    require_true(|function_field|::select_table_formal(false, 4u64, @order[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_REQ_MISMATCH);
+    require_true(|function_field|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..1]).status == |function_field|::SEL_ERR_NOT_READABLE_BORROW);
 
     let corrupt_order_before: [u8; 4] = [
         2u8,
-        |ff|::PARAM_KIND_STRUCTURAL,
-        |ff|::PARAM_KIND_SCALAR,
-        |ff|::PARAM_KIND_STRUCTURAL
+        |function_field|::PARAM_KIND_STRUCTURAL,
+        |function_field|::PARAM_KIND_SCALAR,
+        |function_field|::PARAM_KIND_STRUCTURAL
     ];
     let corrupt_order_after: [u8; 4] = [
-        |ff|::PARAM_KIND_SCALAR,
-        |ff|::PARAM_KIND_STRUCTURAL,
-        |ff|::PARAM_KIND_STRUCTURAL,
+        |function_field|::PARAM_KIND_SCALAR,
+        |function_field|::PARAM_KIND_STRUCTURAL,
+        |function_field|::PARAM_KIND_STRUCTURAL,
         9u8
     ];
-    require_true(|ff|::select_table_formal(true, 3u64, @corrupt_order_before[..], @structural_parameters[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
-    require_true(|ff|::select_table_formal(true, 2u64, @corrupt_order_after[..], @structural_parameters[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
-    require_true(|ff|::select_table_formal(true, 0u64, @corrupt_order_before[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
+    require_true(|function_field|::select_table_formal(true, 3u64, @corrupt_order_before[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|function_field|::select_table_formal(true, 2u64, @corrupt_order_after[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|function_field|::select_table_formal(true, 0u64, @corrupt_order_before[..], @structural_parameters[..]).status == |function_field|::SEL_ERR_NOT_STRUCTURAL);
 }
 
 public machine test_function_field_dispatch_and_issuer_provenance()
@@ -491,17 +491,17 @@ public machine test_function_field_dispatch_and_issuer_provenance()
     crashes? Trap
 {
     // Dispatch calculation refuses omitting a different formal.
-    let d_ok: |ff|::FunctionFieldDispatchResult = |ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
-    require_true(d_ok.status == |ff|::DISPATCH_OK && d_ok.dispatch_only && d_ok.byte_offset == 16u32 && d_ok.table_operand == 2u32);
-    require_true(|ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 1u32).status == |ff|::DISPATCH_ERR_OMITS_OTHER_FORMAL);
+    let d_ok: |function_field|::FunctionFieldDispatchResult = |function_field|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
+    require_true(d_ok.status == |function_field|::DISPATCH_OK && d_ok.dispatch_only && d_ok.byte_offset == 16u32 && d_ok.table_operand == 2u32);
+    require_true(|function_field|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 1u32).status == |function_field|::DISPATCH_ERR_OMITS_OTHER_FORMAL);
 
     // Wrapper closure safety: allows approved view boundary, rejects BorrowAt and fresh Extent construction.
-    let safe_ops: [|ff|::WrapperClosureOp; 1] = [|ff|::WrapperClosureOp { is_indirect_call_or_borrow_at: false, constructs_extent: false, is_boundary_call: true, boundary_returns_extent: false, boundary_returns_carrier: true, boundary_is_allowed_view: true }];
-    require_true(|ff|::verify_wrapper_closure_ops(@safe_ops[..]));
+    let safe_operations: [|function_field|::WrapperClosureOp; 1] = [|function_field|::WrapperClosureOp { is_indirect_call_or_borrow_at: false, constructs_extent: false, is_boundary_call: true, boundary_returns_extent: false, boundary_returns_carrier: true, boundary_is_allowed_view: true }];
+    require_true(|function_field|::verify_wrapper_closure_ops(@safe_operations[..]));
 
-    let bad_borrow: [|ff|::WrapperClosureOp; 2] = [
-        safe_ops[0u64],
-        |ff|::WrapperClosureOp {
+    let bad_borrow: [|function_field|::WrapperClosureOp; 2] = [
+        safe_operations[0u64],
+        |function_field|::WrapperClosureOp {
             is_indirect_call_or_borrow_at: true,
             constructs_extent: false,
             is_boundary_call: false,
@@ -510,19 +510,19 @@ public machine test_function_field_dispatch_and_issuer_provenance()
             boundary_is_allowed_view: false
         }
     ];
-    require_true(!|ff|::verify_wrapper_closure_ops(@bad_borrow[..]));
+    require_true(!|function_field|::verify_wrapper_closure_ops(@bad_borrow[..]));
 
     // Sealed table domain provenance: unrestricted rejected; empty routes need external entry;
     // handoff route rejected if any checked body exists.
-    let empty_routes: [|ff|::SealedIssuerRoute; 0] = [];
-    require_true(!|ff|::admits_sealed_table_domain(true, false, true, @empty_routes[..]));
-    require_true(|ff|::admits_sealed_table_domain(true, true, true, @empty_routes[..]));
-    require_true(!|ff|::admits_sealed_table_domain(true, true, false, @empty_routes[..]));
+    let empty_routes: [|function_field|::SealedIssuerRoute; 0] = [];
+    require_true(!|function_field|::admits_sealed_table_domain(true, false, true, @empty_routes[..]));
+    require_true(|function_field|::admits_sealed_table_domain(true, true, true, @empty_routes[..]));
+    require_true(!|function_field|::admits_sealed_table_domain(true, true, false, @empty_routes[..]));
 
-    let handoff_clean: [|ff|::SealedIssuerRoute; 1] = [|ff|::SealedIssuerRoute { kind: |ff|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: false, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
-    let handoff_hijacked: [|ff|::SealedIssuerRoute; 1] = [|ff|::SealedIssuerRoute { kind: |ff|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: true, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
-    require_true(|ff|::admits_sealed_table_domain(true, true, false, @handoff_clean[..]));
-    require_true(!|ff|::admits_sealed_table_domain(true, true, false, @handoff_hijacked[..]));
+    let handoff_clean: [|function_field|::SealedIssuerRoute; 1] = [|function_field|::SealedIssuerRoute { kind: |function_field|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: false, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
+    let handoff_hijacked: [|function_field|::SealedIssuerRoute; 1] = [|function_field|::SealedIssuerRoute { kind: |function_field|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: true, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
+    require_true(|function_field|::admits_sealed_table_domain(true, true, false, @handoff_clean[..]));
+    require_true(!|function_field|::admits_sealed_table_domain(true, true, false, @handoff_hijacked[..]));
 }
 
 public machine test_provenance_graphs_and_supplier_canonicalization()
@@ -530,38 +530,38 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     crashes? Trap
 {
     // 1. EntryTableSupplier canonical sort + dedup and result geometry dispatch.
-    mutable suppliers: [|bd|::EntryTableSupplier; 4] = [
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+    mutable suppliers: [|bindings|::EntryTableSupplier; 4] = [
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_FOREIGN_EXPORT,
             machine_id: 9u64,
             boundary_id: 0u64
         },
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_PHYSICAL_ENTRY,
             machine_id: 5u64,
             boundary_id: 2u64
         },
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_FOREIGN_EXPORT,
             machine_id: 9u64,
             boundary_id: 77u64
         },
-        |bd|::EntryTableSupplier {
-            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+        |bindings|::EntryTableSupplier {
+            kind: |bindings|::SUPPLIER_PHYSICAL_ENTRY,
             machine_id: 5u64,
             boundary_id: 0u64
         }
     ];
-    let unique_count: u64 = |bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
+    let unique_count: u64 = |bindings|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
     require_true(unique_count == 3u64);
-    require_true(suppliers[0u64].kind == |bd|::SUPPLIER_PHYSICAL_ENTRY && suppliers[0u64].boundary_id == 0u64);
-    require_true(suppliers[1u64].kind == |bd|::SUPPLIER_PHYSICAL_ENTRY && suppliers[1u64].boundary_id == 2u64);
-    require_true(suppliers[2u64].kind == |bd|::SUPPLIER_FOREIGN_EXPORT && suppliers[2u64].machine_id == 9u64);
+    require_true(suppliers[0u64].kind == |bindings|::SUPPLIER_PHYSICAL_ENTRY && suppliers[0u64].boundary_id == 0u64);
+    require_true(suppliers[1u64].kind == |bindings|::SUPPLIER_PHYSICAL_ENTRY && suppliers[1u64].boundary_id == 2u64);
+    require_true(suppliers[2u64].kind == |bindings|::SUPPLIER_FOREIGN_EXPORT && suppliers[2u64].machine_id == 9u64);
 
-    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_UNIT, false, false, false, false, false) == |bd|::RESULT_GEOM_OK);
-    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_SCALAR, true, true, false, false, false) == |bd|::RESULT_GEOM_OK);
-    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_STRUCTURAL, false, false, false, true, false) == |bd|::RESULT_GEOM_OK);
-    require_true(|bd|::validate_native_geometry_result(|bd|::RESULT_KIND_STRUCTURAL, false, false, false, false, false) == |bd|::RESULT_GEOM_ERR_UNERASED_STRUCTURAL);
+    require_true(|bindings|::validate_native_geometry_result(|bindings|::RESULT_KIND_UNIT, false, false, false, false, false) == |bindings|::RESULT_GEOM_OK);
+    require_true(|bindings|::validate_native_geometry_result(|bindings|::RESULT_KIND_SCALAR, true, true, false, false, false) == |bindings|::RESULT_GEOM_OK);
+    require_true(|bindings|::validate_native_geometry_result(|bindings|::RESULT_KIND_STRUCTURAL, false, false, false, true, false) == |bindings|::RESULT_GEOM_OK);
+    require_true(|bindings|::validate_native_geometry_result(|bindings|::RESULT_KIND_STRUCTURAL, false, false, false, false, false) == |bindings|::RESULT_GEOM_ERR_UNERASED_STRUCTURAL);
 
     // 2. Cycle-safe structural type containment graph: 0 -> 1 -> 2 -> 0 (cycle), 2 -> 3, 4 isolated.
     let type_edges: [|prov|::StructuralTypeEdge; 4] = [
@@ -581,7 +581,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         |prov|::MachineCallEdge { caller_machine_id: 1u32, callee_machine_id: 0u32 }
     ];
     let allowed_views: [u32; 1] = [7u32];
-    let safe_closure_ops: [|prov|::WrapperMachineOperation; 2] = [
+    let safe_closure_operations: [|prov|::WrapperMachineOperation; 2] = [
         |prov|::WrapperMachineOperation {
             owner_machine_id: 1u32,
             operation_kind: |prov|::WRAPPER_OP_BOUNDARY_CALL,
@@ -601,7 +601,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @safe_closure_ops[..],
+        @safe_closure_operations[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -610,8 +610,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     ));
 
     // Reject if a reachable machine establishes an Extent-bearing structural value (type 4).
-    let bad_establish_ops: [|prov|::WrapperMachineOperation; 2] = [
-        safe_closure_ops[0u64],
+    let bad_establish_operations: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_operations[0u64],
         |prov|::WrapperMachineOperation {
             owner_machine_id: 0u32,
             operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
@@ -624,7 +624,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @bad_establish_ops[..],
+        @bad_establish_operations[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -633,8 +633,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     ));
 
     // Reject if a reachable machine locally constructs the target-laid carrier record itself (type 3).
-    let bad_establish_carrier_ops: [|prov|::WrapperMachineOperation; 2] = [
-        safe_closure_ops[0u64],
+    let bad_establish_carrier_operations: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_operations[0u64],
         |prov|::WrapperMachineOperation {
             owner_machine_id: 0u32,
             operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
@@ -647,7 +647,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @bad_establish_carrier_ops[..],
+        @bad_establish_carrier_operations[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -682,8 +682,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(plan_result.status == |prov|::WRAPPER_PLAN_OK && plan_result.extent_carrier_type_id == 4u32 && plan_result.granted_domain_id == 12u32);
     require_true(|prov|::validate_wrapper_lifecycle_plans(true, true, @plans[..]).status == |prov|::WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL);
 
-    let good_params: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: false, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
-    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @good_params[..]));
+    let good_parameters: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: true, is_backed_range_carrier: false, has_projected_region_granted_domain: false, has_admitted_extent_domain: true }];
+    require_true(|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @good_parameters[..]));
 
     // Positive + negative twins for BackedRange wrapper issuer parameters (commit aeb5fc202f).
     let backed_range_ok: [|prov|::WrapperIssuerParameter; 1] = [|prov|::WrapperIssuerParameter { structural_type_id: 4u32, access_kind: |prov|::ACCESS_READING_BORROW, has_granted_domain: false, is_backed_range_carrier: true, has_projected_region_granted_domain: true, has_admitted_extent_domain: true }];
@@ -696,8 +696,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @backed_range_unsealed[..]));
 
     // Anti-laundering: parameter type 0 contains schema type 1 and carrier type 3 -> rejected!
-    let launder_params: [|prov|::WrapperIssuerParameter; 2] = [
-        good_params[0u64],
+    let launder_parameters: [|prov|::WrapperIssuerParameter; 2] = [
+        good_parameters[0u64],
         |prov|::WrapperIssuerParameter {
             structural_type_id: 0u32,
             access_kind: |prov|::ACCESS_READING_BORROW,
@@ -707,7 +707,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_admitted_extent_domain: false
         }
     ];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_params[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_parameters[..]));
 
     // 5. View-extent plan, boundary qualification, checked-body authorization, and 3-tier external suppliers.
     let view_plan: |prov|::ViewExtentPlanCheck = |prov|::ViewExtentPlanCheck {
@@ -751,7 +751,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(|prov|::route_authorizes_any_checked_body(@no_candidates[..], @conformances[..]));
 
     let empty_exports: [|prov|::ProviderExportMemberRow; 0] = [];
-    let supplier_facts: [|prov|::ExternalSupplierFact; 1] = [|prov|::ExternalSupplierFact { supplier: |bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11u64, boundary_id: 7u64 }, machine_exists: true, machine_supplies_domain: true, boundary_supplies_domain: true, provider_candidate_matches: true }];
+    let supplier_facts: [|prov|::ExternalSupplierFact; 1] = [|prov|::ExternalSupplierFact { supplier: |bindings|::EntryTableSupplier { kind: |bindings|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11u64, boundary_id: 7u64 }, machine_exists: true, machine_supplies_domain: true, boundary_supplies_domain: true, provider_candidate_matches: true }];
     require_true(|prov|::admits_external_entry_table_supplier(true, 99u64, false, @empty_exports[..], @supplier_facts[..]));
     require_true(!|prov|::admits_external_entry_table_supplier(false, 99u64, false, @empty_exports[..], @supplier_facts[..]));
 
@@ -779,10 +779,10 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     require_true(!|prov|::structural_type_contains_in_graph(5u64, @corrupt_edges[..], 0u32, 0u32));
 
     // Oversized type_count (65) or OOB parameter/edge must fail anti-laundering instead of bypassing containment.
-    require_true(!|prov|::validate_wrapper_issuer_parameters(65u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_params[..]));
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @corrupt_edges[..], 3u32, true, 1u32, 4u32, @good_params[..]));
-    let oob_params: [|prov|::WrapperIssuerParameter; 2] = [
-        good_params[0u64],
+    require_true(!|prov|::validate_wrapper_issuer_parameters(65u64, @type_edges[..], 3u32, true, 1u32, 4u32, @launder_parameters[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @corrupt_edges[..], 3u32, true, 1u32, 4u32, @good_parameters[..]));
+    let oob_parameters: [|prov|::WrapperIssuerParameter; 2] = [
+        good_parameters[0u64],
         |prov|::WrapperIssuerParameter {
             structural_type_id: 99u32,
             access_kind: |prov|::ACCESS_READING_BORROW,
@@ -792,22 +792,22 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
             has_admitted_extent_domain: false
         }
     ];
-    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @oob_params[..]));
+    require_true(!|prov|::validate_wrapper_issuer_parameters(5u64, @type_edges[..], 3u32, true, 1u32, 4u32, @oob_parameters[..]));
 
     // Oversized type graph, unknown operation_kind (4u8), OOB owner_machine_id, and OOB result_type_id fail closed in wrapper closure.
     require_true(!|prov|::wrapper_closure_only_views_input_extent_graph(
         3u64,
         0u32,
         @call_edges[..],
-        @safe_closure_ops[..],
+        @safe_closure_operations[..],
         65u64,
         @type_edges[..],
         3u32,
         4u32,
         @allowed_views[..]
     ));
-    let unknown_op_kind: [|prov|::WrapperMachineOperation; 2] = [
-        safe_closure_ops[0u64],
+    let unknown_operation_kind: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_operations[0u64],
         |prov|::WrapperMachineOperation {
             owner_machine_id: 0u32,
             operation_kind: 4u8,
@@ -820,7 +820,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @unknown_op_kind[..],
+        @unknown_operation_kind[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -828,8 +828,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @allowed_views[..]
     ));
 
-    let oob_owner_op: [|prov|::WrapperMachineOperation; 2] = [
-        safe_closure_ops[0u64],
+    let oob_owner_operation: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_operations[0u64],
         |prov|::WrapperMachineOperation {
             owner_machine_id: 9u32,
             operation_kind: |prov|::WRAPPER_OP_OTHER,
@@ -842,7 +842,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @oob_owner_op[..],
+        @oob_owner_operation[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -850,8 +850,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         @allowed_views[..]
     ));
 
-    let oob_result_op: [|prov|::WrapperMachineOperation; 2] = [
-        safe_closure_ops[0u64],
+    let oob_result_operation: [|prov|::WrapperMachineOperation; 2] = [
+        safe_closure_operations[0u64],
         |prov|::WrapperMachineOperation {
             owner_machine_id: 0u32,
             operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
@@ -864,7 +864,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         3u64,
         0u32,
         @call_edges[..],
-        @oob_result_op[..],
+        @oob_result_operation[..],
         5u64,
         @type_edges[..],
         3u32,
@@ -878,8 +878,8 @@ public machine test_access_view_field_dense_set_and_domain_supply()
     crashes? Trap
 {
     // 1. resolve_access_view_function_field: descriptor offset, fallback region offset, error cases.
-    let view_fields: [|ffp|::AccessViewFieldRow; 5] = [
-        |ffp|::AccessViewFieldRow {
+    let view_fields: [|function_field_provenance|::AccessViewFieldRow; 5] = [
+        |function_field_provenance|::AccessViewFieldRow {
             schema_field: 10u64,
             has_read_accessor: true,
             access_slot_found: true,
@@ -893,7 +893,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             has_descriptor_length: false,
             descriptor_length: 0u64
         },
-        |ffp|::AccessViewFieldRow {
+        |function_field_provenance|::AccessViewFieldRow {
             schema_field: 20u64,
             has_read_accessor: true,
             access_slot_found: true,
@@ -907,7 +907,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             has_descriptor_length: true,
             descriptor_length: 8u64
         },
-        |ffp|::AccessViewFieldRow {
+        |function_field_provenance|::AccessViewFieldRow {
             schema_field: 30u64,
             has_read_accessor: false,
             access_slot_found: true,
@@ -921,7 +921,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             has_descriptor_length: false,
             descriptor_length: 0u64
         },
-        |ffp|::AccessViewFieldRow {
+        |function_field_provenance|::AccessViewFieldRow {
             schema_field: 40u64,
             has_read_accessor: true,
             access_slot_found: true,
@@ -935,7 +935,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             has_descriptor_length: false,
             descriptor_length: 0u64
         },
-        |ffp|::AccessViewFieldRow {
+        |function_field_provenance|::AccessViewFieldRow {
             schema_field: 50u64,
             has_read_accessor: true,
             access_slot_found: true,
@@ -950,8 +950,8 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             descriptor_length: 0u64
         }
     ];
-    let plans: [|ffp|::AccessViewPlanRow; 7] = [
-        |ffp|::AccessViewPlanRow {
+    let plans: [|function_field_provenance|::AccessViewPlanRow; 7] = [
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 100u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -961,7 +961,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 0u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 101u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -971,7 +971,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 1u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 102u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -981,7 +981,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 2u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 103u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -991,7 +991,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 3u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 104u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -1001,7 +1001,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 4u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 105u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -1011,7 +1011,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_start: 0u64,
             view_fields_len: 1u64
         },
-        |ffp|::AccessViewPlanRow {
+        |function_field_provenance|::AccessViewPlanRow {
             carrier_id: 105u64,
             schema_found: true,
             schema_owner_matches: true,
@@ -1022,67 +1022,102 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             view_fields_len: 1u64
         }
     ];
-    let r_desc: |ffp|::AccessViewFieldOutcome = |ffp|::resolve_access_view_function_field(100u64, 8u64, @plans[..], @view_fields[..]);
-    require_true(r_desc.status == |ffp|::AV_OK && r_desc.byte_offset == 16u32);
-    let r_reg: |ffp|::AccessViewFieldOutcome = |ffp|::resolve_access_view_function_field(101u64, 8u64, @plans[..], @view_fields[..]);
-    require_true(r_reg.status == |ffp|::AV_OK && r_reg.byte_offset == 24u32);
-    require_true(|ffp|::resolve_access_view_function_field(999u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_PLAN_MISSING);
-    require_true(|ffp|::resolve_access_view_function_field(105u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_PLAN_DUPLICATE);
-    require_true(|ffp|::resolve_access_view_function_field(102u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_NOT_READABLE);
-    require_true(|ffp|::resolve_access_view_function_field(103u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_WIDTH_MISMATCH);
-    require_true(|ffp|::resolve_access_view_function_field(104u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_OFFSET_MISSING_OR_OVERFLOW);
+    let r_desc: |function_field_provenance|::AccessViewFieldOutcome = |function_field_provenance|::resolve_access_view_function_field(
+        100u64,
+        8u64,
+        @plans[..],
+        @view_fields[..]
+    );
+    require_true(r_desc.status == |function_field_provenance|::AV_OK && r_desc.byte_offset == 16u32);
+    let r_reg: |function_field_provenance|::AccessViewFieldOutcome = |function_field_provenance|::resolve_access_view_function_field(
+        101u64,
+        8u64,
+        @plans[..],
+        @view_fields[..]
+    );
+    require_true(r_reg.status == |function_field_provenance|::AV_OK && r_reg.byte_offset == 24u32);
+    require_true(|function_field_provenance|::resolve_access_view_function_field(999u64, 8u64, @plans[..], @view_fields[..]).status == |function_field_provenance|::AV_ERR_PLAN_MISSING);
+    require_true(|function_field_provenance|::resolve_access_view_function_field(105u64, 8u64, @plans[..], @view_fields[..]).status == |function_field_provenance|::AV_ERR_PLAN_DUPLICATE);
+    require_true(|function_field_provenance|::resolve_access_view_function_field(102u64, 8u64, @plans[..], @view_fields[..]).status == |function_field_provenance|::AV_ERR_NOT_READABLE);
+    require_true(|function_field_provenance|::resolve_access_view_function_field(103u64, 8u64, @plans[..], @view_fields[..]).status == |function_field_provenance|::AV_ERR_WIDTH_MISMATCH);
+    require_true(|function_field_provenance|::resolve_access_view_function_field(104u64, 8u64, @plans[..], @view_fields[..]).status == |function_field_provenance|::AV_ERR_OFFSET_MISSING_OR_OVERFLOW);
 
-    let zero_vf: [|ffp|::AccessViewFieldRow; 1] = [|ffp|::AccessViewFieldRow { schema_field: 60u64, has_read_accessor: true, access_slot_found: true, slot_allows_read: true, has_descriptor_offset: true, descriptor_offset: 0u64, has_region_offset: false, region_offset: 0u64, has_region_length: true, region_length: 0u64, has_descriptor_length: false, descriptor_length: 0u64 }];
-    let zero_plan: [|ffp|::AccessViewPlanRow; 1] = [|ffp|::AccessViewPlanRow { carrier_id: 106u64, schema_found: true, schema_owner_matches: true, schema_is_record: true, unique_live_address_field: true, field_identity: 60u64, view_fields_start: 0u64, view_fields_len: 1u64 }];
-    require_true(|ffp|::resolve_access_view_function_field(106u64, 0u64, @zero_plan[..], @zero_vf[..]).status == |ffp|::AV_ERR_WIDTH_MISMATCH);
+    let zero_vf: [|function_field_provenance|::AccessViewFieldRow; 1] = [|function_field_provenance|::AccessViewFieldRow { schema_field: 60u64, has_read_accessor: true, access_slot_found: true, slot_allows_read: true, has_descriptor_offset: true, descriptor_offset: 0u64, has_region_offset: false, region_offset: 0u64, has_region_length: true, region_length: 0u64, has_descriptor_length: false, descriptor_length: 0u64 }];
+    let zero_plan: [|function_field_provenance|::AccessViewPlanRow; 1] = [|function_field_provenance|::AccessViewPlanRow { carrier_id: 106u64, schema_found: true, schema_owner_matches: true, schema_is_record: true, unique_live_address_field: true, field_identity: 60u64, view_fields_start: 0u64, view_fields_len: 1u64 }];
+    require_true(|function_field_provenance|::resolve_access_view_function_field(106u64, 0u64, @zero_plan[..], @zero_vf[..]).status == |function_field_provenance|::AV_ERR_WIDTH_MISMATCH);
 
     // 2. DenseMachineSet inline bitset + sorted overflow insertion & dedup.
     mutable words: [u64; 2] = [0u64, 0u64];
     mutable overflow: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable ov_len: u64 = 0u64;
-    let ins1: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 65u64);
+    mutable ov_length: u64 = 0u64;
+    let ins1: |function_field_provenance|::DenseSetInsertResult = |function_field_provenance|::dense_machine_set_insert(
+        @mutable words[..],
+        @mutable overflow[..],
+        ov_length,
+        65u64
+    );
     require_true(ins1.ok && ins1.inserted && ins1.overflow_len == 0u64);
-    ov_len = ins1.overflow_len;
-    let ins1_dup: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 65u64);
+    ov_length = ins1.overflow_len;
+    let ins1_dup: |function_field_provenance|::DenseSetInsertResult = |function_field_provenance|::dense_machine_set_insert(
+        @mutable words[..],
+        @mutable overflow[..],
+        ov_length,
+        65u64
+    );
     require_true(ins1_dup.ok && !ins1_dup.inserted);
-    let ins2: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 300u64);
+    let ins2: |function_field_provenance|::DenseSetInsertResult = |function_field_provenance|::dense_machine_set_insert(
+        @mutable words[..],
+        @mutable overflow[..],
+        ov_length,
+        300u64
+    );
     require_true(ins2.ok && ins2.inserted && ins2.overflow_len == 1u64);
-    ov_len = ins2.overflow_len;
-    let ins3: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 200u64);
+    ov_length = ins2.overflow_len;
+    let ins3: |function_field_provenance|::DenseSetInsertResult = |function_field_provenance|::dense_machine_set_insert(
+        @mutable words[..],
+        @mutable overflow[..],
+        ov_length,
+        200u64
+    );
     require_true(ins3.ok && ins3.inserted && ins3.overflow_len == 2u64);
-    ov_len = ins3.overflow_len;
-    let ins3_dup: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 200u64);
+    ov_length = ins3.overflow_len;
+    let ins3_dup: |function_field_provenance|::DenseSetInsertResult = |function_field_provenance|::dense_machine_set_insert(
+        @mutable words[..],
+        @mutable overflow[..],
+        ov_length,
+        200u64
+    );
     require_true(ins3_dup.ok && !ins3_dup.inserted && ins3_dup.overflow_len == 2u64);
-    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 65u64));
-    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 200u64));
-    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 300u64));
-    require_true(!|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 250u64));
+    require_true(|function_field_provenance|::dense_machine_set_contains(@words[..], @overflow[..], ov_length, 65u64));
+    require_true(|function_field_provenance|::dense_machine_set_contains(@words[..], @overflow[..], ov_length, 200u64));
+    require_true(|function_field_provenance|::dense_machine_set_contains(@words[..], @overflow[..], ov_length, 300u64));
+    require_true(!|function_field_provenance|::dense_machine_set_contains(@words[..], @overflow[..], ov_length, 250u64));
     require_true(overflow[0u64] == 200u64 && overflow[1u64] == 300u64);
 
     // 3. Qualification, backing-grant, and domain-supply helpers.
-    let quals: [|ffp|::ParamQualRow; 4] = [
-        |ffp|::ParamQualRow {
+    let quals: [|function_field_provenance|::ParamQualRow; 4] = [
+        |function_field_provenance|::ParamQualRow {
             domain_id: 77u64,
             is_root_empty_steps: true,
             is_projected: false,
             projected_path_len: 0u64,
             projected_field_identity: 0u64
         },
-        |ffp|::ParamQualRow {
+        |function_field_provenance|::ParamQualRow {
             domain_id: 88u64,
             is_root_empty_steps: false,
             is_projected: true,
             projected_path_len: 1u64,
             projected_field_identity: 501u64
         },
-        |ffp|::ParamQualRow {
+        |function_field_provenance|::ParamQualRow {
             domain_id: 88u64,
             is_root_empty_steps: false,
             is_projected: true,
             projected_path_len: 2u64,
             projected_field_identity: 502u64
         },
-        |ffp|::ParamQualRow {
+        |function_field_provenance|::ParamQualRow {
             domain_id: 99u64,
             is_root_empty_steps: false,
             is_projected: true,
@@ -1090,48 +1125,48 @@ public machine test_access_view_field_dense_set_and_domain_supply()
             projected_field_identity: 503u64
         }
     ];
-    let p_read: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
-        access: |ffp|::ACCESS_SHARED_BORROW,
+    let p_read: |function_field_provenance|::ParamSupplyRow = |function_field_provenance|::ParamSupplyRow {
+        access: |function_field_provenance|::ACCESS_SHARED_BORROW,
         quals_start: 0u64,
         quals_len: 4u64
     };
-    let p_write: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
-        access: |ffp|::ACCESS_WRITE_ONLY_BORROW,
+    let p_write: |function_field_provenance|::ParamSupplyRow = |function_field_provenance|::ParamSupplyRow {
+        access: |function_field_provenance|::ACCESS_WRITE_ONLY_BORROW,
         quals_start: 0u64,
         quals_len: 4u64
     };
-    let p_oob: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
-        access: |ffp|::ACCESS_SHARED_BORROW,
+    let p_oob: |function_field_provenance|::ParamSupplyRow = |function_field_provenance|::ParamSupplyRow {
+        access: |function_field_provenance|::ACCESS_SHARED_BORROW,
         quals_start: 3u64,
         quals_len: 4u64
     };
-    require_true(|ffp|::parameter_has_root_qualification(p_read, @quals[..], 77u64));
-    require_true(!|ffp|::parameter_has_root_qualification(p_read, @quals[..], 88u64));
-    require_true(|ffp|::parameter_supplies_domain(p_read, @quals[..], 88u64));
-    require_true(!|ffp|::parameter_supplies_domain(p_write, @quals[..], 77u64));
+    require_true(|function_field_provenance|::parameter_has_root_qualification(p_read, @quals[..], 77u64));
+    require_true(!|function_field_provenance|::parameter_has_root_qualification(p_read, @quals[..], 88u64));
+    require_true(|function_field_provenance|::parameter_supplies_domain(p_read, @quals[..], 88u64));
+    require_true(!|function_field_provenance|::parameter_supplies_domain(p_write, @quals[..], 77u64));
 
     // Positive + negative twins for `parameter_has_backing_grant` (commit aeb5fc202f):
     // Direct non-BackedRange carrier requires root `Granted` domain (77); projected-only (88) or zero fails closed.
-    require_true(|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
-    require_true(|nbe|::nb_parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 88u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 0u64));
+    require_true(|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
+    require_true(|native_bindings|::nb_parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 77u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 88u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], false, 0u64, 0u64));
 
     // BackedRange carrier requires projected `[Field(region)]` `Region::Backed` grant (field 501, domain 88).
-    require_true(|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
-    require_true(|nbe|::nb_parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
+    require_true(|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
+    require_true(|native_bindings|::nb_parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 88u64));
     // Negative twins: root-only grant (77), wrong region field (503), nested depth-2 path (502), zero region/domain, and OOB slice all fail closed.
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 77u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 503u64, 88u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 502u64, 88u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 0u64, 88u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 0u64));
-    require_true(!|ffp|::parameter_has_backing_grant(p_oob, @quals[..], true, 501u64, 88u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 77u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 503u64, 88u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 502u64, 88u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 0u64, 88u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_read, @quals[..], true, 501u64, 0u64));
+    require_true(!|function_field_provenance|::parameter_has_backing_grant(p_oob, @quals[..], true, 501u64, 88u64));
 
-    let params_read: [|ffp|::ParamSupplyRow; 1] = [p_read];
-    require_true(|ffp|::machine_supplies_domain(true, @params_read[..], @quals[..], 77u64));
-    require_true(!|ffp|::machine_supplies_domain(false, @params_read[..], @quals[..], 77u64));
-    require_true(|ffp|::boundary_supplies_domain(@params_read[..], @quals[..], 88u64));
+    let parameters_read: [|function_field_provenance|::ParamSupplyRow; 1] = [p_read];
+    require_true(|function_field_provenance|::machine_supplies_domain(true, @parameters_read[..], @quals[..], 77u64));
+    require_true(!|function_field_provenance|::machine_supplies_domain(false, @parameters_read[..], @quals[..], 77u64));
+    require_true(|function_field_provenance|::boundary_supplies_domain(@parameters_read[..], @quals[..], 88u64));
 }
 
 public machine test_access_view_table_and_cycle_guarded_domain_graph()
@@ -1139,15 +1174,15 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
     crashes? Trap
 {
     // 1. admits_access_view_table & admits_handoff_entry_route.
-    let good_plans: [|ffp|::LifecycleCarrierPlan; 2] = [
-        |ffp|::LifecycleCarrierPlan {
+    let good_plans: [|function_field_provenance|::LifecycleCarrierPlan; 2] = [
+        |function_field_provenance|::LifecycleCarrierPlan {
             matches_target_profile: true,
             plan_schema_id: 500u64,
             matches_carrier_view: false,
             has_boundary_issuer: true,
             admits_view_extent: true
         },
-        |ffp|::LifecycleCarrierPlan {
+        |function_field_provenance|::LifecycleCarrierPlan {
             matches_target_profile: false,
             plan_schema_id: 500u64,
             matches_carrier_view: true,
@@ -1155,12 +1190,12 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             admits_view_extent: false
         }
     ];
-    require_true(|ffp|::admits_access_view_table(true, false, 500u64, @good_plans[..]));
-    require_true(!|ffp|::admits_access_view_table(true, true, 500u64, @good_plans[..]));
-    require_true(!|ffp|::admits_access_view_table(false, false, 500u64, @good_plans[..]));
-    require_true(!|ffp|::admits_access_view_table(true, false, 999u64, @good_plans[..]));
-    require_true(|ffp|::admits_handoff_entry_route(false, true, true));
-    require_true(!|ffp|::admits_handoff_entry_route(true, true, true));
+    require_true(|function_field_provenance|::admits_access_view_table(true, false, 500u64, @good_plans[..]));
+    require_true(!|function_field_provenance|::admits_access_view_table(true, true, 500u64, @good_plans[..]));
+    require_true(!|function_field_provenance|::admits_access_view_table(false, false, 500u64, @good_plans[..]));
+    require_true(!|function_field_provenance|::admits_access_view_table(true, false, 999u64, @good_plans[..]));
+    require_true(|function_field_provenance|::admits_handoff_entry_route(false, true, true));
+    require_true(!|function_field_provenance|::admits_handoff_entry_route(true, true, true));
 
     // 2. Cycle-guarded domain graph:
     //    Node 0 (carrier 10) -> VIEW_EXTENT dep Node 1 (carrier 20) -> NATIVE_BINDING (admitted).
@@ -1168,8 +1203,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
     //    Node 4 (carrier 40) unsealed -> rejected!
     //    Node 5 (carrier 50) empty routes + external_entry_supplies=true -> admitted!
     //    Node 6 (carrier 60) CHECKED_REQUIREMENT route -> rejected!
-    let domains: [|ffp|::DomainNodeRow; 7] = [
-        |ffp|::DomainNodeRow {
+    let domains: [|function_field_provenance|::DomainNodeRow; 7] = [
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 0u64,
             carrier_id: 10u64,
             is_sealed: true,
@@ -1177,7 +1212,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 0u64,
             routes_len: 1u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 1u64,
             carrier_id: 20u64,
             is_sealed: true,
@@ -1185,7 +1220,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 1u64,
             routes_len: 1u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 2u64,
             carrier_id: 30u64,
             is_sealed: true,
@@ -1193,7 +1228,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 2u64,
             routes_len: 1u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 3u64,
             carrier_id: 30u64,
             is_sealed: true,
@@ -1201,7 +1236,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 3u64,
             routes_len: 1u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 4u64,
             carrier_id: 40u64,
             is_sealed: false,
@@ -1209,7 +1244,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 0u64,
             routes_len: 0u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 5u64,
             carrier_id: 50u64,
             is_sealed: true,
@@ -1217,7 +1252,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_start: 0u64,
             routes_len: 0u64
         },
-        |ffp|::DomainNodeRow {
+        |function_field_provenance|::DomainNodeRow {
             domain_id: 6u64,
             carrier_id: 60u64,
             is_sealed: true,
@@ -1226,9 +1261,9 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             routes_len: 1u64
         }
     ];
-    let routes: [|ffp|::DomainRouteEdge; 5] = [
-        |ffp|::DomainRouteEdge {
-            kind: |ffp|::ISSUER_ROUTE_VIEW_EXTENT,
+    let routes: [|function_field_provenance|::DomainRouteEdge; 5] = [
+        |function_field_provenance|::DomainRouteEdge {
+            kind: |function_field_provenance|::ISSUER_ROUTE_VIEW_EXTENT,
             authorizes_checked_body: false,
             native_binding_admitted: false,
             handoff_boundary_supplies: false,
@@ -1237,8 +1272,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             deps_start: 0u64,
             deps_len: 1u64
         },
-        |ffp|::DomainRouteEdge {
-            kind: |ffp|::ISSUER_ROUTE_NATIVE_BINDING,
+        |function_field_provenance|::DomainRouteEdge {
+            kind: |function_field_provenance|::ISSUER_ROUTE_NATIVE_BINDING,
             authorizes_checked_body: false,
             native_binding_admitted: true,
             handoff_boundary_supplies: false,
@@ -1247,8 +1282,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             deps_start: 0u64,
             deps_len: 0u64
         },
-        |ffp|::DomainRouteEdge {
-            kind: |ffp|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
+        |function_field_provenance|::DomainRouteEdge {
+            kind: |function_field_provenance|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
             authorizes_checked_body: false,
             native_binding_admitted: false,
             handoff_boundary_supplies: false,
@@ -1257,8 +1292,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             deps_start: 1u64,
             deps_len: 1u64
         },
-        |ffp|::DomainRouteEdge {
-            kind: |ffp|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
+        |function_field_provenance|::DomainRouteEdge {
+            kind: |function_field_provenance|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
             authorizes_checked_body: false,
             native_binding_admitted: false,
             handoff_boundary_supplies: false,
@@ -1267,8 +1302,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             deps_start: 2u64,
             deps_len: 1u64
         },
-        |ffp|::DomainRouteEdge {
-            kind: |ffp|::ISSUER_ROUTE_CHECKED_REQUIREMENT,
+        |function_field_provenance|::DomainRouteEdge {
+            kind: |function_field_provenance|::ISSUER_ROUTE_CHECKED_REQUIREMENT,
             authorizes_checked_body: false,
             native_binding_admitted: true,
             handoff_boundary_supplies: true,
@@ -1278,18 +1313,18 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
             deps_len: 0u64
         }
     ];
-    let deps: [|ffp|::DomainDepTarget; 3] = [
-        |ffp|::DomainDepTarget { domain_index: 1u64, expected_carrier: 20u64 },
-        |ffp|::DomainDepTarget { domain_index: 3u64, expected_carrier: 30u64 },
-        |ffp|::DomainDepTarget { domain_index: 2u64, expected_carrier: 30u64 }
+    let deps: [|function_field_provenance|::DomainDepTarget; 3] = [
+        |function_field_provenance|::DomainDepTarget { domain_index: 1u64, expected_carrier: 20u64 },
+        |function_field_provenance|::DomainDepTarget { domain_index: 3u64, expected_carrier: 30u64 },
+        |function_field_provenance|::DomainDepTarget { domain_index: 2u64, expected_carrier: 30u64 }
     ];
     mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 10u64, @mutable visited[..]));
-    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 99u64, @mutable visited[..]));
-    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 2u64, 30u64, @mutable visited[..]));
-    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 4u64, 40u64, @mutable visited[..]));
-    require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 5u64, 50u64, @mutable visited[..]));
-    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 6u64, 60u64, @mutable visited[..]));
+    require_true(|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 10u64, @mutable visited[..]));
+    require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 99u64, @mutable visited[..]));
+    require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 2u64, 30u64, @mutable visited[..]));
+    require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 4u64, 40u64, @mutable visited[..]));
+    require_true(|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 5u64, 50u64, @mutable visited[..]));
+    require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 6u64, 60u64, @mutable visited[..]));
 }
 
 public machine test_wired_all_native_bindings_entrypoints()
@@ -1299,23 +1334,23 @@ public machine test_wired_all_native_bindings_entrypoints()
     // 1. bindings.omg (positive unique vs fail-closed duplicate boundary)
 
     // 2. function_field.omg (positive match vs fail-closed owner mismatch)
-    let cands: [|ff|::FunctionFieldCandidate; 1] = [|ff|::FunctionFieldCandidate { member_hash: 42u64, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 8u64, byte_length: 8u64 }];
-    let ok_ff: |ff|::FunctionFieldResult = |nbe|::nb_resolve_function_field_candidate(true, 42u64, 8u64, true, @cands[..]);
-    let bad_ff: |ff|::FunctionFieldResult = |nbe|::nb_resolve_function_field_candidate(false, 42u64, 8u64, true, @cands[..]);
-    require_true(ok_ff.status == |ff|::FF_OK && ok_ff.byte_offset == 8u32);
-    require_true(bad_ff.status == |ff|::FF_OWNER_MISMATCH);
+    let cands: [|function_field|::FunctionFieldCandidate; 1] = [|function_field|::FunctionFieldCandidate { member_hash: 42u64, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 8u64, byte_length: 8u64 }];
+    let ok_ff: |function_field|::FunctionFieldResult = |native_bindings|::nb_resolve_function_field_candidate(true, 42u64, 8u64, true, @cands[..]);
+    let bad_ff: |function_field|::FunctionFieldResult = |native_bindings|::nb_resolve_function_field_candidate(false, 42u64, 8u64, true, @cands[..]);
+    require_true(ok_ff.status == |function_field|::FF_OK && ok_ff.byte_offset == 8u32);
+    require_true(bad_ff.status == |function_field|::FF_OWNER_MISMATCH);
 
     // 3. function_field_provenance.omg (positive set membership vs absent)
     let words: [u64; 1] = [4u64];
     let overflow: [u64; 1] = [999u64];
-    require_true(|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 2u64));
-    require_true(|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 999u64));
-    require_true(!|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 3u64));
+    require_true(|native_bindings|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 2u64));
+    require_true(|native_bindings|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 999u64));
+    require_true(!|native_bindings|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 3u64));
 
     // 4. provenance.omg (positive reachability vs absent target)
     let edges: [|prov|::StructuralTypeEdge; 1] = [|prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 }];
-    require_true(|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 0u32, 1u32));
-    require_true(!|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 1u32, 0u32));
+    require_true(|native_bindings|::nb_structural_type_contains_in_graph(2u64, @edges[..], 0u32, 1u32));
+    require_true(!|native_bindings|::nb_structural_type_contains_in_graph(2u64, @edges[..], 1u32, 0u32));
 }
 
 machine nb_init_80_call_chain_step(
@@ -1386,16 +1421,28 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     mutable type_worklist: [u32; 80];
 
     // 1. Direct CSR call-graph build & type containment checks over 80 machines/types.
-    require_true(|nbe|::nb_build_call_graph_csr_u32(80u64, @call_edges[..], @mutable call_offsets[..], @mutable call_cursors[..], @mutable call_targets[..]));
-    require_true(!|nbe|::nb_build_call_graph_csr_u32(
+    require_true(|native_bindings|::nb_build_call_graph_csr_u32(
+        80u64,
+        @call_edges[..],
+        @mutable call_offsets[..],
+        @mutable call_cursors[..],
+        @mutable call_targets[..]
+    ));
+    require_true(!|native_bindings|::nb_build_call_graph_csr_u32(
         80u64,
         @call_edges[..],
         @mutable call_offsets[0u64..16u64],
         @mutable call_cursors[..],
         @mutable call_targets[..]
     ));
-    require_true(|nbe|::nb_build_type_graph_csr_u32(80u64, @type_edges[..], @mutable type_offsets[..], @mutable type_cursors[..], @mutable type_targets[..]));
-    require_true(|nbe|::nb_structural_type_contains_csr_u32(
+    require_true(|native_bindings|::nb_build_type_graph_csr_u32(
+        80u64,
+        @type_edges[..],
+        @mutable type_offsets[..],
+        @mutable type_cursors[..],
+        @mutable type_targets[..]
+    ));
+    require_true(|native_bindings|::nb_structural_type_contains_csr_u32(
         80u64,
         @type_offsets[..],
         @type_targets[..],
@@ -1405,7 +1452,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         1u32,
         @mutable type_worklist[..]
     ));
-    require_true(!|nbe|::nb_structural_type_contains_csr_u32(
+    require_true(!|native_bindings|::nb_structural_type_contains_csr_u32(
         80u64,
         @type_offsets[..],
         @type_targets[..],
@@ -1415,7 +1462,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         2u32,
         @mutable type_worklist[..]
     ));
-    require_true(!|nbe|::nb_structural_type_contains_csr_u32(
+    require_true(!|native_bindings|::nb_structural_type_contains_csr_u32(
         80u64,
         @type_offsets[..],
         @type_targets[..],
@@ -1427,7 +1474,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     ));
 
     // Direct single-pass pair CSR check over 80 types: 0 reaches carrier 78, not extent 79.
-    let pair_ok: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
+    let pair_ok: |prov|::TypePairReachResult = |native_bindings|::nb_structural_type_contains_pair_csr_u32(
         80u64,
         @type_offsets[..],
         @type_targets[..],
@@ -1441,7 +1488,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     require_true(pair_ok.contains_forbidden == 0u32 && pair_ok.contains_carrier == 1u32);
 
     // Generation bump (4u32) without clearing type_visit_gen: root 79 hits forbidden immediately.
-    let pair_forb: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
+    let pair_forb: |prov|::TypePairReachResult = |native_bindings|::nb_structural_type_contains_pair_csr_u32(
         80u64,
         @type_offsets[..],
         @type_targets[..],
@@ -1457,7 +1504,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     // 2. End-to-end 80-machine / 80-type wrapper closure verification:
     // Machine 79 calls allowed view boundary 900 returning type 0 (transitively containing carrier 78).
     let allowed: [u32; 1] = [900u32];
-    mutable ops: [|prov|::WrapperMachineOperation; 2] = [
+    mutable operations: [|prov|::WrapperMachineOperation; 2] = [
         |prov|::WrapperMachineOperation {
             owner_machine_id: 40u32,
             operation_kind: |prov|::WRAPPER_OP_ESTABLISH_STRUCTURAL,
@@ -1473,11 +1520,11 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
             has_structural_result: true
         }
     ];
-    require_true(|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    require_true(|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1496,12 +1543,12 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     ));
 
     // 3. Negative twin 1: unallowed view boundary fails closed.
-    ops[1u64].boundary_id = 901u32;
-    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    operations[1u64].boundary_id = 901u32;
+    require_true(!|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1518,15 +1565,15 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         @mutable type_visit_gen[..],
         @mutable type_worklist[..]
     ));
-    ops[1u64].boundary_id = 900u32;
+    operations[1u64].boundary_id = 900u32;
 
     // 3b. Negative twin 1b: locally constructing carrier_type_id (78u32) fails closed in CSR path too.
-    ops[0u64].result_type_id = 78u32;
-    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    operations[0u64].result_type_id = 78u32;
+    require_true(!|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1543,15 +1590,15 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         @mutable type_visit_gen[..],
         @mutable type_worklist[..]
     ));
-    ops[0u64].result_type_id = 0u32;
+    operations[0u64].result_type_id = 0u32;
 
     // 4. Negative twin 2: linking type 78 -> extent 79 causes single-pass pair check to fail closed.
     type_edges[78u64] = |prov|::StructuralTypeEdge { parent_type_id: 78u32, child_type_id: 79u32 };
-    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    require_true(!|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1572,11 +1619,11 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
 
     // 5. Negative twin 3: missing callee in reachable machine fails closed.
     call_edges[79u64] = |prov|::MachineCallEdge { caller_machine_id: 79u32, callee_machine_id: 99u32 };
-    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    require_true(!|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1596,11 +1643,11 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     call_edges[79u64] = |prov|::MachineCallEdge { caller_machine_id: 79u32, callee_machine_id: 0u32 };
 
     // 6. Negative twin 4: undersized scratch fails closed.
-    require_true(!|nbe|::nb_wrapper_closure_only_views_input_extent_csr_u32(
+    require_true(!|native_bindings|::nb_wrapper_closure_only_views_input_extent_csr_u32(
         80u64,
         0u32,
         @call_edges[..],
-        @ops[..],
+        @operations[..],
         80u64,
         @type_edges[..],
         78u32,
@@ -1624,117 +1671,117 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     crashes? Trap
 {
     // 1. check_unique_boundaries: 48 ascending (0 scratch), 48 reversed (48 vs 47 scratch), dup.
-    mutable asc_ids: [|bd|::RetainedNativeBinding; 48];
-    mutable rev_ids: [|bd|::RetainedNativeBinding; 48];
+    mutable asc_ids: [|bindings|::RetainedNativeBinding; 48];
+    mutable rev_ids: [|bindings|::RetainedNativeBinding; 48];
     fill_ids_48(@mutable asc_ids[..], false, 0u64);
     fill_ids_48(@mutable rev_ids[..], true, 0u64);
     mutable empty_u64: [u64; 0];
     mutable scratch_47: [u64; 47];
     mutable scratch_48: [u64; 48];
-    require_true(|bd|::check_unique_boundaries(@asc_ids[..], @mutable empty_u64[..]) == |bd|::BOUNDARY_UNIQUE_OK);
-    require_true(|bd|::check_unique_boundaries(@rev_ids[..], @mutable scratch_47[..]) == |bd|::BOUNDARY_UNIQUE_CAPACITY);
-    require_true(|bd|::check_unique_boundaries(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    require_true(|bindings|::check_unique_boundaries(@asc_ids[..], @mutable empty_u64[..]) == |bindings|::BOUNDARY_UNIQUE_OK);
+    require_true(|bindings|::check_unique_boundaries(@rev_ids[..], @mutable scratch_47[..]) == |bindings|::BOUNDARY_UNIQUE_CAPACITY);
+    require_true(|bindings|::check_unique_boundaries(@rev_ids[..], @mutable scratch_48[..]) == |bindings|::BOUNDARY_UNIQUE_OK);
     rev_ids[30u64] = rev_ids[5u64];
-    require_true(|bd|::check_unique_boundaries(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_DUPLICATE);
+    require_true(|bindings|::check_unique_boundaries(@rev_ids[..], @mutable scratch_48[..]) == |bindings|::BOUNDARY_UNIQUE_DUPLICATE);
 
     // 2. sort_and_dedup_entry_table_suppliers: 48 reversed paired suppliers -> 24 sorted unique.
-    mutable suppliers: [|bd|::EntryTableSupplier; 48];
+    mutable suppliers: [|bindings|::EntryTableSupplier; 48];
     fill_suppliers_48(@mutable suppliers[..], 0u64);
-    let unique_count: u64 = |bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
+    let unique_count: u64 = |bindings|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
     require_true(unique_count == 24u64);
     require_true(check_suppliers_24(@suppliers[..], 0u64));
     // Re-running on strictly sorted prefix takes O(n) fast path.
-    require_true(|bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[0u64..24u64]) == 24u64);
+    require_true(|bindings|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[0u64..24u64]) == 24u64);
 
     // 3. validate_opaque_applications_roster: 48 sorted/reversed/missing/dup cases.
-    mutable exp_sorted: [|bd|::OpaqueCustodyRow; 48];
-    mutable act_reversed: [|bd|::OpaqueCustodyRow; 48];
+    mutable exp_sorted: [|bindings|::OpaqueCustodyRow; 48];
+    mutable act_reversed: [|bindings|::OpaqueCustodyRow; 48];
     fill_opaque_48(@mutable exp_sorted[..], false, 0u64);
     fill_opaque_48(@mutable act_reversed[..], true, 0u64);
-    mutable empty_rows: [|bd|::OpaqueCustodyRow; 0];
+    mutable empty_rows: [|bindings|::OpaqueCustodyRow; 0];
     mutable empty_seen: [bool8; 0];
-    mutable rows_47: [|bd|::OpaqueCustodyRow; 47];
-    mutable rows_48: [|bd|::OpaqueCustodyRow; 48];
+    mutable rows_47: [|bindings|::OpaqueCustodyRow; 47];
+    mutable rows_48: [|bindings|::OpaqueCustodyRow; 48];
 
     // Identical strictly-sorted rosters succeed with zero scratch.
-    require_true(|bd|::validate_opaque_applications_roster(@exp_sorted[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_sorted[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bindings|::OPAQUE_OK);
     mutable marks: [bool8; 48];
-    require_true(|bd|::validate_opaque_applications_roster(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..47]) == |bd|::OPAQUE_ERR_CAPACITY);
+    require_true(|bindings|::validate_opaque_applications_roster(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..47]) == |bindings|::OPAQUE_ERR_CAPACITY);
     // An already ordered actual roster needs only the seen slots.
-    require_true(|bd|::validate_opaque_applications_roster(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bd|::OPAQUE_OK);
+    require_true(|bindings|::validate_opaque_applications_roster(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bindings|::OPAQUE_OK);
     // Unsorted actual fails closed with undersized 47-slot scratch, succeeds with 48-slot scratch.
-    require_true(|bd|::validate_opaque_applications_roster(@exp_sorted[..], @act_reversed[..], @mutable rows_47[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_CAPACITY);
-    require_true(|bd|::validate_opaque_applications_roster(@exp_sorted[..], @act_reversed[..], @mutable rows_48[..], @mutable marks[..]) == |bd|::OPAQUE_OK);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_sorted[..], @act_reversed[..], @mutable rows_47[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_CAPACITY);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_sorted[..], @act_reversed[..], @mutable rows_48[..], @mutable marks[..]) == |bindings|::OPAQUE_OK);
 
     // Missing custody takes precedence.
-    mutable missing_act: [|bd|::OpaqueCustodyRow; 48] = act_reversed;
+    mutable missing_act: [|bindings|::OpaqueCustodyRow; 48] = act_reversed;
     missing_act[10u64].shape_root = 999u16;
-    require_true(|bd|::validate_opaque_applications_roster(@exp_sorted[..], @missing_act[..], @mutable rows_48[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
+    require_true(|bindings|::validate_opaque_applications_roster(@exp_sorted[..], @missing_act[..], @mutable rows_48[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_MISSING_CUSTODY);
 
     // Duplicate in expected against distinct actual of equal length is refused via inline seen mask.
-    mutable dup_exp: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    mutable dup_exp: [|bindings|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_exp[30u64] = dup_exp[2u64];
-    require_true(|bd|::validate_opaque_applications_roster(@dup_exp[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
-    require_true(|bd|::validate_opaque_applications_roster(@dup_exp[..], @act_reversed[..], @mutable rows_48[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|bindings|::validate_opaque_applications_roster(@dup_exp[..], @exp_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|bindings|::validate_opaque_applications_roster(@dup_exp[..], @act_reversed[..], @mutable rows_48[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_DUP_OR_UNMATCHED);
 
     // Duplicate in actual is refused (both unsorted via actual_scratch and nondecreasing via zero-scratch sorted path).
-    mutable dup_act: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    mutable dup_act: [|bindings|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_act[30u64] = dup_act[2u64];
-    require_true(|bd|::validate_opaque_applications_roster(@dup_exp[..], @dup_act[..], @mutable rows_48[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
-    mutable dup_act_sorted: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    require_true(|bindings|::validate_opaque_applications_roster(@dup_exp[..], @dup_act[..], @mutable rows_48[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    mutable dup_act_sorted: [|bindings|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_act_sorted[3u64] = dup_act_sorted[2u64];
-    require_true(|bd|::validate_opaque_applications_roster(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|bindings|::validate_opaque_applications_roster(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bindings|::OPAQUE_ERR_DUP_OR_UNMATCHED);
 
     machine fill_ids_48(
-        out: @mutable [|bd|::RetainedNativeBinding],
+        output: @mutable [|bindings|::RetainedNativeBinding],
         reversed: bool8,
         index: u64
     )
-        requires out.length >= 48u64 && index <= 48u64
+        requires output.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
     {
         match index < 48u64 {
             true -> {
-                out[index].boundary_id = match reversed {
+                output[index].boundary_id = match reversed {
                     true -> 48u64 - index,
                     _ -> index + 1u64
                 };
-                fill_ids_48(out, reversed, index + 1u64)
+                fill_ids_48(output, reversed, index + 1u64)
             },
             _ -> {}
         };
     }
 
     machine fill_suppliers_48(
-        out: @mutable [|bd|::EntryTableSupplier],
+        output: @mutable [|bindings|::EntryTableSupplier],
         index: u64
     )
-        requires out.length >= 48u64 && index <= 48u64
+        requires output.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
     {
         match index < 48u64 {
             true -> {
                 let key: u64 = 24u64 - (index / 2u64);
                 let kind: u8 = match key <= 12u64 {
-                    true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
-                    _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
+                    true -> |bindings|::SUPPLIER_PHYSICAL_ENTRY,
+                    _ -> |bindings|::SUPPLIER_FOREIGN_EXPORT
                 };
-                out[index] = |bd|::EntryTableSupplier {
+                output[index] = |bindings|::EntryTableSupplier {
                     kind: kind,
                     machine_id: key,
-                    boundary_id: match kind == |bd|::SUPPLIER_PHYSICAL_ENTRY {
+                    boundary_id: match kind == |bindings|::SUPPLIER_PHYSICAL_ENTRY {
                         true -> key * 10u64,
                         _ -> 0u64
                     }
                 };
-                fill_suppliers_48(out, index + 1u64)
+                fill_suppliers_48(output, index + 1u64)
             },
             _ -> {}
         };
     }
 
     machine check_suppliers_24(
-        array: @[|bd|::EntryTableSupplier],
+        array: @[|bindings|::EntryTableSupplier],
         index: u64
     ) -> bool8
         requires array.length >= 24u64 && index <= 24u64
@@ -1744,8 +1791,8 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
             true -> {
                 let key: u64 = index + 1u64;
                 let expected_kind: u8 = match key <= 12u64 {
-                    true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
-                    _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
+                    true -> |bindings|::SUPPLIER_PHYSICAL_ENTRY,
+                    _ -> |bindings|::SUPPLIER_FOREIGN_EXPORT
                 };
                 match array[index].kind == expected_kind && array[index].machine_id == key {
                     true -> check_suppliers_24(array, index + 1u64),
@@ -1758,11 +1805,11 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     }
 
     machine fill_opaque_48(
-        out: @mutable [|bd|::OpaqueCustodyRow],
+        output: @mutable [|bindings|::OpaqueCustodyRow],
         reversed: bool8,
         index: u64
     )
-        requires out.length >= 48u64 && index <= 48u64
+        requires output.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
     {
         match index < 48u64 {
@@ -1771,7 +1818,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                     true -> 48u64 - index,
                     _ -> index + 1u64
                 };
-                out[index] = |bd|::OpaqueCustodyRow {
+                output[index] = |bindings|::OpaqueCustodyRow {
                     shape_root: value as u16,
                     report_fingerprint: value + 10u64,
                     selected_commitment: d32((value * 3u64) as u8),
@@ -1779,7 +1826,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                     schema_version: 1u16,
                     checked_semantic_copy: false
                 };
-                fill_opaque_48(out, reversed, index + 1u64)
+                fill_opaque_48(output, reversed, index + 1u64)
             },
             _ -> {}
         };
@@ -1792,22 +1839,22 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
 {
     let profile: u8 = |native_target|::PROFILE_LINUX_X64;
     let cpu: |native_target|::NativeTarget = |native_target|::target_linux_x64();
-    let policy: u8 = |cc|::policy_native_syscall_for_target(cpu);
-    let word: |cc|::ValueShape = |cc|::ValueShape {
-        class_kind: |cc|::VAL_CLASS_INTEGER,
+    let policy: u8 = |vocabulary|::policy_native_syscall_for_target(cpu);
+    let word: |vocabulary|::ValueShape = |vocabulary|::ValueShape {
+        class_kind: |vocabulary|::VAL_CLASS_INTEGER,
         byte_size: 8,
         alignment: 8,
         ..
     };
-    mutable params: [|cc|::ValueShape; 2] = [word, word];
-    mutable placements: [|pi|::PlacementRef; 2];
-    mutable locations: [|cc|::ValueLocation; 3];
-    mutable clobbers: [|na|::MachineRegister; 42];
+    mutable parameters: [|vocabulary|::ValueShape; 2] = [word, word];
+    mutable placements: [|plan_identity|::PlacementRef; 2];
+    mutable locations: [|vocabulary|::ValueLocation; 3];
+    mutable clobbers: [|native_architecture|::MachineRegister; 42];
     mutable ranges: [|plan_eval|::ByteInterval; 3];
     mutable stack: [|plan_eval|::ByteInterval; 0];
     let entry: |plans|::BoundaryEntryResult = |plans|::evaluate_ordinary_boundary_entry_plan(
         policy,
-        @params[..],
+        @parameters[..],
         true,
         word,
         @mutable placements[..],
@@ -1818,8 +1865,8 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
     );
     let call: |plan_eval|::CallPlanSummary = entry.call;
     require_true(entry.error == 0 && call.param_count == 2 && call.loc_count == 3);
-    mutable hasher: |pi|::PlanHasher;
-    let callbacks: [|pi|::CallbackMatRef; 0] = [];
+    mutable hasher: |plan_identity|::PlanHasher;
+    let callbacks: [|plan_identity|::CallbackMatRef; 0] = [];
     let slots: [u64; 0] = [];
     mutable installed: |physical|::InstalledCalling;
     installed.call = call;
@@ -1844,17 +1891,17 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
             crash Trap;
         }
     };
-    let retained: [|bd|::RetainedCallingAppEntry; 0] = [];
-    let row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+    let retained: [|bindings|::RetainedCallingAppEntry; 0] = [];
+    let row: |bindings|::RetainedNativeBinding = |bindings|::RetainedNativeBinding {
         boundary_id: 1,
         requirement_id: 35,
         abi_id: 19,
         receipt_digest: d32(5),
         contract: d32(6),
-        binding: |bd|::EvaluatedNativeBinding::Syscall { number: 1 },
+        binding: |bindings|::EvaluatedNativeBinding::Syscall { number: 1 },
         ..
     };
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::Admitted { value } ->
             match value.mechanism {
                 |physical|::Mechanism::SystemCall { number } -> require_true(number == 1),
@@ -1866,23 +1913,23 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
             crash Trap;
         }
     };
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..1]) {
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..1]) {
         |physical|::Outcome::InsufficientStorage -> {},
         _ -> {
             crash Trap;
         }
     };
-    params[1].byte_size = 4;
-    params[1].alignment = 4;
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    parameters[1].byte_size = 4;
+    parameters[1].alignment = 4;
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::InvalidPlan -> {},
         _ -> {
             crash Trap;
         }
     };
-    params[1] = word;
-    installed.call.entry_control.number_register = |na|::reg_x86_gpr(7);
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    parameters[1] = word;
+    installed.call.entry_control.number_register = |native_architecture|::reg_x86_gpr(7);
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::InvalidPlan -> {},
         _ -> {
             crash Trap;
@@ -1890,14 +1937,14 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
     };
     installed.call = call;
     installed.application.entry.promise[31] = installed.application.entry.promise[31] ^ 1u8;
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::InvalidPlan -> {},
         _ -> {
             crash Trap;
         }
     };
     installed.application.target = |native_target|::target_windows_x64();
-    match |physical|::realize(row, |native_target|::PROFILE_WINDOWS_X64, installed, @retained[..], @params[..], @mutable placements[..]) {
+    match |physical|::realize(row, |native_target|::PROFILE_WINDOWS_X64, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::UnsupportedTarget -> {},
         _ -> {
             crash Trap;
@@ -1910,12 +1957,12 @@ public machine test_import_stack_is_bound_to_the_receipt_and_profile()
     crashes? Trap
 {
     let profile: u8 = |native_target|::PROFILE_UEFI_X64;
-    let params: [|cc|::ValueShape; 0] = [];
-    mutable placements: [|pi|::PlacementRef; 0];
-    let retained: [|bd|::RetainedCallingAppEntry; 0] = [];
+    let parameters: [|vocabulary|::ValueShape; 0] = [];
+    mutable placements: [|plan_identity|::PlacementRef; 0];
+    let retained: [|bindings|::RetainedCallingAppEntry; 0] = [];
     mutable installed: |physical|::InstalledCalling;
     installed.application.target = |native_target|::target_uefi_x64();
-    installed.application.entry = |bd|::RetainedCallingAppEntry {
+    installed.application.entry = |bindings|::RetainedCallingAppEntry {
         requirement_id: 9,
         abi_id: 4,
         commitment: d32(3),
@@ -1923,25 +1970,25 @@ public machine test_import_stack_is_bound_to_the_receipt_and_profile()
         ..
     };
     installed.application.telescope_matches = true;
-    installed.call.policy = |cc|::policy_native_for_target(installed.application.target);
-    installed.call.entry_control.kind = |cc|::ENTRY_CTRL_CALL_RETURN;
-    mutable row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+    installed.call.policy = |vocabulary|::policy_native_for_target(installed.application.target);
+    installed.call.entry_control.kind = |vocabulary|::ENTRY_CTRL_CALL_RETURN;
+    mutable row: |bindings|::RetainedNativeBinding = |bindings|::RetainedNativeBinding {
         boundary_id: 1,
         requirement_id: 9,
         abi_id: 4,
         receipt_digest: d32(1),
         contract: d32(2),
-        binding: |bd|::EvaluatedNativeBinding::Import { locator: 7 },
+        binding: |bindings|::EvaluatedNativeBinding::Import { locator: 7 },
         ..
     };
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::InvalidStack -> {},
         _ -> {
             crash Trap;
         }
     };
     row.caller_stack_bytes = 4096;
-    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+    match |physical|::realize(row, profile, installed, @retained[..], @parameters[..], @mutable placements[..]) {
         |physical|::Outcome::Admitted { value } ->
             match value.mechanism {
                 |physical|::Mechanism::BuildImport { locator, stack } -> {

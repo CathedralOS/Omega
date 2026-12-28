@@ -161,15 +161,15 @@ machine build_change_both(
 ) -> PackageChangeSummary {
     let src_changed: bool8 = old_p.resolution_id != new_p.resolution_id;
     let assoc_changed: bool8 = old_p.path_hash != new_p.path_hash || (has_accepted_lock && (old_p.nav_hash != new_p.nav_hash || old_p.dep_proj_hash != new_p.dep_proj_hash));
-    let ctx_changed: bool8 = old_p.occ_context_hash != new_p.occ_context_hash;
-    let audit_rec: bool8 = new_p.audit_present || new_p.row_audit_changed || (has_accepted_lock && (src_changed || assoc_changed || ctx_changed));
+    let context_changed: bool8 = old_p.occ_context_hash != new_p.occ_context_hash;
+    let audit_rec: bool8 = new_p.audit_present || new_p.row_audit_changed || (has_accepted_lock && (src_changed || assoc_changed || context_changed));
     PackageChangeSummary {
         key_id: old_p.key_id,
         in_baseline: true,
         in_candidate: true,
         source_changed: src_changed,
         source_association_changed: assoc_changed,
-        occurrence_contexts_changed: ctx_changed,
+        occurrence_contexts_changed: context_changed,
         audit_recommended: audit_rec
     }
 }
@@ -214,15 +214,15 @@ machine assemble_union_loop(
     ni: u64,
     new_count: u64,
     has_accepted_lock: bool8,
-    out: @mutable [PackageChangeSummary],
+    output: @mutable [PackageChangeSummary],
     out_idx: u64
 ) -> u64
     requires old_count <= old_pkgs.length && new_count <= new_pkgs.length
     requires old_count <= 1000000000u64 && new_count <= 1000000000u64
-    requires oi <= old_count && ni <= new_count && out_idx <= out.length
+    requires oi <= old_count && ni <= new_count && out_idx <= output.length
     terminates by old_count - oi + new_count - ni
 {
-    let outcome: u64 = match (out_idx < out.length) {
+    let outcome: u64 = match (out_idx < output.length) {
         true -> {
             let has_old: bool8 = oi < old_count;
             let has_new: bool8 = ni < new_count;
@@ -232,18 +232,28 @@ machine assemble_union_loop(
                     let new_p: PackageSnapshotRow = new_pkgs[ni];
                     match (old_p.key_id < new_p.key_id) {
                         true -> {
-                            out[out_idx] = build_change_old_only(old_p, has_accepted_lock);
-                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, out, out_idx + 1u64)
+                            output[out_idx] = build_change_old_only(old_p, has_accepted_lock);
+                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, output, out_idx + 1u64)
                         },
                         false -> {
                             match (old_p.key_id > new_p.key_id) {
                                 true -> {
-                                    out[out_idx] = build_change_new_only(new_p, has_accepted_lock);
-                                    assemble_union_loop(old_pkgs, oi, old_count, new_pkgs, ni + 1u64, new_count, has_accepted_lock, out, out_idx + 1u64)
+                                    output[out_idx] = build_change_new_only(new_p, has_accepted_lock);
+                                    assemble_union_loop(old_pkgs, oi, old_count, new_pkgs, ni + 1u64, new_count, has_accepted_lock, output, out_idx + 1u64)
                                 },
                                 false -> {
-                                    out[out_idx] = build_change_both(old_p, new_p, has_accepted_lock);
-                                    assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni + 1u64, new_count, has_accepted_lock, out, out_idx + 1u64)
+                                    output[out_idx] = build_change_both(old_p, new_p, has_accepted_lock);
+                                    assemble_union_loop(
+                                        old_pkgs,
+                                        oi + 1u64,
+                                        old_count,
+                                        new_pkgs,
+                                        ni + 1u64,
+                                        new_count,
+                                        has_accepted_lock,
+                                        output,
+                                        out_idx + 1u64
+                                    )
                                 }
                             }
                         }
@@ -252,14 +262,14 @@ machine assemble_union_loop(
                 false -> {
                     match (has_old) {
                         true -> {
-                            out[out_idx] = build_change_old_only(old_pkgs[oi], has_accepted_lock);
-                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, out, out_idx + 1u64)
+                            output[out_idx] = build_change_old_only(old_pkgs[oi], has_accepted_lock);
+                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, output, out_idx + 1u64)
                         },
                         false -> {
                             match (has_new) {
                                 true -> {
-                                    out[out_idx] = build_change_new_only(new_pkgs[ni], has_accepted_lock);
-                                    assemble_union_loop(old_pkgs, oi, old_count, new_pkgs, ni + 1u64, new_count, has_accepted_lock, out, out_idx + 1u64)
+                                    output[out_idx] = build_change_new_only(new_pkgs[ni], has_accepted_lock);
+                                    assemble_union_loop(old_pkgs, oi, old_count, new_pkgs, ni + 1u64, new_count, has_accepted_lock, output, out_idx + 1u64)
                                 },
                                 false -> {
                                     out_idx
@@ -282,9 +292,9 @@ machine assemble_same_subject_loop(
     new_pkgs: @[PackageSnapshotRow],
     package_index: u64,
     package_count: u64,
-    out: @mutable [PackageChangeSummary]
+    output: @mutable [PackageChangeSummary]
 ) -> u64
-    requires package_count <= old_pkgs.length && package_count <= new_pkgs.length && package_count <= out.length
+    requires package_count <= old_pkgs.length && package_count <= new_pkgs.length && package_count <= output.length
     requires package_index <= package_count
     terminates by package_count - package_index
 {
@@ -294,7 +304,7 @@ machine assemble_same_subject_loop(
             let new_package: PackageSnapshotRow = new_pkgs[package_index];
             let context_changed: bool8 = old_package.occ_context_hash != new_package.occ_context_hash;
             let audit_recommended: bool8 = new_package.audit_present || new_package.row_audit_changed || context_changed;
-            out[package_index] = PackageChangeSummary {
+            output[package_index] = PackageChangeSummary {
                 key_id: new_package.key_id,
                 in_baseline: true,
                 in_candidate: true,
@@ -303,7 +313,7 @@ machine assemble_same_subject_loop(
                 occurrence_contexts_changed: context_changed,
                 audit_recommended: audit_recommended
             };
-            assemble_same_subject_loop(old_pkgs, new_pkgs, package_index + 1u64, package_count, out)
+            assemble_same_subject_loop(old_pkgs, new_pkgs, package_index + 1u64, package_count, output)
         },
         false -> {
             package_index
@@ -320,7 +330,7 @@ public machine assemble_package_changes_into(
     new_pkgs: @[PackageSnapshotRow],
     new_count: u64,
     has_accepted_lock: bool8,
-    out: @mutable [PackageChangeSummary]
+    output: @mutable [PackageChangeSummary]
 ) -> u64 {
     let outcome: u64 = match (old_count <= old_pkgs.length && new_count <= new_pkgs.length && old_count <= 1000000000u64 && new_count <= 1000000000u64) {
         false -> {
@@ -333,10 +343,10 @@ public machine assemble_package_changes_into(
                 },
                 true -> {
                     let counts: UnionCountOutcome = count_shared_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, 0u64, 0u64);
-                    let union_len: u64 = (old_count + new_count) - counts.shared_count;
-                    match (union_len <= out.length) {
+                    let union_length: u64 = (old_count + new_count) - counts.shared_count;
+                    match (union_length <= output.length) {
                         false -> 0u64,
-                        true -> assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+                        true -> assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, output, 0u64)
                     }
                 }
             }
@@ -353,7 +363,7 @@ public machine assemble_package_changes_with_subject_fast_path_into(
     new_count: u64,
     has_accepted_lock: bool8,
     same_source_subject: bool8,
-    out: @mutable [PackageChangeSummary]
+    output: @mutable [PackageChangeSummary]
 ) -> u64 {
     let outcome: u64 = match (old_count <= old_pkgs.length && new_count <= new_pkgs.length && old_count <= 1000000000u64 && new_count <= 1000000000u64) {
         false -> {
@@ -365,21 +375,21 @@ public machine assemble_package_changes_with_subject_fast_path_into(
                     0u64
                 },
                 true -> {
-                    match (same_source_subject && has_accepted_lock && old_count == new_count && new_count <= out.length && same_subject_rows_match(
+                    match (same_source_subject && has_accepted_lock && old_count == new_count && new_count <= output.length && same_subject_rows_match(
                             old_pkgs,
                             new_pkgs,
                             new_count,
                             0u64
                         )) {
                         true -> {
-                            assemble_same_subject_loop(old_pkgs, new_pkgs, 0u64, new_count, out)
+                            assemble_same_subject_loop(old_pkgs, new_pkgs, 0u64, new_count, output)
                         },
                         false -> {
                             let counts: UnionCountOutcome = count_shared_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, 0u64, 0u64);
-                            let union_len: u64 = (old_count + new_count) - counts.shared_count;
-                            match (union_len <= out.length) {
+                            let union_length: u64 = (old_count + new_count) - counts.shared_count;
+                            match (union_length <= output.length) {
                                 false -> 0u64,
-                                true -> assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64)
+                                true -> assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, output, 0u64)
                             }
                         }
                     }

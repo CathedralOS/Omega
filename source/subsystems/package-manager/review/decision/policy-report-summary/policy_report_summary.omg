@@ -207,11 +207,11 @@ machine count_boundary_uses(
 {
     let outcome: u64 = match index < uses.length {
         true -> {
-            let next_acc: u64 = match uses[index].at_boundary_or_service {
+            let next_accumulator: u64 = match uses[index].at_boundary_or_service {
                 true -> accumulator + 1,
                 false -> accumulator
             };
-            count_boundary_uses(uses, index + 1, next_acc)
+            count_boundary_uses(uses, index + 1, next_accumulator)
         },
         false -> accumulator
     };
@@ -311,29 +311,29 @@ machine u64_contains_sorted(
 }
 
 machine insert_sorted_unique_u64_shift(
-    out: @mutable [u64],
+    output: @mutable [u64],
     value: u64,
     index: u64
 ) -> u64
-    requires index < out.length
+    requires index < output.length
     terminates by index
 {
     let outcome: u64 = match index > 0 {
         true -> {
-            let prev: u64 = out[index - 1];
-            match prev > value {
+            let previous_value: u64 = output[index - 1];
+            match previous_value > value {
                 true -> {
-                    out[index] = prev;
-                    insert_sorted_unique_u64_shift(out, value, index - 1)
+                    output[index] = previous_value;
+                    insert_sorted_unique_u64_shift(output, value, index - 1)
                 },
                 false -> {
-                    out[index] = value;
+                    output[index] = value;
                     index
                 }
             }
         },
         false -> {
-            out[0] = value;
+            output[0] = value;
             0
         }
     };
@@ -343,52 +343,52 @@ machine insert_sorted_unique_u64_shift(
 machine collect_unique_sorted_services_loop(
     raw_services: @[u64],
     index: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_length: u64
 ) -> DangerousExposureCollectResult
-    requires index <= raw_services.length, out_len <= out.length
-    ensures result.count <= out.length
+    requires index <= raw_services.length, output_length <= output.length
+    ensures result.count <= output.length
     terminates by raw_services.length - index
 {
     let outcome: DangerousExposureCollectResult = match index < raw_services.length {
         true -> {
             let svc: u64 = raw_services[index];
-            match out_len == 0 {
+            match output_length == 0 {
                 true -> {
-                    match out_len < out.length {
+                    match output_length < output.length {
                         true -> {
-                            out[0] = svc;
-                            collect_unique_sorted_services_loop(raw_services, index + 1, out, 1)
+                            output[0] = svc;
+                            collect_unique_sorted_services_loop(raw_services, index + 1, output, 1)
                         },
-                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                        false -> DangerousExposureCollectResult { ok: false, count: output_length }
                     }
                 },
                 false -> {
-                    let last_service: u64 = out[out_len - 1];
+                    let last_service: u64 = output[output_length - 1];
                     match svc > last_service {
                         true -> {
-                            match out_len < out.length {
+                            match output_length < output.length {
                                 true -> {
-                                    out[out_len] = svc;
-                                    collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len + 1)
+                                    output[output_length] = svc;
+                                    collect_unique_sorted_services_loop(raw_services, index + 1, output, output_length + 1)
                                 },
-                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                                false -> DangerousExposureCollectResult { ok: false, count: output_length }
                             }
                         },
                         false ->
                             match svc == last_service {
-                                true -> collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len),
+                                true -> collect_unique_sorted_services_loop(raw_services, index + 1, output, output_length),
                                 false -> {
-                                    let present: bool8 = u64_contains_sorted(out, out_len, svc);
+                                    let present: bool8 = u64_contains_sorted(output, output_length, svc);
                                     match present {
-                                        true -> collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len),
+                                        true -> collect_unique_sorted_services_loop(raw_services, index + 1, output, output_length),
                                         false -> {
-                                            match out_len < out.length {
+                                            match output_length < output.length {
                                                 true -> {
-                                                    let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
-                                                    collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len + 1)
+                                                    let _pos: u64 = insert_sorted_unique_u64_shift(output, svc, output_length);
+                                                    collect_unique_sorted_services_loop(raw_services, index + 1, output, output_length + 1)
                                                 },
-                                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                                                false -> DangerousExposureCollectResult { ok: false, count: output_length }
                                             }
                                         }
                                     }
@@ -398,7 +398,7 @@ machine collect_unique_sorted_services_loop(
                 }
             }
         },
-        false -> DangerousExposureCollectResult { ok: true, count: out_len }
+        false -> DangerousExposureCollectResult { ok: true, count: output_length }
     };
     outcome
 }
@@ -496,29 +496,29 @@ machine pair_contains_sorted(
 }
 
 machine insert_sorted_pair_shift(
-    out: @mutable [DangerousExposurePair],
+    output: @mutable [DangerousExposurePair],
     value: DangerousExposurePair,
     index: u64
 ) -> u64
-    requires index < out.length
+    requires index < output.length
     terminates by index
 {
     let outcome: u64 = match index > 0 {
         true -> {
-            let prev: DangerousExposurePair = out[index - 1];
-            match pair_less(value, prev) {
+            let previous_dangerous_exposure_pair: DangerousExposurePair = output[index - 1];
+            match pair_less(value, previous_dangerous_exposure_pair) {
                 true -> {
-                    out[index] = prev;
-                    insert_sorted_pair_shift(out, value, index - 1)
+                    output[index] = previous_dangerous_exposure_pair;
+                    insert_sorted_pair_shift(output, value, index - 1)
                 },
                 false -> {
-                    out[index] = value;
+                    output[index] = value;
                     index
                 }
             }
         },
         false -> {
-            out[0] = value;
+            output[0] = value;
             0
         }
     };
@@ -531,9 +531,9 @@ machine map_dangerous_exposures_loop(
     exposures: @[CallableServiceExposure],
     index: u64,
     out_pairs: @mutable [DangerousExposurePair],
-    out_len: u64
+    output_length: u64
 ) -> DangerousExposureCollectResult
-    requires danger_count <= sorted_danger_services.length, index <= exposures.length, out_len <= out_pairs.length
+    requires danger_count <= sorted_danger_services.length, index <= exposures.length, output_length <= out_pairs.length
     ensures result.count <= out_pairs.length
     terminates by exposures.length - index
 {
@@ -544,50 +544,65 @@ machine map_dangerous_exposures_loop(
             match is_danger {
                 true -> {
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
-                    match out_len == 0 {
+                    match output_length == 0 {
                         true -> {
-                            match out_len < out_pairs.length {
+                            match output_length < out_pairs.length {
                                 true -> {
                                     out_pairs[0] = pair;
                                     map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, 1)
                                 },
-                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                                false -> DangerousExposureCollectResult { ok: false, count: output_length }
                             }
                         },
                         false -> {
-                            let last_pair: DangerousExposurePair = out_pairs[out_len - 1];
+                            let last_pair: DangerousExposurePair = out_pairs[output_length - 1];
                             match pair_less(last_pair, pair) {
                                 true -> {
-                                    match out_len < out_pairs.length {
+                                    match output_length < out_pairs.length {
                                         true -> {
-                                            out_pairs[out_len] = pair;
-                                            map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len + 1)
+                                            out_pairs[output_length] = pair;
+                                            map_dangerous_exposures_loop(
+                                                sorted_danger_services,
+                                                danger_count,
+                                                exposures,
+                                                index + 1,
+                                                out_pairs,
+                                                output_length + 1
+                                            )
                                         },
-                                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                                        false -> DangerousExposureCollectResult { ok: false, count: output_length }
                                     }
                                 },
                                 false ->
                                     match pair_eq(last_pair, pair) {
-                                        true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len),
+                                        true ->
+                                            map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, output_length),
                                         false -> {
-                                            let dup: bool8 = pair_contains_sorted(out_pairs, out_len, pair);
-                                            match dup {
+                                            let duplicate: bool8 = pair_contains_sorted(out_pairs, output_length, pair);
+                                            match duplicate {
                                                 true ->
-                                                    map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len),
+                                                    map_dangerous_exposures_loop(
+                                                        sorted_danger_services,
+                                                        danger_count,
+                                                        exposures,
+                                                        index + 1,
+                                                        out_pairs,
+                                                        output_length
+                                                    ),
                                                 false -> {
-                                                    match out_len < out_pairs.length {
+                                                    match output_length < out_pairs.length {
                                                         true -> {
-                                                            let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, out_len);
+                                                            let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, output_length);
                                                             map_dangerous_exposures_loop(
                                                                 sorted_danger_services,
                                                                 danger_count,
                                                                 exposures,
                                                                 index + 1,
                                                                 out_pairs,
-                                                                out_len + 1
+                                                                output_length + 1
                                                             )
                                                         },
-                                                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
+                                                        false -> DangerousExposureCollectResult { ok: false, count: output_length }
                                                     }
                                                 }
                                             }
@@ -597,10 +612,10 @@ machine map_dangerous_exposures_loop(
                         }
                     }
                 },
-                false -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len)
+                false -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, output_length)
             }
         },
-        false -> DangerousExposureCollectResult { ok: true, count: out_len }
+        false -> DangerousExposureCollectResult { ok: true, count: output_length }
     };
     outcome
 }
@@ -686,11 +701,11 @@ machine count_matching_u64(
 {
     let outcome: u64 = match index < items.length {
         true -> {
-            let next_acc: u64 = match items[index] == target {
+            let next_accumulator: u64 = match items[index] == target {
                 true -> accumulator + 1,
                 false -> accumulator
             };
-            count_matching_u64(items, target, index + 1, next_acc)
+            count_matching_u64(items, target, index + 1, next_accumulator)
         },
         false -> accumulator
     };
@@ -714,11 +729,11 @@ public machine count_native_execution_providers(
 // =========================================================================
 
 public machine unsafe_authority_is_empty(
-    uses_len: u64,
-    enabled_len: u64,
-    dependencies_len: u64
+    uses_length: u64,
+    enabled_length: u64,
+    dependencies_length: u64
 ) -> bool8 {
-    uses_len == 0 && enabled_len == 0 && dependencies_len == 0
+    uses_length == 0 && enabled_length == 0 && dependencies_length == 0
 }
 
 machine contains_u64(
@@ -793,11 +808,11 @@ machine pol_u64_slot_hash(
 ) -> u64
     ensures result < POL_SET_SLOTS
 {
-    let first_param: u64 = value & 65535u64;
-    let second_param: u64 = (value >> 16u64) & 65535u64;
+    let first_parameter: u64 = value & 65535u64;
+    let second_parameter: u64 = (value >> 16u64) & 65535u64;
     let p2: u64 = (value >> 32u64) & 65535u64;
     let p3: u64 = (value >> 48u64) & 65535u64;
-    let mixed: u64 = first_param + second_param * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let mixed: u64 = first_parameter + second_parameter * 37u64 + p2 * 193u64 + p3 * 521u64;
     let product: u64 = mixed * 40503u64;
     (product >> 4u64) & POL_SET_MASK
 }
@@ -1320,14 +1335,14 @@ public machine select_inspection_targets(
                         false ->
                             match has_accepted_lock {
                                 true -> {
-                                    let acc_sorted: bool8 = is_u64_non_decreasing(accepted_targets, 0);
-                                    let all_ok: bool8 = match !acc_sorted && accepted_targets.length > 12u64 && accepted_targets.length <= POL_SET_CAP {
+                                    let accepted_targets_sorted: bool8 = is_u64_non_decreasing(accepted_targets, 0);
+                                    let all_ok: bool8 = match !accepted_targets_sorted && accepted_targets.length > 12u64 && accepted_targets.length <= POL_SET_CAP {
                                         true -> {
                                             mutable slots: [u16; POL_SET_SLOTS];
                                             pol_build_set_loop(accepted_targets, 0u64, @mutable slots);
                                             all_in_indexed_set_loop(@out_targets[..], byte_length, accepted_targets, @slots, 0u64)
                                         },
-                                        false -> all_present_in_accepted(@out_targets[..], byte_length, accepted_targets, acc_sorted, 0)
+                                        false -> all_present_in_accepted(@out_targets[..], byte_length, accepted_targets, accepted_targets_sorted, 0)
                                     };
                                     match all_ok {
                                         true -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: byte_length },
@@ -1361,10 +1376,10 @@ public machine check_next_inspection_target(
 
 public machine check_inspection_finish(
     completed_targets: u64,
-    admitted_len: u64,
+    admitted_length: u64,
     files_unchanged: bool8
 ) -> u8 {
-    let outcome: u8 = match completed_targets != admitted_len {
+    let outcome: u8 = match completed_targets != admitted_length {
         true -> FINISH_MISSING_TARGETS,
         false ->
             match files_unchanged {

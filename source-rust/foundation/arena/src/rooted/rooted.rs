@@ -505,9 +505,9 @@ impl<T> RootedArena<T> {
 
         let mut next_row = start_row;
         let mut remaining = added;
-        let rem_in_last = self.length % ASSOCIATIONS_PER_PAGE;
-        if rem_in_last != 0 {
-            let fill = (ASSOCIATIONS_PER_PAGE - rem_in_last).min(remaining);
+        let last_page_remainder = self.length % ASSOCIATIONS_PER_PAGE;
+        if last_page_remainder != 0 {
+            let fill = (ASSOCIATIONS_PER_PAGE - last_page_remainder).min(remaining);
             let page = Arc::make_mut(
                 self.associations
                     .last_mut()
@@ -601,9 +601,9 @@ impl<T> RootedArena<T> {
                 .reserve(target_pages - self.associations.len());
         }
 
-        let rem_in_last = self.length % ASSOCIATIONS_PER_PAGE;
-        if rem_in_last != 0 {
-            let fill = (ASSOCIATIONS_PER_PAGE - rem_in_last).min(count);
+        let last_page_remainder = self.length % ASSOCIATIONS_PER_PAGE;
+        if last_page_remainder != 0 {
+            let fill = (ASSOCIATIONS_PER_PAGE - last_page_remainder).min(count);
             let page = Arc::make_mut(
                 self.associations
                     .last_mut()
@@ -801,14 +801,14 @@ impl<T> RootedArena<T> {
                 if left_storage.items.len() != right_storage.items.len() {
                     return self.stored_rows().zip(other.stored_rows()).all(
                         |(
-                            (left_record_ref, left_generation, left_occupied),
-                            (right_record_ref, right_generation, right_occupied),
+                            (left_record_reference, left_generation, left_occupied),
+                            (right_record_reference, right_generation, right_occupied),
                         )| {
                             left_generation == right_generation
                                 && left_occupied == right_occupied
                                 && {
-                                    let left_row = self.record(*left_record_ref);
-                                    let right_row = other.record(*right_record_ref);
+                                    let left_row = self.record(*left_record_reference);
+                                    let right_row = other.record(*right_record_reference);
                                     std::ptr::eq(left_row, right_row) || left_row == right_row
                                 }
                         },
@@ -820,11 +820,11 @@ impl<T> RootedArena<T> {
                     {
                         return false;
                     }
-                    for (&left_addr, &right_addr) in
+                    for (&left_address, &right_address) in
                         left_storage.items.iter().zip(right_storage.items)
                     {
-                        let left_row = self.record(left_addr);
-                        let right_row = other.record(right_addr);
+                        let left_row = self.record(left_address);
+                        let right_row = other.record(right_address);
                         if !std::ptr::eq(left_row, right_row) && left_row != right_row {
                             return false;
                         }
@@ -859,12 +859,12 @@ impl<T> RootedArena<T> {
         }
         self.stored_rows().zip(other.stored_rows()).all(
             |(
-                (left_record_ref, left_generation, left_occupied),
-                (right_record_ref, right_generation, right_occupied),
+                (left_record_reference, left_generation, left_occupied),
+                (right_record_reference, right_generation, right_occupied),
             )| {
                 left_generation == right_generation && left_occupied == right_occupied && {
-                    let left_row = self.record(*left_record_ref);
-                    let right_row = other.record(*right_record_ref);
+                    let left_row = self.record(*left_record_reference);
+                    let right_row = other.record(*right_record_reference);
                     std::ptr::eq(left_row, right_row) || left_row == right_row
                 }
             },
@@ -938,12 +938,13 @@ impl<T: PartialEq> PartialEq for RootedArena<T> {
             && *self.dummy == *other.dummy
             && self.stored_rows().zip(other.stored_rows()).all(
                 |(
-                    (left_record_ref, left_generation, left_occupied),
-                    (right_record_ref, right_generation, right_occupied),
+                    (left_record_reference, left_generation, left_occupied),
+                    (right_record_reference, right_generation, right_occupied),
                 )| {
                     left_generation == right_generation
                         && left_occupied == right_occupied
-                        && self.record(*left_record_ref) == other.record(*right_record_ref)
+                        && self.record(*left_record_reference)
+                            == other.record(*right_record_reference)
                 },
             )
     }

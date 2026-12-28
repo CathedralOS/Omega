@@ -1,4 +1,4 @@
-use bitmask_index.omg as bmi;
+use bitmask_index.omg;
 
 public data Trap {}
 
@@ -10,7 +10,8 @@ public trait Stage00BitmaskIndexTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -21,14 +22,15 @@ machine assert_true(
 
 public machine test_bitmask_cursor_stops_at_source_end()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let starts: [u64; 1] = [1u64];
-    let start: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@starts[..]);
-    assert_true(!|bmi|::next_token_span(@starts[..], 0u64, start).has_token);
+    let start: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(@starts[..]);
+    assert_true(!|bitmask_index|::next_token_span(@starts[..], 0u64, start).has_token);
 
     let padding: [u64; 1] = [1u64 <<% 63u64];
-    let past_end: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@padding[..]);
-    assert_true(!|bmi|::next_token_span(@padding[..], 3u64, past_end).has_token);
+    let past_end: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(@padding[..]);
+    assert_true(!|bitmask_index|::next_token_span(@padding[..], 3u64, past_end).has_token);
 
     check_last_span(3u64);
     check_last_span(4u64);
@@ -38,89 +40,93 @@ public machine test_bitmask_cursor_stops_at_source_end()
         padding_bit: u64
     )
         requires padding_bit < 64u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let masks: [u64; 1] = [1u64 | (1u64 <<% padding_bit)];
-        let cursor: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@masks[..]);
-        let last: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 3u64, cursor);
+        let cursor: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(@masks[..]);
+        let last: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[..], 3u64, cursor);
         assert_true(last.has_token && last.start_offset == 0u64 && last.end_offset == 3u64);
-        let end: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 3u64, last.cursor);
+        let end: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[..], 3u64, last.cursor);
         assert_true(!end.has_token);
-        assert_true(!|bmi|::next_token_span(@masks[..], 3u64, end.cursor).has_token);
+        assert_true(!|bitmask_index|::next_token_span(@masks[..], 3u64, end.cursor).has_token);
     }
 }
 
 public machine test_bitmask_cursor_keeps_both_sides_of_a_chunk_boundary()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 63 spaces, then () and a padding bit at byte 65.
     let masks: [u64; 2] = [1u64 | (1u64 <<% 63u64), 3u64];
-    let cursor: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@masks[..]);
-    let whitespace: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, cursor);
-    let opening: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, whitespace.cursor);
-    let closing: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, opening.cursor);
+    let cursor: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(@masks[..]);
+    let whitespace: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[..], 65u64, cursor);
+    let opening: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[..], 65u64, whitespace.cursor);
+    let closing: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[..], 65u64, opening.cursor);
     assert_true(whitespace.has_token && whitespace.start_offset == 0u64 && whitespace.end_offset == 63u64);
     assert_true(opening.has_token && opening.start_offset == 63u64 && opening.end_offset == 64u64);
     assert_true(closing.has_token && closing.start_offset == 64u64 && closing.end_offset == 65u64);
-    assert_true(!|bmi|::next_token_span(@masks[..], 65u64, closing.cursor).has_token);
+    assert_true(!|bitmask_index|::next_token_span(@masks[..], 65u64, closing.cursor).has_token);
 }
 
 public machine test_bitmask_cursor_and_chunk_range_clearing()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify bit_range edge cases (empty, interior, full 64-bit).
-    assert_true(|bmi|::bit_range(10u64, 10u64) == 0u64);
-    assert_true(|bmi|::bit_range(0u64, 64u64) == 18446744073709551615u64);
-    assert_true(|bmi|::bit_range(2u64, 5u64) == 28u64);
+    assert_true(|bitmask_index|::bit_range(10u64, 10u64) == 0u64);
+    assert_true(|bitmask_index|::bit_range(0u64, 64u64) == 18446744073709551615u64);
+    assert_true(|bitmask_index|::bit_range(2u64, 5u64) == 28u64);
 
     // Clear bytes [60..70) inside chunk [0..64): clears bits 60..64 and records pending_end = 70.
-    let cleared: |bmi|::ClearRangeResult = |bmi|::clear_range_in_chunk(0u64, 64u64, 60u64, 70u64, 18446744073709551615u64, 0u64);
-    assert_true(cleared.starts_mask == |bmi|::bit_range(0u64, 60u64));
+    let cleared: |bitmask_index|::ClearRangeResult = |bitmask_index|::clear_range_in_chunk(0u64, 64u64, 60u64, 70u64, 18446744073709551615u64, 0u64);
+    assert_true(cleared.starts_mask == |bitmask_index|::bit_range(0u64, 60u64));
     assert_true(cleared.pending_end == 70u64);
 
     // Stream tokens across 3 chunks (chunk 0: bits 0 and 5; chunk 1: empty; chunk 2: bit 3 -> byte 131).
     let masks: [u64; 3] = [33u64, 0u64, 8u64];
-    let cursor0: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@masks[0u64..3u64]);
+    let cursor0: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(@masks[0u64..3u64]);
     assert_true(cursor0.has_next_token);
     assert_true(cursor0.next_token_byte_offset == 0u64);
 
-    let step1: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[0u64..3u64], 140u64, cursor0);
-    assert_true(step1.has_token);
-    assert_true(step1.start_offset == 0u64);
-    assert_true(step1.end_offset == 5u64);
+    let first_token_span_step: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[0u64..3u64], 140u64, cursor0);
+    assert_true(first_token_span_step.has_token);
+    assert_true(first_token_span_step.start_offset == 0u64);
+    assert_true(first_token_span_step.end_offset == 5u64);
 
-    let step2: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[0u64..3u64], 140u64, step1.cursor);
-    assert_true(step2.has_token);
-    assert_true(step2.start_offset == 5u64);
-    assert_true(step2.end_offset == 131u64);
+    let second_token_span_step: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[0u64..3u64], 140u64, first_token_span_step.cursor);
+    assert_true(second_token_span_step.has_token);
+    assert_true(second_token_span_step.start_offset == 5u64);
+    assert_true(second_token_span_step.end_offset == 131u64);
 
-    let step3: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[0u64..3u64], 140u64, step2.cursor);
-    assert_true(step3.has_token);
-    assert_true(step3.start_offset == 131u64);
-    assert_true(step3.end_offset == 140u64);
+    let third_token_span_step: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[0u64..3u64], 140u64, second_token_span_step.cursor);
+    assert_true(third_token_span_step.has_token);
+    assert_true(third_token_span_step.start_offset == 131u64);
+    assert_true(third_token_span_step.end_offset == 140u64);
 
-    let step4: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[0u64..3u64], 140u64, step3.cursor);
-    assert_true(!step4.has_token);
+    let fourth_token_span_step: |bitmask_index|::TokenSpanStep = |bitmask_index|::next_token_span(@masks[0u64..3u64], 140u64, third_token_span_step.cursor);
+    assert_true(!fourth_token_span_step.has_token);
 }
 
 public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lengths: [u64; 5] = [100u64, 10u64, 10u64, 40u64, 40u64];
-    mutable ranges: [|bmi|::SourceRange; 4] = [
-        |bmi|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
-        |bmi|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
-        |bmi|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
-        |bmi|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 }
+    mutable ranges: [|bitmask_index|::SourceRange; 4] = [
+        |bitmask_index|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
+        |bitmask_index|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
+        |bitmask_index|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
+        |bitmask_index|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 }
     ];
 
     // Single-worker fast path returns [0..5).
-    let one_range_count: u64 = |bmi|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 1u64, @mutable ranges[0u64..4u64]);
+    let one_range_count: u64 = |bitmask_index|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 1u64, @mutable ranges[0u64..4u64]);
     assert_true(one_range_count == 1u64);
     assert_true(ranges[0u64].first_source_index == 0u64);
     assert_true(ranges[0u64].end_source_index == 5u64);
 
     // 2 workers over total=200 bytes (target=100): worker 0 gets [0..1) (100B), worker 1 gets [1..5) (100B).
-    let two_range_count: u64 = |bmi|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 2u64, @mutable ranges[0u64..4u64]);
+    let two_range_count: u64 = |bitmask_index|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 2u64, @mutable ranges[0u64..4u64]);
     assert_true(two_range_count == 2u64);
     assert_true(ranges[0u64].first_source_index == 0u64);
     assert_true(ranges[0u64].end_source_index == 1u64);
@@ -128,7 +134,7 @@ public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
     assert_true(ranges[1u64].end_source_index == 5u64);
 
     // 3 workers over total=200 bytes: covers [0..5) contiguously with non-empty ranges.
-    let three_range_count: u64 = |bmi|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 3u64, @mutable ranges[0u64..4u64]);
+    let three_range_count: u64 = |bitmask_index|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 3u64, @mutable ranges[0u64..4u64]);
     assert_true(three_range_count == 3u64);
     assert_true(ranges[0u64].first_source_index == 0u64);
     assert_true(ranges[0u64].end_source_index == 1u64);
@@ -140,19 +146,20 @@ public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
 
 public machine test_ranges_include_ties_and_reserve_work_for_later_workers()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap {
-    mutable ranges: [|bmi|::SourceRange; 3];
+    crashes? Trap
+{
+    mutable ranges: [|bitmask_index|::SourceRange; 3];
     let tie: [u64; 3] = [2, 4, 2];
     let overshoot: [u64; 3] = [2, 4, 1];
     let empty_files: [u64; 4] = [0, 0, 0, 0];
     let skewed: [u64; 3] = [0, 4, 0];
-    assert_true(|bmi|::compute_byte_balanced_ranges(@tie[..], 2, @mutable ranges[..]) == 2);
+    assert_true(|bitmask_index|::compute_byte_balanced_ranges(@tie[..], 2, @mutable ranges[..]) == 2);
     assert_true(ranges[0].end_source_index == 2 && ranges[1].first_source_index == 2);
-    assert_true(|bmi|::compute_byte_balanced_ranges(@overshoot[..], 2, @mutable ranges[..]) == 2);
+    assert_true(|bitmask_index|::compute_byte_balanced_ranges(@overshoot[..], 2, @mutable ranges[..]) == 2);
     assert_true(ranges[0].end_source_index == 1 && ranges[1].first_source_index == 1);
-    assert_true(|bmi|::compute_byte_balanced_ranges(@empty_files[..], 2, @mutable ranges[..]) == 2);
+    assert_true(|bitmask_index|::compute_byte_balanced_ranges(@empty_files[..], 2, @mutable ranges[..]) == 2);
     assert_true(ranges[0].end_source_index == 2 && ranges[1].first_source_index == 2);
-    assert_true(|bmi|::compute_byte_balanced_ranges(@skewed[..], 8, @mutable ranges[..]) == 3);
+    assert_true(|bitmask_index|::compute_byte_balanced_ranges(@skewed[..], 8, @mutable ranges[..]) == 3);
     assert_true(ranges[0].first_source_index == 0 && ranges[0].end_source_index == 1);
     assert_true(ranges[1].first_source_index == 1 && ranges[1].end_source_index == 2);
     assert_true(ranges[2].first_source_index == 2 && ranges[2].end_source_index == 3);

@@ -642,9 +642,9 @@ fn integer_float_exact_refuses_unguarded_exact_arithmetic_on_narrow_carriers() {
     // `50_000 * 50_000 + 1 = 2_500_000_001` has `scalar_type() == u16`, but is
     // outside `u16` and NOT exact in `Binary32` (requires 32 significand bits).
     let product = ScalarTerm::exact_integer_multiply(u16_ty, fifty_k.clone(), fifty_k).unwrap();
-    let non_exact_expr = ScalarTerm::exact_integer_add(u16_ty, product, one).unwrap();
+    let non_exact_expression = ScalarTerm::exact_integer_add(u16_ty, product, one).unwrap();
     let unsound = Proposition::IntegerIeeeFloatExact {
-        source: non_exact_expr,
+        source: non_exact_expression,
         target: IeeeFloatFormat::Binary32,
     };
     let proof = ProofNode {
@@ -657,15 +657,16 @@ fn integer_float_exact_refuses_unguarded_exact_arithmetic_on_narrow_carriers() {
     );
 
     // Positive twins: declared `u16` values and closed `u16` literals remain accepted.
-    let val = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u16_ty));
-    let ctx = PropositionContext::from_value_types([(ValueId::new(1).unwrap(), val.scalar_type())])
-        .unwrap();
+    let value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u16_ty));
+    let context =
+        PropositionContext::from_value_types([(ValueId::new(1).unwrap(), value.scalar_type())])
+            .unwrap();
     let sound_val = Proposition::IntegerIeeeFloatExact {
-        source: val,
+        source: value,
         target: IeeeFloatFormat::Binary32,
     };
     accept_proof_evidence(
-        &ctx,
+        &context,
         &sound_val,
         &[],
         &[],

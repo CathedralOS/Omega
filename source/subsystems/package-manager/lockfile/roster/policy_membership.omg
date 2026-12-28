@@ -112,7 +112,7 @@ machine scan_owner_context(
     sorted_baselines: @[PolicyBaselineRow],
     bound: u64,
     index: u64,
-    owner_pkg: u64,
+    owner_package: u64,
     context_id: u32
 ) -> bool8
     requires index <= bound
@@ -122,12 +122,12 @@ machine scan_owner_context(
         true -> false,
         false -> {
             let row: PolicyBaselineRow = sorted_baselines[index];
-            match row.package_id != owner_pkg {
+            match row.package_id != owner_package {
                 true -> false,
                 false ->
                     match row.context_id == context_id {
                         true -> true,
-                        false -> scan_owner_context(sorted_baselines, bound, index + 1u64, owner_pkg, context_id)
+                        false -> scan_owner_context(sorted_baselines, bound, index + 1u64, owner_package, context_id)
                     }
             }
         }
@@ -169,22 +169,22 @@ machine is_baselines_sorted_by_pkg(
 machine has_matching_owner_in_context_unchecked(
     sorted_baselines: @[PolicyBaselineRow],
     count: u64,
-    owner_pkg: u64,
+    owner_package: u64,
     context_id: u32
 ) -> bool8
     requires count <= sorted_baselines.length
 {
-    let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
+    let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_package);
     transition start > count {
         true -> false,
-        false -> scan_owner_context(sorted_baselines, count, start, owner_pkg, context_id)
+        false -> scan_owner_context(sorted_baselines, count, start, owner_package, context_id)
     }
 }
 
 public machine has_matching_owner_in_context(
     sorted_baselines: @[PolicyBaselineRow],
     count: u64,
-    owner_pkg: u64,
+    owner_package: u64,
     context_id: u32
 ) -> bool8 {
     let outcome: bool8 = match count > sorted_baselines.length {
@@ -192,7 +192,7 @@ public machine has_matching_owner_in_context(
         false ->
             match !is_baselines_sorted_by_pkg(sorted_baselines, count) {
                 true -> false,
-                false -> has_matching_owner_in_context_unchecked(sorted_baselines, count, owner_pkg, context_id)
+                false -> has_matching_owner_in_context_unchecked(sorted_baselines, count, owner_package, context_id)
             }
     };
     outcome
@@ -200,12 +200,12 @@ public machine has_matching_owner_in_context(
 
 machine validate_baselines_step(
     sorted_packages: @[u64],
-    pkg_count: u64,
+    package_count: u64,
     sorted_baselines: @[PolicyBaselineRow],
     bound: u64,
     index: u64
 ) -> MembershipVerdict
-    requires pkg_count <= sorted_packages.length
+    requires package_count <= sorted_packages.length
     requires bound <= sorted_baselines.length
     requires index <= bound
     terminates by bound - index
@@ -214,17 +214,17 @@ machine validate_baselines_step(
         true -> MembershipVerdict::Valid,
         false -> {
             let row: PolicyBaselineRow = sorted_baselines[index];
-            match !binary_search_u64_step(sorted_packages, 0u64, pkg_count, row.package_id) || !binary_search_u64_step(
+            match !binary_search_u64_step(sorted_packages, 0u64, package_count, row.package_id) || !binary_search_u64_step(
                     sorted_packages,
                     0u64,
-                    pkg_count,
+                    package_count,
                     row.referenced_pkg
                 ) {
                 true -> MembershipVerdict::MissingSourcePackage,
                 false ->
                     match row.has_boundary_owner && !has_matching_owner_in_context_unchecked(sorted_baselines, bound, row.owner_pkg, row.context_id) {
                         true -> MembershipVerdict::BoundaryApplicationMismatch,
-                        false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, index + 1u64)
+                        false -> validate_baselines_step(sorted_packages, package_count, sorted_baselines, bound, index + 1u64)
                     }
             }
         }
@@ -234,14 +234,14 @@ machine validate_baselines_step(
 
 public machine validate_policy_source_membership(
     sorted_packages: @[u64],
-    pkg_count: u64,
+    package_count: u64,
     sorted_baselines: @[PolicyBaselineRow],
     baseline_count: u64
 ) -> MembershipVerdict {
-    let outcome: MembershipVerdict = match pkg_count > sorted_packages.length || baseline_count > sorted_baselines.length {
+    let outcome: MembershipVerdict = match package_count > sorted_packages.length || baseline_count > sorted_baselines.length {
         true -> MembershipVerdict::AllocationLimitExceeded,
         false ->
-            match !is_u64_sorted(sorted_packages, pkg_count) {
+            match !is_u64_sorted(sorted_packages, package_count) {
                 true -> MembershipVerdict::MissingSourcePackage,
                 false ->
                     match !is_baselines_sorted_by_pkg(sorted_baselines, baseline_count) {
@@ -249,7 +249,7 @@ public machine validate_policy_source_membership(
                         false ->
                             match baseline_count == 0u64 {
                                 true -> MembershipVerdict::Valid,
-                                false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, baseline_count, 0u64)
+                                false -> validate_baselines_step(sorted_packages, package_count, sorted_baselines, baseline_count, 0u64)
                             }
                     }
             }
@@ -510,12 +510,12 @@ machine charge_index_budget(
 // single-entry zero-index fast paths, and already-sorted sort-skip.
 public machine validate_policy_source_membership_budgeted(
     packages: @mutable [u64],
-    pkg_count: u64,
+    package_count: u64,
     baselines: @mutable [PolicyBaselineRow],
     baseline_count: u64,
     maximum_owned_bytes: u64
 ) -> MembershipIndexStats {
-    let outcome: MembershipIndexStats = match pkg_count > packages.length || baseline_count > baselines.length {
+    let outcome: MembershipIndexStats = match package_count > packages.length || baseline_count > baselines.length {
         true ->
             MembershipIndexStats {
                 verdict: MembershipVerdict::AllocationLimitExceeded,
@@ -533,8 +533,8 @@ public machine validate_policy_source_membership_budgeted(
                         sorted_baselines_performed: false
                     },
                 false -> {
-                    let pkg_charge: IndexChargeResult = charge_index_budget(maximum_owned_bytes, pkg_count, PACKAGE_IDENTITY_ENTRY_BYTES);
-                    match !pkg_charge.ok {
+                    let package_charge: IndexChargeResult = charge_index_budget(maximum_owned_bytes, package_count, PACKAGE_IDENTITY_ENTRY_BYTES);
+                    match !package_charge.ok {
                         true ->
                             MembershipIndexStats {
                                 verdict: MembershipVerdict::AllocationLimitExceeded,
@@ -543,7 +543,7 @@ public machine validate_policy_source_membership_budgeted(
                                 sorted_baselines_performed: false
                             },
                         false -> {
-                            let base_charge: IndexChargeResult = charge_index_budget(pkg_charge.remaining, baseline_count, BASELINE_INDEX_ENTRY_BYTES);
+                            let base_charge: IndexChargeResult = charge_index_budget(package_charge.remaining, baseline_count, BASELINE_INDEX_ENTRY_BYTES);
                             match !base_charge.ok {
                                 true ->
                                     MembershipIndexStats {
@@ -553,9 +553,9 @@ public machine validate_policy_source_membership_budgeted(
                                         sorted_baselines_performed: false
                                     },
                                 false -> {
-                                    let did_sort_pkgs: bool8 = sort_u64_if_needed(packages, pkg_count);
+                                    let did_sort_pkgs: bool8 = sort_u64_if_needed(packages, package_count);
                                     let did_sort_bases: bool8 = sort_baselines_if_needed(baselines, baseline_count);
-                                    let verdict: MembershipVerdict = validate_baselines_step(@packages[..], pkg_count, @baselines[..], baseline_count, 0u64);
+                                    let verdict: MembershipVerdict = validate_baselines_step(@packages[..], package_count, @baselines[..], baseline_count, 0u64);
                                     MembershipIndexStats {
                                         verdict: verdict,
                                         remaining_owned_bytes: base_charge.remaining,

@@ -776,11 +776,11 @@ machine scan(
             let outcome: bool8 = match token_index > 0 {
                 true -> {
                     let kind: u16 = tokens[token_index].kind;
-                    let is_path_tok: bool8 = kind == |lex|::TOK_IDENT || kind == |lex|::TOK_INT || (kind >= 10 && kind <= 39 && kind != |lex|::TOK_AS)
+                    let is_path_token: bool8 = kind == |lex|::TOK_IDENT || kind == |lex|::TOK_INT || (kind >= 10 && kind <= 39 && kind != |lex|::TOK_AS)
                         || kind == |lex|::TOK_SLASH || kind == |lex|::TOK_MINUS || kind == |lex|::TOK_DOT || kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_RBRACE;
                     match {
                         kind == |lex|::TOK_USE -> true,
-                        is_path_tok -> walk_use_path_prefix(tokens, token_index - 1),
+                        is_path_token -> walk_use_path_prefix(tokens, token_index - 1),
                         _ -> false
                     }
                 },

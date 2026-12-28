@@ -146,7 +146,7 @@ pub fn core_policy_domain_identity(
             atom(Label::Path, &declaration_path),
         ],
     );
-    let carrier_arg = compound(
+    let carrier_argument = compound(
         TypeForm::Named,
         [atom(
             Label::Name,
@@ -155,7 +155,7 @@ pub fn core_policy_domain_identity(
     );
     Some(compound(
         TypeForm::Generic,
-        [atom(Label::Name, &declaration), carrier_arg],
+        [atom(Label::Name, &declaration), carrier_argument],
     ))
 }
 

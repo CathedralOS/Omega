@@ -251,19 +251,19 @@ public machine decide_bitwise_relation_into(
         let outcome: u8 = match row < rows {
             true -> {
                 eval_tape(tape, mask, row, values, 0u64);
-                let lhs: u64 = values[left_idx] ^ bias;
-                let rhs: u64 = values[right_idx] ^ bias;
+                let left_hand_side: u64 = values[left_idx] ^ bias;
+                let right_hand_side: u64 = values[right_idx] ^ bias;
                 match rel == REL_EQ {
                     true ->
-                        match lhs != rhs {
+                        match left_hand_side != right_hand_side {
                             true -> KERNEL_DECIDE_FALSE,
                             false -> eval_rows(rel, mask, bias, tape, left_idx, right_idx, values, row + 1u64, rows, may_be_greater, must_be_less)
                         },
                     false -> {
-                        let not_rhs: u64 = rhs ^ mask;
-                        let not_lhs: u64 = lhs ^ mask;
-                        let next_mbg: u64 = may_be_greater | (lhs & not_rhs);
-                        let next_mbl: u64 = must_be_less & (not_lhs & rhs);
+                        let not_right_hand_side: u64 = right_hand_side ^ mask;
+                        let not_left_hand_side: u64 = left_hand_side ^ mask;
+                        let next_mbg: u64 = may_be_greater | (left_hand_side & not_right_hand_side);
+                        let next_mbl: u64 = must_be_less & (not_left_hand_side & right_hand_side);
                         eval_rows(rel, mask, bias, tape, left_idx, right_idx, values, row + 1u64, rows, next_mbg, next_mbl)
                     }
                 }
@@ -425,11 +425,11 @@ public machine decide_additive_dfa_into(
         let outcome: u16 = match index < cmps.length {
             true -> {
                 let count: AdditiveCmp = cmps[index];
-                let next_acc: u16 = match count.rel == REL_LT {
+                let next_accumulator: u16 = match count.rel == REL_LT {
                     true -> accumulator,
                     false -> accumulator | count.state_bit
                 };
-                compute_initial_state(cmps, index + 1u64, next_acc)
+                compute_initial_state(cmps, index + 1u64, next_accumulator)
             },
             false -> accumulator
         };
@@ -524,28 +524,28 @@ public machine decide_additive_dfa_into(
         {
             let outcome: u16 = match index < cmps.length {
                 true -> {
-                    let cmp: AdditiveCmp = cmps[index];
-                    let li: u64 = match (cmp.left as u64) < terms_len {
-                        true -> cmp.left as u64,
+                    let additive_comparison: AdditiveCmp = cmps[index];
+                    let li: u64 = match (additive_comparison.left as u64) < terms_len {
+                        true -> additive_comparison.left as u64,
                         false -> 0u64
                     };
-                    let ri: u64 = match (cmp.right as u64) < terms_len {
-                        true -> cmp.right as u64,
+                    let ri: u64 = match (additive_comparison.right as u64) < terms_len {
+                        true -> additive_comparison.right as u64,
                         false -> 0u64
                     };
                     let left_flag: bool8 = vals[li] != sign_bit;
                     let flag: bool8 = vals[ri] != sign_bit;
-                    let prev: bool8 = (before & cmp.state_bit) != 0u16;
-                    let yes: bool8 = match cmp.rel == REL_EQ {
-                        true -> prev && (left_flag == flag),
+                    let previous: bool8 = (before & additive_comparison.state_bit) != 0u16;
+                    let yes: bool8 = match additive_comparison.rel == REL_EQ {
+                        true -> previous && (left_flag == flag),
                         false ->
                             match left_flag == flag {
-                                true -> prev,
+                                true -> previous,
                                 false -> flag
                             }
                     };
                     let next_after: u16 = match yes {
-                        true -> after | cmp.state_bit,
+                        true -> after | additive_comparison.state_bit,
                         false -> after
                     };
                     eval_cmps(sign_bit, before, cmps, terms_len, vals, index + 1u64, next_after)
@@ -579,14 +579,14 @@ public machine decide_additive_dfa_into(
             true -> {
                 let after: u16 = eval_step(position, sign_bit, row, before, terms, cmps, vals);
                 let after_masked: u64 = (after as u64) & 1023u64;
-                let word_idx: u64 = after_masked >> 6u32;
+                let word_index: u64 = after_masked >> 6u32;
                 let bit_mask: u64 = 1u64 << ((after_masked & 63u64) as u32);
-                match (seen_bits[word_idx] & bit_mask) != 0u64 {
+                match (seen_bits[word_index] & bit_mask) != 0u64 {
                     true -> expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals),
                     false ->
                         match next_len < 1024u64 {
                             true -> {
-                                seen_bits[word_idx] = seen_bits[word_idx] | bit_mask;
+                                seen_bits[word_index] = seen_bits[word_index] | bit_mask;
                                 next_states[next_len] = after_masked as u16;
                                 expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len + 1u64, seen_bits, vals)
                             },
@@ -621,8 +621,8 @@ public machine decide_additive_dfa_into(
     {
         let outcome: u64 = match index < cur_len {
             true -> {
-                let updated_len: u64 = expand_rows(position, sign_bit, cur_states[index], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
-                expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, index + 1u64, next_states, updated_len, seen_bits, vals)
+                let updated_length: u64 = expand_rows(position, sign_bit, cur_states[index], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
+                expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, index + 1u64, next_states, updated_length, seen_bits, vals)
             },
             false -> next_len
         };
@@ -733,18 +733,18 @@ public machine decide_unconditional_remainder_bound(
     let outcome: bool8 = match divisor == 0i64 || divisor <= -9223372036854775807i64 {
         true -> false,
         false -> {
-            let max_rem: i64 = abs_minus_one_i64(divisor);
+            let maximum_remainder: i64 = abs_minus_one_i64(divisor);
             match term_on_left {
                 true ->
                     match strict {
-                        true -> max_rem < bound,
-                        false -> max_rem <= bound
+                        true -> maximum_remainder < bound,
+                        false -> maximum_remainder <= bound
                     },
                 false -> {
-                    let min_rem: i64 = 0i64 - max_rem;
+                    let minimum_remainder: i64 = 0i64 - maximum_remainder;
                     match strict {
-                        true -> bound < min_rem,
-                        false -> bound <= min_rem
+                        true -> bound < minimum_remainder,
+                        false -> bound <= minimum_remainder
                     }
                 }
             }
@@ -808,7 +808,7 @@ public machine decide_quotient_or_remainder_implication(
                         false -> {
                             let max_mag: i64 = abs_minus_one_i64(divisor);
                             let neg_mag: i64 = 0i64 - max_mag;
-                            let rem_min: i64 = match lower.present && upper.present {
+                            let minimum_remainder: i64 = match lower.present && upper.present {
                                 true ->
                                     match lower.value <= -9223372036854775807i64 || upper.value <= -9223372036854775807i64 {
                                         true -> neg_mag,
@@ -833,7 +833,7 @@ public machine decide_quotient_or_remainder_implication(
                                         false -> neg_mag
                                     }
                             };
-                            let rem_max: i64 = match lower.present && upper.present {
+                            let maximum_remainder: i64 = match lower.present && upper.present {
                                 true ->
                                     match lower.value <= -9223372036854775807i64 || upper.value <= -9223372036854775807i64 {
                                         true -> max_mag,
@@ -861,13 +861,13 @@ public machine decide_quotient_or_remainder_implication(
                             match term_on_left {
                                 true ->
                                     match strict {
-                                        true -> rem_max < bound,
-                                        false -> rem_max <= bound
+                                        true -> maximum_remainder < bound,
+                                        false -> maximum_remainder <= bound
                                     },
                                 false ->
                                     match strict {
-                                        true -> bound < rem_min,
-                                        false -> bound <= rem_min
+                                        true -> bound < minimum_remainder,
+                                        false -> bound <= minimum_remainder
                                     }
                             }
                         }
@@ -1177,23 +1177,32 @@ machine eval_closed_imt(
                                                                 }
                                                         },
                                                     false -> {
-                                                        let lhs: i64 = flhs[top];
-                                                        let rhs: i64 = child_val;
+                                                        let left_hand_side: i64 = flhs[top];
+                                                        let right_hand_side: i64 = child_val;
                                                         let outcome: ClosedEvalResult = match node.kind == IMT_ADD {
-                                                            true -> checked_add_i64(lhs, rhs),
+                                                            true -> checked_add_i64(left_hand_side, right_hand_side),
                                                             false ->
                                                                 match node.kind == IMT_SUB {
-                                                                    true -> checked_sub_i64(lhs, rhs),
+                                                                    true -> checked_sub_i64(left_hand_side, right_hand_side),
                                                                     false ->
                                                                         match node.kind == IMT_MUL {
-                                                                            true -> checked_mul_i64(lhs, rhs),
+                                                                            true -> checked_mul_i64(left_hand_side, right_hand_side),
                                                                             false ->
-                                                                                match rhs == 0i64 || lhs < -9223372036854775807i64 || rhs < -9223372036854775807i64 {
+                                                                                match right_hand_side == 0i64 || left_hand_side < -9223372036854775807i64
+                                                                                        || right_hand_side < -9223372036854775807i64 {
                                                                                     true -> ClosedEvalResult { ok: false, value: 0i64 },
                                                                                     false ->
                                                                                         match node.kind == IMT_QUOT {
-                                                                                            true -> ClosedEvalResult { ok: true, value: lhs / rhs },
-                                                                                            false -> ClosedEvalResult { ok: true, value: lhs % rhs }
+                                                                                            true ->
+                                                                                                ClosedEvalResult {
+                                                                                                    ok: true,
+                                                                                                    value: left_hand_side / right_hand_side
+                                                                                                },
+                                                                                            false ->
+                                                                                                ClosedEvalResult {
+                                                                                                    ok: true,
+                                                                                                    value: left_hand_side % right_hand_side
+                                                                                                }
                                                                                         }
                                                                                 }
                                                                         }
@@ -1230,19 +1239,19 @@ machine try_match_product_and_remainder(
     let outcome: QuotientReconstruction = match pi < nodes.length && ri < nodes.length {
         false -> no_reconstruction(),
         true -> {
-            let rem_node: IntMathTermNode = nodes[ri];
+            let remainder_node: IntMathTermNode = nodes[ri];
             let prod_node: IntMathTermNode = nodes[pi];
-            match rem_node.kind == IMT_REM && prod_node.kind == IMT_MUL && imt_equal(nodes, rem_node.left, dividend, 32u64) {
+            match remainder_node.kind == IMT_REM && prod_node.kind == IMT_MUL && imt_equal(nodes, remainder_node.left, dividend, 32u64) {
                 false -> no_reconstruction(),
                 true -> {
-                    let divisor: u16 = rem_node.right;
+                    let divisor: u16 = remainder_node.right;
                     let fi: u64 = prod_node.left as u64;
                     let si: u64 = prod_node.right as u64;
                     let match_quot_first: bool8 = match fi < nodes.length {
                         false -> false,
                         true -> {
                             let qn: IntMathTermNode = nodes[fi];
-                            qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, rem_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
+                            qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, remainder_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
                                 && imt_equal(nodes, prod_node.right, divisor, 32u64)
                         }
                     };
@@ -1261,7 +1270,7 @@ machine try_match_product_and_remainder(
                                 false -> false,
                                 true -> {
                                     let qn: IntMathTermNode = nodes[si];
-                                    qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, rem_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
+                                    qn.kind == IMT_QUOT && imt_equal(nodes, qn.left, remainder_node.left, 32u64) && imt_equal(nodes, qn.right, divisor, 32u64)
                                         && imt_equal(nodes, prod_node.left, divisor, 32u64)
                                 }
                             };
@@ -1296,21 +1305,21 @@ machine try_match_reconstruction_side(
     let outcome: QuotientReconstruction = match ei < nodes.length {
         false -> no_reconstruction(),
         true -> {
-            let expr_node: IntMathTermNode = nodes[ei];
-            match expr_node.kind == IMT_ADD {
+            let expression_node: IntMathTermNode = nodes[ei];
+            match expression_node.kind == IMT_ADD {
                 false -> no_reconstruction(),
                 true -> {
                     let first_try: QuotientReconstruction = try_match_product_and_remainder(
                         nodes,
                         dividend,
-                        expr_node.left,
-                        expr_node.right,
+                        expression_node.left,
+                        expression_node.right,
                         dividend_first,
                         false
                     );
                     match first_try.matched {
                         true -> first_try,
-                        false -> try_match_product_and_remainder(nodes, dividend, expr_node.right, expr_node.left, dividend_first, true)
+                        false -> try_match_product_and_remainder(nodes, dividend, expression_node.right, expression_node.left, dividend_first, true)
                     }
                 }
             }

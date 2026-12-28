@@ -10,8 +10,8 @@
 // - `source_consumption_test.omg` — package tests
 
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
-use {wire}/hashes/digest_encoder.omg as dde;
-use source_provenance.omg as sp;
+use {wire}/hashes/digest_encoder.omg;
+use source_provenance.omg;
 
 // `canonical_root_role` (`source_consumption.rs:115`).
 public const CONSUMPTION_ROLE_PACKAGE: u8 = 0u8;
@@ -68,11 +68,11 @@ machine cmp_bytes(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match left_slice.length < bytes.length {
+    let minimum_length: u64 = match left_slice.length < bytes.length {
         true -> left_slice.length,
         false -> bytes.length
     };
-    walk(left_slice, bytes, min_len, 0u64)
+    walk(left_slice, bytes, minimum_length, 0u64)
 
     machine walk(
         first_value: @[u8],
@@ -148,7 +148,7 @@ machine cmp_opt_bytes(
 
 machine cmp_segment_lists(
     pool: @[u8],
-    segs: @[|sp|::SegmentSpan],
+    segs: @[|source_provenance|::SegmentSpan],
     a_start: u64,
     a_len: u64,
     b_start: u64,
@@ -157,15 +157,15 @@ machine cmp_segment_lists(
     requires a_start <= segs.length && a_len <= segs.length - a_start
     requires b_start <= segs.length && b_len <= segs.length - b_start
 {
-    let min_len: u64 = match a_len < b_len {
+    let minimum_length: u64 = match a_len < b_len {
         true -> a_len,
         false -> b_len
     };
-    walk(pool, segs, a_start, a_len, b_start, b_len, min_len, 0u64)
+    walk(pool, segs, a_start, a_len, b_start, b_len, minimum_length, 0u64)
 
     machine walk(
         pool: @[u8],
-        segs: @[|sp|::SegmentSpan],
+        segs: @[|source_provenance|::SegmentSpan],
         a_start: u64,
         a_len: u64,
         b_start: u64,
@@ -180,10 +180,10 @@ machine cmp_segment_lists(
     {
         let outcome: i8 = match index < limit {
             true -> {
-                let sa: |sp|::SegmentSpan = segs[a_start + index];
-                let sb: |sp|::SegmentSpan = segs[b_start + index];
-                let sa_s: u64 = sa.start;
-                let sa_l: u64 = sa.len;
+                let segment_span: |source_provenance|::SegmentSpan = segs[a_start + index];
+                let sb: |source_provenance|::SegmentSpan = segs[b_start + index];
+                let sa_s: u64 = segment_span.start;
+                let sa_l: u64 = segment_span.len;
                 let sb_s: u64 = sb.start;
                 let sb_l: u64 = sb.len;
                 match sa_s <= pool.length && sa_l <= pool.length - sa_s {
@@ -214,13 +214,13 @@ public const CMP_ERR_OOB: i8 = 2i8;
 // ignoring `byte_count` and `content_digest` (`source_consumption.rs::same_source_coordinate`).
 // Returns CMP_ERR_OOB (2i8) if any present namespace or segment span is out of bounds.
 public machine compare_source_coordinates(
-    left: |sp|::ConsumedSourceUnitRow,
-    right: |sp|::ConsumedSourceUnitRow,
+    left: |source_provenance|::ConsumedSourceUnitRow,
+    right: |source_provenance|::ConsumedSourceUnitRow,
     pool: @[u8],
-    segments: @[|sp|::SegmentSpan]
+    segments: @[|source_provenance|::SegmentSpan]
 ) -> i8 {
-    let ra: u8 = |sp|::unit_kind_ord_rank(left.kind);
-    let rb: u8 = |sp|::unit_kind_ord_rank(right.kind);
+    let ra: u8 = |source_provenance|::unit_kind_ord_rank(left.kind);
+    let rb: u8 = |source_provenance|::unit_kind_ord_rank(right.kind);
     let outcome: i8 = match ra != rb {
         true ->
             match ra < rb {
@@ -273,20 +273,20 @@ public machine compare_source_coordinates(
 }
 
 public machine same_source_coordinate(
-    left: |sp|::ConsumedSourceUnitRow,
-    right: |sp|::ConsumedSourceUnitRow,
+    left: |source_provenance|::ConsumedSourceUnitRow,
+    right: |source_provenance|::ConsumedSourceUnitRow,
     pool: @[u8],
-    segments: @[|sp|::SegmentSpan]
+    segments: @[|source_provenance|::SegmentSpan]
 ) -> bool8 {
     compare_source_coordinates(left, right, pool, segments) == 0i8
 }
 
 // Total order matching Rust's derived `Ord` on `ConsumedSourceUnit`.
 public machine compare_consumed_units(
-    left: |sp|::ConsumedSourceUnitRow,
-    right: |sp|::ConsumedSourceUnitRow,
+    left: |source_provenance|::ConsumedSourceUnitRow,
+    right: |source_provenance|::ConsumedSourceUnitRow,
     pool: @[u8],
-    segments: @[|sp|::SegmentSpan]
+    segments: @[|source_provenance|::SegmentSpan]
 ) -> i8 {
     let c_coord: i8 = compare_source_coordinates(left, right, pool, segments);
     let outcome: i8 = match c_coord != 0i8 {
@@ -305,15 +305,15 @@ public machine compare_consumed_units(
 // Computes `PackageSourceConsumptionCommitment` (`source_consumption.rs::derive_source_consumption_commitment`),
 // streaming each strictly-ordered `ConsumedSourceUnitRow` directly into `enc` with zero row buffer.
 public machine derive_source_consumption_commitment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     root_package: [u8; 32],
     root_role: u8,
     packages: @[PackageEntryDigestRow],
     build_entries: @[|entries|::PackageBuildEntryRow],
     dependencies: @[DependencyEdgeRow],
-    consumed_units: @[|sp|::ConsumedSourceUnitRow],
+    consumed_units: @[|source_provenance|::ConsumedSourceUnitRow],
     pool: @[u8],
-    segments: @[|sp|::SegmentSpan]
+    segments: @[|source_provenance|::SegmentSpan]
 ) -> ConsumptionCommitmentResult {
     mutable outcome: ConsumptionCommitmentResult;
     let selected_outcome: ConsumptionCommitmentResult = match root_role > CONSUMPTION_ROLE_SHARED_LIBRARY {
@@ -336,12 +336,12 @@ public machine derive_source_consumption_commitment(
                         },
                         false -> {
                             let dom: [u8; 36] = source_consumption_domain();
-                            |dde|::dde_init(enc, @dom[..]);
-                            |dde|::dde_raw(enc, @root_package[..]);
-                            |dde|::dde_byte(enc, root_role);
-                            |dde|::dde_u64(enc, packages.length);
+                            |digest_encoder|::dde_init(enc, @dom[..]);
+                            |digest_encoder|::dde_raw(enc, @root_package[..]);
+                            |digest_encoder|::dde_byte(enc, root_role);
+                            |digest_encoder|::dde_u64(enc, packages.length);
                             let packages_ok: bool8 = hash_packages(enc, pool, packages, build_entries, 0u64);
-                            |dde|::dde_u64(enc, dependencies.length);
+                            |digest_encoder|::dde_u64(enc, dependencies.length);
                             let deps_ok: bool8 = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
                             match !deps_ok {
                                 true -> {
@@ -349,12 +349,12 @@ public machine derive_source_consumption_commitment(
                                     outcome
                                 },
                                 false -> {
-                                    |dde|::dde_u64(enc, consumed_units.length);
+                                    |digest_encoder|::dde_u64(enc, consumed_units.length);
                                     let units_ok: bool8 = hash_units(enc, consumed_units, pool, segments, 0u64);
                                     match units_ok {
                                         true -> {
                                             outcome.status = CONSUMPTION_OK;
-                                            outcome.digest = |dde|::dde_finish(enc);
+                                            outcome.digest = |digest_encoder|::dde_finish(enc);
                                             outcome
                                         },
                                         false -> {
@@ -373,9 +373,9 @@ public machine derive_source_consumption_commitment(
     selected_outcome
 
     machine verify_units_order(
-        units: @[|sp|::ConsumedSourceUnitRow],
+        units: @[|source_provenance|::ConsumedSourceUnitRow],
         pool: @[u8],
-        segs: @[|sp|::SegmentSpan],
+        segs: @[|source_provenance|::SegmentSpan],
         index: u64
     ) -> u8
         requires index <= units.length
@@ -383,21 +383,21 @@ public machine derive_source_consumption_commitment(
     {
         let outcome: u8 = match index < units.length {
             true -> {
-                match !|sp|::validate_consumed_source_unit(units[index], pool, segs) {
+                match !|source_provenance|::validate_consumed_source_unit(units[index], pool, segs) {
                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                     false -> {
                         match index > 0u64 {
                             true -> {
-                                let prev: |sp|::ConsumedSourceUnitRow = units[index - 1u64];
-                                let current: |sp|::ConsumedSourceUnitRow = units[index];
-                                let cmp: i8 = compare_consumed_units(prev, current, pool, segs);
+                                let previous_consumed_source_unit_row: |source_provenance|::ConsumedSourceUnitRow = units[index - 1u64];
+                                let current: |source_provenance|::ConsumedSourceUnitRow = units[index];
+                                let cmp: i8 = compare_consumed_units(previous_consumed_source_unit_row, current, pool, segs);
                                 match cmp == CMP_ERR_OOB {
                                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                                     false -> {
                                         match cmp >= 0i8 {
                                             true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
                                             false ->
-                                                match same_source_coordinate(prev, current, pool, segs) {
+                                                match same_source_coordinate(previous_consumed_source_unit_row, current, pool, segs) {
                                                     true -> CONSUMPTION_ERR_DUPLICATE_COORDINATE,
                                                     false -> verify_units_order(units, pool, segs, index + 1u64)
                                                 }
@@ -416,7 +416,7 @@ public machine derive_source_consumption_commitment(
     }
 
     machine hash_packages(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         rows: @[PackageEntryDigestRow],
         build_entries: @[|entries|::PackageBuildEntryRow],
@@ -428,7 +428,7 @@ public machine derive_source_consumption_commitment(
         let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: PackageEntryDigestRow = rows[index];
-                |dde|::dde_raw(enc, @row.package_digest[..]);
+                |digest_encoder|::dde_raw(enc, @row.package_digest[..]);
                 match |entries|::hash_into(enc, pool, build_entries, row.build_entries) {
                     false -> false,
                     true -> hash_packages(enc, pool, rows, build_entries, index + 1)
@@ -440,7 +440,7 @@ public machine derive_source_consumption_commitment(
     }
 
     machine hash_deps(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         rows: @[DependencyEdgeRow],
         pool: @[u8],
         index: u64
@@ -453,9 +453,9 @@ public machine derive_source_consumption_commitment(
                 let row: DependencyEdgeRow = rows[index];
                 match row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start {
                     true -> {
-                        |dde|::dde_raw(enc, @row.requester_digest[..]);
-                        |dde|::dde_bytes(enc, @pool[row.alias_start..(row.alias_start + row.alias_len)]);
-                        |dde|::dde_raw(enc, @row.target_digest[..]);
+                        |digest_encoder|::dde_raw(enc, @row.requester_digest[..]);
+                        |digest_encoder|::dde_bytes(enc, @pool[row.alias_start..(row.alias_start + row.alias_len)]);
+                        |digest_encoder|::dde_raw(enc, @row.target_digest[..]);
                         hash_deps(enc, rows, pool, index + 1u64)
                     },
                     false -> false
@@ -467,10 +467,10 @@ public machine derive_source_consumption_commitment(
     }
 
     machine hash_units(
-        enc: @mutable |dde|::DomainDigestEncoder,
-        units: @[|sp|::ConsumedSourceUnitRow],
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
+        units: @[|source_provenance|::ConsumedSourceUnitRow],
         pool: @[u8],
-        segs: @[|sp|::SegmentSpan],
+        segs: @[|source_provenance|::SegmentSpan],
         index: u64
     ) -> bool8
         requires index <= units.length
@@ -478,13 +478,13 @@ public machine derive_source_consumption_commitment(
     {
         let outcome: bool8 = match index < units.length {
             true -> {
-                let unit_value: |sp|::ConsumedSourceUnitRow = units[index];
-                let ulen: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(unit_value, pool, segs);
+                let unit_value: |source_provenance|::ConsumedSourceUnitRow = units[index];
+                let ulen: |source_provenance|::UnitLenResult = |source_provenance|::canonical_consumed_unit_len(unit_value, pool, segs);
                 match !ulen.ok {
                     true -> false,
                     false -> {
-                        |dde|::dde_u64(enc, ulen.byte_len);
-                        match |sp|::stream_canonical_consumed_unit(enc, unit_value, pool, segs) {
+                        |digest_encoder|::dde_u64(enc, ulen.byte_len);
+                        match |source_provenance|::stream_canonical_consumed_unit(enc, unit_value, pool, segs) {
                             true -> hash_units(enc, units, pool, segs, index + 1u64),
                             false -> false
                         }
@@ -609,5 +609,5 @@ public machine lookup_sorted_generated_source_id(
 public machine is_valid_unit_kind(
     kind: u8
 ) -> bool8 {
-    |sp|::is_valid_unit_kind(kind)
+    |source_provenance|::is_valid_unit_kind(kind)
 }

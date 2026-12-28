@@ -1,4 +1,4 @@
-use elaboration_driver.omg as ed;
+use elaboration_driver.omg;
 
 public trait ElaborationDriverTests {
     machine run()
@@ -20,23 +20,23 @@ machine require_true(
 }
 
 machine elaborate_small(
-    props: @[|ed|::PropDesc],
+    props: @[|elaboration_driver|::PropDesc],
     prop_lists: @[u32],
-    nodes: @[|ed|::ProofNodeDesc],
+    nodes: @[|elaboration_driver|::ProofNodeDesc],
     child_lists: @[u32],
     ambient_assumptions: @[u32],
     axioms: @[u32],
     root_node: u32,
-    terms: @mutable [|ed|::TermNode],
-    pending: @mutable [|ed|::PendingFrame],
+    terms: @mutable [|elaboration_driver|::TermNode],
+    pending: @mutable [|elaboration_driver|::PendingFrame],
     local_roster: @mutable [u32],
     local_positions: @mutable [u32],
-    scoped_cache: @mutable [|ed|::ScopedCacheRow],
-    ambient_cache: @mutable [|ed|::AmbientCacheRow]
-) -> |ed|::ElaborationOutcome {
+    scoped_cache: @mutable [|elaboration_driver|::ScopedCacheRow],
+    ambient_cache: @mutable [|elaboration_driver|::AmbientCacheRow]
+) -> |elaboration_driver|::ElaborationOutcome {
     mutable eq_stack_a: [u32; 16];
     mutable eq_stack_b: [u32; 16];
-    |ed|::elaborate_proof_dag_slice(
+    |elaboration_driver|::elaborate_proof_dag_slice(
         props,
         prop_lists,
         nodes,
@@ -50,7 +50,7 @@ machine elaborate_small(
         local_positions,
         scoped_cache,
         ambient_cache,
-        |ed|::MAX_ELABORATION_STEPS,
+        |elaboration_driver|::MAX_ELABORATION_STEPS,
         16384u64,
         64u32,
         @mutable eq_stack_a[..],
@@ -63,39 +63,61 @@ public machine test_disjunction_intro_and_conjunction_elim_shapes()
     crashes? Trap
 {
     // Verify closed-form tag plan for arities 2, 3, 4 (all indices).
-    let p2_0: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 0u32);
-    require_true(p2_0.valid && p2_0.leading_ones == 0u32 && p2_0.trailing_zero);
-    let p2_1: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 1u32);
-    require_true(p2_1.valid && p2_1.leading_ones == 1u32 && !p2_1.trailing_zero);
+    let disjunction_tag_plan: |elaboration_driver|::DisjunctionTagPlan = |elaboration_driver|::plan_disjunction_intro_tags(2u32, 0u32);
+    require_true(disjunction_tag_plan.valid && disjunction_tag_plan.leading_ones == 0u32 && disjunction_tag_plan.trailing_zero);
+    let disjunction_tag_plan_2: |elaboration_driver|::DisjunctionTagPlan = |elaboration_driver|::plan_disjunction_intro_tags(2u32, 1u32);
+    require_true(disjunction_tag_plan_2.valid && disjunction_tag_plan_2.leading_ones == 1u32 && !disjunction_tag_plan_2.trailing_zero);
 
-    let p4_2: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(4u32, 2u32);
-    require_true(p4_2.valid && p4_2.leading_ones == 2u32 && p4_2.trailing_zero);
-    let p4_3: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(4u32, 3u32);
-    require_true(p4_3.valid && p4_3.leading_ones == 3u32 && !p4_3.trailing_zero);
-    let p_bad: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(3u32, 3u32);
+    let disjunction_tag_plan_3: |elaboration_driver|::DisjunctionTagPlan = |elaboration_driver|::plan_disjunction_intro_tags(4u32, 2u32);
+    require_true(disjunction_tag_plan_3.valid && disjunction_tag_plan_3.leading_ones == 2u32 && disjunction_tag_plan_3.trailing_zero);
+    let disjunction_tag_plan_4: |elaboration_driver|::DisjunctionTagPlan = |elaboration_driver|::plan_disjunction_intro_tags(4u32, 3u32);
+    require_true(disjunction_tag_plan_4.valid && disjunction_tag_plan_4.leading_ones == 3u32 && !disjunction_tag_plan_4.trailing_zero);
+    let p_bad: |elaboration_driver|::DisjunctionTagPlan = |elaboration_driver|::plan_disjunction_intro_tags(3u32, 3u32);
     require_true(!p_bad.valid);
 
     // Build actual terms: 3-way disjunction intro at idx=1 -> Pair(TwoOne, Pair(TwoZero, inner)).
-    mutable terms: [|ed|::TermNode; 16];
+    mutable terms: [|elaboration_driver|::TermNode; 16];
     mutable count: [u32; 1] = [2u32];
-    terms[0u64] = |ed|::TermNode { kind: |ed|::TERM_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32 };
-    terms[1u64] = |ed|::TermNode { kind: |ed|::TERM_TWO_ONE, a: 0u32, b: 0u32, c: 0u32 };
-    let d_term: u32 = |ed|::build_disjunction_intro_term(@mutable terms[..], @mutable count[..], 0u32, 1u32, 3u32, 1u32, 99u32);
+    terms[0u64] = |elaboration_driver|::TermNode {
+        kind: |elaboration_driver|::TERM_TWO_ZERO,
+        a: 0u32,
+        b: 0u32,
+        c: 0u32
+    };
+    terms[1u64] = |elaboration_driver|::TermNode {
+        kind: |elaboration_driver|::TERM_TWO_ONE,
+        a: 0u32,
+        b: 0u32,
+        c: 0u32
+    };
+    let d_term: u32 = |elaboration_driver|::build_disjunction_intro_term(@mutable terms[..], @mutable count[..], 0u32, 1u32, 3u32, 1u32, 99u32);
     require_true(d_term == 3u32);
-    require_true(terms[2u64].kind == |ed|::TERM_PAIR && terms[2u64].a == 0u32 && terms[2u64].b == 99u32);
-    require_true(terms[3u64].kind == |ed|::TERM_PAIR && terms[3u64].a == 1u32 && terms[3u64].b == 2u32);
+    require_true(terms[2u64].kind == |elaboration_driver|::TERM_PAIR && terms[2u64].a == 0u32 && terms[2u64].b == 99u32);
+    require_true(terms[3u64].kind == |elaboration_driver|::TERM_PAIR && terms[3u64].a == 1u32 && terms[3u64].b == 2u32);
 
     // ConjunctionElimination on 3-conjunct pair:
     // conjunct 1 -> Fst(Snd(pair)); conjunct 2 -> Snd(Snd(pair)).
-    let c1: u32 = |ed|::build_conjunction_elim_term(@mutable terms[..], @mutable count[..], 77u32, 3u32, 1u32);
-    require_true(c1 == 5u32);
-    require_true(terms[4u64].kind == |ed|::TERM_SND && terms[4u64].a == 77u32);
-    require_true(terms[5u64].kind == |ed|::TERM_FST && terms[5u64].a == 4u32);
+    let build_conjunction_elimination_term_result: u32 = |elaboration_driver|::build_conjunction_elim_term(
+        @mutable terms[..],
+        @mutable count[..],
+        77u32,
+        3u32,
+        1u32
+    );
+    require_true(build_conjunction_elimination_term_result == 5u32);
+    require_true(terms[4u64].kind == |elaboration_driver|::TERM_SND && terms[4u64].a == 77u32);
+    require_true(terms[5u64].kind == |elaboration_driver|::TERM_FST && terms[5u64].a == 4u32);
 
-    let c2: u32 = |ed|::build_conjunction_elim_term(@mutable terms[..], @mutable count[..], 77u32, 3u32, 2u32);
-    require_true(c2 == 7u32);
-    require_true(terms[6u64].kind == |ed|::TERM_SND && terms[6u64].a == 77u32);
-    require_true(terms[7u64].kind == |ed|::TERM_SND && terms[7u64].a == 6u32);
+    let build_conjunction_elimination_term_result_2: u32 = |elaboration_driver|::build_conjunction_elim_term(
+        @mutable terms[..],
+        @mutable count[..],
+        77u32,
+        3u32,
+        2u32
+    );
+    require_true(build_conjunction_elimination_term_result_2 == 7u32);
+    require_true(terms[6u64].kind == |elaboration_driver|::TERM_SND && terms[6u64].a == 77u32);
+    require_true(terms[7u64].kind == |elaboration_driver|::TERM_SND && terms[7u64].a == 6u32);
 }
 
 public machine test_implication_intro_and_ambient_shift_reuse()
@@ -110,51 +132,51 @@ public machine test_implication_intro_and_ambient_shift_reuse()
     // 4: Conj(2, 0)
     // 5: Imp(2 -> 4)
     // 6: Conj(3, 5)
-    let props: [|ed|::PropDesc; 7] = [
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+    let props: [|elaboration_driver|::PropDesc; 7] = [
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 10u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 20u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 30u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_CONJUNCTION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_CONJUNCTION,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 2u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_CONJUNCTION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_CONJUNCTION,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 2u32,
             slice_len: 2u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_IMPLICATION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_IMPLICATION,
             lhs: 2u32,
             rhs: 4u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_CONJUNCTION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_CONJUNCTION,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 4u32,
@@ -171,9 +193,9 @@ public machine test_implication_intro_and_ambient_shift_reuse()
     // 4: ConjIntro([3, 0]) -> prop 4 (reuses ambient node 0 with shift_amount = 1!)
     // 5: ImpIntro(body = 4) -> prop 5
     // 6: ConjIntro([2, 5]) -> prop 6
-    let nodes: [|ed|::ProofNodeDesc; 7] = [
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 7] = [
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 0u32,
             index_param: 0u32,
             child0: 0u32,
@@ -182,8 +204,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_SEMANTIC_AXIOM,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_SEMANTIC_AXIOM,
             conclusion: 1u32,
             index_param: 0u32,
             child0: 0u32,
@@ -192,8 +214,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_CONJUNCTION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_CONJUNCTION_INTRO,
             conclusion: 3u32,
             index_param: 0u32,
             child0: 0u32,
@@ -202,8 +224,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 0u32,
             child_slice_len: 2u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 2u32,
             index_param: 1u32,
             child0: 0u32,
@@ -212,8 +234,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_CONJUNCTION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_CONJUNCTION_INTRO,
             conclusion: 4u32,
             index_param: 0u32,
             child0: 0u32,
@@ -222,8 +244,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 2u32,
             child_slice_len: 2u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_IMPLICATION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_IMPLICATION_INTRO,
             conclusion: 5u32,
             index_param: 0u32,
             child0: 4u32,
@@ -232,8 +254,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_CONJUNCTION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_CONJUNCTION_INTRO,
             conclusion: 6u32,
             index_param: 0u32,
             child0: 0u32,
@@ -247,14 +269,14 @@ public machine test_implication_intro_and_ambient_shift_reuse()
     let ambient_assumptions: [u32; 1] = [0u32];
     let axioms: [u32; 1] = [1u32];
 
-    mutable terms: [|ed|::TermNode; 32];
-    mutable pending: [|ed|::PendingFrame; 16];
+    mutable terms: [|elaboration_driver|::TermNode; 32];
+    mutable pending: [|elaboration_driver|::PendingFrame; 16];
     mutable local_roster: [u32; 8];
     mutable local_positions: [u32; 8];
-    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
-    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+    mutable scoped_cache: [|elaboration_driver|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|elaboration_driver|::AmbientCacheRow; 16];
 
-    let out: |ed|::ElaborationOutcome = elaborate_small(
+    let output_elaboration_outcome: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -270,15 +292,15 @@ public machine test_implication_intro_and_ambient_shift_reuse()
         @mutable ambient_cache[..]
     );
 
-    require_true(out.status == |ed|::ELAB_OK);
-    require_true(out.ambient_hits == 1u32);
-    require_true(out.final_depth == 2u32);
-    require_true(out.final_roster_len == 0u32);
+    require_true(output_elaboration_outcome.status == |elaboration_driver|::ELAB_OK);
+    require_true(output_elaboration_outcome.ambient_hits == 1u32);
+    require_true(output_elaboration_outcome.final_depth == 2u32);
+    require_true(output_elaboration_outcome.final_roster_len == 0u32);
     // Node 0 at depth 2 -> Var(1); Node 1 (axiom 0, pos 1) at depth 2 -> Var(0).
-    require_true(terms[2u64].kind == |ed|::TERM_VAR && terms[2u64].a == 1u32);
-    require_true(terms[3u64].kind == |ed|::TERM_VAR && terms[3u64].a == 0u32);
+    require_true(terms[2u64].kind == |elaboration_driver|::TERM_VAR && terms[2u64].a == 1u32);
+    require_true(terms[3u64].kind == |elaboration_driver|::TERM_VAR && terms[3u64].a == 0u32);
     // Ambient reuse of node 0 at depth 3 -> Shift(term 2, shift=1).
-    require_true(terms[6u64].kind == |ed|::TERM_SHIFT && terms[6u64].a == 2u32 && terms[6u64].b == 1u32);
+    require_true(terms[6u64].kind == |elaboration_driver|::TERM_SHIFT && terms[6u64].a == 2u32 && terms[6u64].b == 1u32);
 }
 
 public machine test_disjunction_elimination_three_way_and_equality_symmetry()
@@ -292,44 +314,44 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     // 3: Atom(2)
     // 4: Atom(3)
     // 5: Disj(2, 3, 4)
-    let props: [|ed|::PropDesc; 6] = [
-        |ed|::PropDesc {
-            kind: |ed|::PROP_EQUAL,
+    let props: [|elaboration_driver|::PropDesc; 6] = [
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_EQUAL,
             lhs: 10u32,
             rhs: 20u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_EQUAL,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_EQUAL,
             lhs: 20u32,
             rhs: 10u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 1u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 2u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 3u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_DISJUNCTION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_DISJUNCTION,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 0u32,
@@ -339,9 +361,9 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     let prop_lists: [u32; 3] = [2u32, 3u32, 4u32];
 
     // Check zero-clone EqualitySymmetry check directly (accept + reject).
-    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 0u32, 1u32) == |ed|::ELAB_OK);
-    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 0u32, 0u32) == |ed|::ELAB_ERR_EQUALITY_MISMATCH);
-    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 2u32, 1u32) == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(|elaboration_driver|::check_equality_symmetry_conclusion(@props[..], 0u32, 1u32) == |elaboration_driver|::ELAB_OK);
+    require_true(|elaboration_driver|::check_equality_symmetry_conclusion(@props[..], 0u32, 0u32) == |elaboration_driver|::ELAB_ERR_EQUALITY_MISMATCH);
+    require_true(|elaboration_driver|::check_equality_symmetry_conclusion(@props[..], 2u32, 1u32) == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 
     // 3-way DisjunctionElimination where all 3 branches reuse ambient EqualitySymmetry!
     // Nodes:
@@ -349,9 +371,9 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     // 1: Assumption(1) -> prop 0 (Equal(10, 20))
     // 2: EqualitySymmetry(1) -> prop 1 (Equal(20, 10)) — ambient! Reused in branches 1 & 2!
     // 3: DisjElim(disj=0, branches=[2, 2, 2]) -> prop 1
-    let nodes: [|ed|::ProofNodeDesc; 4] = [
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 4] = [
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 5u32,
             index_param: 0u32,
             child0: 0u32,
@@ -360,8 +382,8 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 0u32,
             index_param: 1u32,
             child0: 0u32,
@@ -370,8 +392,8 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_EQUALITY_SYMMETRY,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_EQUALITY_SYMMETRY,
             conclusion: 1u32,
             index_param: 0u32,
             child0: 1u32,
@@ -380,8 +402,8 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_DISJUNCTION_ELIM,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_DISJUNCTION_ELIM,
             conclusion: 1u32,
             index_param: 0u32,
             child0: 0u32,
@@ -395,14 +417,14 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     let ambient_assumptions: [u32; 2] = [5u32, 0u32];
     let axioms: [u32; 1] = [0u32];
 
-    mutable terms: [|ed|::TermNode; 64];
-    mutable pending: [|ed|::PendingFrame; 16];
+    mutable terms: [|elaboration_driver|::TermNode; 64];
+    mutable pending: [|elaboration_driver|::PendingFrame; 16];
     mutable local_roster: [u32; 8];
     mutable local_positions: [u32; 8];
-    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
-    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+    mutable scoped_cache: [|elaboration_driver|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|elaboration_driver|::AmbientCacheRow; 16];
 
-    let out: |ed|::ElaborationOutcome = elaborate_small(
+    let output_elaboration_outcome: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -418,14 +440,14 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
         @mutable ambient_cache[..]
     );
 
-    require_true(out.status == |ed|::ELAB_OK);
+    require_true(output_elaboration_outcome.status == |elaboration_driver|::ELAB_OK);
     // Branch 0 elaborates node 2 at depth 3; branches 1 & 2 hit ambient cache at depth 4 (shift +1)!
-    require_true(out.ambient_hits == 2u32);
-    require_true(out.final_depth == 2u32);
-    require_true(out.final_roster_len == 0u32);
-    let root_idx: u64 = out.root_term as u64;
-    transition root_idx < 64u64 {
-        true -> require_true(terms[root_idx].kind == |ed|::TERM_TAGGED_SUM_ELIM),
+    require_true(output_elaboration_outcome.ambient_hits == 2u32);
+    require_true(output_elaboration_outcome.final_depth == 2u32);
+    require_true(output_elaboration_outcome.final_roster_len == 0u32);
+    let root_index: u64 = output_elaboration_outcome.root_term as u64;
+    transition root_index < 64u64 {
+        true -> require_true(terms[root_index].kind == |elaboration_driver|::TERM_TAGGED_SUM_ELIM),
         _ -> {
             crash Trap;
         }
@@ -436,29 +458,29 @@ public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     satisfies ElaborationDriverTests::run
     crashes? Trap
 {
-    let props: [|ed|::PropDesc; 4] = [
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+    let props: [|elaboration_driver|::PropDesc; 4] = [
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 7u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 7u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
+        |elaboration_driver|::PropDesc {
             kind: 99u8,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
+        |elaboration_driver|::PropDesc {
             kind: 99u8,
             lhs: 0u32,
             rhs: 0u32,
@@ -471,15 +493,47 @@ public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     // Valid equal atoms pass; unknown proposition kinds (distinct or reflexive) and out-of-range handles fail closed.
     mutable eq_stack_a: [u32; 8];
     mutable eq_stack_b: [u32; 8];
-    let r01: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 0u32, 1u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
-    require_true(r01.ok && r01.equal);
-    let r00: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 0u32, 0u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
-    require_true(r00.ok && r00.equal);
-    let r23: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 2u32, 3u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
-    require_true(!r23.equal);
-    let r22: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 2u32, 2u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
-    require_true(!r22.equal);
-    let r99: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let props_equal_result: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        0u32,
+        1u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(props_equal_result.ok && props_equal_result.equal);
+    let props_equal_result_2: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        0u32,
+        0u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(props_equal_result_2.ok && props_equal_result_2.equal);
+    let props_equal_result_3: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        2u32,
+        3u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(!props_equal_result_3.equal);
+    let props_equal_result_4: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        2u32,
+        2u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(!props_equal_result_4.equal);
+    let props_equal_result_5: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         99u32,
@@ -488,11 +542,11 @@ public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
         @mutable eq_stack_a[..],
         @mutable eq_stack_b[..]
     );
-    require_true(!r99.equal);
+    require_true(!props_equal_result_5.equal);
 }
 
 machine init_wide_conj_atoms(
-    props: @mutable [|ed|::PropDesc],
+    props: @mutable [|elaboration_driver|::PropDesc],
     prop_lists: @mutable [u32],
     index: u64,
     count: u64
@@ -504,15 +558,15 @@ machine init_wide_conj_atoms(
         true -> {},
         false -> {
             let tag: u32 = 100u32 + (index as u32);
-            props[index] = |ed|::PropDesc {
-                kind: |ed|::PROP_ATOM,
+            props[index] = |elaboration_driver|::PropDesc {
+                kind: |elaboration_driver|::PROP_ATOM,
                 lhs: tag,
                 rhs: 0u32,
                 slice_start: 0u32,
                 slice_len: 0u32
             };
-            props[count + index] = |ed|::PropDesc {
-                kind: |ed|::PROP_ATOM,
+            props[count + index] = |elaboration_driver|::PropDesc {
+                kind: |elaboration_driver|::PROP_ATOM,
                 lhs: tag,
                 rhs: 0u32,
                 slice_start: 0u32,
@@ -526,7 +580,7 @@ machine init_wide_conj_atoms(
 }
 
 machine init_deep_imp_chains(
-    props: @mutable [|ed|::PropDesc],
+    props: @mutable [|elaboration_driver|::PropDesc],
     base_a: u64,
     base_b: u64,
     depth: u64,
@@ -539,24 +593,24 @@ machine init_deep_imp_chains(
         true -> {},
         false -> {
             // Left-nested implications so RHS stays on stack (grows stack depth to `depth + 1` > 16 and expansions to `depth` > 64).
-            let prev_a: u32 = (base_a + index) as u32;
-            let prev_b: u32 = (base_b + index) as u32;
-            let dst_a: u64 = base_a + index + 1u64;
-            let dst_b: u64 = base_b + index + 1u64;
+            let previous_a: u32 = (base_a + index) as u32;
+            let previous_b: u32 = (base_b + index) as u32;
+            let destination_a: u64 = base_a + index + 1u64;
+            let destination_b: u64 = base_b + index + 1u64;
             let atom_a: u32 = 0u32;
             let atom_b: u32 = 24u32;
-            match dst_a < props.length && dst_b < props.length {
+            match destination_a < props.length && destination_b < props.length {
                 true -> {
-                    props[dst_a] = |ed|::PropDesc {
-                        kind: |ed|::PROP_IMPLICATION,
-                        lhs: prev_a,
+                    props[destination_a] = |elaboration_driver|::PropDesc {
+                        kind: |elaboration_driver|::PROP_IMPLICATION,
+                        lhs: previous_a,
                         rhs: atom_a,
                         slice_start: 0u32,
                         slice_len: 0u32
                     };
-                    props[dst_b] = |ed|::PropDesc {
-                        kind: |ed|::PROP_IMPLICATION,
-                        lhs: prev_b,
+                    props[destination_b] = |elaboration_driver|::PropDesc {
+                        kind: |elaboration_driver|::PROP_IMPLICATION,
+                        lhs: previous_b,
                         rhs: atom_b,
                         slice_start: 0u32,
                         slice_len: 0u32
@@ -580,33 +634,33 @@ public machine test_elaboration_driver_unbounded_slices()
     // 49: 24-way Conjunction B (prop_lists[24..48])
     // 50..121: 70-deep left-nested implication chain A (root at 120, leaf at 50)
     // 121..192: 70-deep left-nested implication chain B (root at 191, leaf at 121)
-    mutable props: [|ed|::PropDesc; 220];
+    mutable props: [|elaboration_driver|::PropDesc; 220];
     mutable prop_lists: [u32; 48];
     init_wide_conj_atoms(@mutable props[..], @mutable prop_lists[..], 0u64, 24u64);
-    props[48u64] = |ed|::PropDesc {
-        kind: |ed|::PROP_CONJUNCTION,
+    props[48u64] = |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_CONJUNCTION,
         lhs: 0u32,
         rhs: 0u32,
         slice_start: 0u32,
         slice_len: 24u32
     };
-    props[49u64] = |ed|::PropDesc {
-        kind: |ed|::PROP_CONJUNCTION,
+    props[49u64] = |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_CONJUNCTION,
         lhs: 0u32,
         rhs: 0u32,
         slice_start: 24u32,
         slice_len: 24u32
     };
 
-    props[50u64] = |ed|::PropDesc {
-        kind: |ed|::PROP_ATOM,
+    props[50u64] = |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_ATOM,
         lhs: 777u32,
         rhs: 0u32,
         slice_start: 0u32,
         slice_len: 0u32
     };
-    props[121u64] = |ed|::PropDesc {
-        kind: |ed|::PROP_ATOM,
+    props[121u64] = |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_ATOM,
         lhs: 777u32,
         rhs: 0u32,
         slice_start: 0u32,
@@ -618,7 +672,7 @@ public machine test_elaboration_driver_unbounded_slices()
     mutable eq_stack_b: [u32; 128];
 
     // 1. 24-way conjunction succeeds with caller slice and fails closed on undersized 16-entry or empty stack.
-    let conj_ok: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let conj_ok: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         48u32,
@@ -629,7 +683,7 @@ public machine test_elaboration_driver_unbounded_slices()
     );
     require_true(conj_ok.ok && conj_ok.equal);
     // Fail-closed on undersized 16-entry stack and empty stack.
-    let conj_small: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let conj_small: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         48u32,
@@ -639,7 +693,7 @@ public machine test_elaboration_driver_unbounded_slices()
         @mutable eq_stack_b[0u64..16u64]
     );
     require_true(!conj_small.ok && !conj_small.equal);
-    let conj_empty: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let conj_empty: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         48u32,
@@ -651,7 +705,7 @@ public machine test_elaboration_driver_unbounded_slices()
     require_true(!conj_empty.ok && !conj_empty.equal);
 
     // 2. 70-deep implication chain exceeds BOTH legacy 16-entry stack and 64-expansion caps.
-    let imp_ok: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let imp_ok: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         120u32,
@@ -662,7 +716,7 @@ public machine test_elaboration_driver_unbounded_slices()
     );
     require_true(imp_ok.ok && imp_ok.equal);
     // Fail-closed on low expansion budget (16 < 70).
-    let imp_low_exp: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let imp_low_exp: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         120u32,
@@ -674,7 +728,7 @@ public machine test_elaboration_driver_unbounded_slices()
     require_true(!imp_low_exp.ok && !imp_low_exp.equal);
     // Genuine inequality at deepest leaf reports ok == true, equal == false.
     props[121u64].lhs = 888u32;
-    let imp_neq: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+    let imp_neq: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
         @props[..],
         @prop_lists[..],
         120u32,
@@ -686,18 +740,18 @@ public machine test_elaboration_driver_unbounded_slices()
     require_true(imp_neq.ok && !imp_neq.equal);
 
     // 3. elaborate_proof_dag_slice succeeds on 24-way conjunction assumption with sized stack and fails closed on undersized 16-entry stack.
-    let nodes: [|ed|::ProofNodeDesc; 1] = [|ed|::ProofNodeDesc { rule: |ed|::RULE_ASSUMPTION, conclusion: 49u32, index_param: 0u32, child0: 0u32, child1: 0u32, child2: 0u32, child_slice_start: 0u32, child_slice_len: 0u32 }];
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 1] = [|elaboration_driver|::ProofNodeDesc { rule: |elaboration_driver|::RULE_ASSUMPTION, conclusion: 49u32, index_param: 0u32, child0: 0u32, child1: 0u32, child2: 0u32, child_slice_start: 0u32, child_slice_len: 0u32 }];
     let child_lists: [u32; 1] = [0u32];
     let ambient_assumptions: [u32; 1] = [48u32];
     let axioms: [u32; 1] = [0u32];
-    mutable terms: [|ed|::TermNode; 16];
-    mutable pending: [|ed|::PendingFrame; 8];
+    mutable terms: [|elaboration_driver|::TermNode; 16];
+    mutable pending: [|elaboration_driver|::PendingFrame; 8];
     mutable local_roster: [u32; 4];
     mutable local_positions: [u32; 4];
-    mutable scoped_cache: [|ed|::ScopedCacheRow; 8];
-    mutable ambient_cache: [|ed|::AmbientCacheRow; 8];
+    mutable scoped_cache: [|elaboration_driver|::ScopedCacheRow; 8];
+    mutable ambient_cache: [|elaboration_driver|::AmbientCacheRow; 8];
 
-    let small_stack_fail: |ed|::ElaborationOutcome = elaborate_small(
+    let small_stack_fail: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -712,9 +766,9 @@ public machine test_elaboration_driver_unbounded_slices()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(small_stack_fail.status == |ed|::ELAB_ERR_ASSUMPTION_MISMATCH);
+    require_true(small_stack_fail.status == |elaboration_driver|::ELAB_ERR_ASSUMPTION_MISMATCH);
 
-    let slice_ok: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag_slice(
+    let slice_ok: |elaboration_driver|::ElaborationOutcome = |elaboration_driver|::elaborate_proof_dag_slice(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -734,10 +788,10 @@ public machine test_elaboration_driver_unbounded_slices()
         @mutable eq_stack_a[..],
         @mutable eq_stack_b[..]
     );
-    require_true(slice_ok.status == |ed|::ELAB_OK);
+    require_true(slice_ok.status == |elaboration_driver|::ELAB_OK);
 
     // Zero max_steps fails closed with ELAB_ERR_DEPTH_LIMIT.
-    let step_fail: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag_slice(
+    let step_fail: |elaboration_driver|::ElaborationOutcome = |elaboration_driver|::elaborate_proof_dag_slice(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -757,7 +811,7 @@ public machine test_elaboration_driver_unbounded_slices()
         @mutable eq_stack_a[..],
         @mutable eq_stack_b[..]
     );
-    require_true(step_fail.status == |ed|::ELAB_ERR_DEPTH_LIMIT);
+    require_true(step_fail.status == |elaboration_driver|::ELAB_ERR_DEPTH_LIMIT);
 }
 
 public machine test_math_remainder_zero_elaboration_and_refusals()
@@ -775,72 +829,72 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     // 7: PROP_ATOM (wrong conclusion kind)
     // 8: PROP_IMPLICATION (7 -> 2)
     // 9: PROP_CONJUNCTION (2, 8) -> tests ambient reuse of node 2 inside ImplicationIntro!
-    let props: [|ed|::PropDesc; 10] = [
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+    let props: [|elaboration_driver|::PropDesc; 10] = [
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 11u32,
             rhs: 8u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_EQUAL,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_EQUAL,
             lhs: 13u32,
             rhs: 11u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 13u32,
             rhs: 4u32,
             slice_start: 1u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 16u32,
             rhs: 8u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 11u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 11u32,
             rhs: 6u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INT_MATH_REMAINDER_ZERO,
             lhs: 11u32,
             rhs: 4u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_ATOM,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_ATOM,
             lhs: 42u32,
             rhs: 0u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_IMPLICATION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_IMPLICATION,
             lhs: 7u32,
             rhs: 2u32,
             slice_start: 0u32,
             slice_len: 0u32
         },
-        |ed|::PropDesc {
-            kind: |ed|::PROP_CONJUNCTION,
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_CONJUNCTION,
             lhs: 0u32,
             rhs: 0u32,
             slice_start: 0u32,
@@ -861,9 +915,9 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     // 8: RULE_INT_MATH_REMAINDER_ZERO([7]) -> prop 6 (6 % 4 != 0 -> non-refining!)
     // 9: RULE_INT_MATH_REMAINDER_ZERO([0]) -> prop 7 (wrong conclusion kind!)
     // 10: RULE_INT_MATH_REMAINDER_ZERO([]) -> prop 6 (11 % 4 != 0 -> non-multiple!)
-    let nodes: [|ed|::ProofNodeDesc; 11] = [
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 11] = [
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 0u32,
             index_param: 0u32,
             child0: 0u32,
@@ -872,8 +926,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 1u32,
             index_param: 1u32,
             child0: 0u32,
@@ -882,8 +936,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 2u32,
             index_param: 0u32,
             child0: 0u32,
@@ -892,8 +946,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 2u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 3u32,
             index_param: 0u32,
             child0: 0u32,
@@ -902,8 +956,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_IMPLICATION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_IMPLICATION_INTRO,
             conclusion: 8u32,
             index_param: 0u32,
             child0: 2u32,
@@ -912,8 +966,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_CONJUNCTION_INTRO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_CONJUNCTION_INTRO,
             conclusion: 9u32,
             index_param: 0u32,
             child0: 0u32,
@@ -922,8 +976,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 2u32,
             child_slice_len: 2u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 4u32,
             index_param: 0u32,
             child0: 0u32,
@@ -932,8 +986,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 1u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_ASSUMPTION,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_ASSUMPTION,
             conclusion: 5u32,
             index_param: 2u32,
             child0: 0u32,
@@ -942,8 +996,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 0u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 6u32,
             index_param: 0u32,
             child0: 0u32,
@@ -952,8 +1006,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 4u32,
             child_slice_len: 1u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 7u32,
             index_param: 0u32,
             child0: 0u32,
@@ -962,8 +1016,8 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
             child_slice_start: 0u32,
             child_slice_len: 1u32
         },
-        |ed|::ProofNodeDesc {
-            rule: |ed|::RULE_INT_MATH_REMAINDER_ZERO,
+        |elaboration_driver|::ProofNodeDesc {
+            rule: |elaboration_driver|::RULE_INT_MATH_REMAINDER_ZERO,
             conclusion: 6u32,
             index_param: 0u32,
             child0: 0u32,
@@ -977,15 +1031,15 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     let ambient_assumptions: [u32; 3] = [0u32, 1u32, 5u32];
     let no_axioms: [u32; 0] = [];
 
-    mutable terms: [|ed|::TermNode; 32];
-    mutable pending: [|ed|::PendingFrame; 16];
+    mutable terms: [|elaboration_driver|::TermNode; 32];
+    mutable pending: [|elaboration_driver|::PendingFrame; 16];
     mutable local_roster: [u32; 8];
     mutable local_positions: [u32; 8];
-    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
-    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+    mutable scoped_cache: [|elaboration_driver|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|elaboration_driver|::AmbientCacheRow; 16];
 
     // Positive 1: 0-premise constant multiple `16 % 8 == 0` elaborates to TERM_MATH_REMAINDER_ZERO.
-    let closed_out: |ed|::ElaborationOutcome = elaborate_small(
+    let closed_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1000,16 +1054,16 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(closed_out.status == |ed|::ELAB_OK);
-    let root_idx: u64 = closed_out.root_term as u64;
-    let root_is_math_rem_zero: bool8 = match root_idx < 32u64 {
-        true -> terms[root_idx].kind == |ed|::TERM_MATH_REMAINDER_ZERO,
+    require_true(closed_out.status == |elaboration_driver|::ELAB_OK);
+    let root_index: u64 = closed_out.root_term as u64;
+    let root_is_math_remainder_zero: bool8 = match root_index < 32u64 {
+        true -> terms[root_index].kind == |elaboration_driver|::TERM_MATH_REMAINDER_ZERO,
         false -> false
     };
-    require_true(root_is_math_rem_zero);
+    require_true(root_is_math_remainder_zero);
 
     // Positive 2: multi-premise divisor refinement + equality transport + ambient cache shift reuse!
-    let reuse_out: |ed|::ElaborationOutcome = elaborate_small(
+    let reuse_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1024,10 +1078,10 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(reuse_out.status == |ed|::ELAB_OK && reuse_out.ambient_hits == 1u32);
+    require_true(reuse_out.status == |elaboration_driver|::ELAB_OK && reuse_out.ambient_hits == 1u32);
 
     // Negative twin 1: bad zero modulus fails closed.
-    let zero_mod_out: |ed|::ElaborationOutcome = elaborate_small(
+    let zero_mod_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1042,10 +1096,10 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(zero_mod_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(zero_mod_out.status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 
     // Negative twin 2: non-refining divisor (`base % 6 == 0 |- base % 4 == 0`) fails closed.
-    let non_ref_out: |ed|::ElaborationOutcome = elaborate_small(
+    let non_ref_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1060,10 +1114,10 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(non_ref_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(non_ref_out.status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 
     // Negative twin 3: wrong conclusion kind fails closed.
-    let bad_conc_out: |ed|::ElaborationOutcome = elaborate_small(
+    let bad_conc_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1078,10 +1132,10 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(bad_conc_out.status == |ed|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(bad_conc_out.status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
 
     // Negative twin 4: non-multiple without premise (`11 % 4 == 0`) fails closed.
-    let non_mul_out: |ed|::ElaborationOutcome = elaborate_small(
+    let non_mul_out: |elaboration_driver|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1096,5 +1150,5 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(non_mul_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(non_mul_out.status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 }

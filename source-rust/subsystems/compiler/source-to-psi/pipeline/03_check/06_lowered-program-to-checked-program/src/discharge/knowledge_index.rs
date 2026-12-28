@@ -301,10 +301,10 @@ impl NarrowingScratch {
     }
 
     #[inline]
-    fn keep(&mut self, row_idx: u32) {
-        self.considered_rows.mark(row_idx);
-        self.kept_marks.mark(row_idx);
-        self.kept_rows.push(row_idx);
+    fn keep(&mut self, row_index: u32) {
+        self.considered_rows.mark(row_index);
+        self.kept_marks.mark(row_index);
+        self.kept_rows.push(row_index);
     }
 
     fn sort_kept(&mut self) {
@@ -348,7 +348,7 @@ struct NarrowingWalk<'index> {
 }
 
 impl NarrowingWalk<'_> {
-    fn dominates(&self, row_idx: u32) -> Checked<bool> {
+    fn dominates(&self, row_index: u32) -> Checked<bool> {
         let UsePoint {
             graph,
             point,
@@ -357,7 +357,7 @@ impl NarrowingWalk<'_> {
             dominance,
         } = self.use_point;
         self.shared
-            .dominates_row(graph, row_idx as usize, point, block, position, dominance)
+            .dominates_row(graph, row_index as usize, point, block, position, dominance)
     }
 
     /// Follows pending values until no reachable row is left. Appended rows

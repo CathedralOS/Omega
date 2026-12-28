@@ -85,13 +85,13 @@ impl<'input> SideTableTyper<'input> {
                         .last()
                 {
                     let name = ident.as_str(self.ast);
-                    let is_local_non_param = self
+                    let is_local_non_parameter = self
                         .local_bindings
                         .iter()
                         .rev()
                         .find(|binding| binding.name_text == name)
                         .is_some_and(|binding| !binding.is_parameter);
-                    if is_local_non_param {
+                    if is_local_non_parameter {
                         self.record_diagnostic(
                             TypeRefusalKind::BorrowTarget,
                             self.ast.expressions.source_span(expression),
@@ -205,12 +205,12 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn expression_reference_lifetime(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<LifetimeBinding> {
-        if !expr.is_valid() {
+        if !expression.is_valid() {
             return None;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
                 let ident = self
                     .ast

@@ -1,11 +1,11 @@
 // Index newly constructed terms while a judgment is running. Each slot
 // supplies one bucket head and space for one indexed term. Starting a
 // judgment needs only a zero cursor, even with dirty caller storage.
-use reduction/terms_and_whnf.omg as tw;
-use core/levels.omg as lv;
+use reduction/terms_and_whnf.omg as term_reduction;
+use core/levels.omg;
 
 machine syntax_hash(
-    node: |tw|::TermNode
+    node: |term_reduction|::TermNode
 ) -> u64 {
     let k0: u64 = ((node.tag as u64) << 32u64) | (node.payload as u64);
     let k1: u64 = ((node.c0 as u64) << 32u64) | (node.c1 as u64);
@@ -18,8 +18,8 @@ machine syntax_hash(
 }
 
 public machine equal(
-    left: |tw|::TermNode,
-    right: |tw|::TermNode
+    left: |term_reduction|::TermNode,
+    right: |term_reduction|::TermNode
 ) -> bool8 {
     left.tag == right.tag && left.payload == right.payload && left.c0 == right.c0 && left.c1 == right.c1 && left.c2 == right.c2 && left.c3 == right.c3
 }
@@ -34,10 +34,10 @@ public data Slot [copy] {
 public machine intern(
     scratch: @mutable [Slot],
     cursor: @mutable u64,
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     length: u32,
-    node: |tw|::TermNode
-) -> |tw|::TermOpResult {
+    node: |term_reduction|::TermNode
+) -> |term_reduction|::TermOpResult {
     canonicalize(scratch, cursor, nodes, length, node, length)
 }
 
@@ -46,37 +46,38 @@ public machine intern(
 public machine canonicalize(
     scratch: @mutable [Slot],
     cursor: @mutable u64,
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
-    node: |tw|::TermNode,
+    node: |term_reduction|::TermNode,
     original: u32
-) -> |tw|::TermOpResult {
+) -> |term_reduction|::TermOpResult {
     let count: u64 = $cursor;
     let present: bool8 = original < byte_length && (original as u64) < nodes.length && equal(nodes[original as u64], node);
-    let outcome: |tw|::TermOpResult = match {
-        node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (byte_length as u64) > nodes.length || count > scratch.length ->
-            |tw|::TermOpResult {
-                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+    let outcome: |term_reduction|::TermOpResult = match {
+        node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT || (byte_length as u64) > nodes.length || count > scratch.length ->
+            |term_reduction|::TermOpResult {
+                status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
                 next_len: byte_length,
                 ..
             },
-        scratch.length == 0 || scratch.length >(|lv|::U32_MAX as u64) -> materialize(nodes, byte_length, node, original, present),
+        scratch.length == 0 || scratch.length >(|levels|::U32_MAX as u64) -> materialize(nodes, byte_length, node, original, present),
         _ -> {
             let bucket: u64 = syntax_hash(node) % scratch.length;
             let head: u32 = scratch[bucket].head;
             let hit: u32 = find(@scratch[..], bucket, count, @nodes[..], byte_length, node, head);
             match hit < byte_length {
-                true -> |tw|::TermOpResult {
-                        status: |tw|::KERNEL_OK,
+                true ->
+                    |term_reduction|::TermOpResult {
+                        status: |term_reduction|::KERNEL_OK,
                         handle: hit,
                         next_len: byte_length,
-                        budget: |tw|::budget_default()
+                        budget: |term_reduction|::budget_default()
                     },
                 false -> {
                     // A full index costs sharing opportunities. Only the term
                     // arena controls how many new terms can be constructed.
-                    let added: |tw|::TermOpResult = materialize(nodes, byte_length, node, original, present);
-                    match added.status == |tw|::KERNEL_OK && count < scratch.length && count < (|lv|::U32_MAX as u64) && bucket < (|lv|::U32_MAX as u64) {
+                    let added: |term_reduction|::TermOpResult = materialize(nodes, byte_length, node, original, present);
+                    match added.status == |term_reduction|::KERNEL_OK && count < scratch.length && count < (|levels|::U32_MAX as u64) && bucket < (|levels|::U32_MAX as u64) {
                         true -> {
                             scratch[count].previous = head;
                             scratch[count].home = bucket as u32;
@@ -94,20 +95,21 @@ public machine canonicalize(
     outcome
 
     machine materialize(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         length: u32,
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         original: u32,
         present: bool8
-    ) -> |tw|::TermOpResult {
-        let outcome: |tw|::TermOpResult = match present {
-            true -> |tw|::TermOpResult {
-                    status: |tw|::KERNEL_OK,
+    ) -> |term_reduction|::TermOpResult {
+        let outcome: |term_reduction|::TermOpResult = match present {
+            true ->
+                |term_reduction|::TermOpResult {
+                    status: |term_reduction|::KERNEL_OK,
                     handle: original,
                     next_len: length,
-                    budget: |tw|::budget_default()
+                    budget: |term_reduction|::budget_default()
                 },
-            false -> |tw|::term_push(nodes, length, node)
+            false -> |term_reduction|::term_push(nodes, length, node)
         };
         outcome
     }
@@ -119,9 +121,9 @@ public machine canonicalize(
         scratch: @[Slot],
         bucket: u64,
         count: u64,
-        nodes: @[|tw|::TermNode],
+        nodes: @[|term_reduction|::TermNode],
         byte_length: u32,
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         link: u32
     ) -> u32
         terminates by link

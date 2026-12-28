@@ -251,12 +251,12 @@ mod tests {
             program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([9; 32]),
         };
         let demand_rows: Vec<_> = (1_u64..=48)
-            .map(|op| {
+            .map(|operation| {
                 TerminalBoundaryApplicationDemand::new(
-                    OperationId::new(op).unwrap(),
+                    OperationId::new(operation).unwrap(),
                     BoundaryOperatorRequirement::new(
                         NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(
-                            op as u32,
+                            operation as u32,
                         )),
                         "operator::call()->unit".into(),
                         None,
@@ -268,16 +268,16 @@ mod tests {
             .collect();
         let demands = TerminalBoundaryApplicationDemands::new(terminal, demand_rows).unwrap();
         let companions: Vec<_> = (1_u64..=48)
-            .map(|op| {
+            .map(|operation| {
                 BoundaryApplicationRealizationCompanion::new(
-                    OperationId::new(op).unwrap(),
-                    [op as u8; 32],
+                    OperationId::new(operation).unwrap(),
+                    [operation as u8; 32],
                     BoundaryApplicationRealization::NongenericCheckedBody {
                         realization_machine: NominalDeclarationIdentity::new(
-                            terminal_psi::TerminalIdentityIndex(op as u32),
+                            terminal_psi::TerminalIdentityIndex(operation as u32),
                         ),
                         realization_state: NominalDeclarationIdentity::new(
-                            terminal_psi::TerminalIdentityIndex(op as u32),
+                            terminal_psi::TerminalIdentityIndex(operation as u32),
                         ),
                         realization_contract_commitment: [1; 32],
                     },

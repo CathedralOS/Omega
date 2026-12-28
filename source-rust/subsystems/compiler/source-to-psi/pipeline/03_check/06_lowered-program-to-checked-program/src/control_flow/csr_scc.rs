@@ -446,41 +446,41 @@ mod tests {
         use std::time::Instant;
 
         // 128-node call graph with 3 mutual-recursion SCCs and forward DAG edges.
-        const V: usize = 128;
+        const VERTEX_COUNT: usize = 128;
         let mut edges = Vec::new();
-        for u in 0..V {
-            if u + 1 < V {
-                edges.push((u, u + 1));
+        for source_vertex in 0..VERTEX_COUNT {
+            if source_vertex + 1 < VERTEX_COUNT {
+                edges.push((source_vertex, source_vertex + 1));
             }
-            if u + 7 < V {
-                edges.push((u, u + 7));
+            if source_vertex + 7 < VERTEX_COUNT {
+                edges.push((source_vertex, source_vertex + 7));
             }
         }
         edges.extend([(10, 8), (50, 47), (110, 106)]);
-        let graph = CsrGraph::from_edges_dedup(V, &edges);
+        let graph = CsrGraph::from_edges_dedup(VERTEX_COUNT, &edges);
 
         // Baseline: O(V^3) Warshall transitive closure for cycle detection.
         const WARSHALL_ITERS: usize = 200;
         let start_warshall = Instant::now();
         let mut warshall_cyclic = 0usize;
         for _ in 0..WARSHALL_ITERS {
-            let mut reach = vec![false; V * V];
-            for &(u, v) in &edges {
-                reach[u * V + v] = true;
+            let mut reach = vec![false; VERTEX_COUNT * VERTEX_COUNT];
+            for &(source_vertex, destination_vertex) in &edges {
+                reach[source_vertex * VERTEX_COUNT + destination_vertex] = true;
             }
-            for k in 0..V {
-                for i in 0..V {
-                    if reach[i * V + k] {
-                        for j in 0..V {
-                            if reach[k * V + j] {
-                                reach[i * V + j] = true;
+            for intermediate_vertex in 0..VERTEX_COUNT {
+                for origin in 0..VERTEX_COUNT {
+                    if reach[origin * VERTEX_COUNT + intermediate_vertex] {
+                        for destination in 0..VERTEX_COUNT {
+                            if reach[intermediate_vertex * VERTEX_COUNT + destination] {
+                                reach[origin * VERTEX_COUNT + destination] = true;
                             }
                         }
                     }
                 }
             }
-            for u in 0..V {
-                if reach[u * V + u] {
+            for source_vertex in 0..VERTEX_COUNT {
+                if reach[source_vertex * VERTEX_COUNT + source_vertex] {
                     warshall_cyclic += 1;
                 }
             }
@@ -494,8 +494,8 @@ mod tests {
         let mut tarjan_cyclic = 0usize;
         for _ in 0..TARJAN_ITERS {
             let scc = graph.tarjan_scc(|_| {});
-            for u in 0..V {
-                if scc.is_node_cyclic(u) {
+            for source_vertex in 0..VERTEX_COUNT {
+                if scc.is_node_cyclic(source_vertex) {
                     tarjan_cyclic += 1;
                 }
             }
@@ -508,7 +508,7 @@ mod tests {
             tarjan_cyclic / TARJAN_ITERS
         );
         eprintln!(
-            "BENCH_STAGE06_SCC (V={V}, E={}): warshall_o_v3={warshall_us:.2}us tarjan_csr={tarjan_us:.2}us speedup={:.1}x",
+            "BENCH_STAGE06_SCC (V={VERTEX_COUNT}, E={}): warshall_o_v3={warshall_us:.2}us tarjan_csr={tarjan_us:.2}us speedup={:.1}x",
             edges.len(),
             warshall_us / tarjan_us.max(0.001),
         );

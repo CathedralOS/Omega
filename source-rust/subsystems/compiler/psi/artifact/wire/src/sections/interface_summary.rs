@@ -228,10 +228,10 @@ impl InterfaceSummarySection {
         Some(&self.public_types[position])
     }
 
-    pub fn decl_members(&self, decl: &PublicDeclSummary) -> &[PublicFieldSummary] {
-        let start = decl.first_member as usize;
+    pub fn decl_members(&self, declaration: &PublicDeclSummary) -> &[PublicFieldSummary] {
+        let start = declaration.first_member as usize;
         start
-            .checked_add(decl.member_count as usize)
+            .checked_add(declaration.member_count as usize)
             .and_then(|end| self.public_fields.get(start..end))
             .unwrap_or(&[])
     }
@@ -493,13 +493,13 @@ pub fn derive_interface_summary_from_encoded(
             | StructuralTypeShape::TypeParameter => PublicTypeKind::Record,
         };
         let field_count = public_fields.len() - first_member_index;
-        let decl_name_index = ensure_identity(&mut identities, name_index);
+        let declaration_name_index = ensure_identity(&mut identities, name_index);
         public_types.push(PublicTypeSummary {
             type_id,
             kind,
             flags: 0,
             bit_width: 0,
-            name_index: decl_name_index,
+            name_index: declaration_name_index,
             byte_size: 0,
             align: 0,
         });
@@ -509,7 +509,7 @@ pub fn derive_interface_summary_from_encoded(
         public_decls.push(PublicDeclSummary {
             decl_id: type_id,
             kind: PublicDeclKind::Data,
-            name_index: decl_name_index,
+            name_index: declaration_name_index,
             flags: 0,
             first_member,
             member_count: u32::try_from(field_count).unwrap_or(u32::MAX),
@@ -554,14 +554,14 @@ pub fn derive_interface_summary_from_encoded(
             }
         }
         let mut write_frame = 0u64;
-        for structural_param in &machine.structural_parameters {
+        for structural_parameter in &machine.structural_parameters {
             if matches!(
-                structural_param.access,
+                structural_parameter.access,
                 terminal_psi::StructuralAccess::MutableBorrow
                     | terminal_psi::StructuralAccess::WriteOnlyBorrow
-            ) && structural_param.position < 64
+            ) && structural_parameter.position < 64
             {
-                write_frame |= 1u64 << structural_param.position;
+                write_frame |= 1u64 << structural_parameter.position;
             }
         }
         let mut reaches_mask = 0u64;
@@ -897,16 +897,16 @@ pub fn decode_interface_summary_within(
         identities.push(text.into());
     }
 
-    let decl_count = bounded_count(&mut reader, PUBLIC_DECL_WIRE_BYTES)?;
-    let mut public_decls = Vec::with_capacity(decl_count);
-    for _ in 0..decl_count {
+    let declaration_count = bounded_count(&mut reader, PUBLIC_DECL_WIRE_BYTES)?;
+    let mut public_decls = Vec::with_capacity(declaration_count);
+    for _ in 0..declaration_count {
         let decl_id = reader.u64()?;
         let kind = decode_public_decl_kind(&mut reader)?;
         let name_index = reader.u32()?;
         let flags = reader.u32()?;
         let first_member = reader.u32()?;
         let member_count = reader.u32()?;
-        let decl_abi_hash = reader.u64()?;
+        let declaration_abi_hash = reader.u64()?;
         public_decls.push(PublicDeclSummary {
             decl_id,
             kind,
@@ -914,7 +914,7 @@ pub fn decode_interface_summary_within(
             flags,
             first_member,
             member_count,
-            abi_hash: decl_abi_hash,
+            abi_hash: declaration_abi_hash,
         });
     }
 
@@ -1077,17 +1077,17 @@ pub fn encode_modular_psi(
 /// `.psi` container (`PSIMOD\0\0`).
 pub fn pack_modular_psi_bytes(summary_bytes: &[u8], module_bytes: &[u8]) -> Vec<u8> {
     let extra_summary = 8 + summary_bytes.len();
-    let mut out = Vec::with_capacity(
+    let mut encoded_bytes = Vec::with_capacity(
         MODULAR_PSI_MAGIC.len() + 2 + 1 + extra_summary + 8 + module_bytes.len(),
     );
-    out.extend_from_slice(MODULAR_PSI_MAGIC);
-    out.extend_from_slice(&MODULAR_PSI_FORMAT_MARKER.to_le_bytes());
-    out.push(InterfaceSummaryPresence::Present as u8);
-    out.extend_from_slice(&(summary_bytes.len() as u64).to_le_bytes());
-    out.extend_from_slice(summary_bytes);
-    out.extend_from_slice(&(module_bytes.len() as u64).to_le_bytes());
-    out.extend_from_slice(module_bytes);
-    out
+    encoded_bytes.extend_from_slice(MODULAR_PSI_MAGIC);
+    encoded_bytes.extend_from_slice(&MODULAR_PSI_FORMAT_MARKER.to_le_bytes());
+    encoded_bytes.push(InterfaceSummaryPresence::Present as u8);
+    encoded_bytes.extend_from_slice(&(summary_bytes.len() as u64).to_le_bytes());
+    encoded_bytes.extend_from_slice(summary_bytes);
+    encoded_bytes.extend_from_slice(&(module_bytes.len() as u64).to_le_bytes());
+    encoded_bytes.extend_from_slice(module_bytes);
+    encoded_bytes
 }
 
 /// Extracts the raw Section 6 (`PSISUM\0\0`) slice from either a standalone `PSISUM\0\0` buffer or
@@ -1458,27 +1458,27 @@ impl Iterator for AlignedMachineSummaryIter<'_> {
 
 impl ExactSizeIterator for AlignedMachineSummaryIter<'_> {}
 
-fn declaration_bytes(decl: &PublicDeclSummary) -> [u8; PUBLIC_DECL_WIRE_BYTES] {
+fn declaration_bytes(declaration: &PublicDeclSummary) -> [u8; PUBLIC_DECL_WIRE_BYTES] {
     let mut row = [0; PUBLIC_DECL_WIRE_BYTES];
-    row[..8].copy_from_slice(&decl.decl_id.to_le_bytes());
-    row[8] = decl.kind as u8;
-    row[9..13].copy_from_slice(&decl.name_index.to_le_bytes());
-    row[13..17].copy_from_slice(&decl.flags.to_le_bytes());
-    row[17..21].copy_from_slice(&decl.first_member.to_le_bytes());
-    row[21..25].copy_from_slice(&decl.member_count.to_le_bytes());
-    row[25..].copy_from_slice(&decl.abi_hash.to_le_bytes());
+    row[..8].copy_from_slice(&declaration.decl_id.to_le_bytes());
+    row[8] = declaration.kind as u8;
+    row[9..13].copy_from_slice(&declaration.name_index.to_le_bytes());
+    row[13..17].copy_from_slice(&declaration.flags.to_le_bytes());
+    row[17..21].copy_from_slice(&declaration.first_member.to_le_bytes());
+    row[21..25].copy_from_slice(&declaration.member_count.to_le_bytes());
+    row[25..].copy_from_slice(&declaration.abi_hash.to_le_bytes());
     row
 }
 
-fn type_bytes(ty: &PublicTypeSummary) -> [u8; PUBLIC_TYPE_WIRE_BYTES] {
+fn type_bytes(value_type: &PublicTypeSummary) -> [u8; PUBLIC_TYPE_WIRE_BYTES] {
     let mut row = [0; PUBLIC_TYPE_WIRE_BYTES];
-    row[..8].copy_from_slice(&ty.type_id.to_le_bytes());
-    row[8] = ty.kind as u8;
-    row[9] = ty.flags;
-    row[10..12].copy_from_slice(&ty.bit_width.to_le_bytes());
-    row[12..16].copy_from_slice(&ty.name_index.to_le_bytes());
-    row[16..20].copy_from_slice(&ty.byte_size.to_le_bytes());
-    row[20..].copy_from_slice(&ty.align.to_le_bytes());
+    row[..8].copy_from_slice(&value_type.type_id.to_le_bytes());
+    row[8] = value_type.kind as u8;
+    row[9] = value_type.flags;
+    row[10..12].copy_from_slice(&value_type.bit_width.to_le_bytes());
+    row[12..16].copy_from_slice(&value_type.name_index.to_le_bytes());
+    row[16..20].copy_from_slice(&value_type.byte_size.to_le_bytes());
+    row[20..].copy_from_slice(&value_type.align.to_le_bytes());
     row
 }
 
@@ -1582,13 +1582,13 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
     }
 
     writer.len("public declarations", summary.public_decls.len())?;
-    for decl in &summary.public_decls {
-        writer.bytes(&declaration_bytes(decl));
+    for declaration in &summary.public_decls {
+        writer.bytes(&declaration_bytes(declaration));
     }
 
     writer.len("public types", summary.public_types.len())?;
-    for ty in &summary.public_types {
-        writer.bytes(&type_bytes(ty));
+    for value_type in &summary.public_types {
+        writer.bytes(&type_bytes(value_type));
     }
 
     writer.len("public fields", summary.public_fields.len())?;
@@ -1697,14 +1697,14 @@ mod tests {
         let mut next_op_id = 1u64;
         let mut next_val_id = 1u64;
 
-        for machine_idx in 0..machine_count {
-            let ordinal = (machine_idx + 1) as u64;
+        for machine_index in 0..machine_count {
+            let ordinal = (machine_index + 1) as u64;
             let machine_id = MachineId::new(ordinal).unwrap();
             let mut machine = unit_machine(machine_id);
             machine.contract.id = ContractId::new(ordinal).unwrap();
             if let Some(decl) = machine.declaration.as_mut() {
                 decl.machine = NominalDeclarationIdentity::new(
-                    terminal_psi::TerminalIdentityIndex((machine_idx + 1) as u32),
+                    terminal_psi::TerminalIdentityIndex((machine_index + 1) as u32),
                 );
             }
             let block_id = BlockId::new(ordinal).unwrap();
@@ -1755,15 +1755,18 @@ mod tests {
     fn summary_rows_match_canonical_field_order() {
         let summary = derive_interface_summary(&build_module_with_machines(3, 1)).unwrap();
         let mut expected = Writer::default();
-        let decl = &summary.public_decls[0];
-        expected.u64(decl.decl_id);
-        expected.u8(decl.kind as u8);
-        expected.u32(decl.name_index);
-        expected.u32(decl.flags);
-        expected.u32(decl.first_member);
-        expected.u32(decl.member_count);
-        expected.u64(decl.abi_hash);
-        assert_eq!(declaration_bytes(decl).as_slice(), expected.as_bytes());
+        let declaration = &summary.public_decls[0];
+        expected.u64(declaration.decl_id);
+        expected.u8(declaration.kind as u8);
+        expected.u32(declaration.name_index);
+        expected.u32(declaration.flags);
+        expected.u32(declaration.first_member);
+        expected.u32(declaration.member_count);
+        expected.u64(declaration.abi_hash);
+        assert_eq!(
+            declaration_bytes(declaration).as_slice(),
+            expected.as_bytes()
+        );
 
         let mut machine = summary.machine_summaries[0];
         machine.ret_lo = -123456789;
@@ -1794,7 +1797,7 @@ mod tests {
     fn decl_members_returns_empty_on_out_of_bounds_or_overflowing_range() {
         let module = build_module_with_machines(1, 2);
         let summary = derive_interface_summary(&module).expect("derive");
-        let valid_decl = PublicDeclSummary {
+        let valid_declaration = PublicDeclSummary {
             decl_id: 1,
             kind: PublicDeclKind::Data,
             name_index: 0,
@@ -1804,23 +1807,23 @@ mod tests {
             abi_hash: 0,
         };
         assert_eq!(
-            summary.decl_members(&valid_decl).len(),
+            summary.decl_members(&valid_declaration).len(),
             summary.public_fields.len()
         );
 
-        let oob_decl = PublicDeclSummary {
+        let oob_declaration = PublicDeclSummary {
             first_member: summary.public_fields.len() as u32 + 1,
             member_count: 1,
-            ..valid_decl
+            ..valid_declaration
         };
-        assert!(summary.decl_members(&oob_decl).is_empty());
+        assert!(summary.decl_members(&oob_declaration).is_empty());
 
-        let overflowing_decl = PublicDeclSummary {
+        let overflowing_declaration = PublicDeclSummary {
             first_member: u32::MAX,
             member_count: u32::MAX,
-            ..valid_decl
+            ..valid_declaration
         };
-        assert!(summary.decl_members(&overflowing_decl).is_empty());
+        assert!(summary.decl_members(&overflowing_declaration).is_empty());
     }
 
     /// Lists the machines whose `abi_hash` and whose content digest differ between two modules.

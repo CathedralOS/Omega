@@ -1,8 +1,8 @@
-use execution_capabilities_test.omg as cap_test;
+use execution_capabilities_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_execution_capabilities" };
-    _ = builder.tests.group::<|cap_test|::InterpreterExecutionCapabilitiesTests::run>();
+    _ = builder.tests.group::<|execution_capabilities_test|::InterpreterExecutionCapabilitiesTests::run>();
 }

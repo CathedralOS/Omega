@@ -155,17 +155,17 @@ impl AeGraphBodyScratch {
             "graph exact={} revisit={} extended={} lookback={}",
             model.search.exact, model.search.revisit, model.search.extended, model.search.lookback
         ));
-        let arch = model.arch;
-        if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
+        let architecture = model.arch;
+        if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
             return false;
         }
         let local_emit_rows;
         let emit_rows = match pre_resolved_emit_rows {
             Some(rows) => rows,
             None => {
-                let Some(rows) = EmitRows::resolve(environment, keys, arch) else {
+                let Some(rows) = EmitRows::resolve(environment, keys, architecture) else {
                     #[cfg(feature = "dag-bytes")]
-                    byte_sites::bypass(arch, function, 'u');
+                    byte_sites::bypass(architecture, function, 'u');
                     return false;
                 };
                 local_emit_rows = rows;
@@ -181,20 +181,20 @@ impl AeGraphBodyScratch {
             .unwrap_or(0);
         if vreg_cap == 0 {
             #[cfg(feature = "dag-bytes")]
-            byte_sites::bypass(arch, function, 'n');
+            byte_sites::bypass(architecture, function, 'n');
             return false;
         }
         #[cfg(not(feature = "dag-bytes"))]
         if !known_has_candidate {
             use super::dp_extract::bitwise;
             let has_candidate = function.blocks.iter().any(|block| {
-                let features = if arch == Architecture::X86_64 {
+                let features = if architecture == Architecture::X86_64 {
                     machine.x86_features_at_block(block.id)
                 } else {
                     target::X86FeatureSet::EMPTY
                 };
-                let check_bitwise =
-                    arch == Architecture::X86_64 && bitwise::has_any_eligible_feature(features);
+                let check_bitwise = architecture == Architecture::X86_64
+                    && bitwise::has_any_eligible_feature(features);
                 block.instructions.iter().enumerate().any(|(idx, inst)| {
                     super::admission::might_be_pure_aegraph_kind(inst.kind)
                         || (check_bitwise && idx > 0 && bitwise::eligible_root(inst.kind, features))
@@ -258,9 +258,9 @@ impl AeGraphBodyScratch {
                 if vr_idx < vreg_cap {
                     total_uses[vr_idx] = total_uses[vr_idx].saturating_add(1);
                 }
-                let target_idx = register.0 as usize;
-                if target_idx < vreg_cap {
-                    total_uses[target_idx] = total_uses[target_idx].saturating_add(1);
+                let target_index = register.0 as usize;
+                if target_index < vreg_cap {
+                    total_uses[target_index] = total_uses[target_index].saturating_add(1);
                 }
             }
         }
@@ -280,12 +280,12 @@ impl AeGraphBodyScratch {
                 }
             }
         }
-        let is_edge_transfer_arg = &mut body_scratch.is_edge_transfer_arg;
-        is_edge_transfer_arg.clear();
-        is_edge_transfer_arg.resize(vreg_cap, false);
-        let initial_def_inst = &mut body_scratch.initial_def_inst;
-        initial_def_inst.clear();
-        initial_def_inst.resize(vreg_cap, None);
+        let is_edge_transfer_argument = &mut body_scratch.is_edge_transfer_arg;
+        is_edge_transfer_argument.clear();
+        is_edge_transfer_argument.resize(vreg_cap, false);
+        let initial_def_instruction = &mut body_scratch.initial_def_inst;
+        initial_def_instruction.clear();
+        initial_def_instruction.resize(vreg_cap, None);
         let mut next_inst_id = 0u32;
         let mut has_foreign_call = false;
 
@@ -305,7 +305,7 @@ impl AeGraphBodyScratch {
                     }
                     if op.access.writes() {
                         def_count[idx] = def_count[idx].saturating_add(1);
-                        initial_def_inst[idx] = Some(inst.id);
+                        initial_def_instruction[idx] = Some(inst.id);
                     }
                     if op.access.reads() {
                         total_uses[idx] = total_uses[idx].saturating_add(1);
@@ -345,7 +345,7 @@ impl AeGraphBodyScratch {
                             }
                             EdgeRegister::Argument | EdgeRegister::Case => {
                                 total_uses[idx] = total_uses[idx].saturating_add(1);
-                                is_edge_transfer_arg[idx] = true;
+                                is_edge_transfer_argument[idx] = true;
                             }
                             EdgeRegister::Structural => {
                                 total_uses[idx] = total_uses[idx].saturating_add(1);
@@ -421,7 +421,11 @@ impl AeGraphBodyScratch {
         for vr in &function.virtual_registers {
             if vr.entry_fixed_view.is_none()
                 && let Some(anchor) = vr.origin.origin_instruction()
-                && initial_def_inst.get(vr.id.0 as usize).copied().flatten() != Some(anchor)
+                && initial_def_instruction
+                    .get(vr.id.0 as usize)
+                    .copied()
+                    .flatten()
+                    != Some(anchor)
             {
                 mem_inst_ids.push(anchor);
             }
@@ -442,7 +446,7 @@ impl AeGraphBodyScratch {
 
         #[cfg(feature = "dag-bytes")]
         let visit = byte_sites::inventory(
-            arch,
+            architecture,
             function,
             proved_value_ranges.and_then(|ranges| ranges.checked),
             |instruction| {
@@ -451,7 +455,7 @@ impl AeGraphBodyScratch {
                     def_count,
                     is_gpr64,
                     is_vec128,
-                    is_edge_transfer_arg,
+                    is_edge_transfer_argument,
                     mem_inst_ids,
                     protected_foreign_ops,
                     &emit_rows,
@@ -469,20 +473,20 @@ impl AeGraphBodyScratch {
         saved_ranges.clear();
         let mut any_changed = false;
 
-        for block_idx in 0..function.blocks.len() {
-            let model = &model.at_block(machine, function.blocks[block_idx].id);
+        for block_index in 0..function.blocks.len() {
+            let model = &model.at_block(machine, function.blocks[block_index].id);
             if has_settlements
                 && function
                     .boundary_settlements
                     .iter()
-                    .any(|bs| bs.block == function.blocks[block_idx].id)
+                    .any(|bs| bs.block == function.blocks[block_index].id)
             {
                 continue;
             }
-            if arch == Architecture::X86_64 {
+            if architecture == Architecture::X86_64 {
                 use super::dp_extract::bitwise;
                 use crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op;
-                let block = &function.blocks[block_idx];
+                let block = &function.blocks[block_index];
                 let features = machine.x86_features_at_block(block.id);
                 if bitwise::has_any_eligible_feature(features)
                     && block
@@ -507,17 +511,17 @@ impl AeGraphBodyScratch {
                         environment,
                     };
                     if let Some(replacement) = facts.extract(&block.instructions, |row| {
-                        is_edge_transfer_arg
+                        is_edge_transfer_argument
                             [row.operands.last().unwrap().virtual_register.0 as usize]
                             || mem_inst_ids.binary_search(&row.id).is_ok()
                             || has_protected_foreign_op(row, protected_foreign_ops)
                     }) {
-                        function.blocks[block_idx].instructions = replacement;
+                        function.blocks[block_index].instructions = replacement;
                         any_changed = true;
                     }
                 }
             }
-            let block_len = function.blocks[block_idx].instructions.len();
+            let block_len = function.blocks[block_index].instructions.len();
             if block_len == 0 {
                 continue;
             }
@@ -525,7 +529,7 @@ impl AeGraphBodyScratch {
             // Skip blocks that contain no pure aegraph instructions before computing
             // implicit-unit liveness or allocating region scratch.
             let Some(first_pure) =
-                function.blocks[block_idx]
+                function.blocks[block_index]
                     .instructions
                     .iter()
                     .position(|inst| {
@@ -534,7 +538,7 @@ impl AeGraphBodyScratch {
                             def_count,
                             is_gpr64,
                             is_vec128,
-                            is_edge_transfer_arg,
+                            is_edge_transfer_argument,
                             mem_inst_ids,
                             protected_foreign_ops,
                             emit_rows,
@@ -548,7 +552,8 @@ impl AeGraphBodyScratch {
             // The graph may combine regions within this block. No other block can
             // use these refinements, even if it reads the same single-def register.
             if let Some(selected) = proved_value_ranges.and_then(EntryRanges::selected) {
-                for &(register, bound) in selected.block_refinements(function.blocks[block_idx].id)
+                for &(register, bound) in
+                    selected.block_refinements(function.blocks[block_index].id)
                 {
                     let index = register.0 as usize;
                     if def_count.get(index) != Some(&1) {
@@ -605,52 +610,56 @@ impl AeGraphBodyScratch {
             // unchanged blocks incur zero instruction clones or Vec allocations.
             let mut new_block_insts: Option<Vec<SelectedInstruction>> = None;
             let mut previous_end = 0;
-            let mut i = first_pure;
+            let mut instruction_index = first_pure;
 
-            while i < block_len {
+            while instruction_index < block_len {
                 if !is_pure_aegraph_inst(
-                    &function.blocks[block_idx].instructions[i],
+                    &function.blocks[block_index].instructions[instruction_index],
                     def_count,
                     is_gpr64,
                     is_vec128,
-                    is_edge_transfer_arg,
+                    is_edge_transfer_argument,
                     mem_inst_ids,
                     protected_foreign_ops,
                     emit_rows,
                 ) {
                     if let Some(out) = &mut new_block_insts {
-                        out.push(function.blocks[block_idx].instructions[i].clone());
+                        out.push(
+                            function.blocks[block_index].instructions[instruction_index].clone(),
+                        );
                     }
-                    i += 1;
+                    instruction_index += 1;
                     continue;
                 }
 
-                let start = i;
+                let start = instruction_index;
                 let mut region_has_select = matches!(
-                    function.blocks[block_idx].instructions[i].kind,
+                    function.blocks[block_index].instructions[instruction_index].kind,
                     SelectedInstructionKind::SelectI64 { .. }
                 );
-                let mut region_has_clobber = !function.blocks[block_idx].instructions[i]
+                let mut region_has_clobber = !function.blocks[block_index].instructions
+                    [instruction_index]
                     .clobbers
                     .is_empty();
-                i += 1;
-                while i < block_len
+                instruction_index += 1;
+                while instruction_index < block_len
                     && is_pure_aegraph_inst(
-                        &function.blocks[block_idx].instructions[i],
+                        &function.blocks[block_index].instructions[instruction_index],
                         def_count,
                         is_gpr64,
                         is_vec128,
-                        is_edge_transfer_arg,
+                        is_edge_transfer_argument,
                         mem_inst_ids,
                         protected_foreign_ops,
                         emit_rows,
                     )
                 {
                     let next_is_select = matches!(
-                        function.blocks[block_idx].instructions[i].kind,
+                        function.blocks[block_index].instructions[instruction_index].kind,
                         SelectedInstructionKind::SelectI64 { .. }
                     );
-                    let next_clobbers = !function.blocks[block_idx].instructions[i]
+                    let next_clobbers = !function.blocks[block_index].instructions
+                        [instruction_index]
                         .clobbers
                         .is_empty();
                     // Never mix flag-reading SelectI64 with flag-clobbering instructions
@@ -662,11 +671,11 @@ impl AeGraphBodyScratch {
                     }
                     region_has_select |= next_is_select;
                     region_has_clobber |= next_clobbers;
-                    i += 1;
+                    instruction_index += 1;
                 }
-                let end = i;
+                let end = instruction_index;
 
-                let region_slice = &function.blocks[block_idx].instructions[start..end];
+                let region_slice = &function.blocks[block_index].instructions[start..end];
                 let mut live_units_collected = false;
                 #[cfg(not(feature = "dag-bytes"))]
                 if region_slice.len() == 1
@@ -683,7 +692,7 @@ impl AeGraphBodyScratch {
                 {
                     let can_skip = if !model.search.lookback
                         || !visibility::may_have_foldable_tail(
-                            &function.blocks[block_idx].instructions,
+                            &function.blocks[block_index].instructions,
                             previous_end,
                             start,
                             region_slice,
@@ -695,7 +704,7 @@ impl AeGraphBodyScratch {
                             &mut block_prepared,
                             vreg_cap,
                             &function.blocks,
-                            block_idx,
+                            block_index,
                             region_scratch,
                             &mut fn_implicit_liveness,
                             live_implicit,
@@ -708,14 +717,14 @@ impl AeGraphBodyScratch {
                         );
                         live_units_collected = true;
                         visibility::foldable_tail(
-                            &function.blocks[block_idx].instructions,
+                            &function.blocks[block_index].instructions,
                             previous_end,
                             start,
                             region_slice,
                             new_block_insts.as_deref(),
                             def_count,
                             total_uses,
-                            is_edge_transfer_arg,
+                            is_edge_transfer_argument,
                             live_implicit,
                             protected_foreign_ops,
                         )
@@ -733,7 +742,7 @@ impl AeGraphBodyScratch {
                     &mut block_prepared,
                     vreg_cap,
                     &function.blocks,
-                    block_idx,
+                    block_index,
                     region_scratch,
                     &mut fn_implicit_liveness,
                     live_implicit,
@@ -751,7 +760,7 @@ impl AeGraphBodyScratch {
                     && let Some((_, select_row)) = emit_rows.select_key
                 {
                     known_flag_outcome_from_compare(
-                        &function.blocks[block_idx].instructions[start - 1],
+                        &function.blocks[block_index].instructions[start - 1],
                         known_consts,
                         def_count,
                         &select_row.implicit_uses,
@@ -764,7 +773,7 @@ impl AeGraphBodyScratch {
                 let mut capture = byte_capture::Capture::default();
                 #[cfg(feature = "dag-bytes")]
                 capture.begin(
-                    arch,
+                    architecture,
                     region_slice,
                     total_uses,
                     known_consts,
@@ -816,19 +825,19 @@ impl AeGraphBodyScratch {
                 if model.search.lookback
                     && !region_has_select
                     && let Some(position) = visibility::foldable_tail(
-                        &function.blocks[block_idx].instructions,
+                        &function.blocks[block_index].instructions,
                         previous_end,
                         start,
                         region_slice,
                         new_block_insts.as_deref(),
                         def_count,
                         total_uses,
-                        is_edge_transfer_arg,
+                        is_edge_transfer_argument,
                         live_implicit,
                         protected_foreign_ops,
                     )
                 {
-                    let instructions = &function.blocks[block_idx].instructions;
+                    let instructions = &function.blocks[block_index].instructions;
                     graph_event(format_args!("lookback candidate"));
                     let mut combined = Vec::with_capacity(region_slice.len() + 1);
                     combined.push(instructions[position].clone());
@@ -871,14 +880,14 @@ impl AeGraphBodyScratch {
                 #[cfg(feature = "dag-bytes")]
                 capture.finish(
                     model.arch,
-                    (visit, block_idx, start),
+                    (visit, block_index, start),
                     region_slice,
                     selected.as_ref().map(|(rows, _)| rows.as_slice()),
                 );
                 if let Some((rewritten, _)) = selected {
                     let out = new_block_insts.get_or_insert_with(|| {
                         let mut v = Vec::with_capacity(block_len);
-                        v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
+                        v.extend_from_slice(&function.blocks[block_index].instructions[..start]);
                         v
                     });
                     out.extend(rewritten);
@@ -891,7 +900,7 @@ impl AeGraphBodyScratch {
                 entry_range_lanes[index] = previous_lane;
             }
             if let Some(insts) = new_block_insts {
-                function.blocks[block_idx].instructions = insts;
+                function.blocks[block_index].instructions = insts;
                 any_changed = true;
             }
         }
@@ -910,9 +919,9 @@ impl AeGraphBodyScratch {
             // their anchor instruction was folded away, re-anchor them to the entry
             // block's first surviving instruction.
             let total_vregs = next_vreg_id as usize;
-            let defining_inst = &mut body_scratch.defining_inst;
-            defining_inst.clear();
-            defining_inst.resize(total_vregs, None);
+            let defining_instruction = &mut body_scratch.defining_inst;
+            defining_instruction.clear();
+            defining_instruction.resize(total_vregs, None);
             let surviving_insts = &mut body_scratch.surviving_insts;
             surviving_insts.clear();
             surviving_insts.resize(next_inst_id as usize, false);
@@ -932,7 +941,7 @@ impl AeGraphBodyScratch {
                         if op.access.writes() {
                             let idx = op.virtual_register.0 as usize;
                             if idx < total_vregs {
-                                defining_inst[idx] =
+                                defining_instruction[idx] =
                                     Some((inst.id, sync_operand.then_some(op.operand)));
                             }
                         }
@@ -943,7 +952,7 @@ impl AeGraphBodyScratch {
                     *slot = true;
                 }
             }
-            let entry_anchor_inst = function
+            let entry_anchor_instruction = function
                 .blocks
                 .iter()
                 .find(|block| block.id == function.entry_block)
@@ -957,7 +966,7 @@ impl AeGraphBodyScratch {
             for vr in &mut contracts.virtual_registers {
                 let idx = vr.id.0 as usize;
                 let replacement = if let Some((def_id, def_operand)) =
-                    defining_inst.get(idx).copied().flatten()
+                    defining_instruction.get(idx).copied().flatten()
                 {
                     Some((def_id, def_operand))
                 } else if vr.entry_fixed_view.is_some()
@@ -967,7 +976,7 @@ impl AeGraphBodyScratch {
                         .copied()
                         .unwrap_or(false)
                 {
-                    entry_anchor_inst.map(|id| (id, None))
+                    entry_anchor_instruction.map(|id| (id, None))
                 } else {
                     None
                 };

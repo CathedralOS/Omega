@@ -796,7 +796,7 @@ fn multi_arrival_parameter_fallback(
     if join.parameters.is_empty() {
         return None;
     }
-    let mentions_join_param = |proposition: &Proposition| {
+    let mentions_join_parameter = |proposition: &Proposition| {
         proposition.any_value_id(|value| join.parameters.iter().any(|formal| formal.id == value))
     };
     let is_literal_guard = |proposition: &Proposition| {
@@ -877,7 +877,7 @@ fn multi_arrival_parameter_fallback(
             continue;
         }
         let Proposition::Disjunction(arms) = clause else {
-            if mentions_join_param(clause) {
+            if mentions_join_parameter(clause) {
                 kept_clauses.push(clause.clone());
             } else {
                 weakened_any = true;
@@ -918,7 +918,7 @@ fn multi_arrival_parameter_fallback(
             };
             let mut kept_parts = Vec::new();
             for part in arm_parts {
-                if mentions_join_param(part) || is_literal_guard(part) {
+                if mentions_join_parameter(part) || is_literal_guard(part) {
                     kept_parts.push(part.clone());
                 } else {
                     weakened_any = true;

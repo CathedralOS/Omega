@@ -173,11 +173,11 @@ machine sift_down_rows_slice(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match row_lt_full(rows[left], rows[right]) {
                         true -> right,
                         false -> left
@@ -320,7 +320,7 @@ machine check_native_bindings_slice_loop(
     index: u64,
     count: u64,
     expected_target: u64,
-    expected_pkg: u64
+    expected_package: u64
 ) -> u64
     requires offset <= bindings.length && count <= bindings.length - offset && index <= count
     terminates by count - index
@@ -329,9 +329,9 @@ machine check_native_bindings_slice_loop(
         true -> {
             let slot: u64 = offset + index;
             let right: NativeBindingRow = bindings[slot];
-            match (right.target_name_id != expected_target || right.supplier_package_id != expected_pkg || right.eval_valid != 1u64) {
+            match (right.target_name_id != expected_target || right.supplier_package_id != expected_package || right.eval_valid != 1u64) {
                 true -> ERR_OCCURRENCE_COVERAGE,
-                false -> check_native_bindings_slice_loop(bindings, offset, index + 1u64, count, expected_target, expected_pkg)
+                false -> check_native_bindings_slice_loop(bindings, offset, index + 1u64, count, expected_target, expected_package)
             }
         },
         false -> LOCK_OK
@@ -344,14 +344,14 @@ machine validate_occ_native_bindings_slice(
     purpose: u64,
     offset: u64,
     expected_target: u64,
-    expected_pkg: u64,
+    expected_package: u64,
     native_bindings: @[NativeBindingRow]
 ) -> u64 {
     let outcome: u64 = match (nb_count > 0u64) {
         true -> {
             match (purpose != PURPOSE_PRODUCT || offset > native_bindings.length || nb_count > native_bindings.length - offset) {
                 true -> ERR_OCCURRENCE_COVERAGE,
-                false -> check_native_bindings_slice_loop(native_bindings, offset, 0u64, nb_count, expected_target, expected_pkg)
+                false -> check_native_bindings_slice_loop(native_bindings, offset, 0u64, nb_count, expected_target, expected_package)
             }
         },
         false -> LOCK_OK
@@ -365,23 +365,30 @@ public machine validate_policy_occurrence_in_slice(
 ) -> u64 {
     let nb_count: u64 = occ.native_binding_count;
     let purpose: u64 = occ.context_purpose;
-    let ctx_target: u64 = occ.context_target_id;
-    let acc_target: u64 = occ.acceptance_target_id;
-    let acc_pkg: u64 = occ.acceptance_package_id;
+    let context_target: u64 = occ.context_target_id;
+    let acceptance_target_id: u64 = occ.acceptance_target_id;
+    let acceptance_package_id: u64 = occ.acceptance_package_id;
     let outcome: u64 = match (purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD) {
         true -> ERR_OCCURRENCE_COVERAGE,
         false -> {
             match (occ.has_build_exec_profile > 1u64) {
                 true -> ERR_EXECUTION_PROFILE_MISMATCH,
                 false -> {
-                    let nb_status: u64 = validate_occ_native_bindings_slice(nb_count, purpose, occ.native_binding_offset, ctx_target, acc_pkg, native_bindings);
+                    let nb_status: u64 = validate_occ_native_bindings_slice(
+                        nb_count,
+                        purpose,
+                        occ.native_binding_offset,
+                        context_target,
+                        acceptance_package_id,
+                        native_bindings
+                    );
                     match (nb_status != LOCK_OK) {
                         true -> nb_status,
                         false -> {
-                            match (ctx_target != acc_target) {
+                            match (context_target != acceptance_target_id) {
                                 true -> ERR_TARGET_MISMATCH,
                                 false -> {
-                                    match (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile != 1u64 || occ.build_exec_profile_id != acc_target)) {
+                                    match (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile != 1u64 || occ.build_exec_profile_id != acceptance_target_id)) {
                                         true -> ERR_TARGET_MISMATCH,
                                         false -> LOCK_OK
                                     }

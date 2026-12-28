@@ -471,11 +471,11 @@ fn folded_parameter_extent_matches(
     if head.parameters.len() != owner_machine.parameters.len() {
         return false;
     }
-    let frame_param = &head.parameters[position];
-    if frame_param.scalar_type != owner_machine.parameters[position].scalar_type {
+    let frame_parameter = &head.parameters[position];
+    if frame_parameter.scalar_type != owner_machine.parameters[position].scalar_type {
         return false;
     }
-    if frame_param.id == actual_value {
+    if frame_parameter.id == actual_value {
         return true;
     }
     // `lower.rs` forwards invariant SCC const inputs as the frame owner's
@@ -490,7 +490,7 @@ fn folded_parameter_extent_matches(
             };
             if passed == actual_value {
                 saw_actual = true;
-            } else if passed != frame_param.id {
+            } else if passed != frame_parameter.id {
                 return false;
             }
         }

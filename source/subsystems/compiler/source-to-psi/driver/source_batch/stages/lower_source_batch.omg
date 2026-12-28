@@ -3,7 +3,7 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/predicate_summaries.omg;
@@ -12,10 +12,10 @@ use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
 use {prepared_typed_trees_to_lowered_program}/read/storage/record_storage.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -34,17 +34,22 @@ public machine direct_storage(
     roots: @|parser|::ParsedRootItems,
     index: u32,
     item: |records|::DataItem,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    program: @|lpir|::LoweredProgram
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram
 ) -> bool8 {
-    let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
+    let owner: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        index,
+        |resolved_syntax_side_table|::KIND_DATA
+    );
     let outcome: bool8 = match item {
         |records|::DataItem::Definition { definition } -> {
-            let layout: bool8 = match |lpir|::record_for(program, owner) {
-                |lpir|::SourceRecord::Fields { first, count } ->
+            let layout: bool8 = match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { first, count } ->
                     count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length,
-                |lpir|::SourceRecord::Cases { first, count } ->
+                |lowered_program|::SourceRecord::Cases { first, count } ->
                     count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
                 _ -> false
             };
@@ -79,7 +84,7 @@ machine bundled_module(
         !matches(source, |parser|::root_imports_get(roots, remaining - 1).alias, module_name) ->
             bundled_module(directory, module_name, source, roots, remaining - 1, found),
         _ -> {
-            let components: |rel|::PageHandleSpan = |parser|::root_imports_get(roots, remaining - 1).components;
+            let components: |relocation|::PageHandleSpan = |parser|::root_imports_get(roots, remaining - 1).components;
             let first: u64 = components.start.arena_index as u64;
             match {
                 found || !matches(source, |parser|::root_imports_get(roots, remaining - 1).root, "omega") -> false,
@@ -98,7 +103,7 @@ machine bundled_module(
         name: |identifiers|::Identifier,
         text: @[u8]
     ) -> bool8 {
-        let span: |rel|::SyntaxSpan = name.source_span.span;
+        let span: |relocation|::SyntaxSpan = name.source_span.span;
         name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |numeric_policy|::policy_bytes_eq(
             @source[(span.start as u64)..(span.end as u64)],
             text
@@ -116,22 +121,22 @@ data Pass [copy] {
 machine collect_predicate_summaries(
     roots: @|parser|::ParsedRootItems,
     symbols: @[u32],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
     index: u64
 )
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    match index < roots.count && |lpir|::is_ok(program) {
+    match index < roots.count && |lowered_program|::is_ok(program) {
         false -> {},
         true -> {
             match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Machine { declaration } -> {
-                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
-                    match symbol != |rside|::SYMBOL_NONE {
+                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
+                    match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
                         true -> |predicate_summaries|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
                         false -> {}
                     };
@@ -155,39 +160,39 @@ machine collect_predicate_summaries(
 machine record_root_const_string(
     roots: @|parser|::ParsedRootItems,
     decoded: @[u8],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     symbols: @[u32],
     index: u64,
-    program: @mutable |lpir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
     requires index < roots.items.length
     reaches |vmem|::OsPageMemory
 {
-    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
-    let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
-        true -> |pside|::get_sym_const(prepared, symbol),
-        false -> |pside|::const_none()
+    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONSTANT);
+    let value: |prepared_syntax_side_table|::ConstValue = match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> |prepared_syntax_side_table|::get_sym_const(prepared, symbol),
+        false -> |prepared_syntax_side_table|::const_none()
     };
-    let expr_idx: u64 = value.source_expression as u64;
-    match value.kind == |pside|::CONST_AGGREGATE && value.source_module == resolved.active_module && value.u64_val == 0 && expr_idx > 0 && expr_idx <= roots.tables.expressions.count
-            && expr_idx <= roots.tables.expressions.nodes.length {
+    let expression_index: u64 = value.source_expression as u64;
+    match value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE && value.source_module == resolved.active_module && value.u64_val == 0 && expression_index > 0
+            && expression_index <= roots.tables.expressions.count && expression_index <= roots.tables.expressions.nodes.length {
         false -> {},
         true ->
-            match |prepare|::string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64)) {
+            match |prepare|::string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expression_index - 1u64)) {
                 |prepare|::StringInitializer::Literal { byte_start, byte_end } -> {
                     let b_start: u64 = byte_start as u64;
                     let b_end: u64 = byte_end as u64;
                     match {
                         b_start == b_end -> {
                             let empty_bytes: [u8; 0] = [];
-                            _ = |lpir|::record_const_string_bytes(program, value.source_module, value.source_expression, @empty_bytes[..]);
+                            _ = |lowered_program|::record_const_string_bytes(program, value.source_module, value.source_expression, @empty_bytes[..]);
                         },
                         decoded.length == 0 -> {},
                         b_start <= b_end && b_end <= decoded.length -> {
-                            _ = |lpir|::record_const_string_bytes(program, value.source_module, value.source_expression, @decoded[b_start..b_end]);
+                            _ = |lowered_program|::record_const_string_bytes(program, value.source_module, value.source_expression, @decoded[b_start..b_end]);
                         },
-                        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+                        _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
                     }
                 },
                 |prepare|::StringInitializer::Other -> {}
@@ -201,25 +206,25 @@ machine emit(
     decoded: @[u8],
     roots: @|parser|::ParsedRootItems,
     symbols: @[u32],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     index: u64
 )
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    match index == 0 && pass in Pass::Records && |lpir|::is_ok(program) {
+    match index == 0 && pass in Pass::Records && |lowered_program|::is_ok(program) {
         true -> collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, 0u64),
         false -> {}
     };
-    match index == 0 && pass in Pass::Machines && program.record_candidate_count > 0 && |lpir|::is_ok(program) {
+    match index == 0 && pass in Pass::Machines && program.record_candidate_count > 0 && |lowered_program|::is_ok(program) {
         true -> |record_storage|::close_records(typed, program),
         false -> {}
     };
-    match index < roots.count && |lpir|::is_ok(program) {
+    match index < roots.count && |lowered_program|::is_ok(program) {
         false -> {},
         true -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -229,12 +234,17 @@ machine emit(
                         |parser|::Root::Data { item } ->
                             match item {
                                 |records|::DataItem::Definition { definition } -> {
-                                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DATA);
+                                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DATA);
                                     |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
                                     let first_bound: u64 = program.field_bound_count;
-                                    match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
+                                    match definition.requires_facts.count > 0 && |lowered_program|::is_ok(program) {
                                         true -> {
-                                            let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
+                                            let subject: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                                resolved,
+                                                symbol,
+                                                0,
+                                                |resolved_syntax_side_table|::KIND_PARAMETER
+                                            );
                                             |parameter_bounds|::lower_with_source(
                                                 @roots.tables.spellings,
                                                 @roots.tables,
@@ -275,25 +285,27 @@ machine emit(
                                     )
                             },
                         |parser|::Root::Domain { declaration } -> {
-                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DOMAIN);
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN);
                             match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
                                 true -> {
                                     let slot: u64 = (symbol - 1) as u64;
-                                    let carrier: u32 = |tside|::sym_types_get(typed, slot);
-                                    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-                                    let predicate: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, slot);
-                                    let inherited: |lpir|::DomainBounds = match carrier_kind == |tside|::TY_KIND_INT && predicate.indices.count == 0 {
+                                    let carrier: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+                                    let carrier_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier);
+                                    let predicate: |typed_syntax_side_table|::DomainPredicate = |typed_syntax_side_table|::domain_predicates_get(typed, slot);
+                                    let inherited: |lowered_program|::DomainBounds = match carrier_kind == |typed_syntax_side_table|::TY_KIND_INT
+                                            && predicate.indices.count == 0 {
                                         true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
-                                        false -> |lpir|::DomainBounds { .. }
+                                        false -> |lowered_program|::DomainBounds { .. }
                                     };
-                                    let supported_carrier: bool8 = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL
-                                        || carrier_kind == |tside|::TY_KIND_ARRAY || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
+                                    let supported_carrier: bool8 = carrier_kind == |typed_syntax_side_table|::TY_KIND_INT || carrier_kind == |typed_syntax_side_table|::TY_KIND_BOOL
+                                        || carrier_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || carrier_kind == |typed_syntax_side_table|::TY_KIND_DATA
+                                        || carrier_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
                                     match supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
                                         true -> {
-                                            |lpir|::set_domain_bounds(
+                                            |lowered_program|::set_domain_bounds(
                                                 program,
                                                 symbol,
-                                                |lpir|::DomainBounds {
+                                                |lowered_program|::DomainBounds {
                                                     carrier: carrier,
                                                     complete: true,
                                                     interval: inherited.interval
@@ -313,7 +325,7 @@ machine emit(
                                         },
                                         false ->
                                             match inherited.complete {
-                                                true -> |lpir|::set_domain_bounds(program, symbol, inherited),
+                                                true -> |lowered_program|::set_domain_bounds(program, symbol, inherited),
                                                 false -> {}
                                             }
                                     };
@@ -322,7 +334,7 @@ machine emit(
                             };
                         },
                         |parser|::Root::Trait { declaration } -> {
-                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_TRAIT);
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT);
                             retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
                             match declaration.is_boundary {
                                 true -> {
@@ -342,19 +354,22 @@ machine emit(
                             };
                         },
                         |parser|::Root::Machine { declaration } -> {
-                            let member: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
-                            let id: u64 = member as u64;
-                            match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
-                                    && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
+                            let member: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
+                            let member_id: u64 = member as u64;
+                            match declaration.bodyless && declaration.clauses.count > 0u32 && member != |resolved_syntax_side_table|::SYMBOL_NONE
+                                    && member_id > 0u64 && member_id <= typed.sym_types.length && |typed_syntax_side_table|::boundary_signature(typed, member) != |typed_syntax_side_table|::TYPE_NONE {
                                 true -> {
-                                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, |tside|::sym_types_get(typed, id - 1u64));
+                                    let return_type: u32 = |typed_syntax_side_table|::type_data_c(
+                                        @typed.pool,
+                                        |typed_syntax_side_table|::sym_types_get(typed, member_id - 1u64)
+                                    );
                                     lower_standalone_boundary_clauses(
                                         roots,
                                         resolved,
                                         typed,
                                         prepared,
                                         member,
-                                        ret_ty,
+                                        return_type,
                                         declaration.parameters,
                                         declaration.clauses,
                                         0u32,
@@ -375,26 +390,27 @@ machine emit(
                 Pass::Machines ->
                     match root {
                         |parser|::Root::Trait { declaration } -> {
-                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_TRAIT);
-                            match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT);
+                            match !declaration.is_boundary && owner != |resolved_syntax_side_table|::SYMBOL_NONE {
                                 true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, values, program, 0),
                                 false -> {}
                             }
                         },
                         |parser|::Root::Conformance { declaration } -> {
-                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONFORMANCE);
-                            match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONFORMANCE);
+                            match owner != |resolved_syntax_side_table|::SYMBOL_NONE && |lowered_program|::is_ok(program) {
                                 true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, 0),
                                 false -> {}
                             };
                         },
                         |parser|::Root::Machine { declaration } -> {
-                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
                             match {
-                                |rside|::body_deferred(resolved, symbol) -> {},
-                                !|pside|::body_prepared(resolved, prepared, symbol) -> {},
+                                |resolved_syntax_side_table|::body_deferred(resolved, symbol) -> {},
+                                !|prepared_syntax_side_table|::body_prepared(resolved, prepared, symbol) -> {},
                                 is_compile_time_access_plan_machine(resolved, typed, symbol) -> {},
-                                symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                                symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
+                                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                                 _ -> {
                                     let before: u32 = program.machine_count;
                                     |stage05|::lower_machine_with_core(
@@ -421,13 +437,16 @@ machine emit(
                                         values,
                                         program
                                     );
-                                    let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
-                                    |lpir|::record_machine_requirement(program, before, req_sym);
-                                    let sym_slot: u64 = (symbol as u64) -| 1u64;
-                                    match symbol > 0u32 && sym_slot < typed.result_lifetime_deps.length {
+                                    let requirement_symbol: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
+                                    |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
+                                    let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                                    match symbol > 0u32 && symbol_slot < typed.result_lifetime_deps.length {
                                         true -> {
-                                            let deps: |tside|::ResultLifetimeDeps = |tside|::result_lifetime_deps_get(typed, sym_slot);
-                                            |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
+                                            let deps: |typed_syntax_side_table|::ResultLifetimeDeps = |typed_syntax_side_table|::result_lifetime_deps_get(
+                                                typed,
+                                                symbol_slot
+                                            );
+                                            |lowered_program|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
                                         },
                                         false -> {}
                                     };
@@ -450,30 +469,35 @@ machine emit(
 
     machine retain_requirement_crash_ceilings(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        signatures: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        signatures: |relocation|::PageHandleSpan,
         owner: u32,
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         offset: u32
     )
         requires offset <= signatures.count
         terminates by signatures.count - offset
     {
-        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let signatures_index: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         match {
-            offset == signatures.count || !|lpir|::is_ok(program) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            offset == signatures.count || !|lowered_program|::is_ok(program) -> {},
+            signatures.start.arena_index == 0u32 || signatures_index == 0u64 || signatures_index >(roots.signatures.used as u64) -> {},
             _ -> {
-                let slot: u64 = at - 1u64;
-                let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
-                match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
+                let slot: u64 = signatures_index - 1u64;
+                let member: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    owner,
+                    slot as u32,
+                    |resolved_syntax_side_table|::KIND_STATE
+                );
+                match member != |resolved_syntax_side_table|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     true -> {
                         // An empty clause list still declares a zero crash ceiling.
                         let mask: u8 = match |machine_decl|::mach_items_get(@roots.signatures, slot).clauses.count > 0u32 {
                             true -> collect_clause_crash_mask(roots, |machine_decl|::mach_items_get(@roots.signatures, slot).clauses, 0u32, 0u8),
                             false -> 0u8
                         };
-                        |lpir|::record_requirement_crash_ceiling(program, member, mask);
+                        |lowered_program|::record_requirement_crash_ceiling(program, member, mask);
                     },
                     false -> {}
                 };
@@ -483,7 +507,7 @@ machine emit(
 
         machine collect_clause_crash_mask(
             roots: @|parser|::ParsedRootItems,
-            clauses: |rel|::PageHandleSpan,
+            clauses: |relocation|::PageHandleSpan,
             index: u32,
             accumulator: u8
         ) -> u8
@@ -500,8 +524,8 @@ machine emit(
                             match |machine_decl|::clause_items_get(@roots.clauses, cslot).kind {
                                 |machine_decl|::ClauseKind::Crashes { cause,.. } ->
                                     match cause {
-                                        1u32 -> accumulator | |tside|::BOUNDARY_CRASH_TRAP,
-                                        2u32 -> accumulator | |tside|::BOUNDARY_CRASH_ABORT,
+                                        1u32 -> accumulator | |typed_syntax_side_table|::BOUNDARY_CRASH_TRAP,
+                                        2u32 -> accumulator | |typed_syntax_side_table|::BOUNDARY_CRASH_ABORT,
                                         _ -> accumulator
                                     },
                                 _ -> accumulator
@@ -518,25 +542,35 @@ machine emit(
     machine satisfied_requirement_symbol(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        clause_handle: |rel|::PageHandle
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        clause_handle: |relocation|::PageHandle
     ) -> u32 {
         let clause: u64 = clause_handle.arena_index as u64;
         let outcome: u32 = match {
-            clause == 0u64 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length -> |rside|::SYMBOL_NONE,
+            clause == 0u64 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length ->
+                |resolved_syntax_side_table|::SYMBOL_NONE,
             _ -> {
                 let edge: |machine_decl|::SatisfiesClause = |machine_decl|::clause_realizations_get(@roots.clauses, clause - 1u64);
-                let ref_idx: u64 = edge.trait_reference.arena_index as u64;
-                let req_span: |rel|::SyntaxSpan = edge.requirement.source_span.span;
+                let reference_index: u64 = edge.trait_reference.arena_index as u64;
+                let requirement_span: |relocation|::SyntaxSpan = edge.requirement.source_span.span;
                 match {
-                    ref_idx == 0u64 || ref_idx > resolved.type_syms.length -> |rside|::SYMBOL_NONE,
-                    req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,
+                    reference_index == 0u64 || reference_index > resolved.type_syms.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    requirement_span.start >= requirement_span.end || requirement_span.end > source.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
                     _ -> {
-                        let trait_sym: u32 = |rside|::type_syms_get(resolved, ref_idx - 1u64);
-                        let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[(req_span.start as u64)..(req_span.end as u64)]);
-                        match trait_sym != |rside|::SYMBOL_NONE && name_id != 0u32 {
-                            true -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, name_id, |rside|::KIND_STATE),
-                            false -> |rside|::SYMBOL_NONE
+                        let trait_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, reference_index - 1u64);
+                        let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(
+                            @resolved.names,
+                            @source[(requirement_span.start as u64)..(requirement_span.end as u64)]
+                        );
+                        match trait_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && name_id != 0u32 {
+                            true ->
+                                |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                    resolved,
+                                    trait_symbol,
+                                    name_id,
+                                    |resolved_syntax_side_table|::KIND_STATE
+                                ),
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         }
                     }
                 }
@@ -547,39 +581,45 @@ machine emit(
 
     machine retain_boundary_ensures(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        signatures: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signatures: |relocation|::PageHandleSpan,
         owner: u32,
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         offset: u32
     )
         requires offset <= signatures.count
         terminates by signatures.count - offset
     {
-        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let signatures_index: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         match {
-            offset == signatures.count || !|lpir|::is_ok(program) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            offset == signatures.count || !|lowered_program|::is_ok(program) -> {},
+            signatures.start.arena_index == 0u32 || signatures_index == 0u64 || signatures_index >(roots.signatures.used as u64) -> {},
             _ -> {
-                let slot: u64 = at - 1u64;
-                let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
-                let id: u64 = member as u64;
-                match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
-                        && id <= typed.sym_types.length && |tside|::boundary_owner_get(typed, id - 1u64) == owner && |machine_decl|::mach_items_get(
-                        @roots.signatures,
-                        slot
-                    ).clauses.count > 0u32 {
+                let slot: u64 = signatures_index - 1u64;
+                let member: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    owner,
+                    slot as u32,
+                    |resolved_syntax_side_table|::KIND_STATE
+                );
+                let member_id: u64 = member as u64;
+                match member != |resolved_syntax_side_table|::SYMBOL_NONE && slot < roots.signatures.items.length && member_id > 0u64 && member_id <= typed.boundary_owner.length
+                        && member_id <= typed.sym_types.length && |typed_syntax_side_table|::boundary_owner_get(typed, member_id - 1u64) == owner
+                        && |machine_decl|::mach_items_get(@roots.signatures, slot).clauses.count > 0u32 {
                     true -> {
-                        let ret_ty: u32 = |tside|::type_data_c(@typed.pool, |tside|::sym_types_get(typed, id - 1u64));
+                        let return_type: u32 = |typed_syntax_side_table|::type_data_c(
+                            @typed.pool,
+                            |typed_syntax_side_table|::sym_types_get(typed, member_id - 1u64)
+                        );
                         lower_boundary_clauses(
                             roots,
                             resolved,
                             typed,
                             prepared,
                             member,
-                            ret_ty,
+                            return_type,
                             |machine_decl|::mach_items_get(@roots.signatures, slot).parameters,
                             |machine_decl|::mach_items_get(@roots.signatures, slot).clauses,
                             0u32,
@@ -604,27 +644,27 @@ machine emit(
 
         machine lower_boundary_clauses(
             roots: @|parser|::ParsedRootItems,
-            resolved: @|rside|::ResolvedSyntaxSideTable,
-            typed: @|tside|::TypedSyntaxSideTable,
-            prepared: @|pside|::PreparedSyntaxSideTable,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
             member: u32,
             ret_ty: u32,
-            parameters: |rel|::PageHandleSpan,
-            clauses: |rel|::PageHandleSpan,
+            parameters: |relocation|::PageHandleSpan,
+            clauses: |relocation|::PageHandleSpan,
             index: u32,
-            program: @mutable |lpir|::LoweredProgram
+            program: @mutable |lowered_program|::LoweredProgram
         )
             requires index <= clauses.count
             terminates by clauses.count - index
         {
             let cursor_position: u64 = (clauses.start.arena_index as u64) + (index as u64);
             match {
-                index == clauses.count || !|lpir|::is_ok(program) -> {},
+                index == clauses.count || !|lowered_program|::is_ok(program) -> {},
                 clauses.start.arena_index == 0u32 || cursor_position == 0u64 || cursor_position >(roots.clauses.used as u64) -> {},
                 _ -> {
                     let cslot: u64 = cursor_position - 1u64;
                     match (cslot >= roots.clauses.items.length) {
-                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         false ->
                             match (|machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Crashes) {
                                 true -> {
@@ -632,7 +672,7 @@ machine emit(
                                     let position: u64 = program.boundary_crash_count;
                                     match clause.kind {
                                         |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                                            let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                                            let condition: |lowered_program|::CrashCondition = |parameter_bounds|::crash_condition(
                                                 @roots.tables,
                                                 resolved,
                                                 typed,
@@ -642,18 +682,18 @@ machine emit(
                                                 member,
                                                 parameters
                                             );
-                                            match |lpir|::set_boundary_crashes_at(
+                                            match |lowered_program|::set_boundary_crashes_at(
                                                     program,
                                                     position,
-                                                    |lpir|::BoundaryCrash { member: member, cause: cause, condition: condition }
+                                                    |lowered_program|::BoundaryCrash { member: member, cause: cause, condition: condition }
                                                 ) {
                                                 true -> {
                                                     program.boundary_crash_count = position +| 1;
                                                 },
-                                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
                                             };
                                         },
-                                        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
+                                        _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
                                     };
                                 },
                                 false ->
@@ -682,15 +722,15 @@ machine emit(
 
     machine lower_standalone_boundary_clauses(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         member: u32,
         ret_ty: u32,
-        parameters: |rel|::PageHandleSpan,
-        clauses: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
+        clauses: |relocation|::PageHandleSpan,
         index: u32,
-        program: @mutable |lpir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     )
         requires index <= clauses.count
         terminates by clauses.count - index
@@ -698,9 +738,9 @@ machine emit(
         let first: u64 = clauses.start.arena_index as u64;
         let cslot: u64 = (first + (index as u64)) -| 1u64;
         match {
-            index == clauses.count || !|lpir|::is_ok(program) -> {},
+            index == clauses.count || !|lowered_program|::is_ok(program) -> {},
             first == 0u64 || clauses.start.generation != roots.tables.text.sources[0].generation || cslot >= (roots.clauses.used as u64) || cslot >= roots.clauses.items.length ->
-                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
             _ -> {
                 match |machine_decl|::clause_items_get(@roots.clauses, cslot).kind in |machine_decl|::ClauseKind::Ensures && |machine_decl|::clause_items_get(
                         @roots.clauses,
@@ -728,30 +768,36 @@ machine emit(
         source: @[u8],
         decoded: @[u8],
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        signatures: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signatures: |relocation|::PageHandleSpan,
         owner: u32,
         values: @mutable |stage05|::ExprValueMap,
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         offset: u32
     )
         requires offset <= signatures.count
         terminates by signatures.count - offset
     {
-        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
-        let slot: u64 = at -| 1;
+        let signatures_index: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = signatures_index -| 1;
         match {
-            offset == signatures.count || !|lpir|::is_ok(program) -> {},
+            offset == signatures.count || !|lowered_program|::is_ok(program) -> {},
             signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length || slot > 4294967295u64 ->
-                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
+                let member: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    owner,
+                    slot as u32,
+                    |resolved_syntax_side_table|::KIND_STATE
+                );
                 let declaration: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 match {
-                    declaration.bodyless || |rside|::body_deferred(resolved, member) || !|pside|::body_prepared(resolved, prepared, member) -> {},
-                    member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    declaration.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, member) || !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member) -> {},
+                    member == |resolved_syntax_side_table|::SYMBOL_NONE ->
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ ->
                         |stage05|::lower_machine_with_core(
                             |stage05|::CoreRankings { implicit: true, qualified: false },
@@ -777,43 +823,48 @@ machine emit(
         source: @[u8],
         decoded: @[u8],
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         declaration: |machine_decl|::ConformanceItem,
         owner: u32,
         values: @mutable |stage05|::ExprValueMap,
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         offset: u32
     )
         requires offset <= declaration.members.count
         terminates by declaration.members.count - offset
     {
-        let at: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
+        let members_index: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
         match {
-            offset == declaration.members.count || !|lpir|::is_ok(program) -> {},
-            declaration.members.start.arena_index == 0 || declaration.members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
-                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            offset == declaration.members.count || !|lowered_program|::is_ok(program) -> {},
+            declaration.members.start.arena_index == 0 || declaration.members.start.generation != roots.tables.text.sources[0].generation || members_index == 0 || members_index >(roots.conformances.used as u64) || members_index > roots.conformances.items.length ->
+                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let slot: u64 = at - 1;
+                let slot: u64 = members_index - 1;
                 match slot < roots.conformances.items.length {
-                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     true -> {
                         let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
-                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
-                                let ref_idx: u64 = declaration.trait_reference.arena_index as u64;
-                                let trait_sym: u32 = match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length {
-                                    true -> |rside|::type_syms_get(resolved, ref_idx - 1u64),
-                                    false -> |rside|::SYMBOL_NONE
+                                let member_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                    resolved,
+                                    owner,
+                                    slot as u32,
+                                    |resolved_syntax_side_table|::KIND_MACHINE
+                                );
+                                let reference_index: u64 = declaration.trait_reference.arena_index as u64;
+                                let trait_symbol: u32 = match reference_index > 0u64 && reference_index <= resolved.type_syms.length {
+                                    true -> |resolved_syntax_side_table|::type_syms_get(resolved, reference_index - 1u64),
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
                                 };
                                 match {
-                                    |rside|::body_deferred(resolved, member_symbol) -> {},
-                                    !|pside|::body_prepared(resolved, prepared, member_symbol) -> {},
-                                    |rside|::is_compile_time_policy_plan(resolved, trait_sym, member_symbol) -> {},
-                                    member_symbol == |rside|::SYMBOL_NONE ->
-                                        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
+                                    |resolved_syntax_side_table|::body_deferred(resolved, member_symbol) -> {},
+                                    !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member_symbol) -> {},
+                                    |resolved_syntax_side_table|::is_compile_time_policy_plan(resolved, trait_symbol, member_symbol) -> {},
+                                    member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
+                                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
                                     _ -> {
                                         let before: u32 = program.machine_count;
                                         |stage05|::lower_machine_with_core(
@@ -831,22 +882,25 @@ machine emit(
                                             program
                                         );
                                         let mem_slot: u64 = (member_symbol as u64) -| 1u64;
-                                        match trait_sym != |rside|::SYMBOL_NONE && member_symbol > 0u32 && mem_slot < resolved.symbol_name.length {
+                                        match trait_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && member_symbol > 0u32 && mem_slot < resolved.symbol_name.length {
                                             true -> {
-                                                let req_sym: u32 = |rside|::find_child_by_name_and_kind(
+                                                let requirement_symbol: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                                                     resolved,
-                                                    trait_sym,
-                                                    |rside|::symbol_name_get(resolved, mem_slot),
-                                                    |rside|::KIND_STATE
+                                                    trait_symbol,
+                                                    |resolved_syntax_side_table|::symbol_name_get(resolved, mem_slot),
+                                                    |resolved_syntax_side_table|::KIND_STATE
                                                 );
-                                                |lpir|::record_machine_requirement(program, before, req_sym);
+                                                |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
                                             },
                                             false -> {}
                                         };
                                         match member_symbol > 0u32 && mem_slot < typed.result_lifetime_deps.length {
                                             true -> {
-                                                let deps: |tside|::ResultLifetimeDeps = |tside|::result_lifetime_deps_get(typed, mem_slot);
-                                                |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
+                                                let deps: |typed_syntax_side_table|::ResultLifetimeDeps = |typed_syntax_side_table|::result_lifetime_deps_get(
+                                                    typed,
+                                                    mem_slot
+                                                );
+                                                |lowered_program|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
                                             },
                                             false -> {}
                                         };
@@ -864,8 +918,8 @@ machine emit(
 }
 
 public data PolicyProgram [linear] {
-    facts: |pside|::PreparedSyntaxSideTable;
-    program: |lpir|::LoweredProgram;
+    facts: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
+    program: |lowered_program|::LoweredProgram;
 }
 
 public data PolicyProgramCreateOutcome {
@@ -877,15 +931,15 @@ public machine policy_program_create(
 ) -> PolicyProgramCreateOutcome
     reaches |vmem|::OsPageMemory
 {
-    let outcome: PolicyProgramCreateOutcome = match |pside|::prepared_syntax_side_table_create() {
-        |pside|::PreparedCreateOutcome::Failed -> PolicyProgramCreateOutcome::Failed,
-        |pside|::PreparedCreateOutcome::Ok { prepared as facts } -> {
-            match |lpir|::lowered_program_create() {
-                |lpir|::LoweredProgramCreateOutcome::Failed -> {
-                    |pside|::prepared_syntax_side_table_release(move facts);
+    let outcome: PolicyProgramCreateOutcome = match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> PolicyProgramCreateOutcome::Failed,
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as facts } -> {
+            match |lowered_program|::lowered_program_create() {
+                |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move facts);
                     PolicyProgramCreateOutcome::Failed
                 },
-                |lpir|::LoweredProgramCreateOutcome::Ok { program } ->
+                |lowered_program|::LoweredProgramCreateOutcome::Ok { program } ->
                     PolicyProgramCreateOutcome::Ok {
                         body: PolicyProgram { facts: move facts, program: move program }
                     }
@@ -901,8 +955,8 @@ public machine policy_program_release(
     reaches |vmem|::OsPageMemory
 {
     let { facts, program } = move body;
-    |lpir|::lowered_program_release(move program);
-    |pside|::prepared_syntax_side_table_release(move facts);
+    |lowered_program|::lowered_program_release(move program);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move facts);
 }
 
 public machine clear_policy(
@@ -927,8 +981,8 @@ public machine lower_policy(
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
 ) -> bool8 {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
@@ -936,7 +990,7 @@ public machine lower_policy(
         |stage05|::ExprValueMapCreateOutcome::Failed -> false,
         |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
             mutable values: |stage05|::ExprValueMap = move created_values;
-            let ok: bool8 = lower_policy_in(
+            let lower_policy_in_succeeded: bool8 = lower_policy_in(
                 vocabulary,
                 records,
                 record_types,
@@ -955,7 +1009,7 @@ public machine lower_policy(
                 body
             );
             |stage05|::expr_value_map_release(move values);
-            ok
+            lower_policy_in_succeeded
         }
     };
     outcome
@@ -974,8 +1028,8 @@ machine lower_policy_in(
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     body: @mutable PolicyProgram
 ) -> bool8 {
@@ -1009,7 +1063,7 @@ machine lower_policy_in(
         false -> false,
         true -> {
             |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
-            |lpir|::is_ok(@body.program)
+            |lowered_program|::is_ok(@body.program)
         }
     };
     outcome
@@ -1031,24 +1085,24 @@ public machine forwarding_machine(
     owner: u32,
     helper: u32
 ) -> u32 {
-    let program: @|lpir|::LoweredProgram = @body.program;
-    let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
-    let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
-    let caller_id: u64 = |lpir|::find_machine_by_spec(program, provider) as u64;
-    let helper_id: u64 = |lpir|::find_machine_by_spec(program, callee) as u64;
+    let program: @|lowered_program|::LoweredProgram = @body.program;
+    let provider: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@body.facts.specs, owner);
+    let callee: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@body.facts.specs, helper);
+    let caller_id: u64 = |lowered_program|::find_machine_by_spec(program, provider) as u64;
+    let helper_id: u64 = |lowered_program|::find_machine_by_spec(program, callee) as u64;
     let outcome: u32 = match {
-        !|lpir|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> 0,
-        helper_id == 0 || helper_id > program.machines.length || |lpir|::machines_at(program, helper_id - 1).sym_id != helper -> 0,
+        !|lowered_program|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> 0,
+        helper_id == 0 || helper_id > program.machines.length || |lowered_program|::machines_at(program, helper_id - 1).sym_id != helper -> 0,
         _ -> {
-            let forwarder: |lpir|::LoweredMachine = |lpir|::machines_at(program, caller_id - 1);
-            let target: |lpir|::LoweredMachine = |lpir|::machines_at(program, helper_id - 1);
+            let forwarder: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller_id - 1);
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, helper_id - 1);
             let block: u64 = forwarder.block_start as u64;
             match {
                 forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> 0,
                 forwarder.block_count != 1 || block >= program.block_count as u64 || block >= program.blocks.length || (forwarder.entry_block as u64) != block + 1 ->
                     0,
                 _ ->
-                    match forwards_parameter(program, forwarder, |lpir|::blocks_at(program, block), callee) {
+                    match forwards_parameter(program, forwarder, |lowered_program|::blocks_at(program, block), callee) {
                         true -> caller_id as u32,
                         false -> 0
                     }
@@ -1059,23 +1113,23 @@ public machine forwarding_machine(
 }
 
 machine forwards_parameter(
-    program: @|lpir|::LoweredProgram,
-    forwarder: |lpir|::LoweredMachine,
-    block: |lpir|::LoweredBlock,
+    program: @|lowered_program|::LoweredProgram,
+    forwarder: |lowered_program|::LoweredMachine,
+    block: |lowered_program|::LoweredBlock,
     callee: u32
 ) -> bool8 {
     let result: u64 = block.term_val_a as u64;
     let first: u64 = block.inst_start as u64;
     let outcome: bool8 = match {
-        block.terminator_kind != |lpir|::TERM_RETURN || result <= first || result - first > block.inst_count as u64 -> false,
+        block.terminator_kind != |lowered_program|::TERM_RETURN || result <= first || result - first > block.inst_count as u64 -> false,
         result > program.inst_count as u64 || result > program.insts.length -> false,
         _ -> {
-            let call: |lpir|::LoweredInst = |lpir|::insts_at(program, result - 1);
+            let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, result - 1);
             let start: u64 = call.arg_b as u64;
             match {
-                call.op != |lpir|::OP_CALL || call.arg_a != callee || call.imm_u64 != 1 || call.type_id != forwarder.return_type -> false,
+                call.op != |lowered_program|::OP_CALL || call.arg_a != callee || call.imm_u64 != 1 || call.type_id != forwarder.return_type -> false,
                 start >= program.args.length || start >= program.arg_count as u64 -> false,
-                _ -> forwarded_argument(program, |lpir|::args_at(program, start), first, result, forwarder.param_start)
+                _ -> forwarded_argument(program, |lowered_program|::args_at(program, start), first, result, forwarder.param_start)
             }
         }
     };
@@ -1083,7 +1137,7 @@ machine forwards_parameter(
 }
 
 machine forwarded_argument(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value_id: u32,
     first: u64,
     result_id: u64,
@@ -1093,8 +1147,8 @@ machine forwarded_argument(
     let outcome: bool8 = match {
         value == 0 || value > program.insts.length || value <= first || value >= result_id -> false,
         _ -> {
-            let argument: |lpir|::LoweredInst = |lpir|::insts_at(program, value - 1);
-            (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && (argument.arg_a as u64) == (parameter_start as u64) + 1
+            let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value - 1);
+            (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM) && (argument.arg_a as u64) == (parameter_start as u64) + 1
         }
     };
     outcome
@@ -1103,20 +1157,20 @@ machine forwarded_argument(
 public machine lower_prepared_file(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     match parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
-        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match |stage05|::expr_value_map_create() {
-                |stage05|::ExprValueMapCreateOutcome::Failed -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                |stage05|::ExprValueMapCreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                 |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
                     mutable values: |stage05|::ExprValueMap = move created_values;
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
@@ -1133,25 +1187,25 @@ public machine lower_prepared_file(
 public machine lower_file_records(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     match parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
-        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match |stage05|::expr_value_map_create() {
-                |stage05|::ExprValueMapCreateOutcome::Failed -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                |stage05|::ExprValueMapCreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                 |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
                     mutable values: |stage05|::ExprValueMap = move created_values;
                     emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
                     |stage05|::expr_value_map_release(move values);
-                    match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
+                    match program.record_candidate_count > 0 && |lowered_program|::is_ok(program) {
                         true -> |record_storage|::close_records(typed, program),
                         false -> {}
                     };
@@ -1164,20 +1218,20 @@ public machine lower_file_records(
 public machine lower_single_machine(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     declaration: |machine_decl|::Machine,
     symbol: u32,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     match used <= decoded.length {
-        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         true ->
-            match !|pside|::body_prepared(resolved, prepared, symbol) {
+            match !|prepared_syntax_side_table|::body_prepared(resolved, prepared, symbol) {
                 true -> {},
                 false ->
                     |stage05|::lower_machine_with_core(
@@ -1203,18 +1257,18 @@ public data ModuleResult [copy] {
     case PreparationFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    case Refused(source_id: u64, refusal: |lpir|::LowerRefusal);
-    case ProgramRefused(refusal: |lpir|::LowerRefusal);
+    case Refused(source_id: u64, refusal: |lowered_program|::LowerRefusal);
+    case ProgramRefused(refusal: |lowered_program|::LowerRefusal);
 }
 
 // Finalization checks the complete call graph. No individual page owns the
 // failure, and cleanup will discard the partially lowered program.
 public machine finalization_result(
-    refusal: |lpir|::LowerRefusal
+    refusal: |lowered_program|::LowerRefusal
 ) -> ModuleResult {
     transition refusal.kind {
-        |lpir|::LOWER_REFUSAL_NONE -> ModuleResult::Complete,
-        |lpir|::LOWER_REFUSAL_CAPACITY -> ModuleResult::Capacity,
+        |lowered_program|::LOWER_REFUSAL_NONE -> ModuleResult::Complete,
+        |lowered_program|::LOWER_REFUSAL_CAPACITY -> ModuleResult::Capacity,
         _ -> ModuleResult::ProgramRefused { refusal: refusal }
     }
 }
@@ -1226,31 +1280,32 @@ machine visit(
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     facts: @|prepare|::PreparedPage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ModuleResult {
-    let id: u64 = binding.source_id;
+    let source_id: u64 = binding.source_id;
     let generation: u32 = binding.generation;
     let scope: u32 = binding.module_scope;
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     let count: u64 = parsed.roots.tables.expressions.count;
     let outcome: ModuleResult = match {
-        !facts.valid || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
+        !facts.valid || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: source_id },
         used > decoded.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
-            ModuleResult::InvalidPage { source_id: id },
-        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
-            ModuleResult::InvalidPage { source_id: id },
-        resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
-        parsed.roots.count != |resolve|::symbols(resolved, binding.root_syms).length || types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
+            ModuleResult::InvalidPage { source_id: source_id },
+        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || facts.source_id != source_id || facts.generation != generation || facts.module_scope != scope ->
+            ModuleResult::InvalidPage { source_id: source_id },
+        resolved.has_file_selection && scope == |resolved_syntax_side_table|::SYMBOL_NONE -> ModuleResult::Complete,
+        parsed.roots.count != |resolve|::symbols(resolved, binding.root_syms).length || types.expr_count < count ->
+            ModuleResult::InvalidPage { source_id: source_id },
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
-            match |pside|::is_ok(prepared) && |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
+            match |prepared_syntax_side_table|::is_ok(prepared) && |typed_syntax_side_table|::is_ok(typed) && |resolved_syntax_side_table|::is_ok(resolved) {
                 true ->
                     emit(
                         pass,
@@ -1265,14 +1320,14 @@ machine visit(
                         program,
                         0
                     ),
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
-            |pside|::clear_expression_prefix(prepared, count);
+            |prepared_syntax_side_table|::clear_expression_prefix(prepared, count);
             prepared.expressions_empty = true;
             |typing|::clear_typed_page(typed);
-            match |lpir|::is_ok(program) {
+            match |lowered_program|::is_ok(program) {
                 true -> ModuleResult::Complete,
-                false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
+                false -> ModuleResult::Refused { source_id: source_id, refusal: program.refusal }
             }
         }
     };
@@ -1328,10 +1383,10 @@ public machine lower_with_entry(
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ModuleResult
     reaches |vmem|::OsPageMemory
 {
@@ -1383,17 +1438,18 @@ public machine lower_with_scratch(
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
     prior: @mutable |typing|::TypedBatch,
     prior_facts: @mutable |prepare|::PreparedBatch,
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let outcome: ModuleResult = match {
-        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared) ->
+            ModuleResult::PreparationFailed,
         |packed|::length(additional) != bindings.length || pages.ranges.length == 0 || facts.ranges.length == 0 -> ModuleResult::Capacity,
         !|typing|::save_page(typed, prior) -> ModuleResult::Capacity,
         _ ->
@@ -1435,10 +1491,10 @@ public machine lower_with_scratch(
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
         facts: @|prepare|::PreparedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        program: @mutable |lpir|::LoweredProgram,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
         prior: @mutable |typing|::TypedBatch,
         prior_facts: @mutable |prepare|::PreparedBatch,
         scratch: @mutable |syntax|::ParsedText
@@ -1452,7 +1508,7 @@ public machine lower_with_scratch(
         let vacant: bool8 = prepared.expressions_empty;
         let saved: bool8 = vacant || |prepare|::save_page(prepared, prior_facts);
         match saved && !vacant {
-            true -> |pside|::clear_expression_columns(prepared),
+            true -> |prepared_syntax_side_table|::clear_expression_columns(prepared),
             false -> {}
         };
         let result: ModuleResult = match saved {
@@ -1492,7 +1548,7 @@ public machine lower_with_scratch(
             },
             false -> {}
         };
-        let restored_result: ModuleResult = match result in ModuleResult::Complete && (!|tside|::is_ok(typed) || !|pside|::is_ok(prepared)) {
+        let restored_result: ModuleResult = match result in ModuleResult::Complete && (!|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared)) {
             true -> ModuleResult::PreparationFailed,
             false -> result
         };
@@ -1500,10 +1556,10 @@ public machine lower_with_scratch(
             true -> {},
             false -> {
                 // Never expose the successfully lowered prefix as a module.
-                let reason: |lpir|::LowerRefusal = program.refusal;
+                let reason: |lowered_program|::LowerRefusal = program.refusal;
                 |stage05|::init_lowered_program_for_symbols(program, 0u64);
-                match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
-                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                match reason.kind == |lowered_program|::LOWER_REFUSAL_NONE {
+                    true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                     false -> {
                         program.refusal = reason;
                     }
@@ -1523,11 +1579,11 @@ machine run_lower_passes(
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult
     requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0
@@ -1573,11 +1629,11 @@ machine run_pass(
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
     facts: @|prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult
     requires pages.ranges.length > 0
@@ -1604,7 +1660,7 @@ machine run_pass(
         let outcome: bool8 = match pass {
             Pass::Records -> false,
             Pass::Machines ->
-                summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |rside|::SYMBOL_NONE)
+                summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE)
                     || |packed|::lacks_kinds(summary, bodies))
         };
         outcome
@@ -1617,11 +1673,11 @@ machine run_pass(
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
         facts: @|prepare|::PreparedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         values: @mutable |stage05|::ExprValueMap,
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         restored: @mutable |syntax|::ParsedText,
         index: u64,
         offset: u64
@@ -1636,14 +1692,14 @@ machine run_pass(
                 walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index + 1, next)
             },
             _ -> {
-                let id: u64 = |packed|::source_file(additional, index).source_id.index;
+                let source_id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let byte_length: u64 = |packed|::source_file(additional, index).source.len;
                 let end: u64 = start +| byte_length;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, index);
                 match {
-                    !|packed|::read(additional, index, restored) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start ->
-                        ModuleResult::InvalidPage { source_id: id },
+                    !|packed|::read(additional, index, restored) || source_id != bindings[index].source_id || !previous.present || source_id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start ->
+                        ModuleResult::InvalidPage { source_id: source_id },
                     _ -> {
                         let next: u64 = index + 1;
                         let count: u64 = restored.roots.tables.expressions.count;
@@ -1655,7 +1711,7 @@ machine run_pass(
                                 offset,
                                 count
                             ) {
-                            false -> ModuleResult::InvalidPage { source_id: id },
+                            false -> ModuleResult::InvalidPage { source_id: source_id },
                             true -> visit(pass, @bytes[start..end], restored, @bindings[index], @types, @page, resolved, typed, prepared, values, program)
                         };
                         match {
@@ -1694,26 +1750,26 @@ machine lower_records(
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     facts: @|prepare|::PreparedPage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ModuleResult {
-    let id: u64 = binding.source_id;
+    let source_id: u64 = binding.source_id;
     let scope: u32 = binding.module_scope;
     let generation: u32 = binding.generation;
     let outcome: ModuleResult = match {
-        id == 0 || generation == 0 || scope <= |rside|::ROOT_SYMBOL || roots.count == 0 || roots.count != |resolve|::symbols(resolved, binding.root_syms).length || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
-            ModuleResult::InvalidPage { source_id: id },
-        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
-            ModuleResult::InvalidPage { source_id: id },
+        source_id == 0 || generation == 0 || scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || roots.count == 0 || roots.count != |resolve|::symbols(resolved, binding.root_syms).length || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
+            ModuleResult::InvalidPage { source_id: source_id },
+        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || facts.source_id != source_id || facts.generation != generation || facts.module_scope != scope ->
+            ModuleResult::InvalidPage { source_id: source_id },
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_page(types, typed);
             |prepare|::load_page(facts, prepared);
             let empty: [u8; 0] = [];
-            match |rside|::is_ok(resolved) && |tside|::is_ok(typed) && |pside|::is_ok(prepared) {
+            match |resolved_syntax_side_table|::is_ok(resolved) && |typed_syntax_side_table|::is_ok(typed) && |prepared_syntax_side_table|::is_ok(prepared) {
                 true ->
                     emit(
                         Pass::Records,
@@ -1728,12 +1784,12 @@ machine lower_records(
                         program,
                         0
                     ),
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
             |typing|::clear_fixed_rows(typed);
-            match |lpir|::is_ok(program) {
+            match |lowered_program|::is_ok(program) {
                 true -> ModuleResult::Complete,
-                false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
+                false -> ModuleResult::Refused { source_id: source_id, refusal: program.refusal }
             }
         }
     };
@@ -1767,10 +1823,10 @@ public machine lower_imported_batch(
     bindings: @mutable [|resolve|::ResolvedPage],
     pages: @mutable |typing|::TypedBatch,
     facts: @mutable |prepare|::PreparedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> ImportedBatchResult
     reaches |vmem|::OsPageMemory
 {
@@ -1787,7 +1843,7 @@ public machine lower_imported_batch(
                         |syntax|::ParsedTextCreateOutcome::Failed -> ImportedBatchResult::ImportCapacity,
                         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
                             mutable scratch: |syntax|::ParsedText = move created_scratch;
-                            let res: ImportedBatchResult = run_imported_with_scratch(
+                            let imported_batch_result: ImportedBatchResult = run_imported_with_scratch(
                                 source,
                                 entry_file,
                                 parsed,
@@ -1807,7 +1863,7 @@ public machine lower_imported_batch(
                                 @mutable scratch
                             );
                             |syntax|::parsed_text_release(move scratch);
-                            res
+                            imported_batch_result
                         }
                     }
                 }
@@ -1829,10 +1885,10 @@ public machine lower_imported_batch(
         bindings: @mutable [|resolve|::ResolvedPage],
         pages: @mutable |typing|::TypedBatch,
         facts: @mutable |prepare|::PreparedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        program: @mutable |lpir|::LoweredProgram,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
         scratch: @mutable |syntax|::ParsedText
     ) -> ImportedBatchResult
         requires count <= imports.length
@@ -1884,10 +1940,10 @@ public machine lower_imported_batch(
         bindings: @mutable [|resolve|::ResolvedPage],
         pages: @mutable |typing|::TypedBatch,
         facts: @mutable |prepare|::PreparedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        program: @mutable |lpir|::LoweredProgram,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
         scratch: @mutable |syntax|::ParsedText,
         prior: @mutable |typing|::TypedBatch,
         prior_facts: @mutable |prepare|::PreparedBatch
@@ -1896,7 +1952,7 @@ public machine lower_imported_batch(
         reaches |vmem|::OsPageMemory
     {
         let empty_adapters: [|adapter_requests|::Request; 0] = [];
-        let res02: |resolve|::ModuleResult = |resolve|::resolve_imports(
+        let first_module_result: |resolve|::ModuleResult = |resolve|::resolve_imports(
             source,
             entry_file,
             @parsed.roots,
@@ -1911,10 +1967,10 @@ public machine lower_imported_batch(
             "",
             scratch
         );
-        let outcome: ImportedBatchResult = match res02 in |resolve|::ModuleResult::Complete {
-            false -> ImportedBatchResult::ResolveFailed { result: res02 },
+        let outcome: ImportedBatchResult = match first_module_result in |resolve|::ModuleResult::Complete {
+            false -> ImportedBatchResult::ResolveFailed { result: first_module_result },
             true -> {
-                let res03: |typing|::ModuleResult = |typing|::type_imports(
+                let second_module_result: |typing|::ModuleResult = |typing|::type_imports(
                     source,
                     @parsed.roots,
                     entry_binding,
@@ -1927,10 +1983,10 @@ public machine lower_imported_batch(
                     false,
                     scratch
                 );
-                match res03 in |typing|::ModuleResult::Complete {
-                    false -> ImportedBatchResult::TypeFailed { result: res03 },
+                match second_module_result in |typing|::ModuleResult::Complete {
+                    false -> ImportedBatchResult::TypeFailed { result: second_module_result },
                     true -> {
-                        let res04: |prepare|::ModuleResult = |prepare|::prepare_with_scratch(
+                        let third_module_result: |prepare|::ModuleResult = |prepare|::prepare_with_scratch(
                             @parsed.roots,
                             entry_binding,
                             additional,
@@ -1944,10 +2000,10 @@ public machine lower_imported_batch(
                             prior,
                             scratch
                         );
-                        match res04 in |prepare|::ModuleResult::Complete {
-                            false -> ImportedBatchResult::PrepareFailed { result: res04 },
+                        match third_module_result in |prepare|::ModuleResult::Complete {
+                            false -> ImportedBatchResult::PrepareFailed { result: third_module_result },
                             true -> {
-                                let res05: ModuleResult = lower_with_scratch(
+                                let fourth_module_result: ModuleResult = lower_with_scratch(
                                     source,
                                     parsed,
                                     entry_binding,
@@ -1964,8 +2020,8 @@ public machine lower_imported_batch(
                                     prior_facts,
                                     scratch
                                 );
-                                match res05 in ModuleResult::Complete {
-                                    false -> ImportedBatchResult::LowerFailed { result: res05 },
+                                match fourth_module_result in ModuleResult::Complete {
+                                    false -> ImportedBatchResult::LowerFailed { result: fourth_module_result },
                                     true -> ImportedBatchResult::Complete { import_count: count }
                                 }
                             }
@@ -1986,26 +2042,26 @@ public data PublishedBatchResult [copy] {
 }
 
 machine is_compile_time_access_plan_machine(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    let outcome: bool8 = match symbol != |rside|::SYMBOL_NONE && slot < typed.sym_types.length {
+    let outcome: bool8 = match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && slot < typed.sym_types.length {
         false -> false,
         true -> {
-            let sig: u32 = |tside|::sym_types_get(typed, slot);
-            match |tside|::type_kind(@typed.pool, sig) == |tside|::TY_KIND_MACHINE {
+            let signature_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+            match |typed_syntax_side_table|::type_kind(@typed.pool, signature_type) == |typed_syntax_side_table|::TY_KIND_MACHINE {
                 false -> false,
                 true -> {
-                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig);
-                    let param_start: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
-                    let param_count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
-                    let first_param: u32 = match param_count > 0u64 && param_start < (typed.pool.args_count as u64) && param_start < typed.pool.args.length {
-                        true -> |tside|::pool_args_get(@typed.pool, param_start),
-                        false -> |tside|::TYPE_NONE
+                    let return_type: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, signature_type);
+                    let parameter_start: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, signature_type) as u64;
+                    let parameter_count: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, signature_type) as u64;
+                    let first_parameter: u32 = match parameter_count > 0u64 && parameter_start < (typed.pool.args_count as u64) && parameter_start < typed.pool.args.length {
+                        true -> |typed_syntax_side_table|::pool_args_get(@typed.pool, parameter_start),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
                     };
-                    is_access_plan_type(resolved, typed, ret_ty) || is_access_plan_type(resolved, typed, first_param)
+                    is_access_plan_type(resolved, typed, return_type) || is_access_plan_type(resolved, typed, first_parameter)
                 }
             }
         }
@@ -2013,15 +2069,19 @@ machine is_compile_time_access_plan_machine(
     outcome
 
     machine is_access_plan_type(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         ty: u32
     ) -> bool8 {
-        let base: u32 = |tside|::reference_carrier(@typed.pool, ty);
-        let kind: u8 = |tside|::type_kind(@typed.pool, base);
-        let sym: u32 = |tside|::type_data_a(@typed.pool, base);
-        let sslot: u64 = (sym as u64) -| 1u64;
-        (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && sym != |rside|::SYMBOL_NONE && sslot < resolved.symbol_name.length
-            && |rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, sslot), "AccessPlan")
+        let base: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, ty);
+        let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, base);
+        let symbol_id: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, base);
+        let sslot: u64 = (symbol_id as u64) -| 1u64;
+        (kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) && symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE
+            && sslot < resolved.symbol_name.length && |resolved_syntax_side_table|::name_equals(
+            @resolved.names,
+            |resolved_syntax_side_table|::symbol_name_get(resolved, sslot),
+            "AccessPlan"
+        )
     }
 }

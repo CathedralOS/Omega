@@ -2,9 +2,9 @@
 // and GP-carrier IEEE-754 floating-point arithmetic/classification/conversion encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{calls/scalar_call.rs,float_forms/float_result_policy.rs,float_forms/ieee_float_arithmetic.rs}`.
 
-use {wire}/codec_bytes.omg as cb;
-use float/ieee_float.omg as ifl;
-use encoding/selected_form_encoding.omg as sfe;
+use {wire}/codec_bytes.omg;
+use float/ieee_float.omg;
+use encoding/selected_form_encoding.omg;
 
 // Scalar-call template constants.
 public const SCALAR_CALL_TEMPLATE_BYTE_COUNT: u64 = 5u64;
@@ -208,7 +208,7 @@ public machine validate_scalar_call_template(
 public machine encode_dynamic_call_template(
     indirect_code_offset: u64
 ) -> [u8; 24] {
-    let offset: [u8; 8] = |cb|::u64_to_le_bytes(indirect_code_offset);
+    let offset: [u8; 8] = |codec_bytes|::u64_to_le_bytes(indirect_code_offset);
     [
         73u8,
         186u8,
@@ -240,117 +240,117 @@ public machine encode_dynamic_call_template(
 // ---- Low-level byte append helpers ----
 
 machine p1(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match position < out.length {
+    let outcome: |selected_form_encoding|::AppendResult = match position < output_bytes.length {
         true -> {
-            out[position] = b0;
-            |sfe|::AppendResult { ok: true, next_len: position + 1u64 }
+            output_bytes[position] = b0;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 1u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p2(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 2u64 && position <= out.length - 2u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 2u64 && position <= output_bytes.length - 2u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            |sfe|::AppendResult { ok: true, next_len: position + 2u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 2u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p3(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 3u64 && position <= out.length - 3u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 3u64 && position <= output_bytes.length - 3u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            |sfe|::AppendResult { ok: true, next_len: position + 3u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 3u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p4(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
-            |sfe|::AppendResult { ok: true, next_len: position + 4u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 4u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p5(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8,
     b4: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 5u64 && position <= out.length - 5u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 5u64 && position <= output_bytes.length - 5u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
-            out[position + 4u64] = b4;
-            |sfe|::AppendResult { ok: true, next_len: position + 5u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
+            output_bytes[position + 4u64] = b4;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 5u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p6(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
@@ -358,65 +358,65 @@ machine p6(
     b3: u8,
     b4: u8,
     b5: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 6u64 && position <= out.length - 6u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 6u64 && position <= output_bytes.length - 6u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
-            out[position + 4u64] = b4;
-            out[position + 5u64] = b5;
-            |sfe|::AppendResult { ok: true, next_len: position + 6u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
+            output_bytes[position + 4u64] = b4;
+            output_bytes[position + 5u64] = b5;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 6u64 }
         },
-        false -> |sfe|::AppendResult { ok: false, next_len: position }
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p_u32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    p4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    p4(output_bytes, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 machine p_i32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: i32
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
     let raw: u32 = match value >= 0i32 {
         true -> value as u32,
         false -> (4294967296i64 + (value as i64)) as u32
     };
-    p_u32(out, position, raw)
+    p_u32(output_bytes, position, raw)
 }
 
 machine p_u64(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u64
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
-    let first_value: |sfe|::AppendResult = p4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
-    transition !first_value.ok {
-        true -> first_value,
-        false -> p4(out, first_value.next_len, bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
+    let bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
+    let after_bytes: |selected_form_encoding|::AppendResult = p4(output_bytes, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+    transition !after_bytes.ok {
+        true -> after_bytes,
+        false -> p4(output_bytes, after_bytes.next_len, bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
     }
 }
 
@@ -449,190 +449,190 @@ machine frp_rex(
 }
 
 machine frp_xfer(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     save: bool8,
     wide: bool8,
     vector: u8,
     range_value: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && vector < 8u8 && range_value < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && vector < 8u8 && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let opc: u8 = match save {
         true -> 110u8,
         false -> 126u8
     };
-    p5(out, position, 102u8, frp_rex(wide, range_value), 15u8, opc, 192u8 | (vector << 3u8) | (range_value & 7u8))
+    p5(output_bytes, position, 102u8, frp_rex(wide, range_value), 15u8, opc, 192u8 | (vector << 3u8) | (range_value & 7u8))
 }
 
 machine frp_shift(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     left: bool8,
     wide: bool8,
     range_value: u8,
     count: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let ext: u8 = match left {
         true -> 4u8,
         false -> 5u8
     };
-    p4(out, position, frp_rex(wide, range_value), 193u8, 192u8 | (ext << 3u8) | (range_value & 7u8), count)
+    p4(output_bytes, position, frp_rex(wide, range_value), 193u8, 192u8 | (ext << 3u8) | (range_value & 7u8), count)
 }
 
 machine frp_cmp(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     wide: bool8,
     range_value: u8,
-    imm: u32
-) -> |sfe|::AppendResult
-    requires position <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length
+    immediate_value: u32
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let first_value: |sfe|::AppendResult = p3(out, position, frp_rex(wide, range_value), 129u8, 248u8 | (range_value & 7u8));
-    transition !first_value.ok {
-        true -> first_value,
-        false -> p_u32(out, first_value.next_len, imm)
+    let after_rex_prefix: |selected_form_encoding|::AppendResult = p3(output_bytes, position, frp_rex(wide, range_value), 129u8, 248u8 | (range_value & 7u8));
+    transition !after_rex_prefix.ok {
+        true -> after_rex_prefix,
+        false -> p_u32(output_bytes, after_rex_prefix.next_len, immediate_value)
     }
 }
 
 machine frp_jcc(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     eq: bool8,
-    disp: i32
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    displacement: i32
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
     let cc: u8 = match eq {
         true -> 132u8,
         false -> 133u8
     };
-    let first_value: |sfe|::AppendResult = p2(out, position, 15u8, cc);
-    transition !first_value.ok {
-        true -> first_value,
-        false -> p_i32(out, first_value.next_len, disp)
+    let after_cc: |selected_form_encoding|::AppendResult = p2(output_bytes, position, 15u8, cc);
+    transition !after_cc.ok {
+        true -> after_cc,
+        false -> p_i32(output_bytes, after_cc.next_len, displacement)
     }
 }
 
 machine frp_step_xfer(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     save: bool8,
     wide: bool8,
     vector: u8,
     range_value: u8
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length && vector < 8u8 && range_value < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length && vector < 8u8 && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> frp_xfer(out, prev.next_len, save, wide, vector, range_value)
+    transition previous.ok {
+        false -> previous,
+        true -> frp_xfer(output_bytes, previous.next_len, save, wide, vector, range_value)
     }
 }
 
 machine frp_step_shift(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     left: bool8,
     wide: bool8,
     range_value: u8,
     count: u8
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> frp_shift(out, prev.next_len, left, wide, range_value, count)
+    transition previous.ok {
+        false -> previous,
+        true -> frp_shift(output_bytes, previous.next_len, left, wide, range_value, count)
     }
 }
 
 machine frp_step_cmp(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     wide: bool8,
     range_value: u8,
-    imm: u32
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length && range_value < 16u8
-    ensures result.next_len <= out.length
+    immediate_value: u32
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length && range_value < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> frp_cmp(out, prev.next_len, wide, range_value, imm)
+    transition previous.ok {
+        false -> previous,
+        true -> frp_cmp(output_bytes, previous.next_len, wide, range_value, immediate_value)
     }
 }
 
 machine frp_step_jcc(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     eq: bool8,
-    disp: i32
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length
-    ensures result.next_len <= out.length
+    displacement: i32
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> frp_jcc(out, prev.next_len, eq, disp)
+    transition previous.ok {
+        false -> previous,
+        true -> frp_jcc(output_bytes, previous.next_len, eq, displacement)
     }
 }
 
 machine frp_step_p2(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     b0: u8,
     b1: u8
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> p2(out, prev.next_len, b0, b1)
+    transition previous.ok {
+        false -> previous,
+        true -> p2(output_bytes, previous.next_len, b0, b1)
     }
 }
 
 machine frp_step_p4(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> p4(out, prev.next_len, b0, b1, b2, b3)
+    transition previous.ok {
+        false -> previous,
+        true -> p4(output_bytes, previous.next_len, b0, b1, b2, b3)
     }
 }
 
 machine frp_step_p5(
-    out: @mutable [u8],
-    prev: |sfe|::AppendResult,
+    output_bytes: @mutable [u8],
+    previous: |selected_form_encoding|::AppendResult,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8,
     b4: u8
-) -> |sfe|::AppendResult
-    requires prev.next_len <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires previous.next_len <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    transition prev.ok {
-        false -> prev,
-        true -> p5(out, prev.next_len, b0, b1, b2, b3, b4)
+    transition previous.ok {
+        false -> previous,
+        true -> p5(output_bytes, previous.next_len, b0, b1, b2, b3, b4)
     }
 }
 
@@ -643,7 +643,7 @@ public machine encode_float_result_policy(
     reg1: u8,
     outcome: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && outcome < 16u8
     ensures result.next_len <= out.length
 {
@@ -656,15 +656,15 @@ public machine encode_float_result_policy(
         true -> 2047u32,
         false -> 255u32
     };
-    let first_value: |sfe|::AppendResult = frp_xfer(out, 0u64, true, wide, 3u8, reg0);
-    let selected_outcome: |sfe|::AppendResult = match can_trap {
+    let after_frp_xfer: |selected_form_encoding|::AppendResult = frp_xfer(out, 0u64, true, wide, 3u8, reg0);
+    let selected_outcome: |selected_form_encoding|::AppendResult = match can_trap {
         true -> {
-            let second_value: |sfe|::AppendResult = frp_step_xfer(out, first_value, false, wide, 3u8, outcome);
-            let r2: |sfe|::AppendResult = frp_step_shift(out, second_value, true, wide, outcome, 1u8);
-            let r3: |sfe|::AppendResult = frp_step_shift(out, r2, false, wide, outcome, frac + 1u8);
-            let r4: |sfe|::AppendResult = frp_step_cmp(out, r3, wide, outcome, exp_mask);
-            let r5: |sfe|::AppendResult = frp_step_jcc(out, r4, false, 2i32);
-            let r6: |sfe|::AppendResult = frp_step_p2(out, r5, 15u8, 11u8);
+            let after_frp_step_xfer: |selected_form_encoding|::AppendResult = frp_step_xfer(out, after_frp_xfer, false, wide, 3u8, outcome);
+            let r2: |selected_form_encoding|::AppendResult = frp_step_shift(out, after_frp_step_xfer, true, wide, outcome, 1u8);
+            let r3: |selected_form_encoding|::AppendResult = frp_step_shift(out, r2, false, wide, outcome, frac + 1u8);
+            let r4: |selected_form_encoding|::AppendResult = frp_step_cmp(out, r3, wide, outcome, exp_mask);
+            let r5: |selected_form_encoding|::AppendResult = frp_step_jcc(out, r4, false, 2i32);
+            let r6: |selected_form_encoding|::AppendResult = frp_step_p2(out, r5, 15u8, 11u8);
             frp_step_xfer(out, r6, false, wide, 3u8, outcome)
         },
         false -> {
@@ -678,25 +678,25 @@ public machine encode_float_result_policy(
                 true -> 12u8,
                 false -> 9u8
             };
-            let high_word: |sfe|::AppendResult = frp_step_xfer(out, first_value, true, wide, 4u8, reg1);
-            let r2: |sfe|::AppendResult = frp_step_xfer(out, high_word, false, wide, 3u8, outcome);
-            let r3: |sfe|::AppendResult = frp_step_shift(out, r2, true, wide, outcome, s1);
-            let r4: |sfe|::AppendResult = frp_step_shift(out, r3, false, wide, outcome, s1);
-            let r5: |sfe|::AppendResult = frp_step_cmp(out, r4, wide, outcome, 0u32);
-            let r6: |sfe|::AppendResult = frp_step_jcc(out, r5, true, 62i32);
-            let r7: |sfe|::AppendResult = frp_step_xfer(out, r6, false, wide, 4u8, outcome);
-            let r8: |sfe|::AppendResult = frp_step_shift(out, r7, true, wide, outcome, 1u8);
-            let r9: |sfe|::AppendResult = frp_step_shift(out, r8, false, wide, outcome, frac + 1u8);
-            let r10: |sfe|::AppendResult = frp_step_cmp(out, r9, wide, outcome, exp_mask);
-            let r11: |sfe|::AppendResult = frp_step_jcc(out, r10, false, 36i32);
-            let r12: |sfe|::AppendResult = frp_step_xfer(out, r11, false, wide, 4u8, outcome);
-            let r13: |sfe|::AppendResult = frp_step_shift(out, r12, true, wide, outcome, s2);
-            let r14: |sfe|::AppendResult = frp_step_cmp(out, r13, wide, outcome, 0u32);
-            let r15: |sfe|::AppendResult = frp_step_jcc(out, r14, false, 14i32);
-            let r16: |sfe|::AppendResult = frp_step_xfer(out, r15, false, wide, 4u8, outcome);
-            let r17: |sfe|::AppendResult = frp_step_p4(out, r16, frp_rex(wide, outcome), 131u8, 232u8 | (outcome & 7u8), 1u8);
-            let r18: |sfe|::AppendResult = frp_step_p5(out, r17, 233u8, 5u8, 0u8, 0u8, 0u8);
-            frp_step_xfer(out, r18, false, wide, 4u8, outcome)
+            let high_word: |selected_form_encoding|::AppendResult = frp_step_xfer(out, after_frp_xfer, true, wide, 4u8, reg1);
+            let r2: |selected_form_encoding|::AppendResult = frp_step_xfer(out, high_word, false, wide, 3u8, outcome);
+            let r3: |selected_form_encoding|::AppendResult = frp_step_shift(out, r2, true, wide, outcome, s1);
+            let r4: |selected_form_encoding|::AppendResult = frp_step_shift(out, r3, false, wide, outcome, s1);
+            let r5: |selected_form_encoding|::AppendResult = frp_step_cmp(out, r4, wide, outcome, 0u32);
+            let r6: |selected_form_encoding|::AppendResult = frp_step_jcc(out, r5, true, 62i32);
+            let after_frp_step_xfer_2: |selected_form_encoding|::AppendResult = frp_step_xfer(out, r6, false, wide, 4u8, outcome);
+            let r8: |selected_form_encoding|::AppendResult = frp_step_shift(out, after_frp_step_xfer_2, true, wide, outcome, 1u8);
+            let after_frp_step_shift_3: |selected_form_encoding|::AppendResult = frp_step_shift(out, r8, false, wide, outcome, frac + 1u8);
+            let after_frp_step_comparison_2: |selected_form_encoding|::AppendResult = frp_step_cmp(out, after_frp_step_shift_3, wide, outcome, exp_mask);
+            let after_frp_step_jcc_2: |selected_form_encoding|::AppendResult = frp_step_jcc(out, after_frp_step_comparison_2, false, 36i32);
+            let after_frp_step_xfer_3: |selected_form_encoding|::AppendResult = frp_step_xfer(out, after_frp_step_jcc_2, false, wide, 4u8, outcome);
+            let after_frp_step_shift_4: |selected_form_encoding|::AppendResult = frp_step_shift(out, after_frp_step_xfer_3, true, wide, outcome, s2);
+            let after_frp_step_comparison_3: |selected_form_encoding|::AppendResult = frp_step_cmp(out, after_frp_step_shift_4, wide, outcome, 0u32);
+            let after_frp_step_jcc_3: |selected_form_encoding|::AppendResult = frp_step_jcc(out, after_frp_step_comparison_3, false, 14i32);
+            let r16: |selected_form_encoding|::AppendResult = frp_step_xfer(out, after_frp_step_jcc_3, false, wide, 4u8, outcome);
+            let after_rex_prefix: |selected_form_encoding|::AppendResult = frp_step_p4(out, r16, frp_rex(wide, outcome), 131u8, 232u8 | (outcome & 7u8), 1u8);
+            let after_frp_step_p5: |selected_form_encoding|::AppendResult = frp_step_p5(out, after_rex_prefix, 233u8, 5u8, 0u8, 0u8, 0u8);
+            frp_step_xfer(out, after_frp_step_p5, false, wide, 4u8, outcome)
         }
     };
     selected_outcome
@@ -721,11 +721,11 @@ machine op_adjust_rsp(
 
 machine op_mxcsr(
     load: bool8,
-    disp: u8
+    displacement: u8
 ) -> FloatOp {
     FloatOp {
         kind: OP_MXCSR,
-        a: disp,
+        a: displacement,
         b: 0u8,
         c: 0u8,
         flag0: load,
@@ -1068,7 +1068,7 @@ machine op_test64(
 
 machine op_jcc(
     cc: u8,
-    disp: i32
+    displacement: i32
 ) -> FloatOp {
     FloatOp {
         kind: OP_JCC,
@@ -1077,13 +1077,13 @@ machine op_jcc(
         c: 0u8,
         flag0: false,
         flag1: false,
-        imm32: disp,
+        imm32: displacement,
         imm64: 0u64
     }
 }
 
 machine op_jmp(
-    disp: i32
+    displacement: i32
 ) -> FloatOp {
     FloatOp {
         kind: OP_JMP,
@@ -1092,7 +1092,7 @@ machine op_jmp(
         c: 0u8,
         flag0: false,
         flag1: false,
-        imm32: disp,
+        imm32: displacement,
         imm64: 0u64
     }
 }
@@ -1243,12 +1243,12 @@ machine op_movzx8(
 
 machine op_jcc_short(
     cc: u8,
-    disp: u8
+    displacement: u8
 ) -> FloatOp {
     FloatOp {
         kind: OP_JCC_SHORT,
         a: cc,
-        b: disp,
+        b: displacement,
         c: 0u8,
         flag0: false,
         flag1: false,
@@ -1343,16 +1343,16 @@ machine float_op_len(
 }
 
 machine emit_float_op(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     operation: FloatOp
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
     let key: u8 = operation.kind;
-    let outcome: |sfe|::AppendResult = match {
-        key == OP_ADJUST_RSP -> p5(out, position, 72u8, 141u8, 100u8, 36u8, operation.a),
+    let outcome: |selected_form_encoding|::AppendResult = match {
+        key == OP_ADJUST_RSP -> p5(output_bytes, position, 72u8, 141u8, 100u8, 36u8, operation.a),
         key == OP_MXCSR -> {
             let ext: u8 = match operation.flag0 {
                 true -> 2u8,
@@ -1364,15 +1364,15 @@ machine emit_float_op(
             };
             let mask: u8 = (ext << 3u8) | 4u8 | modb;
             match operation.a == 0u8 {
-                true -> p4(out, position, 15u8, 174u8, mask, 36u8),
-                false -> p5(out, position, 15u8, 174u8, mask, 36u8, operation.a)
+                true -> p4(output_bytes, position, 15u8, 174u8, mask, 36u8),
+                false -> p5(output_bytes, position, 15u8, 174u8, mask, 36u8, operation.a)
             }
         },
         key == OP_STORE_MXCSR -> {
-            let first_value: |sfe|::AppendResult = p4(out, position, 199u8, 68u8, 36u8, 4u8);
-            match !first_value.ok {
-                true -> first_value,
-                false -> p_u32(out, first_value.next_len, (operation.imm64 & 4294967295u64) as u32)
+            let appended_bytes_0: |selected_form_encoding|::AppendResult = p4(output_bytes, position, 199u8, 68u8, 36u8, 4u8);
+            match !appended_bytes_0.ok {
+                true -> appended_bytes_0,
+                false -> p_u32(output_bytes, appended_bytes_0.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
         },
         key == OP_XFER -> {
@@ -1384,7 +1384,7 @@ machine emit_float_op(
             let xmm: u8 = operation.a;
             let gpr: u8 = operation.b;
             match !wide && gpr < 8u8 {
-                true -> p4(out, position, 197u8, 249u8, opc, mr(xmm, gpr)),
+                true -> p4(output_bytes, position, 197u8, 249u8, opc, mr(xmm, gpr)),
                 false -> {
                     let b_inv: u8 = match gpr < 8u8 {
                         true -> 32u8,
@@ -1394,7 +1394,7 @@ machine emit_float_op(
                         true -> 128u8,
                         false -> 0u8
                     };
-                    p5(out, position, 196u8, 193u8 | b_inv, wbit | 121u8, opc, mr(xmm, gpr))
+                    p5(output_bytes, position, 196u8, 193u8 | b_inv, wbit | 121u8, opc, mr(xmm, gpr))
                 }
             }
         },
@@ -1403,10 +1403,10 @@ machine emit_float_op(
                 true -> 3u8,
                 false -> 2u8
             };
-            p4(out, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, operation.a, mr(operation.b, operation.c))
+            p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, operation.a, mr(operation.b, operation.c))
         },
-        key == OP_CVT_DQ2PD -> p4(out, position, 197u8, 250u8, 230u8, mr(operation.a, operation.b)),
-        key == OP_ALL_ONES -> p4(out, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 118u8, mr(operation.a, operation.a)),
+        key == OP_CVT_DQ2PD -> p4(output_bytes, position, 197u8, 250u8, 230u8, mr(operation.a, operation.b)),
+        key == OP_ALL_ONES -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 118u8, mr(operation.a, operation.a)),
         key == OP_SHL_XMM -> {
             let opc: u8 = match operation.flag0 {
                 true -> 115u8,
@@ -1414,8 +1414,8 @@ machine emit_float_op(
             };
             let vvvv: u8 = inv_vvvv(operation.a);
             match operation.a < 8u8 {
-                true -> p5(out, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(6u8, operation.a), operation.b),
-                false -> p6(out, position, 196u8, 193u8, vvvv | 1u8, opc, mr(6u8, operation.a), operation.b)
+                true -> p5(output_bytes, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(6u8, operation.a), operation.b),
+                false -> p6(output_bytes, position, 196u8, 193u8, vvvv | 1u8, opc, mr(6u8, operation.a), operation.b)
             }
         },
         key == OP_SHR_XMM -> {
@@ -1429,8 +1429,8 @@ machine emit_float_op(
             };
             let vvvv: u8 = inv_vvvv(operation.a);
             match operation.a < 8u8 {
-                true -> p5(out, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(ext, operation.a), operation.b),
-                false -> p6(out, position, 196u8, 193u8, vvvv | 1u8, opc, mr(ext, operation.a), operation.b)
+                true -> p5(output_bytes, position, 197u8, 128u8 | vvvv | 1u8, opc, mr(ext, operation.a), operation.b),
+                false -> p6(output_bytes, position, 196u8, 193u8, vvvv | 1u8, opc, mr(ext, operation.a), operation.b)
             }
         },
         key == OP_XOR_XMM -> {
@@ -1438,7 +1438,7 @@ machine emit_float_op(
                 true -> 1u8,
                 false -> 0u8
             };
-            p4(out, position, 197u8, 128u8 | inv_vvvv(operation.a) | pp, 87u8, mr(operation.a, operation.b))
+            p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | pp, 87u8, mr(operation.a, operation.b))
         },
         key == OP_INT_TO_FLOAT -> {
             let pp: u8 = match operation.flag0 {
@@ -1450,7 +1450,7 @@ machine emit_float_op(
             let gpr: u8 = operation.b;
             let vvvv: u8 = inv_vvvv(xmm);
             match !wide && gpr < 8u8 {
-                true -> p4(out, position, 197u8, 128u8 | vvvv | pp, 42u8, mr(xmm, gpr)),
+                true -> p4(output_bytes, position, 197u8, 128u8 | vvvv | pp, 42u8, mr(xmm, gpr)),
                 false -> {
                     let b_inv: u8 = match gpr < 8u8 {
                         true -> 32u8,
@@ -1460,31 +1460,31 @@ machine emit_float_op(
                         true -> 128u8,
                         false -> 0u8
                     };
-                    p5(out, position, 196u8, 193u8 | b_inv, wbit | vvvv | pp, 42u8, mr(xmm, gpr))
+                    p5(output_bytes, position, 196u8, 193u8 | b_inv, wbit | vvvv | pp, 42u8, mr(xmm, gpr))
                 }
             }
         },
         key == OP_MOV32 -> {
             let rex: u8 = 64u8 | (((operation.b >> 3u8) & 1u8) << 2u8) | ((operation.a >> 3u8) & 1u8);
             match rex != 64u8 {
-                true -> p3(out, position, rex, 137u8, mr(operation.b, operation.a)),
-                false -> p2(out, position, 137u8, mr(operation.b, operation.a))
+                true -> p3(output_bytes, position, rex, 137u8, mr(operation.b, operation.a)),
+                false -> p2(output_bytes, position, 137u8, mr(operation.b, operation.a))
             }
         },
-        key == OP_MOVA -> p4(out, position, 197u8, 249u8, 40u8, mr(operation.a, operation.b)),
+        key == OP_MOVA -> p4(output_bytes, position, 197u8, 249u8, 40u8, mr(operation.a, operation.b)),
         key == OP_CMP_SCALAR -> {
             let pp: u8 = match operation.flag0 {
                 true -> 3u8,
                 false -> 2u8
             };
-            p5(out, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, 194u8, mr(operation.b, operation.c), operation.a)
+            p5(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.b) | pp, 194u8, mr(operation.b, operation.c), operation.a)
         },
-        key == OP_AND_XMM -> p4(out, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 84u8, mr(operation.a, operation.b)),
+        key == OP_AND_XMM -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 84u8, mr(operation.a, operation.b)),
         key == OP_MOV_IMM64 -> {
-            let low_word: |sfe|::AppendResult = p2(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 184u8 | (operation.a & 7u8));
+            let low_word: |selected_form_encoding|::AppendResult = p2(output_bytes, position, 72u8 | ((operation.a >> 3u8) & 1u8), 184u8 | (operation.a & 7u8));
             match !low_word.ok {
                 true -> low_word,
-                false -> p_u64(out, low_word.next_len, operation.imm64)
+                false -> p_u64(output_bytes, low_word.next_len, operation.imm64)
             }
         },
         key == OP_FLOAT_TO_INT -> {
@@ -1493,109 +1493,117 @@ machine emit_float_op(
                 false -> 0u8
             };
             match !operation.flag0 {
-                true -> p4(out, position, 197u8, r_inv | 123u8, 44u8, mr(operation.a, operation.b)),
-                false -> p5(out, position, 196u8, r_inv | 97u8, 251u8, 44u8, mr(operation.a, operation.b))
+                true -> p4(output_bytes, position, 197u8, r_inv | 123u8, 44u8, mr(operation.a, operation.b)),
+                false -> p5(output_bytes, position, 196u8, r_inv | 97u8, 251u8, 44u8, mr(operation.a, operation.b))
             }
         },
-        key == OP_SEXT32 -> p3(out, position, 72u8 | (((operation.a >> 3u8) & 1u8) << 2u8) | ((operation.b >> 3u8) & 1u8), 99u8, mr(operation.a, operation.b)),
-        key == OP_OR_XMM -> p4(out, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 235u8, mr(operation.a, operation.b)),
+        key == OP_SEXT32 ->
+            p3(output_bytes, position, 72u8 | (((operation.a >> 3u8) & 1u8) << 2u8) | ((operation.b >> 3u8) & 1u8), 99u8, mr(operation.a, operation.b)),
+        key == OP_OR_XMM -> p4(output_bytes, position, 197u8, 128u8 | inv_vvvv(operation.a) | 1u8, 235u8, mr(operation.a, operation.b)),
         key == OP_SHIFT_GPR64 -> {
             let ext: u8 = match operation.flag0 {
                 true -> 4u8,
                 false -> 5u8
             };
-            p4(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 193u8, mr(ext, operation.a), operation.b)
+            p4(output_bytes, position, 72u8 | ((operation.a >> 3u8) & 1u8), 193u8, mr(ext, operation.a), operation.b)
         },
         key == OP_CMP_IMM64 -> {
-            let left_value: |sfe|::AppendResult = p3(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 129u8, mr(7u8, operation.a));
+            let left_value: |selected_form_encoding|::AppendResult = p3(
+                output_bytes,
+                position,
+                72u8 | ((operation.a >> 3u8) & 1u8),
+                129u8,
+                mr(7u8, operation.a)
+            );
             match !left_value.ok {
                 true -> left_value,
-                false -> p_u32(out, left_value.next_len, (operation.imm64 & 4294967295u64) as u32)
+                false -> p_u32(output_bytes, left_value.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
         },
         key == OP_TEST64 -> {
             let hi: u8 = (operation.a >> 3u8) & 1u8;
-            p3(out, position, 72u8 | (hi << 2u8) | hi, 133u8, mr(operation.a, operation.a))
+            p3(output_bytes, position, 72u8 | (hi << 2u8) | hi, 133u8, mr(operation.a, operation.a))
         },
         key == OP_JCC -> {
-            let first_register: |sfe|::AppendResult = p2(out, position, 15u8, 128u8 | (operation.a & 15u8));
+            let first_register: |selected_form_encoding|::AppendResult = p2(output_bytes, position, 15u8, 128u8 | (operation.a & 15u8));
             match !first_register.ok {
                 true -> first_register,
-                false -> p_i32(out, first_register.next_len, operation.imm32)
+                false -> p_i32(output_bytes, first_register.next_len, operation.imm32)
             }
         },
         key == OP_JMP -> {
-            let first_value_2: |sfe|::AppendResult = p1(out, position, 233u8);
-            match !first_value_2.ok {
-                true -> first_value_2,
-                false -> p_i32(out, first_value_2.next_len, operation.imm32)
+            let appended_byte_2: |selected_form_encoding|::AppendResult = p1(output_bytes, position, 233u8);
+            match !appended_byte_2.ok {
+                true -> appended_byte_2,
+                false -> p_i32(output_bytes, appended_byte_2.next_len, operation.imm32)
             }
         },
-        key == OP_CRASH -> p2(out, position, 15u8, 11u8),
+        key == OP_CRASH -> p2(output_bytes, position, 15u8, 11u8),
         key == OP_FMA -> {
             let wbit: u8 = match operation.flag0 {
                 true -> 128u8,
                 false -> 0u8
             };
-            p5(out, position, 196u8, 226u8, wbit | inv_vvvv(operation.b) | 1u8, 169u8, mr(operation.a, operation.c))
+            p5(output_bytes, position, 196u8, 226u8, wbit | inv_vvvv(operation.b) | 1u8, 169u8, mr(operation.a, operation.c))
         },
-        key == OP_MOV64 -> p3(out, position, 72u8 | (((operation.b >> 3u8) & 1u8) << 2u8) | ((operation.a >> 3u8) & 1u8), 137u8, mr(operation.b, operation.a)),
+        key == OP_MOV64 ->
+            p3(output_bytes, position, 72u8 | (((operation.b >> 3u8) & 1u8) << 2u8) | ((operation.a >> 3u8) & 1u8), 137u8, mr(operation.b, operation.a)),
         key == OP_SHIFT_GPR32 -> {
             let ext: u8 = match operation.flag0 {
                 true -> 4u8,
                 false -> 5u8
             };
             match operation.a >= 8u8 {
-                true -> p4(out, position, 65u8, 193u8, mr(ext, operation.a), operation.b),
-                false -> p3(out, position, 193u8, mr(ext, operation.a), operation.b)
+                true -> p4(output_bytes, position, 65u8, 193u8, mr(ext, operation.a), operation.b),
+                false -> p3(output_bytes, position, 193u8, mr(ext, operation.a), operation.b)
             }
         },
-        key == OP_ROR_GPR64 -> p4(out, position, 72u8 | ((operation.a >> 3u8) & 1u8), 193u8, mr(1u8, operation.a), operation.b),
+        key == OP_ROR_GPR64 -> p4(output_bytes, position, 72u8 | ((operation.a >> 3u8) & 1u8), 193u8, mr(1u8, operation.a), operation.b),
         key == OP_CMP_IMM32 -> {
-            let first_value_3: |sfe|::AppendResult = match operation.a >= 8u8 {
-                true -> p3(out, position, 65u8, 129u8, mr(7u8, operation.a)),
-                false -> p2(out, position, 129u8, mr(7u8, operation.a))
+            let byte_append_3: |selected_form_encoding|::AppendResult = match operation.a >= 8u8 {
+                true -> p3(output_bytes, position, 65u8, 129u8, mr(7u8, operation.a)),
+                false -> p2(output_bytes, position, 129u8, mr(7u8, operation.a))
             };
-            match !first_value_3.ok {
-                true -> first_value_3,
-                false -> p_u32(out, first_value_3.next_len, (operation.imm64 & 4294967295u64) as u32)
+            match !byte_append_3.ok {
+                true -> byte_append_3,
+                false -> p_u32(output_bytes, byte_append_3.next_len, (operation.imm64 & 4294967295u64) as u32)
             }
         },
         key == OP_SUB_IMM32 -> {
             match operation.a >= 8u8 {
-                true -> p4(out, position, 65u8, 131u8, mr(5u8, operation.a), operation.b),
-                false -> p3(out, position, 131u8, mr(5u8, operation.a), operation.b)
+                true -> p4(output_bytes, position, 65u8, 131u8, mr(5u8, operation.a), operation.b),
+                false -> p3(output_bytes, position, 131u8, mr(5u8, operation.a), operation.b)
             }
         },
-        key == OP_SETCC -> p4(out, position, 64u8 | ((operation.b >> 3u8) & 1u8), 15u8, 144u8 | (operation.a & 15u8), mr(0u8, operation.b)),
+        key == OP_SETCC -> p4(output_bytes, position, 64u8 | ((operation.b >> 3u8) & 1u8), 15u8, 144u8 | (operation.a & 15u8), mr(0u8, operation.b)),
         key == OP_MOVZX8 -> {
             let hi: u8 = (operation.a >> 3u8) & 1u8;
-            p4(out, position, 64u8 | (hi << 2u8) | hi, 15u8, 182u8, mr(operation.a, operation.a))
+            p4(output_bytes, position, 64u8 | (hi << 2u8) | hi, 15u8, 182u8, mr(operation.a, operation.a))
         },
-        key == OP_JCC_SHORT -> p2(out, position, 112u8 | (operation.a & 15u8), operation.b),
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        key == OP_JCC_SHORT -> p2(output_bytes, position, 112u8 | (operation.a & 15u8), operation.b),
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine emit_ops_loop(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
-    ops: @[FloatOp],
+    operations: @[FloatOp],
     index: u64,
     count: u64
-) -> |sfe|::AppendResult
-    requires position <= out.length && index <= count && count <= ops.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && index <= count && count <= operations.length
+    ensures result.next_len <= output_bytes.length
     terminates by count - index
 {
-    let outcome: |sfe|::AppendResult = match index == count {
-        true -> |sfe|::AppendResult { ok: true, next_len: position },
+    let outcome: |selected_form_encoding|::AppendResult = match index == count {
+        true -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         false -> {
-            let range_value: |sfe|::AppendResult = emit_float_op(out, position, ops[index]);
+            let range_value: |selected_form_encoding|::AppendResult = emit_float_op(output_bytes, position, operations[index]);
             match !range_value.ok {
                 true -> range_value,
-                false -> emit_ops_loop(out, range_value.next_len, ops, index + 1u64, count)
+                false -> emit_ops_loop(output_bytes, range_value.next_len, operations, index + 1u64, count)
             }
         }
     };
@@ -1603,48 +1611,58 @@ machine emit_ops_loop(
 }
 
 machine ops_len_loop(
-    ops: @[FloatOp],
+    operations: @[FloatOp],
     index: u64,
     count: u64,
     accumulator: u64
 ) -> u64
-    requires index <= count && count <= ops.length && count <= 64u64 && accumulator <= index * 10u64
+    requires index <= count && count <= operations.length && count <= 64u64 && accumulator <= index * 10u64
     ensures result <= count * 10u64
     terminates by count - index
 {
     let outcome: u64 = match index == count {
         true -> accumulator,
-        false -> ops_len_loop(ops, index + 1u64, count, accumulator + float_op_len(ops[index]))
+        false -> ops_len_loop(operations, index + 1u64, count, accumulator + float_op_len(operations[index]))
     };
     outcome
 }
 
 machine emit_choose(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     cc: u8,
     taken: @[FloatOp],
     taken_n: u64,
     not_taken: @[FloatOp],
     not_taken_n: u64
-) -> |sfe|::AppendResult
-    requires position <= out.length && taken_n <= taken.length && taken_n <= 64u64 && not_taken_n <= not_taken.length && not_taken_n <= 64u64
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && taken_n <= taken.length && taken_n <= 64u64 && not_taken_n <= not_taken.length && not_taken_n <= 64u64
+    ensures result.next_len <= output_bytes.length
 {
-    let nt_len: u64 = ops_len_loop(not_taken, 0u64, not_taken_n, 0u64);
+    let nt_length: u64 = ops_len_loop(not_taken, 0u64, not_taken_n, 0u64);
     let t_len: u64 = ops_len_loop(taken, 0u64, taken_n, 0u64);
-    let first_value: |sfe|::AppendResult = emit_float_op(out, position, op_jcc(cc, (nt_len + 5u64) as i32));
-    let outcome: |sfe|::AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_float_operation: |selected_form_encoding|::AppendResult = emit_float_op(output_bytes, position, op_jcc(cc, (nt_length + 5u64) as i32));
+    let outcome: |selected_form_encoding|::AppendResult = match !after_float_operation.ok {
+        true -> after_float_operation,
         false -> {
-            let second_value: |sfe|::AppendResult = emit_ops_loop(out, first_value.next_len, not_taken, 0u64, not_taken_n);
-            match !second_value.ok {
-                true -> second_value,
+            let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(
+                output_bytes,
+                after_float_operation.next_len,
+                not_taken,
+                0u64,
+                not_taken_n
+            );
+            match !after_operations_loop.ok {
+                true -> after_operations_loop,
                 false -> {
-                    let r2: |sfe|::AppendResult = emit_float_op(out, second_value.next_len, op_jmp(t_len as i32));
-                    match !r2.ok {
-                        true -> r2,
-                        false -> emit_ops_loop(out, r2.next_len, taken, 0u64, taken_n)
+                    let after_float_operation_2: |selected_form_encoding|::AppendResult = emit_float_op(
+                        output_bytes,
+                        after_operations_loop.next_len,
+                        op_jmp(t_len as i32)
+                    );
+                    match !after_float_operation_2.ok {
+                        true -> after_float_operation_2,
+                        false -> emit_ops_loop(output_bytes, after_float_operation_2.next_len, taken, 0u64, taken_n)
                     }
                 }
             }
@@ -1654,15 +1672,15 @@ machine emit_choose(
 }
 
 machine emit_mxcsr_envelope(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     rounding: u8,
     arith: FloatOp
-) -> |sfe|::AppendResult
-    requires position <= out.length && rounding >= 1u8 && rounding <= 3u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && rounding >= 1u8 && rounding <= 3u8
+    ensures result.next_len <= output_bytes.length
 {
-    let mxcsr: u32 = |ifl|::OMEGA_CANONICAL_MXCSR | ((rounding as u32) << 13u32);
+    let mxcsr: u32 = |ieee_float|::OMEGA_CANONICAL_MXCSR | ((rounding as u32) << 13u32);
     let environment: [FloatOp; 7] = [
         op_adjust_rsp(240u8),
         op_mxcsr(false, 0u8),
@@ -1672,18 +1690,18 @@ machine emit_mxcsr_envelope(
         op_mxcsr(true, 0u8),
         op_adjust_rsp(16u8)
     ];
-    emit_ops_loop(out, position, @environment[..], 0u64, 7u64)
+    emit_ops_loop(output_bytes, position, @environment[..], 0u64, 7u64)
 }
 
 machine emit_from_u64(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     double: bool8,
     source: u8,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && source < 16u8 && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let head: [FloatOp; 2] = [op_xfer(true, true, LEFT, source), op_test64(source)];
     let low: [FloatOp; 1] = [op_int_to_float(double, true, LEFT, source)];
@@ -1697,14 +1715,22 @@ machine emit_from_u64(
         op_int_to_float(double, true, LEFT, outcome),
         op_scalar(double, 88u8, LEFT, LEFT)
     ];
-    let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @head[..], 0u64, 2u64);
-    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(output_bytes, position, @head[..], 0u64, 2u64);
+    let selected_outcome: |selected_form_encoding|::AppendResult = match !after_operations_loop.ok {
+        true -> after_operations_loop,
         false -> {
-            let second_value: |sfe|::AppendResult = emit_choose(out, first_value.next_len, NS_CC, @low[..], 1u64, @high[..], 8u64);
-            match !second_value.ok {
-                true -> second_value,
-                false -> emit_float_op(out, second_value.next_len, op_xfer(false, double, LEFT, outcome))
+            let after_choose: |selected_form_encoding|::AppendResult = emit_choose(
+                output_bytes,
+                after_operations_loop.next_len,
+                NS_CC,
+                @low[..],
+                1u64,
+                @high[..],
+                8u64
+            );
+            match !after_choose.ok {
+                true -> after_choose,
+                false -> emit_float_op(output_bytes, after_choose.next_len, op_xfer(false, double, LEFT, outcome))
             }
         }
     };
@@ -1712,12 +1738,12 @@ machine emit_from_u64(
 }
 
 machine emit_to_u64(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let head: [FloatOp; 10] = [
         op_mova(RIGHT, LEFT),
@@ -1750,30 +1776,52 @@ machine emit_to_u64(
         op_or_xmm(LEFT, RIGHT),
         op_xfer(false, true, LEFT, outcome)
     ];
-    let prefix_len: u64 = ops_len_loop(@in_range_prefix[..], 0u64, 5u64, 0u64);
-    let low_len: u64 = ops_len_loop(@low[..], 0u64, 1u64, 0u64);
-    let high_len: u64 = ops_len_loop(@high[..], 0u64, 9u64, 0u64);
-    let in_range_len: u64 = prefix_len + 6u64 + low_len + 5u64 + high_len;
-    let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @head[..], 0u64, 10u64);
-    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
-        true -> first_value,
+    let prefix_length: u64 = ops_len_loop(@in_range_prefix[..], 0u64, 5u64, 0u64);
+    let low_length: u64 = ops_len_loop(@low[..], 0u64, 1u64, 0u64);
+    let high_length: u64 = ops_len_loop(@high[..], 0u64, 9u64, 0u64);
+    let in_range_length: u64 = prefix_length + 6u64 + low_length + 5u64 + high_length;
+    let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(output_bytes, position, @head[..], 0u64, 10u64);
+    let selected_outcome: |selected_form_encoding|::AppendResult = match !after_operations_loop.ok {
+        true -> after_operations_loop,
         false -> {
-            let second_value: |sfe|::AppendResult = emit_float_op(out, first_value.next_len, op_jcc(NZ_CC, (in_range_len + 5u64) as i32));
-            match !second_value.ok {
-                true -> second_value,
+            let after_float_operation: |selected_form_encoding|::AppendResult = emit_float_op(
+                output_bytes,
+                after_operations_loop.next_len,
+                op_jcc(NZ_CC, (in_range_length + 5u64) as i32)
+            );
+            match !after_float_operation.ok {
+                true -> after_float_operation,
                 false -> {
-                    let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @in_range_prefix[..], 0u64, 5u64);
-                    match !r2.ok {
-                        true -> r2,
+                    let after_operations_loop_2: |selected_form_encoding|::AppendResult = emit_ops_loop(
+                        output_bytes,
+                        after_float_operation.next_len,
+                        @in_range_prefix[..],
+                        0u64,
+                        5u64
+                    );
+                    match !after_operations_loop_2.ok {
+                        true -> after_operations_loop_2,
                         false -> {
-                            let r3: |sfe|::AppendResult = emit_choose(out, r2.next_len, NZ_CC, @high[..], 9u64, @low[..], 1u64);
-                            match !r3.ok {
-                                true -> r3,
+                            let after_choose: |selected_form_encoding|::AppendResult = emit_choose(
+                                output_bytes,
+                                after_operations_loop_2.next_len,
+                                NZ_CC,
+                                @high[..],
+                                9u64,
+                                @low[..],
+                                1u64
+                            );
+                            match !after_choose.ok {
+                                true -> after_choose,
                                 false -> {
-                                    let r4: |sfe|::AppendResult = emit_float_op(out, r3.next_len, op_jmp(10i32));
-                                    match !r4.ok {
-                                        true -> r4,
-                                        false -> emit_float_op(out, r4.next_len, op_mov_imm64(outcome, U64_MAX))
+                                    let after_float_operation_2: |selected_form_encoding|::AppendResult = emit_float_op(
+                                        output_bytes,
+                                        after_choose.next_len,
+                                        op_jmp(10i32)
+                                    );
+                                    match !after_float_operation_2.ok {
+                                        true -> after_float_operation_2,
+                                        false -> emit_float_op(output_bytes, after_float_operation_2.next_len, op_mov_imm64(outcome, U64_MAX))
                                     }
                                 }
                             }
@@ -1862,64 +1910,70 @@ machine ifa_cmp_pred(
 }
 
 machine emit_trunc_landed(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     target: u8,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && target <= IC_U64 && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && target <= IC_U64 && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let selected_outcome: |sfe|::AppendResult = match target == IC_U64 {
-        true -> emit_to_u64(out, position, outcome),
+    let selected_outcome: |selected_form_encoding|::AppendResult = match target == IC_U64 {
+        true -> emit_to_u64(output_bytes, position, outcome),
         false -> {
             let ord_mask: [FloatOp; 3] = [
                 op_mova(RIGHT, LEFT),
                 op_cmp_scalar(true, CMP_ORD, RIGHT, LEFT),
                 op_and_xmm(LEFT, RIGHT)
             ];
-            let first_value: |sfe|::AppendResult = emit_ops_loop(out, position, @ord_mask[..], 0u64, 3u64);
-            match !first_value.ok {
-                true -> first_value,
+            let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(output_bytes, position, @ord_mask[..], 0u64, 3u64);
+            match !after_operations_loop.ok {
+                true -> after_operations_loop,
                 false -> {
                     let is_signed: bool8 = target <= IC_I64;
                     let is_narrow_or_unsigned: bool8 = !is_signed || target == IC_I8 || target == IC_I16;
                     match is_narrow_or_unsigned {
                         true -> {
                             let has_min: bool8 = target == IC_I8 || target == IC_I16;
-                            let min_val: u64 = match target == IC_I8 {
+                            let min_value: u64 = match target == IC_I8 {
                                 true -> SAT_I8_MIN,
                                 false -> SAT_I16_MIN
                             };
-                            let max_val: u64 = trunc_sat_max(target);
-                            let second_value: |sfe|::AppendResult = match has_min {
+                            let max_value: u64 = trunc_sat_max(target);
+                            let byte_append_1: |selected_form_encoding|::AppendResult = match has_min {
                                 true -> {
                                     let lb: [FloatOp; 2] = [
-                                        op_mov_imm64(outcome, min_val),
+                                        op_mov_imm64(outcome, min_value),
                                         op_xfer(true, true, RIGHT, outcome)
                                     ];
-                                    emit_ops_loop(out, first_value.next_len, @lb[..], 0u64, 2u64)
+                                    emit_ops_loop(output_bytes, after_operations_loop.next_len, @lb[..], 0u64, 2u64)
                                 },
-                                false -> emit_float_op(out, first_value.next_len, op_xor_xmm(true, RIGHT, RIGHT))
+                                false -> emit_float_op(output_bytes, after_operations_loop.next_len, op_xor_xmm(true, RIGHT, RIGHT))
                             };
-                            match !second_value.ok {
-                                true -> second_value,
+                            match !byte_append_1.ok {
+                                true -> byte_append_1,
                                 false -> {
                                     let wide_cvt: bool8 = target == IC_U32;
                                     let tail: [FloatOp; 5] = [
                                         op_scalar(true, 95u8, LEFT, RIGHT),
-                                        op_mov_imm64(outcome, max_val),
+                                        op_mov_imm64(outcome, max_value),
                                         op_xfer(true, true, RIGHT, outcome),
                                         op_scalar(true, 93u8, LEFT, RIGHT),
                                         op_float_to_int(wide_cvt, outcome, LEFT)
                                     ];
-                                    let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @tail[..], 0u64, 5u64);
-                                    match !r2.ok {
-                                        true -> r2,
+                                    let after_operations_loop_2: |selected_form_encoding|::AppendResult = emit_ops_loop(
+                                        output_bytes,
+                                        byte_append_1.next_len,
+                                        @tail[..],
+                                        0u64,
+                                        5u64
+                                    );
+                                    match !after_operations_loop_2.ok {
+                                        true -> after_operations_loop_2,
                                         false -> {
                                             match is_signed {
-                                                true -> emit_float_op(out, r2.next_len, op_sext32(outcome, outcome)),
-                                                false -> r2
+                                                true -> emit_float_op(output_bytes, after_operations_loop_2.next_len, op_sext32(outcome, outcome)),
+                                                false -> after_operations_loop_2
                                             }
                                         }
                                     }
@@ -1941,12 +1995,18 @@ machine emit_trunc_landed(
                                 op_xor_xmm(true, LEFT, RIGHT),
                                 op_xfer(false, wide, LEFT, outcome)
                             ];
-                            let high_word: |sfe|::AppendResult = emit_ops_loop(out, first_value.next_len, @seq[..], 0u64, 7u64);
+                            let high_word: |selected_form_encoding|::AppendResult = emit_ops_loop(
+                                output_bytes,
+                                after_operations_loop.next_len,
+                                @seq[..],
+                                0u64,
+                                7u64
+                            );
                             match !high_word.ok {
                                 true -> high_word,
                                 false -> {
                                     match !wide {
-                                        true -> emit_float_op(out, high_word.next_len, op_sext32(outcome, outcome)),
+                                        true -> emit_float_op(output_bytes, high_word.next_len, op_sext32(outcome, outcome)),
                                         false -> high_word
                                     }
                                 }
@@ -1961,42 +2021,42 @@ machine emit_trunc_landed(
 }
 
 machine emit_trapping_trunc(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     double: bool8,
     target: u8,
     source: u8,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && target <= IC_U64 && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && target <= IC_U64 && source < 16u8 && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let min_val: u64 = trunc_trap_min(target);
+    let min_value: u64 = trunc_trap_min(target);
     let pred: u8 = match target == IC_I64 {
         true -> CMP_LE,
         false -> CMP_LT
     };
-    let max_val: u64 = trunc_trap_max(target);
-    let first_value: |sfe|::AppendResult = emit_float_op(out, position, op_xfer(true, double, LEFT, source));
-    let selected_outcome: |sfe|::AppendResult = match !first_value.ok {
-        true -> first_value,
+    let max_value: u64 = trunc_trap_max(target);
+    let after_float_operation: |selected_form_encoding|::AppendResult = emit_float_op(output_bytes, position, op_xfer(true, double, LEFT, source));
+    let selected_outcome: |selected_form_encoding|::AppendResult = match !after_float_operation.ok {
+        true -> after_float_operation,
         false -> {
-            let second_value: |sfe|::AppendResult = match !double {
-                true -> emit_float_op(out, first_value.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
-                false -> first_value
+            let byte_append_1: |selected_form_encoding|::AppendResult = match !double {
+                true -> emit_float_op(output_bytes, after_float_operation.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
+                false -> after_float_operation
             };
-            match !second_value.ok {
-                true -> second_value,
+            match !byte_append_1.ok {
+                true -> byte_append_1,
                 false -> {
                     let checks: [FloatOp; 14] = [
-                        op_mov_imm64(outcome, min_val),
+                        op_mov_imm64(outcome, min_value),
                         op_xfer(true, true, RIGHT, outcome),
                         op_cmp_scalar(true, pred, RIGHT, LEFT),
                         op_xfer(false, true, RIGHT, outcome),
                         op_test64(outcome),
                         op_jcc(NZ_CC, 2i32),
                         op_crash(),
-                        op_mov_imm64(outcome, max_val),
+                        op_mov_imm64(outcome, max_value),
                         op_xfer(true, true, RIGHT, outcome),
                         op_cmp_scalar(true, CMP_LE, RIGHT, LEFT),
                         op_xfer(false, true, RIGHT, outcome),
@@ -2004,10 +2064,16 @@ machine emit_trapping_trunc(
                         op_jcc(ZERO_CC, 2i32),
                         op_crash()
                     ];
-                    let r2: |sfe|::AppendResult = emit_ops_loop(out, second_value.next_len, @checks[..], 0u64, 14u64);
-                    match !r2.ok {
-                        true -> r2,
-                        false -> emit_trunc_landed(out, r2.next_len, target, outcome)
+                    let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(
+                        output_bytes,
+                        byte_append_1.next_len,
+                        @checks[..],
+                        0u64,
+                        14u64
+                    );
+                    match !after_operations_loop.ok {
+                        true -> after_operations_loop,
+                        false -> emit_trunc_landed(output_bytes, after_operations_loop.next_len, target, outcome)
                     }
                 }
             }
@@ -2057,49 +2123,49 @@ machine classify_out_val(
 }
 
 machine fill_offsets_loop(
-    ops: @[FloatOp],
+    operations: @[FloatOp],
     offsets: @mutable [u64],
     index: u64,
     count: u64,
-    cur_off: u64
+    current_offset: u64
 ) -> u64
-    requires index <= count && count <= 32u64 && count <= ops.length && count < offsets.length && cur_off <= index * 10u64
+    requires index <= count && count <= 32u64 && count <= operations.length && count < offsets.length && current_offset <= index * 10u64
     terminates by count - index
 {
     let outcome: u64 = match index == count {
-        true -> cur_off,
+        true -> current_offset,
         false -> {
-            let next_off: u64 = cur_off + float_op_len(ops[index]);
-            offsets[index + 1u64] = next_off;
-            fill_offsets_loop(ops, offsets, index + 1u64, count, next_off)
+            let next_offset: u64 = current_offset + float_op_len(operations[index]);
+            offsets[index + 1u64] = next_offset;
+            fill_offsets_loop(operations, offsets, index + 1u64, count, next_offset)
         }
     };
     outcome
 }
 
 machine patch_classify_branch(
-    ops: @mutable [FloatOp],
+    operations: @mutable [FloatOp],
     offsets: @[u64],
     br: u64,
     destination: u64
 )
-    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && destination < offsets.length
+    requires br < operations.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && destination < offsets.length
 {
-    let dst_off: u64 = offsets[destination];
-    let next_off: u64 = offsets[br + 1u64];
-    match dst_off <= 320u64 && next_off <= 320u64 {
+    let destination_offset: u64 = offsets[destination];
+    let next_offset: u64 = offsets[br + 1u64];
+    match destination_offset <= 320u64 && next_offset <= 320u64 {
         true -> {
-            let diff: i64 = (dst_off as i64) - (next_off as i64);
-            let disp: i32 = diff as i32;
-            let current: FloatOp = ops[br];
-            ops[br] = FloatOp {
+            let diff: i64 = (destination_offset as i64) - (next_offset as i64);
+            let displacement: i32 = diff as i32;
+            let current: FloatOp = operations[br];
+            operations[br] = FloatOp {
                 kind: current.kind,
                 a: current.a,
                 b: current.b,
                 c: current.c,
                 flag0: current.flag0,
                 flag1: current.flag1,
-                imm32: disp,
+                imm32: displacement,
                 imm64: current.imm64
             };
         },
@@ -2108,15 +2174,15 @@ machine patch_classify_branch(
 }
 
 machine emit_predicate(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     double: bool8,
     operation: u8,
     source: u8,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && source < 16u8 && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let copy_in: FloatOp = match double {
         true -> op_mov64(outcome, source),
@@ -2130,7 +2196,7 @@ machine emit_predicate(
         true -> op_shift_gpr64(false, outcome, 53u8),
         false -> op_shift_gpr32(false, outcome, 24u8)
     };
-    let selected_outcome: |sfe|::AppendResult = match {
+    let selected_outcome: |selected_form_encoding|::AppendResult = match {
         operation == IFA_IS_NAN -> {
             let shift: u8 = match double {
                 true -> 63u8,
@@ -2142,7 +2208,7 @@ machine emit_predicate(
                 op_shr_xmm(double, false, LEFT, shift),
                 op_xfer(false, double, LEFT, outcome)
             ];
-            emit_ops_loop(out, position, @seq[..], 0u64, 4u64)
+            emit_ops_loop(output_bytes, position, @seq[..], 0u64, 4u64)
         },
         operation == IFA_IS_FINITE -> {
             match double {
@@ -2155,7 +2221,7 @@ machine emit_predicate(
                         op_setcc(NZ_CC, outcome),
                         op_movzx8(outcome)
                     ];
-                    emit_ops_loop(out, position, @seq[..], 0u64, 6u64)
+                    emit_ops_loop(output_bytes, position, @seq[..], 0u64, 6u64)
                 },
                 false -> {
                     let seq: [FloatOp; 5] = [
@@ -2165,7 +2231,7 @@ machine emit_predicate(
                         op_setcc(BELOW_CC, outcome),
                         op_movzx8(outcome)
                     ];
-                    emit_ops_loop(out, position, @seq[..], 0u64, 5u64)
+                    emit_ops_loop(output_bytes, position, @seq[..], 0u64, 5u64)
                 }
             }
         },
@@ -2183,7 +2249,7 @@ machine emit_predicate(
                 op_setcc(BELOW_CC, outcome),
                 op_movzx8(outcome)
             ];
-            emit_ops_loop(out, position, @seq[..], 0u64, 7u64)
+            emit_ops_loop(output_bytes, position, @seq[..], 0u64, 7u64)
         },
         operation == IFA_IS_INF -> {
             match double {
@@ -2196,7 +2262,7 @@ machine emit_predicate(
                         op_setcc(ZERO_CC, outcome),
                         op_movzx8(outcome)
                     ];
-                    emit_ops_loop(out, position, @seq[..], 0u64, 6u64)
+                    emit_ops_loop(output_bytes, position, @seq[..], 0u64, 6u64)
                 },
                 false -> {
                     let seq: [FloatOp; 5] = [
@@ -2206,7 +2272,7 @@ machine emit_predicate(
                         op_setcc(ZERO_CC, outcome),
                         op_movzx8(outcome)
                     ];
-                    emit_ops_loop(out, position, @seq[..], 0u64, 5u64)
+                    emit_ops_loop(output_bytes, position, @seq[..], 0u64, 5u64)
                 }
             }
         },
@@ -2223,22 +2289,22 @@ machine emit_predicate(
                 op_setcc(ZERO_CC, outcome),
                 op_movzx8(outcome)
             ];
-            emit_ops_loop(out, position, @seq[..], 0u64, 6u64)
+            emit_ops_loop(output_bytes, position, @seq[..], 0u64, 6u64)
         }
     };
     selected_outcome
 }
 
 machine emit_classify(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     double: bool8,
     operation: u8,
     source: u8,
     outcome: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && source < 16u8 && outcome < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && source < 16u8 && outcome < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let restore: FloatOp = op_xfer(false, true, LEFT, outcome);
     let sh_exp_l: u8 = match double {
@@ -2313,12 +2379,12 @@ machine emit_classify(
     patch_classify_branch(@mutable pointer[..], @offsets[..], 17u64, 25u64);
     patch_classify_branch(@mutable pointer[..], @offsets[..], 21u64, 24u64);
     patch_classify_branch(@mutable pointer[..], @offsets[..], 23u64, 25u64);
-    let selected_outcome: |sfe|::AppendResult = match operation == IFA_CLASSIFY {
+    let selected_outcome: |selected_form_encoding|::AppendResult = match operation == IFA_CLASSIFY {
         true -> {
             patch_classify_branch(@mutable pointer[..], @offsets[..], 26u64, 32u64);
-            emit_ops_loop(out, position, @pointer[..], 0u64, 32u64)
+            emit_ops_loop(output_bytes, position, @pointer[..], 0u64, 32u64)
         },
-        false -> emit_ops_loop(out, position, @pointer[..], 0u64, 25u64)
+        false -> emit_ops_loop(output_bytes, position, @pointer[..], 0u64, 25u64)
     };
     selected_outcome
 }
@@ -2332,24 +2398,24 @@ public machine encode_ieee_float_arithmetic(
     reg2: u8,
     outcome: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && reg2 < 16u8 && outcome < 16u8
     ensures result.next_len <= out.length
 {
     let double: bool8 = !is_binary32;
-    let mv_out: FloatOp = op_xfer(false, double, LEFT, outcome);
+    let mv_output: FloatOp = op_xfer(false, double, LEFT, outcome);
     let sign_shift: u8 = match double {
         true -> 63u8,
         false -> 31u8
     };
-    let selected_outcome: |sfe|::AppendResult = match {
+    let selected_outcome: |selected_form_encoding|::AppendResult = match {
         operation <= IFA_MAX -> {
             let opc: u8 = ifa_bin_opc(operation);
             let seq: [FloatOp; 4] = [
                 op_xfer(true, double, LEFT, reg0),
                 op_xfer(true, double, RIGHT, reg1),
                 op_scalar(double, opc, LEFT, RIGHT),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 4u64)
         },
@@ -2359,7 +2425,7 @@ public machine encode_ieee_float_arithmetic(
                 op_all_ones(RIGHT),
                 op_shl_xmm(double, RIGHT, sign_shift),
                 op_xor_xmm(double, LEFT, RIGHT),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
         },
@@ -2367,7 +2433,7 @@ public machine encode_ieee_float_arithmetic(
             let seq: [FloatOp; 3] = [
                 op_xfer(true, double, LEFT, reg0),
                 op_scalar(double, 81u8, LEFT, LEFT),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
         },
@@ -2375,7 +2441,7 @@ public machine encode_ieee_float_arithmetic(
             let seq: [FloatOp; 3] = [
                 op_xfer(true, !double, LEFT, reg0),
                 op_scalar(!double, 90u8, LEFT, LEFT),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
         },
@@ -2386,7 +2452,7 @@ public machine encode_ieee_float_arithmetic(
                 op_scalar(double, 89u8, LEFT, RIGHT),
                 op_xfer(true, double, ADDEND, reg2),
                 op_scalar(double, 88u8, LEFT, ADDEND),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 6u64)
         },
@@ -2396,7 +2462,7 @@ public machine encode_ieee_float_arithmetic(
                 op_xfer(true, double, RIGHT, reg1),
                 op_xfer(true, double, ADDEND, reg2),
                 op_fma(double, LEFT, RIGHT, ADDEND),
-                mv_out
+                mv_output
             ];
             emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
         },
@@ -2408,37 +2474,47 @@ public machine encode_ieee_float_arithmetic(
                         op_xfer(true, double, LEFT, reg0),
                         op_xfer(true, double, RIGHT, reg1)
                     ];
-                    let first_value: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 2u64);
-                    match !first_value.ok {
-                        true -> first_value,
+                    let after_operations_loop: |selected_form_encoding|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 2u64);
+                    match !after_operations_loop.ok {
+                        true -> after_operations_loop,
                         false -> {
-                            let second_value: |sfe|::AppendResult = emit_mxcsr_envelope(out, first_value.next_len, param, op_scalar(double, opc, LEFT, RIGHT));
-                            match !second_value.ok {
-                                true -> second_value,
-                                false -> emit_float_op(out, second_value.next_len, mv_out)
+                            let after_mxcsr_envelope: |selected_form_encoding|::AppendResult = emit_mxcsr_envelope(
+                                out,
+                                after_operations_loop.next_len,
+                                param,
+                                op_scalar(double, opc, LEFT, RIGHT)
+                            );
+                            match !after_mxcsr_envelope.ok {
+                                true -> after_mxcsr_envelope,
+                                false -> emit_float_op(out, after_mxcsr_envelope.next_len, mv_output)
                             }
                         }
                     }
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_DIR_SQRT -> {
             match param >= 1u8 && param <= 3u8 {
                 true -> {
-                    let low_word: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
+                    let low_word: |selected_form_encoding|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
                     match !low_word.ok {
                         true -> low_word,
                         false -> {
-                            let high_word: |sfe|::AppendResult = emit_mxcsr_envelope(out, low_word.next_len, param, op_scalar(double, 81u8, LEFT, LEFT));
+                            let high_word: |selected_form_encoding|::AppendResult = emit_mxcsr_envelope(
+                                out,
+                                low_word.next_len,
+                                param,
+                                op_scalar(double, 81u8, LEFT, LEFT)
+                            );
                             match !high_word.ok {
                                 true -> high_word,
-                                false -> emit_float_op(out, high_word.next_len, mv_out)
+                                false -> emit_float_op(out, high_word.next_len, mv_output)
                             }
                         }
                     }
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_DIR_FMA -> {
@@ -2449,44 +2525,49 @@ public machine encode_ieee_float_arithmetic(
                         op_xfer(true, double, RIGHT, reg1),
                         op_xfer(true, double, ADDEND, reg2)
                     ];
-                    let left_value: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 3u64);
+                    let left_value: |selected_form_encoding|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 3u64);
                     match !left_value.ok {
                         true -> left_value,
                         false -> {
-                            let right_value: |sfe|::AppendResult = emit_mxcsr_envelope(out, left_value.next_len, param, op_fma(double, LEFT, RIGHT, ADDEND));
+                            let right_value: |selected_form_encoding|::AppendResult = emit_mxcsr_envelope(
+                                out,
+                                left_value.next_len,
+                                param,
+                                op_fma(double, LEFT, RIGHT, ADDEND)
+                            );
                             match !right_value.ok {
                                 true -> right_value,
-                                false -> emit_float_op(out, right_value.next_len, mv_out)
+                                false -> emit_float_op(out, right_value.next_len, mv_output)
                             }
                         }
                     }
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_CMP -> {
             match param <= CMP_REL_GE {
                 true -> {
                     let swap: bool8 = param == CMP_REL_GT || param == CMP_REL_GE;
-                    let lhs: u8 = match swap {
+                    let left_operand: u8 = match swap {
                         true -> reg1,
                         false -> reg0
                     };
-                    let rhs: u8 = match swap {
+                    let right_operand: u8 = match swap {
                         true -> reg0,
                         false -> reg1
                     };
                     let pred: u8 = ifa_cmp_pred(param);
                     let seq: [FloatOp; 5] = [
-                        op_xfer(true, double, LEFT, lhs),
-                        op_xfer(true, double, RIGHT, rhs),
+                        op_xfer(true, double, LEFT, left_operand),
+                        op_xfer(true, double, RIGHT, right_operand),
                         op_cmp_scalar(double, pred, LEFT, RIGHT),
                         op_shr_xmm(double, false, LEFT, sign_shift),
-                        mv_out
+                        mv_output
                     ];
                     emit_ops_loop(out, 0u64, @seq[..], 0u64, 5u64)
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation >= IFA_IS_NAN && operation <= IFA_IS_SUBNORMAL -> emit_predicate(out, 0u64, double, operation, reg0, outcome),
@@ -2508,17 +2589,17 @@ public machine encode_ieee_float_arithmetic(
                                 op_shr_xmm(false, arith, LEFT, shift),
                                 op_cvt_dq2pd(LEFT, LEFT)
                             ];
-                            let first_register: |sfe|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 4u64);
+                            let first_register: |selected_form_encoding|::AppendResult = emit_ops_loop(out, 0u64, @head[..], 0u64, 4u64);
                             match !first_register.ok {
                                 true -> first_register,
                                 false -> {
-                                    let second_register: |sfe|::AppendResult = match !double {
+                                    let second_register: |selected_form_encoding|::AppendResult = match !double {
                                         true -> emit_float_op(out, first_register.next_len, op_scalar(true, 90u8, LEFT, LEFT)),
                                         false -> first_register
                                     };
                                     match !second_register.ok {
                                         true -> second_register,
-                                        false -> emit_float_op(out, second_register.next_len, mv_out)
+                                        false -> emit_float_op(out, second_register.next_len, mv_output)
                                     }
                                 }
                             }
@@ -2527,48 +2608,48 @@ public machine encode_ieee_float_arithmetic(
                             let seq: [FloatOp; 3] = [
                                 op_mov32(outcome, reg0),
                                 op_int_to_float(double, true, LEFT, outcome),
-                                mv_out
+                                mv_output
                             ];
                             emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
                         },
                         _ -> {
-                            let wide_int: bool8 = param == IC_I64;
-                            let seq: [FloatOp; 2] = [op_int_to_float(double, wide_int, LEFT, reg0), mv_out];
+                            let wide_integer: bool8 = param == IC_I64;
+                            let seq: [FloatOp; 2] = [op_int_to_float(double, wide_integer, LEFT, reg0), mv_output];
                             emit_ops_loop(out, 0u64, @seq[..], 0u64, 2u64)
                         }
                     }
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_TRUNC_TRAP -> {
             match param <= IC_U64 {
                 true -> emit_trapping_trunc(out, 0u64, double, param, reg0, outcome),
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == IFA_TRUNC_SAT -> {
             match param <= IC_U64 {
                 true -> {
-                    let first_value_2: |sfe|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
-                    match !first_value_2.ok {
-                        true -> first_value_2,
+                    let after_float_operation: |selected_form_encoding|::AppendResult = emit_float_op(out, 0u64, op_xfer(true, double, LEFT, reg0));
+                    match !after_float_operation.ok {
+                        true -> after_float_operation,
                         false -> {
-                            let second_value_2: |sfe|::AppendResult = match !double {
-                                true -> emit_float_op(out, first_value_2.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
-                                false -> first_value_2
+                            let byte_append_2: |selected_form_encoding|::AppendResult = match !double {
+                                true -> emit_float_op(out, after_float_operation.next_len, op_scalar(false, 90u8, LEFT, LEFT)),
+                                false -> after_float_operation
                             };
-                            match !second_value_2.ok {
-                                true -> second_value_2,
-                                false -> emit_trunc_landed(out, second_value_2.next_len, param, outcome)
+                            match !byte_append_2.ok {
+                                true -> byte_append_2,
+                                false -> emit_trunc_landed(out, byte_append_2.next_len, param, outcome)
                             }
                         }
                     }
                 },
-                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
     selected_outcome
 }

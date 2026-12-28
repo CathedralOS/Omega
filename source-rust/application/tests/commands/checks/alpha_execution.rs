@@ -113,21 +113,21 @@ fn acquire_reference_build_lock(lock_path: &Path) -> ReferenceBuildLock {
     }
 }
 
-fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
+fn alpha_reference_binary(repository: &Path) -> &'static PathBuf {
     static REFERENCE_BINARY: OnceLock<PathBuf> = OnceLock::new();
     REFERENCE_BINARY.get_or_init(|| {
-        let target_dir = repo.join("target");
-        fs::create_dir_all(&target_dir)
-            .unwrap_or_else(|error| panic!("create {}: {error}", target_dir.display()));
-        let _lock = acquire_reference_build_lock(&target_dir.join("alpha_ref_test_bin.lock"));
-        let build_dir = target_dir.join("alpha_ref_test_bin");
-        let manifest = repo.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
+        let target_directory = repository.join("target");
+        fs::create_dir_all(&target_directory)
+            .unwrap_or_else(|error| panic!("create {}: {error}", target_directory.display()));
+        let _lock = acquire_reference_build_lock(&target_directory.join("alpha_ref_test_bin.lock"));
+        let build_directory = target_directory.join("alpha_ref_test_bin");
+        let manifest = repository.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
         let build = Command::new(env!("CARGO_BIN_EXE_omega"))
             .arg("build")
             .arg("--build-dir")
-            .arg(&build_dir)
+            .arg(&build_directory)
             .arg(&manifest)
-            .current_dir(repo)
+            .current_dir(repository)
             .stdin(Stdio::null())
             .output()
             .expect("build alpha_ref executable");
@@ -135,7 +135,7 @@ fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
             build.status.success(),
             "building alpha_ref failed: {build:?}"
         );
-        let executable = build_dir.join(format!("alpha_ref{}", std::env::consts::EXE_SUFFIX));
+        let executable = build_directory.join(format!("alpha_ref{}", std::env::consts::EXE_SUFFIX));
         assert!(
             executable.is_file(),
             "missing built alpha_ref executable at {}",
@@ -146,9 +146,9 @@ fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
 }
 
 fn alpha_seed() -> Option<PathBuf> {
-    let repo = support::repository_root();
+    let repository = support::repository_root();
     let selection = Command::new("sh")
-        .current_dir(repo)
+        .current_dir(repository)
         .args([
             "-ec",
             r#"
@@ -166,7 +166,8 @@ printf '%s' "$ALPHA_SEED"
     }
     assert!(selection.status.success(), "{selection:?}");
     Some(
-        repo.join("bootstrap/alpha")
+        repository
+            .join("bootstrap/alpha")
             .join(String::from_utf8(selection.stdout).unwrap()),
     )
 }
@@ -187,9 +188,9 @@ fn alpha_command(seed: &Path, tape: &Path, input: &[u8]) -> Command {
 }
 
 fn check_tape(case: &str, root: &Path, trap: bool) {
-    let repo = support::repository_root();
+    let repository = support::repository_root();
     let tape = root.join("out/alpha_bootstrap/omega-program.tape");
-    let reference = alpha_reference_binary(repo);
+    let reference = alpha_reference_binary(repository);
     check_execution(
         case,
         root,
@@ -335,8 +336,8 @@ fn alpha_matches_psi_and_native_for_accessor_scalar_access() {
     };
     // Scalar accessor transfers (u64, signed i16, u8, computed receiver) across all 4 engines.
     let scalar_case = "alpha-accessor-scalar";
-    let scalar_dir = project::stage(scalar_case, &[("main.omg", ACCESSOR_SCALAR_TRANSFERS)]);
-    let scalar_root = scalar_dir.path();
+    let scalar_directory = project::stage(scalar_case, &[("main.omg", ACCESSOR_SCALAR_TRANSFERS)]);
+    let scalar_root = scalar_directory.path();
     let psi = project::omega(
         scalar_root,
         &[
@@ -1991,17 +1992,17 @@ machine entry_start()
             assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
             (Exit::observe(&output.status), output.stdout)
         };
-        let (exit_echo, out_echo) = run(b"OCREQ!");
+        let (exit_echo, output_echo) = run(b"OCREQ!");
         assert_eq!(exit_echo, Exit::Exited(42));
-        assert_eq!(out_echo, b"OCREQ!");
-        let (exit_eof, out_eof) = run(b"");
+        assert_eq!(output_echo, b"OCREQ!");
+        let (exit_eof, output_eof) = run(b"");
         assert_eq!(exit_eof, Exit::Exited(42));
-        assert_eq!(out_eof, b"");
+        assert_eq!(output_eof, b"");
     }
 
     // Negative twin: calling AlphaConsoleReadBytePrimitive on a non-Alpha host target fails closed.
     if let Some(host) = TargetProfile::host_if_supported() {
-        let neg_source = r#"
+        let negative_source = r#"
 use {omega}/language/core/alpha_primitives.omg as alpha_prim;
 use {omega}/language/core/authority/process_authority.omg;
 
@@ -2012,9 +2013,12 @@ machine main()
     _ = blocks? |alpha_prim|::AlphaConsoleReadBytePrimitive();
 }
 "#;
-        let neg_dir = project::stage("alpha-prim-non-alpha-refuse", &[("main.omg", neg_source)]);
-        let neg_build = project::omega(
-            neg_dir.path(),
+        let negative_directory = project::stage(
+            "alpha-prim-non-alpha-refuse",
+            &[("main.omg", negative_source)],
+        );
+        let negative_build = project::omega(
+            negative_directory.path(),
             &[
                 "build",
                 "--target",
@@ -2025,7 +2029,7 @@ machine main()
             ],
         );
         assert!(
-            !neg_build.status.success(),
+            !negative_build.status.success(),
             "AlphaConsoleReadBytePrimitive must be refused on non-Alpha target {}",
             host.target_name()
         );
@@ -2283,8 +2287,8 @@ machine entry_start()
         tape.display()
     );
 
-    let repo = support::repository_root();
-    let reference = alpha_reference_binary(repo);
+    let repository = support::repository_root();
+    let reference = alpha_reference_binary(repository);
     check_execution(
         "alpha-vm-dynbuf-ref",
         root,

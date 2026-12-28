@@ -181,7 +181,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
     // telescope: 2 bindings (Type and Machine)
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "T") == |codec|::CODEC_OK);
-    let param_kind_offset: u64 = writer.offset;
+    let parameter_kind_offset: u64 = writer.offset;
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "u64") == |codec|::CODEC_OK);
     require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "M") == |codec|::CODEC_OK);
@@ -244,7 +244,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 41u32) == |codec|::CODEC_OK);
     write_digest_bytes(@mutable writer, @mutable buffer[..], 22u8);
-    let reach_arg_tag_offset: u64 = writer.offset;
+    let reach_argument_tag_offset: u64 = writer.offset;
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 42u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 43u32) == |codec|::CODEC_OK);
@@ -288,7 +288,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
     write_digest_bytes(@mutable writer, @mutable buffer[..], 44u8);
     let total_length: u64 = writer.offset;
     match total_length >= 2u64 && total_length <= buffer.length && app1_fingerprint_offset < buffer.length && app1_owner_offset < buffer.length
-            && reach_arg_tag_offset < buffer.length && finite_tuples_flag_offset < buffer.length && schema_kind_offset < buffer.length && param_kind_offset < buffer.length {
+            && reach_argument_tag_offset < buffer.length && finite_tuples_flag_offset < buffer.length && schema_kind_offset < buffer.length && parameter_kind_offset < buffer.length {
         true -> {
             mutable rows: [|catalog|::ClosedConformanceApplicationRow; 2];
             let decoded: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
@@ -358,9 +358,9 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
             buffer[app1_owner_offset] = 10u8;
 
             // Invalid tags and booleans fail closed.
-            buffer[reach_arg_tag_offset] = 5u8;
+            buffer[reach_argument_tag_offset] = 5u8;
             require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
-            buffer[reach_arg_tag_offset] = 4u8;
+            buffer[reach_argument_tag_offset] = 4u8;
 
             buffer[finite_tuples_flag_offset] = 2u8;
             require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
@@ -370,7 +370,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
             require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[schema_kind_offset] = 2u8;
 
-            buffer[param_kind_offset] = 5u8;
+            buffer[parameter_kind_offset] = 5u8;
             require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
         },
         false -> {
@@ -715,7 +715,7 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    let type_param_slot_offset: u64 = writer.offset;
+    let type_parameter_slot_offset: u64 = writer.offset;
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
 
     let proof_start: u64 = writer.offset;
@@ -786,7 +786,7 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
     let total_length: u64 = writer.offset;
     match total_length <= buffer.length && declaration_offset < buffer.length && body_tag_offset < buffer.length && ordinal_offset < buffer.length
-            && type_param_slot_offset < buffer.length && path_segment_tag_offset < buffer.length {
+            && type_parameter_slot_offset < buffer.length && path_segment_tag_offset < buffer.length {
         true -> {
             let decoded: |catalog|::ProofDeclarationsAndEvidenceResult = read_proofs(@buffer[0..total_length], proof_start);
             require_true(decoded.status == |codec|::CODEC_OK && decoded.next_offset == total_length);
@@ -809,9 +809,9 @@ public machine test_proof_declarations_and_evidence_roundtrip()
             buffer[ordinal_offset] = 0u8;
 
             // TypeParameter slot not present in telescope is refused.
-            buffer[type_param_slot_offset] = 1u8;
+            buffer[type_parameter_slot_offset] = 1u8;
             require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-            buffer[type_param_slot_offset] = 0u8;
+            buffer[type_parameter_slot_offset] = 0u8;
 
             // AllElements (10) is forbidden in operand structural paths.
             buffer[path_segment_tag_offset] = 10u8;
@@ -1117,8 +1117,8 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             require_true(|catalog|::decode_scalar_block_invariants(@buffer[0..invariants_end], invariants_start, @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 
             // Length-bomb counts for proposition declarations / applications / evidence terms fail closed immediately.
-            let decl_bomb: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@decl_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            let declaration_bomb: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@declaration_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
             let huge_bomb: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
             require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
         },

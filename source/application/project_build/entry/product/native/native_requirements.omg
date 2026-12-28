@@ -1,10 +1,10 @@
-use {system}/virtual_memory/virtual_memory.omg as os_memory;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Project a checked, closed boundary with a single scalar method and a
 // fixed local reach. The declaring page must remain loaded throughout.
 use product/native/native_service.omg as service;
 use product/declarations/requirement_declarations.omg as checked;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use product/queries/query_answers.omg as answers;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_signatures.omg as formals;
@@ -50,7 +50,7 @@ public machine prepare(
     schema: @mutable |service|::Schema,
     full: @mutable bool8
 ) -> bool8
-    reaches |os_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     $full = false;
     schema.parameter_count = 0;
@@ -223,15 +223,16 @@ machine arguments(
 {
     let position: u64 = offset as u64;
     let at: u64 = ((range.start.arena_index as u64) -| 1) + position;
-    let arg: u64 = (first as u64) + position;
+    let argument: u64 = (first as u64) + position;
     let outcome: bool8 = match {
         offset == range.count -> writer.ok,
-        at >= parameters.items.length || at >= (parameters.used as u64) || arg >= typed.pool.args.length || arg >= (typed.pool.args_count as u64) -> false,
+        at >= parameters.items.length || at >= (parameters.used as u64) || argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) ->
+            false,
         position >= schema.parameters.length || position >= schema.qualified_parameters.length -> false,
         _ -> {
             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
             let reference: |syntax|::PageHandle = parameter.type_reference;
-            let expected: u32 = |typing|::pool_args_get(@typed.pool, arg);
+            let expected: u32 = |typing|::pool_args_get(@typed.pool, argument);
             let generation: u32 = range.start.generation;
             match {
                 parameter.is_erased || parameter.is_const || parameter.is_mutable -> false,
@@ -586,7 +587,7 @@ public data Evidence [copy] {
 
 public data Storage {
     schema: |service|::Schema;
-    encoder: |dde|::DomainDigestEncoder;
+    encoder: |digest_encoder|::DomainDigestEncoder;
     used: u64;
 }
 
@@ -605,9 +606,9 @@ public machine capture(
     owner: u32,
     selected: u32,
     work: @mutable Storage,
-    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+    contract_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Evidence
-    reaches |os_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start_offset: u64 = file.source.start;
     let size: u64 = file.source.len;
@@ -668,18 +669,18 @@ machine capture_contract(
     owner: u32,
     selected: u32,
     work: @mutable Storage,
-    contract_bytes: @mutable |db|::DynamicBuffer<u8>,
+    contract_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     width: u64
 ) -> Evidence
-    reaches |os_memory|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by 18446744073709551615u64 - width
 {
     let base: u64 = work.used;
     let outcome: Evidence = match {
         base > contract_bytes.length || width > 18446744073709551615u64 - base -> Evidence::Invalid,
-        !|db|::ensure_len_zeroed_in_place::<u8>(contract_bytes, base + width) -> Evidence::Invalid,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(contract_bytes, base + width) -> Evidence::Invalid,
         _ -> {
-            let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(contract_bytes);
+            let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(contract_bytes);
             match base <= bytes.length {
                 false -> Evidence::Invalid,
                 true -> {

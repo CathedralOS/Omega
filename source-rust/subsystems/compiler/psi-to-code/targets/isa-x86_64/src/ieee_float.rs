@@ -6,15 +6,15 @@ use diagnostics::Diagnostic;
 // Round-to-nearest-even, all 6 SSE exception masks set (bits 7..=12), FTZ/DAZ clear.
 pub const OMEGA_CANONICAL_MXCSR: u32 = 0x0000_1f80;
 
-const fn encode_mxcsr_rsp_fixed(reg_field: u8, byte_offset: u32) -> Option<([u8; 8], u8)> {
+const fn encode_mxcsr_rsp_fixed(register_field: u8, byte_offset: u32) -> Option<([u8; 8], u8)> {
     if byte_offset == 0 {
-        Some(([0x0f, 0xae, reg_field | 0x04, 0x24, 0, 0, 0, 0], 4))
+        Some(([0x0f, 0xae, register_field | 0x04, 0x24, 0, 0, 0, 0], 4))
     } else if byte_offset <= 127 {
         Some((
             [
                 0x0f,
                 0xae,
-                reg_field | 0x44,
+                register_field | 0x44,
                 0x24,
                 byte_offset as u8,
                 0,
@@ -25,7 +25,7 @@ const fn encode_mxcsr_rsp_fixed(reg_field: u8, byte_offset: u32) -> Option<([u8;
         ))
     } else if byte_offset <= i32::MAX as u32 {
         let [d0, d1, d2, d3] = (byte_offset as i32).to_le_bytes();
-        Some(([0x0f, 0xae, reg_field | 0x84, 0x24, d0, d1, d2, d3], 8))
+        Some(([0x0f, 0xae, register_field | 0x84, 0x24, d0, d1, d2, d3], 8))
     } else {
         None
     }
@@ -39,8 +39,11 @@ pub fn encode_ldmxcsr_rsp_displacement(byte_offset: u32) -> Result<Vec<u8>, Diag
     encode_mxcsr_rsp_displacement(0x10, byte_offset)
 }
 
-fn encode_mxcsr_rsp_displacement(reg_field: u8, byte_offset: u32) -> Result<Vec<u8>, Diagnostic> {
-    let (buffer, len) = encode_mxcsr_rsp_fixed(reg_field, byte_offset).ok_or_else(|| {
+fn encode_mxcsr_rsp_displacement(
+    register_field: u8,
+    byte_offset: u32,
+) -> Result<Vec<u8>, Diagnostic> {
+    let (buffer, len) = encode_mxcsr_rsp_fixed(register_field, byte_offset).ok_or_else(|| {
         Diagnostic::error("RSP-relative MXCSR frame offset exceeds positive disp32")
             .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
     })?;

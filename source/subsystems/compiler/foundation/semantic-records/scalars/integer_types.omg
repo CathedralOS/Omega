@@ -3,11 +3,11 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use numerics/arithmetic.omg;
-use numerics/integer_carrier.omg as ic;
-use semantic-records/scalars/scalars.omg as sc;
-use semantic-records/scalars/bit_ranges.omg as br;
+use numerics/integer_carrier.omg;
+use semantic-records/scalars/scalars.omg;
+use semantic-records/scalars/bit_ranges.omg;
 
 public const INT_CMP_LT: u8 = 0u8;
 public const INT_CMP_EQ: u8 = 1u8;
@@ -100,7 +100,7 @@ machine sign_extend_u64(
 ) -> i64
     requires width >= 1u64 && width <= 64u64
 {
-    let mask: u64 = |br|::bit_width_mask_u64(width);
+    let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
     let masked: u64 = bits & mask;
     let outcome: i64 = match width == 64u64 {
         true -> u64_bits_to_i64(masked),
@@ -141,8 +141,8 @@ machine some_val(
 public machine int_type_supported_address(
 ) -> IntegerType {
     IntegerType {
-        carrier: |sc|::INT_CARRIER_ADDRESS,
-        sign: |ic|::SIGN_UNSIGNED,
+        carrier: |scalars|::INT_CARRIER_ADDRESS,
+        sign: |integer_carrier|::SIGN_UNSIGNED,
         width: IntegerWidth { is_param: false, bits: 64u16, param: zero_param() }
     }
 }
@@ -150,8 +150,8 @@ public machine int_type_supported_address(
 public machine int_type_width_binder(
 ) -> IntegerType {
     IntegerType {
-        carrier: |sc|::INT_CARRIER_FIXED,
-        sign: |ic|::SIGN_UNSIGNED,
+        carrier: |scalars|::INT_CARRIER_FIXED,
+        sign: |integer_carrier|::SIGN_UNSIGNED,
         width: IntegerWidth { is_param: false, bits: 64u16, param: zero_param() }
     }
 }
@@ -160,12 +160,12 @@ public machine int_type_new(
     sign: u8,
     bits: u16
 ) -> OptIntegerType {
-    let outcome: OptIntegerType = match (sign == |ic|::SIGN_SIGNED || sign == |ic|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= |sc|::MAX_CLOSED_FIXED_WIDTH {
+    let outcome: OptIntegerType = match (sign == |integer_carrier|::SIGN_SIGNED || sign == |integer_carrier|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH {
         true ->
             OptIntegerType {
                 some: true,
                 value: IntegerType {
-                    carrier: |sc|::INT_CARRIER_FIXED,
+                    carrier: |scalars|::INT_CARRIER_FIXED,
                     sign: sign,
                     width: IntegerWidth { is_param: false, bits: bits, param: zero_param() }
                 }
@@ -180,7 +180,7 @@ public machine int_type_parameterized(
     param: WidthParameter
 ) -> IntegerType {
     IntegerType {
-        carrier: |sc|::INT_CARRIER_FIXED,
+        carrier: |scalars|::INT_CARRIER_FIXED,
         sign: sign,
         width: IntegerWidth { is_param: true, bits: 0u16, param: param }
     }
@@ -189,13 +189,13 @@ public machine int_type_parameterized(
 public machine int_type_address(
     bits: u16
 ) -> OptIntegerType {
-    let outcome: OptIntegerType = match bits >= 1u16 && bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH {
+    let outcome: OptIntegerType = match bits >= 1u16 && bits <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH {
         true ->
             OptIntegerType {
                 some: true,
                 value: IntegerType {
-                    carrier: |sc|::INT_CARRIER_ADDRESS,
-                    sign: |ic|::SIGN_UNSIGNED,
+                    carrier: |scalars|::INT_CARRIER_ADDRESS,
+                    sign: |integer_carrier|::SIGN_UNSIGNED,
                     width: IntegerWidth { is_param: false, bits: bits, param: zero_param() }
                 }
             },
@@ -208,7 +208,7 @@ public machine int_type_unbounded(
     sign: u8
 ) -> IntegerType {
     IntegerType {
-        carrier: |sc|::INT_CARRIER_UNBOUNDED,
+        carrier: |scalars|::INT_CARRIER_UNBOUNDED,
         sign: sign,
         width: IntegerWidth { is_param: false, bits: 0u16, param: zero_param() }
     }
@@ -217,19 +217,19 @@ public machine int_type_unbounded(
 public machine int_type_is_address(
     type_entry: IntegerType
 ) -> bool8 {
-    type_entry.carrier == |sc|::INT_CARRIER_ADDRESS
+    type_entry.carrier == |scalars|::INT_CARRIER_ADDRESS
 }
 
 public machine int_type_is_unbounded(
     type_entry: IntegerType
 ) -> bool8 {
-    type_entry.carrier == |sc|::INT_CARRIER_UNBOUNDED
+    type_entry.carrier == |scalars|::INT_CARRIER_UNBOUNDED
 }
 
 public machine int_type_is_computational(
     type_entry: IntegerType
 ) -> bool8 {
-    type_entry.carrier == |sc|::INT_CARRIER_FIXED || type_entry.carrier == |sc|::INT_CARRIER_UNBOUNDED
+    type_entry.carrier == |scalars|::INT_CARRIER_FIXED || type_entry.carrier == |scalars|::INT_CARRIER_UNBOUNDED
 }
 
 public machine int_type_has_closed_bits(
@@ -272,22 +272,22 @@ public machine int_type_eq(
 // - width parameter: 0xFFFF (2-byte LE) || owner (8-byte LE) || value (8-byte LE)
 public machine encode_integer_width_identity(
     width: IntegerWidth,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
-    requires position <= out.length
+) -> |codec_bytes|::WriteResult
+    requires position <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match width.is_param {
-        false -> |cb|::write_u16(out, position, width.bits),
+    let outcome: |codec_bytes|::WriteResult = match width.is_param {
+        false -> |codec_bytes|::write_u16(output_bytes, position, width.bits),
         true -> {
-            let first_value: |cb|::WriteResult = |cb|::write_u16(out, position, 65535u16);
-            match first_value.ok && first_value.next_pos <= out.length {
-                false -> |cb|::WriteResult { ok: false, next_pos: position },
+            let u16_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, position, 65535u16);
+            match u16_write_result.ok && u16_write_result.next_pos <= output_bytes.length {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
                 true -> {
-                    let second_value: |cb|::WriteResult = |cb|::write_u64(out, first_value.next_pos, width.param.owner);
-                    match second_value.ok && second_value.next_pos <= out.length {
-                        false -> |cb|::WriteResult { ok: false, next_pos: position },
-                        true -> |cb|::write_u64(out, second_value.next_pos, width.param.value)
+                    let owner_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, u16_write_result.next_pos, width.param.owner);
+                    match owner_write_result.ok && owner_write_result.next_pos <= output_bytes.length {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
+                        true -> |codec_bytes|::write_u64(output_bytes, owner_write_result.next_pos, width.param.value)
                     }
                 }
             }
@@ -347,14 +347,14 @@ public machine int_type_can_widen_to(
                         1u8 ->
                             match !source.width.is_param && !destination.width.is_param {
                                 true ->
-                                    source.width.bits < destination.width.bits && (source.sign == destination.sign || (source.sign == |ic|::SIGN_UNSIGNED
-                                        && destination.sign == |ic|::SIGN_SIGNED)),
+                                    source.width.bits < destination.width.bits && (source.sign == destination.sign || (source.sign == |integer_carrier|::SIGN_UNSIGNED
+                                        && destination.sign == |integer_carrier|::SIGN_SIGNED)),
                                 false -> false
                             },
-                        3u8 -> destination.sign == |ic|::SIGN_SIGNED || source.sign == |ic|::SIGN_UNSIGNED,
+                        3u8 -> destination.sign == |integer_carrier|::SIGN_SIGNED || source.sign == |integer_carrier|::SIGN_UNSIGNED,
                         _ -> false
                     },
-                3u8 -> destination.carrier == 3u8 && source.sign == |ic|::SIGN_UNSIGNED && destination.sign == |ic|::SIGN_SIGNED,
+                3u8 -> destination.carrier == 3u8 && source.sign == |integer_carrier|::SIGN_UNSIGNED && destination.sign == |integer_carrier|::SIGN_SIGNED,
                 _ -> false
             }
     };
@@ -365,9 +365,9 @@ public machine int_type_admits_val(
     type_entry: IntegerType,
     value: IntegerVal
 ) -> bool8 {
-    let outcome: bool8 = match type_entry.carrier == |sc|::INT_CARRIER_UNBOUNDED {
+    let outcome: bool8 = match type_entry.carrier == |scalars|::INT_CARRIER_UNBOUNDED {
         true ->
-            match type_entry.sign == |ic|::SIGN_SIGNED {
+            match type_entry.sign == |integer_carrier|::SIGN_SIGNED {
                 true -> value.is_signed,
                 false -> !value.is_signed
             },
@@ -387,7 +387,7 @@ public machine int_type_admits_val(
         let outcome: bool8 = match bits == 0u64 {
             true -> false,
             false ->
-                match sign == |ic|::SIGN_SIGNED {
+                match sign == |integer_carrier|::SIGN_SIGNED {
                     true ->
                         match value.is_signed {
                             false -> false,
@@ -431,7 +431,7 @@ public machine int_type_exact_cast_val(
         destination: IntegerType,
         entry_value: IntegerVal
     ) -> OptIntegerVal {
-        let converted: OptIntegerVal = match destination.sign == |ic|::SIGN_SIGNED {
+        let converted: OptIntegerVal = match destination.sign == |integer_carrier|::SIGN_SIGNED {
             true ->
                 match entry_value.is_signed {
                     true -> some_val(entry_value),
@@ -856,10 +856,10 @@ public machine apply_magnitude_policy(
     let outcome: MagnitudeResult = match {
         result.length == 0u64 || result.length > words.length -> unavailable,
         policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING -> unavailable,
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
         fits_carrier(carrier, result.negative, @words[0u64..result.length]) -> result,
         count == 0u64 || count > words.length -> unavailable,
-        _ -> reduce(@mutable words[0u64..count], width, carrier.sign == |ic|::SIGN_SIGNED, result, policy)
+        _ -> reduce(@mutable words[0u64..count], width, carrier.sign == |integer_carrier|::SIGN_SIGNED, result, policy)
     };
     outcome
 
@@ -1194,8 +1194,8 @@ public machine compact_from_magnitude(
 ) -> OptIntegerVal {
     let outcome: OptIntegerVal = match {
         limbs.length != 1u64 -> none_val(),
-        carrier.sign == |ic|::SIGN_UNSIGNED && !negative -> checked(carrier, int_val_u(limbs[0u64])),
-        carrier.sign != |ic|::SIGN_SIGNED -> none_val(),
+        carrier.sign == |integer_carrier|::SIGN_UNSIGNED && !negative -> checked(carrier, int_val_u(limbs[0u64])),
+        carrier.sign != |integer_carrier|::SIGN_SIGNED -> none_val(),
         negative && limbs[0u64] <= 0x8000000000000000u64 -> checked(carrier, int_val_s(u64_bits_to_i64(0u64 -% limbs[0u64]))),
         !negative && limbs[0u64] <= 0x7fffffffffffffffu64 -> checked(carrier, int_val_s(u64_bits_to_i64(limbs[0u64]))),
         _ -> none_val()
@@ -1235,21 +1235,21 @@ public machine int_type_admits_wide(
     negative: bool8,
     limbs: @[u64]
 ) -> bool8 {
-    let signed: bool8 = carrier.sign == |ic|::SIGN_SIGNED;
+    let signed: bool8 = carrier.sign == |integer_carrier|::SIGN_SIGNED;
     let width: u64 = carrier.width.bits as u64;
     let compact_limit: u64 = match negative {
         true -> 0x8000000000000000u64,
         false -> 0x7fffffffffffffffu64
     };
     let outcome: bool8 = match {
-        carrier.width.is_param || (!signed && carrier.sign != |ic|::SIGN_UNSIGNED) -> false,
+        carrier.width.is_param || (!signed && carrier.sign != |integer_carrier|::SIGN_UNSIGNED) -> false,
         limbs.length == 0u64 || limbs[limbs.length - 1u64] == 0u64 -> false,
         !signed && (negative || limbs.length == 1u64) -> false,
         signed && limbs.length == 1u64 && limbs[0u64] <= compact_limit -> false,
         int_type_is_unbounded(carrier) -> true,
         width <= 64u64 -> false,
-        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH && fits(limbs, false, width),
-        carrier.carrier != |sc|::INT_CARRIER_FIXED || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> false,
+        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH && fits(limbs, false, width),
+        carrier.carrier != |scalars|::INT_CARRIER_FIXED || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> false,
         signed -> fits(limbs, negative, width - 1u64),
         _ -> fits(limbs, false, width)
     };
@@ -1358,8 +1358,8 @@ public machine int_type_from_bits(
     let width: u64 = integer_type.width.bits as u64;
     let outcome: OptIntegerVal = match {
         !int_type_has_closed_bits(integer_type) || width == 0 || width > 64 -> none_val(),
-        integer_type.sign == |ic|::SIGN_SIGNED -> some_val(int_val_s(sign_extend_u64(bits, width))),
-        _ -> some_val(int_val_u(bits & |br|::bit_width_mask_u64(width)))
+        integer_type.sign == |integer_carrier|::SIGN_SIGNED -> some_val(int_val_s(sign_extend_u64(bits, width))),
+        _ -> some_val(int_val_u(bits & |bit_ranges|::bit_width_mask_u64(width)))
     };
     outcome
 }
@@ -1393,7 +1393,7 @@ public machine int_type_exact_mul(
     let outcome: OptIntegerVal = match {
         !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
         int_type_is_unbounded(integer_type) -> {
-            let limit: u64 = match integer_type.sign == |ic|::SIGN_UNSIGNED {
+            let limit: u64 = match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                 true -> 18446744073709551615u64,
                 false ->
                     match negative {
@@ -1405,7 +1405,7 @@ public machine int_type_exact_mul(
                 true -> none_val(),
                 false -> {
                     let bits: u64 = int_val_bits(left) *% int_val_bits(right);
-                    match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                    match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                         true -> some_val(int_val_u(bits)),
                         false -> some_val(int_val_s(sign_extend_u64(bits, 64u64)))
                     }
@@ -1452,7 +1452,7 @@ public machine int_type_exact_div_rem(
                         true -> 0u64 -% absolute,
                         false -> absolute
                     };
-                    match integer_type.sign == |ic|::SIGN_SIGNED {
+                    match integer_type.sign == |integer_carrier|::SIGN_SIGNED {
                         true -> some_val(int_val_s(sign_extend_u64(bits, 64u64))),
                         false -> some_val(int_val_u(bits))
                     }
@@ -1499,14 +1499,14 @@ public machine int_type_exact_add(
         left: IntegerVal,
         right: IntegerVal
     ) -> OptIntegerVal {
-        let candidate: OptIntegerVal = match type_entry.sign == |ic|::SIGN_UNSIGNED && !left.is_signed && !right.is_signed {
+        let candidate: OptIntegerVal = match type_entry.sign == |integer_carrier|::SIGN_UNSIGNED && !left.is_signed && !right.is_signed {
             true ->
                 match right.unsigned_val <= 18446744073709551615u64 - left.unsigned_val {
                     true -> some_val(int_val_u(left.unsigned_val + right.unsigned_val)),
                     false -> none_val()
                 },
             false ->
-                match type_entry.sign == |ic|::SIGN_SIGNED && left.is_signed && right.is_signed {
+                match type_entry.sign == |integer_carrier|::SIGN_SIGNED && left.is_signed && right.is_signed {
                     true -> checked_add_i64(left.signed_val, right.signed_val),
                     false -> none_val()
                 }
@@ -1558,8 +1558,8 @@ public machine int_type_wrapping_add(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let mask: u64 = |br|::bit_width_mask_u64(width);
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(wrap_add_u64(left.unsigned_val, right.unsigned_val) & mask)),
             false -> {
                 let raw: u64 = wrap_add_u64(i64_to_u64_bits(left.signed_val), i64_to_u64_bits(right.signed_val)) & mask;
@@ -1590,8 +1590,8 @@ public machine int_type_wrapping_sub(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let mask: u64 = |br|::bit_width_mask_u64(width);
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(wrap_sub_u64(left.unsigned_val, right.unsigned_val) & mask)),
             false -> {
                 let raw: u64 = wrap_sub_u64(i64_to_u64_bits(left.signed_val), i64_to_u64_bits(right.signed_val)) & mask;
@@ -1619,8 +1619,8 @@ public machine int_type_bitwise_not(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
-            true -> some_val(int_val_u((~value.unsigned_val) & |br|::bit_width_mask_u64(width))),
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u((~value.unsigned_val) & |bit_ranges|::bit_width_mask_u64(width))),
             false -> some_val(int_val_s(~value.signed_val))
         };
         outcome
@@ -1631,9 +1631,9 @@ public machine int_type_bitwise_not(
 public machine int_type_minimum_value(
     integer_type: IntegerType
 ) -> OptIntegerVal {
-    let outcome: OptIntegerVal = match integer_type.carrier == |sc|::INT_CARRIER_UNBOUNDED {
+    let outcome: OptIntegerVal = match integer_type.carrier == |scalars|::INT_CARRIER_UNBOUNDED {
         true ->
-            match integer_type.sign == |ic|::SIGN_UNSIGNED {
+            match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                 true -> some_val(int_val_u(0u64)),
                 false -> none_val()
             },
@@ -1651,7 +1651,7 @@ public machine int_type_minimum_value(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(0u64)),
             false ->
                 match width == 64u64 {
@@ -1682,8 +1682,8 @@ public machine int_type_maximum_value(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
-            true -> some_val(int_val_u(|br|::bit_width_mask_u64(width))),
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(|bit_ranges|::bit_width_mask_u64(width))),
             false ->
                 match width == 64u64 {
                     true -> some_val(int_val_s(9223372036854775807i64)),
@@ -1730,13 +1730,13 @@ public machine bitwise_signed_magnitudes(
     let count: u64 = (width + 63u64) / 64u64;
     let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
     let outcome: MagnitudeResult = match {
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
         operation > BITWISE_NOT || left.length == 0u64 || (operation != BITWISE_NOT && right.length == 0u64) -> unavailable,
         count == 0u64 || count > destination.length -> unavailable,
         _ -> {
             let words: @mutable [u64] = @mutable destination[0u64..count];
             combine(operation, left_negative, left, right_negative, right, words, 0u64, left_negative, right_negative);
-            decode_word_bits(words, width, carrier.sign == |ic|::SIGN_SIGNED)
+            decode_word_bits(words, width, carrier.sign == |integer_carrier|::SIGN_SIGNED)
         }
     };
     outcome
@@ -1805,8 +1805,8 @@ machine bitwise_binary(
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64
     {
-        let mask: u64 = |br|::bit_width_mask_u64(width);
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(combine_u64(left.unsigned_val, right.unsigned_val, operation) & mask)),
             false -> {
                 let combined: u64 = combine_u64(i64_to_u64_bits(left.signed_val), i64_to_u64_bits(right.signed_val), operation) & mask;
@@ -1858,14 +1858,14 @@ public machine int_type_exact_sub(
         left: IntegerVal,
         right: IntegerVal
     ) -> OptIntegerVal {
-        let candidate: OptIntegerVal = match integer_type.sign == |ic|::SIGN_UNSIGNED && !left.is_signed && !right.is_signed {
+        let candidate: OptIntegerVal = match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED && !left.is_signed && !right.is_signed {
             true ->
                 match left.unsigned_val >= right.unsigned_val {
                     true -> some_val(int_val_u(left.unsigned_val - right.unsigned_val)),
                     false -> none_val()
                 },
             false ->
-                match integer_type.sign == |ic|::SIGN_SIGNED && left.is_signed && right.is_signed {
+                match integer_type.sign == |integer_carrier|::SIGN_SIGNED && left.is_signed && right.is_signed {
                     true -> checked_sub_i64(left.signed_val, right.signed_val),
                     false -> none_val()
                 }
@@ -1920,7 +1920,7 @@ public machine int_type_saturating_add(
         let outcome: OptIntegerVal = match min_opt.some && max_opt.some {
             false -> none_val(),
             true ->
-                match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                     true -> {
                         let max_u: u64 = max_opt.value.unsigned_val;
                         match left.unsigned_val <= max_u && right.unsigned_val <= max_u - left.unsigned_val {
@@ -1973,7 +1973,7 @@ public machine int_type_saturating_sub(
         let outcome: OptIntegerVal = match min_opt.some && max_opt.some {
             false -> none_val(),
             true ->
-                match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                     true ->
                         match left.unsigned_val >= right.unsigned_val {
                             true -> some_val(int_val_u(left.unsigned_val - right.unsigned_val)),
@@ -2029,7 +2029,7 @@ public machine shift_signed_magnitude(
     let count_length: u64 = count.length;
     let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
     let outcome: MagnitudeResult = match {
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
         value.length == 0u64 || value.length > destination.length || count.length == 0u64 -> unavailable,
         !wrapping && (count_negative || count.length != 1u64) -> unavailable,
         _ -> {
@@ -2159,7 +2159,7 @@ public machine shift_signed_magnitude(
             false -> {
                 // Sign extension rounds negative values toward minus infinity.
                 // Keep space for a carry through an entire retained word.
-                let discarded: bool8 = !lower_limbs_zero(value, whole) || (value[whole] & |br|::bit_width_mask_u64(bits)) != 0u64;
+                let discarded: bool8 = !lower_limbs_zero(value, whole) || (value[whole] & |bit_ranges|::bit_width_mask_u64(bits)) != 0u64;
                 right_words(@value[whole..length], bits, @mutable destination[0u64..length], 0u64, negative && discarded);
                 trimmed(destination, length, negative)
             }
@@ -2263,8 +2263,8 @@ public machine int_type_wrapping_shift_left(
         requires width >= 1u64 && width <= 64u64
     {
         let shift: u64 = wrapping_shift_amount(width, count);
-        let mask: u64 = |br|::bit_width_mask_u64(width);
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true -> {
                 let shifted_u: u64 = match shift < 64u64 {
                     true -> (value.unsigned_val <<% shift) & mask,
@@ -2308,7 +2308,7 @@ public machine int_type_wrapping_shift_right(
         requires width >= 1u64 && width <= 64u64
     {
         let shift: u64 = wrapping_shift_amount(width, count);
-        let outcome: OptIntegerVal = match sign == |ic|::SIGN_UNSIGNED {
+        let outcome: OptIntegerVal = match sign == |integer_carrier|::SIGN_UNSIGNED {
             true ->
                 match shift < 64u64 {
                     true -> some_val(int_val_u(value.unsigned_val >> shift)),
@@ -2357,7 +2357,7 @@ public machine int_type_exact_shift_right(
                     false -> count.unsigned_val,
                     true -> count.signed_val as u64
                 };
-                match sign == |ic|::SIGN_UNSIGNED {
+                match sign == |integer_carrier|::SIGN_UNSIGNED {
                     true -> some_val(int_val_u(value.unsigned_val >> shift)),
                     false -> some_val(int_val_s(value.signed_val >> shift))
                 }
@@ -2405,7 +2405,7 @@ public machine int_type_exact_shift_left(
                 match min_opt.some && max_opt.some {
                     false -> none_val(),
                     true ->
-                        match value_type.sign == |ic|::SIGN_UNSIGNED {
+                        match value_type.sign == |integer_carrier|::SIGN_UNSIGNED {
                             true ->
                                 match value.unsigned_val <= (max_opt.value.unsigned_val >> shift) {
                                     true -> some_val(int_val_u(value.unsigned_val <<% shift)),
@@ -2417,7 +2417,7 @@ public machine int_type_exact_shift_left(
                                 match value.signed_val >= min_limit && value.signed_val <= max_limit {
                                     false -> none_val(),
                                     true -> {
-                                        let mask: u64 = |br|::bit_width_mask_u64(width);
+                                        let mask: u64 = |bit_ranges|::bit_width_mask_u64(width);
                                         let raw_bits: u64 = (i64_to_u64_bits(value.signed_val) <<% shift) & mask;
                                         some_val(int_val_s(sign_extend_u64(raw_bits, width)))
                                     }

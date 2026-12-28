@@ -14,11 +14,11 @@ public machine run_zmm_test<const Test: ZmmTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -27,16 +27,16 @@ machine assert_true(
 }
 
 machine mk_row(
-    inst_id: u32,
+    instruction_id: u32,
     kind: u8,
     offset: u32,
     u0: u32,
     u1: u32,
-    has_def: bool8,
-    def: u32
+    has_definition: bool8,
+    definition: u32
 ) -> |zmm|::ZmmRow {
     |zmm|::ZmmRow {
-        inst_id: inst_id,
+        inst_id: instruction_id,
         kind: kind,
         shift_count: 0u8,
         byte_offset: offset,
@@ -47,8 +47,8 @@ machine mk_row(
         operand_count: 2u8,
         use0_vreg: u0,
         use1_vreg: u1,
-        has_def: has_def,
-        def_vreg: def,
+        has_def: has_definition,
+        def_vreg: definition,
         has_obligations: false
     }
 }
@@ -94,28 +94,28 @@ public machine test_zmm_average_inputs_and_group_hoisting()
     assert_true(avg.found && avg.left_vreg == 1u32 && avg.right_vreg == 2u32);
 
     // Group hoisting across distinct local FrameAddress store slots.
-    mutable fa_src: |zmm|::ZmmRow = mk_row(10u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 50u32);
-    fa_src.is_local_slot = true;
-    fa_src.slot_id = 1u32;
-    mutable fa_dst: |zmm|::ZmmRow = mk_row(11u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 51u32);
-    fa_dst.is_local_slot = true;
-    fa_dst.slot_id = 2u32;
+    mutable fa_source: |zmm|::ZmmRow = mk_row(10u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 50u32);
+    fa_source.is_local_slot = true;
+    fa_source.slot_id = 1u32;
+    mutable fa_destination: |zmm|::ZmmRow = mk_row(11u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 51u32);
+    fa_destination.is_local_slot = true;
+    fa_destination.slot_id = 2u32;
     let hoist_rows: [|zmm|::ZmmRow; 6] = [
-        fa_src,
-        fa_dst,
+        fa_source,
+        fa_destination,
         mk_row(12u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 1u32, 2u32, true, 60u32),
         mk_row(13u32, |zmm|::ZMM_KIND_STORE_256, 0u32, 51u32, 60u32, false, 0u32),
         mk_row(14u32, |zmm|::ZMM_KIND_LOAD_256, 0u32, 50u32, 0u32, true, 61u32),
         mk_row(15u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 61u32, 3u32, true, 62u32)
     ];
-    let grp: |zmm|::ZmmGroupResult = |zmm|::zmm_find_group(@hoist_rows[..], 2u64, false);
-    assert_true(grp.found && grp.pos0 == 2u64 && grp.pos1 == 5u64 && grp.has_late_load && grp.late_load_pos == 4u64);
+    let group: |zmm|::ZmmGroupResult = |zmm|::zmm_find_group(@hoist_rows[..], 2u64, false);
+    assert_true(group.found && group.pos0 == 2u64 && group.pos1 == 5u64 && group.has_late_load && group.late_load_pos == 4u64);
 
     // Same local slot store blocks hoisting.
-    mutable fa_same: |zmm|::ZmmRow = fa_dst;
+    mutable fa_same: |zmm|::ZmmRow = fa_destination;
     fa_same.slot_id = 1u32;
     let blocked_rows: [|zmm|::ZmmRow; 6] = [
-        fa_src,
+        fa_source,
         fa_same,
         mk_row(12u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 1u32, 2u32, true, 60u32),
         mk_row(13u32, |zmm|::ZMM_KIND_STORE_256, 0u32, 51u32, 60u32, false, 0u32),
@@ -161,9 +161,9 @@ public machine test_zmm_coalesce_adjacent_256_stores_reuses_parent()
             byte_count: 32u32
         }
     ];
-    let res: |zmm|::ZmmCoalesceResult = |zmm|::zmm_try_coalesce_adjacent_256_stores(@rows[..], @accesses[..], 3u64, true);
-    assert_true(res.matched && res.reuse_parent_zmm && res.parent_zmm_vreg == 99u32);
-    assert_true(res.use_frame_store && res.frame_slot_id == 7u32 && res.total_byte_offset == 48u32);
+    let zmm_coalesce_result: |zmm|::ZmmCoalesceResult = |zmm|::zmm_try_coalesce_adjacent_256_stores(@rows[..], @accesses[..], 3u64, true);
+    assert_true(zmm_coalesce_result.matched && zmm_coalesce_result.reuse_parent_zmm && zmm_coalesce_result.parent_zmm_vreg == 99u32);
+    assert_true(zmm_coalesce_result.use_frame_store && zmm_coalesce_result.frame_slot_id == 7u32 && zmm_coalesce_result.total_byte_offset == 48u32);
 
     // Obligation-bearing memory access refuses coalescing.
     let bad_accesses: [|zmm|::ZmmAccessRecord; 2] = [

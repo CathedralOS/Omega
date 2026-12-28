@@ -283,10 +283,10 @@ public machine at_join_resolve_value(
     value_id: u64,
     expected_type: |base|::ScalarTypeDesc
 ) -> JoinValueOutcome {
-    let read_idx: u64 = find_entry_read(entry_reads, value_id, 0u64);
-    let outcome: JoinValueOutcome = match read_idx < entry_reads.length {
+    let read_index: u64 = find_entry_read(entry_reads, value_id, 0u64);
+    let outcome: JoinValueOutcome = match read_index < entry_reads.length {
         true ->
-            match |base|::scalar_types_equal(entry_reads[read_idx].scalar_type, expected_type) {
+            match |base|::scalar_types_equal(entry_reads[read_index].scalar_type, expected_type) {
                 false -> JoinValueOutcome {
                         action: JOIN_VAL_REFUSED,
                         value_id: 0u64,
@@ -296,13 +296,13 @@ public machine at_join_resolve_value(
                     match entry_reads_observable {
                         true -> JoinValueOutcome {
                                 action: JOIN_VAL_ENTRY_READ,
-                                value_id: entry_reads[read_idx].value_id,
-                                entry_read_index: read_idx
+                                value_id: entry_reads[read_index].value_id,
+                                entry_read_index: read_index
                             },
                         false -> JoinValueOutcome {
                                 action: JOIN_VAL_UNPROVED,
                                 value_id: 0u64,
-                                entry_read_index: read_idx
+                                entry_read_index: read_index
                             }
                     }
             },
@@ -367,17 +367,17 @@ machine rebind_snapshot_rev(
         true -> path.length,
         false -> {
             let index: u64 = remaining - 1u64;
-            let seg: |base|::PathSegment = path[index];
-            let payload: u64 = match seg.kind == |base|::SEG_RUNTIME_INDEX {
-                true -> apply_value_renaming(renaming, seg.payload),
-                false -> seg.payload
+            let segment: |base|::PathSegment = path[index];
+            let payload: u64 = match segment.kind == |base|::SEG_RUNTIME_INDEX {
+                true -> apply_value_renaming(renaming, segment.payload),
+                false -> segment.payload
             };
             out[index] = IncomingSegmentRebind {
-                kind: seg.kind,
+                kind: segment.kind,
                 payload: payload,
                 crosses_referent: seen_referent
             };
-            let next_seen: bool8 = seen_referent || seg.kind == |base|::SEG_REFERENT;
+            let next_seen: bool8 = seen_referent || segment.kind == |base|::SEG_REFERENT;
             rebind_snapshot_rev(path, renaming, out, index, next_seen)
         }
     };
@@ -526,22 +526,22 @@ public machine theorem_subjects_value_dispatch(
             match position < subjects.length {
                 false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
                 true -> {
-                    let subj: TheoremSubjectEntry = subjects[position];
-                    match |base|::scalar_types_equal(subj.scalar_type, expected_type) {
+                    let subject: TheoremSubjectEntry = subjects[position];
+                    match |base|::scalar_types_equal(subject.scalar_type, expected_type) {
                         false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
                         true ->
-                            match !subj.is_field_term {
+                            match !subject.is_field_term {
                                 true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_DIRECT_TERM, target_place: 0u64 },
                                 false -> {
-                                    let is_formal: bool8 = find_formal_by_place(formals, subj.field_root) < formals.length;
+                                    let is_formal: bool8 = find_formal_by_place(formals, subject.field_root) < formals.length;
                                     match is_formal {
                                         true -> TheoremDispatchOutcome {
                                                 action: THEOREM_SUBJ_FORMAL_FIELD,
-                                                target_place: subj.field_root
+                                                target_place: subject.field_root
                                             },
                                         false -> TheoremDispatchOutcome {
                                                 action: THEOREM_SUBJ_ESTABLISHED_IN_PLACE,
-                                                target_place: subj.field_root
+                                                target_place: subject.field_root
                                             }
                                     }
                                 }

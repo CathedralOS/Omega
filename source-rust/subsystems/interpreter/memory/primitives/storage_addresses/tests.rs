@@ -407,7 +407,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
     use crate::storage::reference::ReferenceReferent;
     use semantic_vocabulary::PlaceId;
     let mut execution = execution();
-    let slot_ty = StructuralTypeId::new(2).unwrap();
+    let slot_type = StructuralTypeId::new(2).unwrap();
     let handle_ty = StructuralTypeId::new(6).unwrap();
     let anchor = TerminalIdentityIndex(19);
     let module = Arc::get_mut(&mut execution.program)
@@ -439,7 +439,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
     // borrows another slot containing exactly the same bytes.
     for (id, slot) in [(1, 11), (2, 11), (3, 12)] {
         let handle = TerminalStructuralValue::minted(id, handle_ty, Vec::new());
-        let referent = TerminalStructuralValue::minted(slot, slot_ty, Vec::new());
+        let referent = TerminalStructuralValue::minted(slot, slot_type, Vec::new());
         let mut stored = StructuralRuntimePlace::from(&handle);
         stored.path.push(StructuralPathSegment::Field(anchor));
         execution
@@ -559,7 +559,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         argument_index: 0,
         path: Vec::new(),
     };
-    let op = terminal_psi::Operation::unsuspended(
+    let operation = terminal_psi::Operation::unsuspended(
         site.operation,
         terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: destination,
@@ -575,7 +575,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         },
     );
     execution
-        .finish_owned_park(&op, &input, &[receipt], ready.1)
+        .finish_owned_park(&operation, &input, &[receipt], ready.1)
         .unwrap();
     assert_eq!(
         execution.values.get(&destination),
@@ -598,7 +598,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
 fn two_identical_publication_slots_do_not_identify_the_same_borrow() {
     use semantic_vocabulary::PlaceId;
     let slot = PlaceId::new(1).unwrap();
-    let ty = StructuralTypeId::new(2).unwrap();
+    let structural_type_id = StructuralTypeId::new(2).unwrap();
     let borrowed = |index| StructuralArgument {
         place: slot,
         path: vec![StructuralPathSegment::FixedIndex(index)],
@@ -615,14 +615,14 @@ fn two_identical_publication_slots_do_not_identify_the_same_borrow() {
             .push(terminal_psi::StructuralParameterDeclaration {
                 place: slot,
                 position: 0,
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 access: StructuralAccess::SharedBorrow,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
                 additional_input_qualifications: Vec::new(),
             });
-        publish_packed(owner, slot, ty, &[0; 4]);
+        publish_packed(owner, slot, structural_type_id, &[0; 4]);
     }
     let identity = first.borrowed_storage_identity(&borrowed(0)).unwrap();
     assert_eq!(
@@ -722,7 +722,7 @@ fn mutable_component_windows_share_original_addresses_and_expire_with_the_parent
     use crate::storage::scalar_storage::ScalarLoanScope;
     let mut caller = execution();
     let original = array(&mut caller, 21);
-    let ty = StructuralTypeId::new(2).unwrap();
+    let structural_type_id = StructuralTypeId::new(2).unwrap();
     let descriptor = StructuralTypeId::new(3).unwrap();
     let parent = ScalarLoanScope::new();
     let mut child = execution();
@@ -730,7 +730,7 @@ fn mutable_component_windows_share_original_addresses_and_expire_with_the_parent
         .lend_component_byte_array(
             &OriginalByteArrayWindow {
                 array: original.clone(),
-                array_type: ty,
+                array_type: structural_type_id,
                 offset: 1,
                 length: 2,
             },
@@ -923,13 +923,13 @@ fn shared_reborrow_of_a_mutable_array_window_preserves_its_element_address() {
 fn shared_frame_array_view_exposes_the_same_runtime_occurrence() {
     use semantic_vocabulary::PlaceId;
     let mut execution = execution();
-    let ty = StructuralTypeId::new(2).unwrap();
+    let structural_type_id = StructuralTypeId::new(2).unwrap();
     let arrays: Vec<_> = [1, 2]
         .into_iter()
         .map(|id| {
             let place = PlaceId::new(id).unwrap();
-            publish_packed(&mut execution, place, ty, &[1, 2, 3, 4]);
-            frame_array(place, ty, Vec::new())
+            publish_packed(&mut execution, place, structural_type_id, &[1, 2, 3, 4]);
+            frame_array(place, structural_type_id, Vec::new())
         })
         .collect();
     let bytes = shared(&execution, &arrays[0]).subslice(1, 4).unwrap();
@@ -985,9 +985,14 @@ fn the_resumed_array_loan_writes_the_same_retired_backing() {
 
     let mut execution = execution();
     let place = PlaceId::new(1).unwrap();
-    let ty = StructuralTypeId::new(2).unwrap();
-    let home = PrimitiveStorageHome::captured_frame(0, execution.current_machine, place, ty);
-    publish_packed(&mut execution, place, ty, &[1, 2, 3, 4]);
+    let structural_type_id = StructuralTypeId::new(2).unwrap();
+    let home = PrimitiveStorageHome::captured_frame(
+        0,
+        execution.current_machine,
+        place,
+        structural_type_id,
+    );
+    publish_packed(&mut execution, place, structural_type_id, &[1, 2, 3, 4]);
     execution.scalar_array_values.remove(&place);
     assert!(execution.retains_entry_array_element(&home, 2));
     assert!(!execution.retains_entry_array_element(&home, 4));
@@ -999,7 +1004,12 @@ fn the_resumed_array_loan_writes_the_same_retired_backing() {
     let PrimitiveStorageEndpoint::OwnedArrayElement { home, .. } = &mut endpoint else {
         unreachable!()
     };
-    *home = PrimitiveStorageHome::captured_frame(0, execution.current_machine, place, ty);
+    *home = PrimitiveStorageHome::captured_frame(
+        0,
+        execution.current_machine,
+        place,
+        structural_type_id,
+    );
     assert_eq!(
         execution.endpoint_identity(endpoint.clone()).unwrap(),
         original

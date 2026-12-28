@@ -6,7 +6,7 @@ use {build_entry}/publication_inputs.omg as retained_inputs;
 use {cli_options}/test_selection.omg as options;
 use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use project_build/diagnostics/selector_diagnostic.omg as diagnostic;
 
 public data Outcome [copy] {
@@ -74,7 +74,7 @@ machine invalid(
 ) -> Outcome
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write_line("omega: invalid test registration or selector storage");
+    |stderr|::ErrorConsole::write_line("omega: invalid test registration or selector storage");
     Outcome::Failed
 }
 

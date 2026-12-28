@@ -110,7 +110,7 @@ public machine carries_blob(
 
 public machine validate_source_entry_policy(
     kind: u64,
-    path_len: u64,
+    path_length: u64,
     has_gitmodules_component: bool8
 ) -> u64 {
     let outcome: u64 = match (!is_valid_kind(kind)) {
@@ -119,7 +119,7 @@ public machine validate_source_entry_policy(
             match (kind == KIND_GITLINK) {
                 true -> ENTRY_ERR_GITLINK,
                 false -> {
-                    match (path_len < GITMODULES_LEN) {
+                    match (path_length < GITMODULES_LEN) {
                         true -> ENTRY_OK,
                         false -> {
                             match (has_gitmodules_component) {
@@ -317,19 +317,19 @@ machine merge_sorted_union_slice_loop(
     requires unique_count <= declaration_index + member_index
     terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index)
 {
-    let has_decl: bool8 = declaration_index < declaration_ids.length;
+    let has_declaration: bool8 = declaration_index < declaration_ids.length;
     let has_member: bool8 = member_index < member_blob_ids.length;
-    let outcome: u64 = match (!has_decl && !has_member) {
+    let outcome: u64 = match (!has_declaration && !has_member) {
         true -> unique_count,
         false -> {
-            match (has_decl && has_member) {
+            match (has_declaration && has_member) {
                 true -> {
-                    let decl_id: u64 = declaration_ids[declaration_index];
+                    let declaration_id: u64 = declaration_ids[declaration_index];
                     let member_id: u64 = member_blob_ids[member_index];
-                    match (decl_id < member_id) {
+                    match (declaration_id < member_id) {
                         true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
                         false -> {
-                            match (decl_id > member_id) {
+                            match (declaration_id > member_id) {
                                 true ->
                                     merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64),
                                 false ->
@@ -345,7 +345,7 @@ machine merge_sorted_union_slice_loop(
                     }
                 },
                 false -> {
-                    match (has_decl) {
+                    match (has_declaration) {
                         true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
                         false -> merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64)
                     }
@@ -358,17 +358,17 @@ machine merge_sorted_union_slice_loop(
 
 // Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union over arbitrary slices.
 public machine merge_selected_payload_paths_slice(
-    decl_ids: @[u64],
+    declaration_ids: @[u64],
     member_blob_ids: @[u64],
     max_entries: u64
 ) -> PayloadSelectPlan {
-    let outcome: PayloadSelectPlan = match (decl_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
+    let outcome: PayloadSelectPlan = match (declaration_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
         true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
         false -> {
-            match (!is_strictly_ascending_slice(decl_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
+            match (!is_strictly_ascending_slice(declaration_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
                 true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
                 false -> {
-                    let unique: u64 = merge_sorted_union_slice_loop(decl_ids, 0u64, member_blob_ids, 0u64, 0u64);
+                    let unique: u64 = merge_sorted_union_slice_loop(declaration_ids, 0u64, member_blob_ids, 0u64, 0u64);
                     match (unique > max_entries) {
                         true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
                         false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }

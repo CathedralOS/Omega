@@ -485,12 +485,12 @@ public machine plan_direct_descriptor_stores(
                 match half_span < remaining_span && half_span < stored_count - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: ResolvedBindingEntry = entries[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: ResolvedBindingEntry = entries[midpoint];
                         let before_target: bool8 = !entry.needs_memory_lookup || entry.lookup_instruction_id < instruction_id;
                         match before_target {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= stored_count && next_span <= stored_count - next_low && next_span < remaining_span {
                                     true -> bsearch_first_lookup_instruction(entries, stored_count, instruction_id, next_low, next_span),
@@ -610,12 +610,12 @@ public machine plan_direct_descriptor_stores(
                 match half_span < remaining_span && half_span < stored_count - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: ResolvedBindingEntry = entries[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: ResolvedBindingEntry = entries[midpoint];
                         let before_target: bool8 = !is_unique_slot_state(entry.state) || entry.resolved_slot_id < target_slot_id;
                         match before_target {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= stored_count && next_span <= stored_count - next_low && next_span < remaining_span {
                                     true -> bsearch_first_resolved_slot(entries, stored_count, target_slot_id, next_low, next_span),
@@ -695,7 +695,7 @@ public machine plan_direct_descriptor_stores(
     machine mark_self_noops(
         entries: @[ResolvedBindingEntry],
         stored_count: u64,
-        self_noop_flags_out: @mutable [bool8],
+        self_noop_flags_output: @mutable [bool8],
         entry_index: u64
     )
         requires stored_count <= entries.length
@@ -707,13 +707,13 @@ public machine plan_direct_descriptor_stores(
             true -> {
                 let entry: ResolvedBindingEntry = entries[entry_index];
                 match entry_is_self_noop(entry) {
-                    false -> mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64),
+                    false -> mark_self_noops(entries, stored_count, self_noop_flags_output, entry_index + 1u64),
                     true -> {
-                        match entry.binding_index < self_noop_flags_out.length {
-                            false -> mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64),
+                        match entry.binding_index < self_noop_flags_output.length {
+                            false -> mark_self_noops(entries, stored_count, self_noop_flags_output, entry_index + 1u64),
                             true -> {
-                                self_noop_flags_out[entry.binding_index] = true;
-                                mark_self_noops(entries, stored_count, self_noop_flags_out, entry_index + 1u64)
+                                self_noop_flags_output[entry.binding_index] = true;
+                                mark_self_noops(entries, stored_count, self_noop_flags_output, entry_index + 1u64)
                             }
                         }
                     }
@@ -845,13 +845,13 @@ public machine plan_descriptor_copy_chunks(
         cursor: u64,
         total_bytes: u64,
         maximum_chunk_width: u64,
-        chunks_out: @mutable [CopyChunk],
+        chunks_output: @mutable [CopyChunk],
         chunk_count: u64
     ) -> u64
         requires total_bytes <= 64u64
         requires cursor <= total_bytes
         requires chunk_count <= cursor
-        requires chunks_out.length >= 64u64
+        requires chunks_output.length >= 64u64
         terminates by 64u64 - chunk_count
     {
         let outcome: u64 = match cursor < total_bytes {
@@ -859,8 +859,8 @@ public machine plan_descriptor_copy_chunks(
             true -> {
                 let remaining_bytes: u64 = total_bytes - cursor;
                 let width: u64 = select_next_chunk_width(remaining_bytes, maximum_chunk_width);
-                chunks_out[chunk_count] = CopyChunk { byte_offset: cursor as u32, byte_width: width as u32 };
-                emit_chunks(cursor + width, total_bytes, maximum_chunk_width, chunks_out, chunk_count + 1u64)
+                chunks_output[chunk_count] = CopyChunk { byte_offset: cursor as u32, byte_width: width as u32 };
+                emit_chunks(cursor + width, total_bytes, maximum_chunk_width, chunks_output, chunk_count + 1u64)
             }
         };
         outcome

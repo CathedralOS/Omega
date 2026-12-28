@@ -351,7 +351,7 @@ fn find_storage_slot(
 
 #[cfg(any(windows, test))]
 fn scalar_u16(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u16, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 16)
@@ -359,7 +359,7 @@ fn scalar_u16(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Unsigned(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u16 operand",
@@ -376,7 +376,7 @@ fn scalar_u16(
 
 #[cfg(any(windows, test))]
 fn scalar_i32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<i32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Signed, 32)
@@ -384,7 +384,7 @@ fn scalar_i32(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Signed(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected i32 operand",
@@ -401,7 +401,7 @@ fn scalar_i32(
 
 #[cfg(any(windows, test))]
 fn scalar_u64(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 64)
@@ -409,7 +409,7 @@ fn scalar_u64(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Unsigned(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u64 operand",
@@ -495,7 +495,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
             {
                 return Err(invalid());
             }
-            let args = call.arguments;
+            let arguments = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
             match self.operation {
                 WindowsNetworkOp::WsaStartup => {
@@ -513,7 +513,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         .get(..WINSOCK_STARTUP)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
-                    let rc = windows_network::wsa_startup(scalar_u16(args, 0)?, &mut raw);
+                    let rc = windows_network::wsa_startup(scalar_u16(arguments, 0)?, &mut raw);
                     data_buf.bytes[..WINSOCK_STARTUP].copy_from_slice(&raw);
                     data_buf.stage(&mut storage_buffers[data_slot..=data_slot], WINSOCK_STARTUP)?;
                     result_i32(rc)
@@ -523,68 +523,70 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     result_i32(windows_network::wsa_get_last_error())
                 }
                 WindowsNetworkOp::Socket => result_u64(windows_network::open_socket(
-                    scalar_i32(args, 0)?,
-                    scalar_i32(args, 1)?,
-                    scalar_i32(args, 2)?,
+                    scalar_i32(arguments, 0)?,
+                    scalar_i32(arguments, 1)?,
+                    scalar_i32(arguments, 2)?,
                 )),
                 WindowsNetworkOp::Connect => {
-                    let addr_slot = find_storage_slot(storage_buffers, 0)?;
-                    let addr_buf = CapturedStorage::capture(
+                    let address_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_buffer = CapturedStorage::capture(
                         0,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         SOCKET_ADDRESS,
                         StorageTransfer::Observe,
                     )?;
-                    let raw: [u8; SOCKET_ADDRESS] = addr_buf
+                    let raw: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::connect_socket(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &raw,
-                        scalar_i32(args, 1)?,
+                        scalar_i32(arguments, 1)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Bind => {
-                    let addr_slot = find_storage_slot(storage_buffers, 0)?;
-                    let addr_buf = CapturedStorage::capture(
+                    let address_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_buffer = CapturedStorage::capture(
                         0,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         SOCKET_ADDRESS,
                         StorageTransfer::Observe,
                     )?;
-                    let raw: [u8; SOCKET_ADDRESS] = addr_buf
+                    let raw: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::bind_socket(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &raw,
-                        scalar_i32(args, 1)?,
+                        scalar_i32(arguments, 1)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Listen => {
-                    let rc =
-                        windows_network::listen_socket(scalar_u64(args, 0)?, scalar_i32(args, 1)?)
-                            .map_err(map_err)?;
+                    let rc = windows_network::listen_socket(
+                        scalar_u64(arguments, 0)?,
+                        scalar_i32(arguments, 1)?,
+                    )
+                    .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Accept => {
-                    let addr_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_slot = find_storage_slot(storage_buffers, 0)?;
                     let len_slot = find_storage_slot(storage_buffers, 1)?;
-                    let mut addr_buf = CapturedStorage::capture(
+                    let mut address_buffer = CapturedStorage::capture(
                         0,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         SOCKET_ADDRESS,
@@ -598,7 +600,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         SOCKET_INTEGER,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
+                    let mut raw_addr: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
@@ -610,23 +612,26 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         .ok_or_else(invalid)?;
                     let mut addrlen = i32::from_le_bytes(raw_len);
                     let accepted = windows_network::accept_socket(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &mut raw_addr,
                         &mut addrlen,
                     )
                     .map_err(map_err)?;
-                    addr_buf.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
-                    addr_buf.stage(&mut storage_buffers[addr_slot..=addr_slot], SOCKET_ADDRESS)?;
+                    address_buffer.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
+                    address_buffer.stage(
+                        &mut storage_buffers[address_slot..=address_slot],
+                        SOCKET_ADDRESS,
+                    )?;
                     len_buf.bytes[..SOCKET_INTEGER].copy_from_slice(&addrlen.to_le_bytes());
                     len_buf.stage(&mut storage_buffers[len_slot..=len_slot], SOCKET_INTEGER)?;
                     result_u64(accepted)
                 }
                 WindowsNetworkOp::GetSockName => {
-                    let addr_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_slot = find_storage_slot(storage_buffers, 0)?;
                     let len_slot = find_storage_slot(storage_buffers, 1)?;
-                    let mut addr_buf = CapturedStorage::capture(
+                    let mut address_buffer = CapturedStorage::capture(
                         0,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         SOCKET_ADDRESS,
@@ -640,7 +645,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         SOCKET_INTEGER,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
+                    let mut raw_addr: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
@@ -652,13 +657,16 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         .ok_or_else(invalid)?;
                     let mut addrlen = i32::from_le_bytes(raw_len);
                     let rc = windows_network::get_sock_name(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &mut raw_addr,
                         &mut addrlen,
                     )
                     .map_err(map_err)?;
-                    addr_buf.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
-                    addr_buf.stage(&mut storage_buffers[addr_slot..=addr_slot], SOCKET_ADDRESS)?;
+                    address_buffer.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
+                    address_buffer.stage(
+                        &mut storage_buffers[address_slot..=address_slot],
+                        SOCKET_ADDRESS,
+                    )?;
                     len_buf.bytes[..SOCKET_INTEGER].copy_from_slice(&addrlen.to_le_bytes());
                     len_buf.stage(&mut storage_buffers[len_slot..=len_slot], SOCKET_INTEGER)?;
                     result_i32(rc)
@@ -679,49 +687,49 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::set_sock_opt(
-                        scalar_u64(args, 0)?,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
+                        scalar_u64(arguments, 0)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
                         &raw_opt,
-                        scalar_i32(args, 3)?,
+                        scalar_i32(arguments, 3)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Send => {
-                    let buf_slot = find_storage_slot(storage_buffers, 0)?;
+                    let buffer_slot = find_storage_slot(storage_buffers, 0)?;
                     let data_buf = CapturedStorage::capture(
                         0,
-                        &storage_buffers[buf_slot..=buf_slot],
+                        &storage_buffers[buffer_slot..=buffer_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
                     let rc = windows_network::send_bytes(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &data_buf.bytes,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Recv => {
-                    let buf_slot = find_storage_slot(storage_buffers, 0)?;
+                    let buffer_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut data_buf = CapturedStorage::capture(
                         0,
-                        &storage_buffers[buf_slot..=buf_slot],
+                        &storage_buffers[buffer_slot..=buffer_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         self.layouts[0].byte_size as usize,
                         StorageTransfer::ReplacePrefix,
                     )?;
                     let rc = windows_network::recv_bytes(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &mut data_buf.bytes,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
                     )
                     .map_err(map_err)?;
                     if rc > 0 {
@@ -729,60 +737,60 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                             .ok()
                             .filter(|&count| count <= data_buf.bytes.len())
                             .ok_or_else(invalid)?;
-                        data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
+                        data_buf.stage(&mut storage_buffers[buffer_slot..=buffer_slot], staged)?;
                     }
                     result_i32(rc)
                 }
                 WindowsNetworkOp::SendTo => {
-                    let buf_slot = find_storage_slot(storage_buffers, 0)?;
-                    let addr_slot = find_storage_slot(storage_buffers, 1)?;
+                    let buffer_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_slot = find_storage_slot(storage_buffers, 1)?;
                     let data_buf = CapturedStorage::capture(
                         0,
-                        &storage_buffers[buf_slot..=buf_slot],
+                        &storage_buffers[buffer_slot..=buffer_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
-                    let addr_buf = CapturedStorage::capture(
+                    let address_buffer = CapturedStorage::capture(
                         1,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[1]),
                         SOCKET_ADDRESS,
                         StorageTransfer::Observe,
                     )?;
-                    let raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
+                    let raw_addr: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::send_to(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &data_buf.bytes,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
                         &raw_addr,
-                        scalar_i32(args, 3)?,
+                        scalar_i32(arguments, 3)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::RecvFrom => {
-                    let buf_slot = find_storage_slot(storage_buffers, 0)?;
-                    let addr_slot = find_storage_slot(storage_buffers, 1)?;
+                    let buffer_slot = find_storage_slot(storage_buffers, 0)?;
+                    let address_slot = find_storage_slot(storage_buffers, 1)?;
                     let len_slot = find_storage_slot(storage_buffers, 2)?;
                     let mut data_buf = CapturedStorage::capture(
                         0,
-                        &storage_buffers[buf_slot..=buf_slot],
+                        &storage_buffers[buffer_slot..=buffer_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         self.layouts[0].byte_size as usize,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut addr_buf = CapturedStorage::capture(
+                    let mut address_buffer = CapturedStorage::capture(
                         1,
-                        &storage_buffers[addr_slot..=addr_slot],
+                        &storage_buffers[address_slot..=address_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[1]),
                         SOCKET_ADDRESS,
@@ -796,7 +804,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         SOCKET_INTEGER,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
+                    let mut raw_addr: [u8; SOCKET_ADDRESS] = address_buffer
                         .bytes
                         .get(..SOCKET_ADDRESS)
                         .and_then(|slice| slice.try_into().ok())
@@ -808,10 +816,10 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         .ok_or_else(invalid)?;
                     let mut fromlen = i32::from_le_bytes(raw_len);
                     let rc = windows_network::recv_from(
-                        scalar_u64(args, 0)?,
+                        scalar_u64(arguments, 0)?,
                         &mut data_buf.bytes,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
                         &mut raw_addr,
                         &mut fromlen,
                     )
@@ -822,11 +830,14 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                             .filter(|&count| count <= data_buf.bytes.len())
                             .ok_or_else(invalid)?;
                         if staged > 0 {
-                            data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
+                            data_buf
+                                .stage(&mut storage_buffers[buffer_slot..=buffer_slot], staged)?;
                         }
-                        addr_buf.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
-                        addr_buf
-                            .stage(&mut storage_buffers[addr_slot..=addr_slot], SOCKET_ADDRESS)?;
+                        address_buffer.bytes[..SOCKET_ADDRESS].copy_from_slice(&raw_addr);
+                        address_buffer.stage(
+                            &mut storage_buffers[address_slot..=address_slot],
+                            SOCKET_ADDRESS,
+                        )?;
                         len_buf.bytes[..SOCKET_INTEGER].copy_from_slice(&fromlen.to_le_bytes());
                         len_buf.stage(&mut storage_buffers[len_slot..=len_slot], SOCKET_INTEGER)?;
                     }
@@ -834,15 +845,15 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                 }
                 WindowsNetworkOp::Shutdown => {
                     let rc = windows_network::shutdown_socket(
-                        scalar_u64(args, 0)?,
-                        scalar_i32(args, 1)?,
+                        scalar_u64(arguments, 0)?,
+                        scalar_i32(arguments, 1)?,
                     )
                     .map_err(map_err)?;
                     result_i32(rc)
                 }
                 WindowsNetworkOp::CloseSocket => {
-                    let rc =
-                        windows_network::close_socket(scalar_u64(args, 0)?).map_err(map_err)?;
+                    let rc = windows_network::close_socket(scalar_u64(arguments, 0)?)
+                        .map_err(map_err)?;
                     result_i32(rc)
                 }
             }
@@ -924,7 +935,7 @@ mod tests {
         let u16_t = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
         let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let args = [
+        let arguments = [
             TerminalScalarValue::Integer {
                 scalar_type: u16_t,
                 value: IntegerValue::Unsigned(0x0202),
@@ -942,12 +953,12 @@ mod tests {
                 value: IntegerValue::Unsigned(u128::from(u16::MAX) + 1),
             },
         ];
-        assert_eq!(scalar_u16(&args, 0).unwrap(), 0x0202);
-        assert!(scalar_u16(&args, 2).is_err());
-        assert!(scalar_u16(&args, 3).is_err());
-        assert_eq!(scalar_i32(&args, 1).unwrap(), 2);
-        assert!(scalar_i32(&args, 0).is_err());
-        assert_eq!(scalar_u64(&args, 2).unwrap(), 42);
-        assert!(scalar_u64(&args, 0).is_err());
+        assert_eq!(scalar_u16(&arguments, 0).unwrap(), 0x0202);
+        assert!(scalar_u16(&arguments, 2).is_err());
+        assert!(scalar_u16(&arguments, 3).is_err());
+        assert_eq!(scalar_i32(&arguments, 1).unwrap(), 2);
+        assert!(scalar_i32(&arguments, 0).is_err());
+        assert_eq!(scalar_u64(&arguments, 2).unwrap(), 42);
+        assert!(scalar_u64(&arguments, 0).is_err());
     }
 }

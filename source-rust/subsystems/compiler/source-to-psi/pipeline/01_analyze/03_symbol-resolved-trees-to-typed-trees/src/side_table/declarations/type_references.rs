@@ -469,7 +469,7 @@ impl<'input> SideTableTyper<'input> {
                         } else if let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(*expression_ref)
                         {
-                            let expr_ty = self.type_expression(*expr, None).or_else(|| {
+                            let expression_type = self.type_expression(*expr, None).or_else(|| {
                                 let ExpressionNode::Call(call) =
                                     self.ast.expressions.expression(*expr)
                                 else {
@@ -512,7 +512,7 @@ impl<'input> SideTableTyper<'input> {
                                         self.lower_type_reference(return_type, fallback_span)
                                     })
                             });
-                            if let Some(ty) = expr_ty
+                            if let Some(ty) = expression_type
                                 && !self.is_unsigned_integer_type(ty)
                                 && ty != TypeId::UNTYPED_INT
                             {
@@ -760,7 +760,7 @@ impl<'input> SideTableTyper<'input> {
                         return None;
                     }
                 }
-                let mut inferred_trailing_const_args: Vec<TypeId> = Vec::new();
+                let mut inferred_trailing_const_arguments: Vec<TypeId> = Vec::new();
                 if !parameter_indices.is_empty() {
                     if public_count < parameter_indices.len() {
                         let data_item =
@@ -788,13 +788,14 @@ impl<'input> SideTableTyper<'input> {
                                     if bin.operator != BinaryOperator::Equal {
                                         continue;
                                     }
-                                    for (lhs, rhs) in [(bin.left, bin.right), (bin.right, bin.left)]
+                                    for (left_operand, right_operand) in
+                                        [(bin.left, bin.right), (bin.right, bin.left)]
                                     {
                                         let ExpressionNode::Name {
                                             members,
                                             application: None,
                                             ..
-                                        } = self.ast.expressions.expression(lhs)
+                                        } = self.ast.expressions.expression(left_operand)
                                         else {
                                             continue;
                                         };
@@ -803,11 +804,11 @@ impl<'input> SideTableTyper<'input> {
                                         if idents.len() != 1 {
                                             continue;
                                         }
-                                        let lhs_name = idents[0].as_str(self.ast);
+                                        let left_name = idents[0].as_str(self.ast);
                                         let Some(parameter_position) =
                                             parameter_indices.iter().position(|&index| {
                                                 self.generic_params[index].param_name.as_ref()
-                                                    == lhs_name
+                                                    == left_name
                                             })
                                         else {
                                             continue;
@@ -818,7 +819,7 @@ impl<'input> SideTableTyper<'input> {
                                             continue;
                                         };
                                         let ExpressionNode::TypeExpression(pat_ref) =
-                                            self.ast.expressions.expression(rhs)
+                                            self.ast.expressions.expression(right_operand)
                                         else {
                                             continue;
                                         };
@@ -913,14 +914,15 @@ impl<'input> SideTableTyper<'input> {
                                     }
                                 }
                                 if let Some(inferred_value) = found_val {
-                                    inferred_trailing_const_args.push(inferred_value);
+                                    inferred_trailing_const_arguments.push(inferred_value);
                                 } else {
                                     break;
                                 }
                             }
                         }
                     }
-                    if public_count + inferred_trailing_const_args.len() != parameter_indices.len()
+                    if public_count + inferred_trailing_const_arguments.len()
+                        != parameter_indices.len()
                     {
                         self.record_refusal(
                             TypeRefusalKind::ArityMismatch,
@@ -961,9 +963,9 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 if matches!(base_spelling, "u" | "i") && authored_arguments.len() == 1 {
-                    let width_arg = authored_arguments[0];
+                    let width_argument = authored_arguments[0];
                     if !self.validate_const_generic_argument(
-                        width_arg,
+                        width_argument,
                         Some(TypeId::U64),
                         false,
                         Some(base_spelling),
@@ -973,7 +975,7 @@ impl<'input> SideTableTyper<'input> {
                         return None;
                     }
                     if let TypeReferenceNode::ConstExpression(expr) =
-                        self.ast.type_references.type_reference(width_arg)
+                        self.ast.type_references.type_reference(width_argument)
                         && matches!(
                             self.ast.expressions.expression(*expr),
                             ExpressionNode::Call(_)
@@ -1007,7 +1009,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 let mut lowered_arguments =
-                    Vec::with_capacity(public_count + inferred_trailing_const_args.len());
+                    Vec::with_capacity(public_count + inferred_trailing_const_arguments.len());
                 let applies_alias = self.find_alias(owner_symbol_id).is_some();
                 self.type_argument_depth += 1;
                 let enclosing = self.type_argument_owner.replace(owner_symbol_id);
@@ -1017,10 +1019,10 @@ impl<'input> SideTableTyper<'input> {
                         .map(|&index| &self.generic_params[index]);
                     let is_const_parameter = parameter
                         .is_some_and(|parameter| parameter.is_const && !parameter.is_value_param);
-                    let expected_const_ty = parameter
+                    let expected_const_type = parameter
                         .filter(|entry| entry.is_const)
                         .and_then(|entry| entry.const_type);
-                    let argument_type = if let Some(expected_ty) = expected_const_ty
+                    let argument_type = if let Some(expected_ty) = expected_const_type
                         && let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(argument_ref)
                     {
@@ -1162,7 +1164,11 @@ impl<'input> SideTableTyper<'input> {
                         lowered_arguments.push(argument_type.raw());
                     }
                 }
-                lowered_arguments.extend(inferred_trailing_const_args.into_iter().map(TypeId::raw));
+                lowered_arguments.extend(
+                    inferred_trailing_const_arguments
+                        .into_iter()
+                        .map(TypeId::raw),
+                );
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
                 let span = base_name.source_span();
@@ -1293,7 +1299,7 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
-                let expr_ty = self.type_expression(*expression, Some(TypeId::U64));
+                let expression_type = self.type_expression(*expression, Some(TypeId::U64));
                 if let Some(value) = self.check_static_arithmetic(*expression, TypeId::U64) {
                     Some(self.typed.type_pool.intern_const_u64(value))
                 } else if let ExpressionNode::Boolean(flag) =
@@ -1319,7 +1325,7 @@ impl<'input> SideTableTyper<'input> {
                         == Some(IntrinsicDeclaration::Reflection)
                     && let Some(decl_sym) =
                         self.resolved.expression_symbol(self.dense_index, decl_arg)
-                    && let Some(ret_ty) = expr_ty
+                    && let Some(ret_ty) = expression_type
                 {
                     Some(self.typed.type_pool.intern(
                         TypeKind::ConstInteger,

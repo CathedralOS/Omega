@@ -1,8 +1,8 @@
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use catalogue.omg as cat;
+use catalogue.omg;
 use reuse_and_identity.omg as reuse;
-use source_inputs.omg as si;
+use source_inputs.omg;
 
 public trait SourceInputsTests {
     machine run()
@@ -27,30 +27,30 @@ public machine test_visibility_and_stratum_rules()
     satisfies SourceInputsTests::run
     crashes? Trap
 {
-    let files: [|si|::SourceFileMeta; 3] = [
-        |si|::SourceFileMeta {
+    let files: [|source_inputs|::SourceFileMeta; 3] = [
+        |source_inputs|::SourceFileMeta {
             source_id: 0u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 1u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 1u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_CURRENT_ACTIVATION,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_CURRENT_ACTIVATION,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 1u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 2u64,
-            dependency_scope: |si|::SCOPE_BUILD,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_BUILD,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 1u64
@@ -59,63 +59,63 @@ public machine test_visibility_and_stratum_rules()
     let flags: [bool8; 3] = [true, true, false];
 
     // Product sees CurrentActivationExtension; Build does not cross dependency scopes.
-    require_true(|si|::reference_can_see_declaration(@files[..], true, @flags[..], 0u64, true, 1u64));
-    require_true(!|si|::reference_can_see_declaration(@files[..], true, @flags[..], 2u64, true, 0u64));
-    require_true(!|si|::reference_can_see_stratum_at(|si|::SCOPE_BUILD, |si|::STRATUM_CURRENT_ACTIVATION));
-    require_true(|si|::reference_can_see_stratum_at(|si|::SCOPE_BUILD, |si|::STRATUM_DEPENDENCY_ACTIVATION));
+    require_true(|source_inputs|::reference_can_see_declaration(@files[..], true, @flags[..], 0u64, true, 1u64));
+    require_true(!|source_inputs|::reference_can_see_declaration(@files[..], true, @flags[..], 2u64, true, 0u64));
+    require_true(!|source_inputs|::reference_can_see_stratum_at(|source_inputs|::SCOPE_BUILD, |source_inputs|::STRATUM_CURRENT_ACTIVATION));
+    require_true(|source_inputs|::reference_can_see_stratum_at(|source_inputs|::SCOPE_BUILD, |source_inputs|::STRATUM_DEPENDENCY_ACTIVATION));
     // Unknown declaration stratum fails closed (never silently visible).
-    require_true(!|si|::reference_can_see_stratum_at(|si|::SCOPE_PRODUCT, 3u8));
-    require_true(!|si|::reference_can_see_stratum_at(|si|::SCOPE_PRODUCT, 255u8));
+    require_true(!|source_inputs|::reference_can_see_stratum_at(|source_inputs|::SCOPE_PRODUCT, 3u8));
+    require_true(!|source_inputs|::reference_can_see_stratum_at(|source_inputs|::SCOPE_PRODUCT, 255u8));
     // Explicit selection excludes unselected source 2 even on empty reference span.
-    require_true(!|si|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 2u64));
-    require_true(|si|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 1u64));
+    require_true(!|source_inputs|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 2u64));
+    require_true(|source_inputs|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 1u64));
 }
 
 public machine test_package_instance_and_rejoin_rules()
     satisfies SourceInputsTests::run
     crashes? Trap
 {
-    let prod_a: |si|::SourceFileMeta = |si|::SourceFileMeta {
+    let prod_a: |source_inputs|::SourceFileMeta = |source_inputs|::SourceFileMeta {
         source_id: 0u64,
-        dependency_scope: |si|::SCOPE_PRODUCT,
-        origin: |si|::ORIGIN_USER,
-        resolution_stratum: |si|::STRATUM_BASE,
+        dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+        origin: |source_inputs|::ORIGIN_USER,
+        resolution_stratum: |source_inputs|::STRATUM_BASE,
         has_package_identity: true,
         package_identity: 42u64,
         package_root_id: 1u64
     };
-    let build_a: |si|::SourceFileMeta = |si|::SourceFileMeta {
+    let build_a: |source_inputs|::SourceFileMeta = |source_inputs|::SourceFileMeta {
         source_id: 1u64,
-        dependency_scope: |si|::SCOPE_BUILD,
-        origin: |si|::ORIGIN_USER,
-        resolution_stratum: |si|::STRATUM_BASE,
+        dependency_scope: |source_inputs|::SCOPE_BUILD,
+        origin: |source_inputs|::ORIGIN_USER,
+        resolution_stratum: |source_inputs|::STRATUM_BASE,
         has_package_identity: true,
         package_identity: 42u64,
         package_root_id: 1u64
     };
-    let dep_pub: |si|::SourceFileMeta = |si|::SourceFileMeta {
+    let dep_pub: |source_inputs|::SourceFileMeta = |source_inputs|::SourceFileMeta {
         source_id: 2u64,
-        dependency_scope: |si|::SCOPE_PRODUCT,
-        origin: |si|::ORIGIN_USER,
-        resolution_stratum: |si|::STRATUM_BASE,
+        dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+        origin: |source_inputs|::ORIGIN_USER,
+        resolution_stratum: |source_inputs|::STRATUM_BASE,
         has_package_identity: true,
         package_identity: 99u64,
         package_root_id: 2u64
     };
 
-    require_true(|si|::same_package_files(prod_a, build_a));
-    require_true(!|si|::same_checked_instance_files(prod_a, build_a));
-    require_true(|si|::same_checked_instance_files(prod_a, prod_a));
+    require_true(|source_inputs|::same_package_files(prod_a, build_a));
+    require_true(!|source_inputs|::same_checked_instance_files(prod_a, build_a));
+    require_true(|source_inputs|::same_checked_instance_files(prod_a, prod_a));
 
     let deps: [u64; 2] = [77u64, 99u64];
-    require_true(|si|::product_description_visible(42u64, prod_a, true, false, @deps[..], 2u64));
-    require_true(|si|::product_description_visible(42u64, dep_pub, true, true, @deps[..], 2u64));
-    require_true(!|si|::product_description_visible(42u64, dep_pub, true, false, @deps[..], 2u64));
+    require_true(|source_inputs|::product_description_visible(42u64, prod_a, true, false, @deps[..], 2u64));
+    require_true(|source_inputs|::product_description_visible(42u64, dep_pub, true, true, @deps[..], 2u64));
+    require_true(!|source_inputs|::product_description_visible(42u64, dep_pub, true, false, @deps[..], 2u64));
 
     let flags: [bool8; 3] = [false, true, true];
-    let rejoins: [|si|::SourceRejoin; 1] = [|si|::SourceRejoin { original: 0u64, selected: 2u64 }];
-    let joined: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 0u64);
-    let direct: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 1u64);
+    let rejoins: [|source_inputs|::SourceRejoin; 1] = [|source_inputs|::SourceRejoin { original: 0u64, selected: 2u64 }];
+    let joined: |source_inputs|::RejoinLookup = |source_inputs|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 0u64);
+    let direct: |source_inputs|::RejoinLookup = |source_inputs|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 1u64);
     require_true(joined.found && joined.source_id == 2u64);
     require_true(direct.found && direct.source_id == 1u64);
 }
@@ -125,23 +125,39 @@ public machine test_sorted_toolchain_identities_and_root_bijection()
     crashes? Trap
 {
     let zero_id: |reuse|::ToolchainIdentityRow = |reuse|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 };
-    mutable ids: [|reuse|::ToolchainIdentityRow; 5] = [zero_id, zero_id, zero_id, zero_id, zero_id];
-    let l1: u64 = |reuse|::insert_selected_toolchain_identity(@mutable ids[..], 0u64, |reuse|::ToolchainIdentityRow { source_id: 2u64, digest_tag: 20u64 });
-    let l2: u64 = |reuse|::insert_selected_toolchain_identity(@mutable ids[..], l1, |reuse|::ToolchainIdentityRow { source_id: 5u64, digest_tag: 50u64 });
-    let l3: u64 = |reuse|::insert_selected_toolchain_identity(@mutable ids[..], l2, |reuse|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 30u64 });
-    let l4: u64 = |reuse|::insert_selected_toolchain_identity(@mutable ids[..], l3, |reuse|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 31u64 });
+    mutable identifiers: [|reuse|::ToolchainIdentityRow; 5] = [zero_id, zero_id, zero_id, zero_id, zero_id];
+    let l1: u64 = |reuse|::insert_selected_toolchain_identity(
+        @mutable identifiers[..],
+        0u64,
+        |reuse|::ToolchainIdentityRow { source_id: 2u64, digest_tag: 20u64 }
+    );
+    let l2: u64 = |reuse|::insert_selected_toolchain_identity(
+        @mutable identifiers[..],
+        l1,
+        |reuse|::ToolchainIdentityRow { source_id: 5u64, digest_tag: 50u64 }
+    );
+    let l3: u64 = |reuse|::insert_selected_toolchain_identity(
+        @mutable identifiers[..],
+        l2,
+        |reuse|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 30u64 }
+    );
+    let l4: u64 = |reuse|::insert_selected_toolchain_identity(
+        @mutable identifiers[..],
+        l3,
+        |reuse|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 31u64 }
+    );
     require_true(l4 == 3u64);
-    require_true(ids[0u64].source_id == 2u64 && ids[1u64].source_id == 3u64 && ids[1u64].digest_tag == 31u64 && ids[2u64].source_id == 5u64);
+    require_true(identifiers[0u64].source_id == 2u64 && identifiers[1u64].source_id == 3u64 && identifiers[1u64].digest_tag == 31u64 && identifiers[2u64].source_id == 5u64);
 
     let zero_pair: |reuse|::RootPair = |reuse|::RootPair { left_root: 0u64, right_root: 0u64 };
     mutable pairs: [|reuse|::RootPair; 4] = [zero_pair, zero_pair, zero_pair, zero_pair];
-    let b1: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], 0u64, 10u64, 100u64);
-    require_true(b1.compatible && b1.new_len == 1u64);
-    let b2: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], b1.new_len, 10u64, 100u64);
-    require_true(b2.compatible && b2.new_len == 1u64);
-    let b_conflict_r: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], b2.new_len, 10u64, 200u64);
+    let first_bijection_update: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], 0u64, 10u64, 100u64);
+    require_true(first_bijection_update.compatible && first_bijection_update.new_len == 1u64);
+    let second_bijection_update: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], first_bijection_update.new_len, 10u64, 100u64);
+    require_true(second_bijection_update.compatible && second_bijection_update.new_len == 1u64);
+    let b_conflict_r: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], second_bijection_update.new_len, 10u64, 200u64);
     require_true(!b_conflict_r.compatible);
-    let b_conflict_l: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], b2.new_len, 20u64, 100u64);
+    let b_conflict_l: |reuse|::BijectionUpdate = |reuse|::record_root_bijection(@mutable pairs[..], second_bijection_update.new_len, 20u64, 100u64);
     require_true(!b_conflict_l.compatible);
 }
 
@@ -149,48 +165,48 @@ public machine test_finalize_kept_packages_and_two_pointer_filter()
     satisfies SourceInputsTests::run
     crashes? Trap
 {
-    let files: [|si|::SourceFileMeta; 5] = [
-        |si|::SourceFileMeta {
+    let files: [|source_inputs|::SourceFileMeta; 5] = [
+        |source_inputs|::SourceFileMeta {
             source_id: 0u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 30u64,
             package_root_id: 3u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 1u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 1u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 2u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 20u64,
             package_root_id: 2u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 3u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 1u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 4u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 30u64,
             package_root_id: 3u64
@@ -242,13 +258,13 @@ machine compare_visibility(
     mutable file: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: target, .. };
     file.source_id.index = 1;
     file.resolution_stratum = |custody|::STRATUM_BASE;
-    require_true(|si|::file_visibility(source, file, "").visible == base);
+    require_true(|source_inputs|::file_visibility(source, file, "").visible == base);
     file.resolution_stratum = |custody|::STRATUM_CURRENT_ACTIVATION_EXT;
-    require_true(|si|::file_visibility(source, file, "").visible == current);
+    require_true(|source_inputs|::file_visibility(source, file, "").visible == current);
     file.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
-    require_true(|si|::file_visibility(source, file, "").visible == dependency);
+    require_true(|source_inputs|::file_visibility(source, file, "").visible == dependency);
     file.resolution_stratum = 9;
-    require_true(!|si|::file_visibility(source, file, "").visible);
+    require_true(!|source_inputs|::file_visibility(source, file, "").visible);
 }
 
 public machine test_selected_file_private_access_uses_whole_package_identity()
@@ -259,20 +275,20 @@ public machine test_selected_file_private_access_uses_whole_package_identity()
     mutable file: |custody|::SourceFile = source;
     file.source_id.index = 1;
     file.package_root.start = 3;
-    require_true(|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
     file.package_root.start = 6;
-    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(!|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
     file.package_root.start = 3;
     file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(!|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
     source.has_package_identity = true;
-    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(!|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
     file.has_package_identity = true;
     file.package_root.start = 6;
     file.package_identity.digest[31] = 1;
-    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(!|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
     source.package_identity.digest[31] = 1;
-    require_true(|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    require_true(|source_inputs|::file_visibility(source, file, "oneonetwo").same_instance);
 }
 
 public machine test_selected_ids_watermark_and_sparse_kept_packages()
@@ -294,57 +310,57 @@ public machine test_selected_ids_watermark_and_sparse_kept_packages()
     require_true(n3 == 5u64 && sel_ids[4u64] == 7u64);
 
     // O(selected) finalize_kept_packages_selected matches finalize_kept_packages on sparse selections.
-    let files: [|si|::SourceFileMeta; 6] = [
-        |si|::SourceFileMeta {
+    let files: [|source_inputs|::SourceFileMeta; 6] = [
+        |source_inputs|::SourceFileMeta {
             source_id: 0u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 99u64,
             package_root_id: 1u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 1u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 30u64,
             package_root_id: 2u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 2u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 88u64,
             package_root_id: 3u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 3u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 10u64,
             package_root_id: 4u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 4u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_TOOLCHAIN,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_TOOLCHAIN,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: 5u64
         },
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 5u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: true,
             package_identity: 30u64,
             package_root_id: 2u64
@@ -360,22 +376,22 @@ public machine test_selected_ids_watermark_and_sparse_kept_packages()
     require_true(kept_full[1u64] == 30u64 && kept_sel[1u64] == 30u64);
 
     // Catalogue watermark positive and negative twins (invalid, forked catalogue id, drifted prefix_len).
-    let wm: |cat|::CatalogueWatermark = |cat|::CatalogueWatermark { valid: true, catalogue_id: 42u64, prefix_len: 6u64 };
-    require_true(|cat|::catalogue_watermark_matches(wm, 42u64, 6u64));
-    require_true(!|cat|::catalogue_watermark_matches(wm, 43u64, 6u64));
-    require_true(!|cat|::catalogue_watermark_matches(wm, 42u64, 7u64));
-    let inv_wm: |cat|::CatalogueWatermark = |cat|::CatalogueWatermark { valid: false, catalogue_id: 42u64, prefix_len: 6u64 };
-    require_true(!|cat|::catalogue_watermark_matches(inv_wm, 42u64, 6u64));
+    let catalogue_watermark: |catalogue|::CatalogueWatermark = |catalogue|::CatalogueWatermark { valid: true, catalogue_id: 42u64, prefix_len: 6u64 };
+    require_true(|catalogue|::catalogue_watermark_matches(catalogue_watermark, 42u64, 6u64));
+    require_true(!|catalogue|::catalogue_watermark_matches(catalogue_watermark, 43u64, 6u64));
+    require_true(!|catalogue|::catalogue_watermark_matches(catalogue_watermark, 42u64, 7u64));
+    let inv_wm: |catalogue|::CatalogueWatermark = |catalogue|::CatalogueWatermark { valid: false, catalogue_id: 42u64, prefix_len: 6u64 };
+    require_true(!|catalogue|::catalogue_watermark_matches(inv_wm, 42u64, 6u64));
 }
 
 public machine test_checked_instance_index_probing_latest_and_full_refusal()
     satisfies SourceInputsTests::run
     crashes? Trap
 {
-    let k0: |cat|::CheckedInstanceKey = |cat|::CheckedInstanceKey {
-        dependency_scope: |si|::SCOPE_PRODUCT,
-        origin: |si|::ORIGIN_USER,
-        resolution_stratum: |si|::STRATUM_BASE,
+    let first_checked_instance_key: |catalogue|::CheckedInstanceKey = |catalogue|::CheckedInstanceKey {
+        dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+        origin: |source_inputs|::ORIGIN_USER,
+        resolution_stratum: |source_inputs|::STRATUM_BASE,
         has_package_identity: true,
         package_identity: 100u64,
         path_hash: 1111u64,
@@ -384,42 +400,62 @@ public machine test_checked_instance_index_probing_latest_and_full_refusal()
         source_digest_tag: 777u64
     };
     // Same metadata hash as k0, but different source content digest -> forces hash-collision probing!
-    mutable k1: |cat|::CheckedInstanceKey = k0;
-    k1.source_digest_tag = 888u64;
+    mutable second_checked_instance_key: |catalogue|::CheckedInstanceKey = first_checked_instance_key;
+    second_checked_instance_key.source_digest_tag = 888u64;
     // Exact duplicate of k0 at slot 2 -> must update bucket to latest source_id = 2.
-    let k2: |cat|::CheckedInstanceKey = k0;
+    let third_checked_instance_key: |catalogue|::CheckedInstanceKey = first_checked_instance_key;
     // Different path_hash at slot 3.
-    mutable k3: |cat|::CheckedInstanceKey = k0;
-    k3.path_hash = 3333u64;
+    mutable fourth_checked_instance_key: |catalogue|::CheckedInstanceKey = first_checked_instance_key;
+    fourth_checked_instance_key.path_hash = 3333u64;
 
-    let files: [|cat|::CheckedInstanceKey; 4] = [k0, k1, k2, k3];
+    let files: [|catalogue|::CheckedInstanceKey; 4] = [
+        first_checked_instance_key,
+        second_checked_instance_key,
+        third_checked_instance_key,
+        fourth_checked_instance_key
+    ];
     mutable hashes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    require_true(|cat|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable buckets[..]));
+    require_true(|catalogue|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable buckets[..]));
 
     // Positive: k0 resolves to latest slot 2; colliding k1 resolves to slot 1; k3 resolves to slot 3.
-    let first_value: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k0);
-    require_true(first_value.found && first_value.source_id == 2u64);
-    let second_value: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k1);
-    require_true(second_value.found && second_value.source_id == 1u64);
-    let r3: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k3);
-    require_true(r3.found && r3.source_id == 3u64);
+    let first_checked_instance_lookup: |catalogue|::CheckedInstanceLookup = |catalogue|::checked_instance_find_latest(
+        @files[..],
+        @hashes[..],
+        @buckets[..],
+        first_checked_instance_key
+    );
+    require_true(first_checked_instance_lookup.found && first_checked_instance_lookup.source_id == 2u64);
+    let second_checked_instance_lookup: |catalogue|::CheckedInstanceLookup = |catalogue|::checked_instance_find_latest(
+        @files[..],
+        @hashes[..],
+        @buckets[..],
+        second_checked_instance_key
+    );
+    require_true(second_checked_instance_lookup.found && second_checked_instance_lookup.source_id == 1u64);
+    let third_checked_instance_lookup: |catalogue|::CheckedInstanceLookup = |catalogue|::checked_instance_find_latest(
+        @files[..],
+        @hashes[..],
+        @buckets[..],
+        fourth_checked_instance_key
+    );
+    require_true(third_checked_instance_lookup.found && third_checked_instance_lookup.source_id == 3u64);
 
     // Negative twin 1: absent key with same metadata hash returns found=false.
-    mutable k_absent: |cat|::CheckedInstanceKey = k0;
+    mutable k_absent: |catalogue|::CheckedInstanceKey = first_checked_instance_key;
     k_absent.source_digest_tag = 999u64;
-    let r_miss: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k_absent);
+    let r_miss: |catalogue|::CheckedInstanceLookup = |catalogue|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k_absent);
     require_true(!r_miss.found);
 
     // Negative twin 2: full bucket table (capacity 2 for 3 distinct keys) fails closed with false.
     mutable tiny_buckets: [u32; 2] = [0u32, 0u32];
-    require_true(!|cat|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable tiny_buckets[..]));
+    require_true(!|catalogue|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable tiny_buckets[..]));
 
     // Negative twin 3: length-first mismatch rejects even when paths and digest match.
-    mutable k_diff_len: |cat|::CheckedInstanceKey = k0;
+    mutable k_diff_len: |catalogue|::CheckedInstanceKey = first_checked_instance_key;
     k_diff_len.source_len = 65u64;
-    require_true(!|cat|::checked_instance_key_eq(k0, k_diff_len));
+    require_true(!|catalogue|::checked_instance_key_eq(first_checked_instance_key, k_diff_len));
 }
 
 public machine test_toolchain_source_identities_matching_and_error_scoping()
@@ -431,53 +467,53 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
     let user_root_id: u64 = 30u64;
 
     // Deliberately place source_id 3 before source_id 1 to verify ascending sort preservation.
-    let files: [|si|::SourceFileMeta; 5] = [
+    let files: [|source_inputs|::SourceFileMeta; 5] = [
         // 0: core toolchain file (excluded by root filter)
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 0u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_TOOLCHAIN,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_TOOLCHAIN,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: core_root_id
         },
         // 1: contract toolchain file (source_id 3 -> kept)
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 3u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_TOOLCHAIN_LIBRARY,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_TOOLCHAIN_LIBRARY,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: contract_root_id
         },
         // 2: user file (no toolchain digest -> skipped)
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 2u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_USER,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_USER,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: user_root_id
         },
         // 3: contract toolchain file (source_id 1 -> kept, sorted before 3)
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 1u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_TOOLCHAIN_CONTRACT,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_TOOLCHAIN_CONTRACT,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: contract_root_id
         },
         // 4: invalid custody toolchain file under core_root_id
-        |si|::SourceFileMeta {
+        |source_inputs|::SourceFileMeta {
             source_id: 4u64,
-            dependency_scope: |si|::SCOPE_PRODUCT,
-            origin: |si|::ORIGIN_TOOLCHAIN,
-            resolution_stratum: |si|::STRATUM_BASE,
+            dependency_scope: |source_inputs|::SCOPE_PRODUCT,
+            origin: |source_inputs|::ORIGIN_TOOLCHAIN,
+            resolution_stratum: |source_inputs|::STRATUM_BASE,
             has_package_identity: false,
             package_identity: 0u64,
             package_root_id: core_root_id
@@ -491,7 +527,7 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
         |reuse|::AdmittedToolchainDigest { state: |reuse|::TOOLCHAIN_DIGEST_ERR, digest_tag: 0u64 }
     ];
     let empty_sel: [bool8; 0] = [];
-    mutable out: [|reuse|::ToolchainIdentityRow; 4] = [
+    mutable output_buffer: [|reuse|::ToolchainIdentityRow; 4] = [
         |reuse|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
         |reuse|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
         |reuse|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
@@ -499,47 +535,47 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
     ];
 
     // Positive 1: excluding core_root_id skips both core file 0 and invalid file 4, returning sorted [1, 3].
-    let excluded_res: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_excluding_root(
+    let excluded_result: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_excluding_root(
         @files[..],
         @digests[..],
         true,
         @empty_sel[..],
         core_root_id,
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    require_true(excluded_res.status == |reuse|::TOOLCHAIN_MATCH_OK && excluded_res.count == 2u64);
-    require_true(out[0u64].source_id == 1u64 && out[0u64].digest_tag == 200u64);
-    require_true(out[1u64].source_id == 3u64 && out[1u64].digest_tag == 300u64);
+    require_true(excluded_result.status == |reuse|::TOOLCHAIN_MATCH_OK && excluded_result.count == 2u64);
+    require_true(output_buffer[0u64].source_id == 1u64 && output_buffer[0u64].digest_tag == 200u64);
+    require_true(output_buffer[1u64].source_id == 3u64 && output_buffer[1u64].digest_tag == 300u64);
 
     // Positive 2: explicit selection masks out source_id 4 even when keep_flags is all-true.
     let all_keep: [bool8; 5] = [true, true, true, true, true];
     let explicit_sel: [bool8; 5] = [true, true, true, false, false];
-    let masked_res: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_matching(
+    let masked_result: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_matching(
         @files[..],
         @digests[..],
         false,
         @explicit_sel[..],
         @all_keep[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    require_true(masked_res.status == |reuse|::TOOLCHAIN_MATCH_OK && masked_res.count == 2u64);
-    require_true(out[0u64].source_id == 0u64 && out[0u64].digest_tag == 100u64);
-    require_true(out[1u64].source_id == 1u64 && out[1u64].digest_tag == 200u64);
+    require_true(masked_result.status == |reuse|::TOOLCHAIN_MATCH_OK && masked_result.count == 2u64);
+    require_true(output_buffer[0u64].source_id == 0u64 && output_buffer[0u64].digest_tag == 100u64);
+    require_true(output_buffer[1u64].source_id == 1u64 && output_buffer[1u64].digest_tag == 200u64);
 
     // Negative twin 1: including the invalid toolchain file reports its custody error and source_id 4.
-    let err_res: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_matching(
+    let error_result: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_matching(
         @files[..],
         @digests[..],
         true,
         @empty_sel[..],
         @all_keep[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    require_true(err_res.status == |reuse|::TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY && err_res.failing_source_id == 4u64);
+    require_true(error_result.status == |reuse|::TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY && error_result.failing_source_id == 4u64);
 
     // Negative twin 2: insufficient output buffer fails closed with TOOLCHAIN_MATCH_ERR_CAPACITY.
     mutable tiny_out: [|reuse|::ToolchainIdentityRow; 1] = [|reuse|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 }];
-    let cap_res: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_excluding_root(
+    let capacity_result: |reuse|::ToolchainIdentityMatchResult = |reuse|::toolchain_source_identities_excluding_root(
         @files[..],
         @digests[..],
         true,
@@ -547,5 +583,5 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
         core_root_id,
         @mutable tiny_out[..]
     );
-    require_true(cap_res.status == |reuse|::TOOLCHAIN_MATCH_ERR_CAPACITY && cap_res.failing_source_id == 1u64);
+    require_true(capacity_result.status == |reuse|::TOOLCHAIN_MATCH_ERR_CAPACITY && capacity_result.failing_source_id == 1u64);
 }

@@ -3,17 +3,17 @@
 // - `cleanup.omg`: post-pairing cleanup helpers
 // - `pair_memory.omg`: adjacent load/store pairing checks
 
-use cleanup.omg as cl;
-use pair_memory.omg as pm;
+use cleanup.omg;
+use pair_memory.omg;
 
 public machine pair_memory_cleanup_is_materialize_bool(
     kind: u8
 ) -> bool8 {
-    |cl|::is_materialize_bool(kind)
+    |cleanup|::is_materialize_bool(kind)
 }
 
 public machine pair_memory_is_pair_candidate_kind(
     kind: u8
 ) -> bool8 {
-    |pm|::is_pair_candidate_kind(kind)
+    |pair_memory|::is_pair_candidate_kind(kind)
 }

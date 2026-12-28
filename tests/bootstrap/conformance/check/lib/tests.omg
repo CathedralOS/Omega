@@ -1,5 +1,5 @@
-use vectors.omg as vec;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use vectors.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public trait ConformanceVectorsTests {
     machine run()
@@ -19,7 +19,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -31,31 +32,34 @@ machine require_true(
 public machine test_gamma_and_eereq_framing()
     satisfies ConformanceVectorsTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: TestWorkspace;
-    let first_case: |vec|::CaseMeta = |vec|::gamma_case(
+    let first_case: |vectors|::CaseMeta = |vectors|::gamma_case(
         0u64,
         @mutable workspace.payload[..],
         @mutable workspace.expected_out[..],
         @mutable workspace.name[..],
         @mutable workspace.name_len
     );
-    require_true(first_case.expected_exit == 0u32 && first_case.expected_out_len == 1u64 && workspace.expected_out[0] == 42u8 && |byte_obs|::load_u32_le(
+    require_true(first_case.expected_exit == 0u32 && first_case.expected_out_len == 1u64 && workspace.expected_out[0] == 42u8 && |byte_observation|::load_u32_le(
         @workspace.payload[..],
         0u64
     ) == 20u32 && first_case.payload_len == 24u64);
 
-    require_true(|vec|::INVALID_GAMMA_COUNT == 32u64);
-    require_true(|vec|::bytes_eq(|vec|::invalid_gamma_source(30u64), "(def main () Int ''')"));
-    require_true(|vec|::bytes_eq(|vec|::invalid_gamma_source(31u64), "(def main () Int '\\')"));
+    require_true(|vectors|::INVALID_GAMMA_COUNT == 32u64);
+    require_true(|vectors|::bytes_eq(|vectors|::invalid_gamma_source(30u64), "(def main () Int ''')"));
+    require_true(|vectors|::bytes_eq(|vectors|::invalid_gamma_source(31u64), "(def main () Int '\\')"));
 
     // Known SHA-256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-    require_true(|vec|::compute_sha256("", @mutable workspace.digest));
+    require_true(|vectors|::compute_sha256("", @mutable workspace.digest));
     require_true(workspace.digest[0] == 0xE3u8 && workspace.digest[1] == 0xB0u8 && workspace.digest[31] == 0x55u8);
 
-    let req_len: u64 = |vec|::frame_eereq(@workspace.digest, "abc", "Z", @mutable workspace.payload[..]);
+    let req_len: u64 = |vectors|::frame_eereq(@workspace.digest, "abc", "Z", @mutable workspace.payload[..]);
     // header(52) + src(3) + stdin(1) = 56
-    require_true(req_len == 56u64 && |vec|::bytes_eq(@workspace.payload[0..8], "EEREQ\x01\x00\x00") && |byte_obs|::load_u32_le(@workspace.payload[..], 8u64) == 1u32
-        && |byte_obs|::load_u32_le(@workspace.payload[..], 12u64) == 3u32 && |byte_obs|::load_u32_le(@workspace.payload[..], 16u64) == 1u32 && workspace.payload[52] == 97u8
-        && workspace.payload[55] == 90u8);
+    require_true(req_len == 56u64 && |vectors|::bytes_eq(@workspace.payload[0..8], "EEREQ\x01\x00\x00") && |byte_observation|::load_u32_le(
+        @workspace.payload[..],
+        8u64
+    ) == 1u32 && |byte_observation|::load_u32_le(@workspace.payload[..], 12u64) == 3u32 && |byte_observation|::load_u32_le(@workspace.payload[..], 16u64) == 1u32
+        && workspace.payload[52] == 97u8 && workspace.payload[55] == 90u8);
 }

@@ -80,7 +80,8 @@ public data SourceGraphPushOutcome {
 public machine executed_purpose_label(
     purpose_code: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let outcome: @[u8] = match purpose_code == EXECUTED_PURPOSE_BUILD {
         true -> "executed build dependency",
         false ->
@@ -108,7 +109,8 @@ public machine source_graph_create_sized(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let arena_bytes: u64 = |byte_buffers|::max_u64(65536u64, module_capacity *| 192u64);
     let outcome: SourceGraphCreateOutcome = match |runtime|::arena_create(arena_bytes) {
         |runtime|::TextArenaCreateOutcome::Failed -> SourceGraphCreateOutcome::Failed,
@@ -155,7 +157,8 @@ public machine source_graph_release(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SourceGraph { arena, modules, imports, paths } = move graph;
     |runtime|::arena_release(move arena);
     |runtime|::record_list_release(move modules);
@@ -166,7 +169,8 @@ public machine source_graph_release(
 public machine source_graph_module_count(
     graph: @SourceGraph
 ) -> u64
-    reaches none {
+    reaches none
+{
     graph.modules.count
 }
 
@@ -174,7 +178,8 @@ public machine source_graph_module_file_span(
     graph: @SourceGraph,
     module_index: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     |runtime|::TextSpan {
         offset: |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_FILE_OFFSET),
         length: |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_FILE_LENGTH)
@@ -185,7 +190,8 @@ public machine source_graph_module_has_product(
     graph: @SourceGraph,
     module_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_PRODUCT_LENGTH) > 0u64
 }
 
@@ -193,7 +199,8 @@ public machine source_graph_module_product_span(
     graph: @SourceGraph,
     module_index: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     |runtime|::TextSpan {
         offset: |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_PRODUCT_OFFSET),
         length: |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_PRODUCT_LENGTH)
@@ -204,7 +211,8 @@ public machine source_graph_module_import_start(
     graph: @SourceGraph,
     module_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_IMPORT_START)
 }
 
@@ -212,7 +220,8 @@ public machine source_graph_module_import_count(
     graph: @SourceGraph,
     module_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_IMPORT_COUNT)
 }
 
@@ -220,7 +229,8 @@ public machine source_graph_module_path_start(
     graph: @SourceGraph,
     module_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_PATH_START)
 }
 
@@ -228,7 +238,8 @@ public machine source_graph_module_path_count(
     graph: @SourceGraph,
     module_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.modules, module_index, MODULE_PATH_COUNT)
 }
 
@@ -236,7 +247,8 @@ public machine source_graph_import_line(
     graph: @SourceGraph,
     import_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_LINE)
 }
 
@@ -244,7 +256,8 @@ public machine source_graph_import_has_package(
     graph: @SourceGraph,
     import_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_PACKAGE_LENGTH) > 0u64
 }
 
@@ -252,7 +265,8 @@ public machine source_graph_import_package_span(
     graph: @SourceGraph,
     import_index: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     |runtime|::TextSpan {
         offset: |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_PACKAGE_OFFSET),
         length: |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_PACKAGE_LENGTH)
@@ -263,7 +277,8 @@ public machine source_graph_import_path_span(
     graph: @SourceGraph,
     import_index: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     |runtime|::TextSpan {
         offset: |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_PATH_OFFSET),
         length: |runtime|::record_list_get_u64(@graph.imports, import_index, IMPORT_PATH_LENGTH)
@@ -274,7 +289,8 @@ public machine source_graph_path_site_kind(
     graph: @SourceGraph,
     path_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.paths, path_index, DEPENDENCY_SITE_KIND)
 }
 
@@ -282,7 +298,8 @@ public machine source_graph_path_site_value(
     graph: @SourceGraph,
     path_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(@graph.paths, path_index, DEPENDENCY_SITE_VALUE)
 }
 
@@ -290,7 +307,8 @@ public machine source_graph_path_directory_span(
     graph: @SourceGraph,
     path_index: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     |runtime|::TextSpan {
         offset: |runtime|::record_list_get_u64(@graph.paths, path_index, DEPENDENCY_DIR_OFFSET),
         length: |runtime|::record_list_get_u64(@graph.paths, path_index, DEPENDENCY_DIR_LENGTH)
@@ -307,7 +325,8 @@ public machine source_graph_format_site_joined(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |runtime|::TextArenaPushOutcome = match site_kind == DEPENDENCY_SITE_EXECUTED {
         true ->
             match |runtime|::arena_push_joined2(move arena, prefix, ":") {
@@ -333,7 +352,8 @@ public machine source_graph_binary_search_file(
     target_file: @[u8]
 ) -> |byte_buffers|::FindOutcome
     terminates?
-    reaches none {
+    reaches none
+{
     search_range(graph, target_file, 0u64, graph.modules.count)
 
     machine search_range(
@@ -343,7 +363,8 @@ public machine source_graph_binary_search_file(
         high: u64
     ) -> |byte_buffers|::FindOutcome
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: |byte_buffers|::FindOutcome = match low < high {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true -> {
@@ -375,7 +396,8 @@ public machine source_graph_push_empty_module_with_paths(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SourceGraph { arena, modules, imports, paths } = move graph;
     let outcome: SourceGraphPushOutcome = match |runtime|::arena_push_bytes(move arena, file) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
@@ -438,7 +460,8 @@ public machine source_graph_push_empty_module_with_paths(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: SourceGraphPushOutcome = match |runtime|::record_list_push_zeroed(move modules) {
             |runtime|::RecordListPushOutcome::Failed { list as failed_modules } ->
                 SourceGraphPushOutcome::Failed {
@@ -483,7 +506,8 @@ public machine source_graph_push_dependency(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SourceGraph { arena, modules, imports, paths } = move graph;
     let outcome: SourceGraphPushOutcome = match |runtime|::arena_push_bytes(move arena, directory) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
@@ -531,7 +555,8 @@ public machine source_graph_sort_modules(
     graph: @mutable SourceGraph
 )
     terminates?
-    reaches none {
+    reaches none
+{
     let total: u64 = graph.modules.count;
     transition total > 1u64 {
         false -> {},
@@ -544,7 +569,8 @@ public machine source_graph_sort_modules(
         left_index: u64,
         right_index: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let left_span: |runtime|::TextSpan = |runtime|::TextSpan {
             offset: |runtime|::record_list_get_u64(modules, left_index, MODULE_FILE_OFFSET),
             length: |runtime|::record_list_get_u64(modules, left_index, MODULE_FILE_LENGTH)
@@ -561,7 +587,8 @@ public machine source_graph_sort_modules(
         first_index: u64,
         second_index: u64
     )
-        reaches none {
+        reaches none
+    {
         transition first_index == second_index {
             true -> {},
             false -> swap_word(modules, first_index, second_index, 0u64, 8u64)
@@ -575,14 +602,15 @@ public machine source_graph_sort_modules(
             remaining: u64
         )
             reaches none
-            terminates by remaining {
+            terminates by remaining
+        {
             match remaining > 0u64 {
                 false -> {},
                 true -> {
-                    let first_value: u64 = |runtime|::record_list_get_u64(modules, first_index, word_offset);
-                    let second_value: u64 = |runtime|::record_list_get_u64(modules, second_index, word_offset);
-                    |runtime|::record_list_set_u64(modules, first_index, word_offset, second_value);
-                    |runtime|::record_list_set_u64(modules, second_index, word_offset, first_value);
+                    let first_module_word: u64 = |runtime|::record_list_get_u64(modules, first_index, word_offset);
+                    let second_module_word: u64 = |runtime|::record_list_get_u64(modules, second_index, word_offset);
+                    |runtime|::record_list_set_u64(modules, first_index, word_offset, second_module_word);
+                    |runtime|::record_list_set_u64(modules, second_index, word_offset, first_module_word);
                     swap_word(modules, first_index, second_index, word_offset +| 8u64, remaining - 1u64)
                 }
             };
@@ -596,7 +624,8 @@ public machine source_graph_sort_modules(
         heap_end: u64
     )
         terminates?
-        reaches none {
+        reaches none
+    {
         let left_child: u64 = (root_index *| 2u64) +| 1u64;
         match left_child < heap_end {
             false -> {},
@@ -625,7 +654,8 @@ public machine source_graph_sort_modules(
         total: u64
     )
         terminates?
-        reaches none {
+        reaches none
+    {
         match remaining > 0u64 {
             false -> {},
             true -> {
@@ -642,7 +672,8 @@ public machine source_graph_sort_modules(
         heap_end: u64
     )
         terminates?
-        reaches none {
+        reaches none
+    {
         match heap_end > 1u64 {
             false -> {},
             true -> {
@@ -661,7 +692,8 @@ public machine source_graph_sort_modules(
         high: u64
     )
         terminates?
-        reaches none {
+        reaches none
+    {
         let total: u64 = high -| low +| 1u64;
         heapify_step(arena, modules, total >> 1, total);
         drain_heap(arena, modules, total);
@@ -698,7 +730,8 @@ machine scratch_create(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let safe_bytes: u64 = |byte_buffers|::max_u64(initial_bytes, 4096u64);
     let outcome: ParseScratchCreateOutcome = match |byte_buffers|::buffer_allocate(safe_bytes) {
         |byte_buffers|::BufferCreateOutcome::Failed -> ParseScratchCreateOutcome::Failed,
@@ -741,7 +774,8 @@ machine scratch_create(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseScratchCreateOutcome = match |runtime|::record_list_create(TOKEN_STRIDE, safe_bytes +| 4u64) {
             |runtime|::RecordListCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move file_buffer);
@@ -820,7 +854,8 @@ machine scratch_release(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let ParseScratch {
         file_buffer,
         path_buffer,
@@ -849,8 +884,10 @@ machine scratch_ensure_capacity(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    let outcome: ParseScratchEnsureOutcome = match required_bytes <= scratch.allocated_bytes && scratch.scratch_bytes.run.count >= required_bytes && scratch.entry_call_offsets.storage.length >= (required_bytes *| 8u64) {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ParseScratchEnsureOutcome = match required_bytes <= scratch.allocated_bytes && scratch.scratch_bytes.run.count >= required_bytes
+            && scratch.entry_call_offsets.storage.length >= (required_bytes *| 8u64) {
         true -> ParseScratchEnsureOutcome::Ok { scratch: move scratch },
         false -> {
             let ParseScratch {
@@ -886,7 +923,8 @@ machine scratch_ensure_capacity(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let safe_bytes: u64 = needed_bytes +| 4u64;
         let outcome: ParseScratchCreateOutcome = match scratch_bytes.run.count >= safe_bytes {
             true -> ensure_calls_list(move file_buffer, move path_buffer, move entry_call_offsets, move scratch_bytes, needed_bytes, safe_bytes),
@@ -917,7 +955,8 @@ machine scratch_ensure_capacity(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseScratchCreateOutcome = match entry_call_offsets.storage.length >= (safe_bytes *| 8u64) {
             true -> allocate_parse_lists(move file_buffer, move path_buffer, move entry_call_offsets, move scratch_bytes, needed_bytes, safe_bytes),
             false -> {
@@ -948,7 +987,8 @@ machine scratch_ensure_capacity(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseScratchCreateOutcome = match |byte_buffers|::buffer_allocate(safe_bytes) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move file_buffer);
@@ -1026,28 +1066,32 @@ machine scratch_ensure_capacity(
 machine is_ascii_identifier_start(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
 }
 
 machine is_ascii_digit(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_value >= 48u8 && byte_value <= 57u8
 }
 
 machine is_ascii_identifier_continue(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_ascii_identifier_start(byte_value) || is_ascii_digit(byte_value)
 }
 
 machine hex_nibble(
     byte_value: u8
 ) -> i64
-    reaches none {
+    reaches none
+{
     let outcome: i64 = match byte_value >= 48u8 && byte_value <= 57u8 {
         true -> (byte_value - 48u8) as i64,
         false ->
@@ -1067,7 +1111,8 @@ machine validate_utf8_bytes(
     bytes: @[u8]
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     check_at(bytes, 0u64)
 
     machine check_at(
@@ -1075,7 +1120,8 @@ machine validate_utf8_bytes(
         position: u64
     ) -> bool8
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: bool8 = match position < bytes.length {
             false -> true,
             true -> {
@@ -1123,7 +1169,8 @@ machine line_at(
     offset: u64
 ) -> u64
     terminates?
-    reaches none {
+    reaches none
+{
     1u64 +| lower_bound(newlines, offset, 0u64, newlines.count)
 
     machine lower_bound(
@@ -1133,7 +1180,8 @@ machine line_at(
         high: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match low < high {
             false -> low,
             true -> {
@@ -1153,7 +1201,8 @@ machine token_kind(
     tokens: @|runtime|::RecordList,
     token_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(tokens, token_index, TOKEN_WORD_KIND)
 }
 
@@ -1161,7 +1210,8 @@ machine token_start(
     tokens: @|runtime|::RecordList,
     token_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(tokens, token_index, TOKEN_WORD_START)
 }
 
@@ -1169,7 +1219,8 @@ machine token_end(
     tokens: @|runtime|::RecordList,
     token_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(tokens, token_index, TOKEN_WORD_END)
 }
 
@@ -1179,7 +1230,8 @@ machine token_spelling_span(
     token_index: u64
 ) -> |runtime|::TextSpan
     reaches none
-    ensures result.offset <= source_length && result.length <= source_length - result.offset {
+    ensures result.offset <= source_length && result.length <= source_length - result.offset
+{
     let start: u64 = token_start(tokens, token_index);
     let end: u64 = token_end(tokens, token_index);
     transition end <= source_length && start <= end {
@@ -1194,7 +1246,8 @@ machine token_equals(
     token_index: u64,
     expected: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let span: |runtime|::TextSpan = token_spelling_span(source.length, tokens, token_index);
     |byte_buffers|::slice_equal(@source[span.offset..(span.offset + span.length)], expected)
 }
@@ -1203,7 +1256,8 @@ machine token_has_literal(
     tokens: @|runtime|::RecordList,
     token_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |runtime|::record_list_get_u64(tokens, token_index, TOKEN_WORD_LITERAL_PACKED) != NO_LITERAL_PACKED
 }
 
@@ -1213,7 +1267,8 @@ machine token_literal_span(
     token_index: u64
 ) -> |runtime|::TextSpan
     reaches none
-    ensures result.offset <= decoded_length && result.length <= decoded_length - result.offset {
+    ensures result.offset <= decoded_length && result.length <= decoded_length - result.offset
+{
     let packed: u64 = |runtime|::record_list_get_u64(tokens, token_index, TOKEN_WORD_LITERAL_PACKED);
     let outcome: |runtime|::TextSpan = match packed == NO_LITERAL_PACKED {
         true -> |runtime|::TextSpan { offset: 0u64, length: 0u64 },
@@ -1242,7 +1297,8 @@ machine push_token(
 ) -> bool8
     crashes? Trap
     crashes? Abort
-    reaches none {
+    reaches none
+{
     let index: u64 = tokens.count;
     let allocated_bytes: u64 = tokens.storage.length;
     let outcome: bool8 = match ((index +| 1u64) *| TOKEN_STRIDE) <= allocated_bytes {
@@ -1269,7 +1325,8 @@ machine lex_source(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches none {
+    reaches none
+{
     |byte_buffers|::buffer_clear(decoded);
     tokens.count = 0u64;
     newlines.count = 0u64;
@@ -1281,7 +1338,8 @@ machine lex_source(
         newlines: @mutable |runtime|::RecordList,
         offset: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let index: u64 = newlines.count;
         let outcome: bool8 = match ((index +| 1u64) *| 8u64) <= newlines.storage.length {
             false -> false,
@@ -1298,7 +1356,8 @@ machine lex_source(
         delimiter_stack: @mutable |runtime|::RecordList,
         open_byte: u8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let index: u64 = delimiter_stack.count;
         let outcome: bool8 = match ((index +| 1u64) *| 8u64) <= delimiter_stack.storage.length {
             false -> false,
@@ -1315,7 +1374,8 @@ machine lex_source(
         delimiter_stack: @mutable |runtime|::RecordList,
         expected_open: u8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match delimiter_stack.count > 0u64 {
             false -> false,
             true -> {
@@ -1333,7 +1393,8 @@ machine lex_source(
         position: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match position < source.length {
             false -> position,
             true ->
@@ -1352,7 +1413,8 @@ machine lex_source(
         newlines: @mutable |runtime|::RecordList
     ) -> i64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: i64 = match depth == 0u64 {
             true ->
                 match position <= 9223372036854775807u64 {
@@ -1392,7 +1454,8 @@ machine lex_source(
         decoded: @mutable |byte_buffers|::DynamicBytes
     ) -> i64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: i64 = match position < source.length {
             false -> -1i64,
             true -> {
@@ -1499,7 +1562,8 @@ machine lex_source(
         position: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = position < source.length && is_ascii_identifier_continue(source[position]);
         transition selected_branch {
             true -> scan_identifier_end(source, position +| 1u64),
@@ -1512,9 +1576,10 @@ machine lex_source(
         position: u64
     ) -> u64
         reaches none
-        terminates? {
-        let selected_branch: bool8 = position < source.length && (is_ascii_identifier_continue(source[position]) || (source[position] == 46u8 && position +| 1u64 < source.length
-                && is_ascii_digit(source[position +| 1u64])));
+        terminates?
+    {
+        let selected_branch: bool8 = position < source.length && (is_ascii_identifier_continue(source[position]) || (source[position] == 46u8
+            && position +| 1u64 < source.length && is_ascii_digit(source[position +| 1u64])));
         transition selected_branch {
             true -> scan_number_end(source, position +| 1u64),
             false -> position
@@ -1532,7 +1597,8 @@ machine lex_source(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position < source.length {
             false -> true,
             true -> {
@@ -1754,7 +1820,8 @@ machine lex_source(
 machine is_logical_filename_component_byte(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_ascii_identifier_continue(byte_value) || byte_value == 45u8
 }
 
@@ -1762,7 +1829,8 @@ machine is_logical_component_token(
     spelling: @[u8]
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     spelling.length > 0u64 && check_bytes(spelling, 0u64)
 
     machine check_bytes(
@@ -1770,7 +1838,8 @@ machine is_logical_component_token(
         position: u64
     ) -> bool8
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: bool8 = match position < spelling.length {
             false -> true,
             true ->
@@ -1799,13 +1868,15 @@ machine parse_root_imports(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     scan_root(source, tokens, newlines, 0u64, 0u64, move graph, move path_scratch, 0u64)
 
     machine is_packed_integer_mnemonic(
         mnemonic: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         |byte_buffers|::starts_with(mnemonic, "vp") || |byte_buffers|::starts_with(mnemonic, "vadd") || |byte_buffers|::starts_with(mnemonic, "vsub")
             || |byte_buffers|::starts_with(mnemonic, "vmul") || |byte_buffers|::starts_with(mnemonic, "vfmadd") || |byte_buffers|::starts_with(
             mnemonic,
@@ -1864,7 +1935,8 @@ machine parse_root_imports(
         paren_depth: u64
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match cursor < tokens.count {
             false -> tokens.count,
             true -> {
@@ -1906,7 +1978,8 @@ machine parse_root_imports(
         expect_mnemonic: bool8
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match cursor < tokens.count {
             false -> 0u64,
             true -> {
@@ -1943,7 +2016,8 @@ machine parse_root_imports(
         asm_index: u64
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let brace_position: u64 = find_asm_body_brace(source, tokens, asm_index +| 1u64, 0u64);
         transition brace_position < tokens.count {
             false -> 0u64,
@@ -1959,7 +2033,8 @@ machine parse_root_imports(
         brace_depth: u64
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match token_index < tokens.count {
             false -> 0u64,
             true -> {
@@ -2006,7 +2081,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let SourceGraph { arena, modules, imports, paths } = move graph;
         let outcome: ParseImportsOutcome = match |runtime|::arena_push_bytes(move arena, "omega") {
             |runtime|::TextArenaPushOutcome::Failed { arena as failed_package_arena } ->
@@ -2095,7 +2171,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseImportsOutcome = match token_index < tokens.count {
             false -> {
                 let packed_line: u64 = find_packed_asm_in_tokens(source, tokens, newlines, 0u64, 0u64);
@@ -2149,7 +2226,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let cursor: u64 = use_index +| 1u64;
         mutable scratch_work: |byte_buffers|::DynamicBytes = move path_scratch;
         |byte_buffers|::buffer_clear(@mutable scratch_work);
@@ -2199,7 +2277,8 @@ machine parse_root_imports(
         started: bool8
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match cursor < tokens.count {
             false -> cursor,
             true -> {
@@ -2231,7 +2310,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let component_end_token: u64 = consume_component_end(source, tokens, cursor, 0u64, false);
         let outcome: ParseImportsOutcome = match component_end_token > cursor && component_end_token < tokens.count {
             false -> ParseImportsOutcome::SyntaxError { graph: move graph, path_scratch: move path_scratch },
@@ -2360,7 +2440,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseImportsOutcome = match after_dot < tokens.count && token_equals(source, tokens, after_dot, "omg") {
             false -> ParseImportsOutcome::SyntaxError { graph: move graph, path_scratch: move path_scratch },
             true -> {
@@ -2442,7 +2523,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ParseImportsOutcome = match package_start <= package_end && package_end <= source.length && alias_start <= alias_end && alias_end <= source.length {
             false -> ParseImportsOutcome::SyntaxError { graph: move graph, path_scratch: move path_scratch },
             true -> {
@@ -2521,7 +2603,8 @@ machine parse_root_imports(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let path_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_scratch.run);
         let path_bytes: @[u8] = @path_backing_bytes[0..|byte_buffers|::min_u64(path_scratch.length, path_backing_bytes.length)];
         let outcome: ParseImportsOutcome = match |runtime|::arena_push_bytes(move arena, alias_bytes) {
@@ -2599,7 +2682,8 @@ machine collect_build_entry_calls(
     entry_call_offsets: @mutable |runtime|::RecordList
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     entry_call_offsets.count = 0u64;
     scan_root_items(source, tokens, 0u64, 0u64, entry_call_offsets)
 
@@ -2607,7 +2691,8 @@ machine collect_build_entry_calls(
         offsets: @mutable |runtime|::RecordList,
         offset: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let index: u64 = offsets.count;
         let outcome: bool8 = match ((index +| 1u64) *| 8u64) <= offsets.storage.length {
             false -> false,
@@ -2627,7 +2712,8 @@ machine collect_build_entry_calls(
         depth: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match depth > 0u64 && cursor < tokens.count {
             false -> cursor,
             true -> {
@@ -2653,7 +2739,8 @@ machine collect_build_entry_calls(
         paren_depth: u64
     ) -> i64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: i64 = match cursor < tokens.count {
             false -> -1i64,
             true -> {
@@ -2697,7 +2784,8 @@ machine collect_build_entry_calls(
         entry_call_offsets: @mutable |runtime|::RecordList
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         let first_inner: u64 = body_open +| 1u64;
         let outcome: bool8 = match first_inner < tokens.count {
             false -> true,
@@ -2720,7 +2808,8 @@ machine collect_build_entry_calls(
             expr_start: u64
         ) -> bool8
             terminates?
-            reaches none {
+            reaches none
+        {
             // Check Build::dependency( ... ) or |alias|::add( ... ) or generic ident/qualified call
             let outcome: bool8 = match expr_start +| 4u64 <= tokens.count && token_equals(source, tokens, expr_start, "Build") && token_equals(
                     source,
@@ -2755,7 +2844,8 @@ machine collect_build_entry_calls(
             entry_call_offsets: @mutable |runtime|::RecordList
         ) -> bool8
             terminates?
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match cursor < tokens.count {
                 false -> true,
                 true -> {
@@ -2907,7 +2997,8 @@ machine collect_build_entry_calls(
         entry_call_offsets: @mutable |runtime|::RecordList
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match cursor < tokens.count {
             false -> true,
             true -> {
@@ -2964,7 +3055,8 @@ machine is_direct_entry_call(
     offset: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     check_at(entry_call_offsets, offset, 0u64)
 
     machine check_at(
@@ -2973,7 +3065,8 @@ machine is_direct_entry_call(
         position: u64
     ) -> bool8
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: bool8 = match position < offsets.count {
             false -> false,
             true ->
@@ -2995,7 +3088,8 @@ machine tokens_match_2(
     first: @[u8],
     second: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     start +| 2u64 <= tokens.count && token_equals(source, tokens, start, first) && token_equals(source, tokens, start +| 1u64, second)
 }
 
@@ -3007,7 +3101,8 @@ machine tokens_match_3(
     second: @[u8],
     third: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     tokens_match_2(source, tokens, start, first, second) && start +| 3u64 <= tokens.count && token_equals(source, tokens, start +| 2u64, third)
 }
 
@@ -3020,7 +3115,8 @@ machine tokens_match_4(
     third: @[u8],
     fourth: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     tokens_match_3(source, tokens, start, first, second, third) && start +| 4u64 <= tokens.count && token_equals(source, tokens, start +| 3u64, fourth)
 }
 
@@ -3035,7 +3131,8 @@ machine tokens_match_6(
     fifth: @[u8],
     sixth: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     tokens_match_4(source, tokens, start, first, second, third, fourth) && start +| 6u64 <= tokens.count && token_equals(source, tokens, start +| 4u64, fifth)
         && token_equals(source, tokens, start +| 5u64, sixth)
 }
@@ -3046,7 +3143,8 @@ machine is_closing_brace_or_comma_brace(
     start: u64,
     limit: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let bounded_limit: u64 = |byte_buffers|::min_u64(limit, tokens.count);
     (start < bounded_limit && token_equals(source, tokens, start, "}")) || (start +| 2u64 <= bounded_limit && tokens_match_2(source, tokens, start, ",", "}"))
 }
@@ -3058,7 +3156,8 @@ machine match_record_literal_value(
     value_index: u64,
     value_limit: u64
 ) -> |runtime|::TextSpan
-    reaches none {
+    reaches none
+{
     let invalid: |runtime|::TextSpan = |runtime|::TextSpan { offset: 0u64, length: 0u64 };
     let bounded_limit: u64 = |byte_buffers|::min_u64(value_limit, tokens.count);
     let outcome: |runtime|::TextSpan = match value_index < bounded_limit && token_has_literal(tokens, value_index) && is_closing_brace_or_comma_brace(
@@ -3088,7 +3187,8 @@ machine is_imported_dependency_alias(
     alias: @[u8]
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     check_alias(graph, import_start, import_count, alias)
 
     machine check_alias(
@@ -3098,7 +3198,8 @@ machine is_imported_dependency_alias(
         alias: @[u8]
     ) -> bool8
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
@@ -3130,7 +3231,8 @@ machine find_unique_binding(
     name: @[u8]
 ) -> |runtime|::TextSpan
     terminates?
-    reaches none {
+    reaches none
+{
     // Returns token index range encoded as offset=expr_start_tok, length=expr_tok_count.
     let invalid: |runtime|::TextSpan = |runtime|::TextSpan { offset: 0u64, length: 0u64 };
     let first_index: i64 = find_declaration(source, tokens, before_limit, name, 0u64);
@@ -3174,7 +3276,8 @@ machine find_unique_binding(
         position: u64
     ) -> i64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: i64 = match position +| 2u64 <= limit {
             false -> -1i64,
             true ->
@@ -3198,7 +3301,8 @@ machine find_unique_binding(
         target: @[u8]
     ) -> i64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: i64 = match position < limit {
             false -> -1i64,
             true ->
@@ -3221,7 +3325,8 @@ machine resolve_lexical_relative_directory(
     out_buffer: @mutable |byte_buffers|::DynamicBytes
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     |byte_buffers|::buffer_clear(out_buffer);
     let reject: bool8 = relative_path.length == 0u64 || relative_path[0] == 47u8 || contains_backslash_or_colon(relative_path, 0u64);
     let outcome: bool8 = match reject {
@@ -3241,7 +3346,8 @@ machine resolve_lexical_relative_directory(
         position: u64
     ) -> bool8
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: bool8 = match position < bytes.length {
             false -> false,
             true ->
@@ -3256,7 +3362,8 @@ machine resolve_lexical_relative_directory(
     machine pop_path_segment(
         out_buffer: @mutable |byte_buffers|::DynamicBytes
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match out_buffer.length > 0u64 {
             false -> false,
             true -> {
@@ -3280,7 +3387,8 @@ machine resolve_lexical_relative_directory(
         out_buffer: @mutable |byte_buffers|::DynamicBytes
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match start <= relative_path.length {
             false -> true,
             true -> {
@@ -3358,7 +3466,8 @@ machine resolve_dependency_source_into_scratch(
     out_buffer: @mutable |byte_buffers|::DynamicBytes
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     |byte_buffers|::buffer_clear(out_buffer);
     let mutable_argument_range: |runtime|::TextSpan = select_argument_range(source, tokens, call_index, arg_start, token_limit);
     let range_after_wrapper: |runtime|::TextSpan = unwrap_from_source(source, tokens, graph, import_start, import_count, mutable_argument_range);
@@ -3427,12 +3536,18 @@ machine resolve_dependency_source_into_scratch(
         token_limit: u64
     ) -> |runtime|::TextSpan
         terminates?
-        reaches none {
+        reaches none
+    {
         let count_avail: u64 = match arg_start < token_limit {
             true -> token_limit - arg_start,
             false -> 0u64
         };
-        let outcome: |runtime|::TextSpan = match count_avail >= 2u64 && (token_equals(source, tokens, arg_start +| 1u64, ",") || token_equals(source, tokens, arg_start +| 1u64, ")")) {
+        let outcome: |runtime|::TextSpan = match count_avail >= 2u64 && (token_equals(source, tokens, arg_start +| 1u64, ",") || token_equals(
+                source,
+                tokens,
+                arg_start +| 1u64,
+                ")"
+            )) {
             false -> |runtime|::TextSpan { offset: arg_start, length: count_avail },
             true -> {
                 let arg_span: |runtime|::TextSpan = token_spelling_span(source.length, tokens, arg_start);
@@ -3451,14 +3566,20 @@ machine resolve_dependency_source_into_scratch(
         range: |runtime|::TextSpan
     ) -> |runtime|::TextSpan
         terminates?
-        reaches none {
+        reaches none
+    {
         let start: u64 = range.offset;
-        let outcome: |runtime|::TextSpan = match range.length >= 6u64 && token_equals(source, tokens, start, "|") && token_equals(source, tokens, start +| 2u64, "|") && token_equals(
+        let outcome: |runtime|::TextSpan = match range.length >= 6u64 && token_equals(source, tokens, start, "|") && token_equals(
                 source,
                 tokens,
-                start +| 3u64,
-                "::"
-            ) && token_equals(source, tokens, start +| 4u64, "from_source") && token_equals(source, tokens, start +| 5u64, "(") {
+                start +| 2u64,
+                "|"
+            ) && token_equals(source, tokens, start +| 3u64, "::") && token_equals(source, tokens, start +| 4u64, "from_source") && token_equals(
+                source,
+                tokens,
+                start +| 5u64,
+                "("
+            ) {
             false -> range,
             true -> {
                 let alias_span: |runtime|::TextSpan = token_spelling_span(source.length, tokens, start +| 1u64);
@@ -3510,7 +3631,8 @@ machine extract_registrations(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let parent_length: u64 = parent_slash_trim_length(repo_relative_file);
     let parent_directory: @[u8] = @repo_relative_file[0..parent_length];
     let path_start: u64 = graph.paths.count;
@@ -3542,7 +3664,8 @@ machine extract_registrations(
         file: @[u8]
     ) -> u64
         reaches none
-        ensures result <= file.length {
+        ensures result <= file.length
+    {
         let outcome: u64 = match |byte_buffers|::rfind_byte(file, 47u8) {
             |byte_buffers|::FindOutcome::NotFound -> 0u64,
             |byte_buffers|::FindOutcome::Found { index as slash_position } ->
@@ -3562,7 +3685,8 @@ machine extract_registrations(
     ) -> |dependencies|::ViolationListOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         mutable digits: [u8; 24];
         let digit_count: u64 = |byte_buffers|::format_u64(line_number, @mutable digits[..]);
         |dependencies|::violations_push_joined4(move violations, repo_relative_file, ":", @digits[0..digit_count], suffix)
@@ -3593,7 +3717,8 @@ machine extract_registrations(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: RegistrationScanOutcome = match token_index < tokens.count {
             false ->
                 RegistrationScanOutcome::Ok {
@@ -3681,7 +3806,8 @@ machine extract_registrations(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let package_value_span: |runtime|::TextSpan = match tokens_match_6(
                 source,
                 tokens,
@@ -3810,7 +3936,8 @@ machine extract_registrations(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let is_build_dependency: bool8 = tokens_match_3(source, tokens, token_index, "Build", "::", "dependency");
         let is_alias_add: bool8 = match !is_build_dependency && token_index +| 5u64 <= tokens.count && token_equals(source, tokens, token_index, "|")
                 && token_equals(source, tokens, token_index +| 2u64, "|") && token_equals(source, tokens, token_index +| 3u64, "::") && token_equals(
@@ -4003,21 +4130,24 @@ machine extract_registrations(
 machine is_build_manifest_path(
     repo_relative_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(repo_relative_path, "build.omg") || |byte_buffers|::ends_with(repo_relative_path, "/build.omg")
 }
 
 machine is_product_manifest_path(
     repo_relative_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(repo_relative_path, "product.omg") || |byte_buffers|::ends_with(repo_relative_path, "/product.omg")
 }
 
 machine is_subsystem_build_manifest_path(
     repo_relative_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::starts_with(repo_relative_path, "source/subsystems/") && is_build_manifest_path(repo_relative_path)
 }
 
@@ -4028,7 +4158,8 @@ machine fail_read(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     source_graph_release(move graph);
     SourceGraphReadOutcome::Failed { violations: move violations }
 }
@@ -4041,7 +4172,8 @@ public machine read(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     blocks? read_tree(root, "source/subsystems", move violations)
 }
 
@@ -4054,7 +4186,8 @@ public machine read_tree(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let outcome: SourceGraphReadOutcome = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(4096u64, root.length +| tree.length +| 64u64)) {
         |byte_buffers|::BufferCreateOutcome::Failed -> SourceGraphReadOutcome::Failed { violations: move violations },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as subsystems_directory_initial } -> {
@@ -4088,7 +4221,8 @@ public machine read_tree(
         root: @[u8],
         relative_subpath: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
         let separator: @[u8] = match is_windows {
             true -> "\\",
@@ -4124,7 +4258,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let subsystems_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@subsystems_directory_work.run);
         let subsystems_directory: @[u8] = @subsystems_backing_bytes[0..|byte_buffers|::min_u64(subsystems_directory_work.length, subsystems_backing_bytes.length)];
         let outcome: SourceGraphReadOutcome = match |runtime|::arena_create(65536u64) {
@@ -4182,7 +4317,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |dependencies|::ViolationListOutcome = match index < walk_violations.count {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true ->
@@ -4218,7 +4354,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let violations_after_walk: |dependencies|::ViolationListOutcome = append_walk_violations(@path_arena, @walk_violations, 0u64, move violations);
         |runtime|::record_list_release(move walk_violations);
         let outcome: SourceGraphReadOutcome = match violations_after_walk {
@@ -4285,7 +4422,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let SourceGraph {
             arena as graph_arena,
             modules as graph_modules,
@@ -4356,7 +4494,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: SourceGraphReadOutcome = match file_index < file_spans.count {
             false -> {
                 scratch_release(move scratch);
@@ -4436,7 +4575,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable next_scratch_base: ParseScratch = move scratch;
         let wrote_norm: bool8 = normalize_slash_path_to_buffer(relative_slice, @mutable next_scratch_base.path_buffer);
         let outcome: SourceGraphReadOutcome = match wrote_norm {
@@ -4454,7 +4594,8 @@ public machine read_tree(
         target: @mutable |byte_buffers|::DynamicBytes
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         |byte_buffers|::buffer_clear(target);
         copy_posix_step(source_file_path, 0u64, target)
 
@@ -4464,7 +4605,8 @@ public machine read_tree(
             target: @mutable |byte_buffers|::DynamicBytes
         ) -> bool8
             reaches none
-            terminates? {
+            terminates?
+        {
             let outcome: bool8 = match position < source_file_path.length {
                 false -> true,
                 true -> {
@@ -4497,7 +4639,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable restored: ParseScratch = move scratch;
         let read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(source_file_path, move restored.file_buffer);
         let outcome: SourceGraphReadOutcome = match read_outcome {
@@ -4545,7 +4688,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable restored: ParseScratch = move scratch;
         let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.file_buffer.run);
         let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(restored.file_buffer.length, source_backing_bytes.length)];
@@ -4649,7 +4793,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable restored: ParseScratch = move scratch;
         let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
@@ -4738,7 +4883,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable restored: ParseScratch = move scratch;
         let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
@@ -4807,7 +4953,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@scratch.path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(scratch.path_buffer.length, current_path_bytes.length)];
         let pushed: SourceGraphPushOutcome = push_parsed_module(
@@ -4844,7 +4991,8 @@ public machine read_tree(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let SourceGraph { arena, modules, imports, paths } = move graph;
         let outcome: SourceGraphPushOutcome = match |runtime|::arena_push_bytes(move arena, file) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
@@ -4905,7 +5053,8 @@ public machine read_tree(
         needle: @[u8]
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         needle.length == 0u64 || (haystack.length >= needle.length && check_at(haystack, needle, 0u64))
 
         machine check_at(
@@ -4914,7 +5063,8 @@ public machine read_tree(
             position: u64
         ) -> bool8
             reaches none
-            terminates? {
+            terminates?
+        {
             let outcome: bool8 = match needle.length <= haystack.length && position <= haystack.length - needle.length {
                 false -> false,
                 true ->
@@ -4935,7 +5085,8 @@ public machine source_graph_finalize_sorted(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SourceGraph {
         arena as graph_arena,
         modules as graph_modules,
@@ -4999,7 +5150,8 @@ public machine source_graph_parse_module_text(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: SourceGraphReadOutcome = match scratch_create(|byte_buffers|::max_u64(source_bytes.length +| 64u64, 4096u64)) {
         ParseScratchCreateOutcome::Failed -> fail_read(move graph, move violations),
         ParseScratchCreateOutcome::Ok { scratch as initial_scratch } ->
@@ -5021,7 +5173,8 @@ public machine source_graph_parse_module_text(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let ParseScratch {
             file_buffer,
             path_buffer,
@@ -5136,7 +5289,8 @@ public machine source_graph_parse_module_text(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let is_entry_manifest: bool8 = is_build_manifest_path(repo_relative_file) || is_product_manifest_path(repo_relative_file);
         let is_product_manifest: bool8 = is_subsystem_build_manifest_path(repo_relative_file);
         mutable next_calls: |runtime|::RecordList = move entry_call_offsets;
@@ -5219,7 +5373,8 @@ public machine source_graph_parse_module_text(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let decoded_bytes: @[u8] = |pages|::as_slice::<u8>(@decoded_literals.run);
         let decoded_slice: @[u8] = @decoded_bytes[0..|byte_buffers|::min_u64(decoded_literals.length, decoded_bytes.length)];
         let registration_outcome: RegistrationScanOutcome = extract_registrations(
@@ -5281,7 +5436,8 @@ public machine source_graph_parse_module_text(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let SourceGraph { arena, modules, imports, paths } = move graph;
         let outcome: SourceGraphReadOutcome = match |runtime|::arena_push_bytes(move arena, file) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->

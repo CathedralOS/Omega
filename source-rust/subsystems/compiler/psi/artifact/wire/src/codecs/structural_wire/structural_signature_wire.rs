@@ -474,8 +474,8 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[21])).is_err());
         assert!(Execution::read(&mut Reader::new(&[21, 16])).is_err());
         assert!(Execution::read(&mut Reader::new(&[22])).is_err());
-        for (tag, op) in CoreEachOperation::ALL.into_iter().enumerate() {
-            let value = CheckedBoundaryExecution::CoreEach(op);
+        for (tag, operation) in CoreEachOperation::ALL.into_iter().enumerate() {
+            let value = CheckedBoundaryExecution::CoreEach(operation);
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();
             let bytes = writer.finish();

@@ -96,7 +96,7 @@ public data ProductOperandRoute [copy] {
 
 // Mirrors `ReconciledPackageImportRequest::exact_file` ownership and dependency-build checks.
 public machine validate_reconciled_import_file(
-    req: ReconciledPackageImportRequest,
+    reconciled_package_import_request: ReconciledPackageImportRequest,
     selected_is_dep_build: bool8,
     selected_has_owner: bool8,
     selected_owner: u64,
@@ -106,19 +106,19 @@ public machine validate_reconciled_import_file(
     resolved_owner: u64,
     resolved_is_dep_build: bool8
 ) -> u8 {
-    let outcome: u8 = match req.dependency_build_forbidden && selected_is_dep_build {
+    let outcome: u8 = match reconciled_package_import_request.dependency_build_forbidden && selected_is_dep_build {
         true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
         false -> {
-            match selected_has_owner && selected_owner == req.package_id {
+            match selected_has_owner && selected_owner == reconciled_package_import_request.package_id {
                 false -> IMPORT_ERR_FOREIGN_SOURCE_OWNER,
                 true -> {
                     match resolved_exists && resolved_differs {
                         false -> IMPORT_OK,
                         true -> {
-                            match resolved_has_owner && resolved_owner == req.package_id {
+                            match resolved_has_owner && resolved_owner == reconciled_package_import_request.package_id {
                                 false -> IMPORT_ERR_FOREIGN_SOURCE_OWNER,
                                 true -> {
-                                    match req.dependency_build_forbidden && resolved_is_dep_build {
+                                    match reconciled_package_import_request.dependency_build_forbidden && resolved_is_dep_build {
                                         true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
                                         false -> IMPORT_OK
                                     }
@@ -187,14 +187,14 @@ public machine contract_closure_len(
 // Mirrors `source_targets` order-preserving profile deduplication in `source_targets.rs`.
 public machine dedup_profiles_preserving_order(
     profiles: @[u16],
-    profile_len: u64,
+    profile_length: u64,
     out_profiles: @mutable [u16]
 ) -> u64
-    requires profile_len <= profiles.length
-    requires profile_len <= out_profiles.length
-    ensures result <= profile_len
+    requires profile_length <= profiles.length
+    requires profile_length <= out_profiles.length
+    ensures result <= profile_length
 {
-    dedup_profiles_loop(profiles, profile_len, 0u64, out_profiles, 0u64)
+    dedup_profiles_loop(profiles, profile_length, 0u64, out_profiles, 0u64)
 }
 
 machine contains_profile(
@@ -221,27 +221,27 @@ machine contains_profile(
 
 machine dedup_profiles_loop(
     profiles: @[u16],
-    profile_len: u64,
+    profile_length: u64,
     index: u64,
     out_profiles: @mutable [u16],
     written: u64
 ) -> u64
-    requires profile_len <= profiles.length
-    requires profile_len <= out_profiles.length
-    requires index <= profile_len
+    requires profile_length <= profiles.length
+    requires profile_length <= out_profiles.length
+    requires index <= profile_length
     requires written <= index
-    ensures result <= profile_len
-    terminates by profile_len - index
+    ensures result <= profile_length
+    terminates by profile_length - index
 {
-    let outcome: u64 = match index < profile_len {
+    let outcome: u64 = match index < profile_length {
         false -> written,
         true -> {
             let position: u16 = profiles[index];
             match contains_profile(out_profiles, written, 0u64, position) {
-                true -> dedup_profiles_loop(profiles, profile_len, index + 1u64, out_profiles, written),
+                true -> dedup_profiles_loop(profiles, profile_length, index + 1u64, out_profiles, written),
                 false -> {
                     out_profiles[written] = position;
-                    dedup_profiles_loop(profiles, profile_len, index + 1u64, out_profiles, written + 1u64)
+                    dedup_profiles_loop(profiles, profile_length, index + 1u64, out_profiles, written + 1u64)
                 }
             }
         }
@@ -264,7 +264,7 @@ machine supplier_scan(
     count: u64,
     index: u64,
     found_one: bool8,
-    found_pkg: u64,
+    found_package: u64,
     found_root: u64
 ) -> ContractSupplierResult
     requires count <= candidates.length
@@ -276,7 +276,7 @@ machine supplier_scan(
             match found_one {
                 true -> ContractSupplierResult {
                         status: SUPPLIER_UNIQUE,
-                        package_id: found_pkg,
+                        package_id: found_package,
                         root_handle: found_root
                     },
                 false -> ContractSupplierResult { status: SUPPLIER_NONE, package_id: 0u64, root_handle: 0u64 }
@@ -285,7 +285,7 @@ machine supplier_scan(
         false -> {
             let third: PackageContractCandidate = candidates[index];
             match third.matches_closure {
-                false -> supplier_scan(candidates, count, index + 1u64, found_one, found_pkg, found_root),
+                false -> supplier_scan(candidates, count, index + 1u64, found_one, found_package, found_root),
                 true -> {
                     match found_one {
                         true -> ContractSupplierResult {
@@ -400,8 +400,8 @@ machine validate_partition_plan(
     index: u64,
     seen_mask: u16,
     supplier_status_by_contract: @[u8],
-    pkg_rem: u64,
-    tc_rem: u64
+    package_remaining: u64,
+    tc_remaining: u64
 ) -> SeedPlanOutcome
     requires count <= collected.length
     requires index <= count
@@ -440,7 +440,7 @@ machine validate_partition_plan(
                         _ -> {
                             match st == SUPPLIER_UNIQUE {
                                 true -> {
-                                    match pkg_rem == 0u64 {
+                                    match package_remaining == 0u64 {
                                         true ->
                                             SeedPlanOutcome {
                                                 status: SEED_ERR_CAPACITY,
@@ -455,13 +455,13 @@ machine validate_partition_plan(
                                                 index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
-                                                pkg_rem - 1u64,
-                                                tc_rem
+                                                package_remaining - 1u64,
+                                                tc_remaining
                                             )
                                     }
                                 },
                                 false -> {
-                                    match tc_rem == 0u64 {
+                                    match tc_remaining == 0u64 {
                                         true ->
                                             SeedPlanOutcome {
                                                 status: SEED_ERR_CAPACITY,
@@ -476,8 +476,8 @@ machine validate_partition_plan(
                                                 index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
-                                                pkg_rem,
-                                                tc_rem - 1u64
+                                                package_remaining,
+                                                tc_remaining - 1u64
                                             )
                                     }
                                 }
@@ -536,22 +536,22 @@ machine partition_seeded_contracts(
     index: u64,
     seen_mask: u16,
     supplier_status_by_contract: @[u8],
-    out_pkg: @mutable [u8],
-    pkg_len: u64,
+    output_package: @mutable [u8],
+    package_length: u64,
     out_tc: @mutable [u8],
     tc_len: u64
 ) -> SeedPlanOutcome
     requires count <= collected.length
     requires index <= count
     requires supplier_status_by_contract.length >= CONTRACT_COUNT
-    requires pkg_len <= out_pkg.length
+    requires package_length <= output_package.length
     requires tc_len <= out_tc.length
     terminates by count - index
 {
     let outcome: SeedPlanOutcome = match index == count {
         true -> SeedPlanOutcome {
                 status: SEED_OK,
-                package_seeded_count: pkg_len,
+                package_seeded_count: package_length,
                 toolchain_seeded_count: tc_len,
                 seen_mask: seen_mask
             },
@@ -560,9 +560,10 @@ machine partition_seeded_contracts(
             let ci: u64 = byte as u64;
             let bit: u16 = contract_bit(byte);
             match ci >= CONTRACT_COUNT || (seen_mask & bit) != 0 {
-                true -> SeedPlanOutcome {
+                true ->
+                    SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
-                        package_seeded_count: pkg_len,
+                        package_seeded_count: package_length,
                         toolchain_seeded_count: tc_len,
                         seen_mask: seen_mask
                     },
@@ -573,31 +574,31 @@ machine partition_seeded_contracts(
                         st == SUPPLIER_ERR_AMBIGUOUS ->
                             SeedPlanOutcome {
                                 status: SEED_ERR_AMBIGUOUS_SUPPLIER,
-                                package_seeded_count: pkg_len,
+                                package_seeded_count: package_length,
                                 toolchain_seeded_count: tc_len,
                                 seen_mask: seen_mask
                             },
                         _ -> {
                             match st == SUPPLIER_UNIQUE {
                                 true -> {
-                                    match pkg_len == out_pkg.length {
+                                    match package_length == output_package.length {
                                         true ->
                                             SeedPlanOutcome {
                                                 status: SEED_ERR_CAPACITY,
-                                                package_seeded_count: pkg_len,
+                                                package_seeded_count: package_length,
                                                 toolchain_seeded_count: tc_len,
                                                 seen_mask: seen_mask
                                             },
                                         false -> {
-                                            out_pkg[pkg_len] = byte;
+                                            output_package[package_length] = byte;
                                             partition_seeded_contracts(
                                                 collected,
                                                 count,
                                                 index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
-                                                out_pkg,
-                                                pkg_len + 1u64,
+                                                output_package,
+                                                package_length + 1u64,
                                                 out_tc,
                                                 tc_len
                                             )
@@ -609,7 +610,7 @@ machine partition_seeded_contracts(
                                         true ->
                                             SeedPlanOutcome {
                                                 status: SEED_ERR_CAPACITY,
-                                                package_seeded_count: pkg_len,
+                                                package_seeded_count: package_length,
                                                 toolchain_seeded_count: tc_len,
                                                 seen_mask: seen_mask
                                             },
@@ -621,8 +622,8 @@ machine partition_seeded_contracts(
                                                 index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
-                                                out_pkg,
-                                                pkg_len,
+                                                output_package,
+                                                package_length,
                                                 out_tc,
                                                 tc_len + 1u64
                                             )
@@ -687,38 +688,38 @@ machine merge_captured_run(
     right: u64,
     li: u64,
     ri: u64,
-    out: u64
+    output: u64
 )
     requires mid <= right && right <= source.length && right <= destination.length
-    requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
+    requires li <= mid && mid <= ri && ri <= right && output <= right
+    terminates by right - output
 {
-    match out < right {
+    match output < right {
         false -> {},
         true ->
             match li < mid && ri < right {
                 true ->
                     match source[ri].key < source[li].key {
                         true -> {
-                            destination[out] = source[ri];
-                            merge_captured_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
+                            destination[output] = source[ri];
+                            merge_captured_run(source, destination, mid, right, li, ri + 1u64, output + 1u64)
                         },
                         false -> {
-                            destination[out] = source[li];
-                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[output] = source[li];
+                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, output + 1u64)
                         }
                     },
                 false ->
                     match li < mid {
                         true -> {
-                            destination[out] = source[li];
-                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[output] = source[li];
+                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, output + 1u64)
                         },
                         false ->
                             match ri < right {
                                 true -> {
-                                    destination[out] = source[ri];
-                                    merge_captured_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
+                                    destination[output] = source[ri];
+                                    merge_captured_run(source, destination, mid, right, li, ri + 1u64, output + 1u64)
                                 },
                                 false -> {}
                             }
@@ -738,11 +739,11 @@ machine merge_captured_pass(
     requires width > 0u64 && width <= byte_length && position <= byte_length
     terminates by byte_length - position
 {
-    let remaining_after_pos: u64 = byte_length - position;
-    match remaining_after_pos <= width {
+    let remaining_after_position: u64 = byte_length - position;
+    match remaining_after_position <= width {
         true -> copy_captured_range(source, destination, position, byte_length),
         false -> {
-            let tail_after_mid: u64 = remaining_after_pos - width;
+            let tail_after_mid: u64 = remaining_after_position - width;
             let mid_index: u64 = byte_length - tail_after_mid;
             match position <= mid_index && mid_index <= byte_length {
                 false -> {},
@@ -828,32 +829,32 @@ public machine finalize_captured_entries_last_wins_with_scratch(
 machine compact_last_wins(
     entries: @mutable [CapturedEntryKeyed],
     byte_length: u64,
-    read_idx: u64,
-    kept_idx: u64
+    read_index: u64,
+    kept_index: u64
 ) -> u64
     requires byte_length <= entries.length
     requires byte_length > 0u64
-    requires read_idx <= byte_length
-    requires kept_idx < read_idx
+    requires read_index <= byte_length
+    requires kept_index < read_index
     ensures result <= byte_length
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx < byte_length {
+    let outcome: u64 = match read_index < byte_length {
         false -> {
-            kept_idx + 1u64
+            kept_index + 1u64
         },
         true -> {
-            let current: CapturedEntryKeyed = entries[read_idx];
-            let prev: CapturedEntryKeyed = entries[kept_idx];
-            match current.key == prev.key {
+            let current: CapturedEntryKeyed = entries[read_index];
+            let previous_captured_entry_keyed: CapturedEntryKeyed = entries[kept_index];
+            match current.key == previous_captured_entry_keyed.key {
                 true -> {
-                    entries[kept_idx] = current;
-                    compact_last_wins(entries, byte_length, read_idx + 1u64, kept_idx)
+                    entries[kept_index] = current;
+                    compact_last_wins(entries, byte_length, read_index + 1u64, kept_index)
                 },
                 false -> {
-                    let next_kept: u64 = kept_idx + 1u64;
+                    let next_kept: u64 = kept_index + 1u64;
                     entries[next_kept] = current;
-                    compact_last_wins(entries, byte_length, read_idx + 1u64, next_kept)
+                    compact_last_wins(entries, byte_length, read_index + 1u64, next_kept)
                 }
             }
         }

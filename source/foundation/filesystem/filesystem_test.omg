@@ -2,19 +2,19 @@
 // `file_publication.omg`, `temporary_directory.omg`, `bound_directory.omg`,
 // `lock_file.omg`) mirroring `source-rust/foundation/filesystem/` tests.
 
-use directories/directory_mappings.omg as dm;
-use filesystem.omg as fsep;
-use files/record_file.omg as rf;
-use files/file_publication.omg as fp;
-use directories/temporary_directory.omg as td;
-use directories/bound_directory.omg as bd;
-use files/lock_file.omg as lf;
-use capabilities/capability_and_custody.omg as cap;
-use capabilities/windows_capability.omg as wcap;
-use capabilities/host_capability.omg as host_cap;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/filesystem/filesystem.omg as sys_fs;
+use directories/directory_mappings.omg;
+use filesystem.omg;
+use files/record_file.omg;
+use files/file_publication.omg;
+use directories/temporary_directory.omg;
+use directories/bound_directory.omg;
+use files/lock_file.omg;
+use capabilities/capability_and_custody.omg;
+use capabilities/windows_capability.omg;
+use capabilities/host_capability.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {system}/filesystem/filesystem.omg as system_filesystem;
 use {system}/filesystem/filesystem_host.omg as sys_paths;
 
 public trait FilesystemTests {
@@ -26,7 +26,7 @@ public trait FilesystemHostTests {
     machine run()
         blocks?
         terminates?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap;
 }
 
@@ -48,142 +48,175 @@ public machine test_remount_attenuation_and_shadowing()
     satisfies FilesystemTests::run
     crashes? Trap
 {
-    mutable incoming_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable incoming_entries: [|dm|::MountEntry; 16];
+    mutable incoming_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable incoming_entries: [|directory_mappings|::MountEntry; 16];
     mutable incoming_pool: [u8; 512];
-    require_true(|dm|::mappings_header_is_empty(@incoming_h));
-    require_true(|dm|::mappings_insert_slice(
+    require_true(|directory_mappings|::mappings_header_is_empty(@incoming_h));
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/",
         1u64,
-        |dm|::ACCESS_READ_WRITE,
+        |directory_mappings|::ACCESS_READ_WRITE,
         false
-    ) == |dm|::MAP_OK);
-    require_true(!|dm|::mappings_header_is_empty(@incoming_h));
-    require_true(|dm|::mappings_insert_slice(
+    ) == |directory_mappings|::MAP_OK);
+    require_true(!|directory_mappings|::mappings_header_is_empty(@incoming_h));
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/sdk/headers",
         2u64,
-        |dm|::ACCESS_READ_WRITE,
+        |directory_mappings|::ACCESS_READ_WRITE,
         false
-    ) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/sdk/bin",
         3u64,
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         false
-    ) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/sdk-next",
         4u64,
-        |dm|::ACCESS_READ_WRITE,
+        |directory_mappings|::ACCESS_READ_WRITE,
         false
-    ) == |dm|::MAP_OK);
+    ) == |directory_mappings|::MAP_OK);
     // Multi-mount predecessor fast path and hyphenated sibling fallback (`'-' < '/'`).
-    let pred_hit: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@incoming_h, @incoming_entries[..], @incoming_pool[..], "/sdk/headers/a.h", false);
-    require_true(pred_hit.status == |dm|::MAP_OK && pred_hit.backing_id == 2u64 && pred_hit.rel_start == 13u64 && pred_hit.rel_len == 3u64);
-    let sibling_fallback: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(
+    let pred_hit: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @incoming_h,
+        @incoming_entries[..],
+        @incoming_pool[..],
+        "/sdk/headers/a.h",
+        false
+    );
+    require_true(pred_hit.status == |directory_mappings|::MAP_OK && pred_hit.backing_id == 2u64 && pred_hit.rel_start == 13u64 && pred_hit.rel_len == 3u64);
+    let sibling_fallback: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
         @incoming_h,
         @incoming_entries[..],
         @incoming_pool[..],
         "/sdk/other/file",
         false
     );
-    require_true(sibling_fallback.status == |dm|::MAP_OK && sibling_fallback.backing_id == 1u64 && sibling_fallback.rel_start == 1u64 && sibling_fallback.rel_len == 14u64);
+    require_true(sibling_fallback.status == |directory_mappings|::MAP_OK && sibling_fallback.backing_id == 1u64 && sibling_fallback.rel_start == 1u64
+        && sibling_fallback.rel_len == 14u64);
     // Duplicate guest mount rejected.
-    require_true(|dm|::mappings_insert_slice(
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/sdk/bin",
         9u64,
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         false
-    ) == |dm|::MAP_ERR_ALREADY_EXISTS);
+    ) == |directory_mappings|::MAP_ERR_ALREADY_EXISTS);
     // Non-canonical guest mounts rejected.
-    require_true(|dm|::mappings_insert_slice(
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "relative",
         9u64,
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         false
-    ) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(|dm|::mappings_insert_slice(
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable incoming_h,
         @mutable incoming_entries[..],
         @mutable incoming_pool[..],
         "/sdk/../etc",
         9u64,
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         false
-    ) == |dm|::MAP_ERR_INVALID_INPUT);
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
 
     // Remount `/sdk` at `/` read-only -> keeps root (1), `/headers` (2), `/bin` (3); excludes `/sdk-next` (4).
-    mutable child_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable child_entries: [|dm|::MountEntry; 16];
+    mutable child_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable child_entries: [|directory_mappings|::MountEntry; 16];
     mutable child_pool: [u8; 512];
     mutable scratch: [u8; 512];
-    require_true(|dm|::mappings_remount_slice(
+    require_true(|directory_mappings|::mappings_remount_slice(
         @incoming_h,
         @incoming_entries[..],
         @incoming_pool[..],
         "/sdk",
         "/",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         1u64,
         false,
         @mutable child_h,
         @mutable child_entries[..],
         @mutable child_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_OK);
+    ) == |directory_mappings|::MAP_OK);
     require_true(child_h.count == 3u64);
 
-    let root_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/root", false);
-    require_true(root_resolution.status == |dm|::MAP_OK && root_resolution.backing_id == 1u64 && root_resolution.access == |dm|::ACCESS_READ_ONLY
+    let root_resolution: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/root",
+        false
+    );
+    require_true(root_resolution.status == |directory_mappings|::MAP_OK && root_resolution.backing_id == 1u64 && root_resolution.access == |directory_mappings|::ACCESS_READ_ONLY
         && root_resolution.rel_start == 1u64 && root_resolution.rel_len == 4u64);
 
-    let headers_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/headers/name", false);
-    require_true(headers_resolution.status == |dm|::MAP_OK && headers_resolution.backing_id == 2u64 && headers_resolution.access == |dm|::ACCESS_READ_ONLY
+    let headers_resolution: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/headers/name",
+        false
+    );
+    require_true(headers_resolution.status == |directory_mappings|::MAP_OK && headers_resolution.backing_id == 2u64 && headers_resolution.access == |directory_mappings|::ACCESS_READ_ONLY
         && headers_resolution.rel_start == 9u64 && headers_resolution.rel_len == 4u64);
 
-    let bin_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/bin/tool", false);
-    require_true(bin_resolution.status == |dm|::MAP_OK && bin_resolution.backing_id == 3u64 && bin_resolution.access == |dm|::ACCESS_READ_ONLY
+    let bin_resolution: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/bin/tool",
+        false
+    );
+    require_true(bin_resolution.status == |directory_mappings|::MAP_OK && bin_resolution.backing_id == 3u64 && bin_resolution.access == |directory_mappings|::ACCESS_READ_ONLY
         && bin_resolution.rel_start == 5u64 && bin_resolution.rel_len == 4u64);
 
     // Attempting to escalate read-only child to read-write is refused.
-    mutable escalated_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable escalated_entries: [|dm|::MountEntry; 16];
+    mutable escalated_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable escalated_entries: [|directory_mappings|::MountEntry; 16];
     mutable escalated_pool: [u8; 512];
-    require_true(|dm|::mappings_remount_slice(
+    require_true(|directory_mappings|::mappings_remount_slice(
         @child_h,
         @child_entries[..],
         @child_pool[..],
         "/",
         "/rw",
-        |dm|::ACCESS_READ_WRITE,
+        |directory_mappings|::ACCESS_READ_WRITE,
         1u64,
         false,
         @mutable escalated_h,
         @mutable escalated_entries[..],
         @mutable escalated_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_PERMISSION_DENIED);
+    ) == |directory_mappings|::MAP_ERR_PERMISSION_DENIED);
     // Unknown access tags must be rejected by both insert and remount.
-    require_true(|dm|::mappings_insert_slice(@mutable escalated_h, @mutable escalated_entries[..], @mutable escalated_pool[..], "/bad", 1u64, 2u8, false) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(|dm|::mappings_remount_slice(
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable escalated_h,
+        @mutable escalated_entries[..],
+        @mutable escalated_pool[..],
+        "/bad",
+        1u64,
+        2u8,
+        false
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
+    require_true(|directory_mappings|::mappings_remount_slice(
         @child_h,
         @child_entries[..],
         @child_pool[..],
@@ -196,229 +229,415 @@ public machine test_remount_attenuation_and_shadowing()
         @mutable escalated_entries[..],
         @mutable escalated_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_INVALID_INPUT);
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
 
     // Remount `/` at `/again` read-only -> preserves all 3 mounts under `/again`.
-    mutable same_root_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable same_root_entries: [|dm|::MountEntry; 16];
+    mutable same_root_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable same_root_entries: [|directory_mappings|::MountEntry; 16];
     mutable same_root_pool: [u8; 512];
-    require_true(|dm|::mappings_remount_slice(
+    require_true(|directory_mappings|::mappings_remount_slice(
         @child_h,
         @child_entries[..],
         @child_pool[..],
         "/",
         "/again",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         1u64,
         false,
         @mutable same_root_h,
         @mutable same_root_entries[..],
         @mutable same_root_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_OK);
+    ) == |directory_mappings|::MAP_OK);
     require_true(same_root_h.count == 3u64);
-    let remounted_bin: |dm|::ResolveResult = |dm|::mappings_resolve_entry_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/again/bin", false);
-    require_true(remounted_bin.status == |dm|::MAP_OK && remounted_bin.backing_id == 3u64 && remounted_bin.rel_len == 0u64);
+    let remounted_bin: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_entry_slice(
+        @same_root_h,
+        @same_root_entries[..],
+        @same_root_pool[..],
+        "/again/bin",
+        false
+    );
+    require_true(remounted_bin.status == |directory_mappings|::MAP_OK && remounted_bin.backing_id == 3u64 && remounted_bin.rel_len == 0u64);
     // Resolving a mount root as a file -> MAP_ERR_IS_A_DIRECTORY.
-    require_true(|dm|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/again/bin", false).status == |dm|::MAP_ERR_IS_A_DIRECTORY);
+    require_true(|directory_mappings|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/again/bin", false).status == |directory_mappings|::MAP_ERR_IS_A_DIRECTORY);
     // Path outside `/again` -> MAP_ERR_PERMISSION_DENIED.
-    require_true(|dm|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/other/file", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+    require_true(|directory_mappings|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/other/file", false).status == |directory_mappings|::MAP_ERR_PERMISSION_DENIED);
     // Parent traversal rejected.
-    require_true(|dm|::mappings_resolve_file_slice(@incoming_h, @incoming_entries[..], @incoming_pool[..], "/sdk/../file", false).status == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|directory_mappings|::mappings_resolve_file_slice(@incoming_h, @incoming_entries[..], @incoming_pool[..], "/sdk/../file", false).status == |directory_mappings|::MAP_ERR_INVALID_INPUT);
     // Windows colon check rejects `C:foo` when enabled.
-    require_true(|dm|::valid_components("a/b/c", true));
-    require_true(!|dm|::valid_components("a/C:foo", true));
-    require_true(!|dm|::valid_components("a\\b", false));
+    require_true(|directory_mappings|::valid_components("a/b/c", true));
+    require_true(!|directory_mappings|::valid_components("a/C:foo", true));
+    require_true(!|directory_mappings|::valid_components("a\\b", false));
 
     // Full 16-mount binary search saturation (first, middle, last, missing, capacity).
-    mutable full_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable full_entries: [|dm|::MountEntry; 16];
+    mutable full_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable full_entries: [|directory_mappings|::MountEntry; 16];
     mutable full_pool: [u8; 512];
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m08", 8u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m00", 1u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m15", 16u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m04", 5u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m12", 13u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m02", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m06", 7u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m10", 11u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m14", 15u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m01", 2u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m03", 4u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m05", 6u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m07", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m09", 10u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m11", 12u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m13", 14u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m16", 17u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_CAPACITY);
-    let hit_first: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m00/f", false);
-    require_true(hit_first.status == |dm|::MAP_OK && hit_first.backing_id == 1u64);
-    let hit_mid: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m07/f", false);
-    require_true(hit_mid.status == |dm|::MAP_OK && hit_mid.backing_id == 9u64);
-    let hit_last: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m15/f", false);
-    require_true(hit_last.status == |dm|::MAP_OK && hit_last.backing_id == 16u64);
-    require_true(|dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m99/f", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m08",
+        8u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m00",
+        1u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m15",
+        16u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m04",
+        5u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m12",
+        13u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m02",
+        3u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m06",
+        7u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m10",
+        11u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m14",
+        15u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m01",
+        2u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m03",
+        4u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m05",
+        6u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m07",
+        9u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m09",
+        10u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m11",
+        12u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m13",
+        14u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable full_h,
+        @mutable full_entries[..],
+        @mutable full_pool[..],
+        "/m16",
+        17u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        false
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
+    let hit_first: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @full_h,
+        @full_entries[..],
+        @full_pool[..],
+        "/m00/f",
+        false
+    );
+    require_true(hit_first.status == |directory_mappings|::MAP_OK && hit_first.backing_id == 1u64);
+    let hit_mid: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @full_h,
+        @full_entries[..],
+        @full_pool[..],
+        "/m07/f",
+        false
+    );
+    require_true(hit_mid.status == |directory_mappings|::MAP_OK && hit_mid.backing_id == 9u64);
+    let hit_last: |directory_mappings|::ResolveResult = |directory_mappings|::mappings_resolve_file_slice(
+        @full_h,
+        @full_entries[..],
+        @full_pool[..],
+        "/m15/f",
+        false
+    );
+    require_true(hit_last.status == |directory_mappings|::MAP_OK && hit_last.backing_id == 16u64);
+    require_true(|directory_mappings|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m99/f", false).status == |directory_mappings|::MAP_ERR_PERMISSION_DENIED);
 
     // Failed remount (invalid destination, descendant pool overflow, or invalid src_h.count) must leave dst_h untouched.
-    mutable preserved_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable preserved_entries: [|dm|::MountEntry; 16];
+    mutable preserved_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable preserved_entries: [|directory_mappings|::MountEntry; 16];
     mutable preserved_pool: [u8; 512];
-    require_true(|dm|::mappings_insert_slice(
+    require_true(|directory_mappings|::mappings_insert_slice(
         @mutable preserved_h,
         @mutable preserved_entries[..],
         @mutable preserved_pool[..],
         "/keep",
         42u64,
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         false
-    ) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_remount_slice(
+    ) == |directory_mappings|::MAP_OK);
+    require_true(|directory_mappings|::mappings_remount_slice(
         @child_h,
         @child_entries[..],
         @child_pool[..],
         "/",
         "relative",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         1u64,
         false,
         @mutable preserved_h,
         @mutable preserved_entries[..],
         @mutable preserved_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(preserved_h.count == 1u64 && |dm|::mappings_resolve_file_slice(@preserved_h, @preserved_entries[..], @preserved_pool[..], "/keep/x", false).backing_id == 42u64);
-    let long_dest: [u8; 180] = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    mutable overflow_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable overflow_entries: [|dm|::MountEntry; 16];
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved_h.count == 1u64 && |directory_mappings|::mappings_resolve_file_slice(
+        @preserved_h,
+        @preserved_entries[..],
+        @preserved_pool[..],
+        "/keep/x",
+        false
+    ).backing_id == 42u64);
+    let long_destination: [u8; 180] = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    mutable overflow_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable overflow_entries: [|directory_mappings|::MountEntry; 16];
     mutable overflow_pool: [u8; 512];
-    require_true(|dm|::mappings_remount_slice(
+    require_true(|directory_mappings|::mappings_remount_slice(
         @child_h,
         @child_entries[..],
         @child_pool[..],
         "/",
-        @long_dest[..],
-        |dm|::ACCESS_READ_ONLY,
+        @long_destination[..],
+        |directory_mappings|::ACCESS_READ_ONLY,
         1u64,
         false,
         @mutable overflow_h,
         @mutable overflow_entries[..],
         @mutable overflow_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_CAPACITY);
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
     require_true(overflow_h.count == 0u64 && overflow_h.pool_used == 0u64);
-    mutable bad_src_h: |dm|::DirectoryMappingsHeader = child_h;
-    bad_src_h.count = 17u64;
-    require_true(|dm|::mappings_remount_slice(
-        @bad_src_h,
+    mutable invalid_source_header: |directory_mappings|::DirectoryMappingsHeader = child_h;
+    invalid_source_header.count = 17u64;
+    require_true(|directory_mappings|::mappings_remount_slice(
+        @invalid_source_header,
         @child_entries[..],
         @child_pool[..],
         "/",
         "/ok",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         1u64,
         false,
         @mutable preserved_h,
         @mutable preserved_entries[..],
         @mutable preserved_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(preserved_h.count == 1u64 && |dm|::mappings_resolve_file_slice(@preserved_h, @preserved_entries[..], @preserved_pool[..], "/keep/x", false).backing_id == 42u64);
+    ) == |directory_mappings|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved_h.count == 1u64 && |directory_mappings|::mappings_resolve_file_slice(
+        @preserved_h,
+        @preserved_entries[..],
+        @preserved_pool[..],
+        "/keep/x",
+        false
+    ).backing_id == 42u64);
 }
 
 public machine test_record_file_and_publication_custody()
     satisfies FilesystemTests::run
     crashes? Trap
 {
-    require_true(|rf|::is_single_file_name("lockfile.rec"));
-    require_true(!|rf|::is_single_file_name(""));
-    require_true(!|rf|::is_single_file_name("."));
-    require_true(!|rf|::is_single_file_name(".."));
-    require_true(!|rf|::is_single_file_name("dir/file"));
-    require_true(!|rf|::is_single_file_name("dir\\file"));
+    require_true(|record_file|::is_single_file_name("lockfile.rec"));
+    require_true(!|record_file|::is_single_file_name(""));
+    require_true(!|record_file|::is_single_file_name("."));
+    require_true(!|record_file|::is_single_file_name(".."));
+    require_true(!|record_file|::is_single_file_name("dir/file"));
+    require_true(!|record_file|::is_single_file_name("dir\\file"));
 
-    let limits: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 8u64 };
-    let hint_ok: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(5u64, limits);
-    require_true(hint_ok.status == |rf|::REC_FILE_OK && hint_ok.reserve_bytes == 5u64);
-    let hint_over_limit: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(9u64, limits);
-    require_true(hint_over_limit.status == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+    let limits: |record_file|::RecordFileLimits = |record_file|::RecordFileLimits { maximum_bytes: 8u64 };
+    let hint_ok: |record_file|::BoundedReserveResult = |record_file|::bounded_read_reserve_hint(5u64, limits);
+    require_true(hint_ok.status == |record_file|::REC_FILE_OK && hint_ok.reserve_bytes == 5u64);
+    let hint_over_limit: |record_file|::BoundedReserveResult = |record_file|::bounded_read_reserve_hint(9u64, limits);
+    require_true(hint_over_limit.status == |record_file|::REC_FILE_ERR_BYTE_LIMIT);
 
-    let first_identity: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 42u64 };
-    let second_identity: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 43u64 };
-    require_true(|rf|::verify_regular_file_identity(false, true, true, first_identity, first_identity) == |rf|::REC_FILE_OK);
-    require_true(|rf|::verify_regular_file_identity(true, true, true, first_identity, first_identity) == |rf|::REC_FILE_ERR_NOT_REGULAR);
-    require_true(|rf|::verify_regular_file_identity(false, true, true, first_identity, second_identity) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    let first_identity: |record_file|::FileIdentity = |record_file|::FileIdentity { volume: 1u64, object: 42u64 };
+    let second_identity: |record_file|::FileIdentity = |record_file|::FileIdentity { volume: 1u64, object: 43u64 };
+    require_true(|record_file|::verify_regular_file_identity(false, true, true, first_identity, first_identity) == |record_file|::REC_FILE_OK);
+    require_true(|record_file|::verify_regular_file_identity(true, true, true, first_identity, first_identity) == |record_file|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|record_file|::verify_regular_file_identity(false, true, true, first_identity, second_identity) == |record_file|::REC_FILE_ERR_NOT_REGULAR);
 
-    require_true(|rf|::verify_exact_replay_bytes("hello", "hello", limits) == |rf|::REC_FILE_OK);
-    require_true(|rf|::verify_exact_replay_bytes("hello", "hell!", limits) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
-    require_true(|rf|::verify_exact_replay_bytes("123456789", "123456789", limits) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
-    require_true(!|rf|::needs_second_directory_sync(7u64, 7u64));
-    require_true(|rf|::needs_second_directory_sync(7u64, 8u64));
-    require_true(|rf|::classify_replay_read_error(true) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
-    require_true(|rf|::classify_replay_read_error(false) == |rf|::REC_FILE_ERR_UNCONFIRMED);
+    require_true(|record_file|::verify_exact_replay_bytes("hello", "hello", limits) == |record_file|::REC_FILE_OK);
+    require_true(|record_file|::verify_exact_replay_bytes("hello", "hell!", limits) == |record_file|::REC_FILE_ERR_CONTENTS_CHANGED);
+    require_true(|record_file|::verify_exact_replay_bytes("123456789", "123456789", limits) == |record_file|::REC_FILE_ERR_BYTE_LIMIT);
+    require_true(!|record_file|::needs_second_directory_sync(7u64, 7u64));
+    require_true(|record_file|::needs_second_directory_sync(7u64, 8u64));
+    require_true(|record_file|::classify_replay_read_error(true) == |record_file|::REC_FILE_ERR_CONTENTS_CHANGED);
+    require_true(|record_file|::classify_replay_read_error(false) == |record_file|::REC_FILE_ERR_UNCONFIRMED);
 
     mutable stage_buffer: [u8; 64];
-    let stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(1234u64, 7u64, @mutable stage_buffer[..]);
-    require_true(stage_result.status == |rf|::REC_FILE_OK && stage_result.len == 26u64);
+    let stage_result: |record_file|::FormatNameResult = |record_file|::format_record_stage_name(1234u64, 7u64, @mutable stage_buffer[..]);
+    require_true(stage_result.status == |record_file|::REC_FILE_OK && stage_result.len == 26u64);
     require_true(stage_buffer[20u64] == 49u8 && stage_buffer[23u64] == 52u8 && stage_buffer[24u64] == 45u8 && stage_buffer[25u64] == 55u8);
 
     mutable minimum_stage_buffer: [u8; 23];
-    let minimum_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable minimum_stage_buffer[..]);
-    require_true(minimum_stage_result.status == |rf|::REC_FILE_OK && minimum_stage_result.len == 23u64);
+    let minimum_stage_result: |record_file|::FormatNameResult = |record_file|::format_record_stage_name(0u64, 0u64, @mutable minimum_stage_buffer[..]);
+    require_true(minimum_stage_result.status == |record_file|::REC_FILE_OK && minimum_stage_result.len == 23u64);
 
     mutable tight_stage_buffer: [u8; 22];
     tight_stage_buffer[0u64] = 0xAAu8;
     tight_stage_buffer[21u64] = 0xBBu8;
-    let tight_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable tight_stage_buffer[..]);
-    require_true(tight_stage_result.status == |rf|::REC_FILE_ERR_CAPACITY && tight_stage_result.len == 0u64);
+    let tight_stage_result: |record_file|::FormatNameResult = |record_file|::format_record_stage_name(0u64, 0u64, @mutable tight_stage_buffer[..]);
+    require_true(tight_stage_result.status == |record_file|::REC_FILE_ERR_CAPACITY && tight_stage_result.len == 0u64);
     // Atomic capacity failure must leave the caller's output buffer untouched.
     require_true(tight_stage_buffer[0u64] == 0xAAu8 && tight_stage_buffer[21u64] == 0xBBu8);
 
     mutable wide_stage_buffer: [u8; 64];
-    let wide_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(4294967295u64, 18446744073709551615u64, @mutable wide_stage_buffer[..]);
-    require_true(wide_stage_result.status == |rf|::REC_FILE_OK && wide_stage_result.len == 51u64);
+    let wide_stage_result: |record_file|::FormatNameResult = |record_file|::format_record_stage_name(
+        4294967295u64,
+        18446744073709551615u64,
+        @mutable wide_stage_buffer[..]
+    );
+    require_true(wide_stage_result.status == |record_file|::REC_FILE_OK && wide_stage_result.len == 51u64);
     require_true(wide_stage_buffer[30u64] == 45u8 && wide_stage_buffer[31u64] == 49u8 && wide_stage_buffer[50u64] == 53u8);
 
     mutable publication_buffer: [u8; 64];
-    let publication_result: |rf|::FormatNameResult = |fp|::format_staged_publication_name("app", 99u64, @mutable publication_buffer[..]);
-    require_true(publication_result.status == |fp|::PUB_OK && publication_result.len == 11u64);
+    let publication_result: |record_file|::FormatNameResult = |file_publication|::format_staged_publication_name("app", 99u64, @mutable publication_buffer[..]);
+    require_true(publication_result.status == |file_publication|::PUB_OK && publication_result.len == 11u64);
     require_true(publication_buffer[0u64] == 46u8 && publication_buffer[1u64] == 97u8 && publication_buffer[4u64] == 46u8 && publication_buffer[5u64] == 57u8
         && publication_buffer[10u64] == 112u8);
 
-    let batch: [|fp|::StagedInstallMember; 3] = [
-        |fp|::StagedInstallMember {
+    let batch: [|file_publication|::StagedInstallMember; 3] = [
+        |file_publication|::StagedInstallMember {
             destination_id: 10u64,
             install_succeeds: true,
             replay_succeeds: true
         },
-        |fp|::StagedInstallMember {
+        |file_publication|::StagedInstallMember {
             destination_id: 20u64,
             install_succeeds: true,
             replay_succeeds: false
         },
-        |fp|::StagedInstallMember {
+        |file_publication|::StagedInstallMember {
             destination_id: 30u64,
             install_succeeds: true,
             replay_succeeds: true
         }
     ];
     mutable rolled_back: [u64; 4];
-    let outcome: |fp|::BatchInstallOutcome = |fp|::evaluate_staged_batch_install(@batch[..], 3u64, @mutable rolled_back[..]);
-    require_true(outcome.status == |fp|::PUB_ERR_REPLAY_FAILED);
+    let outcome: |file_publication|::BatchInstallOutcome = |file_publication|::evaluate_staged_batch_install(@batch[..], 3u64, @mutable rolled_back[..]);
+    require_true(outcome.status == |file_publication|::PUB_ERR_REPLAY_FAILED);
     require_true(outcome.installed_count == 2u64 && outcome.rolled_back_count == 2u64 && outcome.failed_index == 1u64);
     require_true(rolled_back[0u64] == 10u64 && rolled_back[1u64] == 20u64);
     // Undersized rollback destination buffer must fail closed upfront with PUB_ERR_CAPACITY
     // instead of installing entries whose rollback targets would be silently truncated.
     mutable undersized_rollback: [u64; 1] = [999u64];
-    let cap_outcome: |fp|::BatchInstallOutcome = |fp|::evaluate_staged_batch_install(@batch[..], 3u64, @mutable undersized_rollback[..]);
-    require_true(cap_outcome.status == |fp|::PUB_ERR_CAPACITY && cap_outcome.installed_count == 0u64 && cap_outcome.rolled_back_count == 0u64);
+    let capacity_outcome: |file_publication|::BatchInstallOutcome = |file_publication|::evaluate_staged_batch_install(
+        @batch[..],
+        3u64,
+        @mutable undersized_rollback[..]
+    );
+    require_true(capacity_outcome.status == |file_publication|::PUB_ERR_CAPACITY && capacity_outcome.installed_count == 0u64 && capacity_outcome.rolled_back_count == 0u64);
     require_true(undersized_rollback[0u64] == 999u64);
 
-    let deny_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_DENY];
-    let allow_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_ALLOW];
-    require_true(|fp|::classify_extended_acl(false, true, @deny_tags[..], 0u64) == |fp|::ACL_NO_ALLOW);
-    require_true(|fp|::classify_extended_acl(false, false, @deny_tags[..], 0u64) == |fp|::ACL_ERR_MISSING_PATH);
-    require_true(|fp|::classify_extended_acl(true, true, @deny_tags[..], 2u64) == |fp|::ACL_NO_ALLOW);
-    require_true(|fp|::classify_extended_acl(true, true, @allow_tags[..], 2u64) == |fp|::ACL_HAS_ALLOW);
+    let deny_tags: [i32; 2] = [
+        |file_publication|::ACL_TAG_EXTENDED_DENY,
+        |file_publication|::ACL_TAG_EXTENDED_DENY
+    ];
+    let allow_tags: [i32; 2] = [
+        |file_publication|::ACL_TAG_EXTENDED_DENY,
+        |file_publication|::ACL_TAG_EXTENDED_ALLOW
+    ];
+    require_true(|file_publication|::classify_extended_acl(false, true, @deny_tags[..], 0u64) == |file_publication|::ACL_NO_ALLOW);
+    require_true(|file_publication|::classify_extended_acl(false, false, @deny_tags[..], 0u64) == |file_publication|::ACL_ERR_MISSING_PATH);
+    require_true(|file_publication|::classify_extended_acl(true, true, @deny_tags[..], 2u64) == |file_publication|::ACL_NO_ALLOW);
+    require_true(|file_publication|::classify_extended_acl(true, true, @allow_tags[..], 2u64) == |file_publication|::ACL_HAS_ALLOW);
 }
 
 public machine test_temporary_directory_name_formatting()
@@ -426,18 +645,23 @@ public machine test_temporary_directory_name_formatting()
     crashes? Trap
 {
     mutable name_buffer: [u8; 64];
-    let formatted: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable name_buffer[..]);
-    require_true(formatted.status == |td|::TEMP_DIR_OK && formatted.len == 19u64);
+    let formatted: |record_file|::FormatNameResult = |temporary_directory|::format_temporary_directory_name("private", 420u64, 9u64, @mutable name_buffer[..]);
+    require_true(formatted.status == |temporary_directory|::TEMP_DIR_OK && formatted.len == 19u64);
     let expected: [u8; 19] = "omega-private-420-9";
-    let limits: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 64u64 };
-    require_true(|rf|::verify_exact_replay_bytes(@expected[..], @name_buffer[0u64..19u64], limits) == |rf|::REC_FILE_OK);
+    let limits: |record_file|::RecordFileLimits = |record_file|::RecordFileLimits { maximum_bytes: 64u64 };
+    require_true(|record_file|::verify_exact_replay_bytes(@expected[..], @name_buffer[0u64..19u64], limits) == |record_file|::REC_FILE_OK);
 
-    let invalid_purpose: |rf|::FormatNameResult = |td|::format_temporary_directory_name("bad/name", 420u64, 9u64, @mutable name_buffer[..]);
-    require_true(invalid_purpose.status == |td|::TEMP_DIR_ERR_INVALID_PURPOSE);
+    let invalid_purpose: |record_file|::FormatNameResult = |temporary_directory|::format_temporary_directory_name(
+        "bad/name",
+        420u64,
+        9u64,
+        @mutable name_buffer[..]
+    );
+    require_true(invalid_purpose.status == |temporary_directory|::TEMP_DIR_ERR_INVALID_PURPOSE);
 
     mutable small_buffer: [u8; 10];
-    let too_small: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable small_buffer[..]);
-    require_true(too_small.status == |td|::TEMP_DIR_ERR_CAPACITY);
+    let too_small: |record_file|::FormatNameResult = |temporary_directory|::format_temporary_directory_name("private", 420u64, 9u64, @mutable small_buffer[..]);
+    require_true(too_small.status == |temporary_directory|::TEMP_DIR_ERR_CAPACITY);
 }
 
 public machine test_bound_directory_and_lock_file_policies()
@@ -445,55 +669,55 @@ public machine test_bound_directory_and_lock_file_policies()
     crashes? Trap
 {
     // Single-component path borrows root directly with 0 parent hops and 0 dup() syscalls.
-    let single: |bd|::ParentSplitResult = |bd|::plan_bound_parent("build.omg", true);
-    require_true(single.status == |bd|::BOUND_OK && single.uses_borrowed_root && single.parent_hops == 0u64 && single.dup_syscalls == 0u64 && single.leaf_start == 0u64
-        && single.leaf_len == 9u64);
+    let single: |bound_directory|::ParentSplitResult = |bound_directory|::plan_bound_parent("build.omg", true);
+    require_true(single.status == |bound_directory|::BOUND_OK && single.uses_borrowed_root && single.parent_hops == 0u64 && single.dup_syscalls == 0u64
+        && single.leaf_start == 0u64 && single.leaf_len == 9u64);
 
     // Multi-component path opens children from borrowed root with 0 dup() syscalls.
-    let nested: |bd|::ParentSplitResult = |bd|::plan_bound_parent("a/b/leaf.txt", true);
-    require_true(nested.status == |bd|::BOUND_OK && !nested.uses_borrowed_root && nested.parent_hops == 2u64 && nested.dup_syscalls == 0u64 && nested.leaf_start == 4u64
-        && nested.leaf_len == 8u64);
+    let nested: |bound_directory|::ParentSplitResult = |bound_directory|::plan_bound_parent("a/b/leaf.txt", true);
+    require_true(nested.status == |bound_directory|::BOUND_OK && !nested.uses_borrowed_root && nested.parent_hops == 2u64 && nested.dup_syscalls == 0u64
+        && nested.leaf_start == 4u64 && nested.leaf_len == 8u64);
 
     // Non-canonical and traversal paths rejected.
-    require_true(|bd|::plan_bound_parent("", false).status == |bd|::BOUND_ERR_INVALID_INPUT);
-    require_true(|bd|::plan_bound_parent("a/../b", false).status == |bd|::BOUND_ERR_INVALID_INPUT);
-    require_true(|bd|::plan_bound_parent("a/C:leaf", true).status == |bd|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bound_directory|::plan_bound_parent("", false).status == |bound_directory|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bound_directory|::plan_bound_parent("a/../b", false).status == |bound_directory|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bound_directory|::plan_bound_parent("a/C:leaf", true).status == |bound_directory|::BOUND_ERR_INVALID_INPUT);
 
     // Pre/post open regular-file and host-containment verification.
-    require_true(|bd|::verify_bound_open_read(true, true) == |bd|::BOUND_OK);
-    require_true(|bd|::verify_bound_open_read(false, true) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
-    require_true(|bd|::verify_bound_open_read(true, false) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bound_directory|::verify_bound_open_read(true, true) == |bound_directory|::BOUND_OK);
+    require_true(|bound_directory|::verify_bound_open_read(false, true) == |bound_directory|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bound_directory|::verify_bound_open_read(true, false) == |bound_directory|::BOUND_ERR_NOT_REGULAR_FILE);
 
-    require_true(|bd|::verify_bound_open_write(false, false, true) == |bd|::BOUND_OK);
-    require_true(|bd|::verify_bound_open_write(true, true, true) == |bd|::BOUND_OK);
-    require_true(|bd|::verify_bound_open_write(true, false, true) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
-    require_true(|bd|::verify_bound_open_write(false, false, false) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bound_directory|::verify_bound_open_write(false, false, true) == |bound_directory|::BOUND_OK);
+    require_true(|bound_directory|::verify_bound_open_write(true, true, true) == |bound_directory|::BOUND_OK);
+    require_true(|bound_directory|::verify_bound_open_write(true, false, true) == |bound_directory|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bound_directory|::verify_bound_open_write(false, false, false) == |bound_directory|::BOUND_ERR_NOT_REGULAR_FILE);
 
-    require_true(|bd|::verify_resolved_regular_file(true, true) == |bd|::BOUND_OK);
-    require_true(|bd|::verify_resolved_regular_file(false, true) == |bd|::BOUND_ERR_PERMISSION_DENIED);
-    require_true(|bd|::verify_resolved_regular_file(true, false) == |bd|::BOUND_ERR_PERMISSION_DENIED);
+    require_true(|bound_directory|::verify_resolved_regular_file(true, true) == |bound_directory|::BOUND_OK);
+    require_true(|bound_directory|::verify_resolved_regular_file(false, true) == |bound_directory|::BOUND_ERR_PERMISSION_DENIED);
+    require_true(|bound_directory|::verify_resolved_regular_file(true, false) == |bound_directory|::BOUND_ERR_PERMISSION_DENIED);
 
     // Staged directory entry classification rejects non-UTF-8, symlinks, and device nodes.
-    let e_file: |bd|::StagedEntryDecision = |bd|::classify_bound_directory_entry(true, false, false, true);
-    require_true(e_file.status == |bd|::BOUND_OK && e_file.entry_kind == |bd|::ENTRY_KIND_FILE);
-    let e_dir: |bd|::StagedEntryDecision = |bd|::classify_bound_directory_entry(true, false, true, false);
-    require_true(e_dir.status == |bd|::BOUND_OK && e_dir.entry_kind == |bd|::ENTRY_KIND_DIR);
-    require_true(|bd|::classify_bound_directory_entry(false, false, false, true).status == |bd|::BOUND_ERR_INVALID_INPUT);
-    require_true(|bd|::classify_bound_directory_entry(true, true, false, false).status == |bd|::BOUND_ERR_SYMLINK);
-    require_true(|bd|::classify_bound_directory_entry(true, false, false, false).status == |bd|::BOUND_ERR_SPECIAL_NODE);
+    let file_entry: |bound_directory|::StagedEntryDecision = |bound_directory|::classify_bound_directory_entry(true, false, false, true);
+    require_true(file_entry.status == |bound_directory|::BOUND_OK && file_entry.entry_kind == |bound_directory|::ENTRY_KIND_FILE);
+    let directory_entry: |bound_directory|::StagedEntryDecision = |bound_directory|::classify_bound_directory_entry(true, false, true, false);
+    require_true(directory_entry.status == |bound_directory|::BOUND_OK && directory_entry.entry_kind == |bound_directory|::ENTRY_KIND_DIR);
+    require_true(|bound_directory|::classify_bound_directory_entry(false, false, false, true).status == |bound_directory|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bound_directory|::classify_bound_directory_entry(true, true, false, false).status == |bound_directory|::BOUND_ERR_SYMLINK);
+    require_true(|bound_directory|::classify_bound_directory_entry(true, false, false, false).status == |bound_directory|::BOUND_ERR_SPECIAL_NODE);
 
     // Two-phase APFS-safe lock file protocol.
-    let created: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OK, false);
-    require_true(created.status == |lf|::LOCK_OPEN_CREATED && created.open_calls == 1u8 && created.used_nofollow && created.mode_private_0600);
+    let created: |lock_file|::LockOpenDecision = |lock_file|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_OK, false);
+    require_true(created.status == |lock_file|::LOCK_OPEN_CREATED && created.open_calls == 1u8 && created.used_nofollow && created.mode_private_0600);
 
-    let existing: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_ALREADY_EXISTS, true);
-    require_true(existing.status == |lf|::LOCK_OPEN_EXISTING && existing.open_calls == 2u8 && existing.used_nofollow);
+    let existing: |lock_file|::LockOpenDecision = |lock_file|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_ALREADY_EXISTS, true);
+    require_true(existing.status == |lock_file|::LOCK_OPEN_EXISTING && existing.open_calls == 2u8 && existing.used_nofollow);
 
-    let symlink_loser: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_ALREADY_EXISTS, false);
-    require_true(symlink_loser.status == |lf|::LOCK_ERR_EXISTING_OPEN_FAILED && symlink_loser.open_calls == 2u8);
+    let symlink_loser: |lock_file|::LockOpenDecision = |lock_file|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_ALREADY_EXISTS, false);
+    require_true(symlink_loser.status == |lock_file|::LOCK_ERR_EXISTING_OPEN_FAILED && symlink_loser.open_calls == 2u8);
 
-    let create_err: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, true);
-    require_true(create_err.status == |lf|::LOCK_ERR_CREATE_FAILED && create_err.open_calls == 1u8);
+    let create_error: |lock_file|::LockOpenDecision = |lock_file|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_OTHER_ERROR, true);
+    require_true(create_error.status == |lock_file|::LOCK_ERR_CREATE_FAILED && create_error.open_calls == 1u8);
 }
 
 public machine test_capability_path_open_canonicalize_and_acl_custody()
@@ -501,89 +725,95 @@ public machine test_capability_path_open_canonicalize_and_acl_custody()
     crashes? Trap
 {
     // 1. Capability relative path planning with zero dup() syscalls.
-    let dot_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("./.");
-    require_true(dot_plan.status == |cap|::PATH_VALID_DOT && dot_plan.uses_borrowed_root && dot_plan.dup_syscalls == 0u64);
+    let dot_plan: |capability_and_custody|::CapabilityPathPlan = |capability_and_custody|::plan_capability_relative_path("./.");
+    require_true(dot_plan.status == |capability_and_custody|::PATH_VALID_DOT && dot_plan.uses_borrowed_root && dot_plan.dup_syscalls == 0u64);
 
-    let single_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("alpha.bin");
-    require_true(single_plan.status == |cap|::PATH_VALID_RELATIVE && single_plan.parent_hops == 0u64 && single_plan.dup_syscalls == 0u64 && single_plan.uses_borrowed_root
-        && single_plan.leaf_start == 0u64 && single_plan.leaf_length == 9u64);
+    let single_plan: |capability_and_custody|::CapabilityPathPlan = |capability_and_custody|::plan_capability_relative_path("alpha.bin");
+    require_true(single_plan.status == |capability_and_custody|::PATH_VALID_RELATIVE && single_plan.parent_hops == 0u64 && single_plan.dup_syscalls == 0u64
+        && single_plan.uses_borrowed_root && single_plan.leaf_start == 0u64 && single_plan.leaf_length == 9u64);
 
-    let nested_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("a/./b/leaf.txt");
-    require_true(nested_plan.status == |cap|::PATH_VALID_RELATIVE && nested_plan.parent_hops == 2u64 && nested_plan.dup_syscalls == 0u64 && !nested_plan.uses_borrowed_root
-        && nested_plan.leaf_start == 6u64 && nested_plan.leaf_length == 8u64);
+    let nested_plan: |capability_and_custody|::CapabilityPathPlan = |capability_and_custody|::plan_capability_relative_path("a/./b/leaf.txt");
+    require_true(nested_plan.status == |capability_and_custody|::PATH_VALID_RELATIVE && nested_plan.parent_hops == 2u64 && nested_plan.dup_syscalls == 0u64
+        && !nested_plan.uses_borrowed_root && nested_plan.leaf_start == 6u64 && nested_plan.leaf_length == 8u64);
 
-    require_true(|cap|::plan_capability_relative_path("").status == |cap|::PATH_ERR_EMPTY);
-    require_true(|cap|::plan_capability_relative_path("../outside").status == |cap|::PATH_ERR_ESCAPES_ROOT);
-    require_true(|cap|::plan_capability_relative_path("/etc/passwd").status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    require_true(|capability_and_custody|::plan_capability_relative_path("").status == |capability_and_custody|::PATH_ERR_EMPTY);
+    require_true(|capability_and_custody|::plan_capability_relative_path("../outside").status == |capability_and_custody|::PATH_ERR_ESCAPES_ROOT);
+    require_true(|capability_and_custody|::plan_capability_relative_path("/etc/passwd").status == |capability_and_custody|::PATH_ERR_ESCAPES_ROOT);
     let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
-    require_true(|cap|::plan_capability_relative_path(@nul_path[..]).status == |cap|::PATH_ERR_INTERIOR_NUL);
+    require_true(|capability_and_custody|::plan_capability_relative_path(@nul_path[..]).status == |capability_and_custody|::PATH_ERR_INTERIOR_NUL);
 
     // 2. OpenOptions admission and POSIX flag assembly.
-    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
-    require_true(|cap|::plan_capability_open(false, @opts).status == |cap|::OPEN_ERR_NO_ACCESS_MODE);
+    mutable opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
+    require_true(|capability_and_custody|::plan_capability_open(false, @opts).status == |capability_and_custody|::OPEN_ERR_NO_ACCESS_MODE);
 
     opts.read = true;
-    let dot_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(true, @opts);
-    require_true(dot_open.status == |cap|::OPEN_OK && dot_open.clones_root_directory);
+    let dot_open: |capability_and_custody|::OpenPlanResult = |capability_and_custody|::plan_capability_open(true, @opts);
+    require_true(dot_open.status == |capability_and_custody|::OPEN_OK && dot_open.clones_root_directory);
 
     opts.write = true;
-    require_true(|cap|::plan_capability_open(true, @opts).status == |cap|::OPEN_ERR_DIRECTORY_WRITE);
+    require_true(|capability_and_custody|::plan_capability_open(true, @opts).status == |capability_and_custody|::OPEN_ERR_DIRECTORY_WRITE);
 
     opts.create_new = true;
     opts.follow_symlinks = false;
-    let create_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(false, @opts);
-    let expected_flags: u32 = |cap|::POSIX_O_RDWR | |cap|::POSIX_O_CLOEXEC | |cap|::POSIX_O_CREAT | |cap|::POSIX_O_EXCL | |cap|::POSIX_O_NOFOLLOW;
-    require_true(create_open.status == |cap|::OPEN_OK && !create_open.clones_root_directory && create_open.posix_flags == expected_flags);
+    let create_open: |capability_and_custody|::OpenPlanResult = |capability_and_custody|::plan_capability_open(false, @opts);
+    let expected_flags: u32 = |capability_and_custody|::POSIX_O_RDWR | |capability_and_custody|::POSIX_O_CLOEXEC | |capability_and_custody|::POSIX_O_CREAT | |capability_and_custody|::POSIX_O_EXCL | |capability_and_custody|::POSIX_O_NOFOLLOW;
+    require_true(create_open.status == |capability_and_custody|::OPEN_OK && !create_open.clones_root_directory && create_open.posix_flags == expected_flags);
 
     // 3. Canonicalize depth, parent escape rejection, and 40-hop symlink ceiling.
-    mutable canon: |cap|::CanonicalizeStepState = |cap|::canonicalize_init();
-    require_true(!|cap|::canonicalize_step_parent(@mutable canon));
-    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+    mutable canon: |capability_and_custody|::CanonicalizeStepState = |capability_and_custody|::canonicalize_init();
+    require_true(!|capability_and_custody|::canonicalize_step_parent(@mutable canon));
+    require_true(canon.status == |capability_and_custody|::CANON_ERR_ESCAPES_ROOT);
 
-    canon = |cap|::canonicalize_init();
-    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
-    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
-    require_true(|cap|::canonicalize_step_parent(@mutable canon));
+    canon = |capability_and_custody|::canonicalize_init();
+    require_true(|capability_and_custody|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|capability_and_custody|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|capability_and_custody|::canonicalize_step_parent(@mutable canon));
     require_true(canon.resolved_depth == 1u64);
-    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, true));
-    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+    require_true(!|capability_and_custody|::canonicalize_step_normal(@mutable canon, true, true));
+    require_true(canon.status == |capability_and_custody|::CANON_ERR_ESCAPES_ROOT);
 
-    canon = |cap|::canonicalize_init();
-    canon.symlinks_followed = |cap|::MAX_SYMLINK_DEPTH;
-    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, false));
-    require_true(canon.status == |cap|::CANON_ERR_TOO_MANY_SYMLINKS);
+    canon = |capability_and_custody|::canonicalize_init();
+    canon.symlinks_followed = |capability_and_custody|::MAX_SYMLINK_DEPTH;
+    require_true(!|capability_and_custody|::canonicalize_step_normal(@mutable canon, true, false));
+    require_true(canon.status == |capability_and_custody|::CANON_ERR_TOO_MANY_SYMLINKS);
 
     // 4. FileType, Permissions, ObjectIdentity, and macOS Extended ACL custody.
-    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFREG | 420u32) == |cap|::FILE_TYPE_REGULAR);
-    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFDIR | 493u32) == |cap|::FILE_TYPE_DIRECTORY);
-    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_LNK) == |cap|::FILE_TYPE_SYMLINK);
-    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_UNKNOWN) == |cap|::FILE_TYPE_UNKNOWN);
+    require_true(|capability_and_custody|::classify_posix_mode_type(|capability_and_custody|::POSIX_S_IFREG | 420u32) == |capability_and_custody|::FILE_TYPE_REGULAR);
+    require_true(|capability_and_custody|::classify_posix_mode_type(|capability_and_custody|::POSIX_S_IFDIR | 493u32) == |capability_and_custody|::FILE_TYPE_DIRECTORY);
+    require_true(|capability_and_custody|::classify_dirent_type(|capability_and_custody|::DIRENT_DT_LNK) == |capability_and_custody|::FILE_TYPE_SYMLINK);
+    require_true(|capability_and_custody|::classify_dirent_type(|capability_and_custody|::DIRENT_DT_UNKNOWN) == |capability_and_custody|::FILE_TYPE_UNKNOWN);
 
-    require_true(!|cap|::permissions_is_readonly(420u32));
-    let ro_mode: u32 = |cap|::permissions_with_readonly(420u32, true);
-    require_true(|cap|::permissions_is_readonly(ro_mode) && ro_mode == 292u32);
-    require_true(!|cap|::permissions_is_readonly(|cap|::permissions_with_readonly(ro_mode, false)));
+    require_true(!|capability_and_custody|::permissions_is_readonly(420u32));
+    let ro_mode: u32 = |capability_and_custody|::permissions_with_readonly(420u32, true);
+    require_true(|capability_and_custody|::permissions_is_readonly(ro_mode) && ro_mode == 292u32);
+    require_true(!|capability_and_custody|::permissions_is_readonly(|capability_and_custody|::permissions_with_readonly(ro_mode, false)));
 
-    let id_a: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
-    let id_b: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
-    let id_none: |cap|::ObjectIdentity = |cap|::ObjectIdentity {
+    let id_a: |capability_and_custody|::ObjectIdentity = |capability_and_custody|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_b: |capability_and_custody|::ObjectIdentity = |capability_and_custody|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_none: |capability_and_custody|::ObjectIdentity = |capability_and_custody|::ObjectIdentity {
         has_identity: false,
         volume_id: 7u64,
         object_id: 4294967298u64
     };
-    require_true(|cap|::same_filesystem_object_identity(@id_a, @id_b));
-    require_true(!|cap|::same_filesystem_object_identity(@id_a, @id_none));
+    require_true(|capability_and_custody|::same_filesystem_object_identity(@id_a, @id_b));
+    require_true(!|capability_and_custody|::same_filesystem_object_identity(@id_a, @id_none));
 
-    require_true(|cap|::classify_acl_null_error(true, true) == |cap|::ACL_RESULT_NO_ALLOW);
-    require_true(|cap|::classify_acl_null_error(true, false) == |cap|::ACL_RESULT_NOT_FOUND_ERROR);
-    require_true(|cap|::classify_acl_null_error(false, true) == |cap|::ACL_RESULT_IO_ERROR);
+    require_true(|capability_and_custody|::classify_acl_null_error(true, true) == |capability_and_custody|::ACL_RESULT_NO_ALLOW);
+    require_true(|capability_and_custody|::classify_acl_null_error(true, false) == |capability_and_custody|::ACL_RESULT_NOT_FOUND_ERROR);
+    require_true(|capability_and_custody|::classify_acl_null_error(false, true) == |capability_and_custody|::ACL_RESULT_IO_ERROR);
 
-    let deny_only: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_DENY];
-    let has_allow: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_ALLOW];
+    let deny_only: [i32; 2] = [
+        |capability_and_custody|::ACL_EXTENDED_DENY,
+        |capability_and_custody|::ACL_EXTENDED_DENY
+    ];
+    let has_allow: [i32; 2] = [
+        |capability_and_custody|::ACL_EXTENDED_DENY,
+        |capability_and_custody|::ACL_EXTENDED_ALLOW
+    ];
     let unknown_tag: [i32; 1] = [99i32];
-    require_true(|cap|::inspect_extended_acl_entry_tags(@deny_only[..]) == |cap|::ACL_RESULT_NO_ALLOW);
-    require_true(|cap|::inspect_extended_acl_entry_tags(@has_allow[..]) == |cap|::ACL_RESULT_HAS_ALLOW);
-    require_true(|cap|::inspect_extended_acl_entry_tags(@unknown_tag[..]) == |cap|::ACL_RESULT_INVALID_TAG);
+    require_true(|capability_and_custody|::inspect_extended_acl_entry_tags(@deny_only[..]) == |capability_and_custody|::ACL_RESULT_NO_ALLOW);
+    require_true(|capability_and_custody|::inspect_extended_acl_entry_tags(@has_allow[..]) == |capability_and_custody|::ACL_RESULT_HAS_ALLOW);
+    require_true(|capability_and_custody|::inspect_extended_acl_entry_tags(@unknown_tag[..]) == |capability_and_custody|::ACL_RESULT_INVALID_TAG);
 }
 
 public machine test_windows_capability_open_filetime_and_reparse_decoding()
@@ -596,75 +826,77 @@ public machine test_windows_capability_open_filetime_and_reparse_decoding()
     let backslash_name: [u16; 3] = [97u16, 92u16, 98u16];
     let colon_name: [u16; 3] = [67u16, 58u16, 97u16];
     let nul_name: [u16; 2] = [97u16, 0u16];
-    require_true(|wcap|::validate_windows_wide_component(@good_name[..]));
-    require_true(!|wcap|::validate_windows_wide_component(@good_name[0u64..0u64]));
-    require_true(!|wcap|::validate_windows_wide_component(@slash_name[..]));
-    require_true(!|wcap|::validate_windows_wide_component(@backslash_name[..]));
-    require_true(!|wcap|::validate_windows_wide_component(@colon_name[..]));
-    require_true(!|wcap|::validate_windows_wide_component(@nul_name[..]));
+    require_true(|windows_capability|::validate_windows_wide_component(@good_name[..]));
+    require_true(!|windows_capability|::validate_windows_wide_component(@good_name[0u64..0u64]));
+    require_true(!|windows_capability|::validate_windows_wide_component(@slash_name[..]));
+    require_true(!|windows_capability|::validate_windows_wide_component(@backslash_name[..]));
+    require_true(!|windows_capability|::validate_windows_wide_component(@colon_name[..]));
+    require_true(!|windows_capability|::validate_windows_wide_component(@nul_name[..]));
 
     // 2. Attribute classification & readonly mutation (clearing last bit restores FILE_ATTRIBUTE_NORMAL).
-    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY | |wcap|::FILE_ATTRIBUTE_REPARSE_POINT) == |cap|::FILE_TYPE_SYMLINK);
-    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY) == |cap|::FILE_TYPE_DIRECTORY);
-    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_NORMAL) == |cap|::FILE_TYPE_REGULAR);
-    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_READONLY, false) == |wcap|::FILE_ATTRIBUTE_NORMAL);
-    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_NORMAL, true) == (|wcap|::FILE_ATTRIBUTE_NORMAL | |wcap|::FILE_ATTRIBUTE_READONLY));
+    require_true(|windows_capability|::classify_windows_attributes_file_type(|windows_capability|::FILE_ATTRIBUTE_DIRECTORY | |windows_capability|::FILE_ATTRIBUTE_REPARSE_POINT) == |capability_and_custody|::FILE_TYPE_SYMLINK);
+    require_true(|windows_capability|::classify_windows_attributes_file_type(|windows_capability|::FILE_ATTRIBUTE_DIRECTORY) == |capability_and_custody|::FILE_TYPE_DIRECTORY);
+    require_true(|windows_capability|::classify_windows_attributes_file_type(|windows_capability|::FILE_ATTRIBUTE_NORMAL) == |capability_and_custody|::FILE_TYPE_REGULAR);
+    require_true(|windows_capability|::update_windows_readonly_attribute(|windows_capability|::FILE_ATTRIBUTE_READONLY, false) == |windows_capability|::FILE_ATTRIBUTE_NORMAL);
+    require_true(|windows_capability|::update_windows_readonly_attribute(|windows_capability|::FILE_ATTRIBUTE_NORMAL, true) == (|windows_capability|::FILE_ATTRIBUTE_NORMAL | |windows_capability|::FILE_ATTRIBUTE_READONLY));
 
     // 3. FILETIME to Unix epoch offset (Unix epoch = 11644473600 * 10^7 = 0x019DB1DE_D53E8000).
-    let unix_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643008u32, 27111902u32);
+    let unix_epoch_ft: |windows_capability|::WindowsFileTimeUnixResult = |windows_capability|::windows_filetime_to_unix_offset(3577643008u32, 27111902u32);
     require_true(!unix_epoch_ft.is_before_unix_epoch && unix_epoch_ft.seconds == 0u64 && unix_epoch_ft.nanoseconds == 0u32);
-    let pre_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643007u32, 27111902u32);
+    let pre_epoch_ft: |windows_capability|::WindowsFileTimeUnixResult = |windows_capability|::windows_filetime_to_unix_offset(3577643007u32, 27111902u32);
     require_true(pre_epoch_ft.is_before_unix_epoch && pre_epoch_ft.seconds == 0u64 && pre_epoch_ft.nanoseconds == 100u32);
 
     // 4. NtCreateFile open plan defers truncate when follow_symlinks == false.
-    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
-    require_true(|wcap|::plan_windows_capability_open(true, @opts).status == |wcap|::WIN_OPEN_ERR_IS_DIRECTORY);
-    require_true(|wcap|::plan_windows_capability_open(false, @opts).status == |wcap|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+    mutable opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
+    require_true(|windows_capability|::plan_windows_capability_open(true, @opts).status == |windows_capability|::WIN_OPEN_ERR_IS_DIRECTORY);
+    require_true(|windows_capability|::plan_windows_capability_open(false, @opts).status == |windows_capability|::WIN_OPEN_ERR_NO_ACCESS_MODE);
 
     opts.write = true;
     opts.create = true;
     opts.truncate = true;
     opts.follow_symlinks = false;
     opts.sync_writes = true;
-    let nofollow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
-    require_true(nofollow_trunc.status == |wcap|::WIN_OPEN_OK && nofollow_trunc.create_disposition == |wcap|::NT_FILE_OPEN_IF && nofollow_trunc.defer_truncate
-        && nofollow_trunc.reject_reparse_after_open && (nofollow_trunc.create_options & |wcap|::NT_FILE_OPEN_REPARSE_POINT) != 0u32 && (nofollow_trunc.create_options & |wcap|::NT_FILE_WRITE_THROUGH) != 0u32);
+    let nofollow_trunc: |windows_capability|::WindowsOpenPlan = |windows_capability|::plan_windows_capability_open(false, @opts);
+    require_true(nofollow_trunc.status == |windows_capability|::WIN_OPEN_OK && nofollow_trunc.create_disposition == |windows_capability|::NT_FILE_OPEN_IF
+        && nofollow_trunc.defer_truncate && nofollow_trunc.reject_reparse_after_open && (nofollow_trunc.create_options & |windows_capability|::NT_FILE_OPEN_REPARSE_POINT) != 0u32
+        && (nofollow_trunc.create_options & |windows_capability|::NT_FILE_WRITE_THROUGH) != 0u32);
 
     opts.follow_symlinks = true;
-    let follow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
-    require_true(follow_trunc.status == |wcap|::WIN_OPEN_OK && follow_trunc.create_disposition == |wcap|::NT_FILE_OVERWRITE_IF && !follow_trunc.defer_truncate
-        && !follow_trunc.reject_reparse_after_open);
+    let follow_trunc: |windows_capability|::WindowsOpenPlan = |windows_capability|::plan_windows_capability_open(false, @opts);
+    require_true(follow_trunc.status == |windows_capability|::WIN_OPEN_OK && follow_trunc.create_disposition == |windows_capability|::NT_FILE_OVERWRITE_IF
+        && !follow_trunc.defer_truncate && !follow_trunc.reject_reparse_after_open);
 
     // 5. Reparse point decoding (`IO_REPARSE_TAG_SYMLINK` with `\??\` prefix stripping).
-    mutable reparse_buf: [u8; 32];
+    mutable reparse_buffer: [u8; 32];
     // Tag = 0xA000_000C (little-endian: 0C 00 00 A0)
-    reparse_buf[0u64] = 12u8;
-    reparse_buf[1u64] = 0u8;
-    reparse_buf[2u64] = 0u8;
-    reparse_buf[3u64] = 160u8;
+    reparse_buffer[0u64] = 12u8;
+    reparse_buffer[1u64] = 0u8;
+    reparse_buffer[2u64] = 0u8;
+    reparse_buffer[3u64] = 160u8;
     // SubstituteNameOffset = 0, SubstituteNameLength = 12 bytes (`\??\C:` in UTF-16LE)
-    reparse_buf[8u64] = 0u8;
-    reparse_buf[9u64] = 0u8;
-    reparse_buf[10u64] = 12u8;
-    reparse_buf[11u64] = 0u8;
+    reparse_buffer[8u64] = 0u8;
+    reparse_buffer[9u64] = 0u8;
+    reparse_buffer[10u64] = 12u8;
+    reparse_buffer[11u64] = 0u8;
     // PathBuffer at offset 20: `\`, `?`, `?`, `\`, `C`, `:`
-    reparse_buf[20u64] = 92u8;
-    reparse_buf[22u64] = 63u8;
-    reparse_buf[24u64] = 63u8;
-    reparse_buf[26u64] = 92u8;
-    reparse_buf[28u64] = 67u8;
-    reparse_buf[30u64] = 58u8;
-    let sym_res: |wcap|::ReparseTargetSlice = |wcap|::decode_windows_reparse_target(@reparse_buf[..]);
-    require_true(sym_res.status == |wcap|::REPARSE_OK && sym_res.strips_nt_prefix && sym_res.start_byte_offset == 28u64 && sym_res.byte_length == 4u64);
+    reparse_buffer[20u64] = 92u8;
+    reparse_buffer[22u64] = 63u8;
+    reparse_buffer[24u64] = 63u8;
+    reparse_buffer[26u64] = 92u8;
+    reparse_buffer[28u64] = 67u8;
+    reparse_buffer[30u64] = 58u8;
+    let symlink_target: |windows_capability|::ReparseTargetSlice = |windows_capability|::decode_windows_reparse_target(@reparse_buffer[..]);
+    require_true(symlink_target.status == |windows_capability|::REPARSE_OK && symlink_target.strips_nt_prefix && symlink_target.start_byte_offset == 28u64
+        && symlink_target.byte_length == 4u64);
 
     // Truncated buffers (including 16..19-byte symlink headers) and odd UTF-16 offsets/lengths rejected.
-    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..15u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
-    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..18u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
-    reparse_buf[8u64] = 1u8;
-    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
-    reparse_buf[8u64] = 0u8;
-    reparse_buf[10u64] = 11u8;
-    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
+    require_true(|windows_capability|::decode_windows_reparse_target(@reparse_buffer[0u64..15u64]).status == |windows_capability|::REPARSE_ERR_TRUNCATED);
+    require_true(|windows_capability|::decode_windows_reparse_target(@reparse_buffer[0u64..18u64]).status == |windows_capability|::REPARSE_ERR_TRUNCATED);
+    reparse_buffer[8u64] = 1u8;
+    require_true(|windows_capability|::decode_windows_reparse_target(@reparse_buffer[..]).status == |windows_capability|::REPARSE_ERR_INVALID_BOUNDS);
+    reparse_buffer[8u64] = 0u8;
+    reparse_buffer[10u64] = 11u8;
+    require_true(|windows_capability|::decode_windows_reparse_target(@reparse_buffer[..]).status == |windows_capability|::REPARSE_ERR_INVALID_BOUNDS);
 }
 
 public machine test_record_file_lock_and_output_publication()
@@ -672,34 +904,34 @@ public machine test_record_file_lock_and_output_publication()
     crashes? Trap
 {
     // 1. Exclusive RecordFileLock pre/post-lock verification and WouldBlock contention.
-    let good_lock: |rf|::RecordLockAttempt = |rf|::RecordLockAttempt {
+    let good_lock: |record_file|::RecordLockAttempt = |record_file|::RecordLockAttempt {
         path_exists: true,
         pre_open_is_symlink: false,
         pre_open_is_file: true,
         pre_lock_identity_valid: true,
-        try_lock_outcome: |rf|::LOCK_TRY_OK,
+        try_lock_outcome: |record_file|::LOCK_TRY_OK,
         post_lock_identity_valid: true
     };
-    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", good_lock) == |rf|::LOCK_RESULT_ACQUIRED);
-    require_true(|rf|::evaluate_record_file_lock_attempt("sub/state.lock", good_lock) == |rf|::LOCK_RESULT_INVALID_DESTINATION);
+    require_true(|record_file|::evaluate_record_file_lock_attempt("state.lock", good_lock) == |record_file|::LOCK_RESULT_ACQUIRED);
+    require_true(|record_file|::evaluate_record_file_lock_attempt("sub/state.lock", good_lock) == |record_file|::LOCK_RESULT_INVALID_DESTINATION);
 
-    mutable contended_lock: |rf|::RecordLockAttempt = good_lock;
-    contended_lock.try_lock_outcome = |rf|::LOCK_TRY_WOULD_BLOCK;
-    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", contended_lock) == |rf|::LOCK_RESULT_WOULD_BLOCK);
+    mutable contended_lock: |record_file|::RecordLockAttempt = good_lock;
+    contended_lock.try_lock_outcome = |record_file|::LOCK_TRY_WOULD_BLOCK;
+    require_true(|record_file|::evaluate_record_file_lock_attempt("state.lock", contended_lock) == |record_file|::LOCK_RESULT_WOULD_BLOCK);
 
-    mutable replaced_during_lock: |rf|::RecordLockAttempt = good_lock;
+    mutable replaced_during_lock: |record_file|::RecordLockAttempt = good_lock;
     replaced_during_lock.post_lock_identity_valid = false;
-    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", replaced_during_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+    require_true(|record_file|::evaluate_record_file_lock_attempt("state.lock", replaced_during_lock) == |record_file|::LOCK_RESULT_NOT_REGULAR);
 
-    mutable symlink_lock: |rf|::RecordLockAttempt = good_lock;
+    mutable symlink_lock: |record_file|::RecordLockAttempt = good_lock;
     symlink_lock.pre_open_is_symlink = true;
-    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", symlink_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+    require_true(|record_file|::evaluate_record_file_lock_attempt("state.lock", symlink_lock) == |record_file|::LOCK_RESULT_NOT_REGULAR);
 
     // 2. Output publication routing (`publish_output` & `digest_file_contents`).
-    require_true(|rf|::verify_digested_byte_count(1024u64, 1024u64) == |rf|::REC_FILE_OK);
-    require_true(|rf|::verify_digested_byte_count(1025u64, 1024u64) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
+    require_true(|record_file|::verify_digested_byte_count(1024u64, 1024u64) == |record_file|::REC_FILE_OK);
+    require_true(|record_file|::verify_digested_byte_count(1025u64, 1024u64) == |record_file|::REC_FILE_ERR_CONTENTS_CHANGED);
 
-    let new_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+    let new_output: |record_file|::OutputPublicationAttempt = |record_file|::OutputPublicationAttempt {
         destination_exists: false,
         destination_is_symlink: false,
         destination_is_file: false,
@@ -710,9 +942,9 @@ public machine test_record_file_lock_and_output_publication()
         digests_match: true,
         post_stage_identity_valid: true
     };
-    require_true(|rf|::evaluate_publish_output_route("program.psi", new_output) == |rf|::PUBLISH_ROUTE_WRITE_NEW);
+    require_true(|record_file|::evaluate_publish_output_route("program.psi", new_output) == |record_file|::PUBLISH_ROUTE_WRITE_NEW);
 
-    let replace_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+    let replace_output: |record_file|::OutputPublicationAttempt = |record_file|::OutputPublicationAttempt {
         destination_exists: true,
         destination_is_symlink: false,
         destination_is_file: true,
@@ -723,17 +955,17 @@ public machine test_record_file_lock_and_output_publication()
         digests_match: true,
         post_stage_identity_valid: true
     };
-    require_true(|rf|::evaluate_publish_output_route("program.psi", replace_output) == |rf|::PUBLISH_ROUTE_REPLACE_STAGED);
+    require_true(|record_file|::evaluate_publish_output_route("program.psi", replace_output) == |record_file|::PUBLISH_ROUTE_REPLACE_STAGED);
 
-    mutable mutated_output: |rf|::OutputPublicationAttempt = replace_output;
+    mutable mutated_output: |record_file|::OutputPublicationAttempt = replace_output;
     mutated_output.digests_match = false;
-    require_true(|rf|::evaluate_publish_output_route("program.psi", mutated_output) == |rf|::PUBLISH_ROUTE_ERR_CONTENTS_CHANGED);
+    require_true(|record_file|::evaluate_publish_output_route("program.psi", mutated_output) == |record_file|::PUBLISH_ROUTE_ERR_CONTENTS_CHANGED);
 
     // 3. Post-mutation error wrapping (`PublishedButUnconfirmed`) and hard-link outcome mapping.
-    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_PRE_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_NOT_REGULAR);
-    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_POST_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_UNCONFIRMED);
-    require_true(|rf|::classify_hard_link_outcome(false, true) == |rf|::REC_FILE_ERR_DEST_EXISTS);
-    require_true(|rf|::classify_hard_link_outcome(true, false) == |rf|::REC_FILE_OK);
+    require_true(|record_file|::map_publication_stage_error(|record_file|::PUBLICATION_PHASE_PRE_MUTATION, |record_file|::REC_FILE_ERR_NOT_REGULAR) == |record_file|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|record_file|::map_publication_stage_error(|record_file|::PUBLICATION_PHASE_POST_MUTATION, |record_file|::REC_FILE_ERR_NOT_REGULAR) == |record_file|::REC_FILE_ERR_UNCONFIRMED);
+    require_true(|record_file|::classify_hard_link_outcome(false, true) == |record_file|::REC_FILE_ERR_DEST_EXISTS);
+    require_true(|record_file|::classify_hard_link_outcome(true, false) == |record_file|::REC_FILE_OK);
 }
 
 machine slices_match(
@@ -769,127 +1001,144 @@ public machine test_host_capability_open_read_write_stat_and_dir_enum()
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     crashes? Trap
 {
     // Anchor capability root in private sandbox directory.
-    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("cap_root");
+    let root: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("cap_root");
     require_true(root.valid && root.path_length == 8u64);
 
     // Negative confinement checks fail closed before touching the OS.
-    let escaped_parent: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "../escape.txt");
-    require_true(escaped_parent.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_backslash: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "..\\escape.txt");
-    require_true(escaped_backslash.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_drive: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "C:secret.txt");
-    require_true(escaped_drive.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_abs: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "/etc/passwd");
-    require_true(escaped_abs.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    let empty_path: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, "");
-    require_true(empty_path.status == |host_cap|::HOST_ERR_INVALID_PATH);
-    let dot_path: |host_cap|::ResolvedHostPath = |host_cap|::resolve_confined_path(@root, ".");
-    require_true(dot_path.status == |host_cap|::HOST_OK && dot_path.is_dot);
+    let escaped_parent: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "../escape.txt");
+    require_true(escaped_parent.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_backslash: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "..\\escape.txt");
+    require_true(escaped_backslash.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_drive: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "C:secret.txt");
+    require_true(escaped_drive.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    let escaped_absolute: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "/etc/passwd");
+    require_true(escaped_absolute.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    let empty_path: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "");
+    require_true(empty_path.status == |host_capability|::HOST_ERR_INVALID_PATH);
+    let dot_path: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, ".");
+    require_true(dot_path.status == |host_capability|::HOST_OK && dot_path.is_dot);
 
     // Negative open policy checks: opening `.` for write or opening with no mode fails closed.
-    mutable invalid_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
-    let no_mode_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "alpha.txt", @invalid_opts);
-    require_true(no_mode_open.status == |host_cap|::HOST_ERR_OPEN_POLICY);
-    mutable dot_write_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    mutable invalid_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
+    let no_mode_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, "alpha.txt", @invalid_opts);
+    require_true(no_mode_open.status == |host_capability|::HOST_ERR_OPEN_POLICY);
+    mutable dot_write_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     dot_write_opts.write = true;
-    let dot_write_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, ".", @dot_write_opts);
-    require_true(dot_write_open.status == |host_cap|::HOST_ERR_OPEN_POLICY);
+    let dot_write_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, ".", @dot_write_opts);
+    require_true(dot_write_open.status == |host_capability|::HOST_ERR_OPEN_POLICY);
 
     // Create subdirectory, create file, write, sync, stat open handle, and close.
-    let subdir_created: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@root, "nested");
-    require_true(subdir_created.status == |host_cap|::HOST_OK);
+    let subdir_created: |host_capability|::HostUnitOutcome = blocks? |host_capability|::create_directory(@root, "nested");
+    require_true(subdir_created.status == |host_capability|::HOST_OK);
 
-    mutable write_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    mutable write_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     write_opts.write = true;
     write_opts.create_new = true;
     write_opts.follow_symlinks = false;
-    let opened_write: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "nested/note.txt", @write_opts);
-    require_true(opened_write.status == |host_cap|::HOST_OK);
+    let opened_write: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, "nested/note.txt", @write_opts);
+    require_true(opened_write.status == |host_capability|::HOST_OK);
 
     let payload: [u8; 16] = "capability-data\n";
-    let written: |host_cap|::HostUnitOutcome = blocks? |host_cap|::write_all_to_file(opened_write.file, @payload[..]);
-    require_true(written.status == |host_cap|::HOST_OK);
-    let synced: |host_cap|::HostUnitOutcome = blocks? |host_cap|::sync_file(opened_write.file);
-    require_true(synced.status == |host_cap|::HOST_OK);
-    let handle_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_open_file(opened_write.file);
-    require_true(handle_stat.status == |host_cap|::HOST_OK && handle_stat.file_type == |cap|::FILE_TYPE_REGULAR && handle_stat.size_bytes == 16u64);
-    let closed_write: |host_cap|::HostUnitOutcome = blocks? |host_cap|::close_file(opened_write.file);
-    require_true(closed_write.status == |host_cap|::HOST_OK);
+    let written: |host_capability|::HostUnitOutcome = blocks? |host_capability|::write_all_to_file(opened_write.file, @payload[..]);
+    require_true(written.status == |host_capability|::HOST_OK);
+    let synced: |host_capability|::HostUnitOutcome = blocks? |host_capability|::sync_file(opened_write.file);
+    require_true(synced.status == |host_capability|::HOST_OK);
+    let handle_stat: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_open_file(opened_write.file);
+    require_true(handle_stat.status == |host_capability|::HOST_OK && handle_stat.file_type == |capability_and_custody|::FILE_TYPE_REGULAR && handle_stat.size_bytes == 16u64);
+    let closed_write: |host_capability|::HostUnitOutcome = blocks? |host_capability|::close_file(opened_write.file);
+    require_true(closed_write.status == |host_capability|::HOST_OK);
 
     // Stat via path matches open handle metadata & POSIX identity.
-    let path_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "nested/note.txt", false);
-    require_true(path_stat.status == |host_cap|::HOST_OK && path_stat.file_type == |cap|::FILE_TYPE_REGULAR && path_stat.size_bytes == 16u64);
-    require_true(!handle_stat.has_identity || !path_stat.has_identity || |cap|::same_filesystem_object_identity(@handle_stat.identity, @path_stat.identity));
+    let path_stat: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_path(@root, "nested/note.txt", false);
+    require_true(path_stat.status == |host_capability|::HOST_OK && path_stat.file_type == |capability_and_custody|::FILE_TYPE_REGULAR && path_stat.size_bytes == 16u64);
+    require_true(!handle_stat.has_identity || !path_stat.has_identity || |capability_and_custody|::same_filesystem_object_identity(
+        @handle_stat.identity,
+        @path_stat.identity
+    ));
 
     // Read regular file back and verify exact bytes; also verify truncation detection on small buffer.
     mutable read_buffer: [u8; 32];
-    let read_result: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "nested/note.txt", @mutable read_buffer[..]);
-    require_true(read_result.status == |host_cap|::HOST_OK && read_result.byte_count == 16u64);
+    let read_result: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(@root, "nested/note.txt", @mutable read_buffer[..]);
+    require_true(read_result.status == |host_capability|::HOST_OK && read_result.byte_count == 16u64);
     require_true(slices_match(@read_buffer[0u64..16u64], @payload[..], 0u64));
 
     mutable small_buffer: [u8; 8];
-    let truncated_result: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "nested/note.txt", @mutable small_buffer[..]);
-    require_true(truncated_result.status == |host_cap|::HOST_ERR_TRUNCATED && truncated_result.byte_count == 8u64);
+    let truncated_result: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(
+        @root,
+        "nested/note.txt",
+        @mutable small_buffer[..]
+    );
+    require_true(truncated_result.status == |host_capability|::HOST_ERR_TRUNCATED && truncated_result.byte_count == 8u64);
 
     // Directory enumeration counts entries and closes linear `ReadDir` cursor cleanly.
-    let root_summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
-    require_true(root_summary.status == |host_cap|::HOST_OK && root_summary.entry_count == 1u64 && root_summary.directory_count == 1u64);
-    let nested_summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, "nested");
-    require_true(nested_summary.status == |host_cap|::HOST_OK && nested_summary.entry_count == 1u64 && nested_summary.file_count == 1u64);
+    let root_summary: |host_capability|::HostDirSummary = blocks? |host_capability|::summarize_directory(@root, ".");
+    require_true(root_summary.status == |host_capability|::HOST_OK && root_summary.entry_count == 1u64 && root_summary.directory_count == 1u64);
+    let nested_summary: |host_capability|::HostDirSummary = blocks? |host_capability|::summarize_directory(@root, "nested");
+    require_true(nested_summary.status == |host_capability|::HOST_OK && nested_summary.entry_count == 1u64 && nested_summary.file_count == 1u64);
 
     // Rename and remove confined entries.
-    let renamed: |host_cap|::HostUnitOutcome = blocks? |host_cap|::rename_entry(@root, "nested/note.txt", "nested/moved.txt");
-    require_true(renamed.status == |host_cap|::HOST_OK);
-    require_true(!blocks? |host_cap|::path_exists(@root, "nested/note.txt"));
-    require_true(blocks? |host_cap|::path_exists(@root, "nested/moved.txt"));
+    let renamed: |host_capability|::HostUnitOutcome = blocks? |host_capability|::rename_entry(@root, "nested/note.txt", "nested/moved.txt");
+    require_true(renamed.status == |host_capability|::HOST_OK);
+    require_true(!blocks? |host_capability|::path_exists(@root, "nested/note.txt"));
+    require_true(blocks? |host_capability|::path_exists(@root, "nested/moved.txt"));
 
-    let removed_file: |host_cap|::HostUnitOutcome = blocks? |host_cap|::remove_file(@root, "nested/moved.txt");
-    require_true(removed_file.status == |host_cap|::HOST_OK);
-    let removed_dir: |host_cap|::HostUnitOutcome = blocks? |host_cap|::remove_directory(@root, "nested");
-    require_true(removed_dir.status == |host_cap|::HOST_OK);
+    let removed_file: |host_capability|::HostUnitOutcome = blocks? |host_capability|::remove_file(@root, "nested/moved.txt");
+    require_true(removed_file.status == |host_capability|::HOST_OK);
+    let removed_directory: |host_capability|::HostUnitOutcome = blocks? |host_capability|::remove_directory(@root, "nested");
+    require_true(removed_directory.status == |host_capability|::HOST_OK);
 }
 
 public machine test_host_capability_atomic_publication()
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     crashes? Trap
 {
-    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("pub_root");
+    let root: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("pub_root");
     require_true(root.valid);
 
     // Negative: multi-component or parent-traversal names are rejected by `file_publication`.
-    let slash_reject: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "sub/file.bin", 77u64, "bad");
-    require_true(slash_reject.status == |host_cap|::HOST_ERR_INVALID_PATH);
-    let parent_reject: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "..", 77u64, "bad");
-    require_true(parent_reject.status == |host_cap|::HOST_ERR_INVALID_PATH);
+    let slash_reject: |host_capability|::HostUnitOutcome = blocks? |host_capability|::publish_exact_bytes_atomic(@root, "sub/file.bin", 77u64, "bad");
+    require_true(slash_reject.status == |host_capability|::HOST_ERR_INVALID_PATH);
+    let parent_reject: |host_capability|::HostUnitOutcome = blocks? |host_capability|::publish_exact_bytes_atomic(@root, "..", 77u64, "bad");
+    require_true(parent_reject.status == |host_capability|::HOST_ERR_INVALID_PATH);
 
     // Positive: atomic staged publication writes exact bytes and removes temporary stage name.
     let first_payload: [u8; 12] = "version-one\n";
-    let first_publish: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "manifest.bin", 4242u64, @first_payload[..]);
-    require_true(first_publish.status == |host_cap|::HOST_OK);
-    require_true(!blocks? |host_cap|::path_exists(@root, ".manifest.bin.4242.tmp"));
+    let first_publish: |host_capability|::HostUnitOutcome = blocks? |host_capability|::publish_exact_bytes_atomic(
+        @root,
+        "manifest.bin",
+        4242u64,
+        @first_payload[..]
+    );
+    require_true(first_publish.status == |host_capability|::HOST_OK);
+    require_true(!blocks? |host_capability|::path_exists(@root, ".manifest.bin.4242.tmp"));
 
     mutable read_back: [u8; 32];
-    let first_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
-    require_true(first_read.status == |host_cap|::HOST_OK && first_read.byte_count == 12u64);
+    let first_read: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
+    require_true(first_read.status == |host_capability|::HOST_OK && first_read.byte_count == 12u64);
     require_true(slices_match(@read_back[0u64..12u64], @first_payload[..], 0u64));
 
     // Overwrite via atomic rename leaves only the final file in directory summary.
     let second_payload: [u8; 15] = "version-two-ok\n";
-    let second_publish: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@root, "manifest.bin", 4243u64, @second_payload[..]);
-    require_true(second_publish.status == |host_cap|::HOST_OK);
-    let second_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
-    require_true(second_read.status == |host_cap|::HOST_OK && second_read.byte_count == 15u64);
+    let second_publish: |host_capability|::HostUnitOutcome = blocks? |host_capability|::publish_exact_bytes_atomic(
+        @root,
+        "manifest.bin",
+        4243u64,
+        @second_payload[..]
+    );
+    require_true(second_publish.status == |host_capability|::HOST_OK);
+    let second_read: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(@root, "manifest.bin", @mutable read_back[..]);
+    require_true(second_read.status == |host_capability|::HOST_OK && second_read.byte_count == 15u64);
     require_true(slices_match(@read_back[0u64..15u64], @second_payload[..], 0u64));
 
-    let summary: |host_cap|::HostDirSummary = blocks? |host_cap|::summarize_directory(@root, ".");
-    require_true(summary.status == |host_cap|::HOST_OK && summary.entry_count == 1u64 && summary.file_count == 1u64);
+    let summary: |host_capability|::HostDirSummary = blocks? |host_capability|::summarize_directory(@root, ".");
+    require_true(summary.status == |host_capability|::HOST_OK && summary.entry_count == 1u64 && summary.file_count == 1u64);
 }
 
 machine create_test_symlink(
@@ -897,9 +1146,9 @@ machine create_test_symlink(
     link_path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fsauth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
 {
-    let outcome: bool8 = match |byte_obs|::no_nul(target_path) && |byte_obs|::no_nul(link_path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
         false -> false,
         true -> blocks? invoke_symlink(target_path, link_path)
     };
@@ -909,14 +1158,14 @@ machine create_test_symlink(
         checked_target: @[u8],
         checked_link: @[u8]
     ) -> bool8
-        requires |byte_obs|::no_nul(checked_target)
-        requires |byte_obs|::no_nul(checked_link)
+        requires |byte_observation|::no_nul(checked_target)
+        requires |byte_observation|::no_nul(checked_link)
         blocks?
-        reaches |fsauth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
-        let outcome: bool8 = match blocks? |sys_fs|::Filesystem::symlink(checked_target as + |sys_paths|::Path, checked_link as + |sys_paths|::Path) {
-            |sys_fs|::UnitResult::Ok -> true,
-            |sys_fs|::UnitResult::Error { kind as _ } -> false
+        let outcome: bool8 = match blocks? |system_filesystem|::Filesystem::symlink(checked_target as + |sys_paths|::Path, checked_link as + |sys_paths|::Path) {
+            |system_filesystem|::UnitResult::Ok -> true,
+            |system_filesystem|::UnitResult::Error { kind as _ } -> false
         };
         outcome
     }
@@ -926,30 +1175,35 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     crashes? Trap
 {
-    let outside: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("outside_dir");
+    let outside: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("outside_dir");
     require_true(outside.valid);
     let outside_payload: [u8; 7] = "secret\n";
-    let outside_written: |host_cap|::HostUnitOutcome = blocks? |host_cap|::publish_exact_bytes_atomic(@outside, "secret.txt", 101u64, @outside_payload[..]);
-    require_true(outside_written.status == |host_cap|::HOST_OK);
-    let outside_sub: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@outside, "sub");
-    require_true(outside_sub.status == |host_cap|::HOST_OK);
+    let outside_written: |host_capability|::HostUnitOutcome = blocks? |host_capability|::publish_exact_bytes_atomic(
+        @outside,
+        "secret.txt",
+        101u64,
+        @outside_payload[..]
+    );
+    require_true(outside_written.status == |host_capability|::HOST_OK);
+    let outside_sub: |host_capability|::HostUnitOutcome = blocks? |host_capability|::create_directory(@outside, "sub");
+    require_true(outside_sub.status == |host_capability|::HOST_OK);
 
-    let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("confined_root");
+    let root: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("confined_root");
     require_true(root.valid);
-    let inside_dir: |host_cap|::HostUnitOutcome = blocks? |host_cap|::create_directory(@root, "inside_dir");
-    require_true(inside_dir.status == |host_cap|::HOST_OK);
-    mutable create_opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    let inside_directory: |host_capability|::HostUnitOutcome = blocks? |host_capability|::create_directory(@root, "inside_dir");
+    require_true(inside_directory.status == |host_capability|::HOST_OK);
+    mutable create_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     create_opts.write = true;
     create_opts.create_new = true;
     create_opts.follow_symlinks = false;
-    let inside_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "inside_dir/ok.txt", @create_opts);
-    require_true(inside_open.status == |host_cap|::HOST_OK);
+    let inside_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, "inside_dir/ok.txt", @create_opts);
+    require_true(inside_open.status == |host_capability|::HOST_OK);
     let inside_payload: [u8; 3] = "ok\n";
-    require_true((blocks? |host_cap|::write_all_to_file(inside_open.file, @inside_payload[..])).status == |host_cap|::HOST_OK);
-    require_true((blocks? |host_cap|::close_file(inside_open.file)).status == |host_cap|::HOST_OK);
+    require_true((blocks? |host_capability|::write_all_to_file(inside_open.file, @inside_payload[..])).status == |host_capability|::HOST_OK);
+    require_true((blocks? |host_capability|::close_file(inside_open.file)).status == |host_capability|::HOST_OK);
 
     // Plant symlinks inside `confined_root` pointing outside to `outside_dir`.
     require_true(blocks? create_test_symlink("../outside_dir", "confined_root/escape_dir"));
@@ -957,76 +1211,76 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
 
     // Negative: every confined host operation refuses intermediate symlink traversal.
     mutable scratch: [u8; 32];
-    require_true((blocks? |host_cap|::read_regular_file_bytes(@root, "escape_dir/secret.txt", @mutable scratch[..])).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::read_regular_file_bytes(@root, "escape_file", @mutable scratch[..])).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::read_regular_file_bytes(@root, "escape_dir/secret.txt", @mutable scratch[..])).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::read_regular_file_bytes(@root, "escape_file", @mutable scratch[..])).status == |host_capability|::HOST_ERR_SYMLINK);
 
-    mutable read_nofollow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    mutable read_nofollow: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     read_nofollow.read = true;
     read_nofollow.follow_symlinks = false;
-    require_true((blocks? |host_cap|::open_file_with(@root, "escape_dir/secret.txt", @read_nofollow)).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::open_file_with(@root, "escape_file", @read_nofollow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::open_file_with(@root, "escape_dir/secret.txt", @read_nofollow)).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::open_file_with(@root, "escape_file", @read_nofollow)).status == |host_capability|::HOST_ERR_SYMLINK);
 
-    mutable read_follow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    mutable read_follow: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     read_follow.read = true;
     read_follow.follow_symlinks = true;
-    require_true((blocks? |host_cap|::open_file_with(@root, "escape_dir/secret.txt", @read_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::open_file_with(@root, "escape_dir/secret.txt", @read_follow)).status == |host_capability|::HOST_ERR_SYMLINK);
     // Following a leaf symlink that climbs outside `root` must fail closed before OS open/stat.
-    require_true((blocks? |host_cap|::open_file_with(@root, "escape_file", @read_follow)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    require_true((blocks? |host_cap|::stat_path(@root, "escape_file", true)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_capability|::open_file_with(@root, "escape_file", @read_follow)).status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_capability|::stat_path(@root, "escape_file", true)).status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
 
     // Absolute leaf symlink, symlink loop, and create_new over dangling symlink all fail closed.
     require_true(blocks? create_test_symlink("/etc/passwd", "confined_root/abs_escape"));
-    require_true((blocks? |host_cap|::open_file_with(@root, "abs_escape", @read_follow)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
-    require_true((blocks? |host_cap|::stat_path(@root, "abs_escape", true)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_capability|::open_file_with(@root, "abs_escape", @read_follow)).status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_capability|::stat_path(@root, "abs_escape", true)).status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
 
     require_true(blocks? create_test_symlink("loop_b", "confined_root/loop_a"));
     require_true(blocks? create_test_symlink("loop_a", "confined_root/loop_b"));
-    require_true((blocks? |host_cap|::open_file_with(@root, "loop_a", @read_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::stat_path(@root, "loop_a", true)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::open_file_with(@root, "loop_a", @read_follow)).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::stat_path(@root, "loop_a", true)).status == |host_capability|::HOST_ERR_SYMLINK);
 
     require_true(blocks? create_test_symlink("inside_dir/dangling_target.txt", "confined_root/dangling_link"));
-    mutable create_new_follow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    mutable create_new_follow: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     create_new_follow.write = true;
     create_new_follow.create_new = true;
     create_new_follow.follow_symlinks = true;
-    require_true((blocks? |host_cap|::open_file_with(@root, "dangling_link", @create_new_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true(!blocks? |host_cap|::path_exists(@root, "inside_dir/dangling_target.txt"));
+    require_true((blocks? |host_capability|::open_file_with(@root, "dangling_link", @create_new_follow)).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true(!blocks? |host_capability|::path_exists(@root, "inside_dir/dangling_target.txt"));
 
     // Positive: confined in-root relative leaf symlinks resolve and open cleanly inside `root`.
     require_true(blocks? create_test_symlink("inside_dir/ok.txt", "confined_root/in_root_link"));
     require_true(blocks? create_test_symlink("../inside_dir/ok.txt", "confined_root/inside_dir/back_link"));
-    let in_root_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "in_root_link", true);
-    require_true(in_root_stat.status == |host_cap|::HOST_OK && in_root_stat.file_type == |cap|::FILE_TYPE_REGULAR && in_root_stat.size_bytes == 3u64);
-    let back_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "inside_dir/back_link", @read_follow);
-    require_true(back_open.status == |host_cap|::HOST_OK);
-    let back_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_file(back_open.file, @mutable scratch[..], 32u64);
-    require_true(back_read.status == |host_cap|::HOST_OK && back_read.byte_count == 3u64);
+    let in_root_stat: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_path(@root, "in_root_link", true);
+    require_true(in_root_stat.status == |host_capability|::HOST_OK && in_root_stat.file_type == |capability_and_custody|::FILE_TYPE_REGULAR && in_root_stat.size_bytes == 3u64);
+    let back_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, "inside_dir/back_link", @read_follow);
+    require_true(back_open.status == |host_capability|::HOST_OK);
+    let back_read: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_file(back_open.file, @mutable scratch[..], 32u64);
+    require_true(back_read.status == |host_capability|::HOST_OK && back_read.byte_count == 3u64);
     require_true(slices_match(@scratch[0u64..3u64], @inside_payload[..], 0u64));
-    require_true((blocks? |host_cap|::close_file(back_open.file)).status == |host_cap|::HOST_OK);
+    require_true((blocks? |host_capability|::close_file(back_open.file)).status == |host_capability|::HOST_OK);
 
-    require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/secret.txt", false)).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/", false)).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::create_directory(@root, "escape_dir/pwned")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::remove_file(@root, "escape_dir/secret.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::remove_directory(@root, "escape_dir/sub")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::rename_entry(@root, "inside_dir/ok.txt", "escape_dir/stolen.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::rename_entry(@root, "escape_dir/secret.txt", "inside_dir/stolen.txt")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::summarize_directory(@root, "escape_dir")).status == |host_cap|::HOST_ERR_SYMLINK);
-    require_true((blocks? |host_cap|::summarize_directory(@root, "escape_dir/sub")).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::stat_path(@root, "escape_dir/secret.txt", false)).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::stat_path(@root, "escape_dir/", false)).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::create_directory(@root, "escape_dir/pwned")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::remove_file(@root, "escape_dir/secret.txt")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::remove_directory(@root, "escape_dir/sub")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::rename_entry(@root, "inside_dir/ok.txt", "escape_dir/stolen.txt")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::rename_entry(@root, "escape_dir/secret.txt", "inside_dir/stolen.txt")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::summarize_directory(@root, "escape_dir")).status == |host_capability|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_capability|::summarize_directory(@root, "escape_dir/sub")).status == |host_capability|::HOST_ERR_SYMLINK);
 
     // Positive: `stat_path(..., false)` on a direct leaf symlink inspects the link itself.
-    let link_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "escape_dir", false);
-    require_true(link_stat.status == |host_cap|::HOST_OK && link_stat.file_type == |cap|::FILE_TYPE_SYMLINK);
+    let link_stat: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_path(@root, "escape_dir", false);
+    require_true(link_stat.status == |host_capability|::HOST_OK && link_stat.file_type == |capability_and_custody|::FILE_TYPE_SYMLINK);
 
     // Positive: confined regular files still work and outside targets remain untouched.
-    let inside_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@root, "inside_dir/ok.txt", @mutable scratch[..]);
-    require_true(inside_read.status == |host_cap|::HOST_OK && inside_read.byte_count == 3u64);
+    let inside_read: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(@root, "inside_dir/ok.txt", @mutable scratch[..]);
+    require_true(inside_read.status == |host_capability|::HOST_OK && inside_read.byte_count == 3u64);
     require_true(slices_match(@scratch[0u64..3u64], @inside_payload[..], 0u64));
 
     // Unlinking the leaf symlink itself removes only the link entry inside `root`.
-    require_true((blocks? |host_cap|::remove_file(@root, "escape_file")).status == |host_cap|::HOST_OK);
-    let outside_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_regular_file_bytes(@outside, "secret.txt", @mutable scratch[..]);
-    require_true(outside_read.status == |host_cap|::HOST_OK && outside_read.byte_count == 7u64);
+    require_true((blocks? |host_capability|::remove_file(@root, "escape_file")).status == |host_capability|::HOST_OK);
+    let outside_read: |host_capability|::HostIoOutcome = blocks? |host_capability|::read_regular_file_bytes(@outside, "secret.txt", @mutable scratch[..]);
+    require_true(outside_read.status == |host_capability|::HOST_OK && outside_read.byte_count == 7u64);
     require_true(slices_match(@scratch[0u64..7u64], @outside_payload[..], 0u64));
 }
 
@@ -1035,78 +1289,78 @@ public machine test_filesystem_entrypoints()
     crashes? Trap
 {
     // bound_directory
-    let split_ok: |bd|::ParentSplitResult = |fsep|::plan_bound_parent("dir/file.txt", true);
-    require_true(split_ok.status == |bd|::BOUND_OK && split_ok.parent_hops == 1u64);
-    let split_bad: |bd|::ParentSplitResult = |fsep|::plan_bound_parent("../escape", true);
-    require_true(split_bad.status == |bd|::BOUND_ERR_INVALID_INPUT);
-    let entry_file: |bd|::StagedEntryDecision = |fsep|::classify_bound_directory_entry(true, false, false, true);
-    require_true(entry_file.status == |bd|::BOUND_OK && entry_file.entry_kind == |bd|::ENTRY_KIND_FILE);
-    let entry_sym: |bd|::StagedEntryDecision = |fsep|::classify_bound_directory_entry(true, true, false, false);
-    require_true(entry_sym.status == |bd|::BOUND_ERR_SYMLINK);
+    let split_ok: |bound_directory|::ParentSplitResult = |filesystem|::plan_bound_parent("dir/file.txt", true);
+    require_true(split_ok.status == |bound_directory|::BOUND_OK && split_ok.parent_hops == 1u64);
+    let split_bad: |bound_directory|::ParentSplitResult = |filesystem|::plan_bound_parent("../escape", true);
+    require_true(split_bad.status == |bound_directory|::BOUND_ERR_INVALID_INPUT);
+    let entry_file: |bound_directory|::StagedEntryDecision = |filesystem|::classify_bound_directory_entry(true, false, false, true);
+    require_true(entry_file.status == |bound_directory|::BOUND_OK && entry_file.entry_kind == |bound_directory|::ENTRY_KIND_FILE);
+    let symlink_entry: |bound_directory|::StagedEntryDecision = |filesystem|::classify_bound_directory_entry(true, true, false, false);
+    require_true(symlink_entry.status == |bound_directory|::BOUND_ERR_SYMLINK);
 
     // capability_and_custody
-    let rel_ok: |cap|::CapabilityPathPlan = |fsep|::plan_capability_relative_path("nested/item.bin");
-    require_true(rel_ok.status == |cap|::PATH_VALID_RELATIVE);
-    let rel_bad: |cap|::CapabilityPathPlan = |fsep|::plan_capability_relative_path("../escape");
-    require_true(rel_bad.status == |cap|::PATH_ERR_ESCAPES_ROOT);
-    let opts: |cap|::OpenOptionsSpec = |fsep|::default_open_options();
+    let rel_ok: |capability_and_custody|::CapabilityPathPlan = |filesystem|::plan_capability_relative_path("nested/item.bin");
+    require_true(rel_ok.status == |capability_and_custody|::PATH_VALID_RELATIVE);
+    let rel_bad: |capability_and_custody|::CapabilityPathPlan = |filesystem|::plan_capability_relative_path("../escape");
+    require_true(rel_bad.status == |capability_and_custody|::PATH_ERR_ESCAPES_ROOT);
+    let opts: |capability_and_custody|::OpenOptionsSpec = |filesystem|::default_open_options();
     require_true(!opts.read && !opts.write);
 
     // directory_mappings
-    require_true(|fsep|::valid_components("pkg/src/main.omg", true));
-    require_true(!|fsep|::valid_components("pkg/../secret", true));
+    require_true(|filesystem|::valid_components("pkg/src/main.omg", true));
+    require_true(!|filesystem|::valid_components("pkg/../secret", true));
 
     // file_publication
-    mutable pub_buf: [u8; 64];
-    let pub_ok: |rf|::FormatNameResult = |fsep|::format_staged_publication_name("manifest.bin", 99u64, @mutable pub_buf[..]);
-    require_true(pub_ok.status == |fp|::PUB_OK && pub_ok.len > 0u64);
-    let pub_bad: |rf|::FormatNameResult = |fsep|::format_staged_publication_name("a/b", 99u64, @mutable pub_buf[..]);
-    require_true(pub_bad.status == |fp|::PUB_ERR_INVALID_NAME);
-    let acl_tags: [i32; 1] = [|fp|::ACL_TAG_EXTENDED_ALLOW];
-    require_true(|fsep|::classify_extended_acl(true, true, @acl_tags[..], 1u64) == |fp|::ACL_HAS_ALLOW);
-    require_true(|fsep|::classify_extended_acl(false, false, @acl_tags[..], 0u64) == |fp|::ACL_ERR_MISSING_PATH);
+    mutable pub_buffer: [u8; 64];
+    let pub_ok: |record_file|::FormatNameResult = |filesystem|::format_staged_publication_name("manifest.bin", 99u64, @mutable pub_buffer[..]);
+    require_true(pub_ok.status == |file_publication|::PUB_OK && pub_ok.len > 0u64);
+    let pub_bad: |record_file|::FormatNameResult = |filesystem|::format_staged_publication_name("a/b", 99u64, @mutable pub_buffer[..]);
+    require_true(pub_bad.status == |file_publication|::PUB_ERR_INVALID_NAME);
+    let acl_tags: [i32; 1] = [|file_publication|::ACL_TAG_EXTENDED_ALLOW];
+    require_true(|filesystem|::classify_extended_acl(true, true, @acl_tags[..], 1u64) == |file_publication|::ACL_HAS_ALLOW);
+    require_true(|filesystem|::classify_extended_acl(false, false, @acl_tags[..], 0u64) == |file_publication|::ACL_ERR_MISSING_PATH);
 
     // host_capability
     mutable root_bytes: [u8; 512];
     root_bytes[0u64] = 47u8;
     root_bytes[1u64] = 114u8;
-    let fake_root: |host_cap|::CapabilityRoot = |host_cap|::CapabilityRoot { path_bytes: root_bytes, path_length: 2u64, valid: true };
-    let confined_ok: |host_cap|::ResolvedHostPath = |fsep|::resolve_confined_path(@fake_root, "sub/file.bin");
-    require_true(confined_ok.status == |host_cap|::HOST_OK && !confined_ok.is_dot);
-    let confined_bad: |host_cap|::ResolvedHostPath = |fsep|::resolve_confined_path(@fake_root, "../escape");
-    require_true(confined_bad.status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    let fake_root: |host_capability|::CapabilityRoot = |host_capability|::CapabilityRoot { path_bytes: root_bytes, path_length: 2u64, valid: true };
+    let confined_ok: |host_capability|::ResolvedHostPath = |filesystem|::resolve_confined_path(@fake_root, "sub/file.bin");
+    require_true(confined_ok.status == |host_capability|::HOST_OK && !confined_ok.is_dot);
+    let confined_bad: |host_capability|::ResolvedHostPath = |filesystem|::resolve_confined_path(@fake_root, "../escape");
+    require_true(confined_bad.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
 
     // lock_file
-    let lock_new: |lf|::LockOpenDecision = |fsep|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OK, false);
-    require_true(lock_new.status == |lf|::LOCK_OPEN_CREATED && lock_new.used_nofollow);
-    let lock_fail: |lf|::LockOpenDecision = |fsep|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, false);
-    require_true(lock_fail.status == |lf|::LOCK_ERR_CREATE_FAILED);
+    let lock_new: |lock_file|::LockOpenDecision = |filesystem|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_OK, false);
+    require_true(lock_new.status == |lock_file|::LOCK_OPEN_CREATED && lock_new.used_nofollow);
+    let lock_fail: |lock_file|::LockOpenDecision = |filesystem|::evaluate_open_or_create_lock_file(|lock_file|::CREATE_OUTCOME_OTHER_ERROR, false);
+    require_true(lock_fail.status == |lock_file|::LOCK_ERR_CREATE_FAILED);
 
     // record_file
-    require_true(|fsep|::is_single_file_name("index.bin"));
-    require_true(!|fsep|::is_single_file_name("dir/index.bin"));
-    let limit: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 1024u64 };
-    require_true(|fsep|::enforce_record_byte_limit(512u64, limit) == |rf|::REC_FILE_OK);
-    require_true(|fsep|::enforce_record_byte_limit(2048u64, limit) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+    require_true(|filesystem|::is_single_file_name("index.bin"));
+    require_true(!|filesystem|::is_single_file_name("dir/index.bin"));
+    let limit: |record_file|::RecordFileLimits = |record_file|::RecordFileLimits { maximum_bytes: 1024u64 };
+    require_true(|filesystem|::enforce_record_byte_limit(512u64, limit) == |record_file|::REC_FILE_OK);
+    require_true(|filesystem|::enforce_record_byte_limit(2048u64, limit) == |record_file|::REC_FILE_ERR_BYTE_LIMIT);
 
     // temporary_directory
-    mutable tmp_buf: [u8; 64];
-    let tmp_ok: |rf|::FormatNameResult = |fsep|::format_temporary_directory_name("stage", 12u64, 3u64, @mutable tmp_buf[..]);
-    require_true(tmp_ok.status == |td|::TEMP_DIR_OK && tmp_ok.len > 0u64);
-    let tmp_bad: |rf|::FormatNameResult = |fsep|::format_temporary_directory_name("bad/name", 12u64, 3u64, @mutable tmp_buf[..]);
-    require_true(tmp_bad.status == |td|::TEMP_DIR_ERR_INVALID_PURPOSE);
+    mutable temporary_buffer: [u8; 64];
+    let temporary_ok: |record_file|::FormatNameResult = |filesystem|::format_temporary_directory_name("stage", 12u64, 3u64, @mutable temporary_buffer[..]);
+    require_true(temporary_ok.status == |temporary_directory|::TEMP_DIR_OK && temporary_ok.len > 0u64);
+    let temporary_bad: |record_file|::FormatNameResult = |filesystem|::format_temporary_directory_name("bad/name", 12u64, 3u64, @mutable temporary_buffer[..]);
+    require_true(temporary_bad.status == |temporary_directory|::TEMP_DIR_ERR_INVALID_PURPOSE);
 
     // windows_capability
     let good_wide: [u16; 3] = [102u16, 111u16, 111u16];
     let bad_wide: [u16; 3] = [102u16, 92u16, 111u16];
-    require_true(|fsep|::validate_windows_wide_component(@good_wide[..]));
-    require_true(!|fsep|::validate_windows_wide_component(@bad_wide[..]));
-    mutable read_opts: |cap|::OpenOptionsSpec = opts;
+    require_true(|filesystem|::validate_windows_wide_component(@good_wide[..]));
+    require_true(!|filesystem|::validate_windows_wide_component(@bad_wide[..]));
+    mutable read_opts: |capability_and_custody|::OpenOptionsSpec = opts;
     read_opts.read = true;
-    let win_ok: |wcap|::WindowsOpenPlan = |fsep|::plan_windows_capability_open(false, @read_opts);
-    require_true(win_ok.status == |wcap|::WIN_OPEN_OK);
-    let win_bad: |wcap|::WindowsOpenPlan = |fsep|::plan_windows_capability_open(false, @opts);
-    require_true(win_bad.status == |wcap|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+    let win_ok: |windows_capability|::WindowsOpenPlan = |filesystem|::plan_windows_capability_open(false, @read_opts);
+    require_true(win_ok.status == |windows_capability|::WIN_OPEN_OK);
+    let win_bad: |windows_capability|::WindowsOpenPlan = |filesystem|::plan_windows_capability_open(false, @opts);
+    require_true(win_bad.status == |windows_capability|::WIN_OPEN_ERR_NO_ACCESS_MODE);
 }
 
 public machine test_directory_mappings_unbounded_slices()
@@ -1115,121 +1369,163 @@ public machine test_directory_mappings_unbounded_slices()
 {
     // 1. Insert 41 mounts (> MAX_MOUNTS = 16) with 810 pool bytes (> PATH_POOL_CAP = 512):
     //    "/workspace" (10 bytes, backing_id=1, RW) + 40 descendants "/workspace/pkg/modDD" (20 bytes each, RW).
-    mutable handle: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable entries: [|dm|::MountEntry; 41];
+    mutable handle: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable entries: [|directory_mappings|::MountEntry; 41];
     mutable pool: [u8; 1024];
 
-    require_true(|fsep|::mappings_insert_slice(@mutable handle, @mutable entries[..], @mutable pool[..], "/workspace", 1u64, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
+    require_true(|filesystem|::mappings_insert_slice(
+        @mutable handle,
+        @mutable entries[..],
+        @mutable pool[..],
+        "/workspace",
+        1u64,
+        |directory_mappings|::ACCESS_READ_WRITE,
+        true
+    ) == |directory_mappings|::MAP_OK);
     insert_40_descendants(@mutable handle, @mutable entries[..], @mutable pool[..], 0u64);
     require_true(handle.count == 41u64 && handle.pool_used == 810u64);
 
     // Resolve exact mount, nested file under mod00, and parent fallback under /workspace.
-    let r_exact: |dm|::ResolveResult = |fsep|::mappings_resolve_entry_slice(@handle, @entries[..], @pool[..], "/workspace/pkg/mod39", true);
-    require_true(r_exact.status == |dm|::MAP_OK && r_exact.backing_id == 139u64 && r_exact.access == |dm|::ACCESS_READ_WRITE && r_exact.rel_len == 0u64);
+    let r_exact: |directory_mappings|::ResolveResult = |filesystem|::mappings_resolve_entry_slice(
+        @handle,
+        @entries[..],
+        @pool[..],
+        "/workspace/pkg/mod39",
+        true
+    );
+    require_true(r_exact.status == |directory_mappings|::MAP_OK && r_exact.backing_id == 139u64 && r_exact.access == |directory_mappings|::ACCESS_READ_WRITE
+        && r_exact.rel_len == 0u64);
 
-    let r_file: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@handle, @entries[..], @pool[..], "/workspace/pkg/mod00/lib.omg", true);
-    require_true(r_file.status == |dm|::MAP_OK && r_file.backing_id == 100u64 && r_file.rel_start == 21u64 && r_file.rel_len == 7u64);
+    let r_file: |directory_mappings|::ResolveResult = |filesystem|::mappings_resolve_file_slice(
+        @handle,
+        @entries[..],
+        @pool[..],
+        "/workspace/pkg/mod00/lib.omg",
+        true
+    );
+    require_true(r_file.status == |directory_mappings|::MAP_OK && r_file.backing_id == 100u64 && r_file.rel_start == 21u64 && r_file.rel_len == 7u64);
 
-    let r_parent: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@handle, @entries[..], @pool[..], "/workspace/other/a.omg", true);
-    require_true(r_parent.status == |dm|::MAP_OK && r_parent.backing_id == 1u64 && r_parent.rel_start == 11u64 && r_parent.rel_len == 11u64);
+    let r_parent: |directory_mappings|::ResolveResult = |filesystem|::mappings_resolve_file_slice(
+        @handle,
+        @entries[..],
+        @pool[..],
+        "/workspace/other/a.omg",
+        true
+    );
+    require_true(r_parent.status == |directory_mappings|::MAP_OK && r_parent.backing_id == 1u64 && r_parent.rel_start == 11u64 && r_parent.rel_len == 11u64);
 
     // 2. Remount /workspace -> /ro as ReadOnly over caller slices: copies all 41 mounts and attenuates every descendant to RO.
-    mutable ro_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable ro_entries: [|dm|::MountEntry; 41];
+    mutable ro_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable ro_entries: [|directory_mappings|::MountEntry; 41];
     mutable ro_pool: [u8; 1024];
     mutable scratch: [u8; 64];
-    require_true(|fsep|::mappings_remount_slice(
+    require_true(|filesystem|::mappings_remount_slice(
         @handle,
         @entries[..],
         @pool[..],
         "/workspace",
         "/ro",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         999u64,
         true,
         @mutable ro_h,
         @mutable ro_entries[..],
         @mutable ro_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_OK);
+    ) == |directory_mappings|::MAP_OK);
     require_true(ro_h.count == 41u64);
-    let ro_mod39: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@ro_h, @ro_entries[..], @ro_pool[..], "/ro/pkg/mod39/main.omg", true);
-    require_true(ro_mod39.status == |dm|::MAP_OK && ro_mod39.backing_id == 139u64 && ro_mod39.access == |dm|::ACCESS_READ_ONLY && ro_mod39.rel_len == 8u64);
+    let ro_mod39: |directory_mappings|::ResolveResult = |filesystem|::mappings_resolve_file_slice(
+        @ro_h,
+        @ro_entries[..],
+        @ro_pool[..],
+        "/ro/pkg/mod39/main.omg",
+        true
+    );
+    require_true(ro_mod39.status == |directory_mappings|::MAP_OK && ro_mod39.backing_id == 139u64 && ro_mod39.access == |directory_mappings|::ACCESS_READ_ONLY
+        && ro_mod39.rel_len == 8u64);
 
     // Refuses ReadWrite escalation when remounting a ReadOnly subtree.
-    mutable fail_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable fail_entries: [|dm|::MountEntry; 41];
+    mutable fail_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable fail_entries: [|directory_mappings|::MountEntry; 41];
     mutable fail_pool: [u8; 1024];
-    require_true(|fsep|::mappings_remount_slice(
+    require_true(|filesystem|::mappings_remount_slice(
         @ro_h,
         @ro_entries[..],
         @ro_pool[..],
         "/ro",
         "/rw",
-        |dm|::ACCESS_READ_WRITE,
+        |directory_mappings|::ACCESS_READ_WRITE,
         777u64,
         true,
         @mutable fail_h,
         @mutable fail_entries[..],
         @mutable fail_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_PERMISSION_DENIED);
+    ) == |directory_mappings|::MAP_ERR_PERMISSION_DENIED);
 
     // 3. Fail-closed checks: undersized entry slice (40 < 41), undersized pool (512 < 523), undersized scratch_path (10 < 13).
-    require_true(|fsep|::mappings_remount_slice(
+    require_true(|filesystem|::mappings_remount_slice(
         @handle,
         @entries[..],
         @pool[..],
         "/workspace",
         "/ro",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         999u64,
         true,
         @mutable fail_h,
         @mutable fail_entries[0u64..40u64],
         @mutable fail_pool[..],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_CAPACITY);
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
     require_true(fail_h.count == 0u64);
-    require_true(|fsep|::mappings_remount_slice(
+    require_true(|filesystem|::mappings_remount_slice(
         @handle,
         @entries[..],
         @pool[..],
         "/workspace",
         "/ro",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         999u64,
         true,
         @mutable fail_h,
         @mutable fail_entries[..],
         @mutable fail_pool[0u64..256u64],
         @mutable scratch[..]
-    ) == |dm|::MAP_ERR_CAPACITY);
-    require_true(|fsep|::mappings_remount_slice(
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
+    require_true(|filesystem|::mappings_remount_slice(
         @handle,
         @entries[..],
         @pool[..],
         "/workspace",
         "/ro",
-        |dm|::ACCESS_READ_ONLY,
+        |directory_mappings|::ACCESS_READ_ONLY,
         999u64,
         true,
         @mutable fail_h,
         @mutable fail_entries[..],
         @mutable fail_pool[..],
         @mutable scratch[0u64..10u64]
-    ) == |dm|::MAP_ERR_CAPACITY);
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
 
     // Tight 16-mount caller slice fails closed on 17th mount.
-    mutable tight_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
-    mutable tight_entries: [|dm|::MountEntry; 16];
+    mutable tight_h: |directory_mappings|::DirectoryMappingsHeader = |directory_mappings|::mappings_empty_header();
+    mutable tight_entries: [|directory_mappings|::MountEntry; 16];
     mutable tight_pool: [u8; 512];
     fill_tight_16(@mutable tight_h, @mutable tight_entries[..], @mutable tight_pool[..], 0u64);
-    require_true(|dm|::mappings_insert_slice(@mutable tight_h, @mutable tight_entries[..], @mutable tight_pool[..], "/m16", 16u64, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_ERR_CAPACITY);
+    require_true(|directory_mappings|::mappings_insert_slice(
+        @mutable tight_h,
+        @mutable tight_entries[..],
+        @mutable tight_pool[..],
+        "/m16",
+        16u64,
+        |directory_mappings|::ACCESS_READ_ONLY,
+        true
+    ) == |directory_mappings|::MAP_ERR_CAPACITY);
 
     machine insert_40_descendants(
-        handle: @mutable |dm|::DirectoryMappingsHeader,
-        entries: @mutable [|dm|::MountEntry],
+        handle: @mutable |directory_mappings|::DirectoryMappingsHeader,
+        entries: @mutable [|directory_mappings|::MountEntry],
         pool: @mutable [u8],
         index: u64
     )
@@ -1243,8 +1539,8 @@ public machine test_directory_mappings_unbounded_slices()
         }
 
         machine insert_40_descendants_advance(
-            handle: @mutable |dm|::DirectoryMappingsHeader,
-            entries: @mutable [|dm|::MountEntry],
+            handle: @mutable |directory_mappings|::DirectoryMappingsHeader,
+            entries: @mutable [|directory_mappings|::MountEntry],
             pool: @mutable [u8],
             index: u64
         )
@@ -1257,14 +1553,14 @@ public machine test_directory_mappings_unbounded_slices()
             mutable position: [u8; 20] = "/workspace/pkg/mod00";
             position[18u64] = (48u64 + (key / 10u64)) as u8;
             position[19u64] = (48u64 + (key % 10u64)) as u8;
-            require_true(|fsep|::mappings_insert_slice(handle, entries, pool, @position[..], 100u64 + key, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
+            require_true(|filesystem|::mappings_insert_slice(handle, entries, pool, @position[..], 100u64 + key, |directory_mappings|::ACCESS_READ_WRITE, true) == |directory_mappings|::MAP_OK);
             insert_40_descendants(handle, entries, pool, index + 1u64)
         }
     }
 
     machine fill_tight_16(
-        handle: @mutable |dm|::DirectoryMappingsHeader,
-        entries: @mutable [|dm|::MountEntry],
+        handle: @mutable |directory_mappings|::DirectoryMappingsHeader,
+        entries: @mutable [|directory_mappings|::MountEntry],
         pool: @mutable [u8],
         index: u64
     )
@@ -1278,8 +1574,8 @@ public machine test_directory_mappings_unbounded_slices()
         }
 
         machine fill_tight_16_advance(
-            handle: @mutable |dm|::DirectoryMappingsHeader,
-            entries: @mutable [|dm|::MountEntry],
+            handle: @mutable |directory_mappings|::DirectoryMappingsHeader,
+            entries: @mutable [|directory_mappings|::MountEntry],
             pool: @mutable [u8],
             index: u64
         )
@@ -1291,7 +1587,7 @@ public machine test_directory_mappings_unbounded_slices()
             mutable position: [u8; 4] = "/m00";
             position[2u64] = (48u64 + (index / 10u64)) as u8;
             position[3u64] = (48u64 + (index % 10u64)) as u8;
-            require_true(|dm|::mappings_insert_slice(handle, entries, pool, @position[..], index, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_OK);
+            require_true(|directory_mappings|::mappings_insert_slice(handle, entries, pool, @position[..], index, |directory_mappings|::ACCESS_READ_ONLY, true) == |directory_mappings|::MAP_OK);
             fill_tight_16(handle, entries, pool, index + 1u64)
         }
     }

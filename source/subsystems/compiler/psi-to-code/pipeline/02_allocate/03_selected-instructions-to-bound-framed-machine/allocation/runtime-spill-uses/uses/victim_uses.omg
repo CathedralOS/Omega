@@ -173,7 +173,7 @@ public data CasePayloadLoadOutcome [copy] {
 
 machine scan_foreign_calls_for_transport(
     origin_kind: u8,
-    origin_inst_id: u32,
+    origin_instruction_id: u32,
     origin_source_value: u64,
     origin_home_id: u64,
     calls: @[ForeignCallReturnRow],
@@ -189,13 +189,13 @@ machine scan_foreign_calls_for_transport(
             let matched: bool8 = match {
                 origin_kind == ORIGIN_ABI_TRANSPORT -> count.has_structural_home && count.structural_home_id == origin_home_id,
                 origin_kind == ORIGIN_INSTRUCTION_RESULT || origin_kind == ORIGIN_SCALAR_ABI_ADDRESS ->
-                    count.has_scalar_home && count.scalar_source_value == origin_source_value && (origin_inst_id == count.call_inst_id || !count.block_resolved
-                        || !count.transport_resolved || count.inst_in_pre_norm_window),
+                    count.has_scalar_home && count.scalar_source_value == origin_source_value && (origin_instruction_id == count.call_inst_id
+                        || !count.block_resolved || !count.transport_resolved || count.inst_in_pre_norm_window),
                 _ -> false
             };
             match matched {
                 true -> true,
-                false -> scan_foreign_calls_for_transport(origin_kind, origin_inst_id, origin_source_value, origin_home_id, calls, index + 1u64)
+                false -> scan_foreign_calls_for_transport(origin_kind, origin_instruction_id, origin_source_value, origin_home_id, calls, index + 1u64)
             }
         }
     };
@@ -365,11 +365,11 @@ public machine admit_victim_lineage_and_width(
                         true -> lin,
                         false -> {
                             let packed: bool8 = width != WIDTH_WORD;
-                            let is_int: bool8 = inp.scalar_kind == SCALAR_KIND_SIGNED_INT || inp.scalar_kind == SCALAR_KIND_UNSIGNED_INT;
+                            let is_integer: bool8 = inp.scalar_kind == SCALAR_KIND_SIGNED_INT || inp.scalar_kind == SCALAR_KIND_UNSIGNED_INT;
                             let is_float: bool8 = inp.scalar_kind == SCALAR_KIND_FLOAT32 || inp.scalar_kind == SCALAR_KIND_FLOAT64;
-                            let int_word_scratch: bool8 = !packed && is_int;
+                            let integer_word_scratch: bool8 = !packed && is_integer;
                             let float_word_scratch: bool8 = !packed && is_float && (inp.class_fits_word || inp.scalar_float_scratch_def);
-                            let scratch_bad: bool8 = lin.lineage_kind == LINEAGE_SCRATCH && !packed && !int_word_scratch && !float_word_scratch;
+                            let scratch_bad: bool8 = lin.lineage_kind == LINEAGE_SCRATCH && !packed && !integer_word_scratch && !float_word_scratch;
                             let view_bad: bool8 = inp.has_entry_fixed_view && !inp.entry_boundary;
                             let site_ok: bool8 = inp.def_site_kind == DEF_SITE_FUNCTION_PARAM || inp.def_site_kind == DEF_SITE_BLOCK_PARAM || inp.def_site_kind == DEF_SITE_NODE
                                 || (inp.def_site_kind == DEF_SITE_NONE && (inp.origin_kind == ORIGIN_INSTRUCTION_RESULT || inp.origin_kind == ORIGIN_STRUCTURAL_PARAMETER
@@ -400,13 +400,13 @@ machine is_pure_copy_kind(
 
 machine step_is_valid_self_copy(
     state: SelfCopyStepRow,
-    expected_dst: u32,
-    has_consumer_pos: bool8,
-    consumer_pos: u64
+    expected_destination: u32,
+    has_consumer_position: bool8,
+    consumer_position: u64
 ) -> bool8 {
-    state.found_in_block && (!has_consumer_pos || state.def_pos < consumer_pos) && is_pure_copy_kind(state.inst_kind) && state.clean_effects_and_prov
-        && state.no_mem_or_call && state.exact_two_ops_pure_copy && state.dst_reg == expected_dst && state.src_reg != expected_dst && !state.referenced_in_other_block
-        && !state.extra_use_in_block_or_succ && !state.other_live_origin_anchored
+    state.found_in_block && (!has_consumer_position || state.def_pos < consumer_position) && is_pure_copy_kind(state.inst_kind) && state.clean_effects_and_prov
+        && state.no_mem_or_call && state.exact_two_ops_pure_copy && state.dst_reg == expected_destination && state.src_reg != expected_destination
+        && !state.referenced_in_other_block && !state.extra_use_in_block_or_succ && !state.other_live_origin_anchored
 }
 
 public machine verify_pure_self_copy_chain(
@@ -455,22 +455,22 @@ public machine verify_pure_self_copy_chain(
 // ---------------------------------------------------------------------------
 
 machine preserves_spill_slot(
-    inst: SpillUnwrapInstRow,
+    instruction: SpillUnwrapInstRow,
     spill_slot_id: u64
 ) -> bool8 {
-    let always_preserves: bool8 = (inst.kind >= INST_COPY_I64 && inst.kind <= INST_PACKED_LOAD128_FRAME_PAIR) || inst.kind == INST_ADDRESS_OFFSET
-        || inst.kind == INST_SIGN_EXTEND_I8 || inst.kind == INST_SIGN_EXTEND_I16 || inst.kind == INST_SIGN_EXTEND_I32;
-    let other_slot_op: bool8 = (inst.kind == INST_FRAME_ADDRESS || (inst.kind >= INST_STORE64 && inst.kind <= INST_PACKED_STORE128_FRAME_PAIR))
-        && inst.is_local_spill_slot && inst.local_slot_id != spill_slot_id;
-    always_preserves || other_slot_op
+    let always_preserves: bool8 = (instruction.kind >= INST_COPY_I64 && instruction.kind <= INST_PACKED_LOAD128_FRAME_PAIR) || instruction.kind == INST_ADDRESS_OFFSET
+        || instruction.kind == INST_SIGN_EXTEND_I8 || instruction.kind == INST_SIGN_EXTEND_I16 || instruction.kind == INST_SIGN_EXTEND_I32;
+    let other_slot_operation: bool8 = (instruction.kind == INST_FRAME_ADDRESS || (instruction.kind >= INST_STORE64 && instruction.kind <= INST_PACKED_STORE128_FRAME_PAIR))
+        && instruction.is_local_spill_slot && instruction.local_slot_id != spill_slot_id;
+    always_preserves || other_slot_operation
 }
 
 machine find_last_def_before(
-    insts: @[SpillUnwrapInstRow],
+    instructions: @[SpillUnwrapInstRow],
     upper: u64,
     register: u32
 ) -> u64
-    requires upper <= insts.length
+    requires upper <= instructions.length
     ensures result == 18446744073709551615u64 || result < upper
     terminates by upper
 {
@@ -478,11 +478,11 @@ machine find_last_def_before(
         true -> 18446744073709551615u64,
         false -> {
             let position: u64 = upper - 1u64;
-            let row: SpillUnwrapInstRow = insts[position];
-            let defs_reg: bool8 = (row.has_op0 && row.op0_is_def && row.op0_reg == register) || (row.has_op1 && row.op1_is_def && row.op1_reg == register);
-            match defs_reg {
+            let row: SpillUnwrapInstRow = instructions[position];
+            let definitions_register: bool8 = (row.has_op0 && row.op0_is_def && row.op0_reg == register) || (row.has_op1 && row.op1_is_def && row.op1_reg == register);
+            match definitions_register {
                 true -> position,
-                false -> find_last_def_before(insts, position, register)
+                false -> find_last_def_before(instructions, position, register)
             }
         }
     };
@@ -490,21 +490,21 @@ machine find_last_def_before(
 }
 
 machine all_preserve_spill_slot(
-    insts: @[SpillUnwrapInstRow],
+    instructions: @[SpillUnwrapInstRow],
     index: u64,
     end: u64,
     spill_slot_id: u64
 ) -> bool8
-    requires end <= insts.length
+    requires end <= instructions.length
     requires index <= end
     terminates by end - index
 {
     let outcome: bool8 = match index < end {
         false -> true,
         true ->
-            match preserves_spill_slot(insts[index], spill_slot_id) {
+            match preserves_spill_slot(instructions[index], spill_slot_id) {
                 false -> false,
-                true -> all_preserve_spill_slot(insts, index + 1u64, end, spill_slot_id)
+                true -> all_preserve_spill_slot(instructions, index + 1u64, end, spill_slot_id)
             }
     };
     outcome
@@ -517,12 +517,12 @@ data StoreSearchHit [copy] {
 }
 
 machine find_preceding_spill_store(
-    insts: @[SpillUnwrapInstRow],
+    instructions: @[SpillUnwrapInstRow],
     remaining: u64,
     expected_store_kind: u8,
     spill_slot_id: u64
 ) -> StoreSearchHit
-    requires remaining <= insts.length
+    requires remaining <= instructions.length
     ensures !result.found || result.store_pos < remaining
     terminates by remaining
 {
@@ -530,17 +530,21 @@ machine find_preceding_spill_store(
         true -> StoreSearchHit { found: false, store_pos: 0u64, stored_reg: 0u32 },
         false -> {
             let position: u64 = remaining - 1u64;
-            let cand: SpillUnwrapInstRow = insts[position];
-            match cand.kind == expected_store_kind && cand.is_local_spill_slot && cand.local_slot_id == spill_slot_id && cand.byte_offset == 0u32 {
+            let candidate: SpillUnwrapInstRow = instructions[position];
+            match candidate.kind == expected_store_kind && candidate.is_local_spill_slot && candidate.local_slot_id == spill_slot_id && candidate.byte_offset == 0u32 {
                 true ->
-                    match cand.no_edges_or_mem_access && cand.has_op0 && cand.op0_is_use {
-                        true -> StoreSearchHit { found: true, store_pos: position, stored_reg: cand.op0_reg },
+                    match candidate.no_edges_or_mem_access && candidate.has_op0 && candidate.op0_is_use {
+                        true -> StoreSearchHit {
+                                found: true,
+                                store_pos: position,
+                                stored_reg: candidate.op0_reg
+                            },
                         false -> StoreSearchHit { found: false, store_pos: 0u64, stored_reg: 0u32 }
                     },
                 false ->
-                    match preserves_spill_slot(cand, spill_slot_id) {
+                    match preserves_spill_slot(candidate, spill_slot_id) {
                         false -> StoreSearchHit { found: false, store_pos: 0u64, stored_reg: 0u32 },
-                        true -> find_preceding_spill_store(insts, position, expected_store_kind, spill_slot_id)
+                        true -> find_preceding_spill_store(instructions, position, expected_store_kind, spill_slot_id)
                     }
             }
         }
@@ -549,18 +553,18 @@ machine find_preceding_spill_store(
 }
 
 machine unwrap_local_spill_step(
-    insts: @[SpillUnwrapInstRow],
+    instructions: @[SpillUnwrapInstRow],
     upper: u64,
     register: u32
 ) -> u32
-    requires upper <= insts.length
+    requires upper <= instructions.length
     terminates by upper
 {
-    let load_pos: u64 = find_last_def_before(insts, upper, register);
-    let outcome: u32 = match load_pos == 18446744073709551615u64 {
+    let load_position: u64 = find_last_def_before(instructions, upper, register);
+    let outcome: u32 = match load_position == 18446744073709551615u64 {
         true -> register,
         false -> {
-            let load: SpillUnwrapInstRow = insts[load_pos];
+            let load: SpillUnwrapInstRow = instructions[load_position];
             let is_direct_frame: bool8 = (load.kind == INST_LOAD64_FRAME || load.kind == INST_LOAD_F64_FRAME || load.kind == INST_PACKED_LOAD128_FRAME)
                 && load.is_local_spill_slot && load.byte_offset == 0u32 && load.constraint_and_effects_ok && load.no_edges_or_mem_access && load.has_op0
                 && load.op0_is_def && load.op0_reg == register;
@@ -571,10 +575,10 @@ machine unwrap_local_spill_step(
                         load.kind == INST_LOAD_F64_FRAME -> INST_STORE_F64_FRAME,
                         _ -> INST_PACKED_STORE128_FRAME
                     };
-                    let hit: StoreSearchHit = find_preceding_spill_store(insts, load_pos, exp_store, load.local_slot_id);
+                    let hit: StoreSearchHit = find_preceding_spill_store(instructions, load_position, exp_store, load.local_slot_id);
                     match hit.found {
                         false -> register,
-                        true -> unwrap_local_spill_step(insts, hit.store_pos, hit.stored_reg)
+                        true -> unwrap_local_spill_step(instructions, hit.store_pos, hit.stored_reg)
                     }
                 },
                 false -> {
@@ -583,21 +587,26 @@ machine unwrap_local_spill_step(
                     match !is_ind_load {
                         true -> register,
                         false -> {
-                            let addr_pos: u64 = find_last_def_before(insts, load_pos, load.op0_reg);
-                            match addr_pos == 18446744073709551615u64 {
+                            let address_position: u64 = find_last_def_before(instructions, load_position, load.op0_reg);
+                            match address_position == 18446744073709551615u64 {
                                 true -> register,
                                 false -> {
-                                    let addr: SpillUnwrapInstRow = insts[addr_pos];
-                                    let addr_ok: bool8 = addr.kind == INST_FRAME_ADDRESS && addr.is_local_spill_slot && addr.byte_offset == 0u32
-                                        && addr.constraint_and_effects_ok && addr.no_edges_or_mem_access && addr.operand_count == 1u8 && addr.has_op0
-                                        && addr.op0_is_def && addr.op0_reg == load.op0_reg;
-                                    match !addr_ok || !all_preserve_spill_slot(insts, addr_pos + 1u64, load_pos, addr.local_slot_id) {
+                                    let address: SpillUnwrapInstRow = instructions[address_position];
+                                    let address_ok: bool8 = address.kind == INST_FRAME_ADDRESS && address.is_local_spill_slot && address.byte_offset == 0u32
+                                        && address.constraint_and_effects_ok && address.no_edges_or_mem_access && address.operand_count == 1u8
+                                        && address.has_op0 && address.op0_is_def && address.op0_reg == load.op0_reg;
+                                    match !address_ok || !all_preserve_spill_slot(instructions, address_position + 1u64, load_position, address.local_slot_id) {
                                         true -> register,
                                         false -> {
-                                            let hit: StoreSearchHit = find_preceding_spill_store(insts, addr_pos, INST_STORE64, addr.local_slot_id);
+                                            let hit: StoreSearchHit = find_preceding_spill_store(
+                                                instructions,
+                                                address_position,
+                                                INST_STORE64,
+                                                address.local_slot_id
+                                            );
                                             match hit.found {
                                                 false -> register,
-                                                true -> unwrap_local_spill_step(insts, hit.store_pos, hit.stored_reg)
+                                                true -> unwrap_local_spill_step(instructions, hit.store_pos, hit.stored_reg)
                                             }
                                         }
                                     }

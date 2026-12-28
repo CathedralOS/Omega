@@ -63,15 +63,15 @@ public machine parse_path_handle_span(
 ) -> PathResult {
     // Contiguous 5-token fast path for `|alias|::item` (not followed by `::`),
     // avoiding checkpoint/rewind and recursive member dispatch on the hottest path form.
-    let start_pos: u64 = (start.pos as u64);
-    let outcome: PathResult = match start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= |tokens|::stream_kinds_len(stream)
-            && |tokens|::stream_kind(stream, start_pos) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 1u64) == |tokens|::KIND_IDENTIFIER
-            && |tokens|::stream_kind(stream, start_pos + 2u64) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 3u64) == SEPARATOR
-            && |tokens|::compact_is_identifier_for_parser(|tokens|::stream_kind(stream, start_pos + 4u64)) && !(requested in PathSpelling::Head)
+    let start_position: u64 = (start.pos as u64);
+    let outcome: PathResult = match start_position < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_position + 4u64 < start.end && start.end <= |tokens|::stream_kinds_len(stream)
+            && |tokens|::stream_kind(stream, start_position) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_position + 1u64) == |tokens|::KIND_IDENTIFIER
+            && |tokens|::stream_kind(stream, start_position + 2u64) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_position + 3u64) == SEPARATOR
+            && |tokens|::compact_is_identifier_for_parser(|tokens|::stream_kind(stream, start_position + 4u64)) && !(requested in PathSpelling::Head)
             && !(requested in PathSpelling::StaticArgument) {
         true -> {
             mutable item_cursor: |input|::ParserCursor = start;
-            item_cursor.pos = (start_pos + 4u64) as u32;
+            item_cursor.pos = (start_position + 4u64) as u32;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, item_cursor);
             match |input|::cursor_code(stream, rest) != SEPARATOR {
                 false -> parse_path_handle_span_general(source, stream, start, generation, table, requested),
@@ -81,9 +81,9 @@ public machine parse_path_handle_span(
                     match |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) {
                         false -> PathResult::Full,
                         true -> {
-                            let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos);
-                            let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 1u64);
-                            let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 4u64);
+                            let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position);
+                            let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 1u64);
+                            let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 4u64);
                             |values|::expr_qualifiers_set(
                                 table,
                                 qual_slot,
@@ -93,11 +93,11 @@ public machine parse_path_handle_span(
                                 }
                             );
                             table.qualifier_count = qual_slot + 1u64;
-                            let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                            let full_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: start.source_id as u32,
                                 span: |rel|::SyntaxSpan { start: pipe_span.start as u32, end: item_span.end as u32 }
                             };
-                            let part: |ids|::Identifier = |ids|::ident_source_backed(generation, full_loc);
+                            let part: |ids|::Identifier = |ids|::ident_source_backed(generation, full_span);
                             |values|::expr_path_members_set(table, path_slot as u64, part);
                             table.path_count = path_slot + 1u32;
                             PathResult::Parsed {

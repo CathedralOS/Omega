@@ -6,7 +6,7 @@ use {psi_service_surface}/commitment.omg;
 use {psi_service_surface}/closed_service.omg as closed;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_service_surface}/service_surface.omg as service;
-use {psi_service_surface}/identities.omg as ids;
+use {psi_service_surface}/identities.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_publication_records}/published_entry.omg as owners;
@@ -32,8 +32,8 @@ public data Method [copy] {
     terminates_guarantee: bool8;
 }
 
-public const MAX_TEXT_BYTES: u64 = |ids|::MAX_PROVIDER_POOL_BYTES;
-public const MAX_METHODS: u64 = |ids|::MAX_PROVIDER_IDENTITIES;
+public const MAX_TEXT_BYTES: u64 = |identities|::MAX_PROVIDER_POOL_BYTES;
+public const MAX_METHODS: u64 = |identities|::MAX_PROVIDER_IDENTITIES;
 public data TextSpan = |commitment|::TextSpan;
 
 // A provider declaration tracks its spelling, method, and parameter cursors
@@ -300,12 +300,18 @@ machine identity(
     starts: @[u64],
     lens: @[u64],
     pool: @[u8],
-    cursors: |ids|::ProviderIdentityCursors,
+    cursors: |identities|::ProviderIdentityCursors,
     id: u32
 ) -> @[u8]
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
 {
-    let span: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, |ids|::ProviderIdentityId { raw: id });
+    let span: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(
+        starts,
+        lens,
+        cursors.count,
+        cursors.pool_len,
+        |identities|::ProviderIdentityId { raw: id }
+    );
     let start: u64 = span.start;
     let size: u64 = span.len;
     transition {
@@ -318,7 +324,7 @@ machine insert(
     starts: @[u64],
     lens: @[u64],
     pool: @[u8],
-    cursors: |ids|::ProviderIdentityCursors,
+    cursors: |identities|::ProviderIdentityCursors,
     order: @mutable [u32],
     index: u64,
     id: u32
@@ -348,7 +354,7 @@ machine collect(
     starts: @mutable [u64],
     lens: @mutable [u64],
     pool: @mutable [u8],
-    cursors: @mutable |ids|::ProviderIdentityCursors,
+    cursors: @mutable |identities|::ProviderIdentityCursors,
     index: u64
 ) -> bool8
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= parameters.length
@@ -360,7 +366,7 @@ machine collect(
         index >= parameter_ids.length -> false,
         _ -> {
             let value: @[u8] = view(text, parameters[index]);
-            let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, value);
+            let id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(starts, lens, pool, cursors, value);
             parameter_ids[index] = id.raw;
             match {
                 value.length == 0 || id.raw == 0 -> false,
@@ -379,7 +385,7 @@ machine intern(
     starts: @mutable [u64],
     lens: @mutable [u64],
     pool: @mutable [u8],
-    cursors: @mutable |ids|::ProviderIdentityCursors,
+    cursors: @mutable |identities|::ProviderIdentityCursors,
     order: @mutable [u32],
     index: u64
 ) -> bool8
@@ -394,7 +400,7 @@ machine intern(
             let start: u64 = row.first;
             let count: u64 = row.count;
             let requirement: @[u8] = view(text, row.requirement);
-            let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, requirement);
+            let id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(starts, lens, pool, cursors, requirement);
             match {
                 requirement.length == 0 || !insert(@starts[..], @lens[..], @pool[..], $cursors, order, index, id.raw) -> false,
                 start > parameters.length || count > parameters.length - start || count > 4294967295 -> false,
@@ -419,7 +425,7 @@ machine intern(
                                 false -> {
                                     let result_ok: bool8 = match result.length == 0 {
                                         true -> true,
-                                        false -> |ids|::provider_slices_intern(starts, lens, pool, cursors, result).raw != 0
+                                        false -> |identities|::provider_slices_intern(starts, lens, pool, cursors, result).raw != 0
                                     };
                                     match result_ok {
                                         false -> false,
@@ -443,7 +449,7 @@ machine write_methods(
     starts: @[u64],
     lens: @[u64],
     pool: @[u8],
-    cursors: |ids|::ProviderIdentityCursors,
+    cursors: |identities|::ProviderIdentityCursors,
     text: @[u8],
     parameters: @[|commitment|::TextSpan],
     parameter_ids: @[u32],
@@ -475,7 +481,7 @@ machine write_method(
     starts: @[u64],
     lens: @[u64],
     pool: @[u8],
-    cursors: |ids|::ProviderIdentityCursors,
+    cursors: |identities|::ProviderIdentityCursors,
     text: @[u8],
     parameters: @[|commitment|::TextSpan],
     parameter_ids: @[u32],
@@ -497,7 +503,7 @@ machine write_method(
             let value: @[u8] = view(text, row.result);
             let result: u32 = match value.length == 0 {
                 true -> 0,
-                false -> |ids|::provider_slices_find(starts, lens, cursors.count, pool, cursors.pool_len, value).raw
+                false -> |identities|::provider_slices_find(starts, lens, cursors.count, pool, cursors.pool_len, value).raw
             };
             let name: @[u8] = match value.length == 0 {
                 true -> "unit",
@@ -514,7 +520,7 @@ machine write_method(
                 completion: |method|::COMPLETION_NORMAL_RETURN,
                 has_owner_package: root.has_trait_package,
                 owner_package: root.trait_package,
-                requirement_identity: |ids|::provider_slices_find(starts, lens, cursors.count, pool, cursors.pool_len, requirement).raw,
+                requirement_identity: |identities|::provider_slices_find(starts, lens, cursors.count, pool, cursors.pool_len, requirement).raw,
                 parameter_count: count as u32,
                 declared_type_signature: signature.digest
             };
@@ -560,19 +566,19 @@ public machine encode(
     parameter_ids: @mutable [u32],
     methods: @[Method]
 ) -> u64 {
-    mutable id_starts: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
-    mutable id_lens: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
-    mutable id_pool: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
-    mutable cursors: |ids|::ProviderIdentityCursors = |ids|::provider_cursors_init();
-    let name: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(
+    mutable id_starts: [u64; |identities|::MAX_PROVIDER_IDENTITIES];
+    mutable id_lens: [u64; |identities|::MAX_PROVIDER_IDENTITIES];
+    mutable id_pool: [u8; |identities|::MAX_PROVIDER_POOL_BYTES];
+    mutable cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
+    let name: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
         @mutable id_starts[..],
         @mutable id_lens[..],
         @mutable id_pool[..],
         @mutable cursors,
         owner
     );
-    mutable order: [u32; |ids|::MAX_PROVIDER_IDENTITIES];
-    mutable spans: [|wire|::ByteSpan; |ids|::MAX_PROVIDER_IDENTITIES];
+    mutable order: [u32; |identities|::MAX_PROVIDER_IDENTITIES];
+    mutable spans: [|wire|::ByteSpan; |identities|::MAX_PROVIDER_IDENTITIES];
     let total_count: u64 = methods.length;
     let outcome: u64 = match {
         owner.length == 0 || name.raw == 0 || total_count == 0 || total_count > order.length -> 0,

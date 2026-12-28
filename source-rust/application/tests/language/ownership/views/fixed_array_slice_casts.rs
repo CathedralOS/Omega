@@ -20,15 +20,15 @@ machine build(builder: @mutable BuildPlan) {
 }
 ";
 
-fn stage(name: &str, main: &str) -> TemporaryDirectory {
-    project::stage(name, &[("build.omg", BUILD), ("main.omg", main)])
+fn stage(name: &str, main_source: &str) -> TemporaryDirectory {
+    project::stage(name, &[("build.omg", BUILD), ("main.omg", main_source)])
 }
 
 /// Each form of fixed-array reference reaches a slice formal through `as`,
 /// and the slice reads the same elements.
 #[test]
 fn a_fixed_array_reference_casts_to_a_slice_of_its_whole_extent() {
-    let main = "machine total(items: @[u8]) -> u64 requires items.length == 4 {
+    let main_source = "machine total(items: @[u8]) -> u64 requires items.length == 4 {
     (items[0] as u64) + (items[1] as u64) + (items[2] as u64) + (items[3] as u64)
 }
 machine via(lane: @[u8; 4]) -> u64 { total(lane as @[u8]) }
@@ -46,20 +46,20 @@ public machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 ";
-    observations::assert_silent_return(|| stage("array-to-slice", main), &["build.omg"]);
+    observations::assert_silent_return(|| stage("array-to-slice", main_source), &["build.omg"]);
 }
 
 /// Without the cast, a fixed-array reference does not become a slice.
 #[test]
 fn a_bare_fixed_array_reference_is_not_a_slice_argument() {
-    let main = "machine first(items: @[u8]) -> u8 requires items.length > 0 { items[0] }
+    let main_source = "machine first(items: @[u8]) -> u8 requires items.length > 0 { items[0] }
 machine via(lane: @[u8; 4]) -> u8 { first(lane) }
 public machine main() {
     let row: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     _ = via(@row);
 }
 ";
-    let scratch = stage("bare-array-argument", main);
+    let scratch = stage("bare-array-argument", main_source);
     let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
@@ -109,7 +109,7 @@ fn a_view_without_a_length_proof_does_not_cast_to_a_fixed_array() {
             "let lane: @[u8; 4] = @row[0..3] as @[u8; 4]; total(lane)",
         ),
     ] {
-        let main = format!(
+        let main_source = format!(
             "machine total(lane: @[u8; 4]) -> u64 {{ (lane[0] as u64) + (lane[3] as u64) }}
 machine whole(row: @[u8]) -> u64 requires row.length >= 3 {{ {body} }}
 public machine main() {{
@@ -118,7 +118,7 @@ public machine main() {{
 }}
 "
         );
-        let scratch = stage(name, &main);
+        let scratch = stage(name, &main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(
@@ -224,7 +224,7 @@ fn a_mutable_fixed_array_reference_keeps_its_window_exclusive() {
             "cannot prove operation safety",
         ),
     ] {
-        let main = format!(
+        let main_source = format!(
             "machine window(row: @mutable [u8]) requires row.length >= 6 {{ {body} }}
 public machine main() {{
     mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
@@ -232,12 +232,12 @@ public machine main() {{
 }}
 "
         );
-        let scratch = stage(name, &main);
+        let scratch = stage(name, &main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(report.contains(expected), "{name}: {report}");
     }
-    let main = "machine window(row: @[u8]) requires row.length >= 6 {
+    let main_source = "machine window(row: @[u8]) requires row.length >= 6 {
     let lane: @mutable [u8; 4] = @mutable row[2..6] as @mutable [u8; 4];
     lane[0] = 9u8;
 }
@@ -246,7 +246,7 @@ public machine main() {
     window(@data[..]);
 }
 ";
-    let scratch = stage("shared-view-mutable-window", main);
+    let scratch = stage("shared-view-mutable-window", main_source);
     let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
 }

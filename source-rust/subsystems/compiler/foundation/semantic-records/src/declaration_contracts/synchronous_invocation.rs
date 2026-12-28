@@ -29,25 +29,25 @@ pub fn display_invocation_path(path: &[InvocationPathSegment]) -> String {
             InvocationPathSegment::Element => 3,
         })
         .sum();
-    let mut out = String::with_capacity(capacity);
+    let mut output_text = String::with_capacity(capacity);
     for step in path {
         match step {
             InvocationPathSegment::Field(name) => {
-                out.push('.');
-                out.push_str(name);
+                output_text.push('.');
+                output_text.push_str(name);
             }
             InvocationPathSegment::Case(name) => {
-                out.push_str("::");
-                out.push_str(name);
+                output_text.push_str("::");
+                output_text.push_str(name);
             }
             InvocationPathSegment::FixedIndex(index) => {
-                let _ = write!(out, "[{index}]");
+                let _ = write!(output_text, "[{index}]");
             }
-            InvocationPathSegment::Referent => out.push_str(".*"),
-            InvocationPathSegment::Element => out.push_str("[*]"),
+            InvocationPathSegment::Referent => output_text.push_str(".*"),
+            InvocationPathSegment::Element => output_text.push_str("[*]"),
         }
     }
-    out
+    output_text
 }
 
 /// A synchronous call is either to a service or through a callable parameter.

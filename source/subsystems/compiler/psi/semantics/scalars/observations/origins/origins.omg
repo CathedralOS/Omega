@@ -30,10 +30,11 @@ public machine so_sources_equal(
 public machine so_proof_provider_edges(
     bindings: @[|conds|::CallableDeclBinding],
     providers: @[|conds|::ProviderPair],
-    out: @mutable [|conds|::ProofEdge]
+    output: @mutable [|conds|::ProofEdge]
 ) -> |conds|::EdgeBuildResult
-    ensures result.count <= out.length {
-    |conds|::proof_provider_edges(bindings, providers, out)
+    ensures result.count <= output.length
+{
+    |conds|::proof_provider_edges(bindings, providers, output)
 }
 
 // 4. unchanged_scalar.omg
@@ -50,6 +51,7 @@ public machine so_unchanged_scalar_identity(
     completed: @mutable [|unchanged|::CompletedEntry],
     fuel: u64
 ) -> |unchanged|::IdentityResult
-    ensures result.completed_count <= completed.length {
+    ensures result.completed_count <= completed.length
+{
     |unchanged|::unchanged_scalar_identity(nodes, incoming, root_value, stack, completed, fuel)
 }

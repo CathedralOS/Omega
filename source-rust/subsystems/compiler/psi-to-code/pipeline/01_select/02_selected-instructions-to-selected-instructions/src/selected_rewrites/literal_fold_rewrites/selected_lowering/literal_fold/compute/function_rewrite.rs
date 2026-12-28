@@ -598,12 +598,13 @@ mod tests {
             &effect_catalog,
         )
         .unwrap();
-        let mut func = caller_and_callee(&environment).caller;
-        let template = func.virtual_registers[0].clone();
+        let mut function = caller_and_callee(&environment).caller;
+        let template = function.virtual_registers[0].clone();
         let gpr_class = template.class;
-        while func.virtual_registers.len() < 3 {
-            let id = VirtualRegisterId(func.virtual_registers.len() as u32);
-            func.virtual_registers
+        while function.virtual_registers.len() < 3 {
+            let id = VirtualRegisterId(function.virtual_registers.len() as u32);
+            function
+                .virtual_registers
                 .push(selected_instructions::VirtualRegister {
                     id,
                     ..template.clone()
@@ -695,11 +696,11 @@ mod tests {
             ),
         };
 
-        func.calls.clear();
-        func.memory_accesses.clear();
-        func.blocks.truncate(1);
-        func.blocks[0].id = SelectedBlockId(0);
-        func.blocks[0].instructions = vec![literal, consumer];
+        function.calls.clear();
+        function.memory_accesses.clear();
+        function.blocks.truncate(1);
+        function.blocks[0].id = SelectedBlockId(0);
+        function.blocks[0].instructions = vec![literal, consumer];
 
         let action = LiteralFoldAction {
             block: SelectedBlockId(0),
@@ -713,7 +714,7 @@ mod tests {
         };
 
         let merged =
-            rewritten_consumer(0, &func, &action, &rows).expect("shared op should coalesce");
+            rewritten_consumer(0, &function, &action, &rows).expect("shared op should coalesce");
         assert_eq!(merged.provenance.operations, vec![shared_op]);
         assert_eq!(
             merged.provenance.work,
@@ -725,7 +726,7 @@ mod tests {
         assert!(merged.provenance.work_settles_only_claimed_sites());
 
         // Negative case: unclaimed work site must be rejected rather than silently admitted.
-        func.blocks[0].instructions[0]
+        function.blocks[0].instructions[0]
             .provenance
             .work
             .push(WorkSettlement {
@@ -733,7 +734,7 @@ mod tests {
                 units: 1,
             });
         assert!(matches!(
-            rewritten_consumer(0, &func, &action, &rows),
+            rewritten_consumer(0, &function, &action, &rows),
             Err(LiteralFoldError::ConsumerMismatch { function: 0 })
         ));
     }

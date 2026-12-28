@@ -429,18 +429,19 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
             },
         ),
     ];
-    let func = function_with_instructions(instructions, v_and2);
+    let function = function_with_instructions(instructions, v_and2);
 
     let caps = |architecture| all_caps(architecture);
-    let no_branch = [func.blocks[0].instructions.len()];
-    let all_results: Vec<ValueId> = func.blocks[0]
+    let no_branch = [function.blocks[0].instructions.len()];
+    let all_results: Vec<ValueId> = function.blocks[0]
         .instructions
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(&func, &all_results, Default::default());
+    let required_values =
+        value_transport::required_values(&function, &all_results, Default::default());
     let aarch64 = ImmediateConstants::analyze(
-        &func,
+        &function,
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[],
@@ -448,38 +449,38 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         None,
     );
     // Single-use shift count is folded and skipped.
-    assert!(aarch64.is_folded_constant(&func.blocks[0].instructions[1]));
-    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[2]));
-    let mut other_definition = func.blocks[0].instructions[1].clone();
+    assert!(aarch64.is_folded_constant(&function.blocks[0].instructions[1]));
+    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[2]));
+    let mut other_definition = function.blocks[0].instructions[1].clone();
     other_definition.operation = OperationId::new(99).unwrap();
     assert!(!aarch64.is_folded_constant(&other_definition));
     let folded_shift = aarch64
-        .shift_immediate(&func.blocks[0].instructions[2])
+        .shift_immediate(&function.blocks[0].instructions[2])
         .unwrap();
     assert_eq!(folded_shift.shift, 13);
     assert!(folded_shift.folded_constant.is_some());
 
     // A pinned shift count must still be materialized even with one instruction use.
     let pinned = ImmediateConstants::analyze(
-        &func,
+        &function,
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[v_shift],
         &required_values,
         None,
     );
-    assert!(!pinned.is_folded_constant(&func.blocks[0].instructions[1]));
+    assert!(!pinned.is_folded_constant(&function.blocks[0].instructions[1]));
     let pinned_shift = pinned
-        .shift_immediate(&func.blocks[0].instructions[2])
+        .shift_immediate(&function.blocks[0].instructions[2])
         .unwrap();
     assert_eq!(pinned_shift.shift, 13);
     assert!(pinned_shift.folded_constant.is_none());
 
     // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
-    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[3]));
+    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[3]));
     let and1 = aarch64
         .bitwise_and_mask(
-            &func.blocks[0].instructions[4],
+            &function.blocks[0].instructions[4],
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -488,7 +489,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(and1.folded_constant.is_none());
     let and2 = aarch64
         .bitwise_and_mask(
-            &func.blocks[0].instructions[5],
+            &function.blocks[0].instructions[5],
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -497,11 +498,11 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(and2.folded_constant.is_none());
 
     // When both operands of BitwiseAnd are single-use constants, only the selected right operand is skipped.
-    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[6]));
-    assert!(aarch64.is_folded_constant(&func.blocks[0].instructions[7]));
+    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[6]));
+    assert!(aarch64.is_folded_constant(&function.blocks[0].instructions[7]));
     let two_consts = aarch64
         .bitwise_and_mask(
-            &func.blocks[0].instructions[8],
+            &function.blocks[0].instructions[8],
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -510,16 +511,16 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(two_consts.folded_constant.is_some());
 
     // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
-    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[9]));
+    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[9]));
     let self_shift = aarch64
-        .shift_immediate(&func.blocks[0].instructions[10])
+        .shift_immediate(&function.blocks[0].instructions[10])
         .unwrap();
     assert_eq!(self_shift.shift, 3);
     assert!(self_shift.folded_constant.is_none());
 
     // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
     let x86 = ImmediateConstants::analyze(
-        &func,
+        &function,
         caps(target::Architecture::X86_64),
         &no_branch,
         &[],
@@ -528,7 +529,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     );
     assert!(
         x86.bitwise_and_mask(
-            &func.blocks[0].instructions[12],
+            &function.blocks[0].instructions[12],
             target::Architecture::X86_64
         )
         .is_none()
@@ -536,7 +537,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(
         aarch64
             .bitwise_and_mask(
-                &func.blocks[0].instructions[12],
+                &function.blocks[0].instructions[12],
                 target::Architecture::Aarch64
             )
             .is_some()
@@ -669,17 +670,18 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
             ),
         ),
     ];
-    let func = function_with_instructions(instructions, v_add_neg);
+    let function = function_with_instructions(instructions, v_add_neg);
     let caps = all_caps(target::Architecture::Aarch64);
     let branch_suffix = [11usize];
-    let all_results: Vec<ValueId> = func.blocks[0]
+    let all_results: Vec<ValueId> = function.blocks[0]
         .instructions
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(&func, &all_results, Default::default());
+    let required_values =
+        value_transport::required_values(&function, &all_results, Default::default());
     let analyzed = ImmediateConstants::analyze(
-        &func,
+        &function,
         caps,
         &branch_suffix,
         &[v_byte],
@@ -688,9 +690,9 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[1]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[1]));
     let add_neg = analyzed
-        .exact_add_subtract_immediate(&func.blocks[0].instructions[2], caps)
+        .exact_add_subtract_immediate(&function.blocks[0].instructions[2], caps)
         .unwrap();
     assert!(!add_neg.emit_add);
     assert_eq!(add_neg.immediate, 5);
@@ -734,42 +736,42 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // 7 - v_x does NOT fold left constant on Subtract.
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[3]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[3]));
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&func.blocks[0].instructions[4], caps)
+            .exact_add_subtract_immediate(&function.blocks[0].instructions[4], caps)
             .is_none()
     );
 
     // 4096 exceeds u12 range and does NOT fold.
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[5]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[5]));
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&func.blocks[0].instructions[6], caps)
+            .exact_add_subtract_immediate(&function.blocks[0].instructions[6], caps)
             .is_none()
     );
 
     // u8 equality folds right constant 32 and elides v_space (while pinned v_byte stays).
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[7]));
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[8]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[7]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[8]));
     let cmp_eq = analyzed
-        .compare_immediate(&func.blocks[0].instructions[9], caps, false)
+        .compare_immediate(&function.blocks[0].instructions[9], caps, false)
         .unwrap();
     assert_eq!(cmp_eq.operand, v_byte);
     assert_eq!(cmp_eq.immediate, 32);
     assert!(cmp_eq.folded_constant.is_some());
 
     // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[10]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[10]));
     let cmp_le = analyzed
-        .compare_immediate(&func.blocks[0].instructions[11], caps, true)
+        .compare_immediate(&function.blocks[0].instructions[11], caps, true)
         .unwrap();
     assert_eq!(cmp_le.operand, v_x);
     assert_eq!(cmp_le.immediate, 10);
     assert!(cmp_le.folded_constant.is_some());
     assert!(
         analyzed
-            .compare_immediate(&func.blocks[0].instructions[11], caps, false)
+            .compare_immediate(&function.blocks[0].instructions[11], caps, false)
             .is_none()
     );
     let _ = (v_sub_left, v_add_big, v_cmp_eq, v_cmp_le);
@@ -856,32 +858,34 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         ),
     ];
     let _ = (v_cmp_left_lt, v_cmp_neg_lt, v_cmp_right_le);
-    let func = function_with_instructions(instructions, v_cmp_overflow);
+    let function = function_with_instructions(instructions, v_cmp_overflow);
     let caps = all_caps(target::Architecture::Aarch64);
-    let all_results: Vec<ValueId> = func.blocks[0]
+    let all_results: Vec<ValueId> = function.blocks[0]
         .instructions
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(&func, &all_results, Default::default());
-    let analyzed = ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values, None);
+    let required_values =
+        value_transport::required_values(&function, &all_results, Default::default());
+    let analyzed =
+        ImmediateConstants::analyze(&function, caps, &[0usize], &[], &required_values, None);
 
     // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
     let left_lt = analyzed
-        .compare_immediate(&func.blocks[0].instructions[1], caps, true)
+        .compare_immediate(&function.blocks[0].instructions[1], caps, true)
         .unwrap();
     assert_eq!(left_lt.operand, v_x);
     assert_eq!(left_lt.immediate, 21);
     assert!(left_lt.invert_branch);
     assert!(
         analyzed
-            .compare_immediate(&func.blocks[0].instructions[1], caps, false)
+            .compare_immediate(&function.blocks[0].instructions[1], caps, false)
             .is_none()
     );
 
     // Positive: `-1 < x` folds to `!(x < 0)` for signed branch compares.
     let neg_lt = analyzed
-        .compare_immediate(&func.blocks[0].instructions[3], caps, true)
+        .compare_immediate(&function.blocks[0].instructions[3], caps, true)
         .unwrap();
     assert_eq!(neg_lt.operand, v_x);
     assert_eq!(neg_lt.immediate, 0);
@@ -892,7 +896,7 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         compare_i64_immediate: false,
         ..caps
     };
-    let instructions = &func.blocks[0].instructions;
+    let instructions = &function.blocks[0].instructions;
     let zero = analyzed
         .compare_immediate(&instructions[3], zero_only, true)
         .unwrap();
@@ -921,14 +925,14 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     // Positive: `u <= 4094` folds to `u < 4095` with `invert_branch` canceling `LessOrEqual`'s
     // normal `(when_false, when_true)` polarity swap.
     let right_le = analyzed
-        .compare_immediate(&func.blocks[0].instructions[5], caps, true)
+        .compare_immediate(&function.blocks[0].instructions[5], caps, true)
         .unwrap();
     assert_eq!(right_le.operand, v_u);
     assert_eq!(right_le.immediate, 4095);
     assert!(right_le.invert_branch);
     // Non-branch `u <= 4094` uses `4094` directly with `MaterializeBooleanU64LessOrEqual`.
     let non_branch_le = analyzed
-        .compare_immediate(&func.blocks[0].instructions[5], caps, false)
+        .compare_immediate(&function.blocks[0].instructions[5], caps, false)
         .unwrap();
     assert_eq!(non_branch_le.operand, v_u);
     assert_eq!(non_branch_le.immediate, 4094);
@@ -937,7 +941,7 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     // Negative: `u <= 4095` would need `4096`, exceeding the 12-bit immediate range.
     assert!(
         analyzed
-            .compare_immediate(&func.blocks[0].instructions[7], caps, true)
+            .compare_immediate(&function.blocks[0].instructions[7], caps, true)
             .is_none()
     );
 }
@@ -962,14 +966,14 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let u64_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let b1 = BlockId::new(1).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
     let effect = EffectLink {
         input: 0,
         output: 0,
     };
     let root_place = PlaceId::new(1).unwrap();
     let sub_place = PlaceId::new(2).unwrap();
-    let slice_ty = StructuralTypeId::new(1).unwrap();
+    let slice_type = StructuralTypeId::new(1).unwrap();
     let ob = ObligationId::new(1).unwrap();
     let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
     let v_start = ValueId::new(1).unwrap();
@@ -978,7 +982,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
     let v_zero = ValueId::new(4).unwrap();
     let v_fifteen = ValueId::new(5).unwrap();
     let v_big = ValueId::new(6).unwrap();
-    let v_unsliced_idx = ValueId::new(7).unwrap();
+    let v_unsliced_index = ValueId::new(7).unwrap();
     let v_b0 = ValueId::new(8).unwrap();
     let v_b15 = ValueId::new(9).unwrap();
     let v_bbig = ValueId::new(10).unwrap();
@@ -989,7 +993,10 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         kind: Kind::Constant(IntegerValue::Unsigned(imm)),
         result: Some(LegalizedValueDefinition {
             value,
-            definition_site: ValueDefinitionSite::Node { block: b1, node },
+            definition_site: ValueDefinitionSite::Node {
+                block: block_1,
+                node,
+            },
             scalar_type: u64_ty,
         }),
         work: vec![].into(),
@@ -1013,7 +1020,10 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             },
             result: Some(LegalizedValueDefinition {
                 value: out,
-                definition_site: ValueDefinitionSite::Node { block: b1, node },
+                definition_site: ValueDefinitionSite::Node {
+                    block: block_1,
+                    node,
+                },
                 scalar_type: u8_ty,
             }),
             work: vec![].into(),
@@ -1022,7 +1032,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         }
     };
 
-    let func = LegalizedScalarFunction {
+    let function = LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -1037,10 +1047,10 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         )
         .unwrap(),
         parameters: vec![],
-        entry_block: b1,
+        entry_block: block_1,
         structural: None,
         blocks: vec![LegalizedScalarBlock {
-            id: b1,
+            id: block_1,
             parameters: vec![],
             structural_parameters: Default::default(),
             instructions: vec![
@@ -1049,7 +1059,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
                     kind: Kind::ByteSequenceSubslice {
                         result: StructuralOperationResult {
                             place: sub_place,
-                            structural_type: slice_ty,
+                            structural_type: slice_type,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             qualifications: Vec::new(),
                             projected_qualifications: Vec::new(),
@@ -1080,8 +1090,8 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
                 mk_read(5, 4, sub_place, v_fifteen, v_b15),
                 mk_const(6, 5, v_big, 4096),
                 mk_read(7, 6, sub_place, v_big, v_bbig),
-                mk_const(8, 7, v_unsliced_idx, 3),
-                mk_read(9, 8, root_place, v_unsliced_idx, v_bunsliced),
+                mk_const(8, 7, v_unsliced_index, 3),
+                mk_read(9, 8, root_place, v_unsliced_index, v_bunsliced),
             ],
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(1).unwrap(),
@@ -1093,34 +1103,35 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         }],
     };
     let caps = all_caps(target::Architecture::Aarch64);
-    let required = value_transport::required_values(&func, &[], Default::default());
-    let analyzed = ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
+    let required = value_transport::required_values(&function, &[], Default::default());
+    let analyzed =
+        ImmediateConstants::analyze(&function, caps, &[usize::MAX], &[], &required, None);
 
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[0]));
 
     // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
     let zero = analyzed
-        .byte_subslice_index(&func.blocks[0].instructions[2])
+        .byte_subslice_index(&function.blocks[0].instructions[2])
         .unwrap();
     assert_eq!(zero.immediate, 0);
     assert!(zero.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[1]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[1]));
 
     let fifteen = analyzed
-        .byte_subslice_index(&func.blocks[0].instructions[4])
+        .byte_subslice_index(&function.blocks[0].instructions[4])
         .unwrap();
     assert_eq!(fifteen.immediate, 15);
     assert!(fifteen.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[3]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[3]));
 
     // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
     assert!(
         analyzed
-            .byte_subslice_index(&func.blocks[0].instructions[6])
+            .byte_subslice_index(&function.blocks[0].instructions[6])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[5]));
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[7]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[5]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[7]));
 }
 
 #[test]
@@ -1306,10 +1317,10 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
             },
         ),
     ];
-    let func = function_with_instructions(instructions, v_exact_mul);
+    let function = function_with_instructions(instructions, v_exact_mul);
     let caps = all_caps(target::Architecture::Aarch64);
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[
             v_exact_mul,
             v_comm_wrap_mul,
@@ -1321,63 +1332,69 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         ],
         Default::default(),
     );
-    let analyzed =
-        ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[v_x, v_sx], &required, None);
+    let analyzed = ImmediateConstants::analyze(
+        &function,
+        caps,
+        &[usize::MAX],
+        &[v_x, v_sx],
+        &required,
+        None,
+    );
 
     let exact_mul = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
+        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
         .unwrap();
     assert_eq!(
         (exact_mul.other, exact_mul.shift, exact_mul.is_divide),
         (v_x, 8, false)
     );
     assert!(exact_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[2]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[2]));
 
     let wrap_mul = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[5])
+        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[5])
         .unwrap();
     assert_eq!(
         (wrap_mul.other, wrap_mul.shift, wrap_mul.is_divide),
         (v_x, 4, false)
     );
     assert!(wrap_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[4]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[4]));
 
     let udiv = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[7])
+        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[7])
         .unwrap();
     assert_eq!((udiv.other, udiv.shift, udiv.is_divide), (v_x, 3, true));
     assert!(udiv.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[6]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[6]));
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[8]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[8]));
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[11])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[11])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[10]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[10]));
 
     let smul = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[13])
+        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[13])
         .unwrap();
     assert_eq!((smul.other, smul.shift, smul.is_divide), (v_sx, 2, false));
     assert!(smul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[12]));
+    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[12]));
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[15])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[15])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[14]));
+    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[14]));
 }
 
 #[test]
@@ -1622,9 +1639,9 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         ),
     ];
 
-    let func = function_with_instructions(instructions, v_sdiv_pos);
+    let function = function_with_instructions(instructions, v_sdiv_pos);
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[
             v_sdiv_pos,
             v_sdiv_neg,
@@ -1655,10 +1672,10 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         return_range: None,
     };
 
-    for arch in [target::Architecture::Aarch64, target::Architecture::X86_64] {
-        let caps = all_caps(arch);
+    for architecture in [target::Architecture::Aarch64, target::Architecture::X86_64] {
+        let caps = all_caps(architecture);
         let analyzed = ImmediateConstants::analyze_with_aliases(
-            &func,
+            &function,
             caps,
             &[usize::MAX],
             &[v_nonneg, v_signed, v_nonneg32, v_clamped, v_high],
@@ -1670,38 +1687,38 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         );
 
         let sdiv_pos = analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
             .unwrap();
         assert_eq!(
             (sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide),
             (v_nonneg, 3, true)
         );
         assert!(sdiv_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
+        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[0]));
 
         assert!(
             analyzed
-                .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
+                .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[2]));
+        assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[2]));
 
         let srem_pos = analyzed
-            .power_of_two_remainder(&func.blocks[0].instructions[5])
+            .power_of_two_remainder(&function.blocks[0].instructions[5])
             .unwrap();
         assert_eq!((srem_pos.dividend, srem_pos.shift), (v_nonneg, 3));
         assert!(srem_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[4]));
+        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[4]));
 
         assert!(
             analyzed
-                .power_of_two_remainder(&func.blocks[0].instructions[7])
+                .power_of_two_remainder(&function.blocks[0].instructions[7])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[6]));
+        assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[6]));
 
         let wdiv32 = analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
             .unwrap();
         assert_eq!(
             (wdiv32.other, wdiv32.shift, wdiv32.is_divide),
@@ -1710,45 +1727,45 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         assert!(wdiv32.folded_constant.is_some());
 
         let wrem32 = analyzed
-            .power_of_two_remainder(&func.blocks[0].instructions[11])
+            .power_of_two_remainder(&function.blocks[0].instructions[11])
             .unwrap();
         assert_eq!((wrem32.dividend, wrem32.shift), (v_nonneg32, 2));
         assert!(wrem32.folded_constant.is_some());
 
         let lt0 = analyzed
-            .static_compare(&func.blocks[0].instructions[13])
+            .static_compare(&function.blocks[0].instructions[13])
             .unwrap();
         assert!(!lt0.result);
         assert!(lt0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[12]));
+        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[12]));
 
         let gt255 = analyzed
-            .static_compare(&func.blocks[0].instructions[15])
+            .static_compare(&function.blocks[0].instructions[15])
             .unwrap();
         assert!(!gt255.result);
         assert!(gt255.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[14]));
+        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[14]));
 
         let ge0 = analyzed
-            .static_compare(&func.blocks[0].instructions[17])
+            .static_compare(&function.blocks[0].instructions[17])
             .unwrap();
         assert!(ge0.result);
         assert!(ge0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[16]));
+        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[16]));
 
         assert!(
             analyzed
-                .static_compare(&func.blocks[0].instructions[19])
+                .static_compare(&function.blocks[0].instructions[19])
                 .is_none()
         );
         assert!(
             analyzed
-                .static_compare(&func.blocks[0].instructions[21])
+                .static_compare(&function.blocks[0].instructions[21])
                 .is_none()
         );
 
         let ranged = analyzed
-            .static_compare(&func.blocks[0].instructions[22])
+            .static_compare(&function.blocks[0].instructions[22])
             .unwrap();
         assert!(ranged.result);
         assert!(ranged.folded_constant.is_none());
@@ -1780,19 +1797,19 @@ fn succ(
 }
 
 fn function_with_blocks(
-    param_specs: Vec<(ValueId, ClosedScalarType)>,
+    parameter_specs: Vec<(ValueId, ClosedScalarType)>,
     blocks: Vec<LegalizedScalarBlock>,
 ) -> LegalizedScalarFunction {
     let entry_block = blocks[0].id;
     let call_plan = calling_conventions::evaluate_call_plan(
         calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
         &calling_conventions::CallSignature {
-            parameters: vec![calling_conventions::ValueShape::integer(8, 8); param_specs.len()],
+            parameters: vec![calling_conventions::ValueShape::integer(8, 8); parameter_specs.len()],
             result: Some(calling_conventions::ValueShape::integer(8, 8)),
         },
     )
     .unwrap();
-    let parameters = param_specs
+    let parameters = parameter_specs
         .into_iter()
         .enumerate()
         .map(
@@ -2085,15 +2102,15 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
         ],
         return_term(EdgeId::new(1).unwrap(), v_div_pos, i64_type()),
     )];
-    let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let function = function_with_blocks(vec![(v_x, i64_type())], blocks);
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &func,
+        &function,
         caps,
         &[usize::MAX],
         &[v_x],
@@ -2105,7 +2122,7 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     );
 
     let div_pos = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
+        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
         .unwrap();
     assert_eq!(
         (div_pos.other, div_pos.shift, div_pos.is_divide),
@@ -2113,14 +2130,14 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     );
 
     let rem_pos = analyzed
-        .power_of_two_remainder(&func.blocks[0].instructions[5])
+        .power_of_two_remainder(&function.blocks[0].instructions[5])
         .unwrap();
     assert_eq!((rem_pos.dividend, rem_pos.shift), (v_masked, 3));
 
     // Negative twin: unmasked `x / 8` must NOT strength-reduce.
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[7])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[7])
             .is_none()
     );
 }
@@ -3177,7 +3194,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         ),
     ];
 
-    let mut func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let mut function = function_with_blocks(vec![(v_x, i64_type())], blocks);
     // Try the same mask on both paths and after their join. Also check a
     // narrower mask and one with a hole inside the proved low byte.
     let mut roots = Vec::new();
@@ -3194,7 +3211,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         let mask = ValueId::new(mask_id).unwrap();
         let result = ValueId::new(mask_id + 1).unwrap();
         let (left, right) = if reverse { (mask, v_x) } else { (v_x, mask) };
-        func.blocks[block].instructions.extend([
+        function.blocks[block].instructions.extend([
             inst(
                 mask_id,
                 Some(def(mask_id, i64_type())),
@@ -3236,7 +3253,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                     },
                 )
             };
-            func.blocks[block].instructions.extend([
+            function.blocks[block].instructions.extend([
                 inst(
                     constant_id,
                     Some(def(constant_id, i64_type())),
@@ -3267,9 +3284,9 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
             uses.push((block, intermediate, combined));
         }
     }
-    let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&func, None, None);
+    let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&function, None, None);
     let demands = value_transport::required_values(
-        &func,
+        &function,
         &roots,
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3286,7 +3303,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         assert_eq!(demands.contains(&intermediate), !guarded);
     }
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[
             v_x,
             v_cond_ge0,
@@ -3300,7 +3317,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &func,
+        &function,
         caps,
         &[usize::MAX; 5],
         &[v_x],
@@ -3313,23 +3330,23 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
 
     // Inside `then` arm (B3): both clamp bounds fold away!
     let then_lt0 = analyzed
-        .static_compare(&func.blocks[2].instructions[1])
+        .static_compare(&function.blocks[2].instructions[1])
         .unwrap();
     assert!(!then_lt0.result);
     let then_gt255 = analyzed
-        .static_compare(&func.blocks[2].instructions[3])
+        .static_compare(&function.blocks[2].instructions[3])
         .unwrap();
     assert!(!then_gt255.result);
 
     // Inside `else` arm (B4) and post-merge join (B5): must stay dynamic!
     assert!(
         analyzed
-            .static_compare(&func.blocks[3].instructions[1])
+            .static_compare(&function.blocks[3].instructions[1])
             .is_none()
     );
     assert!(
         analyzed
-            .static_compare(&func.blocks[4].instructions[1])
+            .static_compare(&function.blocks[4].instructions[1])
             .is_none()
     );
 }
@@ -3461,15 +3478,15 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
         ),
     ];
 
-    let func = function_with_blocks(Vec::new(), blocks);
+    let function = function_with_blocks(Vec::new(), blocks);
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &func,
+        &function,
         caps,
         &[usize::MAX; 4],
         &[],
@@ -3483,17 +3500,17 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     // Header compare `i_phi < 64` must NOT be statically folded (i_phi in [0, 64]).
     assert!(
         analyzed
-            .static_compare(&func.blocks[1].instructions[1])
+            .static_compare(&function.blocks[1].instructions[1])
             .is_none()
     );
 
     // Body `i_phi / 4` and `i_phi % 4` MUST strength-reduce (i_phi in [0, 63]).
     let div = analyzed
-        .power_of_two_multiply_or_divide(&func.blocks[2].instructions[1])
+        .power_of_two_multiply_or_divide(&function.blocks[2].instructions[1])
         .unwrap();
     assert_eq!((div.other, div.shift, div.is_divide), (v_i_phi, 2, true));
     let rem = analyzed
-        .power_of_two_remainder(&func.blocks[2].instructions[3])
+        .power_of_two_remainder(&function.blocks[2].instructions[3])
         .unwrap();
     assert_eq!((rem.dividend, rem.shift), (v_i_phi, 2));
 }
@@ -3593,12 +3610,12 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         },
     ];
 
-    let func = function_with_blocks(
+    let function = function_with_blocks(
         vec![(v_cond, bool_type), (v_x, i64_type()), (v_y, i64_type())],
         blocks,
     );
     let required = value_transport::required_values(
-        &func,
+        &function,
         &[v_cond, v_x, v_y, v_joined, v_div, v_le20],
         Default::default(),
     );
@@ -3611,7 +3628,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     };
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &func,
+        &function,
         caps,
         &[usize::MAX; 4],
         &[v_cond, v_x, v_y],
@@ -3626,12 +3643,12 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     // values, so signed `/ 8` must NOT strength-reduce to unsigned shift.
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&func.blocks[3].instructions[1])
+            .power_of_two_multiply_or_divide(&function.blocks[3].instructions[1])
             .is_none()
     );
     // Upper bound 20 IS preserved across the union.
     let le20 = analyzed
-        .static_compare(&func.blocks[3].instructions[3])
+        .static_compare(&function.blocks[3].instructions[3])
         .unwrap();
     assert!(le20.result);
 }
@@ -3738,7 +3755,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         ],
         return_term(EdgeId::new(1).unwrap(), v_sum, i64_type()),
     )];
-    let func = function_with_blocks(vec![(v_param, i64_type())], blocks);
+    let function = function_with_blocks(vec![(v_param, i64_type())], blocks);
     let _ = (v_dead_add, v_masked);
 
     let proved = MachineValueRanges {
@@ -3746,12 +3763,12 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         return_range: None,
     };
     let scoped =
-        super::super::scoped_ranges::ScopedValueRanges::analyze(&func, Some(&proved), None);
+        super::super::scoped_ranges::ScopedValueRanges::analyze(&function, Some(&proved), None);
 
     // Negative twin: `allow_scalar_cleanup = false` disables dead pure-scalar DCE
     // and range-driven bitwise mask elision.
     let required_no_cleanup = value_transport::required_values(
-        &func,
+        &function,
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3760,7 +3777,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         },
     );
     assert!(!value_transport::is_dead_elidable_scalar(
-        &func.blocks[0].instructions[6],
+        &function.blocks[0].instructions[6],
         &required_no_cleanup,
     ));
     assert!(required_no_cleanup.bitwise_source(v_masked).is_none());
@@ -3768,7 +3785,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     // Positive twin: `allow_scalar_cleanup = true` elides the dead pure scalar
     // and records the unchanged bitwise source.
     let required_with_cleanup = value_transport::required_values(
-        &func,
+        &function,
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3776,7 +3793,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         },
     );
     assert!(value_transport::is_dead_elidable_scalar(
-        &func.blocks[0].instructions[6],
+        &function.blocks[0].instructions[6],
         &required_with_cleanup,
     ));
     assert_eq!(
@@ -3788,7 +3805,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // Empty folding policy: neither power-of-two mul/div nor static compare folds.
     let empty_policy = ImmediateConstants::analyze_with_scoped_ranges(
-        &func,
+        &function,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3801,23 +3818,23 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert!(
         empty_policy
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
             .is_none()
     );
     assert!(
         empty_policy
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
             .is_none()
     );
     assert!(
         empty_policy
-            .static_compare(&func.blocks[0].instructions[4])
+            .static_compare(&function.blocks[0].instructions[4])
             .is_none()
     );
 
     // TargetInstructionFusion only: folds power-of-two mul/div, leaves static compare unfolded.
     let fusion_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &func,
+        &function,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3833,25 +3850,25 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert_eq!(
         fusion_only
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
             .map(|folded| (folded.shift, folded.is_divide)),
         Some((3, false))
     );
     assert_eq!(
         fusion_only
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
             .map(|folded| (folded.shift, folded.is_divide)),
         Some((3, true))
     );
     assert!(
         fusion_only
-            .static_compare(&func.blocks[0].instructions[4])
+            .static_compare(&function.blocks[0].instructions[4])
             .is_none()
     );
 
     // TargetScalarCleanup only: folds static compare, leaves power-of-two mul/div unfolded.
     let cleanup_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &func,
+        &function,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3867,17 +3884,17 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert!(
         cleanup_only
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
             .is_none()
     );
     assert!(
         cleanup_only
-            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
             .is_none()
     );
     assert_eq!(
         cleanup_only
-            .static_compare(&func.blocks[0].instructions[4])
+            .static_compare(&function.blocks[0].instructions[4])
             .map(|folded| folded.result),
         Some(true)
     );
@@ -3885,8 +3902,8 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
 #[test]
 fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_operand() {
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
     let v_param = ValueId::new(1).unwrap();
     let v_sel = ValueId::new(2).unwrap();
     let v_sum = ValueId::new(3).unwrap();
@@ -3914,9 +3931,9 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             definition_site: ValueDefinitionSite::FunctionParameter(0),
             placement: call_plan.parameters[0].clone(),
         }],
-        entry_block: b1,
+        entry_block: block_1,
         blocks: vec![empty_block(
-            b1,
+            block_1,
             vec![
                 inst(
                     1,
@@ -3969,16 +3986,16 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         )],
     };
     let required = value_transport::required_values(&invoke_func, &[], Default::default());
-    let imm = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
+    let immediate = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
     assert!(
-        !imm.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
+        !immediate.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
         "constant used as InvokeNoNormal callable selector must remain materialized"
     );
 
     // Case 2: Boolean constant used in an earlier foldable Compare and also as
     // `guard.operand` of a branch-suffix BooleanGuard (`c_false == c_true`)
     // must be retained so branch lowering can resolve `guard.operand`.
-    let bool_ty = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::Boolean;
     let v_false = ValueId::new(10).unwrap();
     let v_true = ValueId::new(11).unwrap();
     let v_cmp_other = ValueId::new(12).unwrap();
@@ -4000,34 +4017,34 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         structural: None,
         parameters: vec![legalized_operations::LegalizedScalarParameter {
             value: v_flag,
-            scalar_type: bool_ty,
+            scalar_type: bool_type,
             definition_site: ValueDefinitionSite::FunctionParameter(0),
             placement: bool_call_plan.parameters[0].clone(),
         }],
-        entry_block: b1,
+        entry_block: block_1,
         blocks: vec![
             LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::new([]),
                 instructions: vec![
                     inst(
                         1,
-                        Some(def(10, bool_ty)),
+                        Some(def(10, bool_type)),
                         LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0)),
                     ),
                     inst(
                         2,
-                        Some(def(11, bool_ty)),
+                        Some(def(11, bool_type)),
                         LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
                     ),
                     // Earlier foldable compare using `v_false` as immediate `0`.
                     inst(
                         3,
-                        Some(def(12, bool_ty)),
+                        Some(def(12, bool_type)),
                         cmp_kind(
                             legalized_operations::LegalizedScalarComparison::Equal,
-                            bool_ty,
+                            bool_type,
                             v_flag,
                             v_false,
                         ),
@@ -4035,10 +4052,10 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     // Branch-suffix BooleanGuard whose `operand` is `v_false` and `constant` is `v_true`.
                     inst(
                         4,
-                        Some(def(13, bool_ty)),
+                        Some(def(13, bool_type)),
                         cmp_kind(
                             legalized_operations::LegalizedScalarComparison::Equal,
-                            bool_ty,
+                            bool_type,
                             v_false,
                             v_true,
                         ),
@@ -4048,7 +4065,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     condition: v_guard,
                     when_true: legalized_operations::LegalizedScalarSuccessor {
                         edge: EdgeId::new(1).unwrap(),
-                        target: b2,
+                        target: block_2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         work: Vec::new().into(),
@@ -4056,7 +4073,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     },
                     when_false: legalized_operations::LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
-                        target: b2,
+                        target: block_2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         work: Vec::new().into(),
@@ -4067,17 +4084,17 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                 },
             },
             empty_block(
-                b2,
+                block_2,
                 Vec::new(),
-                return_term(EdgeId::new(3).unwrap(), v_cmp_other, bool_ty),
+                return_term(EdgeId::new(3).unwrap(), v_cmp_other, bool_type),
             ),
         ],
     };
     let required_guard = value_transport::required_values(&guard_func, &[], Default::default());
-    let imm_guard =
+    let immediate_guard =
         ImmediateConstants::analyze(&guard_func, caps, &[3, 0], &[], &required_guard, None);
     assert!(
-        !imm_guard.is_folded_constant(&guard_func.blocks[0].instructions[0]),
+        !immediate_guard.is_folded_constant(&guard_func.blocks[0].instructions[0]),
         "constant serving as branch-suffix BooleanGuard operand must not be folded away"
     );
 }
@@ -4087,7 +4104,7 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
     let u32_ty = semantic_vocabulary::ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
     );
-    let b1 = BlockId::new(1).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
     let v_left = ValueId::new(1).unwrap();
     let v_right = ValueId::new(2).unwrap();
     let v_res = ValueId::new(3).unwrap();
@@ -4105,16 +4122,16 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
         (target::Architecture::Aarch64, 0xFFFF_FFFEu128),
         (target::Architecture::X86_64, 0x7FFF_FFFEu128),
     ] {
-        let func = LegalizedScalarFunction {
+        let function = LegalizedScalarFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
             call_plan: u32_call_plan.clone(),
             structural: None,
             parameters: Vec::new(),
-            entry_block: b1,
+            entry_block: block_1,
             blocks: vec![empty_block(
-                b1,
+                block_1,
                 vec![
                     inst(
                         1,
@@ -4141,21 +4158,21 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
             )],
         };
         let caps = all_caps(architecture);
-        let required = value_transport::required_values(&func, &[], Default::default());
-        let imm = ImmediateConstants::analyze(&func, caps, &[3], &[], &required, None);
+        let required = value_transport::required_values(&function, &[], Default::default());
+        let immediate = ImmediateConstants::analyze(&function, caps, &[3], &[], &required, None);
 
         // `emit` tries `bitwise_and_mask` before `bitwise_logical_immediate`, so `v_left` (1)
         // is folded as the mask and `v_right` (logical immediate only) must remain materialized.
         assert!(
-            imm.is_folded_constant(&func.blocks[0].instructions[0]),
+            immediate.is_folded_constant(&function.blocks[0].instructions[0]),
             "left mask constant should be folded for {architecture:?}"
         );
         assert!(
-            !imm.is_folded_constant(&func.blocks[0].instructions[1]),
+            !immediate.is_folded_constant(&function.blocks[0].instructions[1]),
             "right logical-immediate-only constant must stay materialized for {architecture:?}"
         );
-        let folded = imm
-            .bitwise_and_mask(&func.blocks[0].instructions[2], architecture)
+        let folded = immediate
+            .bitwise_and_mask(&function.blocks[0].instructions[2], architecture)
             .expect("bitwise_and_mask should match left constant");
         assert_eq!(folded.constant, v_left);
         assert_eq!(folded.other, v_right);

@@ -12,15 +12,15 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {wire}/record_views.omg as views;
 use arguments.omg as act_args;
-use lifecycle_and_coordinator.omg as act_lc;
+use lifecycle_and_coordinator.omg;
 use preparation.omg as act_prep;
 use project_and_providers.omg as act_proj;
-use proof_policy.omg as act_pp;
-use modular_proof_plan.omg as act_mp;
-use {omega_arena}/csr_table.omg as csr;
+use proof_policy.omg;
+use modular_proof_plan.omg;
+use {omega_arena}/csr_table.omg;
 use {omega_arena}/direct_probe.omg as probe;
 use {omega_arena}/epoch_marks.omg as marks;
-use source_join.omg as act_sj;
+use source_join.omg;
 
 public machine act_initial_values(
     semantic: @[u8],
@@ -40,8 +40,14 @@ public machine act_advance_activation_state(
     has_awaiting_provider: bool8,
     has_awaiting_preparation: bool8,
     has_awaiting_query: bool8
-) -> |act_lc|::ActivationStepTransition {
-    |act_lc|::advance_activation_state(current_state, interpreter_status, has_awaiting_provider, has_awaiting_preparation, has_awaiting_query)
+) -> |lifecycle_and_coordinator|::ActivationStepTransition {
+    |lifecycle_and_coordinator|::advance_activation_state(
+        current_state,
+        interpreter_status,
+        has_awaiting_provider,
+        has_awaiting_preparation,
+        has_awaiting_query
+    )
 }
 
 public machine act_executable_selection_in_artifact_only(
@@ -50,7 +56,8 @@ public machine act_executable_selection_in_artifact_only(
     product_selections: @[|act_prep|::ProductSelectionSummary],
     selection_count: u64
 ) -> u8
-    requires selection_count <= product_selections.length {
+    requires selection_count <= product_selections.length
+{
     |act_prep|::executable_selection_in_artifact_only(root_binding_count, native_binding_count, product_selections, selection_count)
 }
 
@@ -65,20 +72,20 @@ public machine act_default_proof_policy_override(
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
     receiver_type: u64
-) -> |act_pp|::ProofPolicyOverride {
-    |act_pp|::default_proof_policy_override(semantic, identities, records, receiver_type)
+) -> |proof_policy|::ProofPolicyOverride {
+    |proof_policy|::default_proof_policy_override(semantic, identities, records, receiver_type)
 }
 
 public machine act_modular_proof_plan(
     declarations_equal: bool8,
     prior_contract_abi_hash: @[u8; 32],
     current_contract_abi_hash: @[u8; 32],
-    prior_rows: @[|act_mp|::MachineProofRow],
-    current_rows: @[|act_mp|::MachineProofRow],
-    abi_rev_header: @|csr|::CsrHeader,
+    prior_rows: @[|modular_proof_plan|::MachineProofRow],
+    current_rows: @[|modular_proof_plan|::MachineProofRow],
+    abi_rev_header: @|csr_table|::CsrHeader,
     abi_rev_offsets: @[u32],
     abi_rev_targets: @[u32],
-    body_rev_header: @|csr|::CsrHeader,
+    body_rev_header: @|csr_table|::CsrHeader,
     body_rev_offsets: @[u32],
     body_rev_targets: @[u32],
     probe_header: @mutable |probe|::DirectProbeHeader,
@@ -88,8 +95,8 @@ public machine act_modular_proof_plan(
     abi_dirty_header: @mutable |marks|::EpochMarksHeader,
     abi_dirty_marks: @mutable [u32],
     work_stack: @mutable [u32]
-) -> |act_mp|::ModularProofPlanResult {
-    |act_mp|::modular_proof_plan(
+) -> |modular_proof_plan|::ModularProofPlanResult {
+    |modular_proof_plan|::modular_proof_plan(
         declarations_equal,
         prior_contract_abi_hash,
         current_contract_abi_hash,
@@ -123,7 +130,7 @@ public machine act_validate_source_join_completion(
     completion_has_direct_dependencies: bool8,
     initially_unbound: bool8
 ) -> u8 {
-    |act_sj|::validate_source_join_completion(
+    |source_join|::validate_source_join_completion(
         declaration_kind,
         has_dependency_requests,
         supplied_library_count,

@@ -1,4 +1,4 @@
-use theorem_citations.omg as tc;
+use theorem_citations.omg;
 
 public trait TheoremCitationsTests {
     machine run()
@@ -43,13 +43,13 @@ public machine test_supply_sites_and_parameters_roster()
     crashes? Trap
     reaches none
 {
-    let carriers: [|tc|::MathematicalCarrier; 2] = [
-        |tc|::MathematicalCarrier {
+    let carriers: [|theorem_citations|::MathematicalCarrier; 2] = [
+        |theorem_citations|::MathematicalCarrier {
             type_identity: 100,
             carrier_key: 555,
             has_non_empty_text: true
         },
-        |tc|::MathematicalCarrier {
+        |theorem_citations|::MathematicalCarrier {
             type_identity: 200,
             carrier_key: 999,
             has_non_empty_text: true
@@ -57,15 +57,15 @@ public machine test_supply_sites_and_parameters_roster()
     ];
 
     // Machine 20 (callee) before Machine 10 (caller) to exercise logical_callees sorting.
-    let machines: [|tc|::FlatMachineHeader; 2] = [
-        |tc|::FlatMachineHeader {
+    let machines: [|theorem_citations|::FlatMachineHeader; 2] = [
+        |theorem_citations|::FlatMachineHeader {
             machine_id: 20,
             formal_start: 0u32,
             formal_count: 2u32,
             op_start: 0u32,
             op_count: 0u32
         },
-        |tc|::FlatMachineHeader {
+        |theorem_citations|::FlatMachineHeader {
             machine_id: 10,
             formal_start: 2u32,
             formal_count: 1u32,
@@ -73,95 +73,162 @@ public machine test_supply_sites_and_parameters_roster()
             op_count: 1u32
         }
     ];
-    mutable formals: [|tc|::ErasedProofFormal; 3] = [
-        |tc|::ErasedProofFormal {
+    mutable formals: [|theorem_citations|::ErasedProofFormal; 3] = [
+        |theorem_citations|::ErasedProofFormal {
             is_generic_parameter: true,
             generic_source_pos: 0,
             type_identity: 100
         },
-        |tc|::ErasedProofFormal {
+        |theorem_citations|::ErasedProofFormal {
             is_generic_parameter: true,
             generic_source_pos: 1,
             type_identity: 100
         },
-        |tc|::ErasedProofFormal {
+        |theorem_citations|::ErasedProofFormal {
             is_generic_parameter: true,
             generic_source_pos: 0,
             type_identity: 100
         }
     ];
-    let ops: [|tc|::CallOperation; 1] = [|tc|::CallOperation { op_id: 7, is_call: true, has_required_contract: false, callee_machine_id: 20, actual_count: 2 }];
+    let operations: [|theorem_citations|::CallOperation; 1] = [|theorem_citations|::CallOperation { op_id: 7, is_call: true, has_required_contract: false, callee_machine_id: 20, actual_count: 2 }];
 
     // Sorted parameters: (10, 0), (20, 0), (20, 1).
-    let parameters: [|tc|::TheoremParameterRow; 3] = [
-        |tc|::TheoremParameterRow { machine_id: 10, proof_position: 0 },
-        |tc|::TheoremParameterRow { machine_id: 20, proof_position: 0 },
-        |tc|::TheoremParameterRow { machine_id: 20, proof_position: 1 }
+    let parameters: [|theorem_citations|::TheoremParameterRow; 3] = [
+        |theorem_citations|::TheoremParameterRow { machine_id: 10, proof_position: 0 },
+        |theorem_citations|::TheoremParameterRow { machine_id: 20, proof_position: 0 },
+        |theorem_citations|::TheoremParameterRow { machine_id: 20, proof_position: 1 }
     ];
 
     // Sorted citations for call op 7 in machine 10 covering positions 0 and 1.
-    let citations: [|tc|::TheoremCitationRow; 2] = [
-        |tc|::TheoremCitationRow {
+    let citations: [|theorem_citations|::TheoremCitationRow; 2] = [
+        |theorem_citations|::TheoremCitationRow {
             machine_id: 10,
             is_operation_site: true,
             site_op_id: 7,
             proof_position: 0,
-            source_kind: |tc|::SOURCE_FORMAL,
+            source_kind: |theorem_citations|::SOURCE_FORMAL,
             source_id: 0,
             instantiation_count: 0,
             derivation_count: 0
         },
-        |tc|::TheoremCitationRow {
+        |theorem_citations|::TheoremCitationRow {
             machine_id: 10,
             is_operation_site: true,
             site_op_id: 7,
             proof_position: 1,
-            source_kind: |tc|::SOURCE_NAMED,
+            source_kind: |theorem_citations|::SOURCE_NAMED,
             source_id: 99,
             instantiation_count: 0,
             derivation_count: 3
         }
     ];
-    let empty_apps: [|tc|::FlatApplicationHeader; 0] = [];
+    let empty_apps: [|theorem_citations|::FlatApplicationHeader; 0] = [];
     mutable logical_callees: [u64; 2];
 
-    require_true(|tc|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @empty_apps[..]) == |tc|::STATUS_OK);
-    require_true(|tc|::validate_theorem_supply_sites_flat(@machines[..], @formals[..], @ops[..], @parameters[..], @citations[..], @mutable logical_callees[..]) == |tc|::STATUS_OK);
-
-    // Negative twin 1: omitting a citation for one logical formal fails supply site check.
-    require_true(|tc|::validate_theorem_supply_sites_flat(
+    require_true(|theorem_citations|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @empty_apps[..]) == |theorem_citations|::STATUS_OK);
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
         @machines[..],
         @formals[..],
-        @ops[..],
+        @operations[..],
+        @parameters[..],
+        @citations[..],
+        @mutable logical_callees[..]
+    ) == |theorem_citations|::STATUS_OK);
+
+    // Negative twin 1: omitting a citation for one logical formal fails supply site check.
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
+        @machines[..],
+        @formals[..],
+        @operations[..],
         @parameters[..],
         @citations[0u64..1u64],
         @mutable logical_callees[..]
-    ) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+    ) == |theorem_citations|::STATUS_MISSING_PROOF_SOURCE);
 
     // Negative twin 2: unordered generic header positions refused.
     formals[1].generic_source_pos = 0;
-    require_true(|tc|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @empty_apps[..]) == |tc|::STATUS_HEADER_UNORDERED);
+    require_true(|theorem_citations|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @empty_apps[..]) == |theorem_citations|::STATUS_HEADER_UNORDERED);
     formals[1].generic_source_pos = 1;
 
     // Negative twin 3: forwarded theorem checks (matching carrier OK, mismatch & self-instantiation refused).
-    require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_OK);
-    require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 1, 0) == |tc|::STATUS_FORWARDED_HAS_INSTANTIATION);
-    require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 1) == |tc|::STATUS_FORWARDED_HAS_DERIVATION);
-    require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_NAMED, 20, 0, 3) == |tc|::STATUS_SELF_INSTANTIATION);
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10,
+        20,
+        0,
+        |theorem_citations|::SOURCE_FORMAL,
+        0,
+        0,
+        0
+    ) == |theorem_citations|::STATUS_OK);
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10,
+        20,
+        0,
+        |theorem_citations|::SOURCE_FORMAL,
+        0,
+        1,
+        0
+    ) == |theorem_citations|::STATUS_FORWARDED_HAS_INSTANTIATION);
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10,
+        20,
+        0,
+        |theorem_citations|::SOURCE_FORMAL,
+        0,
+        0,
+        1
+    ) == |theorem_citations|::STATUS_FORWARDED_HAS_DERIVATION);
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10,
+        20,
+        0,
+        |theorem_citations|::SOURCE_NAMED,
+        20,
+        0,
+        3
+    ) == |theorem_citations|::STATUS_SELF_INSTANTIATION);
     formals[0].type_identity = 200;
-    require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
+        @machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[..],
+        10,
+        20,
+        0,
+        |theorem_citations|::SOURCE_FORMAL,
+        0,
+        0,
+        0
+    ) == |theorem_citations|::STATUS_CARRIER_KEY_MISMATCH);
     formals[0].type_identity = 100;
 
     // Negative twin 4: fewer actual call arguments than cited proof_position refuses.
-    let short_ops: [|tc|::CallOperation; 1] = [|tc|::CallOperation { op_id: 7, is_call: true, has_required_contract: false, callee_machine_id: 20, actual_count: 1 }];
-    require_true(|tc|::validate_theorem_supply_sites_flat(
+    let short_ops: [|theorem_citations|::CallOperation; 1] = [|theorem_citations|::CallOperation { op_id: 7, is_call: true, has_required_contract: false, callee_machine_id: 20, actual_count: 1 }];
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
         @machines[..],
         @formals[..],
         @short_ops[..],
         @parameters[..],
         @citations[..],
         @mutable logical_callees[..]
-    ) == |tc|::STATUS_MISSING_ACTUAL_ARG);
+    ) == |theorem_citations|::STATUS_MISSING_ACTUAL_ARG);
 }
 
 public machine test_application_subjects_and_recorded_roles()
@@ -169,10 +236,10 @@ public machine test_application_subjects_and_recorded_roles()
     crashes? Trap
     reaches none
 {
-    mutable decls: [|tc|::ScalarDeclaration; 3];
+    mutable decls: [|theorem_citations|::ScalarDeclaration; 3];
     // Out-of-order value IDs (9 then 3) to exercise guarded sorting.
-    decls[0] = |tc|::ScalarDeclaration { value_id: 9, scalar_type: 64, def_block: 1 };
-    decls[1] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
+    decls[0] = |theorem_citations|::ScalarDeclaration { value_id: 9, scalar_type: 64, def_block: 1 };
+    decls[1] = |theorem_citations|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
 
     mutable dom: [bool8; 256];
     // Block 0 dominates 0 and 1; block 1 dominates 1 only.
@@ -180,59 +247,80 @@ public machine test_application_subjects_and_recorded_roles()
     dom[1] = true;
     dom[17] = true;
 
-    mutable apps: [|tc|::FlatApplicationHeader; 1] = [|tc|::FlatApplicationHeader { machine_id: 1, edge_id: 1, source_block: 1, arg_start: 0u32, arg_count: 2u32 }];
-    let args: [|tc|::ApplicationArg; 2] = [
-        |tc|::ApplicationArg { value_id: 3, scalar_type: 32 },
-        |tc|::ApplicationArg { value_id: 9, scalar_type: 64 }
+    mutable apps: [|theorem_citations|::FlatApplicationHeader; 1] = [|theorem_citations|::FlatApplicationHeader { machine_id: 1, edge_id: 1, source_block: 1, arg_start: 0u32, arg_count: 2u32 }];
+    let arguments: [|theorem_citations|::ApplicationArg; 2] = [
+        |theorem_citations|::ApplicationArg { value_id: 3, scalar_type: 32 },
+        |theorem_citations|::ApplicationArg { value_id: 9, scalar_type: 64 }
     ];
-    mutable sorted_decls: [|tc|::ScalarDeclaration; 3];
+    mutable sorted_decls: [|theorem_citations|::ScalarDeclaration; 3];
 
     // Positive: both values declared with matching carriers and dominating definitions.
-    require_true(|tc|::validate_application_subjects_flat(@decls[0u64..2u64], @dom[..], 16u64, @apps[..], @args[..], @mutable sorted_decls[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls[0u64..2u64],
+        @dom[..],
+        16u64,
+        @apps[..],
+        @arguments[..],
+        @mutable sorted_decls[..]
+    ) == |theorem_citations|::STATUS_OK);
 
     // Negative twin 1: non-dominating definition (block 1 does not dominate block 0).
     apps[0].source_block = 0;
-    require_true(|tc|::validate_application_subjects_flat(@decls[0u64..2u64], @dom[..], 16u64, @apps[..], @args[..], @mutable sorted_decls[..]) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls[0u64..2u64],
+        @dom[..],
+        16u64,
+        @apps[..],
+        @arguments[..],
+        @mutable sorted_decls[..]
+    ) == |theorem_citations|::STATUS_SCALAR_CARRIER_OR_DOM);
     apps[0].source_block = 1;
 
     // Negative twin 2: duplicate scalar declaration ID refused.
-    decls[2] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
-    require_true(|tc|::validate_application_subjects_flat(@decls[..], @dom[..], 16u64, @apps[..], @args[..], @mutable sorted_decls[..]) == |tc|::STATUS_AMBIGUOUS_SCALAR_DECL);
+    decls[2] = |theorem_citations|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
+    require_true(|theorem_citations|::validate_application_subjects_flat(@decls[..], @dom[..], 16u64, @apps[..], @arguments[..], @mutable sorted_decls[..]) == |theorem_citations|::STATUS_AMBIGUOUS_SCALAR_DECL);
 
     // Negative twin 3: out-of-bounds arg_count fails closed with STATUS_CAPACITY_EXCEEDED.
     apps[0].arg_count = 3u32;
-    require_true(|tc|::validate_application_subjects_flat(@decls[0u64..2u64], @dom[..], 16u64, @apps[..], @args[..], @mutable sorted_decls[..]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls[0u64..2u64],
+        @dom[..],
+        16u64,
+        @apps[..],
+        @arguments[..],
+        @mutable sorted_decls[..]
+    ) == |theorem_citations|::STATUS_CAPACITY_EXCEEDED);
 
     // Recorded derivation roles: exact identities 1, 2, 3 and matching goals pass; drift fails.
     let goals: [u64; 3] = [11, 22, 33];
-    mutable derivs: [|tc|::DerivationHeader; 3];
-    derivs[0] = |tc|::DerivationHeader {
+    mutable derivs: [|theorem_citations|::DerivationHeader; 3];
+    derivs[0] = |theorem_citations|::DerivationHeader {
         identity: 1,
-        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        proof_system_marker: |theorem_citations|::PROOF_SYSTEM_CURRENT,
         conclusion_digest: 11
     };
-    derivs[1] = |tc|::DerivationHeader {
+    derivs[1] = |theorem_citations|::DerivationHeader {
         identity: 2,
-        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        proof_system_marker: |theorem_citations|::PROOF_SYSTEM_CURRENT,
         conclusion_digest: 22
     };
-    derivs[2] = |tc|::DerivationHeader {
+    derivs[2] = |theorem_citations|::DerivationHeader {
         identity: 3,
-        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        proof_system_marker: |theorem_citations|::PROOF_SYSTEM_CURRENT,
         conclusion_digest: 33
     };
-    require_true(|tc|::PROOF_SYSTEM_CURRENT == 12u64);
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::PROOF_SYSTEM_CURRENT == 12u64);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_OK);
     derivs[2].proof_system_marker = 1u64;
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_RECORDED_ROLE_MISMATCH);
     derivs[2].proof_system_marker = 11u64;
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_RECORDED_ROLE_MISMATCH);
     derivs[2].proof_system_marker = 13u64;
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_RECORDED_ROLE_MISMATCH);
     derivs[2].proof_system_marker = 12u64;
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_OK);
     derivs[2].conclusion_digest = 99;
-    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    require_true(|theorem_citations|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |theorem_citations|::STATUS_RECORDED_ROLE_MISMATCH);
 }
 
 public machine test_unbounded_theorem_citations_slices()
@@ -241,13 +329,13 @@ public machine test_unbounded_theorem_citations_slices()
     reaches none
 {
     // 1. 40 machines, 40 carriers, 80 parameters, 80 citations, 40 applications over flat-CSR slices.
-    mutable carriers: [|tc|::MathematicalCarrier; 40];
-    mutable machines: [|tc|::FlatMachineHeader; 40];
-    mutable formals: [|tc|::ErasedProofFormal; 80];
-    mutable ops: [|tc|::CallOperation; 40];
-    mutable parameters: [|tc|::TheoremParameterRow; 80];
-    mutable citations: [|tc|::TheoremCitationRow; 80];
-    mutable applications: [|tc|::FlatApplicationHeader; 40];
+    mutable carriers: [|theorem_citations|::MathematicalCarrier; 40];
+    mutable machines: [|theorem_citations|::FlatMachineHeader; 40];
+    mutable formals: [|theorem_citations|::ErasedProofFormal; 80];
+    mutable ops: [|theorem_citations|::CallOperation; 40];
+    mutable parameters: [|theorem_citations|::TheoremParameterRow; 80];
+    mutable citations: [|theorem_citations|::TheoremCitationRow; 80];
+    mutable applications: [|theorem_citations|::FlatApplicationHeader; 40];
     fill_40_module(
         @mutable carriers[..],
         @mutable machines[..],
@@ -259,13 +347,20 @@ public machine test_unbounded_theorem_citations_slices()
         0u64
     );
 
-    require_true(|tc|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @applications[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @applications[..]) == |theorem_citations|::STATUS_OK);
 
     mutable logical_callees: [u64; 40];
-    require_true(|tc|::validate_theorem_supply_sites_flat(@machines[..], @formals[..], @ops[..], @parameters[..], @citations[..], @mutable logical_callees[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
+        @machines[..],
+        @formals[..],
+        @ops[..],
+        @parameters[..],
+        @citations[..],
+        @mutable logical_callees[..]
+    ) == |theorem_citations|::STATUS_OK);
 
     // Forwarded instantiation between machine 40 (at index 0) and machine 1 (at index 39): both share carrier_key 777.
-    require_true(|tc|::validate_instantiation_supply_flat(
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
         @machines[..],
         @formals[..],
         @carriers[..],
@@ -273,35 +368,35 @@ public machine test_unbounded_theorem_citations_slices()
         40u64,
         1u64,
         0u64,
-        |tc|::SOURCE_FORMAL,
+        |theorem_citations|::SOURCE_FORMAL,
         0u64,
         0u64,
         0u64
-    ) == |tc|::STATUS_OK);
+    ) == |theorem_citations|::STATUS_OK);
 
     // Negative twin 1: undersized logical_callees scratch (32 < 40) fails closed.
-    require_true(|tc|::validate_theorem_supply_sites_flat(
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
         @machines[..],
         @formals[..],
         @ops[..],
         @parameters[..],
         @citations[..],
         @mutable logical_callees[0u64..32u64]
-    ) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    ) == |theorem_citations|::STATUS_CAPACITY_EXCEEDED);
 
     // Negative twin 2: dropping last citation (79 < 80) fails supply-site check.
-    require_true(|tc|::validate_theorem_supply_sites_flat(
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
         @machines[..],
         @formals[..],
         @ops[..],
         @parameters[..],
         @citations[0u64..79u64],
         @mutable logical_callees[..]
-    ) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+    ) == |theorem_citations|::STATUS_MISSING_PROOF_SOURCE);
 
     // Negative twin 3: carrier key mismatch on machine 40's carrier fails closed.
     carriers[39u64].carrier_key = 888u64;
-    require_true(|tc|::validate_instantiation_supply_flat(
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
         @machines[..],
         @formals[..],
         @carriers[..],
@@ -309,45 +404,59 @@ public machine test_unbounded_theorem_citations_slices()
         40u64,
         1u64,
         0u64,
-        |tc|::SOURCE_FORMAL,
+        |theorem_citations|::SOURCE_FORMAL,
         0u64,
         0u64,
         0u64
-    ) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+    ) == |theorem_citations|::STATUS_CARRIER_KEY_MISMATCH);
 
     // 2. 40 out-of-order scalar declarations and 24x24 dominance matrix (stride 24).
-    mutable decls40: [|tc|::ScalarDeclaration; 40];
+    mutable decls40: [|theorem_citations|::ScalarDeclaration; 40];
     fill_40_decls(@mutable decls40[..], 0u64);
     mutable dom24: [bool8; 576];
     // Block 0 dominates block 23; block 23 dominates block 23.
     dom24[23u64] = true;
     dom24[23u64 * 24u64 + 23u64] = true;
 
-    mutable apps40: [|tc|::FlatApplicationHeader; 40];
-    mutable args40: [|tc|::ApplicationArg; 40];
+    mutable apps40: [|theorem_citations|::FlatApplicationHeader; 40];
+    mutable args40: [|theorem_citations|::ApplicationArg; 40];
     fill_40_subject_apps(@mutable apps40[..], @mutable args40[..], 0u64);
-    mutable sorted40: [|tc|::ScalarDeclaration; 40];
+    mutable sorted40: [|theorem_citations|::ScalarDeclaration; 40];
 
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom24[..], 24u64, @apps40[..], @args40[..], @mutable sorted40[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_application_subjects_flat(@decls40[..], @dom24[..], 24u64, @apps40[..], @args40[..], @mutable sorted40[..]) == |theorem_citations|::STATUS_OK);
 
     // Negative twin 4: undersized sorted_decls scratch (32 < 40) fails closed.
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom24[..], 24u64, @apps40[..], @args40[..], @mutable sorted40[0u64..32u64]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls40[..],
+        @dom24[..],
+        24u64,
+        @apps40[..],
+        @args40[..],
+        @mutable sorted40[0u64..32u64]
+    ) == |theorem_citations|::STATUS_CAPACITY_EXCEEDED);
 
     // Negative twin 5: undersized dom_matrix (256 < 576 for stride 24) fails closed.
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom24[0u64..256u64], 24u64, @apps40[..], @args40[..], @mutable sorted40[..]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls40[..],
+        @dom24[0u64..256u64],
+        24u64,
+        @apps40[..],
+        @args40[..],
+        @mutable sorted40[..]
+    ) == |theorem_citations|::STATUS_CAPACITY_EXCEEDED);
 
     // Negative twin 6: non-dominating block (block 23 does not dominate block 22).
     apps40[39u64].source_block = 22u64;
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom24[..], 24u64, @apps40[..], @args40[..], @mutable sorted40[..]) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+    require_true(|theorem_citations|::validate_application_subjects_flat(@decls40[..], @dom24[..], 24u64, @apps40[..], @args40[..], @mutable sorted40[..]) == |theorem_citations|::STATUS_SCALAR_CARRIER_OR_DOM);
 
     machine fill_40_module(
-        carriers: @mutable [|tc|::MathematicalCarrier],
-        machines: @mutable [|tc|::FlatMachineHeader],
-        formals: @mutable [|tc|::ErasedProofFormal],
-        ops: @mutable [|tc|::CallOperation],
-        parameters: @mutable [|tc|::TheoremParameterRow],
-        citations: @mutable [|tc|::TheoremCitationRow],
-        applications: @mutable [|tc|::FlatApplicationHeader],
+        carriers: @mutable [|theorem_citations|::MathematicalCarrier],
+        machines: @mutable [|theorem_citations|::FlatMachineHeader],
+        formals: @mutable [|theorem_citations|::ErasedProofFormal],
+        ops: @mutable [|theorem_citations|::CallOperation],
+        parameters: @mutable [|theorem_citations|::TheoremParameterRow],
+        citations: @mutable [|theorem_citations|::TheoremCitationRow],
+        applications: @mutable [|theorem_citations|::FlatApplicationHeader],
         index: u64
     )
         requires carriers.length == 40u64 && machines.length == 40u64 && formals.length == 80u64 && ops.length == 40u64
@@ -358,7 +467,7 @@ public machine test_unbounded_theorem_citations_slices()
         match index < 40u64 {
             true -> {
                 let mid: u64 = index + 1u64;
-                carriers[index] = |tc|::MathematicalCarrier {
+                carriers[index] = |theorem_citations|::MathematicalCarrier {
                     type_identity: 100u64 + mid,
                     carrier_key: 777u64,
                     has_non_empty_text: true
@@ -370,53 +479,53 @@ public machine test_unbounded_theorem_citations_slices()
                     false -> rev_mid + 1u64
                 };
                 let p_base: u64 = index * 2u64;
-                machines[index] = |tc|::FlatMachineHeader {
+                machines[index] = |theorem_citations|::FlatMachineHeader {
                     machine_id: rev_mid,
                     formal_start: p_base as u32,
                     formal_count: 2u32,
                     op_start: index as u32,
                     op_count: 1u32
                 };
-                formals[p_base] = |tc|::ErasedProofFormal {
+                formals[p_base] = |theorem_citations|::ErasedProofFormal {
                     is_generic_parameter: true,
                     generic_source_pos: 0u64,
                     type_identity: 100u64 + rev_mid
                 };
-                formals[p_base + 1u64] = |tc|::ErasedProofFormal {
+                formals[p_base + 1u64] = |theorem_citations|::ErasedProofFormal {
                     is_generic_parameter: true,
                     generic_source_pos: 1u64,
                     type_identity: 100u64 + rev_mid
                 };
-                ops[index] = |tc|::CallOperation {
+                ops[index] = |theorem_citations|::CallOperation {
                     op_id: 7u64,
                     is_call: true,
                     has_required_contract: false,
                     callee_machine_id: callee_mid,
                     actual_count: 2u64
                 };
-                parameters[p_base] = |tc|::TheoremParameterRow { machine_id: mid, proof_position: 0u64 };
-                parameters[p_base + 1u64] = |tc|::TheoremParameterRow { machine_id: mid, proof_position: 1u64 };
-                citations[p_base] = |tc|::TheoremCitationRow {
+                parameters[p_base] = |theorem_citations|::TheoremParameterRow { machine_id: mid, proof_position: 0u64 };
+                parameters[p_base + 1u64] = |theorem_citations|::TheoremParameterRow { machine_id: mid, proof_position: 1u64 };
+                citations[p_base] = |theorem_citations|::TheoremCitationRow {
                     machine_id: mid,
                     is_operation_site: true,
                     site_op_id: 7u64,
                     proof_position: 0u64,
-                    source_kind: |tc|::SOURCE_FORMAL,
+                    source_kind: |theorem_citations|::SOURCE_FORMAL,
                     source_id: 0u64,
                     instantiation_count: 0u64,
                     derivation_count: 0u64
                 };
-                citations[p_base + 1u64] = |tc|::TheoremCitationRow {
+                citations[p_base + 1u64] = |theorem_citations|::TheoremCitationRow {
                     machine_id: mid,
                     is_operation_site: true,
                     site_op_id: 7u64,
                     proof_position: 1u64,
-                    source_kind: |tc|::SOURCE_NAMED,
+                    source_kind: |theorem_citations|::SOURCE_NAMED,
                     source_id: 999u64,
                     instantiation_count: 0u64,
                     derivation_count: 3u64
                 };
-                applications[index] = |tc|::FlatApplicationHeader {
+                applications[index] = |theorem_citations|::FlatApplicationHeader {
                     machine_id: mid,
                     edge_id: 1u64,
                     source_block: 0u64,
@@ -430,7 +539,7 @@ public machine test_unbounded_theorem_citations_slices()
     }
 
     machine fill_40_decls(
-        decls: @mutable [|tc|::ScalarDeclaration],
+        decls: @mutable [|theorem_citations|::ScalarDeclaration],
         index: u64
     )
         requires decls.length == 40u64 && index <= 40u64
@@ -444,7 +553,7 @@ public machine test_unbounded_theorem_citations_slices()
                     true -> 23u64,
                     false -> 0u64
                 };
-                decls[index] = |tc|::ScalarDeclaration { value_id: vid, scalar_type: 64u64, def_block: def_blk };
+                decls[index] = |theorem_citations|::ScalarDeclaration { value_id: vid, scalar_type: 64u64, def_block: def_blk };
                 fill_40_decls(decls, index + 1u64)
             },
             false -> {}
@@ -452,8 +561,8 @@ public machine test_unbounded_theorem_citations_slices()
     }
 
     machine fill_40_subject_apps(
-        apps: @mutable [|tc|::FlatApplicationHeader],
-        args: @mutable [|tc|::ApplicationArg],
+        apps: @mutable [|theorem_citations|::FlatApplicationHeader],
+        args: @mutable [|theorem_citations|::ApplicationArg],
         index: u64
     )
         requires apps.length == 40u64 && args.length == 40u64 && index <= 40u64
@@ -462,14 +571,14 @@ public machine test_unbounded_theorem_citations_slices()
     {
         match index < 40u64 {
             true -> {
-                apps[index] = |tc|::FlatApplicationHeader {
+                apps[index] = |theorem_citations|::FlatApplicationHeader {
                     machine_id: index + 1u64,
                     edge_id: 1u64,
                     source_block: 23u64,
                     arg_start: index as u32,
                     arg_count: 1u32
                 };
-                args[index] = |tc|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
+                args[index] = |theorem_citations|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
                 fill_40_subject_apps(apps, args, index + 1u64)
             },
             false -> {}
@@ -486,25 +595,25 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     // Machine 10 (caller) has 20 proof formals and 40 ops (> MAX_OPERATIONS 32),
     // with op index 39 calling machine 20 and supplying all 20 citations.
     // Carriers table has 20 sorted entries (> 8, exercising binary-search CarrierLookup).
-    mutable carriers: [|tc|::MathematicalCarrier; 20];
+    mutable carriers: [|theorem_citations|::MathematicalCarrier; 20];
     fill_20_carriers(@mutable carriers[..], 0u64);
 
-    mutable formals: [|tc|::ErasedProofFormal; 40];
+    mutable formals: [|theorem_citations|::ErasedProofFormal; 40];
     fill_40_formals(@mutable formals[..], 0u64);
 
-    mutable ops: [|tc|::CallOperation; 40];
+    mutable ops: [|theorem_citations|::CallOperation; 40];
     fill_40_ops(@mutable ops[..], 0u64);
 
     // Put machine 20 before machine 10 to exercise heapsort_callees on flat headers.
-    let machines: [|tc|::FlatMachineHeader; 2] = [
-        |tc|::FlatMachineHeader {
+    let machines: [|theorem_citations|::FlatMachineHeader; 2] = [
+        |theorem_citations|::FlatMachineHeader {
             machine_id: 20u64,
             formal_start: 0u32,
             formal_count: 20u32,
             op_start: 0u32,
             op_count: 0u32
         },
-        |tc|::FlatMachineHeader {
+        |theorem_citations|::FlatMachineHeader {
             machine_id: 10u64,
             formal_start: 20u32,
             formal_count: 20u32,
@@ -513,21 +622,28 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
         }
     ];
 
-    mutable parameters: [|tc|::TheoremParameterRow; 40];
+    mutable parameters: [|theorem_citations|::TheoremParameterRow; 40];
     fill_40_params(@mutable parameters[..], 0u64);
 
-    mutable citations: [|tc|::TheoremCitationRow; 20];
+    mutable citations: [|theorem_citations|::TheoremCitationRow; 20];
     fill_20_citations(@mutable citations[..], 0u64);
 
-    let apps_hdr: [|tc|::FlatApplicationHeader; 1] = [|tc|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 1u64, arg_start: 0u32, arg_count: 20u32 }];
+    let apps_header: [|theorem_citations|::FlatApplicationHeader; 1] = [|theorem_citations|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 1u64, arg_start: 0u32, arg_count: 20u32 }];
 
-    require_true(|tc|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @apps_hdr[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_parameters_roster_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], @apps_header[..]) == |theorem_citations|::STATUS_OK);
 
     mutable logical_callees: [u64; 2];
-    require_true(|tc|::validate_theorem_supply_sites_flat(@machines[..], @formals[..], @ops[..], @parameters[..], @citations[..], @mutable logical_callees[..]) == |tc|::STATUS_OK);
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
+        @machines[..],
+        @formals[..],
+        @ops[..],
+        @parameters[..],
+        @citations[..],
+        @mutable logical_callees[..]
+    ) == |theorem_citations|::STATUS_OK);
 
     // Forwarded instantiation at formal position 19 (> MAX_PROOF_FORMALS 16) succeeds.
-    require_true(|tc|::validate_instantiation_supply_flat(
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
         @machines[..],
         @formals[..],
         @carriers[..],
@@ -535,30 +651,36 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
         10u64,
         20u64,
         19u64,
-        |tc|::SOURCE_FORMAL,
+        |theorem_citations|::SOURCE_FORMAL,
         19u64,
         0u64,
         0u64
-    ) == |tc|::STATUS_OK);
+    ) == |theorem_citations|::STATUS_OK);
 
     // Negative twin 1: dropping the 20th citation fails closed with STATUS_MISSING_PROOF_SOURCE.
-    require_true(|tc|::validate_theorem_supply_sites_flat(
+    require_true(|theorem_citations|::validate_theorem_supply_sites_flat(
         @machines[..],
         @formals[..],
         @ops[..],
         @parameters[..],
         @citations[0u64..19u64],
         @mutable logical_callees[..]
-    ) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+    ) == |theorem_citations|::STATUS_MISSING_PROOF_SOURCE);
 
     // Negative twin 2: out-of-bounds formal_count fails closed with STATUS_CAPACITY_EXCEEDED.
-    let bad_machines: [|tc|::FlatMachineHeader; 1] = [|tc|::FlatMachineHeader { machine_id: 20u64, formal_start: 30u32, formal_count: 20u32, op_start: 0u32, op_count: 0u32 }];
-    require_true(|tc|::validate_parameters_roster_flat(@bad_machines[..], @formals[..], @carriers[..], @parameters[0u64..0u64], @apps_hdr[0u64..0u64]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    let bad_machines: [|theorem_citations|::FlatMachineHeader; 1] = [|theorem_citations|::FlatMachineHeader { machine_id: 20u64, formal_start: 30u32, formal_count: 20u32, op_start: 0u32, op_count: 0u32 }];
+    require_true(|theorem_citations|::validate_parameters_roster_flat(
+        @bad_machines[..],
+        @formals[..],
+        @carriers[..],
+        @parameters[0u64..0u64],
+        @apps_header[0u64..0u64]
+    ) == |theorem_citations|::STATUS_CAPACITY_EXCEEDED);
 
     // Negative twin 3: carrier mismatch at formal 19 fails closed.
     carriers[19u64].carrier_key = 9999u64;
     formals[39u64].type_identity = 100u64;
-    require_true(|tc|::validate_instantiation_supply_flat(
+    require_true(|theorem_citations|::validate_instantiation_supply_flat(
         @machines[..],
         @formals[..],
         @carriers[..],
@@ -566,30 +688,37 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
         10u64,
         20u64,
         19u64,
-        |tc|::SOURCE_FORMAL,
+        |theorem_citations|::SOURCE_FORMAL,
         19u64,
         0u64,
         0u64
-    ) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+    ) == |theorem_citations|::STATUS_CARRIER_KEY_MISMATCH);
 
     // Flat application subjects with 20 args (> MAX_ARGS 16) and 40 reverse-ordered decls (heapsort + dense-slot find_decl).
-    mutable decls40: [|tc|::ScalarDeclaration; 40];
+    mutable decls40: [|theorem_citations|::ScalarDeclaration; 40];
     fill_40_rev_decls(@mutable decls40[..], 0u64);
-    mutable args20: [|tc|::ApplicationArg; 20];
+    mutable args20: [|theorem_citations|::ApplicationArg; 20];
     fill_20_args(@mutable args20[..], 0u64);
     mutable dom4: [bool8; 16];
     dom4[0u64] = true;
     dom4[1u64] = true;
     dom4[5u64] = true;
-    mutable sorted40: [|tc|::ScalarDeclaration; 40];
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom4[..], 4u64, @apps_hdr[..], @args20[..], @mutable sorted40[..]) == |tc|::STATUS_OK);
+    mutable sorted40: [|theorem_citations|::ScalarDeclaration; 40];
+    require_true(|theorem_citations|::validate_application_subjects_flat(@decls40[..], @dom4[..], 4u64, @apps_header[..], @args20[..], @mutable sorted40[..]) == |theorem_citations|::STATUS_OK);
 
     // Negative twin 4: non-dominating 20th arg (index 19) fails closed.
-    let bad_apps_hdr: [|tc|::FlatApplicationHeader; 1] = [|tc|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 2u64, arg_start: 0u32, arg_count: 20u32 }];
-    require_true(|tc|::validate_application_subjects_flat(@decls40[..], @dom4[..], 4u64, @bad_apps_hdr[..], @args20[..], @mutable sorted40[..]) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+    let bad_apps_header: [|theorem_citations|::FlatApplicationHeader; 1] = [|theorem_citations|::FlatApplicationHeader { machine_id: 10u64, edge_id: 1u64, source_block: 2u64, arg_start: 0u32, arg_count: 20u32 }];
+    require_true(|theorem_citations|::validate_application_subjects_flat(
+        @decls40[..],
+        @dom4[..],
+        4u64,
+        @bad_apps_header[..],
+        @args20[..],
+        @mutable sorted40[..]
+    ) == |theorem_citations|::STATUS_SCALAR_CARRIER_OR_DOM);
 
     machine fill_20_carriers(
-        carriers: @mutable [|tc|::MathematicalCarrier],
+        carriers: @mutable [|theorem_citations|::MathematicalCarrier],
         index: u64
     )
         requires carriers.length == 20u64 && index <= 20u64
@@ -598,7 +727,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     {
         match index < 20u64 {
             true -> {
-                carriers[index] = |tc|::MathematicalCarrier {
+                carriers[index] = |theorem_citations|::MathematicalCarrier {
                     type_identity: 100u64 + index,
                     carrier_key: 500u64 + index,
                     has_non_empty_text: true
@@ -610,7 +739,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_40_formals(
-        formals: @mutable [|tc|::ErasedProofFormal],
+        formals: @mutable [|theorem_citations|::ErasedProofFormal],
         index: u64
     )
         requires formals.length == 40u64 && index <= 40u64
@@ -623,7 +752,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
                     true -> index,
                     false -> index - 20u64
                 };
-                formals[index] = |tc|::ErasedProofFormal {
+                formals[index] = |theorem_citations|::ErasedProofFormal {
                     is_generic_parameter: true,
                     generic_source_pos: position,
                     type_identity: 100u64 + position
@@ -635,7 +764,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_40_ops(
-        ops: @mutable [|tc|::CallOperation],
+        ops: @mutable [|theorem_citations|::CallOperation],
         index: u64
     )
         requires ops.length == 40u64 && index <= 40u64
@@ -645,7 +774,8 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
         match index < 40u64 {
             true -> {
                 ops[index] = match index == 39u64 {
-                    true -> |tc|::CallOperation {
+                    true ->
+                        |theorem_citations|::CallOperation {
                             op_id: 700u64,
                             is_call: true,
                             has_required_contract: false,
@@ -653,7 +783,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
                             actual_count: 20u64
                         },
                     false ->
-                        |tc|::CallOperation {
+                        |theorem_citations|::CallOperation {
                             op_id: 100u64 + index,
                             is_call: false,
                             has_required_contract: false,
@@ -668,7 +798,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_40_params(
-        params: @mutable [|tc|::TheoremParameterRow],
+        params: @mutable [|theorem_citations|::TheoremParameterRow],
         index: u64
     )
         requires params.length == 40u64 && index <= 40u64
@@ -678,8 +808,8 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
         match index < 40u64 {
             true -> {
                 params[index] = match index < 20u64 {
-                    true -> |tc|::TheoremParameterRow { machine_id: 10u64, proof_position: index },
-                    false -> |tc|::TheoremParameterRow { machine_id: 20u64, proof_position: index - 20u64 }
+                    true -> |theorem_citations|::TheoremParameterRow { machine_id: 10u64, proof_position: index },
+                    false -> |theorem_citations|::TheoremParameterRow { machine_id: 20u64, proof_position: index - 20u64 }
                 };
                 fill_40_params(params, index + 1u64)
             },
@@ -688,7 +818,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_20_citations(
-        citations: @mutable [|tc|::TheoremCitationRow],
+        citations: @mutable [|theorem_citations|::TheoremCitationRow],
         index: u64
     )
         requires citations.length == 20u64 && index <= 20u64
@@ -697,12 +827,12 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     {
         match index < 20u64 {
             true -> {
-                citations[index] = |tc|::TheoremCitationRow {
+                citations[index] = |theorem_citations|::TheoremCitationRow {
                     machine_id: 10u64,
                     is_operation_site: true,
                     site_op_id: 700u64,
                     proof_position: index,
-                    source_kind: |tc|::SOURCE_FORMAL,
+                    source_kind: |theorem_citations|::SOURCE_FORMAL,
                     source_id: index,
                     instantiation_count: 0u64,
                     derivation_count: 0u64
@@ -714,7 +844,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_40_rev_decls(
-        decls: @mutable [|tc|::ScalarDeclaration],
+        decls: @mutable [|theorem_citations|::ScalarDeclaration],
         index: u64
     )
         requires decls.length == 40u64 && index <= 40u64
@@ -723,7 +853,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     {
         match index < 40u64 {
             true -> {
-                decls[index] = |tc|::ScalarDeclaration { value_id: 40u64 - index, scalar_type: 64u64, def_block: 0u64 };
+                decls[index] = |theorem_citations|::ScalarDeclaration { value_id: 40u64 - index, scalar_type: 64u64, def_block: 0u64 };
                 fill_40_rev_decls(decls, index + 1u64)
             },
             false -> {}
@@ -731,7 +861,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     }
 
     machine fill_20_args(
-        args: @mutable [|tc|::ApplicationArg],
+        args: @mutable [|theorem_citations|::ApplicationArg],
         index: u64
     )
         requires args.length == 20u64 && index <= 20u64
@@ -740,7 +870,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     {
         match index < 20u64 {
             true -> {
-                args[index] = |tc|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
+                args[index] = |theorem_citations|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
                 fill_20_args(args, index + 1u64)
             },
             false -> {}

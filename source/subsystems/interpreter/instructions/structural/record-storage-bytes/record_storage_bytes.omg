@@ -6,22 +6,24 @@
 // - `constructor_storage.omg`: constructor storage placement and relocation.
 
 use byte_carrier_and_membership_presentation.omg as bcmp;
-use byte_fields.omg as bf;
-use constructor_storage.omg as cs;
+use byte_fields.omg;
+use constructor_storage.omg;
 
 public machine fits_byte_carrier_layout_at(
     byte_offset: u64,
     layout_size: u64,
     byte_extent: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |bcmp|::fits_byte_carrier_layout_at(byte_offset, layout_size, byte_extent)
 }
 
 public machine leaf_scalar_carrier_byte_size(
     field_spec: |bcmp|::ByteCarrierFieldSpec
 ) -> u64
-    reaches none {
+    reaches none
+{
     |bcmp|::leaf_scalar_carrier_byte_size(field_spec)
 }
 
@@ -30,14 +32,15 @@ public machine validate_byte_carrier_fields(
     field_count: u64,
     layout_size: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |bcmp|::validate_byte_carrier_fields(fields, field_count, layout_size)
 }
 
 public machine prepare_constructor_byte_field_check(
-    input: |bf|::ByteFieldCheckInput
+    input: |byte_fields|::ByteFieldCheckInput
 ) -> u64 {
-    |bf|::prepare_constructor_byte_field_check(input)
+    |byte_fields|::prepare_constructor_byte_field_check(input)
 }
 
 public machine relocate_place_into(
@@ -48,8 +51,8 @@ public machine relocate_place_into(
     home_identity: u64,
     home_segments: @[u64],
     out_segments: @mutable [u64]
-) -> |cs|::RelocateSliceResult {
-    |cs|::relocate_place_into(source_identity, source_segments, dest_identity, dest_segments, home_identity, home_segments, out_segments)
+) -> |constructor_storage|::RelocateSliceResult {
+    |constructor_storage|::relocate_place_into(source_identity, source_segments, dest_identity, dest_segments, home_identity, home_segments, out_segments)
 }
 
 public machine packed_scalars_slice_step_unbounded(
@@ -57,16 +60,16 @@ public machine packed_scalars_slice_step_unbounded(
     total_count: u64,
     axis_length: u64,
     axis_index: u64
-) -> |cs|::PackedSliceResult {
-    |cs|::packed_scalars_slice_step_unbounded(start, total_count, axis_length, axis_index)
+) -> |constructor_storage|::PackedSliceResult {
+    |constructor_storage|::packed_scalars_slice_step_unbounded(start, total_count, axis_length, axis_index)
 }
 
 public machine leaf_coords_for_ordinal_into(
     dims: @[u64],
     leaf_ordinal: u64,
     out_coords: @mutable [u64]
-) -> |cs|::LeafCoordsSliceResult {
-    |cs|::leaf_coords_for_ordinal_into(dims, leaf_ordinal, out_coords)
+) -> |constructor_storage|::LeafCoordsSliceResult {
+    |constructor_storage|::leaf_coords_for_ordinal_into(dims, leaf_ordinal, out_coords)
 }
 
 public machine resident_field_has_bindings_check_csr(
@@ -79,8 +82,9 @@ public machine resident_field_has_bindings_check_csr(
     target_segments: @[u64]
 ) -> bool8
     requires binding_identities.length == binding_offsets.length
-    requires binding_identities.length == binding_lengths.length {
-    |cs|::resident_field_has_bindings_check_csr(
+    requires binding_identities.length == binding_lengths.length
+{
+    |constructor_storage|::resident_field_has_bindings_check_csr(
         owner_writes_count,
         binding_identities,
         binding_offsets,

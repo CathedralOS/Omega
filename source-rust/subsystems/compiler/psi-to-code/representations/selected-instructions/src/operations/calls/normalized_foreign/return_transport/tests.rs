@@ -619,20 +619,24 @@ fn hosted_stack_argument_reload_requires_the_exact_source_and_type() {
         ..Default::default()
     };
     let source = ValueId::new(17).unwrap();
-    let ty = function.virtual_registers[1].scalar_type;
-    assert!(reloads_argument(&function, &block, 1, rows, source, ty));
+    let value_type = function.virtual_registers[1].scalar_type;
+    assert!(reloads_argument(
+        &function, &block, 1, rows, source, value_type
+    ));
     assert!(!reloads_argument(
         &function,
         &block,
         1,
         rows,
         ValueId::new(18).unwrap(),
-        ty
+        value_type
     ));
     let other = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     assert!(!reloads_argument(&function, &block, 1, rows, source, other));
     block.instructions[1].implicit_uses.clear();
-    assert!(!reloads_argument(&function, &block, 1, rows, source, ty));
+    assert!(!reloads_argument(
+        &function, &block, 1, rows, source, value_type
+    ));
 }
 
 #[test]

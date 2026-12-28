@@ -41,7 +41,7 @@ impl<'a> EntryRanges<'a> {
     pub(crate) fn snapshot_parameters(
         function: &SelectedFunction,
     ) -> (MachineId, Vec<VirtualRegister>) {
-        let params = function
+        let parameters = function
             .virtual_registers
             .iter()
             .filter(|register| {
@@ -52,7 +52,7 @@ impl<'a> EntryRanges<'a> {
             })
             .cloned()
             .collect();
-        (function.machine, params)
+        (function.machine, parameters)
     }
 
     /// Compaction retains entry parameters in order, but may change their IDs.
@@ -61,7 +61,7 @@ impl<'a> EntryRanges<'a> {
     pub(crate) fn remap_parameters_from_snapshot(
         self,
         before_machine: MachineId,
-        before_params: &[VirtualRegister],
+        before_parameters: &[VirtualRegister],
         after: &SelectedFunction,
     ) -> Option<SelectedValueRanges> {
         let selected = self.selected?;
@@ -75,7 +75,7 @@ impl<'a> EntryRanges<'a> {
             )
         };
         let mut retained = Vec::new();
-        for (original, current) in before_params
+        for (original, current) in before_parameters
             .iter()
             .zip(after.virtual_registers.iter().filter(parameter))
         {
@@ -101,7 +101,7 @@ impl<'a> EntryRanges<'a> {
         before: &selected_instructions::SelectedFunctionContracts,
         after: &SelectedFunction,
     ) -> Option<SelectedValueRanges> {
-        let params: Vec<VirtualRegister> = before
+        let parameters: Vec<VirtualRegister> = before
             .virtual_registers
             .iter()
             .filter(|register| {
@@ -112,7 +112,7 @@ impl<'a> EntryRanges<'a> {
             })
             .cloned()
             .collect();
-        self.remap_parameters_from_snapshot(before.machine, &params, after)
+        self.remap_parameters_from_snapshot(before.machine, &parameters, after)
     }
 
     pub(crate) fn with_remapped_parameters(

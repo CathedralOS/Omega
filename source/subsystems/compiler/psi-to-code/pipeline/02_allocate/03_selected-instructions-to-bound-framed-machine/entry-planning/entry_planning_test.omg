@@ -1,5 +1,5 @@
-use {backend_target}/target_profile.omg as tp;
-use imports.omg as imp;
+use {backend_target}/target_profile.omg;
+use imports.omg;
 use {physical_recipes}/frame_and_imports.omg as physical;
 
 public trait EntryPlanningTests {
@@ -16,11 +16,11 @@ public machine run_entry_test<const Test: EntryTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -29,26 +29,26 @@ machine require_ok(
 }
 
 machine sample_imports(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     count: u64
-) -> |imp|::ImportPlan
+) -> |imports|::ImportPlan
     requires count <= 1u64
 {
-    let entries: [|imp|::ImportLocatorEntry; 1] = [|imp|::ImportLocatorEntry { target: target, digest_hi: 1u64, digest_lo: 2u64, symbol_tag: 10u64 }];
-    mutable retained: [|imp|::ImportLocatorEntry; 1];
+    let entries: [|imports|::ImportLocatorEntry; 1] = [|imports|::ImportLocatorEntry { target: target, digest_hi: 1u64, digest_lo: 2u64, symbol_tag: 10u64 }];
+    mutable retained: [|imports|::ImportLocatorEntry; 1];
     mutable slots: [u64; 1];
-    |imp|::plan_import_program(target, @entries[0u64..count], @mutable retained[..], @mutable slots[..])
+    |imports|::plan_import_program(target, @entries[0u64..count], @mutable retained[..], @mutable slots[..])
 }
 
 machine check_indirect(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     recipe: u8,
     mask: u64
 )
     crashes? Trap
 {
     match sample_imports(target, 1u64) {
-        |imp|::ImportPlan::Planned { program } -> {
+        |imports|::ImportPlan::Planned { program } -> {
             require_ok(program.recipe == recipe && !program.has_resolver);
             require_ok(program.entry_resources.local_stack_bytes == 0u64);
             require_ok(program.entry_resources.reg_reads == mask && program.entry_resources.reg_writes == mask);
@@ -58,19 +58,19 @@ machine check_indirect(
 }
 
 machine check_static(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 )
     crashes? Trap
 {
     match sample_imports(target, 0u64) {
-        |imp|::ImportPlan::Planned { program } -> {
+        |imports|::ImportPlan::Planned { program } -> {
             require_ok(program.recipe == |physical|::IMPORT_RECIPE_EMPTY && program.import_count == 0u64);
             require_ok(!program.has_resolver && program.entry_resources.local_stack_bytes == 0u64);
         },
         _ -> require_ok(false)
     };
     match sample_imports(target, 1u64) {
-        |imp|::ImportPlan::UnsupportedTarget -> {},
+        |imports|::ImportPlan::UnsupportedTarget -> {},
         _ -> require_ok(false)
     };
 }
@@ -79,46 +79,46 @@ public machine test_import_target_and_resources()
     satisfies EntryPlanningTests::run
     crashes? Trap
 {
-    check_indirect(|tp|::target_windows_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
-    check_indirect(|tp|::target_macos_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
-    check_indirect(|tp|::target_windows_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imp|::REG_AARCH64_X16);
-    check_indirect(|tp|::target_macos_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imp|::REG_AARCH64_X16);
-    check_static(|tp|::target_linux_riscv64());
-    check_static(|tp|::target_alpha_bootstrap());
-    match sample_imports(|tp|::target_linux_x64(), 1u64) {
-        |imp|::ImportPlan::Planned { program } -> {
+    check_indirect(|target_profile|::target_windows_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
+    check_indirect(|target_profile|::target_macos_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
+    check_indirect(|target_profile|::target_windows_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imports|::REG_AARCH64_X16);
+    check_indirect(|target_profile|::target_macos_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imports|::REG_AARCH64_X16);
+    check_static(|target_profile|::target_linux_riscv64());
+    check_static(|target_profile|::target_alpha_bootstrap());
+    match sample_imports(|target_profile|::target_linux_x64(), 1u64) {
+        |imports|::ImportPlan::Planned { program } -> {
             require_ok(program.recipe == |physical|::IMPORT_RECIPE_X86_ELF && program.has_resolver);
             require_ok(program.entry_resources.local_stack_bytes == 8u64 && program.resolver_resources.local_stack_bytes == 8u64);
-            require_ok(program.entry_resources.reg_reads == |imp|::REG_X86_RSP && program.resolver_resources.reg_writes == |imp|::REG_X86_RSP);
-            require_ok(program.entry_resources.state_mask == (|imp|::STATE_IP | |imp|::STATE_SP));
+            require_ok(program.entry_resources.reg_reads == |imports|::REG_X86_RSP && program.resolver_resources.reg_writes == |imports|::REG_X86_RSP);
+            require_ok(program.entry_resources.state_mask == (|imports|::STATE_IP | |imports|::STATE_SP));
         },
         _ -> require_ok(false)
     };
-    match sample_imports(|tp|::target_linux_arm64(), 1u64) {
-        |imp|::ImportPlan::Planned { program } -> {
+    match sample_imports(|target_profile|::target_linux_arm64(), 1u64) {
+        |imports|::ImportPlan::Planned { program } -> {
             require_ok(program.recipe == |physical|::IMPORT_RECIPE_AARCH64_ELF && program.has_resolver);
             require_ok(program.entry_resources.local_stack_bytes == 0u64 && program.resolver_resources.local_stack_bytes == 16u64);
-            require_ok(program.entry_resources.state_mask == |imp|::STATE_IP && program.resolver_resources.state_mask == (|imp|::STATE_IP | |imp|::STATE_SP));
-            let scratch: u64 = |imp|::REG_AARCH64_X16 | |imp|::REG_AARCH64_X17;
+            require_ok(program.entry_resources.state_mask == |imports|::STATE_IP && program.resolver_resources.state_mask == (|imports|::STATE_IP | |imports|::STATE_SP));
+            let scratch: u64 = |imports|::REG_AARCH64_X16 | |imports|::REG_AARCH64_X17;
             require_ok(program.entry_resources.reg_reads == scratch && program.entry_resources.reg_writes == scratch);
-            require_ok(program.resolver_resources.reg_reads == (scratch | |imp|::REG_AARCH64_X30) && program.resolver_resources.reg_writes == scratch);
+            require_ok(program.resolver_resources.reg_reads == (scratch | |imports|::REG_AARCH64_X30) && program.resolver_resources.reg_writes == scratch);
         },
         _ -> require_ok(false)
     };
-    match sample_imports(|tp|::target_wasm32_wasi(), 1u64) {
-        |imp|::ImportPlan::WasmUnsupported -> {},
+    match sample_imports(|target_profile|::target_wasm32_wasi(), 1u64) {
+        |imports|::ImportPlan::WasmUnsupported -> {},
         _ -> require_ok(false)
     };
-    match sample_imports(|tp|::target_wasm32_wasi(), 0u64) {
-        |imp|::ImportPlan::Planned { program } -> require_ok(program.recipe == |physical|::IMPORT_RECIPE_EMPTY),
+    match sample_imports(|target_profile|::target_wasm32_wasi(), 0u64) {
+        |imports|::ImportPlan::Planned { program } -> require_ok(program.recipe == |physical|::IMPORT_RECIPE_EMPTY),
         _ -> require_ok(false)
     };
-    match sample_imports(|tp|::native_target(|tp|::ARCH_X86_64, 99u8, 8u64, 8u64), 0u64) {
-        |imp|::ImportPlan::UnsupportedTarget -> {},
+    match sample_imports(|target_profile|::native_target(|target_profile|::ARCH_X86_64, 99u8, 8u64, 8u64), 0u64) {
+        |imports|::ImportPlan::UnsupportedTarget -> {},
         _ -> require_ok(false)
     };
-    match sample_imports(|tp|::native_target(99u8, |tp|::FMT_ELF, 8u64, 8u64), 0u64) {
-        |imp|::ImportPlan::UnsupportedTarget -> {},
+    match sample_imports(|target_profile|::native_target(99u8, |target_profile|::FMT_ELF, 8u64, 8u64), 0u64) {
+        |imports|::ImportPlan::UnsupportedTarget -> {},
         _ -> require_ok(false)
     };
 }
@@ -127,50 +127,50 @@ public machine test_import_collisions_and_target_custody()
     satisfies EntryPlanningTests::run
     crashes? Trap
 {
-    let target: |tp|::NativeTarget = |tp|::target_linux_x64();
-    let left: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let target: |target_profile|::NativeTarget = |target_profile|::target_linux_x64();
+    let left: |imports|::ImportLocatorEntry = |imports|::ImportLocatorEntry {
         target: target,
         digest_hi: 20u64,
         digest_lo: 2u64,
         symbol_tag: 100u64
     };
-    let right: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let right: |imports|::ImportLocatorEntry = |imports|::ImportLocatorEntry {
         target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 200u64
     };
-    let count: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let count: |imports|::ImportLocatorEntry = |imports|::ImportLocatorEntry {
         target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 201u64
     };
-    mutable inputs: [|imp|::ImportLocatorEntry; 5] = [left, right, count, right, left];
-    mutable retained: [|imp|::ImportLocatorEntry; 3];
+    mutable inputs: [|imports|::ImportLocatorEntry; 5] = [left, right, count, right, left];
+    mutable retained: [|imports|::ImportLocatorEntry; 3];
     mutable slots: [u64; 3] = [99u64, 99u64, 99u64];
-    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
-        |imp|::ImportPlan::Planned { program } -> require_ok(program.import_count == 3u64),
+    match |imports|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imports|::ImportPlan::Planned { program } -> require_ok(program.import_count == 3u64),
         _ -> require_ok(false)
     };
     require_ok(retained[0u64].symbol_tag == 100u64 && retained[1u64].symbol_tag == 200u64 && retained[2u64].symbol_tag == 201u64);
-    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[0u64..2u64]) {
-        |imp|::ImportPlan::CapacityError -> {},
+    match |imports|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[0u64..2u64]) {
+        |imports|::ImportPlan::CapacityError -> {},
         _ -> require_ok(false)
     };
-    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[0u64..2u64], @mutable slots[..]) {
-        |imp|::ImportPlan::CapacityError -> {},
+    match |imports|::plan_import_program(target, @inputs[..], @mutable retained[0u64..2u64], @mutable slots[..]) {
+        |imports|::ImportPlan::CapacityError -> {},
         _ -> require_ok(false)
     };
     retained[0u64] = count;
     inputs[4u64].target.pointer_alignment = 4u64;
-    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
-        |imp|::ImportPlan::TargetMismatch -> {},
+    match |imports|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imports|::ImportPlan::TargetMismatch -> {},
         _ -> require_ok(false)
     };
     require_ok(retained[0u64].symbol_tag == 201u64);
-    match |imp|::plan_import_program(|tp|::target_linux_riscv64(), @inputs[..], @mutable retained[..], @mutable slots[..]) {
-        |imp|::ImportPlan::TargetMismatch -> {},
+    match |imports|::plan_import_program(|target_profile|::target_linux_riscv64(), @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imports|::ImportPlan::TargetMismatch -> {},
         _ -> require_ok(false)
     };
 }

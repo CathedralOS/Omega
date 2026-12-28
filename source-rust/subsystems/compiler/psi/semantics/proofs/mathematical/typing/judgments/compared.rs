@@ -86,11 +86,11 @@ pub(super) fn finish_motive_match(
     motive: TermHandle,
     domain: TermHandle,
     codomain: TermHandle,
-    use_idx: u32,
+    use_index: u32,
     budget: &mut Budget,
 ) -> Result<StepOutcome, CoreError> {
     let head = weak_head_normalize(arena, context.signature(), codomain, budget)?;
-    match spines.motive_uses[use_idx as usize] {
+    match spines.motive_uses[use_index as usize] {
         MotiveUse::Identity(elim) => {
             let elimination = spines.eliminations[elim as usize];
             let Term::Pi {
@@ -102,11 +102,11 @@ pub(super) fn finish_motive_match(
             };
             let prefix = context.bindings.len();
             context.bindings.push(domain);
-            let shifted_ty = shift(arena, elimination.ty, 0, 1);
+            let shifted_type = shift(arena, elimination.ty, 0, 1);
             let shifted_fixed = shift(arena, elimination.fixed, 0, 1);
             let bound = arena.insert_variable(0);
             let expected_domain = arena.insert(Term::Id {
-                ty: shifted_ty,
+                ty: shifted_type,
                 left: shifted_fixed,
                 right: bound,
             });
@@ -121,14 +121,14 @@ pub(super) fn finish_motive_match(
                     budget,
                 );
             }
-            let frame_idx = spines.push_identity_motive(IdentityMotiveFrame {
+            let frame_index = spines.push_identity_motive(IdentityMotiveFrame {
                 elim,
                 proof_domain,
                 motive_codomain,
                 expected_domain,
                 prefix,
             });
-            pending.push(Pending::IdentityMotiveDomain(frame_idx));
+            pending.push(Pending::IdentityMotiveDomain(frame_index));
             Ok(StepOutcome::Next(Operation::Infer(proof_domain)))
         }
         MotiveUse::Two {

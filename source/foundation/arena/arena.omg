@@ -10,32 +10,32 @@
 // - `storage/`       — paged, retained, rooted, and slot arena storage
 // - `tables/`        — index hasher, interners, normalized sets, and ordered roots
 
-use {wire}/wire.omg as we;
+use {wire}/wire.omg;
 use arena_slab.omg as slab;
 use csr_table.omg as csr;
-use direct_probe.omg as dp;
-use epoch_marks.omg as em;
-use flat_slab.omg as fs;
-use handles/handle_set.omg as hs;
-use handles/handles.omg as h;
-use handles/hierarchy.omg as hi;
+use direct_probe.omg;
+use epoch_marks.omg;
+use flat_slab.omg;
+use handles/handle_set.omg;
+use handles/handles.omg;
+use handles/hierarchy.omg;
 use handles/id_table.omg as idt;
-use storage/paged.omg as pg;
-use storage/retained.omg as ret;
+use storage/paged.omg;
+use storage/retained.omg;
 use storage/retained_rows.omg as rrows;
-use storage/rooted.omg as rt;
-use storage/slot_arena.omg as sa;
+use storage/rooted.omg;
+use storage/slot_arena.omg;
 use {wire}/hashes/fnv_table.omg as fnv;
-use tables/index_hasher.omg as ih;
-use tables/interners.omg as itxt;
-use tables/normalized_set.omg as ns;
-use tables/ordered_roots.omg as ord;
+use tables/index_hasher.omg;
+use tables/interners.omg;
+use tables/normalized_set.omg;
+use tables/ordered_roots.omg;
 
 // 0. {wire}/wire.omg
 public machine arena_wire_accessor_kind_is_valid(
     accessor_kind: u8
 ) -> bool8 {
-    |we|::wire_accessor_kind_is_valid(accessor_kind)
+    |wire|::wire_accessor_kind_is_valid(accessor_kind)
 }
 
 // 1. arena_slab.omg
@@ -65,41 +65,41 @@ public machine arena_img_view_copy_slice(
 
 // 2. handles/handle_set.omg
 public machine arena_hset_clear(
-    set: @mutable |hs|::HandleSet
+    set: @mutable |handle_set|::HandleSet
 ) {
-    |hs|::hset_clear(set);
+    |handle_set|::hset_clear(set);
 }
 
 public machine arena_hset_extend_slice(
-    set: @mutable |hs|::HandleSet,
-    incoming: @[|h|::Handle]
-) -> |hs|::HandleCountResult {
-    |hs|::hset_extend_slice(set, incoming)
+    set: @mutable |handle_set|::HandleSet,
+    incoming: @[|handles|::Handle]
+) -> |handle_set|::HandleCountResult {
+    |handle_set|::hset_extend_slice(set, incoming)
 }
 
 // 3. handles/handles.omg
 public machine arena_handle_invalid(
-) -> |h|::Handle {
-    |h|::handle_invalid()
+) -> |handles|::Handle {
+    |handles|::handle_invalid()
 }
 
 public machine arena_handle_from_index(
     arena_index: u32
-) -> |h|::Handle {
-    |h|::handle_from_arena_index(arena_index)
+) -> |handles|::Handle {
+    |handles|::handle_from_arena_index(arena_index)
 }
 
 // 4. handles/hierarchy.omg
 public machine arena_hierarchy_init(
-    hier: @mutable |hi|::HierarchyArena
+    hier: @mutable |hierarchy|::HierarchyArena
 ) {
-    |hi|::hierarchy_init(hier);
+    |hierarchy|::hierarchy_init(hier);
 }
 
 public machine arena_hierarchy_len(
-    hier: @|hi|::HierarchyArena
+    hier: @|hierarchy|::HierarchyArena
 ) -> u64 {
-    |hi|::hierarchy_len(hier)
+    |hierarchy|::hierarchy_len(hier)
 }
 
 // 5. handles/id_table.omg
@@ -110,27 +110,27 @@ public machine arena_id_table_empty(
 
 // 6. storage/paged.omg
 public machine arena_frontier_default(
-) -> |pg|::PagedArenaFrontier {
-    |pg|::frontier_default()
+) -> |paged|::PagedArenaFrontier {
+    |paged|::frontier_default()
 }
 
 public machine arena_frontier_is_valid(
-    frontier: |pg|::PagedArenaFrontier
+    frontier: |paged|::PagedArenaFrontier
 ) -> bool8 {
-    |pg|::frontier_is_valid(frontier)
+    |paged|::frontier_is_valid(frontier)
 }
 
 // 7. storage/retained.omg
 public machine arena_handle_to_local(
-    handle: |h|::Handle,
+    handle: |handles|::Handle,
     page_start: u64
-) -> |h|::Handle {
-    |ret|::handle_to_local(handle, page_start)
+) -> |handles|::Handle {
+    |retained|::handle_to_local(handle, page_start)
 }
 
 // 8. storage/retained_rows.omg
 public machine arena_init_dense_roster(
-    order: @mutable [|h|::Handle],
+    order: @mutable [|handles|::Handle],
     count: u64
 ) -> u8 {
     |rrows|::init_dense_roster(order, count)
@@ -140,78 +140,78 @@ public machine arena_init_dense_roster(
 public machine arena_association_page_count(
     length: u64
 ) -> u64 {
-    |rt|::association_page_count(length)
+    |rooted|::association_page_count(length)
 }
 
 public machine arena_rows_slice(
-    rows: |rt|::RootRowsRange,
+    rows: |rooted|::RootRowsRange,
     rel_start: u64,
     rel_end: u64
-) -> |rt|::RootRowsRange {
-    |rt|::rows_slice(rows, rel_start, rel_end)
+) -> |rooted|::RootRowsRange {
+    |rooted|::rows_slice(rows, rel_start, rel_end)
 }
 
 // 10. storage/slot_arena.omg
 public machine arena_slot_init(
-    arena: @mutable |sa|::SlotArena
+    arena: @mutable |slot_arena|::SlotArena
 ) {
-    |sa|::slot_arena_init(arena);
+    |slot_arena|::slot_arena_init(arena);
 }
 
 // 11. tables/index_hasher.omg
 public machine arena_index_hasher_new(
-) -> |ih|::IndexHasher {
-    |ih|::index_hasher_new()
+) -> |index_hasher|::IndexHasher {
+    |index_hasher|::index_hasher_new()
 }
 
 // 12. tables/interners.omg
 public machine arena_text_position(
     slot: u64
-) -> |itxt|::TextPosition {
-    |itxt|::text_position(slot)
+) -> |interners|::TextPosition {
+    |interners|::text_position(slot)
 }
 
 // 13. tables/normalized_set.omg
 public machine arena_norm_set_init(
-    set: @mutable |ns|::NormalizedIdentitySet
+    set: @mutable |normalized_set|::NormalizedIdentitySet
 ) {
-    |ns|::norm_set_init(set);
+    |normalized_set|::norm_set_init(set);
 }
 
 public machine arena_norm_set_len(
-    set: @|ns|::NormalizedIdentitySet
+    set: @|normalized_set|::NormalizedIdentitySet
 ) -> u64 {
-    |ns|::norm_set_len(set)
+    |normalized_set|::norm_set_len(set)
 }
 
 public machine arena_norm_set_from_slice(
-    out: @mutable |ns|::NormalizedIdentitySet,
+    out: @mutable |normalized_set|::NormalizedIdentitySet,
     ids: @[u64]
 ) -> bool8 {
-    |ns|::norm_set_from_slice(out, ids)
+    |normalized_set|::norm_set_from_slice(out, ids)
 }
 
 public machine arena_norm_set_view_union_into(
-    left_view: @|ns|::NormalizedIdentitySetView,
+    left_view: @|normalized_set|::NormalizedIdentitySetView,
     left_items: @[u64],
-    right_view: @|ns|::NormalizedIdentitySetView,
+    right_view: @|normalized_set|::NormalizedIdentitySetView,
     right_items: @[u64],
     out_items: @mutable [u64]
-) -> |ns|::NormSetViewMergeResult {
-    |ns|::norm_set_view_union_into(left_view, left_items, right_view, right_items, out_items)
+) -> |normalized_set|::NormSetViewMergeResult {
+    |normalized_set|::norm_set_view_union_into(left_view, left_items, right_view, right_items, out_items)
 }
 
 // 14. tables/ordered_roots.omg
 public machine arena_ordered_roots_init(
-    arena: @mutable |ord|::OrderedRootArena
+    arena: @mutable |ordered_roots|::OrderedRootArena
 ) {
-    |ord|::ordered_roots_init(arena);
+    |ordered_roots|::ordered_roots_init(arena);
 }
 
 public machine arena_ordered_roots_len(
-    arena: @|ord|::OrderedRootArena
+    arena: @|ordered_roots|::OrderedRootArena
 ) -> u64 {
-    |ord|::ordered_roots_len(arena)
+    |ordered_roots|::ordered_roots_len(arena)
 }
 
 // 15. {wire}/hashes/fnv_table.omg
@@ -230,8 +230,8 @@ public machine arena_fnv1a_hash_scoped_bytes(
 // 16. epoch_marks.omg
 public machine arena_epoch_marks_new_zeroed(
     active_len: u64
-) -> |em|::EpochMarksHeader {
-    |em|::epoch_marks_new_zeroed(active_len)
+) -> |epoch_marks|::EpochMarksHeader {
+    |epoch_marks|::epoch_marks_new_zeroed(active_len)
 }
 
 // 17. csr_table.omg
@@ -246,12 +246,12 @@ public machine arena_csr_begin_count(
 public machine arena_direct_probe_recommended_slots(
     capacity: u64
 ) -> u64 {
-    |dp|::direct_probe_recommended_slots(capacity)
+    |direct_probe|::direct_probe_recommended_slots(capacity)
 }
 
 // 19. flat_slab.omg
 public machine arena_slab_writer_new(
     declared_len: u64
-) -> |fs|::FlatSlabWriter {
-    |fs|::slab_writer_new(declared_len)
+) -> |flat_slab|::FlatSlabWriter {
+    |flat_slab|::slab_writer_new(declared_len)
 }

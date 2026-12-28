@@ -87,8 +87,8 @@ fn expected_info_plist(application_name: &str, identifier: &str) -> String {
 fn collect_relative_tree(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(&dir).unwrap() {
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
             if entry.file_type().unwrap().is_dir() {
@@ -174,11 +174,11 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
         ("macos_x86_64", CPU_TYPE_X86_64),
         ("macos_arm64", CPU_TYPE_ARM64),
     ] {
-        let target_dir = root.join("out-first").join(target_name);
-        let bundle_root = target_dir.join("bundle_demo.app");
+        let target_directory = root.join("out-first").join(target_name);
+        let bundle_root = target_directory.join("bundle_demo.app");
         let plist_path = bundle_root.join("Contents/Info.plist");
         let executable_path = bundle_root.join("Contents/MacOS/bundle_demo");
-        let symbol_map = fs::read_to_string(target_dir.join("omega-symbols.tsv")).unwrap();
+        let symbol_map = fs::read_to_string(target_directory.join("omega-symbols.tsv")).unwrap();
         let symbol_lines: Vec<&str> = symbol_map.lines().collect();
         assert_eq!(symbol_lines[0], "omega-symbols-v1", "{target_name}");
         assert_eq!(
@@ -196,7 +196,8 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
 
         assert!(bundle_root.is_dir(), "missing bundle for {target_name}");
         assert!(
-            !target_dir.join("bundle_demo").exists() && !target_dir.join("omega-program").exists(),
+            !target_directory.join("bundle_demo").exists()
+                && !target_directory.join("omega-program").exists(),
             "{target_name} must not publish a redundant flat executable beside the bundle"
         );
         assert_eq!(
@@ -243,7 +244,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
         }
 
         let canonical_bundle = bundle_root.canonicalize().unwrap();
-        let canonical_exec = executable_path.canonicalize().unwrap();
+        let canonical_executable = executable_path.canonicalize().unwrap();
         assert!(
             report.contains(&format!(
                 "published macOS package to {}",
@@ -254,32 +255,32 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
         assert!(
             report.contains(&format!(
                 "published native output to {}",
-                canonical_exec.display()
+                canonical_executable.display()
             )),
             "report must name inner executable path for {target_name}:\n{report}"
         );
     }
 
     // Non-macOS targets keep flat deliverables with no `.app` bundle.
-    let windows_dir = root.join("out-first/windows_x86_64");
-    assert!(!windows_dir.join("bundle_demo.app").exists());
+    let windows_directory = root.join("out-first/windows_x86_64");
+    assert!(!windows_directory.join("bundle_demo.app").exists());
     assert!(
-        fs::read(windows_dir.join("bundle_demo.exe"))
+        fs::read(windows_directory.join("bundle_demo.exe"))
             .unwrap()
             .starts_with(b"MZ")
     );
-    let linux_dir = root.join("out-first/linux_x86_64");
-    assert!(!linux_dir.join("bundle_demo.app").exists());
+    let linux_directory = root.join("out-first/linux_x86_64");
+    assert!(!linux_directory.join("bundle_demo.app").exists());
     assert!(
-        fs::read(linux_dir.join("bundle_demo"))
+        fs::read(linux_directory.join("bundle_demo"))
             .unwrap()
             .starts_with(b"\x7fELF")
     );
-    for (target_name, dir) in [
-        ("windows_x86_64", &windows_dir),
-        ("linux_x86_64", &linux_dir),
+    for (target_name, directory) in [
+        ("windows_x86_64", &windows_directory),
+        ("linux_x86_64", &linux_directory),
     ] {
-        let symbol_map = fs::read_to_string(dir.join("omega-symbols.tsv")).unwrap();
+        let symbol_map = fs::read_to_string(directory.join("omega-symbols.tsv")).unwrap();
         let symbol_lines: Vec<&str> = symbol_map.lines().collect();
         assert_eq!(symbol_lines[0], "omega-symbols-v1", "{target_name}");
         assert!(
@@ -347,7 +348,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
             .join(host_target)
             .join("bundle_demo.app");
         let host_plist = host_bundle.join("Contents/Info.plist");
-        let host_exec = host_bundle.join("Contents/MacOS/bundle_demo");
+        let host_executable = host_bundle.join("Contents/MacOS/bundle_demo");
 
         let plutil = std::process::Command::new("plutil")
             .args(["-lint"])
@@ -362,7 +363,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
 
         let codesign = std::process::Command::new("codesign")
             .args(["-dv"])
-            .arg(&host_exec)
+            .arg(&host_executable)
             .output()
             .expect("run codesign -dv");
         assert!(
@@ -376,7 +377,7 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
             "codesign did not report authored identifier:\n{codesign_stderr}"
         );
 
-        let native_run = std::process::Command::new(&host_exec)
+        let native_run = std::process::Command::new(&host_executable)
             .stdin(std::process::Stdio::null())
             .output()
             .expect("execute inner macOS bundle binary");
@@ -405,36 +406,39 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
     fs::create_dir(&no_id).unwrap();
     stage_application(&no_id, "builder.subsystem = Subsystem::Gui;");
 
-    for mac_target in ["macos_x86_64", "macos_arm64"] {
-        let out_dir = format!("out-{mac_target}");
+    for macos_target in ["macos_x86_64", "macos_arm64"] {
+        let output_directory = format!("out-{macos_target}");
         let refused = project::omega(
             &no_id,
             &[
                 "build",
                 "--target",
-                mac_target,
+                macos_target,
                 "--build-dir",
-                &out_dir,
+                &output_directory,
                 "build.omg",
             ],
         );
         assert!(
             !refused.status.success(),
-            "{mac_target} GUI build without identifier must fail"
+            "{macos_target} GUI build without identifier must fail"
         );
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
             stderr
                 .contains("signed macOS GUI image emission requires the retained build identifier"),
-            "{mac_target} refusal diagnostic:\n{stderr}"
+            "{macos_target} refusal diagnostic:\n{stderr}"
         );
         assert!(
-            !no_id.join(&out_dir).join("bundle_demo.app").exists(),
-            "failed {mac_target} build must not leave a bundle"
+            !no_id
+                .join(&output_directory)
+                .join("bundle_demo.app")
+                .exists(),
+            "failed {macos_target} build must not leave a bundle"
         );
     }
 
-    let win_ok = project::omega(
+    let windows_build_output = project::omega(
         &no_id,
         &[
             "build",
@@ -446,9 +450,9 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
         ],
     );
     assert!(
-        win_ok.status.success(),
+        windows_build_output.status.success(),
         "Windows GUI without identifier must succeed: {}",
-        String::from_utf8_lossy(&win_ok.stderr)
+        String::from_utf8_lossy(&windows_build_output.stderr)
     );
     assert!(no_id.join("out-win/bundle_demo.exe").is_file());
 

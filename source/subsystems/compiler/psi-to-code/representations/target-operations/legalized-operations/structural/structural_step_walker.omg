@@ -6,8 +6,8 @@
 // fragment eligibility, and closed-scalar-type membership verification.
 
 use {target_vocabulary}/operations.omg as ops;
-use structural/structural_inputs.omg as si;
-use geometry/reference_geometry.omg as rg;
+use structural/structural_inputs.omg;
+use geometry/reference_geometry.omg;
 
 // --- Step segment tags (projections.rs:153-176) ---
 public const STEP_FIELD: u8 = 1u8;
@@ -201,7 +201,7 @@ machine find_record_field_by_identity(
     index: u64,
     end: u64,
     target_identity: u64,
-    cur_offset: u32
+    current_offset: u32
 ) -> FieldLookupResult
     requires index <= end
     requires end <= fields.length
@@ -212,22 +212,22 @@ machine find_record_field_by_identity(
         _ -> {
             let field: FieldEntry = fields[index];
             match field.is_erased || field.val_kind == FVAL_ERASED {
-                true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, cur_offset),
+                true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, current_offset),
                 _ -> {
                     match field.has_authored_offset && field.identity != target_identity {
-                        true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, cur_offset),
+                        true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, current_offset),
                         _ -> {
-                            let placed: |si|::OptU32 = place_field_offset(field, cur_offset);
+                            let placed: |structural_inputs|::OptU32 = place_field_offset(field, current_offset);
                             match !placed.some {
                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
                                 _ -> {
                                     match field.identity == target_identity {
                                         true -> FieldLookupResult { found: true, field_idx: index, byte_offset: placed.value },
                                         _ -> {
-                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
-                                            match !next_off.some {
+                                            let next_offset: |structural_inputs|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
+                                            match !next_offset.some {
                                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
-                                                _ -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, next_off.value)
+                                                _ -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, next_offset.value)
                                             }
                                         }
                                     }
@@ -247,7 +247,7 @@ machine find_record_field_by_id(
     index: u64,
     end: u64,
     target_id: u64,
-    cur_offset: u32
+    current_offset: u32
 ) -> FieldLookupResult
     requires index <= end
     requires end <= fields.length
@@ -258,22 +258,22 @@ machine find_record_field_by_id(
         _ -> {
             let field: FieldEntry = fields[index];
             match field.is_erased || field.val_kind == FVAL_ERASED {
-                true -> find_record_field_by_id(fields, index + 1u64, end, target_id, cur_offset),
+                true -> find_record_field_by_id(fields, index + 1u64, end, target_id, current_offset),
                 _ -> {
                     match field.has_authored_offset && field.id != target_id {
-                        true -> find_record_field_by_id(fields, index + 1u64, end, target_id, cur_offset),
+                        true -> find_record_field_by_id(fields, index + 1u64, end, target_id, current_offset),
                         _ -> {
-                            let placed: |si|::OptU32 = place_field_offset(field, cur_offset);
+                            let placed: |structural_inputs|::OptU32 = place_field_offset(field, current_offset);
                             match !placed.some {
                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
                                 _ -> {
                                     match field.id == target_id {
                                         true -> FieldLookupResult { found: true, field_idx: index, byte_offset: placed.value },
                                         _ -> {
-                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
-                                            match !next_off.some {
+                                            let next_offset: |structural_inputs|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
+                                            match !next_offset.some {
                                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
-                                                _ -> find_record_field_by_id(fields, index + 1u64, end, target_id, next_off.value)
+                                                _ -> find_record_field_by_id(fields, index + 1u64, end, target_id, next_offset.value)
                                             }
                                         }
                                     }
@@ -290,22 +290,22 @@ machine find_record_field_by_id(
 
 machine place_field_offset(
     field: FieldEntry,
-    cur_offset: u32
-) -> |si|::OptU32 {
+    current_offset: u32
+) -> |structural_inputs|::OptU32 {
     transition field.has_authored_offset {
-        true -> |si|::OptU32 { some: true, value: field.authored_offset },
-        _ -> |si|::align_u32(cur_offset, field.field_alignment)
+        true -> |structural_inputs|::OptU32 { some: true, value: field.authored_offset },
+        _ -> |structural_inputs|::align_u32(current_offset, field.field_alignment)
     }
 }
 
 machine checked_add_u32(
     left: u32,
     right: u32
-) -> |si|::OptU32 {
+) -> |structural_inputs|::OptU32 {
     let sum: u64 = (left as u64) + (right as u64);
     transition sum > SSW_U32_MAX {
-        true -> |si|::OptU32 { some: false, value: 0u32 },
-        _ -> |si|::OptU32 { some: true, value: sum as u32 }
+        true -> |structural_inputs|::OptU32 { some: false, value: 0u32 },
+        _ -> |structural_inputs|::OptU32 { some: true, value: sum as u32 }
     }
 }
 
@@ -318,32 +318,32 @@ machine walk_storage_loop(
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
-    cur_val_kind: u8,
-    cur_type_id: u64,
-    cur_scalar_tag: u8,
+    current_value_kind: u8,
+    current_type_id: u64,
+    current_scalar_tag: u8,
     offset: u32,
     has_rep_stride: bool8,
     rep_stride: u32,
-    out_elements: @mutable [|si|::RuntimeElement],
-    elem_count: u64
+    output_elements: @mutable [|structural_inputs|::RuntimeElement],
+    element_count: u64
 ) -> StorageWalkResult
     requires entry_index <= end
     requires end <= steps.length
-    requires elem_count <= out_elements.length
+    requires element_count <= output_elements.length
     terminates by end - entry_index
 {
     let outcome: StorageWalkResult = match entry_index >= end {
         true ->
             StorageWalkResult {
                 ok: true,
-                val_kind: cur_val_kind,
-                selected_type_id: cur_type_id,
-                selected_scalar_tag: cur_scalar_tag,
+                val_kind: current_value_kind,
+                selected_type_id: current_type_id,
+                selected_scalar_tag: current_scalar_tag,
                 byte_offset: offset,
-                element_count: elem_count
+                element_count: element_count
             },
         _ -> {
-            match cur_val_kind != FVAL_STRUCTURAL {
+            match current_value_kind != FVAL_STRUCTURAL {
                 true ->
                     StorageWalkResult {
                         ok: false,
@@ -351,10 +351,10 @@ machine walk_storage_loop(
                         selected_type_id: 0u64,
                         selected_scalar_tag: 0u8,
                         byte_offset: 0u32,
-                        element_count: elem_count
+                        element_count: element_count
                     },
                 _ -> {
-                    let t_idx: u64 = find_type_idx(types, cur_type_id, 0u64);
+                    let t_idx: u64 = find_type_idx(types, current_type_id, 0u64);
                     match t_idx >= types.length {
                         true ->
                             StorageWalkResult {
@@ -363,15 +363,15 @@ machine walk_storage_loop(
                                 selected_type_id: 0u64,
                                 selected_scalar_tag: 0u8,
                                 byte_offset: 0u32,
-                                element_count: elem_count
+                                element_count: element_count
                             },
                         _ -> {
                             let decl: TypeEntry = types[t_idx];
-                            let seg: StepSegment = steps[entry_index];
+                            let segment: StepSegment = steps[entry_index];
                             match {
-                                seg.kind == STEP_CASE && decl.kind == TKind_MIXED_SUM -> {
-                                    let next_idx: u64 = entry_index + 1u64;
-                                    match next_idx >= end {
+                                segment.kind == STEP_CASE && decl.kind == TKind_MIXED_SUM -> {
+                                    let next_index: u64 = entry_index + 1u64;
+                                    match next_index >= end {
                                         true ->
                                             StorageWalkResult {
                                                 ok: false,
@@ -379,13 +379,13 @@ machine walk_storage_loop(
                                                 selected_type_id: 0u64,
                                                 selected_scalar_tag: 0u8,
                                                 byte_offset: 0u32,
-                                                element_count: elem_count
+                                                element_count: element_count
                                             },
                                         _ -> {
-                                            let field_seg: StepSegment = steps[next_idx];
+                                            let field_segment: StepSegment = steps[next_index];
                                             let cs: u64 = decl.cases_start as u64;
                                             let cl: u64 = decl.cases_len as u64;
-                                            match field_seg.kind != STEP_FIELD || cs > cases.length || cl > cases.length - cs {
+                                            match field_segment.kind != STEP_FIELD || cs > cases.length || cl > cases.length - cs {
                                                 true ->
                                                     StorageWalkResult {
                                                         ok: false,
@@ -393,10 +393,10 @@ machine walk_storage_loop(
                                                         selected_type_id: 0u64,
                                                         selected_scalar_tag: 0u8,
                                                         byte_offset: 0u32,
-                                                        element_count: elem_count
+                                                        element_count: element_count
                                                     },
                                                 _ -> {
-                                                    let c_idx: u64 = find_case_idx(cases, cs, cs + cl, seg.id_or_pos);
+                                                    let c_idx: u64 = find_case_idx(cases, cs, cs + cl, segment.id_or_pos);
                                                     match c_idx >= cs + cl || c_idx >= cases.length {
                                                         true ->
                                                             StorageWalkResult {
@@ -405,7 +405,7 @@ machine walk_storage_loop(
                                                                 selected_type_id: 0u64,
                                                                 selected_scalar_tag: 0u8,
                                                                 byte_offset: 0u32,
-                                                                element_count: elem_count
+                                                                element_count: element_count
                                                             },
                                                         _ -> {
                                                             let count: CaseEntry = cases[c_idx];
@@ -419,14 +419,14 @@ machine walk_storage_loop(
                                                                         selected_type_id: 0u64,
                                                                         selected_scalar_tag: 0u8,
                                                                         byte_offset: 0u32,
-                                                                        element_count: elem_count
+                                                                        element_count: element_count
                                                                     },
                                                                 _ -> {
                                                                     let flook: FieldLookupResult = find_record_field_by_identity(
                                                                         fields,
                                                                         fs,
                                                                         fs + fl,
-                                                                        field_seg.id_or_pos,
+                                                                        field_segment.id_or_pos,
                                                                         0u32
                                                                     );
                                                                     match !flook.found || flook.field_idx >= fields.length {
@@ -437,12 +437,15 @@ machine walk_storage_loop(
                                                                                 selected_type_id: 0u64,
                                                                                 selected_scalar_tag: 0u8,
                                                                                 byte_offset: 0u32,
-                                                                                element_count: elem_count
+                                                                                element_count: element_count
                                                                             },
                                                                         _ -> {
                                                                             let field: FieldEntry = fields[flook.field_idx];
-                                                                            let new_off: |si|::OptU32 = checked_add_u32(offset, flook.byte_offset);
-                                                                            match !new_off.some {
+                                                                            let new_offset: |structural_inputs|::OptU32 = checked_add_u32(
+                                                                                offset,
+                                                                                flook.byte_offset
+                                                                            );
+                                                                            match !new_offset.some {
                                                                                 true ->
                                                                                     StorageWalkResult {
                                                                                         ok: false,
@@ -450,12 +453,12 @@ machine walk_storage_loop(
                                                                                         selected_type_id: 0u64,
                                                                                         selected_scalar_tag: 0u8,
                                                                                         byte_offset: 0u32,
-                                                                                        element_count: elem_count
+                                                                                        element_count: element_count
                                                                                     },
                                                                                 _ ->
                                                                                     walk_storage_loop(
                                                                                         steps,
-                                                                                        next_idx + 1u64,
+                                                                                        next_index + 1u64,
                                                                                         end,
                                                                                         types,
                                                                                         fields,
@@ -463,11 +466,11 @@ machine walk_storage_loop(
                                                                                         field.val_kind,
                                                                                         field.child_type_id,
                                                                                         field.scalar_tag,
-                                                                                        new_off.value,
+                                                                                        new_offset.value,
                                                                                         field.has_repeated_stride,
                                                                                         field.repeated_stride,
-                                                                                        out_elements,
-                                                                                        elem_count
+                                                                                        output_elements,
+                                                                                        element_count
                                                                                     )
                                                                             }
                                                                         }
@@ -481,9 +484,9 @@ machine walk_storage_loop(
                                         }
                                     }
                                 },
-                                (seg.kind == STEP_FIXED_INDEX || seg.kind == STEP_RUNTIME_INDEX) && (decl.kind == TKind_FIXED_ARRAY || decl.kind == TKind_OWNED_ELEMENT_VIEW || decl.kind == TKind_BORROWED_ELEMENT_VIEW) -> {
-                                    let elem_t_idx: u64 = find_type_idx(types, decl.element_or_referent_id, 0u64);
-                                    match elem_t_idx >= types.length {
+                                (segment.kind == STEP_FIXED_INDEX || segment.kind == STEP_RUNTIME_INDEX) && (decl.kind == TKind_FIXED_ARRAY || decl.kind == TKind_OWNED_ELEMENT_VIEW || decl.kind == TKind_BORROWED_ELEMENT_VIEW) -> {
+                                    let element_t_index: u64 = find_type_idx(types, decl.element_or_referent_id, 0u64);
+                                    match element_t_index >= types.length {
                                         true ->
                                             StorageWalkResult {
                                                 ok: false,
@@ -491,13 +494,17 @@ machine walk_storage_loop(
                                                 selected_type_id: 0u64,
                                                 selected_scalar_tag: 0u8,
                                                 byte_offset: 0u32,
-                                                element_count: elem_count
+                                                element_count: element_count
                                             },
                                         _ -> {
-                                            let elem_decl: TypeEntry = types[elem_t_idx];
-                                            let base_off: |si|::OptU32 = add_owned_seq_offset(decl, offset);
-                                            let stride_opt: |si|::OptU32 = compute_element_stride(has_rep_stride, rep_stride, elem_decl);
-                                            match !base_off.some || !stride_opt.some {
+                                            let element_declaration: TypeEntry = types[element_t_index];
+                                            let base_offset: |structural_inputs|::OptU32 = add_owned_seq_offset(decl, offset);
+                                            let stride_opt: |structural_inputs|::OptU32 = compute_element_stride(
+                                                has_rep_stride,
+                                                rep_stride,
+                                                element_declaration
+                                            );
+                                            match !base_offset.some || !stride_opt.some {
                                                 true ->
                                                     StorageWalkResult {
                                                         ok: false,
@@ -505,14 +512,14 @@ machine walk_storage_loop(
                                                         selected_type_id: 0u64,
                                                         selected_scalar_tag: 0u8,
                                                         byte_offset: 0u32,
-                                                        element_count: elem_count
+                                                        element_count: element_count
                                                     },
                                                 _ -> {
                                                     let has_ext: bool8 = decl.kind != TKind_BORROWED_ELEMENT_VIEW;
                                                     let ext: u64 = decl.array_len_or_capacity;
-                                                    match seg.kind == STEP_FIXED_INDEX {
+                                                    match segment.kind == STEP_FIXED_INDEX {
                                                         true -> {
-                                                            match has_ext && seg.id_or_pos >= ext {
+                                                            match has_ext && segment.id_or_pos >= ext {
                                                                 true ->
                                                                     StorageWalkResult {
                                                                         ok: false,
@@ -520,10 +527,13 @@ machine walk_storage_loop(
                                                                         selected_type_id: 0u64,
                                                                         selected_scalar_tag: 0u8,
                                                                         byte_offset: 0u32,
-                                                                        element_count: elem_count
+                                                                        element_count: element_count
                                                                     },
                                                                 _ -> {
-                                                                    let mul: |si|::MulU64Res = |si|::checked_mul_u64(stride_opt.value as u64, seg.id_or_pos);
+                                                                    let mul: |structural_inputs|::MulU64Res = |structural_inputs|::checked_mul_u64(
+                                                                        stride_opt.value as u64,
+                                                                        segment.id_or_pos
+                                                                    );
                                                                     match !mul.ok || mul.value > SSW_U32_MAX {
                                                                         true ->
                                                                             StorageWalkResult {
@@ -532,11 +542,14 @@ machine walk_storage_loop(
                                                                                 selected_type_id: 0u64,
                                                                                 selected_scalar_tag: 0u8,
                                                                                 byte_offset: 0u32,
-                                                                                element_count: elem_count
+                                                                                element_count: element_count
                                                                             },
                                                                         _ -> {
-                                                                            let new_off: |si|::OptU32 = checked_add_u32(base_off.value, mul.value as u32);
-                                                                            match !new_off.some {
+                                                                            let new_offset: |structural_inputs|::OptU32 = checked_add_u32(
+                                                                                base_offset.value,
+                                                                                mul.value as u32
+                                                                            );
+                                                                            match !new_offset.some {
                                                                                 true ->
                                                                                     StorageWalkResult {
                                                                                         ok: false,
@@ -544,7 +557,7 @@ machine walk_storage_loop(
                                                                                         selected_type_id: 0u64,
                                                                                         selected_scalar_tag: 0u8,
                                                                                         byte_offset: 0u32,
-                                                                                        element_count: elem_count
+                                                                                        element_count: element_count
                                                                                     },
                                                                                 _ ->
                                                                                     walk_storage_loop(
@@ -557,11 +570,11 @@ machine walk_storage_loop(
                                                                                         FVAL_STRUCTURAL,
                                                                                         decl.element_or_referent_id,
                                                                                         0u8,
-                                                                                        new_off.value,
+                                                                                        new_offset.value,
                                                                                         false,
                                                                                         0u32,
-                                                                                        out_elements,
-                                                                                        elem_count
+                                                                                        output_elements,
+                                                                                        element_count
                                                                                     )
                                                                             }
                                                                         }
@@ -570,7 +583,7 @@ machine walk_storage_loop(
                                                             }
                                                         },
                                                         _ -> {
-                                                            match elem_count >= out_elements.length {
+                                                            match element_count >= output_elements.length {
                                                                 true ->
                                                                     StorageWalkResult {
                                                                         ok: false,
@@ -578,12 +591,12 @@ machine walk_storage_loop(
                                                                         selected_type_id: 0u64,
                                                                         selected_scalar_tag: 0u8,
                                                                         byte_offset: 0u32,
-                                                                        element_count: elem_count
+                                                                        element_count: element_count
                                                                     },
                                                                 _ -> {
-                                                                    out_elements[elem_count] = |si|::RuntimeElement {
-                                                                        index: seg.id_or_pos,
-                                                                        obligation: seg.obligation,
+                                                                    output_elements[element_count] = |structural_inputs|::RuntimeElement {
+                                                                        index: segment.id_or_pos,
+                                                                        obligation: segment.obligation,
                                                                         stride: stride_opt.value,
                                                                         has_extent: has_ext,
                                                                         extent: ext
@@ -598,11 +611,11 @@ machine walk_storage_loop(
                                                                         FVAL_STRUCTURAL,
                                                                         decl.element_or_referent_id,
                                                                         0u8,
-                                                                        base_off.value,
+                                                                        base_offset.value,
                                                                         false,
                                                                         0u32,
-                                                                        out_elements,
-                                                                        elem_count + 1u64
+                                                                        output_elements,
+                                                                        element_count + 1u64
                                                                     )
                                                                 }
                                                             }
@@ -613,7 +626,7 @@ machine walk_storage_loop(
                                         }
                                     }
                                 },
-                                seg.kind == STEP_FIELD && (decl.kind == TKind_RECORD || decl.kind == TKind_MIXED_SUM) -> {
+                                segment.kind == STEP_FIELD && (decl.kind == TKind_RECORD || decl.kind == TKind_MIXED_SUM) -> {
                                     let fs: u64 = decl.fields_start as u64;
                                     let fl: u64 = decl.fields_len as u64;
                                     match fs > fields.length || fl > fields.length - fs {
@@ -624,10 +637,10 @@ machine walk_storage_loop(
                                                 selected_type_id: 0u64,
                                                 selected_scalar_tag: 0u8,
                                                 byte_offset: 0u32,
-                                                element_count: elem_count
+                                                element_count: element_count
                                             },
                                         _ -> {
-                                            let flook: FieldLookupResult = find_record_field_by_identity(fields, fs, fs + fl, seg.id_or_pos, 0u32);
+                                            let flook: FieldLookupResult = find_record_field_by_identity(fields, fs, fs + fl, segment.id_or_pos, 0u32);
                                             match !flook.found || flook.field_idx >= fields.length {
                                                 true ->
                                                     StorageWalkResult {
@@ -636,12 +649,12 @@ machine walk_storage_loop(
                                                         selected_type_id: 0u64,
                                                         selected_scalar_tag: 0u8,
                                                         byte_offset: 0u32,
-                                                        element_count: elem_count
+                                                        element_count: element_count
                                                     },
                                                 _ -> {
                                                     let field_entry: FieldEntry = fields[flook.field_idx];
-                                                    let new_off: |si|::OptU32 = checked_add_u32(offset, flook.byte_offset);
-                                                    match !new_off.some {
+                                                    let new_offset: |structural_inputs|::OptU32 = checked_add_u32(offset, flook.byte_offset);
+                                                    match !new_offset.some {
                                                         true ->
                                                             StorageWalkResult {
                                                                 ok: false,
@@ -649,7 +662,7 @@ machine walk_storage_loop(
                                                                 selected_type_id: 0u64,
                                                                 selected_scalar_tag: 0u8,
                                                                 byte_offset: 0u32,
-                                                                element_count: elem_count
+                                                                element_count: element_count
                                                             },
                                                         _ ->
                                                             walk_storage_loop(
@@ -662,11 +675,11 @@ machine walk_storage_loop(
                                                                 field_entry.val_kind,
                                                                 field_entry.child_type_id,
                                                                 field_entry.scalar_tag,
-                                                                new_off.value,
+                                                                new_offset.value,
                                                                 field_entry.has_repeated_stride,
                                                                 field_entry.repeated_stride,
-                                                                out_elements,
-                                                                elem_count
+                                                                output_elements,
+                                                                element_count
                                                             )
                                                     }
                                                 }
@@ -681,7 +694,7 @@ machine walk_storage_loop(
                                         selected_type_id: 0u64,
                                         selected_scalar_tag: 0u8,
                                         byte_offset: 0u32,
-                                        element_count: elem_count
+                                        element_count: element_count
                                     }
                             }
                         }
@@ -696,21 +709,21 @@ machine walk_storage_loop(
 machine add_owned_seq_offset(
     decl: TypeEntry,
     offset: u32
-) -> |si|::OptU32 {
+) -> |structural_inputs|::OptU32 {
     transition decl.kind == TKind_OWNED_ELEMENT_VIEW {
         true -> checked_add_u32(offset, decl.owned_seq_elements_offset),
-        _ -> |si|::OptU32 { some: true, value: offset }
+        _ -> |structural_inputs|::OptU32 { some: true, value: offset }
     }
 }
 
 machine compute_element_stride(
     has_rep_stride: bool8,
     rep_stride: u32,
-    elem_decl: TypeEntry
-) -> |si|::OptU32 {
+    element_declaration: TypeEntry
+) -> |structural_inputs|::OptU32 {
     transition has_rep_stride {
-        true -> |si|::OptU32 { some: true, value: rep_stride },
-        _ -> |si|::align_u32(elem_decl.byte_size, elem_decl.alignment)
+        true -> |structural_inputs|::OptU32 { some: true, value: rep_stride },
+        _ -> |structural_inputs|::align_u32(element_declaration.byte_size, element_declaration.alignment)
     }
 }
 
@@ -722,7 +735,7 @@ public machine walk_storage_steps(
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
-    out_elements: @mutable [|si|::RuntimeElement]
+    out_elements: @mutable [|structural_inputs|::RuntimeElement]
 ) -> StorageWalkResult {
     transition start > end || end > steps.length {
         true -> StorageWalkResult {
@@ -768,15 +781,15 @@ machine walk_referent_crossings_loop(
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
-    scratch_elements: @mutable [|si|::RuntimeElement],
+    scratch_elements: @mutable [|structural_inputs|::RuntimeElement],
     crossings: u64
 ) -> ReferentCrossResult
     requires cursor <= steps.length
     requires crossings <= cursor
     terminates by steps.length - cursor
 {
-    let next_ref: u64 = find_next_referent(steps, cursor);
-    let outcome: ReferentCrossResult = match next_ref >= steps.length {
+    let next_reference: u64 = find_next_referent(steps, cursor);
+    let outcome: ReferentCrossResult = match next_reference >= steps.length {
         true -> ReferentCrossResult {
                 ok: true,
                 final_root: root_type_id,
@@ -784,7 +797,7 @@ machine walk_referent_crossings_loop(
                 crossings: crossings
             },
         _ -> {
-            let walked: StorageWalkResult = walk_storage_steps(root_type_id, steps, cursor, next_ref, types, fields, cases, scratch_elements);
+            let walked: StorageWalkResult = walk_storage_steps(root_type_id, steps, cursor, next_reference, types, fields, cases, scratch_elements);
             match !walked.ok || walked.val_kind != FVAL_STRUCTURAL {
                 true -> ReferentCrossResult {
                         ok: false,
@@ -803,10 +816,10 @@ machine walk_referent_crossings_loop(
                             },
                         _ -> {
                             let carrier: TypeEntry = types[t_idx];
-                            let after_ref: u64 = next_ref + 1u64;
-                            let more_refs: bool8 = find_next_referent(steps, after_ref) < steps.length;
-                            match after_ref <= cursor || steps.length - after_ref >= steps.length - cursor || carrier.kind != TKind_REFERENCE
-                                    || !|rg|::borrow_crossing_admissible(carrier.ref_granted_access, requested_access, more_refs) {
+                            let after_reference: u64 = next_reference + 1u64;
+                            let more_references: bool8 = find_next_referent(steps, after_reference) < steps.length;
+                            match after_reference <= cursor || steps.length - after_reference >= steps.length - cursor || carrier.kind != TKind_REFERENCE
+                                    || !|reference_geometry|::borrow_crossing_admissible(carrier.ref_granted_access, requested_access, more_references) {
                                 true -> ReferentCrossResult {
                                         ok: false,
                                         final_root: 0u64,
@@ -817,7 +830,7 @@ machine walk_referent_crossings_loop(
                                     walk_referent_crossings_loop(
                                         carrier.element_or_referent_id,
                                         steps,
-                                        after_ref,
+                                        after_reference,
                                         requested_access,
                                         types,
                                         fields,
@@ -842,7 +855,7 @@ public machine validate_referent_crossings(
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
-    scratch_elements: @mutable [|si|::RuntimeElement]
+    scratch_elements: @mutable [|structural_inputs|::RuntimeElement]
 ) -> ReferentCrossResult {
     transition requested_access == |ops|::ACCESS_OWNED {
         true -> ReferentCrossResult {
@@ -867,11 +880,11 @@ public machine resolve_scalar_field_geometry(
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
-    out_elements: @mutable [|si|::RuntimeElement]
+    out_elements: @mutable [|structural_inputs|::RuntimeElement]
 ) -> ScalarFieldGeomResult {
-    let root_idx: u64 = find_type_idx(types, root_type_id, 0u64);
+    let root_index: u64 = find_type_idx(types, root_type_id, 0u64);
     let walked: StorageWalkResult = walk_storage_steps(root_type_id, steps, 0u64, steps.length, types, fields, cases, out_elements);
-    let outcome: ScalarFieldGeomResult = match root_idx >= types.length || !walked.ok || walked.val_kind != FVAL_STRUCTURAL || walked.element_count > out_elements.length {
+    let outcome: ScalarFieldGeomResult = match root_index >= types.length || !walked.ok || walked.val_kind != FVAL_STRUCTURAL || walked.element_count > out_elements.length {
         true -> ScalarFieldGeomResult {
                 ok: false,
                 byte_offset: 0u32,
@@ -879,9 +892,9 @@ public machine resolve_scalar_field_geometry(
                 element_count: 0u64
             },
         _ -> {
-            let root_decl: TypeEntry = types[root_idx];
-            let carrier_idx: u64 = find_type_idx(types, walked.selected_type_id, 0u64);
-            match carrier_idx >= types.length {
+            let root_declaration: TypeEntry = types[root_index];
+            let carrier_index: u64 = find_type_idx(types, walked.selected_type_id, 0u64);
+            match carrier_index >= types.length {
                 true -> ScalarFieldGeomResult {
                         ok: false,
                         byte_offset: 0u32,
@@ -889,7 +902,7 @@ public machine resolve_scalar_field_geometry(
                         element_count: 0u64
                     },
                 _ -> {
-                    let carrier: TypeEntry = types[carrier_idx];
+                    let carrier: TypeEntry = types[carrier_index];
                     let fs: u64 = carrier.fields_start as u64;
                     let fl: u64 = carrier.fields_len as u64;
                     match (carrier.kind != TKind_RECORD && carrier.kind != TKind_MIXED_SUM) || (carrier.kind == TKind_MIXED_SUM && observes_byte_length)
@@ -921,12 +934,12 @@ public machine resolve_scalar_field_geometry(
                                                         element_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let env_off: |si|::OptU32 = checked_add_u32(walked.byte_offset, field.frag_byte_start);
-                                                    match !env_off.some || !|si|::runtime_span_within_storage(
-                                                            env_off.value as u64,
+                                                    let env_offset: |structural_inputs|::OptU32 = checked_add_u32(walked.byte_offset, field.frag_byte_start);
+                                                    match !env_offset.some || !|structural_inputs|::runtime_span_within_storage(
+                                                            env_offset.value as u64,
                                                             field.frag_byte_len as u64,
                                                             @out_elements[0u64..walked.element_count],
-                                                            root_decl.byte_size as u64
+                                                            root_declaration.byte_size as u64
                                                         ) {
                                                         true -> ScalarFieldGeomResult {
                                                                 ok: false,
@@ -937,7 +950,7 @@ public machine resolve_scalar_field_geometry(
                                                         _ ->
                                                             ScalarFieldGeomResult {
                                                                 ok: true,
-                                                                byte_offset: env_off.value,
+                                                                byte_offset: env_offset.value,
                                                                 byte_size: field.frag_byte_len,
                                                                 element_count: walked.element_count
                                                             }
@@ -961,7 +974,7 @@ public machine resolve_scalar_field_geometry(
                                                         element_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let o1: |si|::OptU32 = checked_add_u32(walked.byte_offset, flook.byte_offset);
+                                                    let o1: |structural_inputs|::OptU32 = checked_add_u32(walked.byte_offset, flook.byte_offset);
                                                     match !o1.some {
                                                         true -> ScalarFieldGeomResult {
                                                                 ok: false,
@@ -970,13 +983,13 @@ public machine resolve_scalar_field_geometry(
                                                                 element_count: 0u64
                                                             },
                                                         _ -> {
-                                                            let o2: |si|::OptU32 = checked_add_u32(o1.value, lw_res.length_word);
+                                                            let o2: |structural_inputs|::OptU32 = checked_add_u32(o1.value, lw_res.length_word);
                                                             let bsize: u32 = select_field_bytes(field, observes_byte_length);
-                                                            match !o2.some || !|si|::runtime_span_within_storage(
+                                                            match !o2.some || !|structural_inputs|::runtime_span_within_storage(
                                                                     o2.value as u64,
                                                                     bsize as u64,
                                                                     @out_elements[0u64..walked.element_count],
-                                                                    root_decl.byte_size as u64
+                                                                    root_declaration.byte_size as u64
                                                                 ) {
                                                                 true ->
                                                                     ScalarFieldGeomResult {
@@ -1026,11 +1039,11 @@ machine check_field_scalar_match(
         field.val_kind == FVAL_BOUNDED_OWNED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 0u32 },
         field.val_kind == FVAL_BORROWED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 8u32 },
         field.val_kind == FVAL_STRUCTURAL -> {
-            let child_idx: u64 = find_type_idx(types, field.child_type_id, 0u64);
-            match child_idx >= types.length {
+            let child_index: u64 = find_type_idx(types, field.child_type_id, 0u64);
+            match child_index >= types.length {
                 true -> LengthWordCheck { ok: false, length_word: 0u32 },
                 _ -> {
-                    let child: TypeEntry = types[child_idx];
+                    let child: TypeEntry = types[child_index];
                     match {
                         child.kind == TKind_OWNED_ELEMENT_VIEW ->
                             LengthWordCheck {
@@ -1081,7 +1094,7 @@ public machine classify_byte_field_descriptor(
                 capacity: field.byte_seq_capacity
             },
         field.val_kind == FVAL_BORROWED_BYTES -> {
-            let loff: |si|::OptU32 = checked_add_u32(field_offset, 8u32);
+            let loff: |structural_inputs|::OptU32 = checked_add_u32(field_offset, 8u32);
             match !loff.some {
                 true ->
                     ByteFieldDescResult {
@@ -1104,8 +1117,8 @@ public machine classify_byte_field_descriptor(
             }
         },
         field.val_kind == FVAL_STRUCTURAL -> {
-            let child_idx: u64 = find_type_idx(types, field.child_type_id, 0u64);
-            match child_idx >= types.length {
+            let child_index: u64 = find_type_idx(types, field.child_type_id, 0u64);
+            match child_index >= types.length {
                 true ->
                     ByteFieldDescResult {
                         ok: false,
@@ -1116,10 +1129,10 @@ public machine classify_byte_field_descriptor(
                         capacity: 0u64
                     },
                 _ -> {
-                    let child: TypeEntry = types[child_idx];
+                    let child: TypeEntry = types[child_index];
                     match {
                         child.kind == TKind_OWNED_ELEMENT_VIEW -> {
-                            let loff: |si|::OptU32 = checked_add_u32(field_offset, child.elem_view_length_offset);
+                            let loff: |structural_inputs|::OptU32 = checked_add_u32(field_offset, child.elem_view_length_offset);
                             match !loff.some {
                                 true ->
                                     ByteFieldDescResult {
@@ -1142,7 +1155,7 @@ public machine classify_byte_field_descriptor(
                             }
                         },
                         child.kind == TKind_BORROWED_ELEMENT_VIEW || child.kind == TKind_BORROWED_BYTES -> {
-                            let loff: |si|::OptU32 = checked_add_u32(field_offset, 8u32);
+                            let loff: |structural_inputs|::OptU32 = checked_add_u32(field_offset, 8u32);
                             match !loff.some {
                                 true ->
                                     ByteFieldDescResult {
@@ -1267,22 +1280,22 @@ machine all_tags_accepted(
 }
 
 machine all_inst_types_accepted(
-    insts: @[ClosedTypeInstRow],
+    instructions: @[ClosedTypeInstRow],
     index: u64,
     accepted: @[u32]
 ) -> bool8
-    requires index <= insts.length
-    terminates by insts.length - index
+    requires index <= instructions.length
+    terminates by instructions.length - index
 {
-    let outcome: bool8 = match index >= insts.length {
+    let outcome: bool8 = match index >= instructions.length {
         true -> true,
         _ -> {
-            let row: ClosedTypeInstRow = insts[index];
+            let row: ClosedTypeInstRow = instructions[index];
             let res_ok: bool8 = !row.has_result || accepted_types_contains(accepted, 0u64, row.result_type_tag);
             let extra_ok: bool8 = check_inst_extra_types(row, accepted);
             match !res_ok || !extra_ok {
                 true -> false,
-                _ -> all_inst_types_accepted(insts, index + 1u64, accepted)
+                _ -> all_inst_types_accepted(instructions, index + 1u64, accepted)
             }
         }
     };

@@ -373,34 +373,34 @@ machine tuple2_lt(
 // Binary search over a sorted `(locator_digest, target)` scoped foreign import table.
 machine binary_search_import(
     table: @[ScopedImportEntry],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     locator_digest: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= table.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= table.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let current: ScopedImportEntry = table[mid];
+                    let current: ScopedImportEntry = table[midpoint];
                     match current.locator_digest == locator_digest && current.target == target {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match tuple2_lt(current.locator_digest, current.target, locator_digest, target) {
-                                true -> binary_search_import(table, mid + 1, hi, locator_digest, target),
-                                false -> binary_search_import(table, lo, mid, locator_digest, target)
+                                true -> binary_search_import(table, midpoint + 1, upper_bound, locator_digest, target),
+                                false -> binary_search_import(table, lower_bound, midpoint, locator_digest, target)
                             }
                     }
                 },
-                false -> hi
+                false -> upper_bound
             }
         },
-        false -> hi
+        false -> upper_bound
     };
     outcome
 }
@@ -627,20 +627,20 @@ machine import_entry_gt(
 
 machine sift_down_imports(
     array: @mutable [ScopedImportEntry],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= array.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= array.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match import_entry_gt(array[right_child], array[left_child]) {
                         true -> right_child,
                         false -> left_child
@@ -648,12 +648,15 @@ machine sift_down_imports(
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && import_entry_gt(array[largest_child], array[root_index]) {
+            match largest_child < heap_length && heap_length - largest_child < heap_length - root_index && import_entry_gt(
+                    array[largest_child],
+                    array[root_index]
+                ) {
                 true -> {
                     let temporary: ScopedImportEntry = array[root_index];
                     array[root_index] = array[largest_child];
                     array[largest_child] = temporary;
-                    sift_down_imports(array, heap_len, largest_child)
+                    sift_down_imports(array, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -682,14 +685,14 @@ machine build_imports_heap(
 
 machine extract_imports_heap(
     array: @mutable [ScopedImportEntry],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length
-    terminates by heap_len
+    requires heap_length <= array.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: ScopedImportEntry = array[0u64];
             array[0u64] = array[last_index];
             array[last_index] = top_row;

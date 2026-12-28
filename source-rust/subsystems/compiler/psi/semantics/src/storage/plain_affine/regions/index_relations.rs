@@ -790,9 +790,9 @@ impl IndexBounds {
         );
         let diff_ok = within_budget(&diff, &diff);
         if diff_ok {
-            for (lhs, rhs) in &self.equations {
-                let normalized_equation_left = self.normalize(lhs);
-                let normalized_equation_right = self.normalize(rhs);
+            for (left_operand, right_operand) in &self.equations {
+                let normalized_equation_left = self.normalize(left_operand);
+                let normalized_equation_right = self.normalize(right_operand);
                 let eq_diff = Term::Subtract(
                     Box::new(normalized_equation_left.clone()),
                     Box::new(normalized_equation_right.clone()),

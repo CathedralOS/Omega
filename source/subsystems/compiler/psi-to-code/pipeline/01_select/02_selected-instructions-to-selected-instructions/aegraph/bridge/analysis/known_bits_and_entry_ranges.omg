@@ -271,17 +271,17 @@ public machine known_bits_add(
     left: KnownBits,
     right: KnownBits
 ) -> KnownBits {
-    let lhs: KnownBits = known_bits_sanitize(left);
-    let rhs: KnownBits = known_bits_sanitize(right);
-    let lo_a: u64 = lhs.known_ones;
-    let lo_b: u64 = rhs.known_ones;
-    let hi_a: u64 = bit_not_u64(lhs.known_zeros);
-    let hi_b: u64 = bit_not_u64(rhs.known_zeros);
+    let left_operand: KnownBits = known_bits_sanitize(left);
+    let right_operand: KnownBits = known_bits_sanitize(right);
+    let lo_a: u64 = left_operand.known_ones;
+    let lo_b: u64 = right_operand.known_ones;
+    let hi_a: u64 = bit_not_u64(left_operand.known_zeros);
+    let hi_b: u64 = bit_not_u64(right_operand.known_zeros);
     let sum_lo: u64 = lo_a +% lo_b;
     let sum_hi: u64 = hi_a +% hi_b;
     let carry_lo: u64 = (sum_lo ^ lo_a) ^ lo_b;
     let carry_hi: u64 = (sum_hi ^ hi_a) ^ hi_b;
-    let fixed: u64 = ((lhs.known_zeros | lo_a) & (rhs.known_zeros | lo_b)) & bit_not_u64(carry_hi ^ carry_lo);
+    let fixed: u64 = ((left_operand.known_zeros | lo_a) & (right_operand.known_zeros | lo_b)) & bit_not_u64(carry_hi ^ carry_lo);
     KnownBits {
         known_zeros: bit_not_u64(sum_lo) & fixed,
         known_ones: sum_lo & fixed
@@ -296,11 +296,11 @@ public machine valid_extract(
 }
 
 machine sign_extend_i32_to_u64(
-    raw_imm: u32
+    raw_immediate: u32
 ) -> u64 {
-    transition (raw_imm & 0x80000000u32) != 0u32 {
-        true -> (raw_imm as u64) | 0xFFFFFFFF00000000u64,
-        false -> raw_imm as u64
+    transition (raw_immediate & 0x80000000u32) != 0u32 {
+        true -> (raw_immediate as u64) | 0xFFFFFFFF00000000u64,
+        false -> raw_immediate as u64
     }
 }
 
@@ -473,20 +473,20 @@ public machine valid_projection_width(
 }
 
 machine push_equiv(
-    equivs: @mutable [KnownBitsEquiv],
+    equivalences: @mutable [KnownBitsEquiv],
     counts: @mutable KnownBitsResult,
     class_id: u32,
-    op_kind: u8,
+    operation_kind: u8,
     arg0: u32,
     arg1: u32,
     const_value: u64
 ) {
     let count: u64 = counts.equiv_count;
-    match count < equivs.length {
+    match count < equivalences.length {
         true -> {
-            equivs[count] = KnownBitsEquiv {
+            equivalences[count] = KnownBitsEquiv {
                 class_id: class_id,
-                op_kind: op_kind,
+                op_kind: operation_kind,
                 arg0: arg0,
                 arg1: arg1,
                 const_value: const_value
@@ -518,14 +518,14 @@ machine push_union(
 }
 
 machine is_binary_identity(
-    op_kind: u8,
+    operation_kind: u8,
     kept_bits: KnownBits,
     other_bits: KnownBits
 ) -> bool8 {
-    let outcome: bool8 = match op_kind == KB_OP_AND {
+    let outcome: bool8 = match operation_kind == KB_OP_AND {
         true -> (bit_not_u64(kept_bits.known_zeros) & bit_not_u64(other_bits.known_ones)) == 0u64,
         false ->
-            match op_kind == KB_OP_OR {
+            match operation_kind == KB_OP_OR {
                 true -> (bit_not_u64(other_bits.known_zeros) & bit_not_u64(kept_bits.known_ones)) == 0u64,
                 false -> other_bits.known_zeros == ALL_ONES_U64
             }
@@ -538,7 +538,7 @@ machine collect_identities_for_node(
     class_id: u32,
     canonical_class: @[u32],
     facts: @[KnownBits],
-    equivs: @mutable [KnownBitsEquiv],
+    equivalences: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult
 ) {
@@ -561,7 +561,7 @@ machine collect_identities_for_node(
                             let can_become_or: bool8 = (operation == KB_OP_ADD || operation == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
                             match can_become_or {
                                 true -> {
-                                    push_equiv(equivs, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
+                                    push_equiv(equivalences, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
                                 },
                                 false -> {}
                             };
@@ -601,7 +601,7 @@ machine node_child_at(
 
 machine collect_class_nodes(
     facts: @[KnownBits],
-    equivs: @mutable [KnownBitsEquiv],
+    equivalences: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult,
     class_id: u32,
@@ -618,12 +618,12 @@ machine collect_class_nodes(
         true -> {
             let node: KnownBitsNode = nodes[index];
             let bits: KnownBits = known_bits_transfer(node, facts, canonical_class);
-            collect_identities_for_node(node, class_id, canonical_class, facts, equivs, unions, counts);
+            collect_identities_for_node(node, class_id, canonical_class, facts, equivalences, unions, counts);
             let next: KnownBits = KnownBits {
                 known_zeros: accumulated.known_zeros | bits.known_zeros,
                 known_ones: accumulated.known_ones | bits.known_ones
             };
-            collect_class_nodes(facts, equivs, unions, counts, class_id, nodes, canonical_class, index + 1, next)
+            collect_class_nodes(facts, equivalences, unions, counts, class_id, nodes, canonical_class, index + 1, next)
         }
     };
     outcome
@@ -661,7 +661,7 @@ machine finish_class(
     nodes: @[KnownBitsNode],
     canonical_class: @[u32],
     facts: @[KnownBits],
-    equivs: @mutable [KnownBitsEquiv],
+    equivalences: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult
 ) -> KnownBits {
@@ -675,10 +675,10 @@ machine finish_class(
                 true -> known_bits_from_bounds(info.range_min, info.range_max),
                 false -> known_bits_unknown()
             };
-            let raw: KnownBits = collect_class_nodes(facts, equivs, unions, counts, class_id, @nodes[start..start + size], canonical_class, 0, initial);
+            let raw: KnownBits = collect_class_nodes(facts, equivalences, unions, counts, class_id, @nodes[start..start + size], canonical_class, 0, initial);
             let result: KnownBits = known_bits_sanitize(raw);
             match (result.known_zeros | result.known_ones) == ALL_ONES_U64 && !info.has_const_val {
-                true -> push_equiv(equivs, counts, class_id, KB_OP_CONST, 0, 0, result.known_ones),
+                true -> push_equiv(equivalences, counts, class_id, KB_OP_CONST, 0, 0, result.known_ones),
                 false -> {}
             };
             result
@@ -693,7 +693,7 @@ machine visit_class(
     canonical_class: @[u32],
     facts: @mutable [KnownBits],
     visits: @mutable [KnownBitsVisit],
-    equivs: @mutable [KnownBitsEquiv],
+    equivalences: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult,
     root: u64,
@@ -711,12 +711,12 @@ machine visit_class(
             let index: u64 = (info.nodes_start as u64) + (row.node as u64);
             match {
                 row.node == info.nodes_len -> {
-                    let result: KnownBits = finish_class(info, entry_index as u32, nodes, canonical_class, @facts[..], equivs, unions, counts);
+                    let result: KnownBits = finish_class(info, entry_index as u32, nodes, canonical_class, @facts[..], equivalences, unions, counts);
                     facts[entry_index] = result;
                     counts.visited = counts.visited +| 1;
                     match entry_index == root {
                         true -> true,
-                        false -> visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, row.parent, steps - 1)
+                        false -> visit_class(classes, nodes, canonical_class, facts, visits, equivalences, unions, counts, root, row.parent, steps - 1)
                     }
                 },
                 index >= nodes.length -> false,
@@ -740,7 +740,7 @@ machine visit_class(
                             }
                         }
                     };
-                    visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, next, steps - 1)
+                    visit_class(classes, nodes, canonical_class, facts, visits, equivalences, unions, counts, root, next, steps - 1)
                 }
             }
         }
@@ -789,7 +789,7 @@ public machine collect_known_bits(
         canonical_class: @[u32],
         facts: @mutable [KnownBits],
         visits: @mutable [KnownBitsVisit],
-        equivs: @mutable [KnownBitsEquiv],
+        equivalences: @mutable [KnownBitsEquiv],
         unions: @mutable [KnownBitsUnion],
         counts: @mutable KnownBitsResult,
         index: u64,
@@ -805,12 +805,12 @@ public machine collect_known_bits(
                     false -> true,
                     true -> {
                         visits[index].seen = true;
-                        visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index, index, steps)
+                        visit_class(classes, nodes, canonical_class, facts, visits, equivalences, unions, counts, index, index, steps)
                     }
                 };
                 match complete {
                     false -> false,
-                    true -> roots(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index + 1, steps)
+                    true -> roots(classes, nodes, canonical_class, facts, visits, equivalences, unions, counts, index + 1, steps)
                 }
             }
         };
@@ -988,7 +988,7 @@ machine collect_normalized_bindings_loop(
     instruction_index: u64,
     virtual_registers: @[EntryVirtualRegister],
     parameter_ranges: @[EntryParameterRange],
-    bindings_out: @mutable [NormalizedEntryBinding],
+    bindings_output: @mutable [NormalizedEntryBinding],
     binding_count: u64
 ) -> u64
     requires instruction_index <= entry_instructions.length
@@ -996,26 +996,26 @@ machine collect_normalized_bindings_loop(
 {
     let outcome: u64 = match instruction_index < entry_instructions.length {
         true -> {
-            let inst: EntryInstruction = entry_instructions[instruction_index];
-            let next_count: u64 = match inst.operand_count == 2u8 {
+            let instruction: EntryInstruction = entry_instructions[instruction_index];
+            let next_count: u64 = match instruction.operand_count == 2u8 {
                 true -> {
-                    let src_index: u64 = find_virtual_register_index_loop(inst.read_register, virtual_registers, 0u64);
-                    let dst_index: u64 = find_virtual_register_index_loop(inst.write_register, virtual_registers, 0u64);
-                    match src_index < virtual_registers.length && dst_index < virtual_registers.length {
+                    let source_index: u64 = find_virtual_register_index_loop(instruction.read_register, virtual_registers, 0u64);
+                    let destination_index: u64 = find_virtual_register_index_loop(instruction.write_register, virtual_registers, 0u64);
+                    match source_index < virtual_registers.length && destination_index < virtual_registers.length {
                         true -> {
-                            let source: EntryVirtualRegister = virtual_registers[src_index];
-                            let destination: EntryVirtualRegister = virtual_registers[dst_index];
+                            let source: EntryVirtualRegister = virtual_registers[source_index];
+                            let destination: EntryVirtualRegister = virtual_registers[destination_index];
                             let valid_shape: bool8 = source.origin_kind == ENTRY_ORIGIN_PARAMETER && destination.origin_kind == ENTRY_ORIGIN_INSTRUCTION_RESULT
-                                && destination.origin_instruction == inst.instruction_id && destination.origin_source_value == source.origin_source_value
+                                && destination.origin_instruction == instruction.instruction_id && destination.origin_source_value == source.origin_source_value
                                 && source.scalar_kind == ENTRY_SCALAR_INTEGER && source.integer_bits > 0u16 && source.scalar_kind == destination.scalar_kind
                                 && source.integer_signed == destination.integer_signed && source.integer_bits == destination.integer_bits && source.register_class == destination.register_class
-                                && inst.read_reads && !inst.read_writes && inst.write_writes && !inst.write_reads;
-                            match valid_shape && instruction_matches_integer_extension(source.integer_signed, source.integer_bits, inst) {
+                                && instruction.read_reads && !instruction.read_writes && instruction.write_writes && !instruction.write_reads;
+                            match valid_shape && instruction_matches_integer_extension(source.integer_signed, source.integer_bits, instruction) {
                                 true -> {
                                     let looked_up: EntryRangeLookup = lookup_parameter_range_loop(source.origin_source_value, parameter_ranges, 0u64);
-                                    match looked_up.found && binding_count < bindings_out.length {
+                                    match looked_up.found && binding_count < bindings_output.length {
                                         true -> {
-                                            bindings_out[binding_count] = NormalizedEntryBinding {
+                                            bindings_output[binding_count] = NormalizedEntryBinding {
                                                 source_register: source.register_id,
                                                 destination_register: destination.register_id,
                                                 min_value: looked_up.min_value,
@@ -1034,7 +1034,7 @@ machine collect_normalized_bindings_loop(
                 },
                 false -> binding_count
             };
-            collect_normalized_bindings_loop(entry_instructions, instruction_index + 1u64, virtual_registers, parameter_ranges, bindings_out, next_count)
+            collect_normalized_bindings_loop(entry_instructions, instruction_index + 1u64, virtual_registers, parameter_ranges, bindings_output, next_count)
         },
         false -> binding_count
     };

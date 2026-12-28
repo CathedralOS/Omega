@@ -82,8 +82,8 @@ mod tests {
 
     #[test]
     fn encoding_origin_is_copy_and_equal() {
-        let a = entries::encoding_origin(issuer::ENCODER);
-        let b = a;
-        assert_eq!(a, b);
+        let encoding_origin = entries::encoding_origin(issuer::ENCODER);
+        let copied_origin = encoding_origin;
+        assert_eq!(encoding_origin, copied_origin);
     }
 }

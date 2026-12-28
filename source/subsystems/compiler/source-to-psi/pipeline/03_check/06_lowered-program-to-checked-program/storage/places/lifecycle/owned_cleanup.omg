@@ -6,8 +6,8 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/owned_cleanup.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/generic_storage.rs
 
-use cleanup.omg as cln;
-use effects.omg as eff;
+use cleanup.omg;
+use effects.omg;
 
 // ---------------------------------------------------------------------------
 // Refusal taxonomy, constructs, and domain constants
@@ -347,8 +347,8 @@ public data MaterializeResult [copy] {
 public data OwnedCleanupWrite [copy] {
     edge_id: u64;
     action_ordinal: u64;
-    captured: |cln|::BackingPlace;
-    backing: |cln|::BackingPlace;
+    captured: |cleanup|::BackingPlace;
+    backing: |cleanup|::BackingPlace;
     content: u64;
 }
 
@@ -361,14 +361,14 @@ public data UnknownContentsRow [copy] {
 
 public data ContentsStepRow [copy] {
     step_kind: u64;
-    segment: |cln|::PathSeg;
+    segment: |cleanup|::PathSeg;
 }
 
 public data AccessFormationOpRow [copy] {
     operation_id: u64;
     is_establish_access_without_resident: bool8;
     source_has_type: bool8;
-    source_place: |cln|::BackingPlace;
+    source_place: |cleanup|::BackingPlace;
     source_path_is_typed: bool8;
 }
 
@@ -384,9 +384,9 @@ public data DescriptorSourceOriginRow [copy] {
     has_enclosing_storage: bool8;
     enclosing_path_start: u64;
     enclosing_path_len: u64;
-    incoming_slot_backing: |cln|::BackingPlace;
+    incoming_slot_backing: |cleanup|::BackingPlace;
     incoming_query_status: u64;
-    incoming_exact_location: |cln|::BackingPlace;
+    incoming_exact_location: |cleanup|::BackingPlace;
     incoming_steps_root: u64;
     incoming_steps_start: u64;
     incoming_steps_len: u64;
@@ -423,7 +423,7 @@ public data CarriedViewSlotRow [copy] {
     carrier_shape: u64;
     access_opt: u64;
     projection_accessible: bool8;
-    captured_location: |cln|::BackingPlace;
+    captured_location: |cleanup|::BackingPlace;
     origin_start: u64;
     origin_len: u64;
 }
@@ -432,9 +432,9 @@ public data CarriedReferenceSlotRow [copy] {
     is_reference_shape: bool8;
     access: u64;
     projection_accessible: bool8;
-    captured_location: |cln|::BackingPlace;
+    captured_location: |cleanup|::BackingPlace;
     has_direct_backing: bool8;
-    direct_backing: |cln|::BackingPlace;
+    direct_backing: |cleanup|::BackingPlace;
     family_status: u64;
     family_detail: u64;
     family_origin_start: u64;
@@ -452,7 +452,7 @@ public data WriteCeilingActionInput [copy] {
     subject_access: u64;
     subject_has_type: bool8;
     subject_has_inline_storage: bool8;
-    subject_location: |cln|::BackingPlace;
+    subject_location: |cleanup|::BackingPlace;
     has_view_inventory: bool8;
     view_unknown_start: u64;
     view_unknown_len: u64;
@@ -467,14 +467,14 @@ public data WriteCeilingActionInput [copy] {
 
 public data BackingPathResult [copy] {
     refusal: OwnedCleanupRefusal;
-    backing: |cln|::BackingPlace;
+    backing: |cleanup|::BackingPlace;
     segment_count: u64;
 }
 
 public data OptionalBackingResult [copy] {
     refusal: OwnedCleanupRefusal;
     found: bool8;
-    backing: |cln|::BackingPlace;
+    backing: |cleanup|::BackingPlace;
     segment_count: u64;
 }
 
@@ -496,7 +496,7 @@ public data CleanupRosterRow [copy] {
 }
 
 public data OwnedObligationSlot [copy] {
-    place: |cln|::BackingPlace;
+    place: |cleanup|::BackingPlace;
     ownership_state: u64;
     requires_cleanup_on_exit: bool8;
     requires_cleanup_on_crash: bool8;
@@ -637,7 +637,7 @@ machine index_dense_machines_step(
                     match slot_index < machine_count && slot_index < machine_slots.length {
                         false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, first_machine_id, CONSTRUCT_MACHINE, first_machine_id, DETAIL_NON_DENSE_MACHINES),
                         true ->
-                            match machine_slots[slot_index] == |cln|::ABSENT_U64 {
+                            match machine_slots[slot_index] == |cleanup|::ABSENT_U64 {
                                 false ->
                                     make_refusal(REFUSAL_FOREIGN_IDENTITY, first_machine_id, CONSTRUCT_MACHINE, first_machine_id, DETAIL_NON_DENSE_MACHINES),
                                 true -> {
@@ -676,7 +676,7 @@ machine index_dense_types_step(
                     match slot_index < type_count && slot_index < type_slots.length {
                         false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, first_machine_id, CONSTRUCT_MACHINE, first_machine_id, DETAIL_NON_DENSE_TYPES),
                         true ->
-                            match type_slots[slot_index] == |cln|::ABSENT_U64 {
+                            match type_slots[slot_index] == |cleanup|::ABSENT_U64 {
                                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, first_machine_id, CONSTRUCT_MACHINE, first_machine_id, DETAIL_NON_DENSE_TYPES),
                                 true -> {
                                     type_slots[slot_index] = step_index;
@@ -709,8 +709,8 @@ public machine build_dense_catalog(
         true -> machines[0u64].machine_id,
         false -> 1u64
     };
-    let _cleared_machines: u64 = fill_u64_slice_step(machine_slots, machine_count, |cln|::ABSENT_U64, 0u64);
-    let _cleared_types: u64 = fill_u64_slice_step(type_slots, type_count, |cln|::ABSENT_U64, 0u64);
+    let _cleared_machines: u64 = fill_u64_slice_step(machine_slots, machine_count, |cleanup|::ABSENT_U64, 0u64);
+    let _cleared_types: u64 = fill_u64_slice_step(type_slots, type_count, |cleanup|::ABSENT_U64, 0u64);
     let machine_check: OwnedCleanupRefusal = index_dense_machines_step(machines, machine_count, 0u64, first_machine_id, machine_slots);
     transition machine_check.reason == REFUSAL_NONE {
         false -> machine_check,
@@ -725,7 +725,7 @@ machine catalog_target_error(
 ) -> CatalogTargetResult {
     CatalogTargetResult {
         refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, detail_code),
-        target_slot: |cln|::ABSENT_U64,
+        target_slot: |cleanup|::ABSENT_U64,
         requires_clause_count: 0u64,
         published_writes_empty: false
     }
@@ -742,15 +742,15 @@ machine validate_catalog_target_decl(
     reject_erased_formals: bool8
 ) -> CatalogTargetResult {
     let carrier_matches: bool8 = type_decl.nominal_cleanup_machine_id == cleanup_machine_id && type_decl.nominal_cleanup_declaration_identity_id == type_decl.identity_id
-        && subject_access == |eff|::ACCESS_OWNED;
-    let sig_compatible: bool8 = target_decl.result_is_unit && target_decl.scalar_parameter_count == 0u64 && target_decl.first_param_position == 0u64
-        && target_decl.first_param_structural_type == type_decl.type_id && target_decl.first_param_access == |eff|::ACCESS_OWNED && target_decl.first_param_multiplicity == type_decl.multiplicity;
+        && subject_access == |effects|::ACCESS_OWNED;
+    let signature_compatible: bool8 = target_decl.result_is_unit && target_decl.scalar_parameter_count == 0u64 && target_decl.first_param_position == 0u64
+        && target_decl.first_param_structural_type == type_decl.type_id && target_decl.first_param_access == |effects|::ACCESS_OWNED && target_decl.first_param_multiplicity == type_decl.multiplicity;
     let has_erased: bool8 = target_decl.erased_scalar_count > 0u64 || target_decl.erased_proof_count > 0u64;
     let outcome: CatalogTargetResult = match {
         !type_decl.has_nominal_cleanup -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_NO_SELECTED_CONSUMER),
         !carrier_matches -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_CARRIER_MISMATCH),
         target_decl.structural_parameter_count != 1u64 -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_PARAM_ARITY_MISMATCH),
-        !sig_compatible -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_INCOMPATIBLE_TARGET_SIG),
+        !signature_compatible -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_INCOMPATIBLE_TARGET_SIG),
         reject_erased_formals && has_erased -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_ERASED_PARAMS),
         _ ->
             CatalogTargetResult {
@@ -823,7 +823,7 @@ public machine resolve_catalog_target(
 
 machine validate_inline_segments_step(
     machine_id: u64,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64,
     offset: u64
@@ -837,7 +837,7 @@ machine validate_inline_segments_step(
         false -> refusal_ok(),
         true -> {
             let segment_kind: u64 = segments[path_start + offset].kind;
-            let inline_allowed: bool8 = segment_kind == |cln|::SEG_FIELD || segment_kind == |cln|::SEG_CASE || segment_kind == |cln|::SEG_FIXED_INDEX;
+            let inline_allowed: bool8 = segment_kind == |cleanup|::SEG_FIELD || segment_kind == |cleanup|::SEG_CASE || segment_kind == |cleanup|::SEG_FIXED_INDEX;
             match inline_allowed {
                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
                 true -> validate_inline_segments_step(machine_id, segments, path_start, path_len, offset + 1u64)
@@ -851,7 +851,7 @@ machine validate_inline_segments_step(
 public machine validate_subject_inline_path(
     machine_id: u64,
     has_place_type: bool8,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64
 ) -> OwnedCleanupRefusal {
@@ -870,7 +870,7 @@ machine find_child_place_step(
     places: @[PlaceInternNode],
     place_count: u64,
     parent_place_id: u64,
-    segment: |cln|::PathSeg,
+    segment: |cleanup|::PathSeg,
     step_index: u64
 ) -> u64
     requires place_count <= places.length
@@ -893,7 +893,7 @@ machine find_child_place_step(
 
 machine lookup_exact_place_step(
     machine_id: u64,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64,
     offset: u64,
@@ -919,7 +919,7 @@ machine lookup_exact_place_step(
                 false ->
                     ExactPlaceResult {
                         refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INTERNED_PLACE),
-                        exact_place_id: |cln|::ABSENT_U64,
+                        exact_place_id: |cleanup|::ABSENT_U64,
                         place_count: place_count
                     },
                 true -> lookup_exact_place_step(machine_id, segments, path_start, path_len, offset + 1u64, places, place_count, next_place_id)
@@ -934,7 +934,7 @@ public machine lookup_exact_place(
     machine_id: u64,
     root_exact_place_id: u64,
     has_place_type: bool8,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64,
     places: @[PlaceInternNode],
@@ -946,7 +946,7 @@ public machine lookup_exact_place(
         false ->
             ExactPlaceResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INTERNED_PLACE),
-                exact_place_id: |cln|::ABSENT_U64,
+                exact_place_id: |cleanup|::ABSENT_U64,
                 place_count: place_count
             },
         true ->
@@ -954,7 +954,7 @@ public machine lookup_exact_place(
                 false ->
                     ExactPlaceResult {
                         refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
-                        exact_place_id: |cln|::ABSENT_U64,
+                        exact_place_id: |cleanup|::ABSENT_U64,
                         place_count: place_count
                     },
                 true ->
@@ -962,7 +962,7 @@ public machine lookup_exact_place(
                         false ->
                             ExactPlaceResult {
                                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
-                                exact_place_id: |cln|::ABSENT_U64,
+                                exact_place_id: |cleanup|::ABSENT_U64,
                                 place_count: place_count
                             },
                         true -> {
@@ -970,7 +970,7 @@ public machine lookup_exact_place(
                             match path_check.reason == REFUSAL_NONE {
                                 false -> ExactPlaceResult {
                                         refusal: path_check,
-                                        exact_place_id: |cln|::ABSENT_U64,
+                                        exact_place_id: |cleanup|::ABSENT_U64,
                                         place_count: place_count
                                     },
                                 true -> lookup_exact_place_step(machine_id, segments, path_start, path_len, 0u64, places, place_count, root_exact_place_id)
@@ -984,7 +984,7 @@ public machine lookup_exact_place(
 
 machine intern_actual_place_step(
     machine_id: u64,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64,
     offset: u64,
@@ -1006,7 +1006,7 @@ machine intern_actual_place_step(
                 place_count: place_count
             },
         true -> {
-            let segment: |cln|::PathSeg = segments[path_start + offset];
+            let segment: |cleanup|::PathSeg = segments[path_start + offset];
             let existing_child: u64 = find_child_place_step(places, place_count, current_place_id, segment, 0u64);
             match existing_child < place_count {
                 true -> intern_actual_place_step(machine_id, segments, path_start, path_len, offset + 1u64, places, place_count, existing_child),
@@ -1015,7 +1015,7 @@ machine intern_actual_place_step(
                         false ->
                             ExactPlaceResult {
                                 refusal: make_refusal(REFUSAL_BUFFER_TOO_SMALL, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_BUFFER_CAPACITY_EXCEEDED),
-                                exact_place_id: |cln|::ABSENT_U64,
+                                exact_place_id: |cleanup|::ABSENT_U64,
                                 place_count: place_count
                             },
                         true -> {
@@ -1038,7 +1038,7 @@ public machine intern_actual_place(
     machine_id: u64,
     root_exact_place_id: u64,
     has_place_type: bool8,
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     path_start: u64,
     path_len: u64,
     places: @mutable [PlaceInternNode],
@@ -1051,7 +1051,7 @@ public machine intern_actual_place(
         false ->
             ExactPlaceResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_OWNED_ROOT),
-                exact_place_id: |cln|::ABSENT_U64,
+                exact_place_id: |cleanup|::ABSENT_U64,
                 place_count: place_count
             },
         true ->
@@ -1059,7 +1059,7 @@ public machine intern_actual_place(
                 false ->
                     ExactPlaceResult {
                         refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
-                        exact_place_id: |cln|::ABSENT_U64,
+                        exact_place_id: |cleanup|::ABSENT_U64,
                         place_count: place_count
                     },
                 true ->
@@ -1067,7 +1067,7 @@ public machine intern_actual_place(
                         false ->
                             ExactPlaceResult {
                                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
-                                exact_place_id: |cln|::ABSENT_U64,
+                                exact_place_id: |cleanup|::ABSENT_U64,
                                 place_count: place_count
                             },
                         true -> {
@@ -1075,7 +1075,7 @@ public machine intern_actual_place(
                             match path_check.reason == REFUSAL_NONE {
                                 false -> ExactPlaceResult {
                                         refusal: path_check,
-                                        exact_place_id: |cln|::ABSENT_U64,
+                                        exact_place_id: |cleanup|::ABSENT_U64,
                                         place_count: place_count
                                     },
                                 true -> intern_actual_place_step(machine_id, segments, path_start, path_len, 0u64, places, place_count, root_exact_place_id)
@@ -1221,7 +1221,7 @@ machine materialize_one_owned_cleanup_action(
     machines: @[OwnedCleanupMachineDecl],
     machine_count: u64,
     machine_slots: @[u64],
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     edge_sources: @[EdgeSourceRow],
     edge_source_count: u64,
     places: @mutable [PlaceInternNode],
@@ -1422,7 +1422,7 @@ machine materialize_owned_cleanups_step(
     machines: @[OwnedCleanupMachineDecl],
     machine_count: u64,
     machine_slots: @[u64],
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     edge_sources: @[EdgeSourceRow],
     edge_source_count: u64,
     places: @mutable [PlaceInternNode],
@@ -1523,7 +1523,7 @@ public machine materialize_owned_cleanups(
     machines: @[OwnedCleanupMachineDecl],
     machine_count: u64,
     machine_slots: @mutable [u64],
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     edge_sources: @[EdgeSourceRow],
     edge_source_count: u64,
     places: @mutable [PlaceInternNode],
@@ -1602,11 +1602,11 @@ public machine materialize_owned_cleanups(
 // ---------------------------------------------------------------------------
 
 machine copy_segments_step(
-    source_segments: @[|cln|::PathSeg],
+    source_segments: @[|cleanup|::PathSeg],
     source_start: u64,
     copy_count: u64,
     offset: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_count: u64
 ) -> u64
     requires source_start <= source_segments.length
@@ -1633,9 +1633,9 @@ machine copy_segments_step(
 machine append_backing_with_referent(
     caller_machine_id: u64,
     edge_id: u64,
-    base_location: |cln|::BackingPlace,
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    base_location: |cleanup|::BackingPlace,
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
@@ -1688,10 +1688,10 @@ machine append_backing_with_referent(
                                         segment_count: after_copy
                                     },
                                 true -> {
-                                    output_segments[after_copy] = |cln|::PathSeg { kind: |cln|::SEG_REFERENT, value: 0u64 };
+                                    output_segments[after_copy] = |cleanup|::PathSeg { kind: |cleanup|::SEG_REFERENT, value: 0u64 };
                                     BackingPathResult {
                                         refusal: refusal_ok(),
-                                        backing: |cln|::BackingPlace {
+                                        backing: |cleanup|::BackingPlace {
                                             root: base_location.root,
                                             path_start: output_segment_count,
                                             path_len: base_location.path_len + 1u64
@@ -1717,7 +1717,7 @@ machine copy_address_prefix_steps(
     step_start: u64,
     step_len: u64,
     offset: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_count: u64
 ) -> CopyPrefixResult
     requires step_start <= steps.length
@@ -1750,8 +1750,8 @@ machine copy_address_prefix_steps(
 machine empty_backing_place(
     root: u64,
     segment_offset: u64
-) -> |cln|::BackingPlace {
-    |cln|::BackingPlace { root: root, path_start: segment_offset, path_len: 0u64 }
+) -> |cleanup|::BackingPlace {
+    |cleanup|::BackingPlace { root: root, path_start: segment_offset, path_len: 0u64 }
 }
 
 machine copy_backing_path_checked(
@@ -1761,9 +1761,9 @@ machine copy_backing_path_checked(
     path_start: u64,
     path_len: u64,
     invalid_detail: u64,
-    fallback_backing: |cln|::BackingPlace,
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    fallback_backing: |cleanup|::BackingPlace,
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
@@ -1786,7 +1786,7 @@ machine copy_backing_path_checked(
             let next_count: u64 = copy_segments_step(input_segments, path_start, path_len, 0u64, output_segments, output_segment_count);
             BackingPathResult {
                 refusal: refusal_ok(),
-                backing: |cln|::BackingPlace {
+                backing: |cleanup|::BackingPlace {
                     root: root_place_id,
                     path_start: output_segment_count,
                     path_len: path_len
@@ -1830,14 +1830,14 @@ public machine resolve_cleanup_argument_backing(
     has_enclosing_storage: bool8,
     enclosing_path_start: u64,
     enclosing_path_len: u64,
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
     ensures result.segment_count <= output_segments.length
 {
-    let empty_backing: |cln|::BackingPlace = empty_backing_place(source_place_id, output_segment_count);
+    let empty_backing: |cleanup|::BackingPlace = empty_backing_place(source_place_id, output_segment_count);
     let outcome: BackingPathResult = match {
         !source_has_type ->
             BackingPathResult {
@@ -1904,20 +1904,20 @@ public machine resolve_incoming_view_write_backing(
     edge_id: u64,
     origin_kind: u64,
     incoming_query_status: u64,
-    incoming_exact_location: |cln|::BackingPlace,
+    incoming_exact_location: |cleanup|::BackingPlace,
     incoming_steps_root: u64,
     incoming_steps_start: u64,
     incoming_steps_len: u64,
     incoming_param_ref_fallback_valid: bool8,
     contents_steps: @[ContentsStepRow],
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
     ensures result.segment_count <= output_segments.length
 {
-    let empty_steps_backing: |cln|::BackingPlace = empty_backing_place(incoming_steps_root, output_segment_count);
+    let empty_steps_backing: |cleanup|::BackingPlace = empty_backing_place(incoming_steps_root, output_segment_count);
     let outcome: BackingPathResult = match {
         incoming_query_status == INCOMING_QUERY_EXACT ->
             copy_backing_path_checked(
@@ -1955,7 +1955,7 @@ public machine resolve_incoming_view_write_backing(
             );
             BackingPathResult {
                 refusal: refusal_ok(),
-                backing: |cln|::BackingPlace {
+                backing: |cleanup|::BackingPlace {
                     root: incoming_steps_root,
                     path_start: output_segment_count,
                     path_len: copied.copied_len
@@ -1988,14 +1988,14 @@ public machine resolve_local_native_reference_backing(
     projection_detail: u64,
     projection_path_start: u64,
     projection_path_len: u64,
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> OptionalBackingResult
     requires output_segment_count <= output_segments.length
     ensures result.segment_count <= output_segments.length
 {
-    let extra_len: u64 = match projection_status == PROJ_VALID_EXACT {
+    let extra_length: u64 = match projection_status == PROJ_VALID_EXACT {
         true -> projection_path_len,
         false -> 0u64
     };
@@ -2018,14 +2018,14 @@ public machine resolve_local_native_reference_backing(
             ),
         !path_is_typed ->
             optional_backing_error(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, edge_id, DETAIL_NATIVE_REF_UNTYPED, place_id, output_segment_count),
-        extra_len >= output_segments.length - output_segment_count || output_segment_count >= output_segments.length ->
+        extra_length >= output_segments.length - output_segment_count || output_segment_count >= output_segments.length ->
             optional_backing_error(REFUSAL_BUFFER_TOO_SMALL, caller_machine_id, edge_id, DETAIL_BUFFER_CAPACITY_EXCEEDED, place_id, output_segment_count),
-        extra_len == 0u64 -> {
-            output_segments[output_segment_count] = |cln|::PathSeg { kind: |cln|::SEG_REFERENT, value: 0u64 };
+        extra_length == 0u64 -> {
+            output_segments[output_segment_count] = |cleanup|::PathSeg { kind: |cleanup|::SEG_REFERENT, value: 0u64 };
             OptionalBackingResult {
                 refusal: refusal_ok(),
                 found: true,
-                backing: |cln|::BackingPlace {
+                backing: |cleanup|::BackingPlace {
                     root: place_id,
                     path_start: output_segment_count,
                     path_len: 1u64
@@ -2033,18 +2033,18 @@ public machine resolve_local_native_reference_backing(
                 segment_count: output_segment_count + 1u64
             }
         },
-        projection_path_start > input_segments.length || extra_len > input_segments.length - projection_path_start ->
+        projection_path_start > input_segments.length || extra_length > input_segments.length - projection_path_start ->
             optional_backing_error(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, edge_id, DETAIL_NATIVE_REF_UNTYPED, place_id, output_segment_count),
         _ -> {
-            output_segments[output_segment_count] = |cln|::PathSeg { kind: |cln|::SEG_REFERENT, value: 0u64 };
-            let next_count: u64 = copy_segments_step(input_segments, projection_path_start, extra_len, 0u64, output_segments, output_segment_count + 1u64);
+            output_segments[output_segment_count] = |cleanup|::PathSeg { kind: |cleanup|::SEG_REFERENT, value: 0u64 };
+            let next_count: u64 = copy_segments_step(input_segments, projection_path_start, extra_length, 0u64, output_segments, output_segment_count + 1u64);
             OptionalBackingResult {
                 refusal: refusal_ok(),
                 found: true,
-                backing: |cln|::BackingPlace {
+                backing: |cleanup|::BackingPlace {
                     root: place_id,
                     path_start: output_segment_count,
-                    path_len: extra_len + 1u64
+                    path_len: extra_length + 1u64
                 },
                 segment_count: next_count
             }
@@ -2093,19 +2093,19 @@ public machine resolve_local_access_formation_backing(
     projection_path_len: u64,
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
-    output_segments: @mutable [|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     output_segment_count: u64
 ) -> OptionalBackingResult
     requires access_op_count <= access_ops.length
     requires output_segment_count <= output_segments.length
     ensures result.segment_count <= output_segments.length
 {
-    let op_slot: u64 = match origin_machine_id == caller_machine_id {
+    let operation_slot: u64 = match origin_machine_id == caller_machine_id {
         true -> find_access_formation_op_step(access_ops, access_op_count, origin_operation_id, 0u64),
         false -> access_op_count
     };
-    let outcome: OptionalBackingResult = match op_slot < access_op_count {
+    let outcome: OptionalBackingResult = match operation_slot < access_op_count {
         false ->
             resolve_local_native_reference_backing(
                 caller_machine_id,
@@ -2124,7 +2124,7 @@ public machine resolve_local_access_formation_backing(
                 output_segment_count
             ),
         true -> {
-            let row: AccessFormationOpRow = access_ops[op_slot];
+            let row: AccessFormationOpRow = access_ops[operation_slot];
             match {
                 !row.source_has_type ->
                     optional_backing_error(
@@ -2214,8 +2214,8 @@ machine append_cleanup_write(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    captured: |cln|::BackingPlace,
-    backing: |cln|::BackingPlace,
+    captured: |cleanup|::BackingPlace,
+    backing: |cleanup|::BackingPlace,
     content: u64,
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
@@ -2312,7 +2312,7 @@ machine append_resolved_backing_write(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    write_captured: |cln|::BackingPlace,
+    write_captured: |cleanup|::BackingPlace,
     resolved: BackingPathResult,
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64
@@ -2346,7 +2346,7 @@ machine append_optional_backing_write(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    write_captured: |cln|::BackingPlace,
+    write_captured: |cleanup|::BackingPlace,
     opt_backing: OptionalBackingResult,
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64
@@ -2460,14 +2460,14 @@ machine expand_view_fallback_origin(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    write_captured: |cln|::BackingPlace,
+    write_captured: |cleanup|::BackingPlace,
     origin: DescriptorSourceOriginRow,
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -2544,18 +2544,18 @@ machine step_expand_view_origin(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    write_captured: |cln|::BackingPlace,
+    write_captured: |cleanup|::BackingPlace,
     origin: DescriptorSourceOriginRow,
     provider_debt_indices: @[u64],
     contents_steps: @[ContentsStepRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     top_index: u64,
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> ViewOriginStepState
     requires access_op_count <= access_ops.length
@@ -2668,19 +2668,19 @@ machine expand_view_origins_step(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    write_captured: |cln|::BackingPlace,
+    write_captured: |cleanup|::BackingPlace,
     source_origins: @[DescriptorSourceOriginRow],
     provider_debt_indices: @[u64],
     contents_steps: @[ContentsStepRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     worklist_count: u64,
     remaining_steps: u64,
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -2776,11 +2776,11 @@ machine process_one_carried_view_slot(
     contents_steps: @[ContentsStepRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -2822,7 +2822,7 @@ machine process_one_carried_view_slot(
                 segment_count: segment_count
             },
         _ -> {
-            let cap_with_ref: BackingPathResult = append_backing_with_referent(
+            let captured_referent_path: BackingPathResult = append_backing_with_referent(
                 caller_machine_id,
                 edge_id,
                 slot.captured_location,
@@ -2832,23 +2832,23 @@ machine process_one_carried_view_slot(
             );
             let worklist_cap: u64 = worklist.length;
             match {
-                cap_with_ref.refusal.reason != REFUSAL_NONE ->
+                captured_referent_path.refusal.reason != REFUSAL_NONE ->
                     CollectWritesResult {
-                        refusal: cap_with_ref.refusal,
+                        refusal: captured_referent_path.refusal,
                         write_count: write_count,
-                        segment_count: cap_with_ref.segment_count
+                        segment_count: captured_referent_path.segment_count
                     },
                 slot.origin_start > source_origins.length || slot.origin_len > worklist_cap ->
                     CollectWritesResult {
                         refusal: make_refusal(REFUSAL_BUFFER_TOO_SMALL, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_BUFFER_CAPACITY_EXCEEDED),
                         write_count: write_count,
-                        segment_count: cap_with_ref.segment_count
+                        segment_count: captured_referent_path.segment_count
                     },
                 slot.origin_len > source_origins.length - slot.origin_start ->
                     CollectWritesResult {
                         refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_VIEW_NO_CAPTURED_ORIGINS),
                         write_count: write_count,
-                        segment_count: cap_with_ref.segment_count
+                        segment_count: captured_referent_path.segment_count
                     },
                 _ -> {
                     let initial_worklist_count: u64 = push_worklist_range_step(slot.origin_start, slot.origin_len, source_origins.length, 0u64, worklist, 0u64);
@@ -2860,7 +2860,7 @@ machine process_one_carried_view_slot(
                         caller_machine_id,
                         edge_id,
                         action_ordinal,
-                        cap_with_ref.backing,
+                        captured_referent_path.backing,
                         source_origins,
                         provider_debt_indices,
                         contents_steps,
@@ -2873,7 +2873,7 @@ machine process_one_carried_view_slot(
                         output_writes,
                         write_count,
                         output_segments,
-                        cap_with_ref.segment_count
+                        captured_referent_path.segment_count
                     )
                 }
             }
@@ -2895,11 +2895,11 @@ machine process_carried_view_slots_step(
     contents_steps: @[ContentsStepRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires slot_start <= view_slots.length
@@ -2969,14 +2969,14 @@ machine expand_one_call_origin(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    captured: |cln|::BackingPlace,
+    captured: |cleanup|::BackingPlace,
     origin: DescriptorCallOriginRow,
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3085,17 +3085,17 @@ machine expand_call_origins_step(
     caller_machine_id: u64,
     edge_id: u64,
     action_ordinal: u64,
-    captured: |cln|::BackingPlace,
+    captured: |cleanup|::BackingPlace,
     call_origins: @[DescriptorCallOriginRow],
     origin_start: u64,
     origin_len: u64,
     offset: u64,
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires origin_start <= call_origins.length
@@ -3160,14 +3160,14 @@ machine expand_carried_reference_family_writes(
     edge_id: u64,
     action_ordinal: u64,
     slot: CarriedReferenceSlotRow,
-    captured_backing: |cln|::BackingPlace,
+    captured_backing: |cleanup|::BackingPlace,
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3181,7 +3181,7 @@ machine expand_carried_reference_family_writes(
         true -> slot.provider_origin_start,
         false -> slot.family_origin_start
     };
-    let chosen_len: u64 = match use_provider {
+    let chosen_length: u64 = match use_provider {
         true -> slot.provider_origin_len,
         false -> slot.family_origin_len
     };
@@ -3203,7 +3203,7 @@ machine expand_carried_reference_family_writes(
                 write_count: write_count,
                 segment_count: segment_count
             },
-        chosen_start > call_origins.length || chosen_len > call_origins.length - chosen_start ->
+        chosen_start > call_origins.length || chosen_length > call_origins.length - chosen_start ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_STORAGE_FAMILY_FAILURE),
                 write_count: write_count,
@@ -3217,7 +3217,7 @@ machine expand_carried_reference_family_writes(
                 captured_backing,
                 call_origins,
                 chosen_start,
-                chosen_len,
+                chosen_length,
                 0u64,
                 access_ops,
                 access_op_count,
@@ -3239,10 +3239,10 @@ machine process_one_carried_reference_slot(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3258,12 +3258,12 @@ machine process_one_carried_reference_slot(
                 write_count: write_count,
                 segment_count: segment_count
             },
-        slot.access == |eff|::ACCESS_SHARED_BORROW -> CollectWritesResult {
+        slot.access == |effects|::ACCESS_SHARED_BORROW -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
                 segment_count: segment_count
             },
-        slot.access == |eff|::ACCESS_OWNED ->
+        slot.access == |effects|::ACCESS_OWNED ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_REF_LEAF_INVALID_OWNED),
                 write_count: write_count,
@@ -3275,7 +3275,7 @@ machine process_one_carried_reference_slot(
                 segment_count: segment_count
             },
         _ -> {
-            let cap_with_ref: BackingPathResult = append_backing_with_referent(
+            let captured_referent_path: BackingPathResult = append_backing_with_referent(
                 caller_machine_id,
                 edge_id,
                 slot.captured_location,
@@ -3284,23 +3284,23 @@ machine process_one_carried_reference_slot(
                 segment_count
             );
             match {
-                cap_with_ref.refusal.reason != REFUSAL_NONE ->
+                captured_referent_path.refusal.reason != REFUSAL_NONE ->
                     CollectWritesResult {
-                        refusal: cap_with_ref.refusal,
+                        refusal: captured_referent_path.refusal,
                         write_count: write_count,
-                        segment_count: cap_with_ref.segment_count
+                        segment_count: captured_referent_path.segment_count
                     },
                 slot.has_direct_backing ->
                     append_cleanup_write(
                         caller_machine_id,
                         edge_id,
                         action_ordinal,
-                        cap_with_ref.backing,
+                        captured_referent_path.backing,
                         slot.direct_backing,
                         CONTENT_OVERWRITTEN,
                         output_writes,
                         write_count,
-                        cap_with_ref.segment_count
+                        captured_referent_path.segment_count
                     ),
                 _ ->
                     expand_carried_reference_family_writes(
@@ -3308,7 +3308,7 @@ machine process_one_carried_reference_slot(
                         edge_id,
                         action_ordinal,
                         slot,
-                        cap_with_ref.backing,
+                        captured_referent_path.backing,
                         call_origins,
                         access_ops,
                         access_op_count,
@@ -3316,7 +3316,7 @@ machine process_one_carried_reference_slot(
                         output_writes,
                         write_count,
                         output_segments,
-                        cap_with_ref.segment_count
+                        captured_referent_path.segment_count
                     )
             }
         }
@@ -3335,10 +3335,10 @@ machine process_carried_reference_slots_step(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires slot_start <= ref_slots.length
@@ -3408,11 +3408,11 @@ machine collect_action_carried_view_writes(
     contents_steps: @[ContentsStepRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3485,10 +3485,10 @@ machine collect_action_carried_ref_writes(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3511,7 +3511,7 @@ machine collect_action_carried_ref_writes(
                 segment_count: segment_count
             },
         _ -> {
-            let ref_unk: OwnedCleanupRefusal = check_unknown_contents_step(
+            let unknown_contents_refusal: OwnedCleanupRefusal = check_unknown_contents_step(
                 caller_machine_id,
                 action.edge_id,
                 unknowns,
@@ -3520,9 +3520,9 @@ machine collect_action_carried_ref_writes(
                 0u64,
                 DETAIL_UNRESOLVED_REF_STORAGE
             );
-            match ref_unk.reason == REFUSAL_NONE {
+            match unknown_contents_refusal.reason == REFUSAL_NONE {
                 false -> CollectWritesResult {
-                        refusal: ref_unk,
+                        refusal: unknown_contents_refusal,
                         write_count: write_count,
                         segment_count: segment_count
                     },
@@ -3562,11 +3562,11 @@ machine collect_action_carried_writes(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires access_op_count <= access_ops.length
@@ -3630,11 +3630,11 @@ machine collect_one_owned_cleanup_action_writes(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires type_count <= types.length
@@ -3667,7 +3667,7 @@ machine collect_one_owned_cleanup_action_writes(
                 action.action_ordinal,
                 action.subject_location,
                 action.subject_location,
-                |cln|::CONTENT_VACATED,
+                |cleanup|::CONTENT_VACATED,
                 output_writes,
                 write_count,
                 segment_count
@@ -3754,11 +3754,11 @@ machine collect_owned_cleanup_writes_step(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
     write_count: u64,
-    output_segments: @mutable [|cln|::PathSeg],
+    output_segments: @mutable [|cleanup|::PathSeg],
     segment_count: u64
 ) -> CollectWritesResult
     requires action_count <= actions.length
@@ -3862,10 +3862,10 @@ public machine collect_owned_cleanup_writes(
     call_origins: @[DescriptorCallOriginRow],
     access_ops: @[AccessFormationOpRow],
     access_op_count: u64,
-    input_segments: @[|cln|::PathSeg],
+    input_segments: @[|cleanup|::PathSeg],
     worklist: @mutable [u64],
     output_writes: @mutable [OwnedCleanupWrite],
-    output_segments: @mutable [|cln|::PathSeg]
+    output_segments: @mutable [|cleanup|::PathSeg]
 ) -> CollectWritesResult
     requires action_count <= actions.length
     requires type_count <= types.length
@@ -3933,7 +3933,7 @@ machine init_edge_entry_points_step(
     caller_edges: @[CallerEdgeRow],
     edge_count: u64,
     step_index: u64,
-    entry_points: @mutable [|cln|::CleanupPoint],
+    entry_points: @mutable [|cleanup|::CleanupPoint],
     seen_edges: @mutable [bool8]
 ) -> u64
     requires edge_count <= caller_edges.length
@@ -3946,8 +3946,8 @@ machine init_edge_entry_points_step(
         false -> step_index,
         true -> {
             let row: CallerEdgeRow = caller_edges[step_index];
-            entry_points[step_index] = |cln|::CleanupPoint {
-                kind: |cln|::POINT_EDGE,
+            entry_points[step_index] = |cleanup|::CleanupPoint {
+                kind: |cleanup|::POINT_EDGE,
                 block_id: row.source_block_id,
                 edge: row.edge_id,
                 action_ordinal: 0u64
@@ -3988,7 +3988,7 @@ machine apply_cleanup_rosters_step(
     rosters: @[CleanupRosterRow],
     roster_count: u64,
     step_index: u64,
-    entry_points: @mutable [|cln|::CleanupPoint],
+    entry_points: @mutable [|cleanup|::CleanupPoint],
     seen_edges: @mutable [bool8]
 ) -> OwnedCleanupRefusal
     requires edge_count <= caller_edges.length
@@ -4015,10 +4015,10 @@ machine apply_cleanup_rosters_step(
                                 false -> {
                                     seen_edges[edge_slot] = true;
                                     let point_kind: u64 = match roster.action_count == 0u64 {
-                                        true -> |cln|::POINT_EDGE,
-                                        false -> |cln|::POINT_BEFORE_CLEANUP
+                                        true -> |cleanup|::POINT_EDGE,
+                                        false -> |cleanup|::POINT_BEFORE_CLEANUP
                                     };
-                                    entry_points[edge_slot] = |cln|::CleanupPoint {
+                                    entry_points[edge_slot] = |cleanup|::CleanupPoint {
                                         kind: point_kind,
                                         block_id: roster.block_id,
                                         edge: roster.edge_id,
@@ -4051,7 +4051,7 @@ public machine compute_edge_entry_points(
     edge_count: u64,
     rosters: @[CleanupRosterRow],
     roster_count: u64,
-    entry_points: @mutable [|cln|::CleanupPoint],
+    entry_points: @mutable [|cleanup|::CleanupPoint],
     seen_edges: @mutable [bool8]
 ) -> OwnedCleanupRefusal
     requires edge_count <= caller_edges.length
@@ -4085,11 +4085,11 @@ machine route_requires_disposal(
 }
 
 machine edge_vacates_place_step(
-    cleanup_writes: @[|cln|::CleanupWriteRow],
+    cleanup_writes: @[|cleanup|::CleanupWriteRow],
     write_count: u64,
     edge_id: u64,
-    watched: |cln|::BackingPlace,
-    segments: @[|cln|::PathSeg],
+    watched: |cleanup|::BackingPlace,
+    segments: @[|cleanup|::PathSeg],
     step_index: u64
 ) -> bool8
     requires write_count <= cleanup_writes.length
@@ -4099,8 +4099,8 @@ machine edge_vacates_place_step(
     let outcome: bool8 = match step_index < write_count {
         false -> false,
         true -> {
-            let row: |cln|::CleanupWriteRow = cleanup_writes[step_index];
-            let covers_vacate: bool8 = row.edge == edge_id && row.content == |cln|::CONTENT_VACATED && !row.only_carrier_above_referent && |cln|::backing_definitely_contains(
+            let row: |cleanup|::CleanupWriteRow = cleanup_writes[step_index];
+            let covers_vacate: bool8 = row.edge == edge_id && row.content == |cleanup|::CONTENT_VACATED && !row.only_carrier_above_referent && |cleanup|::backing_definitely_contains(
                 row.backing,
                 watched,
                 segments
@@ -4122,9 +4122,9 @@ machine verify_route_disposal_step(
     slots: @[OwnedObligationSlot],
     slot_count: u64,
     slot_index: u64,
-    cleanup_writes: @[|cln|::CleanupWriteRow],
+    cleanup_writes: @[|cleanup|::CleanupWriteRow],
     write_count: u64,
-    segments: @[|cln|::PathSeg]
+    segments: @[|cleanup|::PathSeg]
 ) -> RouteDisposalResult
     requires route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND
     requires slot_count <= slots.length
@@ -4133,24 +4133,27 @@ machine verify_route_disposal_step(
     terminates by slot_count - slot_index
 {
     let outcome: RouteDisposalResult = match slot_index < slot_count {
-        false -> RouteDisposalResult { refusal: refusal_ok(), failing_slot_index: |cln|::ABSENT_U64 },
+        false -> RouteDisposalResult {
+                refusal: refusal_ok(),
+                failing_slot_index: |cleanup|::ABSENT_U64
+            },
         true -> {
             let slot: OwnedObligationSlot = slots[slot_index];
-            let edge_point: |cln|::CleanupPoint = |cln|::CleanupPoint {
-                kind: |cln|::POINT_EDGE,
+            let edge_point: |cleanup|::CleanupPoint = |cleanup|::CleanupPoint {
+                kind: |cleanup|::POINT_EDGE,
                 block_id: block_id,
                 edge: edge_id,
                 action_ordinal: 0u64
             };
-            let window_closed: bool8 = !slot.has_open_restoration_window || |cln|::cleanup_at_point(
+            let window_closed: bool8 = !slot.has_open_restoration_window || |cleanup|::cleanup_at_point(
                 cleanup_writes,
                 write_count,
-                |cln|::ASKED_WINDOW,
+                |cleanup|::ASKED_WINDOW,
                 slot.place,
                 block_id,
                 edge_point,
                 segments
-            ) == |cln|::REACHED_CLOSED;
+            ) == |cleanup|::REACHED_CLOSED;
             let already_disposed: bool8 = !route_requires_disposal(slot, route_kind) || slot.ownership_state == OWNED_STATE_CONSUMED || slot.ownership_state == OWNED_STATE_DISPOSED
                 || edge_vacates_place_step(cleanup_writes, write_count, edge_id, slot.place, segments, 0u64);
             match {
@@ -4195,9 +4198,9 @@ public machine verify_route_disposal_and_windows(
     route_kind: u64,
     slots: @[OwnedObligationSlot],
     slot_count: u64,
-    cleanup_writes: @[|cln|::CleanupWriteRow],
+    cleanup_writes: @[|cleanup|::CleanupWriteRow],
     write_count: u64,
-    segments: @[|cln|::PathSeg]
+    segments: @[|cleanup|::PathSeg]
 ) -> RouteDisposalResult
     requires slot_count <= slots.length
     requires write_count <= cleanup_writes.length
@@ -4206,7 +4209,7 @@ public machine verify_route_disposal_and_windows(
         false ->
             RouteDisposalResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_UNDISPOSED_AFFINE_OBLIGATION),
-                failing_slot_index: |cln|::ABSENT_U64
+                failing_slot_index: |cleanup|::ABSENT_U64
             },
         true -> verify_route_disposal_step(machine_id, block_id, edge_id, route_kind, slots, slot_count, 0u64, cleanup_writes, write_count, segments)
     };

@@ -78,8 +78,8 @@ fn append_type(output: &mut String, identity: &str) {
             output.push_str(&unescape_atom(body));
         }
         "nominal" => {
-            for arg in top_level_parts(body) {
-                if let Some(("path", authored)) = parse_call(arg) {
+            for argument in top_level_parts(body) {
+                if let Some(("path", authored)) = parse_call(argument) {
                     output.push_str(&unwrap_nested_machine(unescape_atom(authored)));
                     return;
                 }
@@ -164,38 +164,38 @@ pub fn callable_display_signature(identity: &str) -> String {
     };
     let params_unescaped = unescape_atom(params_body);
     if let Some(("closed-requirement", closed_body)) = parse_call(&params_unescaped) {
-        let mut local_args = Vec::new();
-        let mut applied_params = Vec::new();
+        let mut local_arguments = Vec::new();
+        let mut applied_parameters = Vec::new();
         for part in top_level_parts(closed_body) {
             match parse_call(part) {
                 Some(("local-arguments", inner)) if !inner.is_empty() => {
                     for arg in top_level_parts(inner) {
-                        local_args.push(display_type(arg));
+                        local_arguments.push(display_type(arg));
                     }
                 }
                 Some(("parameters", inner)) if !inner.is_empty() => {
-                    for param in top_level_parts(inner) {
-                        applied_params.push(display_type(param));
+                    for parameter in top_level_parts(inner) {
+                        applied_parameters.push(display_type(parameter));
                     }
                 }
                 _ => {}
             }
         }
-        let generic = if local_args.is_empty() {
+        let generic = if local_arguments.is_empty() {
             String::new()
         } else {
-            format!("<{}>", local_args.join(", "))
+            format!("<{}>", local_arguments.join(", "))
         };
-        return format!("{path}{generic}({})", applied_params.join(", "));
+        return format!("{path}{generic}({})", applied_parameters.join(", "));
     }
-    let formatted_params = if params_body.is_empty() {
+    let formatted_parameters = if params_body.is_empty() {
         Vec::new()
     } else {
         top_level_parts(params_body)
             .map(display_type)
             .collect::<Vec<_>>()
     };
-    format!("{path}({})", formatted_params.join(", "))
+    format!("{path}({})", formatted_parameters.join(", "))
 }
 
 fn unwrap_nested_machine(path: Cow<'_, str>) -> String {

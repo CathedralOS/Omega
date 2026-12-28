@@ -629,7 +629,10 @@ pub(super) fn lower_width_and_layout_forms(
             let mut names = terminal_check_tables::CheckingRows::default();
             names.push(machine_names);
             elaboration.names = names;
-            for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
+            for group in context
+                .clause_calls
+                .chunk_by(|left_call, right_call| left_call.0 == right_call.0)
+            {
                 let machine_id = group[0].0;
                 if let Some(machine) = elaboration.module.machine(machine_id) {
                     elaboration.clause_applications.push(
@@ -648,7 +651,7 @@ pub(super) fn lower_width_and_layout_forms(
             let symbol_idx = input
                 .resolved
                 .item_symbol(input.dense_index, handle)
-                .map_or(idx as u32 + 1, |s| s.raw());
+                .map_or(idx as u32 + 1, |symbol| symbol.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
                 name: Box::from(machine_def.name.as_str(input.syntax)),
@@ -1078,7 +1081,7 @@ pub(super) fn lower_width_and_layout_forms(
             let symbol_idx = input
                 .resolved
                 .item_symbol(input.dense_index, handle)
-                .map_or(idx as u32 + 1, |s| s.raw());
+                .map_or(idx as u32 + 1, |symbol| symbol.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
                 name: Box::from(machine_def.name.as_str(input.syntax)),
@@ -1162,8 +1165,8 @@ pub(super) fn lower_width_and_layout_forms(
                             syntax_trees::statement::TransitionGuardNode::Always
                         ) =>
                     {
-                        let t = input.syntax.statements.transition(*t_handle);
-                        match input.syntax.statements.transition_target(t.target) {
+                        let transition = input.syntax.statements.transition(*t_handle);
+                        match input.syntax.statements.transition_target(transition.target) {
                             syntax_trees::statement::TransitionTargetNode::Value(e) => Some(*e),
                             _ => None,
                         }
@@ -1207,13 +1210,13 @@ pub(super) fn lower_width_and_layout_forms(
                             match input.syntax.expressions.expression(h) {
                                 syntax_trees::expression::ExpressionNode::Name { members: m, application: None } => {
                                     let [id] = input.syntax.expressions.identifier_path_members(*m) else { return None; };
-                                    let s = id.as_str(input.syntax);
-                                    if s == "result" {
+                                    let identifier_text = id.as_str(input.syntax);
+                                    if identifier_text == "result" {
                                         Some(semantic_vocabulary::ScalarTerm::Value {
                                             id: result_val,
                                             scalar_type: ScalarType::Integer(u64_type),
                                         })
-                                    } else if let Some(pos) = formal_names.iter().position(|n| n == s) {
+                                    } else if let Some(pos) = formal_names.iter().position(|formal_name| formal_name == identifier_text) {
                                         formal_values.get(pos).copied().flatten().map(|id| {
                                             semantic_vocabulary::ScalarTerm::Value {
                                                 id,
@@ -1295,7 +1298,7 @@ pub(super) fn lower_width_and_layout_forms(
                             let symbol_idx = input
                                 .resolved
                                 .item_symbol(input.dense_index, handle)
-                                .map_or(idx as u32 + 1, |s| s.raw());
+                                .map_or(idx as u32 + 1, |symbol| symbol.raw());
                             forms.push(terminal_check_tables::compilation::GenericForms {
                                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
                                 name: Box::from(machine_def.name.as_str(input.syntax)),
@@ -1317,8 +1320,8 @@ pub(super) fn lower_width_and_layout_forms(
                             syntax_trees::statement::TransitionGuardNode::Always
                         ) =>
                     {
-                        let t = input.syntax.statements.transition(*t_handle);
-                        match input.syntax.statements.transition_target(t.target) {
+                        let transition = input.syntax.statements.transition(*t_handle);
+                        match input.syntax.statements.transition_target(transition.target) {
                             syntax_trees::statement::TransitionTargetNode::Value(e) => Some(*e),
                             _ => None,
                         }
@@ -1446,7 +1449,7 @@ pub(super) fn lower_width_and_layout_forms(
                             let symbol_idx = input
                                 .resolved
                                 .item_symbol(input.dense_index, handle)
-                                .map_or(idx as u32 + 1, |s| s.raw());
+                                .map_or(idx as u32 + 1, |symbol| symbol.raw());
                             forms.push(terminal_check_tables::compilation::GenericForms {
                                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
                                 name: Box::from(machine_def.name.as_str(input.syntax)),

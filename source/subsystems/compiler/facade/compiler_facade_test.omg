@@ -15,14 +15,14 @@ use {backend_target}/target_profile.omg as backend_target_profile;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
-use {omega_arena}/csr_table.omg as csr;
-use {omega_arena}/epoch_marks.omg as em;
+use {omega_arena}/csr_table.omg;
+use {omega_arena}/epoch_marks.omg;
 use {psi_artifact_wire}/delta_admission.omg as delta;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait CompilerFacadeTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -183,7 +183,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         @mutable realized_rows[..],
         @mutable realized_count
     ) == |consent|::CONSENT_OK);
-    let impl_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+    let impl_result: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
         @realized_rows[..],
         realized_count,
         text_pool[0u64..56u64],
@@ -192,7 +192,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         text_pool[0u64..56u64],
         grant
     );
-    require_true(!impl_res.ok && impl_res.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
+    require_true(!impl_result.ok && impl_result.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
 
     // Substituting wrong schema must fail
     let wrong_schema_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: other_schema, requirement_identity_index: 0u32, permitted: termination }];
@@ -203,7 +203,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         @mutable realized_rows[..],
         @mutable realized_count
     ) == |consent|::CONSENT_OK);
-    let wrong_schema_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+    let wrong_schema_result: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
         @realized_rows[..],
         realized_count,
         text_pool[0u64..56u64],
@@ -212,7 +212,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         text_pool[0u64..56u64],
         grant
     );
-    require_true(!wrong_schema_res.ok);
+    require_true(!wrong_schema_result.ok);
 
     // Substituting empty disposition must fail
     let empty_disp_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: schema, requirement_identity_index: 0u32, permitted: empty_disposition }];
@@ -223,7 +223,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         @mutable realized_rows[..],
         @mutable realized_count
     ) == |consent|::CONSENT_OK);
-    let empty_disp_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+    let empty_disp_result: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
         @realized_rows[..],
         realized_count,
         text_pool[0u64..56u64],
@@ -232,7 +232,7 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         text_pool[0u64..56u64],
         grant
     );
-    require_true(!empty_disp_res.ok && empty_disp_res.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
+    require_true(!empty_disp_result.ok && empty_disp_result.error_code == |consent|::CONSENT_ERROR_TARGET_DISPOSITION_MISMATCH);
 
     // Duplicate receiver permissions must be rejected
     let duplicate_rows: [|consent|::ServiceTerminalAuthorityPermission; 2] = [grant, grant];
@@ -254,8 +254,8 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8, 101u8, 120u8, 105u8, 116u8, 95u8, 112u8, 114u8, 111u8, 99u8, 101u8, 115u8,
         115u8, 67u8, 108u8, 111u8, 99u8, 107u8
     ];
-    let pkg_root: |consent|::Digest32 = |consent|::digest32_filled(10u8);
-    let pkg_supplier: |consent|::Digest32 = |consent|::digest32_filled(20u8);
+    let package_root: |consent|::Digest32 = |consent|::digest32_filled(10u8);
+    let package_supplier: |consent|::Digest32 = |consent|::digest32_filled(20u8);
     let toolchain_digest: |consent|::Digest32 = |consent|::digest32_filled(30u8);
     let schema: |consent|::Digest32 = |consent|::digest32_filled(40u8);
     let plan: |consent|::Digest32 = |consent|::digest32_filled(50u8);
@@ -277,7 +277,7 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
             display_path: |consent|::TextSpan { offset: 23u32, length: 5u32 },
             core_vocabulary: |consent|::CORE_VOCABULARY_NONE,
             has_package_identity: true,
-            package_identity: pkg_supplier
+            package_identity: package_supplier
         },
         |consent|::TraitDeclarationRecord {
             symbol_id: 303u64,
@@ -286,7 +286,7 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
             display_path: |consent|::TextSpan { offset: 23u32, length: 5u32 },
             core_vocabulary: |consent|::CORE_VOCABULARY_NONE,
             has_package_identity: true,
-            package_identity: pkg_supplier
+            package_identity: package_supplier
         }
     ];
 
@@ -299,7 +299,7 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     };
     let exit_binding: |consent|::AcceptedSemanticBindingSlice = |consent|::AcceptedSemanticBindingSlice {
         role: |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32,
-        package_identity: pkg_supplier,
+        package_identity: package_supplier,
         declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 },
         normalized_schema_digest: schema,
         provider_plan_digest: plan,
@@ -307,27 +307,27 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         permission_count: 1u64
     };
 
-    let exit_decl: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration(
+    let exit_declaration: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration(
         traits[0u64..3u64],
         pool[0u64..28u64],
         exit_binding,
         pool[0u64..28u64]
     );
-    require_true(exit_decl.ok && exit_decl.symbol_id == 101u64);
+    require_true(exit_declaration.ok && exit_declaration.symbol_id == 101u64);
 
     // Nominal identity: package owner, toolchain owner, and invalid custody paths
-    let pkg_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
+    let package_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
         symbol_valid: true,
         has_package_identity: true,
-        package_identity: pkg_supplier,
+        package_identity: package_supplier,
         has_toolchain_source: false,
         toolchain_digest_ok: false,
         toolchain_digest: |consent|::digest32_zero(),
         authored_path_ok: true,
         authored_path: |consent|::TextSpan { offset: 23u32, length: 5u32 }
     };
-    let pkg_nominal: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(pkg_custody);
-    require_true(pkg_nominal.ok && pkg_nominal.identity.owner_kind == |consent|::NOMINAL_OWNER_PACKAGE);
+    let package_nominal: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(package_custody);
+    require_true(package_nominal.ok && package_nominal.identity.owner_kind == |consent|::NOMINAL_OWNER_PACKAGE);
 
     let toolchain_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
         symbol_valid: true,
@@ -345,20 +345,20 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     let stale_custody: |consent|::SymbolCustodyRecord = |consent|::SymbolCustodyRecord {
         symbol_valid: false,
         has_package_identity: true,
-        package_identity: pkg_supplier,
+        package_identity: package_supplier,
         has_toolchain_source: false,
         toolchain_digest_ok: false,
         toolchain_digest: |consent|::digest32_zero(),
         authored_path_ok: true,
         authored_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }
     };
-    let stale_res: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(stale_custody);
-    require_true(!stale_res.ok && stale_res.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
+    let stale_result: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(stale_custody);
+    require_true(!stale_result.ok && stale_result.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
 
     // End-to-end compare_runtime_consent_slices lock agreement and mismatch refusal
     let identities: [|consent|::TextSpan; 1] = [|consent|::TextSpan { offset: 11u32, length: 12u32 }];
     let grant_row: |consent|::RootProviderGrantRow = |consent|::RootProviderGrantRow {
-        provider_package: pkg_supplier,
+        provider_package: package_supplier,
         target_profile_id: 7u64,
         provider_plan_digest: plan
     };
@@ -366,26 +366,26 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     let proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_perm];
     let bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [exit_binding];
 
-    let req_identity: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
+    let service_requirement_identity: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
         owner_kind: |consent|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
         owner_digest: toolchain_digest,
         path: |consent|::TextSpan { offset: 11u32, length: 12u32 }
     };
-    let service_reqs: [|consent|::RuntimeServiceRequirementRow; 1] = [|consent|::RuntimeServiceRequirementRow { callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 }, requirement_identity: req_identity }];
-    let service_decls: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }, package_identity: pkg_supplier, is_process_exit_service: true, has_service_identity: true, service_identity: toolchain_nominal.identity, requirement_start: 0u64, requirement_count: 1u64 }];
-    let assumptions: [|consent|::PackagePolicyComponentAssumption; 1] = [|consent|::PackagePolicyComponentAssumption { component: pkg_supplier, assumption_id: 99u64, bound_rows_hash: 777u64 }];
-    let lock_permissions: [|consent|::RuntimeServicePermission; 1] = [|consent|::RuntimeServicePermission { service_identity: toolchain_nominal.identity, requirement_identity: req_identity, permitted: |consent|::TerminalAuthorityDisposition { authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION } }];
+    let service_reqs: [|consent|::RuntimeServiceRequirementRow; 1] = [|consent|::RuntimeServiceRequirementRow { callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 }, requirement_identity: service_requirement_identity }];
+    let service_declarations: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }, package_identity: package_supplier, is_process_exit_service: true, has_service_identity: true, service_identity: toolchain_nominal.identity, requirement_start: 0u64, requirement_count: 1u64 }];
+    let assumptions: [|consent|::PackagePolicyComponentAssumption; 1] = [|consent|::PackagePolicyComponentAssumption { component: package_supplier, assumption_id: 99u64, bound_rows_hash: 777u64 }];
+    let lock_permissions: [|consent|::RuntimeServicePermission; 1] = [|consent|::RuntimeServicePermission { service_identity: toolchain_nominal.identity, requirement_identity: service_requirement_identity, permitted: |consent|::TerminalAuthorityDisposition { authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION } }];
     mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
     mutable collected_scratch: [|consent|::RuntimeServicePermission; 4];
 
-    let match_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
-        pkg_root,
+    let match_result: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        package_root,
         7u64,
         @lock_permissions[..],
         @assumptions[..],
         pool[0u64..28u64],
         true,
-        pkg_root,
+        package_root,
         7u64,
         grants[0u64..1u64],
         grants[0u64..1u64],
@@ -397,23 +397,23 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
-        service_decls[0u64..1u64],
+        service_declarations[0u64..1u64],
         @service_reqs[..],
         pool[0u64..28u64],
         @mutable realized_scratch[..],
         @mutable collected_scratch[..]
     );
-    require_true(match_res.ok && match_res.matched_permission_count == 1u64 && match_res.matched_assumption_count == 1u64);
+    require_true(match_result.ok && match_result.matched_permission_count == 1u64 && match_result.matched_assumption_count == 1u64);
 
     // Missing product package identity must be refused
-    let missing_pkg_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
-        pkg_root,
+    let missing_package_result: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        package_root,
         7u64,
         @lock_permissions[..],
         @assumptions[..],
         pool[0u64..28u64],
         false,
-        pkg_root,
+        package_root,
         7u64,
         grants[0u64..1u64],
         grants[0u64..1u64],
@@ -425,33 +425,33 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
-        service_decls[0u64..1u64],
+        service_declarations[0u64..1u64],
         @service_reqs[..],
         pool[0u64..28u64],
         @mutable realized_scratch[..],
         @mutable collected_scratch[..]
     );
-    require_true(!missing_pkg_res.ok && missing_pkg_res.diagnostic.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
+    require_true(!missing_package_result.ok && missing_package_result.diagnostic.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
 }
 
 public machine test_package_review_transitive_closure_and_direct_retention()
     satisfies CompilerFacadeTests::run
     crashes? Trap
 {
-    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(1u8);
-    let direct_pkg: |consent|::Digest32 = |consent|::digest32_filled(2u8);
-    let transitive_pkg: |consent|::Digest32 = |consent|::digest32_filled(3u8);
+    let root_package: |consent|::Digest32 = |consent|::digest32_filled(1u8);
+    let direct_package: |consent|::Digest32 = |consent|::digest32_filled(2u8);
+    let transitive_package: |consent|::Digest32 = |consent|::digest32_filled(3u8);
     let subject_digest: |consent|::Digest32 = |consent|::digest32_filled(9u8);
 
     mutable checked: |facade|::CheckedPackageSource;
     checked.has_subject = true;
-    checked.subject = root_pkg;
+    checked.subject = root_package;
     checked.artifact_producer_trusted = true;
     checked.independent_packages_valid = true;
     checked.emits_component_description = true;
 
     mutable desc_direct: |facade|::ExportedComponentDescription;
-    desc_direct.package_identity = direct_pkg;
+    desc_direct.package_identity = direct_package;
     desc_direct.expected_subject = subject_digest;
     desc_direct.actual_subject = subject_digest;
     desc_direct.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
@@ -462,7 +462,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     desc_direct.assumption_count = 1u64;
 
     mutable desc_transitive: |facade|::ExportedComponentDescription;
-    desc_transitive.package_identity = transitive_pkg;
+    desc_transitive.package_identity = transitive_package;
     desc_transitive.expected_subject = subject_digest;
     desc_transitive.actual_subject = subject_digest;
     desc_transitive.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
@@ -475,13 +475,13 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     let descriptions: [|facade|::ExportedComponentDescription; 2] = [desc_direct, desc_transitive];
     let assumption_pool: [|consent|::ComponentAssumptionInput; 2] = [
         |consent|::ComponentAssumptionInput {
-            component: direct_pkg,
+            component: direct_package,
             assumption_id: 1u64,
             bound_rows_hash: 100u64,
             valid: true
         },
         |consent|::ComponentAssumptionInput {
-            component: transitive_pkg,
+            component: transitive_package,
             assumption_id: 2u64,
             bound_rows_hash: 200u64,
             valid: true
@@ -489,7 +489,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     ];
 
     // A self-edge and a cycle through another package need only one pending slot.
-    let suppliers: [|consent|::Digest32; 2] = [transitive_pkg, direct_pkg];
+    let suppliers: [|consent|::Digest32; 2] = [transitive_package, direct_package];
     mutable pending: [|consent|::Digest32; 1];
     mutable imported: [|facade|::ImportedPackageEntry; 2];
     mutable gathered: [|consent|::ComponentAssumptionInput; 2];
@@ -500,7 +500,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
         target_profile_id: 1,
         is_independent_composition: true,
         has_provider_package: true,
-        provider_package: direct_pkg
+        provider_package: direct_package
     };
     let selections: [|facade|::SideTableProviderSelectionRow; 4] = [
         independent,
@@ -512,7 +512,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
         checked,
         @selections[..],
         1,
-        root_pkg,
+        root_package,
         @descriptions[..],
         @suppliers[..],
         @assumption_pool[..],
@@ -526,7 +526,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     );
     require_true(reviewed.ok && reviewed.has_component_description && reviewed.provider_selection_id == 88);
     require_true(reviewed.direct_imported_count == 1 && reviewed.component_assumption_count == 2);
-    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_pkg));
+    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_package));
     require_true(assumptions[0].assumption_id == 1 && assumptions[1].assumption_id == 2);
 
     let wrong_root: |consent|::Digest32 = |consent|::digest32_filled(99u8);
@@ -548,7 +548,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     let reversed: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked,
         @suppliers[..],
-        root_pkg,
+        root_package,
         @descriptions[..],
         @suppliers[..],
         @assumption_pool[..],
@@ -560,13 +560,13 @@ public machine test_package_review_transitive_closure_and_direct_retention()
         @mutable assumptions[..]
     );
     require_true(reversed.ok && reversed.direct_imported_count == 2);
-    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_pkg));
-    require_true(|consent|::digest32_equals(direct_out[1].package_identity, transitive_pkg));
+    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_package));
+    require_true(|consent|::digest32_equals(direct_out[1].package_identity, transitive_package));
     // The catalog describes two edges. A truncated supplier pool must fail.
     let invalid_span: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked,
         @suppliers[..],
-        root_pkg,
+        root_package,
         @descriptions[..],
         @suppliers[..1],
         @assumption_pool[..],
@@ -582,7 +582,7 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     let untrusted: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked,
         @suppliers[..],
-        root_pkg,
+        root_package,
         @descriptions[..],
         @suppliers[..],
         @assumption_pool[..],
@@ -1062,11 +1062,11 @@ public machine test_facade_entrypoints_wiring()
     require_true(linux_target.ok && linux_target.halt_value == 0u8);
     let unknown_target: |facade|::TargetAdmissionResult = |entrypoints|::admit_deployment_target_name("unknown_target", true);
     require_true(!unknown_target.ok && unknown_target.halt_value == 1u8);
-    let unrestricted_diag: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_unrestricted());
-    require_true(!|outcome|::diagnostic_is_error(unrestricted_diag));
-    let unaccepted_diag: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_with_unaccepted_assumptions(1u64));
-    require_true(|outcome|::diagnostic_is_error(unaccepted_diag));
-    require_true(unaccepted_diag.message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
+    let unrestricted_diagnostic: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_unrestricted());
+    require_true(!|outcome|::diagnostic_is_error(unrestricted_diagnostic));
+    let unaccepted_diagnostic: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_with_unaccepted_assumptions(1u64));
+    require_true(|outcome|::diagnostic_is_error(unaccepted_diagnostic));
+    require_true(unaccepted_diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
 }
 
 public data FacadePipelineTestBuffers {
@@ -1187,7 +1187,7 @@ machine init_valid_application_manifest(
     manifest_buffers: @mutable |manifest_planner|::DynamicManifestBuffers,
     product_name: @[u8]
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |manifest_planner|::manifest_init(manifest);
@@ -1728,10 +1728,10 @@ machine fill_unbounded_facade_review_graph(
     match index < 40u64 {
         false -> {},
         true -> {
-            let pkg: |consent|::Digest32 = |consent|::digest32_filled((index + 1u64) as u8);
+            let package_digest: |consent|::Digest32 = |consent|::digest32_filled((index + 1u64) as u8);
             let subj: |consent|::Digest32 = |consent|::digest32_filled((index + 101u64) as u8);
             assumption_pool[index] = |consent|::ComponentAssumptionInput {
-                component: pkg,
+                component: package_digest,
                 assumption_id: 1000u64 + index,
                 bound_rows_hash: 2000u64 + index,
                 valid: true
@@ -1739,7 +1739,7 @@ machine fill_unbounded_facade_review_graph(
             match index < 20u64 {
                 true -> {
                     descriptions[index] = |facade|::ExportedComponentDescription {
-                        package_identity: pkg,
+                        package_identity: package_digest,
                         expected_subject: subj,
                         actual_subject: subj,
                         schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
@@ -1752,10 +1752,10 @@ machine fill_unbounded_facade_review_graph(
                 },
                 false -> {
                     let edge_slot: u64 = index - 20u64;
-                    let child_pkg: |consent|::Digest32 = |consent|::digest32_filled((edge_slot + 1u64) as u8);
-                    supplier_pool[edge_slot] = child_pkg;
+                    let child_package: |consent|::Digest32 = |consent|::digest32_filled((edge_slot + 1u64) as u8);
+                    supplier_pool[edge_slot] = child_package;
                     descriptions[index] = |facade|::ExportedComponentDescription {
-                        package_identity: pkg,
+                        package_identity: package_digest,
                         expected_subject: subj,
                         actual_subject: subj,
                         schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
@@ -1771,7 +1771,7 @@ machine fill_unbounded_facade_review_graph(
                         target_profile_id: 2u64,
                         is_independent_composition: true,
                         has_provider_package: true,
-                        provider_package: pkg
+                        provider_package: package_digest
                     };
                 }
             };
@@ -1790,10 +1790,10 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     mutable selections: [|facade|::SideTableProviderSelectionRow; 20];
     fill_unbounded_facade_review_graph(0u64, @mutable descriptions[..], @mutable supplier_pool[..], @mutable assumption_pool[..], @mutable selections[..]);
 
-    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(250u8);
-    let checked_hdr: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
+    let root_package: |consent|::Digest32 = |consent|::digest32_filled(250u8);
+    let checked_header: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
         has_subject: true,
-        subject: root_pkg,
+        subject: root_package,
         artifact_producer_trusted: true,
         independent_packages_valid: true,
         emits_component_description: true
@@ -1807,11 +1807,11 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 40];
 
     // 1. Positive twin: 20 direct suppliers (> 16 cap), 40 transitive packages & 40 assumptions (> 32 cap).
-    let ok_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
-        checked_hdr,
+    let success_reviewed_package_providers: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
+        checked_header,
         @selections[..],
         2u64,
-        root_pkg,
+        root_package,
         @descriptions[..],
         @supplier_pool[..],
         @assumption_pool[..],
@@ -1823,18 +1823,18 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
         @mutable direct_out[..],
         @mutable assumptions_out[..]
     );
-    require_true(ok_res.ok && ok_res.provider_selection_id == 909u64 && ok_res.direct_imported_count == 20u64 && ok_res.component_assumption_count == 40u64
-        && |consent|::digest32_equals(direct_out[0u64].package_identity, |consent|::digest32_filled(21u8)) && |consent|::digest32_equals(
-        direct_out[19u64].package_identity,
-        |consent|::digest32_filled(40u8)
-    ));
+    require_true(success_reviewed_package_providers.ok && success_reviewed_package_providers.provider_selection_id == 909u64 && success_reviewed_package_providers.direct_imported_count == 20u64
+        && success_reviewed_package_providers.component_assumption_count == 40u64 && |consent|::digest32_equals(
+        direct_out[0u64].package_identity,
+        |consent|::digest32_filled(21u8)
+    ) && |consent|::digest32_equals(direct_out[19u64].package_identity, |consent|::digest32_filled(40u8)));
 
     // 2. Negative twin: undersized imported_scratch fails closed with WORKLIST_CAPACITY_EXCEEDED.
-    let small_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
-        checked_hdr,
+    let small_result: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
+        checked_header,
         @selections[..],
         2u64,
-        root_pkg,
+        root_package,
         @descriptions[..],
         @supplier_pool[..],
         @assumption_pool[..],
@@ -1846,15 +1846,15 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
         @mutable direct_out[..],
         @mutable assumptions_out[..]
     );
-    require_true(!small_res.ok && small_res.diagnostic.message_code == |facade|::COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
+    require_true(!small_result.ok && small_result.diagnostic.message_code == |facade|::COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
 
     // 3. Negative twin: independent selection missing package owner fails closed.
     selections[5u64].has_provider_package = false;
-    let no_owner_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
-        checked_hdr,
+    let no_owner_result: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
+        checked_header,
         @selections[..],
         2u64,
-        root_pkg,
+        root_package,
         @descriptions[..],
         @supplier_pool[..],
         @assumption_pool[..],
@@ -1866,7 +1866,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
         @mutable direct_out[..],
         @mutable assumptions_out[..]
     );
-    require_true(!no_owner_res.ok && no_owner_res.diagnostic.message_code == |facade|::COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER);
+    require_true(!no_owner_result.ok && no_owner_result.diagnostic.message_code == |facade|::COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER);
 
     // 4. Positive + negative twin for verify_runtime_consent_slices over 40 component assumptions (> 32 cap).
     let empty_perms: [|consent|::RuntimeServicePermission; 0] = [];
@@ -1875,20 +1875,20 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     let empty_prop_perms: [|consent|::ServiceTerminalAuthorityPermission; 0] = [];
     let empty_spans: [|consent|::TextSpan; 0] = [];
     let empty_binds: [|consent|::AcceptedSemanticBindingSlice; 0] = [];
-    let empty_decls: [|consent|::RuntimeServiceDeclarationSlice; 0] = [];
+    let empty_declarations: [|consent|::RuntimeServiceDeclarationSlice; 0] = [];
     let empty_reqs: [|consent|::RuntimeServiceRequirementRow; 0] = [];
     mutable collected_assump_scratch: [|consent|::PackagePolicyComponentAssumption; 40];
     mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
     mutable collected_perms_scratch: [|consent|::RuntimeServicePermission; 4];
 
     let consent_ok: |consent|::ConsentComparisonResult = |entrypoints|::verify_runtime_consent_slices(
-        root_pkg,
+        root_package,
         2u64,
         @empty_perms[..],
         @assumptions_out[0u64..40u64],
         @empty_pool[..],
         true,
-        root_pkg,
+        root_package,
         2u64,
         @assumption_pool[..],
         @empty_grants[..],
@@ -1900,7 +1900,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
         @empty_prop_perms[..],
         @empty_spans[..],
         @empty_pool[..],
-        @empty_decls[..],
+        @empty_declarations[..],
         @empty_reqs[..],
         @empty_pool[..],
         @mutable collected_assump_scratch[..],
@@ -1912,13 +1912,13 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     // Negative twin: mismatching one of the 40 locked assumptions fails closed.
     assumptions_out[39u64].bound_rows_hash = 999999u64;
     let consent_mismatch: |consent|::ConsentComparisonResult = |entrypoints|::verify_runtime_consent_slices(
-        root_pkg,
+        root_package,
         2u64,
         @empty_perms[..],
         @assumptions_out[0u64..40u64],
         @empty_pool[..],
         true,
-        root_pkg,
+        root_package,
         2u64,
         @assumption_pool[..],
         @empty_grants[..],
@@ -1930,7 +1930,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
         @empty_prop_perms[..],
         @empty_spans[..],
         @empty_pool[..],
-        @empty_decls[..],
+        @empty_declarations[..],
         @empty_reqs[..],
         @empty_pool[..],
         @mutable collected_assump_scratch[..],
@@ -1953,10 +1953,10 @@ machine fill_sorted_and_reversed_catalog(
     match index < 48u64 {
         false -> {},
         true -> {
-            let pkg: |consent|::Digest32 = |consent|::digest32_filled((index + 1u64) as u8);
+            let package_digest: |consent|::Digest32 = |consent|::digest32_filled((index + 1u64) as u8);
             let subj: |consent|::Digest32 = |consent|::digest32_filled((index + 81u64) as u8);
             assump_pool[index] = |consent|::ComponentAssumptionInput {
-                component: pkg,
+                component: package_digest,
                 assumption_id: 5000u64 + index,
                 bound_rows_hash: 6000u64 + index,
                 valid: true
@@ -1968,7 +1968,7 @@ machine fill_sorted_and_reversed_catalog(
             let desc: |facade|::ExportedComponentDescription = match index < 16u64 {
                 true ->
                     |facade|::ExportedComponentDescription {
-                        package_identity: pkg,
+                        package_identity: package_digest,
                         expected_subject: subj,
                         actual_subject: subj,
                         schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
@@ -1984,7 +1984,7 @@ machine fill_sorted_and_reversed_catalog(
                             let entry: u64 = index - 16u64;
                             sup_pool[entry] = |consent|::digest32_filled((entry + 1u64) as u8);
                             |facade|::ExportedComponentDescription {
-                                package_identity: pkg,
+                                package_identity: package_digest,
                                 expected_subject: subj,
                                 actual_subject: subj,
                                 schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
@@ -2000,7 +2000,7 @@ machine fill_sorted_and_reversed_catalog(
                             sup_pool[base] = |consent|::digest32_filled((index - 16u64 + 1u64) as u8);
                             sup_pool[base + 1u64] = |consent|::digest32_filled(1u8);
                             |facade|::ExportedComponentDescription {
-                                package_identity: pkg,
+                                package_identity: package_digest,
                                 expected_subject: subj,
                                 actual_subject: subj,
                                 schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
@@ -2052,10 +2052,10 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     mutable direct_16: [|consent|::Digest32; 16];
     fill_direct_16(0u64, @mutable direct_16[..]);
 
-    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(251u8);
-    let checked_hdr: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
+    let root_package: |consent|::Digest32 = |consent|::digest32_filled(251u8);
+    let checked_header: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
         has_subject: true,
-        subject: root_pkg,
+        subject: root_package,
         artifact_producer_trusted: true,
         independent_packages_valid: true,
         emits_component_description: true
@@ -2068,10 +2068,10 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 48];
 
     // 1. Positive twin: strictly sorted catalog uses O(log C) binary search and resolves all 48 packages.
-    let sorted_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
-        checked_hdr,
+    let sorted_result: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked_header,
         @direct_16[..],
-        root_pkg,
+        root_package,
         @sorted_desc[..],
         @sup_pool[..],
         @assump_pool[..],
@@ -2082,19 +2082,19 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
         @mutable direct_out[..],
         @mutable assumptions_out[..]
     );
-    require_true(sorted_res.ok && sorted_res.direct_imported_count == 16u64 && sorted_res.component_assumption_count == 48u64 && |consent|::digest32_equals(
+    require_true(sorted_result.ok && sorted_result.direct_imported_count == 16u64 && sorted_result.component_assumption_count == 48u64 && |consent|::digest32_equals(
         direct_out[0u64].package_identity,
         |consent|::digest32_filled(33u8)
     ) && |consent|::digest32_equals(direct_out[15u64].package_identity, |consent|::digest32_filled(48u8)));
-    let pkg_hit: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(48u8));
-    let pkg_miss: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(200u8));
-    require_true(pkg_hit.found && pkg_hit.slot_index == 15u64 && !pkg_miss.found);
+    let package_hit: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(48u8));
+    let package_miss: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(200u8));
+    require_true(package_hit.found && package_hit.slot_index == 15u64 && !package_miss.found);
 
     // 2. Positive twin: reversed catalog with trailing invalid duplicate uses linear fallback and preserves first-match semantics.
-    let rev_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
-        checked_hdr,
+    let reversed_catalog_result: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked_header,
         @direct_16[..],
-        root_pkg,
+        root_package,
         @rev_desc[..],
         @sup_pool[..],
         @assump_pool[..],
@@ -2105,14 +2105,14 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
         @mutable direct_out[..],
         @mutable assumptions_out[..]
     );
-    require_true(rev_res.ok && rev_res.direct_imported_count == 16u64 && rev_res.component_assumption_count == 48u64);
+    require_true(reversed_catalog_result.ok && reversed_catalog_result.direct_imported_count == 16u64 && reversed_catalog_result.component_assumption_count == 48u64);
 
     // 3. Negative twin: missing package fails closed in both sorted binary search and unsorted linear fallback.
     let missing_direct: [|consent|::Digest32; 1] = [|consent|::digest32_filled(200u8)];
     let sorted_miss: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
-        checked_hdr,
+        checked_header,
         @missing_direct[..],
-        root_pkg,
+        root_package,
         @sorted_desc[..],
         @sup_pool[..],
         @assump_pool[..],
@@ -2126,9 +2126,9 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     require_true(!sorted_miss.ok && sorted_miss.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION);
 
     let rev_miss: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
-        checked_hdr,
+        checked_header,
         @missing_direct[..],
-        root_pkg,
+        root_package,
         @rev_desc[..],
         @sup_pool[..],
         @assump_pool[..],
@@ -2150,12 +2150,12 @@ public machine test_facade_delta_admission_routing()
     mutable offsets: [u32; 4] = zero_value::<[u32; 4]>();
     mutable cursors: [u32; 3] = zero_value::<[u32; 3]>();
     mutable callers: [u32; 1] = zero_value::<[u32; 1]>();
-    require_true(|csr|::csr_begin_count(3u32, @mutable offsets[..]).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_count(3u32, @mutable offsets[..], 1u32).code == |csr|::CSR_OK);
-    mutable rev_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
-    require_true(|csr|::csr_start_fill(3u32, @mutable offsets[..], @mutable cursors[..], 1u64, @mutable rev_hdr).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_push_u32(@rev_hdr, @offsets[..], @mutable cursors[..], @mutable callers[..], 1u32, 0u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_finish(@rev_hdr, @offsets[..], @cursors[..]).code == |csr|::CSR_OK);
+    require_true(|csr_table|::csr_begin_count(3u32, @mutable offsets[..]).code == |csr_table|::CSR_OK);
+    require_true(|csr_table|::csr_count(3u32, @mutable offsets[..], 1u32).code == |csr_table|::CSR_OK);
+    mutable reverse_callers_header: |csr_table|::CsrHeader = zero_value::<|csr_table|::CsrHeader>();
+    require_true(|csr_table|::csr_start_fill(3u32, @mutable offsets[..], @mutable cursors[..], 1u64, @mutable reverse_callers_header).code == |csr_table|::CSR_OK);
+    require_true(|csr_table|::csr_fill_push_u32(@reverse_callers_header, @offsets[..], @mutable cursors[..], @mutable callers[..], 1u32, 0u32).code == |csr_table|::CSR_OK);
+    require_true(|csr_table|::csr_fill_finish(@reverse_callers_header, @offsets[..], @cursors[..]).code == |csr_table|::CSR_OK);
 
     let base_abi: [u64; 3] = [101u64, 202u64, 303u64];
     let sig_abi: [u64; 3] = [101u64, 999u64, 303u64];
@@ -2167,7 +2167,7 @@ public machine test_facade_delta_admission_routing()
     let body_content: [[u8; 32]; 3] = [d1, d2, d1];
 
     mutable dirty_marks: [u32; 3] = zero_value::<[u32; 3]>();
-    mutable dirty_hdr: |em|::EpochMarksHeader = |em|::epoch_marks_new_zeroed(3u64);
+    mutable dirty_header: |epoch_marks|::EpochMarksHeader = |epoch_marks|::epoch_marks_new_zeroed(3u64);
     mutable verdicts: [u8; 3] = zero_value::<[u8; 3]>();
 
     // Body-only edit to 1: 0 callers invalidated.
@@ -2178,10 +2178,10 @@ public machine test_facade_delta_admission_routing()
         @base_abi[..],
         @base_content[..],
         @body_content[..],
-        @rev_hdr,
+        @reverse_callers_header,
         @offsets[..],
         @callers[..],
-        @mutable dirty_hdr,
+        @mutable dirty_header,
         @mutable dirty_marks[..],
         @mutable verdicts[..]
     );
@@ -2196,10 +2196,10 @@ public machine test_facade_delta_admission_routing()
         @sig_abi[..],
         @base_content[..],
         @body_content[..],
-        @rev_hdr,
+        @reverse_callers_header,
         @offsets[..],
         @callers[..],
-        @mutable dirty_hdr,
+        @mutable dirty_header,
         @mutable dirty_marks[..],
         @mutable verdicts[..]
     );
@@ -2214,10 +2214,10 @@ public machine test_facade_delta_admission_routing()
         @base_abi[..],
         @base_content[..],
         @base_content[..],
-        @rev_hdr,
+        @reverse_callers_header,
         @offsets[..],
         @callers[..],
-        @mutable dirty_hdr,
+        @mutable dirty_header,
         @mutable dirty_marks[..],
         @mutable verdicts[..]
     );

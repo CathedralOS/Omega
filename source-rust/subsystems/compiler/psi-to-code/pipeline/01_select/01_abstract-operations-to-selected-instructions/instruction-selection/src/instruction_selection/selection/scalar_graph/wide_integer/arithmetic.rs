@@ -25,7 +25,7 @@ pub(crate) fn emit_constant(
 ) -> Result<(), SelectedInstructionError> {
     let slot = ensure_wide_slot(builder, result.value, integer);
     let mut emitter = WideEmitter::new(builder, row, vec![result.value]);
-    let dst_ptr = emitter.slot_addr(slot)?;
+    let destination_pointer = emitter.slot_addr(slot)?;
     let limb_count = limbs(integer);
     let (low_word, high_word, ext) = match value {
         IntegerValue::Unsigned(unsigned_value) => {
@@ -38,9 +38,9 @@ pub(crate) fn emit_constant(
         }
     };
     let lo_reg = emitter.const_u64(low_word)?;
-    emitter.store_u64(dst_ptr, 0, lo_reg)?;
+    emitter.store_u64(destination_pointer, 0, lo_reg)?;
     let hi_reg = emitter.const_u64(high_word)?;
-    emitter.store_u64(dst_ptr, 8, hi_reg)?;
+    emitter.store_u64(destination_pointer, 8, hi_reg)?;
     if integer.bits() == 128 {
         let extension = if high_word == 0 {
             Some(IntegerSign::Unsigned)
@@ -52,10 +52,10 @@ pub(crate) fn emit_constant(
         emitter.remember_pair(result.value, [lo_reg, hi_reg], extension);
     }
     if limb_count > 2 {
-        let ext_reg = emitter.const_u64(ext)?;
-        emitter.fill_limbs(dst_ptr, 2, limb_count, ext_reg)?;
+        let ext_register = emitter.const_u64(ext)?;
+        emitter.fill_limbs(destination_pointer, 2, limb_count, ext_register)?;
     }
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
     builder
         .wide_definitions
         .push((result.value, slot, result.definition_site, integer));
@@ -77,27 +77,30 @@ pub(crate) fn emit_bitwise_binary(
     let (b_slot, _) = builder
         .resolve_wide(right)
         .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let destination_slot = ensure_wide_slot(builder, result.value, integer);
     let limb_count = limbs(integer);
 
     let mut emitter = WideEmitter::new(builder, row, vec![left, right, result.value]);
     let a_ptr = emitter.slot_addr(a_slot)?;
     let b_ptr = emitter.slot_addr(b_slot)?;
-    let dst_ptr = emitter.slot_addr(dst_slot)?;
+    let destination_pointer = emitter.slot_addr(destination_slot)?;
     if integer.bits() == 128 {
         let [left_low, left_high] = emitter.pair_input(left, a_ptr)?;
         let [right_low, right_high] = emitter.pair_input(right, b_ptr)?;
         let low_limb = emitter.bin(kind, left_low, right_low)?;
         let high_limb = emitter.bin(kind, left_high, right_high)?;
-        emitter.pair_output(result.value, dst_ptr, low_limb, high_limb)?;
-        builder
-            .wide_definitions
-            .push((result.value, dst_slot, result.definition_site, integer));
+        emitter.pair_output(result.value, destination_pointer, low_limb, high_limb)?;
+        builder.wide_definitions.push((
+            result.value,
+            destination_slot,
+            result.definition_site,
+            integer,
+        ));
         return Ok(());
     }
-    let (_, idx_ptr) = emitter.alloc_scratch(8)?;
+    let (_, index_pointer) = emitter.alloc_scratch(8)?;
     let zero = emitter.const_u64(0)?;
-    emitter.store_u64(idx_ptr, 0, zero)?;
+    emitter.store_u64(index_pointer, 0, zero)?;
 
     let prov = emitter.provenance.clone();
     operation_control::while_nonzero(
@@ -105,28 +108,31 @@ pub(crate) fn emit_bitwise_binary(
         row,
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(idx_ptr, 0)?;
+            let limb_index = sub.load_u64(index_pointer, 0)?;
             let limit = sub.const_u64(u64::from(limb_count))?;
             let cond = sub.ult(limb_index, limit)?;
             Ok(cond)
         },
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(idx_ptr, 0)?;
+            let limb_index = sub.load_u64(index_pointer, 0)?;
             let av = sub.load_limb(a_ptr, limb_index)?;
             let bv = sub.load_limb(b_ptr, limb_index)?;
             let rv = sub.bin(kind, av, bv)?;
-            sub.store_limb(dst_ptr, limb_index, rv)?;
+            sub.store_limb(destination_pointer, limb_index, rv)?;
             let one = sub.const_u64(1)?;
             let ni = sub.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-            sub.store_u64(idx_ptr, 0, ni)?;
+            sub.store_u64(index_pointer, 0, ni)?;
             Ok(())
         },
     )?;
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
-    builder
-        .wide_definitions
-        .push((result.value, dst_slot, result.definition_site, integer));
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder.wide_definitions.push((
+        result.value,
+        destination_slot,
+        result.definition_site,
+        integer,
+    ));
     Ok(())
 }
 
@@ -140,15 +146,15 @@ pub(crate) fn emit_bitwise_not(
     let (a_slot, _) = builder
         .resolve_wide(operand)
         .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let destination_slot = ensure_wide_slot(builder, result.value, integer);
     let limb_count = limbs(integer);
 
     let mut emitter = WideEmitter::new(builder, row, vec![operand, result.value]);
     let a_ptr = emitter.slot_addr(a_slot)?;
-    let dst_ptr = emitter.slot_addr(dst_slot)?;
-    let (_, idx_ptr) = emitter.alloc_scratch(8)?;
+    let destination_pointer = emitter.slot_addr(destination_slot)?;
+    let (_, index_pointer) = emitter.alloc_scratch(8)?;
     let zero = emitter.const_u64(0)?;
-    emitter.store_u64(idx_ptr, 0, zero)?;
+    emitter.store_u64(index_pointer, 0, zero)?;
 
     let prov = emitter.provenance.clone();
     operation_control::while_nonzero(
@@ -156,27 +162,30 @@ pub(crate) fn emit_bitwise_not(
         row,
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(idx_ptr, 0)?;
+            let limb_index = sub.load_u64(index_pointer, 0)?;
             let limit = sub.const_u64(u64::from(limb_count))?;
             let cond = sub.ult(limb_index, limit)?;
             Ok(cond)
         },
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(idx_ptr, 0)?;
+            let limb_index = sub.load_u64(index_pointer, 0)?;
             let av = sub.load_limb(a_ptr, limb_index)?;
             let rv = sub.not(av)?;
-            sub.store_limb(dst_ptr, limb_index, rv)?;
+            sub.store_limb(destination_pointer, limb_index, rv)?;
             let one = sub.const_u64(1)?;
             let ni = sub.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-            sub.store_u64(idx_ptr, 0, ni)?;
+            sub.store_u64(index_pointer, 0, ni)?;
             Ok(())
         },
     )?;
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
-    builder
-        .wide_definitions
-        .push((result.value, dst_slot, result.definition_site, integer));
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder.wide_definitions.push((
+        result.value,
+        destination_slot,
+        result.definition_site,
+        integer,
+    ));
     Ok(())
 }
 
@@ -186,10 +195,10 @@ pub(crate) fn emit_negate_in_place(
     limbs_pointer: VirtualRegisterId,
     limb_count: u32,
 ) -> Result<(), SelectedInstructionError> {
-    let (_, state_ptr) = emitter.alloc_scratch(16)?; // [0]: idx, [8]: borrow
+    let (_, state_pointer) = emitter.alloc_scratch(16)?; // [0]: idx, [8]: borrow
     let zero = emitter.const_u64(0)?;
-    emitter.store_u64(state_ptr, 0, zero)?;
-    emitter.store_u64(state_ptr, 8, zero)?;
+    emitter.store_u64(state_pointer, 0, zero)?;
+    emitter.store_u64(state_pointer, 8, zero)?;
     let row = emitter.row;
     let prov = emitter.provenance.clone();
     operation_control::while_nonzero(
@@ -197,15 +206,15 @@ pub(crate) fn emit_negate_in_place(
         row,
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(state_ptr, 0)?;
+            let limb_index = sub.load_u64(state_pointer, 0)?;
             let limit = sub.const_u64(u64::from(limb_count))?;
             let cond = sub.ult(limb_index, limit)?;
             Ok(cond)
         },
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(state_ptr, 0)?;
-            let bin = sub.load_u64(state_ptr, 8)?;
+            let limb_index = sub.load_u64(state_pointer, 0)?;
+            let bin = sub.load_u64(state_pointer, 8)?;
             let limb_value = sub.load_limb(limbs_pointer, limb_index)?;
             let zero = sub.const_u64(0)?;
             let d1 = sub.bin(
@@ -218,10 +227,10 @@ pub(crate) fn emit_negate_in_place(
             let b2 = sub.ult(d1, bin)?;
             let bout = sub.bin(SelectedInstructionKind::BitwiseOrI64, b1, b2)?;
             sub.store_limb(limbs_pointer, limb_index, d2)?;
-            sub.store_u64(state_ptr, 8, bout)?;
+            sub.store_u64(state_pointer, 8, bout)?;
             let one = sub.const_u64(1)?;
             let ni = sub.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-            sub.store_u64(state_ptr, 0, ni)?;
+            sub.store_u64(state_pointer, 0, ni)?;
             Ok(())
         },
     )
@@ -243,14 +252,14 @@ pub(crate) fn emit_add_sub(
     let (b_slot, _) = builder
         .resolve_wide(right)
         .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let destination_slot = ensure_wide_slot(builder, result.value, integer);
     let limb_count = limbs(integer);
     let signed = integer.sign() == IntegerSign::Signed;
 
     let mut emitter = WideEmitter::new(builder, row, vec![left, right, result.value]);
     let a_ptr = emitter.slot_addr(a_slot)?;
     let b_ptr = emitter.slot_addr(b_slot)?;
-    let dst_ptr = emitter.slot_addr(dst_slot)?;
+    let destination_pointer = emitter.slot_addr(destination_slot)?;
     // A full two-word result only needs the carry from the low word.
     if integer.bits() == 128 && matches!(policy, WidePolicy::Wrapping | WidePolicy::Exact) {
         use SelectedInstructionKind::{WrappingAddI64, WrappingSubtractI64};
@@ -269,16 +278,19 @@ pub(crate) fn emit_add_sub(
         };
         let high = emitter.bin(operation, xh, yh)?;
         let high_limb = emitter.bin(operation, high, carry)?;
-        emitter.pair_output(result.value, dst_ptr, low_limb, high_limb)?;
-        builder
-            .wide_definitions
-            .push((result.value, dst_slot, result.definition_site, integer));
+        emitter.pair_output(result.value, destination_pointer, low_limb, high_limb)?;
+        builder.wide_definitions.push((
+            result.value,
+            destination_slot,
+            result.definition_site,
+            integer,
+        ));
         return Ok(());
     }
-    let (_, state_ptr) = emitter.alloc_scratch(16)?; // [0]: idx, [8]: carry/borrow
+    let (_, state_pointer) = emitter.alloc_scratch(16)?; // [0]: idx, [8]: carry/borrow
     let zero = emitter.const_u64(0)?;
-    emitter.store_u64(state_ptr, 0, zero)?;
-    emitter.store_u64(state_ptr, 8, zero)?;
+    emitter.store_u64(state_pointer, 0, zero)?;
+    emitter.store_u64(state_pointer, 8, zero)?;
 
     let sa = if signed && matches!(policy, WidePolicy::Saturating | WidePolicy::Trapping) {
         Some(emitter.sign_bit(a_ptr, integer)?)
@@ -297,15 +309,15 @@ pub(crate) fn emit_add_sub(
         row,
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(state_ptr, 0)?;
+            let limb_index = sub.load_u64(state_pointer, 0)?;
             let limit = sub.const_u64(u64::from(limb_count))?;
             let cond = sub.ult(limb_index, limit)?;
             Ok(cond)
         },
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(state_ptr, 0)?;
-            let cin = sub.load_u64(state_ptr, 8)?;
+            let limb_index = sub.load_u64(state_pointer, 0)?;
+            let cin = sub.load_u64(state_pointer, 8)?;
             let av = sub.load_limb(a_ptr, limb_index)?;
             let bv = sub.load_limb(b_ptr, limb_index)?;
             let (out, cout) = if !is_sub {
@@ -323,21 +335,21 @@ pub(crate) fn emit_add_sub(
                 let borrow_out = sub.bin(SelectedInstructionKind::BitwiseOrI64, b1, b2)?;
                 (d2, borrow_out)
             };
-            sub.store_limb(dst_ptr, limb_index, out)?;
-            sub.store_u64(state_ptr, 8, cout)?;
+            sub.store_limb(destination_pointer, limb_index, out)?;
+            sub.store_u64(state_pointer, 8, cout)?;
             let one = sub.const_u64(1)?;
             let ni = sub.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-            sub.store_u64(state_ptr, 0, ni)?;
+            sub.store_u64(state_pointer, 0, ni)?;
             Ok(())
         },
     )?;
 
     if matches!(policy, WidePolicy::Saturating | WidePolicy::Trapping) {
         let ovf = if !signed {
-            let carry_out = emitter.load_u64(state_ptr, 8)?;
+            let carry_out = emitter.load_u64(state_pointer, 8)?;
             let remainder_bits = integer.bits() % 64;
             if !is_sub && remainder_bits != 0 {
-                let raw_top = emitter.load_u64(dst_ptr, (limb_count - 1) * 8)?;
+                let raw_top = emitter.load_u64(destination_pointer, (limb_count - 1) * 8)?;
                 let sh = emitter.const_u64(u64::from(remainder_bits))?;
                 let high_bits =
                     emitter.bin(SelectedInstructionKind::WrappingShiftRightU64, raw_top, sh)?;
@@ -348,10 +360,10 @@ pub(crate) fn emit_add_sub(
                 carry_out
             }
         } else {
-            emitter.canonicalize_top_limb(dst_ptr, integer)?;
+            emitter.canonicalize_top_limb(destination_pointer, integer)?;
             let sa = sa.ok_or_else(SelectedInstructionError::custody)?;
             let sb = sb.ok_or_else(SelectedInstructionError::custody)?;
-            let sr = emitter.sign_bit(dst_ptr, integer)?;
+            let sr = emitter.sign_bit(destination_pointer, integer)?;
             let input_cond = if !is_sub {
                 emitter.eq(sa, sb)?
             } else {
@@ -372,9 +384,9 @@ pub(crate) fn emit_add_sub(
                 sub.next_scratch_slot = *next_slot2;
                 if !signed {
                     if is_sub {
-                        sub.write_min(dst_ptr, integer)?;
+                        sub.write_min(destination_pointer, integer)?;
                     } else {
-                        sub.write_max(dst_ptr, integer)?;
+                        sub.write_max(destination_pointer, integer)?;
                     }
                 } else {
                     let sa = sa_val.ok_or_else(SelectedInstructionError::custody)?;
@@ -385,14 +397,14 @@ pub(crate) fn emit_add_sub(
                     operation_control::when_nonzero(sub.builder, row, sa, |builder| {
                         let mut sub_emitter = WideEmitter::sub(builder, row, prov3.clone(), 0);
                         sub_emitter.next_scratch_slot = *s3;
-                        sub_emitter.write_min(dst_ptr, integer)?;
+                        sub_emitter.write_min(destination_pointer, integer)?;
                         *s3 = sub_emitter.next_scratch_slot;
                         Ok(())
                     })?;
                     operation_control::when_nonzero(sub.builder, row, is_pos, |builder| {
                         let mut sub_emitter = WideEmitter::sub(builder, row, prov3.clone(), 0);
                         sub_emitter.next_scratch_slot = *s3;
-                        sub_emitter.write_max(dst_ptr, integer)?;
+                        sub_emitter.write_max(destination_pointer, integer)?;
                         *s3 = sub_emitter.next_scratch_slot;
                         Ok(())
                     })?;
@@ -403,10 +415,13 @@ pub(crate) fn emit_add_sub(
         }
     }
 
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
-    builder
-        .wide_definitions
-        .push((result.value, dst_slot, result.definition_site, integer));
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder.wide_definitions.push((
+        result.value,
+        destination_slot,
+        result.definition_site,
+        integer,
+    ));
     Ok(())
 }
 
@@ -472,7 +487,7 @@ pub(crate) fn emit_multiply(
     let (b_slot, _) = builder
         .resolve_wide(right)
         .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let destination_slot = ensure_wide_slot(builder, result.value, integer);
     let limb_count = limbs(integer);
     let bytes = slot_bytes(integer);
     let signed = integer.sign() == IntegerSign::Signed;
@@ -481,7 +496,7 @@ pub(crate) fn emit_multiply(
     let mut emitter = WideEmitter::new(builder, row, vec![left, right, result.value]);
     let a_orig = emitter.slot_addr(a_slot)?;
     let b_orig = emitter.slot_addr(b_slot)?;
-    let dst_ptr = emitter.slot_addr(dst_slot)?;
+    let destination_pointer = emitter.slot_addr(destination_slot)?;
 
     // Modulo 2^128, the high-high term vanishes. The low words are
     // unsigned even for signed two's-complement operands.
@@ -570,10 +585,13 @@ pub(crate) fn emit_multiply(
                 (None, None) => product_high,
             }
         };
-        emitter.pair_output(result.value, dst_ptr, product_low, high)?;
-        builder
-            .wide_definitions
-            .push((result.value, dst_slot, result.definition_site, integer));
+        emitter.pair_output(result.value, destination_pointer, product_low, high)?;
+        builder.wide_definitions.push((
+            result.value,
+            destination_slot,
+            result.definition_site,
+            integer,
+        ));
         return Ok(());
     }
 
@@ -611,13 +629,13 @@ pub(crate) fn emit_multiply(
     } else {
         limb_count
     };
-    let (_, prod_ptr) = emitter.alloc_scratch(prod_limbs * 8)?;
+    let (_, prod_pointer) = emitter.alloc_scratch(prod_limbs * 8)?;
     let zero = emitter.const_u64(0)?;
-    emitter.fill_limbs(prod_ptr, 0, prod_limbs, zero)?;
+    emitter.fill_limbs(prod_pointer, 0, prod_limbs, zero)?;
 
     // state_ptr: [0]=i, [8]=j, [16]=carry
-    let (_, state_ptr) = emitter.alloc_scratch(24)?;
-    emitter.store_u64(state_ptr, 0, zero)?;
+    let (_, state_pointer) = emitter.alloc_scratch(24)?;
+    emitter.store_u64(state_pointer, 0, zero)?;
 
     let prov = emitter.provenance.clone();
     operation_control::while_nonzero(
@@ -625,7 +643,7 @@ pub(crate) fn emit_multiply(
         row,
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub.load_u64(state_ptr, 0)?;
+            let limb_index = sub.load_u64(state_pointer, 0)?;
             let limit = sub.const_u64(u64::from(limb_count))?;
             let cond = sub.ult(limb_index, limit)?;
             Ok(cond)
@@ -633,15 +651,15 @@ pub(crate) fn emit_multiply(
         |builder| {
             let mut sub = WideEmitter::sub(builder, row, prov.clone(), 0);
             let zero = sub.const_u64(0)?;
-            sub.store_u64(state_ptr, 8, zero)?;
-            sub.store_u64(state_ptr, 16, zero)?;
+            sub.store_u64(state_pointer, 8, zero)?;
+            sub.store_u64(state_pointer, 16, zero)?;
             operation_control::while_nonzero(
                 builder,
                 row,
                 |builder| {
                     let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                    let limb_index = sub_emitter.load_u64(state_ptr, 0)?;
-                    let inner_index = sub_emitter.load_u64(state_ptr, 8)?;
+                    let limb_index = sub_emitter.load_u64(state_pointer, 0)?;
+                    let inner_index = sub_emitter.load_u64(state_pointer, 8)?;
                     let j_limit = if need_full {
                         sub_emitter.const_u64(u64::from(limb_count))?
                     } else {
@@ -657,9 +675,9 @@ pub(crate) fn emit_multiply(
                 },
                 |builder| {
                     let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                    let limb_index = sub_emitter.load_u64(state_ptr, 0)?;
-                    let inner_index = sub_emitter.load_u64(state_ptr, 8)?;
-                    let carry = sub_emitter.load_u64(state_ptr, 16)?;
+                    let limb_index = sub_emitter.load_u64(state_pointer, 0)?;
+                    let inner_index = sub_emitter.load_u64(state_pointer, 8)?;
+                    let carry = sub_emitter.load_u64(state_pointer, 16)?;
                     let av = sub_emitter.load_limb(a_ptr, limb_index)?;
                     let bv = sub_emitter.load_limb(b_ptr, inner_index)?;
                     let (low_limb, high_limb) = mul64_wide(&mut sub_emitter, av, bv)?;
@@ -668,7 +686,7 @@ pub(crate) fn emit_multiply(
                         limb_index,
                         inner_index,
                     )?;
-                    let current_product = sub_emitter.load_limb(prod_ptr, ij)?;
+                    let current_product = sub_emitter.load_limb(prod_pointer, ij)?;
 
                     let sum1 = sub_emitter.bin(
                         SelectedInstructionKind::WrappingAddI64,
@@ -684,42 +702,45 @@ pub(crate) fn emit_multiply(
                     let next_carry =
                         sub_emitter.bin(SelectedInstructionKind::WrappingAddI64, hi1, c2)?;
 
-                    sub_emitter.store_limb(prod_ptr, ij, sum2)?;
-                    sub_emitter.store_u64(state_ptr, 16, next_carry)?;
+                    sub_emitter.store_limb(prod_pointer, ij, sum2)?;
+                    sub_emitter.store_u64(state_pointer, 16, next_carry)?;
                     let one = sub_emitter.const_u64(1)?;
                     let nj = sub_emitter.bin(
                         SelectedInstructionKind::WrappingAddI64,
                         inner_index,
                         one,
                     )?;
-                    sub_emitter.store_u64(state_ptr, 8, nj)?;
+                    sub_emitter.store_u64(state_pointer, 8, nj)?;
                     Ok(())
                 },
             )?;
             if need_full {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                let limb_index = sub_emitter.load_u64(state_ptr, 0)?;
+                let limb_index = sub_emitter.load_u64(state_pointer, 0)?;
                 let nn = sub_emitter.const_u64(u64::from(limb_count))?;
                 let i_plus_n =
                     sub_emitter.bin(SelectedInstructionKind::WrappingAddI64, limb_index, nn)?;
-                let carry = sub_emitter.load_u64(state_ptr, 16)?;
-                sub_emitter.store_limb(prod_ptr, i_plus_n, carry)?;
+                let carry = sub_emitter.load_u64(state_pointer, 16)?;
+                sub_emitter.store_limb(prod_pointer, i_plus_n, carry)?;
             }
             let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-            let limb_index = sub_emitter.load_u64(state_ptr, 0)?;
+            let limb_index = sub_emitter.load_u64(state_pointer, 0)?;
             let one = sub_emitter.const_u64(1)?;
             let ni = sub_emitter.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-            sub_emitter.store_u64(state_ptr, 0, ni)?;
+            sub_emitter.store_u64(state_pointer, 0, ni)?;
             Ok(())
         },
     )?;
 
     if !need_full {
-        emitter.copy_limbs(prod_ptr, dst_ptr, limb_count)?;
-        emitter.canonicalize_top_limb(dst_ptr, integer)?;
-        builder
-            .wide_definitions
-            .push((result.value, dst_slot, result.definition_site, integer));
+        emitter.copy_limbs(prod_pointer, destination_pointer, limb_count)?;
+        emitter.canonicalize_top_limb(destination_pointer, integer)?;
+        builder.wide_definitions.push((
+            result.value,
+            destination_slot,
+            result.definition_site,
+            integer,
+        ));
         return Ok(());
     }
 
@@ -744,7 +765,7 @@ pub(crate) fn emit_multiply(
         |builder| {
             let mut sub_emitter = WideEmitter::sub(builder, row, prov2.clone(), 0);
             let limb_index = sub_emitter.load_u64(ovf_state, 0)?;
-            let limb_value = sub_emitter.load_limb(prod_ptr, limb_index)?;
+            let limb_value = sub_emitter.load_limb(prod_pointer, limb_index)?;
             let zero = sub_emitter.const_u64(0)?;
             let nz = sub_emitter.ne(limb_value, zero)?;
             let current_overflow = sub_emitter.load_u64(ovf_state, 8)?;
@@ -761,7 +782,7 @@ pub(crate) fn emit_multiply(
     let remainder_bits = integer.bits() % 64;
     if !signed {
         if remainder_bits != 0 {
-            let top = emitter.load_u64(prod_ptr, (limb_count - 1) * 8)?;
+            let top = emitter.load_u64(prod_pointer, (limb_count - 1) * 8)?;
             let sh = emitter.const_u64(u64::from(remainder_bits))?;
             let high_bits = emitter.bin(SelectedInstructionKind::WrappingShiftRightU64, top, sh)?;
             let zero = emitter.const_u64(0)?;
@@ -777,28 +798,28 @@ pub(crate) fn emit_multiply(
     } else {
         // Signed magnitude limit: 2^(W-1) if result_neg == 1, else 2^(W-1) - 1.
         let rneg = result_neg.ok_or_else(SelectedInstructionError::custody)?;
-        let top = emitter.load_u64(prod_ptr, (limb_count - 1) * 8)?;
+        let top = emitter.load_u64(prod_pointer, (limb_count - 1) * 8)?;
         let limit_top = if remainder_bits == 0 {
             1u64 << 63
         } else {
             1u64 << (remainder_bits - 1)
         };
-        let lim_reg = emitter.const_u64(limit_top)?;
+        let limit_register = emitter.const_u64(limit_top)?;
         // If top > limit_top -> overflow.
-        let gt_lim = emitter.ult(lim_reg, top)?;
+        let above_limit = emitter.ult(limit_register, top)?;
         let current_overflow = emitter.load_u64(ovf_state, 8)?;
         let next = emitter.bin(
             SelectedInstructionKind::BitwiseOrI64,
             current_overflow,
-            gt_lim,
+            above_limit,
         )?;
         emitter.store_u64(ovf_state, 8, next)?;
 
         // If top == limit_top: valid ONLY if rneg == 1 AND all lower limbs [0..n-1] == 0.
-        let eq_lim = emitter.eq(top, lim_reg)?;
+        let at_limit = emitter.eq(top, limit_register)?;
         let prov3 = emitter.provenance.clone();
         let s3 = &mut emitter.next_scratch_slot;
-        operation_control::when_nonzero(emitter.builder, row, eq_lim, |builder| {
+        operation_control::when_nonzero(emitter.builder, row, at_limit, |builder| {
             let mut sub_emitter = WideEmitter::sub(builder, row, prov3.clone(), 0);
             sub_emitter.next_scratch_slot = *s3;
             let zero = sub_emitter.const_u64(0)?;
@@ -820,7 +841,7 @@ pub(crate) fn emit_multiply(
                 |builder| {
                     let mut inner_emitter = WideEmitter::sub(builder, row, p4.clone(), 0);
                     let limb_index = inner_emitter.load_u64(low_state, 0)?;
-                    let limb_value = inner_emitter.load_limb(prod_ptr, limb_index)?;
+                    let limb_value = inner_emitter.load_limb(prod_pointer, limb_index)?;
                     let zero = inner_emitter.const_u64(0)?;
                     let nz = inner_emitter.ne(limb_value, zero)?;
                     let current_flag = inner_emitter.load_u64(low_state, 8)?;
@@ -853,28 +874,28 @@ pub(crate) fn emit_multiply(
     let ovf = emitter.load_u64(ovf_state, 8)?;
     if policy == WidePolicy::Trapping {
         emitter.trap_if_nonzero(ovf)?;
-        emitter.copy_limbs(prod_ptr, dst_ptr, limb_count)?;
+        emitter.copy_limbs(prod_pointer, destination_pointer, limb_count)?;
         if let Some(rneg) = result_neg {
             let prov3 = emitter.provenance.clone();
             let s3 = &mut emitter.next_scratch_slot;
             operation_control::when_nonzero(emitter.builder, row, rneg, |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov3.clone(), 0);
                 sub_emitter.next_scratch_slot = *s3;
-                emit_negate_in_place(&mut sub_emitter, dst_ptr, limb_count)?;
+                emit_negate_in_place(&mut sub_emitter, destination_pointer, limb_count)?;
                 *s3 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
         }
     } else {
         // Saturating
-        emitter.copy_limbs(prod_ptr, dst_ptr, limb_count)?;
+        emitter.copy_limbs(prod_pointer, destination_pointer, limb_count)?;
         if let Some(rneg) = result_neg {
             let prov3 = emitter.provenance.clone();
             let s3 = &mut emitter.next_scratch_slot;
             operation_control::when_nonzero(emitter.builder, row, rneg, |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov3.clone(), 0);
                 sub_emitter.next_scratch_slot = *s3;
-                emit_negate_in_place(&mut sub_emitter, dst_ptr, limb_count)?;
+                emit_negate_in_place(&mut sub_emitter, destination_pointer, limb_count)?;
                 *s3 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
@@ -892,29 +913,32 @@ pub(crate) fn emit_multiply(
                 operation_control::when_nonzero(sub_emitter.builder, row, rneg, |builder| {
                     let mut inner_emitter = WideEmitter::sub(builder, row, p4.clone(), 0);
                     inner_emitter.next_scratch_slot = *s4;
-                    inner_emitter.write_min(dst_ptr, integer)?;
+                    inner_emitter.write_min(destination_pointer, integer)?;
                     *s4 = inner_emitter.next_scratch_slot;
                     Ok(())
                 })?;
                 operation_control::when_nonzero(sub_emitter.builder, row, is_pos, |builder| {
                     let mut inner_emitter = WideEmitter::sub(builder, row, p4.clone(), 0);
                     inner_emitter.next_scratch_slot = *s4;
-                    inner_emitter.write_max(dst_ptr, integer)?;
+                    inner_emitter.write_max(destination_pointer, integer)?;
                     *s4 = inner_emitter.next_scratch_slot;
                     Ok(())
                 })?;
             } else {
-                sub_emitter.write_max(dst_ptr, integer)?;
+                sub_emitter.write_max(destination_pointer, integer)?;
             }
             *s3 = sub_emitter.next_scratch_slot;
             Ok(())
         })?;
     }
 
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
-    builder
-        .wide_definitions
-        .push((result.value, dst_slot, result.definition_site, integer));
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder.wide_definitions.push((
+        result.value,
+        destination_slot,
+        result.definition_site,
+        integer,
+    ));
     Ok(())
 }
 
@@ -935,7 +959,7 @@ pub(crate) fn emit_div_rem(
     let (b_slot, _) = builder
         .resolve_wide(right)
         .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let destination_slot = ensure_wide_slot(builder, result.value, integer);
     let limb_count = limbs(integer);
     let bytes = slot_bytes(integer);
     let bits = u64::from(integer.bits());
@@ -944,7 +968,7 @@ pub(crate) fn emit_div_rem(
     let mut emitter = WideEmitter::new(builder, row, vec![left, right, result.value]);
     let a_orig = emitter.slot_addr(a_slot)?;
     let b_orig = emitter.slot_addr(b_slot)?;
-    let dst_ptr = emitter.slot_addr(dst_slot)?;
+    let destination_pointer = emitter.slot_addr(destination_slot)?;
 
     // Check b == 0 for Trapping.
     if policy == WidePolicy::Trapping {
@@ -1018,8 +1042,8 @@ pub(crate) fn emit_div_rem(
                 let bv = sub_emitter.load_limb(b_orig, limb_index)?;
                 let neg1 = sub_emitter.const_u64(u64::MAX)?;
                 let b_ok = sub_emitter.eq(bv, neg1)?;
-                let last_idx = sub_emitter.const_u64(u64::from(limb_count - 1))?;
-                let is_last = sub_emitter.eq(limb_index, last_idx)?;
+                let last_index = sub_emitter.const_u64(u64::from(limb_count - 1))?;
+                let is_last = sub_emitter.eq(limb_index, last_index)?;
                 let exp_a = {
                     let zero = sub_emitter.const_u64(0)?;
                     let mt = sub_emitter.const_u64(min_top)?;
@@ -1094,11 +1118,11 @@ pub(crate) fn emit_div_rem(
         (None, None)
     };
 
-    let (_, quot_ptr) = emitter.alloc_scratch(bytes)?;
-    let (_, rem_ptr) = emitter.alloc_scratch(bytes)?;
+    let (_, quotient_pointer) = emitter.alloc_scratch(bytes)?;
+    let (_, rem_pointer) = emitter.alloc_scratch(bytes)?;
     let zero = emitter.const_u64(0)?;
-    emitter.fill_limbs(quot_ptr, 0, limb_count, zero)?;
-    emitter.fill_limbs(rem_ptr, 0, limb_count, zero)?;
+    emitter.fill_limbs(quotient_pointer, 0, limb_count, zero)?;
+    emitter.fill_limbs(rem_pointer, 0, limb_count, zero)?;
 
     // dstate: [0]=k (0..W), [8]=j (inner loop idx), [16]=carry/borrow, [24]=cmp_state (0=eq, 1=lt, 2=gt)
     let (_, dstate) = emitter.alloc_scratch(32)?;
@@ -1158,7 +1182,7 @@ pub(crate) fn emit_div_rem(
                     let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
                     let inner_index = sub_emitter.load_u64(dstate, 8)?;
                     let cin = sub_emitter.load_u64(dstate, 16)?;
-                    let rv = sub_emitter.load_limb(rem_ptr, inner_index)?;
+                    let rv = sub_emitter.load_limb(rem_pointer, inner_index)?;
                     let c63 = sub_emitter.const_u64(63)?;
                     let one = sub_emitter.const_u64(1)?;
                     let cout =
@@ -1166,7 +1190,7 @@ pub(crate) fn emit_div_rem(
                     let shl =
                         sub_emitter.bin(SelectedInstructionKind::WrappingShiftLeftI64, rv, one)?;
                     let new_r = sub_emitter.bin(SelectedInstructionKind::BitwiseOrI64, shl, cin)?;
-                    sub_emitter.store_limb(rem_ptr, inner_index, new_r)?;
+                    sub_emitter.store_limb(rem_pointer, inner_index, new_r)?;
                     sub_emitter.store_u64(dstate, 16, cout)?;
                     let nj = sub_emitter.bin(
                         SelectedInstructionKind::WrappingAddI64,
@@ -1219,7 +1243,7 @@ pub(crate) fn emit_div_rem(
                         one,
                     )?;
                     sub_emitter.store_u64(dstate, 8, limb_index)?;
-                    let rv = sub_emitter.load_limb(rem_ptr, limb_index)?;
+                    let rv = sub_emitter.load_limb(rem_pointer, limb_index)?;
                     let bv = sub_emitter.load_limb(ub_ptr, limb_index)?;
                     let lt = sub_emitter.ult(rv, bv)?;
                     let gt = sub_emitter.ult(bv, rv)?;
@@ -1260,7 +1284,7 @@ pub(crate) fn emit_div_rem(
                         let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
                         let inner_index = sub_emitter.load_u64(dstate, 8)?;
                         let bin = sub_emitter.load_u64(dstate, 16)?;
-                        let rv = sub_emitter.load_limb(rem_ptr, inner_index)?;
+                        let rv = sub_emitter.load_limb(rem_pointer, inner_index)?;
                         let bv = sub_emitter.load_limb(ub_ptr, inner_index)?;
                         let d1 = sub_emitter.bin(
                             SelectedInstructionKind::WrappingSubtractI64,
@@ -1276,7 +1300,7 @@ pub(crate) fn emit_div_rem(
                         let b2 = sub_emitter.ult(d1, bin)?;
                         let bout =
                             sub_emitter.bin(SelectedInstructionKind::BitwiseOrI64, b1, b2)?;
-                        sub_emitter.store_limb(rem_ptr, inner_index, d2)?;
+                        sub_emitter.store_limb(rem_pointer, inner_index, d2)?;
                         sub_emitter.store_u64(dstate, 16, bout)?;
                         let one = sub_emitter.const_u64(1)?;
                         let nj = sub_emitter.bin(
@@ -1292,9 +1316,9 @@ pub(crate) fn emit_div_rem(
                 let one = sub_emitter.const_u64(1)?;
                 let mask =
                     sub_emitter.bin(SelectedInstructionKind::WrappingShiftLeftI64, one, bit_pos)?;
-                let qv = sub_emitter.load_limb(quot_ptr, limb_idx)?;
+                let qv = sub_emitter.load_limb(quotient_pointer, limb_idx)?;
                 let qv = sub_emitter.bin(SelectedInstructionKind::BitwiseOrI64, qv, mask)?;
-                sub_emitter.store_limb(quot_ptr, limb_idx, qv)?;
+                sub_emitter.store_limb(quotient_pointer, limb_idx, qv)?;
                 Ok(())
             })?;
 
@@ -1308,7 +1332,7 @@ pub(crate) fn emit_div_rem(
     )?;
 
     if !is_rem {
-        emitter.copy_limbs(quot_ptr, dst_ptr, limb_count)?;
+        emitter.copy_limbs(quotient_pointer, destination_pointer, limb_count)?;
         if let (Some(sa), Some(sb)) = (sa, sb) {
             let neg_q = emitter.bin(SelectedInstructionKind::BitwiseXorI64, sa, sb)?;
             let prov2 = emitter.provenance.clone();
@@ -1316,20 +1340,20 @@ pub(crate) fn emit_div_rem(
             operation_control::when_nonzero(emitter.builder, row, neg_q, |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov2.clone(), 0);
                 sub_emitter.next_scratch_slot = *s2;
-                emit_negate_in_place(&mut sub_emitter, dst_ptr, limb_count)?;
+                emit_negate_in_place(&mut sub_emitter, destination_pointer, limb_count)?;
                 *s2 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
         }
     } else {
-        emitter.copy_limbs(rem_ptr, dst_ptr, limb_count)?;
+        emitter.copy_limbs(rem_pointer, destination_pointer, limb_count)?;
         if let Some(sa) = sa {
             let prov2 = emitter.provenance.clone();
             let s2 = &mut emitter.next_scratch_slot;
             operation_control::when_nonzero(emitter.builder, row, sa, |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov2.clone(), 0);
                 sub_emitter.next_scratch_slot = *s2;
-                emit_negate_in_place(&mut sub_emitter, dst_ptr, limb_count)?;
+                emit_negate_in_place(&mut sub_emitter, destination_pointer, limb_count)?;
                 *s2 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
@@ -1343,7 +1367,7 @@ pub(crate) fn emit_div_rem(
             operation_control::when_nonzero(emitter.builder, row, hit, |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov2.clone(), 0);
                 sub_emitter.next_scratch_slot = *s2;
-                sub_emitter.write_max(dst_ptr, integer)?;
+                sub_emitter.write_max(destination_pointer, integer)?;
                 *s2 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
@@ -1354,16 +1378,19 @@ pub(crate) fn emit_div_rem(
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov2.clone(), 0);
                 sub_emitter.next_scratch_slot = *s2;
                 let zero = sub_emitter.const_u64(0)?;
-                sub_emitter.fill_limbs(dst_ptr, 0, limb_count, zero)?;
+                sub_emitter.fill_limbs(destination_pointer, 0, limb_count, zero)?;
                 *s2 = sub_emitter.next_scratch_slot;
                 Ok(())
             })?;
         }
     }
 
-    emitter.canonicalize_top_limb(dst_ptr, integer)?;
-    builder
-        .wide_definitions
-        .push((result.value, dst_slot, result.definition_site, integer));
+    emitter.canonicalize_top_limb(destination_pointer, integer)?;
+    builder.wide_definitions.push((
+        result.value,
+        destination_slot,
+        result.definition_site,
+        integer,
+    ));
     Ok(())
 }

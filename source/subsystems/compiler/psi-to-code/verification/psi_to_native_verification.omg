@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Canonical native trust-boundary and stage-validator driver.
 //
 // Composes all 12 canonical ported verification subpackages under
@@ -14,9 +14,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
 use checks/stage_and_policy_verifier.omg as policy_verifier;
-use {provider_admission_callback_entries}/callback_entries.omg as ce;
+use {provider_admission_callback_entries}/callback_entries.omg;
 use {provider_admission_callback_entries}/index.omg as entry_index;
-use {provider_admission_static_interrupts}/static_interrupts.omg as si;
+use {provider_admission_static_interrupts}/static_interrupts.omg;
 use {published_object_verification}/verify_published_objects.omg as published_objects;
 use {published_object_verification}/published_objects.omg as published_objects_entry;
 use {published_object_verification}/geometry/backing_geometry.omg;
@@ -29,7 +29,7 @@ use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
-use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg;
 use {provider_admission_source_imports}/source_imports.omg as imports;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
@@ -242,41 +242,41 @@ public machine verify_installation_provider_and_binding_boundary(
     review_boundaries: @[|prov_admission|::BoundaryDeclRow],
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32],
-    interrupt_plan: |si|::InstallationPlan,
-    interrupt_reached: @[|si|::OperationSite],
-    interrupt_boundaries: @[|si|::BoundaryDecl],
-    interrupt_operations: @[|si|::ModuleOperation],
-    interrupt_registrations: @[|si|::CheckedRegistration],
-    interrupt_callbacks: @[|si|::CheckedCallback],
-    interrupt_helpers: @[|si|::AdmittedHelperRow],
-    interrupt_proposals: @[|si|::InstalledInterruptProposal],
-    entry_bodies: @[|ce|::CanonicalBody],
+    interrupt_plan: |static_interrupts|::InstallationPlan,
+    interrupt_reached: @[|static_interrupts|::OperationSite],
+    interrupt_boundaries: @[|static_interrupts|::BoundaryDecl],
+    interrupt_operations: @[|static_interrupts|::ModuleOperation],
+    interrupt_registrations: @[|static_interrupts|::CheckedRegistration],
+    interrupt_callbacks: @[|static_interrupts|::CheckedCallback],
+    interrupt_helpers: @[|static_interrupts|::AdmittedHelperRow],
+    interrupt_proposals: @[|static_interrupts|::InstalledInterruptProposal],
+    entry_bodies: @[|callback_entries|::CanonicalBody],
     entry_formals: @[u64],
-    entry_applications: @[|ce|::CallbackApplication],
-    entry_occurrences: @[|ce|::CallbackOccurrence],
+    entry_applications: @[|callback_entries|::CallbackApplication],
+    entry_occurrences: @[|callback_entries|::CallbackOccurrence],
     entry_thunk_formals: @[u64],
-    entry_parameters: @[|ce|::EntryParameterSpec],
-    entry_calling: @[|ce|::InstalledCalling],
-    entry_expected: @[|ce|::EntryParameterSpec],
-    entry_abis: @[|ce|::BoundaryAbiBinding],
-    entry_requests: @mutable [|ce|::EntryRequest],
+    entry_parameters: @[|callback_entries|::EntryParameterSpec],
+    entry_calling: @[|callback_entries|::InstalledCalling],
+    entry_expected: @[|callback_entries|::EntryParameterSpec],
+    entry_abis: @[|callback_entries|::BoundaryAbiBinding],
+    entry_requests: @mutable [|callback_entries|::EntryRequest],
     entry_body_index: @mutable [|entry_index|::Row],
     entry_placement_index: @mutable [|entry_index|::Row],
     entry_bindings: @mutable [|entry_index|::Row],
     entry_plans: @mutable [|entry_index|::Row],
     entry_scratch: @mutable [|entry_index|::Row],
-    entry_admitted: @mutable [|ce|::AdmittedEntry],
+    entry_admitted: @mutable [|callback_entries|::AdmittedEntry],
     entry_ordinals: @mutable [u64],
-    interrupt_registrars: @[|si|::SelectedRegistrar],
-    interrupt_binders: @[|si|::RegistrarBinder],
-    interrupt_boundary_index_scratch: @mutable [|si|::SiKeyIndex],
-    interrupt_reached_scratch: @mutable [|si|::OperationSite],
-    interrupt_covered_scratch: @mutable [|si|::OperationSite],
-    interrupt_operation_index_scratch: @mutable [|si|::SiSiteIndex],
-    interrupt_registration_index_scratch: @mutable [|si|::SiSiteIndex],
-    interrupt_callback_index_scratch: @mutable [|si|::SiCallbackIndex],
-    interrupt_admitted_applications_out: @mutable [|si|::SiKeyIndex],
-    interrupt_admitted_placements_out: @mutable [|si|::SiKeyIndex],
+    interrupt_registrars: @[|static_interrupts|::SelectedRegistrar],
+    interrupt_binders: @[|static_interrupts|::RegistrarBinder],
+    interrupt_boundary_index_scratch: @mutable [|static_interrupts|::SiKeyIndex],
+    interrupt_reached_scratch: @mutable [|static_interrupts|::OperationSite],
+    interrupt_covered_scratch: @mutable [|static_interrupts|::OperationSite],
+    interrupt_operation_index_scratch: @mutable [|static_interrupts|::SiSiteIndex],
+    interrupt_registration_index_scratch: @mutable [|static_interrupts|::SiSiteIndex],
+    interrupt_callback_index_scratch: @mutable [|static_interrupts|::SiCallbackIndex],
+    interrupt_admitted_applications_out: @mutable [|static_interrupts|::SiKeyIndex],
+    interrupt_admitted_placements_out: @mutable [|static_interrupts|::SiKeyIndex],
     provider_plan_psi: [u8; 32],
     provider_artifact_psi: [u8; 32],
     provider_candidates: @[|catalog|::CandidateRow],
@@ -285,7 +285,7 @@ public machine verify_installation_provider_and_binding_boundary(
     adapter_scratch: @mutable [|catalog|::SelectedAdapterRow],
     selected_providers: @mutable [|catalog|::CandidateRow],
     source_text: @[u8],
-    source_names: @[|seb|::Name],
+    source_names: @[|source_evaluated_bindings|::Name],
     source_boundaries: @[|imports|::BoundaryInfo],
     source_operations: @[|imports|::PlanOp],
     source_targets: @[|imports|::RequirementTarget],
@@ -301,11 +301,11 @@ public machine verify_installation_provider_and_binding_boundary(
     key_scratch: @mutable [|imports|::ExpectedReqKey],
     derived_mechanisms: @mutable [|imports|::AdmittedMechanismRow],
     derived_clocks: @mutable [u64],
-    selected_rows: @mutable [|seb|::PlanRow],
+    selected_rows: @mutable [|source_evaluated_bindings|::PlanRow],
     demand_keys: @mutable [u32],
-    source_settlements: @[|seb|::Settlement],
-    source_slots: @mutable [|seb|::Demand],
-    source_prepared: @mutable [|seb|::Settlement],
+    source_settlements: @[|source_evaluated_bindings|::Settlement],
+    source_slots: @mutable [|source_evaluated_bindings|::Demand],
+    source_prepared: @mutable [|source_evaluated_bindings|::Settlement],
     correspondence_input: |admission_verifier|::ProviderCorrespondenceInput,
     correspondence_plans: @[|prov_external|::PlanSummary],
     correspondence_provenance: @[|prov_boundary|::PlanProvenanceEntry],
@@ -353,7 +353,7 @@ public machine verify_installation_provider_and_binding_boundary(
     folded_dependencies: @[|provider_composition|::FoldedConstantDependencySpec],
     supplied_candidates: @[|provider_selections|::ProviderInstallationSelection]
 ) -> NativeVerificationVerdict
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
     requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64

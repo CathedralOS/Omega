@@ -663,10 +663,10 @@ fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() 
         "{pure_value}"
     );
 
-    let staged_app = staged.path().join("reviewed_service_rows");
-    fs::create_dir(&staged_app).unwrap();
+    let staged_application = staged.path().join("reviewed_service_rows");
+    fs::create_dir(&staged_application).unwrap();
     fs::write(
-        staged_app.join("build.omg"),
+        staged_application.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
@@ -679,7 +679,7 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
     fs::write(
-        staged_app.join("main.omg"),
+        staged_application.join("main.omg"),
         r#"use {reviewed_service}/operations.omg;
 Reader satisfies |operations|::Operations {
     machine read(value: i32) -> i32 reaches |operations|::ReadCapability { read_value_provider(value) }
@@ -704,7 +704,7 @@ machine entry_start() reaches |operations|::ReadCapability crashes? Trap {
     )
     .unwrap();
     fs::write(
-        staged_app.join("product.omg"),
+        staged_application.join("product.omg"),
         r#"use main.omg as product;
 use {reviewed_service}/operations.omg;
 use {omega}/build/dependency.omg;
@@ -734,8 +734,8 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
 
-    let app = project::omega(
-        &staged_app,
+    let application_output = project::omega(
+        &staged_application,
         &[
             "packages",
             "audit",
@@ -745,34 +745,34 @@ machine build(builder: @mutable BuildPlan) {
             "--details",
         ],
     );
-    let app_report = String::from_utf8(app.stdout).unwrap();
+    let application_report = String::from_utf8(application_output.stdout).unwrap();
     assert_eq!(
-        app.status.code(),
+        application_output.status.code(),
         Some(0),
-        "{app_report}{}",
-        String::from_utf8_lossy(&app.stderr)
+        "{application_report}{}",
+        String::from_utf8_lossy(&application_output.stderr)
     );
     assert!(
-        app_report.contains("fresh-analysis complete"),
-        "{app_report}"
+        application_report.contains("fresh-analysis complete"),
+        "{application_report}"
     );
     assert!(
-        app_report.contains(r#"provider-type "reviewed_service_rows"::"main.omg::Reader""#),
-        "{app_report}"
+        application_report.contains(r#"provider-type "reviewed_service_rows"::"main.omg::Reader""#),
+        "{application_report}"
     );
     assert!(
-        app_report.contains(
+        application_report.contains(
             r#"binding "reviewed_service"::"operations.omg::Operations::read" -> "reviewed_service_rows"::"main.omg::Reader::read" CheckedAdapter"#
         ),
-        "{app_report}"
+        "{application_report}"
     );
     assert!(
-        app_report.contains(
+        application_report.contains(
             r#"binding "reviewed_service"::"operations.omg::Operations::identity" -> "reviewed_service_rows"::"main.omg::Reader::identity" CheckedAdapter"#
         ),
-        "{app_report}"
+        "{application_report}"
     );
-    let read_method = app_report
+    let read_method = application_report
         .split_once(r#"method "read" "reviewed_service"::"operations.omg::Operations::read""#)
         .unwrap()
         .1
@@ -785,7 +785,7 @@ machine build(builder: @mutable BuildPlan) {
         ),
         "{read_method}"
     );
-    let identity_method = app_report
+    let identity_method = application_report
         .split_once(
             r#"method "identity" "reviewed_service"::"operations.omg::Operations::identity""#,
         )

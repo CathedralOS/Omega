@@ -234,7 +234,7 @@ mod tests {
         offset_value: u128,
         window_end: Option<(ValueId, ObligationId)>,
     ) -> AbstractFunction {
-        let param_val = ValueId::new(1).unwrap();
+        let parameter_value = ValueId::new(1).unwrap();
         let offset_val = ValueId::new(2).unwrap();
         let loaded_val = ValueId::new(3).unwrap();
         let ret_val = ValueId::new(4).unwrap();
@@ -247,7 +247,7 @@ mod tests {
             attachment: None,
             entry,
             parameters: std::sync::Arc::from([AbstractParameter {
-                value: param_val,
+                value: parameter_value,
                 scalar_type: ScalarType::Integer(source),
             }]),
             structural_parameters: std::sync::Arc::from([]),
@@ -267,7 +267,7 @@ mod tests {
                         psi_operation: op_id,
                         result: slot.clone(),
                         value: AbstractResult {
-                            value: param_val,
+                            value: parameter_value,
                             scalar_type: ScalarType::Integer(source),
                         },
                         range_obligation: None,

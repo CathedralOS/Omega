@@ -6,14 +6,21 @@ use {omega}/language/core/types/never.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 
-public machine reject(message: @[u8]) -> |never|::Never
-reaches |process|::StandardError + |process_exit|::ProcessExit {
+public machine reject(
+    message: @[u8]
+) -> |never|::Never
+    reaches |process|::StandardError + |process_exit|::ProcessExit
+{
     |stderr|::ErrorConsole::write_line(message);
     |process_exit|::ProcessExit::exit_process(1)
 }
 
-public machine byte() -> u8 blocks? terminates?
-reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+public machine byte(
+) -> u8
+    blocks?
+    terminates?
+    reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit
+{
     let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition next {
         |console|::ByteRead::Byte { value } -> value as u8,
@@ -22,51 +29,102 @@ reaches |process|::StandardInput + |process|::StandardError + |process_exit|::Pr
     }
 }
 
-public machine word() -> u32 blocks? terminates?
-reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
-    let a: u8 = blocks? byte();
-    let b: u8 = blocks? byte();
-    let c: u8 = blocks? byte();
-    let d: u8 = blocks? byte();
-    |codec|::u32_from_le_bytes(a, b, c, d)
+public machine word(
+) -> u32
+    blocks?
+    terminates?
+    reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit
+{
+    let least_significant_byte: u8 = blocks? byte();
+    let lower_middle_byte: u8 = blocks? byte();
+    let upper_middle_byte: u8 = blocks? byte();
+    let most_significant_byte: u8 = blocks? byte();
+    |codec|::u32_from_le_bytes(least_significant_byte, lower_middle_byte, upper_middle_byte, most_significant_byte)
 }
 
-public machine skip(count: u32) blocks? terminates?
-reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+public machine skip(
+    count: u32
+)
+    blocks?
+    terminates?
+    reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit
+{
     mutable scratch: [u8; 65536];
-    transition { _ -> blocks? scan(@mutable scratch, count) }
-    machine scan(scratch: @mutable [u8; 65536], remaining: u32) blocks? terminates? {
-        transition remaining > 0u32 { true -> blocks? next(scratch, remaining), _ -> done() }
+    transition {
+        _ -> blocks? scan(@mutable scratch, count)
     }
-    machine next(scratch: @mutable [u8; 65536], remaining: u32) requires remaining > 0u32 blocks? terminates? {
-        let want: u64 = match remaining >= 65536u32 { true -> 65536u64, _ -> remaining as u64 };
+
+    machine scan(
+        scratch: @mutable [u8; 65536],
+        remaining: u32
+    )
+        blocks?
+        terminates?
+    {
+        transition remaining > 0u32 {
+            true -> blocks? next(scratch, remaining),
+            _ -> done()
+        }
+    }
+
+    machine next(
+        scratch: @mutable [u8; 65536],
+        remaining: u32
+    )
+        requires remaining > 0u32
+        blocks?
+        terminates?
+    {
+        let want: u64 = match remaining >= 65536u32 {
+            true -> 65536u64,
+            _ -> remaining as u64
+        };
         let result: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable scratch[0..want]);
         transition result {
             |filesystem|::IoResult::Ok { count } -> blocks? advance(scratch, remaining, count),
             |filesystem|::IoResult::Error { .. } -> reject("source request read failed")
         }
     }
-    machine advance(scratch: @mutable [u8; 65536], remaining: u32, read_count: u64)
-    requires remaining > 0u32 blocks? terminates? {
+
+    machine advance(
+        scratch: @mutable [u8; 65536],
+        remaining: u32,
+        read_count: u64
+    )
+        requires remaining > 0u32
+        blocks?
+        terminates?
+    {
         transition read_count > 0u64 && read_count <= (remaining as u64) {
             true -> blocks? scan(scratch, remaining - (read_count as u32)),
             _ -> reject("truncated source request")
         }
     }
-    machine done() {}
+
+    machine done() {
+    }
 }
 
-public machine finish() blocks? terminates?
-reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+public machine finish()
+    blocks?
+    terminates?
+    reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit
+{
     let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition next {
         |console|::ByteRead::Eof -> done(),
         _ -> reject("deployment frame length differs from its header")
     }
-    machine done() {}
+
+    machine done() {
+    }
 }
 
-public machine emit(word: u32) reaches |process|::StandardOutput {
+public machine emit(
+    word: u32
+)
+    reaches |process|::StandardOutput
+{
     |console|::Console::write_byte((word & 255u32) as i32);
     |console|::Console::write_byte(((word >> 8u32) & 255u32) as i32);
     |console|::Console::write_byte(((word >> 16u32) & 255u32) as i32);

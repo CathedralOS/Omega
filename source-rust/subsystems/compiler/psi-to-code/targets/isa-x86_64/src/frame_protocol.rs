@@ -417,9 +417,9 @@ fn append_vex_xmm_memory_signed(
     // VEX.128.0F.WIG 10 /r (`vmovups xmm, m128`) or 11 /r (`vmovups m128, xmm`).
     // Used in AVX-proven Win64 prologues/epilogues so preserving `xmm6..xmm15`
     // does not trigger AVX-SSE transition penalties.
-    let reg_high = (number >> 3) & 1;
+    let register_high = (number >> 3) & 1;
     let base_high = (base >> 3) & 1;
-    let inverted_r = (!reg_high & 1) << 7;
+    let inverted_r = (!register_high & 1) << 7;
     if base_high == 0 {
         bytes.push(0xc5);
         bytes.push(inverted_r | 0x78);

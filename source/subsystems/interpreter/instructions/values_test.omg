@@ -1,6 +1,6 @@
 use {psi_declaration_encoding}/declarations/places.omg;
-use instructions/values.omg as vals;
-use {native_worker}/filesystem/host_filesystem.omg as nw_fs;
+use instructions/values.omg as scalar_values;
+use {native_worker}/filesystem/host_filesystem.omg;
 
 public trait ValueTests {
     machine run()
@@ -26,28 +26,28 @@ public machine test_exact_left_shift_checks_the_result()
 {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
-    let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 1, 0);
-    let max: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 8, 255, 0);
-    require_ok(|vals|::int_shift(max, one, unsigned, 8, false, false).status == |vals|::ARITH_TRAP);
-    let wrapped: |vals|::ArithResult = |vals|::int_shift(max, one, unsigned, 8, false, true);
-    require_ok(wrapped.status == |vals|::ARITH_OK && wrapped.val.lo == 254);
-    let right: |vals|::ArithResult = |vals|::int_shift(max, one, unsigned, 8, true, false);
-    require_ok(right.status == |vals|::ARITH_OK && right.val.lo == 127);
-    let high: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128, 0, 9223372036854775808u64);
-    require_ok(|vals|::int_shift(high, one, unsigned, 128, false, false).status == |vals|::ARITH_TRAP);
-    let count: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 64, 0);
-    let across: |vals|::ArithResult = |vals|::int_shift(one, count, unsigned, 128, false, false);
-    require_ok(across.status == |vals|::ARITH_OK && across.val.lo == 0 && across.val.hi == 1);
-    require_ok(|vals|::int_shift(one, count, unsigned, 64, false, false).status == |vals|::ARITH_TRAP);
+    let one: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 64, 1, 0);
+    let max: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 8, 255, 0);
+    require_ok(|scalar_values|::int_shift(max, one, unsigned, 8, false, false).status == |scalar_values|::ARITH_TRAP);
+    let wrapped: |scalar_values|::ArithResult = |scalar_values|::int_shift(max, one, unsigned, 8, false, true);
+    require_ok(wrapped.status == |scalar_values|::ARITH_OK && wrapped.val.lo == 254);
+    let right: |scalar_values|::ArithResult = |scalar_values|::int_shift(max, one, unsigned, 8, true, false);
+    require_ok(right.status == |scalar_values|::ARITH_OK && right.val.lo == 127);
+    let high: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 128, 0, 9223372036854775808u64);
+    require_ok(|scalar_values|::int_shift(high, one, unsigned, 128, false, false).status == |scalar_values|::ARITH_TRAP);
+    let count: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 64, 64, 0);
+    let across: |scalar_values|::ArithResult = |scalar_values|::int_shift(one, count, unsigned, 128, false, false);
+    require_ok(across.status == |scalar_values|::ARITH_OK && across.val.lo == 0 && across.val.hi == 1);
+    require_ok(|scalar_values|::int_shift(one, count, unsigned, 64, false, false).status == |scalar_values|::ARITH_TRAP);
 
     // Signed i8 limits for a one-bit shift are -64 through 63.
-    let negative: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 192, 0);
-    let below: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 191, 0);
-    let above: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 64, 0);
-    let min: |vals|::ArithResult = |vals|::int_shift(negative, one, signed, 8, false, false);
-    require_ok(min.status == |vals|::ARITH_OK && min.val.lo == 18446744073709551488u64 && min.val.hi == 18446744073709551615u64);
-    require_ok(|vals|::int_shift(below, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
-    require_ok(|vals|::int_shift(above, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
+    let negative: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 8, 192, 0);
+    let below: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 8, 191, 0);
+    let above: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 8, 64, 0);
+    let min: |scalar_values|::ArithResult = |scalar_values|::int_shift(negative, one, signed, 8, false, false);
+    require_ok(min.status == |scalar_values|::ARITH_OK && min.val.lo == 18446744073709551488u64 && min.val.hi == 18446744073709551615u64);
+    require_ok(|scalar_values|::int_shift(below, one, signed, 8, false, false).status == |scalar_values|::ARITH_TRAP);
+    require_ok(|scalar_values|::int_shift(above, one, signed, 8, false, false).status == |scalar_values|::ARITH_TRAP);
 }
 
 public machine test_wrapping_shifts_reduce_the_entire_count()
@@ -56,18 +56,18 @@ public machine test_wrapping_shifts_reduce_the_entire_count()
 {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
-    let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7, 1, 0);
-    let neg: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 245, 0);
-    let multiple: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 249, 0);
-    let wide: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128, 0, 1);
+    let one: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 7, 1, 0);
+    let neg: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 8, 245, 0);
+    let multiple: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 8, 249, 0);
+    let wide: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 128, 0, 1);
     // -11, -7 and 2^64 have Euclidean remainders 3, 0 and 2 modulo 7.
-    let left: |vals|::ArithResult = |vals|::int_shift(one, neg, unsigned, 7, false, true);
-    require_ok(left.status == |vals|::ARITH_OK && left.val.lo == 8);
-    require_ok(|vals|::int_shift(one, multiple, unsigned, 7, true, true).val.lo == 1);
-    let right: |vals|::ArithResult = |vals|::int_shift(left.val, wide, unsigned, 7, true, true);
-    require_ok(right.status == |vals|::ARITH_OK && right.val.lo == 2);
-    require_ok(|vals|::int_shift(one, neg, unsigned, 7, false, false).status == |vals|::ARITH_TRAP);
-    require_ok(|vals|::int_shift(one, wide, unsigned, 7, true, false).status == |vals|::ARITH_TRAP);
+    let left: |scalar_values|::ArithResult = |scalar_values|::int_shift(one, neg, unsigned, 7, false, true);
+    require_ok(left.status == |scalar_values|::ARITH_OK && left.val.lo == 8);
+    require_ok(|scalar_values|::int_shift(one, multiple, unsigned, 7, true, true).val.lo == 1);
+    let right: |scalar_values|::ArithResult = |scalar_values|::int_shift(left.val, wide, unsigned, 7, true, true);
+    require_ok(right.status == |scalar_values|::ARITH_OK && right.val.lo == 2);
+    require_ok(|scalar_values|::int_shift(one, neg, unsigned, 7, false, false).status == |scalar_values|::ARITH_TRAP);
+    require_ok(|scalar_values|::int_shift(one, wide, unsigned, 7, true, false).status == |scalar_values|::ARITH_TRAP);
 }
 
 public machine test_worker_linux_status_and_darwin_open_policy()
@@ -75,14 +75,14 @@ public machine test_worker_linux_status_and_darwin_open_policy()
     crashes? Trap
 {
     // native_worker Linux kernel status translation: valid errno translates to -errno; out-of-range errno refuses.
-    let ok_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 2i32);
-    let bad_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 5000i32);
+    let ok_st: |host_filesystem|::KernelStatusResult = |host_filesystem|::translate_linux_kernel_status(-1i64, true, 2i32);
+    let bad_st: |host_filesystem|::KernelStatusResult = |host_filesystem|::translate_linux_kernel_status(-1i64, true, 5000i32);
     require_ok(ok_st.valid && ok_st.linux_status == -2i64);
     require_ok(!bad_st.valid);
 
     // native_worker Darwin open policy: read-only open succeeds; write intent on read-only mount fails closed with EACCES.
-    require_ok(|nw_fs|::validate_darwin_open_request(0u32, false) == |nw_fs|::DARWIN_OK);
-    require_ok(|nw_fs|::validate_darwin_open_request(|nw_fs|::DARWIN_O_CREAT, false) == |nw_fs|::DARWIN_EACCES);
+    require_ok(|host_filesystem|::validate_darwin_open_request(0u32, false) == |host_filesystem|::DARWIN_OK);
+    require_ok(|host_filesystem|::validate_darwin_open_request(|host_filesystem|::DARWIN_O_CREAT, false) == |host_filesystem|::DARWIN_EACCES);
 }
 
 machine verify_128bit_ctz_clz_loop(
@@ -96,25 +96,25 @@ machine verify_128bit_ctz_clz_loop(
         false -> {},
         true -> {
             let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
-            let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+            let result_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_INTEGER,
                 sub_tag: unsigned,
                 width_bits: 64u16,
                 contract_id: 0u64
             };
-            let lo: u64 = match bit < 64u64 {
+            let low: u64 = match bit < 64u64 {
                 true -> 1u64 << bit,
                 false -> 0u64
             };
-            let hi: u64 = match bit >= 64u64 {
+            let high: u64 = match bit >= 64u64 {
                 true -> 1u64 << (bit - 64u64),
                 false -> 0u64
             };
-            let value: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, lo, hi);
-            let r_ctz: |vals|::ArithResult = |vals|::int_bit_op(0u8, value, res_ty);
-            let r_clz: |vals|::ArithResult = |vals|::int_bit_op(1u8, value, res_ty);
-            require_ok(r_ctz.status == |vals|::ARITH_OK && r_ctz.val.lo == bit);
-            require_ok(r_clz.status == |vals|::ARITH_OK && r_clz.val.lo == 127u64 - bit);
+            let value: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 128u16, low, high);
+            let r_ctz: |scalar_values|::ArithResult = |scalar_values|::int_bit_op(0u8, value, result_type);
+            let r_clz: |scalar_values|::ArithResult = |scalar_values|::int_bit_op(1u8, value, result_type);
+            require_ok(r_ctz.status == |scalar_values|::ARITH_OK && r_ctz.val.lo == bit);
+            require_ok(r_clz.status == |scalar_values|::ARITH_OK && r_clz.val.lo == 127u64 - bit);
             verify_128bit_ctz_clz_loop(bit + 1u64)
         }
     };
@@ -125,7 +125,7 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
     crashes? Trap
 {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
-    let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let result_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: unsigned,
         width_bits: 64u16,
@@ -133,79 +133,79 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
     };
 
     // Zero at widths 7, 64, 70, 128 -> ctz == clz == width.
-    let z7: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7u16, 0u64, 0u64);
-    require_ok(|vals|::int_bit_op(0u8, z7, res_ty).val.lo == 7u64);
-    require_ok(|vals|::int_bit_op(1u8, z7, res_ty).val.lo == 7u64);
+    let z7: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 7u16, 0u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, z7, result_type).val.lo == 7u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, z7, result_type).val.lo == 7u64);
 
-    let z64: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64u16, 0u64, 0u64);
-    require_ok(|vals|::int_bit_op(0u8, z64, res_ty).val.lo == 64u64);
-    require_ok(|vals|::int_bit_op(1u8, z64, res_ty).val.lo == 64u64);
+    let z64: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 64u16, 0u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, z64, result_type).val.lo == 64u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, z64, result_type).val.lo == 64u64);
 
-    let z70: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0u64, 0u64);
-    require_ok(|vals|::int_bit_op(0u8, z70, res_ty).val.lo == 70u64);
-    require_ok(|vals|::int_bit_op(1u8, z70, res_ty).val.lo == 70u64);
+    let z70: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 70u16, 0u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, z70, result_type).val.lo == 70u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, z70, result_type).val.lo == 70u64);
 
-    let z128: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, 0u64, 0u64);
-    require_ok(|vals|::int_bit_op(0u8, z128, res_ty).val.lo == 128u64);
-    require_ok(|vals|::int_bit_op(1u8, z128, res_ty).val.lo == 128u64);
+    let z128: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 128u16, 0u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, z128, result_type).val.lo == 128u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, z128, result_type).val.lo == 128u64);
 
     // Non-power-of-two width 70: bit 66 set -> ctz=66, clz=3; bit 0 set -> ctz=0, clz=69.
-    let w70_hi: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0u64, 4u64);
-    require_ok(|vals|::int_bit_op(0u8, w70_hi, res_ty).val.lo == 66u64);
-    require_ok(|vals|::int_bit_op(1u8, w70_hi, res_ty).val.lo == 3u64);
+    let w70_high: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 70u16, 0u64, 4u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, w70_high, result_type).val.lo == 66u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, w70_high, result_type).val.lo == 3u64);
 
-    let w70_lo: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 1u64, 0u64);
-    require_ok(|vals|::int_bit_op(0u8, w70_lo, res_ty).val.lo == 0u64);
-    require_ok(|vals|::int_bit_op(1u8, w70_lo, res_ty).val.lo == 69u64);
+    let w70_low: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 70u16, 1u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(0u8, w70_low, result_type).val.lo == 0u64);
+    require_ok(|scalar_values|::int_bit_op(1u8, w70_low, result_type).val.lo == 69u64);
 
     // CountOnes (tag 3) across u32, u64, u70, u128, and fail-closed tag 4.
-    let u32_pat: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 32u16, 0x0f0f_55aau64, 0u64);
-    require_ok(|vals|::int_bit_op(3u8, u32_pat, res_ty).val.lo == 16u64);
-    let u64_all: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64u16, 18446744073709551615u64, 0u64);
-    require_ok(|vals|::int_bit_op(3u8, u64_all, res_ty).val.lo == 64u64);
-    require_ok(|vals|::int_bit_op(3u8, z128, res_ty).val.lo == 0u64);
-    let u128_all: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, 18446744073709551615u64, 18446744073709551615u64);
-    require_ok(|vals|::int_bit_op(3u8, u128_all, res_ty).val.lo == 128u64);
-    let w70_both: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0x0f0f_55aau64, 63u64);
-    require_ok(|vals|::int_bit_op(3u8, w70_both, res_ty).val.lo == 22u64);
-    require_ok(|vals|::int_bit_op(4u8, u64_all, res_ty).status == |vals|::ARITH_ERR);
+    let u32_pat: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 32u16, 0x0f0f_55aau64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(3u8, u32_pat, result_type).val.lo == 16u64);
+    let u64_all: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 64u16, 18446744073709551615u64, 0u64);
+    require_ok(|scalar_values|::int_bit_op(3u8, u64_all, result_type).val.lo == 64u64);
+    require_ok(|scalar_values|::int_bit_op(3u8, z128, result_type).val.lo == 0u64);
+    let u128_all: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 128u16, 18446744073709551615u64, 18446744073709551615u64);
+    require_ok(|scalar_values|::int_bit_op(3u8, u128_all, result_type).val.lo == 128u64);
+    let w70_both: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(unsigned, 70u16, 0x0f0f_55aau64, 63u64);
+    require_ok(|scalar_values|::int_bit_op(3u8, w70_both, result_type).val.lo == 22u64);
+    require_ok(|scalar_values|::int_bit_op(4u8, u64_all, result_type).status == |scalar_values|::ARITH_ERR);
 
     // Exhaustive all 128 single-bit positions in u128.
     verify_128bit_ctz_clz_loop(0u64);
 
     // scalar_to_numeric_scalar must preserve HostAddress, Callable, and out-of-range WideInteger (never silently truncating or turning Callable into bool).
-    let addr_val: |vals|::ScalarVal = |vals|::ScalarVal {
-        tag: |vals|::VAL_INT,
+    let address_value: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+        tag: |scalar_values|::VAL_INT,
         sign: |places|::INT_WIRE_ADDRESS,
         width_bits: 64u16,
         lo: 4096u64,
         hi: 0u64,
         ..
     };
-    require_ok(|vals|::scalar_to_numeric_scalar(addr_val).kind == 8u8);
+    require_ok(|scalar_values|::scalar_to_numeric_scalar(address_value).kind == 8u8);
 
-    let call_val: |vals|::ScalarVal = |vals|::ScalarVal {
-        tag: |vals|::VAL_CALLABLE,
+    let call_value: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+        tag: |scalar_values|::VAL_CALLABLE,
         sign: 0u8,
         width_bits: 0u16,
         lo: 7u64,
         hi: 9u64,
         ..
     };
-    require_ok(|vals|::scalar_to_numeric_scalar(call_val).kind == 9u8);
+    require_ok(|scalar_values|::scalar_to_numeric_scalar(call_value).kind == 9u8);
 
-    let wide_u64_oob: |vals|::ScalarVal = |vals|::ScalarVal {
-        tag: |vals|::VAL_INT,
+    let wide_u64_oob: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+        tag: |scalar_values|::VAL_INT,
         sign: |places|::INT_WIRE_UNSIGNED,
         width_bits: 64u16,
         lo: 42u64,
         hi: 1u64,
         ..
     };
-    require_ok(|vals|::scalar_to_numeric_scalar(wide_u64_oob).kind == 7u8);
+    require_ok(|scalar_values|::scalar_to_numeric_scalar(wide_u64_oob).kind == 7u8);
 
-    let normal_u64: |vals|::ScalarVal = |vals|::u64_val(42u64);
-    require_ok(|vals|::scalar_to_numeric_scalar(normal_u64).kind == 6u8);
+    let normal_u64: |scalar_values|::ScalarVal = |scalar_values|::u64_val(42u64);
+    require_ok(|scalar_values|::scalar_to_numeric_scalar(normal_u64).kind == 6u8);
 }
 
 public machine test_wide_and_unbounded_integers_fail_closed_unavailable()
@@ -218,42 +218,42 @@ public machine test_wide_and_unbounded_integers_fail_closed_unavailable()
     let unbounded_u: u8 = |places|::INT_WIRE_UNBOUNDED_UNSIGNED;
 
     // Positive twins: 1-bit through 128-bit fixed carriers and address are supported.
-    require_ok(|vals|::is_supported_int_carrier(unsigned, 1u16));
-    require_ok(|vals|::is_supported_int_carrier(signed, 1u16));
-    require_ok(|vals|::is_supported_int_carrier(unsigned, 128u16));
-    require_ok(|vals|::is_supported_int_carrier(signed, 128u16));
-    require_ok(|vals|::is_supported_int_carrier(|places|::INT_WIRE_ADDRESS, 64u16));
+    require_ok(|scalar_values|::is_supported_int_carrier(unsigned, 1u16));
+    require_ok(|scalar_values|::is_supported_int_carrier(signed, 1u16));
+    require_ok(|scalar_values|::is_supported_int_carrier(unsigned, 128u16));
+    require_ok(|scalar_values|::is_supported_int_carrier(signed, 128u16));
+    require_ok(|scalar_values|::is_supported_int_carrier(|places|::INT_WIRE_ADDRESS, 64u16));
 
     // Negative twins: width 0, width > 128 (e.g. u129, i256), and unbounded i/u MUST fail closed (never truncate!).
-    require_ok(!|vals|::is_supported_int_carrier(unsigned, 0u16));
-    require_ok(!|vals|::is_supported_int_carrier(signed, 0u16));
-    require_ok(!|vals|::is_supported_int_carrier(unsigned, 129u16));
-    require_ok(!|vals|::is_supported_int_carrier(signed, 256u16));
-    require_ok(!|vals|::is_supported_int_carrier(unbounded_s, 0u16));
-    require_ok(!|vals|::is_supported_int_carrier(unbounded_u, 0u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(unsigned, 0u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(signed, 0u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(unsigned, 129u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(signed, 256u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(unbounded_s, 0u16));
+    require_ok(!|scalar_values|::is_supported_int_carrier(unbounded_u, 0u16));
 
-    let u256_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let u256_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: unsigned,
         width_bits: 256u16,
         contract_id: 0u64
     };
-    let unbounded_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let unbounded_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: unbounded_s,
         width_bits: 0u16,
         contract_id: 0u64
     };
-    require_ok(|vals|::int_val_from_type(u256_ty, 1u64, 0u64).tag == |vals|::VAL_UNIT);
-    require_ok(|vals|::int_val_from_type(unbounded_ty, 1u64, 0u64).tag == |vals|::VAL_UNIT);
+    require_ok(|scalar_values|::int_val_from_type(u256_type, 1u64, 0u64).tag == |scalar_values|::VAL_UNIT);
+    require_ok(|scalar_values|::int_val_from_type(unbounded_type, 1u64, 0u64).tag == |scalar_values|::VAL_UNIT);
 
-    let one_u64: |vals|::ScalarVal = |vals|::u64_val(1u64);
-    require_ok(|vals|::int_add(one_u64, one_u64, unsigned, 256u16, 0u8).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_sub(one_u64, one_u64, signed, 192u16, 2u8).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_mul(one_u64, one_u64, unbounded_s, 0u16, 2u8).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_divrem(one_u64, one_u64, unbounded_u, 0u16, false, 2u8).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_shift(one_u64, one_u64, unsigned, 256u16, false, true).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_convert_exact(one_u64, unsigned, 256u16).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::int_convert_exact(one_u64, unbounded_s, 0u16).status == |vals|::ARITH_UNAVAILABLE);
-    require_ok(|vals|::scalar_rep_view(one_u64, u256_ty).status == |vals|::ARITH_UNAVAILABLE);
+    let one_u64: |scalar_values|::ScalarVal = |scalar_values|::u64_val(1u64);
+    require_ok(|scalar_values|::int_add(one_u64, one_u64, unsigned, 256u16, 0u8).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_sub(one_u64, one_u64, signed, 192u16, 2u8).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_mul(one_u64, one_u64, unbounded_s, 0u16, 2u8).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_divrem(one_u64, one_u64, unbounded_u, 0u16, false, 2u8).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_shift(one_u64, one_u64, unsigned, 256u16, false, true).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_convert_exact(one_u64, unsigned, 256u16).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::int_convert_exact(one_u64, unbounded_s, 0u16).status == |scalar_values|::ARITH_UNAVAILABLE);
+    require_ok(|scalar_values|::scalar_rep_view(one_u64, u256_type).status == |scalar_values|::ARITH_UNAVAILABLE);
 }

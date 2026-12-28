@@ -118,8 +118,8 @@ public machine obligation_slice_push(
         false -> ObligationPushSliceResult { id: 0u64, next_len: byte_length },
         true -> {
             rows[byte_length] = row;
-            let next_len: u64 = byte_length + 1u64;
-            ObligationPushSliceResult { id: next_len, next_len: next_len }
+            let next_length: u64 = byte_length + 1u64;
+            ObligationPushSliceResult { id: next_length, next_len: next_length }
         }
     };
     outcome

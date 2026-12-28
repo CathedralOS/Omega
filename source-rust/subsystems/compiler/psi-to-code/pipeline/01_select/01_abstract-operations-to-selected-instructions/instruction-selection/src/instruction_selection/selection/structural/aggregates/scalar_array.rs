@@ -893,13 +893,13 @@ fn emit_packed_chunk_array_copy(
     };
     let count = usize::from(copy.chunk_count);
     let mut chunk_regs = [selected_instructions::VirtualRegisterId(0); 4];
-    for (chunk_idx, chunk) in copy.chunks.iter().take(count).enumerate() {
+    for (chunk_index, chunk) in copy.chunks.iter().take(count).enumerate() {
         if let Some(reg) =
             builder
                 .transport
                 .packed_vector_chunk(chunk.place, chunk.byte_offset, copy.chunk_bytes)
         {
-            chunk_regs[chunk_idx] = reg;
+            chunk_regs[chunk_index] = reg;
             continue;
         }
         let empty_slots: [target_vocabulary::TargetCasePointerSlot; 0] = [];
@@ -911,23 +911,23 @@ fn emit_packed_chunk_array_copy(
             chunk.byte_offset,
             &empty_slots,
         )?;
-        let base_ptr = base_opt.ok_or_else(SelectedInstructionError::custody)?;
-        let src_ptr = if chunk.deref_referent {
-            super::super::reference::load(builder, row, chunk.place, base_ptr)?
+        let base_pointer = base_opt.ok_or_else(SelectedInstructionError::custody)?;
+        let source_pointer = if chunk.deref_referent {
+            super::super::reference::load(builder, row, chunk.place, base_pointer)?
         } else {
-            base_ptr
+            base_pointer
         };
         let (input, displacement) = if super::super::admits_memory_displacement(
             builder,
             chunk.byte_offset,
             copy.chunk_bytes,
         ) {
-            (src_ptr, chunk.byte_offset)
+            (source_pointer, chunk.byte_offset)
         } else {
             super::super::displaced_memory_pointer(
                 builder,
                 chunk.place,
-                src_ptr,
+                source_pointer,
                 chunk.byte_offset,
                 copy.chunk_bytes,
                 prov.clone(),
@@ -954,7 +954,7 @@ fn emit_packed_chunk_array_copy(
             _ => return Err(SelectedInstructionError::custody()),
         };
         builder.emit(load_kind, load_key, &[input, value], prov.clone())?;
-        chunk_regs[chunk_idx] = value;
+        chunk_regs[chunk_index] = value;
     }
 
     if copy.use_zmm_join {
@@ -1001,26 +1001,29 @@ fn emit_packed_chunk_array_copy(
             .ok_or_else(SelectedInstructionError::custody)?,
         _ => return Err(SelectedInstructionError::custody()),
     };
-    for (chunk_idx, &chunk_reg) in chunk_regs.iter().take(count).enumerate() {
-        let dst_offset = (chunk_idx as u32) * copy.chunk_bytes;
-        let (output, displacement) =
-            if super::super::admits_memory_displacement(builder, dst_offset, copy.chunk_bytes) {
-                (dest_pointer, dst_offset)
-            } else {
-                super::super::displaced_memory_pointer(
-                    builder,
-                    dest_place,
-                    dest_pointer,
-                    dst_offset,
-                    copy.chunk_bytes,
-                    prov.clone(),
-                )?
-            };
+    for (chunk_index, &chunk_reg) in chunk_regs.iter().take(count).enumerate() {
+        let destination_offset = (chunk_index as u32) * copy.chunk_bytes;
+        let (output, displacement) = if super::super::admits_memory_displacement(
+            builder,
+            destination_offset,
+            copy.chunk_bytes,
+        ) {
+            (dest_pointer, destination_offset)
+        } else {
+            super::super::displaced_memory_pointer(
+                builder,
+                dest_place,
+                dest_pointer,
+                destination_offset,
+                copy.chunk_bytes,
+                prov.clone(),
+            )?
+        };
         super::super::memory_at_origin(
             builder,
             origin,
             dest_place,
-            dst_offset,
+            destination_offset,
             copy.chunk_bytes,
             selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot },
         )?;
@@ -1064,7 +1067,7 @@ pub(crate) fn establish(
             .constraints
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
-        let addr_prov = super::super::provenance_for(builder, row);
+        let address_prov = super::super::provenance_for(builder, row);
         builder.emit(
             selected_instructions::SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -1074,7 +1077,7 @@ pub(crate) fn establish(
             },
             key,
             &[pointer],
-            addr_prov,
+            address_prov,
         )?;
         builder
             .transport
@@ -1096,8 +1099,8 @@ pub(crate) fn establish(
         )?;
         let base_pointer = if let Some(view) = builder.transport.view(alias.sequence).copied() {
             let pointer = super::super::transport_register(builder, established.place, 0)?;
-            let addr_prov = super::super::provenance_for(builder, row);
-            builder.emit_byte_view_address(backing, view.byte_offset, pointer, addr_prov)?;
+            let address_prov = super::super::provenance_for(builder, row);
+            builder.emit_byte_view_address(backing, view.byte_offset, pointer, address_prov)?;
             pointer
         } else {
             if alias.base_offset == 0 {
@@ -1114,13 +1117,13 @@ pub(crate) fn establish(
         } else {
             let shifted =
                 super::super::transport_register(builder, established.place, alias.base_offset)?;
-            let addr_prov = super::super::provenance_for(builder, row);
+            let address_prov = super::super::provenance_for(builder, row);
             super::super::transport_at_byte_offset(
                 builder,
                 base_pointer,
                 shifted,
                 alias.base_offset,
-                addr_prov,
+                address_prov,
             )?
         };
         builder
@@ -1276,7 +1279,7 @@ mod tests {
             builder.next_block = 1;
             let mut names = TerminalIdentityTableBuilder::default();
             let u32_ty = StructuralTypeId::new(1).unwrap();
-            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let array_type = StructuralTypeId::new(2).unwrap();
             let u32_scalar = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
             );
@@ -1299,7 +1302,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: arr_ty,
+                    id: array_type,
                     identity: names.intern("[u32; 2]"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1317,7 +1320,7 @@ mod tests {
             ];
             let layouts =
                 calling_conventions::terminal_layout::StructuralLayouts::new(types.iter()).unwrap();
-            let storage = layouts.scalar_array_storage(arr_ty).unwrap();
+            let storage = layouts.scalar_array_storage(array_type).unwrap();
             let arr_op = OperationId::new(10).unwrap();
             let arr_place = PlaceId::new(1).unwrap();
             let v0 = ValueId::new(1).unwrap();
@@ -1349,7 +1352,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::EstablishScalarArray {
                     result: StructuralOperationResult {
                         place: arr_place,
-                        structural_type: arr_ty,
+                        structural_type: array_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -1439,8 +1442,9 @@ mod tests {
             );
             assert_eq!(required.contains(&v0), !pooled);
             assert_eq!(required.contains(&v1), !pooled);
-            let (decl, inputs) = function.native_layout_inputs();
-            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            let (declaration, inputs) = function.native_layout_inputs();
+            let source =
+                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
             establish(&source, &row, builder).unwrap();
             let has_image_address = builder.instructions.iter().any(|ins| {
                 matches!(
@@ -1494,8 +1498,8 @@ mod tests {
             let block_id = BlockId::new(1).unwrap();
             let mut names = TerminalIdentityTableBuilder::default();
             let u8_ty = StructuralTypeId::new(1).unwrap();
-            let arr_ty = StructuralTypeId::new(2).unwrap();
-            let slice_ty = StructuralTypeId::new(3).unwrap();
+            let array_type = StructuralTypeId::new(2).unwrap();
+            let slice_type = StructuralTypeId::new(3).unwrap();
             let u8_scalar = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
             );
@@ -1524,7 +1528,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: arr_ty,
+                    id: array_type,
                     identity: names.intern("[u8; 4]"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1542,7 +1546,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: slice_ty,
+                    id: slice_type,
                     identity: names.intern("@[u8]"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1559,8 +1563,8 @@ mod tests {
             ];
             let layouts =
                 calling_conventions::terminal_layout::StructuralLayouts::new(types.iter()).unwrap();
-            let storage = layouts.scalar_array_storage(arr_ty).unwrap();
-            let src_place = PlaceId::new(1).unwrap();
+            let storage = layouts.scalar_array_storage(array_type).unwrap();
+            let source_place = PlaceId::new(1).unwrap();
             let arr_place = PlaceId::new(2).unwrap();
             let len_val = ValueId::new(1).unwrap();
             let site = |node| operation_evidence::provenance::ValueDefinitionSite::Node {
@@ -1576,7 +1580,7 @@ mod tests {
                 }),
                 kind: LegalizedScalarInstructionKind::ByteSequenceLength {
                     source: StructuralArgument {
-                        place: src_place,
+                        place: source_place,
                         access: StructuralAccess::SharedBorrow,
                         path: Vec::new(),
                     },
@@ -1627,7 +1631,7 @@ mod tests {
                     }),
                     kind: LegalizedScalarInstructionKind::ByteSequenceRead {
                         source: StructuralArgument {
-                            place: src_place,
+                            place: source_place,
                             access: StructuralAccess::SharedBorrow,
                             path: Vec::new(),
                         },
@@ -1653,7 +1657,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::EstablishScalarArray {
                     result: StructuralOperationResult {
                         place: arr_place,
-                        structural_type: arr_ty,
+                        structural_type: array_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -1694,8 +1698,8 @@ mod tests {
                         legalized_operations::LegalizedCallUnitParameter {
                             semantic: StructuralParameterDeclaration {
                                 position: 0,
-                                place: src_place,
-                                structural_type: slice_ty,
+                                place: source_place,
+                                structural_type: slice_type,
                                 access: StructuralAccess::Owned,
                                 multiplicity: StructuralMultiplicity::Unrestricted,
                                 qualifications: Vec::new(),
@@ -1703,8 +1707,8 @@ mod tests {
                                 additional_input_qualifications: Vec::new(),
                             },
                             target: target_vocabulary::TargetStructuralParameter {
-                                place: src_place,
-                                structural_type: slice_ty,
+                                place: source_place,
+                                structural_type: slice_type,
                                 multiplicity: StructuralMultiplicity::Unrestricted,
                                 access: StructuralAccess::Owned,
                                 projected_qualifications: Vec::new().into(),
@@ -1740,8 +1744,9 @@ mod tests {
                 NativeTarget::host(),
             )
             .unwrap();
-            let (decl, inputs) = function.native_layout_inputs();
-            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            let (declaration, inputs) = function.native_layout_inputs();
+            let source =
+                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
             let aliasing = PlaceAliasingFacts::analyze(&source, false);
             let plan = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
             let required = value_transport::required_values(
@@ -1752,18 +1757,18 @@ mod tests {
                     ..Default::default()
                 },
             );
-            (plan, required, arr_op, src_place, elem_vals, const_vals)
+            (plan, required, arr_op, source_place, elem_vals, const_vals)
         };
 
         // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` alias cleanly
         // and drop all 4 ByteSequenceRead results and their 4 constant indices.
-        let (plan, required, arr_op, src_place, elem_vals, const_vals) =
+        let (plan, required, arr_op, source_place, elem_vals, const_vals) =
             make_case([4, 5, 6, 7], StructuralAccess::SharedBorrow);
         assert_eq!(
             plan.alias(arr_op),
             Some(ByteSliceArrayAlias {
                 operation: arr_op,
-                sequence: src_place,
+                sequence: source_place,
                 base_offset: 4,
             })
         );
@@ -1826,8 +1831,8 @@ mod tests {
             });
             builder.next_block = 1;
             let mut names = TerminalIdentityTableBuilder::default();
-            let elem_ty = StructuralTypeId::new(1).unwrap();
-            let array_ty = StructuralTypeId::new(2).unwrap();
+            let element_type = StructuralTypeId::new(1).unwrap();
+            let array_type = StructuralTypeId::new(2).unwrap();
             let elem_scalar = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, lane_bits).unwrap(),
             );
@@ -1835,7 +1840,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: elem_ty,
+                    id: element_type,
                     identity: names.intern("lane"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1850,7 +1855,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: array_ty,
+                    id: array_type,
                     identity: names.intern("splat_array"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1859,7 +1864,7 @@ mod tests {
                     has_erased_lifetimes: false,
                     nominal_cleanup: None,
                     shape: StructuralTypeShape::FixedArray {
-                        element: elem_ty,
+                        element: element_type,
                         length: ArrayExtent::Literal(lane_count),
                     },
                     scalar_restriction: None,
@@ -1868,7 +1873,7 @@ mod tests {
             ];
             let layouts =
                 calling_conventions::terminal_layout::StructuralLayouts::new(types.iter()).unwrap();
-            let storage = layouts.scalar_array_storage(array_ty).unwrap();
+            let storage = layouts.scalar_array_storage(array_type).unwrap();
             let array_op = OperationId::new(20).unwrap();
             let array_place = PlaceId::new(1).unwrap();
             let first_val = ValueId::new(1).unwrap();
@@ -1884,23 +1889,31 @@ mod tests {
                 block: block_id,
                 node: 1,
             };
-            let first_reg = builder
+            let first_register = builder
                 .register(first_val, site_first, closed_elem)
                 .unwrap();
-            let second_reg = builder
+            let second_register = builder
                 .register(second_val, site_second, closed_elem)
                 .unwrap();
             builder
                 .definitions
-                .push((first_val, first_reg, site_first, closed_elem));
+                .push((first_val, first_register, site_first, closed_elem));
             builder
                 .definitions
-                .push((second_val, second_reg, site_second, closed_elem));
+                .push((second_val, second_register, site_second, closed_elem));
             builder
-                .emit_materialize_i64(IntegerValue::Unsigned(7), first_reg, Default::default())
+                .emit_materialize_i64(
+                    IntegerValue::Unsigned(7),
+                    first_register,
+                    Default::default(),
+                )
                 .unwrap();
             builder
-                .emit_materialize_i64(IntegerValue::Unsigned(9), second_reg, Default::default())
+                .emit_materialize_i64(
+                    IntegerValue::Unsigned(9),
+                    second_register,
+                    Default::default(),
+                )
                 .unwrap();
             let mut elements = vec![first_val; lane_count as usize];
             if !homogeneous {
@@ -1912,7 +1925,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::EstablishScalarArray {
                     result: StructuralOperationResult {
                         place: array_place,
-                        structural_type: array_ty,
+                        structural_type: array_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -1974,8 +1987,9 @@ mod tests {
             let geometries =
                 NativeGeometries::new(std::iter::once(legalized.native_layout_inputs()), target)
                     .unwrap();
-            let (decl, inputs) = legalized.native_layout_inputs();
-            let source = NativeFunction::new(&legalized, geometries.get(decl, inputs).unwrap());
+            let (declaration, inputs) = legalized.native_layout_inputs();
+            let source =
+                NativeFunction::new(&legalized, geometries.get(declaration, inputs).unwrap());
             establish(&source, &row, builder).unwrap();
             let broadcast_count = builder
                 .instructions

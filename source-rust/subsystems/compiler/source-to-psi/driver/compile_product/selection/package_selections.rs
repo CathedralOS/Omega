@@ -815,7 +815,7 @@ pub(crate) struct ConformanceApplicationInputs<'a> {
 }
 
 fn resolve_product_type_declaration(
-    ctx: TypeSelectionContext<'_>,
+    context: TypeSelectionContext<'_>,
     author_source: SourceId,
     authored_path: &str,
     expected_type_arguments: usize,
@@ -827,7 +827,7 @@ fn resolve_product_type_declaration(
         root_index,
         files,
         scope,
-    } = ctx;
+    } = context;
     let (target, name) = if authored_path.starts_with('|') {
         super::super::ProductNames {
             sources: files,
@@ -887,7 +887,7 @@ fn resolve_product_type_declaration(
 }
 
 fn capture_operand_type(
-    ctx: TypeSelectionContext<'_>,
+    context: TypeSelectionContext<'_>,
     author_source: SourceId,
     graph: &mut ProductStaticOperandGraph,
     type_handle: arena::Handle<ProductOperandType>,
@@ -899,7 +899,7 @@ fn capture_operand_type(
         resolved,
         root_index,
         ..
-    } = ctx;
+    } = context;
     if depth > 32 {
         return Err(invalid(
             "applied provider type argument exceeds nesting limit",
@@ -930,10 +930,12 @@ fn capture_operand_type(
             if BuiltinTypeAtom::is_builtin_type_spelling(&name_text) {
                 return Ok(name_text.into_string());
             }
-            let (decl_span, identity) =
-                resolve_product_type_declaration(ctx, author_source, &name_text, 0, 0)?;
-            graph.names.get_mut(name_handle).declaration = Some(decl_span);
-            if let Some(expanded) = expand_type_alias_identity(ctx, decl_span, &[], depth + 1) {
+            let (declaration_span, identity) =
+                resolve_product_type_declaration(context, author_source, &name_text, 0, 0)?;
+            graph.names.get_mut(name_handle).declaration = Some(declaration_span);
+            if let Some(expanded) =
+                expand_type_alias_identity(context, declaration_span, &[], depth + 1)
+            {
                 return Ok(expanded);
             }
             Ok(identity)
@@ -956,23 +958,23 @@ fn capture_operand_type(
                 .iter()
                 .map(|entry| entry.text.as_ref().to_owned())
                 .collect();
-            let arg_handles: Vec<_> = graph
+            let argument_handles: Vec<_> = graph
                 .type_arguments
                 .span(arguments)
                 .ok_or_else(|| invalid("applied provider generic arguments are missing"))?
                 .to_vec();
-            let (decl_span, base_identity) = resolve_product_type_declaration(
-                ctx,
+            let (declaration_span, base_identity) = resolve_product_type_declaration(
+                context,
                 author_source,
                 &name_text,
-                arg_handles.len(),
+                argument_handles.len(),
                 lifetime_names.len(),
             )?;
-            graph.names.get_mut(name_handle).declaration = Some(decl_span);
-            let mut formatted_type_args = Vec::with_capacity(arg_handles.len());
-            for &arg_handle in &arg_handles {
-                formatted_type_args.push(capture_operand_type(
-                    ctx,
+            graph.names.get_mut(name_handle).declaration = Some(declaration_span);
+            let mut formatted_type_arguments = Vec::with_capacity(argument_handles.len());
+            for &arg_handle in &argument_handles {
+                formatted_type_arguments.push(capture_operand_type(
+                    context,
                     author_source,
                     graph,
                     arg_handle,
@@ -981,18 +983,18 @@ fn capture_operand_type(
                 )?);
             }
             if let Some(params) = root_index
-                .item_by_span(decl_span)
+                .item_by_span(declaration_span)
                 .and_then(|handle| match syntax.root_item(handle) {
-                    Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                    Item::TypeAlias(alias) if alias.name.source_span() == declaration_span => {
                         Some(syntax.items.type_parameters(alias.type_parameters))
                     }
-                    Item::Data(data) if data.name.source_span() == decl_span => {
+                    Item::Data(data) if data.name.source_span() == declaration_span => {
                         Some(syntax.items.type_parameters(data.type_parameters))
                     }
                     _ => None,
                 })
             {
-                for (ordinal, &arg_handle) in arg_handles.iter().enumerate() {
+                for (ordinal, &arg_handle) in argument_handles.iter().enumerate() {
                     if let Some(param) = params.get(ordinal)
                         && param.bounds.multiplicity != language_core::Multiplicity::Affine
                         && let Some(arg_node) = graph.types.try_get(arg_handle)
@@ -1041,18 +1043,21 @@ fn capture_operand_type(
                     }
                 }
             }
-            if let Some(expanded) =
-                expand_type_alias_identity(ctx, decl_span, &formatted_type_args, depth + 1)
-            {
+            if let Some(expanded) = expand_type_alias_identity(
+                context,
+                declaration_span,
+                &formatted_type_arguments,
+                depth + 1,
+            ) {
                 return Ok(expanded);
             }
             let mut formatted_parts = lifetime_names;
-            formatted_parts.extend(formatted_type_args);
+            formatted_parts.extend(formatted_type_arguments);
             Ok(format!("{base_identity}<{}>", formatted_parts.join(", ")))
         }
         ProductOperandType::Array { element, length } => {
             let element_identity =
-                capture_operand_type(ctx, author_source, graph, element, false, depth + 1)?;
+                capture_operand_type(context, author_source, graph, element, false, depth + 1)?;
             let ProductArrayLength::Literal(count) = length else {
                 return Err(invalid(
                     "applied provider array type argument requires a resolved constant length",
@@ -1062,7 +1067,7 @@ fn capture_operand_type(
         }
         ProductOperandType::Slice(element) => {
             let element_identity =
-                capture_operand_type(ctx, author_source, graph, element, false, depth + 1)?;
+                capture_operand_type(context, author_source, graph, element, false, depth + 1)?;
             Ok(format!("[{element_identity}]"))
         }
         ProductOperandType::Reference {
@@ -1071,7 +1076,7 @@ fn capture_operand_type(
             lifetime,
         } => {
             let referee_identity =
-                capture_operand_type(ctx, author_source, graph, referee, false, depth + 1)?;
+                capture_operand_type(context, author_source, graph, referee, false, depth + 1)?;
             let lifetime_prefix = match lifetime {
                 Some(handle) => {
                     let text: &str = graph
@@ -1095,7 +1100,7 @@ fn capture_operand_type(
         }
         ProductOperandType::Constrained { base, constraints } => {
             let base_identity =
-                capture_operand_type(ctx, author_source, graph, base, false, depth + 1)?;
+                capture_operand_type(context, author_source, graph, base, false, depth + 1)?;
             let constraint_nodes: Vec<ProductOperandConstraint> = graph
                 .constraints
                 .span(constraints)
@@ -1116,9 +1121,14 @@ fn capture_operand_type(
                             .ok_or_else(|| invalid("applied provider domain name is missing"))?
                             .text
                             .clone();
-                        let (decl_span, identity) =
-                            resolve_product_type_declaration(ctx, author_source, &name_text, 0, 0)?;
-                        graph.names.get_mut(name_handle).declaration = Some(decl_span);
+                        let (declaration_span, identity) = resolve_product_type_declaration(
+                            context,
+                            author_source,
+                            &name_text,
+                            0,
+                            0,
+                        )?;
+                        graph.names.get_mut(name_handle).declaration = Some(declaration_span);
                         if let Some(base_decl_span) =
                             graph.types.try_get(base).and_then(|node| match node {
                                 ProductOperandType::Named(name_handle)
@@ -1143,10 +1153,10 @@ fn capture_operand_type(
                                 .iter()
                                 .find(|row| row.0 == base_decl_span)
                         {
-                            let carrier = resolved
-                                .domain_carriers
-                                .iter()
-                                .find_map(|&(span, symbol)| (span == decl_span).then_some(symbol));
+                            let carrier =
+                                resolved.domain_carriers.iter().find_map(|&(span, symbol)| {
+                                    (span == declaration_span).then_some(symbol)
+                                });
                             if carrier != Some(*base_symbol) {
                                 return Err(invalid(format!(
                                     "domain `{name_text}` does not qualify `{base_identity}`"
@@ -1168,25 +1178,26 @@ fn capture_operand_type(
                             .ok_or_else(|| invalid("applied provider domain name is missing"))?
                             .text
                             .clone();
-                        let arg_handles: Vec<_> = graph
+                        let argument_handles: Vec<_> = graph
                             .type_arguments
                             .span(arguments)
                             .ok_or_else(|| {
                                 invalid("applied provider domain arguments are missing")
                             })?
                             .to_vec();
-                        let (decl_span, base_domain_identity) = resolve_product_type_declaration(
-                            ctx,
-                            author_source,
-                            &name_text,
-                            arg_handles.len(),
-                            0,
-                        )?;
-                        graph.names.get_mut(name_handle).declaration = Some(decl_span);
-                        let mut formatted_args = Vec::with_capacity(arg_handles.len());
-                        for arg_handle in arg_handles {
-                            formatted_args.push(capture_operand_type(
-                                ctx,
+                        let (declaration_span, base_domain_identity) =
+                            resolve_product_type_declaration(
+                                context,
+                                author_source,
+                                &name_text,
+                                argument_handles.len(),
+                                0,
+                            )?;
+                        graph.names.get_mut(name_handle).declaration = Some(declaration_span);
+                        let mut formatted_arguments = Vec::with_capacity(argument_handles.len());
+                        for arg_handle in argument_handles {
+                            formatted_arguments.push(capture_operand_type(
+                                context,
                                 author_source,
                                 graph,
                                 arg_handle,
@@ -1196,7 +1207,7 @@ fn capture_operand_type(
                         }
                         formatted_constraints.push(format!(
                             "{base_domain_identity}<{}>",
-                            formatted_args.join(", ")
+                            formatted_arguments.join(", ")
                         ));
                     }
                     ProductOperandConstraint::Invalid => {
@@ -1323,17 +1334,17 @@ pub(crate) fn format_conformance_satisfied_application(
         found
     };
     let trait_base = qualified_declaration_identity(files, trait_span, trait_name).ok()?;
-    let conf_params = syntax.items.type_parameters(conformance.type_parameters);
-    let mut param_subst: Vec<(&str, String)> = Vec::new();
-    if !conf_params.is_empty() {
+    let conf_parameters = syntax.items.type_parameters(conformance.type_parameters);
+    let mut parameter_subst: Vec<(&str, String)> = Vec::new();
+    if !conf_parameters.is_empty() {
         let graph = provider_graph?;
         let root_op = graph.operands.try_get(graph.root)?;
         let app = graph.applications.try_get(root_op.application)?;
-        let arg_handles = graph.static_arguments.span(app.arguments)?;
-        if arg_handles.len() != conf_params.len() {
+        let argument_handles = graph.static_arguments.span(app.arguments)?;
+        if argument_handles.len() != conf_parameters.len() {
             return None;
         }
-        for (&arg_handle, param) in arg_handles.iter().zip(conf_params.iter()) {
+        for (&arg_handle, param) in argument_handles.iter().zip(conf_parameters.iter()) {
             let arg_op = graph.operands.try_get(arg_handle)?;
             let formatted = if arg_op.structural_type.is_valid() {
                 format_anchored_operand_type(
@@ -1349,7 +1360,7 @@ pub(crate) fn format_conformance_satisfied_application(
             } else {
                 return None;
             };
-            param_subst.push((param.name.as_str(syntax), formatted));
+            parameter_subst.push((param.name.as_str(syntax), formatted));
         }
     }
     let mut parts: Vec<String> = conformance
@@ -1357,7 +1368,7 @@ pub(crate) fn format_conformance_satisfied_application(
         .iter()
         .map(|lt| format!("'{}", lt.as_str(syntax)))
         .collect();
-    let ctx = TypeSelectionContext {
+    let context = TypeSelectionContext {
         syntax,
         resolved,
         root_index: &root_index,
@@ -1369,11 +1380,11 @@ pub(crate) fn format_conformance_satisfied_application(
         .type_reference_handles(conformance.trait_arguments)
     {
         parts.push(format_syntax_type_ref_identity(
-            ctx,
+            context,
             dense,
             conf_source,
             arg_ref,
-            &param_subst,
+            &parameter_subst,
             0,
         )?);
     }
@@ -1385,53 +1396,53 @@ pub(crate) fn format_conformance_satisfied_application(
 }
 
 fn expand_type_alias_identity(
-    ctx: TypeSelectionContext<'_>,
-    decl_span: SourceSpan,
-    formatted_args: &[String],
+    context: TypeSelectionContext<'_>,
+    declaration_span: SourceSpan,
+    formatted_arguments: &[String],
     depth: usize,
 ) -> Option<String> {
     let TypeSelectionContext {
         syntax, root_index, ..
-    } = ctx;
+    } = context;
     if depth > 32 {
         return None;
     }
-    let alias = root_index.item_by_span(decl_span).and_then(|item| {
+    let alias = root_index.item_by_span(declaration_span).and_then(|item| {
         if let Item::TypeAlias(alias) = syntax.root_item(item)
-            && alias.name.source_span() == decl_span
+            && alias.name.source_span() == declaration_span
         {
             Some(alias)
         } else {
             None
         }
     })?;
-    let params = syntax.items.type_parameters(alias.type_parameters);
-    if params.len() != formatted_args.len() {
+    let parameters = syntax.items.type_parameters(alias.type_parameters);
+    if parameters.len() != formatted_arguments.len() {
         return None;
     }
-    let param_subst: Vec<(&str, String)> = params
+    let parameter_subst: Vec<(&str, String)> = parameters
         .iter()
-        .zip(formatted_args.iter())
+        .zip(formatted_arguments.iter())
         .map(|(param, arg)| (param.name.as_str(syntax), arg.clone()))
         .collect();
     format_alias_expansion_identity(
-        ctx,
-        decl_span.source_id,
+        context,
+        declaration_span.source_id,
         alias.expansion,
-        &param_subst,
+        &parameter_subst,
         depth + 1,
     )
 }
 
 fn format_alias_expansion_identity(
-    ctx: TypeSelectionContext<'_>,
+    context: TypeSelectionContext<'_>,
     author_source: SourceId,
     handle: syntax_trees::types::TypeReferenceHandle,
-    param_subst: &[(&str, String)],
+    parameter_subst: &[(&str, String)],
     depth: usize,
 ) -> Option<String> {
     use syntax_trees::types::TypeReferenceNode;
-    let syntax = ctx.syntax;
+    let syntax = context.syntax;
     if depth > 32 || !handle.is_valid() {
         return None;
     }
@@ -1439,15 +1450,17 @@ fn format_alias_expansion_identity(
         TypeReferenceNode::Unit => Some("()".to_owned()),
         TypeReferenceNode::Named(ident) => {
             let name = ident.as_str(syntax);
-            if let Some((_, subst)) = param_subst.iter().find(|(param, _)| *param == name) {
+            if let Some((_, subst)) = parameter_subst.iter().find(|(param, _)| *param == name) {
                 return Some(subst.clone());
             }
             if BuiltinTypeAtom::is_builtin_type_spelling(name) {
                 return Some(name.to_owned());
             }
-            let (decl_span, id) =
-                resolve_product_type_declaration(ctx, author_source, name, 0, 0).ok()?;
-            if let Some(expanded) = expand_type_alias_identity(ctx, decl_span, &[], depth + 1) {
+            let (declaration_span, id) =
+                resolve_product_type_declaration(context, author_source, name, 0, 0).ok()?;
+            if let Some(expanded) =
+                expand_type_alias_identity(context, declaration_span, &[], depth + 1)
+            {
                 return Some(expanded);
             }
             Some(id)
@@ -1457,35 +1470,38 @@ fn format_alias_expansion_identity(
             lifetime_arguments,
             arguments,
         } => {
-            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
-            let (decl_span, base_id) = resolve_product_type_declaration(
-                ctx,
+            let argument_handles = syntax.type_references.type_reference_handles(*arguments);
+            let (declaration_span, base_id) = resolve_product_type_declaration(
+                context,
                 author_source,
                 base_name.as_str(syntax),
-                arg_handles.len(),
+                argument_handles.len(),
                 lifetime_arguments.len(),
             )
             .ok()?;
-            let mut formatted_args = Vec::with_capacity(arg_handles.len());
-            for &arg in arg_handles {
-                formatted_args.push(format_alias_expansion_identity(
-                    ctx,
+            let mut formatted_arguments = Vec::with_capacity(argument_handles.len());
+            for &arg in argument_handles {
+                formatted_arguments.push(format_alias_expansion_identity(
+                    context,
                     author_source,
                     arg,
-                    param_subst,
+                    parameter_subst,
                     depth + 1,
                 )?);
             }
-            if let Some(expanded) =
-                expand_type_alias_identity(ctx, decl_span, &formatted_args, depth + 1)
-            {
+            if let Some(expanded) = expand_type_alias_identity(
+                context,
+                declaration_span,
+                &formatted_arguments,
+                depth + 1,
+            ) {
                 return Some(expanded);
             }
             let mut parts: Vec<String> = lifetime_arguments
                 .iter()
                 .map(|lt| format!("'{}", lt.as_str(syntax)))
                 .collect();
-            parts.extend(formatted_args);
+            parts.extend(formatted_arguments);
             Some(format!("{base_id}<{}>", parts.join(", ")))
         }
         TypeReferenceNode::Reference {
@@ -1494,10 +1510,10 @@ fn format_alias_expansion_identity(
             referee,
         } => {
             let referee_id = format_alias_expansion_identity(
-                ctx,
+                context,
                 author_source,
                 *referee,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?;
             let lifetime_prefix = lifetime
@@ -1515,17 +1531,23 @@ fn format_alias_expansion_identity(
             element_type: element,
         } => Some(format!(
             "[{}]",
-            format_alias_expansion_identity(ctx, author_source, *element, param_subst, depth + 1)?
+            format_alias_expansion_identity(
+                context,
+                author_source,
+                *element,
+                parameter_subst,
+                depth + 1
+            )?
         )),
         TypeReferenceNode::FixedArray {
             element_type: element,
             length,
         } => {
             let elem = format_alias_expansion_identity(
-                ctx,
+                context,
                 author_source,
                 *element,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?;
             let syntax_trees::types::FixedArrayLength::Literal(count) = length else {
@@ -1585,8 +1607,8 @@ fn format_anchored_operand_type(
                 return Some(entry.text.as_ref().to_owned());
             }
             let decl_span = entry.declaration?;
-            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
-            qualified_declaration_identity(files, decl_span, decl_name).ok()
+            let declaration_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
+            qualified_declaration_identity(files, decl_span, declaration_name).ok()
         }
         ProductOperandType::Generic {
             name,
@@ -1595,8 +1617,9 @@ fn format_anchored_operand_type(
         } => {
             let entry = graph.names.try_get(*name)?;
             let decl_span = entry.declaration?;
-            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
-            let base_id = qualified_declaration_identity(files, decl_span, decl_name).ok()?;
+            let declaration_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
+            let base_id =
+                qualified_declaration_identity(files, decl_span, declaration_name).ok()?;
             let mut parts: Vec<String> = graph
                 .names
                 .span(*lifetimes)?
@@ -1670,10 +1693,11 @@ fn format_anchored_operand_type(
                     ProductOperandConstraint::Named(name_handle) => {
                         let entry = graph.names.try_get(*name_handle)?;
                         let decl_span = entry.declaration?;
-                        let decl_name =
+                        let declaration_name =
                             decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
                         formatted_constraints.push(
-                            qualified_declaration_identity(files, decl_span, decl_name).ok()?,
+                            qualified_declaration_identity(files, decl_span, declaration_name)
+                                .ok()?,
                         );
                     }
                     ProductOperandConstraint::Arithmetic(domain) => {
@@ -1685,10 +1709,11 @@ fn format_anchored_operand_type(
                     } => {
                         let entry = graph.names.try_get(*name_handle)?;
                         let decl_span = entry.declaration?;
-                        let decl_name =
+                        let declaration_name =
                             decl_name_for_span(decl_span).unwrap_or(entry.text.as_ref());
                         let base_dom =
-                            qualified_declaration_identity(files, decl_span, decl_name).ok()?;
+                            qualified_declaration_identity(files, decl_span, declaration_name)
+                                .ok()?;
                         let mut parts = Vec::new();
                         for &arg in graph.type_arguments.span(*arguments)? {
                             parts.push(format_anchored_operand_type(
@@ -1719,11 +1744,11 @@ fn format_anchored_operand_type(
 }
 
 fn format_syntax_type_ref_identity(
-    ctx: TypeSelectionContext<'_>,
+    context: TypeSelectionContext<'_>,
     dense: &DenseSyntaxIndex,
     author_source: SourceId,
     handle: syntax_trees::types::TypeReferenceHandle,
-    param_subst: &[(&str, String)],
+    parameter_subst: &[(&str, String)],
     depth: usize,
 ) -> Option<String> {
     use syntax_trees::types::TypeReferenceNode;
@@ -1733,7 +1758,7 @@ fn format_syntax_type_ref_identity(
         root_index,
         files,
         ..
-    } = ctx;
+    } = context;
     if depth > 32 || !handle.is_valid() {
         return None;
     }
@@ -1754,7 +1779,7 @@ fn format_syntax_type_ref_identity(
         TypeReferenceNode::Unit => Some("()".to_owned()),
         TypeReferenceNode::Named(ident) => {
             let name = ident.as_str(syntax);
-            if let Some((_, subst)) = param_subst.iter().find(|(param, _)| *param == name) {
+            if let Some((_, subst)) = parameter_subst.iter().find(|(param, _)| *param == name) {
                 return Some(subst.clone());
             }
             if BuiltinTypeAtom::is_builtin_type_spelling(name) {
@@ -1765,7 +1790,7 @@ fn format_syntax_type_ref_identity(
             {
                 return qualified_declaration_identity(files, span, decl_name).ok();
             }
-            resolve_product_type_declaration(ctx, author_source, name, 0, 0)
+            resolve_product_type_declaration(context, author_source, name, 0, 0)
                 .ok()
                 .map(|(_, id)| id)
                 .or_else(|| {
@@ -1794,17 +1819,17 @@ fn format_syntax_type_ref_identity(
             lifetime_arguments,
             arguments,
         } => {
-            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            let argument_handles = syntax.type_references.type_reference_handles(*arguments);
             let base_id = if let Some(symbol) = resolved.type_symbol(dense, handle)
                 && let Some((span, decl_name)) = resolve_symbol_id(symbol)
             {
                 qualified_declaration_identity(files, span, decl_name).ok()?
             } else {
                 resolve_product_type_declaration(
-                    ctx,
+                    context,
                     author_source,
                     base_name.as_str(syntax),
-                    arg_handles.len(),
+                    argument_handles.len(),
                     lifetime_arguments.len(),
                 )
                 .ok()?
@@ -1814,13 +1839,13 @@ fn format_syntax_type_ref_identity(
                 .iter()
                 .map(|lt| format!("'{}", lt.as_str(syntax)))
                 .collect();
-            for &arg in arg_handles {
+            for &arg in argument_handles {
                 parts.push(format_syntax_type_ref_identity(
-                    ctx,
+                    context,
                     dense,
                     author_source,
                     arg,
-                    param_subst,
+                    parameter_subst,
                     depth + 1,
                 )?);
             }
@@ -1832,11 +1857,11 @@ fn format_syntax_type_ref_identity(
             referee,
         } => {
             let referee_id = format_syntax_type_ref_identity(
-                ctx,
+                context,
                 dense,
                 author_source,
                 *referee,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?;
             let lifetime_prefix = lifetime
@@ -1852,11 +1877,11 @@ fn format_syntax_type_ref_identity(
         TypeReferenceNode::Slice { element_type } => Some(format!(
             "[{}]",
             format_syntax_type_ref_identity(
-                ctx,
+                context,
                 dense,
                 author_source,
                 *element_type,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?
         )),
@@ -1865,11 +1890,11 @@ fn format_syntax_type_ref_identity(
             length,
         } => {
             let elem = format_syntax_type_ref_identity(
-                ctx,
+                context,
                 dense,
                 author_source,
                 *element_type,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?;
             match length {
@@ -1897,11 +1922,11 @@ fn format_syntax_type_ref_identity(
             constraints,
         } => {
             let base_id = format_syntax_type_ref_identity(
-                ctx,
+                context,
                 dense,
                 author_source,
                 *base_type,
-                param_subst,
+                parameter_subst,
                 depth + 1,
             )?;
             let constraint_list = syntax.type_references.constraints(*constraints);
@@ -1911,14 +1936,14 @@ fn format_syntax_type_ref_identity(
             let mut formatted_constraints = Vec::with_capacity(constraint_list.len());
             for constraint in constraint_list {
                 let name_text = constraint.name.as_str(syntax);
-                let arg_handles = syntax
+                let argument_handles = syntax
                     .type_references
                     .type_reference_handles(constraint.arguments);
                 let dom_id = resolve_product_type_declaration(
-                    ctx,
+                    context,
                     author_source,
                     name_text,
-                    arg_handles.len(),
+                    argument_handles.len(),
                     0,
                 )
                 .ok()
@@ -1935,7 +1960,7 @@ fn format_syntax_type_ref_identity(
                                 let decl_name = dom.name.as_str(syntax);
                                 (span.source_id == author_source
                                     && decl_name == name_text
-                                    && dom.type_parameters.len() == arg_handles.len())
+                                    && dom.type_parameters.len() == argument_handles.len())
                                 .then_some((span, decl_name))
                             });
                     let (span, decl_name) = local.next()?;
@@ -1944,17 +1969,17 @@ fn format_syntax_type_ref_identity(
                         .is_none()
                         .then(|| qualified_declaration_identity(files, span, decl_name).ok())?
                 })?;
-                if arg_handles.is_empty() {
+                if argument_handles.is_empty() {
                     formatted_constraints.push(dom_id);
                 } else {
-                    let mut parts = Vec::with_capacity(arg_handles.len());
-                    for &arg in arg_handles {
+                    let mut parts = Vec::with_capacity(argument_handles.len());
+                    for &arg in argument_handles {
                         parts.push(format_syntax_type_ref_identity(
-                            ctx,
+                            context,
                             dense,
                             author_source,
                             arg,
-                            param_subst,
+                            parameter_subst,
                             depth + 1,
                         )?);
                     }
@@ -1980,7 +2005,7 @@ fn format_syntax_type_ref_identity(
                     return None;
                 };
                 let name = single.as_str(syntax);
-                param_subst
+                parameter_subst
                     .iter()
                     .find(|(param, _)| *param == name)
                     .map(|(_, subst)| subst.clone())
@@ -2122,7 +2147,7 @@ fn capture_applied_provider_operand(
     let mut formatted_parts = lifetime_names;
     let mut root_index: Option<SelectionRootIndex> = None;
     for (&arg_handle, parameter) in argument_handles.iter().zip(type_parameters.iter()) {
-        let arg_operand = captured_graph
+        let argument_operand = captured_graph
             .operands
             .try_get(arg_handle)
             .cloned()
@@ -2140,9 +2165,10 @@ fn capture_applied_provider_operand(
                     None
                 };
                 let param_name = parameter.name.as_str(syntax);
-                if arg_operand.structural_type.is_valid() {
-                    let Some(ProductOperandType::CanonicalConst(value)) =
-                        captured_graph.types.try_get(arg_operand.structural_type)
+                if argument_operand.structural_type.is_valid() {
+                    let Some(ProductOperandType::CanonicalConst(value)) = captured_graph
+                        .types
+                        .try_get(argument_operand.structural_type)
                     else {
                         return Err(invalid(format!(
                             "const parameter in `{authored_path}` requires an evaluated constant value"
@@ -2166,7 +2192,7 @@ fn capture_applied_provider_operand(
                         )));
                     }
                     formatted_parts.push(format!("const({}:{})", value.type_name, value.encoding));
-                } else if let Some(integer) = &arg_operand.integer {
+                } else if let Some(integer) = &argument_operand.integer {
                     if let Some(expected) = expected_type_name
                         && let Some(landing) = integer.landing()
                     {
@@ -2186,10 +2212,10 @@ fn capture_applied_provider_operand(
                 }
             }
             TypeParameterKind::Type => {
-                if arg_operand.structural_type.is_valid() {
+                if argument_operand.structural_type.is_valid() {
                     let root_index =
                         root_index.get_or_insert_with(|| SelectionRootIndex::from_spans(syntax));
-                    let ctx = TypeSelectionContext {
+                    let context = TypeSelectionContext {
                         syntax,
                         resolved,
                         root_index,
@@ -2197,10 +2223,10 @@ fn capture_applied_provider_operand(
                         scope,
                     };
                     let formatted = capture_operand_type(
-                        ctx,
+                        context,
                         author_source,
                         &mut captured_graph,
-                        arg_operand.structural_type,
+                        argument_operand.structural_type,
                         false,
                         0,
                     )?;
@@ -2537,7 +2563,7 @@ pub(crate) fn validate_native_access_provider_arguments(
     )> {
         let scope = files.get(author_source)?.dependency_scope;
         if authored_path.starts_with('|') {
-            let ctx = TypeSelectionContext {
+            let context = TypeSelectionContext {
                 syntax,
                 resolved,
                 root_index: &root_index,
@@ -2545,7 +2571,7 @@ pub(crate) fn validate_native_access_provider_arguments(
                 scope,
             };
             let (decl_span, _) = resolve_product_type_declaration(
-                ctx,
+                context,
                 author_source,
                 authored_path,
                 expected_type_arguments,
@@ -2832,46 +2858,50 @@ pub(crate) fn validate_native_access_provider_arguments(
 
     // 2. Validate P: must be a domain-qualified type `T in D` where D carries an `access` policy,
     //    and whose carrier base matches T.
-    let (p_has_access_policy, p_base_symbol) = if let Some(expanded) =
-        unwrap_operand_to_alias_ref(p_op.structural_type)
-    {
-        if let TypeReferenceNode::Constrained {
-            base_type: base,
-            constraints,
-        } = syntax.type_references.type_reference(expanded)
-        {
-            let base_ref = unwrap_alias_type_ref(*base);
-            let base_sym = resolve_type_ref_symbol(base_ref);
-            let base_name = match syntax.type_references.type_reference(base_ref) {
-                TypeReferenceNode::Named(ident)
-                | TypeReferenceNode::Generic {
-                    base_name: ident, ..
-                } => Some(ident.as_str(syntax)),
-                _ => None,
-            };
-            let constraint_slice = syntax.type_references.constraints(*constraints);
-            let constraint_count = constraint_slice.len();
-            let has_policy =
-                constraint_slice
-                    .iter()
-                    .enumerate()
-                    .any(|(constraint_index, constraint)| {
-                        let domain_item = resolved
-                            .constraint_domain(dense, expanded, constraint_index)
-                            .or_else(|| {
-                                (constraint_count == 1)
-                                    .then(|| resolved.type_symbol(dense, expanded))
-                                    .flatten()
-                            })
-                            .and_then(find_item_by_symbol)
-                            .or_else(|| {
-                                let authored = constraint.name.as_str(syntax);
-                                let author_source = constraint.name.source_span().source_id;
-                                let arg_count = syntax
-                                    .type_references
-                                    .type_reference_handles(constraint.arguments)
-                                    .len();
-                                resolve_named_decl_in_source(author_source, authored, arg_count, 0)
+    let (p_has_access_policy, p_base_symbol) =
+        if let Some(expanded) = unwrap_operand_to_alias_ref(p_op.structural_type) {
+            if let TypeReferenceNode::Constrained {
+                base_type: base,
+                constraints,
+            } = syntax.type_references.type_reference(expanded)
+            {
+                let base_ref = unwrap_alias_type_ref(*base);
+                let base_sym = resolve_type_ref_symbol(base_ref);
+                let base_name = match syntax.type_references.type_reference(base_ref) {
+                    TypeReferenceNode::Named(ident)
+                    | TypeReferenceNode::Generic {
+                        base_name: ident, ..
+                    } => Some(ident.as_str(syntax)),
+                    _ => None,
+                };
+                let constraint_slice = syntax.type_references.constraints(*constraints);
+                let constraint_count = constraint_slice.len();
+                let has_policy =
+                    constraint_slice
+                        .iter()
+                        .enumerate()
+                        .any(|(constraint_index, constraint)| {
+                            let domain_item = resolved
+                                .constraint_domain(dense, expanded, constraint_index)
+                                .or_else(|| {
+                                    (constraint_count == 1)
+                                        .then(|| resolved.type_symbol(dense, expanded))
+                                        .flatten()
+                                })
+                                .and_then(find_item_by_symbol)
+                                .or_else(|| {
+                                    let authored = constraint.name.as_str(syntax);
+                                    let author_source = constraint.name.source_span().source_id;
+                                    let argument_count = syntax
+                                        .type_references
+                                        .type_reference_handles(constraint.arguments)
+                                        .len();
+                                    resolve_named_decl_in_source(
+                                        author_source,
+                                        authored,
+                                        argument_count,
+                                        0,
+                                    )
                                     .or_else(|| {
                                         if !authored.starts_with('|') && !authored.contains("::") {
                                             let owner = base_name?;
@@ -2879,7 +2909,7 @@ pub(crate) fn validate_native_access_provider_arguments(
                                             resolve_named_decl_in_source(
                                                 author_source,
                                                 &qualified,
-                                                arg_count,
+                                                argument_count,
                                                 0,
                                             )
                                         } else {
@@ -2887,47 +2917,46 @@ pub(crate) fn validate_native_access_provider_arguments(
                                         }
                                     })
                                     .map(|(item, _)| item)
-                            });
-                        domain_item.is_some_and(|item| {
+                                });
+                            domain_item.is_some_and(|item| {
+                                matches!(
+                                    syntax.root_item(item),
+                                    Item::Domain(dom) if dom.access_policy.is_some()
+                                )
+                            })
+                        });
+                (has_policy, base_sym)
+            } else {
+                (false, None)
+            }
+        } else if let Some(ProductOperandType::Constrained { base, constraints }) =
+            graph.types.try_get(p_op.structural_type)
+        {
+            let base_sym = resolve_operand_symbol(*base);
+            let has_policy = graph.constraints.span(*constraints).is_some_and(|entries| {
+                entries.iter().any(|constraint| {
+                    let name_handle = match constraint {
+                        ProductOperandConstraint::Named(nh)
+                        | ProductOperandConstraint::Domain { name: nh, .. } => Some(*nh),
+                        ProductOperandConstraint::Arithmetic(_)
+                        | ProductOperandConstraint::Invalid => None,
+                    };
+                    name_handle
+                        .and_then(|nh| graph.names.try_get(nh))
+                        .and_then(|entry| entry.declaration)
+                        .and_then(find_item_by_span)
+                        .is_some_and(|(item, _)| {
                             matches!(
                                 syntax.root_item(item),
                                 Item::Domain(dom) if dom.access_policy.is_some()
                             )
                         })
-                    });
+                })
+            });
             (has_policy, base_sym)
         } else {
             (false, None)
-        }
-    } else if let Some(ProductOperandType::Constrained { base, constraints }) =
-        graph.types.try_get(p_op.structural_type)
-    {
-        let base_sym = resolve_operand_symbol(*base);
-        let has_policy = graph.constraints.span(*constraints).is_some_and(|entries| {
-            entries.iter().any(|constraint| {
-                let name_handle = match constraint {
-                    ProductOperandConstraint::Named(nh)
-                    | ProductOperandConstraint::Domain { name: nh, .. } => Some(*nh),
-                    ProductOperandConstraint::Arithmetic(_) | ProductOperandConstraint::Invalid => {
-                        None
-                    }
-                };
-                name_handle
-                    .and_then(|nh| graph.names.try_get(nh))
-                    .and_then(|entry| entry.declaration)
-                    .and_then(find_item_by_span)
-                    .is_some_and(|(item, _)| {
-                        matches!(
-                            syntax.root_item(item),
-                            Item::Domain(dom) if dom.access_policy.is_some()
-                        )
-                    })
-            })
-        });
-        (has_policy, base_sym)
-    } else {
-        (false, None)
-    };
+        };
 
     if !p_has_access_policy {
         return Err(Diagnostic::error(
@@ -3011,11 +3040,11 @@ machine build() {}
     ) -> arena::Handle<ProductStaticOperand> {
         let spelling = value.to_string();
         let encoding = format!("integer3:u64{}:{spelling}", spelling.len());
-        let ty = graph.types.insert(ProductOperandType::CanonicalConst(
+        let value_type = graph.types.insert(ProductOperandType::CanonicalConst(
             CanonicalConstValue::new("u64", encoding, spelling),
         ));
         graph.operands.insert(ProductStaticOperand {
-            structural_type: ty,
+            structural_type: value_type,
             ..Default::default()
         })
     }
@@ -3030,9 +3059,9 @@ machine build() {}
             source_span: span,
             ..Default::default()
         });
-        let ty = graph.types.insert(ProductOperandType::Named(name_handle));
+        let value_type = graph.types.insert(ProductOperandType::Named(name_handle));
         graph.operands.insert(ProductStaticOperand {
-            structural_type: ty,
+            structural_type: value_type,
             ..Default::default()
         })
     }
@@ -3052,18 +3081,18 @@ machine build() {}
             source_span: span,
             ..Default::default()
         });
-        let holder_args = graph.type_arguments.insert_many([u64_ty]);
-        let holder_ty = graph.types.insert(ProductOperandType::Generic {
+        let holder_arguments = graph.type_arguments.insert_many([u64_ty]);
+        let holder_type = graph.types.insert(ProductOperandType::Generic {
             name: holder_name,
             lifetimes: arena::HandleSpan::default(),
-            arguments: holder_args,
+            arguments: holder_arguments,
         });
-        let array_ty = graph.types.insert(ProductOperandType::Array {
-            element: holder_ty,
+        let array_type = graph.types.insert(ProductOperandType::Array {
+            element: holder_type,
             length: ProductArrayLength::Literal(2),
         });
         graph.operands.insert(ProductStaticOperand {
-            structural_type: array_ty,
+            structural_type: array_type,
             ..Default::default()
         })
     }
@@ -3081,10 +3110,10 @@ machine build() {}
             source_span: span,
             ..Default::default()
         }]);
-        let args = build_args(&mut graph);
+        let arguments = build_args(&mut graph);
         let app = graph.applications.insert(ProductStaticApplication {
             lifetimes: arena::HandleSpan::default(),
-            arguments: graph.static_arguments.insert_many(args),
+            arguments: graph.static_arguments.insert_many(arguments),
             member: arena::Handle::default(),
         });
         graph.root = graph.operands.insert(ProductStaticOperand {
@@ -3211,7 +3240,7 @@ machine build() {}
         let wrong_arity = root_graph("FirstReading", build_span, |graph| {
             vec![const_u64_operand(graph, 17)]
         });
-        let err = capture_applied_provider_operand(
+        let error = capture_applied_provider_operand(
             syntax,
             dense,
             resolved,
@@ -3227,7 +3256,7 @@ machine build() {}
         )
         .expect_err("arity mismatch must be refused");
         assert_eq!(
-            err[0].refusal_kind,
+            error[0].refusal_kind,
             Some(diagnostics::RefusalKind::Driver(
                 DriverRefusalKind::ProviderApplicationMismatch
             ))

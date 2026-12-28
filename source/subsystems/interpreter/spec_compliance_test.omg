@@ -15,7 +15,7 @@ use {compiler_build_model}/native_bindings.omg as native;
 
 use {wire}/record_views.omg as views;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -24,12 +24,12 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use boundaries.omg as bounds;
-use engine.omg as eng;
+use engine.omg;
 use engine_test.omg as fixtures;
-use memory/storage.omg as st;
+use memory/storage.omg;
 
 public trait SpecComplianceTests {
     machine run(
@@ -115,9 +115,9 @@ machine unbounded_signed_type(
 machine write_op_unit(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64
+    operation_id: u64
 ) {
-    _ = |wire|::write_id(writer, buffer, op_id);
+    _ = |wire|::write_id(writer, buffer, operation_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 0u8);
@@ -126,29 +126,29 @@ machine write_op_unit(
 machine write_op_scalar_qual(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64,
+    operation_id: u64,
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire,
-    quals: u64
+    qualifications: u64
 ) {
-    _ = |wire|::write_id(writer, buffer, op_id);
+    _ = |wire|::write_id(writer, buffer, operation_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 1u8);
     _ = |wire|::write_id(writer, buffer, value_id);
     _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
-    _ = |wire|::write_u64(writer, buffer, quals);
+    _ = |wire|::write_u64(writer, buffer, qualifications);
 }
 
 machine write_op_struct(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64,
+    operation_id: u64,
     place_id: u64,
     type_id: u64,
     multiplicity: u8
 ) {
-    _ = |wire|::write_id(writer, buffer, op_id);
+    _ = |wire|::write_id(writer, buffer, operation_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 2u8);
@@ -172,18 +172,18 @@ machine write_trailer(
 machine write_int_const(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64,
+    operation_id: u64,
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire,
-    quals: u64,
-    lo: u64,
-    hi: u64
+    qualifications: u64,
+    low: u64,
+    high: u64
 ) {
-    write_op_scalar_qual(writer, buffer, op_id, value_id, scalar_type, quals);
+    write_op_scalar_qual(writer, buffer, operation_id, value_id, scalar_type, qualifications);
     _ = |wire|::write_u8(writer, buffer, 1u8);
     _ = |wire|::write_u8(writer, buffer, 2u8);
-    _ = |wire|::write_u64(writer, buffer, lo);
-    _ = |wire|::write_u64(writer, buffer, hi);
+    _ = |wire|::write_u64(writer, buffer, low);
+    _ = |wire|::write_u64(writer, buffer, high);
     write_trailer(writer, buffer);
 }
 
@@ -201,13 +201,13 @@ machine write_whole_arg(
 machine write_literal_op(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64,
-    dest_place_id: u64,
+    operation_id: u64,
+    destination_place_id: u64,
     literal: @[u8]
 ) {
-    write_op_unit(writer, buffer, op_id);
+    write_op_unit(writer, buffer, operation_id);
     _ = |wire|::write_u8(writer, buffer, 40u8);
-    _ = |wire|::write_id(writer, buffer, dest_place_id);
+    _ = |wire|::write_id(writer, buffer, destination_place_id);
     _ = |wire|::write_len(writer, buffer, literal.length);
     _ = |wire|::write_bytes(writer, buffer, literal);
     _ = |wire|::write_u32(writer, buffer, 0u32);
@@ -218,14 +218,14 @@ machine write_block_header_plain(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     block_id: u64,
-    op_count: u32
+    operation_count: u32
 ) {
     _ = |wire|::write_id(writer, buffer, block_id);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
-    _ = |wire|::write_u32(writer, buffer, op_count);
+    _ = |wire|::write_u32(writer, buffer, operation_count);
 }
 
 machine write_return_unit(
@@ -241,7 +241,7 @@ machine write_return_unit(
 
 machine write_bounded_bytes_type(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     row_index: u64,
     type_id: u64,
     capacity: u64
@@ -250,25 +250,25 @@ machine write_bounded_bytes_type(
     crashes? Trap
 {
     let start: u64 = writer.offset;
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
-    _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], capacity);
-    let cat_250: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_250[row_index].header.type_id = type_id;
-    let cat_251: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_251[row_index].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    let cat_252: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_252[row_index].header.shape.offset = start;
-    let cat_253: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_253[row_index].header.no_code_affine_cleanup = true;
-    let cat_254: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_254[row_index].header.descriptor_cleanup = true;
-    let cat_255: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_255[row_index].payload_end = writer.offset;
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
+    _ = |wire|::write_u64(writer, @mutable buffers.semantic[..], capacity);
+    let type_rows_for_type_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_type_id[row_index].header.type_id = type_id;
+    let type_rows_for_shape_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_shape_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_BYTE_SEQUENCE;
+    let type_rows_for_offset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_offset[row_index].header.shape.offset = start;
+    let type_rows_for_no_code_affine_cleanup: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_no_code_affine_cleanup[row_index].header.no_code_affine_cleanup = true;
+    let type_rows_for_descriptor_cleanup: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_descriptor_cleanup[row_index].header.descriptor_cleanup = true;
+    let type_rows_for_payload_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_payload_end[row_index].payload_end = writer.offset;
 }
 
 machine write_borrowed_bytes_type(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     row_index: u64,
     type_id: u64,
     access: u8
@@ -277,24 +277,24 @@ machine write_borrowed_bytes_type(
     crashes? Trap
 {
     let start: u64 = writer.offset;
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
-    let cat_269: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_269[row_index].header.type_id = type_id;
-    let cat_270: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_270[row_index].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    let cat_271: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_271[row_index].header.shape.offset = start;
-    let cat_272: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_272[row_index].header.no_code_affine_cleanup = true;
-    let cat_273: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_273[row_index].header.descriptor_cleanup = true;
-    let cat_274: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_274[row_index].payload_end = writer.offset;
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], access);
+    let type_rows_for_type_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_type_id[row_index].header.type_id = type_id;
+    let type_rows_for_shape_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_shape_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_BYTE_SEQUENCE;
+    let type_rows_for_offset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_offset[row_index].header.shape.offset = start;
+    let type_rows_for_no_code_affine_cleanup: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_no_code_affine_cleanup[row_index].header.no_code_affine_cleanup = true;
+    let type_rows_for_descriptor_cleanup: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_descriptor_cleanup[row_index].header.descriptor_cleanup = true;
+    let type_rows_for_payload_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_payload_end[row_index].payload_end = writer.offset;
 }
 
 machine write_ref_type(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     row_index: u64,
     type_id: u64,
     target_type: u64,
@@ -303,19 +303,19 @@ machine write_ref_type(
     requires row_index < 16u64
     crashes? Trap
 {
-    let cat_285: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_285[row_index].header.type_id = type_id;
-    let cat_286: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_286[row_index].header.shape.shape_tag = |stype|::TAG_REFERENCE;
-    let cat_287: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_287[row_index].target_type = target_type;
-    let cat_288: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_288[row_index].target_access = target_access;
+    let type_rows_for_type_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_type_id[row_index].header.type_id = type_id;
+    let type_rows_for_shape_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_shape_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_REFERENCE;
+    let type_rows_for_target_type: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_target_type[row_index].target_type = target_type;
+    let type_rows_for_target_access: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_target_access[row_index].target_access = target_access;
 }
 
 machine write_empty_record_type(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     row_index: u64,
     type_id: u64
 )
@@ -323,61 +323,61 @@ machine write_empty_record_type(
     crashes? Trap
 {
     let start: u64 = writer.offset;
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
-    let cat_300: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_300[row_index].header.type_id = type_id;
-    let cat_301: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_301[row_index].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    let cat_302: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_302[row_index].header.shape.offset = start;
-    let cat_303: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_303[row_index].payload_end = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0u32);
+    let type_rows_for_type_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_type_id[row_index].header.type_id = type_id;
+    let type_rows_for_shape_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_shape_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
+    let type_rows_for_offset: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_offset[row_index].header.shape.offset = start;
+    let type_rows_for_payload_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_for_payload_end[row_index].payload_end = writer.offset;
 }
 
 machine register_machine_row(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     slot: u64,
     machine_id: u64,
     entry_block: u64,
-    scalar_params_off: u64,
-    scalar_param_count: u64,
-    struct_params_off: u64,
-    struct_param_count: u64,
-    blocks_off: u64,
-    end_off: u64
+    scalar_parameters_offset: u64,
+    scalar_parameter_count: u64,
+    struct_parameters_offset: u64,
+    struct_parameter_count: u64,
+    blocks_offset: u64,
+    end_offset: u64
 )
     requires slot < 16u64
     crashes? Trap
 {
-    let cat_319: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_319[slot].body.machine_id = machine_id;
-    let cat_320: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_320[slot].body.entry_block = entry_block;
-    let cat_321: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_321[slot].body.blocks_start = blocks_off;
-    let cat_322: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_322[slot].body.blocks_end = end_off;
-    let cat_323: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_323[slot].body.start = 0u64;
-    let cat_324: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_324[slot].body.structural_places_start = 0u64;
-    let cat_325: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_325[slot].body.structural_places_end = 0u64;
-    let cat_326: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_326[slot].body.structural_place_count = 0u64;
-    let cat_327: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_327[slot].contract.parameters_start = scalar_params_off;
-    let cat_328: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_328[slot].contract.structural_parameters_start = struct_params_off;
-    let cat_329: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_329[slot].contract.scalar_parameter_count = scalar_param_count;
-    let cat_330: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_330[slot].contract.structural_parameter_count = struct_param_count;
+    let machine_rows_for_machine_id: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_machine_id[slot].body.machine_id = machine_id;
+    let machine_rows_for_entry_block: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_entry_block[slot].body.entry_block = entry_block;
+    let machine_rows_for_blocks_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_start[slot].body.blocks_start = blocks_offset;
+    let machine_rows_for_blocks_end: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_end[slot].body.blocks_end = end_offset;
+    let machine_rows_for_body_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start[slot].body.start = 0u64;
+    let machine_rows_for_structural_places_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_start[slot].body.structural_places_start = 0u64;
+    let machine_rows_for_structural_places_end: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_end[slot].body.structural_places_end = 0u64;
+    let machine_rows_for_structural_place_count: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_place_count[slot].body.structural_place_count = 0u64;
+    let machine_rows_for_parameters_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_parameters_start[slot].contract.parameters_start = scalar_parameters_offset;
+    let machine_rows_for_structural_parameters_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_parameters_start[slot].contract.structural_parameters_start = struct_parameters_offset;
+    let machine_rows_for_scalar_parameter_count: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_scalar_parameter_count[slot].contract.scalar_parameter_count = scalar_parameter_count;
+    let machine_rows_for_structural_parameter_count: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_parameter_count[slot].contract.structural_parameter_count = struct_parameter_count;
 }
 
 machine write_literal_place_table(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     machine_slot: u64,
     type_id: u64,
     p1: u64,
@@ -391,11 +391,11 @@ machine write_literal_place_table(
         true -> 2u32,
         false -> 1u32
     };
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], count);
-    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], p1);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], count);
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], p1);
     _ = |places|::encode_structural_place_kind(
         writer,
-        @mutable bufs.semantic[..],
+        @mutable buffers.semantic[..],
         |places|::StructuralPlaceWire {
             tag: |places|::PLACE_BYTE_SEQUENCE_LITERAL,
             ordinal_or_pos: 0u32,
@@ -405,10 +405,10 @@ machine write_literal_place_table(
     );
     match p2 != 0u64 {
         true -> {
-            _ = |wire|::write_id(writer, @mutable bufs.semantic[..], p2);
+            _ = |wire|::write_id(writer, @mutable buffers.semantic[..], p2);
             _ = |places|::encode_structural_place_kind(
                 writer,
-                @mutable bufs.semantic[..],
+                @mutable buffers.semantic[..],
                 |places|::StructuralPlaceWire {
                     tag: |places|::PLACE_BYTE_SEQUENCE_LITERAL,
                     ordinal_or_pos: 1u32,
@@ -419,50 +419,51 @@ machine write_literal_place_table(
         },
         false -> {}
     };
-    let cat_375: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_375[machine_slot].body.structural_places_start = start;
-    let cat_376: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_376[machine_slot].body.structural_places_end = writer.offset;
-    let cat_377: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_377[machine_slot].body.structural_place_count = count as u64;
+    let machine_rows_for_structural_places_start: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_start[machine_slot].body.structural_places_start = start;
+    let machine_rows_for_structural_places_end: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_end[machine_slot].body.structural_places_end = writer.offset;
+    let machine_rows_for_structural_place_count: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_place_count[machine_slot].body.structural_place_count = count as u64;
 }
 
 machine make_summary(
     machine_count: u64,
     boundary_count: u64,
     struct_type_count: u64
-) -> |mi|::ModuleSummary {
-    mutable s: |mi|::ModuleSummary;
-    s.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
-    s.counts.machine_count = machine_count;
-    s.counts.boundary_machine_count = boundary_count;
-    s.counts.structural_type_count = struct_type_count;
-    s
+) -> |module_inspection|::ModuleSummary {
+    mutable module_summary: |module_inspection|::ModuleSummary;
+    module_summary.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    module_summary.counts.machine_count = machine_count;
+    module_summary.counts.boundary_machine_count = boundary_count;
+    module_summary.counts.structural_type_count = struct_type_count;
+    module_summary
 }
 
 machine step_loop(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> |eng|::RunEvent
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
     terminates?
 {
-    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
-        true -> |eng|::RunEvent::CompleteUnit,
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
+    let selected_outcome: |engine|::RunEvent = match interpreter.frame_depth == 0u64 || interpreter.frame_depth > frames.length {
+        true -> |engine|::RunEvent::CompleteUnit,
         false -> {
-            let fidx: u64 = vm.frame_depth - 1u64;
-            let active_frame: |st|::CallFrame = frames[fidx];
-            let outcome: |eng|::OpOutcome = match {
-                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
-                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
-                _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
+            let frame_index: u64 = interpreter.frame_depth - 1u64;
+            let active_frame: |storage|::CallFrame = frames[frame_index];
+            let outcome: |engine|::OpOutcome = match {
+                active_frame.cleanup_mode != |storage|::CLEANUP_NONE ->
+                    |engine|::continue_cleanup_actions(semantic, summary, tables, catalog_buffers, interpreter, frame_index),
+                active_frame.ops_remaining > 0u64 -> |engine|::exec_one_op(semantic, summary, tables, catalog_buffers, interpreter),
+                _ -> |engine|::exec_terminator(semantic, summary, tables, catalog_buffers, interpreter)
             };
             match outcome.kind == 2u8 {
                 true -> outcome.event,
-                false -> step_loop(semantic, summary, tables, catalog_bufs, vm)
+                false -> step_loop(semantic, summary, tables, catalog_buffers, interpreter)
             }
         }
     };
@@ -470,26 +471,33 @@ machine step_loop(
 }
 
 machine run_program(
-    bufs: @mutable |fixtures|::EngineTestBufs,
-    semantic_len: u64,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    semantic_length: u64,
     machine_count: u64,
     boundary_count: u64,
     struct_type_count: u64
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    let outcome: |eng|::RunEvent = match semantic_len <= 4096u64 {
+    let outcome: |engine|::RunEvent = match semantic_length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            let summary: |mi|::ModuleSummary = make_summary(machine_count, boundary_count, struct_type_count);
-            let status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_len], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
+            let summary: |module_inspection|::ModuleSummary = make_summary(machine_count, boundary_count, struct_type_count);
+            let status: u8 = |engine|::init(
+                @buffers.semantic[0u64..semantic_length],
+                @summary,
+                @buffers.tables,
+                @buffers.catalog_bufs,
+                10000u64,
+                @mutable buffers.vm
+            );
             match {
-                status == |eng|::INIT_ERR_UNAVAILABLE -> |eng|::RunEvent::Unavailable,
-                status != |eng|::INIT_OK -> |eng|::RunEvent::Malformed { code: status },
-                _ -> step_loop(@bufs.semantic[0u64..semantic_len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+                status == |engine|::INIT_ERR_UNAVAILABLE -> |engine|::RunEvent::Unavailable,
+                status != |engine|::INIT_OK -> |engine|::RunEvent::Malformed { code: status },
+                _ -> step_loop(@buffers.semantic[0u64..semantic_length], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
             }
         }
     };
@@ -501,98 +509,98 @@ machine run_program(
 // ============================================================================
 
 machine run_concat_and_store_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
-    dest_type_id: u64,
-    dest_cap: u64,
-    store_src_place: u64,
-    store_second_len: u64,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    destination_type_id: u64,
+    destination_capacity: u64,
+    store_source_place: u64,
+    store_second_length: u64,
     subslice_mult: u8,
     subslice_type: u64,
-    subslice_src_place: u64,
-    subslice_src_access: u8
-) -> |eng|::RunEvent
+    subslice_source_place: u64,
+    subslice_source_access: u8
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
     // Types: 20 = SharedView, 21 = MutView, 22 = BoundedOwned(dest_cap)
-    write_borrowed_bytes_type(@mutable w, bufs, 0u64, 20u64, |tags|::ACCESS_SHARED_BORROW);
-    write_borrowed_bytes_type(@mutable w, bufs, 1u64, 21u64, |tags|::ACCESS_MUTABLE_BORROW);
-    write_bounded_bytes_type(@mutable w, bufs, 2u64, 22u64, dest_cap);
-    write_literal_place_table(@mutable w, bufs, 0u64, 20u64, 1u64, 2u64);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 11u32);
+    write_borrowed_bytes_type(@mutable writer, buffers, 0u64, 20u64, |tags|::ACCESS_SHARED_BORROW);
+    write_borrowed_bytes_type(@mutable writer, buffers, 1u64, 21u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_bounded_bytes_type(@mutable writer, buffers, 2u64, 22u64, destination_capacity);
+    write_literal_place_table(@mutable writer, buffers, 0u64, 20u64, 1u64, 2u64);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 11u32);
 
     // p1 = "hello" (5), p2 = "!" (1)
     let hello: [u8; 5] = "hello";
     let bang: [u8; 1] = "!";
-    write_literal_op(@mutable w, @mutable bufs.semantic[..], 100u64, 1u64, @hello[..]);
-    write_literal_op(@mutable w, @mutable bufs.semantic[..], 101u64, 2u64, @bang[..]);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 102u64, 1u64, u64_type(), 0u64, 5u64, 0u64);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 103u64, 2u64, u64_type(), 0u64, 1u64, 0u64);
+    write_literal_op(@mutable writer, @mutable buffers.semantic[..], 100u64, 1u64, @hello[..]);
+    write_literal_op(@mutable writer, @mutable buffers.semantic[..], 101u64, 2u64, @bang[..]);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 102u64, 1u64, u64_type(), 0u64, 5u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 103u64, 2u64, u64_type(), 0u64, 1u64, 0u64);
 
     // Op 5: Tag 95 EstablishByteSequenceConcatenation(p1, p2) -> p3 (dest_type_id)
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 104u64, 3u64, dest_type_id, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 95u8);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 900u64);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 104u64, 3u64, destination_type_id, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 95u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 900u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // Op 6: Tag 96 ByteSequenceStore(p3, store_src_place, len=v2 (1), obl=901) — short store must preserve cap!
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 105u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 96u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 3u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], store_src_place);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 901u64);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 105u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 96u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], store_source_place);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 901u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // Op 7: v3 = store_second_len (5)
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 106u64, 3u64, u64_type(), 0u64, store_second_len, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 106u64, 3u64, u64_type(), 0u64, store_second_length, 0u64);
 
     // Op 8: Tag 96 ByteSequenceStore(p3, p1 (5 bytes), len=v3, obl=902) — must still fit cap=8 after 1-byte store!
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 107u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 96u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 3u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 3u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 902u64);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 107u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 96u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 902u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // Op 9-10: v4 = 0u64, v5 = 4u64
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 108u64, 4u64, u64_type(), 0u64, 0u64, 0u64);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 109u64, 5u64, u64_type(), 0u64, 4u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 108u64, 4u64, u64_type(), 0u64, 0u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 109u64, 5u64, u64_type(), 0u64, 4u64, 0u64);
 
     // Op 11: Tag 113 ByteSequenceSubslice(subslice_src_place, 0..4, len=v3(5)) -> p4
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 110u64, 4u64, subslice_type, subslice_mult);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 113u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], subslice_src_place, subslice_src_access);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 4u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 5u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 3u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 903u64);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 110u64, 4u64, subslice_type, subslice_mult);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 113u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], subslice_source_place, subslice_source_access);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 5u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 903u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 950u64);
-    let places_start: u64 = |fixtures|::test_machines(@bufs.catalog_bufs)[0u64].body.structural_places_start;
-    let places_end: u64 = |fixtures|::test_machines(@bufs.catalog_bufs)[0u64].body.structural_places_end;
-    let places_cnt: u64 = |fixtures|::test_machines(@bufs.catalog_bufs)[0u64].body.structural_place_count;
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
-    let cat_534: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_534[0u64].body.structural_places_start = places_start;
-    let cat_535: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_535[0u64].body.structural_places_end = places_end;
-    let cat_536: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_536[0u64].body.structural_place_count = places_cnt;
-    run_program(bufs, w.offset, 1u64, 0u64, 3u64)
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 950u64);
+    let places_start: u64 = |fixtures|::test_machines(@buffers.catalog_bufs)[0u64].body.structural_places_start;
+    let places_end: u64 = |fixtures|::test_machines(@buffers.catalog_bufs)[0u64].body.structural_places_end;
+    let places_count: u64 = |fixtures|::test_machines(@buffers.catalog_bufs)[0u64].body.structural_place_count;
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    let machine_rows_for_structural_places_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_start_at_0[0u64].body.structural_places_start = places_start;
+    let machine_rows_for_structural_places_end_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_end_at_0[0u64].body.structural_places_end = places_end;
+    let machine_rows_for_structural_place_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_place_count_at_0[0u64].body.structural_place_count = places_count;
+    run_program(buffers, writer.offset, 1u64, 0u64, 3u64)
 }
 
 public machine test_aud3_05_byte_sequence_capacity_access_and_subslice(
@@ -603,19 +611,19 @@ public machine test_aud3_05_byte_sequence_capacity_access_and_subslice(
     crashes? Trap
 {
     // Positive: BoundedOwned(cap=8), concat(5+1=6 <= 8), store 1 byte, store 5 bytes (cap preserved=8!), mutable subslice of owned arena p3.
-    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 3u64, |tags|::ACCESS_MUTABLE_BORROW) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 3u64, |tags|::ACCESS_MUTABLE_BORROW) in |engine|::RunEvent::CompleteUnit);
     // Positive: shared subslice of shared literal p1 succeeds.
-    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 1u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 1u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::CompleteUnit);
     // Negative 1: concat exceeds BoundedOwned capacity (5+1=6 > 4) -> Malformed!
-    expect_true(run_concat_and_store_case(bufs, 22u64, 4u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::Malformed);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 4u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
     // Negative 2: concat into BorrowedView type (20) instead of BoundedOwned -> Malformed!
-    expect_true(run_concat_and_store_case(bufs, 20u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::Malformed);
+    expect_true(run_concat_and_store_case(bufs, 20u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
     // Negative 3: ByteSequenceStore with dest == src (3 == 3) -> Malformed!
-    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 3u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::Malformed);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 3u64, 5u64, |tags|::MULTIPLICITY_UNRESTRICTED, 20u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
     // Negative 4: Mutable subslice (Affine, MutView 21) from SharedBorrow p3 -> Malformed!
-    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::Malformed);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 3u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
     // Negative 5: Mutable subslice from immutable literal p1 (PLACE_BYTES_SEMANTIC) -> Malformed!
-    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 1u64, |tags|::ACCESS_SHARED_BORROW) in |eng|::RunEvent::Malformed);
+    expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 1u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
 }
 
 // ============================================================================
@@ -623,138 +631,144 @@ public machine test_aud3_05_byte_sequence_capacity_access_and_subslice(
 // ============================================================================
 
 machine run_release_108_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     double_release: bool8,
     use_referent_segment: bool8
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_borrowed_bytes_type(@mutable w, bufs, 0u64, 20u64, |tags|::ACCESS_SHARED_BORROW);
-    write_empty_record_type(@mutable w, bufs, 1u64, 21u64);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    let op_count: u32 = match double_release {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_borrowed_bytes_type(@mutable writer, buffers, 0u64, 20u64, |tags|::ACCESS_SHARED_BORROW);
+    write_empty_record_type(@mutable writer, buffers, 1u64, 21u64);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    let operation_count: u32 = match double_release {
         true -> 3u32,
         false -> 2u32
     };
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, op_count);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, operation_count);
 
     // Op 1: EstablishStructuralLocal p1 (type 21)
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 200u64, 1u64, 21u64, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 103u8);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 200u64, 1u64, 21u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // Op 2: Tag 108 ReleaseReference projected on p1.(field 7 or Referent)
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 201u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 108u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
+    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 201u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 108u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
     match use_referent_segment {
         true -> {
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |places|::SEG_REFERENT);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_REFERENT);
         },
         false -> {
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |places|::SEG_FIELD);
-            _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 7u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_FIELD);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 7u32);
         }
     };
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     match double_release {
         true -> {
-            write_op_unit(@mutable w, @mutable bufs.semantic[..], 202u64);
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 108u8);
-            _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-            _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |places|::SEG_FIELD);
-            _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 7u32);
-            write_trailer(@mutable w, @mutable bufs.semantic[..]);
+            write_op_unit(@mutable writer, @mutable buffers.semantic[..], 202u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 108u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_FIELD);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 7u32);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
         },
         false -> {}
     };
 
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 951u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 951u64);
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
 
-    let summary: |mi|::ModuleSummary = make_summary(1u64, 0u64, 2u64);
-    let len: u64 = w.offset;
-    let outcome: |eng|::RunEvent = match len <= 4096u64 {
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 2u64);
+    let len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match len <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|engine|::init(@buffers.semantic[0u64..len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
             // Step op 1 (EstablishStructuralLocal p1), then attach a stored byte view at field 7 on p1's root.
-            let s1: |eng|::OpOutcome = |eng|::exec_one_op(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
-            expect_true(s1.kind == 0u8);
-            let p1: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 1u64);
-            expect_true(p1.found);
-            let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7u64);
-            let view_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+            let operation_outcome: |engine|::OpOutcome = |engine|::exec_one_op(
+                @buffers.semantic[0u64..len],
+                @summary,
+                @buffers.tables,
+                @buffers.catalog_bufs,
+                @mutable buffers.vm
+            );
+            expect_true(operation_outcome.kind == 0u8);
+            let first_place_lookup: |storage|::PlaceLookupResult = |storage|::frame_get_place(@buffers.vm, 1u64);
+            expect_true(first_place_lookup.found);
+            let fpath: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 7u64);
+            let view_binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 owned_multiplicity: 0,
                 access: |tags|::ACCESS_SHARED_BORROW,
-                kind: |st|::PLACE_BYTES_ARENA,
-                layout: |st|::plain_layout(),
-                root_id: p1.binding.root_id,
+                kind: |storage|::PLACE_BYTES_ARENA,
+                layout: |storage|::plain_layout(),
+                root_id: first_place_lookup.binding.root_id,
                 type_id: 20u64,
                 offset: 0u64,
                 len: 0u64,
                 cap: 0u64,
                 path: fpath
             };
-            expect_true(|st|::byte_field_set(@mutable bufs.vm, p1.binding.root_id, fpath, view_binding));
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+            expect_true(|storage|::byte_field_set(@mutable buffers.vm, first_place_lookup.binding.root_id, fpath, view_binding));
+            step_loop(@buffers.semantic[0u64..len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
         }
     };
     outcome
 }
 
 machine run_decompose_140_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     access: u8,
     double_decompose: bool8
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_empty_record_type(@mutable w, bufs, 0u64, 21u64);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    let op_count: u32 = match double_decompose {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_empty_record_type(@mutable writer, buffers, 0u64, 21u64);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    let operation_count: u32 = match double_decompose {
         true -> 3u32,
         false -> 2u32
     };
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, op_count);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, operation_count);
 
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 210u64, 1u64, 21u64, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 103u8);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 210u64, 1u64, 21u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 211u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 140u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, access);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 211u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 140u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, access);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     match double_decompose {
         true -> {
-            write_op_unit(@mutable w, @mutable bufs.semantic[..], 212u64);
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 140u8);
-            write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, access);
-            write_trailer(@mutable w, @mutable bufs.semantic[..]);
+            write_op_unit(@mutable writer, @mutable buffers.semantic[..], 212u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 140u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, access);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
         },
         false -> {}
     };
 
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 952u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
-    run_program(bufs, w.offset, 1u64, 0u64, 1u64)
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 952u64);
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(buffers, writer.offset, 1u64, 0u64, 1u64)
 }
 
 public machine test_aud3_05_projected_release_and_decompose(
@@ -765,15 +779,15 @@ public machine test_aud3_05_projected_release_and_decompose(
     crashes? Trap
 {
     // Tag 108 positive + negative twins (double release, Referent crossing)
-    expect_true(run_release_108_case(bufs, false, false) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_release_108_case(bufs, false, false) in |engine|::RunEvent::CompleteUnit);
     expect_true(bufs.vm.byte_field_count == 0u64);
-    expect_true(run_release_108_case(bufs, true, false) in |eng|::RunEvent::Malformed);
-    expect_true(run_release_108_case(bufs, false, true) in |eng|::RunEvent::Malformed);
+    expect_true(run_release_108_case(bufs, true, false) in |engine|::RunEvent::Malformed);
+    expect_true(run_release_108_case(bufs, false, true) in |engine|::RunEvent::Malformed);
 
     // Tag 140 positive + negative twins (Owned ok, double decompose refused, SharedBorrow refused)
-    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_OWNED, false) in |eng|::RunEvent::CompleteUnit);
-    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_OWNED, true) in |eng|::RunEvent::Malformed);
-    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_SHARED_BORROW, false) in |eng|::RunEvent::Malformed);
+    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_OWNED, false) in |engine|::RunEvent::CompleteUnit);
+    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_OWNED, true) in |engine|::RunEvent::Malformed);
+    expect_true(run_decompose_140_case(bufs, |tags|::ACCESS_SHARED_BORROW, false) in |engine|::RunEvent::Malformed);
 }
 
 // ============================================================================
@@ -781,61 +795,61 @@ public machine test_aud3_05_projected_release_and_decompose(
 // ============================================================================
 
 machine run_upgrade_146_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     source_kind: u8,
     source_type_id: u64,
     result_type_id: u64,
     result_mult: u8
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
     // Types: 30=Record, 31=OtherRecord, 32=Ref<Shared,30>, 33=Ref<Mut,30>, 34=Ref<Mut,31>, 35=SharedByteView, 36=MutByteView
-    write_empty_record_type(@mutable w, bufs, 0u64, 30u64);
-    write_empty_record_type(@mutable w, bufs, 1u64, 31u64);
-    write_ref_type(bufs, 2u64, 32u64, 30u64, |tags|::ACCESS_SHARED_BORROW);
-    write_ref_type(bufs, 3u64, 33u64, 30u64, |tags|::ACCESS_MUTABLE_BORROW);
-    write_ref_type(bufs, 4u64, 34u64, 31u64, |tags|::ACCESS_MUTABLE_BORROW);
-    write_borrowed_bytes_type(@mutable w, bufs, 5u64, 35u64, |tags|::ACCESS_SHARED_BORROW);
-    write_borrowed_bytes_type(@mutable w, bufs, 6u64, 36u64, |tags|::ACCESS_MUTABLE_BORROW);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_empty_record_type(@mutable writer, buffers, 0u64, 30u64);
+    write_empty_record_type(@mutable writer, buffers, 1u64, 31u64);
+    write_ref_type(buffers, 2u64, 32u64, 30u64, |tags|::ACCESS_SHARED_BORROW);
+    write_ref_type(buffers, 3u64, 33u64, 30u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_ref_type(buffers, 4u64, 34u64, 31u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_borrowed_bytes_type(@mutable writer, buffers, 5u64, 35u64, |tags|::ACCESS_SHARED_BORROW);
+    write_borrowed_bytes_type(@mutable writer, buffers, 6u64, 36u64, |tags|::ACCESS_MUTABLE_BORROW);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
 
     // Op 1: Tag 146 UpgradeMutability(p1, SharedBorrow) -> p2 (result_type_id, result_mult)
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 300u64, 2u64, result_type_id, result_mult);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 146u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 300u64, 2u64, result_type_id, result_mult);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 146u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 953u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 953u64);
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
 
-    let summary: |mi|::ModuleSummary = make_summary(1u64, 0u64, 7u64);
-    let len: u64 = w.offset;
-    let outcome: |eng|::RunEvent = match len <= 4096u64 {
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 7u64);
+    let len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match len <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let seed: |st|::PlaceBinding = |st|::PlaceBinding {
+            expect_true(|engine|::init(@buffers.semantic[0u64..len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let seed: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 owned_multiplicity: 0,
                 access: |tags|::ACCESS_SHARED_BORROW,
                 kind: source_kind,
-                layout: |st|::plain_layout(),
-                root_id: |st|::fresh_root_id(@mutable bufs.vm),
+                layout: |storage|::plain_layout(),
+                root_id: |storage|::fresh_root_id(@mutable buffers.vm),
                 type_id: source_type_id,
                 offset: 0u64,
                 len: 4u64,
                 cap: 4u64,
-                path: |st|::empty_path()
+                path: |storage|::empty_path()
             };
-            expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, seed));
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, seed));
+            step_loop(@buffers.semantic[0u64..len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
         }
     };
     outcome
@@ -849,15 +863,15 @@ public machine test_aud2_p1_5_upgrade_mutability(
     crashes? Trap
 {
     // Positive 1: Ref<Shared, 30> -> Ref<Mut, 30> (Affine)
-    expect_true(run_upgrade_146_case(bufs, |st|::PLACE_HOME, 32u64, 33u64, |tags|::MULTIPLICITY_AFFINE) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_upgrade_146_case(bufs, |storage|::PLACE_HOME, 32u64, 33u64, |tags|::MULTIPLICITY_AFFINE) in |engine|::RunEvent::CompleteUnit);
     // Positive 2: SharedByteView (arena) -> MutByteView (Affine)
-    expect_true(run_upgrade_146_case(bufs, |st|::PLACE_BYTES_ARENA, 35u64, 36u64, |tags|::MULTIPLICITY_AFFINE) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_upgrade_146_case(bufs, |storage|::PLACE_BYTES_ARENA, 35u64, 36u64, |tags|::MULTIPLICITY_AFFINE) in |engine|::RunEvent::CompleteUnit);
     // Negative 1: Mismatched referent type (Ref<Shared, 30> -> Ref<Mut, 31>) -> Malformed!
-    expect_true(run_upgrade_146_case(bufs, |st|::PLACE_HOME, 32u64, 34u64, |tags|::MULTIPLICITY_AFFINE) in |eng|::RunEvent::Malformed);
+    expect_true(run_upgrade_146_case(bufs, |storage|::PLACE_HOME, 32u64, 34u64, |tags|::MULTIPLICITY_AFFINE) in |engine|::RunEvent::Malformed);
     // Negative 2: Immutable PLACE_BYTES_SEMANTIC literal cannot be upgraded to mutable -> Malformed!
-    expect_true(run_upgrade_146_case(bufs, |st|::PLACE_BYTES_SEMANTIC, 35u64, 36u64, |tags|::MULTIPLICITY_AFFINE) in |eng|::RunEvent::Malformed);
+    expect_true(run_upgrade_146_case(bufs, |storage|::PLACE_BYTES_SEMANTIC, 35u64, 36u64, |tags|::MULTIPLICITY_AFFINE) in |engine|::RunEvent::Malformed);
     // Negative 3: Non-Affine multiplicity (Unrestricted) -> Malformed!
-    expect_true(run_upgrade_146_case(bufs, |st|::PLACE_HOME, 32u64, 33u64, |tags|::MULTIPLICITY_UNRESTRICTED) in |eng|::RunEvent::Malformed);
+    expect_true(run_upgrade_146_case(bufs, |storage|::PLACE_HOME, 32u64, 33u64, |tags|::MULTIPLICITY_UNRESTRICTED) in |engine|::RunEvent::Malformed);
 }
 
 // ============================================================================
@@ -872,47 +886,47 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     crashes? Trap
 {
     // Negative 1: u256 IntegerConstant fails closed Unavailable before execution (never truncates to 64).
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 400u64, 1u64, u256_type(), 0u64, 42u64, 0u64);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 954u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
-    expect_true(run_program(bufs, w.offset, 1u64, 0u64, 0u64) in |eng|::RunEvent::Unavailable);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 400u64, 1u64, u256_type(), 0u64, 42u64, 0u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 954u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
 
     // Negative 2: Unbounded signed integer (`i`) block parameter fails closed Unavailable during indexing.
-    w = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off_2: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    let blocks_off_2: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 10u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |places|::encode_scalar_type_wire(@mutable w, @mutable bufs.semantic[..], unbounded_signed_type());
-    _ = |wire|::write_u64(@mutable w, @mutable bufs.semantic[..], 0u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 955u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_2, 0u64, empty_off_2, 0u64, blocks_off_2, w.offset);
-    expect_true(run_program(bufs, w.offset, 1u64, 0u64, 0u64) in |eng|::RunEvent::Unavailable);
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_2: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_2: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], unbounded_signed_type());
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 955u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_2, 0u64, empty_offset_2, 0u64, blocks_offset_2, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::Unavailable);
 
     // Positive: u128 IntegerConstant initializes and completes cleanly.
-    w = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off_3: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    let blocks_off_3: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 401u64, 1u64, u128_type(), 0u64, 99u64, 7u64);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 956u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_3, 0u64, empty_off_3, 0u64, blocks_off_3, w.offset);
-    expect_true(run_program(bufs, w.offset, 1u64, 0u64, 0u64) in |eng|::RunEvent::CompleteUnit);
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_3: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_3: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 401u64, 1u64, u128_type(), 0u64, 99u64, 7u64);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 956u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_3, 0u64, empty_offset_3, 0u64, blocks_offset_3, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 0u64) in |engine|::RunEvent::CompleteUnit);
     expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 99u64 && |fixtures|::vm_scalar(@bufs.vm, 0u64).hi == 7u64);
 }
 
@@ -921,85 +935,85 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
 // ============================================================================
 
 machine run_cleanup_return_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     discard_missing_place: bool8,
     cleanup_returns_scalar: bool8
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_empty_record_type(@mutable w, bufs, 0u64, 40u64);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_empty_record_type(@mutable writer, buffers, 0u64, 40u64);
 
     // Structural parameter list for cleanup machine 2: [place 10, pos 0, type 40, Affine, Owned, no quals]
-    let m2_sparams_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 10u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 40u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::ACCESS_OWNED);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    let m2_sparams_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 40u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::ACCESS_OWNED);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
 
     // Machine 1 (entry): establishes p1, p2; ReturnUnit with cleanup [InvokeOwned(p1 -> m2), DiscardRoot(p2 or 99)]
-    let m1_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 2u32);
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 500u64, 1u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 103u8);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 501u64, 2u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 103u8);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
+    let m1_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 500u64, 1u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 501u64, 2u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
 
     // ReturnUnit with 2 ordered cleanup actions: [InvokeOwned(p1 -> m2), DiscardRoot(p2 or 99)]
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 13u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 960u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 2u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 13u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 960u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
     // Action 1: InvokeOwned (tag 6)
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 6u8);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 40u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 6u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 40u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
     // Action 2: DiscardRoot (tag 1)
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
     _ = |wire|::write_id(
-        @mutable w,
-        @mutable bufs.semantic[..],
+        @mutable writer,
+        @mutable buffers.semantic[..],
         match discard_missing_place {
             true -> 99u64,
             false -> 2u64
         }
     );
-    _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
-    let m1_end_off: u64 = w.offset;
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
+    let m1_end_offset: u64 = writer.offset;
 
     // Machine 2 (cleanup): writes sentinel scalar 777u64, then returns ReturnUnit (or Return scalar if negative test)
-    let m2_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 20u64, 1u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 510u64, 1u64, u64_type(), 0u64, 777u64, 0u64);
+    let m2_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 20u64, 1u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 510u64, 1u64, u64_type(), 0u64, 777u64, 0u64);
     match cleanup_returns_scalar {
         true -> {
-            _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-            _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 961u64);
-            _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-            _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-            _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 961u64);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+            _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
         },
-        false -> write_return_unit(@mutable w, @mutable bufs.semantic[..], 961u64)
+        false -> write_return_unit(@mutable writer, @mutable buffers.semantic[..], 961u64)
     };
-    let m2_end_off: u64 = w.offset;
+    let m2_end_offset: u64 = writer.offset;
 
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, m1_blocks_off, m1_end_off);
-    register_machine_row(bufs, 1u64, 2u64, 20u64, empty_off, 0u64, m2_sparams_off, 1u64, m2_blocks_off, m2_end_off);
-    run_program(bufs, m2_end_off, 2u64, 0u64, 1u64)
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, m1_blocks_offset, m1_end_offset);
+    register_machine_row(buffers, 1u64, 2u64, 20u64, empty_offset, 0u64, m2_sparams_offset, 1u64, m2_blocks_offset, m2_end_offset);
+    run_program(buffers, m2_end_offset, 2u64, 0u64, 1u64)
 }
 
 public machine test_aud3_04_ordered_cleanup_action_streams(
@@ -1010,63 +1024,63 @@ public machine test_aud3_04_ordered_cleanup_action_streams(
     crashes? Trap
 {
     // Positive 1: ReturnUnit runs InvokeOwned(m2) then DiscardRoot(p2) and completes cleanly.
-    expect_true(run_cleanup_return_case(bufs, false, false) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_cleanup_return_case(bufs, false, false) in |engine|::RunEvent::CompleteUnit);
     // Sentinel 777u64 written inside cleanup machine 2 proves InvokeOwned actually executed!
     expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 777u64);
 
     // Negative 1: DiscardRoot of absent place 99 fails closed Malformed.
-    expect_true(run_cleanup_return_case(bufs, true, false) in |eng|::RunEvent::Malformed);
+    expect_true(run_cleanup_return_case(bufs, true, false) in |engine|::RunEvent::Malformed);
 
     // Negative 2: InvokeOwned cleanup machine returning non-Unit scalar fails closed Malformed.
-    expect_true(run_cleanup_return_case(bufs, false, true) in |eng|::RunEvent::Malformed);
+    expect_true(run_cleanup_return_case(bufs, false, true) in |engine|::RunEvent::Malformed);
 
     // Positive 2: Jump successor edge with ordered DiscardRoot cleanup releases p1 while delivering scalar arg 88 to block 20.
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_empty_record_type(@mutable w, bufs, 0u64, 40u64);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 2u32);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_empty_record_type(@mutable writer, bufs, 0u64, 40u64);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
     // Block 10: v1=88, p1=local(40), Jump -> Block 20 with arg [v1] and cleanup [DiscardRoot(p1)]
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 2u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 520u64, 1u64, u64_type(), 0u64, 88u64, 0u64);
-    write_op_struct(@mutable w, @mutable bufs.semantic[..], 521u64, 1u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 103u8);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 14u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 962u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 20u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 520u64, 1u64, u64_type(), 0u64, 88u64, 0u64);
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 521u64, 1u64, 40u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 14u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 962u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     // Cleanup: [DiscardRoot(1)]
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 1u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
     // Block 20: scalar param v2: u64, Return(v2)
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 20u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |places|::encode_scalar_type_wire(@mutable w, @mutable bufs.semantic[..], u64_type());
-    _ = |wire|::write_u64(@mutable w, @mutable bufs.semantic[..], 0u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 963u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
-    expect_true(run_program(bufs, w.offset, 1u64, 0u64, 1u64) in |eng|::RunEvent::CompleteNonUnit);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], u64_type());
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 0u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 963u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    expect_true(run_program(bufs, writer.offset, 1u64, 0u64, 1u64) in |engine|::RunEvent::CompleteNonUnit);
     expect_true(bufs.vm.place_top == 0u64);
     expect_true(
         match bufs.vm.entry_result {
-            |st|::EntryResult::Scalar { value } -> value.lo == 88u64,
+            |storage|::EntryResult::Scalar { value } -> value.lo == 88u64,
             _ -> false
         }
     );
@@ -1083,15 +1097,15 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
     terminates?
     crashes? Trap
 {
-    mutable metadata: |mi|::EntryMetadataBuffer;
+    mutable metadata: |module_inspection|::EntryMetadataBuffer;
     mutable scratch: [u8; 16];
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
 
     let spans: [|views|::FieldSpan; 0] = [];
     let supplies: [|native|::Binding; 0] = [];
     // A trusted request cannot fall back to containment when the pin is missing.
-    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
-    expect_true(|eng|::execute_artifact(
+    bufs.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+    expect_true(|engine|::execute_artifact(
         "",
         limits,
         "",
@@ -1109,11 +1123,11 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         @supplies[..],
         @mutable bufs.vm
-    ) in |eng|::RunEvent::ManifestMismatch);
+    ) in |engine|::RunEvent::ManifestMismatch);
 
     // Negative 2: execute_artifact with empty manifest routes strictly to contained execution
     // and refuses unbounded work_budget == 0 with SynchronizationRefused.
-    expect_true(|eng|::execute_artifact(
+    expect_true(|engine|::execute_artifact(
         "",
         limits,
         "",
@@ -1131,12 +1145,12 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         @supplies[..],
         @mutable bufs.vm
-    ) in |eng|::RunEvent::SynchronizationRefused);
+    ) in |engine|::RunEvent::SynchronizationRefused);
     expect_true(bufs.vm.contained);
 
     // Negative 3: Contained execution refuses observed host CPU features with SynchronizationRefused.
-    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed { features: |cpu|::CpuFeatureSet { .. } };
-    expect_true(|eng|::execute_artifact(
+    bufs.vm.cpu_observations = |storage|::CpuFeatureObservations::Observed { features: |cpu|::CpuFeatureSet { .. } };
+    expect_true(|engine|::execute_artifact(
         "",
         limits,
         "",
@@ -1154,11 +1168,11 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         @supplies[..],
         @mutable bufs.vm
-    ) in |eng|::RunEvent::SynchronizationRefused);
-    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
+    ) in |engine|::RunEvent::SynchronizationRefused);
+    bufs.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
 
     // Negative 4: execute_artifact with malformed manifest length (e.g. "abcd") refuses with ManifestMismatch.
-    expect_true(|eng|::execute_artifact(
+    expect_true(|engine|::execute_artifact(
         "",
         limits,
         "abcd",
@@ -1176,7 +1190,7 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         @supplies[..],
         @mutable bufs.vm
-    ) in |eng|::RunEvent::ManifestMismatch);
+    ) in |engine|::RunEvent::ManifestMismatch);
     bufs.vm.contained = false;
 }
 
@@ -1192,152 +1206,152 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
     crashes? Trap
 {
     // Negative 1: Boundary 700 named "Console::write" with NO installed slot fails closed Unavailable (never substring-dispatched!).
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let id_start: u64 = w.offset;
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let id_start: u64 = writer.offset;
     let name_bytes: [u8; 14] = "Console::write";
-    _ = |wire|::write_bytes(@mutable w, @mutable bufs.semantic[..], @name_bytes[..]);
-    bufs.identities[0u64] = |prefix|::IdentitySlot { start: id_start, end: w.offset };
-    let cat_1096: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_1096[0u64].boundary_id = 700u64;
-    let cat_1097: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_1097[0u64].identity = 0u32;
-    let cat_1098: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_1098[0u64].has_crash_routes = false;
-    let cat_1099: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_1099[0u64].crash_routes_start = 0u64;
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    let blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 600u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 35u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 700u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 970u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, w.offset);
+    _ = |wire|::write_bytes(@mutable writer, @mutable bufs.semantic[..], @name_bytes[..]);
+    bufs.identities[0u64] = |prefix|::IdentitySlot { start: id_start, end: writer.offset };
+    let boundary_rows_for_boundary_id_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_boundary_id_at_0[0u64].boundary_id = 700u64;
+    let boundary_rows_for_identity_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_identity_at_0[0u64].identity = 0u32;
+    let boundary_rows_for_has_crash_routes_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_has_crash_routes_at_0[0u64].has_crash_routes = false;
+    let boundary_rows_for_crash_routes_start_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_crash_routes_start_at_0[0u64].crash_routes_start = 0u64;
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_op_unit(@mutable writer, @mutable bufs.semantic[..], 600u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 700u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 970u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
 
     // Even when another slot (701) IS installed so boundary dispatch runs, slot 700 must yield Unavailable!
-    |st|::clear_host_boundary_slots(@mutable bufs.vm);
-    expect_true(|st|::install_host_boundary_slot(@mutable bufs.vm, 701u64, |bounds|::HOST_BOUNDARY_STDOUT_WRITE, true));
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 701u64, |bounds|::HOST_BOUNDARY_STDOUT_WRITE, true));
     bufs.vm.contained = false;
-    expect_true(run_program(bufs, w.offset, 1u64, 1u64, 0u64) in |eng|::RunEvent::Unavailable);
+    expect_true(run_program(bufs, writer.offset, 1u64, 1u64, 0u64) in |engine|::RunEvent::Unavailable);
 
     // Negative 2: Contained refusal for a slot installed with contained_ok = false.
-    |st|::clear_host_boundary_slots(@mutable bufs.vm);
-    expect_true(|st|::install_host_boundary_slot(@mutable bufs.vm, 700u64, |bounds|::HOST_BOUNDARY_STDOUT_WRITE, false));
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 700u64, |bounds|::HOST_BOUNDARY_STDOUT_WRITE, false));
     bufs.vm.contained = true;
-    expect_true(run_program(bufs, w.offset, 1u64, 1u64, 0u64) in |eng|::RunEvent::SynchronizationRefused);
+    expect_true(run_program(bufs, writer.offset, 1u64, 1u64, 0u64) in |engine|::RunEvent::SynchronizationRefused);
     bufs.vm.contained = false;
 
     // Positive 1: Real Console::read_line reads actual stdin bytes & returns exact length (not hardcoded 0).
-    w = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off_2: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_bounded_bytes_type(@mutable w, bufs, 0u64, 22u64, 16u64);
-    let cat_1134: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset_2: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 16u64);
+    let cat_1134: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1134[0u64].boundary_id = 702u64;
-    let cat_1135: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1135: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1135[0u64].identity = 0u32;
-    let cat_1136: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1136: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1136[0u64].has_crash_routes = false;
-    let blocks_off_2: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_op_scalar_qual(@mutable w, @mutable bufs.semantic[..], 601u64, 1u64, u64_type(), 0u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 35u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 702u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 971u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_2, 0u64, empty_off_2, 0u64, blocks_off_2, w.offset);
+    let blocks_offset_2: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 601u64, 1u64, u64_type(), 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 702u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 971u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_2, 0u64, empty_offset_2, 0u64, blocks_offset_2, writer.offset);
 
-    |st|::clear_host_boundary_slots(@mutable bufs.vm);
-    expect_true(|st|::install_host_boundary_slot(@mutable bufs.vm, 702u64, |bounds|::HOST_BOUNDARY_STDIN_READ_LINE, true));
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 702u64, |bounds|::HOST_BOUNDARY_STDIN_READ_LINE, true));
     let stdin_data: [u8; 12] = "hello\nworld\n";
-    expect_true(|st|::set_stdin_bytes(@mutable bufs.vm, @stdin_data[..]));
-    let s_stdin: |mi|::ModuleSummary = make_summary(1u64, 1u64, 1u64);
-    let len_stdin: u64 = w.offset;
-    match len_stdin <= 4096u64 {
+    expect_true(|storage|::set_stdin_bytes(@mutable bufs.vm, @stdin_data[..]));
+    let s_stdin: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 1u64);
+    let length_stdin: u64 = writer.offset;
+    match length_stdin <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len_stdin], @s_stdin, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let buf_place: |st|::PlaceBinding = |st|::PlaceBinding {
+            expect_true(|engine|::init(@bufs.semantic[0u64..length_stdin], @s_stdin, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |engine|::INIT_OK);
+            let buffer_place: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
-                kind: |st|::PLACE_BYTES_ARENA,
-                layout: |st|::plain_layout(),
-                root_id: |st|::fresh_root_id(@mutable bufs.vm),
+                kind: |storage|::PLACE_BYTES_ARENA,
+                layout: |storage|::plain_layout(),
+                root_id: |storage|::fresh_root_id(@mutable bufs.vm),
                 type_id: 22u64,
                 offset: 0u64,
                 len: 0u64,
                 cap: 16u64,
-                path: |st|::empty_path()
+                path: |storage|::empty_path()
             };
-            expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, buf_place));
-            expect_true(step_loop(@bufs.semantic[0u64..len_stdin], @s_stdin, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|storage|::frame_set_place(@mutable bufs.vm, 1u64, buffer_place));
+            expect_true(step_loop(@bufs.semantic[0u64..length_stdin], @s_stdin, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |engine|::RunEvent::CompleteUnit);
             expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 6u64 && bufs.vm.stdin_pos == 6u64);
             expect_true(|fixtures|::vm_byte(@bufs.vm, 0u64) == 104u8 && |fixtures|::vm_byte(@bufs.vm, 5u64) == 10u8);
         }
     };
 
     // Positive 2 & Negative 3: Boundary crash validated against crash_routes.
-    w = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let routes_off: u64 = w.offset;
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let routes_offset: u64 = writer.offset;
     let buckets: [|crash_wire|::Bucket; 1] = [|crash_wire|::Bucket { cause: |tags|::CRASH_CAUSE_TRAP, alternatives: |crash_wire|::Alternatives::Truth }];
     let no_preds: [u8; 0] = [];
-    _ = |crash_wire|::write(@mutable w, @mutable bufs.semantic[..], @buckets[..], @no_preds[..]);
-    let empty_off_3: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    let blocks_off_3: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 2u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 610u64, 1u64, i32_type(), 0u64, 0xffffffff80000000u64, 18446744073709551615u64);
-    write_op_scalar_qual(@mutable w, @mutable bufs.semantic[..], 611u64, 2u64, i32_type(), 0u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 35u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 703u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 972u64);
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_3, 0u64, empty_off_3, 0u64, blocks_off_3, w.offset);
+    _ = |crash_wire|::write(@mutable writer, @mutable bufs.semantic[..], @buckets[..], @no_preds[..]);
+    let empty_offset_3: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset_3: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 610u64, 1u64, i32_type(), 0u64, 0xffffffff80000000u64, 18446744073709551615u64);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 611u64, 2u64, i32_type(), 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 703u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 972u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset_3, 0u64, empty_offset_3, 0u64, blocks_offset_3, writer.offset);
 
-    |st|::clear_host_boundary_slots(@mutable bufs.vm);
-    expect_true(|st|::install_host_c_numeric_slot(@mutable bufs.vm, 703u64, |bounds|::HOST_C_NUMERIC_ABS, true));
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_c_numeric_slot(@mutable bufs.vm, 703u64, |bounds|::HOST_C_NUMERIC_ABS, true));
     // With declared Trap route -> Crashed(Trap)
-    let cat_1209: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1209: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1209[0u64].boundary_id = 703u64;
-    let cat_1210: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1210: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1210[0u64].has_crash_routes = true;
-    let cat_1211: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_1211[0u64].crash_routes_start = routes_off;
-    expect_true(run_program(bufs, w.offset, 1u64, 1u64, 0u64) in |eng|::RunEvent::Crashed);
+    let cat_1211: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_1211[0u64].crash_routes_start = routes_offset;
+    expect_true(run_program(bufs, writer.offset, 1u64, 1u64, 0u64) in |engine|::RunEvent::Crashed);
     // Without declared crash_routes -> undeclared crash fails closed Malformed!
-    let cat_1214: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1214: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1214[0u64].has_crash_routes = false;
-    let cat_1215: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_1215: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_1215[0u64].crash_routes_start = 0u64;
-    expect_true(run_program(bufs, w.offset, 1u64, 1u64, 0u64) in |eng|::RunEvent::Malformed);
+    expect_true(run_program(bufs, writer.offset, 1u64, 1u64, 0u64) in |engine|::RunEvent::Malformed);
     // Internal numeric adapter kinds must stay disjoint from private-fs kinds and
     // must be rejected by the generic boundary slot installer.
-    expect_true(!|bounds|::is_filesystem_host_kind(|st|::HOST_ADAPTER_KIND_NUMERIC));
-    expect_true(!|bounds|::is_filesystem_host_kind(|st|::HOST_ADAPTER_KIND_C_NUMERIC));
-    expect_true(!|st|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |st|::HOST_ADAPTER_KIND_NUMERIC, true));
-    expect_true(!|st|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |st|::HOST_ADAPTER_KIND_C_NUMERIC, true));
-    |st|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(!|bounds|::is_filesystem_host_kind(|storage|::HOST_ADAPTER_KIND_NUMERIC));
+    expect_true(!|bounds|::is_filesystem_host_kind(|storage|::HOST_ADAPTER_KIND_C_NUMERIC));
+    expect_true(!|storage|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |storage|::HOST_ADAPTER_KIND_NUMERIC, true));
+    expect_true(!|storage|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |storage|::HOST_ADAPTER_KIND_C_NUMERIC, true));
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
 }
 
 // ============================================================================
@@ -1345,146 +1359,146 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
 // ============================================================================
 
 machine run_scalar_formal_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
-    arg_type: |places|::ScalarTypeWire,
-    arg_qual: u64,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    argument_type: |places|::ScalarTypeWire,
+    argument_qualification: u64,
     formal_type: |places|::ScalarTypeWire,
-    formal_qual: u64
-) -> |eng|::RunEvent
+    formal_qualification: u64
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
 
     // Callee (m2) scalar parameter list: [id 10, formal_type, formal_qual]
-    let m2_params_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 10u64);
-    _ = |places|::encode_scalar_type_wire(@mutable w, @mutable bufs.semantic[..], formal_type);
-    _ = |wire|::write_u64(@mutable w, @mutable bufs.semantic[..], formal_qual);
+    let m2_parameters_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable buffers.semantic[..], formal_type);
+    _ = |wire|::write_u64(@mutable writer, @mutable buffers.semantic[..], formal_qualification);
 
     // Machine 1 (entry): v1 = 55, Call(m2, [v1]) -> v2, Return(v2)
-    let m1_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 2u32);
-    write_int_const(@mutable w, @mutable bufs.semantic[..], 700u64, 1u64, arg_type, arg_qual, 55u64, 0u64);
-    write_op_scalar_qual(@mutable w, @mutable bufs.semantic[..], 701u64, 2u64, formal_type, formal_qual);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 33u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 980u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
-    let m1_end_off: u64 = w.offset;
+    let m1_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 700u64, 1u64, argument_type, argument_qualification, 55u64, 0u64);
+    write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 701u64, 2u64, formal_type, formal_qualification);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 33u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 980u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
+    let m1_end_offset: u64 = writer.offset;
 
     // Machine 2: Return(10)
-    let m2_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 20u64, 0u32);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 2u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 981u64);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 10u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_bool(@mutable w, @mutable bufs.semantic[..], false);
-    let m2_end_off: u64 = w.offset;
+    let m2_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 20u64, 0u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 981u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
+    let m2_end_offset: u64 = writer.offset;
 
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, m1_blocks_off, m1_end_off);
-    register_machine_row(bufs, 1u64, 2u64, 20u64, m2_params_off, 1u64, empty_off, 0u64, m2_blocks_off, m2_end_off);
-    run_program(bufs, m2_end_off, 2u64, 0u64, 0u64)
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, m1_blocks_offset, m1_end_offset);
+    register_machine_row(buffers, 1u64, 2u64, 20u64, m2_parameters_offset, 1u64, empty_offset, 0u64, m2_blocks_offset, m2_end_offset);
+    run_program(buffers, m2_end_offset, 2u64, 0u64, 0u64)
 }
 
 machine run_struct_qual_case(
-    bufs: @mutable |fixtures|::EngineTestBufs,
-    supply_carried_qual: bool8
-) -> |eng|::RunEvent
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    supply_carried_qualification: bool8
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_empty_record_type(@mutable w, bufs, 0u64, 50u64);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_empty_record_type(@mutable writer, buffers, 0u64, 50u64);
 
     // Callee (m2) structural parameter requiring qualification [42]
-    let m2_sparams_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 10u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 50u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_UNRESTRICTED);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
-    let req_qual_start: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 42u64);
-    let req_qual_end: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
+    let m2_sparams_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 50u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+    let request_qualification_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 42u64);
+    let request_qualification_end: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
 
     // Machine 1 (entry): CallStructural(m2, [p1 SharedBorrow])
-    let m1_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 10u64, 1u32);
-    write_op_unit(@mutable w, @mutable bufs.semantic[..], 710u64);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 41u8);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_whole_arg(@mutable w, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
-    write_trailer(@mutable w, @mutable bufs.semantic[..]);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 982u64);
-    let m1_end_off: u64 = w.offset;
+    let m1_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 710u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 41u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 982u64);
+    let m1_end_offset: u64 = writer.offset;
 
     // Machine 2: ReturnUnit
-    let m2_blocks_off: u64 = w.offset;
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1u32);
-    write_block_header_plain(@mutable w, @mutable bufs.semantic[..], 20u64, 0u32);
-    write_return_unit(@mutable w, @mutable bufs.semantic[..], 983u64);
-    let m2_end_off: u64 = w.offset;
+    let m2_blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 20u64, 0u32);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 983u64);
+    let m2_end_offset: u64 = writer.offset;
 
-    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, m1_blocks_off, m1_end_off);
-    register_machine_row(bufs, 1u64, 2u64, 20u64, empty_off, 0u64, m2_sparams_off, 1u64, m2_blocks_off, m2_end_off);
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, m1_blocks_offset, m1_end_offset);
+    register_machine_row(buffers, 1u64, 2u64, 20u64, empty_offset, 0u64, m2_sparams_offset, 1u64, m2_blocks_offset, m2_end_offset);
 
-    let summary: |mi|::ModuleSummary = make_summary(2u64, 0u64, 1u64);
-    let outcome: |eng|::RunEvent = match m2_end_off <= 4096u64 {
+    let summary: |module_inspection|::ModuleSummary = make_summary(2u64, 0u64, 1u64);
+    let outcome: |engine|::RunEvent = match m2_end_offset <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..m2_end_off], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let p1: |st|::PlaceBinding = |st|::PlaceBinding {
+            expect_true(|engine|::init(@buffers.semantic[0u64..m2_end_offset], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p1: |storage|::PlaceBinding = |storage|::PlaceBinding {
                 owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
-                kind: |st|::PLACE_HOME,
-                layout: |st|::plain_layout(),
-                root_id: |st|::fresh_root_id(@mutable bufs.vm),
+                kind: |storage|::PLACE_HOME,
+                layout: |storage|::plain_layout(),
+                root_id: |storage|::fresh_root_id(@mutable buffers.vm),
                 type_id: 50u64,
                 offset: 0u64,
                 len: 0u64,
                 cap: 0u64,
-                path: |st|::empty_path()
+                path: |storage|::empty_path()
             };
-            expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p1));
-            match supply_carried_qual {
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p1));
+            match supply_carried_qualification {
                 true -> {
-                    expect_true(|st|::frame_set_place_quals(
-                        @mutable bufs.vm,
+                    expect_true(|storage|::frame_set_place_quals(
+                        @mutable buffers.vm,
                         1u64,
-                        |st|::PlaceQualificationSpans {
-                            qual_start: req_qual_start,
-                            qual_end: req_qual_end,
+                        |storage|::PlaceQualificationSpans {
+                            qual_start: request_qualification_start,
+                            qual_end: request_qualification_end,
                             proj_qual_start: 0u64,
                             proj_qual_end: 0u64
                         }
@@ -1492,7 +1506,7 @@ machine run_struct_qual_case(
                 },
                 false -> {}
             };
-            step_loop(@bufs.semantic[0u64..m2_end_off], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+            step_loop(@buffers.semantic[0u64..m2_end_offset], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
         }
     };
     outcome
@@ -1506,20 +1520,20 @@ public machine test_aud3_14_formal_scalar_and_structural_qualifications(
     crashes? Trap
 {
     // Positive 1: Matching scalar type (u64) and matching scalar qualification (7) succeeds.
-    expect_true(run_scalar_formal_case(bufs, u64_type(), 7u64, u64_type(), 7u64) in |eng|::RunEvent::CompleteNonUnit);
+    expect_true(run_scalar_formal_case(bufs, u64_type(), 7u64, u64_type(), 7u64) in |engine|::RunEvent::CompleteNonUnit);
     expect_true(
         match bufs.vm.entry_result {
-            |st|::EntryResult::Scalar { value } -> value.lo == 55u64 && value.qualifications == 7u64,
+            |storage|::EntryResult::Scalar { value } -> value.lo == 55u64 && value.qualifications == 7u64,
             _ -> false
         }
     );
     // Negative 1: Scalar type mismatch (u64 passed to u32 formal) fails closed Malformed.
-    expect_true(run_scalar_formal_case(bufs, u64_type(), 0u64, u32_type(), 0u64) in |eng|::RunEvent::Malformed);
+    expect_true(run_scalar_formal_case(bufs, u64_type(), 0u64, u32_type(), 0u64) in |engine|::RunEvent::Malformed);
     // Negative 2: Scalar qualification mismatch (0 passed to formal requiring 7) fails closed Malformed.
-    expect_true(run_scalar_formal_case(bufs, u64_type(), 0u64, u64_type(), 7u64) in |eng|::RunEvent::Malformed);
+    expect_true(run_scalar_formal_case(bufs, u64_type(), 0u64, u64_type(), 7u64) in |engine|::RunEvent::Malformed);
 
     // Positive 2: Structural place carrying required qualification [42] succeeds.
-    expect_true(run_struct_qual_case(bufs, true) in |eng|::RunEvent::CompleteUnit);
+    expect_true(run_struct_qual_case(bufs, true) in |engine|::RunEvent::CompleteUnit);
     // Negative 3: Unqualified structural place fails closed when formal requires [42].
-    expect_true(run_struct_qual_case(bufs, false) in |eng|::RunEvent::Malformed);
+    expect_true(run_struct_qual_case(bufs, false) in |engine|::RunEvent::Malformed);
 }

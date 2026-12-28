@@ -419,11 +419,11 @@ impl<'a> Remapper<'a> {
 
     pub(super) fn map_window_root_and_path(
         &self,
-        dest: &StructuralWindowRoot,
+        destination: &StructuralWindowRoot,
         path: &[StructuralPathSegment],
     ) -> (StructuralWindowRoot, Vec<StructuralPathSegment>) {
         let mapped_tail = self.map_path_segments(path);
-        let orig_place = dest.place();
+        let orig_place = destination.place();
         match self.place_map.get(&orig_place) {
             Some(PlaceSubst::CallerArg { arg, root }) => {
                 let caller_root = root
@@ -439,7 +439,7 @@ impl<'a> Remapper<'a> {
                 if let Some(remapped_root) = self.new_window_roots.get(fresh) {
                     return (remapped_root.clone(), mapped_tail);
                 }
-                let remapped_root = match dest {
+                let remapped_root = match destination {
                     StructuralWindowRoot::Parameter(param) => {
                         let mut mapped_param = param.clone();
                         mapped_param.place = *fresh;
@@ -464,7 +464,7 @@ impl<'a> Remapper<'a> {
                 };
                 (remapped_root, mapped_tail)
             }
-            None => (dest.clone(), mapped_tail),
+            None => (destination.clone(), mapped_tail),
         }
     }
 

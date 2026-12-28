@@ -200,7 +200,7 @@ fn successor_admission_reads_the_last_settings_written_by_the_build() {
                 .expect("successor ignored a nondefault setting")
                 .into_diagnostics();
             assert!(
-                errors.iter().any(|e| e
+                errors.iter().any(|diagnostic| diagnostic
                     .message
                     .contains("unsupported executable selection or setting")),
                 "{errors:?}"
@@ -1321,8 +1321,12 @@ public machine main() reaches |streams|::StandardOutput {
         .expect("no sink supplied")
         .into_diagnostics();
     assert!(
-        refused.iter().any(|d| d.message.contains("before entry")
-            && d.message.contains("StandardOutput diagnostic sink")),
+        refused
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("before entry")
+                && diagnostic
+                    .message
+                    .contains("StandardOutput diagnostic sink")),
         "{refused:?}"
     );
     let refused = run(Some(1))
@@ -1330,9 +1334,9 @@ public machine main() reaches |streams|::StandardOutput {
         .expect("second byte exceeds the activation limit")
         .into_diagnostics();
     assert!(
-        refused
-            .iter()
-            .any(|d| d.message.contains("diagnostic sink byte limit exceeded")),
+        refused.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("diagnostic sink byte limit exceeded")),
         "{refused:?}"
     );
     let mut stage = run(Some(2)).unwrap();
@@ -1372,7 +1376,8 @@ public machine main() reaches |streams|::StandardOutput {
     assert!(
         rejected
             .iter()
-            .any(|d| d.message.contains("SandboxOutput") && d.message.contains("provider")),
+            .any(|diagnostic| diagnostic.message.contains("SandboxOutput")
+                && diagnostic.message.contains("provider")),
         "{rejected:?}"
     );
 }
@@ -1467,7 +1472,7 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
             assert!(
                 diagnostics
                     .iter()
-                    .any(|d| d.message.contains("generated.omg")),
+                    .any(|diagnostic| diagnostic.message.contains("generated.omg")),
                 "{diagnostics:?}"
             );
         }
@@ -1488,8 +1493,10 @@ fn shared_library_product_records_typed_foreign_exports_and_rejects_invalid_loca
         let root = temp.path().join("build.omg");
         std::fs::write(&root, source).unwrap();
         let project = begin_local_project_preparation(&root, &[TargetProfile::WindowsX64], true)
-            .map_err(|e| format!("{e:?}"))?;
-        let acquired = project.acquire_root().map_err(|e| format!("{e:?}"))?;
+            .map_err(|error| format!("{error:?}"))?;
+        let acquired = project
+            .acquire_root()
+            .map_err(|error| format!("{error:?}"))?;
         let prepared = prepare(
             PlanningRequest {
                 root: &acquired.entry_path(),
@@ -1500,11 +1507,11 @@ fn shared_library_product_records_typed_foreign_exports_and_rejects_invalid_loca
             Default::default(),
             Default::default(),
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|error| format!("{error:?}"))?;
         interpret(prepared, &mut ())
-            .map_err(|e| format!("{e:?}"))?
+            .map_err(|error| format!("{error:?}"))?
             .complete(None)
-            .map_err(|e| format!("{e:?}"))
+            .map_err(|error| format!("{error:?}"))
     };
 
     let build_source = r#"
@@ -1704,8 +1711,10 @@ fn wasm_foreign_locators_validate_and_reject_mismatched_targets() {
         let root = temp.path().join("build.omg");
         std::fs::write(&root, source).unwrap();
         let project = begin_local_project_preparation(&root, &[target], true)
-            .map_err(|e| format!("{e:?}"))?;
-        let acquired = project.acquire_root().map_err(|e| format!("{e:?}"))?;
+            .map_err(|error| format!("{error:?}"))?;
+        let acquired = project
+            .acquire_root()
+            .map_err(|error| format!("{error:?}"))?;
         let prepared = prepare(
             PlanningRequest {
                 root: &acquired.entry_path(),
@@ -1716,11 +1725,11 @@ fn wasm_foreign_locators_validate_and_reject_mismatched_targets() {
             Default::default(),
             Default::default(),
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|error| format!("{error:?}"))?;
         interpret(prepared, &mut ())
-            .map_err(|e| format!("{e:?}"))?
+            .map_err(|error| format!("{error:?}"))?
             .complete(None)
-            .map_err(|e| format!("{e:?}"))
+            .map_err(|error| format!("{error:?}"))
     };
 
     // Positive: WasmExport and WasmImport succeed on Wasm targets.
@@ -2214,11 +2223,17 @@ fn probe_25_samples_side_table_hit_rate() {
     let mut stack = vec![lang_root];
     while let Some(dir) = stack.pop() {
         if let Ok(entries) = std::fs::read_dir(&dir) {
-            let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            let mut paths: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .map(|directory_entry| directory_entry.path())
+                .collect();
             paths.sort();
             for path in paths {
                 if path.is_dir() {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let name = path
+                        .file_name()
+                        .and_then(|file_name| file_name.to_str())
+                        .unwrap_or("");
                     if !name.contains("invalid")
                         && !name.contains("negative")
                         && !name.contains("refusal")
@@ -2226,7 +2241,9 @@ fn probe_25_samples_side_table_hit_rate() {
                     {
                         stack.push(path);
                     }
-                } else if path.file_name().and_then(|n| n.to_str()) == Some("build.omg") {
+                } else if path.file_name().and_then(|file_name| file_name.to_str())
+                    == Some("build.omg")
+                {
                     build_files.push(path);
                 }
             }
@@ -2257,7 +2274,7 @@ fn probe_25_samples_side_table_hit_rate() {
             &[target],
             true,
         )
-        .and_then(|p| p.acquire_root())
+        .and_then(|project| project.acquire_root())
         {
             Ok(a) => a,
             Err(err) => {
@@ -2275,7 +2292,7 @@ fn probe_25_samples_side_table_hit_rate() {
             Default::default(),
             Default::default(),
         ) {
-            Ok(p) => p,
+            Ok(opened_project) => opened_project,
             Err(err) => {
                 eprintln!("[PREPARE_ERR] {rel}: {err:?}");
                 continue;
@@ -2289,7 +2306,7 @@ fn probe_25_samples_side_table_hit_rate() {
             }
         };
         let declaration = match acquired.declare_build(stage.returned()) {
-            Ok(d) => d,
+            Ok(build_declaration) => build_declaration,
             Err(err) => {
                 eprintln!("[DECLARE_ERR] {rel}: {err:?}");
                 continue;
@@ -2322,14 +2339,14 @@ fn probe_25_samples_side_table_hit_rate() {
             }
         };
         let product = match stage.open_product(Some(&inputs)) {
-            Ok(p) => p,
+            Ok(opened_product) => opened_product,
             Err(err) => {
                 eprintln!("[OPEN_PRODUCT_ERR] {rel}: {err:?}");
                 continue;
             }
         };
         let pstage = match product.product_stage(&[target]) {
-            Ok(p) => p,
+            Ok(product_stage) => product_stage,
             Err(err) => {
                 eprintln!("[PRODUCT_STAGE_ERR] {rel}: {err:?}");
                 continue;
@@ -2347,7 +2364,7 @@ fn probe_25_samples_side_table_hit_rate() {
                 prod_st_fallback += 1;
                 let summary = diags
                     .first()
-                    .map(|d| format!("{:?}: {}", d.stage, d.message))
+                    .map(|diagnostic| format!("{:?}: {}", diagnostic.stage, diagnostic.message))
                     .unwrap_or_else(|| "empty diagnostics".to_string());
                 let key: String = summary.chars().take(120).collect();
                 *prod_reasons.entry(key.clone()).or_default() += 1;

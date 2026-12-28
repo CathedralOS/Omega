@@ -2,10 +2,10 @@
 // undecided axes. A satisfied row covers every extension of the prefix.
 use read/coverage/coverage_subjects.omg as guards;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data Prefix [copy] {
     case Impossible;
@@ -48,15 +48,15 @@ public data Matrix [linear] {
     // An axis belongs to one saved subject. Owner zero denotes Bool,
     // where 1 and 2 denote false and true. Sum owners are symbols.
     // An integer field uses the symbol count plus its bit width.
-    used: |dyn|::DynamicBuffer<bool8>;
-    owners: |dyn|::DynamicBuffer<u32>;
-    order: |dyn|::DynamicBuffer<u32>;
-    assignment: |dyn|::DynamicBuffer<u32>;
+    used: |dynamic_buffer|::DynamicBuffer<bool8>;
+    owners: |dynamic_buffer|::DynamicBuffer<u32>;
+    order: |dynamic_buffer|::DynamicBuffer<u32>;
+    assignment: |dynamic_buffer|::DynamicBuffer<u32>;
     axes: u64;
     // Subjectless transitions obtain axes from their equality guards.
-    guards: |dyn|::DynamicBuffer<|guards|::Test>;
+    guards: |dynamic_buffer|::DynamicBuffer<|guards|::Test>;
     first_stable: u64;
-    terms: |dyn|::DynamicBuffer<Constraint>;
+    terms: |dynamic_buffer|::DynamicBuffer<Constraint>;
     count: u64;
 }
 
@@ -69,7 +69,7 @@ public machine matrix_create(
     subject_cap: u64,
     term_cap: u64
 ) -> MatrixCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let scap: u64 = match subject_cap < SMALL_SUBJECTS {
         true -> SMALL_SUBJECTS,
@@ -79,76 +79,77 @@ public machine matrix_create(
         true -> SMALL_TERMS,
         false -> term_cap
     };
-    let outcome: MatrixCreateOutcome = match |dyn|::allocate_zeroed::<bool8>(scap) {
-        |dyn|::CreateOutcome::Failed -> MatrixCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as used } ->
-            match |dyn|::allocate_zeroed::<u32>(scap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<bool8>(move used);
+    let outcome: MatrixCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(scap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MatrixCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as used } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(scap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<bool8>(move used);
                     MatrixCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as owners } -> finish_matrix_create(move used, move owners, scap, tcap)
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } -> finish_matrix_create(move used, move owners, scap, tcap)
             }
     };
     outcome
 
     machine finish_matrix_create(
-        used: |dyn|::DynamicBuffer<bool8>,
-        owners: |dyn|::DynamicBuffer<u32>,
+        used: |dynamic_buffer|::DynamicBuffer<bool8>,
+        owners: |dynamic_buffer|::DynamicBuffer<u32>,
         scap: u64,
         tcap: u64
     ) -> MatrixCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: MatrixCreateOutcome = match |dyn|::allocate_zeroed::<u32>(scap) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<bool8>(move used);
-                |dyn|::release::<u32>(move owners);
+        let outcome: MatrixCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(scap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move used);
+                |dynamic_buffer|::release::<u32>(move owners);
                 MatrixCreateOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as order } ->
-                match |dyn|::allocate_zeroed::<u32>(scap) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<bool8>(move used);
-                        |dyn|::release::<u32>(move owners);
-                        |dyn|::release::<u32>(move order);
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as order } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(scap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<bool8>(move used);
+                        |dynamic_buffer|::release::<u32>(move owners);
+                        |dynamic_buffer|::release::<u32>(move order);
                         MatrixCreateOutcome::Failed
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as assignment } -> finish_matrix_tail(move used, move owners, move order, move assignment, scap, tcap)
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as assignment } ->
+                        finish_matrix_tail(move used, move owners, move order, move assignment, scap, tcap)
                 }
         };
         outcome
     }
 
     machine finish_matrix_tail(
-        used: |dyn|::DynamicBuffer<bool8>,
-        owners: |dyn|::DynamicBuffer<u32>,
-        order: |dyn|::DynamicBuffer<u32>,
-        assignment: |dyn|::DynamicBuffer<u32>,
+        used: |dynamic_buffer|::DynamicBuffer<bool8>,
+        owners: |dynamic_buffer|::DynamicBuffer<u32>,
+        order: |dynamic_buffer|::DynamicBuffer<u32>,
+        assignment: |dynamic_buffer|::DynamicBuffer<u32>,
         scap: u64,
         tcap: u64
     ) -> MatrixCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: MatrixCreateOutcome = match |dyn|::allocate_zeroed::<|guards|::Test>(scap) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<bool8>(move used);
-                |dyn|::release::<u32>(move owners);
-                |dyn|::release::<u32>(move order);
-                |dyn|::release::<u32>(move assignment);
+        let outcome: MatrixCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|guards|::Test>(scap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move used);
+                |dynamic_buffer|::release::<u32>(move owners);
+                |dynamic_buffer|::release::<u32>(move order);
+                |dynamic_buffer|::release::<u32>(move assignment);
                 MatrixCreateOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as guards } ->
-                match |dyn|::allocate_zeroed::<Constraint>(tcap) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<bool8>(move used);
-                        |dyn|::release::<u32>(move owners);
-                        |dyn|::release::<u32>(move order);
-                        |dyn|::release::<u32>(move assignment);
-                        |dyn|::release::<|guards|::Test>(move guards);
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as guards } ->
+                match |dynamic_buffer|::allocate_zeroed::<Constraint>(tcap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<bool8>(move used);
+                        |dynamic_buffer|::release::<u32>(move owners);
+                        |dynamic_buffer|::release::<u32>(move order);
+                        |dynamic_buffer|::release::<u32>(move assignment);
+                        |dynamic_buffer|::release::<|guards|::Test>(move guards);
                         MatrixCreateOutcome::Failed
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as terms } ->
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as terms } ->
                         MatrixCreateOutcome::Ok {
                             matrix: Matrix {
                                 used: move used,
@@ -171,7 +172,7 @@ public machine matrix_create(
 public machine matrix_release(
     matrix: Matrix
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         used,
@@ -184,27 +185,27 @@ public machine matrix_release(
         terms,
         count as _
     } = move matrix;
-    |dyn|::release::<bool8>(move used);
-    |dyn|::release::<u32>(move owners);
-    |dyn|::release::<u32>(move order);
-    |dyn|::release::<u32>(move assignment);
-    |dyn|::release::<|guards|::Test>(move guards);
-    |dyn|::release::<Constraint>(move terms);
+    |dynamic_buffer|::release::<bool8>(move used);
+    |dynamic_buffer|::release::<u32>(move owners);
+    |dynamic_buffer|::release::<u32>(move order);
+    |dynamic_buffer|::release::<u32>(move assignment);
+    |dynamic_buffer|::release::<|guards|::Test>(move guards);
+    |dynamic_buffer|::release::<Constraint>(move terms);
 }
 
 public machine matrix_ensure_subjects(
     matrix: @mutable Matrix,
     min_subjects: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable matrix.used, min_subjects) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable matrix.used, min_subjects) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable matrix.owners,
         min_subjects
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable matrix.order, min_subjects) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable matrix.order, min_subjects) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable matrix.assignment,
         min_subjects
-    ) && |dyn|::ensure_len_zeroed_in_place::<|guards|::Test>(@mutable matrix.guards, min_subjects)
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|guards|::Test>(@mutable matrix.guards, min_subjects)
 }
 
 // Component axes occupy the original subject positions. Allocate a new
@@ -243,27 +244,27 @@ public machine constrain_in(
     term: Constraint,
     owner: u32
 ) -> u8 {
-    let at: u64 = term.subject as u64;
+    let subject_index: u64 = term.subject as u64;
     let next: u64 = $count;
     let axis: u64 = $axes;
     let outcome: u8 = match {
-        term.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-        at >= used.length || at >= owners.length || next >= terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
-        used[at] && owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-        !used[at] && axis >= order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
+        term.expected == 0 -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+        subject_index >= used.length || subject_index >= owners.length || next >= terms.length -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
+        used[subject_index] && owners[subject_index] != owner -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+        !used[subject_index] && axis >= order.length -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
         _ -> {
-            match !used[at] && axis < order.length {
+            match !used[subject_index] && axis < order.length {
                 true -> {
                     order[axis] = term.subject;
                     $axes = axis + 1;
-                    owners[at] = owner;
-                    used[at] = true;
+                    owners[subject_index] = owner;
+                    used[subject_index] = true;
                 },
                 false -> {}
             };
             terms[next] = term;
             $count = next + 1;
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         }
     };
     outcome
@@ -275,7 +276,7 @@ public machine constrain(
     owner: u32,
     expected: u32
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     bind(matrix, Constraint { subject: subject, expected: expected,.. }, owner)
 }
@@ -285,25 +286,25 @@ public machine bind(
     term: Constraint,
     owner: u32
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let at: u64 = term.subject as u64;
-    let need_subjects: u64 = match at >= matrix.axes {
-        true -> at +| 1u64,
+    let subject_index: u64 = term.subject as u64;
+    let need_subjects: u64 = match subject_index >= matrix.axes {
+        true -> subject_index +| 1u64,
         false -> matrix.axes +| 1u64
     };
     let need_terms: u64 = matrix.count +| 1u64;
-    let outcome: u8 = match !matrix_ensure_subjects(matrix, need_subjects) || !|dyn|::ensure_len_zeroed_in_place::<Constraint>(
+    let outcome: u8 = match !matrix_ensure_subjects(matrix, need_subjects) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<Constraint>(
             @mutable matrix.terms,
             need_terms
         ) {
-        true -> |ir|::LOWER_REFUSAL_CAPACITY,
+        true -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
         false ->
             constrain_in(
-                |dyn|::as_mut_slice::<bool8>(@mutable matrix.used),
-                |dyn|::as_mut_slice::<u32>(@mutable matrix.owners),
-                |dyn|::as_mut_slice::<u32>(@mutable matrix.order),
-                |dyn|::as_mut_slice::<Constraint>(@mutable matrix.terms),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable matrix.used),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable matrix.owners),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable matrix.order),
+                |dynamic_buffer|::as_mut_slice::<Constraint>(@mutable matrix.terms),
                 @mutable matrix.axes,
                 @mutable matrix.count,
                 term,
@@ -337,7 +338,7 @@ public machine bind_small(
         term,
         owner
     );
-    transition status == |ir|::LOWER_REFUSAL_CAPACITY {
+    transition status == |lowered_program|::LOWER_REFUSAL_CAPACITY {
         true -> RESULT_MATRIX_FULL,
         false -> status
     }
@@ -358,7 +359,7 @@ public machine end_row_in(
 public machine end_row(
     matrix: @mutable Matrix
 ) {
-    end_row_in(|dyn|::as_mut_slice::<Constraint>(@mutable matrix.terms), matrix.count);
+    end_row_in(|dynamic_buffer|::as_mut_slice::<Constraint>(@mutable matrix.terms), matrix.count);
 }
 
 public machine end_row_small(
@@ -418,12 +419,12 @@ machine classify_in(
         _ -> {
             $work = $work - 1;
             let term: Constraint = terms[index];
-            let at: u64 = term.subject as u64;
+            let subject_index: u64 = term.subject as u64;
             let result: Prefix = match {
-                at >= assignment.length -> Prefix::Invalid,
+                subject_index >= assignment.length -> Prefix::Invalid,
                 state in Prefix::Impossible -> Prefix::Impossible,
-                assignment[at] == 0 -> Prefix::Pending,
-                assignment[at] == term.expected -> state,
+                assignment[subject_index] == 0 -> Prefix::Pending,
+                assignment[subject_index] == term.expected -> state,
                 _ -> Prefix::Impossible
             };
             match {
@@ -461,7 +462,7 @@ public machine complete_in(
     };
     let outcome: u8 = match symbols <= typed.variant_owner.length && count <= terms.length {
         true -> search_in(owners_map, order, assignment, terms, axes, count, @|types|::variant_owner_slice(typed)[..symbols], 0, false, @mutable work, budget),
-        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+        false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
     };
     outcome
 
@@ -486,10 +487,10 @@ public machine complete(
     budget: u64
 ) -> u8 {
     complete_in(
-        |dyn|::as_slice::<u32>(@matrix.owners),
-        |dyn|::as_slice::<u32>(@matrix.order),
-        |dyn|::as_mut_slice::<u32>(@mutable matrix.assignment),
-        |dyn|::as_slice::<Constraint>(@matrix.terms),
+        |dynamic_buffer|::as_slice::<u32>(@matrix.owners),
+        |dynamic_buffer|::as_slice::<u32>(@matrix.order),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable matrix.assignment),
+        |dynamic_buffer|::as_slice::<Constraint>(@matrix.terms),
         matrix.axes,
         matrix.count,
         typed,
@@ -533,8 +534,8 @@ machine search_in(
     terminates by fuel
 {
     let outcome: u8 = match {
-        fuel == 0 || $work == 0 -> |ir|::LOWER_REFUSAL_CAPACITY,
-        count > terms.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        fuel == 0 || $work == 0 -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
+        count > terms.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             $work = $work - 1;
             let result: Prefix = match advancing {
@@ -547,22 +548,22 @@ machine search_in(
                 false -> depth
             };
             match {
-                result in Prefix::Exhausted -> |ir|::LOWER_REFUSAL_CAPACITY,
-                result in Prefix::Invalid -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-                result in Prefix::Impossible -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
-                back && depth == 0 -> |ir|::LOWER_REFUSAL_NONE,
-                index >= axes || index >= order.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+                result in Prefix::Exhausted -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                result in Prefix::Invalid -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+                result in Prefix::Impossible -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                back && depth == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
+                index >= axes || index >= order.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                 _ -> {
-                    let at: u64 = order[index] as u64;
-                    match at < owners_map.length && at < assignment.length {
-                        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+                    let subject_index: u64 = order[index] as u64;
+                    match subject_index < owners_map.length && subject_index < assignment.length {
+                        false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                         true -> {
-                            let owner: u32 = owners_map[at];
-                            let previous: u64 = assignment[at] as u64;
+                            let owner: u32 = owners_map[subject_index];
+                            let previous: u64 = assignment[subject_index] as u64;
                             let value: u32 = next_value(owners, owner, previous);
-                            assignment[at] = value;
+                            assignment[subject_index] = value;
                             match {
-                                value == 0 && !back -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                value == 0 && !back -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                                 value == 0 -> search_in(owners_map, order, assignment, terms, axes, count, owners, index, true, work, fuel - 1),
                                 _ -> search_in(owners_map, order, assignment, terms, axes, count, owners, index + 1, false, work, fuel - 1)
                             }

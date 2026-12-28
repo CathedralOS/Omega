@@ -1,6 +1,6 @@
-use root_and_dependency_requests.omg as req;
-use subject_construction_and_budget.omg as scb;
-use subject_requests_and_construction.omg as ep;
+use root_and_dependency_requests.omg;
+use subject_construction_and_budget.omg;
+use subject_requests_and_construction.omg;
 
 public trait SubjectRequestsAndConstructionTests {
     machine run()
@@ -25,8 +25,8 @@ machine make_lineage(
     lineage_id: u64,
     aux_id: u64,
     aux_id2: u64
-) -> |req|::SourceLineageInfo {
-    |req|::SourceLineageInfo {
+) -> |root_and_dependency_requests|::SourceLineageInfo {
+    |root_and_dependency_requests|::SourceLineageInfo {
         kind: kind,
         has_user: 0u64,
         utf8_valid: 1u64,
@@ -41,14 +41,14 @@ machine make_lineage(
 
 machine make_source_id(
     name_id: u64,
-    lineage: |req|::SourceLineageInfo,
-    res_kind: u64,
-    res_id: u64
-) -> |req|::SourceIdentityInfo {
-    |req|::SourceIdentityInfo {
-        key: |req|::PackageKeyInfo { name_id: name_id, name_len: 6u64, lineage: lineage },
-        resolution_kind: res_kind,
-        resolution_id: res_id
+    lineage: |root_and_dependency_requests|::SourceLineageInfo,
+    resolution_kind: u64,
+    resolution_id: u64
+) -> |root_and_dependency_requests|::SourceIdentityInfo {
+    |root_and_dependency_requests|::SourceIdentityInfo {
+        key: |root_and_dependency_requests|::PackageKeyInfo { name_id: name_id, name_len: 6u64, lineage: lineage },
+        resolution_kind: resolution_kind,
+        resolution_id: resolution_id
     }
 }
 
@@ -56,17 +56,27 @@ public machine test_root_and_source_identity_validation()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
-    let bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
-    mutable right: |req|::RecoveryBudget = |req|::budget_new(512u64);
+    let bundled_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
+    let bundled_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(
+        100u64,
+        bundled_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        10u64
+    );
+    mutable right: |root_and_dependency_requests|::RecoveryBudget = |root_and_dependency_requests|::budget_new(512u64);
 
-    assert_true(|req|::validate_source_identity(bundled_src, 64u64) == |req|::VALID_OK);
-    let bad_res_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_GIT, 10u64);
-    assert_true(|req|::validate_source_identity(bad_res_src, 64u64) == |req|::ERR_RESOLUTION_LINEAGE_MISMATCH);
-    assert_true(|req|::validate_package_navigation(bundled_src, |req|::NAV_MEMBER) == |req|::ERR_MEMBER_NAV_REQUIRES_GIT);
+    assert_true(|root_and_dependency_requests|::validate_source_identity(bundled_source, 64u64) == |root_and_dependency_requests|::VALID_OK);
+    let source_with_invalid_resolution: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(
+        100u64,
+        bundled_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        10u64
+    );
+    assert_true(|root_and_dependency_requests|::validate_source_identity(source_with_invalid_resolution, 64u64) == |root_and_dependency_requests|::ERR_RESOLUTION_LINEAGE_MISMATCH);
+    assert_true(|root_and_dependency_requests|::validate_package_navigation(bundled_source, |root_and_dependency_requests|::NAV_MEMBER) == |root_and_dependency_requests|::ERR_MEMBER_NAV_REQUIRES_GIT);
 
-    let bad_ext_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
-        kind: |req|::LINEAGE_EXTERNAL_LOCAL,
+    let bad_ext_lin: |root_and_dependency_requests|::SourceLineageInfo = |root_and_dependency_requests|::SourceLineageInfo {
+        kind: |root_and_dependency_requests|::LINEAGE_EXTERNAL_LOCAL,
         has_user: 0u64,
         utf8_valid: 0u64,
         seg0_len: 12u64,
@@ -76,18 +86,18 @@ public machine test_root_and_source_identity_validation()
         aux_id: 5u64,
         aux_id2: 0u64
     };
-    assert_true(|req|::validate_source_lineage(bad_ext_lin, 64u64) == |req|::ERR_EXTERNAL_LOCAL_NON_UTF8);
+    assert_true(|root_and_dependency_requests|::validate_source_lineage(bad_ext_lin, 64u64) == |root_and_dependency_requests|::ERR_EXTERNAL_LOCAL_NON_UTF8);
 
-    let ws_role_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_WORKSPACE,
-        request_kind: |req|::ROOT_REQ_BUNDLED,
+    let ws_role_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_WORKSPACE,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_BUNDLED,
         name_id: 100u64,
         locator_len: 0u64,
         revision_len: 0u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -96,20 +106,20 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: bundled_src
+        selected: bundled_source
     };
-    assert_true(|req|::validate_root_request(ws_role_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::ERR_ROOT_WORKSPACE_ROLE);
+    assert_true(|root_and_dependency_requests|::validate_root_request(ws_role_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_ROOT_WORKSPACE_ROLE);
 
-    let bundled_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_PACKAGE,
-        request_kind: |req|::ROOT_REQ_BUNDLED,
+    let bundled_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_PACKAGE,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_BUNDLED,
         name_id: 100u64,
         locator_len: 0u64,
         revision_len: 0u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -118,22 +128,22 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: bundled_src
+        selected: bundled_source
     };
-    assert_true(|req|::validate_root_request(bundled_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_root_request(bundled_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::VALID_OK);
 
-    let git_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITHUB, 77u64, 0u64, 0u64);
-    let git_src: |req|::SourceIdentityInfo = make_source_id(200u64, git_lin, |req|::RES_GIT, 770u64);
-    let git_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_PACKAGE,
-        request_kind: |req|::ROOT_REQ_GIT,
+    let git_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_GITHUB, 77u64, 0u64, 0u64);
+    let git_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(200u64, git_lin, |root_and_dependency_requests|::RES_GIT, 770u64);
+    let git_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_PACKAGE,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_GIT,
         name_id: 0u64,
         locator_len: 24u64,
         revision_len: 40u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 77u64,
         git_req_recovery_bytes: 32u64,
-        selection_kind: |req|::SEL_NAMED,
+        selection_kind: |root_and_dependency_requests|::SEL_NAMED,
         selection_name_id: 200u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -142,24 +152,24 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: git_src
+        selected: git_source
     };
-    assert_true(|req|::validate_root_request(git_root, |req|::NAV_MEMBER, 64u64, 64u64, @mutable right) == |req|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_root_request(git_root, |root_and_dependency_requests|::NAV_MEMBER, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::VALID_OK);
     assert_true(right.owned_bytes == 96u64);
-    assert_true(|req|::validate_root_request(git_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::ERR_GIT_SELECTION_NAV_MISMATCH);
+    assert_true(|root_and_dependency_requests|::validate_root_request(git_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_GIT_SELECTION_NAV_MISMATCH);
 
-    let ws_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_WORKSPACE, 88u64, 501u64, 601u64);
-    let ws_src: |req|::SourceIdentityInfo = make_source_id(300u64, ws_lin, |req|::RES_WORKSPACE, 880u64);
-    let ws_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_PACKAGE,
-        request_kind: |req|::ROOT_REQ_WORKSPACE_MEMBER,
+    let ws_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_WORKSPACE, 88u64, 501u64, 601u64);
+    let ws_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(300u64, ws_lin, |root_and_dependency_requests|::RES_WORKSPACE, 880u64);
+    let ws_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_PACKAGE,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_WORKSPACE_MEMBER,
         name_id: 0u64,
         locator_len: 0u64,
         revision_len: 0u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: git_lin,
         ws_root_valid: 1u64,
@@ -168,26 +178,26 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 601u64,
         requested_ws_root_len: 12u64,
         source_context_id: 0u64,
-        selected: ws_src
+        selected: ws_source
     };
-    assert_true(|req|::validate_root_request(ws_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::VALID_OK);
-    assert_true(|req|::validate_root_request(ws_root, |req|::NAV_MEMBER, 64u64, 64u64, @mutable right) == |req|::ERR_ROOT_WS_NON_ROOT_NAV);
+    assert_true(|root_and_dependency_requests|::validate_root_request(ws_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_root_request(ws_root, |root_and_dependency_requests|::NAV_MEMBER, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_ROOT_WS_NON_ROOT_NAV);
 
     // Unknown lineage kind, nav kind, root role, and root request kind fail closed.
-    let bad_lin: |req|::SourceLineageInfo = make_lineage(6u64, 10u64, 0u64, 0u64);
-    assert_true(|req|::validate_source_lineage(bad_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
-    assert_true(|req|::validate_package_navigation(bundled_src, 2u64) == |req|::ERR_UNKNOWN_KIND);
+    let bad_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(6u64, 10u64, 0u64, 0u64);
+    assert_true(|root_and_dependency_requests|::validate_source_lineage(bad_lin, 64u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_package_navigation(bundled_source, 2u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 
-    let bad_role_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+    let bad_role_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
         role: 99u64,
-        request_kind: |req|::ROOT_REQ_BUNDLED,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_BUNDLED,
         name_id: 100u64,
         locator_len: 0u64,
         revision_len: 0u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -196,12 +206,12 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: bundled_src
+        selected: bundled_source
     };
-    assert_true(|req|::validate_root_request(bad_role_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_root_request(bad_role_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 
-    let bad_rk_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_PACKAGE,
+    let bad_rk_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_PACKAGE,
         request_kind: 99u64,
         name_id: 100u64,
         locator_len: 0u64,
@@ -209,7 +219,7 @@ public machine test_root_and_source_identity_validation()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -218,18 +228,18 @@ public machine test_root_and_source_identity_validation()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: bundled_src
+        selected: bundled_source
     };
-    assert_true(|req|::validate_root_request(bad_rk_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_root_request(bad_rk_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 }
 
 public machine test_dependency_request_and_selection_validation()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    mutable right: |req|::RecoveryBudget = |req|::budget_new(256u64);
-    let empty_alias_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
-        kind: |req|::DEP_REQ_PATH,
+    mutable right: |root_and_dependency_requests|::RecoveryBudget = |root_and_dependency_requests|::budget_new(256u64);
+    let empty_alias_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
+        kind: |root_and_dependency_requests|::DEP_REQ_PATH,
         has_explicit_alias: 1u64,
         explicit_alias_len: 0u64,
         name_id: 0u64,
@@ -238,13 +248,13 @@ public machine test_dependency_request_and_selection_validation()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64
     };
-    assert_true(|req|::validate_dependency_request(empty_alias_req, 64u64) == |req|::ERR_DEP_EMPTY_ALIAS);
+    assert_true(|root_and_dependency_requests|::validate_dependency_request(empty_alias_request, 64u64) == |root_and_dependency_requests|::ERR_DEP_EMPTY_ALIAS);
 
-    let path_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
-        kind: |req|::DEP_REQ_PATH,
+    let path_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
+        kind: |root_and_dependency_requests|::DEP_REQ_PATH,
         has_explicit_alias: 1u64,
         explicit_alias_len: 4u64,
         name_id: 0u64,
@@ -253,27 +263,67 @@ public machine test_dependency_request_and_selection_validation()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64
     };
-    assert_true(|req|::validate_dependency_request(path_req, 64u64) == |req|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_dependency_request(path_request, 64u64) == |root_and_dependency_requests|::VALID_OK);
 
-    let lib1_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 11u64, 1u64, 0u64);
-    let lib2_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 12u64, 2u64, 0u64);
-    let lib1_src: |req|::SourceIdentityInfo = make_source_id(101u64, lib1_lin, |req|::RES_BUNDLED, 11u64);
-    let lib2_src: |req|::SourceIdentityInfo = make_source_id(102u64, lib2_lin, |req|::RES_BUNDLED, 12u64);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, lib1_lin, |req|::RES_BUNDLED, 11u64, lib1_src, |req|::NAV_ROOT, @mutable right) == |req|::VALID_OK);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, lib1_lin, |req|::RES_BUNDLED, 11u64, lib2_src, |req|::NAV_ROOT, @mutable right) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+    let lib1_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_BUNDLED, 11u64, 1u64, 0u64);
+    let lib2_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_BUNDLED, 12u64, 2u64, 0u64);
+    let lib1_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(101u64, lib1_lin, |root_and_dependency_requests|::RES_BUNDLED, 11u64);
+    let lib2_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(102u64, lib2_lin, |root_and_dependency_requests|::RES_BUNDLED, 12u64);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        lib1_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        11u64,
+        lib1_source,
+        |root_and_dependency_requests|::NAV_ROOT,
+        @mutable right
+    ) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        lib1_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        11u64,
+        lib2_source,
+        |root_and_dependency_requests|::NAV_ROOT,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_DEP_BUNDLED_PATH_ESCAPE);
 
-    let git_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITLAB, 55u64, 0u64, 0u64);
-    let gh_lin_same_id: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITHUB, 55u64, 0u64, 0u64);
-    let git_src_same: |req|::SourceIdentityInfo = make_source_id(201u64, git_lin, |req|::RES_GIT, 550u64);
-    let git_src_other: |req|::SourceIdentityInfo = make_source_id(202u64, git_lin, |req|::RES_GIT, 551u64);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable right) == |req|::VALID_OK);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_other, |req|::NAV_MEMBER, @mutable right) == |req|::ERR_DEP_GIT_PATH_ESCAPE);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, gh_lin_same_id, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable right) == |req|::ERR_DEP_GIT_PATH_ESCAPE);
+    let git_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_GITLAB, 55u64, 0u64, 0u64);
+    let gh_lin_same_id: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_GITHUB, 55u64, 0u64, 0u64);
+    let git_source_same: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(201u64, git_lin, |root_and_dependency_requests|::RES_GIT, 550u64);
+    let git_source_other: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(202u64, git_lin, |root_and_dependency_requests|::RES_GIT, 551u64);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        git_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        550u64,
+        git_source_same,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        git_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        550u64,
+        git_source_other,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_DEP_GIT_PATH_ESCAPE);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        gh_lin_same_id,
+        |root_and_dependency_requests|::RES_GIT,
+        550u64,
+        git_source_same,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_DEP_GIT_PATH_ESCAPE);
 
-    let bad_dep_kind_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+    let bad_dependency_kind_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
         kind: 99u64,
         has_explicit_alias: 0u64,
         explicit_alias_len: 0u64,
@@ -283,14 +333,22 @@ public machine test_dependency_request_and_selection_validation()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64
     };
-    assert_true(|req|::validate_dependency_request(bad_dep_kind_req, 64u64) == |req|::ERR_UNKNOWN_KIND);
-    assert_true(|req|::validate_dependency_selection_kind(bad_dep_kind_req, git_lin, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable right) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_dependency_request(bad_dependency_kind_request, 64u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        bad_dependency_kind_request,
+        git_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        550u64,
+        git_source_same,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 
-    let git_dep_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
-        kind: |req|::DEP_REQ_GIT,
+    let git_dependency_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
+        kind: |root_and_dependency_requests|::DEP_REQ_GIT,
         has_explicit_alias: 0u64,
         explicit_alias_len: 0u64,
         name_id: 0u64,
@@ -299,11 +357,27 @@ public machine test_dependency_request_and_selection_validation()
         git_req_valid: 1u64,
         git_req_lineage_id: 55u64,
         git_req_recovery_bytes: 20u64,
-        selection_kind: |req|::SEL_NAMED,
+        selection_kind: |root_and_dependency_requests|::SEL_NAMED,
         selection_name_id: 201u64
     };
-    assert_true(|req|::validate_dependency_selection_kind(git_dep_req, lib1_lin, |req|::RES_BUNDLED, 11u64, git_src_same, |req|::NAV_MEMBER, @mutable right) == |req|::VALID_OK);
-    assert_true(|req|::validate_dependency_selection_kind(git_dep_req, lib1_lin, |req|::RES_BUNDLED, 11u64, git_src_other, |req|::NAV_MEMBER, @mutable right) == |req|::ERR_NAMED_GIT_SELECTION_MISMATCH);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        git_dependency_request,
+        lib1_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        11u64,
+        git_source_same,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        git_dependency_request,
+        lib1_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        11u64,
+        git_source_other,
+        |root_and_dependency_requests|::NAV_MEMBER,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_NAMED_GIT_SELECTION_MISMATCH);
     assert_true(right.owned_bytes == 160u64);
 }
 
@@ -311,59 +385,59 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    mutable right: |req|::RecoveryBudget = |req|::budget_new(100u64);
-    assert_true(|req|::budget_reserve(@mutable right, 4u64, 16u64) == |req|::VALID_OK);
-    assert_true(|req|::budget_copy_string(@mutable right, 36u64) == |req|::VALID_OK);
-    assert_true(|req|::budget_charge(@mutable right, 1u64) == |req|::ERR_BUDGET_EXCEEDED);
-    assert_true(|req|::budget_reserve(@mutable right, 2000000u64, 16u64) == |req|::ERR_BUDGET_OVERFLOW);
+    mutable right: |root_and_dependency_requests|::RecoveryBudget = |root_and_dependency_requests|::budget_new(100u64);
+    assert_true(|root_and_dependency_requests|::budget_reserve(@mutable right, 4u64, 16u64) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::budget_copy_string(@mutable right, 36u64) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::budget_charge(@mutable right, 1u64) == |root_and_dependency_requests|::ERR_BUDGET_EXCEEDED);
+    assert_true(|root_and_dependency_requests|::budget_reserve(@mutable right, 2000000u64, 16u64) == |root_and_dependency_requests|::ERR_BUDGET_OVERFLOW);
     assert_true(right.owned_bytes == 100u64);
 
-    let huge: |scb|::SubjectLimits = |scb|::SubjectLimits {
+    let huge: |subject_construction_and_budget|::SubjectLimits = |subject_construction_and_budget|::SubjectLimits {
         maximum_record_bytes: 999999999u64,
         maximum_packages: 999999u64,
         maximum_dependency_requests: 999999u64,
         maximum_identity_bytes: 99999999u64,
         maximum_request_bytes: 99999999u64
     };
-    let bounded: |scb|::SubjectLimits = |scb|::compiler_bounded_limits(huge);
-    assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
-    assert_true(bounded.maximum_packages == |scb|::ABSOLUTE_PACKAGE_LIMIT);
+    let bounded: |subject_construction_and_budget|::SubjectLimits = |subject_construction_and_budget|::compiler_bounded_limits(huge);
+    assert_true(bounded.maximum_record_bytes == |subject_construction_and_budget|::ABSOLUTE_RECORD_BYTE_LIMIT);
+    assert_true(bounded.maximum_packages == |subject_construction_and_budget|::ABSOLUTE_PACKAGE_LIMIT);
 
-    mutable pkgs: [|scb|::ResolvedPackageEntry; 3] = [
-        |scb|::ResolvedPackageEntry {
+    mutable pkgs: [|subject_construction_and_budget|::ResolvedPackageEntry; 3] = [
+        |subject_construction_and_budget|::ResolvedPackageEntry {
             package_key_id: 30u64,
-            nav_kind: |req|::NAV_MEMBER,
+            nav_kind: |root_and_dependency_requests|::NAV_MEMBER,
             dep_projection_count: 2u64,
             custody_tag: 3u64
         },
-        |scb|::ResolvedPackageEntry {
+        |subject_construction_and_budget|::ResolvedPackageEntry {
             package_key_id: 10u64,
-            nav_kind: |req|::NAV_ROOT,
+            nav_kind: |root_and_dependency_requests|::NAV_ROOT,
             dep_projection_count: 1u64,
             custody_tag: 1u64
         },
-        |scb|::ResolvedPackageEntry {
+        |subject_construction_and_budget|::ResolvedPackageEntry {
             package_key_id: 20u64,
-            nav_kind: |req|::NAV_ROOT,
+            nav_kind: |root_and_dependency_requests|::NAV_ROOT,
             dep_projection_count: 0u64,
             custody_tag: 2u64
         }
     ];
 
-    mutable deps: [|scb|::ResolvedDepRequestEntry; 3] = [
-        |scb|::ResolvedDepRequestEntry {
+    mutable deps: [|subject_construction_and_budget|::ResolvedDepRequestEntry; 3] = [
+        |subject_construction_and_budget|::ResolvedDepRequestEntry {
             requester_key_id: 20u64,
             purpose: 1u64,
             dependency_index: 0u64,
             selected_key_id: 30u64
         },
-        |scb|::ResolvedDepRequestEntry {
+        |subject_construction_and_budget|::ResolvedDepRequestEntry {
             requester_key_id: 10u64,
             purpose: 0u64,
             dependency_index: 1u64,
             selected_key_id: 20u64
         },
-        |scb|::ResolvedDepRequestEntry {
+        |subject_construction_and_budget|::ResolvedDepRequestEntry {
             requester_key_id: 10u64,
             purpose: 0u64,
             dependency_index: 0u64,
@@ -374,7 +448,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     mutable navs: [u64; 3] = [0u64, 0u64, 0u64];
     mutable projs: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    let summary: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable pkgs[..],
         3u64,
         @mutable deps[..],
@@ -385,7 +459,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         128u64,
         bounded
     );
-    assert_true(summary.status == |req|::VALID_OK);
+    assert_true(summary.status == |root_and_dependency_requests|::VALID_OK);
     assert_true(summary.custody_lookups == 3u64);
     assert_true(summary.encode_count == 1u64);
     assert_true(summary.package_sort_runs == 1u64);
@@ -397,19 +471,19 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     assert_true(deps[1].dependency_index == 1u64);
     assert_true(deps[2].requester_key_id == 20u64);
 
-    let tight: |scb|::SubjectLimits = |scb|::SubjectLimits {
+    let tight: |subject_construction_and_budget|::SubjectLimits = |subject_construction_and_budget|::SubjectLimits {
         maximum_record_bytes: 100u64,
         maximum_packages: 16u64,
         maximum_dependency_requests: 16u64,
         maximum_identity_bytes: 64u64,
         maximum_request_bytes: 64u64
     };
-    assert_true(|scb|::validate_recovery_limits(summary.canonical_bytes_len, 3u64, 3u64, 2u64, tight) == |scb|::ERR_RECORD_BYTES_LIMIT);
-    assert_true(|scb|::validate_recovery_limits(64u64, 0u64, 0u64, 0u64, bounded) == |scb|::ERR_PACKAGE_LIMIT);
+    assert_true(|subject_construction_and_budget|::validate_recovery_limits(summary.canonical_bytes_len, 3u64, 3u64, 2u64, tight) == |subject_construction_and_budget|::ERR_RECORD_BYTES_LIMIT);
+    assert_true(|subject_construction_and_budget|::validate_recovery_limits(64u64, 0u64, 0u64, 0u64, bounded) == |subject_construction_and_budget|::ERR_PACKAGE_LIMIT);
 
-    mutable single_pkgs: [|scb|::ResolvedPackageEntry; 1] = [|scb|::ResolvedPackageEntry { package_key_id: 7u64, nav_kind: |req|::NAV_ROOT, dep_projection_count: 0u64, custody_tag: 7u64 }];
-    mutable single_deps: [|scb|::ResolvedDepRequestEntry; 1] = [|scb|::ResolvedDepRequestEntry { requester_key_id: 0u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 0u64 }];
-    let empty_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    mutable single_pkgs: [|subject_construction_and_budget|::ResolvedPackageEntry; 1] = [|subject_construction_and_budget|::ResolvedPackageEntry { package_key_id: 7u64, nav_kind: |root_and_dependency_requests|::NAV_ROOT, dep_projection_count: 0u64, custody_tag: 7u64 }];
+    mutable single_deps: [|subject_construction_and_budget|::ResolvedDepRequestEntry; 1] = [|subject_construction_and_budget|::ResolvedDepRequestEntry { requester_key_id: 0u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 0u64 }];
+    let empty_summary: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable single_pkgs[..],
         0u64,
         @mutable single_deps[..],
@@ -420,9 +494,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         0u64,
         bounded
     );
-    assert_true(empty_summary.status == |scb|::ERR_PACKAGE_LIMIT);
+    assert_true(empty_summary.status == |subject_construction_and_budget|::ERR_PACKAGE_LIMIT);
 
-    let single_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    let single_summary: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable single_pkgs[..],
         1u64,
         @mutable single_deps[..],
@@ -433,31 +507,31 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         0u64,
         bounded
     );
-    assert_true(single_summary.status == |req|::VALID_OK);
+    assert_true(single_summary.status == |root_and_dependency_requests|::VALID_OK);
     assert_true(single_summary.package_sort_runs == 0u64);
     assert_true(single_summary.dep_sort_runs == 0u64);
     assert_true(single_summary.encode_count == 1u64);
 
     // Negative twins: unknown nav_kind, unknown dep purpose, duplicate package, and byte-limit error
     // fail closed without mutating pkgs, deps, navs, or projs.
-    mutable atomic_pkgs: [|scb|::ResolvedPackageEntry; 2] = [
-        |scb|::ResolvedPackageEntry {
+    mutable atomic_pkgs: [|subject_construction_and_budget|::ResolvedPackageEntry; 2] = [
+        |subject_construction_and_budget|::ResolvedPackageEntry {
             package_key_id: 30u64,
-            nav_kind: |req|::NAV_ROOT,
+            nav_kind: |root_and_dependency_requests|::NAV_ROOT,
             dep_projection_count: 1u64,
             custody_tag: 1u64
         },
-        |scb|::ResolvedPackageEntry {
+        |subject_construction_and_budget|::ResolvedPackageEntry {
             package_key_id: 10u64,
             nav_kind: 99u64,
             dep_projection_count: 2u64,
             custody_tag: 2u64
         }
     ];
-    mutable atomic_deps: [|scb|::ResolvedDepRequestEntry; 1] = [|scb|::ResolvedDepRequestEntry { requester_key_id: 30u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 10u64 }];
+    mutable atomic_deps: [|subject_construction_and_budget|::ResolvedDepRequestEntry; 1] = [|subject_construction_and_budget|::ResolvedDepRequestEntry { requester_key_id: 30u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 10u64 }];
     navs[0] = 777u64;
     projs[0] = 888u64;
-    let bad_nav_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    let bad_nav_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable atomic_pkgs[..],
         2u64,
         @mutable atomic_deps[..],
@@ -468,12 +542,12 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         0u64,
         bounded
     );
-    assert_true(bad_nav_res.status == |req|::ERR_UNKNOWN_KIND);
+    assert_true(bad_nav_result.status == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
     assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
 
-    atomic_pkgs[1].nav_kind = |req|::NAV_ROOT;
+    atomic_pkgs[1].nav_kind = |root_and_dependency_requests|::NAV_ROOT;
     atomic_deps[0].purpose = 9u64;
-    let bad_purp_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    let bad_purp_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable atomic_pkgs[..],
         2u64,
         @mutable atomic_deps[..],
@@ -484,11 +558,11 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         0u64,
         bounded
     );
-    assert_true(bad_purp_res.status == |req|::ERR_UNKNOWN_KIND);
+    assert_true(bad_purp_result.status == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
     assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
 
     atomic_deps[0].purpose = 0u64;
-    let tight_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+    let tight_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         @mutable atomic_pkgs[..],
         2u64,
         @mutable atomic_deps[..],
@@ -499,7 +573,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         0u64,
         tight
     );
-    assert_true(tight_res.status == |scb|::ERR_RECORD_BYTES_LIMIT);
+    assert_true(tight_result.status == |subject_construction_and_budget|::ERR_RECORD_BYTES_LIMIT);
     assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
 }
 
@@ -507,24 +581,30 @@ public machine test_wired_subject_requests_and_construction_entrypoints()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_GIT) == 1u64);
-    assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_BUNDLED) == 0u64);
+    assert_true(|subject_requests_and_construction|::subject_requests_resolution_matches_lineage(
+        |root_and_dependency_requests|::LINEAGE_GIT,
+        |root_and_dependency_requests|::RES_GIT
+    ) == 1u64);
+    assert_true(|subject_requests_and_construction|::subject_requests_resolution_matches_lineage(
+        |root_and_dependency_requests|::LINEAGE_GIT,
+        |root_and_dependency_requests|::RES_BUNDLED
+    ) == 0u64);
 
-    let raw_limits: |scb|::SubjectLimits = |scb|::SubjectLimits {
-        maximum_record_bytes: |scb|::ABSOLUTE_RECORD_BYTE_LIMIT + 100u64,
+    let raw_limits: |subject_construction_and_budget|::SubjectLimits = |subject_construction_and_budget|::SubjectLimits {
+        maximum_record_bytes: |subject_construction_and_budget|::ABSOLUTE_RECORD_BYTE_LIMIT + 100u64,
         maximum_packages: 16u64,
         maximum_dependency_requests: 32u64,
         maximum_identity_bytes: 128u64,
         maximum_request_bytes: 256u64
     };
-    let bounded: |scb|::SubjectLimits = |ep|::subject_requests_compiler_bounded_limits(raw_limits);
-    assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
+    let bounded: |subject_construction_and_budget|::SubjectLimits = |subject_requests_and_construction|::subject_requests_compiler_bounded_limits(raw_limits);
+    assert_true(bounded.maximum_record_bytes == |subject_construction_and_budget|::ABSOLUTE_RECORD_BYTE_LIMIT);
     assert_true(bounded.maximum_packages == 16u64);
 }
 
 machine fill_forty_reverse_pkgs_and_deps(
-    pkgs: @mutable [|scb|::ResolvedPackageEntry],
-    deps: @mutable [|scb|::ResolvedDepRequestEntry],
+    pkgs: @mutable [|subject_construction_and_budget|::ResolvedPackageEntry],
+    deps: @mutable [|subject_construction_and_budget|::ResolvedDepRequestEntry],
     index: u64
 )
     requires 40u64 <= pkgs.length && 40u64 <= deps.length && index <= 40u64
@@ -534,16 +614,16 @@ machine fill_forty_reverse_pkgs_and_deps(
         true -> {},
         false -> {
             let rev: u64 = 40u64 - index;
-            pkgs[index] = |scb|::ResolvedPackageEntry {
+            pkgs[index] = |subject_construction_and_budget|::ResolvedPackageEntry {
                 package_key_id: rev * 10u64,
                 nav_kind: match (rev % 2u64) == 0u64 {
-                    true -> |req|::NAV_ROOT,
-                    false -> |req|::NAV_MEMBER
+                    true -> |root_and_dependency_requests|::NAV_ROOT,
+                    false -> |root_and_dependency_requests|::NAV_MEMBER
                 },
                 dep_projection_count: rev,
                 custody_tag: 100u64 + rev
             };
-            deps[index] = |scb|::ResolvedDepRequestEntry {
+            deps[index] = |subject_construction_and_budget|::ResolvedDepRequestEntry {
                 requester_key_id: rev * 10u64,
                 purpose: rev % 2u64,
                 dependency_index: 0u64,
@@ -555,8 +635,8 @@ machine fill_forty_reverse_pkgs_and_deps(
 }
 
 machine verify_forty_sorted_pkgs_and_deps(
-    pkgs: @[|scb|::ResolvedPackageEntry],
-    deps: @[|scb|::ResolvedDepRequestEntry],
+    pkgs: @[|subject_construction_and_budget|::ResolvedPackageEntry],
+    deps: @[|subject_construction_and_budget|::ResolvedDepRequestEntry],
     navs: @[u64],
     projs: @[u64],
     index: u64
@@ -570,8 +650,8 @@ machine verify_forty_sorted_pkgs_and_deps(
             let rank: u64 = index + 1u64;
             let expected_key: u64 = rank * 10u64;
             let expected_nav: u64 = match (rank % 2u64) == 0u64 {
-                true -> |req|::NAV_ROOT,
-                false -> |req|::NAV_MEMBER
+                true -> |root_and_dependency_requests|::NAV_ROOT,
+                false -> |root_and_dependency_requests|::NAV_MEMBER
             };
             let ok: bool8 = pkgs[index].package_key_id == expected_key && deps[index].requester_key_id == expected_key && navs[index] == expected_nav
                 && projs[index] == rank;
@@ -588,7 +668,7 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    let limits: |scb|::SubjectLimits = |scb|::SubjectLimits {
+    let limits: |subject_construction_and_budget|::SubjectLimits = |subject_construction_and_budget|::SubjectLimits {
         maximum_record_bytes: 1048576u64,
         maximum_packages: 100u64,
         maximum_dependency_requests: 100u64,
@@ -596,15 +676,15 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         maximum_request_bytes: 65536u64
     };
 
-    mutable pkgs: [|scb|::ResolvedPackageEntry; 40];
-    mutable deps: [|scb|::ResolvedDepRequestEntry; 40];
+    mutable pkgs: [|subject_construction_and_budget|::ResolvedPackageEntry; 40];
+    mutable deps: [|subject_construction_and_budget|::ResolvedDepRequestEntry; 40];
     mutable navs: [u64; 40];
     mutable projs: [u64; 40];
     fill_forty_reverse_pkgs_and_deps(@mutable pkgs[..], @mutable deps[..], 0u64);
 
     // 1. Undersized output slice (16 < 40) fails closed with ERR_CAPACITY without mutating pkgs.
     mutable short_navs: [u64; 16];
-    let cap_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+    let capacity_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_requests_and_construction|::subject_requests_assemble_resolved_subject_in_slice(
         @mutable pkgs[..],
         40u64,
         @mutable deps[..],
@@ -615,12 +695,12 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         64u64,
         limits
     );
-    assert_true(cap_res.status == |scb|::ERR_CAPACITY);
+    assert_true(capacity_result.status == |subject_construction_and_budget|::ERR_CAPACITY);
     assert_true(pkgs[0u64].package_key_id == 400u64);
 
     // 2. Duplicate package across distant indices (0 and 39) fails closed without mutating inputs.
     pkgs[39u64].package_key_id = 400u64;
-    let dup_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+    let duplicate_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_requests_and_construction|::subject_requests_assemble_resolved_subject_in_slice(
         @mutable pkgs[..],
         40u64,
         @mutable deps[..],
@@ -631,12 +711,12 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         64u64,
         limits
     );
-    assert_true(dup_res.status == |scb|::ERR_DUPLICATE_PACKAGE);
+    assert_true(duplicate_result.status == |subject_construction_and_budget|::ERR_DUPLICATE_PACKAGE);
     assert_true(pkgs[0u64].package_key_id == 400u64);
     pkgs[39u64].package_key_id = 10u64;
 
     // 3. Full 40-package / 40-dep reverse-ordered heapsort succeeds and outputs canonical sorted slices.
-    let ok_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+    let success_constructed_subject_summary: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_requests_and_construction|::subject_requests_assemble_resolved_subject_in_slice(
         @mutable pkgs[..],
         40u64,
         @mutable deps[..],
@@ -647,14 +727,14 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         64u64,
         limits
     );
-    assert_true(ok_res.status == |req|::VALID_OK);
-    assert_true(ok_res.package_count == 40u64 && ok_res.dep_request_count == 40u64);
-    assert_true(ok_res.custody_lookups == 40u64 && ok_res.encode_count == 1u64);
-    assert_true(ok_res.package_sort_runs == 1u64 && ok_res.dep_sort_runs == 1u64);
+    assert_true(success_constructed_subject_summary.status == |root_and_dependency_requests|::VALID_OK);
+    assert_true(success_constructed_subject_summary.package_count == 40u64 && success_constructed_subject_summary.dep_request_count == 40u64);
+    assert_true(success_constructed_subject_summary.custody_lookups == 40u64 && success_constructed_subject_summary.encode_count == 1u64);
+    assert_true(success_constructed_subject_summary.package_sort_runs == 1u64 && success_constructed_subject_summary.dep_sort_runs == 1u64);
     assert_true(verify_forty_sorted_pkgs_and_deps(@pkgs[..], @deps[..], @navs[..], @projs[..], 0u64));
 
     // 4. Re-running on the now-sorted 40-item slices hits the O(N) strictly-ascending fast path cleanly.
-    let sorted_res: |scb|::ConstructedSubjectSummary = |ep|::subject_requests_assemble_resolved_subject_in_slice(
+    let sorted_result: |subject_construction_and_budget|::ConstructedSubjectSummary = |subject_requests_and_construction|::subject_requests_assemble_resolved_subject_in_slice(
         @mutable pkgs[..],
         40u64,
         @mutable deps[..],
@@ -665,26 +745,31 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         64u64,
         limits
     );
-    assert_true(sorted_res.status == |req|::VALID_OK && sorted_res.fingerprint_hash == ok_res.fingerprint_hash);
+    assert_true(sorted_result.status == |root_and_dependency_requests|::VALID_OK && sorted_result.fingerprint_hash == success_constructed_subject_summary.fingerprint_hash);
 }
 
 public machine test_resolution_parity_and_flag_validation_hardening()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
-    mutable right: |req|::RecoveryBudget = |req|::budget_new(512u64);
-    let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
-    let bad_bundled_res_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_GIT, 10u64);
-    let bad_bundled_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
-        role: |req|::ROLE_PACKAGE,
-        request_kind: |req|::ROOT_REQ_BUNDLED,
+    mutable right: |root_and_dependency_requests|::RecoveryBudget = |root_and_dependency_requests|::budget_new(512u64);
+    let bundled_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
+    let bundled_source_with_git_resolution: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(
+        100u64,
+        bundled_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        10u64
+    );
+    let bad_bundled_root: |root_and_dependency_requests|::RootSourceSelection = |root_and_dependency_requests|::RootSourceSelection {
+        role: |root_and_dependency_requests|::ROLE_PACKAGE,
+        request_kind: |root_and_dependency_requests|::ROOT_REQ_BUNDLED,
         name_id: 100u64,
         locator_len: 0u64,
         revision_len: 0u64,
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64,
         ws_root_lineage: bundled_lin,
         ws_root_valid: 1u64,
@@ -693,12 +778,12 @@ public machine test_resolution_parity_and_flag_validation_hardening()
         member_path_id: 0u64,
         requested_ws_root_len: 0u64,
         source_context_id: 0u64,
-        selected: bad_bundled_res_src
+        selected: bundled_source_with_git_resolution
     };
-    assert_true(|req|::validate_root_request(bad_bundled_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable right) == |req|::ERR_ROOT_BUNDLED_MISMATCH);
+    assert_true(|root_and_dependency_requests|::validate_root_request(bad_bundled_root, |root_and_dependency_requests|::NAV_ROOT, 64u64, 64u64, @mutable right) == |root_and_dependency_requests|::ERR_ROOT_BUNDLED_MISMATCH);
 
-    let path_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
-        kind: |req|::DEP_REQ_PATH,
+    let path_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
+        kind: |root_and_dependency_requests|::DEP_REQ_PATH,
         has_explicit_alias: 0u64,
         explicit_alias_len: 0u64,
         name_id: 0u64,
@@ -707,29 +792,63 @@ public machine test_resolution_parity_and_flag_validation_hardening()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64
     };
-    let good_bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
-    assert_true(|req|::validate_dependency_selection_kind(
-        path_req,
+    let good_bundled_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(
+        100u64,
         bundled_lin,
-        |req|::RES_BUNDLED,
+        |root_and_dependency_requests|::RES_BUNDLED,
+        10u64
+    );
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        bundled_lin,
+        |root_and_dependency_requests|::RES_BUNDLED,
         10u64,
-        bad_bundled_res_src,
-        |req|::NAV_ROOT,
+        bundled_source_with_git_resolution,
+        |root_and_dependency_requests|::NAV_ROOT,
         @mutable right
-    ) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, bundled_lin, |req|::RES_GIT, 10u64, good_bundled_src, |req|::NAV_ROOT, @mutable right) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+    ) == |root_and_dependency_requests|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        bundled_lin,
+        |root_and_dependency_requests|::RES_GIT,
+        10u64,
+        good_bundled_source,
+        |root_and_dependency_requests|::NAV_ROOT,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_DEP_BUNDLED_PATH_ESCAPE);
 
-    let ws_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_WORKSPACE, 20u64, 2u64, 3u64);
-    let ws_good_src: |req|::SourceIdentityInfo = make_source_id(200u64, ws_lin, |req|::RES_WORKSPACE, 20u64);
-    let ws_bad_src: |req|::SourceIdentityInfo = make_source_id(200u64, ws_lin, |req|::RES_GIT, 20u64);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, ws_lin, |req|::RES_WORKSPACE, 20u64, ws_good_src, |req|::NAV_ROOT, @mutable right) == |req|::VALID_OK);
-    assert_true(|req|::validate_dependency_selection_kind(path_req, ws_lin, |req|::RES_WORKSPACE, 20u64, ws_bad_src, |req|::NAV_ROOT, @mutable right) == |req|::ERR_RESOLUTION_LINEAGE_MISMATCH);
+    let ws_lin: |root_and_dependency_requests|::SourceLineageInfo = make_lineage(|root_and_dependency_requests|::LINEAGE_WORKSPACE, 20u64, 2u64, 3u64);
+    let ws_good_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(
+        200u64,
+        ws_lin,
+        |root_and_dependency_requests|::RES_WORKSPACE,
+        20u64
+    );
+    let ws_bad_source: |root_and_dependency_requests|::SourceIdentityInfo = make_source_id(200u64, ws_lin, |root_and_dependency_requests|::RES_GIT, 20u64);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        ws_lin,
+        |root_and_dependency_requests|::RES_WORKSPACE,
+        20u64,
+        ws_good_source,
+        |root_and_dependency_requests|::NAV_ROOT,
+        @mutable right
+    ) == |root_and_dependency_requests|::VALID_OK);
+    assert_true(|root_and_dependency_requests|::validate_dependency_selection_kind(
+        path_request,
+        ws_lin,
+        |root_and_dependency_requests|::RES_WORKSPACE,
+        20u64,
+        ws_bad_source,
+        |root_and_dependency_requests|::NAV_ROOT,
+        @mutable right
+    ) == |root_and_dependency_requests|::ERR_RESOLUTION_LINEAGE_MISMATCH);
 
-    let bad_user_git_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
-        kind: |req|::LINEAGE_GIT,
+    let bad_user_git_lin: |root_and_dependency_requests|::SourceLineageInfo = |root_and_dependency_requests|::SourceLineageInfo {
+        kind: |root_and_dependency_requests|::LINEAGE_GIT,
         has_user: 2u64,
         utf8_valid: 1u64,
         seg0_len: 0u64,
@@ -739,10 +858,10 @@ public machine test_resolution_parity_and_flag_validation_hardening()
         aux_id: 0u64,
         aux_id2: 0u64
     };
-    assert_true(|req|::validate_source_lineage(bad_user_git_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_source_lineage(bad_user_git_lin, 64u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 
-    let bad_utf8_flag_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
-        kind: |req|::LINEAGE_EXTERNAL_LOCAL,
+    let bad_utf8_flag_lin: |root_and_dependency_requests|::SourceLineageInfo = |root_and_dependency_requests|::SourceLineageInfo {
+        kind: |root_and_dependency_requests|::LINEAGE_EXTERNAL_LOCAL,
         has_user: 0u64,
         utf8_valid: 2u64,
         seg0_len: 8u64,
@@ -752,10 +871,10 @@ public machine test_resolution_parity_and_flag_validation_hardening()
         aux_id: 0u64,
         aux_id2: 0u64
     };
-    assert_true(|req|::validate_source_lineage(bad_utf8_flag_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_source_lineage(bad_utf8_flag_lin, 64u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 
-    let bad_alias_flag_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
-        kind: |req|::DEP_REQ_PATH,
+    let bad_alias_flag_request: |root_and_dependency_requests|::DependencySourceRequest = |root_and_dependency_requests|::DependencySourceRequest {
+        kind: |root_and_dependency_requests|::DEP_REQ_PATH,
         has_explicit_alias: 2u64,
         explicit_alias_len: 0u64,
         name_id: 0u64,
@@ -764,8 +883,8 @@ public machine test_resolution_parity_and_flag_validation_hardening()
         git_req_valid: 1u64,
         git_req_lineage_id: 0u64,
         git_req_recovery_bytes: 0u64,
-        selection_kind: |req|::SEL_ROOT,
+        selection_kind: |root_and_dependency_requests|::SEL_ROOT,
         selection_name_id: 0u64
     };
-    assert_true(|req|::validate_dependency_request(bad_alias_flag_req, 64u64) == |req|::ERR_UNKNOWN_KIND);
+    assert_true(|root_and_dependency_requests|::validate_dependency_request(bad_alias_flag_request, 64u64) == |root_and_dependency_requests|::ERR_UNKNOWN_KIND);
 }

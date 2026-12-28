@@ -188,10 +188,10 @@ public machine partition_pure_regions(
     machine scan_regions(
         rows: @[BodyInstRow],
         cursor: u64,
-        regions_out: @mutable [PureRegionSpan],
+        regions_output: @mutable [PureRegionSpan],
         emitted: u64
     ) -> RegionPartitionResult
-        requires cursor <= rows.length && emitted <= regions_out.length
+        requires cursor <= rows.length && emitted <= regions_output.length
         terminates by rows.length - cursor
     {
         let outcome: RegionPartitionResult = match cursor >= rows.length {
@@ -199,19 +199,19 @@ public machine partition_pure_regions(
             false -> {
                 let head: BodyInstRow = rows[cursor];
                 match !head.is_pure {
-                    true -> scan_regions(rows, cursor + 1u64, regions_out, emitted),
+                    true -> scan_regions(rows, cursor + 1u64, regions_output, emitted),
                     false -> {
                         let tail: PureRegionSpan = extend_region(rows, cursor + 1u64, head.is_select_i64, head.has_clobbers);
-                        match emitted >= regions_out.length || tail.end_index <= cursor || tail.end_index > rows.length {
+                        match emitted >= regions_output.length || tail.end_index <= cursor || tail.end_index > rows.length {
                             true -> RegionPartitionResult { ok: false, region_count: emitted },
                             false -> {
-                                regions_out[emitted] = PureRegionSpan {
+                                regions_output[emitted] = PureRegionSpan {
                                     start_index: cursor,
                                     end_index: tail.end_index,
                                     has_select: tail.has_select,
                                     has_clobber: tail.has_clobber
                                 };
-                                scan_regions(rows, tail.end_index, regions_out, emitted + 1u64)
+                                scan_regions(rows, tail.end_index, regions_output, emitted + 1u64)
                             }
                         }
                     }
@@ -243,65 +243,65 @@ public machine resync_defining_insts_and_survivors(
 
     machine clear_defining(
         table: @mutable [DefiningInstEntry],
-        idx: u64
+        index: u64
     )
-        requires idx <= table.length
-        terminates by table.length - idx
+        requires index <= table.length
+        terminates by table.length - index
     {
-        match idx >= table.length {
+        match index >= table.length {
             true -> {},
             false -> {
-                table[idx] = DefiningInstEntry {
+                table[index] = DefiningInstEntry {
                     valid: false,
                     inst_id: 0u32,
                     sync_operand: false,
                     operand_index: 0u16
                 };
-                clear_defining(table, idx + 1u64)
+                clear_defining(table, index + 1u64)
             }
         };
     }
 
     machine clear_surviving(
         table: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires idx <= table.length
-        terminates by table.length - idx
+        requires index <= table.length
+        terminates by table.length - index
     {
-        match idx >= table.length {
+        match index >= table.length {
             true -> {},
             false -> {
-                table[idx] = false;
-                clear_surviving(table, idx + 1u64)
+                table[index] = false;
+                clear_surviving(table, index + 1u64)
             }
         };
     }
 
     machine record_insts(
         rows: @[BodyInstRow],
-        idx: u64,
+        index: u64,
         defining: @mutable [DefiningInstEntry],
         surviving: @mutable [bool8]
     )
-        requires idx <= rows.length
-        terminates by rows.length - idx
+        requires index <= rows.length
+        terminates by rows.length - index
     {
-        match idx >= rows.length {
+        match index >= rows.length {
             true -> {},
             false -> {
-                let row: BodyInstRow = rows[idx];
-                let inst_pos: u64 = row.inst_id as u64;
-                match inst_pos < surviving.length {
+                let row: BodyInstRow = rows[index];
+                let instruction_position: u64 = row.inst_id as u64;
+                match instruction_position < surviving.length {
                     true -> {
-                        surviving[inst_pos] = true;
+                        surviving[instruction_position] = true;
                     },
                     false -> {}
                 };
-                let def_pos: u64 = row.def_vreg as u64;
-                match row.writes_vreg && def_pos < defining.length {
+                let definition_position: u64 = row.def_vreg as u64;
+                match row.writes_vreg && definition_position < defining.length {
                     true -> {
-                        defining[def_pos] = DefiningInstEntry {
+                        defining[definition_position] = DefiningInstEntry {
                             valid: true,
                             inst_id: row.inst_id,
                             sync_operand: !row.is_call_like,
@@ -310,41 +310,41 @@ public machine resync_defining_insts_and_survivors(
                     },
                     false -> {}
                 };
-                record_insts(rows, idx + 1u64, defining, surviving)
+                record_insts(rows, index + 1u64, defining, surviving)
             }
         };
     }
 
     machine record_terminators(
         term_ids: @[u32],
-        idx: u64,
+        index: u64,
         surviving: @mutable [bool8]
     )
-        requires idx <= term_ids.length
-        terminates by term_ids.length - idx
+        requires index <= term_ids.length
+        terminates by term_ids.length - index
     {
-        match idx >= term_ids.length {
+        match index >= term_ids.length {
             true -> {},
             false -> {
-                let pos: u64 = term_ids[idx] as u64;
-                match pos < surviving.length {
+                let position: u64 = term_ids[index] as u64;
+                match position < surviving.length {
                     true -> {
-                        surviving[pos] = true;
+                        surviving[position] = true;
                     },
                     false -> {}
                 };
-                record_terminators(term_ids, idx + 1u64, surviving)
+                record_terminators(term_ids, index + 1u64, surviving)
             }
         };
     }
 
     machine apply_origin_update(
         row: VregOriginRow,
-        new_inst: u32,
+        new_instruction: u32,
         sync_operand: bool8,
         new_operand: u16
     ) -> VregOriginRow {
-        let next_op: u16 = match sync_operand {
+        let next_operand_index: u16 = match sync_operand {
             true -> new_operand,
             false -> row.operand_index
         };
@@ -354,15 +354,15 @@ public machine resync_defining_insts_and_survivors(
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
-                    operand_index: next_op
+                    anchor_inst: new_instruction,
+                    operand_index: next_operand_index
                 },
             5u8 ->
                 VregOriginRow {
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
+                    anchor_inst: new_instruction,
                     operand_index: row.operand_index
                 },
             6u8 ->
@@ -370,7 +370,7 @@ public machine resync_defining_insts_and_survivors(
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
+                    anchor_inst: new_instruction,
                     operand_index: row.operand_index
                 },
             7u8 ->
@@ -378,7 +378,7 @@ public machine resync_defining_insts_and_survivors(
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
+                    anchor_inst: new_instruction,
                     operand_index: row.operand_index
                 },
             8u8 ->
@@ -386,7 +386,7 @@ public machine resync_defining_insts_and_survivors(
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
+                    anchor_inst: new_instruction,
                     operand_index: row.operand_index
                 },
             9u8 ->
@@ -394,7 +394,7 @@ public machine resync_defining_insts_and_survivors(
                     vreg_id: row.vreg_id,
                     origin_kind: row.origin_kind,
                     entry_fixed_view: row.entry_fixed_view,
-                    anchor_inst: new_inst,
+                    anchor_inst: new_instruction,
                     operand_index: row.operand_index
                 },
             0u8 -> row,
@@ -429,43 +429,43 @@ public machine resync_defining_insts_and_survivors(
         entry_anchor: u32,
         has_entry: bool8,
         origins: @mutable [VregOriginRow],
-        idx: u64,
+        index: u64,
         updated: u64,
         reanchored: u64
     ) -> ResyncOriginResult
-        requires idx <= origins.length
-        terminates by origins.length - idx
+        requires index <= origins.length
+        terminates by origins.length - index
     {
-        let outcome: ResyncOriginResult = match idx >= origins.length {
+        let outcome: ResyncOriginResult = match index >= origins.length {
             true -> ResyncOriginResult {
                     ok: true,
                     updated_count: updated,
                     reanchored_count: reanchored
                 },
             false -> {
-                let row: VregOriginRow = origins[idx];
-                let def_idx: u64 = row.vreg_id as u64;
-                let has_def: bool8 = def_idx < defining.length && defining[def_idx].valid;
-                match has_def {
+                let row: VregOriginRow = origins[index];
+                let definition_index: u64 = row.vreg_id as u64;
+                let has_definition: bool8 = definition_index < defining.length && defining[definition_index].valid;
+                match has_definition {
                     true -> {
-                        let def_entry: DefiningInstEntry = defining[def_idx];
-                        origins[idx] = apply_origin_update(row, def_entry.inst_id, def_entry.sync_operand, def_entry.operand_index);
+                        let definition_entry: DefiningInstEntry = defining[definition_index];
+                        origins[index] = apply_origin_update(row, definition_entry.inst_id, definition_entry.sync_operand, definition_entry.operand_index);
                         let did_change: u64 = match origin_has_anchor(row.origin_kind) {
                             true -> 1u64,
                             false -> 0u64
                         };
-                        update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated +| did_change, reanchored)
+                        update_origins(defining, surviving, entry_anchor, has_entry, origins, index + 1u64, updated +| did_change, reanchored)
                     },
                     false -> {
-                        let anchor_pos: u64 = row.anchor_inst as u64;
-                        let anchor_alive: bool8 = anchor_pos < surviving.length && surviving[anchor_pos];
+                        let anchor_position: u64 = row.anchor_inst as u64;
+                        let anchor_alive: bool8 = anchor_position < surviving.length && surviving[anchor_position];
                         let needs_reanchor: bool8 = row.entry_fixed_view && origin_has_anchor(row.origin_kind) && !anchor_alive && has_entry;
                         match needs_reanchor {
                             true -> {
-                                origins[idx] = apply_origin_update(row, entry_anchor, false, 0u16);
-                                update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated +| 1u64, reanchored +| 1u64)
+                                origins[index] = apply_origin_update(row, entry_anchor, false, 0u16);
+                                update_origins(defining, surviving, entry_anchor, has_entry, origins, index + 1u64, updated +| 1u64, reanchored +| 1u64)
                             },
-                            false -> update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated, reanchored)
+                            false -> update_origins(defining, surviving, entry_anchor, has_entry, origins, index + 1u64, updated, reanchored)
                         }
                     }
                 }

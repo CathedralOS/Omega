@@ -388,15 +388,15 @@ machine omega_const_expr_ref_end(source: @[u8], pos: i32, limit: i32) -> i32 {
 machine OmegaScalarCompiler::eval_array_length_atom(
     @mutable self, source: @[u8], pos: i32, limit: i32, depth: i32
 ) -> OmegaConstExprCursor {
-    let p: i32 = omega_const_expr_skip_ws(source, pos, limit);
-    transition (p < limit) && (depth < 32) {
-        true -> dispatch(p, source[p])
+    let token_start: i32 = omega_const_expr_skip_ws(source, pos, limit);
+    transition (token_start < limit) && (depth < 32) {
+        true -> dispatch(token_start, source[token_start])
         _ -> OmegaConstExprCursor::Fail
     }
-    machine dispatch(p: i32, byte: i32) {
+    machine dispatch(token_start: i32, byte: i32) {
         transition byte {
-            '(' -> paren(self.eval_array_length_add(source, p + 1, limit, depth + 1))
-            _ -> number_or_ref(p, byte)
+            '(' -> paren(self.eval_array_length_add(source, token_start + 1, limit, depth + 1))
+            _ -> number_or_ref(token_start, byte)
         }
     }
     machine paren(inner: OmegaConstExprCursor) {
@@ -411,10 +411,10 @@ machine OmegaScalarCompiler::eval_array_length_atom(
             _ -> OmegaConstExprCursor::Fail
         }
     }
-    machine number_or_ref(p: i32, byte: i32) {
+    machine number_or_ref(token_start: i32, byte: i32) {
         transition (byte >= '0') && (byte <= '9') {
-            true -> digits(p, 0, 0)
-            _ -> named_ref(p, omega_const_expr_ref_end(source, p, limit))
+            true -> digits(token_start, 0, 0)
+            _ -> named_ref(token_start, omega_const_expr_ref_end(source, token_start, limit))
         }
     }
     machine digits(cursor: i32, acc: i32, seen: i32) {
@@ -464,9 +464,9 @@ machine OmegaScalarCompiler::eval_array_length_atom(
             _ -> OmegaConstExprCursor::Fail
         }
     }
-    machine named_ref(p: i32, ref_end: i32) {
-        transition ref_end > p {
-            true -> resolve_const(ref_end, self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const))
+    machine named_ref(token_start: i32, ref_end: i32) {
+        transition ref_end > token_start {
+            true -> resolve_const(ref_end, self.resolve_declaration(source, token_start, ref_end, OmegaDeclarationKind::Const))
             _ -> OmegaConstExprCursor::Fail
         }
     }
@@ -489,17 +489,17 @@ machine OmegaScalarCompiler::eval_array_length_mul(
         OmegaConstExprCursor::Fail -> OmegaConstExprCursor::Fail
     }
     machine more(acc: i32, cursor: i32) {
-        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
-        transition p < limit {
-            true -> op(acc, p, source[p])
+        let token_start: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition token_start < limit {
+            true -> op(acc, token_start, source[token_start])
             _ -> OmegaConstExprCursor::Ok(acc, cursor)
         }
     }
-    machine op(acc: i32, p: i32, byte: i32) {
+    machine op(acc: i32, token_start: i32, byte: i32) {
         transition byte {
-            '*' -> mul_rhs(acc, self.eval_array_length_atom(source, p + 1, limit, depth))
-            '/' -> div_rhs(acc, self.eval_array_length_atom(source, p + 1, limit, depth))
-            _ -> OmegaConstExprCursor::Ok(acc, p)
+            '*' -> mul_rhs(acc, self.eval_array_length_atom(source, token_start + 1, limit, depth))
+            '/' -> div_rhs(acc, self.eval_array_length_atom(source, token_start + 1, limit, depth))
+            _ -> OmegaConstExprCursor::Ok(acc, token_start)
         }
     }
     machine mul_rhs(acc: i32, rhs: OmegaConstExprCursor) {
@@ -536,17 +536,17 @@ machine OmegaScalarCompiler::eval_array_length_add(
         OmegaConstExprCursor::Fail -> OmegaConstExprCursor::Fail
     }
     machine more(acc: i32, cursor: i32) {
-        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
-        transition p < limit {
-            true -> op(acc, p, source[p])
+        let token_start: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition token_start < limit {
+            true -> op(acc, token_start, source[token_start])
             _ -> OmegaConstExprCursor::Ok(acc, cursor)
         }
     }
-    machine op(acc: i32, p: i32, byte: i32) {
+    machine op(acc: i32, token_start: i32, byte: i32) {
         transition byte {
-            '+' -> add_rhs(acc, self.eval_array_length_mul(source, p + 1, limit, depth))
-            '-' -> sub_rhs(acc, self.eval_array_length_mul(source, p + 1, limit, depth))
-            _ -> OmegaConstExprCursor::Ok(acc, p)
+            '+' -> add_rhs(acc, self.eval_array_length_mul(source, token_start + 1, limit, depth))
+            '-' -> sub_rhs(acc, self.eval_array_length_mul(source, token_start + 1, limit, depth))
+            _ -> OmegaConstExprCursor::Ok(acc, token_start)
         }
     }
     machine add_rhs(acc: i32, rhs: OmegaConstExprCursor) {

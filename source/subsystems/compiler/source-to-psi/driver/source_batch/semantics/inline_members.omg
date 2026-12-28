@@ -1,14 +1,14 @@
 // Conformance members stay on their parsed page. Each machine belongs to
 // the alias scope. A selection points to an existing machine and has no body.
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 
 public data Member [copy] {
     case Invalid;
-    case Selection(slot: u32, requirement: |ids|::Identifier);
+    case Selection(slot: u32, requirement: |identifiers|::Identifier);
     case Body(slot: u32, declaration: |machines|::Machine);
 }
 
@@ -17,12 +17,12 @@ public machine read(
     provider: |machines|::ConformanceItem,
     offset: u32
 ) -> Member {
-    let span: |rel|::PageHandleSpan = provider.members;
-    let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+    let span: |relocation|::PageHandleSpan = provider.members;
+    let span_index: u64 = (span.start.arena_index as u64) + (offset as u64);
     transition {
         offset >= span.count || span.start.arena_index == 0 || span.start.generation == 0 -> Member::Invalid,
         roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != span.start.generation -> Member::Invalid,
-        _ -> member_at(roots, span.start.generation, at - 1)
+        _ -> member_at(roots, span.start.generation, span_index - 1)
     }
 }
 
@@ -53,14 +53,15 @@ machine member_at(
 }
 
 public machine symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32,
     slot: u32
 ) -> u32 {
     let outcome: u32 = match {
-        owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> |rside|::SYMBOL_NONE,
-        |rside|::symbol_kind_get(resolved, (owner - 1) as u64) != |rside|::KIND_CONFORMANCE -> |rside|::SYMBOL_NONE,
-        _ -> |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_MACHINE)
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) != |resolved_syntax_side_table|::KIND_CONFORMANCE ->
+            |resolved_syntax_side_table|::SYMBOL_NONE,
+        _ -> |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, owner, slot, |resolved_syntax_side_table|::KIND_MACHINE)
     };
     outcome
 }

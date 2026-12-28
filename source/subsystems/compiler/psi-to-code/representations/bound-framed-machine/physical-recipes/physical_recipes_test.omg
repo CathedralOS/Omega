@@ -1,15 +1,15 @@
-use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_calling_conventions}/vocabulary.omg;
 // Psi + native tests for `physical_recipes`.
 
-use {backend_target}/target_profile.omg as tp;
-use {post_allocation_machine}/adapters.omg as pam_ad;
-use fixed_activation.omg as fa;
-use hosted_entry.omg as he;
-use frame_and_imports.omg as fi;
-use bridges_and_entry.omg as be;
+use {backend_target}/target_profile.omg;
+use {post_allocation_machine}/adapters.omg;
+use fixed_activation.omg;
+use hosted_entry.omg;
+use frame_and_imports.omg;
+use bridges_and_entry.omg;
 
 public data Trap [copy] {}
 
@@ -45,61 +45,61 @@ public machine test_fixed_control_layouts_across_targets()
     crashes? Trap
 {
     // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
-    let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_linux_x64());
+    let sysv: |fixed_activation|::FixedControlLayout = |fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_linux_x64());
     require_true(sysv.caller_context == 0u32 && sysv.worker_context == 64u32 && sysv.backing_length == 128u32);
-    require_true(sysv.control_bytes == |fa|::CONTROL_BYTES && sysv.control_bytes == 208u32);
+    require_true(sysv.control_bytes == |fixed_activation|::CONTROL_BYTES && sysv.control_bytes == 208u32);
     require_true(sysv.fp_control_offset == 56u32 && sysv.vector_offset == 0u32);
 
     // Microsoft x64 (Windows x86-64): 240B context * 2 + 80B = 560B, fp=72, vec=80 (16B-aligned)
-    let win64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_windows_x64());
+    let win64: |fixed_activation|::FixedControlLayout = |fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_windows_x64());
     require_true(win64.worker_context == 240u32 && win64.backing_length == 480u32 && win64.control_bytes == 560u32);
     require_true(win64.fp_control_offset == 72u32 && win64.vector_offset == 80u32 && (win64.vector_offset % 16u32) == 0u32);
 
     // AArch64 (macOS / Linux): 176B context * 2 + 80B = 432B, vec=104, fp=168
-    let a64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_macos_arm64());
+    let a64: |fixed_activation|::FixedControlLayout = |fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_macos_arm64());
     require_true(a64.worker_context == 176u32 && a64.backing_length == 352u32 && a64.control_bytes == 432u32);
     require_true(a64.vector_offset == 104u32 && a64.fp_control_offset == 168u32);
 
     // Wasm: 0B context + 80B = 80B
-    let wasm: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_wasm32_wasi());
+    let wasm: |fixed_activation|::FixedControlLayout = |fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_wasm32_wasi());
     require_true(wasm.worker_context == 0u32 && wasm.control_bytes == 80u32 && wasm.fp_control_offset == 0u32);
 
-    let uefi: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_uefi_x64());
+    let uefi: |fixed_activation|::FixedControlLayout = |fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_uefi_x64());
     require_true(uefi.control_bytes == 560u32);
-    require_true(|fa|::fixed_control_layout_for_target(|tp|::target_windows_arm64()).control_bytes == 432u32);
-    require_true(!|fa|::supports_fixed_activation(|tp|::target_wasm64_wasi()));
-    require_true(!|fa|::supports_fixed_activation(|tp|::target_linux_riscv64()));
-    mutable invalid_target: |tp|::NativeTarget = |tp|::target_linux_x64();
+    require_true(|fixed_activation|::fixed_control_layout_for_target(|target_profile|::target_windows_arm64()).control_bytes == 432u32);
+    require_true(!|fixed_activation|::supports_fixed_activation(|target_profile|::target_wasm64_wasi()));
+    require_true(!|fixed_activation|::supports_fixed_activation(|target_profile|::target_linux_riscv64()));
+    mutable invalid_target: |target_profile|::NativeTarget = |target_profile|::target_linux_x64();
     invalid_target.architecture = 99;
-    require_true(!|fa|::supports_fixed_activation(invalid_target));
-    invalid_target = |tp|::target_linux_x64();
+    require_true(!|fixed_activation|::supports_fixed_activation(invalid_target));
+    invalid_target = |target_profile|::target_linux_x64();
     invalid_target.object_format = 99;
-    require_true(!|fa|::supports_fixed_activation(invalid_target));
+    require_true(!|fixed_activation|::supports_fixed_activation(invalid_target));
 }
 
 data Plans {
-    internal: |cp|::CallPlanSummary;
-    inbound: |cp|::CallPlanSummary;
-    params: [|pi|::PlacementRef; 6];
-    locations: [|cc|::ValueLocation; 6];
-    clobbers: [|na|::MachineRegister; 2];
-    callbacks: [|pi|::CallbackMatRef; 2];
+    internal: |call_plan_evaluation|::CallPlanSummary;
+    inbound: |call_plan_evaluation|::CallPlanSummary;
+    params: [|plan_identity|::PlacementRef; 6];
+    locations: [|vocabulary|::ValueLocation; 6];
+    clobbers: [|native_architecture|::MachineRegister; 2];
+    callbacks: [|plan_identity|::CallbackMatRef; 2];
     fields: [u64; 4];
-    out: [|be|::NativeEntryParameter; 3];
+    out: [|bridges_and_entry|::NativeEntryParameter; 3];
 }
 
 machine try_entry(
     field_value: @mutable Plans,
     structural: u64,
     ordinals: @[u32],
-    codecs: @[|be|::EntryScalarCodecOpt],
+    codecs: @[|bridges_and_entry|::EntryScalarCodecOpt],
     scratch: u64,
     capacity: u64
-) -> |be|::CallableContext
+) -> |bridges_and_entry|::CallableContext
     requires scratch <= 3 && capacity <= 3
 {
     mutable seen: [bool8; 3];
-    |be|::plan_callable_entry(
+    |bridges_and_entry|::plan_callable_entry(
         field_value.internal,
         @field_value.params[..3],
         @field_value.locations[..3],
@@ -122,12 +122,12 @@ machine try_entry(
 
 machine word(
     index: u64
-) -> |pi|::PlacementRef
+) -> |plan_identity|::PlacementRef
     requires index < 3
 {
-    |pi|::PlacementRef {
-        shape: |cc|::shape_integer(8, 8),
-        locations: |pi|::SliceRange { start: index, end: index + 1 }
+    |plan_identity|::PlacementRef {
+        shape: |vocabulary|::shape_integer(8, 8),
+        locations: |plan_identity|::SliceRange { start: index, end: index + 1 }
     }
 }
 
@@ -135,101 +135,101 @@ public machine test_callable_entry_permutation_and_identity_transport()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
 {
-    let plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
-        policy: |cc|::POLICY_SYSTEM_V_AMD64,
+    let plan: |call_plan_evaluation|::CallPlanSummary = |call_plan_evaluation|::CallPlanSummary {
+        policy: |vocabulary|::POLICY_SYSTEM_V_AMD64,
         param_count: 3,
         loc_count: 3,
         stack_alignment: 16,
         clobber_count: 1,
         ..
     };
-    let codecs: [|be|::EntryScalarCodecOpt; 3] = [
-        |be|::EntryScalarCodecOpt { present: true, codec: 0 },
-        |be|::EntryScalarCodecOpt { present: true, codec: 11 },
-        |be|::EntryScalarCodecOpt { present: true, codec: 0 }
+    let codecs: [|bridges_and_entry|::EntryScalarCodecOpt; 3] = [
+        |bridges_and_entry|::EntryScalarCodecOpt { present: true, codec: 0 },
+        |bridges_and_entry|::EntryScalarCodecOpt { present: true, codec: 11 },
+        |bridges_and_entry|::EntryScalarCodecOpt { present: true, codec: 0 }
     ];
     let perm: [u32; 3] = [2, 0, 1];
     let straight: [u32; 3] = [0, 1, 2];
     let dup: [u32; 3] = [1, 0, 1];
     let oob: [u32; 3] = [0, 1, 3];
-    let register: |na|::MachineRegister = |na|::reg_x86_gpr(2);
-    let clobbers: [|na|::MachineRegister; 2] = [register, register];
-    let callbacks: [|pi|::CallbackMatRef; 2] = [
-        |pi|::CallbackMatRef {
+    let register: |native_architecture|::MachineRegister = |native_architecture|::reg_x86_gpr(2);
+    let clobbers: [|native_architecture|::MachineRegister; 2] = [register, register];
+    let callbacks: [|plan_identity|::CallbackMatRef; 2] = [
+        |plan_identity|::CallbackMatRef {
             binder: 5,
-            place_kind: |pi|::NATIVE_PLACE_FIELD,
+            place_kind: |plan_identity|::NATIVE_PLACE_FIELD,
             parameter: 1,
             layout: 7,
-            field_path: |pi|::SliceRange { start: 0, end: 2 }
+            field_path: |plan_identity|::SliceRange { start: 0, end: 2 }
         },
-        |pi|::CallbackMatRef {
+        |plan_identity|::CallbackMatRef {
             binder: 5,
-            place_kind: |pi|::NATIVE_PLACE_FIELD,
+            place_kind: |plan_identity|::NATIVE_PLACE_FIELD,
             parameter: 1,
             layout: 7,
-            field_path: |pi|::SliceRange { start: 2, end: 4 }
+            field_path: |plan_identity|::SliceRange { start: 2, end: 4 }
         }
     ];
     let fields: [u64; 4] = [4, 8, 4, 8];
-    mutable params: [|pi|::PlacementRef; 6] = [word(0), word(1), word(2), word(0), word(1), word(2)];
-    params[0].shape = |cc|::shape_borrowed_reference(24, 8);
-    let first: |cc|::ValueLocation = |cc|::loc_register(|na|::reg_x86_gpr(7), 0, 8);
-    let second: |cc|::ValueLocation = |cc|::loc_register(|na|::reg_x86_gpr(6), 0, 8);
-    let locations: [|cc|::ValueLocation; 6] = [
-        |cc|::loc_indirect_register(register, false, 0, 24, 8),
+    mutable parameters: [|plan_identity|::PlacementRef; 6] = [word(0), word(1), word(2), word(0), word(1), word(2)];
+    parameters[0].shape = |vocabulary|::shape_borrowed_reference(24, 8);
+    let first: |vocabulary|::ValueLocation = |vocabulary|::loc_register(|native_architecture|::reg_x86_gpr(7), 0, 8);
+    let second: |vocabulary|::ValueLocation = |vocabulary|::loc_register(|native_architecture|::reg_x86_gpr(6), 0, 8);
+    let locations: [|vocabulary|::ValueLocation; 6] = [
+        |vocabulary|::loc_indirect_register(register, false, 0, 24, 8),
         first,
         second,
         first,
         second,
-        |cc|::loc_register(register, 0, 8)
+        |vocabulary|::loc_register(register, 0, 8)
     ];
     mutable field_value: Plans = Plans {
         internal: plan,
         inbound: plan,
-        params: params,
+        params: parameters,
         locations: locations,
         clobbers: clobbers,
         callbacks: callbacks,
         fields: fields,
         ..
     };
-    let ok: |be|::CallableContext = try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3);
-    require_true(|be|::valid_context(ok) && ok.is_identity_transport);
+    let ok: |bridges_and_entry|::CallableContext = try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3);
+    require_true(|bridges_and_entry|::valid_context(ok) && ok.is_identity_transport);
     require_true(field_value.out[0].inbound_ordinal == 2 && field_value.out[1].inbound_ordinal == 0 && field_value.out[1].scalar_codec == 11 && field_value.out[2].inbound_ordinal == 1);
     require_true(!try_entry(@mutable field_value, 1, @straight[..], @codecs[..], 3, 3).is_identity_transport);
     field_value.fields[3] = 9;
     require_true(!try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).is_identity_transport);
     field_value.fields[3] = 8;
-    field_value.clobbers[1] = |na|::reg_x86_gpr(7);
+    field_value.clobbers[1] = |native_architecture|::reg_x86_gpr(7);
     require_true(!try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).is_identity_transport);
     field_value.clobbers[1] = register;
 
     // A borrowed referent may travel as a pointer argument. Results must agree exactly.
     field_value.internal.has_result = true;
-    field_value.internal.result = params[0];
+    field_value.internal.result = parameters[0];
     field_value.inbound.has_result = true;
-    field_value.inbound.result = params[5];
+    field_value.inbound.result = parameters[5];
     require_true(!try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).is_identity_transport);
     field_value.internal = plan;
     field_value.inbound = plan;
-    field_value.inbound.entry_control.kind = |cc|::ENTRY_CTRL_INTERRUPT_RETURN;
+    field_value.inbound.entry_control.kind = |vocabulary|::ENTRY_CTRL_INTERRUPT_RETURN;
     require_true(!try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).is_identity_transport);
     field_value.inbound = plan;
     field_value.inbound.loc_count = 4;
-    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_PLAN);
+    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_PLAN);
     field_value.inbound.loc_count = 3;
     field_value.params[5].locations.end = 4;
-    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_PLAN);
+    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_PLAN);
     field_value.params[5] = word(2);
 
     field_value.out[0].scalar_codec = 99;
-    require_true(try_entry(@mutable field_value, 1, @dup[..], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
-    require_true(try_entry(@mutable field_value, 1, @oob[..], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
-    require_true(try_entry(@mutable field_value, 1, @perm[..2], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_FORMAL_COUNT);
-    require_true(try_entry(@mutable field_value, 2, @perm[..], @codecs[..], 3, 3).error == |be|::ENTRY_REQ_ERR_BODY_PARAMS);
-    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..2], 3, 3).error == |be|::ENTRY_REQ_ERR_MISSING_CONVERSION);
-    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 2, 3).error == |be|::ENTRY_REQ_ERR_OVERFLOW);
-    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 2).error == |be|::ENTRY_REQ_ERR_OVERFLOW);
+    require_true(try_entry(@mutable field_value, 1, @dup[..], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(try_entry(@mutable field_value, 1, @oob[..], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(try_entry(@mutable field_value, 1, @perm[..2], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_FORMAL_COUNT);
+    require_true(try_entry(@mutable field_value, 2, @perm[..], @codecs[..], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_BODY_PARAMS);
+    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..2], 3, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_MISSING_CONVERSION);
+    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 2, 3).error == |bridges_and_entry|::ENTRY_REQ_ERR_OVERFLOW);
+    require_true(try_entry(@mutable field_value, 1, @perm[..], @codecs[..], 3, 2).error == |bridges_and_entry|::ENTRY_REQ_ERR_OVERFLOW);
     require_true(field_value.out[0].scalar_codec == 99);
 }
 
@@ -237,83 +237,94 @@ public machine test_stack_switch_validation_and_frame_recipes()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
 {
-    require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32);
-    require_true(|be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
-    require_true(|be|::stack_overhead_bytes(32u32) == 40u64);
+    require_true(|bridges_and_entry|::call_stack_bias(|target_profile|::ARCH_X86_64) == 8u32);
+    require_true(|bridges_and_entry|::call_stack_bias(|target_profile|::ARCH_AARCH64) == 0u32);
+    require_true(|bridges_and_entry|::stack_overhead_bytes(32u32) == 40u64);
 
     let sw_bytes: [u8; 8] = [144u8, 144u8, 144u8, 232u8, 0u8, 0u8, 0u8, 195u8];
     let br_bytes: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 195u8];
     let br_bad: [u8; 5] = [232u8, 1u8, 0u8, 0u8, 195u8];
-    let fixups_ok: [|be|::Fixup; 2] = [
-        |be|::Fixup { field: 1u64, destination: |be|::DEST_STACK_TOP },
-        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    let fixups_ok: [|bridges_and_entry|::Fixup; 2] = [
+        |bridges_and_entry|::Fixup {
+            field: 1u64,
+            destination: |bridges_and_entry|::DEST_STACK_TOP
+        },
+        |bridges_and_entry|::Fixup { field: 4u64, destination: |bridges_and_entry|::DEST_BODY }
     ];
-    let fixups_dup: [|be|::Fixup; 2] = [
-        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY },
-        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    let fixups_dup: [|bridges_and_entry|::Fixup; 2] = [
+        |bridges_and_entry|::Fixup { field: 4u64, destination: |bridges_and_entry|::DEST_BODY },
+        |bridges_and_entry|::Fixup { field: 4u64, destination: |bridges_and_entry|::DEST_BODY }
     ];
-    let fixups_bad_dest: [|be|::Fixup; 2] = [
-        |be|::Fixup { field: 1u64, destination: 99u8 },
-        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    let fixups_bad_destination: [|bridges_and_entry|::Fixup; 2] = [
+        |bridges_and_entry|::Fixup { field: 1u64, destination: 99u8 },
+        |bridges_and_entry|::Fixup { field: 4u64, destination: |bridges_and_entry|::DEST_BODY }
     ];
-    let sw: |be|::StackSwitchSummary = |be|::StackSwitchSummary {
+    let sw: |bridges_and_entry|::StackSwitchSummary = |bridges_and_entry|::StackSwitchSummary {
         outgoing_frame_bytes: 32u32,
-        incoming: |be|::PhysicalIncomingStackRequirement {
+        incoming: |bridges_and_entry|::PhysicalIncomingStackRequirement {
             bytes_below_entry_rsp: 64u64,
             readable_bytes_from_entry_rsp: 16u64,
             caller_alignment: 16u64,
             caller_rsp_bias: 8u64
         },
-        effects: |be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 2u8 },
+        effects: |bridges_and_entry|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 2u8 },
         body_call: 4u32,
-        complete_effects: |be|::StateEffectsMask { used_mask: 5u8, clobbered_mask: 6u8 }
+        complete_effects: |bridges_and_entry|::StateEffectsMask { used_mask: 5u8, clobbered_mask: 6u8 }
     };
-    let bridge: |be|::NativeEntryBridgeCodeSummary = |be|::NativeEntryBridgeCodeSummary {
-        arch: |tp|::ARCH_X86_64,
+    let bridge: |bridges_and_entry|::NativeEntryBridgeCodeSummary = |bridges_and_entry|::NativeEntryBridgeCodeSummary {
+        arch: |target_profile|::ARCH_X86_64,
         frame_bytes: 16u32,
         call_field_offset: 1u64,
         has_body_footprint: true,
-        body_footprint: |be|::StateEffectsMask { used_mask: 4u8, clobbered_mask: 4u8 },
-        inbound_ceiling: |be|::StateCeilingMask { permitted_use_mask: 7u8, saved_state_mask: 7u8 }
+        body_footprint: |bridges_and_entry|::StateEffectsMask { used_mask: 4u8, clobbered_mask: 4u8 },
+        inbound_ceiling: |bridges_and_entry|::StateCeilingMask { permitted_use_mask: 7u8, saved_state_mask: 7u8 }
     };
 
-    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_OK);
-    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bad[0u64..5u64]) == |be|::SWITCH_ERR_BRIDGE_BYTES_MISMATCH);
-    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_dup[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
-    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_bad_dest[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
+    require_true(|bridges_and_entry|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |bridges_and_entry|::SWITCH_OK);
+    require_true(|bridges_and_entry|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bad[0u64..5u64]) == |bridges_and_entry|::SWITCH_ERR_BRIDGE_BYTES_MISMATCH);
+    require_true(|bridges_and_entry|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_dup[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |bridges_and_entry|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
+    require_true(|bridges_and_entry|::validate_stack_switch_bridge(
+        sw,
+        @sw_bytes[0u64..8u64],
+        @fixups_bad_destination[0u64..2u64],
+        bridge,
+        @br_bytes[0u64..5u64]
+    ) == |bridges_and_entry|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
 
     // Frame function lookup + Hosted entry op counts + Windows steps effects.
-    let fns: [|fi|::PlannedFrameFunction; 2] = [
-        |fi|::PlannedFrameFunction {
+    let fns: [|frame_and_imports|::PlannedFrameFunction; 2] = [
+        |frame_and_imports|::PlannedFrameFunction {
             machine_id: 10u64,
             used_state_mask: 1u8,
             clobbered_state_mask: 2u8,
-            recipe_kind: |fi|::FRAME_RECIPE_X86,
+            recipe_kind: |frame_and_imports|::FRAME_RECIPE_X86,
             frame_bytes: 32u32
         },
-        |fi|::PlannedFrameFunction {
+        |frame_and_imports|::PlannedFrameFunction {
             machine_id: 20u64,
             used_state_mask: 3u8,
             clobbered_state_mask: 4u8,
-            recipe_kind: |fi|::FRAME_RECIPE_AARCH64,
+            recipe_kind: |frame_and_imports|::FRAME_RECIPE_AARCH64,
             frame_bytes: 48u32
         }
     ];
-    let hit: |fi|::FrameEffectsLookup = |fi|::find_frame_function_effects(@fns[0u64..2u64], 20u64);
+    let hit: |frame_and_imports|::FrameEffectsLookup = |frame_and_imports|::find_frame_function_effects(@fns[0u64..2u64], 20u64);
     require_true(hit.found && hit.used_state_mask == 3u8 && hit.clobbered_state_mask == 4u8);
-    require_true(!|fi|::find_frame_function_effects(@fns[0u64..2u64], 99u64).found);
-    let dup_fns: [|fi|::PlannedFrameFunction; 2] = [fns[0u64], fns[0u64]];
-    require_true(!|fi|::find_frame_function_effects(@dup_fns[0u64..2u64], 10u64).found);
+    require_true(!|frame_and_imports|::find_frame_function_effects(@fns[0u64..2u64], 99u64).found);
+    let dup_functions: [|frame_and_imports|::PlannedFrameFunction; 2] = [fns[0u64], fns[0u64]];
+    require_true(!|frame_and_imports|::find_frame_function_effects(@dup_functions[0u64..2u64], 10u64).found);
 
-    let hops: [|he|::HostedEntryOperation; 3] = [
-        |he|::HostedEntryOperation::X86Fixed { template: |he|::X86_TMPL_ALIGN_STACK },
-        |he|::HostedEntryOperation::Call { destination: |he|::EntrySymbol::Import { index: 1 } },
-        |he|::HostedEntryOperation::FailureLabel
+    let hops: [|hosted_entry|::HostedEntryOperation; 3] = [
+        |hosted_entry|::HostedEntryOperation::X86Fixed { template: |hosted_entry|::X86_TMPL_ALIGN_STACK },
+        |hosted_entry|::HostedEntryOperation::Call {
+            destination: |hosted_entry|::EntrySymbol::Import { index: 1 }
+        },
+        |hosted_entry|::HostedEntryOperation::FailureLabel
     ];
-    require_true(|he|::count_calls(@hops[0u64..3u64]) == 1u64 && |he|::count_failure_labels(@hops[0u64..3u64]) == 1u64);
+    require_true(|hosted_entry|::count_calls(@hops[0u64..3u64]) == 1u64 && |hosted_entry|::count_failure_labels(@hops[0u64..3u64]) == 1u64);
 
-    let call_op: |pam_ad|::AdapterOperation = |pam_ad|::AdapterOperation {
-        kind: |pam_ad|::ADAPTER_CALL,
+    let call_operation: |adapters|::AdapterOperation = |adapters|::AdapterOperation {
+        kind: |adapters|::ADAPTER_CALL,
         sub_kind: 0u8,
         reg_a: 0u8,
         reg_b: 0u8,
@@ -323,31 +334,31 @@ public machine test_stack_switch_validation_and_frame_recipes()
         offset: 0u32,
         value: 0u64
     };
-    let wsteps: [|fi|::WindowsInternetStep; 2] = [
-        |fi|::WindowsInternetStep {
-            kind: |fi|::WIN_STEP_LABEL,
+    let wsteps: [|frame_and_imports|::WindowsInternetStep; 2] = [
+        |frame_and_imports|::WindowsInternetStep {
+            kind: |frame_and_imports|::WIN_STEP_LABEL,
             condition: 0u8,
             label_or_target: 0u64,
-            instruction: call_op
+            instruction: call_operation
         },
-        |fi|::WindowsInternetStep {
-            kind: |fi|::WIN_STEP_INSTRUCTION,
+        |frame_and_imports|::WindowsInternetStep {
+            kind: |frame_and_imports|::WIN_STEP_INSTRUCTION,
             condition: 0u8,
             label_or_target: 0u64,
-            instruction: call_op
+            instruction: call_operation
         }
     ];
-    let weff: |pam_ad|::AdapterEffects = |fi|::windows_steps_effects(@wsteps[0u64..2u64], |tp|::ARCH_X86_64);
-    require_true((weff.clobbered_state_mask & |pam_ad|::STATE_BIT_INSTRUCTION_POINTER) != 0u8);
+    let weff: |adapters|::AdapterEffects = |frame_and_imports|::windows_steps_effects(@wsteps[0u64..2u64], |target_profile|::ARCH_X86_64);
+    require_true((weff.clobbered_state_mask & |adapters|::STATE_BIT_INSTRUCTION_POINTER) != 0u8);
 }
 
 public machine test_call_stack_bias_and_empty_recipe()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
 {
-    require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
-    let empty_ops: [|he|::HostedEntryOperation; 0] = [];
-    require_true(|he|::count_calls(@empty_ops[..]) == 0u64);
+    require_true(|bridges_and_entry|::call_stack_bias(|target_profile|::ARCH_X86_64) == 8u32 && |bridges_and_entry|::call_stack_bias(|target_profile|::ARCH_AARCH64) == 0u32);
+    let empty_operations: [|hosted_entry|::HostedEntryOperation; 0] = [];
+    require_true(|hosted_entry|::count_calls(@empty_operations[..]) == 0u64);
 }
 
 public machine test_callable_entry_with_large_evaluated_plan()
@@ -355,20 +366,20 @@ public machine test_callable_entry_with_large_evaluated_plan()
     crashes? Trap
 {
     mutable ordinals: [u32; 72];
-    mutable codecs: [|be|::EntryScalarCodecOpt; 72];
-    mutable out: [|be|::NativeEntryParameter; 72];
-    mutable shapes: [|cc|::ValueShape; 72];
-    mutable params: [|pi|::PlacementRef; 72];
-    mutable locations: [|cc|::ValueLocation; 72];
-    mutable clobbers: [|na|::MachineRegister; 42];
-    mutable ranges: [|cp|::ByteInterval; 96];
-    mutable stack: [|cp|::ByteInterval; 96];
+    mutable codecs: [|bridges_and_entry|::EntryScalarCodecOpt; 72];
+    mutable out: [|bridges_and_entry|::NativeEntryParameter; 72];
+    mutable shapes: [|vocabulary|::ValueShape; 72];
+    mutable params: [|plan_identity|::PlacementRef; 72];
+    mutable locations: [|vocabulary|::ValueLocation; 72];
+    mutable clobbers: [|native_architecture|::MachineRegister; 42];
+    mutable ranges: [|call_plan_evaluation|::ByteInterval; 96];
+    mutable stack: [|call_plan_evaluation|::ByteInterval; 96];
     init(@mutable ordinals[..], @mutable shapes[..], @mutable codecs[..], 0);
     // Empty by-value parameters retain their ordinal. Borrowed ones still carry an address.
-    shapes[1] = |cc|::shape_integer(0, 1);
-    shapes[2] = |cc|::shape_borrowed_reference(0, 1);
-    let plan: |cp|::CallPlanSummary = |cp|::evaluate_call_plan(
-        |cc|::POLICY_SYSTEM_V_AMD64,
+    shapes[1] = |vocabulary|::shape_integer(0, 1);
+    shapes[2] = |vocabulary|::shape_borrowed_reference(0, 1);
+    let plan: |call_plan_evaluation|::CallPlanSummary = |call_plan_evaluation|::evaluate_call_plan(
+        |vocabulary|::POLICY_SYSTEM_V_AMD64,
         @shapes[..],
         false,
         shapes[0],
@@ -378,36 +389,36 @@ public machine test_callable_entry_with_large_evaluated_plan()
         @mutable ranges[..],
         @mutable stack[..]
     );
-    require_true(plan.error == |cp|::PLAN_OK && plan.param_count == 72);
+    require_true(plan.error == |call_plan_evaluation|::PLAN_OK && plan.param_count == 72);
 
     require_true(params[1].locations.start == params[1].locations.end && params[2].locations.start < params[2].locations.end);
-    let ok: |be|::CallableContext = check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]);
-    require_true(|be|::valid_context(ok) && ok.is_identity_transport && out[71].inbound_ordinal == 71);
-    let pointer: |pi|::PlacementRef = params[2];
+    let ok: |bridges_and_entry|::CallableContext = check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]);
+    require_true(|bridges_and_entry|::valid_context(ok) && ok.is_identity_transport && out[71].inbound_ordinal == 71);
+    let pointer: |plan_identity|::PlacementRef = params[2];
     params[2].locations.end = params[2].locations.start;
-    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |be|::ENTRY_REQ_ERR_PLAN);
+    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |bridges_and_entry|::ENTRY_REQ_ERR_PLAN);
     params[2] = pointer;
     ordinals[68] = 71;
-    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION
+    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |bridges_and_entry|::ENTRY_REQ_ERR_NOT_PERMUTATION
         && out[68].inbound_ordinal == 68);
     ordinals[71] = 68;
-    let moved: |be|::CallableContext = check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]);
-    require_true(|be|::valid_context(moved) && !moved.is_identity_transport && out[68].inbound_ordinal == 71);
+    let moved: |bridges_and_entry|::CallableContext = check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]);
+    require_true(|bridges_and_entry|::valid_context(moved) && !moved.is_identity_transport && out[68].inbound_ordinal == 71);
     codecs[71].present = false;
-    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |be|::ENTRY_REQ_ERR_UNSUPPORTED_CODEC);
+    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |bridges_and_entry|::ENTRY_REQ_ERR_UNSUPPORTED_CODEC);
 
     machine check_plan(
-        plan: |cp|::CallPlanSummary,
-        params: @[|pi|::PlacementRef],
-        locations: @[|cc|::ValueLocation],
-        clobbers: @[|na|::MachineRegister],
+        plan: |call_plan_evaluation|::CallPlanSummary,
+        parameters: @[|plan_identity|::PlacementRef],
+        locations: @[|vocabulary|::ValueLocation],
+        clobbers: @[|native_architecture|::MachineRegister],
         ordinals: @[u32],
-        codecs: @[|be|::EntryScalarCodecOpt],
-        out: @mutable [|be|::NativeEntryParameter]
-    ) -> |be|::CallableContext
+        codecs: @[|bridges_and_entry|::EntryScalarCodecOpt],
+        output: @mutable [|bridges_and_entry|::NativeEntryParameter]
+    ) -> |bridges_and_entry|::CallableContext
         crashes? Trap
     {
-        let callbacks: [|pi|::CallbackMatRef; 0] = [];
+        let callbacks: [|plan_identity|::CallbackMatRef; 0] = [];
         let fields: [u64; 0] = [];
         mutable seen: [bool8; 72];
         let count: u64 = plan.clobber_count;
@@ -417,14 +428,14 @@ public machine test_callable_entry_with_large_evaluated_plan()
                 crash Trap;
             },
             true ->
-                |be|::plan_callable_entry(
+                |bridges_and_entry|::plan_callable_entry(
                     plan,
-                    params,
+                    parameters,
                     @locations[..used],
                     @clobbers[..count],
                     @callbacks[..],
                     plan,
-                    params,
+                    parameters,
                     @locations[..used],
                     @clobbers[..count],
                     @callbacks[..],
@@ -434,15 +445,15 @@ public machine test_callable_entry_with_large_evaluated_plan()
                     ordinals,
                     codecs,
                     @mutable seen[..],
-                    out
+                    output
                 )
         }
     }
 
     machine init(
         ordinals: @mutable [u32],
-        shapes: @mutable [|cc|::ValueShape],
-        codecs: @mutable [|be|::EntryScalarCodecOpt],
+        shapes: @mutable [|vocabulary|::ValueShape],
+        codecs: @mutable [|bridges_and_entry|::EntryScalarCodecOpt],
         index: u64
     )
         requires index <= ordinals.length && ordinals.length == 72 && shapes.length == 72 && codecs.length == 72
@@ -452,8 +463,8 @@ public machine test_callable_entry_with_large_evaluated_plan()
             false -> {},
             true -> {
                 ordinals[index] = index as u32;
-                shapes[index] = |cc|::shape_integer(8, 8);
-                codecs[index] = |be|::EntryScalarCodecOpt { present: true, codec: 1 };
+                shapes[index] = |vocabulary|::shape_integer(8, 8);
+                codecs[index] = |bridges_and_entry|::EntryScalarCodecOpt { present: true, codec: 1 };
                 init(ordinals, shapes, codecs, index + 1)
             }
         };

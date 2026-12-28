@@ -244,23 +244,23 @@ public machine classify_callback_destination(
 // 1:1 port of frame_protocol::append / append_steps arena packing.
 machine copy_u8_loop(
     source: @[u8],
-    src_off: u64,
+    source_offset: u64,
     destination: @mutable [u8],
-    dst_off: u64,
+    destination_offset: u64,
     byte_length: u64,
     index: u64
 ) -> bool8
-    requires src_off <= source.length
-        && byte_length <= source.length - src_off
-        && dst_off <= destination.length
-        && byte_length <= destination.length - dst_off
+    requires source_offset <= source.length
+        && byte_length <= source.length - source_offset
+        && destination_offset <= destination.length
+        && byte_length <= destination.length - destination_offset
         && index <= byte_length
     terminates by byte_length - index
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            destination[dst_off + index] = source[src_off + index];
-            copy_u8_loop(source, src_off, destination, dst_off, byte_length, index + 1u64)
+            destination[destination_offset + index] = source[source_offset + index];
+            copy_u8_loop(source, source_offset, destination, destination_offset, byte_length, index + 1u64)
         },
         false -> true
     };
@@ -316,10 +316,10 @@ machine validate_operand_list_loop(
 {
     let outcome: bool8 = match index < operand_indices.length {
         true -> {
-            let op_idx: u64 = operand_indices[index] as u64;
-            match op_idx < machine_views.length {
+            let operand_index: u64 = operand_indices[index] as u64;
+            match operand_index < machine_views.length {
                 true ->
-                    match machine_views[op_idx] == expected_views[index] {
+                    match machine_views[operand_index] == expected_views[index] {
                         true -> validate_operand_list_loop(machine_views, operand_indices, expected_views, index + 1u64),
                         false -> false
                     },
@@ -401,10 +401,10 @@ public machine intern_validated_row_parts(
     footprint_table: @mutable [EncodedFootprintKey]
 ) -> InternRowResult {
     let empty_span: ArenaSpan = ArenaSpan { offset: 0u32, length: 0u32 };
-    let op_status: u8 = validate_operand_footprint_slices(machine_views, external_reads, external_writes, actual_reads, actual_writes);
-    let outcome: InternRowResult = match op_status != BE_OK {
+    let operand_validation_status: u8 = validate_operand_footprint_slices(machine_views, external_reads, external_writes, actual_reads, actual_writes);
+    let outcome: InternRowResult = match operand_validation_status != BE_OK {
         true -> InternRowResult {
-                error: op_status,
+                error: operand_validation_status,
                 code_span: empty_span,
                 footprint_handle: 0u32,
                 next_state: state

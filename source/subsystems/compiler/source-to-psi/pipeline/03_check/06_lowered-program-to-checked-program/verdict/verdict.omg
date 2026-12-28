@@ -7,7 +7,7 @@
 // - `verdict_planning_test.omg`: Psi + native verification suite.
 
 use {stage06_verdict_checks}/verdict.omg as vc_verdict;
-use verdict_planning.omg as vp;
+use verdict_planning.omg;
 
 public machine verdict_checks_reference_end_reason(
     error_kind: u8
@@ -19,15 +19,15 @@ public machine verdict_checks_reference_end_reason(
 public machine verdict_planning_reference_end_reason(
     detail_kind: u8
 ) -> u8 {
-    |vp|::reference_end_refusal_reason(detail_kind)
+    |verdict_planning|::reference_end_refusal_reason(detail_kind)
 }
 
 public machine verdict_schedule_witness_buckets(
     block_counts: @[u64],
-    small: @mutable [|vp|::WitnessTask],
-    large: @mutable [|vp|::WitnessTask]
-) -> |vp|::ScheduleCounts {
-    |vp|::schedule_witness_buckets(block_counts, small, large)
+    small: @mutable [|verdict_planning|::WitnessTask],
+    large: @mutable [|verdict_planning|::WitnessTask]
+) -> |verdict_planning|::ScheduleCounts {
+    |verdict_planning|::schedule_witness_buckets(block_counts, small, large)
 }
 
 public machine verdict_checks_each_custody_refusal(
@@ -51,7 +51,8 @@ public machine verdict_checks_conclude_with_each_custody(
     unproved_count: u64,
     filtered_out: @mutable [|vc_verdict|::UnprovedObligation]
 ) -> |vc_verdict|::VerdictSummary
-    requires unproved_count <= unproved.length {
+    requires unproved_count <= unproved.length
+{
     |vc_verdict|::conclude_verdict_with_each_custody(
         has_unsupported,
         unsupported_machine,

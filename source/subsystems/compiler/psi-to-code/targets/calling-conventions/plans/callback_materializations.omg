@@ -1,9 +1,9 @@
 // Nominal callback-binder to native-place plans and exact-join validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/callback_materializations.rs` 1:1.
 
-use {wire}/hashes/fnv1a.omg as fnv;
-use {wire}/codec_bytes.omg as cb;
-use plans/plan_identity.omg as pi;
+use {wire}/hashes/fnv1a.omg;
+use {wire}/codec_bytes.omg;
+use plans/plan_identity.omg;
 
 public const CB_OK: u8 = 0u8;
 public const CB_ERR_EMPTY_FIELD_PATH: u8 = 1u8;
@@ -22,7 +22,7 @@ public data NativePlaceRef [copy] {
     place_kind: u8;
     parameter: u64;
     layout: u64;
-    field_path: |pi|::SliceRange;
+    field_path: |plan_identity|::SliceRange;
 }
 
 public data CallbackBinderRequirement [copy] {
@@ -39,20 +39,20 @@ public machine place_parameter(
     parameter: u64
 ) -> NativePlaceRef {
     NativePlaceRef {
-        place_kind: |pi|::NATIVE_PLACE_PARAM,
+        place_kind: |plan_identity|::NATIVE_PLACE_PARAM,
         parameter: parameter,
         layout: 0u64,
-        field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
+        field_path: |plan_identity|::SliceRange { start: 0u64, end: 0u64 }
     }
 }
 
 public machine place_field(
     parameter: u64,
     layout: u64,
-    field_path: |pi|::SliceRange
+    field_path: |plan_identity|::SliceRange
 ) -> NativePlaceRef {
     NativePlaceRef {
-        place_kind: |pi|::NATIVE_PLACE_FIELD,
+        place_kind: |plan_identity|::NATIVE_PLACE_FIELD,
         parameter: parameter,
         layout: layout,
         field_path: field_path
@@ -60,7 +60,7 @@ public machine place_field(
 }
 
 public machine callback_row_place(
-    row: |pi|::CallbackMatRef
+    row: |plan_identity|::CallbackMatRef
 ) -> NativePlaceRef {
     NativePlaceRef {
         place_kind: row.place_kind,
@@ -73,23 +73,23 @@ public machine callback_row_place(
 public machine callback_requirement_id(
     canonical_requirement: @[u8]
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-requirement.v1";
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine nominal_callback_native_parameter_id(
     canonical_requirement: @[u8],
     canonical_parameter_name: @[u8]
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 34] = "omega.callback-native-parameter.v2";
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_parameter_name);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_parameter_name);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_plan_id(
@@ -97,16 +97,16 @@ public machine callback_layout_plan_id(
     pointer_size: u64,
     pointer_alignment: u64
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-layout-plan.v1";
-    let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
-    let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
-    let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    let fp_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(native_layout_report_fingerprint);
+    let sz_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(pointer_size);
+    let al_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(pointer_alignment);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_plan_laid_layout_id(
@@ -116,44 +116,44 @@ public machine callback_plan_laid_layout_id(
     pointer_size: u64,
     pointer_alignment: u64
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 34] = "omega.callback-plan-laid-layout.v1";
-    let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
-    let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
-    let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_data_identity);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_layout_subject);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    let fp_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(native_layout_report_fingerprint);
+    let sz_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(pointer_size);
+    let al_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(pointer_alignment);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_data_identity);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_layout_subject);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_slot_id(
     layout: u64,
     canonical_slot: @[u8]
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-layout-slot.v1";
-    let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_slot);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    let lay_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(layout);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_slot);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_field_slot_id(
     layout: u64,
     canonical_field: @[u8]
 ) -> u64 {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
     let dom: [u8; 35] = "omega.callback-layout-field-slot.v1";
-    let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_field);
-    |fnv|::fnv1a_finish_or(handle, 1u64)
+    let lay_b: [u8; 8] = |codec_bytes|::u64_to_le_bytes(layout);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
+    |fnv1a|::fnv1a_bytes_framed(@mutable handle, canonical_field);
+    |fnv1a|::fnv1a_finish_or(handle, 1u64)
 }
 
 machine u64_slices_eq(
@@ -246,7 +246,7 @@ public machine native_place_eq(
     let outcome: bool8 = match left.place_kind != right.place_kind || left.parameter != right.parameter {
         true -> false,
         false -> {
-            match left.place_kind == |pi|::NATIVE_PLACE_PARAM {
+            match left.place_kind == |plan_identity|::NATIVE_PLACE_PARAM {
                 true -> true,
                 false -> {
                     match left.layout != right.layout {
@@ -260,8 +260,8 @@ public machine native_place_eq(
     outcome
 
     machine compare_paths(
-        lr: |pi|::SliceRange,
-        rr: |pi|::SliceRange,
+        lr: |plan_identity|::SliceRange,
+        rr: |plan_identity|::SliceRange,
         slot_pool: @[u64]
     ) -> bool8 {
         let left_start: u64 = lr.start;
@@ -283,7 +283,7 @@ public machine native_places_overlap(
     let outcome: bool8 = match left.parameter != right.parameter {
         true -> false,
         false -> {
-            match left.place_kind == |pi|::NATIVE_PLACE_PARAM || right.place_kind == |pi|::NATIVE_PLACE_PARAM {
+            match left.place_kind == |plan_identity|::NATIVE_PLACE_PARAM || right.place_kind == |plan_identity|::NATIVE_PLACE_PARAM {
                 true -> true,
                 false -> {
                     match left.layout != right.layout {
@@ -297,8 +297,8 @@ public machine native_places_overlap(
     outcome
 
     machine check_prefix_overlap(
-        lr: |pi|::SliceRange,
-        rr: |pi|::SliceRange,
+        lr: |plan_identity|::SliceRange,
+        rr: |plan_identity|::SliceRange,
         slot_pool: @[u64]
     ) -> bool8 {
         let left_start: u64 = lr.start;
@@ -318,7 +318,7 @@ public machine native_places_overlap(
 }
 
 public machine validate_callback_materializations(
-    rows: @[|pi|::CallbackMatRef],
+    rows: @[|plan_identity|::CallbackMatRef],
     binders: @[CallbackBinderRequirement],
     demands: @[NativeCallbackDemand],
     slot_pool: @[u64]
@@ -485,7 +485,7 @@ public machine validate_callback_materializations(
     }
 
     machine has_prior_row_binder(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         limit: u64,
         target: u64,
         prior_index: u64
@@ -506,7 +506,7 @@ public machine validate_callback_materializations(
     }
 
     machine has_prior_row_overlap(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         slot_pool: @[u64],
         limit: u64,
         place: NativePlaceRef,
@@ -528,7 +528,7 @@ public machine validate_callback_materializations(
     }
 
     machine check_rows(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         binders: @[CallbackBinderRequirement],
         demands: @[NativeCallbackDemand],
         slot_pool: @[u64],
@@ -539,17 +539,17 @@ public machine validate_callback_materializations(
     {
         let outcome: u8 = match row_index < rows.length {
             true -> {
-                let row: |pi|::CallbackMatRef = rows[row_index];
-                let dest: NativePlaceRef = callback_row_place(row);
-                let p_err: u8 = validate_native_place(dest, slot_pool.length);
+                let row: |plan_identity|::CallbackMatRef = rows[row_index];
+                let destination: NativePlaceRef = callback_row_place(row);
+                let p_err: u8 = validate_native_place(destination, slot_pool.length);
                 let bi: u64 = find_binder_index(binders, row.binder, 0u64);
                 match {
                     p_err != CB_OK -> p_err,
                     bi >= binders.length -> CB_ERR_UNKNOWN_BINDER,
                     has_prior_row_binder(rows, row_index, row.binder, 0u64) -> CB_ERR_DUPLICATE_BINDER_ROW,
-                    has_prior_row_overlap(rows, slot_pool, row_index, dest, 0u64) -> CB_ERR_OVERLAPPING_ROW_DEST,
+                    has_prior_row_overlap(rows, slot_pool, row_index, destination, 0u64) -> CB_ERR_OVERLAPPING_ROW_DEST,
                     _ -> {
-                        let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
+                        let di: u64 = find_demand_index(demands, destination, slot_pool, 0u64);
                         match {
                             di >= demands.length -> CB_ERR_UNDECLARED_DEMAND,
                             binders[bi].requirement != demands[di].requirement -> CB_ERR_REQUIREMENT_MISMATCH,
@@ -564,7 +564,7 @@ public machine validate_callback_materializations(
     }
 
     machine rows_has_binder(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         target: u64,
         row_index: u64
     ) -> bool8
@@ -585,7 +585,7 @@ public machine validate_callback_materializations(
 
     machine all_binders_covered(
         binders: @[CallbackBinderRequirement],
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         binder_index: u64
     ) -> bool8
         requires binder_index <= binders.length
@@ -604,7 +604,7 @@ public machine validate_callback_materializations(
     }
 
     machine rows_has_dest(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         place: NativePlaceRef,
         slot_pool: @[u64],
         row_index: u64
@@ -626,7 +626,7 @@ public machine validate_callback_materializations(
 
     machine all_demands_satisfied(
         demands: @[NativeCallbackDemand],
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         slot_pool: @[u64],
         demand_index: u64
     ) -> bool8

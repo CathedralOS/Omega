@@ -114,10 +114,11 @@ fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
     }
 }
 
-fn inst_blocks_provenance_transfer_to_terminator(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier()
-        || inst.kind.effect().may_trap
-        || (inst.provenance.has_any_obligations() && !is_licm_hoistable_kind(&inst.kind))
+fn inst_blocks_provenance_transfer_to_terminator(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.is_call_or_barrier()
+        || instruction.kind.effect().may_trap
+        || (instruction.provenance.has_any_obligations()
+            && !is_licm_hoistable_kind(&instruction.kind))
 }
 
 fn is_guaranteed_local_provenance_host(
@@ -213,16 +214,16 @@ pub(super) fn collect_borrowed_view_places_into(
     let Some(structural) = function.structural.as_ref() else {
         return;
     };
-    for decl in &structural.structural_types {
+    for declaration in &structural.structural_types {
         if matches!(
-            decl.shape,
+            declaration.shape,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
                 | StructuralTypeShape::ElementView {
                     access: Some(_),
                     ..
                 }
         ) {
-            borrowed_types.push(decl.id);
+            borrowed_types.push(declaration.id);
         }
     }
     if borrowed_types.is_empty() {
@@ -234,27 +235,27 @@ pub(super) fn collect_borrowed_view_places_into(
     borrowed_types.dedup();
     let is_borrowed_descriptor_type = |ty_id| borrowed_types.binary_search(&ty_id).is_ok();
 
-    for param in structural.parameters.iter() {
-        if is_borrowed_descriptor_type(param.semantic.structural_type) {
-            push_unique_place(places, param.semantic.place);
+    for parameter in structural.parameters.iter() {
+        if is_borrowed_descriptor_type(parameter.semantic.structural_type) {
+            push_unique_place(places, parameter.semantic.place);
         }
     }
-    for (_, params) in &function.structural_block_parameters {
-        for param in params.iter() {
-            if is_borrowed_descriptor_type(param.structural_type) {
-                push_unique_place(places, param.place);
+    for (_, parameters) in &function.structural_block_parameters {
+        for parameter in parameters.iter() {
+            if is_borrowed_descriptor_type(parameter.structural_type) {
+                push_unique_place(places, parameter.place);
             }
         }
     }
-    for decl in structural.structural_places.iter() {
-        match decl.kind {
+    for declaration in structural.structural_places.iter() {
+        match declaration.kind {
             StructuralPlaceKind::OperationResult {
                 structural_type, ..
             }
             | StructuralPlaceKind::ByteSequenceLiteral {
                 structural_type, ..
             } if is_borrowed_descriptor_type(structural_type) => {
-                push_unique_place(places, decl.id);
+                push_unique_place(places, declaration.id);
             }
             StructuralPlaceKind::OperationResult { .. }
             | StructuralPlaceKind::ByteSequenceLiteral { .. }

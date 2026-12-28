@@ -8,7 +8,7 @@
 // - `foreign_calls_test.omg` — package tests
 
 use admit_foreign_call.omg as fc_admit;
-use return_transport.omg as fc_rt;
+use return_transport.omg;
 
 public machine fc_digest32_eq(
     left_slice: @[u8; 32],
@@ -30,7 +30,8 @@ public machine fc_template_init_slice(
     fixup: |fc_admit|::FixupHeader,
     callbacks: @[|fc_admit|::CallbackFixup]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |fc_admit|::template_init_slice(
         header_out,
         operand_views_out,
@@ -47,23 +48,23 @@ public machine fc_template_init_slice(
 }
 
 public machine fc_restates_spill(
-    victim: |fc_rt|::VirtualRegisterOrigin,
-    reload: |fc_rt|::VirtualRegisterOrigin
+    victim: |return_transport|::VirtualRegisterOrigin,
+    reload: |return_transport|::VirtualRegisterOrigin
 ) -> bool8 {
-    |fc_rt|::restates_spill(victim, reload)
+    |return_transport|::restates_spill(victim, reload)
 }
 
 public machine fc_resolve_into_slice(
-    virtual_registers: @[|fc_rt|::VirtualRegister],
-    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
-    instructions: @[|fc_rt|::SelectedInstruction],
-    terminator: @|fc_rt|::SelectedBlockTerminator,
-    record: @|fc_rt|::SelectedNormalizedForeignCall,
-    placement_locations: @[|fc_rt|::ValueLocation],
-    call_operands: @[|fc_rt|::RegisterOperand],
+    virtual_registers: @[|return_transport|::VirtualRegister],
+    local_storage_slots: @[|return_transport|::LocalStorageSlot],
+    instructions: @[|return_transport|::SelectedInstruction],
+    terminator: @|return_transport|::SelectedBlockTerminator,
+    record: @|return_transport|::SelectedNormalizedForeignCall,
+    placement_locations: @[|return_transport|::ValueLocation],
+    call_operands: @[|return_transport|::RegisterOperand],
     result_registers_out: @mutable [u32]
-) -> |fc_rt|::ReturnTransportHeader {
-    |fc_rt|::resolve_into_slice(
+) -> |return_transport|::ReturnTransportHeader {
+    |return_transport|::resolve_into_slice(
         virtual_registers,
         local_storage_slots,
         instructions,
@@ -76,26 +77,35 @@ public machine fc_resolve_into_slice(
 }
 
 public machine fc_save_position_slice(
-    virtual_registers: @[|fc_rt|::VirtualRegister],
-    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    virtual_registers: @[|return_transport|::VirtualRegister],
+    local_storage_slots: @[|return_transport|::LocalStorageSlot],
     memory_access_instructions: @[u32],
-    instructions: @[|fc_rt|::SelectedInstruction],
-    record: @|fc_rt|::SelectedNormalizedForeignCall,
+    instructions: @[|return_transport|::SelectedInstruction],
+    record: @|return_transport|::SelectedNormalizedForeignCall,
     call_position: u64,
-    rows: @|fc_rt|::SpillRows
-) -> |fc_rt|::LookupU64 {
-    |fc_rt|::save_position_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, record, call_position, rows)
+    rows: @|return_transport|::SpillRows
+) -> |return_transport|::LookupU64 {
+    |return_transport|::save_position_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, record, call_position, rows)
 }
 
 public machine fc_reloads_argument_slice(
-    virtual_registers: @[|fc_rt|::VirtualRegister],
-    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
+    virtual_registers: @[|return_transport|::VirtualRegister],
+    local_storage_slots: @[|return_transport|::LocalStorageSlot],
     memory_access_instructions: @[u32],
-    instructions: @[|fc_rt|::SelectedInstruction],
+    instructions: @[|return_transport|::SelectedInstruction],
     position: u64,
-    rows: @|fc_rt|::SpillRows,
+    rows: @|return_transport|::SpillRows,
     source: u32,
     scalar_type: u8
 ) -> bool8 {
-    |fc_rt|::reloads_argument_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, position, rows, source, scalar_type)
+    |return_transport|::reloads_argument_slice(
+        virtual_registers,
+        local_storage_slots,
+        memory_access_instructions,
+        instructions,
+        position,
+        rows,
+        source,
+        scalar_type
+    )
 }

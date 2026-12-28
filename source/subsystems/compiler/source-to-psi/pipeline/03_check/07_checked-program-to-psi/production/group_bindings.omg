@@ -2,7 +2,7 @@
 // belongs to this publication, even when a selection is lowered twice.
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {lowered_program_names}/publication_facts.omg as syntax;
 use production/product_queries.omg as queries;
@@ -25,23 +25,24 @@ public data Bindings {
 machine tests_field(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
-    loan: |ir|::LoweredInst,
+    program: @|lowered_program|::LoweredProgram,
+    loan: |lowered_program|::LoweredInst,
     value: u64
 ) -> bool8 {
     let field: u64 = loan.arg_a as u64;
     let plan: u64 = resolved.build_plan as u64;
     let outcome: bool8 = match {
-        loan.op != |ir|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length -> false,
+        loan.op != |lowered_program|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length ->
+            false,
         plan == 0 || plan > resolved.symbol_kind.length || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
         _ -> {
-            let read: |ir|::LoweredInst = |ir|::insts_at(program, field - 1);
+            let read: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, field - 1);
             let base: u64 = read.arg_a as u64;
             match {
-                read.op != |ir|::OP_FIELD_READ || read.type_id != |types|::type_data_a(@typed.pool, loan.type_id as u32) -> false,
+                read.op != |lowered_program|::OP_FIELD_READ || read.type_id != |types|::type_data_a(@typed.pool, loan.type_id as u32) -> false,
                 base == 0 || base >= field || base > program.insts.length -> false,
                 _ -> {
-                    let receiver: u32 = |types|::reference_carrier(@typed.pool, |ir|::insts_at(program, base - 1).type_id as u32);
+                    let receiver: u32 = |types|::reference_carrier(@typed.pool, |lowered_program|::insts_at(program, base - 1).type_id as u32);
                     let kind: u8 = |types|::type_kind(@typed.pool, receiver);
                     (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, receiver) == resolved.build_plan
                         && field_type(resolved, program, resolved.build_plan, read.arg_b, |types|::ROLE_TESTS) == read.type_id
@@ -54,22 +55,22 @@ machine tests_field(
 
 machine field_type(
     resolved: @|symbols|::Publication,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u32,
     index: u32,
     role: u8
 ) -> u32 {
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     let outcome: u32 = match {
-        id == 0 -> 0,
+        owner_id == 0 -> 0,
         _ ->
-            match |ir|::record_at(program, id - 1) {
-                |ir|::SourceRecord::Fields { first, count } -> {
-                    let at: u64 = (first as u64) + (index as u64);
+            match |lowered_program|::record_at(program, owner_id - 1) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> {
+                    let entry_position: u64 = (first as u64) + (index as u64);
                     match {
-                        index >= count || at >= program.fields.length || at >= (program.field_count as u64) -> 0,
+                        index >= count || entry_position >= program.fields.length || entry_position >= (program.field_count as u64) -> 0,
                         _ -> {
-                            let field: |ir|::SourceField = |ir|::fields_at(program, at);
+                            let field: |lowered_program|::SourceField = |lowered_program|::fields_at(program, entry_position);
                             let key: u64 = field.symbol as u64;
                             match {
                                 field.erased || key == 0 || key > resolved.symbol_kind.length || field.symbol > resolved.symbol_count -> 0,
@@ -88,15 +89,15 @@ machine field_type(
 }
 
 machine field_count(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     symbol: u32
 ) -> u32 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: u32 = match {
-        id == 0 -> 0,
+        symbol_id == 0 -> 0,
         _ ->
-            match |ir|::record_at(program, id - 1) {
-                |ir|::SourceRecord::Fields { count,.. } -> count,
+            match |lowered_program|::record_at(program, symbol_id - 1) {
+                |lowered_program|::SourceRecord::Fields { count,.. } -> count,
                 _ -> 0
             }
     };
@@ -107,7 +108,7 @@ machine field_count(
 public machine settings_inputs(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     settings: u32
 ) -> u32 {
     let owner: u32 = |types|::type_data_a(@typed.pool, settings);
@@ -125,31 +126,32 @@ public machine settings_inputs(
 public machine retain(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
     names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
-    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-    let id: u64 = inst.selection as u64;
-    let first: u64 = inst.arg_b as u64;
+    let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+    let selection_id: u64 = instruction.selection as u64;
+    let first: u64 = instruction.arg_b as u64;
     let machine_id: u64 = site.machine_id;
     let outcome: bool8 = match {
         machine_id == 0 || machine_id > program.machines.length || machine_id >(program.machine_count as u64) -> false,
         site.operation_id == 0 || site.boundary_id == 0 -> false,
-        id == 0 || id > typed.selection_count || id > typed.selections.length || inst.op != |ir|::OP_BOUNDARY_CALL -> false,
-        inst.imm_u64 != 1 || first >= (program.arg_count as u64) || first >= program.args.length -> false,
+        selection_id == 0 || selection_id > typed.selection_count || selection_id > typed.selections.length || instruction.op != |lowered_program|::OP_BOUNDARY_CALL ->
+            false,
+        instruction.imm_u64 != 1 || first >= (program.arg_count as u64) || first >= program.args.length -> false,
         _ -> {
-            let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
-            let value: u64 = |ir|::args_at(program, first) as u64;
+            let row: |types|::BuildSelection = |types|::selection_at(typed, selection_id - 1);
+            let value: u64 = |lowered_program|::args_at(program, first) as u64;
             let producer: u64 = value -| 1;
             match {
                 value == 0 || producer >= slot || producer >= program.insts.length -> false,
-                inst.arg_a == row.prepare -> {
-                    let author: |syntax|::Origin = |queries|::author_of(resolved, |ir|::machines_at(program, machine_id - 1).sym_id);
-                    let loan: |ir|::LoweredInst = |ir|::insts_at(program, producer);
+                instruction.arg_a == row.prepare -> {
+                    let author: |syntax|::Origin = |queries|::author_of(resolved, |lowered_program|::machines_at(program, machine_id - 1).sym_id);
+                    let loan: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, producer);
                     let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id as u32));
                     let valid: bool8 = match row.receiver {
                         |types|::SelectionReceiver::Tests { shared } -> loan.type_id == shared,
@@ -160,9 +162,9 @@ public machine retain(
                         field_type(resolved, program, tests, 0, |types|::ROLE_DISABLED)
                     ) && prepare(typed, author, row.operands, slot, site, pending, names, bindings)
                 },
-                inst.arg_a != row.commit -> false,
+                instruction.arg_a != row.commit -> false,
                 _ -> {
-                    let index: u64 = |roots|::lookup(program, value, inst.selection, row.prepare, pending);
+                    let index: u64 = |roots|::lookup(program, value, instruction.selection, row.prepare, pending);
                     match {
                         index == 0 || index > bindings.count || index > bindings.rows.length -> false,
                         bindings.rows[index - 1].prepare.machine_id != site.machine_id || !|roots|::consume(value, pending) -> false,
@@ -188,9 +190,9 @@ machine prepare(
     names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
-    let at: u64 = bindings.count;
+    let entry_position: u64 = bindings.count;
     let outcome: bool8 = match {
-        at >= bindings.rows.length -> false,
+        entry_position >= bindings.rows.length -> false,
         author.source_id != request.source_span.source_id || author.span.start >= author.span.end || author.span.end > request.source_span.span.start -> false,
         _ -> {
             mutable saved: |types|::ProductOperands = request;
@@ -202,10 +204,11 @@ machine prepare(
                 false -> {}
             };
             match {
-                saved.subject.name == 0 || (request.provider.name != 0 && saved.provider.name == 0) || !|roots|::remember(slot, at, pending) -> false,
+                saved.subject.name == 0 || (request.provider.name != 0 && saved.provider.name == 0) || !|roots|::remember(slot, entry_position, pending) ->
+                    false,
                 _ -> {
-                    bindings.rows[at] = Binding { selecting_machine: author, prepare: site, request: saved, .. };
-                    bindings.count = at + 1;
+                    bindings.rows[entry_position] = Binding { selecting_machine: author, prepare: site, request: saved, .. };
+                    bindings.count = entry_position + 1;
                     true
                 }
             }

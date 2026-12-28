@@ -125,13 +125,19 @@ fn the_relation_agrees_with_the_computed_quotient_on_every_pair_of_small_operand
         };
         let (mut proved, mut refused, mut false_when_refused) = (0u32, 0u32, 0u32);
         let mut above_when_refused = 0u32;
-        for a in minimum..=maximum {
+        for dividend_value in minimum..=maximum {
             // The dividend premise at `dividend == a`: the rule takes
             // `a <= dividend` exactly when `a` is nonnegative.
-            let child =
-                Proposition::Conjunction(vec![at_least(integer, a), positive(integer, DIVISOR)]);
+            let child = Proposition::Conjunction(vec![
+                at_least(integer, dividend_value),
+                positive(integer, DIVISOR),
+            ]);
             let dividend_allowed = map_integer_affine_bound(&form, &child).is_ok();
-            assert_eq!(dividend_allowed, a >= 0, "{sign:?} {a}");
+            assert_eq!(
+                dividend_allowed,
+                dividend_value >= 0,
+                "{sign:?} {dividend_value}"
+            );
             if dividend_allowed {
                 assert_eq!(
                     map_integer_affine_bound(&form, &child),
@@ -147,32 +153,40 @@ fn the_relation_agrees_with_the_computed_quotient_on_every_pair_of_small_operand
                     );
                 }
             }
-            for d in minimum..=maximum {
+            for divisor_value in minimum..=maximum {
                 // The divisor premise at `divisor == d`, decided by the
                 // kernel on literals and by arithmetic.
-                let divisor_allowed = d > 0;
+                let divisor_allowed = divisor_value > 0;
                 assert_eq!(
                     holds(&Proposition::LessThan(
                         literal(integer, 0),
-                        literal(integer, d)
+                        literal(integer, divisor_value)
                     )),
                     divisor_allowed,
-                    "{sign:?} {d}"
+                    "{sign:?} {divisor_value}"
                 );
                 // The machine's quotient where it has one: `/` on `i128`
                 // truncates as the carrier does. A zero divisor has none,
                 // and `MIN / -1` is not a value of the carrier.
-                let quotient = (d != 0).then(|| a / d).filter(|q| *q <= maximum);
+                let quotient = (divisor_value != 0)
+                    .then(|| dividend_value / divisor_value)
+                    .filter(|bounded_quotient| *bounded_quotient <= maximum);
                 if dividend_allowed && divisor_allowed {
-                    assert!(quotient.unwrap() <= a, "{sign:?} {a} / {d}");
-                    assert!(quotient.unwrap() >= 0, "{sign:?} {a} / {d}");
+                    assert!(
+                        quotient.unwrap() <= dividend_value,
+                        "{sign:?} {dividend_value} / {divisor_value}"
+                    );
+                    assert!(
+                        quotient.unwrap() >= 0,
+                        "{sign:?} {dividend_value} / {divisor_value}"
+                    );
                     proved += 1;
                 } else {
                     refused += 1;
-                    if quotient.is_none_or(|quotient| quotient > a) {
+                    if quotient.is_none_or(|quotient| quotient > dividend_value) {
                         false_when_refused += 1;
                     }
-                    if quotient.is_some_and(|quotient| quotient > a) {
+                    if quotient.is_some_and(|quotient| quotient > dividend_value) {
                         above_when_refused += 1;
                     }
                 }
@@ -196,12 +210,13 @@ fn the_relation_agrees_with_the_computed_quotient_on_every_pair_of_small_operand
 
 /// `a <= dividend`, `dividend <= a`, `d <= divisor`, `divisor <= d`.
 fn pinned(integer: IntegerType, dividend: i128, divisor: i128) -> [Proposition; 4] {
-    let (a, d) = (literal(integer, dividend), literal(integer, divisor));
+    let (dividend_literal, divisor_literal) =
+        (literal(integer, dividend), literal(integer, divisor));
     [
-        Proposition::LessOrEqual(a.clone(), value(DIVIDEND, integer)),
-        Proposition::LessOrEqual(value(DIVIDEND, integer), a),
-        Proposition::LessOrEqual(d.clone(), value(DIVISOR, integer)),
-        Proposition::LessOrEqual(value(DIVISOR, integer), d),
+        Proposition::LessOrEqual(dividend_literal.clone(), value(DIVIDEND, integer)),
+        Proposition::LessOrEqual(value(DIVIDEND, integer), dividend_literal),
+        Proposition::LessOrEqual(divisor_literal.clone(), value(DIVISOR, integer)),
+        Proposition::LessOrEqual(value(DIVISOR, integer), divisor_literal),
     ]
 }
 
@@ -220,16 +235,16 @@ fn whole_proof_evidence_are_accepted_exactly_where_both_premises_are_provable() 
             .into_iter()
             .filter(|edge| (minimum..=maximum).contains(edge))
             .collect();
-        for &a in &edges {
-            for &d in &edges {
-                let facts = pinned(integer, a, d);
+        for &dividend_value in &edges {
+            for &divisor_value in &edges {
+                let facts = pinned(integer, dividend_value, divisor_value);
                 let divisor_premise = ProofNode {
                     conclusion: positive(integer, DIVISOR),
                     rule: ProofRule::IntegerStrictOrderTransitivity {
                         left_to_middle: std::sync::Arc::new(ProofNode {
                             conclusion: Proposition::LessThan(
                                 literal(integer, 0),
-                                literal(integer, d),
+                                literal(integer, divisor_value),
                             ),
                             rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
                         }),
@@ -240,7 +255,11 @@ fn whole_proof_evidence_are_accepted_exactly_where_both_premises_are_provable() 
                 let accepted =
                     check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof)
                         .is_ok();
-                assert_eq!(accepted, a >= 0 && d > 0, "{sign:?} {a} / {d}");
+                assert_eq!(
+                    accepted,
+                    dividend_value >= 0 && divisor_value > 0,
+                    "{sign:?} {dividend_value} / {divisor_value}"
+                );
             }
         }
     }

@@ -1,15 +1,15 @@
 // Unit & parity tests for `integer_types.omg` and `crash_routes.omg`.
 
 use error.omg as err;
-use wire.omg as w;
-use terms/integer_types.omg as it;
-use declarations/crash_routes.omg as cr;
-use declarations/places.omg as pl;
-use terms/integer_values.omg as iv;
+use wire.omg;
+use terms/integer_types.omg;
+use declarations/crash_routes.omg;
+use declarations/places.omg;
+use terms/integer_values.omg;
 
 public data IntCrashTestBufs {
-    ints_a: |it|::EncodedIntegerTypesTable;
-    ints_b: |it|::EncodedIntegerTypesTable;
+    ints_a: |integer_types|::EncodedIntegerTypesTable;
+    ints_b: |integer_types|::EncodedIntegerTypesTable;
     bytes: [u8; 128];
 }
 
@@ -37,78 +37,78 @@ public machine test_encoded_integer_types_record_merge_and_refusals()
     crashes? Trap
 {
     mutable bufs: IntCrashTestBufs;
-    bufs.ints_a = |it|::encoded_integer_types_new();
-    bufs.ints_b = |it|::encoded_integer_types_new();
+    bufs.ints_a = |integer_types|::encoded_integer_types_new();
+    bufs.ints_b = |integer_types|::encoded_integer_types_new();
 
-    let u64_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_UNSIGNED,
-        width_kind: |it|::INT_WIDTH_FIXED,
+    let u64_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_UNSIGNED,
+        width_kind: |integer_types|::INT_WIDTH_FIXED,
         bits: 64u16
     };
-    let i32_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_SIGNED,
-        width_kind: |it|::INT_WIDTH_FIXED,
+    let i32_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_SIGNED,
+        width_kind: |integer_types|::INT_WIDTH_FIXED,
         bits: 32u16
     };
-    let i128_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_SIGNED,
-        width_kind: |it|::INT_WIDTH_FIXED,
+    let i128_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_SIGNED,
+        width_kind: |integer_types|::INT_WIDTH_FIXED,
         bits: 128u16
     };
-    let usize_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_UNSIGNED,
-        width_kind: |it|::INT_WIDTH_ADDRESS,
+    let usize_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_UNSIGNED,
+        width_kind: |integer_types|::INT_WIDTH_ADDRESS,
         bits: 64u16
     };
-    let unb_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_SIGNED,
-        width_kind: |it|::INT_WIDTH_UNBOUNDED,
+    let unb_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_SIGNED,
+        width_kind: |integer_types|::INT_WIDTH_UNBOUNDED,
         bits: 0u16
     };
-    let bad_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_UNSIGNED,
-        width_kind: |it|::INT_WIDTH_FIXED,
+    let bad_t: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_UNSIGNED,
+        width_kind: |integer_types|::INT_WIDTH_FIXED,
         bits: 4097u16
     };
 
     // Positive: record fixed, address, duplicate idempotent, unbounded ignored on record.
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, unb_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, unb_t) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 1u64);
 
     // Positive: empty-source merge is a no-op.
-    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 1u64);
 
     // Negative 1: unsupported fixed bit width refused on record.
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
 
     // Negative 2: unbounded integer refused on lookup.
-    assert_ok(|it|::encoded_integer_types_lookup(@bufs.ints_a, unb_t).status == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, unb_t).status == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
 
     // Negative 3: unrecorded fixed integer refused on lookup.
-    assert_ok(|it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     // Positive: merge second table with i32 + usize + duplicate u64 (two-pointer merge).
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, i32_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, usize_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, u64_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, i32_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, usize_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 3u64);
 
     // Positive: disjoint tail-append fast path.
-    bufs.ints_b = |it|::encoded_integer_types_new();
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, i128_t) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    bufs.ints_b = |integer_types|::encoded_integer_types_new();
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, i128_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 4u64);
 
-    let r_i32: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t);
-    let r_usize: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
-    let r_i128: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i128_t);
-    assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |it|::INT_SIGN_SIGNED);
+    let r_i32: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i32_t);
+    let r_usize: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
+    let r_i128: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i128_t);
+    assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |integer_types|::INT_SIGN_SIGNED);
     assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address && r_usize.closed.bits == 64);
-    assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |it|::INT_SIGN_SIGNED);
+    assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |integer_types|::INT_SIGN_SIGNED);
 }
 
 public machine test_closed_widths_and_address_identity()
@@ -116,34 +116,34 @@ public machine test_closed_widths_and_address_identity()
     crashes? Trap
 {
     mutable bufs: IntCrashTestBufs;
-    bufs.ints_a = |it|::encoded_integer_types_new();
-    let fixed: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_UNSIGNED,
-        width_kind: |it|::INT_WIDTH_FIXED,
+    bufs.ints_a = |integer_types|::encoded_integer_types_new();
+    let fixed: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_UNSIGNED,
+        width_kind: |integer_types|::INT_WIDTH_FIXED,
         bits: 24
     };
-    let address: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
-        sign: |it|::INT_SIGN_UNSIGNED,
-        width_kind: |it|::INT_WIDTH_ADDRESS,
+    let address: |integer_types|::IntegerTypeSpec = |integer_types|::IntegerTypeSpec {
+        sign: |integer_types|::INT_SIGN_UNSIGNED,
+        width_kind: |integer_types|::INT_WIDTH_ADDRESS,
         bits: 24
     };
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, fixed) == |err|::CODEC_OK);
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, address) == |err|::CODEC_OK);
-    let left: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, address);
-    let field_value: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, fixed);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, fixed) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, address) == |err|::CODEC_OK);
+    let left: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, address);
+    let field_value: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, fixed);
     assert_ok(left.status == |err|::CODEC_OK && left.closed.is_address && left.closed.bits == 24);
     assert_ok(field_value.status == |err|::CODEC_OK && !field_value.closed.is_address && field_value.closed.bits == 24);
 
-    mutable bad: |it|::IntegerTypeSpec = address;
+    mutable bad: |integer_types|::IntegerTypeSpec = address;
     bad.bits = 0;
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     bad.bits = 129;
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     bad.bits = 64;
-    bad.sign = |it|::INT_SIGN_SIGNED;
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
-    bad.width_kind = |it|::INT_WIDTH_UNBOUNDED;
-    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    bad.sign = |integer_types|::INT_SIGN_SIGNED;
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    bad.width_kind = |integer_types|::INT_WIDTH_UNBOUNDED;
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     assert_ok(bufs.ints_a.len == 2);
 }
 
@@ -151,50 +151,50 @@ public machine test_crash_routes_use_terminal_propositions()
     satisfies IntCrashTests::run
     crashes? Trap
 {
-    mutable buckets: [|cr|::Bucket; 2] = [
-        |cr|::Bucket {
+    mutable buckets: [|crash_routes|::Bucket; 2] = [
+        |crash_routes|::Bucket {
             cause: 1,
-            alternatives: |cr|::Alternatives::Predicates { count: 17 }
+            alternatives: |crash_routes|::Alternatives::Predicates { count: 17 }
         },
-        |cr|::Bucket { cause: 2, alternatives: |cr|::Alternatives::Truth }
+        |crash_routes|::Bucket { cause: 2, alternatives: |crash_routes|::Alternatives::Truth }
     ];
     mutable predicates: [u8; 221];
-    mutable input: |w|::WireWriter = |w|::writer_new();
+    mutable input: |wire|::WireWriter = |wire|::writer_new();
     atoms(@mutable input, @mutable predicates[..], 0);
     mutable bytes: [u8; 253];
-    mutable writer: |w|::WireWriter = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_OK);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_OK);
     // Two causes. Each conditional guard carries a tag and a complete
     // one-row Atom table (u32 length, u8 constructor, u64 identifier).
     assert_ok(writer.offset == 253 && bytes[9] == 1 && bytes[10] == 1 && bytes[14] == 3 && bytes[15] == 255);
     assert_ok(bytes[29] == 0 && bytes[30] == 1 && bytes[247] == 2 && bytes[252] == 0);
-    mutable reader: |w|::WireReader = |w|::reader_new();
-    let result: |w|::ReadU64Result = |cr|::read(@mutable reader, @bytes[..]);
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    let result: |wire|::ReadU64Result = |crash_routes|::read(@mutable reader, @bytes[..]);
     assert_ok(result.status == |err|::CODEC_OK && result.value == 2 && reader.offset == writer.offset);
-    reader = |w|::reader_new();
-    assert_ok(|cr|::read(@mutable reader, @bytes[..252]).status != |err|::CODEC_OK);
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..252], @buckets[..], @predicates[..]) != |err|::CODEC_OK);
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..220]) != |err|::CODEC_OK);
+    reader = |wire|::reader_new();
+    assert_ok(|crash_routes|::read(@mutable reader, @bytes[..252]).status != |err|::CODEC_OK);
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..252], @buckets[..], @predicates[..]) != |err|::CODEC_OK);
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..220]) != |err|::CODEC_OK);
 
     buckets[1].cause = 1;
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
     buckets[1].cause = 2;
-    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 0 };
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
-    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 1 };
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
-    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 17 };
+    buckets[0].alternatives = |crash_routes|::Alternatives::Predicates { count: 0 };
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buckets[0].alternatives = |crash_routes|::Alternatives::Predicates { count: 1 };
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buckets[0].alternatives = |crash_routes|::Alternatives::Predicates { count: 17 };
     predicates[6] = 1;
-    writer = |w|::writer_new();
-    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    writer = |wire|::writer_new();
+    assert_ok(|crash_routes|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
 
     machine atoms(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8],
         index: u64
     )
@@ -205,9 +205,9 @@ public machine test_crash_routes_use_terminal_propositions()
         match index < 17 {
             false -> {},
             true -> {
-                assert_ok(|w|::write_u32(writer, bytes, 1) == |err|::CODEC_OK);
-                assert_ok(|w|::write_u8(writer, bytes, 3) == |err|::CODEC_OK);
-                assert_ok(|w|::write_id(writer, bytes, 255 + index) == |err|::CODEC_OK);
+                assert_ok(|wire|::write_u32(writer, bytes, 1) == |err|::CODEC_OK);
+                assert_ok(|wire|::write_u8(writer, bytes, 3) == |err|::CODEC_OK);
+                assert_ok(|wire|::write_id(writer, bytes, 255 + index) == |err|::CODEC_OK);
                 atoms(writer, bytes, index + 1)
             }
         };
@@ -218,62 +218,62 @@ public machine test_integer_values_admits_and_valid_endpoints()
     satisfies IntCrashTests::run
     crashes? Trap
 {
-    let u32_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
-        tag: |pl|::SCALAR_INTEGER,
-        sub_tag: |pl|::INT_WIRE_UNSIGNED,
+    let u32_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 32u16,
         contract_id: 0u64
     };
-    let i8_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
-        tag: |pl|::SCALAR_INTEGER,
-        sub_tag: |pl|::INT_WIRE_SIGNED,
+    let i8_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
         width_bits: 8u16,
         contract_id: 0u64
     };
-    let bad_tag_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
-        tag: |pl|::SCALAR_BOOLEAN,
-        sub_tag: |pl|::INT_WIRE_UNSIGNED,
+    let bad_tag_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 32u16,
         contract_id: 0u64
     };
-    let bad_sub_low_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
-        tag: |pl|::SCALAR_INTEGER,
+    let bad_sub_low_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
         sub_tag: 0u8,
         width_bits: 32u16,
         contract_id: 0u64
     };
-    let bad_sub_high_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
-        tag: |pl|::SCALAR_INTEGER,
+    let bad_sub_high_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
         sub_tag: 6u8,
         width_bits: 32u16,
         contract_id: 0u64
     };
 
-    let u_zero: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 2u8, low: 0u64, high: 0u64 };
-    let u_ten: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 };
-    let s_neg_one: |iv|::IntegerValue = |iv|::IntegerValue {
+    let u_zero: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 2u8, low: 0u64, high: 0u64 };
+    let u_ten: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 };
+    let s_neg_one: |integer_values|::IntegerValue = |integer_values|::IntegerValue {
         sign_tag: 1u8,
         low: 18446744073709551615u64,
         high: 18446744073709551615u64
     };
-    let s_pos_five: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 1u8, low: 5u64, high: 0u64 };
-    let bad_sign_zero: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 0u8, low: 0u64, high: 0u64 };
-    let bad_sign_high: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: 99u8, low: 1u64, high: 0u64 };
+    let signed_positive_five: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 1u8, low: 5u64, high: 0u64 };
+    let bad_sign_zero: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 0u8, low: 0u64, high: 0u64 };
+    let bad_sign_high: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 99u8, low: 1u64, high: 0u64 };
 
     // Positive: valid unsigned and signed values and ordered ranges.
-    assert_ok(|iv|::admits(u32_t, u_zero));
-    assert_ok(|iv|::admits(u32_t, u_ten));
-    assert_ok(|iv|::admits(i8_t, s_neg_one));
-    assert_ok(|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: u32_t, minimum: u_zero, maximum: u_ten }));
-    assert_ok(|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: i8_t, minimum: s_neg_one, maximum: s_pos_five }));
+    assert_ok(|integer_values|::admits(u32_t, u_zero));
+    assert_ok(|integer_values|::admits(u32_t, u_ten));
+    assert_ok(|integer_values|::admits(i8_t, s_neg_one));
+    assert_ok(|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: u32_t, minimum: u_zero, maximum: u_ten }));
+    assert_ok(|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: i8_t, minimum: s_neg_one, maximum: signed_positive_five }));
 
     // Negative: invalid scalar tag, sub_tag, or sign_tag must fail closed.
-    assert_ok(!|iv|::admits(bad_tag_t, u_zero));
-    assert_ok(!|iv|::admits(bad_sub_low_t, u_zero));
-    assert_ok(!|iv|::admits(bad_sub_high_t, u_zero));
-    assert_ok(!|iv|::admits(u32_t, bad_sign_zero));
-    assert_ok(!|iv|::admits(u32_t, bad_sign_high));
-    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: u32_t, minimum: bad_sign_zero, maximum: bad_sign_zero }));
-    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: bad_tag_t, minimum: u_zero, maximum: u_ten }));
-    assert_ok(!|iv|::valid_endpoints(|iv|::IntegerRange { integer_type: bad_sub_high_t, minimum: u_zero, maximum: u_ten }));
+    assert_ok(!|integer_values|::admits(bad_tag_t, u_zero));
+    assert_ok(!|integer_values|::admits(bad_sub_low_t, u_zero));
+    assert_ok(!|integer_values|::admits(bad_sub_high_t, u_zero));
+    assert_ok(!|integer_values|::admits(u32_t, bad_sign_zero));
+    assert_ok(!|integer_values|::admits(u32_t, bad_sign_high));
+    assert_ok(!|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: u32_t, minimum: bad_sign_zero, maximum: bad_sign_zero }));
+    assert_ok(!|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: bad_tag_t, minimum: u_zero, maximum: u_ten }));
+    assert_ok(!|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: bad_sub_high_t, minimum: u_zero, maximum: u_ten }));
 }

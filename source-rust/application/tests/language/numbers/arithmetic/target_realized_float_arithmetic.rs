@@ -108,7 +108,7 @@ machine entry_start() reaches |process_exit|::ProcessExit {
 
 #[test]
 fn checked_machine_wrong_rounding_contract_is_refused() {
-    let (ok, stderr) = check(
+    let (command_succeeded, stderr) = check(
         "target_realized_checked_float_wrong_contract",
         &[
             (
@@ -160,14 +160,14 @@ machine entry_start() {
         &["check", "build.omg"],
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "wrong rounding contract unexpectedly compiled:\n{stderr}"
     );
 }
 
 #[test]
 fn unsupported_canonical_float_operation_names_operation_and_target_constraint() {
-    let (ok, stderr) = check(
+    let (command_succeeded, stderr) = check(
         "target_realized_unsupported_float",
         &[
             (
@@ -196,7 +196,7 @@ machine entry_start() {
         &["build", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "unsupported canonical float operation unexpectedly compiled"
     );
     assert!(
@@ -605,13 +605,13 @@ machine entry_start() { let _v: f64 = bad(4.0); }
 
     for (name, body) in cases {
         let main_omg = format!("{header}{body}");
-        let (ok, stderr) = check(
+        let (command_succeeded, stderr) = check(
             &format!("float_meaning_neg_{name}"),
             &[("build.omg", build_omg), ("main.omg", &main_omg)],
             &["--check", "build.omg"],
         );
         assert!(
-            !ok,
+            !command_succeeded,
             "negative case `{name}` unexpectedly passed check:\n{stderr}"
         );
         assert!(

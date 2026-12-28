@@ -622,8 +622,12 @@ impl RegionPrices {
         }
     }
 
-    fn price(&mut self, arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
-        let encoding = Encoding::of(arch, instruction)?;
+    fn price(
+        &mut self,
+        architecture: Architecture,
+        instruction: &SelectedInstruction,
+    ) -> Option<u32> {
+        let encoding = Encoding::of(architecture, instruction)?;
         for (previous, bytes) in self.entries.iter().flatten() {
             if *previous == encoding {
                 return Some(*bytes);
@@ -661,11 +665,11 @@ impl RegionPrices {
 
     pub(super) fn sequence_bytes(
         &mut self,
-        arch: Architecture,
+        architecture: Architecture,
         rows: &[SelectedInstruction],
     ) -> Option<u64> {
         rows.iter().try_fold(0u64, |total, row| {
-            total.checked_add(u64::from(self.price(arch, row)?))
+            total.checked_add(u64::from(self.price(architecture, row)?))
         })
     }
 }
@@ -677,13 +681,19 @@ pub(super) fn node_bytes(graph: &AeGraph, rows: &EmitRows<'_>, node: ENode) -> O
 }
 
 #[cfg(any(test, feature = "dag-bytes"))]
-pub(super) fn sequence_bytes(arch: Architecture, rows: &[SelectedInstruction]) -> Option<u64> {
-    RegionPrices::default().sequence_bytes(arch, rows)
+pub(super) fn sequence_bytes(
+    architecture: Architecture,
+    rows: &[SelectedInstruction],
+) -> Option<u64> {
+    RegionPrices::default().sequence_bytes(architecture, rows)
 }
 
 #[cfg(any(test, feature = "dag-bytes"))]
-pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
-    Encoding::of(arch, instruction)?.bytes()
+pub(super) fn encoded_bytes(
+    architecture: Architecture,
+    instruction: &SelectedInstruction,
+) -> Option<u32> {
+    Encoding::of(architecture, instruction)?.bytes()
 }
 
 /// The pre-allocation model has no proof of dead flags or opt-in rules.

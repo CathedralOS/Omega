@@ -34,12 +34,12 @@ fn word_policy_identity_checks_operand_carriers_and_operation() {
 fn selected_carrier_reopens_only_the_declared_region_nodes() {
     use encoding::{atom, bare, compound};
     use vocabulary::{Label, NameForm, OwnerForm, TypeForm};
-    let name = |s| {
+    let name = |nominal_path| {
         atom(
             Label::Name,
             &compound(
                 NameForm::Nominal,
-                [bare(OwnerForm::Toolchain), atom(Label::Path, s)],
+                [bare(OwnerForm::Toolchain), atom(Label::Path, nominal_path)],
             ),
         )
     };

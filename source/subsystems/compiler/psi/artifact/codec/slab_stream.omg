@@ -21,8 +21,8 @@ use publication/closed_module.omg as closed;
 use {omega_arena}/flat_slab.omg as slab;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_SECTION_STREAM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 69u8, 67u8, 84u8, 0u8];
 public const PSI_SECTION_STREAM_FORMAT: u16 = 1u16;
@@ -122,9 +122,9 @@ machine failed_row(
 }
 
 machine padding_for_payload(
-    payload_len: u64
+    payload_length: u64
 ) -> u64 {
-    let remaining: u64 = payload_len & 7u64;
+    let remaining: u64 = payload_length & 7u64;
     transition remaining == 0u64 {
         true -> 0u64,
         false -> 8u64 - remaining
@@ -151,24 +151,24 @@ machine padding_is_zero(
 }
 
 public machine compute_section_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     section_id: u32,
     vocabulary_marker: u16,
     stream_offset: u64,
     payload: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_init(enc, @PSI_SECTION_DIGEST_DOMAIN[..]);
-    |de|::dde_u32(enc, section_id);
-    |de|::dde_u16(enc, vocabulary_marker);
-    |de|::dde_u64(enc, stream_offset);
-    |de|::dde_bytes(enc, payload);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @PSI_SECTION_DIGEST_DOMAIN[..]);
+    |digest_encoder|::dde_u32(domain_digest_encoder, section_id);
+    |digest_encoder|::dde_u16(domain_digest_encoder, vocabulary_marker);
+    |digest_encoder|::dde_u64(domain_digest_encoder, stream_offset);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, payload);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 // Validates one `PSISECT\0` frame in place via `AlignedSlabCursor`.
 // When `expected_section_id != 0`, any mismatched frame section ID is refused.
 public machine open_section_frame(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     expected_section_id: u32,
     frame: @[u8]
@@ -191,18 +191,18 @@ public machine open_section_frame(
                 vocabulary_marker == 0u16 -> failed_frame(STREAM_ERR_BAD_VOCABULARY),
                 expected_section_id != 0u32 && section_id != expected_section_id -> failed_frame(STREAM_ERR_SECTION_MISMATCH),
                 _ -> {
-                    let len_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, frame);
+                    let length_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, frame);
                     let off_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, frame);
                     let digest_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-                    match len_read.status.code != |slab|::SLAB_OK || off_read.status.code != |slab|::SLAB_OK || digest_span.status.code != |slab|::SLAB_OK
+                    match length_read.status.code != |slab|::SLAB_OK || off_read.status.code != |slab|::SLAB_OK || digest_span.status.code != |slab|::SLAB_OK
                             || cursor.offset != PSI_SECTION_FRAME_HEADER_BYTES {
                         true -> failed_frame(STREAM_ERR_TRUNCATED),
                         false -> {
                             match off_read.value != expected_stream_offset || (expected_stream_offset & 7u64) != 0u64 {
                                 true -> failed_frame(STREAM_ERR_OFFSET_MISMATCH),
                                 false -> {
-                                    let payload_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, len_read.value);
-                                    let pad: u64 = padding_for_payload(len_read.value);
+                                    let payload_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, length_read.value);
+                                    let pad: u64 = padding_for_payload(length_read.value);
                                     let pad_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, pad);
                                     match payload_span.status.code != |slab|::SLAB_OK || pad_span.status.code != |slab|::SLAB_OK {
                                         true -> failed_frame(STREAM_ERR_TRUNCATED),
@@ -223,7 +223,7 @@ public machine open_section_frame(
                                                                 false -> {
                                                                     let expected_digest: [u8; 32] = |loading|::read_bytes32_from(@frame[digest_span.start..digest_span.end]);
                                                                     let computed: [u8; 32] = compute_section_digest(
-                                                                        enc,
+                                                                        domain_digest_encoder,
                                                                         section_id,
                                                                         vocabulary_marker,
                                                                         off_read.value,
@@ -239,7 +239,7 @@ public machine open_section_frame(
                                                                                     vocabulary_marker: vocabulary_marker,
                                                                                     reserved: 0u16,
                                                                                     stream_offset: off_read.value,
-                                                                                    payload_len: len_read.value,
+                                                                                    payload_len: length_read.value,
                                                                                     frame_len: frame.length,
                                                                                     digest: expected_digest
                                                                                 },
@@ -269,7 +269,7 @@ public machine open_section_frame(
 // Opens and verifies a `PSIALN\0\0` slab header and table commitment via
 // `AlignedSlabCursor` without copying or decoding any machine row array.
 public machine open_aligned_machine_slab(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     encoded: @[u8]
 ) -> AlignedMachineSlabView {
     mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(encoded.length);
@@ -289,10 +289,10 @@ public machine open_aligned_machine_slab(
             let fp_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
             let abi_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
             let content_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-            let table_len_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
+            let table_length_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
             let reserved_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
             match fp_span.status.code != |slab|::SLAB_OK || abi_span.status.code != |slab|::SLAB_OK || content_span.status.code != |slab|::SLAB_OK
-                    || table_len_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
+                    || table_length_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
                     || abi_span.start != 48u64 || content_span.start != 80u64 || cursor.offset != |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
                     || encoded.length < |sec6|::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
                 true -> failed_slab(STREAM_ERR_TRUNCATED),
@@ -308,7 +308,7 @@ public machine open_aligned_machine_slab(
                         vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER -> failed_slab(STREAM_ERR_BAD_VOCABULARY),
                         |loading|::bytes32_eq(program_fingerprint, zero32) || |loading|::bytes32_eq(abi_hash, zero32) || |loading|::bytes32_eq(content_sha256, zero32) ->
                             failed_slab(STREAM_ERR_ZERO_IDENTITY),
-                        reserved_read.value != 0u64 || table_len_read.value != expected_table_bytes -> failed_slab(STREAM_ERR_INVALID_HEADER),
+                        reserved_read.value != 0u64 || table_length_read.value != expected_table_bytes -> failed_slab(STREAM_ERR_INVALID_HEADER),
                         encoded.length < expected_total -> failed_slab(STREAM_ERR_TRUNCATED),
                         encoded.length > expected_total -> failed_slab(STREAM_ERR_TRAILING_BYTES),
                         _ -> {
@@ -317,7 +317,10 @@ public machine open_aligned_machine_slab(
                                     || table_span.end != expected_total || table_span.start > table_span.end || table_span.end > encoded.length {
                                 true -> failed_slab(STREAM_ERR_TRUNCATED),
                                 false -> {
-                                    let recomputed_abi: [u8; 32] = |sec6|::compute_aligned_table_abi_hash(enc, @encoded[table_span.start..table_span.end]);
+                                    let recomputed_abi: [u8; 32] = |sec6|::compute_aligned_table_abi_hash(
+                                        domain_digest_encoder,
+                                        @encoded[table_span.start..table_span.end]
+                                    );
                                     match !|loading|::bytes32_eq(abi_hash, recomputed_abi) {
                                         true -> failed_slab(STREAM_ERR_DIGEST_MISMATCH),
                                         false ->
@@ -332,7 +335,7 @@ public machine open_aligned_machine_slab(
                                                     abi_hash: abi_hash,
                                                     content_sha256: content_sha256,
                                                     machine_count: machine_count_u32,
-                                                    table_byte_len: table_len_read.value
+                                                    table_byte_len: table_length_read.value
                                                 },
                                                 section: empty_entry(),
                                                 table_start: table_span.start,
@@ -353,19 +356,22 @@ public machine open_aligned_machine_slab(
 // Opens a `PSIALN\0\0` machine-summary slab embedded inside a `PSISECT\0` frame
 // with zero copies. `table_start` and `table_end` are offsets into `frame`.
 public machine open_streamed_aligned_machines(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     expected_section_id: u32,
     frame: @[u8]
 ) -> AlignedMachineSlabView {
-    let frame_view: SectionFrameView = open_section_frame(enc, expected_stream_offset, expected_section_id, frame);
+    let frame_view: SectionFrameView = open_section_frame(domain_digest_encoder, expected_stream_offset, expected_section_id, frame);
     let outcome: AlignedMachineSlabView = match frame_view.status != STREAM_OK {
         true -> failed_slab(frame_view.status),
         false -> {
             match frame_view.payload_start > frame_view.payload_end || frame_view.payload_end > frame.length {
                 true -> failed_slab(STREAM_ERR_TRUNCATED),
                 false -> {
-                    let slab_view: AlignedMachineSlabView = open_aligned_machine_slab(enc, @frame[frame_view.payload_start..frame_view.payload_end]);
+                    let slab_view: AlignedMachineSlabView = open_aligned_machine_slab(
+                        domain_digest_encoder,
+                        @frame[frame_view.payload_start..frame_view.payload_end]
+                    );
                     match slab_view.status != STREAM_OK {
                         true -> failed_slab(slab_view.status),
                         false -> {
@@ -436,8 +442,8 @@ public machine read_aligned_machine_row_at(
                                         decl_id: decl_id.value,
                                         reaches_mask: reaches_mask.value,
                                         write_frame: write_frame.value,
-                                        ret_lo: |cb|::i64_from_u64_bits(ret_lo.value),
-                                        ret_hi: |cb|::i64_from_u64_bits(ret_hi.value),
+                                        ret_lo: |codec_bytes|::i64_from_u64_bits(ret_lo.value),
+                                        ret_hi: |codec_bytes|::i64_from_u64_bits(ret_hi.value),
                                         abi_hash: abi_hash.value,
                                         crashes_mask: crashes_mask.value,
                                         flags: flags.value,
@@ -500,7 +506,7 @@ public machine verify_aligned_machine_slab_order(
 // `PSIOEVD\0` publication-evidence span in place via `AlignedSlabCursor`.
 // `payload_start` and `payload_end` in the returned view are offsets into `frame`.
 public machine open_streamed_publication_evidence_span(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     frame: @[u8]
 ) -> SectionFrameView {
@@ -548,7 +554,7 @@ public machine open_streamed_publication_evidence_span(
 // (`PSIALN\0\0`) `PSISECT\0` frame and verifies both fail-closed under the
 // same `TerminalPsiIdentity` and `LoadAccount`.
 public machine open_streamed_publication_and_ledger(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     publication_offset: u64,
     publication_frame: @[u8],
     ledger_offset: u64,

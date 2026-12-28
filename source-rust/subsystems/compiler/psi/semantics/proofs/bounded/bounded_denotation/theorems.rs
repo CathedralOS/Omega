@@ -197,10 +197,10 @@ fn append_hypotheses(
     for hypothesis in hypotheses {
         let offset =
             u32::try_from(declarations.len()).map_err(|_| BoundedTheoremError::OpenHypothesis)?;
-        let sig_len = u32::try_from(hypothesis.signature.len())
+        let signature_length = u32::try_from(hypothesis.signature.len())
             .map_err(|_| BoundedTheoremError::OpenHypothesis)?;
         offset
-            .checked_add(sig_len)
+            .checked_add(signature_length)
             .ok_or(BoundedTheoremError::OpenHypothesis)?;
         declarations.reserve(hypothesis.signature.len());
         // Each source slot's copy, indexed by the slot.
@@ -211,7 +211,7 @@ fn append_hypotheses(
                 declaration.ty,
                 arena,
                 offset,
-                sig_len,
+                signature_length,
                 &mut copied,
                 &mut pending,
                 &mut children_buf,
@@ -224,7 +224,7 @@ fn append_hypotheses(
                         body,
                         arena,
                         offset,
-                        sig_len,
+                        signature_length,
                         &mut copied,
                         &mut pending,
                         &mut children_buf,
@@ -271,7 +271,7 @@ fn append_hypotheses(
             hypothesis.ty,
             arena,
             offset,
-            sig_len,
+            signature_length,
             &mut copied,
             &mut pending,
             &mut children_buf,
@@ -288,7 +288,7 @@ fn copy_term(
     root: TermHandle,
     target: &mut TermArena,
     offset: u32,
-    sig_len: u32,
+    signature_length: u32,
     copied: &mut [Option<TermHandle>],
     pending: &mut Vec<(TermHandle, bool)>,
     children_buf: &mut Vec<TermHandle>,
@@ -315,7 +315,7 @@ fn copy_term(
                 declaration,
                 levels,
             } => {
-                if declaration >= sig_len {
+                if declaration >= signature_length {
                     return Err(BoundedTheoremError::OpenHypothesis);
                 }
                 Term::Constant {
@@ -503,8 +503,8 @@ pub fn verify_bounded_theorem(
     // definition instead of leaving a second, unbound assumption.
     for bound in carrier_bounds {
         let denotation = &mut elaboration.denotation;
-        let ty = denotation.declarations[bound as usize].ty;
-        let Some(decision) = denotation.decisions.get(&ty).copied() else {
+        let value_type = denotation.declarations[bound as usize].ty;
+        let Some(decision) = denotation.decisions.get(&value_type).copied() else {
             continue;
         };
         if decision <= bound || denotation.declarations[decision as usize].body.is_some() {

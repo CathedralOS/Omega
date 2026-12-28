@@ -88,9 +88,9 @@ machine lower_bound_u64_loop(
             match half <= span_m1 && half < sorted.length - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
-                    match sorted[mid] < target {
-                        true -> lower_bound_u64_loop(sorted, mid + 1u64, span_m1 - half, target),
+                    let midpoint: u64 = low_index + half;
+                    match sorted[midpoint] < target {
+                        true -> lower_bound_u64_loop(sorted, midpoint + 1u64, span_m1 - half, target),
                         false -> lower_bound_u64_loop(sorted, low_index, half, target)
                     }
                 }
@@ -170,10 +170,10 @@ public machine has_sole_store_sorted(
                     match sorted_stored_ids[index] == target {
                         false -> false,
                         true -> {
-                            let next_idx: u64 = index + 1u64;
-                            match next_idx < sorted_stored_ids.length {
+                            let next_index: u64 = index + 1u64;
+                            match next_index < sorted_stored_ids.length {
                                 false -> true,
-                                true -> sorted_stored_ids[next_idx] != target
+                                true -> sorted_stored_ids[next_index] != target
                             }
                         }
                     }
@@ -187,7 +187,7 @@ machine find_deferred_loop(
     entries: @[DeferredLocalEntry],
     low_index: u64,
     remaining_span: u64,
-    dest_id: u64
+    destination_id: u64
 ) -> OptionalU64
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
@@ -201,21 +201,21 @@ machine find_deferred_loop(
             match half_span < remaining_span && half_span < entries.length - low_index {
                 false -> OptionalU64 { found: false, value: 0u64 },
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let candidate: u64 = entries[mid].dest_id;
-                    match candidate == dest_id {
-                        true -> OptionalU64 { found: true, value: mid },
+                    let midpoint: u64 = low_index + half_span;
+                    let candidate: u64 = entries[midpoint].dest_id;
+                    match candidate == destination_id {
+                        true -> OptionalU64 { found: true, value: midpoint },
                         false ->
-                            match candidate < dest_id {
+                            match candidate < destination_id {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
-                                        true -> find_deferred_loop(entries, next_low, next_span, dest_id),
+                                        true -> find_deferred_loop(entries, next_low, next_span, destination_id),
                                         false -> OptionalU64 { found: false, value: 0u64 }
                                     }
                                 },
-                                false -> find_deferred_loop(entries, low_index, half_span, dest_id)
+                                false -> find_deferred_loop(entries, low_index, half_span, destination_id)
                             }
                     }
                 }
@@ -353,10 +353,10 @@ machine call_arg_locations_ok_loop(
                                     match (offset / 8u64) == ((end - 1u64) / 8u64) {
                                         false -> false,
                                         true -> {
-                                            let loc_mask: u64 = byte_range_mask_loop(offset, end, 0u64);
-                                            match (covered_mask & loc_mask) != 0u64 {
+                                            let location_mask: u64 = byte_range_mask_loop(offset, end, 0u64);
+                                            match (covered_mask & location_mask) != 0u64 {
                                                 true -> false,
-                                                false -> call_arg_locations_ok_loop(locations, total_bytes, index + 1u64, covered_mask | loc_mask)
+                                                false -> call_arg_locations_ok_loop(locations, total_bytes, index + 1u64, covered_mask | location_mask)
                                             }
                                         }
                                     }
@@ -486,7 +486,7 @@ machine unique_pointer_loop(
     target_slot: u64,
     index: u64,
     found_count: u64,
-    found_reg: u64
+    found_register: u64
 ) -> OptionalU64
     requires index <= pointers.length
     requires found_count <= index
@@ -495,12 +495,12 @@ machine unique_pointer_loop(
     let outcome: OptionalU64 = match index < pointers.length {
         false ->
             match found_count == 1u64 {
-                true -> OptionalU64 { found: true, value: found_reg },
+                true -> OptionalU64 { found: true, value: found_register },
                 false -> OptionalU64 { found: false, value: 0u64 }
             },
         true ->
             match pointers[index].slot_id == target_slot {
-                false -> unique_pointer_loop(pointers, target_slot, index + 1u64, found_count, found_reg),
+                false -> unique_pointer_loop(pointers, target_slot, index + 1u64, found_count, found_register),
                 true ->
                     match found_count == 0u64 {
                         true -> unique_pointer_loop(pointers, target_slot, index + 1u64, 1u64, pointers[index].register_id),
@@ -549,8 +549,8 @@ machine validate_contiguous_fragments_loop(
     start_offset: u64,
     cursor: u64,
     end_offset: u64,
-    has_prev_slot: bool8,
-    prev_slot_end: u64,
+    has_previous_slot: bool8,
+    previous_slot_end: u64,
     index: u64
 ) -> bool8
     requires index <= sorted_fragments.length
@@ -569,15 +569,15 @@ machine validate_contiguous_fragments_loop(
                         start_offset,
                         cursor,
                         end_offset,
-                        has_prev_slot,
-                        prev_slot_end,
+                        has_previous_slot,
+                        previous_slot_end,
                         index + 1u64
                     ),
                 true -> {
                     let f_off: u64 = sorted_fragments[index].byte_offset;
                     let f_sz: u64 = sorted_fragments[index].byte_size;
                     let class_ok: bool8 = sorted_fragments[index].class_matches;
-                    match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset || (has_prev_slot && f_off < prev_slot_end) {
+                    match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset || (has_previous_slot && f_off < previous_slot_end) {
                         true -> false,
                         false -> {
                             let f_end: u64 = f_off + f_sz;

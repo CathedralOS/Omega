@@ -9,9 +9,10 @@ mod program;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -19,17 +20,17 @@ fn omega_cmd(dir: &Path) -> Command {
                 .join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn anonymous_pipe_drains_before_eof_without_program_launch() {
     let build = include_str!("../../fixtures/console_process/run/anonymous_pair/build.omg");
-    let main = include_str!("../../fixtures/console_process/run/anonymous_pair/main.omg");
+    let main_source = include_str!("../../fixtures/console_process/run/anonymous_pair/main.omg");
     let directory = program::project::stage(
         "anonymous-pipe",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
@@ -39,9 +40,11 @@ fn anonymous_pipe_drains_before_eof_without_program_launch() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn pipe_wait_cancels_pending_transfers_without_losing_data() {
     let build = include_str!("../../fixtures/console_process/run/pipe_activity/build.omg");
-    let main = include_str!("../../fixtures/console_process/run/pipe_activity/main.omg");
-    let directory =
-        program::project::stage("pipe-activity", &[("build.omg", build), ("main.omg", main)]);
+    let main_source = include_str!("../../fixtures/console_process/run/pipe_activity/main.omg");
+    let directory = program::project::stage(
+        "pipe-activity",
+        &[("build.omg", build), ("main.omg", main_source)],
+    );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
 }
@@ -50,9 +53,11 @@ fn pipe_wait_cancels_pending_transfers_without_losing_data() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn mapped_file_checks_bounds_and_outlives_descriptor() {
     let build = include_str!("../../fixtures/filesystem/run/mapped_file/build.omg");
-    let main = include_str!("../../fixtures/filesystem/run/mapped_file/main.omg");
-    let directory =
-        program::project::stage("mapped-file", &[("build.omg", build), ("main.omg", main)]);
+    let main_source = include_str!("../../fixtures/filesystem/run/mapped_file/main.omg");
+    let directory = program::project::stage(
+        "mapped-file",
+        &[("build.omg", build), ("main.omg", main_source)],
+    );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
 }
@@ -61,9 +66,11 @@ fn mapped_file_checks_bounds_and_outlives_descriptor() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn local_stream_exchanges_bytes_over_a_path_larger_than_an_ip_address() {
     let build = include_str!("../../fixtures/network/run/local_stream/build.omg");
-    let main = include_str!("../../fixtures/network/run/local_stream/main.omg");
-    let directory =
-        program::project::stage("local-stream", &[("build.omg", build), ("main.omg", main)]);
+    let main_source = include_str!("../../fixtures/network/run/local_stream/main.omg");
+    let directory = program::project::stage(
+        "local-stream",
+        &[("build.omg", build), ("main.omg", main_source)],
+    );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
 }
@@ -72,9 +79,11 @@ fn local_stream_exchanges_bytes_over_a_path_larger_than_an_ip_address() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn native_library_rejects_relative_paths_and_finds_known_exports() {
     let build = include_str!("../../fixtures/system_loader/run/native_image/build.omg");
-    let main = include_str!("../../fixtures/system_loader/run/native_image/main.omg");
-    let directory =
-        program::project::stage("native-image", &[("build.omg", build), ("main.omg", main)]);
+    let main_source = include_str!("../../fixtures/system_loader/run/native_image/main.omg");
+    let directory = program::project::stage(
+        "native-image",
+        &[("build.omg", build), ("main.omg", main_source)],
+    );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
 }
@@ -83,8 +92,11 @@ fn native_library_rejects_relative_paths_and_finds_known_exports() {
 #[cfg(any(target_os = "macos", windows))]
 fn desktop_queries_keep_clipboard_permission_separate() {
     let build = include_str!("../../fixtures/window_desktop/run/native/build.omg");
-    let main = include_str!("../../fixtures/window_desktop/run/native/main.omg");
-    let directory = program::project::stage("desktop", &[("build.omg", build), ("main.omg", main)]);
+    let main_source = include_str!("../../fixtures/window_desktop/run/native/main.omg");
+    let directory = program::project::stage(
+        "desktop",
+        &[("build.omg", build), ("main.omg", main_source)],
+    );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
 
@@ -93,9 +105,9 @@ fn desktop_queries_keep_clipboard_permission_separate() {
         .replace("Build::service::<|desktop|::ClipboardRead>(builder),", "");
     let denied = program::project::stage(
         "desktop-denied",
-        &[("build.omg", &restricted), ("main.omg", main)],
+        &[("build.omg", &restricted), ("main.omg", main_source)],
     );
-    let output = omega_cmd(denied.path())
+    let output = omega_command(denied.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
@@ -134,10 +146,10 @@ fn audio_stream_builds_with_fixed_register_foreign_arguments() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn audio_validates_complete_frames_and_rejects_oversized_data() {
     let build = include_str!("../../fixtures/audio/run/canonical_wave/build.omg");
-    let main = include_str!("../../fixtures/audio/run/canonical_wave/main.omg");
+    let main_source = include_str!("../../fixtures/audio/run/canonical_wave/main.omg");
     let directory = program::project::stage(
         "canonical-wave",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
@@ -147,10 +159,10 @@ fn audio_validates_complete_frames_and_rejects_oversized_data() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");
-    let main = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");
+    let main_source = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");
     let directory = program::project::stage(
         "directory-changes",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     let result = program::project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
@@ -214,25 +226,25 @@ public machine hosted_entry() reaches |assembly|::MachineControl + |assembly|::I
 }
 "#;
 
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "mixed-interrupt-mask",
         &[("build.omg", &build), ("main.omg", main_hosted_forbidden)],
     );
 
     // 1. Firmware target (`uefi_x86_64`) must admit interrupt-mask control.
-    let uefi_out = omega_cmd(dir.path())
+    let uefi_output = omega_command(directory.path())
         .args(["build", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        uefi_out.status.success(),
+        uefi_output.status.success(),
         "firmware target must admit interrupt-mask control:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&uefi_out.stdout),
-        String::from_utf8_lossy(&uefi_out.stderr),
+        String::from_utf8_lossy(&uefi_output.stdout),
+        String::from_utf8_lossy(&uefi_output.stderr),
     );
 
     // 2. Hosted process (`linux_x86_64`) in the same Build must refuse interrupt-mask control.
-    let hosted_bad = omega_cmd(dir.path())
+    let hosted_bad = omega_command(directory.path())
         .args(["build", "--target", "linux_x86_64", "build.omg"])
         .output()
         .unwrap();
@@ -253,8 +265,8 @@ public machine hosted_entry() reaches |assembly|::MachineControl + |assembly|::I
         "public machine hosted_entry() reaches |assembly|::MachineControl + |assembly|::InterruptControl {\n    mask_interrupts();\n}",
         "public machine hosted_entry() {}",
     );
-    std::fs::write(dir.path().join("main.omg"), main_hosted_clean).unwrap();
-    let hosted_ok = omega_cmd(dir.path())
+    std::fs::write(directory.path().join("main.omg"), main_hosted_clean).unwrap();
+    let hosted_ok = omega_command(directory.path())
         .args(["build", "--target", "linux_x86_64", "build.omg"])
         .output()
         .unwrap();
@@ -298,7 +310,7 @@ machine build(builder: @mutable BuildPlan) {
 "#
     .replace("SYSTEM_SOURCE", &system);
 
-    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+    let main_source = r#"use {omega}/language/core/hardware/assembly.omg;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
@@ -338,13 +350,13 @@ crashes? Abort {
 }
 "#;
 
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "qemu-uefi-mask",
-        &[("build.omg", &build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main_source)],
     );
 
     // 1. Verify Omega compiles the UEFI x86-64 application with cli/sti/pushfq/out cleanly.
-    let built = omega_cmd(dir.path())
+    let built = omega_command(directory.path())
         .args(["build", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
@@ -358,10 +370,10 @@ crashes? Abort {
     // 2. Verify on real x86-64 QEMU + OVMF that `cli`, `lidt` table publication
     //    (matching `InstalledInterruptTablePublication`), and `sti` preserve
     //    `RFLAGS.IF == 0` across publication and toggle `IF` cleanly.
-    let esp = dir.path().join("esp");
-    let boot_dir = esp.join("EFI/BOOT");
-    std::fs::create_dir_all(&boot_dir).unwrap();
-    let efi = boot_dir.join("BOOTX64.EFI");
+    let esp = directory.path().join("esp");
+    let boot_directory = esp.join("EFI/BOOT");
+    std::fs::create_dir_all(&boot_directory).unwrap();
+    let efi = boot_directory.join("BOOTX64.EFI");
 
     // Minimal PE32+ EFI application (x86-64) executing the exact emitted sequence:
     //   cli (0xfa)
@@ -398,8 +410,8 @@ crashes? Abort {
     code.extend_from_slice(&[0xb0, 0x11, 0xee]); // mov al, 0x11; out dx, al
     code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // xor eax, eax; ret
 
-    let pe = build_minimal_uefi_pe64(&code);
-    std::fs::write(&efi, &pe).unwrap();
+    let portable_executable = build_minimal_uefi_pe64(&code);
+    std::fs::write(&efi, &portable_executable).unwrap();
 
     let run = Command::new(qemu)
         .args([
@@ -442,11 +454,11 @@ fn build_importing_assembly_for_dependency_reach_keeps_product_asm_unambiguous()
         .join("source/library");
     let system = library.join("system").to_string_lossy().replace('\\', "/");
 
-    let dep_build = r#"machine build(builder: @mutable BuildPlan) {
+    let dependency_build = r#"machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "asm_dep" };
 }
 "#;
-    let dep_main = r#"use {omega}/language/core/hardware/assembly.omg;
+    let dependency_main = r#"use {omega}/language/core/hardware/assembly.omg;
 
 public asm machine halt_once() reaches |assembly|::MachineControl {
     hlt;
@@ -507,42 +519,42 @@ machine firmware_entry(
         r#"let reach: [BoundaryServiceReference; 1] = [Build::service::<|assembly|::MachineControl>(builder)];
     _ = |dependency|::add(builder, dep, @reach[..]);"#,
     );
-    let pos_dir = program::project::stage(
+    let positive_directory = program::project::stage(
         "asm-scope-positive",
         &[
             ("build.omg", &granted),
             ("main.omg", root_main),
-            ("dep/build.omg", dep_build),
-            ("dep/main.omg", dep_main),
+            ("dep/build.omg", dependency_build),
+            ("dep/main.omg", dependency_main),
         ],
     );
-    let pos_out = omega_cmd(pos_dir.path())
+    let positive_output = omega_command(positive_directory.path())
         .args(["build", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        pos_out.status.success(),
+        positive_output.status.success(),
         "importing assembly.omg in build.omg must not make product asm ambiguous:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&pos_out.stdout),
-        String::from_utf8_lossy(&pos_out.stderr),
+        String::from_utf8_lossy(&positive_output.stdout),
+        String::from_utf8_lossy(&positive_output.stderr),
     );
 
     let denied = root_build("_ = Build::dependency(builder, dep);");
-    let neg_dir = program::project::stage(
+    let negative_directory = program::project::stage(
         "asm-scope-negative",
         &[
             ("build.omg", &denied),
             ("main.omg", root_main),
-            ("dep/build.omg", dep_build),
-            ("dep/main.omg", dep_main),
+            ("dep/build.omg", dependency_build),
+            ("dep/main.omg", dependency_main),
         ],
     );
-    let neg_out = omega_cmd(neg_dir.path())
+    let negative_output = omega_command(negative_directory.path())
         .args(["build", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !neg_out.status.success(),
+        !negative_output.status.success(),
         "dependency reaching MachineControl without Build reach ceiling must be rejected"
     );
 }

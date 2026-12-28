@@ -1375,11 +1375,11 @@ impl Default for ScalarConstants {
 }
 
 fn validate_known_scalar_literal(
-    ty: semantic_vocabulary::ScalarType,
+    value_type: semantic_vocabulary::ScalarType,
     literal: semantic_vocabulary::IntegerValue,
 ) -> Option<KnownScalar> {
     use semantic_vocabulary::{IntegerValue, ScalarType};
-    match (ty, literal) {
+    match (value_type, literal) {
         (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
             Some((ScalarType::Boolean, IntegerValue::Unsigned(value)))
         }

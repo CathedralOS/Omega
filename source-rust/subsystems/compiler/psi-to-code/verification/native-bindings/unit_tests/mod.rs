@@ -536,12 +536,14 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
     };
     let mut recipes =
         crate::layout::TerminalBoundaryRecipes::new(&module, profile.target_name(), &extents);
-    let param_recipe = recipes.value(box_id).unwrap();
+    let parameter_recipe = recipes.value(box_id).unwrap();
     let result_recipe = recipes.value(opaque_id).unwrap();
     let mut values = crate::layout::BoundaryValueLayout::new(
         crate::layout::LayoutTarget::for_profile(profile).unwrap(),
     );
-    let (_, param_root) = values.value_type(recipes.recipes(), param_recipe).unwrap();
+    let (_, parameter_root) = values
+        .value_type(recipes.recipes(), parameter_recipe)
+        .unwrap();
     let (_, result_root) = values.value_type(recipes.recipes(), result_recipe).unwrap();
     let (shapes, fields, occurrences) = values.into_parts();
     assert_eq!(occurrences.len(), 2);
@@ -582,7 +584,7 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
         signature: BoundarySignatureGeometry {
             shapes,
             fields,
-            parameters: vec![param_root],
+            parameters: vec![parameter_root],
             result: Some(result_root),
             native_parameters: Default::default(),
             native_parameter_rows: Default::default(),
@@ -713,7 +715,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     let helper_machine_id = MachineId::new(4).unwrap();
 
     let mut identities = TerminalIdentityTableBuilder::default();
-    let table_decl = identities.intern("pkg::Protocol");
+    let table_declaration = identities.intern("pkg::Protocol");
     let table_name = identities.intern("pkg::Protocol");
     let wrapper_name = identities.intern("pkg::Gate");
     let apply_field = identities.intern("pkg::Protocol::apply");
@@ -879,7 +881,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         }
     };
 
-    let table_param = StructuralParameterDeclaration {
+    let table_parameter = StructuralParameterDeclaration {
         place: PlaceId::new(1).unwrap(),
         position: 0,
         structural_type: table_id,
@@ -889,7 +891,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         projected_qualifications: Vec::new(),
         additional_input_qualifications: Vec::new(),
     };
-    let projected_gate_param = StructuralParameterDeclaration {
+    let projected_gate_parameter = StructuralParameterDeclaration {
         place: PlaceId::new(1).unwrap(),
         position: 0,
         structural_type: wrapper_id,
@@ -1001,7 +1003,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     base.identities = identities.build();
     base.types.structural_types = vec![
         StructuralTypeDeclaration {
-            declaration_identity: table_decl,
+            declaration_identity: table_declaration,
             quotient_carrier: None,
             id: table_id,
             identity: table_name,
@@ -1069,7 +1071,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         establishment_routes: Some(Vec::new()),
         access_policy: Some(closed_plan),
     }];
-    let op_boundary = make_boundary(op_boundary_id, op_name, vec![table_param.clone()]);
+    let op_boundary = make_boundary(op_boundary_id, op_name, vec![table_parameter.clone()]);
     // The selector names formal zero. An empty signature has no such formal.
     let empty_boundary = make_boundary(op_boundary_id, op_name, Vec::new());
     assert_eq!(
@@ -1080,7 +1082,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     base.machines = vec![make_machine(
         helper_machine_id,
         helper_machine_name,
-        vec![table_param.clone()],
+        vec![table_parameter.clone()],
     )];
 
     let empty_retained = RetainedNativeBindings::default();
@@ -1130,7 +1132,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     physical.machines.push(make_machine(
         entry_machine_id,
         entry_machine_name,
-        vec![table_param.clone()],
+        vec![table_parameter.clone()],
     ));
     physical
         .interfaces
@@ -1222,12 +1224,12 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         .push(make_boundary(
             export_boundary_id,
             export_req,
-            vec![projected_gate_param.clone()],
+            vec![projected_gate_parameter.clone()],
         ));
     exported_component.machines.push(make_machine(
         export_machine_id,
         export_machine_name,
-        vec![projected_gate_param.clone()],
+        vec![projected_gate_parameter.clone()],
     ));
     exported_component
         .interfaces
@@ -1291,12 +1293,12 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         .push(make_boundary(
             adapter_boundary_id,
             adapter_req,
-            vec![table_param.clone()],
+            vec![table_parameter.clone()],
         ));
     physical_adapter.machines.push(make_machine(
         adapter_machine_id,
         adapter_machine_name,
-        vec![table_param.clone()],
+        vec![table_parameter.clone()],
     ));
     physical_adapter
         .interfaces
@@ -1345,7 +1347,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     handoff.interfaces.boundary_machines.push(make_boundary(
         handoff_boundary_id,
         handoff_req,
-        vec![table_param.clone()],
+        vec![table_parameter.clone()],
     ));
     handoff.types.structural_domains[0].establishment_routes =
         Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
@@ -1448,36 +1450,36 @@ fn opaque_application_set_check_preserves_error_precedence_across_thresholds() {
         // Missing expected row (even when actual also repeats another row) must report missing custody first.
         let mut missing_and_dup = expected.clone();
         missing_and_dup[(count - 1) as usize] = expected[0].clone();
-        let err = check_opaque_application_sets(&expected, &missing_and_dup).unwrap_err();
+        let error = check_opaque_application_sets(&expected, &missing_and_dup).unwrap_err();
         assert_eq!(
-            err,
+            error,
             "native owned aggregate needs admitted opaque representation custody"
         );
 
         // Both expected and actual repeat row 0: every expected row is present in actual, so duplicate check fires.
         let mut both_dup = expected.clone();
         both_dup[(count - 1) as usize] = expected[0].clone();
-        let err = check_opaque_application_sets(&both_dup, &both_dup).unwrap_err();
+        let error = check_opaque_application_sets(&both_dup, &both_dup).unwrap_err();
         assert_eq!(
-            err,
+            error,
             "native calling application has duplicate or unmatched opaque representation custody"
         );
 
         // Expected repeats row 0 while actual has all distinct rows including an unmatched row.
         let mut unmatched_actual = expected.clone();
         unmatched_actual[(count - 1) as usize] = make_row(count + 50);
-        let err = check_opaque_application_sets(&both_dup, &unmatched_actual).unwrap_err();
+        let error = check_opaque_application_sets(&both_dup, &unmatched_actual).unwrap_err();
         assert_eq!(
-            err,
+            error,
             "native calling application has duplicate or unmatched opaque representation custody"
         );
 
         // Extra unmatched row in actual with distinct expected and actual sets must also be rejected.
         let mut extra_actual = expected.clone();
         extra_actual.push(make_row(count + 99));
-        let err = check_opaque_application_sets(&expected, &extra_actual).unwrap_err();
+        let error = check_opaque_application_sets(&expected, &extra_actual).unwrap_err();
         assert_eq!(
-            err,
+            error,
             "native calling application has duplicate or unmatched opaque representation custody"
         );
     }

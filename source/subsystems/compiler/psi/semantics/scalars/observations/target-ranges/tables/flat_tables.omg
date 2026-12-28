@@ -184,11 +184,11 @@ public machine boundary_subst_finalize(
     {
         match slot_index > 0u64 {
             true -> {
-                let prev_index: u64 = slot_index - 1u64;
-                match rows[prev_index].source_id > key.source_id {
+                let previous_index: u64 = slot_index - 1u64;
+                match rows[previous_index].source_id > key.source_id {
                     true -> {
-                        rows[slot_index] = rows[prev_index];
-                        shift_subst_entry_slice(rows, key, prev_index)
+                        rows[slot_index] = rows[previous_index];
+                        shift_subst_entry_slice(rows, key, previous_index)
                     },
                     false -> {
                         rows[slot_index] = key;

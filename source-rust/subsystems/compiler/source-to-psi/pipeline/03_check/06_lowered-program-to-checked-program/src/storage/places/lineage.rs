@@ -648,13 +648,13 @@ mod tests {
         let empty = terminal_psi::OverlappingFields::default();
 
         // Single-address fast path (same root vs native flag vs disjoint fixed index).
-        let a = Family(vec![(place(1, &[Segment::FixedIndex(0)]), false)]);
-        let b = Family(vec![(place(1, &[Segment::FixedIndex(0)]), true)]);
-        let c = Family(vec![(place(1, &[Segment::FixedIndex(1)]), false)]);
-        let d = Family(vec![(place(1, &[Segment::FixedIndex(0), field(2)]), false)]);
-        assert!(!overlap(&empty, &a, &b));
-        assert!(!overlap(&empty, &a, &c));
-        assert!(overlap(&empty, &a, &d));
+        let first_element = Family(vec![(place(1, &[Segment::FixedIndex(0)]), false)]);
+        let native_first_element = Family(vec![(place(1, &[Segment::FixedIndex(0)]), true)]);
+        let second_element = Family(vec![(place(1, &[Segment::FixedIndex(1)]), false)]);
+        let nested_field = Family(vec![(place(1, &[Segment::FixedIndex(0), field(2)]), false)]);
+        assert!(!overlap(&empty, &first_element, &native_first_element));
+        assert!(!overlap(&empty, &first_element, &second_element));
+        assert!(overlap(&empty, &first_element, &nested_field));
 
         // Identical-prefix O(1) recursion into deep differing fields.
         let left = Family(vec![

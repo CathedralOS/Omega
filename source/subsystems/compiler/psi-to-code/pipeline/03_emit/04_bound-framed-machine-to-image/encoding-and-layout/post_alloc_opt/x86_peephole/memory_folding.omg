@@ -30,11 +30,11 @@ public machine match_mov_mem_to_gpr(
                 true -> bytes[0u64],
                 false -> 0u8
             };
-            let op_idx: u64 = match has_rex {
+            let operation_index: u64 = match has_rex {
                 true -> 1u64,
                 false -> 0u64
             };
-            match op_idx >= bytes.length || bytes[op_idx] != 0x8bu8 {
+            match operation_index >= bytes.length || bytes[operation_index] != 0x8bu8 {
                 true -> GprMemLoadResult {
                         matched: false,
                         dst: 0u8,
@@ -46,7 +46,7 @@ public machine match_mov_mem_to_gpr(
                     let rex_r: u8 = (rex >> 2u8) & 1u8;
                     let rex_x: u8 = (rex >> 1u8) & 1u8;
                     let rex_b: u8 = rex & 1u8;
-                    let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, op_idx + 1u64, rex_x, rex_b);
+                    let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, operation_index + 1u64, rex_x, rex_b);
                     match !parsed.valid || parsed.end_idx != bytes.length {
                         true -> GprMemLoadResult {
                                 matched: false,
@@ -76,54 +76,54 @@ data RuleCSelect [copy] {
 
 machine select_rule_c_alu_op(
     operation: u8,
-    lhs: u8
+    left_operand: u8
 ) -> RuleCSelect {
     transition operation {
-        0x0fu8 -> RuleCSelect { matched: true, new_op: 0x0fu8, new_reg: lhs },
-        0x01u8 -> RuleCSelect { matched: true, new_op: 0x03u8, new_reg: lhs },
-        0x03u8 -> RuleCSelect { matched: true, new_op: 0x03u8, new_reg: lhs },
-        0x09u8 -> RuleCSelect { matched: true, new_op: 0x0bu8, new_reg: lhs },
-        0x0bu8 -> RuleCSelect { matched: true, new_op: 0x0bu8, new_reg: lhs },
-        0x21u8 -> RuleCSelect { matched: true, new_op: 0x23u8, new_reg: lhs },
-        0x23u8 -> RuleCSelect { matched: true, new_op: 0x23u8, new_reg: lhs },
-        0x29u8 -> RuleCSelect { matched: true, new_op: 0x2bu8, new_reg: lhs },
-        0x2bu8 -> RuleCSelect { matched: true, new_op: 0x2bu8, new_reg: lhs },
-        0x31u8 -> RuleCSelect { matched: true, new_op: 0x33u8, new_reg: lhs },
-        0x33u8 -> RuleCSelect { matched: true, new_op: 0x33u8, new_reg: lhs },
+        0x0fu8 -> RuleCSelect { matched: true, new_op: 0x0fu8, new_reg: left_operand },
+        0x01u8 -> RuleCSelect { matched: true, new_op: 0x03u8, new_reg: left_operand },
+        0x03u8 -> RuleCSelect { matched: true, new_op: 0x03u8, new_reg: left_operand },
+        0x09u8 -> RuleCSelect { matched: true, new_op: 0x0bu8, new_reg: left_operand },
+        0x0bu8 -> RuleCSelect { matched: true, new_op: 0x0bu8, new_reg: left_operand },
+        0x21u8 -> RuleCSelect { matched: true, new_op: 0x23u8, new_reg: left_operand },
+        0x23u8 -> RuleCSelect { matched: true, new_op: 0x23u8, new_reg: left_operand },
+        0x29u8 -> RuleCSelect { matched: true, new_op: 0x2bu8, new_reg: left_operand },
+        0x2bu8 -> RuleCSelect { matched: true, new_op: 0x2bu8, new_reg: left_operand },
+        0x31u8 -> RuleCSelect { matched: true, new_op: 0x33u8, new_reg: left_operand },
+        0x33u8 -> RuleCSelect { matched: true, new_op: 0x33u8, new_reg: left_operand },
         _ -> RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 }
     }
 }
 
 machine select_rule_c_op(
     operation: u8,
-    lhs: u8,
-    rhs: u8,
-    load_dst: u8
+    left_operand: u8,
+    right_operand: u8,
+    load_destination: u8
 ) -> RuleCSelect {
     let none: RuleCSelect = RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 };
     let outcome: RuleCSelect = match operation == 0x39u8 || operation == 0x3bu8 {
         true ->
-            match lhs == rhs {
+            match left_operand == right_operand {
                 true -> none,
                 false ->
-                    match rhs == load_dst {
-                        true -> RuleCSelect { matched: true, new_op: 0x3bu8, new_reg: lhs },
+                    match right_operand == load_destination {
+                        true -> RuleCSelect { matched: true, new_op: 0x3bu8, new_reg: left_operand },
                         false ->
-                            match lhs == load_dst {
-                                true -> RuleCSelect { matched: true, new_op: 0x39u8, new_reg: rhs },
+                            match left_operand == load_destination {
+                                true -> RuleCSelect { matched: true, new_op: 0x39u8, new_reg: right_operand },
                                 false -> none
                             }
                     }
             },
         false ->
             // Immediate IMUL overwrites its destination, so it may replace its own input register (#16580).
-            match (operation == 0x69u8 || operation == 0x6bu8) && rhs == load_dst {
-                true -> RuleCSelect { matched: true, new_op: operation, new_reg: lhs },
+            match (operation == 0x69u8 || operation == 0x6bu8) && right_operand == load_destination {
+                true -> RuleCSelect { matched: true, new_op: operation, new_reg: left_operand },
                 false ->
                     // Two-operand IMUL and ALU ops read their destination, so lhs must differ from load_dst.
-                    match rhs != load_dst || lhs == load_dst {
+                    match right_operand != load_destination || left_operand == load_destination {
                         true -> none,
-                        false -> select_rule_c_alu_op(operation, lhs)
+                        false -> select_rule_c_alu_op(operation, left_operand)
                     }
             }
     };
@@ -133,28 +133,28 @@ machine select_rule_c_op(
 machine emit_rule_c_test_zero(
     load: GprMemLoadResult,
     rex_w_bit: u8,
-    dst_dead_after: bool8
+    destination_dead_after: bool8
 ) -> |codec|::EncodedInsn16 {
-    mutable out: [u8; 16];
-    let outcome: |codec|::EncodedInsn16 = match !dst_dead_after {
-        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+    mutable output_bytes: [u8; 16];
+    let outcome: |codec|::EncodedInsn16 = match !destination_dead_after {
+        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
         false -> {
             let new_rex: u8 = 0x40u8 | rex_w_bit | ((load.addr.rex_x & 1u8) * 2u8) | (load.addr.rex_b & 1u8);
             let second_param: u64 = match new_rex != 0x40u8 {
                 true -> {
-                    out[0u64] = new_rex;
+                    output_bytes[0u64] = new_rex;
                     1u64
                 },
                 false -> 0u64
             };
-            out[second_param] = 0x83u8;
-            let p2: u64 = |codec|::emit_mem_addr_into(load.addr, 7u8, @mutable out[..], second_param + 1u64);
+            output_bytes[second_param] = 0x83u8;
+            let p2: u64 = |codec|::emit_mem_addr_into(load.addr, 7u8, @mutable output_bytes[..], second_param + 1u64);
             match p2 < 16u64 {
                 true -> {
-                    out[p2] = 0x00u8;
-                    |codec|::EncodedInsn16 { len: (p2 + 1u64) as u8, bytes: out }
+                    output_bytes[p2] = 0x00u8;
+                    |codec|::EncodedInsn16 { len: (p2 + 1u64) as u8, bytes: output_bytes }
                 },
-                false -> |codec|::EncodedInsn16 { len: 0u8, bytes: out }
+                false -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes }
             }
         }
     };
@@ -162,33 +162,33 @@ machine emit_rule_c_test_zero(
 }
 
 machine append_rule_c_immediate(
-    out_in: [u8; 16],
+    output_in: [u8; 16],
     p3: u64,
     bytes: @[u8],
-    imm_start: u64,
-    imm_len: u64
+    immediate_start: u64,
+    immediate_length: u64
 ) -> |codec|::EncodedInsn16
     requires p3 <= 16u64
 {
-    mutable out: [u8; 16] = out_in;
-    let outcome: |codec|::EncodedInsn16 = match imm_len == 0u64 {
-        true -> |codec|::EncodedInsn16 { len: p3 as u8, bytes: out },
+    mutable output_bytes: [u8; 16] = output_in;
+    let outcome: |codec|::EncodedInsn16 = match immediate_length == 0u64 {
+        true -> |codec|::EncodedInsn16 { len: p3 as u8, bytes: output_bytes },
         false ->
-            match imm_len == 1u64 && p3 < 16u64 && imm_start < bytes.length {
+            match immediate_length == 1u64 && p3 < 16u64 && immediate_start < bytes.length {
                 true -> {
-                    out[p3] = bytes[imm_start];
-                    |codec|::EncodedInsn16 { len: (p3 + 1u64) as u8, bytes: out }
+                    output_bytes[p3] = bytes[immediate_start];
+                    |codec|::EncodedInsn16 { len: (p3 + 1u64) as u8, bytes: output_bytes }
                 },
                 false ->
-                    match imm_len == 4u64 && p3 <= 12u64 && bytes.length >= 4u64 && imm_start <= bytes.length - 4u64 {
+                    match immediate_length == 4u64 && p3 <= 12u64 && bytes.length >= 4u64 && immediate_start <= bytes.length - 4u64 {
                         true -> {
-                            out[p3] = bytes[imm_start];
-                            out[p3 + 1u64] = bytes[imm_start + 1u64];
-                            out[p3 + 2u64] = bytes[imm_start + 2u64];
-                            out[p3 + 3u64] = bytes[imm_start + 3u64];
-                            |codec|::EncodedInsn16 { len: (p3 + 4u64) as u8, bytes: out }
+                            output_bytes[p3] = bytes[immediate_start];
+                            output_bytes[p3 + 1u64] = bytes[immediate_start + 1u64];
+                            output_bytes[p3 + 2u64] = bytes[immediate_start + 2u64];
+                            output_bytes[p3 + 3u64] = bytes[immediate_start + 3u64];
+                            |codec|::EncodedInsn16 { len: (p3 + 4u64) as u8, bytes: output_bytes }
                         },
-                        false -> |codec|::EncodedInsn16 { len: 0u8, bytes: out }
+                        false -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes }
                     }
             }
     };
@@ -203,50 +203,51 @@ machine emit_rule_c_alu_or_cmp(
     rm: u8,
     rex_w_bit: u8,
     modrm_idx: u64,
-    imm_len: u64,
-    dst_dead_after: bool8
+    immediate_length: u64,
+    destination_dead_after: bool8
 ) -> |codec|::EncodedInsn16
     requires modrm_idx < bytes.length
 {
-    mutable out: [u8; 16];
-    let is_rm_dst: bool8 = operation == 0x01u8 || operation == 0x09u8 || operation == 0x21u8 || operation == 0x29u8 || operation == 0x31u8 || operation == 0x39u8;
-    let is_reg_dst: bool8 = operation == 0x03u8 || operation == 0x0bu8 || operation == 0x23u8 || operation == 0x2bu8 || operation == 0x33u8 || operation == 0x3bu8
-        || operation == 0x0fu8 || operation == 0x69u8 || operation == 0x6bu8;
-    let outcome: |codec|::EncodedInsn16 = match !is_rm_dst && !is_reg_dst {
-        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+    mutable output_bytes: [u8; 16];
+    let is_rm_destination: bool8 = operation == 0x01u8 || operation == 0x09u8 || operation == 0x21u8 || operation == 0x29u8 || operation == 0x31u8
+        || operation == 0x39u8;
+    let is_register_destination: bool8 = operation == 0x03u8 || operation == 0x0bu8 || operation == 0x23u8 || operation == 0x2bu8 || operation == 0x33u8
+        || operation == 0x3bu8 || operation == 0x0fu8 || operation == 0x69u8 || operation == 0x6bu8;
+    let outcome: |codec|::EncodedInsn16 = match !is_rm_destination && !is_register_destination {
+        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
         false -> {
-            let lhs: u8 = match is_rm_dst {
+            let left_operand: u8 = match is_rm_destination {
                 true -> rm,
                 false -> register
             };
-            let rhs: u8 = match is_rm_dst {
+            let right_operand: u8 = match is_rm_destination {
                 true -> register,
                 false -> rm
             };
-            let sel: RuleCSelect = select_rule_c_op(operation, lhs, rhs, load.dst);
-            let replaces_load: bool8 = imm_len != 0u64 && sel.new_reg == load.dst;
-            match !sel.matched || (!replaces_load && !dst_dead_after) {
-                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+            let sel: RuleCSelect = select_rule_c_op(operation, left_operand, right_operand, load.dst);
+            let replaces_load: bool8 = immediate_length != 0u64 && sel.new_reg == load.dst;
+            match !sel.matched || (!replaces_load && !destination_dead_after) {
+                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
                 false -> {
                     let new_rex_r: u8 = (sel.new_reg >> 3u8) & 1u8;
                     let new_rex: u8 = 0x40u8 | rex_w_bit | ((new_rex_r & 1u8) * 4u8) | ((load.addr.rex_x & 1u8) * 2u8) | (load.addr.rex_b & 1u8);
                     let second_param: u64 = match new_rex != 0x40u8 {
                         true -> {
-                            out[0u64] = new_rex;
+                            output_bytes[0u64] = new_rex;
                             1u64
                         },
                         false -> 0u64
                     };
-                    out[second_param] = sel.new_op;
+                    output_bytes[second_param] = sel.new_op;
                     let p2: u64 = match sel.new_op == 0x0fu8 {
                         true -> {
-                            out[second_param + 1u64] = 0xafu8;
+                            output_bytes[second_param + 1u64] = 0xafu8;
                             second_param + 2u64
                         },
                         false -> second_param + 1u64
                     };
-                    let p3: u64 = |codec|::emit_mem_addr_into(load.addr, sel.new_reg & 7u8, @mutable out[..], p2);
-                    append_rule_c_immediate(out, p3, bytes, modrm_idx + 1u64, imm_len)
+                    let p3: u64 = |codec|::emit_mem_addr_into(load.addr, sel.new_reg & 7u8, @mutable output_bytes[..], p2);
+                    append_rule_c_immediate(output_bytes, p3, bytes, modrm_idx + 1u64, immediate_length)
                 }
             }
         }
@@ -260,18 +261,18 @@ machine fold_rule_c_with_modrm(
     rex: u8,
     operation: u8,
     modrm_idx: u64,
-    imm_len: u64,
-    dst_dead_after: bool8
+    immediate_length: u64,
+    destination_dead_after: bool8
 ) -> |codec|::EncodedInsn16
-    requires imm_len <= 4u64
+    requires immediate_length <= 4u64
 {
-    mutable out: [u8; 16];
-    let outcome: |codec|::EncodedInsn16 = match modrm_idx >= bytes.length || bytes.length - modrm_idx != 1u64 + imm_len {
-        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+    mutable output_bytes: [u8; 16];
+    let outcome: |codec|::EncodedInsn16 = match modrm_idx >= bytes.length || bytes.length - modrm_idx != 1u64 + immediate_length {
+        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
         false -> {
             let modrm: u8 = bytes[modrm_idx];
             match (modrm >> 6u8) != 3u8 {
-                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
                 false -> {
                     let rex_r: u8 = (rex >> 2u8) & 1u8;
                     let rex_b: u8 = rex & 1u8;
@@ -283,8 +284,8 @@ machine fold_rule_c_with_modrm(
                     };
                     // `mov mem, %tmp; test %tmp, %tmp` -> `cmp $0, mem` (`0x83 /7 0x00`).
                     match operation == 0x85u8 && register == load.dst && rm == load.dst {
-                        true -> emit_rule_c_test_zero(load, rex_w_bit, dst_dead_after),
-                        false -> emit_rule_c_alu_or_cmp(load, bytes, operation, register, rm, rex_w_bit, modrm_idx, imm_len, dst_dead_after)
+                        true -> emit_rule_c_test_zero(load, rex_w_bit, destination_dead_after),
+                        false -> emit_rule_c_alu_or_cmp(load, bytes, operation, register, rm, rex_w_bit, modrm_idx, immediate_length, destination_dead_after)
                     }
                 }
             }
@@ -299,39 +300,39 @@ public machine try_fold_mov_into_alu_or_cmp(
     bytes: @[u8],
     dst_dead_after: bool8
 ) -> |codec|::EncodedInsn16 {
-    mutable out: [u8; 16];
+    mutable output_bytes: [u8; 16];
     let outcome: |codec|::EncodedInsn16 = match !load.matched || bytes.length < 2u64 {
-        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
         false -> {
             let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
             let rex: u8 = match has_rex {
                 true -> bytes[0u64],
                 false -> 0u8
             };
-            let op_idx: u64 = match has_rex {
+            let operation_index: u64 = match has_rex {
                 true -> 1u64,
                 false -> 0u64
             };
             let is_64: bool8 = (rex & 0x08u8) != 0u8;
-            match is_64 != load.is_64 || op_idx >= bytes.length {
-                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+            match is_64 != load.is_64 || operation_index >= bytes.length {
+                true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
                 false -> {
-                    let operation: u8 = bytes[op_idx];
-                    let after_op: u64 = op_idx + 1u64;
-                    let is_two_byte_imul: bool8 = operation == 0x0fu8 && after_op < bytes.length && bytes[after_op] == 0xafu8;
+                    let operation: u8 = bytes[operation_index];
+                    let after_operation: u64 = operation_index + 1u64;
+                    let is_two_byte_imul: bool8 = operation == 0x0fu8 && after_operation < bytes.length && bytes[after_operation] == 0xafu8;
                     match operation == 0x0fu8 && !is_two_byte_imul {
-                        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
+                        true -> |codec|::EncodedInsn16 { len: 0u8, bytes: output_bytes },
                         false -> {
                             let modrm_idx: u64 = match is_two_byte_imul {
-                                true -> after_op + 1u64,
-                                false -> after_op
+                                true -> after_operation + 1u64,
+                                false -> after_operation
                             };
-                            let imm_len: u64 = match operation {
+                            let immediate_length: u64 = match operation {
                                 0x6bu8 -> 1u64,
                                 0x69u8 -> 4u64,
                                 _ -> 0u64
                             };
-                            fold_rule_c_with_modrm(load, bytes, rex, operation, modrm_idx, imm_len, dst_dead_after)
+                            fold_rule_c_with_modrm(load, bytes, rex, operation, modrm_idx, immediate_length, dst_dead_after)
                         }
                     }
                 }
@@ -347,6 +348,6 @@ public machine fold_mov_into_alu_or_cmp_pair(
     live_gpr_after: u16
 ) -> |codec|::EncodedInsn16 {
     let load: GprMemLoadResult = match_mov_mem_to_gpr(load_bytes);
-    let dst_dead_after: bool8 = load.matched && load.dst != 4u8 && load.dst < 16u8 && (live_gpr_after & (1u16 << (load.dst as u16))) == 0u16;
-    try_fold_mov_into_alu_or_cmp(load, consumer_bytes, dst_dead_after)
+    let destination_dead_after: bool8 = load.matched && load.dst != 4u8 && load.dst < 16u8 && (live_gpr_after & (1u16 << (load.dst as u16))) == 0u16;
+    try_fold_mov_into_alu_or_cmp(load, consumer_bytes, destination_dead_after)
 }

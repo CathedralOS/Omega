@@ -3699,14 +3699,17 @@ fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosi
     };
     let parameter = location(1);
     let arrival = location(2);
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace::parameter(parameter.root, 0, access, ty),
+            DescriptorPlace::parameter(parameter.root, 0, access, structural_type_id),
             DescriptorPlace::arrival(arrival.root, access),
         ],
-        BTreeMap::from([(parameter.root, ty), (arrival.root, ty)]),
+        BTreeMap::from([
+            (parameter.root, structural_type_id),
+            (arrival.root, structural_type_id),
+        ]),
         BTreeSet::new(),
     );
     let target = (semantic_vocabulary::BlockId::new(2).unwrap(), 0);
@@ -4652,13 +4655,13 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
     let preparation = BoundaryMachineId::new(1).unwrap();
     let other_preparation = BoundaryMachineId::new(2).unwrap();
     let identity = MachineId::new(1).unwrap();
-    let ty = StructuralTypeDeclaration {
+    let value_type = StructuralTypeDeclaration {
         shape: StructuralTypeShape::BorrowingOpaque {
             lifetime_count: 1.try_into().unwrap(),
         },
         ..scalar_type(1)
     };
-    let id = ty.id;
+    let id = value_type.id;
     let machine = bare_machine(
         identity,
         vec![DescriptorPlace::parameter(
@@ -4670,7 +4673,7 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
         [(owner.root, id)].into(),
         BTreeSet::new(),
     );
-    let types = [ty];
+    let types = [value_type];
     let graph = [machine];
     let machine = &graph[0];
     let dataflow =

@@ -1,4 +1,4 @@
-use byte_store_fusion.omg as bsf;
+use byte_store_fusion.omg;
 
 public trait ByteStoreFusionTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_byte_store_fusion_test<const Test: ByteStoreFusionTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -27,14 +27,14 @@ machine assert_true(
 }
 
 machine mk_shift(
-    inst_id: u32,
+    instruction_id: u32,
     word: u32,
     shift: u64,
-    out_vreg: u32
-) -> |bsf|::BsfRow {
-    |bsf|::BsfRow {
-        inst_id: inst_id,
-        kind: |bsf|::BSF_KIND_SHIFT_RIGHT_U64_IMM,
+    output_virtual_register: u32
+) -> |byte_store_fusion|::BsfRow {
+    |byte_store_fusion|::BsfRow {
+        inst_id: instruction_id,
+        kind: |byte_store_fusion|::BSF_KIND_SHIFT_RIGHT_U64_IMM,
         byte_size: 8u8,
         byte_offset: 0u32,
         scale: 1u8,
@@ -42,10 +42,10 @@ machine mk_shift(
         imm_valid: true,
         operand_count: 2u8,
         op0_vreg: word,
-        op1_vreg: out_vreg,
+        op1_vreg: output_virtual_register,
         op2_vreg: 0u32,
         has_def: true,
-        def_vreg: out_vreg,
+        def_vreg: output_virtual_register,
         op_multi_def: false,
         has_fixed_tied_or_early_clobber: false,
         has_edges: false,
@@ -64,14 +64,14 @@ machine mk_shift(
 }
 
 machine mk_byte_store(
-    inst_id: u32,
+    instruction_id: u32,
     base: u32,
     offset: u32,
-    val_vreg: u32
-) -> |bsf|::BsfRow {
-    |bsf|::BsfRow {
-        inst_id: inst_id,
-        kind: |bsf|::BSF_KIND_STORE,
+    value_virtual_register: u32
+) -> |byte_store_fusion|::BsfRow {
+    |byte_store_fusion|::BsfRow {
+        inst_id: instruction_id,
+        kind: |byte_store_fusion|::BSF_KIND_STORE,
         byte_size: 1u8,
         byte_offset: offset,
         scale: 1u8,
@@ -79,7 +79,7 @@ machine mk_byte_store(
         imm_valid: false,
         operand_count: 2u8,
         op0_vreg: base,
-        op1_vreg: val_vreg,
+        op1_vreg: value_virtual_register,
         op2_vreg: 0u32,
         has_def: false,
         def_vreg: 0u32,
@@ -101,16 +101,16 @@ machine mk_byte_store(
 }
 
 machine mk_acc(
-    inst_id: u32
-) -> |bsf|::BsfAccess {
-    |bsf|::BsfAccess {
-        inst_id: inst_id,
+    instruction_id: u32
+) -> |byte_store_fusion|::BsfAccess {
+    |byte_store_fusion|::BsfAccess {
+        inst_id: instruction_id,
         is_operation_origin: true,
         op_id: 1u32,
         place_id: 1u32,
         byte_offset: 0u32,
         byte_count: 1u32,
-        role: |bsf|::BSF_ROLE_WRITE_BYTE_SEQUENCE
+        role: |byte_store_fusion|::BSF_ROLE_WRITE_BYTE_SEQUENCE
     }
 }
 
@@ -118,9 +118,9 @@ public machine test_fuse_guards_sunk_store_obligations_and_early_clobber()
     satisfies ByteStoreFusionTests::run
     crashes? Trap
 {
-    mutable zext: |bsf|::BsfRow = mk_shift(7u32, 1u32, 0u64, 13u32);
-    zext.kind = |bsf|::BSF_KIND_ZERO_EXTEND_U8;
-    let clean: [|bsf|::BsfRow; 8] = [
+    mutable zext: |byte_store_fusion|::BsfRow = mk_shift(7u32, 1u32, 0u64, 13u32);
+    zext.kind = |byte_store_fusion|::BSF_KIND_ZERO_EXTEND_U8;
+    let clean: [|byte_store_fusion|::BsfRow; 8] = [
         mk_shift(1u32, 1u32, 24u64, 10u32),
         mk_byte_store(2u32, 0u32, 0u32, 10u32),
         mk_shift(3u32, 1u32, 16u64, 11u32),
@@ -130,20 +130,20 @@ public machine test_fuse_guards_sunk_store_obligations_and_early_clobber()
         zext,
         mk_byte_store(8u32, 0u32, 3u32, 13u32)
     ];
-    let accs: [|bsf|::BsfAccess; 4] = [mk_acc(2u32), mk_acc(4u32), mk_acc(6u32), mk_acc(8u32)];
-    let ok_res: |bsf|::BsfWordMatch = |bsf|::bsf_match_word(@clean[..], @accs[..], 1u64);
-    assert_true(ok_res.matched && ok_res.width == 4u8 && ok_res.word_vreg == 1u32);
-    assert_true(ok_res.reverse_kind == |bsf|::BSF_KIND_SWAP_BYTES_U32);
-    assert_true(ok_res.first_pos == 1u64 && ok_res.last_pos == 7u64);
+    let accs: [|byte_store_fusion|::BsfAccess; 4] = [mk_acc(2u32), mk_acc(4u32), mk_acc(6u32), mk_acc(8u32)];
+    let success_result: |byte_store_fusion|::BsfWordMatch = |byte_store_fusion|::bsf_match_word(@clean[..], @accs[..], 1u64);
+    assert_true(success_result.matched && success_result.width == 4u8 && success_result.word_vreg == 1u32);
+    assert_true(success_result.reverse_kind == |byte_store_fusion|::BSF_KIND_SWAP_BYTES_U32);
+    assert_true(success_result.first_pos == 1u64 && success_result.last_pos == 7u64);
 
     // Negative twin 1: sinking an obligation-bearing byte store across intervening work is rejected.
-    mutable obl_work: [|bsf|::BsfRow; 8] = clean;
+    mutable obl_work: [|byte_store_fusion|::BsfRow; 8] = clean;
     obl_work[1u64].has_obligations = true;
     obl_work[2u64].has_work = true;
-    assert_true(!|bsf|::bsf_match_word(@obl_work[..], @accs[..], 1u64).matched);
+    assert_true(!|byte_store_fusion|::bsf_match_word(@obl_work[..], @accs[..], 1u64).matched);
 
     // Negative twin 2: early-clobber / fixed / tied operand is rejected.
-    mutable ec: [|bsf|::BsfRow; 8] = clean;
+    mutable ec: [|byte_store_fusion|::BsfRow; 8] = clean;
     ec[1u64].has_fixed_tied_or_early_clobber = true;
-    assert_true(!|bsf|::bsf_match_word(@ec[..], @accs[..], 1u64).matched);
+    assert_true(!|byte_store_fusion|::bsf_match_word(@ec[..], @accs[..], 1u64).matched);
 }

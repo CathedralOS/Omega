@@ -1,7 +1,7 @@
 // Adapter/locator parsing and text report rendering for read-only package-source inspection.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{request.rs, report.rs}` 1:1.
 
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const ADAPTER_LOCAL: u8 = 0u8;
 public const ADAPTER_GIT: u8 = 1u8;
@@ -23,17 +23,17 @@ public data ParsedSourceRequest [copy] {
 }
 
 public data SourceInspectionReport [copy] {
-    source_kind: |ren|::TextSpan;
-    locator: |ren|::TextSpan;
+    source_kind: |rendering|::TextSpan;
+    locator: |rendering|::TextSpan;
     has_transport_profile: bool8;
-    transport_profile: |ren|::TextSpan;
+    transport_profile: |rendering|::TextSpan;
     has_requested_rev: bool8;
-    requested_rev: |ren|::TextSpan;
+    requested_rev: |rendering|::TextSpan;
     has_resolved_commit: bool8;
-    resolved_commit: |ren|::TextSpan;
+    resolved_commit: |rendering|::TextSpan;
     has_resolved_tree: bool8;
-    resolved_tree: |ren|::TextSpan;
-    content_identity: |ren|::TextSpan;
+    resolved_tree: |rendering|::TextSpan;
+    content_identity: |rendering|::TextSpan;
     file_count: u64;
     byte_count: u64;
 }
@@ -44,10 +44,10 @@ public machine parse_source_adapter(
 ) -> u8 {
     let kw_local: [u8; 5] = "local";
     let kw_git: [u8; 3] = "git";
-    let outcome: u8 = match |ren|::bytes_eq(value, @kw_local[..]) {
+    let outcome: u8 = match |rendering|::bytes_eq(value, @kw_local[..]) {
         true -> ADAPTER_LOCAL,
         _ ->
-            match |ren|::bytes_eq(value, @kw_git[..]) {
+            match |rendering|::bytes_eq(value, @kw_git[..]) {
                 true -> ADAPTER_GIT,
                 _ -> ADAPTER_UNSUPPORTED
             }
@@ -91,7 +91,7 @@ machine starts_with_bytes(
 ) -> bool8 {
     transition bytes.length >= prefix.length {
         false -> false,
-        _ -> |ren|::bytes_eq(@bytes[0u64..prefix.length], prefix)
+        _ -> |rendering|::bytes_eq(@bytes[0u64..prefix.length], prefix)
     }
 }
 
@@ -179,15 +179,18 @@ public machine parse_package_source_request(
 }
 
 machine add_req_measure(
-    accumulator: |ren|::RenderMeasureResult,
+    accumulator: |rendering|::RenderMeasureResult,
     delta: u64
-) -> |ren|::RenderMeasureResult {
-    let outcome: |ren|::RenderMeasureResult = match accumulator.status != |ren|::RENDER_OK {
+) -> |rendering|::RenderMeasureResult {
+    let outcome: |rendering|::RenderMeasureResult = match accumulator.status != |rendering|::RENDER_OK {
         true -> accumulator,
         false -> {
             match delta <= 18446744073709551615u64 - accumulator.bytes {
-                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
-                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
+                true -> |rendering|::RenderMeasureResult {
+                        status: |rendering|::RENDER_OK,
+                        bytes: accumulator.bytes + delta
+                    },
+                false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
     };
@@ -195,45 +198,45 @@ machine add_req_measure(
 }
 
 machine measure_opt_row(
-    accumulator: |ren|::RenderMeasureResult,
-    label_len: u64,
+    accumulator: |rendering|::RenderMeasureResult,
+    label_length: u64,
     present: bool8,
     pool: @[u8],
-    sp: |ren|::TextSpan
-) -> |ren|::RenderMeasureResult {
-    let outcome: |ren|::RenderMeasureResult = match !present {
+    text_span: |rendering|::TextSpan
+) -> |rendering|::RenderMeasureResult {
+    let outcome: |rendering|::RenderMeasureResult = match !present {
         true -> accumulator,
         _ ->
-            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
-                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
-                _ -> add_req_measure(add_req_measure(add_req_measure(accumulator, label_len), sp.len), 1u64)
+            match text_span.start <= pool.length && text_span.len <= pool.length - text_span.start {
+                false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+                _ -> add_req_measure(add_req_measure(add_req_measure(accumulator, label_length), text_span.len), 1u64)
             }
     };
     outcome
 }
 
 machine render_opt_row(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     pool: @[u8],
-    sp: |ren|::TextSpan
+    text_span: |rendering|::TextSpan
 ) -> u8 {
     let outcome: u8 = match !present {
-        true -> |ren|::RENDER_OK,
+        true -> |rendering|::RENDER_OK,
         _ ->
-            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
-                false -> |ren|::RENDER_ERR_CAPACITY,
+            match text_span.start <= pool.length && text_span.len <= pool.length - text_span.start {
+                false -> |rendering|::RENDER_ERR_CAPACITY,
                 _ -> {
-                    let s0: u8 = |ren|::writer_push(writer, buffer, label);
-                    let s1: u8 = match s0 == |ren|::RENDER_OK {
-                        true -> |ren|::writer_push(writer, buffer, @pool[sp.start..sp.start + sp.len]),
-                        _ -> s0
+                    let label_write_status: u8 = |rendering|::writer_push(writer, buffer, label);
+                    let pool_write_status: u8 = match label_write_status == |rendering|::RENDER_OK {
+                        true -> |rendering|::writer_push(writer, buffer, @pool[text_span.start..text_span.start + text_span.len]),
+                        _ -> label_write_status
                     };
-                    match s1 == |ren|::RENDER_OK {
-                        true -> |ren|::writer_push_byte(writer, buffer, 10u8),
-                        _ -> s1
+                    match pool_write_status == |rendering|::RENDER_OK {
+                        true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
+                        _ -> pool_write_status
                     }
                 }
             }
@@ -243,12 +246,12 @@ machine render_opt_row(
 
 // Mirrors `PackageSourceInspection::to_text` atomically.
 public machine render_source_inspection_report(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     report: @SourceInspectionReport
 ) -> u8 {
-    let hdr: [u8; 26] = "package source inspection\n";
+    let header: [u8; 26] = "package source inspection\n";
     let l_kind: [u8; 13] = "source kind: ";
     let l_loc: [u8; 9] = "locator: ";
     let l_tp: [u8; 19] = "transport profile: ";
@@ -259,72 +262,99 @@ public machine render_source_inspection_report(
     let l_files: [u8; 7] = "files: ";
     let l_bytes: [u8; 7] = "bytes: ";
 
-    let m0: |ren|::RenderMeasureResult = |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: 26u64 };
-    let m1: |ren|::RenderMeasureResult = measure_opt_row(m0, 13u64, true, pool, report.source_kind);
-    let m2: |ren|::RenderMeasureResult = measure_opt_row(m1, 9u64, true, pool, report.locator);
-    let m3: |ren|::RenderMeasureResult = measure_opt_row(m2, 19u64, report.has_transport_profile, pool, report.transport_profile);
-    let m4: |ren|::RenderMeasureResult = measure_opt_row(m3, 15u64, report.has_requested_rev, pool, report.requested_rev);
-    let m5: |ren|::RenderMeasureResult = measure_opt_row(m4, 17u64, report.has_resolved_commit, pool, report.resolved_commit);
-    let m6: |ren|::RenderMeasureResult = measure_opt_row(m5, 15u64, report.has_resolved_tree, pool, report.resolved_tree);
-    let m7: |ren|::RenderMeasureResult = measure_opt_row(m6, 18u64, true, pool, report.content_identity);
-    let m8: |ren|::RenderMeasureResult = add_req_measure(m7, 7u64 + |ren|::measure_u64_bytes(report.file_count) + 1u64);
-    let total: |ren|::RenderMeasureResult = add_req_measure(m8, 7u64 + |ren|::measure_u64_bytes(report.byte_count) + 1u64);
+    let render_measure_result: |rendering|::RenderMeasureResult = |rendering|::RenderMeasureResult { status: |rendering|::RENDER_OK, bytes: 26u64 };
+    let render_measure_result_2: |rendering|::RenderMeasureResult = measure_opt_row(render_measure_result, 13u64, true, pool, report.source_kind);
+    let render_measure_result_3: |rendering|::RenderMeasureResult = measure_opt_row(render_measure_result_2, 9u64, true, pool, report.locator);
+    let render_measure_result_4: |rendering|::RenderMeasureResult = measure_opt_row(
+        render_measure_result_3,
+        19u64,
+        report.has_transport_profile,
+        pool,
+        report.transport_profile
+    );
+    let render_measure_result_5: |rendering|::RenderMeasureResult = measure_opt_row(
+        render_measure_result_4,
+        15u64,
+        report.has_requested_rev,
+        pool,
+        report.requested_rev
+    );
+    let render_measure_result_6: |rendering|::RenderMeasureResult = measure_opt_row(
+        render_measure_result_5,
+        17u64,
+        report.has_resolved_commit,
+        pool,
+        report.resolved_commit
+    );
+    let render_measure_result_7: |rendering|::RenderMeasureResult = measure_opt_row(
+        render_measure_result_6,
+        15u64,
+        report.has_resolved_tree,
+        pool,
+        report.resolved_tree
+    );
+    let render_measure_result_8: |rendering|::RenderMeasureResult = measure_opt_row(render_measure_result_7, 18u64, true, pool, report.content_identity);
+    let render_measure_result_9: |rendering|::RenderMeasureResult = add_req_measure(
+        render_measure_result_8,
+        7u64 + |rendering|::measure_u64_bytes(report.file_count) + 1u64
+    );
+    let total: |rendering|::RenderMeasureResult = add_req_measure(render_measure_result_9, 7u64 + |rendering|::measure_u64_bytes(report.byte_count) + 1u64);
 
-    let outcome: u8 = match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
-        true -> |ren|::RENDER_ERR_CAPACITY,
+    let outcome: u8 = match total.status != |rendering|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
+        true -> |rendering|::RENDER_ERR_CAPACITY,
         _ -> {
-            let s0: u8 = |ren|::writer_push(writer, buffer, @hdr[..]);
-            let s1: u8 = match s0 == |ren|::RENDER_OK {
+            let header_write_status: u8 = |rendering|::writer_push(writer, buffer, @header[..]);
+            let source_kind_row_status: u8 = match header_write_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_kind[..], true, pool, report.source_kind),
-                _ -> s0
+                _ -> header_write_status
             };
-            let s2: u8 = match s1 == |ren|::RENDER_OK {
+            let locator_row_status: u8 = match source_kind_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_loc[..], true, pool, report.locator),
-                _ -> s1
+                _ -> source_kind_row_status
             };
-            let s3: u8 = match s2 == |ren|::RENDER_OK {
+            let transport_profile_row_status: u8 = match locator_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_tp[..], report.has_transport_profile, pool, report.transport_profile),
-                _ -> s2
+                _ -> locator_row_status
             };
-            let s4: u8 = match s3 == |ren|::RENDER_OK {
+            let requested_revision_row_status: u8 = match transport_profile_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_rev[..], report.has_requested_rev, pool, report.requested_rev),
-                _ -> s3
+                _ -> transport_profile_row_status
             };
-            let s5: u8 = match s4 == |ren|::RENDER_OK {
+            let resolved_commit_row_status: u8 = match requested_revision_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_com[..], report.has_resolved_commit, pool, report.resolved_commit),
-                _ -> s4
+                _ -> requested_revision_row_status
             };
-            let s6: u8 = match s5 == |ren|::RENDER_OK {
+            let resolved_tree_row_status: u8 = match resolved_commit_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_tr[..], report.has_resolved_tree, pool, report.resolved_tree),
-                _ -> s5
+                _ -> resolved_commit_row_status
             };
-            let s7: u8 = match s6 == |ren|::RENDER_OK {
+            let content_identity_row_status: u8 = match resolved_tree_row_status == |rendering|::RENDER_OK {
                 true -> render_opt_row(writer, buffer, @l_cid[..], true, pool, report.content_identity),
-                _ -> s6
+                _ -> resolved_tree_row_status
             };
-            let s8: u8 = match s7 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push(writer, buffer, @l_files[..]),
-                _ -> s7
+            let files_label_write_status: u8 = match content_identity_row_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push(writer, buffer, @l_files[..]),
+                _ -> content_identity_row_status
             };
-            let s9: u8 = match s8 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_u64(writer, buffer, report.file_count),
-                _ -> s8
+            let file_count_write_status: u8 = match files_label_write_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_u64(writer, buffer, report.file_count),
+                _ -> files_label_write_status
             };
-            let s10: u8 = match s9 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
-                _ -> s9
+            let byte_10_write_status: u8 = match file_count_write_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
+                _ -> file_count_write_status
             };
-            let s11: u8 = match s10 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push(writer, buffer, @l_bytes[..]),
-                _ -> s10
+            let bytes_label_write_status: u8 = match byte_10_write_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push(writer, buffer, @l_bytes[..]),
+                _ -> byte_10_write_status
             };
-            let s12: u8 = match s11 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_u64(writer, buffer, report.byte_count),
-                _ -> s11
+            let byte_count_write_status: u8 = match bytes_label_write_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_u64(writer, buffer, report.byte_count),
+                _ -> bytes_label_write_status
             };
-            match s12 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
-                _ -> s12
+            match byte_count_write_status == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
+                _ -> byte_count_write_status
             }
         }
     };

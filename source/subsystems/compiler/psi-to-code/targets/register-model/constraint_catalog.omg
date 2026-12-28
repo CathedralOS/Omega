@@ -5,12 +5,12 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/constraint_catalog.rs`
 // and `derived_rows.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_target}/target_profile.omg as tp;
-use register_vocabulary.omg as rv;
-use identities.omg as id;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/target_profile.omg;
+use register_vocabulary.omg;
+use identities.omg;
 
 // RegisterConstraintFamily tags (0..=4).
 public const CONSTRAINT_FAMILY_CALL: u8 = 0u8;
@@ -66,10 +66,10 @@ public data RegisterOperandConstraint [copy] {
 public data RegisterInstructionConstraint [copy] {
     id: u16;
     key: RegisterConstraintKey;
-    operands: |rv|::SliceRange;
-    implicit_uses: |rv|::SliceRange;
-    implicit_defs: |rv|::SliceRange;
-    clobbers: |rv|::SliceRange;
+    operands: |register_vocabulary|::SliceRange;
+    implicit_uses: |register_vocabulary|::SliceRange;
+    implicit_defs: |register_vocabulary|::SliceRange;
+    clobbers: |register_vocabulary|::SliceRange;
 }
 
 public data ConstraintCatalogResult [copy] {
@@ -133,14 +133,14 @@ public machine encode_constraint_key(
     out: @mutable [u8],
     position: u64,
     key: RegisterConstraintKey
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match key.family > CONSTRAINT_FAMILY_INSTRUCTION {
-        true -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match key.family > CONSTRAINT_FAMILY_INSTRUCTION {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, key.family);
-            match !w1.ok {
-                true -> w1,
-                false -> |cb|::write_u32(out, w1.next_pos, key.variant)
+            let after_writing_key_family: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, key.family);
+            match !after_writing_key_family.ok {
+                true -> after_writing_key_family,
+                false -> |codec_bytes|::write_u32(out, after_writing_key_family.next_pos, key.variant)
             }
         }
     };
@@ -204,7 +204,7 @@ machine fail_cc(
         bad_constraint: cid,
         bad_detail: detail,
         bad_key: key,
-        identity: |af|::digest32_zero()
+        identity: |aarch64_features|::digest32_zero()
     }
 }
 
@@ -358,16 +358,16 @@ machine operands_strictly_sorted(
     }
 
     machine walk(
-        ops: @[RegisterOperandConstraint],
+        operands: @[RegisterOperandConstraint],
         operand_index: u64
     ) -> bool8
-        requires ops.length >= 2u64 && operand_index <= ops.length - 1u64
-        terminates by ops.length - operand_index
+        requires operands.length >= 2u64 && operand_index <= operands.length - 1u64
+        terminates by operands.length - operand_index
     {
-        let outcome: bool8 = match operand_index < ops.length - 1u64 {
+        let outcome: bool8 = match operand_index < operands.length - 1u64 {
             true -> {
-                match ops[operand_index].operand < ops[operand_index + 1u64].operand {
-                    true -> walk(ops, operand_index + 1u64),
+                match operands[operand_index].operand < operands[operand_index + 1u64].operand {
+                    true -> walk(operands, operand_index + 1u64),
                     false -> false
                 }
             },
@@ -394,18 +394,18 @@ public machine find_operand_sorted(
     outcome
 
     machine bsearch(
-        ops: @[RegisterOperandConstraint],
+        operands: @[RegisterOperandConstraint],
         target: u16,
         low_index: u64,
         high_index: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= ops.length
+        requires low_index <= high_index && high_index <= operands.length
         terminates by high_index - low_index
     {
         let outcome: u64 = match low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let operand_value: u16 = ops[mid_index].operand;
+                let operand_value: u16 = operands[mid_index].operand;
                 match operand_value == target {
                     true -> mid_index,
                     false -> {
@@ -413,21 +413,21 @@ public machine find_operand_sorted(
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 match next_low <= high_index && high_index - next_low < high_index - low_index {
-                                    true -> bsearch(ops, target, next_low, high_index),
-                                    false -> ops.length
+                                    true -> bsearch(operands, target, next_low, high_index),
+                                    false -> operands.length
                                 }
                             },
                             false -> {
                                 match low_index <= mid_index && mid_index - low_index < high_index - low_index {
-                                    true -> bsearch(ops, target, low_index, mid_index),
-                                    false -> ops.length
+                                    true -> bsearch(operands, target, low_index, mid_index),
+                                    false -> operands.length
                                 }
                             }
                         }
                     }
                 }
             },
-            false -> ops.length
+            false -> operands.length
         };
         outcome
     }
@@ -522,7 +522,7 @@ public machine find_row_matching_sorted(
 
 machine class_has_allocatable_view(
     class_views: @[u16],
-    model_views: @[|rv|::RegisterView],
+    model_views: @[|register_vocabulary|::RegisterView],
     class_view_index: u64
 ) -> bool8
     requires class_view_index <= class_views.length
@@ -549,10 +549,10 @@ machine check_constraint_unit_set(
     cid: u16,
     set: @[u16],
     unit_count: u64,
-    non_canon_err: u8
+    non_canon_error: u8
 ) -> ConstraintCatalogResult {
-    let outcome: ConstraintCatalogResult = match !|rv|::u16_slice_is_strictly_sorted(set) {
-        true -> fail_cc(non_canon_err, cid, 0u16, zero_key()),
+    let outcome: ConstraintCatalogResult = match !|register_vocabulary|::u16_slice_is_strictly_sorted(set) {
+        true -> fail_cc(non_canon_error, cid, 0u16, zero_key()),
         false -> walk(cid, set, unit_count, 0u64)
     };
     outcome
@@ -582,19 +582,19 @@ machine check_constraint_unit_set(
 
 machine check_def_clobber_disjoint(
     cid: u16,
-    defs: @[u16],
+    definitions: @[u16],
     clobbers: @[u16],
-    def_index: u64
+    definition_index: u64
 ) -> ConstraintCatalogResult
-    requires def_index <= defs.length
-    terminates by defs.length - def_index
+    requires definition_index <= definitions.length
+    terminates by definitions.length - definition_index
 {
-    let outcome: ConstraintCatalogResult = match def_index < defs.length {
+    let outcome: ConstraintCatalogResult = match definition_index < definitions.length {
         true -> {
-            let unit_id: u16 = defs[def_index];
-            match |rv|::u16_slice_contains_sorted(clobbers, unit_id) {
+            let unit_id: u16 = definitions[definition_index];
+            match |register_vocabulary|::u16_slice_contains_sorted(clobbers, unit_id) {
                 true -> fail_cc(CCAT_ERR_DEF_CLOBBER_OVERLAP, cid, unit_id, zero_key()),
-                false -> check_def_clobber_disjoint(cid, defs, clobbers, def_index + 1u64)
+                false -> check_def_clobber_disjoint(cid, definitions, clobbers, definition_index + 1u64)
             }
         },
         false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
@@ -603,7 +603,7 @@ machine check_def_clobber_disjoint(
 }
 
 public machine compute_register_constraint_catalog_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     physical_identity: @[u8; 32],
     architecture: u8,
@@ -612,29 +612,48 @@ public machine compute_register_constraint_catalog_identity(
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    let outcome: ConstraintCatalogResult = match architecture > |tp|::ARCH_RISCV64 {
+    let outcome: ConstraintCatalogResult = match architecture > |target_profile|::ARCH_RISCV64 {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         false -> {
-            let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @physical_identity[..]);
-            match !w0.ok {
+            let after_writing_physical_identity: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(scratch, 0u64, @physical_identity[..]);
+            match !after_writing_physical_identity.ok {
                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                 false -> {
-                    let w1: |cb|::WriteResult = |cb|::write_byte(scratch, w0.next_pos, architecture);
-                    match !w1.ok {
+                    let after_writing_architecture: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                        scratch,
+                        after_writing_physical_identity.next_pos,
+                        architecture
+                    );
+                    match !after_writing_architecture.ok {
                         true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                         false -> {
-                            let w2: |cb|::WriteResult = |cb|::write_u64(scratch, w1.next_pos, required.length);
-                            let w3: |cb|::WriteResult = encode_keys(scratch, w2, required, 0u64);
-                            match !w3.ok {
+                            let after_writing_required_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                                scratch,
+                                after_writing_architecture.next_pos,
+                                required.length
+                            );
+                            let field_write_3: |codec_bytes|::WriteResult = encode_keys(scratch, after_writing_required_length, required, 0u64);
+                            match !field_write_3.ok {
                                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                                 false -> {
-                                    let w4: |cb|::WriteResult = |cb|::write_u64(scratch, w3.next_pos, constraints.length);
-                                    let w5: |cb|::WriteResult = encode_rows(scratch, w4, constraints, operand_pool, unit_pool, 0u64);
-                                    match !w5.ok || w5.next_pos > scratch.length {
+                                    let after_writing_constraints_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                                        scratch,
+                                        field_write_3.next_pos,
+                                        constraints.length
+                                    );
+                                    let field_write_5: |codec_bytes|::WriteResult = encode_rows(
+                                        scratch,
+                                        after_writing_constraints_length,
+                                        constraints,
+                                        operand_pool,
+                                        unit_pool,
+                                        0u64
+                                    );
+                                    match !field_write_5.ok || field_write_5.next_pos > scratch.length {
                                         true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                                         false -> {
                                             let domain: [u8; 46] = "omega.register-constraint-catalog-identity.v1\0";
-                                            let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+                                            let dig: [u8; 32] = |identities|::domain_digest(enc, @domain[..], @scratch[0u64..field_write_5.next_pos]);
                                             ConstraintCatalogResult {
                                                 error: CCAT_OK,
                                                 bad_constraint: 0u16,
@@ -655,76 +674,80 @@ public machine compute_register_constraint_catalog_identity(
     outcome
 
     machine encode_keys(
-        out: @mutable [u8],
-        current: |cb|::WriteResult,
+        output_bytes: @mutable [u8],
+        current: |codec_bytes|::WriteResult,
         keys: @[RegisterConstraintKey],
         key_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires key_index <= keys.length
         terminates by keys.length - key_index
     {
-        let outcome: |cb|::WriteResult = match !current.ok || key_index >= keys.length {
+        let outcome: |codec_bytes|::WriteResult = match !current.ok || key_index >= keys.length {
             true -> current,
             false -> {
-                let writer: |cb|::WriteResult = encode_constraint_key(out, current.next_pos, keys[key_index]);
-                encode_keys(out, writer, keys, key_index + 1u64)
+                let writer: |codec_bytes|::WriteResult = encode_constraint_key(output_bytes, current.next_pos, keys[key_index]);
+                encode_keys(output_bytes, writer, keys, key_index + 1u64)
             }
         };
         outcome
     }
 
     machine encode_ops(
-        out: @mutable [u8],
-        current: |cb|::WriteResult,
-        ops: @[RegisterOperandConstraint],
+        output_bytes: @mutable [u8],
+        current: |codec_bytes|::WriteResult,
+        operands: @[RegisterOperandConstraint],
         operand_index: u64
-    ) -> |cb|::WriteResult
-        requires operand_index <= ops.length
-        terminates by ops.length - operand_index
+    ) -> |codec_bytes|::WriteResult
+        requires operand_index <= operands.length
+        terminates by operands.length - operand_index
     {
-        let outcome: |cb|::WriteResult = match !current.ok || operand_index >= ops.length {
+        let outcome: |codec_bytes|::WriteResult = match !current.ok || operand_index >= operands.length {
             true -> current,
             false -> {
-                let operation: RegisterOperandConstraint = ops[operand_index];
-                match operation.access > OP_ACCESS_USE_DEF {
-                    true -> |cb|::WriteResult { ok: false, next_pos: current.next_pos },
+                let operand: RegisterOperandConstraint = operands[operand_index];
+                match operand.access > OP_ACCESS_USE_DEF {
+                    true -> |codec_bytes|::WriteResult { ok: false, next_pos: current.next_pos },
                     false -> {
-                        let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, operation.operand);
+                        let left: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, current.next_pos, operand.operand);
                         match !left.ok {
                             true -> left,
                             false -> {
-                                let right: |cb|::WriteResult = |cb|::write_byte(out, left.next_pos, operation.access);
+                                let right: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, left.next_pos, operand.access);
                                 match !right.ok {
                                     true -> right,
                                     false -> {
-                                        let count: |cb|::WriteResult = |cb|::write_u16(out, right.next_pos, operation.class_id);
+                                        let count: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, right.next_pos, operand.class_id);
                                         match !count.ok {
                                             true -> count,
                                             false -> {
-                                                let depth: |cb|::WriteResult = |id|::encode_optional_u16(
-                                                    out,
+                                                let depth: |codec_bytes|::WriteResult = |identities|::encode_optional_u16(
+                                                    output_bytes,
                                                     count.next_pos,
-                                                    operation.has_fixed_view,
-                                                    operation.fixed_view
+                                                    operand.has_fixed_view,
+                                                    operand.fixed_view
                                                 );
                                                 match !depth.ok {
                                                     true -> depth,
                                                     false -> {
-                                                        let entry: |cb|::WriteResult = |id|::encode_optional_u16(
-                                                            out,
+                                                        let entry: |codec_bytes|::WriteResult = |identities|::encode_optional_u16(
+                                                            output_bytes,
                                                             depth.next_pos,
-                                                            operation.has_tied_to,
-                                                            operation.tied_to
+                                                            operand.has_tied_to,
+                                                            operand.tied_to
                                                         );
                                                         match !entry.ok {
                                                             true -> entry,
                                                             false -> {
-                                                                let ec_b: u8 = match operation.early_clobber {
+                                                                let ec_b: u8 = match operand.early_clobber {
                                                                     true -> 1u8,
                                                                     false -> 0u8
                                                                 };
-                                                                let field_value: |cb|::WriteResult = |cb|::write_byte(out, entry.next_pos, ec_b);
-                                                                encode_ops(out, field_value, ops, operand_index + 1u64)
+                                                                let field_value: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                                                                    output_bytes,
+                                                                    entry.next_pos,
+                                                                    ec_b
+                                                                );
+                                                                encode_ops(output_bytes, field_value, operands, operand_index + 1u64)
                                                             }
                                                         }
                                                     }
@@ -743,64 +766,74 @@ public machine compute_register_constraint_catalog_identity(
     }
 
     machine encode_ops_range(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        range_value: |rv|::SliceRange,
+        range_value: |register_vocabulary|::SliceRange,
         op_pool: @[RegisterOperandConstraint]
-    ) -> |cb|::WriteResult {
-        let outcome: |cb|::WriteResult = match range_value.start <= range_value.end && range_value.end <= op_pool.length {
+    ) -> |codec_bytes|::WriteResult {
+        let outcome: |codec_bytes|::WriteResult = match range_value.start <= range_value.end && range_value.end <= op_pool.length {
             true -> {
-                let ops: @[RegisterOperandConstraint] = op_pool[range_value.start..range_value.end];
-                let c0: |cb|::WriteResult = |cb|::write_u64(out, position, ops.length);
-                encode_ops(out, c0, ops, 0u64)
+                let operands: @[RegisterOperandConstraint] = op_pool[range_value.start..range_value.end];
+                let after_writing_operand_count: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position, operands.length);
+                encode_ops(output_bytes, after_writing_operand_count, operands, 0u64)
             },
-            false -> |cb|::WriteResult { ok: false, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
         };
         outcome
     }
 
     machine encode_rows(
-        out: @mutable [u8],
-        current: |cb|::WriteResult,
+        output_bytes: @mutable [u8],
+        current: |codec_bytes|::WriteResult,
         rows: @[RegisterInstructionConstraint],
         op_pool: @[RegisterOperandConstraint],
         unit_pool: @[u16],
         row_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires row_index <= rows.length
         terminates by rows.length - row_index
     {
-        let outcome: |cb|::WriteResult = match !current.ok || row_index >= rows.length {
+        let outcome: |codec_bytes|::WriteResult = match !current.ok || row_index >= rows.length {
             true -> current,
             false -> {
                 let row: RegisterInstructionConstraint = rows[row_index];
-                let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, row.id);
+                let left: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, current.next_pos, row.id);
                 match !left.ok {
                     true -> left,
                     false -> {
-                        let right: |cb|::WriteResult = encode_constraint_key(out, left.next_pos, row.key);
+                        let right: |codec_bytes|::WriteResult = encode_constraint_key(output_bytes, left.next_pos, row.key);
                         match !right.ok {
                             true -> right,
                             false -> {
-                                let count: |cb|::WriteResult = encode_ops_range(out, right.next_pos, row.operands, op_pool);
+                                let count: |codec_bytes|::WriteResult = encode_ops_range(output_bytes, right.next_pos, row.operands, op_pool);
                                 match !count.ok {
                                     true -> count,
                                     false -> {
-                                        let depth: |cb|::WriteResult = |id|::encode_u16_range(out, count.next_pos, row.implicit_uses, unit_pool);
+                                        let depth: |codec_bytes|::WriteResult = |identities|::encode_u16_range(
+                                            output_bytes,
+                                            count.next_pos,
+                                            row.implicit_uses,
+                                            unit_pool
+                                        );
                                         match !depth.ok {
                                             true -> depth,
                                             false -> {
-                                                let entry: |cb|::WriteResult = |id|::encode_u16_range(out, depth.next_pos, row.implicit_defs, unit_pool);
+                                                let entry: |codec_bytes|::WriteResult = |identities|::encode_u16_range(
+                                                    output_bytes,
+                                                    depth.next_pos,
+                                                    row.implicit_defs,
+                                                    unit_pool
+                                                );
                                                 match !entry.ok {
                                                     true -> entry,
                                                     false -> {
-                                                        let field_value: |cb|::WriteResult = |id|::encode_u16_range(
-                                                            out,
+                                                        let field_value: |codec_bytes|::WriteResult = |identities|::encode_u16_range(
+                                                            output_bytes,
                                                             entry.next_pos,
                                                             row.clobbers,
                                                             unit_pool
                                                         );
-                                                        encode_rows(out, field_value, rows, op_pool, unit_pool, row_index + 1u64)
+                                                        encode_rows(output_bytes, field_value, rows, op_pool, unit_pool, row_index + 1u64)
                                                     }
                                                 }
                                             }
@@ -818,21 +851,21 @@ public machine compute_register_constraint_catalog_identity(
 }
 
 public machine validate_register_constraint_catalog(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     physical_identity: @[u8; 32],
     catalog_arch: u8,
     model_arch: u8,
     model_unit_count: u64,
-    model_views: @[|rv|::RegisterView],
-    model_classes: @[|rv|::RegisterClass],
+    model_views: @[|register_vocabulary|::RegisterView],
+    model_classes: @[|register_vocabulary|::RegisterClass],
     model_view_pool: @[u16],
     required: @[RegisterConstraintKey],
     constraints: @[RegisterInstructionConstraint],
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    let outcome: ConstraintCatalogResult = match catalog_arch > |tp|::ARCH_RISCV64 || catalog_arch != model_arch {
+    let outcome: ConstraintCatalogResult = match catalog_arch > |target_profile|::ARCH_RISCV64 || catalog_arch != model_arch {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         false -> {
             match !constraint_ids_sequential(constraints, 0u64) {
@@ -886,8 +919,8 @@ public machine validate_register_constraint_catalog(
 
     machine check_all_rows(
         unit_count: u64,
-        model_views: @[|rv|::RegisterView],
-        model_classes: @[|rv|::RegisterClass],
+        model_views: @[|register_vocabulary|::RegisterView],
+        model_classes: @[|register_vocabulary|::RegisterClass],
         model_view_pool: @[u16],
         rows: @[RegisterInstructionConstraint],
         op_pool: @[RegisterOperandConstraint],
@@ -904,15 +937,15 @@ public machine validate_register_constraint_catalog(
                         && row.implicit_uses.end <= unit_pool.length && row.implicit_defs.start <= row.implicit_defs.end && row.implicit_defs.end <= unit_pool.length
                         && row.clobbers.start <= row.clobbers.end && row.clobbers.end <= unit_pool.length {
                     true -> {
-                        let ops: @[RegisterOperandConstraint] = op_pool[row.operands.start..row.operands.end];
-                        match !operands_strictly_sorted(ops) {
+                        let operands: @[RegisterOperandConstraint] = op_pool[row.operands.start..row.operands.end];
+                        match !operands_strictly_sorted(operands) {
                             true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, row.id, 0u16, zero_key()),
                             false -> {
-                                let ro: ConstraintCatalogResult = check_operands(row.id, ops, model_views, model_classes, model_view_pool, 0u64);
+                                let ro: ConstraintCatalogResult = check_operands(row.id, operands, model_views, model_classes, model_view_pool, 0u64);
                                 match ro.error != CCAT_OK {
                                     true -> ro,
                                     false -> {
-                                        let rt: ConstraintCatalogResult = check_ties(row.id, ops, 0u64);
+                                        let rt: ConstraintCatalogResult = check_ties(row.id, operands, 0u64);
                                         match rt.error != CCAT_OK {
                                             true -> rt,
                                             false -> {
@@ -984,32 +1017,32 @@ public machine validate_register_constraint_catalog(
 
     machine check_operands(
         cid: u16,
-        ops: @[RegisterOperandConstraint],
-        model_views: @[|rv|::RegisterView],
-        model_classes: @[|rv|::RegisterClass],
+        operands: @[RegisterOperandConstraint],
+        model_views: @[|register_vocabulary|::RegisterView],
+        model_classes: @[|register_vocabulary|::RegisterClass],
         model_view_pool: @[u16],
         operand_index: u64
     ) -> ConstraintCatalogResult
-        requires operand_index <= ops.length
-        terminates by ops.length - operand_index
+        requires operand_index <= operands.length
+        terminates by operands.length - operand_index
     {
-        let outcome: ConstraintCatalogResult = match operand_index < ops.length {
+        let outcome: ConstraintCatalogResult = match operand_index < operands.length {
             true -> {
-                let operation: RegisterOperandConstraint = ops[operand_index];
-                match operation.access > OP_ACCESS_USE_DEF {
-                    true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, operation.operand, zero_key()),
+                let operand: RegisterOperandConstraint = operands[operand_index];
+                match operand.access > OP_ACCESS_USE_DEF {
+                    true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, operand.operand, zero_key()),
                     false -> {
-                        let class_index: u64 = operation.class_id as u64;
+                        let class_index: u64 = operand.class_id as u64;
                         match class_index >= model_classes.length {
-                            true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, operation.class_id, zero_key()),
+                            true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, operand.class_id, zero_key()),
                             false -> {
-                                let fv_res: ConstraintCatalogResult = check_op_domain(cid, operation, model_views, model_classes[class_index], model_view_pool);
-                                match fv_res.error != CCAT_OK {
-                                    true -> fv_res,
+                                let fv_result: ConstraintCatalogResult = check_op_domain(cid, operand, model_views, model_classes[class_index], model_view_pool);
+                                match fv_result.error != CCAT_OK {
+                                    true -> fv_result,
                                     false -> {
-                                        match operation.early_clobber && !operand_access_writes(operation.access) {
-                                            true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, operation.operand, zero_key()),
-                                            false -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
+                                        match operand.early_clobber && !operand_access_writes(operand.access) {
+                                            true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, operand.operand, zero_key()),
+                                            false -> check_operands(cid, operands, model_views, model_classes, model_view_pool, operand_index + 1u64)
                                         }
                                     }
                                 }
@@ -1025,19 +1058,19 @@ public machine validate_register_constraint_catalog(
 
     machine check_op_domain(
         cid: u16,
-        operation: RegisterOperandConstraint,
-        model_views: @[|rv|::RegisterView],
-        cl: |rv|::RegisterClass,
+        operand: RegisterOperandConstraint,
+        model_views: @[|register_vocabulary|::RegisterView],
+        cl: |register_vocabulary|::RegisterClass,
         model_view_pool: @[u16]
     ) -> ConstraintCatalogResult {
-        let outcome: ConstraintCatalogResult = match operation.has_fixed_view {
+        let outcome: ConstraintCatalogResult = match operand.has_fixed_view {
             true -> {
-                let view_index: u64 = operation.fixed_view as u64;
+                let view_index: u64 = operand.fixed_view as u64;
                 match view_index >= model_views.length {
-                    true -> fail_cc(CCAT_ERR_UNKNOWN_FIXED_VIEW, cid, operation.fixed_view, zero_key()),
+                    true -> fail_cc(CCAT_ERR_UNKNOWN_FIXED_VIEW, cid, operand.fixed_view, zero_key()),
                     false -> {
-                        match model_views[view_index].class_id != operation.class_id {
-                            true -> fail_cc(CCAT_ERR_FIXED_VIEW_CLASS_MISMATCH, cid, operation.operand, zero_key()),
+                        match model_views[view_index].class_id != operand.class_id {
+                            true -> fail_cc(CCAT_ERR_FIXED_VIEW_CLASS_MISMATCH, cid, operand.operand, zero_key()),
                             false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     }
@@ -1048,11 +1081,11 @@ public machine validate_register_constraint_catalog(
                     true -> {
                         let cvs: @[u16] = model_view_pool[cl.views.start..cl.views.end];
                         match !class_has_allocatable_view(cvs, model_views, 0u64) {
-                            true -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operation.operand, zero_key()),
+                            true -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operand.operand, zero_key()),
                             false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     },
-                    false -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operation.operand, zero_key())
+                    false -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operand.operand, zero_key())
                 }
             }
         };
@@ -1061,35 +1094,35 @@ public machine validate_register_constraint_catalog(
 
     machine check_ties(
         cid: u16,
-        ops: @[RegisterOperandConstraint],
+        operands: @[RegisterOperandConstraint],
         operand_index: u64
     ) -> ConstraintCatalogResult
-        requires operand_index <= ops.length
-        terminates by ops.length - operand_index
+        requires operand_index <= operands.length
+        terminates by operands.length - operand_index
     {
-        let outcome: ConstraintCatalogResult = match operand_index < ops.length {
+        let outcome: ConstraintCatalogResult = match operand_index < operands.length {
             true -> {
-                let operation: RegisterOperandConstraint = ops[operand_index];
-                match !operation.has_tied_to {
-                    true -> check_ties(cid, ops, operand_index + 1u64),
+                let operand: RegisterOperandConstraint = operands[operand_index];
+                match !operand.has_tied_to {
+                    true -> check_ties(cid, operands, operand_index + 1u64),
                     false -> {
-                        match operation.tied_to >= operation.operand {
-                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
+                        match operand.tied_to >= operand.operand {
+                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operand.operand, zero_key()),
                             false -> {
-                                let tied_index: u64 = find_operand_sorted(ops, operation.tied_to);
-                                match tied_index >= ops.length {
-                                    true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
+                                let tied_index: u64 = find_operand_sorted(operands, operand.tied_to);
+                                match tied_index >= operands.length {
+                                    true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operand.operand, zero_key()),
                                     false -> {
-                                        let tied: RegisterOperandConstraint = ops[tied_index];
+                                        let tied: RegisterOperandConstraint = operands[tied_index];
                                         match tied.has_tied_to {
-                                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
+                                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operand.operand, zero_key()),
                                             false -> {
-                                                let fv_ok: bool8 = !(operation.has_fixed_view && tied.has_fixed_view) || operation.fixed_view == tied.fixed_view;
-                                                let reads: bool8 = operand_access_reads(operation.access) || operand_access_reads(tied.access);
-                                                let writes: bool8 = operand_access_writes(operation.access) || operand_access_writes(tied.access);
-                                                match operation.class_id != tied.class_id || !fv_ok || !reads || !writes {
-                                                    true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, operation.operand, zero_key()),
-                                                    false -> check_ties(cid, ops, operand_index + 1u64)
+                                                let fv_ok: bool8 = !(operand.has_fixed_view && tied.has_fixed_view) || operand.fixed_view == tied.fixed_view;
+                                                let reads: bool8 = operand_access_reads(operand.access) || operand_access_reads(tied.access);
+                                                let writes: bool8 = operand_access_writes(operand.access) || operand_access_writes(tied.access);
+                                                match operand.class_id != tied.class_id || !fv_ok || !reads || !writes {
+                                                    true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, operand.operand, zero_key()),
+                                                    false -> check_ties(cid, operands, operand_index + 1u64)
                                                 }
                                             }
                                         }

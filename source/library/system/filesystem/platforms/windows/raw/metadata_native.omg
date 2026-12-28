@@ -1,4 +1,4 @@
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use filesystem/platforms/windows/raw/directory_entry.omg as directory;
 use filesystem/platforms/windows/raw/metadata.omg as classifier;
 use {omega}/language/core/memory/access.omg;
@@ -26,7 +26,8 @@ WindowsDiskFileIssuance satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(|classifier|::windows_classify_metadata_disk_file)] })
     }
 }
@@ -95,7 +96,7 @@ boundary trait WindowsFilesystemMetadataIo {
     machine directory_page(
         handle: i64 in WindowsSyncDiskOrAbsent,
         information_class: u32,
-        output: @mutable |win_fs|::WindowsDirectoryPage,
+        output: @mutable |windows_filesystem|::WindowsDirectoryPage,
         size: u32
     ) -> i32
         requires (handle as - WindowsSyncDiskOrAbsent) != 0 && information_class == 14 && size == 1024

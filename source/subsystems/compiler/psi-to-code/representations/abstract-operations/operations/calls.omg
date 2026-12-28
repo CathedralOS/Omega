@@ -210,16 +210,16 @@ public machine call_source(
     machine copy_slice(
         source: @[u64],
         destination: @mutable [u64],
-        dst_off: u64,
+        destination_offset: u64,
         index: u64
     )
-        requires index <= source.length && dst_off <= destination.length && source.length <= destination.length - dst_off
+        requires index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
         terminates by source.length - index
     {
         match index < source.length {
             true -> {
-                destination[dst_off + index] = source[index];
-                copy_slice(source, destination, dst_off, index + 1u64)
+                destination[destination_offset + index] = source[index];
+                copy_slice(source, destination, destination_offset, index + 1u64)
             },
             false -> {}
         };

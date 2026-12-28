@@ -216,21 +216,21 @@ mod borrowed_arrivals_tests {
 
     #[test]
     fn merge_skips_arc_clone_when_right_adds_no_new_sources() {
-        let p1 = PlaceId::new(1).unwrap();
-        let p2 = PlaceId::new(2).unwrap();
+        let place_1 = PlaceId::new(1).unwrap();
+        let place_2 = PlaceId::new(2).unwrap();
         let s1 = sample_source(10, StructuralAccess::SharedBorrow);
         let s2 = sample_source(20, StructuralAccess::SharedBorrow);
 
         let mut left_map = DenseIdMap::new();
-        left_map.insert(p1, Some(vec![s1.clone(), s2.clone()]));
-        left_map.insert(p2, None);
+        left_map.insert(place_1, Some(vec![s1.clone(), s2.clone()]));
+        left_map.insert(place_2, None);
         let mut left = std::sync::Arc::new(left_map);
         let shared_handle = std::sync::Arc::clone(&left);
 
         // Subset on p1 and Some on p2 (left has None) -> steady state, must NOT clone `left`.
         let mut right_map = DenseIdMap::new();
-        right_map.insert(p1, Some(vec![s1.clone()]));
-        right_map.insert(p2, Some(vec![s2.clone()]));
+        right_map.insert(place_1, Some(vec![s1.clone()]));
+        right_map.insert(place_2, Some(vec![s2.clone()]));
         let right = std::sync::Arc::new(right_map);
 
         merge(&mut left, &right);
@@ -239,15 +239,15 @@ mod borrowed_arrivals_tests {
         // Introducing a genuinely new origin clones and inserts in sorted order.
         let s0 = sample_source(5, StructuralAccess::SharedBorrow);
         let mut right_new = DenseIdMap::new();
-        right_new.insert(p1, Some(vec![s0.clone()]));
+        right_new.insert(place_1, Some(vec![s0.clone()]));
         let right_new = std::sync::Arc::new(right_new);
         merge(&mut left, &right_new);
         assert!(!std::sync::Arc::ptr_eq(&left, &shared_handle));
-        assert_eq!(left.get(&p1).unwrap().as_ref().unwrap(), &[s0, s1, s2]);
+        assert_eq!(left.get(&place_1).unwrap().as_ref().unwrap(), &[s0, s1, s2]);
 
         // Clearing when right omits p1 sets left[p1] to None.
         let right_empty = std::sync::Arc::new(DenseIdMap::new());
         merge(&mut left, &right_empty);
-        assert_eq!(left.get(&p1).unwrap(), &None);
+        assert_eq!(left.get(&place_1).unwrap(), &None);
     }
 }

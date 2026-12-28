@@ -2,7 +2,7 @@
 // and optimized layout receipt verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/{layout.rs,relaxation_record.rs}` 1:1.
 
-use layout/relaxation_policy.omg as rp;
+use layout/relaxation_policy.omg;
 
 // SelectedFunctionLayoutPolicy tags.
 public const LAYOUT_POLICY_ENTRY_ZERO_NONZERO_V1: u8 = 0u8;
@@ -236,7 +236,7 @@ public machine count_layout_blocks(
 
     machine walk(
         rows: @[ResolvedSelectedFunctionLayout],
-        pool_len: u64,
+        pool_length: u64,
         index: u64,
         accumulator: u64
     ) -> u64
@@ -246,7 +246,7 @@ public machine count_layout_blocks(
         let outcome: u64 = match index < rows.length {
             true -> {
                 let range_value: SliceRange = rows[index].blocks;
-                let count: u64 = match range_value.start <= range_value.end && range_value.end <= pool_len {
+                let count: u64 = match range_value.start <= range_value.end && range_value.end <= pool_length {
                     true -> range_value.end - range_value.start,
                     false -> 0u64
                 };
@@ -254,7 +254,7 @@ public machine count_layout_blocks(
                     true -> accumulator + count,
                     false -> U64_MAX
                 };
-                walk(rows, pool_len, index + 1u64, next_acc)
+                walk(rows, pool_length, index + 1u64, next_acc)
             },
             false -> accumulator
         };
@@ -270,8 +270,8 @@ public machine validate_optimized_layout_receipts(
     phase_opts_len: u64,
     arch: u8
 ) -> u8 {
-    let selected: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(phase, phase_opts, phase_opts_len, arch);
-    let outcome: u8 = match selected.status != |rp|::LAYOUT_CAT_OK {
+    let selected: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(phase, phase_opts, phase_opts_len, arch);
+    let outcome: u8 = match selected.status != |relaxation_policy|::LAYOUT_CAT_OK {
         true -> RECEIPT_ERR_CATALOG,
         false -> {
             let exec_relax: bool8 = range_value.relaxation_kind != RELAX_RUN_NONE;

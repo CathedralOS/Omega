@@ -1,12 +1,12 @@
 use driver/source_batch/tests/page_rows.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -162,14 +162,14 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
                                     |prepare|::prepare_typed_file(@parsed.roots, @symbols, @mutable typed, @mutable prepared);
                                     check(|prep|::is_ok(@prepared));
-                                    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-                                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
-                                        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
                                     };
                                     |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
-                                    check(|ir|::is_ok(@program));
+                                    check(|lowered_program|::is_ok(@program));
                                     mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                                         |verdict|::VerdictCreateOutcome::Failed -> {
                                             crash Trap;
@@ -178,25 +178,25 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
                                     };
                                     |checking|::check_lowered_program(@program, @mutable checked);
                                     check(|checking|::is_admitted(@checked));
-                                    let at: u64 = occurrence(@program, 0);
-                                    check(at < program.insts.length);
-                                    check(|ir|::insts_at(@program, at).imm_u64 == 0);
-                                    check(|ir|::insts_at(@program, at).arg_a == row.commit);
-                                    let selections_mut_152: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+                                    let entry_position: u64 = occurrence(@program, 0);
+                                    check(entry_position < program.insts.length);
+                                    check(|lowered_program|::insts_at(@program, entry_position).imm_u64 == 0);
+                                    check(|lowered_program|::insts_at(@program, entry_position).arg_a == row.commit);
+                                    let selections_mutable_152: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
 
-                                    check(0 < selections_mut_152.length);
+                                    check(0 < selections_mutable_152.length);
 
-                                    selections_mut_152[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
+                                    selections_mutable_152[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
                                     |checking|::check_lowered_program(@program, @mutable checked);
                                     check(!|checking|::is_admitted(@checked));
-                                    let selections_mut_155: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+                                    let selections_mutable_155: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
 
-                                    check(0 < selections_mut_155.length);
+                                    check(0 < selections_mutable_155.length);
 
-                                    selections_mut_155[0].protocol = row.protocol;
-                                    mutable updated_row_156: |ir|::LoweredInst = |ir|::insts_at(@program, at);
+                                    selections_mutable_155[0].protocol = row.protocol;
+                                    mutable updated_row_156: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, entry_position);
                                     updated_row_156.selection = 0;
-                                    _ = |ir|::set_insts_at(@mutable program, at, updated_row_156);
+                                    _ = |lowered_program|::set_insts_at(@mutable program, entry_position, updated_row_156);
                                     |checking|::check_lowered_program(@program, @mutable checked);
                                     check(!|checking|::is_admitted(@checked));
 
@@ -208,7 +208,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
 
                                     |syntax|::parsed_text_release(move parsed);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
-                                    |ir|::lowered_program_release(move program);
+                                    |lowered_program|::lowered_program_release(move program);
                                     |verdict|::verdict_release(move checked);
                                 }
                             };
@@ -222,7 +222,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     };
 
     machine occurrence(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         index: u64
     ) -> u64
         requires index <= program.insts.length
@@ -230,7 +230,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     {
         let outcome: u64 = match {
             index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
-            |ir|::insts_at(program, index).selection == 1 -> index,
+            |lowered_program|::insts_at(program, index).selection == 1 -> index,
             _ -> occurrence(program, index + 1)
         };
         outcome
@@ -488,7 +488,7 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
 }
 
 machine has_service(
-    rows: @[|ir|::ServiceClosure],
+    rows: @[|lowered_program|::ServiceClosure],
     count: u64,
     owner: u64
 ) -> bool8
@@ -538,17 +538,17 @@ machine verify_pages(
                                     crash Trap;
                                 }
                             };
-                            mutable sf0: |custody|::SourceFile = file(1, start, bytes.length - start);
-                            sf0.path = |custody|::TextSpan { start: 0, len: 15 };
-                            sf0.origin = match installed {
+                            mutable first_source_file: |custody|::SourceFile = file(1, start, bytes.length - start);
+                            first_source_file.path = |custody|::TextSpan { start: 0, len: 15 };
+                            first_source_file.origin = match installed {
                                 true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                                 false -> |custody|::SOURCE_ORIGIN_USER
                             };
-                            sf0.resolution_stratum = |custody|::STRATUM_BASE;
-                            sf0.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+                            first_source_file.resolution_stratum = |custody|::STRATUM_BASE;
+                            first_source_file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
                             check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
                             check(|syntax|::parse_page(@bytes[start..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
-                            check(|packed|::append(@mutable pages, 0, sf0, @pages_entry));
+                            check(|packed|::append(@mutable pages, 0, first_source_file, @pages_entry));
                             mutable selection: |sources|::SourceRoots = |sources|::SourceRoots {
                                 shared_count: 1,
                                 deferred_bodies: |sources|::DeferredBodies::Imported,
@@ -638,7 +638,7 @@ machine verify_pages(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match result_resolve {
@@ -705,13 +705,13 @@ machine verify_pages(
                                 let selected_call: |prep|::PreparedCall = |page_rows|::at::<|prep|::PreparedCall>(entry_facts.calls, count - 1);
                                 match selected_call.target {
                                     |prep|::CallTarget::Selection { request } -> {
-                                        let id: u64 = match request > 0 {
+                                        let entry_id: u64 = match request > 0 {
                                             true -> (request - 1) as u64,
                                             false -> typed.selections.length
                                         };
-                                        check(id < typed.selection_count);
-                                        check(id < typed.selections.length);
-                                        let row: |types|::BuildSelection = |types|::selections_get(typed, id);
+                                        check(entry_id < typed.selection_count);
+                                        check(entry_id < typed.selections.length);
+                                        let row: |types|::BuildSelection = |types|::selections_get(typed, entry_id);
                                         let local: u32 = |side|::lookup_name_id(@symbols.names, "LocalService");
                                         match local != 0 {
                                             true ->
@@ -850,11 +850,11 @@ machine verify_pages(
                                                 crash Trap;
                                             }
                                         };
-                                        mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-                                            |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                        mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+                                            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                                 crash Trap;
                                             },
-                                            |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
                                         };
                                         check(|lower|::lower_with_entry(
                                             entry,
@@ -874,12 +874,12 @@ machine verify_pages(
                                             true -> {
                                                 check(symbols.build_plan != 0);
                                                 check(has_service(
-                                                    |ir|::service_closures_slice(@program),
+                                                    |lowered_program|::service_closures_slice(@program),
                                                     program.service_closure_count,
                                                     row.requirement_symbol as u64
                                                 ));
-                                                check(|ir|::service_row_count(@program.reach, 0) == 0);
-                                                check(|ir|::service_row_count(@program.entries, 0) == 0);
+                                                check(|lowered_program|::service_row_count(@program.reach, 0) == 0);
+                                                check(|lowered_program|::service_row_count(@program.entries, 0) == 0);
                                             },
                                             false -> {}
                                         };
@@ -903,15 +903,15 @@ machine verify_pages(
                                             @mutable program,
                                             typed,
                                             @mutable checked,
-                                            id,
+                                            entry_id,
                                             entry
                                         );
-                                        mutable updated_row_767: |ir|::LoweredInst = |ir|::insts_at(@program, at - 1);
+                                        mutable updated_row_767: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, at - 1);
                                         updated_row_767.selection = 0;
-                                        _ = |ir|::set_insts_at(@mutable program, at - 1, updated_row_767);
+                                        _ = |lowered_program|::set_insts_at(@mutable program, at - 1, updated_row_767);
                                         |checking|::check_lowered_program(@program, @mutable checked);
                                         check(!|checking|::is_admitted(@checked));
-                                        |ir|::lowered_program_release(move program);
+                                        |lowered_program|::lowered_program_release(move program);
                                         |verdict|::verdict_release(move checked);
                                     },
                                     _ -> {
@@ -942,7 +942,7 @@ machine verify_pages(
         pages_entry: @mutable |syntax|::ParsedText,
         selection: @mutable |sources|::SourceRoots
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         let outcome: u64 = match start > 15 {
@@ -950,16 +950,16 @@ machine verify_pages(
             true -> {
                 check(start >= 29);
                 check(start < bytes.length);
-                mutable sf1: |custody|::SourceFile = file(2, 29, start - 29);
-                sf1.path = |custody|::TextSpan { start: 0, len: 29 };
-                sf1.origin = match trusted {
+                mutable second_source_file: |custody|::SourceFile = file(2, 29, start - 29);
+                second_source_file.path = |custody|::TextSpan { start: 0, len: 29 };
+                second_source_file.origin = match trusted {
                     true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                     false -> |custody|::SOURCE_ORIGIN_USER
                 };
-                sf1.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-                sf1.resolution_stratum = |custody|::STRATUM_BASE;
+                second_source_file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+                second_source_file.resolution_stratum = |custody|::STRATUM_BASE;
                 check(|syntax|::parse_page(@bytes[29..start], 2, 3, pages_entry) in |syntax|::ParseResult::Complete);
-                check(|packed|::append(pages, 1, sf1, pages_entry));
+                check(|packed|::append(pages, 1, second_source_file, pages_entry));
                 selection.namespace_count = 1;
                 selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
                 2
@@ -1016,7 +1016,7 @@ machine check_other_operands(
 
 machine verify_selection_operands(
     group: bool8,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     index: u64,
@@ -1031,7 +1031,7 @@ machine verify_selection_operands(
 }
 
 machine verify_group_operands(
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     index: u64,
@@ -1067,18 +1067,18 @@ machine verify_group_operands(
                 },
                 false -> check(adapter.name == 0)
             };
-            let selections_mut_903: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+            let selections_mutable_903: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
 
-            check(index < selections_mut_903.length);
+            check(index < selections_mutable_903.length);
 
-            selections_mut_903[index].test_operands_valid = false;
+            selections_mutable_903[index].test_operands_valid = false;
             |checking|::check_lowered_program(program, checked);
             check(!|checking|::is_admitted(checked));
-            let selections_mut_906: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+            let selections_mutable_906: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
 
-            check(index < selections_mut_906.length);
+            check(index < selections_mutable_906.length);
 
-            selections_mut_906[index].test_operands_valid = true;
+            selections_mutable_906[index].test_operands_valid = true;
         }
     };
 }
@@ -1086,29 +1086,29 @@ machine verify_group_operands(
 // The commit takes the activation and target in protocol order. The
 // preceding prepare must take the receiver returned immediately before it.
 machine check_targeted_pair(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     commit: u64
 )
     crashes? Trap
 {
     check(commit >= 3);
     check(commit < program.insts.length);
-    let prepare: |ir|::LoweredInst = |ir|::insts_at(program, commit - 1);
+    let prepare: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, commit - 1);
     let receiver: u64 = prepare.arg_b as u64;
-    let first: u64 = |ir|::insts_at(program, commit).arg_b as u64;
-    check(prepare.op == |ir|::OP_BOUNDARY_CALL);
+    let first: u64 = |lowered_program|::insts_at(program, commit).arg_b as u64;
+    check(prepare.op == |lowered_program|::OP_BOUNDARY_CALL);
     check(prepare.imm_u64 == 1);
-    check(|ir|::insts_at(program, commit - 2).op == |ir|::OP_CALL);
-    check(|ir|::insts_at(program, commit - 3).op == |ir|::OP_CALL);
+    check(|lowered_program|::insts_at(program, commit - 2).op == |lowered_program|::OP_CALL);
+    check(|lowered_program|::insts_at(program, commit - 3).op == |lowered_program|::OP_CALL);
     check(receiver < program.args.length);
     check(first + 1 < program.args.length);
-    check((|ir|::args_at(program, receiver) as u64) == commit - 1);
-    check((|ir|::args_at(program, first) as u64) == commit);
-    check((|ir|::args_at(program, first + 1) as u64) == commit - 2);
+    check((|lowered_program|::args_at(program, receiver) as u64) == commit - 1);
+    check((|lowered_program|::args_at(program, first) as u64) == commit);
+    check((|lowered_program|::args_at(program, first + 1) as u64) == commit - 2);
 }
 
 machine find_commit(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     request: u32,
     index: u64
 ) -> u64
@@ -1117,7 +1117,8 @@ machine find_commit(
 {
     let outcome: u64 = match {
         index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
-        index > 0 && |ir|::insts_at(program, index).selection == request && |ir|::insts_at(program, index - 1).selection == request -> index,
+        index > 0 && |lowered_program|::insts_at(program, index).selection == request && |lowered_program|::insts_at(program, index - 1).selection == request ->
+            index,
         _ -> find_commit(program, request, index + 1)
     };
     outcome

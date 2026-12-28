@@ -4,44 +4,44 @@
 use {wire}/hashes/digest_encoder.omg as digest;
 
 public machine begin(
-    enc: @mutable |digest|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     requirement: @[u8],
     result: @[u8],
     terminates_guarantee: bool8
 ) {
-    |digest|::dde_init(enc, "omega.lowered-machine-public-contract.v2\0");
-    |digest|::dde_raw(enc, requirement);
-    |digest|::dde_byte(enc, 255);
-    |digest|::dde_raw(enc, result);
-    |digest|::dde_byte(enc, 255);
-    |digest|::dde_len(enc, 0); // requires
-    |digest|::dde_len(enc, 0); // crash routes
+    |digest|::dde_init(domain_digest_encoder, "omega.lowered-machine-public-contract.v2\0");
+    |digest|::dde_raw(domain_digest_encoder, requirement);
+    |digest|::dde_byte(domain_digest_encoder, 255);
+    |digest|::dde_raw(domain_digest_encoder, result);
+    |digest|::dde_byte(domain_digest_encoder, 255);
+    |digest|::dde_len(domain_digest_encoder, 0); // requires
+    |digest|::dde_len(domain_digest_encoder, 0); // crash routes
     |digest|::dde_u64(
-        enc,
+        domain_digest_encoder,
         match terminates_guarantee {
             true -> 1,
             false -> 0
         }
     );
-    let declaration: [u8; 32] = |digest|::dde_finish(enc);
-    |digest|::dde_init(enc, "omega.lowered-boundary-contract.v1\0");
+    let declaration: [u8; 32] = |digest|::dde_finish(domain_digest_encoder);
+    |digest|::dde_init(domain_digest_encoder, "omega.lowered-boundary-contract.v1\0");
     // Rust Hash for a fixed-size byte array includes its length.
-    |digest|::dde_len(enc, 32);
-    |digest|::dde_raw(enc, @declaration[..])
+    |digest|::dde_len(domain_digest_encoder, 32);
+    |digest|::dde_raw(domain_digest_encoder, @declaration[..])
 }
 
 public machine finish(
-    enc: @mutable |digest|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     suspends: bool8,
     blocks: bool8,
     terminates_guarantee: bool8
 ) -> [u8; 32] {
-    |digest|::dde_bool(enc, suspends);
-    |digest|::dde_bool(enc, blocks);
-    |digest|::dde_bool(enc, terminates_guarantee);
+    |digest|::dde_bool(domain_digest_encoder, suspends);
+    |digest|::dde_bool(domain_digest_encoder, blocks);
+    |digest|::dde_bool(domain_digest_encoder, terminates_guarantee);
     match terminates_guarantee {
-        true -> |digest|::dde_len(enc, 0),
+        true -> |digest|::dde_len(domain_digest_encoder, 0),
         false -> {}
     };
-    |digest|::dde_finish(enc)
+    |digest|::dde_finish(domain_digest_encoder)
 }

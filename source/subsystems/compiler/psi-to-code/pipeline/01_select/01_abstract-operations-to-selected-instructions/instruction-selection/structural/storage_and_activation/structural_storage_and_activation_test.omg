@@ -1,8 +1,8 @@
-use activation/structural_storage_and_activation.omg as ss;
-use activation/activation_and_local_storage_lowering.omg as als;
-use lowering/core_resident_lowering.omg as crl;
-use lowering/primitive_locals_lowering.omg as pl;
-use lowering/entry_block_views_and_dispatch.omg as ebd;
+use activation/structural_storage_and_activation.omg;
+use activation/activation_and_local_storage_lowering.omg;
+use lowering/core_resident_lowering.omg;
+use lowering/primitive_locals_lowering.omg;
+use lowering/entry_block_views_and_dispatch.omg;
 use storage_and_activation.omg as ssae;
 
 public trait StructuralStorageAndActivationTests {
@@ -19,11 +19,11 @@ public machine run_structural_storage_and_activation_test<const Test: Structural
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -36,7 +36,18 @@ public machine test_activation_claim_establish_and_division()
     crashes? Trap
 {
     // 20-byte layout align 4 + 128-byte bound -> backing @ 24, payload @ 32, total 160, align 8.
-    let est: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 128u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    let est: |structural_storage_and_activation|::ActivationEstablishPlan = |structural_storage_and_activation|::plan_establish_activation_claim(
+        20u64,
+        4u64,
+        128u64,
+        2u64,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        true,
+        8u64
+    );
     assert_true(est.valid);
     assert_true(est.backing_offset == 24u64);
     assert_true(est.payload_offset == 32u64);
@@ -45,23 +56,74 @@ public machine test_activation_claim_establish_and_division()
     assert_true(est.descriptor_len_offset == 16u64);
 
     // Non-u64 committed value rejected.
-    let est_bad: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 128u64, 2u64, 0u64, 1u64, 1u64, 0u64, false, 8u64);
+    let est_bad: |structural_storage_and_activation|::ActivationEstablishPlan = |structural_storage_and_activation|::plan_establish_activation_claim(
+        20u64,
+        4u64,
+        128u64,
+        2u64,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        false,
+        8u64
+    );
     assert_true(!est_bad.valid);
 
     // Split populates all fields of case 0 (e.g. 2 fields = 4 stores); Merge populates 1 field (2 stores).
-    let split_plan: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(true, 4u64, true, 2u64, 2u64);
+    let split_plan: |structural_storage_and_activation|::ActivationDivisionPlan = |structural_storage_and_activation|::plan_activation_division(
+        true,
+        4u64,
+        true,
+        2u64,
+        2u64
+    );
     assert_true(split_plan.valid && split_plan.fields_populated == 2u64 && split_plan.stores_emitted == 4u64);
 
-    let merge_plan: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(false, 4u64, true, 2u64, 2u64);
+    let merge_plan: |structural_storage_and_activation|::ActivationDivisionPlan = |structural_storage_and_activation|::plan_activation_division(
+        false,
+        4u64,
+        true,
+        2u64,
+        2u64
+    );
     assert_true(merge_plan.valid && merge_plan.fields_populated == 1u64 && merge_plan.stores_emitted == 2u64);
 
-    let div_bad: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(true, 8u64, true, 2u64, 2u64);
+    let div_bad: |structural_storage_and_activation|::ActivationDivisionPlan = |structural_storage_and_activation|::plan_activation_division(
+        true,
+        8u64,
+        true,
+        2u64,
+        2u64
+    );
     assert_true(!div_bad.valid);
 
     // Bound above 2GB that still fits in u32::MAX succeeds; u32 overflow fails closed.
-    let est_large: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 3000000000u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    let est_large: |structural_storage_and_activation|::ActivationEstablishPlan = |structural_storage_and_activation|::plan_establish_activation_claim(
+        20u64,
+        4u64,
+        3000000000u64,
+        2u64,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        true,
+        8u64
+    );
     assert_true(est_large.valid && est_large.total_bytes == 3000000032u64);
-    let est_ovf: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 4294967280u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    let est_ovf: |structural_storage_and_activation|::ActivationEstablishPlan = |structural_storage_and_activation|::plan_establish_activation_claim(
+        20u64,
+        4u64,
+        4294967280u64,
+        2u64,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        true,
+        8u64
+    );
     assert_true(!est_ovf.valid);
 }
 
@@ -70,39 +132,39 @@ public machine test_local_storage_native_layout_and_structural_local()
     crashes? Trap
 {
     mutable ops: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let n1: u64 = |ss|::reserve_boundary_scratch(@mutable ops[..], 0u64, 10u64, 32u64);
+    let n1: u64 = |structural_storage_and_activation|::reserve_boundary_scratch(@mutable ops[..], 0u64, 10u64, 32u64);
     assert_true(n1 == 1u64 && ops[0u64] == 10u64);
     // Duplicate operation ID rejected (returns 0); empty byte_size rejected (returns 0).
-    assert_true(|ss|::reserve_boundary_scratch(@mutable ops[..], n1, 10u64, 32u64) == 0u64);
-    assert_true(|ss|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 0u64) == 0u64);
-    let n2: u64 = |ss|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 16u64);
+    assert_true(|structural_storage_and_activation|::reserve_boundary_scratch(@mutable ops[..], n1, 10u64, 32u64) == 0u64);
+    assert_true(|structural_storage_and_activation|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 0u64) == 0u64);
+    let n2: u64 = |structural_storage_and_activation|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 16u64);
     assert_true(n2 == 2u64);
 
-    let p16: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(16u64);
-    assert_true(p16.kind == |ss|::PRESENT_WORDS && !p16.needs_local_slot);
-    let p8: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(8u64);
-    assert_true(p8.kind == |ss|::PRESENT_ADDRESS && p8.needs_local_slot && p8.slot_byte_size == 8u64);
-    let p4: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(4u64);
-    assert_true(p4.kind == |ss|::PRESENT_INVALID);
+    let p16: |structural_storage_and_activation|::FixedArrayPresentation = |structural_storage_and_activation|::plan_fixed_array_presentation(16u64);
+    assert_true(p16.kind == |structural_storage_and_activation|::PRESENT_WORDS && !p16.needs_local_slot);
+    let p8: |structural_storage_and_activation|::FixedArrayPresentation = |structural_storage_and_activation|::plan_fixed_array_presentation(8u64);
+    assert_true(p8.kind == |structural_storage_and_activation|::PRESENT_ADDRESS && p8.needs_local_slot && p8.slot_byte_size == 8u64);
+    let p4: |structural_storage_and_activation|::FixedArrayPresentation = |structural_storage_and_activation|::plan_fixed_array_presentation(4u64);
+    assert_true(p4.kind == |structural_storage_and_activation|::PRESENT_INVALID);
 
-    let bf: |ss|::ByteFieldPresentation = |ss|::plan_byte_field_presentation(24u64);
+    let bf: |structural_storage_and_activation|::ByteFieldPresentation = |structural_storage_and_activation|::plan_byte_field_presentation(24u64);
     assert_true(bf.valid && bf.length_offset == 24u64 && bf.data_offset == 32u64);
 
-    let ncl_ok: |ss|::NativeCodeLayoutPlan = |ss|::plan_native_code_layout_establish(true, false);
+    let ncl_ok: |structural_storage_and_activation|::NativeCodeLayoutPlan = |structural_storage_and_activation|::plan_native_code_layout_establish(true, false);
     assert_true(ncl_ok.valid && ncl_ok.slot_bytes == 24u64 && ncl_ok.word_copy_count == 3u64);
-    let ncl_bad: |ss|::NativeCodeLayoutPlan = |ss|::plan_native_code_layout_establish(true, true);
+    let ncl_bad: |structural_storage_and_activation|::NativeCodeLayoutPlan = |structural_storage_and_activation|::plan_native_code_layout_establish(true, true);
     assert_true(!ncl_bad.valid);
 
-    assert_true(|ss|::plan_structural_local_establish(true, true) == |ss|::LOCAL_INIT_DEFERRED);
-    assert_true(|ss|::plan_structural_local_establish(false, true) == |ss|::LOCAL_INIT_COVERED);
-    assert_true(|ss|::plan_structural_local_establish(false, false) == |ss|::LOCAL_INIT_FULL);
+    assert_true(|structural_storage_and_activation|::plan_structural_local_establish(true, true) == |structural_storage_and_activation|::LOCAL_INIT_DEFERRED);
+    assert_true(|structural_storage_and_activation|::plan_structural_local_establish(false, true) == |structural_storage_and_activation|::LOCAL_INIT_COVERED);
+    assert_true(|structural_storage_and_activation|::plan_structural_local_establish(false, false) == |structural_storage_and_activation|::LOCAL_INIT_FULL);
 }
 
 machine mk_storage_state(
     simd_zero: bool8
-) -> |als|::StorageEmitState {
-    |als|::StorageEmitState {
-        keys: |als|::StorageConstraintKeys {
+) -> |activation_and_local_storage_lowering|::StorageEmitState {
+    |activation_and_local_storage_lowering|::StorageEmitState {
+        keys: |activation_and_local_storage_lowering|::StorageConstraintKeys {
             frame_address: 10u32,
             store64_local: 11u32,
             store_mem: 12u32,
@@ -128,196 +190,250 @@ public machine test_local_storage_lowering_slots_descriptors_and_arguments()
     satisfies StructuralStorageAndActivationTests::run
     crashes? Trap
 {
-    mutable arg_places: [u64; 3] = [70u64, 71u64, 72u64];
+    mutable argument_places: [u64; 3] = [70u64, 71u64, 72u64];
 
     // 1. storage_origin_place positive & negative twins.
-    let sl_local: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
-        kind: |als|::LocalSlotKind::StructuralLocal,
+    let sl_local: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+        kind: |activation_and_local_storage_lowering|::LocalSlotKind::StructuralLocal,
         site_id: 5u64,
         place_or_arg: 42u64
     };
-    let o_loc: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_local, |als|::InvocationSiteKind::Operation, 5u64, @arg_places[..]);
+    let o_loc: |activation_and_local_storage_lowering|::PlaceOriginLookup = |activation_and_local_storage_lowering|::storage_origin_place(
+        sl_local,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        5u64,
+        @argument_places[..]
+    );
     assert_true(o_loc.found && o_loc.place == 42u64);
 
-    let sl_call_arg: |als|::SelectedLocalSlotId = |als|::argument_slot_id(|als|::InvocationSiteKind::Operation, 9u64, 1u32);
-    let o_ca_ok: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::Operation, 9u64, @arg_places[..]);
+    let sl_call_argument: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |activation_and_local_storage_lowering|::argument_slot_id(
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        9u64,
+        1u32
+    );
+    let o_ca_ok: |activation_and_local_storage_lowering|::PlaceOriginLookup = |activation_and_local_storage_lowering|::storage_origin_place(
+        sl_call_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        9u64,
+        @argument_places[..]
+    );
     assert_true(o_ca_ok.found && o_ca_ok.place == 71u64);
-    assert_true(!|als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::Operation, 8u64, @arg_places[..]).found);
-    assert_true(!|als|::storage_origin_place(sl_call_arg, |als|::InvocationSiteKind::InvokeNoNormal, 9u64, @arg_places[..]).found);
+    assert_true(!|activation_and_local_storage_lowering|::storage_origin_place(
+        sl_call_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        8u64,
+        @argument_places[..]
+    ).found);
+    assert_true(!|activation_and_local_storage_lowering|::storage_origin_place(
+        sl_call_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::InvokeNoNormal,
+        9u64,
+        @argument_places[..]
+    ).found);
 
-    let sl_inv_arg: |als|::SelectedLocalSlotId = |als|::argument_slot_id(|als|::InvocationSiteKind::InvokeNoNormal, 12u64, 2u32);
-    let o_ia_ok: |als|::PlaceOriginLookup = |als|::storage_origin_place(sl_inv_arg, |als|::InvocationSiteKind::InvokeNoNormal, 12u64, @arg_places[..]);
+    let sl_inv_argument: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |activation_and_local_storage_lowering|::argument_slot_id(
+        |activation_and_local_storage_lowering|::InvocationSiteKind::InvokeNoNormal,
+        12u64,
+        2u32
+    );
+    let o_ia_ok: |activation_and_local_storage_lowering|::PlaceOriginLookup = |activation_and_local_storage_lowering|::storage_origin_place(
+        sl_inv_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::InvokeNoNormal,
+        12u64,
+        @argument_places[..]
+    );
     assert_true(o_ia_ok.found && o_ia_ok.place == 72u64);
-    assert_true(!|als|::storage_origin_place(sl_inv_arg, |als|::InvocationSiteKind::Operation, 12u64, @arg_places[..]).found);
+    assert_true(!|activation_and_local_storage_lowering|::storage_origin_place(
+        sl_inv_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        12u64,
+        @argument_places[..]
+    ).found);
 
-    let sl_bnd: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
-        kind: |als|::LocalSlotKind::Boundary,
+    let sl_bnd: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+        kind: |activation_and_local_storage_lowering|::LocalSlotKind::Boundary,
         site_id: 5u64,
         place_or_arg: 0u64
     };
-    assert_true(!|als|::storage_origin_place(sl_bnd, |als|::InvocationSiteKind::Operation, 5u64, @arg_places[..]).found);
+    assert_true(!|activation_and_local_storage_lowering|::storage_origin_place(
+        sl_bnd,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        5u64,
+        @argument_places[..]
+    ).found);
 
     // 2. emit_boundary_scratch: reserve once, then refuse duplicate operation or zero size.
-    mutable st: |als|::StorageEmitState = mk_storage_state(false);
-    mutable slots: [|als|::SelectedLocalSlot; 16];
-    mutable insts: [|als|::StorageEmittedInst; 64];
-    mutable fps: [|als|::StorageFootprint; 64];
+    mutable emission_state: |activation_and_local_storage_lowering|::StorageEmitState = mk_storage_state(false);
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 16];
+    mutable instructions: [|activation_and_local_storage_lowering|::StorageEmittedInst; 64];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 64];
 
-    let b1: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
-        @mutable st,
+    let boundary_scratch_result_1: |activation_and_local_storage_lowering|::BoundaryScratchResult = |activation_and_local_storage_lowering|::emit_boundary_scratch(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
         10u64,
         55u64,
         32u32,
         8u16
     );
-    assert_true(b1.status == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 1u64 && st.fp_len == 1u64);
-    assert_true(slots[0u64].byte_size == 32u32 && fps[0u64].place == 55u64 && insts[0u64].op0 == b1.pointer_vreg);
+    assert_true(boundary_scratch_result_1.status == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 1u64 && emission_state.inst_len == 1u64
+        && emission_state.fp_len == 1u64);
+    assert_true(slots[0u64].byte_size == 32u32 && fps[0u64].place == 55u64 && instructions[0u64].op0 == boundary_scratch_result_1.pointer_vreg);
 
-    let b_dup: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
-        @mutable st,
+    let b_dup: |activation_and_local_storage_lowering|::BoundaryScratchResult = |activation_and_local_storage_lowering|::emit_boundary_scratch(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
         10u64,
         55u64,
         32u32,
         8u16
     );
-    assert_true(b_dup.status == |als|::ST_ERR_DUPLICATE_BOUNDARY);
+    assert_true(b_dup.status == |activation_and_local_storage_lowering|::ST_ERR_DUPLICATE_BOUNDARY);
 
-    let b_zero: |als|::BoundaryScratchResult = |als|::emit_boundary_scratch(
-        @mutable st,
+    let b_zero: |activation_and_local_storage_lowering|::BoundaryScratchResult = |activation_and_local_storage_lowering|::emit_boundary_scratch(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
         11u64,
         55u64,
         0u32,
         8u16
     );
-    assert_true(b_zero.status == |als|::ST_ERR_DUPLICATE_BOUNDARY);
+    assert_true(b_zero.status == |activation_and_local_storage_lowering|::ST_ERR_DUPLICATE_BOUNDARY);
 
     // 3. emit_local_descriptor: 16B align-8 slot + 2 Store64Local (0, 8) + FrameAddress.
-    st = mk_storage_state(false);
-    let desc: |als|::VregEmitResult = |als|::emit_local_descriptor(
-        @mutable st,
+    emission_state = mk_storage_state(false);
+    let desc: |activation_and_local_storage_lowering|::VregEmitResult = |activation_and_local_storage_lowering|::emit_local_descriptor(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        sl_call_arg,
-        |als|::InvocationSiteKind::Operation,
+        sl_call_argument,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
         9u64,
-        @arg_places[..],
+        @argument_places[..],
         501u32,
         502u32
     );
-    assert_true(desc.status == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 3u64 && st.fp_len == 3u64);
+    assert_true(desc.status == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 1u64 && emission_state.inst_len == 3u64
+        && emission_state.fp_len == 3u64);
     assert_true(slots[0u64].byte_size == 16u32 && slots[0u64].alignment == 8u16);
-    assert_true(insts[0u64].byte_offset == 0u32 && insts[0u64].op0 == 501u32);
-    assert_true(insts[1u64].byte_offset == 8u32 && insts[1u64].op0 == 502u32);
-    assert_true(insts[2u64].op0 == desc.vreg && fps[2u64].place == 71u64);
+    assert_true(instructions[0u64].byte_offset == 0u32 && instructions[0u64].op0 == 501u32);
+    assert_true(instructions[1u64].byte_offset == 8u32 && instructions[1u64].op0 == 502u32);
+    assert_true(instructions[2u64].op0 == desc.vreg && fps[2u64].place == 71u64);
 
     // 4. emit_fixed_array_argument: 16B Words vs 8B Address vs invalid 4B.
-    st = mk_storage_state(false);
-    let fa16: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
-        @mutable st,
+    emission_state = mk_storage_state(false);
+    let fixed_array_argument_result_16: |activation_and_local_storage_lowering|::PresentedDescriptorResult = |activation_and_local_storage_lowering|::emit_fixed_array_argument(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        |als|::InvocationSiteKind::Operation,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
         9u64,
-        @arg_places[..],
+        @argument_places[..],
         0u32,
         600u32,
         64u64,
         16u32
     );
-    assert_true(fa16.status == |als|::ST_OK && st.slot_len == 0u64 && st.inst_len == 1u64 && fa16.vreg0 == 600u32);
-    match fa16.kind {
-        |als|::PresentedDescriptorKind::Words -> {},
+    assert_true(fixed_array_argument_result_16.status == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 0u64 && emission_state.inst_len == 1u64
+        && fixed_array_argument_result_16.vreg0 == 600u32);
+    match fixed_array_argument_result_16.kind {
+        |activation_and_local_storage_lowering|::PresentedDescriptorKind::Words -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(insts[0u64].imm_u64 == 64u64 && insts[0u64].op0 == fa16.vreg1);
+    assert_true(instructions[0u64].imm_u64 == 64u64 && instructions[0u64].op0 == fixed_array_argument_result_16.vreg1);
 
-    let fa8: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
-        @mutable st,
+    let fixed_array_argument_result_8: |activation_and_local_storage_lowering|::PresentedDescriptorResult = |activation_and_local_storage_lowering|::emit_fixed_array_argument(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        |als|::InvocationSiteKind::Operation,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
         9u64,
-        @arg_places[..],
+        @argument_places[..],
         1u32,
         601u32,
         64u64,
         8u32
     );
-    assert_true(fa8.status == |als|::ST_OK && st.slot_len == 1u64 && slots[0u64].byte_size == 8u32);
-    match fa8.kind {
-        |als|::PresentedDescriptorKind::Address -> {},
+    assert_true(fixed_array_argument_result_8.status == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 1u64 && slots[0u64].byte_size == 8u32);
+    match fixed_array_argument_result_8.kind {
+        |activation_and_local_storage_lowering|::PresentedDescriptorKind::Address -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    let fa4: |als|::PresentedDescriptorResult = |als|::emit_fixed_array_argument(
-        @mutable st,
+    let fixed_array_argument_result_4: |activation_and_local_storage_lowering|::PresentedDescriptorResult = |activation_and_local_storage_lowering|::emit_fixed_array_argument(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        |als|::InvocationSiteKind::Operation,
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
         9u64,
-        @arg_places[..],
+        @argument_places[..],
         1u32,
         601u32,
         64u64,
         4u32
     );
-    assert_true(fa4.status == |als|::ST_ERR_INVALID);
+    assert_true(fixed_array_argument_result_4.status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 5. emit_byte_field_argument: Load64(0) + AddressOffset(8) + indexed footprint vs overflow refusal.
-    st = mk_storage_state(false);
-    let bf: |als|::PresentedDescriptorResult = |als|::emit_byte_field_argument(@mutable st, @mutable insts[..], @mutable fps[..], 88u64, 700u32, 24u32, true);
-    assert_true(bf.status == |als|::ST_OK && st.inst_len == 2u64 && st.fp_len == 1u64);
+    emission_state = mk_storage_state(false);
+    let bf: |activation_and_local_storage_lowering|::PresentedDescriptorResult = |activation_and_local_storage_lowering|::emit_byte_field_argument(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        88u64,
+        700u32,
+        24u32,
+        true
+    );
+    assert_true(bf.status == |activation_and_local_storage_lowering|::ST_OK && emission_state.inst_len == 2u64 && emission_state.fp_len == 1u64);
     assert_true(fps[0u64].has_runtime_indices && fps[0u64].byte_offset == 24u32 && fps[0u64].byte_count == 8u32);
-    assert_true(insts[0u64].op0 == 700u32 && insts[0u64].op1 == bf.vreg1);
-    assert_true(insts[1u64].byte_offset == 8u32 && insts[1u64].op1 == bf.vreg0);
+    assert_true(instructions[0u64].op0 == 700u32 && instructions[0u64].op1 == bf.vreg1);
+    assert_true(instructions[1u64].byte_offset == 8u32 && instructions[1u64].op1 == bf.vreg0);
 
-    let bf_ovf: |als|::PresentedDescriptorResult = |als|::emit_byte_field_argument(
-        @mutable st,
-        @mutable insts[..],
+    let bf_ovf: |activation_and_local_storage_lowering|::PresentedDescriptorResult = |activation_and_local_storage_lowering|::emit_byte_field_argument(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         88u64,
         700u32,
         4294967288u32,
         false
     );
-    assert_true(bf_ovf.status == |als|::ST_ERR_INVALID);
+    assert_true(bf_ovf.status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 }
 
 public machine test_activation_native_code_layout_and_structural_local_lowering()
     satisfies StructuralStorageAndActivationTests::run
     crashes? Trap
 {
-    mutable slots: [|als|::SelectedLocalSlot; 16];
-    mutable insts: [|als|::StorageEmittedInst; 64];
-    mutable fps: [|als|::StorageFootprint; 64];
-    mutable ptrs: [|als|::StoragePointerEntry; 16];
-    mutable pending: [|als|::PendingProvenanceEntry; 16];
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 16];
+    mutable instructions: [|activation_and_local_storage_lowering|::StorageEmittedInst; 64];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 64];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 16];
+    mutable pending: [|activation_and_local_storage_lowering|::PendingProvenanceEntry; 16];
 
     // 1. ReleaseActivationClaim emits MaterializeI64(0) with settles_work.
-    mutable st: |als|::StorageEmitState = mk_storage_state(false);
-    assert_true(|als|::emit_release_activation_claim(@mutable st, @mutable insts[..], true) == |als|::ST_OK);
-    assert_true(st.inst_len == 1u64 && insts[0u64].imm_u64 == 0u64 && insts[0u64].settles_work);
+    mutable emission_state: |activation_and_local_storage_lowering|::StorageEmitState = mk_storage_state(false);
+    assert_true(|activation_and_local_storage_lowering|::emit_release_activation_claim(@mutable emission_state, @mutable instructions[..], true) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(emission_state.inst_len == 1u64 && instructions[0u64].imm_u64 == 0u64 && instructions[0u64].settles_work);
 
     // 2. EstablishActivationClaim: 20B align-4 + 128B bound -> 160B align-8 slot, ZeroBytes, CompareI64, 3 Store64Local, pointer.
-    st = mk_storage_state(false);
-    mutable est_spec: |als|::EstablishActivationClaimSpec = |als|::EstablishActivationClaimSpec {
+    emission_state = mk_storage_state(false);
+    mutable est_spec: |activation_and_local_storage_lowering|::EstablishActivationClaimSpec = |activation_and_local_storage_lowering|::EstablishActivationClaimSpec {
         operation: 20u64,
         has_structural: true,
         is_sum: true,
@@ -339,26 +455,41 @@ public machine test_activation_native_code_layout_and_structural_local_lowering(
         committed_is_fixed_u64: true,
         has_work: true
     };
-    let s_est: u8 = |als|::emit_establish_activation_claim(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], est_spec);
+    let s_est: u8 = |activation_and_local_storage_lowering|::emit_establish_activation_claim(
+        @mutable emission_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        est_spec
+    );
     // Insts: FrameAddress + MaterializeI64(160) + ZeroBytes + MaterializeI64(128) + CompareI64 + MaterializeBooleanU64LessThan + StoreMem(4B) + AddressOffset(32) + 3 Store64Local = 11.
-    assert_true(s_est == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 11u64 && st.ptr_len == 1u64);
+    assert_true(s_est == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 1u64 && emission_state.inst_len == 11u64
+        && emission_state.ptr_len == 1u64);
     assert_true(slots[0u64].byte_size == 160u32 && slots[0u64].alignment == 8u16);
-    assert_true(insts[0u64].settles_work && insts[1u64].imm_u64 == 160u64 && insts[3u64].imm_u64 == 128u64);
-    assert_true(insts[7u64].byte_offset == 32u32);
-    assert_true(insts[8u64].byte_offset == 8u32 && insts[9u64].byte_offset == 16u32 && insts[10u64].byte_offset == 24u32);
-    assert_true(ptrs[0u64].place == 40u64 && ptrs[0u64].vreg == insts[0u64].op0);
+    assert_true(instructions[0u64].settles_work && instructions[1u64].imm_u64 == 160u64 && instructions[3u64].imm_u64 == 128u64);
+    assert_true(instructions[7u64].byte_offset == 32u32);
+    assert_true(instructions[8u64].byte_offset == 8u32 && instructions[9u64].byte_offset == 16u32 && instructions[10u64].byte_offset == 24u32);
+    assert_true(pointers[0u64].place == 40u64 && pointers[0u64].vreg == instructions[0u64].op0);
 
     // Negative twin: non-u64 committed refused.
     est_spec.committed_is_fixed_u64 = false;
-    assert_true(|als|::emit_establish_activation_claim(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], est_spec) == |als|::ST_ERR_INVALID);
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_activation_claim(
+        @mutable emission_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        est_spec
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 3. SplitActivationClaim (2 fields -> 4 stores) vs MergeActivationClaim (1 field -> 2 stores) vs missing source pointer.
-    st = mk_storage_state(false);
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
-    st.ptr_len = 1u64;
+    emission_state = mk_storage_state(false);
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
+    emission_state.ptr_len = 1u64;
     mutable div_offsets: [u32; 2] = [8u32, 24u32];
-    let split_spec: |als|::ActivationDivisionSpec = |als|::ActivationDivisionSpec {
-        kind: |als|::ActivationDivisionKind::Split,
+    let split_spec: |activation_and_local_storage_lowering|::ActivationDivisionSpec = |activation_and_local_storage_lowering|::ActivationDivisionSpec {
+        kind: |activation_and_local_storage_lowering|::ActivationDivisionKind::Split,
         operation: 21u64,
         result_place: 41u64,
         source_place: 40u64,
@@ -370,51 +501,51 @@ public machine test_activation_native_code_layout_and_structural_local_lowering(
         tag_byte_offset: 0u32,
         has_work: true
     };
-    let s_sp: u8 = |als|::emit_activation_division(
-        @mutable st,
+    let s_sp: u8 = |activation_and_local_storage_lowering|::emit_activation_division(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         split_spec,
         @div_offsets[..]
     );
     // FrameAddress + Mat(40) + ZeroBytes + Mat(0) + StoreMem(4) + Load64(0) + Load64(8) + 4 Store64Local = 11.
-    assert_true(s_sp == |als|::ST_OK && st.inst_len == 11u64 && st.ptr_len == 2u64);
-    assert_true(insts[7u64].byte_offset == 8u32 && insts[8u64].byte_offset == 16u32 && insts[9u64].byte_offset == 24u32 && insts[10u64].byte_offset == 32u32);
+    assert_true(s_sp == |activation_and_local_storage_lowering|::ST_OK && emission_state.inst_len == 11u64 && emission_state.ptr_len == 2u64);
+    assert_true(instructions[7u64].byte_offset == 8u32 && instructions[8u64].byte_offset == 16u32 && instructions[9u64].byte_offset == 24u32 && instructions[10u64].byte_offset == 32u32);
 
-    st = mk_storage_state(false);
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
-    st.ptr_len = 1u64;
-    mutable merge_spec: |als|::ActivationDivisionSpec = split_spec;
-    merge_spec.kind = |als|::ActivationDivisionKind::Merge;
+    emission_state = mk_storage_state(false);
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 40u64, vreg: 800u32 };
+    emission_state.ptr_len = 1u64;
+    mutable merge_spec: |activation_and_local_storage_lowering|::ActivationDivisionSpec = split_spec;
+    merge_spec.kind = |activation_and_local_storage_lowering|::ActivationDivisionKind::Merge;
     merge_spec.result_place = 42u64;
-    let s_mg: u8 = |als|::emit_activation_division(
-        @mutable st,
+    let s_mg: u8 = |activation_and_local_storage_lowering|::emit_activation_division(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         merge_spec,
         @div_offsets[..]
     );
     // Merge stores only first field (2 Store64Local -> 9 insts total).
-    assert_true(s_mg == |als|::ST_OK && st.inst_len == 9u64);
+    assert_true(s_mg == |activation_and_local_storage_lowering|::ST_OK && emission_state.inst_len == 9u64);
 
     merge_spec.source_place = 999u64;
-    assert_true(|als|::emit_activation_division(
-        @mutable st,
+    assert_true(|activation_and_local_storage_lowering|::emit_activation_division(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         merge_spec,
         @div_offsets[..]
-    ) == |als|::ST_ERR_INVALID);
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 4. EstablishNativeCodeLayout: 24B slot + ImageAddress + 3*(Load64 + Store64Local) + FrameAddress + ptr; scalar result refused.
-    st = mk_storage_state(false);
-    mutable ncl_spec: |als|::NativeCodeLayoutSpec = |als|::NativeCodeLayoutSpec {
+    emission_state = mk_storage_state(false);
+    mutable ncl_spec: |activation_and_local_storage_lowering|::NativeCodeLayoutSpec = |activation_and_local_storage_lowering|::NativeCodeLayoutSpec {
         operation: 30u64,
         result_place: 50u64,
         machine_id: 777u64,
@@ -422,17 +553,32 @@ public machine test_activation_native_code_layout_and_structural_local_lowering(
         has_scalar_result: false,
         has_work: true
     };
-    let s_ncl: u8 = |als|::emit_establish_native_code_layout(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ncl_spec);
-    assert_true(s_ncl == |als|::ST_OK && st.slot_len == 1u64 && st.inst_len == 8u64 && st.ptr_len == 1u64);
+    let s_ncl: u8 = |activation_and_local_storage_lowering|::emit_establish_native_code_layout(
+        @mutable emission_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ncl_spec
+    );
+    assert_true(s_ncl == |activation_and_local_storage_lowering|::ST_OK && emission_state.slot_len == 1u64 && emission_state.inst_len == 8u64
+        && emission_state.ptr_len == 1u64);
     assert_true(slots[0u64].byte_size == 24u32 && slots[0u64].alignment == 8u16);
-    assert_true(insts[0u64].imm_u64 == 777u64 && insts[7u64].settles_work && ptrs[0u64].place == 50u64);
+    assert_true(instructions[0u64].imm_u64 == 777u64 && instructions[7u64].settles_work && pointers[0u64].place == 50u64);
 
     ncl_spec.has_scalar_result = true;
-    assert_true(|als|::emit_establish_native_code_layout(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ncl_spec) == |als|::ST_ERR_INVALID);
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_native_code_layout(
+        @mutable emission_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ncl_spec
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 5. EstablishStructuralLocal: deferred vs overwritten_before_read vs full inline zero-fill vs invalid.
-    st = mk_storage_state(false);
-    let sl_def: |als|::StructuralLocalSpec = |als|::StructuralLocalSpec {
+    emission_state = mk_storage_state(false);
+    let sl_definition: |activation_and_local_storage_lowering|::StructuralLocalSpec = |activation_and_local_storage_lowering|::StructuralLocalSpec {
         operation: 40u64,
         place: 60u64,
         storage_valid: true,
@@ -442,20 +588,20 @@ public machine test_activation_native_code_layout_and_structural_local_lowering(
         is_overwritten_before_read: false,
         work_count: 3u32
     };
-    assert_true(|als|::emit_establish_structural_local(
-        @mutable st,
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_structural_local(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable pending[..],
-        sl_def
-    ) == |als|::ST_OK);
-    assert_true(st.pending_len == 1u64 && pending[0u64].operation == 40u64 && pending[0u64].work_count == 3u32);
-    assert_true(st.slot_len == 0u64 && st.inst_len == 0u64 && st.ptr_len == 0u64);
+        sl_definition
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(emission_state.pending_len == 1u64 && pending[0u64].operation == 40u64 && pending[0u64].work_count == 3u32);
+    assert_true(emission_state.slot_len == 0u64 && emission_state.inst_len == 0u64 && emission_state.ptr_len == 0u64);
 
-    st = mk_storage_state(false);
-    let sl_cov: |als|::StructuralLocalSpec = |als|::StructuralLocalSpec {
+    emission_state = mk_storage_state(false);
+    let sl_cov: |activation_and_local_storage_lowering|::StructuralLocalSpec = |activation_and_local_storage_lowering|::StructuralLocalSpec {
         operation: 41u64,
         place: 61u64,
         storage_valid: true,
@@ -465,51 +611,51 @@ public machine test_activation_native_code_layout_and_structural_local_lowering(
         is_overwritten_before_read: true,
         work_count: 0u32
     };
-    assert_true(|als|::emit_establish_structural_local(
-        @mutable st,
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_structural_local(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable pending[..],
         sl_cov
-    ) == |als|::ST_OK);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
     // Overwritten before read -> only FrameAddress (1 inst, 0 zero-fill stores).
-    assert_true(st.slot_len == 1u64 && st.inst_len == 1u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 61u64);
+    assert_true(emission_state.slot_len == 1u64 && emission_state.inst_len == 1u64 && emission_state.ptr_len == 1u64 && pointers[0u64].place == 61u64);
 
-    st = mk_storage_state(false);
-    mutable sl_full: |als|::StructuralLocalSpec = sl_cov;
+    emission_state = mk_storage_state(false);
+    mutable sl_full: |activation_and_local_storage_lowering|::StructuralLocalSpec = sl_cov;
     sl_full.is_overwritten_before_read = false;
-    assert_true(|als|::emit_establish_structural_local(
-        @mutable st,
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_structural_local(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable pending[..],
         sl_full
-    ) == |als|::ST_OK);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
     // Full 24B zero-fill -> FrameAddress + MaterializeI64(0) + 3x8B StoreMem = 5 insts.
-    assert_true(st.slot_len == 1u64 && st.inst_len == 5u64 && st.ptr_len == 1u64);
-    assert_true(insts[2u64].byte_offset == 0u32 && insts[3u64].byte_offset == 8u32 && insts[4u64].byte_offset == 16u32);
+    assert_true(emission_state.slot_len == 1u64 && emission_state.inst_len == 5u64 && emission_state.ptr_len == 1u64);
+    assert_true(instructions[2u64].byte_offset == 0u32 && instructions[3u64].byte_offset == 8u32 && instructions[4u64].byte_offset == 16u32);
 
     sl_full.storage_valid = false;
-    assert_true(|als|::emit_establish_structural_local(
-        @mutable st,
+    assert_true(|activation_and_local_storage_lowering|::emit_establish_structural_local(
+        @mutable emission_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable pending[..],
         sl_full
-    ) == |als|::ST_ERR_INVALID);
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 }
 
 machine mk_pl_state(
     scaled_loads: bool8
-) -> |pl|::PrimLocalState {
-    |pl|::PrimLocalState {
-        keys: |pl|::PrimLocalKeys {
+) -> |primitive_locals_lowering|::PrimLocalState {
+    |primitive_locals_lowering|::PrimLocalState {
+        keys: |primitive_locals_lowering|::PrimLocalKeys {
             frame_address: 10u32,
             store_scalar: 11u32,
             store_wide: 12u32,
@@ -548,15 +694,15 @@ public machine test_primitive_locals_write_and_fragment_reads()
     satisfies StructuralStorageAndActivationTests::run
     crashes? Trap
 {
-    mutable slots: [|als|::SelectedLocalSlot; 16];
-    mutable insts: [|pl|::PrimLocalInst; 64];
-    mutable fps: [|als|::StorageFootprint; 32];
-    mutable ptrs: [|als|::StoragePointerEntry; 16];
-    mutable pending: [|als|::PendingProvenanceEntry; 16];
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 16];
+    mutable instructions: [|primitive_locals_lowering|::PrimLocalInst; 64];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 32];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 16];
+    mutable pending: [|activation_and_local_storage_lowering|::PendingProvenanceEntry; 16];
 
     // 1. EstablishPrimitiveLocal (GPR) + subsequent PrimitiveLocalStore (reuses ptr) + wide local + negative twins.
-    mutable st: |pl|::PrimLocalState = mk_pl_state(true);
-    mutable ws: |pl|::PrimLocalWriteSpec = |pl|::PrimLocalWriteSpec {
+    mutable primitive_local_state: |primitive_locals_lowering|::PrimLocalState = mk_pl_state(true);
+    mutable ws: |primitive_locals_lowering|::PrimLocalWriteSpec = |primitive_locals_lowering|::PrimLocalWriteSpec {
         establishing: true,
         operation: 50u64,
         producer_operation: 50u64,
@@ -574,21 +720,43 @@ public machine test_primitive_locals_write_and_fragment_reads()
         gpr_vreg: 801u32,
         gpr_scalar_tag: 100u64
     };
-    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_OK);
-    assert_true(st.slot_len == 1u64 && st.inst_len == 2u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 7u64);
-    assert_true(insts[1u64].byte_width == 4u8 && insts[1u64].op1 == 801u32);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_write(
+        @mutable primitive_local_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ws
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(primitive_local_state.slot_len == 1u64 && primitive_local_state.inst_len == 2u64 && primitive_local_state.ptr_len == 1u64 && pointers[0u64].place == 7u64);
+    assert_true(instructions[1u64].byte_width == 4u8 && instructions[1u64].op1 == 801u32);
 
     // Duplicate establish on same place refused.
-    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_ERR_INVALID);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_write(
+        @mutable primitive_local_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ws
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // Non-establishing store reuses existing pointer (0 new slots, 1 new StoreScalarToPlace).
     ws.establishing = false;
     ws.gpr_vreg = 802u32;
-    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_OK);
-    assert_true(st.slot_len == 1u64 && st.inst_len == 3u64 && insts[2u64].op0 == ptrs[0u64].vreg && insts[2u64].op1 == 802u32);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_write(
+        @mutable primitive_local_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ws
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(primitive_local_state.slot_len == 1u64 && primitive_local_state.inst_len == 3u64 && instructions[2u64].op0 == pointers[0u64].vreg
+        && instructions[2u64].op1 == 802u32);
 
     // Wide integer establish emits FrameAddress + StoreWideToMemory.
-    mutable ws_wide: |pl|::PrimLocalWriteSpec = ws;
+    mutable ws_wide: |primitive_locals_lowering|::PrimLocalWriteSpec = ws;
     ws_wide.establishing = true;
     ws_wide.operation = 51u64;
     ws_wide.producer_operation = 51u64;
@@ -598,31 +766,45 @@ public machine test_primitive_locals_write_and_fragment_reads()
     ws_wide.is_wide = true;
     ws_wide.wide_src_slot_id = 44u64;
     ws_wide.wide_scalar_tag = 100u64;
-    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws_wide) == |als|::ST_OK);
-    assert_true(st.slot_len == 2u64 && st.inst_len == 5u64 && insts[4u64].imm_u64 == 44u64);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_write(
+        @mutable primitive_local_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ws_wide
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(primitive_local_state.slot_len == 2u64 && primitive_local_state.inst_len == 5u64 && instructions[4u64].imm_u64 == 44u64);
 
     // Negative twin: scalar tag mismatch -> ST_ERR_INVALID.
     ws.value_scalar_tag = 999u64;
-    assert_true(|pl|::emit_primitive_local_write(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], ws) == |als|::ST_ERR_INVALID);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_write(
+        @mutable primitive_local_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        ws
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 2. Fragment reads: Vec128 high-half extraction + shift + mask + signed i16 normalization (eliding CopyI64 when ownership_empty).
-    st = mk_pl_state(true);
-    mutable frags: [|pl|::PrimTransportFragment; 2];
-    frags[0u64] = |pl|::PrimTransportFragment {
+    primitive_local_state = mk_pl_state(true);
+    mutable fragments: [|primitive_locals_lowering|::PrimTransportFragment; 2];
+    fragments[0u64] = |primitive_locals_lowering|::PrimTransportFragment {
         place: 10u64,
         byte_offset: 0u32,
         byte_size: 16u32,
         vreg: 900u32,
         is_vec128: true
     };
-    frags[1u64] = |pl|::PrimTransportFragment {
+    fragments[1u64] = |primitive_locals_lowering|::PrimTransportFragment {
         place: 11u64,
         byte_offset: 0u32,
         byte_size: 8u32,
         vreg: 901u32,
         is_vec128: false
     };
-    mutable fspec: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+    mutable fspec: |primitive_locals_lowering|::FragmentReadSpec = |primitive_locals_lowering|::FragmentReadSpec {
         operation: 60u64,
         place: 10u64,
         byte_offset: 10u32,
@@ -639,34 +821,41 @@ public machine test_primitive_locals_write_and_fragment_reads()
         can_alias_same_type: true,
         can_alias: false,
         work_count: 1u32,
-        def: |pl|::PrimScalarDef {
+        def: |primitive_locals_lowering|::PrimScalarDef {
             value_id: 1u64,
-            kind: |pl|::PrimScalarKind::Integer,
+            kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
             bits: 16u16,
             is_signed: true,
             shape_bytes: 2u32
         }
     };
-    let fr1: |als|::VregEmitResult = |pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec);
+    let read_from_fragments_result_1: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_read_from_fragments(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable pending[..],
+        @fragments[..],
+        fspec
+    );
     // Expect PackedHighToGpr64 + ShiftRightU64Imm(16) + MaskLowBits(16) + ExtendIntegerCarrier (no CopyI64!) = 4 insts, 1 pending.
-    assert_true(fr1.status == |als|::ST_OK && st.inst_len == 4u64 && st.pending_len == 1u64);
-    match insts[0u64].kind {
-        |pl|::PrimLocalInstKind::PackedHighToGpr64 -> {},
+    assert_true(read_from_fragments_result_1.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 4u64
+        && primitive_local_state.pending_len == 1u64);
+    match instructions[0u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::PackedHighToGpr64 -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(insts[1u64].imm_u64 == 16u64 && insts[2u64].imm_u64 == 16u64);
-    match insts[3u64].kind {
-        |pl|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
+    assert_true(instructions[1u64].imm_u64 == 16u64 && instructions[2u64].imm_u64 == 16u64);
+    match instructions[3u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
         _ -> {
             crash Trap;
         }
     };
 
     // AArch64 constant-index lane extract emits PackedLaneToGpr (`smov` skips normalization).
-    st = mk_pl_state(true);
-    let fspec_smov: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+    primitive_local_state = mk_pl_state(true);
+    let fspec_smov: |primitive_locals_lowering|::FragmentReadSpec = |primitive_locals_lowering|::FragmentReadSpec {
         operation: 60u64,
         place: 10u64,
         byte_offset: 10u32,
@@ -683,59 +872,59 @@ public machine test_primitive_locals_write_and_fragment_reads()
         can_alias_same_type: true,
         can_alias: false,
         work_count: 1u32,
-        def: |pl|::PrimScalarDef {
+        def: |primitive_locals_lowering|::PrimScalarDef {
             value_id: 1u64,
-            kind: |pl|::PrimScalarKind::Integer,
+            kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
             bits: 16u16,
             is_signed: true,
             shape_bytes: 2u32
         }
     };
-    let fr_smov: |als|::VregEmitResult = |pl|::emit_read_from_fragments_for_target(
-        @mutable st,
-        @mutable insts[..],
+    let fr_smov: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_read_from_fragments_for_target(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable pending[..],
-        @frags[..],
+        @fragments[..],
         fspec_smov,
         true
     );
-    assert_true(fr_smov.status == |als|::ST_OK && st.inst_len == 1u64 && st.pending_len == 1u64);
-    match insts[0u64].kind {
-        |pl|::PrimLocalInstKind::PackedLaneToGpr -> {},
+    assert_true(fr_smov.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 1u64 && primitive_local_state.pending_len == 1u64);
+    match instructions[0u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::PackedLaneToGpr -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(insts[0u64].byte_width == 2u8 && insts[0u64].byte_offset == 5u32 && insts[0u64].imm_u64 == 1u64 && insts[0u64].constraint_key == 21u32);
+    assert_true(instructions[0u64].byte_width == 2u8 && instructions[0u64].byte_offset == 5u32 && instructions[0u64].imm_u64 == 1u64 && instructions[0u64].constraint_key == 21u32);
 
     // Unsigned u16 lane uses `umov` (sign_extend=0) and still keeps normalization path open cleanly.
-    let u16_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+    let u16_definition: |primitive_locals_lowering|::PrimScalarDef = |primitive_locals_lowering|::PrimScalarDef {
         value_id: 2u64,
-        kind: |pl|::PrimScalarKind::Integer,
+        kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
         bits: 16u16,
         is_signed: false,
         shape_bytes: 2u32
     };
-    let u16_lane: |pl|::ConstantLaneExtract = |pl|::constant_lane_extract(true, 21u32, u16_def, 2u32, 6u32);
+    let u16_lane: |primitive_locals_lowering|::ConstantLaneExtract = |primitive_locals_lowering|::constant_lane_extract(true, 21u32, u16_definition, 2u32, 6u32);
     assert_true(u16_lane.valid && u16_lane.lane_bytes == 2u8 && u16_lane.lane_index == 3u8 && !u16_lane.sign_extend && !u16_lane.canonical);
-    let i64_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+    let i64_definition: |primitive_locals_lowering|::PrimScalarDef = |primitive_locals_lowering|::PrimScalarDef {
         value_id: 3u64,
-        kind: |pl|::PrimScalarKind::Integer,
+        kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
         bits: 64u16,
         is_signed: true,
         shape_bytes: 8u32
     };
-    let i64_lane: |pl|::ConstantLaneExtract = |pl|::constant_lane_extract(true, 21u32, i64_def, 8u32, 8u32);
+    let i64_lane: |primitive_locals_lowering|::ConstantLaneExtract = |primitive_locals_lowering|::constant_lane_extract(true, 21u32, i64_definition, 8u32, 8u32);
     assert_true(i64_lane.valid && i64_lane.lane_bytes == 8u8 && i64_lane.lane_index == 1u8 && !i64_lane.sign_extend);
-    assert_true(!|pl|::constant_lane_extract(false, 21u32, u16_def, 2u32, 0u32).valid);
-    assert_true(!|pl|::constant_lane_extract(true, 0u32, u16_def, 2u32, 0u32).valid);
-    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 3u32, 0u32).valid);
-    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 2u32, 1u32).valid);
-    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 4u32, 14u32).valid);
+    assert_true(!|primitive_locals_lowering|::constant_lane_extract(false, 21u32, u16_definition, 2u32, 0u32).valid);
+    assert_true(!|primitive_locals_lowering|::constant_lane_extract(true, 0u32, u16_definition, 2u32, 0u32).valid);
+    assert_true(!|primitive_locals_lowering|::constant_lane_extract(true, 21u32, u16_definition, 3u32, 0u32).valid);
+    assert_true(!|primitive_locals_lowering|::constant_lane_extract(true, 21u32, u16_definition, 2u32, 1u32).valid);
+    assert_true(!|primitive_locals_lowering|::constant_lane_extract(true, 21u32, u16_definition, 4u32, 14u32).valid);
 
     // Alias elision on full 8B unsigned fragment: zero insts emitted, returns fragment vreg 901 directly, records pending!
-    st = mk_pl_state(true);
-    let fspec_alias: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+    primitive_local_state = mk_pl_state(true);
+    let fspec_alias: |primitive_locals_lowering|::FragmentReadSpec = |primitive_locals_lowering|::FragmentReadSpec {
         operation: 61u64,
         place: 11u64,
         byte_offset: 0u32,
@@ -752,46 +941,59 @@ public machine test_primitive_locals_write_and_fragment_reads()
         can_alias_same_type: true,
         can_alias: false,
         work_count: 2u32,
-        def: |pl|::PrimScalarDef {
+        def: |primitive_locals_lowering|::PrimScalarDef {
             value_id: 2u64,
-            kind: |pl|::PrimScalarKind::Integer,
+            kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
             bits: 64u16,
             is_signed: false,
             shape_bytes: 8u32
         }
     };
-    let fr_alias: |als|::VregEmitResult = |pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec_alias);
-    assert_true(fr_alias.status == |als|::ST_OK && fr_alias.vreg == 901u32 && st.inst_len == 0u64 && st.pending_len == 1u64);
+    let fr_alias: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_read_from_fragments(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable pending[..],
+        @fragments[..],
+        fspec_alias
+    );
+    assert_true(fr_alias.status == |activation_and_local_storage_lowering|::ST_OK && fr_alias.vreg == 901u32 && primitive_local_state.inst_len == 0u64
+        && primitive_local_state.pending_len == 1u64);
 
     // Negative twin: odd width 3B refused in fragment read.
     fspec.codec_bytes = 3u32;
     fspec.def.shape_bytes = 3u32;
-    assert_true(|pl|::emit_read_from_fragments(@mutable st, @mutable insts[..], @mutable pending[..], @frags[..], fspec).status == |als|::ST_ERR_INVALID);
+    assert_true(|primitive_locals_lowering|::emit_read_from_fragments(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable pending[..],
+        @fragments[..],
+        fspec
+    ).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 }
 
 machine check_boolean_load(
-    insts: @[|pl|::PrimLocalInst],
+    instructions: @[|primitive_locals_lowering|::PrimLocalInst],
     truth: u32
 )
-    requires insts.length >= 3
+    requires instructions.length >= 3
     crashes? Trap
 {
-    assert_true((insts[1].kind in |pl|::PrimLocalInstKind::CompareI64Zero) == true);
-    assert_true(insts[1].constraint_key == 31 && insts[1].op0 == insts[0].op1);
-    assert_true((insts[2].kind in |pl|::PrimLocalInstKind::MaterializeBooleanNotEqual) == true);
-    assert_true(insts[2].constraint_key == 32 && insts[2].op0 == truth && truth != insts[0].op1);
+    assert_true((instructions[1].kind in |primitive_locals_lowering|::PrimLocalInstKind::CompareI64Zero) == true);
+    assert_true(instructions[1].constraint_key == 31 && instructions[1].op0 == instructions[0].op1);
+    assert_true((instructions[2].kind in |primitive_locals_lowering|::PrimLocalInstKind::MaterializeBooleanNotEqual) == true);
+    assert_true(instructions[2].constraint_key == 32 && instructions[2].op0 == truth && truth != instructions[0].op1);
 }
 
 public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
     satisfies StructuralStorageAndActivationTests::run
     crashes? Trap
 {
-    mutable insts: [|pl|::PrimLocalInst; 64];
-    mutable fps: [|als|::StorageFootprint; 32];
-    mutable ptrs: [|als|::StoragePointerEntry; 16];
-    mutable pending: [|als|::PendingProvenanceEntry; 16];
-    mutable frags: [|pl|::PrimTransportFragment; 1];
-    frags[0u64] = |pl|::PrimTransportFragment {
+    mutable instructions: [|primitive_locals_lowering|::PrimLocalInst; 64];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 32];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 16];
+    mutable pending: [|activation_and_local_storage_lowering|::PendingProvenanceEntry; 16];
+    mutable fragments: [|primitive_locals_lowering|::PrimTransportFragment; 1];
+    fragments[0u64] = |primitive_locals_lowering|::PrimTransportFragment {
         place: 10u64,
         byte_offset: 0u32,
         byte_size: 8u32,
@@ -800,8 +1002,8 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
     };
 
     // 1. Uniform block-param fast load (4B signed i32 -> Load32 + ExtendIntegerCarrier).
-    mutable st: |pl|::PrimLocalState = mk_pl_state(true);
-    mutable rspec: |pl|::PrimLocalReadSpec = |pl|::PrimLocalReadSpec {
+    mutable primitive_local_state: |primitive_locals_lowering|::PrimLocalState = mk_pl_state(true);
+    mutable rspec: |primitive_locals_lowering|::PrimLocalReadSpec = |primitive_locals_lowering|::PrimLocalReadSpec {
         operation: 70u64,
         place: 10u64,
         byte_offset: 0u32,
@@ -832,42 +1034,42 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
         can_alias_same_type: false,
         can_alias: false,
         work_count: 0u32,
-        def: |pl|::PrimScalarDef {
+        def: |primitive_locals_lowering|::PrimScalarDef {
             value_id: 1u64,
-            kind: |pl|::PrimScalarKind::Integer,
+            kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
             bits: 32u16,
             is_signed: true,
             shape_bytes: 4u32
         }
     };
-    let r_uni: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
-        @mutable st,
-        @mutable insts[..],
+    let r_uni: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable pending[..],
-        @ptrs[..],
-        @frags[..],
+        @pointers[..],
+        @fragments[..],
         rspec
     );
-    assert_true(r_uni.status == |als|::ST_OK && st.inst_len == 2u64);
-    match insts[0u64].kind {
-        |pl|::PrimLocalInstKind::Load32 -> {},
+    assert_true(r_uni.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 2u64);
+    match instructions[0u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::Load32 -> {},
         _ -> {
             crash Trap;
         }
     };
-    match insts[1u64].kind {
-        |pl|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
+    match instructions[1u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::ExtendIntegerCarrier -> {},
         _ -> {
             crash Trap;
         }
     };
 
     // A shared bool8 reference can take the uniform or the descriptor path.
-    mutable flag: |pl|::PrimLocalReadSpec = rspec;
-    flag.def = |pl|::PrimScalarDef {
+    mutable flag: |primitive_locals_lowering|::PrimLocalReadSpec = rspec;
+    flag.def = |primitive_locals_lowering|::PrimScalarDef {
         value_id: 2,
-        kind: |pl|::PrimScalarKind::Boolean,
+        kind: |primitive_locals_lowering|::PrimScalarKind::Boolean,
         bits: 8,
         is_signed: false,
         shape_bytes: 1
@@ -876,100 +1078,109 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
     flag.codec_bytes = 1;
     flag.is_scalar_reference = true;
     flag.scalar_ref_address = 500;
-    st = mk_pl_state(true);
-    let direct: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
-        @mutable st,
-        @mutable insts[..],
+    primitive_local_state = mk_pl_state(true);
+    let direct: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable pending[..],
-        @ptrs[..],
-        @frags[..],
+        @pointers[..],
+        @fragments[..],
         flag
     );
-    assert_true(direct.status == |als|::ST_OK && st.inst_len == 3);
-    assert_true((insts[0].kind in |pl|::PrimLocalInstKind::Load8) == true);
-    check_boolean_load(@insts[..], direct.vreg);
+    assert_true(direct.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 3);
+    assert_true((instructions[0].kind in |primitive_locals_lowering|::PrimLocalInstKind::Load8) == true);
+    check_boolean_load(@instructions[..], direct.vreg);
     flag.has_uniform_block_param_codec = false;
-    st = mk_pl_state(true);
-    let encoded: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
-        @mutable st,
-        @mutable insts[..],
+    primitive_local_state = mk_pl_state(true);
+    let encoded: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable pending[..],
-        @ptrs[..],
-        @frags[..],
+        @pointers[..],
+        @fragments[..],
         flag
     );
-    assert_true(encoded.status == |als|::ST_OK && st.inst_len == 3);
-    assert_true((insts[0].kind in |pl|::PrimLocalInstKind::EncodedScalarRead) == true);
-    check_boolean_load(@insts[..], encoded.vreg);
+    assert_true(encoded.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 3);
+    assert_true((instructions[0].kind in |primitive_locals_lowering|::PrimLocalInstKind::EncodedScalarRead) == true);
+    check_boolean_load(@instructions[..], encoded.vreg);
 
     // 2. Referent dereference + odd-width (3B) encoded read -> Load64 + EncodedScalarRead.
-    st = mk_pl_state(true);
+    primitive_local_state = mk_pl_state(true);
     rspec.has_uniform_block_param_codec = false;
     rspec.path_starts_with_referent = true;
     rspec.codec_bytes = 3u32;
-    let r_enc: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
-        @mutable st,
-        @mutable insts[..],
+    let r_enc: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable pending[..],
-        @ptrs[..],
-        @frags[..],
+        @pointers[..],
+        @fragments[..],
         rspec
     );
-    assert_true(r_enc.status == |als|::ST_OK && st.inst_len == 2u64);
-    match insts[0u64].kind {
-        |pl|::PrimLocalInstKind::Load64 -> {},
+    assert_true(r_enc.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 2u64);
+    match instructions[0u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::Load64 -> {},
         _ -> {
             crash Trap;
         }
     };
-    match insts[1u64].kind {
-        |pl|::PrimLocalInstKind::EncodedScalarRead -> {},
+    match instructions[1u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::EncodedScalarRead -> {},
         _ -> {
             crash Trap;
         }
     };
 
     // 3. Scaled indexed load (stride == shape_bytes == 4 -> Load32Indexed + ReadIndexedPlace footprint + signed normalize).
-    st = mk_pl_state(true);
+    primitive_local_state = mk_pl_state(true);
     rspec.path_starts_with_referent = false;
     rspec.codec_bytes = 4u32;
     rspec.index_count = 1u32;
     rspec.last_index_stride = 4u32;
     rspec.last_index_vreg = 600u32;
-    let r_idx: |als|::VregEmitResult = |pl|::emit_primitive_local_read(
-        @mutable st,
-        @mutable insts[..],
+    let r_idx: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable pending[..],
-        @ptrs[..],
-        @frags[..],
+        @pointers[..],
+        @fragments[..],
         rspec
     );
-    assert_true(r_idx.status == |als|::ST_OK && st.inst_len == 2u64 && st.fp_len == 1u64 && fps[0u64].has_runtime_indices);
-    match insts[0u64].kind {
-        |pl|::PrimLocalInstKind::Load32Indexed -> {},
+    assert_true(r_idx.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 2u64 && primitive_local_state.fp_len == 1u64
+        && fps[0u64].has_runtime_indices);
+    match instructions[0u64].kind {
+        |primitive_locals_lowering|::PrimLocalInstKind::Load32Indexed -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(insts[0u64].op1 == 600u32);
+    assert_true(instructions[0u64].op1 == 600u32);
 
     // Negative twin: scalar reference with nonzero byte_offset refused.
     rspec.is_scalar_reference = true;
     rspec.byte_offset = 4u32;
-    assert_true(|pl|::emit_primitive_local_read(@mutable st, @mutable insts[..], @mutable fps[..], @mutable pending[..], @ptrs[..], @frags[..], rspec).status == |als|::ST_ERR_INVALID);
+    assert_true(|primitive_locals_lowering|::emit_primitive_local_read(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pending[..],
+        @pointers[..],
+        @fragments[..],
+        rspec
+    ).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 4. ObserveStorageLocation: Address with offset 16 (AddressOffset + CopyI64) and Alignment with cap 64 (6 insts).
-    st = mk_pl_state(true);
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 700u32 };
-    st.ptr_len = 1u64;
-    mutable obs: |pl|::ObserveStorageLocationSpec = |pl|::ObserveStorageLocationSpec {
+    primitive_local_state = mk_pl_state(true);
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 20u64, vreg: 700u32 };
+    primitive_local_state.ptr_len = 1u64;
+    mutable obs: |primitive_locals_lowering|::ObserveStorageLocationSpec = |primitive_locals_lowering|::ObserveStorageLocationSpec {
         operation: 80u64,
         place: 20u64,
-        query: |pl|::StorageLocationQueryKind::Address,
+        query: |primitive_locals_lowering|::StorageLocationQueryKind::Address,
         has_result: true,
         geometry_valid: true,
         byte_offset: 16u32,
@@ -980,24 +1191,34 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
         has_alignment_limit: true,
         alignment_limit: 64u64
     };
-    let r_addr: |als|::VregEmitResult = |pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs);
-    assert_true(r_addr.status == |als|::ST_OK && st.inst_len == 2u64 && insts[0u64].byte_offset == 16u32);
+    let r_addr: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_observe_storage_location(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @pointers[..],
+        obs
+    );
+    assert_true(r_addr.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 2u64 && instructions[0u64].byte_offset == 16u32);
 
-    st = mk_pl_state(true);
-    st.ptr_len = 1u64;
-    obs.query = |pl|::StorageLocationQueryKind::Alignment;
+    primitive_local_state = mk_pl_state(true);
+    primitive_local_state.ptr_len = 1u64;
+    obs.query = |primitive_locals_lowering|::StorageLocationQueryKind::Alignment;
     obs.byte_offset = 0u32;
-    let r_aln: |als|::VregEmitResult = |pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs);
-    assert_true(r_aln.status == |als|::ST_OK && st.inst_len == 6u64 && insts[0u64].imm_u64 == 64u64);
+    let r_aln: |activation_and_local_storage_lowering|::VregEmitResult = |primitive_locals_lowering|::emit_observe_storage_location(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @pointers[..],
+        obs
+    );
+    assert_true(r_aln.status == |activation_and_local_storage_lowering|::ST_OK && primitive_local_state.inst_len == 6u64 && instructions[0u64].imm_u64 == 64u64);
 
     obs.has_alignment_limit = false;
-    assert_true(|pl|::emit_observe_storage_location(@mutable st, @mutable insts[..], @ptrs[..], obs).status == |als|::ST_ERR_INVALID);
+    assert_true(|primitive_locals_lowering|::emit_observe_storage_location(@mutable primitive_local_state, @mutable instructions[..], @pointers[..], obs).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 5. GlobalDescriptorTable (10B) & FxState (512B) + None non-match + row_has_result refusal.
-    st = mk_pl_state(true);
-    st.ptr_len = 1u64;
-    mutable gdt: |pl|::GdtFxSpec = |pl|::GdtFxSpec {
-        op: |pl|::GdtFxOpKind::GdtStore,
+    primitive_local_state = mk_pl_state(true);
+    primitive_local_state.ptr_len = 1u64;
+    mutable gdt: |primitive_locals_lowering|::GdtFxSpec = |primitive_locals_lowering|::GdtFxSpec {
+        op: |primitive_locals_lowering|::GdtFxOpKind::GdtStore,
         operation: 90u64,
         place: 20u64,
         row_has_result: false,
@@ -1008,28 +1229,52 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
         has_base_pointer: false,
         base_pointer: 0u32
     };
-    let r_gdt: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
-    assert_true(r_gdt.status == |als|::ST_OK && r_gdt.matched && st.inst_len == 1u64 && fps[0u64].byte_count == 10u32);
+    let r_gdt: |primitive_locals_lowering|::GdtFxResult = |primitive_locals_lowering|::emit_global_descriptor_table_or_fx_state(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        @pointers[..],
+        gdt
+    );
+    assert_true(r_gdt.status == |activation_and_local_storage_lowering|::ST_OK && r_gdt.matched && primitive_local_state.inst_len == 1u64 && fps[0u64].byte_count == 10u32);
 
-    gdt.op = |pl|::GdtFxOpKind::FxRestore;
-    let r_fx: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
-    assert_true(r_fx.status == |als|::ST_OK && r_fx.matched && st.inst_len == 2u64 && fps[1u64].byte_count == 512u32);
+    gdt.op = |primitive_locals_lowering|::GdtFxOpKind::FxRestore;
+    let r_fx: |primitive_locals_lowering|::GdtFxResult = |primitive_locals_lowering|::emit_global_descriptor_table_or_fx_state(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        @pointers[..],
+        gdt
+    );
+    assert_true(r_fx.status == |activation_and_local_storage_lowering|::ST_OK && r_fx.matched && primitive_local_state.inst_len == 2u64 && fps[1u64].byte_count == 512u32);
 
-    gdt.op = |pl|::GdtFxOpKind::None;
-    let r_none: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
-    assert_true(r_none.status == |als|::ST_OK && !r_none.matched);
+    gdt.op = |primitive_locals_lowering|::GdtFxOpKind::None;
+    let r_none: |primitive_locals_lowering|::GdtFxResult = |primitive_locals_lowering|::emit_global_descriptor_table_or_fx_state(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        @pointers[..],
+        gdt
+    );
+    assert_true(r_none.status == |activation_and_local_storage_lowering|::ST_OK && !r_none.matched);
 
-    gdt.op = |pl|::GdtFxOpKind::GdtLoad;
+    gdt.op = |primitive_locals_lowering|::GdtFxOpKind::GdtLoad;
     gdt.row_has_result = true;
-    let r_bad: |pl|::GdtFxResult = |pl|::emit_global_descriptor_table_or_fx_state(@mutable st, @mutable insts[..], @mutable fps[..], @ptrs[..], gdt);
-    assert_true(r_bad.status == |als|::ST_ERR_INVALID && !r_bad.matched);
+    let r_bad: |primitive_locals_lowering|::GdtFxResult = |primitive_locals_lowering|::emit_global_descriptor_table_or_fx_state(
+        @mutable primitive_local_state,
+        @mutable instructions[..],
+        @mutable fps[..],
+        @pointers[..],
+        gdt
+    );
+    assert_true(r_bad.status == |activation_and_local_storage_lowering|::ST_ERR_INVALID && !r_bad.matched);
 }
 
 machine mk_ebd_state(
     is_x86_64: bool8
-) -> |ebd|::StructuralTransportState {
-    |ebd|::StructuralTransportState {
-        keys: |ebd|::StructuralDispatchKeys {
+) -> |entry_block_views_and_dispatch|::StructuralTransportState {
+    |entry_block_views_and_dispatch|::StructuralTransportState {
+        keys: |entry_block_views_and_dispatch|::StructuralDispatchKeys {
             frame_address: 10u32,
             load64: 11u32,
             copy_i64: 12u32,
@@ -1067,42 +1312,59 @@ public machine test_structural_entry_and_block_views_lowering()
     satisfies StructuralStorageAndActivationTests::run
     crashes? Trap
 {
-    mutable slots: [|als|::SelectedLocalSlot; 16];
-    mutable insts: [|ebd|::StructuralInst; 64];
-    mutable fps: [|als|::StorageFootprint; 32];
-    mutable ptrs: [|als|::StoragePointerEntry; 16];
-    mutable frags: [|ebd|::StructuralTransportFrag; 16];
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 16];
+    mutable instructions: [|entry_block_views_and_dispatch|::StructuralInst; 64];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 32];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 16];
+    mutable fragments: [|entry_block_views_and_dispatch|::StructuralTransportFrag; 16];
 
     // 1. block_entry: ZST param (rounded up to 1B slot) + joined 8B param (Load64 referent deref).
-    mutable st: |ebd|::StructuralTransportState = mk_ebd_state(true);
-    mutable bparams: [|ebd|::BlockParamSpec; 2];
-    bparams[0u64] = |ebd|::BlockParamSpec {
+    mutable structural_transport_state: |entry_block_views_and_dispatch|::StructuralTransportState = mk_ebd_state(true);
+    mutable bparams: [|entry_block_views_and_dispatch|::BlockParamSpec; 2];
+    bparams[0u64] = |entry_block_views_and_dispatch|::BlockParamSpec {
         place: 10u64,
         is_joined: false,
         shape_valid: true,
         byte_size: 0u32,
         alignment: 1u16
     };
-    bparams[1u64] = |ebd|::BlockParamSpec {
+    bparams[1u64] = |entry_block_views_and_dispatch|::BlockParamSpec {
         place: 11u64,
         is_joined: true,
         shape_valid: true,
         byte_size: 8u32,
         alignment: 8u16
     };
-    assert_true(|ebd|::emit_block_entry(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], 5u64, @bparams[..]) == |als|::ST_OK);
+    assert_true(|entry_block_views_and_dispatch|::emit_block_entry(
+        @mutable structural_transport_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        5u64,
+        @bparams[..]
+    ) == |activation_and_local_storage_lowering|::ST_OK);
     // 2 slots (1B, 8B), 3 insts (FrameAddressLocal, FrameAddressLocal, Load64), 3 fps, 2 ptrs (ptr[1] is Load64 output).
-    assert_true(st.slot_len == 2u64 && slots[0u64].byte_size == 1u32 && slots[1u64].byte_size == 8u32);
-    assert_true(st.inst_len == 3u64 && st.fp_len == 3u64 && st.ptr_len == 2u64 && ptrs[1u64].vreg == insts[2u64].op1);
+    assert_true(structural_transport_state.slot_len == 2u64 && slots[0u64].byte_size == 1u32 && slots[1u64].byte_size == 8u32);
+    assert_true(structural_transport_state.inst_len == 3u64 && structural_transport_state.fp_len == 3u64 && structural_transport_state.ptr_len == 2u64
+        && pointers[1u64].vreg == instructions[2u64].op1);
 
     // Negative twin: invalid block param shape.
     bparams[0u64].shape_valid = false;
-    assert_true(|ebd|::emit_block_entry(@mutable st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], 5u64, @bparams[..]) == |als|::ST_ERR_INVALID);
+    assert_true(|entry_block_views_and_dispatch|::emit_block_entry(
+        @mutable structural_transport_state,
+        @mutable slots[..],
+        @mutable instructions[..],
+        @mutable fps[..],
+        @mutable pointers[..],
+        5u64,
+        @bparams[..]
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 2. Hardware IdtErrorCode entry on x86-64: frame borrow + unused linear ack.
-    st = mk_ebd_state(true);
-    mutable empty_locs: [|ebd|::EntryInlineLoc; 1];
-    empty_locs[0u64] = |ebd|::EntryInlineLoc {
+    structural_transport_state = mk_ebd_state(true);
+    mutable empty_locations: [|entry_block_views_and_dispatch|::EntryInlineLoc; 1];
+    empty_locations[0u64] = |entry_block_views_and_dispatch|::EntryInlineLoc {
         is_stack: false,
         stack_byte_offset: 0u32,
         value_byte_offset: 0u32,
@@ -1111,17 +1373,17 @@ public machine test_structural_entry_and_block_views_lowering()
         fixed_reg_valid: true,
         fixed_reg_id: 1u32
     };
-    mutable hw_params: [|ebd|::EntryParamSpec; 2];
-    hw_params[0u64] = |ebd|::EntryParamSpec {
+    mutable hw_parameters: [|entry_block_views_and_dispatch|::EntryParamSpec; 2];
+    hw_parameters[0u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 20u64,
         position: 0u32,
-        access: |ebd|::StructuralAccessKind::SharedBorrow,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::SharedBorrow,
         is_linear: false,
         referent_used: true,
         needs_owned_home: false,
         shape_byte_size: 48u32,
         shape_alignment: 8u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::Invalid,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::Invalid,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: false,
@@ -1129,16 +1391,16 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 0u64,
         loc_len: 0u64
     };
-    hw_params[1u64] = |ebd|::EntryParamSpec {
+    hw_parameters[1u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 21u64,
         position: 1u32,
-        access: |ebd|::StructuralAccessKind::Owned,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::Owned,
         is_linear: true,
         referent_used: false,
         needs_owned_home: false,
         shape_byte_size: 8u32,
         shape_alignment: 8u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::Invalid,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::Invalid,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: false,
@@ -1146,50 +1408,50 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 0u64,
         loc_len: 0u64
     };
-    let hw_unit: |ebd|::EntryUnitSpec = |ebd|::EntryUnitSpec {
+    let hw_unit: |entry_block_views_and_dispatch|::EntryUnitSpec = |entry_block_views_and_dispatch|::EntryUnitSpec {
         has_structural: true,
-        hardware_entry: |ebd|::HardwareEntryKind::IdtErrorCode,
+        hardware_entry: |entry_block_views_and_dispatch|::HardwareEntryKind::IdtErrorCode,
         hardware_frame_bytes: 48u32,
         accepts_graph: true,
         scalar_param_count: 0u64
     };
-    assert_true(|ebd|::emit_structural_entry(
-        @mutable st,
+    assert_true(|entry_block_views_and_dispatch|::emit_structural_entry(
+        @mutable structural_transport_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
-        @mutable frags[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
         hw_unit,
-        @hw_params[..],
-        @empty_locs[..]
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 1u64 && st.ptr_len == 1u64 && ptrs[0u64].place == 20u64);
-    match insts[0u64].kind {
-        |ebd|::StructuralInstKind::FrameAddressActivationBase -> {},
+        @hw_parameters[..],
+        @empty_locations[..]
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(structural_transport_state.inst_len == 1u64 && structural_transport_state.ptr_len == 1u64 && pointers[0u64].place == 20u64);
+    match instructions[0u64].kind {
+        |entry_block_views_and_dispatch|::StructuralInstKind::FrameAddressActivationBase -> {},
         _ -> {
             crash Trap;
         }
     };
 
     // Negative twin: hardware entry on non-x86-64 refused.
-    st = mk_ebd_state(false);
-    assert_true(|ebd|::emit_structural_entry(
-        @mutable st,
+    structural_transport_state = mk_ebd_state(false);
+    assert_true(|entry_block_views_and_dispatch|::emit_structural_entry(
+        @mutable structural_transport_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
-        @mutable frags[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
         hw_unit,
-        @hw_params[..],
-        @empty_locs[..]
-    ) == |ebd|::ST_ERR_UNSUPPORTED_SHAPE);
+        @hw_parameters[..],
+        @empty_locations[..]
+    ) == |entry_block_views_and_dispatch|::ST_ERR_UNSUPPORTED_SHAPE);
 
     // 3. Normal entry: owned InlineStack + retain_owned_home (ByteCopy), owned InlineRegisters Vector128 + retain_owned_home (PackedStore128), unused borrow skip, RegisterDirectBorrow.
-    st = mk_ebd_state(true);
-    mutable locs: [|ebd|::EntryInlineLoc; 3];
-    locs[0u64] = |ebd|::EntryInlineLoc {
+    structural_transport_state = mk_ebd_state(true);
+    mutable locations: [|entry_block_views_and_dispatch|::EntryInlineLoc; 3];
+    locations[0u64] = |entry_block_views_and_dispatch|::EntryInlineLoc {
         is_stack: true,
         stack_byte_offset: 16u32,
         value_byte_offset: 0u32,
@@ -1198,7 +1460,7 @@ public machine test_structural_entry_and_block_views_lowering()
         fixed_reg_valid: false,
         fixed_reg_id: 0u32
     };
-    locs[1u64] = |ebd|::EntryInlineLoc {
+    locations[1u64] = |entry_block_views_and_dispatch|::EntryInlineLoc {
         is_stack: true,
         stack_byte_offset: 24u32,
         value_byte_offset: 8u32,
@@ -1207,7 +1469,7 @@ public machine test_structural_entry_and_block_views_lowering()
         fixed_reg_valid: false,
         fixed_reg_id: 0u32
     };
-    locs[2u64] = |ebd|::EntryInlineLoc {
+    locations[2u64] = |entry_block_views_and_dispatch|::EntryInlineLoc {
         is_stack: false,
         stack_byte_offset: 0u32,
         value_byte_offset: 0u32,
@@ -1217,17 +1479,17 @@ public machine test_structural_entry_and_block_views_lowering()
         fixed_reg_id: 7u32
     };
 
-    mutable nparams: [|ebd|::EntryParamSpec; 4];
-    nparams[0u64] = |ebd|::EntryParamSpec {
+    mutable nparams: [|entry_block_views_and_dispatch|::EntryParamSpec; 4];
+    nparams[0u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 30u64,
         position: 0u32,
-        access: |ebd|::StructuralAccessKind::Owned,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::Owned,
         is_linear: false,
         referent_used: true,
         needs_owned_home: true,
         shape_byte_size: 16u32,
         shape_alignment: 8u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::InlineStack,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::InlineStack,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: false,
@@ -1235,16 +1497,16 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 0u64,
         loc_len: 2u64
     };
-    nparams[1u64] = |ebd|::EntryParamSpec {
+    nparams[1u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 31u64,
         position: 1u32,
-        access: |ebd|::StructuralAccessKind::Owned,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::Owned,
         is_linear: false,
         referent_used: true,
         needs_owned_home: true,
         shape_byte_size: 16u32,
         shape_alignment: 16u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::InlineRegisters,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::InlineRegisters,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: false,
@@ -1252,16 +1514,16 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 2u64,
         loc_len: 1u64
     };
-    nparams[2u64] = |ebd|::EntryParamSpec {
+    nparams[2u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 32u64,
         position: 2u32,
-        access: |ebd|::StructuralAccessKind::SharedBorrow,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::SharedBorrow,
         is_linear: false,
         referent_used: false,
         needs_owned_home: false,
         shape_byte_size: 8u32,
         shape_alignment: 8u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::RegisterDirectBorrow,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::RegisterDirectBorrow,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: true,
@@ -1269,16 +1531,16 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 0u64,
         loc_len: 0u64
     };
-    nparams[3u64] = |ebd|::EntryParamSpec {
+    nparams[3u64] = |entry_block_views_and_dispatch|::EntryParamSpec {
         place: 33u64,
         position: 3u32,
-        access: |ebd|::StructuralAccessKind::MutableBorrow,
+        access: |entry_block_views_and_dispatch|::StructuralAccessKind::MutableBorrow,
         is_linear: false,
         referent_used: true,
         needs_owned_home: false,
         shape_byte_size: 8u32,
         shape_alignment: 8u16,
-        placement_kind: |ebd|::EntryParamPlacementKind::RegisterDirectBorrow,
+        placement_kind: |entry_block_views_and_dispatch|::EntryParamPlacementKind::RegisterDirectBorrow,
         call_plan_matches: true,
         stack_ptr_offset: 0u32,
         reg_ptr_fixed_valid: true,
@@ -1286,65 +1548,66 @@ public machine test_structural_entry_and_block_views_lowering()
         loc_start: 0u64,
         loc_len: 0u64
     };
-    let nunit: |ebd|::EntryUnitSpec = |ebd|::EntryUnitSpec {
+    let nunit: |entry_block_views_and_dispatch|::EntryUnitSpec = |entry_block_views_and_dispatch|::EntryUnitSpec {
         has_structural: true,
-        hardware_entry: |ebd|::HardwareEntryKind::None,
+        hardware_entry: |entry_block_views_and_dispatch|::HardwareEntryKind::None,
         hardware_frame_bytes: 0u32,
         accepts_graph: true,
         scalar_param_count: 1u64
     };
-    assert_true(|ebd|::emit_structural_entry(
-        @mutable st,
+    assert_true(|entry_block_views_and_dispatch|::emit_structural_entry(
+        @mutable structural_transport_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
-        @mutable frags[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
         nunit,
         @nparams[..],
-        @locs[..]
-    ) == |als|::ST_OK);
+        @locations[..]
+    ) == |activation_and_local_storage_lowering|::ST_OK);
     // Param 0: FrameAddressIncoming + FrameAddressLocal + ByteCopy (3 insts, 1 slot, 1 ptr replaced by home)
     // Param 1: PackedCopy128Reg + FrameAddressLocal + PackedStore128 (3 insts, 1 slot, 1 frag, 1 ptr)
     // Param 2: skipped (unused borrow)
     // Param 3: CopyI64 (1 inst, 1 ptr)
     // Total: 7 insts, 2 slots, 3 ptrs, 1 frag.
-    assert_true(st.inst_len == 7u64 && st.slot_len == 2u64 && st.ptr_len == 3u64 && st.frag_len == 1u64);
-    match insts[2u64].kind {
-        |ebd|::StructuralInstKind::ByteCopy -> {},
+    assert_true(structural_transport_state.inst_len == 7u64 && structural_transport_state.slot_len == 2u64 && structural_transport_state.ptr_len == 3u64
+        && structural_transport_state.frag_len == 1u64);
+    match instructions[2u64].kind {
+        |entry_block_views_and_dispatch|::StructuralInstKind::ByteCopy -> {},
         _ -> {
             crash Trap;
         }
     };
-    match insts[3u64].kind {
-        |ebd|::StructuralInstKind::PackedCopy128Reg -> {},
+    match instructions[3u64].kind {
+        |entry_block_views_and_dispatch|::StructuralInstKind::PackedCopy128Reg -> {},
         _ -> {
             crash Trap;
         }
     };
-    match insts[5u64].kind {
-        |ebd|::StructuralInstKind::PackedStore128 -> {},
+    match instructions[5u64].kind {
+        |entry_block_views_and_dispatch|::StructuralInstKind::PackedStore128 -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(ptrs[0u64].place == 30u64 && ptrs[0u64].vreg == insts[1u64].op0);
-    assert_true(ptrs[1u64].place == 31u64 && ptrs[2u64].place == 33u64);
+    assert_true(pointers[0u64].place == 30u64 && pointers[0u64].vreg == instructions[1u64].op0);
+    assert_true(pointers[1u64].place == 31u64 && pointers[2u64].place == 33u64);
 
     // Negative twin: non-contiguous inline stack offset refused.
-    locs[1u64].stack_byte_offset = 40u32;
-    st = mk_ebd_state(true);
-    assert_true(|ebd|::emit_structural_entry(
-        @mutable st,
+    locations[1u64].stack_byte_offset = 40u32;
+    structural_transport_state = mk_ebd_state(true);
+    assert_true(|entry_block_views_and_dispatch|::emit_structural_entry(
+        @mutable structural_transport_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
-        @mutable frags[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
         nunit,
         @nparams[..],
-        @locs[..]
-    ) == |als|::ST_ERR_INVALID);
+        @locations[..]
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 }
 
 public machine test_structural_views_pointers_strides_and_operation_dispatch()
@@ -1352,32 +1615,32 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
     crashes? Trap
 {
     // 1. Sorted view table insertion & O(log N) lookup.
-    mutable views: [|ebd|::SortedViewEntry; 8];
+    mutable views: [|entry_block_views_and_dispatch|::SortedViewEntry; 8];
     mutable vlen: u64 = 0u64;
-    vlen = |ebd|::push_sorted_view(
+    vlen = |entry_block_views_and_dispatch|::push_sorted_view(
         @mutable views[..],
         vlen,
-        |ebd|::SortedViewEntry {
+        |entry_block_views_and_dispatch|::SortedViewEntry {
             place: 30u64,
             home_vreg: 300u32,
             byte_offset_vreg: 1u32,
             root_length_vreg: 2u32
         }
     );
-    vlen = |ebd|::push_sorted_view(
+    vlen = |entry_block_views_and_dispatch|::push_sorted_view(
         @mutable views[..],
         vlen,
-        |ebd|::SortedViewEntry {
+        |entry_block_views_and_dispatch|::SortedViewEntry {
             place: 10u64,
             home_vreg: 100u32,
             byte_offset_vreg: 3u32,
             root_length_vreg: 4u32
         }
     );
-    vlen = |ebd|::push_sorted_view(
+    vlen = |entry_block_views_and_dispatch|::push_sorted_view(
         @mutable views[..],
         vlen,
-        |ebd|::SortedViewEntry {
+        |entry_block_views_and_dispatch|::SortedViewEntry {
             place: 20u64,
             home_vreg: 200u32,
             byte_offset_vreg: 5u32,
@@ -1385,115 +1648,147 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         }
     );
     assert_true(vlen == 3u64 && views[0u64].place == 10u64 && views[1u64].place == 20u64 && views[2u64].place == 30u64);
-    let lk20: |ebd|::ViewLookupResult = |ebd|::lookup_sorted_view(@views[..], vlen, 20u64);
-    assert_true(lk20.found && lk20.entry.home_vreg == 200u32);
-    assert_true(!|ebd|::lookup_sorted_view(@views[..], vlen, 25u64).found);
+    let sorted_view_result_20: |entry_block_views_and_dispatch|::ViewLookupResult = |entry_block_views_and_dispatch|::lookup_sorted_view(
+        @views[..],
+        vlen,
+        20u64
+    );
+    assert_true(sorted_view_result_20.found && sorted_view_result_20.entry.home_vreg == 200u32);
+    assert_true(!|entry_block_views_and_dispatch|::lookup_sorted_view(@views[..], vlen, 25u64).found);
 
     // 2. place_pointer_at_site: pointer hit + offset cache + unique local home fallback + ambiguous refusal.
-    mutable st: |ebd|::StructuralTransportState = mk_ebd_state(true);
-    mutable slots: [|als|::SelectedLocalSlot; 8];
-    mutable insts: [|ebd|::StructuralInst; 32];
-    mutable fps: [|als|::StorageFootprint; 16];
-    mutable ptrs: [|als|::StoragePointerEntry; 8];
-    mutable ocache: [|ebd|::OffsetAddrCacheEntry; 8];
-    mutable scache: [|ebd|::ScaledIndexCacheEntry; 8];
-    mutable acache: [|ebd|::ScaledAddrCacheEntry; 8];
-    mutable settlements: [|ebd|::BoundarySettlementEntry; 8];
+    mutable structural_transport_state: |entry_block_views_and_dispatch|::StructuralTransportState = mk_ebd_state(true);
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 8];
+    mutable instructions: [|entry_block_views_and_dispatch|::StructuralInst; 32];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 16];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 8];
+    mutable ocache: [|entry_block_views_and_dispatch|::OffsetAddrCacheEntry; 8];
+    mutable scache: [|entry_block_views_and_dispatch|::ScaledIndexCacheEntry; 8];
+    mutable acache: [|entry_block_views_and_dispatch|::ScaledAddrCacheEntry; 8];
+    mutable settlements: [|entry_block_views_and_dispatch|::BoundarySettlementEntry; 8];
 
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 10u64, vreg: 500u32 };
-    st.ptr_len = 1u64;
-    let first_param: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
-        @mutable st,
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 10u64, vreg: 500u32 };
+    structural_transport_state.ptr_len = 1u64;
+    let first_virtual_register_emit_result: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_place_pointer_at_site(
+        @mutable structural_transport_state,
         @slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @ptrs[..],
+        @pointers[..],
         @mutable ocache[..],
         10u64,
         0u32,
         true,
         true
     );
-    assert_true(first_param.status == |als|::ST_OK && first_param.vreg == 500u32 && st.inst_len == 0u64);
-    let p16a: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
-        @mutable st,
+    assert_true(first_virtual_register_emit_result.status == |activation_and_local_storage_lowering|::ST_OK && first_virtual_register_emit_result.vreg == 500u32
+        && structural_transport_state.inst_len == 0u64);
+    let p16a: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_place_pointer_at_site(
+        @mutable structural_transport_state,
         @slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @ptrs[..],
+        @pointers[..],
         @mutable ocache[..],
         10u64,
         16u32,
         true,
         true
     );
-    assert_true(p16a.status == |als|::ST_OK && st.inst_len == 1u64);
+    assert_true(p16a.status == |activation_and_local_storage_lowering|::ST_OK && structural_transport_state.inst_len == 1u64);
     // Repeat hits offset cache -> 0 new insts, same vreg!
-    let p16b: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
-        @mutable st,
+    let p16b: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_place_pointer_at_site(
+        @mutable structural_transport_state,
         @slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @ptrs[..],
+        @pointers[..],
         @mutable ocache[..],
         10u64,
         16u32,
         true,
         true
     );
-    assert_true(p16b.status == |als|::ST_OK && p16b.vreg == p16a.vreg && st.inst_len == 1u64);
+    assert_true(p16b.status == |activation_and_local_storage_lowering|::ST_OK && p16b.vreg == p16a.vreg && structural_transport_state.inst_len == 1u64);
 
     // Unique local home fallback:
-    slots[0u64] = |als|::SelectedLocalSlot {
-        id: |als|::SelectedLocalSlotId {
-            kind: |als|::LocalSlotKind::StructuralLocal,
+    slots[0u64] = |activation_and_local_storage_lowering|::SelectedLocalSlot {
+        id: |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+            kind: |activation_and_local_storage_lowering|::LocalSlotKind::StructuralLocal,
             site_id: 1u64,
             place_or_arg: 99u64
         },
         byte_size: 32u32,
         alignment: 8u16
     };
-    st.slot_len = 1u64;
-    let ph: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
-        @mutable st,
+    structural_transport_state.slot_len = 1u64;
+    let ph: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_place_pointer_at_site(
+        @mutable structural_transport_state,
         @slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @ptrs[..],
+        @pointers[..],
         @mutable ocache[..],
         99u64,
         0u32,
         true,
         true
     );
-    assert_true(ph.status == |als|::ST_OK && st.inst_len == 2u64);
+    assert_true(ph.status == |activation_and_local_storage_lowering|::ST_OK && structural_transport_state.inst_len == 2u64);
     // Ambiguous 2 homes for place 99 refused:
     slots[1u64] = slots[0u64];
-    st.slot_len = 2u64;
-    assert_true(|ebd|::emit_place_pointer_at_site(
-        @mutable st,
+    structural_transport_state.slot_len = 2u64;
+    assert_true(|entry_block_views_and_dispatch|::emit_place_pointer_at_site(
+        @mutable structural_transport_state,
         @slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @ptrs[..],
+        @pointers[..],
         @mutable ocache[..],
         99u64,
         0u32,
         true,
         true
-    ).status == |als|::ST_ERR_INVALID);
+    ).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // 3. memory_pointer + scale_by_stride_lazy + add_scaled_stride_lazy.
-    let mp_in: |ebd|::DisplacedPtrResult = |ebd|::emit_memory_pointer(@mutable st, @mutable insts[..], @mutable ocache[..], 10u64, 500u32, 64u32, 8u32, true);
-    assert_true(mp_in.status == |als|::ST_OK && mp_in.vreg == 500u32 && mp_in.displacement == 64u32 && st.inst_len == 2u64);
-    let mp_out: |ebd|::DisplacedPtrResult = |ebd|::emit_memory_pointer(@mutable st, @mutable insts[..], @mutable ocache[..], 10u64, 500u32, 8192u32, 8u32, true);
-    assert_true(mp_out.status == |als|::ST_OK && mp_out.displacement == 0u32 && st.inst_len == 3u64);
+    let mp_in: |entry_block_views_and_dispatch|::DisplacedPtrResult = |entry_block_views_and_dispatch|::emit_memory_pointer(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
+        @mutable ocache[..],
+        10u64,
+        500u32,
+        64u32,
+        8u32,
+        true
+    );
+    assert_true(mp_in.status == |activation_and_local_storage_lowering|::ST_OK && mp_in.vreg == 500u32 && mp_in.displacement == 64u32 && structural_transport_state.inst_len == 2u64);
+    let mp_output: |entry_block_views_and_dispatch|::DisplacedPtrResult = |entry_block_views_and_dispatch|::emit_memory_pointer(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
+        @mutable ocache[..],
+        10u64,
+        500u32,
+        8192u32,
+        8u32,
+        true
+    );
+    assert_true(mp_output.status == |activation_and_local_storage_lowering|::ST_OK && mp_output.displacement == 0u32 && structural_transport_state.inst_len == 3u64);
 
-    let sc1: |als|::VregEmitResult = |ebd|::emit_scale_by_stride_lazy(@mutable st, @mutable insts[..], @mutable scache[..], 10u64, 700u32, 1u64, true);
-    assert_true(sc1.status == |als|::ST_OK && sc1.vreg == 700u32 && st.inst_len == 3u64);
-    let add8a: |als|::VregEmitResult = |ebd|::emit_add_scaled_stride_lazy(
-        @mutable st,
-        @mutable insts[..],
+    let scale_by_stride_lazy_result_1: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_scale_by_stride_lazy(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
+        @mutable scache[..],
+        10u64,
+        700u32,
+        1u64,
+        true
+    );
+    assert_true(scale_by_stride_lazy_result_1.status == |activation_and_local_storage_lowering|::ST_OK && scale_by_stride_lazy_result_1.vreg == 700u32
+        && structural_transport_state.inst_len == 3u64);
+    let add8a: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_add_scaled_stride_lazy(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
         @mutable scache[..],
         @mutable acache[..],
         10u64,
@@ -1502,11 +1797,11 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         8u64,
         true
     );
-    assert_true(add8a.status == |als|::ST_OK && st.inst_len == 4u64 && insts[3u64].imm_u64 == 3u64);
+    assert_true(add8a.status == |activation_and_local_storage_lowering|::ST_OK && structural_transport_state.inst_len == 4u64 && instructions[3u64].imm_u64 == 3u64);
     // Repeat hits scaled_addr_cache -> 0 new insts!
-    let add8b: |als|::VregEmitResult = |ebd|::emit_add_scaled_stride_lazy(
-        @mutable st,
-        @mutable insts[..],
+    let add8b: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_add_scaled_stride_lazy(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
         @mutable scache[..],
         @mutable acache[..],
         10u64,
@@ -1515,11 +1810,11 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         8u64,
         true
     );
-    assert_true(add8b.status == |als|::ST_OK && add8b.vreg == add8a.vreg && st.inst_len == 4u64);
+    assert_true(add8b.status == |activation_and_local_storage_lowering|::ST_OK && add8b.vreg == add8a.vreg && structural_transport_state.inst_len == 4u64);
     // Non-pow2 stride 24 emits MaterializeI64(24) + WrappingMultiplyI64 + ByteViewAddress (3 new insts -> total 7).
-    let add24: |als|::VregEmitResult = |ebd|::emit_add_scaled_stride_lazy(
-        @mutable st,
-        @mutable insts[..],
+    let add24: |activation_and_local_storage_lowering|::VregEmitResult = |entry_block_views_and_dispatch|::emit_add_scaled_stride_lazy(
+        @mutable structural_transport_state,
+        @mutable instructions[..],
         @mutable scache[..],
         @mutable acache[..],
         10u64,
@@ -1528,11 +1823,11 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         24u64,
         true
     );
-    assert_true(add24.status == |als|::ST_OK && st.inst_len == 7u64 && insts[4u64].imm_u64 == 24u64);
+    assert_true(add24.status == |activation_and_local_storage_lowering|::ST_OK && structural_transport_state.inst_len == 7u64 && instructions[4u64].imm_u64 == 24u64);
 
     // 4. dispatch_structural_operation: UpgradeMutability split, ReleaseReference no-result check, BoundarySettlement index, Call/Other fallthrough.
-    mutable row: |ebd|::StructuralOpRowSpec = |ebd|::StructuralOpRowSpec {
-        kind: |ebd|::StructuralOpKind::UpgradeMutability,
+    mutable row: |entry_block_views_and_dispatch|::StructuralOpRowSpec = |entry_block_views_and_dispatch|::StructuralOpRowSpec {
+        kind: |entry_block_views_and_dispatch|::StructuralOpKind::UpgradeMutability,
         block_id: 3u64,
         block_start: 2u64,
         operation: 55u64,
@@ -1541,40 +1836,57 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         settlement_operation_matches: true,
         settlement_metadata_matches: true
     };
-    let d_up1: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row);
-    assert_true(d_up1.status == |als|::ST_OK && d_up1.handled);
+    let d_up1: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable structural_transport_state,
+        @mutable settlements[..],
+        row
+    );
+    assert_true(d_up1.status == |activation_and_local_storage_lowering|::ST_OK && d_up1.handled);
     match d_up1.target {
-        |ebd|::StructuralDispatchTarget::DescriptorOperandsUpgrade -> {},
+        |entry_block_views_and_dispatch|::StructuralDispatchTarget::DescriptorOperandsUpgrade -> {},
         _ -> {
             crash Trap;
         }
     };
     row.upgrade_target_is_view_descriptor = false;
-    let d_up2: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row);
+    let d_up2: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable structural_transport_state,
+        @mutable settlements[..],
+        row
+    );
     match d_up2.target {
-        |ebd|::StructuralDispatchTarget::ReferenceEstablish -> {},
+        |entry_block_views_and_dispatch|::StructuralDispatchTarget::ReferenceEstablish -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    row.kind = |ebd|::StructuralOpKind::BoundarySettlement;
-    let d_bs: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row);
+    row.kind = |entry_block_views_and_dispatch|::StructuralOpKind::BoundarySettlement;
+    let d_bs: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable structural_transport_state,
+        @mutable settlements[..],
+        row
+    );
     // st.inst_len == 7, block_start == 2 -> instruction_index == 5.
-    assert_true(d_bs.status == |als|::ST_OK && d_bs.handled && st.settlement_len == 1u64 && settlements[0u64].instruction_index == 5u32);
+    assert_true(d_bs.status == |activation_and_local_storage_lowering|::ST_OK && d_bs.handled && structural_transport_state.settlement_len == 1u64
+        && settlements[0u64].instruction_index == 5u32);
     row.settlement_metadata_matches = false;
-    assert_true(|ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row).status == |als|::ST_ERR_INVALID);
+    assert_true(|entry_block_views_and_dispatch|::dispatch_structural_operation(@mutable structural_transport_state, @mutable settlements[..], row).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
-    row.kind = |ebd|::StructuralOpKind::ReleaseReference;
+    row.kind = |entry_block_views_and_dispatch|::StructuralOpKind::ReleaseReference;
     row.has_result = true;
-    assert_true(|ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row).status == |als|::ST_ERR_INVALID);
+    assert_true(|entry_block_views_and_dispatch|::dispatch_structural_operation(@mutable structural_transport_state, @mutable settlements[..], row).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
-    row.kind = |ebd|::StructuralOpKind::Other;
+    row.kind = |entry_block_views_and_dispatch|::StructuralOpKind::Other;
     row.has_result = true;
-    let d_oth: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row);
-    assert_true(d_oth.status == |als|::ST_OK && !d_oth.handled);
+    let d_oth: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable structural_transport_state,
+        @mutable settlements[..],
+        row
+    );
+    assert_true(d_oth.status == |activation_and_local_storage_lowering|::ST_OK && !d_oth.handled);
     row.has_result = false;
-    assert_true(|ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row).status == |als|::ST_ERR_INVALID);
+    assert_true(|entry_block_views_and_dispatch|::dispatch_structural_operation(@mutable structural_transport_state, @mutable settlements[..], row).status == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 }
 
 public machine test_wired_all_structural_storage_and_activation_entrypoints()
@@ -1582,40 +1894,44 @@ public machine test_wired_all_structural_storage_and_activation_entrypoints()
     crashes? Trap
 {
     // 1. activation_and_local_storage_lowering.omg
-    let slot_id: |als|::SelectedLocalSlotId = |ssae|::ssa_argument_slot_id(|als|::InvocationSiteKind::Operation, 7u64, 2u32);
+    let slot_id: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |ssae|::ssa_argument_slot_id(
+        |activation_and_local_storage_lowering|::InvocationSiteKind::Operation,
+        7u64,
+        2u32
+    );
     assert_true(slot_id.site_id == 7u64 && slot_id.place_or_arg == 2u64);
 
     // 2. entry_block_views_and_dispatch.omg (fail-closed empty views)
-    let empty_views: [|ebd|::SortedViewEntry; 0] = [];
+    let empty_views: [|entry_block_views_and_dispatch|::SortedViewEntry; 0] = [];
     assert_true(!|ssae|::ssa_lookup_sorted_view(@empty_views[..], 0u64, 5u64).found);
 
     // 3. primitive_locals_lowering.omg (signed 8-bit integer needs sign-ext normalization vs full 64-bit)
-    let i8_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+    let i8_definition: |primitive_locals_lowering|::PrimScalarDef = |primitive_locals_lowering|::PrimScalarDef {
         value_id: 1u64,
-        kind: |pl|::PrimScalarKind::Integer,
+        kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
         bits: 8u16,
         is_signed: true,
         shape_bytes: 1u32
     };
-    let u64_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+    let u64_definition: |primitive_locals_lowering|::PrimScalarDef = |primitive_locals_lowering|::PrimScalarDef {
         value_id: 2u64,
-        kind: |pl|::PrimScalarKind::Integer,
+        kind: |primitive_locals_lowering|::PrimScalarKind::Integer,
         bits: 64u16,
         is_signed: false,
         shape_bytes: 8u32
     };
-    assert_true(|ssae|::ssa_needs_storage_load_normalization(i8_def));
-    assert_true(!|ssae|::ssa_needs_storage_load_normalization(u64_def));
+    assert_true(|ssae|::ssa_needs_storage_load_normalization(i8_definition));
+    assert_true(!|ssae|::ssa_needs_storage_load_normalization(u64_definition));
 
     // 4. structural_storage_and_activation.omg (fail-closed zero case count)
-    let div_bad: |ss|::ActivationDivisionPlan = |ssae|::ssa_plan_activation_division(true, 1u64, true, 0u64, 0u64);
+    let div_bad: |structural_storage_and_activation|::ActivationDivisionPlan = |ssae|::ssa_plan_activation_division(true, 1u64, true, 0u64, 0u64);
     assert_true(!div_bad.valid);
 }
 
 machine mk_crl_state(
-) -> |crl|::CoreResidentLoweringState {
-    |crl|::CoreResidentLoweringState {
-        keys: |crl|::CoreResidentLoweringKeys {
+) -> |core_resident_lowering|::CoreResidentLoweringState {
+    |core_resident_lowering|::CoreResidentLoweringState {
+        keys: |core_resident_lowering|::CoreResidentLoweringKeys {
             frame_address: 10u32,
             load64: 11u32,
             store_scalar: 12u32,
@@ -1640,10 +1956,10 @@ public machine test_core_resident_dispatch_and_lowering()
     crashes? Trap
 {
     // 1. Structural dispatch routes CoreResidentStore/Load/Project to CoreResident.
-    mutable disp_state: |ebd|::StructuralTransportState = mk_ebd_state(true);
-    mutable settlements: [|ebd|::BoundarySettlementEntry; 4];
-    mutable row: |ebd|::StructuralOpRowSpec = |ebd|::StructuralOpRowSpec {
-        kind: |ebd|::StructuralOpKind::CoreResidentStore,
+    mutable displacement_state: |entry_block_views_and_dispatch|::StructuralTransportState = mk_ebd_state(true);
+    mutable settlements: [|entry_block_views_and_dispatch|::BoundarySettlementEntry; 4];
+    mutable row: |entry_block_views_and_dispatch|::StructuralOpRowSpec = |entry_block_views_and_dispatch|::StructuralOpRowSpec {
+        kind: |entry_block_views_and_dispatch|::StructuralOpKind::CoreResidentStore,
         block_id: 1u64,
         block_start: 0u64,
         operation: 100u64,
@@ -1652,205 +1968,220 @@ public machine test_core_resident_dispatch_and_lowering()
         settlement_operation_matches: false,
         settlement_metadata_matches: false
     };
-    let d_store: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
-    assert_true(d_store.status == |als|::ST_OK && d_store.handled && (d_store.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
-    row.kind = |ebd|::StructuralOpKind::CoreResidentLoad;
-    let d_load: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
-    assert_true(d_load.status == |als|::ST_OK && d_load.handled && (d_load.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
-    row.kind = |ebd|::StructuralOpKind::CoreResidentProject;
-    let d_proj: |ebd|::StructuralDispatchResult = |ebd|::dispatch_structural_operation(@mutable disp_state, @mutable settlements[..], row);
-    assert_true(d_proj.status == |als|::ST_OK && d_proj.handled && (d_proj.target in |ebd|::StructuralDispatchTarget::CoreResident) == true);
+    let d_store: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable displacement_state,
+        @mutable settlements[..],
+        row
+    );
+    assert_true(d_store.status == |activation_and_local_storage_lowering|::ST_OK && d_store.handled && (d_store.target in |entry_block_views_and_dispatch|::StructuralDispatchTarget::CoreResident) == true);
+    row.kind = |entry_block_views_and_dispatch|::StructuralOpKind::CoreResidentLoad;
+    let d_load: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable displacement_state,
+        @mutable settlements[..],
+        row
+    );
+    assert_true(d_load.status == |activation_and_local_storage_lowering|::ST_OK && d_load.handled && (d_load.target in |entry_block_views_and_dispatch|::StructuralDispatchTarget::CoreResident) == true);
+    row.kind = |entry_block_views_and_dispatch|::StructuralOpKind::CoreResidentProject;
+    let d_proj: |entry_block_views_and_dispatch|::StructuralDispatchResult = |entry_block_views_and_dispatch|::dispatch_structural_operation(
+        @mutable displacement_state,
+        @mutable settlements[..],
+        row
+    );
+    assert_true(d_proj.status == |activation_and_local_storage_lowering|::ST_OK && d_proj.handled && (d_proj.target in |entry_block_views_and_dispatch|::StructuralDispatchTarget::CoreResident) == true);
 
     // 2. emit_core_resident: Store (Scalar GPR, Scalar Wide, Structural with pointer chain, ZeroBytes, CopyBytes)
-    mutable slots: [|als|::SelectedLocalSlot; 16];
-    mutable insts: [|crl|::CoreResidentInst; 32];
-    mutable fps: [|als|::StorageFootprint; 32];
-    mutable ptrs: [|als|::StoragePointerEntry; 16];
+    mutable slots: [|activation_and_local_storage_lowering|::SelectedLocalSlot; 16];
+    mutable instructions: [|core_resident_lowering|::CoreResidentInst; 32];
+    mutable fps: [|activation_and_local_storage_lowering|::StorageFootprint; 32];
+    mutable pointers: [|activation_and_local_storage_lowering|::StoragePointerEntry; 16];
     let empty_offsets: [u32; 0] = [];
     let chain_offsets: [u32; 1] = [16u32];
 
-    mutable st: |crl|::CoreResidentLoweringState = mk_crl_state();
-    mutable spec: |crl|::CoreResidentEmitSpec;
-    spec.op_kind = |crl|::CoreResidentOpKind::Store;
+    mutable core_resident_lowering_state: |core_resident_lowering|::CoreResidentLoweringState = mk_crl_state();
+    mutable spec: |core_resident_lowering|::CoreResidentEmitSpec;
+    spec.op_kind = |core_resident_lowering|::CoreResidentOpKind::Store;
     spec.operation = 10u64;
     spec.result_place = 100u64;
     spec.result_byte_size = 0u32;
     spec.result_alignment = 1u32;
     spec.address_resolved = true;
     spec.address_vreg = 70u32;
-    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::Scalar;
+    spec.value_source_kind = |core_resident_lowering|::CoreResidentValueSourceKind::Scalar;
     spec.scalar_resolved = true;
     spec.scalar_type_matches = true;
     spec.scalar_vreg_or_slot = 71u32;
     spec.value_byte_size = 8u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::StoreScalar) == true && st.slot_len == 1u64 && slots[0u64].byte_size == 1u32);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && (instructions[0u64].kind in |core_resident_lowering|::CoreResidentInstKind::StoreScalar) == true
+        && core_resident_lowering_state.slot_len == 1u64 && slots[0u64].byte_size == 1u32);
 
     // Negative twin: row_has_result == true fails closed.
     spec.row_has_result = true;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_ERR_INVALID);
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
     spec.row_has_result = false;
 
     // Store Wide scalar
-    st = mk_crl_state();
+    core_resident_lowering_state = mk_crl_state();
     spec.scalar_is_wide = true;
     spec.value_byte_size = 16u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::StoreWide) == true);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && (instructions[0u64].kind in |core_resident_lowering|::CoreResidentInstKind::StoreWide) == true);
 
     // Store Structural with pointer chain -> Load64 + ByteCopy + FrameAddressLocal
-    st = mk_crl_state();
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
-    st.pointer_len = 1u64;
-    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::Structural;
+    core_resident_lowering_state = mk_crl_state();
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
+    core_resident_lowering_state.pointer_len = 1u64;
+    spec.value_source_kind = |core_resident_lowering|::CoreResidentValueSourceKind::Structural;
     spec.source_place = 20u64;
     spec.value_byte_offset = 4u32;
     spec.value_byte_size = 32u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @chain_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 3u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::Load64) == true && (insts[1u64].kind in |crl|::CoreResidentInstKind::ByteCopy) == true);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 3u64 && (instructions[0u64].kind in |core_resident_lowering|::CoreResidentInstKind::Load64) == true
+        && (instructions[1u64].kind in |core_resident_lowering|::CoreResidentInstKind::ByteCopy) == true);
 
     // Store ZeroBytes & CopyBytes
-    st = mk_crl_state();
-    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::ZeroBytes;
+    core_resident_lowering_state = mk_crl_state();
+    spec.value_source_kind = |core_resident_lowering|::CoreResidentValueSourceKind::ZeroBytes;
     spec.byte_length_resolved = true;
     spec.byte_length_vreg = 72u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::ZeroBytes) == true);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && (instructions[0u64].kind in |core_resident_lowering|::CoreResidentInstKind::ZeroBytes) == true);
 
-    st = mk_crl_state();
-    spec.value_source_kind = |crl|::CoreResidentValueSourceKind::CopyBytes;
+    core_resident_lowering_state = mk_crl_state();
+    spec.value_source_kind = |core_resident_lowering|::CoreResidentValueSourceKind::CopyBytes;
     spec.source_address_resolved = true;
     spec.source_address_vreg = 73u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && (insts[0u64].kind in |crl|::CoreResidentInstKind::CopyBytes) == true);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && (instructions[0u64].kind in |core_resident_lowering|::CoreResidentInstKind::CopyBytes) == true);
 
     // 3. Load: allocates local home + emits ByteCopy when value_byte_size > 0, skips when 0.
-    st = mk_crl_state();
-    spec.op_kind = |crl|::CoreResidentOpKind::Load;
+    core_resident_lowering_state = mk_crl_state();
+    spec.op_kind = |core_resident_lowering|::CoreResidentOpKind::Load;
     spec.result_byte_size = 16u32;
     spec.result_alignment = 8u32;
     spec.value_byte_offset = 0u32;
     spec.value_byte_size = 16u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && (insts[1u64].kind in |crl|::CoreResidentInstKind::ByteCopy) == true);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && (instructions[1u64].kind in |core_resident_lowering|::CoreResidentInstKind::ByteCopy) == true);
 
-    st = mk_crl_state();
+    core_resident_lowering_state = mk_crl_state();
     spec.value_byte_size = 0u32;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 1u64);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 1u64);
 
     // 4. Project: PinnedField + offset + scalar_codec -> Load64 + AddressOffset + MaterializeI64 + FrameAddressLocal + WriteDescriptor
-    st = mk_crl_state();
-    ptrs[0u64] = |als|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
-    st.pointer_len = 1u64;
-    spec.op_kind = |crl|::CoreResidentOpKind::Project;
-    spec.address_source_kind = |crl|::CoreResidentAddressSourceKind::PinnedField;
+    core_resident_lowering_state = mk_crl_state();
+    pointers[0u64] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: 20u64, vreg: 80u32 };
+    core_resident_lowering_state.pointer_len = 1u64;
+    spec.op_kind = |core_resident_lowering|::CoreResidentOpKind::Project;
+    spec.address_source_kind = |core_resident_lowering|::CoreResidentAddressSourceKind::PinnedField;
     spec.source_place = 20u64;
     spec.pinned_addr_offset = 0u32;
     spec.field_byte_offset = 12u32;
     spec.has_scalar_codec = true;
     spec.scalar_codec_bits = 64u64;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 5u64 && (insts[4u64].kind in |crl|::CoreResidentInstKind::WriteDescriptor) == true && insts[4u64].has_second_word);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 5u64 && (instructions[4u64].kind in |core_resident_lowering|::CoreResidentInstKind::WriteDescriptor) == true
+        && instructions[4u64].has_second_word);
 
     // Negative twin: Slice + scalar_codec both present fails closed (matches Rust core_resident.rs:292).
-    st = mk_crl_state();
-    spec.address_source_kind = |crl|::CoreResidentAddressSourceKind::Slice;
+    core_resident_lowering_state = mk_crl_state();
+    spec.address_source_kind = |core_resident_lowering|::CoreResidentAddressSourceKind::Slice;
     spec.slice_count_resolved = true;
     spec.slice_count_vreg = 74u32;
     spec.has_scalar_codec = true;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_ERR_INVALID);
+    ) == |activation_and_local_storage_lowering|::ST_ERR_INVALID);
 
     // Positive twin: Slice without scalar_codec succeeds with 16-byte descriptor.
     spec.has_scalar_codec = false;
     assert_true(|ssae|::ssa_emit_core_resident(
-        @mutable st,
+        @mutable core_resident_lowering_state,
         @mutable slots[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable fps[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @empty_offsets[..],
         @spec
-    ) == |als|::ST_OK);
-    assert_true(st.inst_len == 2u64 && insts[1u64].has_second_word && insts[1u64].byte_width == 16u32);
+    ) == |activation_and_local_storage_lowering|::ST_OK);
+    assert_true(core_resident_lowering_state.inst_len == 2u64 && instructions[1u64].has_second_word && instructions[1u64].byte_width == 16u32);
 }

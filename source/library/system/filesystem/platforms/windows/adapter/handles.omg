@@ -1,7 +1,7 @@
 use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/errors.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // File handles remain native HANDLE values; zero is absent. Opens preserve
@@ -24,7 +24,7 @@ machine windows_filesystem_opened(
 
     machine failed(
     ) -> |filesystem|::OpenResult {
-        let code: u32 = |win_fs|::WindowsFilesystemHost::last_error();
+        let code: u32 = |windows_filesystem|::WindowsFilesystemHost::last_error();
         |filesystem|::OpenResult::Error { kind: |errors|::windows_filesystem_error(code) }
     }
 }
@@ -139,7 +139,7 @@ machine windows_filesystem_open_with(
     ) -> |filesystem|::OpenResult
         blocks?
     {
-        let handle: u64 = blocks? |win_fs|::WindowsFilesystemHost::create_file(path, desired, 7, disposition, 1048704);
+        let handle: u64 = blocks? |windows_filesystem|::WindowsFilesystemHost::create_file(path, desired, 7, disposition, 1048704);
         windows_filesystem_opened(handle)
     }
 }
@@ -245,7 +245,7 @@ machine windows_filesystem_read(
         blocks?
     {
         let limit: u64 = windows_filesystem_transfer_size(count);
-        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_file(file.handle, buffer, limit);
+        let result: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::read_file(file.handle, buffer, limit);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 
@@ -278,7 +278,7 @@ machine windows_filesystem_write(
         blocks?
     {
         let limit: u64 = windows_filesystem_transfer_size(bytes.length);
-        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_file(file.handle, @bytes[0..limit]);
+        let result: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::write_file(file.handle, @bytes[0..limit]);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -323,7 +323,7 @@ machine windows_filesystem_read_at(
         blocks?
     {
         let limit: u64 = windows_filesystem_transfer_size(count);
-        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_at(file.handle, buffer, limit, offset);
+        let result: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::read_at(file.handle, buffer, limit, offset);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -362,7 +362,7 @@ machine windows_filesystem_write_at(
         blocks?
     {
         let limit: u64 = windows_filesystem_transfer_size(bytes.length);
-        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_at(file.handle, @bytes[0..limit], offset);
+        let result: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::write_at(file.handle, @bytes[0..limit], offset);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -382,7 +382,7 @@ machine windows_filesystem_close(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::close_handle(file.handle);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::close_handle(file.handle);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -402,7 +402,7 @@ machine windows_filesystem_sync(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::flush_file_buffers(file.handle);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::flush_file_buffers(file.handle);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -418,7 +418,7 @@ machine windows_filesystem_clone(
     machine duplicate(
         file: |filesystem|::File
     ) -> |filesystem|::OpenResult {
-        let handle: u64 = |win_fs|::WindowsFilesystemHost::duplicate_handle(file.handle);
+        let handle: u64 = |windows_filesystem|::WindowsFilesystemHost::duplicate_handle(file.handle);
         windows_filesystem_opened(handle)
     }
 }
@@ -453,7 +453,7 @@ machine windows_filesystem_set_length(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_file_length(file.handle, length);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::set_file_length(file.handle, length);
         |errors|::windows_filesystem_unit(status)
     }
 }

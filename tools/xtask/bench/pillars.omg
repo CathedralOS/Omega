@@ -35,7 +35,8 @@ machine push_list_2(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |arithmetic|::push_list_step(|arithmetic|::push_list_step(move state, first), second)
 }
 
@@ -48,7 +49,8 @@ machine push_list_4(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     push_list_2(push_list_2(move state, first, second), third, fourth)
 }
 
@@ -143,7 +145,8 @@ machine f64_div_const(
     value: u64,
     divisor: f64
 ) -> f64
-    reaches none {
+    reaches none
+{
     |float_operations|::F64::from_u64(value) / divisor
 }
 
@@ -152,7 +155,8 @@ machine f64_throughput_per_unit(
     unit_bytes: f64,
     nanos: u64
 ) -> f64
-    reaches none {
+    reaches none
+{
     (|float_operations|::F64::from_u64(bytes) / unit_bytes) / (|float_operations|::F64::from_u64(nanos) / 1000000000.0f64)
 }
 
@@ -160,7 +164,8 @@ machine f64_ms_per_iter(
     nanos: u64,
     iters: u64
 ) -> f64
-    reaches none {
+    reaches none
+{
     (|float_operations|::F64::from_u64(nanos) / 1000000.0f64) / |float_operations|::F64::from_u64(iters)
 }
 
@@ -168,7 +173,8 @@ machine f64_tokens_per_sec(
     tokens: f64,
     nanos: u64
 ) -> f64
-    reaches none {
+    reaches none
+{
     tokens / (|float_operations|::F64::from_u64(nanos) / 1000000000.0f64)
 }
 
@@ -176,7 +182,8 @@ machine safe_mul_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match right == 0u64 {
         true -> 0u64,
         false ->
@@ -193,7 +200,8 @@ machine compute_elapsed_nanoseconds(
     end_ticks: u64,
     ticks_per_second: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let delta_ticks: u64 = match end_ticks >= start_ticks {
         true -> end_ticks - start_ticks,
         false -> 0u64
@@ -213,7 +221,8 @@ machine query_metadata(
     path_slice: @[u8]
 ) -> |filesystem|::MetadataResult
     blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: |filesystem|::MetadataResult = match |byte_observation|::no_nul(path_slice) {
         false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? call_valid_metadata(path_slice)
@@ -225,7 +234,8 @@ machine query_metadata(
     ) -> |filesystem|::MetadataResult
         requires |byte_observation|::no_nul(valid_path)
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path)
     }
 }
@@ -233,7 +243,8 @@ machine query_metadata(
 public machine is_registered_pillar(
     pillar_id: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_text|::bytes_equal(pillar_id, "omega_self_host") || |byte_text|::bytes_equal(pillar_id, "squalr") || |byte_text|::bytes_equal(
         pillar_id,
         "omega_prism"
@@ -243,7 +254,8 @@ public machine is_registered_pillar(
 machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
@@ -253,7 +265,8 @@ machine list_item_slice(
     list: @|page_arena|::TextList,
     slot_index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
@@ -266,7 +279,8 @@ machine allocate_arena_text(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
     let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -291,7 +305,8 @@ machine close_arena_optional(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition move outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> {},
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
@@ -301,7 +316,8 @@ machine close_arena_optional(
 machine is_absolute_path_bytes(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (bytes.length >= 1u64 && (bytes[0] == 47u8 || bytes[0] == 92u8)) || (bytes.length >= 3u64 && bytes[1] == 58u8 && (bytes[2] == 47u8 || bytes[2] == 92u8))
 }
 
@@ -311,7 +327,8 @@ machine join_two_paths(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reserve: u64 = |page_arena|::checked_add_u64(base.length, |page_arena|::checked_add_u64(leaf.length, 32u64));
     let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -334,19 +351,22 @@ machine product_executable_path(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(directory, name) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> match windows {
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
-            true -> match |page_arena|::arena_push_slice(move arena, ".exe") {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move path }
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match windows {
+                false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
+                true ->
+                    match |page_arena|::arena_push_slice(move arena, ".exe") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::ArenaOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move path }
+                    }
             }
-        }
     };
     outcome
 }
@@ -358,7 +378,8 @@ machine join_three_paths(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(base, middle) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as middle_arena } -> {
@@ -376,7 +397,8 @@ public machine resolve_repo_or_abs_path(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match is_absolute_path_bytes(input_path) {
         true -> allocate_arena_text(input_path),
         false -> join_two_paths(repo_root, input_path)
@@ -390,7 +412,8 @@ machine is_windows_host_environment(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |host_io|::read_env_exact("OS") {
         |host_io|::EnvReadOutcome::Missing -> false,
         |host_io|::EnvReadOutcome::Failed -> false,
@@ -408,7 +431,8 @@ machine check_is_file(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match blocks? |host_io|::symlink_stat(path) {
         |host_io|::FileStatInfo::Missing -> false,
         |host_io|::FileStatInfo::Error { kind as _unused_kind } -> false,
@@ -432,7 +456,8 @@ machine check_is_dir(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match blocks? |host_io|::symlink_stat(path) {
         |host_io|::FileStatInfo::Missing -> false,
         |host_io|::FileStatInfo::Error { kind as _unused_kind } -> false,
@@ -456,7 +481,8 @@ machine query_file_kib(
 ) -> u64
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: u64 = match blocks? |host_io|::symlink_stat(path) {
         |host_io|::FileStatInfo::Ok { kind as _unused_kind, byte_count } -> byte_count / 1024u64,
         |host_io|::FileStatInfo::Missing -> 0u64,
@@ -470,7 +496,8 @@ machine query_file_bytes(
 ) -> u64
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: u64 = match blocks? |host_io|::symlink_stat(path) {
         |host_io|::FileStatInfo::Ok { kind as _unused_kind, byte_count } -> byte_count,
         |host_io|::FileStatInfo::Missing -> 0u64,
@@ -484,7 +511,8 @@ machine close_list_optional(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition move outcome {
         |page_arena|::TextListOpenOutcome::Failed -> {},
         |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
@@ -494,7 +522,8 @@ machine close_list_optional(
 machine unwrap_parsed_u64_local(
     parsed: |byte_text|::ParsedU64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition parsed {
         |byte_text|::ParsedU64::Ok { value } -> value,
         |byte_text|::ParsedU64::Invalid -> 0u64
@@ -508,7 +537,8 @@ public machine measure_dir_omg_bytes(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: MeasureBytesOutcome = match blocks? |arithmetic|::path_exists_any(root_dir) {
         false -> MeasureBytesOutcome::Ready { byte_count: 0u64 },
         true ->
@@ -535,7 +565,8 @@ public machine measure_dir_omg_bytes(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let count: u64 = |page_arena|::text_list_count(@queue);
         let outcome: MeasureBytesOutcome = match cursor >= count {
             true -> {
@@ -580,7 +611,8 @@ public machine measure_dir_omg_bytes(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: MeasureBytesOutcome = match entry_position >= entry_total {
             true -> {
                 |page_arena|::text_list_close(move entries);
@@ -691,7 +723,8 @@ public machine discover_rust_lexer_binary(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let windows_host: bool8 = blocks? is_windows_host_environment();
     let outcome: |page_arena|::ArenaOpenOutcome = match explicit_path.length > 0u64 {
         true ->
@@ -719,7 +752,8 @@ public machine discover_rust_lexer_binary(
         name: @[u8],
         windows_host: bool8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let has_prefix: bool8 = |byte_text|::starts_with(name, "lexing_lexer_timing-");
         let is_artifact_sidecar: bool8 = |byte_text|::ends_with(name, ".d") || |byte_text|::ends_with(name, ".pdb") || |byte_text|::ends_with(name, ".rlib")
             || |byte_text|::ends_with(name, ".rmeta");
@@ -732,7 +766,8 @@ public machine discover_rust_lexer_binary(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition move outcome {
             LexerSearchOutcome::OutOfMemory -> {},
             LexerSearchOutcome::NotFound -> {},
@@ -746,7 +781,8 @@ public machine discover_rust_lexer_binary(
     ) -> LexerSearchOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: LexerSearchOutcome = match move best {
             LexerSearchOutcome::OutOfMemory -> {
                 close_lexer_search_outcome(move candidate);
@@ -787,7 +823,8 @@ public machine discover_rust_lexer_binary(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: LexerSearchOutcome = match blocks? check_is_dir(directory) {
             false -> LexerSearchOutcome::NotFound,
             true ->
@@ -830,7 +867,8 @@ public machine discover_rust_lexer_binary(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: LexerSearchOutcome = match position >= total {
                 true -> move best_outcome,
                 false -> {
@@ -904,7 +942,8 @@ public machine discover_rust_lexer_binary(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: LexerSearchOutcome = match join_two_paths(repo_root, "target/release/deps") {
             |page_arena|::ArenaOpenOutcome::Failed -> LexerSearchOutcome::OutOfMemory,
             |page_arena|::ArenaOpenOutcome::Ready { arena as deps_dir } -> {
@@ -930,7 +969,8 @@ public machine discover_rust_lexer_binary(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: LexerSearchOutcome = match join_two_paths(repo_root, "target/release/build/source-compiler") {
                 |page_arena|::ArenaOpenOutcome::Failed -> LexerSearchOutcome::OutOfMemory,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as build_base } -> {
@@ -984,7 +1024,8 @@ public machine discover_rust_lexer_binary(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: LexerSearchOutcome = match join_three_paths(base_dir, subdir_name, "out") {
                 |page_arena|::ArenaOpenOutcome::Failed -> LexerSearchOutcome::OutOfMemory,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as output_dir } -> {
@@ -1006,7 +1047,8 @@ public machine discover_rust_lexer_binary(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: LexerSearchOutcome = match move best_outcome {
                 LexerSearchOutcome::OutOfMemory -> LexerSearchOutcome::OutOfMemory,
                 LexerSearchOutcome::NotFound -> blocks? check_one_build_subdir(base_dir, subdir_name, windows_host),
@@ -1031,7 +1073,8 @@ public machine discover_rust_lexer_binary(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: LexerSearchOutcome = match position >= total {
                 true -> move best_outcome,
                 false -> {
@@ -1051,7 +1094,8 @@ public machine parse_runtime_result_timing(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(stdout_bytes);
     let end_position: u64 = |page_arena|::minimum_u64(span.end, stdout_bytes.length);
     let start_position: u64 = |page_arena|::minimum_u64(span.start, end_position);
@@ -1085,7 +1129,8 @@ public machine parse_runtime_result_timing(
         doc_slice: @[u8],
         node_id: u64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match |json_codec|::json_node_kind(json_document, node_id) == |json_codec|::JSON_NUMBER {
             false -> 0u64,
             true -> {
@@ -1109,7 +1154,8 @@ public machine parse_runtime_result_timing(
     ) -> ResultTimingOutcome
         requires offset <= bytes.length
         terminates by bytes.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: ResultTimingOutcome = match offset >= bytes.length {
             true ->
                 match work_units > 0u64 && elapsed_ns > 0u64 {
@@ -1140,7 +1186,8 @@ public machine parse_runtime_result_timing(
         ) -> u64
             requires position <= line.length
             terminates by line.length - position
-            reaches none {
+            reaches none
+        {
             let outcome: u64 = match position >= line.length {
                 true -> current_value,
                 false ->
@@ -1174,7 +1221,8 @@ public machine parse_runtime_result_timing(
                 requires position <= line.length
                 ensures position <= result, result <= line.length
                 terminates by line.length - position
-                reaches none {
+                reaches none
+            {
                 transition position >= line.length || line[position] == 32u8 || line[position] == 9u8 {
                     true -> position,
                     false -> find_whitespace_end(line, position + 1u64)
@@ -1199,7 +1247,8 @@ public machine run_pillars_command(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let loaded: |apps|::AppManifestOutcome = blocks? |apps|::load_apps_manifest(repo_root);
     let outcome: i32 = match move loaded {
         |apps|::AppManifestOutcome::ErrorOutOfMemory -> {
@@ -1237,7 +1286,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition move state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, text)
@@ -1251,7 +1301,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition has_value {
             true -> push_json_string(move state, text),
             false -> |arithmetic|::push_arena_slice_checked(move state, "null")
@@ -1261,7 +1312,8 @@ public machine run_pillars_command(
     machine f64_is_finite(
         value: f64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         (value - value) == 0.0f64
     }
 
@@ -1269,7 +1321,8 @@ public machine run_pillars_command(
         value: f64,
         scale_factor: f64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let clamped: f64 = match f64_is_finite(value) && value >= 0.0f64 {
             true -> value,
             false -> 0.0f64
@@ -1291,7 +1344,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let scaled10: u64 = round_f64_scaled_u64(value, 10.0f64);
         let whole_part: u64 = scaled10 / 10u64;
         let frac_digit: u64 = scaled10 % 10u64;
@@ -1306,7 +1360,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let scaled100: u64 = round_f64_scaled_u64(value, 100.0f64);
         let whole_part: u64 = scaled100 / 100u64;
         let rem_cents: u64 = scaled100 % 100u64;
@@ -1326,7 +1381,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition present {
             true -> push_round1_f64(move state, value),
             false -> |arithmetic|::push_arena_slice_checked(move state, "null")
@@ -1340,7 +1396,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition present {
             true -> push_round2_f64(move state, value),
             false -> |arithmetic|::push_arena_slice_checked(move state, "null")
@@ -1354,7 +1411,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition present {
             true -> |arithmetic|::push_arena_u64_checked(move state, value),
             false -> |arithmetic|::push_arena_slice_checked(move state, "null")
@@ -1370,7 +1428,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match move doc_outcome {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                 |page_arena|::arena_close(move kept);
@@ -1425,7 +1484,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let with_omega_wall: |page_arena|::ArenaGrowOutcome = push_round1_f64(
             |arithmetic|::push_arena_slice_checked(move state, ",\n  \"build\": {\n    \"omega_wall_s\": "),
             omega_wall_seconds
@@ -1468,7 +1528,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let prefix: |page_arena|::ArenaGrowOutcome = match is_first {
             true -> |arithmetic|::push_arena_slice_checked(move state, "\n    {\"name\": "),
             false -> |arithmetic|::push_arena_slice_checked(move state, ",\n    {\"name\": ")
@@ -1527,7 +1588,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let doc_with_id: |page_arena|::ArenaGrowOutcome = push_json_string(|page_arena|::arena_push_slice(move arena, "{\n  \"id\": "), app_id);
         let doc_with_name: |page_arena|::ArenaGrowOutcome = push_json_string(
             |arithmetic|::push_arena_slice_checked(move doc_with_id, ",\n  \"name\": "),
@@ -1569,7 +1631,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_count: u64 = count_selected_pillars(summary, only_pillar, 0u64, summary.app_count, 0u64);
         let outcome: i32 = match only_pillar.length > 0u64 && selected_count == 0u64 {
             true -> {
@@ -1619,7 +1682,8 @@ public machine run_pillars_command(
         ) -> u64
             requires position <= total
             terminates by total - position
-            reaches none {
+            reaches none
+        {
             let outcome: u64 = match position >= total {
                 true -> matched_count,
                 false -> {
@@ -1656,7 +1720,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: i32 = match position >= total {
                 true -> 0i32,
                 false -> {
@@ -1720,7 +1785,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_id: @[u8] = list_item_slice(@summary.app_ids, entry_index);
         let app_name: @[u8] = list_item_slice(@summary.names, entry_index);
         let source_kind: @[u8] = list_item_slice(@summary.sources, entry_index);
@@ -1835,7 +1901,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match |byte_text|::bytes_equal(source_kind, "in_tree") {
             false -> {
                 let end_length: u64 = |page_arena|::minimum_u64(revision_bytes.length, 11u64);
@@ -1886,7 +1953,8 @@ public machine run_pillars_command(
         ) -> |page_arena|::ArenaOpenOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match move capture {
                 |process_runner|::CommandCapture::Failed { kind as _unused_kind } -> allocate_arena_text(fallback),
                 |process_runner|::CommandCapture::Completed { result } -> {
@@ -1918,7 +1986,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let discovered: |page_arena|::ArenaOpenOutcome = blocks? |repository|::discover_tool_path(tool_name);
         let outcome: |process_runner|::CommandCapture = match move discovered {
             |page_arena|::ArenaOpenOutcome::Failed ->
@@ -1951,7 +2020,8 @@ public machine run_pillars_command(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
         let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
             executable,
@@ -1982,7 +2052,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let effective_runs: u64 = match runs == 0u64 {
             true -> 1u64,
             false -> runs
@@ -2008,7 +2079,8 @@ public machine run_pillars_command(
             terminates?
             reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_text|::ParsedU64 = match iteration >= total {
                 true -> {
                     mutable sortable: |page_arena|::PageArena = move samples;
@@ -2118,7 +2190,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let _unused_removed: bool8 = blocks? |host_io|::remove_path_if_exists(build_dir);
         let directory_ok: bool8 = blocks? |arithmetic|::ensure_directory_path(build_dir);
         let outcome: ExeBuildOutcome = match !directory_ok {
@@ -2210,7 +2283,8 @@ public machine run_pillars_command(
         extra_key_values: @|page_arena|::TextList,
         app_id: @[u8]
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         let count: u64 = |page_arena|::text_list_count(extra_key_values);
         let empty_backing: @[u8] = |pages|::as_slice::<u8>(@extra_key_values.payload.run);
         scan_app_dir_pairs(extra_key_values, app_id, 0u64, count, @empty_backing[0..0])
@@ -2224,7 +2298,8 @@ public machine run_pillars_command(
         ) -> @[u8]
             requires position <= total
             terminates by total - position
-            reaches none {
+            reaches none
+        {
             let outcome: @[u8] = match position >= total || total - position < 2u64 {
                 true -> empty_slice,
                 false -> {
@@ -2257,7 +2332,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let override_app_path: @[u8] = find_app_dir_override(extra_key_values, app_id);
         let source_slice: @[u8] = list_item_slice(@summary.sources, entry_index);
         let repo_url: @[u8] = list_item_slice(@summary.repo_urls, entry_index);
@@ -2313,7 +2389,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |apps|::resolve_shared_bench_cache_dir(repo_root) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as cache_root } -> {
@@ -2353,7 +2430,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: ComparatorOutcome = match join_two_paths(repo_root, "tools/bench/apps.json") {
             |page_arena|::ArenaOpenOutcome::Failed -> ComparatorOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as manifest_path } -> {
@@ -2378,7 +2456,8 @@ public machine run_pillars_command(
             terminates?
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let selected_outcome: ComparatorOutcome = match |json_codec|::json_parse(json_bytes) {
                 |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> ComparatorOutcome::Failed,
                 |json_codec|::JsonParseOutcome::Ok { document } -> {
@@ -2407,7 +2486,8 @@ public machine run_pillars_command(
                 terminates by total - position
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: ComparatorOutcome = match position >= total {
                     true -> ComparatorOutcome::Failed,
                     false -> {
@@ -2469,7 +2549,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let trimmed: @[u8] = match (|byte_text|::starts_with(input_path, "//?/") || |byte_text|::starts_with(input_path, "\\\\?\\")) && input_path.length >= 4u64 {
             true -> @input_path[4..input_path.length],
             false -> input_path
@@ -2489,7 +2570,8 @@ public machine run_pillars_command(
             terminates by bytes.length - position
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match position >= bytes.length {
                 true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
                 false -> {
@@ -2519,7 +2601,8 @@ public machine run_pillars_command(
     ) -> |page_arena|::ArenaOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let reserve: u64 = |page_arena|::checked_add_u64(template_bytes.length, |page_arena|::checked_add_u64(value_one.length, value_two.length));
         let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(reserve, 128u64)) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -2540,7 +2623,8 @@ public machine run_pillars_command(
             terminates by bytes.length - position
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match position >= bytes.length {
                 true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
                 false -> {
@@ -2592,7 +2676,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match blocks? |host_io|::read_file_exact(source_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
             |host_io|::FileReadOutcome::Ready { arena as contents } -> {
@@ -2615,7 +2700,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let harness_fwd_open: |page_arena|::ArenaOpenOutcome = path_forward_slashes_alloc(harness_dir);
         let app_fwd_open: |page_arena|::ArenaOpenOutcome = path_forward_slashes_alloc(app_root);
         let template_read: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(template_path);
@@ -2669,7 +2755,8 @@ public machine run_pillars_command(
         )
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition move outcome {
                 |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> {},
                 |host_io|::FileReadOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
@@ -2684,7 +2771,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(repo_root, "rust-toolchain.toml") {
             |page_arena|::ArenaOpenOutcome::Failed -> allocate_arena_text("+nightly"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
@@ -2710,7 +2798,8 @@ public machine run_pillars_command(
             terminates by bytes.length - offset
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match offset >= bytes.length {
                 true -> allocate_arena_text("+nightly"),
                 false -> {
@@ -2773,7 +2862,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_file_exact(file_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> |page_arena|::ArenaOpenOutcome::Failed,
             |host_io|::FileReadOutcome::Ready { arena as file_bytes } ->
@@ -2803,7 +2893,8 @@ public machine run_pillars_command(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let KernelSampleSet {
             kernel_count as _unused_count,
             names,
@@ -2823,7 +2914,8 @@ public machine run_pillars_command(
         store: @|page_arena|::PageArena,
         slot_index: u64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let slice: @[u8] = arena_slice(store);
         let byte_offset: u64 = safe_mul_u64(slot_index, 8u64);
         transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -2841,7 +2933,8 @@ public machine run_pillars_command(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let effective_runs: u64 = match runs == 0u64 {
             true -> 1u64,
             false -> runs
@@ -2951,7 +3044,8 @@ public machine run_pillars_command(
             terminates?
             reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: KernelSampleOutcome = match run_index >= total_runs {
                 true -> summarize_sample_medians(move samples, total_runs),
                 false -> {
@@ -3006,7 +3100,8 @@ public machine run_pillars_command(
         ) -> |page_arena|::ArenaGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable word_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
             |page_arena|::write_u64_le_at(@mutable word_bytes[..], 0u64, word);
             |page_arena|::arena_push_slice(move arena, @word_bytes[..])
@@ -3020,7 +3115,8 @@ public machine run_pillars_command(
         ) -> u64
             requires position <= total
             terminates by total - position
-            reaches none {
+            reaches none
+        {
             let outcome: u64 = match position >= total {
                 true -> total,
                 false ->
@@ -3040,7 +3136,8 @@ public machine run_pillars_command(
         ) -> KernelSampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             scan_tsv_lines(bytes, 0u64, run_index, total_runs, move samples)
 
             machine scan_tsv_lines(
@@ -3054,7 +3151,8 @@ public machine run_pillars_command(
                 terminates by bytes.length - offset
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: KernelSampleOutcome = match offset >= bytes.length {
                     true -> KernelSampleOutcome::Ready { samples: move samples },
                     false -> {
@@ -3167,7 +3265,8 @@ public machine run_pillars_command(
             machine unwrap_parsed_u64(
                 parsed: |byte_text|::ParsedU64
             ) -> u64
-                reaches none {
+                reaches none
+            {
                 transition parsed {
                     |byte_text|::ParsedU64::Ok { value } -> value,
                     |byte_text|::ParsedU64::Invalid -> 0u64
@@ -3186,7 +3285,8 @@ public machine run_pillars_command(
             ) -> KernelSampleOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let KernelSampleSet {
                     kernel_count,
                     names,
@@ -3338,7 +3438,8 @@ public machine run_pillars_command(
             )
                 requires slot_index <= total_runs
                 terminates by total_runs - slot_index
-                reaches none {
+                reaches none
+            {
                 match slot_index >= total_runs {
                     true -> {},
                     false -> {
@@ -3354,7 +3455,8 @@ public machine run_pillars_command(
             )
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 transition move outcome {
                     |page_arena|::ArenaGrowOutcome::Failed { arena } -> |page_arena|::arena_close(move arena),
                     |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
@@ -3365,7 +3467,8 @@ public machine run_pillars_command(
                 arena: @|page_arena|::PageArena,
                 byte_offset: u64
             ) -> u64
-                reaches none {
+                reaches none
+            {
                 let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
                 transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::read_u64_le_at(slice, byte_offset),
@@ -3378,7 +3481,8 @@ public machine run_pillars_command(
                 byte_offset: u64,
                 word: u64
             )
-                reaches none {
+                reaches none
+            {
                 let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
                 transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::write_u64_le_at(slice, byte_offset, word),
@@ -3393,7 +3497,8 @@ public machine run_pillars_command(
         ) -> KernelSampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let KernelSampleSet {
                 kernel_count,
                 names,
@@ -3462,7 +3567,8 @@ public machine run_pillars_command(
                 terminates by kernel_count - kernel_index
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::ArenaGrowOutcome = match kernel_index >= kernel_count {
                     true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move output_arena },
                     false -> {
@@ -3488,7 +3594,8 @@ public machine run_pillars_command(
                     row_bytes: u64,
                     total_runs: u64
                 ) -> u64
-                    reaches none {
+                    reaches none
+                {
                     let matrix_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
                     let outcome: u64 = match row_start <= matrix_slice.length && row_bytes <= matrix_slice.length - row_start {
                         false -> 0u64,
@@ -3518,7 +3625,8 @@ public machine run_pillars_command(
                     ) -> bool8
                         requires slot_index <= total_runs
                         terminates by total_runs - slot_index
-                        reaches none {
+                        reaches none
+                    {
                         let outcome: bool8 = match slot_index >= total_runs {
                             true -> true,
                             false -> {
@@ -3557,7 +3665,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let check_runs: u64 = match runs < 1u64 {
             true -> 1u64,
             false ->
@@ -3658,7 +3767,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_text|::ParsedU64 = match join_two_paths(pkg_dir, "build.omg") {
                 |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as manifest } -> {
@@ -3680,7 +3790,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let effective_runs: u64 = match runs < 3u64 {
                 true -> 3u64,
                 false -> runs
@@ -3755,7 +3866,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let selected_outcome: ResultTimingOutcome = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> ResultTimingOutcome::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as args_init } ->
@@ -3812,7 +3924,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: ResultTimingOutcome = match iteration >= total {
                         true -> {
                             mutable sortable: |page_arena|::PageArena = move samples;
@@ -3902,7 +4015,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let interp_bytes_out: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(interp_dir);
             let psi_bytes_out: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(psi_dir);
             let source_to_psi_bytes_outcome: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(source_to_psi_dir);
@@ -3965,7 +4079,14 @@ public machine run_pillars_command(
                                 false -> |stderr|::ErrorConsole::write_line("  [WARN] source-to-psi --check skipped (upstream WIP failure)"),
                                 true -> {}
                             };
-                            match blocks? run_omega_build_emit(repo_root, omega_bin, library_root, workload_six_manifest, workload_six_build_dir, "bench_runtime_omega_lexer") {
+                            match blocks? run_omega_build_emit(
+                                    repo_root,
+                                    omega_bin,
+                                    library_root,
+                                    workload_six_manifest,
+                                    workload_six_build_dir,
+                                    "bench_runtime_omega_lexer"
+                                ) {
                                 ExeBuildOutcome::Failed -> 1i32,
                                 ExeBuildOutcome::Ready { build_wall_ns, executable_path as workload_six_executable_arena } -> {
                                     let workload_six_binary_kib: u64 = blocks? query_file_kib(arena_slice(@workload_six_executable_arena));
@@ -4081,7 +4202,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let omega_lex_mib_per_second: f64 = f64_throughput_per_unit(work_units, 1048576.0f64, omega_lex_ns);
             let omega_lex_milliseconds: f64 = f64_div_const(omega_lex_ns, 1000000.0f64);
             let rust_lex_mib_per_second: f64 = match has_rust_lex && rust_lex_ns > 0u64 {
@@ -4232,7 +4354,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_id: @[u8] = list_item_slice(@summary.app_ids, entry_index);
         let app_root_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_pillar_app_root(
             repo_root,
@@ -4296,7 +4419,8 @@ public machine run_pillars_command(
         )
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let ComparatorSpec { found as _unused_found, repo_url, revision } = move spec;
             |page_arena|::arena_close(move repo_url);
             |page_arena|::arena_close(move revision);
@@ -4307,7 +4431,8 @@ public machine run_pillars_command(
         )
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition move outcome {
                 ComparatorOutcome::Failed -> {},
                 ComparatorOutcome::Ready { spec } -> close_comparator_spec(move spec)
@@ -4317,7 +4442,8 @@ public machine run_pillars_command(
         machine squalr_workload_label(
             kernel_name: @[u8]
         ) -> @[u8]
-            reaches none {
+            reaches none
+        {
             let outcome: @[u8] = match |byte_text|::bytes_equal(kernel_name, "byte_array_boyer_moore") {
                 true -> "Byte Array Boyer-Moore",
                 false ->
@@ -4353,7 +4479,8 @@ public machine run_pillars_command(
         ) -> u64
             requires position <= total
             terminates by total - position
-            reaches none {
+            reaches none
+        {
             let outcome: u64 = match position >= total {
                 true -> total,
                 false ->
@@ -4373,7 +4500,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let scan_source_open: |page_arena|::ArenaOpenOutcome = join_two_paths(rust_repo_dir, "squalr-engine-scanning/src");
             let outcome: bool8 = match move scan_source_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
@@ -4452,7 +4580,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: bool8 = match blocks? |host_io|::read_file_exact(lib_rust_path) {
                     |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
                     |host_io|::FileReadOutcome::Ready { arena as lib_bytes } -> {
@@ -4509,7 +4638,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let stage_omega_open: |page_arena|::ArenaOpenOutcome = join_two_paths(pillars_out_dir, "scratch_squalr_omega");
             let harness_open: |page_arena|::ArenaOpenOutcome = join_two_paths(repo_root, "tools/bench/runtime/harness");
             let template_open: |page_arena|::ArenaOpenOutcome = join_two_paths(repo_root, "tools/bench/pillars/squalr/omega/build.omg.tmpl");
@@ -4634,7 +4764,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let _unused_removed: bool8 = blocks? |host_io|::remove_path_if_exists(stage_omega);
                 let created_directory_ok: bool8 = blocks? |arithmetic|::ensure_directory_path(stage_omega);
                 let dest_build_open: |page_arena|::ArenaOpenOutcome = join_two_paths(stage_omega, "build.omg");
@@ -4684,7 +4815,8 @@ public machine run_pillars_command(
                                                                 omega_bin,
                                                                 library_root,
                                                                 arena_slice(@dest_build),
-                                                                arena_slice(@dest_out), "squalr_bench_omega"
+                                                                arena_slice(@dest_out),
+                                                                "squalr_bench_omega"
                                                             ) {
                                                             ExeBuildOutcome::Failed -> 1i32,
                                                             ExeBuildOutcome::Ready { build_wall_ns as omega_build_ns, executable_path as omega_executable } -> {
@@ -4747,7 +4879,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let nightly_open: |page_arena|::ArenaOpenOutcome = blocks? nightly_toolchain_arg(rust_repo);
                 let rust_exe_leaf: @[u8] = match blocks? is_windows_host_environment() {
                     true -> "release/squalr_bench_rust.exe",
@@ -4833,7 +4966,8 @@ public machine run_pillars_command(
                 )
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move outcome {
                         KernelSampleOutcome::Failed -> {},
                         KernelSampleOutcome::Ready { samples } -> close_kernel_samples(move samples)
@@ -4849,7 +4983,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: u64 = match |page_arena|::text_list_open() {
                         |page_arena|::TextListOpenOutcome::Failed -> 0u64,
                         |page_arena|::TextListOpenOutcome::Ready { list as args_init } ->
@@ -4947,7 +5082,8 @@ public machine run_pillars_command(
                 )
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition move outcome {
                         |page_arena|::TextListOutcome::Failed { list } -> |page_arena|::text_list_close(move list),
                         |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
@@ -4971,7 +5107,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::StandardOutput
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let comparator_short_length: u64 = |page_arena|::minimum_u64(comparator_revision.length, 11u64);
                     let comp_short: @[u8] = @comparator_revision[0..comparator_short_length];
                     let outcome: i32 = match omega_samples.kernel_count == 0u64 || rust_samples.kernel_count != omega_samples.kernel_count {
@@ -5090,7 +5227,8 @@ public machine run_pillars_command(
                         terminates by total_kernels - kernel_index
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                         crashes? Trap
-                        crashes? Abort {
+                        crashes? Abort
+                    {
                         let outcome: |page_arena|::ArenaGrowOutcome = match kernel_index >= total_kernels {
                             true -> move doc_state,
                             false -> {
@@ -5179,7 +5317,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_id: @[u8] = list_item_slice(@summary.app_ids, entry_index);
         let app_root_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_pillar_app_root(
             repo_root,
@@ -5245,7 +5384,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as args_init } ->
@@ -5289,7 +5429,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match move args_out {
                 |page_arena|::TextListOutcome::Failed { list as kept } -> {
                     |page_arena|::text_list_close(move kept);
@@ -5340,7 +5481,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match blocks? |host_io|::read_file_exact(source_path) {
                 |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
                 |host_io|::FileReadOutcome::Ready { arena as single_arena } -> {
@@ -5377,7 +5519,8 @@ public machine run_pillars_command(
                 terminates by total - iteration
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::ArenaGrowOutcome = match iteration >= total {
                     true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
                     false ->
@@ -5398,7 +5541,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let created_directory_ok: bool8 = blocks? |arithmetic|::ensure_directory_path(fixtures_dir);
             let outcome: bool8 = match created_directory_ok {
                 false -> false,
@@ -5501,7 +5645,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let rgba_ok: bool8 = match blocks? check_is_file(rgba_file_path) {
                 true -> true,
                 false -> blocks? gen_lavfi_rgba(ffmpeg_bin, rgba_file_path)
@@ -5540,19 +5685,26 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                    let filter_options: |page_arena|::TextListOutcome = push_list_4(
                         |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                         "-y",
                         "-v",
                         "error",
                         "-f"
                     );
-                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "lavfi", "-i", "testsrc2=size=1920x1080:rate=1", "-frames:v");
-                    let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "1", "-pix_fmt", "rgba", "-f");
+                    let after_test_pattern: |page_arena|::TextListOutcome = push_list_4(
+                        move filter_options,
+                        "lavfi",
+                        "-i",
+                        "testsrc2=size=1920x1080:rate=1",
+                        "-frames:v"
+                    );
+                    let s3: |page_arena|::TextListOutcome = push_list_4(move after_test_pattern, "1", "-pix_fmt", "rgba", "-f");
                     blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s3, "rawvideo", rgba_file_path))
                 }
             };
@@ -5570,19 +5722,20 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                    let video_options: |page_arena|::TextListOutcome = push_list_4(
                         |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                         "-y",
                         "-v",
                         "error",
                         "-f"
                     );
-                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "rawvideo", "-pix_fmt", "rgba", "-s");
-                    let base: |page_arena|::TextListOutcome = push_list_4(move s2, "1920x1080", "-i", rgba_file_path, "-frames:v");
+                    let after_pixel_format: |page_arena|::TextListOutcome = push_list_4(move video_options, "rawvideo", "-pix_fmt", "rgba", "-s");
+                    let base: |page_arena|::TextListOutcome = push_list_4(move after_pixel_format, "1920x1080", "-i", rgba_file_path, "-frames:v");
                     let with_frames: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move base, "1");
                     let with_opt: |page_arena|::TextListOutcome = match opt_flag.length > 0u64 {
                         true -> push_list_2(move with_frames, opt_flag, option_value),
@@ -5602,19 +5755,26 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                    let audio_options: |page_arena|::TextListOutcome = push_list_4(
                         |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                         "-y",
                         "-v",
                         "error",
                         "-f"
                     );
-                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10", "-ac");
-                    let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "2", "-f", "s16le", "-acodec");
+                    let after_sine_source: |page_arena|::TextListOutcome = push_list_4(
+                        move audio_options,
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=440:sample_rate=48000:duration=10",
+                        "-ac"
+                    );
+                    let s3: |page_arena|::TextListOutcome = push_list_4(move after_sine_source, "2", "-f", "s16le", "-acodec");
                     blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s3, "pcm_s16le", pcm_file_path))
                 }
             };
@@ -5630,7 +5790,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_text|::ParsedU64 = match |page_arena|::open_arena(|page_arena|::checked_add_u64(safe_mul_u64(runs, 8u64), 32u64)) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as samples } -> blocks? step_ffmpeg_runs(ffmpeg_bin, args, 0u64, runs, move samples)
@@ -5649,7 +5810,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match iteration >= total {
                     true -> {
                         mutable sortable: |page_arena|::PageArena = move samples;
@@ -5733,7 +5895,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let fixtures_dir_open: |page_arena|::ArenaOpenOutcome = join_two_paths(cache_root, "fixtures/prism_v1");
             let stage_dir_open: |page_arena|::ArenaOpenOutcome = join_two_paths(pillars_out_dir, "scratch_prism");
             let harness_open: |page_arena|::ArenaOpenOutcome = join_two_paths(repo_root, "tools/bench/runtime/harness");
@@ -5836,7 +5999,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let fixtures_ok: bool8 = blocks? ensure_prism_fixtures(ffmpeg_bin, fixtures_dir_slice);
                 let _unused_removed: bool8 = blocks? |host_io|::remove_path_if_exists(stage_dir);
                 let created_directory_ok: bool8 = blocks? |arithmetic|::ensure_directory_path(stage_dir);
@@ -5874,7 +6038,8 @@ public machine run_pillars_command(
                                                                 omega_bin,
                                                                 library_root,
                                                                 arena_slice(@dst_build),
-                                                                arena_slice(@dst_out), "prism_bench_omega"
+                                                                arena_slice(@dst_out),
+                                                                "prism_bench_omega"
                                                             ) {
                                                             ExeBuildOutcome::Failed -> 1i32,
                                                             ExeBuildOutcome::Ready { build_wall_ns as omega_build_ns, executable_path as omega_executable } -> {
@@ -5916,19 +6081,20 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                        let encoder_options: |page_arena|::TextListOutcome = push_list_4(
                             |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                             "-y",
                             "-v",
                             "error",
                             "-threads"
                         );
-                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-f", "rawvideo", "-pix_fmt");
-                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "rgba", "-s", "1920x1080", "-i");
+                        let after_raw_format: |page_arena|::TextListOutcome = push_list_4(move encoder_options, "1", "-f", "rawvideo", "-pix_fmt");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move after_raw_format, "rgba", "-s", "1920x1080", "-i");
                         let s4: |page_arena|::TextListOutcome = push_list_4(move s3, rgba_batch_path, "-threads", "1", "-f");
                         blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_4(move s4, "image2pipe", "-vcodec", "png", "-"), n_runs)
                     }
@@ -5945,7 +6111,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match built {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> {
                         |page_arena|::text_list_close(move kept);
@@ -5970,19 +6137,20 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                        let decoder_options: |page_arena|::TextListOutcome = push_list_4(
                             |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                             "-y",
                             "-v",
                             "error",
                             "-threads"
                         );
-                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-stream_loop", loop_count_text, "-i");
-                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, in_path, "-f", "rawvideo", "-pix_fmt");
+                        let after_loop_count: |page_arena|::TextListOutcome = push_list_4(move decoder_options, "1", "-stream_loop", loop_count_text, "-i");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move after_loop_count, in_path, "-f", "rawvideo", "-pix_fmt");
                         blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_4(move s3, "rgba", "-f", "null", "-"), n_runs)
                     }
                 };
@@ -5998,19 +6166,20 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                        let encoder_options: |page_arena|::TextListOutcome = push_list_4(
                             |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                             "-y",
                             "-v",
                             "error",
                             "-threads"
                         );
-                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-f", "s16le", "-ar");
-                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "48000", "-ac", "2", "-i");
+                        let after_pcm_format: |page_arena|::TextListOutcome = push_list_4(move encoder_options, "1", "-f", "s16le", "-ar");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move after_pcm_format, "48000", "-ac", "2", "-i");
                         let s4: |page_arena|::TextListOutcome = push_list_4(move s3, pcm_batch_path, "-threads", "1", "-f");
                         blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_2(move s4, "flac", "-"), n_runs)
                     }
@@ -6030,7 +6199,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: KernelSampleOutcome = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> KernelSampleOutcome::Failed,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
@@ -6065,19 +6235,20 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: bool8 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                        let decoder_options: |page_arena|::TextListOutcome = push_list_4(
                             |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                             "-y",
                             "-v",
                             "error",
                             "-i"
                         );
-                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, encoded_png, "-pix_fmt", "rgba", "-f");
-                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s2, "rawvideo", roundtrip_rgba));
+                        let after_png_input: |page_arena|::TextListOutcome = push_list_4(move decoder_options, encoded_png, "-pix_fmt", "rgba", "-f");
+                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move after_png_input, "rawvideo", roundtrip_rgba));
                         ffmpeg_ready && blocks? verify_file_sha_equals(roundtrip_rgba, expected_sha)
                     }
                 };
@@ -6094,19 +6265,20 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: bool8 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                        let decoder_options: |page_arena|::TextListOutcome = push_list_4(
                             |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
                             "-y",
                             "-v",
                             "error",
                             "-i"
                         );
-                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, encoded_flac, "-f", "s16le", "-acodec");
-                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s2, "pcm_s16le", roundtrip_pcm));
+                        let after_flac_input: |page_arena|::TextListOutcome = push_list_4(move decoder_options, encoded_flac, "-f", "s16le", "-acodec");
+                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move after_flac_input, "pcm_s16le", roundtrip_pcm));
                         ffmpeg_ready && blocks? verify_file_sha_equals(roundtrip_pcm, expected_sha)
                     }
                 };
@@ -6121,7 +6293,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: bool8 = match blocks? hash_file_sha256_arena(path) {
                     |page_arena|::ArenaOpenOutcome::Failed -> false,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as got_sha } -> {
@@ -6141,7 +6314,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(dir_path, file_name) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as joined_path } -> {
@@ -6163,7 +6337,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match join_two_paths(fixture_dir, file_name) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as full_entry_slice } -> {
@@ -6186,7 +6361,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match join_two_paths(fixture_dir, file_name) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as full_entry_slice } -> {
@@ -6213,7 +6389,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match join_two_paths(fixture_dir, file_name) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as full_entry_slice } -> {
@@ -6241,7 +6418,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let effective_runs: u64 = match runs < 3u64 {
                     true -> 3u64,
                     false -> runs
@@ -6277,7 +6455,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let ffmpeg_png_encode_ns: u64 = unwrap_parsed_u64_local(blocks? time_ffmpeg_png_encode_inner(
                     ffmpeg_bin,
                     fixtures_dir_slice,
@@ -6350,7 +6529,7 @@ public machine run_pillars_command(
                                                     false,
                                                     0u64
                                                 );
-                                                let after_1: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
+                                                let after_png_encode: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
                                                     move with_build,
                                                     true,
                                                     omega_exe,
@@ -6371,8 +6550,8 @@ public machine run_pillars_command(
                                                     effective_runs,
                                                     PrismVerifyKind::PngRoundtrip
                                                 );
-                                                let after_2: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
-                                                    move after_1,
+                                                let after_png_decode: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
+                                                    move after_png_encode,
                                                     false,
                                                     omega_exe,
                                                     ffmpeg_bin,
@@ -6392,8 +6571,8 @@ public machine run_pillars_command(
                                                     effective_runs,
                                                     PrismVerifyKind::ExpectedHash
                                                 );
-                                                let after_3: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
-                                                    move after_2,
+                                                let after_webp_decode: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
+                                                    move after_png_decode,
                                                     false,
                                                     omega_exe,
                                                     ffmpeg_bin,
@@ -6413,8 +6592,8 @@ public machine run_pillars_command(
                                                     effective_runs,
                                                     PrismVerifyKind::ExpectedHash
                                                 );
-                                                let after_4: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
-                                                    move after_3,
+                                                let after_jpeg_decode: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
+                                                    move after_webp_decode,
                                                     false,
                                                     omega_exe,
                                                     ffmpeg_bin,
@@ -6434,8 +6613,8 @@ public machine run_pillars_command(
                                                     effective_runs,
                                                     PrismVerifyKind::RawRgbaSize
                                                 );
-                                                let after_5: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
-                                                    move after_4,
+                                                let after_flac_encode: |page_arena|::ArenaGrowOutcome = blocks? run_prism_step_verify(
+                                                    move after_jpeg_decode,
                                                     false,
                                                     omega_exe,
                                                     ffmpeg_bin,
@@ -6456,7 +6635,7 @@ public machine run_pillars_command(
                                                     PrismVerifyKind::FlacRoundtrip
                                                 );
                                                 let finished: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
-                                                    move after_5,
+                                                    move after_flac_encode,
                                                     "\n  ]\n}\n"
                                                 );
                                                 match blocks? write_pillar_document(pillars_out_dir, app_id, move finished) {
@@ -6502,7 +6681,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::ArenaGrowOutcome = match move doc_state {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as doc_arena } ->
@@ -6631,7 +6811,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_id: @[u8] = list_item_slice(@summary.app_ids, entry_index);
         let app_root_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_pillar_app_root(
             repo_root,
@@ -6683,7 +6864,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as source_init_list } ->
@@ -6719,7 +6901,8 @@ public machine run_pillars_command(
             ) -> |page_arena|::ArenaOpenOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let reserve: u64 = |page_arena|::checked_add_u64(path_slice.length, 64u64);
                 let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -6744,7 +6927,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let total_dirs: u64 = |page_arena|::minimum_u64(|page_arena|::text_list_count(@source_queue), |page_arena|::text_list_count(@destination_queue));
                 let outcome: bool8 = match queue_index >= total_dirs {
                     true -> {
@@ -6849,7 +7033,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: CopyQueuePairOutcome = match position >= total {
                     true -> CopyQueuePairOutcome::Ready {
                             sources: move source_queue,
@@ -6921,7 +7106,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: CopyQueuePairOutcome = match is_dir_entry {
                         true ->
                             match |page_arena|::text_list_push(move source_queue, source_path_slice) {
@@ -6967,7 +7153,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let original_build_open: |page_arena|::ArenaOpenOutcome = join_two_paths(app_root, "build_cli.omg");
             let outcome: |page_arena|::ArenaOpenOutcome = match move original_build_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -7007,7 +7194,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let source_open: |page_arena|::ArenaOpenOutcome = join_two_paths(app_root, file_name);
                 let dest_open: |page_arena|::ArenaOpenOutcome = join_two_paths(cli_stage, file_name);
                 let outcome: bool8 = match move source_open {
@@ -7044,7 +7232,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let source_open: |page_arena|::ArenaOpenOutcome = join_two_paths(app_root, subdir_name);
                 let dest_open: |page_arena|::ArenaOpenOutcome = join_two_paths(cli_stage, subdir_name);
                 let outcome: bool8 = match move source_open {
@@ -7081,7 +7270,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let anchor: @[u8] = "builder.product = BuildProduct::Application { name: \"stories15m\" };";
                 let anchor_position: u64 = |byte_text|::find_subslice(source_text_slice, anchor, 0u64);
                 let found_anchor: bool8 = anchor_position < source_text_slice.length;
@@ -7185,7 +7375,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let stage_dir_outcome: |page_arena|::ArenaOpenOutcome = join_two_paths(pillars_out_dir, "scratch_tensor");
             let gemv_dir_outcome: |page_arena|::ArenaOpenOutcome = join_two_paths(pillars_out_dir, "scratch_tensor/gemv_omega");
             let rust_target_outcome: |page_arena|::ArenaOpenOutcome = join_two_paths(cache_root, "comparators/tensor-rust-target");
@@ -7268,7 +7459,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let _unused_removed: bool8 = blocks? |host_io|::remove_path_if_exists(stage_dir);
                 let created_directory_ok: bool8 = blocks? |arithmetic|::ensure_directory_path(stage_dir) && blocks? |arithmetic|::ensure_directory_path(gemv_dir)
                     && blocks? |arithmetic|::ensure_directory_path(fixtures_dir_slice);
@@ -7302,7 +7494,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let template_ok: bool8 = match join_two_paths(repo_root, "tools/bench/runtime/harness") {
                     |page_arena|::ArenaOpenOutcome::Failed -> false,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as harness_path_arena } -> {
@@ -7364,7 +7557,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: ExeBuildOutcome = match blocks? stage_tensor_cli_with_cpu_features(app_root, stage_dir) {
                     |page_arena|::ArenaOpenOutcome::Failed -> ExeBuildOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as cli_build_arena } ->
@@ -7379,7 +7573,8 @@ public machine run_pillars_command(
                                     omega_bin,
                                     library_root,
                                     arena_slice(@cli_build_arena),
-                                    arena_slice(@cli_out_arena), "stories15m"
+                                    arena_slice(@cli_out_arena),
+                                    "stories15m"
                                 );
                                 |page_arena|::arena_close(move cli_out_arena);
                                 |page_arena|::arena_close(move cli_build_arena);
@@ -7400,7 +7595,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: ExeBuildOutcome = match join_two_paths(gemv_dir, "build.omg") {
                     |page_arena|::ArenaOpenOutcome::Failed -> ExeBuildOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as gemv_build_arena } ->
@@ -7415,7 +7611,8 @@ public machine run_pillars_command(
                                     omega_bin,
                                     library_root,
                                     arena_slice(@gemv_build_arena),
-                                    arena_slice(@gemv_output_arena), "tensor_gemv_omega"
+                                    arena_slice(@gemv_output_arena),
+                                    "tensor_gemv_omega"
                                 );
                                 |page_arena|::arena_close(move gemv_output_arena);
                                 |page_arena|::arena_close(move gemv_build_arena);
@@ -7434,7 +7631,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: u64 = match join_two_paths(repo_root, "tools/bench/pillars/tensor/rust/Cargo.toml") {
                     |page_arena|::ArenaOpenOutcome::Failed -> 0u64,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as cargo_toml_arena } -> {
@@ -7465,7 +7663,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let staged_gemv: bool8 = blocks? stage_tensor_gemv_files(repo_root, app_root, gemv_dir);
                 let outcome: i32 = match !staged_gemv {
                     true -> 1i32,
@@ -7531,7 +7730,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: u64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> 0u64,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
@@ -7634,7 +7834,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let effective_runs: u64 = match runs < 3u64 {
                     true -> 3u64,
                     false -> runs
@@ -7695,7 +7896,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: bool8 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
@@ -7748,7 +7950,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |byte_text|::ParsedU64 = match |page_arena|::open_arena(|page_arena|::checked_add_u64(safe_mul_u64(runs, 8u64), 32u64)) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as samples } ->
@@ -7769,7 +7972,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: |byte_text|::ParsedU64 = match iteration >= total {
                         true -> {
                             mutable sortable: |page_arena|::PageArena = move samples;
@@ -7837,7 +8041,8 @@ public machine run_pillars_command(
                     ) -> bool8
                         reaches |virtual_memory|::OsPageMemory
                         crashes? Trap
-                        crashes? Abort {
+                        crashes? Abort
+                    {
                         let digest32: [u8; 32] = |host_io|::sha256_bytes_32(stdout_slice);
                         let cap_bytes: u64 = hash_arena.capacity_bytes;
                         let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable hash_arena.run);
@@ -7857,7 +8062,8 @@ public machine run_pillars_command(
                         )
                             requires position <= 32u64, destination_slice.length >= 32u64, source_slice.length >= 32u64
                             terminates by 32u64 - position
-                            reaches none {
+                            reaches none
+                        {
                             match position >= 32u64 {
                                 true -> {},
                                 false -> {
@@ -7888,7 +8094,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let omega_hash_outcome: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(64u64);
                 let rust_hash_outcome: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(64u64);
                 let outcome: i32 = match move omega_hash_outcome {
@@ -7963,7 +8170,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: u64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> 0u64,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
@@ -8001,7 +8209,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: u64 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> 0u64,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
@@ -8049,7 +8258,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: i32 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> 1i32,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_omega_arguments } ->
@@ -8224,7 +8434,8 @@ public machine run_pillars_command(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_id: @[u8] = list_item_slice(@summary.app_ids, entry_index);
         let manifest_relative: @[u8] = list_item_slice(@summary.manifests, entry_index);
         let app_root_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_pillar_app_root(
@@ -8275,7 +8486,8 @@ public machine run_pillars_command(
         machine classify_proof_family(
             relative_name: @[u8]
         ) -> ProofFamily
-            reaches none {
+            reaches none
+        {
             let outcome: ProofFamily = match |byte_text|::starts_with(relative_name, "Nat.") || |byte_text|::starts_with(relative_name, "Int.") {
                 true -> ProofFamily::NatIntArithmetic,
                 false ->
@@ -8294,7 +8506,8 @@ public machine run_pillars_command(
         machine family_id_for_family(
             family: ProofFamily
         ) -> @[u8]
-            reaches none {
+            reaches none
+        {
             transition family {
                 ProofFamily::NatIntArithmetic -> "nat_int_arithmetic",
                 ProofFamily::FixedWidthWords -> "fixed_width_words",
@@ -8306,7 +8519,8 @@ public machine run_pillars_command(
         machine family_label_for_family(
             family: ProofFamily
         ) -> @[u8]
-            reaches none {
+            reaches none
+        {
             transition family {
                 ProofFamily::NatIntArithmetic -> "Nat & Int Arithmetic Proofs",
                 ProofFamily::FixedWidthWords -> "Fixed-Width Word Proofs",
@@ -8325,7 +8539,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ProofCollectOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> {
                     |page_arena|::text_list_close(move collected_relative_paths);
@@ -8379,7 +8594,8 @@ public machine run_pillars_command(
             ) -> |page_arena|::ArenaOpenOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let reserve: u64 = |page_arena|::checked_add_u64(slice_bytes.length, 64u64);
                 let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -8400,7 +8616,8 @@ public machine run_pillars_command(
             )
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let ProofGatherState {
                     dir_queue,
                     relative_queue,
@@ -8421,7 +8638,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let total_dirs: u64 = |page_arena|::minimum_u64(
                     |page_arena|::text_list_count(@gather_state.dir_queue),
                     |page_arena|::text_list_count(@gather_state.relative_queue)
@@ -8521,7 +8739,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: ProofGatherOutcome = match position >= total {
                     true -> ProofGatherOutcome::Ok { state: move gather_state },
                     false -> {
@@ -8564,7 +8783,8 @@ public machine run_pillars_command(
                 ) -> |page_arena|::ArenaOpenOutcome
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     transition prefix_relative.length > 0u64 {
                         true -> join_slash_relative(prefix_relative, entry_name),
                         false -> allocate_arena_text(entry_name)
@@ -8580,7 +8800,8 @@ public machine run_pillars_command(
                 ) -> ProofGatherOutcome
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: ProofGatherOutcome = match is_dir_entry {
                         true -> push_gather_dir(move gather_state, full_slice, relative_slice),
                         false ->
@@ -8599,7 +8820,8 @@ public machine run_pillars_command(
                 ) -> ProofGatherOutcome
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let ProofGatherState {
                         dir_queue,
                         relative_queue,
@@ -8648,7 +8870,8 @@ public machine run_pillars_command(
                 ) -> ProofGatherOutcome
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let ProofGatherState {
                         dir_queue,
                         relative_queue,
@@ -8697,8 +8920,12 @@ public machine run_pillars_command(
             ) -> |page_arena|::ArenaOpenOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
-                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(prefix.length, |page_arena|::checked_add_u64(leaf.length, 16u64))) {
+                crashes? Abort
+            {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(
+                        prefix.length,
+                        |page_arena|::checked_add_u64(leaf.length, 16u64)
+                    )) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                         match |arithmetic|::push_arena_slice_checked(
@@ -8730,7 +8957,8 @@ public machine run_pillars_command(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let rels_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
             let paths_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
             let outcome: i32 = match move rels_open {
@@ -8793,7 +9021,8 @@ public machine run_pillars_command(
                 terminates?
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 mutable family_bytes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
                 mutable family_nanoseconds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
                 mutable family_proved: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -8907,7 +9136,8 @@ public machine run_pillars_command(
                     terminates?
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: bool8 = match position >= total {
                         true -> true,
                         false -> {
@@ -9011,7 +9241,8 @@ public machine run_pillars_command(
                     terminates by 4u64 - slot
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
-                    crashes? Abort {
+                    crashes? Abort
+                {
                     let outcome: |page_arena|::ArenaGrowOutcome = match slot >= 4u64 {
                         true -> move doc_state,
                         false -> {

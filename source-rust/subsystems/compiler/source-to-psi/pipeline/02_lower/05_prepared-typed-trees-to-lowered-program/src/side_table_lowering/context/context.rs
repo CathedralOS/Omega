@@ -596,11 +596,11 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
     }
 }
 
-fn hash_owner_args(owner: u32, args: &[CanonicalGenericArg]) -> u64 {
+fn hash_owner_args(owner: u32, arguments: &[CanonicalGenericArg]) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut hash = fnv1a_mix_u32(fnv1a_mix_u32(OFFSET, owner), args.len() as u32);
-    for arg in args {
-        hash = hash_canonical_generic_arg(hash, arg);
+    let mut hash = fnv1a_mix_u32(fnv1a_mix_u32(OFFSET, owner), arguments.len() as u32);
+    for argument in arguments {
+        hash = hash_canonical_generic_arg(hash, argument);
     }
     hash
 }
@@ -629,8 +629,8 @@ impl DataInstanceTable {
         let mask = new_len - 1;
         for (entry_index, entry) in self.entries.iter().enumerate() {
             let start = entry.args_start as usize;
-            let entry_args = &self.args[start..start + entry.args_len as usize];
-            let mut slot = (hash_owner_args(entry.owner, entry_args) as usize) & mask;
+            let entry_arguments = &self.args[start..start + entry.args_len as usize];
+            let mut slot = (hash_owner_args(entry.owner, entry_arguments) as usize) & mask;
             while buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
@@ -642,18 +642,18 @@ impl DataInstanceTable {
     pub(in crate::side_table_lowering) fn push(
         &mut self,
         owner: u32,
-        args: impl IntoIterator<Item = CanonicalGenericArg>,
+        arguments: impl IntoIterator<Item = CanonicalGenericArg>,
         record: StructuralTypeId,
     ) {
         let start = u32::try_from(self.args.len()).expect("data instance arg pool overflow");
-        self.args.extend(args);
-        let len = u32::try_from(self.args.len() - start as usize)
+        self.args.extend(arguments);
+        let argument_count = u32::try_from(self.args.len() - start as usize)
             .expect("data instance arg span overflow");
         let entry_index = self.entries.len();
         self.entries.push(DataInstanceEntry {
             owner,
             args_start: start,
-            args_len: len,
+            args_len: argument_count,
             record,
         });
         if !self.by_record.contains_key(record.get()) {
@@ -665,8 +665,9 @@ impl DataInstanceTable {
             self.grow_owner_args_buckets();
         } else {
             let mask = self.owner_args_buckets.len() - 1;
-            let entry_args = &self.args[start as usize..start as usize + len as usize];
-            let mut slot = (hash_owner_args(owner, entry_args) as usize) & mask;
+            let entry_arguments =
+                &self.args[start as usize..start as usize + argument_count as usize];
+            let mut slot = (hash_owner_args(owner, entry_arguments) as usize) & mask;
             while self.owner_args_buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
@@ -682,20 +683,20 @@ impl DataInstanceTable {
     fn find_by_owner_args(
         &self,
         owner: u32,
-        args: &[CanonicalGenericArg],
+        arguments: &[CanonicalGenericArg],
     ) -> Option<StructuralTypeId> {
         if self.owner_args_buckets.is_empty() {
             return None;
         }
         let mask = self.owner_args_buckets.len() - 1;
-        let mut slot = (hash_owner_args(owner, args) as usize) & mask;
+        let mut slot = (hash_owner_args(owner, arguments) as usize) & mask;
         loop {
             let encoded = self.owner_args_buckets[slot];
             if encoded == 0 {
                 return None;
             }
             let entry = &self.entries[(encoded - 1) as usize];
-            if entry.owner == owner && self.entry_args(entry) == args {
+            if entry.owner == owner && self.entry_args(entry) == arguments {
                 return Some(entry.record);
             }
             slot = (slot + 1) & mask;
@@ -724,10 +725,10 @@ pub(super) struct NominalIndexTable {
 }
 
 impl NominalIndexTable {
-    fn push(&mut self, args: Vec<CanonicalGenericArg>) {
+    fn push(&mut self, arguments: Vec<CanonicalGenericArg>) {
         let start = u32::try_from(self.args.len()).expect("nominal index arg pool overflow");
-        let len = u32::try_from(args.len()).expect("nominal index arg span overflow");
-        self.args.extend(args);
+        let len = u32::try_from(arguments.len()).expect("nominal index arg span overflow");
+        self.args.extend(arguments);
         self.spans.push((start, len));
     }
 
@@ -753,17 +754,17 @@ struct ActiveLayoutStack {
 }
 
 impl ActiveLayoutStack {
-    fn contains(&self, owner: u32, args: &[CanonicalGenericArg]) -> bool {
+    fn contains(&self, owner: u32, arguments: &[CanonicalGenericArg]) -> bool {
         self.frames.iter().any(|frame| {
             let start = frame.args_start as usize;
-            frame.owner == owner && &self.args[start..start + frame.args_len as usize] == args
+            frame.owner == owner && &self.args[start..start + frame.args_len as usize] == arguments
         })
     }
 
-    fn push(&mut self, owner: u32, args: Vec<CanonicalGenericArg>) {
+    fn push(&mut self, owner: u32, arguments: Vec<CanonicalGenericArg>) {
         let start = u32::try_from(self.args.len()).expect("active layout arg pool overflow");
-        let len = u32::try_from(args.len()).expect("active layout arg span overflow");
-        self.args.extend(args);
+        let len = u32::try_from(arguments.len()).expect("active layout arg span overflow");
+        self.args.extend(arguments);
         self.frames.push(ActiveLayoutFrame {
             owner,
             args_start: start,
@@ -795,12 +796,12 @@ pub(in crate::side_table_lowering) struct OuterSpecTypeArgsStack {
 impl OuterSpecTypeArgsStack {
     pub(in crate::side_table_lowering) fn push(
         &mut self,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
         type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     ) {
         let start = u32::try_from(self.values.len()).expect("outer spec arg pool overflow");
-        let len = u32::try_from(spec_type_args.len()).expect("outer spec arg span overflow");
-        self.values.extend_from_slice(spec_type_args);
+        let len = u32::try_from(spec_type_arguments.len()).expect("outer spec arg span overflow");
+        self.values.extend_from_slice(spec_type_arguments);
         self.spans.push((start, len));
         self.frame_params.push(type_parameters);
     }
@@ -819,8 +820,8 @@ impl OuterSpecTypeArgsStack {
         Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     )> {
         let span = self.spans.pop()?;
-        let params = self.frame_params.pop().unwrap_or(None);
-        Some((span, params))
+        let parameters = self.frame_params.pop().unwrap_or(None);
+        Some((span, parameters))
     }
 
     fn restore_frame_span(
@@ -1918,24 +1919,24 @@ impl<'a> SideTableContext<'a> {
     pub(super) fn some_witness_for_owner_param(
         &self,
         owner_symbol: u32,
-        param_index: usize,
+        parameter_index: usize,
     ) -> Option<StructuralTypeId> {
         self.some_witnesses_by_owner
             .iter()
             .rev()
-            .find(|(owner, index, _)| *owner == owner_symbol && *index == param_index)
+            .find(|(owner, index, _)| *owner == owner_symbol && *index == parameter_index)
             .map(|(_, _, id)| *id)
     }
 
     pub(super) fn active_some_witness_for_param(
         &self,
-        param_index: usize,
+        parameter_index: usize,
     ) -> Option<StructuralTypeId> {
         self.active_some_witnesses
             .iter()
             .rev()
             .find_map(|&(witness_index, record_id)| {
-                (witness_index == param_index).then_some(record_id)
+                (witness_index == parameter_index).then_some(record_id)
             })
     }
 
@@ -2315,8 +2316,8 @@ impl<'a> SideTableContext<'a> {
         let plans: Arc<[_]> = Arc::from(&self.machine_plans[plans_before..]);
         let spec_key_of = |spec_id: SpecId| -> (u32, Arc<[u32]>) {
             let entry = self.prepared.specs[spec_id.zero_based_index()];
-            let args = Arc::from(self.prepared.specialization_type_args(spec_id));
-            (entry.declaration_symbol_id, args)
+            let arguments = Arc::from(self.prepared.specialization_type_args(spec_id));
+            (entry.declaration_symbol_id, arguments)
         };
         let plan_spec_keys: Arc<[Option<(u32, Arc<[u32]>)>]> = plans
             .iter()

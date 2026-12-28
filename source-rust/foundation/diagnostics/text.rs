@@ -144,7 +144,7 @@ fn write_diagnostic(
     write_location_with_escaping(formatter, diagnostic, true)
 }
 
-fn write_control_escaped_str(writer: &mut impl fmt::Write, text: &str) -> fmt::Result {
+fn write_control_escaped_text(writer: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let mut plain_start = 0usize;
     for (index, character) in text.char_indices() {
         if !character.is_control() {
@@ -199,7 +199,7 @@ fn write_location_with_escaping(
             Some(package) => {
                 writer.write_str("\n    in package `")?;
                 if escape_controls {
-                    write_control_escaped_str(writer, package)?;
+                    write_control_escaped_text(writer, package)?;
                 } else {
                     writer.write_str(package)?;
                 }
@@ -209,8 +209,8 @@ fn write_location_with_escaping(
         }
         let (prefix, remainder) = diagnostic_path_parts(&path);
         if escape_controls {
-            write_control_escaped_str(writer, prefix)?;
-            write_control_escaped_str(writer, remainder)?;
+            write_control_escaped_text(writer, prefix)?;
+            write_control_escaped_text(writer, remainder)?;
             write!(writer, ":{}:{}", location.line, location.column)?;
         } else {
             write_path_position(writer, (prefix, remainder), location.line, location.column)?;

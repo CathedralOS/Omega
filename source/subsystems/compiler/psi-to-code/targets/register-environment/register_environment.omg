@@ -2,21 +2,21 @@
 // addressing/immediate admission predicates, identity sealing, and TargetExitAbi.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-environment/src/register_environment.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_target}/target_profile.omg as tp;
-use {backend_register_model}/identities.omg as rmi;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/register_model.omg as rm;
-use {backend_register_model}/reservation_profiles.omg as rp;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/target_profile.omg;
+use {backend_register_model}/identities.omg;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/register_model.omg;
+use {backend_register_model}/reservation_profiles.omg;
 // Directory map:
 // - `register_environment.omg` — package entry point, target register environment policy, and unified entrypoints
 // - `catalog.omg` — cross-target register catalog and reservation queries
 // - `targets/` — architecture-specific register environments (`alpha`, `riscv64`)
 
 use catalog.omg as cat;
-use targets/alpha.omg as al;
+use targets/alpha.omg;
 use targets/riscv64.omg as rv64;
 
 // FrameAbiPreservationConvention tags matching `preservation_storage.rs::abi_tag`.
@@ -59,7 +59,7 @@ public data EnvironmentAssemblyResult [copy] {
 }
 
 public data TargetExitAbi [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     physical_model_identity: [u8; 32];
     has_preservation: bool8;
     preservation_kind: u8;
@@ -68,31 +68,31 @@ public data TargetExitAbi [copy] {
 
 // Mirrors `frame_abi_preservation_convention(target: NativeTarget)`.
 public machine frame_abi_preservation_convention(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptU8 {
-    let outcome: OptU8 = match target.architecture == |tp|::ARCH_X86_64 {
+    let outcome: OptU8 = match target.architecture == |target_profile|::ARCH_X86_64 {
         true ->
-            match target.object_format == |tp|::FMT_ELF || target.object_format == |tp|::FMT_MACHO {
+            match target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_MACHO {
                 true -> OptU8 { some: true, value: FRAME_ABI_SYSTEM_V_AMD64 },
                 _ ->
-                    match target.object_format == |tp|::FMT_COFF {
+                    match target.object_format == |target_profile|::FMT_COFF {
                         true -> OptU8 { some: true, value: FRAME_ABI_MICROSOFT_X64 },
                         _ -> OptU8 { some: false, value: 0u8 }
                     }
             },
         _ ->
-            match target.architecture == |tp|::ARCH_AARCH64 {
+            match target.architecture == |target_profile|::ARCH_AARCH64 {
                 true ->
-                    match target.object_format == |tp|::FMT_ELF {
+                    match target.object_format == |target_profile|::FMT_ELF {
                         true -> OptU8 { some: true, value: FRAME_ABI_AAPCS64 },
                         _ ->
-                            match target.object_format == |tp|::FMT_MACHO || target.object_format == |tp|::FMT_COFF {
+                            match target.object_format == |target_profile|::FMT_MACHO || target.object_format == |target_profile|::FMT_COFF {
                                 true -> OptU8 { some: true, value: FRAME_ABI_DARWIN_AAPCS64 },
                                 _ -> OptU8 { some: false, value: 0u8 }
                             }
                     },
                 _ ->
-                    match target.architecture == |tp|::ARCH_RISCV64 && target.object_format == |tp|::FMT_ELF {
+                    match target.architecture == |target_profile|::ARCH_RISCV64 && target.object_format == |target_profile|::FMT_ELF {
                         true -> OptU8 { some: true, value: FRAME_ABI_RISCV_LP64D },
                         _ -> OptU8 { some: false, value: 0u8 }
                     }
@@ -103,20 +103,20 @@ public machine frame_abi_preservation_convention(
 
 // Mirrors `ValidatedTargetRegisterEnvironment::admits_pointer_displacement`.
 public machine admits_pointer_displacement(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     byte_offset: u32,
     byte_size: u32
 ) -> bool8 {
     let outcome: bool8 = match byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32 {
         false -> false,
         _ ->
-            match target.architecture == |tp|::ARCH_X86_64 {
+            match target.architecture == |target_profile|::ARCH_X86_64 {
                 true -> byte_offset <= I32_MAX_U32,
                 _ ->
-                    match target.architecture == |tp|::ARCH_AARCH64 {
+                    match target.architecture == |target_profile|::ARCH_AARCH64 {
                         true -> (byte_offset % byte_size == 0u32) && (byte_offset / byte_size <= 4095u32),
                         _ ->
-                            match target.architecture == |tp|::ARCH_RISCV64 {
+                            match target.architecture == |target_profile|::ARCH_RISCV64 {
                                 true -> byte_offset < 2048u32,
                                 _ -> false
                             }
@@ -128,14 +128,14 @@ public machine admits_pointer_displacement(
 
 // Mirrors `ValidatedTargetRegisterEnvironment::admits_packed_vector_displacement`.
 public machine admits_packed_vector_displacement(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     byte_offset: u32,
     byte_size: u32
 ) -> bool8 {
-    let outcome: bool8 = match target.architecture == |tp|::ARCH_X86_64 {
+    let outcome: bool8 = match target.architecture == |target_profile|::ARCH_X86_64 {
         true -> (byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32) && byte_offset <= I32_MAX_U32,
         _ ->
-            match target.architecture == |tp|::ARCH_AARCH64 {
+            match target.architecture == |target_profile|::ARCH_AARCH64 {
                 true ->
                     match byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 {
                         true -> ((byte_offset % byte_size == 0u32) && (byte_offset / byte_size <= 4095u32)) || byte_offset <= 255u32,
@@ -149,16 +149,16 @@ public machine admits_packed_vector_displacement(
 
 // Mirrors `admits_scalar_unsigned_immediate` (including AArch64 shifted 12-bit ADD/SUB immediates).
 public machine admits_scalar_unsigned_immediate(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     immediate: u64
 ) -> bool8 {
-    let outcome: bool8 = match target.architecture == |tp|::ARCH_X86_64 {
+    let outcome: bool8 = match target.architecture == |target_profile|::ARCH_X86_64 {
         true -> immediate <= I32_MAX_U64,
         _ ->
-            match target.architecture == |tp|::ARCH_AARCH64 {
+            match target.architecture == |target_profile|::ARCH_AARCH64 {
                 true -> immediate <= 4095u64 || (immediate <= 16773120u64 && (immediate & 4095u64) == 0u64),
                 _ ->
-                    match target.architecture == |tp|::ARCH_RISCV64 {
+                    match target.architecture == |target_profile|::ARCH_RISCV64 {
                         true -> immediate < 2048u64,
                         _ -> false
                     }
@@ -169,13 +169,13 @@ public machine admits_scalar_unsigned_immediate(
 
 // Mirrors `admits_scalar_add_offset`.
 public machine admits_scalar_add_offset(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     offset: i32
 ) -> bool8 {
-    let outcome: bool8 = match target.architecture == |tp|::ARCH_X86_64 {
+    let outcome: bool8 = match target.architecture == |target_profile|::ARCH_X86_64 {
         true -> true,
         _ ->
-            match target.architecture == |tp|::ARCH_RISCV64 {
+            match target.architecture == |target_profile|::ARCH_RISCV64 {
                 true -> offset >= -2048i32 && offset <= 2047i32,
                 _ -> {
                     let wide_offset: i64 = offset as i64;
@@ -217,13 +217,13 @@ public machine digest32_eq(
 }
 
 machine overlays_contain_aarch64_platform(
-    active_overlays: @[|rv|::SliceRange],
+    active_overlays: @[|register_vocabulary|::SliceRange],
     active_name_pool: @[u8]
 ) -> bool8 {
     walk(active_overlays, active_name_pool, 0u64)
 
     machine walk(
-        overlays: @[|rv|::SliceRange],
+        overlays: @[|register_vocabulary|::SliceRange],
         pool: @[u8],
         overlay_index: u64
     ) -> bool8
@@ -233,9 +233,9 @@ machine overlays_contain_aarch64_platform(
         let outcome: bool8 = match overlay_index < overlays.length {
             false -> false,
             _ -> {
-                let range_value: |rv|::SliceRange = overlays[overlay_index];
+                let range_value: |register_vocabulary|::SliceRange = overlays[overlay_index];
                 let hit: bool8 = match range_value.start <= range_value.end && range_value.end <= pool.length {
-                    true -> |tp|::bytes_eq(@pool[range_value.start..range_value.end], |cat|::aarch64_platform_reservation_overlay()),
+                    true -> |target_profile|::bytes_eq(@pool[range_value.start..range_value.end], |cat|::aarch64_platform_reservation_overlay()),
                     _ -> false
                 };
                 match hit {
@@ -258,40 +258,57 @@ public data EnvironmentIdentityResult [copy] {
 // physical model identity, constraint catalog identity, reservation profile
 // identity, and canonical selected-key sequence.
 public machine compute_target_register_environment_identity_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     physical_identity: @[u8; 32],
     constraints_identity: @[u8; 32],
     reservations_identity: @[u8; 32],
     selected_key_tags: @[u32]
 ) -> EnvironmentIdentityResult {
-    let w0: |cb|::WriteResult = |rmi|::encode_native_target(scratch, 0u64, target);
-    let outcome: EnvironmentIdentityResult = match w0.ok && w0.next_pos <= scratch.length {
-        false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
+    let field_write_0: |codec_bytes|::WriteResult = |identities|::encode_native_target(scratch, 0u64, target);
+    let outcome: EnvironmentIdentityResult = match field_write_0.ok && field_write_0.next_pos <= scratch.length {
+        false -> EnvironmentIdentityResult { ok: false, identity: |aarch64_features|::digest32_zero() },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_bytes(scratch, w0.next_pos, @physical_identity[..]);
-            match w1.ok && w1.next_pos <= scratch.length {
-                false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
+            let after_writing_physical_identity: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                scratch,
+                field_write_0.next_pos,
+                @physical_identity[..]
+            );
+            match after_writing_physical_identity.ok && after_writing_physical_identity.next_pos <= scratch.length {
+                false -> EnvironmentIdentityResult { ok: false, identity: |aarch64_features|::digest32_zero() },
                 _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_bytes(scratch, w1.next_pos, @constraints_identity[..]);
-                    match w2.ok && w2.next_pos <= scratch.length {
-                        false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
+                    let after_writing_constraints_identity: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                        scratch,
+                        after_writing_physical_identity.next_pos,
+                        @constraints_identity[..]
+                    );
+                    match after_writing_constraints_identity.ok && after_writing_constraints_identity.next_pos <= scratch.length {
+                        false -> EnvironmentIdentityResult { ok: false, identity: |aarch64_features|::digest32_zero() },
                         _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_bytes(scratch, w2.next_pos, @reservations_identity[..]);
-                            match w3.ok && w3.next_pos <= scratch.length {
-                                false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
+                            let after_writing_reservations_identity: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                scratch,
+                                after_writing_constraints_identity.next_pos,
+                                @reservations_identity[..]
+                            );
+                            match after_writing_reservations_identity.ok && after_writing_reservations_identity.next_pos <= scratch.length {
+                                false -> EnvironmentIdentityResult { ok: false, identity: |aarch64_features|::digest32_zero() },
                                 _ -> {
-                                    let w4: |cb|::WriteResult = write_u32_list(scratch, w3.next_pos, selected_key_tags, 0u64);
-                                    match w4.ok && w4.next_pos <= scratch.length {
+                                    let after_writing_selected_key_tags: |codec_bytes|::WriteResult = write_u32_list(
+                                        scratch,
+                                        after_writing_reservations_identity.next_pos,
+                                        selected_key_tags,
+                                        0u64
+                                    );
+                                    match after_writing_selected_key_tags.ok && after_writing_selected_key_tags.next_pos <= scratch.length {
                                         true -> {
-                                            |dde|::dde_init(enc, "omega.target-register-environment-identity.v32");
-                                            |dde|::dde_byte(enc, 0u8);
-                                            |dde|::dde_u64(enc, w4.next_pos);
-                                            |dde|::dde_raw(enc, @scratch[0u64..w4.next_pos]);
-                                            EnvironmentIdentityResult { ok: true, identity: |dde|::dde_finish(enc) }
+                                            |digest_encoder|::dde_init(enc, "omega.target-register-environment-identity.v32");
+                                            |digest_encoder|::dde_byte(enc, 0u8);
+                                            |digest_encoder|::dde_u64(enc, after_writing_selected_key_tags.next_pos);
+                                            |digest_encoder|::dde_raw(enc, @scratch[0u64..after_writing_selected_key_tags.next_pos]);
+                                            EnvironmentIdentityResult { ok: true, identity: |digest_encoder|::dde_finish(enc) }
                                         },
-                                        _ -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() }
+                                        _ -> EnvironmentIdentityResult { ok: false, identity: |aarch64_features|::digest32_zero() }
                                     }
                                 }
                             }
@@ -304,21 +321,21 @@ public machine compute_target_register_environment_identity_checked(
     outcome
 
     machine write_u32_list(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         keys: @[u32],
         key_index: u64
-    ) -> |cb|::WriteResult
-        requires position <= out.length && key_index <= keys.length
+    ) -> |codec_bytes|::WriteResult
+        requires position <= output_bytes.length && key_index <= keys.length
         terminates by keys.length - key_index
     {
-        let outcome: |cb|::WriteResult = match key_index < keys.length {
-            false -> |cb|::WriteResult { ok: true, next_pos: position },
+        let outcome: |codec_bytes|::WriteResult = match key_index < keys.length {
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
             _ -> {
-                let writer: |cb|::WriteResult = |cb|::write_u32(out, position, keys[key_index]);
-                match writer.ok && writer.next_pos <= out.length {
-                    true -> write_u32_list(out, writer.next_pos, keys, key_index + 1u64),
-                    _ -> |cb|::WriteResult { ok: false, next_pos: position }
+                let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position, keys[key_index]);
+                match writer.ok && writer.next_pos <= output_bytes.length {
+                    true -> write_u32_list(output_bytes, writer.next_pos, keys, key_index + 1u64),
+                    _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
                 }
             }
         };
@@ -327,9 +344,9 @@ public machine compute_target_register_environment_identity_checked(
 }
 
 public machine compute_target_register_environment_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     physical_identity: @[u8; 32],
     constraints_identity: @[u8; 32],
     reservations_identity: @[u8; 32],
@@ -348,32 +365,32 @@ public machine compute_target_register_environment_identity(
 
 machine fail_env(
     failure: u8,
-    res_err: u8
+    reservation_error: u8
 ) -> EnvironmentAssemblyResult {
     EnvironmentAssemblyResult {
         error: failure,
-        reservation_error: res_err,
+        reservation_error: reservation_error,
         reserved_unit_count: 0u64,
-        reservation_identity: |af|::digest32_zero(),
-        environment_identity: |af|::digest32_zero()
+        reservation_identity: |aarch64_features|::digest32_zero(),
+        environment_identity: |aarch64_features|::digest32_zero()
     }
 }
 
 // Mirrors `assemble_target_register_environment` validation & identity sealing.
 public machine assemble_target_register_environment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     reserved_out: @mutable [u16],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     physical_architecture: u8,
     physical_identity: @[u8; 32],
     constraint_architecture: u8,
     constraint_physical_identity: @[u8; 32],
     constraints_identity: @[u8; 32],
     profile_name: @[u8],
-    active_overlays: @[|rv|::SliceRange],
+    active_overlays: @[|register_vocabulary|::SliceRange],
     active_name_pool: @[u8],
-    model_reservations: @[|rm|::RegisterReservationOverlay],
+    model_reservations: @[|register_model|::RegisterReservationOverlay],
     model_name_pool: @[u8],
     model_unit_pool: @[u16],
     selected_key_tags: @[u32]
@@ -391,7 +408,7 @@ public machine assemble_target_register_environment(
                         overlays_contain_aarch64_platform(active_overlays, active_name_pool) && !|cat|::aarch64_reserves_platform_register(target) ->
                             fail_env(ENV_ERR_INAPPLICABLE_OVERLAY, 0u8),
                         _ -> {
-                            let outcome: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+                            let outcome: |reservation_profiles|::ReservationProfileResult = |reservation_profiles|::validate_register_reservation_profile(
                                 enc,
                                 scratch,
                                 reserved_out,
@@ -405,10 +422,10 @@ public machine assemble_target_register_environment(
                                 model_name_pool,
                                 model_unit_pool
                             );
-                            match outcome.error != |rp|::RES_PROF_OK {
+                            match outcome.error != |reservation_profiles|::RES_PROF_OK {
                                 true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, outcome.error),
                                 _ -> {
-                                    let env_id_res: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
+                                    let env_id_result: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
                                         enc,
                                         scratch,
                                         target,
@@ -417,15 +434,15 @@ public machine assemble_target_register_environment(
                                         @outcome.identity,
                                         selected_key_tags
                                     );
-                                    match !env_id_res.ok {
+                                    match !env_id_result.ok {
                                         true -> fail_env(ENV_ERR_BUFFER_TOO_SMALL, 0u8),
                                         _ ->
                                             EnvironmentAssemblyResult {
                                                 error: ENV_OK,
-                                                reservation_error: |rp|::RES_PROF_OK,
+                                                reservation_error: |reservation_profiles|::RES_PROF_OK,
                                                 reserved_unit_count: outcome.reserved_count,
                                                 reservation_identity: outcome.identity,
-                                                environment_identity: env_id_res.identity
+                                                environment_identity: env_id_result.identity
                                             }
                                     }
                                 }
@@ -486,10 +503,10 @@ public machine target_exit_abi_allows_system_call_slice(
 
 public machine register_environment_alpha_register(
     view_id: u16
-) -> |al|::AlphaRegisterLookup
+) -> |alpha|::AlphaRegisterLookup
     reaches none
 {
-    |al|::alpha_register(view_id)
+    |alpha|::alpha_register(view_id)
 }
 
 public machine register_environment_riscv64_register(
@@ -509,7 +526,7 @@ public machine register_environment_build_riscv64_model(
 }
 
 public machine register_environment_aarch64_reserves_platform_register(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
     |cat|::aarch64_reserves_platform_register(target)
 }

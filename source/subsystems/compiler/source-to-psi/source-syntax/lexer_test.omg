@@ -518,9 +518,10 @@ public machine test_scalar_request_tokens_match_hosted()
             requires remaining > 0
         {
             let index: u64 = remaining - 1;
-            let he: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(hosted);
-            let se: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(scalar);
-            check(index < he.length && index < se.length && he[index].token_index == se[index].token_index && he[index].byte_end == se[index].byte_end);
+            let first_decoded_literal_entry_buffer: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(hosted);
+            let second_decoded_literal_entry_buffer: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(scalar);
+            check(index < first_decoded_literal_entry_buffer.length && index < second_decoded_literal_entry_buffer.length && first_decoded_literal_entry_buffer[index].token_index == second_decoded_literal_entry_buffer[index].token_index
+                && first_decoded_literal_entry_buffer[index].byte_end == second_decoded_literal_entry_buffer[index].byte_end);
             literals(hosted, scalar, index)
         }
     }

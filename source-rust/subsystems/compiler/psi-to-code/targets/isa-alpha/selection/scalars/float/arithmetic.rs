@@ -13,10 +13,10 @@ impl Selector<'_> {
     // `exp_dst`, and `sig_dst`.
     pub(super) fn emit_unpack_normalized(
         &mut self,
-        abs_reg: Register,
+        abs_register: Register,
         format: IeeeFloatFormat,
         exp_dst: Register,
-        sig_dst: Register,
+        signature_destination: Register,
     ) {
         let implicit = match format {
             IeeeFloatFormat::Binary32 => 1u64 << 23,
@@ -26,17 +26,23 @@ impl Selector<'_> {
         let done = self.label();
         self.code.extend([
             Instruction::Imm(SCRATCH, implicit),
-            Instruction::Mov(exp_dst, abs_reg),
+            Instruction::Mov(exp_dst, abs_register),
             Instruction::Div(exp_dst, SCRATCH),
-            Instruction::Mov(sig_dst, abs_reg),
-            Instruction::Mod(sig_dst, SCRATCH),
+            Instruction::Mov(signature_destination, abs_register),
+            Instruction::Mod(signature_destination, SCRATCH),
             Instruction::JumpZero(exp_dst, is_sub),
-            Instruction::Add(sig_dst, SCRATCH),
+            Instruction::Add(signature_destination, SCRATCH),
             Instruction::Jump(done),
             Instruction::Label(is_sub),
             Instruction::Imm(exp_dst, 1),
         ]);
-        self.emit_normalize_up(sig_dst, exp_dst, implicit, None, RIGHT_SCRATCH);
+        self.emit_normalize_up(
+            signature_destination,
+            exp_dst,
+            implicit,
+            None,
+            RIGHT_SCRATCH,
+        );
         self.code.push(Instruction::Label(done));
     }
 
@@ -45,37 +51,37 @@ impl Selector<'_> {
     // Clobbers `SCRATCH` and `RIGHT_SCRATCH`.
     pub(super) fn emit_round_mantissa(
         &mut self,
-        mant_reg: Register,
-        sign_reg: Register,
-        rem_reg: Register,
-        half_reg: Register,
+        mant_register: Register,
+        sign_register: Register,
+        rem_register: Register,
+        half_register: Register,
         rounding: AlphaRounding,
     ) {
         match rounding {
             AlphaRounding::NearestEven => {
-                self.emit_round_nearest_even(mant_reg, rem_reg, half_reg);
+                self.emit_round_nearest_even(mant_register, rem_register, half_register);
             }
             AlphaRounding::TowardZero => {}
             AlphaRounding::TowardPositive => {
                 let inc = self.label();
                 let done = self.label();
                 self.code.extend([
-                    Instruction::JumpZero(rem_reg, done),
-                    Instruction::JumpZero(sign_reg, inc),
+                    Instruction::JumpZero(rem_register, done),
+                    Instruction::JumpZero(sign_register, inc),
                     Instruction::Jump(done),
                     Instruction::Label(inc),
                     Instruction::Imm(SCRATCH, 1),
-                    Instruction::Add(mant_reg, SCRATCH),
+                    Instruction::Add(mant_register, SCRATCH),
                     Instruction::Label(done),
                 ]);
             }
             AlphaRounding::TowardNegative => {
                 let done = self.label();
                 self.code.extend([
-                    Instruction::JumpZero(rem_reg, done),
-                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::JumpZero(rem_register, done),
+                    Instruction::JumpZero(sign_register, done),
                     Instruction::Imm(SCRATCH, 1),
-                    Instruction::Add(mant_reg, SCRATCH),
+                    Instruction::Add(mant_register, SCRATCH),
                     Instruction::Label(done),
                 ]);
             }
@@ -87,7 +93,7 @@ impl Selector<'_> {
     pub(super) fn emit_load_overflow_magnitude(
         &mut self,
         destination: Register,
-        sign_reg: Register,
+        sign_register: Register,
         inf: u64,
         rounding: AlphaRounding,
     ) {
@@ -102,7 +108,7 @@ impl Selector<'_> {
                 let done = self.label();
                 self.code.extend([
                     Instruction::Imm(destination, inf),
-                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::JumpZero(sign_register, done),
                     Instruction::Imm(destination, inf - 1),
                     Instruction::Label(done),
                 ]);
@@ -111,7 +117,7 @@ impl Selector<'_> {
                 let done = self.label();
                 self.code.extend([
                     Instruction::Imm(destination, inf - 1),
-                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::JumpZero(sign_register, done),
                     Instruction::Imm(destination, inf),
                     Instruction::Label(done),
                 ]);

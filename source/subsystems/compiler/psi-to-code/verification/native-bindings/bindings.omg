@@ -5,7 +5,7 @@
 
 use {backend_target}/target_profile.omg as native_target;
 use {target_vocabulary}/calling/boundary.omg;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 public const SUPPLIER_PHYSICAL_ENTRY: u8 = 1;
 public const SUPPLIER_FOREIGN_EXPORT: u8 = 2;
@@ -93,20 +93,23 @@ public machine identity_digest(
     suppliers: @[EntryTableSupplier]
 ) -> BindingsDigestResult {
     mutable zero: [u8; 32];
-    mutable enc: |de|::DomainDigestEncoder;
+    mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
     let domain: [u8; 31] = bindings_digest_domain();
-    |de|::dde_init(@mutable enc, @domain[..]);
-    |de|::dde_u64(@mutable enc, rows.length);
-    hash_rows(@mutable enc, rows, 0);
-    |de|::dde_u64(@mutable enc, suppliers.length);
-    let outcome: BindingsDigestResult = match hash_suppliers(@mutable enc, suppliers, 0u64) {
-        true -> BindingsDigestResult { ok: true, digest: |de|::dde_finish(@enc) },
+    |digest_encoder|::dde_init(@mutable digest_encoder, @domain[..]);
+    |digest_encoder|::dde_u64(@mutable digest_encoder, rows.length);
+    hash_rows(@mutable digest_encoder, rows, 0);
+    |digest_encoder|::dde_u64(@mutable digest_encoder, suppliers.length);
+    let outcome: BindingsDigestResult = match hash_suppliers(@mutable digest_encoder, suppliers, 0u64) {
+        true -> BindingsDigestResult {
+                ok: true,
+                digest: |digest_encoder|::dde_finish(@digest_encoder)
+            },
         false -> BindingsDigestResult { ok: false, digest: zero }
     };
     outcome
 
     machine hash_rows(
-        entry: @mutable |de|::DomainDigestEncoder,
+        entry: @mutable |digest_encoder|::DomainDigestEncoder,
         rs: @[RetainedNativeBinding],
         index: u64
     )
@@ -116,9 +119,9 @@ public machine identity_digest(
         match index < rs.length {
             true -> {
                 let range_value: RetainedNativeBinding = rs[index];
-                |de|::dde_u64(entry, range_value.boundary_id);
-                |de|::dde_raw(entry, @range_value.receipt_digest[..]);
-                |de|::dde_raw(entry, @range_value.schema_digest[..]);
+                |digest_encoder|::dde_u64(entry, range_value.boundary_id);
+                |digest_encoder|::dde_raw(entry, @range_value.receipt_digest[..]);
+                |digest_encoder|::dde_raw(entry, @range_value.schema_digest[..]);
                 hash_rows(entry, rs, index + 1)
             },
             false -> {}
@@ -126,7 +129,7 @@ public machine identity_digest(
     }
 
     machine hash_suppliers(
-        encoder: @mutable |de|::DomainDigestEncoder,
+        encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         entries: @[EntryTableSupplier],
         index: u64
     ) -> bool8
@@ -139,14 +142,14 @@ public machine identity_digest(
                 let supplier: EntryTableSupplier = entries[index];
                 match supplier.kind {
                     1u8 -> {
-                        |de|::dde_byte(encoder, supplier.kind);
-                        |de|::dde_u64(encoder, supplier.machine_id);
-                        |de|::dde_u64(encoder, supplier.boundary_id);
+                        |digest_encoder|::dde_byte(encoder, supplier.kind);
+                        |digest_encoder|::dde_u64(encoder, supplier.machine_id);
+                        |digest_encoder|::dde_u64(encoder, supplier.boundary_id);
                         hash_suppliers(encoder, entries, index + 1u64)
                     },
                     2u8 -> {
-                        |de|::dde_byte(encoder, supplier.kind);
-                        |de|::dde_u64(encoder, supplier.machine_id);
+                        |digest_encoder|::dde_byte(encoder, supplier.kind);
+                        |digest_encoder|::dde_u64(encoder, supplier.machine_id);
                         hash_suppliers(encoder, entries, index + 1u64)
                     },
                     _ -> false
@@ -789,10 +792,10 @@ machine bsearch_opaque_row(
         xs: @[OpaqueCustodyRow],
         limit: u64,
         row: OpaqueCustodyRow,
-        lo: u64,
+        lower_bound: u64,
         span: u64
     ) -> u64
-        requires limit <= xs.length && lo <= limit && span <= limit - lo
+        requires limit <= xs.length && lower_bound <= limit && span <= limit - lower_bound
         ensures result <= limit
         terminates by span
     {
@@ -800,16 +803,16 @@ machine bsearch_opaque_row(
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < limit - lo {
+                match half <= span_m1 && half < limit - lower_bound {
                     false -> limit,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match opaque_row_eq(xs[mid], row) {
-                            true -> mid,
+                        let midpoint: u64 = lower_bound + half;
+                        match opaque_row_eq(xs[midpoint], row) {
+                            true -> midpoint,
                             false ->
-                                match opaque_row_lt(xs[mid], row) {
-                                    true -> search(xs, limit, row, mid + 1u64, span_m1 - half),
-                                    false -> search(xs, limit, row, lo, half)
+                                match opaque_row_lt(xs[midpoint], row) {
+                                    true -> search(xs, limit, row, midpoint + 1u64, span_m1 - half),
+                                    false -> search(xs, limit, row, lower_bound, half)
                                 }
                         }
                     }

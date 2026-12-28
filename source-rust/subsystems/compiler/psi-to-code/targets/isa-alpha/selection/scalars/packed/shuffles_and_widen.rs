@@ -264,7 +264,7 @@ impl Selector<'_> {
             let loop_head = self.label();
             let done = self.label();
             // Forward for high half, backward for low half -> aliasing-safe in place.
-            let (src_start, dst_start) = if high {
+            let (source_start, destination_start) = if high {
                 (lane_base + 8, lane_base)
             } else {
                 (
@@ -274,12 +274,12 @@ impl Selector<'_> {
             };
             self.code.extend([
                 Instruction::Imm(P0, pairs as u64),
-                Instruction::Imm(SCRATCH, src_start),
+                Instruction::Imm(SCRATCH, source_start),
                 Instruction::Mov(TEMP5, P1),
                 Instruction::Add(TEMP5, SCRATCH),
                 Instruction::Mov(TEMP6, P2),
                 Instruction::Add(TEMP6, SCRATCH),
-                Instruction::Imm(SCRATCH, dst_start),
+                Instruction::Imm(SCRATCH, destination_start),
                 Instruction::Mov(TEMP7, P3),
                 Instruction::Add(TEMP7, SCRATCH),
                 Instruction::Label(loop_head),
@@ -328,16 +328,16 @@ impl Selector<'_> {
         result_place: PlaceId,
         left: &StructuralArgument,
         right: &StructuralArgument,
-        src_offset_bytes: u64,
+        source_offset_bytes: u64,
         is_mul: bool,
     ) -> Result<(), String> {
         self.resolve_packed_argument(left)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
         self.resolve_packed_argument(right)?;
         self.code.push(Instruction::Mov(P2, SCRATCH));
-        if src_offset_bytes > 0 {
+        if source_offset_bytes > 0 {
             self.code.extend([
-                Instruction::Imm(SCRATCH, src_offset_bytes),
+                Instruction::Imm(SCRATCH, source_offset_bytes),
                 Instruction::Add(P1, SCRATCH),
                 Instruction::Add(P2, SCRATCH),
             ]);
@@ -388,8 +388,8 @@ impl Selector<'_> {
             max_val,
             lanes_128,
         } = spec;
-        let src_half_bytes = (half_count * usize::from(src_bytes)) as u64;
-        let dst_half_bytes = (half_count * usize::from(dst_bytes)) as u64;
+        let source_half_bytes = (half_count * usize::from(src_bytes)) as u64;
+        let destination_half_bytes = (half_count * usize::from(dst_bytes)) as u64;
         self.resolve_packed_argument(left)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
         self.resolve_packed_argument(right)?;
@@ -397,18 +397,21 @@ impl Selector<'_> {
         self.local_address(result_place)?;
         self.code.push(Instruction::Mov(P3, SCRATCH));
         for lane in 0..lanes_128 {
-            let src_base = (lane as u64) * src_half_bytes;
-            let dst_base = (lane as u64) * dst_half_bytes * 2;
-            for (src_ptr, dst_off) in [(P1, dst_base), (P2, dst_base + dst_half_bytes)] {
+            let src_base = (lane as u64) * source_half_bytes;
+            let destination_base = (lane as u64) * destination_half_bytes * 2;
+            for (source_pointer, destination_byte_offset) in [
+                (P1, destination_base),
+                (P2, destination_base + destination_half_bytes),
+            ] {
                 let loop_head = self.label();
                 let done = self.label();
                 self.code.extend([
                     Instruction::Imm(P0, half_count as u64),
-                    Instruction::Mov(TEMP6, src_ptr),
+                    Instruction::Mov(TEMP6, source_pointer),
                     Instruction::Imm(SCRATCH, src_base),
                     Instruction::Add(TEMP6, SCRATCH),
                     Instruction::Mov(TEMP7, P3),
-                    Instruction::Imm(SCRATCH, dst_off),
+                    Instruction::Imm(SCRATCH, destination_byte_offset),
                     Instruction::Add(TEMP7, SCRATCH),
                     Instruction::Label(loop_head),
                     Instruction::JumpZero(P0, done),

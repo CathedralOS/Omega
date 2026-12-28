@@ -8,17 +8,17 @@
 // - `tree-filesystem-and-capture-selection/`    — filesystem capture selection
 // - `tree-traversal-and-batch-request/`         — bounded tree traversal and batch requests
 
-use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as l_pol;
-use local_lineage_and_digests.omg as l_dig;
-use {package_manager_source_capture_filesystem_and_accounting}/source_capture_filesystem_and_accounting.omg as l_fs;
-use {package_manager_local_tree_capture_and_observation}/local_tree_capture_and_observation.omg as l_obs;
-use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_capture_selection.omg as l_sel;
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg;
+use local_lineage_and_digests.omg;
+use {package_manager_source_capture_filesystem_and_accounting}/source_capture_filesystem_and_accounting.omg;
+use {package_manager_local_tree_capture_and_observation}/local_tree_capture_and_observation.omg;
+use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_capture_selection.omg;
 use {package_manager_tree_traversal_and_batch_request}/tree_traversal_and_batch_request.omg as l_trav;
 
 public machine local_is_root_control_file(
     name: @[u8]
 ) -> bool8 {
-    |l_pol|::is_root_control_file(name)
+    |local_capture_policy_and_identity|::is_root_control_file(name)
 }
 
 public machine local_validate_capture_root(
@@ -27,7 +27,7 @@ public machine local_validate_capture_root(
     is_canonical_spelling: bool8,
     has_nul: bool8
 ) -> u64 {
-    |l_fs|::validate_capture_root(|l_fs|::CaptureRootDescriptor {
+    |source_capture_filesystem_and_accounting|::validate_capture_root(|source_capture_filesystem_and_accounting|::CaptureRootDescriptor {
         is_absolute: is_absolute,
         has_cur_or_parent: has_cur_or_parent,
         is_canonical_spelling: is_canonical_spelling,
@@ -43,7 +43,7 @@ public machine local_verify_entry_stability(
     open_size: u64,
     close_size: u64
 ) -> u64 {
-    let opening: |l_obs|::MetadataSnapshot = |l_obs|::MetadataSnapshot {
+    let opening: |local_tree_capture_and_observation|::MetadataSnapshot = |local_tree_capture_and_observation|::MetadataSnapshot {
         is_dir: is_dir,
         dev_id: 1u64,
         ino_id: open_ino,
@@ -51,7 +51,7 @@ public machine local_verify_entry_stability(
         mtime_secs: 100u64,
         mode: 292u64
     };
-    let closing: |l_obs|::MetadataSnapshot = |l_obs|::MetadataSnapshot {
+    let closing: |local_tree_capture_and_observation|::MetadataSnapshot = |local_tree_capture_and_observation|::MetadataSnapshot {
         is_dir: is_dir,
         dev_id: 1u64,
         ino_id: close_ino,
@@ -59,17 +59,17 @@ public machine local_verify_entry_stability(
         mtime_secs: 100u64,
         mode: 292u64
     };
-    |l_obs|::verify_policy_entry_stability(policy, opening, closing)
+    |local_tree_capture_and_observation|::verify_policy_entry_stability(policy, opening, closing)
 }
 
 public machine local_check_bounded_read_step(
-    current_len: u64,
-    chunk_len: u64,
+    current_length: u64,
+    chunk_length: u64,
     remaining: u64,
-    expected_len: u64,
+    expected_length: u64,
     is_eof: bool8
 ) -> u64 {
-    |l_sel|::check_bounded_read_step(current_len, chunk_len, remaining, expected_len, is_eof)
+    |tree_filesystem_and_capture_selection|::check_bounded_read_step(current_length, chunk_length, remaining, expected_length, is_eof)
 }
 
 public machine local_capture_worker_count(
@@ -83,33 +83,33 @@ public machine local_capture_worker_count(
 public machine local_valid_source_relative_path(
     path: @[u8]
 ) -> bool8 {
-    |l_dig|::valid_source_relative_path(path)
+    |local_lineage_and_digests|::valid_source_relative_path(path)
 }
 
 public machine local_validate_external_canonical_path_slice(
     path: @[u8]
-) -> |l_dig|::CanonicalPathResult {
-    |l_dig|::validate_external_canonical_path_slice(path)
+) -> |local_lineage_and_digests|::CanonicalPathResult {
+    |local_lineage_and_digests|::validate_external_canonical_path_slice(path)
 }
 
 public machine local_parse_domain_digest_hex_slice(
     hex: @[u8]
-) -> |l_dig|::Digest32Result {
-    |l_dig|::parse_domain_digest_hex_slice(hex)
+) -> |local_lineage_and_digests|::Digest32Result {
+    |local_lineage_and_digests|::parse_domain_digest_hex_slice(hex)
 }
 
 public machine local_encode_domain_digest_hex_into(
     source: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> bool8 {
-    |l_dig|::encode_domain_digest_hex_into(source, out)
+    |local_lineage_and_digests|::encode_domain_digest_hex_into(source, output_bytes)
 }
 
 public machine local_verify_handle_identity_match(
-    opening: |l_obs|::HandleIdentity,
-    closing: |l_obs|::HandleIdentity
+    opening: |local_tree_capture_and_observation|::HandleIdentity,
+    closing: |local_tree_capture_and_observation|::HandleIdentity
 ) -> u64 {
-    |l_obs|::verify_handle_identity_match(opening, closing)
+    |local_tree_capture_and_observation|::verify_handle_identity_match(opening, closing)
 }
 
 public machine local_validate_in_root_symlink_from_dir_slice(
@@ -117,7 +117,7 @@ public machine local_validate_in_root_symlink_from_dir_slice(
     target: @[u8],
     fold_ascii: bool8
 ) -> u64 {
-    |l_pol|::validate_in_root_symlink_from_dir_slice(link_parent_depth, target, fold_ascii)
+    |local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(link_parent_depth, target, fold_ascii)
 }
 
 public machine local_verify_close_time_directory_bookend(

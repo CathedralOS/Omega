@@ -665,9 +665,9 @@ pub fn renumber_function_with_scratch(
                 inst.id = SelectedInstructionId(next_inst_id);
                 next_inst_id += 1;
             }
-            let term_inst = terminator_instruction_mut(&mut block.terminator);
-            numbers.assign(term_inst.id.0, next_inst_id);
-            term_inst.id = SelectedInstructionId(next_inst_id);
+            let term_instruction = terminator_instruction_mut(&mut block.terminator);
+            numbers.assign(term_instruction.id.0, next_inst_id);
+            term_instruction.id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
         }
     } else if let Some(block_map) = block_numbers {
@@ -1021,11 +1021,14 @@ mod tests {
         }
     }
 
-    fn sample_function(block_id: u32, inst_id: u32, term_id: u32) -> SelectedFunction {
+    fn sample_function(block_id: u32, instruction_id: u32, term_id: u32) -> SelectedFunction {
         let block = SelectedBlock {
             id: SelectedBlockId(block_id),
             origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![sample_instruction(inst_id, Some(VirtualRegisterId(0)))],
+            instructions: vec![sample_instruction(
+                instruction_id,
+                Some(VirtualRegisterId(0)),
+            )],
             terminator: SelectedTerminator::Return {
                 instruction: sample_instruction(term_id, None),
                 psi_return_edge: EdgeId::new(1).unwrap(),
@@ -1048,7 +1051,7 @@ mod tests {
                 semantic_vocabulary::ScalarType::Boolean,
                 RegisterClassId(0),
                 VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(inst_id),
+                    instruction: SelectedInstructionId(instruction_id),
                     operand: 0,
                 },
             )],

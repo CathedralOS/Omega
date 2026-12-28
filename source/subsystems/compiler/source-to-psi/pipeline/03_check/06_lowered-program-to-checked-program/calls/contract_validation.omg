@@ -227,12 +227,12 @@ machine check_termination_premises_loop(
         true -> TERM_PREMISE_OK,
         false -> {
             let premise: StaticTerminationPremise = premises[index];
-            let param: u64 = premise.parameter;
+            let parameter: u64 = premise.parameter;
             match {
                 has_duplicate_prior(premises, premise, 0u64, index) -> TERM_PREMISE_DUPLICATE,
                 !contains_u32(declared_structural_domains, declared_domain_count, premise.domain, 0u64) -> TERM_PREMISE_UNKNOWN_DOMAIN,
-                param >= runtime_formal_count -> TERM_PREMISE_PARAMETER_OUT_OF_RANGE,
-                !runtime_formal_is_structural[param] -> TERM_PREMISE_NON_STRUCTURAL_PARAMETER,
+                parameter >= runtime_formal_count -> TERM_PREMISE_PARAMETER_OUT_OF_RANGE,
+                !runtime_formal_is_structural[parameter] -> TERM_PREMISE_NON_STRUCTURAL_PARAMETER,
                 _ ->
                     check_termination_premises_loop(
                         premises,

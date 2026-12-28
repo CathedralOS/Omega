@@ -1,6 +1,6 @@
 use {native_machine_forms}/opcodes.omg as machine_forms;
-use foreign_argument_registers.omg as args;
-use selected_instruction_program.omg as sip;
+use foreign_argument_registers.omg;
+use selected_instruction_program.omg;
 use shifted_alu.omg as shifted;
 
 public trait SelectedInstructionsTests {
@@ -9,11 +9,11 @@ public trait SelectedInstructionsTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -25,46 +25,54 @@ public machine test_foreign_argument_register_ordering()
     satisfies SelectedInstructionsTests::run
     crashes? Trap
 {
-    let ops: [|args|::ForeignOperand; 6] = [
-        |args|::ForeignOperand {
+    let ops: [|foreign_argument_registers|::ForeignOperand; 6] = [
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: true,
             is_callback_param: false,
             register_count: 1u64
         },
-        |args|::ForeignOperand {
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: false,
             is_callback_param: true,
             register_count: 1u64
         },
-        |args|::ForeignOperand {
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: false,
             is_callback_param: false,
             register_count: 2u64
         },
-        |args|::ForeignOperand {
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: false,
             is_callback_param: false,
             register_count: 0u64
         },
-        |args|::ForeignOperand {
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: true,
             is_callback_param: false,
             register_count: 1u64
         },
-        |args|::ForeignOperand {
+        |foreign_argument_registers|::ForeignOperand {
             is_float_class: false,
             is_callback_param: false,
             register_count: 1u64
         }
     ];
     let registers: [u32; 6] = [100u32, 99u32, 1u32, 2u32, 101u32, 3u32];
-    mutable out: [|args|::ForeignArgReg; 5];
+    mutable out: [|foreign_argument_registers|::ForeignArgReg; 5];
     out[0u64].register_id = 42u32;
-    let short: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @registers[..], @mutable out[0u64..4u64]);
+    let short: |foreign_argument_registers|::RegisterOrder = |foreign_argument_registers|::collect_foreign_argument_registers(
+        @ops[..],
+        @registers[..],
+        @mutable out[0u64..4u64]
+    );
     require_ok(!short.ok && short.count == 0u64 && out[0u64].register_id == 42u32);
-    require_ok(!|args|::collect_foreign_argument_registers(@ops[..], @registers[0u64..5u64], @mutable out[..]).ok);
-    require_ok(!|args|::collect_foreign_argument_registers(@ops[0u64..5u64], @registers[..], @mutable out[..]).ok);
-    let ordered: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @registers[..], @mutable out[..]);
+    require_ok(!|foreign_argument_registers|::collect_foreign_argument_registers(@ops[..], @registers[0u64..5u64], @mutable out[..]).ok);
+    require_ok(!|foreign_argument_registers|::collect_foreign_argument_registers(@ops[0u64..5u64], @registers[..], @mutable out[..]).ok);
+    let ordered: |foreign_argument_registers|::RegisterOrder = |foreign_argument_registers|::collect_foreign_argument_registers(
+        @ops[..],
+        @registers[..],
+        @mutable out[..]
+    );
     require_ok(ordered.ok && ordered.count == 5u64);
     require_ok(out[0u64].operand_position == 2u64 && out[0u64].register_id == 1u32);
     require_ok(out[1u64].operand_position == 2u64 && out[1u64].register_id == 2u32);
@@ -119,7 +127,7 @@ public machine test_extension_classification()
     satisfies SelectedInstructionsTests::run
     crashes? Trap
 {
-    require_ok(|machine_forms|::is_extension(|sip|::SEL_OP_ZEXT_U8));
+    require_ok(|machine_forms|::is_extension(|selected_instruction_program|::SEL_OP_ZEXT_U8));
     require_ok(!|machine_forms|::is_extension(255u8));
     require_ok(|shifted|::arithmetic_shr_u64(16u64, 2u64) == 4u64);
     require_ok(|shifted|::arithmetic_shr_u64(18446744073709551615u64, 4u64) == 18446744073709551615u64);
@@ -129,21 +137,21 @@ public machine test_selected_slices_across_batch_boundaries()
     satisfies SelectedInstructionsTests::run
     crashes? Trap
 {
-    mutable program: |sip|::SelectedInstructionProgram;
-    mutable instructions: [|sip|::SelectedInstructionEntry; 8193];
+    mutable program: |selected_instruction_program|::SelectedInstructionProgram;
+    mutable instructions: [|selected_instruction_program|::SelectedInstructionEntry; 8193];
     instructions[8192].opcode = 1u8;
     program.instruction_count = 8193u64;
-    require_ok(|sip|::selected_program_has_opcode(@program, @instructions[..], 1u8));
-    require_ok(|sip|::selected_program_count_opcode(@program, @instructions[..], 1u8) == 1u64);
-    require_ok(!|sip|::selected_program_has_opcode(@program, @instructions[0u64..8192u64], 1u8));
-    mutable records: [|sip|::TrappingInteger; 513];
+    require_ok(|selected_instruction_program|::selected_program_has_opcode(@program, @instructions[..], 1u8));
+    require_ok(|selected_instruction_program|::selected_program_count_opcode(@program, @instructions[..], 1u8) == 1u64);
+    require_ok(!|selected_instruction_program|::selected_program_has_opcode(@program, @instructions[0u64..8192u64], 1u8));
+    mutable records: [|selected_instruction_program|::TrappingInteger; 513];
     program.trapping_count = 512u64;
-    let record: |sip|::TrappingInteger = |sip|::TrappingInteger { psi_operation: 37u64, .. };
-    let index: u16 = |sip|::record_trapping(@mutable program, @mutable records[..], record);
+    let record: |selected_instruction_program|::TrappingInteger = |selected_instruction_program|::TrappingInteger { psi_operation: 37u64, .. };
+    let index: u16 = |selected_instruction_program|::record_trapping(@mutable program, @mutable records[..], record);
     require_ok(index == 513u16);
     instructions[8192].trapping_index = index;
-    let stored: |sip|::TrappingInteger = |sip|::trapping_of(@program, @records[..], @instructions[8192]);
+    let stored: |selected_instruction_program|::TrappingInteger = |selected_instruction_program|::trapping_of(@program, @records[..], @instructions[8192]);
     require_ok(stored.psi_operation == 37u64);
-    require_ok(|sip|::record_trapping(@mutable program, @mutable records[..], record) == 0u16);
+    require_ok(|selected_instruction_program|::record_trapping(@mutable program, @mutable records[..], record) == 0u16);
     require_ok(program.trapping_count == 513u64);
 }

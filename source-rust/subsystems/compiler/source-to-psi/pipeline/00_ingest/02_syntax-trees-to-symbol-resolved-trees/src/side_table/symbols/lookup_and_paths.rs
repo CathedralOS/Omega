@@ -459,7 +459,7 @@ impl SideTableSymbolIndex {
         initial_allow_runtime: bool,
     ) -> Option<SymbolId> {
         let bloom_mask = name_bloom_mask(name_id);
-        let decl_count = self.declaration_count();
+        let declaration_count = self.declaration_count();
         let has_build_scopes = self.has_build_scope_sources();
         let mut current_scope = Some(scope);
         let mut allow_runtime = initial_allow_runtime;
@@ -478,7 +478,7 @@ impl SideTableSymbolIndex {
                 scope_symbol,
                 scope_slot,
                 record.child_name_bloom,
-                decl_count,
+                declaration_count,
                 name_id,
                 bloom_mask,
             );

@@ -2,8 +2,8 @@
 // `DescriptorOperation`) shared by admission and host execution guards.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/descriptor_io.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use runtime_abi.omg as ra;
+use {wire}/hashes/digest_encoder.omg;
+use runtime_abi.omg;
 
 // DescriptorOperation tags.
 public const DESC_OP_NONE: u8 = 0u8;
@@ -63,7 +63,7 @@ machine profile_target_name(
 }
 
 public machine digest_pe_by_name(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     library: @[u8],
     export_name: @[u8]
@@ -73,15 +73,15 @@ public machine digest_pe_by_name(
         true -> invalid_digest(target),
         false -> {
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-            |dde|::dde_init(enc, @domain[..]);
-            |dde|::dde_bytes(enc, tname);
-            |dde|::dde_byte(enc, |ra|::FOREIGN_LOC_PE_BY_NAME);
-            |dde|::dde_bytes(enc, library);
-            |dde|::dde_bytes(enc, export_name);
+            |digest_encoder|::dde_init(enc, @domain[..]);
+            |digest_encoder|::dde_bytes(enc, tname);
+            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_PE_BY_NAME);
+            |digest_encoder|::dde_bytes(enc, library);
+            |digest_encoder|::dde_bytes(enc, export_name);
             ForeignLocatorDigest {
                 ok: true,
                 target: target,
-                identity_digest: |dde|::dde_finish(enc)
+                identity_digest: |digest_encoder|::dde_finish(enc)
             }
         }
     };
@@ -89,7 +89,7 @@ public machine digest_pe_by_name(
 }
 
 public machine digest_elf_versioned(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     object: @[u8],
     symbol: @[u8],
@@ -100,16 +100,16 @@ public machine digest_elf_versioned(
         true -> invalid_digest(target),
         false -> {
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-            |dde|::dde_init(enc, @domain[..]);
-            |dde|::dde_bytes(enc, tname);
-            |dde|::dde_byte(enc, |ra|::FOREIGN_LOC_ELF_VERSIONED);
-            |dde|::dde_bytes(enc, object);
-            |dde|::dde_bytes(enc, symbol);
-            |dde|::dde_bytes(enc, version);
+            |digest_encoder|::dde_init(enc, @domain[..]);
+            |digest_encoder|::dde_bytes(enc, tname);
+            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_ELF_VERSIONED);
+            |digest_encoder|::dde_bytes(enc, object);
+            |digest_encoder|::dde_bytes(enc, symbol);
+            |digest_encoder|::dde_bytes(enc, version);
             ForeignLocatorDigest {
                 ok: true,
                 target: target,
-                identity_digest: |dde|::dde_finish(enc)
+                identity_digest: |digest_encoder|::dde_finish(enc)
             }
         }
     };
@@ -117,7 +117,7 @@ public machine digest_elf_versioned(
 }
 
 public machine digest_macho_dylib_symbol(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     install_name: @[u8],
     symbol: @[u8]
@@ -127,15 +127,15 @@ public machine digest_macho_dylib_symbol(
         true -> invalid_digest(target),
         false -> {
             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-            |dde|::dde_init(enc, @domain[..]);
-            |dde|::dde_bytes(enc, tname);
-            |dde|::dde_byte(enc, |ra|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
-            |dde|::dde_bytes(enc, install_name);
-            |dde|::dde_bytes(enc, symbol);
+            |digest_encoder|::dde_init(enc, @domain[..]);
+            |digest_encoder|::dde_bytes(enc, tname);
+            |digest_encoder|::dde_byte(enc, |runtime_abi|::FOREIGN_LOC_MACHO_DYLIB_SYMBOL);
+            |digest_encoder|::dde_bytes(enc, install_name);
+            |digest_encoder|::dde_bytes(enc, symbol);
             ForeignLocatorDigest {
                 ok: true,
                 target: target,
-                identity_digest: |dde|::dde_finish(enc)
+                identity_digest: |digest_encoder|::dde_finish(enc)
             }
         }
     };
@@ -170,14 +170,14 @@ machine digest32_eq(
 }
 
 public machine descriptor_import(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     locator: ForeignLocatorDigest
 ) -> DescriptorMatch {
     descriptor_import_identity(enc, locator)
 }
 
 public machine descriptor_import_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     locator: ForeignLocatorDigest
 ) -> DescriptorMatch {
     transition locator.ok {
@@ -187,17 +187,17 @@ public machine descriptor_import_identity(
 }
 
 public machine descriptor_import_by_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     locator_digest: [u8; 32]
 ) -> DescriptorMatch {
-    let abi: u8 = match target == |ra|::PROFILE_MACOS_ARM64 || target == |ra|::PROFILE_MACOS_X64 {
+    let abi: u8 = match target == |runtime_abi|::PROFILE_MACOS_ARM64 || target == |runtime_abi|::PROFILE_MACOS_X64 {
         true -> DESC_ABI_DARWIN_LIBSYSTEM,
         false ->
-            match target == |ra|::PROFILE_WINDOWS_X64 || target == |ra|::PROFILE_WINDOWS_ARM64 {
+            match target == |runtime_abi|::PROFILE_WINDOWS_X64 || target == |runtime_abi|::PROFILE_WINDOWS_ARM64 {
                 true -> DESC_ABI_WINDOWS_CRT,
                 false ->
-                    match target == |ra|::PROFILE_LINUX_X64 || target == |ra|::PROFILE_LINUX_ARM64 {
+                    match target == |runtime_abi|::PROFILE_LINUX_X64 || target == |runtime_abi|::PROFILE_LINUX_ARM64 {
                         true -> DESC_ABI_LINUX_LIBC,
                         false -> DESC_ABI_NONE
                     }
@@ -206,12 +206,12 @@ public machine descriptor_import_by_digest(
     let outcome: DescriptorMatch = match abi == DESC_ABI_NONE {
         true -> no_match(),
         false -> {
-            let read_loc: ForeignLocatorDigest = candidate_locator(enc, target, abi, DESC_OP_READ);
-            match digest32_eq(read_loc.identity_digest, locator_digest) {
+            let read_location: ForeignLocatorDigest = candidate_locator(enc, target, abi, DESC_OP_READ);
+            match digest32_eq(read_location.identity_digest, locator_digest) {
                 true -> DescriptorMatch { some: true, abi: abi, operation: DESC_OP_READ },
                 false -> {
-                    let write_loc: ForeignLocatorDigest = candidate_locator(enc, target, abi, DESC_OP_WRITE);
-                    match digest32_eq(write_loc.identity_digest, locator_digest) {
+                    let write_location: ForeignLocatorDigest = candidate_locator(enc, target, abi, DESC_OP_WRITE);
+                    match digest32_eq(write_location.identity_digest, locator_digest) {
                         true -> DescriptorMatch { some: true, abi: abi, operation: DESC_OP_WRITE },
                         false -> no_match()
                     }
@@ -222,7 +222,7 @@ public machine descriptor_import_by_digest(
     outcome
 
     machine candidate_locator(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         target: u8,
         abi: u8,
         operation: u8
@@ -233,8 +233,8 @@ public machine descriptor_import_by_digest(
             true -> {
                 let dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
                 match operation == DESC_OP_READ {
-                    true -> digest_macho_dylib_symbol(enc, target, @dylib[..], @u_read[..]),
-                    false -> digest_macho_dylib_symbol(enc, target, @dylib[..], @u_write[..])
+                    true -> digest_macho_dylib_symbol(digest_encoder, target, @dylib[..], @u_read[..]),
+                    false -> digest_macho_dylib_symbol(digest_encoder, target, @dylib[..], @u_write[..])
                 }
             },
             false -> {
@@ -242,8 +242,8 @@ public machine descriptor_import_by_digest(
                     true -> {
                         let msvcrt: [u8; 10] = "msvcrt.dll";
                         match operation == DESC_OP_READ {
-                            true -> digest_pe_by_name(enc, target, @msvcrt[..], @u_read[..]),
-                            false -> digest_pe_by_name(enc, target, @msvcrt[..], @u_write[..])
+                            true -> digest_pe_by_name(digest_encoder, target, @msvcrt[..], @u_read[..]),
+                            false -> digest_pe_by_name(digest_encoder, target, @msvcrt[..], @u_write[..])
                         }
                     },
                     false -> {
@@ -252,17 +252,17 @@ public machine descriptor_import_by_digest(
                         let s_write: [u8; 5] = "write";
                         let v_x64: [u8; 11] = "GLIBC_2.2.5";
                         let v_arm64: [u8; 10] = "GLIBC_2.17";
-                        match target == |ra|::PROFILE_LINUX_X64 {
+                        match target == |runtime_abi|::PROFILE_LINUX_X64 {
                             true -> {
                                 match operation == DESC_OP_READ {
-                                    true -> digest_elf_versioned(enc, target, @libc[..], @s_read[..], @v_x64[..]),
-                                    false -> digest_elf_versioned(enc, target, @libc[..], @s_write[..], @v_x64[..])
+                                    true -> digest_elf_versioned(digest_encoder, target, @libc[..], @s_read[..], @v_x64[..]),
+                                    false -> digest_elf_versioned(digest_encoder, target, @libc[..], @s_write[..], @v_x64[..])
                                 }
                             },
                             false -> {
                                 match operation == DESC_OP_READ {
-                                    true -> digest_elf_versioned(enc, target, @libc[..], @s_read[..], @v_arm64[..]),
-                                    false -> digest_elf_versioned(enc, target, @libc[..], @s_write[..], @v_arm64[..])
+                                    true -> digest_elf_versioned(digest_encoder, target, @libc[..], @s_read[..], @v_arm64[..]),
+                                    false -> digest_elf_versioned(digest_encoder, target, @libc[..], @s_write[..], @v_arm64[..])
                                 }
                             }
                         }
@@ -275,7 +275,7 @@ public machine descriptor_import_by_digest(
 }
 
 public machine descriptor_mode_import(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     locator: ForeignLocatorDigest
 ) -> bool8 {
     transition locator.ok {
@@ -285,11 +285,11 @@ public machine descriptor_mode_import(
 }
 
 public machine descriptor_mode_import_by_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     locator_digest: [u8; 32]
 ) -> bool8 {
-    let outcome: bool8 = match !(target == |ra|::PROFILE_WINDOWS_X64 || target == |ra|::PROFILE_WINDOWS_ARM64) {
+    let outcome: bool8 = match !(target == |runtime_abi|::PROFILE_WINDOWS_X64 || target == |runtime_abi|::PROFILE_WINDOWS_ARM64) {
         true -> false,
         false -> {
             let msvcrt: [u8; 10] = "msvcrt.dll";
@@ -305,15 +305,15 @@ public machine descriptor_system_call(
     target: u8,
     number: i64
 ) -> DescriptorMatch {
-    let is_generic_linux: bool8 = target == |ra|::PROFILE_LINUX_ARM64 || target == |ra|::PROFILE_LINUX_RISCV64;
-    let outcome: DescriptorMatch = match (target == |ra|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
+    let is_generic_linux: bool8 = target == |runtime_abi|::PROFILE_LINUX_ARM64 || target == |runtime_abi|::PROFILE_LINUX_RISCV64;
+    let outcome: DescriptorMatch = match (target == |runtime_abi|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
         true -> DescriptorMatch {
                 some: true,
                 abi: DESC_ABI_LINUX_KERNEL,
                 operation: DESC_OP_READ
             },
         false ->
-            match (target == |ra|::PROFILE_LINUX_X64 && number == 1i64) || (is_generic_linux && number == 64i64) {
+            match (target == |runtime_abi|::PROFILE_LINUX_X64 && number == 1i64) || (is_generic_linux && number == 64i64) {
                 true -> DescriptorMatch {
                         some: true,
                         abi: DESC_ABI_LINUX_KERNEL,

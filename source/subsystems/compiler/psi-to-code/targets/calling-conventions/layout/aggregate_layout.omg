@@ -5,8 +5,8 @@
 
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/packing.omg as pack;
-use {backend_target}/target_profile.omg as tp;
-use vocabulary.omg as voc;
+use {backend_target}/target_profile.omg;
+use vocabulary.omg;
 
 public const AGG_LAYOUT_OK: u8 = 0u8;
 public const AGG_LAYOUT_ERR_EMPTY_CASE_SET: u8 = 1u8;
@@ -16,7 +16,7 @@ public const AGG_LAYOUT_ERR_SIZE_OVERFLOW: u8 = 4u8;
 public const AGG_LAYOUT_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
 
 public data PackedFieldLayout [copy] {
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     byte_offset: u32;
 }
 
@@ -29,9 +29,9 @@ public data ConventionalSumLayoutHeader [copy] {
     common_count: u64;
     case_count: u64;
     total_case_fields: u64;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     tag_byte_offset: u32;
-    tag_shape: |voc|::ValueShape;
+    tag_shape: |vocabulary|::ValueShape;
     payload_byte_offset: u32;
     error: u8;
     discriminant: u8;
@@ -43,9 +43,9 @@ machine fail_sum(
 ) -> ConventionalSumLayoutHeader {
     ConventionalSumLayoutHeader {
         error: failure,
-        shape: |voc|::shape_integer(0u32, 0u16),
+        shape: |vocabulary|::shape_integer(0u32, 0u16),
         tag_byte_offset: 0u32,
-        tag_shape: |voc|::shape_integer(0u32, 0u16),
+        tag_shape: |vocabulary|::shape_integer(0u32, 0u16),
         payload_byte_offset: 0u32,
         common_count: 0u64,
         case_count: 0u64,
@@ -127,18 +127,18 @@ public machine case_selector(
 }
 
 machine shapes_to_storage_geometries(
-    shapes: @[|voc|::ValueShape],
-    out: @mutable [|geom|::StorageGeometry],
+    shapes: @[|vocabulary|::ValueShape],
+    output: @mutable [|geom|::StorageGeometry],
     shape_index: u64
 )
-    requires shapes.length <= out.length && shape_index <= shapes.length
+    requires shapes.length <= output.length && shape_index <= shapes.length
     terminates by shapes.length - shape_index
 {
     match shape_index < shapes.length {
         true -> {
-            let state: |voc|::ValueShape = shapes[shape_index];
-            out[shape_index] = |geom|::storage_geometry(state.byte_size as u64, state.alignment as u64);
-            shapes_to_storage_geometries(shapes, out, shape_index + 1u64)
+            let state: |vocabulary|::ValueShape = shapes[shape_index];
+            output[shape_index] = |geom|::storage_geometry(state.byte_size as u64, state.alignment as u64);
+            shapes_to_storage_geometries(shapes, output, shape_index + 1u64)
         },
         false -> done()
     };
@@ -148,12 +148,12 @@ machine shapes_to_storage_geometries(
 }
 
 machine pack_native_fields(
-    shapes: @[|voc|::ValueShape],
+    shapes: @[|vocabulary|::ValueShape],
     offsets: @[u64],
-    out: @mutable [PackedFieldLayout],
+    output: @mutable [PackedFieldLayout],
     field_index: u64
 ) -> u8
-    requires shapes.length == offsets.length && shapes.length <= out.length && field_index <= shapes.length
+    requires shapes.length == offsets.length && shapes.length <= output.length && field_index <= shapes.length
     terminates by shapes.length - field_index
 {
     let outcome: u8 = match field_index < shapes.length {
@@ -162,8 +162,8 @@ machine pack_native_fields(
             match offset > 4294967295u64 {
                 true -> AGG_LAYOUT_ERR_SIZE_OVERFLOW,
                 false -> {
-                    out[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: offset as u32 };
-                    pack_native_fields(shapes, offsets, out, field_index + 1u64)
+                    output[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: offset as u32 };
+                    pack_native_fields(shapes, offsets, output, field_index + 1u64)
                 }
             }
         },
@@ -174,9 +174,9 @@ machine pack_native_fields(
 
 // Mirrors `evaluate_conventional_sum_layout` using caller-provided scratch buffers.
 public machine evaluate_conventional_sum_layout(
-    common_shapes: @[|voc|::ValueShape],
+    common_shapes: @[|vocabulary|::ValueShape],
     case_ranges: @[|geom|::U64SliceRange],
-    all_case_shapes: @[|voc|::ValueShape],
+    all_case_shapes: @[|vocabulary|::ValueShape],
     scratch_common_geom: @mutable [|geom|::StorageGeometry],
     scratch_case_geom: @mutable [|geom|::StorageGeometry],
     scratch_common_offs: @mutable [u64],
@@ -192,7 +192,7 @@ public machine evaluate_conventional_sum_layout(
         false -> {
             shapes_to_storage_geometries(common_shapes, scratch_common_geom, 0u64);
             shapes_to_storage_geometries(all_case_shapes, scratch_case_geom, 0u64);
-            let tag: |geom|::StorageGeometry = |geom|::storage_geometry(|tp|::CASE_TAG_BYTE_SIZE, |tp|::CASE_TAG_BYTE_ALIGNMENT);
+            let tag: |geom|::StorageGeometry = |geom|::storage_geometry(|target_profile|::CASE_TAG_BYTE_SIZE, |target_profile|::CASE_TAG_BYTE_ALIGNMENT);
             let gres: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
                 tag,
                 @scratch_common_geom[0u64..common_shapes.length],
@@ -205,11 +205,11 @@ public machine evaluate_conventional_sum_layout(
             match gres.error != |geom|::AGG_ERR_NONE {
                 true -> fail_sum(map_geom_error(gres.error)),
                 false -> {
-                    let hdr: |geom|::ConventionalSumHeader = gres.header;
+                    let header: |geom|::ConventionalSumHeader = gres.header;
                     match {
-                        hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 || hdr.tag_byte_offset > 4294967295u64 || hdr.tag.byte_size > 4294967295u64 || hdr.tag.byte_alignment > 65535u64 || hdr.payload_byte_offset > 4294967295u64 ->
+                        header.storage.byte_size > 4294967295u64 || header.storage.byte_alignment > 65535u64 || header.tag_byte_offset > 4294967295u64 || header.tag.byte_size > 4294967295u64 || header.tag.byte_alignment > 65535u64 || header.payload_byte_offset > 4294967295u64 ->
                             fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
-                        hdr.common_offset_count != common_shapes.length || gres.total_case_offsets != all_case_shapes.length ->
+                        header.common_offset_count != common_shapes.length || gres.total_case_offsets != all_case_shapes.length ->
                             fail_sum(AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY),
                         _ -> {
                             let e1: u8 = pack_native_fields(common_shapes, @scratch_common_offs[0u64..common_shapes.length], out_common_fields, 0u64);
@@ -222,15 +222,15 @@ public machine evaluate_conventional_sum_layout(
                                         false ->
                                             ConventionalSumLayoutHeader {
                                                 error: AGG_LAYOUT_OK,
-                                                shape: |voc|::shape_integer(hdr.storage.byte_size as u32, hdr.storage.byte_alignment as u16),
-                                                tag_byte_offset: hdr.tag_byte_offset as u32,
-                                                tag_shape: |voc|::shape_integer(hdr.tag.byte_size as u32, hdr.tag.byte_alignment as u16),
-                                                payload_byte_offset: hdr.payload_byte_offset as u32,
-                                                common_count: hdr.common_offset_count,
-                                                case_count: hdr.case_count,
+                                                shape: |vocabulary|::shape_integer(header.storage.byte_size as u32, header.storage.byte_alignment as u16),
+                                                tag_byte_offset: header.tag_byte_offset as u32,
+                                                tag_shape: |vocabulary|::shape_integer(header.tag.byte_size as u32, header.tag.byte_alignment as u16),
+                                                payload_byte_offset: header.payload_byte_offset as u32,
+                                                common_count: header.common_offset_count,
+                                                case_count: header.case_count,
                                                 total_case_fields: gres.total_case_offsets,
-                                                discriminant: hdr.discriminant,
-                                                has_case_tag_values: hdr.has_case_tag_values == true
+                                                discriminant: header.discriminant,
+                                                has_case_tag_values: header.has_case_tag_values == true
                                             }
                                     }
                                 }
@@ -246,7 +246,7 @@ public machine evaluate_conventional_sum_layout(
 
 // Mirrors `evaluate_zero_sentinel_sum_layout`.
 public machine evaluate_zero_sentinel_sum_layout(
-    payload_shape: |voc|::ValueShape,
+    payload_shape: |vocabulary|::ValueShape,
     out_case_ranges: @mutable [|geom|::U64SliceRange],
     scratch_case_offs: @mutable [u64],
     out_case_fields: @mutable [PackedFieldLayout]
@@ -259,21 +259,21 @@ public machine evaluate_zero_sentinel_sum_layout(
             match gres.error != |geom|::AGG_ERR_NONE {
                 true -> fail_sum(map_geom_error(gres.error)),
                 false -> {
-                    let hdr: |geom|::ConventionalSumHeader = gres.header;
-                    match hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 {
+                    let header: |geom|::ConventionalSumHeader = gres.header;
+                    match header.storage.byte_size > 4294967295u64 || header.storage.byte_alignment > 65535u64 {
                         true -> fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
                         false -> {
                             out_case_fields[0u64] = PackedFieldLayout { shape: payload_shape, byte_offset: 0u32 };
                             ConventionalSumLayoutHeader {
                                 error: AGG_LAYOUT_OK,
-                                shape: |voc|::shape_integer(hdr.storage.byte_size as u32, hdr.storage.byte_alignment as u16),
+                                shape: |vocabulary|::shape_integer(header.storage.byte_size as u32, header.storage.byte_alignment as u16),
                                 tag_byte_offset: 0u32,
                                 tag_shape: payload_shape,
                                 payload_byte_offset: 0u32,
                                 common_count: 0u64,
                                 case_count: 2u64,
                                 total_case_fields: 1u64,
-                                discriminant: hdr.discriminant,
+                                discriminant: header.discriminant,
                                 has_case_tag_values: false
                             }
                         }

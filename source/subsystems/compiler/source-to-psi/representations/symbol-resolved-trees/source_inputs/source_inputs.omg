@@ -166,11 +166,11 @@ public machine reference_can_see_declaration(
                     match reference_source_id < files.length && declaration_source_id < files.length {
                         false -> true,
                         true -> {
-                            let ref_file: SourceFileMeta = files[reference_source_id];
-                            let decl_file: SourceFileMeta = files[declaration_source_id];
-                            ref_file.dependency_scope == decl_file.dependency_scope && reference_can_see_stratum_at(
-                                ref_file.dependency_scope,
-                                decl_file.resolution_stratum
+                            let reference_file: SourceFileMeta = files[reference_source_id];
+                            let declaration_file: SourceFileMeta = files[declaration_source_id];
+                            reference_file.dependency_scope == declaration_file.dependency_scope && reference_can_see_stratum_at(
+                                reference_file.dependency_scope,
+                                declaration_file.resolution_stratum
                             )
                         }
                     }

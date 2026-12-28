@@ -179,8 +179,8 @@ pub(super) fn propagate_interprocedural_const_lattices(
     let mut callee_entry_deref8: Vec<Vec<RegisterViewId>> = vec![Vec::new(); function_count];
     let mut callee_incoming_direct8: Vec<Vec<u32>> = vec![Vec::new(); function_count];
     let mut callee_incoming_deref8: Vec<Vec<u32>> = vec![Vec::new(); function_count];
-    for (callee_idx, analysis) in analyses.iter().enumerate() {
-        if externally_callable[callee_idx] {
+    for (callee_index, analysis) in analyses.iter().enumerate() {
+        if externally_callable[callee_index] {
             continue;
         }
         let mut entry_direct = Vec::new();
@@ -265,36 +265,36 @@ pub(super) fn propagate_interprocedural_const_lattices(
         direct8.dedup();
         deref8.sort_unstable();
         deref8.dedup();
-        callee_entry_direct[callee_idx] = entry_direct;
-        callee_entry_deref8[callee_idx] = entry_deref8;
-        callee_incoming_direct8[callee_idx] = direct8;
-        callee_incoming_deref8[callee_idx] = deref8;
+        callee_entry_direct[callee_index] = entry_direct;
+        callee_entry_deref8[callee_index] = entry_deref8;
+        callee_incoming_direct8[callee_index] = direct8;
+        callee_incoming_deref8[callee_index] = deref8;
     }
 
     let mut has_internal_call = vec![false; function_count];
     let mut in_worklist = vec![false; function_count];
     let mut pop_counts = vec![0u8; function_count];
     let mut worklist = std::collections::VecDeque::new();
-    for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
+    for (caller_index, caller_analysis) in analyses.iter().enumerate() {
         if caller_analysis
             .direct_calls
             .iter()
             .any(|call| !externally_callable[call.callee_idx])
         {
-            has_internal_call[caller_idx] = true;
-            in_worklist[caller_idx] = true;
-            worklist.push_back(caller_idx);
+            has_internal_call[caller_index] = true;
+            in_worklist[caller_index] = true;
+            worklist.push_back(caller_index);
         }
     }
 
-    while let Some(caller_idx) = worklist.pop_front() {
-        in_worklist[caller_idx] = false;
-        if pop_counts[caller_idx] >= max_pops {
+    while let Some(caller_index) = worklist.pop_front() {
+        in_worklist[caller_index] = false;
+        if pop_counts[caller_index] >= max_pops {
             lattices.poison_all();
             return lattices;
         }
-        pop_counts[caller_idx] += 1;
-        let caller_analysis = &analyses[caller_idx];
+        pop_counts[caller_index] += 1;
+        let caller_analysis = &analyses[caller_index];
         for call in &caller_analysis.direct_calls {
             let callee = call.callee_idx;
             if externally_callable[callee] {
@@ -311,7 +311,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                             local_safe,
                             param_mutated_at_8,
                             &lattices,
-                            caller_idx,
+                            caller_index,
                             source,
                             4,
                         )
@@ -330,7 +330,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                             local_safe,
                             param_mutated_at_8,
                             &lattices,
-                            caller_idx,
+                            caller_index,
                             orig,
                         )
                     },
@@ -359,7 +359,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                                         local_safe,
                                         param_mutated_at_8,
                                         &lattices,
-                                        caller_idx,
+                                        caller_index,
                                         source,
                                         4,
                                     ),
@@ -389,7 +389,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                                     local_safe,
                                     param_mutated_at_8,
                                     &lattices,
-                                    caller_idx,
+                                    caller_index,
                                     orig,
                                 )
                             });

@@ -388,7 +388,8 @@ fn discover_type_arg_call_demands(
                     }
                 }
                 TypeReferenceNode::Generic { arguments, .. } => {
-                    let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                    let argument_handles =
+                        syntax.type_references.type_reference_handles(*arguments);
                     let owner_info = resolved
                         .type_symbol(dense_index, type_ref)
                         .and_then(|sym| {
@@ -404,7 +405,7 @@ fn discover_type_arg_call_demands(
                             )),
                             _ => None,
                         });
-                    for (arg_index, &arg_ref) in arg_handles.iter().enumerate() {
+                    for (arg_index, &arg_ref) in argument_handles.iter().enumerate() {
                         stack.push(arg_ref);
                         if let &TypeReferenceNode::ConstExpression(expr) =
                             syntax.type_references.type_reference(arg_ref)

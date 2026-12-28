@@ -349,11 +349,11 @@ fn non_utf8_import_symbol_rejects_with_custody_in_relocation_resolution() {
     let (mut image, interp, _) =
         dynamic_import_inputs(target, &IMPORTS, "__omega_raw_", "valid", "valid");
     text_entry(&mut image, 0);
-    let err = emit_elf_dynamic_executable(image, interp)
+    let error = emit_elf_dynamic_executable(image, interp)
         .expect_err("non-UTF-8 symbol in GOT region custody must reject");
-    assert_eq!(err.stage(), "relocation-resolution");
+    assert_eq!(error.stage(), "relocation-resolution");
     assert_eq!(
-        err.diagnostic().refusal_kind,
+        error.diagnostic().refusal_kind,
         Some(diagnostics::RefusalKind::Native(
             diagnostics::NativeRefusalKind::ElfImageEmissionFailed
         ))
@@ -419,18 +419,18 @@ fn rejection_retains_unmodified_image_and_interpreter_custody() {
         0,
     );
     let interp = interpreter(target);
-    let err = emit_elf_dynamic_executable(empty.clone(), interp.clone())
+    let error = emit_elf_dynamic_executable(empty.clone(), interp.clone())
         .expect_err("no-import image must reject");
-    assert_eq!(err.stage(), "layout-planning");
-    let (returned_image, returned_interp, _) = err.into_parts();
+    assert_eq!(error.stage(), "layout-planning");
+    let (returned_image, returned_interp, _) = error.into_parts();
     assert_eq!(returned_image, empty);
     assert_eq!(returned_interp, interp);
 
     let wrong_interp = interpreter(TargetProfile::LinuxArm64);
-    let err = emit_elf_dynamic_executable(callback_image(target), wrong_interp.clone())
+    let error = emit_elf_dynamic_executable(callback_image(target), wrong_interp.clone())
         .expect_err("target mismatch must reject");
-    assert_eq!(err.stage(), "layout-planning");
-    let (_, returned_interp, _) = err.into_parts();
+    assert_eq!(error.stage(), "layout-planning");
+    let (_, returned_interp, _) = error.into_parts();
     assert_eq!(returned_interp, wrong_interp);
 }
 

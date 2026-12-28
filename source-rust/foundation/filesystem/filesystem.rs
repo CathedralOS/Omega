@@ -169,20 +169,20 @@ mod platform {
     }
 
     pub(super) fn open_file_extended_acl_has_allow_entry(file: &File) -> io::Result<bool> {
-        open_fd_extended_acl_has_allow_entry(file.as_raw_fd())
+        open_file_has_extended_acl_allow_entry(file.as_raw_fd())
     }
 
     pub(super) fn open_directory_extended_acl_has_allow_entry(
         directory: &super::capability::fs::Dir,
     ) -> io::Result<bool> {
-        open_fd_extended_acl_has_allow_entry(directory.as_raw_fd())
+        open_file_has_extended_acl_allow_entry(directory.as_raw_fd())
     }
 
-    fn open_fd_extended_acl_has_allow_entry(fd: c_int) -> io::Result<bool> {
+    fn open_file_has_extended_acl_allow_entry(file_descriptor: c_int) -> io::Result<bool> {
         // SAFETY: the caller holds a live open descriptor for this call. A
         // non-null returned allocation is immediately placed under one
         // `acl_free` guard.
-        let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
+        let acl = unsafe { acl_get_fd_np(file_descriptor, ACL_TYPE_EXTENDED) };
         if acl.is_null() {
             let error = io::Error::last_os_error();
             // On an already-open descriptor, ENOENT unambiguously means no ACL.

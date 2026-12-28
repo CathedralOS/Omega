@@ -708,15 +708,16 @@ mod tests {
     #[test]
     fn a_projected_actual_prefixes_its_static_path() {
         use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ty);
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), integer_type);
         let index = |id| ScalarReadProjection::Index(Box::new(value(id)));
         let guard = |root, path: Vec<ScalarReadProjection>, selector| {
             Proposition::Equal(
                 ScalarTerm::StructuralRead {
                     root: PlaceId::new(root).unwrap(),
                     path,
-                    scalar_type: ty,
+                    scalar_type: integer_type,
                 },
                 value(selector),
             )
@@ -751,13 +752,14 @@ mod tests {
     #[test]
     fn a_runtime_selected_actual_prefixes_its_selector() {
         use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ty);
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), integer_type);
         let index = |id| ScalarReadProjection::Index(Box::new(value(id)));
         let read = |root, path: Vec<ScalarReadProjection>| ScalarTerm::StructuralRead {
             root: PlaceId::new(root).unwrap(),
             path,
-            scalar_type: ty,
+            scalar_type: integer_type,
         };
         let places = [Some(FormalStorage {
             same_location_view: false,
@@ -853,7 +855,7 @@ mod tests {
         let selected_add = ClauseDeclaration::selected("Canonical", "add", "Canonical::add");
         let selected_mul =
             ClauseDeclaration::selected("Canonical", "multiply", "Canonical::multiply");
-        let lhs = ScalarTerm::DeclarationApplication {
+        let left_operand = ScalarTerm::DeclarationApplication {
             declaration: selected_mul,
             arguments: vec![
                 val(1),
@@ -865,7 +867,7 @@ mod tests {
             ],
             scalar_type: u64_ty,
         };
-        let rhs = ScalarTerm::DeclarationApplication {
+        let right_operand = ScalarTerm::DeclarationApplication {
             declaration: selected_add,
             arguments: vec![
                 ScalarTerm::DeclarationApplication {
@@ -881,7 +883,7 @@ mod tests {
             ],
             scalar_type: u64_ty,
         };
-        let proposition = equal(lhs, rhs).unwrap();
+        let proposition = equal(left_operand, right_operand).unwrap();
         let Proposition::DeclarationIdentity(identity) = &proposition else {
             panic!("expected DeclarationIdentity, got {proposition:?}");
         };

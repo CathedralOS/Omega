@@ -39,14 +39,14 @@ impl Op {
     }
 }
 
-fn encode_bytes(form: FloatResultPolicyForm, regs: &[u8]) -> Vec<u8> {
+fn encode_bytes(form: FloatResultPolicyForm, registers: &[u8]) -> Vec<u8> {
     let wide = !form.is_binary32();
     let (frac, exp_mask) = if wide { (52u8, 2047u32) } else { (23, 255) };
     let inputs = form.operand_count();
-    let destination_gpr = regs[inputs];
+    let destination_gpr = registers[inputs];
     // Stash every input GPR in scratch `xmm3`..`xmm(3 + inputs)` first so we can freely
     // clobber the destination GPR `g` during exponent/significand bit checks even if it aliases an input.
-    let mut ops: Vec<Op> = regs[..inputs]
+    let mut ops: Vec<Op> = registers[..inputs]
         .iter()
         .enumerate()
         .map(|(input_index, &source_gpr)| Op::Xfer(true, wide, 3 + input_index as u8, source_gpr))

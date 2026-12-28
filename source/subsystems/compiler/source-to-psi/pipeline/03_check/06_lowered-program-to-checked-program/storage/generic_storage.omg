@@ -234,17 +234,17 @@ machine binary_search_u64_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let value: u64 = sorted[mid];
+                    let value: u64 = sorted[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                                true -> binary_search_u64_loop(sorted, midpoint + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, midpoint, target)
                             }
                     }
                 }
@@ -267,17 +267,17 @@ machine find_type_bsearch_loop(
     let outcome: u64 = match lo >= hi {
         true -> types.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> types.length,
                 true -> {
-                    let value: u64 = types[mid].id;
+                    let value: u64 = types[midpoint].id;
                     match value == target_id {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match value < target_id {
-                                true -> find_type_bsearch_loop(types, mid + 1u64, hi, target_id),
-                                false -> find_type_bsearch_loop(types, lo, mid, target_id)
+                                true -> find_type_bsearch_loop(types, midpoint + 1u64, hi, target_id),
+                                false -> find_type_bsearch_loop(types, lo, midpoint, target_id)
                             }
                     }
                 }
@@ -425,9 +425,9 @@ public machine validate_generic_storage(
                     match has_dup_u64_loop(scratch_declared, source_count, 0u64) {
                         true -> GENERIC_STORAGE_DUP_CARRIER,
                         false -> {
-                            let src_status: u64 = check_generic_sources_loop(sources, source_count, generic_binders, binder_count, types, type_count, 0u64);
-                            match src_status != GENERIC_STORAGE_OK {
-                                true -> src_status,
+                            let source_status: u64 = check_generic_sources_loop(sources, source_count, generic_binders, binder_count, types, type_count, 0u64);
+                            match source_status != GENERIC_STORAGE_OK {
+                                true -> source_status,
                                 false ->
                                     match check_all_type_params_covered_loop(types, type_count, scratch_declared, source_count, 0u64) {
                                         true -> GENERIC_STORAGE_OK,

@@ -26,19 +26,20 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 fn command(directory: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(directory)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             support::repository_root().join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
-    let dir = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
-    let output = command(dir.path())
+    let directory = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
+    let output = command(directory.path())
         .args(["psi", "inspect", "--machine", machine, "build.omg"])
         .output()
         .unwrap();
@@ -50,9 +51,12 @@ fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
 }
 
 fn assert_rejected(name: &str, machine: &str, source: &str) {
-    let (ok, stdout, stderr) = inspect(name, machine, source);
+    let (command_succeeded, stdout, stderr) = inspect(name, machine, source);
     let combined = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert!(!ok, "expected `{name}` to be rejected, got:\n{combined}");
+    assert!(
+        !command_succeeded,
+        "expected `{name}` to be rejected, got:\n{combined}"
+    );
     assert!(
         !combined.contains("entry specialization was not lowered")
             && !combined.contains("UndeclaredIdentifier")
@@ -339,12 +343,12 @@ public machine main()
 }
 "#;
 
-    let dir = project::stage(
+    let directory = project::stage(
         "allocation-core-memory-native-psi",
         &[("main.omg", source), ("build.omg", BUILD)],
     );
 
-    let psi = command(dir.path())
+    let psi = command(directory.path())
         .args(["run", "build.omg"])
         .output()
         .expect("omega run executes");
@@ -355,9 +359,9 @@ public machine main()
         String::from_utf8_lossy(&psi.stderr)
     );
 
-    let mut native_cmd = command(dir.path());
-    native_cmd.args(["build", "build.omg"]);
-    let built = project::build_and_run_command(&mut native_cmd);
+    let mut native_command = command(directory.path());
+    native_command.args(["build", "build.omg"]);
+    let built = project::build_and_run_command(&mut native_command);
     assert!(
         built.compiler.status.success(),
         "native build failed:\nstdout:\n{}\nstderr:\n{}",
@@ -406,8 +410,9 @@ machine page_roundtrip(
 
 public machine main() {}
 "#;
-    let (ok, stdout, stderr) = inspect("zeroed-page-run-4096-mod-24", "page_roundtrip", source);
-    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let (command_succeeded, stdout, stderr) =
+        inspect("zeroed-page-run-4096-mod-24", "page_roundtrip", source);
+    assert!(command_succeeded, "stdout:\n{stdout}\nstderr:\n{stderr}");
 }
 
 #[test]

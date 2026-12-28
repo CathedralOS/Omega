@@ -299,9 +299,11 @@ impl CompactLocations {
     }
 
     #[inline]
-    pub(crate) fn set_at_pos(&self, pos_idx: u32) -> Option<&LocSet> {
+    pub(crate) fn set_at_pos(&self, position_index: u32) -> Option<&LocSet> {
         self.by_pos
-            .binary_search_by_key(&pos_idx, |&(entry_position_index, _)| entry_position_index)
+            .binary_search_by_key(&position_index, |&(entry_position_index, _)| {
+                entry_position_index
+            })
             .ok()
             .map(|entry_index| &self.by_pos[entry_index].1)
     }
@@ -561,8 +563,8 @@ impl TransportScratch {
         self.must_seeds.clear();
         self.candidates.clear();
         if !self.worklist.is_empty() {
-            for pos_idx in self.worklist.drain(..) {
-                self.pos_slots[pos_idx as usize].in_worklist = false;
+            for position_index in self.worklist.drain(..) {
+                self.pos_slots[position_index as usize].in_worklist = false;
             }
         }
 
@@ -647,7 +649,7 @@ pub(crate) fn purge_thread_local_scratch() {
 
 fn transport_authority_mask(
     index: &FlowPredecessors<'_>,
-    pos_idx: usize,
+    position_index: usize,
     before: &LocSet,
     loc_table: &mut TransportLocTable,
     candidates: &mut Vec<DescriptorLocation>,
@@ -664,7 +666,7 @@ fn transport_authority_mask(
                 return true;
             }
             let location = &loc_table.locs[id as usize];
-            !index.step_any_def_conflicts(pos_idx, location, invalidate_containers)
+            !index.step_any_def_conflicts(position_index, location, invalidate_containers)
         })
     };
     if deriv_root_mask == 0 {
@@ -676,7 +678,7 @@ fn transport_authority_mask(
             return;
         }
         let location = &loc_table.locs[id as usize];
-        index.step_for_each_auth_from(pos_idx, location, |source, destination| {
+        index.step_for_each_auth_from(position_index, location, |source, destination| {
             if let Some(derived) = location.transported(source, destination) {
                 candidates.push(derived);
             }
@@ -701,7 +703,7 @@ fn transport_authority_mask(
     for candidate in candidates.drain(..) {
         let mut any_source = false;
         let mut ok = true;
-        index.step_for_each_auth_to(pos_idx, &candidate, |source, destination| {
+        index.step_for_each_auth_to(position_index, &candidate, |source, destination| {
             if let Some(reverse_source) = candidate.transported(destination, source) {
                 any_source = true;
                 let present = loc_table
@@ -1138,13 +1140,13 @@ fn run_must_refinement_pass(
     index: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     desc_id: u32,
-    birth_idx: Option<u32>,
+    birth_index: Option<u32>,
     start: DescriptorStart,
     invalidate_containers: bool,
 ) {
     for seed_index in 0..scratch.must_seeds.len() {
         let position_index = scratch.must_seeds[seed_index];
-        if Some(position_index) != birth_idx
+        if Some(position_index) != birth_index
             && !scratch.established_is_empty(position_index)
             && !scratch.pos_slots[position_index as usize].in_worklist
         {
@@ -1156,20 +1158,20 @@ fn run_must_refinement_pass(
     while let Some(pos_idx) = scratch.worklist.pop_front() {
         scratch.pos_slots[pos_idx as usize].in_worklist = false;
         let position = index.positions[pos_idx as usize];
-        let preds = index.pred_edges_for(pos_idx as usize);
-        let any_empty_pred = preds.is_empty()
-            || preds.iter().any(|&(pred_idx, _)| {
+        let predecessors = index.pred_edges_for(pos_idx as usize);
+        let any_empty_pred = predecessors.is_empty()
+            || predecessors.iter().any(|&(pred_idx, _)| {
                 let has_birth = (start == DescriptorStart::AfterDefinition
-                    && Some(pred_idx) == birth_idx)
+                    && Some(pred_idx) == birth_index)
                     || (start == DescriptorStart::OnEdgeTo(position)
-                        && Some(pred_idx) == birth_idx);
+                        && Some(pred_idx) == birth_index);
                 !has_birth && scratch.established_is_empty(pred_idx)
             });
         let current = if any_empty_pred {
             LocSet::EMPTY
         } else {
             let mut current: Option<LocSet> = None;
-            for &(pred_idx, edge) in preds {
+            for &(pred_idx, edge) in predecessors {
                 let pred_pos = index.positions[pred_idx as usize];
                 let before = if scratch.pos_slots[pred_idx as usize].stamp == scratch.stamp {
                     &scratch.pos_slots[pred_idx as usize].established
@@ -1201,7 +1203,7 @@ fn run_must_refinement_pass(
                         false,
                     )
                 };
-                if start == DescriptorStart::AfterDefinition && Some(pred_idx) == birth_idx {
+                if start == DescriptorStart::AfterDefinition && Some(pred_idx) == birth_index {
                     after.insert(desc_id);
                 }
                 let mut transported = if after.is_empty() {
@@ -1242,7 +1244,7 @@ fn run_must_refinement_pass(
                         mask
                     }
                 };
-                if start == DescriptorStart::OnEdgeTo(position) && Some(pred_idx) == birth_idx {
+                if start == DescriptorStart::OnEdgeTo(position) && Some(pred_idx) == birth_index {
                     transported.insert(desc_id);
                 }
                 match &mut current {
@@ -1258,7 +1260,7 @@ fn run_must_refinement_pass(
         if scratch.set_established(pos_idx, current) {
             for &target_idx in index.edge_targets_for(pos_idx as usize) {
                 if target_idx != u32::MAX
-                    && Some(target_idx) != birth_idx
+                    && Some(target_idx) != birth_index
                     && !scratch.established_is_empty(target_idx)
                     && !scratch.pos_slots[target_idx as usize].in_worklist
                 {

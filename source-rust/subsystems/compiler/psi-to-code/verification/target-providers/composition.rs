@@ -107,7 +107,7 @@ impl<'a> ServiceEntryIndex<'a> {
         for (schema_index, schema) in module.interfaces.service_schemas.iter().enumerate() {
             for (recv_index, receiver) in schema.surface.receiver_applications.iter().enumerate() {
                 let app = schema.surface.identity_text(receiver.application);
-                let decl = if receiver.argument_identities.is_empty()
+                let declaration = if receiver.argument_identities.is_empty()
                     && receiver.lifetime_argument_identities.is_empty()
                 {
                     let trait_name = schema.surface.identity_text(receiver.trait_name);
@@ -120,7 +120,7 @@ impl<'a> ServiceEntryIndex<'a> {
                     schema_index,
                     false,
                     recv_index,
-                    decl,
+                    declaration,
                     receiver.trait_package_identity,
                 ));
             }
@@ -134,7 +134,7 @@ impl<'a> ServiceEntryIndex<'a> {
                             receiver.argument_identities.is_empty()
                                 && receiver.lifetime_argument_identities.is_empty()
                         });
-                let decl = if unparameterized {
+                let declaration = if unparameterized {
                     let trait_name = schema.surface.identity_text(schema.surface.trait_name);
                     (!trait_name.is_empty() && trait_name != app).then_some(trait_name)
                 } else {
@@ -145,7 +145,7 @@ impl<'a> ServiceEntryIndex<'a> {
                     schema_index,
                     true,
                     0,
-                    decl,
+                    declaration,
                     schema.surface.trait_package_identity,
                 ));
             }
@@ -169,7 +169,7 @@ impl<'a> ServiceEntryIndex<'a> {
         raw.dedup_by(|right, left| left.0 == right.0);
         let rows = raw
             .into_iter()
-            .map(|(app, _, _, _, decl, pkg)| (app, decl, pkg))
+            .map(|(app, _, _, _, declaration, pkg)| (app, declaration, pkg))
             .collect();
         Self { rows }
     }

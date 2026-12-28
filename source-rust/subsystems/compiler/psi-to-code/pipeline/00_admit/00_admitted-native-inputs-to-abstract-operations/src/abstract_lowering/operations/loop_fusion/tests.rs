@@ -8,8 +8,8 @@ use abstract_operations::{
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId};
 use terminal_psi::{StructuralAccess, StructuralMultiplicity};
 
-fn wrap_arith(op: IntegerArithmeticOperator) -> IntegerArithmetic {
-    IntegerArithmetic::new(IntegerOverflowPolicy::Wrapping, op, None).unwrap()
+fn wrap_arith(operator: IntegerArithmeticOperator) -> IntegerArithmetic {
+    IntegerArithmetic::new(IntegerOverflowPolicy::Wrapping, operator, None).unwrap()
 }
 
 fn val(n: u64) -> ValueId {
@@ -42,17 +42,21 @@ fn u64_ty() -> ScalarType {
 fn u8_ty() -> ScalarType {
     ScalarType::Integer(u8_int())
 }
-fn whole_arg(p: PlaceId) -> StructuralArgument {
+fn whole_arg(place_id: PlaceId) -> StructuralArgument {
     StructuralArgument {
-        place: p,
+        place: place_id,
         path: Vec::new(),
         access: StructuralAccess::SharedBorrow,
     }
 }
-fn param_decl(p: PlaceId, pos: u32, access: StructuralAccess) -> StructuralParameterDeclaration {
+fn param_decl(
+    place_id: PlaceId,
+    pos: u32,
+    access: StructuralAccess,
+) -> StructuralParameterDeclaration {
     StructuralParameterDeclaration {
         position: pos,
-        place: p,
+        place: place_id,
         structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
         access,
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -323,7 +327,7 @@ fn build_two_loop_function(
     };
 
     let mut b2_ops = Vec::new();
-    let read_idx = if shift_l2_read {
+    let read_index = if shift_l2_read {
         b2_ops.push(AbstractOperation::IntegerConstant {
             psi_operation: op_id(20),
             observed: None,
@@ -356,7 +360,7 @@ fn build_two_loop_function(
                 scalar_type: u8_ty(),
             },
             source: whole_arg(p_tmp),
-            index: read_idx,
+            index: read_index,
             length: v_n,
             obligation: obl(4),
         },
@@ -561,9 +565,9 @@ fn element_view_length_leaves_a_self_loop_body_with_its_result_intact() {
 fn mutable_or_rebound_inputs_and_loop_stores_keep_the_length_in_the_header() {
     let base = loop_with_length();
     let mut mutable = base.clone();
-    let mut mutable_params = mutable.structural_parameters.to_vec();
-    mutable_params[0].access = StructuralAccess::MutableBorrow;
-    mutable.structural_parameters = mutable_params.into();
+    let mut mutable_parameters = mutable.structural_parameters.to_vec();
+    mutable_parameters[0].access = StructuralAccess::MutableBorrow;
+    mutable.structural_parameters = mutable_parameters.into();
     let mut rebound = base.clone();
     let AbstractOperation::Jump {
         structural_bindings,
@@ -1423,7 +1427,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
     };
 
     let mut l2_body_ops = Vec::new();
-    let read_idx = if shift_l2_read {
+    let read_index = if shift_l2_read {
         l2_body_ops.push(AbstractOperation::IntegerConstant {
             psi_operation: op_id(20),
             observed: None,
@@ -1451,7 +1455,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 scalar_type: u8_ty(),
             },
             source: whole_arg(place(1)),
-            index: read_idx,
+            index: read_index,
             length: val(3),
             obligation: obl(1),
         },
@@ -1656,7 +1660,7 @@ fn positive_twin_tail_chained_loop_machines_fuse_and_forward_ssa() {
         tmp_reads, 0,
         "redundant tmp[i] load must be forwarded in SSA"
     );
-    let dst_writes = l1_body
+    let destination_writes = l1_body
         .operations
         .iter()
         .filter(|op| {
@@ -1667,7 +1671,10 @@ fn positive_twin_tail_chained_loop_machines_fuse_and_forward_ssa() {
             )
         })
         .count();
-    assert_eq!(dst_writes, 1, "dst[i] store must be fused into L1 body");
+    assert_eq!(
+        destination_writes, 1,
+        "dst[i] store must be fused into L1 body"
+    );
 }
 
 #[test]
@@ -1759,8 +1766,8 @@ fn negative_tail_chain_refuses_unmapped_f2_header_value_in_body() {
 
     let l2_body = block_mut(&mut functions[2], blk(3));
     let mut rewrote_multiply = false;
-    for op in &mut l2_body.operations {
-        if let AbstractOperation::IntegerArithmetic { right, .. } = op
+    for operation in &mut l2_body.operations {
+        if let AbstractOperation::IntegerArithmetic { right, .. } = operation
             && *right == val(7)
         {
             *right = val(99);
@@ -1784,12 +1791,12 @@ fn negative_tail_chain_refuses_passing_l1_exit_counter_as_l2_invariant() {
     // Add a third scalar parameter `extra` to L2, passed L1's exit counter `val(4)`
     // (`l1.iv_header`, which equals `n` on exit, not the loop-body IV `0..n-1`).
     let l2 = &mut functions[2];
-    let mut l2_params = l2.parameters.to_vec();
-    l2_params.push(AbstractParameter {
+    let mut second_loop_parameters = l2.parameters.to_vec();
+    second_loop_parameters.push(AbstractParameter {
         value: val(50),
         scalar_type: u64_ty(),
     });
-    l2.parameters = l2_params.into();
+    l2.parameters = second_loop_parameters.into();
     if let Some(AbstractOperation::Jump { bindings, .. }) =
         block_mut(l2, blk(1)).operations.last_mut()
     {
@@ -1813,8 +1820,8 @@ fn negative_tail_chain_refuses_passing_l1_exit_counter_as_l2_invariant() {
         });
     }
     // Pass `l1.iv_header` (`val(4)`) as L2's `extra` argument in L1's exit tail call.
-    for op in &mut block_mut(&mut functions[1], blk(4)).operations {
-        if let AbstractOperation::CallStructural { arguments, .. } = op {
+    for operation in &mut block_mut(&mut functions[1], blk(4)).operations {
+        if let AbstractOperation::CallStructural { arguments, .. } = operation {
             arguments.push(val(4));
         }
     }
@@ -1849,8 +1856,8 @@ fn negative_tail_chain_refuses_f2_body_using_iv2_next() {
     // length operand) so skipping `iv2_next` would leave a dangling reference in F1.
     let l2_body = block_mut(&mut functions[2], blk(3));
     let mut rewrote_write = false;
-    for op in &mut l2_body.operations {
-        if let AbstractOperation::ByteSequenceWrite { length, .. } = op {
+    for operation in &mut l2_body.operations {
+        if let AbstractOperation::ByteSequenceWrite { length, .. } = operation {
             *length = val(10);
             rewrote_write = true;
         }

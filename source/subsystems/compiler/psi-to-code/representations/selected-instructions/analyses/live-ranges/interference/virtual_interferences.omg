@@ -96,12 +96,12 @@ machine partition_point_u64_le(
             let half: u64 = span / 2u64;
             match half < span && half <= array.length - lo {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match array[mid] <= target {
+                    let midpoint: u64 = lo + half;
+                    match array[midpoint] <= target {
                         true -> {
                             let remaining: u64 = span - half;
                             match remaining >= 1u64 {
-                                true -> partition_point_u64_le(array, target, mid + 1u64, remaining - 1u64),
+                                true -> partition_point_u64_le(array, target, midpoint + 1u64, remaining - 1u64),
                                 false -> lo
                             }
                         },
@@ -119,31 +119,31 @@ machine partition_point_u64_le(
 machine bsearch_u32_index(
     array: @[u32],
     target: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= array.length && span <= array.length - lo
+    requires lower_bound <= array.length && span <= array.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= array.length - lo {
+            match half < span && half <= array.length - lower_bound {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: u32 = array[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let current: u32 = array[midpoint];
                     match current == target {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match current < target {
                                 true -> {
                                     let remaining: u64 = span - half;
                                     match remaining >= 1u64 {
-                                        true -> bsearch_u32_index(array, target, mid + 1u64, remaining - 1u64),
+                                        true -> bsearch_u32_index(array, target, midpoint + 1u64, remaining - 1u64),
                                         false -> array.length
                                     }
                                 },
-                                false -> bsearch_u32_index(array, target, lo, half)
+                                false -> bsearch_u32_index(array, target, lower_bound, half)
                             }
                     }
                 },
@@ -160,16 +160,16 @@ machine run_ends_strictly_valid(
     run_count: u64,
     edge_count: u64,
     run: u64,
-    prev_end: u64
+    previous_end: u64
 ) -> bool8
     requires run_count <= run_ends.length && run <= run_count
     terminates by run_count - run
 {
     let outcome: bool8 = match run < run_count {
-        false -> prev_end == edge_count,
+        false -> previous_end == edge_count,
         true -> {
             let end: u64 = run_ends[run];
-            match prev_end < end && end <= edge_count {
+            match previous_end < end && end <= edge_count {
                 true -> run_ends_strictly_valid(run_ends, run_count, edge_count, run + 1u64, end),
                 false -> false
             }
@@ -372,7 +372,7 @@ machine check_runs_strictly_sorted(
     run_count: u64,
     edge_count: u64,
     run: u64,
-    prev_end: u64
+    previous_end: u64
 ) -> bool8
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
     terminates by run_count - run
@@ -384,9 +384,9 @@ machine check_runs_strictly_sorted(
                 false -> true
             };
             let end: u64 = run_ends[run];
-            match lower_ok && prev_end < end && end <= edge_count && end <= higher_ids.length {
+            match lower_ok && previous_end < end && end <= edge_count && end <= higher_ids.length {
                 true -> {
-                    let slice: @[u32] = @higher_ids[prev_end..end];
+                    let slice: @[u32] = @higher_ids[previous_end..end];
                     match is_strictly_increasing_u32(slice, 0u64) {
                         true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, run_count, edge_count, run + 1u64, end),
                         false -> false
@@ -396,7 +396,7 @@ machine check_runs_strictly_sorted(
             }
         },
         false -> {
-            prev_end == edge_count
+            previous_end == edge_count
         }
     };
     outcome
@@ -598,32 +598,32 @@ machine sort_u32_slice(
 
 machine compact_run_dedup(
     higher_ids: @mutable [u32],
-    read_idx: u64,
+    read_index: u64,
     end: u64,
-    write_idx: u64,
+    write_index: u64,
     has_last: bool8,
-    last_val: u32
+    last_value: u32
 ) -> u64
-    requires end <= higher_ids.length && read_idx <= end && write_idx <= read_idx
-    terminates by end - read_idx
+    requires end <= higher_ids.length && read_index <= end && write_index <= read_index
+    terminates by end - read_index
 {
-    let outcome: u64 = match read_idx < end {
+    let outcome: u64 = match read_index < end {
         true -> {
-            let current: u32 = higher_ids[read_idx];
-            match !has_last || current != last_val {
+            let current: u32 = higher_ids[read_index];
+            match !has_last || current != last_value {
                 true -> {
-                    match write_idx != read_idx {
+                    match write_index != read_index {
                         true -> {
-                            higher_ids[write_idx] = current;
+                            higher_ids[write_index] = current;
                         },
                         false -> {}
                     };
-                    compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, current)
+                    compact_run_dedup(higher_ids, read_index + 1u64, end, write_index + 1u64, true, current)
                 },
-                false -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
+                false -> compact_run_dedup(higher_ids, read_index + 1u64, end, write_index, true, last_value)
             }
         },
-        false -> write_idx
+        false -> write_index
     };
     outcome
 }
@@ -634,19 +634,19 @@ machine dedup_runs_in_place_loop(
     run_count: u64,
     edge_count: u64,
     run: u64,
-    prev_end: u64,
-    write_idx: u64
+    previous_end: u64,
+    write_index: u64
 ) -> u64
-    requires run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count && prev_end <= edge_count && write_idx <= prev_end
+    requires run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count && previous_end <= edge_count && write_index <= previous_end
     terminates by run_count - run
 {
     let outcome: u64 = match run < run_count {
         true -> {
             let end: u64 = run_ends[run];
-            match prev_end < end && end <= edge_count {
+            match previous_end < end && end <= edge_count {
                 true -> {
-                    let already_strict: bool8 = is_strictly_increasing_u32(@higher_ids[prev_end..end], 0u64);
-                    match already_strict && write_idx == prev_end {
+                    let already_strict: bool8 = is_strictly_increasing_u32(@higher_ids[previous_end..end], 0u64);
+                    match already_strict && write_index == previous_end {
                         true -> {
                             run_ends[run] = end;
                             dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, end)
@@ -655,28 +655,28 @@ machine dedup_runs_in_place_loop(
                             match already_strict {
                                 true -> {},
                                 false -> {
-                                    let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
+                                    let sub: @mutable [u32] = @mutable higher_ids[previous_end..end];
                                     match sub.length > 1u64 {
                                         true -> sort_u32_slice(sub),
                                         false -> {}
                                     };
                                 }
                             };
-                            let next_write: u64 = compact_run_dedup(higher_ids, prev_end, end, write_idx, false, 0u32);
+                            let next_write: u64 = compact_run_dedup(higher_ids, previous_end, end, write_index, false, 0u32);
                             match next_write <= end {
                                 true -> {
                                     run_ends[run] = next_write;
                                     dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, next_write)
                                 },
-                                false -> write_idx
+                                false -> write_index
                             }
                         }
                     }
                 },
-                false -> write_idx
+                false -> write_index
             }
         },
-        false -> write_idx
+        false -> write_index
     };
     outcome
 }

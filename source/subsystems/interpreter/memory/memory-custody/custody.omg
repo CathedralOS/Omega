@@ -10,8 +10,8 @@
 // validation, boundary qualification requirements, home retirement, live-loan
 // overlap detection, and owned window projection & claim store staging.
 
-use {psi_semantics_structural_projections}/static_path.omg as sp;
-use affine_frontier.omg as af;
+use {psi_semantics_structural_projections}/static_path.omg;
+use affine_frontier.omg;
 use {omega}/language/core/collections/slice.omg;
 
 public const CUSTODY_OK: u8 = 0u8;
@@ -33,7 +33,7 @@ public data LiveClaimRow [copy] {
     claim_id: u64;
     has_place: bool8;
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     has_multiplicity: bool8;
     multiplicity: u8;
 }
@@ -46,7 +46,7 @@ public data ClaimLookup [copy] {
 public data EntryClaimSpec [copy] {
     claim_id: u64;
     input_place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     is_active: bool8;
 }
 
@@ -63,37 +63,37 @@ public data StructuralParamSpec [copy] {
 
 public data StructuralArgSpec [copy] {
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     access: u8;
 }
 
 public data ClaimTransferSpec [copy] {
     claim_id: u64;
     argument_index: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     is_active: bool8;
 }
 
 public data ResultClaimBindingSpec [copy] {
     claim_id: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 public data CompletionReceiptSpec [copy] {
     claim_id: u64;
     argument_index: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 public data BoundaryRequirementSpec [copy] {
     argument_index: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     domain: u64;
 }
 
 public data ArgQualificationEntry [copy] {
     argument_index: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     domain: u64;
 }
 
@@ -106,13 +106,13 @@ public data BoundaryRequirementOutcome [copy] {
 
 public data ReferentViewEntry [copy] {
     opaque_identity: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 public data WindowProjectionOutcome [copy] {
     kind: u8;
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 public data FixedIndexStepOutcome [copy] {
@@ -124,29 +124,29 @@ public data FixedIndexStepOutcome [copy] {
 
 public data PathConcatResult [copy] {
     ok: bool8;
-    combined: |sp|::PathSpan;
+    combined: |static_path|::PathSpan;
 }
 
 public machine live_claim_path_multiplicity(
-    path: |sp|::PathSpan,
+    path: |static_path|::PathSpan,
     declared: u8
 ) -> u8
     reaches none
 {
     transition path.len == 0u64 {
         true -> declared,
-        false -> |af|::MULT_LINEAR
+        false -> |affine_frontier|::MULT_LINEAR
     }
 }
 
 machine path_concat(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
-    prefix: |sp|::PathSpan,
-    suffix: |sp|::PathSpan
+    prefix: |static_path|::PathSpan,
+    suffix: |static_path|::PathSpan
 ) -> PathConcatResult {
     let start: u64 = $path_end;
-    let invalid: PathConcatResult = PathConcatResult { ok: false, combined: |af|::empty_path() };
+    let invalid: PathConcatResult = PathConcatResult { ok: false, combined: |affine_frontier|::empty_path() };
     let outcome: PathConcatResult = match {
         start > path_steps.length || prefix.start > start || suffix.start > start -> invalid,
         prefix.len > start - prefix.start || suffix.len > start - suffix.start -> invalid,
@@ -158,14 +158,14 @@ machine path_concat(
             match {
                 middle > path_steps.length || suffix.len > path_steps.length - middle -> invalid,
                 suffix.len > 18446744073709551615 - middle -> invalid,
-                !|af|::copy_steps(path_steps, prefix.start, start, prefix.len) -> invalid,
-                !|af|::copy_steps(path_steps, suffix.start, middle, suffix.len) -> invalid,
+                !|affine_frontier|::copy_steps(path_steps, prefix.start, start, prefix.len) -> invalid,
+                !|affine_frontier|::copy_steps(path_steps, suffix.start, middle, suffix.len) -> invalid,
                 _ -> {
                     let end: u64 = middle + suffix.len;
                     $path_end = end;
                     PathConcatResult {
                         ok: true,
-                        combined: |sp|::PathSpan { start: start, len: end - start }
+                        combined: |static_path|::PathSpan { start: start, len: end - start }
                     }
                 }
             }
@@ -182,16 +182,16 @@ public machine empty_live_claim_row(
         claim_id: 0u64,
         has_place: false,
         place: 0u64,
-        path: |af|::empty_path(),
+        path: |affine_frontier|::empty_path(),
         has_multiplicity: false,
-        multiplicity: |af|::MULT_UNRESTRICTED
+        multiplicity: |affine_frontier|::MULT_UNRESTRICTED
     }
 }
 
 public machine live_claim_at(
     claim_id: u64,
     place: u64,
-    path: |sp|::PathSpan,
+    path: |static_path|::PathSpan,
     declared_multiplicity: u8
 ) -> LiveClaimRow
     reaches none
@@ -225,9 +225,9 @@ machine claim_lower_bound_loop(
             match half <= span_minus_one && half < entries.length - low {
                 false -> low,
                 true -> {
-                    let mid: u64 = low + half;
-                    match entries[mid].claim_id < claim_id {
-                        true -> claim_lower_bound_loop(entries, mid + 1u64, span_minus_one - half, claim_id),
+                    let midpoint: u64 = low + half;
+                    match entries[midpoint].claim_id < claim_id {
+                        true -> claim_lower_bound_loop(entries, midpoint + 1u64, span_minus_one - half, claim_id),
                         false -> claim_lower_bound_loop(entries, low, half, claim_id)
                     }
                 }
@@ -239,18 +239,18 @@ machine claim_lower_bound_loop(
 
 machine shift_claims_right_loop(
     entries: @mutable [LiveClaimRow],
-    from_pos: u64,
+    from_position: u64,
     cursor: u64
 )
     requires cursor < entries.length
     terminates by cursor
     reaches none
 {
-    match cursor > from_pos {
+    match cursor > from_position {
         false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
-            shift_claims_right_loop(entries, from_pos, cursor - 1u64)
+            shift_claims_right_loop(entries, from_position, cursor - 1u64)
         }
     };
 }
@@ -305,22 +305,22 @@ data ParamLookup [copy] {
 }
 
 machine find_param_by_place_loop(
-    params: @[StructuralParamSpec],
-    param_count: u64,
+    parameters: @[StructuralParamSpec],
+    parameter_count: u64,
     place: u64,
     index: u64
 ) -> ParamLookup
-    requires param_count <= params.length
-    requires index <= param_count
-    terminates by param_count - index
+    requires parameter_count <= parameters.length
+    requires index <= parameter_count
+    terminates by parameter_count - index
     reaches none
 {
-    let outcome: ParamLookup = match index < param_count {
+    let outcome: ParamLookup = match index < parameter_count {
         false -> ParamLookup { found: false, index: 0u64 },
         true ->
-            match params[index].place == place {
+            match parameters[index].place == place {
                 true -> ParamLookup { found: true, index: index },
-                false -> find_param_by_place_loop(params, param_count, place, index + 1u64)
+                false -> find_param_by_place_loop(parameters, parameter_count, place, index + 1u64)
             }
     };
     outcome
@@ -370,11 +370,11 @@ machine transfers_have_duplicate_outer(
 }
 
 machine remaining_overlaps_owned_arg_inner(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[LiveClaimRow],
     claim_count: u64,
-    arg_place: u64,
-    arg_path: |sp|::PathSpan,
+    argument_place: u64,
+    argument_path: |static_path|::PathSpan,
     index: u64
 ) -> bool8
     requires claim_count <= entries.length
@@ -386,9 +386,9 @@ machine remaining_overlaps_owned_arg_inner(
         false -> false,
         true -> {
             let row: LiveClaimRow = entries[index];
-            match row.has_place && row.place == arg_place && |sp|::structural_paths_may_overlap(path_steps, row.path, arg_path) {
+            match row.has_place && row.place == argument_place && |static_path|::structural_paths_may_overlap(path_steps, row.path, argument_path) {
                 true -> true,
-                false -> remaining_overlaps_owned_arg_inner(path_steps, entries, claim_count, arg_place, arg_path, index + 1u64)
+                false -> remaining_overlaps_owned_arg_inner(path_steps, entries, claim_count, argument_place, argument_path, index + 1u64)
             }
         }
     };
@@ -445,26 +445,26 @@ data UniqueReturnedMatch [copy] {
 }
 
 machine arg_supplies_qualification_loop(
-    path_steps: @[|sp|::PathSegment],
-    quals: @[ArgQualificationEntry],
-    qual_count: u64,
-    arg_index: u64,
-    path: |sp|::PathSpan,
+    path_steps: @[|static_path|::PathSegment],
+    qualifications: @[ArgQualificationEntry],
+    qualification_count: u64,
+    argument_index: u64,
+    path: |static_path|::PathSpan,
     domain: u64,
     index: u64
 ) -> bool8
-    requires qual_count <= quals.length
-    requires index <= qual_count
-    terminates by qual_count - index
+    requires qualification_count <= qualifications.length
+    requires index <= qualification_count
+    terminates by qualification_count - index
     reaches none
 {
-    let outcome: bool8 = match index < qual_count {
+    let outcome: bool8 = match index < qualification_count {
         false -> false,
         true -> {
-            let entry: ArgQualificationEntry = quals[index];
-            match entry.argument_index == arg_index && entry.domain == domain && |af|::path_eq(path_steps, entry.path, path) {
+            let entry: ArgQualificationEntry = qualifications[index];
+            match entry.argument_index == argument_index && entry.domain == domain && |affine_frontier|::path_eq(path_steps, entry.path, path) {
                 true -> true,
-                false -> arg_supplies_qualification_loop(path_steps, quals, qual_count, arg_index, path, domain, index + 1u64)
+                false -> arg_supplies_qualification_loop(path_steps, qualifications, qualification_count, argument_index, path, domain, index + 1u64)
             }
         }
     };
@@ -472,22 +472,22 @@ machine arg_supplies_qualification_loop(
 }
 
 machine validate_boundary_requirements_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     boundary_id: u64,
     requirements: @[BoundaryRequirementSpec],
-    req_count: u64,
-    arg_count: u64,
-    quals: @[ArgQualificationEntry],
-    qual_count: u64,
+    request_count: u64,
+    argument_count: u64,
+    qualifications: @[ArgQualificationEntry],
+    qualification_count: u64,
     index: u64
 ) -> BoundaryRequirementOutcome
-    requires req_count <= requirements.length
-    requires qual_count <= quals.length
-    requires index <= req_count
-    terminates by req_count - index
+    requires request_count <= requirements.length
+    requires qualification_count <= qualifications.length
+    requires index <= request_count
+    terminates by request_count - index
     reaches none
 {
-    let outcome: BoundaryRequirementOutcome = match index < req_count {
+    let outcome: BoundaryRequirementOutcome = match index < request_count {
         false -> BoundaryRequirementOutcome {
                 status: CUSTODY_OK,
                 missing_boundary_id: 0u64,
@@ -495,26 +495,43 @@ machine validate_boundary_requirements_loop(
                 missing_domain: 0u64
             },
         true -> {
-            let req: BoundaryRequirementSpec = requirements[index];
-            match req.argument_index >= arg_count {
+            let requirement: BoundaryRequirementSpec = requirements[index];
+            match requirement.argument_index >= argument_count {
                 true ->
                     BoundaryRequirementOutcome {
                         status: CUSTODY_ERR_MALFORMED,
                         missing_boundary_id: boundary_id,
-                        missing_argument_index: req.argument_index,
-                        missing_domain: req.domain
+                        missing_argument_index: requirement.argument_index,
+                        missing_domain: requirement.domain
                     },
                 false ->
-                    match !arg_supplies_qualification_loop(path_steps, quals, qual_count, req.argument_index, req.path, req.domain, 0u64) {
+                    match !arg_supplies_qualification_loop(
+                            path_steps,
+                            qualifications,
+                            qualification_count,
+                            requirement.argument_index,
+                            requirement.path,
+                            requirement.domain,
+                            0u64
+                        ) {
                         true ->
                             BoundaryRequirementOutcome {
                                 status: CUSTODY_ERR_BOUNDARY_QUALIFICATION_MISSING,
                                 missing_boundary_id: boundary_id,
-                                missing_argument_index: req.argument_index,
-                                missing_domain: req.domain
+                                missing_argument_index: requirement.argument_index,
+                                missing_domain: requirement.domain
                             },
                         false ->
-                            validate_boundary_requirements_loop(path_steps, boundary_id, requirements, req_count, arg_count, quals, qual_count, index + 1u64)
+                            validate_boundary_requirements_loop(
+                                path_steps,
+                                boundary_id,
+                                requirements,
+                                request_count,
+                                argument_count,
+                                qualifications,
+                                qualification_count,
+                                index + 1u64
+                            )
                     }
             }
         }
@@ -524,7 +541,7 @@ machine validate_boundary_requirements_loop(
 
 // Mirrors `custody.rs::validate_boundary_requirements`.
 public machine validate_boundary_requirements(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     boundary_id: u64,
     requirements: @[BoundaryRequirementSpec],
     req_count: u64,
@@ -562,11 +579,11 @@ public machine retiring_structural_home(
 }
 
 machine has_live_loan_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     referents: @[ReferentViewEntry],
     referent_count: u64,
     opaque_identity: u64,
-    value_path: |sp|::PathSpan,
+    value_path: |static_path|::PathSpan,
     index: u64
 ) -> bool8
     requires referent_count <= referents.length
@@ -578,7 +595,7 @@ machine has_live_loan_loop(
         false -> false,
         true -> {
             let range_value: ReferentViewEntry = referents[index];
-            match range_value.opaque_identity == opaque_identity && |sp|::structural_paths_may_overlap(path_steps, range_value.path, value_path) {
+            match range_value.opaque_identity == opaque_identity && |static_path|::structural_paths_may_overlap(path_steps, range_value.path, value_path) {
                 true -> true,
                 false -> has_live_loan_loop(path_steps, referents, referent_count, opaque_identity, value_path, index + 1u64)
             }
@@ -589,11 +606,11 @@ machine has_live_loan_loop(
 
 // Mirrors `custody.rs::has_live_loan`.
 public machine has_live_loan(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     referents: @[ReferentViewEntry],
     referent_count: u64,
     opaque_identity: u64,
-    value_path: |sp|::PathSpan
+    value_path: |static_path|::PathSpan
 ) -> bool8
     requires referent_count <= referents.length
     reaches none
@@ -603,15 +620,15 @@ public machine has_live_loan(
 
 // Mirrors `custody.rs::windows::owned_window_projection`.
 public machine owned_window_projection(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     root_place: u64,
     path_contains_referent: bool8,
     is_element_view_root: bool8,
     is_mutable_borrow_param: bool8,
     value_opaque_identity: u64,
-    value_path: |sp|::PathSpan,
+    value_path: |static_path|::PathSpan,
     hole_opaque_identity: u64,
-    hole_path: |sp|::PathSpan
+    hole_path: |static_path|::PathSpan
 ) -> WindowProjectionOutcome
     reaches none
 {
@@ -619,22 +636,22 @@ public machine owned_window_projection(
         true -> WindowProjectionOutcome {
                 kind: WINDOW_PROJ_NONE,
                 place: 0u64,
-                path: |af|::empty_path()
+                path: |affine_frontier|::empty_path()
             },
         false ->
             match hole_opaque_identity != value_opaque_identity {
                 true -> WindowProjectionOutcome {
                         kind: WINDOW_PROJ_MALFORMED,
                         place: 0u64,
-                        path: |af|::empty_path()
+                        path: |affine_frontier|::empty_path()
                     },
                 false -> {
-                    let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, hole_path, value_path);
+                    let stripped: |affine_frontier|::PathStripResult = |affine_frontier|::path_strip_prefix(path_steps, hole_path, value_path);
                     match !stripped.matched {
                         true -> WindowProjectionOutcome {
                                 kind: WINDOW_PROJ_MALFORMED,
                                 place: 0u64,
-                                path: |af|::empty_path()
+                                path: |affine_frontier|::empty_path()
                             },
                         false -> WindowProjectionOutcome {
                                 kind: WINDOW_PROJ_OWNED,
@@ -798,12 +815,12 @@ public machine remove_claim(
 
 // Mirrors `custody.rs::bind_result_claim` over an arbitrary-length claim slice.
 public machine bind_result_claim(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @mutable [LiveClaimRow],
     entry_count: u64,
     claim_id: u64,
     result_place: u64,
-    binding_path: |sp|::PathSpan,
+    binding_path: |static_path|::PathSpan,
     result_multiplicity: u8
 ) -> ClaimOutcome
     requires entry_count <= entries.length
@@ -811,7 +828,7 @@ public machine bind_result_claim(
     reaches none
 {
     let existing: ClaimLookup = find_claim(@entries[..], entry_count, claim_id);
-    let outcome: ClaimOutcome = match existing.found || !|sp|::valid_runtime_path(path_steps, binding_path, false) {
+    let outcome: ClaimOutcome = match existing.found || !|static_path|::valid_runtime_path(path_steps, binding_path, false) {
         true -> ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: entry_count },
         false -> {
             let row: LiveClaimRow = live_claim_at(claim_id, result_place, binding_path, result_multiplicity);
@@ -841,7 +858,7 @@ public machine place_is_claimed(
 // declaration owns a collision, including an inactive projection at a call.
 // Check the exact same walk before writing either output table.
 machine merge_claim_rows(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -886,19 +903,19 @@ machine merge_claim_rows(
         },
         entry_index < entries.length -> {
             let entry: EntryClaimSpec = entries[entry_index];
-            let param: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
+            let parameter: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
             match {
-                !|sp|::valid_runtime_path(path_steps, entry.path, false) -> malformed,
+                !|static_path|::valid_runtime_path(path_steps, entry.path, false) -> malformed,
                 entry.claim_id == 0 || (entry_index > 0 && entries[entry_index - 1].claim_id >= entry.claim_id) -> malformed,
-                !param.found || param.index >= parameters.length -> malformed,
-                !parameters[param.index].has_value || parameters[param.index].multiplicity == |af|::MULT_UNRESTRICTED -> malformed,
+                !parameter.found || parameter.index >= parameters.length -> malformed,
+                !parameters[parameter.index].has_value || parameters[parameter.index].multiplicity == |affine_frontier|::MULT_UNRESTRICTED -> malformed,
                 transfer && !entry.is_active ->
                     merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, entry_index + 1, inner_index, count, remaining - 1),
                 count >= rows.length -> full,
                 _ -> {
                     match publish {
                         true -> {
-                            rows[count] = live_claim_at(entry.claim_id, entry.input_place, entry.path, parameters[param.index].multiplicity);
+                            rows[count] = live_claim_at(entry.claim_id, entry.input_place, entry.path, parameters[parameter.index].multiplicity);
                         },
                         false -> {}
                     };
@@ -924,16 +941,16 @@ machine content_claim_row(
         claim_id: content.claim_id,
         has_place: false,
         place: 0,
-        path: |af|::empty_path(),
+        path: |affine_frontier|::empty_path(),
         has_multiplicity: false,
-        multiplicity: |af|::MULT_UNRESTRICTED
+        multiplicity: |affine_frontier|::MULT_UNRESTRICTED
     };
     let outcome: LiveClaimRow = match transfer {
         true -> detached,
         false -> {
-            let param: ParamLookup = find_param_by_place_loop(parameters, parameters.length, content.input_root_place, 0);
-            match param.found && param.index < parameters.length {
-                true -> live_claim_at(content.claim_id, content.input_root_place, |af|::empty_path(), parameters[param.index].multiplicity),
+            let parameter: ParamLookup = find_param_by_place_loop(parameters, parameters.length, content.input_root_place, 0);
+            match parameter.found && parameter.index < parameters.length {
+                true -> live_claim_at(content.claim_id, content.input_root_place, |affine_frontier|::empty_path(), parameters[parameter.index].multiplicity),
                 false -> detached
             }
         }
@@ -942,7 +959,7 @@ machine content_claim_row(
 }
 
 machine prepare_claim_rows(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -967,7 +984,7 @@ machine prepare_claim_rows(
 }
 
 public machine bind_entry_claims(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -980,13 +997,13 @@ public machine bind_entry_claims(
 }
 
 machine find_unique_returned_claim_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
-    target_path: |sp|::PathSpan,
+    target_path: |static_path|::PathSpan,
     returned_index: u64,
     match_count: u8,
     matched_index: u64,
@@ -1007,8 +1024,12 @@ machine find_unique_returned_claim_loop(
         true -> {
             let returned: ResultClaimBindingSpec = returned_claims[returned_index];
             let held: ClaimLookup = find_claim(callee_entries, callee_count, returned.claim_id);
-            let is_hit: bool8 = |af|::path_eq(path_steps, returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
-                && callee_entries[held.index].place == source_place && |af|::path_eq(path_steps, callee_entries[held.index].path, returned.path);
+            let is_hit: bool8 = |affine_frontier|::path_eq(path_steps, returned.path, target_path) && held.found && held.index < callee_count
+                && callee_entries[held.index].has_place && callee_entries[held.index].place == source_place && |affine_frontier|::path_eq(
+                path_steps,
+                callee_entries[held.index].path,
+                returned.path
+            );
             match !is_hit {
                 true ->
                     find_unique_returned_claim_loop(
@@ -1049,7 +1070,7 @@ machine find_unique_returned_claim_loop(
 }
 
 machine rebind_result_claims_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
@@ -1092,7 +1113,7 @@ machine rebind_result_claims_loop(
                 0u64,
                 0u64
             );
-            match !|sp|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
+            match !|static_path|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
                     || consumed_flags[found.returned_index] {
                 true -> ClaimOutcome {
                         status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
@@ -1164,7 +1185,7 @@ machine result_binding_claim_seen_earlier_loop(
 }
 
 machine preflight_rebind_result_claims_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
@@ -1205,7 +1226,7 @@ machine preflight_rebind_result_claims_loop(
                 0u64,
                 0u64
             );
-            match !|sp|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
+            match !|static_path|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
                     || consumed_flags[found.returned_index] {
                 true -> false,
                 false -> {
@@ -1251,7 +1272,7 @@ machine preflight_rebind_result_claims_loop(
 
 // Mirrors `custody.rs::rebind_structural_result_claims` over unbounded claim and scratch slices.
 public machine rebind_structural_result_claims(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller_entries: @mutable [LiveClaimRow],
     caller_count: u64,
     callee_entries: @[LiveClaimRow],
@@ -1326,16 +1347,16 @@ public machine rebind_structural_result_claims(
 }
 
 machine apply_completion_receipts_loop(
-    path_steps: @[|sp|::PathSegment],
-    caller_args: @[StructuralArgSpec],
-    arg_count: u64,
+    path_steps: @[|static_path|::PathSegment],
+    caller_arguments: @[StructuralArgSpec],
+    argument_count: u64,
     receipts: @[CompletionReceiptSpec],
     receipt_count: u64,
     receipt_index: u64,
     remaining_entries: @mutable [LiveClaimRow],
     remaining_count: u64
 ) -> ClaimOutcome
-    requires arg_count <= caller_args.length
+    requires argument_count <= caller_arguments.length
     requires receipt_count <= receipts.length
     requires receipt_index <= receipt_count
     requires remaining_count <= remaining_entries.length
@@ -1347,22 +1368,26 @@ machine apply_completion_receipts_loop(
         false -> ClaimOutcome { status: CUSTODY_OK, count: remaining_count },
         true -> {
             let receipt: CompletionReceiptSpec = receipts[receipt_index];
-            match receipt.argument_index >= arg_count {
+            match receipt.argument_index >= argument_count {
                 true -> ClaimOutcome {
                         status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
                         count: remaining_count
                     },
                 false -> {
-                    let arg: StructuralArgSpec = caller_args[receipt.argument_index];
+                    let argument: StructuralArgSpec = caller_arguments[receipt.argument_index];
                     let removed: ClaimRemoveOutcome = remove_claim(remaining_entries, remaining_count, receipt.claim_id);
-                    match !removed.found || !removed.removed.has_place || removed.removed.place != arg.place {
+                    match !removed.found || !removed.removed.has_place || removed.removed.place != argument.place {
                         true -> ClaimOutcome {
                                 status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
                                 count: remaining_count
                             },
                         false -> {
-                            let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, removed.removed.path, arg.path);
-                            match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
+                            let stripped: |affine_frontier|::PathStripResult = |affine_frontier|::path_strip_prefix(
+                                path_steps,
+                                removed.removed.path,
+                                argument.path
+                            );
+                            match !stripped.matched || !|affine_frontier|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                 true -> ClaimOutcome {
                                         status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
                                         count: remaining_count
@@ -1370,8 +1395,8 @@ machine apply_completion_receipts_loop(
                                 false ->
                                     apply_completion_receipts_loop(
                                         path_steps,
-                                        caller_args,
-                                        arg_count,
+                                        caller_arguments,
+                                        argument_count,
                                         receipts,
                                         receipt_count,
                                         receipt_index + 1u64,
@@ -1411,28 +1436,28 @@ machine receipt_claim_seen_loop(
 }
 
 machine claim_row_overlaps_owned_args_loop(
-    path_steps: @[|sp|::PathSegment],
-    caller_args: @[StructuralArgSpec],
-    arg_count: u64,
+    path_steps: @[|static_path|::PathSegment],
+    caller_arguments: @[StructuralArgSpec],
+    argument_count: u64,
     row: LiveClaimRow,
-    arg_cursor: u64
+    argument_cursor: u64
 ) -> bool8
-    requires arg_count <= caller_args.length
-    requires arg_cursor <= arg_count
-    terminates by arg_count - arg_cursor
+    requires argument_count <= caller_arguments.length
+    requires argument_cursor <= argument_count
+    terminates by argument_count - argument_cursor
     reaches none
 {
-    let outcome: bool8 = match arg_cursor < arg_count {
+    let outcome: bool8 = match argument_cursor < argument_count {
         false -> false,
         true -> {
-            let arg: StructuralArgSpec = caller_args[arg_cursor];
-            match arg.access == |af|::ACCESS_OWNED && row.has_place && row.place == arg.place && |sp|::structural_paths_may_overlap(
+            let argument: StructuralArgSpec = caller_arguments[argument_cursor];
+            match argument.access == |affine_frontier|::ACCESS_OWNED && row.has_place && row.place == argument.place && |static_path|::structural_paths_may_overlap(
                     path_steps,
                     row.path,
-                    arg.path
+                    argument.path
                 ) {
                 true -> true,
-                false -> claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, arg_cursor + 1u64)
+                false -> claim_row_overlaps_owned_args_loop(path_steps, caller_arguments, argument_count, row, argument_cursor + 1u64)
             }
         }
     };
@@ -1440,17 +1465,17 @@ machine claim_row_overlaps_owned_args_loop(
 }
 
 machine preflight_completion_receipts_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
-    caller_args: @[StructuralArgSpec],
-    arg_count: u64,
+    caller_arguments: @[StructuralArgSpec],
+    argument_count: u64,
     receipts: @[CompletionReceiptSpec],
     receipt_count: u64,
     receipt_index: u64
 ) -> bool8
     requires caller_count <= caller_entries.length
-    requires arg_count <= caller_args.length
+    requires argument_count <= caller_arguments.length
     requires receipt_count <= receipts.length
     requires receipt_index <= receipt_count
     terminates by receipt_count - receipt_index
@@ -1460,28 +1485,28 @@ machine preflight_completion_receipts_loop(
         false -> true,
         true -> {
             let receipt: CompletionReceiptSpec = receipts[receipt_index];
-            match receipt.argument_index >= arg_count || receipt_claim_seen_loop(receipts, receipt_index, receipt.claim_id, 0u64) {
+            match receipt.argument_index >= argument_count || receipt_claim_seen_loop(receipts, receipt_index, receipt.claim_id, 0u64) {
                 true -> false,
                 false -> {
-                    let arg: StructuralArgSpec = caller_args[receipt.argument_index];
+                    let argument: StructuralArgSpec = caller_arguments[receipt.argument_index];
                     let lookup: ClaimLookup = find_claim(caller_entries, caller_count, receipt.claim_id);
                     match !lookup.found || lookup.index >= caller_count {
                         true -> false,
                         false -> {
                             let row: LiveClaimRow = caller_entries[lookup.index];
-                            match !row.has_place || row.place != arg.place {
+                            match !row.has_place || row.place != argument.place {
                                 true -> false,
                                 false -> {
-                                    let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, row.path, arg.path);
-                                    match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
+                                    let stripped: |affine_frontier|::PathStripResult = |affine_frontier|::path_strip_prefix(path_steps, row.path, argument.path);
+                                    match !stripped.matched || !|affine_frontier|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                         true -> false,
                                         false ->
                                             preflight_completion_receipts_loop(
                                                 path_steps,
                                                 caller_entries,
                                                 caller_count,
-                                                caller_args,
-                                                arg_count,
+                                                caller_arguments,
+                                                argument_count,
                                                 receipts,
                                                 receipt_count,
                                                 receipt_index + 1u64
@@ -1499,17 +1524,17 @@ machine preflight_completion_receipts_loop(
 }
 
 machine preflight_uncompleted_claims_overlap_owned_args_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
-    caller_args: @[StructuralArgSpec],
-    arg_count: u64,
+    caller_arguments: @[StructuralArgSpec],
+    argument_count: u64,
     receipts: @[CompletionReceiptSpec],
     receipt_count: u64,
     claim_index: u64
 ) -> bool8
     requires caller_count <= caller_entries.length
-    requires arg_count <= caller_args.length
+    requires argument_count <= caller_arguments.length
     requires receipt_count <= receipts.length
     requires claim_index <= caller_count
     terminates by caller_count - claim_index
@@ -1525,22 +1550,22 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
                         path_steps,
                         caller_entries,
                         caller_count,
-                        caller_args,
-                        arg_count,
+                        caller_arguments,
+                        argument_count,
                         receipts,
                         receipt_count,
                         claim_index + 1u64
                     ),
                 false ->
-                    match claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, 0u64) {
+                    match claim_row_overlaps_owned_args_loop(path_steps, caller_arguments, argument_count, row, 0u64) {
                         true -> true,
                         false ->
                             preflight_uncompleted_claims_overlap_owned_args_loop(
                                 path_steps,
                                 caller_entries,
                                 caller_count,
-                                caller_args,
-                                arg_count,
+                                caller_arguments,
+                                argument_count,
                                 receipts,
                                 receipt_count,
                                 claim_index + 1u64
@@ -1554,7 +1579,7 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
 
 // Mirrors `custody.rs::complete_claims` over an unbounded claim slice.
 public machine complete_claims(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller_entries: @mutable [LiveClaimRow],
     caller_count: u64,
     caller_args: @[StructuralArgSpec],
@@ -1606,15 +1631,15 @@ public data WindowStoreOutcome [copy] {
 // Keep the order of the original bindings while changing the working set.
 // Each claimed destination cuts its own hole in the remaining cleanup frontier.
 machine move_window(
-    steps: @mutable [|sp|::PathSegment],
+    steps: @mutable [|static_path|::PathSegment],
     end: @mutable u64,
-    types: @[|af|::FrontierTypeDecl],
-    fields: @[|af|::FrontierFieldDecl],
-    cases: @[|af|::ActiveCaseBinding],
+    types: @[|affine_frontier|::FrontierTypeDecl],
+    fields: @[|affine_frontier|::FrontierFieldDecl],
+    cases: @[|affine_frontier|::ActiveCaseBinding],
     snapshot: @[LiveClaimRow],
     working: @mutable [LiveClaimRow],
-    frontier: @mutable [|af|::FrontierEntry],
-    root: |af|::ProjectionRoot,
+    frontier: @mutable [|affine_frontier|::FrontierEntry],
+    root: |affine_frontier|::ProjectionRoot,
     state: WindowStoreOutcome,
     index: u64
 ) -> WindowStoreOutcome
@@ -1626,7 +1651,7 @@ machine move_window(
         index == snapshot.length -> state,
         _ -> {
             let row: LiveClaimRow = snapshot[index];
-            let relative: |af|::PathStripResult = |af|::path_strip_prefix(@steps[..], row.path, root.value.path);
+            let relative: |affine_frontier|::PathStripResult = |affine_frontier|::path_strip_prefix(@steps[..], row.path, root.value.path);
             let next: WindowStoreOutcome = match {
                 !row.has_place || row.place != root.value.place || !relative.matched -> state,
                 _ -> {
@@ -1652,18 +1677,18 @@ machine move_window(
 }
 
 machine restore_claim(
-    steps: @mutable [|sp|::PathSegment],
+    steps: @mutable [|static_path|::PathSegment],
     end: @mutable u64,
-    types: @[|af|::FrontierTypeDecl],
-    fields: @[|af|::FrontierFieldDecl],
-    cases: @[|af|::ActiveCaseBinding],
+    types: @[|affine_frontier|::FrontierTypeDecl],
+    fields: @[|affine_frontier|::FrontierFieldDecl],
+    cases: @[|affine_frontier|::ActiveCaseBinding],
     working: @mutable [LiveClaimRow],
     count: u64,
-    frontier: @mutable [|af|::FrontierEntry],
+    frontier: @mutable [|affine_frontier|::FrontierEntry],
     frontier_count: u64,
-    root: |af|::ProjectionRoot,
+    root: |affine_frontier|::ProjectionRoot,
     row: LiveClaimRow,
-    suffix: |sp|::PathSpan
+    suffix: |static_path|::PathSpan
 ) -> WindowStoreOutcome
     requires count <= working.length && frontier_count <= frontier.length
     ensures result.count <= working.length && result.frontier_count <= frontier.length
@@ -1674,7 +1699,7 @@ machine restore_claim(
         remaining_overlaps_owned_arg_inner(@steps[..], @working[..], count, root.place, joined.combined, 0) ->
             WindowStoreOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, .. },
         _ -> {
-            let split: |af|::FrontierOpOutcome = |af|::consume_affine_projection_if_present(
+            let split: |affine_frontier|::FrontierOpOutcome = |affine_frontier|::consume_affine_projection_if_present(
                 steps,
                 end,
                 types,
@@ -1686,10 +1711,10 @@ machine restore_claim(
                 joined.combined
             );
             match {
-                split.status == |af|::FRONTIER_ERR_CAPACITY -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
-                split.status == |af|::FRONTIER_ERR_MALFORMED || split.status == |af|::FRONTIER_ERR_NOT_REPRESENTABLE ->
+                split.status == |affine_frontier|::FRONTIER_ERR_CAPACITY -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
+                split.status == |affine_frontier|::FRONTIER_ERR_MALFORMED || split.status == |affine_frontier|::FRONTIER_ERR_NOT_REPRESENTABLE ->
                     WindowStoreOutcome { status: CUSTODY_ERR_MALFORMED, .. },
-                split.status != |af|::FRONTIER_OK -> WindowStoreOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, .. },
+                split.status != |affine_frontier|::FRONTIER_OK -> WindowStoreOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, .. },
                 _ -> {
                     mutable restored: LiveClaimRow = row;
                     restored.place = root.place;
@@ -1711,7 +1736,7 @@ machine restore_claim(
 }
 
 machine valid_claim_paths(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     claims: @[LiveClaimRow],
     index: u64
 ) -> bool8
@@ -1720,7 +1745,7 @@ machine valid_claim_paths(
 {
     let outcome: bool8 = match {
         index == claims.length -> true,
-        !|sp|::valid_runtime_path(steps, claims[index].path, false) -> false,
+        !|static_path|::valid_runtime_path(steps, claims[index].path, false) -> false,
         _ -> valid_claim_paths(steps, claims, index + 1)
     };
     outcome
@@ -1729,21 +1754,21 @@ machine valid_claim_paths(
 // All selectors are relative to the published prefix. A store must never
 // turn the space reserved for new siblings into part of an existing path.
 machine valid_window(
-    steps: @[|sp|::PathSegment],
-    cases: @[|af|::ActiveCaseBinding],
+    steps: @[|static_path|::PathSegment],
+    cases: @[|affine_frontier|::ActiveCaseBinding],
     snapshot: @[LiveClaimRow],
     claims: @[LiveClaimRow],
-    frontier: @[|af|::FrontierEntry],
+    frontier: @[|affine_frontier|::FrontierEntry],
     destination: WindowProjectionOutcome,
-    value: |af|::ClaimPathEntry
+    value: |affine_frontier|::ClaimPathEntry
 ) -> bool8 {
-    (destination.kind == WINDOW_PROJ_OWNED || destination.kind == WINDOW_PROJ_NONE) && |sp|::valid_runtime_path(steps, destination.path, true)
-        && |sp|::valid_runtime_path(steps, value.path, false) && valid_claim_paths(steps, snapshot, 0) && valid_claim_paths(steps, claims, 0)
+    (destination.kind == WINDOW_PROJ_OWNED || destination.kind == WINDOW_PROJ_NONE) && |static_path|::valid_runtime_path(steps, destination.path, true)
+        && |static_path|::valid_runtime_path(steps, value.path, false) && valid_claim_paths(steps, snapshot, 0) && valid_claim_paths(steps, claims, 0)
         && valid_cases(steps, cases, 0) && valid_frontier(steps, frontier, 0)
 
     machine valid_cases(
-        steps: @[|sp|::PathSegment],
-        cases: @[|af|::ActiveCaseBinding],
+        steps: @[|static_path|::PathSegment],
+        cases: @[|affine_frontier|::ActiveCaseBinding],
         index: u64
     ) -> bool8
         requires index <= cases.length
@@ -1751,15 +1776,15 @@ machine valid_window(
     {
         let outcome: bool8 = match {
             index == cases.length -> true,
-            !|sp|::valid_runtime_path(steps, cases[index].path, false) -> false,
+            !|static_path|::valid_runtime_path(steps, cases[index].path, false) -> false,
             _ -> valid_cases(steps, cases, index + 1)
         };
         outcome
     }
 
     machine valid_frontier(
-        steps: @[|sp|::PathSegment],
-        rows: @[|af|::FrontierEntry],
+        steps: @[|static_path|::PathSegment],
+        rows: @[|affine_frontier|::FrontierEntry],
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -1767,8 +1792,8 @@ machine valid_window(
     {
         let outcome: bool8 = match {
             index == rows.length -> true,
-            !|sp|::valid_runtime_path(steps, rows[index].path, true) -> false,
-            index > 0 && |af|::compare_frontier_entries(steps, rows[index - 1], rows[index]) != |af|::CMP_LT -> false,
+            !|static_path|::valid_runtime_path(steps, rows[index].path, true) -> false,
+            index > 0 && |affine_frontier|::compare_frontier_entries(steps, rows[index - 1], rows[index]) != |affine_frontier|::CMP_LT -> false,
             _ -> valid_frontier(steps, rows, index + 1)
         };
         outcome
@@ -1778,21 +1803,21 @@ machine valid_window(
 // Commit both tables and the path cursor together. An unowned destination
 // retires the source claims without creating cleanup work in borrowed storage.
 public machine stage_window_store_claims(
-    steps: @mutable [|sp|::PathSegment],
+    steps: @mutable [|static_path|::PathSegment],
     end: @mutable u64,
-    types: @[|af|::FrontierTypeDecl],
-    fields: @[|af|::FrontierFieldDecl],
-    cases: @[|af|::ActiveCaseBinding],
+    types: @[|affine_frontier|::FrontierTypeDecl],
+    fields: @[|affine_frontier|::FrontierFieldDecl],
+    cases: @[|affine_frontier|::ActiveCaseBinding],
     scratch: @mutable [LiveClaimRow],
-    frontier_scratch: @mutable [|af|::FrontierEntry],
+    frontier_scratch: @mutable [|affine_frontier|::FrontierEntry],
     snapshot: @[LiveClaimRow],
     claims: @mutable [LiveClaimRow],
     count: u64,
-    frontier: @mutable [|af|::FrontierEntry],
+    frontier: @mutable [|affine_frontier|::FrontierEntry],
     frontier_count: u64,
     destination: WindowProjectionOutcome,
     destination_type: u64,
-    value: |af|::ClaimPathEntry
+    value: |affine_frontier|::ClaimPathEntry
 ) -> WindowStoreOutcome
     requires count <= claims.length && frontier_count <= frontier.length
     ensures result.count <= claims.length && result.frontier_count <= frontier.length
@@ -1812,7 +1837,7 @@ public machine stage_window_store_claims(
                 frontier_count: frontier_count
             },
         _ -> {
-            let root: |af|::ProjectionRoot = |af|::ProjectionRoot {
+            let root: |affine_frontier|::ProjectionRoot = |affine_frontier|::ProjectionRoot {
                 place: destination.place,
                 structural_type: destination_type,
                 replaced: destination.kind == WINDOW_PROJ_OWNED,
@@ -1821,7 +1846,7 @@ public machine stage_window_store_claims(
             };
             // Both extents are checked above before copying either table.
             _ = |slice|::copy_range::<LiveClaimRow>(@claims[..], scratch, 0, 0, count);
-            _ = |slice|::copy_range::<|af|::FrontierEntry>(@frontier[..], frontier_scratch, 0, 0, frontier_count);
+            _ = |slice|::copy_range::<|affine_frontier|::FrontierEntry>(@frontier[..], frontier_scratch, 0, 0, frontier_count);
             let initial: WindowStoreOutcome = WindowStoreOutcome {
                 status: CUSTODY_OK,
                 count: count,
@@ -1843,7 +1868,7 @@ public machine stage_window_store_claims(
                 },
                 _ -> {
                     _ = |slice|::copy_range::<LiveClaimRow>(@scratch[..], claims, 0, 0, result.count);
-                    _ = |slice|::copy_range::<|af|::FrontierEntry>(@frontier_scratch[..], frontier, 0, 0, result.frontier_count);
+                    _ = |slice|::copy_range::<|affine_frontier|::FrontierEntry>(@frontier_scratch[..], frontier, 0, 0, result.frontier_count);
                     result
                 }
             }
@@ -1877,17 +1902,17 @@ machine active_transfer_has_claim_id_loop(
 }
 
 machine preflight_surviving_caller_overlap_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
-    caller_args: @[StructuralArgSpec],
-    arg_count: u64,
+    caller_arguments: @[StructuralArgSpec],
+    argument_count: u64,
     transfers: @[ClaimTransferSpec],
     transfer_count: u64,
     claim_cursor: u64
 ) -> bool8
     requires caller_count <= caller_entries.length
-    requires arg_count <= caller_args.length
+    requires argument_count <= caller_arguments.length
     requires transfer_count <= transfers.length
     requires claim_cursor <= caller_count
     terminates by caller_count - claim_cursor
@@ -1903,22 +1928,22 @@ machine preflight_surviving_caller_overlap_loop(
                         path_steps,
                         caller_entries,
                         caller_count,
-                        caller_args,
-                        arg_count,
+                        caller_arguments,
+                        argument_count,
                         transfers,
                         transfer_count,
                         claim_cursor + 1u64
                     ),
                 false ->
-                    match claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, 0u64) {
+                    match claim_row_overlaps_owned_args_loop(path_steps, caller_arguments, argument_count, row, 0u64) {
                         true -> true,
                         false ->
                             preflight_surviving_caller_overlap_loop(
                                 path_steps,
                                 caller_entries,
                                 caller_count,
-                                caller_args,
-                                arg_count,
+                                caller_arguments,
+                                argument_count,
                                 transfers,
                                 transfer_count,
                                 claim_cursor + 1u64
@@ -1977,21 +2002,21 @@ machine queue_entries(
         false -> true,
         true -> {
             let entry: EntryClaimSpec = entries[index];
-            let param: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
+            let parameter: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
             match {
-                !param.found || param.index >= parameters.length -> false,
+                !parameter.found || parameter.index >= parameters.length -> false,
                 _ -> {
-                    let tail: u64 = queues[param.index].tail;
+                    let tail: u64 = queues[parameter.index].tail;
                     match tail < index {
                         true -> {
                             links[tail].next = index;
                         },
                         false -> {
-                            queues[param.index].head = index;
+                            queues[parameter.index].head = index;
                         }
                     };
                     links[index] = ClaimLink { next: entries.length, matched: false };
-                    queues[param.index].tail = index;
+                    queues[parameter.index].tail = index;
                     queue_entries(entries, parameters, queues, links, index + 1)
                 }
             }
@@ -2003,7 +2028,7 @@ machine queue_entries(
 // Equal paths consume declarations in source order. A skipped inactive
 // projection still has to name a declared input and cannot consume a live row.
 machine match_entry(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[EntryClaimSpec],
     links: @mutable [ClaimLink],
     transfer: ClaimTransferSpec,
@@ -2016,7 +2041,7 @@ machine match_entry(
 {
     let outcome: bool8 = match {
         remaining == 0 || cursor >= entries.length -> false,
-        entries[cursor].is_active == transfer.is_active && !links[cursor].matched && |af|::path_eq(path_steps, entries[cursor].path, transfer.path) -> {
+        entries[cursor].is_active == transfer.is_active && !links[cursor].matched && |affine_frontier|::path_eq(path_steps, entries[cursor].path, transfer.path) -> {
             links[cursor].matched = transfer.is_active;
             true
         },
@@ -2029,7 +2054,7 @@ machine match_entry(
 }
 
 machine transfer_matches_caller(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller: @[LiveClaimRow],
     argument: StructuralArgSpec,
     transfer: ClaimTransferSpec
@@ -2042,15 +2067,15 @@ machine transfer_matches_caller(
         !held.found || held.index >= caller.length -> false,
         _ -> {
             let row: LiveClaimRow = caller[held.index];
-            let suffix: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, row.path, argument.path);
-            row.has_place && row.place == argument.place && suffix.matched && |af|::path_eq(path_steps, suffix.suffix, transfer.path)
+            let suffix: |affine_frontier|::PathStripResult = |affine_frontier|::path_strip_prefix(path_steps, row.path, argument.path);
+            row.has_place && row.place == argument.place && suffix.matched && |affine_frontier|::path_eq(path_steps, suffix.suffix, transfer.path)
         }
     };
     outcome
 }
 
 machine match_transfers(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller: @[LiveClaimRow],
     arguments: @[StructuralArgSpec],
     transfers: @[ClaimTransferSpec],
@@ -2069,11 +2094,11 @@ machine match_transfers(
         false -> true,
         true -> {
             let transfer: ClaimTransferSpec = transfers[index];
-            let arg: u64 = transfer.argument_index;
+            let argument: u64 = transfer.argument_index;
             match {
-                transfer.claim_id == 0 || arg >= arguments.length -> false,
-                !transfer_matches_caller(path_steps, caller, arguments[arg], transfer) -> false,
-                !match_entry(path_steps, entries, links, transfer, queues[arg].head, entries.length) -> false,
+                transfer.claim_id == 0 || argument >= arguments.length -> false,
+                !transfer_matches_caller(path_steps, caller, arguments[argument], transfer) -> false,
+                !match_entry(path_steps, entries, links, transfer, queues[argument].head, entries.length) -> false,
                 _ -> match_transfers(path_steps, caller, arguments, transfers, entries, queues, links, index + 1)
             }
         }
@@ -2122,7 +2147,7 @@ machine retain_survivors(
 // Caller contains just the live prefix. The callee and caller are untouched
 // until matching, surviving ownership and both output capacities are known.
 public machine transfer_claims(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     caller: @mutable [LiveClaimRow],
     arguments: @[StructuralArgSpec],
     transfers: @[ClaimTransferSpec],

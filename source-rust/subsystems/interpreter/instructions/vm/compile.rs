@@ -326,13 +326,13 @@ impl CompiledProgram {
             }
         }
         let mut dense_machine_map = vec![u32::MAX; max_mid as usize];
-        for (idx, m) in module.machines.iter().enumerate() {
+        for (machine_index, m) in module.machines.iter().enumerate() {
             if let Ok(pos) = usize::try_from(m.id.get() - 1)
                 && pos < dense_machine_map.len()
             {
-                dense_machine_map[pos] = idx as u32;
+                dense_machine_map[pos] = machine_index as u32;
             } else {
-                overflow_machine_map.push((m.id, idx));
+                overflow_machine_map.push((m.id, machine_index));
             }
         }
         if overflow_machine_map.len() > 1 && !overflow_machine_map.is_sorted_by_key(|&(id, _)| id) {
@@ -528,10 +528,10 @@ impl CompiledProgram {
     pub(super) fn is_pure_scalar_callee(
         &self,
         program: &AdmittedTerminalProgram<'_>,
-        idx: usize,
+        pure_scalar_state_index: usize,
     ) -> bool {
-        Self::cached_machine_flag(&self.pure_scalar_states[idx], || {
-            let machine = &program.catalogs.machines[idx];
+        Self::cached_machine_flag(&self.pure_scalar_states[pure_scalar_state_index], || {
+            let machine = &program.catalogs.machines[pure_scalar_state_index];
             machine.structural_parameters.is_empty()
                 && machine.entry_claims.is_empty()
                 && machine.content_entry_claims.is_empty()
@@ -554,40 +554,43 @@ impl CompiledProgram {
             '_,
             terminal_psi::StructuralTypeDeclaration,
         >,
-        idx: usize,
+        borrowed_callable_state_index: usize,
     ) -> bool {
-        Self::cached_machine_flag(&self.borrowed_callable_states[idx], || {
-            let machine = &program.catalogs.machines[idx];
-            machine.entry_claims.is_empty()
-                && machine.content_entry_claims.is_empty()
-                && machine.block_entry_claims.is_empty()
-                && match &machine.result {
-                    TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => {
-                        !machine.structural_parameters.is_empty()
+        Self::cached_machine_flag(
+            &self.borrowed_callable_states[borrowed_callable_state_index],
+            || {
+                let machine = &program.catalogs.machines[borrowed_callable_state_index];
+                machine.entry_claims.is_empty()
+                    && machine.content_entry_claims.is_empty()
+                    && machine.block_entry_claims.is_empty()
+                    && match &machine.result {
+                        TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => {
+                            !machine.structural_parameters.is_empty()
+                        }
+                        TerminalMachineResult::Structural(signature) => {
+                            signature.multiplicity != StructuralMultiplicity::Linear
+                                && signature.projected_qualifications.is_empty()
+                                && signature.reference_sources.is_empty()
+                                && program_structural_type_is_claim_free(
+                                    self,
+                                    program,
+                                    types,
+                                    signature.structural_type,
+                                )
+                                && types.get(&signature.structural_type).is_some_and(|decl| {
+                                    !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                                })
+                        }
                     }
-                    TerminalMachineResult::Structural(signature) => {
-                        signature.multiplicity != StructuralMultiplicity::Linear
-                            && signature.projected_qualifications.is_empty()
-                            && signature.reference_sources.is_empty()
-                            && program_structural_type_is_claim_free(
-                                self,
-                                program,
-                                types,
-                                signature.structural_type,
-                            )
-                            && types.get(&signature.structural_type).is_some_and(|decl| {
-                                !matches!(decl.shape, StructuralTypeShape::Reference { .. })
-                            })
-                    }
-                }
-                && machine
-                    .parameters
-                    .iter()
-                    .all(|param| ScalarSlots::dense_index(param.id).is_some())
-                && machine.structural_parameters.iter().all(|parameter| {
-                    classify_fast_parameter(self, parameter, types, program).is_some()
-                })
-        })
+                    && machine
+                        .parameters
+                        .iter()
+                        .all(|param| ScalarSlots::dense_index(param.id).is_some())
+                    && machine.structural_parameters.iter().all(|parameter| {
+                        classify_fast_parameter(self, parameter, types, program).is_some()
+                    })
+            },
+        )
     }
 
     /// Returns the compiled representation of `module.machines[idx]`,
@@ -619,10 +622,10 @@ impl CompiledProgram {
     pub(super) fn compile_machine(
         &self,
         program: &AdmittedTerminalProgram<'_>,
-        idx: usize,
+        machine_index: usize,
     ) -> CompiledMachine {
         let module = &*program.catalogs;
-        let machine = &module.machines[idx];
+        let machine = &module.machines[machine_index];
         let types = program.structural_types();
         let needs_package_sites = machine.blocks.iter().any(|block| {
             block.operations.iter().any(|op| {
@@ -654,31 +657,34 @@ impl CompiledProgram {
         let mut pools = CompiledMachinePoolsBuilder::new();
         let mut has_primitive_locals = false;
         let mut primitive_local_places_vec: Vec<PlaceId> = Vec::new();
-        let mut block_scalar_params: Vec<VmPoolRange> = Vec::with_capacity(machine.blocks.len());
+        let mut block_scalar_parameters: Vec<VmPoolRange> =
+            Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
         let mut all_op_places: Vec<PlaceId> = Vec::new();
         let mut block_op_ranges: Vec<(usize, usize)> = Vec::with_capacity(machine.blocks.len());
         let mut block_has_primitive_local: Vec<bool> = Vec::with_capacity(machine.blocks.len());
         let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
         let mut has_block_structural_params = false;
-        for (block_idx, block) in machine.blocks.iter().enumerate() {
-            let param_start = u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
+        for (block_index, block) in machine.blocks.iter().enumerate() {
+            let parameter_start =
+                u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
             let mut all_dense = true;
-            for param in &block.parameters {
-                if let Some(slot) = ScalarSlots::dense_index(param.id) {
-                    let _ = pools.param_slots.push((slot, param.scalar_type));
+            for parameter in &block.parameters {
+                if let Some(slot) = ScalarSlots::dense_index(parameter.id) {
+                    let _ = pools.param_slots.push((slot, parameter.scalar_type));
                 } else {
                     all_dense = false;
                 }
             }
-            let param_len = u32::try_from(pools.param_slots.len() - param_start as usize)
-                .expect("VM pool len fits");
-            block_scalar_params.push(if param_len == 0 {
+            let parameter_length =
+                u32::try_from(pools.param_slots.len() - parameter_start as usize)
+                    .expect("VM pool len fits");
+            block_scalar_parameters.push(if parameter_length == 0 {
                 VmPoolRange::EMPTY
             } else {
                 VmPoolRange {
-                    start: param_start,
-                    len: param_len,
+                    start: parameter_start,
+                    len: parameter_length,
                 }
             });
             block_scalar_params_dense.push(all_dense);
@@ -699,7 +705,7 @@ impl CompiledProgram {
                 has_block_structural_params = true;
             }
             if op_places_end > op_places_start || !block.structural_parameters.is_empty() {
-                structural_blocks.push((block_idx, block.id));
+                structural_blocks.push((block_index, block.id));
             }
             block_op_ranges.push((op_places_start, op_places_end));
             block_has_primitive_local.push(primitive_local);
@@ -711,7 +717,7 @@ impl CompiledProgram {
                 .collect()
         } else {
             let block_count = machine.blocks.len();
-            let find_block_idx = |id: BlockId| -> Option<usize> {
+            let find_block_index = |id: BlockId| -> Option<usize> {
                 let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
                 if machine.blocks.get(pos).is_some_and(|block| block.id == id) {
                     return Some(pos);
@@ -722,7 +728,7 @@ impl CompiledProgram {
             for block in &machine.blocks {
                 match &block.terminator {
                     Terminator::Jump { target, .. } => {
-                        if let Some(target_idx) = find_block_idx(*target) {
+                        if let Some(target_idx) = find_block_index(*target) {
                             pred_offsets[target_idx + 1] += 1;
                         }
                     }
@@ -731,16 +737,16 @@ impl CompiledProgram {
                         when_false,
                         ..
                     } => {
-                        if let Some(target_idx) = find_block_idx(when_true.target) {
+                        if let Some(target_idx) = find_block_index(when_true.target) {
                             pred_offsets[target_idx + 1] += 1;
                         }
-                        if let Some(target_idx) = find_block_idx(when_false.target) {
+                        if let Some(target_idx) = find_block_index(when_false.target) {
                             pred_offsets[target_idx + 1] += 1;
                         }
                     }
                     Terminator::StructuralCase { cases, .. } => {
                         for case_edge in cases {
-                            if let Some(target_idx) = find_block_idx(case_edge.target) {
+                            if let Some(target_idx) = find_block_index(case_edge.target) {
                                 pred_offsets[target_idx + 1] += 1;
                             }
                         }
@@ -763,7 +769,7 @@ impl CompiledProgram {
             for (source_idx, block) in machine.blocks.iter().enumerate() {
                 let source_u32 = u32::try_from(source_idx).expect("block index fits in u32");
                 let mut record_pred = |target: BlockId| {
-                    if let Some(target_idx) = find_block_idx(target) {
+                    if let Some(target_idx) = find_block_index(target) {
                         let write_idx = pred_offsets[target_idx] as usize;
                         pred_slots[write_idx] = source_u32;
                         pred_offsets[target_idx] = (write_idx + 1) as u32;
@@ -861,11 +867,11 @@ impl CompiledProgram {
                 Vec::new()
             };
             if dominators.is_some() {
-                for (block_idx, &pos) in dom_positions.iter().enumerate() {
+                for (block_index, &pos) in dom_positions.iter().enumerate() {
                     if let Some(pos) = pos
                         && pos < pos_to_block.len()
                     {
-                        pos_to_block[pos] = Some(block_idx);
+                        pos_to_block[pos] = Some(block_index);
                     }
                 }
             }
@@ -875,25 +881,25 @@ impl CompiledProgram {
                 .blocks
                 .iter()
                 .enumerate()
-                .map(|(block_idx, _block)| {
+                .map(|(block_index, _block)| {
                     retire.clear();
                     let mut retire_primitive_local = false;
-                    if reaches(block_idx, block_idx) {
-                        let (start, end) = block_op_ranges[block_idx];
+                    if reaches(block_index, block_index) {
+                        let (start, end) = block_op_ranges[block_index];
                         retire.extend_from_slice(&all_op_places[start..end]);
-                        retire_primitive_local |= block_has_primitive_local[block_idx];
+                        retire_primitive_local |= block_has_primitive_local[block_index];
                     }
                     if let Some(dominators) = &dominators {
                         dom_bits.fill(0);
-                        let mut cursor = dom_positions[block_idx];
+                        let mut cursor = dom_positions[block_index];
                         while let Some(pos) = cursor {
                             if let Some(dom_block_idx) = pos_to_block.get(pos).copied().flatten() {
                                 dom_bits[dom_block_idx >> 6] |= 1u64 << (dom_block_idx & 63);
                             }
                             cursor = dominators.immediate_dominator_position(pos);
                         }
-                        dom_bits[block_idx >> 6] |= 1u64 << (block_idx & 63);
-                        let row_offset = block_idx * words_per_row;
+                        dom_bits[block_index >> 6] |= 1u64 << (block_index & 63);
+                        let row_offset = block_index * words_per_row;
                         for word in 0..words_per_row {
                             let mut bits = can_reach[row_offset + word]
                                 & structural_mask[word]
@@ -906,7 +912,7 @@ impl CompiledProgram {
                                     machine.blocks[other_idx]
                                         .structural_parameters
                                         .iter()
-                                        .map(|param| param.place),
+                                        .map(|parameter| parameter.place),
                                 );
                                 let (other_start, other_end) = block_op_ranges[other_idx];
                                 retire.extend_from_slice(&all_op_places[other_start..other_end]);
@@ -960,7 +966,7 @@ impl CompiledProgram {
             }
         }
 
-        let find_block_idx = |id: BlockId| -> Option<usize> {
+        let find_block_index = |id: BlockId| -> Option<usize> {
             let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
             if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
                 return Some(pos);
@@ -978,7 +984,7 @@ impl CompiledProgram {
             TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
         };
         let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
-        for (block_idx, block) in machine.blocks.iter().enumerate() {
+        for (block_index, block) in machine.blocks.iter().enumerate() {
             let ops_start = u32::try_from(pools.ops.len()).expect("VM ops index fits in u32");
             for op in &block.operations {
                 let compiled_op = compile_op(
@@ -1017,8 +1023,8 @@ impl CompiledProgram {
                     self,
                     &qual_change_edges,
                     &types,
-                    &find_block_idx,
-                    &block_scalar_params,
+                    &find_block_index,
+                    &block_scalar_parameters,
                     &block_scalar_params_dense,
                     &block_retire_places,
                     has_primitive_locals,
@@ -1026,7 +1032,7 @@ impl CompiledProgram {
                     &mut pools,
                 )
             };
-            let &(retire_places, retire_has_primitive_locals) = &block_retire_places[block_idx];
+            let &(retire_places, retire_has_primitive_locals) = &block_retire_places[block_index];
             compiled_blocks.push(CompiledBlock {
                 ops,
                 terminator,
@@ -1039,19 +1045,21 @@ impl CompiledProgram {
             CompiledMachinePoolsBuilder::push_slice(&mut pools.places, &primitive_local_places_vec);
         let scalar_params = CompiledMachinePoolsBuilder::range(
             &mut pools.param_slots,
-            machine
-                .parameters
-                .iter()
-                .filter_map(|param| Some((ScalarSlots::dense_index(param.id)?, param.scalar_type))),
+            machine.parameters.iter().filter_map(|parameter| {
+                Some((
+                    ScalarSlots::dense_index(parameter.id)?,
+                    parameter.scalar_type,
+                ))
+            }),
         );
         let structural_params = machine
             .structural_parameters
             .iter()
-            .filter_map(|param| {
+            .filter_map(|parameter| {
                 Some((
-                    param.place,
-                    param.structural_type,
-                    classify_fast_parameter(self, param, &types, program)?,
+                    parameter.place,
+                    parameter.structural_type,
+                    classify_fast_parameter(self, parameter, &types, program)?,
                 ))
             })
             .collect::<Vec<_>>();
@@ -1412,8 +1420,8 @@ pub(super) fn compile_op(
                 if fields.len() == live_decls.len() && !fields.is_empty() {
                     let mut compiled_fields = Vec::with_capacity(fields.len());
                     let mut all_plain_scalars = true;
-                    for (binding, field_decl) in fields.iter().zip(live_decls.iter()) {
-                        if binding.field != field_decl.id
+                    for (binding, field_declaration) in fields.iter().zip(live_decls.iter()) {
+                        if binding.field != field_declaration.id
                             || sites
                                 .field_type(machine.id, operation.id, binding.field)
                                 .is_some()
@@ -1421,7 +1429,7 @@ pub(super) fn compile_op(
                                 .repacked_field(machine.id, operation.id, binding.field)
                                 .is_some()
                             || matches!(
-                                field_decl.field_type,
+                                field_declaration.field_type,
                                 terminal_psi::StructuralFieldType::Atomic(_)
                                     | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
                             )
@@ -1429,7 +1437,7 @@ pub(super) fn compile_op(
                             all_plain_scalars = false;
                             break;
                         }
-                        let Some(scalar_type) = field_decl.field_type.scalar_type() else {
+                        let Some(scalar_type) = field_declaration.field_type.scalar_type() else {
                             all_plain_scalars = false;
                             break;
                         };
@@ -2019,19 +2027,19 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
+                && let Some(field_declaration) = terminal_psi::live_field(fields, *field_identity)
                 && !matches!(
-                    field_decl.field_type,
+                    field_declaration.field_type,
                     terminal_psi::StructuralFieldType::Atomic(_)
                         | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
                 )
-                && field_decl.field_type.scalar_type() == Some(res.scalar_type)
+                && field_declaration.field_type.scalar_type() == Some(res.scalar_type)
             {
                 return CompiledOp::FastRecordFieldRead {
                     dst,
                     source: *source,
                     expected_type,
-                    field: field_decl.id,
+                    field: field_declaration.id,
                     scalar_type: res.scalar_type,
                 };
             }
@@ -2052,9 +2060,9 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
+                && let Some(field_declaration) = terminal_psi::live_field(fields, *field_identity)
                 && let terminal_psi::StructuralFieldType::Structural(array_type) =
-                    field_decl.field_type
+                    field_declaration.field_type
                 && let Some(array_decl) = types.get(&array_type)
                 && let StructuralTypeShape::FixedArray {
                     element,
@@ -2100,9 +2108,9 @@ pub(super) fn compile_op(
                 && machine.content_entry_claims.is_empty()
                 && let Some(decl) = types.get(&param.structural_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
+                && let Some(field_declaration) = terminal_psi::live_field(fields, *field_identity)
                 && let terminal_psi::StructuralFieldType::Structural(array_type) =
-                    field_decl.field_type
+                    field_declaration.field_type
                 && let Some(array_decl) = types.get(&array_type)
                 && let StructuralTypeShape::FixedArray {
                     element,
@@ -2661,12 +2669,12 @@ pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
         .map(|arg| ScalarSlots::dense_index(*arg))
         .collect::<Option<Vec<_>>>()?;
     let mut structural_args = Vec::with_capacity(structural_arguments.len());
-    for (arg, param) in structural_arguments
+    for (arg, parameter) in structural_arguments
         .iter()
         .zip(&callee_machine.structural_parameters)
     {
-        let kind = classify_fast_parameter(compiled_program, param, types, program)?;
-        if !arg.path.is_empty() || arg.access != param.access {
+        let kind = classify_fast_parameter(compiled_program, parameter, types, program)?;
+        if !arg.path.is_empty() || arg.access != parameter.access {
             return None;
         }
         if kind.is_affine_owned()
@@ -2678,10 +2686,10 @@ pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
         }
         structural_args.push(FastStructuralArg {
             place: arg.place,
-            expected_type: param.structural_type,
+            expected_type: parameter.structural_type,
             required_qualifications: CompiledMachinePoolsBuilder::push_slice(
                 &mut pools.domains,
-                &param.qualifications,
+                &parameter.qualifications,
             ),
             kind,
         });
@@ -2744,11 +2752,11 @@ fn record_field_structural(
     record_type: StructuralTypeId,
     matches_field: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
 ) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
-    let decl = types.get(&record_type)?;
-    if decl.quotient_carrier.is_some() {
+    let declaration = types.get(&record_type)?;
+    if declaration.quotient_carrier.is_some() {
         return None;
     }
-    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return None;
     };
     let field = fields
@@ -2793,11 +2801,11 @@ pub(super) fn plain_scalar_record_fields(
     record_type: StructuralTypeId,
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> Option<VmPoolRange> {
-    let decl = types.get(&record_type)?;
-    if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
+    let declaration = types.get(&record_type)?;
+    if declaration.quotient_carrier.is_some() || declaration.owns_linear_claim {
         return None;
     }
-    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return None;
     };
     let mut result = Vec::with_capacity(fields.len());
@@ -3586,7 +3594,7 @@ pub(super) fn compile_fast_edge(
         terminal_psi::StructuralTypeDeclaration,
     >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_params: &[VmPoolRange],
+    block_scalar_parameters: &[VmPoolRange],
     block_scalar_params_dense: &[bool],
     block_retire_places: &[(VmPoolRange, bool)],
     pools: &mut CompiledMachinePoolsBuilder,
@@ -3600,9 +3608,9 @@ pub(super) fn compile_fast_edge(
     if !block_scalar_params_dense[target_block] {
         return None;
     }
-    let target_decl = &machine.blocks[target_block];
-    if arguments.len() != target_decl.parameters.len()
-        || structural_arguments.len() != target_decl.structural_parameters.len()
+    let target_declaration = &machine.blocks[target_block];
+    if arguments.len() != target_declaration.parameters.len()
+        || structural_arguments.len() != target_declaration.structural_parameters.len()
     {
         return None;
     }
@@ -3615,21 +3623,21 @@ pub(super) fn compile_fast_edge(
         return None;
     }
     let mut rebind_places = Vec::with_capacity(structural_arguments.len());
-    for (arg, param) in structural_arguments
+    for (arg, parameter) in structural_arguments
         .iter()
-        .zip(&target_decl.structural_parameters)
+        .zip(&target_declaration.structural_parameters)
     {
-        let kind = classify_fast_parameter(compiled_program, param, types, program)?;
-        if !arg.path.is_empty() || arg.access != param.access {
+        let kind = classify_fast_parameter(compiled_program, parameter, types, program)?;
+        if !arg.path.is_empty() || arg.access != parameter.access {
             return None;
         }
         rebind_places.push(FastEdgeRebind {
             arg_place: arg.place,
-            param_place: param.place,
-            expected_type: param.structural_type,
+            param_place: parameter.place,
+            expected_type: parameter.structural_type,
             required_qualifications: CompiledMachinePoolsBuilder::push_slice(
                 &mut pools.domains,
-                &param.qualifications,
+                &parameter.qualifications,
             ),
             kind,
         });
@@ -3649,7 +3657,7 @@ pub(super) fn compile_fast_edge(
         }
     }
 
-    let param_slots = block_scalar_params[target_block];
+    let param_slots = block_scalar_parameters[target_block];
     let has_self_rebind = param_slots
         .slice(pools.param_slots.values().as_slice())
         .iter()
@@ -3687,8 +3695,8 @@ pub(super) fn compile_terminator(
         '_,
         terminal_psi::StructuralTypeDeclaration,
     >,
-    find_block_idx: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_params: &[VmPoolRange],
+    find_block_index: &impl Fn(BlockId) -> Option<usize>,
+    block_scalar_parameters: &[VmPoolRange],
     block_scalar_params_dense: &[bool],
     block_retire_places: &[(VmPoolRange, bool)],
     has_primitive_locals: bool,
@@ -3707,8 +3715,8 @@ pub(super) fn compile_terminator(
             compiled_program,
             qual_change_edges,
             types,
-            find_block_idx,
-            block_scalar_params,
+            find_block_index,
+            block_scalar_parameters,
             block_scalar_params_dense,
             block_retire_places,
             pools,

@@ -472,7 +472,7 @@ machine build(builder: @mutable BuildPlan) {
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
     // Validate native builds on both `macos_arm64` and `linux_x86_64` with `--every-validator`.
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -484,17 +484,17 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos-arm64/fp_and_simd_spilling");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let binary_path = scratch.path().join("out-macos-arm64/fp_and_simd_spilling");
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -503,7 +503,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -517,8 +517,8 @@ machine build(builder: @mutable BuildPlan) {
             "expected direct AArch64 str q / ldr q 128-bit SIMD spills in disassembly"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch.path().join("out-linux-x86_64/fp_and_simd_spilling");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let binary_path = scratch.path().join("out-linux-x86_64/fp_and_simd_spilling");
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),

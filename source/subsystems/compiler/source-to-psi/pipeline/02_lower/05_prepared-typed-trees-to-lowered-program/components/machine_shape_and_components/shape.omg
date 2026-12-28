@@ -327,9 +327,9 @@ public machine validate_machine_shape(
         input.structural_type_equations_pending -> STATUS_FOREIGN,
         (input.service_reach_installation_bound || input.service_reach_abstract) && !input.has_conformer_requirement -> STATUS_VIOLATION,
         _ -> {
-            let param_status: u64 = check_shape_parameters(params, input, effective_reading);
-            match param_status != STATUS_OK {
-                true -> param_status,
+            let parameter_status: u64 = check_shape_parameters(params, input, effective_reading);
+            match parameter_status != STATUS_OK {
+                true -> parameter_status,
                 false ->
                     match input.owned_data_count > 0u64 {
                         true -> STATUS_FOREIGN,

@@ -675,8 +675,8 @@ fn build_dispatch_fallback<Op: Clone>(
     for (state_index, &id) in ordered_ids.iter().enumerate() {
         let blk = &blocks[by_id[&id]];
         if !blk.param_locals.is_empty() {
-            let params = cfg.push_dst_locals(blk.param_locals.iter().copied());
-            cfg.block_params.insert(id, params);
+            let parameters = cfg.push_dst_locals(blk.param_locals.iter().copied());
+            cfg.block_params.insert(id, parameters);
         }
         let ops = if blk.ops.is_empty() {
             SliceRange::EMPTY
@@ -1201,7 +1201,7 @@ impl RpoPredecessors {
 fn build_rpo_predecessors<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
-    rpo_pos_by_idx: &[u32],
+    rpo_position_by_index: &[u32],
     order: &[CfgBlockId],
 ) -> RpoPredecessors {
     let n_order = order.len();
@@ -1210,9 +1210,9 @@ fn build_rpo_predecessors<Op>(
     for (u_pos, &u_id) in order.iter().enumerate() {
         for_each_terminator_succ(&blocks[by_id[&u_id]].terminator, |succ| {
             if let Some(&s_idx) = by_id.get(&succ)
-                && rpo_pos_by_idx[s_idx] != NO_INDEX
+                && rpo_position_by_index[s_idx] != NO_INDEX
             {
-                let v_pos = rpo_pos_by_idx[s_idx] as usize;
+                let v_pos = rpo_position_by_index[s_idx] as usize;
                 pred_counts[v_pos] += 1;
                 raw_edges.push((u_pos, v_pos));
             }
@@ -1236,7 +1236,7 @@ fn build_rpo_predecessors<Op>(
 }
 
 fn natural_loop_max_pos(
-    preds: &RpoPredecessors,
+    predecessors: &RpoPredecessors,
     in_loop_stamp: &mut [u32],
     stamp: u32,
     work_stack: &mut Vec<usize>,
@@ -1249,7 +1249,7 @@ fn natural_loop_max_pos(
     work_stack.push(tail_pos);
     let mut max_pos = tail_pos;
     while let Some(cur_pos) = work_stack.pop() {
-        for &pred_pos in preds.preds_of(cur_pos) {
+        for &pred_pos in predecessors.preds_of(cur_pos) {
             // We never expand the header. Reaching an earlier predecessor
             // proves that control can enter the body without passing it.
             if pred_pos < header_pos {
@@ -1271,23 +1271,24 @@ fn natural_loop_max_pos(
 /// operand stack holds the exact types, even for disjoint cycles of different
 /// widths on one edge. Reverse stores consume just these values.
 pub fn emit_parallel_edge_copies(
-    dst_locals: &[(u32, ValType)],
-    src_locals: &[u32],
-    out: &mut Vec<Instruction>,
+    destination_locals: &[(u32, ValType)],
+    source_locals: &[u32],
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    assert_eq!(dst_locals.len(), src_locals.len());
-    let moves = dst_locals
-        .iter()
-        .zip(src_locals)
-        .filter_map(|(&(destination, _), &source)| {
-            (destination != source).then_some((destination, source))
-        });
-    out.extend(
+    assert_eq!(destination_locals.len(), source_locals.len());
+    let moves =
+        destination_locals
+            .iter()
+            .zip(source_locals)
+            .filter_map(|(&(destination, _), &source)| {
+                (destination != source).then_some((destination, source))
+            });
+    output_instructions.extend(
         moves
             .clone()
             .map(|(_, source)| Instruction::LocalGet(source)),
     );
-    out.extend(
+    output_instructions.extend(
         moves
             .rev()
             .map(|(destination, _)| Instruction::LocalSet(destination)),
@@ -1300,7 +1301,7 @@ pub fn emit_structured_cfg<Op>(
     control_flow_graph: &StructuredFunctionCfg<Op>,
     alloc_temp: &mut impl FnMut(ValType) -> u32,
     emit_ops: &mut impl FnMut(&[Op], &mut Vec<Instruction>),
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     let mut label_stack: Vec<CfgLabelId> = Vec::new();
     emit_node(
@@ -1309,7 +1310,7 @@ pub fn emit_structured_cfg<Op>(
         &mut label_stack,
         alloc_temp,
         emit_ops,
-        out,
+        output_instructions,
     );
 }
 
@@ -1355,7 +1356,7 @@ impl DenseSwitch {
         mut self,
         default: u32,
         mut depth: impl FnMut(usize) -> u32,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         for label in &mut self.labels {
             *label = if *label == NO_INDEX {
@@ -1366,10 +1367,10 @@ impl DenseSwitch {
         }
         // Wrapping subtraction maps keys below base to unsigned out-of-range indices.
         if self.base != 0 {
-            out.push(Instruction::I32Const(self.base));
-            out.push(Instruction::I32Sub);
+            output_instructions.push(Instruction::I32Const(self.base));
+            output_instructions.push(Instruction::I32Sub);
         }
-        out.push(Instruction::BrTable {
+        output_instructions.push(Instruction::BrTable {
             labels: self.labels,
             default,
         });
@@ -1382,30 +1383,30 @@ fn emit_switch_arms(
     table: Option<DenseSwitch>,
     keys: impl ExactSizeIterator<Item = i64>,
     scratch: u32,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
     mut arm: impl FnMut(usize, u32, &mut Vec<Instruction>),
 ) {
-    out.push(Instruction::LocalSet(scratch));
+    output_instructions.push(Instruction::LocalSet(scratch));
     if let Some(table) = table {
         let count = keys.len();
         for _ in 0..=count {
-            out.push(Instruction::Block(BlockType::Empty));
+            output_instructions.push(Instruction::Block(BlockType::Empty));
         }
-        out.push(Instruction::LocalGet(scratch));
-        table.emit(count as u32, |index| index as u32, out);
+        output_instructions.push(Instruction::LocalGet(scratch));
+        table.emit(count as u32, |index| index as u32, output_instructions);
         for index in 0..count {
-            out.push(Instruction::End);
-            arm(index, (count - index) as u32, out);
+            output_instructions.push(Instruction::End);
+            arm(index, (count - index) as u32, output_instructions);
         }
-        out.push(Instruction::End);
+        output_instructions.push(Instruction::End);
     } else {
         for (index, key) in keys.enumerate() {
-            out.push(Instruction::LocalGet(scratch));
-            out.push(Instruction::I32Const(key as i32));
-            out.push(Instruction::I32Eq);
-            out.push(Instruction::If(BlockType::Empty));
-            arm(index, 1, out);
-            out.push(Instruction::End);
+            output_instructions.push(Instruction::LocalGet(scratch));
+            output_instructions.push(Instruction::I32Const(key as i32));
+            output_instructions.push(Instruction::I32Eq);
+            output_instructions.push(Instruction::If(BlockType::Empty));
+            arm(index, 1, output_instructions);
+            output_instructions.push(Instruction::End);
         }
     }
 }
@@ -1416,34 +1417,55 @@ fn emit_node<Op>(
     label_stack: &mut Vec<CfgLabelId>,
     alloc_temp: &mut impl FnMut(ValType) -> u32,
     emit_ops: &mut impl FnMut(&[Op], &mut Vec<Instruction>),
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match node {
         StructuredNode::Seq(items) => {
             for &item in items.slice(&cfg.nodes) {
-                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
+                emit_node(
+                    cfg,
+                    item,
+                    label_stack,
+                    alloc_temp,
+                    emit_ops,
+                    output_instructions,
+                );
             }
         }
         StructuredNode::Block { label, body } => {
-            out.push(Instruction::Block(BlockType::Empty));
+            output_instructions.push(Instruction::Block(BlockType::Empty));
             label_stack.push(label);
             for &item in body.slice(&cfg.nodes) {
-                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
+                emit_node(
+                    cfg,
+                    item,
+                    label_stack,
+                    alloc_temp,
+                    emit_ops,
+                    output_instructions,
+                );
             }
             label_stack.pop();
-            out.push(Instruction::End);
+            output_instructions.push(Instruction::End);
         }
         StructuredNode::Loop { label, body } => {
-            out.push(Instruction::Loop(BlockType::Empty));
+            output_instructions.push(Instruction::Loop(BlockType::Empty));
             label_stack.push(label);
             for &item in body.slice(&cfg.nodes) {
-                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
+                emit_node(
+                    cfg,
+                    item,
+                    label_stack,
+                    alloc_temp,
+                    emit_ops,
+                    output_instructions,
+                );
             }
             label_stack.pop();
-            out.push(Instruction::End);
+            output_instructions.push(Instruction::End);
         }
         StructuredNode::BasicBlockOps(ops) => {
-            emit_ops(ops.slice(&cfg.ops), out);
+            emit_ops(ops.slice(&cfg.ops), output_instructions);
         }
         StructuredNode::EdgeCopyAndBranch {
             dst_locals,
@@ -1453,10 +1475,10 @@ fn emit_node<Op>(
             emit_parallel_edge_copies(
                 dst_locals.slice(&cfg.dst_locals),
                 src_locals.slice(&cfg.src_locals),
-                out,
+                output_instructions,
             );
             if target.0 != usize::MAX {
-                out.push(Instruction::Br(br_depth(label_stack, target)));
+                output_instructions.push(Instruction::Br(br_depth(label_stack, target)));
             }
         }
         StructuredNode::BranchCond {
@@ -1483,52 +1505,52 @@ fn emit_node<Op>(
             let then_falls_through = then_target.0 == usize::MAX;
             let else_falls_through = else_target.0 == usize::MAX;
 
-            emit_ops(cond_ops.slice(&cfg.ops), out);
+            emit_ops(cond_ops.slice(&cfg.ops), output_instructions);
             if then_falls_through {
-                out.push(Instruction::I32Eqz);
+                output_instructions.push(Instruction::I32Eqz);
                 if !else_has_copies {
-                    out.push(Instruction::BrIf(br_depth(label_stack, else_target)));
+                    output_instructions.push(Instruction::BrIf(br_depth(label_stack, else_target)));
                 } else {
-                    out.push(Instruction::If(BlockType::Empty));
+                    output_instructions.push(Instruction::If(BlockType::Empty));
                     label_stack.push(CfgLabelId(usize::MAX - 1));
-                    emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
-                    out.push(Instruction::Br(br_depth(label_stack, else_target)));
+                    emit_parallel_edge_copies(else_dst_slice, else_src_slice, output_instructions);
+                    output_instructions.push(Instruction::Br(br_depth(label_stack, else_target)));
                     label_stack.pop();
-                    out.push(Instruction::End);
+                    output_instructions.push(Instruction::End);
                 }
-                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, output_instructions);
             } else if else_falls_through {
                 if !then_has_copies {
-                    out.push(Instruction::BrIf(br_depth(label_stack, then_target)));
+                    output_instructions.push(Instruction::BrIf(br_depth(label_stack, then_target)));
                 } else {
-                    out.push(Instruction::If(BlockType::Empty));
+                    output_instructions.push(Instruction::If(BlockType::Empty));
                     label_stack.push(CfgLabelId(usize::MAX - 1));
-                    emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
-                    out.push(Instruction::Br(br_depth(label_stack, then_target)));
+                    emit_parallel_edge_copies(then_dst_slice, then_src_slice, output_instructions);
+                    output_instructions.push(Instruction::Br(br_depth(label_stack, then_target)));
                     label_stack.pop();
-                    out.push(Instruction::End);
+                    output_instructions.push(Instruction::End);
                 }
-                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, output_instructions);
             } else if !then_has_copies {
-                out.push(Instruction::BrIf(br_depth(label_stack, then_target)));
-                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
-                out.push(Instruction::Br(br_depth(label_stack, else_target)));
+                output_instructions.push(Instruction::BrIf(br_depth(label_stack, then_target)));
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, output_instructions);
+                output_instructions.push(Instruction::Br(br_depth(label_stack, else_target)));
             } else if !else_has_copies {
-                out.push(Instruction::I32Eqz);
-                out.push(Instruction::BrIf(br_depth(label_stack, else_target)));
-                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
-                out.push(Instruction::Br(br_depth(label_stack, then_target)));
+                output_instructions.push(Instruction::I32Eqz);
+                output_instructions.push(Instruction::BrIf(br_depth(label_stack, else_target)));
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, output_instructions);
+                output_instructions.push(Instruction::Br(br_depth(label_stack, then_target)));
             } else {
-                out.push(Instruction::If(BlockType::Empty));
+                output_instructions.push(Instruction::If(BlockType::Empty));
                 // Push a dummy label so `br_depth` accounts for the enclosing `if` frame's +1 depth.
                 label_stack.push(CfgLabelId(usize::MAX - 1));
-                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
-                out.push(Instruction::Br(br_depth(label_stack, then_target)));
-                out.push(Instruction::Else);
-                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
-                out.push(Instruction::Br(br_depth(label_stack, else_target)));
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, output_instructions);
+                output_instructions.push(Instruction::Br(br_depth(label_stack, then_target)));
+                output_instructions.push(Instruction::Else);
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, output_instructions);
+                output_instructions.push(Instruction::Br(br_depth(label_stack, else_target)));
                 label_stack.pop();
-                out.push(Instruction::End);
+                output_instructions.push(Instruction::End);
             }
         }
         StructuredNode::SwitchTable {
@@ -1538,7 +1560,7 @@ fn emit_node<Op>(
             default_src,
             default_target,
         } => {
-            emit_ops(scrutinee_ops.slice(&cfg.ops), out);
+            emit_ops(scrutinee_ops.slice(&cfg.ops), output_instructions);
             let cases = cases.slice(&cfg.switch_cases);
             let keys = cases.iter().map(|case| case.key);
             let table = DenseSwitch::plan(keys.clone());
@@ -1552,7 +1574,7 @@ fn emit_node<Op>(
                 table.emit(
                     br_depth(label_stack, default_target),
                     |index| br_depth(label_stack, cases[index].target),
-                    out,
+                    output_instructions,
                 );
                 return;
             }
@@ -1560,15 +1582,15 @@ fn emit_node<Op>(
                 table,
                 keys,
                 alloc_temp(ValType::I32),
-                out,
-                |index, remaining, out| {
+                output_instructions,
+                |index, remaining, output_instructions| {
                     let case = cases[index];
                     emit_parallel_edge_copies(
                         case.dst_locals.slice(&cfg.dst_locals),
                         case.src_locals.slice(&cfg.src_locals),
-                        out,
+                        output_instructions,
                     );
-                    out.push(Instruction::Br(
+                    output_instructions.push(Instruction::Br(
                         br_depth(label_stack, case.target) + remaining,
                     ));
                 },
@@ -1576,9 +1598,9 @@ fn emit_node<Op>(
             emit_parallel_edge_copies(
                 default_dst.slice(&cfg.dst_locals),
                 default_src.slice(&cfg.src_locals),
-                out,
+                output_instructions,
             );
-            out.push(Instruction::Br(br_depth(label_stack, default_target)));
+            output_instructions.push(Instruction::Br(br_depth(label_stack, default_target)));
         }
         StructuredNode::DispatchLoop {
             dispatch_local,
@@ -1589,53 +1611,59 @@ fn emit_node<Op>(
                 return;
             }
             // Start at state 0 (entry block).
-            out.push(Instruction::I32Const(0));
-            out.push(Instruction::LocalSet(dispatch_local));
+            output_instructions.push(Instruction::I32Const(0));
+            output_instructions.push(Instruction::LocalSet(dispatch_local));
 
             // loop $disp
-            out.push(Instruction::Loop(BlockType::Empty));
+            output_instructions.push(Instruction::Loop(BlockType::Empty));
             let arm_count = blocks.len();
             // Open (n) nested blocks: the default already selects the final state.
             for _ in 0..arm_count {
-                out.push(Instruction::Block(BlockType::Empty));
+                output_instructions.push(Instruction::Block(BlockType::Empty));
             }
-            out.push(Instruction::LocalGet(dispatch_local));
-            out.push(Instruction::BrTable {
+            output_instructions.push(Instruction::LocalGet(dispatch_local));
+            output_instructions.push(Instruction::BrTable {
                 labels: (0..(arm_count - 1) as u32).collect(),
                 default: (arm_count - 1) as u32,
             });
             for (arm_index, &arm) in blocks.iter().enumerate() {
-                out.push(Instruction::End); // Close block #i
-                emit_ops(arm.ops.slice(&cfg.ops), out);
+                output_instructions.push(Instruction::End); // Close block #i
+                emit_ops(arm.ops.slice(&cfg.ops), output_instructions);
                 // Inside loop, depth to $disp is `(n - 1 - i)` + any `if` nesting!
                 let base_loop_depth = (arm_count - 1 - arm_index) as u32;
                 match arm.terminator {
                     DispatchTerminator::Goto(edge) => {
-                        emit_dispatch_edge_jump(cfg, edge, base_loop_depth, dispatch_local, out);
+                        emit_dispatch_edge_jump(
+                            cfg,
+                            edge,
+                            base_loop_depth,
+                            dispatch_local,
+                            output_instructions,
+                        );
                     }
                     DispatchTerminator::Branch {
                         cond_ops,
                         then_edge,
                         else_edge,
                     } => {
-                        emit_ops(cond_ops.slice(&cfg.ops), out);
-                        out.push(Instruction::If(BlockType::Empty));
+                        emit_ops(cond_ops.slice(&cfg.ops), output_instructions);
+                        output_instructions.push(Instruction::If(BlockType::Empty));
                         emit_dispatch_edge_jump(
                             cfg,
                             then_edge,
                             base_loop_depth + 1,
                             dispatch_local,
-                            out,
+                            output_instructions,
                         );
-                        out.push(Instruction::Else);
+                        output_instructions.push(Instruction::Else);
                         emit_dispatch_edge_jump(
                             cfg,
                             else_edge,
                             base_loop_depth + 1,
                             dispatch_local,
-                            out,
+                            output_instructions,
                         );
-                        out.push(Instruction::End);
+                        output_instructions.push(Instruction::End);
                     }
                     DispatchTerminator::Switch {
                         scrutinee_ops,
@@ -1643,21 +1671,21 @@ fn emit_node<Op>(
                         default_edge,
                     } => {
                         let scrut = alloc_temp(ValType::I32);
-                        emit_ops(scrutinee_ops.slice(&cfg.ops), out);
+                        emit_ops(scrutinee_ops.slice(&cfg.ops), output_instructions);
                         let cases = cases.slice(&cfg.dispatch_cases);
                         let keys = cases.iter().map(|case| case.0);
                         emit_switch_arms(
                             DenseSwitch::plan(keys.clone()),
                             keys,
                             scrut,
-                            out,
-                            |index, remaining, out| {
+                            output_instructions,
+                            |index, remaining, output_instructions| {
                                 emit_dispatch_edge_jump(
                                     cfg,
                                     cases[index].1,
                                     base_loop_depth + remaining,
                                     dispatch_local,
-                                    out,
+                                    output_instructions,
                                 );
                             },
                         );
@@ -1666,15 +1694,15 @@ fn emit_node<Op>(
                             default_edge,
                             base_loop_depth,
                             dispatch_local,
-                            out,
+                            output_instructions,
                         );
                     }
                     DispatchTerminator::Terminal(ops) => {
-                        emit_ops(ops.slice(&cfg.ops), out);
+                        emit_ops(ops.slice(&cfg.ops), output_instructions);
                     }
                 }
             }
-            out.push(Instruction::End); // Close loop $disp
+            output_instructions.push(Instruction::End); // Close loop $disp
         }
     }
 }
@@ -1684,7 +1712,7 @@ fn emit_dispatch_edge_jump<Op>(
     edge: DispatchEdge,
     loop_depth: u32,
     dispatch_local: u32,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     let destination = cfg
         .block_params
@@ -1692,11 +1720,15 @@ fn emit_dispatch_edge_jump<Op>(
         .copied()
         .unwrap_or(SliceRange::EMPTY)
         .slice(&cfg.dst_locals);
-    emit_parallel_edge_copies(destination, edge.arg_locals.slice(&cfg.src_locals), out);
+    emit_parallel_edge_copies(
+        destination,
+        edge.arg_locals.slice(&cfg.src_locals),
+        output_instructions,
+    );
     let next_state = cfg.block_state_ids[&edge.target];
-    out.push(Instruction::I32Const(next_state as i32));
-    out.push(Instruction::LocalSet(dispatch_local));
-    out.push(Instruction::Br(loop_depth));
+    output_instructions.push(Instruction::I32Const(next_state as i32));
+    output_instructions.push(Instruction::LocalSet(dispatch_local));
+    output_instructions.push(Instruction::Br(loop_depth));
 }
 
 fn find_leftmost_position(parent: &mut [u32], mut node: u32) -> u32 {
@@ -1886,14 +1918,14 @@ mod tests {
 
     #[test]
     fn parallel_edge_copies_snapshot_cycles_fanout_and_elide_identity() {
-        let dst = [
+        let destination = [
             (0, ValType::I32),
             (1, ValType::I32),
             (2, ValType::I32),
             (3, ValType::I32),
         ];
         let mut out = Vec::new();
-        emit_parallel_edge_copies(&dst, &[1, 0, 2, 0], &mut out);
+        emit_parallel_edge_copies(&destination, &[1, 0, 2, 0], &mut out);
         assert_eq!(
             out,
             [

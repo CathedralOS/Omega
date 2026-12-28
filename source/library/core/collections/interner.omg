@@ -1,5 +1,5 @@
-use collections/byte_observation.omg as byte_obs;
-use collections/slice.omg as slice_ops;
+use collections/byte_observation.omg;
+use collections/slice.omg as slice_operations;
 use cryptography/siphash.omg;
 use types/option.omg;
 use collections/dense.omg;
@@ -144,13 +144,13 @@ machine hash(
         terminates by bytes.length - index
         requires bytes.length >= 32u64 && index <= bytes.length - 32u64
     {
-        let m0: u64 = (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
+        let m0: u64 = (state ^ |byte_observation|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
         let s1: u64 = m0 ^ (m0 >> 32u64);
-        let m1: u64 = (s1 ^ |byte_obs|::load_u64_le(bytes, index + 8u64)) *% 11400714819323198485u64;
+        let m1: u64 = (s1 ^ |byte_observation|::load_u64_le(bytes, index + 8u64)) *% 11400714819323198485u64;
         let s2: u64 = m1 ^ (m1 >> 32u64);
-        let m2: u64 = (s2 ^ |byte_obs|::load_u64_le(bytes, index + 16u64)) *% 11400714819323198485u64;
+        let m2: u64 = (s2 ^ |byte_observation|::load_u64_le(bytes, index + 16u64)) *% 11400714819323198485u64;
         let s3: u64 = m2 ^ (m2 >> 32u64);
-        let m3: u64 = (s3 ^ |byte_obs|::load_u64_le(bytes, index + 24u64)) *% 11400714819323198485u64;
+        let m3: u64 = (s3 ^ |byte_observation|::load_u64_le(bytes, index + 24u64)) *% 11400714819323198485u64;
         hash(bytes, index + 32u64, m3 ^ (m3 >> 32u64))
     }
 
@@ -163,7 +163,7 @@ machine hash(
         terminates by bytes.length - index
         requires bytes.length - index >= 8u64
     {
-        let mixed: u64 = (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
+        let mixed: u64 = (state ^ |byte_observation|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
         hash(bytes, index + 8u64, mixed ^ (mixed >> 32u64))
     }
 
@@ -176,7 +176,7 @@ machine hash(
         terminates by bytes.length - index
         requires bytes.length - index >= 4u64
     {
-        let mixed: u64 = (state ^ (|byte_obs|::load_u32_le(bytes, index) as u64)) *% 11400714819323198485u64;
+        let mixed: u64 = (state ^ (|byte_observation|::load_u32_le(bytes, index) as u64)) *% 11400714819323198485u64;
         hash(bytes, index + 4u64, mixed ^ (mixed >> 32u64))
     }
 }
@@ -191,7 +191,7 @@ machine matches_key(
         true -> {
             let span: Span = spans[index];
             match span.start <= span.end && span.end <= keys.length && span.end - span.start == key.length {
-                true -> |slice_ops|::bytes_equal(@keys[span.start..span.end], key),
+                true -> |slice_operations|::bytes_equal(@keys[span.start..span.end], key),
                 _ -> false
             }
         },
@@ -312,7 +312,7 @@ machine store(
 )
     requires offset <= bytes.length, key.length <= bytes.length - offset
 {
-    _ = |slice_ops|::copy_bytes_range(key, bytes, 0u64, offset, key.length);
+    _ = |slice_operations|::copy_bytes_range(key, bytes, 0u64, offset, key.length);
 }
 
 // Probe before checking capacity so duplicates succeed even when storage is full.

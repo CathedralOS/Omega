@@ -149,10 +149,13 @@ machine merge_sorted_intervals_loop(
                     merge_sorted_intervals_loop(intervals, byte_length, index + 1u64, 1u64)
                 },
                 _ -> {
-                    let prev: ByteInterval = intervals[written - 1u64];
-                    match current.start <= prev.end {
+                    let previous: ByteInterval = intervals[written - 1u64];
+                    match current.start <= previous.end {
                         true -> {
-                            intervals[written - 1u64] = ByteInterval { start: prev.start, end: max_u32(prev.end, current.end) };
+                            intervals[written - 1u64] = ByteInterval {
+                                start: previous.start,
+                                end: max_u32(previous.end, current.end)
+                            };
                             merge_sorted_intervals_loop(intervals, byte_length, index + 1u64, written)
                         },
                         _ -> {
@@ -395,29 +398,29 @@ machine collect_group_intervals(
 
 machine emit_expanded_group(
     scratch: @[ByteInterval],
-    group_len: u64,
+    group_length: u64,
     stride: u32,
-    rep_len: u64,
+    rep_length: u64,
     index: u64,
-    out: @mutable [ByteInterval],
-    out_written: u64
+    output: @mutable [ByteInterval],
+    output_written: u64
 ) -> CoverageResult
-    requires group_len <= scratch.length && index <= group_len && out_written <= out.length
-    ensures result.count <= out.length
-    terminates by group_len - index
+    requires group_length <= scratch.length && index <= group_length && output_written <= output.length
+    ensures result.count <= output.length
+    terminates by group_length - index
 {
-    let outcome: CoverageResult = match index < group_len {
+    let outcome: CoverageResult = match index < group_length {
         true -> {
-            let exp: ByteInterval = expand_repetition_interval(scratch[index], stride, rep_len);
-            match exp.start <= exp.end && out_written < out.length {
+            let exp: ByteInterval = expand_repetition_interval(scratch[index], stride, rep_length);
+            match exp.start <= exp.end && output_written < output.length {
                 true -> {
-                    out[out_written] = exp;
-                    emit_expanded_group(scratch, group_len, stride, rep_len, index + 1u64, out, out_written + 1u64)
+                    output[output_written] = exp;
+                    emit_expanded_group(scratch, group_length, stride, rep_length, index + 1u64, output, output_written + 1u64)
                 },
-                _ -> CoverageResult { ok: false, count: out_written }
+                _ -> CoverageResult { ok: false, count: output_written }
             }
         },
-        _ -> CoverageResult { ok: true, count: out_written }
+        _ -> CoverageResult { ok: true, count: output_written }
     };
     outcome
 }
@@ -427,36 +430,44 @@ machine process_groups_loop(
     byte_length: u64,
     index: u64,
     scratch: @mutable [ByteInterval],
-    out: @mutable [ByteInterval],
-    out_written: u64
+    output: @mutable [ByteInterval],
+    output_written: u64
 ) -> CoverageResult
-    requires byte_length <= rows.length && index <= byte_length && out_written <= out.length
-    ensures result.count <= out.length
+    requires byte_length <= rows.length && index <= byte_length && output_written <= output.length
+    ensures result.count <= output.length
     terminates by byte_length - index
 {
     let outcome: CoverageResult = match index < byte_length {
         true -> {
             let head: PrefixRepetitionRow = rows[index];
-            let next_idx: u64 = find_group_end(rows, byte_length, index, index + 1u64);
+            let next_index: u64 = find_group_end(rows, byte_length, index, index + 1u64);
             match head.rep_length == 0u64 {
-                true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, out_written),
+                true -> process_groups_loop(rows, byte_length, next_index, scratch, output, output_written),
                 _ -> {
-                    let collected: CoverageResult = collect_group_intervals(rows, next_idx, index, scratch, 0u64);
+                    let collected: CoverageResult = collect_group_intervals(rows, next_index, index, scratch, 0u64);
                     match collected.ok {
                         true -> {
                             let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
-                            let emitted: CoverageResult = emit_expanded_group(scratch, merged_group, head.byte_stride, head.rep_length, 0u64, out, out_written);
+                            let emitted: CoverageResult = emit_expanded_group(
+                                scratch,
+                                merged_group,
+                                head.byte_stride,
+                                head.rep_length,
+                                0u64,
+                                output,
+                                output_written
+                            );
                             match emitted.ok {
-                                true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, emitted.count),
+                                true -> process_groups_loop(rows, byte_length, next_index, scratch, output, emitted.count),
                                 _ -> emitted
                             }
                         },
-                        _ -> CoverageResult { ok: false, count: out_written }
+                        _ -> CoverageResult { ok: false, count: output_written }
                     }
                 }
             }
         },
-        _ -> CoverageResult { ok: true, count: out_written }
+        _ -> CoverageResult { ok: true, count: output_written }
     };
     outcome
 }

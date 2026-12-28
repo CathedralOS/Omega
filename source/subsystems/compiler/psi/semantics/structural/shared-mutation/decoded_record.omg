@@ -84,11 +84,11 @@ machine sift_down_field_row(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match rows[left_child].field_id < rows[right_child].field_id {
                         true -> right_child,
                         false -> left_child
@@ -223,15 +223,15 @@ machine evaluate(
     let outcome: u8 = match {
         !left.ok || !right.ok || operation > CMP_GE -> DECODED_UNSUPPORTED,
         _ -> {
-            let lhs: DecodedInteger = left.value;
-            let rhs: DecodedInteger = right.value;
-            let neg_l: bool8 = lhs.negative && lhs.magnitude != 0;
-            let neg_r: bool8 = rhs.negative && rhs.magnitude != 0;
-            let equal: bool8 = neg_l == neg_r && lhs.magnitude == rhs.magnitude;
+            let decoded_integer: DecodedInteger = left.value;
+            let decoded_integer_2: DecodedInteger = right.value;
+            let neg_l: bool8 = decoded_integer.negative && decoded_integer.magnitude != 0;
+            let neg_r: bool8 = decoded_integer_2.negative && decoded_integer_2.magnitude != 0;
+            let equal: bool8 = neg_l == neg_r && decoded_integer.magnitude == decoded_integer_2.magnitude;
             let less: bool8 = match {
                 neg_l != neg_r -> neg_l,
-                neg_l -> lhs.magnitude > rhs.magnitude,
-                _ -> lhs.magnitude < rhs.magnitude
+                neg_l -> decoded_integer.magnitude > decoded_integer_2.magnitude,
+                _ -> decoded_integer.magnitude < decoded_integer_2.magnitude
             };
             let holds: bool8 = (operation == CMP_EQ && equal) || (operation == CMP_NE && !equal) || (operation == CMP_LT && less) || (operation == CMP_LE
                 && (less || equal)) || (operation == CMP_GT && !less && !equal) || (operation == CMP_GE && !less);

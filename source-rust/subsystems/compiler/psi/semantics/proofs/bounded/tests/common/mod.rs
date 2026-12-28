@@ -51,8 +51,12 @@ pub(crate) fn apply(
     arena.insert(Term::Apply { function, argument })
 }
 
-pub(crate) fn apps(arena: &mut TermArena, mut head: TermHandle, args: &[TermHandle]) -> TermHandle {
-    for &arg in args {
+pub(crate) fn apps(
+    arena: &mut TermArena,
+    mut head: TermHandle,
+    arguments: &[TermHandle],
+) -> TermHandle {
+    for &arg in arguments {
         head = apply(arena, head, arg);
     }
     head
@@ -215,30 +219,30 @@ pub(crate) fn nat_succ_declarations(arena: &mut TermArena) -> Vec<Declaration> {
 /// - `base + 2`: `cons : Π(e : Elem). Π(n : Nat). Π(t : Vec n). Vec (succN n)`
 /// - `base + 3`: `Vec.rec`
 pub(crate) fn declare_vector_family(arena: &mut TermArena, base: u32) -> Vec<Declaration> {
-    let nat_ty = nat(arena);
+    let natural_number_type = nat(arena);
     let type0 = type_sort(arena, 0);
-    let vec_ty = pi(arena, nat_ty, type0);
+    let vec_type = pi(arena, natural_number_type, type0);
 
     let vec_c = constant(arena, base, Vec::new());
     let zero = nat_zero(arena);
-    let nil_ty = apply(arena, vec_c, zero);
+    let nil_type = apply(arena, vec_c, zero);
 
     // `Π(e : Elem). Π(n : Nat). Π(t : Vec n). Vec (succN n)`
-    let elem_ty = elem(arena);
-    let tail_ty = {
+    let element_type = elem(arena);
+    let tail_type = {
         let n = variable(arena, 0);
         apply(arena, vec_c, n)
     };
-    let result_ty = {
+    let result_type = {
         let n = variable(arena, 1);
         let succ_n = nat_succ(arena, n);
         apply(arena, vec_c, succ_n)
     };
-    let over_tail = pi(arena, tail_ty, result_ty);
-    let over_n = pi(arena, nat_ty, over_tail);
-    let cons_ty = pi(arena, elem_ty, over_n);
+    let over_tail = pi(arena, tail_type, result_type);
+    let over_n = pi(arena, natural_number_type, over_tail);
+    let cons_type = pi(arena, element_type, over_n);
 
-    declare_inductive_family(arena, base, 0, 0, vec_ty, &[nil_ty, cons_ty])
+    declare_inductive_family(arena, base, 0, 0, vec_type, &[nil_type, cons_type])
 }
 
 /// Infer `term`'s type and require the type-mismatch family.

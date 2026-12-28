@@ -18,11 +18,11 @@ public machine run_dyld_linking_test<const Test: DyldLinkingTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -31,33 +31,33 @@ machine require_true(
 }
 
 machine put_le_u32(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 )
-    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
 {
-    buf[offset] = (value & 0xffu32) as u8;
-    buf[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
-    buf[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
-    buf[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+    buffer[offset] = (value & 0xffu32) as u8;
+    buffer[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    buffer[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    buffer[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
 }
 
 machine put_le_u64(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 )
-    requires buf.length >= 8u64 && offset <= buf.length - 8u64
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
 {
-    buf[offset] = (value & 0xffu64) as u8;
-    buf[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
-    buf[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
-    buf[offset + 3u64] = ((value >> 24u64) & 0xffu64) as u8;
-    buf[offset + 4u64] = ((value >> 32u64) & 0xffu64) as u8;
-    buf[offset + 5u64] = ((value >> 40u64) & 0xffu64) as u8;
-    buf[offset + 6u64] = ((value >> 48u64) & 0xffu64) as u8;
-    buf[offset + 7u64] = ((value >> 56u64) & 0xffu64) as u8;
+    buffer[offset] = (value & 0xffu64) as u8;
+    buffer[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
+    buffer[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
+    buffer[offset + 3u64] = ((value >> 24u64) & 0xffu64) as u8;
+    buffer[offset + 4u64] = ((value >> 32u64) & 0xffu64) as u8;
+    buffer[offset + 5u64] = ((value >> 40u64) & 0xffu64) as u8;
+    buffer[offset + 6u64] = ((value >> 48u64) & 0xffu64) as u8;
+    buffer[offset + 7u64] = ((value >> 56u64) & 0xffu64) as u8;
 }
 
 machine init_lib_pool(
@@ -114,20 +114,20 @@ machine emit_load_dylibs(
 }
 
 machine copy_bytes(
-    dst: @mutable [u8],
-    dst_off: u64,
-    src: @[u8],
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
     count: u64,
     cursor: u64
 )
-    requires cursor <= count && count <= src.length && dst_off <= dst.length && count <= dst.length - dst_off
+    requires cursor <= count && count <= source.length && destination_offset <= destination.length && count <= destination.length - destination_offset
     terminates by count - cursor
 {
     match cursor >= count {
         true -> {},
         false -> {
-            dst[dst_off + cursor] = src[cursor];
-            copy_bytes(dst, dst_off, src, count, cursor + 1u64)
+            destination[destination_offset + cursor] = source[cursor];
+            copy_bytes(destination, destination_offset, source, count, cursor + 1u64)
         }
     };
 }
@@ -140,10 +140,10 @@ public machine test_macho_uleb_dylib_binding_and_loader_fixups()
     mutable pool: [u8; 104];
     mutable lib_spans: [|mimp|::TextSpan; 18];
     init_lib_pool(@mutable pool[..], @mutable lib_spans[..], 0u64);
-    let sym_base: u64 = 72u64;
-    pool[sym_base] = 0x5fu8; // '_'
-    pool[sym_base + 1u64] = 0x66u8; // 'f'
-    let sym_span: |mimp|::TextSpan = |mimp|::TextSpan { start: sym_base, len: 2u64 };
+    let symbol_base: u64 = 72u64;
+    pool[symbol_base] = 0x5fu8; // '_'
+    pool[symbol_base + 1u64] = 0x66u8; // 'f'
+    let symbol_span: |mimp|::TextSpan = |mimp|::TextSpan { start: symbol_base, len: 2u64 };
 
     mutable roster: [|mimp|::TextSpan; 18];
     let plan: |mimp|::DylibPlanResult = |mimp|::plan_macho_dylib_roster_unbounded(@pool[..], lib_spans[0u64], @lib_spans[1u64..18u64], @mutable roster[..]);
@@ -155,43 +155,43 @@ public machine test_macho_uleb_dylib_binding_and_loader_fixups()
     // 2. Encode ordinals 15 (IMM 0x1f), 16 (ULEB 0x20 0x10), and 18 (ULEB 0x20 0x12).
     let thunks: [|mimp|::MachoImportThunkSpecU32; 3] = [
         |mimp|::MachoImportThunkSpecU32 {
-            symbol: sym_span,
-            bind_symbol: sym_span,
+            symbol: symbol_span,
+            bind_symbol: symbol_span,
             text_offset: 0u64,
             data_offset: 0u64,
             library: lib_spans[14u64],
             dylib_ordinal: 15u32
         },
         |mimp|::MachoImportThunkSpecU32 {
-            symbol: sym_span,
-            bind_symbol: sym_span,
+            symbol: symbol_span,
+            bind_symbol: symbol_span,
             text_offset: 12u64,
             data_offset: 8u64,
             library: lib_spans[15u64],
             dylib_ordinal: 16u32
         },
         |mimp|::MachoImportThunkSpecU32 {
-            symbol: sym_span,
-            bind_symbol: sym_span,
+            symbol: symbol_span,
+            bind_symbol: symbol_span,
             text_offset: 24u64,
             data_offset: 16u64,
             library: lib_spans[17u64],
             dylib_ordinal: 18u32
         }
     ];
-    mutable bind_buf: [u8; 64];
-    let enc: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info_u32(@pool[..], @thunks[..], 0u8, @mutable bind_buf[..]);
+    mutable bind_buffer: [u8; 64];
+    let encoding_result: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info_u32(@pool[..], @thunks[..], 0u8, @mutable bind_buffer[..]);
     // Entry 0 (ord 15): 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 = 9 bytes
     // Entry 1 (ord 16): 2 + 1 + 2 + 1 + 1 + 1 + 1 + 1 = 10 bytes
     // Entry 2 (ord 18): 2 + 1 + 2 + 1 + 1 + 1 + 1 + 1 = 10 bytes + 1 DONE = 30 bytes
-    require_true(enc.status == |mimp|::IMPORT_OK && enc.bytes_written == 30u64);
-    require_true(bind_buf[0u64] == 0x1fu8);
-    require_true(bind_buf[9u64] == 0x20u8 && bind_buf[10u64] == 0x10u8);
-    require_true(bind_buf[19u64] == 0x20u8 && bind_buf[20u64] == 0x12u8);
+    require_true(encoding_result.status == |mimp|::IMPORT_OK && encoding_result.bytes_written == 30u64);
+    require_true(bind_buffer[0u64] == 0x1fu8);
+    require_true(bind_buffer[9u64] == 0x20u8 && bind_buffer[10u64] == 0x10u8);
+    require_true(bind_buffer[19u64] == 0x20u8 && bind_buffer[20u64] == 0x12u8);
 
     // Negative: ordinal 0 rejected by encode_macho_bind_info_u32.
-    let bad_ord_thunk: [|mimp|::MachoImportThunkSpecU32; 1] = [|mimp|::MachoImportThunkSpecU32 { symbol: sym_span, bind_symbol: sym_span, text_offset: 0u64, data_offset: 0u64, library: lib_spans[0u64], dylib_ordinal: 0u32 }];
-    require_true(|mimp|::encode_macho_bind_info_u32(@pool[..], @bad_ord_thunk[..], 0u8, @mutable bind_buf[..]).status == |mimp|::IMPORT_ERR_BAD_ORDINAL);
+    let bad_ord_thunk: [|mimp|::MachoImportThunkSpecU32; 1] = [|mimp|::MachoImportThunkSpecU32 { symbol: symbol_span, bind_symbol: symbol_span, text_offset: 0u64, data_offset: 0u64, library: lib_spans[0u64], dylib_ordinal: 0u32 }];
+    require_true(|mimp|::encode_macho_bind_info_u32(@pool[..], @bad_ord_thunk[..], 0u8, @mutable bind_buffer[..]).status == |mimp|::IMPORT_ERR_BAD_ORDINAL);
 
     // 3. Build minimal 18-dylib Mach-O image with LC_SEGMENT_64("__DATA", seg 0),
     // LC_SEGMENT_64("__LINKEDIT"), 18 LC_LOAD_DYLIB, LC_DYLD_INFO_ONLY, LC_CODE_SIGNATURE.
@@ -232,7 +232,7 @@ public machine test_macho_uleb_dylib_binding_and_loader_fixups()
     put_le_u32(@mutable image[..], 804u64, 16u32);
     put_le_u32(@mutable image[..], 808u64, 848u32);
 
-    copy_bytes(@mutable image[..], 816u64, @bind_buf[..], 30u64, 0u64);
+    copy_bytes(@mutable image[..], 816u64, @bind_buffer[..], 30u64, 0u64);
 
     mutable final_data: [u8; 24];
     let empty_rebases: [|mfix|::MachoRebasePointer; 0] = [];
@@ -240,17 +240,17 @@ public machine test_macho_uleb_dylib_binding_and_loader_fixups()
         |mfix|::MachoImportPointer {
             data_offset: 0u64,
             install_name: lib_spans[14u64],
-            symbol: sym_span
+            symbol: symbol_span
         },
         |mfix|::MachoImportPointer {
             data_offset: 8u64,
             install_name: lib_spans[15u64],
-            symbol: sym_span
+            symbol: symbol_span
         },
         |mfix|::MachoImportPointer {
             data_offset: 16u64,
             install_name: lib_spans[17u64],
-            symbol: sym_span
+            symbol: symbol_span
         }
     ];
     mutable dylib_scratch: [|mimp|::TextSpan; 18];

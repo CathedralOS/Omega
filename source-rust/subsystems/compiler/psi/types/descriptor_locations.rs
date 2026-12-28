@@ -333,18 +333,18 @@ mod tests {
                 assert_eq!(left == right, i == j);
             }
         }
-        let r1 = PlaceId::new(1).unwrap();
-        let r2 = PlaceId::new(2).unwrap();
-        let whole1 = DescriptorLocation::whole(r1);
+        let place_1 = PlaceId::new(1).unwrap();
+        let place_2 = PlaceId::new(2).unwrap();
+        let whole1 = DescriptorLocation::whole(place_1);
         let field1 = DescriptorLocation {
-            root: r1,
+            root: place_1,
             path: vec![ordered[0]],
         };
         let deep1 = DescriptorLocation {
-            root: r1,
+            root: place_1,
             path: vec![ordered[0], ordered[1]],
         };
-        let whole2 = DescriptorLocation::whole(r2);
+        let whole2 = DescriptorLocation::whole(place_2);
         assert!(whole1 < field1 && field1 < deep1 && deep1 < whole2);
         assert!(whole1.contains(&whole1));
         assert!(whole1.contains(&field1));

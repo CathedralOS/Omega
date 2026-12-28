@@ -178,7 +178,7 @@ public machine test_static_machine_argument_role_and_ambiguity_refusal()
     crashes? Trap
 {
     // Under Declaration role, matching BOTH Const and BuiltinType/Data refuses with CALL_SYM_INVALID.
-    let ambiguous_decl: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
+    let ambiguous_declaration: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
         has_owner: false,
         role: |sabr|::ROLE_DECLARATION,
         machine_type_param: |sabr|::CALL_SYM_INVALID,
@@ -196,7 +196,7 @@ public machine test_static_machine_argument_role_and_ambiguity_refusal()
         lexical_machine_entry: |sabr|::CALL_SYM_INVALID,
         free_machine_entry: |sabr|::CALL_SYM_INVALID
     };
-    assert_equal_u32(|sabr|::resolve_static_machine_argument(ambiguous_decl), |sabr|::CALL_SYM_INVALID);
+    assert_equal_u32(|sabr|::resolve_static_machine_argument(ambiguous_declaration), |sabr|::CALL_SYM_INVALID);
 
     // Under Value role with qualified owner (Data::Variant), falls back to owner_data_variant (500).
     let qualified_variant: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
@@ -338,13 +338,13 @@ machine insert_generic_sub_reverse_step(
     let selected_outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = match remaining == 0u64 {
         true -> state,
         false -> {
-            let param_index: u64 = remaining - 1u64;
+            let parameter_index: u64 = remaining - 1u64;
             let outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |domain_homes_and_static_namespaces|::generic_substitution_insert_slices(
                 rows,
                 state,
                 slots,
-                param_index,
-                (param_index + 1u64) as u32
+                parameter_index,
+                (parameter_index + 1u64) as u32
             );
             assert_equal_u32(
                 match outcome.ok {
@@ -353,7 +353,7 @@ machine insert_generic_sub_reverse_step(
                 },
                 1u32
             );
-            insert_generic_sub_reverse_step(rows, outcome.state, slots, param_index)
+            insert_generic_sub_reverse_step(rows, outcome.state, slots, parameter_index)
         }
     };
     selected_outcome
@@ -487,13 +487,13 @@ machine insert_sub_slices_reverse(
     let selected_outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = match remaining == 0u64 {
         true -> state,
         false -> {
-            let param_idx: u64 = remaining - 1u64;
+            let parameter_index: u64 = remaining - 1u64;
             let outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
                 rows,
                 state,
                 slots,
-                param_idx * 3u64 + 7u64,
-                (param_idx + 100u64) as u32
+                parameter_index * 3u64 + 7u64,
+                (parameter_index + 100u64) as u32
             );
             assert_equal_u32(
                 match outcome.ok {
@@ -502,7 +502,7 @@ machine insert_sub_slices_reverse(
                 },
                 1u32
             );
-            insert_sub_slices_reverse(rows, outcome.state, slots, param_idx)
+            insert_sub_slices_reverse(rows, outcome.state, slots, parameter_index)
         }
     };
     selected_outcome

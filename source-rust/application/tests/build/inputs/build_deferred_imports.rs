@@ -160,11 +160,11 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn staged_handoff_replaces_retired_build_dependency_and_post_prepare_imports() {
-    let dep_build = r#"machine build(builder: @mutable BuildPlan) {
+    let dependency_build = r#"machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "helper_pkg" };
 }
 "#;
-    let dep_main = "public machine value() -> i32 { 7 }\n";
+    let dependency_main = "public machine value() -> i32 { 7 }\n";
 
     // Positive twin: a preparing Build registers the dependency and hands off
     // to a successor stage whose imports are fixed before entry.
@@ -196,18 +196,18 @@ machine build(builder: @mutable BuildPlan) {
     let scratch = project::stage(
         "staged-handoff-positive",
         &[
-            ("dep/build.omg", dep_build),
-            ("dep/main.omg", dep_main),
+            ("dep/build.omg", dependency_build),
+            ("dep/main.omg", dependency_main),
             ("app/main.omg", "machine main() {}\n"),
             ("app/build.omg", preparing_build),
             ("app/stage.omg", successor_stage),
         ],
     );
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         &scratch.path().join("app"),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     ));
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
 
     // Negative twin 1: self-registration through retired `Build::build_dependency` is refused.
     let retired_build_dependency = r#"use {omega}/build/dependency.omg;
@@ -222,12 +222,14 @@ machine build(builder: @mutable BuildPlan) {
         retired_build_dependency,
     )
     .unwrap();
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         &scratch.path().join("app"),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     ));
     assert!(
-        !ok && report.contains("no visible declaration") && report.contains("build.omg:4:9"),
+        !command_succeeded
+            && report.contains("no visible declaration")
+            && report.contains("build.omg:4:9"),
         "{report}"
     );
 
@@ -247,12 +249,13 @@ machine build(builder: @mutable BuildPlan) suspends? {
 }
 "#;
     std::fs::write(scratch.path().join("app/build.omg"), post_prepare_import).unwrap();
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         &scratch.path().join("app"),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     ));
     assert!(
-        !ok && report.contains("Build import `{helper}/main.omg as helper` has no supplied source")
+        !command_succeeded
+            && report.contains("Build import `{helper}/main.omg as helper` has no supplied source")
             && report.contains("build.omg:2:5"),
         "{report}"
     );

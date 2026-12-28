@@ -9,7 +9,7 @@ use {pm_bundled_build_store}/member.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 public data Evidence [copy] {
     case Refused;
@@ -20,7 +20,7 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |slice_ops|::bytes_equal(left, right)
+    |slice_operations|::bytes_equal(left, right)
 }
 
 public machine retain(

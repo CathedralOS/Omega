@@ -15,7 +15,7 @@ data Step [copy] {
 }
 
 machine take_value(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     kind: |cursor|::ValueKind,
     present: @mutable bool8,
@@ -23,7 +23,7 @@ machine take_value(
 ) -> Step
     reaches |process|::ProcessArguments
 {
-    let outcome: Step = match |cursor|::option_value(args, scratch, kind, $present) {
+    let outcome: Step = match |cursor|::option_value(arguments, scratch, kind, $present) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             $present = true;
@@ -39,40 +39,41 @@ machine take_value(
 }
 
 machine take_argument(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     token: @[u8],
     scratch: @mutable [u8],
     result: @mutable |request|::ComplexityRequest
 ) -> Step
-    requires args.index > 0
+    requires arguments.index > 0
     reaches |process|::ProcessArguments
 {
     let outcome: Step = match {
         |tokens|::bytes_equal(token, "--help") -> Step::Help,
         |tokens|::bytes_equal(token, "--measurements") ->
-            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
         |tokens|::bytes_equal(token, "--baseline-binary") ->
-            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_baseline_binary, @mutable result.baseline_binary_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Path, @mutable result.has_baseline_binary, @mutable result.baseline_binary_arg_index),
         |tokens|::bytes_equal(token, "--candidate-binary") ->
-            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_candidate_binary, @mutable result.candidate_binary_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Path, @mutable result.has_candidate_binary, @mutable result.candidate_binary_arg_index),
         |tokens|::bytes_equal(token, "--compare") ->
-            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_compare, @mutable result.compare_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Path, @mutable result.has_compare, @mutable result.compare_arg_index),
         |tokens|::bytes_equal(token, "--machine") ->
-            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_machine, @mutable result.machine_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Text, @mutable result.has_machine, @mutable result.machine_arg_index),
         |tokens|::bytes_equal(token, "--helper") ->
-            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_helper, @mutable result.helper_arg_index),
+            take_value(arguments, scratch, |cursor|::ValueKind::Text, @mutable result.has_helper, @mutable result.helper_arg_index),
         |tokens|::bytes_equal(token, "--target") ->
-            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_target, @mutable result.target_arg_index),
-        |tokens|::bytes_equal(token, "--budget") -> take_value(args, scratch, |cursor|::ValueKind::Number, @mutable result.has_budget, @mutable result.budget),
+            take_value(arguments, scratch, |cursor|::ValueKind::Text, @mutable result.has_target, @mutable result.target_arg_index),
+        |tokens|::bytes_equal(token, "--budget") ->
+            take_value(arguments, scratch, |cursor|::ValueKind::Number, @mutable result.has_budget, @mutable result.budget),
         |tokens|::bytes_equal(token, "--analysis-limit") ->
-            take_value(args, scratch, |cursor|::ValueKind::Number, @mutable result.has_analysis_limit, @mutable result.analysis_limit),
+            take_value(arguments, scratch, |cursor|::ValueKind::Number, @mutable result.has_analysis_limit, @mutable result.analysis_limit),
         token.length > 0 && token[0] == 45 -> Step::UnknownOption,
         result.root_arg_index != 0 -> Step::Refused {
                 reason: |request|::ComplexityUsageReason::Option { issue: |request|::OptionIssue::UnexpectedPositional }
             },
         _ -> {
             // next_argument may have consumed global flags before this token.
-            result.root_arg_index = args.index - 1;
+            result.root_arg_index = arguments.index - 1;
             Step::Next
         }
     };
@@ -109,7 +110,7 @@ machine finish(
 }
 
 machine parse_arguments(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     scratch: @mutable [u8],
     result: @mutable |request|::ComplexityRequest
@@ -117,14 +118,14 @@ machine parse_arguments(
     reaches |process|::ProcessArguments
     terminates?
 {
-    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
-        |argv|::ArgumentRead::End -> finish(result, args.verbose),
+    let outcome: |request|::Invocation = match |cursor|::next_argument(arguments, output, false) {
+        |argv|::ArgumentRead::End -> finish(result, arguments.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            match length <= output.length && args.index > 0 {
+            match length <= output.length && arguments.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    match take_argument(args, @output[..length], scratch, result) {
-                        Step::Next -> parse_arguments(args, output, scratch, result),
+                    match take_argument(arguments, @output[..length], scratch, result) {
+                        Step::Next -> parse_arguments(arguments, output, scratch, result),
                         Step::Refused { reason } -> |request|::Invocation::ComplexityUsage { reason: reason, length: length },
                         Step::Help -> |request|::Invocation::ComplexityHelp,
                         Step::UnknownOption -> |request|::Invocation::UnknownOption {

@@ -3,7 +3,7 @@
 // 1:1 port of `region_peak_live_regs`, `schedule_peak_live_regs`, external overlap check,
 // and origin syncing from `aegraph/mod.rs`.
 
-use analysis/region_partition.omg as rp;
+use analysis/region_partition.omg;
 
 public const NONE_POS: u64 = 18446744073709551615u64;
 
@@ -104,36 +104,36 @@ machine inc_u64_if_def(
 }
 
 machine maybe_inc_u64_if_def(
-    cond: bool8,
+    condition: bool8,
     rem_uses: @mutable [u64],
     defined_in_region: @[u8],
     value: u32
 ) -> u64 {
-    transition cond {
+    transition condition {
         true -> inc_u64_if_def(rem_uses, defined_in_region, value),
         false -> 0u64
     }
 }
 
 machine region_count_uses_loop(
-    insts: @[|rp|::BridgeInst],
+    instructions: @[|region_partition|::BridgeInst],
     index: u64,
     end: u64,
     defined_in_region: @[u8],
     rem_uses: @mutable [u64]
 ) -> u64
     requires index <= end
-    requires end <= insts.length
+    requires end <= instructions.length
     terminates by end - index
 {
     let outcome: u64 = match index >= end {
         true -> 0u64,
         false -> {
-            let inst: |rp|::BridgeInst = insts[index];
-            _ = maybe_inc_u64_if_def(inst.use_count >= 1u8, rem_uses, defined_in_region, inst.op0);
-            _ = maybe_inc_u64_if_def(inst.use_count >= 2u8, rem_uses, defined_in_region, inst.op1);
-            _ = maybe_inc_u64_if_def(inst.use_count >= 3u8, rem_uses, defined_in_region, inst.op2);
-            region_count_uses_loop(insts, index + 1u64, end, defined_in_region, rem_uses)
+            let instruction: |region_partition|::BridgeInst = instructions[index];
+            _ = maybe_inc_u64_if_def(instruction.use_count >= 1u8, rem_uses, defined_in_region, instruction.op0);
+            _ = maybe_inc_u64_if_def(instruction.use_count >= 2u8, rem_uses, defined_in_region, instruction.op1);
+            _ = maybe_inc_u64_if_def(instruction.use_count >= 3u8, rem_uses, defined_in_region, instruction.op2);
+            region_count_uses_loop(instructions, index + 1u64, end, defined_in_region, rem_uses)
         }
     };
     outcome
@@ -162,20 +162,20 @@ machine inc_u64_at(
 }
 
 machine add_live_out_uses_loop(
-    live_out_vregs: @[u32],
+    live_output_virtual_registers: @[u32],
     index: u64,
     count: u64,
     rem_uses: @mutable [u64]
 ) -> u64
     requires index <= count
-    requires count <= live_out_vregs.length
+    requires count <= live_output_virtual_registers.length
     terminates by count - index
 {
     let outcome: u64 = match index >= count {
         true -> 0u64,
         false -> {
-            _ = inc_u64_at(rem_uses, live_out_vregs[index]);
-            add_live_out_uses_loop(live_out_vregs, index + 1u64, count, rem_uses)
+            _ = inc_u64_at(rem_uses, live_output_virtual_registers[index]);
+            add_live_out_uses_loop(live_output_virtual_registers, index + 1u64, count, rem_uses)
         }
     };
     outcome
@@ -192,9 +192,9 @@ machine consume_live_reg(
     let llen: u64 = live.length;
     let outcome: u64 = match index < rlen && index < llen && live[index] != 0u8 && rem_uses[index] > 0u64 {
         true -> {
-            let next_rem: u64 = rem_uses[index] - 1u64;
-            rem_uses[index] = next_rem;
-            match next_rem == 0u64 && current > 0u64 {
+            let next_remaining: u64 = rem_uses[index] - 1u64;
+            rem_uses[index] = next_remaining;
+            match next_remaining == 0u64 && current > 0u64 {
                 true -> {
                     live[index] = 0u8;
                     current - 1u64
@@ -227,7 +227,7 @@ machine define_live_reg(
 }
 
 machine region_peak_step_loop(
-    insts: @[|rp|::BridgeInst],
+    instructions: @[|region_partition|::BridgeInst],
     index: u64,
     end: u64,
     rem_uses: @mutable [u64],
@@ -235,52 +235,52 @@ machine region_peak_step_loop(
     lc: LiveCounters
 ) -> u64
     requires index <= end
-    requires end <= insts.length
+    requires end <= instructions.length
     terminates by end - index
 {
     let outcome: u64 = match index >= end {
         true -> lc.peak,
         false -> {
-            let inst: |rp|::BridgeInst = insts[index];
-            let c1: u64 = maybe_consume(inst.use_count >= 1u8, rem_uses, live, inst.op0, lc.cur);
-            let c2: u64 = maybe_consume(inst.use_count >= 2u8, rem_uses, live, inst.op1, c1);
-            let c3: u64 = maybe_consume(inst.use_count >= 3u8, rem_uses, live, inst.op2, c2);
+            let instruction: |region_partition|::BridgeInst = instructions[index];
+            let c1: u64 = maybe_consume(instruction.use_count >= 1u8, rem_uses, live, instruction.op0, lc.cur);
+            let c2: u64 = maybe_consume(instruction.use_count >= 2u8, rem_uses, live, instruction.op1, c1);
+            let c3: u64 = maybe_consume(instruction.use_count >= 3u8, rem_uses, live, instruction.op2, c2);
             let after_use: LiveCounters = LiveCounters { cur: c3, peak: lc.peak };
-            let after_def: LiveCounters = maybe_define(inst.has_dst, rem_uses, live, inst.dst, after_use);
-            region_peak_step_loop(insts, index + 1u64, end, rem_uses, live, after_def)
+            let after_definition: LiveCounters = maybe_define(instruction.has_dst, rem_uses, live, instruction.dst, after_use);
+            region_peak_step_loop(instructions, index + 1u64, end, rem_uses, live, after_definition)
         }
     };
     outcome
 }
 
 machine maybe_consume(
-    cond: bool8,
+    condition: bool8,
     rem_uses: @mutable [u64],
     live: @mutable [u8],
     value: u32,
     current: u64
 ) -> u64 {
-    transition cond {
+    transition condition {
         true -> consume_live_reg(rem_uses, live, value, current),
         false -> current
     }
 }
 
 machine maybe_define(
-    cond: bool8,
+    condition: bool8,
     rem_uses: @[u64],
     live: @mutable [u8],
     value: u32,
     lc: LiveCounters
 ) -> LiveCounters {
-    transition cond {
+    transition condition {
         true -> define_live_reg(rem_uses, live, value, lc),
         false -> lc
     }
 }
 
 public machine region_peak_live_regs(
-    insts: @[|rp|::BridgeInst],
+    insts: @[|region_partition|::BridgeInst],
     start: u64,
     end: u64,
     defined_in_region: @[u8],
@@ -340,12 +340,12 @@ machine inc_sched_use_if_computed(
 }
 
 machine maybe_inc_sched_use(
-    cond: bool8,
+    condition: bool8,
     nodes: @[SchedNode],
     rem_uses: @mutable [u64],
     count: u32
 ) -> u64 {
-    transition cond {
+    transition condition {
         true -> inc_sched_use_if_computed(nodes, rem_uses, count),
         false -> 0u64
     }
@@ -375,19 +375,19 @@ machine sched_count_uses_loop(
     sched: @[u32],
     nodes: @[SchedNode],
     index: u64,
-    sched_len: u64,
+    sched_length: u64,
     rem_uses: @mutable [u64]
 ) -> u64
-    requires index <= sched_len
-    requires sched_len <= sched.length
-    terminates by sched_len - index
+    requires index <= sched_length
+    requires sched_length <= sched.length
+    terminates by sched_length - index
 {
-    let outcome: u64 = match index >= sched_len {
+    let outcome: u64 = match index >= sched_length {
         true -> 0u64,
         false -> {
             let cid: u64 = sched[index] as u64;
             _ = sched_count_one(nodes, cid, rem_uses);
-            sched_count_uses_loop(sched, nodes, index + 1u64, sched_len, rem_uses)
+            sched_count_uses_loop(sched, nodes, index + 1u64, sched_length, rem_uses)
         }
     };
     outcome
@@ -397,18 +397,18 @@ machine sched_add_roots_loop(
     roots: @[u32],
     nodes: @[SchedNode],
     index: u64,
-    root_len: u64,
+    root_length: u64,
     rem_uses: @mutable [u64]
 ) -> u64
-    requires index <= root_len
-    requires root_len <= roots.length
-    terminates by root_len - index
+    requires index <= root_length
+    requires root_length <= roots.length
+    terminates by root_length - index
 {
-    let outcome: u64 = match index >= root_len {
+    let outcome: u64 = match index >= root_length {
         true -> 0u64,
         false -> {
             _ = inc_sched_use_if_computed(nodes, rem_uses, roots[index]);
-            sched_add_roots_loop(roots, nodes, index + 1u64, root_len, rem_uses)
+            sched_add_roots_loop(roots, nodes, index + 1u64, root_length, rem_uses)
         }
     };
     outcome
@@ -418,16 +418,16 @@ machine sched_peak_step_loop(
     sched: @[u32],
     nodes: @[SchedNode],
     index: u64,
-    sched_len: u64,
+    sched_length: u64,
     rem_uses: @mutable [u64],
     live: @mutable [u8],
     lc: LiveCounters
 ) -> u64
-    requires index <= sched_len
-    requires sched_len <= sched.length
-    terminates by sched_len - index
+    requires index <= sched_length
+    requires sched_length <= sched.length
+    terminates by sched_length - index
 {
-    let outcome: u64 = match index >= sched_len {
+    let outcome: u64 = match index >= sched_length {
         true -> lc.peak,
         false -> {
             let count: u32 = sched[index];
@@ -442,10 +442,10 @@ machine sched_peak_step_loop(
                     let c2: u64 = maybe_consume(has1, rem_uses, live, nd.c1, c1);
                     let c3: u64 = maybe_consume(has2, rem_uses, live, nd.c2, c2);
                     let after_use: LiveCounters = LiveCounters { cur: c3, peak: lc.peak };
-                    let after_def: LiveCounters = define_live_reg(rem_uses, live, count, after_use);
-                    sched_peak_step_loop(sched, nodes, index + 1u64, sched_len, rem_uses, live, after_def)
+                    let after_definition: LiveCounters = define_live_reg(rem_uses, live, count, after_use);
+                    sched_peak_step_loop(sched, nodes, index + 1u64, sched_length, rem_uses, live, after_definition)
                 },
-                false -> sched_peak_step_loop(sched, nodes, index + 1u64, sched_len, rem_uses, live, lc)
+                false -> sched_peak_step_loop(sched, nodes, index + 1u64, sched_length, rem_uses, live, lc)
             }
         }
     };
@@ -489,9 +489,9 @@ machine ext_overlap_loop(
     used_ext: @[u32],
     index: u64,
     count: u64,
-    orig_pos: u64,
-    sched_idx: u64,
-    orig_last_ext_use: @[u64],
+    original_position: u64,
+    sched_index: u64,
+    original_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool8
     requires index <= count
@@ -502,10 +502,10 @@ machine ext_overlap_loop(
         true -> false,
         false -> {
             let vi: u64 = used_ext[index] as u64;
-            let overlaps: bool8 = check_one_ext_overlap(vi, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use);
+            let overlaps: bool8 = check_one_ext_overlap(vi, original_position, sched_index, original_last_ext_use, new_last_ext_use);
             match overlaps {
                 true -> true,
-                false -> ext_overlap_loop(used_ext, index + 1u64, count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
+                false -> ext_overlap_loop(used_ext, index + 1u64, count, original_position, sched_index, original_last_ext_use, new_last_ext_use)
             }
         }
     };
@@ -514,16 +514,16 @@ machine ext_overlap_loop(
 
 machine check_one_ext_overlap(
     vi: u64,
-    orig_pos: u64,
-    sched_idx: u64,
-    orig_last_ext_use: @[u64],
+    original_position: u64,
+    sched_index: u64,
+    original_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool8 {
-    let outcome: bool8 = match vi < orig_last_ext_use.length && vi < new_last_ext_use.length {
+    let outcome: bool8 = match vi < original_last_ext_use.length && vi < new_last_ext_use.length {
         true -> {
-            let ou: u64 = orig_last_ext_use[vi];
+            let ou: u64 = original_last_ext_use[vi];
             let nu: u64 = new_last_ext_use[vi];
-            ou != NONE_POS && nu != NONE_POS && ou <= orig_pos && nu > sched_idx
+            ou != NONE_POS && nu != NONE_POS && ou <= original_position && nu > sched_index
         },
         false -> false
     };
@@ -550,15 +550,15 @@ machine get_u32_at_or_none(
     let entry_index: u64 = index as u64;
     transition entry_index < buffer.length {
         true -> buffer[entry_index],
-        false -> |rp|::NONE_U32
+        false -> |region_partition|::NONE_U32
     }
 }
 
 machine is_inst_surviving(
     surviving: @[u8],
-    inst_id: u32
+    instruction_id: u32
 ) -> bool8 {
-    let index: u64 = inst_id as u64;
+    let index: u64 = instruction_id as u64;
     let outcome: bool8 = match index < surviving.length {
         true -> {
             surviving[index] != 0u8
@@ -569,57 +569,59 @@ machine is_inst_surviving(
 }
 
 machine sync_one_vreg_origin(
-    vr: VregMeta,
-    defining_inst: @[u32],
-    surviving_insts: @[u8],
-    entry_anchor_inst: u32
+    virtual_register: VregMeta,
+    defining_instruction: @[u32],
+    surviving_instructions: @[u8],
+    entry_anchor_instruction: u32
 ) -> VregMeta {
-    let outcome: VregMeta = match vr.origin_kind != VO_PARAM {
+    let outcome: VregMeta = match virtual_register.origin_kind != VO_PARAM {
         true -> {
-            let def_id: u32 = get_u32_at_or_none(defining_inst, vr.id);
-            match def_id != |rp|::NONE_U32 {
-                true -> VregMeta {
-                        id: vr.id,
-                        origin_kind: vr.origin_kind,
-                        origin_inst: def_id,
-                        entry_fixed_view: vr.entry_fixed_view
+            let definition_id: u32 = get_u32_at_or_none(defining_instruction, virtual_register.id);
+            match definition_id != |region_partition|::NONE_U32 {
+                true ->
+                    VregMeta {
+                        id: virtual_register.id,
+                        origin_kind: virtual_register.origin_kind,
+                        origin_inst: definition_id,
+                        entry_fixed_view: virtual_register.entry_fixed_view
                     },
                 false -> {
-                    match vr.entry_fixed_view && !is_inst_surviving(surviving_insts, vr.origin_inst) {
-                        true -> VregMeta {
-                                id: vr.id,
-                                origin_kind: vr.origin_kind,
-                                origin_inst: entry_anchor_inst,
-                                entry_fixed_view: vr.entry_fixed_view
+                    match virtual_register.entry_fixed_view && !is_inst_surviving(surviving_instructions, virtual_register.origin_inst) {
+                        true ->
+                            VregMeta {
+                                id: virtual_register.id,
+                                origin_kind: virtual_register.origin_kind,
+                                origin_inst: entry_anchor_instruction,
+                                entry_fixed_view: virtual_register.entry_fixed_view
                             },
-                        false -> vr
+                        false -> virtual_register
                     }
                 }
             }
         },
-        false -> vr
+        false -> virtual_register
     };
     outcome
 }
 
 machine sync_origins_loop(
-    vregs: @mutable [VregMeta],
+    virtual_registers: @mutable [VregMeta],
     index: u64,
-    vreg_count: u64,
-    defining_inst: @[u32],
-    surviving_insts: @[u8],
-    entry_anchor_inst: u32
+    virtual_register_count: u64,
+    defining_instruction: @[u32],
+    surviving_instructions: @[u8],
+    entry_anchor_instruction: u32
 ) -> u64
-    requires index <= vreg_count
-    requires vreg_count <= vregs.length
-    terminates by vreg_count - index
+    requires index <= virtual_register_count
+    requires virtual_register_count <= virtual_registers.length
+    terminates by virtual_register_count - index
 {
-    let outcome: u64 = match index >= vreg_count {
+    let outcome: u64 = match index >= virtual_register_count {
         true -> 0u64,
         false -> {
-            let current: VregMeta = vregs[index];
-            vregs[index] = sync_one_vreg_origin(current, defining_inst, surviving_insts, entry_anchor_inst);
-            sync_origins_loop(vregs, index + 1u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
+            let current: VregMeta = virtual_registers[index];
+            virtual_registers[index] = sync_one_vreg_origin(current, defining_instruction, surviving_instructions, entry_anchor_instruction);
+            sync_origins_loop(virtual_registers, index + 1u64, virtual_register_count, defining_instruction, surviving_instructions, entry_anchor_instruction)
         }
     };
     outcome

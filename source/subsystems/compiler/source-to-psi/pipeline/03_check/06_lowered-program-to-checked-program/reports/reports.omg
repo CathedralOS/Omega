@@ -6,32 +6,32 @@
 // - `slow_check.omg`: slow-check watchdog threshold and polling helpers.
 // - `reports_test.omg`: Psi + native verification suite.
 
-use branch_warnings.omg as bw;
-use slow_check.omg as sc;
+use branch_warnings.omg;
+use slow_check.omg;
 
 public machine reports_watch_poll_interval_ms(
     threshold_ms: u64
 ) -> u64 {
-    |sc|::watch_poll_interval_ms(threshold_ms)
+    |slow_check|::watch_poll_interval_ms(threshold_ms)
 }
 
 public machine reports_effective_threshold_ms(
     env_valid: bool8,
     env_ms: u64,
     timings_active_count: u64
-) -> |sc|::ThresholdConfig {
-    |sc|::effective_threshold_ms(env_valid, env_ms, timings_active_count)
+) -> |slow_check|::ThresholdConfig {
+    |slow_check|::effective_threshold_ms(env_valid, env_ms, timings_active_count)
 }
 
 public machine reports_empty_point_refutation(
-) -> |bw|::PointRefutation {
-    |bw|::empty_point_refutation()
+) -> |branch_warnings|::PointRefutation {
+    |branch_warnings|::empty_point_refutation()
 }
 
 public machine reports_resolve_point(
-    blocks: @[|bw|::BlockTail],
+    blocks: @[|branch_warnings|::BlockTail],
     block_id: u64,
     at_end: bool8
-) -> |bw|::ResolvedPoint {
-    |bw|::resolve_point(blocks, block_id, at_end)
+) -> |branch_warnings|::ResolvedPoint {
+    |branch_warnings|::resolve_point(blocks, block_id, at_end)
 }

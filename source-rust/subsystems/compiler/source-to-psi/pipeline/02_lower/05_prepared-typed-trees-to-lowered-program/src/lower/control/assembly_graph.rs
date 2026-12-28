@@ -445,11 +445,12 @@ impl Lowering<'_> {
         // 4. Decide block parameter slots and allocate Terminal Psi blocks.
         let mut block_ids = vec![None::<BlockId>; count];
         let mut block_param_slots = BlockSlicePool::<usize>::new(count);
-        let mut block_params = BlockSlicePool::<(usize, ValueId)>::new(count);
+        let mut block_parameters = BlockSlicePool::<(usize, ValueId)>::new(count);
         let mut block_field_param_specs = BlockSlicePool::<AssemblyFieldParam>::new(count);
-        let mut block_field_params = BlockSlicePool::<(AssemblyFieldParam, ValueId)>::new(count);
-        let mut param_slot_marks = arena::EpochMarks::new(slot_count);
-        let mut param_slots: Vec<usize> = Vec::new();
+        let mut block_field_parameters =
+            BlockSlicePool::<(AssemblyFieldParam, ValueId)>::new(count);
+        let mut parameter_slot_marks = arena::EpochMarks::new(slot_count);
+        let mut parameter_slots: Vec<usize> = Vec::new();
 
         let is_straight_line_immediate_return = result_type.is_some()
             && blocks[0].requires.is_empty()
@@ -493,21 +494,21 @@ impl Lowering<'_> {
             };
             block_ids[index] = Some(block_id);
 
-            param_slot_marks.clear();
-            param_slots.clear();
-            param_slots.extend_from_slice(&written_outer_scalars);
-            for &slot in &param_slots {
+            parameter_slot_marks.clear();
+            parameter_slots.clear();
+            parameter_slots.extend_from_slice(&written_outer_scalars);
+            for &slot in &parameter_slots {
                 if slot < slot_count {
-                    param_slot_marks.mark(slot as u32);
+                    parameter_slot_marks.mark(slot as u32);
                 }
             }
             let base = index * word_count;
             for (bit, &slot) in sorted_scratch.iter().enumerate() {
                 if (in_init[base + bit / 64] & (1u64 << (bit % 64))) != 0
                     && slot < slot_count
-                    && param_slot_marks.mark(slot as u32)
+                    && parameter_slot_marks.mark(slot as u32)
                 {
-                    param_slots.push(slot);
+                    parameter_slots.push(slot);
                 }
             }
             let mut field_specs = Vec::new();
@@ -520,7 +521,7 @@ impl Lowering<'_> {
                     block.source,
                 )?;
                 for &slot in &referenced {
-                    if param_slot_marks.is_marked(slot as u32) {
+                    if parameter_slot_marks.is_marked(slot as u32) {
                         continue;
                     }
                     if scratch_index(slot).is_some() {
@@ -532,17 +533,17 @@ impl Lowering<'_> {
                     }
                     if !self.is_immutable_machine_parameter(&entry_slots, slot) {
                         if slot < slot_count {
-                            param_slot_marks.mark(slot as u32);
+                            parameter_slot_marks.mark(slot as u32);
                         }
-                        param_slots.push(slot);
+                        parameter_slots.push(slot);
                     }
                 }
                 // Terminal Psi requires at least one runtime argument on edges
                 // entering a block with a `ScalarBlockInvariant`.
-                if param_slots.is_empty() && field_specs.is_empty() {
+                if parameter_slots.is_empty() && field_specs.is_empty() {
                     for &slot in &referenced {
-                        if slot < slot_count && param_slot_marks.mark(slot as u32) {
-                            param_slots.push(slot);
+                        if slot < slot_count && parameter_slot_marks.mark(slot as u32) {
+                            parameter_slots.push(slot);
                         }
                     }
                 }
@@ -550,7 +551,7 @@ impl Lowering<'_> {
             // A ranked block observes its rank register on entry, so every
             // incoming edge passes that register's current value.
             if let Some(slot) = block.ranking
-                && !param_slot_marks.is_marked(slot as u32)
+                && !parameter_slot_marks.is_marked(slot as u32)
             {
                 if let Some(bit) = scratch_index(slot)
                     && (in_init[base + bit / 64] & (1u64 << (bit % 64))) == 0
@@ -562,33 +563,33 @@ impl Lowering<'_> {
                     ));
                 }
                 if slot < slot_count {
-                    param_slot_marks.mark(slot as u32);
+                    parameter_slot_marks.mark(slot as u32);
                 }
-                param_slots.push(slot);
+                parameter_slots.push(slot);
             }
-            let params_start = block_params.begin_block();
-            for (ordinal, &slot) in param_slots.iter().enumerate() {
+            let params_start = block_parameters.begin_block();
+            for (ordinal, &slot) in parameter_slots.iter().enumerate() {
                 let value = self.allocate_assembly_block_parameter(block_id, slot, ordinal)?;
-                block_params.push((slot, value));
+                block_parameters.push((slot, value));
             }
-            block_params.finish_block(index, params_start);
+            block_parameters.finish_block(index, params_start);
             if let Some(slot) = block.ranking {
-                let rank = self.assembly_rank_value(slot, block_params.slice(index))?;
+                let rank = self.assembly_rank_value(slot, block_parameters.slice(index))?;
                 self.rank_assembly_block(block_id, rank)?;
             }
-            let scalar_param_count = param_slots.len();
-            let field_params_start = block_field_params.begin_block();
+            let scalar_param_count = parameter_slots.len();
+            let field_params_start = block_field_parameters.begin_block();
             for (field_ordinal, spec) in field_specs.iter().enumerate() {
                 let value = self.allocate_assembly_field_parameter(
                     block_id,
                     spec.scalar_type,
                     scalar_param_count + field_ordinal,
                 )?;
-                block_field_params.push((spec.clone(), value));
+                block_field_parameters.push((spec.clone(), value));
             }
-            block_field_params.finish_block(index, field_params_start);
+            block_field_parameters.finish_block(index, field_params_start);
             let slots_start = block_param_slots.begin_block();
-            block_param_slots.extend_from_slice(&param_slots);
+            block_param_slots.extend_from_slice(&parameter_slots);
             block_param_slots.finish_block(index, slots_start);
             let field_specs_start = block_field_param_specs.begin_block();
             block_field_param_specs.extend(field_specs);
@@ -597,12 +598,12 @@ impl Lowering<'_> {
 
         let exit_block = exit_reachable.then(|| self.block(source));
         let exit_param_slots = written_outer_scalars.clone();
-        let mut exit_params = Vec::with_capacity(exit_param_slots.len());
+        let mut exit_parameters = Vec::with_capacity(exit_param_slots.len());
         if let Some(exit_id) = exit_block {
             for &slot in &exit_param_slots {
                 let value =
-                    self.allocate_assembly_block_parameter(exit_id, slot, exit_params.len())?;
-                exit_params.push((slot, value));
+                    self.allocate_assembly_block_parameter(exit_id, slot, exit_parameters.len())?;
+                exit_parameters.push((slot, value));
             }
         }
 
@@ -615,8 +616,8 @@ impl Lowering<'_> {
             let predicate = self.substitute_assembly_clauses(
                 &block.requires,
                 scalar_clause_slots,
-                block_params.slice(index),
-                block_field_params.slice(index),
+                block_parameters.slice(index),
+                block_field_parameters.slice(index),
                 &entry_slots,
                 block.source,
             )?;
@@ -639,12 +640,12 @@ impl Lowering<'_> {
         // 6. Jump from the enclosing block into block 0 (unless block 0 reuses it directly).
         if !reuse_entry_for_block_zero {
             let entry_id = block_ids[0].expect("block 0 is reachable");
-            let entry_args = self.assembly_edge_arguments(
+            let entry_arguments = self.assembly_edge_arguments(
                 block_param_slots.slice(0),
                 block_field_param_specs.slice(0),
                 blocks[0].source,
             )?;
-            self.jump(entry_id, entry_args, blocks[0].source)?;
+            self.jump(entry_id, entry_arguments, blocks[0].source)?;
         }
 
         // 7. Lower each reachable block's statements, ensures, and terminator.
@@ -661,7 +662,7 @@ impl Lowering<'_> {
                 for &slot in scratch_slots {
                     *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
                 }
-                for &(slot, param_val) in block_params.slice(index) {
+                for &(slot, param_val) in block_parameters.slice(index) {
                     if matches!(
                         self.slots.get(slot),
                         Some(Some(Bound::Scalar(_)) | Some(Bound::UninitializedRegister))
@@ -702,29 +703,30 @@ impl Lowering<'_> {
                     if ensures_param_slots.is_empty() && ensures_field_specs.is_empty() {
                         ensures_param_slots.extend_from_slice(&referenced);
                     }
-                    let mut ensures_params = Vec::with_capacity(ensures_param_slots.len());
+                    let mut ensures_parameters = Vec::with_capacity(ensures_param_slots.len());
                     for &slot in &ensures_param_slots {
                         let value = self.allocate_assembly_block_parameter(
                             ensures_block,
                             slot,
-                            ensures_params.len(),
+                            ensures_parameters.len(),
                         )?;
-                        ensures_params.push((slot, value));
+                        ensures_parameters.push((slot, value));
                     }
-                    let mut ensures_field_params = Vec::with_capacity(ensures_field_specs.len());
+                    let mut ensures_field_parameters =
+                        Vec::with_capacity(ensures_field_specs.len());
                     for spec in &ensures_field_specs {
                         let value = self.allocate_assembly_field_parameter(
                             ensures_block,
                             spec.scalar_type,
-                            ensures_params.len() + ensures_field_params.len(),
+                            ensures_parameters.len() + ensures_field_parameters.len(),
                         )?;
-                        ensures_field_params.push((spec.clone(), value));
+                        ensures_field_parameters.push((spec.clone(), value));
                     }
                     let predicate = self.substitute_assembly_clauses(
                         &block.ensures,
                         scalar_clause_slots,
-                        &ensures_params,
-                        &ensures_field_params,
+                        &ensures_parameters,
+                        &ensures_field_parameters,
                         &self.slots,
                         block.source,
                     )?;
@@ -742,12 +744,12 @@ impl Lowering<'_> {
                             Box::from(block.label.as_ref()),
                         ),
                     ));
-                    let ensures_args = self.assembly_edge_arguments(
+                    let ensures_arguments = self.assembly_edge_arguments(
                         &ensures_param_slots,
                         &ensures_field_specs,
                         block.source,
                     )?;
-                    self.jump(ensures_block, ensures_args, block.source)?;
+                    self.jump(ensures_block, ensures_arguments, block.source)?;
                     self.enter(ensures_block);
                 }
 
@@ -778,23 +780,24 @@ impl Lowering<'_> {
                 match block.exit {
                     AssemblyGraphExit::Fallthrough => {
                         let (dest, params, fields) = fallthrough_dest(index);
-                        let args = self.assembly_edge_arguments(params, fields, block.source)?;
+                        let arguments =
+                            self.assembly_edge_arguments(params, fields, block.source)?;
                         if let Some((slot, slots)) = rank_of(index + 1) {
-                            self.assembly_rank_edge(dest, slot, slots, &args)?;
+                            self.assembly_rank_edge(dest, slot, slots, &arguments)?;
                         }
-                        self.jump(dest, args, block.source)?;
+                        self.jump(dest, arguments, block.source)?;
                     }
                     AssemblyGraphExit::Jump(target) => {
                         let dest = block_ids[target].expect("jump target is reachable");
                         let target_param_slots = block_param_slots.slice(target);
                         let target_field_specs = block_field_param_specs.slice(target);
-                        let args = self.assembly_edge_arguments(
+                        let arguments = self.assembly_edge_arguments(
                             target_param_slots,
                             target_field_specs,
                             block.source,
                         )?;
                         if let Some((slot, slots)) = rank_of(target) {
-                            self.assembly_rank_edge(dest, slot, slots, &args)?;
+                            self.assembly_rank_edge(dest, slot, slots, &arguments)?;
                         }
                         if is_straight_line_immediate_return
                             && target == index + 1
@@ -822,7 +825,7 @@ impl Lowering<'_> {
                                     });
                             }
                         }
-                        self.jump(dest, args, block.source)?;
+                        self.jump(dest, arguments, block.source)?;
                     }
                     AssemblyGraphExit::ZeroFlag {
                         zf_slot,
@@ -837,32 +840,32 @@ impl Lowering<'_> {
                             ));
                         };
                         let taken_dest = block_ids[target].expect("branch target is reachable");
-                        let taken_args = self.assembly_edge_arguments(
+                        let taken_arguments = self.assembly_edge_arguments(
                             block_param_slots.slice(target),
                             block_field_param_specs.slice(target),
                             block.source,
                         )?;
                         let (fall_dest, fall_params, fall_fields) = fallthrough_dest(index);
-                        let fall_args =
+                        let fall_arguments =
                             self.assembly_edge_arguments(fall_params, fall_fields, block.source)?;
                         if let Some((slot, slots)) = rank_of(target) {
-                            self.assembly_rank_edge(taken_dest, slot, slots, &taken_args)?;
+                            self.assembly_rank_edge(taken_dest, slot, slots, &taken_arguments)?;
                         }
                         if let Some((slot, slots)) = rank_of(index + 1) {
-                            self.assembly_rank_edge(fall_dest, slot, slots, &fall_args)?;
+                            self.assembly_rank_edge(fall_dest, slot, slots, &fall_arguments)?;
                         }
                         if when_set {
                             self.branch(
                                 cond,
-                                (taken_dest, taken_args),
-                                (fall_dest, fall_args),
+                                (taken_dest, taken_arguments),
+                                (fall_dest, fall_arguments),
                                 block.source,
                             )?;
                         } else {
                             self.branch(
                                 cond,
-                                (fall_dest, fall_args),
-                                (taken_dest, taken_args),
+                                (fall_dest, fall_arguments),
+                                (taken_dest, taken_arguments),
                                 block.source,
                             )?;
                         }
@@ -937,7 +940,7 @@ impl Lowering<'_> {
             for &slot in scratch_slots {
                 *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
             }
-            for &(slot, param_val) in &exit_params {
+            for &(slot, param_val) in &exit_parameters {
                 *self.slot_mut(slot)? = Some(Bound::Scalar(param_val));
             }
             Ok(Reached::Value(()))
@@ -949,12 +952,12 @@ impl Lowering<'_> {
     fn assembly_rank_value(
         &self,
         slot: usize,
-        params: &[(usize, ValueId)],
+        parameters: &[(usize, ValueId)],
     ) -> Checked<terminal_psi::TerminalIntegerRankValue> {
         let Some(ScalarType::Integer(integer_type)) = self.slot_type(slot)?.scalar() else {
             return Err(self.internal("assembly rank register is not an integer"));
         };
-        let value = params
+        let value = parameters
             .iter()
             .find(|(param, _)| *param == slot)
             .map(|(_, value)| *value)
@@ -1134,14 +1137,14 @@ impl Lowering<'_> {
         &self,
         clauses: &[Proposition],
         scalar_clause_slots: &[usize],
-        block_params: &[(usize, ValueId)],
+        block_parameters: &[(usize, ValueId)],
         field_params: &[(AssemblyFieldParam, ValueId)],
         slots: &[Option<Bound>],
         source: SourceOrigin,
     ) -> Checked<Proposition> {
-        let mut param_by_slot = vec![None::<ValueId>; slots.len()];
-        for &(slot, param_val) in block_params {
-            if let Some(entry) = param_by_slot.get_mut(slot)
+        let mut parameter_by_slot = vec![None::<ValueId>; slots.len()];
+        for &(slot, param_val) in block_parameters {
+            if let Some(entry) = parameter_by_slot.get_mut(slot)
                 && entry.is_none()
             {
                 *entry = Some(param_val);
@@ -1150,7 +1153,7 @@ impl Lowering<'_> {
         let placeholder = ValueId::new(1).expect("nonzero value id");
         let mut actuals = vec![placeholder; scalar_clause_slots.len()];
         for (index, &slot) in scalar_clause_slots.iter().enumerate() {
-            if let Some(param_val) = param_by_slot.get(slot).copied().flatten() {
+            if let Some(param_val) = parameter_by_slot.get(slot).copied().flatten() {
                 actuals[index] = param_val;
             } else if let Some(Some(Bound::Scalar(value))) = slots.get(slot)
                 && matches!(
@@ -1172,7 +1175,7 @@ impl Lowering<'_> {
                     valid = false;
                     return;
                 };
-                valid &= param_by_slot.get(slot).copied().flatten().is_some()
+                valid &= parameter_by_slot.get(slot).copied().flatten().is_some()
                     || self.is_immutable_machine_parameter(slots, slot);
             });
             if !valid {
@@ -1195,22 +1198,22 @@ impl Lowering<'_> {
 
     fn assembly_edge_arguments(
         &mut self,
-        param_slots: &[usize],
-        field_params: &[AssemblyFieldParam],
+        parameter_slots: &[usize],
+        field_parameters: &[AssemblyFieldParam],
         source: SourceOrigin,
     ) -> Checked<Vec<ValueId>> {
-        let mut arguments = Vec::with_capacity(param_slots.len() + field_params.len());
-        for &slot in param_slots {
+        let mut arguments = Vec::with_capacity(parameter_slots.len() + field_parameters.len());
+        for &slot in parameter_slots {
             match *self.slot_mut(slot)? {
                 Some(Bound::Scalar(value)) => arguments.push(value),
                 Some(Bound::Home(_)) => {
-                    let expr = Expression {
+                    let expression = Expression {
                         call_context: None,
                         kind: ExpressionKind::Slot(slot),
                         result: Some(self.slot_type(slot)?),
                         source,
                     };
-                    match self.scalar(&expr)? {
+                    match self.scalar(&expression)? {
                         Reached::Value(value) => arguments.push(value),
                         Reached::Ended(_) => {
                             return Err(self.internal("loading assembly slot home terminated"));
@@ -1229,7 +1232,7 @@ impl Lowering<'_> {
                 }
             }
         }
-        for field in field_params {
+        for field in field_parameters {
             arguments.push(self.load_assembly_field_argument(field, source)?);
         }
         Ok(arguments)
@@ -1241,7 +1244,7 @@ impl Lowering<'_> {
         source: SourceOrigin,
     ) -> Checked<ValueId> {
         let mut current_type = self.slot_type(field.slot)?;
-        let mut expr = Expression {
+        let mut expression = Expression {
             call_context: None,
             kind: ExpressionKind::Slot(field.slot),
             result: Some(current_type),
@@ -1265,10 +1268,10 @@ impl Lowering<'_> {
                             self.internal("assembly field projection names no field of its record")
                         })?;
                     current_type = field_type;
-                    expr = Expression {
+                    expression = Expression {
                         call_context: None,
                         kind: ExpressionKind::Field {
-                            base: std::sync::Arc::new(expr),
+                            base: std::sync::Arc::new(expression),
                             field: field_index,
                         },
                         result: Some(current_type),
@@ -1295,9 +1298,9 @@ impl Lowering<'_> {
                         } => ValueType::Scalar(scalar_type, qualification),
                         _ => ValueType::Record(referent, qualification, regions),
                     };
-                    expr = Expression {
+                    expression = Expression {
                         call_context: None,
-                        kind: ExpressionKind::Referent(std::sync::Arc::new(expr)),
+                        kind: ExpressionKind::Referent(std::sync::Arc::new(expression)),
                         result: Some(current_type),
                         source,
                     };
@@ -1311,7 +1314,7 @@ impl Lowering<'_> {
                 }
             }
         }
-        match self.scalar(&expr)? {
+        match self.scalar(&expression)? {
             Reached::Value(value) => Ok(value),
             Reached::Ended(_) => Err(self.internal("loading assembly structural field terminated")),
         }
@@ -1351,12 +1354,12 @@ impl<T> BlockSlicePool<T> {
         self.items.extend(iter);
     }
 
-    fn finish_block(&mut self, block_idx: usize, start: u32) {
-        self.ranges[block_idx] = (start, self.items.len() as u32);
+    fn finish_block(&mut self, block_index: usize, start: u32) {
+        self.ranges[block_index] = (start, self.items.len() as u32);
     }
 
-    fn slice(&self, block_idx: usize) -> &[T] {
-        let Some(&(start, end)) = self.ranges.get(block_idx) else {
+    fn slice(&self, block_index: usize) -> &[T] {
+        let Some(&(start, end)) = self.ranges.get(block_index) else {
             return &[];
         };
         &self.items[start as usize..end as usize]

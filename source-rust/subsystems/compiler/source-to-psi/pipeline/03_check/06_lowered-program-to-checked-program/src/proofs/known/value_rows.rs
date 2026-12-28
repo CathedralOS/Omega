@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn sparse_families_use_dense_or_hashed_indexes_accurately() {
         // Compact sparse span (`span <= 2048`) selects `FamilyIndex::Dense`.
-        let dense_ids: Vec<u64> = (0..12).map(|i| 10 + i * 7).collect();
+        let dense_ids: Vec<u64> = (0..12).map(|value_index| 10 + value_index * 7).collect();
         let dense_facts: Vec<_> = dense_ids.iter().map(|&id| named(id)).collect();
         let dense = ValueFamily::of(&Namespace(1..=10_000), &dense_facts);
         assert!(matches!(dense.index, FamilyIndex::Dense { base: 10, .. }));
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(dense.index(value(500)), None);
 
         // Wide sparse span (`span > 2048`) selects `FamilyIndex::Hashed`.
-        let hashed_ids: Vec<u64> = (0..12).map(|i| 5 + i * 500).collect();
+        let hashed_ids: Vec<u64> = (0..12).map(|value_index| 5 + value_index * 500).collect();
         let hashed_facts: Vec<_> = hashed_ids.iter().map(|&id| named(id)).collect();
         let hashed = ValueFamily::of(&Namespace(1..=100_000), &hashed_facts);
         assert!(matches!(hashed.index, FamilyIndex::Hashed { .. }));

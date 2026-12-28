@@ -151,9 +151,9 @@ public machine require_containable(
 ) -> u8 {
     let artifact_matches: bool8 = request.artifact.contained_admitted && request.artifact.artifact_identity != 0u64 && request.containment_artifact_identity == request.artifact.artifact_identity;
     let no_native_access: bool8 = !request.has_native_provider && request.native_services == DELEGATION_UNPROVIDED && request.program_launch == DELEGATION_UNPROVIDED;
-    let confined_fs: bool8 = request.filesystem == DELEGATION_UNPROVIDED || request.filesystem == FILESYSTEM_STANDARD_STREAMS_ONLY || request.filesystem == FILESYSTEM_MAPPED;
+    let confined_filesystem: bool8 = request.filesystem == DELEGATION_UNPROVIDED || request.filesystem == FILESYSTEM_STANDARD_STREAMS_ONLY || request.filesystem == FILESYSTEM_MAPPED;
     let bounded_resources: bool8 = request.has_output_limits && request.output_limit_bytes > 0u64 && request.work_budget > 0u64;
-    transition artifact_matches && no_native_access && confined_fs && bounded_resources {
+    transition artifact_matches && no_native_access && confined_filesystem && bounded_resources {
         true -> RUNTIME_ERR_OK,
         false -> RUNTIME_ERR_CONTAINMENT_VIOLATED
     }
@@ -519,7 +519,7 @@ public machine execute_embedded_hosted_request(
                                                 observed_entry_word: session.observed_entry_word
                                             },
                                         false -> {
-                                            let mem_step: |interp|::EmbeddedRuntimeStepOutcome = |interp|::embedded_runtime_execute_memory_record_step(
+                                            let memory_step: |interp|::EmbeddedRuntimeStepOutcome = |interp|::embedded_runtime_execute_memory_record_step(
                                                 @mutable session,
                                                 quantum_steps,
                                                 extent_request,
@@ -530,17 +530,17 @@ public machine execute_embedded_hosted_request(
                                                 structural_request
                                             );
                                             EmbeddedHostedExecutionOutcome {
-                                                error_code: match mem_step.runtime_error == |interp|::EMBEDDED_OK {
+                                                error_code: match memory_step.runtime_error == |interp|::EMBEDDED_OK {
                                                     true -> RUNTIME_ERR_OK,
                                                     false -> RUNTIME_ERR_CONTAINMENT_VIOLATED
                                                 },
-                                                runtime_error: mem_step.runtime_error,
-                                                detail_status: mem_step.detail_status,
-                                                execution_status: mem_step.status,
+                                                runtime_error: memory_step.runtime_error,
+                                                detail_status: memory_step.detail_status,
+                                                execution_status: memory_step.status,
                                                 terminal_psi_identity: hosted.program.terminal_psi_identity,
-                                                steps_executed: mem_step.steps_executed,
-                                                vm_result: mem_step.vm_result,
-                                                decoded_record_value: mem_step.decoded_record_value,
+                                                steps_executed: memory_step.steps_executed,
+                                                vm_result: memory_step.vm_result,
+                                                decoded_record_value: memory_step.decoded_record_value,
                                                 observed_entry_word: session.observed_entry_word
                                             }
                                         }
@@ -574,15 +574,15 @@ public machine verify_host_subsystems_readiness(
 ) -> HostSubsystemsReadinessOutcome {
     let policy: |hfs_core|::FilesystemContextPolicy = |hfs_ep|::fs_new_context_policy(delegation_kind, true);
     let confined: bool8 = |hfs_ep|::fs_is_context_confined(policy);
-    let fs_op: u8 = |hfs_ep|::fs_resolve_linux_syscall(|hfs_core|::TARGET_LINUX_X64, linux_syscall);
-    let openat_ok: bool8 = fs_op == |hfs_linux|::LINUX_FS_OP_OPENAT;
-    let abs_out: |hnum_cword|::CIntegerWordEvalOutcome = |hnum_ep|::num_evaluate_c_integer_word(|hnum_cword|::C_INT_FUNC_ABS, -5i64);
-    let div_out: |hnum_idiv|::IntegerDivisionEvalOutcome = |hnum_ep|::num_evaluate_host_integer_division(numerator, denominator);
-    let alloc_status: u8 = |hsa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true);
-    let clk_sel: |hsa_ca|::ClockSelectionResult = |hsa_ep|::sa_select_clock_syscall(|hsa_ca|::TARGET_LINUX_X64, clock_syscall);
+    let filesystem_operation: u8 = |hfs_ep|::fs_resolve_linux_syscall(|hfs_core|::TARGET_LINUX_X64, linux_syscall);
+    let openat_ok: bool8 = filesystem_operation == |hfs_linux|::LINUX_FS_OP_OPENAT;
+    let absolute_output: |hnum_cword|::CIntegerWordEvalOutcome = |hnum_ep|::num_evaluate_c_integer_word(|hnum_cword|::C_INT_FUNC_ABS, -5i64);
+    let div_output: |hnum_idiv|::IntegerDivisionEvalOutcome = |hnum_ep|::num_evaluate_host_integer_division(numerator, denominator);
+    let allocation_status: u8 = |hsa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true);
+    let clk_selected: |hsa_ca|::ClockSelectionResult = |hsa_ep|::sa_select_clock_syscall(|hsa_ca|::TARGET_LINUX_X64, clock_syscall);
     let entry_status: u8 = |hhi_ep|::hi_admit_hosted_entry_schema(entry_schema, 0u64);
-    let all_ok: bool8 = confined && openat_ok && abs_out.value == 5i64 && div_out.defined && alloc_status == |hsa_aa|::ALLOC_ADMIT_OK && clk_sel.matched
-        && entry_status == |hhi_hee|::ENTRY_STATUS_OK_HOSTED_RAM;
+    let all_ok: bool8 = confined && openat_ok && absolute_output.value == 5i64 && div_output.defined && allocation_status == |hsa_aa|::ALLOC_ADMIT_OK
+        && clk_selected.matched && entry_status == |hhi_hee|::ENTRY_STATUS_OK_HOSTED_RAM;
     HostSubsystemsReadinessOutcome {
         error_code: match all_ok {
             true -> RUNTIME_ERR_OK,
@@ -590,8 +590,8 @@ public machine verify_host_subsystems_readiness(
         },
         filesystem_confined: confined,
         linux_openat_resolved: openat_ok,
-        division_quotient: div_out.quotient,
-        clock_matched: clk_sel.matched,
+        division_quotient: div_output.quotient,
+        clock_matched: clk_selected.matched,
         entry_schema_status: entry_status
     }
 }

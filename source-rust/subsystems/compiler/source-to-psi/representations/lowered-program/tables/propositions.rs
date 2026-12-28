@@ -884,16 +884,18 @@ mod tests {
     #[test]
     fn bottom_up_value_inputs_match_visit_value_ids_across_forms() {
         let mut table = MachinePropositions::default();
-        let v1 = scalar_for_value_id(1);
-        let v2 = scalar_for_value_id(2);
-        let v3 = scalar_for_value_id(3);
-        let v4 = scalar_for_value_id(4);
-        let eq_12 = Proposition::Equal(v1.clone(), v2.clone());
-        let lt_23 = Proposition::LessThan(v2.clone(), v3.clone());
-        let le_34 = Proposition::LessOrEqual(v3.clone(), v4.clone());
+        let first_scalar = scalar_for_value_id(1);
+        let second_scalar = scalar_for_value_id(2);
+        let third_scalar = scalar_for_value_id(3);
+        let fourth_scalar = scalar_for_value_id(4);
+        let first_equals_second = Proposition::Equal(first_scalar.clone(), second_scalar.clone());
+        let second_less_than_third =
+            Proposition::LessThan(second_scalar.clone(), third_scalar.clone());
+        let third_at_most_fourth =
+            Proposition::LessOrEqual(third_scalar.clone(), fourth_scalar.clone());
         let math_eq = Proposition::IntegerMathEqual(
-            IntegerMathTerm::embed(v1.clone()).expect("embed v1"),
-            IntegerMathTerm::embed(v4.clone()).expect("embed v4"),
+            IntegerMathTerm::embed(first_scalar.clone()).expect("embed v1"),
+            IntegerMathTerm::embed(fourth_scalar.clone()).expect("embed v4"),
         );
         let atom = Proposition::Atom(PropositionId::new(7).expect("prop id"));
         let case_prop = Proposition::StructuralCaseMembership {
@@ -901,44 +903,55 @@ mod tests {
             case: StructuralCaseId::new(2).expect("case id"),
         };
         let port = Proposition::PortWritten {
-            port: v1.clone(),
-            byte: v3.clone(),
+            port: first_scalar.clone(),
+            byte: third_scalar.clone(),
         };
         let msr = Proposition::ModelSpecificWritten {
-            index: v2.clone(),
-            value: v4.clone(),
+            index: second_scalar.clone(),
+            value: fourth_scalar.clone(),
         };
         let samples = vec![
             Proposition::Truth,
             Proposition::Falsehood,
             atom.clone(),
             case_prop.clone(),
-            eq_12.clone(),
-            lt_23.clone(),
-            le_34.clone(),
+            first_equals_second.clone(),
+            second_less_than_third.clone(),
+            third_at_most_fourth.clone(),
             math_eq.clone(),
             port.clone(),
             msr.clone(),
             Proposition::Conjunction(Vec::new()),
             Proposition::Disjunction(Vec::new()),
-            Proposition::Conjunction(vec![eq_12.clone()]),
-            Proposition::Conjunction(vec![eq_12.clone(), eq_12.clone()]),
-            Proposition::Conjunction(vec![eq_12.clone(), lt_23.clone(), Proposition::Truth]),
-            Proposition::Disjunction(vec![lt_23.clone(), atom.clone(), le_34.clone()]),
+            Proposition::Conjunction(vec![first_equals_second.clone()]),
+            Proposition::Conjunction(vec![
+                first_equals_second.clone(),
+                first_equals_second.clone(),
+            ]),
+            Proposition::Conjunction(vec![
+                first_equals_second.clone(),
+                second_less_than_third.clone(),
+                Proposition::Truth,
+            ]),
+            Proposition::Disjunction(vec![
+                second_less_than_third.clone(),
+                atom.clone(),
+                third_at_most_fourth.clone(),
+            ]),
             Proposition::Implication {
-                premise: Box::new(eq_12.clone()),
+                premise: Box::new(first_equals_second.clone()),
                 conclusion: Box::new(Proposition::Implication {
-                    premise: Box::new(lt_23.clone()),
-                    conclusion: Box::new(le_34.clone()),
+                    premise: Box::new(second_less_than_third.clone()),
+                    conclusion: Box::new(third_at_most_fourth.clone()),
                 }),
             },
             Proposition::Implication {
                 premise: Box::new(case_prop.clone()),
-                conclusion: Box::new(eq_12.clone()),
+                conclusion: Box::new(first_equals_second.clone()),
             },
-            Proposition::IsMere(Box::new(eq_12.clone())),
+            Proposition::IsMere(Box::new(first_equals_second.clone())),
             Proposition::Squash(Box::new(Proposition::Conjunction(vec![
-                lt_23.clone(),
+                second_less_than_third.clone(),
                 atom.clone(),
             ]))),
             Proposition::Boxed(Box::new(math_eq.clone())),

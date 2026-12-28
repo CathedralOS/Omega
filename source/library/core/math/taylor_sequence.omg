@@ -289,10 +289,10 @@ public machine positive_sum(
     }
 
     machine step(
-        prev: |nat|::Nat,
+        previous: |nat|::Nat,
         right: |nat|::Nat
     ) {
-        _ = |nat|::le_one_succ(|nat|::add(prev, right));
+        _ = |nat|::le_one_succ(|nat|::add(previous, right));
     }
 }
 
@@ -313,10 +313,10 @@ public machine positive_product(
     }
 
     machine step(
-        prev: |nat|::Nat,
+        previous: |nat|::Nat,
         right: |nat|::Nat
     ) {
-        positive_sum(right, |nat|::mul(prev, right));
+        positive_sum(right, |nat|::mul(previous, right));
     }
 }
 
@@ -342,10 +342,10 @@ machine positive_divisors(
         depth: |nat|::Nat,
         factor: |nat|::Nat,
         divisor: |nat|::Nat,
-        prev: |nat|::Nat
+        previous: |nat|::Nat
     ) {
-        |taylor|::positive_bottom(depth, factor, divisor, prev);
-        _ = |nat|::le_one_succ(|taylor|::predecessor(depth, factor, divisor, prev));
+        |taylor|::positive_bottom(depth, factor, divisor, previous);
+        _ = |nat|::le_one_succ(|taylor|::predecessor(depth, factor, divisor, previous));
     }
 }
 

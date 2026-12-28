@@ -504,7 +504,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     let suffix = [field_segment.clone()];
 
     // Positive twin: a SharedBorrow parameter formal unwraps ElementView { access: None }.
-    let param_plan = calling_conventions::evaluate_call_plan(
+    let parameter_plan = calling_conventions::evaluate_call_plan(
         CallingPolicy::SystemVAMD64,
         &CallSignature {
             parameters: vec![ValueShape::integer(16, 8)],
@@ -512,8 +512,8 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         },
     )
     .unwrap();
-    let mut params = structural.parameters.to_vec();
-    params.push(target_vocabulary::LegalizedCallUnitParameter {
+    let mut parameters = structural.parameters.to_vec();
+    parameters.push(target_vocabulary::LegalizedCallUnitParameter {
         semantic: StructuralParameterDeclaration {
             position: 0,
             place: parameter_place,
@@ -531,10 +531,10 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
             access: StructuralAccess::SharedBorrow,
             projected_qualifications: Vec::new().into(),
             shape: ValueShape::integer(16, 8),
-            placement: param_plan.parameters[0].clone(),
+            placement: parameter_plan.parameters[0].clone(),
         },
     });
-    structural.parameters = params.into();
+    structural.parameters = parameters.into();
     let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
         &function.structural.as_ref().unwrap().structural_types,
         target::NativeTarget::macos_x64(),

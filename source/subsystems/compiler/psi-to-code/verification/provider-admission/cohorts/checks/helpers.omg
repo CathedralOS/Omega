@@ -2,7 +2,7 @@ use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Pure cohort-level helper checks shared by provider admission and installation admission.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/src/helpers.rs` 1:1.
 
-use model/cohort_model.omg as co;
+use model/cohort_model.omg;
 
 public const HELPER_OK: u8 = 0u8;
 public const HELPER_ERR_INSTALL_NOT_HELPER: u8 = 1u8;
@@ -15,7 +15,7 @@ public const HELPER_ERR_BAD_ENTRY_COUNT: u8 = 6u8;
 const ROOT_LINEAR_DEDUP_LIMIT: u64 = 16u64;
 
 public data HelperAnswer [copy] {
-    site: |co|::OperationSite;
+    site: |cohort_model|::OperationSite;
     kind: u8;
     status: u8;
 }
@@ -48,16 +48,16 @@ machine entry_key_lt(
 }
 
 machine helper_site(
-    handle: |co|::AdmittedInstalledInterruptHelper
-) -> |co|::OperationSite {
-    |co|::OperationSite {
+    handle: |cohort_model|::AdmittedInstalledInterruptHelper
+) -> |cohort_model|::OperationSite {
+    |cohort_model|::OperationSite {
         machine_id: handle.machine_id,
         operation_id: handle.operation_id
     }
 }
 
 machine helper_root_key(
-    handle: |co|::AdmittedInstalledInterruptHelper
+    handle: |cohort_model|::AdmittedInstalledInterruptHelper
 ) -> EntryKey {
     EntryKey {
         installation_machine: handle.installation_machine,
@@ -67,7 +67,7 @@ machine helper_root_key(
 }
 
 machine entry_view_key(
-    entry: |co|::AdmittedInstalledInterruptEntryView
+    entry: |cohort_model|::AdmittedInstalledInterruptEntryView
 ) -> EntryKey {
     EntryKey {
         installation_machine: entry.machine_id,
@@ -77,9 +77,9 @@ machine entry_view_key(
 }
 
 machine scope_site(
-    state: |co|::AdmittedInstalledInterruptScopeView
-) -> |co|::OperationSite {
-    |co|::OperationSite {
+    state: |cohort_model|::AdmittedInstalledInterruptScopeView
+) -> |cohort_model|::OperationSite {
+    |cohort_model|::OperationSite {
         machine_id: state.machine_id,
         operation_id: state.operation_id
     }
@@ -88,7 +88,7 @@ machine scope_site(
 // Sorts helper rows by `(machine_id, operation_id)` with an O(n) already-sorted
 // fast path and O(n log n) in-place heapsort fallback.
 public machine sort_helpers_by_site(
-    helpers: @mutable [|co|::AdmittedInstalledInterruptHelper]
+    helpers: @mutable [|cohort_model|::AdmittedInstalledInterruptHelper]
 ) {
     match helpers_sorted_by_site(@helpers[..]) {
         true -> {},
@@ -100,7 +100,7 @@ public machine sort_helpers_by_site(
     };
 
     machine sift_down(
-        xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptHelper],
         root_index: u64,
         heap_size: u64
     )
@@ -115,16 +115,16 @@ public machine sort_helpers_by_site(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match |co|::site_lt(helper_site(xs[left_child]), helper_site(xs[right_child])) {
+                        match |cohort_model|::site_lt(helper_site(xs[left_child]), helper_site(xs[right_child])) {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                match heap_size - largest_child < heap_size - root_index && |co|::site_lt(helper_site(xs[root_index]), helper_site(xs[largest_child])) {
+                match heap_size - largest_child < heap_size - root_index && |cohort_model|::site_lt(helper_site(xs[root_index]), helper_site(xs[largest_child])) {
                     true -> {
-                        let saved_root: |co|::AdmittedInstalledInterruptHelper = xs[root_index];
+                        let saved_root: |cohort_model|::AdmittedInstalledInterruptHelper = xs[root_index];
                         xs[root_index] = xs[largest_child];
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
@@ -137,7 +137,7 @@ public machine sort_helpers_by_site(
     }
 
     machine build_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptHelper],
         heap_size: u64,
         remaining: u64
     )
@@ -155,7 +155,7 @@ public machine sort_helpers_by_site(
     }
 
     machine extract_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptHelper],
         heap_size: u64
     )
         requires heap_size <= xs.length
@@ -164,7 +164,7 @@ public machine sort_helpers_by_site(
         match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
-                let saved_root: |co|::AdmittedInstalledInterruptHelper = xs[0u64];
+                let saved_root: |cohort_model|::AdmittedInstalledInterruptHelper = xs[0u64];
                 xs[0u64] = xs[last_index];
                 xs[last_index] = saved_root;
                 sift_down(xs, 0u64, last_index);
@@ -178,7 +178,7 @@ public machine sort_helpers_by_site(
 // Sorts scope rows by `(machine_id, operation_id)` with an O(n) already-sorted
 // fast path and O(n log n) in-place heapsort fallback.
 public machine sort_scopes_by_site(
-    scopes: @mutable [|co|::AdmittedInstalledInterruptScopeView]
+    scopes: @mutable [|cohort_model|::AdmittedInstalledInterruptScopeView]
 ) {
     match scopes_sorted_by_site(@scopes[..]) {
         true -> {},
@@ -190,7 +190,7 @@ public machine sort_scopes_by_site(
     };
 
     machine sift_down(
-        xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptScopeView],
         root_index: u64,
         heap_size: u64
     )
@@ -205,16 +205,16 @@ public machine sort_scopes_by_site(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match |co|::site_lt(scope_site(xs[left_child]), scope_site(xs[right_child])) {
+                        match |cohort_model|::site_lt(scope_site(xs[left_child]), scope_site(xs[right_child])) {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                match heap_size - largest_child < heap_size - root_index && |co|::site_lt(scope_site(xs[root_index]), scope_site(xs[largest_child])) {
+                match heap_size - largest_child < heap_size - root_index && |cohort_model|::site_lt(scope_site(xs[root_index]), scope_site(xs[largest_child])) {
                     true -> {
-                        let saved_root: |co|::AdmittedInstalledInterruptScopeView = xs[root_index];
+                        let saved_root: |cohort_model|::AdmittedInstalledInterruptScopeView = xs[root_index];
                         xs[root_index] = xs[largest_child];
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
@@ -227,7 +227,7 @@ public machine sort_scopes_by_site(
     }
 
     machine build_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptScopeView],
         heap_size: u64,
         remaining: u64
     )
@@ -245,7 +245,7 @@ public machine sort_scopes_by_site(
     }
 
     machine extract_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptScopeView],
         heap_size: u64
     )
         requires heap_size <= xs.length
@@ -254,7 +254,7 @@ public machine sort_scopes_by_site(
         match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
-                let saved_root: |co|::AdmittedInstalledInterruptScopeView = xs[0u64];
+                let saved_root: |cohort_model|::AdmittedInstalledInterruptScopeView = xs[0u64];
                 xs[0u64] = xs[last_index];
                 xs[last_index] = saved_root;
                 sift_down(xs, 0u64, last_index);
@@ -268,7 +268,7 @@ public machine sort_scopes_by_site(
 // Sorts entry views by `(machine_id, operation_id, application_index)` with an
 // O(n) already-sorted fast path and O(n log n) in-place heapsort fallback.
 public machine sort_entries_by_key(
-    entries: @mutable [|co|::AdmittedInstalledInterruptEntryView]
+    entries: @mutable [|cohort_model|::AdmittedInstalledInterruptEntryView]
 ) {
     match entries_sorted_by_key(@entries[..]) {
         true -> {},
@@ -280,7 +280,7 @@ public machine sort_entries_by_key(
     };
 
     machine sift_down(
-        xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptEntryView],
         root_index: u64,
         heap_size: u64
     )
@@ -304,7 +304,7 @@ public machine sort_entries_by_key(
                 };
                 match heap_size - largest_child < heap_size - root_index && entry_key_lt(entry_view_key(xs[root_index]), entry_view_key(xs[largest_child])) {
                     true -> {
-                        let saved_root: |co|::AdmittedInstalledInterruptEntryView = xs[root_index];
+                        let saved_root: |cohort_model|::AdmittedInstalledInterruptEntryView = xs[root_index];
                         xs[root_index] = xs[largest_child];
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
@@ -317,7 +317,7 @@ public machine sort_entries_by_key(
     }
 
     machine build_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptEntryView],
         heap_size: u64,
         remaining: u64
     )
@@ -335,7 +335,7 @@ public machine sort_entries_by_key(
     }
 
     machine extract_heap(
-        xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
+        xs: @mutable [|cohort_model|::AdmittedInstalledInterruptEntryView],
         heap_size: u64
     )
         requires heap_size <= xs.length
@@ -344,7 +344,7 @@ public machine sort_entries_by_key(
         match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
-                let saved_root: |co|::AdmittedInstalledInterruptEntryView = xs[0u64];
+                let saved_root: |cohort_model|::AdmittedInstalledInterruptEntryView = xs[0u64];
                 xs[0u64] = xs[last_index];
                 xs[last_index] = saved_root;
                 sift_down(xs, 0u64, last_index);
@@ -446,7 +446,7 @@ machine sort_entry_keys_heapsort(
 }
 
 machine copy_helper_roots_loop(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     destination: @mutable [EntryKey],
     index: u64,
     count: u64
@@ -483,7 +483,7 @@ machine entry_keys_has_dup_sorted(
 }
 
 machine scopes_sorted_by_site(
-    scopes: @[|co|::AdmittedInstalledInterruptScopeView]
+    scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView]
 ) -> bool8 {
     transition scopes.length <= 1u64 {
         true -> true,
@@ -491,7 +491,7 @@ machine scopes_sorted_by_site(
     }
 
     machine scan(
-        xs: @[|co|::AdmittedInstalledInterruptScopeView],
+        xs: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= xs.length
@@ -500,7 +500,7 @@ machine scopes_sorted_by_site(
         let outcome: bool8 = match index < xs.length {
             false -> true,
             true ->
-                match !|co|::site_lt(scope_site(xs[index]), scope_site(xs[index - 1u64])) {
+                match !|cohort_model|::site_lt(scope_site(xs[index]), scope_site(xs[index - 1u64])) {
                     true -> scan(xs, index + 1u64),
                     false -> false
                 }
@@ -510,7 +510,7 @@ machine scopes_sorted_by_site(
 }
 
 machine entries_sorted_by_key(
-    entries: @[|co|::AdmittedInstalledInterruptEntryView]
+    entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView]
 ) -> bool8 {
     transition entries.length <= 1u64 {
         true -> true,
@@ -518,7 +518,7 @@ machine entries_sorted_by_key(
     }
 
     machine scan(
-        xs: @[|co|::AdmittedInstalledInterruptEntryView],
+        xs: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= xs.length
@@ -554,7 +554,7 @@ machine answers_strictly_sorted_by_site(
         let outcome: bool8 = match index < xs.length {
             false -> true,
             true ->
-                match |co|::site_lt(xs[index - 1u64].site, xs[index].site) {
+                match |cohort_model|::site_lt(xs[index - 1u64].site, xs[index].site) {
                     true -> scan(xs, index + 1u64),
                     false -> false
                 }
@@ -564,7 +564,7 @@ machine answers_strictly_sorted_by_site(
 }
 
 machine helpers_sorted_by_site(
-    helpers: @[|co|::AdmittedInstalledInterruptHelper]
+    helpers: @[|cohort_model|::AdmittedInstalledInterruptHelper]
 ) -> bool8 {
     transition helpers.length <= 1u64 {
         true -> true,
@@ -572,7 +572,7 @@ machine helpers_sorted_by_site(
     }
 
     machine scan(
-        xs: @[|co|::AdmittedInstalledInterruptHelper],
+        xs: @[|cohort_model|::AdmittedInstalledInterruptHelper],
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= xs.length
@@ -581,7 +581,7 @@ machine helpers_sorted_by_site(
         let outcome: bool8 = match index < xs.length {
             false -> true,
             true ->
-                match !|co|::site_lt(helper_site(xs[index]), helper_site(xs[index - 1u64])) {
+                match !|cohort_model|::site_lt(helper_site(xs[index]), helper_site(xs[index - 1u64])) {
                     true -> scan(xs, index + 1u64),
                     false -> false
                 }
@@ -591,22 +591,22 @@ machine helpers_sorted_by_site(
 }
 
 machine check_helper_scope_verified(
-    helper: |co|::AdmittedInstalledInterruptHelper,
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView]
+    helper: |cohort_model|::AdmittedInstalledInterruptHelper,
+    sorted_scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView]
 ) -> u8 {
-    let target: |co|::OperationSite = |co|::OperationSite {
+    let target: |cohort_model|::OperationSite = |cohort_model|::OperationSite {
         machine_id: helper.installation_machine,
         operation_id: helper.installation_operation
     };
     let index: u64 = lower_bound(sorted_scopes, target, 0u64, sorted_scopes.length);
-    let outcome: u8 = match index < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[index]), target) {
+    let outcome: u8 = match index < sorted_scopes.length && |cohort_model|::site_eq(scope_site(sorted_scopes[index]), target) {
         false -> HELPER_ERR_BAD_SCOPE_COUNT,
         true -> {
-            let has_dup: bool8 = index + 1u64 < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[index + 1u64]), target);
+            let has_dup: bool8 = index + 1u64 < sorted_scopes.length && |cohort_model|::site_eq(scope_site(sorted_scopes[index + 1u64]), target);
             match has_dup {
                 true -> HELPER_ERR_BAD_SCOPE_COUNT,
                 false ->
-                    match |co|::scope_is_ack_application(sorted_scopes[index], helper.callback_application) {
+                    match |cohort_model|::scope_is_ack_application(sorted_scopes[index], helper.callback_application) {
                         true -> HELPER_OK,
                         false -> HELPER_ERR_WRONG_ACK_APP
                     }
@@ -616,8 +616,8 @@ machine check_helper_scope_verified(
     outcome
 
     machine lower_bound(
-        xs: @[|co|::AdmittedInstalledInterruptScopeView],
-        target: |co|::OperationSite,
+        xs: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
+        target: |cohort_model|::OperationSite,
         lo: u64,
         span: u64
     ) -> u64
@@ -632,9 +632,9 @@ machine check_helper_scope_verified(
                 match half <= span_m1 && half < xs.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match |co|::site_lt(scope_site(xs[mid]), target) {
-                            true -> lower_bound(xs, target, mid + 1u64, span_m1 - half),
+                        let midpoint: u64 = lo + half;
+                        match |cohort_model|::site_lt(scope_site(xs[midpoint]), target) {
+                            true -> lower_bound(xs, target, midpoint + 1u64, span_m1 - half),
                             false -> lower_bound(xs, target, lo, half)
                         }
                     }
@@ -647,8 +647,8 @@ machine check_helper_scope_verified(
 }
 
 machine check_helper_entry_verified(
-    helper: |co|::AdmittedInstalledInterruptHelper,
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
+    helper: |cohort_model|::AdmittedInstalledInterruptHelper,
+    sorted_entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView]
 ) -> u8 {
     let key: EntryKey = helper_root_key(helper);
     let index: u64 = lower_bound(sorted_entries, key, 0u64, sorted_entries.length);
@@ -665,7 +665,7 @@ machine check_helper_entry_verified(
     outcome
 
     machine lower_bound(
-        xs: @[|co|::AdmittedInstalledInterruptEntryView],
+        xs: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
         key: EntryKey,
         lo: u64,
         span: u64
@@ -681,9 +681,9 @@ machine check_helper_entry_verified(
                 match half <= span_m1 && half < xs.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match entry_key_lt(entry_view_key(xs[mid]), key) {
-                            true -> lower_bound(xs, key, mid + 1u64, span_m1 - half),
+                        let midpoint: u64 = lo + half;
+                        match entry_key_lt(entry_view_key(xs[midpoint]), key) {
+                            true -> lower_bound(xs, key, midpoint + 1u64, span_m1 - half),
                             false -> lower_bound(xs, key, lo, half)
                         }
                     }
@@ -700,9 +700,9 @@ const ROOT_SCAN_INVALID: u8 = 1u8;
 const ROOT_SCAN_UNSORTED: u8 = 2u8;
 
 machine scan_group_kind_and_order(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     expected_kind: u8,
-    expected_site: |co|::OperationSite,
+    expected_site: |cohort_model|::OperationSite,
     helper_index: u64,
     saw_unsorted: bool8
 ) -> u8
@@ -711,7 +711,7 @@ machine scan_group_kind_and_order(
 {
     let outcome: u8 = match helper_index < group.length {
         true ->
-            match group[helper_index].kind != expected_kind || !|co|::site_eq(helper_site(group[helper_index]), expected_site) {
+            match group[helper_index].kind != expected_kind || !|cohort_model|::site_eq(helper_site(group[helper_index]), expected_site) {
                 true -> ROOT_SCAN_INVALID,
                 false ->
                     match helper_index == 0u64 {
@@ -739,7 +739,7 @@ machine scan_group_kind_and_order(
 }
 
 machine group_has_dup_root_linear(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     helper_index: u64
 ) -> bool8
     requires helper_index <= group.length
@@ -756,7 +756,7 @@ machine group_has_dup_root_linear(
     outcome
 
     machine has_dup_after(
-        xs: @[|co|::AdmittedInstalledInterruptHelper],
+        xs: @[|cohort_model|::AdmittedInstalledInterruptHelper],
         key: EntryKey,
         inner_index: u64
     ) -> bool8
@@ -776,10 +776,10 @@ machine group_has_dup_root_linear(
 }
 
 machine check_group_scopes_and_entries(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
-    scopes: @[|co|::AdmittedInstalledInterruptScopeView],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
+    scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
     scopes_sorted: bool8,
-    entries: @[|co|::AdmittedInstalledInterruptEntryView],
+    entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
     entries_sorted: bool8,
     index: u64
 ) -> u8
@@ -816,11 +816,11 @@ machine check_group_scopes_and_entries(
 // The caller partitions by operation site. Rust uses the same three root
 // checks: already ordered, small unsorted, and sort with scratch.
 machine validate_group(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     kind: u8,
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
+    sorted_scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
     scopes_sorted: bool8,
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
+    sorted_entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
     entries_sorted: bool8,
     root_scratch: @mutable [EntryKey]
 ) -> u8 {
@@ -840,7 +840,7 @@ machine validate_group(
 }
 
 machine unique_roots(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
+    group: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     scratch: @mutable [EntryKey]
 ) -> bool8 {
     let count: u64 = group.length;
@@ -859,7 +859,7 @@ machine unique_roots(
 // Mirrors `require_answer`: binary search over `OperationSite`-sorted `HelperAnswer` rows.
 public machine require_answer(
     answers: @[HelperAnswer],
-    operation: |co|::OperationSite,
+    operation: |cohort_model|::OperationSite,
     kind: u8
 ) -> u8 {
     let outcome: u8 = match kind == |arch|::STATIC_INT_INSTALL || kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
@@ -874,7 +874,7 @@ public machine require_answer(
 
     machine search(
         xs: @[HelperAnswer],
-        operation: |co|::OperationSite,
+        operation: |cohort_model|::OperationSite,
         key: u8,
         lo: u64,
         span: u64
@@ -890,16 +890,16 @@ public machine require_answer(
                 match half <= span_m1 && half < xs.length - lo {
                     false -> HELPER_ERR_NO_ASSOCIATION,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match |co|::site_eq(xs[mid].site, operation) {
+                        let midpoint: u64 = lo + half;
+                        match |cohort_model|::site_eq(xs[midpoint].site, operation) {
                             true ->
-                                match xs[mid].kind == key {
-                                    true -> xs[mid].status,
+                                match xs[midpoint].kind == key {
+                                    true -> xs[midpoint].status,
                                     false -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT
                                 },
                             false ->
-                                match |co|::site_lt(xs[mid].site, operation) {
-                                    true -> search(xs, operation, key, mid + 1u64, span_m1 - half),
+                                match |cohort_model|::site_lt(xs[midpoint].site, operation) {
+                                    true -> search(xs, operation, key, midpoint + 1u64, span_m1 - half),
                                     false -> search(xs, operation, key, lo, half)
                                 }
                         }
@@ -913,8 +913,8 @@ public machine require_answer(
 }
 
 machine find_helper_group_end(
-    hs: @[|co|::AdmittedInstalledInterruptHelper],
-    site: |co|::OperationSite,
+    hs: @[|cohort_model|::AdmittedInstalledInterruptHelper],
+    site: |cohort_model|::OperationSite,
     inner_index: u64
 ) -> u64
     requires inner_index <= hs.length
@@ -922,7 +922,7 @@ machine find_helper_group_end(
 {
     let outcome: u64 = match inner_index < hs.length {
         true ->
-            match |co|::site_eq(helper_site(hs[inner_index]), site) {
+            match |cohort_model|::site_eq(helper_site(hs[inner_index]), site) {
                 true -> find_helper_group_end(hs, site, inner_index + 1u64),
                 false -> inner_index
             },
@@ -934,10 +934,10 @@ machine find_helper_group_end(
 // Reserve one answer per site before writing anything. A large out-of-order
 // root group needs scratch only when the kind and adjacent roots are valid.
 machine fits(
-    hs: @[|co|::AdmittedInstalledInterruptHelper],
+    hs: @[|cohort_model|::AdmittedInstalledInterruptHelper],
     index: u64,
     remaining: u64,
-    scratch_cap: u64
+    scratch_capacity: u64
 ) -> bool8
     requires index <= hs.length
     terminates by hs.length - index
@@ -945,13 +945,13 @@ machine fits(
     let outcome: bool8 = match index < hs.length {
         false -> true,
         true -> {
-            let site: |co|::OperationSite = helper_site(hs[index]);
+            let site: |cohort_model|::OperationSite = helper_site(hs[index]);
             let end: u64 = find_helper_group_end(hs, site, index + 1u64);
             match remaining > 0u64 && end > index && end <= hs.length && (hs.length - end) < (hs.length - index) {
                 false -> false,
                 true -> {
                     let count: u64 = end - index;
-                    match count > scratch_cap && count > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(
+                    match count > scratch_capacity && count > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(
                             @hs[index..end],
                             hs[index].kind,
                             site,
@@ -959,7 +959,7 @@ machine fits(
                             false
                         ) == ROOT_SCAN_UNSORTED {
                         true -> false,
-                        false -> fits(hs, end, remaining - 1u64, scratch_cap)
+                        false -> fits(hs, end, remaining - 1u64, scratch_capacity)
                     }
                 }
             }
@@ -971,9 +971,9 @@ machine fits(
 // One answer per operation, including a refusal for every invalid association.
 // A valid empty cohort is distinct from failure to build the answer table.
 public machine checked_helpers(
-    sorted_helpers: @[|co|::AdmittedInstalledInterruptHelper],
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
+    sorted_helpers: @[|cohort_model|::AdmittedInstalledInterruptHelper],
+    sorted_scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
+    sorted_entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
     root_scratch: @mutable [EntryKey],
     out: @mutable [HelperAnswer]
 ) -> CheckedHelpers {
@@ -996,32 +996,32 @@ public machine checked_helpers(
     outcome
 
     machine scan(
-        hs: @[|co|::AdmittedInstalledInterruptHelper],
-        scopes: @[|co|::AdmittedInstalledInterruptScopeView],
+        hs: @[|cohort_model|::AdmittedInstalledInterruptHelper],
+        scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView],
         scopes_sorted: bool8,
-        entries: @[|co|::AdmittedInstalledInterruptEntryView],
+        entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
         entries_sorted: bool8,
         root_scratch: @mutable [EntryKey],
-        out: @mutable [HelperAnswer],
+        output: @mutable [HelperAnswer],
         index: u64,
         written: u64
     ) -> CheckedHelpers
         requires index <= hs.length
-        requires written <= out.length
+        requires written <= output.length
         terminates by hs.length - index
     {
         let outcome: CheckedHelpers = match index < hs.length {
             true -> {
-                let site: |co|::OperationSite = helper_site(hs[index]);
+                let site: |cohort_model|::OperationSite = helper_site(hs[index]);
                 let kind: u8 = hs[index].kind;
                 let end: u64 = find_helper_group_end(hs, site, index + 1u64);
                 match end > index && end <= hs.length {
                     true -> {
                         let status: u8 = validate_group(@hs[index..end], kind, scopes, scopes_sorted, entries, entries_sorted, root_scratch);
-                        match written < out.length && (hs.length - end) < (hs.length - index) {
+                        match written < output.length && (hs.length - end) < (hs.length - index) {
                             true -> {
-                                out[written] = HelperAnswer { site: site, kind: kind, status: status };
-                                scan(hs, scopes, scopes_sorted, entries, entries_sorted, root_scratch, out, end, written + 1u64)
+                                output[written] = HelperAnswer { site: site, kind: kind, status: status };
+                                scan(hs, scopes, scopes_sorted, entries, entries_sorted, root_scratch, output, end, written + 1u64)
                             },
                             false -> CheckedHelpers::Capacity
                         }

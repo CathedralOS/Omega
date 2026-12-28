@@ -48,53 +48,58 @@ pub fn integer_bit_width(int: IntegerType, is_memory64: bool) -> u32 {
 
 pub fn emit_trapping_arithmetic(
     operator: IntegerArithmeticOperator,
-    ty: IntegerType,
+    value_type: IntegerType,
     memory64: bool,
     left: u32,
     right: u32,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    Arithmetic::new(operator, ty, memory64, left, right)?.emit_trapping(out);
+    Arithmetic::new(operator, value_type, memory64, left, right)?
+        .emit_trapping(output_instructions);
     Ok(())
 }
 
-pub fn emit_trap_if_true(out: &mut Vec<Instruction>) {
-    out.push(Instruction::If(BlockType::Empty));
-    out.push(Instruction::Unreachable);
-    out.push(Instruction::End);
+pub fn emit_trap_if_true(output_instructions: &mut Vec<Instruction>) {
+    output_instructions.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::Unreachable);
+    output_instructions.push(Instruction::End);
 }
 
 /// Restore the declared carrier on the stack before another operation
 /// observes the result through its wider Wasm local.
-pub(super) fn emit_integer_carrier(ty: IntegerType, memory64: bool, out: &mut Vec<Instruction>) {
-    let bits = integer_bit_width(ty, memory64);
-    let signed = ty.sign() == IntegerSign::Signed;
+pub(super) fn emit_integer_carrier(
+    value_type: IntegerType,
+    memory64: bool,
+    output_instructions: &mut Vec<Instruction>,
+) {
+    let bits = integer_bit_width(value_type, memory64);
+    let signed = value_type.sign() == IntegerSign::Signed;
     match (bits, signed) {
-        (8, true) => out.push(Instruction::I32Extend8S),
-        (16, true) => out.push(Instruction::I32Extend16S),
+        (8, true) => output_instructions.push(Instruction::I32Extend8S),
+        (16, true) => output_instructions.push(Instruction::I32Extend16S),
         (1..=31, true) => {
             let shift = Instruction::I32Const((32 - bits) as i32);
-            out.extend([
+            output_instructions.extend([
                 shift.clone(),
                 Instruction::I32Shl,
                 shift,
                 Instruction::I32ShrS,
             ]);
         }
-        (1..=31, false) => out.extend([
+        (1..=31, false) => output_instructions.extend([
             Instruction::I32Const(((1u32 << bits) - 1) as i32),
             Instruction::I32And,
         ]),
         (33..=63, true) => {
             let shift = Instruction::I64Const(i64::from(64 - bits));
-            out.extend([
+            output_instructions.extend([
                 shift.clone(),
                 Instruction::I64Shl,
                 shift,
                 Instruction::I64ShrS,
             ]);
         }
-        (33..=63, false) => out.extend([
+        (33..=63, false) => output_instructions.extend([
             Instruction::I64Const(((1u64 << bits) - 1) as i64),
             Instruction::I64And,
         ]),
@@ -102,9 +107,12 @@ pub(super) fn emit_integer_carrier(ty: IntegerType, memory64: bool, out: &mut Ve
     }
 }
 
-pub(super) fn checked_width(ty: IntegerType, memory64: bool) -> Result<u32, Vec<Diagnostic>> {
-    let bits = integer_bit_width(ty, memory64);
-    if (1..=64).contains(&bits) && (ty.is_address() || ty.bits().is_some()) {
+pub(super) fn checked_width(
+    value_type: IntegerType,
+    memory64: bool,
+) -> Result<u32, Vec<Diagnostic>> {
+    let bits = integer_bit_width(value_type, memory64);
+    if (1..=64).contains(&bits) && (value_type.is_address() || value_type.bits().is_some()) {
         Ok(bits)
     } else {
         Err(vec![Diagnostic::error(
@@ -120,15 +128,15 @@ pub struct IntegerLocal {
 }
 
 impl IntegerLocal {
-    fn load(self, memory64: bool, into: ValType, out: &mut Vec<Instruction>) {
+    fn load(self, memory64: bool, into: ValType, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
-        out.push(LocalGet(self.index));
+        output_instructions.push(LocalGet(self.index));
         match (integer_to_val_type(self.ty, memory64), into) {
             (ValType::I32, ValType::I64) if self.ty.sign() == IntegerSign::Signed => {
-                out.push(I64ExtendI32S)
+                output_instructions.push(I64ExtendI32S)
             }
-            (ValType::I32, ValType::I64) => out.push(I64ExtendI32U),
-            (ValType::I64, ValType::I32) => out.push(I32WrapI64),
+            (ValType::I32, ValType::I64) => output_instructions.push(I64ExtendI32U),
+            (ValType::I64, ValType::I32) => output_instructions.push(I32WrapI64),
             _ => {}
         }
     }
@@ -139,17 +147,17 @@ pub(super) fn emit_exact_integer_shift(
     count: IntegerLocal,
     direction: IntegerShiftDirection,
     memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     use Instruction::*;
     checked_width(value.ty, memory64)?;
     checked_width(count.ty, memory64)?;
     let vt = integer_to_val_type(value.ty, memory64);
-    out.push(LocalGet(value.index));
-    count.load(memory64, vt, out);
+    output_instructions.push(LocalGet(value.index));
+    count.load(memory64, vt, output_instructions);
     let signed = value.ty.sign() == IntegerSign::Signed;
     let left = direction == IntegerShiftDirection::Left;
-    out.push(match (vt, left, signed) {
+    output_instructions.push(match (vt, left, signed) {
         (ValType::I32, true, _) => I32Shl,
         (ValType::I32, false, true) => I32ShrS,
         (ValType::I32, false, false) => I32ShrU,
@@ -164,11 +172,15 @@ pub(super) fn emit_exact_int_conversion(
     source: IntegerLocal,
     target: IntegerType,
     memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     checked_width(source.ty, memory64)?;
     checked_width(target, memory64)?;
-    source.load(memory64, integer_to_val_type(target, memory64), out);
+    source.load(
+        memory64,
+        integer_to_val_type(target, memory64),
+        output_instructions,
+    );
     Ok(())
 }
 
@@ -178,7 +190,7 @@ pub fn emit_integer_shift(
     direction: IntegerShiftDirection,
     wrapping: bool,
     memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     use Instruction::*;
     let bits = checked_width(value.ty, memory64)?;
@@ -187,24 +199,24 @@ pub fn emit_integer_shift(
     if !wrapping {
         // Compare the original count before changing register widths.
         // An unsigned comparison also rejects every negative count.
-        out.push(LocalGet(count.index));
+        output_instructions.push(LocalGet(count.index));
         if integer_to_val_type(count.ty, memory64) == ValType::I32 {
-            out.extend([I32Const(bits as i32), I32GeU]);
+            output_instructions.extend([I32Const(bits as i32), I32GeU]);
         } else {
-            out.extend([I64Const(i64::from(bits)), I64GeU]);
+            output_instructions.extend([I64Const(i64::from(bits)), I64GeU]);
         }
-        emit_trap_if_true(out);
+        emit_trap_if_true(output_instructions);
     }
-    out.push(LocalGet(value.index));
+    output_instructions.push(LocalGet(value.index));
     if wrapping {
-        out.push(LocalGet(count.index));
-        emit_wrapping_count(value.ty, count.ty, memory64, out);
+        output_instructions.push(LocalGet(count.index));
+        emit_wrapping_count(value.ty, count.ty, memory64, output_instructions);
     } else {
-        count.load(memory64, vt, out);
+        count.load(memory64, vt, output_instructions);
     }
     let signed = value.ty.sign() == IntegerSign::Signed;
     let left = direction == IntegerShiftDirection::Left;
-    out.push(match (vt, left, signed) {
+    output_instructions.push(match (vt, left, signed) {
         (ValType::I32, true, _) => I32Shl,
         (ValType::I32, false, true) => I32ShrS,
         (ValType::I32, false, false) => I32ShrU,
@@ -213,7 +225,7 @@ pub fn emit_integer_shift(
         (_, false, false) => I64ShrU,
     });
     if left {
-        emit_integer_carrier(value.ty, memory64, out);
+        emit_integer_carrier(value.ty, memory64, output_instructions);
     }
     Ok(())
 }
@@ -224,20 +236,20 @@ fn emit_wrapping_count(
     value: IntegerType,
     count: IntegerType,
     memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     let width = integer_bit_width(value, memory64);
     let wide_value = integer_to_val_type(value, memory64) == ValType::I64;
     let wide_count = integer_to_val_type(count, memory64) == ValType::I64;
     if width.is_power_of_two() {
         match (wide_count, wide_value) {
-            (true, false) => out.push(Instruction::I32WrapI64),
-            (false, true) => out.push(Instruction::I64ExtendI32U),
+            (true, false) => output_instructions.push(Instruction::I32WrapI64),
+            (false, true) => output_instructions.push(Instruction::I64ExtendI32U),
             _ => {}
         }
         // WebAssembly already masks by the width of the register.
         if width < 32 {
-            out.extend([
+            output_instructions.extend([
                 Instruction::I32Const((width - 1) as i32),
                 Instruction::I32And,
             ]);
@@ -246,7 +258,7 @@ fn emit_wrapping_count(
     }
     let signed = count.sign() == IntegerSign::Signed;
     if !wide_count {
-        out.push(if signed {
+        output_instructions.push(if signed {
             Instruction::I64ExtendI32S
         } else {
             Instruction::I64ExtendI32U
@@ -255,16 +267,16 @@ fn emit_wrapping_count(
     let modulus = Instruction::I64Const(i64::from(width));
     if signed {
         // The signed remainder is in (-width, width).
-        out.extend([
+        output_instructions.extend([
             modulus.clone(),
             Instruction::I64RemS,
             modulus.clone(),
             Instruction::I64Add,
         ]);
     }
-    out.extend([modulus, Instruction::I64RemU]);
+    output_instructions.extend([modulus, Instruction::I64RemU]);
     if !wide_value {
-        out.push(Instruction::I32WrapI64);
+        output_instructions.push(Instruction::I32WrapI64);
     }
 }
 
@@ -275,23 +287,23 @@ pub fn emit_checked_int_conversion(
     source: IntegerLocal,
     target: IntegerType,
     memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     use Instruction::*;
-    let src_bits = checked_width(source.ty, memory64)?;
+    let source_bits = checked_width(source.ty, memory64)?;
     let bits = checked_width(target, memory64)?;
     let signed = source.ty.sign() == IntegerSign::Signed;
     let target_signed = target.sign() == IntegerSign::Signed;
-    let always_in_range = (signed == target_signed && src_bits <= bits)
-        || (!signed && target_signed && src_bits < bits);
+    let always_in_range = (signed == target_signed && source_bits <= bits)
+        || (!signed && target_signed && source_bits < bits);
     if !always_in_range {
-        if signed && !target_signed && src_bits <= bits {
+        if signed && !target_signed && source_bits <= bits {
             if integer_to_val_type(source.ty, memory64) == ValType::I32 {
-                out.extend([LocalGet(source.index), I32Const(0), I32LtS]);
+                output_instructions.extend([LocalGet(source.index), I32Const(0), I32LtS]);
             } else {
-                out.extend([LocalGet(source.index), I64Const(0), I64LtS]);
+                output_instructions.extend([LocalGet(source.index), I64Const(0), I64LtS]);
             }
-            emit_trap_if_true(out);
+            emit_trap_if_true(output_instructions);
         } else {
             let top = 1u64 << (bits - 1);
             let low = if signed && target_signed {
@@ -308,16 +320,20 @@ pub fn emit_checked_int_conversion(
             };
             let span = high.wrapping_sub(low);
             if span != u64::MAX {
-                source.load(memory64, ValType::I64, out);
+                source.load(memory64, ValType::I64, output_instructions);
                 if low != 0 {
-                    out.extend([I64Const(low as i64), I64Sub]);
+                    output_instructions.extend([I64Const(low as i64), I64Sub]);
                 }
-                out.extend([I64Const(span as i64), I64GtU]);
-                emit_trap_if_true(out);
+                output_instructions.extend([I64Const(span as i64), I64GtU]);
+                emit_trap_if_true(output_instructions);
             }
         }
     }
-    source.load(memory64, integer_to_val_type(target, memory64), out);
+    source.load(
+        memory64,
+        integer_to_val_type(target, memory64),
+        output_instructions,
+    );
     Ok(())
 }
 

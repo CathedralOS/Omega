@@ -1148,28 +1148,28 @@ mod tests {
         let wide =
             TerminalScalarValue::from_integer_big(signed, bignum::BigInt::from_u128(u128::MAX))
                 .unwrap();
-        for op in [&exact, &widen] {
+        for cast_operation in [&exact, &widen] {
             assert_eq!(
-                cast_integer_value(op, signed, &host),
+                cast_integer_value(cast_operation, signed, &host),
                 Err(TerminalInterpretError::HostAddressMixed)
             );
             assert!(matches!(
-                cast_integer_value(op, signed, &TerminalScalarValue::Boolean(false)),
+                cast_integer_value(cast_operation, signed, &TerminalScalarValue::Boolean(false)),
                 Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
             ));
             assert_eq!(
-                cast_integer_value(op, signed, &compact(17)),
+                cast_integer_value(cast_operation, signed, &compact(17)),
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: signed,
                     value: IntegerValue::Signed(17),
                 })
             );
             assert_eq!(
-                cast_integer_value(op, signed, &compact(u128::MAX)),
+                cast_integer_value(cast_operation, signed, &compact(u128::MAX)),
                 Ok(wide.clone())
             );
             let unbounded = IntegerType::unbounded(Signed);
-            let result = cast_integer_value(op, unbounded, &wide).unwrap();
+            let result = cast_integer_value(cast_operation, unbounded, &wide).unwrap();
             assert_eq!(
                 result.integer_big(),
                 Some((unbounded, bignum::BigInt::from_u128(u128::MAX)))

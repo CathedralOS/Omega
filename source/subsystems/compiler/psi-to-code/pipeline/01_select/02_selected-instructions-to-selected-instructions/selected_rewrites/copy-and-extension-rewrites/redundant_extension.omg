@@ -1,6 +1,6 @@
 // 1:1 port of copy_and_extension_rewrites/redundant_extension/{redundant_extension.rs, admission.rs}.
 
-use copy_removal.omg as cr;
+use copy_removal.omg;
 
 public const EXT_OK: u8 = 0u8;
 public const EXT_ERR_SOURCE_MISMATCH: u8 = 1u8;
@@ -203,29 +203,29 @@ data UniqueDefResult [copy] {
 }
 
 machine count_defs_in_inst(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    vreg: u32,
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    virtual_register: u32,
     found_count: u8,
     found_operand: u16
 ) -> UniqueDefResult
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: UniqueDefResult = match op_index >= op_end {
+    let outcome: UniqueDefResult = match operand_index >= operand_end {
         true -> UniqueDefResult { count: found_count, defined_operand: found_operand },
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            match operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            match operand.access != |copy_removal|::ACCESS_USE && operand.virtual_register == virtual_register {
                 true -> {
                     match found_count >= 1u8 {
                         true -> UniqueDefResult { count: 2u8, defined_operand: found_operand },
-                        _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, 1u8, operation.operand)
+                        _ -> count_defs_in_inst(operands, operand_end, operand_index + 1u64, virtual_register, 1u8, operand.operand)
                     }
                 },
-                _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, found_count, found_operand)
+                _ -> count_defs_in_inst(operands, operand_end, operand_index + 1u64, virtual_register, found_count, found_operand)
             }
         }
     };
@@ -239,37 +239,55 @@ data UniqueProducerResult [copy] {
 }
 
 machine find_unique_producer(
-    insts: @[ExtInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vreg: u32,
-    inst_index: u64,
+    instructions: @[ExtInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    virtual_register: u32,
+    instruction_index: u64,
     found_count: u8,
-    found_inst: u64,
-    found_op: u16
+    found_instruction: u64,
+    matched_operand: u16
 ) -> UniqueProducerResult
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: UniqueProducerResult = match inst_index >= insts.length {
+    let outcome: UniqueProducerResult = match instruction_index >= instructions.length {
         true -> UniqueProducerResult {
                 count: found_count,
-                inst_index: found_inst,
-                defined_operand: found_op
+                inst_index: found_instruction,
+                defined_operand: matched_operand
             },
         _ -> {
-            let inst: ExtInstruction = insts[inst_index];
-            let start: u64 = inst.operands_start as u64;
-            let byte_length: u64 = inst.operands_len as u64;
+            let instruction: ExtInstruction = instructions[instruction_index];
+            let start: u64 = instruction.operands_start as u64;
+            let byte_length: u64 = instruction.operands_len as u64;
             match start > operands.length || byte_length > operands.length - start {
                 true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
                 _ -> {
-                    let defs: UniqueDefResult = count_defs_in_inst(operands, start + byte_length, start, vreg, 0u8, 0u16);
-                    match defs.count == 0u8 {
-                        true -> find_unique_producer(insts, operands, vreg, inst_index + 1u64, found_count, found_inst, found_op),
+                    let definitions: UniqueDefResult = count_defs_in_inst(operands, start + byte_length, start, virtual_register, 0u8, 0u16);
+                    match definitions.count == 0u8 {
+                        true ->
+                            find_unique_producer(
+                                instructions,
+                                operands,
+                                virtual_register,
+                                instruction_index + 1u64,
+                                found_count,
+                                found_instruction,
+                                matched_operand
+                            ),
                         _ -> {
-                            match defs.count > 1u8 || found_count >= 1u8 {
+                            match definitions.count > 1u8 || found_count >= 1u8 {
                                 true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
-                                _ -> find_unique_producer(insts, operands, vreg, inst_index + 1u64, 1u8, inst_index, defs.defined_operand)
+                                _ ->
+                                    find_unique_producer(
+                                        instructions,
+                                        operands,
+                                        virtual_register,
+                                        instruction_index + 1u64,
+                                        1u8,
+                                        instruction_index,
+                                        definitions.defined_operand
+                                    )
                             }
                         }
                     }
@@ -281,19 +299,19 @@ machine find_unique_producer(
 }
 
 machine find_ext_inst(
-    insts: @[ExtInstruction],
+    instructions: @[ExtInstruction],
     ext_id: u32,
-    inst_index: u64
+    instruction_index: u64
 ) -> u64
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: u64 = match inst_index >= insts.length {
-        true -> insts.length,
+    let outcome: u64 = match instruction_index >= instructions.length {
+        true -> instructions.length,
         _ -> {
-            match insts[inst_index].id == ext_id {
-                true -> inst_index,
-                _ -> find_ext_inst(insts, ext_id, inst_index + 1u64)
+            match instructions[instruction_index].id == ext_id {
+                true -> instruction_index,
+                _ -> find_ext_inst(instructions, ext_id, instruction_index + 1u64)
             }
         }
     };
@@ -301,19 +319,19 @@ machine find_ext_inst(
 }
 
 machine find_vreg(
-    vregs: @[|cr|::VirtualRegister],
-    vreg_id: u32,
-    vreg_index: u64
+    virtual_registers: @[|copy_removal|::VirtualRegister],
+    virtual_register_id: u32,
+    virtual_register_index: u64
 ) -> u64
-    requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
+    requires virtual_register_index <= virtual_registers.length
+    terminates by virtual_registers.length - virtual_register_index
 {
-    let outcome: u64 = match vreg_index >= vregs.length {
-        true -> vregs.length,
+    let outcome: u64 = match virtual_register_index >= virtual_registers.length {
+        true -> virtual_registers.length,
         _ -> {
-            match vregs[vreg_index].id == vreg_id {
-                true -> vreg_index,
-                _ -> find_vreg(vregs, vreg_id, vreg_index + 1u64)
+            match virtual_registers[virtual_register_index].id == virtual_register_id {
+                true -> virtual_register_index,
+                _ -> find_vreg(virtual_registers, virtual_register_id, virtual_register_index + 1u64)
             }
         }
     };
@@ -335,20 +353,20 @@ machine ext_err(
 }
 
 machine has_terminator_def_of_vreg(
-    terminator_operands: @[|cr|::SelectedOperand],
-    vreg: u32,
-    op_index: u64
+    terminator_operands: @[|copy_removal|::SelectedOperand],
+    virtual_register: u32,
+    operand_index: u64
 ) -> bool8
-    requires op_index <= terminator_operands.length
-    terminates by terminator_operands.length - op_index
+    requires operand_index <= terminator_operands.length
+    terminates by terminator_operands.length - operand_index
 {
-    let outcome: bool8 = match op_index >= terminator_operands.length {
+    let outcome: bool8 = match operand_index >= terminator_operands.length {
         true -> false,
         _ -> {
-            let operation: |cr|::SelectedOperand = terminator_operands[op_index];
-            match operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
+            let operand: |copy_removal|::SelectedOperand = terminator_operands[operand_index];
+            match operand.access != |copy_removal|::ACCESS_USE && operand.virtual_register == virtual_register {
                 true -> true,
-                _ -> has_terminator_def_of_vreg(terminator_operands, vreg, op_index + 1u64)
+                _ -> has_terminator_def_of_vreg(terminator_operands, virtual_register, operand_index + 1u64)
             }
         }
     };
@@ -356,8 +374,8 @@ machine has_terminator_def_of_vreg(
 }
 
 machine has_successor_param_def_of_vreg(
-    successor_bindings: @[|cr|::SuccessorBinding],
-    vreg: u32,
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
+    virtual_register: u32,
     binding_index: u64
 ) -> bool8
     requires binding_index <= successor_bindings.length
@@ -366,10 +384,10 @@ machine has_successor_param_def_of_vreg(
     let outcome: bool8 = match binding_index >= successor_bindings.length {
         true -> false,
         _ -> {
-            let right: |cr|::SuccessorBinding = successor_bindings[binding_index];
-            match right.has_parameter && right.parameter_vreg == vreg {
+            let right: |copy_removal|::SuccessorBinding = successor_bindings[binding_index];
+            match right.has_parameter && right.parameter_vreg == virtual_register {
                 true -> true,
-                _ -> has_successor_param_def_of_vreg(successor_bindings, vreg, binding_index + 1u64)
+                _ -> has_successor_param_def_of_vreg(successor_bindings, virtual_register, binding_index + 1u64)
             }
         }
     };
@@ -378,32 +396,32 @@ machine has_successor_param_def_of_vreg(
 
 public machine admit_redundant_extension_with_cfg(
     insts: @[ExtInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
-    terminator_operands: @[|cr|::SelectedOperand],
-    successor_bindings: @[|cr|::SuccessorBinding],
+    operands: @[|copy_removal|::SelectedOperand],
+    vregs: @[|copy_removal|::VirtualRegister],
+    terminator_operands: @[|copy_removal|::SelectedOperand],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
     extension_id: u32,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> RedundantExtensionAdmission {
-    let ext_idx: u64 = find_ext_inst(insts, extension_id, 0u64);
-    let outcome: RedundantExtensionAdmission = match ext_idx >= insts.length {
+    let ext_index: u64 = find_ext_inst(insts, extension_id, 0u64);
+    let outcome: RedundantExtensionAdmission = match ext_index >= insts.length {
         true -> ext_err(EXT_ERR_SOURCE_MISMATCH),
         _ -> {
-            let ext_inst: ExtInstruction = insts[ext_idx];
-            let form: ExtensionForm = extension_of_kind(ext_inst.kind);
-            match ext_inst.is_normalized_foreign_call || form.form == EXT_FORM_NONE || ext_inst.operands_len != 2u32 {
+            let ext_instruction: ExtInstruction = insts[ext_index];
+            let form: ExtensionForm = extension_of_kind(ext_instruction.kind);
+            match ext_instruction.is_normalized_foreign_call || form.form == EXT_FORM_NONE || ext_instruction.operands_len != 2u32 {
                 true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
                 _ -> {
-                    let start: u64 = ext_inst.operands_start as u64;
+                    let start: u64 = ext_instruction.operands_start as u64;
                     match operands.length < 2u64 || start > operands.length - 2u64 {
                         true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
                         _ -> {
-                            let use_op: |cr|::SelectedOperand = operands[start];
-                            let def_op: |cr|::SelectedOperand = operands[start + 1u64];
-                            let pair_ok: bool8 = use_op.operand == 0u16 && use_op.access == |cr|::ACCESS_USE && !use_op.has_fixed_view && !use_op.has_tied_to
-                                && !use_op.early_clobber && def_op.operand == 1u16 && def_op.access == |cr|::ACCESS_DEF && !def_op.has_fixed_view
-                                && !def_op.has_tied_to && !def_op.early_clobber;
+                            let use_operand: |copy_removal|::SelectedOperand = operands[start];
+                            let definition_operand: |copy_removal|::SelectedOperand = operands[start + 1u64];
+                            let pair_ok: bool8 = use_operand.operand == 0u16 && use_operand.access == |copy_removal|::ACCESS_USE && !use_operand.has_fixed_view
+                                && !use_operand.has_tied_to && !use_operand.early_clobber && definition_operand.operand == 1u16 && definition_operand.access == |copy_removal|::ACCESS_DEF
+                                && !definition_operand.has_fixed_view && !definition_operand.has_tied_to && !definition_operand.early_clobber;
                             match !pair_ok {
                                 true -> ext_err(EXT_ERR_UNSUPPORTED_INSTRUCTION),
                                 _ ->
@@ -413,12 +431,12 @@ public machine admit_redundant_extension_with_cfg(
                                         vregs,
                                         terminator_operands,
                                         successor_bindings,
-                                        ext_idx,
-                                        ext_inst,
+                                        ext_index,
+                                        ext_instruction,
                                         form,
-                                        use_op.virtual_register,
-                                        def_op.virtual_register,
-                                        def_op.operand,
+                                        use_operand.virtual_register,
+                                        definition_operand.virtual_register,
+                                        definition_operand.operand,
                                         base_scan_steps,
                                         budget_limit
                                     )
@@ -434,68 +452,69 @@ public machine admit_redundant_extension_with_cfg(
 
 public machine admit_redundant_extension(
     insts: @[ExtInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
+    operands: @[|copy_removal|::SelectedOperand],
+    vregs: @[|copy_removal|::VirtualRegister],
     extension_id: u32,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> RedundantExtensionAdmission {
-    let empty_term_ops: [|cr|::SelectedOperand; 0] = [];
-    let empty_succ_bindings: [|cr|::SuccessorBinding; 0] = [];
-    admit_redundant_extension_with_cfg(insts, operands, vregs, @empty_term_ops[..], @empty_succ_bindings[..], extension_id, base_scan_steps, budget_limit)
+    let empty_term_operands: [|copy_removal|::SelectedOperand; 0] = [];
+    let empty_succ_bindings: [|copy_removal|::SuccessorBinding; 0] = [];
+    admit_redundant_extension_with_cfg(insts, operands, vregs, @empty_term_operands[..], @empty_succ_bindings[..], extension_id, base_scan_steps, budget_limit)
 }
 
 machine admit_ext_after_pair(
-    insts: @[ExtInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
-    terminator_operands: @[|cr|::SelectedOperand],
-    successor_bindings: @[|cr|::SuccessorBinding],
-    ext_idx: u64,
-    ext_inst: ExtInstruction,
+    instructions: @[ExtInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    virtual_registers: @[|copy_removal|::VirtualRegister],
+    terminator_operands: @[|copy_removal|::SelectedOperand],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
+    ext_index: u64,
+    ext_instruction: ExtInstruction,
     form: ExtensionForm,
-    value_vreg: u32,
-    output_vreg: u32,
-    def_operand: u16,
+    value_virtual_register: u32,
+    output_virtual_register: u32,
+    definition_operand: u16,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> RedundantExtensionAdmission {
-    let outcome: RedundantExtensionAdmission = match value_vreg == output_vreg {
+    let outcome: RedundantExtensionAdmission = match value_virtual_register == output_virtual_register {
         true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
         _ -> {
-            let val_idx: u64 = find_vreg(vregs, value_vreg, 0u64);
-            let out_idx: u64 = find_vreg(vregs, output_vreg, 0u64);
-            match val_idx >= vregs.length {
+            let value_index: u64 = find_vreg(virtual_registers, value_virtual_register, 0u64);
+            let output_index: u64 = find_vreg(virtual_registers, output_virtual_register, 0u64);
+            match value_index >= virtual_registers.length {
                 true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                 _ -> {
-                    match out_idx >= vregs.length {
+                    match output_index >= virtual_registers.length {
                         true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
                         _ -> {
-                            let val_reg: |cr|::VirtualRegister = vregs[val_idx];
-                            let out_reg: |cr|::VirtualRegister = vregs[out_idx];
-                            let defines_here: bool8 = (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == ext_inst.id)
-                                || (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_SCRATCH && out_reg.origin_instruction == ext_inst.id && out_reg.origin_operand == def_operand);
-                            match !defines_here || out_reg.has_entry_fixed_view {
+                            let value_register: |copy_removal|::VirtualRegister = virtual_registers[value_index];
+                            let output_register: |copy_removal|::VirtualRegister = virtual_registers[output_index];
+                            let defines_here: bool8 = (output_register.origin_kind == |copy_removal|::ORIGIN_INSTRUCTION_RESULT && output_register.origin_instruction == ext_instruction.id)
+                                || (output_register.origin_kind == |copy_removal|::ORIGIN_INSTRUCTION_SCRATCH && output_register.origin_instruction == ext_instruction.id
+                                && output_register.origin_operand == definition_operand);
+                            match !defines_here || output_register.has_entry_fixed_view {
                                 true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
                                 _ -> {
-                                    let row_ok: bool8 = ext_inst.constraint_matches_ext && ext_inst.constraint_use_class == val_reg.reg_class
-                                        && ext_inst.constraint_def_class == out_reg.reg_class;
+                                    let row_ok: bool8 = ext_instruction.constraint_matches_ext && ext_instruction.constraint_use_class == value_register.reg_class
+                                        && ext_instruction.constraint_def_class == output_register.reg_class;
                                     match !row_ok {
                                         true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
                                         _ -> {
-                                            match val_reg.origin_kind == |cr|::ORIGIN_ENTRY_DEFINED || val_reg.has_entry_fixed_view {
+                                            match value_register.origin_kind == |copy_removal|::ORIGIN_ENTRY_DEFINED || value_register.has_entry_fixed_view {
                                                 true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                                                 _ ->
                                                     admit_ext_producer(
-                                                        insts,
+                                                        instructions,
                                                         operands,
                                                         terminator_operands,
                                                         successor_bindings,
-                                                        ext_idx,
-                                                        ext_inst,
+                                                        ext_index,
+                                                        ext_instruction,
                                                         form,
-                                                        value_vreg,
-                                                        output_vreg,
+                                                        value_virtual_register,
+                                                        output_virtual_register,
                                                         base_scan_steps,
                                                         budget_limit
                                                     )
@@ -514,56 +533,56 @@ machine admit_ext_after_pair(
 }
 
 machine admit_ext_producer(
-    insts: @[ExtInstruction],
-    operands: @[|cr|::SelectedOperand],
-    terminator_operands: @[|cr|::SelectedOperand],
-    successor_bindings: @[|cr|::SuccessorBinding],
-    ext_idx: u64,
-    ext_inst: ExtInstruction,
+    instructions: @[ExtInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    terminator_operands: @[|copy_removal|::SelectedOperand],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
+    ext_index: u64,
+    ext_instruction: ExtInstruction,
     form: ExtensionForm,
-    value_vreg: u32,
-    output_vreg: u32,
+    value_virtual_register: u32,
+    output_virtual_register: u32,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> RedundantExtensionAdmission {
-    let outcome: RedundantExtensionAdmission = match has_terminator_def_of_vreg(terminator_operands, value_vreg, 0u64) || has_successor_param_def_of_vreg(
+    let outcome: RedundantExtensionAdmission = match has_terminator_def_of_vreg(terminator_operands, value_virtual_register, 0u64) || has_successor_param_def_of_vreg(
             successor_bindings,
-            value_vreg,
+            value_virtual_register,
             0u64
         ) {
         true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
-            let prod: UniqueProducerResult = find_unique_producer(insts, operands, value_vreg, 0u64, 0u8, 0u64, 0u16);
-            match prod.count != 1u8 || prod.inst_index >= insts.length {
+            let prod: UniqueProducerResult = find_unique_producer(instructions, operands, value_virtual_register, 0u64, 0u8, 0u64, 0u16);
+            match prod.count != 1u8 || prod.inst_index >= instructions.length {
                 true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                 _ -> {
-                    let prod_inst: ExtInstruction = insts[prod.inst_index];
+                    let prod_instruction: ExtInstruction = instructions[prod.inst_index];
                     let norm: ProducerNormalization = producer_normalization(
-                        prod_inst.kind,
+                        prod_instruction.kind,
                         prod.defined_operand,
-                        prod_inst.packed_width_bytes,
-                        prod_inst.literal_pattern
+                        prod_instruction.packed_width_bytes,
+                        prod_instruction.literal_pattern
                     );
                     match !extension_is_identity(form, norm) {
                         true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                         _ -> {
-                            match !ext_inst.has_integer_copy_row {
+                            match !ext_instruction.has_integer_copy_row {
                                 true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
                                 _ -> {
-                                    match base_scan_steps > 18446744073709551615u64 - insts.length {
+                                    match base_scan_steps > 18446744073709551615u64 - instructions.length {
                                         true -> ext_err(EXT_ERR_IDENTITY_OVERFLOW),
                                         _ -> {
-                                            let total_steps: u64 = base_scan_steps + insts.length;
+                                            let total_steps: u64 = base_scan_steps + instructions.length;
                                             match total_steps > budget_limit {
                                                 true -> ext_err(EXT_ERR_WORK_BUDGET_EXCEEDED),
                                                 _ ->
                                                     RedundantExtensionAdmission {
                                                         status: EXT_OK,
-                                                        block_index: ext_inst.block_index,
-                                                        extension_index: ext_idx,
-                                                        extension_id: ext_inst.id,
-                                                        value_vreg: value_vreg,
-                                                        output_vreg: output_vreg,
+                                                        block_index: ext_instruction.block_index,
+                                                        extension_index: ext_index,
+                                                        extension_id: ext_instruction.id,
+                                                        value_vreg: value_virtual_register,
+                                                        output_vreg: output_virtual_register,
                                                         measured_steps: total_steps
                                                     }
                                             }

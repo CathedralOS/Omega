@@ -28,13 +28,13 @@ fn i64_ty() -> ScalarType {
 
 fn op_from(
     row: &RegisterInstructionConstraint,
-    idx: usize,
-    vreg: VirtualRegisterId,
+    operand_index: usize,
+    virtual_register: VirtualRegisterId,
 ) -> SelectedOperand {
-    let c = &row.operands[idx];
+    let c = &row.operands[operand_index];
     SelectedOperand {
         operand: c.operand,
-        virtual_register: vreg,
+        virtual_register,
         access: c.access,
         class: c.class,
         fixed_view: c.fixed_view,
@@ -57,7 +57,13 @@ fn register_instruction(
         .enumerate()
         .map(|(index, &register)| op_from(row, index, register))
         .collect();
-    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+    super::fixtures::instruction_from_constraint_row(
+        SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands,
+        row,
+    )
 }
 
 fn full_row_instruction(
@@ -68,7 +74,13 @@ fn full_row_instruction(
     registers: &[VirtualRegisterId],
 ) -> SelectedInstruction {
     let operands = make_operands(row, registers).into();
-    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+    super::fixtures::instruction_from_constraint_row(
+        SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands,
+        row,
+    )
 }
 
 fn scalar_return(
@@ -85,7 +97,7 @@ fn scalar_return(
         row,
         &[register],
     );
-    super::fixtures::ret_term(instruction, edge)
+    super::fixtures::return_terminator(instruction, edge)
 }
 
 fn full_row_return(
@@ -102,13 +114,13 @@ fn full_row_return(
         row,
         &[register],
     );
-    super::fixtures::ret_term(instruction, edge)
+    super::fixtures::return_terminator(instruction, edge)
 }
 
 fn base_function(
     slots: Vec<SelectedLocalStorageSlot>,
-    vregs: Vec<VirtualRegister>,
-    insts: Vec<SelectedInstruction>,
+    virtual_registers: Vec<VirtualRegister>,
+    instructions: Vec<SelectedInstruction>,
     term_id: SelectedInstructionId,
     ret_key: register_model::RegisterConstraintKey,
 ) -> SelectedFunction {
@@ -128,13 +140,13 @@ fn base_function(
             normalized_foreign_calls: vec![],
             memory_accesses: vec![],
             boundary_settlements: vec![],
-            virtual_registers: vregs,
+            virtual_registers,
         }),
         entry_block: SelectedBlockId(0),
         blocks: vec![SelectedBlock {
             id: SelectedBlockId(0),
             origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: insts,
+            instructions,
             terminator: SelectedTerminator::Return {
                 instruction: SelectedInstruction {
                     id: term_id,
@@ -156,7 +168,7 @@ fn base_function(
 fn make_vreg(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     operand: u16,
 ) -> VirtualRegister {
     VirtualRegister {
@@ -164,7 +176,7 @@ fn make_vreg(
         scalar_type: i64_ty(),
         class,
         origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: inst_id,
+            instruction: instruction_id,
             operand,
         },
         definition_site: None,

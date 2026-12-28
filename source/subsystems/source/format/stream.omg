@@ -333,11 +333,11 @@ machine scan_string(
                 current_byte == 92 -> {
                     match source_bytes.length >= 2 && byte_position <= source_bytes.length - 2 {
                         true -> {
-                            let token_end_pos: u8 = source_bytes[byte_position + 1];
+                            let token_end_position: u8 = source_bytes[byte_position + 1];
                             match {
-                                token_end_pos == 34 || token_end_pos == 92 || token_end_pos == 110 || token_end_pos == 114 || token_end_pos == 116 || token_end_pos == 48 ->
+                                token_end_position == 34 || token_end_position == 92 || token_end_position == 110 || token_end_position == 114 || token_end_position == 116 || token_end_position == 48 ->
                                     scan_string(source_bytes, start, byte_position + 2),
-                                token_end_pos == 120 -> {
+                                token_end_position == 120 -> {
                                     match source_bytes.length >= 4 && byte_position <= source_bytes.length - 4 {
                                         true -> {
                                             match is_hex_digit(source_bytes[byte_position + 2]) && is_hex_digit(source_bytes[byte_position + 3]) {
@@ -607,9 +607,9 @@ public machine build_token_model(
     tokens: @mutable [CodeToken],
     comments: @mutable [Comment]
 ) -> TokenModelMeta {
-    let utf8_error_pos: u64 = |utf8|::validate_utf8_span(source_bytes).valid_up_to;
-    let outcome: TokenModelMeta = match utf8_error_pos < source_bytes.length {
-        true -> metadata_error_result(STREAM_ERR_UTF8, utf8_error_pos),
+    let utf8_error_position: u64 = |utf8|::validate_utf8_span(source_bytes).valid_up_to;
+    let outcome: TokenModelMeta = match utf8_error_position < source_bytes.length {
+        true -> metadata_error_result(STREAM_ERR_UTF8, utf8_error_position),
         _ -> {
             mutable state: ModelState = ModelState {
                 pos: 0,
@@ -961,14 +961,14 @@ public machine build_token_model(
                             false -> model_state.pend_lead_start
                         }
                 };
-                let base_lead_len: u32 = match promoted_inline {
+                let base_lead_length: u32 = match promoted_inline {
                     true -> model_state.pend_inl_len,
                     false -> model_state.pend_lead_len
                 };
                 model_state.pos = next_pos;
                 model_state.cmt_cnt = comment_count + 1;
                 model_state.pend_lead_start = n_lead_s;
-                model_state.pend_lead_len = base_lead_len + 1;
+                model_state.pend_lead_len = base_lead_length + 1;
                 model_state.pend_inl_start = 0;
                 model_state.pend_inl_len = 0;
                 model_state.nl_last_trivia = 0;

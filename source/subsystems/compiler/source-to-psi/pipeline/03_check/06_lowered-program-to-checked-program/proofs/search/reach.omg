@@ -121,15 +121,15 @@ machine compute_within_rules_pass(
         false -> {},
         true -> {
             let term: TermDef = terms[position];
-            let lhs_ok: bool8 = match term.lhs_term < position {
+            let left_operand_valid: bool8 = match term.lhs_term < position {
                 true -> ok_table[term.lhs_term],
                 false -> term.lhs_term == INVALID_VAL
             };
-            let rhs_ok: bool8 = match term.rhs_term < position {
+            let right_operand_valid: bool8 = match term.rhs_term < position {
                 true -> ok_table[term.rhs_term],
                 false -> term.rhs_term == INVALID_VAL
             };
-            ok_table[position] = !unbounded_operation(term.op) && lhs_ok && rhs_ok;
+            ok_table[position] = !unbounded_operation(term.op) && left_operand_valid && right_operand_valid;
             compute_within_rules_pass(terms, position + 1u64, term_count, ok_table)
         }
     };
@@ -175,11 +175,11 @@ machine all_facts_mask_only(
         false -> true,
         true -> {
             let unit_value: FactInputUse = uses[position];
-            let ok: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 {
+            let check_passed: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 {
                 true -> true,
                 false -> unit_value.mask_value == mask && unit_value.masked_uses == unit_value.total_uses
             };
-            match ok {
+            match check_passed {
                 false -> false,
                 true -> all_facts_mask_only(uses, use_count, position + 1u64, input_value, mask)
             }
@@ -204,20 +204,20 @@ public machine exact_low_bit_mask(
             match term.op == OP_BIT_AND && term.is_fixed_non_address && term.lhs_term < terms.length && term.rhs_term < terms.length {
                 false -> false,
                 true -> {
-                    let lt: TermDef = terms[term.lhs_term];
-                    let rt: TermDef = terms[term.rhs_term];
-                    let matched_lr: bool8 = lt.op == OP_VALUE && rt.op == OP_LITERAL;
-                    let matched_rl: bool8 = rt.op == OP_VALUE && lt.op == OP_LITERAL;
+                    let first_term_definition: TermDef = terms[term.lhs_term];
+                    let second_term_definition: TermDef = terms[term.rhs_term];
+                    let matched_lr: bool8 = first_term_definition.op == OP_VALUE && second_term_definition.op == OP_LITERAL;
+                    let matched_rl: bool8 = second_term_definition.op == OP_VALUE && first_term_definition.op == OP_LITERAL;
                     match matched_lr || matched_rl {
                         false -> false,
                         true -> {
                             let input_id: u64 = match matched_lr {
-                                true -> lt.value_or_lit,
-                                false -> rt.value_or_lit
+                                true -> first_term_definition.value_or_lit,
+                                false -> second_term_definition.value_or_lit
                             };
                             let mask: u64 = match matched_lr {
-                                true -> rt.value_or_lit,
-                                false -> lt.value_or_lit
+                                true -> second_term_definition.value_or_lit,
+                                false -> first_term_definition.value_or_lit
                             };
                             match is_contiguous_low_bit_mask(mask) && input_id < values.length {
                                 false -> false,
@@ -253,11 +253,11 @@ machine all_facts_rem_or_lit_bound(
         false -> true,
         true -> {
             let unit_value: FactInputUse = uses[position];
-            let ok: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 || unit_value.is_literal_bound_on_input {
+            let check_passed: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 || unit_value.is_literal_bound_on_input {
                 true -> true,
                 false -> unit_value.rem_rhs_term == rhs_term && unit_value.rem_uses == unit_value.total_uses
             };
-            match ok {
+            match check_passed {
                 false -> false,
                 true -> all_facts_rem_or_lit_bound(uses, use_count, position + 1u64, input_value, rhs_term)
             }
@@ -282,11 +282,11 @@ public machine exact_unconstrained_remainder(
             match term.op == OP_EXACT_REM && term.is_fixed_non_address && term.lhs_term < terms.length {
                 false -> false,
                 true -> {
-                    let lt: TermDef = terms[term.lhs_term];
-                    match lt.op == OP_VALUE && lt.value_or_lit < values.length {
+                    let term_definition: TermDef = terms[term.lhs_term];
+                    match term_definition.op == OP_VALUE && term_definition.value_or_lit < values.length {
                         false -> false,
                         true -> {
-                            let input_id: u64 = lt.value_or_lit;
+                            let input_id: u64 = term_definition.value_or_lit;
                             let info: ValueReachInfo = values[input_id];
                             let input_ok: bool8 = info.is_scalar_input && !info.is_unreached && !info.is_exposed && info.lower_sign == SIGN_EQUAL
                                 && info.has_upper_bound;
@@ -360,11 +360,11 @@ machine collect_term_values(
                                                 }
                                             },
                                         false -> {
-                                            let lhs_ok: bool8 = match term.lhs_term == INVALID_VAL {
+                                            let left_operand_valid: bool8 = match term.lhs_term == INVALID_VAL {
                                                 true -> true,
                                                 false -> term.lhs_term < term_count && sp1 < tstack.length
                                             };
-                                            match lhs_ok {
+                                            match left_operand_valid {
                                                 false -> CollectTermResult { ok: false, plen: plen },
                                                 true -> {
                                                     let sp2: u64 = match term.lhs_term == INVALID_VAL {
@@ -374,11 +374,11 @@ machine collect_term_values(
                                                             sp1 + 1u64
                                                         }
                                                     };
-                                                    let rhs_ok: bool8 = match term.rhs_term == INVALID_VAL {
+                                                    let right_operand_valid: bool8 = match term.rhs_term == INVALID_VAL {
                                                         true -> true,
                                                         false -> term.rhs_term < term_count && sp2 < tstack.length
                                                     };
-                                                    match rhs_ok {
+                                                    match right_operand_valid {
                                                         false -> CollectTermResult { ok: false, plen: plen },
                                                         true -> {
                                                             let sp3: u64 = match term.rhs_term == INVALID_VAL {
@@ -527,11 +527,11 @@ machine scan_value_defs(
                                 false ->
                                     match exact_unconstrained_remainder(terms, depth.rhs_term, values, fact_uses, use_count) {
                                         true -> {
-                                            let rhs_div: u64 = terms[depth.rhs_term].rhs_term;
+                                            let remainder_divisor_term: u64 = terms[depth.rhs_term].rhs_term;
                                             let collected: CollectTermResult = collect_term_values_root(
                                                 terms,
                                                 term_count,
-                                                rhs_div,
+                                                remainder_divisor_term,
                                                 tstack,
                                                 term_visited,
                                                 pending,
@@ -561,11 +561,11 @@ machine scan_value_defs(
                                         false -> {
                                             let term: TermDef = terms[depth.rhs_term];
                                             let is_wrap_arith: bool8 = term.op == OP_WRAP_ADD || term.op == OP_WRAP_SUB || term.op == OP_WRAP_MUL;
-                                            let reached_op: bool8 = match is_wrap_arith && term.wrapping_within_carrier {
+                                            let reached_operation: bool8 = match is_wrap_arith && term.wrapping_within_carrier {
                                                 true -> true,
                                                 false -> within_ok[depth.rhs_term] && (!depth.from_axiom || term_reaches(term))
                                             };
-                                            match !reached_op {
+                                            match !reached_operation {
                                                 true -> {
                                                     let landed: bool8 = match value_id < values.length {
                                                         true -> values[value_id].is_landed_literal,
@@ -683,12 +683,12 @@ machine beyond_rules_loop(
     let outcome: bool8 = match plen == 0u64 {
         true -> false,
         false -> {
-            let vid: u64 = pending[plen - 1u64];
+            let value_id: u64 = pending[plen - 1u64];
             let next_p: u64 = plen - 1u64;
-            match vid < values.length {
+            match value_id < values.length {
                 false -> true,
                 true ->
-                    match seen[vid] {
+                    match seen[value_id] {
                         true ->
                             beyond_rules_loop(
                                 defs,
@@ -710,9 +710,9 @@ machine beyond_rules_loop(
                             match rem_unseen == 0u64 {
                                 true -> true,
                                 false -> {
-                                    seen[vid] = true;
+                                    seen[value_id] = true;
                                     let next_rem: u64 = rem_unseen - 1u64;
-                                    let info: ValueReachInfo = values[vid];
+                                    let info: ValueReachInfo = values[value_id];
                                     match info.is_unreached && !info.is_landed_literal {
                                         true -> true,
                                         false ->
@@ -736,7 +736,7 @@ machine beyond_rules_loop(
                                                     ),
                                                 false -> {
                                                     let scan: DefScanResult = scan_value_defs(
-                                                        vid,
+                                                        value_id,
                                                         defs,
                                                         0u64,
                                                         def_count,

@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/structural_fields.rs` 1:1.
 
 use error.omg as err;
-use wire.omg as w;
+use wire.omg;
 
 public const IEEE_FORMAT_BINARY32: u8 = 1u8;
 public const IEEE_FORMAT_BINARY64: u8 = 2u8;
@@ -27,56 +27,56 @@ public data CanonicalStructuralSegment [copy] {
 }
 
 public machine encode_ieee_float_format(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     format: u8
 ) -> u8 {
     transition format {
-        1u8 -> |w|::write_u8(writer, buffer, 1u8),
-        2u8 -> |w|::write_u8(writer, buffer, 2u8),
+        1u8 -> |wire|::write_u8(writer, buffer, 1u8),
+        2u8 -> |wire|::write_u8(writer, buffer, 2u8),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
 
 public machine decode_ieee_float_format(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |w|::ReadU8Result {
-    let raw: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-    let outcome: |w|::ReadU8Result = match raw.status != |err|::CODEC_OK {
+) -> |wire|::ReadU8Result {
+    let raw: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let outcome: |wire|::ReadU8Result = match raw.status != |err|::CODEC_OK {
         true -> raw,
         _ ->
             match raw.value {
                 1u8 -> raw,
                 2u8 -> raw,
-                _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+                _ -> |wire|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
             }
     };
     outcome
 }
 
 public machine encode_ieee_float_comparison_kind(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     kind: u8
 ) -> u8 {
     transition kind {
-        1u8 -> |w|::write_u8(writer, buffer, 1u8),
-        2u8 -> |w|::write_u8(writer, buffer, 2u8),
-        3u8 -> |w|::write_u8(writer, buffer, 3u8),
-        4u8 -> |w|::write_u8(writer, buffer, 4u8),
-        5u8 -> |w|::write_u8(writer, buffer, 5u8),
-        6u8 -> |w|::write_u8(writer, buffer, 6u8),
+        1u8 -> |wire|::write_u8(writer, buffer, 1u8),
+        2u8 -> |wire|::write_u8(writer, buffer, 2u8),
+        3u8 -> |wire|::write_u8(writer, buffer, 3u8),
+        4u8 -> |wire|::write_u8(writer, buffer, 4u8),
+        5u8 -> |wire|::write_u8(writer, buffer, 5u8),
+        6u8 -> |wire|::write_u8(writer, buffer, 6u8),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
 
 public machine decode_ieee_float_comparison_kind(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |w|::ReadU8Result {
-    let raw: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-    let outcome: |w|::ReadU8Result = match raw.status != |err|::CODEC_OK {
+) -> |wire|::ReadU8Result {
+    let raw: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let outcome: |wire|::ReadU8Result = match raw.status != |err|::CODEC_OK {
         true -> raw,
         _ ->
             match raw.value {
@@ -86,7 +86,7 @@ public machine decode_ieee_float_comparison_kind(
                 4u8 -> raw,
                 5u8 -> raw,
                 6u8 -> raw,
-                _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+                _ -> |wire|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
             }
     };
     outcome
@@ -105,22 +105,22 @@ public data ReadCanonicalSegmentResult [copy] {
 }
 
 public machine encode_canonical_structural_segment(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     segment: CanonicalStructuralSegment
 ) -> u8 {
     let tag: u8 = segment.tag;
     let identity: bool8 = tag == SEG_FIELD || tag == SEG_CASE;
     let outcome: u8 = match {
-        tag == SEG_REFERENT -> |w|::write_u8(writer, buffer, tag),
+        tag == SEG_REFERENT -> |wire|::write_u8(writer, buffer, tag),
         !identity && tag != SEG_FIXED_INDEX -> |err|::CODEC_ERR_INVALID_TAG,
         identity && segment.value == 0 -> |err|::CODEC_ERR_ZERO_IDENTITY,
         _ -> {
-            let status: u8 = |w|::write_u8(writer, buffer, tag);
+            let status: u8 = |wire|::write_u8(writer, buffer, tag);
             match {
                 status != |err|::CODEC_OK -> status,
-                identity -> |w|::write_id(writer, buffer, segment.value),
-                _ -> |w|::write_u64(writer, buffer, segment.value)
+                identity -> |wire|::write_id(writer, buffer, segment.value),
+                _ -> |wire|::write_u64(writer, buffer, segment.value)
             }
         }
     };
@@ -128,10 +128,10 @@ public machine encode_canonical_structural_segment(
 }
 
 public machine decode_canonical_structural_segment(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadCanonicalSegmentResult {
-    let raw: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let raw: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let tag: u8 = raw.value;
     let outcome: ReadCanonicalSegmentResult = match {
         raw.status != |err|::CODEC_OK -> ReadCanonicalSegmentResult { status: raw.status, .. },
@@ -141,9 +141,9 @@ public machine decode_canonical_structural_segment(
             },
         tag != SEG_FIELD && tag != SEG_CASE && tag != SEG_FIXED_INDEX -> ReadCanonicalSegmentResult { status: |err|::CODEC_ERR_INVALID_TAG, .. },
         _ -> {
-            let value: |w|::ReadU64Result = match tag == SEG_FIXED_INDEX {
-                true -> |w|::read_u64(reader, bytes),
-                false -> |w|::read_id(reader, bytes)
+            let value: |wire|::ReadU64Result = match tag == SEG_FIXED_INDEX {
+                true -> |wire|::read_u64(reader, bytes),
+                false -> |wire|::read_id(reader, bytes)
             };
             match value.status == |err|::CODEC_OK {
                 false -> ReadCanonicalSegmentResult { status: value.status, .. },
@@ -158,12 +158,12 @@ public machine decode_canonical_structural_segment(
 }
 
 public machine encode_canonical_structural_field(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     root: u64,
     path: @[CanonicalStructuralSegment]
 ) -> u8 {
-    let status: u8 = |w|::write_id(writer, buffer, root);
+    let status: u8 = |wire|::write_id(writer, buffer, root);
     transition status == |err|::CODEC_OK {
         false -> status,
         true -> encode_canonical_structural_path(writer, buffer, path, path.length)
@@ -171,23 +171,23 @@ public machine encode_canonical_structural_field(
 }
 
 public machine decode_canonical_structural_field(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     path: @mutable [CanonicalStructuralSegment],
-    out: @mutable CanonicalStructuralField
+    output: @mutable CanonicalStructuralField
 ) -> u8 {
-    out.seg_len = 0;
-    out.root = 0;
-    let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+    output.seg_len = 0;
+    output.root = 0;
+    let root: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let outcome: u8 = match root.status == |err|::CODEC_OK {
         false -> root.status,
         true -> {
-            let count: |w|::ReadU64Result = decode_canonical_structural_path(reader, bytes, path);
+            let count: |wire|::ReadU64Result = decode_canonical_structural_path(reader, bytes, path);
             match count.status == |err|::CODEC_OK {
                 false -> count.status,
                 true -> {
-                    out.root = root.value;
-                    out.seg_len = count.value;
+                    output.root = root.value;
+                    output.seg_len = count.value;
                     count.status
                 }
             }
@@ -197,21 +197,21 @@ public machine decode_canonical_structural_field(
 }
 
 public machine encode_canonical_structural_path(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     segments: @[CanonicalStructuralSegment],
     segment_count: u64
 ) -> u8
     requires segment_count <= segments.length
 {
-    let s0: u8 = |w|::write_len(writer, buffer, segment_count);
-    transition s0 != |err|::CODEC_OK {
-        true -> s0,
+    let segment_count_write_status: u8 = |wire|::write_len(writer, buffer, segment_count);
+    transition segment_count_write_status != |err|::CODEC_OK {
+        true -> segment_count_write_status,
         _ -> write_segments(writer, buffer, segments, segment_count, 0u64)
     }
 
     machine write_segments(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         segments: @[CanonicalStructuralSegment],
         segment_count: u64,
@@ -235,22 +235,22 @@ public machine encode_canonical_structural_path(
 }
 
 public machine decode_canonical_structural_path(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out_segments: @mutable [CanonicalStructuralSegment]
-) -> |w|::ReadU64Result {
-    let count_res: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
-    let outcome: |w|::ReadU64Result = match count_res.status != |err|::CODEC_OK {
-        true -> |w|::ReadU64Result { status: count_res.status, value: 0u64 },
+) -> |wire|::ReadU64Result {
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    let outcome: |wire|::ReadU64Result = match count_result.status != |err|::CODEC_OK {
+        true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
         _ -> {
-            let count: u64 = count_res.value;
+            let count: u64 = count_result.value;
             match count > out_segments.length {
-                true -> |w|::ReadU64Result { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
+                true -> |wire|::ReadU64Result { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
                 _ -> {
-                    let st: u8 = read_segments(reader, bytes, out_segments, count, 0u64);
-                    match st != |err|::CODEC_OK {
-                        true -> |w|::ReadU64Result { status: st, value: 0u64 },
-                        _ -> |w|::ReadU64Result { status: |err|::CODEC_OK, value: count }
+                    let read_segments_status: u8 = read_segments(reader, bytes, out_segments, count, 0u64);
+                    match read_segments_status != |err|::CODEC_OK {
+                        true -> |wire|::ReadU64Result { status: read_segments_status, value: 0u64 },
+                        _ -> |wire|::ReadU64Result { status: |err|::CODEC_OK, value: count }
                     }
                 }
             }
@@ -259,7 +259,7 @@ public machine decode_canonical_structural_path(
     outcome
 
     machine read_segments(
-        reader: @mutable |w|::WireReader,
+        reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         out_segments: @mutable [CanonicalStructuralSegment],
         segment_count: u64,

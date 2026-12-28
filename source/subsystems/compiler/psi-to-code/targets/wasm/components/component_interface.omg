@@ -2,9 +2,9 @@
 // and exact scalar types. The core carrier alone cannot distinguish u8
 // from u32 or represent an odd-width integer at the component boundary.
 use emit.omg;
-use binary/leb128.omg as leb;
+use binary/leb128.omg;
 use components/component_model.omg as model;
-use components/wit_kebab_and_render.omg as wit;
+use components/wit_kebab_and_render.omg;
 use lowering/memory_layout.omg as layout;
 
 // Canonical ABI flat signatures have at most sixteen parameters.
@@ -31,7 +31,7 @@ machine describe(
     surface: |emit|::ComponentExport,
     core: @|emit|::CompiledWasmModule,
     signature: @mutable Signature,
-    sig_params: @mutable [Parameter]
+    sig_parameters: @mutable [Parameter]
 ) -> bool8 {
     signature.command = (surface in |emit|::ComponentExport::Command) == true;
     signature.count = 0;
@@ -39,7 +39,7 @@ machine describe(
     let count: u64 = core.entry_param_count;
     let outcome: bool8 = match {
         signature.command -> count == 0,
-        count > sig_params.length || count > core.entry_parameters.length -> false,
+        count > sig_parameters.length || count > core.entry_parameters.length -> false,
         _ -> {
             signature.count = count;
             match core.entry_has_result {
@@ -49,7 +49,7 @@ machine describe(
                 false -> {}
             };
             match !core.entry_has_result || signature.result.primitive != 0 {
-                true -> describe_params(@core.entry_parameters[..count], sig_params, 0),
+                true -> describe_params(@core.entry_parameters[..count], sig_parameters, 0),
                 false -> false
             }
         }
@@ -66,22 +66,22 @@ machine scalar(
         !type_entry.ok || type_entry.is_unit -> Scalar { .. },
         type_entry.scalar_kind == |layout|::SCALAR_KIND_BOOL -> Scalar {
                 primitive: |model|::COMP_PRIM_BOOL,
-                kind: |wit|::WIT_KIND_BOOL
+                kind: |wit_kebab_and_render|::WIT_KIND_BOOL
             },
         width != 8 && width != 16 && width != 32 && width != 64 -> Scalar { .. },
         _ -> {
-            let kind: u8 = |wit|::scalar_to_wit_kind(type_entry.scalar_kind, width as u32, type_entry.is_signed, false);
+            let kind: u8 = |wit_kebab_and_render|::scalar_to_wit_kind(type_entry.scalar_kind, width as u32, type_entry.is_signed, false);
             let primitive: u8 = match kind {
-                |wit|::WIT_KIND_S8 -> |model|::COMP_PRIM_S8,
-                |wit|::WIT_KIND_U8 -> |model|::COMP_PRIM_U8,
-                |wit|::WIT_KIND_S16 -> |model|::COMP_PRIM_S16,
-                |wit|::WIT_KIND_U16 -> |model|::COMP_PRIM_U16,
-                |wit|::WIT_KIND_S32 -> |model|::COMP_PRIM_S32,
-                |wit|::WIT_KIND_U32 -> |model|::COMP_PRIM_U32,
-                |wit|::WIT_KIND_S64 -> |model|::COMP_PRIM_S64,
-                |wit|::WIT_KIND_U64 -> |model|::COMP_PRIM_U64,
-                |wit|::WIT_KIND_F32 -> |model|::COMP_PRIM_F32,
-                |wit|::WIT_KIND_F64 -> |model|::COMP_PRIM_F64,
+                |wit_kebab_and_render|::WIT_KIND_S8 -> |model|::COMP_PRIM_S8,
+                |wit_kebab_and_render|::WIT_KIND_U8 -> |model|::COMP_PRIM_U8,
+                |wit_kebab_and_render|::WIT_KIND_S16 -> |model|::COMP_PRIM_S16,
+                |wit_kebab_and_render|::WIT_KIND_U16 -> |model|::COMP_PRIM_U16,
+                |wit_kebab_and_render|::WIT_KIND_S32 -> |model|::COMP_PRIM_S32,
+                |wit_kebab_and_render|::WIT_KIND_U32 -> |model|::COMP_PRIM_U32,
+                |wit_kebab_and_render|::WIT_KIND_S64 -> |model|::COMP_PRIM_S64,
+                |wit_kebab_and_render|::WIT_KIND_U64 -> |model|::COMP_PRIM_U64,
+                |wit_kebab_and_render|::WIT_KIND_F32 -> |model|::COMP_PRIM_F32,
+                |wit_kebab_and_render|::WIT_KIND_F64 -> |model|::COMP_PRIM_F64,
                 _ -> 0
             };
             Scalar { primitive: primitive, kind: kind }
@@ -91,21 +91,21 @@ machine scalar(
 }
 
 machine describe_params(
-    params: @[u8],
-    sig_params: @mutable [Parameter],
+    parameters: @[u8],
+    sig_parameters: @mutable [Parameter],
     index: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
     let outcome: bool8 = match {
-        index == params.length -> true,
-        index >= sig_params.length || index >= 100 -> false,
+        index == parameters.length -> true,
+        index >= sig_parameters.length || index >= 100 -> false,
         _ -> {
-            let ty: Scalar = scalar(params[index]);
+            let ty: Scalar = scalar(parameters[index]);
             let last: u8 = (48 + index % 10) as u8;
             // Canonical ABI flat signatures have at most sixteen parameters.
-            sig_params[index] = match index < 10 {
+            sig_parameters[index] = match index < 10 {
                 true -> Parameter { name: [0x70, last, 0], length: 2, scalar: ty },
                 false -> Parameter {
                         name: [0x70, (48 + index / 10) as u8, last],
@@ -115,7 +115,7 @@ machine describe_params(
             };
             match ty.primitive == 0 {
                 true -> false,
-                false -> describe_params(params, sig_params, index + 1)
+                false -> describe_params(parameters, sig_parameters, index + 1)
             }
         }
     };
@@ -124,30 +124,30 @@ machine describe_params(
 
 machine render(
     signature: @Signature,
-    sig_params: @[Parameter],
+    sig_parameters: @[Parameter],
     package: @[u8],
     name: @[u8],
     scratch: @mutable [u8],
-    out: @mutable [u8]
-) -> |leb|::EncodeResult {
-    let header: |leb|::EncodeResult = |wit|::render_wit_world_header(package, out, 0, scratch);
-    let outcome: |leb|::EncodeResult = match {
-        header.status != |leb|::CODEC_OK || header.next_cursor > out.length -> header,
+    output_bytes: @mutable [u8]
+) -> |leb128|::EncodeResult {
+    let header: |leb128|::EncodeResult = |wit_kebab_and_render|::render_wit_world_header(package, output_bytes, 0, scratch);
+    let outcome: |leb128|::EncodeResult = match {
+        header.status != |leb128|::CODEC_OK || header.next_cursor > output_bytes.length -> header,
         signature.command -> {
-            let run: |leb|::EncodeResult = |wit|::render_wit_export_run(out, header.next_cursor);
-            append(out, run, "}\n")
+            let run: |leb128|::EncodeResult = |wit_kebab_and_render|::render_wit_export_run(output_bytes, header.next_cursor);
+            append(output_bytes, run, "}\n")
         },
         _ -> {
-            let prefix: |leb|::EncodeResult = append(out, header, "  export ");
-            let named: |leb|::EncodeResult = append(out, prefix, name);
-            let open: |leb|::EncodeResult = append(out, named, ": func(");
-            let args: |leb|::EncodeResult = write_params(signature, sig_params, 0, out, open);
+            let prefix: |leb128|::EncodeResult = append(output_bytes, header, "  export ");
+            let named: |leb128|::EncodeResult = append(output_bytes, prefix, name);
+            let open: |leb128|::EncodeResult = append(output_bytes, named, ": func(");
+            let arguments: |leb128|::EncodeResult = write_params(signature, sig_parameters, 0, output_bytes, open);
             match signature.result.primitive == 0 {
-                true -> append(out, args, ");\n}\n"),
+                true -> append(output_bytes, arguments, ");\n}\n"),
                 false -> {
-                    let arrow: |leb|::EncodeResult = append(out, args, ") -> ");
-                    let result: |leb|::EncodeResult = write_type(out, arrow, signature.result);
-                    append(out, result, ";\n}\n")
+                    let arrow: |leb128|::EncodeResult = append(output_bytes, arguments, ") -> ");
+                    let result: |leb128|::EncodeResult = write_type(output_bytes, arrow, signature.result);
+                    append(output_bytes, result, ";\n}\n")
                 }
             }
         }
@@ -156,53 +156,53 @@ machine render(
 }
 
 machine append(
-    out: @mutable [u8],
-    cursor: |leb|::EncodeResult,
+    output_bytes: @mutable [u8],
+    cursor: |leb128|::EncodeResult,
     text: @[u8]
-) -> |leb|::EncodeResult {
-    transition cursor.status == |leb|::CODEC_OK {
-        true -> |emit|::copy_bytes_bounded(out, cursor.next_cursor, text, text.length),
+) -> |leb128|::EncodeResult {
+    transition cursor.status == |leb128|::CODEC_OK {
+        true -> |emit|::copy_bytes_bounded(output_bytes, cursor.next_cursor, text, text.length),
         false -> cursor
     }
 }
 
 machine write_type(
-    out: @mutable [u8],
-    cursor: |leb|::EncodeResult,
+    output_bytes: @mutable [u8],
+    cursor: |leb128|::EncodeResult,
     ty: Scalar
-) -> |leb|::EncodeResult {
-    transition cursor.status == |leb|::CODEC_OK && cursor.next_cursor <= out.length {
-        true -> |wit|::write_wit_type_syntax(ty.kind, "", out, cursor.next_cursor),
+) -> |leb128|::EncodeResult {
+    transition cursor.status == |leb128|::CODEC_OK && cursor.next_cursor <= output_bytes.length {
+        true -> |wit_kebab_and_render|::write_wit_type_syntax(ty.kind, "", output_bytes, cursor.next_cursor),
         false -> cursor
     }
 }
 
 machine write_params(
     signature: @Signature,
-    sig_params: @[Parameter],
+    sig_parameters: @[Parameter],
     index: u64,
-    out: @mutable [u8],
-    cursor: |leb|::EncodeResult
-) -> |leb|::EncodeResult
-    requires index <= sig_params.length
-    terminates by sig_params.length - index
+    output_bytes: @mutable [u8],
+    cursor: |leb128|::EncodeResult
+) -> |leb128|::EncodeResult
+    requires index <= sig_parameters.length
+    terminates by sig_parameters.length - index
 {
-    let outcome: |leb|::EncodeResult = match {
-        cursor.status != |leb|::CODEC_OK || index == signature.count -> cursor,
-        index >= sig_params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+    let outcome: |leb128|::EncodeResult = match {
+        cursor.status != |leb128|::CODEC_OK || index == signature.count -> cursor,
+        index >= sig_parameters.length -> |leb128|::EncodeResult { status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
         _ -> {
-            let parameter: Parameter = sig_params[index];
+            let parameter: Parameter = sig_parameters[index];
             match parameter.length <= parameter.name.length {
-                false -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+                false -> |leb128|::EncodeResult { status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
                 true -> {
-                    let sep: |leb|::EncodeResult = match index == 0 {
+                    let sep: |leb128|::EncodeResult = match index == 0 {
                         true -> cursor,
-                        false -> append(out, cursor, ", ")
+                        false -> append(output_bytes, cursor, ", ")
                     };
-                    let named: |leb|::EncodeResult = append(out, sep, @parameter.name[..parameter.length]);
-                    let colon: |leb|::EncodeResult = append(out, named, ": ");
-                    let end: |leb|::EncodeResult = write_type(out, colon, parameter.scalar);
-                    write_params(signature, sig_params, index + 1, out, end)
+                    let named: |leb128|::EncodeResult = append(output_bytes, sep, @parameter.name[..parameter.length]);
+                    let colon: |leb128|::EncodeResult = append(output_bytes, named, ": ");
+                    let end: |leb128|::EncodeResult = write_type(output_bytes, colon, parameter.scalar);
+                    write_params(signature, sig_parameters, index + 1, output_bytes, end)
                 }
             }
         }

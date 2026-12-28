@@ -4,7 +4,7 @@
 // Fails closed with `REPORT_ERR_BUFFER_SMALL` on short buffers or
 // `REPORT_ERR_INVALID_KIND` on unknown enum tags or malformed digests.
 
-use components_wasm.omg as cw;
+use components_wasm.omg;
 
 public const REPORT_OK: u8 = 0u8;
 public const REPORT_ERR_BUFFER_SMALL: u8 = 1u8;
@@ -232,12 +232,12 @@ public machine format_linux_exit_return_line(
             match digit_count <= output.length - after_prefix.len {
                 false -> fail_result(REPORT_ERR_BUFFER_SMALL),
                 true -> {
-                    let end_pos: u64 = after_prefix.len + digit_count;
-                    match after_prefix.len <= end_pos && end_pos <= output.length {
+                    let end_position: u64 = after_prefix.len + digit_count;
+                    match after_prefix.len <= end_position && end_position <= output.length {
                         false -> fail_result(REPORT_ERR_BUFFER_SMALL),
                         true -> {
-                            write_hex_u64_rev(@mutable output[after_prefix.len..end_pos], digit_count - 1u64, address);
-                            append_slice(output, end_pos, "\n")
+                            write_hex_u64_rev(@mutable output[after_prefix.len..end_position], digit_count - 1u64, address);
+                            append_slice(output, end_position, "\n")
                         }
                     }
                 }
@@ -387,5 +387,5 @@ public machine line_matches(
     actual: @[u8],
     expected: @[u8]
 ) -> bool8 {
-    |cw|::bytes_eq(actual, expected)
+    |components_wasm|::bytes_eq(actual, expected)
 }

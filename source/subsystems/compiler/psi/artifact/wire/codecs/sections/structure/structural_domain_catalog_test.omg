@@ -386,9 +386,9 @@ public machine test_domain_content_projections_and_establishment_routes()
     require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 12345u64));
     let algebra_kind_offset: u64 = writer.offset;
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_ALGEBRA_INTERVAL_SET));
-    let algebra_param_len_offset: u64 = writer.offset;
+    let algebra_parameter_length_offset: u64 = writer.offset;
     require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "bytes"));
-    let expr_tag_offset: u64 = writer.offset;
+    let expression_tag_offset: u64 = writer.offset;
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_EXPRESSION_INTERVAL_SET));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
     // Interval start: Natural("0")
@@ -444,7 +444,7 @@ public machine test_domain_content_projections_and_establishment_routes()
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
 
     let total_length: u64 = writer.offset;
-    match total_length <= 288u64 && proj_domain_offset < 280u64 && algebra_kind_offset < 280u64 && algebra_param_len_offset < 280u64 && expr_tag_offset < 280u64
+    match total_length <= 288u64 && proj_domain_offset < 280u64 && algebra_kind_offset < 280u64 && algebra_parameter_length_offset < 280u64 && expression_tag_offset < 280u64
             && add_left_handle_offset < 280u64 && first_route_tag_offset < 280u64 {
         true -> {
             mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
@@ -490,18 +490,18 @@ public machine test_domain_content_projections_and_establishment_routes()
             require_true(forward_ref.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && forward_ref.domain_count == 0u64);
             buffer[add_left_handle_offset] = 0u8;
 
-            buffer[expr_tag_offset] = 3u8;
-            let bad_expr: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+            buffer[expression_tag_offset] = 3u8;
+            let bad_expression: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
                 @buffer[0u64..total_length],
                 0u64,
                 @mutable rows[..],
                 @mutable scratch[..]
             );
-            require_true(bad_expr.status == |codec|::CODEC_ERR_INVALID_TAG && bad_expr.domain_count == 0u64);
-            buffer[expr_tag_offset] = |domain_catalog|::CONTENT_EXPRESSION_INTERVAL_SET;
+            require_true(bad_expression.status == |codec|::CODEC_ERR_INVALID_TAG && bad_expression.domain_count == 0u64);
+            buffer[expression_tag_offset] = |domain_catalog|::CONTENT_EXPRESSION_INTERVAL_SET;
 
-            let saved_param_byte: u8 = buffer[algebra_param_len_offset + 4u64];
-            buffer[algebra_param_len_offset + 4u64] = 255u8;
+            let saved_parameter_byte: u8 = buffer[algebra_parameter_length_offset + 4u64];
+            buffer[algebra_parameter_length_offset + 4u64] = 255u8;
             let bad_utf8: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
                 @buffer[0u64..total_length],
                 0u64,
@@ -509,7 +509,7 @@ public machine test_domain_content_projections_and_establishment_routes()
                 @mutable scratch[..]
             );
             require_true(bad_utf8.status == |codec|::CODEC_ERR_INVALID_UTF8 && bad_utf8.domain_count == 0u64);
-            buffer[algebra_param_len_offset + 4u64] = saved_param_byte;
+            buffer[algebra_parameter_length_offset + 4u64] = saved_parameter_byte;
 
             buffer[algebra_kind_offset] = 3u8;
             let bad_algebra: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
@@ -587,7 +587,7 @@ public machine test_domain_access_policy_and_observations()
     // Marker 328 consumers: 2 rows ([2 callers], [1 caller])
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
-    let consumer_caller_req_offset: u64 = writer.offset;
+    let consumer_caller_request_offset: u64 = writer.offset;
     write_domain_caller(@mutable writer, @mutable buffer[..], true, "c1", "", "", |domain_catalog|::ROUTE_EXACT_MACHINE, 8u32, 9u32);
     write_domain_caller(@mutable writer, @mutable buffer[..], false, "", "c2", "", |domain_catalog|::ROUTE_CHECKED_REQUIREMENT, 10u32, 11u32);
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -637,7 +637,7 @@ public machine test_domain_access_policy_and_observations()
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 502u64));
 
     let total_length: u64 = writer.offset;
-    match total_length > 1u64 && total_length <= 512u64 && reader_path_second_seg_offset < 500u64 && consumer_caller_req_offset < 500u64 && consumer_route_tag_offset < 500u64
+    match total_length > 1u64 && total_length <= 512u64 && reader_path_second_seg_offset < 500u64 && consumer_caller_request_offset < 500u64 && consumer_route_tag_offset < 500u64
             && auto_cleanup_flag_offset < 500u64 && auto_cleanup_route_tag_offset < 500u64 && stable_obs_offset < 500u64 && external_obs_offset < 500u64
             && atomic_obs_offset < 500u64 && reach_first_service_offset < 500u64 {
         true -> {
@@ -654,9 +654,9 @@ public machine test_domain_access_policy_and_observations()
             require_true(rows[0u64].access_policy_consumer_row_count == 2u64 && rows[0u64].access_policy_has_auto_cleanup);
 
             // Negative mutations on Marker 328 consumers and auto_cleanup fields.
-            buffer[consumer_caller_req_offset] = 2u8;
+            buffer[consumer_caller_request_offset] = 2u8;
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
-            buffer[consumer_caller_req_offset] = 1u8;
+            buffer[consumer_caller_request_offset] = 1u8;
 
             buffer[consumer_route_tag_offset] = 7u8;
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);

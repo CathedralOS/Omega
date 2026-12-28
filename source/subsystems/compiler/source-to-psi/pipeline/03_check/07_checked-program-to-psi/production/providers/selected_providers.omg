@@ -2,13 +2,13 @@
 // The declaration list includes uncalled methods. The reachable boundary
 // applications contribute candidates separately, never the schema shape.
 use production/providers/selection_index.omg as lookup;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {lowered_program_names}/publication_facts.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -28,10 +28,11 @@ machine name(
     let outcome: @[u8] = match {
         symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> @bytes[..0],
         _ -> {
-            let id: u32 = |syntax|::symbol_name_at(resolved, slot);
-            let index: u64 = (id as u64) -| 1;
+            let entry_id: u32 = |syntax|::symbol_name_at(resolved, slot);
+            let index: u64 = (entry_id as u64) -| 1;
             match {
-                id == 0 || id > resolved.names.count || index >= resolved.names.starts.length || index >= resolved.names.lengths.length -> @bytes[..0],
+                entry_id == 0 || entry_id > resolved.names.count || index >= resolved.names.starts.length || index >= resolved.names.lengths.length ->
+                    @bytes[..0],
                 _ -> {
                     let start: u64 = |syntax|::name_start_at(@resolved.names, index) as u64;
                     let end: u64 = start + (|syntax|::name_length_at(@resolved.names, index) as u64);
@@ -143,22 +144,22 @@ machine push_fmt_args_rev(
         true -> top,
         false -> {
             let offset: u64 = (count - 1u64) - index_from_end;
-            let arg_slot: u64 = first +| offset;
-            match top >= actions.length || arg_slot >= (pool.args_count as u64) || arg_slot >= pool.args.length {
+            let argument_slot: u64 = first +| offset;
+            match top >= actions.length || argument_slot >= (pool.args_count as u64) || argument_slot >= pool.args.length {
                 true -> actions.length +| 1u64,
                 false -> {
                     actions[top] = FormatAction {
                         kind: FMT_ACTION_TYPE,
-                        ty: |types|::pool_arg_at(pool, arg_slot)
+                        ty: |types|::pool_arg_at(pool, argument_slot)
                     };
-                    let after_ty: u64 = top + 1u64;
+                    let after_type: u64 = top + 1u64;
                     let next_top: u64 = match offset > 0u64 {
-                        false -> after_ty,
+                        false -> after_type,
                         true ->
-                            match after_ty < actions.length {
+                            match after_type < actions.length {
                                 true -> {
-                                    actions[after_ty] = FormatAction { kind: FMT_ACTION_COMMA, ty: 0u32 };
-                                    after_ty + 1u64
+                                    actions[after_type] = FormatAction { kind: FMT_ACTION_COMMA, ty: 0u32 };
+                                    after_type + 1u64
                                 },
                                 false -> actions.length +| 1u64
                             }
@@ -196,13 +197,13 @@ public machine format_receiver_name(
                         false -> {
                             // Every pending action must write at least one byte.
                             let capacity: u64 = out_buf.length -| after_open;
-                            match |dyn|::allocate_zeroed::<FormatAction>(capacity) {
-                                |dyn|::CreateOutcome::Failed -> 0u64,
-                                |dyn|::CreateOutcome::Ok { buffer as owned } -> {
-                                    mutable storage: |dyn|::DynamicBuffer<FormatAction> = move owned;
-                                    let actions: @mutable [FormatAction] = |dyn|::as_mut_slice::<FormatAction>(@mutable storage);
+                            match |dynamic_buffer|::allocate_zeroed::<FormatAction>(capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                                    mutable storage: |dynamic_buffer|::DynamicBuffer<FormatAction> = move owned;
+                                    let actions: @mutable [FormatAction] = |dynamic_buffer|::as_mut_slice::<FormatAction>(@mutable storage);
                                     let length: u64 = start_format(resolved, typed, out_buf, after_open, actions, first, count, capacity);
-                                    |dyn|::release::<FormatAction>(move storage);
+                                    |dynamic_buffer|::release::<FormatAction>(move storage);
                                     length
                                 }
                             }
@@ -251,51 +252,51 @@ public machine format_receiver_name(
             remaining == 0u64 || top > actions.length -> 0u64,
             _ -> {
                 let action: u8 = actions[top - 1u64].kind;
-                let ty: u32 = actions[top - 1u64].ty;
+                let type_id: u32 = actions[top - 1u64].ty;
                 let popped: u64 = top - 1u64;
                 match {
                     action == FMT_ACTION_COMMA -> {
-                        let next_pos: u64 = append_bytes_buf(out_buf, position, ",");
-                        match next_pos == 0u64 {
+                        let next_position: u64 = append_bytes_buf(out_buf, position, ",");
+                        match next_position == 0u64 {
                             true -> 0u64,
-                            false -> drain_fmt(resolved, typed, out_buf, next_pos, actions, popped, remaining - 1u64)
+                            false -> drain_fmt(resolved, typed, out_buf, next_position, actions, popped, remaining - 1u64)
                         }
                     },
                     action == FMT_ACTION_CLOSE -> {
-                        let next_pos: u64 = append_bytes_buf(out_buf, position, ">");
-                        match next_pos == 0u64 {
+                        let next_position: u64 = append_bytes_buf(out_buf, position, ">");
+                        match next_position == 0u64 {
                             true -> 0u64,
-                            false -> drain_fmt(resolved, typed, out_buf, next_pos, actions, popped, remaining - 1u64)
+                            false -> drain_fmt(resolved, typed, out_buf, next_position, actions, popped, remaining - 1u64)
                         }
                     },
                     _ -> {
-                        let primitive_text: @[u8] = spelling(ty);
+                        let primitive_text: @[u8] = spelling(type_id);
                         match primitive_text.length > 0u64 {
                             true -> {
-                                let next_pos: u64 = append_bytes_buf(out_buf, position, primitive_text);
-                                match next_pos == 0u64 {
+                                let next_position: u64 = append_bytes_buf(out_buf, position, primitive_text);
+                                match next_position == 0u64 {
                                     true -> 0u64,
-                                    false -> drain_fmt(resolved, typed, out_buf, next_pos, actions, popped, remaining - 1u64)
+                                    false -> drain_fmt(resolved, typed, out_buf, next_position, actions, popped, remaining - 1u64)
                                 }
                             },
                             false -> {
-                                let kind: u8 = |types|::type_kind(@typed.pool, ty);
+                                let kind: u8 = |types|::type_kind(@typed.pool, type_id);
                                 match {
                                     kind == |types|::TY_KIND_DATA -> {
-                                        let label: @[u8] = name(resolved, |types|::type_data_a(@typed.pool, ty));
-                                        let next_pos: u64 = match label.length > 0u64 {
+                                        let label: @[u8] = name(resolved, |types|::type_data_a(@typed.pool, type_id));
+                                        let next_position: u64 = match label.length > 0u64 {
                                             true -> append_bytes_buf(out_buf, position, label),
                                             false -> 0u64
                                         };
-                                        match next_pos == 0u64 {
+                                        match next_position == 0u64 {
                                             true -> 0u64,
-                                            false -> drain_fmt(resolved, typed, out_buf, next_pos, actions, popped, remaining - 1u64)
+                                            false -> drain_fmt(resolved, typed, out_buf, next_position, actions, popped, remaining - 1u64)
                                         }
                                     },
                                     kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
-                                        let label: @[u8] = name(resolved, |types|::type_data_a(@typed.pool, ty));
-                                        let count: u64 = |types|::type_data_c(@typed.pool, ty) as u64;
-                                        let first: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
+                                        let label: @[u8] = name(resolved, |types|::type_data_a(@typed.pool, type_id));
+                                        let count: u64 = |types|::type_data_c(@typed.pool, type_id) as u64;
+                                        let first: u64 = |types|::type_data_b(@typed.pool, type_id) as u64;
                                         let after_label: u64 = match label.length > 0u64 {
                                             true -> append_bytes_buf(out_buf, position, label),
                                             false -> 0u64
@@ -454,7 +455,7 @@ machine method(
 }
 
 machine provider_of(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     member: u32,
@@ -466,9 +467,10 @@ machine provider_of(
     let slot: u64 = (member as u64) -| 1;
     let outcome: u32 = match {
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length || index >= program.machine_meta.length -> 0,
-        member == 0 || slot >= resolved.symbol_name.length || slot >= typed.sym_types.length || |ir|::machine_requirement_at(program, index) != member -> 0,
+        member == 0 || slot >= resolved.symbol_name.length || slot >= typed.sym_types.length || |lowered_program|::machine_requirement_at(program, index) != member ->
+            0,
         _ -> {
-            let implementation: u32 = |ir|::machines_at(program, index).sym_id;
+            let implementation: u32 = |lowered_program|::machines_at(program, index).sym_id;
             let body: u64 = (implementation as u64) -| 1;
             match {
                 implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> 0,
@@ -483,10 +485,10 @@ machine provider_of(
 }
 
 machine members(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    rows: @[|ir|::BoundaryProviderSelection],
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     lookup: @|lookup|::Index,
     boundaries: @[u32],
     applications: @[u32],
@@ -528,9 +530,9 @@ machine members(
                 remaining - 1
             ),
         _ -> {
-            let sel_idx: u64 = |lookup|::find(lookup, member, receiver);
-            let boundary_id: u64 = match sel_idx < rows.length && sel_idx < boundaries.length {
-                true -> boundaries[sel_idx] as u64,
+            let selection_index: u64 = |lookup|::find(lookup, member, receiver);
+            let boundary_id: u64 = match selection_index < rows.length && selection_index < boundaries.length {
+                true -> boundaries[selection_index] as u64,
                 false -> 0u64
             };
             match boundary_id == 0u64 {
@@ -559,13 +561,13 @@ machine members(
                         true -> applications[boundary_id - 1u64],
                         false -> 0u32
                     };
-                    let app_sig: u32 = match receiver == 0u32 {
+                    let application_signature: u32 = match receiver == 0u32 {
                         true -> |types|::boundary_signature(typed, member),
                         false -> |types|::applied_boundary_signature(typed, app_id)
                     };
                     match {
-                        |types|::boundary_owner_at(typed, slot) != owner || sel_idx >= rows.length -> false,
-                        provider_of(program, resolved, typed, member, receiver, rows[sel_idx].provider_machine, app_sig) != provider || !method(resolved, typed, member, service_name, app_sig, boundary_id, work, decl_text, decl_methods, decl_params) ->
+                        |types|::boundary_owner_at(typed, slot) != owner || selection_index >= rows.length -> false,
+                        provider_of(program, resolved, typed, member, receiver, rows[selection_index].provider_machine, application_signature) != provider || !method(resolved, typed, member, service_name, application_signature, boundary_id, work, decl_text, decl_methods, decl_params) ->
                             false,
                         _ ->
                             members(
@@ -601,10 +603,10 @@ const SMALL_PARAMS: u64 = 64u64;
 
 machine publish_one(
     name_buf: @mutable [u8],
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    rows: @[|ir|::BoundaryProviderSelection],
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     lookup: @|lookup|::Index,
     boundaries: @[u32],
     applications: @[u32],
@@ -621,11 +623,11 @@ machine publish_one(
     let outcome: bool8 = match {
         provider == 0 || slot >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_CONFORMANCE -> false,
         _ -> {
-            let name_len: u64 = format_receiver_name(resolved, typed, owner, receiver, name_buf);
-            match name_len == 0u64 || name_len > name_buf.length {
+            let name_length: u64 = format_receiver_name(resolved, typed, owner, receiver, name_buf);
+            match name_length == 0u64 || name_length > name_buf.length {
                 true -> false,
                 false -> {
-                    let service_name: @[u8] = @name_buf[..name_len];
+                    let service_name: @[u8] = @name_buf[..name_length];
                     // The conformance's source file owns the selection, including
                     // when the selecting Build imported it from another package.
                     let scope: u32 = |syntax|::symbol_parent_at(resolved, slot);
@@ -688,10 +690,10 @@ machine publish_one(
 
     // Fast path (~2.75 KiB stack vs 176 KiB): covers ordinary providers with zero syscalls.
     machine publish_small(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
-        rows: @[|ir|::BoundaryProviderSelection],
+        rows: @[|lowered_program|::BoundaryProviderSelection],
         lookup: @|lookup|::Index,
         boundaries: @[u32],
         applications: @[u32],
@@ -705,9 +707,9 @@ machine publish_one(
         work: @mutable Workspace,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
-        mutable decl_text: [u8; SMALL_TEXT_BYTES];
-        mutable decl_methods: [|surface|::Method; SMALL_METHODS];
-        mutable decl_params: [|surface|::TextSpan; SMALL_PARAMS];
+        mutable declaration_text: [u8; SMALL_TEXT_BYTES];
+        mutable declaration_methods: [|surface|::Method; SMALL_METHODS];
+        mutable declaration_parameters: [|surface|::TextSpan; SMALL_PARAMS];
         let outcome: bool8 = match members(
                 program,
                 resolved,
@@ -721,15 +723,15 @@ machine publish_one(
                 service_name,
                 provider,
                 work,
-                @mutable decl_text[..],
-                @mutable decl_methods[..],
-                @mutable decl_params[..],
+                @mutable declaration_text[..],
+                @mutable declaration_methods[..],
+                @mutable declaration_parameters[..],
                 |symbols|::first_child_symbol(resolved, owner),
                 resolved.symbol_count
             ) {
             false -> false,
             true -> {
-                mutable decl_indices: [u32; SMALL_PARAMS];
+                mutable declaration_indices: [u32; SMALL_PARAMS];
                 |surface|::publish_fused(
                     input,
                     target,
@@ -737,10 +739,10 @@ machine publish_one(
                     package,
                     provider_name,
                     @mutable work.declaration,
-                    @decl_text[..],
-                    @decl_methods[..],
-                    @decl_params[..],
-                    @mutable decl_indices[..],
+                    @declaration_text[..],
+                    @declaration_methods[..],
+                    @declaration_parameters[..],
+                    @mutable declaration_indices[..],
                     @mutable work.encoded[..]
                 )
             }
@@ -750,10 +752,10 @@ machine publish_one(
 
     // Full-capacity fallback (176 KiB), entered only when the small fast path does not finish.
     machine publish_large(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
-        rows: @[|ir|::BoundaryProviderSelection],
+        rows: @[|lowered_program|::BoundaryProviderSelection],
         lookup: @|lookup|::Index,
         boundaries: @[u32],
         applications: @[u32],
@@ -767,9 +769,9 @@ machine publish_one(
         work: @mutable Workspace,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
-        mutable decl_text: [u8; |surface|::MAX_TEXT_BYTES];
-        mutable decl_methods: [|surface|::Method; |surface|::MAX_METHODS];
-        mutable decl_params: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
+        mutable declaration_text: [u8; |surface|::MAX_TEXT_BYTES];
+        mutable declaration_methods: [|surface|::Method; |surface|::MAX_METHODS];
+        mutable declaration_parameters: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
         let outcome: bool8 = match members(
                 program,
                 resolved,
@@ -783,15 +785,15 @@ machine publish_one(
                 service_name,
                 provider,
                 work,
-                @mutable decl_text[..],
-                @mutable decl_methods[..],
-                @mutable decl_params[..],
+                @mutable declaration_text[..],
+                @mutable declaration_methods[..],
+                @mutable declaration_parameters[..],
                 |symbols|::first_child_symbol(resolved, owner),
                 resolved.symbol_count
             ) {
             false -> false,
             true -> {
-                mutable decl_indices: [u32; |surface|::MAX_TEXT_BYTES];
+                mutable declaration_indices: [u32; |surface|::MAX_TEXT_BYTES];
                 |surface|::publish_fused(
                     input,
                     target,
@@ -799,10 +801,10 @@ machine publish_one(
                     package,
                     provider_name,
                     @mutable work.declaration,
-                    @decl_text[..],
-                    @decl_methods[..],
-                    @decl_params[..],
-                    @mutable decl_indices[..],
+                    @declaration_text[..],
+                    @declaration_methods[..],
+                    @declaration_parameters[..],
+                    @mutable declaration_indices[..],
                     @mutable work.encoded[..]
                 )
             }
@@ -813,8 +815,8 @@ machine publish_one(
 
 public machine publish(
     name_buf: @mutable [u8],
-    program: @|ir|::LoweredProgram,
-    rows: @[|ir|::BoundaryProviderSelection],
+    program: @|lowered_program|::LoweredProgram,
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     lookup: @|lookup|::Index,
@@ -839,8 +841,8 @@ public machine publish(
 
     machine visit(
         name_buf: @mutable [u8],
-        rows: @[|ir|::BoundaryProviderSelection],
-        program: @|ir|::LoweredProgram,
+        rows: @[|lowered_program|::BoundaryProviderSelection],
+        program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         lookup: @|lookup|::Index,
@@ -858,7 +860,7 @@ public machine publish(
         let outcome: bool8 = match {
             index == rows.length -> true,
             _ -> {
-                let row: |ir|::BoundaryProviderSelection = rows[index];
+                let row: |lowered_program|::BoundaryProviderSelection = rows[index];
                 let member: u64 = (row.requirement_member as u64) -| 1;
                 match {
                     row.requirement_member == 0 -> false,
@@ -871,7 +873,7 @@ public machine publish(
                             owner == 0 || slot >= resolved.symbol_flags.length || !|symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                                 false,
                             _ -> {
-                                let ok: bool8 = !|lookup|::publishes_group(lookup, index) || publish_one(
+                                let check_passed: bool8 = !|lookup|::publishes_group(lookup, index) || publish_one(
                                     name_buf,
                                     program,
                                     resolved,
@@ -888,7 +890,7 @@ public machine publish(
                                     work,
                                     input
                                 );
-                                match ok {
+                                match check_passed {
                                     false -> false,
                                     true ->
                                         visit(name_buf, rows, program, resolved, typed, lookup, boundaries, applications, target, key, work, input, index + 1)

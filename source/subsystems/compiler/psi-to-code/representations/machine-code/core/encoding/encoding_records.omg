@@ -3,7 +3,7 @@ use {physical_recipes}/hosted_entry.omg as recipe;
 // and bound encoding subject contracts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/{image_addresses.rs,hosted_entry.rs,fixed_activation.rs,program_context.rs}` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 // ImageAddressFields wire tags matching `ImageAddressFields::encode_identity`.
 public const IMG_ADDR_X86_64_REL32: u8 = 1u8;
@@ -76,7 +76,7 @@ public data EntryFixup [copy] {
 public data EncodedSplitSwitchStubHeader [copy] {
     caller: u64;
     callee: u64;
-    bytes: |lay|::SliceRange;
+    bytes: |layout|::SliceRange;
     direct_jump: u64;
     switched_call: u64;
 }
@@ -84,11 +84,11 @@ public data EncodedSplitSwitchStubHeader [copy] {
 public data EncodedFixedActivationCallHeader [copy] {
     physical_identity: [u8; 32];
     frame_handle: u64;
-    bytes: |lay|::SliceRange;
+    bytes: |layout|::SliceRange;
     has_worker_call: bool8;
     worker_call_offset: u64;
     worker_call_machine: u64;
-    split_switch_stubs: |lay|::SliceRange;
+    split_switch_stubs: |layout|::SliceRange;
     caller_stack_bytes: u64;
 }
 
@@ -104,8 +104,8 @@ public data BoundEncodingRootsView [copy] {
     pub_opt_unit_hash: u64;
     roots_selection_hash: u64;
     pub_selection_hash: u64;
-    roots_budget: |lay|::WorkBudget5;
-    pub_budget: |lay|::WorkBudget5;
+    roots_budget: |layout|::WorkBudget5;
+    pub_budget: |layout|::WorkBudget5;
 }
 
 public data EncodedIdentityBuf [copy] {
@@ -209,20 +209,20 @@ machine write_le_u64(
 public machine image_address_fields_encode_identity(
     fields: ImageAddressFields
 ) -> EncodedIdentityBuf {
-    mutable out: [u8; 17];
+    mutable output_bytes: [u8; 17];
     let outcome: EncodedIdentityBuf = match fields.kind {
         1u8 -> {
-            out[0u64] = 1u8;
-            write_le_u64(@mutable out[..], 1u64, fields.offset_a);
-            EncodedIdentityBuf { len: 9u64, bytes: out }
+            output_bytes[0u64] = 1u8;
+            write_le_u64(@mutable output_bytes[..], 1u64, fields.offset_a);
+            EncodedIdentityBuf { len: 9u64, bytes: output_bytes }
         },
         2u8 -> {
-            out[0u64] = 2u8;
-            write_le_u64(@mutable out[..], 1u64, fields.offset_a);
-            write_le_u64(@mutable out[..], 9u64, fields.offset_b);
-            EncodedIdentityBuf { len: 17u64, bytes: out }
+            output_bytes[0u64] = 2u8;
+            write_le_u64(@mutable output_bytes[..], 1u64, fields.offset_a);
+            write_le_u64(@mutable output_bytes[..], 9u64, fields.offset_b);
+            EncodedIdentityBuf { len: 17u64, bytes: output_bytes }
         },
-        _ -> EncodedIdentityBuf { len: 0u64, bytes: out }
+        _ -> EncodedIdentityBuf { len: 0u64, bytes: output_bytes }
     };
     outcome
 }
@@ -247,10 +247,10 @@ public machine placed_image_address_byte_literal(
 
 public machine placed_image_address_machine_descriptor(
     addr: @PlacedImageAddress
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     transition addr.ref_kind == IMG_REF_MACHINE_DESCRIPTOR {
-        true -> |lay|::OptIndex { found: true, index: addr.ref_operation_or_descriptor },
-        _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        true -> |layout|::OptIndex { found: true, index: addr.ref_operation_or_descriptor },
+        _ -> |layout|::OptIndex { found: false, index: 0u64 }
     }
 }
 
@@ -259,7 +259,7 @@ public machine bound_encoding_subject_roots_valid(
     value: @BoundEncodingRootsView
 ) -> bool8 {
     value.has_execution && value.roots_psi_hash == value.encoded_psi_hash && value.roots_entry == value.encoded_entry && value.roots_work_schedule == value.encoded_work_schedule
-        && value.roots_opt_unit_hash == value.pub_opt_unit_hash && value.roots_selection_hash == value.pub_selection_hash && |lay|::work_budget_eq(
+        && value.roots_opt_unit_hash == value.pub_opt_unit_hash && value.roots_selection_hash == value.pub_selection_hash && |layout|::work_budget_eq(
         value.roots_budget,
         value.pub_budget
     )

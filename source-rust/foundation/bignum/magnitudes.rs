@@ -90,7 +90,7 @@ impl Magnitude {
         let mut limbs = [0u64; INLINE_LIMBS];
         let low = value as u64;
         let high = (value >> 64) as u64;
-        let len = if high != 0 {
+        let limb_count = if high != 0 {
             limbs[0] = low;
             limbs[1] = high;
             2
@@ -100,24 +100,27 @@ impl Magnitude {
         } else {
             0
         };
-        Self::Inline { limbs, len }
+        Self::Inline {
+            limbs,
+            len: limb_count,
+        }
     }
 
     #[inline]
     pub(crate) fn from_slice(slice: &[u64]) -> Self {
-        let mut trimmed_len = slice.len();
-        while trimmed_len > 0 && slice[trimmed_len - 1] == 0 {
-            trimmed_len -= 1;
+        let mut trimmed_length = slice.len();
+        while trimmed_length > 0 && slice[trimmed_length - 1] == 0 {
+            trimmed_length -= 1;
         }
-        if trimmed_len <= INLINE_LIMBS {
+        if trimmed_length <= INLINE_LIMBS {
             let mut limbs = [0u64; INLINE_LIMBS];
-            limbs[..trimmed_len].copy_from_slice(&slice[..trimmed_len]);
+            limbs[..trimmed_length].copy_from_slice(&slice[..trimmed_length]);
             Self::Inline {
                 limbs,
-                len: trimmed_len as u8,
+                len: trimmed_length as u8,
             }
         } else {
-            Self::Heap(slice[..trimmed_len].to_vec())
+            Self::Heap(slice[..trimmed_length].to_vec())
         }
     }
 
@@ -125,11 +128,11 @@ impl Magnitude {
     pub(crate) fn from_canonical_vec(words: Vec<u64>) -> Self {
         if words.len() <= INLINE_LIMBS {
             let mut limbs = [0u64; INLINE_LIMBS];
-            let len = words.len();
-            limbs[..len].copy_from_slice(&words);
+            let limb_count = words.len();
+            limbs[..limb_count].copy_from_slice(&words);
             Self::Inline {
                 limbs,
-                len: len as u8,
+                len: limb_count as u8,
             }
         } else {
             Self::Heap(words)
@@ -185,9 +188,9 @@ impl Magnitude {
     pub(crate) fn push(&mut self, limb: u64) {
         match self {
             Self::Inline { limbs, len } => {
-                let current_len = usize::from(*len);
-                if current_len < INLINE_LIMBS {
-                    limbs[current_len] = limb;
+                let current_length = usize::from(*len);
+                if current_length < INLINE_LIMBS {
+                    limbs[current_length] = limb;
                     *len += 1;
                 } else {
                     let mut words = Vec::with_capacity(INLINE_LIMBS + 1);
@@ -209,14 +212,14 @@ impl Magnitude {
     pub(crate) fn extend_from_slice(&mut self, slice: &[u64]) {
         match self {
             Self::Inline { limbs, len } => {
-                let current_len = usize::from(*len);
-                let new_len = current_len + slice.len();
-                if new_len <= INLINE_LIMBS {
-                    limbs[current_len..new_len].copy_from_slice(slice);
-                    *len = new_len as u8;
+                let current_length = usize::from(*len);
+                let new_length = current_length + slice.len();
+                if new_length <= INLINE_LIMBS {
+                    limbs[current_length..new_length].copy_from_slice(slice);
+                    *len = new_length as u8;
                 } else {
-                    let mut words = Vec::with_capacity(new_len);
-                    words.extend_from_slice(&limbs[..current_len]);
+                    let mut words = Vec::with_capacity(new_length);
+                    words.extend_from_slice(&limbs[..current_length]);
                     words.extend_from_slice(slice);
                     *self = Self::Heap(words);
                 }
@@ -226,26 +229,26 @@ impl Magnitude {
     }
 
     #[inline]
-    pub(crate) fn resize(&mut self, new_len: usize, fill_value: u64) {
+    pub(crate) fn resize(&mut self, new_length: usize, fill_value: u64) {
         match self {
             Self::Inline { limbs, len } => {
-                let current_len = usize::from(*len);
-                if new_len <= INLINE_LIMBS {
-                    if new_len > current_len {
-                        limbs[current_len..new_len].fill(fill_value);
-                    } else if new_len < current_len {
-                        limbs[new_len..current_len].fill(0);
+                let current_length = usize::from(*len);
+                if new_length <= INLINE_LIMBS {
+                    if new_length > current_length {
+                        limbs[current_length..new_length].fill(fill_value);
+                    } else if new_length < current_length {
+                        limbs[new_length..current_length].fill(0);
                     }
-                    *len = new_len as u8;
+                    *len = new_length as u8;
                 } else {
-                    let mut words = Vec::with_capacity(new_len);
-                    words.extend_from_slice(&limbs[..current_len]);
-                    words.resize(new_len, fill_value);
+                    let mut words = Vec::with_capacity(new_length);
+                    words.extend_from_slice(&limbs[..current_length]);
+                    words.resize(new_length, fill_value);
                     *self = Self::Heap(words);
                 }
             }
             Self::Heap(words) => {
-                words.resize(new_len, fill_value);
+                words.resize(new_length, fill_value);
             }
         }
     }
@@ -254,11 +257,11 @@ impl Magnitude {
     pub(crate) fn normalize(&mut self) {
         match self {
             Self::Inline { limbs, len } => {
-                let mut current_len = usize::from(*len);
-                while current_len > 0 && limbs[current_len - 1] == 0 {
-                    current_len -= 1;
+                let mut current_length = usize::from(*len);
+                while current_length > 0 && limbs[current_length - 1] == 0 {
+                    current_length -= 1;
                 }
-                *len = current_len as u8;
+                *len = current_length as u8;
             }
             Self::Heap(words) => {
                 while words.last() == Some(&0) {
@@ -266,11 +269,11 @@ impl Magnitude {
                 }
                 if words.len() <= INLINE_LIMBS {
                     let mut limbs = [0u64; INLINE_LIMBS];
-                    let current_len = words.len();
-                    limbs[..current_len].copy_from_slice(words);
+                    let current_length = words.len();
+                    limbs[..current_length].copy_from_slice(words);
                     *self = Self::Inline {
                         limbs,
-                        len: current_len as u8,
+                        len: current_length as u8,
                     };
                 }
             }
@@ -327,14 +330,14 @@ impl ScratchLimbs {
     }
 
     #[inline]
-    pub(crate) fn truncate(&mut self, new_len: usize) {
+    pub(crate) fn truncate(&mut self, new_length: usize) {
         match self {
             Self::Inline { len, .. } => {
-                if new_len < *len {
-                    *len = new_len;
+                if new_length < *len {
+                    *len = new_length;
                 }
             }
-            Self::Heap(words) => words.truncate(new_len),
+            Self::Heap(words) => words.truncate(new_length),
         }
     }
 
@@ -612,7 +615,7 @@ pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Magnitu
 // computing roughly half the limb-by-limb products of general multiplication.
 fn square_magnitudes(limbs: &[u64]) -> Magnitude {
     let limb_count = limbs.len();
-    let mut out = Magnitude::zeroed(2 * limb_count);
+    let mut square_result = Magnitude::zeroed(2 * limb_count);
     // 1. Accumulate strictly upper-triangular cross products `outer_index < inner_index`.
     for outer_index in 0..limb_count {
         let outer_limb = limbs[outer_index];
@@ -621,27 +624,27 @@ fn square_magnitudes(limbs: &[u64]) -> Magnitude {
         }
         let outer_wide = u128::from(outer_limb);
         let mut carry = 0u128;
-        let slice = out.as_mut_slice();
+        let slice = square_result.as_mut_slice();
         for (slot, &inner_limb) in slice[2 * outer_index + 1..outer_index + limb_count]
             .iter_mut()
             .zip(&limbs[outer_index + 1..])
         {
-            let prod = outer_wide * u128::from(inner_limb) + u128::from(*slot) + carry;
-            *slot = prod as u64;
-            carry = prod >> 64;
+            let limb_product = outer_wide * u128::from(inner_limb) + u128::from(*slot) + carry;
+            *slot = limb_product as u64;
+            carry = limb_product >> 64;
         }
         slice[outer_index + limb_count] = carry as u64;
     }
     // 2. Double the off-diagonal sum (`<< 1`).
     let mut shift_carry = 0u64;
-    for limb in out.as_mut_slice().iter_mut().skip(1) {
+    for limb in square_result.as_mut_slice().iter_mut().skip(1) {
         let next_carry = *limb >> 63;
         *limb = (*limb << 1) | shift_carry;
         shift_carry = next_carry;
     }
     debug_assert_eq!(shift_carry, 0);
     // 3. Add diagonal squares `limbs[limb_index]^2` at `(2*limb_index, 2*limb_index + 1)`.
-    let slice = out.as_mut_slice();
+    let slice = square_result.as_mut_slice();
     let mut carry = 0u128;
     for (limb_index, &limb) in limbs.iter().enumerate() {
         let square = u128::from(limb) * u128::from(limb);
@@ -652,8 +655,8 @@ fn square_magnitudes(limbs: &[u64]) -> Magnitude {
         carry = high >> 64;
     }
     debug_assert_eq!(carry, 0);
-    out.normalize();
-    out
+    square_result.normalize();
+    square_result
 }
 
 pub(super) fn mul_add_u64_in_place(magnitude: &mut Magnitude, factor: u64, addend: u64) {
@@ -776,9 +779,9 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
     dividend: &[u64],
     divisor: &[u64],
 ) -> (Magnitude, Magnitude) {
-    let divisor_len = divisor.len();
-    let quotient_high_index = dividend.len() - divisor_len;
-    let shift = divisor[divisor_len - 1].leading_zeros();
+    let divisor_length = divisor.len();
+    let quotient_high_index = dividend.len() - divisor_length;
+    let shift = divisor[divisor_length - 1].leading_zeros();
 
     // D1. Normalize divisor so its leading bit is set (`v[n - 1] >= 2^63`),
     // borrowing `divisor` directly when already normalized (`shift == 0`) and
@@ -787,57 +790,57 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
     // `dividend.len() <= INLINE_LIMBS`).
     let normalized_divisor = if shift == 0 {
         NormalizedDivisor::Borrowed(divisor)
-    } else if divisor_len <= INLINE_DIVISOR_LIMBS {
-        let inv_shift = 64 - shift;
+    } else if divisor_length <= INLINE_DIVISOR_LIMBS {
+        let inverse_shift = 64 - shift;
         let mut limbs = [0u64; INLINE_DIVISOR_LIMBS];
         let mut carry = 0u64;
-        for (destination, &limb) in limbs[..divisor_len].iter_mut().zip(divisor) {
+        for (destination, &limb) in limbs[..divisor_length].iter_mut().zip(divisor) {
             *destination = (limb << shift) | carry;
-            carry = limb >> inv_shift;
+            carry = limb >> inverse_shift;
         }
         NormalizedDivisor::Inline {
             limbs,
-            len: divisor_len,
+            len: divisor_length,
         }
     } else {
-        let inv_shift = 64 - shift;
-        let mut limbs = Vec::with_capacity(divisor_len);
+        let inverse_shift = 64 - shift;
+        let mut limbs = Vec::with_capacity(divisor_length);
         let mut carry = 0u64;
         for &limb in divisor {
             limbs.push((limb << shift) | carry);
-            carry = limb >> inv_shift;
+            carry = limb >> inverse_shift;
         }
         NormalizedDivisor::Heap(limbs)
     };
-    let dividend_total_len = quotient_high_index + divisor_len + 1;
-    let mut normalized_dividend = if dividend_total_len <= INLINE_SCRATCH_LIMBS {
+    let dividend_total_length = quotient_high_index + divisor_length + 1;
+    let mut normalized_dividend = if dividend_total_length <= INLINE_SCRATCH_LIMBS {
         let mut limbs = [0u64; INLINE_SCRATCH_LIMBS];
         if shift == 0 {
             limbs[..dividend.len()].copy_from_slice(dividend);
         } else {
-            let inv_shift = 64 - shift;
+            let inverse_shift = 64 - shift;
             let mut carry = 0u64;
             for (destination, &limb) in limbs[..dividend.len()].iter_mut().zip(dividend) {
                 *destination = (limb << shift) | carry;
-                carry = limb >> inv_shift;
+                carry = limb >> inverse_shift;
             }
             limbs[dividend.len()] = carry;
         }
         ScratchLimbs::Inline {
             limbs,
-            len: dividend_total_len,
+            len: dividend_total_length,
         }
     } else {
-        let mut words = Vec::with_capacity(dividend_total_len);
+        let mut words = Vec::with_capacity(dividend_total_length);
         if shift == 0 {
             words.extend_from_slice(dividend);
             words.push(0);
         } else {
-            let inv_shift = 64 - shift;
+            let inverse_shift = 64 - shift;
             let mut carry = 0u64;
             for &limb in dividend {
                 words.push((limb << shift) | carry);
-                carry = limb >> inv_shift;
+                carry = limb >> inverse_shift;
             }
             words.push(carry);
         }
@@ -845,8 +848,8 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
     };
 
     let divisor_slice: &[u64] = &normalized_divisor;
-    let divisor_high = divisor_slice[divisor_len - 1];
-    let divisor_second = divisor_slice[divisor_len - 2];
+    let divisor_high = divisor_slice[divisor_length - 1];
+    let divisor_second = divisor_slice[divisor_length - 2];
     let mut quotient = if COMPUTE_QUOTIENT {
         Magnitude::zeroed(quotient_high_index + 1)
     } else {
@@ -858,13 +861,13 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
 
         // D2. Main loop over quotient limbs from most significant to least significant.
         for quotient_index in (0..=quotient_high_index).rev() {
-            // D3. Estimate quotient limb `q_hat` using the top two limbs of the
+            // D3. Estimate quotient limb `estimated_quotient` using the top two limbs of the
             // current dividend window divided by `divisor_high`, then refine with `divisor_second`.
-            let window_high = dividend_slice[quotient_index + divisor_len];
-            let window_mid = dividend_slice[quotient_index + divisor_len - 1];
-            let window_low = dividend_slice[quotient_index + divisor_len - 2];
+            let window_high = dividend_slice[quotient_index + divisor_length];
+            let window_mid = dividend_slice[quotient_index + divisor_length - 1];
+            let window_low = dividend_slice[quotient_index + divisor_length - 2];
 
-            let (mut q_hat, mut r_hat) = if window_high >= divisor_high {
+            let (mut estimated_quotient, mut estimated_remainder) = if window_high >= divisor_high {
                 (
                     u128::from(u64::MAX),
                     u128::from(window_mid) + u128::from(divisor_high),
@@ -877,20 +880,21 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
                 )
             };
 
-            while r_hat < (1u128 << 64)
-                && q_hat * u128::from(divisor_second) > ((r_hat << 64) | u128::from(window_low))
+            while estimated_remainder < (1u128 << 64)
+                && estimated_quotient * u128::from(divisor_second)
+                    > ((estimated_remainder << 64) | u128::from(window_low))
             {
-                q_hat -= 1;
-                r_hat += u128::from(divisor_high);
+                estimated_quotient -= 1;
+                estimated_remainder += u128::from(divisor_high);
             }
 
             // D4. Multiply and subtract `u[j..=j + n] -= q_digit * v`.
-            let mut q_digit = q_hat as u64;
-            if q_digit != 0 {
+            let mut quotient_digit = estimated_quotient as u64;
+            if quotient_digit != 0 {
                 let mut borrow = 0u128;
-                for limb_index in 0..divisor_len {
+                for limb_index in 0..divisor_length {
                     let product =
-                        u128::from(q_digit) * u128::from(divisor_slice[limb_index]) + borrow;
+                        u128::from(quotient_digit) * u128::from(divisor_slice[limb_index]) + borrow;
                     let (difference, underflow) =
                         dividend_slice[quotient_index + limb_index].overflowing_sub(product as u64);
                     dividend_slice[quotient_index + limb_index] = difference;
@@ -898,40 +902,40 @@ fn div_rem_knuth<const COMPUTE_QUOTIENT: bool>(
                 }
                 debug_assert!(borrow <= u128::from(u64::MAX));
                 let (difference, underflow) =
-                    dividend_slice[quotient_index + divisor_len].overflowing_sub(borrow as u64);
-                dividend_slice[quotient_index + divisor_len] = difference;
+                    dividend_slice[quotient_index + divisor_length].overflowing_sub(borrow as u64);
+                dividend_slice[quotient_index + divisor_length] = difference;
 
-                // D6. Add back if `q_digit` overestimated by 1 (occurs with probability <= 2 / 2^64).
+                // D6. Add back if `quotient_digit` overestimated by 1 (occurs with probability <= 2 / 2^64).
                 if underflow {
-                    q_digit -= 1;
+                    quotient_digit -= 1;
                     let mut carry = 0u64;
-                    for limb_index in 0..divisor_len {
+                    for limb_index in 0..divisor_length {
                         let (sum, carry_divisor) = dividend_slice[quotient_index + limb_index]
                             .overflowing_add(divisor_slice[limb_index]);
-                        let (sum, carry_prev) = sum.overflowing_add(carry);
+                        let (sum, previous_carry) = sum.overflowing_add(carry);
                         dividend_slice[quotient_index + limb_index] = sum;
-                        carry = u64::from(carry_divisor) + u64::from(carry_prev);
+                        carry = u64::from(carry_divisor) + u64::from(previous_carry);
                     }
-                    dividend_slice[quotient_index + divisor_len] =
-                        dividend_slice[quotient_index + divisor_len].wrapping_add(carry);
+                    dividend_slice[quotient_index + divisor_length] =
+                        dividend_slice[quotient_index + divisor_length].wrapping_add(carry);
                 }
             }
 
             // D5. Store quotient limb.
             if COMPUTE_QUOTIENT {
-                quotient_slice[quotient_index] = q_digit;
+                quotient_slice[quotient_index] = quotient_digit;
             }
         }
     }
 
     // D8. Unnormalize remainder (`u[..n] >> shift`) and strip trailing zero limbs.
-    normalized_dividend.truncate(divisor_len);
+    normalized_dividend.truncate(divisor_length);
     if shift != 0 {
-        let inv_shift = 64 - shift;
+        let inverse_shift = 64 - shift;
         let dividend_slice: &mut [u64] = &mut normalized_dividend;
-        for limb_index in 0..divisor_len {
+        for limb_index in 0..divisor_length {
             let low = dividend_slice[limb_index] >> shift;
-            let high = dividend_slice.get(limb_index + 1).copied().unwrap_or(0) << inv_shift;
+            let high = dividend_slice.get(limb_index + 1).copied().unwrap_or(0) << inverse_shift;
             dividend_slice[limb_index] = low | high;
         }
     }
@@ -966,13 +970,13 @@ pub(super) fn divide_by_limb_in_place(dividend_limbs: &mut Magnitude, divisor_li
     }
     if divisor_limb.is_power_of_two() {
         let shift = divisor_limb.trailing_zeros();
-        let inv_shift = 64 - shift;
+        let inverse_shift = 64 - shift;
         let remainder = dividend_limbs[0] & (divisor_limb - 1);
-        let len = dividend_limbs.len();
-        for index in 0..len {
+        let limb_count = dividend_limbs.len();
+        for index in 0..limb_count {
             let low = dividend_limbs[index] >> shift;
-            let high = if index + 1 < len {
-                dividend_limbs[index + 1] << inv_shift
+            let high = if index + 1 < limb_count {
+                dividend_limbs[index + 1] << inverse_shift
             } else {
                 0
             };

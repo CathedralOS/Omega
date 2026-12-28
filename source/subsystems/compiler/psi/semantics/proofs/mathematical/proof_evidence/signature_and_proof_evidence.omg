@@ -11,13 +11,13 @@ use typing/inductive_blocks.omg as blocks;
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
 use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use typing/delta_congruence.omg as delta;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq_eq;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
+use {psi_mathematical_term_arena}/core/levels.omg;
 use proof_evidence/signature_prefixes.omg as prefixes;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use typing/typing_and_conversion.omg as tc;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use typing/typing_and_conversion.omg;
 
 public const PROOF_EVIDENCE_OK: u8 = 0u8;
 public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = |blocks|::INVALID_BLOCK;
@@ -50,7 +50,7 @@ public data SignatureCheckResult [copy] {
     level_len: u32;
     status: u8;
     failed_decl: u64;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 public data ProofEvidenceVerificationResult [copy] {
@@ -59,7 +59,7 @@ public data ProofEvidenceVerificationResult [copy] {
     failed_index: u64;
     next_term_len: u32;
     next_level_len: u32;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 public data PrefixTrimResult [copy] {
@@ -86,16 +86,16 @@ public const STAGE_TERM: u8 = 3u8;
 
 // Check the suffix after the already verified declaration prefix.
 public machine check_signature(
-    summary_storage: @mutable [|tw|::TermSummary],
+    summary_storage: @mutable [|term_reduction|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
+    levels: @mutable [|levels|::LevelNode],
     level_len: u32,
-    decls: @[|tw|::Declaration],
-    signature: @mutable [|tw|::SignatureEntry],
+    decls: @[|term_reduction|::Declaration],
+    signature: @mutable [|term_reduction|::SignatureEntry],
     start_pos: u64,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     block_members: @mutable [|rules|::Member],
     block_constructors: @mutable [|rules|::Constructor],
     block_storage: @mutable [u32],
@@ -105,27 +105,27 @@ public machine check_signature(
     block_pending: @mutable [u32],
     scratch_ctx: @mutable [u32],
     type_slots: @mutable [|types|::Slot],
-    scratch_frames: @mutable [|tc|::JudgmentFrame],
+    scratch_frames: @mutable [|typing_and_conversion|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit],
-    remap_slots: @mutable [|rm|::RemapSlot],
-    remap_frames: @mutable [|tw|::RemapFrame],
+    visits: @mutable [|structural_equality|::PairVisit],
+    remap_slots: @mutable [|remapping_cache|::RemapSlot],
+    remap_frames: @mutable [|term_reduction|::RemapFrame],
     reduction_args: @mutable [u32],
     remap_steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter]
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length
 {
     // Every derivation extends this immutable prefix. Only generated
     // scratch above it can be rolled back between declarations.
     let built: u64 = |summaries|::term_summaries_build(@terms[..], term_len, @levels[..], level_len, level_visits, summary_storage);
-    let outcome: SignatureCheckResult = match |tw|::introduce(decls, signature, start_pos) {
+    let outcome: SignatureCheckResult = match |term_reduction|::introduce(decls, signature, start_pos) {
         false ->
             SignatureCheckResult {
                 term_len: term_len,
                 level_len: level_len,
-                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                 failed_decl: start_pos,
                 budget: budget
             },
@@ -139,7 +139,7 @@ public machine check_signature(
                 level_len,
                 decls,
                 signature,
-                |seq_eq|::Comparison::Derived { input_terms: term_len, input_levels: level_len },
+                |structural_equality|::Comparison::Derived { input_terms: term_len, input_levels: level_len },
                 start_pos,
                 budget,
                 block_members,
@@ -165,17 +165,17 @@ public machine check_signature(
     outcome
 
     machine walk(
-        term_info: @[|tw|::TermSummary],
+        term_info: @[|term_reduction|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         term_len: u32,
-        levels: @mutable [|lv|::LevelNode],
+        levels: @mutable [|levels|::LevelNode],
         level_len: u32,
-        decls: @[|tw|::Declaration],
-        signature: @mutable [|tw|::SignatureEntry],
-        comparison: |seq_eq|::Comparison,
+        decls: @[|term_reduction|::Declaration],
+        signature: @mutable [|term_reduction|::SignatureEntry],
+        comparison: |structural_equality|::Comparison,
         position: u64,
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         block_members: @mutable [|rules|::Member],
         block_constructors: @mutable [|rules|::Constructor],
         block_storage: @mutable [u32],
@@ -185,15 +185,15 @@ public machine check_signature(
         block_pending: @mutable [u32],
         scratch_ctx: @mutable [u32],
         type_slots: @mutable [|types|::Slot],
-        scratch_frames: @mutable [|tc|::JudgmentFrame],
+        scratch_frames: @mutable [|typing_and_conversion|::JudgmentFrame],
         applications: @mutable [|delta|::Application],
-        visits: @mutable [|seq_eq|::PairVisit],
-        remap_slots: @mutable [|rm|::RemapSlot],
-        remap_frames: @mutable [|tw|::RemapFrame],
+        visits: @mutable [|structural_equality|::PairVisit],
+        remap_slots: @mutable [|remapping_cache|::RemapSlot],
+        remap_frames: @mutable [|term_reduction|::RemapFrame],
         reduction_args: @mutable [u32],
         remap_steps: u64,
-        level_visits: @mutable [|lv|::LevelVisit],
-        normal_params: @mutable [|lv|::NormalParameter]
+        level_visits: @mutable [|levels|::LevelVisit],
+        normal_params: @mutable [|levels|::NormalParameter]
     ) -> SignatureCheckResult
         requires position <= decls.length
         terminates by decls.length - position
@@ -203,14 +203,14 @@ public machine check_signature(
                 SignatureCheckResult {
                     term_len: term_len,
                     level_len: level_len,
-                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                    status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                     failed_decl: position,
                     budget: budget
                 },
             position < decls.length -> {
-                let decl_entry: |tw|::Declaration = decls[position];
+                let decl_entry: |term_reduction|::Declaration = decls[position];
                 mutable next: u64 = position + 1;
-                let step: SignatureCheckResult = match decl_entry.kind in |tw|::DeclarationKind::Ordinary {
+                let step: SignatureCheckResult = match decl_entry.kind in |term_reduction|::DeclarationKind::Ordinary {
                     false -> {
                         mutable state: |blocks|::State = |blocks|::State {
                             comparison: comparison,
@@ -259,7 +259,7 @@ public machine check_signature(
                     true -> {
                         let empty_ctx: [u32; 0] = [];
                         mutable sort_len: u32 = level_len;
-                        let sr: |tc|::SortCheckResult = |tc|::infer_sort(
+                        let sr: |typing_and_conversion|::SortCheckResult = |typing_and_conversion|::infer_sort(
                             term_info,
                             intern_slots,
                             terms,
@@ -284,7 +284,7 @@ public machine check_signature(
                             normal_params
                         );
 
-                        match sr.status != |tc|::TYPE_OK || !decl_entry.has_body {
+                        match sr.status != |typing_and_conversion|::TYPE_OK || !decl_entry.has_body {
                             true ->
                                 SignatureCheckResult {
                                     term_len: term_len,
@@ -294,7 +294,7 @@ public machine check_signature(
                                     budget: sr.budget
                                 },
                             false -> {
-                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                let chk: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
                                     term_info,
                                     intern_slots,
                                     terms,
@@ -304,7 +304,7 @@ public machine check_signature(
                                     @signature[..position],
                                     @empty_ctx[..],
                                     decl_entry.level_arity,
-                                    |tc|::Judgment::Check { term: decl_entry.body, expected: decl_entry.ty },
+                                    |typing_and_conversion|::Judgment::Check { term: decl_entry.body, expected: decl_entry.ty },
                                     sr.budget,
                                     scratch_ctx,
                                     type_slots,
@@ -392,21 +392,21 @@ public machine check_signature(
 // The cache belongs to one batch in the same append-only term and level arenas.
 // A short table limits reuse only. Every uncached suffix is verified.
 public machine verify_mathematical_proof_evidence(
-    summary_storage: @mutable [|tw|::TermSummary],
+    summary_storage: @mutable [|term_reduction|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
+    levels: @mutable [|levels|::LevelNode],
     level_len: u32,
-    decls: @[|tw|::Declaration],
-    signature: @mutable [|tw|::SignatureEntry],
+    decls: @[|term_reduction|::Declaration],
+    signature: @mutable [|term_reduction|::SignatureEntry],
     cache: @mutable |prefixes|::SignaturePrefixTrie,
     nodes: @mutable [|prefixes|::PrefixTrieNode],
     level_arity: u32,
     context: @[u32],
     term: u32,
     expected: u32,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     block_members: @mutable [|rules|::Member],
     block_constructors: @mutable [|rules|::Constructor],
     block_storage: @mutable [u32],
@@ -416,15 +416,15 @@ public machine verify_mathematical_proof_evidence(
     block_pending: @mutable [u32],
     scratch_ctx: @mutable [u32],
     type_slots: @mutable [|types|::Slot],
-    scratch_frames: @mutable [|tc|::JudgmentFrame],
+    scratch_frames: @mutable [|typing_and_conversion|::JudgmentFrame],
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit],
-    remap_slots: @mutable [|rm|::RemapSlot],
-    remap_frames: @mutable [|tw|::RemapFrame],
+    visits: @mutable [|structural_equality|::PairVisit],
+    remap_slots: @mutable [|remapping_cache|::RemapSlot],
+    remap_frames: @mutable [|term_reduction|::RemapFrame],
     reduction_args: @mutable [u32],
     remap_steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter]
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter]
 ) -> ProofEvidenceVerificationResult {
     let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, signature);
     let sig: SignatureCheckResult = check_signature(
@@ -508,30 +508,30 @@ public machine verify_mathematical_proof_evidence(
     result
 
     machine check_ctx(
-        term_info: @[|tw|::TermSummary],
+        term_info: @[|term_reduction|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         term_len: u32,
-        levels: @mutable [|lv|::LevelNode],
+        levels: @mutable [|levels|::LevelNode],
         level_len: u32,
-        decls: @[|tw|::SignatureEntry],
+        decls: @[|term_reduction|::SignatureEntry],
         level_arity: u32,
         context: @[u32],
         ctx_index: u64,
         term: u32,
         expected: u32,
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         scratch_ctx: @mutable [u32],
         type_slots: @mutable [|types|::Slot],
-        scratch_frames: @mutable [|tc|::JudgmentFrame],
+        scratch_frames: @mutable [|typing_and_conversion|::JudgmentFrame],
         applications: @mutable [|delta|::Application],
-        visits: @mutable [|seq_eq|::PairVisit],
-        remap_slots: @mutable [|rm|::RemapSlot],
-        remap_frames: @mutable [|tw|::RemapFrame],
+        visits: @mutable [|structural_equality|::PairVisit],
+        remap_slots: @mutable [|remapping_cache|::RemapSlot],
+        remap_frames: @mutable [|term_reduction|::RemapFrame],
         reduction_args: @mutable [u32],
         remap_steps: u64,
-        level_visits: @mutable [|lv|::LevelVisit],
-        normal_params: @mutable [|lv|::NormalParameter]
+        level_visits: @mutable [|levels|::LevelVisit],
+        normal_params: @mutable [|levels|::NormalParameter]
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= context.length
         terminates by context.length - ctx_index
@@ -539,7 +539,7 @@ public machine verify_mathematical_proof_evidence(
         let outcome: ProofEvidenceVerificationResult = match ctx_index < context.length {
             true -> {
                 mutable sort_len: u32 = level_len;
-                let sr: |tc|::SortCheckResult = |tc|::infer_sort(
+                let sr: |typing_and_conversion|::SortCheckResult = |typing_and_conversion|::infer_sort(
                     term_info,
                     intern_slots,
                     terms,
@@ -563,7 +563,7 @@ public machine verify_mathematical_proof_evidence(
                     level_visits,
                     normal_params
                 );
-                match sr.status != |tc|::TYPE_OK {
+                match sr.status != |typing_and_conversion|::TYPE_OK {
                     true ->
                         ProofEvidenceVerificationResult {
                             status: sr.status,
@@ -605,7 +605,7 @@ public machine verify_mathematical_proof_evidence(
             false -> {
                 // Verify `expected` forms a sort, then check `term : expected`.
                 mutable sort_len: u32 = level_len;
-                let esr: |tc|::SortCheckResult = |tc|::infer_sort(
+                let esr: |typing_and_conversion|::SortCheckResult = |typing_and_conversion|::infer_sort(
                     term_info,
                     intern_slots,
                     terms,
@@ -629,7 +629,7 @@ public machine verify_mathematical_proof_evidence(
                     level_visits,
                     normal_params
                 );
-                match esr.status != |tc|::TYPE_OK {
+                match esr.status != |typing_and_conversion|::TYPE_OK {
                     true ->
                         ProofEvidenceVerificationResult {
                             status: esr.status,
@@ -640,7 +640,7 @@ public machine verify_mathematical_proof_evidence(
                             budget: esr.budget
                         },
                     false -> {
-                        let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                        let chk: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
                             term_info,
                             intern_slots,
                             terms,
@@ -650,7 +650,7 @@ public machine verify_mathematical_proof_evidence(
                             decls,
                             context,
                             level_arity,
-                            |tc|::Judgment::Check { term: term, expected: expected },
+                            |typing_and_conversion|::Judgment::Check { term: term, expected: expected },
                             esr.budget,
                             scratch_ctx,
                             type_slots,
@@ -666,7 +666,7 @@ public machine verify_mathematical_proof_evidence(
                         );
                         ProofEvidenceVerificationResult {
                             status: chk.status,
-                            failed_stage: match chk.status == |tc|::TYPE_OK {
+                            failed_stage: match chk.status == |typing_and_conversion|::TYPE_OK {
                                 true -> STAGE_NONE,
                                 false -> STAGE_TERM
                             },
@@ -738,7 +738,7 @@ machine prefix_max_u64(
 }
 
 machine prefix_push_children(
-    node: |tw|::TermNode,
+    node: |term_reduction|::TermNode,
     child_index: u64,
     child_count: u64,
     pending: @mutable [u32],
@@ -753,7 +753,7 @@ machine prefix_push_children(
         true ->
             match top < pending_cap {
                 true -> {
-                    pending[top] = |tw|::term_child_at(node, child_index);
+                    pending[top] = |term_reduction|::term_child_at(node, child_index);
                     prefix_push_children(node, child_index + 1u64, child_count, pending, pending_cap, top + 1u64)
                 },
                 false -> top
@@ -764,7 +764,7 @@ machine prefix_push_children(
 }
 
 machine step_prefix_walk_constant(
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     decl_index: u64,
     pending: @mutable [u32],
     pending_cap: u64,
@@ -776,16 +776,16 @@ machine step_prefix_walk_constant(
     ensures result.next_top <= pending_cap
     ensures result.next_rem == next_rem
 {
-    let outcome: PrefixWalkStep = match decl_index < decls.length {
+    let outcome: PrefixWalkStep = match decl_index < declarations.length {
         false -> PrefixWalkStep {
-                status: |tc|::TYPE_ERR_UNKNOWN_DECL,
+                status: |typing_and_conversion|::TYPE_ERR_UNKNOWN_DECL,
                 next_top: popped_top,
                 next_required: required,
                 next_rem: next_rem
             },
         true -> {
-            let row: |tw|::Declaration = decls[decl_index];
-            let group: |groups|::Group = |groups|::containing(decls, decl_index);
+            let row: |term_reduction|::Declaration = declarations[decl_index];
+            let group: |groups|::Group = |groups|::containing(declarations, decl_index);
             let next_required: u64 = prefix_max_u64(required, group.end);
             match {
                 !group.valid -> PrefixWalkStep {
@@ -798,7 +798,7 @@ machine step_prefix_walk_constant(
                     match popped_top + 2u64 <= pending_cap {
                         false ->
                             PrefixWalkStep {
-                                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                                 next_top: popped_top,
                                 next_required: next_required,
                                 next_rem: next_rem
@@ -830,8 +830,8 @@ machine step_prefix_walk_constant(
 }
 
 machine step_prefix_walk_node(
-    node: |tw|::TermNode,
-    decls: @[|tw|::Declaration],
+    node: |term_reduction|::TermNode,
+    declarations: @[|term_reduction|::Declaration],
     pending: @mutable [u32],
     pending_cap: u64,
     popped_top: u64,
@@ -843,18 +843,21 @@ machine step_prefix_walk_node(
     ensures result.next_rem == next_rem
 {
     let outcome: PrefixWalkStep = match {
-        node.tag == |tw|::TERM_DUMMY -> PrefixWalkStep {
-                status: |tc|::TYPE_ERR_DUMMY,
+        node.tag == |term_reduction|::TERM_DUMMY ->
+            PrefixWalkStep {
+                status: |typing_and_conversion|::TYPE_ERR_DUMMY,
                 next_top: popped_top,
                 next_required: required,
                 next_rem: next_rem
             },
-        node.tag == |tw|::TERM_CONSTANT -> step_prefix_walk_constant(decls, node.payload as u64, pending, pending_cap, popped_top, required, next_rem),
+        node.tag == |term_reduction|::TERM_CONSTANT ->
+            step_prefix_walk_constant(declarations, node.payload as u64, pending, pending_cap, popped_top, required, next_rem),
         _ -> {
-            let child_count: u64 = |tw|::term_child_count(node.tag);
+            let child_count: u64 = |term_reduction|::term_child_count(node.tag);
             match child_count > pending_cap - popped_top {
-                true -> PrefixWalkStep {
-                        status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                true ->
+                    PrefixWalkStep {
+                        status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                         next_top: popped_top,
                         next_required: required,
                         next_rem: next_rem
@@ -875,9 +878,9 @@ machine step_prefix_walk_node(
 }
 
 machine walk_proof_evidence_prefix(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     eff: u64,
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     pending: @mutable [u32],
     pending_cap: u64,
     top: u64,
@@ -896,27 +899,40 @@ machine walk_proof_evidence_prefix(
             let word: u64 = handle_index / 64u64;
             let bit: u64 = 1u64 << (handle_index % 64u64);
             match {
-                handle_index >= eff -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                handle_index >= eff -> PrefixTrimResult {
+                        status: |typing_and_conversion|::TYPE_ERR_DUMMY,
+                        required_prefix: required
+                    },
                 word >= visited.length -> PrefixTrimResult {
-                        status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                        status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                         required_prefix: required
                     },
                 (visited[word] & bit) != 0u64 ->
-                    walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, popped_top, visited, required, rem_unvisited),
+                    walk_proof_evidence_prefix(terms, eff, declarations, pending, pending_cap, popped_top, visited, required, rem_unvisited),
                 rem_unvisited == 0u64 -> PrefixTrimResult {
-                        status: |tc|::TYPE_ERR_STEP_CEILING,
+                        status: |typing_and_conversion|::TYPE_ERR_STEP_CEILING,
                         required_prefix: required
                     },
                 _ -> {
                     let next_rem: u64 = rem_unvisited - 1u64;
                     visited[word] = visited[word] | bit;
-                    let step: PrefixWalkStep = step_prefix_walk_node(terms[handle_index], decls, pending, pending_cap, popped_top, required, next_rem);
+                    let step: PrefixWalkStep = step_prefix_walk_node(terms[handle_index], declarations, pending, pending_cap, popped_top, required, next_rem);
                     match {
                         step.status != PROOF_EVIDENCE_OK -> PrefixTrimResult { status: step.status, required_prefix: step.next_required },
                         (pending_cap + 1u64) * step.next_rem + step.next_top < (pending_cap + 1u64) * rem_unvisited + top ->
-                            walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, step.next_top, visited, step.next_required, step.next_rem),
+                            walk_proof_evidence_prefix(
+                                terms,
+                                eff,
+                                declarations,
+                                pending,
+                                pending_cap,
+                                step.next_top,
+                                visited,
+                                step.next_required,
+                                step.next_rem
+                            ),
                         _ -> PrefixTrimResult {
-                                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
                                 required_prefix: step.next_required
                             }
                     }
@@ -935,9 +951,9 @@ machine walk_proof_evidence_prefix(
 // scratch capacity.
 // Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
 public machine proof_evidence_type_signature_prefix(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     term_len: u32,
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     context: @[u32],
     expected: u32,
     pending: @mutable [u32],
@@ -949,16 +965,22 @@ public machine proof_evidence_type_signature_prefix(
     };
     let pending_cap: u64 = pending.length;
     let outcome: PrefixTrimResult = match context.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
-        true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
+        true -> PrefixTrimResult {
+                status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
+                required_prefix: 0u64
+            },
         false -> {
             let words_needed_raw: u64 = (eff + 63u64) / 64u64;
             match words_needed_raw > visited.length {
-                true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
+                true -> PrefixTrimResult {
+                        status: |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW,
+                        required_prefix: 0u64
+                    },
                 false -> {
                     prefix_zero_u64(visited, words_needed_raw, 0u64);
                     let top0: u64 = prefix_copy_roots(context, pending, pending_cap, 0u64);
                     pending[top0] = expected;
-                    walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
+                    walk_proof_evidence_prefix(terms, eff, declarations, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
                 }
             }
         }
@@ -970,17 +992,17 @@ public machine proof_evidence_type_signature_prefix(
 // and `args[0..args.length]` in left-associated `Apply` spine order.
 // Mirrors `quotient/quotient.rs::QuotientFamily::law` 1:1.
 public machine quotient_family_law(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     term_len: u32,
     family: QuotientFamily,
     declaration: u32,
     args: @[u32]
-) -> |tw|::TermOpResult {
-    let count: |tw|::TermOpResult = |tw|::term_push(
+) -> |term_reduction|::TermOpResult {
+    let count: |term_reduction|::TermOpResult = |term_reduction|::term_push(
         terms,
         term_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_CONSTANT,
             payload: declaration,
             c0: 0u32,
             c1: 0u32,
@@ -988,14 +1010,14 @@ public machine quotient_family_law(
             c3: 0u32
         }
     );
-    let outcome: |tw|::TermOpResult = match count.status != |tw|::KERNEL_OK {
+    let outcome: |term_reduction|::TermOpResult = match count.status != |term_reduction|::KERNEL_OK {
         true -> count,
         false -> {
-            let second_arg: |tw|::TermOpResult = |tw|::term_push(
+            let second_arg: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                 terms,
                 count.next_len,
-                |tw|::TermNode {
-                    tag: |tw|::TERM_APPLY,
+                |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_APPLY,
                     payload: 0u32,
                     c0: count.handle,
                     c1: family.carrier,
@@ -1003,14 +1025,14 @@ public machine quotient_family_law(
                     c3: 0u32
                 }
             );
-            match second_arg.status != |tw|::KERNEL_OK {
+            match second_arg.status != |term_reduction|::KERNEL_OK {
                 true -> second_arg,
                 false -> {
-                    let a2: |tw|::TermOpResult = |tw|::term_push(
+                    let a2: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                         terms,
                         second_arg.next_len,
-                        |tw|::TermNode {
-                            tag: |tw|::TERM_APPLY,
+                        |term_reduction|::TermNode {
+                            tag: |term_reduction|::TERM_APPLY,
                             payload: 0u32,
                             c0: second_arg.handle,
                             c1: family.relation,
@@ -1018,7 +1040,7 @@ public machine quotient_family_law(
                             c3: 0u32
                         }
                     );
-                    match a2.status != |tw|::KERNEL_OK {
+                    match a2.status != |term_reduction|::KERNEL_OK {
                         true -> a2,
                         false -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
                     }
@@ -1029,22 +1051,22 @@ public machine quotient_family_law(
     outcome
 
     machine apply_rest(
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         term_len: u32,
         head: u32,
         args: @[u32],
         arg_index: u64
-    ) -> |tw|::TermOpResult
+    ) -> |term_reduction|::TermOpResult
         requires arg_index <= args.length
         terminates by args.length - arg_index
     {
-        let outcome: |tw|::TermOpResult = match arg_index < args.length {
+        let outcome: |term_reduction|::TermOpResult = match arg_index < args.length {
             true -> {
-                let nxt: |tw|::TermOpResult = |tw|::term_push(
+                let nxt: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     terms,
                     term_len,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_APPLY,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_APPLY,
                         payload: 0u32,
                         c0: head,
                         c1: args[arg_index],
@@ -1052,16 +1074,17 @@ public machine quotient_family_law(
                         c3: 0u32
                     }
                 );
-                match nxt.status != |tw|::KERNEL_OK {
+                match nxt.status != |term_reduction|::KERNEL_OK {
                     true -> nxt,
                     false -> apply_rest(terms, nxt.next_len, nxt.handle, args, arg_index + 1u64)
                 }
             },
-            false -> |tw|::TermOpResult {
-                    status: |tw|::KERNEL_OK,
+            false ->
+                |term_reduction|::TermOpResult {
+                    status: |term_reduction|::KERNEL_OK,
                     handle: head,
                     next_len: term_len,
-                    budget: |tw|::budget_default()
+                    budget: |term_reduction|::budget_default()
                 }
         };
         outcome
@@ -1069,14 +1092,14 @@ public machine quotient_family_law(
 }
 
 public machine quotient_effective(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     term_len: u32,
     family: QuotientFamily,
     laws: EquivalenceProofs,
     left: u32,
     right: u32,
     proof: u32
-) -> |tw|::TermOpResult {
+) -> |term_reduction|::TermOpResult {
     let args: [u32; 7] = [
         laws.propositional,
         laws.reflexive,

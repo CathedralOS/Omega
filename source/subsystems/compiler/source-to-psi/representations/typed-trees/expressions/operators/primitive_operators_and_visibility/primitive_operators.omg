@@ -107,8 +107,8 @@ public machine primitive_float_binary_format(
     right_prim: u8,
     return_prim: u8
 ) -> u8 {
-    let valid_op: bool8 = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
-    let outcome: u8 = match namespace_is_float && has_matching_spelling && valid_op && left_prim == right_prim {
+    let valid_operation: bool8 = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
+    let outcome: u8 = match namespace_is_float && has_matching_spelling && valid_operation && left_prim == right_prim {
         false -> FLOAT_FMT_NONE,
         true -> {
             let fmt: u8 = match left_prim == PRIM_F32 {

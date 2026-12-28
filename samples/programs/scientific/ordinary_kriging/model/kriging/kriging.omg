@@ -38,7 +38,8 @@ public machine solve(
         problem: @mutable Problem,
         query: u64
     ) -> bool8
-        terminates by query -> |nat|::Nat::IncreasingTo(8) {
+        terminates by query -> |nat|::Nat::IncreasingTo(8)
+    {
         transition query < problem.queries && query < 8 && problem.count >= 2 && problem.count <= 8 {
             true -> prepare(problem, query),
             false -> good()
@@ -50,7 +51,8 @@ public machine solve(
         query: u64
     ) -> bool8
         requires query < 8, problem.count <= 8
-        terminates by query -> |nat|::Nat::IncreasingTo(8) {
+        terminates by query -> |nat|::Nat::IncreasingTo(8)
+    {
         cross_covariance(problem, query, 0);
         assemble(problem, 0);
         let selected_branch: bool8 = eliminate(problem, 0);
@@ -65,7 +67,8 @@ public machine solve(
         query: u64
     ) -> bool8
         requires query < 8
-        terminates by query -> |nat|::Nat::IncreasingTo(8) {
+        terminates by query -> |nat|::Nat::IncreasingTo(8)
+    {
         measure(problem, query, 0, 0.0, 0.0, 0.0);
         transition {
             _ -> queries(problem, query + 1)
@@ -119,7 +122,8 @@ machine decay(
         argument: f64,
         squares: u64
     ) -> f64
-        terminates by squares -> |nat|::Nat::IncreasingTo(10) {
+        terminates by squares -> |nat|::Nat::IncreasingTo(10)
+    {
         transition argument > 0.125 && squares < 10 {
             true -> reduce(argument * 0.5, squares + 1),
             false -> series(argument, squares, 1, 1.0, 1.0)
@@ -133,7 +137,8 @@ machine decay(
         term: f64,
         total: f64
     ) -> f64
-        terminates by degree -> |nat|::Nat::IncreasingTo(17) {
+        terminates by degree -> |nat|::Nat::IncreasingTo(17)
+    {
         transition degree <= 16 {
             true -> add(argument, squares, degree, term, total),
             false -> restore(total, squares)
@@ -148,7 +153,8 @@ machine decay(
         total: f64
     ) -> f64
         requires degree <= 16
-        terminates by degree -> |nat|::Nat::IncreasingTo(17) {
+        terminates by degree -> |nat|::Nat::IncreasingTo(17)
+    {
         let next: f64 = term * (0.0 - argument) / |float_operations|::F64::from_u64(degree);
         transition {
             _ -> series(argument, squares, degree + 1, next, total + next)
@@ -159,7 +165,8 @@ machine decay(
         value: f64,
         squares: u64
     ) -> f64
-        terminates by squares {
+        terminates by squares
+    {
         transition squares > 0 {
             true -> restore(value * value, squares - 1),
             false -> done(value)
@@ -185,9 +192,9 @@ machine kernel(
     y2: f64,
     range: f64
 ) -> f64 {
-    let first_value: f64 = x1 - x2;
-    let second_value: f64 = y1 - y2;
-    decay(|float_operations|::F64::square_root(first_value * first_value + second_value * second_value) / range)
+    let delta_x: f64 = x1 - x2;
+    let delta_y: f64 = y1 - y2;
+    decay(|float_operations|::F64::square_root(delta_x * delta_x + delta_y * delta_y) / range)
 }
 
 machine diagonal(
@@ -219,7 +226,8 @@ machine training(
     problem: @mutable Problem,
     row: u64
 )
-    terminates by row -> |nat|::Nat::IncreasingTo(8) {
+    terminates by row -> |nat|::Nat::IncreasingTo(8)
+{
     transition row < problem.count && row < 8 {
         true -> write_row(problem, row),
         false -> done()
@@ -230,7 +238,8 @@ machine training(
         row: u64
     )
         requires row < 8
-        terminates by row -> |nat|::Nat::IncreasingTo(8) {
+        terminates by row -> |nat|::Nat::IncreasingTo(8)
+    {
         training_columns(problem, row, 0);
         transition {
             _ -> training(problem, row + 1)
@@ -247,7 +256,8 @@ machine training_columns(
     column: u64
 )
     requires row < 8
-    terminates by column -> |nat|::Nat::IncreasingTo(8) {
+    terminates by column -> |nat|::Nat::IncreasingTo(8)
+{
     transition column < problem.count && column < 8 {
         true -> cell(problem, row, column),
         false -> done()
@@ -259,7 +269,8 @@ machine training_columns(
         column: u64
     )
         requires row < 8, column < 8
-        terminates by column -> |nat|::Nat::IncreasingTo(8) {
+        terminates by column -> |nat|::Nat::IncreasingTo(8)
+    {
         let value: f64 = kernel(problem.x[row], problem.y[row], problem.x[column], problem.y[column], problem.range);
         problem.covariance[row * 8 + column] = diagonal(value, problem.noise / problem.variance, row, column);
         transition {
@@ -277,7 +288,8 @@ machine cross_covariance(
     index: u64
 )
     requires query < 8
-    terminates by index -> |nat|::Nat::IncreasingTo(8) {
+    terminates by index -> |nat|::Nat::IncreasingTo(8)
+{
     transition index < problem.count && index < 8 {
         true -> cell(problem, query, index),
         false -> done()
@@ -289,7 +301,8 @@ machine cross_covariance(
         index: u64
     )
         requires query < 8, index < 8
-        terminates by index -> |nat|::Nat::IncreasingTo(8) {
+        terminates by index -> |nat|::Nat::IncreasingTo(8)
+    {
         problem.cross[index] = kernel(problem.x[index], problem.y[index], problem.query_x[query], problem.query_y[query], problem.range);
         transition {
             _ -> cross_covariance(problem, query, index + 1)
@@ -305,7 +318,8 @@ machine assemble(
     row: u64
 )
     requires problem.count <= 8
-    terminates by row -> |nat|::Nat::IncreasingTo(9) {
+    terminates by row -> |nat|::Nat::IncreasingTo(9)
+{
     transition row <= problem.count && row < 9 {
         true -> write_row(problem, row),
         false -> done()
@@ -316,7 +330,8 @@ machine assemble(
         row: u64
     )
         requires row < 9, problem.count <= 8
-        terminates by row -> |nat|::Nat::IncreasingTo(9) {
+        terminates by row -> |nat|::Nat::IncreasingTo(9)
+    {
         assemble_columns(problem, row, 0);
         transition {
             _ -> assemble(problem, row + 1)
@@ -333,7 +348,8 @@ machine assemble_columns(
     column: u64
 )
     requires row < 9, problem.count <= 8
-    terminates by column -> |nat|::Nat::IncreasingTo(9) {
+    terminates by column -> |nat|::Nat::IncreasingTo(9)
+{
     transition column <= problem.count && column < 9 {
         true -> select(problem, row, column),
         false -> rhs(problem, row)
@@ -345,7 +361,8 @@ machine assemble_columns(
         column: u64
     )
         requires row < 9, column < 9, problem.count <= 8
-        terminates by column -> |nat|::Nat::IncreasingTo(9) {
+        terminates by column -> |nat|::Nat::IncreasingTo(9)
+    {
         transition {
             row < problem.count && column < problem.count && row < 8 && column < 8 -> covariance(problem, row, column),
             row == problem.count && column == problem.count -> corner(problem, row, column),
@@ -359,7 +376,8 @@ machine assemble_columns(
         column: u64
     )
         requires row < 8, column < 8, problem.count <= 8
-        terminates by column -> |nat|::Nat::IncreasingTo(9) {
+        terminates by column -> |nat|::Nat::IncreasingTo(9)
+    {
         problem.matrix[row * 10 + column] = problem.covariance[row * 8 + column];
         transition {
             _ -> assemble_columns(problem, row, column + 1)
@@ -372,7 +390,8 @@ machine assemble_columns(
         column: u64
     )
         requires row < 9, column < 9, problem.count <= 8
-        terminates by column -> |nat|::Nat::IncreasingTo(9) {
+        terminates by column -> |nat|::Nat::IncreasingTo(9)
+    {
         problem.matrix[row * 10 + column] = 0.0;
         transition {
             _ -> assemble_columns(problem, row, column + 1)
@@ -385,7 +404,8 @@ machine assemble_columns(
         column: u64
     )
         requires row < 9, column < 9, problem.count <= 8
-        terminates by column -> |nat|::Nat::IncreasingTo(9) {
+        terminates by column -> |nat|::Nat::IncreasingTo(9)
+    {
         problem.matrix[row * 10 + column] = 1.0;
         transition {
             _ -> assemble_columns(problem, row, column + 1)
@@ -396,7 +416,8 @@ machine assemble_columns(
         problem: @mutable Problem,
         row: u64
     )
-        requires row < 9, problem.count <= 8 {
+        requires row < 9, problem.count <= 8
+    {
         transition row < problem.count && row < 8 {
             true -> observation(problem, row),
             false -> unbiased(problem, row)
@@ -407,7 +428,8 @@ machine assemble_columns(
         problem: @mutable Problem,
         row: u64
     )
-        requires row < 8, problem.count <= 8 {
+        requires row < 8, problem.count <= 8
+    {
         problem.matrix[row * 10 + 9] = problem.cross[row];
         transition {
             _ -> done()
@@ -418,7 +440,8 @@ machine assemble_columns(
         problem: @mutable Problem,
         row: u64
     )
-        requires row < 9, problem.count <= 8 {
+        requires row < 9, problem.count <= 8
+    {
         problem.matrix[row * 10 + 9] = 1.0;
         transition {
             _ -> done()
@@ -433,7 +456,8 @@ machine eliminate(
     problem: @mutable Problem,
     pivot: u64
 ) -> bool8
-    terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
+    terminates by pivot -> |nat|::Nat::IncreasingTo(9)
+{
     transition pivot <= problem.count && pivot < 9 {
         true -> choose(problem, pivot),
         false -> good()
@@ -444,7 +468,8 @@ machine eliminate(
         pivot: u64
     ) -> bool8
         requires pivot < 9
-        terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
+        terminates by pivot -> |nat|::Nat::IncreasingTo(9)
+    {
         let best: u64 = best_row(problem, pivot, pivot, pivot);
         transition {
             _ -> test(problem, pivot, best)
@@ -457,7 +482,8 @@ machine eliminate(
         best: u64
     ) -> bool8
         requires pivot < 9, best < 9
-        terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
+        terminates by pivot -> |nat|::Nat::IncreasingTo(9)
+    {
         let selected_branch: bool8 = magnitude(problem.matrix[best * 10 + pivot]) > 0.000000000001;
         transition selected_branch {
             true -> operate(problem, pivot, best),
@@ -471,7 +497,8 @@ machine eliminate(
         best: u64
     ) -> bool8
         requires pivot < 9, best < 9
-        terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
+        terminates by pivot -> |nat|::Nat::IncreasingTo(9)
+    {
         swap(problem, pivot, best, 0);
         let divisor: f64 = problem.matrix[pivot * 10 + pivot];
         normalize(problem, pivot, 0, divisor);
@@ -500,7 +527,8 @@ machine best_row(
 ) -> u64
     requires pivot < 9, best < 9
     ensures result < 9
-    terminates by row -> |nat|::Nat::IncreasingTo(9) {
+    terminates by row -> |nat|::Nat::IncreasingTo(9)
+{
     transition row <= problem.count && row < 9 {
         true -> compare(problem, pivot, best, row),
         false -> found(best)
@@ -514,7 +542,8 @@ machine best_row(
     ) -> u64
         requires pivot < 9, best < 9, row < 9
         ensures result < 9
-        terminates by row -> |nat|::Nat::IncreasingTo(9) {
+        terminates by row -> |nat|::Nat::IncreasingTo(9)
+    {
         let selected_branch: bool8 = magnitude(problem.matrix[row * 10 + pivot]) > magnitude(problem.matrix[best * 10 + pivot]);
         transition selected_branch {
             true -> best_row(problem, pivot, row, row + 1),
@@ -526,7 +555,8 @@ machine best_row(
         best: u64
     ) -> u64
         requires best < 9
-        ensures result < 9 {
+        ensures result < 9
+    {
         best
     }
 }
@@ -538,7 +568,8 @@ machine swap(
     column: u64
 )
     requires pivot < 9, best < 9
-    terminates by column -> |nat|::Nat::IncreasingTo(10) {
+    terminates by column -> |nat|::Nat::IncreasingTo(10)
+{
     transition column < 10 {
         true -> cell(problem, pivot, best, column),
         false -> done()
@@ -551,7 +582,8 @@ machine swap(
         column: u64
     )
         requires pivot < 9, best < 9, column < 10
-        terminates by column -> |nat|::Nat::IncreasingTo(10) {
+        terminates by column -> |nat|::Nat::IncreasingTo(10)
+    {
         let saved: f64 = problem.matrix[pivot * 10 + column];
         problem.matrix[pivot * 10 + column] = problem.matrix[best * 10 + column];
         problem.matrix[best * 10 + column] = saved;
@@ -571,7 +603,8 @@ machine normalize(
     divisor: f64
 )
     requires pivot < 9
-    terminates by column -> |nat|::Nat::IncreasingTo(10) {
+    terminates by column -> |nat|::Nat::IncreasingTo(10)
+{
     transition column < 10 {
         true -> cell(problem, pivot, column, divisor),
         false -> done()
@@ -584,7 +617,8 @@ machine normalize(
         divisor: f64
     )
         requires pivot < 9, column < 10
-        terminates by column -> |nat|::Nat::IncreasingTo(10) {
+        terminates by column -> |nat|::Nat::IncreasingTo(10)
+    {
         problem.matrix[pivot * 10 + column] = problem.matrix[pivot * 10 + column] / divisor;
         transition {
             _ -> normalize(problem, pivot, column + 1, divisor)
@@ -601,7 +635,8 @@ machine rows(
     row: u64
 )
     requires pivot < 9
-    terminates by row -> |nat|::Nat::IncreasingTo(9) {
+    terminates by row -> |nat|::Nat::IncreasingTo(9)
+{
     transition {
         row <= problem.count && row < 9 && row != pivot -> subtract(problem, pivot, row),
         row <= problem.count && row < 9 -> rows(problem, pivot, row + 1),
@@ -614,7 +649,8 @@ machine rows(
         row: u64
     )
         requires pivot < 9, row < 9
-        terminates by row -> |nat|::Nat::IncreasingTo(9) {
+        terminates by row -> |nat|::Nat::IncreasingTo(9)
+    {
         let factor: f64 = problem.matrix[row * 10 + pivot];
         reduce_row(problem, pivot, row, 0, factor);
         transition {
@@ -634,7 +670,8 @@ machine reduce_row(
     factor: f64
 )
     requires pivot < 9, row < 9
-    terminates by column -> |nat|::Nat::IncreasingTo(10) {
+    terminates by column -> |nat|::Nat::IncreasingTo(10)
+{
     transition column < 10 {
         true -> cell(problem, pivot, row, column, factor),
         false -> done()
@@ -648,7 +685,8 @@ machine reduce_row(
         factor: f64
     )
         requires pivot < 9, row < 9, column < 10
-        terminates by column -> |nat|::Nat::IncreasingTo(10) {
+        terminates by column -> |nat|::Nat::IncreasingTo(10)
+    {
         problem.matrix[row * 10 + column] = problem.matrix[row * 10 + column] - factor * problem.matrix[pivot * 10 + column];
         transition {
             _ -> reduce_row(problem, pivot, row, column + 1, factor)
@@ -668,7 +706,8 @@ machine measure(
     sum: f64
 )
     requires query < 8
-    terminates by index -> |nat|::Nat::IncreasingTo(8) {
+    terminates by index -> |nat|::Nat::IncreasingTo(8)
+{
     transition index < problem.count && index < 8 {
         true -> add(problem, query, index, prediction, product, sum),
         false -> finish(problem, query, prediction, product, sum)
@@ -683,7 +722,8 @@ machine measure(
         sum: f64
     )
         requires query < 8, index < 8
-        terminates by index -> |nat|::Nat::IncreasingTo(8) {
+        terminates by index -> |nat|::Nat::IncreasingTo(8)
+    {
         let weight: f64 = problem.matrix[index * 10 + 9];
         problem.weights[query * 8 + index] = weight;
         transition {
@@ -698,7 +738,8 @@ machine measure(
         product: f64,
         sum: f64
     )
-        requires query < 8 {
+        requires query < 8
+    {
         transition problem.count <= 8 {
             true -> report(problem, query, prediction, product, sum),
             false -> done()
@@ -712,7 +753,8 @@ machine measure(
         product: f64,
         sum: f64
     )
-        requires query < 8, problem.count <= 8 {
+        requires query < 8, problem.count <= 8
+    {
         let multiplier: f64 = problem.matrix[problem.count * 10 + 9];
         problem.predictions[query] = prediction;
         problem.variances[query] = problem.variance * (1.0 - product - multiplier);
@@ -737,7 +779,8 @@ machine residual_rows(
     multiplier: f64
 )
     requires query < 8
-    terminates by row -> |nat|::Nat::IncreasingTo(8) {
+    terminates by row -> |nat|::Nat::IncreasingTo(8)
+{
     transition row < problem.count && row < 8 {
         true -> compute(problem, query, row, multiplier),
         false -> done()
@@ -750,7 +793,8 @@ machine residual_rows(
         multiplier: f64
     )
         requires query < 8, row < 8
-        terminates by row -> |nat|::Nat::IncreasingTo(8) {
+        terminates by row -> |nat|::Nat::IncreasingTo(8)
+    {
         residual_columns(problem, query, row, 0, multiplier, magnitude(multiplier));
         transition {
             _ -> residual_rows(problem, query, row + 1, multiplier)
@@ -770,7 +814,8 @@ machine residual_columns(
     scale: f64
 )
     requires query < 8, row < 8
-    terminates by column -> |nat|::Nat::IncreasingTo(8) {
+    terminates by column -> |nat|::Nat::IncreasingTo(8)
+{
     transition column < problem.count && column < 8 {
         true -> add(problem, query, row, column, value, scale),
         false -> store(problem, query, row, value, scale)
@@ -785,7 +830,8 @@ machine residual_columns(
         scale: f64
     )
         requires query < 8, row < 8, column < 8
-        terminates by column -> |nat|::Nat::IncreasingTo(8) {
+        terminates by column -> |nat|::Nat::IncreasingTo(8)
+    {
         let term: f64 = problem.covariance[row * 8 + column] * problem.weights[query * 8 + column];
         residual_columns(problem, query, row, column + 1, value + term, scale + magnitude(term))
     }
@@ -797,7 +843,8 @@ machine residual_columns(
         value: f64,
         scale: f64
     )
-        requires query < 8, row < 8 {
+        requires query < 8, row < 8
+    {
         let residual: f64 = magnitude(value - problem.cross[row]) / (1.0 + scale + magnitude(problem.cross[row]));
         transition residual > problem.system_residuals[query] {
             true -> replace(problem, query, residual),
@@ -810,7 +857,8 @@ machine residual_columns(
         query: u64,
         residual: f64
     )
-        requires query < 8 {
+        requires query < 8
+    {
         problem.system_residuals[query] = residual;
         transition {
             _ -> done()

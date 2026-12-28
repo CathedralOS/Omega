@@ -1784,16 +1784,16 @@ mod tests {
         use super::{BlockId, ValueState};
 
         let mut state = ValueState::default();
-        let b1 = BlockId::new(1).unwrap();
-        let b64 = BlockId::new(64).unwrap();
-        let b65 = BlockId::new(65).unwrap();
-        let b130 = BlockId::new(130).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
+        let block_64 = BlockId::new(64).unwrap();
+        let block_65 = BlockId::new(65).unwrap();
+        let block_130 = BlockId::new(130).unwrap();
 
-        for block in [b130, b64, b1, b65, b64, b1] {
+        for block in [block_130, block_64, block_1, block_65, block_64, block_1] {
             state.readers.insert(block);
         }
         let ordered: Vec<BlockId> = state.readers.iter().collect();
-        assert_eq!(ordered, vec![b1, b64, b65, b130]);
+        assert_eq!(ordered, vec![block_1, block_64, block_65, block_130]);
     }
 
     #[test]

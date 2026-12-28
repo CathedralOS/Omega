@@ -14,11 +14,11 @@ public machine run_allocate_ipra_test<const Test: AllocateIpraTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -59,7 +59,7 @@ public machine test_call_graph_tarjan_order_and_eligibility()
     };
     mutable functions: [|ipra|::FunctionCallFacts; 6] = [caller, leaf, caller, caller, caller, hw];
     let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
-    mutable out: [|ipra|::CallGraphOrderEntry; 6] = [
+    mutable output: [|ipra|::CallGraphOrderEntry; 6] = [
         empty_entry,
         empty_entry,
         empty_entry,
@@ -74,12 +74,12 @@ public machine test_call_graph_tarjan_order_and_eligibility()
     mutable on_stack: [bool8; 6];
     mutable tarjan_stack: [u32; 6];
     mutable call_stack: [|ipra|::TarjanFrame; 6];
-    mutable scc_buf: [u32; 6];
+    mutable scc_buffer: [u32; 6];
     let count: u64 = |ipra|::compute_call_graph_order_into(
         6u64,
         @edges[..],
         @functions[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -87,17 +87,17 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     );
-    require_ok(count == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
-        && !out[1u64].preserve_arg_regs && out[2u64].index == 2u32 && !out[2u64].ipra_eligible && out[3u64].index == 3u32 && !out[3u64].ipra_eligible
-        && out[4u64].index == 4u32 && !out[4u64].ipra_eligible && out[5u64].index == 5u32 && !out[5u64].ipra_eligible);
+    require_ok(count == 6u64 && output[0u64].index == 1u32 && output[0u64].ipra_eligible && output[0u64].preserve_arg_regs && output[1u64].index == 0u32
+        && output[1u64].ipra_eligible && !output[1u64].preserve_arg_regs && output[2u64].index == 2u32 && !output[2u64].ipra_eligible && output[3u64].index == 3u32
+        && !output[3u64].ipra_eligible && output[4u64].index == 4u32 && !output[4u64].ipra_eligible && output[5u64].index == 5u32 && !output[5u64].ipra_eligible);
     functions[1u64].virtual_register_count = 17u64;
     let high: u64 = |ipra|::compute_call_graph_order_into(
         6u64,
         @edges[..],
         @functions[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -105,15 +105,15 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     );
-    require_ok(high == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
+    require_ok(high == 6u64 && output[0u64].index == 1u32 && output[0u64].ipra_eligible && !output[0u64].preserve_arg_regs);
     functions[1u64] = caller;
     let non_leaf: u64 = |ipra|::compute_call_graph_order_into(
         6u64,
         @edges[..],
         @functions[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -121,9 +121,9 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     );
-    require_ok(non_leaf == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
+    require_ok(non_leaf == 6u64 && output[0u64].index == 1u32 && output[0u64].ipra_eligible && !output[0u64].preserve_arg_regs);
     functions[1u64] = leaf;
     let tail_edges: [|ipra|::CallEdge; 4] = [
         |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: true },
@@ -135,7 +135,7 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         6u64,
         @tail_edges[..],
         @functions[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -143,9 +143,9 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     );
-    require_ok(tail_only == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
+    require_ok(tail_only == 6u64 && output[0u64].index == 1u32 && output[0u64].ipra_eligible && !output[0u64].preserve_arg_regs);
 }
 
 public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()
@@ -168,9 +168,9 @@ public machine test_record_function_exact_clobbers_and_callee_saved_subtraction(
     let callee_saved: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(3u16), 64u16);
 
     // Leaf writes unit 0 and callee-saved unit 3.
-    let leaf_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 3u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: |ipra|::unit_mask_empty(), direct_callee: |ipra|::NO_CALLEE }];
+    let leaf_instructions: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 3u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: |ipra|::unit_mask_empty(), direct_callee: |ipra|::NO_CALLEE }];
     let empty_table: [|ipra|::CalleeClobberRow; 0] = [];
-    let leaf_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@leaf_insts[..], @empty_table[..], alloc, scratch, callee_saved);
+    let leaf_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@leaf_instructions[..], @empty_table[..], alloc, scratch, callee_saved);
 
     // Caller calls leaf (callee_id = 1) with full raw ABI clobbers {0,1,2,70}, plus writes callee-saved 64.
     let table: [|ipra|::CalleeClobberRow; 1] = [|ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: leaf_clobbers }];
@@ -178,8 +178,8 @@ public machine test_record_function_exact_clobbers_and_callee_saved_subtraction(
         |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16),
         70u16
     );
-    let caller_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_single(64u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: full_abi_raw, direct_callee: 1u32 }];
-    let caller_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@caller_insts[..], @table[..], alloc, scratch, callee_saved);
+    let caller_instructions: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_single(64u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: full_abi_raw, direct_callee: 1u32 }];
+    let caller_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@caller_instructions[..], @table[..], alloc, scratch, callee_saved);
 
     require_ok(|ipra|::unit_mask_contains(leaf_clobbers, 0u16) && |ipra|::unit_mask_contains(leaf_clobbers, 16u16) && |ipra|::unit_mask_contains(
         leaf_clobbers,
@@ -228,14 +228,14 @@ public machine test_refine_caller_legality_filters_candidates_with_soundness_gua
         }
     ];
     let orig: [u16; 1] = [99u16];
-    mutable out: [u16; 3] = [0u16, 0u16, 0u16];
-    let n1: u64 = |ipra|::refine_span_candidates(@views[..], blocked, false, @orig[..], @mutable out[..]);
+    mutable output_words: [u16; 3] = [0u16, 0u16, 0u16];
+    let n1: u64 = |ipra|::refine_span_candidates(@views[..], blocked, false, @orig[..], @mutable output_words[..]);
 
     let all_blocked: |ipra|::UnitMask128 = alloc;
-    mutable out_fb: [u16; 3] = [0u16, 0u16, 0u16];
-    let n2: u64 = |ipra|::refine_span_candidates(@views[..], all_blocked, true, @orig[..], @mutable out_fb[..]);
+    mutable output_fb: [u16; 3] = [0u16, 0u16, 0u16];
+    let n2: u64 = |ipra|::refine_span_candidates(@views[..], all_blocked, true, @orig[..], @mutable output_fb[..]);
 
-    require_ok(n1 == 1u64 && out[0u64] == 11u16 && n2 == 1u64 && out_fb[0u64] == 99u16);
+    require_ok(n1 == 1u64 && output_words[0u64] == 11u16 && n2 == 1u64 && output_fb[0u64] == 99u16);
 }
 
 public machine test_csr_call_graph_construction()
@@ -368,19 +368,19 @@ machine fill_wide_chain_facts(
 }
 
 machine check_wide_chain_order(
-    out: @[|ipra|::CallGraphOrderEntry],
+    output: @[|ipra|::CallGraphOrderEntry],
     entry_index: u64
 ) -> bool8
-    requires entry_index <= 65u64 && 65u64 <= out.length
+    requires entry_index <= 65u64 && 65u64 <= output.length
     terminates by 65u64 - entry_index
 {
     let outcome: bool8 = match entry_index < 65u64 {
         true -> {
             let expected_node: u32 = (64u64 - entry_index) as u32;
             let expect_preserve: bool8 = entry_index == 0u64;
-            let entry: |ipra|::CallGraphOrderEntry = out[entry_index];
+            let entry: |ipra|::CallGraphOrderEntry = output[entry_index];
             match entry.index == expected_node && entry.ipra_eligible && entry.preserve_arg_regs == expect_preserve {
-                true -> check_wide_chain_order(out, entry_index + 1u64),
+                true -> check_wide_chain_order(output, entry_index + 1u64),
                 _ -> false
             }
         },
@@ -439,7 +439,7 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
         virtual_register_count: 4u64
     };
 
-    mutable out: [|ipra|::CallGraphOrderEntry; 70];
+    mutable output: [|ipra|::CallGraphOrderEntry; 70];
     mutable has_self_loop: [bool8; 70];
     mutable has_direct_caller: [bool8; 70];
     mutable indices: [u32; 70];
@@ -447,12 +447,12 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
     mutable on_stack: [bool8; 70];
     mutable tarjan_stack: [u32; 70];
     mutable call_stack: [|ipra|::TarjanFrame; 70];
-    mutable scc_buf: [u32; 70];
+    mutable scc_buffer: [u32; 70];
     let count: u64 = |ipra|::compute_call_graph_order_into(
         70u64,
         @edges[..],
         @functions[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -460,21 +460,22 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     );
-    let dag_ok: bool8 = count == 70u64 && check_wide_chain_order(@out[..], 0u64);
-    let neg_ok: bool8 = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
-        && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
-        && !out[68u64].ipra_eligible && !out[68u64].preserve_arg_regs && out[69u64].index == 69u32 && !out[69u64].ipra_eligible && !out[69u64].preserve_arg_regs;
+    let dag_ok: bool8 = count == 70u64 && check_wide_chain_order(@output[..], 0u64);
+    let neg_ok: bool8 = output[65u64].index == 65u32 && !output[65u64].ipra_eligible && !output[65u64].preserve_arg_regs && output[66u64].index == 66u32
+        && !output[66u64].ipra_eligible && !output[66u64].preserve_arg_regs && output[67u64].index == 67u32 && !output[67u64].ipra_eligible && !output[67u64].preserve_arg_regs
+        && output[68u64].index == 68u32 && !output[68u64].ipra_eligible && !output[68u64].preserve_arg_regs && output[69u64].index == 69u32 && !output[69u64].ipra_eligible
+        && !output[69u64].preserve_arg_regs;
     require_ok(dag_ok && neg_ok);
 
     // Negative twin: undersized output buffer fails closed (returns 0 instead of a truncated order).
-    mutable short_out: [|ipra|::CallGraphOrderEntry; 4];
+    mutable short_output: [|ipra|::CallGraphOrderEntry; 4];
     require_ok(|ipra|::compute_call_graph_order_into(
         70u64,
         @edges[..],
         @functions[..],
-        @mutable short_out[..],
+        @mutable short_output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -482,7 +483,7 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     ) == 0u64);
 }
 
@@ -496,10 +497,10 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
         has_any_call: false,
         virtual_register_count: 4u64
     };
-    let funcs: [|ipra|::FunctionCallFacts; 2] = [leaf, leaf];
+    let functions: [|ipra|::FunctionCallFacts; 2] = [leaf, leaf];
     let bad_edges: [|ipra|::CallEdge; 1] = [|ipra|::CallEdge { caller: 0u32, callee: 9u32, is_tail: false }];
     let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
-    mutable out: [|ipra|::CallGraphOrderEntry; 2] = [empty_entry, empty_entry];
+    mutable output: [|ipra|::CallGraphOrderEntry; 2] = [empty_entry, empty_entry];
     mutable has_self_loop: [bool8; 2];
     mutable has_direct_caller: [bool8; 2];
     mutable indices: [u32; 2];
@@ -507,12 +508,12 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
     mutable on_stack: [bool8; 2];
     mutable tarjan_stack: [u32; 2];
     mutable call_stack: [|ipra|::TarjanFrame; 2];
-    mutable scc_buf: [u32; 2];
+    mutable scc_buffer: [u32; 2];
     require_ok(|ipra|::compute_call_graph_order_into(
         2u64,
         @bad_edges[..],
-        @funcs[..],
-        @mutable out[..],
+        @functions[..],
+        @mutable output[..],
         @mutable has_self_loop[..],
         @mutable has_direct_caller[..],
         @mutable indices[..],
@@ -520,7 +521,7 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
         @mutable on_stack[..],
         @mutable tarjan_stack[..],
         @mutable call_stack[..],
-        @mutable scc_buf[..]
+        @mutable scc_buffer[..]
     ) == 0u64);
 
     // 2. Duplicate callee_id in callee_table falls back conservatively to full raw_clobber_units.
@@ -529,9 +530,9 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
         |ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: |ipra|::unit_mask_empty() },
         |ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: |ipra|::unit_mask_single(1u16) }
     ];
-    let caller_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_empty(), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: alloc, direct_callee: 1u32 }];
+    let caller_instructions: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_empty(), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: alloc, direct_callee: 1u32 }];
     let clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(
-        @caller_insts[..],
+        @caller_instructions[..],
         @dup_table[..],
         alloc,
         |ipra|::unit_mask_empty(),
@@ -657,16 +658,16 @@ public machine test_ipra_fail_closed_truncation_and_csr_oob()
         write_units: |ipra|::unit_mask_single(1u16)
     };
     let views: [|ipra|::ViewUnitDesc; 2] = [first_value, second_value];
-    let single_orig: [u16; 1] = [99u16];
-    let wide_orig: [u16; 2] = [99u16, 100u16];
-    mutable out_one: [u16; 1] = [0u16];
+    let single_original: [u16; 1] = [99u16];
+    let wide_original: [u16; 2] = [99u16, 100u16];
+    mutable output_one: [u16; 1] = [0u16];
 
     // Both views match, `out_one` only holds 1, so filtering overflows and falls back to `single_orig`.
-    let n_fb: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @single_orig[..], @mutable out_one[..]);
-    require_ok(n_fb == 1u64 && out_one[0u64] == 99u16);
+    let n_fb: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @single_original[..], @mutable output_one[..]);
+    require_ok(n_fb == 1u64 && output_one[0u64] == 99u16);
 
     // When `original_candidates` also exceeds `out_one`, fail closed with 0 rather than truncating.
-    let n_fail: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @wide_orig[..], @mutable out_one[..]);
+    let n_fail: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @wide_original[..], @mutable output_one[..]);
     require_ok(n_fail == 0u64);
 
     // 2. build_call_graph_csr rejects edges with out-of-bounds caller or callee and zeros adj_offsets.
@@ -765,7 +766,7 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
     require_ok(!out160[158u64].ipra_eligible && !out160[159u64].ipra_eligible);
 
     // Negative twins: undersized scratch slices fail closed with 0.
-    let short_idx: u64 = |ipra|::compute_call_graph_order_into(
+    let short_index: u64 = |ipra|::compute_call_graph_order_into(
         160u64,
         @edges159[..],
         @functions160[..],
@@ -779,7 +780,7 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
         @mutable call_stack160[..],
         @mutable scc_buf160[..]
     );
-    require_ok(short_idx == 0u64);
+    require_ok(short_index == 0u64);
     let short_stack: u64 = |ipra|::compute_call_graph_order_into(
         160u64,
         @edges159[..],
@@ -818,7 +819,7 @@ public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
         |ipra|::CalleeClobberRow { callee_id: 25u32, clobbers: |ipra|::unit_mask_single(2u16) },
         |ipra|::CalleeClobberRow { callee_id: 100u32, clobbers: |ipra|::unit_mask_single(3u16) }
     ];
-    let hit_insts: [|ipra|::InstClobberDesc; 2] = [
+    let hit_instructions: [|ipra|::InstClobberDesc; 2] = [
         |ipra|::InstClobberDesc {
             operand_write_units: empty,
             implicit_def_units: empty,
@@ -832,14 +833,14 @@ public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
             direct_callee: 25u32
         }
     ];
-    let hit_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_insts[..], @sorted_table[..], alloc, empty, empty);
+    let hit_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_instructions[..], @sorted_table[..], alloc, empty, empty);
     require_ok(|ipra|::unit_mask_contains(hit_clobbers, 0u16) && !|ipra|::unit_mask_contains(hit_clobbers, 1u16) && |ipra|::unit_mask_contains(
         hit_clobbers,
         2u16
     ) && !|ipra|::unit_mask_contains(hit_clobbers, 3u16) && |ipra|::unit_mask_contains(hit_clobbers, 70u16));
 
-    let miss_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: empty, implicit_def_units: empty, raw_clobber_units: raw_all, direct_callee: 50u32 }];
-    let miss_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@miss_insts[..], @sorted_table[..], alloc, empty, empty);
+    let miss_instructions: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: empty, implicit_def_units: empty, raw_clobber_units: raw_all, direct_callee: 50u32 }];
+    let miss_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@miss_instructions[..], @sorted_table[..], alloc, empty, empty);
     require_ok(|ipra|::unit_mask_contains(miss_clobbers, 0u16) && |ipra|::unit_mask_contains(miss_clobbers, 1u16) && |ipra|::unit_mask_contains(
         miss_clobbers,
         2u16
@@ -851,7 +852,7 @@ public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
         |ipra|::CalleeClobberRow { callee_id: 0u32, clobbers: |ipra|::unit_mask_single(0u16) },
         |ipra|::CalleeClobberRow { callee_id: 10u32, clobbers: |ipra|::unit_mask_single(1u16) }
     ];
-    let unsorted_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_insts[..], @unsorted_table[..], alloc, empty, empty);
+    let unsorted_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_instructions[..], @unsorted_table[..], alloc, empty, empty);
     require_ok(|ipra|::unit_mask_contains(unsorted_clobbers, 0u16) && !|ipra|::unit_mask_contains(unsorted_clobbers, 1u16) && |ipra|::unit_mask_contains(
         unsorted_clobbers,
         2u16
@@ -864,7 +865,7 @@ public machine test_extended_argument_writes_private_windows_and_frame_scratch()
 {
     let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
     // 1. Mixed SIMD + private integer argument setup marks only x9/x10, not q0/q1 or x8.
-    let ops_arm: [|ipra|::IpraOperandDesc; 4] = [
+    let operands_arm: [|ipra|::IpraOperandDesc; 4] = [
         |ipra|::IpraOperandDesc {
             access: |ipra|::IPRA_ACCESS_USE,
             vreg: 0u32,
@@ -902,12 +903,12 @@ public machine test_extended_argument_writes_private_windows_and_frame_scratch()
             fixed_write_units: empty
         }
     ];
-    let arm_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_AARCH64, @ops_arm[..]);
+    let arm_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_AARCH64, @operands_arm[..]);
     require_ok(!|ipra|::unit_mask_contains(arm_writes, 8u16) && |ipra|::unit_mask_contains(arm_writes, 9u16) && |ipra|::unit_mask_contains(arm_writes, 10u16)
         && !|ipra|::unit_mask_contains(arm_writes, 40u16));
 
     // x86-64 private integer args mark r10/r11/rax only on Use operands.
-    let ops_x86: [|ipra|::IpraOperandDesc; 3] = [
+    let operands_x86: [|ipra|::IpraOperandDesc; 3] = [
         |ipra|::IpraOperandDesc {
             access: |ipra|::IPRA_ACCESS_USE,
             vreg: 0u32,
@@ -936,7 +937,7 @@ public machine test_extended_argument_writes_private_windows_and_frame_scratch()
             fixed_write_units: empty
         }
     ];
-    let x86_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_X86_64, @ops_x86[..]);
+    let x86_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_X86_64, @operands_x86[..]);
     require_ok(|ipra|::unit_mask_contains(x86_writes, 10u16) && |ipra|::unit_mask_contains(x86_writes, 0u16) && !|ipra|::unit_mask_contains(x86_writes, 11u16));
 
     // 2. Private Windows x64 uses SysV argument registers (`rdi`, `rsi`, `xmm4..7`).
@@ -989,15 +990,15 @@ public machine test_ipra_record_function_fail_closed_and_refine_legality()
     let v_writes: [|ipra|::UnitMask128; 2] = [empty, empty];
     let homes_ok: [u16; 1] = [0u16];
     let homes_missing: [u16; 1] = [|ipra|::IPRA_NO_VIEW];
-    let ops: [|ipra|::IpraOperandDesc; 1] = [|ipra|::IpraOperandDesc { access: |ipra|::IPRA_ACCESS_DEF, vreg: 0u32, has_fixed_view: false, fixed_view_id: 0u16, fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_OTHER, fixed_read_units: empty, fixed_write_units: empty }];
-    let insts: [|ipra|::IpraInstRecordDesc; 1] = [|ipra|::IpraInstRecordDesc { operand_start: 0u64, operand_len: 1u64, implicit_defs: empty, raw_clobbers: empty, direct_callee: |ipra|::NO_CALLEE }];
+    let operands: [|ipra|::IpraOperandDesc; 1] = [|ipra|::IpraOperandDesc { access: |ipra|::IPRA_ACCESS_DEF, vreg: 0u32, has_fixed_view: false, fixed_view_id: 0u16, fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_OTHER, fixed_read_units: empty, fixed_write_units: empty }];
+    let instructions: [|ipra|::IpraInstRecordDesc; 1] = [|ipra|::IpraInstRecordDesc { operand_start: 0u64, operand_len: 1u64, implicit_defs: empty, raw_clobbers: empty, direct_callee: |ipra|::NO_CALLEE }];
     mutable table: [|ipra|::CalleeClobberRow; 4];
     let scratch_x16_x17: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(16u16), 17u16);
     let rec_ok: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
         7u32,
         |ipra|::IPRA_ARCH_AARCH64,
-        @insts[..],
-        @ops[..],
+        @instructions[..],
+        @operands[..],
         @homes_ok[..],
         @v_reads[..],
         @v_writes[..],
@@ -1019,8 +1020,8 @@ public machine test_ipra_record_function_fail_closed_and_refine_legality()
     let rec_bad: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
         7u32,
         |ipra|::IPRA_ARCH_AARCH64,
-        @insts[..],
-        @ops[..],
+        @instructions[..],
+        @operands[..],
         @homes_missing[..],
         @v_reads[..],
         @v_writes[..],
@@ -1039,8 +1040,8 @@ public machine test_ipra_record_function_fail_closed_and_refine_legality()
     let rec_priv_bad: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
         9u32,
         |ipra|::IPRA_ARCH_X86_64,
-        @insts[..],
-        @ops[..],
+        @instructions[..],
+        @operands[..],
         @homes_ok[..],
         @v_reads[..],
         @v_writes[..],
@@ -1089,18 +1090,18 @@ public machine test_ipra_record_function_fail_closed_and_refine_legality()
             write_units: empty
         }
     ];
-    mutable out_cands: [u16; 4];
-    mutable out_offs: [u64; 2];
-    mutable out_lens: [u64; 2];
-    let ref_res: |ipra|::IpraRefineResult = |ipra|::refine_caller_legality_spans(
+    mutable output_candidates: [u16; 4];
+    mutable output_offs: [u64; 2];
+    mutable output_lengths: [u64; 2];
+    let reference_result: |ipra|::IpraRefineResult = |ipra|::refine_caller_legality_spans(
         @spans[..],
         @orig[..],
         @site_blocked[..],
         @views[..],
-        @mutable out_cands[..],
-        @mutable out_offs[..],
-        @mutable out_lens[..]
+        @mutable output_candidates[..],
+        @mutable output_offs[..],
+        @mutable output_lengths[..]
     );
-    require_ok(ref_res.ok && ref_res.any_refined && ref_res.had_empty_refined && ref_res.written_count == 1u64);
-    require_ok(out_lens[0u64] == 1u64 && out_cands[0u64] == 20u16 && out_lens[1u64] == 0u64);
+    require_ok(reference_result.ok && reference_result.any_refined && reference_result.had_empty_refined && reference_result.written_count == 1u64);
+    require_ok(output_lengths[0u64] == 1u64 && output_candidates[0u64] == 20u16 && output_lengths[1u64] == 0u64);
 }

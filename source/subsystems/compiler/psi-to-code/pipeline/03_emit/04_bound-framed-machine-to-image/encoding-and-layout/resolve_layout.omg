@@ -133,9 +133,9 @@ public machine publish_function_body_pipeline(
                         zero_reg_len: 0u64
                     },
                 true -> {
-                    let header_err: u64 = |resolve_views|::validate_compute_header(header, per_function_rows);
+                    let header_error: u64 = |resolve_views|::validate_compute_header(header, per_function_rows);
                     let fixup_status: u8 = |ordinary_fix|::validate_image_address_fixup(image_fixup_row_len, image_fixup);
-                    match header_err == |resolve_views|::LAYOUT_ERR_NONE && fixup_status == |ordinary_fix|::OL_OK {
+                    match header_error == |resolve_views|::LAYOUT_ERR_NONE && fixup_status == |ordinary_fix|::OL_OK {
                         false ->
                             BodyPublicationPipelineResult {
                                 status: STAGE04_ERR_BASELINE_HEADER,
@@ -219,8 +219,8 @@ public machine publish_function_body_pipeline(
                                                         true -> {
                                                             let outcome: |resolve_views|::BodyPublishOutcome = |resolve_views|::evaluate_publish_function_body(publish_request);
                                                             let route_info: |body_enc|::RowRouteInfo = |body_enc|::route_of_kind(row_kind);
-                                                            let frag_state: u8 = |frag_emit|::fragment_call_state(call_state);
-                                                            let branch_op: u8 = |text_sec|::helper_branch_opcode(helper_branch_cond);
+                                                            let fragment_state: u8 = |frag_emit|::fragment_call_state(call_state);
+                                                            let branch_operation: u8 = |text_sec|::helper_branch_opcode(helper_branch_cond);
                                                             let inv_pred: u8 = |pgo_flip|::invert_predicate(pgo_predicate);
                                                             let xor_self: |peephole|::EncodedXorSelf = |peephole|::encode_xor_r32_self(zero_reg);
                                                             let final_status: u64 = match outcome.stage == |resolve_views|::BODY_STAGE_OK {
@@ -233,8 +233,8 @@ public machine publish_function_body_pipeline(
                                                                 body_stage: outcome.stage,
                                                                 protocol_index: protocol_index,
                                                                 row_route: route_info.route,
-                                                                fragment_call_state: frag_state,
-                                                                helper_branch_opcode: branch_op,
+                                                                fragment_call_state: fragment_state,
+                                                                helper_branch_opcode: branch_operation,
                                                                 inverted_pgo_predicate: inv_pred,
                                                                 zero_reg_len: xor_self.len
                                                             }
@@ -336,16 +336,21 @@ public machine publish_entry_pipeline(
                                                 import_has_body: false
                                             },
                                         true -> {
-                                            let enc_res: |entry_enc|::EncodeResult = |entry_enc|::encode_x86_push_pop(prologue_reg, false, prologue_buf, 0u64);
+                                            let enc_result: |entry_enc|::EncodeResult = |entry_enc|::encode_x86_push_pop(
+                                                prologue_reg,
+                                                false,
+                                                prologue_buf,
+                                                0u64
+                                            );
                                             let lease_tag: u64 = |fa_entries|::pack_lease_tag(lease_mode, lease_payload_type);
-                                            let final_status: u64 = match enc_res.ok {
+                                            let final_status: u64 = match enc_result.ok {
                                                 true -> STAGE04_OK,
                                                 false -> STAGE04_ERR_ENTRY_FIXUPS
                                             };
                                             EntryPublicationPipelineResult {
                                                 status: final_status,
                                                 published_kind: encoded_route.output_kind,
-                                                prologue_next_pos: enc_res.next_pos,
+                                                prologue_next_pos: enc_result.next_pos,
                                                 lease_tag: lease_tag,
                                                 import_has_body: template.has_body
                                             }

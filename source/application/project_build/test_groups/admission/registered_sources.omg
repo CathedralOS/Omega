@@ -11,8 +11,8 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine discover<'a>(
     input: |product_pages|::Input<'a>,
@@ -22,7 +22,7 @@ public machine discover<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let entry: |tests|::Discovery = |tests|::discover(source, binding, product, output);
     let outcome: |tests|::Discovery = match input {
@@ -46,7 +46,7 @@ machine append<'a>(
     written: u64
 ) -> |tests|::Discovery
     requires page <= pages.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by pages.count - page
 {
     let outcome: |tests|::Discovery = match {
@@ -114,12 +114,12 @@ machine discover_page_large(
     product: @|frontend|::Stage06Workspace,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |tests|::Discovery = match |db|::allocate_zeroed::<|driver|::Entry>(parsed_scratch.roots.count) {
-        |db|::CreateOutcome::<|driver|::Entry>::Failed -> |tests|::Discovery::Refused,
-        |db|::CreateOutcome::<|driver|::Entry>::Ok { buffer as owned_entries } -> {
-            mutable entries: |db|::DynamicBuffer<|driver|::Entry> = move owned_entries;
+    let outcome: |tests|::Discovery = match |dynamic_buffer|::allocate_zeroed::<|driver|::Entry>(parsed_scratch.roots.count) {
+        |dynamic_buffer|::CreateOutcome::<|driver|::Entry>::Failed -> |tests|::Discovery::Refused,
+        |dynamic_buffer|::CreateOutcome::<|driver|::Entry>::Ok { buffer as owned_entries } -> {
+            mutable entries: |dynamic_buffer|::DynamicBuffer<|driver|::Entry> = move owned_entries;
             let result: |tests|::Discovery = discover_page_in(
                 source,
                 parsed_scratch,
@@ -127,10 +127,10 @@ machine discover_page_large(
                 types,
                 facts,
                 product,
-                |db|::as_mut_slice::<|driver|::Entry>(@mutable entries),
+                |dynamic_buffer|::as_mut_slice::<|driver|::Entry>(@mutable entries),
                 output
             );
-            |db|::release::<|driver|::Entry>(move entries);
+            |dynamic_buffer|::release::<|driver|::Entry>(move entries);
             result
         }
     };
@@ -144,7 +144,7 @@ machine discover_page<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
     let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);

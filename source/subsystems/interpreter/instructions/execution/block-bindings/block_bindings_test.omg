@@ -1,6 +1,6 @@
-use arrival_memberships.omg as am;
+use arrival_memberships.omg;
 use block_bindings.omg as entry;
-use block_cleanup.omg as bc;
+use block_cleanup.omg;
 
 public trait BlockBindingsTests {
     machine run()
@@ -24,7 +24,7 @@ public machine test_arrival_memberships_binary_search_and_cast()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {
-    let first_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+    let first_value: |arrival_memberships|::QualificationChangeRow = |arrival_memberships|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 2u64,
         argument_ordinal: 0u32,
@@ -32,7 +32,7 @@ public machine test_arrival_memberships_binary_search_and_cast()
         destination_id: 20u64,
         ..
     };
-    let second_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+    let second_value: |arrival_memberships|::QualificationChangeRow = |arrival_memberships|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 5u64,
         argument_ordinal: 1u32,
@@ -40,19 +40,99 @@ public machine test_arrival_memberships_binary_search_and_cast()
         destination_id: 21u64,
         ..
     };
-    let cat: [|am|::QualificationChangeRow; 2] = [first_value, second_value];
-    let dup_cat: [|am|::QualificationChangeRow; 2] = [first_value, first_value];
-    let empty_cat: [|am|::QualificationChangeRow; 0] = [];
+    let cat: [|arrival_memberships|::QualificationChangeRow; 2] = [first_value, second_value];
+    let dup_cat: [|arrival_memberships|::QualificationChangeRow; 2] = [first_value, first_value];
+    let empty_cat: [|arrival_memberships|::QualificationChangeRow; 0] = [];
 
-    let empty_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@empty_cat[..], 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let before_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 1u64, 1u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let first_hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64);
-    let miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 1u64, 3u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let after_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 2u64, 0u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let bad_path: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@cat[..], 1u64, 5u64, 1u64, 11u64, 1u64, 21u64, 3u64, 12u64);
-    let dup_err: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@dup_cat[..], 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
-    let middle: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+    let empty_miss: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @empty_cat[..],
+        1u64,
+        2u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let before_miss: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        1u64,
+        1u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let first_hit: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        1u64,
+        2u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let hit: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        1u64,
+        5u64,
+        1u64,
+        11u64,
+        0u64,
+        21u64,
+        3u64,
+        12u64
+    );
+    let miss: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        1u64,
+        3u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let after_miss: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        2u64,
+        0u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let bad_path: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @cat[..],
+        1u64,
+        5u64,
+        1u64,
+        11u64,
+        1u64,
+        21u64,
+        3u64,
+        12u64
+    );
+    let dup_error: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @dup_cat[..],
+        1u64,
+        2u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        3u64,
+        12u64
+    );
+    let middle: |arrival_memberships|::QualificationChangeRow = |arrival_memberships|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 5u64,
         argument_ordinal: 0u32,
@@ -60,50 +140,76 @@ public machine test_arrival_memberships_binary_search_and_cast()
         destination_id: 22u64,
         ..
     };
-    let three: [|am|::QualificationChangeRow; 3] = [first_value, middle, second_value];
-    let dup_middle: [|am|::QualificationChangeRow; 4] = [first_value, middle, middle, second_value];
-    let dup_last: [|am|::QualificationChangeRow; 4] = [first_value, middle, second_value, second_value];
-    let matched: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 7u64, 1u64);
+    let three: [|arrival_memberships|::QualificationChangeRow; 3] = [first_value, middle, second_value];
+    let dup_middle: [|arrival_memberships|::QualificationChangeRow; 4] = [first_value, middle, middle, second_value];
+    let dup_last: [|arrival_memberships|::QualificationChangeRow; 4] = [first_value, middle, second_value, second_value];
+    let matched: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
+        @three[..],
+        1u64,
+        5u64,
+        0u64,
+        12u64,
+        0u64,
+        22u64,
+        7u64,
+        1u64
+    );
     assert_true(matched.ok && matched.cast_applied && matched.membership_mask == 1u64);
-    assert_true(|am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
-    assert_true(!|am|::present_arrival_memberships_slice(@dup_middle[..], 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 3u64, 12u64).ok);
-    assert_true(!|am|::present_arrival_memberships_slice(@dup_last[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
-    assert_true(!|am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 11u64, 0u64, 22u64, 3u64, 12u64).ok);
-    assert_true(!|am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 12u64, 0u64, 21u64, 3u64, 12u64).ok);
+    assert_true(|arrival_memberships|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
+    assert_true(!|arrival_memberships|::present_arrival_memberships_slice(@dup_middle[..], 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 3u64, 12u64).ok);
+    assert_true(!|arrival_memberships|::present_arrival_memberships_slice(@dup_last[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
+    assert_true(!|arrival_memberships|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 11u64, 0u64, 22u64, 3u64, 12u64).ok);
+    assert_true(!|arrival_memberships|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 12u64, 0u64, 21u64, 3u64, 12u64).ok);
 
     assert_true(empty_miss.ok && !empty_miss.cast_applied && before_miss.ok && !before_miss.cast_applied && first_hit.ok && first_hit.cast_applied
         && hit.ok && hit.cast_applied && hit.membership_mask == 12u64 && miss.ok && !miss.cast_applied && miss.membership_mask == 3u64 && after_miss.ok
-        && !after_miss.cast_applied && !bad_path.ok && !dup_err.ok);
+        && !after_miss.cast_applied && !bad_path.ok && !dup_error.ok);
 }
 
 public machine test_frontier_range_queries_and_borrowed_source()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {
-    let f0: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 2u64, path_len: 0u64 };
-    let f1: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 0u64 };
-    let f2: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 2u64 };
-    let f3: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 9u64, path_len: 0u64 };
-    let ft: [|bc|::FrontierEntry; 4] = [f0, f1, f2, f3];
+    let f0: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 2u64, path_len: 0u64 };
+    let f1: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 5u64, path_len: 0u64 };
+    let f2: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 5u64, path_len: 2u64 };
+    let f3: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 9u64, path_len: 0u64 };
+    let ft: [|block_cleanup|::FrontierEntry; 4] = [f0, f1, f2, f3];
 
-    let has2: bool8 = |bc|::frontier_has_place_slice(@ft[..], 2u64);
-    let proj2: bool8 = |bc|::frontier_has_projected_place_slice(@ft[..], 2u64);
-    let proj5: bool8 = |bc|::frontier_has_projected_place_slice(@ft[..], 5u64);
-    let has7: bool8 = |bc|::frontier_has_place_slice(@ft[..], 7u64);
-    assert_true(!|bc|::frontier_has_projected_place_slice(@ft[..2], 5u64) && !|bc|::frontier_has_place_slice(@ft[..2], 9u64));
-    let mixed: [|bc|::FrontierEntry; 4] = [f0, f2, f1, f3];
-    assert_true(|bc|::frontier_has_projected_place_slice(@mixed[..], 5u64) && !|bc|::frontier_has_projected_place_slice(@mixed[..], 9u64));
+    let has2: bool8 = |block_cleanup|::frontier_has_place_slice(@ft[..], 2u64);
+    let proj2: bool8 = |block_cleanup|::frontier_has_projected_place_slice(@ft[..], 2u64);
+    let proj5: bool8 = |block_cleanup|::frontier_has_projected_place_slice(@ft[..], 5u64);
+    let has7: bool8 = |block_cleanup|::frontier_has_place_slice(@ft[..], 7u64);
+    assert_true(!|block_cleanup|::frontier_has_projected_place_slice(@ft[..2], 5u64) && !|block_cleanup|::frontier_has_place_slice(@ft[..2], 9u64));
+    let mixed: [|block_cleanup|::FrontierEntry; 4] = [f0, f2, f1, f3];
+    assert_true(|block_cleanup|::frontier_has_projected_place_slice(@mixed[..], 5u64) && !|block_cleanup|::frontier_has_projected_place_slice(@mixed[..], 9u64));
 
-    let unres_ok: bool8 = |am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, |am|::ACCESS_SHARED, has7, false, 0u64);
-    let unres_bad: bool8 = |am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, |am|::ACCESS_SHARED, has2, false, 0u64);
-    let affine_ok: bool8 = |am|::borrowed_argument_source_check(
+    let unres_ok: bool8 = |arrival_memberships|::borrowed_argument_source_check(
         false,
-        |am|::ACCESS_OWNED,
-        |am|::MULT_AFFINE,
-        |am|::ACCESS_SHARED,
+        |arrival_memberships|::ACCESS_OWNED,
+        |arrival_memberships|::MULT_UNRESTRICTED,
+        |arrival_memberships|::ACCESS_SHARED,
+        has7,
+        false,
+        0u64
+    );
+    let unres_bad: bool8 = |arrival_memberships|::borrowed_argument_source_check(
+        false,
+        |arrival_memberships|::ACCESS_OWNED,
+        |arrival_memberships|::MULT_UNRESTRICTED,
+        |arrival_memberships|::ACCESS_SHARED,
+        has2,
+        false,
+        0u64
+    );
+    let affine_ok: bool8 = |arrival_memberships|::borrowed_argument_source_check(
+        false,
+        |arrival_memberships|::ACCESS_OWNED,
+        |arrival_memberships|::MULT_AFFINE,
+        |arrival_memberships|::ACCESS_SHARED,
         true,
         true,
-        |am|::ACCESS_MUTABLE
+        |arrival_memberships|::ACCESS_MUTABLE
     );
 
     assert_true(has2 && !proj2 && proj5 && !has7 && unres_ok && !unres_bad && affine_ok);
@@ -113,85 +219,85 @@ public machine test_block_entry_claims_and_cleanup_exit_frontier()
     satisfies BlockBindingsTests::run
     crashes? Trap
 {
-    let c0: |bc|::ClaimEntry = |bc|::ClaimEntry {
+    let c0: |block_cleanup|::ClaimEntry = |block_cleanup|::ClaimEntry {
         claim_id: 1u64,
         place: 20u64,
         path_tag: 7u64,
-        multiplicity: |am|::MULT_LINEAR,
+        multiplicity: |arrival_memberships|::MULT_LINEAR,
         kept: true
     };
-    let cz: |bc|::ClaimEntry = |bc|::ClaimEntry {
+    let cz: |block_cleanup|::ClaimEntry = |block_cleanup|::ClaimEntry {
         claim_id: 0u64,
         place: 0u64,
         path_tag: 0u64,
         multiplicity: 0u64,
         kept: false
     };
-    let arrived: [|bc|::ClaimEntry; 1] = [c0];
+    let arrived: [|block_cleanup|::ClaimEntry; 1] = [c0];
 
-    let s0: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+    let s0: |block_cleanup|::EntryClaimSpec = |block_cleanup|::EntryClaimSpec {
         claim_id: 9u64,
         path_tag: 7u64,
-        expected_multiplicity: |am|::MULT_LINEAR,
+        expected_multiplicity: |arrival_memberships|::MULT_LINEAR,
         active: true
     };
-    let s1_inactive: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+    let s1_inactive: |block_cleanup|::EntryClaimSpec = |block_cleanup|::EntryClaimSpec {
         claim_id: 10u64,
         path_tag: 8u64,
-        expected_multiplicity: |am|::MULT_LINEAR,
+        expected_multiplicity: |arrival_memberships|::MULT_LINEAR,
         active: false
     };
-    let s1_active: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+    let s1_active: |block_cleanup|::EntryClaimSpec = |block_cleanup|::EntryClaimSpec {
         claim_id: 10u64,
         path_tag: 8u64,
-        expected_multiplicity: |am|::MULT_LINEAR,
+        expected_multiplicity: |arrival_memberships|::MULT_LINEAR,
         active: true
     };
-    let size: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+    let size: |block_cleanup|::EntryClaimSpec = |block_cleanup|::EntryClaimSpec {
         claim_id: 0u64,
         path_tag: 0u64,
         expected_multiplicity: 0u64,
         active: false
     };
 
-    let specs_ok: [|bc|::EntryClaimSpec; 2] = [s0, s1_inactive];
-    let specs_missing: [|bc|::EntryClaimSpec; 2] = [s0, s1_active];
+    let specs_ok: [|block_cleanup|::EntryClaimSpec; 2] = [s0, s1_inactive];
+    let specs_missing: [|block_cleanup|::EntryClaimSpec; 2] = [s0, s1_active];
 
-    let f_ret: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 20u64, path_len: 0u64 };
-    let ft_ret: [|bc|::FrontierEntry; 1] = [f_ret];
+    let f_return: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 20u64, path_len: 0u64 };
+    let ft_return: [|block_cleanup|::FrontierEntry; 1] = [f_return];
 
-    assert_true(|bc|::check_block_entry_claims_slice(@arrived[..], @specs_ok[..], 20u64));
-    assert_true(!|bc|::check_block_entry_claims_slice(@arrived[..], @specs_missing[..], 20u64));
-    let none: [|bc|::EntryClaimSpec; 0] = [];
-    let inactive: [|bc|::EntryClaimSpec; 1] = [s1_inactive];
-    let last: [|bc|::EntryClaimSpec; 8] = [size, size, size, size, size, size, size, s0];
-    let duplicate: [|bc|::ClaimEntry; 2] = [c0, c0];
-    assert_true(|bc|::check_block_entry_claims_slice(@arrived[..], @none[..], 20u64));
-    assert_true(!|bc|::check_block_entry_claims_slice(@arrived[..], @inactive[..], 20u64));
-    assert_true(|bc|::check_block_entry_claims_slice(@arrived[..], @inactive[..], 30u64));
-    assert_true(|bc|::check_block_entry_claims_slice(@arrived[..], @last[..], 20u64));
-    assert_true(!|bc|::check_block_entry_claims_slice(@duplicate[..], @last[..], 20u64));
+    assert_true(|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @specs_ok[..], 20u64));
+    assert_true(!|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @specs_missing[..], 20u64));
+    let none: [|block_cleanup|::EntryClaimSpec; 0] = [];
+    let inactive: [|block_cleanup|::EntryClaimSpec; 1] = [s1_inactive];
+    let last: [|block_cleanup|::EntryClaimSpec; 8] = [size, size, size, size, size, size, size, s0];
+    let duplicate: [|block_cleanup|::ClaimEntry; 2] = [c0, c0];
+    assert_true(|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @none[..], 20u64));
+    assert_true(!|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @inactive[..], 20u64));
+    assert_true(|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @inactive[..], 30u64));
+    assert_true(|block_cleanup|::check_block_entry_claims_slice(@arrived[..], @last[..], 20u64));
+    assert_true(!|block_cleanup|::check_block_entry_claims_slice(@duplicate[..], @last[..], 20u64));
 
-    let other: |bc|::ClaimEntry = |bc|::ClaimEntry {
+    let other: |block_cleanup|::ClaimEntry = |block_cleanup|::ClaimEntry {
         claim_id: 2u64,
         place: 20u64,
         path_tag: 8u64,
-        multiplicity: |am|::MULT_LINEAR,
+        multiplicity: |arrival_memberships|::MULT_LINEAR,
         kept: true
     };
-    let reversed: [|bc|::ClaimEntry; 2] = [other, c0];
-    assert_true(|bc|::check_block_entry_claims_slice(@reversed[..], @specs_missing[..], 20u64));
+    let reversed: [|block_cleanup|::ClaimEntry; 2] = [other, c0];
+    assert_true(|block_cleanup|::check_block_entry_claims_slice(@reversed[..], @specs_missing[..], 20u64));
 
-    assert_true(|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 20u64, @ft_ret[..], @arrived[..]));
-    assert_true(!|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @ft_ret[..], @arrived[..]));
-    assert_true(|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_SUCCESSOR, 0u64, @ft_ret[..], @arrived[..]));
+    assert_true(|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN_STRUCTURAL, 20u64, @ft_return[..], @arrived[..]));
+    assert_true(!|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN, 0u64, @ft_return[..], @arrived[..]));
+    assert_true(|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_SUCCESSOR, 0u64, @ft_return[..], @arrived[..]));
 
-    let empty: [|bc|::FrontierEntry; 0] = [];
-    let dropped: [|bc|::ClaimEntry; 1] = [cz];
-    assert_true(|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty[..], @dropped[..]));
-    assert_true(!|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 20u64, @empty[..], @arrived[..]));
-    assert_true(!|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 30u64, @empty[..], @arrived[..]));
-    assert_true(!|bc|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 30u64, @ft_ret[..], @dropped[..]));
+    let empty: [|block_cleanup|::FrontierEntry; 0] = [];
+    let dropped: [|block_cleanup|::ClaimEntry; 1] = [cz];
+    assert_true(|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN, 0u64, @empty[..], @dropped[..]));
+    assert_true(!|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN, 20u64, @empty[..], @arrived[..]));
+    assert_true(!|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN_STRUCTURAL, 30u64, @empty[..], @arrived[..]));
+    assert_true(!|block_cleanup|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN_STRUCTURAL, 30u64, @ft_return[..], @dropped[..]));
 }
 
 public machine test_unified_block_bindings_entrypoints()
@@ -199,21 +305,21 @@ public machine test_unified_block_bindings_entrypoints()
     crashes? Trap
 {
     // arrival_memberships: access_covers positive + fail-closed weaker borrow.
-    assert_true(|entry|::access_covers(|am|::ACCESS_MUTABLE, |am|::ACCESS_SHARED));
-    assert_true(!|entry|::access_covers(|am|::ACCESS_SHARED, |am|::ACCESS_MUTABLE));
+    assert_true(|entry|::access_covers(|arrival_memberships|::ACCESS_MUTABLE, |arrival_memberships|::ACCESS_SHARED));
+    assert_true(!|entry|::access_covers(|arrival_memberships|::ACCESS_SHARED, |arrival_memberships|::ACCESS_MUTABLE));
 
     // block_cleanup: frontier_has_place_slice positive + fail-closed absent place.
-    let e0: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 11u64, path_len: 0u64 };
-    let ft: [|bc|::FrontierEntry; 1] = [e0];
+    let e0: |block_cleanup|::FrontierEntry = |block_cleanup|::FrontierEntry { place: 11u64, path_len: 0u64 };
+    let ft: [|block_cleanup|::FrontierEntry; 1] = [e0];
     assert_true(|entry|::frontier_has_place_slice(@ft[..], 11u64));
     assert_true(!|entry|::frontier_has_place_slice(@ft[..], 99u64));
 }
 
 machine fill_block_bindings_72_loop(
-    changes: @mutable [|am|::QualificationChangeRow],
-    frontier: @mutable [|bc|::FrontierEntry],
-    specs: @mutable [|bc|::EntryClaimSpec],
-    arrived: @mutable [|bc|::ClaimEntry],
+    changes: @mutable [|arrival_memberships|::QualificationChangeRow],
+    frontier: @mutable [|block_cleanup|::FrontierEntry],
+    specs: @mutable [|block_cleanup|::EntryClaimSpec],
+    arrived: @mutable [|block_cleanup|::ClaimEntry],
     index: u64
 )
     requires changes.length == 72u64 && frontier.length == 72u64 && specs.length == 72u64 && arrived.length == 72u64 && index <= 72u64
@@ -222,7 +328,7 @@ machine fill_block_bindings_72_loop(
     match (index >= 72u64) {
         true -> {},
         false -> {
-            changes[index] = |am|::QualificationChangeRow {
+            changes[index] = |arrival_memberships|::QualificationChangeRow {
                 machine_id: 10u64,
                 edge_id: 2u64,
                 argument_ordinal: index as u32,
@@ -230,29 +336,29 @@ machine fill_block_bindings_72_loop(
                 destination_id: 600u64 + index,
                 ..
             };
-            frontier[index] = |bc|::FrontierEntry {
+            frontier[index] = |block_cleanup|::FrontierEntry {
                 place: 100u64 + index,
                 path_len: match index == 68u64 {
                     true -> 2u64,
                     false -> 0u64
                 }
             };
-            specs[index] = |bc|::EntryClaimSpec {
+            specs[index] = |block_cleanup|::EntryClaimSpec {
                 claim_id: index,
                 path_tag: 1000u64 + index,
-                expected_multiplicity: |am|::MULT_LINEAR,
+                expected_multiplicity: |arrival_memberships|::MULT_LINEAR,
                 active: index != 70u64
             };
             // Reversed arrival order; slot for inactive spec 70 belongs to a different place.
             let rev: u64 = 71u64 - index;
-            arrived[index] = |bc|::ClaimEntry {
+            arrived[index] = |block_cleanup|::ClaimEntry {
                 claim_id: rev,
                 place: match rev == 70u64 {
                     true -> 999u64,
                     false -> 42u64
                 },
                 path_tag: 1000u64 + rev,
-                multiplicity: |am|::MULT_LINEAR,
+                multiplicity: |arrival_memberships|::MULT_LINEAR,
                 kept: false
             };
             fill_block_bindings_72_loop(changes, frontier, specs, arrived, index + 1u64)
@@ -265,20 +371,50 @@ public machine test_block_bindings_unbounded_slices_and_scratch_72()
     crashes? Trap
 {
     // 72 rows (> legacy 8-cap AND > 64-bit bitmask fast-path cap)
-    mutable changes: [|am|::QualificationChangeRow; 72];
-    mutable frontier: [|bc|::FrontierEntry; 72];
-    mutable specs: [|bc|::EntryClaimSpec; 72];
-    mutable arrived: [|bc|::ClaimEntry; 72];
+    mutable changes: [|arrival_memberships|::QualificationChangeRow; 72];
+    mutable frontier: [|block_cleanup|::FrontierEntry; 72];
+    mutable specs: [|block_cleanup|::EntryClaimSpec; 72];
+    mutable arrived: [|block_cleanup|::ClaimEntry; 72];
     mutable scratch: [bool8; 72];
     fill_block_bindings_72_loop(@mutable changes[..], @mutable frontier[..], @mutable specs[..], @mutable arrived[..], 0u64);
 
     // 1. O(log N) arrival membership lookup at index 69 (> cap 8) + duplicate fail-closed twin
-    let hit: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 69u64, 569u64, 0u64, 669u64, 1u64, 3u64);
+    let hit: |arrival_memberships|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(
+        @changes[..],
+        10u64,
+        2u64,
+        69u64,
+        569u64,
+        0u64,
+        669u64,
+        1u64,
+        3u64
+    );
     assert_true(hit.ok && hit.cast_applied && hit.membership_mask == 3u64);
-    let miss: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 99u64, 569u64, 0u64, 669u64, 5u64, 3u64);
+    let miss: |arrival_memberships|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(
+        @changes[..],
+        10u64,
+        2u64,
+        99u64,
+        569u64,
+        0u64,
+        669u64,
+        5u64,
+        3u64
+    );
     assert_true(miss.ok && !miss.cast_applied && miss.membership_mask == 5u64);
     changes[70u64].argument_ordinal = 69u32;
-    let dup: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 69u64, 569u64, 0u64, 669u64, 1u64, 3u64);
+    let dup: |arrival_memberships|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(
+        @changes[..],
+        10u64,
+        2u64,
+        69u64,
+        569u64,
+        0u64,
+        669u64,
+        1u64,
+        3u64
+    );
     assert_true(!dup.ok);
 
     // 2. O(log N) frontier presence and projected lookup at index 68 (> cap 8)
@@ -290,15 +426,15 @@ public machine test_block_bindings_unbounded_slices_and_scratch_72()
     // 3. 72-spec (>64 bitmask) claim matching with scratch + negative twins (short scratch, wrong multiplicity)
     assert_true(|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[..]));
     assert_true(!|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[0u64..64u64]));
-    arrived[0u64].multiplicity = |am|::MULT_AFFINE;
+    arrived[0u64].multiplicity = |arrival_memberships|::MULT_AFFINE;
     assert_true(!|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[..]));
 
     // 4. Unbounded cleanup exit settlement across 72 claims
-    let empty_f: [|bc|::FrontierEntry; 0] = [];
-    assert_true(|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
+    let empty_f: [|block_cleanup|::FrontierEntry; 0] = [];
+    assert_true(|entry|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
     arrived[71u64].kept = true;
-    assert_true(!|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
-    assert_true(|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 42u64, @empty_f[..], @arrived[..]));
+    assert_true(!|entry|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
+    assert_true(|entry|::check_cleanup_exit_settled_slice(|block_cleanup|::EXIT_RETURN_STRUCTURAL, 42u64, @empty_f[..], @arrived[..]));
 }
 
 public machine test_block_bindings_hardening_unknown_access_multiplicity_and_exit_kind()
@@ -306,14 +442,30 @@ public machine test_block_bindings_hardening_unknown_access_multiplicity_and_exi
     crashes? Trap
 {
     // 1. arrival_memberships: reject unknown access tags & unknown multiplicity.
-    assert_true(!|am|::access_covers(99u64, 99u64));
-    assert_true(!|am|::access_covers(|am|::ACCESS_OWNED, 99u64));
-    assert_true(!|am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, 99u64, false, false, 0u64));
-    assert_true(!|am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, 99u64, |am|::ACCESS_SHARED, false, true, |am|::ACCESS_MUTABLE));
-    assert_true(!|am|::borrowed_argument_source_check(true, 99u64, |am|::MULT_UNRESTRICTED, 99u64, false, false, 0u64));
+    assert_true(!|arrival_memberships|::access_covers(99u64, 99u64));
+    assert_true(!|arrival_memberships|::access_covers(|arrival_memberships|::ACCESS_OWNED, 99u64));
+    assert_true(!|arrival_memberships|::borrowed_argument_source_check(
+        false,
+        |arrival_memberships|::ACCESS_OWNED,
+        |arrival_memberships|::MULT_UNRESTRICTED,
+        99u64,
+        false,
+        false,
+        0u64
+    ));
+    assert_true(!|arrival_memberships|::borrowed_argument_source_check(
+        false,
+        |arrival_memberships|::ACCESS_OWNED,
+        99u64,
+        |arrival_memberships|::ACCESS_SHARED,
+        false,
+        true,
+        |arrival_memberships|::ACCESS_MUTABLE
+    ));
+    assert_true(!|arrival_memberships|::borrowed_argument_source_check(true, 99u64, |arrival_memberships|::MULT_UNRESTRICTED, 99u64, false, false, 0u64));
 
     // 2. block_cleanup: reject unknown exit_kind even when frontier and claims are empty.
-    let empty_frontier: [|bc|::FrontierEntry; 0] = [];
-    let empty_claims: [|bc|::ClaimEntry; 0] = [];
-    assert_true(!|bc|::check_cleanup_exit_settled_slice(99u64, 0u64, @empty_frontier[..], @empty_claims[..]));
+    let empty_frontier: [|block_cleanup|::FrontierEntry; 0] = [];
+    let empty_claims: [|block_cleanup|::ClaimEntry; 0] = [];
+    assert_true(!|block_cleanup|::check_cleanup_exit_settled_slice(99u64, 0u64, @empty_frontier[..], @empty_claims[..]));
 }

@@ -84,15 +84,15 @@ impl SummaryScratch {
     }
 
     fn take_expr(&mut self, instruction: Instruction) -> Vec<Instruction> {
-        let mut expr = self.spare.pop().unwrap_or_default();
-        expr.clear();
-        expr.push(instruction);
-        expr
+        let mut expression = self.spare.pop().unwrap_or_default();
+        expression.clear();
+        expression.push(instruction);
+        expression
     }
 
-    fn recycle(&mut self, mut expr: Vec<Instruction>) {
-        expr.clear();
-        self.spare.push(expr);
+    fn recycle(&mut self, mut expression: Vec<Instruction>) {
+        expression.clear();
+        self.spare.push(expression);
     }
 }
 

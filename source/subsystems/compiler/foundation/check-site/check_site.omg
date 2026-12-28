@@ -31,35 +31,35 @@ machine equal_file_bytes(
 }
 
 machine append_bytes_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     source: @[u8],
-    src_index: u64
+    source_index: u64
 ) -> u64
-    requires position <= out.length && src_index <= source.length
-    ensures result <= out.length
+    requires position <= output_bytes.length && source_index <= source.length
+    ensures result <= output_bytes.length
 {
-    let available: u64 = out.length - position;
-    let remaining: u64 = source.length - src_index;
+    let available: u64 = output_bytes.length - position;
+    let remaining: u64 = source.length - source_index;
     let count: u64 = match remaining <= available {
         true -> remaining,
         false -> available
     };
-    _ = |slice_ops|::copy_bytes_range(source, out, src_index, position, count);
+    _ = |slice_ops|::copy_bytes_range(source, output_bytes, source_index, position, count);
     position + count
 }
 
 machine append_byte_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     byte: u8
 ) -> u64
-    requires position <= out.length
-    ensures result <= out.length
+    requires position <= output_bytes.length
+    ensures result <= output_bytes.length
 {
-    let outcome: u64 = match position < out.length {
+    let outcome: u64 = match position < output_bytes.length {
         true -> {
-            out[position] = byte;
+            output_bytes[position] = byte;
             position + 1u64
         },
         false -> position
@@ -98,34 +98,34 @@ machine extract_u32_decimal_digits(
 }
 
 machine append_reverse_digits_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     digits: @[u8],
     remaining: u64
 ) -> u64
-    requires position <= out.length && remaining <= digits.length
-    ensures result <= out.length
+    requires position <= output_bytes.length && remaining <= digits.length
+    ensures result <= output_bytes.length
     terminates by remaining
 {
-    transition remaining > 0u64 && position < out.length {
-        true -> append_reverse_digits_slice_advance(out, position, digits, remaining),
+    transition remaining > 0u64 && position < output_bytes.length {
+        true -> append_reverse_digits_slice_advance(output_bytes, position, digits, remaining),
         false -> position
     }
 
     machine append_reverse_digits_slice_advance(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         digits: @[u8],
         remaining: u64
     ) -> u64
-        requires position <= out.length && remaining <= digits.length
-        ensures result <= out.length
+        requires position <= output_bytes.length && remaining <= digits.length
+        ensures result <= output_bytes.length
         terminates by remaining
-        requires remaining > 0u64 && position < out.length
+        requires remaining > 0u64 && position < output_bytes.length
     {
         let digit_index: u64 = remaining - 1u64;
-        out[position] = digits[digit_index];
-        append_reverse_digits_slice(out, position + 1u64, digits, digit_index)
+        output_bytes[position] = digits[digit_index];
+        append_reverse_digits_slice(output_bytes, position + 1u64, digits, digit_index)
     }
 }
 
@@ -153,16 +153,16 @@ public machine check_site_format_slice(
     file: @[u8],
     line: u32,
     reveal_sites: bool8,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> CheckSiteFormatOutcome
-    ensures result.written <= out.length
+    ensures result.written <= output_bytes.length
 {
     let outcome: CheckSiteFormatOutcome = match reveal_sites {
         false -> {
             let message: @[u8] = check_site_withheld_message();
-            let written: u64 = append_bytes_slice(out, 0u64, message, 0u64);
+            let written: u64 = append_bytes_slice(output_bytes, 0u64, message, 0u64);
             CheckSiteFormatOutcome {
-                ok: message.length <= out.length,
+                ok: message.length <= output_bytes.length,
                 written: written,
                 required: message.length
             }
@@ -176,18 +176,18 @@ public machine check_site_format_slice(
                 },
                 false -> extract_u32_decimal_digits(line, @mutable digits[..], 0u64)
             };
-            let suffix_len: u64 = 1u64 + digit_count;
+            let suffix_length: u64 = 1u64 + digit_count;
             let max_u64: u64 = 18446744073709551615u64;
-            let req_overflow: bool8 = file.length > max_u64 - suffix_len;
-            let required: u64 = match req_overflow {
+            let required_length_overflow: bool8 = file.length > max_u64 - suffix_length;
+            let required: u64 = match required_length_overflow {
                 true -> max_u64,
-                false -> file.length + suffix_len
+                false -> file.length + suffix_length
             };
-            let pos_after_file: u64 = append_bytes_slice(out, 0u64, file, 0u64);
-            let pos_after_colon: u64 = append_byte_slice(out, pos_after_file, 58u8);
-            let written: u64 = append_reverse_digits_slice(out, pos_after_colon, @digits[..], digit_count);
+            let position_after_file: u64 = append_bytes_slice(output_bytes, 0u64, file, 0u64);
+            let position_after_colon: u64 = append_byte_slice(output_bytes, position_after_file, 58u8);
+            let written: u64 = append_reverse_digits_slice(output_bytes, position_after_colon, @digits[..], digit_count);
             CheckSiteFormatOutcome {
-                ok: !req_overflow && required <= out.length,
+                ok: !required_length_overflow && required <= output_bytes.length,
                 written: written,
                 required: required
             }

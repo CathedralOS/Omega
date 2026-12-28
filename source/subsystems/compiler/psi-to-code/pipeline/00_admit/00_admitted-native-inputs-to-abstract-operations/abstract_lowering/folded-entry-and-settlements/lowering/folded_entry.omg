@@ -1,7 +1,7 @@
 // Bind the captured logical entry to the checked target plans.
-use {backend_target_providers}/providers/composition.omg as fc;
-use {backend_target_providers}/providers/synchronous_invocations.omg as si;
-use {backend_target_providers}/providers/selections.omg as sel;
+use {backend_target_providers}/providers/composition.omg;
+use {backend_target_providers}/providers/synchronous_invocations.omg;
+use {backend_target_providers}/providers/selections.omg;
 use {omega}/language/core/math/nat.omg;
 
 public const FOLD_OK: u64 = 0u64;
@@ -104,20 +104,20 @@ public machine insert_body(
     outcome
 
     machine find_insert_pos(
-        out: @[BodyBindingPair],
+        output: @[BodyBindingPair],
         byte_length: u64,
         item: BodyBindingPair,
         index: u64
     ) -> u64
-        requires byte_length <= out.length && index <= byte_length
+        requires byte_length <= output.length && index <= byte_length
         ensures result <= byte_length
         terminates by byte_length - index
     {
         let outcome: u64 = match index < byte_length {
             false -> byte_length,
             true ->
-                match body_binding_lt(out[index], item) {
-                    true -> find_insert_pos(out, byte_length, item, index + 1u64),
+                match body_binding_lt(output[index], item) {
+                    true -> find_insert_pos(output, byte_length, item, index + 1u64),
                     false -> index
                 }
         };
@@ -125,18 +125,18 @@ public machine insert_body(
     }
 
     machine shift_right(
-        out: @mutable [BodyBindingPair],
+        output: @mutable [BodyBindingPair],
         position: u64,
         cursor: u64
     )
-        requires position <= cursor && cursor < out.length
+        requires position <= cursor && cursor < output.length
         terminates by cursor - position
     {
         match cursor > position {
             false -> {},
             true -> {
-                out[cursor] = out[cursor - 1u64];
-                shift_right(out, position, cursor - 1u64)
+                output[cursor] = output[cursor - 1u64];
+                shift_right(output, position, cursor - 1u64)
             }
         };
     }
@@ -287,13 +287,13 @@ public machine bind_folded_entry_closure(
     target: u64,
     selected: @[BodyBindingPair],
     reached: @[u64],
-    plans: @[|si|::ProviderPlanSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
     independent: @[bool8],
-    rows: @[|sel|::SelectedCheckedInvocationRow],
-    choices: @[|sel|::SelectedCheckedInvocationCandidate],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    rows: @[|selections|::SelectedCheckedInvocationRow],
+    choices: @[|selections|::SelectedCheckedInvocationCandidate],
+    candidates: @[|selections|::ProviderCandidateConformance],
     bodies: @mutable [BodyBindingPair],
-    output: @mutable [|fc|::FoldedConstantDependencySpec]
+    output: @mutable [|composition|::FoldedConstantDependencySpec]
 ) -> FoldedClosure {
     let outcome: FoldedClosure = match {
         program == 0 || program != reach.program || target == 0 || target != reach.target -> FoldedClosure { status: FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH, .. },
@@ -318,13 +318,13 @@ machine collect(
     target: u64,
     layout: bool8,
     reached: @[u64],
-    plans: @[|si|::ProviderPlanSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
     independent: @[bool8],
-    rows: @[|sel|::SelectedCheckedInvocationRow],
-    choices: @[|sel|::SelectedCheckedInvocationCandidate],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    rows: @[|selections|::SelectedCheckedInvocationRow],
+    choices: @[|selections|::SelectedCheckedInvocationCandidate],
+    candidates: @[|selections|::ProviderCandidateConformance],
     bodies: @mutable [BodyBindingPair],
-    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    output: @mutable [|composition|::FoldedConstantDependencySpec],
     index: u64,
     current: FoldedClosure
 ) -> FoldedClosure
@@ -334,7 +334,7 @@ machine collect(
     let outcome: FoldedClosure = match {
         index == rows.length || current.status != FOLD_OK -> current,
         _ -> {
-            let row: |sel|::SelectedCheckedInvocationRow = rows[index];
+            let row: |selections|::SelectedCheckedInvocationRow = rows[index];
             let position: u64 = row.plan_index;
             let first: u64 = row.candidates_start;
             let count: u64 = row.candidates_len;
@@ -364,14 +364,14 @@ machine collect(
 }
 
 machine bind_row(
-    plan: |si|::ProviderPlanSpec,
+    plan: |synchronous_invocations|::ProviderPlanSpec,
     independent: bool8,
     layout: bool8,
     reached: @[u64],
-    choices: @[|sel|::SelectedCheckedInvocationCandidate],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    choices: @[|selections|::SelectedCheckedInvocationCandidate],
+    candidates: @[|selections|::ProviderCandidateConformance],
     bodies: @mutable [BodyBindingPair],
-    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    output: @mutable [|composition|::FoldedConstantDependencySpec],
     index: u64,
     current: FoldedClosure
 ) -> FoldedClosure
@@ -383,7 +383,7 @@ machine bind_row(
         current.body_count == 18446744073709551615u64 -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
         choices[index].candidate_index >= candidates.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
         _ -> {
-            let count: |sel|::ProviderCandidateConformance = candidates[choices[index].candidate_index];
+            let count: |selections|::ProviderCandidateConformance = candidates[choices[index].candidate_index];
             let body: BodyBindingPair = BodyBindingPair {
                 boundary_id: count.boundary_id,
                 machine_id: count.candidate_machine_id
@@ -408,7 +408,7 @@ machine bind_row(
             match contains_identifier(reached, body.boundary_id, 0) {
                 false -> {},
                 true -> {
-                    let dep: |fc|::FoldedConstantDependencySpec = |fc|::FoldedConstantDependencySpec {
+                    let dep: |composition|::FoldedConstantDependencySpec = |composition|::FoldedConstantDependencySpec {
                         target_id: plan.target_id,
                         requirement_id: count.source_requirement_identity,
                         plan_digest: plan.plan_digest,
@@ -434,12 +434,12 @@ machine bind_row(
 // Rust orders dependencies by deployment, requirement, plan and optional
 // candidate. The deployment is common and every checked row has a candidate.
 machine precedes(
-    left: |fc|::FoldedConstantDependencySpec,
-    right: |fc|::FoldedConstantDependencySpec
+    left: |composition|::FoldedConstantDependencySpec,
+    right: |composition|::FoldedConstantDependencySpec
 ) -> bool8 {
     let outcome: bool8 = match {
         left.requirement_id != right.requirement_id -> left.requirement_id < right.requirement_id,
-        !|si|::digest_eq(left.plan_digest, right.plan_digest) -> |si|::digest_lt(left.plan_digest, right.plan_digest),
+        !|synchronous_invocations|::digest_eq(left.plan_digest, right.plan_digest) -> |synchronous_invocations|::digest_lt(left.plan_digest, right.plan_digest),
         left.boundary_id != right.boundary_id -> left.boundary_id < right.boundary_id,
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         _ -> left.provider_declaration_id < right.provider_declaration_id
@@ -449,9 +449,9 @@ machine precedes(
 
 // A repeated identical dependency consumes no extra output slot.
 machine insert_dependency(
-    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    output: @mutable [|composition|::FoldedConstantDependencySpec],
     count: u64,
-    dep: |fc|::FoldedConstantDependencySpec,
+    dep: |composition|::FoldedConstantDependencySpec,
     index: u64
 ) -> u64
     requires index <= count
@@ -471,7 +471,7 @@ machine insert_dependency(
     outcome
 
     machine shift(
-        output: @mutable [|fc|::FoldedConstantDependencySpec],
+        output: @mutable [|composition|::FoldedConstantDependencySpec],
         start: u64,
         index: u64
     )

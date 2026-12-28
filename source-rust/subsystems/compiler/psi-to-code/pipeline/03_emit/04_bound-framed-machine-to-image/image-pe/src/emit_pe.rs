@@ -190,10 +190,10 @@ pub(crate) fn emit_pe(
                 directory_rva,
             )?;
             data_export_patches.reserve(patches.len());
-            for (local_offset, sym_offset) in patches {
+            for (local_offset, symbol_offset) in patches {
                 let patch_offset =
                     checked_offset_add(aligned, local_offset, ".rdata export patch")?;
-                data_export_patches.push((patch_offset, sym_offset));
+                data_export_patches.push((patch_offset, symbol_offset));
             }
             let size = export_bytes.len();
             rdata_cursor = checked_offset_add(aligned, size, ".rdata export directory")?;
@@ -422,12 +422,19 @@ pub(crate) fn emit_pe(
 
     // Foreign `.data` export RVAs could not be filled during step 3 because
     // `sections.data_rva` depends on the final `.rdata` size; patch them now.
-    for (patch_off, sym_off) in data_export_patches {
-        let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
-            Diagnostic::error("PE data export RVA overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })?;
-        let file_offset = checked_offset_add(sections.rdata_raw, patch_off, ".rdata export patch")?;
+    for (export_patch_offset, export_symbol_offset) in data_export_patches {
+        let rva = sections
+            .data_rva
+            .checked_add(export_symbol_offset)
+            .ok_or_else(|| {
+                Diagnostic::error("PE data export RVA overflows")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?;
+        let file_offset = checked_offset_add(
+            sections.rdata_raw,
+            export_patch_offset,
+            ".rdata export patch",
+        )?;
         output.record_u32_patch(file_offset, rva)?;
     }
     output.relocate(

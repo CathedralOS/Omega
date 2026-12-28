@@ -381,14 +381,14 @@ impl<T: Default> PagedArenaSet<T> {
     pub fn take_additional_pages(&mut self) -> Self {
         self.revision.invalidate();
         let mut taken = Self::with_generation(self.first_generation);
-        let first_len = self.first_page.len();
+        let first_length = self.first_page.len();
         taken.additional_pages = std::mem::take(&mut self.additional_pages);
         taken.page_positions = std::mem::take(&mut self.page_positions);
         taken.page_base = std::mem::take(&mut self.page_base);
-        taken.active_count = self.active_count - first_len;
+        taken.active_count = self.active_count - first_length;
         taken.current_generation = self.current_generation;
         self.current_generation = self.first_generation;
-        self.active_count = first_len;
+        self.active_count = first_length;
         taken
     }
 
@@ -442,12 +442,12 @@ impl<T: Default> PagedArenaSet<T> {
             return taken;
         }
         if split == 0 {
-            let first_len = self.first_page.len();
+            let first_length = self.first_page.len();
             taken.additional_pages = std::mem::take(&mut self.additional_pages);
             taken.page_positions = std::mem::take(&mut self.page_positions);
             taken.page_base = std::mem::take(&mut self.page_base);
-            taken.active_count = self.active_count - first_len;
-            self.active_count = first_len;
+            taken.active_count = self.active_count - first_length;
+            self.active_count = first_length;
             self.current_generation = restored_current;
             return taken;
         }
@@ -826,12 +826,12 @@ impl<T: Default> PagedArenaSet<T> {
 
     #[inline]
     pub fn frontier(&self) -> PagedArenaFrontier<T> {
-        let len = if self.current_generation == self.first_generation {
+        let slot_count = if self.current_generation == self.first_generation {
             self.first_page.storage_slice().len()
         } else {
-            self.current_additional_len()
+            self.current_additional_length()
         };
-        let next_arena_index = len
+        let next_arena_index = slot_count
             .checked_add(1)
             .and_then(|index| u32::try_from(index).ok())
             .expect("paged arena frontier index overflow");
@@ -844,7 +844,7 @@ impl<T: Default> PagedArenaSet<T> {
 
     #[cold]
     #[inline(never)]
-    fn current_additional_len(&self) -> usize {
+    fn current_additional_length(&self) -> usize {
         self.page_for_generation(self.current_generation)
             .map_or(0, |page| page.storage_slice().len())
     }
@@ -1165,18 +1165,18 @@ impl<'a, T: Default> Iterator for PagedArenaIter<'a, T> {
                 self.front_remaining = 0;
             }
             if let Some(first) = self.first_page.take() {
-                let len = first.len();
-                if len != 0 {
+                let page_length = first.len();
+                if page_length != 0 {
                     self.front = Some(first.iter());
-                    self.front_remaining = len;
+                    self.front_remaining = page_length;
                 }
                 continue;
             }
             if let Some((_, page)) = self.additional_pages.next() {
-                let len = page.len();
-                if len != 0 {
+                let page_length = page.len();
+                if page_length != 0 {
                     self.front = Some(page.iter());
-                    self.front_remaining = len;
+                    self.front_remaining = page_length;
                 }
                 continue;
             }
@@ -1221,31 +1221,31 @@ impl<'a, T: Default> Iterator for PagedArenaIter<'a, T> {
                 self.front = None;
             }
             if let Some(first) = self.first_page.take() {
-                let len = first.len();
-                if skip_count < len {
-                    let mut iter = first.iter();
-                    let item = iter.nth(skip_count);
-                    self.front_remaining = len - (skip_count + 1);
-                    self.front = (self.front_remaining != 0).then_some(iter);
+                let page_length = first.len();
+                if skip_count < page_length {
+                    let mut page_iterator = first.iter();
+                    let item = page_iterator.nth(skip_count);
+                    self.front_remaining = page_length - (skip_count + 1);
+                    self.front = (self.front_remaining != 0).then_some(page_iterator);
                     self.remaining -= skip_count + 1;
                     return item;
                 }
-                skip_count -= len;
-                self.remaining -= len;
+                skip_count -= page_length;
+                self.remaining -= page_length;
                 continue;
             }
             if let Some((_, page)) = self.additional_pages.next() {
-                let len = page.len();
-                if skip_count < len {
-                    let mut iter = page.iter();
-                    let item = iter.nth(skip_count);
-                    self.front_remaining = len - (skip_count + 1);
-                    self.front = (self.front_remaining != 0).then_some(iter);
+                let page_length = page.len();
+                if skip_count < page_length {
+                    let mut page_iterator = page.iter();
+                    let item = page_iterator.nth(skip_count);
+                    self.front_remaining = page_length - (skip_count + 1);
+                    self.front = (self.front_remaining != 0).then_some(page_iterator);
                     self.remaining -= skip_count + 1;
                     return item;
                 }
-                skip_count -= len;
-                self.remaining -= len;
+                skip_count -= page_length;
+                self.remaining -= page_length;
                 continue;
             }
             if let Some(back) = &mut self.back {
@@ -1286,18 +1286,18 @@ impl<'a, T: Default> DoubleEndedIterator for PagedArenaIter<'a, T> {
                 self.back_remaining = 0;
             }
             if let Some((_, page)) = self.additional_pages.next_back() {
-                let len = page.len();
-                if len != 0 {
+                let page_length = page.len();
+                if page_length != 0 {
                     self.back = Some(page.iter());
-                    self.back_remaining = len;
+                    self.back_remaining = page_length;
                 }
                 continue;
             }
             if let Some(first) = self.first_page.take() {
-                let len = first.len();
-                if len != 0 {
+                let page_length = first.len();
+                if page_length != 0 {
                     self.back = Some(first.iter());
-                    self.back_remaining = len;
+                    self.back_remaining = page_length;
                 }
                 continue;
             }
@@ -1342,31 +1342,31 @@ impl<'a, T: Default> DoubleEndedIterator for PagedArenaIter<'a, T> {
                 self.back = None;
             }
             if let Some((_, page)) = self.additional_pages.next_back() {
-                let len = page.len();
-                if skip_count < len {
-                    let mut iter = page.iter();
-                    let item = iter.nth_back(skip_count);
-                    self.back_remaining = len - (skip_count + 1);
-                    self.back = (self.back_remaining != 0).then_some(iter);
+                let page_length = page.len();
+                if skip_count < page_length {
+                    let mut page_iterator = page.iter();
+                    let item = page_iterator.nth_back(skip_count);
+                    self.back_remaining = page_length - (skip_count + 1);
+                    self.back = (self.back_remaining != 0).then_some(page_iterator);
                     self.remaining -= skip_count + 1;
                     return item;
                 }
-                skip_count -= len;
-                self.remaining -= len;
+                skip_count -= page_length;
+                self.remaining -= page_length;
                 continue;
             }
             if let Some(first) = self.first_page.take() {
-                let len = first.len();
-                if skip_count < len {
-                    let mut iter = first.iter();
-                    let item = iter.nth_back(skip_count);
-                    self.back_remaining = len - (skip_count + 1);
-                    self.back = (self.back_remaining != 0).then_some(iter);
+                let page_length = first.len();
+                if skip_count < page_length {
+                    let mut page_iterator = first.iter();
+                    let item = page_iterator.nth_back(skip_count);
+                    self.back_remaining = page_length - (skip_count + 1);
+                    self.back = (self.back_remaining != 0).then_some(page_iterator);
                     self.remaining -= skip_count + 1;
                     return item;
                 }
-                skip_count -= len;
-                self.remaining -= len;
+                skip_count -= page_length;
+                self.remaining -= page_length;
                 continue;
             }
             if let Some(front) = &mut self.front {

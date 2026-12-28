@@ -204,17 +204,17 @@ fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacem
         assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
     }
 
-    for r0 in 0..16 {
-        for r1 in 0..16 {
+    for first_register_index in 0..16 {
+        for second_register_index in 0..16 {
             for disp in [0, 8, -128, 127, 128, 0x1000] {
                 for instruction in operand_cases![
-                    VmovdquLoad => { destination_xmm: r0, base: r1, disp };
-                    VmovdquStore, VmovntdqStore => { base: r1, disp, source_xmm: r0 };
-                    VmovntpsYmmStore => { base: r1, disp, source_ymm: r0 };
-                    VmovqLoad => { destination_xmm: r0, base: r1, disp };
-                    VmovqStore => { base: r1, disp, source_xmm: r0 };
-                    VmovdLoad => { destination_xmm: r0, base: r1, disp };
-                    VmovdStore => { base: r1, disp, source_xmm: r0 };
+                    VmovdquLoad => { destination_xmm: first_register_index, base: second_register_index, disp };
+                    VmovdquStore, VmovntdqStore => { base: second_register_index, disp, source_xmm: first_register_index };
+                    VmovntpsYmmStore => { base: second_register_index, disp, source_ymm: first_register_index };
+                    VmovqLoad => { destination_xmm: first_register_index, base: second_register_index, disp };
+                    VmovqStore => { base: second_register_index, disp, source_xmm: first_register_index };
+                    VmovdLoad => { destination_xmm: first_register_index, base: second_register_index, disp };
+                    VmovdStore => { base: second_register_index, disp, source_xmm: first_register_index };
                 ] {
                     let mut bytes = Vec::new();
                     instruction.encode(&mut bytes).unwrap();
@@ -227,31 +227,31 @@ fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacem
                 }
             }
             for instruction in operand_cases![
-                VmovqFromGpr => { destination_xmm: r0, source_gpr: r1 };
-                VmovqToGpr => { destination_gpr: r1, source_xmm: r0 };
-                Vpextrq => { destination_gpr: r1, source_xmm: r0, lane: 1 };
+                VmovqFromGpr => { destination_xmm: first_register_index, source_gpr: second_register_index };
+                VmovqToGpr => { destination_gpr: second_register_index, source_xmm: first_register_index };
+                Vpextrq => { destination_gpr: second_register_index, source_xmm: first_register_index, lane: 1 };
                 Vpinsrq =>
-                    { destination_xmm: r0, source_xmm: (r0 + 1) & 15, source_gpr: r1, lane: 1 };
-                Vpxor => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 ^ r1) & 15 };
-                Vpaddw => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 3) & 15 };
-                Vpsubw, Vpmullw => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 5) & 15 };
-                Vpaddb => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 6) & 15 };
-                Vpminsw => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 7) & 15 };
-                Vpcmpgtw => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15 };
-                Vpand => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 9) & 15 };
-                Vpandn => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 10) & 15 };
-                Vpabsw, Vpabsb, Vpabsd => { destination_xmm: r0, source_xmm: r1 };
-                Vfmadd231pd => { destination_xmm: r0, a_xmm: r1, b_xmm: (r0 + 3) & 15 };
-                Vfmadd132pd => { destination_xmm: r0, c_xmm: r1, b_xmm: (r0 + 3) & 15 };
-                VpsrawImm => { destination_xmm: r0, source_xmm: r1, count: (r0 + r1) & 15 };
+                    { destination_xmm: first_register_index, source_xmm: (first_register_index + 1) & 15, source_gpr: second_register_index, lane: 1 };
+                Vpxor => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index ^ second_register_index) & 15 };
+                Vpaddw => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 3) & 15 };
+                Vpsubw, Vpmullw => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 5) & 15 };
+                Vpaddb => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 6) & 15 };
+                Vpminsw => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 7) & 15 };
+                Vpcmpgtw => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15 };
+                Vpand => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 9) & 15 };
+                Vpandn => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 10) & 15 };
+                Vpabsw, Vpabsb, Vpabsd => { destination_xmm: first_register_index, source_xmm: second_register_index };
+                Vfmadd231pd => { destination_xmm: first_register_index, a_xmm: second_register_index, b_xmm: (first_register_index + 3) & 15 };
+                Vfmadd132pd => { destination_xmm: first_register_index, c_xmm: second_register_index, b_xmm: (first_register_index + 3) & 15 };
+                VpsrawImm => { destination_xmm: first_register_index, source_xmm: second_register_index, count: (first_register_index + second_register_index) & 15 };
                 Vpunpcklwd, Vpunpckhwd =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 1) & 15 };
-                Vpunpckldq => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 2) & 15 };
-                Vpunpckhdq => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 3) & 15 };
-                Vpunpcklqdq => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 4) & 15 };
-                Vpunpckhqdq => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 5) & 15 };
-                Vpmovzxbw => { destination_xmm: r0, source_xmm: r1 };
-                Vpackuswb => { destination_xmm: r0, left_xmm: r1, right_xmm: r1 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 1) & 15 };
+                Vpunpckldq => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 2) & 15 };
+                Vpunpckhdq => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 3) & 15 };
+                Vpunpcklqdq => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 4) & 15 };
+                Vpunpckhqdq => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 5) & 15 };
+                Vpmovzxbw => { destination_xmm: first_register_index, source_xmm: second_register_index };
+                Vpackuswb => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: second_register_index };
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();
@@ -351,54 +351,54 @@ fn byte_compare_movemask_and_store_dword_round_trip() {
         Vpcmpeqb { destination_xmm: 0, left_xmm: 1, right_xmm: 2 } => [0xc5, 0xf1, 0x74, 0xc2];
         Vpcmpgtb { destination_xmm: 0, left_xmm: 1, right_xmm: 2 } => [0xc5, 0xf1, 0x64, 0xc2];
     }
-    for r0 in 0..16u8 {
-        for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+    for first_register_index in 0..16u8 {
+        for second_register_index in [0u8, 4, 5, 7, 8, 12, 13, 15] {
             for instruction in operand_cases![
                 CompareEqualBytes, CompareGreaterBytesSigned =>
-                    { destination_xmm: r0, source_xmm: r1 };
+                    { destination_xmm: first_register_index, source_xmm: second_register_index };
                 MoveMaskBytes, Vpmovmskb, Vmovmskps, Vmovmskpd =>
-                    { destination_gpr: r0, source_xmm: r1 };
-                StoreDwordFromGpr => { base: r1, source_gpr: r0 };
-                Vpcmpeqb => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 3) & 15 };
-                Vpcmpgtb => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 5) & 15 };
+                    { destination_gpr: first_register_index, source_xmm: second_register_index };
+                StoreDwordFromGpr => { base: second_register_index, source_gpr: first_register_index };
+                Vpcmpeqb => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 3) & 15 };
+                Vpcmpgtb => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 5) & 15 };
                 SubBytes, MinBytesUnsigned, MaxBytesUnsigned, CompareEqualDoublewords,
                     CompareGreaterDoublewordsSigned =>
-                    { destination_xmm: r0, source_xmm: r1 };
-                Vpsubb => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 3) & 15 };
-                Vpminub => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 5) & 15 };
-                Vpmaxub => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 7) & 15 };
-                Vpcmpeqd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 9) & 15 };
-                Vpcmpgtd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 11) & 15 };
-                Vdivps => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 1) & 15 };
-                Vaddpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 2) & 15 };
-                Vsubpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 4) & 15 };
-                Vmulpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 6) & 15 };
-                Vdivpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15 };
-                Vminps => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 2) & 15 };
-                Vmaxps => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 4) & 15 };
-                Vminpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 6) & 15 };
-                Vmaxpd => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15 };
+                    { destination_xmm: first_register_index, source_xmm: second_register_index };
+                Vpsubb => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 3) & 15 };
+                Vpminub => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 5) & 15 };
+                Vpmaxub => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 7) & 15 };
+                Vpcmpeqd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 9) & 15 };
+                Vpcmpgtd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 11) & 15 };
+                Vdivps => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 1) & 15 };
+                Vaddpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 2) & 15 };
+                Vsubpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 4) & 15 };
+                Vmulpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 6) & 15 };
+                Vdivpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15 };
+                Vminps => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 2) & 15 };
+                Vmaxps => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 4) & 15 };
+                Vminpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 6) & 15 };
+                Vmaxpd => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15 };
                 Vcmpps =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 0 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 0 };
                 Vcmpps =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 1 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 1 };
                 Vcmpps =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 2 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 2 };
                 Vcmppd =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 0 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 0 };
                 Vcmppd =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 1 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 1 };
                 Vcmppd =>
-                    { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 8) & 15, predicate: 2 };
-                Vsqrtps => { destination_xmm: r0, source_xmm: r1 };
-                Vsqrtpd => { destination_xmm: r0, source_xmm: (r1 + 3) & 15 };
-                Vcvtdq2ps => { destination_xmm: r0, source_xmm: r1 };
-                Vcvttps2dq => { destination_xmm: r0, source_xmm: (r1 + 5) & 15 };
+                    { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 8) & 15, predicate: 2 };
+                Vsqrtps => { destination_xmm: first_register_index, source_xmm: second_register_index };
+                Vsqrtpd => { destination_xmm: first_register_index, source_xmm: (second_register_index + 3) & 15 };
+                Vcvtdq2ps => { destination_xmm: first_register_index, source_xmm: second_register_index };
+                Vcvttps2dq => { destination_xmm: first_register_index, source_xmm: (second_register_index + 5) & 15 };
                 Vpalignr => {
-                    destination_xmm: r0,
-                    left_xmm: r1,
-                    right_xmm: (r0 + 8) & 15,
-                    count: (r0 + r1) & 15,
+                    destination_xmm: first_register_index,
+                    left_xmm: second_register_index,
+                    right_xmm: (first_register_index + 8) & 15,
+                    count: (first_register_index + second_register_index) & 15,
                 };
             ] {
                 let mut bytes = Vec::new();
@@ -496,16 +496,16 @@ fn u32x4_shift_and_or_instructions_round_trip() {
         AddDoublewords { destination_xmm: 0, source_xmm: 1 } => [0x66, 0x0f, 0xfe, 0xc1];
         Vpaddd { destination_xmm: 0, left_xmm: 1, right_xmm: 2 } => [0xc5, 0xf1, 0xfe, 0xc2];
     }
-    for r0 in 0..16u8 {
-        for r1 in [0u8, 1, 7, 8, 15] {
+    for first_register_index in 0..16u8 {
+        for second_register_index in [0u8, 1, 7, 8, 15] {
             for count in [0u8, 7, 18, 31] {
                 for instruction in operand_cases![
-                    AddDoublewords, BitwiseOrPacked => { destination_xmm: r0, source_xmm: r1 };
+                    AddDoublewords, BitwiseOrPacked => { destination_xmm: first_register_index, source_xmm: second_register_index };
                     ShiftLeftDoublewords, ShiftRightArithmeticDoublewords,
                         ShiftRightLogicalDoublewords =>
-                        { xmm: r0, count };
-                    Vpaddd, Vpor => { destination_xmm: r0, left_xmm: r1, right_xmm: (r0 + 3) & 15 };
-                    VpslldImm, VpsrldImm => { destination_xmm: r0, source_xmm: r1, count };
+                        { xmm: first_register_index, count };
+                    Vpaddd, Vpor => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: (first_register_index + 3) & 15 };
+                    VpslldImm, VpsrldImm => { destination_xmm: first_register_index, source_xmm: second_register_index, count };
                 ] {
                     let mut bytes = Vec::new();
                     instruction.encode(&mut bytes).unwrap();
@@ -535,18 +535,18 @@ fn vex256_and_vzeroupper_round_trip() {
         VbroadcastssYmm { destination_ymm: 0, source_xmm: 1 } => [0xc4, 0xe2, 0x7d, 0x18, 0xc1];
         Vhaddps { destination_xmm: 0, left_xmm: 0, right_xmm: 0 } => [0xc5, 0xfb, 0x7c, 0xc0];
     }
-    for r0 in [0u8, 1, 7, 8, 12, 15] {
-        for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
-            let r2 = (r0 + 5) & 15;
+    for first_register_index in [0u8, 1, 7, 8, 12, 15] {
+        for second_register_index in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+            let third_register_index = (first_register_index + 5) & 15;
             for instruction in operand_cases![
-                VmovapsYmmReg => { destination_ymm: r0, source_ymm: r1 };
-                VbroadcastssYmm => { destination_ymm: r0, source_xmm: r1 };
+                VmovapsYmmReg => { destination_ymm: first_register_index, source_ymm: second_register_index };
+                VbroadcastssYmm => { destination_ymm: first_register_index, source_xmm: second_register_index };
                 VaddpsYmm, VsubpsYmm, VmulpsYmm =>
-                    { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                Vfmadd231psYmm => { destination_ymm: r0, a_ymm: r1, b_ymm: r2 };
-                Vextractf128Hi => { destination_xmm: r0, source_ymm: r1 };
-                Vinserti128Hi => { destination_ymm: r0, low_ymm: r1, high_xmm: r2 };
-                Vhaddps => { destination_xmm: r0, left_xmm: r1, right_xmm: r2 };
+                    { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                Vfmadd231psYmm => { destination_ymm: first_register_index, a_ymm: second_register_index, b_ymm: third_register_index };
+                Vextractf128Hi => { destination_xmm: first_register_index, source_ymm: second_register_index };
+                Vinserti128Hi => { destination_ymm: first_register_index, low_ymm: second_register_index, high_xmm: third_register_index };
+                Vhaddps => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: third_register_index };
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();
@@ -559,8 +559,8 @@ fn vex256_and_vzeroupper_round_trip() {
             }
             for disp in [0i32, 32, -128, 127, 128, 1024, -4096] {
                 for instruction in operand_cases![
-                    VmovupsYmmLoad => { destination_ymm: r0, base: r1, disp };
-                    VmovupsYmmStore => { base: r1, disp, source_ymm: r0 };
+                    VmovupsYmmLoad => { destination_ymm: first_register_index, base: second_register_index, disp };
+                    VmovupsYmmStore => { base: second_register_index, disp, source_ymm: first_register_index };
                 ] {
                     let mut bytes = Vec::new();
                     instruction.encode(&mut bytes).unwrap();
@@ -583,17 +583,17 @@ fn vex256_and_vzeroupper_round_trip() {
 
 #[test]
 fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
-    for r0 in [0_u8, 7, 8, 15] {
-        for r1 in [0_u8, 5, 11, 14] {
-            for r2 in [0_u8, 4, 12, 15] {
+    for first_register_index in [0_u8, 7, 8, 15] {
+        for second_register_index in [0_u8, 5, 11, 14] {
+            for third_register_index in [0_u8, 4, 12, 15] {
                 for instruction in operand_cases![
-                    Vpunpcklbw, Vpunpckhbw => { destination_xmm: r0, left_xmm: r1, right_xmm: r2 };
-                    VpslldqImm => { destination_xmm: r0, source_xmm: r1, count: 5 };
-                    VpsrldqImm => { destination_xmm: r0, source_xmm: r1, count: 11 };
-                    Vpshufd => { destination_xmm: r0, source_xmm: r1, control: 0x1b };
-                    Vpextrw => { destination_gpr: r0, source_xmm: r1, lane: 6 };
-                    Vpinsrw => { destination_xmm: r0, source_xmm: r1, source_gpr: r2, lane: 7 };
-                    MovabsGprImm64 => { destination_gpr: r0, immediate: 0x0e0b_0805_020f_0c09 };
+                    Vpunpcklbw, Vpunpckhbw => { destination_xmm: first_register_index, left_xmm: second_register_index, right_xmm: third_register_index };
+                    VpslldqImm => { destination_xmm: first_register_index, source_xmm: second_register_index, count: 5 };
+                    VpsrldqImm => { destination_xmm: first_register_index, source_xmm: second_register_index, count: 11 };
+                    Vpshufd => { destination_xmm: first_register_index, source_xmm: second_register_index, control: 0x1b };
+                    Vpextrw => { destination_gpr: first_register_index, source_xmm: second_register_index, lane: 6 };
+                    Vpinsrw => { destination_xmm: first_register_index, source_xmm: second_register_index, source_gpr: third_register_index, lane: 7 };
+                    MovabsGprImm64 => { destination_gpr: first_register_index, immediate: 0x0e0b_0805_020f_0c09 };
                 ] {
                     let mut bytes = Vec::new();
                     instruction.encode(&mut bytes).unwrap();
@@ -642,39 +642,39 @@ fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
 
 #[test]
 fn avx2_int256_instructions_round_trip() {
-    for r0 in [0_u8, 3, 7, 8, 12, 15] {
-        for r1 in [0_u8, 5, 7, 8, 11, 15] {
-            let r2 = (r0 + r1 + 3) & 15;
+    for first_register_index in [0_u8, 3, 7, 8, 12, 15] {
+        for second_register_index in [0_u8, 5, 7, 8, 11, 15] {
+            let third_register_index = (first_register_index + second_register_index + 3) & 15;
             for instruction in operand_cases![
                 VpaddwYmm, VpsubwYmm, VpmaddwdYmm, VpadddYmm, VpsubdYmm, VpmulldYmm,
                     VpackssdwYmm, VpackuswbYmm =>
-                    { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpermqYmm => { destination_ymm: r0, source_ymm: r1, imm: 0xd8 };
-                VpsrawImmYmm => { destination_ymm: r0, source_ymm: r1, count: (r0 + r1) & 15 };
-                VpsradImmYmm => { destination_ymm: r0, source_ymm: r1, count: (r0 + r1 + 16) & 31 };
-                VpsrldImmYmm => { destination_ymm: r0, source_ymm: r1, count: (r0 + r1 + 7) & 31 };
-                VpminsdYmm, VpmaxsdYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpermdYmm => { destination_ymm: r0, indices_ymm: r1, values_ymm: r2 };
+                    { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpermqYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, imm: 0xd8 };
+                VpsrawImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: (first_register_index + second_register_index) & 15 };
+                VpsradImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: (first_register_index + second_register_index + 16) & 31 };
+                VpsrldImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: (first_register_index + second_register_index + 7) & 31 };
+                VpminsdYmm, VpmaxsdYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpermdYmm => { destination_ymm: first_register_index, indices_ymm: second_register_index, values_ymm: third_register_index };
                 VpminswYmm, VpmaxswYmm, VpcmpgtwYmm =>
-                    { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpmovzxbwYmm, VpmovsxwdYmm => { destination_ymm: r0, source_xmm: r1 };
+                    { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpmovzxbwYmm, VpmovsxwdYmm => { destination_ymm: first_register_index, source_xmm: second_register_index };
                 VpaddbYmm, VpsubbYmm, VpaddusbYmm, VpsubusbYmm, VpaddswYmm, VpsubswYmm, VpxorYmm,
                     VpandYmm, VporYmm, VpminubYmm, VpshufbYmm, VpmaxubYmm, VpcmpeqbYmm,
                     VpunpcklwdYmm, VpunpckhwdYmm, VpunpckldqYmm, VpunpckhdqYmm, VpunpcklqdqYmm,
                     VpunpckhqdqYmm, VpunpcklbwYmm, VpunpckhbwYmm =>
-                    { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpsrlwImmYmm => { destination_ymm: r0, source_ymm: r1, count: 8 };
-                VpsllwImmYmm => { destination_ymm: r0, source_ymm: r1, count: 15 };
-                VpmullwYmm, VpmulhwYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpalignrYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2, count: 5 };
-                Vperm2i128Ymm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2, imm: 0x31 };
-                VpmulhrswYmm, VpcmpeqwYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpblenddYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2, imm: 0xf0 };
-                VminpsYmm, VmaxpsYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VcmppsYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2, predicate: 2 };
-                VpandnYmm, VpcmpeqdYmm => { destination_ymm: r0, left_ymm: r1, right_ymm: r2 };
-                VpslldImmYmm => { destination_ymm: r0, source_ymm: r1, count: 28 };
-                Vcvtdq2psYmm, Vcvttps2dqYmm => { destination_ymm: r0, source_ymm: r1 };
+                    { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpsrlwImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: 8 };
+                VpsllwImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: 15 };
+                VpmullwYmm, VpmulhwYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpalignrYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index, count: 5 };
+                Vperm2i128Ymm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index, imm: 0x31 };
+                VpmulhrswYmm, VpcmpeqwYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpblenddYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index, imm: 0xf0 };
+                VminpsYmm, VmaxpsYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VcmppsYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index, predicate: 2 };
+                VpandnYmm, VpcmpeqdYmm => { destination_ymm: first_register_index, left_ymm: second_register_index, right_ymm: third_register_index };
+                VpslldImmYmm => { destination_ymm: first_register_index, source_ymm: second_register_index, count: 28 };
+                Vcvtdq2psYmm, Vcvttps2dqYmm => { destination_ymm: first_register_index, source_ymm: second_register_index };
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();

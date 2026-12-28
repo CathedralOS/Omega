@@ -196,8 +196,8 @@ impl<'input> SideTableTyper<'input> {
                         self.resolved.item_symbol(self.dense_index, item_handle)
                         && self.symbol_type(conf_symbol).is_none()
                     {
-                        let descriptor_ty = self.typed.type_pool.intern_data(conf_symbol.raw());
-                        self.bind_symbol_type(conf_symbol, descriptor_ty);
+                        let descriptor_type = self.typed.type_pool.intern_data(conf_symbol.raw());
+                        self.bind_symbol_type(conf_symbol, descriptor_type);
                     }
                 }
                 Item::Capability(_)

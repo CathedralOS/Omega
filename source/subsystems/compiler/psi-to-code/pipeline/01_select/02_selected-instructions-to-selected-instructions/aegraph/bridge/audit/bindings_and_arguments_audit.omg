@@ -15,7 +15,7 @@
 //   parameter copy chains against captured outer call arguments and anchors
 //   (`Leaf`, `Nested`, `Compare`).
 
-use analysis/algebra_values.omg as av;
+use analysis/algebra_values.omg;
 use {operation_evidence}/foreign_return.omg as evidence;
 
 public const BIND_ALL_ONES_U64: u64 = 0xFFFFFFFFFFFFFFFFu64;
@@ -110,8 +110,8 @@ public data BindingRegister [copy] {
     has_producer: bool8;
     producer_index: u32;
     has_entry_range: bool8;
-    entry_min: |av|::Signed128;
-    entry_max: |av|::Signed128;
+    entry_min: |algebra_values|::Signed128;
+    entry_max: |algebra_values|::Signed128;
 }
 
 public data ScalarCallInput [copy] {
@@ -122,8 +122,8 @@ public data ScalarCallInput [copy] {
 
 public data CarrierBoundsResult [copy] {
     found: bool8;
-    low: |av|::Signed128;
-    high: |av|::Signed128;
+    low: |algebra_values|::Signed128;
+    high: |algebra_values|::Signed128;
 }
 
 public data ArgumentAnchor [copy] {
@@ -311,20 +311,20 @@ machine copy_ops_to_slice_loop(
     offset: u64,
     byte_length: u64,
     destination: @mutable [u64],
-    dst_count: @mutable u64
+    destination_count: @mutable u64
 ) -> bool8
     requires offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: bool8 = match offset < byte_length {
         true -> {
-            let src_index: u64 = start +% offset;
-            let dst_index: u64 = $dst_count;
-            match src_index < pool.length && dst_index < destination.length {
+            let source_index: u64 = start +% offset;
+            let destination_index: u64 = $destination_count;
+            match source_index < pool.length && destination_index < destination.length {
                 true -> {
-                    destination[dst_index] = pool[src_index];
-                    $dst_count = dst_index + 1u64;
-                    copy_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count)
+                    destination[destination_index] = pool[source_index];
+                    $destination_count = destination_index + 1u64;
+                    copy_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, destination_count)
                 },
                 false -> false
             }
@@ -340,30 +340,30 @@ machine append_unique_ops_to_slice_loop(
     offset: u64,
     byte_length: u64,
     destination: @mutable [u64],
-    dst_count: @mutable u64
+    destination_count: @mutable u64
 ) -> bool8
     requires offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: bool8 = match offset < byte_length {
         true -> {
-            let src_index: u64 = start +% offset;
-            match src_index < pool.length {
+            let source_index: u64 = start +% offset;
+            match source_index < pool.length {
                 true -> {
-                    let op_value: u64 = pool[src_index];
-                    let current_count: u64 = $dst_count;
+                    let operation_value: u64 = pool[source_index];
+                    let current_count: u64 = $destination_count;
                     let already_present: bool8 = match current_count <= destination.length {
-                        true -> contains_u64_loop(@destination[..], 0u64, current_count, op_value),
+                        true -> contains_u64_loop(@destination[..], 0u64, current_count, operation_value),
                         false -> true
                     };
                     match already_present {
-                        true -> append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count),
+                        true -> append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, destination_count),
                         false ->
                             match current_count < destination.length {
                                 true -> {
-                                    destination[current_count] = op_value;
-                                    $dst_count = current_count + 1u64;
-                                    append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count)
+                                    destination[current_count] = operation_value;
+                                    $destination_count = current_count + 1u64;
+                                    append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, destination_count)
                                 },
                                 false -> false
                             }
@@ -380,9 +380,9 @@ machine append_unique_ops_to_slice_loop(
 machine append_region_ops_to_slice_loop(
     region: @[BindingSite],
     site_index: u64,
-    region_ops: @[u64],
+    region_operations: @[u64],
     destination: @mutable [u64],
-    dst_count: @mutable u64
+    destination_count: @mutable u64
 ) -> bool8
     requires site_index <= region.length
     terminates by region.length - site_index
@@ -390,9 +390,16 @@ machine append_region_ops_to_slice_loop(
     let outcome: bool8 = match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
-            let ok: bool8 = append_unique_ops_to_slice_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, destination, dst_count);
+            let ok: bool8 = append_unique_ops_to_slice_loop(
+                region_operations,
+                site.operation_start as u64,
+                0u64,
+                site.operation_len as u64,
+                destination,
+                destination_count
+            );
             match ok {
-                true -> append_region_ops_to_slice_loop(region, site_index + 1u64, region_ops, destination, dst_count),
+                true -> append_region_ops_to_slice_loop(region, site_index + 1u64, region_operations, destination, destination_count),
                 false -> false
             }
         },
@@ -539,39 +546,39 @@ machine placement_step_err(
 
 machine verify_ops_provenance_match(
     region: @[BindingSite],
-    region_ops: @[u64],
+    region_operations: @[u64],
     include_own: bool8,
     own_start: u64,
-    own_len: u64,
-    retained_ops: @[u64],
-    row_op_start: u64,
-    row_op_len: u64,
-    expected_ops: @mutable [u64],
-    actual_ops: @mutable [u64]
+    own_length: u64,
+    retained_operations: @[u64],
+    row_operation_start: u64,
+    row_operation_length: u64,
+    expected_operations: @mutable [u64],
+    actual_operations: @mutable [u64]
 ) -> u8 {
     mutable exp_count: u64 = 0u64;
     mutable act_count: u64 = 0u64;
     let ok_own: bool8 = match include_own {
-        true -> copy_ops_to_slice_loop(region_ops, own_start, 0u64, own_len, expected_ops, @mutable exp_count),
+        true -> copy_ops_to_slice_loop(region_operations, own_start, 0u64, own_length, expected_operations, @mutable exp_count),
         false -> true
     };
-    let ok_reg: bool8 = match ok_own {
-        true -> append_region_ops_to_slice_loop(region, 0u64, region_ops, expected_ops, @mutable exp_count),
+    let ok_register: bool8 = match ok_own {
+        true -> append_region_ops_to_slice_loop(region, 0u64, region_operations, expected_operations, @mutable exp_count),
         false -> false
     };
-    let ok_act: bool8 = match ok_reg {
-        true -> copy_ops_to_slice_loop(retained_ops, row_op_start, 0u64, row_op_len, actual_ops, @mutable act_count),
+    let ok_act: bool8 = match ok_register {
+        true -> copy_ops_to_slice_loop(retained_operations, row_operation_start, 0u64, row_operation_length, actual_operations, @mutable act_count),
         false -> false
     };
     let outcome: u8 = match !ok_act {
         true -> BIND_STATUS_CAPACITY,
         false ->
-            match exp_count != act_count || exp_count > expected_ops.length || act_count > actual_ops.length {
+            match exp_count != act_count || exp_count > expected_operations.length || act_count > actual_operations.length {
                 true -> BIND_STATUS_CHANGED_PROVENANCE,
                 false -> {
-                    sort_u64_prefix_loop(expected_ops, 0u64, exp_count);
-                    sort_u64_prefix_loop(actual_ops, 0u64, act_count);
-                    match op_slices_equal_loop(@expected_ops[..], 0u64, @actual_ops[..], 0u64, 0u64, exp_count) {
+                    sort_u64_prefix_loop(expected_operations, 0u64, exp_count);
+                    sort_u64_prefix_loop(actual_operations, 0u64, act_count);
+                    match op_slices_equal_loop(@expected_operations[..], 0u64, @actual_operations[..], 0u64, 0u64, exp_count) {
                         true -> BIND_STATUS_OK,
                         false -> BIND_STATUS_CHANGED_PROVENANCE
                     }
@@ -584,11 +591,11 @@ machine verify_ops_provenance_match(
 machine check_original_placement_row(
     row: RetainedPlacementRow,
     region: @[BindingSite],
-    region_ops: @[u64],
-    retained_ops: @[u64],
+    region_operations: @[u64],
+    retained_operations: @[u64],
     attached: bool8,
-    expected_ops: @mutable [u64],
-    actual_ops: @mutable [u64]
+    expected_operations: @mutable [u64],
+    actual_operations: @mutable [u64]
 ) -> PlacementRowStep {
     let site_index: u64 = find_region_site_by_write_loop(region, 0u64, row.destination_register);
     let outcome: PlacementRowStep = match site_index >= region.length {
@@ -599,16 +606,16 @@ machine check_original_placement_row(
                 true -> placement_step_err(BIND_STATUS_WRONG_OUTPUT_ID),
                 false -> {
                     let own_start: u64 = site.operation_start as u64;
-                    let own_len: u64 = site.operation_len as u64;
+                    let own_length: u64 = site.operation_len as u64;
                     match attached {
                         true -> {
-                            let matches_own: bool8 = (row.operation_len as u64) == own_len && op_slices_equal_loop(
-                                retained_ops,
+                            let matches_own: bool8 = (row.operation_len as u64) == own_length && op_slices_equal_loop(
+                                retained_operations,
                                 row.operation_start as u64,
-                                region_ops,
+                                region_operations,
                                 own_start,
                                 0u64,
-                                own_len
+                                own_length
                             );
                             match matches_own {
                                 true -> placement_step_ok(true),
@@ -618,15 +625,15 @@ machine check_original_placement_row(
                         false -> {
                             let status: u8 = verify_ops_provenance_match(
                                 region,
-                                region_ops,
+                                region_operations,
                                 true,
                                 own_start,
-                                own_len,
-                                retained_ops,
+                                own_length,
+                                retained_operations,
                                 row.operation_start as u64,
                                 row.operation_len as u64,
-                                expected_ops,
-                                actual_ops
+                                expected_operations,
+                                actual_operations
                             );
                             match status == BIND_STATUS_OK {
                                 true -> placement_step_ok(true),
@@ -644,31 +651,31 @@ machine check_original_placement_row(
 machine check_scratch_placement_row(
     row: RetainedPlacementRow,
     region: @[BindingSite],
-    region_ops: @[u64],
-    retained_ops: @[u64],
+    region_operations: @[u64],
+    retained_operations: @[u64],
     largest_input_id: u32,
     attached: bool8,
-    expected_ops: @mutable [u64],
-    actual_ops: @mutable [u64],
+    expected_operations: @mutable [u64],
+    actual_operations: @mutable [u64],
     scratch: @mutable [ScratchAllocation],
     scratch_count: @mutable u64
 ) -> PlacementRowStep {
     let outcome: PlacementRowStep = match row.instruction_id <= largest_input_id {
         true -> placement_step_err(BIND_STATUS_SCRATCH_OVERWRITES_INPUT),
         false -> {
-            let cur_scratch: u64 = $scratch_count;
-            match cur_scratch >= scratch.length {
+            let current_scratch: u64 = $scratch_count;
+            match current_scratch >= scratch.length {
                 true -> placement_step_err(BIND_STATUS_CAPACITY),
                 false -> {
-                    let conflict: u8 = check_scratch_conflict_loop(@scratch[..], 0u64, cur_scratch, row.destination_register, row.instruction_id);
+                    let conflict: u8 = check_scratch_conflict_loop(@scratch[..], 0u64, current_scratch, row.destination_register, row.instruction_id);
                     match conflict != BIND_STATUS_OK {
                         true -> placement_step_err(conflict),
                         false -> {
-                            scratch[cur_scratch] = ScratchAllocation {
+                            scratch[current_scratch] = ScratchAllocation {
                                 register_id: row.destination_register,
                                 instruction_id: row.instruction_id
                             };
-                            $scratch_count = cur_scratch + 1u64;
+                            $scratch_count = current_scratch + 1u64;
                             match attached || row.is_copy {
                                 true ->
                                     match row.operation_len == 0u32 {
@@ -678,15 +685,15 @@ machine check_scratch_placement_row(
                                 false -> {
                                     let status: u8 = verify_ops_provenance_match(
                                         region,
-                                        region_ops,
+                                        region_operations,
                                         false,
                                         0u64,
                                         0u64,
-                                        retained_ops,
+                                        retained_operations,
                                         row.operation_start as u64,
                                         row.operation_len as u64,
-                                        expected_ops,
-                                        actual_ops
+                                        expected_operations,
+                                        actual_operations
                                     );
                                     match status == BIND_STATUS_OK {
                                         true -> placement_step_ok(true),
@@ -705,17 +712,17 @@ machine check_scratch_placement_row(
 
 machine check_placement_rows_loop(
     region: @[BindingSite],
-    region_ops: @[u64],
+    region_operations: @[u64],
     retained: @[RetainedPlacementRow],
-    retained_ops: @[u64],
+    retained_operations: @[u64],
     row_index: u64,
     register_count: u32,
     largest_input_id: u32,
     attached: bool8,
     written_destinations: @mutable [u32],
     written_count: @mutable u64,
-    expected_ops: @mutable [u64],
-    actual_ops: @mutable [u64],
+    expected_operations: @mutable [u64],
+    actual_operations: @mutable [u64],
     scratch: @mutable [ScratchAllocation],
     scratch_count: @mutable u64
 ) -> u8
@@ -725,31 +732,40 @@ machine check_placement_rows_loop(
     let outcome: u8 = match row_index < retained.length {
         true -> {
             let row: RetainedPlacementRow = retained[row_index];
-            let cur_written: u64 = $written_count;
-            let already_written: bool8 = match cur_written <= written_destinations.length {
-                true -> contains_u32_loop(@written_destinations[..], 0u64, cur_written, row.destination_register),
+            let current_written: u64 = $written_count;
+            let already_written: bool8 = match current_written <= written_destinations.length {
+                true -> contains_u32_loop(@written_destinations[..], 0u64, current_written, row.destination_register),
                 false -> true
             };
             match already_written {
                 true -> BIND_STATUS_REPEATED_OUTPUT,
                 false ->
-                    match cur_written >= written_destinations.length {
+                    match current_written >= written_destinations.length {
                         true -> BIND_STATUS_CAPACITY,
                         false -> {
-                            written_destinations[cur_written] = row.destination_register;
-                            $written_count = cur_written + 1u64;
+                            written_destinations[current_written] = row.destination_register;
+                            $written_count = current_written + 1u64;
                             let step: PlacementRowStep = match row.destination_register < register_count {
-                                true -> check_original_placement_row(row, region, region_ops, retained_ops, attached, expected_ops, actual_ops),
+                                true ->
+                                    check_original_placement_row(
+                                        row,
+                                        region,
+                                        region_operations,
+                                        retained_operations,
+                                        attached,
+                                        expected_operations,
+                                        actual_operations
+                                    ),
                                 false ->
                                     check_scratch_placement_row(
                                         row,
                                         region,
-                                        region_ops,
-                                        retained_ops,
+                                        region_operations,
+                                        retained_operations,
                                         largest_input_id,
                                         attached,
-                                        expected_ops,
-                                        actual_ops,
+                                        expected_operations,
+                                        actual_operations,
                                         scratch,
                                         scratch_count
                                     )
@@ -758,17 +774,17 @@ machine check_placement_rows_loop(
                                 true ->
                                     check_placement_rows_loop(
                                         region,
-                                        region_ops,
+                                        region_operations,
                                         retained,
-                                        retained_ops,
+                                        retained_operations,
                                         row_index + 1u64,
                                         register_count,
                                         largest_input_id,
                                         step.next_attached,
                                         written_destinations,
                                         written_count,
-                                        expected_ops,
-                                        actual_ops,
+                                        expected_operations,
+                                        actual_operations,
                                         scratch,
                                         scratch_count
                                     ),
@@ -970,8 +986,8 @@ public machine copied_zero(
 }
 
 machine s128_eq(
-    left: |av|::Signed128,
-    right: |av|::Signed128
+    left: |algebra_values|::Signed128,
+    right: |algebra_values|::Signed128
 ) -> bool8 {
     left.high == right.high && left.low == right.low
 }
@@ -986,18 +1002,18 @@ machine unsigned_mask_u64(
 }
 
 machine s128_range_le(
-    a_low: |av|::Signed128,
-    a_high: |av|::Signed128,
-    b_low: |av|::Signed128,
-    b_high: |av|::Signed128
+    a_low: |algebra_values|::Signed128,
+    a_high: |algebra_values|::Signed128,
+    b_low: |algebra_values|::Signed128,
+    b_high: |algebra_values|::Signed128
 ) -> bool8 {
-    let cmp_low: i8 = |av|::s128_cmp(a_low, b_low);
+    let cmp_low: i8 = |algebra_values|::s128_cmp(a_low, b_low);
     let outcome: bool8 = match cmp_low < 0i8 {
         true -> true,
         false ->
             match cmp_low > 0i8 {
                 true -> false,
-                false -> |av|::s128_cmp(a_high, b_high) <= 0i8
+                false -> |algebra_values|::s128_cmp(a_high, b_high) <= 0i8
             }
     };
     outcome
@@ -1013,8 +1029,8 @@ machine and_operand_bound(
 ) -> CarrierBoundsResult {
     let none_res: CarrierBoundsResult = CarrierBoundsResult {
         found: false,
-        low: |av|::s128_zero(),
-        high: |av|::s128_zero()
+        low: |algebra_values|::s128_zero(),
+        high: |algebra_values|::s128_zero()
     };
     let reg_index: u64 = input_reg as u64;
     let outcome: CarrierBoundsResult = match reg_index >= registers.length {
@@ -1025,14 +1041,19 @@ machine and_operand_bound(
                 true -> none_res,
                 false ->
                     match copied_zero(input_reg, expected_class, producer_pos, depth_left, registers, rows) {
-                        true -> CarrierBoundsResult { found: true, low: |av|::s128_zero(), high: |av|::s128_zero() },
+                        true -> CarrierBoundsResult {
+                                found: true,
+                                low: |algebra_values|::s128_zero(),
+                                high: |algebra_values|::s128_zero()
+                            },
                         false -> {
                             let width: u64 = operand.unsigned_width as u64;
                             match width >= 1u64 && width < 64u64 {
-                                true -> CarrierBoundsResult {
+                                true ->
+                                    CarrierBoundsResult {
                                         found: true,
-                                        low: |av|::s128_zero(),
-                                        high: |av|::s128_from_u64(unsigned_mask_u64(width))
+                                        low: |algebra_values|::s128_zero(),
+                                        high: |algebra_values|::s128_from_u64(unsigned_mask_u64(width))
                                     },
                                 false -> none_res
                             }
@@ -1048,26 +1069,26 @@ machine apply_carrier_frame(
     frame: CarrierFrame,
     prior: CarrierBoundsResult
 ) -> CarrierBoundsResult {
-    let none_res: CarrierBoundsResult = CarrierBoundsResult {
+    let absent_result: CarrierBoundsResult = CarrierBoundsResult {
         found: false,
-        low: |av|::s128_zero(),
-        high: |av|::s128_zero()
+        low: |algebra_values|::s128_zero(),
+        high: |algebra_values|::s128_zero()
     };
     let width: u64 = frame.unsigned_width as u64;
     let outcome: CarrierBoundsResult = match width >= 1u64 && width < 64u64 {
         true -> {
             let mask_u64: u64 = unsigned_mask_u64(width);
-            let max_s128: |av|::Signed128 = |av|::s128_from_u64(mask_u64);
-            let zero_s128: |av|::Signed128 = |av|::s128_zero();
+            let max_s128: |algebra_values|::Signed128 = |algebra_values|::s128_from_u64(mask_u64);
+            let zero_s128: |algebra_values|::Signed128 = |algebra_values|::s128_zero();
             match prior.found {
                 true ->
                     match s128_eq(prior.low, prior.high) {
                         true -> {
-                            let masked: |av|::Signed128 = |av|::s128_from_u64(prior.low.low & mask_u64);
+                            let masked: |algebra_values|::Signed128 = |algebra_values|::s128_from_u64(prior.low.low & mask_u64);
                             CarrierBoundsResult { found: true, low: masked, high: masked }
                         },
                         false ->
-                            match |av|::s128_cmp(prior.low, zero_s128) >= 0i8 && |av|::s128_cmp(prior.high, max_s128) <= 0i8 {
+                            match |algebra_values|::s128_cmp(prior.low, zero_s128) >= 0i8 && |algebra_values|::s128_cmp(prior.high, max_s128) <= 0i8 {
                                 true -> prior,
                                 false -> CarrierBoundsResult { found: true, low: zero_s128, high: max_s128 }
                             }
@@ -1081,24 +1102,27 @@ machine apply_carrier_frame(
                     let amount: u8 = frame.shift_amount;
                     match amount >= 1u8 && amount < 64u8 {
                         true -> {
-                            let zero_s128: |av|::Signed128 = |av|::s128_zero();
-                            let max_u64_s128: |av|::Signed128 = |av|::s128_from_u64(BIND_ALL_ONES_U64);
-                            let in_u64_range: bool8 = prior.found && |av|::s128_cmp(prior.low, zero_s128) >= 0i8 && |av|::s128_cmp(prior.high, max_u64_s128) <= 0i8;
-                            let base_low: |av|::Signed128 = match in_u64_range {
+                            let zero_s128: |algebra_values|::Signed128 = |algebra_values|::s128_zero();
+                            let max_u64_s128: |algebra_values|::Signed128 = |algebra_values|::s128_from_u64(BIND_ALL_ONES_U64);
+                            let in_u64_range: bool8 = prior.found && |algebra_values|::s128_cmp(prior.low, zero_s128) >= 0i8 && |algebra_values|::s128_cmp(
+                                prior.high,
+                                max_u64_s128
+                            ) <= 0i8;
+                            let base_low: |algebra_values|::Signed128 = match in_u64_range {
                                 true -> prior.low,
                                 false -> zero_s128
                             };
-                            let base_high: |av|::Signed128 = match in_u64_range {
+                            let base_high: |algebra_values|::Signed128 = match in_u64_range {
                                 true -> prior.high,
                                 false -> max_u64_s128
                             };
                             CarrierBoundsResult {
                                 found: true,
-                                low: |av|::s128_shr_signed(base_low, amount),
-                                high: |av|::s128_shr_signed(base_high, amount)
+                                low: |algebra_values|::s128_shr_signed(base_low, amount),
+                                high: |algebra_values|::s128_shr_signed(base_high, amount)
                             }
                         },
-                        false -> none_res
+                        false -> absent_result
                     }
                 },
                 false ->
@@ -1107,33 +1131,33 @@ machine apply_carrier_frame(
                             let amount: u8 = frame.shift_amount;
                             match amount >= 1u8 && amount < 64u8 {
                                 true -> {
-                                    let min_i64_s128: |av|::Signed128 = |av|::s128_from_i64_bits(0x8000000000000000u64);
-                                    let max_i64_s128: |av|::Signed128 = |av|::s128_from_i64_bits(0x7FFFFFFFFFFFFFFFu64);
-                                    let in_i64_range: bool8 = prior.found && |av|::s128_cmp(prior.low, min_i64_s128) >= 0i8 && |av|::s128_cmp(
+                                    let min_i64_s128: |algebra_values|::Signed128 = |algebra_values|::s128_from_i64_bits(0x8000000000000000u64);
+                                    let max_i64_s128: |algebra_values|::Signed128 = |algebra_values|::s128_from_i64_bits(0x7FFFFFFFFFFFFFFFu64);
+                                    let in_i64_range: bool8 = prior.found && |algebra_values|::s128_cmp(prior.low, min_i64_s128) >= 0i8 && |algebra_values|::s128_cmp(
                                         prior.high,
                                         max_i64_s128
                                     ) <= 0i8;
-                                    let base_low: |av|::Signed128 = match in_i64_range {
+                                    let base_low: |algebra_values|::Signed128 = match in_i64_range {
                                         true -> prior.low,
                                         false -> min_i64_s128
                                     };
-                                    let base_high: |av|::Signed128 = match in_i64_range {
+                                    let base_high: |algebra_values|::Signed128 = match in_i64_range {
                                         true -> prior.high,
                                         false -> max_i64_s128
                                     };
                                     CarrierBoundsResult {
                                         found: true,
-                                        low: |av|::s128_shr_signed(base_low, amount),
-                                        high: |av|::s128_shr_signed(base_high, amount)
+                                        low: |algebra_values|::s128_shr_signed(base_low, amount),
+                                        high: |algebra_values|::s128_shr_signed(base_high, amount)
                                     }
                                 },
-                                false -> none_res
+                                false -> absent_result
                             }
                         },
                         false ->
                             match frame.site_kind == BIND_SITE_COPY_I64 {
                                 true -> prior,
-                                false -> none_res
+                                false -> absent_result
                             }
                     }
             }
@@ -1171,8 +1195,8 @@ machine carrier_none(
 ) -> CarrierBoundsResult {
     CarrierBoundsResult {
         found: false,
-        low: |av|::s128_zero(),
-        high: |av|::s128_zero()
+        low: |algebra_values|::s128_zero(),
+        high: |algebra_values|::s128_zero()
     }
 }
 
@@ -1188,12 +1212,12 @@ machine carrier_step_leaf(
 }
 
 machine carrier_step_descend(
-    next_reg: u32,
+    next_register: u32,
     frame: CarrierFrame
 ) -> CarrierDescendStep {
     CarrierDescendStep {
         descend: true,
-        next_reg: next_reg,
+        next_reg: next_register,
         frame: frame,
         leaf: carrier_none()
     }
@@ -1239,25 +1263,27 @@ machine carrier_sign_extend_leaf(
     site_kind: u8
 ) -> CarrierBoundsResult {
     let outcome: CarrierBoundsResult = match site_kind == BIND_SITE_SIGN_EXTEND_I8 {
-        true -> CarrierBoundsResult {
+        true ->
+            CarrierBoundsResult {
                 found: true,
-                low: |av|::s128_from_i64_bits(0xFFFFFFFFFFFFFF80u64),
-                high: |av|::s128_from_u64(127u64)
+                low: |algebra_values|::s128_from_i64_bits(0xFFFFFFFFFFFFFF80u64),
+                high: |algebra_values|::s128_from_u64(127u64)
             },
         false ->
             match site_kind == BIND_SITE_SIGN_EXTEND_I16 {
-                true -> CarrierBoundsResult {
+                true ->
+                    CarrierBoundsResult {
                         found: true,
-                        low: |av|::s128_from_i64_bits(0xFFFFFFFFFFFF8000u64),
-                        high: |av|::s128_from_u64(32767u64)
+                        low: |algebra_values|::s128_from_i64_bits(0xFFFFFFFFFFFF8000u64),
+                        high: |algebra_values|::s128_from_u64(32767u64)
                     },
                 false ->
                     match site_kind == BIND_SITE_SIGN_EXTEND_I32 {
                         true ->
                             CarrierBoundsResult {
                                 found: true,
-                                low: |av|::s128_from_i64_bits(0xFFFFFFFF80000000u64),
-                                high: |av|::s128_from_u64(2147483647u64)
+                                low: |algebra_values|::s128_from_i64_bits(0xFFFFFFFF80000000u64),
+                                high: |algebra_values|::s128_from_u64(2147483647u64)
                             },
                         false -> carrier_none()
                     }
@@ -1268,7 +1294,7 @@ machine carrier_sign_extend_leaf(
 
 machine step_carrier_unary_signed(
     site: BindingSite,
-    parent_reg_id: u32,
+    parent_register_id: u32,
     earlier: bool8,
     has_room: bool8
 ) -> CarrierDescendStep {
@@ -1282,7 +1308,15 @@ machine step_carrier_unary_signed(
                     let is_shift_or_copy: bool8 = site.kind == BIND_SITE_COPY_I64 || ((site.kind == BIND_SITE_SHR_U64_IMM || site.kind == BIND_SITE_SHR_I64_IMM)
                         && site.shift_amount >= 1u8 && site.shift_amount < 64u8);
                     match is_shift_or_copy && has_room {
-                        true -> carrier_step_descend(parent_reg_id, CarrierFrame { site_kind: site.kind, shift_amount: site.shift_amount, unsigned_width: 0u8 }),
+                        true ->
+                            carrier_step_descend(
+                                parent_register_id,
+                                CarrierFrame {
+                                    site_kind: site.kind,
+                                    shift_amount: site.shift_amount,
+                                    unsigned_width: 0u8
+                                }
+                            ),
                         false -> carrier_step_leaf(carrier_none())
                     }
                 }
@@ -1323,7 +1357,11 @@ machine step_carrier_unary(
                                     ),
                                 false -> {
                                     let mask_u64: u64 = unsigned_mask_u64(register.unsigned_width as u64);
-                                    carrier_step_leaf(CarrierBoundsResult { found: true, low: |av|::s128_zero(), high: |av|::s128_from_u64(mask_u64) })
+                                    carrier_step_leaf(CarrierBoundsResult {
+                                        found: true,
+                                        low: |algebra_values|::s128_zero(),
+                                        high: |algebra_values|::s128_from_u64(mask_u64)
+                                    })
                                 }
                             },
                         false -> step_carrier_unary_signed(site, parent_reg_id, earlier, has_room)
@@ -1349,7 +1387,7 @@ machine step_carrier_register(
         false ->
             match register.has_literal {
                 true -> {
-                    let lit: |av|::Signed128 = |av|::s128_from_u64(register.literal_bits);
+                    let lit: |algebra_values|::Signed128 = |algebra_values|::s128_from_u64(register.literal_bits);
                     carrier_step_leaf(CarrierBoundsResult { found: true, low: lit, high: lit })
                 },
                 false ->
@@ -1434,20 +1472,20 @@ public machine carrier_bounds_slice(
 
 machine all_copies_with_op_loop(
     rows: @[BindingSite],
-    row_ops: @[u64],
+    row_operations: @[u64],
     cursor: u64,
     end: u64,
-    expected_op: u64
+    expected_operation: u64
 ) -> bool8
     requires cursor <= end
     terminates by end - cursor
 {
     let outcome: bool8 = match cursor < end {
         true ->
-            match cursor < rows.length && cursor < row_ops.length {
+            match cursor < rows.length && cursor < row_operations.length {
                 true ->
-                    match rows[cursor].kind == BIND_SITE_COPY_I64 && row_ops[cursor] == expected_op {
-                        true -> all_copies_with_op_loop(rows, row_ops, cursor + 1u64, end, expected_op),
+                    match rows[cursor].kind == BIND_SITE_COPY_I64 && row_operations[cursor] == expected_operation {
+                        true -> all_copies_with_op_loop(rows, row_operations, cursor + 1u64, end, expected_operation),
                         false -> false
                     },
                 false -> false
@@ -1464,19 +1502,19 @@ machine anchor_matches_compare(
     abs_end: u64,
     destination: u32,
     rows: @[BindingSite],
-    row_single_op: @[u64]
+    row_single_operation: @[u64]
 ) -> bool8 {
-    let outcome: bool8 = match abs_offset < row_single_op.length && abs_end < rows.length && abs_end < row_single_op.length && abs_start <= abs_end {
+    let outcome: bool8 = match abs_offset < row_single_operation.length && abs_end < rows.length && abs_end < row_single_operation.length && abs_start <= abs_end {
         false -> false,
         true -> {
             let compare: BindingSite = rows[abs_end];
-            let expected_op: u64 = row_single_op[abs_offset];
+            let expected_operation: u64 = row_single_operation[abs_offset];
             let kind_ok: bool8 = match anchor.kind == ANCHOR_COMPARE_ZERO {
                 true -> compare.kind == BIND_SITE_COMPARE_ZERO,
                 false -> anchor.kind == ANCHOR_COMPARE_IMM && compare.kind == BIND_SITE_COMPARE_IMM && compare.compare_imm == anchor.compare_imm
             };
-            match kind_ok && compare.read_count == 1u8 && compare.read0 == destination && row_single_op[abs_end] == expected_op {
-                true -> all_copies_with_op_loop(rows, row_single_op, abs_start, abs_end, expected_op),
+            match kind_ok && compare.read_count == 1u8 && compare.read0 == destination && row_single_operation[abs_end] == expected_operation {
+                true -> all_copies_with_op_loop(rows, row_single_operation, abs_start, abs_end, expected_operation),
                 false -> false
             }
         }
@@ -1569,44 +1607,44 @@ machine saturating_inc_u64(
 }
 
 machine forwarded_slot_agrees(
-    arg_slot: ForwardedArgumentSlot,
+    argument_slot: ForwardedArgumentSlot,
     row: BindingSite,
-    def_row: BindingSite,
-    result_meta: RegisterOriginMeta,
-    incoming_meta: RegisterOriginMeta,
-    parent_meta: RegisterOriginMeta
+    definition_row: BindingSite,
+    result_metadata: RegisterOriginMeta,
+    incoming_metadata: RegisterOriginMeta,
+    parent_metadata: RegisterOriginMeta
 ) -> bool8 {
-    result_meta.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT && result_meta.origin_instruction == row.instruction_id && result_meta.origin_value == arg_slot.formal_value
-        && incoming_meta.origin_value == arg_slot.actual_value && incoming_meta.origin_parameter_index == arg_slot.parameter_index && incoming_meta.has_def_param_slot
-        && incoming_meta.def_param_slot == arg_slot.parameter_index && parent_meta.has_def_param_slot && parent_meta.def_param_slot == arg_slot.parameter_index
-        && parent_meta.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT && parent_meta.origin_instruction == def_row.instruction_id && parent_meta.origin_value == arg_slot.actual_value
-        && parent_meta.has_source_value_op && parent_meta.source_value_op == arg_slot.actual_value && incoming_meta.class_id == result_meta.class_id
-        && parent_meta.class_id == result_meta.class_id && incoming_meta.scalar_type_tag == arg_slot.scalar_type_tag && parent_meta.scalar_type_tag == arg_slot.scalar_type_tag
-        && result_meta.scalar_type_tag == arg_slot.scalar_type_tag
+    result_metadata.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT && result_metadata.origin_instruction == row.instruction_id && result_metadata.origin_value == argument_slot.formal_value
+        && incoming_metadata.origin_value == argument_slot.actual_value && incoming_metadata.origin_parameter_index == argument_slot.parameter_index
+        && incoming_metadata.has_def_param_slot && incoming_metadata.def_param_slot == argument_slot.parameter_index && parent_metadata.has_def_param_slot
+        && parent_metadata.def_param_slot == argument_slot.parameter_index && parent_metadata.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT && parent_metadata.origin_instruction == definition_row.instruction_id
+        && parent_metadata.origin_value == argument_slot.actual_value && parent_metadata.has_source_value_op && parent_metadata.source_value_op == argument_slot.actual_value
+        && incoming_metadata.class_id == result_metadata.class_id && parent_metadata.class_id == result_metadata.class_id && incoming_metadata.scalar_type_tag == argument_slot.scalar_type_tag
+        && parent_metadata.scalar_type_tag == argument_slot.scalar_type_tag && result_metadata.scalar_type_tag == argument_slot.scalar_type_tag
 }
 
 machine record_forwarded_slot_observation(
-    slot_pos: u64,
+    slot_position: u64,
     block_start: u64,
-    body_len: u64,
+    body_length: u64,
     offset: u64,
     row: BindingSite,
-    def_row: BindingSite,
-    result_meta: RegisterOriginMeta,
-    incoming_meta: RegisterOriginMeta,
-    parent_meta: RegisterOriginMeta,
+    definition_row: BindingSite,
+    result_metadata: RegisterOriginMeta,
+    incoming_metadata: RegisterOriginMeta,
+    parent_metadata: RegisterOriginMeta,
     rows: @[BindingSite],
-    row_single_op: @[u64],
+    row_single_operation: @[u64],
     slots: @mutable [ForwardedArgumentSlot],
     unresolved: @mutable u64,
     unresolved_disagreements: @mutable u64,
     disagreements: @mutable u64
 )
-    requires slot_pos < slots.length
+    requires slot_position < slots.length
 {
-    let arg_slot: ForwardedArgumentSlot = slots[slot_pos];
-    let agrees: bool8 = forwarded_slot_agrees(arg_slot, row, def_row, result_meta, incoming_meta, parent_meta);
-    let identified: bool8 = anchor_identifies(arg_slot.anchor, block_start, body_len, offset, row.write0, rows, row_single_op);
+    let argument_slot: ForwardedArgumentSlot = slots[slot_position];
+    let agrees: bool8 = forwarded_slot_agrees(argument_slot, row, definition_row, result_metadata, incoming_metadata, parent_metadata);
+    let identified: bool8 = anchor_identifies(argument_slot.anchor, block_start, body_length, offset, row.write0, rows, row_single_operation);
     match !identified {
         true -> {
             $unresolved = saturating_inc_u64($unresolved);
@@ -1620,8 +1658,8 @@ machine record_forwarded_slot_observation(
         false ->
             match agrees {
                 true -> {
-                    slots[slot_pos].observations = match arg_slot.observations < 4294967295u32 {
-                        true -> arg_slot.observations + 1u32,
+                    slots[slot_position].observations = match argument_slot.observations < 4294967295u32 {
+                        true -> argument_slot.observations + 1u32,
                         false -> 4294967295u32
                     };
                 },
@@ -2105,13 +2143,13 @@ machine walk_foreign_return_chain(
 
 machine matches_foreign_call(
     call: BindingSite,
-    region_ops: @[u64],
+    region_operations: @[u64],
     operation_id: u64
 ) -> bool8 {
     let start: u64 = call.operation_start as u64;
-    transition call.kind == BIND_SITE_NORMALIZED_FOREIGN_CALL && call.operation_len == 1u32 && start < region_ops.length {
+    transition call.kind == BIND_SITE_NORMALIZED_FOREIGN_CALL && call.operation_len == 1u32 && start < region_operations.length {
         false -> false,
-        true -> region_ops[start] == operation_id
+        true -> region_operations[start] == operation_id
     }
 }
 
@@ -2323,13 +2361,13 @@ public machine validate_foreign_wrapper_export(
                     || input.scalar_param_count > 8u64 || input.param_ordinal > 8u64 {
                 true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_UNSUPPORTED_ABI),
                 false -> {
-                    let arg_index: u64 = input.scalar_param_count + input.param_ordinal;
-                    let arch_supported: bool8 = (input.architecture == FOREIGN_ARCH_X86_64 && arg_index < 6u64) || (input.architecture == FOREIGN_ARCH_AARCH64
-                        && arg_index < 8u64);
+                    let argument_index: u64 = input.scalar_param_count + input.param_ordinal;
+                    let arch_supported: bool8 = (input.architecture == FOREIGN_ARCH_X86_64 && argument_index < 6u64) || (input.architecture == FOREIGN_ARCH_AARCH64
+                        && argument_index < 8u64);
                     match !arch_supported {
                         true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_UNSUPPORTED_ABI),
                         false -> {
-                            let view: u32 = foreign_wrapper_argument_view(input.architecture, arg_index);
+                            let view: u32 = foreign_wrapper_argument_view(input.architecture, argument_index);
                             ForeignWrapperExportResult {
                                 status: BIND_STATUS_OK,
                                 export: ForeignExportSpec {

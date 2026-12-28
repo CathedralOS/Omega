@@ -16,7 +16,7 @@ fn data_slot_import_relocations_emit_exact_general_rela_rows() {
         let mut image = crate::image_elf::test_support::import_image(target, 8, 2);
         image.memory.data = vec![0; 16];
         text_entry(&mut image, 0);
-        let sym = versioned_import(
+        let symbol = versioned_import(
             &mut image,
             "__omega_data_sym",
             b"libdata.so",
@@ -32,7 +32,7 @@ fn data_slot_import_relocations_emit_exact_general_rela_rows() {
                 section: FinalImageSection::Data,
                 offset: 8,
                 byte_width: 8,
-                symbol_handle: sym,
+                symbol_handle: symbol,
                 addend: 12,
                 kind: RelocationKind::Absolute64,
             });
@@ -90,7 +90,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
 
     let mut unaligned_data = crate::image_elf::test_support::import_image(target, 8, 1);
     unaligned_data.memory.data = vec![0; 16];
-    let sym = versioned_import(
+    let symbol = versioned_import(
         &mut unaligned_data,
         "__omega_unaligned",
         b"liba.so",
@@ -106,7 +106,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
             section: FinalImageSection::Data,
             offset: 4,
             byte_width: 8,
-            symbol_handle: sym,
+            symbol_handle: symbol,
             addend: 0,
             kind: RelocationKind::Absolute64,
         });

@@ -2,13 +2,13 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
-use dispatch_subjects.omg as ds;
-use pattern_rows.omg as pr;
+use dispatch_subjects.omg;
+use pattern_rows.omg;
 
 public data Trap {}
 
@@ -31,13 +31,13 @@ machine assert_true(
 }
 
 machine expect_row(
-    result: |pr|::ParsedRow,
+    result: |pattern_rows|::ParsedRow,
     expected_guard: |relocation|::PageHandle
 ) -> |relocation|::PageHandleSpan
     crashes? Trap
 {
     let outcome: |relocation|::PageHandleSpan = match result {
-        |pr|::ParsedRow::Parsed { patterns, guard } -> {
+        |pattern_rows|::ParsedRow::Parsed { patterns, guard } -> {
             assert_true(guard.arena_index == expected_guard.arena_index && guard.generation == expected_guard.generation);
             patterns
         },
@@ -55,8 +55,8 @@ public machine test_nested_match_pattern_spans()
     let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 2u32 };
     let inner: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 };
     let pending: [|control_flow|::DispatchPattern; 3] = [
-        |pr|::value_pattern(outer),
-        |pr|::value_pattern(|relocation|::PageHandle { .. }),
+        |pattern_rows|::value_pattern(outer),
+        |pattern_rows|::value_pattern(|relocation|::PageHandle { .. }),
         |control_flow|::DispatchPattern {
             capture: inner,
             pattern: |values|::MatchPattern::Destructure {
@@ -75,23 +75,23 @@ public machine test_nested_match_pattern_spans()
     let absent: |relocation|::PageHandle = |relocation|::PageHandle { .. };
     let kinds: [u8; 3] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN
     ];
-    mutable entries: [|pr|::BindingSubjectEntry; 1];
+    mutable entries: [|pattern_rows|::BindingSubjectEntry; 1];
     let nested: |relocation|::PageHandleSpan = expect_row(
-        |pr|::finish_match_row("", @kinds[..], 1u64, @pending[2u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 5u32),
+        |pattern_rows|::finish_match_row("", @kinds[..], 1u64, @pending[2u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 5u32),
         absent
     );
     assert_true(nested.start.arena_index == 1u32 && nested.start.generation == 5u32 && nested.count == 1u32);
     let tuple: |relocation|::PageHandleSpan = expect_row(
-        |pr|::finish_match_row("", @kinds[..], 2u64, @pending[0u64..2u64], @entries[..0u64], guard, @mutable page[..], 1u32, 5u32),
+        |pattern_rows|::finish_match_row("", @kinds[..], 2u64, @pending[0u64..2u64], @entries[..0u64], guard, @mutable page[..], 1u32, 5u32),
         guard
     );
     assert_true(tuple.start.arena_index == 2u32 && tuple.start.generation == 5u32 && tuple.count == 2u32);
     // A whole-row wildcard consumes no space even on a full page.
     let fallback: |relocation|::PageHandleSpan = expect_row(
-        |pr|::finish_match_row("", @kinds[1u64..2u64], 2u64, @pending[1u64..2u64], @entries[..0u64], guard, @mutable page[..], 3u32, 5u32),
+        |pattern_rows|::finish_match_row("", @kinds[1u64..2u64], 2u64, @pending[1u64..2u64], @entries[..0u64], guard, @mutable page[..], 3u32, 5u32),
         guard
     );
     assert_true(fallback.start.arena_index == 0u32 && fallback.start.generation == 0u32 && fallback.count == 0u32);
@@ -124,10 +124,10 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     let left: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
     let right: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let absent: |relocation|::PageHandle = |relocation|::PageHandle { .. };
-    let kinds: [u8; 2] = [|delimiters|::LEFT_PAREN, |cm|::KIND_IDENTIFIER];
+    let kinds: [u8; 2] = [|delimiters|::LEFT_PAREN, |compact|::KIND_IDENTIFIER];
     let components: [|control_flow|::DispatchPattern; 3] = [
-        |pr|::value_pattern(left),
-        |pr|::value_pattern(absent),
+        |pattern_rows|::value_pattern(left),
+        |pattern_rows|::value_pattern(absent),
         |control_flow|::DispatchPattern {
             capture: right,
             pattern: |values|::MatchPattern::Destructure {
@@ -138,22 +138,32 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
             }
         }
     ];
-    let entries: [|pr|::BindingSubjectEntry; 2] = [
-        |pr|::BindingSubjectEntry {
+    let entries: [|pattern_rows|::BindingSubjectEntry; 2] = [
+        |pattern_rows|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 0u32, end: 4u32 },
+            name: |compact|::TokenSpan { start: 0u32, end: 4u32 },
             subject: left
         },
-        |pr|::BindingSubjectEntry {
+        |pattern_rows|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 5u32, end: 9u32 },
+            name: |compact|::TokenSpan { start: 5u32, end: 9u32 },
             subject: right
         }
     ];
     mutable page: [|values|::MatchPattern; 2];
-    let single: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[1u64..], 0u64, @components[..1u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    let single: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[1u64..],
+        0u64,
+        @components[..1u64],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
     assert_true(expect_row(single, left).count == 0u32);
-    let extra_guard: |pr|::ParsedRow = |pr|::finish_match_row(
+    let extra_guard: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
         "",
         @kinds[1u64..],
         0u64,
@@ -164,16 +174,56 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
         0u32,
         4u32
     );
-    assert_true(extra_guard in |pr|::ParsedRow::ExpectedTransitionPattern);
-    let anonymous: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 0u64, @components[..2u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
-    assert_true(anonymous in |pr|::ParsedRow::SubjectlessTuple);
-    let short: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[1u64..2u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
-    assert_true(short in |pr|::ParsedRow::ArityMismatch);
-    let long: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[..], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
-    assert_true(long in |pr|::ParsedRow::ExcessComponent);
-    let selector: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[1u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
-    assert_true(selector in |pr|::ParsedRow::TupleProofSelector);
-    let duplicate: |pr|::ParsedRow = |pr|::finish_match_row(
+    assert_true(extra_guard in |pattern_rows|::ParsedRow::ExpectedTransitionPattern);
+    let anonymous: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[..],
+        0u64,
+        @components[..2u64],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
+    assert_true(anonymous in |pattern_rows|::ParsedRow::SubjectlessTuple);
+    let short: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[..],
+        2u64,
+        @components[1u64..2u64],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
+    assert_true(short in |pattern_rows|::ParsedRow::ArityMismatch);
+    let long: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[..],
+        2u64,
+        @components[..],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
+    assert_true(long in |pattern_rows|::ParsedRow::ExcessComponent);
+    let selector: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[..],
+        2u64,
+        @components[1u64..],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
+    assert_true(selector in |pattern_rows|::ParsedRow::TupleProofSelector);
+    let duplicate: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
         "item item",
         @kinds[..],
         2u64,
@@ -186,12 +236,22 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     );
     assert_true(
         match duplicate {
-            |pr|::ParsedRow::DuplicateBinding { name } -> name.start == 5u32 && name.end == 9u32,
+            |pattern_rows|::ParsedRow::DuplicateBinding { name } -> name.start == 5u32 && name.end == 9u32,
             _ -> false
         }
     );
-    let full: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[..2u64], @entries[..0u64], absent, @mutable page[..], 1u32, 4u32);
-    assert_true(full in |pr|::ParsedRow::Full);
+    let full: |pattern_rows|::ParsedRow = |pattern_rows|::finish_match_row(
+        "",
+        @kinds[..],
+        2u64,
+        @components[..2u64],
+        @entries[..0u64],
+        absent,
+        @mutable page[..],
+        1u32,
+        4u32
+    );
+    assert_true(full in |pattern_rows|::ParsedRow::Full);
     assert_true((page[0] in |values|::MatchPattern::Wildcard) && (page[1] in |values|::MatchPattern::Wildcard));
 }
 
@@ -201,37 +261,37 @@ public machine test_dispatch_row_routing()
 {
     // (ready(status, count)), next
     let guard: [u8; 11] = [
-        |cm|::KIND_WHITESPACE,
+        |compact|::KIND_WHITESPACE,
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
         |delimiters|::RIGHT_PAREN,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER
+        |compact|::KIND_IDENTIFIER
     ];
     let value: |values|::MatchPattern = |values|::MatchPattern::Value { value: |relocation|::PageHandle { arena_index: 1u32,.. } };
     let destructure: |values|::MatchPattern = |values|::MatchPattern::Destructure {
         pattern: |values|::TableDestructurePattern { has_rest: true, .. }
     };
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[..], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], value) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], destructure) == |pr|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], value) == |pr|::ROW_PATH_SINGLE_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], value) == |pr|::ROW_PATH_MULTI_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], destructure) == |pr|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], value) == |pr|::ROW_PATH_TUPLE_PATTERN);
-    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], value) == |pr|::ROW_PATH_SINGLE_VALUE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[..], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_TUPLE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], value) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], value) == |pattern_rows|::ROW_PATH_MULTI_VALUE);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], destructure) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], value) == |pattern_rows|::ROW_PATH_TUPLE_PATTERN);
+    assert_true(|pattern_rows|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], value) == |pattern_rows|::ROW_PATH_SINGLE_VALUE);
 
-    assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
-    assert_true(!|pr|::needs_arm_duplicate_check(1u64, 0u64));
-    assert_true(|pr|::needs_arm_duplicate_check(1u64, 1u64));
-    assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
+    assert_true(!|pattern_rows|::needs_arm_duplicate_check(0u64, 0u64));
+    assert_true(!|pattern_rows|::needs_arm_duplicate_check(1u64, 0u64));
+    assert_true(|pattern_rows|::needs_arm_duplicate_check(1u64, 1u64));
+    assert_true(|pattern_rows|::needs_arm_duplicate_check(2u64, 0u64));
 }
 
 public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
@@ -239,20 +299,20 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     crashes? Trap
 {
     let source: @[u8] = " count/*gap*/if count";
-    match |cm|::compact_token_stream_create() {
-        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+    match |compact|::compact_token_stream_create() {
+        |compact|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable stream: |cm|::CompactTokenStream = move stream_init;
-            |cm|::stream_init(@mutable stream, 21u32);
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 0u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 1u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_COMMENT_BLOCK, 6u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_keyword(|keywords|::KW_IF), 13u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 15u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 16u32));
-            |cm|::stream_finish(@mutable stream);
+        |compact|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |compact|::CompactTokenStream = move stream_init;
+            |compact|::stream_init(@mutable stream, 21u32);
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_WHITESPACE, 0u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_IDENTIFIER, 1u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_COMMENT_BLOCK, 6u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::compact_encode_keyword(|keywords|::KW_IF), 13u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_WHITESPACE, 15u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_IDENTIFIER, 16u32));
+            |compact|::stream_finish(@mutable stream);
             match stream.finished && stream.token_len == 6u64 {
                 true -> {
                     match |values|::expression_table_create() {
@@ -272,7 +332,13 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                             |values|::expr_subjects_set(@mutable table, 1u64, |values|::MatchSubjectCapture { subject: subject,.. });
                             table.subject_count = 2u32;
                             mutable cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                            let row: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+                            let row: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                source,
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
                             let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
                             assert_true(table.path_count == 1u32);
                             assert_true(|values|::expr_path_members_get(@table, 0u64).source_span.span.start == 1u64 && |values|::expr_path_members_get(
@@ -292,18 +358,26 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                             );
                             assert_true(|values|::expr_nodes_get(@table, 2u64) in |values|::ExpressionNode::SavedSubject);
                             match row {
-                                |pr|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
+                                |pattern_rows|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
                                     assert_true(next_pos == 3u64 && field.name.start == 1u32 && field.name.end == 6u32);
                                     assert_true(dispatch.capture.arena_index == 2u32 && dispatch.capture.generation == 3u32);
-                                    assert_true(|pr|::classify_dispatch_row_path(1u64, |cm|::stream_kinds_range(stream, 0u64, 6u64), dispatch.pattern) == |pr|::ROW_PATH_DECOMPOSITION);
-                                    assert_true(|pr|::classify_dispatch_row_path(0u64, |cm|::stream_kinds_range(stream, 0u64, 6u64), dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+                                    assert_true(|pattern_rows|::classify_dispatch_row_path(
+                                        1u64,
+                                        |compact|::stream_kinds_range(stream, 0u64, 6u64),
+                                        dispatch.pattern
+                                    ) == |pattern_rows|::ROW_PATH_DECOMPOSITION);
+                                    assert_true(|pattern_rows|::classify_dispatch_row_path(
+                                        0u64,
+                                        |compact|::stream_kinds_range(stream, 0u64, 6u64),
+                                        dispatch.pattern
+                                    ) == |pattern_rows|::ROW_PATH_SUBJECTLESS_SINGLE);
                                     let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
                                     mutable page: [|values|::MatchPattern; 1];
-                                    let entry: [|pr|::BindingSubjectEntry; 1] = [field];
+                                    let entry: [|pattern_rows|::BindingSubjectEntry; 1] = [field];
                                     let span: |relocation|::PageHandleSpan = expect_row(
-                                        |pr|::finish_match_row(
+                                        |pattern_rows|::finish_match_row(
                                             source,
-                                            |cm|::stream_kinds_range(stream, 0u64, 6u64),
+                                            |compact|::stream_kinds_range(stream, 0u64, 6u64),
                                             1u64,
                                             @pending[..],
                                             @entry[..],
@@ -327,7 +401,7 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                                         source,
                                         false,
                                         1u64,
-                                        |cm|::stream_span(@stream, 5u64),
+                                        |compact|::stream_span(@stream, 5u64),
                                         @fields[..]
                                     );
                                     assert_true(read.kind == |bindings|::REWRITE_SAVED_SUBJECT && read.subject_expression.arena_index == 3u32
@@ -341,7 +415,7 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                 },
                 _ -> assert_true(false)
             };
-            |cm|::compact_token_stream_release(move stream);
+            |compact|::compact_token_stream_release(move stream);
         }
     };
 }
@@ -351,17 +425,17 @@ public machine test_bare_row_respects_the_input_limit()
     crashes? Trap
 {
     let source: @[u8] = "count::other";
-    match |cm|::compact_token_stream_create() {
-        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+    match |compact|::compact_token_stream_create() {
+        |compact|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable stream: |cm|::CompactTokenStream = move stream_init;
-            |cm|::stream_init(@mutable stream, 12u32);
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 0u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON), 5u32));
-            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 7u32));
-            |cm|::stream_finish(@mutable stream);
+        |compact|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |compact|::CompactTokenStream = move stream_init;
+            |compact|::stream_init(@mutable stream, 12u32);
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_IDENTIFIER, 0u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON), 5u32));
+            assert_true(|compact|::stream_push_raw(@mutable stream, |compact|::KIND_IDENTIFIER, 7u32));
+            |compact|::stream_finish(@mutable stream);
             match stream.finished && stream.token_len == 3u64 {
                 true -> {
                     match |values|::expression_table_create() {
@@ -381,23 +455,54 @@ public machine test_bare_row_respects_the_input_limit()
                             |values|::expr_subjects_set(@mutable table, 1u64, |values|::MatchSubjectCapture { subject: subject,.. });
                             table.subject_count = 2u32;
                             mutable cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                            let path: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+                            let path: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                source,
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
                             cursor.end = 1;
-                            let short: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, @source[..4u64], cursor, capture, @mutable table);
+                            let short: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                @source[..4u64],
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
                             cursor.pos = 2;
                             cursor.end = 2;
-                            let empty: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
-                            assert_true((path in |pr|::BareDecomposition::None) && (empty in |pr|::BareDecomposition::None) && (short in |pr|::BareDecomposition::None));
+                            let empty: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                source,
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
+                            assert_true((path in |pattern_rows|::BareDecomposition::None) && (empty in |pattern_rows|::BareDecomposition::None)
+                                && (short in |pattern_rows|::BareDecomposition::None));
                             assert_true(table.count == 1);
                             cursor.end = 3;
                             table.path_count = table.path_members.length as u32;
-                            let full: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
-                            assert_true((full in |pr|::BareDecomposition::Full) && table.count == 1u32);
+                            let full: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                source,
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
+                            assert_true((full in |pattern_rows|::BareDecomposition::Full) && table.count == 1u32);
                             table.path_count = 0u32;
-                            let bounded: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+                            let bounded: |pattern_rows|::BareDecomposition = |pattern_rows|::parse_bare_decomposition(
+                                @stream,
+                                source,
+                                cursor,
+                                capture,
+                                @mutable table
+                            );
                             assert_true(
                                 match bounded {
-                                    |pr|::BareDecomposition::Bound { field, next_pos,.. } ->
+                                    |pattern_rows|::BareDecomposition::Bound { field, next_pos,.. } ->
                                         next_pos == 3u64 && field.name.start == 7u32 && field.name.end == 12u32,
                                     _ -> false
                                 }
@@ -408,7 +513,7 @@ public machine test_bare_row_respects_the_input_limit()
                 },
                 _ -> assert_true(false)
             };
-            |cm|::compact_token_stream_release(move stream);
+            |compact|::compact_token_stream_release(move stream);
         }
     };
 }
@@ -418,47 +523,48 @@ public machine test_binding_subjects_compare_full_spellings()
     crashes? Trap
 {
     let source: @[u8] = "packet_count packet_limit packet_count packet";
-    mutable entries: [|pr|::BindingSubjectEntry; 2];
-    let first: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+    mutable entries: [|pattern_rows|::BindingSubjectEntry; 2];
+    let first: |pattern_rows|::BindingSubjectEntry = |pattern_rows|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 0u32, end: 12u32 },
+        name: |compact|::TokenSpan { start: 0u32, end: 12u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
     };
-    let second: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+    let second: |pattern_rows|::BindingSubjectEntry = |pattern_rows|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 13u32, end: 25u32 },
+        name: |compact|::TokenSpan { start: 13u32, end: 25u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
     };
-    let repeated: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+    let repeated: |pattern_rows|::BindingSubjectEntry = |pattern_rows|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 26u32, end: 38u32 },
+        name: |compact|::TokenSpan { start: 26u32, end: 38u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 }
     };
-    let prefix: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+    let prefix: |pattern_rows|::BindingSubjectEntry = |pattern_rows|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 39u32, end: 45u32 },
+        name: |compact|::TokenSpan { start: 39u32, end: 45u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 }
     };
-    match |pr|::record_binding_subject(source, @mutable entries[..], 0u64, first) {
-        |pr|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 1u64),
+    match |pattern_rows|::record_binding_subject(source, @mutable entries[..], 0u64, first) {
+        |pattern_rows|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 1u64),
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::record_binding_subject(source, @mutable entries[..], 1u64, second) {
-        |pr|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 2u64),
+    match |pattern_rows|::record_binding_subject(source, @mutable entries[..], 1u64, second) {
+        |pattern_rows|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 2u64),
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::record_binding_subject(source, @mutable entries[..], 2u64, repeated) {
-        |pr|::RecordSubjectResult::Duplicate { existing_subject } -> assert_true(existing_subject.arena_index == 3u32 && existing_subject.generation == 1u32),
+    match |pattern_rows|::record_binding_subject(source, @mutable entries[..], 2u64, repeated) {
+        |pattern_rows|::RecordSubjectResult::Duplicate { existing_subject } ->
+            assert_true(existing_subject.arena_index == 3u32 && existing_subject.generation == 1u32),
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::record_binding_subject(source, @mutable entries[..], 2u64, prefix) {
-        |pr|::RecordSubjectResult::Full -> {},
+    match |pattern_rows|::record_binding_subject(source, @mutable entries[..], 2u64, prefix) {
+        |pattern_rows|::RecordSubjectResult::Full -> {},
         _ -> {
             crash Trap;
         }
@@ -471,30 +577,30 @@ public machine test_arm_binding_and_selector_duplicates()
     crashes? Trap
 {
     let source: @[u8] = "item items item note items";
-    let fields: [|cm|::TokenSpan; 3] = [
-        |cm|::TokenSpan { start: 0u32, end: 4u32 },
-        |cm|::TokenSpan { start: 5u32, end: 10u32 },
-        |cm|::TokenSpan { start: 11u32, end: 15u32 }
+    let fields: [|compact|::TokenSpan; 3] = [
+        |compact|::TokenSpan { start: 0u32, end: 4u32 },
+        |compact|::TokenSpan { start: 5u32, end: 10u32 },
+        |compact|::TokenSpan { start: 11u32, end: 15u32 }
     ];
-    let selectors: [|cm|::TokenSpan; 2] = [
-        |cm|::TokenSpan { start: 16u32, end: 20u32 },
-        |cm|::TokenSpan { start: 21u32, end: 26u32 }
+    let selectors: [|compact|::TokenSpan; 2] = [
+        |compact|::TokenSpan { start: 16u32, end: 20u32 },
+        |compact|::TokenSpan { start: 21u32, end: 26u32 }
     ];
-    match |pr|::validate_arm_bindings(source, @fields[0u64..2u64], @selectors[0u64..1u64]) {
-        |pr|::BindingCheck::Valid -> {},
+    match |pattern_rows|::validate_arm_bindings(source, @fields[0u64..2u64], @selectors[0u64..1u64]) {
+        |pattern_rows|::BindingCheck::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::validate_arm_bindings(source, @fields[..], @selectors[0u64..1u64]) {
-        |pr|::BindingCheck::DuplicateInArm { name } -> assert_true(name.start == 11u32),
+    match |pattern_rows|::validate_arm_bindings(source, @fields[..], @selectors[0u64..1u64]) {
+        |pattern_rows|::BindingCheck::DuplicateInArm { name } -> assert_true(name.start == 11u32),
         _ -> {
             crash Trap;
         }
     };
     // The second field conflicts with a selector before the third repeats.
-    match |pr|::validate_arm_bindings(source, @fields[..], @selectors[..]) {
-        |pr|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == 5u32),
+    match |pattern_rows|::validate_arm_bindings(source, @fields[..], @selectors[..]) {
+        |pattern_rows|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == 5u32),
         _ -> {
             crash Trap;
         }
@@ -507,31 +613,31 @@ public machine test_last_field_and_selector_beyond_the_old_limits()
 {
     // Thirteen fields and seven selectors. Only the last names coincide.
     let source: @[u8] = "source destination sequence priority length checksum version timestamp owner label route signature payload authenticated authorized validated delivered verified accepted payload";
-    let names: [|cm|::TokenSpan; 20] = [
-        |cm|::TokenSpan { start: 0u32, end: 6u32 },
-        |cm|::TokenSpan { start: 7u32, end: 18u32 },
-        |cm|::TokenSpan { start: 19u32, end: 27u32 },
-        |cm|::TokenSpan { start: 28u32, end: 36u32 },
-        |cm|::TokenSpan { start: 37u32, end: 43u32 },
-        |cm|::TokenSpan { start: 44u32, end: 52u32 },
-        |cm|::TokenSpan { start: 53u32, end: 60u32 },
-        |cm|::TokenSpan { start: 61u32, end: 70u32 },
-        |cm|::TokenSpan { start: 71u32, end: 76u32 },
-        |cm|::TokenSpan { start: 77u32, end: 82u32 },
-        |cm|::TokenSpan { start: 83u32, end: 88u32 },
-        |cm|::TokenSpan { start: 89u32, end: 98u32 },
-        |cm|::TokenSpan { start: 99u32, end: 106u32 },
-        |cm|::TokenSpan { start: 107u32, end: 120u32 },
-        |cm|::TokenSpan { start: 121u32, end: 131u32 },
-        |cm|::TokenSpan { start: 132u32, end: 141u32 },
-        |cm|::TokenSpan { start: 142u32, end: 151u32 },
-        |cm|::TokenSpan { start: 152u32, end: 160u32 },
-        |cm|::TokenSpan { start: 161u32, end: 169u32 },
-        |cm|::TokenSpan { start: 170u32, end: 177u32 }
+    let names: [|compact|::TokenSpan; 20] = [
+        |compact|::TokenSpan { start: 0u32, end: 6u32 },
+        |compact|::TokenSpan { start: 7u32, end: 18u32 },
+        |compact|::TokenSpan { start: 19u32, end: 27u32 },
+        |compact|::TokenSpan { start: 28u32, end: 36u32 },
+        |compact|::TokenSpan { start: 37u32, end: 43u32 },
+        |compact|::TokenSpan { start: 44u32, end: 52u32 },
+        |compact|::TokenSpan { start: 53u32, end: 60u32 },
+        |compact|::TokenSpan { start: 61u32, end: 70u32 },
+        |compact|::TokenSpan { start: 71u32, end: 76u32 },
+        |compact|::TokenSpan { start: 77u32, end: 82u32 },
+        |compact|::TokenSpan { start: 83u32, end: 88u32 },
+        |compact|::TokenSpan { start: 89u32, end: 98u32 },
+        |compact|::TokenSpan { start: 99u32, end: 106u32 },
+        |compact|::TokenSpan { start: 107u32, end: 120u32 },
+        |compact|::TokenSpan { start: 121u32, end: 131u32 },
+        |compact|::TokenSpan { start: 132u32, end: 141u32 },
+        |compact|::TokenSpan { start: 142u32, end: 151u32 },
+        |compact|::TokenSpan { start: 152u32, end: 160u32 },
+        |compact|::TokenSpan { start: 161u32, end: 169u32 },
+        |compact|::TokenSpan { start: 170u32, end: 177u32 }
     ];
-    assert_true(|pr|::validate_arm_bindings(source, @names[..13u64], @names[13u64..19u64]) in |pr|::BindingCheck::Valid);
-    match |pr|::validate_arm_bindings(source, @names[0u64..13u64], @names[13u64..]) {
-        |pr|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == names[12].start && name.end == names[12].end),
+    assert_true(|pattern_rows|::validate_arm_bindings(source, @names[..13u64], @names[13u64..19u64]) in |pattern_rows|::BindingCheck::Valid);
+    match |pattern_rows|::validate_arm_bindings(source, @names[0u64..13u64], @names[13u64..]) {
+        |pattern_rows|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == names[12].start && name.end == names[12].end),
         _ -> {
             crash Trap;
         }
@@ -546,41 +652,41 @@ public machine test_tuple_bindings_check_only_earlier_subjects_in_field_order()
     let packet: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
     let metadata: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
     let route: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 2u32 };
-    mutable entries: [|pr|::BindingSubjectEntry; 5] = [
-        |pr|::BindingSubjectEntry {
-            name: |cm|::TokenSpan { start: 0u32, end: 6u32 },
+    mutable entries: [|pattern_rows|::BindingSubjectEntry; 5] = [
+        |pattern_rows|::BindingSubjectEntry {
+            name: |compact|::TokenSpan { start: 0u32, end: 6u32 },
             subject: packet,
             ..
         },
-        |pr|::BindingSubjectEntry {
-            name: |cm|::TokenSpan { start: 7u32, end: 14u32 },
+        |pattern_rows|::BindingSubjectEntry {
+            name: |compact|::TokenSpan { start: 7u32, end: 14u32 },
             subject: packet,
             ..
         },
-        |pr|::BindingSubjectEntry {
-            name: |cm|::TokenSpan { start: 15u32, end: 24u32 },
+        |pattern_rows|::BindingSubjectEntry {
+            name: |compact|::TokenSpan { start: 15u32, end: 24u32 },
             subject: metadata,
             ..
         },
-        |pr|::BindingSubjectEntry {
-            name: |cm|::TokenSpan { start: 25u32, end: 32u32 },
+        |pattern_rows|::BindingSubjectEntry {
+            name: |compact|::TokenSpan { start: 25u32, end: 32u32 },
             subject: metadata,
             ..
         },
-        |pr|::BindingSubjectEntry {
-            name: |cm|::TokenSpan { start: 33u32, end: 39u32 },
+        |pattern_rows|::BindingSubjectEntry {
+            name: |compact|::TokenSpan { start: 33u32, end: 39u32 },
             subject: route,
             ..
         }
     ];
-    assert_true(|pr|::validate_tuple_destructure_bindings(source, @entries[..3]) in |pr|::BindingCheck::Valid);
-    match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
-        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 25u32),
+    assert_true(|pattern_rows|::validate_tuple_destructure_bindings(source, @entries[..3]) in |pattern_rows|::BindingCheck::Valid);
+    match |pattern_rows|::validate_tuple_destructure_bindings(source, @entries[..]) {
+        |pattern_rows|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 25u32),
         _ -> assert_true(false)
     };
-    entries[3].name = |cm|::TokenSpan { start: 15u32, end: 19u32 };
-    match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
-        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 33u32),
+    entries[3].name = |compact|::TokenSpan { start: 15u32, end: 19u32 };
+    match |pattern_rows|::validate_tuple_destructure_bindings(source, @entries[..]) {
+        |pattern_rows|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 33u32),
         _ -> assert_true(false)
     };
 }
@@ -590,37 +696,37 @@ public machine test_tuple_destructure_cross_subject_validation()
     crashes? Trap
 {
     let source: @[u8] = "sender status sender";
-    let entries: [|pr|::BindingSubjectEntry; 3] = [
-        |pr|::BindingSubjectEntry {
+    let entries: [|pattern_rows|::BindingSubjectEntry; 3] = [
+        |pattern_rows|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 0u32, end: 6u32 },
+            name: |compact|::TokenSpan { start: 0u32, end: 6u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
         },
-        |pr|::BindingSubjectEntry {
+        |pattern_rows|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 7u32, end: 13u32 },
+            name: |compact|::TokenSpan { start: 7u32, end: 13u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         },
-        |pr|::BindingSubjectEntry {
+        |pattern_rows|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 14u32, end: 20u32 },
+            name: |compact|::TokenSpan { start: 14u32, end: 20u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         }
     ];
-    match |pr|::validate_tuple_destructure_bindings(source, @entries[0u64..2u64]) {
-        |pr|::BindingCheck::Valid -> {},
+    match |pattern_rows|::validate_tuple_destructure_bindings(source, @entries[0u64..2u64]) {
+        |pattern_rows|::BindingCheck::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::validate_tuple_destructure_bindings(source, @entries[1u64..]) {
-        |pr|::BindingCheck::Valid -> {},
+    match |pattern_rows|::validate_tuple_destructure_bindings(source, @entries[1u64..]) {
+        |pattern_rows|::BindingCheck::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
-        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 14u32),
+    match |pattern_rows|::validate_tuple_destructure_bindings(source, @entries[..]) {
+        |pattern_rows|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 14u32),
         _ -> {
             crash Trap;
         }
@@ -631,20 +737,20 @@ public machine test_wired_all_pattern_rows_entrypoints()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    match |cm|::compact_token_stream_create() {
-        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+    match |compact|::compact_token_stream_create() {
+        |compact|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable stream: |cm|::CompactTokenStream = move stream_init;
+        |compact|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |compact|::CompactTokenStream = move stream_init;
             stream.finished = true;
             let header: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-            let step: |ds|::SubjectStep = |ds|::begin_dispatch_subjects(@stream, header);
-            assert_true(!(step in |ds|::SubjectStep::Ready));
+            let step: |dispatch_subjects|::SubjectStep = |dispatch_subjects|::begin_dispatch_subjects(@stream, header);
+            assert_true(!(step in |dispatch_subjects|::SubjectStep::Ready));
 
-            assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
-            assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
-            |cm|::compact_token_stream_release(move stream);
+            assert_true(!|pattern_rows|::needs_arm_duplicate_check(0u64, 0u64));
+            assert_true(|pattern_rows|::needs_arm_duplicate_check(2u64, 0u64));
+            |compact|::compact_token_stream_release(move stream);
         }
     };
 }

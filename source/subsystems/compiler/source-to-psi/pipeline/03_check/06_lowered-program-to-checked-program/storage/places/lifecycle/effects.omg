@@ -4,7 +4,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/consumptions.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/effects.rs
 
-use cleanup.omg as cln;
+use cleanup.omg;
 
 // Touching kind
 public const TOUCH_NONE: u64 = 0u64;
@@ -128,17 +128,17 @@ public machine classify_cleanup_action_touch(
 
 public data CallLenderArg [copy] {
     access: u64;
-    place: |cln|::BackingPlace;
+    place: |cleanup|::BackingPlace;
 }
 
 public data WriteLogEntry [copy] {
     operation_id: u64;
-    destination: |cln|::BackingPlace;
+    destination: |cleanup|::BackingPlace;
     mutation_kind: u64;
 }
 
 machine path_starts_with_step(
-    segments: @[|cln|::PathSeg],
+    segments: @[|cleanup|::PathSeg],
     prefix_start: u64,
     prefix_len: u64,
     full_start: u64,
@@ -154,9 +154,9 @@ machine path_starts_with_step(
     let outcome: bool8 = match offset < prefix_len {
         false -> true,
         true -> {
-            let ps: |cln|::PathSeg = segments[prefix_start + offset];
-            let fs: |cln|::PathSeg = segments[full_start + offset];
-            match ps.kind == fs.kind && ps.value == fs.value {
+            let first_path_segment: |cleanup|::PathSeg = segments[prefix_start + offset];
+            let second_path_segment: |cleanup|::PathSeg = segments[full_start + offset];
+            match first_path_segment.kind == second_path_segment.kind && first_path_segment.value == second_path_segment.value {
                 true -> path_starts_with_step(segments, prefix_start, prefix_len, full_start, offset + 1u64),
                 false -> false
             }
@@ -166,9 +166,9 @@ machine path_starts_with_step(
 }
 
 machine place_covers_destination(
-    lender_place: |cln|::BackingPlace,
-    destination: |cln|::BackingPlace,
-    segments: @[|cln|::PathSeg]
+    lender_place: |cleanup|::BackingPlace,
+    destination: |cleanup|::BackingPlace,
+    segments: @[|cleanup|::PathSeg]
 ) -> bool8 {
     let outcome: bool8 = match lender_place.root == destination.root && lender_place.path_len <= destination.path_len {
         false -> false,
@@ -191,8 +191,8 @@ machine all_covering_lenders_write_only_step(
     lenders: @[CallLenderArg],
     lender_count: u64,
     index: u64,
-    destination: |cln|::BackingPlace,
-    segments: @[|cln|::PathSeg],
+    destination: |cleanup|::BackingPlace,
+    segments: @[|cleanup|::PathSeg],
     saw_covering: bool8
 ) -> bool8
     requires lender_count <= lenders.length
@@ -221,7 +221,7 @@ public machine classify_write_log_effect(
     is_call: bool8,
     lenders: @[CallLenderArg],
     lender_count: u64,
-    segments: @[|cln|::PathSeg]
+    segments: @[|cleanup|::PathSeg]
 ) -> u64
     requires lender_count <= lenders.length
 {

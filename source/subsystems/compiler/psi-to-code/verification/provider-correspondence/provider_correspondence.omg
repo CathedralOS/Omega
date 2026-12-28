@@ -10,15 +10,15 @@
 use {compiler_foundation}/graphs/reach.omg;
 use {backend_direct_boundaries}/direct_boundaries.omg as db_entry;
 use {backend_direct_boundaries}/schemas.omg as db_schemas;
-use bodies.omg as bd;
-use boundary.omg as bnd;
-use callbacks/callback_roots.omg as cbr;
-use callbacks/callbacks.omg as cb;
-use selection/external_providers.omg as ep;
-use selection/installation_reach.omg as ir;
+use bodies.omg;
+use boundary.omg;
+use callbacks/callback_roots.omg;
+use callbacks/callbacks.omg;
+use selection/external_providers.omg;
+use selection/installation_reach.omg;
 use selection/intrinsic_selection.omg as isel;
-use selection/provider_grants.omg as pg;
-use selection/scoped_selection.omg as ss;
+use selection/provider_grants.omg;
+use selection/scoped_selection.omg;
 
 public machine pc_direct_binding_source_from_execution(
     execution_kind: u8
@@ -32,53 +32,53 @@ public machine pc_empty_projected_schema(
 }
 
 public machine pc_select_terminal_checked_body(
-    candidates: @[|bd|::BoundaryApplicationCandidate],
+    candidates: @[|bodies|::BoundaryApplicationCandidate],
     requirement_id: u32,
     application_id: u32,
-    plan: |ep|::PlanSummary,
-    row: |ep|::PlanRowSummary
-) -> |bd|::CheckedBodySelectionOutcome {
-    |bd|::select_terminal_checked_body(candidates, requirement_id, application_id, plan, row)
+    plan: |external_providers|::PlanSummary,
+    row: |external_providers|::PlanRowSummary
+) -> |bodies|::CheckedBodySelectionOutcome {
+    |bodies|::select_terminal_checked_body(candidates, requirement_id, application_id, plan, row)
 }
 
 public machine pc_select_boundary_applications(
-    plans: @[|ep|::PlanSummary],
-    provenance: @[|bnd|::PlanProvenanceEntry],
-    flat_rows: @[|bnd|::FlatSelectedRow],
-    external_providers: @[|ep|::ExternalProviderRecord],
-    body_candidates: @[|bd|::BoundaryApplicationCandidate],
-    demands: @[|bnd|::BoundaryApplicationDemand],
-    out_realizations: @mutable [|bnd|::BoundaryApplicationRealization]
-) -> |bnd|::SelectBoundaryOutcome {
-    |bnd|::select_boundary_applications(plans, provenance, flat_rows, external_providers, body_candidates, demands, out_realizations)
+    plans: @[|external_providers|::PlanSummary],
+    provenance: @[|boundary|::PlanProvenanceEntry],
+    flat_rows: @[|boundary|::FlatSelectedRow],
+    external_providers: @[|external_providers|::ExternalProviderRecord],
+    body_candidates: @[|bodies|::BoundaryApplicationCandidate],
+    demands: @[|boundary|::BoundaryApplicationDemand],
+    out_realizations: @mutable [|boundary|::BoundaryApplicationRealization]
+) -> |boundary|::SelectBoundaryOutcome {
+    |boundary|::select_boundary_applications(plans, provenance, flat_rows, external_providers, body_candidates, demands, out_realizations)
 }
 
 public machine pc_select_callback_declarations(
-    uses: @[|cbr|::CallbackUseRecord],
+    uses: @[|callback_roots|::CallbackUseRecord],
     calling_requirements: @[u32],
     providers_prepared: bool8,
-    prepared_rows: @[|cbr|::PreparedCallbackProviderRow],
+    prepared_rows: @[|callback_roots|::PreparedCallbackProviderRow],
     out_roots: @mutable [u32],
     out_diags: @mutable [u32]
-) -> |cbr|::SelectCallbacksOutcome {
-    |cbr|::select_callback_declarations(uses, calling_requirements, providers_prepared, prepared_rows, out_roots, out_diags)
+) -> |callback_roots|::SelectCallbacksOutcome {
+    |callback_roots|::select_callback_declarations(uses, calling_requirements, providers_prepared, prepared_rows, out_roots, out_diags)
 }
 
 public machine pc_expected_callback_thunk_identity(
     caller_identity: u64,
     placement_index: u64
 ) -> u64 {
-    |cb|::expected_callback_thunk_identity(caller_identity, placement_index)
+    |callbacks|::expected_callback_thunk_identity(caller_identity, placement_index)
 }
 
 public machine pc_execution_is_numeric(
     exec_id: u32
 ) -> bool8 {
-    |ep|::execution_is_numeric(exec_id)
+    |external_providers|::execution_is_numeric(exec_id)
 }
 
 public machine pc_resolve_installation_reach(
-    rows: @[|ir|::InstallationRowSpec],
+    rows: @[|installation_reach|::InstallationRowSpec],
     fixed_pool: @[u32],
     requirements: @[u32],
     row_fixed_start: @mutable [u32],
@@ -97,7 +97,7 @@ public machine pc_resolve_installation_reach(
     unresolved_rows: @mutable [u32],
     unresolved_rem: @mutable [u32]
 ) -> |reach|::ReachCsrResult {
-    |ir|::resolve_installation_reach(
+    |installation_reach|::resolve_installation_reach(
         rows,
         fixed_pool,
         requirements,
@@ -120,8 +120,8 @@ public machine pc_resolve_installation_reach(
 }
 
 public machine pc_visit_selected_intrinsics(
-    plans: @[|ep|::PlanSummary],
-    provenance: @[|bnd|::PlanProvenanceEntry],
+    plans: @[|external_providers|::PlanSummary],
+    provenance: @[|boundary|::PlanProvenanceEntry],
     intrinsic_rows: @[|isel|::SelectedIntrinsicRow],
     demanded: @[|isel|::DemandedBoundaryQuery],
     boundaries: @[|isel|::TerminalBoundaryDeclaration],
@@ -132,16 +132,16 @@ public machine pc_visit_selected_intrinsics(
 }
 
 public machine pc_lookup_plan_range(
-    plans: @[|pg|::SelectedPlanKey],
+    plans: @[|provider_grants|::SelectedPlanKey],
     type_id: u32,
     app_id: u32
-) -> |pg|::PlanRange {
-    |pg|::lookup_plan_range(plans, type_id, app_id)
+) -> |provider_grants|::PlanRange {
+    |provider_grants|::lookup_plan_range(plans, type_id, app_id)
 }
 
 public machine pc_check_nominees(
     nominees: @[u64],
     matches: @[bool8]
 ) -> u8 {
-    |ss|::check_nominees(nominees, matches)
+    |scoped_selection|::check_nominees(nominees, matches)
 }

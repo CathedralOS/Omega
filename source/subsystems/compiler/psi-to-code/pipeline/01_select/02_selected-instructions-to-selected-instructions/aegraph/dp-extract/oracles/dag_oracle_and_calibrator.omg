@@ -3,8 +3,8 @@
 // topological E-graph classes, plus deterministic fixed-point hardware cost
 // measurement quantization and calibrated IsaCostTable synthesis.
 
-use oracles/cost_model.omg as cm;
-use solver/dp_solver.omg as dp;
+use oracles/cost_model.omg;
+use solver/dp_solver.omg;
 
 public const DAG_ORACLE_MAX_CLASSES: u64 = 32u64;
 public const DAG_ORACLE_MAX_COMBINATIONS: u64 = 4096u64;
@@ -48,7 +48,7 @@ public data QuantizedOpMeasurement [copy] {
     avg_ps_per_op: u64;
     latency_q4: u64;
     recip_throughput_q4: u64;
-    quantized: |cm|::OpCost;
+    quantized: |cost_model|::OpCost;
 }
 
 public data SpillCalibration [copy] {
@@ -71,8 +71,8 @@ public data CalibratedCostReport [copy] {
     simd_fp_alu: QuantizedOpMeasurement;
     simd_fp_fma: QuantizedOpMeasurement;
     spill_roundtrip_q4: u64;
-    calibrated_table: |cm|::IsaCostTable;
-    baseline_table: |cm|::IsaCostTable;
+    calibrated_table: |cost_model|::IsaCostTable;
+    baseline_table: |cost_model|::IsaCostTable;
 }
 
 machine sat_add_u32(
@@ -117,7 +117,7 @@ machine child_seen_earlier(
 }
 
 machine span_nodes_valid_loop(
-    nodes: @[|dp|::ENodeRecord],
+    nodes: @[|dp_solver|::ENodeRecord],
     cursor: u64,
     end_index: u64,
     seen_mask: u64
@@ -128,7 +128,7 @@ machine span_nodes_valid_loop(
     let outcome: bool8 = match cursor < end_index {
         false -> true,
         true -> {
-            let node: |dp|::ENodeRecord = nodes[cursor];
+            let node: |dp_solver|::ENodeRecord = nodes[cursor];
             let arity_ok: bool8 = node.arity <= 3u8;
             let c0_ok: bool8 = node.arity < 1u8 || child_seen_earlier(node.c0, seen_mask);
             let c1_ok: bool8 = node.arity < 2u8 || child_seen_earlier(node.c1, seen_mask);
@@ -144,8 +144,8 @@ machine span_nodes_valid_loop(
 
 machine count_combinations_loop(
     topological_order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
     order_index: u64,
     running_product: u64,
     seen_mask: u64
@@ -164,7 +164,7 @@ machine count_combinations_loop(
             match class_id < classes.length && class_id < DAG_ORACLE_MAX_CLASSES && (seen_mask & bit) == 0u64 {
                 false -> failed,
                 true -> {
-                    let span: |dp|::EClassSpan = classes[class_id];
+                    let span: |dp_solver|::EClassSpan = classes[class_id];
                     let start_index: u64 = span.nodes_start as u64;
                     let choice_count: u64 = span.nodes_len as u64;
                     let valid_span: bool8 = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes.length
@@ -218,7 +218,7 @@ machine build_root_mask_loop(
 
 machine decode_combination_loop(
     topological_order: @[u32],
-    classes: @[|dp|::EClassSpan],
+    classes: @[|dp_solver|::EClassSpan],
     order_index: u64,
     remaining_code: u64,
     workspace: @mutable DagOracleWorkspace
@@ -233,7 +233,7 @@ machine decode_combination_loop(
             let next_code: u64 = match class_id < classes.length && class_id < DAG_ORACLE_MAX_CLASSES {
                 false -> remaining_code,
                 true -> {
-                    let span: |dp|::EClassSpan = classes[class_id];
+                    let span: |dp_solver|::EClassSpan = classes[class_id];
                     let choice_count: u64 = span.nodes_len as u64;
                     match choice_count >= 1u64 {
                         false -> remaining_code,
@@ -257,8 +257,8 @@ machine decode_combination_loop(
 
 machine eval_combination_reverse_loop(
     topological_order: @[u32],
-    nodes: @[|dp|::ENodeRecord],
-    model: |cm|::TargetCostModel,
+    nodes: @[|dp_solver|::ENodeRecord],
+    model: |cost_model|::TargetCostModel,
     workspace: @DagOracleWorkspace,
     remaining_count: u64,
     needed_mask: u64,
@@ -281,8 +281,8 @@ machine eval_combination_reverse_loop(
                     match node_index < nodes.length {
                         false -> eval_combination_reverse_loop(topological_order, nodes, model, workspace, next_remaining, needed_mask, accumulated_latency),
                         true -> {
-                            let node: |dp|::ENodeRecord = nodes[node_index];
-                            let lat: u32 = |cm|::node_cost(model, node.op_tag, node.const_val).latency;
+                            let node: |dp_solver|::ENodeRecord = nodes[node_index];
+                            let lat: u32 = |cost_model|::node_cost(model, node.op_tag, node.const_val).latency;
                             let mask0: u64 = match node.arity >= 1u8 {
                                 true -> needed_mask | class_bit_u64(node.c0),
                                 false -> needed_mask
@@ -308,9 +308,9 @@ machine eval_combination_reverse_loop(
 
 machine search_combinations_loop(
     topological_order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
-    model: |cm|::TargetCostModel,
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
+    model: |cost_model|::TargetCostModel,
     root_mask: u64,
     total_combinations: u64,
     combo_index: u64,
@@ -340,9 +340,9 @@ machine search_combinations_loop(
 // node-choice combinations is `<= 4096`.
 public machine dag_oracle_optimum(
     topological_order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
-    model: |cm|::TargetCostModel,
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
+    model: |cost_model|::TargetCostModel,
     roots: @[u32],
     workspace: @mutable DagOracleWorkspace
 ) -> DagOracleResult {
@@ -354,12 +354,12 @@ public machine dag_oracle_optimum(
     let outcome: DagOracleResult = match topological_order.length <= DAG_ORACLE_MAX_CLASSES {
         false -> none_result,
         true -> {
-            let count_res: OracleCountResult = count_combinations_loop(topological_order, classes, nodes, 0u64, 1u64, 0u64);
-            match count_res.total_combinations == 0u64 || count_res.total_combinations > DAG_ORACLE_MAX_COMBINATIONS {
+            let count_result: OracleCountResult = count_combinations_loop(topological_order, classes, nodes, 0u64, 1u64, 0u64);
+            match count_result.total_combinations == 0u64 || count_result.total_combinations > DAG_ORACLE_MAX_COMBINATIONS {
                 true -> none_result,
                 false -> {
-                    let root_res: RootMaskResult = build_root_mask_loop(roots, count_res.order_mask, 0u64, 0u64);
-                    match !root_res.ok {
+                    let root_result: RootMaskResult = build_root_mask_loop(roots, count_result.order_mask, 0u64, 0u64);
+                    match !root_result.ok {
                         true -> none_result,
                         false -> {
                             let best: u32 = search_combinations_loop(
@@ -367,8 +367,8 @@ public machine dag_oracle_optimum(
                                 classes,
                                 nodes,
                                 model,
-                                root_res.mask,
-                                count_res.total_combinations,
+                                root_result.mask,
+                                count_result.total_combinations,
                                 0u64,
                                 4294967295u32,
                                 workspace
@@ -376,7 +376,7 @@ public machine dag_oracle_optimum(
                             DagOracleResult {
                                 has_optimum: true,
                                 optimum_latency: best,
-                                combinations_checked: count_res.total_combinations
+                                combinations_checked: count_result.total_combinations
                             }
                         }
                     }
@@ -489,7 +489,7 @@ public machine quantize_op_measurement(
         avg_ps_per_op: timing.dep_avg_ps_per_op,
         latency_q4: clamped_lat_q4,
         recip_throughput_q4: clamped_tput_q4,
-        quantized: |cm|::OpCost { latency: quantized_lat, recip_throughput_q4: quantized_tput }
+        quantized: |cost_model|::OpCost { latency: quantized_lat, recip_throughput_q4: quantized_tput }
     }
 }
 
@@ -527,8 +527,8 @@ public machine synthesize_calibrated_cost_table(
     host_arch: u8,
     timings: RawHostTimings
 ) -> CalibratedCostReport {
-    let baseline_model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(host_arch);
-    let baseline: |cm|::IsaCostTable = baseline_model.table;
+    let baseline_model: |cost_model|::TargetCostModel = |cost_model|::target_cost_model_for_arch(host_arch);
+    let baseline: |cost_model|::IsaCostTable = baseline_model.table;
     let cycle_ps: u64 = match timings.alu.dep_min_ps_per_op == 0u64 {
         true -> 1u64,
         false -> timings.alu.dep_min_ps_per_op
@@ -541,14 +541,14 @@ public machine synthesize_calibrated_cost_table(
     let madd: QuantizedOpMeasurement = quantize_op_measurement(timings.madd, cycle_ps, 0u64);
     // Select subtracts 2.0 cycles (8 q4 units) for cmp + add in the dependent chain.
     let select: QuantizedOpMeasurement = quantize_op_measurement(timings.select, cycle_ps, 8u64);
-    let simd_int_alu: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_alu, cycle_ps, 0u64);
-    let simd_int_mul: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_mul, cycle_ps, 0u64);
-    let simd_int_mla: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_mla, cycle_ps, 0u64);
+    let simd_integer_alu: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_alu, cycle_ps, 0u64);
+    let simd_integer_mul: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_mul, cycle_ps, 0u64);
+    let simd_integer_mla: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_int_mla, cycle_ps, 0u64);
     let simd_fp_alu: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_fp_alu, cycle_ps, 0u64);
     let simd_fp_fma: QuantizedOpMeasurement = quantize_op_measurement(timings.simd_fp_fma, cycle_ps, 0u64);
     let spill: SpillCalibration = quantize_spill_roundtrip(timings.spill_min_ps_per_op, cycle_ps);
 
-    let calibrated: |cm|::IsaCostTable = |cm|::IsaCostTable {
+    let calibrated: |cost_model|::IsaCostTable = |cost_model|::IsaCostTable {
         gpr_reg_budget: baseline.gpr_reg_budget,
         vec_reg_budget: baseline.vec_reg_budget,
         gpr_spill_penalty_per_reg: spill.gpr_spill_penalty_per_reg,
@@ -562,13 +562,13 @@ public machine synthesize_calibrated_cost_table(
         msub: madd.quantized,
         select: select.quantized,
         vec_zero: baseline.vec_zero,
-        vec_int_alu: simd_int_alu.quantized,
-        vec_int_mul: simd_int_mul.quantized,
-        vec_int_fma: simd_int_mla.quantized,
+        vec_int_alu: simd_integer_alu.quantized,
+        vec_int_mul: simd_integer_mul.quantized,
+        vec_int_fma: simd_integer_mla.quantized,
         vec_fp_alu: simd_fp_alu.quantized,
         vec_fp_mul: baseline.vec_fp_mul,
         vec_fp_fma: simd_fp_fma.quantized,
-        vec_narrow: simd_int_alu.quantized
+        vec_narrow: simd_integer_alu.quantized
     };
 
     CalibratedCostReport {
@@ -579,9 +579,9 @@ public machine synthesize_calibrated_cost_table(
         mul: mul,
         madd: madd,
         select: select,
-        simd_int_alu: simd_int_alu,
-        simd_int_mul: simd_int_mul,
-        simd_int_mla: simd_int_mla,
+        simd_int_alu: simd_integer_alu,
+        simd_int_mul: simd_integer_mul,
+        simd_int_mla: simd_integer_mla,
         simd_fp_alu: simd_fp_alu,
         simd_fp_fma: simd_fp_fma,
         spill_roundtrip_q4: spill.spill_roundtrip_q4,
@@ -642,8 +642,8 @@ machine edge_is_copy(
 
 machine slice_has_copy_edge_loop(
     rows: @[TrialCopyEdge],
-    source_vreg: u32,
-    destination_vreg: u32,
+    source_virtual_register: u32,
+    destination_virtual_register: u32,
     index: u64
 ) -> bool8
     requires index <= rows.length
@@ -653,9 +653,9 @@ machine slice_has_copy_edge_loop(
         false -> false,
         true -> {
             let row: TrialCopyEdge = rows[index];
-            match edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg == destination_vreg {
+            match edge_is_copy(row) && row.source_vreg == source_virtual_register && row.destination_vreg == destination_virtual_register {
                 true -> true,
-                false -> slice_has_copy_edge_loop(rows, source_vreg, destination_vreg, index + 1u64)
+                false -> slice_has_copy_edge_loop(rows, source_virtual_register, destination_virtual_register, index + 1u64)
             }
         }
     };
@@ -665,8 +665,8 @@ machine slice_has_copy_edge_loop(
 machine find_chained_second_copy_loop(
     input: @[TrialCopyEdge],
     output: @[TrialCopyEdge],
-    source_vreg: u32,
-    first_vreg: u32,
+    source_virtual_register: u32,
+    first_virtual_register: u32,
     index: u64
 ) -> bool8
     requires index <= input.length
@@ -676,15 +676,11 @@ machine find_chained_second_copy_loop(
         false -> false,
         true -> {
             let row: TrialCopyEdge = input[index];
-            let chained: bool8 = edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg != first_vreg && slice_has_copy_edge_loop(
-                output,
-                first_vreg,
-                row.destination_vreg,
-                0u64
-            );
+            let chained: bool8 = edge_is_copy(row) && row.source_vreg == source_virtual_register && row.destination_vreg != first_virtual_register
+                && slice_has_copy_edge_loop(output, first_virtual_register, row.destination_vreg, 0u64);
             match chained {
                 true -> true,
-                false -> find_chained_second_copy_loop(input, output, source_vreg, first_vreg, index + 1u64)
+                false -> find_chained_second_copy_loop(input, output, source_virtual_register, first_virtual_register, index + 1u64)
             }
         }
     };
@@ -764,70 +760,78 @@ public machine trial_chains_empty(
 
 machine merge_sorted_unique_loop(
     source: @[TrialChainRegion],
-    src_len: u64,
-    src_idx: u64,
-    cand: TrialChainRegion,
+    source_length: u64,
+    source_index: u64,
+    candidate: TrialChainRegion,
     inserted: bool8,
     destination: @mutable [TrialChainRegion],
-    dst_len: u64
+    destination_length: u64
 ) -> u64
-    requires src_len <= source.length
-    requires src_idx <= src_len
-    requires dst_len <= destination.length
+    requires source_length <= source.length
+    requires source_index <= source_length
+    requires destination_length <= destination.length
     ensures result <= destination.length
-    terminates by src_len - src_idx
+    terminates by source_length - source_index
 {
-    let outcome: u64 = match src_idx < src_len {
+    let outcome: u64 = match source_index < source_length {
         false ->
             match inserted {
-                true -> dst_len,
+                true -> destination_length,
                 false -> {
-                    match dst_len < destination.length {
+                    match destination_length < destination.length {
                         true -> {
-                            destination[dst_len] = cand;
-                            dst_len + 1u64
+                            destination[destination_length] = candidate;
+                            destination_length + 1u64
                         },
-                        false -> dst_len
+                        false -> destination_length
                     }
                 }
             },
         true -> {
-            let current: TrialChainRegion = source[src_idx];
-            match !inserted && chain_region_eq(cand, current) {
+            let current: TrialChainRegion = source[source_index];
+            match !inserted && chain_region_eq(candidate, current) {
                 true -> {
-                    match dst_len < destination.length {
+                    match destination_length < destination.length {
                         true -> {
-                            destination[dst_len] = current;
-                            merge_sorted_unique_loop(source, src_len, src_idx + 1u64, cand, true, destination, dst_len + 1u64)
+                            destination[destination_length] = current;
+                            merge_sorted_unique_loop(source, source_length, source_index + 1u64, candidate, true, destination, destination_length + 1u64)
                         },
-                        false -> dst_len
+                        false -> destination_length
                     }
                 },
                 false ->
-                    match !inserted && chain_region_less(cand, current) {
+                    match !inserted && chain_region_less(candidate, current) {
                         true -> {
-                            match dst_len < destination.length {
-                                false -> dst_len,
+                            match destination_length < destination.length {
+                                false -> destination_length,
                                 true -> {
-                                    let next_slot: u64 = dst_len + 1u64;
+                                    let next_slot: u64 = destination_length + 1u64;
                                     match next_slot < destination.length {
                                         true -> {
-                                            destination[dst_len] = cand;
+                                            destination[destination_length] = candidate;
                                             destination[next_slot] = current;
-                                            merge_sorted_unique_loop(source, src_len, src_idx + 1u64, cand, true, destination, next_slot + 1u64)
+                                            merge_sorted_unique_loop(source, source_length, source_index + 1u64, candidate, true, destination, next_slot + 1u64)
                                         },
-                                        false -> dst_len
+                                        false -> destination_length
                                     }
                                 }
                             }
                         },
                         false -> {
-                            match dst_len < destination.length {
+                            match destination_length < destination.length {
                                 true -> {
-                                    destination[dst_len] = current;
-                                    merge_sorted_unique_loop(source, src_len, src_idx + 1u64, cand, inserted, destination, dst_len + 1u64)
+                                    destination[destination_length] = current;
+                                    merge_sorted_unique_loop(
+                                        source,
+                                        source_length,
+                                        source_index + 1u64,
+                                        candidate,
+                                        inserted,
+                                        destination,
+                                        destination_length + 1u64
+                                    )
                                 },
-                                false -> dst_len
+                                false -> destination_length
                             }
                         }
                     }
@@ -839,26 +843,26 @@ machine merge_sorted_unique_loop(
 
 machine prune_chains_loop(
     merged: @[TrialChainRegion],
-    merged_len: u64,
+    merged_length: u64,
     index: u64,
-    has_prev: bool8,
-    prev_machine: u64,
+    has_previous: bool8,
+    previous_machine: u64,
     machines: u64,
     regions: u64,
-    out: @mutable [TrialChainRegion],
+    output: @mutable [TrialChainRegion],
     written: u64
 ) -> u64
-    requires merged_len <= merged.length
-    requires index <= merged_len
-    requires written <= out.length
-    ensures result <= out.length
-    terminates by merged_len - index
+    requires merged_length <= merged.length
+    requires index <= merged_length
+    requires written <= output.length
+    ensures result <= output.length
+    terminates by merged_length - index
 {
-    let outcome: u64 = match index < merged_len {
+    let outcome: u64 = match index < merged_length {
         false -> written,
         true -> {
             let row: TrialChainRegion = merged[index];
-            let new_machine: bool8 = !has_prev || prev_machine != row.machine_id;
+            let new_machine: bool8 = !has_previous || previous_machine != row.machine_id;
             let next_machines: u64 = match new_machine {
                 true ->
                     match machines < 17u64 {
@@ -877,13 +881,13 @@ machine prune_chains_loop(
             };
             let keep: bool8 = next_machines <= TRIAL_CHAIN_LIMIT && next_regions <= 2u64;
             match keep {
-                false -> prune_chains_loop(merged, merged_len, index + 1u64, true, row.machine_id, next_machines, next_regions, out, written),
+                false -> prune_chains_loop(merged, merged_length, index + 1u64, true, row.machine_id, next_machines, next_regions, output, written),
                 true -> {
-                    match written < out.length {
+                    match written < output.length {
                         false -> written,
                         true -> {
-                            out[written] = row;
-                            prune_chains_loop(merged, merged_len, index + 1u64, true, row.machine_id, next_machines, next_regions, out, written + 1u64)
+                            output[written] = row;
+                            prune_chains_loop(merged, merged_length, index + 1u64, true, row.machine_id, next_machines, next_regions, output, written + 1u64)
                         }
                     }
                 }
@@ -903,8 +907,8 @@ public machine trial_chains_consider(
         true -> {},
         false -> {
             mutable merged: [TrialChainRegion; 17];
-            let merged_len: u64 = merge_sorted_unique_loop(@chains.entries[..], chains.len, 0u64, region, false, @mutable merged[..], 0u64);
-            let kept: u64 = prune_chains_loop(@merged[..], merged_len, 0u64, false, 0u64, 0u64, 0u64, @mutable chains.entries[..], 0u64);
+            let merged_length: u64 = merge_sorted_unique_loop(@chains.entries[..], chains.len, 0u64, region, false, @mutable merged[..], 0u64);
+            let kept: u64 = prune_chains_loop(@merged[..], merged_length, 0u64, false, 0u64, 0u64, 0u64, @mutable chains.entries[..], 0u64);
             chains.len = kept;
         }
     };
@@ -914,13 +918,13 @@ machine collect_primary_keys_loop(
     entries: @[TrialChainRegion],
     byte_length: u64,
     index: u64,
-    has_prev: bool8,
-    prev_machine: u64,
-    out: @mutable [TrialChainRegion],
+    has_previous: bool8,
+    previous_machine: u64,
+    output: @mutable [TrialChainRegion],
     capacity: u64,
     written: u64
 ) -> u64
-    requires byte_length <= entries.length && index <= byte_length && capacity <= out.length && written <= capacity
+    requires byte_length <= entries.length && index <= byte_length && capacity <= output.length && written <= capacity
     ensures result <= capacity
     terminates by byte_length - index
 {
@@ -928,14 +932,14 @@ machine collect_primary_keys_loop(
         false -> written,
         true -> {
             let row: TrialChainRegion = entries[index];
-            match !has_prev || prev_machine != row.machine_id {
-                false -> collect_primary_keys_loop(entries, byte_length, index + 1u64, true, row.machine_id, out, capacity, written),
+            match !has_previous || previous_machine != row.machine_id {
+                false -> collect_primary_keys_loop(entries, byte_length, index + 1u64, true, row.machine_id, output, capacity, written),
                 true -> {
                     match written < capacity {
                         false -> written,
                         true -> {
-                            out[written] = row;
-                            collect_primary_keys_loop(entries, byte_length, index + 1u64, true, row.machine_id, out, capacity, written + 1u64)
+                            output[written] = row;
+                            collect_primary_keys_loop(entries, byte_length, index + 1u64, true, row.machine_id, output, capacity, written + 1u64)
                         }
                     }
                 }
@@ -966,15 +970,15 @@ machine append_second_choices_loop(
     entries: @[TrialChainRegion],
     byte_length: u64,
     index: u64,
-    has_prev: bool8,
-    prev_machine: u64,
+    has_previous: bool8,
+    previous_machine: u64,
     seen_for_machine: u64,
-    out: @mutable [TrialChainRegion],
+    output: @mutable [TrialChainRegion],
     capacity: u64,
     written: u64,
     spare_left: u64
 ) -> u64
-    requires byte_length <= entries.length && index <= byte_length && capacity <= out.length && written <= capacity
+    requires byte_length <= entries.length && index <= byte_length && capacity <= output.length && written <= capacity
     ensures result <= capacity
     terminates by byte_length - index
 {
@@ -982,7 +986,7 @@ machine append_second_choices_loop(
         false -> written,
         true -> {
             let row: TrialChainRegion = entries[index];
-            let same_machine: bool8 = has_prev && prev_machine == row.machine_id;
+            let same_machine: bool8 = has_previous && previous_machine == row.machine_id;
             let next_seen: u64 = match same_machine {
                 true ->
                     match seen_for_machine < 16u64 {
@@ -992,12 +996,12 @@ machine append_second_choices_loop(
                 false -> 1u64
             };
             match next_seen == 2u64 {
-                false -> append_second_choices_loop(entries, byte_length, index + 1u64, true, row.machine_id, next_seen, out, capacity, written, spare_left),
+                false -> append_second_choices_loop(entries, byte_length, index + 1u64, true, row.machine_id, next_seen, output, capacity, written, spare_left),
                 true -> {
                     match written < capacity {
                         false -> written,
                         true -> {
-                            out[written] = row;
+                            output[written] = row;
                             append_second_choices_loop(
                                 entries,
                                 byte_length,
@@ -1005,7 +1009,7 @@ machine append_second_choices_loop(
                                 true,
                                 row.machine_id,
                                 next_seen,
-                                out,
+                                output,
                                 capacity,
                                 written + 1u64,
                                 spare_left - 1u64
@@ -1035,11 +1039,11 @@ public machine trial_chains_extended_keys(
     let outcome: u64 = match chains.len <= 16u64 {
         false -> 0u64,
         true -> {
-            let primary_len: u64 = collect_primary_keys_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, out, capacity, 0u64);
-            let spare: u64 = capacity - primary_len;
-            match spare == 0u64 || chains.len == primary_len {
+            let primary_length: u64 = collect_primary_keys_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, out, capacity, 0u64);
+            let spare: u64 = capacity - primary_length;
+            match spare == 0u64 || chains.len == primary_length {
                 true -> 0u64,
-                false -> append_second_choices_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, 0u64, out, capacity, primary_len, spare)
+                false -> append_second_choices_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, 0u64, out, capacity, primary_length, spare)
             }
         }
     };

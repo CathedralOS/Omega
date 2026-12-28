@@ -886,10 +886,10 @@ impl<'a> ReachArgumentLookup<'a> {
         let mask = capacity - 1;
         let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
         for (argument_index, argument) in arguments.iter().enumerate() {
-            let arg_slot =
+            let argument_slot =
                 u32::try_from(argument_index).expect("reach argument lookup exceeded u32 limit");
             assert!(
-                arg_slot != EMPTY_SLOT,
+                argument_slot != EMPTY_SLOT,
                 "reach argument lookup exceeded u32 limit"
             );
             let key = (argument.parameter, argument.requirement);
@@ -897,7 +897,7 @@ impl<'a> ReachArgumentLookup<'a> {
             loop {
                 let existing_slot = slots[slot_position];
                 if existing_slot == EMPTY_SLOT {
-                    slots[slot_position] = arg_slot;
+                    slots[slot_position] = argument_slot;
                     break;
                 }
                 let existing = &arguments[existing_slot as usize];
@@ -2331,14 +2331,14 @@ mod provider_order_tests {
             conformance: 999,
             arguments: Vec::new(),
         });
-        let arg_lookup = super::ReachArgumentLookup::new(&large_arguments);
-        assert!(!arg_lookup.slots.is_empty());
-        let found = arg_lookup
+        let argument_lookup = super::ReachArgumentLookup::new(&large_arguments);
+        assert!(!argument_lookup.slots.is_empty());
+        let found = argument_lookup
             .find(4, semantic_vocabulary::MachineId::new(4).unwrap())
             .expect("first matching argument");
         assert_eq!(found.conformance, 4);
         assert!(
-            arg_lookup
+            argument_lookup
                 .find(4, semantic_vocabulary::MachineId::new(5).unwrap())
                 .is_none()
         );

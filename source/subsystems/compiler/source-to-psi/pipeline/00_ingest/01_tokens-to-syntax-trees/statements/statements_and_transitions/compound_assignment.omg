@@ -1,28 +1,28 @@
 // statements/local_data.rs::copy_compound_assignment_target. Read the
 // target through fresh nodes. A name's immutable path can be shared.
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public data CopyResult [copy] {
-    case Copied(read: |rel|::PageHandle);
+    case Copied(read: |relocation|::PageHandle);
     case NotPlace;
     case Full;
 }
 
 public data Frame [copy] {
-    original: |rel|::PageHandle;
-    collection: |rel|::PageHandle;
+    original: |relocation|::PageHandle;
+    collection: |relocation|::PageHandle;
 }
 
 data Step [copy] {
-    case Descend(current: |rel|::PageHandle, indexing: bool8, depth: u64);
-    case Ascend(copied: |rel|::PageHandle, depth: u64);
+    case Descend(current: |relocation|::PageHandle, indexing: bool8, depth: u64);
+    case Ascend(copied: |relocation|::PageHandle, depth: u64);
     case Stop(result: CopyResult);
 }
 
 public machine copy_target_with_scratch(
     table: @mutable |values|::ExpressionTable,
-    target: |rel|::PageHandle,
+    target: |relocation|::PageHandle,
     stack: @mutable [Frame]
 ) -> CopyResult {
     let frontier: u64 = table.count;
@@ -76,7 +76,7 @@ machine descend(
     generation: u32,
     frontier: u64,
     stack: @mutable [Frame],
-    current: |rel|::PageHandle,
+    current: |relocation|::PageHandle,
     indexing: bool8,
     depth: u64
 ) -> Step {
@@ -89,7 +89,7 @@ machine descend(
             // A reused frame has no copied collection until the first ascent.
             stack[depth] = Frame {
                 original: current,
-                collection: |rel|::PageHandle { arena_index: 0, generation: 0 }
+                collection: |relocation|::PageHandle { arena_index: 0, generation: 0 }
             };
             match node {
                 |values|::ExpressionNode::Member { slot } ->
@@ -133,7 +133,7 @@ machine descend(
 machine ascend(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable [Frame],
-    copied: |rel|::PageHandle,
+    copied: |relocation|::PageHandle,
     depth: u64
 ) -> Step {
     let outcome: Step = match {
@@ -173,9 +173,9 @@ machine ascend(
 
 machine ascend_member(
     table: @mutable |values|::ExpressionTable,
-    original: |rel|::PageHandle,
+    original: |relocation|::PageHandle,
     slot: u32,
-    copied: |rel|::PageHandle,
+    copied: |relocation|::PageHandle,
     depth: u64
 ) -> Step
     requires depth > 0
@@ -197,7 +197,7 @@ machine ascend_member(
 
 machine emit(
     table: @mutable |values|::ExpressionTable,
-    original: |rel|::PageHandle,
+    original: |relocation|::PageHandle,
     node: |values|::ExpressionNode,
     depth: u64
 ) -> Step {
@@ -205,8 +205,8 @@ machine emit(
     let outcome: Step = match index > 0 && index <= table.spans.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
-            let span: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
-            let copied: |rel|::PageHandle = |values|::insert(table, original.generation, span, node);
+            let span: |relocation|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
+            let copied: |relocation|::PageHandle = |values|::insert(table, original.generation, span, node);
             match copied.arena_index == 0 {
                 true -> Step::Stop { result: CopyResult::Full },
                 false -> Step::Ascend { copied: copied, depth: depth }

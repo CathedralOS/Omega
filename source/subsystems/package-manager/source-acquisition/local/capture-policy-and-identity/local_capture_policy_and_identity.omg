@@ -106,10 +106,10 @@ public machine is_root_control_file(
 
 public machine excluded_from_capture(
     policy: u64,
-    logical_dir_len: u64,
+    logical_directory_length: u64,
     name: @[u8]
 ) -> bool8 {
-    policy == POLICY_LOCAL_PACKAGE && (name_matches(name, ".git", false, 0) || (logical_dir_len == 0 && (name_matches(name, "build", false, 0)
+    policy == POLICY_LOCAL_PACKAGE && (name_matches(name, ".git", false, 0) || (logical_directory_length == 0 && (name_matches(name, "build", false, 0)
         || is_root_control_file(name))))
 }
 
@@ -123,35 +123,35 @@ machine canonical_path_slice_loop(
     source: @[u8],
     position: u64,
     destination: @mutable [u8],
-    out_pos: u64,
+    output_position: u64,
     pending_sep: bool8,
     write_output: bool8
 ) -> CanonicalPathSliceResult
     requires position <= source.length
-    requires out_pos <= destination.length
+    requires output_position <= destination.length
     terminates by source.length - position
 {
     let outcome: CanonicalPathSliceResult = match (position >= source.length) {
-        true -> CanonicalPathSliceResult { ok: true, len: out_pos, component_heap_allocs: 0u64 },
+        true -> CanonicalPathSliceResult { ok: true, len: output_position, component_heap_allocs: 0u64 },
         false -> {
             let byte: u8 = source[position];
             // Normalize both '/' (47) and '\' (92), collapsing redundant and leading/trailing separators.
             let is_sep: bool8 = byte == 47u8 || byte == 92u8;
             match (is_sep) {
-                true -> canonical_path_slice_loop(source, position + 1u64, destination, out_pos, out_pos > 0u64, write_output),
+                true -> canonical_path_slice_loop(source, position + 1u64, destination, output_position, output_position > 0u64, write_output),
                 false -> {
                     match (pending_sep) {
                         true -> {
-                            match (out_pos < destination.length) {
+                            match (output_position < destination.length) {
                                 false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                 true -> {
-                                    let next_out: u64 = out_pos + 1u64;
+                                    let next_out: u64 = output_position + 1u64;
                                     match (next_out < destination.length) {
                                         false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                         true -> {
                                             match write_output {
                                                 true -> {
-                                                    destination[out_pos] = 47u8;
+                                                    destination[output_position] = 47u8;
                                                     destination[next_out] = byte;
                                                 },
                                                 false -> {}
@@ -163,16 +163,16 @@ machine canonical_path_slice_loop(
                             }
                         },
                         false -> {
-                            match (out_pos < destination.length) {
+                            match (output_position < destination.length) {
                                 false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                 true -> {
                                     match write_output {
                                         true -> {
-                                            destination[out_pos] = byte;
+                                            destination[output_position] = byte;
                                         },
                                         false -> {}
                                     };
-                                    canonical_path_slice_loop(source, position + 1u64, destination, out_pos + 1u64, false, write_output)
+                                    canonical_path_slice_loop(source, position + 1u64, destination, output_position + 1u64, false, write_output)
                                 }
                             }
                         }
@@ -230,12 +230,12 @@ machine entries_is_sorted_slice_loop(
     let outcome: bool8 = match (index < entries.length) {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match (next_idx < entries.length) {
+            let next_index: u64 = index + 1u64;
+            match (next_index < entries.length) {
                 false -> true,
                 true -> {
-                    match (entries[index].path_key <= entries[next_idx].path_key) {
-                        true -> entries_is_sorted_slice_loop(entries, next_idx),
+                    match (entries[index].path_key <= entries[next_index].path_key) {
+                        true -> entries_is_sorted_slice_loop(entries, next_index),
                         false -> false
                     }
                 }
@@ -250,8 +250,8 @@ machine mix_commitment(
     value: u64
 ) -> u64 {
     let low_state: u64 = state & 1099511627775u64;
-    let low_val: u64 = value & 1099511627775u64;
-    (low_state * 31u64 + low_val + 17u64) & 1099511627775u64
+    let low_value: u64 = value & 1099511627775u64;
+    (low_state * 31u64 + low_value + 17u64) & 1099511627775u64
 }
 
 machine fold_frozen_entries_slice_loop(
@@ -281,10 +281,10 @@ machine fold_frozen_entries_slice_loop(
             },
         false -> {
             let entry: FrozenEntry = entries[index];
-            let c1: u64 = mix_commitment(commitment, entry.path_key);
+            let mix_commitment_result: u64 = mix_commitment(commitment, entry.path_key);
             match (entry.node_kind == NODE_DIRECTORY) {
                 true -> {
-                    let c2: u64 = mix_commitment(c1, CANONICAL_DIRECTORY_MODE);
+                    let c2: u64 = mix_commitment(mix_commitment_result, CANONICAL_DIRECTORY_MODE);
                     fold_frozen_entries_slice_loop(entries, index + 1u64, max_bytes, file_count, byte_count, has_symlink, c2, already_sorted)
                 },
                 false -> {
@@ -303,7 +303,7 @@ machine fold_frozen_entries_slice_loop(
                                     },
                                 false -> {
                                     let exec_bit: u64 = transition_bool_u64(entry.executable);
-                                    let c2: u64 = mix_commitment(mix_commitment(c1, exec_bit), entry.byte_len);
+                                    let c2: u64 = mix_commitment(mix_commitment(mix_commitment_result, exec_bit), entry.byte_len);
                                     fold_frozen_entries_slice_loop(
                                         entries,
                                         index + 1u64,
@@ -320,7 +320,7 @@ machine fold_frozen_entries_slice_loop(
                         false -> {
                             match (entry.node_kind == NODE_SYMLINK) {
                                 true -> {
-                                    let c2: u64 = mix_commitment(c1, NODE_SYMLINK);
+                                    let c2: u64 = mix_commitment(mix_commitment_result, NODE_SYMLINK);
                                     fold_frozen_entries_slice_loop(entries, index + 1u64, max_bytes, file_count + 1u64, byte_count, true, c2, already_sorted)
                                 },
                                 false ->

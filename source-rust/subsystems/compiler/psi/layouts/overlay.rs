@@ -398,16 +398,16 @@ mod tests {
 
     #[test]
     fn overlay_rejects_overlapping_out_of_range_and_duplicate_bit_fragments() {
-        let f1 = StructuralFieldId::new(1).unwrap();
-        let f2 = StructuralFieldId::new(2).unwrap();
+        let structural_field_1 = StructuralFieldId::new(1).unwrap();
+        let structural_field_2 = StructuralFieldId::new(2).unwrap();
         let record = record_decl(vec![scalar_field(1, 8), scalar_field(2, 8)]);
         let members = vec![
             TargetOverlayMember {
-                field: f1,
+                field: structural_field_1,
                 group: 1,
             },
             TargetOverlayMember {
-                field: f2,
+                field: structural_field_2,
                 group: 1,
             },
         ];
@@ -432,11 +432,11 @@ mod tests {
         let valid_layout = layout_realization(
             vec![
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Fragmented(valid_frag),
                 },
             ],
@@ -448,7 +448,11 @@ mod tests {
         overlays.check_values(|_| Some(0x5a)).unwrap();
         assert!(
             overlays
-                .check_values(|id| if id == f1 { Some(0x5a) } else { Some(0x5b) })
+                .check_values(|id| if id == structural_field_1 {
+                    Some(0x5a)
+                } else {
+                    Some(0x5b)
+                })
                 .is_err()
         );
 
@@ -472,11 +476,11 @@ mod tests {
         let overlap_layout = layout_realization(
             vec![
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Fragmented(overlapping),
                 },
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
             ],
@@ -507,11 +511,11 @@ mod tests {
         let oor_layout = layout_realization(
             vec![
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Fragmented(out_of_range),
                 },
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
             ],
@@ -542,11 +546,11 @@ mod tests {
         let aliased_layout = layout_realization(
             vec![
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Fragmented(aliased_phys),
                 },
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
             ],
@@ -561,15 +565,15 @@ mod tests {
         let dup_placement_layout = layout_realization(
             vec![
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
                 },
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
                 },
             ],

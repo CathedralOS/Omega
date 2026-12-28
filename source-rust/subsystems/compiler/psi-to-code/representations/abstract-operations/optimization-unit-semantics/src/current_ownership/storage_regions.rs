@@ -187,7 +187,12 @@ mod tests {
             assert_eq!(table.get(sparse_id), None);
             table.set(sparse_id, step % 2 == 0);
         }
-        assert!(table.sparse_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        assert!(
+            table
+                .sparse_slots
+                .as_ref()
+                .is_some_and(|slots| slots.len() >= 64)
+        );
         let overwritten = StructuralTypeId::new(10_000 + 11 * 9).unwrap();
         assert_eq!(table.get(overwritten), Some(false));
         table.set(overwritten, true);

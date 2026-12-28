@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 // HostCapability built-in tags (0 = Unknown, 1..=11 = built-in, 255 = Custom).
 public const CAP_UNKNOWN: u8 = 0u8;
@@ -187,7 +187,7 @@ public machine host_capability_from_name(
     {
         let outcome: u8 = match capability_tag <= 11u8 {
             true -> {
-                match |tp|::bytes_eq(name, host_capability_name(capability_tag)) {
+                match |target_profile|::bytes_eq(name, host_capability_name(capability_tag)) {
                     true -> capability_tag,
                     _ -> walk(name, capability_tag + 1u8)
                 }
@@ -316,7 +316,7 @@ public machine host_operation_from_name(
     {
         let outcome: u8 = match operation_tag <= 95u8 {
             true -> {
-                match |tp|::bytes_eq(name, host_operation_name(operation_tag)) {
+                match |target_profile|::bytes_eq(name, host_operation_name(operation_tag)) {
                     true -> operation_tag,
                     _ -> walk(name, operation_tag + 1u8)
                 }
@@ -400,8 +400,8 @@ public machine interrupt_gate_address(
                                 },
                             _ -> {
                                 let base_bits: u64 = container * 8u64;
-                                let dest_bit: u64 = destination_lsb + bit_index;
-                                match dest_bit > 18446744073709551615u64 - base_bits {
+                                let destination_bit: u64 = destination_lsb + bit_index;
+                                match destination_bit > 18446744073709551615u64 - base_bits {
                                     true -> BitLoopState {
                                             error: GATE_ERR_COORDINATE_OVERFLOW,
                                             covered: next_cov,
@@ -409,7 +409,7 @@ public machine interrupt_gate_address(
                                             gate: gate
                                         },
                                     _ -> {
-                                        let physical: u64 = base_bits + dest_bit;
+                                        let physical: u64 = base_bits + destination_bit;
                                         match physical < hw_bit {
                                             true -> BitLoopState {
                                                     error: GATE_ERR_PRECEDES_GATE,

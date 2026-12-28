@@ -4,7 +4,7 @@ use storage/string_pool.omg as strings;
 // `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/float_spelling.rs`.
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
-use storage/owner.omg as own;
+use storage/owner.omg;
 use storage/relocation.omg as spans;
 
 public const FLOAT_SPELLING_MAX_BYTES: u64 = 32u64;
@@ -22,7 +22,7 @@ public data FloatSpelling [copy] {
     source_id: u32;
     span_start: u32;
     span_end: u32;
-    source_handle: |own|::RetainedSourceHandle;
+    source_handle: |owner|::RetainedSourceHandle;
     format: u8;
     presented_bits: u64;
     owned_len: u64;
@@ -51,7 +51,7 @@ public machine float_spelling_owned(
         source_id: source_id,
         span_start: span_start,
         span_end: span_end,
-        source_handle: |own|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+        source_handle: |owner|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
         format: FLOAT_FMT_F64,
         presented_bits: 0u64,
         owned_len: clamped,
@@ -60,7 +60,7 @@ public machine float_spelling_owned(
 }
 
 public machine float_spelling_source_backed(
-    handle: |own|::RetainedSourceHandle,
+    handle: |owner|::RetainedSourceHandle,
     source_id: u32,
     span_start: u32,
     span_end: u32
@@ -97,7 +97,7 @@ public machine float_spelling_materialized(
         source_id: source_id,
         span_start: span_start,
         span_end: span_end,
-        source_handle: |own|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+        source_handle: |owner|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
         format: format,
         presented_bits: presented_bits,
         owned_len: clamped,
@@ -109,12 +109,12 @@ public machine float_spelling_materialized(
 // and any format suffix. No materialization limit applies to this view.
 public machine source_range(
     sp: @FloatSpelling,
-    owner: @|own|::SyntaxTextOwner,
+    owner: @|owner|::SyntaxTextOwner,
     slab_len: u64
 ) -> |spans|::SyntaxSpan
     ensures result.start <= result.end, result.end <= slab_len
 {
-    let entry: |own|::RetainedSourceEntry = |own|::owner_lookup(owner, sp.source_handle);
+    let entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(owner, sp.source_handle);
     let base: u64 = entry.text_offset as u64;
     let start: u64 = sp.span_start as u64;
     let end: u64 = sp.span_end as u64;
@@ -144,7 +144,7 @@ public data FloatLanding [copy] {
 
 public machine landing(
     spelling: @FloatSpelling,
-    owner: @|own|::SyntaxTextOwner,
+    owner: @|owner|::SyntaxTextOwner,
     source: @[u8]
 ) -> FloatLanding {
     let outcome: FloatLanding = match {
@@ -174,10 +174,10 @@ machine text_landing(
 
 public machine float_spelling_resolve_bytes(
     sp: @FloatSpelling,
-    owner: @|own|::SyntaxTextOwner,
+    owner: @|owner|::SyntaxTextOwner,
     slab: @[u8]
 ) -> ResolvedFloatBytes {
-    mutable out: [u8; 32];
+    mutable output_buffer: [u8; 32];
     let outcome: ResolvedFloatBytes = match sp.kind == FLOAT_KIND_SOURCE_BACKED {
         false -> {
             let count: u64 = match sp.owned_len <= FLOAT_SPELLING_MAX_BYTES {
@@ -190,10 +190,10 @@ public machine float_spelling_resolve_bytes(
             let span: |spans|::SyntaxSpan = source_range(sp, owner, slab.length);
             let text: @[u8] = @slab[span.start..span.end];
             match text.length > 0 && text.length <= FLOAT_SPELLING_MAX_BYTES {
-                false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
+                false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: output_buffer },
                 true -> {
-                    copy_slice(text, @mutable out, 0u64);
-                    ResolvedFloatBytes { valid: true, len: text.length, bytes: out }
+                    copy_slice(text, @mutable output_buffer, 0u64);
+                    ResolvedFloatBytes { valid: true, len: text.length, bytes: output_buffer }
                 }
             }
         }
@@ -275,7 +275,7 @@ machine bytes_eq_32(
 // NaN payloads), or toggles a leading `+`/`-` sign on textual spellings.
 public machine float_spelling_negated(
     sp: @FloatSpelling,
-    owner: @|own|::SyntaxTextOwner,
+    owner: @|owner|::SyntaxTextOwner,
     slab: @[u8],
     source_id: u32,
     span_start: u32,
@@ -320,21 +320,21 @@ public machine negated_in_file(
 ) -> FloatSpelling {
     let start: u64 = spelling.span_start as u64;
     let end: u64 = spelling.span_end as u64;
-    let id: u32 = location.source_id;
+    let source_id: u32 = location.source_id;
     let left: u32 = location.span.start;
     let right: u32 = location.span.end;
     let outcome: FloatSpelling = match {
         spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> {
             match {
                 source[start] == 45 && spelling.span_start < spelling.span_end ->
-                    float_spelling_source_backed(spelling.source_handle, id, spelling.span_start + 1u32, spelling.span_end),
+                    float_spelling_source_backed(spelling.source_handle, source_id, spelling.span_start + 1u32, spelling.span_end),
                 location.span.end == start && (location.span.start as u64) < start && (location.span.start as u64) < source.length && source[location.span.start as u64] == 45 ->
-                    float_spelling_source_backed(spelling.source_handle, id, left, spelling.span_end),
-                _ -> negate_text(@source[start..end], id, left, right)
+                    float_spelling_source_backed(spelling.source_handle, source_id, left, spelling.span_end),
+                _ -> negate_text(@source[start..end], source_id, left, right)
             }
         },
         spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
-            negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
+            negate_text(@spelling.owned_bytes[..spelling.owned_len], source_id, left, right),
         _ -> FloatSpelling { .. }
     };
     outcome
@@ -357,13 +357,13 @@ machine negate_text(
                 true -> 0,
                 false -> 1
             };
-            mutable out: [u8; 32];
-            out[0] = 45;
-            match skip <= text.length && sign <= out.length && text.length - skip <= out.length - sign {
+            mutable output_buffer: [u8; 32];
+            output_buffer[0] = 45;
+            match skip <= text.length && sign <= output_buffer.length && text.length - skip <= output_buffer.length - sign {
                 false -> FloatSpelling { .. },
                 true -> {
-                    copy_digits(@text[skip..], @mutable out, sign, 0);
-                    float_spelling_owned(@out, (text.length - skip) + sign, source_id, start, end)
+                    copy_digits(@text[skip..], @mutable output_buffer, sign, 0);
+                    float_spelling_owned(@output_buffer, (text.length - skip) + sign, source_id, start, end)
                 }
             }
         }
@@ -406,9 +406,9 @@ public machine float_spelling_same_syntax(
     left: @FloatSpelling,
     right: @FloatSpelling,
     same_owner: bool8,
-    left_owner: @|own|::SyntaxTextOwner,
+    left_owner: @|owner|::SyntaxTextOwner,
     left_slab: @[u8],
-    right_owner: @|own|::SyntaxTextOwner,
+    right_owner: @|owner|::SyntaxTextOwner,
     right_slab: @[u8]
 ) -> bool8 {
     let l_mat: bool8 = left.kind == FLOAT_KIND_MATERIALIZED;
@@ -431,9 +431,14 @@ public machine float_spelling_same_syntax(
             match fast_same {
                 true -> true,
                 _ -> {
-                    let lb: ResolvedFloatBytes = float_spelling_resolve_bytes(left, left_owner, left_slab);
-                    let rb: ResolvedFloatBytes = float_spelling_resolve_bytes(right, right_owner, right_slab);
-                    lb.valid && rb.valid && bytes_eq_32(@lb.bytes, lb.len, @rb.bytes, rb.len)
+                    let first_resolved_float_bytes: ResolvedFloatBytes = float_spelling_resolve_bytes(left, left_owner, left_slab);
+                    let second_resolved_float_bytes: ResolvedFloatBytes = float_spelling_resolve_bytes(right, right_owner, right_slab);
+                    first_resolved_float_bytes.valid && second_resolved_float_bytes.valid && bytes_eq_32(
+                        @first_resolved_float_bytes.bytes,
+                        first_resolved_float_bytes.len,
+                        @second_resolved_float_bytes.bytes,
+                        second_resolved_float_bytes.len
+                    )
                 }
             }
         }
@@ -443,7 +448,7 @@ public machine float_spelling_same_syntax(
 
 public machine pooled_landing(
     spelling: @FloatSpelling,
-    owner: @|own|::SyntaxTextOwner,
+    owner: @|owner|::SyntaxTextOwner,
     pool: @|strings|::StringPool
 ) -> FloatLanding {
     let outcome: FloatLanding = match spelling.kind == FLOAT_KIND_SOURCE_BACKED {

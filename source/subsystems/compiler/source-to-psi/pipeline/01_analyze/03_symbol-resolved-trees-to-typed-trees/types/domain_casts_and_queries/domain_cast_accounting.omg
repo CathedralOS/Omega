@@ -40,10 +40,10 @@ public machine mark_inner_cast_entries(
                 let state: CastSite = sites[index];
                 match !state.is_first {
                     true -> {
-                        let op_idx: u64 = state.operand_id as u64;
-                        match op_idx < is_inner.length {
+                        let operand_index: u64 = state.operand_id as u64;
+                        match operand_index < is_inner.length {
                             true -> {
-                                is_inner[op_idx] = true;
+                                is_inner[operand_index] = true;
                             },
                             false -> {}
                         };
@@ -90,10 +90,10 @@ public machine account_domain_cast_run(
     seen_atoms: @mutable [bool8],
     result_atoms: @mutable [bool8]
 ) -> CastAccountResult {
-    let step1: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
-    transition step1.status != 0u8 {
-        true -> step1,
-        false -> check_all_carried_accounted(carried_atoms, @seen_atoms[..], 0u64, step1.result_count)
+    let cast_account_result: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
+    transition cast_account_result.status != 0u8 {
+        true -> cast_account_result,
+        false -> check_all_carried_accounted(carried_atoms, @seen_atoms[..], 0u64, cast_account_result.result_count)
     }
 
     machine check_entries(

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Comprehensive positive and negative unit tests for Stage 06 proof reuse
 // (`specialization.rs`, `carry.rs`, and `transport.rs`) ported in
 // `specialization_and_transport.omg`.
@@ -11,7 +11,7 @@ use proof_dag_transport.omg;
 use specialization.omg;
 use carry.omg;
 use reverify_at_call.omg;
-use reuse_and_oracle.omg as ro_ep;
+use reuse_and_oracle.omg;
 
 public trait SpecializationAndTransportTests {
     machine run()
@@ -368,43 +368,43 @@ public machine test_type_parameter_and_width_argument_instantiation()
         has_rigid_type: false,
         rigid_type_ordinal: 0u64
     };
-    mutable src_terms: [|model|::ScalarTermNode; 3];
-    src_terms[0u64] = make_value_term(3u64, width_seven);
-    src_terms[1u64] = make_value_term(1u64, width_seven);
-    src_terms[2u64] = make_value_term(1u64, width_eight);
-    mutable src_maths: [|model|::IntegerMathTermNode; 1];
-    mutable src_props: [|model|::PropositionNode; 1];
-    src_props[0u64] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
-    mutable src_children: [u64; 1];
+    mutable source_terms: [|model|::ScalarTermNode; 3];
+    source_terms[0u64] = make_value_term(3u64, width_seven);
+    source_terms[1u64] = make_value_term(1u64, width_seven);
+    source_terms[2u64] = make_value_term(1u64, width_eight);
+    mutable source_maths: [|model|::IntegerMathTermNode; 1];
+    mutable source_props: [|model|::PropositionNode; 1];
+    source_props[0u64] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
+    mutable source_children: [u64; 1];
 
-    mutable dst_terms: [|model|::ScalarTermNode; 8];
-    mutable dst_maths: [|model|::IntegerMathTermNode; 4];
-    mutable dst_props: [|model|::PropositionNode; 4];
-    mutable dst_children: [u64; 4];
+    mutable destination_terms: [|model|::ScalarTermNode; 8];
+    mutable destination_maths: [|model|::IntegerMathTermNode; 4];
+    mutable destination_props: [|model|::PropositionNode; 4];
+    mutable destination_children: [u64; 4];
     mutable empty_actuals: [u64; 1];
     mutable empty_explicit: [|model|::ExplicitValueMapping; 1];
-    let inst_policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
+    let instantiation_policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
 
     mutable work_stack: [|model|::WorkFrame; 32];
     mutable local_map: [|model|::ExplicitValueMapping; 32];
-    mutable cmp_left: [u64; 32];
-    mutable cmp_right: [u64; 32];
+    mutable comparison_left: [u64; 32];
+    mutable comparison_right: [u64; 32];
 
     let moved_prop: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
-        inst_policy,
+        instantiation_policy,
         @width_instance,
         @spec_values[..],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_children[0u64..0u64],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_children[0u64..0u64],
         0u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_children[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_children[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
@@ -419,31 +419,31 @@ public machine test_type_parameter_and_width_argument_instantiation()
     mutable exp_props: [|model|::PropositionNode; 1];
     exp_props[0u64] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
     assert_true(|terms_and_equality|::propositions_equal_slice(
-        @dst_terms[..],
-        @dst_maths[..],
-        @dst_props[..],
-        @dst_children[..],
+        @destination_terms[..],
+        @destination_maths[..],
+        @destination_props[..],
+        @destination_children[..],
         moved_prop.result_node_index,
         @exp_terms[..],
-        @src_maths[0u64..0u64],
+        @source_maths[0u64..0u64],
         @exp_props[..],
-        @src_children[0u64..0u64],
+        @source_children[0u64..0u64],
         0u64,
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     ));
 
     // Foreign width owner (machine 8) fails scalar term transport.
     let bad_width_term: |model|::NodeTransportResult = |term_transport|::transport_scalar_term_slice(
-        inst_policy,
+        instantiation_policy,
         @width_instance,
         @spec_values[..],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
+        @source_terms[..],
         2u64,
-        @mutable dst_terms[..],
+        @mutable destination_terms[..],
         moved_prop.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
@@ -618,8 +618,8 @@ public machine test_instantiation_from_machines_requires_pairing_and_structural_
         @mutable ok_build_state
     );
     assert_true(ok_build == |model|::STATUS_OK);
-    let moved_param: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@ok_build_state, 2u64);
-    assert_true(moved_param.kind == |model|::MOVED_LITERAL && moved_param.literal_value.unsigned_value == 7u64);
+    let moved_parameter: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@ok_build_state, 2u64);
+    assert_true(moved_parameter.kind == |model|::MOVED_LITERAL && moved_parameter.literal_value.unsigned_value == 7u64);
 
     // Negative twin 1: mismatched guarantee (`result <= 9` vs `input <= 7`) -> ForeignIdentity.
     mutable s_summary_bad_ens: |model|::MachineContractSummary = s_summary_ok;
@@ -786,7 +786,7 @@ public machine test_instantiation_from_machines_requires_pairing_and_structural_
     s_stypes[2u64].primitive_scalar = u32_type;
 
     mutable visited: [|model|::StructuralTypePair; 32];
-    let struct_res: |specialization|::StructuralMatchResult = |specialization|::instantiation_match_structural_type_slice(
+    let struct_result: |specialization|::StructuralMatchResult = |specialization|::instantiation_match_structural_type_slice(
         @mutable struct_state,
         1u64,
         @generic_values[..],
@@ -800,10 +800,10 @@ public machine test_instantiation_from_machines_requires_pairing_and_structural_
         @mutable build_work_pairs[..],
         256u64
     );
-    assert_true(struct_res.matched && struct_res.next_visited_count == 3u64);
+    assert_true(struct_result.matched && struct_result.next_visited_count == 3u64);
     let moved_extent: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@struct_state, 2u64);
     assert_true(moved_extent.kind == |model|::MOVED_LITERAL && moved_extent.literal_value.unsigned_value == 16u64);
-    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@struct_state.type_bindings);
+    let bindings: @[|model|::RigidTypeBinding] = |dynamic_buffer|::as_slice::<|model|::RigidTypeBinding>(@struct_state.type_bindings);
     assert_true(bindings.length == 1u64 && bindings[0u64].argument.storage_type_id == 130u64);
 
     // `check_specialized_index_identity` positive & negative twins.
@@ -895,19 +895,19 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     swap_map[0u64] = |model|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 2u64 };
     swap_map[1u64] = |model|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 1u64 };
 
-    mutable src_terms: [|model|::ScalarTermNode; 6];
-    src_terms[0u64] = make_value_term(1u64, f64_type);
-    src_terms[1u64] = make_value_term(2u64, f64_type);
-    src_terms[2u64] = make_float_lit_term(|model|::FLOAT_FORMAT_BINARY64, 9223372036854775808u64); // -0.0 f64
-    src_terms[3u64] = make_float_lit_term(|model|::FLOAT_FORMAT_BINARY32, 2143289410u64); // quiet NaN payload f32
-    src_terms[4u64] = make_value_term(2u64, i32_type);
-    src_terms[5u64] = make_value_term(1u64, i32_type);
+    mutable source_terms: [|model|::ScalarTermNode; 6];
+    source_terms[0u64] = make_value_term(1u64, f64_type);
+    source_terms[1u64] = make_value_term(2u64, f64_type);
+    source_terms[2u64] = make_float_lit_term(|model|::FLOAT_FORMAT_BINARY64, 9223372036854775808u64); // -0.0 f64
+    source_terms[3u64] = make_float_lit_term(|model|::FLOAT_FORMAT_BINARY32, 2143289410u64); // quiet NaN payload f32
+    source_terms[4u64] = make_value_term(2u64, i32_type);
+    source_terms[5u64] = make_value_term(1u64, i32_type);
 
-    mutable src_maths: [|model|::IntegerMathTermNode; 1];
-    mutable src_props: [|model|::PropositionNode; 5];
-    src_props[0u64] = make_float_cmp_prop(|model|::FLOAT_CMP_EQUAL, |model|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
-    src_props[1u64] = make_float_cmp_prop(|model|::FLOAT_CMP_LESS_OR_EQUAL, |model|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
-    src_props[2u64] = |model|::PropositionNode {
+    mutable source_maths: [|model|::IntegerMathTermNode; 1];
+    mutable source_props: [|model|::PropositionNode; 5];
+    source_props[0u64] = make_float_cmp_prop(|model|::FLOAT_CMP_EQUAL, |model|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
+    source_props[1u64] = make_float_cmp_prop(|model|::FLOAT_CMP_LESS_OR_EQUAL, |model|::FLOAT_FORMAT_BINARY64, 0u64, 1u64);
+    source_props[2u64] = |model|::PropositionNode {
         kind: |model|::PROP_FLOAT_INT_CONVERSION,
         left_index: 0u64,
         right_index: 4u64,
@@ -919,7 +919,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         child_start: 0u64,
         child_count: 0u64
     };
-    src_props[3u64] = |model|::PropositionNode {
+    source_props[3u64] = |model|::PropositionNode {
         kind: |model|::PROP_INT_IEEE_FLOAT_EXACT,
         left_index: 5u64,
         right_index: 0u64,
@@ -931,7 +931,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         child_start: 0u64,
         child_count: 0u64
     };
-    src_props[4u64] = |model|::PropositionNode {
+    source_props[4u64] = |model|::PropositionNode {
         kind: |model|::PROP_DECLARATION_IDENTITY,
         left_index: 0u64,
         right_index: 0u64,
@@ -943,192 +943,192 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         child_start: 0u64,
         child_count: 2u64
     };
-    mutable src_prop_children: [u64; 2];
-    src_prop_children[0u64] = 0u64;
-    src_prop_children[1u64] = 1u64;
+    mutable source_proposition_children: [u64; 2];
+    source_proposition_children[0u64] = 0u64;
+    source_proposition_children[1u64] = 1u64;
 
-    mutable dst_terms: [|model|::ScalarTermNode; 32];
-    mutable dst_maths: [|model|::IntegerMathTermNode; 8];
-    mutable dst_props: [|model|::PropositionNode; 16];
-    mutable dst_prop_children: [u64; 16];
+    mutable destination_terms: [|model|::ScalarTermNode; 32];
+    mutable destination_maths: [|model|::IntegerMathTermNode; 8];
+    mutable destination_props: [|model|::PropositionNode; 16];
+    mutable destination_proposition_children: [u64; 16];
 
     mutable work_stack: [|model|::WorkFrame; 32];
     mutable local_map: [|model|::ExplicitValueMapping; 32];
     let swap_policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_EXPLICIT_MAP);
 
     // Symmetric float Equal swaps (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
-    let sym_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let symbol_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[..],
         0u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(sym_res.status == |model|::STATUS_OK);
-    let sym_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], sym_res.result_node_index);
-    let sym_left_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], sym_prop.left_index);
-    let sym_right_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], sym_prop.right_index);
-    assert_true(sym_left_term.value_id == 1u64 && sym_right_term.value_id == 2u64);
+    assert_true(symbol_result.status == |model|::STATUS_OK);
+    let symbol_proposition: |model|::PropositionNode = read_prop_node(@destination_props[..], symbol_result.result_node_index);
+    let symbol_left_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], symbol_proposition.left_index);
+    let symbol_right_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], symbol_proposition.right_index);
+    assert_true(symbol_left_term.value_id == 1u64 && symbol_right_term.value_id == 2u64);
 
     // Asymmetric float LessOrEqual preserves swapped order (Value(2), Value(1)).
-    let asym_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let asym_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[..],
         1u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        sym_res.counts,
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        symbol_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(asym_res.status == |model|::STATUS_OK);
-    let asym_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], asym_res.result_node_index);
-    let asym_left_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], asym_prop.left_index);
-    let asym_right_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], asym_prop.right_index);
+    assert_true(asym_result.status == |model|::STATUS_OK);
+    let asym_prop: |model|::PropositionNode = read_prop_node(@destination_props[..], asym_result.result_node_index);
+    let asym_left_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], asym_prop.left_index);
+    let asym_right_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], asym_prop.right_index);
     assert_true(asym_left_term.value_id == 2u64 && asym_right_term.value_id == 1u64);
 
     // Float literals preserve exact bits & format.
-    let f64_lit_res: |model|::NodeTransportResult = |term_transport|::transport_scalar_term_slice(
+    let f64_literal_result: |model|::NodeTransportResult = |term_transport|::transport_scalar_term_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[..],
+        @source_terms[..],
         2u64,
-        @mutable dst_terms[..],
-        asym_res.counts,
+        @mutable destination_terms[..],
+        asym_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(f64_lit_res.status == |model|::STATUS_OK);
-    let moved_f64_lit: |model|::ScalarTermNode = read_term_node(@dst_terms[..], f64_lit_res.result_node_index);
-    assert_true(moved_f64_lit.float_bits == 9223372036854775808u64);
+    assert_true(f64_literal_result.status == |model|::STATUS_OK);
+    let moved_f64_literal: |model|::ScalarTermNode = read_term_node(@destination_terms[..], f64_literal_result.result_node_index);
+    assert_true(moved_f64_literal.float_bits == 9223372036854775808u64);
 
-    let f32_lit_res: |model|::NodeTransportResult = |term_transport|::transport_scalar_term_slice(
+    let f32_literal_result: |model|::NodeTransportResult = |term_transport|::transport_scalar_term_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[..],
+        @source_terms[..],
         3u64,
-        @mutable dst_terms[..],
-        f64_lit_res.counts,
+        @mutable destination_terms[..],
+        f64_literal_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(f32_lit_res.status == |model|::STATUS_OK);
-    let moved_f32_lit: |model|::ScalarTermNode = read_term_node(@dst_terms[..], f32_lit_res.result_node_index);
-    assert_true(moved_f32_lit.float_bits == 2143289410u64);
+    assert_true(f32_literal_result.status == |model|::STATUS_OK);
+    let moved_f32_literal: |model|::ScalarTermNode = read_term_node(@destination_terms[..], f32_literal_result.result_node_index);
+    assert_true(moved_f32_literal.float_bits == 2143289410u64);
 
     // FloatIntegerConversion & IntegerIeeeFloatExact & FloatMeaning DeclarationIdentity.
     mutable shift_map: [|model|::ExplicitValueMapping; 2];
     shift_map[0u64] = |model|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 11u64 };
     shift_map[1u64] = |model|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 12u64 };
 
-    let conv_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let conv_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @shift_map[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[..],
         2u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        f32_lit_res.counts,
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        f32_literal_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(conv_res.status == |model|::STATUS_OK);
-    let conv_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], conv_res.result_node_index);
+    assert_true(conv_result.status == |model|::STATUS_OK);
+    let conv_prop: |model|::PropositionNode = read_prop_node(@destination_props[..], conv_result.result_node_index);
     assert_true(conv_prop.operation_identity == 404u64);
-    let conv_src_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], conv_prop.left_index);
-    let conv_dst_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], conv_prop.right_index);
-    assert_true(conv_src_term.value_id == 11u64 && conv_dst_term.value_id == 12u64);
+    let conv_source_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], conv_prop.left_index);
+    let conv_destination_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], conv_prop.right_index);
+    assert_true(conv_source_term.value_id == 11u64 && conv_destination_term.value_id == 12u64);
 
-    let int_float_exact_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let integer_float_exact_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @shift_map[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[..],
         3u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        conv_res.counts,
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        conv_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(int_float_exact_res.status == |model|::STATUS_OK);
-    let exact_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], int_float_exact_res.result_node_index);
-    let exact_src_term: |model|::ScalarTermNode = read_term_node(@dst_terms[..], exact_prop.left_index);
-    assert_true(exact_src_term.value_id == 11u64);
+    assert_true(integer_float_exact_result.status == |model|::STATUS_OK);
+    let exact_prop: |model|::PropositionNode = read_prop_node(@destination_props[..], integer_float_exact_result.result_node_index);
+    let exact_source_term: |model|::ScalarTermNode = read_term_node(@destination_terms[..], exact_prop.left_index);
+    assert_true(exact_source_term.value_id == 11u64);
 
     // Format override to Boolean refuses float comparison and float literal transport.
     mutable bad_policy: |model|::TransportPolicy = swap_policy;
     bad_policy.override_scalar_type = true;
     bad_policy.forced_scalar_type = |terms_and_equality|::scalar_type_boolean();
-    let refused_cmp: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let refused_comparison: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         bad_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[..],
         1u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        int_float_exact_res.counts,
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        integer_float_exact_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(refused_cmp.status == |model|::STATUS_UNMAPPED_NODE);
+    assert_true(refused_comparison.status == |model|::STATUS_UNMAPPED_NODE);
 
     // `float_meaning_template_pairing_checks_the_whole_catalog_equation`
     mutable f32_values: [|model|::ValueTableRow; 3];
@@ -1186,18 +1186,18 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     mutable scratch_maths: [|model|::IntegerMathTermNode; 32];
     mutable scratch_props: [|model|::PropositionNode; 32];
     mutable scratch_prop_children: [u64; 32];
-    mutable cmp_left: [u64; 32];
-    mutable cmp_right: [u64; 32];
+    mutable comparison_left: [u64; 32];
+    mutable comparison_right: [u64; 32];
     assert_true(|specialization|::instantiation_unify_proposition_slice(
         @mutable dummy_state,
         @f32_values[..],
         @m_terms[..],
-        @src_maths[0u64..0u64],
+        @source_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
         0u64,
         @m_terms[..],
-        @src_maths[0u64..0u64],
+        @source_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
         0u64,
@@ -1209,20 +1209,20 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable scratch_prop_children[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     ));
     assert_true(!|specialization|::instantiation_unify_proposition_slice(
         @mutable dummy_state,
         @f32_values[..],
         @m_terms[..],
-        @src_maths[0u64..0u64],
+        @source_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
         0u64,
         @m_terms[..],
-        @src_maths[0u64..0u64],
+        @source_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
         1u64,
@@ -1234,8 +1234,8 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable scratch_prop_children[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     ));
     |terms_and_equality|::release_state(move dummy_state);
@@ -1254,60 +1254,60 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
     explicit_vals[0u64] = |model|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 11u64 };
     explicit_vals[1u64] = |model|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 12u64 };
 
-    mutable src_terms: [|model|::ScalarTermNode; 2];
-    src_terms[0u64] = make_value_term(1u64, u32_type);
-    src_terms[1u64] = make_value_term(2u64, u32_type);
-    mutable src_maths: [|model|::IntegerMathTermNode; 1];
-    mutable src_props: [|model|::PropositionNode; 2];
-    src_props[0u64] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
-    src_props[1u64] = make_scalar_rel_prop(|model|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
-    mutable src_prop_children: [u64; 1];
+    mutable source_terms: [|model|::ScalarTermNode; 2];
+    source_terms[0u64] = make_value_term(1u64, u32_type);
+    source_terms[1u64] = make_value_term(2u64, u32_type);
+    mutable source_maths: [|model|::IntegerMathTermNode; 1];
+    mutable source_props: [|model|::PropositionNode; 2];
+    source_props[0u64] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
+    source_props[1u64] = make_scalar_rel_prop(|model|::PROP_LESS_OR_EQUAL, 0u64, 1u64);
+    mutable source_proposition_children: [u64; 1];
 
     // Diamond DAG: node 1 (EqualityTransitivity) references shared leaf node 0 (Assumption 0) twice!
     // Also node 2 is IntegerAffineBound over node 0; node 3 is unsupported IntegerCastBound;
     // node 4 is SemanticAxiom(0); node 5 is local assumption (index 2 with evidence_assumption_count = 1).
-    mutable src_proofs: [|model|::ProofNodeRecord; 6];
-    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    mutable source_proofs: [|model|::ProofNodeRecord; 6];
+    source_proofs[0u64] = make_assumption_proof(0u64, 0u64);
 
-    src_proofs[1u64].conclusion_prop_index = 0u64;
-    src_proofs[1u64].rule_kind = |model|::PROOF_RULE_EQUALITY_TRANSITIVITY;
-    src_proofs[1u64].first_child_proof = 0u64;
-    src_proofs[1u64].second_child_proof = 0u64;
+    source_proofs[1u64].conclusion_prop_index = 0u64;
+    source_proofs[1u64].rule_kind = |model|::PROOF_RULE_EQUALITY_TRANSITIVITY;
+    source_proofs[1u64].first_child_proof = 0u64;
+    source_proofs[1u64].second_child_proof = 0u64;
 
-    src_proofs[2u64].conclusion_prop_index = 1u64;
-    src_proofs[2u64].rule_kind = |model|::PROOF_RULE_INTEGER_AFFINE_BOUND;
-    src_proofs[2u64].first_child_proof = 0u64;
-    src_proofs[2u64].affine_root_term = 0u64;
-    src_proofs[2u64].affine_target_term = 1u64;
-    src_proofs[2u64].affine_def_axiom_start = 0u64;
-    src_proofs[2u64].affine_def_axiom_count = 1u64;
-    src_proofs[2u64].affine_lit_axiom_start = 0u64;
-    src_proofs[2u64].affine_lit_axiom_count = 2u64;
+    source_proofs[2u64].conclusion_prop_index = 1u64;
+    source_proofs[2u64].rule_kind = |model|::PROOF_RULE_INTEGER_AFFINE_BOUND;
+    source_proofs[2u64].first_child_proof = 0u64;
+    source_proofs[2u64].affine_root_term = 0u64;
+    source_proofs[2u64].affine_target_term = 1u64;
+    source_proofs[2u64].affine_def_axiom_start = 0u64;
+    source_proofs[2u64].affine_def_axiom_count = 1u64;
+    source_proofs[2u64].affine_lit_axiom_start = 0u64;
+    source_proofs[2u64].affine_lit_axiom_count = 2u64;
 
-    src_proofs[3u64].conclusion_prop_index = 1u64;
-    src_proofs[3u64].rule_kind = |model|::PROOF_RULE_INTEGER_CAST_BOUND;
+    source_proofs[3u64].conclusion_prop_index = 1u64;
+    source_proofs[3u64].rule_kind = |model|::PROOF_RULE_INTEGER_CAST_BOUND;
 
-    src_proofs[4u64].conclusion_prop_index = 0u64;
-    src_proofs[4u64].rule_kind = |model|::PROOF_RULE_SEMANTIC_AXIOM;
-    src_proofs[4u64].cited_index = 0u64;
+    source_proofs[4u64].conclusion_prop_index = 0u64;
+    source_proofs[4u64].rule_kind = |model|::PROOF_RULE_SEMANTIC_AXIOM;
+    source_proofs[4u64].cited_index = 0u64;
 
-    src_proofs[5u64] = make_assumption_proof(0u64, 2u64);
+    source_proofs[5u64] = make_assumption_proof(0u64, 2u64);
 
-    mutable src_proof_children: [u64; 1];
-    mutable src_def_axioms: [u64; 1];
-    src_def_axioms[0u64] = 3u64;
-    mutable src_lit_axioms: [|model|::AffineLiteralAxiomSlot; 2];
-    src_lit_axioms[0u64] = |model|::AffineLiteralAxiomSlot { present: true, axiom_index: 5u64 };
-    src_lit_axioms[1u64] = |model|::AffineLiteralAxiomSlot { present: false, axiom_index: 0u64 };
+    mutable source_proof_children: [u64; 1];
+    mutable source_definition_axioms: [u64; 1];
+    source_definition_axioms[0u64] = 3u64;
+    mutable source_literal_axioms: [|model|::AffineLiteralAxiomSlot; 2];
+    source_literal_axioms[0u64] = |model|::AffineLiteralAxiomSlot { present: true, axiom_index: 5u64 };
+    source_literal_axioms[1u64] = |model|::AffineLiteralAxiomSlot { present: false, axiom_index: 0u64 };
 
-    mutable dst_terms: [|model|::ScalarTermNode; 32];
-    mutable dst_maths: [|model|::IntegerMathTermNode; 8];
-    mutable dst_props: [|model|::PropositionNode; 16];
-    mutable dst_prop_children: [u64; 8];
-    mutable dst_proofs: [|model|::ProofNodeRecord; 16];
-    mutable dst_proof_children: [u64; 16];
-    mutable dst_def_axioms: [u64; 8];
-    mutable dst_lit_axioms: [|model|::AffineLiteralAxiomSlot; 8];
+    mutable destination_terms: [|model|::ScalarTermNode; 32];
+    mutable destination_maths: [|model|::IntegerMathTermNode; 8];
+    mutable destination_props: [|model|::PropositionNode; 16];
+    mutable destination_proposition_children: [u64; 8];
+    mutable destination_proofs: [|model|::ProofNodeRecord; 16];
+    mutable destination_proof_children: [u64; 16];
+    mutable destination_definition_axioms: [u64; 8];
+    mutable destination_literal_axioms: [|model|::AffineLiteralAxiomSlot; 8];
     mutable t_entries: [|tables|::TransportedProofEntry; 16];
     mutable t_buckets: [u32; 32];
     mutable empty_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
@@ -1322,7 +1322,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
 
     mutable dag_work_stack: [|model|::WorkFrame; 64];
     // Transport diamond DAG (root = 1): shared child 0 emitted ONCE, both edges share identical ID!
-    let dag_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let dag_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1330,37 +1330,37 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @empty_assumptions[0u64..0u64],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         1u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts(),
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(dag_res.status == |model|::STATUS_OK && dag_res.counts.proof_node_count == 2u64);
-    let root_node: |model|::ProofNodeRecord = read_proof_node(@dst_proofs[..], dag_res.result_node_index);
+    assert_true(dag_result.status == |model|::STATUS_OK && dag_result.counts.proof_node_count == 2u64);
+    let root_node: |model|::ProofNodeRecord = read_proof_node(@destination_proofs[..], dag_result.result_node_index);
     assert_true(root_node.first_child_proof == root_node.second_child_proof);
-    let shared_child_node: |model|::ProofNodeRecord = read_proof_node(@dst_proofs[..], root_node.first_child_proof);
+    let shared_child_node: |model|::ProofNodeRecord = read_proof_node(@destination_proofs[..], root_node.first_child_proof);
     assert_true(shared_child_node.cited_index == 4u64);
 
     // Local introduced premise (source index 2 >= evidence_assumption_count 1 -> target 10 + 1 = 11).
-    let local_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let local_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1368,35 +1368,35 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @empty_assumptions[0u64..0u64],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         5u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        dag_res.counts,
+        dag_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(local_res.status == |model|::STATUS_OK);
-    let local_node: |model|::ProofNodeRecord = read_proof_node(@dst_proofs[..], local_res.result_node_index);
+    assert_true(local_result.status == |model|::STATUS_OK);
+    let local_node: |model|::ProofNodeRecord = read_proof_node(@destination_proofs[..], local_result.result_node_index);
     assert_true(local_node.cited_index == 11u64);
 
     // Affine bound witness remaps def_axioms and present lit_axioms while keeping absent slots.
-    let affine_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let affine_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1404,38 +1404,41 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @empty_assumptions[0u64..0u64],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         2u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        local_res.counts,
+        local_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(affine_res.status == |model|::STATUS_OK);
-    let affine_node: |model|::ProofNodeRecord = read_proof_node(@dst_proofs[..], affine_res.result_node_index);
-    assert_true(read_u64_slot(@dst_def_axioms[..], affine_node.affine_def_axiom_start) == 13u64);
-    let first_lit_slot: |model|::AffineLiteralAxiomSlot = read_lit_axiom_slot(@dst_lit_axioms[..], affine_node.affine_lit_axiom_start);
-    assert_true(first_lit_slot.present && first_lit_slot.axiom_index == 15u64);
+    assert_true(affine_result.status == |model|::STATUS_OK);
+    let affine_node: |model|::ProofNodeRecord = read_proof_node(@destination_proofs[..], affine_result.result_node_index);
+    assert_true(read_u64_slot(@destination_definition_axioms[..], affine_node.affine_def_axiom_start) == 13u64);
+    let first_literal_slot: |model|::AffineLiteralAxiomSlot = read_lit_axiom_slot(@destination_literal_axioms[..], affine_node.affine_lit_axiom_start);
+    assert_true(first_literal_slot.present && first_literal_slot.axiom_index == 15u64);
     match affine_node.affine_lit_axiom_start < 7u64 {
         true -> {
-            let second_lit_slot: |model|::AffineLiteralAxiomSlot = read_lit_axiom_slot(@dst_lit_axioms[..], affine_node.affine_lit_axiom_start + 1u64);
-            assert_true(!second_lit_slot.present);
+            let second_literal_slot: |model|::AffineLiteralAxiomSlot = read_lit_axiom_slot(
+                @destination_literal_axioms[..],
+                affine_node.affine_lit_axiom_start + 1u64
+            );
+            assert_true(!second_literal_slot.present);
         },
         false -> {
             crash Trap;
@@ -1449,7 +1452,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         cited_kind: |model|::CITED_PROOF,
         target_index_or_proof_id: root_node.first_child_proof
     };
-    let good_cited_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let good_cited_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1457,38 +1460,38 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @good_sub[..],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         0u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        affine_res.counts,
+        affine_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(good_cited_res.status == |model|::STATUS_OK && good_cited_res.result_node_index == root_node.first_child_proof);
+    assert_true(good_cited_result.status == |model|::STATUS_OK && good_cited_result.result_node_index == root_node.first_child_proof);
 
     mutable bad_sub: [|model|::ExplicitAssumptionSubstitution; 1];
     bad_sub[0u64] = |model|::ExplicitAssumptionSubstitution {
         source_assumption_index: 0u64,
         cited_kind: |model|::CITED_PROOF,
-        target_index_or_proof_id: affine_res.result_node_index
+        target_index_or_proof_id: affine_result.result_node_index
     };
-    let bad_cited_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let invalid_cited_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1496,33 +1499,33 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @bad_sub[..],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         0u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts,
+        good_cited_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(bad_cited_res.status == |model|::STATUS_UNMAPPED_NODE);
+    assert_true(invalid_cited_result.status == |model|::STATUS_UNMAPPED_NODE);
 
     // Unsupported rule (`IntegerCastBound`) fails closed with STATUS_UNMAPPED_NODE.
-    let cast_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let cast_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1530,35 +1533,35 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @empty_assumptions[0u64..0u64],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         3u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts,
+        good_cited_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(cast_res.status == |model|::STATUS_UNMAPPED_NODE);
+    assert_true(cast_result.status == |model|::STATUS_UNMAPPED_NODE);
 
     // Witness policy with `forbid_axioms: true` refuses `SemanticAxiom` with ForeignIdentity.
     mutable witness_policy: |model|::TransportPolicy = policy;
     witness_policy.forbid_axioms = true;
-    let forbid_axiom_res: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
+    let forbid_axiom_result: |model|::NodeTransportResult = |proof_dag_transport|::transport_proof_dag_slice(
         witness_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1566,30 +1569,30 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @explicit_vals[..],
         @empty_assumptions[0u64..0u64],
         @explicit_axioms[..],
-        @src_terms[..],
-        @src_maths[0u64..0u64],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[0u64..0u64],
-        @src_def_axioms[..],
-        @src_lit_axioms[..],
+        @source_terms[..],
+        @source_maths[0u64..0u64],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[0u64..0u64],
+        @source_definition_axioms[..],
+        @source_literal_axioms[..],
         4u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts,
+        good_cited_result.counts,
         @mutable dag_work_stack[..],
         256u64
     );
-    assert_true(forbid_axiom_res.status == |model|::STATUS_FOREIGN_IDENTITY);
+    assert_true(forbid_axiom_result.status == |model|::STATUS_FOREIGN_IDENTITY);
     |terms_and_equality|::release_state(move dummy_state);
 }
 
@@ -1706,21 +1709,21 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
     ) == |model|::STATUS_FOREIGN_IDENTITY);
 
     // Selection lookup: requirement 40 selected, requirement 41 is an applied generic -> None, unselected requirement -> ForeignIdentity.
-    mutable reqs: [u64; 2];
-    reqs[0u64] = 40u64;
-    reqs[1u64] = 41u64;
+    mutable requirements: [u64; 2];
+    requirements[0u64] = 40u64;
+    requirements[1u64] = 41u64;
     mutable apps: [u64; 1];
     apps[0u64] = 41u64;
     mutable sels: [|model|::SelectionRow; 1];
     sels[0u64] = |model|::SelectionRow { requirement_machine_id: 40u64, witness_index: 9u64 };
 
-    let sel_hit: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[..], @sels[..], 1u64);
+    let sel_hit: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @requirements[..], @apps[..], @sels[..], 1u64);
     assert_true(sel_hit.status == |model|::STATUS_OK && sel_hit.found && sel_hit.witness_index == 9u64);
 
-    let sel_applied: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[..], @sels[..], 2u64);
+    let sel_applied: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @requirements[..], @apps[..], @sels[..], 2u64);
     assert_true(sel_applied.status == |model|::STATUS_OK && !sel_applied.found);
 
-    let sel_missing: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @reqs[..], @apps[0u64..0u64], @sels[..], 2u64);
+    let sel_missing: |model|::SelectionLookupResult = |carry|::carry_find_selection(@tpl_invs[..], @requirements[..], @apps[0u64..0u64], @sels[..], 2u64);
     assert_true(sel_missing.status == |model|::STATUS_FOREIGN_IDENTITY);
 
     // Witness validation: forwards 1, 2 in order succeeds; out of order fails.
@@ -1789,8 +1792,8 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
     };
     let found_norm: |model|::ObligationEvidenceLookup = |carry|::carry_find_unique_obligation_evidence(@obls[..], obls[0u64]);
     assert_true(found_norm.status == |model|::STATUS_OK && found_norm.evidence_index == 77u64);
-    let unproved_op: |model|::ObligationEvidenceLookup = |carry|::carry_find_unique_obligation_evidence(@obls[..], obls[1u64]);
-    assert_true(unproved_op.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
+    let unproved_operation: |model|::ObligationEvidenceLookup = |carry|::carry_find_unique_obligation_evidence(@obls[..], obls[1u64]);
+    assert_true(unproved_operation.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
     let refused_conserved: |model|::ObligationEvidenceLookup = |carry|::carry_find_unique_obligation_evidence(@obls[..], obls[2u64]);
     assert_true(refused_conserved.status == |model|::STATUS_FOREIGN_IDENTITY);
 
@@ -1850,11 +1853,11 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
     mutable p_children: [u64; 1];
 
     // Entry requirement matches by moved proposition at index 0.
-    let res_entry: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
+    let result_entry: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
         @ev_assumptions[..],
         @tpl_know[..],
         @tpl_invs[..],
-        @reqs[..],
+        @requirements[..],
         @apps[..],
         @sels[..],
         @spec_know[..],
@@ -1867,14 +1870,14 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
         0u64,
         0u64
     );
-    assert_true(res_entry.status == |model|::STATUS_OK && res_entry.cited_kind == |model|::CITED_INDEX && res_entry.target_index == 0u64);
+    assert_true(result_entry.status == |model|::STATUS_OK && result_entry.cited_kind == |model|::CITED_INDEX && result_entry.target_index == 0u64);
 
     // Callee guarantee missing from target triggers selection refinement (`CITED_NEED_REQUIREMENT_GUARANTEE`).
-    let res_refinement: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
+    let result_refinement: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
         @ev_assumptions[..],
         @tpl_know[..],
         @tpl_invs[..],
-        @reqs[..],
+        @requirements[..],
         @apps[..],
         @sels[..],
         @spec_know[..],
@@ -1887,14 +1890,14 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
         1u64,
         1u64
     );
-    assert_true(res_refinement.status == |model|::STATUS_OK && res_refinement.cited_kind == |model|::CITED_NEED_REQUIREMENT_GUARANTEE);
+    assert_true(result_refinement.status == |model|::STATUS_OK && result_refinement.cited_kind == |model|::CITED_NEED_REQUIREMENT_GUARANTEE);
 
     // Branch guard resolves via justification ordinal to target index 1.
-    let res_guard: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
+    let result_guard: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
         @ev_assumptions[..],
         @tpl_know[..],
         @tpl_invs[..],
-        @reqs[..],
+        @requirements[..],
         @apps[..],
         @sels[..],
         @spec_know[..],
@@ -1907,14 +1910,14 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
         2u64,
         1u64
     );
-    assert_true(res_guard.status == |model|::STATUS_OK && res_guard.cited_kind == |model|::CITED_INDEX && res_guard.target_index == 1u64);
+    assert_true(result_guard.status == |model|::STATUS_OK && result_guard.cited_kind == |model|::CITED_INDEX && result_guard.target_index == 1u64);
 
     // Local premise past evidence_assumptions (index 3 -> target_len 2 + 0 = 2).
-    let res_local: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
+    let result_local: |model|::CitedResolutionResult = |carry|::carry_resolve_carried_assumption(
         @ev_assumptions[..],
         @tpl_know[..],
         @tpl_invs[..],
-        @reqs[..],
+        @requirements[..],
         @apps[..],
         @sels[..],
         @spec_know[..],
@@ -1927,7 +1930,7 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
         3u64,
         0u64
     );
-    assert_true(res_local.status == |model|::STATUS_OK && res_local.cited_kind == |model|::CITED_INDEX && res_local.target_index == 2u64);
+    assert_true(result_local.status == |model|::STATUS_OK && result_local.cited_kind == |model|::CITED_INDEX && result_local.target_index == 2u64);
 
     // Witness assumption resolution: EntryRequirement -> CITED_NEED_CALL_REQUIREMENT_PROOF, BranchGuard -> ForeignIdentity.
     let w_entry: |model|::CitedResolutionResult = |carry|::carry_resolve_witness_assumption(
@@ -2005,8 +2008,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     mutable scratch_props: [|model|::PropositionNode; 8];
     mutable work_stack: [|model|::WorkFrame; 32];
     mutable local_map: [|model|::ExplicitValueMapping; 32];
-    mutable cmp_left: [u64; 32];
-    mutable cmp_right: [u64; 32];
+    mutable comparison_left: [u64; 32];
+    mutable comparison_right: [u64; 32];
 
     assert_true(|carry|::carry_same_relation_slice(
         @terms[..],
@@ -2019,8 +2022,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable scratch_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     ));
     assert_true(|carry|::carry_same_relation_slice(
@@ -2034,8 +2037,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable scratch_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     ));
 
@@ -2058,14 +2061,14 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         transport_index_entry_count: 0u64
     };
 
-    mutable single_cand: [|model|::CandidateProofMatchInput; 1];
-    single_cand[0u64] = |model|::CandidateProofMatchInput {
+    mutable single_candidate: [|model|::CandidateProofMatchInput; 1];
+    single_candidate[0u64] = |model|::CandidateProofMatchInput {
         discharged: true,
         transported_status: |model|::STATUS_OK,
         proof_node_index: 1u64
     };
     let matched: |model|::UniqueProofMatchResult = |carry|::carry_match_unique_proof_slice(
-        @single_cand[..],
+        @single_candidate[..],
         1u64,
         3u64,
         @terms[..],
@@ -2078,8 +2081,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable scratch_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     );
     assert_true(matched.status == |model|::STATUS_OK && matched.restated);
@@ -2088,7 +2091,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
 
     // Ambiguous two matching proofs -> STATUS_FOREIGN_IDENTITY.
     mutable dup_cands: [|model|::CandidateProofMatchInput; 2];
-    dup_cands[0u64] = single_cand[0u64];
+    dup_cands[0u64] = single_candidate[0u64];
     dup_cands[1u64] = |model|::CandidateProofMatchInput {
         discharged: true,
         transported_status: |model|::STATUS_OK,
@@ -2108,8 +2111,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable scratch_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         256u64
     );
     assert_true(ambig.status == |model|::STATUS_FOREIGN_IDENTITY);
@@ -2165,7 +2168,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     assert_true(sub_result.status == |model|::STATUS_OK && sub_result.actual_value_id == 30u64);
 
     // Refuses result slot in `requires` (`has_result_value == false`).
-    let sub_no_res: |model|::FormalActualResult = |term_transport|::substitute_scalar_actual_value(
+    let subtraction_no_result: |model|::FormalActualResult = |term_transport|::substitute_scalar_actual_value(
         @call_actuals[..],
         false,
         0u64,
@@ -2173,7 +2176,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         3u64,
         u32_type
     );
-    assert_true(sub_no_res.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
+    assert_true(subtraction_no_result.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
 
     // `reverify_at_call_prepare` positive & negative twins.
     let inv_row: |model|::InvocationTableRow = |model|::InvocationTableRow {
@@ -2189,8 +2192,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         has_result_value: false,
         result_value_id: 0u64
     };
-    mutable caller_req_ids: [u64; 1];
-    caller_req_ids[0u64] = 55u64;
+    mutable caller_requirement_ids: [u64; 1];
+    caller_requirement_ids[0u64] = 55u64;
     mutable caller_obls: [|model|::ObligationRow; 1];
     caller_obls[0u64] = |model|::ObligationRow {
         obligation_id: 55u64,
@@ -2221,7 +2224,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     saved_proofs[1u64] = make_assumption_proof(1u64, 0u64); // cites non-formal local 99!
     mutable saved_proof_children: [u64; 1];
     mutable saved_def_axioms: [u64; 1];
-    mutable saved_lit_axioms: [|model|::AffineLiteralAxiomSlot; 1];
+    mutable saved_literal_axioms: [|model|::AffineLiteralAxiomSlot; 1];
 
     mutable out_terms: [|model|::ScalarTermNode; 32];
     mutable out_maths: [|model|::IntegerMathTermNode; 8];
@@ -2230,14 +2233,14 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     mutable out_proofs: [|model|::ProofNodeRecord; 16];
     mutable out_proof_children: [u64; 8];
     mutable out_def_axioms: [u64; 4];
-    mutable out_lit_axioms: [|model|::AffineLiteralAxiomSlot; 4];
-    mutable out_req_props: [u64; 4];
+    mutable output_literal_axioms: [|model|::AffineLiteralAxiomSlot; 4];
+    mutable output_requirement_props: [u64; 4];
     mutable t_entries: [|tables|::TransportedProofEntry; 16];
     mutable t_buckets: [u32; 32];
 
     let call_ok: |model|::ReverifyAtCallResult = |reverify_at_call|::reverify_at_call_prepare(
         inv_row,
-        @caller_req_ids[..],
+        @caller_requirement_ids[..],
         @caller_obls[..],
         @caller_values[..],
         @call_actuals[..],
@@ -2251,7 +2254,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @saved_proofs[..],
         @saved_proof_children[0u64..0u64],
         @saved_def_axioms[0u64..0u64],
-        @saved_lit_axioms[0u64..0u64],
+        @saved_literal_axioms[0u64..0u64],
         0u64,
         @mutable out_terms[..],
         @mutable out_maths[..],
@@ -2260,8 +2263,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable out_proofs[..],
         @mutable out_proof_children[..],
         @mutable out_def_axioms[..],
-        @mutable out_lit_axioms[..],
-        @mutable out_req_props[..],
+        @mutable output_literal_axioms[..],
+        @mutable output_requirement_props[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts()
@@ -2275,7 +2278,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     // Negative twin: saved proof names a callee local (not a formal) -> ForeignIdentity.
     let call_bad_local: |model|::ReverifyAtCallResult = |reverify_at_call|::reverify_at_call_prepare(
         inv_row,
-        @caller_req_ids[..],
+        @caller_requirement_ids[..],
         @caller_obls[..],
         @caller_values[..],
         @call_actuals[..],
@@ -2289,7 +2292,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @saved_proofs[..],
         @saved_proof_children[0u64..0u64],
         @saved_def_axioms[0u64..0u64],
-        @saved_lit_axioms[0u64..0u64],
+        @saved_literal_axioms[0u64..0u64],
         1u64,
         @mutable out_terms[..],
         @mutable out_maths[..],
@@ -2298,8 +2301,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable out_proofs[..],
         @mutable out_proof_children[..],
         @mutable out_def_axioms[..],
-        @mutable out_lit_axioms[..],
-        @mutable out_req_props[..],
+        @mutable output_literal_axioms[..],
+        @mutable output_requirement_props[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts()
@@ -2310,7 +2313,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     caller_obls[0u64].verdict_discharged = false;
     let call_unproved: |model|::ReverifyAtCallResult = |reverify_at_call|::reverify_at_call_prepare(
         inv_row,
-        @caller_req_ids[..],
+        @caller_requirement_ids[..],
         @caller_obls[..],
         @caller_values[..],
         @call_actuals[..],
@@ -2324,7 +2327,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @saved_proofs[..],
         @saved_proof_children[0u64..0u64],
         @saved_def_axioms[0u64..0u64],
-        @saved_lit_axioms[0u64..0u64],
+        @saved_literal_axioms[0u64..0u64],
         0u64,
         @mutable out_terms[..],
         @mutable out_maths[..],
@@ -2333,8 +2336,8 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable out_proofs[..],
         @mutable out_proof_children[..],
         @mutable out_def_axioms[..],
-        @mutable out_lit_axioms[..],
-        @mutable out_req_props[..],
+        @mutable output_literal_axioms[..],
+        @mutable output_requirement_props[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts()
@@ -2355,8 +2358,8 @@ machine init_left_nested_scalar_chain_step(
     match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = index + 1u64;
-            terms[next_idx] = |model|::ScalarTermNode {
+            let next_index: u64 = index + 1u64;
+            terms[next_index] = |model|::ScalarTermNode {
                 kind: |model|::SCALAR_TERM_EXACT_ADD,
                 value_id: 0u64,
                 scalar_type: u32_type,
@@ -2367,7 +2370,7 @@ machine init_left_nested_scalar_chain_step(
                 left_term: index,
                 right_term: 0u64
             };
-            init_left_nested_scalar_chain_step(terms, u32_type, depth, next_idx)
+            init_left_nested_scalar_chain_step(terms, u32_type, depth, next_index)
         }
     };
 }
@@ -2385,8 +2388,8 @@ machine init_left_nested_math_chain_step(
     match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = index + 1u64;
-            maths[next_idx] = |model|::IntegerMathTermNode {
+            let next_index: u64 = index + 1u64;
+            maths[next_index] = |model|::IntegerMathTermNode {
                 kind: |model|::MATH_TERM_ADD,
                 source_type: u32_type,
                 value_id: 0u64,
@@ -2394,7 +2397,7 @@ machine init_left_nested_math_chain_step(
                 left_term: index,
                 right_term: 0u64
             };
-            init_left_nested_math_chain_step(maths, u32_type, depth, next_idx)
+            init_left_nested_math_chain_step(maths, u32_type, depth, next_index)
         }
     };
 }
@@ -2411,9 +2414,9 @@ machine init_left_nested_imp_chain_step(
     match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = index + 1u64;
-            props[next_idx] = make_scalar_rel_prop(|model|::PROP_IMPLICATION, index, 0u64);
-            init_left_nested_imp_chain_step(props, depth, next_idx)
+            let next_index: u64 = index + 1u64;
+            props[next_index] = make_scalar_rel_prop(|model|::PROP_IMPLICATION, index, 0u64);
+            init_left_nested_imp_chain_step(props, depth, next_index)
         }
     };
 }
@@ -2432,10 +2435,10 @@ machine init_wide_conjunction_leaves_step(
     match index == count {
         true -> {},
         false -> {
-            let prop_idx: u64 = index + 1u64;
-            props[prop_idx] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
-            children[index] = prop_idx;
-            init_wide_conjunction_leaves_step(props, children, count, prop_idx)
+            let proposition_index: u64 = index + 1u64;
+            props[proposition_index] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
+            children[index] = proposition_index;
+            init_wide_conjunction_leaves_step(props, children, count, proposition_index)
         }
     };
 }
@@ -2452,13 +2455,13 @@ machine init_deep_symmetry_proof_chain_step(
     match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = index + 1u64;
+            let next_index: u64 = index + 1u64;
             mutable node: |model|::ProofNodeRecord;
             node.conclusion_prop_index = 0u64;
             node.rule_kind = |model|::PROOF_RULE_EQUALITY_SYMMETRY;
             node.first_child_proof = index;
-            proofs[next_idx] = node;
-            init_deep_symmetry_proof_chain_step(proofs, depth, next_idx)
+            proofs[next_index] = node;
+            init_deep_symmetry_proof_chain_step(proofs, depth, next_index)
         }
     };
 }
@@ -2477,9 +2480,25 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
 
     mutable left_stack: [u64; 64];
     mutable right_stack: [u64; 64];
-    assert_true(|ro_ep|::reuse_compare_scalar_terms_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64) == |model|::CMP_EQUAL);
-    assert_true(|ro_ep|::reuse_scalar_terms_equal_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
-    assert_true(!|ro_ep|::reuse_scalar_terms_equal_slice(
+    assert_true(|reuse_and_oracle|::reuse_compare_scalar_terms_slice(
+        @terms[..],
+        40u64,
+        @terms[..],
+        40u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        512u64
+    ) == |model|::CMP_EQUAL);
+    assert_true(|reuse_and_oracle|::reuse_scalar_terms_equal_slice(
+        @terms[..],
+        40u64,
+        @terms[..],
+        40u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        512u64
+    ));
+    assert_true(!|reuse_and_oracle|::reuse_scalar_terms_equal_slice(
         @terms[..],
         40u64,
         @terms[..],
@@ -2488,7 +2507,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         @mutable right_stack[0u64..32u64],
         512u64
     ));
-    assert_true(!|ro_ep|::reuse_scalar_terms_equal_slice(
+    assert_true(!|reuse_and_oracle|::reuse_scalar_terms_equal_slice(
         @terms[..],
         40u64,
         @terms[..],
@@ -2509,9 +2528,25 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         right_term: 0u64
     };
     init_left_nested_math_chain_step(@mutable maths[..], u32_type, 40u64, 0u64);
-    assert_true(|ro_ep|::reuse_compare_math_terms_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64) == |model|::CMP_EQUAL);
-    assert_true(|ro_ep|::reuse_math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
-    assert_true(!|ro_ep|::reuse_math_terms_equal_slice(
+    assert_true(|reuse_and_oracle|::reuse_compare_math_terms_slice(
+        @maths[..],
+        40u64,
+        @maths[..],
+        40u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        512u64
+    ) == |model|::CMP_EQUAL);
+    assert_true(|reuse_and_oracle|::reuse_math_terms_equal_slice(
+        @maths[..],
+        40u64,
+        @maths[..],
+        40u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        512u64
+    ));
+    assert_true(!|reuse_and_oracle|::reuse_math_terms_equal_slice(
         @maths[..],
         40u64,
         @maths[..],
@@ -2520,14 +2555,22 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         @mutable right_stack[0u64..32u64],
         512u64
     ));
-    assert_true(!|ro_ep|::reuse_math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[0u64..0u64], @mutable right_stack[..], 512u64));
+    assert_true(!|reuse_and_oracle|::reuse_math_terms_equal_slice(
+        @maths[..],
+        40u64,
+        @maths[..],
+        40u64,
+        @mutable left_stack[0u64..0u64],
+        @mutable right_stack[..],
+        512u64
+    ));
 
     // 3. 40-deep left-nested proposition implication chain (> legacy 32 stack cap).
     mutable props: [|model|::PropositionNode; 48];
     props[0u64] = make_scalar_rel_prop(|model|::PROP_TRUTH, 0u64, 0u64);
     init_left_nested_imp_chain_step(@mutable props[..], 40u64, 0u64);
     mutable empty_children: [u64; 1];
-    assert_true(|ro_ep|::reuse_propositions_equal_slice(
+    assert_true(|reuse_and_oracle|::reuse_propositions_equal_slice(
         @terms[..],
         @maths[..],
         @props[..],
@@ -2542,7 +2585,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         @mutable right_stack[..],
         512u64
     ));
-    assert_true(!|ro_ep|::reuse_propositions_equal_slice(
+    assert_true(!|reuse_and_oracle|::reuse_propositions_equal_slice(
         @terms[..],
         @maths[..],
         @props[..],
@@ -2579,7 +2622,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
     init_wide_conjunction_leaves_step(@mutable wide_props[..], @mutable wide_children[..], 40u64, 0u64);
 
     mutable out_leaves_80: [u64; 80];
-    let leaves_ok: |terms_and_equality|::LeafCollectResult = |ro_ep|::reuse_collect_proposition_leaf_terms_slice(
+    let leaves_ok: |terms_and_equality|::LeafCollectResult = |reuse_and_oracle|::reuse_collect_proposition_leaf_terms_slice(
         @leaf_terms[..],
         @wide_props[..],
         @wide_children[..],
@@ -2592,7 +2635,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
 
     // Fail-closed negative twins: undersized leaf output (32 < 80) and empty work stack.
     mutable out_leaves_32: [u64; 32];
-    let leaves_small: |terms_and_equality|::LeafCollectResult = |ro_ep|::reuse_collect_proposition_leaf_terms_slice(
+    let leaves_small: |terms_and_equality|::LeafCollectResult = |reuse_and_oracle|::reuse_collect_proposition_leaf_terms_slice(
         @leaf_terms[..],
         @wide_props[..],
         @wide_children[..],
@@ -2603,7 +2646,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
     );
     assert_true(!leaves_small.succeeded);
 
-    let leaves_empty_stack: |terms_and_equality|::LeafCollectResult = |ro_ep|::reuse_collect_proposition_leaf_terms_slice(
+    let leaves_empty_stack: |terms_and_equality|::LeafCollectResult = |reuse_and_oracle|::reuse_collect_proposition_leaf_terms_slice(
         @leaf_terms[..],
         @wide_props[..],
         @wide_children[..],
@@ -2622,45 +2665,45 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
 {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     let policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
-    let inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
+    let instantiation_state: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_actuals: [u64; 1];
     mutable empty_explicit: [|model|::ExplicitValueMapping; 1];
     mutable empty_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
     mutable empty_axioms: [|model|::ExplicitAxiomMapping; 1];
     mutable empty_children: [u64; 1];
-    mutable empty_lit_axioms: [|model|::AffineLiteralAxiomSlot; 1];
+    mutable empty_literal_axioms: [|model|::AffineLiteralAxiomSlot; 1];
 
     mutable work_stack: [|model|::WorkFrame; 128];
     mutable local_map: [|model|::ExplicitValueMapping; 64];
 
     // 1. 36-deep left-nested scalar term chain (> legacy 32 stack/local_map cap).
-    mutable src_terms: [|model|::ScalarTermNode; 40];
-    src_terms[0u64] = make_unsigned_int_term(u32_type, 5u64);
-    init_left_nested_scalar_chain_step(@mutable src_terms[..], u32_type, 36u64, 0u64);
-    mutable dst_terms: [|model|::ScalarTermNode; 64];
+    mutable source_terms: [|model|::ScalarTermNode; 40];
+    source_terms[0u64] = make_unsigned_int_term(u32_type, 5u64);
+    init_left_nested_scalar_chain_step(@mutable source_terms[..], u32_type, 36u64, 0u64);
+    mutable destination_terms: [|model|::ScalarTermNode; 64];
 
     let local_scalar: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
+        @source_terms[..],
         36u64,
-        @mutable dst_terms[..],
+        @mutable destination_terms[..],
         make_zero_counts()
     );
     assert_true(local_scalar.status == |model|::STATUS_OK && local_scalar.counts.scalar_term_count == 37u64);
-    let scalar_ok: |model|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
+    let scalar_ok: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_scalar_term_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
+        @source_terms[..],
         36u64,
-        @mutable dst_terms[..],
+        @mutable destination_terms[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
@@ -2668,15 +2711,15 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(scalar_ok.status == |model|::STATUS_OK && scalar_ok.counts.scalar_term_count == 37u64);
 
-    let scalar_short_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
+    let scalar_short_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_scalar_term_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
+        @source_terms[..],
         36u64,
-        @mutable dst_terms[..],
+        @mutable destination_terms[..],
         make_zero_counts(),
         @mutable work_stack[0u64..32u64],
         @mutable local_map[..],
@@ -2684,15 +2727,15 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(scalar_short_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
 
-    let scalar_empty_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
+    let scalar_empty_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_scalar_term_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
+        @source_terms[..],
         36u64,
-        @mutable dst_terms[..],
+        @mutable destination_terms[..],
         make_zero_counts(),
         @mutable work_stack[0u64..0u64],
         @mutable local_map[..],
@@ -2701,8 +2744,8 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     assert_true(scalar_empty_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
 
     // 2. 36-deep left-nested integer math term chain (> legacy 32 stack/local_map cap).
-    mutable src_maths: [|model|::IntegerMathTermNode; 40];
-    src_maths[0u64] = |model|::IntegerMathTermNode {
+    mutable source_maths: [|model|::IntegerMathTermNode; 40];
+    source_maths[0u64] = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_LITERAL,
         source_type: u32_type,
         value_id: 0u64,
@@ -2710,18 +2753,18 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         left_term: 0u64,
         right_term: 0u64
     };
-    init_left_nested_math_chain_step(@mutable src_maths[..], u32_type, 36u64, 0u64);
-    mutable dst_maths: [|model|::IntegerMathTermNode; 64];
+    init_left_nested_math_chain_step(@mutable source_maths[..], u32_type, 36u64, 0u64);
+    mutable destination_maths: [|model|::IntegerMathTermNode; 64];
 
-    let math_ok: |model|::NodeTransportResult = |ro_ep|::reuse_transport_integer_math_term_slice(
+    let math_ok: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_integer_math_term_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_maths[..],
+        @source_maths[..],
         36u64,
-        @mutable dst_maths[..],
+        @mutable destination_maths[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
@@ -2729,15 +2772,15 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(math_ok.status == |model|::STATUS_OK && math_ok.counts.math_term_count == 37u64);
 
-    let math_short_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_integer_math_term_slice(
+    let math_short_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_integer_math_term_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_maths[..],
+        @source_maths[..],
         36u64,
-        @mutable dst_maths[..],
+        @mutable destination_maths[..],
         make_zero_counts(),
         @mutable work_stack[0u64..32u64],
         @mutable local_map[..],
@@ -2746,27 +2789,27 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     assert_true(math_short_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
 
     // 3. 36-deep left-nested proposition implication chain (> legacy 32 stack/local_map cap).
-    mutable src_props: [|model|::PropositionNode; 40];
-    src_props[0u64] = make_scalar_rel_prop(|model|::PROP_TRUTH, 0u64, 0u64);
-    init_left_nested_imp_chain_step(@mutable src_props[..], 36u64, 0u64);
-    mutable dst_props: [|model|::PropositionNode; 64];
-    mutable dst_prop_children: [u64; 16];
+    mutable source_props: [|model|::PropositionNode; 40];
+    source_props[0u64] = make_scalar_rel_prop(|model|::PROP_TRUTH, 0u64, 0u64);
+    init_left_nested_imp_chain_step(@mutable source_props[..], 36u64, 0u64);
+    mutable destination_props: [|model|::PropositionNode; 64];
+    mutable destination_proposition_children: [u64; 16];
 
-    let prop_ok: |model|::NodeTransportResult = |ro_ep|::reuse_transport_proposition_slice(
+    let prop_ok: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_proposition_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
-        @src_maths[..],
-        @src_props[..],
+        @source_terms[..],
+        @source_maths[..],
+        @source_props[..],
         @empty_children[0u64..0u64],
         36u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
@@ -2774,21 +2817,21 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(prop_ok.status == |model|::STATUS_OK && prop_ok.counts.proposition_count == 37u64);
 
-    let prop_short_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_proposition_slice(
+    let prop_short_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_proposition_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
-        @src_terms[..],
-        @src_maths[..],
-        @src_props[..],
+        @source_terms[..],
+        @source_maths[..],
+        @source_props[..],
         @empty_children[0u64..0u64],
         36u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
         make_zero_counts(),
         @mutable work_stack[0u64..32u64],
         @mutable local_map[..],
@@ -2797,43 +2840,43 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     assert_true(prop_short_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
 
     // 4. 70-deep unary proof DAG chain (> legacy 64 work_stack cap).
-    mutable src_proofs: [|model|::ProofNodeRecord; 72];
-    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
-    init_deep_symmetry_proof_chain_step(@mutable src_proofs[..], 70u64, 0u64);
+    mutable source_proofs: [|model|::ProofNodeRecord; 72];
+    source_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    init_deep_symmetry_proof_chain_step(@mutable source_proofs[..], 70u64, 0u64);
 
-    mutable dag_dst_props: [|model|::PropositionNode; 96];
-    mutable dag_dst_proofs: [|model|::ProofNodeRecord; 96];
-    mutable dag_dst_proof_children: [u64; 16];
-    mutable dag_dst_def_axioms: [u64; 8];
-    mutable dag_dst_lit_axioms: [|model|::AffineLiteralAxiomSlot; 8];
+    mutable dag_destination_props: [|model|::PropositionNode; 96];
+    mutable dag_destination_proofs: [|model|::ProofNodeRecord; 96];
+    mutable dag_destination_proof_children: [u64; 16];
+    mutable dag_destination_definition_axioms: [u64; 8];
+    mutable dag_destination_literal_axioms: [|model|::AffineLiteralAxiomSlot; 8];
     mutable t_entries: [|tables|::TransportedProofEntry; 96];
     mutable t_buckets: [u32; 256];
 
-    let dag_ok: |model|::NodeTransportResult = |ro_ep|::reuse_transport_proof_dag_slice(
+    let dag_ok: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_proof_dag_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
         @empty_assumptions[0u64..0u64],
         @empty_axioms[0u64..0u64],
-        @src_terms[..],
-        @src_maths[..],
-        @src_props[..],
+        @source_terms[..],
+        @source_maths[..],
+        @source_props[..],
         @empty_children[0u64..0u64],
-        @src_proofs[..],
+        @source_proofs[..],
         @empty_children[0u64..0u64],
         @empty_children[0u64..0u64],
-        @empty_lit_axioms[0u64..0u64],
+        @empty_literal_axioms[0u64..0u64],
         70u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dag_dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dag_dst_proofs[..],
-        @mutable dag_dst_proof_children[..],
-        @mutable dag_dst_def_axioms[..],
-        @mutable dag_dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable dag_destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable dag_destination_proofs[..],
+        @mutable dag_destination_proof_children[..],
+        @mutable dag_destination_definition_axioms[..],
+        @mutable dag_destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts(),
@@ -2842,31 +2885,31 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(dag_ok.status == |model|::STATUS_OK && dag_ok.counts.proof_node_count == 71u64);
 
-    let dag_short_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_proof_dag_slice(
+    let dag_short_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_proof_dag_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
         @empty_assumptions[0u64..0u64],
         @empty_axioms[0u64..0u64],
-        @src_terms[..],
-        @src_maths[..],
-        @src_props[..],
+        @source_terms[..],
+        @source_maths[..],
+        @source_props[..],
         @empty_children[0u64..0u64],
-        @src_proofs[..],
+        @source_proofs[..],
         @empty_children[0u64..0u64],
         @empty_children[0u64..0u64],
-        @empty_lit_axioms[0u64..0u64],
+        @empty_literal_axioms[0u64..0u64],
         70u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dag_dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dag_dst_proofs[..],
-        @mutable dag_dst_proof_children[..],
-        @mutable dag_dst_def_axioms[..],
-        @mutable dag_dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable dag_destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable dag_destination_proofs[..],
+        @mutable dag_destination_proof_children[..],
+        @mutable dag_destination_definition_axioms[..],
+        @mutable dag_destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts(),
@@ -2875,31 +2918,31 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(dag_short_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
 
-    let dag_empty_stack: |model|::NodeTransportResult = |ro_ep|::reuse_transport_proof_dag_slice(
+    let dag_empty_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_transport_proof_dag_slice(
         policy,
-        @inst,
+        @instantiation_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @empty_explicit[0u64..0u64],
         @empty_assumptions[0u64..0u64],
         @empty_axioms[0u64..0u64],
-        @src_terms[..],
-        @src_maths[..],
-        @src_props[..],
+        @source_terms[..],
+        @source_maths[..],
+        @source_props[..],
         @empty_children[0u64..0u64],
-        @src_proofs[..],
+        @source_proofs[..],
         @empty_children[0u64..0u64],
         @empty_children[0u64..0u64],
-        @empty_lit_axioms[0u64..0u64],
+        @empty_literal_axioms[0u64..0u64],
         70u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dag_dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dag_dst_proofs[..],
-        @mutable dag_dst_proof_children[..],
-        @mutable dag_dst_def_axioms[..],
-        @mutable dag_dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable dag_destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable dag_destination_proofs[..],
+        @mutable dag_destination_proof_children[..],
+        @mutable dag_destination_definition_axioms[..],
+        @mutable dag_destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts(),
@@ -2907,7 +2950,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         512u64
     );
     assert_true(dag_empty_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
-    |terms_and_equality|::release_state(move inst);
+    |terms_and_equality|::release_state(move instantiation_state);
 }
 
 machine fill_bool_slice_step(
@@ -2984,7 +3027,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     crashes? Trap
 {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
-    mutable inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
+    mutable instantiation_state: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_storage: [|model|::GenericStorageBinding; 1];
 
@@ -2993,8 +3036,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     init_ref_type_chain_step(@mutable type_rows[..], u32_type, 36u64, 0u64);
     mutable visited_48: [|model|::StructuralTypePair; 48];
     mutable work_pairs_8: [|model|::StructuralTypePair; 8];
-    let struct_ok: |specialization|::StructuralMatchResult = |ro_ep|::reuse_instantiation_match_structural_type_slice(
-        @mutable inst,
+    let struct_ok: |specialization|::StructuralMatchResult = |reuse_and_oracle|::reuse_instantiation_match_structural_type_slice(
+        @mutable instantiation_state,
         1u64,
         @empty_values[0u64..0u64],
         @empty_storage[0u64..0u64],
@@ -3010,8 +3053,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     assert_true(struct_ok.matched && struct_ok.next_visited_count == 37u64);
 
     // Fail-closed negative twin: empty work_pairs rejects cleanly.
-    let struct_empty_work: |specialization|::StructuralMatchResult = |ro_ep|::reuse_instantiation_match_structural_type_slice(
-        @mutable inst,
+    let struct_empty_work: |specialization|::StructuralMatchResult = |reuse_and_oracle|::reuse_instantiation_match_structural_type_slice(
+        @mutable instantiation_state,
         1u64,
         @empty_values[0u64..0u64],
         @empty_storage[0u64..0u64],
@@ -3055,11 +3098,11 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     mutable scratch_prop_children: [u64; 96];
     mutable work_stack: [|model|::WorkFrame; 128];
     mutable local_map: [|model|::ExplicitValueMapping; 64];
-    mutable cmp_left: [u64; 64];
-    mutable cmp_right: [u64; 64];
+    mutable comparison_left: [u64; 64];
+    mutable comparison_right: [u64; 64];
 
-    assert_true(|ro_ep|::reuse_instantiation_unify_proposition_slice(
-        @mutable inst,
+    assert_true(|reuse_and_oracle|::reuse_instantiation_unify_proposition_slice(
+        @mutable instantiation_state,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
         @empty_maths[0u64..0u64],
@@ -3079,12 +3122,12 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable scratch_prop_children[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         512u64
     ));
-    assert_true(!|ro_ep|::reuse_instantiation_unify_proposition_slice(
-        @mutable inst,
+    assert_true(!|reuse_and_oracle|::reuse_instantiation_unify_proposition_slice(
+        @mutable instantiation_state,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
         @empty_maths[0u64..0u64],
@@ -3104,8 +3147,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable scratch_prop_children[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         512u64
     ));
 
@@ -3121,8 +3164,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     mutable taken_48: [bool8; 48];
     fill_bool_slice_step(@mutable taken_48[..], true, 0u64);
 
-    let pair_ok: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
-        @mutable inst,
+    let pair_ok: u8 = |reuse_and_oracle|::reuse_instantiation_pair_requires_clauses_slice(
+        @mutable instantiation_state,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
         @empty_maths[0u64..0u64],
@@ -3144,8 +3187,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     assert_true(pair_ok == |model|::STATUS_OK);
 
     // Undersized 32-slot taken slice rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and nine generic clauses can pair.
-    let pair_short_taken: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
-        @mutable inst,
+    let pair_short_taken: u8 = |reuse_and_oracle|::reuse_instantiation_pair_requires_clauses_slice(
+        @mutable instantiation_state,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
         @empty_maths[0u64..0u64],
@@ -3166,8 +3209,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(pair_short_taken == |model|::STATUS_CAPACITY_EXCEEDED);
 
-    let pair_over_8: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
-        @mutable inst,
+    let pair_over_8: u8 = |reuse_and_oracle|::reuse_instantiation_pair_requires_clauses_slice(
+        @mutable instantiation_state,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
         @empty_maths[0u64..0u64],
@@ -3227,7 +3270,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         ensures_count: 1u64
     };
     mutable build_slice_ok_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
-    let build_slice_ok: u8 = |ro_ep|::reuse_instantiation_build_from_machines_slice(
+    let build_slice_ok: u8 = |reuse_and_oracle|::reuse_instantiation_build_from_machines_slice(
         true,
         generic_build_summary,
         spec_build_summary,
@@ -3260,7 +3303,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     assert_true(build_slice_ok == |model|::STATUS_OK);
 
     mutable build_slice_small_taken_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
-    let build_slice_small_taken: u8 = |ro_ep|::reuse_instantiation_build_from_machines_slice(
+    let build_slice_small_taken: u8 = |reuse_and_oracle|::reuse_instantiation_build_from_machines_slice(
         true,
         generic_build_summary,
         spec_build_summary,
@@ -3315,7 +3358,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
 
     mutable lift_maths: [|model|::IntegerMathTermNode; 64];
     mutable lift_props: [|model|::PropositionNode; 8];
-    let lifted_ok: |model|::NodeTransportResult = |ro_ep|::reuse_lift_fixed_integer_relation_slice(
+    let lifted_ok: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_lift_fixed_integer_relation_slice(
         @deep_terms[..],
         @rel_props[..],
         0u64,
@@ -3324,13 +3367,13 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         512u64
     );
     assert_true(lifted_ok.status == |model|::STATUS_OK && lifted_ok.counts.math_term_count == 38u64);
 
-    let lifted_short_stack: |model|::NodeTransportResult = |ro_ep|::reuse_lift_fixed_integer_relation_slice(
+    let lifted_short_stack: |model|::NodeTransportResult = |reuse_and_oracle|::reuse_lift_fixed_integer_relation_slice(
         @deep_terms[..],
         @rel_props[..],
         0u64,
@@ -3339,13 +3382,13 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         make_zero_counts(),
         @mutable work_stack[0u64..32u64],
         @mutable local_map[0u64..32u64],
-        @mutable cmp_left[0u64..32u64],
-        @mutable cmp_right[0u64..32u64],
+        @mutable comparison_left[0u64..32u64],
+        @mutable comparison_right[0u64..32u64],
         512u64
     );
     assert_true(lifted_short_stack.status == |model|::STATUS_UNMAPPED_NODE);
 
-    assert_true(|ro_ep|::reuse_carry_same_relation_slice(
+    assert_true(|reuse_and_oracle|::reuse_carry_same_relation_slice(
         @deep_terms[..],
         @deep_maths[..],
         @rel_props[..],
@@ -3356,11 +3399,11 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable lift_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         512u64
     ));
-    assert_true(!|ro_ep|::reuse_carry_same_relation_slice(
+    assert_true(!|reuse_and_oracle|::reuse_carry_same_relation_slice(
         @deep_terms[..],
         @deep_maths[..],
         @rel_props[..],
@@ -3371,15 +3414,15 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable lift_props[..],
         @mutable work_stack[0u64..32u64],
         @mutable local_map[0u64..32u64],
-        @mutable cmp_left[0u64..32u64],
-        @mutable cmp_right[0u64..32u64],
+        @mutable comparison_left[0u64..32u64],
+        @mutable comparison_right[0u64..32u64],
         512u64
     ));
 
     mutable proofs: [|model|::ProofNodeRecord; 16];
     proofs[0u64] = make_assumption_proof(0u64, 0u64);
-    mutable cand: [|model|::CandidateProofMatchInput; 1];
-    cand[0u64] = |model|::CandidateProofMatchInput {
+    mutable candidate: [|model|::CandidateProofMatchInput; 1];
+    candidate[0u64] = |model|::CandidateProofMatchInput {
         discharged: true,
         transported_status: |model|::STATUS_OK,
         proof_node_index: 0u64
@@ -3395,8 +3438,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    let unique_ok: |model|::UniqueProofMatchResult = |ro_ep|::reuse_carry_match_unique_proof_slice(
-        @cand[..],
+    let unique_ok: |model|::UniqueProofMatchResult = |reuse_and_oracle|::reuse_carry_match_unique_proof_slice(
+        @candidate[..],
         1u64,
         2u64,
         @deep_terms[..],
@@ -3409,14 +3452,14 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable lift_props[..],
         @mutable work_stack[..],
         @mutable local_map[..],
-        @mutable cmp_left[..],
-        @mutable cmp_right[..],
+        @mutable comparison_left[..],
+        @mutable comparison_right[..],
         512u64
     );
     assert_true(unique_ok.status == |model|::STATUS_OK && unique_ok.restated);
 
-    let unique_short_stack: |model|::UniqueProofMatchResult = |ro_ep|::reuse_carry_match_unique_proof_slice(
-        @cand[..],
+    let unique_short_stack: |model|::UniqueProofMatchResult = |reuse_and_oracle|::reuse_carry_match_unique_proof_slice(
+        @candidate[..],
         1u64,
         2u64,
         @deep_terms[..],
@@ -3429,14 +3472,14 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable lift_props[..],
         @mutable work_stack[0u64..32u64],
         @mutable local_map[0u64..32u64],
-        @mutable cmp_left[0u64..32u64],
-        @mutable cmp_right[0u64..32u64],
+        @mutable comparison_left[0u64..32u64],
+        @mutable comparison_right[0u64..32u64],
         512u64
     );
     assert_true(unique_short_stack.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
     |terms_and_equality|::release_state(move build_slice_small_taken_state);
     |terms_and_equality|::release_state(move build_slice_ok_state);
-    |terms_and_equality|::release_state(move inst);
+    |terms_and_equality|::release_state(move instantiation_state);
 }
 
 public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
@@ -3451,9 +3494,9 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     swap_map[0u64] = |model|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 2u64 };
     swap_map[1u64] = |model|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 1u64 };
 
-    mutable src_terms: [|model|::ScalarTermNode; 1];
-    mutable src_maths: [|model|::IntegerMathTermNode; 4];
-    src_maths[0u64] = |model|::IntegerMathTermNode {
+    mutable source_terms: [|model|::ScalarTermNode; 1];
+    mutable source_maths: [|model|::IntegerMathTermNode; 4];
+    source_maths[0u64] = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_VALUE,
         source_type: u64_type,
         value_id: 1u64,
@@ -3461,7 +3504,7 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         left_term: 0u64,
         right_term: 0u64
     };
-    src_maths[1u64] = |model|::IntegerMathTermNode {
+    source_maths[1u64] = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_VALUE,
         source_type: u64_type,
         value_id: 2u64,
@@ -3469,7 +3512,7 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         left_term: 0u64,
         right_term: 0u64
     };
-    src_maths[2u64] = |model|::IntegerMathTermNode {
+    source_maths[2u64] = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_LITERAL,
         source_type: u64_type,
         value_id: 0u64,
@@ -3477,7 +3520,7 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         left_term: 0u64,
         right_term: 0u64
     };
-    src_maths[3u64] = |model|::IntegerMathTermNode {
+    source_maths[3u64] = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_REMAINDER,
         source_type: u64_type,
         value_id: 0u64,
@@ -3486,88 +3529,88 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         right_term: 2u64
     };
 
-    mutable src_props: [|model|::PropositionNode; 3];
-    src_props[0u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_EQUAL, 0u64, 1u64);
-    src_props[1u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_LESS_OR_EQUAL, 0u64, 1u64);
-    src_props[2u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_EQUAL, 3u64, 2u64);
+    mutable source_props: [|model|::PropositionNode; 3];
+    source_props[0u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_EQUAL, 0u64, 1u64);
+    source_props[1u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_LESS_OR_EQUAL, 0u64, 1u64);
+    source_props[2u64] = make_scalar_rel_prop(|model|::PROP_INT_MATH_EQUAL, 3u64, 2u64);
 
-    mutable src_prop_children: [u64; 1];
-    mutable dst_terms: [|model|::ScalarTermNode; 8];
-    mutable dst_maths: [|model|::IntegerMathTermNode; 16];
-    mutable dst_props: [|model|::PropositionNode; 16];
-    mutable dst_prop_children: [u64; 8];
+    mutable source_proposition_children: [u64; 1];
+    mutable destination_terms: [|model|::ScalarTermNode; 8];
+    mutable destination_maths: [|model|::IntegerMathTermNode; 16];
+    mutable destination_props: [|model|::PropositionNode; 16];
+    mutable destination_proposition_children: [u64; 8];
 
     mutable work_stack: [|model|::WorkFrame; 32];
     mutable local_map: [|model|::ExplicitValueMapping; 32];
     let swap_policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_EXPLICIT_MAP);
 
     // 1. Symmetric PROP_INT_MATH_EQUAL swaps mapped (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
-    let eq_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let equal_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[0u64..0u64],
-        @src_maths[..],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
+        @source_terms[0u64..0u64],
+        @source_maths[..],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
         0u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
         make_zero_counts(),
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(eq_res.status == |model|::STATUS_OK);
-    let eq_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], eq_res.result_node_index);
-    assert_true(eq_prop.left_index < dst_maths.length && eq_prop.right_index < dst_maths.length);
-    assert_true(dst_maths[eq_prop.left_index].value_id == 1u64 && dst_maths[eq_prop.right_index].value_id == 2u64);
+    assert_true(equal_result.status == |model|::STATUS_OK);
+    let eq_prop: |model|::PropositionNode = read_prop_node(@destination_props[..], equal_result.result_node_index);
+    assert_true(eq_prop.left_index < destination_maths.length && eq_prop.right_index < destination_maths.length);
+    assert_true(destination_maths[eq_prop.left_index].value_id == 1u64 && destination_maths[eq_prop.right_index].value_id == 2u64);
 
     // 2. Asymmetric PROP_INT_MATH_LESS_OR_EQUAL preserves mapped (Value(2), Value(1)) without swapping.
-    let le_res: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+    let less_or_equal_result: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
         @empty_actuals[0u64..0u64],
         @swap_map[..],
-        @src_terms[0u64..0u64],
-        @src_maths[..],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
+        @source_terms[0u64..0u64],
+        @source_maths[..],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
         1u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        eq_res.counts,
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        equal_result.counts,
         @mutable work_stack[..],
         @mutable local_map[..],
         256u64
     );
-    assert_true(le_res.status == |model|::STATUS_OK);
-    let le_prop: |model|::PropositionNode = read_prop_node(@dst_props[..], le_res.result_node_index);
-    assert_true(le_prop.left_index < dst_maths.length && le_prop.right_index < dst_maths.length);
-    assert_true(dst_maths[le_prop.left_index].value_id == 2u64 && dst_maths[le_prop.right_index].value_id == 1u64);
+    assert_true(less_or_equal_result.status == |model|::STATUS_OK);
+    let le_prop: |model|::PropositionNode = read_prop_node(@destination_props[..], less_or_equal_result.result_node_index);
+    assert_true(le_prop.left_index < destination_maths.length && le_prop.right_index < destination_maths.length);
+    assert_true(destination_maths[le_prop.left_index].value_id == 2u64 && destination_maths[le_prop.right_index].value_id == 1u64);
 
     // 3. PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO (35u8) transports its shared premise child list across a DAG.
-    mutable src_proofs: [|model|::ProofNodeRecord; 2];
-    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
-    src_proofs[1u64] = make_assumption_proof(2u64, 0u64);
-    src_proofs[1u64].rule_kind = |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO;
-    src_proofs[1u64].child_list_start = 0u64;
-    src_proofs[1u64].child_list_count = 2u64;
+    mutable source_proofs: [|model|::ProofNodeRecord; 2];
+    source_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    source_proofs[1u64] = make_assumption_proof(2u64, 0u64);
+    source_proofs[1u64].rule_kind = |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO;
+    source_proofs[1u64].child_list_start = 0u64;
+    source_proofs[1u64].child_list_count = 2u64;
 
-    let src_proof_children: [u64; 2] = [0u64, 0u64];
-    mutable src_def_axioms: [u64; 1];
-    mutable src_lit_axioms: [|model|::AffineLiteralAxiomSlot; 1];
-    mutable dst_proofs: [|model|::ProofNodeRecord; 8];
-    mutable dst_proof_children: [u64; 8];
-    mutable dst_def_axioms: [u64; 4];
-    mutable dst_lit_axioms: [|model|::AffineLiteralAxiomSlot; 4];
+    let source_proof_children: [u64; 2] = [0u64, 0u64];
+    mutable source_definition_axioms: [u64; 1];
+    mutable source_literal_axioms: [|model|::AffineLiteralAxiomSlot; 1];
+    mutable destination_proofs: [|model|::ProofNodeRecord; 8];
+    mutable destination_proof_children: [u64; 8];
+    mutable destination_definition_axioms: [u64; 4];
+    mutable destination_literal_axioms: [|model|::AffineLiteralAxiomSlot; 4];
     mutable t_entries: [|tables|::TransportedProofEntry; 8];
     mutable t_buckets: [u32; 16];
     mutable empty_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
@@ -3586,23 +3629,23 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         @swap_map[..],
         @empty_assumptions[0u64..0u64],
         @empty_axioms[0u64..0u64],
-        @src_terms[0u64..0u64],
-        @src_maths[..],
-        @src_props[..],
-        @src_prop_children[0u64..0u64],
-        @src_proofs[..],
-        @src_proof_children[..],
-        @src_def_axioms[0u64..0u64],
-        @src_lit_axioms[0u64..0u64],
+        @source_terms[0u64..0u64],
+        @source_maths[..],
+        @source_props[..],
+        @source_proposition_children[0u64..0u64],
+        @source_proofs[..],
+        @source_proof_children[..],
+        @source_definition_axioms[0u64..0u64],
+        @source_literal_axioms[0u64..0u64],
         1u64,
-        @mutable dst_terms[..],
-        @mutable dst_maths[..],
-        @mutable dst_props[..],
-        @mutable dst_prop_children[..],
-        @mutable dst_proofs[..],
-        @mutable dst_proof_children[..],
-        @mutable dst_def_axioms[..],
-        @mutable dst_lit_axioms[..],
+        @mutable destination_terms[..],
+        @mutable destination_maths[..],
+        @mutable destination_props[..],
+        @mutable destination_proposition_children[..],
+        @mutable destination_proofs[..],
+        @mutable destination_proof_children[..],
+        @mutable destination_definition_axioms[..],
+        @mutable destination_literal_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
         make_zero_counts(),
@@ -3610,10 +3653,10 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         256u64
     );
     assert_true(rem_dag.status == |model|::STATUS_OK && rem_dag.counts.proof_node_count == 2u64);
-    let rem_node: |model|::ProofNodeRecord = read_proof_node(@dst_proofs[..], rem_dag.result_node_index);
+    let rem_node: |model|::ProofNodeRecord = read_proof_node(@destination_proofs[..], rem_dag.result_node_index);
     assert_true(rem_node.rule_kind == |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO);
-    assert_true(rem_node.child_list_count == 2u64 && dst_proof_children.length >= 2u64 && rem_node.child_list_start < dst_proof_children.length - 1u64);
-    assert_true(dst_proof_children[rem_node.child_list_start] == dst_proof_children[rem_node.child_list_start + 1u64]);
+    assert_true(rem_node.child_list_count == 2u64 && destination_proof_children.length >= 2u64 && rem_node.child_list_start < destination_proof_children.length - 1u64);
+    assert_true(destination_proof_children[rem_node.child_list_start] == destination_proof_children[rem_node.child_list_start + 1u64]);
     |terms_and_equality|::release_state(move dummy_state);
 }
 

@@ -1,13 +1,13 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use memory/storage.omg;
 use engine/fast_loop.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use instructions/values.omg as vals;
+use instructions/values.omg as scalar_values;
 
 public trait FrameDirectoryTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -27,7 +27,7 @@ machine check(
 
 public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
     satisfies FrameDirectoryTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |storage|::create_interpreter_state() {
@@ -37,13 +37,13 @@ public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
         |storage|::CreateStateOutcome::Ok { vm as allocated } -> {
             mutable state: |storage|::InterpreterState = move allocated;
             let epoch: u32 = |storage|::alloc_frame_dir_epoch(@mutable state);
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable state.frames, 129u64));
-            let frames: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable state.frames);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable state.frames, 129u64));
+            let frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable state.frames);
             check(frames.length >= 129u64);
             frames[128] = |storage|::CallFrame { dir_epoch: epoch, .. };
             state.frame_depth = 129u64;
-            check(|storage|::frame_set_scalar(@mutable state, 1u64, |vals|::u64_val(13u64)));
-            check(|storage|::frame_set_scalar(@mutable state, 4097u64, |vals|::u64_val(23u64)));
+            check(|storage|::frame_set_scalar(@mutable state, 1u64, |scalar_values|::u64_val(13u64)));
+            check(|storage|::frame_set_scalar(@mutable state, 4097u64, |scalar_values|::u64_val(23u64)));
             let home: |storage|::PlaceBinding = |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 7u64, type_id: 8u64, .. };
             check(|storage|::frame_set_place(@mutable state, 4097u64, home));
             check(|storage|::frame_copy_place_slot_fast(@mutable state, 0u64, 8193u64, 9u64, home.access));
@@ -51,7 +51,7 @@ public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
             check(directory.length > 8193u64 && directory[4097].scalar.epoch == epoch && directory[4097].place.epoch == epoch && directory[8193].place.epoch == epoch);
             check(|storage|::frame_get_scalar(@state, 1u64).val.lo == 13u64 && |storage|::frame_get_scalar(@state, 4097u64).val.lo == 23u64);
             check(|storage|::frame_get_place(@state, 8193u64).binding.type_id == 9u64);
-            check(!|storage|::frame_set_scalar(@mutable state, |storage|::MAX_U64, |vals|::u64_val(0u64)));
+            check(!|storage|::frame_set_scalar(@mutable state, |storage|::MAX_U64, |scalar_values|::u64_val(0u64)));
             check(!|storage|::frame_set_place(@mutable state, |storage|::MAX_U64, home));
             check(!|storage|::frame_copy_place_slot_fast(@mutable state, 2u64, 8194u64, 9u64, home.access));
             check(state.scalar_top == 2 && state.place_top == 2 && !|storage|::frame_get_place(@state, 8194u64).found);
@@ -64,7 +64,7 @@ public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
 // into a slot below its original entry. Only the live suffix is dirty.
 public machine test_burst_return_then_call_preserves_suspended_frames()
     satisfies FrameDirectoryTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable frames: [|storage|::CallFrame; 5];

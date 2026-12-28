@@ -144,10 +144,10 @@ fn deep_structural_comparison_keeps_every_payload_and_tail() {
         let parameter = crate::Level::Parameter(0);
         let levels_a = vec![parameter.clone().maximum(crate::Level::Constant(0))];
         let levels_b = vec![parameter];
-        let a = constant(&mut arena, 0, levels_a);
-        let b = constant(&mut arena, 0, levels_b);
+        let first_constant = constant(&mut arena, 0, levels_a);
+        let second_constant = constant(&mut arena, 0, levels_b);
         assert!(
-            !arena.structurally_equal(a, b),
+            !arena.structurally_equal(first_constant, second_constant),
             "structural comparison does not silently become semantic level conversion"
         );
     })

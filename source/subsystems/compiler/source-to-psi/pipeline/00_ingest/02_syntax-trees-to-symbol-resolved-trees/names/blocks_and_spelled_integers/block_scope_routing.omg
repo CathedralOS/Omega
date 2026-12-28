@@ -152,8 +152,8 @@ machine append_direct_blocks_for_operand(
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 let expression_slot: u64 = expression_index as u64;
-                let word_idx: u64 = expression_slot >> 6u64;
-                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
+                let word_index: u64 = expression_slot >> 6u64;
+                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_index >= visited.length {
                     true ->
                         drain_operand_stack(
                             expressions,
@@ -170,7 +170,7 @@ machine append_direct_blocks_for_operand(
                         ),
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
-                        let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
+                        let already_seen: bool8 = (visited[word_index] & bit_mask) != 0u64;
                         match already_seen {
                             true ->
                                 drain_operand_stack(
@@ -187,7 +187,7 @@ machine append_direct_blocks_for_operand(
                                     output_count
                                 ),
                             false -> {
-                                visited[word_idx] = visited[word_idx] | bit_mask;
+                                visited[word_index] = visited[word_index] | bit_mask;
                                 let node: BlockExpressionNode = expressions[expression_slot];
                                 match node.node_kind == BLOCK_EXPRESSION_BLOCK {
                                     true -> {

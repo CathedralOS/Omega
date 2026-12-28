@@ -856,13 +856,13 @@ public data ChangedCasePlaceEntry [copy] {
 }
 
 machine cmp_u64(
-    lhs: u64,
-    rhs: u64
+    left_operand: u64,
+    right_operand: u64
 ) -> i8 {
-    let outcome: i8 = match lhs < rhs {
+    let outcome: i8 = match left_operand < right_operand {
         true -> -1i8,
         false ->
-            match lhs > rhs {
+            match left_operand > right_operand {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -961,10 +961,10 @@ public machine sort_captured_normal_qualifications(
                 rows[0u64] = key;
             },
             true -> {
-                let prev: CapturedNormalQualificationKey = rows[cursor - 1u64];
-                match compare_captured_normal_qualification_keys(key, prev) < 0i8 {
+                let previous: CapturedNormalQualificationKey = rows[cursor - 1u64];
+                match compare_captured_normal_qualification_keys(key, previous) < 0i8 {
                     true -> {
-                        rows[cursor] = prev;
+                        rows[cursor] = previous;
                         insert_down(rows, cursor - 1u64, key)
                     },
                     false -> {
@@ -1006,22 +1006,22 @@ public machine captured_normal_qualification_contains(
     let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
-            let cmp_first: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[0u64]);
-            match cmp_first < 0i8 {
+            let comparison_first: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[0u64]);
+            match comparison_first < 0i8 {
                 true -> false,
                 false ->
-                    match cmp_first == 0i8 {
+                    match comparison_first == 0i8 {
                         true -> true,
                         false -> {
                             let last_index: u64 = count - 1u64;
                             match last_index == 0u64 {
                                 true -> false,
                                 false -> {
-                                    let cmp_last: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[last_index]);
-                                    match cmp_last > 0i8 {
+                                    let comparison_last: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[last_index]);
+                                    match comparison_last > 0i8 {
                                         true -> false,
                                         false ->
-                                            match cmp_last == 0i8 {
+                                            match comparison_last == 0i8 {
                                                 true -> true,
                                                 false ->
                                                     match last_index <= 1u64 {
@@ -1055,14 +1055,14 @@ public machine captured_normal_qualification_contains(
                 match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let cmp: i8 = compare_captured_normal_qualification_keys(rows[mid], target);
+                        let midpoint: u64 = low_index + half_span;
+                        let cmp: i8 = compare_captured_normal_qualification_keys(rows[midpoint], target);
                         match cmp == 0i8 {
                             true -> true,
                             false ->
                                 match cmp < 0i8 {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                             true -> binary_search(rows, target, next_low, next_span),
@@ -1234,10 +1234,10 @@ public machine capture_normal_qualifications_batch(
         domains: @[NormalQualificationDomainRow],
         candidates: @[NormalQualificationCaptureCandidate],
         index: u64,
-        out_capacity: u64,
+        output_capacity: u64,
         captured_count: u64
     ) -> CaptureNormalQualificationsResult
-        requires index <= candidates.length && captured_count <= out_capacity
+        requires index <= candidates.length && captured_count <= output_capacity
         terminates by candidates.length - index
     {
         let selected_outcome: CaptureNormalQualificationsResult = match index < candidates.length {
@@ -1256,7 +1256,7 @@ public machine capture_normal_qualifications_batch(
                             domains,
                             candidates,
                             index + 1u64,
-                            out_capacity,
+                            output_capacity,
                             captured_count
                         ),
                     false -> {
@@ -1278,7 +1278,7 @@ public machine capture_normal_qualifications_batch(
                                             domains,
                                             candidates,
                                             index + 1u64,
-                                            out_capacity,
+                                            output_capacity,
                                             captured_count
                                         ),
                                     false -> {
@@ -1301,11 +1301,11 @@ public machine capture_normal_qualifications_batch(
                                                             domains,
                                                             candidates,
                                                             index + 1u64,
-                                                            out_capacity,
+                                                            output_capacity,
                                                             captured_count
                                                         ),
                                                     false ->
-                                                        match captured_count == out_capacity {
+                                                        match captured_count == output_capacity {
                                                             true -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
                                                             false ->
                                                                 preflight_candidates(
@@ -1315,7 +1315,7 @@ public machine capture_normal_qualifications_batch(
                                                                     domains,
                                                                     candidates,
                                                                     index + 1u64,
-                                                                    out_capacity,
+                                                                    output_capacity,
                                                                     captured_count + 1u64
                                                                 )
                                                         }
@@ -1360,10 +1360,10 @@ public machine capture_normal_qualifications_batch(
         domains: @[NormalQualificationDomainRow],
         candidates: @[NormalQualificationCaptureCandidate],
         index: u64,
-        out_captured: @mutable [CapturedNormalQualificationKey],
+        output_captured: @mutable [CapturedNormalQualificationKey],
         captured_count: u64
     ) -> CaptureNormalQualificationsResult
-        requires index <= candidates.length && captured_count <= out_captured.length
+        requires index <= candidates.length && captured_count <= output_captured.length
         terminates by candidates.length - index
     {
         let selected_outcome: CaptureNormalQualificationsResult = match index < candidates.length {
@@ -1375,7 +1375,16 @@ public machine capture_normal_qualifications_batch(
                 let from_ensure: bool8 = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
                 match !from_guarantee && !from_projected && !from_ensure {
                     true ->
-                        scan_candidates(argument_index, parameter_access, parameter_place_id, domains, candidates, index + 1u64, out_captured, captured_count),
+                        scan_candidates(
+                            argument_index,
+                            parameter_access,
+                            parameter_place_id,
+                            domains,
+                            candidates,
+                            index + 1u64,
+                            output_captured,
+                            captured_count
+                        ),
                     false -> {
                         let required_on_entry: bool8 = from_guarantee || from_projected;
                         match (from_ensure && !cand.storage_path_valid) || !cand.carrier_resolved || !domain_matches_carrier(
@@ -1395,7 +1404,7 @@ public machine capture_normal_qualifications_batch(
                                             domains,
                                             candidates,
                                             index + 1u64,
-                                            out_captured,
+                                            output_captured,
                                             captured_count
                                         ),
                                     false -> {
@@ -1418,14 +1427,14 @@ public machine capture_normal_qualifications_batch(
                                                             domains,
                                                             candidates,
                                                             index + 1u64,
-                                                            out_captured,
+                                                            output_captured,
                                                             captured_count
                                                         ),
                                                     false ->
-                                                        match captured_count == out_captured.length {
+                                                        match captured_count == output_captured.length {
                                                             true -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
                                                             false -> {
-                                                                out_captured[captured_count] = CapturedNormalQualificationKey {
+                                                                output_captured[captured_count] = CapturedNormalQualificationKey {
                                                                     domain_id: cand.domain_id,
                                                                     carrier_type_id: cand.carrier_type_id,
                                                                     subject_kind: cand.subject_kind,
@@ -1441,7 +1450,7 @@ public machine capture_normal_qualifications_batch(
                                                                     domains,
                                                                     candidates,
                                                                     index + 1u64,
-                                                                    out_captured,
+                                                                    output_captured,
                                                                     captured_count + 1u64
                                                                 )
                                                             }

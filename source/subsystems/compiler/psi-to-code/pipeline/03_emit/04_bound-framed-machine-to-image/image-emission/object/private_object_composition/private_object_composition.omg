@@ -255,9 +255,9 @@ public machine remap_symbol_handle_soa(
                 match half < byte_length && half < local_handles.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match local_handles[mid] < target {
-                            true -> lower_bound(local_handles, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match local_handles[midpoint] < target {
+                            true -> lower_bound(local_handles, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(local_handles, lo, half, target)
                         }
                     }
@@ -306,15 +306,15 @@ public machine require_definitions(
         let outcome: u32 = match row_index < function_symbols.length {
             false -> COMP_OK,
             true -> {
-                let sym_index: u64 = function_symbols[row_index].symbol_index;
-                match sym_index < symbols.length {
+                let symbol_index: u64 = function_symbols[row_index].symbol_index;
+                match symbol_index < symbols.length {
                     false -> COMP_ERR_SYMBOL_MISSING,
                     true -> {
-                        let sym: SymbolPlanRow = symbols[sym_index];
-                        match sym.valid {
+                        let symbol: SymbolPlanRow = symbols[symbol_index];
+                        match symbol.valid {
                             false -> COMP_ERR_SYMBOL_MISSING,
                             true -> {
-                                match sym.kind == SYMBOL_KIND_FUNCTION && sym.section == SECTION_TEXT {
+                                match symbol.kind == SYMBOL_KIND_FUNCTION && symbol.section == SECTION_TEXT {
                                     false -> COMP_ERR_MISSING_DEFINITION,
                                     true -> scan(symbols, function_symbols, row_index + 1u64)
                                 }
@@ -340,18 +340,18 @@ machine demand_list_contains(
     machine scan(
         demands: @[u64],
         demand_index: u64,
-        demand_len: u64,
+        demand_length: u64,
         identity: u64
     ) -> bool8
-        requires demand_index <= demand_len && demand_len <= demands.length
-        terminates by demand_len - demand_index
+        requires demand_index <= demand_length && demand_length <= demands.length
+        terminates by demand_length - demand_index
     {
-        let outcome: bool8 = match demand_index < demand_len {
+        let outcome: bool8 = match demand_index < demand_length {
             false -> false,
             true -> {
                 match demands[demand_index] == identity {
                     true -> true,
-                    false -> scan(demands, demand_index + 1u64, demand_len, identity)
+                    false -> scan(demands, demand_index + 1u64, demand_length, identity)
                 }
             }
         };
@@ -382,29 +382,29 @@ machine append_unique_demands(
 
     machine append_one(
         demands: @mutable [u64],
-        demand_len: u64,
+        demand_length: u64,
         refs: @[u64],
-        ref_index: u64,
-        ref_len: u64
+        reference_index: u64,
+        reference_length: u64
     ) -> AppendDemandsResult
-        requires demand_len <= demands.length && ref_index <= ref_len && ref_len <= refs.length
-        ensures result.demand_len >= demand_len && result.demand_len <= demands.length
-        terminates by ref_len - ref_index
+        requires demand_length <= demands.length && reference_index <= reference_length && reference_length <= refs.length
+        ensures result.demand_len >= demand_length && result.demand_len <= demands.length
+        terminates by reference_length - reference_index
     {
-        let outcome: AppendDemandsResult = match ref_index < ref_len {
-            false -> AppendDemandsResult { overflow: false, demand_len: demand_len },
+        let outcome: AppendDemandsResult = match reference_index < reference_length {
+            false -> AppendDemandsResult { overflow: false, demand_len: demand_length },
             true -> {
-                let candidate: u64 = refs[ref_index];
-                let already_present: bool8 = demand_list_contains(demands, demand_len, candidate);
+                let candidate: u64 = refs[reference_index];
+                let already_present: bool8 = demand_list_contains(demands, demand_length, candidate);
                 match already_present {
-                    true -> append_one(demands, demand_len, refs, ref_index + 1u64, ref_len),
+                    true -> append_one(demands, demand_length, refs, reference_index + 1u64, reference_length),
                     false -> {
-                        match demand_len < demands.length {
+                        match demand_length < demands.length {
                             true -> {
-                                demands[demand_len] = candidate;
-                                append_one(demands, demand_len + 1u64, refs, ref_index + 1u64, ref_len)
+                                demands[demand_length] = candidate;
+                                append_one(demands, demand_length + 1u64, refs, reference_index + 1u64, reference_length)
                             },
-                            false -> AppendDemandsResult { overflow: true, demand_len: demand_len }
+                            false -> AppendDemandsResult { overflow: true, demand_len: demand_length }
                         }
                     }
                 }
@@ -464,11 +464,17 @@ public machine validate_private_object_composition_csr(
             match root.has_composition_source || root.existing_private_count != 0u64 {
                 true -> COMP_ERR_NOT_UNLINKED_ROOT,
                 false -> {
-                    let init_res: AppendDemandsResult = append_unique_demands(demands_scratch, 0u64, root_demands, root_demands.length);
-                    match init_res.overflow {
+                    let init_result: AppendDemandsResult = append_unique_demands(demands_scratch, 0u64, root_demands, root_demands.length);
+                    match init_result.overflow {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
-                            let expanded: ExpandDemandsResult = expand_demands_csr(demands_scratch, 0u64, init_res.demand_len, private_objects, private_demands);
+                            let expanded: ExpandDemandsResult = expand_demands_csr(
+                                demands_scratch,
+                                0u64,
+                                init_result.demand_len,
+                                private_objects,
+                                private_demands
+                            );
                             match expanded.status != COMP_OK {
                                 true -> expanded.status,
                                 false -> {
@@ -491,42 +497,48 @@ public machine validate_private_object_composition_csr(
     machine expand_demands_csr(
         demands: @mutable [u64],
         next_demand: u64,
-        demand_len: u64,
+        demand_length: u64,
         private_objects: @[PrivateObjectHeaderCsr],
         private_demands: @[u64]
     ) -> ExpandDemandsResult
-        requires next_demand <= demand_len && demand_len <= demands.length
+        requires next_demand <= demand_length && demand_length <= demands.length
         ensures result.demand_len <= demands.length
         terminates by demands.length - next_demand
     {
-        let outcome: ExpandDemandsResult = match next_demand < demand_len {
-            false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
+        let outcome: ExpandDemandsResult = match next_demand < demand_length {
+            false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_length },
             true -> {
                 let wanted: u64 = demands[next_demand];
                 let found_index: u64 = find_private_object_index_csr(private_objects, wanted);
                 match found_index < private_objects.length {
-                    false -> ExpandDemandsResult { status: COMP_ERR_MISSING_DEFINITION, demand_len: demand_len },
+                    false -> ExpandDemandsResult {
+                            status: COMP_ERR_MISSING_DEFINITION,
+                            demand_len: demand_length
+                        },
                     true -> {
                         let priv_obj: PrivateObjectHeaderCsr = private_objects[found_index];
                         let d_start: u64 = priv_obj.demand_start;
                         let d_len: u64 = priv_obj.demand_len;
                         match d_start <= private_demands.length {
-                            false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
+                            false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_length },
                             true -> {
                                 let remaining: u64 = private_demands.length - d_start;
                                 match d_len <= remaining {
-                                    false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
+                                    false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_length },
                                     true -> {
-                                        let end_idx: u64 = d_start + d_len;
-                                        let append_res: AppendDemandsResult = append_unique_demands(
+                                        let end_index: u64 = d_start + d_len;
+                                        let append_result: AppendDemandsResult = append_unique_demands(
                                             demands,
-                                            demand_len,
-                                            @private_demands[d_start..end_idx],
+                                            demand_length,
+                                            @private_demands[d_start..end_index],
                                             d_len
                                         );
-                                        match append_res.overflow {
-                                            true -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: append_res.demand_len },
-                                            false -> expand_demands_csr(demands, next_demand + 1u64, append_res.demand_len, private_objects, private_demands)
+                                        match append_result.overflow {
+                                            true -> ExpandDemandsResult {
+                                                    status: COMP_ERR_CAPACITY,
+                                                    demand_len: append_result.demand_len
+                                                },
+                                            false -> expand_demands_csr(demands, next_demand + 1u64, append_result.demand_len, private_objects, private_demands)
                                         }
                                     }
                                 }
@@ -543,10 +555,10 @@ public machine validate_private_object_composition_csr(
         root: @RootObjectHeader,
         private_objects: @[PrivateObjectHeaderCsr],
         demands: @[u64],
-        demand_len: u64,
+        demand_length: u64,
         object_index: u64
     ) -> u32
-        requires demand_len <= demands.length && object_index <= private_objects.length
+        requires demand_length <= demands.length && object_index <= private_objects.length
         terminates by private_objects.length - object_index
     {
         let outcome: u32 = match object_index < private_objects.length {
@@ -554,12 +566,12 @@ public machine validate_private_object_composition_csr(
             true -> {
                 let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
                 let dup_identity: bool8 = identity_seen_before_csr(private_objects, object_index, 0u64);
-                let bad_custody: bool8 = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
+                let bad_custody: bool8 = dup_identity || !demand_list_contains(demands, demand_length, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
                     || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
                     || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
                 match bad_custody {
                     true -> COMP_ERR_CUSTODY_MISMATCH,
-                    false -> check_private_custody_csr(root, private_objects, demands, demand_len, object_index + 1u64)
+                    false -> check_private_custody_csr(root, private_objects, demands, demand_length, object_index + 1u64)
                 }
             }
         };

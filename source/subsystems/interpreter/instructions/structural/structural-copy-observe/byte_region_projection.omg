@@ -148,7 +148,7 @@ public machine project_byte_region_scalar_access(
         anchors: @[ByteRegionAnchor],
         anchor_count: u64,
         view_identity: u64,
-        backing_path_len: u64,
+        backing_path_length: u64,
         anchor_index: u64,
         selected: ProjectedByteRegion
     ) -> ProjectedByteRegion
@@ -159,14 +159,14 @@ public machine project_byte_region_scalar_access(
             false -> selected,
             true -> {
                 let anchor: ByteRegionAnchor = anchors[anchor_index];
-                let matches_view: bool8 = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_len
+                let matches_view: bool8 = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_length
                     && anchor.resolved_view_type_matches;
                 let next: ProjectedByteRegion = match matches_view {
                     false -> selected,
                     true -> project_anchor(anchor, selected)
                 };
                 match next.status == PROJ_NONE || next.status == PROJ_OK {
-                    true -> scan_project(anchors, anchor_count, view_identity, backing_path_len, anchor_index + 1u64, next),
+                    true -> scan_project(anchors, anchor_count, view_identity, backing_path_length, anchor_index + 1u64, next),
                     false -> next
                 }
             }

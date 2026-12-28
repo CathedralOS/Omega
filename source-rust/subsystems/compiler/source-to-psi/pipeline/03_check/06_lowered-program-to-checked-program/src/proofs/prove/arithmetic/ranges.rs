@@ -978,11 +978,13 @@ impl Prover<'_> {
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => return None,
         };
-        for (expr, target) in [(left, right), (right, left)] {
-            if let Some(proof) = self.guarded_saturating_subtract_then_add(goal, expr, target) {
+        for (expression, target) in [(left, right), (right, left)] {
+            if let Some(proof) = self.guarded_saturating_subtract_then_add(goal, expression, target)
+            {
                 return Some(proof);
             }
-            if let Some(proof) = self.guarded_saturating_add_then_subtract(goal, expr, target) {
+            if let Some(proof) = self.guarded_saturating_add_then_subtract(goal, expression, target)
+            {
                 return Some(proof);
             }
         }
@@ -1083,14 +1085,14 @@ impl Prover<'_> {
     fn guarded_saturating_subtract_then_add(
         &mut self,
         goal: &Proposition,
-        expr: &ScalarTerm,
+        expression: &ScalarTerm,
         target: &ScalarTerm,
     ) -> Option<ProofNode> {
         let ScalarTerm::SaturatingIntegerAdd {
             scalar_type: carrier,
             left,
             right,
-        } = expr
+        } = expression
         else {
             return None;
         };
@@ -1148,14 +1150,14 @@ impl Prover<'_> {
     fn guarded_saturating_add_then_subtract(
         &mut self,
         goal: &Proposition,
-        expr: &ScalarTerm,
+        expression: &ScalarTerm,
         target: &ScalarTerm,
     ) -> Option<ProofNode> {
         let ScalarTerm::SaturatingIntegerSubtract {
             scalar_type: carrier,
             left,
             right,
-        } = expr
+        } = expression
         else {
             return None;
         };

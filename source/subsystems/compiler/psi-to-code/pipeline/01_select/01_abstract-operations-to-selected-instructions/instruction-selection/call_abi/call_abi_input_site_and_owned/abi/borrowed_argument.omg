@@ -1,5 +1,5 @@
-use {structural_arguments}/structural_arguments.omg as arg;
-use abi/normalized_foreign.omg as nf;
+use {structural_arguments}/structural_arguments.omg;
+use abi/normalized_foreign.omg;
 
 public const ARG_KIND_SCALAR: u8 = 0u8;
 public const ARG_KIND_STRUCTURAL: u8 = 1u8;
@@ -23,7 +23,7 @@ public machine is_exclusive_borrow(
 ) -> bool8
     reaches none
 {
-    access == |nf|::ACCESS_MUTABLE_BORROW || access == |nf|::ACCESS_WRITE_ONLY_BORROW
+    access == |normalized_foreign|::ACCESS_MUTABLE_BORROW || access == |normalized_foreign|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_reading_borrow_access(
@@ -31,7 +31,7 @@ public machine is_reading_borrow_access(
 ) -> bool8
     reaches none
 {
-    access == |nf|::ACCESS_SHARED_BORROW || access == |nf|::ACCESS_MUTABLE_BORROW
+    access == |normalized_foreign|::ACCESS_SHARED_BORROW || access == |normalized_foreign|::ACCESS_MUTABLE_BORROW
 }
 
 // Mirrors `StructuralAccess::admits_referent(root_access)`:
@@ -45,10 +45,12 @@ public machine access_admits_referent(
     reaches none
 {
     transition requested {
-        0u8 -> root_access == |nf|::ACCESS_OWNED,
-        1u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_SHARED_BORROW || root_access == |nf|::ACCESS_MUTABLE_BORROW,
-        2u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_MUTABLE_BORROW,
-        3u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_MUTABLE_BORROW || root_access == |nf|::ACCESS_WRITE_ONLY_BORROW,
+        0u8 -> root_access == |normalized_foreign|::ACCESS_OWNED,
+        1u8 ->
+            root_access == |normalized_foreign|::ACCESS_OWNED || root_access == |normalized_foreign|::ACCESS_SHARED_BORROW || root_access == |normalized_foreign|::ACCESS_MUTABLE_BORROW,
+        2u8 -> root_access == |normalized_foreign|::ACCESS_OWNED || root_access == |normalized_foreign|::ACCESS_MUTABLE_BORROW,
+        3u8 ->
+            root_access == |normalized_foreign|::ACCESS_OWNED || root_access == |normalized_foreign|::ACCESS_MUTABLE_BORROW || root_access == |normalized_foreign|::ACCESS_WRITE_ONLY_BORROW,
         _ -> false
     }
 }
@@ -119,9 +121,9 @@ public machine stored_argument_placement_matches(
     uses_direct_only_inputs: bool8,
     target_is_machine: bool8,
     args: @[CallArgRow],
-    call_plan_param_shapes: @[|nf|::AbiValueShape],
+    call_plan_param_shapes: @[|normalized_foreign|::AbiValueShape],
     argument_index: u64,
-    expected_shape: |nf|::AbiValueShape,
+    expected_shape: |normalized_foreign|::AbiValueShape,
     system_v_direct_slice: bool8
 ) -> bool8
     reaches none
@@ -132,8 +134,8 @@ public machine stored_argument_placement_matches(
             match !all_scalar_args_match(args, 0u64) {
                 true -> false,
                 false ->
-                    |nf|::abi_shape_eq(call_plan_param_shapes[argument_index], expected_shape) || (target_is_machine && system_v_direct_slice
-                        && |nf|::abi_shape_eq(call_plan_param_shapes[argument_index], |nf|::abi_shape_integer(16u32, 8u16)))
+                    |normalized_foreign|::abi_shape_eq(call_plan_param_shapes[argument_index], expected_shape) || (target_is_machine && system_v_direct_slice
+                        && |normalized_foreign|::abi_shape_eq(call_plan_param_shapes[argument_index], |normalized_foreign|::abi_shape_integer(16u32, 8u16)))
             }
     };
     outcome
@@ -162,7 +164,7 @@ public machine stored_argument_placement_matches(
 
 // Selection checks the derivation against independently retained source and projection facts.
 public data BorrowedArgSpec [copy] {
-    target: |arg|::TargetStructuralArgument;
+    target: |structural_arguments|::TargetStructuralArgument;
     use_cut_found: bool8;
     has_structural_signature: bool8;
     call_param_counts_and_shapes_ok: bool8;
@@ -175,11 +177,11 @@ public data BorrowedArgSpec [copy] {
     target_path_matches: bool8;
     legalized_index_count: u64;
     indices_match_target: bool8;
-    target_shape: |nf|::AbiValueShape;
+    target_shape: |normalized_foreign|::AbiValueShape;
     has_opaque_transport: bool8;
-    opaque_transport: |nf|::AbiValueShape;
+    opaque_transport: |normalized_foreign|::AbiValueShape;
     has_internal_borrow_shape: bool8;
-    internal_target_borrow_shape: |nf|::AbiValueShape;
+    internal_target_borrow_shape: |normalized_foreign|::AbiValueShape;
     dest_matches_stored: bool8;
     stored_plan_placements_valid: bool8;
     uses_direct_only_inputs: bool8;
@@ -232,19 +234,19 @@ machine retained_root(
 ) -> bool8
     reaches none
 {
-    let target: |arg|::TargetStructuralArgument = spec.target;
+    let target: |structural_arguments|::TargetStructuralArgument = spec.target;
     let source_ok: bool8 = match {
-        target.source_kind == |arg|::ARG_SRC_STRUCTURAL_HOME ->
-            spec.has_aggregate_home && target.source_op_or_block == spec.agg_producer && spec.producer_before_cut && spec.root_access == |nf|::ACCESS_OWNED
+        target.source_kind == |structural_arguments|::ARG_SRC_STRUCTURAL_HOME ->
+            spec.has_aggregate_home && target.source_op_or_block == spec.agg_producer && spec.producer_before_cut && spec.root_access == |normalized_foreign|::ACCESS_OWNED
                 && (!spec.home_is_descriptor || (spec.completed_descriptor_matches_producer && access_admits_referent(spec.semantic_access, spec.view_access))),
-        target.source_kind == |arg|::ARG_SRC_PLACEMENT -> spec.placement_matches_sig_param,
-        target.source_kind == |arg|::ARG_SRC_BLOCK_PARAM ->
+        target.source_kind == |structural_arguments|::ARG_SRC_PLACEMENT -> spec.placement_matches_sig_param,
+        target.source_kind == |structural_arguments|::ARG_SRC_BLOCK_PARAM ->
             target.source_op_or_block == spec.declared_block && spec.block_declared && match {
                 spec.block_descriptor -> spec.accepts_at_ok,
-                spec.root_access == |nf|::ACCESS_OWNED -> spec.block_home_matches,
+                spec.root_access == |normalized_foreign|::ACCESS_OWNED -> spec.block_home_matches,
                 _ -> spec.address_join_matches
             },
-        target.source_kind == |arg|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW -> spec.accepts_view_loan_ok,
+        target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW -> spec.accepts_view_loan_ok,
         _ -> false
     };
     source_ok && spec.root_type == target.root_structural_type && access_admits_referent(spec.semantic_access, spec.root_access) && (!spec.path_empty
@@ -253,8 +255,8 @@ machine retained_root(
 
 // Each load consumes a contiguous selector range. The remaining selectors belong to the leaf.
 machine slots_match(
-    slots: @[|arg|::PointerSlot],
-    projected: @[|arg|::PointerSlot],
+    slots: @[|structural_arguments|::PointerSlot],
+    projected: @[|structural_arguments|::PointerSlot],
     index_count: u64,
     position: u64,
     next_selector: u64
@@ -266,8 +268,8 @@ machine slots_match(
     let outcome: bool8 = match {
         slots.length != projected.length || slots.length == 0u64 -> false,
         position < slots.length && position < projected.length -> {
-            let slot: |arg|::PointerSlot = slots[position];
-            let expected: |arg|::PointerSlot = projected[position];
+            let slot: |structural_arguments|::PointerSlot = slots[position];
+            let expected: |structural_arguments|::PointerSlot = projected[position];
             match slot.indices_start == next_selector && slot.indices_start <= slot.indices_end && slot.indices_end <= index_count && slot.byte_offset == expected.byte_offset
                     && slot.scalar_descriptor == expected.scalar_descriptor && slot.indices_start == expected.indices_start && slot.indices_end == expected.indices_end {
                 true -> slots_match(slots, projected, index_count, position + 1u64, slot.indices_end),
@@ -296,71 +298,77 @@ machine valid_window(
 ) -> bool8
     reaches none
 {
-    let target: |arg|::TargetStructuralArgument = spec.target;
+    let target: |structural_arguments|::TargetStructuralArgument = spec.target;
     retained_root(spec) && target.index_count == 0u64 && target.source_byte_offset == offset && target.has_fixed_array_length && target.fixed_array_length == length
         && target.has_element_stride && target.element_stride == stride
 }
 
 machine valid_derivation(
     spec: BorrowedArgSpec,
-    slots: @[|arg|::PointerSlot],
-    projected_slots: @[|arg|::PointerSlot]
+    slots: @[|structural_arguments|::PointerSlot],
+    projected_slots: @[|structural_arguments|::PointerSlot]
 ) -> bool8
     reaches none
 {
-    let target: |arg|::TargetStructuralArgument = spec.target;
+    let target: |structural_arguments|::TargetStructuralArgument = spec.target;
     let whole: bool8 = spec.path_empty && target.index_count == 0u64 && target.source_byte_offset == 0u64;
     let no_window: bool8 = !target.has_fixed_array_length && !target.has_element_stride;
     let plain: bool8 = no_window && !target.has_opened_referent;
     let outcome: bool8 = match target.derivation {
-        |arg|::StructuralArgumentDerivation::Owned -> false,
-        |arg|::StructuralArgumentDerivation::WholeBorrow ->
+        |structural_arguments|::StructuralArgumentDerivation::Owned -> false,
+        |structural_arguments|::StructuralArgumentDerivation::WholeBorrow ->
             plain && whole && match {
-                target.source_kind == |arg|::ARG_SRC_ESTABLISHED_BYTE_VIEW || target.source_kind == |arg|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW ->
+                target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW || target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW ->
                     spec.accepts_at_ok,
                 _ -> retained_root(spec) && (spec.unchanged_presentation || spec.descriptor_reborrow_matches)
             },
-        |arg|::StructuralArgumentDerivation::PrimitiveLocal ->
-            plain && whole && target.source_kind == |arg|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL && spec.has_primitive_local && spec.local_producer == target.source_op_or_block
+        |structural_arguments|::StructuralArgumentDerivation::PrimitiveLocal ->
+            plain && whole && target.source_kind == |structural_arguments|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL && spec.has_primitive_local && spec.local_producer == target.source_op_or_block
                 && spec.local_type == target.root_structural_type && spec.local_type == target.structural_type && spec.producer_before_cut,
-        |arg|::StructuralArgumentDerivation::InlineLoan -> plain && valid_loan(spec) && projected_slots.length == 0u64,
-        |arg|::StructuralArgumentDerivation::IndirectLoan { slot_start, slot_count } ->
-            no_window && valid_loan(spec) && spec.root_access != |nf|::ACCESS_WRITE_ONLY_BORROW && slot_start <= slots.length && slot_count <= slots.length - slot_start
-                && slots_match(@slots[slot_start..slot_start + slot_count], projected_slots, target.index_count, 0u64, 0u64) && match target.has_opened_referent {
+        |structural_arguments|::StructuralArgumentDerivation::InlineLoan -> plain && valid_loan(spec) && projected_slots.length == 0u64,
+        |structural_arguments|::StructuralArgumentDerivation::IndirectLoan { slot_start, slot_count } ->
+            no_window && valid_loan(spec) && spec.root_access != |normalized_foreign|::ACCESS_WRITE_ONLY_BORROW && slot_start <= slots.length
+                && slot_count <= slots.length - slot_start && slots_match(
+                @slots[slot_start..slot_start + slot_count],
+                projected_slots,
+                target.index_count,
+                0u64,
+                0u64
+            ) && match target.has_opened_referent {
                 true ->
                     spec.selected_is_witness && spec.opened_is_witness && target.structural_type != target.opened_referent && spec.path_ends_in_referent
                         && spec.leaf_offset == 0u64,
                 false -> !spec.selected_is_witness
             },
-        |arg|::StructuralArgumentDerivation::FixedByteView ->
+        |structural_arguments|::StructuralArgumentDerivation::FixedByteView ->
             !target.has_opened_referent && spec.has_byte_view && valid_window(spec, spec.byte_view_offset, spec.byte_view_length, 1u64),
-        |arg|::StructuralArgumentDerivation::FixedElementView ->
+        |structural_arguments|::StructuralArgumentDerivation::FixedElementView ->
             !target.has_opened_referent && spec.has_element_view && valid_window(
                 spec,
                 spec.element_view_offset,
                 spec.element_view_length,
                 spec.element_view_stride
             ),
-        |arg|::StructuralArgumentDerivation::ByteOwnerView ->
+        |structural_arguments|::StructuralArgumentDerivation::ByteOwnerView ->
             plain && is_reading_borrow_access(spec.semantic_access) && retained_root(spec) && spec.byte_owner_view_valid && target.source_byte_offset == spec.byte_owner_offset
-                && |nf|::abi_shape_eq(spec.target_shape, |nf|::abi_shape_borrowed_ref(16u32, 8u16))
+                && |normalized_foreign|::abi_shape_eq(spec.target_shape, |normalized_foreign|::abi_shape_borrowed_ref(16u32, 8u16))
     };
     outcome
 }
 
 public machine validate_borrowed_argument(
     spec: BorrowedArgSpec,
-    slots: @[|arg|::PointerSlot],
-    projected_slots: @[|arg|::PointerSlot],
+    slots: @[|structural_arguments|::PointerSlot],
+    projected_slots: @[|structural_arguments|::PointerSlot],
     args: @[CallArgRow],
     claim_transfer_arg_indices: @[u64],
-    call_plan_param_shapes: @[|nf|::AbiValueShape],
+    call_plan_param_shapes: @[|normalized_foreign|::AbiValueShape],
     argument_index: u64
 ) -> u8
     reaches none
 {
-    let target: |arg|::TargetStructuralArgument = spec.target;
-    let expected: |nf|::AbiValueShape = match spec.has_opaque_transport {
+    let target: |structural_arguments|::TargetStructuralArgument = spec.target;
+    let expected: |normalized_foreign|::AbiValueShape = match spec.has_opaque_transport {
         true -> spec.opaque_transport,
         false -> spec.internal_target_borrow_shape
     };
@@ -372,7 +380,8 @@ public machine validate_borrowed_argument(
         !spec.call_param_counts_and_shapes_ok -> BA_ERR_CALL_PARAMS,
         target.source_byte_offset > 4294967295u64 || (target.has_element_stride && target.element_stride > 4294967295u64) || !spec.attachment_valid || (spec.has_structural_parameters && !spec.unit_graph_accepted) || target.place != spec.semantic_place || target.access != spec.semantic_access || !spec.target_path_matches || target.index_count != spec.legalized_index_count || !spec.indices_match_target ->
             BA_ERR_HEADER_OR_WINDOW,
-        (!spec.has_opaque_transport && !spec.has_internal_borrow_shape) || !|nf|::abi_shape_eq(expected, spec.target_shape) -> BA_ERR_SHAPE_RESOLUTION,
+        (!spec.has_opaque_transport && !spec.has_internal_borrow_shape) || !|normalized_foreign|::abi_shape_eq(expected, spec.target_shape) ->
+            BA_ERR_SHAPE_RESOLUTION,
         !spec.dest_matches_stored || !stored_argument_placement_matches(spec.stored_plan_placements_valid, spec.uses_direct_only_inputs, spec.target_is_machine, args, call_plan_param_shapes, argument_index, expected, spec.system_v_direct_slice) ->
             BA_ERR_STORED_PLACEMENT,
         valid_derivation(spec, slots, projected_slots) -> BA_OK,

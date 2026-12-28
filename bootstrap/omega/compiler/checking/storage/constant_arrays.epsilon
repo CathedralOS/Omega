@@ -87,16 +87,16 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         }
     }
     machine count_scan(scalar: i32, cursor: i32, limit: i32) {
-        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
-        transition p < limit {
-            true -> count_byte(scalar, p, limit, source[p])
+        let token_start: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition token_start < limit {
+            true -> count_byte(scalar, token_start, limit, source[token_start])
             _ -> resolved(scalar)
         }
     }
-    machine count_byte(scalar: i32, p: i32, limit: i32, byte: i32) {
+    machine count_byte(scalar: i32, token_start: i32, limit: i32, byte: i32) {
         transition (byte >= '0') && (byte <= '9') {
-            true -> count_skip_num(scalar, p + 1, limit)
-            _ -> count_ref(scalar, p, limit, byte)
+            true -> count_skip_num(scalar, token_start + 1, limit)
+            _ -> count_ref(scalar, token_start, limit, byte)
         }
     }
     machine count_skip_num(scalar: i32, cursor: i32, limit: i32) {
@@ -105,15 +105,15 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
             _ -> count_scan(scalar, cursor, limit)
         }
     }
-    machine count_ref(scalar: i32, p: i32, limit: i32, byte: i32) {
+    machine count_ref(scalar: i32, token_start: i32, limit: i32, byte: i32) {
         transition (byte == '|') || (omega_is_identifier_start(byte) == 1) {
-            true -> count_ref_end(scalar, p, omega_const_expr_ref_end(source, p, limit), limit)
-            _ -> count_scan(scalar, p + 1, limit)
+            true -> count_ref_end(scalar, token_start, omega_const_expr_ref_end(source, token_start, limit), limit)
+            _ -> count_scan(scalar, token_start + 1, limit)
         }
     }
-    machine count_ref_end(scalar: i32, p: i32, ref_end: i32, limit: i32) {
-        transition ref_end > p {
-            true -> named(scalar, self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const), ref_end, limit)
+    machine count_ref_end(scalar: i32, token_start: i32, ref_end: i32, limit: i32) {
+        transition ref_end > token_start {
+            true -> named(scalar, self.resolve_declaration(source, token_start, ref_end, OmegaDeclarationKind::Const), ref_end, limit)
             _ -> unsupported()
         }
     }
@@ -303,8 +303,8 @@ machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], el
     machine wide_word(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
         let low: i32 = self.const_eval_low;
         let high: i32 = self.const_eval_high;
-        let w2: i32 = self.const_eval_w2;
-        let w3: i32 = self.const_eval_w3;
+        let upper_middle_word: i32 = self.const_eval_w2;
+        let most_significant_word: i32 = self.const_eval_w3;
         self.constant_image.bytes[at + 1] = (low >> 8) & 255;
         self.constant_image.bytes[at + 2] = (low >> 16) & 255;
         self.constant_image.bytes[at + 3] = (low >> 24) & 255;
@@ -312,14 +312,14 @@ machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], el
         self.constant_image.bytes[at + 5] = (high >> 8) & 255;
         self.constant_image.bytes[at + 6] = (high >> 16) & 255;
         self.constant_image.bytes[at + 7] = (high >> 24) & 255;
-        self.constant_image.bytes[at + 8] = w2 & 255;
-        self.constant_image.bytes[at + 9] = (w2 >> 8) & 255;
-        self.constant_image.bytes[at + 10] = (w2 >> 16) & 255;
-        self.constant_image.bytes[at + 11] = (w2 >> 24) & 255;
-        self.constant_image.bytes[at + 12] = w3 & 255;
-        self.constant_image.bytes[at + 13] = (w3 >> 8) & 255;
-        self.constant_image.bytes[at + 14] = (w3 >> 16) & 255;
-        self.constant_image.bytes[at + 15] = (w3 >> 24) & 255;
+        self.constant_image.bytes[at + 8] = upper_middle_word & 255;
+        self.constant_image.bytes[at + 9] = (upper_middle_word >> 8) & 255;
+        self.constant_image.bytes[at + 10] = (upper_middle_word >> 16) & 255;
+        self.constant_image.bytes[at + 11] = (upper_middle_word >> 24) & 255;
+        self.constant_image.bytes[at + 12] = most_significant_word & 255;
+        self.constant_image.bytes[at + 13] = (most_significant_word >> 8) & 255;
+        self.constant_image.bytes[at + 14] = (most_significant_word >> 16) & 255;
+        self.constant_image.bytes[at + 15] = (most_significant_word >> 24) & 255;
         transition true { true -> elements(scalar, literal, at + 16, end, item + 1) }
     }
     machine word(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {

@@ -1,7 +1,7 @@
 use filesystem/platforms/windows/raw/control.omg;
-use filesystem/platforms/windows/raw/lock_native.omg as lock_io;
+use filesystem/platforms/windows/raw/lock_native.omg;
 use filesystem/platforms/windows/raw/transfer.omg;
-use filesystem/platforms/windows/raw/transfer_native.omg as transfer_io;
+use filesystem/platforms/windows/raw/transfer_native.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Whole-file locks belong to the same live file object, process and range.
@@ -17,20 +17,22 @@ machine windows_filesystem_native_lock_file(
     exclusive: bool8,
     nonblocking: bool8
 ) -> i32
-    blocks? {
-    let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
-    transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+    blocks?
+{
+    let duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
+    transition (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? flags(duplicate, exclusive, nonblocking),
         false -> (|control|::windows_filesystem_native_failure_i32())
     }
 
     machine flags(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         exclusive: bool8,
         nonblocking: bool8
     ) -> i32
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         transition exclusive {
             true -> blocks? exclusive_mode(duplicate, nonblocking),
             false -> blocks? shared_mode(duplicate, nonblocking)
@@ -38,11 +40,12 @@ machine windows_filesystem_native_lock_file(
     }
 
     machine exclusive_mode(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         nonblocking: bool8
     ) -> i32
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         transition nonblocking {
             true -> blocks? acquire(duplicate, 3),
             false -> blocks? acquire(duplicate, 2)
@@ -50,11 +53,12 @@ machine windows_filesystem_native_lock_file(
     }
 
     machine shared_mode(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         nonblocking: bool8
     ) -> i32
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
         transition nonblocking {
             true -> blocks? acquire(duplicate, 1),
             false -> blocks? acquire(duplicate, 0)
@@ -62,13 +66,14 @@ machine windows_filesystem_native_lock_file(
     }
 
     machine acquire(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         flags: u32
     ) -> i32
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && flags <= 3
-        blocks? {
-        mutable request: |lock_io|::WindowsNativeLockRequest;
-        let succeeded: i32 = blocks? |lock_io|::WindowsFilesystemLockIo::acquire(duplicate, flags, 0, 4294967295, 4294967295, @mutable request);
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 && flags <= 3
+        blocks?
+    {
+        mutable request: |lock_native|::WindowsNativeLockRequest;
+        let succeeded: i32 = blocks? |lock_native|::WindowsFilesystemLockIo::acquire(duplicate, flags, 0, 4294967295, 4294967295, @mutable request);
         let status: i32 = |control|::windows_filesystem_native_completion_status(succeeded);
         blocks? windows_lock_completion(duplicate, status)
     }
@@ -77,31 +82,34 @@ machine windows_filesystem_native_lock_file(
 machine windows_filesystem_native_unlock_file(
     handle: u64
 ) -> i32
-    blocks? {
-    let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
-    transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+    blocks?
+{
+    let duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
+    transition (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? release(duplicate),
         false -> (|control|::windows_filesystem_native_failure_i32())
     }
 
     machine release(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
     ) -> i32
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks? {
-        let succeeded: i32 = blocks? |lock_io|::WindowsFilesystemLockIo::release(duplicate, 0, 0, 4294967295, 4294967295);
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+        blocks?
+    {
+        let succeeded: i32 = blocks? |lock_native|::WindowsFilesystemLockIo::release(duplicate, 0, 0, 4294967295, 4294967295);
         let status: i32 = |control|::windows_filesystem_native_completion_status(succeeded);
         blocks? windows_lock_completion(duplicate, status)
     }
 }
 
 machine windows_lock_completion(
-    duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+    duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
     status: i32
 ) -> i32
-    requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-    blocks? {
-    let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent));
+    requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
+    blocks?
+{
+    let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent));
     transition status < 0 {
         true -> (status),
         false -> (closed)

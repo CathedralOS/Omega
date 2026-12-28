@@ -10,7 +10,7 @@
 
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
-use host_boundary.omg as hb;
+use host_boundary.omg;
 use interpreter.omg as interp;
 use memory_and_records.omg as memrec;
 use {interpreter_memory_references}/placed/placed.omg;
@@ -33,8 +33,8 @@ public machine facade_execute_vm_scalar_step_and_edge(
 // 4. host_boundary.omg
 public machine facade_empty_hosted_program(
     error_code: u8
-) -> |hb|::HostedTerminalProgram {
-    |hb|::empty_hosted_program(error_code)
+) -> |host_boundary|::HostedTerminalProgram {
+    |host_boundary|::empty_hosted_program(error_code)
 }
 
 // 5. interpreter.omg

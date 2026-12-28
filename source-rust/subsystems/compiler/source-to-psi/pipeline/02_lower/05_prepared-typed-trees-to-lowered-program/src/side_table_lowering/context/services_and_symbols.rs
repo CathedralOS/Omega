@@ -56,25 +56,25 @@ impl<'a> SideTableContext<'a> {
     /// and Stage 05 locally interned `u64`/`bool` const arguments (`LOCAL_EVALUATED_CONST_ARG_BIT`).
     pub(in super::super) fn resolve_spec_const_value(
         &self,
-        raw_arg: u32,
+        raw_argument: u32,
     ) -> Option<PreparedConstValue> {
-        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE {
+        if raw_argument == LOCAL_EVALUATED_CONST_BOOL_TRUE {
             return Some(PreparedConstValue::Bool(true));
         }
-        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE {
+        if raw_argument == LOCAL_EVALUATED_CONST_BOOL_FALSE {
             return Some(PreparedConstValue::Bool(false));
         }
-        if (raw_arg & 0xE000_0000)
+        if (raw_argument & 0xE000_0000)
             == (prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
                 | LOCAL_EVALUATED_CONST_ARG_BIT)
         {
             return self
                 .evaluated_const_u64_args
-                .get((raw_arg & 0x1fff_ffff) as usize)
+                .get((raw_argument & 0x1fff_ffff) as usize)
                 .copied()
                 .map(PreparedConstValue::Uint);
         }
-        let const_id = prepared_source::side_table::decode_spec_const_value(raw_arg)?;
+        let const_id = prepared_source::side_table::decode_spec_const_value(raw_argument)?;
         self.prepared.const_value(const_id)
     }
 
@@ -86,19 +86,19 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(in super::super) fn resolve_raw_const_arg_bool(&self, raw_arg: u32) -> Option<bool> {
-        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE {
+    pub(in super::super) fn resolve_raw_const_arg_bool(&self, raw_argument: u32) -> Option<bool> {
+        if raw_argument == LOCAL_EVALUATED_CONST_BOOL_TRUE {
             return Some(true);
         }
-        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE {
+        if raw_argument == LOCAL_EVALUATED_CONST_BOOL_FALSE {
             return Some(false);
         }
-        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_argument)
             && let Some(PreparedConstValue::Bool(flag)) = self.prepared.const_value(const_id)
         {
             return Some(flag);
         }
-        if let Some(arg_ty) = TypeId::new(raw_arg)
+        if let Some(arg_ty) = TypeId::new(raw_argument)
             && let Some(row) = self.typed.type_pool.row(arg_ty)
         {
             match row.kind {
@@ -135,35 +135,36 @@ impl<'a> SideTableContext<'a> {
             | (index as u32)
     }
 
-    pub(in super::super) fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
-        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE || raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE
+    pub(in super::super) fn resolve_raw_const_arg_u64(&self, raw_argument: u32) -> Option<u64> {
+        if raw_argument == LOCAL_EVALUATED_CONST_BOOL_TRUE
+            || raw_argument == LOCAL_EVALUATED_CONST_BOOL_FALSE
         {
             return None;
         }
-        if (raw_arg & 0xE000_0000)
+        if (raw_argument & 0xE000_0000)
             == (prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
                 | LOCAL_EVALUATED_CONST_ARG_BIT)
         {
             return self
                 .evaluated_const_u64_args
-                .get((raw_arg & 0x1fff_ffff) as usize)
+                .get((raw_argument & 0x1fff_ffff) as usize)
                 .copied();
         }
-        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_argument) {
             return match self.prepared.const_value(const_id)? {
                 PreparedConstValue::Uint(uint_value) => Some(uint_value),
                 PreparedConstValue::Int(int_value) if int_value >= 0 => Some(int_value as u64),
                 _ => None,
             };
         }
-        let arg_ty = TypeId::new(raw_arg)?;
-        self.resolve_const_type_arg_u64(arg_ty)
+        let argument_type = TypeId::new(raw_argument)?;
+        self.resolve_const_type_arg_u64(argument_type)
     }
 
     fn canonicalize_conformance_value(
         &self,
         owner_symbol: u32,
-        conformance_args: &[u32],
+        conformance_arguments: &[u32],
         depth: u8,
     ) -> Option<CanonicalGenericArg> {
         use syntax_trees::item::ConformanceMember;
@@ -198,14 +199,14 @@ impl<'a> SideTableContext<'a> {
                     conf_tparam_syms
                         .iter()
                         .position(|&sym| sym != 0 && sym == row.data_first)
-                        .and_then(|position| conformance_args.get(position).copied())
-                        .or_else(|| conformance_args.get(row.data_second as usize).copied())
+                        .and_then(|position| conformance_arguments.get(position).copied())
+                        .or_else(|| conformance_arguments.get(row.data_second as usize).copied())
                         .unwrap_or(arg_ty.raw())
                 } else {
                     arg_ty.raw()
                 };
                 let (canonical, _) =
-                    self.canonicalize_generic_arg(resolved_raw, conformance_args, depth + 1);
+                    self.canonicalize_generic_arg(resolved_raw, conformance_arguments, depth + 1);
                 trait_args.push(canonical);
             }
         }
@@ -267,33 +268,33 @@ impl<'a> SideTableContext<'a> {
 
     pub(in super::super) fn canonicalize_generic_arg(
         &self,
-        raw_arg: u32,
-        spec_type_args: &[u32],
+        raw_argument: u32,
+        spec_type_arguments: &[u32],
         depth: u8,
     ) -> (CanonicalGenericArg, bool) {
         // Bound recursion depth so malformed or cyclic generic arguments fall back to raw IDs.
         if depth > 8 {
-            return (CanonicalGenericArg::Raw(raw_arg), false);
+            return (CanonicalGenericArg::Raw(raw_argument), false);
         }
-        if let Some(const_value) = self.resolve_raw_const_arg_u64(raw_arg) {
+        if let Some(const_value) = self.resolve_raw_const_arg_u64(raw_argument) {
             return (CanonicalGenericArg::ConstU64(const_value), false);
         }
-        if let Some(flag) = self.resolve_raw_const_arg_bool(raw_arg) {
+        if let Some(flag) = self.resolve_raw_const_arg_bool(raw_argument) {
             return (CanonicalGenericArg::ConstBool(flag), false);
         }
-        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_argument)
             && let Some(PreparedConstValue::NullaryCase { symbol_id }) =
                 self.prepared.const_value(const_id)
             && let Some(encoded) = prepared_source::side_table::encode_spec_symbol(symbol_id)
         {
             return (CanonicalGenericArg::Raw(encoded), false);
         }
-        if let Some(sym_id) = prepared_source::side_table::decode_spec_symbol(raw_arg)
+        if let Some(sym_id) = prepared_source::side_table::decode_spec_symbol(raw_argument)
             && let Some(conf_val) = self.canonicalize_conformance_value(sym_id, &[], depth)
         {
             return (conf_val, false);
         }
-        if let Some(arg_type) = TypeId::new(raw_arg)
+        if let Some(arg_type) = TypeId::new(raw_argument)
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
         {
             match arg_row.kind {
@@ -331,7 +332,7 @@ impl<'a> SideTableContext<'a> {
                         return (CanonicalGenericArg::Witness(witness), false);
                     }
                     if let Some(spec_index) = self
-                        .matched_generic_param_spec_index(None, arg_row, spec_type_args.len())
+                        .matched_generic_param_spec_index(None, arg_row, spec_type_arguments.len())
                         .or_else(|| {
                             self.outer_spec_type_args
                                 .spans
@@ -342,7 +343,7 @@ impl<'a> SideTableContext<'a> {
                                     self.spec_index_in_params(
                                         params,
                                         arg_row.data_first,
-                                        spec_type_args.len(),
+                                        spec_type_arguments.len(),
                                     )
                                 })
                         })
@@ -351,8 +352,8 @@ impl<'a> SideTableContext<'a> {
                                 .is_none()
                                 .then_some(arg_row.data_second as usize)
                         })
-                        && let Some(&concrete_raw) = spec_type_args.get(spec_index)
-                        && concrete_raw != raw_arg
+                        && let Some(&concrete_raw) = spec_type_arguments.get(spec_index)
+                        && concrete_raw != raw_argument
                     {
                         let (canonical, _) =
                             self.canonicalize_generic_arg(concrete_raw, &[], depth + 1);
@@ -360,7 +361,7 @@ impl<'a> SideTableContext<'a> {
                     }
                     if let Some(concrete_raw) =
                         self.resolve_raw_arg_in_outer_frames(arg_row.data_first)
-                        && concrete_raw != raw_arg
+                        && concrete_raw != raw_argument
                     {
                         let (canonical, _) =
                             self.canonicalize_generic_arg(concrete_raw, &[], depth + 1);
@@ -373,23 +374,28 @@ impl<'a> SideTableContext<'a> {
                         .typed
                         .type_pool
                         .arguments_slice(arg_row.data_second, arg_row.data_third);
-                    let owner_type_params = self.item_for_symbol(owner_symbol).and_then(|item| {
-                        match self.syntax.items.item(item) {
-                            syntax_trees::item::Item::Data(def) => {
-                                Some(self.syntax.items.type_parameters(def.type_parameters))
+                    let owner_type_parameters =
+                        self.item_for_symbol(owner_symbol).and_then(|item| {
+                            match self.syntax.items.item(item) {
+                                syntax_trees::item::Item::Data(def) => {
+                                    Some(self.syntax.items.type_parameters(def.type_parameters))
+                                }
+                                _ => None,
                             }
-                            _ => None,
-                        }
-                    });
+                        });
                     let mut concrete_nested_raw = Vec::with_capacity(nested_raw.len());
-                    let mut nested_args = Vec::with_capacity(nested_raw.len());
+                    let mut nested_arguments = Vec::with_capacity(nested_raw.len());
                     let mut substituted_any = false;
                     for (nested_index, &nested_arg) in nested_raw.iter().enumerate() {
                         let resolved_nested = if let Some(nt) = TypeId::new(nested_arg)
                             && let Some(nrow) = self.typed.type_pool.row(nt)
                             && nrow.kind == TypeKind::GenericParam
                             && let Some(concrete_raw) = self
-                                .matched_generic_param_spec_index(None, nrow, spec_type_args.len())
+                                .matched_generic_param_spec_index(
+                                    None,
+                                    nrow,
+                                    spec_type_arguments.len(),
+                                )
                                 .or_else(|| {
                                     self.outer_spec_type_args
                                         .spans
@@ -400,7 +406,7 @@ impl<'a> SideTableContext<'a> {
                                             self.spec_index_in_params(
                                                 params,
                                                 nrow.data_first,
-                                                spec_type_args.len(),
+                                                spec_type_arguments.len(),
                                             )
                                         })
                                 })
@@ -409,7 +415,7 @@ impl<'a> SideTableContext<'a> {
                                         .is_none()
                                         .then_some(nrow.data_second as usize)
                                 })
-                                .and_then(|spec_index| spec_type_args.get(spec_index).copied())
+                                .and_then(|spec_index| spec_type_arguments.get(spec_index).copied())
                                 .or_else(|| self.resolve_raw_arg_in_outer_frames(nrow.data_first))
                         {
                             substituted_any = true;
@@ -418,7 +424,7 @@ impl<'a> SideTableContext<'a> {
                             nested_arg
                         };
                         concrete_nested_raw.push(resolved_nested);
-                        if owner_type_params
+                        if owner_type_parameters
                             .and_then(|params| params.get(nested_index))
                             .is_some_and(|parameter| {
                                 matches!(
@@ -427,15 +433,15 @@ impl<'a> SideTableContext<'a> {
                                 )
                             })
                         {
-                            nested_args.push(CanonicalGenericArg::ValueIndex);
+                            nested_arguments.push(CanonicalGenericArg::ValueIndex);
                             substituted_any = true;
                         } else {
                             let (canonical, substituted) = self.canonicalize_generic_arg(
                                 resolved_nested,
-                                spec_type_args,
+                                spec_type_arguments,
                                 depth + 1,
                             );
-                            nested_args.push(canonical);
+                            nested_arguments.push(canonical);
                             substituted_any |= substituted;
                         }
                     }
@@ -449,7 +455,7 @@ impl<'a> SideTableContext<'a> {
                     return (
                         CanonicalGenericArg::GenericInstance {
                             owner_symbol,
-                            args: std::sync::Arc::from(nested_args),
+                            args: std::sync::Arc::from(nested_arguments),
                         },
                         substituted_any,
                     );
@@ -457,7 +463,7 @@ impl<'a> SideTableContext<'a> {
                 TypeKind::Reference => {
                     let (inner, substituted) = self.canonicalize_generic_arg(
                         arg_row.data_first,
-                        spec_type_args,
+                        spec_type_arguments,
                         depth + 1,
                     );
                     return (
@@ -471,7 +477,7 @@ impl<'a> SideTableContext<'a> {
                 TypeKind::Slice => {
                     let (inner, substituted) = self.canonicalize_generic_arg(
                         arg_row.data_first,
-                        spec_type_args,
+                        spec_type_arguments,
                         depth + 1,
                     );
                     return (
@@ -482,39 +488,39 @@ impl<'a> SideTableContext<'a> {
                 _ => {}
             }
         }
-        (CanonicalGenericArg::Raw(raw_arg), false)
+        (CanonicalGenericArg::Raw(raw_argument), false)
     }
 
     pub(in super::super) fn spec_index_in_params(
         &self,
         params_span: arena::HandleSpan<syntax_trees::item::TypeParameter>,
-        param_symbol: u32,
+        parameter_symbol: u32,
         spec_type_args_len: usize,
     ) -> Option<usize> {
-        let params = self.syntax.items.type_parameters(params_span);
+        let parameters = self.syntax.items.type_parameters(params_span);
         // Existential `some` parameters are opened as witnesses and omitted from
         // specialization argument lists; index only the supplied public parameters.
-        let public_count = params
+        let public_count = parameters
             .iter()
             .filter(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
             .count();
         if public_count == 0 || spec_type_args_len < public_count {
             return None;
         }
-        let own_pos = params
+        let own_pos = parameters
             .iter()
             .filter(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
             .position(|param| {
                 self.resolved
                     .parameter_symbol(param.name.source_span())
-                    .is_some_and(|sym| sym.raw() == param_symbol)
+                    .is_some_and(|sym| sym.raw() == parameter_symbol)
             })?;
         Some(spec_type_args_len - public_count + own_pos)
     }
 
     pub(in super::super) fn resolve_raw_arg_in_outer_frames(
         &self,
-        param_symbol: u32,
+        parameter_symbol: u32,
     ) -> Option<u32> {
         for frame_index in (0..self.outer_spec_type_args.spans.len()).rev() {
             let Some(params_span) = self
@@ -528,11 +534,11 @@ impl<'a> SideTableContext<'a> {
                 continue;
             };
             let span = *self.outer_spec_type_args.spans.get(frame_index)?;
-            let frame_args = self.outer_spec_type_args.slice(span);
+            let frame_arguments = self.outer_spec_type_args.slice(span);
             if let Some(index) =
-                self.spec_index_in_params(params_span, param_symbol, frame_args.len())
+                self.spec_index_in_params(params_span, parameter_symbol, frame_arguments.len())
             {
-                return frame_args.get(index).copied();
+                return frame_arguments.get(index).copied();
             }
         }
         None
@@ -540,24 +546,25 @@ impl<'a> SideTableContext<'a> {
 
     pub(super) fn canonicalize_generic_args(
         &self,
-        raw_args: &[u32],
-        spec_type_args: &[u32],
+        raw_arguments: &[u32],
+        spec_type_arguments: &[u32],
     ) -> (Vec<CanonicalGenericArg>, bool) {
-        let mut canonical = Vec::with_capacity(raw_args.len());
+        let mut canonical = Vec::with_capacity(raw_arguments.len());
         let mut substituted_any = false;
-        for &raw_arg in raw_args {
-            let (arg, substituted) = self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
-            canonical.push(arg);
+        for &raw_arg in raw_arguments {
+            let (argument, substituted) =
+                self.canonicalize_generic_arg(raw_arg, spec_type_arguments, 0);
+            canonical.push(argument);
             substituted_any |= substituted;
         }
         (canonical, substituted_any)
     }
 
-    pub(crate) fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
-        if let Some(length) = self.typed.type_pool.const_u64_value(arg_ty) {
+    pub(crate) fn resolve_const_type_arg_u64(&self, argument_type: TypeId) -> Option<u64> {
+        if let Some(length) = self.typed.type_pool.const_u64_value(argument_type) {
             return Some(length);
         }
-        let row = self.typed.type_pool.row(arg_ty)?;
+        let row = self.typed.type_pool.row(argument_type)?;
         match row.kind {
             // `TypePool` packs 64-bit const integers across `data_second` (low 32) and `data_third` (high 32).
             // Exclude `bool` const arguments (`data_first == TypeId::BOOL`) so they canonicalize as `ConstBool`.
@@ -598,17 +605,17 @@ impl<'a> SideTableContext<'a> {
 
     pub(crate) fn evaluate_const_u64_expression(
         &self,
-        expr_handle: syntax_trees::expression::ExpressionHandle,
-        use_alias_const_params: bool,
+        expression_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_parameters: bool,
         depth: usize,
     ) -> Option<u64> {
-        self.evaluate_extent_expression(expr_handle, use_alias_const_params, depth, None)
+        self.evaluate_extent_expression(expression_handle, use_alias_const_parameters, depth, None)
     }
 
     pub(super) fn evaluate_extent_expression(
         &self,
-        expr_handle: syntax_trees::expression::ExpressionHandle,
-        use_alias_const_params: bool,
+        expression_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_parameters: bool,
         depth: usize,
         specialization: Option<(MachineId, &[u32])>,
     ) -> Option<u64> {
@@ -620,7 +627,7 @@ impl<'a> SideTableContext<'a> {
             PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
             _ => None,
         };
-        if let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
+        if let Some(expr_slot) = self.dense_index.expression_slot(expression_handle)
             && let Some(extent_value) = self
                 .prepared
                 .expression_const_value(expr_slot)
@@ -628,12 +635,12 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(extent_value);
         }
-        match self.syntax.expressions.expression(expr_handle) {
+        match self.syntax.expressions.expression(expression_handle) {
             syntax_trees::expression::ExpressionNode::Integer(lit) => lit.value_u64(),
             syntax_trees::expression::ExpressionNode::Name { .. } => {
                 let symbol = self
                     .resolved
-                    .expression_symbol(self.dense_index, expr_handle)?;
+                    .expression_symbol(self.dense_index, expression_handle)?;
                 if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
                     return from_prepared(value);
                 }
@@ -642,7 +649,7 @@ impl<'a> SideTableContext<'a> {
                 {
                     return self.evaluate_const_u64_expression(constant.value(), false, depth + 1);
                 }
-                if use_alias_const_params
+                if use_alias_const_parameters
                     && let Some(&(_, value)) = self
                         .active_alias_const_params
                         .iter()
@@ -654,40 +661,60 @@ impl<'a> SideTableContext<'a> {
                 self.extent_for_symbol(machine, symbol, arguments)
             }
             syntax_trees::expression::ExpressionNode::Binary(binary) => {
-                let lhs = self.evaluate_extent_expression(
+                let left_operand = self.evaluate_extent_expression(
                     binary.left,
-                    use_alias_const_params,
+                    use_alias_const_parameters,
                     depth + 1,
                     specialization,
                 )?;
-                let rhs = self.evaluate_extent_expression(
+                let right_operand = self.evaluate_extent_expression(
                     binary.right,
-                    use_alias_const_params,
+                    use_alias_const_parameters,
                     depth + 1,
                     specialization,
                 )?;
                 match binary.operator {
-                    syntax_trees::expression::BinaryOperator::Add => lhs.checked_add(rhs),
-                    syntax_trees::expression::BinaryOperator::Subtract => lhs.checked_sub(rhs),
-                    syntax_trees::expression::BinaryOperator::Multiply => lhs.checked_mul(rhs),
-                    syntax_trees::expression::BinaryOperator::Divide => lhs.checked_div(rhs),
-                    syntax_trees::expression::BinaryOperator::Modulo => lhs.checked_rem(rhs),
-                    syntax_trees::expression::BinaryOperator::BitwiseAnd => Some(lhs & rhs),
-                    syntax_trees::expression::BinaryOperator::BitwiseOr => Some(lhs | rhs),
-                    syntax_trees::expression::BinaryOperator::BitwiseXor => Some(lhs ^ rhs),
-                    syntax_trees::expression::BinaryOperator::ShiftLeft => u32::try_from(rhs)
-                        .ok()
-                        .and_then(|shift_amount| lhs.checked_shl(shift_amount)),
-                    syntax_trees::expression::BinaryOperator::ShiftRight => u32::try_from(rhs)
-                        .ok()
-                        .and_then(|shift_amount| lhs.checked_shr(shift_amount)),
+                    syntax_trees::expression::BinaryOperator::Add => {
+                        left_operand.checked_add(right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::Subtract => {
+                        left_operand.checked_sub(right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::Multiply => {
+                        left_operand.checked_mul(right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::Divide => {
+                        left_operand.checked_div(right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::Modulo => {
+                        left_operand.checked_rem(right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::BitwiseAnd => {
+                        Some(left_operand & right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::BitwiseOr => {
+                        Some(left_operand | right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::BitwiseXor => {
+                        Some(left_operand ^ right_operand)
+                    }
+                    syntax_trees::expression::BinaryOperator::ShiftLeft => {
+                        u32::try_from(right_operand)
+                            .ok()
+                            .and_then(|shift_amount| left_operand.checked_shl(shift_amount))
+                    }
+                    syntax_trees::expression::BinaryOperator::ShiftRight => {
+                        u32::try_from(right_operand)
+                            .ok()
+                            .and_then(|shift_amount| left_operand.checked_shr(shift_amount))
+                    }
                     _ => None,
                 }
             }
             syntax_trees::expression::ExpressionNode::Call(_) => {
                 match self.evaluate_const_arg_in_env(
-                    expr_handle,
-                    use_alias_const_params,
+                    expression_handle,
+                    use_alias_const_parameters,
                     depth,
                     specialization,
                     &[],
@@ -702,14 +729,14 @@ impl<'a> SideTableContext<'a> {
 
     pub(super) fn evaluate_const_arg_expression(
         &self,
-        expr_handle: syntax_trees::expression::ExpressionHandle,
-        use_alias_const_params: bool,
+        expression_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_parameters: bool,
         depth: usize,
         specialization: Option<(MachineId, &[u32])>,
     ) -> Option<EvaluatedConstArg> {
         self.evaluate_const_arg_in_env(
-            expr_handle,
-            use_alias_const_params,
+            expression_handle,
+            use_alias_const_parameters,
             depth,
             specialization,
             &[],
@@ -718,13 +745,13 @@ impl<'a> SideTableContext<'a> {
 
     fn evaluate_const_arg_in_env(
         &self,
-        expr_handle: syntax_trees::expression::ExpressionHandle,
-        use_alias_const_params: bool,
+        expression_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_parameters: bool,
         depth: usize,
         specialization: Option<(MachineId, &[u32])>,
         env: &[(Option<SymbolId>, &str, EvaluatedConstArg)],
     ) -> Option<EvaluatedConstArg> {
-        if depth >= 16 || !expr_handle.is_valid() {
+        if depth >= 16 || !expression_handle.is_valid() {
             return None;
         }
         let from_prepared = |const_value: PreparedConstValue| match const_value {
@@ -739,7 +766,7 @@ impl<'a> SideTableContext<'a> {
             _ => None,
         };
         if env.is_empty()
-            && let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
+            && let Some(expr_slot) = self.dense_index.expression_slot(expression_handle)
             && let Some(evaluated_arg) = self
                 .prepared
                 .expression_const_value(expr_slot)
@@ -749,12 +776,12 @@ impl<'a> SideTableContext<'a> {
         }
         if let Some(sym) = self
             .resolved
-            .expression_symbol(self.dense_index, expr_handle)
+            .expression_symbol(self.dense_index, expression_handle)
             && self.resolved.variant_owner(sym).is_some()
         {
             return Some(EvaluatedConstArg::Machine(sym.raw()));
         }
-        match self.syntax.expressions.expression(expr_handle) {
+        match self.syntax.expressions.expression(expression_handle) {
             syntax_trees::expression::ExpressionNode::Integer(lit) => {
                 lit.value_u64().map(EvaluatedConstArg::U64)
             }
@@ -764,7 +791,7 @@ impl<'a> SideTableContext<'a> {
             syntax_trees::expression::ExpressionNode::Name { members, .. } => {
                 let symbol = self
                     .resolved
-                    .expression_symbol(self.dense_index, expr_handle);
+                    .expression_symbol(self.dense_index, expression_handle);
                 if let Some(sym) = symbol
                     && let Some(&(_, _, bound)) =
                         env.iter().rev().find(|&&(param, _, _)| param == Some(sym))
@@ -805,7 +832,7 @@ impl<'a> SideTableContext<'a> {
                         _ => {}
                     }
                 }
-                if use_alias_const_params
+                if use_alias_const_parameters
                     && let Some(&(_, value)) = self
                         .active_alias_const_params
                         .iter()
@@ -817,97 +844,99 @@ impl<'a> SideTableContext<'a> {
                 self.const_arg_for_symbol(machine, symbol, arguments)
             }
             syntax_trees::expression::ExpressionNode::Binary(binary) => {
-                let lhs = self.evaluate_const_arg_in_env(
+                let left_operand = self.evaluate_const_arg_in_env(
                     binary.left,
-                    use_alias_const_params,
+                    use_alias_const_parameters,
                     depth + 1,
                     specialization,
                     env,
                 )?;
-                let rhs = self.evaluate_const_arg_in_env(
+                let right_operand = self.evaluate_const_arg_in_env(
                     binary.right,
-                    use_alias_const_params,
+                    use_alias_const_parameters,
                     depth + 1,
                     specialization,
                     env,
                 )?;
-                match (lhs, rhs) {
-                    (EvaluatedConstArg::U64(lhs), EvaluatedConstArg::U64(rhs)) => {
-                        match binary.operator {
-                            syntax_trees::expression::BinaryOperator::Add => {
-                                lhs.checked_add(rhs).map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::Subtract => {
-                                lhs.checked_sub(rhs).map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::Multiply => {
-                                lhs.checked_mul(rhs).map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::Divide => {
-                                lhs.checked_div(rhs).map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::Modulo => {
-                                lhs.checked_rem(rhs).map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::BitwiseAnd => {
-                                Some(EvaluatedConstArg::U64(lhs & rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::BitwiseOr => {
-                                Some(EvaluatedConstArg::U64(lhs | rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::BitwiseXor => {
-                                Some(EvaluatedConstArg::U64(lhs ^ rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::ShiftLeft => {
-                                u32::try_from(rhs)
-                                    .ok()
-                                    .and_then(|shift_amount| lhs.checked_shl(shift_amount))
-                                    .map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::ShiftRight => {
-                                u32::try_from(rhs)
-                                    .ok()
-                                    .and_then(|shift_amount| lhs.checked_shr(shift_amount))
-                                    .map(EvaluatedConstArg::U64)
-                            }
-                            syntax_trees::expression::BinaryOperator::Equal => {
-                                Some(EvaluatedConstArg::Bool(lhs == rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::NotEqual => {
-                                Some(EvaluatedConstArg::Bool(lhs != rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::Less => {
-                                Some(EvaluatedConstArg::Bool(lhs < rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::LessOrEqual => {
-                                Some(EvaluatedConstArg::Bool(lhs <= rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::Greater => {
-                                Some(EvaluatedConstArg::Bool(lhs > rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::GreaterOrEqual => {
-                                Some(EvaluatedConstArg::Bool(lhs >= rhs))
-                            }
-                            _ => None,
+                match (left_operand, right_operand) {
+                    (
+                        EvaluatedConstArg::U64(left_operand),
+                        EvaluatedConstArg::U64(right_operand),
+                    ) => match binary.operator {
+                        syntax_trees::expression::BinaryOperator::Add => left_operand
+                            .checked_add(right_operand)
+                            .map(EvaluatedConstArg::U64),
+                        syntax_trees::expression::BinaryOperator::Subtract => left_operand
+                            .checked_sub(right_operand)
+                            .map(EvaluatedConstArg::U64),
+                        syntax_trees::expression::BinaryOperator::Multiply => left_operand
+                            .checked_mul(right_operand)
+                            .map(EvaluatedConstArg::U64),
+                        syntax_trees::expression::BinaryOperator::Divide => left_operand
+                            .checked_div(right_operand)
+                            .map(EvaluatedConstArg::U64),
+                        syntax_trees::expression::BinaryOperator::Modulo => left_operand
+                            .checked_rem(right_operand)
+                            .map(EvaluatedConstArg::U64),
+                        syntax_trees::expression::BinaryOperator::BitwiseAnd => {
+                            Some(EvaluatedConstArg::U64(left_operand & right_operand))
                         }
-                    }
-                    (EvaluatedConstArg::Bool(lhs), EvaluatedConstArg::Bool(rhs)) => {
-                        match binary.operator {
-                            syntax_trees::expression::BinaryOperator::And => {
-                                Some(EvaluatedConstArg::Bool(lhs && rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::Or => {
-                                Some(EvaluatedConstArg::Bool(lhs || rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::Equal => {
-                                Some(EvaluatedConstArg::Bool(lhs == rhs))
-                            }
-                            syntax_trees::expression::BinaryOperator::NotEqual => {
-                                Some(EvaluatedConstArg::Bool(lhs != rhs))
-                            }
-                            _ => None,
+                        syntax_trees::expression::BinaryOperator::BitwiseOr => {
+                            Some(EvaluatedConstArg::U64(left_operand | right_operand))
                         }
-                    }
+                        syntax_trees::expression::BinaryOperator::BitwiseXor => {
+                            Some(EvaluatedConstArg::U64(left_operand ^ right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::ShiftLeft => {
+                            u32::try_from(right_operand)
+                                .ok()
+                                .and_then(|shift_amount| left_operand.checked_shl(shift_amount))
+                                .map(EvaluatedConstArg::U64)
+                        }
+                        syntax_trees::expression::BinaryOperator::ShiftRight => {
+                            u32::try_from(right_operand)
+                                .ok()
+                                .and_then(|shift_amount| left_operand.checked_shr(shift_amount))
+                                .map(EvaluatedConstArg::U64)
+                        }
+                        syntax_trees::expression::BinaryOperator::Equal => {
+                            Some(EvaluatedConstArg::Bool(left_operand == right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::NotEqual => {
+                            Some(EvaluatedConstArg::Bool(left_operand != right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::Less => {
+                            Some(EvaluatedConstArg::Bool(left_operand < right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::LessOrEqual => {
+                            Some(EvaluatedConstArg::Bool(left_operand <= right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::Greater => {
+                            Some(EvaluatedConstArg::Bool(left_operand > right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::GreaterOrEqual => {
+                            Some(EvaluatedConstArg::Bool(left_operand >= right_operand))
+                        }
+                        _ => None,
+                    },
+                    (
+                        EvaluatedConstArg::Bool(left_operand),
+                        EvaluatedConstArg::Bool(right_operand),
+                    ) => match binary.operator {
+                        syntax_trees::expression::BinaryOperator::And => {
+                            Some(EvaluatedConstArg::Bool(left_operand && right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::Or => {
+                            Some(EvaluatedConstArg::Bool(left_operand || right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::Equal => {
+                            Some(EvaluatedConstArg::Bool(left_operand == right_operand))
+                        }
+                        syntax_trees::expression::BinaryOperator::NotEqual => {
+                            Some(EvaluatedConstArg::Bool(left_operand != right_operand))
+                        }
+                        _ => None,
+                    },
                     _ => None,
                 }
             }
@@ -924,7 +953,7 @@ impl<'a> SideTableContext<'a> {
                         )
                     && member.member.as_str(self.syntax) == "width_bits"
                 {
-                    let first_static_arg = call.machine_arguments.first().or_else(|| {
+                    let first_static_argument = call.machine_arguments.first().or_else(|| {
                         if call.callee.is_valid()
                             && let syntax_trees::expression::ExpressionNode::Name {
                                 application: Some(app),
@@ -936,21 +965,21 @@ impl<'a> SideTableContext<'a> {
                             None
                         }
                     });
-                    if let Some(arg) = first_static_arg
+                    if let Some(arg) = first_static_argument
                         && let Some(ty) = if arg.type_reference.is_valid() {
                             self.type_reference_type(arg.type_reference)
                         } else {
                             None
                         }
                     {
-                        let resolved_ty = if let Some((_, spec_args)) = specialization {
+                        let resolved_type = if let Some((_, spec_args)) = specialization {
                             super::super::declarations::substitute_generic_param_type(
                                 self, ty, spec_args,
                             )
                         } else {
                             ty
                         };
-                        if let Some(row) = self.typed.type_pool.row(resolved_ty)
+                        if let Some(row) = self.typed.type_pool.row(resolved_type)
                             && row.kind == TypeKind::Int
                             && row.data_second > 0
                         {
@@ -995,7 +1024,7 @@ impl<'a> SideTableContext<'a> {
                     bound_machine
                 } else {
                     self.resolved
-                        .expression_symbol(self.dense_index, expr_handle)?
+                        .expression_symbol(self.dense_index, expression_handle)?
                         .raw()
                 };
                 let item = self.item_for_symbol(callee_sym)?;
@@ -1046,7 +1075,7 @@ impl<'a> SideTableContext<'a> {
                 let [statement] = self.syntax.items.statements(state.statements) else {
                     return None;
                 };
-                let body_expr = match self.syntax.statements.statement(*statement) {
+                let body_expression = match self.syntax.statements.statement(*statement) {
                     syntax_trees::statement::StatementNode::Expression(value) => *value,
                     syntax_trees::statement::StatementNode::Transition(transition_handle)
                         if {
@@ -1067,7 +1096,7 @@ impl<'a> SideTableContext<'a> {
                     _ => return None,
                 };
                 let mut callee_env: Vec<(Option<SymbolId>, &str, EvaluatedConstArg)> = Vec::new();
-                let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
                     if !call.machine_arguments.is_empty() {
                         &call.machine_arguments
                     } else if call.callee.is_valid()
@@ -1081,24 +1110,24 @@ impl<'a> SideTableContext<'a> {
                         &[]
                     };
                 if machine.name.as_str(self.syntax) == "width_bits"
-                    && let [arg] = static_args
+                    && let [arg] = static_arguments
                 {
                     let argument_type = if arg.type_reference.is_valid() {
                         self.type_reference_type(arg.type_reference)
                     } else {
                         self.dense_index
-                            .expression_slot(expr_handle)
+                            .expression_slot(expression_handle)
                             .and_then(|slot| self.typed.applied_call_argument(slot, 0))
                     };
                     if let Some(raw_ty) = argument_type {
-                        let concrete_ty = if let Some((_, spec_args)) = specialization {
+                        let concrete_type = if let Some((_, spec_args)) = specialization {
                             super::super::declarations::substitute_generic_param_type(
                                 self, raw_ty, spec_args,
                             )
                         } else {
                             raw_ty
                         };
-                        if let Some(row) = self.typed.type_pool.row(concrete_ty)
+                        if let Some(row) = self.typed.type_pool.row(concrete_type)
                             && row.kind == TypeKind::Int
                             && row.data_second > 0
                         {
@@ -1106,20 +1135,22 @@ impl<'a> SideTableContext<'a> {
                         }
                     }
                 }
-                let type_params = self.syntax.items.type_parameters(machine.type_parameters);
-                for (param, static_arg) in type_params.iter().zip(static_args.iter()) {
+                let type_parameters = self.syntax.items.type_parameters(machine.type_parameters);
+                for (param, static_argument) in type_parameters.iter().zip(static_arguments.iter())
+                {
                     if matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
-                        && static_arg.type_reference.is_valid()
-                        && let Some(raw_ty) = self.type_reference_type(static_arg.type_reference)
+                        && static_argument.type_reference.is_valid()
+                        && let Some(raw_ty) =
+                            self.type_reference_type(static_argument.type_reference)
                     {
-                        let concrete_ty = if let Some((_, spec_args)) = specialization {
+                        let concrete_type = if let Some((_, spec_args)) = specialization {
                             super::super::declarations::substitute_generic_param_type(
                                 self, raw_ty, spec_args,
                             )
                         } else {
                             raw_ty
                         };
-                        if let Some(row) = self.typed.type_pool.row(concrete_ty)
+                        if let Some(row) = self.typed.type_pool.row(concrete_type)
                             && row.kind == TypeKind::Int
                             && row.data_second > 0
                         {
@@ -1133,7 +1164,7 @@ impl<'a> SideTableContext<'a> {
                     if let Some(param_sym) =
                         self.resolved.parameter_symbol(param.name.source_span())
                     {
-                        if let Some(lit) = &static_arg.const_literal {
+                        if let Some(lit) = &static_argument.const_literal {
                             if let Some(literal_value) = lit.value_u64() {
                                 callee_env.push((
                                     Some(param_sym),
@@ -1141,14 +1172,14 @@ impl<'a> SideTableContext<'a> {
                                     EvaluatedConstArg::U64(literal_value),
                                 ));
                             }
-                        } else if static_arg.type_reference.is_valid() {
+                        } else if static_argument.type_reference.is_valid() {
                             if let syntax_trees::types::TypeReferenceNode::ConstExpression(arg_expr) =
                                 self.syntax
                                     .type_references
-                                    .type_reference(static_arg.type_reference)
+                                    .type_reference(static_argument.type_reference)
                                 && let Some(evaluated_arg) = self.evaluate_const_arg_in_env(
                                     *arg_expr,
-                                    use_alias_const_params,
+                                    use_alias_const_parameters,
                                     depth + 1,
                                     specialization,
                                     env,
@@ -1161,7 +1192,7 @@ impl<'a> SideTableContext<'a> {
                                 ));
                             } else if let Some(sym) = self
                                 .resolved
-                                .type_symbol(self.dense_index, static_arg.type_reference)
+                                .type_symbol(self.dense_index, static_argument.type_reference)
                             {
                                 if let Some(&(_, _, bound)) = env
                                     .iter()
@@ -1173,7 +1204,7 @@ impl<'a> SideTableContext<'a> {
                                         param.name.as_str(self.syntax),
                                         bound,
                                     ));
-                                } else if use_alias_const_params
+                                } else if use_alias_const_parameters
                                     && let Some(&(_, value)) = self
                                         .active_alias_const_params
                                         .iter()
@@ -1206,20 +1237,20 @@ impl<'a> SideTableContext<'a> {
                                     ));
                                 }
                             }
-                        } else if let [single] = static_arg.path.as_ref() {
-                            let arg_name = single.as_str(self.syntax);
-                            let arg_source = single.source_span().source_id;
+                        } else if let [single] = static_argument.path.as_ref() {
+                            let argument_name = single.as_str(self.syntax);
+                            let argument_source = single.source_span().source_id;
                             if let Some(&(_, _, bound)) = env
                                 .iter()
                                 .rev()
-                                .find(|&&(_, bound_name, _)| bound_name == arg_name)
+                                .find(|&&(_, bound_name, _)| bound_name == argument_name)
                             {
                                 callee_env.push((
                                     Some(param_sym),
                                     param.name.as_str(self.syntax),
                                     bound,
                                 ));
-                            } else if use_alias_const_params
+                            } else if use_alias_const_parameters
                                 && let Some(active_span) = self.active_type_parameters
                                 && let Some(alias_param_sym) = self
                                     .syntax
@@ -1227,7 +1258,7 @@ impl<'a> SideTableContext<'a> {
                                     .type_parameters(active_span)
                                     .iter()
                                     .find(|type_param| {
-                                        type_param.name.as_str(self.syntax) == arg_name
+                                        type_param.name.as_str(self.syntax) == argument_name
                                     })
                                     .and_then(|type_param| {
                                         self.resolved
@@ -1251,7 +1282,7 @@ impl<'a> SideTableContext<'a> {
                                     .type_parameters(active_span)
                                     .iter()
                                     .find(|type_param| {
-                                        type_param.name.as_str(self.syntax) == arg_name
+                                        type_param.name.as_str(self.syntax) == argument_name
                                     })
                                     .and_then(|type_param| {
                                         self.resolved
@@ -1266,7 +1297,7 @@ impl<'a> SideTableContext<'a> {
                                     const_arg,
                                 ));
                             } else if let Some(sym) = self
-                                .root_machine_symbol_in_source(arg_source, arg_name)
+                                .root_machine_symbol_in_source(argument_source, argument_name)
                                 .map(SymbolId::raw)
                             {
                                 callee_env.push((
@@ -1278,24 +1309,26 @@ impl<'a> SideTableContext<'a> {
                         }
                     }
                 }
-                let arg_handles = self.syntax.expressions.expression_handles(call.arguments);
-                let state_params = self.syntax.items.state_parameters(state.parameters);
-                if arg_handles.len() != state_params.len() {
+                let argument_handles = self.syntax.expressions.expression_handles(call.arguments);
+                let state_parameters = self.syntax.items.state_parameters(state.parameters);
+                if argument_handles.len() != state_parameters.len() {
                     return None;
                 }
-                for (&param_handle, &arg_handle) in state_params.iter().zip(arg_handles.iter()) {
+                for (&param_handle, &arg_handle) in
+                    state_parameters.iter().zip(argument_handles.iter())
+                {
                     let param = self.syntax.items.state_parameter(param_handle);
                     let param_sym = self.resolved.parameter_symbol(param.name.source_span());
                     let evaluated_arg = self.evaluate_const_arg_in_env(
                         arg_handle,
-                        use_alias_const_params,
+                        use_alias_const_parameters,
                         depth + 1,
                         specialization,
                         env,
                     )?;
                     callee_env.push((param_sym, param.name.as_str(self.syntax), evaluated_arg));
                 }
-                self.evaluate_const_arg_in_env(body_expr, false, depth + 1, None, &callee_env)
+                self.evaluate_const_arg_in_env(body_expression, false, depth + 1, None, &callee_env)
             }
             _ => None,
         }
@@ -1685,17 +1718,17 @@ impl<'a> SideTableContext<'a> {
                 let Some(sym) = SymbolId::new(row.data_first) else {
                     return ServiceArgKey::Type(ty_raw);
                 };
-                let args: std::sync::Arc<[ServiceArgKey]> = self
+                let arguments: std::sync::Arc<[ServiceArgKey]> = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
                     .iter()
                     .map(|&arg| self.canonical_service_arg_from_type_id(arg, depth + 1))
                     .collect();
-                if args.is_empty() {
+                if arguments.is_empty() {
                     ServiceArgKey::Symbol(sym)
                 } else {
-                    ServiceArgKey::Applied(sym, args)
+                    ServiceArgKey::Applied(sym, arguments)
                 }
             }
             _ => ServiceArgKey::Type(ty_raw),
@@ -1727,20 +1760,20 @@ impl<'a> SideTableContext<'a> {
 
     fn canonical_service_arg_from_ref(
         &self,
-        arg_ref: TypeReferenceHandle,
-        param_names: &[&str],
-        type_args: &[ServiceArgKey],
+        argument_ref: TypeReferenceHandle,
+        parameter_names: &[&str],
+        type_arguments: &[ServiceArgKey],
         depth: u32,
     ) -> ServiceArgKey {
         if depth > 16 {
-            return ServiceArgKey::Unresolved(arg_ref);
+            return ServiceArgKey::Unresolved(argument_ref);
         }
         if let syntax_trees::types::TypeReferenceNode::Named(ident) =
-            self.syntax.type_references.type_reference(arg_ref)
+            self.syntax.type_references.type_reference(argument_ref)
         {
             let name = ident.as_str(self.syntax);
-            if let Some(position) = param_names.iter().position(|&param| param == name)
-                && let Some(bound) = type_args.get(position)
+            if let Some(position) = parameter_names.iter().position(|&param| param == name)
+                && let Some(bound) = type_arguments.get(position)
             {
                 return bound.clone();
             }
@@ -1748,48 +1781,55 @@ impl<'a> SideTableContext<'a> {
         // The same closed argument has a different syntax handle at each
         // reach clause. Use the same value key as the selected requirement.
         if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
-            self.syntax.type_references.type_reference(arg_ref)
+            self.syntax.type_references.type_reference(argument_ref)
         {
             return match self.evaluate_const_arg_expression(*expression, false, 0, None) {
                 Some(EvaluatedConstArg::U64(value)) => ServiceArgKey::Integer(value),
                 Some(EvaluatedConstArg::Bool(value)) => ServiceArgKey::Boolean(value),
-                Some(EvaluatedConstArg::Machine(_)) | None => ServiceArgKey::Unresolved(arg_ref),
+                Some(EvaluatedConstArg::Machine(_)) | None => {
+                    ServiceArgKey::Unresolved(argument_ref)
+                }
             };
         }
-        if let Some(sym) = self.resolved.type_symbol(self.dense_index, arg_ref) {
-            let nested = self.type_reference_arg_handles(arg_ref);
+        if let Some(sym) = self.resolved.type_symbol(self.dense_index, argument_ref) {
+            let nested = self.type_reference_arg_handles(argument_ref);
             if nested.is_empty() {
                 return ServiceArgKey::Symbol(sym);
             }
-            let args = nested
+            let arguments = nested
                 .into_iter()
                 .map(|child| {
-                    self.canonical_service_arg_from_ref(child, param_names, type_args, depth + 1)
+                    self.canonical_service_arg_from_ref(
+                        child,
+                        parameter_names,
+                        type_arguments,
+                        depth + 1,
+                    )
                 })
                 .collect();
-            return ServiceArgKey::Applied(sym, args);
+            return ServiceArgKey::Applied(sym, arguments);
         }
-        if let Some(raw_ty) = self.type_reference_type(arg_ref) {
+        if let Some(raw_ty) = self.type_reference_type(argument_ref) {
             return self.canonical_service_arg_from_type_id(raw_ty.raw(), depth + 1);
         }
-        ServiceArgKey::Unresolved(arg_ref)
+        ServiceArgKey::Unresolved(argument_ref)
     }
 
     fn applied_service_args(
         &self,
         handle: TypeReferenceHandle,
-        param_names: &[&str],
-        type_args: &[ServiceArgKey],
+        parameter_names: &[&str],
+        type_arguments: &[ServiceArgKey],
     ) -> Option<std::sync::Arc<[ServiceArgKey]>> {
-        let arg_handles = self.type_reference_arg_handles(handle);
-        if arg_handles.is_empty() {
+        let argument_handles = self.type_reference_arg_handles(handle);
+        if argument_handles.is_empty() {
             return None;
         }
         Some(
-            arg_handles
+            argument_handles
                 .into_iter()
                 .map(|arg_ref| {
-                    self.canonical_service_arg_from_ref(arg_ref, param_names, type_args, 0)
+                    self.canonical_service_arg_from_ref(arg_ref, parameter_names, type_arguments, 0)
                 })
                 .collect(),
         )
@@ -1802,8 +1842,8 @@ impl<'a> SideTableContext<'a> {
         parent_env: &[ServiceArgKey],
     ) -> Option<(SymbolId, ServiceKey)> {
         let parent_sym = self.resolved.type_symbol(self.dense_index, parent_ref)?;
-        let parent_args = self.applied_service_args(parent_ref, trait_param_names, parent_env);
-        let key = match parent_args {
+        let parent_arguments = self.applied_service_args(parent_ref, trait_param_names, parent_env);
+        let key = match parent_arguments {
             Some(args) if !args.is_empty() => ServiceKey::Applied(parent_sym, args),
             _ => ServiceKey::Declaration(parent_sym),
         };
@@ -1813,10 +1853,10 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn lower_service_reaches_in_scope(
         &mut self,
         reaches: arena::HandleSpan<TypeReferenceHandle>,
-        param_names: &[&str],
-        type_args: &[u32],
+        parameter_names: &[&str],
+        type_arguments: &[u32],
     ) -> Vec<semantic_vocabulary::ServiceId> {
-        let canonical_env: Vec<ServiceArgKey> = type_args
+        let canonical_env: Vec<ServiceArgKey> = type_arguments
             .iter()
             .map(|&arg| self.canonical_service_arg_from_type_id(arg, 0))
             .collect();
@@ -1836,8 +1876,9 @@ impl<'a> SideTableContext<'a> {
                     services.push(self.intern_service_key(key));
                     continue;
                 }
-                let applied_args = self.applied_service_args(handle, param_names, &canonical_env);
-                let mut stack = vec![(owner, applied_args)];
+                let applied_arguments =
+                    self.applied_service_args(handle, parameter_names, &canonical_env);
+                let mut stack = vec![(owner, applied_arguments)];
                 let mut depth = 0usize;
                 while let Some((sym, sym_args)) = stack.pop()
                     && depth < 16
@@ -1870,11 +1911,11 @@ impl<'a> SideTableContext<'a> {
                             if let Some((parent_sym, parent_key)) =
                                 self.parent_service_key(parent_ref, &trait_param_names, parent_env)
                             {
-                                let parent_args = match parent_key {
+                                let parent_arguments = match parent_key {
                                     ServiceKey::Applied(_, args) => Some(args),
                                     _ => None,
                                 };
-                                stack.push((parent_sym, parent_args));
+                                stack.push((parent_sym, parent_arguments));
                             }
                         }
                     }
@@ -2186,7 +2227,7 @@ impl<'a> SideTableContext<'a> {
     pub(in super::super) fn callback_machine(
         &self,
         argument: u32,
-        spec_args: &[u32],
+        spec_arguments: &[u32],
     ) -> Option<MachineId> {
         if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
             return self.machine_for_spec(target);
@@ -2202,7 +2243,7 @@ impl<'a> SideTableContext<'a> {
         }
         // Strip high-bit-tagged callable/symbol arguments (`0x4000_0000`) so we match only
         // the enclosing machine's concrete type/const arguments against the candidate plan.
-        let enclosing_non_cb_args: Vec<u32> = spec_args
+        let enclosing_non_cb_arguments: Vec<u32> = spec_arguments
             .iter()
             .copied()
             .filter(|&arg| (arg & 0x4000_0000) == 0)
@@ -2212,7 +2253,7 @@ impl<'a> SideTableContext<'a> {
             .find(|plan| {
                 plan.spec_id.is_some_and(|plan_spec| {
                     self.prepared.specialization_type_args(plan_spec)
-                        == enclosing_non_cb_args.as_slice()
+                        == enclosing_non_cb_arguments.as_slice()
                 })
             })
             .map(|plan| plan.machine_id)

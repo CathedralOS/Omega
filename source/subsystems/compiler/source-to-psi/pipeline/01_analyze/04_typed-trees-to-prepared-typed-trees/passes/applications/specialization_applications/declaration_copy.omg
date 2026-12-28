@@ -240,7 +240,7 @@ machine validate_parts_loop(
                         true -> {
                             let b_start: u64 = part.binder_start as u64;
                             let b_len: u64 = part.binder_len as u64;
-                            let b_ok: bool8 = match part.is_root {
+                            let second_within_bounds: bool8 = match part.is_root {
                                 true -> true,
                                 false ->
                                     match b_start <= all_binders.length && b_len <= all_binders.length - b_start {
@@ -248,7 +248,7 @@ machine validate_parts_loop(
                                         false -> false
                                     }
                             };
-                            match b_ok {
+                            match second_within_bounds {
                                 false -> TemplateValidationResult {
                                         err_kind: COPY_ERR_CHILD_NON_TYPE_BINDER,
                                         failed_part_index: cursor,
@@ -360,12 +360,12 @@ machine filter_remaining_type_params(
     let outcome: u64 = match cursor < source_type_params.length {
         false -> write_cursor,
         true -> {
-            let sym: u32 = source_type_params[cursor];
-            let bound: bool8 = is_bound_parameter(sorted_bound_params, sym);
+            let symbol_id: u32 = source_type_params[cursor];
+            let bound: bool8 = is_bound_parameter(sorted_bound_params, symbol_id);
             match bound {
                 true -> filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor, cursor + 1u64),
                 false -> {
-                    remaining_out[write_cursor] = sym;
+                    remaining_out[write_cursor] = symbol_id;
                     filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor + 1u64, cursor + 1u64)
                 }
             }
@@ -419,8 +419,8 @@ machine record_unique_source_coords(
         false -> RecordCoordsResult { err_kind: COPY_ERR_NONE, recorded_count: seen_len },
         true -> {
             let coord: u32 = source_coords[cursor];
-            let dup: bool8 = slice_contains_prefix(@seen_out[..], seen_len, coord, 0u64);
-            match dup {
+            let duplicate: bool8 = slice_contains_prefix(@seen_out[..], seen_len, coord, 0u64);
+            match duplicate {
                 true -> RecordCoordsResult { err_kind: COPY_ERR_DUPLICATE_COORD, recorded_count: seen_len },
                 false -> {
                     seen_out[seen_len] = coord;

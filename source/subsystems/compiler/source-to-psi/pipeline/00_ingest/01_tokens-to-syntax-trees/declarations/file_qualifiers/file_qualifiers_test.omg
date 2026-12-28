@@ -1,6 +1,6 @@
 use {syntax_trees_text}/names/import_qualifiers.omg as imports;
 use file_qualifiers.omg as qualifiers;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public trait Stage01FileQualifiersTests {
     machine run()
@@ -24,11 +24,11 @@ machine check(
 machine span(
     start: u64,
     end: u64
-) -> |rel|::SyntaxSpan
+) -> |relocation|::SyntaxSpan
     requires start <= 4294967295u64 && end <= 4294967295u64
     ensures result.start == start, result.end == end
 {
-    |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
+    |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
 }
 
 machine usage(
@@ -41,7 +41,7 @@ machine usage(
 machine operand(
     offset: u64
 ) -> |qualifiers|::Occurrence {
-    usage(offset, |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
+    usage(offset, |qualifiers|::QualifierUse::RootOperand { schema: |relocation|::PageHandle { .. } })
 }
 
 public machine test_revisited_qualifiers_keep_their_role()
@@ -101,17 +101,17 @@ public machine test_unresolved_root_operand_range_precheck()
         operand(50),
         operand(90)
     ];
-    let inner: |rel|::SyntaxSpan = span(50, 90);
+    let inner: |relocation|::SyntaxSpan = span(50, 90);
     check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..0], inner));
     check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(1, 50)));
     check(|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], inner));
     check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(91, 100)));
     check(|qualifiers|::analyze_root_scan_requirements(@uses[..]).needs_root_operand_traits);
-    let inner_schema: |rel|::PageHandle = |rel|::PageHandle { arena_index: 7, generation: 2 };
+    let inner_schema: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 7, generation: 2 };
     |qualifiers|::record_build_binder(@mutable uses[..], inner, false, inner_schema);
     check(!|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], inner));
     check(|qualifiers|::has_unresolved_root_operand_in_range(@uses[..], span(90, 91)));
-    |qualifiers|::record_build_binder(@mutable uses[..], span(1, 100), true, |rel|::PageHandle { .. });
+    |qualifiers|::record_build_binder(@mutable uses[..], span(1, 100), true, |relocation|::PageHandle { .. });
     match uses[12].role {
         |qualifiers|::QualifierUse::RootOperand { schema } -> check(schema.arena_index == 7 && schema.generation == 2),
         _ -> {
@@ -148,7 +148,9 @@ public machine test_file_qualifier_role_resolution()
     crashes? Trap
 {
     let query: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::Description { api: span(10, 16) };
-    let bound: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { arena_index: 1, generation: 2 } };
+    let bound: |qualifiers|::QualifierUse = |qualifiers|::QualifierUse::RootOperand {
+        schema: |relocation|::PageHandle { arena_index: 1, generation: 2 }
+    };
     check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Product, false, false, false) in |imports|::FileQualifierRole::Product);
     check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Host, false, false, false) in |imports|::FileQualifierRole::Code);
     check(|qualifiers|::resolve_file_qualifier_role(|qualifiers|::QualifierUse::Service, false, false, false) in |imports|::FileQualifierRole::Description);
@@ -176,9 +178,9 @@ public machine test_import_spans_preserve_owners_and_source_order()
         |qualifiers|::file_qualifier(uses[2], false, false, false)
     ];
     mutable page: [|imports|::FileQualifier; 3];
-    let first: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 0, 2, @rows[0..1]);
-    let empty: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..1]);
-    let last: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..3]);
+    let first: |relocation|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 0, 2, @rows[0..1]);
+    let empty: |relocation|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..1]);
+    let last: |relocation|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable page[..], 1, 2, @rows[1..3]);
     check(first.start.arena_index == 1 && first.start.generation == 2 && first.count == 1);
     check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
     check(last.start.arena_index == 2 && last.start.generation == 2 && last.count == 2);
@@ -194,7 +196,7 @@ public machine test_import_spans_preserve_owners_and_source_order()
             crash Trap;
         },
         true -> {
-            let copy: |rel|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable destination[..], 0u32, 3u32, @source[0u64..2u64]);
+            let copy: |relocation|::PageHandleSpan = |imports|::insert_file_qualifiers(@mutable destination[..], 0u32, 3u32, @source[0u64..2u64]);
             check(copy.start.generation == 3 && copy.start.arena_index == 1);
             check(destination[0].offset == 10 && destination[1].offset == 50);
         }

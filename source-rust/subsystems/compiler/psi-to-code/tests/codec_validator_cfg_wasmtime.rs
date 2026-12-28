@@ -73,12 +73,12 @@ fn wasmtime_compile(dir: &Path, wasm_bytes: &[u8], mem64: bool) {
     let wasm_path = dir.join("test.wasm");
     let cwasm_path = dir.join("test.cwasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write test.wasm");
-    let mut cmd = Command::new(&wasmtime_path);
-    cmd.arg("compile");
+    let mut command = Command::new(&wasmtime_path);
+    command.arg("compile");
     if mem64 {
-        cmd.arg("-W").arg("memory64");
+        command.arg("-W").arg("memory64");
     }
-    let out = cmd
+    let out = command
         .arg("-o")
         .arg(&cwasm_path)
         .arg(&wasm_path)
@@ -95,23 +95,24 @@ fn wasmtime_compile(dir: &Path, wasm_bytes: &[u8], mem64: bool) {
 fn wasmtime_invoke(
     dir: &Path,
     wasm_bytes: &[u8],
-    func_name: &str,
-    args: &[&str],
+    function_name: &str,
+    arguments: &[&str],
 ) -> (bool, String, String) {
     let wasmtime_path = wasmtime::require_wasmtime("codec_validator_cfg_wasmtime");
     let wasm_path = dir.join("mod.wasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write mod.wasm");
-    let mut cmd = Command::new(&wasmtime_path);
-    cmd.current_dir(dir)
+    let mut command = Command::new(&wasmtime_path);
+    command
+        .current_dir(dir)
         .arg("run")
         .arg("--dir=.")
         .arg("--invoke")
-        .arg(func_name)
+        .arg(function_name)
         .arg("mod.wasm");
-    for a in args {
-        cmd.arg(a);
+    for argument in arguments {
+        command.arg(argument);
     }
-    let out = cmd.output().expect("spawn wasmtime run");
+    let out = command.output().expect("spawn wasmtime run");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -375,8 +376,8 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
         &structured,
         &mut alloc,
         &mut |chunks, out| {
-            for c in chunks {
-                out.extend(c.iter().cloned());
+            for chunk in chunks {
+                out.extend(chunk.iter().cloned());
             }
         },
         &mut body,
@@ -444,8 +445,8 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
         &swap_structured,
         &mut swap_alloc,
         &mut |chunks, out| {
-            for c in chunks {
-                out.extend(c.iter().cloned());
+            for chunk in chunks {
+                out.extend(chunk.iter().cloned());
             }
         },
         &mut swap_body,
@@ -652,8 +653,8 @@ fn check_two_entry_loop(nested: bool, expected_zero: &str) {
         &structured,
         &mut alloc,
         &mut |chunks, out| {
-            for c in chunks {
-                out.extend(c.iter().cloned());
+            for chunk in chunks {
+                out.extend(chunk.iter().cloned());
             }
         },
         &mut body,
@@ -726,8 +727,8 @@ fn checked_integer_bounds_follow_the_declared_width() {
     ];
     for (name, op, bits, ..) in cases {
         let mut body = Vec::new();
-        let ty = IntegerType::new(IntegerSign::Signed, bits).unwrap();
-        emit_trapping_arithmetic(op, ty, false, 0, 1, &mut body).unwrap();
+        let integer_type = IntegerType::new(IntegerSign::Signed, bits).unwrap();
+        emit_trapping_arithmetic(op, integer_type, false, 0, 1, &mut body).unwrap();
         module.exports.push(Export {
             name: name.into(),
             kind: ExportKind::Func,
@@ -1206,33 +1207,37 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
 fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
     let mut arena = MemoryArena::new(false, false, None);
     let msg = b"omega-wasm-m2\n";
-    let msg_addr = arena.intern_static(msg, 1);
-    let iov_addr = arena.intern_static(
+    let msg_address = arena.intern_static(msg, 1);
+    let iov_address = arena.intern_static(
         &[
-            &(msg_addr as u32).to_le_bytes()[..],
+            &(msg_address as u32).to_le_bytes()[..],
             &(msg.len() as u32).to_le_bytes()[..],
         ]
         .concat(),
         4,
     );
-    let nwritten_addr = arena.intern_static(&[0u8; 4], 4);
+    let nwritten_address = arena.intern_static(&[0u8; 4], 4);
     let layout = arena.finalize_layout();
 
-    let fd_write_sig = FuncType {
+    let fd_write_signature = FuncType {
         params: vec![ValType::I32, ValType::I32, ValType::I32, ValType::I32],
         results: vec![ValType::I32],
     };
-    let proc_exit_sig = FuncType {
+    let proc_exit_signature = FuncType {
         params: vec![ValType::I32],
         results: vec![],
     };
-    let start_sig = FuncType {
+    let start_signature = FuncType {
         params: vec![],
         results: vec![],
     };
 
     let module = WasmModule {
-        types: vec![fd_write_sig.clone(), proc_exit_sig.clone(), start_sig],
+        types: vec![
+            fd_write_signature.clone(),
+            proc_exit_signature.clone(),
+            start_signature,
+        ],
         imports: vec![
             Import {
                 module: "wasi_snapshot_preview1".into(),
@@ -1259,9 +1264,9 @@ fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
             locals: vec![],
             body: vec![
                 Instruction::I32Const(1), // stdout fd
-                Instruction::I32Const(iov_addr as i32),
+                Instruction::I32Const(iov_address as i32),
                 Instruction::I32Const(1),
-                Instruction::I32Const(nwritten_addr as i32),
+                Instruction::I32Const(nwritten_address as i32),
                 Instruction::Call(0),
                 Instruction::Drop,
                 Instruction::I32Const(0),
@@ -1291,14 +1296,14 @@ fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
         ExpectedWasmImport {
             module: "wasi_snapshot_preview1".into(),
             name: "fd_write".into(),
-            params: fd_write_sig.params,
-            results: fd_write_sig.results,
+            params: fd_write_signature.params,
+            results: fd_write_signature.results,
         },
         ExpectedWasmImport {
             module: "wasi_snapshot_preview1".into(),
             name: "proc_exit".into(),
-            params: proc_exit_sig.params,
-            results: proc_exit_sig.results,
+            params: proc_exit_signature.params,
+            results: proc_exit_signature.results,
         },
     ];
     validate_wasm_binary(

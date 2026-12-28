@@ -1,20 +1,20 @@
 use codecs/layout/target_layouts.omg as tlay;
-use {omega_arena}/direct_probe.omg as dp;
+use {omega_arena}/direct_probe.omg;
 use codecs/machines/task_activation.omg as tact;
 use codecs/proofs/math_proof_slots.omg as mproof;
 use codecs/providers/installed_interrupts.omg as iint;
 use codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use codecs/sections/structure/module_catalog.omg as catalog;
-use codecs/storage/element_view_reads.omg as evr;
+use codecs/storage/element_view_reads.omg;
 use codecs/storage/establish_reference.omg as estref;
 use codecs/values/semantic_prefix.omg as prefix;
 use foundation_validation/values/declaration_foundations/declaration_foundations.omg as dfound;
 use interface_summary.omg as sec6;
 use loading_and_sections.omg as loading;
-use observation_profile.omg as obs;
-use verification.omg as ver;
+use observation_profile.omg;
+use verification.omg;
 use {psi_declaration_encoding}/wire.omg as dwire;
-use codecs/scalars/scalar_module_declarations.omg as smd;
+use codecs/scalars/scalar_module_declarations.omg;
 use foundation_validation/values/declaration_foundations/entry_contracts.omg as econtract;
 
 public trait WireCodecTests {
@@ -58,22 +58,22 @@ public machine test_wire_codecs()
     assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
 
     // observation_profile: bool schema passes; zero-bit unsigned fails closed.
-    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
-    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
-    let empty_args: [|obs|::ObservationInputArg; 0] = [];
-    assert_true(!|obs|::obs_is_port_write_arguments(@empty_args[..]));
+    assert_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 1u16) == |observation_profile|::OBS_OK);
+    assert_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    let empty_arguments: [|observation_profile|::ObservationInputArg; 0] = [];
+    assert_true(!|observation_profile|::obs_is_port_write_arguments(@empty_arguments[..]));
 
     // verification: strictly increasing citation keys pass; unsorted fails closed.
-    let ok_keys: [|ver|::TheoremCitationKey; 2] = [
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 1u32 }
+    let ok_keys: [|verification|::TheoremCitationKey; 2] = [
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 1u32 }
     ];
-    let bad_keys: [|ver|::TheoremCitationKey; 2] = [
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 2u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 }
+    let bad_keys: [|verification|::TheoremCitationKey; 2] = [
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 2u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 }
     ];
-    assert_true(|ver|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
-    assert_true(|ver|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
+    assert_true(|verification|::validate_citation_order(@ok_keys[..]) == |verification|::VERIFY_OK);
+    assert_true(|verification|::validate_citation_order(@bad_keys[..]) != |verification|::VERIFY_OK);
 
     // target_layouts: empty model validates cleanly.
     let tl_identities: [bool8; 0] = [];
@@ -121,11 +121,11 @@ public machine test_wire_codecs()
     let ta_unresolved: [|tact|::ActivationUnresolvedCall; 0] = [];
     let ta_crossings: [|tact|::ActivationCrossingSpec; 0] = [];
     let ta_live_carry: [|tact|::ActivationLiveCarry; 0] = [];
-    mutable ta_owned_preps: [|dp|::DirectProbeSlotU32Tag; 0] = [];
+    mutable ta_owned_preps: [|direct_probe|::DirectProbeSlotU32Tag; 0] = [];
     mutable ta_frame_keys: [|tact|::FrameKeyEntry; 0] = [];
-    mutable ta_frame_states: [|dp|::DirectProbeSlotU32Tag; 0] = [];
+    mutable ta_frame_states: [|direct_probe|::DirectProbeSlotU32Tag; 0] = [];
     mutable ta_coords: [|tact|::ActivationUnresolvedCall; 0] = [];
-    mutable ta_places: [|dp|::DirectProbeSlotU32Tag; 0] = [];
+    mutable ta_places: [|direct_probe|::DirectProbeSlotU32Tag; 0] = [];
     assert_true(|tact|::ta_validate_module_slice(
         @ta_demands[..],
         @ta_frames[..],
@@ -155,7 +155,7 @@ public machine test_wire_codecs()
     let empty_cbs: [|iint|::InterruptCallbackSpec; 0] = [];
     mutable ii_scratch_calls: [|iint|::InterruptInstallCall; 0] = [];
     mutable ii_scratch_matched: [bool8; 0] = [];
-    mutable ii_scratch_cb_ids: [|dp|::DirectProbeSlotU32Tag; 0] = [];
+    mutable ii_scratch_cb_ids: [|direct_probe|::DirectProbeSlotU32Tag; 0] = [];
     assert_true(|iint|::ii_validate_installed_interrupts_slice(
         @empty_calls[..],
         @empty_cb_ids[..],
@@ -169,14 +169,14 @@ public machine test_wire_codecs()
     // scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
     let empty_bytes: [u8; 0] = [];
     mutable widths: [u16; 1] = [0u16];
-    assert_true(|smd|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
-    assert_true(!|smd|::fixed_unsigned_widths(@empty_bytes[..], 1u64, @mutable widths[..]));
+    assert_true(|scalar_module_declarations|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
+    assert_true(!|scalar_module_declarations|::fixed_unsigned_widths(@empty_bytes[..], 1u64, @mutable widths[..]));
 
     // 12-13. element_view_reads & establish_reference: empty buffer decode fails closed.
     mutable reader: |dwire|::WireReader = zero_value::<|dwire|::WireReader>();
-    mutable evr_op: |evr|::ElementViewRead = zero_value::<|evr|::ElementViewRead>();
+    mutable evr_op: |element_view_reads|::ElementViewRead = zero_value::<|element_view_reads|::ElementViewRead>();
     mutable est_op: |estref|::EstablishReference = zero_value::<|estref|::EstablishReference>();
-    assert_true(|evr|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
+    assert_true(|element_view_reads|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
     assert_true(|estref|::decode_establish_reference(@mutable reader, @empty_bytes[..], @mutable est_op) != 0u8);
 
     // declaration_foundations: empty domains/routes/types validate cleanly.

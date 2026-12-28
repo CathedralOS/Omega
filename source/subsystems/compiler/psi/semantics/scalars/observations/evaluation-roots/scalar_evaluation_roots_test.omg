@@ -1,4 +1,4 @@
-use scalar_evaluation_roots.omg as ser;
+use scalar_evaluation_roots.omg;
 
 public trait ScalarEvaluationRootsTests {
     machine run()
@@ -26,23 +26,35 @@ public machine test_fixed_point_closure_and_sorting()
     // App 1: Evaluate(boundary 20 -> machine 2) -> machine 2 reads app 2
     // App 2: Evaluate(machine 1) -> dep app 3
     // App 3: Evaluate(machine 0)
-    let decls: [|ser|::ScalarAppDecl; 4] = [
-        |ser|::ScalarAppDecl { kind: |ser|::APP_LAYOUT_OBSERVATION, target: 0u64 },
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: 20u64 },
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 0u64 }
+    let declarations: [|scalar_evaluation_roots|::ScalarAppDecl; 4] = [
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_LAYOUT_OBSERVATION,
+            target: 0u64
+        },
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_BOUNDARY,
+            target: 20u64
+        },
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+            target: 1u64
+        },
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+            target: 0u64
+        }
     ];
     let module_apps: [u64; 1] = [0u64];
-    let deps: [|ser|::AppDependency; 1] = [|ser|::AppDependency { from_app: 2u64, dep_app: 3u64 }];
-    let bindings: [|ser|::BoundaryBinding; 2] = [
-        |ser|::BoundaryBinding { boundary_id: 10u64, machine_idx: 3u64 },
-        |ser|::BoundaryBinding { boundary_id: 20u64, machine_idx: 2u64 }
+    let deps: [|scalar_evaluation_roots|::AppDependency; 1] = [|scalar_evaluation_roots|::AppDependency { from_app: 2u64, dep_app: 3u64 }];
+    let bindings: [|scalar_evaluation_roots|::BoundaryBinding; 2] = [
+        |scalar_evaluation_roots|::BoundaryBinding { boundary_id: 10u64, machine_idx: 3u64 },
+        |scalar_evaluation_roots|::BoundaryBinding { boundary_id: 20u64, machine_idx: 2u64 }
     ];
     let root_machines: [u64; 1] = [0u64];
-    let machine_types: [|ser|::MachineTypeUse; 1] = [|ser|::MachineTypeUse { machine_idx: 0u64, type_idx: 0u64 }];
-    let machine_reads: [|ser|::MachineAppRead; 1] = [|ser|::MachineAppRead { machine_idx: 2u64, app_idx: 2u64 }];
-    let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 0u64, to_type: 1u64 }];
-    let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 1u64, app_idx: 1u64 }];
+    let machine_types: [|scalar_evaluation_roots|::MachineTypeUse; 1] = [|scalar_evaluation_roots|::MachineTypeUse { machine_idx: 0u64, type_idx: 0u64 }];
+    let machine_reads: [|scalar_evaluation_roots|::MachineAppRead; 1] = [|scalar_evaluation_roots|::MachineAppRead { machine_idx: 2u64, app_idx: 2u64 }];
+    let type_edges: [|scalar_evaluation_roots|::TypeEdge; 1] = [|scalar_evaluation_roots|::TypeEdge { from_type: 0u64, to_type: 1u64 }];
+    let extents: [|scalar_evaluation_roots|::TypeArrayExtentApp; 1] = [|scalar_evaluation_roots|::TypeArrayExtentApp { type_idx: 1u64, app_idx: 1u64 }];
 
     mutable visited_m: [bool8; 4] = [false, false, false, false];
     mutable visited_t: [bool8; 4] = [false, false, false, false];
@@ -51,15 +63,15 @@ public machine test_fixed_point_closure_and_sorting()
     mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable current: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable callables: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable evaluated: [|ser|::EvalEntry; 4] = [
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 }
+    mutable evaluated: [|scalar_evaluation_roots|::EvalEntry; 4] = [
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 },
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 },
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 },
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 }
     ];
 
-    let outcome: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
-        @decls[..],
+    let outcome: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
+        @declarations[..],
         @module_apps[..],
         @deps[..],
         @bindings[..],
@@ -79,7 +91,7 @@ public machine test_fixed_point_closure_and_sorting()
         @mutable evaluated[..]
     );
     // Without invocation conditions, proof_walks_run == 0; evaluated sorted: Machine(0), Machine(1), Boundary(20).
-    assert_true(outcome.status == |ser|::ERR_OK && outcome.evaluated_count == 3u64 && outcome.proof_walks_run == 0u64);
+    assert_true(outcome.status == |scalar_evaluation_roots|::ERR_OK && outcome.evaluated_count == 3u64 && outcome.proof_walks_run == 0u64);
     assert_true(!evaluated[0u64].is_boundary && evaluated[0u64].id == 0u64);
     assert_true(!evaluated[1u64].is_boundary && evaluated[1u64].id == 1u64);
     assert_true(evaluated[2u64].is_boundary && evaluated[2u64].id == 20u64);
@@ -89,18 +101,21 @@ public machine test_unretained_app_and_lazy_proof_walk()
     satisfies ScalarEvaluationRootsTests::run
     crashes? Trap
 {
-    let decls: [|ser|::ScalarAppDecl; 2] = [
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },
-        |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 }
+    let declarations: [|scalar_evaluation_roots|::ScalarAppDecl; 2] = [
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+            target: 1u64
+        },
+        |scalar_evaluation_roots|::ScalarAppDecl { kind: |scalar_evaluation_roots|::APP_MISSING, target: 0u64 }
     ];
     let module_apps: [u64; 1] = [1u64];
-    let deps: [|ser|::AppDependency; 1] = [|ser|::AppDependency { from_app: 9u64, dep_app: 9u64 }];
-    let bindings: [|ser|::BoundaryBinding; 1] = [|ser|::BoundaryBinding { boundary_id: 5u64, machine_idx: 0u64 }];
+    let deps: [|scalar_evaluation_roots|::AppDependency; 1] = [|scalar_evaluation_roots|::AppDependency { from_app: 9u64, dep_app: 9u64 }];
+    let bindings: [|scalar_evaluation_roots|::BoundaryBinding; 1] = [|scalar_evaluation_roots|::BoundaryBinding { boundary_id: 5u64, machine_idx: 0u64 }];
     let roots: [u64; 1] = [0u64];
-    let machine_types: [|ser|::MachineTypeUse; 1] = [|ser|::MachineTypeUse { machine_idx: 9u64, type_idx: 0u64 }];
-    let machine_reads: [|ser|::MachineAppRead; 1] = [|ser|::MachineAppRead { machine_idx: 9u64, app_idx: 0u64 }];
-    let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 9u64, to_type: 9u64 }];
-    let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 9u64, app_idx: 0u64 }];
+    let machine_types: [|scalar_evaluation_roots|::MachineTypeUse; 1] = [|scalar_evaluation_roots|::MachineTypeUse { machine_idx: 9u64, type_idx: 0u64 }];
+    let machine_reads: [|scalar_evaluation_roots|::MachineAppRead; 1] = [|scalar_evaluation_roots|::MachineAppRead { machine_idx: 9u64, app_idx: 0u64 }];
+    let type_edges: [|scalar_evaluation_roots|::TypeEdge; 1] = [|scalar_evaluation_roots|::TypeEdge { from_type: 9u64, to_type: 9u64 }];
+    let extents: [|scalar_evaluation_roots|::TypeArrayExtentApp; 1] = [|scalar_evaluation_roots|::TypeArrayExtentApp { type_idx: 9u64, app_idx: 0u64 }];
 
     mutable visited_m: [bool8; 2] = [false, false];
     mutable visited_t: [bool8; 2] = [false, false];
@@ -109,13 +124,13 @@ public machine test_unretained_app_and_lazy_proof_walk()
     mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable current: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable callables: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable evaluated: [|ser|::EvalEntry; 2] = [
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
-        |ser|::EvalEntry { is_boundary: false, id: 0u64 }
+    mutable evaluated: [|scalar_evaluation_roots|::EvalEntry; 2] = [
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 },
+        |scalar_evaluation_roots|::EvalEntry { is_boundary: false, id: 0u64 }
     ];
 
-    let outcome: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
-        @decls[..],
+    let outcome: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
+        @declarations[..],
         @module_apps[..],
         @deps[..],
         @bindings[..],
@@ -134,9 +149,9 @@ public machine test_unretained_app_and_lazy_proof_walk()
         @mutable callables[..],
         @mutable evaluated[..]
     );
-    assert_true(outcome.status == |ser|::ERR_UNRETAINED_APP && outcome.proof_walks_run == 1u64);
-    assert_true(|ser|::lookup_boundary_machine(@bindings[..], 5u64) == 0u64);
-    assert_true(|ser|::lookup_boundary_machine(@bindings[..], 6u64) == 18446744073709551615u64);
+    assert_true(outcome.status == |scalar_evaluation_roots|::ERR_UNRETAINED_APP && outcome.proof_walks_run == 1u64);
+    assert_true(|scalar_evaluation_roots|::lookup_boundary_machine(@bindings[..], 5u64) == 0u64);
+    assert_true(|scalar_evaluation_roots|::lookup_boundary_machine(@bindings[..], 6u64) == 18446744073709551615u64);
 }
 
 public machine test_capacity_and_budget_exhaustion_fail_closed()
@@ -144,18 +159,24 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     crashes? Trap
 {
     // Negative 1: pending capacity too small for 2 seeded module apps -> ERR_CAPACITY_EXHAUSTED.
-    let small_decls: [|ser|::ScalarAppDecl; 2] = [
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 0u64 },
-        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 }
+    let small_declarations: [|scalar_evaluation_roots|::ScalarAppDecl; 2] = [
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+            target: 0u64
+        },
+        |scalar_evaluation_roots|::ScalarAppDecl {
+            kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+            target: 1u64
+        }
     ];
     let two_apps: [u64; 2] = [0u64, 1u64];
-    let empty_deps: [|ser|::AppDependency; 0] = [];
-    let empty_bindings: [|ser|::BoundaryBinding; 0] = [];
+    let empty_deps: [|scalar_evaluation_roots|::AppDependency; 0] = [];
+    let empty_bindings: [|scalar_evaluation_roots|::BoundaryBinding; 0] = [];
     let empty_roots: [u64; 0] = [];
-    let empty_mt: [|ser|::MachineTypeUse; 0] = [];
-    let empty_mr: [|ser|::MachineAppRead; 0] = [];
-    let empty_te: [|ser|::TypeEdge; 0] = [];
-    let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
+    let empty_mt: [|scalar_evaluation_roots|::MachineTypeUse; 0] = [];
+    let empty_mr: [|scalar_evaluation_roots|::MachineAppRead; 0] = [];
+    let empty_te: [|scalar_evaluation_roots|::TypeEdge; 0] = [];
+    let empty_ext: [|scalar_evaluation_roots|::TypeArrayExtentApp; 0] = [];
     mutable vm2: [bool8; 2] = [false, false];
     mutable vt2: [bool8; 2] = [false, false];
     mutable twl2: [u64; 2] = [0u64, 0u64];
@@ -163,10 +184,10 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     mutable pend1: [u64; 1] = [0u64];
     mutable cur1: [u64; 1] = [0u64];
     mutable call2: [u64; 2] = [0u64, 0u64];
-    mutable eval2: [|ser|::EvalEntry; 2];
+    mutable eval2: [|scalar_evaluation_roots|::EvalEntry; 2];
 
-    let ovf_res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
-        @small_decls[..],
+    let overflow_result: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
+        @small_declarations[..],
         @two_apps[..],
         @empty_deps[..],
         @empty_bindings[..],
@@ -185,11 +206,11 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
         @mutable call2[..],
         @mutable eval2[..]
     );
-    assert_true(ovf_res.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+    assert_true(overflow_result.status == |scalar_evaluation_roots|::ERR_CAPACITY_EXHAUSTED);
 
     // Negative 2: 17-step app dependency chain ending in APP_MISSING exhausts 16-round budget -> ERR_CAPACITY_EXHAUSTED (never ERR_OK).
-    mutable chain_decls: [|ser|::ScalarAppDecl; 18];
-    mutable chain_deps: [|ser|::AppDependency; 17];
+    mutable chain_decls: [|scalar_evaluation_roots|::ScalarAppDecl; 18];
+    mutable chain_deps: [|scalar_evaluation_roots|::AppDependency; 17];
     init_chain(@mutable chain_decls[..], @mutable chain_deps[..], 0u64);
     let seed0: [u64; 1] = [0u64];
     mutable vm18: [bool8; 18];
@@ -199,9 +220,9 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     mutable pend18: [u64; 18];
     mutable cur18: [u64; 18];
     mutable call18: [u64; 18];
-    mutable eval18: [|ser|::EvalEntry; 18];
+    mutable eval18: [|scalar_evaluation_roots|::EvalEntry; 18];
 
-    let chain_res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+    let chain_result: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
         @chain_decls[..],
         @seed0[..],
         @chain_deps[..],
@@ -221,11 +242,11 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
         @mutable call18[..],
         @mutable eval18[..]
     );
-    assert_true(chain_res.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+    assert_true(chain_result.status == |scalar_evaluation_roots|::ERR_CAPACITY_EXHAUSTED);
 
     machine init_chain(
-        decls: @mutable [|ser|::ScalarAppDecl],
-        deps: @mutable [|ser|::AppDependency],
+        decls: @mutable [|scalar_evaluation_roots|::ScalarAppDecl],
+        deps: @mutable [|scalar_evaluation_roots|::AppDependency],
         index: u64
     )
         requires index <= 17u64 && decls.length >= 18u64 && deps.length >= 17u64
@@ -233,11 +254,14 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     {
         match index < 17u64 {
             false -> {
-                decls[17u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 };
+                decls[17u64] = |scalar_evaluation_roots|::ScalarAppDecl { kind: |scalar_evaluation_roots|::APP_MISSING, target: 0u64 };
             },
             true -> {
-                decls[index] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: index };
-                deps[index] = |ser|::AppDependency { from_app: index, dep_app: index + 1u64 };
+                decls[index] = |scalar_evaluation_roots|::ScalarAppDecl {
+                    kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+                    target: index
+                };
+                deps[index] = |scalar_evaluation_roots|::AppDependency { from_app: index, dep_app: index + 1u64 };
                 init_chain(decls, deps, index + 1u64)
             }
         };
@@ -251,17 +275,17 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     // 160 apps in two interleaved reverse-ordered waves of 80 distinct entries:
     // 40 machines (ids 39..0) + 40 boundaries (ids 139..100), duplicated in wave 2,
     // into an exact-capacity 80-slot `evaluated` slice -> exercises mid-round compaction + dedup + canonical sort!
-    mutable decls: [|ser|::ScalarAppDecl; 161];
+    mutable decls: [|scalar_evaluation_roots|::ScalarAppDecl; 161];
     mutable apps: [u64; 161];
     fill_eval_waves(@mutable decls[..], @mutable apps[..], 0u64);
 
-    let empty_deps: [|ser|::AppDependency; 0] = [];
-    let empty_bindings: [|ser|::BoundaryBinding; 0] = [];
+    let empty_deps: [|scalar_evaluation_roots|::AppDependency; 0] = [];
+    let empty_bindings: [|scalar_evaluation_roots|::BoundaryBinding; 0] = [];
     let empty_roots: [u64; 0] = [];
-    let empty_mt: [|ser|::MachineTypeUse; 0] = [];
-    let empty_mr: [|ser|::MachineAppRead; 0] = [];
-    let empty_te: [|ser|::TypeEdge; 0] = [];
-    let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
+    let empty_mt: [|scalar_evaluation_roots|::MachineTypeUse; 0] = [];
+    let empty_mr: [|scalar_evaluation_roots|::MachineAppRead; 0] = [];
+    let empty_te: [|scalar_evaluation_roots|::TypeEdge; 0] = [];
+    let empty_ext: [|scalar_evaluation_roots|::TypeArrayExtentApp; 0] = [];
 
     mutable vm: [bool8; 41];
     mutable vt: [bool8; 2];
@@ -270,9 +294,9 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     mutable pend: [u64; 161];
     mutable current: [u64; 161];
     mutable callables: [u64; 80];
-    mutable evaluated: [|ser|::EvalEntry; 80];
+    mutable evaluated: [|scalar_evaluation_roots|::EvalEntry; 80];
 
-    let res_ok: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+    let result_ok: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
         @decls[..160u64],
         @apps[..160u64],
         @empty_deps[..],
@@ -293,15 +317,18 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
         @mutable evaluated[..]
     );
     // 40 distinct machines (each runs 1 proof walk) + 40 distinct unbound boundaries -> 80 sorted entries, 40 proof walks.
-    assert_true(res_ok.status == |ser|::ERR_OK && res_ok.evaluated_count == 80u64 && res_ok.proof_walks_run == 40u64);
+    assert_true(result_ok.status == |scalar_evaluation_roots|::ERR_OK && result_ok.evaluated_count == 80u64 && result_ok.proof_walks_run == 40u64);
     verify_eval_entries(@evaluated[..], 0u64);
 
     // Fail-closed negative twin: an 81st distinct entry overflows the 80-slot `evaluated` slice cleanly.
-    decls[160u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 40u64 };
+    decls[160u64] = |scalar_evaluation_roots|::ScalarAppDecl {
+        kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+        target: 40u64
+    };
     apps[160u64] = 160u64;
     mutable vm2: [bool8; 41];
     mutable disc2: [bool8; 161];
-    let res_oom: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+    let result_oom: |scalar_evaluation_roots|::ClosureResult = |scalar_evaluation_roots|::collect_scalar_evaluation_roots(
         @decls[..],
         @apps[..],
         @empty_deps[..],
@@ -321,10 +348,10 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
         @mutable callables[..],
         @mutable evaluated[..]
     );
-    assert_true(res_oom.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+    assert_true(result_oom.status == |scalar_evaluation_roots|::ERR_CAPACITY_EXHAUSTED);
 
     machine fill_eval_waves(
-        declaration: @mutable [|ser|::ScalarAppDecl],
+        declaration: @mutable [|scalar_evaluation_roots|::ScalarAppDecl],
         left_slice: @mutable [u64],
         index: u64
     )
@@ -337,14 +364,26 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
                 let rev_m: u64 = 39u64 - index;
                 let rev_b: u64 = 139u64 - index;
                 // Wave 1: 0..40 boundaries descending, 40..80 machines descending
-                declaration[index] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: rev_b };
+                declaration[index] = |scalar_evaluation_roots|::ScalarAppDecl {
+                    kind: |scalar_evaluation_roots|::APP_EVALUATE_BOUNDARY,
+                    target: rev_b
+                };
                 left_slice[index] = index;
-                declaration[40u64 + index] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: rev_m };
+                declaration[40u64 + index] = |scalar_evaluation_roots|::ScalarAppDecl {
+                    kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+                    target: rev_m
+                };
                 left_slice[40u64 + index] = 40u64 + index;
                 // Wave 2: duplicate boundaries and machines
-                declaration[80u64 + index] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: rev_b };
+                declaration[80u64 + index] = |scalar_evaluation_roots|::ScalarAppDecl {
+                    kind: |scalar_evaluation_roots|::APP_EVALUATE_BOUNDARY,
+                    target: rev_b
+                };
                 left_slice[80u64 + index] = 80u64 + index;
-                declaration[120u64 + index] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: rev_m };
+                declaration[120u64 + index] = |scalar_evaluation_roots|::ScalarAppDecl {
+                    kind: |scalar_evaluation_roots|::APP_EVALUATE_MACHINE,
+                    target: rev_m
+                };
                 left_slice[120u64 + index] = 120u64 + index;
                 fill_eval_waves(declaration, left_slice, index + 1u64)
             }
@@ -352,7 +391,7 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     }
 
     machine verify_eval_entries(
-        ev: @[|ser|::EvalEntry],
+        ev: @[|scalar_evaluation_roots|::EvalEntry],
         index: u64
     )
         requires ev.length >= 80u64 && index <= 40u64

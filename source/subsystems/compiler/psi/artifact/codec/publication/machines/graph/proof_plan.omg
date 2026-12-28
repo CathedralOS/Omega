@@ -6,7 +6,7 @@ use publication/machines/graph/machine_graph.omg;
 use publication/sections/tables/publication_lists.omg;
 
 machine write_plans(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     count: u64,
     row_index: u64
@@ -17,18 +17,18 @@ machine write_plans(
     let outcome: |codec_bytes|::WriteResult = match row_index == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (row_index + 1u64) as u32);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |publication_lists|::write_zero_u32s(out, w0.next_pos, 3u64),
-                _ -> w0
+            let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, (row_index + 1u64) as u32);
+            let zero_u32s_write_result: |codec_bytes|::WriteResult = match write_result.ok {
+                true -> |publication_lists|::write_zero_u32s(output_bytes, write_result.next_pos, 3u64),
+                _ -> write_result
             };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_byte(out, w1.next_pos, 1u8),
-                _ -> w1
+            let byte_1_write_result: |codec_bytes|::WriteResult = match zero_u32s_write_result.ok {
+                true -> |codec_bytes|::write_byte(output_bytes, zero_u32s_write_result.next_pos, 1u8),
+                _ -> zero_u32s_write_result
             };
-            match w2.ok {
-                true -> write_plans(out, w2.next_pos, count, row_index + 1u64),
-                _ -> w2
+            match byte_1_write_result.ok {
+                true -> write_plans(output_bytes, byte_1_write_result.next_pos, count, row_index + 1u64),
+                _ -> byte_1_write_result
             }
         }
     };
@@ -53,7 +53,7 @@ machine owner_count(
 }
 
 machine write_ordinals(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     owner_flags: @[u64],
     owners_only: bool8,
@@ -64,12 +64,12 @@ machine write_ordinals(
 {
     let outcome: |codec_bytes|::WriteResult = match {
         row_index == owner_flags.length -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
-        owners_only && owner_flags[row_index] == 0 -> write_ordinals(out, offset, owner_flags, owners_only, row_index + 1),
+        owners_only && owner_flags[row_index] == 0 -> write_ordinals(output_bytes, offset, owner_flags, owners_only, row_index + 1),
         _ -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (row_index + 1u64) as u32);
-            match w0.ok {
-                true -> write_ordinals(out, w0.next_pos, owner_flags, owners_only, row_index + 1),
-                _ -> w0
+            let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, (row_index + 1u64) as u32);
+            match write_result.ok {
+                true -> write_ordinals(output_bytes, write_result.next_pos, owner_flags, owners_only, row_index + 1),
+                _ -> write_result
             }
         }
     };
@@ -98,10 +98,10 @@ machine write_summaries(
             };
             scratch.calls.summary_count = 0;
             scratch.calls.direct_count = 0;
-            let out: @mutable [u8] = semantic_out;
-            let owner: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (machine_index + 1) as u32);
-            match !|recursive_calls|::begin_caller(@input.recursion, @mutable scratch.calls.progress, machine_index) || !owner.ok || owner.next_pos > out.length
-                    || out.length - owner.next_pos < 4 {
+            let output_bytes: @mutable [u8] = semantic_out;
+            let owner: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, (machine_index + 1) as u32);
+            match !|recursive_calls|::begin_caller(@input.recursion, @mutable scratch.calls.progress, machine_index) || !owner.ok || owner.next_pos > output_bytes.length
+                    || output_bytes.length - owner.next_pos < 4 {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 false -> {
                     // Fill the count from the emitted calls, in the same pass
@@ -109,7 +109,7 @@ machine write_summaries(
                     let rows: |codec_bytes|::WriteResult = |block_encoding|::write_blocks(
                         input,
                         @mutable scratch.calls,
-                        out,
+                        output_bytes,
                         owner.next_pos +| 4,
                         spec,
                         |canon|::BLOCK_SECTION_SUMMARY,
@@ -117,8 +117,8 @@ machine write_summaries(
                     );
                     let count: u64 = scratch.calls.summary_count;
                     let tail: |codec_bytes|::WriteResult = match rows.ok && scratch.calls.progress.next_site == scratch.calls.progress.end_site
-                            && count <= |canon|::CANONICAL_MAX_OPS && |codec_bytes|::write_u32(out, owner.next_pos, count as u32).ok {
-                        true -> |codec_bytes|::write_u32(out, rows.next_pos, 0),
+                            && count <= |canon|::CANONICAL_MAX_OPS && |codec_bytes|::write_u32(output_bytes, owner.next_pos, count as u32).ok {
+                        true -> |codec_bytes|::write_u32(output_bytes, rows.next_pos, 0),
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
                     scratch.direct_call_count[machine_index] = scratch.calls.direct_count;
@@ -156,19 +156,27 @@ machine write_behaviors(
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let cleanups: u64 = |machine_graph|::count_nominal_cleanups_in_machine(input, spec, 0u64, 0u64);
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
-                    let w1: |codec_bytes|::WriteResult = match w0.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, w0.next_pos, (calls + crashes + ext_exits + cleanups) as u32),
-                        _ -> w0
+                    let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
+                    let write_result: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
+                        true -> |codec_bytes|::write_u32(semantic_out, spec_id_write_result.next_pos, (calls + crashes + ext_exits + cleanups) as u32),
+                        _ -> spec_id_write_result
                     };
-                    let w2: |codec_bytes|::WriteResult = match w1.ok {
+                    let blocks_write_result: |codec_bytes|::WriteResult = match write_result.ok {
                         true ->
-                            |block_encoding|::write_blocks(input, @mutable scratch.calls, semantic_out, w1.next_pos, spec, |canon|::BLOCK_SECTION_BEHAVIOR, 0),
+                            |block_encoding|::write_blocks(
+                                input,
+                                @mutable scratch.calls,
+                                semantic_out,
+                                write_result.next_pos,
+                                spec,
+                                |canon|::BLOCK_SECTION_BEHAVIOR,
+                                0
+                            ),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
-                    match w2.ok {
-                        true -> write_behaviors(input, scratch, semantic_out, w2.next_pos, machine_index + 1u64),
-                        _ -> w2
+                    match blocks_write_result.ok {
+                        true -> write_behaviors(input, scratch, semantic_out, blocks_write_result.next_pos, machine_index + 1u64),
+                        _ -> blocks_write_result
                     }
                 }
             }
@@ -178,7 +186,7 @@ machine write_behaviors(
 }
 
 machine write_envelope(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     owner: u64,
     reach: @[u64],
@@ -187,18 +195,18 @@ machine write_envelope(
     blocks: bool8,
     guaranteed: bool8
 ) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_u64(out, w0.next_pos, owner),
-        _ -> w0
+    let byte_1_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, 1u8);
+    let owner_write_result: |codec_bytes|::WriteResult = match byte_1_write_result.ok {
+        true -> |codec_bytes|::write_u64(output_bytes, byte_1_write_result.next_pos, owner),
+        _ -> byte_1_write_result
     };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |publication_lists|::write_u64_list(out, w1.next_pos, reach),
-        _ -> w1
+    let reach_write_result: |codec_bytes|::WriteResult = match owner_write_result.ok {
+        true -> |publication_lists|::write_u64_list(output_bytes, owner_write_result.next_pos, reach),
+        _ -> owner_write_result
     };
-    let entries: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |publication_lists|::write_id_list(out, w2.next_pos, synchronous, true),
-        false -> w2
+    let entries: |codec_bytes|::WriteResult = match reach_write_result.ok {
+        true -> |publication_lists|::write_id_list(output_bytes, reach_write_result.next_pos, synchronous, true),
+        false -> reach_write_result
     };
     // Suspension, blocking and termination with an empty premise list.
     mutable tail: [u8; 7];
@@ -218,7 +226,7 @@ machine write_envelope(
         _ -> 3u64
     };
     transition entries.ok {
-        true -> |codec_bytes|::write_bytes(out, entries.next_pos, @tail[0..length]),
+        true -> |codec_bytes|::write_bytes(output_bytes, entries.next_pos, @tail[0..length]),
         _ -> entries
     }
 }
@@ -314,7 +322,7 @@ machine write_boundary_envelopes(
 
 machine write_envelopes(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     row_index: u64
 ) -> |codec_bytes|::WriteResult
@@ -333,8 +341,8 @@ machine write_envelopes(
                     && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
-                    let w3: |codec_bytes|::WriteResult = write_envelope(
-                        out,
+                    let envelope_write_result: |codec_bytes|::WriteResult = write_envelope(
+                        output_bytes,
                         offset,
                         row_index + 1,
                         @input.machine_service_ids[fsr..fsr + source],
@@ -343,9 +351,9 @@ machine write_envelopes(
                         spec.may_block,
                         spec.promises.termination || spec.derived_termination
                     );
-                    match w3.ok {
-                        true -> write_envelopes(input, out, w3.next_pos, row_index + 1u64),
-                        _ -> w3
+                    match envelope_write_result.ok {
+                        true -> write_envelopes(input, output_bytes, envelope_write_result.next_pos, row_index + 1u64),
+                        _ -> envelope_write_result
                     }
                 }
             }

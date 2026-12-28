@@ -78,7 +78,7 @@ impl BodyLowerer<'_, '_> {
                 }
             })
             .or_else(|| {
-                let args = if !call.machine_arguments.is_empty() {
+                let arguments = if !call.machine_arguments.is_empty() {
                     &call.machine_arguments[..]
                 } else if call.callee.is_valid()
                     && let ExpressionNode::Name {
@@ -90,7 +90,7 @@ impl BodyLowerer<'_, '_> {
                 } else {
                     &[]
                 };
-                let [operand] = args else {
+                let [operand] = arguments else {
                     return None;
                 };
                 let symbol = self
@@ -176,7 +176,7 @@ impl BodyLowerer<'_, '_> {
             );
         }
         let syntax = self.context.syntax;
-        let args = if call.callee.is_valid()
+        let arguments = if call.callee.is_valid()
             && let ExpressionNode::Name {
                 application: Some(application),
                 ..
@@ -193,7 +193,7 @@ impl BodyLowerer<'_, '_> {
         } else {
             &call.machine_arguments[..]
         };
-        let [operand] = args else {
+        let [operand] = arguments else {
             return Err(
                 Unserved::Call("layout query expects exactly one type argument")
                     .at_machine(self.machine_id),
@@ -227,7 +227,7 @@ impl BodyLowerer<'_, '_> {
                 )));
             }
         }
-        let spec_type_args: Vec<u32> = self
+        let spec_type_arguments: Vec<u32> = self
             .active_spec
             .map(|spec_id| {
                 self.context
@@ -248,14 +248,14 @@ impl BodyLowerer<'_, '_> {
                 self.machine_id,
                 operand.type_reference,
                 type_id,
-                &spec_type_args,
+                &spec_type_arguments,
             )?;
             if let Some(value) = lowered {
                 let concrete_type =
                     crate::side_table_lowering::declarations::substitute_generic_param_type(
                         self.context,
                         type_id,
-                        &spec_type_args,
+                        &spec_type_arguments,
                     );
                 Some(self.context.stored_field_type(
                     self.machine_id,
@@ -273,7 +273,7 @@ impl BodyLowerer<'_, '_> {
             // Reuse the checked operand. In particular, address width belongs
             // to the selected target, not the spelling of a layout argument.
             self.context
-                .lower_type(self.machine_id, ty, &spec_type_args)?
+                .lower_type(self.machine_id, ty, &spec_type_arguments)?
         } else if !operand.path.is_empty() && operand.application.is_none() {
             // A transparent alias is a declaration, not a data symbol. Use
             // the selected type declaration even for a file-qualified name.
@@ -305,16 +305,16 @@ impl BodyLowerer<'_, '_> {
                                     .parameter_symbol(parameter.name.source_span())
                                     == Some(symbol)
                             })
-                    && let Some(&raw_arg) = spec_type_args.get(tp_index)
+                    && let Some(&raw_arg) = spec_type_arguments.get(tp_index)
                     && let Some(arg_type) = typed_trees::side_table::TypeId::new(raw_arg)
                 {
-                    let arg_ref = self
+                    let argument_reference = self
                         .context
                         .active_spec_type_arg_refs
                         .get(tp_index)
                         .copied()
                         .filter(|handle| handle.is_valid());
-                    let lowered = if let Some(handle) = arg_ref {
+                    let lowered = if let Some(handle) = argument_reference {
                         self.context.lower_type_for_reference(
                             self.machine_id,
                             handle,
@@ -325,7 +325,7 @@ impl BodyLowerer<'_, '_> {
                         self.context.lower_type(self.machine_id, arg_type, &[])?
                     };
                     if let Some(value) = lowered {
-                        if let Some(handle) = arg_ref {
+                        if let Some(handle) = argument_reference {
                             Some(self.context.stored_field_type(
                                 self.machine_id,
                                 handle,
@@ -372,15 +372,15 @@ impl BodyLowerer<'_, '_> {
             .expression_slot(call.callee)
             .and_then(|slot| self.context.typed.expression_type(slot))
         {
-            let lowered = self
-                .context
-                .lower_type(self.machine_id, type_id, &spec_type_args)?;
+            let lowered =
+                self.context
+                    .lower_type(self.machine_id, type_id, &spec_type_arguments)?;
             if let Some(value) = lowered {
                 let concrete_type =
                     crate::side_table_lowering::declarations::substitute_generic_param_type(
                         self.context,
                         type_id,
-                        &spec_type_args,
+                        &spec_type_arguments,
                     );
                 if let Some(access) = self.context.reference_access(concrete_type) {
                     let descriptor = self.context.intern_reference_record(

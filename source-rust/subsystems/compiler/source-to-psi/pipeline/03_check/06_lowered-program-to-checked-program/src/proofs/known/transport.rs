@@ -743,11 +743,11 @@ impl<'source> Known<'source> {
         const EMPTY_NODE: u32 = u32::MAX;
         let mut heads = definitions.like(EMPTY_NODE);
         let mut nodes: Vec<(u32, u32)> = Vec::with_capacity(facts.len() * 2);
-        for (fact_idx, fact) in facts.iter().enumerate() {
+        for (fact_index, fact) in facts.iter().enumerate() {
             if fact.axiom.is_some() {
                 continue;
             }
-            let fact_u32 = fact_idx as u32;
+            let fact_u32 = fact_index as u32;
             fact.proposition().visit_value_ids(|id| {
                 if let Some(head) = heads.get_mut(id)
                     && (*head == EMPTY_NODE || nodes[*head as usize].0 != fact_u32)
@@ -797,15 +797,15 @@ impl<'source> Known<'source> {
                 let mut cursor = head;
                 while cursor != u32::MAX {
                     let (fact_u32, next) = fact_users.nodes[cursor as usize];
-                    let fact_idx = fact_u32 as usize;
-                    if !in_worklist.contains(&fact_idx) {
-                        in_worklist.push(fact_idx);
-                        worklist.push_back(fact_idx);
+                    let fact_index = fact_u32 as usize;
+                    if !in_worklist.contains(&fact_index) {
+                        in_worklist.push(fact_index);
+                        worklist.push_back(fact_index);
                     }
                     cursor = next;
                 }
             }
-            for (fact_idx, fact) in facts
+            for (fact_index, fact) in facts
                 .iter()
                 .enumerate()
                 .take(scan_tail_end)
@@ -815,10 +815,10 @@ impl<'source> Known<'source> {
                     continue;
                 }
                 if fact.proposition().any_value_id(|vid| vid == id)
-                    && !in_worklist.contains(&fact_idx)
+                    && !in_worklist.contains(&fact_index)
                 {
-                    in_worklist.push(fact_idx);
-                    worklist.push_back(fact_idx);
+                    in_worklist.push(fact_index);
+                    worklist.push_back(fact_index);
                 }
             }
         };
@@ -868,8 +868,8 @@ impl<'source> Known<'source> {
             let first = facts.len();
             flatten_owned(derived, origin, None, facts, &mut conjuncts);
             let after_flatten = facts.len();
-            for derived_idx in first..after_flatten {
-                let derived_prop = facts[derived_idx].proposition();
+            for derived_index in first..after_flatten {
+                let derived_prop = facts[derived_index].proposition();
                 let matches_implication = implication_indices.iter().any(|&imp_idx| {
                     matches!(
                         facts[imp_idx].proposition(),
@@ -896,23 +896,23 @@ impl<'source> Known<'source> {
                         proof_cell: ProofCell::new(),
                         proposition: FactProp::Shared(Arc::new(int_eq)),
                         origin: Origin::IntegerEquality {
-                            premise: derived_idx,
+                            premise: derived_index,
                         },
                         axiom: None,
                     });
                 }
                 // Propagate newly derived Boolean branch facts (`v == true/false`)
                 // and integer aliases (`u == w`) in place instead of aborting.
-                let new_defined = if is_branch_fact(facts[derived_idx].proposition()) {
+                let new_defined = if is_branch_fact(facts[derived_index].proposition()) {
                     if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) =
-                        facts[derived_idx].proposition()
+                        facts[derived_index].proposition()
                     {
                         let id = *id;
                         if let Some(slot) = definitions.get_mut(id)
                             && slot.is_none()
                         {
                             let eq_idx = equations.len();
-                            equations.push(derived_idx);
+                            equations.push(derived_index);
                             *slot = Some(eq_idx);
                             defined_undo.push(id);
                             Some(id)
@@ -931,7 +931,7 @@ impl<'source> Known<'source> {
                         id: right_id,
                         scalar_type: ScalarType::Integer(_),
                     },
-                ) = facts[derived_idx].proposition()
+                ) = facts[derived_index].proposition()
                 {
                     let (left_id, right_id) = (*left_id, *right_id);
                     if left_id != right_id
@@ -940,19 +940,19 @@ impl<'source> Known<'source> {
                     {
                         let order = |id| (!values.is_storage_content(id), id);
                         let (id, eq_fact) = if order(right_id) < order(left_id) {
-                            (left_id, derived_idx)
+                            (left_id, derived_index)
                         } else {
-                            let sym = Proposition::Equal(right.clone(), left.clone());
-                            let sym_idx = facts.len();
+                            let reversed_equality = Proposition::Equal(right.clone(), left.clone());
+                            let reversed_equality_index = facts.len();
                             facts.push(Fact {
                                 proof_cell: ProofCell::new(),
-                                proposition: FactProp::Shared(Arc::new(sym)),
+                                proposition: FactProp::Shared(Arc::new(reversed_equality)),
                                 origin: Origin::EqualitySymmetry {
-                                    premise: derived_idx,
+                                    premise: derived_index,
                                 },
                                 axiom: None,
                             });
-                            (right_id, sym_idx)
+                            (right_id, reversed_equality_index)
                         };
                         if let Some(slot) = definitions.get_mut(id) {
                             let eq_idx = equations.len();

@@ -365,7 +365,7 @@ machine main() {{}}
         "omega-erased-issuance-auth-{}.psi",
         std::process::id()
     ));
-    let authorized_artifact_str = authorized_artifact.to_string_lossy().into_owned();
+    let authorized_artifact_text = authorized_artifact.to_string_lossy().into_owned();
     let (output, report) = program::invoke(
         &authorized,
         &[
@@ -374,7 +374,7 @@ machine main() {{}}
             "--machine",
             "use_authorized",
             "--output",
-            &authorized_artifact_str,
+            &authorized_artifact_text,
         ],
     );
     assert!(
@@ -409,11 +409,11 @@ machine main() {{}}
         "BackingAcquisition::acquire(size)",
         "UnauthorizedAcquisition::acquire(size)",
     );
-    let unauth_artifact_path = std::env::temp_dir().join(format!(
+    let unauthorized_artifact_path = std::env::temp_dir().join(format!(
         "omega-erased-issuance-unauth-{}.psi",
         std::process::id()
     ));
-    let unauth_artifact_str = unauth_artifact_path.to_string_lossy().into_owned();
+    let unauthorized_artifact_text = unauthorized_artifact_path.to_string_lossy().into_owned();
     let (output, report) = program::invoke(
         &unauthorized,
         &[
@@ -422,32 +422,33 @@ machine main() {{}}
             "--machine",
             "use_authorized",
             "--output",
-            &unauth_artifact_str,
+            &unauthorized_artifact_text,
         ],
     );
     assert!(
         output.status.success(),
         "calling wrapper boundary UnauthorizedAcquisition::acquire should emit checked-result boundary: {report}"
     );
-    let unauth_bytes =
-        std::fs::read(&unauth_artifact_path).expect("read unauthorized Psi artifact");
-    let _ = std::fs::remove_file(&unauth_artifact_path);
-    let unauth_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&unauth_bytes)
-        .expect("unauthorized Psi artifact must decode");
-    let unauth_module = unauth_artifact.semantic_module();
-    let unauth_boundary = unauth_module
+    let unauthorized_bytes =
+        std::fs::read(&unauthorized_artifact_path).expect("read unauthorized Psi artifact");
+    let _ = std::fs::remove_file(&unauthorized_artifact_path);
+    let unauthorized_artifact =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&unauthorized_bytes)
+            .expect("unauthorized Psi artifact must decode");
+    let unauthorized_module = unauthorized_artifact.semantic_module();
+    let unauthorized_boundary = unauthorized_module
         .interfaces
         .boundary_machines
         .iter()
         .find(|boundary| {
-            unauth_module.identities.text(boundary.identity)
+            unauthorized_module.identities.text(boundary.identity)
                 == Some("UnauthorizedAcquisition::acquire")
         })
         .expect("UnauthorizedAcquisition::acquire boundary must be published");
     assert!(
-        unauth_boundary.requires_checked_result(
-            &unauth_module.types.structural_domains,
-            &unauth_module.types.scalar_qualifications.domains,
+        unauthorized_boundary.requires_checked_result(
+            &unauthorized_module.types.structural_domains,
+            &unauthorized_module.types.scalar_qualifications.domains,
         ),
         "unauthorized boundary UnauthorizedAcquisition::acquire MUST require a checked provider body and reject foreign/opaque issuance of Backed & Vacant"
     );

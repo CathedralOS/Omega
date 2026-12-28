@@ -1184,26 +1184,26 @@ impl<'a> Storage<'a> {
                     || (budget.initialization == Initialization::WholeArray
                         && resolved.single_place().is_none())
                 {
-                    let mut enters_block_param = false;
+                    let mut enters_block_parameter = false;
                     for root in resolved.region_roots() {
                         if let StructuralPlaceKind::BlockParameter { block: owner, .. } =
                             self.root_kind(root, concerns)?
                             && owner == block
                         {
-                            enters_block_param = true;
+                            enters_block_parameter = true;
                             break;
                         }
                     }
-                    if enters_block_param {
+                    if enters_block_parameter {
                         budget.add_supply(destination, Supply::Direct(Reached::Unestablished));
                         continue;
                     }
                     if block == self.graph.entry() {
                         let mut any_root = false;
-                        let mut all_readable_params = true;
+                        let mut all_readable_parameters = true;
                         for root in resolved.region_roots() {
                             any_root = true;
-                            let readable_param =
+                            let readable_parameter =
                                 matches!(
                                     self.root_kind(root, concerns)?,
                                     StructuralPlaceKind::Parameter { .. }
@@ -1212,12 +1212,12 @@ impl<'a> Storage<'a> {
                                         && parameter.access
                                             == terminal_psi::StructuralAccess::WriteOnlyBorrow
                                 });
-                            if !readable_param {
-                                all_readable_params = false;
+                            if !readable_parameter {
+                                all_readable_parameters = false;
                                 break;
                             }
                         }
-                        let supply = if any_root && all_readable_params {
+                        let supply = if any_root && all_readable_parameters {
                             Supply::Direct(Reached::Established(resolved.place.segments.len()))
                         } else {
                             Supply::Direct(Reached::Unestablished)

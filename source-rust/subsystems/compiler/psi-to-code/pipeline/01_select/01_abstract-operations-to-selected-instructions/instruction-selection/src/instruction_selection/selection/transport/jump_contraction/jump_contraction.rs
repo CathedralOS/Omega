@@ -218,15 +218,15 @@ fn prune_unreachable_blocks(
     let mut reachable_count = 1usize;
     while let Some(block_pos) = worklist.pop() {
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[block_pos].terminator) {
-            let dest_pos = slots
+            let destination_position = slots
                 .get(succ.block.0 as usize)
                 .map_or(NONE_SLOT, |slot| slot.id_to_pos);
-            if dest_pos != NONE_SLOT {
-                let dest_idx = dest_pos as usize;
-                if slots[dest_idx].flags & FLAG_REACHABLE == 0 {
-                    slots[dest_idx].flags |= FLAG_REACHABLE;
+            if destination_position != NONE_SLOT {
+                let destination_block_index = destination_position as usize;
+                if slots[destination_block_index].flags & FLAG_REACHABLE == 0 {
+                    slots[destination_block_index].flags |= FLAG_REACHABLE;
                     reachable_count += 1;
-                    worklist.push(dest_idx);
+                    worklist.push(destination_block_index);
                 }
             }
         }
@@ -1214,13 +1214,13 @@ fn has_live_structural_bindings(succ: &selected_instructions::SelectedSuccessor)
     })
 }
 
-fn jump_instruction_is_plain(inst: &SelectedInstruction, has_mem_access: &[bool]) -> bool {
-    inst.kind == SelectedInstructionKind::Jump
-        && inst.operands.is_empty()
-        && inst.clobbers.is_empty()
-        && !inst.provenance.has_any_obligations()
+fn jump_instruction_is_plain(instruction: &SelectedInstruction, has_mem_access: &[bool]) -> bool {
+    instruction.kind == SelectedInstructionKind::Jump
+        && instruction.operands.is_empty()
+        && instruction.clobbers.is_empty()
+        && !instruction.provenance.has_any_obligations()
         && !has_mem_access
-            .get(inst.id.0 as usize)
+            .get(instruction.id.0 as usize)
             .copied()
             .unwrap_or(false)
 }
@@ -1252,8 +1252,8 @@ fn rebuild_block_param_table(
         slot.block_param_offset = 0;
     }
     let mut total = 0usize;
-    for reg in virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+    for register in virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             let block_index = block.0 as usize;
             if block_index < block_slot_count {
                 slots[block_index + 1].block_param_offset =
@@ -1275,12 +1275,12 @@ fn rebuild_block_param_table(
         .iter()
         .map(|slot| slot.block_param_offset)
         .collect();
-    for reg in virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+    for register in virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             let block_index = block.0 as usize;
             if block_index < block_slot_count {
                 let write_pos = cursors[block_index] as usize;
-                vregs[write_pos] = reg.id;
+                vregs[write_pos] = register.id;
                 cursors[block_index] += 1;
             }
         }
@@ -1321,9 +1321,10 @@ fn block_has_terminator_settlement(
     {
         return false;
     }
-    let inst_len = block.instructions.len();
+    let instruction_length = block.instructions.len();
     function.boundary_settlements.iter().any(|settlement| {
-        settlement.block == block.id && (settlement.instruction_index as usize) >= inst_len
+        settlement.block == block.id
+            && (settlement.instruction_index as usize) >= instruction_length
     })
 }
 
@@ -1353,7 +1354,7 @@ fn can_fold_target(
     function: &SelectedFunction,
     target: FoldTarget<'_>,
     views: ContractionViews<'_>,
-    bound_params: &mut Vec<VirtualRegisterId>,
+    bound_parameters: &mut Vec<VirtualRegisterId>,
 ) -> bool {
     let FoldTarget {
         first_block,
@@ -1434,7 +1435,7 @@ fn can_fold_target(
 
     let mut has_live_binding = false;
     let mut first_binding_param_value = None;
-    bound_params.clear();
+    bound_parameters.clear();
     let check_inline = edge_to_b.bindings.len() <= 8;
     for binding in &edge_to_b.bindings {
         match binding.transport {
@@ -1455,7 +1456,8 @@ fn can_fold_target(
                     return false;
                 }
                 if check_inline
-                    && (bound_params.contains(&parameter) || bound_params.contains(&argument))
+                    && (bound_parameters.contains(&parameter)
+                        || bound_parameters.contains(&argument))
                 {
                     return false;
                 }
@@ -1463,19 +1465,19 @@ fn can_fold_target(
                     first_binding_param_value = Some(binding.semantic.parameter);
                 }
                 has_live_binding = true;
-                bound_params.push(parameter);
+                bound_parameters.push(parameter);
             }
             SelectedValueTransport::Unused => {}
         }
     }
     if !check_inline {
-        bound_params.sort_unstable();
-        if bound_params.windows(2).any(|pair| pair[0] == pair[1]) {
+        bound_parameters.sort_unstable();
+        if bound_parameters.windows(2).any(|pair| pair[0] == pair[1]) {
             return false;
         }
         for binding in &edge_to_b.bindings {
             if let SelectedValueTransport::Registers { argument, .. } = binding.transport
-                && bound_params.binary_search(&argument).is_ok()
+                && bound_parameters.binary_search(&argument).is_ok()
             {
                 return false;
             }
@@ -1492,18 +1494,18 @@ fn can_fold_target(
         &[]
     };
     if !b_params.is_empty() {
-        if bound_params.len() > 8 {
-            if !bound_params.is_sorted() {
-                bound_params.sort_unstable();
+        if bound_parameters.len() > 8 {
+            if !bound_parameters.is_sorted() {
+                bound_parameters.sort_unstable();
             }
             for &param_id in b_params {
-                if bound_params.binary_search(&param_id).is_err() {
+                if bound_parameters.binary_search(&param_id).is_err() {
                     return false;
                 }
             }
         } else {
             for &param_id in b_params {
-                if !bound_params.contains(&param_id) {
+                if !bound_parameters.contains(&param_id) {
                     return false;
                 }
             }
@@ -1624,9 +1626,9 @@ fn emit_binding_copies(
         provenance.edges.extend(source_edge);
         sort_dedup_provenance(&mut provenance);
 
-        let target_reg = &function.virtual_registers[parameter.0 as usize];
+        let target_register = &function.virtual_registers[parameter.0 as usize];
         let (kind, key) = copy_spec
-            .kind_and_key(target_reg.class, target_reg.scalar_type)
+            .kind_and_key(target_register.class, target_register.scalar_type)
             .ok_or_else(SelectedInstructionError::custody)?;
         copies.push(instruction(
             id,
@@ -1759,10 +1761,10 @@ fn shift_settlements(
     offset: u32,
     slots: &mut [ContractionBlockSlot],
 ) {
-    let from_idx = from.0 as usize;
+    let from_index = from.0 as usize;
     if function.boundary_settlements.is_empty()
         || !slots
-            .get(from_idx)
+            .get(from_index)
             .is_some_and(|slot| slot.flags & FLAG_HAS_SETTLEMENT != 0)
     {
         return;
@@ -1774,7 +1776,7 @@ fn shift_settlements(
             settlement.instruction_index += offset;
         }
     }
-    slots[from_idx].flags &= !FLAG_HAS_SETTLEMENT;
+    slots[from_index].flags &= !FLAG_HAS_SETTLEMENT;
     if let Some(slot) = slots.get_mut(to.0 as usize) {
         slot.flags |= FLAG_HAS_SETTLEMENT;
     }

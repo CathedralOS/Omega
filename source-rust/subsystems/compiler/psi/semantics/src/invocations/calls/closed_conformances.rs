@@ -1590,7 +1590,7 @@ mod tests {
     #[test]
     fn identity_package_resolves_single_owner_and_refuses_embedded_or_duplicate_owners() {
         let mut builder = terminal_psi::TerminalIdentityTableBuilder::default();
-        let pkg = builder.intern(&format!(
+        let package = builder.intern(&format!(
             "nominal(package-owner(32:{}),path(Widget))",
             "22".repeat(32)
         ));
@@ -1616,7 +1616,7 @@ mod tests {
         let table = builder.build();
 
         assert_eq!(
-            identity_package(&table, pkg),
+            identity_package(&table, package),
             Ok(semantic_vocabulary::PackageKeyIdentity::from_digest(
                 [0x22; 32]
             ))

@@ -4,8 +4,8 @@ use super::*;
 use crate::{PrimitiveJudgment, decide_primitive};
 use semantic_vocabulary::{PropositionContext, ScalarType};
 
-fn variable(ty: IntegerType, n: u64) -> ScalarTerm {
-    ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty))
+fn variable(value_type: IntegerType, n: u64) -> ScalarTerm {
+    ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(value_type))
 }
 
 #[test]
@@ -105,11 +105,13 @@ fn decision_matches_exhaustive_signed_and_unsigned_words() {
 
 #[test]
 fn unsupported_carriers_and_resource_limits_establish_nothing() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let x = variable(ty, 1);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let x = variable(integer_type, 1);
     let mut expression = x.clone();
     for n in 2..=8 {
-        expression = ScalarTerm::wrapping_integer_add(ty, expression, variable(ty, n)).unwrap();
+        expression =
+            ScalarTerm::wrapping_integer_add(integer_type, expression, variable(integer_type, n))
+                .unwrap();
     }
     let reflexive = Proposition::LessOrEqual(expression.clone(), expression);
     let implication = |premise, conclusion| Proposition::Implication {
@@ -137,7 +139,7 @@ fn unsupported_carriers_and_resource_limits_establish_nothing() {
         None
     );
     let wrong = variable(IntegerType::new(IntegerSign::Signed, 8).unwrap(), 1);
-    let sum = ScalarTerm::wrapping_integer_add(ty, x.clone(), x.clone()).unwrap();
+    let sum = ScalarTerm::wrapping_integer_add(integer_type, x.clone(), x.clone()).unwrap();
     assert_eq!(
         establishes(&implication(
             Proposition::Equal(x.clone(), wrong),

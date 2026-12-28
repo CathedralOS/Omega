@@ -126,8 +126,8 @@ public machine test_outgoing_operations_classification_and_entry_resolution()
             matches_suffix: true
         }
     ];
-    let exact_res: |outgoing_operations|::EntryResolutionResult = |outgoing_operations|::resolve_named_entry_single_pass(@exact_over_suffix[..], 3u64);
-    require_true(exact_res.status == |outgoing_operations|::ENTRY_MATCH_OK && exact_res.machine_identity == 20u64);
+    let exact_result: |outgoing_operations|::EntryResolutionResult = |outgoing_operations|::resolve_named_entry_single_pass(@exact_over_suffix[..], 3u64);
+    require_true(exact_result.status == |outgoing_operations|::ENTRY_MATCH_OK && exact_result.machine_identity == 20u64);
 
     let multiple_exact: [|outgoing_operations|::MachineNameMatchCandidate; 2] = [
         |outgoing_operations|::MachineNameMatchCandidate {
@@ -282,38 +282,39 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
     let pool: [u64; 4] = [0u64, 1u64, 1u64, 2u64];
     mutable stack: [u64; 8] = [77u64, 77u64, 77u64, 77u64, 77u64, 77u64, 77u64, 77u64];
     mutable visited: [u64; 8] = [88u64, 88u64, 88u64, 88u64, 88u64, 88u64, 88u64, 88u64];
-    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable output: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Single-leaf-parent fast path collects [1, 0] without touching stack or visited.
-    let second_value: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
+    let collect_service_closure_ids_result: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
         @services[..],
         @pool[..],
         1u64,
         @mutable stack[..],
         @mutable visited[..],
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         16u64
     );
-    require_true(second_value.ok && second_value.count == 2u64 && out[0u64] == 1u64 && out[1u64] == 0u64 && stack[0u64] == 77u64 && visited[0u64] == 88u64);
+    require_true(collect_service_closure_ids_result.ok && collect_service_closure_ids_result.count == 2u64 && output[0u64] == 1u64 && output[1u64] == 0u64
+        && stack[0u64] == 77u64 && visited[0u64] == 88u64);
 
     // Diamond closure from 3 collects all 4 unique services {3, 2, 1, 0}.
-    let r3: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
+    let service_closure_result: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
         @services[..],
         @pool[..],
         3u64,
         @mutable stack[..],
         @mutable visited[..],
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         32u64
     );
-    require_true(r3.ok && r3.count == 4u64);
-    let d3: u64 = |outgoing_operations|::sort_dedup_u64(@mutable out[..], r3.count);
-    require_true(d3 == 4u64 && out[0u64] == 0u64 && out[1u64] == 1u64 && out[2u64] == 2u64 && out[3u64] == 3u64);
+    require_true(service_closure_result.ok && service_closure_result.count == 4u64);
+    let sort_dedup_u64_result: u64 = |outgoing_operations|::sort_dedup_u64(@mutable output[..], service_closure_result.count);
+    require_true(sort_dedup_u64_result == 4u64 && output[0u64] == 0u64 && output[1u64] == 1u64 && output[2u64] == 2u64 && output[3u64] == 3u64);
 
     // Strictly ascending fast path preserves elements; sorted-with-dup compacts without sorting.
-    require_true(|outgoing_operations|::sort_dedup_u64(@mutable out[..], d3) == 4u64);
+    require_true(|outgoing_operations|::sort_dedup_u64(@mutable output[..], sort_dedup_u64_result) == 4u64);
     mutable dups: [u64; 4] = [1u64, 2u64, 2u64, 5u64];
     require_true(|outgoing_operations|::sort_dedup_u64(@mutable dups[..], 4u64) == 3u64);
     require_true(dups[0u64] == 1u64 && dups[1u64] == 2u64 && dups[2u64] == 5u64);
@@ -339,7 +340,7 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
         3u64,
         @mutable stack_small[..],
         @mutable visited[..],
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         32u64
     );
@@ -351,7 +352,7 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
         3u64,
         @mutable stack[..],
         @mutable visited[..],
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         2u64
     );
@@ -528,9 +529,9 @@ public machine test_verify_flag_bound_row_lockfile_consent()
         && verify_check.failing_index == 1u64);
 
     let selected_missing: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: |catalog|::PROFILE_MACOS_ARM64, selected: true, has_accepted_consent: false }];
-    let sel_res: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@selected_missing[..], false);
-    require_true(sel_res.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && sel_res.failing_target == |catalog|::PROFILE_MACOS_ARM64
-        && sel_res.failing_index == 0u64);
+    let selection_result: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@selected_missing[..], false);
+    require_true(selection_result.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && selection_result.failing_target == |catalog|::PROFILE_MACOS_ARM64
+        && selection_result.failing_index == 0u64);
 
     let invalid_target: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: 255u8, selected: false, has_accepted_consent: true }];
     require_true(|entrypoints|::check_bound_row_consents(@invalid_target[..], false).status == |checked_product|::CONSENT_ERR_INVALID_TARGET);

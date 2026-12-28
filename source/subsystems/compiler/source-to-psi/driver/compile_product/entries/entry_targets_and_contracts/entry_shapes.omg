@@ -163,24 +163,24 @@ public machine project_bound_entry_shape_into(
                         false -> {
                             let slot: |targets|::SourceEntrySlotDescriptor = slot_lookup.slot;
                             let needs_target_physical: bool8 = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
-                            let req_index: u64 = find_arrival_requirement(
+                            let requirement_index: u64 = find_arrival_requirement(
                                 requirements,
                                 slot.semantic_requirement_id,
                                 needs_target_physical,
                                 profile.target_name_id
                             );
-                            match req_index >= requirements.length {
+                            match requirement_index >= requirements.length {
                                 true -> ProjectedEntryShapeHeader { status: SHAPE_REQUIREMENT_MISSING, .. },
                                 false -> {
-                                    let requirement: ArrivalRequirementDescriptor = requirements[req_index];
-                                    let param_status: u8 = project_visible_parameters_into(
+                                    let requirement: ArrivalRequirementDescriptor = requirements[requirement_index];
+                                    let parameter_status: u8 = project_visible_parameters_into(
                                         visible_parameter_ordinals,
                                         requirement_parameter_symbols,
                                         out_ordinals,
                                         out_symbols
                                     );
-                                    match param_status != SHAPE_OK {
-                                        true -> ProjectedEntryShapeHeader { status: param_status, .. },
+                                    match parameter_status != SHAPE_OK {
+                                        true -> ProjectedEntryShapeHeader { status: parameter_status, .. },
                                         false ->
                                             ProjectedEntryShapeHeader {
                                                 status: SHAPE_OK,

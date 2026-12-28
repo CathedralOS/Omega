@@ -414,7 +414,7 @@ public machine validate_executed_workspace_selection_plan(
                                                         },
                                                     false -> {
                                                         let now_found: bool8 = found_selected || member.package_name_id == target_pkg_id;
-                                                        let next_idx: u64 = match member.package_name_id == target_pkg_id {
+                                                        let next_index: u64 = match member.package_name_id == target_pkg_id {
                                                             true -> member_index,
                                                             false -> selected_idx
                                                         };
@@ -427,7 +427,7 @@ public machine validate_executed_workspace_selection_plan(
                                                             members,
                                                             member_accounting.observed_bytes,
                                                             now_found,
-                                                            next_idx,
+                                                            next_index,
                                                             next_path,
                                                             root_hash,
                                                             member_index + 1u64

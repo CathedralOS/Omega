@@ -136,16 +136,16 @@ public machine leaf_equal(
 public machine hash_leaf(
     leaf: ScalarLeaf
 ) -> u64 {
-    let h0: u64 = mix_u64(14695981039346656037u64, leaf.kind);
-    let h1: u64 = mix_u64(
-        h0,
+    let first_hash_state: u64 = mix_u64(14695981039346656037u64, leaf.kind);
+    let second_hash_state: u64 = mix_u64(
+        first_hash_state,
         match leaf.is_integer {
             true -> 1u64,
             false -> 0u64
         }
     );
-    let h2: u64 = mix_u64(h1, leaf.payload);
-    mix_u64(h2, leaf.extra)
+    let third_hash_state: u64 = mix_u64(second_hash_state, leaf.payload);
+    mix_u64(third_hash_state, leaf.extra)
 }
 
 public machine exact_fact_hash_eligible(
@@ -168,10 +168,10 @@ public machine exact_fact_key(
     let outcome: KeyOrdinal = match exact_fact_hash_eligible(position) {
         false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: 0u64 },
         true -> {
-            let h0: u64 = mix_u64(14695981039346656037u64, position.kind);
-            let h1: u64 = mix_u64(h0, hash_leaf(position.left));
-            let h2: u64 = mix_u64(h1, hash_leaf(position.right));
-            KeyOrdinal { has_key: true, key: h2, ordinal: 0u64 }
+            let first_hash_state: u64 = mix_u64(14695981039346656037u64, position.kind);
+            let second_hash_state: u64 = mix_u64(first_hash_state, hash_leaf(position.left));
+            let third_hash_state: u64 = mix_u64(second_hash_state, hash_leaf(position.right));
+            KeyOrdinal { has_key: true, key: third_hash_state, ordinal: 0u64 }
         }
     };
     outcome
@@ -189,20 +189,20 @@ public machine implication_conclusion_key(
                 true -> {
                     let kl: u64 = hash_leaf(position.left);
                     let kr: u64 = hash_leaf(position.right);
-                    let lo: u64 = match kl <= kr {
+                    let lower_bound: u64 = match kl <= kr {
                         true -> kl,
                         false -> kr
                     };
-                    let hi: u64 = match kl <= kr {
+                    let upper_bound: u64 = match kl <= kr {
                         true -> kr,
                         false -> kl
                     };
-                    let h1: u64 = mix_u64(base, lo);
-                    mix_u64(h1, hi)
+                    let hash_state: u64 = mix_u64(base, lower_bound);
+                    mix_u64(hash_state, upper_bound)
                 },
                 false -> {
-                    let ek: KeyOrdinal = exact_fact_key(position);
-                    mix_u64(base, ek.key)
+                    let key_ordinal: KeyOrdinal = exact_fact_key(position);
+                    mix_u64(base, key_ordinal.key)
                 }
             }
     };
@@ -362,18 +362,18 @@ machine partition_lower(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match key_only_less(table[mid], has_key, key) {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match key_only_less(table[midpoint], has_key, key) {
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> partition_lower(table, next_lo, hi, limit, has_key, key),
                         false -> lo
                     }
                 },
                 false ->
-                    match mid - lo < hi - lo {
-                        true -> partition_lower(table, lo, mid, limit, has_key, key),
+                    match midpoint - lo < hi - lo {
+                        true -> partition_lower(table, lo, midpoint, limit, has_key, key),
                         false -> lo
                     }
             }
@@ -399,18 +399,18 @@ machine partition_upper(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match key_only_le(table[mid], has_key, key) {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match key_only_le(table[midpoint], has_key, key) {
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> partition_upper(table, next_lo, hi, limit, has_key, key),
                         false -> lo
                     }
                 },
                 false ->
-                    match mid - lo < hi - lo {
-                        true -> partition_upper(table, lo, mid, limit, has_key, key),
+                    match midpoint - lo < hi - lo {
+                        true -> partition_upper(table, lo, midpoint, limit, has_key, key),
                         false -> lo
                     }
             }
@@ -530,8 +530,12 @@ machine fill_exact_facts(
             let nid: u64 = fact_nodes[position];
             let entry: KeyOrdinal = match nid < nodes.length {
                 true -> {
-                    let ek: KeyOrdinal = exact_fact_key(nodes[nid]);
-                    KeyOrdinal { has_key: ek.has_key, key: ek.key, ordinal: position }
+                    let key_ordinal: KeyOrdinal = exact_fact_key(nodes[nid]);
+                    KeyOrdinal {
+                        has_key: key_ordinal.has_key,
+                        key: key_ordinal.key,
+                        ordinal: position
+                    }
                 },
                 false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: position }
             };
@@ -614,16 +618,16 @@ public machine exact_fact_find(
     let outcome: u64 = match table_len == 0u64 {
         true -> INVALID_U64,
         false -> {
-            let ek: KeyOrdinal = exact_fact_key(goal);
-            let state: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
-            match state < table_len && table[state].has_key == ek.has_key && table[state].key == ek.key {
+            let key_ordinal: KeyOrdinal = exact_fact_key(goal);
+            let state: u64 = partition_lower(table, 0u64, table_len, table_len, key_ordinal.has_key, key_ordinal.key);
+            match state < table_len && table[state].has_key == key_ordinal.has_key && table[state].key == key_ordinal.key {
                 false -> INVALID_U64,
                 true -> {
                     let next: u64 = state + 1u64;
-                    match next < table_len && table[next].has_key == ek.has_key && table[next].key == ek.key {
+                    match next < table_len && table[next].has_key == key_ordinal.has_key && table[next].key == key_ordinal.key {
                         false -> scan_exact_bucket(table, state, next, nodes, fact_nodes, goal),
                         true -> {
-                            let entry: u64 = partition_upper(table, next, table_len, table_len, ek.has_key, ek.key);
+                            let entry: u64 = partition_upper(table, next, table_len, table_len, key_ordinal.has_key, key_ordinal.key);
                             match state <= entry {
                                 true -> scan_exact_bucket(table, state, entry, nodes, fact_nodes, goal),
                                 false -> INVALID_U64
@@ -778,14 +782,15 @@ machine arm_bound_dir_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match state <= children.length {
-                                                true ->
-                                                    match left_bound <= children.length - state {
-                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
                                                 false ->
@@ -798,13 +803,13 @@ machine arm_bound_dir_loop(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(current);
-                                            let nl: bool8 = match db.present && db.value_id == target {
-                                                true -> has_lower || db.has_lower,
+                                            let direct_bound: DirectBound = direct_scalar_bound_value(current);
+                                            let nl: bool8 = match direct_bound.present && direct_bound.value_id == target {
+                                                true -> has_lower || direct_bound.has_lower,
                                                 false -> has_lower
                                             };
-                                            let nu: bool8 = match db.present && db.value_id == target {
-                                                true -> has_upper || db.has_upper,
+                                            let nu: bool8 = match direct_bound.present && direct_bound.value_id == target {
+                                                true -> has_upper || direct_bound.has_upper,
                                                 false -> has_upper
                                             };
                                             match nl && nu {
@@ -955,14 +960,15 @@ machine collect_arm0_candidates(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match state <= children.length {
-                                                true ->
-                                                    match left_bound <= children.length - state {
-                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     collect_arm0_candidates(
@@ -981,22 +987,22 @@ machine collect_arm0_candidates(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(current);
-                                            let next_cl: u64 = match db.present {
+                                            let direct_bound: DirectBound = direct_scalar_bound_value(current);
+                                            let next_cl: u64 = match direct_bound.present {
                                                 true -> {
-                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
+                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, direct_bound.value_id);
                                                     match slot_index < cand_len && slot_index < cand_lower.length && slot_index < cand_upper.length {
                                                         true -> {
-                                                            cand_lower[slot_index] = cand_lower[slot_index] || db.has_lower;
-                                                            cand_upper[slot_index] = cand_upper[slot_index] || db.has_upper;
+                                                            cand_lower[slot_index] = cand_lower[slot_index] || direct_bound.has_lower;
+                                                            cand_upper[slot_index] = cand_upper[slot_index] || direct_bound.has_upper;
                                                             cand_len
                                                         },
                                                         false ->
                                                             match cand_len < cands.length && cand_len < cand_lower.length && cand_len < cand_upper.length {
                                                                 true -> {
-                                                                    cands[cand_len] = db.value_id;
-                                                                    cand_lower[cand_len] = db.has_lower;
-                                                                    cand_upper[cand_len] = db.has_upper;
+                                                                    cands[cand_len] = direct_bound.value_id;
+                                                                    cand_lower[cand_len] = direct_bound.has_lower;
+                                                                    cand_upper[cand_len] = direct_bound.has_upper;
                                                                     cand_len + 1u64
                                                                 },
                                                                 false -> cand_len
@@ -1058,14 +1064,15 @@ machine scan_arm_candidates_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match state <= children.length {
-                                                true ->
-                                                    match left_bound <= children.length - state {
-                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     scan_arm_candidates_loop(
@@ -1084,14 +1091,14 @@ machine scan_arm_candidates_loop(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(current);
-                                            match db.present {
+                                            let direct_bound: DirectBound = direct_scalar_bound_value(current);
+                                            match direct_bound.present {
                                                 true -> {
-                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
+                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, direct_bound.value_id);
                                                     match slot_index < cand_len && slot_index < arm_lower.length && slot_index < arm_upper.length {
                                                         true -> {
-                                                            arm_lower[slot_index] = arm_lower[slot_index] || db.has_lower;
-                                                            arm_upper[slot_index] = arm_upper[slot_index] || db.has_upper;
+                                                            arm_lower[slot_index] = arm_lower[slot_index] || direct_bound.has_lower;
+                                                            arm_upper[slot_index] = arm_upper[slot_index] || direct_bound.has_upper;
                                                         },
                                                         false -> {}
                                                     };
@@ -1353,12 +1360,12 @@ public machine bound_facts_next(
         false -> 0u64
     };
     let local_valid: bool8 = has_local_range && l_start <= l_end && l_end <= by_value_facts.length;
-    let local_len: u64 = match local_valid {
+    let local_length: u64 = match local_valid {
         true -> l_end - l_start,
         false -> 0u64
     };
-    let has_local: bool8 = local_valid && cursor.value_position < local_len;
-    let local_val: u64 = match has_local {
+    let has_local: bool8 = local_valid && cursor.value_position < local_length;
+    let local_value: u64 = match has_local {
         true ->
             match l_start + cursor.value_position < by_value_facts.length {
                 true -> by_value_facts[l_start + cursor.value_position],
@@ -1367,23 +1374,23 @@ public machine bound_facts_next(
         false -> 0u64
     };
     let has_fb: bool8 = cursor.fallback_position < fallback_len;
-    let fb_val: u64 = match has_fb {
+    let fb_value: u64 = match has_fb {
         true -> fallback[cursor.fallback_position],
         false -> 0u64
     };
     let outcome: NextBoundResult = match has_local && has_fb {
         true -> {
-            let next_vp: u64 = match local_val <= fb_val {
+            let next_vp: u64 = match local_value <= fb_value {
                 true -> cursor.value_position + 1u64,
                 false -> cursor.value_position
             };
-            let next_fp: u64 = match fb_val <= local_val {
+            let next_fp: u64 = match fb_value <= local_value {
                 true -> cursor.fallback_position + 1u64,
                 false -> cursor.fallback_position
             };
-            let chosen: u64 = match local_val <= fb_val {
-                true -> local_val,
-                false -> fb_val
+            let chosen: u64 = match local_value <= fb_value {
+                true -> local_value,
+                false -> fb_value
             };
             NextBoundResult {
                 present: true,
@@ -1396,7 +1403,7 @@ public machine bound_facts_next(
                 true ->
                     NextBoundResult {
                         present: true,
-                        fact_index: local_val,
+                        fact_index: local_value,
                         cursor: BoundFactCursor {
                             value_position: cursor.value_position + 1u64,
                             fallback_position: cursor.fallback_position
@@ -1407,7 +1414,7 @@ public machine bound_facts_next(
                         true ->
                             NextBoundResult {
                                 present: true,
-                                fact_index: fb_val,
+                                fact_index: fb_value,
                                 cursor: BoundFactCursor {
                                     value_position: cursor.value_position,
                                     fallback_position: cursor.fallback_position + 1u64
@@ -1570,13 +1577,13 @@ machine count_value_fact_degrees(
     match pair_index >= pair_count {
         true -> {},
         false -> {
-            let vid: u64 = pairs[pair_index].value_id;
-            match vid < value_count && vid + 1u64 < offsets.length {
+            let value_id: u64 = pairs[pair_index].value_id;
+            match value_id < value_count && value_id + 1u64 < offsets.length {
                 true -> {
-                    let deg: u64 = offsets[vid + 1u64];
-                    match deg < 1048576u64 {
+                    let degree: u64 = offsets[value_id + 1u64];
+                    match degree < 1048576u64 {
                         true -> {
-                            offsets[vid + 1u64] = deg + 1u64;
+                            offsets[value_id + 1u64] = degree + 1u64;
                         },
                         false -> {}
                     };
@@ -1600,11 +1607,11 @@ machine prefix_sum_bound_offsets(
     let outcome: u64 = match slot_index >= value_count {
         true -> offsets[value_count],
         false -> {
-            let prev: u64 = offsets[slot_index];
-            let deg: u64 = offsets[slot_index + 1u64];
-            match prev <= 1048576u64 && deg <= 1048576u64 {
+            let previous: u64 = offsets[slot_index];
+            let degree: u64 = offsets[slot_index + 1u64];
+            match previous <= 1048576u64 && degree <= 1048576u64 {
                 true -> {
-                    offsets[slot_index + 1u64] = prev + deg;
+                    offsets[slot_index + 1u64] = previous + degree;
                 },
                 false -> {}
             };

@@ -13,14 +13,14 @@
 //   `review_context/`, `terminal_authority_policy/`: child authority subpackages.
 // - `authority.omg`: review orchestration and unified package entrypoints.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/target_profile.omg as tp;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
 use {provider_admission_external_mechanisms}/external_mechanisms.omg as ext_mech;
 use {provider_admission_host_import_policies}/host_import_policies.omg as host_pol;
 use {provider_admission_isolated_execution}/isolated_execution.omg as iso_exec;
 use {provider_admission_authority_review}/authority_review.omg as auth_rev;
-use {provider_admission_review_context}/review_context.omg as rev_ctx;
-use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
+use {provider_admission_review_context}/review_context.omg;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg;
 use receipts/mechanisms.omg as mech;
 use receipts/permission_policy_and_handle_release.omg as pphr;
 use receipts/receipt.omg as rcpt;
@@ -80,42 +80,47 @@ machine fail_review(
 // plan commitment and the committed physical terminal-authority policy.
 public machine admit_normalized_foreign_mechanism(
     policy_status: u64,
-    policy_rows: @[|tap|::PolicyRow],
+    policy_rows: @[|terminal_authority_policy|::PolicyRow],
     policy_row_count: u64,
-    mech_identity: |tap|::MechanismIdentity,
+    mech_identity: |terminal_authority_policy|::MechanismIdentity,
     validated_ok: u64,
     validated_matches_plan: u64,
     validated_commitment: u64
 ) -> ExternalMechanismAdmission {
-    let outcome: ExternalMechanismAdmission = match policy_status != |tap|::POLICY_OK {
+    let outcome: ExternalMechanismAdmission = match policy_status != |terminal_authority_policy|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
                 contract_commitment: 0u64
             },
         false ->
-            match mech_identity.kind != |tap|::MECH_NORMALIZED_FOREIGN {
+            match mech_identity.kind != |terminal_authority_policy|::MECH_NORMALIZED_FOREIGN {
                 true -> ExternalMechanismAdmission {
                         status: AUTHORITY_ERR_EXTERNAL_MECHANISM,
                         disposition_mask: 0u64,
                         contract_commitment: 0u64
                     },
                 false -> {
-                    let ext_res: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(
+                    let ext_result: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(
                         mech_identity.locator_digest,
                         validated_ok,
                         validated_matches_plan,
                         validated_commitment
                     );
-                    match ext_res.status != |ext_mech|::EM_OK {
+                    match ext_result.status != |ext_mech|::EM_OK {
                         true -> ExternalMechanismAdmission {
                                 status: AUTHORITY_ERR_EXTERNAL_MECHANISM,
                                 disposition_mask: 0u64,
                                 contract_commitment: 0u64
                             },
                         false -> {
-                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism_slice(policy_status, policy_rows, policy_row_count, mech_identity);
-                            match cls.status != |tap|::POLICY_OK {
+                            let cls: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_slice(
+                                policy_status,
+                                policy_rows,
+                                policy_row_count,
+                                mech_identity
+                            );
+                            match cls.status != |terminal_authority_policy|::POLICY_OK {
                                 true -> ExternalMechanismAdmission {
                                         status: AUTHORITY_ERR_UNCLASSIFIED,
                                         disposition_mask: 0u64,
@@ -125,7 +130,7 @@ public machine admit_normalized_foreign_mechanism(
                                     ExternalMechanismAdmission {
                                         status: AUTHORITY_OK,
                                         disposition_mask: cls.disposition_mask,
-                                        contract_commitment: ext_res.contract_commitment
+                                        contract_commitment: ext_result.contract_commitment
                                     }
                             }
                         }
@@ -142,11 +147,11 @@ public machine admit_linux_direct_syscall_mechanism(
     is_arm64: bool8,
     syscall_number: u32,
     policy_status: u64,
-    policy_rows: @[|tap|::PolicyRow],
+    policy_rows: @[|terminal_authority_policy|::PolicyRow],
     policy_row_count: u64,
-    mech_identity: |tap|::MechanismIdentity
+    mech_identity: |terminal_authority_policy|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
-    let outcome: ExternalMechanismAdmission = match policy_status != |tap|::POLICY_OK {
+    let outcome: ExternalMechanismAdmission = match policy_status != |terminal_authority_policy|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
@@ -154,10 +159,10 @@ public machine admit_linux_direct_syscall_mechanism(
             },
         false -> {
             let expected_target: u64 = match is_arm64 {
-                true -> |tap|::TARGET_LINUX_ARM64,
-                false -> |tap|::TARGET_LINUX_X64
+                true -> |terminal_authority_policy|::TARGET_LINUX_ARM64,
+                false -> |terminal_authority_policy|::TARGET_LINUX_X64
             };
-            match mech_identity.kind != |tap|::MECH_SYSCALL || mech_identity.target != expected_target {
+            match mech_identity.kind != |terminal_authority_policy|::MECH_SYSCALL || mech_identity.target != expected_target {
                 true -> ExternalMechanismAdmission {
                         status: AUTHORITY_ERR_HOST_IMPORT_DENIED,
                         disposition_mask: 0u64,
@@ -172,8 +177,13 @@ public machine admit_linux_direct_syscall_mechanism(
                                 contract_commitment: 0u64
                             },
                         false -> {
-                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism_slice(policy_status, policy_rows, policy_row_count, mech_identity);
-                            match cls.status != |tap|::POLICY_OK {
+                            let cls: |terminal_authority_policy|::ClassificationResult = |terminal_authority_policy|::classify_mechanism_slice(
+                                policy_status,
+                                policy_rows,
+                                policy_row_count,
+                                mech_identity
+                            );
+                            match cls.status != |terminal_authority_policy|::POLICY_OK {
                                 true -> ExternalMechanismAdmission {
                                         status: AUTHORITY_ERR_UNCLASSIFIED,
                                         disposition_mask: 0u64,
@@ -210,14 +220,14 @@ public machine admit_checked_physical_sites(
     sites_scratch: @mutable [|auth_rev|::CheckedSiteRecord]
 ) -> CheckedPhysicalAdmission {
     let port_ok: bool8 = !has_port_write || |auth_rev|::validate_port_write_target(arch);
-    let reg_ok: bool8 = !has_register_op || |auth_rev|::validate_register_operation_target(
+    let register_ok: bool8 = !has_register_op || |auth_rev|::validate_register_operation_target(
         target_profile,
         arch,
         register_op_kind,
         register_has_service,
         register_requires_service
     ) == |auth_rev|::REG_VALID_OK;
-    let outcome: CheckedPhysicalAdmission = match !port_ok || !reg_ok {
+    let outcome: CheckedPhysicalAdmission = match !port_ok || !register_ok {
         true -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
         false -> {
             let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites_indexed_into(sites, site_count, sites_scratch);
@@ -238,8 +248,8 @@ public machine admit_checked_physical_sites(
 // 5. `receipt::review_closure_leaves` (canonical BLAKE3 receipt authentication)
 // 6. Optional `isolated_execution::check_isolated_execution_grant` + interrupt-scope guard
 public machine review_terminal_authority_closure(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    context_header: |rev_ctx|::ReviewContextHeader,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    context_header: |review_context|::ReviewContextHeader,
     permission_custody_rows: @[|pphr|::PermissionRow],
     permission_custody_scratch: @mutable [|pphr|::PermissionRow],
     checked_sites: @mutable [|auth_rev|::CheckedSiteRecord],
@@ -247,7 +257,7 @@ public machine review_terminal_authority_closure(
     checked_sites_scratch: @mutable [|auth_rev|::CheckedSiteRecord],
     physical_policy_status: u64,
     terminal_artifact_identity: [u8; 32],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     selected_closure_digest: [u8; 32],
     physical_policy_identity: |rcpt|::TerminalAuthorityPolicyIdentity,
     permission_policy: |rcpt|::OptPermissionPolicy,
@@ -263,7 +273,7 @@ public machine review_terminal_authority_closure(
     scoped_imports: @[|iso_exec|::ScopedImportEntry],
     scoped_import_count: u64
 ) -> AuthorityClosureReviewResult {
-    let outcome: AuthorityClosureReviewResult = match context_header.status != |rev_ctx|::RC_OK {
+    let outcome: AuthorityClosureReviewResult = match context_header.status != |review_context|::RC_OK {
         true -> fail_review(AUTHORITY_ERR_CONTEXT, context_header.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
         false -> {
             let custody_rc: u8 = |pphr|::validate_package_permission_custody_indexed_into(permission_custody_rows, permission_custody_scratch);
@@ -278,10 +288,10 @@ public machine review_terminal_authority_closure(
                     match !dedup.ok {
                         true -> fail_review(AUTHORITY_ERR_CHECKED_SITES, context_header.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                         false ->
-                            match physical_policy_status != |tap|::POLICY_OK {
+                            match physical_policy_status != |terminal_authority_policy|::POLICY_OK {
                                 true -> fail_review(AUTHORITY_ERR_POLICY, context_header.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                                 false -> {
-                                    let rcpt_res: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+                                    let rcpt_result: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
                                         enc,
                                         terminal_artifact_identity,
                                         target,
@@ -293,9 +303,15 @@ public machine review_terminal_authority_closure(
                                         identity_text,
                                         intrinsic_pool
                                     );
-                                    match rcpt_res.error != |rcpt|::REVIEW_ERR_OK {
+                                    match rcpt_result.error != |rcpt|::REVIEW_ERR_OK {
                                         true ->
-                                            fail_review(AUTHORITY_ERR_RECEIPT, context_header.status, rcpt_res.error, rcpt_res.missing_class, |iso_exec|::IE_OK),
+                                            fail_review(
+                                                AUTHORITY_ERR_RECEIPT,
+                                                context_header.status,
+                                                rcpt_result.error,
+                                                rcpt_result.missing_class,
+                                                |iso_exec|::IE_OK
+                                            ),
                                         false ->
                                             match !enforce_isolated_grant {
                                                 true ->
@@ -306,7 +322,7 @@ public machine review_terminal_authority_closure(
                                                         receipt_missing_class: 0u8,
                                                         isolated_status: |iso_exec|::IE_OK,
                                                         unique_checked_sites: dedup.count,
-                                                        receipt_identity: rcpt_res.identity
+                                                        receipt_identity: rcpt_result.identity
                                                     },
                                                 false ->
                                                     match !|auth_rev|::check_isolated_interrupt_scopes(installed_interrupt_scopes) {
@@ -344,7 +360,7 @@ public machine review_terminal_authority_closure(
                                                                         receipt_missing_class: 0u8,
                                                                         isolated_status: |iso_exec|::IE_OK,
                                                                         unique_checked_sites: dedup.count,
-                                                                        receipt_identity: rcpt_res.identity
+                                                                        receipt_identity: rcpt_result.identity
                                                                     }
                                                             }
                                                         }
@@ -365,9 +381,9 @@ public machine authority_admit_linux_direct_syscall_mechanism(
     is_arm64: bool8,
     syscall_number: u32,
     policy_status: u64,
-    policy_rows: @[|tap|::PolicyRow],
+    policy_rows: @[|terminal_authority_policy|::PolicyRow],
     policy_row_count: u64,
-    mech_identity: |tap|::MechanismIdentity
+    mech_identity: |terminal_authority_policy|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
     admit_linux_direct_syscall_mechanism(is_arm64, syscall_number, policy_status, policy_rows, policy_row_count, mech_identity)
 }
@@ -400,7 +416,7 @@ public machine authority_compare_mechanism_identities_slices(
 }
 
 public machine authority_encode_mechanism_to_digest_slices(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     header: |mech|::TerminalMechanismHeader,
     intrinsic_bytes: @[u8]
 ) -> bool8 {

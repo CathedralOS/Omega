@@ -1,6 +1,6 @@
 // Resolve selected indexed memory before allocation. Only the target encoder
 // can decide which of these scales and displacements it can encode.
-use instructions/instruction_introspection.omg as ii;
+use instructions/instruction_introspection.omg;
 
 public data IndexedMemory [copy] {
     present: bool8;
@@ -18,18 +18,18 @@ public machine scalar_width(
 }
 
 public machine indexed_memory(
-    desc: |ii|::SelectedInstructionKindDesc
+    desc: |instruction_introspection|::SelectedInstructionKindDesc
 ) -> IndexedMemory {
     let target: u16 = desc.tag;
     let outcome: IndexedMemory = match {
-        target == |ii|::SIK_LOAD8_INDEXED -> natural(1),
-        target == |ii|::SIK_LOAD16_INDEXED -> natural(2),
-        target == |ii|::SIK_LOAD32_INDEXED -> natural(4),
-        target == |ii|::SIK_LOAD64_INDEXED -> natural(8),
-        (target == |ii|::SIK_LOAD_INDEXED || target == |ii|::SIK_STORE_INDEXED) && scalar_width(desc.byte_size) && scalar_width(desc.scale) && (!desc.signed || (target == |ii|::SIK_LOAD_INDEXED && desc.byte_size != 8)) ->
+        target == |instruction_introspection|::SIK_LOAD8_INDEXED -> natural(1),
+        target == |instruction_introspection|::SIK_LOAD16_INDEXED -> natural(2),
+        target == |instruction_introspection|::SIK_LOAD32_INDEXED -> natural(4),
+        target == |instruction_introspection|::SIK_LOAD64_INDEXED -> natural(8),
+        (target == |instruction_introspection|::SIK_LOAD_INDEXED || target == |instruction_introspection|::SIK_STORE_INDEXED) && scalar_width(desc.byte_size) && scalar_width(desc.scale) && (!desc.signed || (target == |instruction_introspection|::SIK_LOAD_INDEXED && desc.byte_size != 8)) ->
             IndexedMemory {
                 present: true,
-                store: target == |ii|::SIK_STORE_INDEXED,
+                store: target == |instruction_introspection|::SIK_STORE_INDEXED,
                 byte_offset: desc.displacement,
                 byte_size: desc.byte_size,
                 scale: desc.scale,

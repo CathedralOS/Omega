@@ -167,11 +167,11 @@ machine lexical_walk_loop(
     let outcome: SymbolLookup = match remaining == 0u64 {
         true -> lookup_not_found(),
         false -> {
-            let scope_idx: u64 = scope as u64;
-            match scope_idx < rows.length {
+            let scope_index: u64 = scope as u64;
+            match scope_index < rows.length {
                 false -> lookup_not_found(),
                 true -> {
-                    let scope_row: LexicalSymbolRow = rows[scope_idx];
+                    let scope_row: LexicalSymbolRow = rows[scope_index];
                     match scope_row.kind == KIND_MACHINE {
                         false -> lookup_not_found(),
                         true -> {
@@ -403,13 +403,13 @@ public machine select_ordinary_top_level(
     let outcome: SymbolLookup = match byte_length == 0u64 {
         true -> lookup_not_found(),
         false -> {
-            let same_src: SymbolLookup = find_same_source_loop(candidates, byte_length, reference_source, 0u64);
-            match same_src.tag == LOOKUP_NOT_FOUND {
-                false -> same_src,
+            let same_source: SymbolLookup = find_same_source_loop(candidates, byte_length, reference_source, 0u64);
+            match same_source.tag == LOOKUP_NOT_FOUND {
+                false -> same_source,
                 true -> {
-                    let same_inst: SymbolLookup = find_same_instance_loop(candidates, byte_length, 0u64);
-                    match same_inst.tag == LOOKUP_NOT_FOUND {
-                        false -> same_inst,
+                    let same_instance: SymbolLookup = find_same_instance_loop(candidates, byte_length, 0u64);
+                    match same_instance.tag == LOOKUP_NOT_FOUND {
+                        false -> same_instance,
                         true -> lookup_unique(candidates[0u64].symbol)
                     }
                 }

@@ -4,17 +4,17 @@
 // - `identity.omg`             — dependency identifier validation and naming rules
 // - `rendering_and_layout.omg` — dependency declaration formatting and layout edits
 
-use identity.omg as id;
-use rendering_and_layout.omg as rl;
+use identity.omg;
+use rendering_and_layout.omg;
 
 public machine declarations_edit_is_snake_case(
     bytes: @[u8]
 ) -> bool8 {
-    |id|::is_snake_case(bytes)
+    |identity|::is_snake_case(bytes)
 }
 
 public machine declarations_edit_source_digest(
     source: @[u8]
 ) -> [u8; 32] {
-    |rl|::source_digest(source)
+    |rendering_and_layout|::source_digest(source)
 }

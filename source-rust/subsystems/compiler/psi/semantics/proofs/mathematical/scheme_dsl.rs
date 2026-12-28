@@ -74,19 +74,19 @@ impl SyntaxArena {
             domains.push(self.build(arena, &mut scope, domain));
             scope.push(name);
         }
-        let mut ty = self.build(arena, &mut scope, statement);
+        let mut type_term = self.build(arena, &mut scope, statement);
         let mut proof = self.build(arena, &mut scope, body);
         for &domain in domains.iter().rev() {
-            ty = arena.insert(Term::Pi {
+            type_term = arena.insert(Term::Pi {
                 domain,
-                codomain: ty,
+                codomain: type_term,
             });
             proof = arena.insert(Term::Lambda {
                 domain,
                 body: proof,
             });
         }
-        Declaration::definition(level_arity, ty, proof)
+        Declaration::definition(level_arity, type_term, proof)
     }
 
     pub(crate) fn assume(
@@ -308,12 +308,12 @@ impl SyntaxArena {
         self.push(SyntaxNode::Snd(pair))
     }
 
-    pub fn id(&mut self, ty: Syntax, left: Syntax, right: Syntax) -> Syntax {
-        self.push(SyntaxNode::Id(ty, left, right))
+    pub fn id(&mut self, type_term: Syntax, left: Syntax, right: Syntax) -> Syntax {
+        self.push(SyntaxNode::Id(type_term, left, right))
     }
 
-    pub(crate) fn refl(&mut self, ty: Syntax, value: Syntax) -> Syntax {
-        self.push(SyntaxNode::Refl(ty, value))
+    pub(crate) fn refl(&mut self, type_term: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::Refl(type_term, value))
     }
 
     pub(crate) fn jelim(
@@ -326,20 +326,20 @@ impl SyntaxArena {
         self.push(SyntaxNode::IdElim(motive, base, endpoint, proof))
     }
 
-    pub(crate) fn squash(&mut self, ty: Syntax) -> Syntax {
-        self.push(SyntaxNode::Squash(ty))
+    pub(crate) fn squash(&mut self, type_term: Syntax) -> Syntax {
+        self.push(SyntaxNode::Squash(type_term))
     }
 
-    pub(crate) fn squash_intro(&mut self, ty: Syntax, value: Syntax) -> Syntax {
-        self.push(SyntaxNode::SquashIntro(ty, value))
+    pub(crate) fn squash_intro(&mut self, type_term: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::SquashIntro(type_term, value))
     }
 
-    pub(crate) fn boxed(&mut self, ty: Syntax) -> Syntax {
-        self.push(SyntaxNode::Boxed(ty))
+    pub(crate) fn boxed(&mut self, type_term: Syntax) -> Syntax {
+        self.push(SyntaxNode::Boxed(type_term))
     }
 
-    pub(crate) fn box_intro(&mut self, ty: Syntax, value: Syntax) -> Syntax {
-        self.push(SyntaxNode::BoxIntro(ty, value))
+    pub(crate) fn box_intro(&mut self, type_term: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::BoxIntro(type_term, value))
     }
 
     pub(crate) fn box_elim(&mut self, motive: Syntax, body: Syntax, scrutinee: Syntax) -> Syntax {

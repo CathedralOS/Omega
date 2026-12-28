@@ -43,9 +43,9 @@ fn predicate_domain(arena: &mut TermArena) -> TermHandle {
 /// `subset[l] P` — the subset type `Σ(x:U32). Box (P x)` instantiated at
 /// level `l` and applied to a `P` term. Declarations at arity 1 pass
 /// `Parameter(0)`; arity-0 judgments pass `Constant(0)`.
-fn subset_applied(arena: &mut TermArena, level: Level, p: TermHandle) -> TermHandle {
+fn subset_applied(arena: &mut TermArena, level: Level, term_handle: TermHandle) -> TermHandle {
     let subset = constant(arena, SUBSET, vec![level]);
-    apply(arena, subset, p)
+    apply(arena, subset, term_handle)
 }
 
 fn u32_declaration(arena: &mut TermArena) -> Declaration {
@@ -338,9 +338,9 @@ fn squashed_existence_composes_through_a_hypothesis_without_choice() {
     // `transfer`'s statement and body name no constants at all — it is
     // proved from `unsq`/`unbox` alone, so its assumption closure is
     // exactly empty: squashed existence composes with no choice axiom.
-    let transfer_ty = signature.declarations()[TRANSFER as usize].ty;
+    let transfer_type = signature.declarations()[TRANSFER as usize].ty;
     let transfer_body = signature.declarations()[TRANSFER as usize].body.unwrap();
-    let closure = judgment_assumption_closure(&arena, &signature, &[transfer_ty, transfer_body]);
+    let closure = judgment_assumption_closure(&arena, &signature, &[transfer_type, transfer_body]);
     assert!(
         closure.is_empty(),
         "the proved composition commits to no assumption — choice is unnecessary"

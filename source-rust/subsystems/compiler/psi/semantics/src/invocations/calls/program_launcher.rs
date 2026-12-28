@@ -75,16 +75,16 @@ fn is_u32_scalar(scalar: ScalarType) -> bool {
         .is_ok_and(|u32_ty| scalar == ScalarType::Integer(u32_ty))
 }
 
-fn is_shared_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+fn is_shared_byte_view(module: &TerminalModule, type_id: StructuralTypeId) -> bool {
     matches!(
-        module.structural_type(ty).map(|decl| &decl.shape),
+        module.structural_type(type_id).map(|decl| &decl.shape),
         Some(StructuralTypeShape::ByteSequence(carrier)) if carrier.is_shared_readable_view()
     )
 }
 
-fn is_mutable_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+fn is_mutable_byte_view(module: &TerminalModule, type_id: StructuralTypeId) -> bool {
     matches!(
-        module.structural_type(ty).map(|decl| &decl.shape),
+        module.structural_type(type_id).map(|decl| &decl.shape),
         Some(StructuralTypeShape::ByteSequence(
             ByteSequenceCarrier::BorrowedView {
                 access: None | Some(StructuralAccess::MutableBorrow),
@@ -93,8 +93,8 @@ fn is_mutable_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
     )
 }
 
-fn is_byte_view_slice(module: &TerminalModule, ty: StructuralTypeId) -> bool {
-    let Some(decl) = module.structural_type(ty) else {
+fn is_byte_view_slice(module: &TerminalModule, type_id: StructuralTypeId) -> bool {
+    let Some(decl) = module.structural_type(type_id) else {
         return false;
     };
     let StructuralTypeShape::ElementView { element, access } = decl.shape else {
@@ -105,8 +105,8 @@ fn is_byte_view_slice(module: &TerminalModule, ty: StructuralTypeId) -> bool {
 }
 
 fn match_run_result(module: &TerminalModule, id: StructuralTypeId) -> Option<RunResultShape> {
-    let decl = module.structural_type(id)?;
-    let StructuralTypeShape::Sum { cases } = &decl.shape else {
+    let declaration = module.structural_type(id)?;
+    let StructuralTypeShape::Sum { cases } = &declaration.shape else {
         return None;
     };
     if cases.len() != 5 {
@@ -160,8 +160,8 @@ fn match_captured_run_result(
     module: &TerminalModule,
     id: StructuralTypeId,
 ) -> Option<CapturedRunResultShape> {
-    let decl = module.structural_type(id)?;
-    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+    let declaration = module.structural_type(id)?;
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return None;
     };
     if fields.len() != 8 {

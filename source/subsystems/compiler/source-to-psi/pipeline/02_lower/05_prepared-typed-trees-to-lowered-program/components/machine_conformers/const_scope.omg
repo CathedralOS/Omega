@@ -296,7 +296,7 @@ public machine emit_const_bindings_loop(
     terminates by binders.length - index
     ensures result.binding_count <= out.length
 {
-    let max_u64: u64 = 18446744073709551615u64;
+    let maximum_u64: u64 = 18446744073709551615u64;
     let outcome: ConstPrepareResult = match index >= binders.length {
         true -> ConstPrepareResult {
                 status: CS_OK,
@@ -309,7 +309,7 @@ public machine emit_const_bindings_loop(
             match !right.is_declared {
                 true -> emit_const_bindings_loop(binders, index + 1u64, next_val_id, out, out_count),
                 false ->
-                    match next_val_id == max_u64 {
+                    match next_val_id == maximum_u64 {
                         true ->
                             ConstPrepareResult {
                                 status: CS_FOREIGN,
@@ -372,12 +372,12 @@ public machine prepare_const_scope(
             match outcome.status != CS_OK {
                 true -> outcome,
                 false -> {
-                    let res_extra: u64 = match has_declared_result {
+                    let result_extra: u64 = match has_declared_result {
                         true -> 1u64,
                         false -> 0u64
                     };
-                    let max_u64: u64 = 18446744073709551615u64;
-                    match extra_scalar_binders > max_u64 - outcome.total_value_ids {
+                    let maximum_u64: u64 = 18446744073709551615u64;
+                    match extra_scalar_binders > maximum_u64 - outcome.total_value_ids {
                         true ->
                             ConstPrepareResult {
                                 status: CS_FOREIGN,
@@ -387,7 +387,7 @@ public machine prepare_const_scope(
                             },
                         false -> {
                             let with_extra: u64 = outcome.total_value_ids + extra_scalar_binders;
-                            match res_extra > max_u64 - with_extra {
+                            match result_extra > maximum_u64 - with_extra {
                                 true ->
                                     ConstPrepareResult {
                                         status: CS_FOREIGN,
@@ -399,7 +399,7 @@ public machine prepare_const_scope(
                                     ConstPrepareResult {
                                         status: CS_OK,
                                         binding_count: outcome.binding_count,
-                                        total_value_ids: with_extra + res_extra,
+                                        total_value_ids: with_extra + result_extra,
                                         needs_source_scope_clone: outcome.binding_count > 0u64 || record_binder_count > 0u64
                                     }
                             }
@@ -427,8 +427,8 @@ public machine find_eq_by_symbol_loop(
     let outcome: u64 = match index >= rigid_count {
         true -> rigid_count,
         false -> {
-            let eq_idx: u64 = rigid_indices[index];
-            match eq_idx < eqs.length && eqs[eq_idx].param_symbol == sym {
+            let equal_index: u64 = rigid_indices[index];
+            match equal_index < eqs.length && eqs[equal_index].param_symbol == sym {
                 true -> index,
                 false -> find_eq_by_symbol_loop(eqs, rigid_indices, rigid_count, sym, index + 1u64)
             }
@@ -451,14 +451,14 @@ public machine collect_rigid_equations_loop(
     let outcome: TopoResult = match index >= eqs.length {
         true -> TopoResult { status: CS_OK, order_count: rigid_count },
         false -> {
-            let eq: TypeEquationRow = eqs[index];
-            match !eq.param_valid || !eq.param_in_scope || !eq.def_valid {
+            let type_equation_row: TypeEquationRow = eqs[index];
+            match !type_equation_row.param_valid || !type_equation_row.param_in_scope || !type_equation_row.def_valid {
                 true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                 false ->
-                    match !eq.param_is_rigid {
+                    match !type_equation_row.param_is_rigid {
                         true -> collect_rigid_equations_loop(eqs, index + 1u64, rigid_indices, rigid_count),
                         false ->
-                            match find_eq_by_symbol_loop(eqs, @rigid_indices[..], rigid_count, eq.param_symbol, 0u64) < rigid_count {
+                            match find_eq_by_symbol_loop(eqs, @rigid_indices[..], rigid_count, type_equation_row.param_symbol, 0u64) < rigid_count {
                                 true -> TopoResult { status: CS_REJECTED, order_count: 0u64 },
                                 false ->
                                     match rigid_count >= rigid_indices.length {
@@ -503,8 +503,8 @@ public machine push_dep_nodes_checked(
     let outcome: PushDepResult = match current >= end {
         true -> PushDepResult { ok: true, sp: sp },
         false -> {
-            let sym: u64 = dep_pool[current];
-            let target: u64 = find_eq_by_symbol_loop(eqs, rigid_indices, rigid_count, sym, 0u64);
+            let symbol_id: u64 = dep_pool[current];
+            let target: u64 = find_eq_by_symbol_loop(eqs, rigid_indices, rigid_count, symbol_id, 0u64);
             match target < rigid_count {
                 false -> push_dep_nodes_checked(eqs, dep_pool, rigid_indices, rigid_count, current + 1u64, end, stack_node, stack_fin, sp),
                 true ->
@@ -624,13 +624,13 @@ public machine topo_dfs_loop(
                                                     states[node] = 1u64;
                                                     stack_node[top] = node;
                                                     stack_fin[top] = true;
-                                                    let eq_idx: u64 = rigid_indices[node];
-                                                    match eq_idx >= eqs.length {
+                                                    let equal_index: u64 = rigid_indices[node];
+                                                    match equal_index >= eqs.length {
                                                         true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                                                         false -> {
-                                                            let eq: TypeEquationRow = eqs[eq_idx];
-                                                            let dependency_start: u64 = eq.dep_start;
-                                                            let dependency_count: u64 = eq.dep_len;
+                                                            let type_equation_row: TypeEquationRow = eqs[equal_index];
+                                                            let dependency_start: u64 = type_equation_row.dep_start;
+                                                            let dependency_count: u64 = type_equation_row.dep_len;
                                                             match dependency_start > dep_pool.length || dependency_count > dep_pool.length - dependency_start {
                                                                 true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                                                                 false -> {

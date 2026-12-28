@@ -11,31 +11,31 @@ pub(crate) struct ReferencedRegisters(Vec<u64>);
 
 impl ReferencedRegisters {
     #[inline]
-    fn insert(&mut self, reg: VirtualRegisterId) {
-        let word = (reg.0 as usize) >> 6;
+    fn insert(&mut self, virtual_register_id: VirtualRegisterId) {
+        let word = (virtual_register_id.0 as usize) >> 6;
         if word >= self.0.len() {
             self.0.resize(word + 1, 0);
         }
-        self.0[word] |= 1u64 << (reg.0 & 63);
+        self.0[word] |= 1u64 << (virtual_register_id.0 & 63);
     }
 
     #[inline]
-    pub(crate) fn contains(&self, reg: VirtualRegisterId) -> bool {
-        let word = (reg.0 as usize) >> 6;
+    pub(crate) fn contains(&self, virtual_register_id: VirtualRegisterId) -> bool {
+        let word = (virtual_register_id.0 as usize) >> 6;
         self.0
             .get(word)
-            .is_some_and(|&bits| (bits & (1u64 << (reg.0 & 63))) != 0)
+            .is_some_and(|&bits| (bits & (1u64 << (virtual_register_id.0 & 63))) != 0)
     }
 }
 
 pub(crate) fn referenced_in_relations(ranges: &FunctionLiveRanges) -> ReferencedRegisters {
-    let max_reg = ranges
+    let max_register = ranges
         .virtual_registers
         .iter()
         .map(|range| range.virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut referenced = ReferencedRegisters(vec![0u64; (max_reg >> 6) + 1]);
+    let mut referenced = ReferencedRegisters(vec![0u64; (max_register >> 6) + 1]);
     for tie in &ranges.tied_pairs {
         referenced.insert(tie.use_virtual_register);
         referenced.insert(tie.def_virtual_register);

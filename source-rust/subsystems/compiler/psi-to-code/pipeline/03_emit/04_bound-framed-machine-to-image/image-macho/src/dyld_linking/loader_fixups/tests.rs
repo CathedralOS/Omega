@@ -101,9 +101,9 @@ fn bind_stream_rejects_noncanonical_malformed_and_oob_uleb_ordinals() {
     let mut cursor = 32usize;
     let mut bind_offset = None;
     for _ in 0..command_count {
-        let cmd = read_u32(&output.bytes, cursor);
+        let command = read_u32(&output.bytes, cursor);
         let cmdsize = read_u32(&output.bytes, cursor + 4) as usize;
-        if cmd == 0x8000_0022 {
+        if command == 0x8000_0022 {
             bind_offset = Some(read_u32(&output.bytes, cursor + 16) as usize);
         }
         cursor += cmdsize;
@@ -113,9 +113,9 @@ fn bind_stream_rejects_noncanonical_malformed_and_oob_uleb_ordinals() {
         let mut end_cursor = 32usize;
         let mut size = 0usize;
         for _ in 0..command_count {
-            let cmd = read_u32(&output.bytes, end_cursor);
+            let command = read_u32(&output.bytes, end_cursor);
             let cmdsize = read_u32(&output.bytes, end_cursor + 4) as usize;
-            if cmd == 0x8000_0022 {
+            if command == 0x8000_0022 {
                 size = read_u32(&output.bytes, end_cursor + 20) as usize;
             }
             end_cursor += cmdsize;

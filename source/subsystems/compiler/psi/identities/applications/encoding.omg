@@ -76,17 +76,17 @@ public machine atom(
         requires offset <= value.length
         terminates by value.length - offset
     {
-        let out_pos: u64 = writer.length;
+        let output_position: u64 = writer.length;
         match offset < value.length && writer.ok {
             true ->
-                match value.length >= 8u64 && offset <= value.length - 8u64 && out_pos <= output.length && output.length - out_pos >= 8u64 {
+                match value.length >= 8u64 && offset <= value.length - 8u64 && output_position <= output.length && output.length - output_position >= 8u64 {
                     true -> {
                         let word: u64 = |byte_obs|::load_u64_le(value, offset);
                         let hit: u64 = has_zero_byte(word ^ 6655295901103053916u64) | has_zero_byte(word ^ 2893606913523066920u64) | has_zero_byte(word ^ 2965947086361143593u64) | has_zero_byte(word ^ 3182967604875373612u64);
                         match hit == 0u64 {
                             true -> {
-                                |byte_obs|::store_u64_le(output, out_pos, word);
-                                writer.length = out_pos + 8u64;
+                                |byte_obs|::store_u64_le(output, output_position, word);
+                                writer.length = output_position + 8u64;
                                 escape(output, writer, value, offset + 8u64)
                             },
                             false -> {

@@ -4,11 +4,11 @@
 // 0 = Ok, 1 = LifetimeEscapesTelescope, 2 = PartitionMismatch, 3 = ScratchTooSmall
 machine find_seen(
     seen: @[u32],
-    seen_len: u64,
+    seen_length: u64,
     target: u32
 ) -> u64 {
-    let bound: u64 = match seen_len <= seen.length {
-        true -> seen_len,
+    let bound: u64 = match seen_length <= seen.length {
+        true -> seen_length,
         false -> seen.length
     };
     walk(seen, bound, target, 0u64)

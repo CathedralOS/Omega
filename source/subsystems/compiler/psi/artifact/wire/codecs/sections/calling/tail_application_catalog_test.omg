@@ -360,11 +360,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
     write_sample_boundary_demand(@mutable order_writer, @mutable bad_order[..], 25u64, false, false);
     write_sample_boundary_demand(@mutable order_writer, @mutable bad_order[..], 25u64, false, false);
-    let order_len: u64 = order_writer.offset;
-    match order_len <= bad_order.length {
+    let order_length: u64 = order_writer.offset;
+    match order_length <= bad_order.length {
         true -> {
             let order_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @bad_order[0..order_len],
+                @bad_order[0..order_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -384,11 +384,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_string(@mutable zero_writer, @mutable zero_operation[..], "operator::compare"));
     write_ok(|wire|::write_bool(@mutable zero_writer, @mutable zero_operation[..], false));
     write_ok(|wire|::write_u32(@mutable zero_writer, @mutable zero_operation[..], 0u32));
-    let zero_len: u64 = zero_writer.offset;
-    match zero_len <= zero_operation.length {
+    let zero_length: u64 = zero_writer.offset;
+    match zero_length <= zero_operation.length {
         true -> {
             let zero_operation_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @zero_operation[0..zero_len],
+                @zero_operation[0..zero_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -410,11 +410,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], true));
     write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_package[..], @zero_digest[..]));
     write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_package[..], 0u32));
-    let package_len: u64 = package_writer.offset;
-    match package_len <= zero_package.length {
+    let package_length: u64 = package_writer.offset;
+    match package_length <= zero_package.length {
         true -> {
             let zero_package_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @zero_package[0..package_len],
+                @zero_package[0..package_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -437,11 +437,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_u8(@mutable binder_writer, @mutable bad_binder[..], |tail_catalog|::BOUNDARY_ARG_TYPE));
     write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 1u32));
     write_ok(|wire|::write_u32(@mutable binder_writer, @mutable bad_binder[..], 14u32));
-    let binder_len: u64 = binder_writer.offset;
-    match binder_len <= bad_binder.length {
+    let binder_length: u64 = binder_writer.offset;
+    match binder_length <= bad_binder.length {
         true -> {
             let bad_binder_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @bad_binder[0..binder_len],
+                @bad_binder[0..binder_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -461,11 +461,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_string(@mutable overload_writer, @mutable empty_overload[..], ""));
     write_ok(|wire|::write_bool(@mutable overload_writer, @mutable empty_overload[..], false));
     write_ok(|wire|::write_u32(@mutable overload_writer, @mutable empty_overload[..], 0u32));
-    let overload_len: u64 = overload_writer.offset;
-    match overload_len <= empty_overload.length {
+    let overload_length: u64 = overload_writer.offset;
+    match overload_length <= empty_overload.length {
         true -> {
             let empty_overload_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @empty_overload[0..overload_len],
+                @empty_overload[0..overload_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -488,11 +488,11 @@ public machine test_boundary_application_demands_positive_and_refusals()
     write_ok(|wire|::write_u8(@mutable tag_writer, @mutable bad_tag[..], 3u8));
     write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 0u32));
     write_ok(|wire|::write_u32(@mutable tag_writer, @mutable bad_tag[..], 14u32));
-    let tag_len: u64 = tag_writer.offset;
-    match tag_len <= bad_tag.length {
+    let tag_length: u64 = tag_writer.offset;
+    match tag_length <= bad_tag.length {
         true -> {
             let bad_tag_result: |tail_catalog|::BoundaryDemandCatalogResult = |tail_catalog|::decode_boundary_application_demands(
-                @bad_tag[0..tag_len],
+                @bad_tag[0..tag_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -572,11 +572,11 @@ public machine test_callback_applications_positive_and_refusals()
         false,
         @empty_parameters[0..0]
     );
-    let conflict_len: u64 = conflict_writer.offset;
-    match conflict_len <= unadmitted_conflict.length {
+    let conflict_length: u64 = conflict_writer.offset;
+    match conflict_length <= unadmitted_conflict.length {
         true -> {
             let conflict_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
-                @unadmitted_conflict[0..conflict_len],
+                @unadmitted_conflict[0..conflict_length],
                 0u64,
                 @mutable rows[..],
                 @mutable parameter_scratch[..]
@@ -594,11 +594,11 @@ public machine test_callback_applications_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
     write_sample_callback_application(@mutable order_writer, @mutable bad_order[..], 17u32, 3u64, 42u64, false, 0u64, false, false, @empty_parameters[0..0]);
     write_sample_callback_application(@mutable order_writer, @mutable bad_order[..], 17u32, 4u64, 43u64, false, 0u64, false, false, @empty_parameters[0..0]);
-    let order_len: u64 = order_writer.offset;
-    match order_len <= bad_order.length {
+    let order_length: u64 = order_writer.offset;
+    match order_length <= bad_order.length {
         true -> {
             let order_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
-                @bad_order[0..order_len],
+                @bad_order[0..order_length],
                 0u64,
                 @mutable rows[..],
                 @mutable parameter_scratch[..]
@@ -625,11 +625,11 @@ public machine test_callback_applications_positive_and_refusals()
     write_ok(|wire|::write_bytes(@mutable contract_writer, @mutable zero_contract[..], @zero_digest[..]));
     write_ok(|wire|::write_bool(@mutable contract_writer, @mutable zero_contract[..], false));
     write_sample_machine_declaration(@mutable contract_writer, @mutable zero_contract[..], 11u32, 12u32, false, @empty_parameters[0..0]);
-    let contract_len: u64 = contract_writer.offset;
-    match contract_len <= zero_contract.length {
+    let contract_length: u64 = contract_writer.offset;
+    match contract_length <= zero_contract.length {
         true -> {
             let zero_contract_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
-                @zero_contract[0..contract_len],
+                @zero_contract[0..contract_length],
                 0u64,
                 @mutable rows[..],
                 @mutable parameter_scratch[..]
@@ -807,11 +807,11 @@ public machine test_boundary_application_candidates_positive_and_refusals()
     write_ok(|wire|::write_bool(@mutable selection_writer, @mutable zero_selection[..], false));
     write_ok(|wire|::write_bool(@mutable selection_writer, @mutable zero_selection[..], false));
     write_sample_machine_declaration(@mutable selection_writer, @mutable zero_selection[..], 10u32, 11u32, false, @empty_parameters[0..0]);
-    let selection_len: u64 = selection_writer.offset;
-    match selection_len <= zero_selection.length {
+    let selection_length: u64 = selection_writer.offset;
+    match selection_length <= zero_selection.length {
         true -> {
             let zero_selection_result: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
-                @zero_selection[0..selection_len],
+                @zero_selection[0..selection_length],
                 0u64,
                 @mutable rows[..],
                 @mutable parameter_scratch[..]
@@ -866,11 +866,11 @@ public machine test_boundary_application_candidates_positive_and_refusals()
     write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_package[..], @zero_digest[..]));
     write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_package[..], false));
     write_sample_machine_declaration(@mutable package_writer, @mutable zero_package[..], 10u32, 11u32, false, @empty_parameters[0..0]);
-    let package_len: u64 = package_writer.offset;
-    match package_len <= zero_package.length {
+    let package_length: u64 = package_writer.offset;
+    match package_length <= zero_package.length {
         true -> {
             let zero_package_result: |tail_catalog|::BoundaryCandidateCatalogResult = |tail_catalog|::decode_boundary_application_candidates(
-                @zero_package[0..package_len],
+                @zero_package[0..package_length],
                 0u64,
                 @mutable rows[..],
                 @mutable parameter_scratch[..]
@@ -929,11 +929,11 @@ public machine test_task_activation_demands_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable order_writer, @mutable bad_order[..], 2u32));
     write_sample_task_demand(@mutable order_writer, @mutable bad_order[..], false, 600u64, 3u32, 4u32, false);
     write_sample_task_demand(@mutable order_writer, @mutable bad_order[..], false, 500u64, 1u32, 2u32, false);
-    let order_len: u64 = order_writer.offset;
-    match order_len <= bad_order.length {
+    let order_length: u64 = order_writer.offset;
+    match order_length <= bad_order.length {
         true -> {
             let order_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
-                @bad_order[0..order_len],
+                @bad_order[0..order_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -955,11 +955,11 @@ public machine test_task_activation_demands_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable package_writer, @mutable zero_task_package[..], 11u32));
     write_ok(|wire|::write_bool(@mutable package_writer, @mutable zero_task_package[..], true));
     write_ok(|wire|::write_bytes(@mutable package_writer, @mutable zero_task_package[..], @zero_digest[..]));
-    let package_len: u64 = package_writer.offset;
-    match package_len <= zero_task_package.length {
+    let package_length: u64 = package_writer.offset;
+    match package_length <= zero_task_package.length {
         true -> {
             let zero_package_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
-                @zero_task_package[0..package_len],
+                @zero_task_package[0..package_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -1010,11 +1010,11 @@ public machine test_task_activation_demands_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
     write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
     write_ok(|wire|::write_u32(@mutable frames_writer, @mutable bad_frames[..], 0u32));
-    let frames_len: u64 = frames_writer.offset;
-    match frames_len <= bad_frames.length {
+    let frames_length: u64 = frames_writer.offset;
+    match frames_length <= bad_frames.length {
         true -> {
             let bad_frames_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
-                @bad_frames[0..frames_len],
+                @bad_frames[0..frames_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -1058,11 +1058,11 @@ public machine test_task_activation_demands_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable claims_writer, @mutable bad_claims[..], 2u32));
     write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 5u64));
     write_ok(|wire|::write_u64(@mutable claims_writer, @mutable bad_claims[..], 5u64));
-    let claims_len: u64 = claims_writer.offset;
-    match claims_len <= bad_claims.length {
+    let claims_length: u64 = claims_writer.offset;
+    match claims_length <= bad_claims.length {
         true -> {
             let bad_claims_result: |tail_catalog|::TaskActivationCatalogResult = |tail_catalog|::decode_task_activation_demands(
-                @bad_claims[0..claims_len],
+                @bad_claims[0..claims_length],
                 0u64,
                 @mutable rows[..]
             );
@@ -1167,11 +1167,11 @@ public machine test_package_catalog_positive_and_refusals()
     write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
     write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
     write_ok(|wire|::write_u32(@mutable schema_writer, @mutable bad_schemas[..], 0u32));
-    let schema_len: u64 = schema_writer.offset;
-    match schema_len <= bad_schemas.length {
+    let schema_length: u64 = schema_writer.offset;
+    match schema_length <= bad_schemas.length {
         true -> {
             let bad_schema_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
-                @bad_schemas[0..schema_len],
+                @bad_schemas[0..schema_length],
                 0u64,
                 @mutable schemas[..],
                 @mutable openings[..],
@@ -1198,11 +1198,11 @@ public machine test_package_catalog_positive_and_refusals()
     write_ok(|wire|::write_id(@mutable site_writer, @mutable bad_sites[..], 2u64));
     write_ok(|wire|::write_u8(@mutable site_writer, @mutable bad_sites[..], |tail_catalog|::PACKAGE_EVENT_INVOKE));
     write_ok(|wire|::write_u32(@mutable site_writer, @mutable bad_sites[..], 0u32));
-    let site_len: u64 = site_writer.offset;
-    match site_len <= bad_sites.length {
+    let site_length: u64 = site_writer.offset;
+    match site_length <= bad_sites.length {
         true -> {
             let bad_site_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
-                @bad_sites[0..site_len],
+                @bad_sites[0..site_length],
                 0u64,
                 @mutable schemas[..],
                 @mutable openings[..],
@@ -1228,11 +1228,11 @@ public machine test_package_catalog_positive_and_refusals()
     write_ok(|wire|::write_u8(@mutable path_writer, @mutable bad_path[..], |places|::SEG_ALL_ELEMENTS));
     write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 0u32));
     write_ok(|wire|::write_u32(@mutable path_writer, @mutable bad_path[..], 0u32));
-    let path_len: u64 = path_writer.offset;
-    match path_len <= bad_path.length {
+    let path_length: u64 = path_writer.offset;
+    match path_length <= bad_path.length {
         true -> {
             let bad_path_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
-                @bad_path[0..path_len],
+                @bad_path[0..path_length],
                 0u64,
                 @mutable schemas[..],
                 @mutable openings[..],
@@ -1254,11 +1254,11 @@ public machine test_package_catalog_positive_and_refusals()
     write_ok(|wire|::write_id(@mutable event_writer, @mutable bad_event[..], 2u64));
     write_ok(|wire|::write_id(@mutable event_writer, @mutable bad_event[..], 1u64));
     write_ok(|wire|::write_u8(@mutable event_writer, @mutable bad_event[..], 5u8));
-    let event_len: u64 = event_writer.offset;
-    match event_len <= bad_event.length {
+    let event_length: u64 = event_writer.offset;
+    match event_length <= bad_event.length {
         true -> {
             let bad_event_result: |tail_catalog|::PackageCatalogResult = |tail_catalog|::decode_package_catalog(
-                @bad_event[0..event_len],
+                @bad_event[0..event_length],
                 0u64,
                 @mutable schemas[..],
                 @mutable openings[..],
@@ -1312,11 +1312,11 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 1u64));
     write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 1u64));
     write_ok(|wire|::write_id(@mutable bad_disposal_writer, @mutable bad_disposals[..], 9u64));
-    let bad_disposal_len: u64 = bad_disposal_writer.offset;
-    match bad_disposal_len <= bad_disposals.length {
+    let bad_disposal_length: u64 = bad_disposal_writer.offset;
+    match bad_disposal_length <= bad_disposals.length {
         true -> {
             let bad_order_result: |tail_catalog|::AssemblyLinearDisposalCatalogResult = |tail_catalog|::decode_assembly_linear_disposals(
-                @bad_disposals[0..bad_disposal_len],
+                @bad_disposals[0..bad_disposal_length],
                 0u64,
                 @mutable disposal_rows[..]
             );
@@ -1333,11 +1333,11 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     write_ok(|wire|::write_u32(@mutable zero_parameter_writer, @mutable zero_parameter[..], 1u32));
     write_ok(|wire|::write_id(@mutable zero_parameter_writer, @mutable zero_parameter[..], 1u64));
     write_ok(|wire|::write_u64(@mutable zero_parameter_writer, @mutable zero_parameter[..], 0u64));
-    let zero_parameter_len: u64 = zero_parameter_writer.offset;
-    match zero_parameter_len <= zero_parameter.length {
+    let zero_parameter_length: u64 = zero_parameter_writer.offset;
+    match zero_parameter_length <= zero_parameter.length {
         true -> {
             let zero_parameter_result: |tail_catalog|::AssemblyLinearDisposalCatalogResult = |tail_catalog|::decode_assembly_linear_disposals(
-                @zero_parameter[0..zero_parameter_len],
+                @zero_parameter[0..zero_parameter_length],
                 0u64,
                 @mutable disposal_rows[..]
             );

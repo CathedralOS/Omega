@@ -1218,9 +1218,9 @@ fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_d
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let unsigned_ty = ScalarType::Integer(integer);
+    let unsigned_type = ScalarType::Integer(integer);
     let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
-    let output = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_ty);
+    let output = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_type);
     let lit = |number: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
 
     // Build an oversized nested disjunction inside the false arm (mimicking

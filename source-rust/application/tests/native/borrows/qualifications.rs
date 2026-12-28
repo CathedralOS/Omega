@@ -27,7 +27,7 @@ machine consume(token: Token in Token::Issued) -> u32 { token.value }
 
 #[test]
 fn upgrading_an_issued_value_keeps_its_domain() {
-    let main = r#"
+    let main_source = r#"
 machine main() crashes? Trap {
     mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
     let borrow: @mutable Token in Token::Issued =
@@ -38,7 +38,7 @@ machine main() crashes? Trap {
     machine bad() crashes? Trap { crash Trap; }
 }
 "#;
-    let body = format!("{ISSUED_TOKEN}{main}");
+    let body = format!("{ISSUED_TOKEN}{main_source}");
     let issued = Program::new(&body, &[UPGRADE]);
     issued.assert_psi_returns();
     issued.assert_native_returns();
@@ -103,7 +103,7 @@ machine main() crashes? Trap {{
 
 #[test]
 fn changing_an_issued_value_through_an_upgrade_requires_its_establishment_route() {
-    let main = r#"
+    let main_source = r#"
 machine change(token: @mutable Token in Token::Issued) { token.value = 23u32; }
 machine main() crashes? Trap {
     mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
@@ -115,7 +115,7 @@ machine main() crashes? Trap {
     machine bad() crashes? Trap { crash Trap; }
 }
 "#;
-    let source = format!("{ISSUED_TOKEN}{main}");
+    let source = format!("{ISSUED_TOKEN}{main_source}");
     let denied = Program::new(&source, &[UPGRADE]).check();
     let detail = report(&denied);
     assert!(
@@ -151,7 +151,7 @@ machine main() crashes? Trap {
 
 #[test]
 fn upgrading_a_slice_keeps_its_issued_elements_and_offset() {
-    let main = r#"
+    let main_source = r#"
 machine inspect(view: @mutable [Token in Token::Issued]) -> u32 crashes? Trap {
     transition view.length == 2u64 { true -> first(view), _ -> bad() }
     machine first(view: @mutable [Token in Token::Issued]) -> u32
@@ -170,11 +170,11 @@ machine main() crashes? Trap {
     machine bad() crashes? Trap { crash Trap; }
 }
 "#;
-    let program = Program::new(&format!("{ISSUED_TOKEN}{main}"), &[UPGRADE]);
+    let program = Program::new(&format!("{ISSUED_TOKEN}{main_source}"), &[UPGRADE]);
     program.assert_psi_returns();
     program.assert_native_returns();
 
-    let unauthorized_write = format!("{ISSUED_TOKEN}{main}").replace(
+    let unauthorized_write = format!("{ISSUED_TOKEN}{main_source}").replace(
         "requires view.length == 2u64 { consume(view[0u64]) }",
         "requires view.length == 2u64 { view[0u64].value = 23u32; consume(view[0u64]) }",
     );

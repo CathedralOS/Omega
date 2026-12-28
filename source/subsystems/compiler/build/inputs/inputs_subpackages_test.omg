@@ -29,9 +29,9 @@ public machine test_all_24_build_inputs_nested_subpackages()
     assert_true(|sub|::inputs_cpu_feature_profile_count() >= 1u64);
 
     // 3. completed-outputs
-    let h1: [u8; 32] = |sub|::inputs_completed_content_identity("alpha");
-    let h2: [u8; 32] = |sub|::inputs_completed_content_identity("beta");
-    assert_true(h1[0u64] != h2[0u64] || h1[1u64] != h2[1u64]);
+    let inputs_completed_content_identity_result: [u8; 32] = |sub|::inputs_completed_content_identity("alpha");
+    let inputs_completed_content_identity_result_2: [u8; 32] = |sub|::inputs_completed_content_identity("beta");
+    assert_true(inputs_completed_content_identity_result[0u64] != inputs_completed_content_identity_result_2[0u64] || inputs_completed_content_identity_result[1u64] != inputs_completed_content_identity_result_2[1u64]);
 
     // 4. filesystem-runtime
     assert_true(|sub|::inputs_map_errno_to_io_kind(2i32) != |sub|::inputs_map_errno_to_io_kind(13i32));

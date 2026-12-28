@@ -1294,8 +1294,8 @@ impl Prover<'_> {
         if prep.is_defined.get(id) == Some(&true) {
             return None;
         }
-        let ty = self.values.scalar_type(id)?;
-        match ty {
+        let value_type = self.values.scalar_type(id)?;
+        match value_type {
             ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
             ScalarType::Integer(integer) if integer.bits().is_some() => {
                 // The failed proof may already have tightened an input through

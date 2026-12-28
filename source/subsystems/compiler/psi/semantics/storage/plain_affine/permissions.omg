@@ -48,14 +48,14 @@ public data TypePermDesc [copy] {
 
 /// 1:1 port of `permissions::declared_multiplicity`.
 public machine declared_multiplicity(
-    decl_mult: u32,
+    declaration_mult: u32,
     access: u32
 ) -> u32 {
-    let outcome: u32 = match decl_mult > MULT_LINEAR || access > ACCESS_MUTABLE_BORROW {
+    let outcome: u32 = match declaration_mult > MULT_LINEAR || access > ACCESS_MUTABLE_BORROW {
         true -> MULT_LINEAR,
         false ->
             match access == ACCESS_OWNED {
-                true -> decl_mult,
+                true -> declaration_mult,
                 false -> MULT_UNRESTRICTED
             }
     };
@@ -65,13 +65,13 @@ public machine declared_multiplicity(
 /// 1:1 port of `permissions::required_parameter_multiplicity`.
 /// Returns `true` when the block parameter requires carried `Affine` custody.
 public machine requires_carried_affine_multiplicity(
-    is_block_param: bool8,
+    is_block_parameter: bool8,
     access: u32,
     multiplicity: u32,
     is_copyable: bool8,
     shape: u32
 ) -> bool8 {
-    is_block_param && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape == SHAPE_SHARED_REF
+    is_block_parameter && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape == SHAPE_SHARED_REF
 }
 
 machine valid_type_tags(
@@ -153,22 +153,22 @@ public machine validate_type_permissions(
     ) -> u32
         requires num_types <= types.length && slot < num_types
     {
-        let d: TypePermDesc = types[slot];
-        let outcome: u32 = match d.id >= 1u64 && d.id - 1u64 == slot {
+        let type_permission_descriptor: TypePermDesc = types[slot];
+        let outcome: u32 = match type_permission_descriptor.id >= 1u64 && type_permission_descriptor.id - 1u64 == slot {
             false -> PERM_ERR_ID_ORDER,
             true ->
-                match valid_type_tags(d) {
+                match valid_type_tags(type_permission_descriptor) {
                     false -> PERM_ERR_INVALID_TAG,
                     true ->
-                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                        match type_permission_descriptor.child_start <= children.length && type_permission_descriptor.child_len <= children.length - type_permission_descriptor.child_start {
                             false -> PERM_ERR_OUT_OF_CATALOG,
                             true -> {
-                                let c_res: u32 = check_children(types, num_types, children, d, 0u64);
+                                let c_res: u32 = check_children(types, num_types, children, type_permission_descriptor, 0u64);
                                 match c_res != PERM_OK {
                                     true -> c_res,
                                     false ->
-                                        match d.shape == SHAPE_FIXED_ARRAY {
-                                            true -> check_child_id(types, num_types, d, d.array_element),
+                                        match type_permission_descriptor.shape == SHAPE_FIXED_ARRAY {
+                                            true -> check_child_id(types, num_types, type_permission_descriptor, type_permission_descriptor.array_element),
                                             false -> PERM_OK
                                         }
                                 }
@@ -190,9 +190,9 @@ public machine validate_type_permissions(
     {
         let outcome: u32 = match slot < num_types {
             true -> {
-                let res: u32 = check_single_type(types, num_types, children, slot);
-                match res != PERM_OK {
-                    true -> res,
+                let check_single_type_result: u32 = check_single_type(types, num_types, children, slot);
+                match check_single_type_result != PERM_OK {
+                    true -> check_single_type_result,
                     false -> check_types(types, num_types, children, slot + 1u64)
                 }
             },

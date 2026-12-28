@@ -33,20 +33,20 @@ public machine matches_closed_bundles(
 ) -> bool8 {
     let count: u64 = plan.dependency_count;
     let used: u64 = plan.normalized_pool_len;
-    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     let markers_view: @[|handles|::MintedMarker] = |children|::markers_slice(work);
     let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
     let names_view: @[u8] = |children|::names_slice(work);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         count == 0 || count != plan.bundled_dependency_count || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
         !work.checked || work.pending != count || count > markers_view.length || count > prepared_view.length || work.used > names_view.length -> false,
         host.registrations.awaiting.found || host.registrations.product_count != count || host.registrations.count != count -> false,
-        count > host_deps.length || host.used > host_text.length || count > plan_deps.length || used > plan_text.length -> false,
-        _ -> compare(@plan_deps[..count], @plan_text[..used], host, host_bufs, work, library, bytes, inventory, 0)
+        count > host_dependencies.length || host.used > host_text.length || count > plan_dependencies.length || used > plan_text.length -> false,
+        _ -> compare(@plan_dependencies[..count], @plan_text[..used], host, host_bufs, work, library, bytes, inventory, 0)
     }
 }
 
@@ -54,7 +54,7 @@ machine compare(
     rows: @[|planner|::ResolvedDependencyPlan],
     pool: @[u8],
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     library: [u8; 32],
     bytes: @[u8],
@@ -66,8 +66,8 @@ machine compare(
 {
     let outcome: bool8 = match {
         index == rows.length -> true,
-        !matches_registration(rows[index], pool, host, host_bufs, work, library, bytes, inventory, index) -> false,
-        _ -> compare(rows, pool, host, host_bufs, work, library, bytes, inventory, index + 1)
+        !matches_registration(rows[index], pool, host, host_buffers, work, library, bytes, inventory, index) -> false,
+        _ -> compare(rows, pool, host, host_buffers, work, library, bytes, inventory, index + 1)
     };
     outcome
 }
@@ -76,7 +76,7 @@ machine matches_registration(
     row: |planner|::ResolvedDependencyPlan,
     pool: @[u8],
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     work: @|children|::Workspace,
     library: [u8; 32],
     bytes: @[u8],
@@ -87,14 +87,14 @@ machine matches_registration(
     let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
     let bindings_view: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
     let names_view: @[u8] = |children|::names_slice(work);
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let outcome: bool8 = match {
-        index >= markers_view.length || index >= prepared_view.length || index >= bindings_view.length || index >= host_deps.length -> false,
+        index >= markers_view.length || index >= prepared_view.length || index >= bindings_view.length || index >= host_dependencies.length -> false,
         work.used > names_view.length || host.used > host_text.length -> false,
         _ -> {
-            let issued: |requests|::Dependency = host_deps[index];
+            let issued: |requests|::Dependency = host_dependencies[index];
             let joined: |staged|::SuccessorBinding = bindings_view[index];
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
             let alias: |planner|::ManifestTextSpan = row.alias;

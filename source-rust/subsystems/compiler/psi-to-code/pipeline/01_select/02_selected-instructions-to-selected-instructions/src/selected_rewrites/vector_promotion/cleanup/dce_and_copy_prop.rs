@@ -459,8 +459,8 @@ fn run_dce_and_copy_prop(
     let const_u64 = &mut scratch.const_u64;
     const_u64.clear();
 
-    let block_id_to_idx = &mut scratch.block_id_to_idx;
-    block_id_to_idx.clear();
+    let block_id_to_index = &mut scratch.block_id_to_idx;
+    block_id_to_index.clear();
     // Only track protected liveness for `fixed_entry && !hard_fixed` vregs that
     // actually appear as the source of a copy instruction; no other register is
     // ever queried against `protected_live_out`.
@@ -482,13 +482,13 @@ fn run_dce_and_copy_prop(
     let prot_succ_targets = scratch.prot_succ_targets.reset();
     if prot_words > 0 {
         for (index, block) in function.blocks.iter().enumerate() {
-            block_id_to_idx.insert(block.id.0, index);
+            block_id_to_index.insert(block.id.0, index);
         }
         prot_succ_offsets.reserve(num_blocks + 1);
         for block in &function.blocks {
             prot_succ_offsets.push(prot_succ_targets.len());
             for succ in terminator_successors(&block.terminator) {
-                let target_index = block_id_to_idx
+                let target_index = block_id_to_index
                     .get(succ.block.0)
                     .copied()
                     .unwrap_or(usize::MAX);
@@ -527,7 +527,7 @@ fn run_dce_and_copy_prop(
     } else {
         0
     };
-    let block_params = scratch.block_params.filled(prot_table_len, 0u64);
+    let block_parameters = scratch.block_params.filled(prot_table_len, 0u64);
     let protected_use_before_def = scratch
         .protected_use_before_def
         .filled(prot_table_len, 0u64);
@@ -582,7 +582,7 @@ fn run_dce_and_copy_prop(
     loop {
         let mut changed = false;
         let mut operands_changed = false;
-        let mut deleted_memory_inst = false;
+        let mut deleted_memory_instruction = false;
         let mut touched_protected = false;
         let mut dead_may_affect_forward = false;
         let mut dse_changed = false;
@@ -679,9 +679,10 @@ fn run_dce_and_copy_prop(
                             && !inst.operands[0].early_clobber
                             && inst.implicit_defs.is_empty()
                         {
-                            let dst = inst.operands[0].virtual_register;
-                            if !is_multi_def(dst) {
-                                frame_slot_ptr.insert(dst.0, (*slot, *byte_offset));
+                            let destination_register = inst.operands[0].virtual_register;
+                            if !is_multi_def(destination_register) {
+                                frame_slot_ptr
+                                    .insert(destination_register.0, (*slot, *byte_offset));
                             }
                         } else if let SelectedInstructionKind::CopyI64 = &inst.kind
                             && inst.operands.len() == 2
@@ -697,9 +698,13 @@ fn run_dce_and_copy_prop(
                             && inst.implicit_defs.is_empty()
                             && inst.implicit_uses.is_empty()
                         {
-                            let dst = inst.operands[1].virtual_register;
-                            if !is_multi_def(dst) {
-                                fptr_edges.push((inst.operands[0].virtual_register, dst, 0));
+                            let destination_register = inst.operands[1].virtual_register;
+                            if !is_multi_def(destination_register) {
+                                fptr_edges.push((
+                                    inst.operands[0].virtual_register,
+                                    destination_register,
+                                    0,
+                                ));
                             }
                         } else if let SelectedInstructionKind::AddressOffset { byte_offset } =
                             &inst.kind
@@ -716,11 +721,11 @@ fn run_dce_and_copy_prop(
                             && inst.implicit_defs.is_empty()
                             && inst.implicit_uses.is_empty()
                         {
-                            let dst = inst.operands[1].virtual_register;
-                            if !is_multi_def(dst) {
+                            let destination_register = inst.operands[1].virtual_register;
+                            if !is_multi_def(destination_register) {
                                 fptr_edges.push((
                                     inst.operands[0].virtual_register,
-                                    dst,
+                                    destination_register,
                                     *byte_offset,
                                 ));
                             }
@@ -729,12 +734,12 @@ fn run_dce_and_copy_prop(
                 }
                 for _ in 0..4 {
                     let mut added = false;
-                    for &(src, dst, add_off) in fptr_edges.iter() {
+                    for &(src, destination_register, add_off) in fptr_edges.iter() {
                         if let Some(&(slot, base_off)) = frame_slot_ptr.get(src.0)
                             && let Some(sum) = base_off.checked_add(add_off)
-                            && !frame_slot_ptr.contains_key(dst.0)
+                            && !frame_slot_ptr.contains_key(destination_register.0)
                         {
-                            frame_slot_ptr.insert(dst.0, (slot, sum));
+                            frame_slot_ptr.insert(destination_register.0, (slot, sum));
                             added = true;
                         }
                     }
@@ -763,7 +768,7 @@ fn run_dce_and_copy_prop(
                             let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) else {
                                 continue;
                             };
-                            let safe_propagated_ptr = pos == 0
+                            let safe_propagated_pointer = pos == 0
                                 && matches!(
                                     inst.kind,
                                     SelectedInstructionKind::CopyI64
@@ -771,7 +776,7 @@ fn run_dce_and_copy_prop(
                                 )
                                 && inst.operands.len() == 2
                                 && frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0);
-                            let safe_use = safe_propagated_ptr
+                            let safe_use = safe_propagated_pointer
                                 || (pos == 0
                                     && (matches!(
                                         inst.kind,
@@ -840,7 +845,7 @@ fn run_dce_and_copy_prop(
         // extension, so no `SameHomeComponent` or clobber conflict can ever be introduced).
         if has_protected_liveness && need_prot_rebuild {
             need_prot_rebuild = false;
-            block_params.fill(0);
+            block_parameters.fill(0);
             protected_use_before_def.fill(0);
             protected_def.fill(0);
             protected_live_in.fill(0);
@@ -848,7 +853,7 @@ fn run_dce_and_copy_prop(
             for (b_idx, block) in function.blocks.iter().enumerate() {
                 let b_row = b_idx * prot_words;
                 for succ in terminator_successors(&block.terminator) {
-                    let t_idx = block_id_to_idx
+                    let t_idx = block_id_to_index
                         .get(succ.block.0)
                         .copied()
                         .unwrap_or(usize::MAX);
@@ -866,7 +871,7 @@ fn run_dce_and_copy_prop(
                         }
                         match role {
                             EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                                block_params[t_row + (slot >> 6)] |= 1u64 << (slot & 63);
+                                block_parameters[t_row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                             EdgeRegister::Argument
                             | EdgeRegister::Structural
@@ -936,7 +941,7 @@ fn run_dce_and_copy_prop(
                 prot_succ_targets,
                 prot_pred_offsets,
                 prot_pred_targets,
-                block_params,
+                block_parameters,
                 protected_use_before_def,
                 protected_def,
                 protected_live_in,
@@ -1032,16 +1037,16 @@ fn run_dce_and_copy_prop(
                     && is_pure_scalar_provenance(&inst.provenance)
                 {
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
                     let root = copy_map.get(src.0).copied().unwrap_or(src);
-                    if root != dst
+                    if root != destination_register
                         && !is_multi_def(root)
-                        && !is_multi_def(dst)
+                        && !is_multi_def(destination_register)
                         && !is_fixed_entry(root)
-                        && !is_fixed_entry(dst)
-                        && reg_class_of(root) == reg_class_of(dst)
+                        && !is_fixed_entry(destination_register)
+                        && reg_class_of(root) == reg_class_of(destination_register)
                     {
-                        ext_source.insert(dst.0, (root, ext_bytes));
+                        ext_source.insert(destination_register.0, (root, ext_bytes));
                         has_ext = true;
                     }
                 } else if matches!(
@@ -1055,20 +1060,20 @@ fn run_dce_and_copy_prop(
                     && !inst.operands[1].early_clobber
                 {
                     let is_f64 = matches!(inst.kind, SelectedInstructionKind::Float64ToBits);
-                    let expected_ty = if is_f64 {
+                    let expected_type = if is_f64 {
                         ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary64)
                     } else {
                         ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary32)
                     };
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
                     let root = copy_map.get(src.0).copied().unwrap_or(src);
                     if !is_multi_def(root)
-                        && !is_multi_def(dst)
+                        && !is_multi_def(destination_register)
                         && !is_fixed_entry(root)
-                        && scalar_type_of(root) == Some(expected_ty)
+                        && scalar_type_of(root) == Some(expected_type)
                     {
-                        float_to_bits_src.insert(dst.0, (root, is_f64));
+                        float_to_bits_src.insert(destination_register.0, (root, is_f64));
                     }
                 } else if matches!(
                     inst.kind,
@@ -1083,24 +1088,25 @@ fn run_dce_and_copy_prop(
                     && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let is_f64 = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
-                    let expected_ty = if is_f64 {
+                    let expected_type = if is_f64 {
                         ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary64)
                     } else {
                         ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary32)
                     };
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
                     let root_bits = copy_map.get(src.0).copied().unwrap_or(src);
                     if let Some(&(xmm_src, src_is_f64)) = float_to_bits_src.get(root_bits.0)
                         && src_is_f64 == is_f64
-                        && xmm_src != dst
-                        && !is_multi_def(dst)
-                        && !is_fixed_entry(dst)
-                        && scalar_type_of(dst) == Some(expected_ty)
-                        && reg_class_of(xmm_src) == reg_class_of(dst)
-                        && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
+                        && xmm_src != destination_register
+                        && !is_multi_def(destination_register)
+                        && !is_fixed_entry(destination_register)
+                        && scalar_type_of(destination_register) == Some(expected_type)
+                        && reg_class_of(xmm_src) == reg_class_of(destination_register)
+                        && (num_blocks == 1
+                            || vreg_single_block.get(destination_register.0) == Some(&b_idx))
                     {
-                        copy_map.insert(dst.0, xmm_src);
+                        copy_map.insert(destination_register.0, xmm_src);
                         has_copy = true;
                     }
                 }
@@ -1128,28 +1134,32 @@ fn run_dce_and_copy_prop(
                     && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
                     let root = copy_map.get(src.0).copied().unwrap_or(src);
                     let root_safe = !is_fixed_entry(root)
                         || (!is_hard_fixed(root)
                             && !defined_in_block.contains(root.0)
-                            && last_use_in_block.get(dst.0).copied().is_some_and(|du| {
-                                last_use_in_block
-                                    .get(root.0)
-                                    .copied()
-                                    .is_some_and(|ru| du <= ru)
-                            }));
-                    if src != dst
-                        && root != dst
+                            && last_use_in_block
+                                .get(destination_register.0)
+                                .copied()
+                                .is_some_and(|du| {
+                                    last_use_in_block
+                                        .get(root.0)
+                                        .copied()
+                                        .is_some_and(|ru| du <= ru)
+                                }));
+                    if src != destination_register
+                        && root != destination_register
                         && !is_multi_def(src)
                         && !is_multi_def(root)
-                        && !is_multi_def(dst)
+                        && !is_multi_def(destination_register)
                         && root_safe
-                        && !is_fixed_entry(dst)
-                        && reg_class_of(root) == reg_class_of(dst)
-                        && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
+                        && !is_fixed_entry(destination_register)
+                        && reg_class_of(root) == reg_class_of(destination_register)
+                        && (num_blocks == 1
+                            || vreg_single_block.get(destination_register.0) == Some(&b_idx))
                     {
-                        copy_map.insert(dst.0, root);
+                        copy_map.insert(destination_register.0, root);
                         has_copy = true;
                     }
                 } else if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
@@ -1172,20 +1182,22 @@ fn run_dce_and_copy_prop(
                         .get(inst.operands[1].virtual_register.0)
                         .copied()
                         .unwrap_or(inst.operands[1].virtual_register);
-                    let dst = inst.operands[2].virtual_register;
+                    let destination_register = inst.operands[2].virtual_register;
                     if !is_multi_def(a)
                         && !is_multi_def(b)
-                        && !is_multi_def(dst)
-                        && !is_fixed_entry(dst)
+                        && !is_multi_def(destination_register)
+                        && !is_fixed_entry(destination_register)
                     {
                         let key = (a, b);
-                        if let Some(prev) = known_byte_view_addrs.lookup_or_insert(key, dst)
-                            && prev != dst
+                        if let Some(prev) =
+                            known_byte_view_addrs.lookup_or_insert(key, destination_register)
+                            && prev != destination_register
                             && !is_fixed_entry(prev)
-                            && reg_class_of(prev) == reg_class_of(dst)
-                            && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
+                            && reg_class_of(prev) == reg_class_of(destination_register)
+                            && (num_blocks == 1
+                                || vreg_single_block.get(destination_register.0) == Some(&b_idx))
                         {
-                            copy_map.insert(dst.0, prev);
+                            copy_map.insert(destination_register.0, prev);
                             has_copy = true;
                         }
                     }
@@ -1212,18 +1224,23 @@ fn run_dce_and_copy_prop(
                         && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
-                        let dst = inst.operands[0].virtual_register;
-                        if !is_multi_def(dst) && !is_fixed_entry(dst) {
+                        let destination_register = inst.operands[0].virtual_register;
+                        if !is_multi_def(destination_register)
+                            && !is_fixed_entry(destination_register)
+                        {
                             let key = (slot, byte_offset, 8u8);
-                            if let Some(prev) = known_frame_loads.lookup_or_insert(key, dst) {
+                            if let Some(prev) =
+                                known_frame_loads.lookup_or_insert(key, destination_register)
+                            {
                                 let root = copy_map.get(prev.0).copied().unwrap_or(prev);
-                                if prev != dst
+                                if prev != destination_register
                                     && !is_fixed_entry(root)
-                                    && reg_class_of(root) == reg_class_of(dst)
+                                    && reg_class_of(root) == reg_class_of(destination_register)
                                     && (num_blocks == 1
-                                        || vreg_single_block.get(dst.0) == Some(&b_idx))
+                                        || vreg_single_block.get(destination_register.0)
+                                            == Some(&b_idx))
                                 {
-                                    copy_map.insert(dst.0, root);
+                                    copy_map.insert(destination_register.0, root);
                                     has_copy = true;
                                     cse_removable_loads.insert(inst.id.0);
                                 }
@@ -1259,56 +1276,70 @@ fn run_dce_and_copy_prop(
                         && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
-                        let dst = inst.operands[1].virtual_register;
+                        let destination_register = inst.operands[1].virtual_register;
                         if let Some(&(slot, base_off)) =
                             frame_slot_ptr.get(inst.operands[0].virtual_register.0)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
-                            if !is_multi_def(dst) && !is_fixed_entry(dst) {
+                            if !is_multi_def(destination_register)
+                                && !is_fixed_entry(destination_register)
+                            {
                                 let key = (slot, total_off, width);
-                                if let Some(prev) = known_frame_loads.lookup_or_insert(key, dst) {
+                                if let Some(prev) =
+                                    known_frame_loads.lookup_or_insert(key, destination_register)
+                                {
                                     let root = copy_map.get(prev.0).copied().unwrap_or(prev);
-                                    if prev != dst
+                                    if prev != destination_register
                                         && !is_fixed_entry(root)
-                                        && reg_class_of(root) == reg_class_of(dst)
+                                        && reg_class_of(root) == reg_class_of(destination_register)
                                         && (num_blocks == 1
-                                            || vreg_single_block.get(dst.0) == Some(&b_idx))
+                                            || vreg_single_block.get(destination_register.0)
+                                                == Some(&b_idx))
                                     {
-                                        copy_map.insert(dst.0, root);
+                                        copy_map.insert(destination_register.0, root);
                                         has_copy = true;
                                     }
                                 }
                             }
                         } else if let Some(view_key) = view_desc_load_key(inst)
-                            && !is_multi_def(dst)
-                            && !is_fixed_entry(dst)
+                            && !is_multi_def(destination_register)
+                            && !is_fixed_entry(destination_register)
                         {
-                            if let Some(prev) = known_view_loads.lookup_or_insert(view_key, dst) {
+                            if let Some(prev) =
+                                known_view_loads.lookup_or_insert(view_key, destination_register)
+                            {
                                 let root = copy_map.get(prev.0).copied().unwrap_or(prev);
-                                if prev != dst
+                                if prev != destination_register
                                     && !is_fixed_entry(root)
-                                    && reg_class_of(root) == reg_class_of(dst)
+                                    && reg_class_of(root) == reg_class_of(destination_register)
                                     && (num_blocks == 1
-                                        || vreg_single_block.get(dst.0) == Some(&b_idx))
+                                        || vreg_single_block.get(destination_register.0)
+                                            == Some(&b_idx))
                                 {
-                                    copy_map.insert(dst.0, root);
+                                    copy_map.insert(destination_register.0, root);
                                     has_copy = true;
                                 }
                             }
-                        } else if !is_multi_def(dst) && !is_fixed_entry(dst) {
-                            let raw_ptr = inst.operands[0].virtual_register;
-                            let ptr = copy_map.get(raw_ptr.0).copied().unwrap_or(raw_ptr);
-                            if !is_multi_def(ptr) {
-                                let key = (ptr, byte_offset, width);
-                                if let Some(prev) = known_ptr_loads.lookup_or_insert(key, dst) {
+                        } else if !is_multi_def(destination_register)
+                            && !is_fixed_entry(destination_register)
+                        {
+                            let raw_pointer = inst.operands[0].virtual_register;
+                            let pointer =
+                                copy_map.get(raw_pointer.0).copied().unwrap_or(raw_pointer);
+                            if !is_multi_def(pointer) {
+                                let key = (pointer, byte_offset, width);
+                                if let Some(prev) =
+                                    known_ptr_loads.lookup_or_insert(key, destination_register)
+                                {
                                     let root = copy_map.get(prev.0).copied().unwrap_or(prev);
-                                    if prev != dst
+                                    if prev != destination_register
                                         && !is_fixed_entry(root)
-                                        && reg_class_of(root) == reg_class_of(dst)
+                                        && reg_class_of(root) == reg_class_of(destination_register)
                                         && (num_blocks == 1
-                                            || vreg_single_block.get(dst.0) == Some(&b_idx))
+                                            || vreg_single_block.get(destination_register.0)
+                                                == Some(&b_idx))
                                     {
-                                        copy_map.insert(dst.0, root);
+                                        copy_map.insert(destination_register.0, root);
                                         has_copy = true;
                                         cse_removable_loads.insert(inst.id.0);
                                     }
@@ -1434,11 +1465,11 @@ fn run_dce_and_copy_prop(
                             SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
                         )
                     {
-                        let dst_idx =
+                        let destination_index =
                             usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
                         if let Some(&(slot, base_off)) = inst
                             .operands
-                            .get(dst_idx)
+                            .get(destination_index)
                             .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
                         {
                             if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
@@ -1463,7 +1494,7 @@ fn run_dce_and_copy_prop(
                         if let Some(info) = ptr_info
                             && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) =
                                 inst.operands
-                                    .get(dst_idx)
+                                    .get(destination_index)
                                     .and_then(|o| info.origins.get(&o.virtual_register))
                         {
                             known_view_loads.retain(|&(p, _), _| p != place);
@@ -1824,7 +1855,7 @@ fn run_dce_and_copy_prop(
                         }
                     };
                     if purity.is_none() {
-                        deleted_memory_inst = true;
+                        deleted_memory_instruction = true;
                     } else if matches!(
                         block.instructions[inst_idx].kind,
                         SelectedInstructionKind::FrameAddress { .. }
@@ -1913,7 +1944,7 @@ fn run_dce_and_copy_prop(
                             };
                             frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
                         };
-                        let host_idx = block
+                        let host_index = block
                             .instructions
                             .iter()
                             .rposition(|inst| {
@@ -1950,7 +1981,7 @@ fn run_dce_and_copy_prop(
                             // downstream `if_convert` is not blocked from converting diamonds.
                             let prefer_host = is_conditional_branch_term
                                 && p.has_any_obligations()
-                                && host_idx.is_some();
+                                && host_index.is_some();
                             let term_ok = if p.edges.is_empty() {
                                 can_transfer_to_term && !prefer_host
                             } else {
@@ -1967,7 +1998,7 @@ fn run_dce_and_copy_prop(
                             merge_transfers(tp, to_term.drain(..));
                         }
                         if !to_host.is_empty()
-                            && let Some(idx) = host_idx
+                            && let Some(idx) = host_index
                         {
                             let host = &mut block.instructions[idx];
                             merge_transfers(&mut host.provenance, to_host.drain(..));
@@ -1985,10 +2016,10 @@ fn run_dce_and_copy_prop(
                 collect_block_uses(block, used);
             }
         }
-        if deleted_memory_inst {
+        if deleted_memory_instruction {
             any_deleted_mem_or_addr = true;
         }
-        if dse_enabled && (operands_changed || deleted_memory_inst) {
+        if dse_enabled && (operands_changed || deleted_memory_instruction) {
             need_dead_store_pass = true;
         }
         if need_dead_store_pass {
@@ -2095,13 +2126,13 @@ fn run_dce_and_copy_prop(
             need_prot_rebuild = true;
         }
         need_ptr_rebuild = operands_changed;
-        if operands_changed || deleted_memory_inst {
+        if operands_changed || deleted_memory_instruction {
             need_escaped_rebuild = true;
         }
         need_single_block_rebuild = operands_changed;
         if !changed
             || (!operands_changed
-                && !deleted_memory_inst
+                && !deleted_memory_instruction
                 && !dse_changed
                 && !et_changed_outer
                 && !dead_may_affect_forward

@@ -1,7 +1,7 @@
 // Moving execution custody copies an address, not the stack behind it.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/activation_owners.rs` 1:1.
 
-use runtime_abi.omg as ra;
+use runtime_abi.omg;
 
 const U32_MAX_U64: u64 = 4294967295u64;
 const U16_MAX_U64: u64 = 65535u64;
@@ -25,7 +25,7 @@ machine is_power_of_two_u16(
 
 public machine execution_owner_home_for_target(
     ty: u64,
-    target: |ra|::NativeTarget
+    target: |runtime_abi|::NativeTarget
 ) -> OptExecutionOwnerHome {
     let ps: u64 = target.pointer_size;
     let pa: u64 = target.pointer_alignment;

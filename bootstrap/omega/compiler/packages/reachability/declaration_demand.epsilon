@@ -262,16 +262,16 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         }
     }
     machine array_const_scan(cursor: i32, limit: i32) {
-        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
-        transition p < limit {
-            true -> array_const_byte(p, limit, source[p])
+        let token_start: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition token_start < limit {
+            true -> array_const_byte(token_start, limit, source[token_start])
             _ -> step()
         }
     }
-    machine array_const_byte(p: i32, limit: i32, byte: i32) {
+    machine array_const_byte(token_start: i32, limit: i32, byte: i32) {
         transition (byte >= '0') && (byte <= '9') {
-            true -> array_const_skip_num(p + 1, limit)
-            _ -> array_const_ref(p, limit, byte)
+            true -> array_const_skip_num(token_start + 1, limit)
+            _ -> array_const_ref(token_start, limit, byte)
         }
     }
     machine array_const_skip_num(cursor: i32, limit: i32) {
@@ -280,20 +280,20 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             _ -> array_const_scan(cursor, limit)
         }
     }
-    machine array_const_ref(p: i32, limit: i32, byte: i32) {
+    machine array_const_ref(token_start: i32, limit: i32, byte: i32) {
         transition (byte == '|') || (omega_is_identifier_start(byte) == 1) {
-            true -> array_const_end(p, omega_const_expr_ref_end(source, p, limit), limit)
-            _ -> array_const_scan(p + 1, limit)
+            true -> array_const_end(token_start, omega_const_expr_ref_end(source, token_start, limit), limit)
+            _ -> array_const_scan(token_start + 1, limit)
         }
     }
-    machine array_const_end(p: i32, ref_end: i32, limit: i32) {
-        transition ref_end > p {
-            true -> array_const_demand(p, ref_end, limit)
-            _ -> array_const_scan(p + 1, limit)
+    machine array_const_end(token_start: i32, ref_end: i32, limit: i32) {
+        transition ref_end > token_start {
+            true -> array_const_demand(token_start, ref_end, limit)
+            _ -> array_const_scan(token_start + 1, limit)
         }
     }
-    machine array_const_demand(p: i32, ref_end: i32, limit: i32) {
-        self.demand_const(self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const));
+    machine array_const_demand(token_start: i32, ref_end: i32, limit: i32) {
+        self.demand_const(self.resolve_declaration(source, token_start, ref_end, OmegaDeclarationKind::Const));
         transition true { true -> array_const_scan(ref_end, limit) }
     }
     machine pop_expr() {
@@ -1170,15 +1170,15 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
             _ -> data_reqs(index, row, 0)
         }
     }
-    machine data_case_payloads(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
-        transition p < c.payload_field_count {
-            true -> data_case_payload(index, row, offset, c, p)
+    machine data_case_payloads(index: i32, row: OmegaDataSyntax, offset: i32, data_case: OmegaDataCaseSyntax, payload_index: i32) {
+        transition payload_index < data_case.payload_field_count {
+            true -> data_case_payload(index, row, offset, data_case, payload_index)
             _ -> data_cases(index, row, offset + 1)
         }
     }
-    machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
-        transition self.demand_field(source, row, self.parser.data_payload_fields[c.first_payload_field + p]) {
-            1 -> data_case_payloads(index, row, offset, c, p + 1)
+    machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, data_case: OmegaDataCaseSyntax, payload_index: i32) {
+        transition self.demand_field(source, row, self.parser.data_payload_fields[data_case.first_payload_field + payload_index]) {
+            1 -> data_case_payloads(index, row, offset, data_case, payload_index + 1)
             _ -> 0
         }
     }

@@ -688,12 +688,12 @@ fn accessor_signature_matches(
     );
     let returns = kind != TerminalAccessorKind::Write;
     if let Some(scalar) = leaf.scalar_type() {
-        let expected_params: &[_] = if consumes {
+        let expected_parameters: &[_] = if consumes {
             &[Structural, Scalar]
         } else {
             &[Structural]
         };
-        return boundary.parameter_order == expected_params
+        return boundary.parameter_order == expected_parameters
             && boundary.structural_parameters.len() == 1
             && boundary.scalar_parameters.as_slice()
                 == if consumes {
@@ -717,14 +717,14 @@ fn accessor_signature_matches(
     if kind == TerminalAccessorKind::Read && !value.is_copyable() {
         return false;
     }
-    let expected_params: &[_] = if consumes {
+    let expected_parameters: &[_] = if consumes {
         &[Structural, Structural]
     } else {
         &[Structural]
     };
-    if boundary.parameter_order != expected_params
+    if boundary.parameter_order != expected_parameters
         || !boundary.scalar_parameters.is_empty()
-        || boundary.structural_parameters.len() != expected_params.len()
+        || boundary.structural_parameters.len() != expected_parameters.len()
     {
         return false;
     }

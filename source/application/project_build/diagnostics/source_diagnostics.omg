@@ -3,14 +3,14 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 // Render each complete diagnostic once so the path and reason share the same
 // literal escaping and byte limit as other project errors.
 use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use project_build/planning/staged_entry.omg as staged;
-use project_build/inputs/source_position.omg as pos;
+use project_build/inputs/source_position.omg;
 use {wire}/codec_bytes.omg as wire;
 
 public data SourceCommand [copy] {
@@ -32,14 +32,14 @@ public machine source_error(
     let length: u64 = join_message(@mutable message[..], prefix, path, position, separator, reason);
     let verbose: bool8 = match command {
         SourceCommand::Run -> {
-            |err|::ErrorConsole::write("Psi compile FAILED:");
+            |stderr|::ErrorConsole::write("Psi compile FAILED:");
             false
         },
         SourceCommand::Build { verbose as full } -> full
     };
     transition length > 0 && length <= message.length {
         true -> report_error(@message[..length], verbose),
-        false -> |err|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
+        false -> |stderr|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
     }
 }
 
@@ -56,7 +56,7 @@ machine try_report_error_in(
     let size: u64 = |compile|::render_build_error(message, verbose, rendered);
     let outcome: bool8 = match size > 0 && size <= rendered.length {
         true -> {
-            |err|::ErrorConsole::write_line(@rendered[..size]);
+            |stderr|::ErrorConsole::write_line(@rendered[..size]);
             true
         },
         false -> false
@@ -93,7 +93,7 @@ machine report_error_large(
     mutable rendered: [u8; 68608];
     match try_report_error_in(message, verbose, @mutable rendered[..]) {
         true -> {},
-        false -> |err|::ErrorConsole::write_line("omega: could not render source diagnostic")
+        false -> |stderr|::ErrorConsole::write_line("omega: could not render source diagnostic")
     };
 }
 
@@ -234,7 +234,7 @@ public machine report_resolution(
     refusal: |symbols|::ResolveRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: |pos|::Position
+    location: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -354,11 +354,11 @@ public machine machine_name(
     machine_id: u32
 ) -> @[u8] {
     let id: u64 = machine_id as u64;
-    let sym_id: u32 = match id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
+    let symbol_id: u32 = match id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
         true -> |ir|::machines_at(@workspace.lowered, id - 1).sym_id,
         false -> 0u32
     };
-    symbol_text(@workspace.resolved, sym_id)
+    symbol_text(@workspace.resolved, symbol_id)
 }
 
 public machine symbol_name(
@@ -369,9 +369,9 @@ public machine symbol_name(
 }
 
 machine carrier(
-    ty: u32
+    type_id: u32
 ) -> @[u8] {
-    transition ty {
+    transition type_id {
         |types|::TYPE_BOOL -> "bool",
         |types|::TYPE_F32 -> "f32",
         |types|::TYPE_F64 -> "f64",
@@ -407,7 +407,7 @@ public machine report_type(
     refusal: |types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
-    position: |pos|::Position
+    position: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -442,10 +442,10 @@ public machine report_type(
         },
         |types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
             mutable reason: [u8; 192];
-            let first: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
-            let second: u64 = |src|::append_u64_decimal(@mutable reason[..], first, expected);
-            let count: u64 = |src|::append_bytes(@mutable reason[..], second, " elements but the supplied array has ");
-            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], count, supplied);
+            let first: u64 = |source_tools|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
+            let second: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], first, expected);
+            let count: u64 = |source_tools|::append_bytes(@mutable reason[..], second, " elements but the supplied array has ");
+            let end: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], count, supplied);
             report_body(table, refusal, @reason[..end], path, package_name, position)
         },
         |types|::TypeEvidence::None -> report_refinement(table, refusal, path, package_name, position),
@@ -521,7 +521,7 @@ machine report_body(
     reason: @[u8],
     path: @[u8],
     package_name: @[u8],
-    position: |pos|::Position
+    position: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -553,7 +553,7 @@ machine report_refinement(
     refusal: |types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
-    position: |pos|::Position
+    position: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -599,12 +599,13 @@ machine bound_detail(
         _ -> {
             let local: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, actual - 1);
+            let instruction: |ir|::LoweredInst = |ir|::insts_at(program, actual - 1);
             match {
                 !local.is_param -> 0,
-                inst.op == |ir|::OP_LOAD_LOCAL -> local_bound_detail(workspace, |ir|::machines_at(program, owner - 1), inst, formal, argument, output),
+                instruction.op == |ir|::OP_LOAD_LOCAL ->
+                    local_bound_detail(workspace, |ir|::machines_at(program, owner - 1), instruction, formal, argument, output),
                 !argument.known || argument.minimum != argument.maximum -> 0,
-                inst.op != |ir|::OP_CONST_UINT && inst.op != |ir|::OP_CONST_INT -> 0,
+                instruction.op != |ir|::OP_CONST_UINT && instruction.op != |ir|::OP_CONST_INT -> 0,
                 _ ->
                     match |ir|::local_entry_range_at(program, formal - 1u64) {
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
@@ -635,7 +636,7 @@ machine bound_detail(
 machine local_bound_detail(
     workspace: @|frontend|::Stage06Workspace,
     caller: |ir|::LoweredMachine,
-    inst: |ir|::LoweredInst,
+    instruction: |ir|::LoweredInst,
     formal: u64,
     interval: |verdict|::Interval,
     output: @mutable [u8]
@@ -644,9 +645,9 @@ machine local_bound_detail(
 {
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let start: u64 = caller.local_start as u64;
-    let id: u64 = inst.arg_a as u64;
+    let id: u64 = instruction.arg_a as u64;
     let outcome: u64 = match {
-        inst.type_id < |types|::TYPE_U8 || inst.type_id > |types|::TYPE_I64 -> 0,
+        instruction.type_id < |types|::TYPE_U8 || instruction.type_id > |types|::TYPE_I64 -> 0,
         id <= start || id > start + caller.local_count as u64 || id > program.local_count as u64 || id > program.locals.length -> 0,
         formal == 0 || formal > program.locals.length -> 0,
         _ -> {
@@ -655,7 +656,7 @@ machine local_bound_detail(
             let argument: @[u8] = symbol_text(@workspace.resolved, operand.sym_id);
             let name: @[u8] = symbol_text(@workspace.resolved, parameter.sym_id);
             match {
-                operand.type_id != inst.type_id || parameter.type_id != inst.type_id -> 0,
+                operand.type_id != instruction.type_id || parameter.type_id != instruction.type_id -> 0,
                 argument.length == 0 || name.length == 0 || output.length < 512 || argument.length +| name.length >(output.length - 512) / 2 -> 0,
                 _ ->
                     match |ir|::local_entry_range_at(program, formal - 1) {
@@ -691,14 +692,14 @@ machine local_bound_detail(
             !equal && lower != |ir|::OP_NONE && lower != |ir|::OP_GT && lower != |ir|::OP_GE -> 0,
             !equal && upper != |ir|::OP_NONE && upper != |ir|::OP_LT && upper != |ir|::OP_LE -> 0,
             _ -> {
-                let start: u64 = |src|::append_bytes(bytes, 0, ": ");
+                let start: u64 = |source_tools|::append_bytes(bytes, 0, ": ");
                 let actual: u64 = condition(bytes, start, argument, lower, upper, minimum, maximum);
-                let fact: u64 = |src|::append_bytes(bytes, actual, " (needs fact `");
+                let fact: u64 = |source_tools|::append_bytes(bytes, actual, " (needs fact `");
                 let end: u64 = condition(bytes, fact, name, lower, upper, minimum, maximum);
                 match actual == 0 || end == 0 {
                     true -> 0,
                     false ->
-                        |src|::append_bytes(
+                        |source_tools|::append_bytes(
                             bytes,
                             end,
                             "` here; establish it before the call via a prior contract guarantee, domain membership, or guard) in state `entry`."
@@ -713,16 +714,16 @@ machine local_bound_detail(
         bytes: @mutable [u8],
         start: u64,
         name: @[u8],
-        lower_op: u8,
-        upper_op: u8,
+        lower_operation: u8,
+        upper_operation: u8,
         low: i128,
         high: i128
     ) -> u64
         requires start <= bytes.length
         ensures result <= bytes.length
     {
-        let first: u64 = |src|::append_bytes(bytes, start, name);
-        let relation: @[u8] = match lower_op {
+        let first: u64 = |source_tools|::append_bytes(bytes, start, name);
+        let relation: @[u8] = match lower_operation {
             |ir|::OP_GT -> " > ",
             |ir|::OP_GE -> " >= ",
             |ir|::OP_EQ -> " == ",
@@ -731,8 +732,8 @@ machine local_bound_detail(
         let through_lower: u64 = match relation.length == 0 {
             true -> first,
             false -> {
-                let sign: u64 = |src|::append_bytes(bytes, first, relation);
-                let endpoint: i128 = match lower_op == |ir|::OP_GT {
+                let sign: u64 = |source_tools|::append_bytes(bytes, first, relation);
+                let endpoint: i128 = match lower_operation == |ir|::OP_GT {
                     true -> low -% 1,
                     false -> low
                 };
@@ -740,21 +741,21 @@ machine local_bound_detail(
             }
         };
         let outcome: u64 = match {
-            through_lower == 0 || lower_op == |ir|::OP_EQ || upper_op == |ir|::OP_NONE -> through_lower,
+            through_lower == 0 || lower_operation == |ir|::OP_EQ || upper_operation == |ir|::OP_NONE -> through_lower,
             _ -> {
-                let second: u64 = match lower_op == |ir|::OP_NONE {
+                let second: u64 = match lower_operation == |ir|::OP_NONE {
                     true -> first,
                     false -> {
-                        let mark: u64 = |src|::append_bytes(bytes, through_lower, " && ");
-                        |src|::append_bytes(bytes, mark, name)
+                        let mark: u64 = |source_tools|::append_bytes(bytes, through_lower, " && ");
+                        |source_tools|::append_bytes(bytes, mark, name)
                     }
                 };
-                let strict: bool8 = upper_op == |ir|::OP_LT;
+                let strict: bool8 = upper_operation == |ir|::OP_LT;
                 let sign_text: @[u8] = match strict {
                     true -> " < ",
                     false -> " <= "
                 };
-                let sign: u64 = |src|::append_bytes(bytes, second, sign_text);
+                let sign: u64 = |source_tools|::append_bytes(bytes, second, sign_text);
                 let endpoint: i128 = match strict {
                     true -> high +% 1,
                     false -> high
@@ -786,18 +787,18 @@ machine format_bound(
     let outcome: u64 = match {
         relation.length == 0 || name.length == 0 || output.length < 512 || name.length > output.length - 512 -> 0,
         _ -> {
-            let start: u64 = |src|::append_bytes(output, 0, ": ");
+            let start: u64 = |source_tools|::append_bytes(output, 0, ": ");
             let left: u64 = decimal(output, start, value);
-            let operation: u64 = |src|::append_bytes(output, left, relation);
+            let operation: u64 = |source_tools|::append_bytes(output, left, relation);
             let right: u64 = decimal(output, operation, limit);
-            let before: u64 = |src|::append_bytes(output, right, " (needs fact `");
-            let formal: u64 = |src|::append_bytes(output, before, name);
-            let sign: u64 = |src|::append_bytes(output, formal, relation);
+            let before: u64 = |source_tools|::append_bytes(output, right, " (needs fact `");
+            let formal: u64 = |source_tools|::append_bytes(output, before, name);
+            let sign: u64 = |source_tools|::append_bytes(output, formal, relation);
             let last: u64 = decimal(output, sign, limit);
             match left == 0 || right == 0 || last == 0 {
                 true -> 0,
                 false ->
-                    |src|::append_bytes(
+                    |source_tools|::append_bytes(
                         output,
                         last,
                         "` here; establish it before the call via a prior contract guarantee, domain membership, or guard) in state `entry`. (no proof found from the facts available here: the instantiated fact is structurally false)"
@@ -824,10 +825,10 @@ machine decimal(
         true -> 0,
         false -> {
             let first: u64 = match number < 0 {
-                true -> |src|::append_bytes(buffer, cursor, "-"),
+                true -> |source_tools|::append_bytes(buffer, cursor, "-"),
                 false -> cursor
             };
-            |src|::append_u64_decimal(buffer, first, magnitude as u64)
+            |source_tools|::append_u64_decimal(buffer, first, magnitude as u64)
         }
     };
     outcome
@@ -838,7 +839,7 @@ public machine report_requires(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: |pos|::Position
+    location: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -867,7 +868,7 @@ public machine report_exit(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: |pos|::Position
+    location: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -881,7 +882,7 @@ public machine report_exit(
             mutable message: [u8; 10240];
             mutable digits: [u8; 20];
             let count: u64 = match site.statement > 0 {
-                true -> |src|::append_u64_decimal(@mutable digits[..], 0, (site.statement - 1) as u64),
+                true -> |source_tools|::append_u64_decimal(@mutable digits[..], 0, (site.statement - 1) as u64),
                 false -> 0
             };
             let separator: @[u8] = match count > 0 {
@@ -902,7 +903,7 @@ public machine report_operation(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: |pos|::Position
+    location: |source_position|::Position
 ) -> bool8
     reaches |process|::StandardError
 {
@@ -915,7 +916,7 @@ public machine report_operation(
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
         block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
+            let instruction: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
             let local: u64 = |ir|::origin_initializer_at(program, id - 1) as u64;
             let body: |ir|::LoweredBlock = |ir|::blocks_at(program, block - 1);
@@ -941,9 +942,10 @@ public machine report_operation(
             match {
                 count == 0 -> false,
                 arithmetic -> {
-                    let ty: @[u8] = carrier(inst.type_id as u32);
+                    let ty: @[u8] = carrier(instruction.type_id as u32);
                     let head: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, " may overflow `");
-                    match head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
+                    match head.ok && ty.length > 0 && instruction.imm_u64 == 0 && (instruction.op == |ir|::OP_ADD || instruction.op == |ir|::OP_SUB
+                            || instruction.op == |ir|::OP_MUL) {
                         false -> false,
                         true ->
                             report_named(
@@ -961,10 +963,10 @@ public machine report_operation(
                     match refusal.evidence {
                         |verdict|::RefusalEvidence::ExactIndex { index, length } -> {
                             mutable reason: [u8; 128];
-                            let left: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
-                            let right: u64 = |src|::append_u64_decimal(@mutable reason[..], left, index);
-                            let third: u64 = |src|::append_bytes(@mutable reason[..], right, "` is within length ");
-                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], third, length);
+                            let left: u64 = |source_tools|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
+                            let right: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], left, index);
+                            let third: u64 = |source_tools|::append_bytes(@mutable reason[..], right, "` is within length ");
+                            let end: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], third, length);
                             report_named(
                                 @mutable message[..],
                                 count,
@@ -977,8 +979,8 @@ public machine report_operation(
                         },
                         |verdict|::RefusalEvidence::IndexExtent { length } -> {
                             mutable reason: [u8; 128];
-                            let start: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index is within length ");
-                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], start, length);
+                            let start: u64 = |source_tools|::append_bytes(@mutable reason[..], 0, ": cannot prove index is within length ");
+                            let end: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], start, length);
                             report_named(@mutable message[..], count, @reason[..end], ".", path, package_name, @location.bytes[..location.length])
                         },
                         _ -> false
@@ -1023,12 +1025,12 @@ public machine report_at(
     report_error(message, false);
     match package_name.length > 0 {
         true -> {
-            |err|::ErrorConsole::write("    in package `");
-            |err|::ErrorConsole::write(package_name);
-            |err|::ErrorConsole::write("`, ");
+            |stderr|::ErrorConsole::write("    in package `");
+            |stderr|::ErrorConsole::write(package_name);
+            |stderr|::ErrorConsole::write("`, ");
         },
-        false -> |err|::ErrorConsole::write("    at ")
+        false -> |stderr|::ErrorConsole::write("    at ")
     };
-    |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write_line(location);
+    |stderr|::ErrorConsole::write(path);
+    |stderr|::ErrorConsole::write_line(location);
 }

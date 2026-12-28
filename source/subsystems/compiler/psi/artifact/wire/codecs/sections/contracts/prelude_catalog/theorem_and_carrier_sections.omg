@@ -69,14 +69,14 @@ machine decode_theorem_hypothesis(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let param_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    let params_status: u8 = match param_count.status == |codec|::CODEC_OK {
-        true -> read_value_declarations(reader, bytes, param_count.value),
-        false -> param_count.status
+    let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    let parameters_status: u8 = match parameter_count.status == |codec|::CODEC_OK {
+        true -> read_value_declarations(reader, bytes, parameter_count.value),
+        false -> parameter_count.status
     };
-    let subject_count: |wire|::ReadU64Result = match params_status == |codec|::CODEC_OK {
+    let subject_count: |wire|::ReadU64Result = match parameters_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(reader, bytes, 1u64),
-        false -> |wire|::ReadU64Result { status: params_status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: parameters_status, value: 0u64 }
     };
     let subjects_status: u8 = match subject_count.status == |codec|::CODEC_OK {
         true -> read_data_subjects(reader, bytes, subject_count.value),
@@ -178,13 +178,13 @@ public machine decode_theorem_parameters(
             true -> |codec|::CODEC_OK,
             false -> {
                 let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let proof_pos: |wire|::ReadU32Result = match machine_id.status == |codec|::CODEC_OK {
+                let proof_position: |wire|::ReadU32Result = match machine_id.status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: machine_id.status, value: 0u32 }
                 };
-                let body_status: u8 = match proof_pos.status == |codec|::CODEC_OK {
+                let body_status: u8 = match proof_position.status == |codec|::CODEC_OK {
                     true -> decode_theorem_hypothesis(reader, bytes),
-                    false -> proof_pos.status
+                    false -> proof_position.status
                 };
                 let nested_count: |wire|::ReadU64Result = match body_status == |codec|::CODEC_OK {
                     true -> |wire|::read_bounded_count(reader, bytes, 1u64),
@@ -300,17 +300,17 @@ public machine decode_theorem_applications(
                     true -> decode_theorem_source(reader, bytes),
                     false -> successor_id.status
                 };
-                let args_status: u8 = match source_status == |codec|::CODEC_OK {
+                let arguments_status: u8 = match source_status == |codec|::CODEC_OK {
                     true -> read_scalar_term_list(reader, bytes),
                     false -> source_status
                 };
-                let data_args_status: u8 = match args_status == |codec|::CODEC_OK {
+                let data_arguments_status: u8 = match arguments_status == |codec|::CODEC_OK {
                     true -> |pre_wire|::read_ids_stream(reader, bytes, false, false),
-                    false -> args_status
+                    false -> arguments_status
                 };
-                let reqs_status: u8 = match data_args_status == |codec|::CODEC_OK {
+                let reqs_status: u8 = match data_arguments_status == |codec|::CODEC_OK {
                     true -> |pre_wire|::read_ids_stream(reader, bytes, false, false),
-                    false -> data_args_status
+                    false -> data_arguments_status
                 };
                 let inst_status: u8 = match reqs_status == |codec|::CODEC_OK {
                     true -> decode_theorem_instantiation_list(reader, bytes),
@@ -381,13 +381,13 @@ public machine decode_theorem_citations(
                     true -> read_invocation_site(reader, bytes),
                     false -> machine_id.status
                 };
-                let proof_pos: |wire|::ReadU32Result = match site_status == |codec|::CODEC_OK {
+                let proof_position: |wire|::ReadU32Result = match site_status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: site_status, value: 0u32 }
                 };
-                let source_status: u8 = match proof_pos.status == |codec|::CODEC_OK {
+                let source_status: u8 = match proof_position.status == |codec|::CODEC_OK {
                     true -> decode_theorem_source(reader, bytes),
-                    false -> proof_pos.status
+                    false -> proof_position.status
                 };
                 let derivations_status: u8 = match source_status == |codec|::CODEC_OK {
                     true -> |contracts|::decode_proof_evidence_list(reader, bytes).status,
@@ -470,18 +470,18 @@ public machine decode_indexed_theorems(
         let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_status: u8 = |pre_wire|::decode_machine_declaration_stream(reader, bytes, identity_count, param_types_scratch, 0);
-                let ensure_ord: |wire|::ReadU32Result = match decl_status == |codec|::CODEC_OK {
+                let declaration_status: u8 = |pre_wire|::decode_machine_declaration_stream(reader, bytes, identity_count, param_types_scratch, 0);
+                let ensure_ordinal: |wire|::ReadU32Result = match declaration_status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: decl_status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: declaration_status, value: 0u32 }
                 };
-                let evidence_pos: |wire|::ReadU32Result = match ensure_ord.status == |codec|::CODEC_OK {
+                let evidence_position: |wire|::ReadU32Result = match ensure_ordinal.status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: ensure_ord.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: ensure_ordinal.status, value: 0u32 }
                 };
-                let type_ident: |wire|::ReadU32Result = match evidence_pos.status == |codec|::CODEC_OK {
+                let type_ident: |wire|::ReadU32Result = match evidence_position.status == |codec|::CODEC_OK {
                     true -> |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false),
-                    false -> |wire|::ReadU32Result { status: evidence_pos.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: evidence_position.status, value: 0u32 }
                 };
                 let evidence_span: |wire|::ReadSpanResult = match type_ident.status == |codec|::CODEC_OK {
                     true -> |wire|::read_bytes_span(reader, bytes),
@@ -621,14 +621,14 @@ public machine decode_identity_formations(
         let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let start_pos: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                let end_pos: |wire|::ReadU32Result = match start_pos.status == |codec|::CODEC_OK {
+                let start_position: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                let end_position: |wire|::ReadU32Result = match start_position.status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: start_pos.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: start_position.status, value: 0u32 }
                 };
                 match {
-                    end_pos.status != |codec|::CODEC_OK -> end_pos.status,
-                    start_pos.value > end_pos.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    end_position.status != |codec|::CODEC_OK -> end_position.status,
+                    start_position.value > end_position.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> read_subject_origins(reader, bytes, remaining_items - 1u64)
                 }
             }
@@ -676,15 +676,15 @@ public machine decode_identity_formations(
                     true -> |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false),
                     false -> |wire|::ReadU32Result { status: source_owner.status, value: 0u32 }
                 };
-                let declaration_idx: |wire|::ReadU32Result = match source_carrier.status == |codec|::CODEC_OK {
+                let declaration_index: |wire|::ReadU32Result = match source_carrier.status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: source_carrier.status, value: 0u32 }
                 };
                 match {
-                    declaration_idx.status != |codec|::CODEC_OK -> declaration_idx.status,
-                    has_previous && declaration_idx.value <= previous_declaration -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    declaration_index.status != |codec|::CODEC_OK -> declaration_index.status,
+                    has_previous && declaration_index.value <= previous_declaration -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
-                        tracker.max_declaration = declaration_idx.value;
+                        tracker.max_declaration = declaration_index.value;
                         let origin_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
                         let origins_status: u8 = match origin_count.status == |codec|::CODEC_OK {
                             true -> read_subject_origins(reader, bytes, origin_count.value),
@@ -701,7 +701,7 @@ public machine decode_identity_formations(
                                 let carriers_status: u8 = read_subject_carriers(reader, bytes, identity_count, carrier_count.value);
                                 match carriers_status != |codec|::CODEC_OK {
                                     true -> carriers_status,
-                                    false -> read_rows(reader, bytes, identity_count, remaining_rows - 1u64, true, declaration_idx.value, tracker)
+                                    false -> read_rows(reader, bytes, identity_count, remaining_rows - 1u64, true, declaration_index.value, tracker)
                                 }
                             }
                         }

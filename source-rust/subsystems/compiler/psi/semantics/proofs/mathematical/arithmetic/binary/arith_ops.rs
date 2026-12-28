@@ -30,9 +30,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl bin_pos))
         := (lam [x: bin_pos_type] {
-            let c0 = (lam [a: bin_pos_type, _ih: bin_pos_type] (call pos_x1, (var a)));
+            let lambda_term_0 = (lam [a: bin_pos_type, _ih: bin_pos_type] (call pos_x1, (var a)));
             let cx1 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_x0, (var ih)));
-            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (call pos_x0, (decl pos_one)), c0, cx1, (var x))
+            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (call pos_x0, (decl pos_one)), lambda_term_0, cx1, (var x))
         })
     }?;
 
@@ -45,9 +45,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl bin_pos))
         := (lam [x: bin_pos_type] {
-            let c0 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_x1, (var ih)));
+            let lambda_term_0 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_x1, (var ih)));
             let cx1 = (lam [a: bin_pos_type, _ih: bin_pos_type] (call pos_x1, (call pos_x0, (var a))));
-            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (decl pos_one), c0, cx1, (var x))
+            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (decl pos_one), lambda_term_0, cx1, (var x))
         })
     }?;
 
@@ -58,9 +58,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl bin_int))
         := (lam [x: bin_pos_type] {
-            let c0 = (lam [a: bin_pos_type, _ih: bi] (call bin_pos_ctor, (call pos_pred_double, (var a))));
+            let lambda_term_0 = (lam [a: bin_pos_type, _ih: bi] (call bin_pos_ctor, (call pos_pred_double, (var a))));
             let cx1 = (lam [a: bin_pos_type, _ih: bi] (call bin_pos_ctor, (call pos_x0, (var a))));
-            (apply rec, (lam [_: bin_pos_type] bi), (decl bin_zero), c0, cx1, (var x))
+            (apply rec, (lam [_: bin_pos_type] bi), (decl bin_zero), lambda_term_0, cx1, (var x))
         })
     }?;
 
@@ -75,16 +75,16 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         := {
             let bin_pos_type = (decl bin_pos);
             let pos_endomorphism = (arrow bin_pos_type, bin_pos_type);
-            let pair_ty = (sigma [_: pos_endomorphism] pos_endomorphism);
+            let pair_type = (sigma [_: pos_endomorphism] pos_endomorphism);
             let rec = (decl_level pos_rec, 0);
-            let motive = (lam [_: bin_pos_type] pair_ty);
+            let motive = (lam [_: bin_pos_type] pair_type);
             let my = (lam [_: bin_pos_type] bin_pos_type);
             let c1_carry = (lam [y: bin_pos_type]
                 (apply rec, my, (call pos_x1, (decl pos_one)),
                     (lam [b: bin_pos_type, _ih: bin_pos_type] (call pos_x0, (call pos_succ, (var b)))),
                     (lam [b: bin_pos_type, _ih: bin_pos_type] (call pos_x1, (call pos_succ, (var b)))), (var y)));
-            let c1 = (ascribe pair_ty, (pair (lam [y: bin_pos_type] (call pos_succ, (var y))), c1_carry));
-            let c0 = (lam [a: bin_pos_type, ih: pair_ty] {
+            let c1 = (ascribe pair_type, (pair (lam [y: bin_pos_type] (call pos_succ, (var y))), c1_carry));
+            let lambda_term_0 = (lam [a: bin_pos_type, ih: pair_type] {
                 let add_a = (lam [y: bin_pos_type] {
                     let add_ih = (fst (var ih));
                     (apply rec, my, (call pos_x1, (var a)),
@@ -104,9 +104,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             (call pos_x0, (apply (shift car_ih, 0, 2), (var b)))),
                         (var y))
                 });
-                (ascribe pair_ty, (pair add_a, carry_a))
+                (ascribe pair_type, (pair add_a, carry_a))
             });
-            let cx1 = (lam [a: bin_pos_type, ih: pair_ty] {
+            let cx1 = (lam [a: bin_pos_type, ih: pair_type] {
                 let add_a = (lam [y: bin_pos_type] {
                     let add_ih = (fst (var ih));
                     let car_ih = (snd (var ih));
@@ -126,9 +126,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             (call pos_x1, (apply (shift car_ih, 0, 2), (var b)))),
                         (var y))
                 });
-                (ascribe pair_ty, (pair add_a, carry_a))
+                (ascribe pair_type, (pair add_a, carry_a))
             });
-            (lam [x: bin_pos_type] (apply rec, motive, c1, c0, cx1, (var x)))
+            (lam [x: bin_pos_type] (apply rec, motive, c1, lambda_term_0, cx1, (var x)))
         }
     }?;
 
@@ -218,14 +218,14 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
             let bin_pos_type = (decl bin_pos);
             let bi = (decl bin_int);
             let pos_to_bin_int_fn = (arrow bin_pos_type, bi);
-            let pair_ty = (sigma [_: pos_to_bin_int_fn] pos_to_bin_int_fn);
+            let pair_type = (sigma [_: pos_to_bin_int_fn] pos_to_bin_int_fn);
             let rec = (decl_level pos_rec, 0);
-            let motive = (lam [_: bin_pos_type] pair_ty);
+            let motive = (lam [_: bin_pos_type] pair_type);
             let my = (lam [_: bin_pos_type] bi);
-            let c1 = (ascribe pair_ty,
+            let c1 = (ascribe pair_type,
                 (pair (lam [y: bin_pos_type] (call ops.bin_neg, (call pos_pred_int, (var y)))),
                     (lam [y: bin_pos_type] (call bin_neg_ctor, (var y)))));
-            let c0 = (lam [a: bin_pos_type, ih: pair_ty] {
+            let lambda_term_0 = (lam [a: bin_pos_type, ih: pair_type] {
                 let sub_a = (lam [y: bin_pos_type] {
                     let sub_ih = (fst (var ih));
                     (apply rec, my, (call bin_pos_ctor, (call pos_pred_double, (var a))),
@@ -244,9 +244,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             (call bin_double, (apply (shift subm1_ih, 0, 2), (var b)))),
                         (var y))
                 });
-                (ascribe pair_ty, (pair sub_a, subm1_a))
+                (ascribe pair_type, (pair sub_a, subm1_a))
             });
-            let cx1 = (lam [a: bin_pos_type, ih: pair_ty] {
+            let cx1 = (lam [a: bin_pos_type, ih: pair_type] {
                 let sub_a = (lam [y: bin_pos_type] {
                     let sub_ih = (fst (var ih));
                     (apply rec, my, (call bin_pos_ctor, (call pos_x0, (var a))),
@@ -262,9 +262,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             (call bin_odd_minus1, (apply (shift sub_ih, 0, 2), (var b)))),
                         (var y))
                 });
-                (ascribe pair_ty, (pair sub_a, subm1_a))
+                (ascribe pair_type, (pair sub_a, subm1_a))
             });
-            (lam [x: bin_pos_type] (apply rec, motive, c1, c0, cx1, (var x)))
+            (lam [x: bin_pos_type] (apply rec, motive, c1, lambda_term_0, cx1, (var x)))
         }
     }?;
 
@@ -317,9 +317,9 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl bin_pos), (decl bin_pos))
         := (lam [x: bin_pos_type, y: bin_pos_type] {
-            let c0 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_x0, (var ih)));
+            let lambda_term_0 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_x0, (var ih)));
             let cx1 = (lam [_a: bin_pos_type, ih: bin_pos_type] (call pos_add, (var y), (call pos_x0, (var ih))));
-            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (var y), c0, cx1, (var x))
+            (apply rec, (lam [_: bin_pos_type] bin_pos_type), (var y), lambda_term_0, cx1, (var x))
         })
     }?;
 
@@ -357,7 +357,7 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         [x: bin_pos_type]
         => (id bin_pos_type, (call pos_pred_double, (call pos_succ, (var x))), (call pos_x1, (var x)))
         := {
-            let c0 = (lam [a: bin_pos_type] {
+            let lambda_term_0 = (lam [a: bin_pos_type] {
                 let xa = (call pos_x0, (var a));
                 (lam [
                     _ih: (id bin_pos_type, (call pos_pred_double, (call pos_succ, (var a))), (call pos_x1, (var a))),
@@ -373,7 +373,7 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
             (apply rec,
                 (lam [x_: bin_pos_type]
                     (id bin_pos_type, (call pos_pred_double, (call pos_succ, (var x_))), (call pos_x1, (var x_)))),
-                (refl bin_pos_type, (call pos_x1, (decl pos_one))), c0, cx1, (var x))
+                (refl bin_pos_type, (call pos_x1, (decl pos_one))), lambda_term_0, cx1, (var x))
         }
     }?;
 
@@ -428,14 +428,14 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
         (pi [x: (decl bin_pos)]
             (id bi, (call pos_sub_int, (call pos_succ, (var x)), (var x)), (call bin_pos_ctor, (decl pos_one))))
         := (lam [x: bin_pos_type] {
-            let c0 = (lam [a: bin_pos_type, _ih: (id bi, (call pos_sub_int, (call pos_succ, (var a)), (var a)), one)]
+            let lambda_term_0 = (lam [a: bin_pos_type, _ih: (id bi, (call pos_sub_int, (call pos_succ, (var a)), (var a)), one)]
                 (cong bi, bi, (lam [_z: bi] (call bin_odd, (var _z))), (call pos_sub_int, (var a), (var a)), (decl bin_zero),
                     (call pos_sub_self, (var a))));
             let cx1 = (lam [a: bin_pos_type, ih: (id bi, (call pos_sub_int, (call pos_succ, (var a)), (var a)), one)]
                 (cong bi, bi, (lam [_z: bi] (call bin_odd_minus1, (var _z))),
                     (call pos_sub_int, (call pos_succ, (var a)), (var a)), one, (var ih)));
             (apply rec, (lam [x_: bin_pos_type] (id bi, (call pos_sub_int, (call pos_succ, (var x_)), (var x_)), one)),
-                (refl bi, one), c0, cx1, (var x))
+                (refl bi, one), lambda_term_0, cx1, (var x))
         })
     }?;
 
@@ -477,22 +477,22 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             p3: TermHandle| kernel_term!(builder, {
         let triple_type = (expr triple_ty(builder, left_term, bv));
         let e3 = (id bi, (call pos_subm1, (call pos_add_carry, left_term, bv), bv), (call bin_pos_ctor, left_term));
-        let inner_ty = (sigma [
+        let inner_type = (sigma [
             _2: (id bi, (call pos_sub_int, (call pos_add_carry, left_term, bv), bv),
                 (call bin_pos_ctor, (call pos_succ, left_term))),
         ]
             (shift e3, 0, 1));
-        (ascribe triple_type, (pair p1, (ascribe inner_ty, (pair p2, p3))))
+        (ascribe triple_type, (pair p1, (ascribe inner_type, (pair p2, p3))))
     }));
                 let odd_m1_from = (expr |builder: &Builder<'_>, lhs: TermHandle, left_term: TermHandle, eq: TermHandle| kernel_term!(builder, {
-        let s2 = (cong bin_pos_type, bi, (lam [_z: bin_pos_type] (call bin_pos_ctor, (var _z))),
+        let congruence_proof_2 = (cong bin_pos_type, bi, (lam [_z: bin_pos_type] (call bin_pos_ctor, (var _z))),
             (call pos_pred_double, (call pos_succ, left_term)), (call pos_x1, left_term),
             (call pos_pred_double_succ, left_term));
         (trans bi, (call bin_odd_minus1, lhs), (call bin_pos_ctor, (call pos_pred_double, (call pos_succ, left_term))),
             (call bin_pos_ctor, (call pos_x1, left_term)),
             (cong bi, bi, (lam [_z: bi] (call bin_odd_minus1, (var _z))), lhs,
                 (call bin_pos_ctor, (call pos_succ, left_term)), eq),
-            s2)
+            congruence_proof_2)
     }));
                 let motive_a = (lam [a_: bin_pos_type]
                     (pi [b: bin_pos_type]
@@ -547,7 +547,7 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                         },
                     ))
                 });
-                let c0 = (lam ["a'": bin_pos_type] {
+                let lambda_term_0 = (lam ["a'": bin_pos_type] {
                     let ih_ty = (pi [b: bin_pos_type]
                         (expr triple_ty(builder, kernel_term!(builder, (var "a'")), kernel_term!(builder, (var b)))));
                     (lam [ih: ih_ty, b: bin_pos_type] {
@@ -662,7 +662,7 @@ pub(in crate::arithmetic) fn emit_binary_arith_ops(
                             ))
                     })
                 });
-                (lam [a: bin_pos_type] (apply rec, motive_a, c1, c0, cx1, (var a)))
+                (lam [a: bin_pos_type] (apply rec, motive_a, c1, lambda_term_0, cx1, (var a)))
             }
         }?;
 

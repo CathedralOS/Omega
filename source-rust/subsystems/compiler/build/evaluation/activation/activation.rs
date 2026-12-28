@@ -1186,17 +1186,17 @@ mod tests {
 
     #[test]
     fn query_dependency_ordinals_require_product_purpose_within_issued_count() {
-        let pkg = PackageKeyIdentity::from_digest([3; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([3; 32]).unwrap();
         let valid = [
             BuildDependencySelection {
                 purpose: DependencyPurpose::Product,
                 request_ordinal: 0,
-                package: pkg,
+                package,
             },
             BuildDependencySelection {
                 purpose: DependencyPurpose::Product,
                 request_ordinal: 1,
-                package: pkg,
+                package,
             },
         ];
         validate_query_dependency_ordinals(&valid, 2).unwrap();
@@ -1205,7 +1205,7 @@ mod tests {
         let build_purpose = [BuildDependencySelection {
             purpose: DependencyPurpose::Build,
             request_ordinal: 0,
-            package: pkg,
+            package,
         }];
         assert!(validate_query_dependency_ordinals(&build_purpose, 2).is_err());
     }

@@ -1,19 +1,19 @@
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use project_build/planning/hosted_imports.omg;
 // StageRoots::prepare can select main.omg as Product source alongside a
 // different Build entry. Keep its bytes stable across target checks, separate
 // from the Build's syntax, names and manifest.
 use arguments/build_inputs.omg as capture;
 use project_build/planning/staged_entry.omg as staged;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use project_build/planning/local_build_imports.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_plan.omg as returned;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 use {backend_target}/target_profile.omg as targets;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Subject {
     path: [u8; 12288];
@@ -34,18 +34,18 @@ public machine absent_main(
     prefix: @[u8],
     path: @mutable [u8]
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
     let name: @[u8] = "main.omg";
-    let start: u64 = |src|::append_bytes(path, 0, prefix);
-    let end: u64 = |src|::append_bytes(path, start, name);
+    let start: u64 = |source_tools|::append_bytes(path, 0, prefix);
+    let end: u64 = |source_tools|::append_bytes(path, start, name);
     let outcome: bool8 = match {
         inventory.count != 0 || prefix.length == 0 || start != prefix.length || end <= start || end > path.length || end - start != name.length -> false,
         _ ->
             match blocks? |staged|::metadata(@path[..end]) {
-                |fs|::MetadataResult::Error { kind } -> kind in |fs|::ErrorKind::NotFound,
+                |filesystem|::MetadataResult::Error { kind } -> kind in |filesystem|::ErrorKind::NotFound,
                 _ -> false
             }
     };
@@ -56,17 +56,17 @@ public machine retain(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     subject: @mutable Subject,
-    subject_bytes: @mutable |db|::DynamicBuffer<u8>
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 )
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let name: @[u8] = "main.omg";
-    let start: u64 = |src|::append_bytes(@mutable subject.path[..], 0, prefix);
-    let end: u64 = |src|::append_bytes(@mutable subject.path[..], start, name);
+    let start: u64 = |source_tools|::append_bytes(@mutable subject.path[..], 0, prefix);
+    let end: u64 = |source_tools|::append_bytes(@mutable subject.path[..], start, name);
     subject.source.used = 0;
     subject.source.product = true;
     subject.prefix_len = start;
@@ -96,7 +96,7 @@ public machine select(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |planner|::manifest_init(@mutable subject.manifest);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);

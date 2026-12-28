@@ -169,12 +169,12 @@ public machine ssf_find_store32(
         items: @[SsfStore32Entry],
         slot: u32,
         offset: u32,
-        idx: u64
+        index: u64
     ) -> SsfStore32Entry
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: SsfStore32Entry = match idx >= items.length {
+        let outcome: SsfStore32Entry = match index >= items.length {
             true -> SsfStore32Entry {
                     active: false,
                     slot_id: 0u32,
@@ -183,10 +183,10 @@ public machine ssf_find_store32(
                     val_vreg: 0u32
                 },
             false -> {
-                let row: SsfStore32Entry = items[idx];
+                let row: SsfStore32Entry = items[index];
                 match row.active && row.slot_id == slot && row.byte_offset == offset {
                     true -> row,
-                    false -> scan(items, slot, offset, idx + 1u64)
+                    false -> scan(items, slot, offset, index + 1u64)
                 }
             }
         };
@@ -205,12 +205,12 @@ public machine ssf_find_store64(
         items: @[SsfStore64Entry],
         slot: u32,
         offset: u32,
-        idx: u64
+        index: u64
     ) -> SsfStore64Entry
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: SsfStore64Entry = match idx >= items.length {
+        let outcome: SsfStore64Entry = match index >= items.length {
             true -> SsfStore64Entry {
                     active: false,
                     slot_id: 0u32,
@@ -219,10 +219,10 @@ public machine ssf_find_store64(
                     val_vreg: 0u32
                 },
             false -> {
-                let row: SsfStore64Entry = items[idx];
+                let row: SsfStore64Entry = items[index];
                 match row.active && row.slot_id == slot && row.byte_offset == offset {
                     true -> row,
-                    false -> scan(items, slot, offset, idx + 1u64)
+                    false -> scan(items, slot, offset, index + 1u64)
                 }
             }
         };
@@ -243,23 +243,23 @@ public machine ssf_invalidate_range(
     machine inv32(
         items: @mutable [SsfStore32Entry],
         slot: u32,
-        off: u32,
-        len: u32,
-        idx: u64
+        offset: u32,
+        length: u32,
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                match items[idx].active && items[idx].slot_id == slot && ssf_ranges_overlap(items[idx].byte_offset, 4u32, off, len) {
+                match items[index].active && items[index].slot_id == slot && ssf_ranges_overlap(items[index].byte_offset, 4u32, offset, length) {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                inv32(items, slot, off, len, idx + 1u64)
+                inv32(items, slot, offset, length, index + 1u64)
             }
         };
     }
@@ -267,23 +267,23 @@ public machine ssf_invalidate_range(
     machine inv64(
         items: @mutable [SsfStore64Entry],
         slot: u32,
-        off: u32,
-        len: u32,
-        idx: u64
+        offset: u32,
+        length: u32,
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                match items[idx].active && items[idx].slot_id == slot && ssf_ranges_overlap(items[idx].byte_offset, 8u32, off, len) {
+                match items[index].active && items[index].slot_id == slot && ssf_ranges_overlap(items[index].byte_offset, 8u32, offset, length) {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                inv64(items, slot, off, len, idx + 1u64)
+                inv64(items, slot, offset, length, index + 1u64)
             }
         };
     }
@@ -300,21 +300,21 @@ public machine ssf_invalidate_vreg(
     machine inv32(
         items: @mutable [SsfStore32Entry],
         target: u32,
-        idx: u64
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                match items[idx].active && items[idx].val_kind != SSF_VAL_ZERO && items[idx].val_vreg == target {
+                match items[index].active && items[index].val_kind != SSF_VAL_ZERO && items[index].val_vreg == target {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                inv32(items, target, idx + 1u64)
+                inv32(items, target, index + 1u64)
             }
         };
     }
@@ -322,21 +322,21 @@ public machine ssf_invalidate_vreg(
     machine inv64(
         items: @mutable [SsfStore64Entry],
         target: u32,
-        idx: u64
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                match items[idx].active && items[idx].val_vreg == target {
+                match items[index].active && items[index].val_vreg == target {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                inv64(items, target, idx + 1u64)
+                inv64(items, target, index + 1u64)
             }
         };
     }
@@ -354,28 +354,28 @@ public machine ssf_record_store32(
     machine insert(
         items: @mutable [SsfStore32Entry],
         slot: u32,
-        off: u32,
+        offset: u32,
         vk: u8,
-        reg: u32,
-        idx: u64
+        register_number: u32,
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false ->
-                match !items[idx].active {
+                match !items[index].active {
                     true -> {
-                        items[idx] = SsfStore32Entry {
+                        items[index] = SsfStore32Entry {
                             active: true,
                             slot_id: slot,
-                            byte_offset: off,
+                            byte_offset: offset,
                             val_kind: vk,
-                            val_vreg: reg
+                            val_vreg: register_number
                         };
                     },
-                    false -> insert(items, slot, off, vk, reg, idx + 1u64)
+                    false -> insert(items, slot, offset, vk, register_number, index + 1u64)
                 }
         };
     }
@@ -393,28 +393,28 @@ public machine ssf_record_store64(
     machine insert(
         items: @mutable [SsfStore64Entry],
         slot: u32,
-        off: u32,
+        offset: u32,
         vk: u8,
-        reg: u32,
-        idx: u64
+        register_number: u32,
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false ->
-                match !items[idx].active {
+                match !items[index].active {
                     true -> {
-                        items[idx] = SsfStore64Entry {
+                        items[index] = SsfStore64Entry {
                             active: true,
                             slot_id: slot,
-                            byte_offset: off,
+                            byte_offset: offset,
                             vec_kind: vk,
-                            val_vreg: reg
+                            val_vreg: register_number
                         };
                     },
-                    false -> insert(items, slot, off, vk, reg, idx + 1u64)
+                    false -> insert(items, slot, offset, vk, register_number, index + 1u64)
                 }
         };
     }
@@ -487,15 +487,15 @@ public machine ssf_plan_load_forward(
 
     machine mk_plan(
         kind: u8,
-        lo_vreg: u32,
-        hi_vreg: u32,
+        lo_virtual_register: u32,
+        hi_virtual_register: u32,
         ld: SsfLoadSpec,
         mark: bool8
     ) -> SsfForwardPlan {
         SsfForwardPlan {
             plan_kind: kind,
-            lo_vreg: lo_vreg,
-            hi_vreg: hi_vreg,
+            lo_vreg: lo_virtual_register,
+            hi_vreg: hi_virtual_register,
             dst_vreg: ld.dst_vreg,
             mark_slot_forwarded: mark,
             slot_id: ld.slot_id
@@ -504,7 +504,7 @@ public machine ssf_plan_load_forward(
 
     machine plan_load32(
         ld: SsfLoadSpec,
-        c: SsfCaps,
+        forwarding_capabilities: SsfCaps,
         entries: @[SsfStore32Entry],
         fallback: SsfForwardPlan
     ) -> SsfForwardPlan {
@@ -512,16 +512,16 @@ public machine ssf_plan_load_forward(
         let outcome: SsfForwardPlan = match !hit.active {
             true -> fallback,
             false -> {
-                match hit.val_kind == SSF_VAL_GPR && c.gpr_combine_ok {
+                match hit.val_kind == SSF_VAL_GPR && forwarding_capabilities.gpr_combine_ok {
                     true -> mk_plan(SSF_PLAN_ZEXT_U32, hit.val_vreg, 0u32, ld, true),
                     false -> {
-                        match hit.val_kind == SSF_VAL_ZERO && c.has_mat_zero {
+                        match hit.val_kind == SSF_VAL_ZERO && forwarding_capabilities.has_mat_zero {
                             true -> mk_plan(SSF_PLAN_MAT_ZERO, 0u32, 0u32, ld, true),
                             false -> {
-                                match hit.val_kind == SSF_VAL_XMM && c.has_vec_to_gpr32 {
+                                match hit.val_kind == SSF_VAL_XMM && forwarding_capabilities.has_vec_to_gpr32 {
                                     true -> mk_plan(SSF_PLAN_F32_TO_BITS, hit.val_vreg, 0u32, ld, true),
                                     false ->
-                                        match hit.val_kind == SSF_VAL_XMM && c.gpr_combine_ok && c.has_vec_to_gpr64 {
+                                        match hit.val_kind == SSF_VAL_XMM && forwarding_capabilities.gpr_combine_ok && forwarding_capabilities.has_vec_to_gpr64 {
                                             true -> mk_plan(SSF_PLAN_VEC_TO_GPR64_ZEXT_U32, hit.val_vreg, 0u32, ld, true),
                                             false -> fallback
                                         }
@@ -537,25 +537,25 @@ public machine ssf_plan_load_forward(
 
     machine plan_load64_pair(
         ld: SsfLoadSpec,
-        c: SsfCaps,
+        forwarding_capabilities: SsfCaps,
         lo: SsfStore32Entry,
         hi: SsfStore32Entry,
         fallback: SsfForwardPlan
     ) -> SsfForwardPlan {
         let mark: bool8 = !ld.edge_only_escaped;
-        let outcome: SsfForwardPlan = match lo.val_kind == SSF_VAL_ZERO && hi.val_kind == SSF_VAL_ZERO && c.has_mat_zero {
+        let outcome: SsfForwardPlan = match lo.val_kind == SSF_VAL_ZERO && hi.val_kind == SSF_VAL_ZERO && forwarding_capabilities.has_mat_zero {
             true -> mk_plan(SSF_PLAN_MAT_ZERO, 0u32, 0u32, ld, mark),
             false -> {
-                match lo.val_kind == SSF_VAL_GPR && hi.val_kind == SSF_VAL_ZERO && c.gpr_combine_ok {
+                match lo.val_kind == SSF_VAL_GPR && hi.val_kind == SSF_VAL_ZERO && forwarding_capabilities.gpr_combine_ok {
                     true -> mk_plan(SSF_PLAN_ZEXT_U32, lo.val_vreg, 0u32, ld, mark),
                     false -> {
-                        match lo.val_kind == SSF_VAL_ZERO && hi.val_kind == SSF_VAL_GPR && c.gpr_combine_ok {
+                        match lo.val_kind == SSF_VAL_ZERO && hi.val_kind == SSF_VAL_GPR && forwarding_capabilities.gpr_combine_ok {
                             true -> mk_plan(SSF_PLAN_SHL_32, hi.val_vreg, 0u32, ld, mark),
                             false -> {
-                                match lo.val_kind == SSF_VAL_XMM && hi.val_kind == SSF_VAL_XMM && c.has_xmm_combine {
+                                match lo.val_kind == SSF_VAL_XMM && hi.val_kind == SSF_VAL_XMM && forwarding_capabilities.has_xmm_combine {
                                     true -> mk_plan(SSF_PLAN_XMM_SHUFFLE_TO_GPR64, lo.val_vreg, hi.val_vreg, ld, mark),
                                     false ->
-                                        match lo.val_kind == SSF_VAL_GPR && hi.val_kind == SSF_VAL_GPR && c.gpr_combine_ok {
+                                        match lo.val_kind == SSF_VAL_GPR && hi.val_kind == SSF_VAL_GPR && forwarding_capabilities.gpr_combine_ok {
                                             true -> mk_plan(SSF_PLAN_GPR_ZEXT_SHL_OR, lo.val_vreg, hi.val_vreg, ld, mark),
                                             false -> fallback
                                         }
@@ -571,7 +571,7 @@ public machine ssf_plan_load_forward(
 
     machine plan_load64(
         ld: SsfLoadSpec,
-        c: SsfCaps,
+        forwarding_capabilities: SsfCaps,
         e32: @[SsfStore32Entry],
         e64: @[SsfStore64Entry],
         fallback: SsfForwardPlan
@@ -580,24 +580,24 @@ public machine ssf_plan_load_forward(
         let direct: SsfForwardPlan = match hit64.active {
             false -> fallback,
             true ->
-                match hit64.vec_kind == SSF_VEC64_LOW && c.has_vec_to_gpr64 {
+                match hit64.vec_kind == SSF_VEC64_LOW && forwarding_capabilities.has_vec_to_gpr64 {
                     true -> mk_plan(SSF_PLAN_VEC_LOW_TO_GPR64, hit64.val_vreg, 0u32, ld, true),
                     false ->
-                        match hit64.vec_kind == SSF_VEC64_HIGH && c.has_vec_hi_to_gpr64 {
+                        match hit64.vec_kind == SSF_VEC64_HIGH && forwarding_capabilities.has_vec_hi_to_gpr64 {
                             true -> mk_plan(SSF_PLAN_VEC_HIGH_TO_GPR64, hit64.val_vreg, 0u32, ld, true),
                             false -> fallback
                         }
                 }
         };
-        let off_hi: u64 = (ld.byte_offset as u64) + 4u64;
-        let outcome: SsfForwardPlan = match direct.plan_kind != SSF_PLAN_NONE || off_hi > 4294967295u64 {
+        let offset_hi: u64 = (ld.byte_offset as u64) + 4u64;
+        let outcome: SsfForwardPlan = match direct.plan_kind != SSF_PLAN_NONE || offset_hi > 4294967295u64 {
             true -> direct,
             false -> {
                 let lo: SsfStore32Entry = ssf_find_store32(e32, ld.slot_id, ld.byte_offset);
-                let hi: SsfStore32Entry = ssf_find_store32(e32, ld.slot_id, off_hi as u32);
+                let hi: SsfStore32Entry = ssf_find_store32(e32, ld.slot_id, offset_hi as u32);
                 match !lo.active || !hi.active {
                     true -> fallback,
-                    false -> plan_load64_pair(ld, c, lo, hi, fallback)
+                    false -> plan_load64_pair(ld, forwarding_capabilities, lo, hi, fallback)
                 }
             }
         };

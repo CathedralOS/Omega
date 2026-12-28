@@ -377,8 +377,8 @@ public machine cmp_ge(
 ) -> |mask|::Mask<u8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
-    let lt: |mask|::Mask<u8, 32> = cmp_gt(right, left);
-    |mask|::not_u8x32(@lt)
+    let less_than_mask: |mask|::Mask<u8, 32> = cmp_gt(right, left);
+    |mask|::not_u8x32(@less_than_mask)
 }
 
 public machine cmp_le(
@@ -387,8 +387,8 @@ public machine cmp_le(
 ) -> |mask|::Mask<u8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
-    let gt: |mask|::Mask<u8, 32> = cmp_gt(left, right);
-    |mask|::not_u8x32(@gt)
+    let greater_than_mask: |mask|::Mask<u8, 32> = cmp_gt(left, right);
+    |mask|::not_u8x32(@greater_than_mask)
 }
 
 public machine min(
@@ -465,8 +465,8 @@ public machine clamp(
 ) -> |simd|::Lanes<u8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
-    let bounded_lo: |simd|::Lanes<u8, 32> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u8, 32> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine select(
@@ -532,10 +532,10 @@ machine join_halves_baseline(
     hi: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 32> {
     mutable result_values: [u8; 32];
-    let lo_dst: @mutable [u8; 16] = @mutable result_values[0u64..16u64] as @mutable [u8; 16];
-    let hi_dst: @mutable [u8; 16] = @mutable result_values[16u64..32u64] as @mutable [u8; 16];
-    |u8x16|::store(lo_dst, lo);
-    |u8x16|::store(hi_dst, hi);
+    let low_destination: @mutable [u8; 16] = @mutable result_values[0u64..16u64] as @mutable [u8; 16];
+    let high_destination: @mutable [u8; 16] = @mutable result_values[16u64..32u64] as @mutable [u8; 16];
+    |u8x16|::store(low_destination, lo);
+    |u8x16|::store(high_destination, hi);
     |simd|::Lanes { values: result_values }
 }
 
@@ -545,10 +545,10 @@ public machine shift_elements_left(
     input: @|simd|::Lanes<u8, 32>,
     count: u64
 ) -> |simd|::Lanes<u8, 32> {
-    let lo_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
-    let hi_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
-    let low_half: |simd|::Lanes<u8, 16> = |u8x16|::load(lo_raw);
-    let high_half: |simd|::Lanes<u8, 16> = |u8x16|::load(hi_raw);
+    let low_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
+    let high_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
+    let low_half: |simd|::Lanes<u8, 16> = |u8x16|::load(low_raw);
+    let high_half: |simd|::Lanes<u8, 16> = |u8x16|::load(high_raw);
     let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
     let outcome: |simd|::Lanes<u8, 32> = match count == 0u64 {
         true -> join_halves_baseline(@low_half, @high_half),
@@ -575,10 +575,10 @@ public machine shift_elements_right(
     input: @|simd|::Lanes<u8, 32>,
     count: u64
 ) -> |simd|::Lanes<u8, 32> {
-    let lo_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
-    let hi_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
-    let low_half: |simd|::Lanes<u8, 16> = |u8x16|::load(lo_raw);
-    let high_half: |simd|::Lanes<u8, 16> = |u8x16|::load(hi_raw);
+    let low_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
+    let high_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
+    let low_half: |simd|::Lanes<u8, 16> = |u8x16|::load(low_raw);
+    let high_half: |simd|::Lanes<u8, 16> = |u8x16|::load(high_raw);
     let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
     let outcome: |simd|::Lanes<u8, 32> = match count == 0u64 {
         true -> join_halves_baseline(@low_half, @high_half),

@@ -237,17 +237,17 @@ machine is_retained_source_spelling(
 }
 
 machine text_spans_eq(
-    buf_a: @[u8],
+    buffer_a: @[u8],
     sa: u64,
     la: u64,
-    buf_b: @[u8],
+    buffer_b: @[u8],
     sb: u64,
     lb: u64
 ) -> bool8
     reaches none
 {
-    transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
-        true -> |slice_ops|::bytes_equal(@buf_a[sa..sa + la], @buf_b[sb..sb + lb]),
+    transition la == lb && sa <= buffer_a.length && la <= buffer_a.length - sa && sb <= buffer_b.length && lb <= buffer_b.length - sb {
+        true -> |slice_ops|::bytes_equal(@buffer_a[sa..sa + la], @buffer_b[sb..sb + lb]),
         false -> false
     }
 }
@@ -256,28 +256,28 @@ machine text_spans_eq(
 // equal whenever their retained spelling slice and `source_span` agree.
 public machine symbol_name_eq(
     left: SymbolName,
-    buf_a: @[u8],
+    buffer_a: @[u8],
     right: SymbolName,
-    buf_b: @[u8]
+    buffer_b: @[u8]
 ) -> bool8
     reaches none
 {
     let outcome: bool8 = match {
         is_retained_source_spelling(left.storage_kind) && is_retained_source_spelling(right.storage_kind) ->
             (source_span_eq(left.source_span, right.source_span) && text_spans_eq(
-                buf_a,
+                buffer_a,
                 left.text_start as u64,
                 left.text_len as u64,
-                buf_b,
+                buffer_b,
                 right.text_start as u64,
                 right.text_len as u64
             )),
         left.storage_kind == NAME_MISSING && right.storage_kind == NAME_MISSING -> true,
         left.storage_kind == NAME_SOURCE && right.storage_kind == NAME_SOURCE -> source_span_eq(left.source_span, right.source_span),
         left.storage_kind == NAME_STATIC && right.storage_kind == NAME_STATIC ->
-            text_spans_eq(buf_a, left.text_start as u64, left.text_len as u64, buf_b, right.text_start as u64, right.text_len as u64),
+            text_spans_eq(buffer_a, left.text_start as u64, left.text_len as u64, buffer_b, right.text_start as u64, right.text_len as u64),
         left.storage_kind == NAME_OWNED && right.storage_kind == NAME_OWNED ->
-            text_spans_eq(buf_a, left.text_start as u64, left.text_len as u64, buf_b, right.text_start as u64, right.text_len as u64),
+            text_spans_eq(buffer_a, left.text_start as u64, left.text_len as u64, buffer_b, right.text_start as u64, right.text_len as u64),
         _ -> false
     };
     outcome

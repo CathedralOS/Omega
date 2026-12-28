@@ -2,7 +2,7 @@
 // core policy-requirement matching and entry/routed-boundary classification.
 
 use {compiler_foundation}/numerics/slice_ordering.omg;
-use boundary_access_rules.omg as bar;
+use boundary_access_rules.omg;
 
 // Segment kind: 0 = Field(val), 1 = Referent, 2 = AllElements
 public data PathSeg [copy] {
@@ -161,7 +161,7 @@ machine bsearch_u64_loop(
 }
 
 machine find_routed_boundary_for_body_loop(
-    routed: @[|bar|::RoutedBodyRow],
+    routed: @[|boundary_access_rules|::RoutedBodyRow],
     machine_id: u64,
     index: u64
 ) -> u64
@@ -189,7 +189,7 @@ public machine uncalled_routed_boundary_lookup(
     is_provider_export: bool8,
     root_is_parameter: bool8,
     sorted_incoming_callees: @[u64],
-    routed_providers: @[|bar|::RoutedBodyRow]
+    routed_providers: @[|boundary_access_rules|::RoutedBodyRow]
 ) -> u64 {
     let outcome: u64 = match (!u64_slice_non_decreasing(sorted_incoming_callees) || bsearch_u64_loop(
             sorted_incoming_callees,
@@ -212,7 +212,7 @@ public machine routed_boundary_lookup(
     is_owner_or_literal: bool8,
     is_provider_export: bool8,
     root_is_parameter: bool8,
-    routed_providers: @[|bar|::RoutedBodyRow]
+    routed_providers: @[|boundary_access_rules|::RoutedBodyRow]
 ) -> u64 {
     transition (has_public_input || is_module_entry || is_owner_or_literal || is_provider_export || !root_is_parameter) {
         true -> 0u64,
@@ -287,8 +287,8 @@ public data ProviderArgCheckOutcome [copy] {
 //    query (`PROVIDER_ARG_STANDARD_QUERY`) or a read-only containing byte view
 //    (`PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW`).
 public machine classify_provider_argument_origin_check(
-    arg: ProviderArgCheck,
-    declarations: @[|bar|::InlineTypeDecl],
+    provider_argument_check: ProviderArgCheck,
+    declarations: @[|boundary_access_rules|::InlineTypeDecl],
     scheduled: @mutable [u64]
 ) -> ProviderArgCheckOutcome {
     let rejected: ProviderArgCheckOutcome = ProviderArgCheckOutcome {
@@ -296,22 +296,23 @@ public machine classify_provider_argument_origin_check(
         route: PROVIDER_ARG_REJECTED,
         may_write: false
     };
-    let outcome: ProviderArgCheckOutcome = match arg.formal_access >= 4u64 || arg.actual_access >= 4u64 || arg.formal_multiplicity > |bar|::MULTIPLICITY_LINEAR
-            || arg.formal_access != arg.actual_access || arg.formal_has_operation_rules || arg.type_has_governed_scalar {
+    let outcome: ProviderArgCheckOutcome = match provider_argument_check.formal_access >= 4u64 || provider_argument_check.actual_access >= 4u64
+            || provider_argument_check.formal_multiplicity > |boundary_access_rules|::MULTIPLICITY_LINEAR || provider_argument_check.formal_access != provider_argument_check.actual_access
+            || provider_argument_check.formal_has_operation_rules || provider_argument_check.type_has_governed_scalar {
         true -> rejected,
         false -> {
-            let mut_inline_view: bool8 = |bar|::inline_view_elements_admitted_with_scratch(
+            let mut_inline_view: bool8 = |boundary_access_rules|::inline_view_elements_admitted_with_scratch(
                 declarations,
-                arg.is_element_view,
-                arg.view_has_declared_access,
-                arg.descriptor_value_access_known,
-                arg.descriptor_value_access,
-                arg.formal_access,
-                arg.formal_multiplicity,
-                arg.element_type_id,
-                arg.element_shared_mutation_is_none,
-                arg.has_query,
-                |bar|::FORMAL_ACCESS_MUTABLE_BORROW,
+                provider_argument_check.is_element_view,
+                provider_argument_check.view_has_declared_access,
+                provider_argument_check.descriptor_value_access_known,
+                provider_argument_check.descriptor_value_access,
+                provider_argument_check.formal_access,
+                provider_argument_check.formal_multiplicity,
+                provider_argument_check.element_type_id,
+                provider_argument_check.element_shared_mutation_is_none,
+                provider_argument_check.has_query,
+                |boundary_access_rules|::FORMAL_ACCESS_MUTABLE_BORROW,
                 scheduled
             );
             match mut_inline_view {
@@ -321,13 +322,14 @@ public machine classify_provider_argument_origin_check(
                         may_write: true
                     },
                 false -> {
-                    let shared_bytes: bool8 = arg.formal_access == |bar|::FORMAL_ACCESS_SHARED_BORROW && arg.formal_multiplicity == |bar|::MULTIPLICITY_UNRESTRICTED
-                        && arg.has_query && arg.is_shared_readable_byte_view;
-                    match !shared_bytes && !arg.borrowed_result_leaves_empty {
+                    let shared_bytes: bool8 = provider_argument_check.formal_access == |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW && provider_argument_check.formal_multiplicity == |boundary_access_rules|::MULTIPLICITY_UNRESTRICTED
+                        && provider_argument_check.has_query && provider_argument_check.is_shared_readable_byte_view;
+                    match !shared_bytes && !provider_argument_check.borrowed_result_leaves_empty {
                         true -> rejected,
                         false -> {
-                            let may_write: bool8 = arg.formal_access != |bar|::FORMAL_ACCESS_SHARED_BORROW || !arg.formal_shared_mutation_is_none;
-                            match arg.has_query {
+                            let may_write: bool8 = provider_argument_check.formal_access != |boundary_access_rules|::FORMAL_ACCESS_SHARED_BORROW
+                                || !provider_argument_check.formal_shared_mutation_is_none;
+                            match provider_argument_check.has_query {
                                 true ->
                                     ProviderArgCheckOutcome {
                                         admitted: true,
@@ -338,7 +340,7 @@ public machine classify_provider_argument_origin_check(
                                         may_write: may_write
                                     },
                                 false ->
-                                    match !may_write && arg.has_shared_byte_element_view {
+                                    match !may_write && provider_argument_check.has_shared_byte_element_view {
                                         true -> ProviderArgCheckOutcome {
                                                 admitted: true,
                                                 route: PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW,

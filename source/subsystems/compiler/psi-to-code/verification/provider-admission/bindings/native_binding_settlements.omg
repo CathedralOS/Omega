@@ -1,9 +1,9 @@
 // Settle retained Build bindings for the reached boundary machines. An
 // excluded root still participates in contract and competing-supply checks.
-use {native_binding_admission}/bindings.omg as bd;
+use {native_binding_admission}/bindings.omg;
 use {native_binding_admission}/realization.omg as physical;
-use {backend_calling_conventions}/vocabulary.omg as cc;
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {backend_calling_conventions}/vocabulary.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg;
 use {provider_admission_callback_entries}/index.omg;
 
 public data Settlement [copy] {
@@ -54,11 +54,11 @@ machine contains(
     let outcome: bool8 = match low < high {
         false -> false,
         true -> {
-            let mid: u64 = low + (high - low) / 2;
+            let midpoint: u64 = low + (high - low) / 2;
             match {
-                ids[mid] == value -> true,
-                ids[mid] < value -> contains (ids, value, mid + 1, high),
-                _ -> contains (ids, value, low, mid)
+                ids[midpoint] == value -> true,
+                ids[midpoint] < value -> contains (ids, value, midpoint + 1, high),
+                _ -> contains (ids, value, low, midpoint)
             }
         }
     };
@@ -102,23 +102,23 @@ machine index_calling(
 
 public machine settle(
     profile: u8,
-    rows: @[|bd|::RetainedNativeBinding],
+    rows: @[|bindings|::RetainedNativeBinding],
     reached: @[u64],
     selected_requirements: @[u64],
     builtins: @[u64],
     applications: @[|physical|::InstalledCalling],
-    retained: @[|bd|::RetainedCallingAppEntry],
-    parameters: @[|cc|::ValueShape],
+    retained: @[|bindings|::RetainedCallingAppEntry],
+    parameters: @[|vocabulary|::ValueShape],
     boundary_scratch: @mutable [u64],
     calling_scratch: @mutable [|index|::Row],
-    placements: @mutable [|pi|::PlacementRef],
+    placements: @mutable [|plan_identity|::PlacementRef],
     out: @mutable [Settlement]
 ) -> Result {
-    let unique: u8 = |bd|::check_unique_boundaries(rows, boundary_scratch);
+    let unique: u8 = |bindings|::check_unique_boundaries(rows, boundary_scratch);
     let outcome: Result = match {
         rows.length == 0 -> Result::Settled { count: 0 },
-        unique == |bd|::BOUNDARY_UNIQUE_DUPLICATE -> Result::DuplicateBoundary,
-        unique != |bd|::BOUNDARY_UNIQUE_OK || applications.length > calling_scratch.length -> Result::InsufficientStorage,
+        unique == |bindings|::BOUNDARY_UNIQUE_DUPLICATE -> Result::DuplicateBoundary,
+        unique != |bindings|::BOUNDARY_UNIQUE_OK || applications.length > calling_scratch.length -> Result::InsufficientStorage,
         !strictly_increasing(reached, 0) || !strictly_increasing(selected_requirements, 0) || !strictly_increasing(builtins, 0) -> Result::InvalidScope,
         _ -> {
             let distinct: bool8 = index_calling(applications, @mutable calling_scratch[..applications.length], 0);
@@ -145,35 +145,50 @@ public machine settle(
 
 machine walk(
     profile: u8,
-    rows: @[|bd|::RetainedNativeBinding],
+    rows: @[|bindings|::RetainedNativeBinding],
     reached: @[u64],
     selected: @[u64],
     builtins: @[u64],
     applications: @[|physical|::InstalledCalling],
-    retained: @[|bd|::RetainedCallingAppEntry],
-    parameters: @[|cc|::ValueShape],
+    retained: @[|bindings|::RetainedCallingAppEntry],
+    parameters: @[|vocabulary|::ValueShape],
     lookup: @[|index|::Row],
     distinct: bool8,
-    placements: @mutable [|pi|::PlacementRef],
-    out: @mutable [Settlement],
+    placements: @mutable [|plan_identity|::PlacementRef],
+    output: @mutable [Settlement],
     cursor: u64,
     count: u64
 ) -> Result
-    requires cursor <= rows.length && count <= out.length
+    requires cursor <= rows.length && count <= output.length
     terminates by rows.length - cursor
 {
     let outcome: Result = match cursor < rows.length {
         false -> Result::Settled { count: count },
         true -> {
-            let row: |bd|::RetainedNativeBinding = rows[cursor];
+            let row: |bindings|::RetainedNativeBinding = rows[cursor];
             match {
-                row.boundary_id == 0 || row.requirement_id == 0 || |bd|::validate_binding_contract(row.contract_check) != |bd|::ADMIT_OK ->
+                row.boundary_id == 0 || row.requirement_id == 0 || |bindings|::validate_binding_contract(row.contract_check) != |bindings|::ADMIT_OK ->
                     Result::InvalidContract,
                 contains (selected, row.requirement_id, 0, selected.length) || contains (builtins, row.boundary_id, 0, builtins.length) ->
                     Result::CompetingExecution,
                 !contains (reached, row.boundary_id, 0, reached.length) ->
-                    walk(profile, rows, reached, selected, builtins, applications, retained, parameters, lookup, distinct, placements, out, cursor + 1, count),
-                count >= out.length -> Result::InsufficientStorage,
+                    walk(
+                        profile,
+                        rows,
+                        reached,
+                        selected,
+                        builtins,
+                        applications,
+                        retained,
+                        parameters,
+                        lookup,
+                        distinct,
+                        placements,
+                        output,
+                        cursor + 1,
+                        count
+                    ),
+                count >= output.length -> Result::InsufficientStorage,
                 _ -> {
                     let slot: u64 = find_unique(lookup, distinct, row.abi_id, applications.length);
                     match slot < applications.length {
@@ -182,7 +197,7 @@ machine walk(
                             let result: |physical|::Outcome = |physical|::realize(row, profile, applications[slot], retained, parameters, placements);
                             match result {
                                 |physical|::Outcome::Admitted { value } -> {
-                                    out[count] = Settlement { boundary_id: row.boundary_id, realization: value };
+                                    output[count] = Settlement { boundary_id: row.boundary_id, realization: value };
                                     walk(
                                         profile,
                                         rows,
@@ -195,7 +210,7 @@ machine walk(
                                         lookup,
                                         distinct,
                                         placements,
-                                        out,
+                                        output,
                                         cursor + 1,
                                         count + 1
                                     )

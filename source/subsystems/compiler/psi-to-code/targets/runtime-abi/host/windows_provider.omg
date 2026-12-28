@@ -2,7 +2,7 @@
 // compatible foreign imports.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/windows_provider.rs` 1:1.
 
-use runtime_abi.omg as ra;
+use runtime_abi.omg;
 
 public const IMPORT_KIND_FOREIGN: u8 = 1u8;
 public const IMPORT_KIND_OTHER: u8 = 0u8;
@@ -122,35 +122,35 @@ public machine needs_windows_internet_companion(
             true -> {
                 let imp: WindowsImportView = imports[import_index];
                 let lib_start: u64 = imp.lib_start;
-                let lib_len: u64 = imp.lib_len;
+                let lib_length: u64 = imp.lib_len;
                 let exp_start: u64 = imp.export_start;
-                let exp_len: u64 = imp.export_len;
-                match imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
+                let exp_length: u64 = imp.export_len;
+                match imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |runtime_abi|::PROFILE_WINDOWS_X64 {
                     true -> walk(imports, names, import_index + 1u64, requested),
                     false -> {
-                        let is_pe_name: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
-                        let is_pe_ord: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
+                        let is_pe_name: bool8 = imp.locator_kind == |runtime_abi|::FOREIGN_LOC_PE_BY_NAME;
+                        let is_pe_ord: bool8 = imp.locator_kind == |runtime_abi|::FOREIGN_LOC_PE_BY_ORDINAL;
                         match !(is_pe_name || is_pe_ord) {
                             true -> walk(imports, names, import_index + 1u64, requested),
                             false -> {
-                                match lib_start > names.length || lib_len > names.length - lib_start {
+                                match lib_start > names.length || lib_length > names.length - lib_start {
                                     true -> false,
                                     false -> {
                                         let provider: [u8; 14] = "omega_host.dll";
-                                        match !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
+                                        match !slice_eq_ignore_ascii_case(names, lib_start, lib_length, @provider[..]) {
                                             true -> walk(imports, names, import_index + 1u64, requested),
                                             false -> {
                                                 let exported: bool8 = match is_pe_ord {
                                                     true -> imp.ordinal == 1u16 || imp.ordinal == 2u16,
                                                     false ->
-                                                        match exp_start <= names.length && exp_len <= names.length - exp_start {
+                                                        match exp_start <= names.length && exp_length <= names.length - exp_start {
                                                             true -> {
                                                                 let lnaof: [u8; 10] = "inet_lnaof";
                                                                 let makeaddr: [u8; 13] = "inet_makeaddr";
-                                                                slice_eq(names, exp_start, exp_len, @lnaof[..]) || slice_eq(
+                                                                slice_eq(names, exp_start, exp_length, @lnaof[..]) || slice_eq(
                                                                     names,
                                                                     exp_start,
-                                                                    exp_len,
+                                                                    exp_length,
                                                                     @makeaddr[..]
                                                                 )
                                                             },
@@ -160,7 +160,7 @@ public machine needs_windows_internet_companion(
                                                 match !exported {
                                                     true -> false,
                                                     false -> {
-                                                        let exact: bool8 = slice_eq(names, lib_start, lib_len, @provider[..]);
+                                                        let exact: bool8 = slice_eq(names, lib_start, lib_length, @provider[..]);
                                                         walk(imports, names, import_index + 1u64, requested || exact)
                                                     }
                                                 }

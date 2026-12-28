@@ -114,12 +114,12 @@ public machine validate_package_projection(
 // 1:1 with `opening::subject_reference` prefix match predicate.
 public machine subject_reference_prefix_matches(
     required_match: u8,
-    arg_access: u8,
+    argument_access: u8,
     same_storage: bool8,
     copies_value: bool8
 ) -> bool8 {
     (required_match == FIELD_MATCH_STORED_REF || required_match == FIELD_MATCH_WITNESS) && (same_storage || (required_match == FIELD_MATCH_WITNESS
-        && arg_access == ACCESS_SHARED_BORROW && copies_value))
+        && argument_access == ACCESS_SHARED_BORROW && copies_value))
 }
 
 // 1:1 with `opening::invocation` per-argument witness & owner validation.

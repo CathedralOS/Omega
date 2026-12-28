@@ -3,8 +3,8 @@
 // zero-allocation canonical field-access encoding, and FNV-1a plan fingerprints.
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
-use access/access_fields.omg as af;
-use {wire}/hashes/fnv1a.omg as fnv;
+use access/access_fields.omg;
+use {wire}/hashes/fnv1a.omg;
 use {wire}/codec_bytes.omg as bytes;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
@@ -15,7 +15,7 @@ public data PolicyValidationResult [copy] {
     is_accessible: bool8;
     transfer_width_bits: u16;
     observation: u8;
-    permissions: |af|::AccessPermissionsSpec;
+    permissions: |access_fields|::AccessPermissionsSpec;
     exposure: u8;
 }
 
@@ -31,12 +31,12 @@ public machine validate_transfer_range(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match transfer_bytes <= |af|::U64_MAX - offset {
-        false -> |af|::ADM_TRANSFER_RANGE_OVERFLOW,
+    let outcome: u8 = match transfer_bytes <= |access_fields|::U64_MAX - offset {
+        false -> |access_fields|::ADM_TRANSFER_RANGE_OVERFLOW,
         true -> {
             match offset + transfer_bytes <= layout_size {
-                false -> |af|::ADM_TRANSFER_EXCEEDS_LAYOUT,
-                true -> |af|::ADM_OK
+                false -> |access_fields|::ADM_TRANSFER_EXCEEDS_LAYOUT,
+                true -> |access_fields|::ADM_OK
             }
         }
     };
@@ -44,138 +44,140 @@ public machine validate_transfer_range(
 }
 
 public machine validate_region_access_spec(
-    spec: |af|::FieldAccessSpec,
+    spec: |access_fields|::FieldAccessSpec,
     offset: u64,
     layout_size: u64
 ) -> u8
     reaches none
 {
-    let perms_bad: bool8 = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
-        || spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read
-        && spec.permissions.take)));
+    let perms_bad: bool8 = !|access_fields|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |access_fields|::OBS_ATOMIC
+        || spec.exposure > |access_fields|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |access_fields|::OBS_EXTERNAL && (spec.permissions.swap
+        || (spec.permissions.read && spec.permissions.take)));
     let outcome: u8 = match {
-        perms_bad -> |af|::ADM_INVALID_REGION_PERMISSIONS,
-        |geometry|::region_transfer_bytes(spec.byte_length, spec.byte_alignment, spec.transfer_width_bits) == 0u64 -> |af|::ADM_INVALID_REGION_GEOMETRY,
+        perms_bad -> |access_fields|::ADM_INVALID_REGION_PERMISSIONS,
+        |geometry|::region_transfer_bytes(spec.byte_length, spec.byte_alignment, spec.transfer_width_bits) == 0u64 ->
+            |access_fields|::ADM_INVALID_REGION_GEOMETRY,
         _ -> validate_transfer_range(offset, spec.byte_length, layout_size)
     };
     outcome
 }
 
 public machine validate_entry_policy(
-    spec: |af|::FieldAccessSpec
+    spec: |access_fields|::FieldAccessSpec
 ) -> PolicyValidationResult
     reaches none
 {
-    let zero_perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+    let zero_perms: |access_fields|::AccessPermissionsSpec = |access_fields|::AccessPermissionsSpec {
         read: false,
         write: false,
         take: false,
         swap: false,
         atomic_mask: 0u16
     };
-    let outcome: PolicyValidationResult = match spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE {
+    let outcome: PolicyValidationResult = match spec.exposure > |access_fields|::EXPOSURE_BINDING_PRIVATE {
         true ->
             PolicyValidationResult {
-                status: |af|::ADM_NO_OPERATION,
+                status: |access_fields|::ADM_NO_OPERATION,
                 is_accessible: false,
                 transfer_width_bits: 0u16,
-                observation: |af|::OBS_STABLE,
+                observation: |access_fields|::OBS_STABLE,
                 permissions: zero_perms,
                 exposure: spec.exposure
             },
         false -> {
             match {
-                spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE ->
+                spec.kind == |access_fields|::FIELD_ACCESS_INACCESSIBLE ->
                     PolicyValidationResult {
-                        status: |af|::ADM_OK,
+                        status: |access_fields|::ADM_OK,
                         is_accessible: false,
                         transfer_width_bits: 0u16,
-                        observation: |af|::OBS_STABLE,
+                        observation: |access_fields|::OBS_STABLE,
                         permissions: zero_perms,
                         exposure: spec.exposure
                     },
-                spec.kind == |af|::FIELD_ACCESS_REGION ->
+                spec.kind == |access_fields|::FIELD_ACCESS_REGION ->
                     PolicyValidationResult {
-                        status: |af|::ADM_INVALID_REGION_PERMISSIONS,
+                        status: |access_fields|::ADM_INVALID_REGION_PERMISSIONS,
                         is_accessible: false,
                         transfer_width_bits: 0u16,
-                        observation: |af|::OBS_STABLE,
+                        observation: |access_fields|::OBS_STABLE,
                         permissions: zero_perms,
                         exposure: spec.exposure
                     },
-                spec.kind == |af|::FIELD_ACCESS_STABLE -> {
-                    let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                spec.kind == |access_fields|::FIELD_ACCESS_STABLE -> {
+                    let perms: |access_fields|::AccessPermissionsSpec = |access_fields|::AccessPermissionsSpec {
                         read: spec.permissions.read,
                         write: spec.permissions.write,
                         take: spec.permissions.take,
                         swap: spec.permissions.swap,
                         atomic_mask: 0u16
                     };
-                    match spec.permissions.atomic_mask == 0u16 && |af|::permissions_any(perms) {
+                    match spec.permissions.atomic_mask == 0u16 && |access_fields|::permissions_any(perms) {
                         false ->
                             PolicyValidationResult {
-                                status: |af|::ADM_NO_OPERATION,
+                                status: |access_fields|::ADM_NO_OPERATION,
                                 is_accessible: false,
                                 transfer_width_bits: 0u16,
-                                observation: |af|::OBS_STABLE,
+                                observation: |access_fields|::OBS_STABLE,
                                 permissions: zero_perms,
                                 exposure: spec.exposure
                             },
-                        true -> check_transfer_width(spec.transfer_width_bits, |af|::OBS_STABLE, perms, spec.exposure)
+                        true -> check_transfer_width(spec.transfer_width_bits, |access_fields|::OBS_STABLE, perms, spec.exposure)
                     }
                 },
-                spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
-                    match spec.external_read > |af|::EXTERNAL_READ_TAKE || (spec.external_read == |af|::EXTERNAL_READ_NONE && !spec.external_write) {
+                spec.kind == |access_fields|::FIELD_ACCESS_EXTERNAL -> {
+                    match spec.external_read > |access_fields|::EXTERNAL_READ_TAKE || (spec.external_read == |access_fields|::EXTERNAL_READ_NONE
+                            && !spec.external_write) {
                         true ->
                             PolicyValidationResult {
-                                status: |af|::ADM_NO_OPERATION,
+                                status: |access_fields|::ADM_NO_OPERATION,
                                 is_accessible: false,
                                 transfer_width_bits: 0u16,
-                                observation: |af|::OBS_EXTERNAL,
+                                observation: |access_fields|::OBS_EXTERNAL,
                                 permissions: zero_perms,
                                 exposure: spec.exposure
                             },
                         _ -> {
-                            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
-                                read: spec.external_read == |af|::EXTERNAL_READ_READ,
+                            let perms: |access_fields|::AccessPermissionsSpec = |access_fields|::AccessPermissionsSpec {
+                                read: spec.external_read == |access_fields|::EXTERNAL_READ_READ,
                                 write: spec.external_write,
-                                take: spec.external_read == |af|::EXTERNAL_READ_TAKE,
+                                take: spec.external_read == |access_fields|::EXTERNAL_READ_TAKE,
                                 swap: false,
                                 atomic_mask: 0u16
                             };
-                            check_transfer_width(spec.transfer_width_bits, |af|::OBS_EXTERNAL, perms, spec.exposure)
+                            check_transfer_width(spec.transfer_width_bits, |access_fields|::OBS_EXTERNAL, perms, spec.exposure)
                         }
                     }
                 },
-                spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
+                spec.kind == |access_fields|::FIELD_ACCESS_ATOMIC -> {
                     match spec.permissions.atomic_mask == 0u16 || spec.permissions.read || spec.permissions.write || spec.permissions.take || spec.permissions.swap {
                         true ->
                             PolicyValidationResult {
-                                status: |af|::ADM_NO_OPERATION,
+                                status: |access_fields|::ADM_NO_OPERATION,
                                 is_accessible: false,
                                 transfer_width_bits: 0u16,
-                                observation: |af|::OBS_ATOMIC,
+                                observation: |access_fields|::OBS_ATOMIC,
                                 permissions: zero_perms,
                                 exposure: spec.exposure
                             },
                         _ -> {
-                            let perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
+                            let perms: |access_fields|::AccessPermissionsSpec = |access_fields|::AccessPermissionsSpec {
                                 read: false,
                                 write: false,
                                 take: false,
                                 swap: false,
                                 atomic_mask: spec.permissions.atomic_mask
                             };
-                            check_transfer_width(spec.transfer_width_bits, |af|::OBS_ATOMIC, perms, spec.exposure)
+                            check_transfer_width(spec.transfer_width_bits, |access_fields|::OBS_ATOMIC, perms, spec.exposure)
                         }
                     }
                 },
                 _ ->
                     PolicyValidationResult {
-                        status: |af|::ADM_NO_OPERATION,
+                        status: |access_fields|::ADM_NO_OPERATION,
                         is_accessible: false,
                         transfer_width_bits: 0u16,
-                        observation: |af|::OBS_STABLE,
+                        observation: |access_fields|::OBS_STABLE,
                         permissions: zero_perms,
                         exposure: spec.exposure
                     }
@@ -187,7 +189,7 @@ public machine validate_entry_policy(
     machine check_transfer_width(
         width_bits: u16,
         observation: u8,
-        perms: |af|::AccessPermissionsSpec,
+        perms: |access_fields|::AccessPermissionsSpec,
         exposure: u8
     ) -> PolicyValidationResult
         reaches none
@@ -197,7 +199,7 @@ public machine validate_entry_policy(
         transition ok {
             false ->
                 PolicyValidationResult {
-                    status: |af|::ADM_INVALID_TRANSFER_WIDTH,
+                    status: |access_fields|::ADM_INVALID_TRANSFER_WIDTH,
                     is_accessible: false,
                     transfer_width_bits: 0u16,
                     observation: observation,
@@ -206,7 +208,7 @@ public machine validate_entry_policy(
                 },
             true ->
                 PolicyValidationResult {
-                    status: |af|::ADM_OK,
+                    status: |access_fields|::ADM_OK,
                     is_accessible: true,
                     transfer_width_bits: width_bits,
                     observation: observation,
@@ -222,8 +224,8 @@ public machine validate_entry_policy(
 // Fast-paths the common 1-fragment case in O(1); handles arbitrary unsorted multi-fragment
 // extents without allocation by walking exact next expected bit offsets.
 public machine logical_extent_covers_effect(
-    fragments: @[|af|::LogicalFieldFragment],
-    effect: |af|::ByteFootprint
+    fragments: @[|access_fields|::LogicalFieldFragment],
+    effect: |access_fields|::ByteFootprint
 ) -> bool8
     reaches none
 {
@@ -249,7 +251,7 @@ public machine logical_extent_covers_effect(
                                         _ -> {
                                             match fragments.length == 1u64 {
                                                 true -> {
-                                                    let single_fragment: |af|::LogicalFieldFragment = fragments[0];
+                                                    let single_fragment: |access_fields|::LogicalFieldFragment = fragments[0];
                                                     single_fragment.width_bits > 0u64 && single_fragment.layout_bit_offset == effect_start_bits
                                                         && single_fragment.source_bit_offset == 0u64 && single_fragment.width_bits == total_bits
                                                 },
@@ -280,7 +282,7 @@ public machine logical_extent_covers_effect(
 
     // O(F) zero-allocation fast path when fragments are already in ascending layout and source order.
     machine covers_sorted_linear(
-        fragment_list: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|access_fields|::LogicalFieldFragment],
         next_layout_bit: u64,
         end_layout_bit: u64,
         next_source_bit: u64,
@@ -293,7 +295,7 @@ public machine logical_extent_covers_effect(
         let outcome: bool8 = match fragment_index < fragment_list.length {
             false -> (next_layout_bit == end_layout_bit),
             true -> {
-                let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                let fragment: |access_fields|::LogicalFieldFragment = fragment_list[fragment_index];
                 match fragment.layout_bit_offset == next_layout_bit && fragment.source_bit_offset == next_source_bit && fragment.width_bits > 0u64
                         && fragment.width_bits <= LOCAL_U64_MAX - next_layout_bit && fragment.width_bits <= LOCAL_U64_MAX - next_source_bit {
                     false -> false,
@@ -327,7 +329,7 @@ public machine logical_extent_covers_effect(
     }
 
     machine covers_layout(
-        fragment_list: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|access_fields|::LogicalFieldFragment],
         next_bit: u64,
         end_bit: u64,
         matched_count: u64
@@ -343,7 +345,7 @@ public machine logical_extent_covers_effect(
                 match fragment_index < fragment_list.length {
                     false -> false,
                     true -> {
-                        let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                        let fragment: |access_fields|::LogicalFieldFragment = fragment_list[fragment_index];
                         let fragment_offset: u64 = fragment.layout_bit_offset;
                         let fragment_width: u64 = fragment.width_bits;
                         match fragment_width > 0u64 && fragment_width <= LOCAL_U64_MAX - fragment_offset {
@@ -364,7 +366,7 @@ public machine logical_extent_covers_effect(
     }
 
     machine find_by_layout(
-        fragment_list: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|access_fields|::LogicalFieldFragment],
         target_bit_offset: u64,
         fragment_index: u64
     ) -> u64
@@ -385,7 +387,7 @@ public machine logical_extent_covers_effect(
     }
 
     machine covers_source(
-        fragment_list: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|access_fields|::LogicalFieldFragment],
         next_bit: u64,
         total_bits: u64,
         matched_count: u64
@@ -401,7 +403,7 @@ public machine logical_extent_covers_effect(
                 match fragment_index < fragment_list.length {
                     false -> false,
                     true -> {
-                        let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                        let fragment: |access_fields|::LogicalFieldFragment = fragment_list[fragment_index];
                         let source_offset: u64 = fragment.source_bit_offset;
                         let fragment_width: u64 = fragment.width_bits;
                         match fragment_width > 0u64 && fragment_width <= LOCAL_U64_MAX - source_offset {
@@ -416,7 +418,7 @@ public machine logical_extent_covers_effect(
     }
 
     machine find_by_source(
-        fragment_list: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|access_fields|::LogicalFieldFragment],
         target_bit_offset: u64,
         fragment_index: u64
     ) -> u64
@@ -446,32 +448,32 @@ data ExternalWriteScan [copy] {
 // Validates external write units, destructive access units (descriptors and regions),
 // and atomic mixed-width transfer container exclusivity.
 public machine validate_unit_exclusivity(
-    descriptors: @[|af|::FieldAccessDescriptor],
-    all_fragments: @[|af|::LogicalFieldFragment],
-    regions: @[|af|::FieldRegion]
+    descriptors: @[|access_fields|::FieldAccessDescriptor],
+    all_fragments: @[|access_fields|::LogicalFieldFragment],
+    regions: @[|access_fields|::FieldRegion]
 ) -> u8
     reaches none
 {
     let scan: ExternalWriteScan = check_external_writes(descriptors, all_fragments, 0u64, false, 0u64);
-    let outcome: u8 = match scan.status != |af|::ADM_OK {
+    let outcome: u8 = match scan.status != |access_fields|::ADM_OK {
         true -> scan.status,
         _ -> {
             let destructive_status: u8 = match scan.has_destructive {
                 true -> check_destructive_descriptors(descriptors, all_fragments, regions, 0u64),
-                false -> |af|::ADM_OK
+                false -> |access_fields|::ADM_OK
             };
-            match destructive_status != |af|::ADM_OK {
+            match destructive_status != |access_fields|::ADM_OK {
                 true -> destructive_status,
                 _ -> {
                     let atomic_status: u8 = match scan.atomic_count > 1u64 {
                         true -> check_atomic_units(descriptors, 0u64),
-                        false -> |af|::ADM_OK
+                        false -> |access_fields|::ADM_OK
                     };
-                    match atomic_status != |af|::ADM_OK {
+                    match atomic_status != |access_fields|::ADM_OK {
                         true -> atomic_status,
                         _ -> {
                             match regions.length == 0u64 {
-                                true -> |af|::ADM_OK,
+                                true -> |access_fields|::ADM_OK,
                                 _ -> check_destructive_regions(descriptors, regions, 0u64)
                             }
                         }
@@ -483,8 +485,8 @@ public machine validate_unit_exclusivity(
     outcome
 
     machine descriptor_covers_effect(
-        descriptor: |af|::FieldAccessDescriptor,
-        fragment_pool: @[|af|::LogicalFieldFragment]
+        descriptor: |access_fields|::FieldAccessDescriptor,
+        fragment_pool: @[|access_fields|::LogicalFieldFragment]
     ) -> bool8
         reaches none
     {
@@ -499,8 +501,8 @@ public machine validate_unit_exclusivity(
     }
 
     machine check_external_writes(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        fragment_pool: @[|af|::LogicalFieldFragment],
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        fragment_pool: @[|access_fields|::LogicalFieldFragment],
         descriptor_index: u64,
         has_destructive: bool8,
         atomic_count: u64
@@ -511,23 +513,23 @@ public machine validate_unit_exclusivity(
     {
         let outcome: ExternalWriteScan = match descriptor_index < descriptor_list.length {
             false -> ExternalWriteScan {
-                    status: |af|::ADM_OK,
+                    status: |access_fields|::ADM_OK,
                     has_destructive: has_destructive,
                     atomic_count: atomic_count
                 },
             true -> {
-                let descriptor: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                let descriptor: |access_fields|::FieldAccessDescriptor = descriptor_list[descriptor_index];
                 let next_has_destructive: bool8 = has_destructive || descriptor.permissions.take;
-                let next_atomic_count: u64 = match descriptor.observation == |af|::OBS_ATOMIC {
+                let next_atomic_count: u64 = match descriptor.observation == |access_fields|::OBS_ATOMIC {
                     true -> atomic_count + 1u64,
                     false -> atomic_count
                 };
-                match descriptor.observation == |af|::OBS_EXTERNAL && descriptor.permissions.write {
+                match descriptor.observation == |access_fields|::OBS_EXTERNAL && descriptor.permissions.write {
                     true -> {
                         match descriptor_covers_effect(descriptor, fragment_pool) {
                             false ->
                                 ExternalWriteScan {
-                                    status: |af|::ADM_PARTIAL_EXTERNAL_WRITE,
+                                    status: |access_fields|::ADM_PARTIAL_EXTERNAL_WRITE,
                                     has_destructive: next_has_destructive,
                                     atomic_count: next_atomic_count
                                 },
@@ -542,9 +544,9 @@ public machine validate_unit_exclusivity(
     }
 
     machine check_destructive_descriptors(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        fragment_pool: @[|af|::LogicalFieldFragment],
-        region_list: @[|af|::FieldRegion],
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        fragment_pool: @[|access_fields|::LogicalFieldFragment],
+        region_list: @[|access_fields|::FieldRegion],
         descriptor_index: u64
     ) -> u8
         requires descriptor_index <= descriptor_list.length
@@ -552,19 +554,19 @@ public machine validate_unit_exclusivity(
         terminates by descriptor_list.length - descriptor_index
     {
         let outcome: u8 = match descriptor_index < descriptor_list.length {
-            false -> |af|::ADM_OK,
+            false -> |access_fields|::ADM_OK,
             true -> {
-                let descriptor: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                let descriptor: |access_fields|::FieldAccessDescriptor = descriptor_list[descriptor_index];
                 match descriptor.permissions.take {
                     false -> check_destructive_descriptors(descriptor_list, fragment_pool, region_list, descriptor_index + 1u64),
                     true -> {
                         match descriptor_covers_effect(descriptor, fragment_pool) {
-                            false -> |af|::ADM_PARTIAL_DESTRUCTIVE_TAKE,
+                            false -> |access_fields|::ADM_PARTIAL_DESTRUCTIVE_TAKE,
                             true -> {
                                 let overlaps_descriptor: bool8 = any_other_desc_overlaps(descriptor_list, descriptor.key, descriptor.effect_footprint, 0u64);
                                 let overlaps_region: bool8 = any_region_overlaps(region_list, descriptor.effect_footprint, 0u64);
                                 match overlaps_descriptor || overlaps_region {
-                                    true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
+                                    true -> |access_fields|::ADM_DESTRUCTIVE_OVERLAP,
                                     _ -> check_destructive_descriptors(descriptor_list, fragment_pool, region_list, descriptor_index + 1u64)
                                 }
                             }
@@ -577,9 +579,9 @@ public machine validate_unit_exclusivity(
     }
 
     machine any_other_desc_overlaps(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        skip_key: |af|::AccessFieldKey,
-        target_footprint: |af|::ByteFootprint,
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        skip_key: |access_fields|::AccessFieldKey,
+        target_footprint: |access_fields|::ByteFootprint,
         descriptor_index: u64
     ) -> bool8
         requires descriptor_index <= descriptor_list.length
@@ -589,8 +591,11 @@ public machine validate_unit_exclusivity(
         let outcome: bool8 = match descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
-                let candidate: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
-                match !|af|::access_field_key_equals(candidate.key, skip_key) && |af|::footprint_overlaps(candidate.effect_footprint, target_footprint) {
+                let candidate: |access_fields|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                match !|access_fields|::access_field_key_equals(candidate.key, skip_key) && |access_fields|::footprint_overlaps(
+                        candidate.effect_footprint,
+                        target_footprint
+                    ) {
                     true -> true,
                     _ -> any_other_desc_overlaps(descriptor_list, skip_key, target_footprint, descriptor_index + 1u64)
                 }
@@ -600,8 +605,8 @@ public machine validate_unit_exclusivity(
     }
 
     machine any_desc_overlaps(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        target_footprint: |af|::ByteFootprint,
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        target_footprint: |access_fields|::ByteFootprint,
         descriptor_index: u64
     ) -> bool8
         requires descriptor_index <= descriptor_list.length
@@ -611,7 +616,7 @@ public machine validate_unit_exclusivity(
         let outcome: bool8 = match descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
-                match |af|::footprint_overlaps(descriptor_list[descriptor_index].effect_footprint, target_footprint) {
+                match |access_fields|::footprint_overlaps(descriptor_list[descriptor_index].effect_footprint, target_footprint) {
                     true -> true,
                     _ -> any_desc_overlaps(descriptor_list, target_footprint, descriptor_index + 1u64)
                 }
@@ -621,8 +626,8 @@ public machine validate_unit_exclusivity(
     }
 
     machine any_region_overlaps(
-        region_list: @[|af|::FieldRegion],
-        target_footprint: |af|::ByteFootprint,
+        region_list: @[|access_fields|::FieldRegion],
+        target_footprint: |access_fields|::ByteFootprint,
         region_index: u64
     ) -> bool8
         requires region_index <= region_list.length
@@ -632,9 +637,12 @@ public machine validate_unit_exclusivity(
         let outcome: bool8 = match region_index < region_list.length {
             false -> false,
             true -> {
-                let region: |af|::FieldRegion = region_list[region_index];
-                let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
-                match |af|::footprint_overlaps(region_footprint, target_footprint) {
+                let region: |access_fields|::FieldRegion = region_list[region_index];
+                let region_footprint: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint {
+                    start: region.byte_offset,
+                    length_bytes: region.byte_length
+                };
+                match |access_fields|::footprint_overlaps(region_footprint, target_footprint) {
                     true -> true,
                     _ -> any_region_overlaps(region_list, target_footprint, region_index + 1u64)
                 }
@@ -644,9 +652,9 @@ public machine validate_unit_exclusivity(
     }
 
     machine any_other_region_overlaps(
-        region_list: @[|af|::FieldRegion],
-        skip_key: |af|::AccessFieldKey,
-        target_footprint: |af|::ByteFootprint,
+        region_list: @[|access_fields|::FieldRegion],
+        skip_key: |access_fields|::AccessFieldKey,
+        target_footprint: |access_fields|::ByteFootprint,
         region_index: u64
     ) -> bool8
         requires region_index <= region_list.length
@@ -656,9 +664,12 @@ public machine validate_unit_exclusivity(
         let outcome: bool8 = match region_index < region_list.length {
             false -> false,
             true -> {
-                let region: |af|::FieldRegion = region_list[region_index];
-                let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
-                match !|af|::access_field_key_equals(region.key, skip_key) && |af|::footprint_overlaps(region_footprint, target_footprint) {
+                let region: |access_fields|::FieldRegion = region_list[region_index];
+                let region_footprint: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint {
+                    start: region.byte_offset,
+                    length_bytes: region.byte_length
+                };
+                match !|access_fields|::access_field_key_equals(region.key, skip_key) && |access_fields|::footprint_overlaps(region_footprint, target_footprint) {
                     true -> true,
                     _ -> any_other_region_overlaps(region_list, skip_key, target_footprint, region_index + 1u64)
                 }
@@ -668,7 +679,7 @@ public machine validate_unit_exclusivity(
     }
 
     machine check_atomic_units(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
         left_index: u64
     ) -> u8
         requires left_index <= descriptor_list.length
@@ -676,14 +687,14 @@ public machine validate_unit_exclusivity(
         terminates by descriptor_list.length - left_index
     {
         let outcome: u8 = match left_index < descriptor_list.length {
-            false -> |af|::ADM_OK,
+            false -> |access_fields|::ADM_OK,
             true -> {
-                let left_descriptor: |af|::FieldAccessDescriptor = descriptor_list[left_index];
-                match left_descriptor.observation == |af|::OBS_ATOMIC {
+                let left_descriptor: |access_fields|::FieldAccessDescriptor = descriptor_list[left_index];
+                match left_descriptor.observation == |access_fields|::OBS_ATOMIC {
                     false -> check_atomic_units(descriptor_list, left_index + 1u64),
                     true -> {
                         match has_atomic_conflict(descriptor_list, left_descriptor.effect_footprint, left_index + 1u64) {
-                            true -> |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP,
+                            true -> |access_fields|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP,
                             false -> check_atomic_units(descriptor_list, left_index + 1u64)
                         }
                     }
@@ -694,8 +705,8 @@ public machine validate_unit_exclusivity(
     }
 
     machine has_atomic_conflict(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        left_footprint: |af|::ByteFootprint,
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        left_footprint: |access_fields|::ByteFootprint,
         right_index: u64
     ) -> bool8
         requires right_index <= descriptor_list.length
@@ -705,11 +716,11 @@ public machine validate_unit_exclusivity(
         let outcome: bool8 = match right_index < descriptor_list.length {
             false -> false,
             true -> {
-                let right_descriptor: |af|::FieldAccessDescriptor = descriptor_list[right_index];
-                let conflicts: bool8 = right_descriptor.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(
+                let right_descriptor: |access_fields|::FieldAccessDescriptor = descriptor_list[right_index];
+                let conflicts: bool8 = right_descriptor.observation == |access_fields|::OBS_ATOMIC && |access_fields|::footprint_overlaps(
                     left_footprint,
                     right_descriptor.effect_footprint
-                ) && !|af|::footprint_equals(left_footprint, right_descriptor.effect_footprint);
+                ) && !|access_fields|::footprint_equals(left_footprint, right_descriptor.effect_footprint);
                 match conflicts {
                     true -> true,
                     _ -> has_atomic_conflict(descriptor_list, left_footprint, right_index + 1u64)
@@ -720,8 +731,8 @@ public machine validate_unit_exclusivity(
     }
 
     machine check_destructive_regions(
-        descriptor_list: @[|af|::FieldAccessDescriptor],
-        region_list: @[|af|::FieldRegion],
+        descriptor_list: @[|access_fields|::FieldAccessDescriptor],
+        region_list: @[|access_fields|::FieldRegion],
         region_index: u64
     ) -> u8
         requires region_index <= region_list.length
@@ -729,13 +740,16 @@ public machine validate_unit_exclusivity(
         terminates by region_list.length - region_index
     {
         let outcome: u8 = match region_index < region_list.length {
-            false -> |af|::ADM_OK,
+            false -> |access_fields|::ADM_OK,
             true -> {
-                let region: |af|::FieldRegion = region_list[region_index];
+                let region: |access_fields|::FieldRegion = region_list[region_index];
                 match region.permissions.take {
                     false -> check_destructive_regions(descriptor_list, region_list, region_index + 1u64),
                     true -> {
-                        let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
+                        let region_footprint: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint {
+                            start: region.byte_offset,
+                            length_bytes: region.byte_length
+                        };
                         let overlaps: bool8 = any_desc_overlaps(descriptor_list, region_footprint, 0u64) || any_other_region_overlaps(
                             region_list,
                             region.key,
@@ -743,7 +757,7 @@ public machine validate_unit_exclusivity(
                             0u64
                         );
                         match overlaps {
-                            true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
+                            true -> |access_fields|::ADM_DESTRUCTIVE_OVERLAP,
                             _ -> check_destructive_regions(descriptor_list, region_list, region_index + 1u64)
                         }
                     }
@@ -756,27 +770,27 @@ public machine validate_unit_exclusivity(
 
 // Zero-allocation canonical byte encoding matching `encode_field_access_bytes` in `plan_policy.rs`.
 public machine encode_field_access_bytes(
-    spec: |af|::FieldAccessSpec
+    spec: |access_fields|::FieldAccessSpec
 ) -> EncodedFieldAccess
     reaches none
 {
     mutable encoded_bytes: [u8; 32] = zero_value::<[u8; 32]>();
-    let region: bool8 = spec.kind == |af|::FIELD_ACCESS_REGION;
+    let region: bool8 = spec.kind == |access_fields|::FIELD_ACCESS_REGION;
     let width_position: u64 = match region {
         true -> 17,
         false -> 1
     };
     let width: u64 = spec.transfer_width_bits as u64;
     let outcome: EncodedFieldAccess = match {
-        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE -> EncodedFieldAccess { len: 1u64, bytes: encoded_bytes },
+        spec.kind == |access_fields|::FIELD_ACCESS_INACCESSIBLE -> EncodedFieldAccess { len: 1u64, bytes: encoded_bytes },
         !|bytes|::write_u64(@mutable encoded_bytes[..], width_position, width).ok -> EncodedFieldAccess { .. },
-        spec.kind == |af|::FIELD_ACCESS_STABLE -> {
+        spec.kind == |access_fields|::FIELD_ACCESS_STABLE -> {
             encoded_bytes[0] = 1u8;
             write_permissions(@mutable encoded_bytes[9..13], spec.permissions);
             encoded_bytes[13] = spec.exposure;
             EncodedFieldAccess { len: 14u64, bytes: encoded_bytes }
         },
-        spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
+        spec.kind == |access_fields|::FIELD_ACCESS_EXTERNAL -> {
             encoded_bytes[0] = 2u8;
             encoded_bytes[9] = spec.external_read;
             encoded_bytes[10] = match spec.external_write {
@@ -786,7 +800,7 @@ public machine encode_field_access_bytes(
             encoded_bytes[11] = spec.exposure;
             EncodedFieldAccess { len: 12u64, bytes: encoded_bytes }
         },
-        spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
+        spec.kind == |access_fields|::FIELD_ACCESS_ATOMIC -> {
             encoded_bytes[0] = 3u8;
             write_atomic_bits(@mutable encoded_bytes[..], spec.permissions.atomic_mask, 0u64);
             encoded_bytes[21] = spec.exposure;
@@ -805,7 +819,7 @@ public machine encode_field_access_bytes(
 
     machine write_permissions(
         buffer: @mutable [u8],
-        permissions: |af|::AccessPermissionsSpec
+        permissions: |access_fields|::AccessPermissionsSpec
     )
         requires buffer.length == 4
         reaches none
@@ -856,21 +870,21 @@ public machine encode_field_access_bytes(
 // rejected field kind, so it must never be hashed as an absent field.
 public machine access_plan_compatibility_fingerprint(
     layout_report_fingerprint: u64,
-    entries: @[|af|::FieldAccessSpec]
+    entries: @[|access_fields|::FieldAccessSpec]
 ) -> u64 {
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable hasher, "omega.access-plan.v6");
-    |fnv|::fnv1a_u64(@mutable hasher, layout_report_fingerprint);
-    |fnv|::fnv1a_u64(@mutable hasher, entries.length);
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hasher, "omega.access-plan.v6");
+    |fnv1a|::fnv1a_u64(@mutable hasher, layout_report_fingerprint);
+    |fnv1a|::fnv1a_u64(@mutable hasher, entries.length);
     let outcome: u64 = match (hash_entries(@mutable hasher, entries, 0u64)) {
-        true -> |fnv|::fnv1a_finish_or(hasher, 1u64),
+        true -> |fnv1a|::fnv1a_finish_or(hasher, 1u64),
         false -> 0u64
     };
     outcome
 
     machine hash_entries(
-        state: @mutable |fnv|::Fnv1a,
-        fields: @[|af|::FieldAccessSpec],
+        state: @mutable |fnv1a|::Fnv1a,
+        fields: @[|access_fields|::FieldAccessSpec],
         slot: u64
     ) -> bool8
         requires slot <= fields.length
@@ -883,8 +897,8 @@ public machine access_plan_compatibility_fingerprint(
                 match (encoded.len > 0u64 && encoded.len <= 32u64) {
                     false -> false,
                     true -> {
-                        |fnv|::fnv1a_u64(state, slot);
-                        |fnv|::fnv1a_bytes(state, @encoded.bytes[..encoded.len]);
+                        |fnv1a|::fnv1a_u64(state, slot);
+                        |fnv1a|::fnv1a_bytes(state, @encoded.bytes[..encoded.len]);
                         hash_entries(state, fields, slot + 1u64)
                     }
                 }
@@ -898,15 +912,15 @@ public machine placement_compatibility_fingerprint(
     access_fields_id: u64,
     reach_services: @[u64]
 ) -> u64 {
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable hasher, "omega.placement-plan.v1");
-    |fnv|::fnv1a_u64(@mutable hasher, access_fields_id);
-    |fnv|::fnv1a_u64(@mutable hasher, reach_services.length);
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable hasher, "omega.placement-plan.v1");
+    |fnv1a|::fnv1a_u64(@mutable hasher, access_fields_id);
+    |fnv1a|::fnv1a_u64(@mutable hasher, reach_services.length);
     hash_services(@mutable hasher, reach_services);
-    |fnv|::fnv1a_finish_or(hasher, 1u64)
+    |fnv1a|::fnv1a_finish_or(hasher, 1u64)
 
     machine hash_services(
-        state: @mutable |fnv|::Fnv1a,
+        state: @mutable |fnv1a|::Fnv1a,
         services: @[u64]
     )
         terminates by services.length
@@ -914,7 +928,7 @@ public machine placement_compatibility_fingerprint(
         match (services.length == 0u64) {
             true -> {},
             false -> {
-                |fnv|::fnv1a_u64(state, services[0u64]);
+                |fnv1a|::fnv1a_u64(state, services[0u64]);
                 hash_services(state, @services[1u64..])
             }
         };

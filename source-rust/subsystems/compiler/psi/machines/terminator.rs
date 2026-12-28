@@ -810,12 +810,12 @@ mod tests {
             },
         };
         let mut visited_values = Vec::new();
-        conditional.visit_scalar_uses(&mut |val| visited_values.push(val));
+        conditional.visit_scalar_uses(&mut |scalar_value| visited_values.push(scalar_value));
         let mut mapped_values = Vec::new();
         let mut cloned = conditional.clone();
-        cloned.map_scalar_uses(&mut |val| {
-            mapped_values.push(val);
-            val
+        cloned.map_scalar_uses(&mut |scalar_value| {
+            mapped_values.push(scalar_value);
+            scalar_value
         });
         assert_eq!(visited_values, mapped_values);
         assert_eq!(visited_values, vec![value(1), value(2), value(3), value(4)]);

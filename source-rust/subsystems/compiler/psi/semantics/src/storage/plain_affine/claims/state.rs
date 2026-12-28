@@ -82,10 +82,12 @@ impl ClaimsState {
             return 0..0;
         }
         let target_place = place_slot as u32;
-        let len = self.place_claims.len();
-        let start_index = if len <= 8 {
+        let place_claim_count = self.place_claims.len();
+        let start_index = if place_claim_count <= 8 {
             let mut claim_index = 0;
-            while claim_index < len && self.place_claims[claim_index].place_slot < target_place {
+            while claim_index < place_claim_count
+                && self.place_claims[claim_index].place_slot < target_place
+            {
                 claim_index += 1;
             }
             claim_index
@@ -94,7 +96,9 @@ impl ClaimsState {
                 .partition_point(|entry| entry.place_slot < target_place)
         };
         let mut end_index = start_index;
-        while end_index < len && self.place_claims[end_index].place_slot == target_place {
+        while end_index < place_claim_count
+            && self.place_claims[end_index].place_slot == target_place
+        {
             end_index += 1;
         }
         start_index..end_index
@@ -424,8 +428,8 @@ impl ClaimsState {
         if argument.access != StructuralAccess::Owned || !self.has_any() {
             return Ok(());
         }
-        let src_slot = self.find_place_slot(argument.place);
-        let src_range = src_slot
+        let source_slot = self.find_place_slot(argument.place);
+        let source_range = source_slot
             .map(|slot| self.place_claim_range(slot))
             .unwrap_or(0..0);
         let has_window = !self.windows.is_empty()
@@ -433,7 +437,7 @@ impl ClaimsState {
                 .windows
                 .iter()
                 .any(|(window, _)| *window == argument.place);
-        if src_range.is_empty() && !has_window {
+        if source_range.is_empty() && !has_window {
             return Ok(());
         }
         if argument
@@ -446,15 +450,15 @@ impl ClaimsState {
             ));
         }
         self.outside_windows(argument.place, &argument.path)?;
-        let Some(src_slot) = src_slot else {
+        let Some(source_slot) = source_slot else {
             return Ok(());
         };
-        if src_range.is_empty() {
+        if source_range.is_empty() {
             return Ok(());
         }
         if argument.place == destination {
             let mut moved =
-                self.take_at_slot(src_slot, |claim| claim.path.starts_with(&argument.path));
+                self.take_at_slot(source_slot, |claim| claim.path.starts_with(&argument.path));
             for claim in &mut moved {
                 claim.path.drain(..argument.path.len());
             }
@@ -470,12 +474,12 @@ impl ClaimsState {
             }
             return Ok(());
         }
-        let dst_slot = self
+        let destination_slot = self
             .find_place_slot(destination)
             .ok_or_else(|| Error::malformed("claim transport names an undeclared place"))?;
         // Validate split-claim violation before mutating state.
         if !argument.path.is_empty() {
-            for entry in &self.place_claims[src_range.clone()] {
+            for entry in &self.place_claims[source_range.clone()] {
                 let claim = self.claims[entry.claim_slot as usize]
                     .as_deref()
                     .expect("place slots name live claims");
@@ -487,19 +491,21 @@ impl ClaimsState {
                 }
             }
         }
-        let dst_range = self.place_claim_range(dst_slot);
-        let arg_path_len = argument.path.len();
-        let whole_move = arg_path_len == 0;
-        let prefix_may_overlap = !dst_range.is_empty()
-            && self.place_claims[dst_range.clone()].iter().any(|entry| {
-                let held = self.claims[entry.claim_slot as usize]
-                    .as_deref()
-                    .expect("place slots name live claims");
-                held.path.starts_with(prefix) || prefix.starts_with(&held.path)
-            });
+        let destination_range = self.place_claim_range(destination_slot);
+        let argument_path_length = argument.path.len();
+        let whole_move = argument_path_length == 0;
+        let prefix_may_overlap = !destination_range.is_empty()
+            && self.place_claims[destination_range.clone()]
+                .iter()
+                .any(|entry| {
+                    let held = self.claims[entry.claim_slot as usize]
+                        .as_deref()
+                        .expect("place slots name live claims");
+                    held.path.starts_with(prefix) || prefix.starts_with(&held.path)
+                });
         // Check destination windows and overlap before any mutation so errors fail closed.
         let mut any_moved = false;
-        for entry in &self.place_claims[src_range.clone()] {
+        for entry in &self.place_claims[source_range.clone()] {
             let claim = self.claims[entry.claim_slot as usize]
                 .as_deref()
                 .expect("place slots name live claims");
@@ -508,20 +514,21 @@ impl ClaimsState {
             }
             any_moved = true;
             if !self.windows.is_empty() {
-                if prefix_may_overlap || !prefix.is_empty() || arg_path_len > 0 {
-                    let mut new_path =
-                        Vec::with_capacity(prefix.len() + (claim.path.len() - arg_path_len));
+                if prefix_may_overlap || !prefix.is_empty() || argument_path_length > 0 {
+                    let mut new_path = Vec::with_capacity(
+                        prefix.len() + (claim.path.len() - argument_path_length),
+                    );
                     new_path.extend_from_slice(prefix);
-                    new_path.extend_from_slice(&claim.path[arg_path_len..]);
+                    new_path.extend_from_slice(&claim.path[argument_path_length..]);
                     self.outside_windows(destination, &new_path)?;
                 } else {
                     self.outside_windows(destination, &claim.path)?;
                 }
             }
             if prefix_may_overlap {
-                let suffix = &claim.path[arg_path_len..];
-                for dst_entry in &self.place_claims[dst_range.clone()] {
-                    let held = self.claims[dst_entry.claim_slot as usize]
+                let suffix = &claim.path[argument_path_length..];
+                for destination_entry in &self.place_claims[destination_range.clone()] {
+                    let held = self.claims[destination_entry.claim_slot as usize]
                         .as_deref()
                         .expect("place slots name live claims");
                     // Compare (prefix + suffix) vs held.path without allocating.
@@ -542,8 +549,8 @@ impl ClaimsState {
         if !any_moved {
             return Ok(());
         }
-        let dst_place_u32 = dst_slot as u32;
-        for entry in &mut self.place_claims[src_range] {
+        let dst_place_u32 = destination_slot as u32;
+        for entry in &mut self.place_claims[source_range] {
             let claim_slot = entry.claim_slot as usize;
             let matches = {
                 let claim = self.claims[claim_slot]
@@ -559,8 +566,8 @@ impl ClaimsState {
                 .expect("selected claim is live");
             let claim = Arc::make_mut(claim_arc);
             claim.place = destination;
-            if arg_path_len > 0 {
-                claim.path.drain(..arg_path_len);
+            if argument_path_length > 0 {
+                claim.path.drain(..argument_path_length);
             }
             if !prefix.is_empty() {
                 let mut new_path = Vec::with_capacity(prefix.len() + claim.path.len());

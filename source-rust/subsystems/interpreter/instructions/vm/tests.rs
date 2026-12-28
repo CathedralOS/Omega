@@ -64,12 +64,12 @@ fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
     let callee_id = MachineId::new(2).unwrap();
     let mut callee = module.machines[0].clone();
     callee.id = callee_id;
-    let arg = val_decl(1);
+    let argument = val_decl(1);
     let one = val_decl(2);
     // ValueId above DENSE_LIMIT keeps `callee` pure-scalar while forcing
     // its `Return` terminator onto the slow `settle_return` path.
     let sum = val_decl(100_000);
-    callee.contract.parameters = vec![arg];
+    callee.contract.parameters = vec![argument];
     callee.contract.result = TerminalMachineResult::Scalar(sum);
     callee.blocks = vec![Block {
         id: BlockId::new(1).unwrap(),
@@ -89,7 +89,7 @@ fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
                 OperationId::new(2).unwrap(),
                 OperationResult::Scalar(sum),
                 OperationKind::WrappingIntegerAdd {
-                    left: arg.id,
+                    left: argument.id,
                     right: one.id,
                 },
             ),
@@ -1000,7 +1000,7 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
         ),
     ]);
 
-    let param_place = PlaceId::new(1).unwrap();
+    let parameter_place = PlaceId::new(1).unwrap();
     let idx_val = val_decl(1);
     let read_field = val_decl(2);
     let read_elem = val_decl(3);
@@ -1008,7 +1008,7 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
     module.machines[0].contract.structural_parameters =
         vec![terminal_psi::StructuralParameterDeclaration {
             position: 0,
-            place: param_place,
+            place: parameter_place,
             structural_type: record_type_id,
             access: StructuralAccess::WriteOnlyBorrow,
             multiplicity: StructuralMultiplicity::Linear,
@@ -1028,7 +1028,7 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(read_field),
                 OperationKind::PrimitiveScalarRead {
-                    source: param_place,
+                    source: parameter_place,
                     path: vec![StructuralPathSegment::Field(scalar_field_identity)],
                 },
             ),
@@ -1036,7 +1036,7 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
                 OperationId::new(2).unwrap(),
                 OperationResult::Scalar(read_elem),
                 OperationKind::PrimitiveScalarRead {
-                    source: param_place,
+                    source: parameter_place,
                     path: vec![
                         StructuralPathSegment::Field(array_field_identity),
                         StructuralPathSegment::RuntimeIndex {
@@ -1050,7 +1050,7 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
                 OperationId::new(3).unwrap(),
                 OperationResult::Unit,
                 OperationKind::WriteOnlyPrimitiveStore {
-                    destination: param_place,
+                    destination: parameter_place,
                     path: vec![
                         StructuralPathSegment::Field(array_field_identity),
                         StructuralPathSegment::RuntimeIndex {
@@ -1330,7 +1330,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
     let p_local = PlaceId::new(1).unwrap();
     let p_init = PlaceId::new(2).unwrap();
     let p_called = PlaceId::new(3).unwrap();
-    let p_block_arg = PlaceId::new(4).unwrap();
+    let p_block_argument = PlaceId::new(4).unwrap();
     let v_a = val_decl(1);
     let v_b = val_decl(2);
     let v_delta = val_decl(3);
@@ -1363,7 +1363,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             },
         },
         terminal_psi::StructuralPlaceDeclaration {
-            id: p_block_arg,
+            id: p_block_argument,
             kind: semantic_vocabulary::StructuralPlaceKind::BlockParameter {
                 block: main_b1,
                 position: 0,
@@ -1484,13 +1484,13 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: vec![make_affine_param(p_block_arg)].into(),
+            structural_parameters: vec![make_affine_param(p_block_argument)].into(),
             operations: vec![
                 Operation::unsuspended(
                     OperationId::new(8).unwrap(),
                     OperationResult::Scalar(v_out_l),
                     OperationKind::PrimitiveScalarRead {
-                        source: p_block_arg,
+                        source: p_block_argument,
                         path: vec![StructuralPathSegment::Field(left_identity)],
                     },
                 ),
@@ -1498,7 +1498,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                     OperationId::new(9).unwrap(),
                     OperationResult::Scalar(v_out_r),
                     OperationKind::PrimitiveScalarRead {
-                        source: p_block_arg,
+                        source: p_block_argument,
                         path: vec![StructuralPathSegment::Field(right_identity)],
                     },
                 ),
@@ -1516,7 +1516,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                 edge: EdgeId::new(2).unwrap(),
                 value: v_total.id,
                 cleanup_actions: vec![terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
-                    p_block_arg,
+                    p_block_argument,
                 )],
             },
             assembly_exit: None,
@@ -1693,9 +1693,9 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
     let case_empty_ident = table.intern("Empty");
     let case_full_ident = table.intern("Full");
 
-    let sum_ty = StructuralTypeId::new(1).unwrap();
-    let array_ty = StructuralTypeId::new(2).unwrap();
-    let holder_ty = StructuralTypeId::new(3).unwrap();
+    let sum_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let holder_type = StructuralTypeId::new(3).unwrap();
     let case_empty = StructuralCaseId::new(1).unwrap();
     let case_full = StructuralCaseId::new(2).unwrap();
     let payload_field_id = StructuralFieldId::new(1).unwrap();
@@ -1708,7 +1708,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
         StructuralTypeDeclaration {
             declaration_identity: sum_name,
             quotient_carrier: None,
-            id: sum_ty,
+            id: sum_type,
             identity: sum_name,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Affine,
@@ -1746,7 +1746,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
         StructuralTypeDeclaration {
             declaration_identity: array_name,
             quotient_carrier: None,
-            id: array_ty,
+            id: array_type,
             identity: array_name,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Affine,
@@ -1755,7 +1755,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::FixedArray {
-                element: sum_ty,
+                element: sum_type,
                 length: ArrayExtent::Literal(2),
             },
             scalar_restriction: None,
@@ -1764,7 +1764,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
         StructuralTypeDeclaration {
             declaration_identity: rec_name,
             quotient_carrier: None,
-            id: holder_ty,
+            id: holder_type,
             identity: rec_name,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Affine,
@@ -1780,7 +1780,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
                         id: items_field_id,
                         identity: items_field_ident,
                         relevance: BindingRelevance::Relevant,
-                        field_type: StructuralFieldType::Structural(array_ty),
+                        field_type: StructuralFieldType::Structural(array_type),
                         storage: None,
                     },
                     StructuralFieldDeclaration {
@@ -1818,14 +1818,14 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
             id: p_holder,
             kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
                 producer: OperationId::new(1).unwrap(),
-                structural_type: holder_ty,
+                structural_type: holder_type,
             },
         },
         StructuralPlaceDeclaration {
             id: p_choice,
             kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
                 producer: OperationId::new(3).unwrap(),
-                structural_type: sum_ty,
+                structural_type: sum_type,
             },
         },
     ]
@@ -1835,7 +1835,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
             OperationId::new(1).unwrap(),
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_holder,
-                structural_type: holder_ty,
+                structural_type: holder_type,
                 multiplicity: StructuralMultiplicity::Affine,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -1856,7 +1856,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
             OperationId::new(3).unwrap(),
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_choice,
-                structural_type: sum_ty,
+                structural_type: sum_type,
                 multiplicity: StructuralMultiplicity::Affine,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),

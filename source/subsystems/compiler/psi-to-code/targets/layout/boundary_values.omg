@@ -3,9 +3,9 @@
 // structural matching with root remapping and rollback.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/layout/src/boundary_values/` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_calling_conventions}/vocabulary.omg as voc;
-use layout.omg as lay;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/vocabulary.omg;
+use layout.omg;
 
 // BoundaryValueClass tags (0..=4).
 public const BV_CLASS_INTEGER: u8 = 0u8;
@@ -80,7 +80,7 @@ public data BoundaryFieldRecipe [copy] {
 }
 
 public data BoundaryValueLayoutHeader [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     shape_len: u64;
     field_len: u64;
     opaque_len: u64;
@@ -88,7 +88,7 @@ public data BoundaryValueLayoutHeader [copy] {
 
 public data ValueTypeResult [copy] {
     error: u8;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     root: u16;
 }
 
@@ -261,14 +261,14 @@ public machine closed_scalar_recipe(
     bit_width: u16
 ) -> ScalarRecipeResult {
     let outcome: ScalarRecipeResult = match {
-        scalar_kind == |voc|::SCALAR_BOOLEAN -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(1u16) },
-        scalar_kind == |voc|::SCALAR_FIXED_INTEGER -> {
+        scalar_kind == |vocabulary|::SCALAR_BOOLEAN -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(1u16) },
+        scalar_kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
             match bit_width > 0u16 && (bit_width % 8u16) == 0u16 {
                 true -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(bit_width / 8u16) },
                 false -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
             }
         },
-        scalar_kind == |voc|::SCALAR_IEEE_FLOAT -> {
+        scalar_kind == |vocabulary|::SCALAR_IEEE_FLOAT -> {
             match bit_width == 32u16 || bit_width == 64u16 {
                 true -> ScalarRecipeResult { error: BV_OK, recipe: recipe_float(bit_width / 8u16) },
                 false -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
@@ -306,7 +306,7 @@ public machine align_up(
 }
 
 public machine init_boundary_layout_header(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> BoundaryValueLayoutHeader {
     BoundaryValueLayoutHeader {
         target: target,
@@ -347,7 +347,7 @@ machine fail_value_type(
 ) -> ValueTypeResult {
     ValueTypeResult {
         error: failure,
-        shape: |voc|::shape_integer(0u32, 1u16),
+        shape: |vocabulary|::shape_integer(0u32, 1u16),
         root: 0u16
     }
 }
@@ -373,7 +373,7 @@ machine push_shape_abi_slice(
     class_kind: u8,
     aux0: u16,
     aux1: u16,
-    abi: |voc|::ValueShape
+    abi: |vocabulary|::ValueShape
 ) -> ValueTypeResult {
     let outcome: ValueTypeResult = match abi.byte_size <= 65535u32 {
         false -> fail_value_type(BV_ERR_EXCEEDS_U16),
@@ -431,15 +431,15 @@ machine hfa_offsets_contiguous(
     count: u64,
     member_size: u64,
     index: u64,
-    expected_off: u64
+    expected_offset: u64
 ) -> bool8
-    requires base <= scratch.length && count <= scratch.length - base && index <= count && member_size <= 65535u64 && expected_off <= 16777216u64
+    requires base <= scratch.length && count <= scratch.length - base && index <= count && member_size <= 65535u64 && expected_offset <= 16777216u64
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         true -> {
-            match (scratch[base + index].byte_offset as u64) == expected_off && expected_off <= 16777216u64 - member_size {
-                true -> hfa_offsets_contiguous(scratch, base, count, member_size, index + 1u64, expected_off + member_size),
+            match (scratch[base + index].byte_offset as u64) == expected_offset && expected_offset <= 16777216u64 - member_size {
+                true -> hfa_offsets_contiguous(scratch, base, count, member_size, index + 1u64, expected_offset + member_size),
                 false -> false
             }
         },
@@ -450,26 +450,26 @@ machine hfa_offsets_contiguous(
 
 machine copy_fields(
     destination: @mutable [BoundaryValueField],
-    dst_base: u64,
+    destination_base: u64,
     source: @[BoundaryValueField],
-    src_base: u64,
+    source_base: u64,
     count: u64,
     index: u64
 ) -> u64
-    requires dst_base <= destination.length
-        && src_base <= source.length
-        && count <= destination.length - dst_base
-        && count <= source.length - src_base
+    requires destination_base <= destination.length
+        && source_base <= source.length
+        && count <= destination.length - destination_base
+        && count <= source.length - source_base
         && index <= count
     terminates by count - index
 {
     let outcome: u64 = match index < count {
         true -> {
-            destination[dst_base + index] = source[src_base + index];
-            copy_fields(destination, dst_base, source, src_base, count, index + 1u64)
+            destination[destination_base + index] = source[source_base + index];
+            copy_fields(destination, destination_base, source, source_base, count, index + 1u64)
         },
         false -> {
-            dst_base + count
+            destination_base + count
         }
     };
     outcome
@@ -542,24 +542,24 @@ machine finalize_record_frame_slice(
                             let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
                                 && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
                                 && hfa_offsets_contiguous(scratch, frame.scratch_base, live_fields, frame.float_member_size as u64, 0u64, 0u64);
-                            let abi: |voc|::ValueShape = match is_hfa {
-                                true -> |voc|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
-                                false -> |voc|::shape_integer(final_size as u32, final_align as u16)
+                            let abi: |vocabulary|::ValueShape = match is_hfa {
+                                true -> |vocabulary|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
+                                false -> |vocabulary|::shape_integer(final_size as u32, final_align as u16)
                             };
-                            let cur_fl: u64 = header.field_len;
+                            let current_fl: u64 = header.field_len;
                             match header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
                                 true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
                                 false -> {
-                                    match cur_fl <= fields.length && cur_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - cur_fl {
+                                    match current_fl <= fields.length && current_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - current_fl {
                                         true -> {
                                             match live_fields > 0u64 {
                                                 true -> {
-                                                    let _n: u64 = copy_fields(fields, cur_fl, scratch, frame.scratch_base, live_fields, 0u64);
-                                                    header.field_len = cur_fl + live_fields;
+                                                    let _n: u64 = copy_fields(fields, current_fl, scratch, frame.scratch_base, live_fields, 0u64);
+                                                    header.field_len = current_fl + live_fields;
                                                 },
                                                 false -> {}
                                             };
-                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, cur_fl as u16, live_fields as u16, abi)
+                                            push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, current_fl as u16, live_fields as u16, abi)
                                         },
                                         false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                     }
@@ -588,9 +588,9 @@ public machine layout_value_type_slice(
 ) -> ValueTypeResult
     requires initial_depth <= 32u8
 {
-    let orig_shape_len: u64 = header.shape_len;
-    let orig_field_len: u64 = header.field_len;
-    let orig_opaque_len: u64 = header.opaque_len;
+    let original_shape_length: u64 = header.shape_len;
+    let original_field_length: u64 = header.field_len;
+    let original_opaque_length: u64 = header.opaque_len;
     mutable frames: [LayoutFrame; 32];
     let limit: u64 = (32u8 - initial_depth) as u64;
     let step_budget: u64 = match shapes.length <= 262144u64 {
@@ -615,9 +615,9 @@ public machine layout_value_type_slice(
     let selected_outcome: ValueTypeResult = match outcome.error == BV_OK {
         true -> outcome,
         false -> {
-            header.shape_len = orig_shape_len;
-            header.field_len = orig_field_len;
-            header.opaque_len = orig_opaque_len;
+            header.shape_len = original_shape_length;
+            header.field_len = original_field_length;
+            header.opaque_len = original_opaque_length;
             outcome
         }
     };
@@ -653,7 +653,7 @@ public machine layout_value_type_slice(
                         match {
                             record.kind == RECIPE_ABSENT -> fail_value_type(BV_ERR_ABSENT),
                             record.kind == RECIPE_INTEGER -> {
-                                let abi: |voc|::ValueShape = |voc|::shape_integer(record.byte_size as u32, clamp_int_align(record.byte_size));
+                                let abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(record.byte_size as u32, clamp_int_align(record.byte_size));
                                 let range_value: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_INTEGER, 0u16, 0u16, abi);
                                 deliver(
                                     header,
@@ -672,7 +672,7 @@ public machine layout_value_type_slice(
                                 )
                             },
                             record.kind == RECIPE_FLOAT -> {
-                                let abi: |voc|::ValueShape = |voc|::shape_float(record.byte_size);
+                                let abi: |vocabulary|::ValueShape = |vocabulary|::shape_float(record.byte_size);
                                 let right_value: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_FLOAT, 0u16, 0u16, abi);
                                 deliver(
                                     header,
@@ -691,13 +691,13 @@ public machine layout_value_type_slice(
                                 )
                             },
                             record.kind == RECIPE_REFERENCE -> {
-                                let tl: |lay|::TypeLayout = match record.descriptor {
-                                    true -> |lay|::fat_descriptor_layout(header.target),
-                                    false -> |lay|::pointer_layout(header.target)
+                                let tl: |layout|::TypeLayout = match record.descriptor {
+                                    true -> |layout|::fat_descriptor_layout(header.target),
+                                    false -> |layout|::pointer_layout(header.target)
                                 };
                                 match tl.size <= 65535u64 && tl.alignment <= 65535u64 {
                                     true -> {
-                                        let abi: |voc|::ValueShape = |voc|::shape_integer(tl.size as u32, tl.alignment as u16);
+                                        let abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(tl.size as u32, tl.alignment as u16);
                                         let row: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_REFERENCE, 0u16, 0u16, abi);
                                         deliver(
                                             header,
@@ -846,7 +846,7 @@ public machine layout_value_type_slice(
                                                 match sp < limit && first_live < rf.length {
                                                     true -> {
                                                         frames[sp] = frame;
-                                                        let first_val: u16 = rf[first_live].value;
+                                                        let first_value: u16 = rf[first_live].value;
                                                         enter_recipe(
                                                             header,
                                                             shapes,
@@ -859,7 +859,7 @@ public machine layout_value_type_slice(
                                                             sp + 1u64,
                                                             scratch_top + fl,
                                                             limit,
-                                                            first_val,
+                                                            first_value,
                                                             next_steps
                                                         )
                                                     },
@@ -892,14 +892,14 @@ public machine layout_value_type_slice(
         sp: u64,
         scratch_top: u64,
         limit: u64,
-        child_res: ValueTypeResult,
+        child_result: ValueTypeResult,
         remaining_steps: u64
     ) -> ValueTypeResult
         requires sp <= frames.length && scratch_top <= scratch.length && limit <= frames.length
         terminates by remaining_steps
     {
-        let outcome: ValueTypeResult = match child_res.error != BV_OK || sp == 0u64 {
-            true -> child_res,
+        let outcome: ValueTypeResult = match child_result.error != BV_OK || sp == 0u64 {
+            true -> child_result,
             false -> {
                 match remaining_steps == 0u64 {
                     true -> fail_value_type(BV_ERR_DEPTH_LIMIT),
@@ -909,19 +909,22 @@ public machine layout_value_type_slice(
                         let frame_kind: u8 = frames[top].kind;
                         match {
                             frame_kind == RECIPE_FIXED_ARRAY -> {
-                                let arr_len: u64 = frames[top].aux_u64;
-                                match arr_len <= 65535u64 && child_res.shape.byte_size <= 65535u32 {
+                                let arr_length: u64 = frames[top].aux_u64;
+                                match arr_length <= 65535u64 && child_result.shape.byte_size <= 65535u32 {
                                     true -> {
-                                        let element_size: u64 = (child_res.shape.byte_size as u64) * arr_len;
+                                        let element_size: u64 = (child_result.shape.byte_size as u64) * arr_length;
                                         match element_size <= 65535u64 {
                                             true -> {
-                                                let abi: |voc|::ValueShape = |voc|::shape_integer(element_size as u32, child_res.shape.alignment);
+                                                let abi: |vocabulary|::ValueShape = |vocabulary|::shape_integer(
+                                                    element_size as u32,
+                                                    child_result.shape.alignment
+                                                );
                                                 let range_value: ValueTypeResult = push_shape_abi_slice(
                                                     header,
                                                     shapes,
                                                     BV_CLASS_FIXED_ARRAY,
-                                                    child_res.root,
-                                                    arr_len as u16,
+                                                    child_result.root,
+                                                    arr_length as u16,
                                                     abi
                                                 );
                                                 deliver(
@@ -947,11 +950,11 @@ public machine layout_value_type_slice(
                                 }
                             },
                             frame_kind == RECIPE_OPAQUE -> {
-                                let cur_len: u64 = header.opaque_len;
+                                let current_length: u64 = header.opaque_len;
                                 let sel_ord: u64 = frames[top].aux_u64;
-                                match cur_len <= opaque_occurrences.length {
+                                match current_length <= opaque_occurrences.length {
                                     true -> {
-                                        let exists: bool8 = opaque_contains(@opaque_occurrences[..], cur_len, sel_ord, child_res.root, 0u64);
+                                        let exists: bool8 = opaque_contains(@opaque_occurrences[..], current_length, sel_ord, child_result.root, 0u64);
                                         match exists {
                                             true ->
                                                 deliver(
@@ -966,17 +969,17 @@ public machine layout_value_type_slice(
                                                     top,
                                                     scratch_top,
                                                     limit,
-                                                    child_res,
+                                                    child_result,
                                                     next_steps
                                                 ),
                                             false -> {
-                                                match cur_len < opaque_occurrences.length {
+                                                match current_length < opaque_occurrences.length {
                                                     true -> {
-                                                        opaque_occurrences[cur_len] = BoundaryOpaqueOccurrence {
+                                                        opaque_occurrences[current_length] = BoundaryOpaqueOccurrence {
                                                             selection_ordinal: sel_ord,
-                                                            shape_root: child_res.root
+                                                            shape_root: child_result.root
                                                         };
-                                                        header.opaque_len = cur_len + 1u64;
+                                                        header.opaque_len = current_length + 1u64;
                                                         deliver(
                                                             header,
                                                             shapes,
@@ -989,7 +992,7 @@ public machine layout_value_type_slice(
                                                             top,
                                                             scratch_top,
                                                             limit,
-                                                            child_res,
+                                                            child_result,
                                                             next_steps
                                                         )
                                                     },
@@ -1013,17 +1016,17 @@ public machine layout_value_type_slice(
                                         match sb <= scratch.length && fl <= scratch.length - sb {
                                             true -> {
                                                 let field: BoundaryFieldRecipe = rf[fi];
-                                                let f_align: u64 = child_res.shape.alignment as u64;
-                                                let f_size: u64 = child_res.shape.byte_size as u64;
-                                                let cur_size: u64 = frames[top].size;
+                                                let f_align: u64 = child_result.shape.alignment as u64;
+                                                let f_size: u64 = child_result.shape.byte_size as u64;
+                                                let current_size: u64 = frames[top].size;
                                                 let f_off: u64 = match field.has_byte_offset {
                                                     true -> field.byte_offset,
-                                                    false -> align_up(cur_size, f_align)
+                                                    false -> align_up(current_size, f_align)
                                                 };
                                                 match f_off <= 65535u64 && f_off <= 18446744073709551615u64 - f_size {
                                                     true -> {
                                                         let f_end: u64 = f_off + f_size;
-                                                        match f_end > cur_size {
+                                                        match f_end > current_size {
                                                             true -> {
                                                                 frames[top].size = f_end;
                                                             },
@@ -1035,14 +1038,14 @@ public machine layout_value_type_slice(
                                                             },
                                                             false -> {}
                                                         };
-                                                        scratch[sb + emitted] = BoundaryValueField { shape: child_res.root, byte_offset: f_off as u16 };
+                                                        scratch[sb + emitted] = BoundaryValueField { shape: child_result.root, byte_offset: f_off as u16 };
                                                         frames[top].emitted_fields = emitted + 1u64;
-                                                        let is_flt: bool8 = child_res.shape.class_kind == |voc|::VAL_CLASS_FLOAT && !frames[top].float_broken
-                                                            && (!frames[top].has_float_size || frames[top].float_member_size == child_res.shape.byte_size);
+                                                        let is_flt: bool8 = child_result.shape.class_kind == |vocabulary|::VAL_CLASS_FLOAT && !frames[top].float_broken
+                                                            && (!frames[top].has_float_size || frames[top].float_member_size == child_result.shape.byte_size);
                                                         match is_flt {
                                                             true -> {
                                                                 frames[top].has_float_size = true;
-                                                                frames[top].float_member_size = child_res.shape.byte_size;
+                                                                frames[top].float_member_size = child_result.shape.byte_size;
                                                                 match frames[top].float_members < 256u64 {
                                                                     true -> {
                                                                         frames[top].float_members = frames[top].float_members + 1u64;
@@ -1058,7 +1061,7 @@ public machine layout_value_type_slice(
                                                         frames[top].field_cursor = next_cursor;
                                                         match next_cursor < rf.length {
                                                             true -> {
-                                                                let next_val: u16 = rf[next_cursor].value;
+                                                                let next_value: u16 = rf[next_cursor].value;
                                                                 enter_recipe(
                                                                     header,
                                                                     shapes,
@@ -1071,7 +1074,7 @@ public machine layout_value_type_slice(
                                                                     sp,
                                                                     scratch_top,
                                                                     limit,
-                                                                    next_val,
+                                                                    next_value,
                                                                     next_steps
                                                                 )
                                                             },
@@ -1192,13 +1195,13 @@ machine match_worklist_slice(
     collect_opaques: bool8,
     work: @mutable [MatchPair],
     matched_out: @mutable [BoundaryOpaqueOccurrence],
-    initial_len: u64
+    initial_length: u64
 ) -> MatchResult
-    requires initial_len <= matched_out.length
+    requires initial_length <= matched_out.length
     ensures result.next_opaque_len <= matched_out.length
 {
     let outcome: MatchResult = match work.length == 0u64 || work.length == 18446744073709551615u64 {
-        true -> MatchResult { matched: false, next_opaque_len: initial_len },
+        true -> MatchResult { matched: false, next_opaque_len: initial_length },
         false -> {
             work[0u64] = MatchPair { expected_root: expected_root, actual_root: actual_root };
             // Every laid-out shape tree in `expected_shapes` contains at most
@@ -1214,7 +1217,7 @@ machine match_worklist_slice(
                 matched_out,
                 work,
                 1u64,
-                initial_len,
+                initial_length,
                 expected_shapes.length
             )
         }
@@ -1268,12 +1271,12 @@ machine match_worklist_slice(
         expected_opaques: @[BoundaryOpaqueOccurrence],
         expected_root: u16,
         actual_root: u16,
-        matched_out: @mutable [BoundaryOpaqueOccurrence],
-        cur_len: u64,
+        matched_output: @mutable [BoundaryOpaqueOccurrence],
+        current_length: u64,
         opaque_index: u64
     ) -> MatchResult
-        requires opaque_index <= expected_opaques.length && cur_len <= matched_out.length
-        ensures result.next_opaque_len <= matched_out.length
+        requires opaque_index <= expected_opaques.length && current_length <= matched_output.length
+        ensures result.next_opaque_len <= matched_output.length
         terminates by expected_opaques.length - opaque_index
     {
         let outcome: MatchResult = match opaque_index < expected_opaques.length {
@@ -1281,27 +1284,34 @@ machine match_worklist_slice(
                 let occ: BoundaryOpaqueOccurrence = expected_opaques[opaque_index];
                 match occ.shape_root == expected_root {
                     true -> {
-                        let exists: bool8 = opaque_contains(@matched_out[..], cur_len, occ.selection_ordinal, actual_root, 0u64);
+                        let exists: bool8 = opaque_contains(@matched_output[..], current_length, occ.selection_ordinal, actual_root, 0u64);
                         match exists {
-                            true -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64),
+                            true -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_output, current_length, opaque_index + 1u64),
                             false -> {
-                                match cur_len < matched_out.length {
+                                match current_length < matched_output.length {
                                     true -> {
-                                        matched_out[cur_len] = BoundaryOpaqueOccurrence {
+                                        matched_output[current_length] = BoundaryOpaqueOccurrence {
                                             selection_ordinal: occ.selection_ordinal,
                                             shape_root: actual_root
                                         };
-                                        append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len + 1u64, opaque_index + 1u64)
+                                        append_remapped_opaques(
+                                            expected_opaques,
+                                            expected_root,
+                                            actual_root,
+                                            matched_output,
+                                            current_length + 1u64,
+                                            opaque_index + 1u64
+                                        )
                                     },
-                                    false -> MatchResult { matched: false, next_opaque_len: cur_len }
+                                    false -> MatchResult { matched: false, next_opaque_len: current_length }
                                 }
                             }
                         }
                     },
-                    false -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64)
+                    false -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_output, current_length, opaque_index + 1u64)
                 }
             },
-            false -> MatchResult { matched: true, next_opaque_len: cur_len }
+            false -> MatchResult { matched: true, next_opaque_len: current_length }
         };
         outcome
     }
@@ -1313,21 +1323,21 @@ machine match_worklist_slice(
         actual_shapes: @[BoundaryValueShape],
         actual_fields: @[BoundaryValueField],
         collect_opaques: bool8,
-        matched_out: @mutable [BoundaryOpaqueOccurrence],
+        matched_output: @mutable [BoundaryOpaqueOccurrence],
         work: @mutable [MatchPair],
         sp: u64,
-        cur_opaque_len: u64,
+        current_opaque_length: u64,
         remaining_steps: u64
     ) -> MatchResult
-        requires sp <= work.length && work.length < 18446744073709551615u64 && cur_opaque_len <= matched_out.length
-        ensures result.next_opaque_len <= matched_out.length
+        requires sp <= work.length && work.length < 18446744073709551615u64 && current_opaque_length <= matched_output.length
+        ensures result.next_opaque_len <= matched_output.length
         terminates by remaining_steps
     {
         let outcome: MatchResult = match sp == 0u64 {
-            true -> MatchResult { matched: true, next_opaque_len: cur_opaque_len },
+            true -> MatchResult { matched: true, next_opaque_len: current_opaque_length },
             false -> {
                 match remaining_steps == 0u64 {
-                    true -> MatchResult { matched: false, next_opaque_len: cur_opaque_len },
+                    true -> MatchResult { matched: false, next_opaque_len: current_opaque_length },
                     false -> {
                         let next_steps: u64 = remaining_steps - 1u64;
                         let top: u64 = sp - 1u64;
@@ -1340,19 +1350,19 @@ machine match_worklist_slice(
                                 let ps: BoundaryValueShape = actual_shapes[ai];
                                 match es.byte_size == ps.byte_size && es.alignment == ps.alignment && es.class_kind == ps.class_kind {
                                     true -> {
-                                        let op_res: MatchResult = match collect_opaques && expected_opaques.length > 0u64 {
+                                        let operation_result: MatchResult = match collect_opaques && expected_opaques.length > 0u64 {
                                             true ->
                                                 append_remapped_opaques(
                                                     expected_opaques,
                                                     pair.expected_root,
                                                     pair.actual_root,
-                                                    matched_out,
-                                                    cur_opaque_len,
+                                                    matched_output,
+                                                    current_opaque_length,
                                                     0u64
                                                 ),
-                                            false -> MatchResult { matched: true, next_opaque_len: cur_opaque_len }
+                                            false -> MatchResult { matched: true, next_opaque_len: current_opaque_length }
                                         };
-                                        match op_res.matched {
+                                        match operation_result.matched {
                                             true -> {
                                                 match {
                                                     es.class_kind == BV_CLASS_FIXED_ARRAY -> {
@@ -1366,14 +1376,14 @@ machine match_worklist_slice(
                                                                     actual_shapes,
                                                                     actual_fields,
                                                                     collect_opaques,
-                                                                    matched_out,
+                                                                    matched_output,
                                                                     work,
                                                                     top + 1u64,
-                                                                    op_res.next_opaque_len,
+                                                                    operation_result.next_opaque_len,
                                                                     next_steps
                                                                 )
                                                             },
-                                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                            false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                                         }
                                                     },
                                                     es.class_kind == BV_CLASS_RECORD -> {
@@ -1397,16 +1407,16 @@ machine match_worklist_slice(
                                                                             actual_shapes,
                                                                             actual_fields,
                                                                             collect_opaques,
-                                                                            matched_out,
+                                                                            matched_output,
                                                                             work,
                                                                             nsp,
-                                                                            op_res.next_opaque_len,
+                                                                            operation_result.next_opaque_len,
                                                                             next_steps
                                                                         ),
-                                                                    false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                                    false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                                                 }
                                                             },
-                                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                            false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                                         }
                                                     },
                                                     es.class_kind == BV_CLASS_INTEGER || es.class_kind == BV_CLASS_FLOAT || es.class_kind == BV_CLASS_REFERENCE ->
@@ -1417,22 +1427,22 @@ machine match_worklist_slice(
                                                             actual_shapes,
                                                             actual_fields,
                                                             collect_opaques,
-                                                            matched_out,
+                                                            matched_output,
                                                             work,
                                                             top,
-                                                            op_res.next_opaque_len,
+                                                            operation_result.next_opaque_len,
                                                             next_steps
                                                         ),
-                                                    _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                    _ -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                                 }
                                             },
-                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                            false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                         }
                                     },
-                                    false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                    false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                                 }
                             },
-                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                            false -> MatchResult { matched: false, next_opaque_len: current_opaque_length }
                         }
                     }
                 }

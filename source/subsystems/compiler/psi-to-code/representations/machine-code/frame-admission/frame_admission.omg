@@ -7,9 +7,9 @@
 // - `frame/` — frame layout geometry and target frame protocol (`layout`, `protocol`)
 // - `lifetimes/` — local lifetime CSR solver, overlay coloring, and confined address uses (`local_lifetimes`, `address_uses`)
 
-use frame/layout.omg as fl;
-use frame/protocol.omg as fp;
-use lifetimes/local_lifetimes.omg as ll;
+use frame/layout.omg;
+use frame/protocol.omg;
+use lifetimes/local_lifetimes.omg;
 use lifetimes/address_uses.omg as llau;
 
 public const FA_OK: u8 = 0u8;
@@ -168,7 +168,7 @@ machine emit_storage_slots_loop(
     groups: @[StorageGroupSpec],
     group_limit: u64,
     modified_mask: u64,
-    slots_out: @mutable [CalleeSaveSlotOut],
+    slots_output: @mutable [CalleeSaveSlotOut],
     index: u64,
     slot_count: u64,
     extent: u64,
@@ -189,7 +189,7 @@ machine emit_storage_slots_loop(
             let group: StorageGroupSpec = groups[index];
             let hit: u64 = group.preserved_units_mask & modified_mask;
             match hit == 0u64 {
-                true -> emit_storage_slots_loop(groups, group_limit, modified_mask, slots_out, index + 1u64, slot_count, extent, max_align),
+                true -> emit_storage_slots_loop(groups, group_limit, modified_mask, slots_output, index + 1u64, slot_count, extent, max_align),
                 false -> {
                     let align: u64 = group.alignment_bytes;
                     match align == 0u64 || align > 4096u64 || (align & (align - 1u64)) != 0u64 {
@@ -226,7 +226,7 @@ machine emit_storage_slots_loop(
                                                 bad_unit: 0u16
                                             },
                                         false ->
-                                            match slot_count < slots_out.length && slot_count < 65535u64 {
+                                            match slot_count < slots_output.length && slot_count < 65535u64 {
                                                 false ->
                                                     StorageLayoutResult {
                                                         status: FA_ERR_CAPACITY,
@@ -240,7 +240,7 @@ machine emit_storage_slots_loop(
                                                         true -> align,
                                                         false -> max_align
                                                     };
-                                                    slots_out[slot_count] = CalleeSaveSlotOut {
+                                                    slots_output[slot_count] = CalleeSaveSlotOut {
                                                         slot_id: slot_count as u16,
                                                         storage_group: group.group_id,
                                                         storage_view: group.storage_view,
@@ -253,7 +253,7 @@ machine emit_storage_slots_loop(
                                                         groups,
                                                         group_limit,
                                                         modified_mask,
-                                                        slots_out,
+                                                        slots_output,
                                                         index + 1u64,
                                                         slot_count + 1u64,
                                                         next_extent,
@@ -347,10 +347,10 @@ machine check_reverse_restores_loop(
     let outcome: bool8 = match (index < cs_count) {
         false -> true,
         true -> {
-            let cs_idx: u64 = (cs_count - 1u64) - index;
-            let act_idx: u64 = actual_offset + index;
-            let state: FrameCalleeSaveRow = callee_saves[cs_idx];
-            let row: UnwindRestoreRow = actual[act_idx];
+            let cs_index: u64 = (cs_count - 1u64) - index;
+            let act_index: u64 = actual_offset + index;
+            let state: FrameCalleeSaveRow = callee_saves[cs_index];
+            let row: UnwindRestoreRow = actual[act_index];
             let eq: bool8 = row.view == state.storage_view && row.frame_offset_bytes == state.frame_offset_bytes && row.size_bytes == state.size_bytes;
             match eq {
                 false -> false,
@@ -373,8 +373,8 @@ public machine unwind_restores_match(
         true -> 1u64,
         false -> 0u64
     };
-    let expected_len: u64 = safe_add_u64(cs_count, extra);
-    let outcome: bool8 = match actual_count != expected_len || actual_count > actual.length || cs_count > callee_saves.length {
+    let expected_length: u64 = safe_add_u64(cs_count, extra);
+    let outcome: bool8 = match actual_count != expected_length || actual_count > actual.length || cs_count > callee_saves.length {
         true -> false,
         false ->
             match has_saved_link {
@@ -465,18 +465,18 @@ public machine committed_extent(
 public machine fa_is_power_of_two(
     count: u64
 ) -> bool8 {
-    |fl|::is_power_of_two(count)
+    |layout|::is_power_of_two(count)
 }
 
 // 3. frame_protocol.omg
 public machine fa_target_linux_x64(
-) -> |fp|::NativeTargetSpec {
-    |fp|::target_linux_x64()
+) -> |protocol|::NativeTargetSpec {
+    |protocol|::target_linux_x64()
 }
 
 // 4. local_lifetimes.omg
 public machine fa_solve_local_lifetime_csr(
-    accesses: @mutable [|ll|::LocalAccess],
+    accesses: @mutable [|local_lifetimes|::LocalAccess],
     access_count: u64,
     pred_offsets: @[u64],
     pred_blocks: @[u64],
@@ -487,10 +487,10 @@ public machine fa_solve_local_lifetime_csr(
     block_state: @mutable [u8],
     pending: @mutable [u64],
     block_end: @mutable [u64],
-    occupied: @mutable [|ll|::OccupiedRange],
+    occupied: @mutable [|local_lifetimes|::OccupiedRange],
     initial_occupied_count: u64,
-    merged: @mutable [|ll|::OccupiedRange]
-) -> |ll|::LifetimeCsrResult
+    merged: @mutable [|local_lifetimes|::OccupiedRange]
+) -> |local_lifetimes|::LifetimeCsrResult
     requires access_count <= accesses.length
     requires block_count <= 1000000u64
     requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
@@ -498,7 +498,7 @@ public machine fa_solve_local_lifetime_csr(
     requires initial_occupied_count <= occupied.length
     ensures result.occupied_count <= occupied.length
 {
-    |ll|::solve_local_lifetime_csr(
+    |local_lifetimes|::solve_local_lifetime_csr(
         accesses,
         access_count,
         pred_offsets,
@@ -525,13 +525,13 @@ public machine fa_color_uniform_intervals_csr(
     heap_last_use: @mutable [u64],
     heap_home_slot: @mutable [u64],
     backing: @mutable [u64]
-) -> |ll|::IntervalColoringCsrResult
+) -> |local_lifetimes|::IntervalColoringCsrResult
     requires slot_count <= 1000000u64
     requires slot_count <= starts.length && slot_count <= ends.length && slot_count <= eligible.length
     requires slot_count <= candidates.length && slot_count <= heap_last_use.length
     requires slot_count <= heap_home_slot.length && slot_count <= backing.length
 {
-    |ll|::color_uniform_intervals_csr(starts, ends, eligible, slot_count, candidates, heap_last_use, heap_home_slot, backing)
+    |local_lifetimes|::color_uniform_intervals_csr(starts, ends, eligible, slot_count, candidates, heap_last_use, heap_home_slot, backing)
 }
 
 public machine fa_build_predecessor_csr(
@@ -542,44 +542,55 @@ public machine fa_build_predecessor_csr(
     pred_offsets: @mutable [u64],
     write_cursors: @mutable [u64],
     pred_blocks: @mutable [u64]
-) -> |ll|::PredecessorCsrResult
+) -> |local_lifetimes|::PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length
     requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
 {
-    |ll|::build_predecessor_csr(block_count, edge_sources, edge_targets, edge_count, pred_offsets, write_cursors, pred_blocks)
+    |local_lifetimes|::build_predecessor_csr(block_count, edge_sources, edge_targets, edge_count, pred_offsets, write_cursors, pred_blocks)
 }
 
 public machine fa_ranges_disjoint_slices(
-    left: @[|ll|::OccupiedRange],
+    left: @[|local_lifetimes|::OccupiedRange],
     left_count: u64,
-    right: @[|ll|::OccupiedRange],
+    right: @[|local_lifetimes|::OccupiedRange],
     right_count: u64
 ) -> bool8
     requires left_count <= 1000000u64 && right_count <= 1000000u64
     requires left_count <= left.length && right_count <= right.length
 {
-    |ll|::ranges_disjoint_slices(left, left_count, right, right_count)
+    |local_lifetimes|::ranges_disjoint_slices(left, left_count, right, right_count)
 }
 
 public machine fa_color_local_storage_overlays_csr(
-    slots: @[|ll|::OverlaySlotGeometry],
+    slots: @[|local_lifetimes|::OverlaySlotGeometry],
     pinned: @[bool8],
     occ_offsets: @[u64],
-    occ_ranges: @[|ll|::OccupiedRange],
+    occ_ranges: @[|local_lifetimes|::OccupiedRange],
     slot_count: u64,
     candidates: @mutable [u64],
     group_homes: @mutable [u64],
     group_tails: @mutable [u64],
     group_next_slot: @mutable [u64],
     backing: @mutable [u64]
-) -> |ll|::IntervalColoringCsrResult
+) -> |local_lifetimes|::IntervalColoringCsrResult
     requires slot_count <= 1000000u64
     requires slot_count <= slots.length && slot_count <= pinned.length
     requires slot_count + 1u64 <= occ_offsets.length
     requires slot_count <= candidates.length && slot_count <= group_homes.length
     requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length
 {
-    |ll|::color_local_storage_overlays_csr(slots, pinned, occ_offsets, occ_ranges, slot_count, candidates, group_homes, group_tails, group_next_slot, backing)
+    |local_lifetimes|::color_local_storage_overlays_csr(
+        slots,
+        pinned,
+        occ_offsets,
+        occ_ranges,
+        slot_count,
+        candidates,
+        group_homes,
+        group_tails,
+        group_next_slot,
+        backing
+    )
 }
 
 // 5. local_lifetimes_address_uses.omg

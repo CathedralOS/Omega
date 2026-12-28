@@ -1,8 +1,8 @@
 // One header per block. The three word ranges grow with the actual
 // dominators observed at each completed block, in traversal order.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Span [copy] {
     start: u64;
@@ -19,8 +19,8 @@ public data Row [copy] {
 
 public data Table [linear] {
     length: u64;
-    rows: |dyn|::DynamicBuffer<Row>;
-    words: |dyn|::DynamicBuffer<u64>;
+    rows: |dynamic_buffer|::DynamicBuffer<Row>;
+    words: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 public data CreateOutcome {
@@ -30,17 +30,18 @@ public data CreateOutcome {
 
 public machine create(
 ) -> CreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CreateOutcome = match |dyn|::allocate::<Row>(0u64) {
-        |dyn|::CreateOutcome::Failed -> CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as rows } -> {
-            match |dyn|::allocate::<u64>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<Row>(move rows);
+    let outcome: CreateOutcome = match |dynamic_buffer|::allocate::<Row>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } -> {
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<Row>(move rows);
                     CreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as words } -> CreateOutcome::Ok {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as words } ->
+                    CreateOutcome::Ok {
                         table: Table { length: 0u64, rows: move rows, words: move words }
                     }
             }
@@ -52,23 +53,23 @@ public machine create(
 public machine release(
     table: Table
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { length as _, rows, words } = move table;
-    |dyn|::release::<u64>(move words);
-    |dyn|::release::<Row>(move rows);
+    |dynamic_buffer|::release::<u64>(move words);
+    |dynamic_buffer|::release::<Row>(move rows);
 }
 
 public machine prepare(
     table: @mutable Table,
     count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     table.length = 0u64;
-    |dyn|::clear::<u64>(@mutable table.words);
-    |dyn|::clear::<Row>(@mutable table.rows);
-    let outcome: bool8 = match |dyn|::ensure_len_zeroed_in_place::<Row>(@mutable table.rows, count) {
+    |dynamic_buffer|::clear::<u64>(@mutable table.words);
+    |dynamic_buffer|::clear::<Row>(@mutable table.rows);
+    let outcome: bool8 = match |dynamic_buffer|::ensure_len_zeroed_in_place::<Row>(@mutable table.rows, count) {
         false -> false,
         true -> {
             table.length = count;
@@ -82,7 +83,7 @@ public machine row_at(
     table: @Table,
     slot: u64
 ) -> Row {
-    let rows: @[Row] = |dyn|::as_slice::<Row>(@table.rows);
+    let rows: @[Row] = |dynamic_buffer|::as_slice::<Row>(@table.rows);
     transition slot < table.length && slot < rows.length {
         true -> rows[slot],
         false -> Row { .. }
@@ -93,7 +94,7 @@ public machine view<'store>(
     table: @'store Table,
     span: Span
 ) -> |bounds|::BlockSet<'store> {
-    let words: @'store [u64] = |dyn|::as_slice::<u64>(@table.words);
+    let words: @'store [u64] = |dynamic_buffer|::as_slice::<u64>(@table.words);
     let count: u64 = |bounds|::word_count(span.limit);
     transition span.start <= words.length && count <= words.length - span.start {
         true -> |bounds|::BlockSet {
@@ -113,9 +114,9 @@ public machine publish(
     effect: u32,
     correlated: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let rows: @mutable [Row] = |dyn|::as_mut_slice::<Row>(@mutable table.rows);
+    let rows: @mutable [Row] = |dynamic_buffer|::as_mut_slice::<Row>(@mutable table.rows);
     let first: u64 = table.words.length;
     let block_words: u64 = |bounds|::word_count(blocks.limit);
     let positive_words: u64 = |bounds|::word_count(positive.limit);
@@ -126,9 +127,9 @@ public machine publish(
     let outcome: bool8 = match {
         slot >= table.length || slot >= rows.length || blocks.limit > table.length || positive.limit > table.length || negative.limit > table.length -> false,
         block_words > blocks.words.length || positive_words > positive.words.length || negative_words > negative.words.length -> false,
-        end == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable table.words, end) -> false,
+        end == 18446744073709551615u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable table.words, end) -> false,
         _ -> {
-            let words: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable table.words);
+            let words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable table.words);
             match write_words(words, first, blocks.words, block_words, 0u64) && write_words(words, positive_start, positive.words, positive_words, 0u64)
                     && write_words(words, negative_start, negative.words, negative_words, 0u64) {
                 false -> false,
@@ -191,7 +192,7 @@ public data Scratch [linear] {
     candidate_negative: |bounds|::WorkingSet;
     parent_positive: |bounds|::WorkingSet;
     parent_negative: |bounds|::WorkingSet;
-    visits: |dyn|::DynamicBuffer<PhiVisit>;
+    visits: |dynamic_buffer|::DynamicBuffer<PhiVisit>;
     visit_failed: bool8;
     effect: u32;
     correlated: bool8;
@@ -205,7 +206,7 @@ public data ScratchOutcome {
 public machine scratch_release(
     scratch: Scratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         blocks,
@@ -220,7 +221,7 @@ public machine scratch_release(
         effect as _,
         correlated as _
     } = move scratch;
-    |dyn|::release::<PhiVisit>(move visits);
+    |dynamic_buffer|::release::<PhiVisit>(move visits);
     release_set(move blocks);
     release_set(move positive);
     release_set(move negative);
@@ -233,29 +234,29 @@ public machine scratch_release(
 machine release_set(
     set: |bounds|::WorkingSet
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { words, limit as _, failed as _ } = move set;
-    |dyn|::release::<u64>(move words);
+    |dynamic_buffer|::release::<u64>(move words);
 }
 
 public machine scratch_prepare(
     scratch: @mutable Scratch,
     block_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let width: u64 = |bounds|::word_count(block_count);
-    |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.blocks.words, width) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.blocks.words, width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
         @mutable scratch.positive.words,
         width
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.negative.words, width) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.negative.words, width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
         @mutable scratch.candidate_positive.words,
         width
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.candidate_negative.words, width) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.candidate_negative.words, width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
         @mutable scratch.parent_positive.words,
         width
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.parent_negative.words, width)
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.parent_negative.words, width)
 }
 
 public machine reset(
@@ -281,22 +282,22 @@ public machine failed(
 
 public machine scratch_create(
 ) -> ScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ScratchOutcome = match |dyn|::allocate::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> ScratchOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as blocks } -> create_edges(move blocks)
+    let outcome: ScratchOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } -> create_edges(move blocks)
     };
     outcome
 
     machine create_edges(
-        blocks: |dyn|::DynamicBuffer<u64>
+        blocks: |dynamic_buffer|::DynamicBuffer<u64>
     ) -> ScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ScratchOutcome = match pair() {
             PairOutcome::Failed -> {
-                |dyn|::release::<u64>(move blocks);
+                |dynamic_buffer|::release::<u64>(move blocks);
                 ScratchOutcome::Failed
             },
             PairOutcome::Ok { positive, negative } -> create_candidates(move blocks, move positive, move negative)
@@ -305,15 +306,15 @@ public machine scratch_create(
     }
 
     machine create_candidates(
-        blocks: |dyn|::DynamicBuffer<u64>,
+        blocks: |dynamic_buffer|::DynamicBuffer<u64>,
         positive: |bounds|::WorkingSet,
         negative: |bounds|::WorkingSet
     ) -> ScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ScratchOutcome = match pair() {
             PairOutcome::Failed -> {
-                |dyn|::release::<u64>(move blocks);
+                |dynamic_buffer|::release::<u64>(move blocks);
                 release_set(move positive);
                 release_set(move negative);
                 ScratchOutcome::Failed
@@ -325,17 +326,17 @@ public machine scratch_create(
     }
 
     machine create_parents(
-        blocks: |dyn|::DynamicBuffer<u64>,
+        blocks: |dynamic_buffer|::DynamicBuffer<u64>,
         positive: |bounds|::WorkingSet,
         negative: |bounds|::WorkingSet,
         candidate_positive: |bounds|::WorkingSet,
         candidate_negative: |bounds|::WorkingSet
     ) -> ScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ScratchOutcome = match pair() {
             PairOutcome::Failed -> {
-                |dyn|::release::<u64>(move blocks);
+                |dynamic_buffer|::release::<u64>(move blocks);
                 release_set(move positive);
                 release_set(move negative);
                 release_set(move candidate_positive);
@@ -343,9 +344,9 @@ public machine scratch_create(
                 ScratchOutcome::Failed
             },
             PairOutcome::Ok { positive as parent_positive, negative as parent_negative } -> {
-                match |dyn|::allocate::<PhiVisit>(0u64) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<u64>(move blocks);
+                match |dynamic_buffer|::allocate::<PhiVisit>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u64>(move blocks);
                         release_set(move positive);
                         release_set(move negative);
                         release_set(move candidate_positive);
@@ -354,7 +355,7 @@ public machine scratch_create(
                         release_set(move parent_negative);
                         ScratchOutcome::Failed
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as visits } ->
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as visits } ->
                         ScratchOutcome::Ok {
                             scratch: Scratch {
                                 blocks: |bounds|::WorkingSet { words: move blocks, limit: 0u64, failed: false },
@@ -384,17 +385,17 @@ data PairOutcome {
 
 machine pair(
 ) -> PairOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PairOutcome = match |dyn|::allocate::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PairOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as positive } -> {
-            match |dyn|::allocate::<u64>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move positive);
+    let outcome: PairOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PairOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as positive } -> {
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move positive);
                     PairOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as negative } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as negative } ->
                     PairOutcome::Ok {
                         positive: |bounds|::WorkingSet { words: move positive, limit: 0u64, failed: false },
                         negative: |bounds|::WorkingSet { words: move negative, limit: 0u64, failed: false }

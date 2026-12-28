@@ -13,8 +13,8 @@ use {build_host_requests}/registrations.omg;
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Alias planning only needs the name. Bind sources against a stable
 // inventory owned by the caller. A hosted directory survives reuse of
@@ -32,16 +32,16 @@ public data Captured [copy] {
 }
 
 public data Workspace [linear] {
-    sources: |db|::DynamicBuffer<Captured>;
+    sources: |dynamic_buffer|::DynamicBuffer<Captured>;
     pending: u64;
     checked: bool8;
     used: u64;
-    names: |db|::DynamicBuffer<u8>;
-    markers: |db|::DynamicBuffer<|handles|::MintedMarker>;
-    prepared: |db|::DynamicBuffer<|staged|::PreparedEntry>;
-    issued: |db|::DynamicBuffer<|staged|::IssuedDepRequest>;
-    keys: |db|::DynamicBuffer<|planner|::DependencyIdentity>;
-    bindings: |db|::DynamicBuffer<|staged|::SuccessorBinding>;
+    names: |dynamic_buffer|::DynamicBuffer<u8>;
+    markers: |dynamic_buffer|::DynamicBuffer<|handles|::MintedMarker>;
+    prepared: |dynamic_buffer|::DynamicBuffer<|staged|::PreparedEntry>;
+    issued: |dynamic_buffer|::DynamicBuffer<|staged|::IssuedDepRequest>;
+    keys: |dynamic_buffer|::DynamicBuffer<|planner|::DependencyIdentity>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|staged|::SuccessorBinding>;
 }
 
 public data WorkspaceOutcome {
@@ -51,24 +51,24 @@ public data WorkspaceOutcome {
 
 public machine workspace_create(
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceOutcome = match |db|::allocate::<Captured>(0u64) {
-        |db|::CreateOutcome::<Captured>::Failed -> WorkspaceOutcome::Failed,
-        |db|::CreateOutcome::<Captured>::Ok { buffer as sources } ->
-            match |db|::allocate::<u8>(0u64) {
-                |db|::CreateOutcome::<u8>::Failed -> {
-                    |db|::release::<Captured>(move sources);
+    let outcome: WorkspaceOutcome = match |dynamic_buffer|::allocate::<Captured>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<Captured>::Failed -> WorkspaceOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<Captured>::Ok { buffer as sources } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<Captured>(move sources);
                     WorkspaceOutcome::Failed
                 },
-                |db|::CreateOutcome::<u8>::Ok { buffer as names } ->
-                    match |db|::allocate::<|handles|::MintedMarker>(0u64) {
-                        |db|::CreateOutcome::<|handles|::MintedMarker>::Failed -> {
-                            |db|::release::<u8>(move names);
-                            |db|::release::<Captured>(move sources);
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as names } ->
+                    match |dynamic_buffer|::allocate::<|handles|::MintedMarker>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|handles|::MintedMarker>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move names);
+                            |dynamic_buffer|::release::<Captured>(move sources);
                             WorkspaceOutcome::Failed
                         },
-                        |db|::CreateOutcome::<|handles|::MintedMarker>::Ok { buffer as markers } ->
+                        |dynamic_buffer|::CreateOutcome::<|handles|::MintedMarker>::Ok { buffer as markers } ->
                             workspace_create_tail(move sources, move names, move markers)
                     }
             }
@@ -77,29 +77,29 @@ public machine workspace_create(
 }
 
 machine workspace_create_tail(
-    sources: |db|::DynamicBuffer<Captured>,
-    names: |db|::DynamicBuffer<u8>,
-    markers: |db|::DynamicBuffer<|handles|::MintedMarker>
+    sources: |dynamic_buffer|::DynamicBuffer<Captured>,
+    names: |dynamic_buffer|::DynamicBuffer<u8>,
+    markers: |dynamic_buffer|::DynamicBuffer<|handles|::MintedMarker>
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceOutcome = match |db|::allocate::<|staged|::PreparedEntry>(0u64) {
-        |db|::CreateOutcome::<|staged|::PreparedEntry>::Failed -> {
-            |db|::release::<|handles|::MintedMarker>(move markers);
-            |db|::release::<u8>(move names);
-            |db|::release::<Captured>(move sources);
+    let outcome: WorkspaceOutcome = match |dynamic_buffer|::allocate::<|staged|::PreparedEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|staged|::PreparedEntry>::Failed -> {
+            |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+            |dynamic_buffer|::release::<u8>(move names);
+            |dynamic_buffer|::release::<Captured>(move sources);
             WorkspaceOutcome::Failed
         },
-        |db|::CreateOutcome::<|staged|::PreparedEntry>::Ok { buffer as prepared } ->
-            match |db|::allocate::<|staged|::IssuedDepRequest>(0u64) {
-                |db|::CreateOutcome::<|staged|::IssuedDepRequest>::Failed -> {
-                    |db|::release::<|staged|::PreparedEntry>(move prepared);
-                    |db|::release::<|handles|::MintedMarker>(move markers);
-                    |db|::release::<u8>(move names);
-                    |db|::release::<Captured>(move sources);
+        |dynamic_buffer|::CreateOutcome::<|staged|::PreparedEntry>::Ok { buffer as prepared } ->
+            match |dynamic_buffer|::allocate::<|staged|::IssuedDepRequest>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|staged|::IssuedDepRequest>::Failed -> {
+                    |dynamic_buffer|::release::<|staged|::PreparedEntry>(move prepared);
+                    |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+                    |dynamic_buffer|::release::<u8>(move names);
+                    |dynamic_buffer|::release::<Captured>(move sources);
                     WorkspaceOutcome::Failed
                 },
-                |db|::CreateOutcome::<|staged|::IssuedDepRequest>::Ok { buffer as issued } ->
+                |dynamic_buffer|::CreateOutcome::<|staged|::IssuedDepRequest>::Ok { buffer as issued } ->
                     workspace_create_final(move sources, move names, move markers, move prepared, move issued)
             }
     };
@@ -107,35 +107,35 @@ machine workspace_create_tail(
 }
 
 machine workspace_create_final(
-    sources: |db|::DynamicBuffer<Captured>,
-    names: |db|::DynamicBuffer<u8>,
-    markers: |db|::DynamicBuffer<|handles|::MintedMarker>,
-    prepared: |db|::DynamicBuffer<|staged|::PreparedEntry>,
-    issued: |db|::DynamicBuffer<|staged|::IssuedDepRequest>
+    sources: |dynamic_buffer|::DynamicBuffer<Captured>,
+    names: |dynamic_buffer|::DynamicBuffer<u8>,
+    markers: |dynamic_buffer|::DynamicBuffer<|handles|::MintedMarker>,
+    prepared: |dynamic_buffer|::DynamicBuffer<|staged|::PreparedEntry>,
+    issued: |dynamic_buffer|::DynamicBuffer<|staged|::IssuedDepRequest>
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceOutcome = match |db|::allocate::<|planner|::DependencyIdentity>(0u64) {
-        |db|::CreateOutcome::<|planner|::DependencyIdentity>::Failed -> {
-            |db|::release::<|staged|::IssuedDepRequest>(move issued);
-            |db|::release::<|staged|::PreparedEntry>(move prepared);
-            |db|::release::<|handles|::MintedMarker>(move markers);
-            |db|::release::<u8>(move names);
-            |db|::release::<Captured>(move sources);
+    let outcome: WorkspaceOutcome = match |dynamic_buffer|::allocate::<|planner|::DependencyIdentity>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|planner|::DependencyIdentity>::Failed -> {
+            |dynamic_buffer|::release::<|staged|::IssuedDepRequest>(move issued);
+            |dynamic_buffer|::release::<|staged|::PreparedEntry>(move prepared);
+            |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+            |dynamic_buffer|::release::<u8>(move names);
+            |dynamic_buffer|::release::<Captured>(move sources);
             WorkspaceOutcome::Failed
         },
-        |db|::CreateOutcome::<|planner|::DependencyIdentity>::Ok { buffer as keys } ->
-            match |db|::allocate::<|staged|::SuccessorBinding>(0u64) {
-                |db|::CreateOutcome::<|staged|::SuccessorBinding>::Failed -> {
-                    |db|::release::<|planner|::DependencyIdentity>(move keys);
-                    |db|::release::<|staged|::IssuedDepRequest>(move issued);
-                    |db|::release::<|staged|::PreparedEntry>(move prepared);
-                    |db|::release::<|handles|::MintedMarker>(move markers);
-                    |db|::release::<u8>(move names);
-                    |db|::release::<Captured>(move sources);
+        |dynamic_buffer|::CreateOutcome::<|planner|::DependencyIdentity>::Ok { buffer as keys } ->
+            match |dynamic_buffer|::allocate::<|staged|::SuccessorBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|staged|::SuccessorBinding>::Failed -> {
+                    |dynamic_buffer|::release::<|planner|::DependencyIdentity>(move keys);
+                    |dynamic_buffer|::release::<|staged|::IssuedDepRequest>(move issued);
+                    |dynamic_buffer|::release::<|staged|::PreparedEntry>(move prepared);
+                    |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+                    |dynamic_buffer|::release::<u8>(move names);
+                    |dynamic_buffer|::release::<Captured>(move sources);
                     WorkspaceOutcome::Failed
                 },
-                |db|::CreateOutcome::<|staged|::SuccessorBinding>::Ok { buffer as bindings } ->
+                |dynamic_buffer|::CreateOutcome::<|staged|::SuccessorBinding>::Ok { buffer as bindings } ->
                     WorkspaceOutcome::Ok {
                         work: Workspace {
                             sources: move sources,
@@ -158,86 +158,86 @@ machine workspace_create_final(
 public machine workspace_release(
     work: Workspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { sources, names, markers, prepared, issued, keys, bindings, .. } = move work;
-    |db|::release::<|staged|::SuccessorBinding>(move bindings);
-    |db|::release::<|planner|::DependencyIdentity>(move keys);
-    |db|::release::<|staged|::IssuedDepRequest>(move issued);
-    |db|::release::<|staged|::PreparedEntry>(move prepared);
-    |db|::release::<|handles|::MintedMarker>(move markers);
-    |db|::release::<u8>(move names);
-    |db|::release::<Captured>(move sources);
+    |dynamic_buffer|::release::<|staged|::SuccessorBinding>(move bindings);
+    |dynamic_buffer|::release::<|planner|::DependencyIdentity>(move keys);
+    |dynamic_buffer|::release::<|staged|::IssuedDepRequest>(move issued);
+    |dynamic_buffer|::release::<|staged|::PreparedEntry>(move prepared);
+    |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+    |dynamic_buffer|::release::<u8>(move names);
+    |dynamic_buffer|::release::<Captured>(move sources);
 }
 
 public machine sources_slice<'view>(
     work: @'view Workspace
 ) -> @'view [Captured] {
-    |db|::as_slice::<Captured>(@work.sources)
+    |dynamic_buffer|::as_slice::<Captured>(@work.sources)
 }
 
 public machine sources_mut_slice<'view>(
     work: @'view mutable Workspace
 ) -> @'view mutable [Captured] {
-    |db|::as_mut_slice::<Captured>(@mutable work.sources)
+    |dynamic_buffer|::as_mut_slice::<Captured>(@mutable work.sources)
 }
 
 public machine names_slice<'view>(
     work: @'view Workspace
 ) -> @'view [u8] {
-    |db|::as_slice::<u8>(@work.names)
+    |dynamic_buffer|::as_slice::<u8>(@work.names)
 }
 
 public machine names_mut_slice<'view>(
     work: @'view mutable Workspace
 ) -> @'view mutable [u8] {
-    |db|::as_mut_slice::<u8>(@mutable work.names)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.names)
 }
 
 public machine markers_slice<'view>(
     work: @'view Workspace
 ) -> @'view [|handles|::MintedMarker] {
-    |db|::as_slice::<|handles|::MintedMarker>(@work.markers)
+    |dynamic_buffer|::as_slice::<|handles|::MintedMarker>(@work.markers)
 }
 
 public machine markers_mut_slice<'view>(
     work: @'view mutable Workspace
 ) -> @'view mutable [|handles|::MintedMarker] {
-    |db|::as_mut_slice::<|handles|::MintedMarker>(@mutable work.markers)
+    |dynamic_buffer|::as_mut_slice::<|handles|::MintedMarker>(@mutable work.markers)
 }
 
 public machine prepared_slice<'view>(
     work: @'view Workspace
 ) -> @'view [|staged|::PreparedEntry] {
-    |db|::as_slice::<|staged|::PreparedEntry>(@work.prepared)
+    |dynamic_buffer|::as_slice::<|staged|::PreparedEntry>(@work.prepared)
 }
 
 public machine keys_slice<'view>(
     work: @'view Workspace
 ) -> @'view [|planner|::DependencyIdentity] {
-    |db|::as_slice::<|planner|::DependencyIdentity>(@work.keys)
+    |dynamic_buffer|::as_slice::<|planner|::DependencyIdentity>(@work.keys)
 }
 
 public machine keys_mut_slice<'view>(
     work: @'view mutable Workspace
 ) -> @'view mutable [|planner|::DependencyIdentity] {
-    |db|::as_mut_slice::<|planner|::DependencyIdentity>(@mutable work.keys)
+    |dynamic_buffer|::as_mut_slice::<|planner|::DependencyIdentity>(@mutable work.keys)
 }
 
 public machine bindings_slice<'view>(
     work: @'view Workspace
 ) -> @'view [|staged|::SuccessorBinding] {
-    |db|::as_slice::<|staged|::SuccessorBinding>(@work.bindings)
+    |dynamic_buffer|::as_slice::<|staged|::SuccessorBinding>(@work.bindings)
 }
 
 public machine restore_names(
     work: @mutable Workspace,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::clear::<u8>(@mutable work.names);
-    let outcome: bool8 = match |db|::extend_bytes_in_place(@mutable work.names, bytes) {
+    |dynamic_buffer|::clear::<u8>(@mutable work.names);
+    let outcome: bool8 = match |dynamic_buffer|::extend_bytes_in_place(@mutable work.names, bytes) {
         false -> false,
         true -> {
             work.used = bytes.length;
@@ -253,10 +253,12 @@ public machine push_restored_sibling(
     source: Captured,
     entry: |staged|::PreparedEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::push_in_place::<|handles|::MintedMarker>(@mutable work.markers, marker) && |db|::push_in_place::<Captured>(@mutable work.sources, source)
-        && |db|::push_in_place::<|staged|::PreparedEntry>(@mutable work.prepared, entry)
+    |dynamic_buffer|::push_in_place::<|handles|::MintedMarker>(@mutable work.markers, marker) && |dynamic_buffer|::push_in_place::<Captured>(
+        @mutable work.sources,
+        source
+    ) && |dynamic_buffer|::push_in_place::<|staged|::PreparedEntry>(@mutable work.prepared, entry)
 }
 
 public data Result [copy] {
@@ -274,13 +276,13 @@ public data Result [copy] {
 public machine reset(
     work: @mutable Workspace
 ) {
-    |db|::clear::<Captured>(@mutable work.sources);
-    |db|::clear::<u8>(@mutable work.names);
-    |db|::clear::<|handles|::MintedMarker>(@mutable work.markers);
-    |db|::clear::<|staged|::PreparedEntry>(@mutable work.prepared);
-    |db|::clear::<|staged|::IssuedDepRequest>(@mutable work.issued);
-    |db|::clear::<|planner|::DependencyIdentity>(@mutable work.keys);
-    |db|::clear::<|staged|::SuccessorBinding>(@mutable work.bindings);
+    |dynamic_buffer|::clear::<Captured>(@mutable work.sources);
+    |dynamic_buffer|::clear::<u8>(@mutable work.names);
+    |dynamic_buffer|::clear::<|handles|::MintedMarker>(@mutable work.markers);
+    |dynamic_buffer|::clear::<|staged|::PreparedEntry>(@mutable work.prepared);
+    |dynamic_buffer|::clear::<|staged|::IssuedDepRequest>(@mutable work.issued);
+    |dynamic_buffer|::clear::<|planner|::DependencyIdentity>(@mutable work.keys);
+    |dynamic_buffer|::clear::<|staged|::SuccessorBinding>(@mutable work.bindings);
     work.pending = 0;
     work.checked = false;
     work.used = 0;
@@ -294,7 +296,7 @@ public machine retain(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     retain_bundled(slot, marker, Member::Unavailable, child, dependencies, text, work)
 }
@@ -308,7 +310,7 @@ public machine retain_bundled(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     retain_name(slot, marker, Captured::Bundled { member: member }, child, dependencies, text, work)
 }
@@ -319,7 +321,7 @@ public machine installed(
     work: @Workspace,
     slot: u64
 ) -> Member {
-    let sources: @[Captured] = |db|::as_slice::<Captured>(@work.sources);
+    let sources: @[Captured] = |dynamic_buffer|::as_slice::<Captured>(@work.sources);
     let outcome: Member = match {
         !work.checked || slot >= work.pending || work.pending > sources.length -> Member::Unavailable,
         _ ->
@@ -336,11 +338,11 @@ const NORMALIZED_PATH_MEDIUM: u64 = 4096u64;
 
 machine retain_path_in(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
-    base_dir: @[u8],
+    base_directory: @[u8],
     member: @[u8],
     acquired: Member,
     child: |receiver|::Invocation,
@@ -349,9 +351,9 @@ machine retain_path_in(
     normalized: @mutable [u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let selected: |paths|::Resolution = |paths|::resolve(host, host_bufs, marker.opaque_identity, marker.structural_type, base_dir, normalized);
+    let selected: |paths|::Resolution = |paths|::resolve(host, host_buffers, marker.opaque_identity, marker.structural_type, base_directory, normalized);
     let valid: bool8 = match selected {
         |paths|::Resolution::Selected { slot as index, alias as name, length } ->
             index == slot && name.offset == alias.offset && name.length == alias.length && length > 0 && length <= normalized.length && |views|::view_bytes_equal(
@@ -361,16 +363,16 @@ machine retain_path_in(
             ),
         _ -> false
     };
-    retain_selected(host, host_bufs, slot, marker, alias, valid && !(acquired in Member::Installed), member, acquired, child, dependencies, text, work)
+    retain_selected(host, host_buffers, slot, marker, alias, valid && !(acquired in Member::Installed), member, acquired, child, dependencies, text, work)
 }
 
 machine retain_path_small(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
-    base_dir: @[u8],
+    base_directory: @[u8],
     member: @[u8],
     acquired: Member,
     child: |receiver|::Invocation,
@@ -378,19 +380,19 @@ machine retain_path_small(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable normalized: [u8; NORMALIZED_PATH_SMALL];
-    retain_path_in(host, host_bufs, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
+    retain_path_in(host, host_buffers, slot, marker, alias, base_directory, member, acquired, child, dependencies, text, @mutable normalized[..], work)
 }
 
 machine retain_path_medium(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
-    base_dir: @[u8],
+    base_directory: @[u8],
     member: @[u8],
     acquired: Member,
     child: |receiver|::Invocation,
@@ -398,19 +400,19 @@ machine retain_path_medium(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable normalized: [u8; NORMALIZED_PATH_MEDIUM];
-    retain_path_in(host, host_bufs, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
+    retain_path_in(host, host_buffers, slot, marker, alias, base_directory, member, acquired, child, dependencies, text, @mutable normalized[..], work)
 }
 
 machine retain_path_large(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
-    base_dir: @[u8],
+    base_directory: @[u8],
     member: @[u8],
     acquired: Member,
     child: |receiver|::Invocation,
@@ -419,31 +421,31 @@ machine retain_path_large(
     work: @mutable Workspace,
     bound: u64
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: Result = match |db|::allocate_zeroed::<u8>(bound) {
-        |db|::CreateOutcome::<u8>::Failed -> {
+    let outcome: Result = match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
             reset(work);
             Result::Capacity
         },
-        |db|::CreateOutcome::<u8>::Ok { buffer as owned_normalized } -> {
-            mutable normalized: |db|::DynamicBuffer<u8> = move owned_normalized;
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_normalized } -> {
+            mutable normalized: |dynamic_buffer|::DynamicBuffer<u8> = move owned_normalized;
             let res: Result = retain_path_in(
                 host,
-                host_bufs,
+                host_buffers,
                 slot,
                 marker,
                 alias,
-                base_dir,
+                base_directory,
                 member,
                 acquired,
                 child,
                 dependencies,
                 text,
-                |db|::as_mut_slice::<u8>(@mutable normalized),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable normalized),
                 work
             );
-            |db|::release::<u8>(move normalized);
+            |dynamic_buffer|::release::<u8>(move normalized);
             res
         }
     };
@@ -467,7 +469,7 @@ public machine retain_path(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let bound: u64 = base_dir.length +| host.used +| 2u64;
     transition {
@@ -493,7 +495,7 @@ public machine retain_external(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(
@@ -616,7 +618,7 @@ machine same_directory(
 
 machine retain_selected(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
@@ -628,17 +630,17 @@ machine retain_selected(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    let outcome: Result = match !valid || slot >= host_deps.length {
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
+    let outcome: Result = match !valid || slot >= host_dependencies.length {
         true -> {
             reset(work);
             Result::InvalidRegistration
         },
         false -> {
-            let locator: |views|::FieldSpan = host_deps[slot].locator;
+            let locator: |views|::FieldSpan = host_dependencies[slot].locator;
             let first: u64 = alias.offset;
             let end: u64 = locator.offset +| locator.length;
             let start: u64 = work.names.length;
@@ -650,12 +652,12 @@ machine retain_selected(
                 _ -> {
                     // Keep the raw bytes until planning. A changed issuer
                     // cannot redirect an already evaluated child.
-                    let saved_ok: bool8 = |db|::extend_bytes_in_place(@mutable work.names, @host_text[first..end]);
-                    let dir_offset: u64 = work.names.length;
+                    let saved_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable work.names, @host_text[first..end]);
+                    let directory_offset: u64 = work.names.length;
                     // The cursor will be reused before planning. Keep the
                     // acquired directory beside the original request bytes.
-                    let dir_ok: bool8 = saved_ok && |db|::extend_bytes_in_place(@mutable work.names, member);
-                    match dir_ok {
+                    let directory_ok: bool8 = saved_ok && |dynamic_buffer|::extend_bytes_in_place(@mutable work.names, member);
+                    match directory_ok {
                         false -> {
                             reset(work);
                             Result::Capacity
@@ -667,7 +669,7 @@ machine retain_selected(
                                 alias: alias,
                                 locator: locator,
                                 saved: |views|::FieldSpan { offset: start, length: end - first },
-                                directory: |views|::FieldSpan { offset: dir_offset, length: member.length }
+                                directory: |views|::FieldSpan { offset: directory_offset, length: member.length }
                             };
                             retain_name(slot, marker, source, child, dependencies, text, work)
                         }
@@ -706,7 +708,7 @@ machine retain_name(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let length: u64 = package_length(child);
     let start: u64 = work.names.length;
@@ -716,10 +718,10 @@ machine retain_name(
         length == 0 -> Result::NotPackage,
         dependencies != 0 -> Result::NeedsDependencies,
         slot == 18446744073709551615u64 || length > text.length -> Result::Capacity,
-        !|db|::extend_bytes_in_place(@mutable work.names, @text[..length]) -> Result::Capacity,
-        !|db|::push_in_place::<|handles|::MintedMarker>(@mutable work.markers, marker) -> Result::Capacity,
-        !|db|::push_in_place::<Captured>(@mutable work.sources, source) -> Result::Capacity,
-        !|db|::push_in_place::<|staged|::PreparedEntry>(@mutable work.prepared, |staged|::PreparedEntry { purpose: |staged|::PURPOSE_PRODUCT, ordinal: slot, package_name: |views|::FieldSpan { offset: start, length: length },.. }) ->
+        !|dynamic_buffer|::extend_bytes_in_place(@mutable work.names, @text[..length]) -> Result::Capacity,
+        !|dynamic_buffer|::push_in_place::<|handles|::MintedMarker>(@mutable work.markers, marker) -> Result::Capacity,
+        !|dynamic_buffer|::push_in_place::<Captured>(@mutable work.sources, source) -> Result::Capacity,
+        !|dynamic_buffer|::push_in_place::<|staged|::PreparedEntry>(@mutable work.prepared, |staged|::PreparedEntry { purpose: |staged|::PURPOSE_PRODUCT, ordinal: slot, package_name: |views|::FieldSpan { offset: start, length: length },.. }) ->
             Result::Capacity,
         _ -> {
             work.checked = false;
@@ -758,7 +760,7 @@ machine matches_source(
 
 machine issued_rows(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     markers: @[|handles|::MintedMarker],
     sources: @[Captured],
     names: @[u8],
@@ -768,18 +770,18 @@ machine issued_rows(
     requires index <= markers.length
     terminates by markers.length - index
 {
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let outcome: bool8 = match {
         index == markers.length -> true,
-        index >= sources.length || index >= issued.length || index >= host_deps.length -> false,
+        index >= sources.length || index >= issued.length || index >= host_dependencies.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = markers[index];
             let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, marker.opaque_identity, marker.structural_type);
             match found {
                 |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
-                    let row: |requests|::Dependency = host_deps[index];
+                    let row: |requests|::Dependency = host_dependencies[index];
                     match {
                         slot != index || prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != index -> false,
                         !matches_source(sources[index], row, host, host_text, names) -> false,
@@ -793,7 +795,7 @@ machine issued_rows(
                                 alias: alias,
                                 forwarded: false
                             };
-                            issued_rows(host, host_bufs, markers, sources, names, issued, index + 1)
+                            issued_rows(host, host_buffers, markers, sources, names, issued, index + 1)
                         }
                     }
                 },
@@ -892,32 +894,32 @@ public machine check(
     host_bufs: @|requests|::HostBuffers,
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = work.pending;
     let used: u64 = work.used;
     let aliases: u64 = host.used;
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
     let result: Result = match {
         count == 0 || count != host.registrations.count || count != host.registrations.product_count || host.registrations.awaiting.found ->
             Result::InvalidRegistration,
         aliases > host_text.length || used > work.names.length || count > work.sources.length || count > work.markers.length || count > work.prepared.length ->
             Result::Capacity,
-        !|db|::ensure_len_zeroed_in_place::<|staged|::IssuedDepRequest>(@mutable work.issued, count) || !|db|::ensure_len_zeroed_in_place::<|staged|::SuccessorBinding>(@mutable work.bindings, count) || !|db|::ensure_len_zeroed_in_place::<|planner|::DependencyIdentity>(@mutable work.keys, count) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::IssuedDepRequest>(@mutable work.issued, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::SuccessorBinding>(@mutable work.bindings, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|planner|::DependencyIdentity>(@mutable work.keys, count) ->
             Result::Capacity,
         _ -> {
-            let markers_view: @[|handles|::MintedMarker] = |db|::as_slice::<|handles|::MintedMarker>(@work.markers);
-            let sources_view: @[Captured] = |db|::as_slice::<Captured>(@work.sources);
-            let prepared_view: @[|staged|::PreparedEntry] = |db|::as_slice::<|staged|::PreparedEntry>(@work.prepared);
-            let names_view: @[u8] = |db|::as_slice::<u8>(@work.names);
-            let issued_mut: @mutable [|staged|::IssuedDepRequest] = |db|::as_mut_slice::<|staged|::IssuedDepRequest>(@mutable work.issued);
-            let bindings_mut: @mutable [|staged|::SuccessorBinding] = |db|::as_mut_slice::<|staged|::SuccessorBinding>(@mutable work.bindings);
-            let keys_mut: @mutable [|planner|::DependencyIdentity] = |db|::as_mut_slice::<|planner|::DependencyIdentity>(@mutable work.keys);
+            let markers_view: @[|handles|::MintedMarker] = |dynamic_buffer|::as_slice::<|handles|::MintedMarker>(@work.markers);
+            let sources_view: @[Captured] = |dynamic_buffer|::as_slice::<Captured>(@work.sources);
+            let prepared_view: @[|staged|::PreparedEntry] = |dynamic_buffer|::as_slice::<|staged|::PreparedEntry>(@work.prepared);
+            let names_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.names);
+            let mutable_issued: @mutable [|staged|::IssuedDepRequest] = |dynamic_buffer|::as_mut_slice::<|staged|::IssuedDepRequest>(@mutable work.issued);
+            let mutable_bindings: @mutable [|staged|::SuccessorBinding] = |dynamic_buffer|::as_mut_slice::<|staged|::SuccessorBinding>(@mutable work.bindings);
+            let mutable_keys: @mutable [|planner|::DependencyIdentity] = |dynamic_buffer|::as_mut_slice::<|planner|::DependencyIdentity>(@mutable work.keys);
             match {
-                count > markers_view.length || count > sources_view.length || count > prepared_view.length || used > names_view.length || count > issued_mut.length || count > bindings_mut.length || count > keys_mut.length ->
+                count > markers_view.length || count > sources_view.length || count > prepared_view.length || used > names_view.length || count > mutable_issued.length || count > mutable_bindings.length || count > mutable_keys.length ->
                     Result::Capacity,
-                !issued_rows(host, host_bufs, @markers_view[..count], @sources_view[..count], @names_view[..used], @mutable issued_mut[..count], 0) ->
+                !issued_rows(host, host_bufs, @markers_view[..count], @sources_view[..count], @names_view[..used], @mutable mutable_issued[..count], 0) ->
                     Result::InvalidRegistration,
                 _ -> {
                     mutable none: [|staged|::DemandedSource; 1];
@@ -926,18 +928,18 @@ public machine check(
                         0,
                         @prepared_view[..count],
                         count,
-                        @issued_mut[..count],
+                        @mutable_issued[..count],
                         count,
                         @host_text[..aliases],
                         @names_view[..used],
-                        bindings_mut
+                        mutable_bindings
                     );
                     match {
                         joined.err == |staged|::ERR_DUPLICATE_STAGED_ALIAS -> Result::DuplicateAlias,
                         joined.err == |staged|::ERR_INVALID_STAGED_NAME -> Result::InvalidName,
                         joined.err != |staged|::STATUS_OK || joined.binding_count != count || joined.library_count != count || joined.input_count != count ->
                             Result::InvalidRegistration,
-                        !bind_sources(host_deps, @sources_view[..count], @prepared_view[..count], @host_text[..aliases], @names_view[..used], keys_mut, 0) ->
+                        !bind_sources(host_dependencies, @sources_view[..count], @prepared_view[..count], @host_text[..aliases], @names_view[..used], mutable_keys, 0) ->
                             Result::InvalidRegistration,
                         _ -> Result::Checked { count: count }
                     }

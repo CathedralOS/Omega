@@ -389,9 +389,10 @@ machine main() {}
 "#;
 
     let inspect = |name: &str, source: &str| {
-        let dir = program::project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
+        let directory =
+            program::project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
         let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(dir.path())
+            .current_dir(directory.path())
             .env(
                 "OMEGA_LIBRARY_ROOT",
                 support::repository_root().join("source/library"),
@@ -408,8 +409,8 @@ machine main() {}
         (output.status.success(), report)
     };
 
-    let (ok, report) = inspect("owned-resident-ok", SOURCE);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = inspect("owned-resident-ok", SOURCE);
+    assert!(command_succeeded, "{report}");
     assert!(
         report.contains("psi selected_machine=round_trip"),
         "{report}"
@@ -421,16 +422,16 @@ machine main() {}
         &SOURCE[..round_trip_at],
         SOURCE[round_trip_at..].replacen("PoolA, u8", "PoolB, u8", 1)
     );
-    let (ok, report) = inspect("owned-resident-wrong-pool", &wrong_pool);
-    assert!(!ok, "{report}");
+    let (command_succeeded, report) = inspect("owned-resident-wrong-pool", &wrong_pool);
+    assert!(!command_succeeded, "{report}");
     assert!(
         report.contains("Pool = PoolA") && report.contains("PoolB"),
         "{report}"
     );
 
     let affine = SOURCE.replace("data Job<some S> [linear]", "data Job<some S>");
-    let (ok, report) = inspect("owned-resident-affine", &affine);
-    assert!(!ok, "{report}");
+    let (command_succeeded, report) = inspect("owned-resident-affine", &affine);
+    assert!(!command_succeeded, "{report}");
     assert!(report.contains("requires a [linear] package"), "{report}");
 }
 
@@ -679,7 +680,7 @@ machine main() crashes? Trap crashes? Abort {
 "#;
 
     let library_root = support::repository_root().join("source/library");
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "owned-some-resident-runtime",
         &[("build.omg", &build), ("main.omg", SOURCE)],
     );
@@ -694,7 +695,7 @@ machine main() crashes? Trap crashes? Abort {
     ];
 
     let interpreted = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(dir.path())
+        .current_dir(directory.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(Stdio::null())
         .arg("run")
@@ -709,13 +710,13 @@ machine main() crashes? Trap crashes? Abort {
         String::from_utf8_lossy(&interpreted.stderr)
     );
 
-    let mut build_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    build_cmd
-        .current_dir(dir.path())
+    let mut build_command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    build_command
+        .current_dir(directory.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .arg("build")
         .args(inputs);
-    let built = program::project::build_and_run_command(&mut build_cmd);
+    let built = program::project::build_and_run_command(&mut build_command);
     assert!(
         built.compiler.status.success(),
         "native build failed:\n{}{}",
@@ -727,12 +728,12 @@ machine main() crashes? Trap crashes? Abort {
 
     // Negative twin: dropping an owning package holding a live Resident<P, T> must be refused.
     let dropped_job = format!("{SOURCE}\nmachine drop_word_job(job: WordJob) {{}}\n");
-    let bad_dir = program::project::stage(
+    let bad_directory = program::project::stage(
         "owned-some-resident-runtime-neg",
         &[("build.omg", &build), ("main.omg", &dropped_job)],
     );
     let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(bad_dir.path())
+        .current_dir(bad_directory.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(Stdio::null())
         .arg("--check")

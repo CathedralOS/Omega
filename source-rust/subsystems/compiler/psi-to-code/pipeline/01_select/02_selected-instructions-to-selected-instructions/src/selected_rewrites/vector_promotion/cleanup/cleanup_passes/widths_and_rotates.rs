@@ -871,14 +871,14 @@ fn compute_proved_u32_clean(
     let mut clean = vec![false; vreg_count];
     // Seed entry parameters with provably unsigned <= 32-bit scalar types
     // (narrow scalar ABI inputs are normalized before full-register uses).
-    for vreg in &function.virtual_registers {
-        let register_index = vreg.id.0 as usize;
+    for virtual_register in &function.virtual_registers {
+        let register_index = virtual_register.id.0 as usize;
         if register_index >= vreg_count {
             continue;
         }
-        if vreg.origin.is_entry_defined()
+        if virtual_register.origin.is_entry_defined()
             && matches!(
-                vreg.scalar_type,
+                virtual_register.scalar_type,
                 ScalarType::Integer(it)
                     if it.sign() == IntegerSign::Unsigned
                         && it.bits().is_some_and(|bits| bits <= 32)
@@ -899,7 +899,7 @@ fn compute_proved_u32_clean(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
                 )]
-                let (dst_opt, is_clean) = match inst.kind {
+                let (destination_opt, is_clean) = match inst.kind {
                     SelectedInstructionKind::ZeroExtendU32
                     | SelectedInstructionKind::ZeroExtendU16
                     | SelectedInstructionKind::ZeroExtendU8
@@ -1000,28 +1000,32 @@ fn compute_proved_u32_clean(
                         if inst.operands.len() == 3
                             && inst.operands[2].access == RegisterOperandAccess::Def =>
                     {
-                        let lhs = inst.operands[0].virtual_register.0 as usize;
-                        let rhs = inst.operands[1].virtual_register.0 as usize;
+                        let left_register = inst.operands[0].virtual_register.0 as usize;
+                        let right_register = inst.operands[1].virtual_register.0 as usize;
                         (
                             Some(inst.operands[2].virtual_register),
-                            lhs < vreg_count && rhs < vreg_count && clean[lhs] && clean[rhs],
+                            left_register < vreg_count
+                                && right_register < vreg_count
+                                && clean[left_register]
+                                && clean[right_register],
                         )
                     }
                     SelectedInstructionKind::BitwiseAndI64
                         if inst.operands.len() == 3
                             && inst.operands[2].access == RegisterOperandAccess::Def =>
                     {
-                        let lhs = inst.operands[0].virtual_register.0 as usize;
-                        let rhs = inst.operands[1].virtual_register.0 as usize;
+                        let left_register = inst.operands[0].virtual_register.0 as usize;
+                        let right_register = inst.operands[1].virtual_register.0 as usize;
                         (
                             Some(inst.operands[2].virtual_register),
-                            (lhs < vreg_count && clean[lhs]) || (rhs < vreg_count && clean[rhs]),
+                            (left_register < vreg_count && clean[left_register])
+                                || (right_register < vreg_count && clean[right_register]),
                         )
                     }
                     _ => (None, false),
                 };
                 if is_clean
-                    && let Some(destination) = dst_opt
+                    && let Some(destination) = destination_opt
                     && !is_multi_def(destination)
                     && let destination_index = destination.0 as usize
                     && destination_index < vreg_count
@@ -1033,8 +1037,8 @@ fn compute_proved_u32_clean(
             }
         }
         // Propagate through block parameters only when ALL incoming edge values are clean.
-        let mut param_all_clean = vec![true; vreg_count];
-        let mut param_seen = vec![false; vreg_count];
+        let mut parameter_all_clean = vec![true; vreg_count];
+        let mut parameter_seen = vec![false; vreg_count];
         for block in &function.blocks {
             for succ in terminator_successors(&block.terminator) {
                 for binding in &succ.bindings {
@@ -1049,21 +1053,24 @@ fn compute_proved_u32_clean(
                     if dst_idx >= vreg_count {
                         continue;
                     }
-                    let src_clean =
+                    let source_clean =
                         (argument.0 as usize) < vreg_count && clean[argument.0 as usize];
-                    param_seen[dst_idx] = true;
-                    if !src_clean {
-                        param_all_clean[dst_idx] = false;
+                    parameter_seen[dst_idx] = true;
+                    if !source_clean {
+                        parameter_all_clean[dst_idx] = false;
                     }
                 }
             }
         }
-        for vreg in &function.virtual_registers {
-            let register_index = vreg.id.0 as usize;
+        for virtual_register in &function.virtual_registers {
+            let register_index = virtual_register.id.0 as usize;
             if register_index < vreg_count
-                && matches!(vreg.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                && param_seen[register_index]
-                && param_all_clean[register_index]
+                && matches!(
+                    virtual_register.origin,
+                    VirtualRegisterOrigin::BlockParameter { .. }
+                )
+                && parameter_seen[register_index]
+                && parameter_all_clean[register_index]
                 && !clean[register_index]
             {
                 clean[register_index] = true;
@@ -1174,10 +1181,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
         shl_defs.clear();
         shr_defs.clear();
         let mut block_changed = false;
-        let len = function.blocks[block_index].instructions.len();
-        for inst_index in 0..len {
+        let instruction_count = function.blocks[block_index].instructions.len();
+        for instruction_index in 0..instruction_count {
             let (kind, id, op_len, has_bad_flags, src0, src1, dst_opt) = {
-                let inst = &function.blocks[block_index].instructions[inst_index];
+                let inst = &function.blocks[block_index].instructions[instruction_index];
                 let bad = !inst.implicit_uses.is_empty()
                     || mem_insts.contains(inst.id.0)
                     || inst.operands.iter().any(|operand| {
@@ -1210,19 +1217,20 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                 )
                 && let (Some(first_src), Some(second_src), Some(destination)) =
                     (src0, src1, dst_opt)
-                && function.blocks[block_index].instructions[inst_index]
+                && function.blocks[block_index].instructions[instruction_index]
                     .provenance
                     .edges
                     .is_empty()
-                && !function.blocks[block_index].instructions[inst_index]
+                && !function.blocks[block_index].instructions[instruction_index]
                     .provenance
                     .has_any_obligations()
-                && !function.blocks[block_index].instructions[inst_index].operands[2].early_clobber
-                && function.blocks[block_index].instructions[inst_index].operands[0].access
+                && !function.blocks[block_index].instructions[instruction_index].operands[2]
+                    .early_clobber
+                && function.blocks[block_index].instructions[instruction_index].operands[0].access
                     == RegisterOperandAccess::Use
-                && function.blocks[block_index].instructions[inst_index].operands[1].access
+                && function.blocks[block_index].instructions[instruction_index].operands[1].access
                     == RegisterOperandAccess::Use
-                && function.blocks[block_index].instructions[inst_index].operands[2].access
+                && function.blocks[block_index].instructions[instruction_index].operands[2].access
                     == RegisterOperandAccess::Def
             {
                 let pair = match (shl_defs.get(first_src.0), shr_defs.get(second_src.0)) {
@@ -1240,7 +1248,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     && !is_multi_def(shl_src)
                 {
                     let sum = u16::from(left_shift) + u16::from(right_shift);
-                    let src_ok_clean = (sum == 64 && (1..=63).contains(&right_shift))
+                    let source_ok_clean = (sum == 64 && (1..=63).contains(&right_shift))
                         || (sum == 32
                             && (1..=31).contains(&right_shift)
                             && (shl_src.0 as usize) < u32_clean.len()
@@ -1254,15 +1262,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     let block = &function.blocks[block_index];
                     let row_defs_ok = ror_row_safe_at(
                         block,
-                        inst_index,
+                        instruction_index,
                         ror_row,
                         flag_units,
                         &flags_live_on_entry,
                     );
-                    if src_ok_clean && row_defs_ok {
+                    if source_ok_clean && row_defs_ok {
                         // Ensure `shl_src` is not redefined between the earlier shift and here.
                         let start = shl_idx.min(shr_idx) + 1;
-                        let redefined = (start..inst_index).any(|prior_index| {
+                        let redefined = (start..instruction_index).any(|prior_index| {
                             block.instructions[prior_index]
                                 .operands
                                 .iter()
@@ -1288,7 +1296,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
 
             if let Some((ror_src, new_kind)) = matched {
                 let destination = dst_opt.expect("combiner has 3 operands");
-                let inst = &mut function.blocks[block_index].instructions[inst_index];
+                let inst = &mut function.blocks[block_index].instructions[instruction_index];
                 inst.kind = new_kind;
                 inst.constraint = keys.extend_integer_word;
                 inst.operands = make_operands(ror_row, &[ror_src, destination]).into();
@@ -1310,30 +1318,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
 
             // Record shift definitions (and propagate `shl_defs` through `ZeroExtendU32` /
             // 32-bit masks so `(word << (32 - r)) & 0xffff_ffff | (word >> r)` fuses!).
-            let inst_ref = &function.blocks[block_index].instructions[inst_index];
+            let instruction_ref = &function.blocks[block_index].instructions[instruction_index];
             if !has_bad_flags && op_len == 2 {
-                let op0 = inst_ref.operands[0].virtual_register;
-                let op1 = inst_ref.operands[1].virtual_register;
-                if inst_ref.operands[0].access == RegisterOperandAccess::Use
-                    && inst_ref.operands[1].access == RegisterOperandAccess::Def
+                let op0 = instruction_ref.operands[0].virtual_register;
+                let op1 = instruction_ref.operands[1].virtual_register;
+                if instruction_ref.operands[0].access == RegisterOperandAccess::Use
+                    && instruction_ref.operands[1].access == RegisterOperandAccess::Def
                     && !is_multi_def(op1)
                 {
                     #[allow(
                         clippy::wildcard_enum_match_arm,
                         reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
                     )]
-                    match inst_ref.kind {
+                    match instruction_ref.kind {
                         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
                         {
-                            shl_defs.insert(op1.0, (inst_index, op0, shift, false));
+                            shl_defs.insert(op1.0, (instruction_index, op0, shift, false));
                         }
                         SelectedInstructionKind::ShiftRightU64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
                         {
-                            shr_defs.insert(op1.0, (inst_index, op0, shift));
+                            shr_defs.insert(op1.0, (instruction_index, op0, shift));
                         }
-                        _ if is_u32_mask_kind(inst_ref.kind) => {
+                        _ if is_u32_mask_kind(instruction_ref.kind) => {
                             if let Some(&(s_idx, s_src, left_shift, _)) = shl_defs.get(op0.0)
                                 && left_shift < 32
                             {

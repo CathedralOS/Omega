@@ -6,7 +6,7 @@
 // - `transitions.omg`: machine state transition lowering.
 // - `statements_and_transitions_test.omg`: Psi + native verification suite.
 
-use statements.omg as stmts;
+use statements.omg;
 use transitions.omg as trans;
 
 // statements.omg
@@ -16,15 +16,16 @@ public machine collect_type_const_checks_into(
     is_relevant: bool8,
     type_is_inferred: bool8,
     names_indexed_data: bool8,
-    nodes: @[|stmts|::TypeRefNode],
+    nodes: @[|statements|::TypeRefNode],
     arg_handles: @[u64],
     root: u64,
     work: @mutable [u64],
     visited: @mutable [bool8],
     out_exprs: @mutable [u64]
-) -> |stmts|::ConstCheckResult
-    ensures result.out_len <= out_exprs.length {
-    |stmts|::collect_type_const_checks_into(
+) -> |statements|::ConstCheckResult
+    ensures result.out_len <= out_exprs.length
+{
+    |statements|::collect_type_const_checks_into(
         is_mathematical,
         is_relevant,
         type_is_inferred,
@@ -49,7 +50,7 @@ public machine can_cite_theorem(
     has_proof_args: bool8,
     is_family_theorem: bool8
 ) -> bool8 {
-    |stmts|::can_cite_theorem(
+    |statements|::can_cite_theorem(
         is_mathematical,
         is_direct_machine_call,
         has_required_contract,
@@ -67,28 +68,28 @@ public machine check_whole_replacement(
     is_homed: bool8,
     referent_is_value: bool8
 ) -> u64 {
-    |stmts|::check_whole_replacement(is_borrowed, is_homed, referent_is_value)
+    |statements|::check_whole_replacement(is_borrowed, is_homed, referent_is_value)
 }
 
 public machine classify_write_refusal(
     erased: bool8,
     borrow_access: u64
 ) -> u64 {
-    |stmts|::classify_write_refusal(erased, borrow_access)
+    |statements|::classify_write_refusal(erased, borrow_access)
 }
 
 public machine reference_capture_matches_referent(
     type_is_inferred: bool8,
-    declared: |stmts|::ReferenceCaptureType,
-    actual: |stmts|::ReferenceCaptureType
+    declared: |statements|::ReferenceCaptureType,
+    actual: |statements|::ReferenceCaptureType
 ) -> bool8 {
-    |stmts|::reference_capture_matches_referent(type_is_inferred, declared, actual)
+    |statements|::reference_capture_matches_referent(type_is_inferred, declared, actual)
 }
 
 public machine reference_capture_constrain_expected_regions(
     type_is_inferred: bool8
 ) -> bool8 {
-    |stmts|::reference_capture_constrain_expected_regions(type_is_inferred)
+    |statements|::reference_capture_constrain_expected_regions(type_is_inferred)
 }
 
 // transitions.omg

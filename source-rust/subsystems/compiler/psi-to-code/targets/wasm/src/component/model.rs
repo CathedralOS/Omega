@@ -46,15 +46,15 @@ impl ExternName {
         }
     }
 
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Kebab(s) => {
-                out.push(0x00);
-                encode_name(out, s);
+                output_bytes.push(0x00);
+                encode_name(output_bytes, s);
             }
             Self::Interface(s) => {
-                out.push(0x01);
-                encode_name(out, s);
+                output_bytes.push(0x01);
+                encode_name(output_bytes, s);
             }
         }
     }
@@ -125,10 +125,10 @@ pub enum ComponentValType {
 impl ComponentValType {
     // Component value types share a single byte/s33 namespace: negative values (`0x7f..=0x73`)
     // are primitives, while non-negative signed LEB128 values are component type indices.
-    pub fn encode(self, out: &mut Vec<u8>) {
+    pub fn encode(self, output_bytes: &mut Vec<u8>) {
         match self {
-            Self::Primitive(p) => out.push(p.byte()),
-            Self::TypeIdx(idx) => encode_i64(out, i64::from(idx)),
+            Self::Primitive(p) => output_bytes.push(p.byte()),
+            Self::TypeIdx(idx) => encode_i64(output_bytes, i64::from(idx)),
         }
     }
 }
@@ -152,78 +152,78 @@ pub enum DefinedType {
 }
 
 impl DefinedType {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
-            Self::Primitive(p) => out.push(p.byte()),
+            Self::Primitive(p) => output_bytes.push(p.byte()),
             Self::Record(fields) => {
-                out.push(0x72);
-                encode_u32(out, fields.len() as u32);
+                output_bytes.push(0x72);
+                encode_u32(output_bytes, fields.len() as u32);
                 for (name, ty) in fields {
-                    encode_name(out, name);
-                    ty.encode(out);
+                    encode_name(output_bytes, name);
+                    ty.encode(output_bytes);
                 }
             }
             Self::Variant(cases) => {
-                out.push(0x71);
-                encode_u32(out, cases.len() as u32);
+                output_bytes.push(0x71);
+                encode_u32(output_bytes, cases.len() as u32);
                 for (name, ty) in cases {
-                    encode_name(out, name);
-                    encode_opt_val_type(out, *ty);
-                    out.push(0x00); // refines: none
+                    encode_name(output_bytes, name);
+                    encode_opt_val_type(output_bytes, *ty);
+                    output_bytes.push(0x00); // refines: none
                 }
             }
             Self::List(elem) => {
-                out.push(0x70);
-                elem.encode(out);
+                output_bytes.push(0x70);
+                elem.encode(output_bytes);
             }
             Self::Tuple(elems) => {
-                out.push(0x6f);
-                encode_u32(out, elems.len() as u32);
+                output_bytes.push(0x6f);
+                encode_u32(output_bytes, elems.len() as u32);
                 for ty in elems {
-                    ty.encode(out);
+                    ty.encode(output_bytes);
                 }
             }
             Self::Flags(names) => {
-                out.push(0x6e);
-                encode_u32(out, names.len() as u32);
+                output_bytes.push(0x6e);
+                encode_u32(output_bytes, names.len() as u32);
                 for name in names {
-                    encode_name(out, name);
+                    encode_name(output_bytes, name);
                 }
             }
             Self::Enum(names) => {
-                out.push(0x6d);
-                encode_u32(out, names.len() as u32);
+                output_bytes.push(0x6d);
+                encode_u32(output_bytes, names.len() as u32);
                 for name in names {
-                    encode_name(out, name);
+                    encode_name(output_bytes, name);
                 }
             }
             Self::Option(inner) => {
-                out.push(0x6b);
-                inner.encode(out);
+                output_bytes.push(0x6b);
+                inner.encode(output_bytes);
             }
             Self::Result { ok, err } => {
-                out.push(0x6a);
-                encode_opt_val_type(out, *ok);
-                encode_opt_val_type(out, *err);
+                output_bytes.push(0x6a);
+                encode_opt_val_type(output_bytes, *ok);
+                encode_opt_val_type(output_bytes, *err);
             }
             Self::Own(type_idx) => {
-                out.push(0x69);
-                encode_u32(out, *type_idx);
+                output_bytes.push(0x69);
+                encode_u32(output_bytes, *type_idx);
             }
             Self::Borrow(type_idx) => {
-                out.push(0x68);
-                encode_u32(out, *type_idx);
+                output_bytes.push(0x68);
+                encode_u32(output_bytes, *type_idx);
             }
         }
     }
 }
 
-fn encode_opt_val_type(out: &mut Vec<u8>, ty: Option<ComponentValType>) {
-    match ty {
-        None => out.push(0x00),
+fn encode_opt_val_type(output_bytes: &mut Vec<u8>, value_type: Option<ComponentValType>) {
+    match value_type {
+        None => output_bytes.push(0x00),
         Some(vt) => {
-            out.push(0x01);
-            vt.encode(out);
+            output_bytes.push(0x01);
+            vt.encode(output_bytes);
         }
     }
 }
@@ -235,21 +235,21 @@ pub struct ComponentFuncType {
 }
 
 impl ComponentFuncType {
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        out.push(0x40);
-        encode_u32(out, self.params.len() as u32);
-        for (name, ty) in &self.params {
-            encode_name(out, name);
-            ty.encode(out);
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
+        output_bytes.push(0x40);
+        encode_u32(output_bytes, self.params.len() as u32);
+        for (name, value_type) in &self.params {
+            encode_name(output_bytes, name);
+            value_type.encode(output_bytes);
         }
         match self.result {
             Some(vt) => {
-                out.push(0x00);
-                vt.encode(out);
+                output_bytes.push(0x00);
+                vt.encode(output_bytes);
             }
             None => {
-                out.push(0x01);
-                out.push(0x00);
+                output_bytes.push(0x01);
+                output_bytes.push(0x00);
             }
         }
     }
@@ -262,13 +262,13 @@ pub enum TypeBound {
 }
 
 impl TypeBound {
-    pub fn encode(self, out: &mut Vec<u8>) {
+    pub fn encode(self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Eq(idx) => {
-                out.push(0x00);
-                encode_u32(out, idx);
+                output_bytes.push(0x00);
+                encode_u32(output_bytes, idx);
             }
-            Self::SubResource => out.push(0x01),
+            Self::SubResource => output_bytes.push(0x01),
         }
     }
 }
@@ -283,28 +283,28 @@ pub enum ExternDesc {
 }
 
 impl ExternDesc {
-    pub fn encode(self, out: &mut Vec<u8>) {
+    pub fn encode(self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::CoreModule(idx) => {
-                out.push(0x00);
-                out.push(0x11);
-                encode_u32(out, idx);
+                output_bytes.push(0x00);
+                output_bytes.push(0x11);
+                encode_u32(output_bytes, idx);
             }
             Self::Func(idx) => {
-                out.push(0x01);
-                encode_u32(out, idx);
+                output_bytes.push(0x01);
+                encode_u32(output_bytes, idx);
             }
             Self::Type(bound) => {
-                out.push(0x03);
-                bound.encode(out);
+                output_bytes.push(0x03);
+                bound.encode(output_bytes);
             }
             Self::Component(idx) => {
-                out.push(0x04);
-                encode_u32(out, idx);
+                output_bytes.push(0x04);
+                encode_u32(output_bytes, idx);
             }
             Self::Instance(idx) => {
-                out.push(0x05);
-                encode_u32(out, idx);
+                output_bytes.push(0x05);
+                encode_u32(output_bytes, idx);
             }
         }
     }
@@ -332,17 +332,17 @@ pub enum ComponentSort {
 }
 
 impl ComponentSort {
-    pub fn encode(self, out: &mut Vec<u8>) {
+    pub fn encode(self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Core(c) => {
-                out.push(0x00);
-                out.push(c as u8);
+                output_bytes.push(0x00);
+                output_bytes.push(c as u8);
             }
-            Self::Func => out.push(0x01),
-            Self::Value => out.push(0x02),
-            Self::Type => out.push(0x03),
-            Self::Component => out.push(0x04),
-            Self::Instance => out.push(0x05),
+            Self::Func => output_bytes.push(0x01),
+            Self::Value => output_bytes.push(0x02),
+            Self::Type => output_bytes.push(0x03),
+            Self::Component => output_bytes.push(0x04),
+            Self::Instance => output_bytes.push(0x05),
         }
     }
 }
@@ -370,23 +370,23 @@ pub enum AliasTarget {
 }
 
 impl ComponentAlias {
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        self.sort.encode(out);
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
+        self.sort.encode(output_bytes);
         match &self.target {
             AliasTarget::Export { instance, name } => {
-                out.push(0x00);
-                encode_u32(out, *instance);
-                encode_name(out, name);
+                output_bytes.push(0x00);
+                encode_u32(output_bytes, *instance);
+                encode_name(output_bytes, name);
             }
             AliasTarget::CoreExport { instance, name } => {
-                out.push(0x01);
-                encode_u32(out, *instance);
-                encode_name(out, name);
+                output_bytes.push(0x01);
+                encode_u32(output_bytes, *instance);
+                encode_name(output_bytes, name);
             }
             AliasTarget::Outer { count, idx } => {
-                out.push(0x02);
-                encode_u32(out, *count);
-                encode_u32(out, *idx);
+                output_bytes.push(0x02);
+                encode_u32(output_bytes, *count);
+                encode_u32(output_bytes, *idx);
             }
         }
     }
@@ -400,20 +400,20 @@ pub enum InstanceDecl {
 }
 
 impl InstanceDecl {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Type(ty) => {
-                out.push(0x01);
-                ty.encode(out);
+                output_bytes.push(0x01);
+                ty.encode(output_bytes);
             }
             Self::Alias(alias) => {
-                out.push(0x02);
-                alias.encode(out);
+                output_bytes.push(0x02);
+                alias.encode(output_bytes);
             }
             Self::Export { name, desc } => {
-                out.push(0x04);
-                name.encode(out);
-                desc.encode(out);
+                output_bytes.push(0x04);
+                name.encode(output_bytes);
+                desc.encode(output_bytes);
             }
         }
     }
@@ -428,25 +428,25 @@ pub enum ComponentTypeDef {
 }
 
 impl ComponentTypeDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
-            Self::Defined(d) => d.encode(out),
-            Self::Func(f) => f.encode(out),
+            Self::Defined(d) => d.encode(output_bytes),
+            Self::Func(f) => f.encode(output_bytes),
             Self::Instance(decls) => {
-                out.push(0x42);
-                encode_u32(out, decls.len() as u32);
-                for decl in decls {
-                    decl.encode(out);
+                output_bytes.push(0x42);
+                encode_u32(output_bytes, decls.len() as u32);
+                for declaration in decls {
+                    declaration.encode(output_bytes);
                 }
             }
             Self::Resource { dtor } => {
-                out.push(0x3f);
-                out.push(0x7f); // rep: i32
+                output_bytes.push(0x3f);
+                output_bytes.push(0x7f); // rep: i32
                 match dtor {
-                    None => out.push(0x00),
+                    None => output_bytes.push(0x00),
                     Some(fidx) => {
-                        out.push(0x01);
-                        encode_u32(out, *fidx);
+                        output_bytes.push(0x01);
+                        encode_u32(output_bytes, *fidx);
                     }
                 }
             }
@@ -464,25 +464,25 @@ pub enum CoreInstanceDef {
 }
 
 impl CoreInstanceDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Instantiate { module_idx, args } => {
-                out.push(0x00);
-                encode_u32(out, *module_idx);
-                encode_u32(out, args.len() as u32);
-                for (name, inst_idx) in args {
-                    encode_name(out, name);
-                    out.push(0x12); // core instance arg
-                    encode_u32(out, *inst_idx);
+                output_bytes.push(0x00);
+                encode_u32(output_bytes, *module_idx);
+                encode_u32(output_bytes, args.len() as u32);
+                for (name, argument_instance_index) in args {
+                    encode_name(output_bytes, name);
+                    output_bytes.push(0x12); // core instance arg
+                    encode_u32(output_bytes, *argument_instance_index);
                 }
             }
             Self::FromExports(exports) => {
-                out.push(0x01);
-                encode_u32(out, exports.len() as u32);
+                output_bytes.push(0x01);
+                encode_u32(output_bytes, exports.len() as u32);
                 for (name, kind, idx) in exports {
-                    encode_name(out, name);
-                    out.push(*kind as u8);
-                    encode_u32(out, *idx);
+                    encode_name(output_bytes, name);
+                    output_bytes.push(*kind as u8);
+                    encode_u32(output_bytes, *idx);
                 }
             }
         }
@@ -495,15 +495,15 @@ pub enum ComponentInstanceDef {
 }
 
 impl ComponentInstanceDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::FromExports(exports) => {
-                out.push(0x01);
-                encode_u32(out, exports.len() as u32);
+                output_bytes.push(0x01);
+                encode_u32(output_bytes, exports.len() as u32);
                 for (name, sort, idx) in exports {
-                    name.encode(out);
-                    sort.encode(out);
-                    encode_u32(out, *idx);
+                    name.encode(output_bytes);
+                    sort.encode(output_bytes);
+                    encode_u32(output_bytes, *idx);
                 }
             }
         }
@@ -521,22 +521,22 @@ pub enum CanonOpt {
 }
 
 impl CanonOpt {
-    pub fn encode(self, out: &mut Vec<u8>) {
+    pub fn encode(self, output_bytes: &mut Vec<u8>) {
         match self {
-            Self::StringUtf8 => out.push(0x00),
-            Self::StringUtf16 => out.push(0x01),
-            Self::StringLatin1Utf16 => out.push(0x02),
+            Self::StringUtf8 => output_bytes.push(0x00),
+            Self::StringUtf16 => output_bytes.push(0x01),
+            Self::StringLatin1Utf16 => output_bytes.push(0x02),
             Self::Memory(mem_idx) => {
-                out.push(0x03);
-                encode_u32(out, mem_idx);
+                output_bytes.push(0x03);
+                encode_u32(output_bytes, mem_idx);
             }
             Self::Realloc(func_idx) => {
-                out.push(0x04);
-                encode_u32(out, func_idx);
+                output_bytes.push(0x04);
+                encode_u32(output_bytes, func_idx);
             }
             Self::PostReturn(func_idx) => {
-                out.push(0x05);
-                encode_u32(out, func_idx);
+                output_bytes.push(0x05);
+                encode_u32(output_bytes, func_idx);
             }
         }
     }
@@ -559,42 +559,42 @@ pub enum CanonicalDef {
 }
 
 impl CanonicalDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
         match self {
             Self::Lift {
                 core_func_idx,
                 opts,
                 type_idx,
             } => {
-                out.push(0x00);
-                out.push(0x00);
-                encode_u32(out, *core_func_idx);
-                encode_u32(out, opts.len() as u32);
+                output_bytes.push(0x00);
+                output_bytes.push(0x00);
+                encode_u32(output_bytes, *core_func_idx);
+                encode_u32(output_bytes, opts.len() as u32);
                 for opt in opts {
-                    opt.encode(out);
+                    opt.encode(output_bytes);
                 }
-                encode_u32(out, *type_idx);
+                encode_u32(output_bytes, *type_idx);
             }
             Self::Lower { func_idx, opts } => {
-                out.push(0x01);
-                out.push(0x00);
-                encode_u32(out, *func_idx);
-                encode_u32(out, opts.len() as u32);
+                output_bytes.push(0x01);
+                output_bytes.push(0x00);
+                encode_u32(output_bytes, *func_idx);
+                encode_u32(output_bytes, opts.len() as u32);
                 for opt in opts {
-                    opt.encode(out);
+                    opt.encode(output_bytes);
                 }
             }
             Self::ResourceNew(type_idx) => {
-                out.push(0x02);
-                encode_u32(out, *type_idx);
+                output_bytes.push(0x02);
+                encode_u32(output_bytes, *type_idx);
             }
             Self::ResourceDrop(type_idx) => {
-                out.push(0x03);
-                encode_u32(out, *type_idx);
+                output_bytes.push(0x03);
+                encode_u32(output_bytes, *type_idx);
             }
             Self::ResourceRep(type_idx) => {
-                out.push(0x04);
-                encode_u32(out, *type_idx);
+                output_bytes.push(0x04);
+                encode_u32(output_bytes, *type_idx);
             }
         }
     }
@@ -607,9 +607,9 @@ pub struct ComponentImportDef {
 }
 
 impl ComponentImportDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.desc.encode(out);
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
+        self.name.encode(output_bytes);
+        self.desc.encode(output_bytes);
     }
 }
 
@@ -622,15 +622,15 @@ pub struct ComponentExportDef {
 }
 
 impl ComponentExportDef {
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.sort.encode(out);
-        encode_u32(out, self.idx);
+    pub fn encode(&self, output_bytes: &mut Vec<u8>) {
+        self.name.encode(output_bytes);
+        self.sort.encode(output_bytes);
+        encode_u32(output_bytes, self.idx);
         match self.ty {
-            None => out.push(0x00),
+            None => output_bytes.push(0x00),
             Some(desc) => {
-                out.push(0x01);
-                desc.encode(out);
+                output_bytes.push(0x01);
+                desc.encode(output_bytes);
             }
         }
     }
@@ -798,18 +798,18 @@ impl ComponentBuilder {
         idx
     }
 
-    pub fn push_core_instance(&mut self, inst: CoreInstanceDef) -> u32 {
+    pub fn push_core_instance(&mut self, instance: CoreInstanceDef) -> u32 {
         let idx = self.next_core_instance;
         self.next_core_instance += 1;
-        self.push_counted_item(ComponentSectionId::CoreInstance, |buf| inst.encode(buf));
+        self.push_counted_item(ComponentSectionId::CoreInstance, |buf| instance.encode(buf));
         idx
     }
 
-    pub fn push_component_instance(&mut self, inst: ComponentInstanceDef) -> u32 {
+    pub fn push_component_instance(&mut self, instance: ComponentInstanceDef) -> u32 {
         let idx = self.next_instance;
         self.next_instance += 1;
         self.push_counted_item(ComponentSectionId::ComponentInstance, |buf| {
-            inst.encode(buf);
+            instance.encode(buf);
         });
         idx
     }
@@ -913,7 +913,7 @@ mod tests {
     #[test]
     fn component_builder_encode_validates_with_core_module_lift_export_and_custom_section() {
         let mut core = WasmModule::default();
-        let sig = core.intern_type(FuncType {
+        let signature = core.intern_type(FuncType {
             params: vec![ValType::I32],
             results: vec![ValType::I32],
         });
@@ -926,7 +926,7 @@ mod tests {
             },
         });
         core.functions.push(DefinedFunction {
-            type_idx: sig,
+            type_idx: signature,
             name: None,
             locals: Vec::new(),
             body: vec![Instruction::LocalGet(0)],
@@ -943,46 +943,46 @@ mod tests {
         });
 
         let mut comp = ComponentBuilder::new();
-        let mod_idx = comp.push_core_module(core.encode());
-        assert_eq!(mod_idx, 0);
-        let inst_idx = comp.push_core_instance(CoreInstanceDef::Instantiate {
-            module_idx: mod_idx,
+        let mod_index = comp.push_core_module(core.encode());
+        assert_eq!(mod_index, 0);
+        let core_instance_index = comp.push_core_instance(CoreInstanceDef::Instantiate {
+            module_idx: mod_index,
             args: Vec::new(),
         });
-        assert_eq!(inst_idx, 0);
-        let mem_idx = comp.push_alias(ComponentAlias {
+        assert_eq!(core_instance_index, 0);
+        let memory_index = comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Memory),
             target: AliasTarget::CoreExport {
-                instance: inst_idx,
+                instance: core_instance_index,
                 name: std::sync::Arc::from("memory"),
             },
         });
-        let core_fn_idx = comp.push_alias(ComponentAlias {
+        let core_function_index = comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
-                instance: inst_idx,
+                instance: core_instance_index,
                 name: std::sync::Arc::from("echo"),
             },
         });
-        let comp_fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
+        let comp_function_type = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
             params: vec![(
                 std::sync::Arc::from("x"),
                 ComponentValType::Primitive(ComponentPrimType::U32),
             )],
             result: Some(ComponentValType::Primitive(ComponentPrimType::U32)),
         }));
-        let lifted_fn_idx = comp.push_canonical(CanonicalDef::Lift {
-            core_func_idx: core_fn_idx,
-            opts: vec![CanonOpt::Memory(mem_idx)],
-            type_idx: comp_fn_ty,
+        let lifted_function_index = comp.push_canonical(CanonicalDef::Lift {
+            core_func_idx: core_function_index,
+            opts: vec![CanonOpt::Memory(memory_index)],
+            type_idx: comp_function_type,
         });
-        let exported_fn_idx = comp.push_export(ComponentExportDef {
+        let exported_function_index = comp.push_export(ComponentExportDef {
             name: ExternName::kebab("echo"),
             sort: ComponentSort::Func,
-            idx: lifted_fn_idx,
+            idx: lifted_function_index,
             ty: None,
         });
-        assert_eq!(exported_fn_idx, 1);
+        assert_eq!(exported_function_index, 1);
         comp.push_custom("meta", vec![0xCA, 0xFE]);
 
         let bytes = comp.encode();

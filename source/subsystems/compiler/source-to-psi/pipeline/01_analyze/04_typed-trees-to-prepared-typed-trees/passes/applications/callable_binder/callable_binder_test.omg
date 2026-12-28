@@ -1,4 +1,4 @@
-use callable_binder.omg as cb;
+use callable_binder.omg;
 
 public data Trap {}
 
@@ -10,7 +10,8 @@ public trait Stage04CallableBinderTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -20,65 +21,66 @@ machine assert_true(
 }
 
 machine empty_pair(
-) -> |cb|::SymbolPair {
-    |cb|::SymbolPair { left_symbol: 0u64, right_symbol: 0u64 }
+) -> |callable_binder|::SymbolPair {
+    |callable_binder|::SymbolPair { left_symbol: 0u64, right_symbol: 0u64 }
 }
 
 public machine test_bound_partitioning_and_lazy_carrier_comparison()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let bound_entries: [|cb|::BoundEntry; 2] = [
-        |cb|::BoundEntry {
+    crashes? Trap
+{
+    let bound_entries: [|callable_binder|::BoundEntry; 2] = [
+        |callable_binder|::BoundEntry {
             parameter_symbol: 10u64,
-            kind: |cb|::BOUND_KIND_TYPE,
+            kind: |callable_binder|::BOUND_KIND_TYPE,
             target_id: 99u64
         },
-        |cb|::BoundEntry {
+        |callable_binder|::BoundEntry {
             parameter_symbol: 11u64,
-            kind: |cb|::BOUND_KIND_PARAMETER,
+            kind: |callable_binder|::BOUND_KIND_PARAMETER,
             target_id: 21u64
         }
     ];
-    let required_params: [|cb|::StaticParameterSpec; 2] = [
-        |cb|::StaticParameterSpec {
+    let required_parameters: [|callable_binder|::StaticParameterSpec; 2] = [
+        |callable_binder|::StaticParameterSpec {
             symbol: 30u64,
-            kind: |cb|::PARAM_KIND_TYPE,
-            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            kind: |callable_binder|::PARAM_KIND_TYPE,
+            multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE,
             carrier_type_id: 0u64,
             carrier_valid: true
         },
-        |cb|::StaticParameterSpec {
+        |callable_binder|::StaticParameterSpec {
             symbol: 31u64,
-            kind: |cb|::PARAM_KIND_CONST,
-            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            kind: |callable_binder|::PARAM_KIND_CONST,
+            multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE,
             carrier_type_id: 30u64,
             carrier_valid: true
         }
     ];
-    let supplied_params: [|cb|::StaticParameterSpec; 2] = [
-        |cb|::StaticParameterSpec {
+    let supplied_parameters: [|callable_binder|::StaticParameterSpec; 2] = [
+        |callable_binder|::StaticParameterSpec {
             symbol: 40u64,
-            kind: |cb|::PARAM_KIND_TYPE,
-            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            kind: |callable_binder|::PARAM_KIND_TYPE,
+            multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE,
             carrier_type_id: 0u64,
             carrier_valid: true
         },
-        |cb|::StaticParameterSpec {
+        |callable_binder|::StaticParameterSpec {
             symbol: 41u64,
-            kind: |cb|::PARAM_KIND_CONST,
-            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            kind: |callable_binder|::PARAM_KIND_CONST,
+            multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE,
             carrier_type_id: 40u64,
             carrier_valid: true
         }
     ];
 
-    mutable substitutions: [|cb|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
-    mutable correspondences: [|cb|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
-    let partitioned: |cb|::PartitionedBindings = |cb|::partition_bound_entries(
+    mutable substitutions: [|callable_binder|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
+    mutable correspondences: [|callable_binder|::SymbolPair; 4] = [empty_pair(), empty_pair(), empty_pair(), empty_pair()];
+    let partitioned: |callable_binder|::PartitionedBindings = |callable_binder|::partition_bound_entries(
         @bound_entries[..],
         2u64,
-        @required_params[..],
-        @supplied_params[..],
+        @required_parameters[..],
+        @supplied_parameters[..],
         2u64,
         @mutable substitutions[..],
         @mutable correspondences[..]
@@ -89,12 +91,12 @@ public machine test_bound_partitioning_and_lazy_carrier_comparison()
     assert_true(substitutions[0u64].left_symbol == 10u64 && substitutions[0u64].right_symbol == 99u64);
     assert_true(correspondences[1u64].left_symbol == 30u64 && correspondences[1u64].right_symbol == 40u64);
 
-    let no_apps: [u8; 1] = [|cb|::MULTIPLICITY_UNRESTRICTED];
+    let no_apps: [u8; 1] = [|callable_binder|::MULTIPLICITY_UNRESTRICTED];
     // Type-only comparison skips building carrier binders.
-    let type_only: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
-        @required_params[..],
+    let type_only: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+        @required_parameters[..],
         1u64,
-        @supplied_params[..],
+        @supplied_parameters[..],
         1u64,
         @substitutions[..],
         partitioned.substitution_count,
@@ -104,13 +106,13 @@ public machine test_bound_partitioning_and_lazy_carrier_comparison()
         @no_apps[..],
         0u64
     );
-    assert_true(type_only.verdict == |cb|::VERDICT_OK && !type_only.carrier_binders_built);
+    assert_true(type_only.verdict == |callable_binder|::VERDICT_OK && !type_only.carrier_binders_built);
 
     // Const carrier `30` (req) vs `40` (sup) resolves to matching correspondence tag -> OK with binders built.
-    let with_const: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
-        @required_params[..],
+    let with_const: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+        @required_parameters[..],
         2u64,
-        @supplied_params[..],
+        @supplied_parameters[..],
         2u64,
         @substitutions[..],
         partitioned.substitution_count,
@@ -120,21 +122,21 @@ public machine test_bound_partitioning_and_lazy_carrier_comparison()
         @no_apps[..],
         0u64
     );
-    assert_true(with_const.verdict == |cb|::VERDICT_OK && with_const.carrier_binders_built);
+    assert_true(with_const.verdict == |callable_binder|::VERDICT_OK && with_const.carrier_binders_built);
 
     // Mismatched carrier rejects static parameters.
-    let bad_supplied: [|cb|::StaticParameterSpec; 2] = [
-        supplied_params[0u64],
-        |cb|::StaticParameterSpec {
+    let bad_supplied: [|callable_binder|::StaticParameterSpec; 2] = [
+        supplied_parameters[0u64],
+        |callable_binder|::StaticParameterSpec {
             symbol: 41u64,
-            kind: |cb|::PARAM_KIND_CONST,
-            multiplicity_bound: |cb|::MULTIPLICITY_AFFINE,
+            kind: |callable_binder|::PARAM_KIND_CONST,
+            multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE,
             carrier_type_id: 777u64,
             carrier_valid: true
         }
     ];
-    let bad_const: |cb|::StaticParameterCheckOutcome = |cb|::compare_static_parameters(
-        @required_params[..],
+    let bad_const: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+        @required_parameters[..],
         2u64,
         @bad_supplied[..],
         2u64,
@@ -146,45 +148,74 @@ public machine test_bound_partitioning_and_lazy_carrier_comparison()
         @no_apps[..],
         0u64
     );
-    assert_true(bad_const.verdict == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    assert_true(bad_const.verdict == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 }
 
 public machine test_finite_multiplicity_bounds_and_admits_types_only()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let shared_only: [u8; 2] = [
-        |cb|::MULTIPLICITY_UNRESTRICTED,
-        |cb|::MULTIPLICITY_UNRESTRICTED
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED
     ];
-    let mixed_refs: [u8; 2] = [|cb|::MULTIPLICITY_UNRESTRICTED, |cb|::MULTIPLICITY_AFFINE];
+    let mixed_refs: [u8; 2] = [
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        |callable_binder|::MULTIPLICITY_AFFINE
+    ];
 
     // Ordinary callback demanding Unrestricted on an Affine binder fails.
-    assert_true(!|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, false, @shared_only[..], 2u64));
+    assert_true(!|callable_binder|::type_parameter_properties_match(
+        |callable_binder|::MULTIPLICITY_AFFINE,
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        @shared_only[..],
+        2u64
+    ));
     // Finite per-member expansion with all Unrestricted applications succeeds.
-    assert_true(|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @shared_only[..], 2u64));
+    assert_true(|callable_binder|::type_parameter_properties_match(
+        |callable_binder|::MULTIPLICITY_AFFINE,
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        @shared_only[..],
+        2u64
+    ));
     // Finite per-member expansion containing an exclusive (Affine) reference fails.
-    assert_true(!|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @mixed_refs[..], 2u64));
+    assert_true(!|callable_binder|::type_parameter_properties_match(
+        |callable_binder|::MULTIPLICITY_AFFINE,
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        @mixed_refs[..],
+        2u64
+    ));
     // Empty finite application set succeeds vacuously.
-    assert_true(|cb|::type_parameter_properties_match(|cb|::MULTIPLICITY_AFFINE, |cb|::MULTIPLICITY_UNRESTRICTED, true, @mixed_refs[..], 0u64));
+    assert_true(|callable_binder|::type_parameter_properties_match(
+        |callable_binder|::MULTIPLICITY_AFFINE,
+        |callable_binder|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        @mixed_refs[..],
+        0u64
+    ));
 
     let nodes: [u8; 5] = [
-        |cb|::EXPR_NODE_TYPE_EXPRESSION,
-        |cb|::EXPR_NODE_BINARY,
-        |cb|::EXPR_NODE_BOOLEAN,
-        |cb|::EXPR_NODE_UNARY,
-        |cb|::EXPR_NODE_RUNTIME_VALUE
+        |callable_binder|::EXPR_NODE_TYPE_EXPRESSION,
+        |callable_binder|::EXPR_NODE_BINARY,
+        |callable_binder|::EXPR_NODE_BOOLEAN,
+        |callable_binder|::EXPR_NODE_UNARY,
+        |callable_binder|::EXPR_NODE_RUNTIME_VALUE
     ];
-    let type_only_facts: [|cb|::ExpressionSubtreeRow; 1] = [|cb|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 4u64 }];
-    let runtime_facts: [|cb|::ExpressionSubtreeRow; 1] = [|cb|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 5u64 }];
-    assert_true(!|cb|::contract_admits_types_only(@type_only_facts[..], 0u64, @nodes[..]));
-    assert_true(|cb|::contract_admits_types_only(@type_only_facts[..], 1u64, @nodes[..]));
-    assert_true(!|cb|::contract_admits_types_only(@runtime_facts[..], 1u64, @nodes[..]));
+    let type_only_facts: [|callable_binder|::ExpressionSubtreeRow; 1] = [|callable_binder|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 4u64 }];
+    let runtime_facts: [|callable_binder|::ExpressionSubtreeRow; 1] = [|callable_binder|::ExpressionSubtreeRow { is_valid: true, node_offset: 0u64, node_count: 5u64 }];
+    assert_true(!|callable_binder|::contract_admits_types_only(@type_only_facts[..], 0u64, @nodes[..]));
+    assert_true(|callable_binder|::contract_admits_types_only(@type_only_facts[..], 1u64, @nodes[..]));
+    assert_true(!|callable_binder|::contract_admits_types_only(@runtime_facts[..], 1u64, @nodes[..]));
 }
 
 public machine test_evaluate_callable_binder_contracts_effects_and_termination()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {
+    crashes? Trap
+{
+    let binder: |callable_binder|::CallbackBinderContract = |callable_binder|::CallbackBinderContract {
         has_invokes: false,
         reaches_closed: false,
         has_conformance_bounds: false,
@@ -195,60 +226,61 @@ public machine test_evaluate_callable_binder_contracts_effects_and_termination()
         has_explicit_crash_routes: false,
         suspends: false,
         blocks: false,
-        termination_guarantee: |cb|::TERMINATION_UNCONDITIONAL
+        termination_guarantee: |callable_binder|::TERMINATION_UNCONDITIONAL
     };
-    let clean_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let clean_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: true,
         has_conformance_bounds: false,
         runtime_parameter_count: 2u64,
         has_authored_crashes: false,
         suspends: false,
         blocks: false,
-        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+        published_termination: |callable_binder|::TERMINATION_UNCONDITIONAL
     };
-    assert_true(|cb|::evaluate_callable_binder(binder, clean_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_OK);
-    assert_true(|cb|::evaluate_callable_binder(binder, clean_callback, |cb|::VERDICT_OK, true) == |cb|::VERDICT_REJECT_PRECONDITION);
+    assert_true(|callable_binder|::evaluate_callable_binder(binder, clean_callback, |callable_binder|::VERDICT_OK, false) == |callable_binder|::VERDICT_OK);
+    assert_true(|callable_binder|::evaluate_callable_binder(binder, clean_callback, |callable_binder|::VERDICT_OK, true) == |callable_binder|::VERDICT_REJECT_PRECONDITION);
 
-    let crashing_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let crashing_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: true,
         has_conformance_bounds: false,
         runtime_parameter_count: 2u64,
         has_authored_crashes: true,
         suspends: false,
         blocks: false,
-        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+        published_termination: |callable_binder|::TERMINATION_UNCONDITIONAL
     };
-    assert_true(|cb|::evaluate_callable_binder(binder, crashing_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_CRASHES_NONE);
+    assert_true(|callable_binder|::evaluate_callable_binder(binder, crashing_callback, |callable_binder|::VERDICT_OK, false) == |callable_binder|::VERDICT_REJECT_CRASHES_NONE);
 
-    let suspending_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let suspending_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: true,
         has_conformance_bounds: false,
         runtime_parameter_count: 2u64,
         has_authored_crashes: false,
         suspends: true,
         blocks: false,
-        published_termination: |cb|::TERMINATION_UNCONDITIONAL
+        published_termination: |callable_binder|::TERMINATION_UNCONDITIONAL
     };
-    assert_true(|cb|::evaluate_callable_binder(binder, suspending_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_EFFECTS);
+    assert_true(|callable_binder|::evaluate_callable_binder(binder, suspending_callback, |callable_binder|::VERDICT_OK, false) == |callable_binder|::VERDICT_REJECT_EFFECTS);
 
-    let non_terminating_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let non_terminating_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: true,
         has_conformance_bounds: false,
         runtime_parameter_count: 2u64,
         has_authored_crashes: false,
         suspends: false,
         blocks: false,
-        published_termination: |cb|::TERMINATION_NONE
+        published_termination: |callable_binder|::TERMINATION_NONE
     };
-    assert_true(|cb|::evaluate_callable_binder(binder, non_terminating_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_NON_TERMINATING);
+    assert_true(|callable_binder|::evaluate_callable_binder(binder, non_terminating_callback, |callable_binder|::VERDICT_OK, false) == |callable_binder|::VERDICT_REJECT_NON_TERMINATING);
 }
 
 public machine test_binder_shape_preflight_order()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let standard_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 1u64, kind: |cb|::PARAM_KIND_TYPE, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
-    let other_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 2u64, kind: |cb|::PARAM_KIND_OTHER, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
-    let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {
+    crashes? Trap
+{
+    let standard_parameters: [|callable_binder|::StaticParameterSpec; 1] = [|callable_binder|::StaticParameterSpec { symbol: 1u64, kind: |callable_binder|::PARAM_KIND_TYPE, multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let other_parameters: [|callable_binder|::StaticParameterSpec; 1] = [|callable_binder|::StaticParameterSpec { symbol: 2u64, kind: |callable_binder|::PARAM_KIND_OTHER, multiplicity_bound: |callable_binder|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let binder: |callable_binder|::CallbackBinderContract = |callable_binder|::CallbackBinderContract {
         has_invokes: false,
         reaches_closed: false,
         has_conformance_bounds: false,
@@ -259,64 +291,71 @@ public machine test_binder_shape_preflight_order()
         has_explicit_crash_routes: false,
         suspends: false,
         blocks: false,
-        termination_guarantee: |cb|::TERMINATION_NONE
+        termination_guarantee: |callable_binder|::TERMINATION_NONE
     };
-    let bounded_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let bounded_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: false,
         has_conformance_bounds: true,
         runtime_parameter_count: 9u64,
         has_authored_crashes: false,
         suspends: false,
         blocks: false,
-        published_termination: |cb|::TERMINATION_NONE
+        published_termination: |callable_binder|::TERMINATION_NONE
     };
     // Binder-only non-standard parameter unserved beats callback conformance bounds.
-    assert_true(|cb|::classify_binder_shape_preflight(binder, bounded_callback, @other_params[..], 1u64, 99u64) == |cb|::VERDICT_UNSERVED_FULL_INTERFACE);
+    assert_true(|callable_binder|::classify_binder_shape_preflight(binder, bounded_callback, @other_parameters[..], 1u64, 99u64) == |callable_binder|::VERDICT_UNSERVED_FULL_INTERFACE);
     // Machine conformance bounds reject before checking supplied static arity or entry.
-    assert_true(|cb|::classify_binder_shape_preflight(binder, bounded_callback, @standard_params[..], 1u64, 1u64) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    assert_true(|callable_binder|::classify_binder_shape_preflight(binder, bounded_callback, @standard_parameters[..], 1u64, 1u64) == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 
-    let ok_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+    let ok_callback: |callable_binder|::CallbackMachineContract = |callable_binder|::CallbackMachineContract {
         has_entry: true,
         has_conformance_bounds: false,
         runtime_parameter_count: 1u64,
         has_authored_crashes: false,
         suspends: false,
         blocks: false,
-        published_termination: |cb|::TERMINATION_NONE
+        published_termination: |callable_binder|::TERMINATION_NONE
     };
-    assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 1u64) == |cb|::VERDICT_OK);
-    assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 2u64) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    assert_true(|callable_binder|::classify_binder_shape_preflight(binder, ok_callback, @standard_parameters[..], 1u64, 1u64) == |callable_binder|::VERDICT_OK);
+    assert_true(|callable_binder|::classify_binder_shape_preflight(binder, ok_callback, @standard_parameters[..], 1u64, 2u64) == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 }
 
 // #24021: `const` callable binder static arity and polymorphic callable redirection twins.
 public machine test_const_callable_arity_and_polymorphic_redirect()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let valid_arity: |cb|::ConstCallableArityInput = |cb|::ConstCallableArityInput {
+    crashes? Trap
+{
+    let valid_arity: |callable_binder|::ConstCallableArityInput = |callable_binder|::ConstCallableArityInput {
         expected_static_param_count: 2u64,
         supplied_static_arg_count: 2u64,
         callback_static_param_count: 2u64,
         expected_runtime_param_count: 1u64,
         callback_runtime_param_count: 1u64
     };
-    assert_true(|cb|::validate_const_callable_binder_arity(valid_arity) == |cb|::VERDICT_OK);
+    assert_true(|callable_binder|::validate_const_callable_binder_arity(valid_arity) == |callable_binder|::VERDICT_OK);
 
-    mutable bad_static_args: |cb|::ConstCallableArityInput = valid_arity;
-    bad_static_args.supplied_static_arg_count = 1u64;
-    assert_true(|cb|::validate_const_callable_binder_arity(bad_static_args) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    mutable invalid_static_arguments: |callable_binder|::ConstCallableArityInput = valid_arity;
+    invalid_static_arguments.supplied_static_arg_count = 1u64;
+    assert_true(|callable_binder|::validate_const_callable_binder_arity(invalid_static_arguments) == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 
-    mutable bad_callback_static: |cb|::ConstCallableArityInput = valid_arity;
+    mutable bad_callback_static: |callable_binder|::ConstCallableArityInput = valid_arity;
     bad_callback_static.callback_static_param_count = 3u64;
-    assert_true(|cb|::validate_const_callable_binder_arity(bad_callback_static) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    assert_true(|callable_binder|::validate_const_callable_binder_arity(bad_callback_static) == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 
-    mutable bad_runtime_arity: |cb|::ConstCallableArityInput = valid_arity;
+    mutable bad_runtime_arity: |callable_binder|::ConstCallableArityInput = valid_arity;
     bad_runtime_arity.callback_runtime_param_count = 2u64;
-    assert_true(|cb|::validate_const_callable_binder_arity(bad_runtime_arity) == |cb|::VERDICT_REJECT_RUNTIME_ARITY);
+    assert_true(|callable_binder|::validate_const_callable_binder_arity(bad_runtime_arity) == |callable_binder|::VERDICT_REJECT_RUNTIME_ARITY);
 
-    let redirect_ok: |cb|::PolymorphicCallableRedirect = |cb|::plan_polymorphic_callable_redirect(true, true, 404u64, true, true);
+    let redirect_ok: |callable_binder|::PolymorphicCallableRedirect = |callable_binder|::plan_polymorphic_callable_redirect(true, true, 404u64, true, true);
     assert_true(redirect_ok.redirected && redirect_ok.target_machine_symbol == 404u64 && redirect_ok.preserves_conformance_owner);
 
-    let redirect_unbound: |cb|::PolymorphicCallableRedirect = |cb|::plan_polymorphic_callable_redirect(true, false, 404u64, false, false);
+    let redirect_unbound: |callable_binder|::PolymorphicCallableRedirect = |callable_binder|::plan_polymorphic_callable_redirect(
+        true,
+        false,
+        404u64,
+        false,
+        false
+    );
     assert_true(!redirect_unbound.redirected && redirect_unbound.target_machine_symbol == 0u64 && !redirect_unbound.preserves_conformance_owner);
 }
 
@@ -324,105 +363,109 @@ public machine test_const_callable_arity_and_polymorphic_redirect()
 // machine spec symbols, finite generic ceilings, and explicit `reaches none`.
 public machine test_requirement_bindings_spec_symbols_and_service_ceilings()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let inline_ok: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
-        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+    crashes? Trap
+{
+    let inline_ok: |callable_binder|::RequirementBindingInput = |callable_binder|::RequirementBindingInput {
+        argument_kind: |callable_binder|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
         binding_is_inline: true,
         binding_is_const_aliased: false,
         binding_is_forwarded: false,
         binding_satisfies_contract: true
     };
-    assert_true(|cb|::validate_requirement_binding_static_arg(inline_ok) == |cb|::VERDICT_OK);
+    assert_true(|callable_binder|::validate_requirement_binding_static_arg(inline_ok) == |callable_binder|::VERDICT_OK);
 
-    let aliased_ok: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
-        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+    let aliased_ok: |callable_binder|::RequirementBindingInput = |callable_binder|::RequirementBindingInput {
+        argument_kind: |callable_binder|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
         binding_is_inline: false,
         binding_is_const_aliased: true,
         binding_is_forwarded: false,
         binding_satisfies_contract: true
     };
-    assert_true(|cb|::validate_requirement_binding_static_arg(aliased_ok) == |cb|::VERDICT_OK);
+    assert_true(|callable_binder|::validate_requirement_binding_static_arg(aliased_ok) == |callable_binder|::VERDICT_OK);
 
-    let forwarded_unsatisfied: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
-        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+    let forwarded_unsatisfied: |callable_binder|::RequirementBindingInput = |callable_binder|::RequirementBindingInput {
+        argument_kind: |callable_binder|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
         binding_is_inline: false,
         binding_is_const_aliased: false,
         binding_is_forwarded: true,
         binding_satisfies_contract: false
     };
-    assert_true(|cb|::validate_requirement_binding_static_arg(forwarded_unsatisfied) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+    assert_true(|callable_binder|::validate_requirement_binding_static_arg(forwarded_unsatisfied) == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS);
 
-    let unknown_kind: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
+    let unknown_kind: |callable_binder|::RequirementBindingInput = |callable_binder|::RequirementBindingInput {
         argument_kind: 99u8,
         binding_is_inline: true,
         binding_is_const_aliased: false,
         binding_is_forwarded: false,
         binding_satisfies_contract: true
     };
-    assert_true(|cb|::validate_requirement_binding_static_arg(unknown_kind) == |cb|::VERDICT_REJECT_UNKNOWN_STATIC_ARG);
+    assert_true(|callable_binder|::validate_requirement_binding_static_arg(unknown_kind) == |callable_binder|::VERDICT_REJECT_UNKNOWN_STATIC_ARG);
 
-    assert_true(|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, true, true));
-    assert_true(|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, true, false));
-    assert_true(!|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_TYPE, true, true));
-    assert_true(!|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, false, true));
+    assert_true(|callable_binder|::should_preserve_machine_spec_symbol(|callable_binder|::PARAM_KIND_CONST, true, true));
+    assert_true(|callable_binder|::should_preserve_machine_spec_symbol(|callable_binder|::PARAM_KIND_CONST, true, false));
+    assert_true(!|callable_binder|::should_preserve_machine_spec_symbol(|callable_binder|::PARAM_KIND_TYPE, true, true));
+    assert_true(!|callable_binder|::should_preserve_machine_spec_symbol(|callable_binder|::PARAM_KIND_CONST, false, true));
 
-    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 2u64, 8u64) == |cb|::EVIDENCE_STATUS_CLOSED);
-    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 8u64, 8u64) == |cb|::EVIDENCE_STATUS_EXCEEDED_CEILING);
-    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_TYPE, 2u64, 8u64) == |cb|::EVIDENCE_STATUS_OPEN);
+    assert_true(|callable_binder|::classify_requirement_binding_evidence(|callable_binder|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 2u64, 8u64) == |callable_binder|::EVIDENCE_STATUS_CLOSED);
+    assert_true(|callable_binder|::classify_requirement_binding_evidence(|callable_binder|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 8u64, 8u64) == |callable_binder|::EVIDENCE_STATUS_EXCEEDED_CEILING);
+    assert_true(|callable_binder|::classify_requirement_binding_evidence(|callable_binder|::STATIC_ARG_KIND_TYPE, 2u64, 8u64) == |callable_binder|::EVIDENCE_STATUS_OPEN);
 
-    assert_true(|cb|::validate_callback_service_ceiling(true, true) == |cb|::VERDICT_REJECT_SERVICE_CEILING);
-    assert_true(|cb|::validate_callback_service_ceiling(true, false) == |cb|::VERDICT_OK);
-    assert_true(|cb|::validate_callback_service_ceiling(false, true) == |cb|::VERDICT_OK);
+    assert_true(|callable_binder|::validate_callback_service_ceiling(true, true) == |callable_binder|::VERDICT_REJECT_SERVICE_CEILING);
+    assert_true(|callable_binder|::validate_callback_service_ceiling(true, false) == |callable_binder|::VERDICT_OK);
+    assert_true(|callable_binder|::validate_callback_service_ceiling(false, true) == |callable_binder|::VERDICT_OK);
 }
 
 // #24205: static binder contract dependencies, per-cause crash/effect checks,
 // termination suppression, and callback result relation validity twins.
 public machine test_binder_contract_dependencies_and_result_relations()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    assert_true(|cb|::validate_callback_contract_query_context(true, false, true) == |cb|::QUERY_CONTEXT_OK);
-    assert_true(|cb|::validate_callback_contract_query_context(false, false, false) == |cb|::QUERY_CONTEXT_OUTSIDE_CONTRACT);
-    assert_true(|cb|::validate_callback_contract_query_context(true, true, true) == |cb|::QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER);
+    crashes? Trap
+{
+    assert_true(|callable_binder|::validate_callback_contract_query_context(true, false, true) == |callable_binder|::QUERY_CONTEXT_OK);
+    assert_true(|callable_binder|::validate_callback_contract_query_context(false, false, false) == |callable_binder|::QUERY_CONTEXT_OUTSIDE_CONTRACT);
+    assert_true(|callable_binder|::validate_callback_contract_query_context(true, true, true) == |callable_binder|::QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER);
 
-    assert_true(|cb|::resolve_callback_termination_guarantee(false, false, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_UNCONDITIONAL);
-    assert_true(|cb|::resolve_callback_termination_guarantee(true, false, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_NONE);
-    assert_true(|cb|::resolve_callback_termination_guarantee(false, true, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_NONE);
+    assert_true(|callable_binder|::resolve_callback_termination_guarantee(false, false, |callable_binder|::TERMINATION_UNCONDITIONAL) == |callable_binder|::TERMINATION_UNCONDITIONAL);
+    assert_true(|callable_binder|::resolve_callback_termination_guarantee(true, false, |callable_binder|::TERMINATION_UNCONDITIONAL) == |callable_binder|::TERMINATION_NONE);
+    assert_true(|callable_binder|::resolve_callback_termination_guarantee(false, true, |callable_binder|::TERMINATION_UNCONDITIONAL) == |callable_binder|::TERMINATION_NONE);
 
     // Per-cause Trap/Abort and suspends/blocks checks.
-    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, false, true, false, true, false, true, false) == |cb|::VERDICT_OK);
-    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, false, false, true, true, false, false, false) == |cb|::VERDICT_REJECT_CRASHES_NONE);
-    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, true, false, false, false, true, true, false) == |cb|::VERDICT_REJECT_EFFECTS);
+    assert_true(|callable_binder|::check_binder_crash_and_effect_dependencies(true, false, true, false, true, false, true, false) == |callable_binder|::VERDICT_OK);
+    assert_true(|callable_binder|::check_binder_crash_and_effect_dependencies(true, false, false, true, true, false, false, false) == |callable_binder|::VERDICT_REJECT_CRASHES_NONE);
+    assert_true(|callable_binder|::check_binder_crash_and_effect_dependencies(true, true, false, false, false, true, true, false) == |callable_binder|::VERDICT_REJECT_EFFECTS);
 
     // Callback result relation access checks.
-    assert_true(|cb|::validate_callback_result_relation_access(true, false, true) == |cb|::RESULT_REL_OK);
-    assert_true(|cb|::validate_callback_result_relation_access(false, false, true) == |cb|::RESULT_REL_OUTSIDE_CONTRACT);
-    assert_true(|cb|::validate_callback_result_relation_access(true, true, true) == |cb|::RESULT_REL_EXPIRED_BY_OVERWRITE);
-    assert_true(|cb|::validate_callback_result_relation_access(true, false, false) == |cb|::RESULT_REL_OUT_OF_BOUNDS_BORROW);
+    assert_true(|callable_binder|::validate_callback_result_relation_access(true, false, true) == |callable_binder|::RESULT_REL_OK);
+    assert_true(|callable_binder|::validate_callback_result_relation_access(false, false, true) == |callable_binder|::RESULT_REL_OUTSIDE_CONTRACT);
+    assert_true(|callable_binder|::validate_callback_result_relation_access(true, true, true) == |callable_binder|::RESULT_REL_EXPIRED_BY_OVERWRITE);
+    assert_true(|callable_binder|::validate_callback_result_relation_access(true, false, false) == |callable_binder|::RESULT_REL_OUT_OF_BOUNDS_BORROW);
 }
 
 // #24236: nested generic reflection queries and package witness callables.
 public machine test_package_witness_callables_and_reflection_args()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, true, false, false));
-    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, false, true, false));
-    assert_true(|cb|::preserve_machine_signature_over_package_witness(true, false, false, true));
-    assert_true(!|cb|::preserve_machine_signature_over_package_witness(false, true, true, true));
-    assert_true(!|cb|::preserve_machine_signature_over_package_witness(true, false, false, false));
+    crashes? Trap
+{
+    assert_true(|callable_binder|::preserve_machine_signature_over_package_witness(true, true, false, false));
+    assert_true(|callable_binder|::preserve_machine_signature_over_package_witness(true, false, true, false));
+    assert_true(|callable_binder|::preserve_machine_signature_over_package_witness(true, false, false, true));
+    assert_true(!|callable_binder|::preserve_machine_signature_over_package_witness(false, true, true, true));
+    assert_true(!|callable_binder|::preserve_machine_signature_over_package_witness(true, false, false, false));
 
-    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, true, false) == |cb|::REFLECTION_ARG_OK);
-    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, true) == |cb|::REFLECTION_ARG_OK);
-    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, false, false) == |cb|::REFLECTION_ARG_UNRESOLVED);
-    assert_true(|cb|::resolve_nested_generic_reflection_arg(8u64, 8u64, true, true, false) == |cb|::REFLECTION_ARG_DEPTH_EXCEEDED);
-    assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, false) == |cb|::REFLECTION_ARG_UNRESOLVED);
+    assert_true(|callable_binder|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, true, false) == |callable_binder|::REFLECTION_ARG_OK);
+    assert_true(|callable_binder|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, true) == |callable_binder|::REFLECTION_ARG_OK);
+    assert_true(|callable_binder|::resolve_nested_generic_reflection_arg(0u64, 8u64, true, false, false) == |callable_binder|::REFLECTION_ARG_UNRESOLVED);
+    assert_true(|callable_binder|::resolve_nested_generic_reflection_arg(8u64, 8u64, true, true, false) == |callable_binder|::REFLECTION_ARG_DEPTH_EXCEEDED);
+    assert_true(|callable_binder|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, false) == |callable_binder|::REFLECTION_ARG_UNRESOLVED);
 }
 
 // #24396: pure indirect callbacks in Token-Wait DAG, callable boundary scalar
 // storage resolution, and discharged termination premise promotion.
 public machine test_pure_indirect_callbacks_boundary_scalars_and_premise_promotion()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap {
-    let pure_cb: |cb|::PureCallbackContractInput = |cb|::PureCallbackContractInput {
+    crashes? Trap
+{
+    let pure_cb: |callable_binder|::PureCallbackContractInput = |callable_binder|::PureCallbackContractInput {
         guarantees_termination: true,
         has_termination_premises: false,
         blocks: false,
@@ -432,24 +475,24 @@ public machine test_pure_indirect_callbacks_boundary_scalars_and_premise_promoti
         declares_recoverable_trap: false,
         touches_linear_sync_token: false
     };
-    assert_true(|cb|::is_pure_indirect_callback_contract(pure_cb));
+    assert_true(|callable_binder|::is_pure_indirect_callback_contract(pure_cb));
 
-    mutable trap_cb: |cb|::PureCallbackContractInput = pure_cb;
+    mutable trap_cb: |callable_binder|::PureCallbackContractInput = pure_cb;
     trap_cb.declares_recoverable_trap = true;
-    assert_true(!|cb|::is_pure_indirect_callback_contract(trap_cb));
+    assert_true(!|callable_binder|::is_pure_indirect_callback_contract(trap_cb));
 
-    mutable sync_cb: |cb|::PureCallbackContractInput = pure_cb;
+    mutable sync_cb: |callable_binder|::PureCallbackContractInput = pure_cb;
     sync_cb.touches_linear_sync_token = true;
-    assert_true(!|cb|::is_pure_indirect_callback_contract(sync_cb));
+    assert_true(!|callable_binder|::is_pure_indirect_callback_contract(sync_cb));
 
-    mutable premised_cb: |cb|::PureCallbackContractInput = pure_cb;
+    mutable premised_cb: |callable_binder|::PureCallbackContractInput = pure_cb;
     premised_cb.has_termination_premises = true;
-    assert_true(!|cb|::is_pure_indirect_callback_contract(premised_cb));
+    assert_true(!|callable_binder|::is_pure_indirect_callback_contract(premised_cb));
 
-    assert_true(|cb|::boundary_scalar_storage_admitted(true, false, true));
-    assert_true(!|cb|::boundary_scalar_storage_admitted(true, true, false));
-    assert_true(|cb|::boundary_scalar_storage_admitted(false, true, false));
+    assert_true(|callable_binder|::boundary_scalar_storage_admitted(true, false, true));
+    assert_true(!|callable_binder|::boundary_scalar_storage_admitted(true, true, false));
+    assert_true(|callable_binder|::boundary_scalar_storage_admitted(false, true, false));
 
-    assert_true(|cb|::promote_wrapper_termination_from_premise(false, false, true) == |cb|::TERMINATION_UNCONDITIONAL);
-    assert_true(|cb|::promote_wrapper_termination_from_premise(false, false, false) == |cb|::TERMINATION_NONE);
+    assert_true(|callable_binder|::promote_wrapper_termination_from_premise(false, false, true) == |callable_binder|::TERMINATION_UNCONDITIONAL);
+    assert_true(|callable_binder|::promote_wrapper_termination_from_premise(false, false, false) == |callable_binder|::TERMINATION_NONE);
 }

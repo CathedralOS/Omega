@@ -250,8 +250,8 @@ mod refusal_tests {
 
     #[test]
     fn formation_scope_distinguishes_malformed_violation_and_unsupported() {
-        let m1 = MachineId::new(1).unwrap();
-        let module = TerminalModule::for_entry(m1);
+        let machine_1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(machine_1);
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
@@ -259,7 +259,7 @@ mod refusal_tests {
         let scope = Scope::for_signature(
             &module,
             &type_index,
-            m1,
+            machine_1,
             &[],
             &[],
             &TerminalMachineResult::Unit,
@@ -345,8 +345,8 @@ mod refusal_tests {
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm};
         use terminal_psi::ValueDeclaration;
 
-        let m1 = MachineId::new(1).unwrap();
-        let module = TerminalModule::for_entry(m1);
+        let machine_1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(machine_1);
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
@@ -387,7 +387,7 @@ mod refusal_tests {
         let mut negative = Scope::for_signature(
             &module,
             &type_index,
-            m1,
+            machine_1,
             &inputs,
             &[],
             &TerminalMachineResult::Unit,
@@ -409,7 +409,7 @@ mod refusal_tests {
         let mut positive = Scope::for_signature(
             &module,
             &type_index,
-            m1,
+            machine_1,
             &inputs,
             &[],
             &TerminalMachineResult::Unit,

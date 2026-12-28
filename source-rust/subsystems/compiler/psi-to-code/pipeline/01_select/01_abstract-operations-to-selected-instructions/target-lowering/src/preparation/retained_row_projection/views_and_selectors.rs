@@ -337,12 +337,12 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
     };
     {
         let mut blocks = target.functions[0].graph.blocks.to_vec();
-        let mut ops = blocks[0].operations.to_vec();
-        ops.push(target_operations::TargetInstruction {
+        let mut operations = blocks[0].operations.to_vec();
+        operations.push(target_operations::TargetInstruction {
             source: None,
             kind: row.clone(),
         });
-        blocks[0].operations = ops.into();
+        blocks[0].operations = operations.into();
         target.functions[0].graph.blocks = blocks.into();
     }
     let project_view = |row: &TargetUnitOperation| {
@@ -574,12 +574,12 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
     };
     {
         let mut blocks = target.functions[0].graph.blocks.to_vec();
-        let mut ops = blocks[0].operations.to_vec();
-        ops.push(target_operations::TargetInstruction {
+        let mut operations = blocks[0].operations.to_vec();
+        operations.push(target_operations::TargetInstruction {
             source: None,
             kind: row.clone(),
         });
-        blocks[0].operations = ops.into();
+        blocks[0].operations = operations.into();
         target.functions[0].graph.blocks = blocks.into();
     }
     let fact = optimization_unit::AcceptedObligationFact::new(
@@ -722,8 +722,8 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
         x86_scalar_fma: None,
     };
     let mut blocks = target.functions[0].graph.blocks.to_vec();
-    let mut ops = blocks[0].operations.to_vec();
-    ops.push(target_operations::TargetInstruction {
+    let mut operations = blocks[0].operations.to_vec();
+    operations.push(target_operations::TargetInstruction {
         source: None,
         kind: TargetUnitOperation::NearestIeeeFloatArithmetic {
             psi_operation: op(1),
@@ -745,7 +745,7 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
             arguments: vec![].into(),
         },
     });
-    blocks[0].operations = ops.into();
+    blocks[0].operations = operations.into();
     target.functions[0].graph.blocks = blocks.into();
     assert!(
         crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions(

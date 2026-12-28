@@ -1,4 +1,4 @@
-use package_field_paths.omg as pfp;
+use package_field_paths.omg;
 
 public trait PackageFieldPathsTests {
     machine run()
@@ -39,82 +39,82 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     //   7: Reference
     //   8: Cyclic Record(decl=200, fields 4..5: [field_id=31 -> type 9])
     //   9: Cyclic Record(decl=200, fields 5..6: [field_id=41 -> type 9]) (self-cycle on public!)
-    let types: [|pfp|::TypeDecl; 9] = [
-        |pfp|::TypeDecl {
+    let types: [|package_field_paths|::TypeDecl; 9] = [
+        |package_field_paths|::TypeDecl {
             id: 1u64,
-            shape: |pfp|::SHAPE_RECORD,
+            shape: |package_field_paths|::SHAPE_RECORD,
             decl_identity: 100u64,
             fields_start: 0u64,
             fields_len: 2u64,
             elem_type: 0u64,
             array_len: 0u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 2u64,
-            shape: |pfp|::SHAPE_RECORD,
+            shape: |package_field_paths|::SHAPE_RECORD,
             decl_identity: 100u64,
             fields_start: 2u64,
             fields_len: 2u64,
             elem_type: 0u64,
             array_len: 0u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 3u64,
-            shape: |pfp|::SHAPE_FIXED_ARRAY,
+            shape: |package_field_paths|::SHAPE_FIXED_ARRAY,
             decl_identity: 0u64,
             fields_start: 0u64,
             fields_len: 0u64,
             elem_type: 1u64,
             array_len: 2u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 4u64,
-            shape: |pfp|::SHAPE_FIXED_ARRAY,
+            shape: |package_field_paths|::SHAPE_FIXED_ARRAY,
             decl_identity: 0u64,
             fields_start: 0u64,
             fields_len: 0u64,
             elem_type: 2u64,
             array_len: 2u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 5u64,
-            shape: |pfp|::SHAPE_FIXED_ARRAY,
+            shape: |package_field_paths|::SHAPE_FIXED_ARRAY,
             decl_identity: 0u64,
             fields_start: 0u64,
             fields_len: 0u64,
             elem_type: 1u64,
             array_len: 2u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 6u64,
-            shape: |pfp|::SHAPE_REFERENCE,
+            shape: |package_field_paths|::SHAPE_REFERENCE,
             decl_identity: 0u64,
             fields_start: 0u64,
             fields_len: 0u64,
             elem_type: 0u64,
             array_len: 0u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 7u64,
-            shape: |pfp|::SHAPE_REFERENCE,
+            shape: |package_field_paths|::SHAPE_REFERENCE,
             decl_identity: 0u64,
             fields_start: 0u64,
             fields_len: 0u64,
             elem_type: 0u64,
             array_len: 0u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 8u64,
-            shape: |pfp|::SHAPE_RECORD,
+            shape: |package_field_paths|::SHAPE_RECORD,
             decl_identity: 200u64,
             fields_start: 4u64,
             fields_len: 1u64,
             elem_type: 0u64,
             array_len: 0u64
         },
-        |pfp|::TypeDecl {
+        |package_field_paths|::TypeDecl {
             id: 9u64,
-            shape: |pfp|::SHAPE_RECORD,
+            shape: |package_field_paths|::SHAPE_RECORD,
             decl_identity: 200u64,
             fields_start: 5u64,
             fields_len: 1u64,
@@ -122,8 +122,8 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             array_len: 0u64
         }
     ];
-    let fields: [|pfp|::FieldDecl; 6] = [
-        |pfp|::FieldDecl {
+    let fields: [|package_field_paths|::FieldDecl; 6] = [
+        |package_field_paths|::FieldDecl {
             field_id: 11u64,
             decl_identity: 50u64,
             relevance: 0u8,
@@ -131,7 +131,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 12u64,
             decl_identity: 51u64,
             relevance: 1u8,
@@ -139,7 +139,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 21u64,
             decl_identity: 50u64,
             relevance: 0u8,
@@ -147,7 +147,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 22u64,
             decl_identity: 51u64,
             relevance: 1u8,
@@ -155,7 +155,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 31u64,
             decl_identity: 60u64,
             relevance: 0u8,
@@ -163,7 +163,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
             is_structural: true,
             structural_type: 8u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 41u64,
             decl_identity: 60u64,
             relevance: 0u8,
@@ -174,12 +174,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     ];
 
     mutable active_public: [bool8; 9];
-    mutable work: [|pfp|::WorkFrame; 16];
-    mutable pairs: [|pfp|::PathPair; 16];
-    mutable pool: [|pfp|::PathSeg; 64];
+    mutable work: [|package_field_paths|::WorkFrame; 16];
+    mutable pairs: [|package_field_paths|::PathPair; 16];
+    mutable pool: [|package_field_paths|::PathSeg; 64];
 
     // Case 1: Identical types -> 1 empty pair.
-    let eq_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let walk_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         1u64,
@@ -189,10 +189,10 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(eq_res.ok && eq_res.pair_count == 1u64 && pairs[0u64].a_len == 0u64 && pairs[0u64].b_len == 0u64);
+    require_true(walk_result.ok && walk_result.pair_count == 1u64 && pairs[0u64].a_len == 0u64 && pairs[0u64].b_len == 0u64);
 
     // Case 2: Renamed Record (1 -> 2): skips erased field, maps Field(11) -> Field(21).
-    let rec_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let rec_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         1u64,
@@ -202,20 +202,20 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(rec_res.ok && rec_res.pair_count == 1u64 && pairs[0u64].a_len == 1u64 && pairs[0u64].b_len == 1u64);
+    require_true(rec_result.ok && rec_result.pair_count == 1u64 && pairs[0u64].a_len == 1u64 && pairs[0u64].b_len == 1u64);
     let pa0: u64 = pairs[0u64].a_start;
     let pb0: u64 = pairs[0u64].b_start;
     require_true(pa0 < 64u64 && pb0 < 64u64);
     match pa0 < 64u64 && pb0 < 64u64 {
         true -> {
-            require_true(pool[pa0].kind == |pfp|::SEG_FIELD && pool[pa0].id == 11u64);
-            require_true(pool[pb0].kind == |pfp|::SEG_FIELD && pool[pb0].id == 21u64);
+            require_true(pool[pa0].kind == |package_field_paths|::SEG_FIELD && pool[pa0].id == 11u64);
+            require_true(pool[pb0].kind == |package_field_paths|::SEG_FIELD && pool[pb0].id == 21u64);
         },
         false -> {}
     };
 
     // Case 3: FixedArray(elem=1, len=2) -> FixedArray(elem=2, len=2): expands to 2 pairs [FixedIndex(0), Field(11/21)] & [FixedIndex(1), Field(11/21)].
-    let arr_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let array_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         3u64,
@@ -225,11 +225,11 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(arr_res.ok && arr_res.pair_count == 2u64);
+    require_true(array_result.ok && array_result.pair_count == 2u64);
     require_true(pairs[0u64].a_len == 2u64 && pairs[1u64].a_len == 2u64);
 
     // Case 4: FixedArray with identical element types (3 -> 5) collapses without expansion!
-    let unif_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let unif_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         3u64,
@@ -239,10 +239,10 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(unif_res.ok && unif_res.pair_count == 1u64 && pairs[0u64].a_len == 0u64);
+    require_true(unif_result.ok && unif_result.pair_count == 1u64 && pairs[0u64].a_len == 0u64);
 
     // Case 5: Reference pair (6 -> 7) emits empty pair.
-    let ref_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let ref_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         6u64,
@@ -252,10 +252,10 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(ref_res.ok && ref_res.pair_count == 1u64);
+    require_true(ref_result.ok && ref_result.pair_count == 1u64);
 
     // Case 6: Cyclic public type (8 -> 9) is rejected!
-    let cyc_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let cycle_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         8u64,
@@ -265,7 +265,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(!cyc_res.ok);
+    require_true(!cycle_result.ok);
 }
 
 public machine test_incoming_fixed_array_membership_selection()
@@ -276,19 +276,19 @@ public machine test_incoming_fixed_array_membership_selection()
     mutable index_domains: [bool8; 8];
 
     // Uniform qualifications (no leading FixedIndex): succeeds even for length 10000 > 4096.
-    let unif_quals: [|pfp|::ProjectedQual; 2] = [
-        |pfp|::ProjectedQual {
+    let unif_quals: [|package_field_paths|::ProjectedQual; 2] = [
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 1u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 3u64
         }
     ];
-    let big_unif: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let big_unif: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         10000u64,
         @unif_quals[..],
         8u64,
@@ -298,26 +298,26 @@ public machine test_incoming_fixed_array_membership_selection()
     require_true(big_unif.ok && big_unif.uniform && big_unif.common_count == 2u64 && common_domains[1u64] && common_domains[3u64] && !common_domains[0u64]);
 
     // Per-index qualifications: index 0 has {bit 0, bit 2}, index 1 has {bit 0, bit 3} -> intersection is {bit 0}.
-    let per_idx_quals: [|pfp|::ProjectedQual; 3] = [
-        |pfp|::ProjectedQual {
+    let per_index_quals: [|package_field_paths|::ProjectedQual; 3] = [
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 0u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: true,
             fixed_index: 0u64,
             domain_bit: 2u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: true,
             fixed_index: 1u64,
             domain_bit: 3u64
         }
     ];
-    let small_mixed: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let small_mixed: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         2u64,
-        @per_idx_quals[..],
+        @per_index_quals[..],
         8u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
@@ -325,9 +325,9 @@ public machine test_incoming_fixed_array_membership_selection()
     require_true(small_mixed.ok && !small_mixed.uniform && small_mixed.common_count == 1u64 && common_domains[0u64] && !common_domains[2u64] && !common_domains[3u64]);
 
     // Non-uniform array with length > 4096 is rejected.
-    let big_mixed: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let big_mixed: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         5000u64,
-        @per_idx_quals[..],
+        @per_index_quals[..],
         8u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
@@ -336,7 +336,7 @@ public machine test_incoming_fixed_array_membership_selection()
 }
 
 machine fill_dummy_types(
-    types: @mutable [|pfp|::TypeDecl],
+    types: @mutable [|package_field_paths|::TypeDecl],
     count: u64,
     index: u64
 )
@@ -345,9 +345,9 @@ machine fill_dummy_types(
 {
     match index < count {
         true -> {
-            types[index] = |pfp|::TypeDecl {
+            types[index] = |package_field_paths|::TypeDecl {
                 id: index + 1u64,
-                shape: |pfp|::SHAPE_SCALAR,
+                shape: |package_field_paths|::SHAPE_SCALAR,
                 decl_identity: 0u64,
                 fields_start: 0u64,
                 fields_len: 0u64,
@@ -364,61 +364,61 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     satisfies PackageFieldPathsTests::run
     crashes? Trap
 {
-    mutable types: [|pfp|::TypeDecl; 72];
+    mutable types: [|package_field_paths|::TypeDecl; 72];
     fill_dummy_types(@mutable types[..], 66u64, 0u64);
 
     // Place actual/public records at indices 66..71 (>= 64) to exercise unbounded active_public tracking:
     //   idx 66 (id 701) -> idx 67 (id 702): outer record with TWO sibling structural fields both mapping (703 -> 704)
     //   idx 68 (id 703) -> idx 69 (id 704): inner leaf record (fields 4..5 -> 5..6)
     //   idx 70 (id 705) -> idx 71 (id 706): cyclic record at index 71 referencing itself (public_id 706)
-    types[66u64] = |pfp|::TypeDecl {
+    types[66u64] = |package_field_paths|::TypeDecl {
         id: 701u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 900u64,
         fields_start: 0u64,
         fields_len: 2u64,
         elem_type: 0u64,
         array_len: 0u64
     };
-    types[67u64] = |pfp|::TypeDecl {
+    types[67u64] = |package_field_paths|::TypeDecl {
         id: 702u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 900u64,
         fields_start: 2u64,
         fields_len: 2u64,
         elem_type: 0u64,
         array_len: 0u64
     };
-    types[68u64] = |pfp|::TypeDecl {
+    types[68u64] = |package_field_paths|::TypeDecl {
         id: 703u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 901u64,
         fields_start: 4u64,
         fields_len: 1u64,
         elem_type: 0u64,
         array_len: 0u64
     };
-    types[69u64] = |pfp|::TypeDecl {
+    types[69u64] = |package_field_paths|::TypeDecl {
         id: 704u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 901u64,
         fields_start: 5u64,
         fields_len: 1u64,
         elem_type: 0u64,
         array_len: 0u64
     };
-    types[70u64] = |pfp|::TypeDecl {
+    types[70u64] = |package_field_paths|::TypeDecl {
         id: 705u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 902u64,
         fields_start: 6u64,
         fields_len: 1u64,
         elem_type: 0u64,
         array_len: 0u64
     };
-    types[71u64] = |pfp|::TypeDecl {
+    types[71u64] = |package_field_paths|::TypeDecl {
         id: 706u64,
-        shape: |pfp|::SHAPE_RECORD,
+        shape: |package_field_paths|::SHAPE_RECORD,
         decl_identity: 902u64,
         fields_start: 7u64,
         fields_len: 1u64,
@@ -426,8 +426,8 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
         array_len: 0u64
     };
 
-    let fields: [|pfp|::FieldDecl; 8] = [
-        |pfp|::FieldDecl {
+    let fields: [|package_field_paths|::FieldDecl; 8] = [
+        |package_field_paths|::FieldDecl {
             field_id: 101u64,
             decl_identity: 500u64,
             relevance: 0u8,
@@ -435,7 +435,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: true,
             structural_type: 703u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 102u64,
             decl_identity: 501u64,
             relevance: 0u8,
@@ -443,7 +443,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: true,
             structural_type: 703u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 201u64,
             decl_identity: 500u64,
             relevance: 0u8,
@@ -451,7 +451,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: true,
             structural_type: 704u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 202u64,
             decl_identity: 501u64,
             relevance: 0u8,
@@ -459,7 +459,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: true,
             structural_type: 704u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 301u64,
             decl_identity: 502u64,
             relevance: 0u8,
@@ -467,7 +467,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 401u64,
             decl_identity: 502u64,
             relevance: 0u8,
@@ -475,7 +475,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: false,
             structural_type: 0u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 501u64,
             decl_identity: 503u64,
             relevance: 0u8,
@@ -483,7 +483,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
             is_structural: true,
             structural_type: 705u64
         },
-        |pfp|::FieldDecl {
+        |package_field_paths|::FieldDecl {
             field_id: 601u64,
             decl_identity: 503u64,
             relevance: 0u8,
@@ -494,12 +494,12 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     ];
 
     mutable active_public: [bool8; 72];
-    mutable work: [|pfp|::WorkFrame; 16];
-    mutable pairs: [|pfp|::PathPair; 16];
-    mutable pool: [|pfp|::PathSeg; 64];
+    mutable work: [|package_field_paths|::WorkFrame; 16];
+    mutable pairs: [|package_field_paths|::PathPair; 16];
+    mutable pool: [|package_field_paths|::PathSeg; 64];
 
     // Sibling reuse at type indices 67 & 69 (>= 64) succeeds and emits 2 leaf pairs of depth 2 in declaration order.
-    let outcome: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let outcome: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         701u64,
@@ -522,7 +522,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     };
 
     // True cycle at type index 71 (>= 64) is rejected fail-closed.
-    let cyc: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let cyc: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         705u64,
@@ -536,7 +536,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
 
     // Undersized active_public scratch fails closed.
     mutable tiny_active: [bool8; 64];
-    let bad_scratch: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let bad_scratch: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         701u64,
@@ -551,70 +551,71 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     // Unbounded membership selection across 80 domains (domain bits >= 64).
     mutable common_domains: [bool8; 80];
     mutable index_domains: [bool8; 80];
-    let unif_high: [|pfp|::ProjectedQual; 2] = [
-        |pfp|::ProjectedQual {
+    let unif_high: [|package_field_paths|::ProjectedQual; 2] = [
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 70u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 75u64
         }
     ];
-    let unif_res: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let unif_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         10000u64,
         @unif_high[..],
         80u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
     );
-    require_true(unif_res.ok && unif_res.uniform && unif_res.common_count == 2u64 && common_domains[70u64] && common_domains[75u64] && !common_domains[79u64]);
+    require_true(unif_result.ok && unif_result.uniform && unif_result.common_count == 2u64 && common_domains[70u64] && common_domains[75u64] && !common_domains[79u64]);
 
-    let mixed_high: [|pfp|::ProjectedQual; 3] = [
-        |pfp|::ProjectedQual {
+    let mixed_high: [|package_field_paths|::ProjectedQual; 3] = [
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: false,
             fixed_index: 0u64,
             domain_bit: 70u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: true,
             fixed_index: 0u64,
             domain_bit: 75u64
         },
-        |pfp|::ProjectedQual {
+        |package_field_paths|::ProjectedQual {
             starts_with_fixed_index: true,
             fixed_index: 1u64,
             domain_bit: 79u64
         }
     ];
-    let mixed_res: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let mixed_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         2u64,
         @mixed_high[..],
         80u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
     );
-    require_true(mixed_res.ok && !mixed_res.uniform && mixed_res.common_count == 1u64 && common_domains[70u64] && !common_domains[75u64] && !common_domains[79u64]);
+    require_true(mixed_result.ok && !mixed_result.uniform && mixed_result.common_count == 1u64 && common_domains[70u64] && !common_domains[75u64]
+        && !common_domains[79u64]);
 
     // Fail-closed negative twins: out-of-range domain_bit and non-uniform length > MAX_EXPANSION.
-    let oob_qual: [|pfp|::ProjectedQual; 1] = [|pfp|::ProjectedQual { starts_with_fixed_index: false, fixed_index: 0u64, domain_bit: 80u64 }];
-    let oob_res: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let oob_qual: [|package_field_paths|::ProjectedQual; 1] = [|package_field_paths|::ProjectedQual { starts_with_fixed_index: false, fixed_index: 0u64, domain_bit: 80u64 }];
+    let out_of_bounds_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         2u64,
         @oob_qual[..],
         80u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
     );
-    require_true(!oob_res.ok);
+    require_true(!out_of_bounds_result.ok);
 
-    let big_mixed_res: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+    let big_mixed_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
         5000u64,
         @mixed_high[..],
         80u64,
         @mutable common_domains[..],
         @mutable index_domains[..]
     );
-    require_true(!big_mixed_res.ok);
+    require_true(!big_mixed_result.ok);
 }

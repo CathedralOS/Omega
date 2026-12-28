@@ -7,7 +7,7 @@ use super::*;
 impl Denotation {
     pub(super) fn normalize_transport_term_with_scratch(
         &mut self,
-        mut stmt: TermHandle,
+        mut statement: TermHandle,
         rem: &mut u64,
         visited: &mut DenseIndexSet,
         no_redex: &mut DenseIndexSet,
@@ -23,7 +23,7 @@ impl Denotation {
             }
             visited.clear();
             let Some(eq) = self.find_transport_rewrite_with_normal_set(
-                stmt,
+                statement,
                 rem,
                 visited,
                 no_redex,
@@ -33,20 +33,21 @@ impl Denotation {
                 break;
             };
             memo.clear();
-            let Some((next, context)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)?
+            let Some((next, context)) =
+                self.replacement_context_memo(statement, eq, 0, rem, memo)?
             else {
                 return Ok(None);
             };
-            if next == stmt {
+            if next == statement {
                 break;
             }
             reps.push(Replacement {
                 equation: eq,
                 context,
             });
-            stmt = next;
+            statement = next;
         }
-        Ok(Some((stmt, reps)))
+        Ok(Some((statement, reps)))
     }
 
     pub(super) fn find_transport_rewrite_with_normal_set(
@@ -870,7 +871,7 @@ impl Denotation {
     /// `numeral_binary_equation_big` only for opaque oversized closed values.
     pub(in crate::bounded_denotation) fn derive_closed_binary_eq(
         &mut self,
-        op: BinaryOp,
+        operation: BinaryOp,
         l: &BigInt,
         r: &BigInt,
         res: &BigInt,
@@ -878,7 +879,7 @@ impl Denotation {
         rt: TermHandle,
         rest: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if op.eval_big(l, r) != *res {
+        if operation.eval_big(l, r) != *res {
             return Ok(None);
         }
         if closed_predicates::PredicateBudget::admits_literal_bits(l.bit_length())
@@ -888,7 +889,7 @@ impl Denotation {
             && self.math_literal(r.clone())? == rt
             && self.math_literal(res.clone())? == rest
         {
-            match op {
+            match operation {
                 BinaryOp::Add if l.is_zero() => {
                     let (_, order) = self.ensure_integer_order_laws()?;
                     let head = self.constant(order.int_add_zero_left);
@@ -920,14 +921,14 @@ impl Denotation {
                 }
                 BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => {}
             }
-            let ev = match op {
+            let ev = match operation {
                 BinaryOp::Add => self.rem_eval_add_big(l, r)?,
                 BinaryOp::Sub => self.rem_eval_sub_big(l, r)?,
                 BinaryOp::Mul => self.rem_eval_mul_big(l, r)?,
             };
             return Ok(Some(ev));
         }
-        self.numeral_binary_equation_big(op, l.clone(), r.clone(), res.clone(), lt, rt, rest)
+        self.numeral_binary_equation_big(operation, l.clone(), r.clone(), res.clone(), lt, rt, rest)
     }
 
     pub(super) fn prove_closed_mul_term_eq(
@@ -971,7 +972,7 @@ impl Denotation {
         let one_t = self.math_literal(one_big.clone())?;
         let step_t = self.math_literal(step_v.clone())?;
         let step_op = if add { BinaryOp::Add } else { BinaryOp::Sub };
-        let step_expr = self.binary_terms(step_op, q_t, one_t)?;
+        let step_expression = self.binary_terms(step_op, q_t, one_t)?;
         let Some(eq_step) =
             self.derive_closed_binary_eq(step_op, q, &one_big, &step_v, q_t, one_t, step_t)?
         else {
@@ -985,13 +986,21 @@ impl Denotation {
         let int = self.integer_constant()?;
         let mul_pos = self.binary_op_position(BinaryOp::Mul)?;
         let mul_head = self.constant(mul_pos);
-        let expr_b_t = self.binary_terms(BinaryOp::Mul, step_expr, b_t)?;
+        let expression_b_t = self.binary_terms(BinaryOp::Mul, step_expression, b_t)?;
         let eq_b_refl = self.refl(int, b_t);
         let (_, eq_cong) = self.source_binary_congruence(
-            int, mul_head, expr_b_t, step_expr, b_t, step_t, eq_step, b_t, eq_b_refl,
+            int,
+            mul_head,
+            expression_b_t,
+            step_expression,
+            b_t,
+            step_t,
+            eq_step,
+            b_t,
+            eq_b_refl,
         )?;
-        let full_eq = self.transitivity(int, expr_b_t, step_b_t, prod_t, eq_cong, eq_mul);
-        Ok(Some((prod, prod_t, expr_b_t, full_eq)))
+        let full_eq = self.transitivity(int, expression_b_t, step_b_t, prod_t, eq_cong, eq_mul);
+        Ok(Some((prod, prod_t, expression_b_t, full_eq)))
     }
 
     /// Derive `Id Int (int_quot a_t b_t) q_t` from checked `IntegerDivLaws` bounds and `int_le_antisym`.
@@ -1036,11 +1045,19 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
-                let a_lt_expr = self.ord_subst(true, false, prod_t, expr_t, a_t, sym, a_lt_prod)?;
+                let reversed_equality = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let a_lt_expression = self.ord_subst(
+                    true,
+                    false,
+                    prod_t,
+                    expr_t,
+                    a_t,
+                    reversed_equality,
+                    a_lt_prod,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_pos_upper_strict);
                 self.arena
-                    .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, one_le_b, a_lt_expr])
+                    .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, one_le_b, a_lt_expression])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
                     self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
@@ -1051,8 +1068,16 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
-                let a_le_mul = self.ord_subst(false, false, prod_t, mul_t, a_t, sym, a_le_prod)?;
+                let reversed_equality = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let a_le_mul = self.ord_subst(
+                    false,
+                    false,
+                    prod_t,
+                    mul_t,
+                    a_t,
+                    reversed_equality,
+                    a_le_prod,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_pos_upper);
                 self.arena
                     .apply_arguments(head, &[b_t, a_t, q_t, one_le_b, a_le_mul])
@@ -1074,11 +1099,19 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
-                let expr_lt_a = self.ord_subst(true, true, prod_t, expr_t, a_t, sym, prod_lt_a)?;
+                let reversed_equality = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let expression_lt_a = self.ord_subst(
+                    true,
+                    true,
+                    prod_t,
+                    expr_t,
+                    a_t,
+                    reversed_equality,
+                    prod_lt_a,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_pos_lower_strict);
                 self.arena
-                    .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, one_le_b, expr_lt_a])
+                    .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, one_le_b, expression_lt_a])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
                     self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
@@ -1089,8 +1122,16 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
-                let mul_le_a = self.ord_subst(false, true, prod_t, mul_t, a_t, sym, prod_le_a)?;
+                let reversed_equality = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let mul_le_a = self.ord_subst(
+                    false,
+                    true,
+                    prod_t,
+                    mul_t,
+                    a_t,
+                    reversed_equality,
+                    prod_le_a,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_pos_lower);
                 self.arena
                     .apply_arguments(head, &[b_t, a_t, q_t, one_le_b, mul_le_a])
@@ -1121,11 +1162,21 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
-                let expr_lt_a = self.ord_subst(true, true, prod_t, expr_t, a_t, sym, prod_lt_a)?;
+                let reversed_equality = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let expression_lt_a = self.ord_subst(
+                    true,
+                    true,
+                    prod_t,
+                    expr_t,
+                    a_t,
+                    reversed_equality,
+                    prod_lt_a,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_neg_upper_strict);
-                self.arena
-                    .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, b_le_neg1, expr_lt_a])
+                self.arena.apply_arguments(
+                    head,
+                    &[b_t, a_t, q_t, zero_le_q, b_le_neg1, expression_lt_a],
+                )
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
                     self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
@@ -1136,8 +1187,16 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
-                let mul_le_a = self.ord_subst(false, true, prod_t, mul_t, a_t, sym, prod_le_a)?;
+                let reversed_equality = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let mul_le_a = self.ord_subst(
+                    false,
+                    true,
+                    prod_t,
+                    mul_t,
+                    a_t,
+                    reversed_equality,
+                    prod_le_a,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_neg_upper);
                 self.arena
                     .apply_arguments(head, &[b_t, a_t, q_t, b_le_neg1, mul_le_a])
@@ -1159,11 +1218,21 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
-                let a_lt_expr = self.ord_subst(true, false, prod_t, expr_t, a_t, sym, a_lt_prod)?;
+                let reversed_equality = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let a_lt_expression = self.ord_subst(
+                    true,
+                    false,
+                    prod_t,
+                    expr_t,
+                    a_t,
+                    reversed_equality,
+                    a_lt_prod,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_neg_lower_strict);
-                self.arena
-                    .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, b_le_neg1, a_lt_expr])
+                self.arena.apply_arguments(
+                    head,
+                    &[b_t, a_t, q_t, q_le_zero, b_le_neg1, a_lt_expression],
+                )
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
                     self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
@@ -1174,8 +1243,16 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
-                let a_le_mul = self.ord_subst(false, false, prod_t, mul_t, a_t, sym, a_le_prod)?;
+                let reversed_equality = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let a_le_mul = self.ord_subst(
+                    false,
+                    false,
+                    prod_t,
+                    mul_t,
+                    a_t,
+                    reversed_equality,
+                    a_le_prod,
+                )?;
                 let head = self.constant(div_laws.int_quot_bound_neg_lower);
                 self.arena
                     .apply_arguments(head, &[b_t, a_t, q_t, b_le_neg1, a_le_mul])
@@ -1350,7 +1427,7 @@ impl Denotation {
             return Ok(None);
         };
         let sym_k1b = self.symmetry(int, k1b_expr, k1b_t, eq_k1b);
-        let a_lt_expr = self.ord_subst(
+        let a_lt_expression = self.ord_subst(
             true,
             false,
             k1b_t,
@@ -1367,7 +1444,7 @@ impl Denotation {
                 divisor_term,
                 quotient_term,
                 zero_lt_b,
-                a_lt_expr,
+                a_lt_expression,
             ],
         );
 
@@ -1388,7 +1465,7 @@ impl Denotation {
         &mut self,
         lo: &BigInt,
         modulus: &BigInt,
-        x: &BigInt,
+        big_int: &BigInt,
         lo_t: TermHandle,
         mod_t: TermHandle,
         x_t: TermHandle,
@@ -1398,10 +1475,10 @@ impl Denotation {
             return Ok(None);
         }
         let hi_t = self.math_literal(high_val.clone())?;
-        let Some(lo_le_x) = self.closed_literal_order(false, lo, x, lo_t, x_t)? else {
+        let Some(lo_le_x) = self.closed_literal_order(false, lo, big_int, lo_t, x_t)? else {
             return Ok(None);
         };
-        let Some(x_lt_hi) = self.closed_literal_order(true, x, &high_val, x_t, hi_t)? else {
+        let Some(x_lt_hi) = self.closed_literal_order(true, big_int, &high_val, x_t, hi_t)? else {
             return Ok(None);
         };
         let Some(eq_add) = self.numeral_binary_equation_big(
@@ -1419,8 +1496,16 @@ impl Denotation {
         let (core, _, wrap_laws) = self.integer_wrap_laws()?;
         let int = self.constant(core.int);
         let sum_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
-        let sym_add = self.symmetry(int, sum_t, hi_t, eq_add);
-        let x_lt_sum = self.ord_subst(true, false, hi_t, sum_t, x_t, sym_add, x_lt_hi)?;
+        let reversed_addition_equality = self.symmetry(int, sum_t, hi_t, eq_add);
+        let x_lt_sum = self.ord_subst(
+            true,
+            false,
+            hi_t,
+            sum_t,
+            x_t,
+            reversed_addition_equality,
+            x_lt_hi,
+        )?;
         let head = self.constant(wrap_laws.int_wrap_range_id);
         Ok(Some(self.arena.apply_arguments(
             head,
@@ -1479,12 +1564,12 @@ impl Denotation {
                     let bit = ((value >> bit_index) & 1) != 0;
                     let next_t = denotation.app(if bit { odd } else { dbl }, cur_t);
                     let eq_next = denotation.refl(int, next_t);
-                    let decl = if bit {
+                    let declaration = if bit {
                         bw_laws.int_odd_nonneg
                     } else {
                         bw_laws.int_double_nonneg
                     };
-                    let head = denotation.constant(decl);
+                    let head = denotation.constant(declaration);
                     cur_h = denotation
                         .arena
                         .apply_arguments(head, &[cur_t, next_t, eq_next, cur_h]);
@@ -1559,7 +1644,7 @@ impl Denotation {
                 } else {
                     self.refl(int, next_res_t)
                 };
-                let step_decl = match (is_and, a_odd, b_odd) {
+                let step_declaration = match (is_and, a_odd, b_odd) {
                     (true, false, false) => bw_laws.int_and_double_double,
                     (true, false, true) => bw_laws.int_and_double_odd,
                     (true, true, false) => bw_laws.int_and_odd_double,
@@ -1569,7 +1654,7 @@ impl Denotation {
                     (false, true, false) => bw_laws.int_or_odd_double,
                     (false, true, true) => bw_laws.int_or_odd_odd,
                 };
-                let step_head = self.constant(step_decl);
+                let step_head = self.constant(step_declaration);
                 cur_eq = self.arena.apply_arguments(
                     step_head,
                     &[
@@ -1857,8 +1942,8 @@ impl Denotation {
         } else {
             self.two_one
         };
-        let hyp_ty = self.id(self.two, expr, other_lit);
-        let hyp_ty_shifted = shift(&mut self.arena, hyp_ty, 0, 1);
+        let hyp_type = self.id(self.two, expr, other_lit);
+        let hyp_ty_shifted = shift(&mut self.arena, hyp_type, 0, 1);
         let domain_shifted = shift(&mut self.arena, domain, 0, 1);
         let h_var = self.var(0);
         let Some(dom_ev) =
@@ -1878,10 +1963,10 @@ impl Denotation {
         } else {
             self.two_identity_discriminant(self.two_zero, self.two_one, refuted_goal, false, absurd)
         };
-        let refuted_branch = self.lam(hyp_ty, refuted_body);
-        let ok_hyp_ty = self.id(self.two, expr, want_lit);
+        let refuted_branch = self.lam(hyp_type, refuted_body);
+        let ok_hyp_type = self.id(self.two, expr, want_lit);
         let ok_body = self.refl(self.two, want_lit);
-        let ok_branch = self.lam(ok_hyp_ty, ok_body);
+        let ok_branch = self.lam(ok_hyp_type, ok_body);
         let (zb, ob) = if want_one {
             (refuted_branch, ok_branch)
         } else {
@@ -1890,17 +1975,17 @@ impl Denotation {
         let t0 = self.var(0);
         let t1 = self.var(1);
         let s_expr = shift(&mut self.arena, expr, 0, 1);
-        let h_motive_ty = self.id(self.two, s_expr, t0);
-        let g_motive_ty = if lit_on_left {
+        let h_motive_type = self.id(self.two, s_expr, t0);
+        let g_motive_type = if lit_on_left {
             self.id(self.two, want_lit, t1)
         } else {
             self.id(self.two, t1, want_lit)
         };
-        let m_body = self.pi(h_motive_ty, g_motive_ty);
+        let m_body = self.pi(h_motive_type, g_motive_type);
         let motive = self.lam(self.two, m_body);
         let elim = self.case_two(motive, zb, ob, expr);
-        let refl_expr = self.refl(self.two, expr);
-        Ok(Some(self.app(elim, refl_expr)))
+        let refl_expression = self.refl(self.two, expr);
+        Ok(Some(self.app(elim, refl_expression)))
     }
 }
 

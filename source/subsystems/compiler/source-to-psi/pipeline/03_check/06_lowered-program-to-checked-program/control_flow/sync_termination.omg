@@ -87,8 +87,8 @@ machine check_unique_blocks(
         true -> true,
         false -> {
             let block_id: u32 = blocks[slot];
-            let dup: u64 = find_block_slot(blocks, block_count, block_id, slot + 1u64);
-            match block_id == 0u32 || dup < block_count {
+            let duplicate: u64 = find_block_slot(blocks, block_count, block_id, slot + 1u64);
+            match block_id == 0u32 || duplicate < block_count {
                 true -> false,
                 false -> check_unique_blocks(blocks, block_count, slot + 1u64)
             }
@@ -127,18 +127,19 @@ machine verify_edges_loop(
     blocks.length && block_count <= in_deg.length && edge_count <= edges.length && edge_index <= edge_count
     terminates by edge_count - edge_index
 {
-    let outcome: EdgeCheckState = match state.status != SYNC_OK || edge_index == edge_count {
-        true -> state,
-        false -> {
+    let outcome: EdgeCheckState = match
+    state.status != SYNC_OK || edge_index == edge_count {
+        true ->
+        state, false -> {
             let edge: SyncRetryEdge = edges[edge_index];
-            let src_slot: u64 = find_block_slot(blocks, block_count, edge.source_block, 0u64);
-            let dst_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
-            match src_slot >= block_count || dst_slot >= block_count {
+            let source_slot: u64 = find_block_slot(blocks, block_count, edge.source_block, 0u64);
+            let destination_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
+            match source_slot >= block_count || destination_slot >= block_count {
                 true -> EdgeCheckState { status: SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE, .. },
                 false -> {
                     let next_state: EdgeCheckState = match {
                         edge.kind == SYNC_RETRY_CONTROL_FLOW -> {
-                            in_deg[dst_slot] = in_deg[dst_slot] +| 1u64;
+                            in_deg[destination_slot] = in_deg[destination_slot] +| 1u64;
                             state
                         },
                         edge.kind == SYNC_RETRY_PARKED_WAIT -> {
@@ -173,7 +174,8 @@ machine verify_edges_loop(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -232,15 +234,15 @@ machine relax_outgoing_edges(
             let next_tail: u64 = match edge.kind == SYNC_RETRY_CONTROL_FLOW && edge.source_block == source_block_id {
                 false -> tail,
                 true -> {
-                    let dst_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
-                    match dst_slot < block_count && in_deg[dst_slot] > 0u64 {
+                    let destination_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
+                    match destination_slot < block_count && in_deg[destination_slot] > 0u64 {
                         false -> tail,
                         true -> {
-                            let decremented: u64 = in_deg[dst_slot] - 1u64;
-                            in_deg[dst_slot] = decremented;
+                            let decremented: u64 = in_deg[destination_slot] - 1u64;
+                            in_deg[destination_slot] = decremented;
                             match decremented == 0u64 && tail < block_count {
                                 true -> {
-                                    queue[tail] = dst_slot;
+                                    queue[tail] = destination_slot;
                                     tail + 1u64
                                 },
                                 false -> tail

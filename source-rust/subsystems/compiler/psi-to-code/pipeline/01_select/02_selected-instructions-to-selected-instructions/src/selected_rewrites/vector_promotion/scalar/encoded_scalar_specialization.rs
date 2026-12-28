@@ -183,8 +183,8 @@ impl<K, V> FunctionBuckets<K, V> {
 
 impl<K: Copy + Eq> FunctionSetBuckets<K> {
     #[inline]
-    fn contains(&self, func_idx: usize, key: K) -> bool {
-        let Some(&head) = self.heads.get(func_idx) else {
+    fn contains(&self, function_index: usize, key: K) -> bool {
+        let Some(&head) = self.heads.get(function_index) else {
             return false;
         };
         let mut cursor = head;
@@ -198,14 +198,14 @@ impl<K: Copy + Eq> FunctionSetBuckets<K> {
         false
     }
 
-    fn insert(&mut self, func_idx: usize, key: K) -> bool {
-        if func_idx >= self.function_count {
+    fn insert(&mut self, function_index: usize, key: K) -> bool {
+        if function_index >= self.function_count {
             return false;
         }
         if self.heads.is_empty() {
             self.heads.resize(self.function_count, LATTICE_BUCKET_EMPTY);
         }
-        let mut cursor = self.heads[func_idx];
+        let mut cursor = self.heads[function_index];
         while cursor != LATTICE_BUCKET_EMPTY {
             let (_, node_key, next) = self.nodes[cursor as usize];
             if node_key == key {
@@ -218,17 +218,17 @@ impl<K: Copy + Eq> FunctionSetBuckets<K> {
             node_id != LATTICE_BUCKET_EMPTY,
             "function set bucket sentinel overflow"
         );
-        let prev_head = self.heads[func_idx];
-        self.nodes.push((func_idx, key, prev_head));
-        self.heads[func_idx] = node_id;
+        let prev_head = self.heads[function_index];
+        self.nodes.push((function_index, key, prev_head));
+        self.heads[function_index] = node_id;
         true
     }
 }
 
 impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
     #[inline]
-    fn get(&self, func_idx: usize, key: K) -> ConstLattice {
-        let Some(&head) = self.heads.get(func_idx) else {
+    fn get(&self, function_index: usize, key: K) -> ConstLattice {
+        let Some(&head) = self.heads.get(function_index) else {
             return ConstLattice::Bottom;
         };
         let mut cursor = head;
@@ -244,14 +244,14 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
 
     /// Joins `incoming` into `(func_idx, key)` and returns `true` iff the
     /// stored lattice value changed.
-    fn join(&mut self, func_idx: usize, key: K, incoming: ConstLattice) -> bool {
-        if incoming == ConstLattice::Bottom || func_idx >= self.function_count {
+    fn join(&mut self, function_index: usize, key: K, incoming: ConstLattice) -> bool {
+        if incoming == ConstLattice::Bottom || function_index >= self.function_count {
             return false;
         }
         if self.heads.is_empty() {
             self.heads.resize(self.function_count, LATTICE_BUCKET_EMPTY);
         }
-        let mut cursor = self.heads[func_idx];
+        let mut cursor = self.heads[function_index];
         while cursor != LATTICE_BUCKET_EMPTY {
             let (node_value, node_key, next) = self.nodes[cursor as usize];
             if node_key == key {
@@ -270,9 +270,9 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
             node_id != LATTICE_BUCKET_EMPTY,
             "codec lattice bucket sentinel overflow"
         );
-        let prev_head = self.heads[func_idx];
+        let prev_head = self.heads[function_index];
         self.nodes.push((incoming, key, prev_head));
-        self.heads[func_idx] = node_id;
+        self.heads[function_index] = node_id;
         true
     }
 

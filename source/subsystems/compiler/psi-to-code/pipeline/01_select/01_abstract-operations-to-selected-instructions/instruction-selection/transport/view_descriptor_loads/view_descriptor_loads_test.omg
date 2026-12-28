@@ -1,6 +1,6 @@
-use hoist/float_constant_hoist.omg as fch;
-use hoist/hoist_and_pure_cse.omg as hpc;
-use model/descriptor_model.omg as vdl;
+use hoist/float_constant_hoist.omg;
+use hoist/hoist_and_pure_cse.omg;
+use model/descriptor_model.omg;
 use view_descriptor_loads.omg as entry;
 
 public trait ViewDescriptorLoadsTests {
@@ -17,11 +17,11 @@ public machine run_view_descriptor_loads_test<const Test: ViewDescriptorLoadsTes
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -40,34 +40,34 @@ public machine test_fp_budgets_and_pure_expr_canonicalization()
     satisfies ViewDescriptorLoadsTests::run
     crashes? Trap
 {
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, true) == 10u64);
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, false) == 0u64);
-    require_true(|vdl|::max_cross_call_fp_constants(10u64) == 3u64);
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_AARCH64, |vdl|::FMT_MACHO, true) == 8u64);
-    require_true(|vdl|::max_cross_call_fp_constants(8u64) == 2u64);
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_ELF, true) == 0u64);
-    require_true(|vdl|::max_cross_call_fp_constants(0u64) == 0u64);
+    require_true(|descriptor_model|::callee_saved_fp_registers(|descriptor_model|::ARCH_X86_64, |descriptor_model|::FMT_COFF, true) == 10u64);
+    require_true(|descriptor_model|::callee_saved_fp_registers(|descriptor_model|::ARCH_X86_64, |descriptor_model|::FMT_COFF, false) == 0u64);
+    require_true(|descriptor_model|::max_cross_call_fp_constants(10u64) == 3u64);
+    require_true(|descriptor_model|::callee_saved_fp_registers(|descriptor_model|::ARCH_AARCH64, |descriptor_model|::FMT_MACHO, true) == 8u64);
+    require_true(|descriptor_model|::max_cross_call_fp_constants(8u64) == 2u64);
+    require_true(|descriptor_model|::callee_saved_fp_registers(|descriptor_model|::ARCH_X86_64, |descriptor_model|::FMT_ELF, true) == 0u64);
+    require_true(|descriptor_model|::max_cross_call_fp_constants(0u64) == 0u64);
 
-    require_true(|vdl|::pure_expr_is_same_block_only(|vdl|::EXPR_MATERIALIZE_I64));
-    require_true(!|vdl|::pure_expr_is_same_block_only(|vdl|::EXPR_ADD_I64));
+    require_true(|descriptor_model|::pure_expr_is_same_block_only(|descriptor_model|::EXPR_MATERIALIZE_I64));
+    require_true(!|descriptor_model|::pure_expr_is_same_block_only(|descriptor_model|::EXPR_ADD_I64));
 
     // Commutative AddI64 canonicalizes operand order (7, 3) -> (3, 7); non-commutative SubI64 preserves (7, 3).
-    let add_key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(|vdl|::EXPR_ADD_I64, 7u32, 3u32, 0u32, 0u64);
+    let add_key: |descriptor_model|::PureExprKey = |descriptor_model|::canonicalize_pure_expr(|descriptor_model|::EXPR_ADD_I64, 7u32, 3u32, 0u32, 0u64);
     require_true(add_key.operand0 == 3u32 && add_key.operand1 == 7u32);
-    let sub_key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(|vdl|::EXPR_SUB_I64, 7u32, 3u32, 0u32, 0u64);
+    let sub_key: |descriptor_model|::PureExprKey = |descriptor_model|::canonicalize_pure_expr(|descriptor_model|::EXPR_SUB_I64, 7u32, 3u32, 0u32, 0u64);
     require_true(sub_key.operand0 == 7u32 && sub_key.operand1 == 3u32);
 
     // Pre-scan gates mirroring view_descriptor_loads.rs fast exits.
-    require_true(|vdl|::should_run_descriptor_cleanup(1u64, true));
-    require_true(!|vdl|::should_run_descriptor_cleanup(0u64, true));
-    require_true(!|vdl|::should_run_descriptor_cleanup(2u64, false));
-    require_true(|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 2u64));
-    require_true(!|vdl|::should_run_pure_expression_reuse(4u64, 1u64, 1u64));
-    require_true(!|vdl|::should_run_pure_expression_reuse(0u64, 1u64, 4u64));
-    require_true(|vdl|::should_run_float_constant_hoist(2u64, 4u64, true, true));
-    require_true(!|vdl|::should_run_float_constant_hoist(2u64, 4u64, true, false));
-    require_true(!|vdl|::should_run_float_constant_hoist(1u64, 4u64, true, true));
-    require_true(!|vdl|::should_run_float_constant_hoist(2u64, 4u64, false, true));
+    require_true(|descriptor_model|::should_run_descriptor_cleanup(1u64, true));
+    require_true(!|descriptor_model|::should_run_descriptor_cleanup(0u64, true));
+    require_true(!|descriptor_model|::should_run_descriptor_cleanup(2u64, false));
+    require_true(|descriptor_model|::should_run_pure_expression_reuse(4u64, 1u64, 2u64));
+    require_true(!|descriptor_model|::should_run_pure_expression_reuse(4u64, 1u64, 1u64));
+    require_true(!|descriptor_model|::should_run_pure_expression_reuse(0u64, 1u64, 4u64));
+    require_true(|descriptor_model|::should_run_float_constant_hoist(2u64, 4u64, true, true));
+    require_true(!|descriptor_model|::should_run_float_constant_hoist(2u64, 4u64, true, false));
+    require_true(!|descriptor_model|::should_run_float_constant_hoist(1u64, 4u64, true, true));
+    require_true(!|descriptor_model|::should_run_float_constant_hoist(2u64, 4u64, false, true));
 }
 
 public machine test_dominators_loops_call_free_and_invalidation()
@@ -81,38 +81,38 @@ public machine test_dominators_loops_call_free_and_invalidation()
     // B3 (loop header) -> B4, B5
     // B4 (loop latch) -> B3
     // B5 (exit)
-    let blocks: [|vdl|::BlockEdges; 6] = [
-        |vdl|::BlockEdges {
+    let blocks: [|descriptor_model|::BlockEdges; 6] = [
+        |descriptor_model|::BlockEdges {
             succ_start: 0u64,
             succ_count: 2u64,
             pred_start: 0u64,
             pred_count: 0u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 2u64,
             succ_count: 1u64,
             pred_start: 0u64,
             pred_count: 1u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 3u64,
             succ_count: 1u64,
             pred_start: 1u64,
             pred_count: 1u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 4u64,
             succ_count: 2u64,
             pred_start: 2u64,
             pred_count: 3u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 6u64,
             succ_count: 1u64,
             pred_start: 5u64,
             pred_count: 1u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 7u64,
             succ_count: 0u64,
             pred_start: 6u64,
@@ -127,7 +127,7 @@ public machine test_dominators_loops_call_free_and_invalidation()
     mutable in_loop: [bool8; 6];
     mutable worklist: [u64; 6];
 
-    let iters: u64 = |vdl|::compute_dominators_and_loops(
+    let iters: u64 = |descriptor_model|::compute_dominators_and_loops(
         @blocks[..],
         @succ_pool[..],
         @pred_pool[..],
@@ -151,7 +151,7 @@ public machine test_dominators_loops_call_free_and_invalidation()
     mutable dom_tout: [u64; 6];
     mutable walk_nodes: [u64; 6];
     mutable walk_cursors: [u64; 6];
-    let visited_timer: u64 = |vdl|::build_dominator_euler_tour_from_idom(
+    let visited_timer: u64 = |descriptor_model|::build_dominator_euler_tour_from_idom(
         @idom[..],
         0u64,
         @mutable dom_child_counts[..],
@@ -163,14 +163,22 @@ public machine test_dominators_loops_call_free_and_invalidation()
         @mutable walk_cursors[..]
     );
     require_true(visited_timer == 6u64);
-    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 0u64, 5u64));
-    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 4u64));
-    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 5u64));
-    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
-    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 4u64, 5u64));
-    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 0u64));
+    require_true(|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 0u64, 5u64));
+    require_true(|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 4u64));
+    require_true(|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 5u64));
+    require_true(!|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 4u64, 5u64));
+    require_true(!|descriptor_model|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 0u64));
     // Unreachable block 6 yields tin=0 so no dominance relation holds.
-    let idom_with_unreach: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 3u64, 3u64, |vdl|::UNREACHABLE_BLOCK];
+    let idom_with_unreach: [u64; 7] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        3u64,
+        |descriptor_model|::UNREACHABLE_BLOCK
+    ];
     mutable u_counts: [u64; 7];
     mutable u_offsets: [u64; 8];
     mutable u_targets: [u64; 7];
@@ -178,7 +186,7 @@ public machine test_dominators_loops_call_free_and_invalidation()
     mutable u_tout: [u64; 7];
     mutable u_nodes: [u64; 7];
     mutable u_cursors: [u64; 7];
-    let u_timer: u64 = |vdl|::build_dominator_euler_tour_from_idom(
+    let u_timer: u64 = |descriptor_model|::build_dominator_euler_tour_from_idom(
         @idom_with_unreach[..],
         0u64,
         @mutable u_counts[..],
@@ -190,28 +198,48 @@ public machine test_dominators_loops_call_free_and_invalidation()
         @mutable u_cursors[..]
     );
     require_true(u_timer == 6u64);
-    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 0u64, 6u64));
-    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 6u64));
-    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 0u64));
-    require_true(|vdl|::has_any_loop_block(@in_loop[..]));
+    require_true(!|descriptor_model|::euler_block_dominates(@u_tin[..], @u_tout[..], 0u64, 6u64));
+    require_true(!|descriptor_model|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 6u64));
+    require_true(!|descriptor_model|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 0u64));
+    require_true(|descriptor_model|::has_any_loop_block(@in_loop[..]));
     let acyclic_flags: [bool8; 3] = [false, false, false];
-    require_true(!|vdl|::has_any_loop_block(@acyclic_flags[..]));
-    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 0u64) == 0u64);
-    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 3u64) == |vdl|::UNREACHABLE_BLOCK);
-    require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 99u64) == |vdl|::UNREACHABLE_BLOCK);
+    require_true(!|descriptor_model|::has_any_loop_block(@acyclic_flags[..]));
+    require_true(|descriptor_model|::entry_block_without_predecessors(@blocks[..], 0u64) == 0u64);
+    require_true(|descriptor_model|::entry_block_without_predecessors(@blocks[..], 3u64) == |descriptor_model|::UNREACHABLE_BLOCK);
+    require_true(|descriptor_model|::entry_block_without_predecessors(@blocks[..], 99u64) == |descriptor_model|::UNREACHABLE_BLOCK);
 
     // Call-free dominance path check: B2 has a call, so B0 -> B3 is NOT call-free, while B3 -> B5 IS call-free.
     let has_call: [bool8; 6] = [false, false, true, false, false, false];
     mutable marks: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable rstack: [u64; 6];
-    require_true(!|vdl|::is_call_free_from_idom(@blocks[..], @pred_pool[..], @has_call[..], true, 0u64, 3u64, @mutable marks[..], 1u32, @mutable rstack[..]));
-    require_true(|vdl|::is_call_free_from_idom(@blocks[..], @pred_pool[..], @has_call[..], true, 3u64, 5u64, @mutable marks[..], 2u32, @mutable rstack[..]));
+    require_true(!|descriptor_model|::is_call_free_from_idom(
+        @blocks[..],
+        @pred_pool[..],
+        @has_call[..],
+        true,
+        0u64,
+        3u64,
+        @mutable marks[..],
+        1u32,
+        @mutable rstack[..]
+    ));
+    require_true(|descriptor_model|::is_call_free_from_idom(
+        @blocks[..],
+        @pred_pool[..],
+        @has_call[..],
+        true,
+        3u64,
+        5u64,
+        @mutable marks[..],
+        2u32,
+        @mutable rstack[..]
+    ));
 
     // Descriptor word invalidation:
     // Entry 0: immutable param place 1 (no local slot)
     // Entry 1: local slot 4 (place 2)
-    mutable avail: [|vdl|::DescriptorWordEntry; 2] = [
-        |vdl|::DescriptorWordEntry {
+    mutable avail: [|descriptor_model|::DescriptorWordEntry; 2] = [
+        |descriptor_model|::DescriptorWordEntry {
             place_id: 1u32,
             has_local_slot: false,
             local_slot: 0u32,
@@ -219,7 +247,7 @@ public machine test_dominators_loops_call_free_and_invalidation()
             value_register: 10u32,
             is_function_immutable: true
         },
-        |vdl|::DescriptorWordEntry {
+        |descriptor_model|::DescriptorWordEntry {
             place_id: 2u32,
             has_local_slot: true,
             local_slot: 4u32,
@@ -229,13 +257,13 @@ public machine test_dominators_loops_call_free_and_invalidation()
         }
     ];
     // Backing-element write preserves BOTH descriptors.
-    let c0: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], 2u64, false, 0u32, |vdl|::EVENT_BACKING_ELEMENT_WRITE, 0u32);
+    let c0: u64 = |descriptor_model|::invalidate_descriptor_words(@mutable avail[..], 2u64, false, 0u32, |descriptor_model|::EVENT_BACKING_ELEMENT_WRITE, 0u32);
     require_true(c0 == 2u64);
     // Internal Omega call keeps immutable param (Entry 0) and evicts local slot (Entry 1).
-    let c1: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], c0, false, 0u32, |vdl|::EVENT_INTERNAL_OMEGA_CALL, 0u32);
+    let c1: u64 = |descriptor_model|::invalidate_descriptor_words(@mutable avail[..], c0, false, 0u32, |descriptor_model|::EVENT_INTERNAL_OMEGA_CALL, 0u32);
     require_true(c1 == 1u64 && avail[0u64].place_id == 1u32);
     // WritePlace(1) evicts Entry 0.
-    let c2: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], c1, false, 0u32, |vdl|::EVENT_WRITE_PLACE, 1u32);
+    let c2: u64 = |descriptor_model|::invalidate_descriptor_words(@mutable avail[..], c1, false, 0u32, |descriptor_model|::EVENT_WRITE_PLACE, 1u32);
     require_true(c2 == 0u64);
 }
 
@@ -245,14 +273,14 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
 {
     // Base view propagation through CopyI64 and uniform edge parameter (with self-loop),
     // rejecting a non-uniform edge parameter.
-    let none_view: |hpc|::BaseViewBinding = |hpc|::BaseViewBinding {
+    let none_view: |hoist_and_pure_cse|::BaseViewBinding = |hoist_and_pure_cse|::BaseViewBinding {
         valid: false,
         place_id: 0u32,
         has_local_slot: false,
         local_slot: 0u32
     };
-    mutable base_views: [|hpc|::BaseViewBinding; 6] = [
-        |hpc|::BaseViewBinding {
+    mutable base_views: [|hoist_and_pure_cse|::BaseViewBinding; 6] = [
+        |hoist_and_pure_cse|::BaseViewBinding {
             valid: true,
             place_id: 10u32,
             has_local_slot: false,
@@ -260,7 +288,7 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
         },
         none_view,
         none_view,
-        |hpc|::BaseViewBinding {
+        |hoist_and_pure_cse|::BaseViewBinding {
             valid: true,
             place_id: 20u32,
             has_local_slot: true,
@@ -269,19 +297,19 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
         none_view,
         none_view
     ];
-    let copy_edges: [|hpc|::CopyEdge; 2] = [
-        |hpc|::CopyEdge { source_register: 0u32, destination_register: 1u32 },
-        |hpc|::CopyEdge { source_register: 2u32, destination_register: 5u32 }
+    let copy_edges: [|hoist_and_pure_cse|::CopyEdge; 2] = [
+        |hoist_and_pure_cse|::CopyEdge { source_register: 0u32, destination_register: 1u32 },
+        |hoist_and_pure_cse|::CopyEdge { source_register: 2u32, destination_register: 5u32 }
     ];
     // Param 2 gets v1 and self-loop v2 -> uniform place 10.
     // Param 4 gets v0 (place 10) and v3 (place 20) -> non-uniform -> stays invalid.
-    let edge_bindings: [|hpc|::EdgeParameterBinding; 4] = [
-        |hpc|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 1u32 },
-        |hpc|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 2u32 },
-        |hpc|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 0u32 },
-        |hpc|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 3u32 }
+    let edge_bindings: [|hoist_and_pure_cse|::EdgeParameterBinding; 4] = [
+        |hoist_and_pure_cse|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 1u32 },
+        |hoist_and_pure_cse|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 2u32 },
+        |hoist_and_pure_cse|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 0u32 },
+        |hoist_and_pure_cse|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 3u32 }
     ];
-    let rounds: u64 = |hpc|::propagate_base_views(@copy_edges[..], @edge_bindings[..], @mutable base_views[..]);
+    let rounds: u64 = |hoist_and_pure_cse|::propagate_base_views(@copy_edges[..], @edge_bindings[..], @mutable base_views[..]);
     require_true(rounds >= 2u64);
     require_true(base_views[1u64].valid && base_views[1u64].place_id == 10u32);
     require_true(base_views[2u64].valid && base_views[2u64].place_id == 10u32);
@@ -293,43 +321,43 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
     // Param 0 offset 8: loaded once in loop -> DO hoist.
     // Param 1 offset 0: loaded in two distinct non-entry blocks -> DO hoist.
     // Param 1 offset 8: loaded twice in the same non-entry block -> do NOT hoist.
-    let load_events: [|hpc|::HoistLoadEvent; 6] = [
-        |hpc|::HoistLoadEvent {
+    let load_events: [|hoist_and_pure_cse|::HoistLoadEvent; 6] = [
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 0u32,
             is_entry_block: true,
             is_loop_block: false,
             entry_param_index: 0u32,
             word_offset: 0u32
         },
-        |hpc|::HoistLoadEvent {
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 2u32,
             is_entry_block: false,
             is_loop_block: true,
             entry_param_index: 0u32,
             word_offset: 8u32
         },
-        |hpc|::HoistLoadEvent {
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 1u32,
             is_entry_block: false,
             is_loop_block: false,
             entry_param_index: 1u32,
             word_offset: 0u32
         },
-        |hpc|::HoistLoadEvent {
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 3u32,
             is_entry_block: false,
             is_loop_block: false,
             entry_param_index: 1u32,
             word_offset: 0u32
         },
-        |hpc|::HoistLoadEvent {
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 1u32,
             is_entry_block: false,
             is_loop_block: false,
             entry_param_index: 1u32,
             word_offset: 8u32
         },
-        |hpc|::HoistLoadEvent {
+        |hoist_and_pure_cse|::HoistLoadEvent {
             block_index: 1u32,
             is_entry_block: false,
             is_loop_block: false,
@@ -337,19 +365,24 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
             word_offset: 8u32
         }
     ];
-    mutable candidates: [|hpc|::HoistCandidateSlot; 4];
+    mutable candidates: [|hoist_and_pure_cse|::HoistCandidateSlot; 4];
     mutable hoist_selected: [bool8; 4];
-    let selected_count: u64 = |hpc|::collect_and_select_hoist_candidates(@load_events[..], 2u64, @mutable candidates[..], @mutable hoist_selected[..]);
+    let selected_count: u64 = |hoist_and_pure_cse|::collect_and_select_hoist_candidates(
+        @load_events[..],
+        2u64,
+        @mutable candidates[..],
+        @mutable hoist_selected[..]
+    );
     require_true(selected_count == 2u64);
     require_true(!hoist_selected[0u64] && hoist_selected[1u64] && hoist_selected[2u64] && !hoist_selected[3u64]);
 
     // Alias-aware written-place expansion and immutability.
-    let aliases: [|hpc|::DescriptorAlias; 1] = [|hpc|::DescriptorAlias { access_place: 11u32, root_place: 10u32 }];
+    let aliases: [|hoist_and_pure_cse|::DescriptorAlias; 1] = [|hoist_and_pure_cse|::DescriptorAlias { access_place: 11u32, root_place: 10u32 }];
     mutable written_places: [u32; 4] = [11u32, 0u32, 0u32, 0u32];
-    let expanded_count: u64 = |hpc|::expand_aliased_written_places_sorted(@aliases[..], @mutable written_places[..], 1u64, false);
+    let expanded_count: u64 = |hoist_and_pure_cse|::expand_aliased_written_places_sorted(@aliases[..], @mutable written_places[..], 1u64, false);
     require_true(expanded_count == 2u64);
     let written_slots: [u32; 1] = [5u32];
-    require_true(!|hpc|::is_descriptor_function_immutable_sorted(
+    require_true(!|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(
         10u32,
         false,
         0u32,
@@ -360,10 +393,50 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
         @written_slots[..],
         1u64
     ));
-    require_true(|hpc|::is_descriptor_function_immutable_sorted(12u32, false, 0u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(!|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 4u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 4u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(!|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 5u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(
+        12u32,
+        false,
+        0u32,
+        false,
+        true,
+        @written_places[..],
+        expanded_count,
+        @written_slots[..],
+        1u64
+    ));
+    require_true(!|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(
+        12u32,
+        true,
+        4u32,
+        false,
+        true,
+        @written_places[..],
+        expanded_count,
+        @written_slots[..],
+        1u64
+    ));
+    require_true(|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(
+        12u32,
+        true,
+        4u32,
+        false,
+        false,
+        @written_places[..],
+        expanded_count,
+        @written_slots[..],
+        1u64
+    ));
+    require_true(!|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(
+        12u32,
+        true,
+        5u32,
+        false,
+        false,
+        @written_places[..],
+        expanded_count,
+        @written_slots[..],
+        1u64
+    ));
 }
 
 public machine test_pure_cse_cross_call_fp_and_substitutions()
@@ -371,10 +444,10 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
     crashes? Trap
 {
     // Substitution chain compression + cycle safety.
-    let subst_chain: [u32; 5] = [|hpc|::NO_SUBSTITUTION, 0u32, 1u32, 4u32, 3u32];
-    require_true(|hpc|::resolve_substitution_chain(@subst_chain[..], 2u32) == 0u32);
-    require_true(|hpc|::resolve_substitution_chain(@subst_chain[..], 0u32) == 0u32);
-    let cyc_res: u32 = |hpc|::resolve_substitution_chain(@subst_chain[..], 3u32);
+    let subst_chain: [u32; 5] = [|hoist_and_pure_cse|::NO_SUBSTITUTION, 0u32, 1u32, 4u32, 3u32];
+    require_true(|hoist_and_pure_cse|::resolve_substitution_chain(@subst_chain[..], 2u32) == 0u32);
+    require_true(|hoist_and_pure_cse|::resolve_substitution_chain(@subst_chain[..], 0u32) == 0u32);
+    let cyc_res: u32 = |hoist_and_pure_cse|::resolve_substitution_chain(@subst_chain[..], 3u32);
     require_true(cyc_res == 3u32 || cyc_res == 4u32);
 
     // Block with:
@@ -387,12 +460,12 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
     // 6: MaterializeScalarFloatImm(fmt=1, 0x4000000000000000) -> v7 (recorded at epoch 1)
     // 7: Ordinary Call barrier (call_epoch -> 2)
     // 8: MaterializeScalarFloatImm(fmt=1, 0x4000000000000000) -> v8 (budget 1 exhausted by v5 -> NOT reused!)
-    let insts: [|hpc|::PureCseInst; 9] = [
-        |hpc|::PureCseInst {
+    let instructions: [|hoist_and_pure_cse|::PureCseInst; 9] = [
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_ADD_I64,
+            expr_kind: |descriptor_model|::EXPR_ADD_I64,
             operand0: 1u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -402,11 +475,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 1u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_ADD_I64,
+            expr_kind: |descriptor_model|::EXPR_ADD_I64,
             operand0: 0u32,
             operand1: 1u32,
             operand2: 0u32,
@@ -416,11 +489,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 1u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_I64,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -430,11 +503,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 1u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_BITS_TO_FLOAT64,
+            expr_kind: |descriptor_model|::EXPR_BITS_TO_FLOAT64,
             operand0: 4u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -444,7 +517,7 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 2u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: true,
             is_ordinary_call: true,
             is_pure_expr: false,
@@ -458,11 +531,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 0u8,
             can_substitute_destination: false
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_FLOAT_IMM,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -472,11 +545,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 2u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_FLOAT_IMM,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -486,7 +559,7 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 2u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: true,
             is_ordinary_call: true,
             is_pure_expr: false,
@@ -500,11 +573,11 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             destination_type_tag: 0u8,
             can_substitute_destination: false
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_FLOAT_IMM,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -515,41 +588,41 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
             can_substitute_destination: true
         }
     ];
-    mutable dom_exprs: [|hpc|::PureCseBinding; 8];
-    mutable local_exprs: [|hpc|::PureCseBinding; 8];
-    mutable imm64_of_vreg: [|hpc|::Imm64Binding; 8];
-    mutable cross_call_fp_consts: [|hpc|::CrossCallFpBinding; 8];
+    mutable dom_expressions: [|hoist_and_pure_cse|::PureCseBinding; 8];
+    mutable local_expressions: [|hoist_and_pure_cse|::PureCseBinding; 8];
+    mutable imm64_of_virtual_register: [|hoist_and_pure_cse|::Imm64Binding; 8];
+    mutable cross_call_fp_consts: [|hoist_and_pure_cse|::CrossCallFpBinding; 8];
     mutable extended_fp_consts: [u32; 4];
     mutable substitutions: [u32; 10] = [
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION
     ];
 
-    let cse_res: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
-        @insts[..],
+    let cse_result: |hoist_and_pure_cse|::PureCseBlockResult = |hoist_and_pure_cse|::scan_block_pure_cse(
+        @instructions[..],
         true,
         1u64,
-        @mutable dom_exprs[..],
+        @mutable dom_expressions[..],
         0u64,
-        @mutable local_exprs[..],
-        @mutable imm64_of_vreg[..],
+        @mutable local_expressions[..],
+        @mutable imm64_of_virtual_register[..],
         @mutable cross_call_fp_consts[..],
         @mutable extended_fp_consts[..],
         @mutable substitutions[..]
     );
-    require_true(cse_res.reused_count == 2u64);
-    require_true(cse_res.extended_fp_count == 1u64);
+    require_true(cse_result.reused_count == 2u64);
+    require_true(cse_result.extended_fp_count == 1u64);
     require_true(substitutions[3u64] == 2u32);
     require_true(substitutions[6u64] == 5u32);
-    require_true(substitutions[8u64] == |hpc|::NO_SUBSTITUTION);
+    require_true(substitutions[8u64] == |hoist_and_pure_cse|::NO_SUBSTITUTION);
 }
 
 public machine test_float_constant_hoist_liveness_budget_and_selection()
@@ -558,30 +631,30 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
 {
     // 1. Target FP headroom budgets.
     // AArch64 (8 callee-saved FP): with call and 2 live across call -> min(8-1-2, 4) = 4.
-    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
+    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
     // AArch64 with call and 5 live across call -> 8-1-5 = 2.
-    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
     // x86-64 SysV (0 callee-saved FP): call-free with 6 peak live -> (12-4)-6 = 2.
-    require_true(|fch|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+    require_true(|float_constant_hoist|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
     // x86-64 SysV with call -> 0.
-    require_true(|fch|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+    require_true(|float_constant_hoist|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
 
     // 2. Preheader check + loop FP liveness & peak across call.
     // CFG: B0 (preheader Jump) -> B1 (header) -> B2 (latch) -> B1.
-    let blocks: [|vdl|::BlockEdges; 3] = [
-        |vdl|::BlockEdges {
+    let blocks: [|descriptor_model|::BlockEdges; 3] = [
+        |descriptor_model|::BlockEdges {
             succ_start: 0u64,
             succ_count: 1u64,
             pred_start: 0u64,
             pred_count: 0u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 1u64,
             succ_count: 1u64,
             pred_start: 0u64,
             pred_count: 2u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 2u64,
             succ_count: 1u64,
             pred_start: 2u64,
@@ -593,12 +666,12 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
     let idom: [u64; 3] = [0u64, 0u64, 1u64];
     let in_loop: [bool8; 3] = [false, true, true];
     let is_jump: [bool8; 3] = [true, false, true];
-    require_true(|fch|::find_unique_jump_preheader(1u64, 0u64, @blocks[..], @pred_pool[..], @idom[..], @in_loop[..], @is_jump[..]) == 0u64);
+    require_true(|float_constant_hoist|::find_unique_jump_preheader(1u64, 0u64, @blocks[..], @pred_pool[..], @idom[..], @in_loop[..], @is_jump[..]) == 0u64);
 
     // B1 uses FP reg 0 (bit 0) and calls (while FP reg 1 bit 1 is live into B2).
     // B2 uses FP reg 1 (bit 1) and defines FP reg 2 (bit 2).
-    let loop_blocks: [|fch|::LoopBlockLivenessInfo; 2] = [
-        |fch|::LoopBlockLivenessInfo {
+    let loop_blocks: [|float_constant_hoist|::LoopBlockLivenessInfo; 2] = [
+        |float_constant_hoist|::LoopBlockLivenessInfo {
             block_index: 1u64,
             block_param_mask: 0u64,
             block_use_mask: 1u64,
@@ -608,7 +681,7 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             inst_start: 0u32,
             inst_count: 2u32
         },
-        |fch|::LoopBlockLivenessInfo {
+        |float_constant_hoist|::LoopBlockLivenessInfo {
             block_index: 2u64,
             block_param_mask: 0u64,
             block_use_mask: 2u64,
@@ -619,30 +692,30 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             inst_count: 1u32
         }
     ];
-    let fp_insts: [|fch|::LoopFpInst; 3] = [
-        |fch|::LoopFpInst { is_machine_call: false, def_mask: 0u64, use_mask: 1u64 },
-        |fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 },
-        |fch|::LoopFpInst { is_machine_call: false, def_mask: 4u64, use_mask: 2u64 }
+    let fp_insts: [|float_constant_hoist|::LoopFpInst; 3] = [
+        |float_constant_hoist|::LoopFpInst { is_machine_call: false, def_mask: 0u64, use_mask: 1u64 },
+        |float_constant_hoist|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 },
+        |float_constant_hoist|::LoopFpInst { is_machine_call: false, def_mask: 4u64, use_mask: 2u64 }
     ];
-    mutable param_mask_by_block: [u64; 3];
+    mutable parameter_mask_by_block: [u64; 3];
     mutable live_in: [u64; 3];
-    mutable live_out: [u64; 3];
-    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+    mutable live_output: [u64; 3];
+    let peaks: |float_constant_hoist|::PeakFpLiveness = |float_constant_hoist|::compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @loop_blocks[..],
         @fp_insts[..],
-        @mutable param_mask_by_block[..],
+        @mutable parameter_mask_by_block[..],
         @mutable live_in[..],
-        @mutable live_out[..]
+        @mutable live_output[..]
     );
     // Across the call in B1, reg 1 (live into B2) is live (and reg 0 is also live back around the loop!) -> 2 live across call, 2 peak live!
     require_true(peaks.peak_live_across_call == 2u64 && peaks.peak_live_fp == 2u64);
 
     // Block-parameter masking: if reg 1 (bit 1) is a block parameter of B2, it does NOT propagate back across the call in B1.
-    let masked_loop_blocks: [|fch|::LoopBlockLivenessInfo; 2] = [
-        |fch|::LoopBlockLivenessInfo {
+    let masked_loop_blocks: [|float_constant_hoist|::LoopBlockLivenessInfo; 2] = [
+        |float_constant_hoist|::LoopBlockLivenessInfo {
             block_index: 1u64,
             block_param_mask: 0u64,
             block_use_mask: 1u64,
@@ -652,7 +725,7 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             inst_start: 0u32,
             inst_count: 2u32
         },
-        |fch|::LoopBlockLivenessInfo {
+        |float_constant_hoist|::LoopBlockLivenessInfo {
             block_index: 2u64,
             block_param_mask: 2u64,
             block_use_mask: 2u64,
@@ -663,15 +736,15 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             inst_count: 1u32
         }
     ];
-    let masked_peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+    let masked_peaks: |float_constant_hoist|::PeakFpLiveness = |float_constant_hoist|::compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @masked_loop_blocks[..],
         @fp_insts[..],
-        @mutable param_mask_by_block[..],
+        @mutable parameter_mask_by_block[..],
         @mutable live_in[..],
-        @mutable live_out[..]
+        @mutable live_output[..]
     );
     require_true(masked_peaks.peak_live_across_call == 1u64 && masked_peaks.peak_live_fp == 2u64);
 
@@ -679,8 +752,8 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
     // cand 0: single-inst immediate (bits=0x3ff0...), uses=5
     // cand 1: MaterializeI64+BitsToFloat64 pair (bits=0x4000...), uses=1 -> prioritized FIRST!
     // cand 2: single-inst immediate (bits=0x4000...), uses=2 -> deduplicated onto cand 1 (ACTION_REUSE)!
-    let candidates: [|fch|::FloatConstCandidate; 3] = [
-        |fch|::FloatConstCandidate {
+    let candidates: [|float_constant_hoist|::FloatConstCandidate; 3] = [
+        |float_constant_hoist|::FloatConstCandidate {
             block_index: 1u32,
             has_materialize_i64: false,
             conv_pos: 0u32,
@@ -690,7 +763,7 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             class_and_type_tag: 1u32,
             dest_register: 10u32
         },
-        |fch|::FloatConstCandidate {
+        |float_constant_hoist|::FloatConstCandidate {
             block_index: 2u32,
             has_materialize_i64: true,
             conv_pos: 1u32,
@@ -700,7 +773,7 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             class_and_type_tag: 1u32,
             dest_register: 11u32
         },
-        |fch|::FloatConstCandidate {
+        |float_constant_hoist|::FloatConstCandidate {
             block_index: 2u32,
             has_materialize_i64: false,
             conv_pos: 3u32,
@@ -712,11 +785,16 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
         }
     ];
     mutable order_scratch: [u64; 3];
-    mutable actions: [|fch|::FloatHoistAction; 3];
-    let action_count: u64 = |fch|::select_hoisted_float_constants_with_order(@candidates[..], 1u64, @mutable order_scratch[..], @mutable actions[..]);
+    mutable actions: [|float_constant_hoist|::FloatHoistAction; 3];
+    let action_count: u64 = |float_constant_hoist|::select_hoisted_float_constants_with_order(
+        @candidates[..],
+        1u64,
+        @mutable order_scratch[..],
+        @mutable actions[..]
+    );
     require_true(action_count == 2u64);
-    require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
-    require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
+    require_true(actions[0u64].action_kind == |float_constant_hoist|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
+    require_true(actions[1u64].action_kind == |float_constant_hoist|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
 }
 
 public machine test_base_view_readiness_csr_and_exit_jump_bfs()
@@ -731,26 +809,26 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     let copy_offsets: [u64; 7] = [0u64, 1u64, 1u64, 1u64, 1u64, 2u64, 2u64];
     let copy_targets: [u64; 2] = [2u64, 5u64];
     // Arg watchers: v0 -> [p0, p1], v1 -> [p1], v2 -> [p0].
-    let arg_offsets: [u64; 7] = [0u64, 2u64, 3u64, 4u64, 4u64, 4u64, 4u64];
-    let arg_watchers: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
-    let param_vregs: [u64; 2] = [4u64, 3u64];
-    let empty_view: |vdl|::BaseViewEntry = |vdl|::BaseViewEntry {
+    let argument_offsets: [u64; 7] = [0u64, 2u64, 3u64, 4u64, 4u64, 4u64, 4u64];
+    let argument_watchers: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
+    let parameter_virtual_registers: [u64; 2] = [4u64, 3u64];
+    let empty_view: |descriptor_model|::BaseViewEntry = |descriptor_model|::BaseViewEntry {
         valid: false,
         place_id: 0u32,
         has_local_slot: false,
         local_slot: 0u32
     };
-    mutable param_remaining: [u64; 2] = [2u64, 2u64];
-    mutable param_agreed: [|vdl|::BaseViewEntry; 2] = [empty_view, empty_view];
-    mutable param_conflicted: [bool8; 2] = [false, false];
-    mutable base_views: [|vdl|::BaseViewEntry; 6] = [
-        |vdl|::BaseViewEntry {
+    mutable parameter_remaining: [u64; 2] = [2u64, 2u64];
+    mutable parameter_agreed: [|descriptor_model|::BaseViewEntry; 2] = [empty_view, empty_view];
+    mutable parameter_conflicted: [bool8; 2] = [false, false];
+    mutable base_views: [|descriptor_model|::BaseViewEntry; 6] = [
+        |descriptor_model|::BaseViewEntry {
             valid: true,
             place_id: 7u32,
             has_local_slot: true,
             local_slot: 0u32
         },
-        |vdl|::BaseViewEntry {
+        |descriptor_model|::BaseViewEntry {
             valid: true,
             place_id: 9u32,
             has_local_slot: true,
@@ -763,22 +841,22 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     ];
     mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    |vdl|::propagate_base_view_worklist_csr(
+    |descriptor_model|::propagate_base_view_worklist_csr(
         6u64,
         2u64,
         @copy_offsets[..],
         @copy_targets[..],
-        @arg_offsets[..],
-        @arg_watchers[..],
-        @param_vregs[..],
-        @mutable param_remaining[..],
-        @mutable param_agreed[..],
-        @mutable param_conflicted[..],
+        @argument_offsets[..],
+        @argument_watchers[..],
+        @parameter_virtual_registers[..],
+        @mutable parameter_remaining[..],
+        @mutable parameter_agreed[..],
+        @mutable parameter_conflicted[..],
         @mutable base_views[..],
         @mutable worklist[..]
     );
     require_true(base_views[2u64].valid && base_views[2u64].place_id == 7u32);
-    require_true(!base_views[3u64].valid && param_conflicted[1u64]);
+    require_true(!base_views[3u64].valid && parameter_conflicted[1u64]);
     require_true(base_views[4u64].valid && base_views[4u64].place_id == 7u32);
     require_true(base_views[5u64].valid && base_views[5u64].place_id == 7u32);
 
@@ -789,7 +867,7 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     let jump_pred_blocks: [u64; 3] = [0u64, 1u64, 4u64];
     mutable exits: [bool8; 5] = [false, false, true, false, false];
     mutable exit_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |vdl|::mark_exit_jump_blocks_bfs(5u64, @jump_pred_offsets[..], @jump_pred_blocks[..], @mutable exits[..], @mutable exit_worklist[..]);
+    |descriptor_model|::mark_exit_jump_blocks_bfs(5u64, @jump_pred_offsets[..], @jump_pred_blocks[..], @mutable exits[..], @mutable exit_worklist[..]);
     require_true(exits[0u64] && exits[1u64] && exits[2u64]);
     require_true(!exits[3u64] && !exits[4u64]);
 }
@@ -800,20 +878,20 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
 {
     // 1. is_call_free_from_idom fails closed on OOB predecessor block ID or malformed pred range.
     //    B0 -> B1 -> B2 (positive: call-free); B1 has OOB pred 99 (negative: must return false!).
-    let blocks_ok: [|vdl|::BlockEdges; 3] = [
-        |vdl|::BlockEdges {
+    let blocks_ok: [|descriptor_model|::BlockEdges; 3] = [
+        |descriptor_model|::BlockEdges {
             succ_start: 0u64,
             succ_count: 1u64,
             pred_start: 0u64,
             pred_count: 0u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 1u64,
             succ_count: 1u64,
             pred_start: 0u64,
             pred_count: 1u64
         },
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 2u64,
             succ_count: 0u64,
             pred_start: 1u64,
@@ -825,7 +903,7 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
     let has_call_none_on_path: [bool8; 3] = [false, false, false];
     mutable marks: [u32; 3] = [0u32, 0u32, 0u32];
     mutable stack: [u64; 3] = [0u64, 0u64, 0u64];
-    require_true(|vdl|::is_call_free_from_idom(
+    require_true(|descriptor_model|::is_call_free_from_idom(
         @blocks_ok[..],
         @pred_ok[..],
         @has_call_none_on_path[..],
@@ -836,7 +914,7 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
         1u32,
         @mutable stack[..]
     ));
-    require_true(!|vdl|::is_call_free_from_idom(
+    require_true(!|descriptor_model|::is_call_free_from_idom(
         @blocks_ok[..],
         @pred_oob[..],
         @has_call_none_on_path[..],
@@ -849,9 +927,9 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
     ));
 
     // Malformed pred range on intermediate B1 (pred_start=10 > pred_ok.length) must fail closed.
-    let blocks_bad_span: [|vdl|::BlockEdges; 3] = [
+    let blocks_bad_span: [|descriptor_model|::BlockEdges; 3] = [
         blocks_ok[0u64],
-        |vdl|::BlockEdges {
+        |descriptor_model|::BlockEdges {
             succ_start: 1u64,
             succ_count: 1u64,
             pred_start: 10u64,
@@ -859,7 +937,7 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
         },
         blocks_ok[2u64]
     ];
-    require_true(!|vdl|::is_call_free_from_idom(
+    require_true(!|descriptor_model|::is_call_free_from_idom(
         @blocks_bad_span[..],
         @pred_ok[..],
         @has_call_none_on_path[..],
@@ -873,26 +951,26 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
 
     // 2. Sibling aliases sharing a root (access 10 -> root 1, access 20 -> root 1):
     //    Writing access 10 must mark BOTH root 1 and sibling access 20 as written!
-    let aliases: [|hpc|::DescriptorAlias; 2] = [
-        |hpc|::DescriptorAlias { access_place: 10u32, root_place: 1u32 },
-        |hpc|::DescriptorAlias { access_place: 20u32, root_place: 1u32 }
+    let aliases: [|hoist_and_pure_cse|::DescriptorAlias; 2] = [
+        |hoist_and_pure_cse|::DescriptorAlias { access_place: 10u32, root_place: 1u32 },
+        |hoist_and_pure_cse|::DescriptorAlias { access_place: 20u32, root_place: 1u32 }
     ];
     mutable written: [u32; 4] = [10u32, 0u32, 0u32, 0u32];
-    let w_count: u64 = |hpc|::expand_aliased_written_places_sorted(@aliases[..], @mutable written[..], 1u64, false);
+    let w_count: u64 = |hoist_and_pure_cse|::expand_aliased_written_places_sorted(@aliases[..], @mutable written[..], 1u64, false);
     let no_slots: [u32; 1] = [0u32];
     require_true(w_count == 3u64);
-    require_true(!|hpc|::is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
-    require_true(!|hpc|::is_descriptor_function_immutable_sorted(20u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
-    require_true(|hpc|::is_descriptor_function_immutable_sorted(30u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(!|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(!|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(20u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(|hoist_and_pure_cse|::is_descriptor_function_immutable_sorted(30u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
 
     // 3. scan_block_pure_cse honors is_call_barrier even if block_has_call == false,
     //    and refuses to count reuse when destination_register >= substitutions.length.
-    let barrier_insts: [|hpc|::PureCseInst; 3] = [
-        |hpc|::PureCseInst {
+    let barrier_instructions: [|hoist_and_pure_cse|::PureCseInst; 3] = [
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_ADD_I64,
+            expr_kind: |descriptor_model|::EXPR_ADD_I64,
             operand0: 0u32,
             operand1: 1u32,
             operand2: 0u32,
@@ -902,7 +980,7 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
             destination_type_tag: 1u8,
             can_substitute_destination: true
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: true,
             is_ordinary_call: false,
             is_pure_expr: false,
@@ -916,11 +994,11 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
             destination_type_tag: 0u8,
             can_substitute_destination: false
         },
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_ADD_I64,
+            expr_kind: |descriptor_model|::EXPR_ADD_I64,
             operand0: 0u32,
             operand1: 1u32,
             operand2: 0u32,
@@ -931,39 +1009,39 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
             can_substitute_destination: true
         }
     ];
-    mutable dom_e: [|hpc|::PureCseBinding; 4];
-    mutable loc_e: [|hpc|::PureCseBinding; 4];
-    mutable imm_e: [|hpc|::Imm64Binding; 4];
-    mutable fp_e: [|hpc|::CrossCallFpBinding; 4];
+    mutable dom_e: [|hoist_and_pure_cse|::PureCseBinding; 4];
+    mutable location_e: [|hoist_and_pure_cse|::PureCseBinding; 4];
+    mutable immediate_e: [|hoist_and_pure_cse|::Imm64Binding; 4];
+    mutable fp_e: [|hoist_and_pure_cse|::CrossCallFpBinding; 4];
     mutable ext_e: [u32; 4];
     mutable subs_4: [u32; 4] = [
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION,
-        |hpc|::NO_SUBSTITUTION
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION,
+        |hoist_and_pure_cse|::NO_SUBSTITUTION
     ];
-    let res_barrier: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
-        @barrier_insts[..],
+    let res_barrier: |hoist_and_pure_cse|::PureCseBlockResult = |hoist_and_pure_cse|::scan_block_pure_cse(
+        @barrier_instructions[..],
         false,
         0u64,
         @mutable dom_e[..],
         0u64,
-        @mutable loc_e[..],
-        @mutable imm_e[..],
+        @mutable location_e[..],
+        @mutable immediate_e[..],
         @mutable fp_e[..],
         @mutable ext_e[..],
         @mutable subs_4[..]
     );
-    require_true(res_barrier.reused_count == 0u64 && subs_4[3u64] == |hpc|::NO_SUBSTITUTION);
+    require_true(res_barrier.reused_count == 0u64 && subs_4[3u64] == |hoist_and_pure_cse|::NO_SUBSTITUTION);
 
     // OOB destination_register (>= substitutions.length) must not increment reused_count.
-    let oob_dest_insts: [|hpc|::PureCseInst; 2] = [
-        barrier_insts[0u64],
-        |hpc|::PureCseInst {
+    let oob_destination_instructions: [|hoist_and_pure_cse|::PureCseInst; 2] = [
+        barrier_instructions[0u64],
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_ADD_I64,
+            expr_kind: |descriptor_model|::EXPR_ADD_I64,
             operand0: 0u32,
             operand1: 1u32,
             operand2: 0u32,
@@ -974,19 +1052,19 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
             can_substitute_destination: true
         }
     ];
-    let res_oob_dest: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
-        @oob_dest_insts[..],
+    let out_of_bounds_destination_scan: |hoist_and_pure_cse|::PureCseBlockResult = |hoist_and_pure_cse|::scan_block_pure_cse(
+        @oob_destination_instructions[..],
         false,
         0u64,
         @mutable dom_e[..],
         0u64,
-        @mutable loc_e[..],
-        @mutable imm_e[..],
+        @mutable location_e[..],
+        @mutable immediate_e[..],
         @mutable fp_e[..],
         @mutable ext_e[..],
         @mutable subs_4[..]
     );
-    require_true(res_oob_dest.reused_count == 0u64);
+    require_true(out_of_bounds_destination_scan.reused_count == 0u64);
 }
 
 // Mirrors Rust #19125 (`register_usage_counts_entry_defs_and_spill_address_uses`):
@@ -1002,43 +1080,43 @@ public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_address
     // v3: SpillAddress referencing v2 -> uses >= 1.
     // v4: pure edge parameter (0 entry defs, 0 inst defs, 1 edge def) -> SSA AND edge-only.
     // v5: entry_fixed_view + 1 edge def (defs == 2, edge_defs == 1) -> NOT SSA, NOT edge-only.
-    let vregs: [|vdl|::VdlVregMeta; 6] = [
-        |vdl|::VdlVregMeta {
+    let virtual_registers: [|descriptor_model|::VdlVregMeta; 6] = [
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 0u32,
             is_entry_defined: true,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |vdl|::VdlVregMeta {
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 1u32,
             is_entry_defined: true,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |vdl|::VdlVregMeta {
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 2u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |vdl|::VdlVregMeta {
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 3u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: true,
             spill_target_vreg: 2u32
         },
-        |vdl|::VdlVregMeta {
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 4u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |vdl|::VdlVregMeta {
+        |descriptor_model|::VdlVregMeta {
             vreg_id: 5u32,
             is_entry_defined: false,
             has_entry_fixed_view: true,
@@ -1046,77 +1124,101 @@ public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_address
             spill_target_vreg: 0u32
         }
     ];
-    let inst_ops: [|vdl|::VdlOperandRecord; 4] = [
-        |vdl|::VdlOperandRecord {
+    let instruction_operands: [|descriptor_model|::VdlOperandRecord; 4] = [
+        |descriptor_model|::VdlOperandRecord {
             vreg_id: 0u32,
-            access: |vdl|::VDL_ACCESS_USE,
+            access: |descriptor_model|::VDL_ACCESS_USE,
             is_fixed: false,
             is_tied: false
         },
-        |vdl|::VdlOperandRecord {
+        |descriptor_model|::VdlOperandRecord {
             vreg_id: 1u32,
-            access: |vdl|::VDL_ACCESS_DEF,
+            access: |descriptor_model|::VDL_ACCESS_DEF,
             is_fixed: false,
             is_tied: false
         },
-        |vdl|::VdlOperandRecord {
+        |descriptor_model|::VdlOperandRecord {
             vreg_id: 0u32,
-            access: |vdl|::VDL_ACCESS_USE,
+            access: |descriptor_model|::VDL_ACCESS_USE,
             is_fixed: false,
             is_tied: false
         },
-        |vdl|::VdlOperandRecord {
+        |descriptor_model|::VdlOperandRecord {
             vreg_id: 2u32,
-            access: |vdl|::VDL_ACCESS_DEF,
+            access: |descriptor_model|::VDL_ACCESS_DEF,
             is_fixed: false,
             is_tied: false
         }
     ];
-    let term_ops: [|vdl|::VdlOperandRecord; 0] = [];
-    let edges: [|vdl|::VdlEdgeRegister; 2] = [
-        |vdl|::VdlEdgeRegister { vreg_id: 4u32, is_parameter_def: true },
-        |vdl|::VdlEdgeRegister { vreg_id: 5u32, is_parameter_def: true }
+    let term_operands: [|descriptor_model|::VdlOperandRecord; 0] = [];
+    let edges: [|descriptor_model|::VdlEdgeRegister; 2] = [
+        |descriptor_model|::VdlEdgeRegister { vreg_id: 4u32, is_parameter_def: true },
+        |descriptor_model|::VdlEdgeRegister { vreg_id: 5u32, is_parameter_def: true }
     ];
-    mutable defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    mutable inst_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    mutable edge_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable definitions: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable instruction_definitions: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable edge_definitions: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
     mutable uses: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    mutable use_def: [bool8; 6] = [true, true, true, true, true, true];
+    mutable use_definition: [bool8; 6] = [true, true, true, true, true, true];
     mutable tied_use: [bool8; 6] = [true, true, true, true, true, true];
-    mutable fixed_op: [bool8; 6] = [true, true, true, true, true, true];
+    mutable fixed_operation: [bool8; 6] = [true, true, true, true, true, true];
 
-    |vdl|::vdl_collect_register_usage(
-        @vregs[..],
-        @inst_ops[..],
-        @term_ops[..],
+    |descriptor_model|::vdl_collect_register_usage(
+        @virtual_registers[..],
+        @instruction_operands[..],
+        @term_operands[..],
         @edges[..],
-        @mutable defs[..],
-        @mutable inst_defs[..],
-        @mutable edge_defs[..],
+        @mutable definitions[..],
+        @mutable instruction_definitions[..],
+        @mutable edge_definitions[..],
         @mutable uses[..],
-        @mutable use_def[..],
+        @mutable use_definition[..],
         @mutable tied_use[..],
-        @mutable fixed_op[..]
+        @mutable fixed_operation[..]
     );
 
     // v0: pure EntryParameter -> SSA, NOT edge-only parameter.
-    require_true(|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 0u32));
-    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 0u32));
+    require_true(|descriptor_model|::vdl_is_ssa_value(@definitions[..], @use_definition[..], 0u32));
+    require_true(!|descriptor_model|::vdl_is_edge_only_parameter(
+        @definitions[..],
+        @instruction_definitions[..],
+        @edge_definitions[..],
+        @use_definition[..],
+        0u32
+    ));
     // v1: EntryParameter + 1 instruction Def -> NOT SSA.
-    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 1u32));
+    require_true(!|descriptor_model|::vdl_is_ssa_value(@definitions[..], @use_definition[..], 1u32));
     // v2 & v3: SpillAddress target and address both have uses >= 1.
-    require_true(|vdl|::vdl_uses_of(@uses[..], 2u32) == 1u32);
-    require_true(|vdl|::vdl_uses_of(@uses[..], 3u32) == 1u32);
+    require_true(|descriptor_model|::vdl_uses_of(@uses[..], 2u32) == 1u32);
+    require_true(|descriptor_model|::vdl_uses_of(@uses[..], 3u32) == 1u32);
     // v4: pure edge parameter -> SSA AND edge-only parameter.
-    require_true(|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 4u32));
-    require_true(|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 4u32));
+    require_true(|descriptor_model|::vdl_is_ssa_value(@definitions[..], @use_definition[..], 4u32));
+    require_true(|descriptor_model|::vdl_is_edge_only_parameter(
+        @definitions[..],
+        @instruction_definitions[..],
+        @edge_definitions[..],
+        @use_definition[..],
+        4u32
+    ));
     // v5: entry_fixed_view + edge def -> NOT SSA, NOT edge-only parameter.
-    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 5u32));
-    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 5u32));
+    require_true(!|descriptor_model|::vdl_is_ssa_value(@definitions[..], @use_definition[..], 5u32));
+    require_true(!|descriptor_model|::vdl_is_edge_only_parameter(
+        @definitions[..],
+        @instruction_definitions[..],
+        @edge_definitions[..],
+        @use_definition[..],
+        5u32
+    ));
     // Out-of-bounds fails closed.
-    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 6u32));
-    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 6u32));
-    require_true(|vdl|::vdl_uses_of(@uses[..], 6u32) == 1u32);
+    require_true(!|descriptor_model|::vdl_is_ssa_value(@definitions[..], @use_definition[..], 6u32));
+    require_true(!|descriptor_model|::vdl_is_edge_only_parameter(
+        @definitions[..],
+        @instruction_definitions[..],
+        @edge_definitions[..],
+        @use_definition[..],
+        6u32
+    ));
+    require_true(|descriptor_model|::vdl_uses_of(@uses[..], 6u32) == 1u32);
 }
 
 public machine test_wired_all_view_descriptor_loads_entrypoints()
@@ -1126,11 +1228,11 @@ public machine test_wired_all_view_descriptor_loads_entrypoints()
     require_true(|entry|::view_descriptor_loads_popcount_u64(11u64) == 3u64);
     let no_u32: [u32; 0] = [];
     require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
-    require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|vdl|::ARCH_AARCH64, 0u8, true) == 8u64);
+    require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|descriptor_model|::ARCH_AARCH64, 0u8, true) == 8u64);
 }
 
 machine fill_40_float_candidates(
-    candidates: @mutable [|fch|::FloatConstCandidate],
+    candidates: @mutable [|float_constant_hoist|::FloatConstCandidate],
     index: u64
 )
     requires candidates.length == 40u64 && index <= 40u64
@@ -1148,7 +1250,7 @@ machine fill_40_float_candidates(
                         false -> 2u32
                     }
             };
-            candidates[index] = |fch|::FloatConstCandidate {
+            candidates[index] = |float_constant_hoist|::FloatConstCandidate {
                 block_index: index as u32,
                 has_materialize_i64: true,
                 conv_pos: 0u32,
@@ -1170,10 +1272,10 @@ public machine test_select_hoisted_float_constants_beyond_32()
     // 40 candidates (exceeding the old 32-candidate cap) across 5 distinct constant keys:
     // keys 1000 (8 candidates, use_count 10) and 1001 (8 candidates, use_count 8) win budget=2:
     // 2 HOIST + 14 REUSE = 16 actions total.
-    mutable candidates: [|fch|::FloatConstCandidate; 40];
+    mutable candidates: [|float_constant_hoist|::FloatConstCandidate; 40];
     fill_40_float_candidates(@mutable candidates[..], 0u64);
     mutable order_scratch: [u64; 40];
-    mutable actions: [|fch|::FloatHoistAction; 40];
+    mutable actions: [|float_constant_hoist|::FloatHoistAction; 40];
     let count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
         @candidates[..],
         2u64,
@@ -1181,10 +1283,10 @@ public machine test_select_hoisted_float_constants_beyond_32()
         @mutable actions[..]
     );
     require_true(count == 16u64);
-    require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 0u64);
-    require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].reuse_register == 100u32);
-    require_true(actions[8u64].action_kind == |fch|::ACTION_HOIST && actions[8u64].candidate_index == 1u64);
-    require_true(actions[9u64].action_kind == |fch|::ACTION_REUSE && actions[9u64].reuse_register == 101u32);
+    require_true(actions[0u64].action_kind == |float_constant_hoist|::ACTION_HOIST && actions[0u64].candidate_index == 0u64);
+    require_true(actions[1u64].action_kind == |float_constant_hoist|::ACTION_REUSE && actions[1u64].reuse_register == 100u32);
+    require_true(actions[8u64].action_kind == |float_constant_hoist|::ACTION_HOIST && actions[8u64].candidate_index == 1u64);
+    require_true(actions[9u64].action_kind == |float_constant_hoist|::ACTION_REUSE && actions[9u64].reuse_register == 101u32);
 
     // Negative twin: zero budget hoists or reuses nothing.
     let zero_count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
@@ -1197,10 +1299,10 @@ public machine test_select_hoisted_float_constants_beyond_32()
 }
 
 machine fill_264_loop_blocks(
-    blocks: @mutable [|vdl|::BlockEdges],
+    blocks: @mutable [|descriptor_model|::BlockEdges],
     succ_pool: @mutable [u64],
     in_loop: @mutable [bool8],
-    loop_blocks: @mutable [|fch|::LoopBlockLivenessInfo],
+    loop_blocks: @mutable [|float_constant_hoist|::LoopBlockLivenessInfo],
     index: u64
 )
     requires
@@ -1210,27 +1312,27 @@ machine fill_264_loop_blocks(
     match index < 264u64 {
         false -> {},
         true -> {
-            let next_blk: u64 = match index + 1u64 < 264u64 {
+            let next_block: u64 = match index + 1u64 < 264u64 {
                 true -> index + 1u64,
                 false -> 0u64
             };
-            blocks[index] = |vdl|::BlockEdges {
+            blocks[index] = |descriptor_model|::BlockEdges {
                 succ_start: index,
                 succ_count: 1u64,
                 pred_start: 0u64,
                 pred_count: 0u64
             };
-            succ_pool[index] = next_blk;
+            succ_pool[index] = next_block;
             in_loop[index] = true;
             let use_mask: u64 = match index == 263u64 {
                 true -> 2u64,
                 false -> 0u64
             };
-            let inst_cnt: u32 = match index == 0u64 {
+            let instruction_count: u32 = match index == 0u64 {
                 true -> 1u32,
                 false -> 0u32
             };
-            loop_blocks[index] = |fch|::LoopBlockLivenessInfo {
+            loop_blocks[index] = |float_constant_hoist|::LoopBlockLivenessInfo {
                 block_index: index,
                 block_param_mask: 0u64,
                 block_use_mask: use_mask,
@@ -1238,7 +1340,7 @@ machine fill_264_loop_blocks(
                 edge_arg_mask: 0u64,
                 term_use_mask: 0u64,
                 inst_start: 0u32,
-                inst_count: inst_cnt
+                inst_count: instruction_count
             };
             fill_264_loop_blocks(blocks, succ_pool, in_loop, loop_blocks, index + 1u64)
         }
@@ -1251,49 +1353,49 @@ public machine test_compute_loop_fp_liveness_beyond_256()
 {
     // 264-block loop cycle (exceeding old 256-block cap): B263 uses FP reg 1 (bit 1),
     // which must propagate backward through all 263 predecessors across the call in B0.
-    mutable blocks: [|vdl|::BlockEdges; 264];
+    mutable blocks: [|descriptor_model|::BlockEdges; 264];
     mutable succ_pool: [u64; 264];
     mutable in_loop: [bool8; 264];
-    mutable loop_blocks: [|fch|::LoopBlockLivenessInfo; 264];
+    mutable loop_blocks: [|float_constant_hoist|::LoopBlockLivenessInfo; 264];
     fill_264_loop_blocks(@mutable blocks[..], @mutable succ_pool[..], @mutable in_loop[..], @mutable loop_blocks[..], 0u64);
-    let fp_insts: [|fch|::LoopFpInst; 1] = [|fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 }];
-    mutable param_mask_by_block: [u64; 264];
+    let fp_insts: [|float_constant_hoist|::LoopFpInst; 1] = [|float_constant_hoist|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 }];
+    mutable parameter_mask_by_block: [u64; 264];
     mutable live_in: [u64; 264];
-    mutable live_out: [u64; 264];
+    mutable live_output: [u64; 264];
 
-    let peaks: |fch|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
+    let peaks: |float_constant_hoist|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @loop_blocks[..],
         @fp_insts[..],
-        @mutable param_mask_by_block[..],
+        @mutable parameter_mask_by_block[..],
         @mutable live_in[..],
-        @mutable live_out[..]
+        @mutable live_output[..]
     );
-    require_true(live_in[0u64] == 2u64 && live_out[0u64] == 2u64);
+    require_true(live_in[0u64] == 2u64 && live_output[0u64] == 2u64);
     require_true(peaks.peak_live_across_call == 1u64 && peaks.peak_live_fp == 1u64);
 
     // Negative twin: marking bit 1 as a block parameter of B1 blocks propagation into B0.
     loop_blocks[1u64].block_param_mask = 2u64;
-    let masked: |fch|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
+    let masked: |float_constant_hoist|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @loop_blocks[..],
         @fp_insts[..],
-        @mutable param_mask_by_block[..],
+        @mutable parameter_mask_by_block[..],
         @mutable live_in[..],
-        @mutable live_out[..]
+        @mutable live_output[..]
     );
-    require_true(live_out[0u64] == 0u64 && masked.peak_live_across_call == 0u64);
+    require_true(live_output[0u64] == 0u64 && masked.peak_live_across_call == 0u64);
 }
 
 machine fill_48_float_candidates(
-    out: @mutable [|fch|::FloatConstCandidate],
+    output: @mutable [|float_constant_hoist|::FloatConstCandidate],
     index: u64
 )
-    requires out.length == 48u64 && index <= 48u64
+    requires output.length == 48u64 && index <= 48u64
     terminates by 48u64 - index
 {
     match index < 48u64 {
@@ -1304,7 +1406,7 @@ machine fill_48_float_candidates(
             let key_bits: u64 = (index % 8u64) + 100u64;
             let has_mat: bool8 = index >= 24u64;
             let uses: u32 = ((index % 12u64) + 1u64) as u32;
-            out[index] = |fch|::FloatConstCandidate {
+            output[index] = |float_constant_hoist|::FloatConstCandidate {
                 has_materialize_i64: has_mat,
                 use_count: uses,
                 block_index: ((47u64 - index) / 4u64) as u32,
@@ -1314,32 +1416,35 @@ machine fill_48_float_candidates(
                 class_and_type_tag: 0u32,
                 dest_register: (index + 10u64) as u32
             };
-            fill_48_float_candidates(out, index + 1u64)
+            fill_48_float_candidates(output, index + 1u64)
         }
     };
 }
 
 machine action_order_ok(
-    cands: @[|fch|::FloatConstCandidate],
-    actions: @[|fch|::FloatHoistAction],
+    cands: @[|float_constant_hoist|::FloatConstCandidate],
+    actions: @[|float_constant_hoist|::FloatHoistAction],
     index: u64
 ) -> bool8
     requires index < actions.length
 {
-    let cur_idx: u64 = actions[index].candidate_index;
-    let outcome: bool8 = match cur_idx < cands.length {
+    let current_index: u64 = actions[index].candidate_index;
+    let outcome: bool8 = match current_index < cands.length {
         false -> false,
         true ->
             match index == 0u64 {
                 true -> true,
                 false -> {
-                    let prev_idx: u64 = actions[index - 1u64].candidate_index;
-                    match prev_idx < cands.length {
+                    let previous_index: u64 = actions[index - 1u64].candidate_index;
+                    match previous_index < cands.length {
                         false -> false,
                         true -> {
-                            let prev_c: |fch|::FloatConstCandidate = cands[prev_idx];
-                            let cur_c: |fch|::FloatConstCandidate = cands[cur_idx];
-                            !|fch|::candidate_has_higher_priority(cur_c, prev_c) && (|fch|::candidate_has_higher_priority(prev_c, cur_c) || prev_idx < cur_idx)
+                            let previous_c: |float_constant_hoist|::FloatConstCandidate = cands[previous_index];
+                            let current_c: |float_constant_hoist|::FloatConstCandidate = cands[current_index];
+                            !|float_constant_hoist|::candidate_has_higher_priority(current_c, previous_c) && (|float_constant_hoist|::candidate_has_higher_priority(
+                                previous_c,
+                                current_c
+                            ) || previous_index < current_index)
                         }
                     }
                 }
@@ -1349,46 +1454,54 @@ machine action_order_ok(
 }
 
 machine verify_hoist_actions_invariants(
-    cands: @[|fch|::FloatConstCandidate],
-    actions: @[|fch|::FloatHoistAction],
+    cands: @[|float_constant_hoist|::FloatConstCandidate],
+    actions: @[|float_constant_hoist|::FloatHoistAction],
     count: u64,
-    hoisted_cands: @mutable [u64],
+    hoisted_candidates: @mutable [u64],
     hoist_count: u64,
     reuse_count: u64,
     index: u64
 ) -> bool8
     requires count <= actions.length && index <= count
-    requires hoist_count <= hoisted_cands.length
+    requires hoist_count <= hoisted_candidates.length
     requires hoist_count <= index && reuse_count <= index
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> hoist_count == 4u64 && reuse_count == 20u64,
         true -> {
-            let act: |fch|::FloatHoistAction = actions[index];
+            let act: |float_constant_hoist|::FloatHoistAction = actions[index];
             match act.candidate_index < cands.length && action_order_ok(cands, actions, index) {
                 false -> false,
                 true -> {
-                    let cur_c: |fch|::FloatConstCandidate = cands[act.candidate_index];
-                    let prev_hoist: u64 = find_hoisted_key(cands, @hoisted_cands[..], hoist_count, cur_c, 0u64);
-                    match act.action_kind == |fch|::ACTION_HOIST {
+                    let current_c: |float_constant_hoist|::FloatConstCandidate = cands[act.candidate_index];
+                    let previous_hoist: u64 = find_hoisted_key(cands, @hoisted_candidates[..], hoist_count, current_c, 0u64);
+                    match act.action_kind == |float_constant_hoist|::ACTION_HOIST {
                         true ->
-                            match prev_hoist == hoist_count && act.reuse_register == 0u32 && hoist_count < hoisted_cands.length {
+                            match previous_hoist == hoist_count && act.reuse_register == 0u32 && hoist_count < hoisted_candidates.length {
                                 false -> false,
                                 true -> {
-                                    hoisted_cands[hoist_count] = act.candidate_index;
-                                    verify_hoist_actions_invariants(cands, actions, count, hoisted_cands, hoist_count + 1u64, reuse_count, index + 1u64)
+                                    hoisted_candidates[hoist_count] = act.candidate_index;
+                                    verify_hoist_actions_invariants(cands, actions, count, hoisted_candidates, hoist_count + 1u64, reuse_count, index + 1u64)
                                 }
                             },
                         false ->
-                            match act.action_kind == |fch|::ACTION_REUSE && prev_hoist < hoist_count {
+                            match act.action_kind == |float_constant_hoist|::ACTION_REUSE && previous_hoist < hoist_count {
                                 false -> false,
                                 true -> {
-                                    let h_idx: u64 = hoisted_cands[prev_hoist];
+                                    let h_idx: u64 = hoisted_candidates[previous_hoist];
                                     match h_idx < cands.length && act.reuse_register == cands[h_idx].dest_register {
                                         false -> false,
                                         true ->
-                                            verify_hoist_actions_invariants(cands, actions, count, hoisted_cands, hoist_count, reuse_count + 1u64, index + 1u64)
+                                            verify_hoist_actions_invariants(
+                                                cands,
+                                                actions,
+                                                count,
+                                                hoisted_candidates,
+                                                hoist_count,
+                                                reuse_count + 1u64,
+                                                index + 1u64
+                                            )
                                     }
                                 }
                             }
@@ -1400,10 +1513,10 @@ machine verify_hoist_actions_invariants(
     outcome
 
     machine find_hoisted_key(
-        cands: @[|fch|::FloatConstCandidate],
+        cands: @[|float_constant_hoist|::FloatConstCandidate],
         hoisted: @[u64],
         hoist_count: u64,
-        cand: |fch|::FloatConstCandidate,
+        candidate: |float_constant_hoist|::FloatConstCandidate,
         position: u64
     ) -> u64
         requires hoist_count <= hoisted.length && position <= hoist_count
@@ -1415,12 +1528,12 @@ machine verify_hoist_actions_invariants(
             true -> {
                 let h_idx: u64 = hoisted[position];
                 match h_idx < cands.length {
-                    false -> find_hoisted_key(cands, hoisted, hoist_count, cand, position + 1u64),
+                    false -> find_hoisted_key(cands, hoisted, hoist_count, candidate, position + 1u64),
                     true -> {
-                        let hc: |fch|::FloatConstCandidate = cands[h_idx];
-                        match hc.format_tag == cand.format_tag && hc.bits == cand.bits && hc.class_and_type_tag == cand.class_and_type_tag {
+                        let hc: |float_constant_hoist|::FloatConstCandidate = cands[h_idx];
+                        match hc.format_tag == candidate.format_tag && hc.bits == candidate.bits && hc.class_and_type_tag == candidate.class_and_type_tag {
                             true -> position,
-                            false -> find_hoisted_key(cands, hoisted, hoist_count, cand, position + 1u64)
+                            false -> find_hoisted_key(cands, hoisted, hoist_count, candidate, position + 1u64)
                         }
                     }
                 }
@@ -1434,11 +1547,11 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     satisfies ViewDescriptorLoadsTests::run
     crashes? Trap
 {
-    mutable cands: [|fch|::FloatConstCandidate; 48];
+    mutable cands: [|float_constant_hoist|::FloatConstCandidate; 48];
     fill_48_float_candidates(@mutable cands[..], 0u64);
     mutable order_scratch: [u64; 48];
-    mutable actions_heap: [|fch|::FloatHoistAction; 48];
-    mutable hoisted_cands: [u64; 4];
+    mutable actions_heap: [|float_constant_hoist|::FloatHoistAction; 48];
+    mutable hoisted_candidates: [u64; 4];
 
     // 1. Heapsort-backed selector on 48 unsorted candidates (> 32 cap) hoists 4 keys and reuses 20 duplicates in priority order.
     let n_heap: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
@@ -1449,7 +1562,7 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     );
     // 4 hoisted keys out of 8 distinct keys, each key appears 6 times -> 24 total actions (4 HOIST + 20 REUSE).
     require_true(n_heap == 24u64);
-    require_true(verify_hoist_actions_invariants(@cands[..], @actions_heap[..], 24u64, @mutable hoisted_cands[..], 0u64, 0u64, 0u64));
+    require_true(verify_hoist_actions_invariants(@cands[..], @actions_heap[..], 24u64, @mutable hoisted_candidates[..], 0u64, 0u64, 0u64));
 
     // 2. Zero budget hits O(1) early exit cleanly (negative twin).
     let n_zero: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
@@ -1461,8 +1574,8 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     require_true(n_zero == 0u64);
 
     // 3. Already-priority-sorted candidates take the O(N) fast path without sorting.
-    let sorted_cands: [|fch|::FloatConstCandidate; 3] = [
-        |fch|::FloatConstCandidate {
+    let sorted_candidates: [|float_constant_hoist|::FloatConstCandidate; 3] = [
+        |float_constant_hoist|::FloatConstCandidate {
             has_materialize_i64: true,
             use_count: 5u32,
             block_index: 0u32,
@@ -1472,7 +1585,7 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
             class_and_type_tag: 0u32,
             dest_register: 100u32
         },
-        |fch|::FloatConstCandidate {
+        |float_constant_hoist|::FloatConstCandidate {
             has_materialize_i64: true,
             use_count: 3u32,
             block_index: 0u32,
@@ -1482,7 +1595,7 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
             class_and_type_tag: 0u32,
             dest_register: 101u32
         },
-        |fch|::FloatConstCandidate {
+        |float_constant_hoist|::FloatConstCandidate {
             has_materialize_i64: false,
             use_count: 2u32,
             block_index: 1u32,
@@ -1494,13 +1607,13 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
         }
     ];
     let n_sorted: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
-        @sorted_cands[..],
+        @sorted_candidates[..],
         2u64,
         @mutable order_scratch[0u64..3u64],
         @mutable actions_heap[0u64..3u64]
     );
-    require_true(n_sorted == 3u64 && actions_heap[0u64].action_kind == |fch|::ACTION_HOIST && actions_heap[1u64].action_kind == |fch|::ACTION_REUSE
-        && actions_heap[1u64].reuse_register == 100u32 && actions_heap[2u64].action_kind == |fch|::ACTION_HOIST);
+    require_true(n_sorted == 3u64 && actions_heap[0u64].action_kind == |float_constant_hoist|::ACTION_HOIST && actions_heap[1u64].action_kind == |float_constant_hoist|::ACTION_REUSE
+        && actions_heap[1u64].reuse_register == 100u32 && actions_heap[2u64].action_kind == |float_constant_hoist|::ACTION_HOIST);
 }
 
 machine fill_unsorted_written_places_loop(
@@ -1555,10 +1668,10 @@ public machine test_sorted_alias_expansion_heapsort_and_binary_search_immutabili
     fill_unsorted_written_places_loop(@mutable written[..], 40u64, 0u64);
     written[40u64] = 201u32;
 
-    let aliases: [|hpc|::DescriptorAlias; 3] = [
-        |hpc|::DescriptorAlias { access_place: 203u32, root_place: 202u32 },
-        |hpc|::DescriptorAlias { access_place: 202u32, root_place: 200u32 },
-        |hpc|::DescriptorAlias { access_place: 201u32, root_place: 200u32 }
+    let aliases: [|hoist_and_pure_cse|::DescriptorAlias; 3] = [
+        |hoist_and_pure_cse|::DescriptorAlias { access_place: 203u32, root_place: 202u32 },
+        |hoist_and_pure_cse|::DescriptorAlias { access_place: 202u32, root_place: 200u32 },
+        |hoist_and_pure_cse|::DescriptorAlias { access_place: 201u32, root_place: 200u32 }
     ];
     let final_count: u64 = |entry|::view_descriptor_loads_expand_aliased_written_places_sorted(@aliases[..], @mutable written[..], 41u64, false);
     // 32 unique even places (2..64) + 4 transitive alias places (200, 201, 202, 203) = 36.
@@ -1684,56 +1797,56 @@ public machine test_sorted_alias_expansion_heapsort_and_binary_search_immutabili
 machine fill_300_vreg_copy_chain_csr(
     copy_offsets: @mutable [u64],
     copy_targets: @mutable [u64],
-    vreg_index: u64
+    virtual_register_index: u64
 )
-    requires copy_offsets.length == 301u64 && copy_targets.length == 296u64 && vreg_index <= 300u64
-    terminates by 300u64 - vreg_index
+    requires copy_offsets.length == 301u64 && copy_targets.length == 296u64 && virtual_register_index <= 300u64
+    terminates by 300u64 - virtual_register_index
 {
-    match vreg_index < 300u64 {
+    match virtual_register_index < 300u64 {
         false -> {
             copy_offsets[300u64] = 296u64;
         },
         true -> {
-            match vreg_index < 296u64 {
+            match virtual_register_index < 296u64 {
                 true -> {
-                    copy_offsets[vreg_index] = vreg_index;
-                    copy_targets[vreg_index] = vreg_index + 1u64;
+                    copy_offsets[virtual_register_index] = virtual_register_index;
+                    copy_targets[virtual_register_index] = virtual_register_index + 1u64;
                 },
                 false -> {
-                    copy_offsets[vreg_index] = 296u64;
+                    copy_offsets[virtual_register_index] = 296u64;
                 }
             };
-            fill_300_vreg_copy_chain_csr(copy_offsets, copy_targets, vreg_index + 1u64)
+            fill_300_vreg_copy_chain_csr(copy_offsets, copy_targets, virtual_register_index + 1u64)
         }
     };
 }
 
 machine fill_300_arg_watchers_csr(
-    arg_offsets: @mutable [u64],
-    vreg_index: u64
+    argument_offsets: @mutable [u64],
+    virtual_register_index: u64
 )
-    requires arg_offsets.length == 301u64 && vreg_index <= 300u64
-    terminates by 300u64 - vreg_index
+    requires argument_offsets.length == 301u64 && virtual_register_index <= 300u64
+    terminates by 300u64 - virtual_register_index
 {
     // Watchers: v0 -> [p0] (0..1), v296 -> [p0, p1] (1..3), v297 -> [p1] (3..4).
-    match vreg_index < 300u64 {
+    match virtual_register_index < 300u64 {
         false -> {
-            arg_offsets[300u64] = 4u64;
+            argument_offsets[300u64] = 4u64;
         },
         true -> {
-            arg_offsets[vreg_index] = match vreg_index == 0u64 {
+            argument_offsets[virtual_register_index] = match virtual_register_index == 0u64 {
                 true -> 0u64,
                 false ->
-                    match vreg_index <= 296u64 {
+                    match virtual_register_index <= 296u64 {
                         true -> 1u64,
                         false ->
-                            match vreg_index == 297u64 {
+                            match virtual_register_index == 297u64 {
                                 true -> 3u64,
                                 false -> 4u64
                             }
                     }
             };
-            fill_300_arg_watchers_csr(arg_offsets, vreg_index + 1u64)
+            fill_300_arg_watchers_csr(argument_offsets, virtual_register_index + 1u64)
         }
     };
 }
@@ -1760,9 +1873,9 @@ machine fill_300_jump_pred_chain_csr(
                 false ->
                     match block_index <= 298u64 {
                         true -> {
-                            let edge_idx: u64 = block_index - 1u64;
-                            jump_pred_offsets[block_index] = edge_idx;
-                            jump_pred_blocks[edge_idx] = edge_idx;
+                            let edge_index: u64 = block_index - 1u64;
+                            jump_pred_offsets[block_index] = edge_index;
+                            jump_pred_blocks[edge_index] = edge_index;
                         },
                         false -> {
                             jump_pred_offsets[block_index] = 298u64;
@@ -1783,21 +1896,21 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
     mutable copy_targets: [u64; 296];
     fill_300_vreg_copy_chain_csr(@mutable copy_offsets[..], @mutable copy_targets[..], 0u64);
 
-    mutable arg_offsets: [u64; 301];
-    fill_300_arg_watchers_csr(@mutable arg_offsets[..], 0u64);
-    let arg_watchers: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
-    let param_vregs: [u64; 2] = [298u64, 299u64];
-    mutable param_remaining: [u64; 2] = [2u64, 2u64];
-    mutable param_agreed: [|vdl|::BaseViewEntry; 2];
-    mutable param_conflicted: [bool8; 2];
-    mutable base_views: [|vdl|::BaseViewEntry; 300];
-    base_views[0u64] = |vdl|::BaseViewEntry {
+    mutable argument_offsets: [u64; 301];
+    fill_300_arg_watchers_csr(@mutable argument_offsets[..], 0u64);
+    let argument_watchers: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let parameter_virtual_registers: [u64; 2] = [298u64, 299u64];
+    mutable parameter_remaining: [u64; 2] = [2u64, 2u64];
+    mutable parameter_agreed: [|descriptor_model|::BaseViewEntry; 2];
+    mutable parameter_conflicted: [bool8; 2];
+    mutable base_views: [|descriptor_model|::BaseViewEntry; 300];
+    base_views[0u64] = |descriptor_model|::BaseViewEntry {
         valid: true,
         place_id: 42u32,
         has_local_slot: true,
         local_slot: 3u32
     };
-    base_views[297u64] = |vdl|::BaseViewEntry {
+    base_views[297u64] = |descriptor_model|::BaseViewEntry {
         valid: true,
         place_id: 99u32,
         has_local_slot: true,
@@ -1810,21 +1923,21 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
         2u64,
         @copy_offsets[..],
         @copy_targets[..],
-        @arg_offsets[..],
-        @arg_watchers[..],
-        @param_vregs[..],
-        @mutable param_remaining[..],
-        @mutable param_agreed[..],
-        @mutable param_conflicted[..],
+        @argument_offsets[..],
+        @argument_watchers[..],
+        @parameter_virtual_registers[..],
+        @mutable parameter_remaining[..],
+        @mutable parameter_agreed[..],
+        @mutable parameter_conflicted[..],
         @mutable base_views[..],
         @mutable worklist[..]
     );
     // Positive twin: copy chain reaches v296 and agreeing param p0 resolves v298 to place 42.
     require_true(base_views[150u64].valid && base_views[150u64].place_id == 42u32);
     require_true(base_views[296u64].valid && base_views[296u64].place_id == 42u32);
-    require_true(base_views[298u64].valid && base_views[298u64].place_id == 42u32 && !param_conflicted[0u64]);
+    require_true(base_views[298u64].valid && base_views[298u64].place_id == 42u32 && !parameter_conflicted[0u64]);
     // Negative twin: conflicting param p1 (place 42 vs place 99) leaves v299 unresolved.
-    require_true(!base_views[299u64].valid && param_conflicted[1u64]);
+    require_true(!base_views[299u64].valid && parameter_conflicted[1u64]);
 
     // 2. 300-block reverse-jump exit BFS (> legacy 256 cap).
     mutable jump_pred_offsets: [u64; 301];
@@ -1851,17 +1964,17 @@ public machine test_edge_transported_registers_excluded_from_pure_cse()
     crashes? Trap
 {
     mutable edge_marks: [bool8; 8];
-    let pairs: [|hpc|::EdgeTransportRegPair; 1] = [|hpc|::EdgeTransportRegPair { argument_register: 1u32, parameter_register: 2u32 }];
-    |hpc|::fill_edge_transported_registers(@pairs[..], @mutable edge_marks[..]);
+    let pairs: [|hoist_and_pure_cse|::EdgeTransportRegPair; 1] = [|hoist_and_pure_cse|::EdgeTransportRegPair { argument_register: 1u32, parameter_register: 2u32 }];
+    |hoist_and_pure_cse|::fill_edge_transported_registers(@pairs[..], @mutable edge_marks[..]);
     require_true(edge_marks[1u64] && edge_marks[2u64] && !edge_marks[3u64]);
 
-    let insts: [|hpc|::PureCseInst; 3] = [
+    let instructions: [|hoist_and_pure_cse|::PureCseInst; 3] = [
         // r1 (edge arg) defines MaterializeI64 42 -> must NOT populate dom_exprs.
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_I64,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -1872,11 +1985,11 @@ public machine test_edge_transported_registers_excluded_from_pure_cse()
             can_substitute_destination: true
         },
         // r3 (non-edge) defines MaterializeI64 42 -> must NOT reuse r1, records r3.
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_I64,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -1887,11 +2000,11 @@ public machine test_edge_transported_registers_excluded_from_pure_cse()
             can_substitute_destination: true
         },
         // r4 defines MaterializeI64 42 -> reuses r3.
-        |hpc|::PureCseInst {
+        |hoist_and_pure_cse|::PureCseInst {
             is_call_barrier: false,
             is_ordinary_call: false,
             is_pure_expr: true,
-            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            expr_kind: |descriptor_model|::EXPR_MATERIALIZE_I64,
             operand0: 0u32,
             operand1: 0u32,
             operand2: 0u32,
@@ -1902,42 +2015,42 @@ public machine test_edge_transported_registers_excluded_from_pure_cse()
             can_substitute_destination: true
         }
     ];
-    mutable dom_exprs: [|hpc|::PureCseBinding; 4];
-    mutable local_exprs: [|hpc|::PureCseBinding; 4];
-    mutable imm64_of_vreg: [|hpc|::Imm64Binding; 4];
-    mutable cross_call_fp: [|hpc|::CrossCallFpBinding; 4];
+    mutable dom_expressions: [|hoist_and_pure_cse|::PureCseBinding; 4];
+    mutable local_expressions: [|hoist_and_pure_cse|::PureCseBinding; 4];
+    mutable imm64_of_virtual_register: [|hoist_and_pure_cse|::Imm64Binding; 4];
+    mutable cross_call_fp: [|hoist_and_pure_cse|::CrossCallFpBinding; 4];
     mutable ext_fp: [u32; 4];
     mutable subs: [u32; 8];
     init_subs(@mutable subs[..], 0u64);
-    let res: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse_with_edge_transport(
-        @insts[..],
+    let pure_cse_block_result: |hoist_and_pure_cse|::PureCseBlockResult = |hoist_and_pure_cse|::scan_block_pure_cse_with_edge_transport(
+        @instructions[..],
         false,
         0u64,
         @edge_marks[..],
-        @mutable dom_exprs[..],
+        @mutable dom_expressions[..],
         0u64,
-        @mutable local_exprs[..],
-        @mutable imm64_of_vreg[..],
+        @mutable local_expressions[..],
+        @mutable imm64_of_virtual_register[..],
         @mutable cross_call_fp[..],
         @mutable ext_fp[..],
         @mutable subs[..]
     );
-    require_true(res.reused_count == 1u64 && res.dom_expr_count == 0u64);
-    require_true(local_exprs[0u64].register_id == 3u32);
+    require_true(pure_cse_block_result.reused_count == 1u64 && pure_cse_block_result.dom_expr_count == 0u64);
+    require_true(local_expressions[0u64].register_id == 3u32);
     require_true(subs[3u64] == 3u32 && subs[4u64] == 3u32);
 
     machine init_subs(
-        s: @mutable [u32],
-        idx: u64
+        substitutions: @mutable [u32],
+        index: u64
     )
-        requires idx <= s.length && s.length <= 4294967295u64
-        terminates by s.length - idx
+        requires index <= substitutions.length && substitutions.length <= 4294967295u64
+        terminates by substitutions.length - index
     {
-        match idx >= s.length {
+        match index >= substitutions.length {
             true -> {},
             false -> {
-                s[idx] = idx as u32;
-                init_subs(s, idx + 1u64)
+                substitutions[index] = index as u32;
+                init_subs(substitutions, index + 1u64)
             }
         };
     }

@@ -1,7 +1,7 @@
 // Direct call parts classification and open nominal call type correspondence.
 // 1:1 port of source-rust/subsystems/compiler/psi/machines/calls/{direct_calls,generic_calls}.rs.
 
-use call_contexts.omg as cc;
+use call_contexts.omg;
 
 public const ROLE_UNIT: u8 = 0u8;
 public const ROLE_SCALAR: u8 = 1u8;
@@ -56,7 +56,7 @@ public data CallTypePosition [copy] {
 
 public data NominalCallType [copy] {
     caller: u64;
-    site: |cc|::CallSite;
+    site: |call_contexts|::CallSite;
     callee: u64;
     position: CallTypePosition;
     actual_type: u64;
@@ -66,7 +66,7 @@ public data NominalCallType [copy] {
 
 public data NominalCallTypeKey [copy] {
     caller: u64;
-    site: |cc|::CallSite;
+    site: |call_contexts|::CallSite;
     position: CallTypePosition;
 }
 

@@ -704,28 +704,30 @@ public machine main() terminates? crashes? Trap {
 
     // Negative twin 2: false block `ensures` guarantee on a nested `asm machine`.
     let bad_ensures = drain.replace("ensures eax == 42u32", "ensures eax == 99u32");
-    let (bad_ensures_out, bad_ensures_report) = check_x86_source(&bad_ensures);
+    let (bad_ensures_output, bad_ensures_report) = check_x86_source(&bad_ensures);
     assert!(
-        !bad_ensures_out.status.success() && bad_ensures_report.contains("add_them"),
+        !bad_ensures_output.status.success() && bad_ensures_report.contains("add_them"),
         "{bad_ensures_report}"
     );
 
     // Negative twin 3: duplicate register in `registers` clause.
-    let dup_reg = drain.replace("registers eax = a, edx = b", "registers eax = a, eax = b");
-    let (dup_out, dup_report) = check_x86_source(&dup_reg);
+    let duplicate_register =
+        drain.replace("registers eax = a, edx = b", "registers eax = a, eax = b");
+    let (duplicate_output, duplicate_report) = check_x86_source(&duplicate_register);
     assert!(
-        !dup_out.status.success() && dup_report.contains("binds `eax` more than once"),
-        "{dup_report}"
+        !duplicate_output.status.success()
+            && duplicate_report.contains("binds `eax` more than once"),
+        "{duplicate_report}"
     );
 
     // Negative twin 4: `registers` clause on a nested `asm machine` block.
-    let nested_reg = drain.replace(
+    let nested_register = drain.replace(
         "asm machine check {",
         "asm machine check registers eax = 1 {",
     );
-    let (nested_out, nested_report) = check_x86_source(&nested_reg);
+    let (nested_output, nested_report) = check_x86_source(&nested_register);
     assert!(
-        !nested_out.status.success()
+        !nested_output.status.success()
             && nested_report.contains("only permitted on an independently entered `asm machine`"),
         "{nested_report}"
     );
@@ -977,9 +979,9 @@ public machine exercise() reaches MachineControl crashes? Trap {
     }
 }
 "#;
-    let arm_dir = stage_source(arm_source);
-    let (arm_out, arm_report) = observations::run(
-        &arm_dir,
+    let arm_directory = stage_source(arm_source);
+    let (arm_output, arm_report) = observations::run(
+        &arm_directory,
         &[
             "psi",
             "inspect",
@@ -992,8 +994,8 @@ public machine exercise() reaches MachineControl crashes? Trap {
         ],
         &["main.omg"],
     );
-    assert!(arm_out.status.success(), "{arm_report}");
-    let arm_bytes = std::fs::read(arm_dir.path().join("arm.psi")).unwrap();
+    assert!(arm_output.status.success(), "{arm_report}");
+    let arm_bytes = std::fs::read(arm_directory.path().join("arm.psi")).unwrap();
     let arm_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&arm_bytes).unwrap();
     let arm_auth = psi_authorization::authorize_terminal_artifact(
         Arc::new(arm_artifact),
@@ -1075,7 +1077,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+    let main_source = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/hardware/assembly_model.omg;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
@@ -1109,7 +1111,7 @@ reaches |assembly|::MachineControl
 
     let scratch = project::stage(
         "exact-control-hardware-entry",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
 
     // 1. Emit canonical Terminal Psi and confirm the hardware-entry exit constraint survives round-trip.
@@ -1181,7 +1183,10 @@ reaches |assembly|::MachineControl
         "exact-control-hardware-entry-bad-gs",
         &[
             ("build.omg", build),
-            ("main.omg", &main.replace("swapgs;\n    swapgs;", "swapgs;")),
+            (
+                "main.omg",
+                &main_source.replace("swapgs;\n    swapgs;", "swapgs;"),
+            ),
         ],
     );
     let missing_swapgs_check = project::omega(

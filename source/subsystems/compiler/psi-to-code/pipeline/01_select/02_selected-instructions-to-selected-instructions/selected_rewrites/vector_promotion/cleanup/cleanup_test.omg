@@ -1,7 +1,7 @@
 use analysis/liveness.omg as flow;
 use {licm_and_slot_analysis}/licm.omg as lsa_licm;
-use cleanup.omg as cl;
-use analysis/dead_local_stores.omg as dls;
+use cleanup.omg;
+use analysis/dead_local_stores.omg;
 use analysis/provenance.omg as prov;
 
 public trait CleanupTests {
@@ -10,11 +10,11 @@ public trait CleanupTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -61,52 +61,92 @@ public machine test_symbolic_byte_matching_and_const_pairs()
     crashes? Trap
 {
     // Upper half of vector vreg 7: VecLane(7, 8..16).
-    let vh: [|cl|::SymByte; 8] = [
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 8u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 9u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 10u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 11u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 12u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 13u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 14u8 },
-        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 15u8 }
+    let vh: [|cleanup|::SymByte; 8] = [
+        |cleanup|::SymByte { kind: |cleanup|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 8u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 9u8 },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 10u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 11u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 12u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 13u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 14u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_VEC_LANE,
+            vreg: 7u32,
+            byte_or_lane: 15u8
+        }
     ];
-    let hr: |cl|::MatchHalfResult = |cl|::match_vec_half_bytes(@vh[..]);
+    let hr: |cleanup|::MatchHalfResult = |cleanup|::match_vec_half_bytes(@vh[..]);
     assert_eq_bool(hr.matched, true);
     assert_eq_u32(hr.vreg, 7u32);
     assert_eq_bool(hr.is_upper, true);
 
     // GPR 4-byte slice for gpr 12.
-    let gb: [|cl|::SymByte; 4] = [
-        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 1u8 },
-        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 2u8 },
-        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 3u8 }
+    let gb: [|cleanup|::SymByte; 4] = [
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_GPR_BYTE,
+            vreg: 12u32,
+            byte_or_lane: 0u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_GPR_BYTE,
+            vreg: 12u32,
+            byte_or_lane: 1u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_GPR_BYTE,
+            vreg: 12u32,
+            byte_or_lane: 2u8
+        },
+        |cleanup|::SymByte {
+            kind: |cleanup|::SYM_GPR_BYTE,
+            vreg: 12u32,
+            byte_or_lane: 3u8
+        }
     ];
-    let gr: |cl|::MatchVregResult = |cl|::match_gpr_bytes(@gb[..], 4u64);
+    let gr: |cleanup|::MatchVregResult = |cleanup|::match_gpr_bytes(@gb[..], 4u64);
     assert_eq_bool(gr.matched, true);
     assert_eq_u32(gr.vreg, 12u32);
 
     // 16 constant bytes: lo = 0x0807060504030201, hi = 0x00000000000001ff.
-    let cb: [|cl|::SymByte; 16] = [
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 2u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 3u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 4u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 5u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 6u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 7u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 8u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 255u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
-        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 }
+    let cb: [|cleanup|::SymByte; 16] = [
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 2u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 3u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 4u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 5u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 6u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 7u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 8u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 255u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cleanup|::SymByte { kind: |cleanup|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 }
     ];
-    let cp: |cl|::ConstPairResult = |cl|::extract_const_pair(@cb[..]);
+    let cp: |cleanup|::ConstPairResult = |cleanup|::extract_const_pair(@cb[..]);
     assert_eq_bool(cp.matched, true);
     assert_eq_u64(cp.lo, 0x0807060504030201u64);
     assert_eq_u64(cp.hi, 511u64);
@@ -117,31 +157,31 @@ public machine test_interval_coverage_fallthrough_inversion_and_single_block_tra
     crashes? Trap
 {
     // Unsorted intervals [8, 16) + [0, 8) cover [0, 16), but not [0, 20).
-    let ivs: [|cl|::ByteInterval; 2] = [
-        |cl|::ByteInterval { lo: 8u64, hi: 16u64 },
-        |cl|::ByteInterval { lo: 0u64, hi: 8u64 }
+    let ivs: [|cleanup|::ByteInterval; 2] = [
+        |cleanup|::ByteInterval { lo: 8u64, hi: 16u64 },
+        |cleanup|::ByteInterval { lo: 0u64, hi: 8u64 }
     ];
-    assert_eq_bool(|cl|::intervals_cover_range(@ivs[..], 2u64, 0u64, 16u64), true);
-    assert_eq_bool(|cl|::intervals_cover_range(@ivs[..], 2u64, 0u64, 20u64), false);
+    assert_eq_bool(|cleanup|::intervals_cover_range(@ivs[..], 2u64, 0u64, 16u64), true);
+    assert_eq_bool(|cleanup|::intervals_cover_range(@ivs[..], 2u64, 0u64, 20u64), false);
 
     // Fallthrough chain: 0 -> 1 -> NO_BLOCK, 2 -> 0 (cycle if 0 inverts to 2!).
     let preds: [u64; 3] = [1u64, 1u64, 0u64];
-    let nexts: [u64; 3] = [1u64, |cl|::NO_BLOCK, 0u64];
+    let nexts: [u64; 3] = [1u64, |cleanup|::NO_BLOCK, 0u64];
     // Inverting block 0's fallthrough to block 2 would create cycle 0 -> 2 -> 0: refuse!
-    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts[..], 3u64), false);
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts[..], 3u64), false);
 
     // Acyclic: 2 -> NO_BLOCK with pred_count[2] == 0: allowed!
-    let nexts_ok: [u64; 3] = [1u64, |cl|::NO_BLOCK, |cl|::NO_BLOCK];
-    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), true);
+    let nexts_ok: [u64; 3] = [1u64, |cleanup|::NO_BLOCK, |cleanup|::NO_BLOCK];
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), true);
 
     // Single-block vreg occurrence tracking.
-    let s0: u64 = |cl|::NO_BLOCK;
-    let s1: u64 = |cl|::record_vreg_block(s0, 3u64);
-    let s2: u64 = |cl|::record_vreg_block(s1, 3u64);
-    let s3: u64 = |cl|::record_vreg_block(s2, 4u64);
-    assert_eq_bool(|cl|::is_vreg_local_to_block(s2, 3u64), true);
-    assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 3u64), false);
-    assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 4u64), false);
+    let s0: u64 = |cleanup|::NO_BLOCK;
+    let s1: u64 = |cleanup|::record_vreg_block(s0, 3u64);
+    let s2: u64 = |cleanup|::record_vreg_block(s1, 3u64);
+    let s3: u64 = |cleanup|::record_vreg_block(s2, 4u64);
+    assert_eq_bool(|cleanup|::is_vreg_local_to_block(s2, 3u64), true);
+    assert_eq_bool(|cleanup|::is_vreg_local_to_block(s3, 3u64), false);
+    assert_eq_bool(|cleanup|::is_vreg_local_to_block(s3, 4u64), false);
 }
 
 public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
@@ -158,126 +198,132 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     //   [1] load bytes [0, 8)
     // b2 -> {}:
     //   [0] load bytes [8, 16)
-    mutable func_slots: [|dls|::SlotLayout; 1];
-    mutable func_blocks: [|dls|::StoreCleanBlock; 3];
-    mutable func_insts: [|dls|::StoreCleanInstruction; 5];
-    mutable func_states: [|flow|::State; 3];
-    let func_targets: [u64; 3] = [1, 1, 2];
-    func_blocks[0].succ_start = 0;
-    func_blocks[0].succ_count = 1;
-    func_blocks[1].inst_start = 2;
-    func_blocks[1].succ_start = 1;
-    func_blocks[1].succ_count = 2;
-    func_blocks[2].inst_start = 4;
-    func_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 16u64 };
+    mutable function_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable function_blocks: [|dead_local_stores|::StoreCleanBlock; 3];
+    mutable function_instructions: [|dead_local_stores|::StoreCleanInstruction; 5];
+    mutable function_states: [|flow|::State; 3];
+    let function_targets: [u64; 3] = [1, 1, 2];
+    function_blocks[0].succ_start = 0;
+    function_blocks[0].succ_count = 1;
+    function_blocks[1].inst_start = 2;
+    function_blocks[1].succ_start = 1;
+    function_blocks[1].succ_count = 2;
+    function_blocks[2].inst_start = 4;
+    function_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 16u64 };
 
-    func_blocks[0].inst_count = 2u64;
-    func_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    func_insts[0].instruction_id = 1u32;
-    func_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[0].slot_index = 0u64;
-    func_insts[0].byte_offset = 0u64;
-    func_insts[0].byte_width = 8u64;
-    func_insts[0].provenance_ops_mask = 4u64;
-    func_insts[0].provenance_work_units = 2u64;
-    func_insts[1].instruction_id = 2u32;
-    func_insts[1].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[1].slot_index = 0u64;
-    func_insts[1].byte_offset = 8u64;
-    func_insts[1].byte_width = 8u64;
+    function_blocks[0].inst_count = 2u64;
+    function_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_JUMP;
+    function_instructions[0].instruction_id = 1u32;
+    function_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[0].slot_index = 0u64;
+    function_instructions[0].byte_offset = 0u64;
+    function_instructions[0].byte_width = 8u64;
+    function_instructions[0].provenance_ops_mask = 4u64;
+    function_instructions[0].provenance_work_units = 2u64;
+    function_instructions[1].instruction_id = 2u32;
+    function_instructions[1].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[1].slot_index = 0u64;
+    function_instructions[1].byte_offset = 8u64;
+    function_instructions[1].byte_width = 8u64;
 
-    func_blocks[1].inst_count = 2u64;
-    func_blocks[1].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    func_insts[2].instruction_id = 3u32;
-    func_insts[2].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[2].slot_index = 0u64;
-    func_insts[2].byte_offset = 0u64;
-    func_insts[2].byte_width = 8u64;
-    func_insts[3].instruction_id = 4u32;
-    func_insts[3].kind_tag = |dls|::INST_LOAD_RANGE;
-    func_insts[3].slot_index = 0u64;
-    func_insts[3].byte_offset = 0u64;
-    func_insts[3].byte_width = 8u64;
+    function_blocks[1].inst_count = 2u64;
+    function_blocks[1].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    function_instructions[2].instruction_id = 3u32;
+    function_instructions[2].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[2].slot_index = 0u64;
+    function_instructions[2].byte_offset = 0u64;
+    function_instructions[2].byte_width = 8u64;
+    function_instructions[3].instruction_id = 4u32;
+    function_instructions[3].kind_tag = |dead_local_stores|::INST_LOAD_RANGE;
+    function_instructions[3].slot_index = 0u64;
+    function_instructions[3].byte_offset = 0u64;
+    function_instructions[3].byte_width = 8u64;
 
-    func_blocks[2].inst_count = 1u64;
-    func_blocks[2].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    func_insts[4].instruction_id = 5u32;
-    func_insts[4].kind_tag = |dls|::INST_LOAD_RANGE;
-    func_insts[4].slot_index = 0u64;
-    func_insts[4].byte_offset = 8u64;
-    func_insts[4].byte_width = 8u64;
+    function_blocks[2].inst_count = 1u64;
+    function_blocks[2].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    function_instructions[4].instruction_id = 5u32;
+    function_instructions[4].kind_tag = |dead_local_stores|::INST_LOAD_RANGE;
+    function_instructions[4].slot_index = 0u64;
+    function_instructions[4].byte_offset = 8u64;
+    function_instructions[4].byte_width = 8u64;
 
-    let outcome: |dls|::DeadStorePassResult = run_stores(
-        @func_slots[..],
-        @mutable func_blocks[..],
-        @mutable func_insts[..],
-        @func_targets[..],
-        @mutable func_states[..]
+    let outcome: |dead_local_stores|::DeadStorePassResult = run_stores(
+        @function_slots[..],
+        @mutable function_blocks[..],
+        @mutable function_instructions[..],
+        @function_targets[..],
+        @mutable function_states[..]
     );
-    let hi_mask: u64 = |dls|::byte_range_mask(8u64, 8u64);
+    let hi_mask: u64 = |dead_local_stores|::byte_range_mask(8u64, 8u64);
     assert_eq_bool(outcome.any_removed, true);
     assert_eq_u64(outcome.removed_count, 1u64);
-    assert_eq_u64(func_states[0].live_out, hi_mask);
-    assert_eq_u64(func_states[1].live_in, hi_mask);
-    assert_eq_u64(func_blocks[0].inst_count, 1u64);
-    assert_eq_u32(func_insts[0].instruction_id, 2u32);
-    assert_eq_u64(func_blocks[0].terminator_provenance_ops_mask, 4u64);
-    assert_eq_u64(func_blocks[0].terminator_provenance_work_units, 2u64);
+    assert_eq_u64(function_states[0].live_out, hi_mask);
+    assert_eq_u64(function_states[1].live_in, hi_mask);
+    assert_eq_u64(function_blocks[0].inst_count, 1u64);
+    assert_eq_u32(function_instructions[0].instruction_id, 2u32);
+    assert_eq_u64(function_blocks[0].terminator_provenance_ops_mask, 4u64);
+    assert_eq_u64(function_blocks[0].terminator_provenance_work_units, 2u64);
 
     // 1. Live store to bytes >= 64 (untracked) must NEVER be deleted even though byte_range_mask returns 0.
-    mutable hi_slots: [|dls|::SlotLayout; 1];
-    mutable hi_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable hi_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable hi_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable hi_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable hi_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
     mutable hi_states: [|flow|::State; 1];
-    hi_slots[0u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    hi_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
     hi_blocks[0].inst_count = 1u64;
-    hi_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    hi_insts[0].instruction_id = 10u32;
-    hi_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    hi_insts[0].slot_index = 0u64;
-    hi_insts[0].byte_offset = 0u64;
-    hi_insts[0].byte_width = 8u64;
-    let hi_res: |dls|::DeadStorePassResult = run_stores(@hi_slots[..], @mutable hi_blocks[..], @mutable hi_insts[..], @no_edges[..0], @mutable hi_states[..]);
-    assert_eq_bool(hi_res.any_removed, false);
-    assert_eq_u64(hi_res.removed_count, 0u64);
+    hi_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    hi_instructions[0].instruction_id = 10u32;
+    hi_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    hi_instructions[0].slot_index = 0u64;
+    hi_instructions[0].byte_offset = 0u64;
+    hi_instructions[0].byte_width = 8u64;
+    let hi_result: |dead_local_stores|::DeadStorePassResult = run_stores(
+        @hi_slots[..],
+        @mutable hi_blocks[..],
+        @mutable hi_instructions[..],
+        @no_edges[..0],
+        @mutable hi_states[..]
+    );
+    assert_eq_bool(hi_result.any_removed, false);
+    assert_eq_u64(hi_result.removed_count, 0u64);
     assert_eq_u64(hi_blocks[0].inst_count, 1u64);
 
     // 2. Unknown instruction kind_tag conservatively keeps preceding stores live.
-    mutable unk_slots: [|dls|::SlotLayout; 1];
-    mutable unk_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable unk_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable unk_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable unk_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable unk_instructions: [|dead_local_stores|::StoreCleanInstruction; 2];
     mutable unk_states: [|flow|::State; 1];
-    unk_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    unk_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
     unk_blocks[0].inst_count = 2u64;
-    unk_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    unk_insts[0].instruction_id = 11u32;
-    unk_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    unk_insts[0].slot_index = 0u64;
-    unk_insts[0].byte_offset = 0u64;
-    unk_insts[0].byte_width = 8u64;
-    unk_insts[1].instruction_id = 12u32;
-    unk_insts[1].kind_tag = 99u8;
-    let unk_res: |dls|::DeadStorePassResult = run_stores(
+    unk_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    unk_instructions[0].instruction_id = 11u32;
+    unk_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    unk_instructions[0].slot_index = 0u64;
+    unk_instructions[0].byte_offset = 0u64;
+    unk_instructions[0].byte_width = 8u64;
+    unk_instructions[1].instruction_id = 12u32;
+    unk_instructions[1].kind_tag = 99u8;
+    let unk_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @unk_slots[..],
         @mutable unk_blocks[..],
-        @mutable unk_insts[..],
+        @mutable unk_instructions[..],
         @no_edges[..0],
         @mutable unk_states[..]
     );
-    assert_eq_bool(unk_res.any_removed, false);
+    assert_eq_bool(unk_result.any_removed, false);
     assert_eq_u64(unk_blocks[0].inst_count, 2u64);
 
     // 3. Block with an instruction range beyond storage bails out without truncating or deleting.
     unk_blocks[0].inst_count = 9u64;
-    unk_insts[1].kind_tag = |dls|::INST_PURE_OTHER;
-    let big_res: |dls|::DeadStorePassResult = run_stores(
+    unk_instructions[1].kind_tag = |dead_local_stores|::INST_PURE_OTHER;
+    let big_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @unk_slots[..],
         @mutable unk_blocks[..],
-        @mutable unk_insts[..],
+        @mutable unk_instructions[..],
         @no_edges[..0],
         @mutable unk_states[..]
     );
-    assert_eq_bool(big_res.any_removed, false);
+    assert_eq_bool(big_result.any_removed, false);
     assert_eq_u64(unk_blocks[0].inst_count, 9u64);
 }
 
@@ -294,90 +340,90 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     //   [3] pure other (is_transfer_host=true, id=10)
     //   [4] store slot 0 [0, 8) (protected! must NOT be removed even though dead!)
     //   [5] store slot 0 [0, 8) (has_obligations=true! must NOT be removed!)
-    mutable func_slots: [|dls|::SlotLayout; 2];
-    mutable func_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable func_insts: [|dls|::StoreCleanInstruction; 6];
-    mutable func_states: [|flow|::State; 1];
-    func_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    func_slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
-    func_blocks[0].inst_count = 6u64;
-    func_blocks[0].terminator_kind = |dls|::TERM_OP_INVOKE_OR_TRAP;
-    func_insts[0].instruction_id = 1u32;
-    func_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[0].slot_index = 0u64;
-    func_insts[0].byte_offset = 0u64;
-    func_insts[0].byte_width = 8u64;
-    func_insts[0].provenance_ops_mask = 8u64;
-    func_insts[0].provenance_work_units = 3u64;
+    mutable function_slots: [|dead_local_stores|::SlotLayout; 2];
+    mutable function_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable function_instructions: [|dead_local_stores|::StoreCleanInstruction; 6];
+    mutable function_states: [|flow|::State; 1];
+    function_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    function_slots[1u64] = |dead_local_stores|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    function_blocks[0].inst_count = 6u64;
+    function_blocks[0].terminator_kind = |dead_local_stores|::TERM_OP_INVOKE_OR_TRAP;
+    function_instructions[0].instruction_id = 1u32;
+    function_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[0].slot_index = 0u64;
+    function_instructions[0].byte_offset = 0u64;
+    function_instructions[0].byte_width = 8u64;
+    function_instructions[0].provenance_ops_mask = 8u64;
+    function_instructions[0].provenance_work_units = 3u64;
 
-    func_insts[1].instruction_id = 2u32;
-    func_insts[1].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[1].slot_index = 1u64;
-    func_insts[1].byte_offset = 0u64;
-    func_insts[1].byte_width = 8u64;
+    function_instructions[1].instruction_id = 2u32;
+    function_instructions[1].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[1].slot_index = 1u64;
+    function_instructions[1].byte_offset = 0u64;
+    function_instructions[1].byte_width = 8u64;
 
-    func_insts[2].instruction_id = 3u32;
-    func_insts[2].kind_tag = |dls|::INST_PACKED_READ_WRITE;
-    func_insts[2].slot_index = 0u64;
-    func_insts[2].byte_offset = 0u64;
-    func_insts[2].byte_width = 8u64;
-    func_insts[2].read_slot_index = 1u64;
-    func_insts[2].read_byte_offset = 0u64;
-    func_insts[2].read_byte_width = 8u64;
+    function_instructions[2].instruction_id = 3u32;
+    function_instructions[2].kind_tag = |dead_local_stores|::INST_PACKED_READ_WRITE;
+    function_instructions[2].slot_index = 0u64;
+    function_instructions[2].byte_offset = 0u64;
+    function_instructions[2].byte_width = 8u64;
+    function_instructions[2].read_slot_index = 1u64;
+    function_instructions[2].read_byte_offset = 0u64;
+    function_instructions[2].read_byte_width = 8u64;
 
-    func_insts[3].instruction_id = 10u32;
-    func_insts[3].kind_tag = |dls|::INST_PURE_OTHER;
-    func_insts[3].is_transfer_host = true;
+    function_instructions[3].instruction_id = 10u32;
+    function_instructions[3].kind_tag = |dead_local_stores|::INST_PURE_OTHER;
+    function_instructions[3].is_transfer_host = true;
 
-    func_insts[4].instruction_id = 11u32;
-    func_insts[4].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[4].slot_index = 0u64;
-    func_insts[4].byte_offset = 0u64;
-    func_insts[4].byte_width = 8u64;
-    func_insts[4].is_protected = true;
+    function_instructions[4].instruction_id = 11u32;
+    function_instructions[4].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[4].slot_index = 0u64;
+    function_instructions[4].byte_offset = 0u64;
+    function_instructions[4].byte_width = 8u64;
+    function_instructions[4].is_protected = true;
 
-    func_insts[5].instruction_id = 12u32;
-    func_insts[5].kind_tag = |dls|::INST_STORE_RANGE;
-    func_insts[5].slot_index = 0u64;
-    func_insts[5].byte_offset = 0u64;
-    func_insts[5].byte_width = 8u64;
-    func_insts[5].has_obligations = true;
+    function_instructions[5].instruction_id = 12u32;
+    function_instructions[5].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_instructions[5].slot_index = 0u64;
+    function_instructions[5].byte_offset = 0u64;
+    function_instructions[5].byte_width = 8u64;
+    function_instructions[5].has_obligations = true;
 
-    let outcome: |dls|::DeadStorePassResult = run_stores(
-        @func_slots[..],
-        @mutable func_blocks[..],
-        @mutable func_insts[..],
+    let outcome: |dead_local_stores|::DeadStorePassResult = run_stores(
+        @function_slots[..],
+        @mutable function_blocks[..],
+        @mutable function_instructions[..],
         @no_edges[..0],
-        @mutable func_states[..]
+        @mutable function_states[..]
     );
     // Only instruction 1 (index 0) is removed; provenance (ops=8, work=3) transfers to host instruction 10 (now at index 2).
     assert_eq_bool(outcome.any_removed, true);
     assert_eq_u64(outcome.removed_count, 1u64);
-    assert_eq_u64(func_blocks[0].inst_count, 5u64);
-    assert_eq_u32(func_insts[2].instruction_id, 10u32);
-    assert_eq_u64(func_insts[2].provenance_ops_mask, 8u64);
-    assert_eq_u64(func_insts[2].provenance_work_units, 3u64);
+    assert_eq_u64(function_blocks[0].inst_count, 5u64);
+    assert_eq_u32(function_instructions[2].instruction_id, 10u32);
+    assert_eq_u64(function_instructions[2].provenance_ops_mask, 8u64);
+    assert_eq_u64(function_instructions[2].provenance_work_units, 3u64);
 
     // Structural edge read mask keeps a trailing store live.
-    mutable func_edge_slots: [|dls|::SlotLayout; 1];
-    mutable func_edge_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable func_edge_insts: [|dls|::StoreCleanInstruction; 1];
-    mutable func_edge_states: [|flow|::State; 1];
-    func_edge_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    func_edge_blocks[0].inst_count = 1u64;
-    func_edge_blocks[0].structural_edge_read_mask = |dls|::byte_range_mask(0u64, 8u64);
-    func_edge_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    func_edge_insts[0].instruction_id = 20u32;
-    func_edge_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    func_edge_insts[0].slot_index = 0u64;
-    func_edge_insts[0].byte_offset = 0u64;
-    func_edge_insts[0].byte_width = 8u64;
-    let res_edge: |dls|::DeadStorePassResult = run_stores(
-        @func_edge_slots[..],
-        @mutable func_edge_blocks[..],
-        @mutable func_edge_insts[..],
+    mutable function_edge_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable function_edge_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable function_edge_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
+    mutable function_edge_states: [|flow|::State; 1];
+    function_edge_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    function_edge_blocks[0].inst_count = 1u64;
+    function_edge_blocks[0].structural_edge_read_mask = |dead_local_stores|::byte_range_mask(0u64, 8u64);
+    function_edge_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_JUMP;
+    function_edge_instructions[0].instruction_id = 20u32;
+    function_edge_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    function_edge_instructions[0].slot_index = 0u64;
+    function_edge_instructions[0].byte_offset = 0u64;
+    function_edge_instructions[0].byte_width = 8u64;
+    let res_edge: |dead_local_stores|::DeadStorePassResult = run_stores(
+        @function_edge_slots[..],
+        @mutable function_edge_blocks[..],
+        @mutable function_edge_instructions[..],
         @no_edges[..0],
-        @mutable func_edge_states[..]
+        @mutable function_edge_states[..]
     );
     assert_eq_bool(res_edge.any_removed, false);
 }
@@ -387,9 +433,9 @@ public machine test_csr_protected_liveness_and_skip_gate()
     crashes? Trap
 {
     // Skip gate triggers when protected_count == 0 or edge_count == 0.
-    assert_eq_bool(|cl|::can_skip_protected_liveness(0u64, 4u64), true);
-    assert_eq_bool(|cl|::can_skip_protected_liveness(3u64, 0u64), true);
-    assert_eq_bool(|cl|::can_skip_protected_liveness(3u64, 2u64), false);
+    assert_eq_bool(|cleanup|::can_skip_protected_liveness(0u64, 4u64), true);
+    assert_eq_bool(|cleanup|::can_skip_protected_liveness(3u64, 0u64), true);
+    assert_eq_bool(|cleanup|::can_skip_protected_liveness(3u64, 2u64), false);
 
     // 3-block CFG: B0 -> B1 -> {B1 (backedge), B2}.
     // Protected bits:
@@ -420,13 +466,13 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     satisfies CleanupTests::run
     crashes? Trap
 {
-    let empty_entry: |cl|::KnownFrameLoadEntry = |cl|::KnownFrameLoadEntry {
+    let empty_entry: |cleanup|::KnownFrameLoadEntry = |cleanup|::KnownFrameLoadEntry {
         slot_id: 0u32,
         byte_offset: 0u32,
         byte_width: 0u8,
         value_vreg: 0u32
     };
-    mutable entries: [|cl|::KnownFrameLoadEntry; 8] = [
+    mutable entries: [|cleanup|::KnownFrameLoadEntry; 8] = [
         empty_entry,
         empty_entry,
         empty_entry,
@@ -437,11 +483,11 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
         empty_entry
     ];
     // Ascending tail insert (O(1) fast path): (slot=1, off=0, w=8) -> v10, (slot=1, off=16, w=8) -> v20.
-    let res_first: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 8u8, 10u32);
+    let res_first: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 8u8, 10u32);
     assert_eq_bool(res_first.found, false);
     assert_eq_u64(res_first.entry_count, 1u64);
 
-    let res_second: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(
+    let res_second: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
         @mutable entries[..],
         res_first.entry_count,
         1u32,
@@ -453,7 +499,7 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_u64(res_second.entry_count, 2u64);
 
     // Out-of-order binary-search inserts: (slot=1, off=8, w=8) -> v15 and (slot=0, off=0, w=16) -> v5.
-    let res_middle: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(
+    let res_middle: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
         @mutable entries[..],
         res_second.entry_count,
         1u32,
@@ -464,7 +510,7 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_bool(res_middle.found, false);
     assert_eq_u64(res_middle.entry_count, 3u64);
 
-    let res_other_slot: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(
+    let res_other_slot: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
         @mutable entries[..],
         res_middle.entry_count,
         0u32,
@@ -482,7 +528,7 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_u32(entries[3u64].value_vreg, 20u32);
 
     // Duplicate lookup hits existing vreg without overwriting it.
-    let res_hit: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(
+    let res_hit: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
         @mutable entries[..],
         res_other_slot.entry_count,
         1u32,
@@ -496,9 +542,9 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_u32(entries[2u64].value_vreg, 15u32);
 
     // Store forwarding overwrite updates existing key in place.
-    let count_after_overwrite: u64 = |cl|::record_known_frame_load(@mutable entries[..], res_hit.entry_count, 1u32, 8u32, 8u8, 42u32);
+    let count_after_overwrite: u64 = |cleanup|::record_known_frame_load(@mutable entries[..], res_hit.entry_count, 1u32, 8u32, 8u8, 42u32);
     assert_eq_u64(count_after_overwrite, 4u64);
-    let res_updated: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(
+    let res_updated: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
         @mutable entries[..],
         count_after_overwrite,
         1u32,
@@ -510,17 +556,31 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
     assert_eq_u32(res_updated.previous_vreg, 42u32);
 
     // Overlap invalidation on slot 1 bytes [4, 12) drops (1,0,8) and (1,8,8), preserving (0,0,16) and (1,16,8) in sorted order.
-    let count_after_inv: u64 = |cl|::invalidate_overlapping_frame_loads(@mutable entries[..], count_after_overwrite, 1u32, 4u32, 8u32);
+    let count_after_inv: u64 = |cleanup|::invalidate_overlapping_frame_loads(@mutable entries[..], count_after_overwrite, 1u32, 4u32, 8u32);
     assert_eq_u64(count_after_inv, 2u64);
     assert_eq_u32(entries[0u64].value_vreg, 5u32);
     assert_eq_u32(entries[1u64].value_vreg, 20u32);
 
     // Surviving entry still hits; invalidated entry misses and re-inserts cleanly.
-    let res_survivor: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(@mutable entries[..], count_after_inv, 1u32, 16u32, 8u8, 77u32);
+    let res_survivor: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
+        @mutable entries[..],
+        count_after_inv,
+        1u32,
+        16u32,
+        8u8,
+        77u32
+    );
     assert_eq_bool(res_survivor.found, true);
     assert_eq_u32(res_survivor.previous_vreg, 20u32);
 
-    let res_reinsert: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(@mutable entries[..], count_after_inv, 1u32, 0u32, 8u8, 88u32);
+    let res_reinsert: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(
+        @mutable entries[..],
+        count_after_inv,
+        1u32,
+        0u32,
+        8u8,
+        88u32
+    );
     assert_eq_bool(res_reinsert.found, false);
     assert_eq_u64(res_reinsert.entry_count, 3u64);
     assert_eq_u32(entries[1u64].value_vreg, 88u32);
@@ -562,12 +622,12 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
 
     // 1. can_invert_fallthrough fails closed on corrupt OOB fallthrough link or block IDs.
     let preds: [u64; 3] = [1u64, 1u64, 0u64];
-    let nexts_oob: [u64; 3] = [1u64, |cl|::NO_BLOCK, 9u64];
-    let nexts_ok: [u64; 3] = [1u64, |cl|::NO_BLOCK, |cl|::NO_BLOCK];
-    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_oob[..], 3u64), false);
-    assert_eq_bool(|cl|::can_invert_fallthrough(3u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
-    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 3u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
-    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 3u64, @preds[..], @nexts_ok[..], 3u64), false);
+    let nexts_oob: [u64; 3] = [1u64, |cleanup|::NO_BLOCK, 9u64];
+    let nexts_ok: [u64; 3] = [1u64, |cleanup|::NO_BLOCK, |cleanup|::NO_BLOCK];
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_oob[..], 3u64), false);
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(3u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(0u64, 2u64, 3u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
+    assert_eq_bool(|cleanup|::can_invert_fallthrough(0u64, 2u64, 1u64, 3u64, @preds[..], @nexts_ok[..], 3u64), false);
 
     // A bad edge or successor span must not leak partially solved masks.
     mutable graph: [|flow|::Block; 2];
@@ -585,83 +645,83 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     require_true(states[0].live_in == 0 && states[1].live_out == 0);
 
     // 3. Zero-width known frame loads are rejected; zero-width write invalidates entire slot.
-    let empty_entry: |cl|::KnownFrameLoadEntry = |cl|::KnownFrameLoadEntry {
+    let empty_entry: |cleanup|::KnownFrameLoadEntry = |cleanup|::KnownFrameLoadEntry {
         slot_id: 0u32,
         byte_offset: 0u32,
         byte_width: 0u8,
         value_vreg: 0u32
     };
-    mutable entries: [|cl|::KnownFrameLoadEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
-    let zero_res: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32);
-    assert_eq_bool(zero_res.found, false);
-    assert_eq_u64(zero_res.entry_count, 0u64);
-    assert_eq_u64(|cl|::record_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32), 0u64);
+    mutable entries: [|cleanup|::KnownFrameLoadEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    let zero_result: |cleanup|::KnownFrameLoadLookupResult = |cleanup|::lookup_or_insert_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32);
+    assert_eq_bool(zero_result.found, false);
+    assert_eq_u64(zero_result.entry_count, 0u64);
+    assert_eq_u64(|cleanup|::record_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32), 0u64);
 
-    let c1: u64 = |cl|::record_known_frame_load(@mutable entries[..], 0u64, 0u32, 0u32, 8u8, 1u32);
-    let c2: u64 = |cl|::record_known_frame_load(@mutable entries[..], c1, 1u32, 0u32, 8u8, 2u32);
-    let c3: u64 = |cl|::record_known_frame_load(@mutable entries[..], c2, 1u32, 16u32, 8u8, 3u32);
+    let c1: u64 = |cleanup|::record_known_frame_load(@mutable entries[..], 0u64, 0u32, 0u32, 8u8, 1u32);
+    let c2: u64 = |cleanup|::record_known_frame_load(@mutable entries[..], c1, 1u32, 0u32, 8u8, 2u32);
+    let c3: u64 = |cleanup|::record_known_frame_load(@mutable entries[..], c2, 1u32, 16u32, 8u8, 3u32);
     assert_eq_u64(c3, 3u64);
-    let after_unknown_write: u64 = |cl|::invalidate_overlapping_frame_loads(@mutable entries[..], c3, 1u32, 0u32, 0u32);
+    let after_unknown_write: u64 = |cleanup|::invalidate_overlapping_frame_loads(@mutable entries[..], c3, 1u32, 0u32, 0u32);
     assert_eq_u64(after_unknown_write, 1u64);
     assert_eq_u32(entries[0u64].value_vreg, 1u32);
 
     // 4. disjoint_pointer_access parity (including u32::MAX non-wrapping and zero-width refusal).
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 8u8), true);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 16u32, 32u8), true);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 2u32, 0u32, 8u8), false);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 15u32, 16u8), false);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 4294967294u32, 8u8, 1u32, 4294967295u32, 8u8), false);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 0u8, 1u32, 0u32, 8u8), false);
-    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 0u8), false);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 8u8), true);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 16u32, 32u8), true);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 8u8, 2u32, 0u32, 8u8), false);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 15u32, 16u8), false);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 4294967294u32, 8u8, 1u32, 4294967295u32, 8u8), false);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 0u8, 1u32, 0u32, 8u8), false);
+    assert_eq_bool(|cleanup|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 0u8), false);
 
     // 5. Dead-store CFG refuses out-of-range successors and overlapping tracked slots.
-    mutable oob_slots: [|dls|::SlotLayout; 1];
-    mutable oob_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable oob_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable oob_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable oob_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable oob_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
     mutable oob_states: [|flow|::State; 1];
     let oob_targets: [u64; 1] = [1];
     oob_blocks[0].succ_start = 0;
     oob_blocks[0].succ_count = 1;
-    oob_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
     oob_blocks[0].inst_count = 1u64;
-    oob_blocks[0].terminator_kind = |dls|::TERM_NORMAL_JUMP;
-    oob_insts[0].instruction_id = 30u32;
-    oob_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_insts[0].slot_index = 0u64;
-    oob_insts[0].byte_offset = 0u64;
-    oob_insts[0].byte_width = 8u64;
-    let oob_res: |dls|::DeadStorePassResult = run_stores(
+    oob_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_JUMP;
+    oob_instructions[0].instruction_id = 30u32;
+    oob_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    oob_instructions[0].slot_index = 0u64;
+    oob_instructions[0].byte_offset = 0u64;
+    oob_instructions[0].byte_width = 8u64;
+    let oob_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @oob_slots[..],
         @mutable oob_blocks[..],
-        @mutable oob_insts[..],
+        @mutable oob_instructions[..],
         @oob_targets[..],
         @mutable oob_states[..]
     );
-    assert_eq_bool(oob_res.any_removed, false);
+    assert_eq_bool(oob_result.any_removed, false);
     assert_eq_u64(oob_blocks[0].inst_count, 1u64);
 
     // Overlapping tracked slots must refuse elimination.
-    mutable overlap_slots: [|dls|::SlotLayout; 2];
-    mutable overlap_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable overlap_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable overlap_slots: [|dead_local_stores|::SlotLayout; 2];
+    mutable overlap_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable overlap_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
     mutable overlap_states: [|flow|::State; 1];
-    overlap_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    overlap_slots[1u64] = |dls|::SlotLayout { base_byte: 4u64, size_bytes: 8u64 };
+    overlap_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    overlap_slots[1u64] = |dead_local_stores|::SlotLayout { base_byte: 4u64, size_bytes: 8u64 };
     overlap_blocks[0].inst_count = 1u64;
-    overlap_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    overlap_insts[0].instruction_id = 31u32;
-    overlap_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    overlap_insts[0].slot_index = 0u64;
-    overlap_insts[0].byte_offset = 0u64;
-    overlap_insts[0].byte_width = 8u64;
-    let overlap_res: |dls|::DeadStorePassResult = run_stores(
+    overlap_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    overlap_instructions[0].instruction_id = 31u32;
+    overlap_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    overlap_instructions[0].slot_index = 0u64;
+    overlap_instructions[0].byte_offset = 0u64;
+    overlap_instructions[0].byte_width = 8u64;
+    let overlap_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @overlap_slots[..],
         @mutable overlap_blocks[..],
-        @mutable overlap_insts[..],
+        @mutable overlap_instructions[..],
         @no_edges[..0],
         @mutable overlap_states[..]
     );
-    assert_eq_bool(overlap_res.any_removed, false);
+    assert_eq_bool(overlap_result.any_removed, false);
     assert_eq_u64(overlap_blocks[0].inst_count, 1u64);
 }
 
@@ -673,103 +733,103 @@ public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
     let all_ones: u64 = 18446744073709551615u64;
 
     // 1. OOB INST_LOAD_RANGE fails closed (marks all tracked bytes live so prior store cannot be removed).
-    mutable oob_load_slots: [|dls|::SlotLayout; 1];
-    mutable oob_load_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable oob_load_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable oob_load_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable oob_load_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable oob_load_instructions: [|dead_local_stores|::StoreCleanInstruction; 2];
     mutable oob_load_states: [|flow|::State; 1];
-    oob_load_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_load_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
     oob_load_blocks[0].inst_count = 2u64;
-    oob_load_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    oob_load_insts[0].instruction_id = 40u32;
-    oob_load_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_load_insts[0].slot_index = 0u64;
-    oob_load_insts[0].byte_offset = 0u64;
-    oob_load_insts[0].byte_width = 8u64;
-    oob_load_insts[1].instruction_id = 41u32;
-    oob_load_insts[1].kind_tag = |dls|::INST_LOAD_RANGE;
-    oob_load_insts[1].slot_index = 5u64; // OOB slot_index >= slot_count
-    oob_load_insts[1].byte_offset = 0u64;
-    oob_load_insts[1].byte_width = 8u64;
-    let oob_load_res: |dls|::DeadStorePassResult = run_stores(
+    oob_load_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_load_instructions[0].instruction_id = 40u32;
+    oob_load_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    oob_load_instructions[0].slot_index = 0u64;
+    oob_load_instructions[0].byte_offset = 0u64;
+    oob_load_instructions[0].byte_width = 8u64;
+    oob_load_instructions[1].instruction_id = 41u32;
+    oob_load_instructions[1].kind_tag = |dead_local_stores|::INST_LOAD_RANGE;
+    oob_load_instructions[1].slot_index = 5u64; // OOB slot_index >= slot_count
+    oob_load_instructions[1].byte_offset = 0u64;
+    oob_load_instructions[1].byte_width = 8u64;
+    let oob_load_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @oob_load_slots[..],
         @mutable oob_load_blocks[..],
-        @mutable oob_load_insts[..],
+        @mutable oob_load_instructions[..],
         @no_edges[..0],
         @mutable oob_load_states[..]
     );
-    assert_eq_bool(oob_load_res.any_removed, false);
+    assert_eq_bool(oob_load_result.any_removed, false);
     assert_eq_u64(oob_load_blocks[0].inst_count, 2u64);
     assert_eq_u64(oob_load_states[0].live_in, all_ones ^ 255u64);
 
     // 2. INST_PACKED_READ_WRITE with OOB read_slot_index fails closed and preserves prior store.
-    mutable oob_packed_slots: [|dls|::SlotLayout; 1];
-    mutable oob_packed_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable oob_packed_insts: [|dls|::StoreCleanInstruction; 2];
+    mutable oob_packed_slots: [|dead_local_stores|::SlotLayout; 1];
+    mutable oob_packed_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable oob_packed_instructions: [|dead_local_stores|::StoreCleanInstruction; 2];
     mutable oob_packed_states: [|flow|::State; 1];
-    oob_packed_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_packed_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
     oob_packed_blocks[0].inst_count = 2u64;
-    oob_packed_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    oob_packed_insts[0].instruction_id = 42u32;
-    oob_packed_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    oob_packed_insts[0].slot_index = 0u64;
-    oob_packed_insts[0].byte_offset = 0u64;
-    oob_packed_insts[0].byte_width = 8u64;
-    oob_packed_insts[1].instruction_id = 43u32;
-    oob_packed_insts[1].kind_tag = |dls|::INST_PACKED_READ_WRITE;
-    oob_packed_insts[1].slot_index = 0u64;
-    oob_packed_insts[1].byte_offset = 0u64;
-    oob_packed_insts[1].byte_width = 8u64;
-    oob_packed_insts[1].read_slot_index = 3u64; // OOB read_slot_index
-    oob_packed_insts[1].read_byte_offset = 0u64;
-    oob_packed_insts[1].read_byte_width = 8u64;
-    let oob_packed_res: |dls|::DeadStorePassResult = run_stores(
+    oob_packed_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_packed_instructions[0].instruction_id = 42u32;
+    oob_packed_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    oob_packed_instructions[0].slot_index = 0u64;
+    oob_packed_instructions[0].byte_offset = 0u64;
+    oob_packed_instructions[0].byte_width = 8u64;
+    oob_packed_instructions[1].instruction_id = 43u32;
+    oob_packed_instructions[1].kind_tag = |dead_local_stores|::INST_PACKED_READ_WRITE;
+    oob_packed_instructions[1].slot_index = 0u64;
+    oob_packed_instructions[1].byte_offset = 0u64;
+    oob_packed_instructions[1].byte_width = 8u64;
+    oob_packed_instructions[1].read_slot_index = 3u64; // OOB read_slot_index
+    oob_packed_instructions[1].read_byte_offset = 0u64;
+    oob_packed_instructions[1].read_byte_width = 8u64;
+    let oob_packed_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @oob_packed_slots[..],
         @mutable oob_packed_blocks[..],
-        @mutable oob_packed_insts[..],
+        @mutable oob_packed_instructions[..],
         @no_edges[..0],
         @mutable oob_packed_states[..]
     );
-    assert_eq_bool(oob_packed_res.any_removed, false);
+    assert_eq_bool(oob_packed_result.any_removed, false);
     assert_eq_u64(oob_packed_blocks[0].inst_count, 2u64);
     assert_eq_u64(oob_packed_states[0].live_in, all_ones ^ 255u64);
 
     // 3. Slots extending past MAX_TRACKED_BYTES (64) or zero-sized slots are rejected by tracked_slots_disjoint.
-    mutable beyond64_slots: [|dls|::SlotLayout; 2];
-    mutable beyond64_blocks: [|dls|::StoreCleanBlock; 1];
-    mutable beyond64_insts: [|dls|::StoreCleanInstruction; 1];
+    mutable beyond64_slots: [|dead_local_stores|::SlotLayout; 2];
+    mutable beyond64_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
+    mutable beyond64_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
     mutable beyond64_states: [|flow|::State; 1];
-    beyond64_slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
-    beyond64_slots[1u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    beyond64_slots[0u64] = |dead_local_stores|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    beyond64_slots[1u64] = |dead_local_stores|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
     beyond64_blocks[0].inst_count = 1u64;
-    beyond64_blocks[0].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
-    beyond64_insts[0].instruction_id = 44u32;
-    beyond64_insts[0].kind_tag = |dls|::INST_STORE_RANGE;
-    beyond64_insts[0].slot_index = 0u64;
-    beyond64_insts[0].byte_offset = 0u64;
-    beyond64_insts[0].byte_width = 8u64;
-    let beyond64_res: |dls|::DeadStorePassResult = run_stores(
+    beyond64_blocks[0].terminator_kind = |dead_local_stores|::TERM_NORMAL_BRANCH_OR_RET;
+    beyond64_instructions[0].instruction_id = 44u32;
+    beyond64_instructions[0].kind_tag = |dead_local_stores|::INST_STORE_RANGE;
+    beyond64_instructions[0].slot_index = 0u64;
+    beyond64_instructions[0].byte_offset = 0u64;
+    beyond64_instructions[0].byte_width = 8u64;
+    let beyond64_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @beyond64_slots[..],
         @mutable beyond64_blocks[..],
-        @mutable beyond64_insts[..],
+        @mutable beyond64_instructions[..],
         @no_edges[..0],
         @mutable beyond64_states[..]
     );
-    assert_eq_bool(beyond64_res.any_removed, false);
+    assert_eq_bool(beyond64_result.any_removed, false);
     assert_eq_u64(beyond64_blocks[0].inst_count, 1u64);
 
-    require_true(!beyond64_res.valid);
+    require_true(!beyond64_result.valid);
 
     // 4. Positive twin: valid in-range slots with dead store still eliminate cleanly.
-    beyond64_slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
-    let valid_res: |dls|::DeadStorePassResult = run_stores(
+    beyond64_slots[1u64] = |dead_local_stores|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    let valid_result: |dead_local_stores|::DeadStorePassResult = run_stores(
         @beyond64_slots[..],
         @mutable beyond64_blocks[..],
-        @mutable beyond64_insts[..],
+        @mutable beyond64_instructions[..],
         @no_edges[..0],
         @mutable beyond64_states[..]
     );
-    assert_eq_bool(valid_res.any_removed, true);
-    assert_eq_u64(valid_res.removed_count, 1u64);
+    assert_eq_bool(valid_result.any_removed, true);
+    assert_eq_u64(valid_result.removed_count, 1u64);
     assert_eq_u64(beyond64_blocks[0].inst_count, 0u64);
 }
 
@@ -852,45 +912,45 @@ machine copy_work_buf(
 machine build_repeated_sources(
     count: u64,
     position: u64,
-    op_pool: @mutable [u64],
-    op_spans: @mutable [|prov|::SpanRange],
+    operation_pool: @mutable [u64],
+    operation_spans: @mutable [|prov|::SpanRange],
     work_pool: @mutable [|prov|::WorkSettlementEntry],
     work_spans: @mutable [|prov|::SpanRange],
-    work_len: u64
+    work_length: u64
 ) -> u64
     requires count <= 64u64 && position <= count
-    requires count <= op_pool.length && count <= op_spans.length
-    requires work_len <= 128u64 && 128u64 <= work_pool.length && count <= work_spans.length
-    requires work_len <= position * 2u64
+    requires count <= operation_pool.length && count <= operation_spans.length
+    requires work_length <= 128u64 && 128u64 <= work_pool.length && count <= work_spans.length
+    requires work_length <= position * 2u64
     ensures result <= 128u64
     terminates by count - position
     reaches none
 {
     let outcome: u64 = match position >= count {
-        true -> work_len,
+        true -> work_length,
         false -> {
             let identity: u64 = 1u64 + (position * 13u64) % 37u64;
             let units: u64 = position + 1u64;
-            op_pool[position] = identity;
-            op_spans[position] = |prov|::SpanRange { start: position, len: 1u64 };
+            operation_pool[position] = identity;
+            operation_spans[position] = |prov|::SpanRange { start: position, len: 1u64 };
             match position % 5u64 == 1u64 {
                 true -> {
-                    work_spans[position] = |prov|::SpanRange { start: work_len, len: 0u64 };
-                    build_repeated_sources(count, position + 1u64, op_pool, op_spans, work_pool, work_spans, work_len)
+                    work_spans[position] = |prov|::SpanRange { start: work_length, len: 0u64 };
+                    build_repeated_sources(count, position + 1u64, operation_pool, operation_spans, work_pool, work_spans, work_length)
                 },
                 false -> {
-                    work_pool[work_len] = |prov|::WorkSettlementEntry {
+                    work_pool[work_length] = |prov|::WorkSettlementEntry {
                         site_kind: |prov|::WORK_SITE_OPERATION,
                         site_id: identity,
                         units: units
                     };
-                    work_pool[work_len + 1u64] = |prov|::WorkSettlementEntry {
+                    work_pool[work_length + 1u64] = |prov|::WorkSettlementEntry {
                         site_kind: |prov|::WORK_SITE_EDGE,
                         site_id: identity,
                         units: 1u64
                     };
-                    work_spans[position] = |prov|::SpanRange { start: work_len, len: 2u64 };
-                    build_repeated_sources(count, position + 1u64, op_pool, op_spans, work_pool, work_spans, work_len + 2u64)
+                    work_spans[position] = |prov|::SpanRange { start: work_length, len: 2u64 };
+                    build_repeated_sources(count, position + 1u64, operation_pool, operation_spans, work_pool, work_spans, work_length + 2u64)
                 }
             }
         }
@@ -905,13 +965,13 @@ machine verify_batch_matches_single_count(
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
-    mutable op_pool: [u64; 64];
-    mutable op_spans: [|prov|::SpanRange; 64];
+    mutable operation_pool: [u64; 64];
+    mutable operation_spans: [|prov|::SpanRange; 64];
     mutable work_pool: [|prov|::WorkSettlementEntry; 128];
     mutable work_spans: [|prov|::SpanRange; 64];
-    _ = build_repeated_sources(count, 0u64, @mutable op_pool[..], @mutable op_spans[..], @mutable work_pool[..], @mutable work_spans[..], 0u64);
+    _ = build_repeated_sources(count, 0u64, @mutable operation_pool[..], @mutable operation_spans[..], @mutable work_pool[..], @mutable work_spans[..], 0u64);
 
-    mutable target_ops: [u64; 1] = [1u64];
+    mutable target_operations: [u64; 1] = [1u64];
     mutable target_edges: [u64; 1] = [1u64];
     mutable target_work: [|prov|::WorkSettlementEntry; 2] = [
         |prov|::WorkSettlementEntry {
@@ -927,85 +987,88 @@ machine verify_batch_matches_single_count(
     ];
 
     // Batched merge across all `count` sources at once.
-    mutable batch_ops: [u64; 128];
+    mutable batch_operations: [u64; 128];
     mutable batch_edges: [u64; 128];
     mutable batch_work: [|prov|::WorkSettlementEntry; 160];
-    mutable pos_scratch: [u64; 160];
+    mutable position_scratch: [u64; 160];
     mutable removed_scratch: [bool8; 160];
 
-    let batch_ops_res: |prov|::MergeResult = |prov|::merge_operations_transfers(
-        @target_ops[..],
-        @op_pool[..],
-        @op_spans[0u64..count],
-        @mutable batch_ops[..],
-        @mutable pos_scratch[..],
+    let batch_operations_result: |prov|::MergeResult = |prov|::merge_operations_transfers(
+        @target_operations[..],
+        @operation_pool[..],
+        @operation_spans[0u64..count],
+        @mutable batch_operations[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
-    assert_eq_bool(batch_ops_res.ok, true);
+    assert_eq_bool(batch_operations_result.ok, true);
 
-    let batch_edges_res: |prov|::MergeResult = |prov|::merge_u64_set_transfers(
+    let batch_edges_result: |prov|::MergeResult = |prov|::merge_u64_set_transfers(
         @target_edges[..],
-        @op_pool[..],
-        @op_spans[0u64..count],
+        @operation_pool[..],
+        @operation_spans[0u64..count],
         @mutable batch_edges[..]
     );
-    assert_eq_bool(batch_edges_res.ok, true);
+    assert_eq_bool(batch_edges_result.ok, true);
 
-    let batch_work_res: |prov|::MergeResult = |prov|::merge_work_transfers(
+    let batch_work_result: |prov|::MergeResult = |prov|::merge_work_transfers(
         @target_work[..],
         @work_pool[..],
         @work_spans[0u64..count],
         @mutable batch_work[..],
-        @mutable pos_scratch[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
-    assert_eq_bool(batch_work_res.ok, true);
+    assert_eq_bool(batch_work_result.ok, true);
 
     // Individual sequential merges: one source span at a time.
-    mutable seq_ops: [u64; 128];
-    mutable seq_ops_tmp: [u64; 128];
-    seq_ops[0u64] = 1u64;
-    mutable seq_edges: [u64; 128];
-    mutable seq_edges_tmp: [u64; 128];
-    seq_edges[0u64] = 1u64;
-    mutable seq_work: [|prov|::WorkSettlementEntry; 160];
-    mutable seq_work_tmp: [|prov|::WorkSettlementEntry; 160];
-    seq_work[0u64] = target_work[0u64];
-    seq_work[1u64] = target_work[1u64];
+    mutable sequence_operations: [u64; 128];
+    mutable sequence_operations_temporary: [u64; 128];
+    sequence_operations[0u64] = 1u64;
+    mutable sequence_edges: [u64; 128];
+    mutable sequence_edges_temporary: [u64; 128];
+    sequence_edges[0u64] = 1u64;
+    mutable sequence_work: [|prov|::WorkSettlementEntry; 160];
+    mutable sequence_work_temporary: [|prov|::WorkSettlementEntry; 160];
+    sequence_work[0u64] = target_work[0u64];
+    sequence_work[1u64] = target_work[1u64];
 
-    let seq_lens: [u64; 3] = apply_single_transfers(
+    let sequence_lengths: [u64; 3] = apply_single_transfers(
         count,
         0u64,
-        @op_pool[..],
-        @op_spans[..],
+        @operation_pool[..],
+        @operation_spans[..],
         @work_pool[..],
         @work_spans[..],
-        @mutable seq_ops[..],
-        @mutable seq_ops_tmp[..],
+        @mutable sequence_operations[..],
+        @mutable sequence_operations_temporary[..],
         1u64,
-        @mutable seq_edges[..],
-        @mutable seq_edges_tmp[..],
+        @mutable sequence_edges[..],
+        @mutable sequence_edges_temporary[..],
         1u64,
-        @mutable seq_work[..],
-        @mutable seq_work_tmp[..],
+        @mutable sequence_work[..],
+        @mutable sequence_work_temporary[..],
         2u64,
-        @mutable pos_scratch[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
 
-    assert_eq_u64(batch_ops_res.len, seq_lens[0u64]);
-    assert_eq_u64(batch_edges_res.len, seq_lens[1u64]);
-    assert_eq_u64(batch_work_res.len, seq_lens[2u64]);
-    match batch_ops_res.len <= 128u64 && batch_edges_res.len <= 128u64 && batch_work_res.len <= 160u64 && batch_ops_res.len == seq_lens[0u64]
-            && batch_edges_res.len == seq_lens[1u64] && batch_work_res.len == seq_lens[2u64] {
+    assert_eq_u64(batch_operations_result.len, sequence_lengths[0u64]);
+    assert_eq_u64(batch_edges_result.len, sequence_lengths[1u64]);
+    assert_eq_u64(batch_work_result.len, sequence_lengths[2u64]);
+    match batch_operations_result.len <= 128u64 && batch_edges_result.len <= 128u64 && batch_work_result.len <= 160u64 && batch_operations_result.len == sequence_lengths[0u64]
+            && batch_edges_result.len == sequence_lengths[1u64] && batch_work_result.len == sequence_lengths[2u64] {
         true -> {
-            let n_ops: u64 = batch_ops_res.len;
-            let n_edges: u64 = batch_edges_res.len;
-            let n_work: u64 = batch_work_res.len;
-            assert_u64_slices_eq(@batch_ops[0u64..n_ops], @seq_ops[0u64..n_ops], 0u64);
-            assert_u64_slices_eq(@batch_edges[0u64..n_edges], @seq_edges[0u64..n_edges], 0u64);
-            assert_work_slices_eq(@batch_work[0u64..n_work], @seq_work[0u64..n_work], 0u64);
-            assert_eq_bool(|prov|::work_settles_only_claimed_sites(@batch_ops[0u64..n_ops], @batch_edges[0u64..n_edges], @batch_work[0u64..n_work]), true);
+            let n_ops: u64 = batch_operations_result.len;
+            let n_edges: u64 = batch_edges_result.len;
+            let n_work: u64 = batch_work_result.len;
+            assert_u64_slices_eq(@batch_operations[0u64..n_ops], @sequence_operations[0u64..n_ops], 0u64);
+            assert_u64_slices_eq(@batch_edges[0u64..n_edges], @sequence_edges[0u64..n_edges], 0u64);
+            assert_work_slices_eq(@batch_work[0u64..n_work], @sequence_work[0u64..n_work], 0u64);
+            assert_eq_bool(
+                |prov|::work_settles_only_claimed_sites(@batch_operations[0u64..n_ops], @batch_edges[0u64..n_edges], @batch_work[0u64..n_work]),
+                true
+            );
         },
         false -> {
             crash Trap;
@@ -1042,17 +1105,22 @@ machine verify_batch_matches_single_count(
         let outcome: [u64; 3] = match index >= total_count {
             true -> [ops_len, edges_len, work_len],
             false -> {
-                let single_op_span: [|prov|::SpanRange; 1] = [op_spans_ref[index]];
+                let single_operation_span: [|prov|::SpanRange; 1] = [op_spans_ref[index]];
                 let single_work_span: [|prov|::SpanRange; 1] = [work_spans_ref[index]];
                 let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
                     @ops_cur[0u64..ops_len],
                     op_pool_ref,
-                    @single_op_span[..],
+                    @single_operation_span[..],
                     ops_tmp,
                     p_scratch,
                     r_scratch
                 );
-                let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(@edges_cur[0u64..edges_len], op_pool_ref, @single_op_span[..], edges_tmp);
+                let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(
+                    @edges_cur[0u64..edges_len],
+                    op_pool_ref,
+                    @single_operation_span[..],
+                    edges_tmp
+                );
                 let r_work: |prov|::MergeResult = |prov|::merge_work_transfers(
                     @work_cur[0u64..work_len],
                     work_pool_ref,
@@ -1116,7 +1184,7 @@ public machine test_grouped_provenance_newest_ops_and_work_from_different_transf
 {
     let u64_max: u64 = 18446744073709551615u64;
     // target = evidence(2, u64::MAX); sources = [evidence(2, 7), evidence(1, 3), newest(op=3, edge=3, work=[])].
-    let target_ops: [u64; 1] = [2u64];
+    let target_operations: [u64; 1] = [2u64];
     let target_edges: [u64; 1] = [2u64];
     let target_work: [|prov|::WorkSettlementEntry; 2] = [
         |prov|::WorkSettlementEntry {
@@ -1130,8 +1198,8 @@ public machine test_grouped_provenance_newest_ops_and_work_from_different_transf
             units: 1u64
         }
     ];
-    let op_pool: [u64; 3] = [2u64, 1u64, 3u64];
-    let op_spans: [|prov|::SpanRange; 3] = [
+    let operation_pool: [u64; 3] = [2u64, 1u64, 3u64];
+    let operation_spans: [|prov|::SpanRange; 3] = [
         |prov|::SpanRange { start: 0u64, len: 1u64 },
         |prov|::SpanRange { start: 1u64, len: 1u64 },
         |prov|::SpanRange { start: 2u64, len: 1u64 }
@@ -1164,48 +1232,48 @@ public machine test_grouped_provenance_newest_ops_and_work_from_different_transf
         |prov|::SpanRange { start: 4u64, len: 0u64 }
     ];
 
-    mutable out_ops: [u64; 8];
-    mutable out_edges: [u64; 8];
-    mutable out_work: [|prov|::WorkSettlementEntry; 8];
-    mutable pos_scratch: [u64; 8];
+    mutable output_operations: [u64; 8];
+    mutable output_edges: [u64; 8];
+    mutable output_work: [|prov|::WorkSettlementEntry; 8];
+    mutable position_scratch: [u64; 8];
     mutable removed_scratch: [bool8; 8];
 
     let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
-        @target_ops[..],
-        @op_pool[..],
-        @op_spans[..],
-        @mutable out_ops[..],
-        @mutable pos_scratch[..],
+        @target_operations[..],
+        @operation_pool[..],
+        @operation_spans[..],
+        @mutable output_operations[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
     assert_eq_bool(r_ops.ok, true);
     assert_eq_u64(r_ops.len, 3u64);
-    assert_eq_u64(out_ops[0u64], 3u64);
-    assert_eq_u64(out_ops[1u64], 1u64);
-    assert_eq_u64(out_ops[2u64], 2u64);
+    assert_eq_u64(output_operations[0u64], 3u64);
+    assert_eq_u64(output_operations[1u64], 1u64);
+    assert_eq_u64(output_operations[2u64], 2u64);
 
-    let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(@target_edges[..], @op_pool[..], @op_spans[..], @mutable out_edges[..]);
+    let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(@target_edges[..], @operation_pool[..], @operation_spans[..], @mutable output_edges[..]);
     assert_eq_bool(r_edges.ok, true);
     assert_eq_u64(r_edges.len, 3u64);
-    assert_eq_u64(out_edges[0u64], 1u64);
-    assert_eq_u64(out_edges[1u64], 2u64);
-    assert_eq_u64(out_edges[2u64], 3u64);
+    assert_eq_u64(output_edges[0u64], 1u64);
+    assert_eq_u64(output_edges[1u64], 2u64);
+    assert_eq_u64(output_edges[2u64], 3u64);
 
     let r_work: |prov|::MergeResult = |prov|::merge_work_transfers(
         @target_work[..],
         @work_pool[..],
         @work_spans[..],
-        @mutable out_work[..],
-        @mutable pos_scratch[..],
+        @mutable output_work[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
     assert_eq_bool(r_work.ok, true);
     assert_eq_u64(r_work.len, 4u64);
-    assert_eq_u64(out_work[0u64].units, 3u64);
-    assert_eq_u64(out_work[1u64].units, 1u64);
-    assert_eq_u64(out_work[2u64].units, u64_max);
-    assert_eq_u64(out_work[3u64].units, 2u64);
-    assert_eq_bool(|prov|::work_settles_only_claimed_sites(@out_ops[0u64..3u64], @out_edges[0u64..3u64], @out_work[0u64..4u64]), true);
+    assert_eq_u64(output_work[0u64].units, 3u64);
+    assert_eq_u64(output_work[1u64].units, 1u64);
+    assert_eq_u64(output_work[2u64].units, u64_max);
+    assert_eq_u64(output_work[3u64].units, 2u64);
+    assert_eq_bool(|prov|::work_settles_only_claimed_sites(@output_operations[0u64..3u64], @output_edges[0u64..3u64], @output_work[0u64..4u64]), true);
 }
 
 machine verify_duplicate_newest_claims_count(
@@ -1214,7 +1282,7 @@ machine verify_duplicate_newest_claims_count(
     requires count >= 1u64 && count <= 32u64
     crashes? Trap
 {
-    let target_ops: [u64; 1] = [1u64];
+    let target_operations: [u64; 1] = [1u64];
     let target_edges: [u64; 1] = [1u64];
     let target_work: [|prov|::WorkSettlementEntry; 2] = [
         |prov|::WorkSettlementEntry {
@@ -1234,18 +1302,18 @@ machine verify_duplicate_newest_claims_count(
         units: 7u64
     };
 
-    mutable op_pool: [u64; 40];
-    mutable op_spans: [|prov|::SpanRange; 33];
+    mutable operation_pool: [u64; 40];
+    mutable operation_spans: [|prov|::SpanRange; 33];
     mutable work_pool: [|prov|::WorkSettlementEntry; 80];
     mutable work_spans: [|prov|::SpanRange; 33];
 
     let older_count: u64 = count - 1u64;
-    fill_older(older_count, 0u64, @mutable op_pool[..], @mutable op_spans[..], @mutable work_pool[..], @mutable work_spans[..]);
+    fill_older(older_count, 0u64, @mutable operation_pool[..], @mutable operation_spans[..], @mutable work_pool[..], @mutable work_spans[..]);
 
     // Append newest source at index `older_count` with duplicate op 1 and duplicate work entry.
-    op_pool[older_count] = 1u64;
-    op_pool[older_count + 1u64] = 1u64;
-    op_spans[older_count] = |prov|::SpanRange { start: older_count, len: 2u64 };
+    operation_pool[older_count] = 1u64;
+    operation_pool[older_count + 1u64] = 1u64;
+    operation_spans[older_count] = |prov|::SpanRange { start: older_count, len: 2u64 };
 
     let wbase: u64 = older_count * 2u64;
     work_pool[wbase] = duplicate;
@@ -1257,39 +1325,44 @@ machine verify_duplicate_newest_claims_count(
     work_pool[wbase + 2u64] = duplicate;
     work_spans[older_count] = |prov|::SpanRange { start: wbase, len: 3u64 };
 
-    mutable out_ops: [u64; 64];
-    mutable out_edges: [u64; 64];
-    mutable out_work: [|prov|::WorkSettlementEntry; 96];
-    mutable pos_scratch: [u64; 96];
+    mutable output_operations: [u64; 64];
+    mutable output_edges: [u64; 64];
+    mutable output_work: [|prov|::WorkSettlementEntry; 96];
+    mutable position_scratch: [u64; 96];
     mutable removed_scratch: [bool8; 96];
 
     let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
-        @target_ops[..],
-        @op_pool[..],
-        @op_spans[0u64..count],
-        @mutable out_ops[..],
-        @mutable pos_scratch[..],
+        @target_operations[..],
+        @operation_pool[..],
+        @operation_spans[0u64..count],
+        @mutable output_operations[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
-    let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(@target_edges[..], @op_pool[..], @op_spans[0u64..count], @mutable out_edges[..]);
+    let r_edges: |prov|::MergeResult = |prov|::merge_u64_set_transfers(
+        @target_edges[..],
+        @operation_pool[..],
+        @operation_spans[0u64..count],
+        @mutable output_edges[..]
+    );
     let r_work: |prov|::MergeResult = |prov|::merge_work_transfers(
         @target_work[..],
         @work_pool[..],
         @work_spans[0u64..count],
-        @mutable out_work[..],
-        @mutable pos_scratch[..],
+        @mutable output_work[..],
+        @mutable position_scratch[..],
         @mutable removed_scratch[..]
     );
     match r_ops.ok && r_edges.ok && r_work.ok && r_ops.len >= 2u64 && r_ops.len <= 64u64 && r_edges.len <= 64u64 && r_work.len >= 3u64 && r_work.len <= 96u64 {
         true -> {
-            assert_eq_u64(out_ops[0u64], 1u64);
-            assert_eq_u64(out_ops[1u64], 1u64);
-            assert_eq_u64(out_work[0u64].units, 10u64);
-            assert_eq_u32(out_work[2u64].site_kind as u32, duplicate.site_kind as u32);
-            assert_eq_u64(out_work[2u64].site_id, duplicate.site_id);
-            assert_eq_u64(out_work[2u64].units, duplicate.units);
+            assert_eq_u64(output_operations[0u64], 1u64);
+            assert_eq_u64(output_operations[1u64], 1u64);
+            assert_eq_u64(output_work[0u64].units, 10u64);
+            assert_eq_u32(output_work[2u64].site_kind as u32, duplicate.site_kind as u32);
+            assert_eq_u64(output_work[2u64].site_id, duplicate.site_id);
+            assert_eq_u64(output_work[2u64].units, duplicate.units);
             assert_eq_bool(
-                |prov|::work_settles_only_claimed_sites(@out_ops[0u64..r_ops.len], @out_edges[0u64..r_edges.len], @out_work[0u64..r_work.len]),
+                |prov|::work_settles_only_claimed_sites(@output_operations[0u64..r_ops.len], @output_edges[0u64..r_edges.len], @output_work[0u64..r_work.len]),
                 false
             );
         },
@@ -1301,13 +1374,13 @@ machine verify_duplicate_newest_claims_count(
     machine fill_older(
         limit: u64,
         index: u64,
-        op_p: @mutable [u64],
-        op_s: @mutable [|prov|::SpanRange],
+        operation_p: @mutable [u64],
+        operation_s: @mutable [|prov|::SpanRange],
         work_p: @mutable [|prov|::WorkSettlementEntry],
         work_s: @mutable [|prov|::SpanRange]
     )
         requires limit <= 31u64 && index <= limit
-        requires 40u64 <= op_p.length && 33u64 <= op_s.length
+        requires 40u64 <= operation_p.length && 33u64 <= operation_s.length
         requires 80u64 <= work_p.length && 33u64 <= work_s.length
         terminates by limit - index
         reaches none
@@ -1316,8 +1389,8 @@ machine verify_duplicate_newest_claims_count(
             true -> {},
             false -> {
                 let id: u64 = index + 2u64;
-                op_p[index] = id;
-                op_s[index] = |prov|::SpanRange { start: index, len: 1u64 };
+                operation_p[index] = id;
+                operation_s[index] = |prov|::SpanRange { start: index, len: 1u64 };
                 let width: u64 = index * 2u64;
                 work_p[width] = |prov|::WorkSettlementEntry {
                     site_kind: |prov|::WORK_SITE_OPERATION,
@@ -1326,7 +1399,7 @@ machine verify_duplicate_newest_claims_count(
                 };
                 work_p[width + 1u64] = |prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_EDGE, site_id: id, units: 1u64 };
                 work_s[index] = |prov|::SpanRange { start: width, len: 2u64 };
-                fill_older(limit, index + 1u64, op_p, op_s, work_p, work_s)
+                fill_older(limit, index + 1u64, operation_p, operation_s, work_p, work_s)
             }
         };
     }
@@ -1350,24 +1423,27 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
     mutable settled: [bool8; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
+    assert_eq_bool(|cleanup|::collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
     assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
 
     let some_blocks: [u32; 2] = [1u32, 3u32];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cleanup|::collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(!settled[0u64] && settled[1u64] && !settled[2u64] && settled[3u64], true);
 
     let oob_blocks: [u32; 1] = [9u32];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|cleanup|::collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(settled[0u64] && settled[1u64] && settled[2u64] && settled[3u64], true);
 
     // 2. Spill-aware vreg use counts across operand uses + all 3 spill reference sources.
-    let op_uses: [u32; 1] = [0u32];
+    let operation_uses: [u32; 1] = [0u32];
     let spill_addrs: [u32; 1] = [1u32];
     let spill_slots: [u32; 1] = [2u32];
     let spill_accesses: [u32; 2] = [2u32, 3u32];
     mutable counts: [u32; 5];
-    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), true);
+    assert_eq_bool(
+        |cleanup|::count_vreg_uses_with_spills_into(@operation_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        true
+    );
     assert_eq_u32(counts[0u64], 1u32);
     assert_eq_u32(counts[1u64], 1u32);
     assert_eq_u32(counts[2u64], 2u32);
@@ -1376,34 +1452,37 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
 
     // Negative twin: OOB spill vreg returns false so caller fails closed.
     let oob_spill: [u32; 1] = [99u32];
-    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), false);
+    assert_eq_bool(
+        |cleanup|::count_vreg_uses_with_spills_into(@operation_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        false
+    );
 
     // 3. Exit flag liveness + exact flag-unit backward step (non-flag clobber keeps flags live!).
     // Successor reads flags on entry, terminator neither reads nor writes flags -> live!
-    let live_exit: bool8 = |cl|::initial_flags_live_at_block_exit(false, false, false, false);
+    let live_exit: bool8 = |cleanup|::initial_flags_live_at_block_exit(false, false, false, false);
     assert_eq_bool(live_exit, true);
     // Terminator writes flags -> dead on entry to terminator even if successor reads flags.
-    assert_eq_bool(|cl|::initial_flags_live_at_block_exit(false, false, true, false), false);
+    assert_eq_bool(|cleanup|::initial_flags_live_at_block_exit(false, false, true, false), false);
     // Non-flag clobber/def (inst_writes_or_clobbers_flag_unit == false) MUST NOT kill live flags!
-    assert_eq_bool(|cl|::step_flags_live_backward(live_exit, false, false), true);
+    assert_eq_bool(|cleanup|::step_flags_live_backward(live_exit, false, false), true);
     // Exact condition-flag write kills live flags.
-    assert_eq_bool(|cl|::step_flags_live_backward(live_exit, false, true), false);
+    assert_eq_bool(|cleanup|::step_flags_live_backward(live_exit, false, true), false);
     // Exact condition-flag read makes flags live even if previously dead.
-    assert_eq_bool(|cl|::step_flags_live_backward(false, true, true), true);
+    assert_eq_bool(|cleanup|::step_flags_live_backward(false, true, true), true);
 
     // 4. Pass 1 dead-compare deletion & Pass 2 boolean-branch fold gates (positive + negative twins).
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, false, false, true, true), true);
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(true, false, false, false, false, false, true, false), false);
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, true, false, false, false, false, true, false), false);
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, true, false, false, true, false), false);
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, true, false, true, false), false);
-    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, false, false, false, true), false);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(false, false, false, false, false, false, true, true), true);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(true, false, false, false, false, false, true, false), false);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(false, true, false, false, false, false, true, false), false);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(false, false, false, true, false, false, true, false), false);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(false, false, false, false, true, false, true, false), false);
+    assert_eq_bool(|cleanup|::can_delete_dead_compare_in_block(false, false, false, false, false, false, false, true), false);
 
-    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, true, true), true);
-    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(true, false, true, true), false);
-    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, true, true, true), false);
-    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, false, true), false);
-    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, true, false), false);
+    assert_eq_bool(|cleanup|::can_fold_boolean_branch_in_block(false, false, true, true), true);
+    assert_eq_bool(|cleanup|::can_fold_boolean_branch_in_block(true, false, true, true), false);
+    assert_eq_bool(|cleanup|::can_fold_boolean_branch_in_block(false, true, true, true), false);
+    assert_eq_bool(|cleanup|::can_fold_boolean_branch_in_block(false, false, false, true), false);
+    assert_eq_bool(|cleanup|::can_fold_boolean_branch_in_block(false, false, true, false), false);
 }
 
 // Mirrors Rust `#20016` (`merge_transfers` inlined_obligations preservation,
@@ -1462,30 +1541,30 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
         |prov|::SpanRange { start: 0u64, len: 3u64 },
         |prov|::SpanRange { start: 3u64, len: 4u64 }
     ];
-    mutable small_out: [|prov|::InlinedObligationEntry; 16];
-    mutable small_pos: [u64; 16];
+    mutable small_output: [|prov|::InlinedObligationEntry; 16];
+    mutable small_position: [u64; 16];
     mutable small_rem: [bool8; 16];
     let r_small: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @small_pool[..],
         @small_spans[..],
-        @mutable small_out[..],
-        @mutable small_pos[..],
+        @mutable small_output[..],
+        @mutable small_position[..],
         @mutable small_rem[..]
     );
     assert_eq_bool(r_small.ok, true);
     assert_eq_u64(r_small.len, 5u64);
     // Expected order: (2,10), (3,10), (5,30), (6,40), (4,20)
-    assert_eq_u64(small_out[0u64].machine_id, 2u64);
-    assert_eq_u64(small_out[0u64].obligation_id, 10u64);
-    assert_eq_u64(small_out[1u64].machine_id, 3u64);
-    assert_eq_u64(small_out[1u64].obligation_id, 10u64);
-    assert_eq_u64(small_out[2u64].machine_id, 5u64);
-    assert_eq_u64(small_out[2u64].obligation_id, 30u64);
-    assert_eq_u64(small_out[3u64].machine_id, 6u64);
-    assert_eq_u64(small_out[3u64].obligation_id, 40u64);
-    assert_eq_u64(small_out[4u64].machine_id, 4u64);
-    assert_eq_u64(small_out[4u64].obligation_id, 20u64);
+    assert_eq_u64(small_output[0u64].machine_id, 2u64);
+    assert_eq_u64(small_output[0u64].obligation_id, 10u64);
+    assert_eq_u64(small_output[1u64].machine_id, 3u64);
+    assert_eq_u64(small_output[1u64].obligation_id, 10u64);
+    assert_eq_u64(small_output[2u64].machine_id, 5u64);
+    assert_eq_u64(small_output[2u64].obligation_id, 30u64);
+    assert_eq_u64(small_output[3u64].machine_id, 6u64);
+    assert_eq_u64(small_output[3u64].obligation_id, 40u64);
+    assert_eq_u64(small_output[4u64].machine_id, 4u64);
+    assert_eq_u64(small_output[4u64].obligation_id, 20u64);
 
     // 4. Large O(n log n) heapsort path (`total > 16`): exact insertion-order deduplication.
     mutable large_pool: [|prov|::InlinedObligationEntry; 24];
@@ -1494,50 +1573,50 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
         |prov|::SpanRange { start: 0u64, len: 12u64 },
         |prov|::SpanRange { start: 12u64, len: 12u64 }
     ];
-    mutable large_out: [|prov|::InlinedObligationEntry; 32];
-    mutable large_pos: [u64; 32];
+    mutable large_output: [|prov|::InlinedObligationEntry; 32];
+    mutable large_position: [u64; 32];
     mutable large_rem: [bool8; 32];
     let r_large: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @large_pool[..],
         @large_spans[..],
-        @mutable large_out[..],
-        @mutable large_pos[..],
+        @mutable large_output[..],
+        @mutable large_position[..],
         @mutable large_rem[..]
     );
     // Target has (2,10), (3,10); newest span 1 has (10,0..11); older span 0 repeats (10,0..5) and adds (20,6..11) -> 2 + 12 + 6 = 20.
     assert_eq_bool(r_large.ok, true);
     assert_eq_u64(r_large.len, 20u64);
-    assert_eq_u64(large_out[0u64].machine_id, 2u64);
-    assert_eq_u64(large_out[1u64].machine_id, 3u64);
-    assert_eq_u64(large_out[2u64].machine_id, 10u64);
-    assert_eq_u64(large_out[2u64].obligation_id, 0u64);
-    assert_eq_u64(large_out[13u64].machine_id, 10u64);
-    assert_eq_u64(large_out[13u64].obligation_id, 11u64);
-    assert_eq_u64(large_out[14u64].machine_id, 20u64);
-    assert_eq_u64(large_out[14u64].obligation_id, 6u64);
-    assert_eq_u64(large_out[19u64].machine_id, 20u64);
-    assert_eq_u64(large_out[19u64].obligation_id, 11u64);
+    assert_eq_u64(large_output[0u64].machine_id, 2u64);
+    assert_eq_u64(large_output[1u64].machine_id, 3u64);
+    assert_eq_u64(large_output[2u64].machine_id, 10u64);
+    assert_eq_u64(large_output[2u64].obligation_id, 0u64);
+    assert_eq_u64(large_output[13u64].machine_id, 10u64);
+    assert_eq_u64(large_output[13u64].obligation_id, 11u64);
+    assert_eq_u64(large_output[14u64].machine_id, 20u64);
+    assert_eq_u64(large_output[14u64].obligation_id, 6u64);
+    assert_eq_u64(large_output[19u64].machine_id, 20u64);
+    assert_eq_u64(large_output[19u64].obligation_id, 11u64);
 
     // 5. Negative twins: undersized output or scratch fails closed (`ok == false`).
-    mutable tiny_out: [|prov|::InlinedObligationEntry; 3];
-    let r_tiny_out: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
+    mutable tiny_output: [|prov|::InlinedObligationEntry; 3];
+    let r_tiny_output: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @small_pool[..],
         @small_spans[..],
-        @mutable tiny_out[..],
-        @mutable small_pos[..],
+        @mutable tiny_output[..],
+        @mutable small_position[..],
         @mutable small_rem[..]
     );
-    assert_eq_bool(r_tiny_out.ok, false);
+    assert_eq_bool(r_tiny_output.ok, false);
 
-    mutable tiny_pos: [u64; 8];
+    mutable tiny_position: [u64; 8];
     let r_tiny_scratch: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @large_pool[..],
         @large_spans[..],
-        @mutable large_out[..],
-        @mutable tiny_pos[..],
+        @mutable large_output[..],
+        @mutable tiny_position[..],
         @mutable large_rem[..]
     );
     assert_eq_bool(r_tiny_scratch.ok, false);
@@ -1574,7 +1653,7 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     crashes? Trap
 {
     // licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
-    let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
+    let hr: |lsa_licm|::Headroom = |cleanup|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
     mutable quotient: |lsa_licm|::LoadHoistQuery;
     quotient.root_kind = 4u8;
@@ -1582,12 +1661,12 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     quotient.byte_offset = 8u32;
     quotient.load_width = 8u32;
     quotient.slot_size = 16u64;
-    require_true(|cl|::licm_load_hoist_safe(quotient));
+    require_true(|cleanup|::licm_load_hoist_safe(quotient));
     quotient.is_escaped = true;
-    require_true(!|cl|::licm_load_hoist_safe(quotient));
+    require_true(!|cleanup|::licm_load_hoist_safe(quotient));
     quotient.is_escaped = false;
     quotient.slot_size = 12u64;
-    require_true(!|cl|::licm_load_hoist_safe(quotient));
+    require_true(!|cleanup|::licm_load_hoist_safe(quotient));
 }
 
 public machine test_vreg_locality_use_counts_and_provenance()
@@ -1595,16 +1674,16 @@ public machine test_vreg_locality_use_counts_and_provenance()
     crashes? Trap
 {
     // 1. cleanup via facade: single-block vs multi-block vreg locality tracking.
-    let s1: u64 = |cl|::record_vreg_block(|cl|::NO_BLOCK, 3u64);
-    require_true(|cl|::is_vreg_local_to_block(s1, 3u64));
-    require_true(!|cl|::is_vreg_local_to_block(s1, 4u64));
-    let s2: u64 = |cl|::record_vreg_block(s1, 4u64);
-    require_true(!|cl|::is_vreg_local_to_block(s2, 3u64));
-    require_true(!|cl|::is_vreg_local_to_block(s2, 4u64));
+    let s1: u64 = |cleanup|::record_vreg_block(|cleanup|::NO_BLOCK, 3u64);
+    require_true(|cleanup|::is_vreg_local_to_block(s1, 3u64));
+    require_true(!|cleanup|::is_vreg_local_to_block(s1, 4u64));
+    let s2: u64 = |cleanup|::record_vreg_block(s1, 4u64);
+    require_true(!|cleanup|::is_vreg_local_to_block(s2, 3u64));
+    require_true(!|cleanup|::is_vreg_local_to_block(s2, 4u64));
 
     // 2. dead_local_stores via facade: byte range bitmask positive + zero-width fail-closed.
-    require_true(|dls|::byte_range_mask(4u64, 4u64) == 0xf0u64);
-    require_true(|dls|::byte_range_mask(4u64, 0u64) == 0u64);
+    require_true(|dead_local_stores|::byte_range_mask(4u64, 4u64) == 0xf0u64);
+    require_true(|dead_local_stores|::byte_range_mask(4u64, 0u64) == 0u64);
 
     // 3. provenance via facade: claimed work settlement + obligation detection positive & fail-closed.
     let ops: [u64; 1] = [10u64];
@@ -1630,15 +1709,15 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     // - Block 0 stores to all 12 slots (slots 0..11) with work_units = 1 each.
     // - Blocks 1..22 are pure forwarding blocks (0 insts).
     // - Block 23 loads ONLY slots 0..5 (6 live slots); slots 6..11 are dead across all 24 blocks!
-    mutable slots: [|dls|::SlotLayout; 12];
+    mutable slots: [|dead_local_stores|::SlotLayout; 12];
     init_slots(@mutable slots[..], 0u64);
 
-    mutable blocks: [|dls|::StoreCleanBlock; 24];
+    mutable blocks: [|dead_local_stores|::StoreCleanBlock; 24];
     mutable succ_targets: [u64; 23];
     init_blocks(@mutable blocks[..], @mutable succ_targets[..], 0u64);
 
-    mutable insts: [|dls|::StoreCleanInstruction; 18];
-    init_insts(@mutable insts[..], 0u64);
+    mutable instructions: [|dead_local_stores|::StoreCleanInstruction; 18];
+    init_insts(@mutable instructions[..], 0u64);
 
     mutable transfers: [|flow|::Block; 24];
     mutable states: [|flow|::State; 24];
@@ -1646,10 +1725,10 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     mutable removed_flags: [bool8; 18];
 
     // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
-    let outcome: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
+    let outcome: |dead_local_stores|::DeadStorePassResult = |dead_local_stores|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @succ_targets[..],
         @mutable transfers[..],
         @mutable states[..],
@@ -1657,38 +1736,38 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         @mutable removed_flags[..]
     );
     require_true(outcome.valid && outcome.any_removed && outcome.removed_count == 6u64 && blocks[0u64].inst_count == 6u64 && blocks[0u64].terminator_provenance_work_units == 6u64
-        && insts[0u64].slot_index == 0u64 && insts[5u64].slot_index == 5u64);
+        && instructions[0u64].slot_index == 0u64 && instructions[5u64].slot_index == 5u64);
 
     // 2. Negative twin: out-of-range successor target fails closed (`!bad_res.valid`).
     succ_targets[10u64] = 99u64;
-    let bad_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
+    let invalid_result: |dead_local_stores|::DeadStorePassResult = |dead_local_stores|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @succ_targets[..],
         @mutable transfers[..],
         @mutable states[..],
         @mutable pred_sources[..],
         @mutable removed_flags[..]
     );
-    require_true(!bad_res.valid);
+    require_true(!invalid_result.valid);
     succ_targets[10u64] = 11u64;
 
     // 3. Negative twin: undersized state scratch fails closed (`!small_res.valid`).
-    let small_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
+    let small_result: |dead_local_stores|::DeadStorePassResult = |dead_local_stores|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
-        @mutable insts[..],
+        @mutable instructions[..],
         @succ_targets[..],
         @mutable transfers[..],
         @mutable states[..23],
         @mutable pred_sources[..],
         @mutable removed_flags[..]
     );
-    require_true(!small_res.valid);
+    require_true(!small_result.valid);
 
     machine init_slots(
-        slice: @mutable [|dls|::SlotLayout],
+        slice: @mutable [|dead_local_stores|::SlotLayout],
         index: u64
     )
         requires slice.length == 12u64 && index <= 12u64
@@ -1697,14 +1776,14 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         match index < 12u64 {
             false -> {},
             true -> {
-                slice[index] = |dls|::SlotLayout { base_byte: index * 4u64, size_bytes: 4u64 };
+                slice[index] = |dead_local_stores|::SlotLayout { base_byte: index * 4u64, size_bytes: 4u64 };
                 init_slots(slice, index + 1u64)
             }
         };
     }
 
     machine init_blocks(
-        bs: @mutable [|dls|::StoreCleanBlock],
+        bs: @mutable [|dead_local_stores|::StoreCleanBlock],
         succs: @mutable [u64],
         index: u64
     )
@@ -1744,14 +1823,14 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                     },
                     false -> {}
                 };
-                bs[index] = |dls|::StoreCleanBlock {
+                bs[index] = |dead_local_stores|::StoreCleanBlock {
                     inst_start: istart,
                     inst_count: icount,
                     succ_start: sstart,
                     succ_count: scount,
                     structural_edge_read_mask: 0u64,
                     is_edge_transfer_origin: false,
-                    terminator_kind: |dls|::TERM_NORMAL_JUMP,
+                    terminator_kind: |dead_local_stores|::TERM_NORMAL_JUMP,
                     terminator_provenance_ops_mask: 0u64,
                     terminator_provenance_work_units: 0u64
                 };
@@ -1761,7 +1840,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     }
 
     machine init_insts(
-        ins: @mutable [|dls|::StoreCleanInstruction],
+        ins: @mutable [|dead_local_stores|::StoreCleanInstruction],
         index: u64
     )
         requires ins.length == 18u64 && index <= 18u64
@@ -1772,9 +1851,9 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
             true -> {
                 match index < 12u64 {
                     true -> {
-                        ins[index] = |dls|::StoreCleanInstruction {
+                        ins[index] = |dead_local_stores|::StoreCleanInstruction {
                             instruction_id: (100u64 + index) as u32,
-                            kind_tag: |dls|::INST_STORE_RANGE,
+                            kind_tag: |dead_local_stores|::INST_STORE_RANGE,
                             slot_index: index,
                             byte_offset: 0u64,
                             byte_width: 4u64,
@@ -1793,9 +1872,9 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                     },
                     false -> {
                         let sidx: u64 = index - 12u64;
-                        ins[index] = |dls|::StoreCleanInstruction {
+                        ins[index] = |dead_local_stores|::StoreCleanInstruction {
                             instruction_id: (200u64 + sidx) as u32,
-                            kind_tag: |dls|::INST_LOAD_RANGE,
+                            kind_tag: |dead_local_stores|::INST_LOAD_RANGE,
                             slot_index: sidx,
                             byte_offset: 0u64,
                             byte_width: 4u64,
@@ -1860,31 +1939,50 @@ public machine test_backward_flow_beyond_a_block_mask()
 }
 
 machine run_stores(
-    slots: @[|dls|::SlotLayout],
-    blocks: @mutable [|dls|::StoreCleanBlock],
-    insts: @mutable [|dls|::StoreCleanInstruction],
+    slots: @[|dead_local_stores|::SlotLayout],
+    blocks: @mutable [|dead_local_stores|::StoreCleanBlock],
+    instructions: @mutable [|dead_local_stores|::StoreCleanInstruction],
     targets: @[u64],
     states: @mutable [|flow|::State]
-) -> |dls|::DeadStorePassResult {
+) -> |dead_local_stores|::DeadStorePassResult {
     mutable transfers: [|flow|::Block; 3];
     mutable predecessors: [u64; 3];
     mutable flags: [bool8; 6];
-    |dls|::eliminate_dead_local_stores(slots, blocks, insts, targets, @mutable transfers[..], states, @mutable predecessors[..], @mutable flags[..])
+    |dead_local_stores|::eliminate_dead_local_stores(
+        slots,
+        blocks,
+        instructions,
+        targets,
+        @mutable transfers[..],
+        states,
+        @mutable predecessors[..],
+        @mutable flags[..]
+    )
 }
 
 public machine test_overlapping_blocks_leave_stores_untouched()
     satisfies CleanupTests::run
     crashes? Trap
 {
-    let slots: [|dls|::SlotLayout; 1] = [|dls|::SlotLayout { base_byte: 0, size_bytes: 8 }];
-    mutable blocks: [|dls|::StoreCleanBlock; 2];
-    mutable insts: [|dls|::StoreCleanInstruction; 1];
+    let slots: [|dead_local_stores|::SlotLayout; 1] = [|dead_local_stores|::SlotLayout { base_byte: 0, size_bytes: 8 }];
+    mutable blocks: [|dead_local_stores|::StoreCleanBlock; 2];
+    mutable instructions: [|dead_local_stores|::StoreCleanInstruction; 1];
     mutable states: [|flow|::State; 2];
     let targets: [u64; 1] = [0];
-    insts[0] = |dls|::StoreCleanInstruction { kind_tag: |dls|::INST_STORE_RANGE, byte_width: 8, .. };
+    instructions[0] = |dead_local_stores|::StoreCleanInstruction {
+        kind_tag: |dead_local_stores|::INST_STORE_RANGE,
+        byte_width: 8,
+        ..
+    };
     blocks[0].inst_count = 1;
     blocks[1].inst_count = 1;
-    let result: |dls|::DeadStorePassResult = run_stores(@slots[..], @mutable blocks[..], @mutable insts[..], @targets[..0], @mutable states[..]);
+    let result: |dead_local_stores|::DeadStorePassResult = run_stores(
+        @slots[..],
+        @mutable blocks[..],
+        @mutable instructions[..],
+        @targets[..0],
+        @mutable states[..]
+    );
     require_true(!result.valid && !result.any_removed && blocks[0].inst_count == 1 && blocks[1].inst_count == 1);
 }
 
@@ -1895,22 +1993,22 @@ public machine test_dce_keeps_obligations_off_conditional_branch_with_surviving_
     // Regression (`ff2103da`): prefer non-removable, non-flag-setter host over
     // flag-setter or removable local store when a conditional-branch block drops
     // a dead instruction carrying provenance obligations.
-    let hosts: [|dls|::StoreCleanInstruction; 3] = [
-        |dls|::StoreCleanInstruction {
+    let hosts: [|dead_local_stores|::StoreCleanInstruction; 3] = [
+        |dead_local_stores|::StoreCleanInstruction {
             instruction_id: 10u32,
             is_transfer_host: true,
             is_removable_local_store: false,
             is_pure_flag_setter: false,
             ..
         },
-        |dls|::StoreCleanInstruction {
+        |dead_local_stores|::StoreCleanInstruction {
             instruction_id: 11u32,
             is_transfer_host: true,
             is_removable_local_store: false,
             is_pure_flag_setter: true,
             ..
         },
-        |dls|::StoreCleanInstruction {
+        |dead_local_stores|::StoreCleanInstruction {
             instruction_id: 12u32,
             is_transfer_host: true,
             is_removable_local_store: true,
@@ -1918,45 +2016,66 @@ public machine test_dce_keeps_obligations_off_conditional_branch_with_surviving_
             ..
         }
     ];
-    let with_host: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(@hosts[..], 3u64, |dls|::TERM_CONDITIONAL_BRANCH, true, false, false);
-    require_true(with_host.destination == |dls|::ROUTE_TO_HOST && with_host.host_index == 0u64);
-
-    // Without obligations, ordinary conditional branch still routes to terminator.
-    let no_obl: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(@hosts[..], 3u64, |dls|::TERM_CONDITIONAL_BRANCH, false, false, false);
-    require_true(no_obl.destination == |dls|::ROUTE_TO_TERMINATOR);
-
-    // Tier-2 fallback skips removable store and picks flag-setter when no tier-1 host exists.
-    let tier2: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(
-        @hosts[1u64..3u64],
-        2u64,
-        |dls|::TERM_CONDITIONAL_BRANCH,
+    let with_host: |dead_local_stores|::TransferRouteDecision = |dead_local_stores|::route_dce_transferred_provenance(
+        @hosts[..],
+        3u64,
+        |dead_local_stores|::TERM_CONDITIONAL_BRANCH,
         true,
         false,
         false
     );
-    require_true(tier2.destination == |dls|::ROUTE_TO_HOST && tier2.host_index == 0u64);
+    require_true(with_host.destination == |dead_local_stores|::ROUTE_TO_HOST && with_host.host_index == 0u64);
+
+    // Without obligations, ordinary conditional branch still routes to terminator.
+    let no_obl: |dead_local_stores|::TransferRouteDecision = |dead_local_stores|::route_dce_transferred_provenance(
+        @hosts[..],
+        3u64,
+        |dead_local_stores|::TERM_CONDITIONAL_BRANCH,
+        false,
+        false,
+        false
+    );
+    require_true(no_obl.destination == |dead_local_stores|::ROUTE_TO_TERMINATOR);
+
+    // Tier-2 fallback skips removable store and picks flag-setter when no tier-1 host exists.
+    let tier2: |dead_local_stores|::TransferRouteDecision = |dead_local_stores|::route_dce_transferred_provenance(
+        @hosts[1u64..3u64],
+        2u64,
+        |dead_local_stores|::TERM_CONDITIONAL_BRANCH,
+        true,
+        false,
+        false
+    );
+    require_true(tier2.destination == |dead_local_stores|::ROUTE_TO_HOST && tier2.host_index == 0u64);
 
     // When no surviving host exists at all, fall back to the conditional branch terminator.
-    let no_host: [|dls|::StoreCleanInstruction; 0] = [];
-    let fallback: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(@no_host[..], 0u64, |dls|::TERM_CONDITIONAL_BRANCH, true, false, false);
-    require_true(fallback.destination == |dls|::ROUTE_TO_TERMINATOR);
+    let no_host: [|dead_local_stores|::StoreCleanInstruction; 0] = [];
+    let fallback: |dead_local_stores|::TransferRouteDecision = |dead_local_stores|::route_dce_transferred_provenance(
+        @no_host[..],
+        0u64,
+        |dead_local_stores|::TERM_CONDITIONAL_BRANCH,
+        true,
+        false,
+        false
+    );
+    require_true(fallback.destination == |dead_local_stores|::ROUTE_TO_TERMINATOR);
 }
 
 public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruction()
     satisfies CleanupTests::run
     crashes? Trap
 {
-    let inst_ops: [u64; 1] = [101u64];
-    let protected_ops: [u64; 1] = [202u64];
+    let instruction_operations: [u64; 1] = [101u64];
+    let protected_operations: [u64; 1] = [202u64];
     let protected_returns: [u32; 1] = [55u32];
 
     // Positive: ordinary non-call unprotected instruction may host transferred provenance.
-    let ordinary_ok: bool8 = |cl|::is_provenance_transfer_host(
-        |cl|::ProvenanceHostKind::OrdinaryNonCall,
+    let ordinary_ok: bool8 = |cleanup|::is_provenance_transfer_host(
+        |cleanup|::ProvenanceHostKind::OrdinaryNonCall,
         10u32,
-        @inst_ops[..],
+        @instruction_operations[..],
         1u64,
-        @protected_ops[..],
+        @protected_operations[..],
         1u64,
         @protected_returns[..],
         1u64
@@ -1964,26 +2083,26 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
     assert_eq_bool(ordinary_ok, true);
 
     // Negative (#28422): FrameAddress anchor must NOT receive dead provenance.
-    let frame_addr_ok: bool8 = |cl|::is_provenance_transfer_host(
-        |cl|::ProvenanceHostKind::FrameAddress,
+    let frame_address_ok: bool8 = |cleanup|::is_provenance_transfer_host(
+        |cleanup|::ProvenanceHostKind::FrameAddress,
         10u32,
-        @inst_ops[..],
+        @instruction_operations[..],
         0u64,
-        @protected_ops[..],
+        @protected_operations[..],
         0u64,
         @protected_returns[..],
         0u64
     );
-    assert_eq_bool(frame_addr_ok, false);
+    assert_eq_bool(frame_address_ok, false);
 
     // Negative: CallLike, NormalizedForeignCall, Unknown fail closed.
     assert_eq_bool(
-        |cl|::is_provenance_transfer_host(
-            |cl|::ProvenanceHostKind::CallLike,
+        |cleanup|::is_provenance_transfer_host(
+            |cleanup|::ProvenanceHostKind::CallLike,
             10u32,
-            @inst_ops[..],
+            @instruction_operations[..],
             0u64,
-            @protected_ops[..],
+            @protected_operations[..],
             0u64,
             @protected_returns[..],
             0u64
@@ -1991,12 +2110,12 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
         false
     );
     assert_eq_bool(
-        |cl|::is_provenance_transfer_host(
-            |cl|::ProvenanceHostKind::NormalizedForeignCall,
+        |cleanup|::is_provenance_transfer_host(
+            |cleanup|::ProvenanceHostKind::NormalizedForeignCall,
             10u32,
-            @inst_ops[..],
+            @instruction_operations[..],
             0u64,
-            @protected_ops[..],
+            @protected_operations[..],
             0u64,
             @protected_returns[..],
             0u64
@@ -2004,19 +2123,28 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
         false
     );
     assert_eq_bool(
-        |cl|::is_provenance_transfer_host(|cl|::ProvenanceHostKind::Unknown, 10u32, @inst_ops[..], 0u64, @protected_ops[..], 0u64, @protected_returns[..], 0u64),
+        |cleanup|::is_provenance_transfer_host(
+            |cleanup|::ProvenanceHostKind::Unknown,
+            10u32,
+            @instruction_operations[..],
+            0u64,
+            @protected_operations[..],
+            0u64,
+            @protected_returns[..],
+            0u64
+        ),
         false
     );
 
     // Negative: protected foreign op and protected return-transport instruction refused.
-    let foreign_op: [u64; 1] = [202u64];
+    let foreign_operation: [u64; 1] = [202u64];
     assert_eq_bool(
-        |cl|::is_provenance_transfer_host(
-            |cl|::ProvenanceHostKind::OrdinaryNonCall,
+        |cleanup|::is_provenance_transfer_host(
+            |cleanup|::ProvenanceHostKind::OrdinaryNonCall,
             10u32,
-            @foreign_op[..],
+            @foreign_operation[..],
             1u64,
-            @protected_ops[..],
+            @protected_operations[..],
             1u64,
             @protected_returns[..],
             1u64
@@ -2024,12 +2152,12 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
         false
     );
     assert_eq_bool(
-        |cl|::is_provenance_transfer_host(
-            |cl|::ProvenanceHostKind::OrdinaryNonCall,
+        |cleanup|::is_provenance_transfer_host(
+            |cleanup|::ProvenanceHostKind::OrdinaryNonCall,
             55u32,
-            @inst_ops[..],
+            @instruction_operations[..],
             1u64,
-            @protected_ops[..],
+            @protected_operations[..],
             1u64,
             @protected_returns[..],
             1u64
@@ -2039,14 +2167,14 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
 
     // Integration: when the only surviving instruction in a conditional-branch block
     // is a FrameAddress anchor, route_dce_transferred_provenance falls back to terminator.
-    let only_anchor: [|dls|::StoreCleanInstruction; 1] = [|dls|::StoreCleanInstruction { instruction_id: 10u32, is_transfer_host: frame_addr_ok, is_removable_local_store: false, is_pure_flag_setter: false,.. }];
-    let routed: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(
+    let only_anchor: [|dead_local_stores|::StoreCleanInstruction; 1] = [|dead_local_stores|::StoreCleanInstruction { instruction_id: 10u32, is_transfer_host: frame_address_ok, is_removable_local_store: false, is_pure_flag_setter: false,.. }];
+    let routed: |dead_local_stores|::TransferRouteDecision = |dead_local_stores|::route_dce_transferred_provenance(
         @only_anchor[..],
         1u64,
-        |dls|::TERM_CONDITIONAL_BRANCH,
+        |dead_local_stores|::TERM_CONDITIONAL_BRANCH,
         true,
         false,
         false
     );
-    require_true(routed.destination == |dls|::ROUTE_TO_TERMINATOR);
+    require_true(routed.destination == |dead_local_stores|::ROUTE_TO_TERMINATOR);
 }

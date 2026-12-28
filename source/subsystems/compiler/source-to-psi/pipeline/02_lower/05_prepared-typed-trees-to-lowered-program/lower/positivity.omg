@@ -1,10 +1,10 @@
 // Every stored field is checked, including constructors after a direct recursive
 // child. A type shared by a result and an input must be visited in both contexts.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 // Most fields reach few types, so a visit starts with a small table. A field
 // that fills it is visited again with room for every possible row.
@@ -191,7 +191,8 @@ machine visit(
     let second: u32 = slice_u32(data_b, pool_count, subject);
     let third: u32 = slice_u32(data_c, pool_count, subject);
     let outcome: u8 = match {
-        input && first == owner && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        input && first == owner && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) ->
+            |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         _ -> {
             let valid: bool8 = match kind {
                 |types|::TY_KIND_MACHINE -> {
@@ -213,8 +214,8 @@ machine visit(
                 _ -> leaf(kind)
             };
             match valid {
-                true -> |ir|::LOWER_REFUSAL_NONE,
-                false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+                true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
             }
         }
     };
@@ -231,12 +232,12 @@ public machine occurrences(
     owner: u32,
     field_type: u32
 ) -> Occurrences
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let kinds: @[u8] = |types|::pool_kind_slice(pool);
     let pool_count: u64 = pool.count as u64;
     let outcome: Occurrences = match leaf(slice_kind(kinds, pool_count, field_type)) {
-        true -> Occurrences { refusal: |ir|::LOWER_REFUSAL_NONE, .. },
+        true -> Occurrences { refusal: |lowered_program|::LOWER_REFUSAL_NONE, .. },
         false -> {
             let data_a: @[u32] = |types|::pool_data_a_slice(pool);
             let data_b: @[u32] = |types|::pool_data_b_slice(pool);
@@ -259,7 +260,7 @@ machine inspect(
     owner: u32,
     field_type: u32
 ) -> Occurrences
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable rows: [PendingRow; SMALL_PENDING_ROWS];
     mutable pending: Pending;
@@ -281,7 +282,7 @@ machine inspect(
         owner: u32,
         field_type: u32
     ) -> Occurrences
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let pool_entries: u64 = match pool_count <= |types|::MAX_TYPES {
             true -> pool_count,
@@ -291,10 +292,10 @@ machine inspect(
             true -> 2u64,
             false -> pool_entries * 2u64
         };
-        let selected_outcome: Occurrences = match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
-            |dyn|::CreateOutcome::Failed -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
-            |dyn|::CreateOutcome::Ok { buffer } -> {
-                mutable rows: |dyn|::DynamicBuffer<PendingRow> = move buffer;
+        let selected_outcome: Occurrences = match |dynamic_buffer|::allocate_zeroed::<PendingRow>(row_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> Occurrences { refusal: |lowered_program|::LOWER_REFUSAL_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                mutable rows: |dynamic_buffer|::DynamicBuffer<PendingRow> = move buffer;
                 mutable pending: Pending;
                 let outcome: Occurrences = begin(
                     kinds,
@@ -304,12 +305,12 @@ machine inspect(
                     args,
                     pool_count,
                     args_count,
-                    |dyn|::as_mut_slice::<PendingRow>(@mutable rows),
+                    |dynamic_buffer|::as_mut_slice::<PendingRow>(@mutable rows),
                     @mutable pending,
                     owner,
                     field_type
                 );
-                |dyn|::release::<PendingRow>(move rows);
+                |dynamic_buffer|::release::<PendingRow>(move rows);
                 outcome
             }
         };
@@ -334,7 +335,7 @@ machine inspect(
                 let first: u64 = pending.last;
                 walk(kinds, data_a, data_b, data_c, args, pool_count, args_count, rows, pending, owner, first, rows.length)
             },
-            false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
+            false -> Occurrences { refusal: |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, .. }
         };
         outcome
     }
@@ -358,15 +359,15 @@ machine inspect(
         let slot: u64 = (position as u64) -| 1u64;
         let outcome: Occurrences = match {
             position == 0 -> Occurrences {
-                    refusal: |ir|::LOWER_REFUSAL_NONE,
+                    refusal: |lowered_program|::LOWER_REFUSAL_NONE,
                     recursive_result: pending.recursive_result
                 },
-            remaining == 0 || slot >= rows.length -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
+            remaining == 0 || slot >= rows.length -> Occurrences { refusal: |lowered_program|::LOWER_REFUSAL_CAPACITY, .. },
             _ -> {
                 let subject: u32 = rows[slot].subject;
                 let input: bool8 = rows[slot].input;
                 let refusal: u8 = visit(kinds, data_a, data_b, data_c, args, pool_count, args_count, rows, pending, owner, subject, input);
-                match refusal == |ir|::LOWER_REFUSAL_NONE {
+                match refusal == |lowered_program|::LOWER_REFUSAL_NONE {
                     true -> {
                         // The visit may have added the next row.
                         let next: u64 = next_position(@rows[..], slot);
@@ -595,43 +596,46 @@ machine record_data_edge(
     let outcome: u8 = match {
         head_slot >= heads.length -> {
             state.full = true;
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         },
-        negative && from_data == to_data -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        negative && from_data == to_data -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         state.edge_count >= edges.length || state.edge_count >= 4294967295u64 -> {
             state.full = true;
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         },
         _ -> {
-            let prev: u32 = heads[head_slot].first_edge;
+            let previous: u32 = heads[head_slot].first_edge;
             // Avoid duplicating an identical outgoing target in the linked list.
-            let already_linked: bool8 = edge_exists(@edges[..], prev, to_data, state.edge_count);
+            let already_linked: bool8 = edge_exists(@edges[..], previous, to_data, state.edge_count);
             match !already_linked {
                 true -> {
-                    let edge_pos: u64 = state.edge_count;
-                    edges[edge_pos] = DataEdgeRow { to_data: to_data, next_edge: prev };
-                    heads[head_slot] = DataHeadRow { data_sym: from_data, first_edge: (edge_pos + 1u64) as u32 };
-                    state.edge_count = edge_pos + 1u64;
+                    let edge_position: u64 = state.edge_count;
+                    edges[edge_position] = DataEdgeRow { to_data: to_data, next_edge: previous };
+                    heads[head_slot] = DataHeadRow {
+                        data_sym: from_data,
+                        first_edge: (edge_position + 1u64) as u32
+                    };
+                    state.edge_count = edge_position + 1u64;
                 },
                 false -> {}
             };
             match negative {
-                false -> |ir|::LOWER_REFUSAL_NONE,
+                false -> |lowered_program|::LOWER_REFUSAL_NONE,
                 true -> {
                     match state.neg_count >= neg_edges.length {
                         true -> {
                             state.full = true;
-                            |ir|::LOWER_REFUSAL_NONE
+                            |lowered_program|::LOWER_REFUSAL_NONE
                         },
                         false -> {
-                            let neg_pos: u64 = state.neg_count;
-                            neg_edges[neg_pos] = NegEdgeRow {
+                            let negative_position: u64 = state.neg_count;
+                            neg_edges[negative_position] = NegEdgeRow {
                                 from_data: from_data,
                                 to_data: to_data,
                                 field_slot: field_slot
                             };
-                            state.neg_count = neg_pos + 1u64;
-                            |ir|::LOWER_REFUSAL_NONE
+                            state.neg_count = negative_position + 1u64;
+                            |lowered_program|::LOWER_REFUSAL_NONE
                         }
                     }
                 }
@@ -702,7 +706,7 @@ machine field_needs_cross_check(
         let data_a: @[u32] = |types|::pool_data_a_slice(pool);
         let data_b: @[u32] = |types|::pool_data_b_slice(pool);
         let data_c: @[u32] = |types|::pool_data_c_slice(pool);
-        let args: @[u32] = |types|::pool_args_slice(pool);
+        let argument_values: @[u32] = |types|::pool_args_slice(pool);
         let outcome: bool8 = match enqueue(rows, pending, field_type, false) {
             false -> false,
             true ->
@@ -712,7 +716,7 @@ machine field_needs_cross_check(
                     data_a,
                     data_b,
                     data_c,
-                    args,
+                    argument_values,
                     pool.count as u64,
                     pool.args_count as u64,
                     rows,
@@ -755,7 +759,7 @@ machine field_needs_cross_check(
                     kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
                     kind == |types|::TY_KIND_DATA && first != owner && is_data_symbol(resolved, first) -> true,
                     _ -> {
-                        let ok: bool8 = match kind == |types|::TY_KIND_MACHINE {
+                        let check_passed: bool8 = match kind == |types|::TY_KIND_MACHINE {
                             true ->
                                 (third == 0 || enqueue(rows, pending, third, false)) && arguments(
                                     args,
@@ -776,7 +780,7 @@ machine field_needs_cross_check(
                                         }
                                 }
                         };
-                        match !ok || pending.table_full {
+                        match !check_passed || pending.table_full {
                             true -> pending.table_full,
                             false ->
                                 walk_scan(
@@ -843,7 +847,7 @@ machine visit_param_polarity_field(
     let data_a: @[u32] = |types|::pool_data_a_slice(pool);
     let data_b: @[u32] = |types|::pool_data_b_slice(pool);
     let data_c: @[u32] = |types|::pool_data_c_slice(pool);
-    let args: @[u32] = |types|::pool_args_slice(pool);
+    let argument_values: @[u32] = |types|::pool_args_slice(pool);
     match enqueue(rows, @mutable pending, field_type, false) {
         false -> {
             state.full = true;
@@ -856,7 +860,7 @@ machine visit_param_polarity_field(
                 data_a,
                 data_b,
                 data_c,
-                args,
+                argument_values,
                 pool.count as u64,
                 pool.args_count as u64,
                 params,
@@ -919,7 +923,7 @@ machine visit_param_polarity_field(
         third: u32,
         input: bool8
     ) {
-        let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+        let is_reference_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
         match kind == |types|::TY_KIND_MACHINE {
             true -> {
                 let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
@@ -971,7 +975,7 @@ machine visit_param_polarity_field(
                                 };
                             },
                             false ->
-                                match is_ref_like {
+                                match is_reference_like {
                                     true -> {
                                         let _ok: bool8 = enqueue(rows, pending, first, input);
                                         match pending.table_full {
@@ -1065,11 +1069,11 @@ machine collect_field_edges(
     let data_a: @[u32] = |types|::pool_data_a_slice(pool);
     let data_b: @[u32] = |types|::pool_data_b_slice(pool);
     let data_c: @[u32] = |types|::pool_data_c_slice(pool);
-    let args: @[u32] = |types|::pool_args_slice(pool);
+    let argument_values: @[u32] = |types|::pool_args_slice(pool);
     let outcome: u8 = match enqueue(rows, @mutable pending, field_type, false) {
         false -> {
             state.full = true;
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         },
         true ->
             walk(
@@ -1079,7 +1083,7 @@ machine collect_field_edges(
                 data_a,
                 data_b,
                 data_c,
-                args,
+                argument_values,
                 pool.count as u64,
                 pool.args_count as u64,
                 params,
@@ -1123,7 +1127,7 @@ machine collect_field_edges(
     {
         let slot: u64 = (position as u64) -| 1u64;
         let outcome: u8 = match {
-            state.full || position == 0 || remaining == 0 || slot >= rows.length -> |ir|::LOWER_REFUSAL_NONE,
+            state.full || position == 0 || remaining == 0 || slot >= rows.length -> |lowered_program|::LOWER_REFUSAL_NONE,
             _ -> {
                 let subject: u32 = rows[slot].subject;
                 let input: bool8 = rows[slot].input;
@@ -1133,9 +1137,9 @@ machine collect_field_edges(
                 let third: u32 = slice_u32(data_c, pool_count, subject);
                 let edge_refusal: u8 = match (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && is_data_symbol(resolved, first) {
                     true -> record_data_edge(heads, edges, neg_edges, state, owner, first, input, field_slot),
-                    false -> |ir|::LOWER_REFUSAL_NONE
+                    false -> |lowered_program|::LOWER_REFUSAL_NONE
                 };
-                match edge_refusal != |ir|::LOWER_REFUSAL_NONE || state.full {
+                match edge_refusal != |lowered_program|::LOWER_REFUSAL_NONE || state.full {
                     true -> edge_refusal,
                     false -> {
                         step_edge_kind(pool, args, args_count, params, state, rows, pending, kind, first, second, third, input);
@@ -1183,7 +1187,7 @@ machine collect_field_edges(
         third: u32,
         input: bool8
     ) {
-        let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+        let is_reference_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
         match kind == |types|::TY_KIND_MACHINE {
             true -> {
                 let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
@@ -1225,7 +1229,7 @@ machine collect_field_edges(
                                 };
                             },
                             false ->
-                                match is_ref_like {
+                                match is_reference_like {
                                     true -> {
                                         let _ok: bool8 = enqueue(rows, pending, first, input);
                                         match pending.table_full {
@@ -1266,13 +1270,13 @@ machine reaches_owner(
             false
         },
         _ -> {
-            let safe_len: u64 = match visited.length < 4294967295u64 {
+            let safe_length: u64 = match visited.length < 4294967295u64 {
                 true -> visited.length,
                 false -> 4294967295u64
             };
             visited[start_slot] = VisitRow { data_sym: start_data, next: 0u32 };
-            let start_pos: u32 = (start_slot + 1u64) as u32;
-            bfs(heads, edges, visited, state, target_owner, start_pos, start_pos, safe_len)
+            let start_position: u32 = (start_slot + 1u64) as u32;
+            bfs(heads, edges, visited, state, target_owner, start_position, start_position, safe_length)
         }
     };
     outcome
@@ -1299,17 +1303,17 @@ machine reaches_owner(
                     true -> heads[dh_slot].first_edge,
                     false -> 0u32
                 };
-                let next_tail_res: u64 = expand(edges, visited, state, target_owner, first_edge, tail_pos, state.edge_count);
+                let next_tail_result: u64 = expand(edges, visited, state, target_owner, first_edge, tail_pos, state.edge_count);
                 match {
-                    next_tail_res == 18446744073709551615u64 -> true,
+                    next_tail_result == 18446744073709551615u64 -> true,
                     state.full -> false,
-                    next_tail_res >= 4294967296u64 -> {
+                    next_tail_result >= 4294967296u64 -> {
                         state.full = true;
                         false
                     },
                     _ -> {
                         let next_head: u32 = visited[h_slot].next;
-                        bfs(heads, edges, visited, state, target_owner, next_head, next_tail_res as u32, remaining - 1u64)
+                        bfs(heads, edges, visited, state, target_owner, next_head, next_tail_result as u32, remaining - 1u64)
                     }
                 }
             }
@@ -1332,29 +1336,29 @@ machine reaches_owner(
         let outcome: u64 = match {
             edge_pos == 0 || remaining == 0 || e_slot >= edges.length -> tail_pos as u64,
             _ -> {
-                let dest: u32 = edges[e_slot].to_data;
+                let destination: u32 = edges[e_slot].to_data;
                 let next_e: u32 = edges[e_slot].next_edge;
-                match dest == target_owner {
+                match destination == target_owner {
                     true -> 18446744073709551615u64,
                     false -> {
-                        let v_slot: u64 = find_visit_slot(@visited[..], dest);
+                        let v_slot: u64 = find_visit_slot(@visited[..], destination);
                         match {
                             v_slot >= visited.length || v_slot >= 4294967295u64 -> {
                                 state.full = true;
                                 tail_pos as u64
                             },
-                            visited[v_slot].data_sym == dest -> expand(edges, visited, state, target_owner, next_e, tail_pos, remaining - 1u64),
+                            visited[v_slot].data_sym == destination -> expand(edges, visited, state, target_owner, next_e, tail_pos, remaining - 1u64),
                             _ -> {
-                                visited[v_slot] = VisitRow { data_sym: dest, next: 0u32 };
-                                let new_pos: u32 = (v_slot + 1u64) as u32;
+                                visited[v_slot] = VisitRow { data_sym: destination, next: 0u32 };
+                                let new_position: u32 = (v_slot + 1u64) as u32;
                                 let t_slot: u64 = (tail_pos as u64) -| 1u64;
                                 match tail_pos != 0 && t_slot < visited.length {
                                     true -> {
-                                        visited[t_slot] = VisitRow { data_sym: visited[t_slot].data_sym, next: new_pos };
+                                        visited[t_slot] = VisitRow { data_sym: visited[t_slot].data_sym, next: new_position };
                                     },
                                     false -> {}
                                 };
-                                expand(edges, visited, state, target_owner, next_e, new_pos, remaining - 1u64)
+                                expand(edges, visited, state, target_owner, next_e, new_position, remaining - 1u64)
                             }
                         }
                     }
@@ -1368,7 +1372,7 @@ machine reaches_owner(
 machine run_mutual_and_generic(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     params: @mutable [NonPosParamRow],
     heads: @mutable [DataHeadRow],
     edges: @mutable [DataEdgeRow],
@@ -1386,8 +1390,8 @@ machine run_mutual_and_generic(
             let edge_refusal_slot: u64 = build_edges(resolved, typed, @params[..], heads, edges, neg_edges, rows, state, 0u64, resolved.symbol_count as u64);
             match {
                 edge_refusal_slot != 18446744073709551615u64 && edge_refusal_slot < 4294967295u64 ->
-                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (edge_refusal_slot + 1u64) as u32),
-                edge_refusal_slot != 18446744073709551615u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (edge_refusal_slot + 1u64) as u32),
+                edge_refusal_slot != 18446744073709551615u64 -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                 state.full -> {},
                 _ -> {
                     // Pass C: verify no negative edge can reach its own source data.
@@ -1396,8 +1400,15 @@ machine run_mutual_and_generic(
                         true -> {},
                         false ->
                             match cycle_slot < 4294967295u64 {
-                                true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (cycle_slot + 1u64) as u32),
-                                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                                true ->
+                                    |lowered_program|::record_refusal(
+                                        program,
+                                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                        0,
+                                        0,
+                                        (cycle_slot + 1u64) as u32
+                                    ),
+                                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
                             }
                     }
                 }
@@ -1480,11 +1491,11 @@ machine run_mutual_and_generic(
             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> 18446744073709551615u64,
             _ -> {
                 let refusal: u8 = match |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_FIELD && |types|::sym_types_get(typed, slot) != |types|::TYPE_NONE {
-                    false -> |ir|::LOWER_REFUSAL_NONE,
+                    false -> |lowered_program|::LOWER_REFUSAL_NONE,
                     true -> {
                         let owner: u32 = data_parent(resolved, |symbols|::symbol_parent_get(resolved, slot));
                         match owner != 0 {
-                            false -> |ir|::LOWER_REFUSAL_NONE,
+                            false -> |lowered_program|::LOWER_REFUSAL_NONE,
                             true -> {
                                 clear_pending_rows(rows, 0u64, rows.length);
                                 collect_field_edges(
@@ -1504,7 +1515,7 @@ machine run_mutual_and_generic(
                         }
                     }
                 };
-                match refusal != |ir|::LOWER_REFUSAL_NONE {
+                match refusal != |lowered_program|::LOWER_REFUSAL_NONE {
                     true -> slot,
                     false -> build_edges(resolved, typed, params, heads, edges, neg_edges, rows, state, slot + 1u64, remaining - 1u64)
                 }
@@ -1527,9 +1538,9 @@ machine run_mutual_and_generic(
         let outcome: u64 = match {
             state.full || remaining == 0 || index >= state.neg_count || index >= neg_edges.length -> 18446744073709551615u64,
             _ -> {
-                let neg: NegEdgeRow = neg_edges[index];
-                match reaches_owner(heads, edges, visited, state, neg.to_data, neg.from_data) {
-                    true -> neg.field_slot as u64,
+                let negative: NegEdgeRow = neg_edges[index];
+                match reaches_owner(heads, edges, visited, state, negative.to_data, negative.from_data) {
+                    true -> negative.field_slot as u64,
                     false -> check_neg_edges(heads, edges, neg_edges, visited, state, index + 1u64, remaining - 1u64)
                 }
             }
@@ -1541,11 +1552,11 @@ machine run_mutual_and_generic(
 machine check_mutual_and_generic(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable params: [NonPosParamRow; SMALL_PARAM_ROWS];
+    mutable parameters: [NonPosParamRow; SMALL_PARAM_ROWS];
     mutable heads: [DataHeadRow; SMALL_DATA_ROWS];
     mutable edges: [DataEdgeRow; SMALL_EDGE_ROWS];
     mutable neg_edges: [NegEdgeRow; SMALL_EDGE_ROWS];
@@ -1556,7 +1567,7 @@ machine check_mutual_and_generic(
         resolved,
         typed,
         program,
-        @mutable params[..],
+        @mutable parameters[..],
         @mutable heads[..],
         @mutable edges[..],
         @mutable neg_edges[..],
@@ -1564,7 +1575,7 @@ machine check_mutual_and_generic(
         @mutable rows[..],
         @mutable state
     );
-    match |ir|::is_ok(program) && (state.full || state.overflow) {
+    match |lowered_program|::is_ok(program) && (state.full || state.overflow) {
         true -> check_mutual_and_generic_wide(resolved, typed, program),
         false -> {}
     };
@@ -1572,13 +1583,13 @@ machine check_mutual_and_generic(
     machine check_mutual_and_generic_wide(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let sym_count: u64 = resolved.symbol_count as u64;
-        let data_cap: u64 = match sym_count > MIN_WIDE_DATA_ROWS {
-            true -> sym_count,
+        let symbol_count: u64 = resolved.symbol_count as u64;
+        let data_cap: u64 = match symbol_count > MIN_WIDE_DATA_ROWS {
+            true -> symbol_count,
             false -> MIN_WIDE_DATA_ROWS
         };
         let pool_entries: u64 = typed.pool.count as u64;
@@ -1598,33 +1609,33 @@ machine check_mutual_and_generic(
     machine run_sized(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by 4294967295u64 -| edge_cap
     {
         mutable state: GraphState;
-        match |dyn|::allocate_zeroed::<NonPosParamRow>(data_cap) {
-            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer as p_buf } -> {
-                mutable params_buf: |dyn|::DynamicBuffer<NonPosParamRow> = move p_buf;
-                run_wide_with_params(resolved, typed, program, @mutable state, @mutable params_buf, data_cap, edge_cap, row_count);
-                |dyn|::release::<NonPosParamRow>(move params_buf);
+        match |dynamic_buffer|::allocate_zeroed::<NonPosParamRow>(data_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as p_buf } -> {
+                mutable parameters_buffer: |dynamic_buffer|::DynamicBuffer<NonPosParamRow> = move p_buf;
+                run_wide_with_params(resolved, typed, program, @mutable state, @mutable parameters_buffer, data_cap, edge_cap, row_count);
+                |dynamic_buffer|::release::<NonPosParamRow>(move parameters_buffer);
             }
         };
         let next: u64 = match edge_cap < 2147483648u64 {
             true -> edge_cap * 2u64,
             false -> 4294967295u64
         };
-        match |ir|::is_ok(program) && (state.full || state.overflow) {
+        match |lowered_program|::is_ok(program) && (state.full || state.overflow) {
             false -> {},
             true -> {
                 match (state.edge_count >= edge_cap || state.neg_count >= edge_cap) && next > edge_cap && next <= 4294967295u64 {
                     true -> run_sized(resolved, typed, program, data_cap, next, row_count),
-                    false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                    false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
                 }
             }
         };
@@ -1633,21 +1644,21 @@ machine check_mutual_and_generic(
     machine run_wide_with_params(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         state: @mutable GraphState,
-        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<NonPosParamRow>,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        match |dyn|::allocate_zeroed::<DataHeadRow>(data_cap) {
-            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer as h_buf } -> {
-                mutable heads_buf: |dyn|::DynamicBuffer<DataHeadRow> = move h_buf;
-                run_wide_with_heads(resolved, typed, program, state, params_buf, @mutable heads_buf, data_cap, edge_cap, row_count);
-                |dyn|::release::<DataHeadRow>(move heads_buf);
+        match |dynamic_buffer|::allocate_zeroed::<DataHeadRow>(data_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as h_buf } -> {
+                mutable heads_buffer: |dynamic_buffer|::DynamicBuffer<DataHeadRow> = move h_buf;
+                run_wide_with_heads(resolved, typed, program, state, params_buf, @mutable heads_buffer, data_cap, edge_cap, row_count);
+                |dynamic_buffer|::release::<DataHeadRow>(move heads_buffer);
             }
         };
     }
@@ -1655,22 +1666,22 @@ machine check_mutual_and_generic(
     machine run_wide_with_heads(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         state: @mutable GraphState,
-        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
-        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dynamic_buffer|::DynamicBuffer<DataHeadRow>,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        match |dyn|::allocate_zeroed::<DataEdgeRow>(edge_cap) {
-            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer as e_buf } -> {
-                mutable edges_buf: |dyn|::DynamicBuffer<DataEdgeRow> = move e_buf;
-                run_wide_with_edges(resolved, typed, program, state, params_buf, heads_buf, @mutable edges_buf, data_cap, edge_cap, row_count);
-                |dyn|::release::<DataEdgeRow>(move edges_buf);
+        match |dynamic_buffer|::allocate_zeroed::<DataEdgeRow>(edge_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as e_buf } -> {
+                mutable edges_buffer: |dynamic_buffer|::DynamicBuffer<DataEdgeRow> = move e_buf;
+                run_wide_with_edges(resolved, typed, program, state, params_buf, heads_buf, @mutable edges_buffer, data_cap, edge_cap, row_count);
+                |dynamic_buffer|::release::<DataEdgeRow>(move edges_buffer);
             }
         };
     }
@@ -1678,23 +1689,23 @@ machine check_mutual_and_generic(
     machine run_wide_with_edges(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         state: @mutable GraphState,
-        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
-        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
-        edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dynamic_buffer|::DynamicBuffer<DataHeadRow>,
+        edges_buf: @mutable |dynamic_buffer|::DynamicBuffer<DataEdgeRow>,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        match |dyn|::allocate_zeroed::<NegEdgeRow>(edge_cap) {
-            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer as n_buf } -> {
-                mutable neg_buf: |dyn|::DynamicBuffer<NegEdgeRow> = move n_buf;
-                run_wide_with_neg(resolved, typed, program, state, params_buf, heads_buf, edges_buf, @mutable neg_buf, data_cap, row_count);
-                |dyn|::release::<NegEdgeRow>(move neg_buf);
+        match |dynamic_buffer|::allocate_zeroed::<NegEdgeRow>(edge_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as n_buf } -> {
+                mutable negative_buffer: |dynamic_buffer|::DynamicBuffer<NegEdgeRow> = move n_buf;
+                run_wide_with_neg(resolved, typed, program, state, params_buf, heads_buf, edges_buf, @mutable negative_buffer, data_cap, row_count);
+                |dynamic_buffer|::release::<NegEdgeRow>(move negative_buffer);
             }
         };
     }
@@ -1702,42 +1713,42 @@ machine check_mutual_and_generic(
     machine run_wide_with_neg(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         state: @mutable GraphState,
-        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
-        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
-        edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
-        neg_buf: @mutable |dyn|::DynamicBuffer<NegEdgeRow>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dynamic_buffer|::DynamicBuffer<DataHeadRow>,
+        edges_buf: @mutable |dynamic_buffer|::DynamicBuffer<DataEdgeRow>,
+        neg_buf: @mutable |dynamic_buffer|::DynamicBuffer<NegEdgeRow>,
         data_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        match |dyn|::allocate_zeroed::<VisitRow>(data_cap) {
-            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer as v_buf } -> {
-                mutable visited_buf: |dyn|::DynamicBuffer<VisitRow> = move v_buf;
-                match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<VisitRow>(move visited_buf);
-                        |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+        match |dynamic_buffer|::allocate_zeroed::<VisitRow>(data_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as v_buf } -> {
+                mutable visited_buffer: |dynamic_buffer|::DynamicBuffer<VisitRow> = move v_buf;
+                match |dynamic_buffer|::allocate_zeroed::<PendingRow>(row_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<VisitRow>(move visited_buffer);
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as r_buf } -> {
-                        mutable rows_buf: |dyn|::DynamicBuffer<PendingRow> = move r_buf;
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as r_buf } -> {
+                        mutable rows_buffer: |dynamic_buffer|::DynamicBuffer<PendingRow> = move r_buf;
                         run_mutual_and_generic(
                             resolved,
                             typed,
                             program,
-                            |dyn|::as_mut_slice::<NonPosParamRow>(params_buf),
-                            |dyn|::as_mut_slice::<DataHeadRow>(heads_buf),
-                            |dyn|::as_mut_slice::<DataEdgeRow>(edges_buf),
-                            |dyn|::as_mut_slice::<NegEdgeRow>(neg_buf),
-                            |dyn|::as_mut_slice::<VisitRow>(@mutable visited_buf),
-                            |dyn|::as_mut_slice::<PendingRow>(@mutable rows_buf),
+                            |dynamic_buffer|::as_mut_slice::<NonPosParamRow>(params_buf),
+                            |dynamic_buffer|::as_mut_slice::<DataHeadRow>(heads_buf),
+                            |dynamic_buffer|::as_mut_slice::<DataEdgeRow>(edges_buf),
+                            |dynamic_buffer|::as_mut_slice::<NegEdgeRow>(neg_buf),
+                            |dynamic_buffer|::as_mut_slice::<VisitRow>(@mutable visited_buffer),
+                            |dynamic_buffer|::as_mut_slice::<PendingRow>(@mutable rows_buffer),
                             state
                         );
-                        |dyn|::release::<PendingRow>(move rows_buf);
-                        |dyn|::release::<VisitRow>(move visited_buf);
+                        |dynamic_buffer|::release::<PendingRow>(move rows_buffer);
+                        |dynamic_buffer|::release::<VisitRow>(move visited_buffer);
                     }
                 };
             }
@@ -1749,12 +1760,12 @@ machine check_mutual_and_generic(
 public machine check(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let needs_cross: bool8 = fields(resolved, typed, program, 0, false);
-    match |ir|::is_ok(program) && needs_cross {
+    match |lowered_program|::is_ok(program) && needs_cross {
         true -> check_mutual_and_generic(resolved, typed, program),
         false -> {}
     };
@@ -1762,16 +1773,16 @@ public machine check(
     machine fields(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         slot: u64,
         needs_cross: bool8
     ) -> bool8
         terminates by 18446744073709551615u64 - slot
     {
         let outcome: bool8 = match {
-            !|ir|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> needs_cross,
+            !|lowered_program|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> needs_cross,
             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> {
-                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
                 false
             },
             _ -> {
@@ -1782,8 +1793,8 @@ public machine check(
                         match owner != 0 {
                             true -> {
                                 let result: Occurrences = occurrences(@typed.pool, owner, |types|::sym_types_get(typed, slot));
-                                match result.refusal != |ir|::LOWER_REFUSAL_NONE {
-                                    true -> |ir|::record_refusal(program, result.refusal, 0, 0, (slot + 1u64) as u32),
+                                match result.refusal != |lowered_program|::LOWER_REFUSAL_NONE {
+                                    true -> |lowered_program|::record_refusal(program, result.refusal, 0, 0, (slot + 1u64) as u32),
                                     false -> {
                                         match !next_cross {
                                             true -> {

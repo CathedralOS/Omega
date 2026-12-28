@@ -15,7 +15,7 @@ use terminal_psi::{RecordFieldValue, StructuralAccess};
 
 pub(super) fn is_defining_mention(
     kind: CandidateKind,
-    op: OperationId,
+    operation: OperationId,
     place: PlaceId,
     place_aliasing: &PlaceAliasingFacts,
 ) -> bool {
@@ -28,10 +28,10 @@ pub(super) fn is_defining_mention(
         | CandidateKind::HomogeneousSplat { def_op, .. }
         | CandidateKind::Gpr64Pair { def_op, .. }
         | CandidateKind::ZeroedVector { def_op, .. }
-        | CandidateKind::SharedRefAlias { def_op, .. } => op == def_op,
+        | CandidateKind::SharedRefAlias { def_op, .. } => operation == def_op,
         CandidateKind::DeferredLocal { source_place, .. } => {
-            place_aliasing.is_deferred_establish(op, place)
-                || place_aliasing.is_deferred_store(op, place, source_place)
+            place_aliasing.is_deferred_establish(operation, place)
+                || place_aliasing.is_deferred_store(operation, place, source_place)
         }
         CandidateKind::BlockParameter { .. } | CandidateKind::EntryVector128 => false,
     }
@@ -633,17 +633,17 @@ fn argument_projects_vector_chunk(
 
 pub(crate) fn argument_projects_vector_whole_zero(
     source: &NativeFunction<'_>,
-    arg: &terminal_psi::StructuralArgument,
+    argument: &terminal_psi::StructuralArgument,
     expected_bytes: u32,
 ) -> bool {
-    if argument_projects_whole_zero(source, arg, expected_bytes) {
+    if argument_projects_whole_zero(source, argument, expected_bytes) {
         return true;
     }
     if matches!(
-        arg.path.as_slice(),
+        argument.path.as_slice(),
         [terminal_psi::StructuralPathSegment::Referent]
     ) && let Some(root) =
-        crate::instruction_selection::selection::reference_input::root_type(source, arg.place)
+        crate::instruction_selection::selection::reference_input::root_type(source, argument.place)
         && let Ok(decl) = source.geometry().declaration(root)
         && let terminal_psi::StructuralTypeShape::Reference {
             referent,
@@ -662,18 +662,18 @@ pub(crate) fn argument_projects_vector_whole_zero(
 
 pub(crate) fn argument_projects_whole_zero(
     source: &NativeFunction<'_>,
-    arg: &terminal_psi::StructuralArgument,
+    argument: &terminal_psi::StructuralArgument,
     expected_bytes: u32,
 ) -> bool {
     let Some(root) =
-        crate::instruction_selection::selection::reference_input::root_type(source, arg.place)
+        crate::instruction_selection::selection::reference_input::root_type(source, argument.place)
     else {
         return false;
     };
     let Some(geom) = crate::instruction_selection::structural_inputs::structural_reference_input::reference_formation_geometry_at(
         root,
-        crate::instruction_selection::selection::arrival_parameter_input::parameter(source, arg.place),
-        &arg.path,
+        crate::instruction_selection::selection::arrival_parameter_input::parameter(source, argument.place),
+        &argument.path,
         source.geometry(),
     ) else {
         return false;
@@ -685,9 +685,11 @@ pub(crate) fn argument_projects_whole_zero(
     {
         return false;
     }
-    let Some((_, selected)) =
-        terminal_semantics::canonical_static_projection(source.geometry().iter(), root, &arg.path)
-    else {
+    let Some((_, selected)) = terminal_semantics::canonical_static_projection(
+        source.geometry().iter(),
+        root,
+        &argument.path,
+    ) else {
         return false;
     };
     source
@@ -871,7 +873,7 @@ pub(super) struct BlockVectorFeatures {
 
 pub(super) fn instruction_admits_vector_place(
     target: VectorPlaceTarget<'_>,
-    inst: &LegalizedScalarInstruction,
+    instruction: &LegalizedScalarInstruction,
     block_features: BlockVectorFeatures,
     place_aliasing: &PlaceAliasingFacts,
     has_view_length: &impl Fn(PlaceId) -> bool,
@@ -887,7 +889,7 @@ pub(super) fn instruction_admits_vector_place(
     let check = |condition: bool, reason: VectorMemoryReason| {
         if condition { Ok(()) } else { Err(reason) }
     };
-    match &inst.kind {
+    match &instruction.kind {
         LegalizedScalarInstructionKind::ReleaseReference { .. }
         | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. } => Ok(()),
 
@@ -943,7 +945,10 @@ pub(super) fn instruction_admits_vector_place(
             if let Some((res_spec, res_kind)) = lookup(result.place) {
                 if fields.len() == 1 && shape.byte_size == spec.total_bytes {
                     let Some(record_fields) =
-                        crate::instruction_selection::selection::record_input::fields(source, inst)
+                        crate::instruction_selection::selection::record_input::fields(
+                            source,
+                            instruction,
+                        )
                     else {
                         return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
                     };
@@ -995,7 +1000,7 @@ pub(super) fn instruction_admits_vector_place(
             // `record::establish` stores each owned, unprojected vector field directly
             // via `leaf_copy::copy_operand` -> `emit_store_from_packed_vectors`.
             let Some(record_fields) =
-                crate::instruction_selection::selection::record_input::fields(source, inst)
+                crate::instruction_selection::selection::record_input::fields(source, instruction)
             else {
                 return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
             };
@@ -1065,7 +1070,7 @@ pub(super) fn instruction_admits_vector_place(
             if shape.byte_size != spec.total_bytes {
                 return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
             }
-            if place_aliasing.is_deferred_store(inst.operation, destination.place(), place) {
+            if place_aliasing.is_deferred_store(instruction.operation, destination.place(), place) {
                 return check(
                     indices.is_empty()
                         && lookup(destination.place())
@@ -1095,7 +1100,7 @@ pub(super) fn instruction_admits_vector_place(
                 && packed_op_admits_vector_input(
                     source,
                     target_env,
-                    inst,
+                    instruction,
                     input,
                     place,
                     spec,
@@ -1122,7 +1127,7 @@ pub(super) fn instruction_admits_vector_place(
                     || packed_op_admits_vector_input(
                         source,
                         target_env,
-                        inst,
+                        instruction,
                         left,
                         place,
                         spec,
@@ -1133,7 +1138,7 @@ pub(super) fn instruction_admits_vector_place(
                     || packed_op_admits_vector_input(
                         source,
                         target_env,
-                        inst,
+                        instruction,
                         right,
                         place,
                         spec,
@@ -1154,7 +1159,7 @@ pub(super) fn instruction_admits_vector_place(
                     || packed_op_admits_vector_input(
                         source,
                         target_env,
-                        inst,
+                        instruction,
                         a,
                         place,
                         spec,
@@ -1165,7 +1170,7 @@ pub(super) fn instruction_admits_vector_place(
                     || packed_op_admits_vector_input(
                         source,
                         target_env,
-                        inst,
+                        instruction,
                         b,
                         place,
                         spec,
@@ -1176,7 +1181,7 @@ pub(super) fn instruction_admits_vector_place(
                     || packed_op_admits_vector_input(
                         source,
                         target_env,
-                        inst,
+                        instruction,
                         c,
                         place,
                         spec,
@@ -1268,20 +1273,21 @@ pub(super) fn instruction_admits_vector_place(
         | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. } => {
             let Some((read_place, byte_offset, pointer_slots)) =
                 crate::instruction_selection::selection::primitive_local_input::read_geometry(
-                    source, inst,
+                    source,
+                    instruction,
                 )
             else {
                 return Err(VectorMemoryReason::UnsupportedScalarLaneRead);
             };
             let indices_empty =
                 if let LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } =
-                    &inst.kind
+                    &instruction.kind
                 {
                     indices.is_empty()
                 } else {
                     true
                 };
-            let Some(def) = inst.result else {
+            let Some(def) = instruction.result else {
                 return Err(VectorMemoryReason::UnsupportedScalarLaneRead);
             };
             let Some(shape) =
@@ -1291,7 +1297,8 @@ pub(super) fn instruction_admits_vector_place(
             };
             let Some(codec) =
                 crate::instruction_selection::selection::primitive_local_input::read_storage_codec(
-                    source, inst,
+                    source,
+                    instruction,
                 )
             else {
                 return Err(VectorMemoryReason::UnsupportedScalarLaneRead);
@@ -1428,30 +1435,30 @@ pub(super) fn instruction_admits_vector_place(
 pub(super) fn packed_op_admits_vector_input(
     source: &NativeFunction<'_>,
     target_env: NativeTarget,
-    inst: &LegalizedScalarInstruction,
-    arg: &terminal_psi::StructuralArgument,
+    instruction: &LegalizedScalarInstruction,
+    argument: &terminal_psi::StructuralArgument,
     place: PlaceId,
     spec: VectorSsaSpec,
     block_features: BlockVectorFeatures,
     constraints: &SelectedConstraintKeys,
 ) -> bool {
-    if arg.place != place || arg.access != StructuralAccess::SharedBorrow {
+    if argument.place != place || argument.access != StructuralAccess::SharedBorrow {
         return false;
     }
-    if is_int256_op(&inst.kind) {
-        if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
+    if is_int256_op(&instruction.kind) {
+        if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
         // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
         // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
         // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
-        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(&instruction.kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &inst.kind,
+                &instruction.kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
@@ -1459,7 +1466,7 @@ pub(super) fn packed_op_admits_vector_input(
             .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
             .is_some();
         if matches!(
-            inst.kind,
+            instruction.kind,
             LegalizedScalarInstructionKind::PackedIntegerUnary {
                 operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x8ToI32x8,
                 ..
@@ -1470,7 +1477,7 @@ pub(super) fn packed_op_admits_vector_input(
             }
         ) || (!has_widen_high_u8x16
             && matches!(
-                inst.kind,
+                instruction.kind,
                 LegalizedScalarInstructionKind::PackedIntegerUnary {
                     operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x16ToI16x16
                         | semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
@@ -1479,7 +1486,7 @@ pub(super) fn packed_op_admits_vector_input(
                 }
             ))
             || (matches!(
-                inst.kind,
+                instruction.kind,
                 LegalizedScalarInstructionKind::PackedFloatUnary {
                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
                     ..
@@ -1492,23 +1499,23 @@ pub(super) fn packed_op_admits_vector_input(
         }
         return spec.chunk_bytes == 16;
     }
-    if is_f32x8_op(&inst.kind) {
-        if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
+    if is_f32x8_op(&instruction.kind) {
+        if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
-        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(&instruction.kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &inst.kind,
+                &instruction.kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
         return spec.chunk_bytes == 16
             && !matches!(
-                inst.kind,
+                instruction.kind,
                 LegalizedScalarInstructionKind::PackedFloatUnary {
                     operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                         | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8,
@@ -1520,10 +1527,10 @@ pub(super) fn packed_op_admits_vector_input(
     // vector or a chunk-aligned 16-byte field projection inside a multi-chunk
     // (32/48/64-byte) 16-byte-chunked vector record.
     spec.chunk_bytes == 16
-        && argument_projects_vector_chunk(source, arg, spec, 16)
+        && argument_projects_vector_chunk(source, argument, spec, 16)
         && super::super::scalars::packed_primitive_map::packed_consumer_admits_vector(
             source,
-            inst,
+            instruction,
             place,
             16,
             constraints,
@@ -1538,13 +1545,13 @@ pub(super) fn packed_op_admits_vector_input(
 pub(super) fn staged_scalar_lane_read_chunk(
     source: &NativeFunction<'_>,
     target_env: NativeTarget,
-    inst: &LegalizedScalarInstruction,
+    instruction: &LegalizedScalarInstruction,
     place: PlaceId,
     spec: VectorSsaSpec,
     constraints: &SelectedConstraintKeys,
 ) -> Option<usize> {
     if !matches!(
-        &inst.kind,
+        &instruction.kind,
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
     ) {
@@ -1552,12 +1559,13 @@ pub(super) fn staged_scalar_lane_read_chunk(
     }
     let (read_place, byte_offset, pointer_slots) =
         crate::instruction_selection::selection::primitive_local_input::read_geometry(
-            source, inst,
+            source,
+            instruction,
         )?;
     if read_place != place || !pointer_slots.is_empty() {
         return None;
     }
-    let def = inst.result?;
+    let def = instruction.result?;
     let shape = calling_conventions::terminal_layout::register_storage_shape(def.scalar_type)?;
     let chunk_index = usize::try_from(byte_offset / spec.chunk_bytes).ok()?;
     let offset_in_chunk = byte_offset % spec.chunk_bytes;

@@ -234,14 +234,14 @@ impl AcceptedRuleSet {
     }
 
     pub(crate) fn into_vec(self) -> Vec<AcceptedProofRule> {
-        let mut out = Vec::with_capacity(self.0.count_ones() as usize);
+        let mut output_accepted_proof_rules = Vec::with_capacity(self.0.count_ones() as usize);
         let mut bits = self.0;
         while bits != 0 {
             let bit = bits.trailing_zeros() as usize;
-            out.push(Self::ALL[bit]);
+            output_accepted_proof_rules.push(Self::ALL[bit]);
             bits &= bits - 1;
         }
-        out
+        output_accepted_proof_rules
     }
 }
 
@@ -303,19 +303,19 @@ impl PremiseRoster {
         let mut distinct = 0usize;
         self.next_same_index.clear();
         self.next_same_index.resize(self.premises.len(), u32::MAX);
-        for (pos, entry) in self.premises.iter().enumerate() {
+        for (premise_index, entry) in self.premises.iter().enumerate() {
             let mut slot = Self::hash_index(entry.index) & mask;
             loop {
                 let stored = buckets[slot];
                 if stored == 0 {
-                    buckets[slot] = (pos + 1) as u32;
+                    buckets[slot] = (premise_index + 1) as u32;
                     distinct += 1;
                     break;
                 }
                 let head = (stored - 1) as usize;
                 if self.premises[head].index == entry.index {
-                    self.next_same_index[pos] = head as u32;
-                    buckets[slot] = (pos + 1) as u32;
+                    self.next_same_index[premise_index] = head as u32;
+                    buckets[slot] = (premise_index + 1) as u32;
                     break;
                 }
                 slot = (slot + 1) & mask;
@@ -1006,20 +1006,20 @@ pub enum ProofError {
 }
 
 impl std::fmt::Display for ProofError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ProofEvidenceConclusionMismatch(detail) => write!(
-                f,
+                formatter,
                 "requested {}; proof evidence proves {}",
                 detail.required, detail.supplied
             ),
             Self::AssumptionConclusionMismatch(index, detail) => write!(
-                f,
+                formatter,
                 "assumption {index}: proof requires {}; supplied {}",
                 detail.required, detail.supplied
             ),
             Self::SemanticAxiomConclusionMismatch(index, detail) => write!(
-                f,
+                formatter,
                 "semantic axiom {index}: proof requires {}; supplied {}",
                 detail.required, detail.supplied
             ),
@@ -1058,7 +1058,7 @@ impl std::fmt::Display for ProofError {
             | Self::IntegerCorrelatedForbiddenRootConversion(_)
             | Self::RuleConclusionMismatch(_)
             | Self::RulePremiseMismatch(_)
-            | Self::MathematicalCore(_) => write!(f, "{self:?}"),
+            | Self::MathematicalCore(_) => write!(formatter, "{self:?}"),
         }
     }
 }

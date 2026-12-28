@@ -3,15 +3,15 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/register_model/{constraint_catalog.rs,packed_constraints.rs}`
 // and `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/machine_effects/{machine_effects.rs,memory.rs,scalar_call.rs}` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_target}/target_profile.omg as tp;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/constraint_catalog.omg as cc;
-use {backend_register_model}/derived_rows.omg as dr;
-use model/physical_model.omg as pm;
-use model/form_effects.omg as fe;
-use entry/calling_and_keys.omg as ck;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/target_profile.omg;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/constraint_catalog.omg;
+use {backend_register_model}/derived_rows.omg;
+use model/physical_model.omg;
+use model/form_effects.omg;
+use entry/calling_and_keys.omg;
 
 // --- Validation error codes (`constraint_catalog.rs` & `machine_effects.rs`) ---
 
@@ -477,7 +477,7 @@ public data X86CatalogValidationResult [copy] {
     structural_error: u8;
     bad_constraint: u16;
     bad_detail: u16;
-    bad_key: |cc|::RegisterConstraintKey;
+    bad_key: |constraint_catalog|::RegisterConstraintKey;
     identity: [u8; 32];
 }
 
@@ -551,7 +551,7 @@ public machine check_x86_64_catalog_model(
     arch: u8,
     is_canonical_identity: bool8
 ) -> u8 {
-    let outcome: u8 = match arch != |tp|::ARCH_X86_64 {
+    let outcome: u8 = match arch != |target_profile|::ARCH_X86_64 {
         true -> CAT_ERR_ARCH_MISMATCH,
         false -> {
             match is_canonical_identity {
@@ -564,14 +564,14 @@ public machine check_x86_64_catalog_model(
 }
 
 public machine validate_x86_64_machine_effect_target(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     catalog_arch: u8
 ) -> u8 {
-    let outcome: u8 = match target.architecture != |tp|::ARCH_X86_64 || catalog_arch != |tp|::ARCH_X86_64 {
+    let outcome: u8 = match target.architecture != |target_profile|::ARCH_X86_64 || catalog_arch != |target_profile|::ARCH_X86_64 {
         true -> EFF_ERR_ARCH_MISMATCH,
         false -> {
-            let abi: u8 = |ck|::x86_64_selected_abi(target);
-            match abi == |ck|::ABI_NONE {
+            let abi: u8 = |calling_and_keys|::x86_64_selected_abi(target);
+            match abi == |calling_and_keys|::ABI_NONE {
                 true -> EFF_ERR_UNSUPPORTED_ABI,
                 false -> EFF_ERR_NONE
             }
@@ -587,8 +587,8 @@ machine alloc_op(
     access: u8,
     class_id: u16,
     early: bool8
-) -> |cc|::RegisterOperandConstraint {
-    |cc|::RegisterOperandConstraint {
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    |constraint_catalog|::RegisterOperandConstraint {
         operand: operand,
         access: access,
         class_id: class_id,
@@ -605,8 +605,8 @@ machine tied_alloc_op(
     access: u8,
     class_id: u16,
     tied_to: u16
-) -> |cc|::RegisterOperandConstraint {
-    |cc|::RegisterOperandConstraint {
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    |constraint_catalog|::RegisterOperandConstraint {
         operand: operand,
         access: access,
         class_id: class_id,
@@ -623,8 +623,8 @@ machine fixed_op(
     access: u8,
     class_id: u16,
     view_id: u16
-) -> |cc|::RegisterOperandConstraint {
-    |cc|::RegisterOperandConstraint {
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    |constraint_catalog|::RegisterOperandConstraint {
         operand: operand,
         access: access,
         class_id: class_id,
@@ -752,11 +752,11 @@ machine write_packed_clobbers(
         clob_set == 1u8 -> write_unit_run(unit_pool, base, 0u16, 4u64),
         clob_set >= 2u8 && clob_set <= 8u8 -> {
             let xmm_count: u64 = (clob_set - 1u8) as u64;
-            let end_pos: u64 = base + xmm_count;
-            match xmm_count <= 8u64 && end_pos <= unit_pool.length && end_pos <= base + 16u64 {
+            let end_position: u64 = base + xmm_count;
+            match xmm_count <= 8u64 && end_position <= unit_pool.length && end_position <= base + 16u64 {
                 true -> {
                     write_xmm_range_units(unit_pool, base, 0u64, xmm_count);
-                    end_pos
+                    end_position
                 },
                 false -> base
             }
@@ -837,19 +837,19 @@ public machine packed_reg_shape_operand_count(
 
 // Appends a GPR-lane packed memory row (`PACKED_LANE_SPECS` in `packed_constraints.rs`).
 public machine append_packed_lane_row(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor,
-    key: |cc|::RegisterConstraintKey,
+    current: |calling_and_keys|::CallRowPoolCursor,
+    key: |constraint_catalog|::RegisterConstraintKey,
     operands: u64,
     inputs: u64,
     clob_set: u8
-) -> |ck|::CallRowPoolCursor {
+) -> |calling_and_keys|::CallRowPoolCursor {
     let row_i: u64 = current.row_len;
     let op_s: u64 = current.op_len;
     let u_s: u64 = current.unit_len;
-    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    let fail: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
     transition current.ok && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
             && operands <= 16u64 && inputs <= operands {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, operands, inputs, clob_set),
@@ -857,68 +857,73 @@ public machine append_packed_lane_row(
     }
 
     machine apply(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
         row_i: u64,
-        op_s: u64,
+        operand_start: u64,
         u_s: u64,
-        key: |cc|::RegisterConstraintKey,
+        key: |constraint_catalog|::RegisterConstraintKey,
         operands: u64,
         inputs: u64,
         clob_set: u8
-    ) -> |ck|::CallRowPoolCursor
+    ) -> |calling_and_keys|::CallRowPoolCursor
         requires clob_set <= PACKED_CLOB_YMM0123
             && row_i < rows.length
             && row_i <= 65535u64
-            && op_s <= 1000000000u64
+            && operand_start <= 1000000000u64
             && u_s <= 1000000000u64
             && operands <= 16u64
             && inputs <= operands
     {
-        let op_e: u64 = op_s + operands;
-        let outcome: |ck|::CallRowPoolCursor = match op_e <= op_pool.length && u_s + 16u64 <= unit_pool.length {
+        let operand_end: u64 = operand_start + operands;
+        let outcome: |calling_and_keys|::CallRowPoolCursor = match operand_end <= operand_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
-                write_lane_ops(op_pool, op_s, 0u64, operands, inputs);
+                write_lane_ops(operand_pool, operand_start, 0u64, operands, inputs);
                 let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
-                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                rows[row_i] = |constraint_catalog|::RegisterInstructionConstraint {
                     id: row_i as u16,
                     key: key,
-                    operands: |rv|::SliceRange { start: op_s, end: op_e },
-                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
-                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
-                    clobbers: |rv|::SliceRange { start: u_s, end: clob_e }
+                    operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
+                    implicit_uses: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |register_vocabulary|::SliceRange { start: u_s, end: clob_e }
                 };
-                |ck|::CallRowPoolCursor {
+                |calling_and_keys|::CallRowPoolCursor {
                     ok: true,
                     row_len: row_i + 1u64,
-                    op_len: op_e,
+                    op_len: operand_end,
                     unit_len: clob_e
                 }
             },
-            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |calling_and_keys|::CallRowPoolCursor {
+                    ok: false,
+                    row_len: row_i,
+                    op_len: operand_start,
+                    unit_len: u_s
+                }
         };
         outcome
     }
 
     machine write_lane_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         operand_index: u64,
         operands: u64,
         inputs: u64
     )
-        requires operand_index <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= op_pool.length
+        requires operand_index <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= operand_pool.length
         terminates by operands - operand_index
     {
         match operand_index < operands {
             true -> {
                 let accumulator: u8 = match operand_index < inputs {
-                    true -> |cc|::OP_ACCESS_USE,
-                    false -> |cc|::OP_ACCESS_DEF
+                    true -> |constraint_catalog|::OP_ACCESS_USE,
+                    false -> |constraint_catalog|::OP_ACCESS_DEF
                 };
-                op_pool[base + operand_index] = alloc_op(operand_index as u16, accumulator, |pm|::CLASS_GPR64, false);
-                write_lane_ops(op_pool, base, operand_index + 1u64, operands, inputs)
+                operand_pool[base + operand_index] = alloc_op(operand_index as u16, accumulator, |physical_model|::CLASS_GPR64, false);
+                write_lane_ops(operand_pool, base, operand_index + 1u64, operands, inputs)
             },
             false -> {}
         };
@@ -927,18 +932,18 @@ public machine append_packed_lane_row(
 
 // Appends a register-form packed SIMD row (`PACKED_REG_SPECS` in `packed_constraints.rs`).
 public machine append_packed_reg_row(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor,
-    key: |cc|::RegisterConstraintKey,
+    current: |calling_and_keys|::CallRowPoolCursor,
+    key: |constraint_catalog|::RegisterConstraintKey,
     shape: u8,
     clob_set: u8
-) -> |ck|::CallRowPoolCursor {
+) -> |calling_and_keys|::CallRowPoolCursor {
     let row_i: u64 = current.row_len;
     let op_s: u64 = current.op_len;
     let u_s: u64 = current.unit_len;
-    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    let fail: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
     transition current.ok && shape <= PACKED_SHAPE_VEC256_TO_VEC512 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
             && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
@@ -946,51 +951,56 @@ public machine append_packed_reg_row(
     }
 
     machine apply(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
         row_i: u64,
-        op_s: u64,
+        operand_start: u64,
         u_s: u64,
-        key: |cc|::RegisterConstraintKey,
+        key: |constraint_catalog|::RegisterConstraintKey,
         shape: u8,
         clob_set: u8
-    ) -> |ck|::CallRowPoolCursor
+    ) -> |calling_and_keys|::CallRowPoolCursor
         requires shape <= PACKED_SHAPE_VEC256_TO_VEC512
             && clob_set <= PACKED_CLOB_YMM0123
             && row_i < rows.length
             && row_i <= 65535u64
-            && op_s <= 1000000000u64
+            && operand_start <= 1000000000u64
             && u_s <= 1000000000u64
     {
-        let n_ops: u64 = packed_reg_shape_operand_count(shape);
-        let op_e: u64 = op_s + n_ops;
-        let outcome: |ck|::CallRowPoolCursor = match op_s + 6u64 <= op_pool.length && u_s + 16u64 <= unit_pool.length {
+        let operand_count: u64 = packed_reg_shape_operand_count(shape);
+        let operand_end: u64 = operand_start + operand_count;
+        let outcome: |calling_and_keys|::CallRowPoolCursor = match operand_start + 6u64 <= operand_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
-                write_shape_ops(op_pool, op_s, shape);
+                write_shape_ops(operand_pool, operand_start, shape);
                 let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
-                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                rows[row_i] = |constraint_catalog|::RegisterInstructionConstraint {
                     id: row_i as u16,
                     key: key,
-                    operands: |rv|::SliceRange { start: op_s, end: op_e },
-                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
-                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
-                    clobbers: |rv|::SliceRange { start: u_s, end: clob_e }
+                    operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
+                    implicit_uses: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |register_vocabulary|::SliceRange { start: u_s, end: clob_e }
                 };
-                |ck|::CallRowPoolCursor {
+                |calling_and_keys|::CallRowPoolCursor {
                     ok: true,
                     row_len: row_i + 1u64,
-                    op_len: op_e,
+                    op_len: operand_end,
                     unit_len: clob_e
                 }
             },
-            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |calling_and_keys|::CallRowPoolCursor {
+                    ok: false,
+                    row_len: row_i,
+                    op_len: operand_start,
+                    unit_len: u_s
+                }
         };
         outcome
     }
 
     machine fill_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         start_index: u64,
         count: u64,
@@ -998,16 +1008,16 @@ public machine append_packed_reg_row(
         class_id: u16,
         early: bool8
     )
-        requires base <= 1000000000u64 && start_index <= 6u64 && count <= 6u64 && start_index + count <= 6u64 && base + 6u64 <= op_pool.length
+        requires base <= 1000000000u64 && start_index <= 6u64 && count <= 6u64 && start_index + count <= 6u64 && base + 6u64 <= operand_pool.length
         terminates by count
     {
         match count > 0u64 {
             true -> {
                 let target_index: u64 = base + start_index;
-                match target_index < op_pool.length {
+                match target_index < operand_pool.length {
                     true -> {
-                        op_pool[target_index] = alloc_op(start_index as u16, access, class_id, early);
-                        fill_ops(op_pool, base, start_index + 1u64, count - 1u64, access, class_id, early)
+                        operand_pool[target_index] = alloc_op(start_index as u16, access, class_id, early);
+                        fill_ops(operand_pool, base, start_index + 1u64, count - 1u64, access, class_id, early)
                     },
                     false -> {}
                 }
@@ -1017,186 +1027,191 @@ public machine append_packed_reg_row(
     }
 
     machine write_uniform(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         use_count: u64,
         class_id: u16,
-        early_def: bool8
+        early_definition: bool8
     )
-        requires base <= 1000000000u64 && use_count <= 5u64 && base + 6u64 <= op_pool.length
+        requires base <= 1000000000u64 && use_count <= 5u64 && base + 6u64 <= operand_pool.length
     {
-        fill_ops(op_pool, base, 0u64, use_count, |cc|::OP_ACCESS_USE, class_id, false);
-        let def_index: u64 = base + use_count;
-        match def_index < op_pool.length {
+        fill_ops(operand_pool, base, 0u64, use_count, |constraint_catalog|::OP_ACCESS_USE, class_id, false);
+        let definition_index: u64 = base + use_count;
+        match definition_index < operand_pool.length {
             true -> {
-                op_pool[def_index] = alloc_op(use_count as u16, |cc|::OP_ACCESS_DEF, class_id, early_def);
+                operand_pool[definition_index] = alloc_op(use_count as u16, |constraint_catalog|::OP_ACCESS_DEF, class_id, early_definition);
             },
             false -> {}
         };
     }
 
     machine write_pair(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         first_class: u16,
         second_access: u8,
         second_class: u16
     )
-        requires base <= 1000000000u64 && base + 6u64 <= op_pool.length
+        requires base <= 1000000000u64 && base + 6u64 <= operand_pool.length
     {
-        op_pool[base] = alloc_op(0u16, |cc|::OP_ACCESS_USE, first_class, false);
-        op_pool[base + 1u64] = alloc_op(1u16, second_access, second_class, false);
+        operand_pool[base] = alloc_op(0u16, |constraint_catalog|::OP_ACCESS_USE, first_class, false);
+        operand_pool[base + 1u64] = alloc_op(1u16, second_access, second_class, false);
     }
 
     machine write_gpr_pair_vec(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         last_access: u8,
         vec_class: u16
     )
-        requires base <= 1000000000u64 && base + 6u64 <= op_pool.length
+        requires base <= 1000000000u64 && base + 6u64 <= operand_pool.length
     {
-        fill_ops(op_pool, base, 0u64, 2u64, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false);
-        op_pool[base + 2u64] = alloc_op(2u16, last_access, vec_class, false);
+        fill_ops(operand_pool, base, 0u64, 2u64, |constraint_catalog|::OP_ACCESS_USE, |physical_model|::CLASS_GPR64, false);
+        operand_pool[base + 2u64] = alloc_op(2u16, last_access, vec_class, false);
     }
 
     machine write_vec_pair_to(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
-        src_class: u16,
-        dst_class: u16
+        source_class: u16,
+        destination_class: u16
     )
-        requires base <= 1000000000u64 && base + 6u64 <= op_pool.length
+        requires base <= 1000000000u64 && base + 6u64 <= operand_pool.length
     {
-        fill_ops(op_pool, base, 0u64, 2u64, |cc|::OP_ACCESS_USE, src_class, false);
-        op_pool[base + 2u64] = alloc_op(2u16, |cc|::OP_ACCESS_DEF, dst_class, false);
+        fill_ops(operand_pool, base, 0u64, 2u64, |constraint_catalog|::OP_ACCESS_USE, source_class, false);
+        operand_pool[base + 2u64] = alloc_op(2u16, |constraint_catalog|::OP_ACCESS_DEF, destination_class, false);
     }
 
     machine write_shape_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         right: u64,
         shape: u8
     )
-        requires right <= 1000000000u64 && right + 6u64 <= op_pool.length
+        requires right <= 1000000000u64 && right + 6u64 <= operand_pool.length
     {
-        let op_use: u8 = |cc|::OP_ACCESS_USE;
-        let op_def: u8 = |cc|::OP_ACCESS_DEF;
-        let gpr: u16 = |pm|::CLASS_GPR64;
-        let v128: u16 = |pm|::CLASS_VECTOR128;
-        let v256: u16 = |pm|::CLASS_VECTOR256;
-        let v512: u16 = |pm|::CLASS_VECTOR512;
+        let operand_use: u8 = |constraint_catalog|::OP_ACCESS_USE;
+        let operand_definition: u8 = |constraint_catalog|::OP_ACCESS_DEF;
+        let gpr: u16 = |physical_model|::CLASS_GPR64;
+        let v128: u16 = |physical_model|::CLASS_VECTOR128;
+        let v256: u16 = |physical_model|::CLASS_VECTOR256;
+        let v512: u16 = |physical_model|::CLASS_VECTOR512;
         match shape {
-            0u8 -> write_uniform(op_pool, right, 0u64, v128, false),
-            1u8 -> write_uniform(op_pool, right, 1u64, v128, false),
-            2u8 -> write_uniform(op_pool, right, 1u64, v128, true),
-            3u8 -> write_uniform(op_pool, right, 2u64, v128, false),
-            4u8 -> write_uniform(op_pool, right, 2u64, v128, true),
-            5u8 -> write_uniform(op_pool, right, 3u64, v128, false),
-            6u8 -> write_pair(op_pool, right, gpr, op_def, v128),
-            7u8 -> write_pair(op_pool, right, gpr, op_use, v128),
-            8u8 -> write_pair(op_pool, right, v128, op_def, gpr),
-            9u8 -> write_gpr_pair_vec(op_pool, right, op_def, v128),
-            10u8 -> write_gpr_pair_vec(op_pool, right, op_use, v128),
-            11u8 -> write_pair(op_pool, right, gpr, op_def, v256),
-            12u8 -> write_pair(op_pool, right, gpr, op_use, v256),
-            13u8 -> write_uniform(op_pool, right, 1u64, v256, false),
-            14u8 -> write_uniform(op_pool, right, 2u64, v256, false),
-            15u8 -> write_uniform(op_pool, right, 3u64, v256, false),
-            16u8 -> write_pair(op_pool, right, v128, op_def, v256),
-            17u8 -> write_pair(op_pool, right, v256, op_def, v128),
+            0u8 -> write_uniform(operand_pool, right, 0u64, v128, false),
+            1u8 -> write_uniform(operand_pool, right, 1u64, v128, false),
+            2u8 -> write_uniform(operand_pool, right, 1u64, v128, true),
+            3u8 -> write_uniform(operand_pool, right, 2u64, v128, false),
+            4u8 -> write_uniform(operand_pool, right, 2u64, v128, true),
+            5u8 -> write_uniform(operand_pool, right, 3u64, v128, false),
+            6u8 -> write_pair(operand_pool, right, gpr, operand_definition, v128),
+            7u8 -> write_pair(operand_pool, right, gpr, operand_use, v128),
+            8u8 -> write_pair(operand_pool, right, v128, operand_definition, gpr),
+            9u8 -> write_gpr_pair_vec(operand_pool, right, operand_definition, v128),
+            10u8 -> write_gpr_pair_vec(operand_pool, right, operand_use, v128),
+            11u8 -> write_pair(operand_pool, right, gpr, operand_definition, v256),
+            12u8 -> write_pair(operand_pool, right, gpr, operand_use, v256),
+            13u8 -> write_uniform(operand_pool, right, 1u64, v256, false),
+            14u8 -> write_uniform(operand_pool, right, 2u64, v256, false),
+            15u8 -> write_uniform(operand_pool, right, 3u64, v256, false),
+            16u8 -> write_pair(operand_pool, right, v128, operand_definition, v256),
+            17u8 -> write_pair(operand_pool, right, v256, operand_definition, v128),
             18u8 -> {
-                op_pool[right] = alloc_op(0u16, op_use, gpr, false);
-                fill_ops(op_pool, right, 1u64, 3u64, op_def, v128, true);
+                operand_pool[right] = alloc_op(0u16, operand_use, gpr, false);
+                fill_ops(operand_pool, right, 1u64, 3u64, operand_definition, v128, true);
             },
             19u8 -> {
-                op_pool[right] = alloc_op(0u16, op_use, gpr, false);
-                fill_ops(op_pool, right, 1u64, 4u64, op_def, v128, true);
+                operand_pool[right] = alloc_op(0u16, operand_use, gpr, false);
+                fill_ops(operand_pool, right, 1u64, 4u64, operand_definition, v128, true);
             },
             20u8 -> {
-                op_pool[right] = alloc_op(0u16, op_use, gpr, false);
-                fill_ops(op_pool, right, 1u64, 3u64, op_use, v128, false);
+                operand_pool[right] = alloc_op(0u16, operand_use, gpr, false);
+                fill_ops(operand_pool, right, 1u64, 3u64, operand_use, v128, false);
             },
             21u8 -> {
-                op_pool[right] = alloc_op(0u16, op_use, gpr, false);
-                fill_ops(op_pool, right, 1u64, 4u64, op_use, v128, false);
+                operand_pool[right] = alloc_op(0u16, operand_use, gpr, false);
+                fill_ops(operand_pool, right, 1u64, 4u64, operand_use, v128, false);
             },
-            22u8 -> write_uniform(op_pool, right, 0u64, v256, false),
-            23u8 -> write_pair(op_pool, right, gpr, op_def, v512),
-            24u8 -> write_pair(op_pool, right, gpr, op_use, v512),
-            25u8 -> write_uniform(op_pool, right, 1u64, v512, false),
-            26u8 -> write_uniform(op_pool, right, 2u64, v512, false),
+            22u8 -> write_uniform(operand_pool, right, 0u64, v256, false),
+            23u8 -> write_pair(operand_pool, right, gpr, operand_definition, v512),
+            24u8 -> write_pair(operand_pool, right, gpr, operand_use, v512),
+            25u8 -> write_uniform(operand_pool, right, 1u64, v512, false),
+            26u8 -> write_uniform(operand_pool, right, 2u64, v512, false),
             27u8 -> {
-                fill_ops(op_pool, right, 0u64, 3u64, op_use, v512, false);
-                op_pool[right + 3u64] = tied_alloc_op(3u16, op_def, v512, 2u16);
+                fill_ops(operand_pool, right, 0u64, 3u64, operand_use, v512, false);
+                operand_pool[right + 3u64] = tied_alloc_op(3u16, operand_definition, v512, 2u16);
             },
             28u8 -> {
-                fill_ops(op_pool, right, 0u64, 3u64, op_use, v256, false);
-                op_pool[right + 3u64] = tied_alloc_op(3u16, op_def, v256, 2u16);
+                fill_ops(operand_pool, right, 0u64, 3u64, operand_use, v256, false);
+                operand_pool[right + 3u64] = tied_alloc_op(3u16, operand_definition, v256, 2u16);
             },
             29u8 -> {
-                fill_ops(op_pool, right, 0u64, 3u64, op_use, v256, false);
-                fill_ops(op_pool, right, 3u64, 3u64, op_def, v256, true);
+                fill_ops(operand_pool, right, 0u64, 3u64, operand_use, v256, false);
+                fill_ops(operand_pool, right, 3u64, 3u64, operand_definition, v256, true);
             },
-            30u8 -> write_vec_pair_to(op_pool, right, v128, v256),
-            31u8 -> write_uniform(op_pool, right, 0u64, v512, false),
+            30u8 -> write_vec_pair_to(operand_pool, right, v128, v256),
+            31u8 -> write_uniform(operand_pool, right, 0u64, v512, false),
             32u8 -> {
-                fill_ops(op_pool, right, 0u64, 2u64, op_use, v128, false);
-                op_pool[right + 2u64] = tied_alloc_op(2u16, op_def, v128, 0u16);
+                fill_ops(operand_pool, right, 0u64, 2u64, operand_use, v128, false);
+                operand_pool[right + 2u64] = tied_alloc_op(2u16, operand_definition, v128, 0u16);
             },
-            33u8 -> write_pair(op_pool, right, v256, op_def, gpr),
-            34u8 -> write_gpr_pair_vec(op_pool, right, op_def, v256),
-            35u8 -> write_gpr_pair_vec(op_pool, right, op_use, v256),
-            36u8 -> write_vec_pair_to(op_pool, right, v256, v512),
-            37u8 -> write_pair(op_pool, right, v512, op_def, v256),
-            38u8 -> write_pair(op_pool, right, v256, op_def, v512),
-            _ -> write_uniform(op_pool, right, 0u64, v128, false)
+            33u8 -> write_pair(operand_pool, right, v256, operand_definition, gpr),
+            34u8 -> write_gpr_pair_vec(operand_pool, right, operand_definition, v256),
+            35u8 -> write_gpr_pair_vec(operand_pool, right, operand_use, v256),
+            36u8 -> write_vec_pair_to(operand_pool, right, v256, v512),
+            37u8 -> write_pair(operand_pool, right, v512, operand_definition, v256),
+            38u8 -> write_pair(operand_pool, right, v256, operand_definition, v512),
+            _ -> write_uniform(operand_pool, right, 0u64, v128, false)
         };
     }
 }
 
 // Appends the `X86_64_VZEROUPPER` row clobbering all 16 ymm0..ymm15 upper-128 units (65, 67, ..., 95).
 public machine append_vzeroupper_row(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor
-) -> |ck|::CallRowPoolCursor {
+    current: |calling_and_keys|::CallRowPoolCursor
+) -> |calling_and_keys|::CallRowPoolCursor {
     let row_i: u64 = current.row_len;
     let op_s: u64 = current.op_len;
     let u_s: u64 = current.unit_len;
-    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    let fail: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
     transition current.ok && row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
         true -> apply(rows, unit_pool, row_i, op_s, u_s),
         false -> fail
     }
 
     machine apply(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
         unit_pool: @mutable [u16],
         row_i: u64,
-        op_s: u64,
+        operand_start: u64,
         u_s: u64
-    ) -> |ck|::CallRowPoolCursor
+    ) -> |calling_and_keys|::CallRowPoolCursor
         requires row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64
     {
-        let outcome: |ck|::CallRowPoolCursor = match u_s + 16u64 <= unit_pool.length {
+        let outcome: |calling_and_keys|::CallRowPoolCursor = match u_s + 16u64 <= unit_pool.length {
             true -> {
                 write_ymm_high(unit_pool, u_s, 0u64);
-                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                rows[row_i] = |constraint_catalog|::RegisterInstructionConstraint {
                     id: row_i as u16,
-                    key: |ck|::key_insn(KEY_VZEROUPPER_IDX),
-                    operands: |rv|::SliceRange { start: op_s, end: op_s },
-                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
-                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
-                    clobbers: |rv|::SliceRange { start: u_s, end: u_s + 16u64 }
+                    key: |calling_and_keys|::key_insn(KEY_VZEROUPPER_IDX),
+                    operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_start },
+                    implicit_uses: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |register_vocabulary|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |register_vocabulary|::SliceRange { start: u_s, end: u_s + 16u64 }
                 };
-                |ck|::CallRowPoolCursor {
+                |calling_and_keys|::CallRowPoolCursor {
                     ok: true,
                     row_len: row_i + 1u64,
-                    op_len: op_s,
+                    op_len: operand_start,
                     unit_len: u_s + 16u64
                 }
             },
-            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |calling_and_keys|::CallRowPoolCursor {
+                    ok: false,
+                    row_len: row_i,
+                    op_len: operand_start,
+                    unit_len: u_s
+                }
         };
         outcome
     }
@@ -1204,15 +1219,15 @@ public machine append_vzeroupper_row(
     machine write_ymm_high(
         unit_pool: @mutable [u16],
         base: u64,
-        reg_index: u64
+        register_index: u64
     )
-        requires reg_index <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
-        terminates by 16u64 - reg_index
+        requires register_index <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
+        terminates by 16u64 - register_index
     {
-        match reg_index < 16u64 {
+        match register_index < 16u64 {
             true -> {
-                unit_pool[base + reg_index] = (65u64 + reg_index * 2u64) as u16;
-                write_ymm_high(unit_pool, base, reg_index + 1u64)
+                unit_pool[base + register_index] = (65u64 + register_index * 2u64) as u16;
+                write_ymm_high(unit_pool, base, register_index + 1u64)
             },
             false -> {}
         };
@@ -1222,11 +1237,11 @@ public machine append_vzeroupper_row(
 // --- Core instruction constraint row builder (`constraint_catalog.rs`) ---
 
 machine core_op_shape_count(
-    op_shape: u8
+    operand_shape: u8
 ) -> u64
     ensures result <= 4u64
 {
-    transition op_shape {
+    transition operand_shape {
         0u8 -> 0u64,
         1u8 -> 1u64,
         2u8 -> 1u64,
@@ -1247,19 +1262,19 @@ machine core_op_shape_count(
 }
 
 public machine append_core_instruction_row(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor,
-    key: |cc|::RegisterConstraintKey,
+    current: |calling_and_keys|::CallRowPoolCursor,
+    key: |constraint_catalog|::RegisterConstraintKey,
     op_shape: u8,
     imp_tag: u8,
     clob_tag: u8
-) -> |ck|::CallRowPoolCursor {
+) -> |calling_and_keys|::CallRowPoolCursor {
     let row_i: u64 = current.row_len;
     let op_s: u64 = current.op_len;
     let u_s: u64 = current.unit_len;
-    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    let fail: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
     transition current.ok && op_shape <= OP_SHAPE_ATOMIC_BITWISE && imp_tag <= IMP_CTRL_USE_DEF && clob_tag <= CLOB_RAX_RDX_R10_R11 && row_i < rows.length
             && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, op_shape, imp_tag, clob_tag),
@@ -1267,143 +1282,153 @@ public machine append_core_instruction_row(
     }
 
     machine apply(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
         row_i: u64,
-        op_s: u64,
+        operand_start: u64,
         u_s: u64,
-        key: |cc|::RegisterConstraintKey,
-        op_shape: u8,
+        key: |constraint_catalog|::RegisterConstraintKey,
+        operand_shape: u8,
         imp_tag: u8,
         clob_tag: u8
-    ) -> |ck|::CallRowPoolCursor
-        requires op_shape <= OP_SHAPE_ATOMIC_BITWISE
+    ) -> |calling_and_keys|::CallRowPoolCursor
+        requires operand_shape <= OP_SHAPE_ATOMIC_BITWISE
             && imp_tag <= IMP_CTRL_USE_DEF
             && clob_tag <= CLOB_RAX_RDX_R10_R11
             && row_i < rows.length
             && row_i <= 65535u64
-            && op_s <= 1000000000u64
+            && operand_start <= 1000000000u64
             && u_s <= 1000000000u64
     {
-        let n_ops: u64 = core_op_shape_count(op_shape);
-        let op_e: u64 = op_s + n_ops;
-        let outcome: |ck|::CallRowPoolCursor = match op_s + 4u64 <= op_pool.length && u_s + 32u64 <= unit_pool.length {
+        let operand_count: u64 = core_op_shape_count(operand_shape);
+        let operand_end: u64 = operand_start + operand_count;
+        let outcome: |calling_and_keys|::CallRowPoolCursor = match operand_start + 4u64 <= operand_pool.length && u_s + 32u64 <= unit_pool.length {
             true -> {
-                match write_core_ops(op_pool, op_s, op_shape) {
-                    false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s },
+                match write_core_ops(operand_pool, operand_start, operand_shape) {
+                    false -> |calling_and_keys|::CallRowPoolCursor {
+                            ok: false,
+                            row_len: row_i,
+                            op_len: operand_start,
+                            unit_len: u_s
+                        },
                     true -> {
                         let use_e: u64 = write_imp_uses(unit_pool, u_s, imp_tag);
-                        let def_e: u64 = write_imp_defs(unit_pool, use_e, imp_tag);
-                        let clob_e: u64 = write_core_clobs(unit_pool, def_e, clob_tag);
-                        rows[row_i] = |cc|::RegisterInstructionConstraint {
+                        let definition_e: u64 = write_imp_defs(unit_pool, use_e, imp_tag);
+                        let clob_e: u64 = write_core_clobs(unit_pool, definition_e, clob_tag);
+                        rows[row_i] = |constraint_catalog|::RegisterInstructionConstraint {
                             id: row_i as u16,
                             key: key,
-                            operands: |rv|::SliceRange { start: op_s, end: op_e },
-                            implicit_uses: |rv|::SliceRange { start: u_s, end: use_e },
-                            implicit_defs: |rv|::SliceRange { start: use_e, end: def_e },
-                            clobbers: |rv|::SliceRange { start: def_e, end: clob_e }
+                            operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
+                            implicit_uses: |register_vocabulary|::SliceRange { start: u_s, end: use_e },
+                            implicit_defs: |register_vocabulary|::SliceRange { start: use_e, end: definition_e },
+                            clobbers: |register_vocabulary|::SliceRange { start: definition_e, end: clob_e }
                         };
-                        |ck|::CallRowPoolCursor {
+                        |calling_and_keys|::CallRowPoolCursor {
                             ok: true,
                             row_len: row_i + 1u64,
-                            op_len: op_e,
+                            op_len: operand_end,
                             unit_len: clob_e
                         }
                     }
                 }
             },
-            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |calling_and_keys|::CallRowPoolCursor {
+                    ok: false,
+                    row_len: row_i,
+                    op_len: operand_start,
+                    unit_len: u_s
+                }
         };
         outcome
     }
 
     machine write_core_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         right: u64,
-        op_shape: u8
+        operand_shape: u8
     ) -> bool8
-        requires right <= 1000000000u64 && right + 4u64 <= op_pool.length
+        requires right <= 1000000000u64 && right + 4u64 <= operand_pool.length
     {
-        let unit_value: u8 = |cc|::OP_ACCESS_USE;
-        let depth: u8 = |cc|::OP_ACCESS_DEF;
-        let group: u16 = |pm|::CLASS_GPR64;
-        let value: u16 = |pm|::CLASS_VECTOR128;
-        let outcome: bool8 = match op_shape {
+        let unit_value: u8 = |constraint_catalog|::OP_ACCESS_USE;
+        let depth: u8 = |constraint_catalog|::OP_ACCESS_DEF;
+        let group: u16 = |physical_model|::CLASS_GPR64;
+        let value: u16 = |physical_model|::CLASS_VECTOR128;
+        let outcome: bool8 = match operand_shape {
             0u8 -> true,
             1u8 -> {
-                op_pool[right] = alloc_op(0u16, depth, group, false);
+                operand_pool[right] = alloc_op(0u16, depth, group, false);
                 true
             },
             2u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
                 true
             },
             3u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = alloc_op(1u16, depth, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, depth, group, false);
                 true
             },
             4u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
                 true
             },
             5u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
-                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                operand_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             6u8 -> {
-                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RAX);
+                operand_pool[right] = fixed_op(0u16, unit_value, group, |physical_model|::VIEW_RAX);
                 true
             },
             7u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = alloc_op(1u16, depth, group, true);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, depth, group, true);
                 true
             },
             8u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
-                op_pool[right + 2u64] = alloc_op(2u16, depth, group, true);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                operand_pool[right + 2u64] = alloc_op(2u16, depth, group, true);
                 true
             },
             9u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, group, false);
-                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
-                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, group, false);
+                operand_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |physical_model|::VIEW_RCX);
+                operand_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             10u8 -> {
-                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RAX);
-                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
-                op_pool[right + 2u64] = fixed_op(2u16, depth, group, |pm|::VIEW_RAX);
-                op_pool[right + 3u64] = fixed_op(3u16, depth, group, |pm|::VIEW_RDX);
+                operand_pool[right] = fixed_op(0u16, unit_value, group, |physical_model|::VIEW_RAX);
+                operand_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |physical_model|::VIEW_RCX);
+                operand_pool[right + 2u64] = fixed_op(2u16, depth, group, |physical_model|::VIEW_RAX);
+                operand_pool[right + 3u64] = fixed_op(3u16, depth, group, |physical_model|::VIEW_RDX);
                 true
             },
             11u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, value, false);
-                op_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
-                op_pool[right + 2u64] = alloc_op(2u16, depth, value, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, value, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
+                operand_pool[right + 2u64] = alloc_op(2u16, depth, value, false);
                 true
             },
             12u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, value, false);
-                op_pool[right + 1u64] = alloc_op(1u16, depth, value, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, value, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, depth, value, false);
                 true
             },
             13u8 -> {
-                op_pool[right] = alloc_op(0u16, unit_value, value, false);
-                op_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
-                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
+                operand_pool[right] = alloc_op(0u16, unit_value, value, false);
+                operand_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
+                operand_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             14u8 -> {
-                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RDX);
-                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
-                op_pool[right + 2u64] = fixed_op(2u16, depth, group, |pm|::VIEW_R8);
+                operand_pool[right] = fixed_op(0u16, unit_value, group, |physical_model|::VIEW_RDX);
+                operand_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |physical_model|::VIEW_RCX);
+                operand_pool[right + 2u64] = fixed_op(2u16, depth, group, |physical_model|::VIEW_R8);
                 true
             },
             _ -> false
@@ -1420,20 +1445,20 @@ public machine append_core_instruction_row(
         ensures result >= right && result <= right + 5u64
     {
         let outcome: u64 = match imp_tag {
-            2u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONDITION_FLAGS, 1u64),
-            3u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_RIP, 1u64),
+            2u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONDITION_FLAGS, 1u64),
+            3u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_RIP, 1u64),
             4u8 -> {
-                unit_pool[right] = |fe|::UNIT_CONDITION_FLAGS;
-                write_unit_run(unit_pool, right + 1u64, |fe|::UNIT_RIP, 1u64)
+                unit_pool[right] = |form_effects|::UNIT_CONDITION_FLAGS;
+                write_unit_run(unit_pool, right + 1u64, |form_effects|::UNIT_RIP, 1u64)
             },
             5u8 -> write_unit_run(unit_pool, right, 28u16, 4u64),
-            6u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_MXCSR, 1u64),
+            6u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_MXCSR, 1u64),
             7u8 -> {
                 let after_rsp: u64 = write_unit_run(unit_pool, right, 28u16, 4u64);
-                write_unit_run(unit_pool, after_rsp, |fe|::UNIT_MXCSR, 1u64)
+                write_unit_run(unit_pool, after_rsp, |form_effects|::UNIT_MXCSR, 1u64)
             },
             8u8 -> write_unit_run(unit_pool, right, 28u16, 4u64),
-            9u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONTROL_FLAGS, 1u64),
+            9u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONTROL_FLAGS, 1u64),
             _ -> right
         };
         outcome
@@ -1448,15 +1473,15 @@ public machine append_core_instruction_row(
         ensures result >= right && result <= right + 5u64
     {
         let outcome: u64 = match imp_tag {
-            1u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONDITION_FLAGS, 1u64),
-            3u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_RIP, 1u64),
-            4u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_RIP, 1u64),
+            1u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONDITION_FLAGS, 1u64),
+            3u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_RIP, 1u64),
+            4u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_RIP, 1u64),
             5u8 -> {
                 let after_rsp: u64 = write_unit_run(unit_pool, right, 28u16, 4u64);
-                write_unit_run(unit_pool, after_rsp, |fe|::UNIT_RIP, 1u64)
+                write_unit_run(unit_pool, after_rsp, |form_effects|::UNIT_RIP, 1u64)
             },
-            8u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_MXCSR, 1u64),
-            9u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONTROL_FLAGS, 1u64),
+            8u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_MXCSR, 1u64),
+            9u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONTROL_FLAGS, 1u64),
             _ -> right
         };
         outcome
@@ -1471,15 +1496,15 @@ public machine append_core_instruction_row(
         ensures result >= right && result <= right + 16u64
     {
         let outcome: u64 = match clob_tag {
-            1u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONDITION_FLAGS, 1u64),
-            2u8 -> write_unit_run(unit_pool, right, |fe|::UNIT_CONTROL_FLAGS, 1u64),
+            1u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONDITION_FLAGS, 1u64),
+            2u8 -> write_unit_run(unit_pool, right, |form_effects|::UNIT_CONTROL_FLAGS, 1u64),
             3u8 -> {
                 let after_rax: u64 = write_unit_run(unit_pool, right, 0u16, 4u64);
-                write_unit_run(unit_pool, after_rax, |fe|::UNIT_CONDITION_FLAGS, 1u64)
+                write_unit_run(unit_pool, after_rax, |form_effects|::UNIT_CONDITION_FLAGS, 1u64)
             },
             4u8 -> {
                 let after_rdx: u64 = write_unit_run(unit_pool, right, 12u16, 4u64);
-                write_unit_run(unit_pool, after_rdx, |fe|::UNIT_CONDITION_FLAGS, 1u64)
+                write_unit_run(unit_pool, after_rdx, |form_effects|::UNIT_CONDITION_FLAGS, 1u64)
             },
             5u8 -> {
                 let after_rax: u64 = write_unit_run(unit_pool, right, 0u16, 4u64);
@@ -1499,15 +1524,19 @@ public machine append_core_instruction_row(
 // Builds a canonical key-sorted core x86-64 catalog slice (Return < Instruction)
 // suitable for direct validation via `validate_register_constraint_catalog`.
 machine core_spec(
-    op_shape: u8,
+    operand_shape: u8,
     imp_tag: u8,
     clob_tag: u8
 ) -> CoreSampleSpec {
-    CoreSampleSpec { op_shape: op_shape, imp_tag: imp_tag, clob_tag: clob_tag }
+    CoreSampleSpec {
+        op_shape: operand_shape,
+        imp_tag: imp_tag,
+        clob_tag: clob_tag
+    }
 }
 
 machine packed_row(
-    key: |cc|::RegisterConstraintKey,
+    key: |constraint_catalog|::RegisterConstraintKey,
     shape: u8,
     clob_set: u8
 ) -> PackedRowSpec {
@@ -1521,52 +1550,57 @@ data CoreSampleSpec [copy] {
 }
 
 data PackedRowSpec [copy] {
-    key: |cc|::RegisterConstraintKey;
+    key: |constraint_catalog|::RegisterConstraintKey;
     shape: u8;
     clob_set: u8;
 }
 
 public machine build_x86_64_core_catalog_sample(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    required: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::CallRowPoolCursor {
-    let outcome: |ck|::CallRowPoolCursor = match required.length < 20u64 {
-        true -> |ck|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 },
+    required: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::CallRowPoolCursor {
+    let outcome: |calling_and_keys|::CallRowPoolCursor = match required.length < 20u64 {
+        true -> |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 },
         false -> {
             fill_required(required, 0u64);
-            let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
-            let c19: |ck|::CallRowPoolCursor = emit_rows(rows, op_pool, unit_pool, required, c0, 0u64);
-            append_vzeroupper_row(rows, unit_pool, c19)
+            let call_row_pool_cursor_0: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor {
+                ok: true,
+                row_len: 0u64,
+                op_len: 0u64,
+                unit_len: 0u64
+            };
+            let cursor_after_rows: |calling_and_keys|::CallRowPoolCursor = emit_rows(rows, op_pool, unit_pool, required, call_row_pool_cursor_0, 0u64);
+            append_vzeroupper_row(rows, unit_pool, cursor_after_rows)
         }
     };
     outcome
 
     machine sample_key(
         entry_index: u64
-    ) -> |cc|::RegisterConstraintKey {
+    ) -> |constraint_catalog|::RegisterConstraintKey {
         transition entry_index {
-            0u64 -> |ck|::key_ret(KEY_SYSTEM_V_RETURN_IDX),
-            1u64 -> |ck|::key_ret(KEY_SYSTEM_V_RETURN_UNIT_IDX),
-            2u64 -> |ck|::key_insn(KEY_MATERIALIZE_I64_IDX),
-            3u64 -> |ck|::key_insn(KEY_COPY_I64_IDX),
-            4u64 -> |ck|::key_insn(KEY_CONDITIONAL_BRANCH_IDX),
-            5u64 -> |ck|::key_insn(KEY_ADD_I64_IDX),
-            6u64 -> |ck|::key_insn(KEY_SUBTRACT_I64_IDX),
-            7u64 -> |ck|::key_insn(KEY_COMPARE_I64_IDX),
-            8u64 -> |ck|::key_insn(KEY_JUMP_IDX),
-            9u64 -> |ck|::key_insn(KEY_DIVIDE_I64_IDX),
-            10u64 -> |ck|::key_insn(KEY_SHIFT_I64_IDX),
-            11u64 -> |ck|::key_insn(KEY_ATOMIC_LOAD_IDX),
-            12u64 -> |ck|::key_insn(KEY_ATOMIC_BITWISE_IDX),
-            13u64 -> |ck|::key_insn(KEY_SAVE_FLOAT_CTRL_IDX),
-            14u64 -> |ck|::key_insn(KEY_RESTORE_FLOAT_CTRL_IDX),
-            15u64 -> |ck|::key_insn(KEY_CRASH_IDX),
-            16u64 -> |ck|::key_insn(KEY_PRIVILEGED_CRASH_IDX),
-            17u64 -> |ck|::key_insn(KEY_SCALAR_FLOAT_BIN_IDX),
-            18u64 -> |ck|::key_insn(KEY_SCALAR_FLOAT_CMP_IDX),
-            _ -> |ck|::key_insn(KEY_VZEROUPPER_IDX)
+            0u64 -> |calling_and_keys|::key_ret(KEY_SYSTEM_V_RETURN_IDX),
+            1u64 -> |calling_and_keys|::key_ret(KEY_SYSTEM_V_RETURN_UNIT_IDX),
+            2u64 -> |calling_and_keys|::key_insn(KEY_MATERIALIZE_I64_IDX),
+            3u64 -> |calling_and_keys|::key_insn(KEY_COPY_I64_IDX),
+            4u64 -> |calling_and_keys|::key_insn(KEY_CONDITIONAL_BRANCH_IDX),
+            5u64 -> |calling_and_keys|::key_insn(KEY_ADD_I64_IDX),
+            6u64 -> |calling_and_keys|::key_insn(KEY_SUBTRACT_I64_IDX),
+            7u64 -> |calling_and_keys|::key_insn(KEY_COMPARE_I64_IDX),
+            8u64 -> |calling_and_keys|::key_insn(KEY_JUMP_IDX),
+            9u64 -> |calling_and_keys|::key_insn(KEY_DIVIDE_I64_IDX),
+            10u64 -> |calling_and_keys|::key_insn(KEY_SHIFT_I64_IDX),
+            11u64 -> |calling_and_keys|::key_insn(KEY_ATOMIC_LOAD_IDX),
+            12u64 -> |calling_and_keys|::key_insn(KEY_ATOMIC_BITWISE_IDX),
+            13u64 -> |calling_and_keys|::key_insn(KEY_SAVE_FLOAT_CTRL_IDX),
+            14u64 -> |calling_and_keys|::key_insn(KEY_RESTORE_FLOAT_CTRL_IDX),
+            15u64 -> |calling_and_keys|::key_insn(KEY_CRASH_IDX),
+            16u64 -> |calling_and_keys|::key_insn(KEY_PRIVILEGED_CRASH_IDX),
+            17u64 -> |calling_and_keys|::key_insn(KEY_SCALAR_FLOAT_BIN_IDX),
+            18u64 -> |calling_and_keys|::key_insn(KEY_SCALAR_FLOAT_CMP_IDX),
+            _ -> |calling_and_keys|::key_insn(KEY_VZEROUPPER_IDX)
         }
     }
 
@@ -1597,7 +1631,7 @@ public machine build_x86_64_core_catalog_sample(
     }
 
     machine fill_required(
-        required: @mutable [|cc|::RegisterConstraintKey],
+        required: @mutable [|constraint_catalog|::RegisterConstraintKey],
         entry_index: u64
     )
         requires required.length >= 20u64 && entry_index <= 20u64
@@ -1613,22 +1647,22 @@ public machine build_x86_64_core_catalog_sample(
     }
 
     machine emit_rows(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
-        required: @mutable [|cc|::RegisterConstraintKey],
-        current: |ck|::CallRowPoolCursor,
+        required: @mutable [|constraint_catalog|::RegisterConstraintKey],
+        current: |calling_and_keys|::CallRowPoolCursor,
         entry_index: u64
-    ) -> |ck|::CallRowPoolCursor
+    ) -> |calling_and_keys|::CallRowPoolCursor
         requires required.length >= 20u64 && entry_index <= 19u64
         terminates by 19u64 - entry_index
     {
-        let outcome: |ck|::CallRowPoolCursor = match entry_index < 19u64 && current.ok {
+        let outcome: |calling_and_keys|::CallRowPoolCursor = match entry_index < 19u64 && current.ok {
             true -> {
                 let spec: CoreSampleSpec = sample_spec(entry_index);
-                let next_cursor: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                let next_cursor: |calling_and_keys|::CallRowPoolCursor = append_core_instruction_row(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool,
                     current,
                     required[entry_index],
@@ -1636,7 +1670,7 @@ public machine build_x86_64_core_catalog_sample(
                     spec.imp_tag,
                     spec.clob_tag
                 );
-                emit_rows(rows, op_pool, unit_pool, required, next_cursor, entry_index + 1u64)
+                emit_rows(rows, operand_pool, unit_pool, required, next_cursor, entry_index + 1u64)
             },
             false -> current
         };
@@ -1645,22 +1679,30 @@ public machine build_x86_64_core_catalog_sample(
 }
 
 machine emit_packed_table(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor,
+    current: |calling_and_keys|::CallRowPoolCursor,
     is_avx512: bool8,
     entry_index: u64,
     entry_limit: u64
-) -> |ck|::CallRowPoolCursor
+) -> |calling_and_keys|::CallRowPoolCursor
     requires entry_index <= entry_limit && entry_limit <= 14u64
     terminates by entry_limit - entry_index
 {
-    let outcome: |ck|::CallRowPoolCursor = match entry_index < entry_limit && current.ok {
+    let outcome: |calling_and_keys|::CallRowPoolCursor = match entry_index < entry_limit && current.ok {
         true -> {
             let spec: PackedRowSpec = packed_spec(is_avx512, entry_index);
-            let next_cursor: |ck|::CallRowPoolCursor = append_packed_reg_row(rows, op_pool, unit_pool, current, spec.key, spec.shape, spec.clob_set);
-            emit_packed_table(rows, op_pool, unit_pool, next_cursor, is_avx512, entry_index + 1u64, entry_limit)
+            let next_cursor: |calling_and_keys|::CallRowPoolCursor = append_packed_reg_row(
+                rows,
+                operand_pool,
+                unit_pool,
+                current,
+                spec.key,
+                spec.shape,
+                spec.clob_set
+            );
+            emit_packed_table(rows, operand_pool, unit_pool, next_cursor, is_avx512, entry_index + 1u64, entry_limit)
         },
         false -> current
     };
@@ -1680,17 +1722,17 @@ machine emit_packed_table(
         entry_index: u64
     ) -> PackedRowSpec {
         let outcome: PackedRowSpec = match entry_index {
-            0u64 -> packed_row(|ck|::key_insn(KEY_PACKED_LOAD_128_IDX), PACKED_SHAPE_GPR_TO_VEC128, PACKED_CLOB_NONE),
-            1u64 -> packed_row(|ck|::key_insn(KEY_PACKED_STORE_128_IDX), PACKED_SHAPE_GPR_VEC128_STORE, PACKED_CLOB_NONE),
-            2u64 -> packed_row(|ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_IDX), PACKED_SHAPE_VEC128_ZERO, PACKED_CLOB_NONE),
-            3u64 -> packed_row(|ck|::key_insn(KEY_PACKED_LOAD_256_IDX), PACKED_SHAPE_GPR_TO_VEC256, PACKED_CLOB_NONE),
-            4u64 -> packed_row(|ck|::key_insn(KEY_PACKED_STORE_256_IDX), PACKED_SHAPE_GPR_VEC256_STORE, PACKED_CLOB_NONE),
-            5u64 -> packed_row(|ck|::key_insn(KEY_PACKED_COPY_256_REG_IDX), PACKED_SHAPE_VEC256_UNARY, PACKED_CLOB_NONE),
-            6u64 -> packed_row(|ck|::key_insn(KEY_PACKED_SPLAT_F32X8_REG_IDX), PACKED_SHAPE_VEC128_TO_VEC256, PACKED_CLOB_NONE),
-            7u64 -> packed_row(|ck|::key_insn(KEY_PACKED_ADD_F32X8_REG_IDX), PACKED_SHAPE_VEC256_BINARY, PACKED_CLOB_NONE),
-            8u64 -> packed_row(|ck|::key_insn(KEY_PACKED_BROADCAST_GPR_IDX), PACKED_SHAPE_GPR_TO_VEC128, PACKED_CLOB_NONE),
-            9u64 -> packed_row(|ck|::key_insn(KEY_PACKED_INSERT_HIGH_128_OF_256_REG_IDX), PACKED_SHAPE_VEC128_PAIR_TO_VEC256, PACKED_CLOB_NONE),
-            _ -> packed_row(|ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_256_IDX), PACKED_SHAPE_VEC256_ZERO, PACKED_CLOB_NONE)
+            0u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_LOAD_128_IDX), PACKED_SHAPE_GPR_TO_VEC128, PACKED_CLOB_NONE),
+            1u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_STORE_128_IDX), PACKED_SHAPE_GPR_VEC128_STORE, PACKED_CLOB_NONE),
+            2u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_IDX), PACKED_SHAPE_VEC128_ZERO, PACKED_CLOB_NONE),
+            3u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_LOAD_256_IDX), PACKED_SHAPE_GPR_TO_VEC256, PACKED_CLOB_NONE),
+            4u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_STORE_256_IDX), PACKED_SHAPE_GPR_VEC256_STORE, PACKED_CLOB_NONE),
+            5u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_COPY_256_REG_IDX), PACKED_SHAPE_VEC256_UNARY, PACKED_CLOB_NONE),
+            6u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_SPLAT_F32X8_REG_IDX), PACKED_SHAPE_VEC128_TO_VEC256, PACKED_CLOB_NONE),
+            7u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_ADD_F32X8_REG_IDX), PACKED_SHAPE_VEC256_BINARY, PACKED_CLOB_NONE),
+            8u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_BROADCAST_GPR_IDX), PACKED_SHAPE_GPR_TO_VEC128, PACKED_CLOB_NONE),
+            9u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_INSERT_HIGH_128_OF_256_REG_IDX), PACKED_SHAPE_VEC128_PAIR_TO_VEC256, PACKED_CLOB_NONE),
+            _ -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_256_IDX), PACKED_SHAPE_VEC256_ZERO, PACKED_CLOB_NONE)
         };
         outcome
     }
@@ -1699,20 +1741,20 @@ machine emit_packed_table(
         entry_index: u64
     ) -> PackedRowSpec {
         let outcome: PackedRowSpec = match entry_index {
-            0u64 -> packed_row(|ck|::key_insn(KEY_PACKED_ADD_F32X16_IDX), PACKED_SHAPE_BINARY_VECTOR512, PACKED_CLOB_NONE),
-            1u64 -> packed_row(|ck|::key_insn(KEY_PACKED_MUL_F32X16_IDX), PACKED_SHAPE_BINARY_VECTOR512, PACKED_CLOB_NONE),
-            2u64 -> packed_row(|ck|::key_insn(KEY_PACKED_FMA_F32X16_IDX), PACKED_SHAPE_ACCUMULATE_VECTOR512, PACKED_CLOB_NONE),
-            3u64 -> packed_row(|ck|::key_insn(KEY_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16_IDX), PACKED_SHAPE_ACCUMULATE_VECTOR512, PACKED_CLOB_NONE),
-            4u64 -> packed_row(|ck|::key_insn(KEY_PACKED_LOAD_512_IDX), PACKED_SHAPE_LOAD_VECTOR512, PACKED_CLOB_NONE),
-            5u64 -> packed_row(|ck|::key_insn(KEY_PACKED_STORE_512_IDX), PACKED_SHAPE_STORE_VECTOR512, PACKED_CLOB_NONE),
-            6u64 -> packed_row(|ck|::key_insn(KEY_PACKED_COPY_512_REG_IDX), PACKED_SHAPE_COPY_VECTOR512, PACKED_CLOB_NONE),
-            7u64 -> packed_row(|ck|::key_insn(KEY_PACKED_LOAD_256_INDEXED_IDX), PACKED_SHAPE_GPR_PAIR_TO_VEC256, PACKED_CLOB_NONE),
-            8u64 -> packed_row(|ck|::key_insn(KEY_PACKED_STORE_256_INDEXED_IDX), PACKED_SHAPE_GPR_PAIR_VEC256_STORE, PACKED_CLOB_NONE),
-            9u64 -> packed_row(|ck|::key_insn(KEY_PACKED_INSERT_HIGH_256_OF_512_REG_IDX), PACKED_SHAPE_VEC256_PAIR_TO_VEC512, PACKED_CLOB_NONE),
-            10u64 -> packed_row(|ck|::key_insn(KEY_PACKED_EXTRACT_256_OF_512_REG_IDX), PACKED_SHAPE_VEC512_TO_VEC256, PACKED_CLOB_NONE),
-            11u64 -> packed_row(|ck|::key_insn(KEY_PACKED_WIDEN_U8X32_TO_I16X32_REG_IDX), PACKED_SHAPE_VEC256_TO_VEC512, PACKED_CLOB_NONE),
-            12u64 -> packed_row(|ck|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_512_IDX), PACKED_SHAPE_VEC512_ZERO, PACKED_CLOB_NONE),
-            _ -> packed_row(|ck|::key_insn(KEY_PACKED_MOVEMASK_U8X32_REG_IDX), PACKED_SHAPE_VEC256_TO_GPR, PACKED_CLOB_NONE)
+            0u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_ADD_F32X16_IDX), PACKED_SHAPE_BINARY_VECTOR512, PACKED_CLOB_NONE),
+            1u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_MUL_F32X16_IDX), PACKED_SHAPE_BINARY_VECTOR512, PACKED_CLOB_NONE),
+            2u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_FMA_F32X16_IDX), PACKED_SHAPE_ACCUMULATE_VECTOR512, PACKED_CLOB_NONE),
+            3u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16_IDX), PACKED_SHAPE_ACCUMULATE_VECTOR512, PACKED_CLOB_NONE),
+            4u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_LOAD_512_IDX), PACKED_SHAPE_LOAD_VECTOR512, PACKED_CLOB_NONE),
+            5u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_STORE_512_IDX), PACKED_SHAPE_STORE_VECTOR512, PACKED_CLOB_NONE),
+            6u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_COPY_512_REG_IDX), PACKED_SHAPE_COPY_VECTOR512, PACKED_CLOB_NONE),
+            7u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_LOAD_256_INDEXED_IDX), PACKED_SHAPE_GPR_PAIR_TO_VEC256, PACKED_CLOB_NONE),
+            8u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_STORE_256_INDEXED_IDX), PACKED_SHAPE_GPR_PAIR_VEC256_STORE, PACKED_CLOB_NONE),
+            9u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_INSERT_HIGH_256_OF_512_REG_IDX), PACKED_SHAPE_VEC256_PAIR_TO_VEC512, PACKED_CLOB_NONE),
+            10u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_EXTRACT_256_OF_512_REG_IDX), PACKED_SHAPE_VEC512_TO_VEC256, PACKED_CLOB_NONE),
+            11u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_WIDEN_U8X32_TO_I16X32_REG_IDX), PACKED_SHAPE_VEC256_TO_VEC512, PACKED_CLOB_NONE),
+            12u64 -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_MATERIALIZE_ZERO_512_IDX), PACKED_SHAPE_VEC512_ZERO, PACKED_CLOB_NONE),
+            _ -> packed_row(|calling_and_keys|::key_insn(KEY_PACKED_MOVEMASK_U8X32_REG_IDX), PACKED_SHAPE_VEC256_TO_GPR, PACKED_CLOB_NONE)
         };
         outcome
     }
@@ -1721,25 +1763,25 @@ machine emit_packed_table(
 // Appends the canonical sorted SSE/AVX/AVX2/AVX-512 packed SIMD constraint rows
 // (including ZMM zero/broadcast rematerialization `#25837` and AVX2 movemask `#26366`).
 public machine append_x86_64_packed_simd_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor
-) -> |ck|::CallRowPoolCursor {
-    let after_head: |ck|::CallRowPoolCursor = emit_packed_table(rows, op_pool, unit_pool, current, false, 0u64, 3u64);
-    let after_vzeroupper: |ck|::CallRowPoolCursor = append_vzeroupper_row(rows, unit_pool, after_head);
-    let after_tail: |ck|::CallRowPoolCursor = emit_packed_table(rows, op_pool, unit_pool, after_vzeroupper, false, 3u64, 11u64);
+    current: |calling_and_keys|::CallRowPoolCursor
+) -> |calling_and_keys|::CallRowPoolCursor {
+    let after_head: |calling_and_keys|::CallRowPoolCursor = emit_packed_table(rows, op_pool, unit_pool, current, false, 0u64, 3u64);
+    let after_vzeroupper: |calling_and_keys|::CallRowPoolCursor = append_vzeroupper_row(rows, unit_pool, after_head);
+    let after_tail: |calling_and_keys|::CallRowPoolCursor = emit_packed_table(rows, op_pool, unit_pool, after_vzeroupper, false, 3u64, 11u64);
     append_x86_64_packed_avx512_rows(rows, op_pool, unit_pool, after_tail)
 }
 
 // Appends the AVX-512 / ZMM packed SIMD constraint rows (`2600..=2619`),
 // including ZMM zero rematerialization (`X86_64_PACKED_MATERIALIZE_ZERO_512` `#25837`).
 public machine append_x86_64_packed_avx512_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    current: |ck|::CallRowPoolCursor
-) -> |ck|::CallRowPoolCursor {
+    current: |calling_and_keys|::CallRowPoolCursor
+) -> |calling_and_keys|::CallRowPoolCursor {
     emit_packed_table(rows, op_pool, unit_pool, current, true, 0u64, 14u64)
 }
 
@@ -1747,27 +1789,27 @@ public machine append_x86_64_packed_avx512_rows(
 // x86-64 physical register model (mirrors `constraint_catalog.rs::x86_64_register_constraint_catalog_for`).
 public machine x86_64_register_constraint_catalog_for(
     model_arch: u8,
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    required: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::CallRowPoolCursor {
-    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
-    let outcome: |ck|::CallRowPoolCursor = match model_arch != |tp|::ARCH_X86_64 {
+    required: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::CallRowPoolCursor {
+    let fail: |calling_and_keys|::CallRowPoolCursor = |calling_and_keys|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    let outcome: |calling_and_keys|::CallRowPoolCursor = match model_arch != |target_profile|::ARCH_X86_64 {
         true -> fail,
         false -> {
-            let core_cur: |ck|::CallRowPoolCursor = build_x86_64_core_catalog_sample(rows, op_pool, unit_pool, required);
-            match !core_cur.ok {
+            let core_current: |calling_and_keys|::CallRowPoolCursor = build_x86_64_core_catalog_sample(rows, op_pool, unit_pool, required);
+            match !core_current.ok {
                 true -> fail,
                 false -> {
                     // Append the AVX-512 / ZMM + AVX2 packed rows (variants 2600..=2619, strictly > 1043)
                     // so the combined catalog stays strictly sorted by key with sequential IDs.
-                    let packed_cur: |ck|::CallRowPoolCursor = append_x86_64_packed_avx512_rows(rows, op_pool, unit_pool, core_cur);
-                    match !packed_cur.ok || packed_cur.row_len > rows.length || packed_cur.row_len > required.length {
+                    let packed_current: |calling_and_keys|::CallRowPoolCursor = append_x86_64_packed_avx512_rows(rows, op_pool, unit_pool, core_current);
+                    match !packed_current.ok || packed_current.row_len > rows.length || packed_current.row_len > required.length {
                         true -> fail,
                         false -> {
-                            copy_row_keys(@rows[..], required, 0u64, packed_cur.row_len);
-                            packed_cur
+                            copy_row_keys(@rows[..], required, 0u64, packed_current.row_len);
+                            packed_current
                         }
                     }
                 }
@@ -1777,18 +1819,18 @@ public machine x86_64_register_constraint_catalog_for(
     outcome
 
     machine copy_row_keys(
-        rows: @[|cc|::RegisterInstructionConstraint],
-        required: @mutable [|cc|::RegisterConstraintKey],
+        rows: @[|constraint_catalog|::RegisterInstructionConstraint],
+        required: @mutable [|constraint_catalog|::RegisterConstraintKey],
         row_index: u64,
-        row_len: u64
+        row_length: u64
     )
-        requires row_index <= row_len && row_len <= rows.length && row_len <= required.length
-        terminates by row_len - row_index
+        requires row_index <= row_length && row_length <= rows.length && row_length <= required.length
+        terminates by row_length - row_index
     {
-        match row_index < row_len {
+        match row_index < row_length {
             true -> {
                 required[row_index] = rows[row_index].key;
-                copy_row_keys(rows, required, row_index + 1u64, row_len)
+                copy_row_keys(rows, required, row_index + 1u64, row_length)
             },
             false -> {}
         };
@@ -1800,33 +1842,40 @@ public machine x86_64_register_constraint_catalog_for(
 // Fails closed on architecture mismatch, non-canonical model identity, empty required coverage,
 // unsorted/duplicate keys, invalid classes/views/units, or target semantic row mismatch.
 public machine validate_x86_64_register_constraint_catalog(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     physical_identity: @[u8; 32],
     is_canonical_identity: bool8,
     catalog_arch: u8,
     model_arch: u8,
     model_unit_count: u64,
-    model_views: @[|rv|::RegisterView],
-    model_classes: @[|rv|::RegisterClass],
+    model_views: @[|register_vocabulary|::RegisterView],
+    model_classes: @[|register_vocabulary|::RegisterClass],
     model_view_pool: @[u16],
-    required: @[|cc|::RegisterConstraintKey],
-    constraints: @[|cc|::RegisterInstructionConstraint],
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    required: @[|constraint_catalog|::RegisterConstraintKey],
+    constraints: @[|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @[u16],
-    canonical_required: @[|cc|::RegisterConstraintKey],
-    canonical_rows: @[|cc|::RegisterInstructionConstraint],
-    canonical_operands: @[|cc|::RegisterOperandConstraint],
+    canonical_required: @[|constraint_catalog|::RegisterConstraintKey],
+    canonical_rows: @[|constraint_catalog|::RegisterInstructionConstraint],
+    canonical_operands: @[|constraint_catalog|::RegisterOperandConstraint],
     canonical_units: @[u16]
 ) -> X86CatalogValidationResult {
-    let model_err: u8 = check_x86_64_catalog_model(model_arch, is_canonical_identity);
-    let outcome: X86CatalogValidationResult = match model_err != CAT_ERR_NONE {
-        true -> fail_x86_cat(model_err, |cc|::CCAT_OK, 0u16, 0u16, |cc|::constraint_key(0u8, 0u32)),
+    let model_error: u8 = check_x86_64_catalog_model(model_arch, is_canonical_identity);
+    let outcome: X86CatalogValidationResult = match model_error != CAT_ERR_NONE {
+        true -> fail_x86_cat(model_error, |constraint_catalog|::CCAT_OK, 0u16, 0u16, |constraint_catalog|::constraint_key(0u8, 0u32)),
         false -> {
             match required.length == 0u64 {
-                true -> fail_x86_cat(CAT_ERR_STRUCTURAL, |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS, 0u16, 0u16, |cc|::constraint_key(0u8, 0u32)),
+                true ->
+                    fail_x86_cat(
+                        CAT_ERR_STRUCTURAL,
+                        |constraint_catalog|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS,
+                        0u16,
+                        0u16,
+                        |constraint_catalog|::constraint_key(0u8, 0u32)
+                    ),
                 false -> {
-                    let structural: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+                    let structural: |constraint_catalog|::ConstraintCatalogResult = |constraint_catalog|::validate_register_constraint_catalog(
                         enc,
                         scratch,
                         physical_identity,
@@ -1841,12 +1890,12 @@ public machine validate_x86_64_register_constraint_catalog(
                         operand_pool,
                         unit_pool
                     );
-                    match structural.error != |cc|::CCAT_OK {
+                    match structural.error != |constraint_catalog|::CCAT_OK {
                         true -> fail_x86_cat(CAT_ERR_STRUCTURAL, structural.error, structural.bad_constraint, structural.bad_detail, structural.bad_key),
                         false -> {
                             match canonical_required.length > 0u64 {
                                 true -> {
-                                    let mismatch: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+                                    let mismatch: |derived_rows|::CanonicalRowMismatch = |derived_rows|::canonical_row_mismatch(
                                         constraints,
                                         operand_pool,
                                         unit_pool,
@@ -1856,14 +1905,14 @@ public machine validate_x86_64_register_constraint_catalog(
                                         canonical_units
                                     );
                                     match mismatch.has_mismatch {
-                                        true -> fail_x86_cat(CAT_ERR_TARGET_SEMANTICS, |cc|::CCAT_OK, 0u16, 0u16, mismatch.key),
+                                        true -> fail_x86_cat(CAT_ERR_TARGET_SEMANTICS, |constraint_catalog|::CCAT_OK, 0u16, 0u16, mismatch.key),
                                         false ->
                                             X86CatalogValidationResult {
                                                 error_code: CAT_ERR_NONE,
-                                                structural_error: |cc|::CCAT_OK,
+                                                structural_error: |constraint_catalog|::CCAT_OK,
                                                 bad_constraint: 0u16,
                                                 bad_detail: 0u16,
-                                                bad_key: |cc|::constraint_key(0u8, 0u32),
+                                                bad_key: |constraint_catalog|::constraint_key(0u8, 0u32),
                                                 identity: structural.identity
                                             }
                                     }
@@ -1871,10 +1920,10 @@ public machine validate_x86_64_register_constraint_catalog(
                                 false ->
                                     X86CatalogValidationResult {
                                         error_code: CAT_ERR_NONE,
-                                        structural_error: |cc|::CCAT_OK,
+                                        structural_error: |constraint_catalog|::CCAT_OK,
                                         bad_constraint: 0u16,
                                         bad_detail: 0u16,
-                                        bad_key: |cc|::constraint_key(0u8, 0u32),
+                                        bad_key: |constraint_catalog|::constraint_key(0u8, 0u32),
                                         identity: structural.identity
                                     }
                             }
@@ -1891,7 +1940,7 @@ public machine validate_x86_64_register_constraint_catalog(
         structural_error: u8,
         bad_constraint: u16,
         bad_detail: u16,
-        bad_key: |cc|::RegisterConstraintKey
+        bad_key: |constraint_catalog|::RegisterConstraintKey
     ) -> X86CatalogValidationResult {
         X86CatalogValidationResult {
             error_code: error_code,
@@ -1899,7 +1948,7 @@ public machine validate_x86_64_register_constraint_catalog(
             bad_constraint: bad_constraint,
             bad_detail: bad_detail,
             bad_key: bad_key,
-            identity: |af|::digest32_zero()
+            identity: |aarch64_features|::digest32_zero()
         }
     }
 }
@@ -1922,7 +1971,7 @@ machine make_decl(
     read_mask: u16,
     write_mask: u16,
     imp_use: u8,
-    imp_def: u8,
+    imp_definition: u8,
     clob: u8,
     clob_flags: bool8,
     uses_mxcsr: bool8
@@ -1946,7 +1995,7 @@ machine make_decl(
         read_mask: read_mask,
         write_mask: write_mask,
         implicit_use_count: imp_use,
-        implicit_def_count: imp_def,
+        implicit_def_count: imp_definition,
         clobber_count: clob,
         clobbers_cond_flags: clob_flags,
         uses_mxcsr: uses_mxcsr
@@ -1964,13 +2013,13 @@ machine fail_decl(
         semantic: semantic,
         variant: variant,
         alt_count: 0u8,
-        memory: |fe|::MEM_NONE,
-        trap: |fe|::TRAP_NEVER,
-        barrier: |fe|::BARRIER_NONE,
+        memory: |form_effects|::MEM_NONE,
+        trap: |form_effects|::TRAP_NEVER,
+        barrier: |form_effects|::BARRIER_NONE,
         call_effect: CALL_EFFECT_NONE,
         stack_effect: STACK_UNCHANGED,
-        control: |fe|::CTRL_FALL_THROUGH,
-        size_kind: |fe|::SIZE_EXACT,
+        control: |form_effects|::CTRL_FALL_THROUGH,
+        size_kind: |form_effects|::SIZE_EXACT,
         min_bytes: 0u16,
         has_max: false,
         max_bytes: 0u16,
@@ -1989,16 +2038,16 @@ public machine x86_64_machine_effect_decl(
     semantic: u16,
     variant: u32
 ) -> X86MachineEffectDecl {
-    let mn: u8 = |fe|::MEM_NONE;
-    let tn: u8 = |fe|::TRAP_NEVER;
-    let tf: u8 = |fe|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    let bn: u8 = |fe|::BARRIER_NONE;
-    let bc: u8 = |fe|::BARRIER_CONTROL_FLOW;
-    let be: u8 = |fe|::BARRIER_EXTERNAL_EFFECT;
+    let mn: u8 = |form_effects|::MEM_NONE;
+    let tn: u8 = |form_effects|::TRAP_NEVER;
+    let tf: u8 = |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    let bn: u8 = |form_effects|::BARRIER_NONE;
+    let bc: u8 = |form_effects|::BARRIER_CONTROL_FLOW;
+    let be: u8 = |form_effects|::BARRIER_EXTERNAL_EFFECT;
     let su: u8 = STACK_UNCHANGED;
-    let cf: u8 = |fe|::CTRL_FALL_THROUGH;
-    let ex: u8 = |fe|::SIZE_EXACT;
-    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    let cf: u8 = |form_effects|::CTRL_FALL_THROUGH;
+    let ex: u8 = |form_effects|::SIZE_EXACT;
+    let er: u8 = |form_effects|::SIZE_ENCODER_RESOLVED;
     let outcome: X86MachineEffectDecl = match semantic {
         1u16 -> {
             match variant {
@@ -2033,16 +2082,17 @@ public machine x86_64_machine_effect_decl(
         25u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 9u16, true, 17u16, 3u16, 4u16, 1u8, 0u8, 1u8, true, true),
         26u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 3u16, 0u16, 1u8, 1u8, 0u8, false, true),
         27u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 16u8, false, false),
-        28u16 -> ctrl_decl(semantic, mn, |fe|::TRAP_EXPLICIT_CRASH, su, |fe|::CTRL_CRASH, 2u16, 1u8, 1u8, 0u8),
-        29u16 -> ctrl_decl(semantic, mn, |fe|::TRAP_EXPLICIT_CRASH, su, |fe|::CTRL_PRIVILEGED_STOP, 4u16, 1u8, 1u8, 1u8),
-        30u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_CATALOG_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
-        31u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_ATOMIC_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        28u16 -> ctrl_decl(semantic, mn, |form_effects|::TRAP_EXPLICIT_CRASH, su, |form_effects|::CTRL_CRASH, 2u16, 1u8, 1u8, 0u8),
+        29u16 -> ctrl_decl(semantic, mn, |form_effects|::TRAP_EXPLICIT_CRASH, su, |form_effects|::CTRL_PRIVILEGED_STOP, 4u16, 1u8, 1u8, 1u8),
+        30u16 ->
+            make_decl(semantic, 0u32, 1u8, |form_effects|::MEM_CATALOG_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        31u16 -> make_decl(semantic, 0u32, 1u8, |form_effects|::MEM_ATOMIC_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
         32u16 -> make_port_write_decl(semantic),
         33u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 5u16, true, 5u16, 3u16, 4u16, 0u8, 0u8, 0u8, false, false),
         34u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 2u16, true, 8u16, 1u16, 2u16, 0u8),
         35u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 2u16, true, 9u16, 3u16, 0u16, 0u8),
-        36u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 27u16, 0u16, 1u16, 4u8),
-        37u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
+        36u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 27u16, 0u16, 1u16, 4u8),
+        37u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
         38u16 -> make_decl(semantic, 0u32, 1u8, MEM_COPY_BYTES, tf, bn, su, cf, ex, 60u16, true, 60u16, 7u16, 24u16, 0u8, 0u8, 1u8, true, false),
         39u16 -> make_decl(semantic, 0u32, 1u8, MEM_ZERO_BYTES, tf, bn, su, cf, ex, 54u16, true, 54u16, 3u16, 4u16, 0u8, 0u8, 1u8, true, false),
         40u16 -> make_decl(semantic, 0u32, 1u8, MEM_SCAN_BYTE_SEQUENCE, tf, bn, su, cf, er, 13u16, false, 0u16, 3u16, 28u16, 0u8, 0u8, 1u8, true, false),
@@ -2086,16 +2136,16 @@ public machine x86_64_machine_effect_decl(
         75u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 3u16, true, 9u16, 3u16, 4u16, 0u8),
         76u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_POINTER, tf, 4u16, true, 9u16, 3u16, 4u16, 0u8),
         77u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 3u16, true, 10u16, 7u16, 0u16, 0u8),
-        78u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
-        79u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
-        80u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 3u16, true, 27u16, 0u16, 1u16, 4u8),
-        81u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
-        82u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 28u16, 1u16, 2u16, 4u8),
-        83u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
-        84u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 27u16, 1u16, 2u16, 4u8),
-        85u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
-        86u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
-        87u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
+        78u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
+        79u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 28u16, 0u16, 1u16, 4u8),
+        80u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 3u16, true, 27u16, 0u16, 1u16, 4u8),
+        81u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
+        82u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 28u16, 1u16, 2u16, 4u8),
+        83u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 3u16, true, 27u16, 1u16, 2u16, 4u8),
+        84u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 27u16, 1u16, 2u16, 4u8),
+        85u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
+        86u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
+        87u16 -> single_alt_memory_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
         88u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_ENCODED_SCALAR, tf, 16u16, false, 0u16, 3u16, 60u16, 0u8),
         89u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_ENCODED_SCALAR, tf, 16u16, false, 0u16, 7u16, 56u16, 0u8),
         // CountOnesU64/U32 baseline SWAR popcount: reads [0], writes [1], clobbers rax/rcx/rdx/flags.
@@ -2124,7 +2174,7 @@ public machine x86_64_machine_effect_decl(
         control: u8,
         bytes: u16,
         imp_use: u8,
-        imp_def: u8,
+        imp_definition: u8,
         clobber_count: u8
     ) -> X86MachineEffectDecl {
         make_decl(
@@ -2133,17 +2183,17 @@ public machine x86_64_machine_effect_decl(
             1u8,
             memory_effect,
             trap_behavior,
-            |fe|::BARRIER_CONTROL_FLOW,
+            |form_effects|::BARRIER_CONTROL_FLOW,
             stack_effect,
             control,
-            |fe|::SIZE_EXACT,
+            |form_effects|::SIZE_EXACT,
             bytes,
             true,
             bytes,
             0u16,
             0u16,
             imp_use,
-            imp_def,
+            imp_definition,
             clobber_count,
             false,
             false
@@ -2153,17 +2203,17 @@ public machine x86_64_machine_effect_decl(
     machine make_port_write_decl(
         semantic_kind: u16
     ) -> X86MachineEffectDecl {
-        let width: u16 = |fe|::IMMEDIATE_PORT_WRITE_WIDTH as u16;
+        let width: u16 = |form_effects|::IMMEDIATE_PORT_WRITE_WIDTH as u16;
         make_decl(
             semantic_kind,
             0u32,
             1u8,
-            |fe|::MEM_NONE,
-            |fe|::TRAP_NEVER,
-            |fe|::BARRIER_EXTERNAL_EFFECT,
+            |form_effects|::MEM_NONE,
+            |form_effects|::TRAP_NEVER,
+            |form_effects|::BARRIER_EXTERNAL_EFFECT,
             STACK_UNCHANGED,
-            |fe|::CTRL_FALL_THROUGH,
-            |fe|::SIZE_EXACT,
+            |form_effects|::CTRL_FALL_THROUGH,
+            |form_effects|::SIZE_EXACT,
             width,
             true,
             width,
@@ -2194,7 +2244,7 @@ public machine x86_64_machine_effect_decl(
             alternative,
             memory_effect,
             trap_behavior,
-            |fe|::SIZE_ENCODER_RESOLVED,
+            |form_effects|::SIZE_ENCODER_RESOLVED,
             min_bytes,
             has_max_bytes,
             max_bytes,
@@ -2219,11 +2269,11 @@ public machine x86_64_machine_effect_decl(
             semantic_kind,
             alternative,
             4u8,
-            |fe|::MEM_NONE,
-            |fe|::TRAP_NEVER,
-            |fe|::BARRIER_NONE,
+            |form_effects|::MEM_NONE,
+            |form_effects|::TRAP_NEVER,
+            |form_effects|::BARRIER_NONE,
             STACK_UNCHANGED,
-            |fe|::CTRL_FALL_THROUGH,
+            |form_effects|::CTRL_FALL_THROUGH,
             size_kind,
             min_bytes,
             true,
@@ -2243,10 +2293,10 @@ public machine x86_64_machine_effect_decl(
         value: u32
     ) -> X86MachineEffectDecl {
         transition value {
-            0u32 -> ladder_decl(sem, 0u32, |fe|::SIZE_ENCODER_RESOLVED, 2u16, 3u16, 0u16),
-            1u32 -> ladder_decl(sem, 1u32, |fe|::SIZE_EXACT, 3u16, 3u16, 3u16),
-            2u32 -> ladder_decl(sem, 2u32, |fe|::SIZE_EXACT, 6u16, 6u16, 3u16),
-            3u32 -> ladder_decl(sem, 3u32, |fe|::SIZE_EXACT, 6u16, 6u16, 3u16),
+            0u32 -> ladder_decl(sem, 0u32, |form_effects|::SIZE_ENCODER_RESOLVED, 2u16, 3u16, 0u16),
+            1u32 -> ladder_decl(sem, 1u32, |form_effects|::SIZE_EXACT, 3u16, 3u16, 3u16),
+            2u32 -> ladder_decl(sem, 2u32, |form_effects|::SIZE_EXACT, 6u16, 6u16, 3u16),
+            3u32 -> ladder_decl(sem, 3u32, |form_effects|::SIZE_EXACT, 6u16, 6u16, 3u16),
             _ -> fail_decl(sem, value, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
         }
     }
@@ -2256,10 +2306,10 @@ public machine x86_64_machine_effect_decl(
         value: u32
     ) -> X86MachineEffectDecl {
         transition value {
-            0u32 -> ladder_decl(sem, 0u32, |fe|::SIZE_EXACT, 4u16, 4u16, 3u16),
-            1u32 -> ladder_decl(sem, 1u32, |fe|::SIZE_EXACT, 4u16, 4u16, 3u16),
-            2u32 -> ladder_decl(sem, 2u32, |fe|::SIZE_EXACT, 4u16, 4u16, 3u16),
-            3u32 -> ladder_decl(sem, 3u32, |fe|::SIZE_EXACT, 7u16, 7u16, 3u16),
+            0u32 -> ladder_decl(sem, 0u32, |form_effects|::SIZE_EXACT, 4u16, 4u16, 3u16),
+            1u32 -> ladder_decl(sem, 1u32, |form_effects|::SIZE_EXACT, 4u16, 4u16, 3u16),
+            2u32 -> ladder_decl(sem, 2u32, |form_effects|::SIZE_EXACT, 4u16, 4u16, 3u16),
+            3u32 -> ladder_decl(sem, 3u32, |form_effects|::SIZE_EXACT, 7u16, 7u16, 3u16),
             _ -> fail_decl(sem, value, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
         }
     }
@@ -2277,7 +2327,7 @@ machine single_alt_decl(
     read_mask: u16,
     write_mask: u16,
     imp_use: u8,
-    imp_def: u8,
+    imp_definition: u8,
     clobber_count: u8,
     clobber_flags: bool8
 ) -> X86MachineEffectDecl {
@@ -2289,9 +2339,9 @@ machine single_alt_decl(
                 1u8,
                 memory_effect,
                 trap_behavior,
-                |fe|::BARRIER_NONE,
+                |form_effects|::BARRIER_NONE,
                 STACK_UNCHANGED,
-                |fe|::CTRL_FALL_THROUGH,
+                |form_effects|::CTRL_FALL_THROUGH,
                 size_kind,
                 min_bytes,
                 has_max_bytes,
@@ -2299,7 +2349,7 @@ machine single_alt_decl(
                 read_mask,
                 write_mask,
                 imp_use,
-                imp_def,
+                imp_definition,
                 clobber_count,
                 clobber_flags,
                 false
@@ -2315,7 +2365,22 @@ machine plain_exact_decl(
     read_mask: u16,
     write_mask: u16
 ) -> X86MachineEffectDecl {
-    single_alt_decl(semantic, variant, |fe|::MEM_NONE, |fe|::TRAP_NEVER, |fe|::SIZE_EXACT, bytes, true, bytes, read_mask, write_mask, 0u8, 0u8, 0u8, false)
+    single_alt_decl(
+        semantic,
+        variant,
+        |form_effects|::MEM_NONE,
+        |form_effects|::TRAP_NEVER,
+        |form_effects|::SIZE_EXACT,
+        bytes,
+        true,
+        bytes,
+        read_mask,
+        write_mask,
+        0u8,
+        0u8,
+        0u8,
+        false
+    )
 }
 
 machine plain_range_decl(
@@ -2330,9 +2395,9 @@ machine plain_range_decl(
     single_alt_decl(
         semantic,
         variant,
-        |fe|::MEM_NONE,
-        |fe|::TRAP_NEVER,
-        |fe|::SIZE_ENCODER_RESOLVED,
+        |form_effects|::MEM_NONE,
+        |form_effects|::TRAP_NEVER,
+        |form_effects|::SIZE_ENCODER_RESOLVED,
         min_bytes,
         true,
         max_bytes,
@@ -2352,7 +2417,22 @@ machine clobber_flags_exact_decl(
     read_mask: u16,
     write_mask: u16
 ) -> X86MachineEffectDecl {
-    single_alt_decl(semantic, variant, |fe|::MEM_NONE, |fe|::TRAP_NEVER, |fe|::SIZE_EXACT, bytes, true, bytes, read_mask, write_mask, 0u8, 0u8, 1u8, true)
+    single_alt_decl(
+        semantic,
+        variant,
+        |form_effects|::MEM_NONE,
+        |form_effects|::TRAP_NEVER,
+        |form_effects|::SIZE_EXACT,
+        bytes,
+        true,
+        bytes,
+        read_mask,
+        write_mask,
+        0u8,
+        0u8,
+        1u8,
+        true
+    )
 }
 
 machine clobber_flags_range_decl(
@@ -2366,9 +2446,9 @@ machine clobber_flags_range_decl(
     single_alt_decl(
         semantic,
         variant,
-        |fe|::MEM_NONE,
-        |fe|::TRAP_NEVER,
-        |fe|::SIZE_ENCODER_RESOLVED,
+        |form_effects|::MEM_NONE,
+        |form_effects|::TRAP_NEVER,
+        |form_effects|::SIZE_ENCODER_RESOLVED,
         min_bytes,
         true,
         max_bytes,
@@ -2392,9 +2472,9 @@ machine div_rem_exact_decl(
     single_alt_decl(
         semantic,
         variant,
-        |fe|::MEM_NONE,
-        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-        |fe|::SIZE_EXACT,
+        |form_effects|::MEM_NONE,
+        |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |form_effects|::SIZE_EXACT,
         bytes,
         true,
         bytes,
@@ -2417,7 +2497,7 @@ machine mem_single_decl(
     read_mask: u16,
     write_mask: u16,
     imp_use: u8,
-    imp_def: u8,
+    imp_definition: u8,
     clob_flags: bool8
 ) -> X86MachineEffectDecl {
     let clob_count: u8 = match clob_flags {
@@ -2428,7 +2508,7 @@ machine mem_single_decl(
         semantic,
         variant,
         memory_effect,
-        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
         size_kind,
         min_bytes,
         true,
@@ -2436,7 +2516,7 @@ machine mem_single_decl(
         read_mask,
         write_mask,
         imp_use,
-        imp_def,
+        imp_definition,
         clob_count,
         clob_flags
     )
@@ -2457,8 +2537,8 @@ machine extended_scalar_effect_decl(
     semantic: u16,
     variant: u32
 ) -> X86MachineEffectDecl {
-    let ex: u8 = |fe|::SIZE_EXACT;
-    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    let ex: u8 = |form_effects|::SIZE_EXACT;
+    let er: u8 = |form_effects|::SIZE_ENCODER_RESOLVED;
     let outcome: X86MachineEffectDecl = match semantic {
         // BMI1 / BMI2 / bit-scan (`#26940` Bmi1BlsrI64, Bmi1AndnI64, Bmi2BzhiU64, trailing/leading zeros, BMI2 shifts).
         96u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
@@ -2514,13 +2594,13 @@ machine extended_scalar_effect_decl(
         143u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 4u16, 12u16, 1u16, 0u16, 0u8, 1u8, false),
         144u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 3u16, 11u16, 3u16, 4u16, 0u8, 0u8, true),
         // Canonical default rows for Atomic*, Saturating*, and TrappingInteger* families.
-        145u16 -> single_alt_override(semantic, variant, x86_64_atomic_machine_effect_decl(|fe|::ATOMIC_OP_LOAD)),
-        146u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_ADD, 7u8)),
-        147u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_SUBTRACT, 7u8)),
-        148u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_DIVIDE, 7u8)),
-        149u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_REMAINDER, 7u8)),
-        150u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_MULTIPLY, 7u8)),
-        151u16 -> single_alt_override(semantic, variant, x86_64_trapping_integer_machine_effect_decl(|fe|::TRAP_OP_ADD, 3u8, true)),
+        145u16 -> single_alt_override(semantic, variant, x86_64_atomic_machine_effect_decl(|form_effects|::ATOMIC_OP_LOAD)),
+        146u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|form_effects|::SAT_OP_ADD, 7u8)),
+        147u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|form_effects|::SAT_OP_SUBTRACT, 7u8)),
+        148u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|form_effects|::SAT_OP_DIVIDE, 7u8)),
+        149u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|form_effects|::SAT_OP_REMAINDER, 7u8)),
+        150u16 -> single_alt_override(semantic, variant, x86_64_saturating_machine_effect_decl(|form_effects|::SAT_OP_MULTIPLY, 7u8)),
+        151u16 -> single_alt_override(semantic, variant, x86_64_trapping_integer_machine_effect_decl(|form_effects|::TRAP_OP_ADD, 3u8, true)),
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
     };
     outcome
@@ -2530,7 +2610,7 @@ machine packed_effect_decl(
     semantic: u16,
     variant: u32
 ) -> X86MachineEffectDecl {
-    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    let er: u8 = |form_effects|::SIZE_ENCODER_RESOLVED;
     transition semantic {
         // SSE / 128-bit register-form packed effects (`machine_effects.rs`).
         152u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 0u16, 1u16, 0u8),
@@ -2586,8 +2666,8 @@ machine packed_effect_decl(
         201u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
         202u16 -> plain_range_decl(semantic, variant, 10u16, 11u16, 3u16, 4u16, 0u8),
         203u16 -> plain_range_decl(semantic, variant, 10u16, 11u16, 3u16, 4u16, 0u8),
-        204u16 -> mem_single_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, er, 5u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
-        205u16 -> mem_single_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, er, 5u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
+        204u16 -> mem_single_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, er, 5u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
+        205u16 -> mem_single_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, er, 5u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
         // AVX-512 / 512-bit, VPTERNLOGD, and indexed/broadcast packed memory effects.
         206u16 -> plain_exact_decl(semantic, variant, 6u16, 0u16, 1u16),
         207u16 -> plain_range_decl(semantic, variant, 0u16, 6u16, 1u16, 2u16, 0u8),
@@ -2603,8 +2683,8 @@ machine packed_effect_decl(
         217u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
         218u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 6u16, 11u16, 1u16, 2u16, 0u8, 0u8, false),
         219u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 6u16, 11u16, 3u16, 0u16, 0u8, 0u8, false),
-        220u16 -> mem_single_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, er, 7u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
-        221u16 -> mem_single_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, er, 7u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
+        220u16 -> mem_single_decl(semantic, variant, |form_effects|::MEM_READ_FRAME_STORAGE, er, 7u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
+        221u16 -> mem_single_decl(semantic, variant, |form_effects|::MEM_WRITE_FRAME_STORAGE, er, 7u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
         222u16 -> plain_range_decl(semantic, variant, 7u16, 13u16, 7u16, 8u16, 0u8),
         223u16 -> plain_exact_decl(semantic, variant, 7u16, 7u16, 8u16),
         224u16 -> plain_exact_decl(semantic, variant, 7u16, 7u16, 8u16),
@@ -2629,10 +2709,10 @@ machine packed_effect_decl(
 public machine x86_64_atomic_machine_effect_decl(
     atomic_op: u8
 ) -> X86MachineEffectDecl {
-    let outcome: X86MachineEffectDecl = match atomic_op > |fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+    let outcome: X86MachineEffectDecl = match atomic_op > |form_effects|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
         true -> fail_decl(MSEM_ATOMIC_ACCESS, atomic_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
         false -> {
-            let summary: |fe|::FormSummary = |fe|::atomic_form_summary(atomic_op);
+            let summary: |form_effects|::FormSummary = |form_effects|::atomic_form_summary(atomic_op);
             let read_mask: u16 = match atomic_op {
                 0u8 -> 1u16,
                 8u8 -> 7u16,
@@ -2658,12 +2738,12 @@ public machine x86_64_atomic_machine_effect_decl(
                 MSEM_ATOMIC_ACCESS,
                 0u32,
                 1u8,
-                |fe|::MEM_ATOMIC_POINTER,
-                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                |fe|::BARRIER_EXTERNAL_EFFECT,
+                |form_effects|::MEM_ATOMIC_POINTER,
+                |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |form_effects|::BARRIER_EXTERNAL_EFFECT,
                 STACK_UNCHANGED,
                 summary.control,
-                |fe|::SIZE_ENCODER_RESOLVED,
+                |form_effects|::SIZE_ENCODER_RESOLVED,
                 1u16,
                 false,
                 0u16,
@@ -2685,22 +2765,22 @@ public machine x86_64_saturating_machine_effect_decl(
     sat_op: u8,
     carrier: u8
 ) -> X86MachineEffectDecl {
-    let outcome: X86MachineEffectDecl = match sat_op > |fe|::SAT_OP_MULTIPLY || carrier > 7u8 {
+    let outcome: X86MachineEffectDecl = match sat_op > |form_effects|::SAT_OP_MULTIPLY || carrier > 7u8 {
         true -> fail_decl(MSEM_SATURATING_ADD, sat_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
         false -> {
             let semantic: u16 = ((MSEM_SATURATING_ADD as u64) + (sat_op as u64)) as u16;
-            let form: u8 = |fe|::saturating_form_of(sat_op, carrier);
-            let bytes: u16 = |fe|::saturating_form_byte_count(form);
-            let op_count: u64 = |fe|::saturating_form_operand_count(form);
-            let write_mask: u16 = match op_count == 3u64 {
+            let form: u8 = |form_effects|::saturating_form_of(sat_op, carrier);
+            let bytes: u16 = |form_effects|::saturating_form_byte_count(form);
+            let operand_count: u64 = |form_effects|::saturating_form_operand_count(form);
+            let write_mask: u16 = match operand_count == 3u64 {
                 true -> 4u16,
                 false -> 12u16
             };
-            let trap: u8 = match sat_op == |fe|::SAT_OP_DIVIDE || sat_op == |fe|::SAT_OP_REMAINDER {
-                true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                false -> |fe|::TRAP_NEVER
+            let trap: u8 = match sat_op == |form_effects|::SAT_OP_DIVIDE || sat_op == |form_effects|::SAT_OP_REMAINDER {
+                true -> |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                false -> |form_effects|::TRAP_NEVER
             };
-            let clobber_count: u8 = match sat_op == |fe|::SAT_OP_DIVIDE {
+            let clobber_count: u8 = match sat_op == |form_effects|::SAT_OP_DIVIDE {
                 true -> 5u8,
                 false -> 1u8
             };
@@ -2708,12 +2788,12 @@ public machine x86_64_saturating_machine_effect_decl(
                 semantic,
                 0u32,
                 1u8,
-                |fe|::MEM_NONE,
+                |form_effects|::MEM_NONE,
                 trap,
-                |fe|::BARRIER_NONE,
+                |form_effects|::BARRIER_NONE,
                 STACK_UNCHANGED,
-                |fe|::CTRL_FALL_THROUGH,
-                |fe|::SIZE_EXACT,
+                |form_effects|::CTRL_FALL_THROUGH,
+                |form_effects|::SIZE_EXACT,
                 bytes,
                 true,
                 bytes,
@@ -2736,17 +2816,17 @@ public machine x86_64_trapping_integer_machine_effect_decl(
     carrier: u8,
     source_is_signed: bool8
 ) -> X86MachineEffectDecl {
-    let outcome: X86MachineEffectDecl = match trap_op > |fe|::TRAP_OP_SHIFT_RIGHT || carrier > 7u8 {
+    let outcome: X86MachineEffectDecl = match trap_op > |form_effects|::TRAP_OP_SHIFT_RIGHT || carrier > 7u8 {
         true -> fail_decl(MSEM_TRAPPING_INTEGER, trap_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
         false -> {
-            let shape: |fe|::TrappingShape = |fe|::trapping_shape_of(trap_op, carrier, source_is_signed);
-            let bytes: u16 = |fe|::trapping_shape_byte_count(shape);
-            let row: u8 = |fe|::trapping_shape_row(shape);
-            let read_mask: u16 = match row == |fe|::TRAP_ROW_CONVERT {
+            let shape: |form_effects|::TrappingShape = |form_effects|::trapping_shape_of(trap_op, carrier, source_is_signed);
+            let bytes: u16 = |form_effects|::trapping_shape_byte_count(shape);
+            let row: u8 = |form_effects|::trapping_shape_row(shape);
+            let read_mask: u16 = match row == |form_effects|::TRAP_ROW_CONVERT {
                 true -> 1u16,
                 false -> 3u16
             };
-            let write_mask: u16 = match row == |fe|::TRAP_ROW_CONVERT {
+            let write_mask: u16 = match row == |form_effects|::TRAP_ROW_CONVERT {
                 true -> 6u16,
                 false -> 12u16
             };
@@ -2754,12 +2834,12 @@ public machine x86_64_trapping_integer_machine_effect_decl(
                 MSEM_TRAPPING_INTEGER,
                 0u32,
                 1u8,
-                |fe|::MEM_NONE,
-                |fe|::TRAP_TRAPPING_INTEGER,
-                |fe|::BARRIER_EXTERNAL_EFFECT,
+                |form_effects|::MEM_NONE,
+                |form_effects|::TRAP_TRAPPING_INTEGER,
+                |form_effects|::BARRIER_EXTERNAL_EFFECT,
                 STACK_UNCHANGED,
-                |fe|::CTRL_FALL_THROUGH_OR_TRAP,
-                |fe|::SIZE_EXACT,
+                |form_effects|::CTRL_FALL_THROUGH_OR_TRAP,
+                |form_effects|::SIZE_EXACT,
                 bytes,
                 true,
                 bytes,
@@ -2780,13 +2860,13 @@ public machine x86_64_trapping_integer_machine_effect_decl(
 
 // Populates the canonical sorted x86-64 machine-effect catalog (`1..=MSEM_CATALOG_MAX`) into `decls_out`.
 public machine x86_64_machine_effect_catalog(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     catalog_arch: u8,
     decls_out: @mutable [X86MachineEffectDecl]
 ) -> X86MachineEffectCatalogResult {
-    let target_err: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
-    let outcome: X86MachineEffectCatalogResult = match target_err != EFF_ERR_NONE {
-        true -> cat_fail(target_err, 0u64, 0u16),
+    let target_error: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
+    let outcome: X86MachineEffectCatalogResult = match target_error != EFF_ERR_NONE {
+        true -> cat_fail(target_error, 0u64, 0u16),
         false -> {
             let total: u64 = MSEM_CATALOG_MAX as u64;
             match decls_out.length < total {
@@ -2798,11 +2878,11 @@ public machine x86_64_machine_effect_catalog(
     outcome
 
     machine fill_catalog(
-        decls_out: @mutable [X86MachineEffectDecl],
+        declarations_output: @mutable [X86MachineEffectDecl],
         entry_index: u64,
         total: u64
     ) -> X86MachineEffectCatalogResult
-        requires entry_index <= total && total <= decls_out.length && total == (MSEM_CATALOG_MAX as u64)
+        requires entry_index <= total && total <= declarations_output.length && total == (MSEM_CATALOG_MAX as u64)
         terminates by total - entry_index
     {
         let outcome: X86MachineEffectCatalogResult = match entry_index < total {
@@ -2812,8 +2892,8 @@ public machine x86_64_machine_effect_catalog(
                 match !decl.ok {
                     true -> cat_fail(EFF_ERR_TARGET_SEMANTIC_MISMATCH, entry_index, semantic),
                     false -> {
-                        decls_out[entry_index] = decl;
-                        fill_catalog(decls_out, entry_index + 1u64, total)
+                        declarations_output[entry_index] = decl;
+                        fill_catalog(declarations_output, entry_index + 1u64, total)
                     }
                 }
             },
@@ -2862,21 +2942,21 @@ machine decl_size_bounds_valid(
 machine decl_effects_consistent(
     decl: X86MachineEffectDecl
 ) -> bool8 {
-    let is_crash: bool8 = decl.control == |fe|::CTRL_CRASH || decl.control == |fe|::CTRL_PRIVILEGED_STOP;
+    let is_crash: bool8 = decl.control == |form_effects|::CTRL_CRASH || decl.control == |form_effects|::CTRL_PRIVILEGED_STOP;
     let is_branch_or_ret: bool8 = decl.control == CTRL_UNCONDITIONAL_BRANCH || decl.control == CTRL_CONDITIONAL_BRANCH || decl.control == CTRL_RETURN_ACTIVATION_STACK;
     let is_ret: bool8 = decl.control == CTRL_RETURN_ACTIVATION_STACK;
-    let is_trapping_int: bool8 = decl.trap == |fe|::TRAP_TRAPPING_INTEGER;
-    let is_atomic: bool8 = decl.memory == |fe|::MEM_ATOMIC_POINTER;
-    let is_fence: bool8 = decl.memory == |fe|::MEM_CATALOG_FENCE || decl.memory == |fe|::MEM_ATOMIC_FENCE;
-    let is_faulting_mem: bool8 = decl.memory != |fe|::MEM_NONE && !is_fence;
-    let crash_ok: bool8 = !is_crash || (decl.trap == |fe|::TRAP_EXPLICIT_CRASH && decl.barrier == |fe|::BARRIER_CONTROL_FLOW);
-    let branch_ok: bool8 = !is_branch_or_ret || (decl.barrier == |fe|::BARRIER_CONTROL_FLOW && decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    let is_trapping_integer: bool8 = decl.trap == |form_effects|::TRAP_TRAPPING_INTEGER;
+    let is_atomic: bool8 = decl.memory == |form_effects|::MEM_ATOMIC_POINTER;
+    let is_fence: bool8 = decl.memory == |form_effects|::MEM_CATALOG_FENCE || decl.memory == |form_effects|::MEM_ATOMIC_FENCE;
+    let is_faulting_memory: bool8 = decl.memory != |form_effects|::MEM_NONE && !is_fence;
+    let crash_ok: bool8 = !is_crash || (decl.trap == |form_effects|::TRAP_EXPLICIT_CRASH && decl.barrier == |form_effects|::BARRIER_CONTROL_FLOW);
+    let branch_ok: bool8 = !is_branch_or_ret || (decl.barrier == |form_effects|::BARRIER_CONTROL_FLOW && decl.trap == |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT);
     let ret_ok: bool8 = !is_ret || (decl.stack_effect == STACK_POP_BYTES && decl.memory == MEM_READ_ACTIVATION_STACK);
-    let trapping_ok: bool8 = !is_trapping_int || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.control == |fe|::CTRL_FALL_THROUGH_OR_TRAP);
-    let atomic_ok: bool8 = !is_atomic || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
-    let fence_ok: bool8 = !is_fence || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.trap == |fe|::TRAP_NEVER);
-    let mem_ok: bool8 = !is_faulting_mem || decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    crash_ok && branch_ok && ret_ok && trapping_ok && atomic_ok && fence_ok && mem_ok
+    let trapping_ok: bool8 = !is_trapping_integer || (decl.barrier == |form_effects|::BARRIER_EXTERNAL_EFFECT && decl.control == |form_effects|::CTRL_FALL_THROUGH_OR_TRAP);
+    let atomic_ok: bool8 = !is_atomic || (decl.barrier == |form_effects|::BARRIER_EXTERNAL_EFFECT && decl.trap == |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    let fence_ok: bool8 = !is_fence || (decl.barrier == |form_effects|::BARRIER_EXTERNAL_EFFECT && decl.trap == |form_effects|::TRAP_NEVER);
+    let memory_ok: bool8 = !is_faulting_memory || decl.trap == |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    crash_ok && branch_ok && ret_ok && trapping_ok && atomic_ok && fence_ok && memory_ok
 }
 
 machine decl_eq(
@@ -2895,13 +2975,13 @@ machine decl_eq(
 // Fails closed on target/architecture mismatch, empty catalog, duplicates/unsorted semantic kinds,
 // invalid byte bounds, inconsistent memory/control/trap effects, or canonical semantic drift.
 public machine validate_x86_64_machine_effect_catalog(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     catalog_arch: u8,
     decls: @[X86MachineEffectDecl]
 ) -> X86MachineEffectCatalogResult {
-    let target_err: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
-    let outcome: X86MachineEffectCatalogResult = match target_err != EFF_ERR_NONE {
-        true -> val_fail(target_err, 0u64, 0u16),
+    let target_error: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
+    let outcome: X86MachineEffectCatalogResult = match target_error != EFF_ERR_NONE {
+        true -> val_fail(target_error, 0u64, 0u16),
         false -> {
             match decls.length == 0u64 {
                 true -> val_fail(EFF_ERR_EMPTY_CATALOG, 0u64, 0u16),
@@ -2912,31 +2992,31 @@ public machine validate_x86_64_machine_effect_catalog(
     outcome
 
     machine check_entries(
-        decls: @[X86MachineEffectDecl],
+        declarations: @[X86MachineEffectDecl],
         entry_index: u64,
-        prev_semantic: u16
+        previous_semantic: u16
     ) -> X86MachineEffectCatalogResult
-        requires entry_index <= decls.length
-        terminates by decls.length - entry_index
+        requires entry_index <= declarations.length
+        terminates by declarations.length - entry_index
     {
-        let outcome: X86MachineEffectCatalogResult = match entry_index < decls.length {
+        let outcome: X86MachineEffectCatalogResult = match entry_index < declarations.length {
             true -> {
-                let row: X86MachineEffectDecl = decls[entry_index];
+                let row: X86MachineEffectDecl = declarations[entry_index];
                 let bad_struct: bool8 = !row.ok || row.semantic == 0u16 || row.semantic > MSEM_CATALOG_MAX || row.alt_count == 0u8 || row.variant >= (row.alt_count as u32);
                 match {
                     bad_struct -> val_fail(EFF_ERR_STRUCTURAL, entry_index, row.semantic),
-                    entry_index > 0u64 && row.semantic <= prev_semantic -> val_fail(EFF_ERR_UNSORTED_OR_DUPLICATE, entry_index, row.semantic),
+                    entry_index > 0u64 && row.semantic <= previous_semantic -> val_fail(EFF_ERR_UNSORTED_OR_DUPLICATE, entry_index, row.semantic),
                     !decl_size_bounds_valid(row) -> val_fail(EFF_ERR_INVALID_SIZE_BOUNDS, entry_index, row.semantic),
                     !decl_effects_consistent(row) -> val_fail(EFF_ERR_INVALID_EFFECT_CONSISTENCY, entry_index, row.semantic),
                     !decl_eq(row, x86_64_machine_effect_decl(row.semantic, row.variant)) ->
                         val_fail(EFF_ERR_TARGET_SEMANTIC_MISMATCH, entry_index, row.semantic),
-                    _ -> check_entries(decls, entry_index + 1u64, row.semantic)
+                    _ -> check_entries(declarations, entry_index + 1u64, row.semantic)
                 }
             },
             false -> X86MachineEffectCatalogResult {
                     ok: true,
                     error_code: EFF_ERR_NONE,
-                    count: decls.length,
+                    count: declarations.length,
                     bad_index: 0u64,
                     bad_semantic: 0u16
                 }
@@ -3021,11 +3101,11 @@ public machine x86_64_accessor_scalar_effect(
         0u32,
         1u8,
         mem,
-        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-        |fe|::BARRIER_NONE,
+        |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |form_effects|::BARRIER_NONE,
         STACK_UNCHANGED,
-        |fe|::CTRL_FALL_THROUGH,
-        |fe|::SIZE_ENCODER_RESOLVED,
+        |form_effects|::CTRL_FALL_THROUGH,
+        |form_effects|::SIZE_ENCODER_RESOLVED,
         min_b,
         true,
         max_b,
@@ -3056,14 +3136,14 @@ public machine x86_64_user_direct_call_decl(
                 variant: 0u32,
                 pre_call_stack_alignment: 16u16,
                 byte_count: 5u16,
-                memory: |fe|::MEM_NONE,
-                encoded_memory: |fe|::MEM_NONE,
+                memory: |form_effects|::MEM_NONE,
+                encoded_memory: |form_effects|::MEM_NONE,
                 stack_effect: STACK_UNCHANGED,
-                trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                trap: |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
                 barrier: BARRIER_CALL,
                 call_effect: CALL_EFFECT_EXTERNAL_NORMAL,
                 control: CTRL_DIRECT_TAIL_CALL,
-                stack_pointer_view: |pm|::VIEW_RSP,
+                stack_pointer_view: |physical_model|::VIEW_RSP,
                 ret_addr_bytes: 0u16,
                 read_count: read_count,
                 write_count: write_count
@@ -3077,14 +3157,14 @@ public machine x86_64_user_direct_call_decl(
                 variant: 0u32,
                 pre_call_stack_alignment: 16u16,
                 byte_count: 5u16,
-                memory: |fe|::MEM_NONE,
+                memory: |form_effects|::MEM_NONE,
                 encoded_memory: MEM_WRITE_RET_ADDR_BELOW_SP,
                 stack_effect: STACK_CALL_RET_ADDR_LIFECYCLE,
-                trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                trap: |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
                 barrier: BARRIER_CALL,
                 call_effect: CALL_EFFECT_EXTERNAL_NORMAL,
                 control: CTRL_DIRECT_CALL,
-                stack_pointer_view: |pm|::VIEW_RSP,
+                stack_pointer_view: |physical_model|::VIEW_RSP,
                 ret_addr_bytes: 8u16,
                 read_count: read_count,
                 write_count: write_count
@@ -3108,14 +3188,14 @@ public machine x86_64_normalized_foreign_call_decl(
         variant: 0u32,
         pre_call_stack_alignment: 0u16,
         byte_count: 0u16,
-        memory: |fe|::MEM_NONE,
-        encoded_memory: |fe|::MEM_NONE,
+        memory: |form_effects|::MEM_NONE,
+        encoded_memory: |form_effects|::MEM_NONE,
         stack_effect: STACK_UNCHANGED,
-        trap: |fe|::TRAP_NEVER,
-        barrier: |fe|::BARRIER_NONE,
+        trap: |form_effects|::TRAP_NEVER,
+        barrier: |form_effects|::BARRIER_NONE,
         call_effect: CALL_EFFECT_NONE,
-        control: |fe|::CTRL_FALL_THROUGH,
-        stack_pointer_view: |pm|::VIEW_RSP,
+        control: |form_effects|::CTRL_FALL_THROUGH,
+        stack_pointer_view: |physical_model|::VIEW_RSP,
         ret_addr_bytes: 0u16,
         read_count: 0u16,
         write_count: 0u16
@@ -3128,9 +3208,9 @@ public machine x86_64_normalized_foreign_call_decl(
     machine walk_cb(
         callbacks: @[ForeignCallbackSpec],
         callback_index: u64,
-        reg_d: u16,
-        fld_d: u16,
-        stk_d: u16,
+        register_d: u16,
+        field_d: u16,
+        stack_d: u16,
         cb_bytes: u16,
         supervisor: bool8,
         table_dispatch: bool8,
@@ -3147,15 +3227,15 @@ public machine x86_64_normalized_foreign_call_decl(
                 match {
                     !cb.op_matches -> fail,
                     cb.is_field -> {
-                        match fld_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
+                        match field_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
                             true -> fail,
                             false ->
                                 walk_cb(
                                     callbacks,
                                     callback_index + 1u64,
-                                    reg_d,
-                                    fld_d + 1u16,
-                                    stk_d,
+                                    register_d,
+                                    field_d + 1u16,
+                                    stack_d,
                                     cb_bytes + cb.field_bytes,
                                     supervisor,
                                     table_dispatch,
@@ -3170,15 +3250,15 @@ public machine x86_64_normalized_foreign_call_decl(
                             true -> 12u16,
                             false -> 15u16
                         };
-                        match stk_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 || cb_bytes > 65535u16 - sb {
+                        match stack_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 || cb_bytes > 65535u16 - sb {
                             true -> fail,
                             false ->
                                 walk_cb(
                                     callbacks,
                                     callback_index + 1u64,
-                                    reg_d,
-                                    fld_d,
-                                    stk_d + 1u16,
+                                    register_d,
+                                    field_d,
+                                    stack_d + 1u16,
                                     cb_bytes + sb,
                                     supervisor,
                                     table_dispatch,
@@ -3188,14 +3268,14 @@ public machine x86_64_normalized_foreign_call_decl(
                                 )
                         }
                     },
-                    reg_d >= 65535u16 || cb_bytes > 65528u16 -> fail,
+                    register_d >= 65535u16 || cb_bytes > 65528u16 -> fail,
                     _ ->
                         walk_cb(
                             callbacks,
                             callback_index + 1u64,
-                            reg_d + 1u16,
-                            fld_d,
-                            stk_d,
+                            register_d + 1u16,
+                            field_d,
+                            stack_d,
                             cb_bytes + 7u16,
                             supervisor,
                             table_dispatch,
@@ -3205,15 +3285,15 @@ public machine x86_64_normalized_foreign_call_decl(
                         )
                 }
             },
-            false -> finalize(reg_d, fld_d, stk_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
+            false -> finalize(register_d, field_d, stack_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
         };
         outcome
     }
 
     machine finalize(
-        reg_d: u16,
-        fld_d: u16,
-        stk_d: u16,
+        register_d: u16,
+        field_d: u16,
+        stack_d: u16,
         cb_bytes: u16,
         supervisor: bool8,
         table_dispatch: bool8,
@@ -3224,15 +3304,15 @@ public machine x86_64_normalized_foreign_call_decl(
         let outcome: X86ScalarCallDecl = match !supervisor && !table_dispatch && cb_bytes > 65530u16 {
             true -> fail,
             false -> {
-                let first_value: u32 = match reg_d != 0u16 {
+                let first_value: u32 = match register_d != 0u16 {
                     true -> 1u32,
                     false -> 0u32
                 };
-                let second_value: u32 = match fld_d != 0u16 {
+                let second_value: u32 = match field_d != 0u16 {
                     true -> 2u32,
                     false -> 0u32
                 };
-                let third_value: u32 = match stk_d != 0u16 {
+                let third_value: u32 = match stack_d != 0u16 {
                     true -> 4u32,
                     false -> 0u32
                 };
@@ -3248,18 +3328,18 @@ public machine x86_64_normalized_foreign_call_decl(
                         }
                     }
                 };
-                let has_priv: bool8 = fld_d != 0u16 || stk_d != 0u16;
+                let has_priv: bool8 = field_d != 0u16 || stack_d != 0u16;
                 let mem: u8 = match has_priv {
                     true -> MEM_PRIVATE_CALLBACK_MAT,
                     false -> {
                         match table_dispatch {
                             true -> MEM_READ_POINTER,
-                            false -> |fe|::MEM_NONE
+                            false -> |form_effects|::MEM_NONE
                         }
                     }
                 };
-                let enc_mem: u8 = match supervisor {
-                    true -> |fe|::MEM_NONE,
+                let enc_memory: u8 = match supervisor {
+                    true -> |form_effects|::MEM_NONE,
                     false -> {
                         match table_dispatch {
                             true -> MEM_READ_TABLE_FIELD,
@@ -3273,8 +3353,8 @@ public machine x86_64_normalized_foreign_call_decl(
                     }
                 };
                 let trap: u8 = match has_priv || table_dispatch {
-                    true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                    false -> |fe|::TRAP_NEVER
+                    true -> |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                    false -> |form_effects|::TRAP_NEVER
                 };
                 let stack_eff: u8 = match supervisor {
                     true -> STACK_UNCHANGED,
@@ -3310,13 +3390,13 @@ public machine x86_64_normalized_foreign_call_decl(
                     pre_call_stack_alignment: align,
                     byte_count: byte_count,
                     memory: mem,
-                    encoded_memory: enc_mem,
+                    encoded_memory: enc_memory,
                     stack_effect: stack_eff,
                     trap: trap,
                     barrier: BARRIER_CALL,
                     call_effect: call_eff,
                     control: ctrl,
-                    stack_pointer_view: |pm|::VIEW_RSP,
+                    stack_pointer_view: |physical_model|::VIEW_RSP,
                     ret_addr_bytes: ret_b,
                     read_count: read_count,
                     write_count: write_count
@@ -3329,19 +3409,19 @@ public machine x86_64_normalized_foreign_call_decl(
 
 // Selects the canonical normalized-foreign-call base key (`scalar_call.rs:normalized_foreign_constraint`).
 public machine x86_64_normalized_foreign_call_base_key(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     is_supervisor: bool8
-) -> |ck|::OptKey {
-    let abi: u8 = |ck|::x86_64_selected_abi(target);
-    let outcome: |ck|::OptKey = match abi == |ck|::ABI_NONE {
-        true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
+) -> |calling_and_keys|::OptKey {
+    let abi: u8 = |calling_and_keys|::x86_64_selected_abi(target);
+    let outcome: |calling_and_keys|::OptKey = match abi == |calling_and_keys|::ABI_NONE {
+        true -> |calling_and_keys|::OptKey { some: false, key: |calling_and_keys|::key_call(0u32) },
         false -> {
             match is_supervisor {
-                true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
+                true -> |calling_and_keys|::OptKey { some: true, key: |calling_and_keys|::key_syscall(100u32) },
                 false -> {
-                    match abi == |ck|::ABI_SYSTEM_V {
-                        true -> |ck|::OptKey { some: true, key: |ck|::key_call(3000u32) },
-                        false -> |ck|::OptKey { some: true, key: |ck|::key_call(3300u32) }
+                    match abi == |calling_and_keys|::ABI_SYSTEM_V {
+                        true -> |calling_and_keys|::OptKey { some: true, key: |calling_and_keys|::key_call(3000u32) },
+                        false -> |calling_and_keys|::OptKey { some: true, key: |calling_and_keys|::key_call(3300u32) }
                     }
                 }
             }

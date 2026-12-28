@@ -477,30 +477,30 @@ data SingleDiffResult [copy] {
 }
 
 machine find_single_diff_binding_loop(
-    true_args: @[u64],
-    false_args: @[u64],
+    true_arguments: @[u64],
+    false_arguments: @[u64],
     binding_index: u64,
     found_count: u64,
     found_index: u64
 ) -> SingleDiffResult
-    requires true_args.length == false_args.length
-    requires binding_index <= true_args.length
+    requires true_arguments.length == false_arguments.length
+    requires binding_index <= true_arguments.length
     requires found_count <= binding_index
-    requires found_index <= true_args.length
-    terminates by true_args.length - binding_index
+    requires found_index <= true_arguments.length
+    terminates by true_arguments.length - binding_index
 {
-    let outcome: SingleDiffResult = match binding_index < true_args.length {
+    let outcome: SingleDiffResult = match binding_index < true_arguments.length {
         true ->
-            match true_args[binding_index] != false_args[binding_index] {
+            match true_arguments[binding_index] != false_arguments[binding_index] {
                 true ->
                     match found_count > 0u64 {
-                        true -> SingleDiffResult { found_unique: false, diff_index: true_args.length },
-                        _ -> find_single_diff_binding_loop(true_args, false_args, binding_index + 1u64, found_count + 1u64, binding_index)
+                        true -> SingleDiffResult { found_unique: false, diff_index: true_arguments.length },
+                        _ -> find_single_diff_binding_loop(true_arguments, false_arguments, binding_index + 1u64, found_count + 1u64, binding_index)
                     },
-                _ -> find_single_diff_binding_loop(true_args, false_args, binding_index + 1u64, found_count, found_index)
+                _ -> find_single_diff_binding_loop(true_arguments, false_arguments, binding_index + 1u64, found_count, found_index)
             },
         _ -> SingleDiffResult {
-                found_unique: found_count == 1u64 && found_index < true_args.length,
+                found_unique: found_count == 1u64 && found_index < true_arguments.length,
                 diff_index: found_index
             }
     };
@@ -514,13 +514,13 @@ public machine classify_float_minmax_diamond_slices(
 ) -> FloatMinMaxMatchResult
     requires true_arm_args.length == false_arm_args.length
 {
-    mutable out: FloatMinMaxMatchResult;
+    mutable output: FloatMinMaxMatchResult;
     let binding_count: u64 = true_arm_args.length;
     let outcome: FloatMinMaxMatchResult = match !header.is_x86_64 || !header.has_float_and_jump_rows || !header.c_is_source_cond_branch || !header.branch_targets_distinct
             || !header.branch_edges_clean || !header.branch_work_units_equal || !header.cmp_bool_single_use_clean || !header.true_edge_has_psi_edge
             || !header.arms_same_join_and_work || header.cond_or_arm_has_settlement || header.join_reads_flags_on_entry || header.popped_has_pinned_or_tied_or_origin_dep
             || header.cmp_bool_or_materialize_used_by_spill_or_edge {
-        true -> out,
+        true -> output,
         _ -> {
             let tail_pop_count: u64 = match header.cmp_tail_kind == CMP_TAIL_COMPARE_ZERO || header.cmp_tail_kind == CMP_TAIL_COMPARE_IMM_ONE {
                 true -> 2u64,
@@ -531,17 +531,17 @@ public machine classify_float_minmax_diamond_slices(
                     }
             };
             match tail_pop_count == 0u64 {
-                true -> out,
+                true -> output,
                 _ -> {
                     let diff: SingleDiffResult = find_single_diff_binding_loop(true_arm_args, false_arm_args, 0u64, 0u64, binding_count);
                     match !diff.found_unique || diff.diff_index >= binding_count {
-                        true -> out,
+                        true -> output,
                         _ -> {
                             let t_arg: u64 = true_arm_args[diff.diff_index];
                             let f_arg: u64 = false_arm_args[diff.diff_index];
                             let direct_order: bool8 = t_arg == header.cmp_lhs_vreg && f_arg == header.cmp_rhs_vreg;
                             let swapped_order: bool8 = t_arg == header.cmp_rhs_vreg && f_arg == header.cmp_lhs_vreg;
-                            select_float_minmax_result(header, diff.diff_index, tail_pop_count, direct_order, swapped_order, out)
+                            select_float_minmax_result(header, diff.diff_index, tail_pop_count, direct_order, swapped_order, output)
                         }
                     }
                 }
@@ -643,40 +643,40 @@ machine clear_bool_slice(
 
 machine record_roundtrip_or_alias(
     row: RoundtripInstRow,
-    reg_classes: @[u64],
-    vreg_limit: u64,
+    register_classes: @[u64],
+    virtual_register_limit: u64,
     has_inverse: @[bool8],
-    inverse_val: @[u64],
+    inverse_value: @[u64],
     has_same: @mutable [bool8],
-    same_val: @mutable [u64],
-    aliased_dst_vregs: @mutable [u64],
-    aliased_target_vregs: @mutable [u64],
+    same_value: @mutable [u64],
+    aliased_destination_virtual_registers: @mutable [u64],
+    aliased_target_virtual_registers: @mutable [u64],
     alias_count: u64
 ) -> bool8
-    requires row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit
-    requires vreg_limit <= reg_classes.length
-    requires vreg_limit <= has_inverse.length && vreg_limit <= inverse_val.length
-    requires vreg_limit <= has_same.length && vreg_limit <= same_val.length
-    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
+    requires row.src_vreg < virtual_register_limit && row.dst_vreg < virtual_register_limit
+    requires virtual_register_limit <= register_classes.length
+    requires virtual_register_limit <= has_inverse.length && virtual_register_limit <= inverse_value.length
+    requires virtual_register_limit <= has_same.length && virtual_register_limit <= same_value.length
+    requires alias_count <= aliased_destination_virtual_registers.length && alias_count <= aliased_target_virtual_registers.length
 {
-    let can_record_alias: bool8 = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
+    let can_record_alias: bool8 = alias_count < aliased_destination_virtual_registers.length && alias_count < aliased_target_virtual_registers.length;
     let outcome: bool8 = match has_inverse[row.src_vreg] {
         false -> {
             has_same[row.dst_vreg] = true;
-            same_val[row.dst_vreg] = row.src_vreg;
+            same_value[row.dst_vreg] = row.src_vreg;
             false
         },
         true -> {
-            let orig: u64 = inverse_val[row.src_vreg];
-            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
+            let orig: u64 = inverse_value[row.src_vreg];
+            match orig < virtual_register_limit && register_classes[orig] == register_classes[row.dst_vreg] && can_record_alias {
                 true -> {
-                    aliased_dst_vregs[alias_count] = row.dst_vreg;
-                    aliased_target_vregs[alias_count] = orig;
+                    aliased_destination_virtual_registers[alias_count] = row.dst_vreg;
+                    aliased_target_virtual_registers[alias_count] = orig;
                     true
                 },
                 _ -> {
                     has_same[row.dst_vreg] = true;
-                    same_val[row.dst_vreg] = row.src_vreg;
+                    same_value[row.dst_vreg] = row.src_vreg;
                     false
                 }
             }
@@ -687,41 +687,41 @@ machine record_roundtrip_or_alias(
 
 machine step_roundtrip_alias(
     row: RoundtripInstRow,
-    reg_classes: @[u64],
-    vreg_limit: u64,
+    register_classes: @[u64],
+    virtual_register_limit: u64,
     has_f32_to_bits: @mutable [bool8],
-    f32_to_bits_val: @mutable [u64],
+    f32_to_bits_value: @mutable [u64],
     has_bits_to_f32: @mutable [bool8],
-    bits_to_f32_val: @mutable [u64],
+    bits_to_f32_value: @mutable [u64],
     has_f64_to_bits: @mutable [bool8],
-    f64_to_bits_val: @mutable [u64],
+    f64_to_bits_value: @mutable [u64],
     has_bits_to_f64: @mutable [bool8],
-    bits_to_f64_val: @mutable [u64],
-    aliased_dst_vregs: @mutable [u64],
-    aliased_target_vregs: @mutable [u64],
+    bits_to_f64_value: @mutable [u64],
+    aliased_destination_virtual_registers: @mutable [u64],
+    aliased_target_virtual_registers: @mutable [u64],
     alias_count: u64
 ) -> bool8
-    requires row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit
-    requires vreg_limit <= reg_classes.length
-    requires vreg_limit <= has_f32_to_bits.length && vreg_limit <= f32_to_bits_val.length
-    requires vreg_limit <= has_bits_to_f32.length && vreg_limit <= bits_to_f32_val.length
-    requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
-    requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
-    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
+    requires row.src_vreg < virtual_register_limit && row.dst_vreg < virtual_register_limit
+    requires virtual_register_limit <= register_classes.length
+    requires virtual_register_limit <= has_f32_to_bits.length && virtual_register_limit <= f32_to_bits_value.length
+    requires virtual_register_limit <= has_bits_to_f32.length && virtual_register_limit <= bits_to_f32_value.length
+    requires virtual_register_limit <= has_f64_to_bits.length && virtual_register_limit <= f64_to_bits_value.length
+    requires virtual_register_limit <= has_bits_to_f64.length && virtual_register_limit <= bits_to_f64_value.length
+    requires alias_count <= aliased_destination_virtual_registers.length && alias_count <= aliased_target_virtual_registers.length
 {
     let outcome: bool8 = match row.kind == INST_COPY_I64 {
         true -> {
             match has_f32_to_bits[row.src_vreg] {
                 true -> {
                     has_f32_to_bits[row.dst_vreg] = true;
-                    f32_to_bits_val[row.dst_vreg] = f32_to_bits_val[row.src_vreg];
+                    f32_to_bits_value[row.dst_vreg] = f32_to_bits_value[row.src_vreg];
                 },
                 false -> {}
             };
             match has_f64_to_bits[row.src_vreg] {
                 true -> {
                     has_f64_to_bits[row.dst_vreg] = true;
-                    f64_to_bits_val[row.dst_vreg] = f64_to_bits_val[row.src_vreg];
+                    f64_to_bits_value[row.dst_vreg] = f64_to_bits_value[row.src_vreg];
                 },
                 false -> {}
             };
@@ -732,14 +732,14 @@ machine step_roundtrip_alias(
                 true ->
                     record_roundtrip_or_alias(
                         row,
-                        reg_classes,
-                        vreg_limit,
+                        register_classes,
+                        virtual_register_limit,
                         @has_bits_to_f32[..],
-                        @bits_to_f32_val[..],
+                        @bits_to_f32_value[..],
                         has_f32_to_bits,
-                        f32_to_bits_val,
-                        aliased_dst_vregs,
-                        aliased_target_vregs,
+                        f32_to_bits_value,
+                        aliased_destination_virtual_registers,
+                        aliased_target_virtual_registers,
                         alias_count
                     ),
                 _ ->
@@ -747,14 +747,14 @@ machine step_roundtrip_alias(
                         true ->
                             record_roundtrip_or_alias(
                                 row,
-                                reg_classes,
-                                vreg_limit,
+                                register_classes,
+                                virtual_register_limit,
                                 @has_f32_to_bits[..],
-                                @f32_to_bits_val[..],
+                                @f32_to_bits_value[..],
                                 has_bits_to_f32,
-                                bits_to_f32_val,
-                                aliased_dst_vregs,
-                                aliased_target_vregs,
+                                bits_to_f32_value,
+                                aliased_destination_virtual_registers,
+                                aliased_target_virtual_registers,
                                 alias_count
                             ),
                         _ ->
@@ -762,14 +762,14 @@ machine step_roundtrip_alias(
                                 true ->
                                     record_roundtrip_or_alias(
                                         row,
-                                        reg_classes,
-                                        vreg_limit,
+                                        register_classes,
+                                        virtual_register_limit,
                                         @has_bits_to_f64[..],
-                                        @bits_to_f64_val[..],
+                                        @bits_to_f64_value[..],
                                         has_f64_to_bits,
-                                        f64_to_bits_val,
-                                        aliased_dst_vregs,
-                                        aliased_target_vregs,
+                                        f64_to_bits_value,
+                                        aliased_destination_virtual_registers,
+                                        aliased_target_virtual_registers,
                                         alias_count
                                     ),
                                 _ ->
@@ -777,14 +777,14 @@ machine step_roundtrip_alias(
                                         true ->
                                             record_roundtrip_or_alias(
                                                 row,
-                                                reg_classes,
-                                                vreg_limit,
+                                                register_classes,
+                                                virtual_register_limit,
                                                 @has_f64_to_bits[..],
-                                                @f64_to_bits_val[..],
+                                                @f64_to_bits_value[..],
                                                 has_bits_to_f64,
-                                                bits_to_f64_val,
-                                                aliased_dst_vregs,
-                                                aliased_target_vregs,
+                                                bits_to_f64_value,
+                                                aliased_destination_virtual_registers,
+                                                aliased_target_virtual_registers,
                                                 alias_count
                                             ),
                                         _ -> false
@@ -798,76 +798,78 @@ machine step_roundtrip_alias(
 
 machine can_delete_roundtrip_xfer(
     row: RoundtripInstRow,
-    def_count: u64
+    definition_count: u64
 ) -> bool8 {
     is_float_bit_xfer_kind(row.kind) && !row.has_fixed_or_early_clobber && !row.has_tied_operand && !row.has_distinct_other_scratch && !row.has_origin_dependent
-        && !row.has_non_empty_provenance && def_count == 1u64 && !row.dst_used_after_rewrite && !row.dst_referenced_by_spill_or_edge
+        && !row.has_non_empty_provenance && definition_count == 1u64 && !row.dst_used_after_rewrite && !row.dst_referenced_by_spill_or_edge
 }
 
 machine scan_roundtrips_loop(
-    insts: @[RoundtripInstRow],
-    def_counts: @[u64],
-    reg_classes: @[u64],
+    instructions: @[RoundtripInstRow],
+    definition_counts: @[u64],
+    register_classes: @[u64],
     in_settlement_block: bool8,
-    inst_index: u64,
-    vreg_limit: u64,
+    instruction_index: u64,
+    virtual_register_limit: u64,
     has_f32_to_bits: @mutable [bool8],
-    f32_to_bits_val: @mutable [u64],
+    f32_to_bits_value: @mutable [u64],
     has_bits_to_f32: @mutable [bool8],
-    bits_to_f32_val: @mutable [u64],
+    bits_to_f32_value: @mutable [u64],
     has_f64_to_bits: @mutable [bool8],
-    f64_to_bits_val: @mutable [u64],
+    f64_to_bits_value: @mutable [u64],
     has_bits_to_f64: @mutable [bool8],
-    bits_to_f64_val: @mutable [u64],
-    aliased_dst_vregs: @mutable [u64],
-    aliased_target_vregs: @mutable [u64],
+    bits_to_f64_value: @mutable [u64],
+    aliased_destination_virtual_registers: @mutable [u64],
+    aliased_target_virtual_registers: @mutable [u64],
     alias_count: u64,
     deleted_count: u64
 ) -> RoundtripSliceResult
-    requires inst_index <= insts.length
-    requires vreg_limit <= def_counts.length && vreg_limit <= reg_classes.length
-    requires vreg_limit <= has_f32_to_bits.length && vreg_limit <= f32_to_bits_val.length
-    requires vreg_limit <= has_bits_to_f32.length && vreg_limit <= bits_to_f32_val.length
-    requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
-    requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
-    requires alias_count <= inst_index && alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
-    requires deleted_count <= inst_index
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    requires virtual_register_limit <= definition_counts.length && virtual_register_limit <= register_classes.length
+    requires virtual_register_limit <= has_f32_to_bits.length && virtual_register_limit <= f32_to_bits_value.length
+    requires virtual_register_limit <= has_bits_to_f32.length && virtual_register_limit <= bits_to_f32_value.length
+    requires virtual_register_limit <= has_f64_to_bits.length && virtual_register_limit <= f64_to_bits_value.length
+    requires virtual_register_limit <= has_bits_to_f64.length && virtual_register_limit <= bits_to_f64_value.length
+    requires alias_count <= instruction_index
+        && alias_count <= aliased_destination_virtual_registers.length
+        && alias_count <= aliased_target_virtual_registers.length
+    requires deleted_count <= instruction_index
+    terminates by instructions.length - instruction_index
 {
-    let outcome: RoundtripSliceResult = match inst_index < insts.length {
+    let outcome: RoundtripSliceResult = match instruction_index < instructions.length {
         true -> {
-            let row: RoundtripInstRow = insts[inst_index];
-            let valid_vregs: bool8 = row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit;
-            let single_defs: bool8 = match valid_vregs {
-                true -> def_counts[row.src_vreg] == 1u64 && def_counts[row.dst_vreg] == 1u64,
+            let row: RoundtripInstRow = instructions[instruction_index];
+            let valid_virtual_registers: bool8 = row.src_vreg < virtual_register_limit && row.dst_vreg < virtual_register_limit;
+            let single_definitions: bool8 = match valid_virtual_registers {
+                true -> definition_counts[row.src_vreg] == 1u64 && definition_counts[row.dst_vreg] == 1u64,
                 _ -> false
             };
-            let added_alias: bool8 = match valid_vregs && !row.has_fixed_or_early_clobber && !row.has_tied_operand && single_defs {
+            let added_alias: bool8 = match valid_virtual_registers && !row.has_fixed_or_early_clobber && !row.has_tied_operand && single_definitions {
                 false -> false,
                 true ->
                     step_roundtrip_alias(
                         row,
-                        reg_classes,
-                        vreg_limit,
+                        register_classes,
+                        virtual_register_limit,
                         has_f32_to_bits,
-                        f32_to_bits_val,
+                        f32_to_bits_value,
                         has_bits_to_f32,
-                        bits_to_f32_val,
+                        bits_to_f32_value,
                         has_f64_to_bits,
-                        f64_to_bits_val,
+                        f64_to_bits_value,
                         has_bits_to_f64,
-                        bits_to_f64_val,
-                        aliased_dst_vregs,
-                        aliased_target_vregs,
+                        bits_to_f64_value,
+                        aliased_destination_virtual_registers,
+                        aliased_target_virtual_registers,
                         alias_count
                     )
             };
-            let next_alias_count: u64 = match added_alias && alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length {
+            let next_alias_count: u64 = match added_alias && alias_count < aliased_destination_virtual_registers.length && alias_count < aliased_target_virtual_registers.length {
                 true -> alias_count + 1u64,
                 false -> alias_count
             };
-            let is_dead_xfer: bool8 = match !in_settlement_block && valid_vregs {
-                true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
+            let is_dead_xfer: bool8 = match !in_settlement_block && valid_virtual_registers {
+                true -> can_delete_roundtrip_xfer(row, definition_counts[row.dst_vreg]),
                 false -> false
             };
             let next_deleted_count: u64 = match is_dead_xfer {
@@ -875,22 +877,22 @@ machine scan_roundtrips_loop(
                 _ -> deleted_count
             };
             scan_roundtrips_loop(
-                insts,
-                def_counts,
-                reg_classes,
+                instructions,
+                definition_counts,
+                register_classes,
                 in_settlement_block,
-                inst_index + 1u64,
-                vreg_limit,
+                instruction_index + 1u64,
+                virtual_register_limit,
                 has_f32_to_bits,
-                f32_to_bits_val,
+                f32_to_bits_value,
                 has_bits_to_f32,
-                bits_to_f32_val,
+                bits_to_f32_value,
                 has_f64_to_bits,
-                f64_to_bits_val,
+                f64_to_bits_value,
                 has_bits_to_f64,
-                bits_to_f64_val,
-                aliased_dst_vregs,
-                aliased_target_vregs,
+                bits_to_f64_value,
+                aliased_destination_virtual_registers,
+                aliased_target_virtual_registers,
                 next_alias_count,
                 next_deleted_count
             )
@@ -935,14 +937,14 @@ public machine cancel_float_bit_roundtrips_block_into(
     let lim0: u64 = min_u64(def_counts.length, reg_classes.length);
     let lim1: u64 = min_u64(min_u64(has_f32_to_bits.length, f32_to_bits_val.length), min_u64(has_bits_to_f32.length, bits_to_f32_val.length));
     let lim2: u64 = min_u64(min_u64(has_f64_to_bits.length, f64_to_bits_val.length), min_u64(has_bits_to_f64.length, bits_to_f64_val.length));
-    let vreg_limit: u64 = min_u64(lim0, min_u64(lim1, lim2));
+    let virtual_register_limit: u64 = min_u64(lim0, min_u64(lim1, lim2));
     scan_roundtrips_loop(
         insts,
         def_counts,
         reg_classes,
         in_settlement_block,
         0u64,
-        vreg_limit,
+        virtual_register_limit,
         has_f32_to_bits,
         f32_to_bits_val,
         has_bits_to_f32,
@@ -976,31 +978,31 @@ public machine retain_roundtrip_block_and_decrement_defs(
     }
 
     machine retain_step(
-        insts: @[RoundtripInstRow],
-        inst_index: u64,
-        def_counts: @mutable [u64],
+        instructions: @[RoundtripInstRow],
+        instruction_index: u64,
+        definition_counts: @mutable [u64],
         deleted_count: u64,
         still_has_xfer: bool8
     ) -> RoundtripRetainOutcome
-        requires inst_index <= insts.length
-        requires deleted_count <= inst_index
-        terminates by insts.length - inst_index
+        requires instruction_index <= instructions.length
+        requires deleted_count <= instruction_index
+        terminates by instructions.length - instruction_index
     {
-        let outcome: RoundtripRetainOutcome = match inst_index < insts.length {
+        let outcome: RoundtripRetainOutcome = match instruction_index < instructions.length {
             false -> RoundtripRetainOutcome { deleted_count: deleted_count, still_has_xfer: still_has_xfer },
             true -> {
-                let row: RoundtripInstRow = insts[inst_index];
+                let row: RoundtripInstRow = instructions[instruction_index];
                 let is_xfer: bool8 = is_float_bit_xfer_kind(row.kind);
-                let is_dead_xfer: bool8 = match row.dst_vreg < def_counts.length {
-                    true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
+                let is_dead_xfer: bool8 = match row.dst_vreg < definition_counts.length {
+                    true -> can_delete_roundtrip_xfer(row, definition_counts[row.dst_vreg]),
                     false -> false
                 };
                 match is_dead_xfer {
                     true -> {
-                        def_counts[row.dst_vreg] = 0u64;
-                        retain_step(insts, inst_index + 1u64, def_counts, deleted_count + 1u64, still_has_xfer)
+                        definition_counts[row.dst_vreg] = 0u64;
+                        retain_step(instructions, instruction_index + 1u64, definition_counts, deleted_count + 1u64, still_has_xfer)
                     },
-                    false -> retain_step(insts, inst_index + 1u64, def_counts, deleted_count, still_has_xfer || is_xfer)
+                    false -> retain_step(instructions, instruction_index + 1u64, definition_counts, deleted_count, still_has_xfer || is_xfer)
                 }
             }
         };
@@ -1220,7 +1222,7 @@ public machine compute_flags_live_on_entry(
         pend: @mutable [u32],
         live: @mutable [bool8],
         index: u64,
-        pend_len: u64,
+        pend_length: u64,
         total_edges: u64
     ) -> FlagSeedResult
         requires index <= blks.length
@@ -1228,12 +1230,12 @@ public machine compute_flags_live_on_entry(
             && slots <= transp.length
             && slots <= pend.length
             && slots < offsets.length
-            && pend_len <= pend.length
+            && pend_length <= pend.length
         ensures result.pending_len <= pend.length
         terminates by blks.length - index
     {
         let outcome: FlagSeedResult = match index < blks.length {
-            false -> FlagSeedResult { ok: true, pending_len: pend_len, total_edges: total_edges },
+            false -> FlagSeedResult { ok: true, pending_len: pend_length, total_edges: total_edges },
             true -> {
                 let block: FlagBlockSummary = blks[index];
                 let id: u64 = block.block_id as u64;
@@ -1244,13 +1246,13 @@ public machine compute_flags_live_on_entry(
                     false -> {
                         let next_pend: u64 = match block.effect == FLAG_EFFECT_USE_BEFORE_DEF {
                             true -> {
-                                match !live[id] && pend_len < pend.length {
+                                match !live[id] && pend_length < pend.length {
                                     true -> {
                                         live[id] = true;
-                                        pend[pend_len] = block.block_id;
-                                        pend_len + 1u64
+                                        pend[pend_length] = block.block_id;
+                                        pend_length + 1u64
                                     },
-                                    false -> pend_len
+                                    false -> pend_length
                                 }
                             },
                             false -> {
@@ -1260,7 +1262,7 @@ public machine compute_flags_live_on_entry(
                                     },
                                     false -> {}
                                 };
-                                pend_len
+                                pend_length
                             }
                         };
                         let count: FlagSeedResult = count_succs(succs, s_start, s_len, slots, offsets, 0u64, total_edges);
@@ -1387,26 +1389,26 @@ public machine compute_flags_live_on_entry(
         live: @mutable [bool8],
         position: u64,
         end: u64,
-        pend_len: u64
+        pend_length: u64
     ) -> FlagPopResult
-        requires position <= end && end <= pids.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
+        requires position <= end && end <= pids.length && slots <= transp.length && slots <= live.length && pend_length <= pend.length
         ensures result.pending_len <= pend.length
         terminates by end - position
     {
         let outcome: FlagPopResult = match position < end {
-            false -> FlagPopResult { ok: true, pending_len: pend_len },
+            false -> FlagPopResult { ok: true, pending_len: pend_length },
             true -> {
                 let p_u32: u32 = pids[position];
                 let pointer: u64 = p_u32 as u64;
                 match pointer < slots && transp[pointer] && !live[pointer] {
-                    false -> scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_len),
+                    false -> scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_length),
                     true -> {
-                        match pend_len < pend.length {
-                            false -> FlagPopResult { ok: false, pending_len: pend_len },
+                        match pend_length < pend.length {
+                            false -> FlagPopResult { ok: false, pending_len: pend_length },
                             true -> {
                                 live[pointer] = true;
-                                pend[pend_len] = p_u32;
-                                scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_len + 1u64)
+                                pend[pend_length] = p_u32;
+                                scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_length + 1u64)
                             }
                         }
                     }
@@ -1423,20 +1425,20 @@ public machine compute_flags_live_on_entry(
         transp: @[bool8],
         pend: @mutable [u32],
         live: @mutable [bool8],
-        pend_len: u64,
+        pend_length: u64,
         budget: u64
     ) -> bool8
-        requires slots < offsets.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
+        requires slots < offsets.length && slots <= transp.length && slots <= live.length && pend_length <= pend.length
         terminates by budget
     {
-        let selected_outcome: bool8 = match pend_len == 0u64 {
+        let selected_outcome: bool8 = match pend_length == 0u64 {
             true -> true,
             false -> {
                 match budget == 0u64 {
                     true -> false,
                     false -> {
-                        let next_len: u64 = pend_len - 1u64;
-                        let id: u64 = pend[next_len] as u64;
+                        let next_length: u64 = pend_length - 1u64;
+                        let id: u64 = pend[next_length] as u64;
                         match id < slots {
                             false -> false,
                             true -> {
@@ -1445,7 +1447,7 @@ public machine compute_flags_live_on_entry(
                                 match start <= end && end <= pids.length {
                                     false -> false,
                                     true -> {
-                                        let outcome: FlagPopResult = scan_preds(slots, pids, transp, pend, live, start, end, next_len);
+                                        let outcome: FlagPopResult = scan_preds(slots, pids, transp, pend, live, start, end, next_length);
                                         match !outcome.ok {
                                             true -> false,
                                             false -> run_worklist(slots, offsets, pids, transp, pend, live, outcome.pending_len, budget - 1u64)

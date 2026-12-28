@@ -2,8 +2,8 @@
 // `source-rust/subsystems/compiler/psi-to-code/verification/component-description/verification.rs`.
 // Uses flat sorted roster comparisons directly over `records.omg::ComponentDescription`.
 
-use records.omg as r;
-use {component_description_retained_plan}/retained_plan.omg as rp;
+use records.omg;
+use {component_description_retained_plan}/retained_plan.omg;
 
 public const VER_OK: u8 = 0u8;
 public const VER_UNBOUND_ASSUMPTION: u8 = 1u8;
@@ -121,20 +121,20 @@ public machine require_bound_assumption_slices(
 machine kind_span_eq(
     pool_a: @[u8],
     kind_a: u8,
-    span_a: |r|::ByteSpan,
+    span_a: |records|::ByteSpan,
     pool_b: @[u8],
     kind_b: u8,
-    span_b: |r|::ByteSpan
+    span_b: |records|::ByteSpan
 ) -> bool8 {
     let outcome: bool8 = match kind_a != kind_b || span_a.len != span_b.len {
         true -> false,
         false -> {
             let start_a: u64 = span_a.start as u64;
-            let len_a: u64 = span_a.len as u64;
+            let length_a: u64 = span_a.len as u64;
             let start_b: u64 = span_b.start as u64;
-            let len_b: u64 = span_b.len as u64;
-            match start_a <= pool_a.length && len_a <= pool_a.length - start_a && start_b <= pool_b.length && len_b <= pool_b.length - start_b {
-                true -> eq_bytes(pool_a, start_a, pool_b, start_b, len_a, 0u64),
+            let length_b: u64 = span_b.len as u64;
+            match start_a <= pool_a.length && length_a <= pool_a.length - start_a && start_b <= pool_b.length && length_b <= pool_b.length - start_b {
+                true -> eq_bytes(pool_a, start_a, pool_b, start_b, length_a, 0u64),
                 false -> false
             }
         }
@@ -170,12 +170,12 @@ machine kind_span_eq(
 
 /// Unbounded caller-slice port of `check_entries`.
 public machine verify_entries_slices(
-    described_entries: @[|r|::ComponentEntry],
+    described_entries: @[|records|::ComponentEntry],
     described_entry_count: u64,
     described_text_pool: @[u8],
     described_assumptions: @[[u8; 32]],
     described_assumption_count: u64,
-    derived_entries: @[|r|::ComponentEntry],
+    derived_entries: @[|records|::ComponentEntry],
     derived_entry_count: u64,
     derived_text_pool: @[u8]
 ) -> u8 {
@@ -216,10 +216,10 @@ public machine verify_entries_slices(
 
     machine has_derived_entry(
         described_text_pool: @[u8],
-        derived_entries: @[|r|::ComponentEntry],
+        derived_entries: @[|records|::ComponentEntry],
         derived_text_pool: @[u8],
         kind: u8,
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         derived_entry_count: u64,
         entry_index: u64
     ) -> bool8
@@ -229,7 +229,7 @@ public machine verify_entries_slices(
         let outcome: bool8 = match entry_index < derived_entry_count {
             false -> false,
             true -> {
-                let row: |r|::ComponentEntry = derived_entries[entry_index];
+                let row: |records|::ComponentEntry = derived_entries[entry_index];
                 match kind_span_eq(described_text_pool, kind, span, derived_text_pool, row.kind, row.identity) {
                     true -> true,
                     false -> has_derived_entry(described_text_pool, derived_entries, derived_text_pool, kind, span, derived_entry_count, entry_index + 1u64)
@@ -240,11 +240,11 @@ public machine verify_entries_slices(
     }
 
     machine has_described_entry(
-        described_entries: @[|r|::ComponentEntry],
+        described_entries: @[|records|::ComponentEntry],
         described_text_pool: @[u8],
         derived_text_pool: @[u8],
         kind: u8,
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         described_entry_count: u64,
         entry_index: u64
     ) -> bool8
@@ -254,7 +254,7 @@ public machine verify_entries_slices(
         let outcome: bool8 = match entry_index < described_entry_count {
             false -> false,
             true -> {
-                let row: |r|::ComponentEntry = described_entries[entry_index];
+                let row: |records|::ComponentEntry = described_entries[entry_index];
                 match kind_span_eq(described_text_pool, row.kind, row.identity, derived_text_pool, kind, span) {
                     true -> true,
                     false ->
@@ -266,12 +266,12 @@ public machine verify_entries_slices(
     }
 
     machine check_described(
-        described_entries: @[|r|::ComponentEntry],
+        described_entries: @[|records|::ComponentEntry],
         described_entry_count: u64,
         described_text_pool: @[u8],
         described_assumptions: @[[u8; 32]],
         described_assumption_count: u64,
-        derived_entries: @[|r|::ComponentEntry],
+        derived_entries: @[|records|::ComponentEntry],
         derived_entry_count: u64,
         derived_text_pool: @[u8],
         entry_index: u64
@@ -285,11 +285,14 @@ public machine verify_entries_slices(
         let outcome: u8 = match entry_index < described_entry_count {
             false -> VER_OK,
             true -> {
-                let row: |r|::ComponentEntry = described_entries[entry_index];
-                let step_result: u8 = match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(described_text_pool.length, row.identity) {
+                let row: |records|::ComponentEntry = described_entries[entry_index];
+                let step_result: u8 = match !|records|::entry_kind_tag_valid(row.kind) || !|records|::span_in_bounds_slice(
+                        described_text_pool.length,
+                        row.identity
+                    ) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
-                        match row.evidence_kind == |r|::EV_MODULE_DERIVED {
+                        match row.evidence_kind == |records|::EV_MODULE_DERIVED {
                             true ->
                                 match has_derived_entry(
                                         described_text_pool,
@@ -304,7 +307,7 @@ public machine verify_entries_slices(
                                     false -> VER_UNEXPECTED_DERIVED_ENTRY
                                 },
                             false ->
-                                match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
+                                match row.evidence_kind == |records|::EV_ASSUMPTION_BOUND {
                                     true -> require_bound_assumption_slices(described_assumptions, described_assumption_count, @row.evidence_digest[..]),
                                     false -> VER_INVALID_AUTHORITY_EVIDENCE
                                 }
@@ -331,10 +334,10 @@ public machine verify_entries_slices(
     }
 
     machine check_all_derived_present(
-        described_entries: @[|r|::ComponentEntry],
+        described_entries: @[|records|::ComponentEntry],
         described_entry_count: u64,
         described_text_pool: @[u8],
-        derived_entries: @[|r|::ComponentEntry],
+        derived_entries: @[|records|::ComponentEntry],
         derived_entry_count: u64,
         derived_text_pool: @[u8],
         entry_index: u64
@@ -345,8 +348,8 @@ public machine verify_entries_slices(
         let outcome: u8 = match entry_index < derived_entry_count {
             false -> VER_OK,
             true -> {
-                let row: |r|::ComponentEntry = derived_entries[entry_index];
-                match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(derived_text_pool.length, row.identity) {
+                let row: |records|::ComponentEntry = derived_entries[entry_index];
+                match !|records|::entry_kind_tag_valid(row.kind) || !|records|::span_in_bounds_slice(derived_text_pool.length, row.identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
                         match has_described_entry(
@@ -379,10 +382,10 @@ public machine verify_entries_slices(
 
 /// Unbounded caller-slice port of `check_exports`.
 public machine verify_exports_slices(
-    described_exports: @[|r|::ExportSurface],
+    described_exports: @[|records|::ExportSurface],
     described_export_count: u64,
     described_text_pool: @[u8],
-    derived_exports: @[|r|::ExportSurface],
+    derived_exports: @[|records|::ExportSurface],
     derived_export_count: u64,
     derived_text_pool: @[u8]
 ) -> u8 {
@@ -421,9 +424,9 @@ public machine verify_exports_slices(
 
     machine has_derived_export(
         described_text_pool: @[u8],
-        derived_exports: @[|r|::ExportSurface],
+        derived_exports: @[|records|::ExportSurface],
         derived_text_pool: @[u8],
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         derived_export_count: u64,
         export_index: u64
     ) -> bool8
@@ -442,10 +445,10 @@ public machine verify_exports_slices(
     }
 
     machine has_described_export(
-        described_exports: @[|r|::ExportSurface],
+        described_exports: @[|records|::ExportSurface],
         described_text_pool: @[u8],
         derived_text_pool: @[u8],
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         described_export_count: u64,
         export_index: u64
     ) -> bool8
@@ -464,10 +467,10 @@ public machine verify_exports_slices(
     }
 
     machine check_described(
-        described_exports: @[|r|::ExportSurface],
+        described_exports: @[|records|::ExportSurface],
         described_export_count: u64,
         described_text_pool: @[u8],
-        derived_exports: @[|r|::ExportSurface],
+        derived_exports: @[|records|::ExportSurface],
         derived_export_count: u64,
         derived_text_pool: @[u8],
         export_index: u64
@@ -478,7 +481,7 @@ public machine verify_exports_slices(
         let outcome: u8 = match export_index < described_export_count {
             false -> VER_OK,
             true ->
-                match !|r|::span_in_bounds_slice(described_text_pool.length, described_exports[export_index].identity) {
+                match !|records|::span_in_bounds_slice(described_text_pool.length, described_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
                         match has_derived_export(
@@ -507,10 +510,10 @@ public machine verify_exports_slices(
     }
 
     machine check_derived(
-        described_exports: @[|r|::ExportSurface],
+        described_exports: @[|records|::ExportSurface],
         described_export_count: u64,
         described_text_pool: @[u8],
-        derived_exports: @[|r|::ExportSurface],
+        derived_exports: @[|records|::ExportSurface],
         derived_export_count: u64,
         derived_text_pool: @[u8],
         export_index: u64
@@ -521,7 +524,7 @@ public machine verify_exports_slices(
         let outcome: u8 = match export_index < derived_export_count {
             false -> VER_OK,
             true ->
-                match !|r|::span_in_bounds_slice(derived_text_pool.length, derived_exports[export_index].identity) {
+                match !|records|::span_in_bounds_slice(derived_text_pool.length, derived_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
                         match has_described_export(
@@ -552,9 +555,9 @@ public machine verify_exports_slices(
 
 /// Unbounded caller-slice port of `check_imports`.
 public machine verify_imports_slices(
-    imports: @[|r|::ImportSlot],
+    imports: @[|records|::ImportSlot],
     import_count: u64,
-    outgoing: @[|r|::OutgoingAuthority],
+    outgoing: @[|records|::OutgoingAuthority],
     outgoing_count: u64,
     text_pool: @[u8]
 ) -> u8 {
@@ -575,9 +578,9 @@ public machine verify_imports_slices(
     outcome
 
     machine is_unsealed_req(
-        outgoing: @[|r|::OutgoingAuthority],
+        outgoing: @[|records|::OutgoingAuthority],
         text_pool: @[u8],
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         outgoing_count: u64,
         outgoing_index: u64
     ) -> bool8
@@ -587,8 +590,8 @@ public machine verify_imports_slices(
         let outcome: bool8 = match outgoing_index < outgoing_count {
             false -> false,
             true -> {
-                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
-                match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED && kind_span_eq(
+                let row: |records|::OutgoingAuthority = outgoing[outgoing_index];
+                match row.class_tag == |records|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |records|::OUT_EV_MODULE_DERIVED && kind_span_eq(
                         text_pool,
                         0u8,
                         row.identity,
@@ -605,9 +608,9 @@ public machine verify_imports_slices(
     }
 
     machine has_import_slot(
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         text_pool: @[u8],
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         import_count: u64,
         import_index: u64
     ) -> bool8
@@ -626,9 +629,9 @@ public machine verify_imports_slices(
     }
 
     machine check_slots_unsealed(
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         import_count: u64,
-        outgoing: @[|r|::OutgoingAuthority],
+        outgoing: @[|records|::OutgoingAuthority],
         outgoing_count: u64,
         text_pool: @[u8],
         import_index: u64
@@ -639,7 +642,7 @@ public machine verify_imports_slices(
         let outcome: u8 = match import_index < import_count {
             false -> VER_OK,
             true ->
-                match !|r|::span_in_bounds_slice(text_pool.length, imports[import_index].requirement_identity) {
+                match !|records|::span_in_bounds_slice(text_pool.length, imports[import_index].requirement_identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
                         match is_unsealed_req(outgoing, text_pool, imports[import_index].requirement_identity, outgoing_count, 0u64) {
@@ -652,9 +655,9 @@ public machine verify_imports_slices(
     }
 
     machine check_unsealed_slotted(
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         import_count: u64,
-        outgoing: @[|r|::OutgoingAuthority],
+        outgoing: @[|records|::OutgoingAuthority],
         outgoing_count: u64,
         text_pool: @[u8],
         outgoing_index: u64
@@ -665,14 +668,14 @@ public machine verify_imports_slices(
         let outcome: u8 = match outgoing_index < outgoing_count {
             false -> VER_OK,
             true -> {
-                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
-                match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) || !|r|::span_in_bounds_slice(
+                let row: |records|::OutgoingAuthority = outgoing[outgoing_index];
+                match !|records|::outgoing_class_tag_valid(row.class_tag) || !|records|::outgoing_evidence_tag_valid(row.evidence_kind) || !|records|::span_in_bounds_slice(
                         text_pool.length,
                         row.identity
                     ) {
                     true -> VER_INVALID_AUTHORITY_EVIDENCE,
                     false -> {
-                        let needs_slot: bool8 = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
+                        let needs_slot: bool8 = row.class_tag == |records|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |records|::OUT_EV_MODULE_DERIVED;
                         match needs_slot && !has_import_slot(imports, text_pool, row.identity, import_count, 0u64) {
                             true -> VER_UNBOUND_REQUIREMENT,
                             false -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, outgoing_index + 1u64)
@@ -687,11 +690,11 @@ public machine verify_imports_slices(
 
 /// Unbounded caller-slice port of `check_obligations`.
 public machine verify_obligations_slices(
-    imports: @[|r|::ImportSlot],
+    imports: @[|records|::ImportSlot],
     import_count: u64,
-    custody: @[|r|::CustodyConstraint],
+    custody: @[|records|::CustodyConstraint],
     custody_count: u64,
-    obligations: @[|r|::InstallationObligation],
+    obligations: @[|records|::InstallationObligation],
     obligation_count: u64,
     text_pool: @[u8]
 ) -> u8 {
@@ -718,7 +721,7 @@ public machine verify_obligations_slices(
     outcome
 
     machine check_obligations_well_formed(
-        obligations: @[|r|::InstallationObligation],
+        obligations: @[|records|::InstallationObligation],
         obligation_count: u64,
         text_pool: @[u8],
         obligation_index: u64
@@ -729,11 +732,9 @@ public machine verify_obligations_slices(
         let outcome: u8 = match obligation_index < obligation_count {
             false -> VER_OK,
             true -> {
-                let obligation: |r|::InstallationObligation = obligations[obligation_index];
-                match !|r|::obligation_kind_tag_valid(obligation.kind) || !|r|::span_in_bounds_slice(text_pool.length, obligation.identity) || !|r|::span_in_bounds_slice(
-                        text_pool.length,
-                        obligation.detail
-                    ) {
+                let obligation: |records|::InstallationObligation = obligations[obligation_index];
+                match !|records|::obligation_kind_tag_valid(obligation.kind) || !|records|::span_in_bounds_slice(text_pool.length, obligation.identity)
+                        || !|records|::span_in_bounds_slice(text_pool.length, obligation.detail) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false -> check_obligations_well_formed(obligations, obligation_count, text_pool, obligation_index + 1u64)
                 }
@@ -743,10 +744,10 @@ public machine verify_obligations_slices(
     }
 
     machine has_obligation(
-        obligations: @[|r|::InstallationObligation],
+        obligations: @[|records|::InstallationObligation],
         text_pool: @[u8],
         kind: u8,
-        span: |r|::ByteSpan,
+        span: |records|::ByteSpan,
         obligation_count: u64,
         obligation_index: u64
     ) -> bool8
@@ -756,7 +757,7 @@ public machine verify_obligations_slices(
         let outcome: bool8 = match obligation_index < obligation_count {
             false -> false,
             true -> {
-                let obligation: |r|::InstallationObligation = obligations[obligation_index];
+                let obligation: |records|::InstallationObligation = obligations[obligation_index];
                 match kind_span_eq(text_pool, obligation.kind, obligation.identity, text_pool, kind, span) {
                     true -> true,
                     false -> has_obligation(obligations, text_pool, kind, span, obligation_count, obligation_index + 1u64)
@@ -767,9 +768,9 @@ public machine verify_obligations_slices(
     }
 
     machine check_import_obls(
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         import_count: u64,
-        obligations: @[|r|::InstallationObligation],
+        obligations: @[|records|::InstallationObligation],
         obligation_count: u64,
         text_pool: @[u8],
         import_index: u64
@@ -780,11 +781,11 @@ public machine verify_obligations_slices(
         let outcome: u8 = match import_index < import_count {
             false -> VER_OK,
             true -> {
-                let requirement_span: |r|::ByteSpan = imports[import_index].requirement_identity;
-                match !|r|::span_in_bounds_slice(text_pool.length, requirement_span) {
+                let requirement_span: |records|::ByteSpan = imports[import_index].requirement_identity;
+                match !|records|::span_in_bounds_slice(text_pool.length, requirement_span) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
-                        match has_obligation(obligations, text_pool, |r|::OBL_IMPORT_BINDING, requirement_span, obligation_count, 0u64) {
+                        match has_obligation(obligations, text_pool, |records|::OBL_IMPORT_BINDING, requirement_span, obligation_count, 0u64) {
                             false -> VER_MISSING_OBLIGATION,
                             true -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
                         }
@@ -795,9 +796,9 @@ public machine verify_obligations_slices(
     }
 
     machine check_root_obls(
-        custody: @[|r|::CustodyConstraint],
+        custody: @[|records|::CustodyConstraint],
         custody_count: u64,
-        obligations: @[|r|::InstallationObligation],
+        obligations: @[|records|::InstallationObligation],
         obligation_count: u64,
         text_pool: @[u8],
         custody_index: u64
@@ -808,14 +809,14 @@ public machine verify_obligations_slices(
         let outcome: u8 = match custody_index < custody_count {
             false -> VER_OK,
             true -> {
-                let constraint: |r|::CustodyConstraint = custody[custody_index];
-                match !|r|::custody_kind_tag_valid(constraint.kind) || !|r|::span_in_bounds_slice(text_pool.length, constraint.identity) {
+                let constraint: |records|::CustodyConstraint = custody[custody_index];
+                match !|records|::custody_kind_tag_valid(constraint.kind) || !|records|::span_in_bounds_slice(text_pool.length, constraint.identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false ->
-                        match constraint.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
+                        match constraint.kind == |records|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
                                 obligations,
                                 text_pool,
-                                |r|::OBL_RESOURCE_ADMISSION,
+                                |records|::OBL_RESOURCE_ADMISSION,
                                 constraint.identity,
                                 obligation_count,
                                 0u64
@@ -832,7 +833,7 @@ public machine verify_obligations_slices(
 
 /// Unbounded caller-slice port of provider closure consistency checks.
 public machine verify_provider_roster_invariants_slices(
-    providers: @[|r|::RetainedProvider],
+    providers: @[|records|::RetainedProvider],
     provider_count: u64,
     provider_closure_digest: @[u8]
 ) -> u8
@@ -855,7 +856,7 @@ public machine verify_provider_roster_invariants_slices(
     outcome
 
     machine has_prior_digest(
-        providers: @[|r|::RetainedProvider],
+        providers: @[|records|::RetainedProvider],
         limit: u64,
         digest: @[u8],
         provider_index: u64
@@ -875,7 +876,7 @@ public machine verify_provider_roster_invariants_slices(
     }
 
     machine check_rows(
-        providers: @[|r|::RetainedProvider],
+        providers: @[|records|::RetainedProvider],
         provider_count: u64,
         provider_index: u64
     ) -> u8
@@ -885,7 +886,7 @@ public machine verify_provider_roster_invariants_slices(
         let outcome: u8 = match provider_index < provider_count {
             false -> VER_OK,
             true -> {
-                let provider: |r|::RetainedProvider = providers[provider_index];
+                let provider: |records|::RetainedProvider = providers[provider_index];
                 match provider.req_len == 0u32 || digest32_is_zero(@provider.plan_digest[..]) || has_prior_digest(
                         providers,
                         provider_index,
@@ -904,9 +905,9 @@ public machine verify_provider_roster_invariants_slices(
 /// Unbounded caller-slice port of provider requirement canonical ordering and
 /// cross-provider disjointness checks.
 public machine verify_provider_claims_disjoint_slices(
-    providers: @[|r|::RetainedProvider],
+    providers: @[|records|::RetainedProvider],
     provider_count: u64,
-    req_spans: @[|r|::ByteSpan],
+    req_spans: @[|records|::ByteSpan],
     req_span_count: u64,
     text_pool: @[u8]
 ) -> u8 {
@@ -923,14 +924,14 @@ public machine verify_provider_claims_disjoint_slices(
     // Prior providers `0..provider_index` have already been verified to have strictly
     // ascending in-bounds `req_spans[lo..hi]`, so binary search is exact.
     machine provider_has_span(
-        req_spans: @[|r|::ByteSpan],
+        req_spans: @[|records|::ByteSpan],
         text_pool: @[u8],
-        req_cap: u64,
+        req_capacity: u64,
         low_index: u64,
         high_index: u64,
-        needle: |r|::ByteSpan
+        needle: |records|::ByteSpan
     ) -> bool8
-        requires low_index <= high_index && high_index <= req_cap && req_cap <= req_spans.length
+        requires low_index <= high_index && high_index <= req_capacity && req_capacity <= req_spans.length
         terminates by high_index - low_index
     {
         let outcome: bool8 = match low_index < high_index {
@@ -939,16 +940,16 @@ public machine verify_provider_claims_disjoint_slices(
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
                 match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                     true -> {
-                        let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[mid_index], needle);
-                        match !cmp_result.ok {
+                        let comparison_result: |records|::SpanCmpResult = |records|::span_cmp_checked_slice(text_pool, req_spans[mid_index], needle);
+                        match !comparison_result.ok {
                             true -> false,
                             false ->
-                                match cmp_result.ordering == 0i8 {
+                                match comparison_result.ordering == 0i8 {
                                     true -> true,
                                     false ->
-                                        match cmp_result.ordering < 0i8 {
-                                            true -> provider_has_span(req_spans, text_pool, req_cap, mid_index + 1u64, high_index, needle),
-                                            false -> provider_has_span(req_spans, text_pool, req_cap, low_index, mid_index, needle)
+                                        match comparison_result.ordering < 0i8 {
+                                            true -> provider_has_span(req_spans, text_pool, req_capacity, mid_index + 1u64, high_index, needle),
+                                            false -> provider_has_span(req_spans, text_pool, req_capacity, low_index, mid_index, needle)
                                         }
                                 }
                         }
@@ -961,30 +962,30 @@ public machine verify_provider_claims_disjoint_slices(
     }
 
     machine prior_providers_claim(
-        providers: @[|r|::RetainedProvider],
-        req_spans: @[|r|::ByteSpan],
+        providers: @[|records|::RetainedProvider],
+        req_spans: @[|records|::ByteSpan],
         text_pool: @[u8],
         limit: u64,
-        req_cap: u64,
-        needle: |r|::ByteSpan,
+        req_capacity: u64,
+        needle: |records|::ByteSpan,
         provider_index: u64
     ) -> bool8
-        requires provider_index <= limit && limit <= providers.length && req_cap <= req_spans.length
+        requires provider_index <= limit && limit <= providers.length && req_capacity <= req_spans.length
         terminates by limit - provider_index
     {
         let outcome: bool8 = match provider_index < limit {
             false -> false,
             true -> {
-                let provider: |r|::RetainedProvider = providers[provider_index];
+                let provider: |records|::RetainedProvider = providers[provider_index];
                 let start: u64 = provider.req_start as u64;
                 let length: u64 = provider.req_len as u64;
-                let hit: bool8 = match start <= req_cap && length <= req_cap - start {
-                    true -> provider_has_span(req_spans, text_pool, req_cap, start, start + length, needle),
+                let hit: bool8 = match start <= req_capacity && length <= req_capacity - start {
+                    true -> provider_has_span(req_spans, text_pool, req_capacity, start, start + length, needle),
                     false -> false
                 };
                 match hit {
                     true -> true,
-                    false -> prior_providers_claim(providers, req_spans, text_pool, limit, req_cap, needle, provider_index + 1u64)
+                    false -> prior_providers_claim(providers, req_spans, text_pool, limit, req_capacity, needle, provider_index + 1u64)
                 }
             }
         };
@@ -992,35 +993,39 @@ public machine verify_provider_claims_disjoint_slices(
     }
 
     machine check_provider_reqs(
-        providers: @[|r|::RetainedProvider],
-        req_spans: @[|r|::ByteSpan],
+        providers: @[|records|::RetainedProvider],
+        req_spans: @[|records|::ByteSpan],
         text_pool: @[u8],
         provider_index: u64,
-        req_cap: u64,
+        req_capacity: u64,
         start: u64,
         end: u64,
         span_index: u64
     ) -> u8
-        requires provider_index <= providers.length && req_cap <= req_spans.length && span_index >= start && span_index <= end && end <= req_cap
+        requires provider_index <= providers.length && req_capacity <= req_spans.length && span_index >= start && span_index <= end && end <= req_capacity
         terminates by end - span_index
     {
         let outcome: u8 = match span_index < end {
             false -> VER_OK,
             true -> {
-                let current_span: |r|::ByteSpan = req_spans[span_index];
-                match !|r|::span_in_bounds_slice(text_pool.length, current_span) {
+                let current_span: |records|::ByteSpan = req_spans[span_index];
+                match !|records|::span_in_bounds_slice(text_pool.length, current_span) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     false -> {
                         let order_ok: bool8 = match span_index > start {
                             true -> {
-                                let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[span_index - 1u64], current_span);
-                                cmp_result.ok && cmp_result.ordering < 0i8
+                                let comparison_result: |records|::SpanCmpResult = |records|::span_cmp_checked_slice(
+                                    text_pool,
+                                    req_spans[span_index - 1u64],
+                                    current_span
+                                );
+                                comparison_result.ok && comparison_result.ordering < 0i8
                             },
                             false -> true
                         };
-                        match !order_ok || prior_providers_claim(providers, req_spans, text_pool, provider_index, req_cap, current_span, 0u64) {
+                        match !order_ok || prior_providers_claim(providers, req_spans, text_pool, provider_index, req_capacity, current_span, 0u64) {
                             true -> VER_INCONSISTENT_PROVIDER,
-                            false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, end, span_index + 1u64)
+                            false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_capacity, start, end, span_index + 1u64)
                         }
                     }
                 }
@@ -1030,29 +1035,29 @@ public machine verify_provider_claims_disjoint_slices(
     }
 
     machine check_providers_loop(
-        providers: @[|r|::RetainedProvider],
+        providers: @[|records|::RetainedProvider],
         provider_count: u64,
-        req_spans: @[|r|::ByteSpan],
-        req_cap: u64,
+        req_spans: @[|records|::ByteSpan],
+        req_capacity: u64,
         text_pool: @[u8],
         provider_index: u64
     ) -> u8
-        requires provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
+        requires provider_index <= provider_count && provider_count <= providers.length && req_capacity <= req_spans.length
         terminates by provider_count - provider_index
     {
         let outcome: u8 = match provider_index < provider_count {
             false -> VER_OK,
             true -> {
-                let provider: |r|::RetainedProvider = providers[provider_index];
+                let provider: |records|::RetainedProvider = providers[provider_index];
                 let start: u64 = provider.req_start as u64;
                 let length: u64 = provider.req_len as u64;
-                let step_status: u8 = match length == 0u64 || start > req_cap || length > req_cap - start {
+                let step_status: u8 = match length == 0u64 || start > req_capacity || length > req_capacity - start {
                     true -> VER_INCONSISTENT_PROVIDER,
-                    false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, start + length, start)
+                    false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_capacity, start, start + length, start)
                 };
                 match step_status != VER_OK {
                     true -> step_status,
-                    false -> check_providers_loop(providers, provider_count, req_spans, req_cap, text_pool, provider_index + 1u64)
+                    false -> check_providers_loop(providers, provider_count, req_spans, req_capacity, text_pool, provider_index + 1u64)
                 }
             }
         };
@@ -1062,13 +1067,13 @@ public machine verify_provider_claims_disjoint_slices(
 
 /// Unbounded caller-slice port of outgoing boundary-requirement evidence validation.
 public machine verify_outgoing_boundary_evidence_slices(
-    outgoing: @[|r|::OutgoingAuthority],
+    outgoing: @[|records|::OutgoingAuthority],
     outgoing_count: u64,
-    providers: @[|r|::RetainedProvider],
+    providers: @[|records|::RetainedProvider],
     provider_count: u64,
-    imports: @[|r|::ImportSlot],
+    imports: @[|records|::ImportSlot],
     import_count: u64,
-    req_spans: @[|r|::ByteSpan],
+    req_spans: @[|records|::ByteSpan],
     req_span_count: u64,
     text_pool: @[u8]
 ) -> u8 {
@@ -1083,15 +1088,15 @@ public machine verify_outgoing_boundary_evidence_slices(
     outcome
 
     machine provider_claims_span(
-        req_spans: @[|r|::ByteSpan],
+        req_spans: @[|records|::ByteSpan],
         text_pool: @[u8],
-        req_cap: u64,
+        req_capacity: u64,
         start: u64,
         end: u64,
-        needle: |r|::ByteSpan,
+        needle: |records|::ByteSpan,
         span_index: u64
     ) -> bool8
-        requires span_index >= start && span_index <= end && end <= req_cap && req_cap <= req_spans.length
+        requires span_index >= start && span_index <= end && end <= req_capacity && req_capacity <= req_spans.length
         terminates by end - span_index
     {
         let outcome: bool8 = match span_index < end {
@@ -1099,39 +1104,39 @@ public machine verify_outgoing_boundary_evidence_slices(
             true ->
                 match kind_span_eq(text_pool, 0u8, req_spans[span_index], text_pool, 0u8, needle) {
                     true -> true,
-                    false -> provider_claims_span(req_spans, text_pool, req_cap, start, end, needle, span_index + 1u64)
+                    false -> provider_claims_span(req_spans, text_pool, req_capacity, start, end, needle, span_index + 1u64)
                 }
         };
         outcome
     }
 
     machine find_sealing_provider(
-        providers: @[|r|::RetainedProvider],
-        req_spans: @[|r|::ByteSpan],
+        providers: @[|records|::RetainedProvider],
+        req_spans: @[|records|::ByteSpan],
         text_pool: @[u8],
         provider_count: u64,
-        req_cap: u64,
+        req_capacity: u64,
         digest: @[u8],
-        req_span: |r|::ByteSpan,
+        req_span: |records|::ByteSpan,
         provider_index: u64
     ) -> bool8
-        requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
+        requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_capacity <= req_spans.length
         terminates by provider_count - provider_index
     {
         let outcome: bool8 = match provider_index < provider_count {
             false -> false,
             true -> {
-                let provider: |r|::RetainedProvider = providers[provider_index];
+                let provider: |records|::RetainedProvider = providers[provider_index];
                 match digest32_eq(@provider.plan_digest[..], digest) {
                     true -> {
                         let start: u64 = provider.req_start as u64;
                         let length: u64 = provider.req_len as u64;
-                        match start <= req_cap && length <= req_cap - start {
-                            true -> provider_claims_span(req_spans, text_pool, req_cap, start, start + length, req_span, start),
+                        match start <= req_capacity && length <= req_capacity - start {
+                            true -> provider_claims_span(req_spans, text_pool, req_capacity, start, start + length, req_span, start),
                             false -> false
                         }
                     },
-                    false -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_cap, digest, req_span, provider_index + 1u64)
+                    false -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_capacity, digest, req_span, provider_index + 1u64)
                 }
             }
         };
@@ -1139,10 +1144,10 @@ public machine verify_outgoing_boundary_evidence_slices(
     }
 
     machine has_import_slot(
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         text_pool: @[u8],
         import_count: u64,
-        req_span: |r|::ByteSpan,
+        req_span: |records|::ByteSpan,
         import_index: u64
     ) -> bool8
         requires import_index <= import_count && import_count <= imports.length
@@ -1160,14 +1165,14 @@ public machine verify_outgoing_boundary_evidence_slices(
     }
 
     machine check_loop(
-        outgoing: @[|r|::OutgoingAuthority],
+        outgoing: @[|records|::OutgoingAuthority],
         outgoing_count: u64,
-        providers: @[|r|::RetainedProvider],
+        providers: @[|records|::RetainedProvider],
         provider_count: u64,
-        imports: @[|r|::ImportSlot],
+        imports: @[|records|::ImportSlot],
         import_count: u64,
-        req_spans: @[|r|::ByteSpan],
-        req_cap: u64,
+        req_spans: @[|records|::ByteSpan],
+        req_capacity: u64,
         text_pool: @[u8],
         outgoing_index: u64
     ) -> u8
@@ -1175,28 +1180,28 @@ public machine verify_outgoing_boundary_evidence_slices(
             && outgoing_count <= outgoing.length
             && provider_count <= providers.length
             && import_count <= imports.length
-            && req_cap <= req_spans.length
+            && req_capacity <= req_spans.length
         terminates by outgoing_count - outgoing_index
     {
         let outcome: u8 = match outgoing_index < outgoing_count {
             false -> VER_OK,
             true -> {
-                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
-                let step_status: u8 = match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind)
-                        || !|r|::span_in_bounds_slice(text_pool.length, row.identity) {
+                let row: |records|::OutgoingAuthority = outgoing[outgoing_index];
+                let step_status: u8 = match !|records|::outgoing_class_tag_valid(row.class_tag) || !|records|::outgoing_evidence_tag_valid(row.evidence_kind)
+                        || !|records|::span_in_bounds_slice(text_pool.length, row.identity) {
                     true -> VER_INVALID_AUTHORITY_EVIDENCE,
                     false ->
-                        match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT {
+                        match row.class_tag == |records|::OUT_BOUNDARY_REQUIREMENT {
                             false -> VER_OK,
                             true ->
-                                match row.evidence_kind == |r|::OUT_EV_PROVIDER_SEALED {
+                                match row.evidence_kind == |records|::OUT_EV_PROVIDER_SEALED {
                                     true ->
                                         match !digest32_is_zero(@row.evidence_digest[..]) && find_sealing_provider(
                                                 providers,
                                                 req_spans,
                                                 text_pool,
                                                 provider_count,
-                                                req_cap,
+                                                req_capacity,
                                                 @row.evidence_digest[..],
                                                 row.identity,
                                                 0u64
@@ -1205,7 +1210,7 @@ public machine verify_outgoing_boundary_evidence_slices(
                                             false -> VER_UNSEALED_PROVIDER
                                         },
                                     false ->
-                                        match row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED {
+                                        match row.evidence_kind == |records|::OUT_EV_MODULE_DERIVED {
                                             true ->
                                                 match has_import_slot(imports, text_pool, import_count, row.identity, 0u64) {
                                                     true -> VER_OK,
@@ -1227,7 +1232,7 @@ public machine verify_outgoing_boundary_evidence_slices(
                             imports,
                             import_count,
                             req_spans,
-                            req_cap,
+                            req_capacity,
                             text_pool,
                             outgoing_index + 1u64
                         )
@@ -1268,16 +1273,16 @@ machine binary_search_u64_sorted(
     let outcome: bool8 = match low < high {
         false -> false,
         true -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            match mid >= low && mid < high && high - (mid + 1u64) < high - low && mid - low < high - low {
+            let midpoint: u64 = low + (high - low) / 2u64;
+            match midpoint >= low && midpoint < high && high - (midpoint + 1u64) < high - low && midpoint - low < high - low {
                 true -> {
-                    let mid_value: u64 = sorted_values[mid];
+                    let mid_value: u64 = sorted_values[midpoint];
                     match mid_value == needle {
                         true -> true,
                         false ->
                             match mid_value < needle {
-                                true -> binary_search_u64_sorted(sorted_values, needle, mid + 1u64, high),
-                                false -> binary_search_u64_sorted(sorted_values, needle, low, mid)
+                                true -> binary_search_u64_sorted(sorted_values, needle, midpoint + 1u64, high),
+                                false -> binary_search_u64_sorted(sorted_values, needle, low, midpoint)
                             }
                     }
                 },
@@ -1345,7 +1350,7 @@ machine opt_package_eq(
 // =========================================================================
 
 machine ver_rows_reqs_strictly_sorted(
-    rows: @[|rp|::RetainedPlanRow],
+    rows: @[|retained_plan|::RetainedPlanRow],
     index: u64,
     count: u64
 ) -> bool8
@@ -1364,27 +1369,27 @@ machine ver_rows_reqs_strictly_sorted(
 }
 
 machine ver_bsearch_row_req_direct(
-    rows: @[|rp|::RetainedPlanRow],
+    rows: @[|retained_plan|::RetainedPlanRow],
     needle: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> bool8
-    requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: bool8 = match lo < hi {
+    let outcome: bool8 = match lower_bound < upper_bound {
         false -> false,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let current: u64 = rows[mid].requirement_id;
+                    let current: u64 = rows[midpoint].requirement_id;
                     match current == needle {
                         true -> true,
                         false ->
                             match current < needle {
-                                true -> ver_bsearch_row_req_direct(rows, needle, mid + 1u64, hi),
-                                false -> ver_bsearch_row_req_direct(rows, needle, lo, mid)
+                                true -> ver_bsearch_row_req_direct(rows, needle, midpoint + 1u64, upper_bound),
+                                false -> ver_bsearch_row_req_direct(rows, needle, lower_bound, midpoint)
                             }
                     }
                 },
@@ -1396,7 +1401,7 @@ machine ver_bsearch_row_req_direct(
 }
 
 machine ver_copy_row_reqs(
-    rows: @[|rp|::RetainedPlanRow],
+    rows: @[|retained_plan|::RetainedPlanRow],
     destination: @mutable [u64],
     index: u64,
     count: u64
@@ -1504,7 +1509,7 @@ machine ver_heapsort_u64(
 }
 
 machine ver_claimed_subset_unbounded(
-    plan_rows: @[|rp|::RetainedPlanRow],
+    plan_rows: @[|retained_plan|::RetainedPlanRow],
     row_count: u64,
     rows_direct: bool8,
     sorted_plan_reqs: @[u64],
@@ -1558,19 +1563,19 @@ machine ver_bsearch_called_sealed_status(
     called_sealed: @[SealedRequirementRow],
     requirement_id: u64,
     expected_digest: @[u8],
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> u8
-    requires expected_digest.length == 32u64 && lo <= hi && hi <= called_sealed.length
-    terminates by hi - lo
+    requires expected_digest.length == 32u64 && lower_bound <= upper_bound && upper_bound <= called_sealed.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u8 = match lo < hi {
+    let outcome: u8 = match lower_bound < upper_bound {
         false -> 0u8,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let row: SealedRequirementRow = called_sealed[mid];
+                    let row: SealedRequirementRow = called_sealed[midpoint];
                     match row.requirement_id == requirement_id {
                         true ->
                             match digest32_eq(@row.plan_digest[..], expected_digest) {
@@ -1579,8 +1584,8 @@ machine ver_bsearch_called_sealed_status(
                             },
                         false ->
                             match row.requirement_id < requirement_id {
-                                true -> ver_bsearch_called_sealed_status(called_sealed, requirement_id, expected_digest, mid + 1u64, hi),
-                                false -> ver_bsearch_called_sealed_status(called_sealed, requirement_id, expected_digest, lo, mid)
+                                true -> ver_bsearch_called_sealed_status(called_sealed, requirement_id, expected_digest, midpoint + 1u64, upper_bound),
+                                false -> ver_bsearch_called_sealed_status(called_sealed, requirement_id, expected_digest, lower_bound, midpoint)
                             }
                     }
                 },
@@ -1592,8 +1597,8 @@ machine ver_bsearch_called_sealed_status(
 }
 
 machine ver_count_matching_checked_exports_summary(
-    plan: @|rp|::ProviderPlanSummary,
-    row: |rp|::RetainedPlanRow,
+    plan: @|retained_plan|::ProviderPlanSummary,
+    row: |retained_plan|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate],
     candidate_index: u64,
     match_count: u64
@@ -1623,8 +1628,8 @@ machine ver_count_matching_checked_exports_summary(
 }
 
 public machine is_checked_export_summary(
-    plan: @|rp|::ProviderPlanSummary,
-    row: |rp|::RetainedPlanRow,
+    plan: @|retained_plan|::ProviderPlanSummary,
+    row: |retained_plan|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate]
 ) -> bool8 {
     let adapter_valid: bool8 = row.has_checked_adapter == 1u64 && row.requirement_id != 0u64 && row.adapter_machine_id != 0u64 && plan.provider_id != 0u64
@@ -1642,8 +1647,8 @@ public machine is_checked_export_summary(
 }
 
 machine ver_verify_claimed_rows_unbounded(
-    plan: @|rp|::ProviderPlanSummary,
-    plan_rows: @[|rp|::RetainedPlanRow],
+    plan: @|retained_plan|::ProviderPlanSummary,
+    plan_rows: @[|retained_plan|::RetainedPlanRow],
     row_count: u64,
     provider_plan_digest: @[u8],
     claimed_requirements: @[u64],
@@ -1658,7 +1663,7 @@ machine ver_verify_claimed_rows_unbounded(
     let outcome: u8 = match row_index < row_count {
         false -> VER_OK,
         true -> {
-            let row: |rp|::RetainedPlanRow = plan_rows[row_index];
+            let row: |retained_plan|::RetainedPlanRow = plan_rows[row_index];
             match !binary_search_u64_sorted(claimed_requirements, row.requirement_id, 0u64, claimed_requirements.length) {
                 true ->
                     ver_verify_claimed_rows_unbounded(
@@ -1716,8 +1721,8 @@ machine ver_verify_claimed_rows_unbounded(
 }
 
 public machine verify_retained_provider_plan_closure_unbounded(
-    plan: @|rp|::ProviderPlanSummary,
-    plan_rows: @[|rp|::RetainedPlanRow],
+    plan: @|retained_plan|::ProviderPlanSummary,
+    plan_rows: @[|retained_plan|::RetainedPlanRow],
     provider_plan_digest: @[u8],
     claimed_requirements: @[u64],
     called_sealed: @[SealedRequirementRow],
@@ -1726,10 +1731,10 @@ public machine verify_retained_provider_plan_closure_unbounded(
 ) -> u8
     requires provider_plan_digest.length == 32u64
 {
-    let outcome: u8 = match plan.status == |rp|::ERR_CAPACITY {
+    let outcome: u8 = match plan.status == |retained_plan|::ERR_CAPACITY {
         true -> VER_CAPACITY_EXCEEDED,
         false ->
-            match plan.status != |rp|::STATUS_OK || plan.row_count > plan_rows.length || digest32_is_zero(provider_plan_digest) || claimed_requirements.length == 0u64 {
+            match plan.status != |retained_plan|::STATUS_OK || plan.row_count > plan_rows.length || digest32_is_zero(provider_plan_digest) || claimed_requirements.length == 0u64 {
                 true -> VER_INCONSISTENT_PROVIDER,
                 false -> {
                     let row_n: u64 = plan.row_count;
@@ -1770,28 +1775,28 @@ public machine verify_retained_provider_plan_closure_unbounded(
 }
 
 public machine verify_retained_provider_plan_input_unbounded(
-    header: |rp|::ProviderPlanHeader,
-    methods: @[|rp|::MethodSchema],
+    header: |retained_plan|::ProviderPlanHeader,
+    methods: @[|retained_plan|::MethodSchema],
     method_count: u64,
-    entry_claims: @[|rp|::EntryClaim],
+    entry_claims: @[|retained_plan|::EntryClaim],
     entry_claim_total: u64,
-    result_claims: @[|rp|::ResultClaim],
+    result_claims: @[|retained_plan|::ResultClaim],
     result_claim_total: u64,
-    memberships: @[|rp|::DomainMembership],
+    memberships: @[|retained_plan|::DomainMembership],
     membership_total: u64,
-    invocations: @[|rp|::SyncInvocation],
+    invocations: @[|retained_plan|::SyncInvocation],
     invocation_total: u64,
-    premises: @[|rp|::ProgressPremise],
+    premises: @[|retained_plan|::ProgressPremise],
     premise_total: u64,
-    calling_apps: @[|rp|::CallingApplication],
+    calling_apps: @[|retained_plan|::CallingApplication],
     calling_app_total: u64,
-    raw_rows: @[|rp|::RawProviderRow],
+    raw_rows: @[|retained_plan|::RawProviderRow],
     row_count: u64,
     provider_plan_digest: @[u8],
     claimed_requirements: @[u64],
     called_sealed: @[SealedRequirementRow],
     checked_exports: @[CheckedExportCandidate],
-    out_rows_scratch: @mutable [|rp|::RetainedPlanRow],
+    out_rows_scratch: @mutable [|retained_plan|::RetainedPlanRow],
     covered_scratch: @mutable [u8],
     req_slots_scratch: @mutable [u64]
 ) -> u8
@@ -1805,7 +1810,7 @@ public machine verify_retained_provider_plan_input_unbounded(
         && row_count <= raw_rows.length
         && provider_plan_digest.length == 32u64
 {
-    let plan: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let plan: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         header,
         methods,
         method_count,

@@ -376,27 +376,31 @@ public machine decode_execution(
     offset: u64
 ) -> DecodeExecution {
     let fallback: ExecutionRecord = ExecutionRecord { tag: 0u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 };
-    let first_value: ReadU8 = read_u8(buffer, offset);
+    let read_u8_result: ReadU8 = read_u8(buffer, offset);
     let outcome: DecodeExecution = match {
-        first_value.code != OK -> DecodeExecution { code: first_value.code, offset: offset, value: fallback },
-        is_unit_execution_tag(first_value.value) ->
+        read_u8_result.code != OK -> DecodeExecution { code: read_u8_result.code, offset: offset, value: fallback },
+        is_unit_execution_tag(read_u8_result.value) ->
             DecodeExecution {
                 code: OK,
-                offset: first_value.offset,
+                offset: read_u8_result.offset,
                 value: ExecutionRecord {
-                    tag: first_value.value,
+                    tag: read_u8_result.value,
                     sub_op: 0u8,
                     id_payload: 0u64,
                     secondary_id: 0u64
                 }
             },
-        first_value.value == TAG_EXEC_HOSTED_PRIMITIVE -> {
-            let second_value: ReadU8 = read_u8(buffer, first_value.offset);
+        read_u8_result.value == TAG_EXEC_HOSTED_PRIMITIVE -> {
+            let sub_operation_read: ReadU8 = read_u8(buffer, read_u8_result.offset);
             match {
-                second_value.code != OK -> DecodeExecution { code: second_value.code, offset: offset, value: fallback },
-                second_value.value != TAG_HOSTED_OP_PROCESS_EXIT -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                sub_operation_read.code != OK -> DecodeExecution {
+                        code: sub_operation_read.code,
+                        offset: offset,
+                        value: fallback
+                    },
+                sub_operation_read.value != TAG_HOSTED_OP_PROCESS_EXIT -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 _ -> {
-                    let r2: ReadU64 = read_u64_le(buffer, second_value.offset);
+                    let r2: ReadU64 = read_u64_le(buffer, sub_operation_read.offset);
                     match {
                         r2.code != OK -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
                         r2.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
@@ -405,8 +409,8 @@ public machine decode_execution(
                                 code: OK,
                                 offset: r2.offset,
                                 value: ExecutionRecord {
-                                    tag: first_value.value,
-                                    sub_op: second_value.value,
+                                    tag: read_u8_result.value,
+                                    sub_op: sub_operation_read.value,
                                     id_payload: r2.value,
                                     secondary_id: 0u64
                                 }
@@ -415,8 +419,8 @@ public machine decode_execution(
                 }
             }
         },
-        first_value.value == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
-            let high_word: ReadU64 = read_u64_le(buffer, first_value.offset);
+        read_u8_result.value == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
+            let high_word: ReadU64 = read_u64_le(buffer, read_u8_result.offset);
             match {
                 high_word.code != OK -> DecodeExecution { code: high_word.code, offset: offset, value: fallback },
                 high_word.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
@@ -430,7 +434,7 @@ public machine decode_execution(
                                 code: OK,
                                 offset: r2.offset,
                                 value: ExecutionRecord {
-                                    tag: first_value.value,
+                                    tag: read_u8_result.value,
                                     sub_op: 0u8,
                                     id_payload: high_word.value,
                                     secondary_id: r2.value
@@ -440,13 +444,13 @@ public machine decode_execution(
                 }
             }
         },
-        first_value.value == TAG_EXEC_OWNED_ACTIVATION || first_value.value == TAG_EXEC_CORE_RESIDENT || first_value.value == TAG_EXEC_CORE_EACH -> {
-            let right_value: ReadU8 = read_u8(buffer, first_value.offset);
+        read_u8_result.value == TAG_EXEC_OWNED_ACTIVATION || read_u8_result.value == TAG_EXEC_CORE_RESIDENT || read_u8_result.value == TAG_EXEC_CORE_EACH -> {
+            let right_value: ReadU8 = read_u8(buffer, read_u8_result.offset);
             match right_value.code == OK {
                 false -> DecodeExecution { code: right_value.code, offset: offset, value: fallback },
                 true -> {
                     let cand: ExecutionRecord = ExecutionRecord {
-                        tag: first_value.value,
+                        tag: read_u8_result.value,
                         sub_op: right_value.value,
                         id_payload: 0u64,
                         secondary_id: 0u64
@@ -541,14 +545,14 @@ public machine encode_origin_root(
             match root.tag == TAG_ORIGIN_ROOT_PARAMETER {
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 true -> {
-                    let first_value: WireCursor = write_u8(buffer, offset, TAG_ORIGIN_ROOT_PARAMETER);
-                    match first_value.code == OK {
-                        false -> first_value,
+                    let after_tag_origin_root_parameter: WireCursor = write_u8(buffer, offset, TAG_ORIGIN_ROOT_PARAMETER);
+                    match after_tag_origin_root_parameter.code == OK {
+                        false -> after_tag_origin_root_parameter,
                         true -> {
-                            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, root.position);
-                            match second_value.code == OK {
-                                false -> second_value,
-                                true -> write_u32_le(buffer, second_value.offset, root.identity)
+                            let after_root_position: WireCursor = write_u32_le(buffer, after_tag_origin_root_parameter.offset, root.position);
+                            match after_root_position.code == OK {
+                                false -> after_root_position,
+                                true -> write_u32_le(buffer, after_root_position.offset, root.identity)
                             }
                         }
                     }
@@ -563,32 +567,32 @@ public machine decode_origin_root(
     offset: u64
 ) -> DecodeOriginRoot {
     let fallback: OriginRootRecord = OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 };
-    let first_value: ReadU8 = read_u8(buffer, offset);
+    let read_u8_result: ReadU8 = read_u8(buffer, offset);
     let outcome: DecodeOriginRoot = match {
-        first_value.code != OK -> DecodeOriginRoot { code: first_value.code, offset: offset, value: fallback },
-        first_value.value == TAG_ORIGIN_ROOT_RESULT ->
+        read_u8_result.code != OK -> DecodeOriginRoot { code: read_u8_result.code, offset: offset, value: fallback },
+        read_u8_result.value == TAG_ORIGIN_ROOT_RESULT ->
             DecodeOriginRoot {
                 code: OK,
-                offset: first_value.offset,
+                offset: read_u8_result.offset,
                 value: OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 }
             },
-        first_value.value != TAG_ORIGIN_ROOT_PARAMETER -> DecodeOriginRoot { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+        read_u8_result.value != TAG_ORIGIN_ROOT_PARAMETER -> DecodeOriginRoot { code: ERR_INVALID_TAG, offset: offset, value: fallback },
         _ -> {
-            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code == OK {
-                false -> DecodeOriginRoot { code: second_value.code, offset: offset, value: fallback },
+            let position_read: ReadU32 = read_u32_le(buffer, read_u8_result.offset);
+            match position_read.code == OK {
+                false -> DecodeOriginRoot { code: position_read.code, offset: offset, value: fallback },
                 true -> {
-                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                    match r2.code == OK {
-                        false -> DecodeOriginRoot { code: r2.code, offset: offset, value: fallback },
+                    let identity_read: ReadU32 = read_u32_le(buffer, position_read.offset);
+                    match identity_read.code == OK {
+                        false -> DecodeOriginRoot { code: identity_read.code, offset: offset, value: fallback },
                         true ->
                             DecodeOriginRoot {
                                 code: OK,
-                                offset: r2.offset,
+                                offset: identity_read.offset,
                                 value: OriginRootRecord {
                                     tag: TAG_ORIGIN_ROOT_PARAMETER,
-                                    position: second_value.value,
-                                    identity: r2.value
+                                    position: position_read.value,
+                                    identity: identity_read.value
                                 }
                             }
                     }

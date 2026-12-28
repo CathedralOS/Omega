@@ -5,7 +5,7 @@ from `source-rust/subsystems/compiler/psi/layouts/geometry/materialization_recor
 Uses flat sorted arrays, proved termination, and single-pass coverage vectors.
 */
 
-use scalar_fragments.omg as sf;
+use scalar_fragments.omg;
 
 public const MR_OK: u8 = 0u8;
 public const MR_ERR_DUPLICATE_NAME: u8 = 1u8;
@@ -517,7 +517,7 @@ machine validate_member_identities_slice_at(
             match key_step.status != MR_OK {
                 true -> key_step,
                 false -> {
-                    let next_keys_len: u64 = key_step.keys_len;
+                    let next_keys_length: u64 = key_step.keys_len;
                     let name_insert_index: u64 = u32_lower_bound(@names[..], 0u64, names_len, member_entry.name_id);
                     let name_exists: bool8 = match name_insert_index < names_len {
                         true -> names[name_insert_index] == member_entry.name_id,
@@ -528,10 +528,14 @@ machine validate_member_identities_slice_at(
                             match name_insert_index < name_keys.length && !mr_key_eq(name_keys[name_insert_index], key) {
                                 true -> MemberIdentityCounts {
                                         status: MR_ERR_REFRAGMENTED_NAME,
-                                        keys_len: next_keys_len,
+                                        keys_len: next_keys_length,
                                         names_len: names_len
                                     },
-                                false -> MemberIdentityCounts { status: MR_OK, keys_len: next_keys_len, names_len: names_len }
+                                false -> MemberIdentityCounts {
+                                        status: MR_OK,
+                                        keys_len: next_keys_length,
+                                        names_len: names_len
+                                    }
                             }
                         },
                         false -> {
@@ -542,13 +546,13 @@ machine validate_member_identities_slice_at(
                                     name_keys[name_insert_index] = key;
                                     MemberIdentityCounts {
                                         status: MR_OK,
-                                        keys_len: next_keys_len,
+                                        keys_len: next_keys_length,
                                         names_len: names_len + 1u64
                                     }
                                 },
                                 false -> MemberIdentityCounts {
                                         status: MR_ERR_OVERFLOW,
-                                        keys_len: next_keys_len,
+                                        keys_len: next_keys_length,
                                         names_len: names_len
                                     }
                             }
@@ -564,7 +568,7 @@ machine validate_member_identities_slice_at(
                                 names,
                                 name_keys,
                                 entry_index + 1u64,
-                                next_keys_len,
+                                next_keys_length,
                                 name_step.names_len
                             )
                     }
@@ -594,7 +598,7 @@ public machine mr_low_mask(
     requires width <= 64u16
     reaches none
 {
-    |sf|::low_mask(width)
+    |scalar_fragments|::low_mask(width)
 }
 
 public machine mr_validate_scalar_value(
@@ -603,7 +607,7 @@ public machine mr_validate_scalar_value(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match |sf|::validate_scalar_value(width_bits, value) {
+    let outcome: u8 = match |scalar_fragments|::validate_scalar_value(width_bits, value) {
         0u8 -> MR_OK,
         1u8 -> MR_ERR_INVALID_WIDTH,
         _ -> MR_ERR_VALUE_OUT_OF_RANGE
@@ -618,7 +622,11 @@ public machine mr_validate_repeated_aggregate(
 ) -> AggregateExtentResult
     reaches none
 {
-    let checked: |sf|::RepeatedSchemaResult = |sf|::validate_repeated_aggregate_schema(element_byte_size, element_align, element_count);
+    let checked: |scalar_fragments|::RepeatedSchemaResult = |scalar_fragments|::validate_repeated_aggregate_schema(
+        element_byte_size,
+        element_align,
+        element_count
+    );
     let status: u8 = match checked.error {
         0u8 -> MR_OK,
         3u8 -> MR_ERR_ZERO_EXTENT,
@@ -640,11 +648,11 @@ public machine mr_materializer_scalar_window(
 ) -> ScalarWindowResult
     reaches none
 {
-    let placement: |sf|::LayoutPlacementReport = match placement_kind == MR_PLACE_AT {
-        true -> |sf|::placement_at(container_byte_offset),
-        false -> |sf|::placement_bits(container_byte_offset, container_width, destination_lsb, source_lsb, width)
+    let placement: |scalar_fragments|::LayoutPlacementReport = match placement_kind == MR_PLACE_AT {
+        true -> |scalar_fragments|::placement_at(container_byte_offset),
+        false -> |scalar_fragments|::placement_bits(container_byte_offset, container_width, destination_lsb, source_lsb, width)
     };
-    let checked: |sf|::ScalarWindowResult = |sf|::materializer_scalar_window(placement, access_width_bits);
+    let checked: |scalar_fragments|::ScalarWindowResult = |scalar_fragments|::materializer_scalar_window(placement, access_width_bits);
     let status: u8 = match checked.error {
         0u8 -> MR_OK,
         6u8 -> MR_ERR_INVALID_CONTAINER,
@@ -663,7 +671,7 @@ public machine mr_materializer_scalar_window(
 }
 
 public machine mr_validate_fragment(
-    materialization_len: u64,
+    materialization_length: u64,
     container_byte_offset: u64,
     container_width_bits: u16,
     destination_lsb: u16,
@@ -672,7 +680,14 @@ public machine mr_validate_fragment(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match |sf|::validate_fragment(materialization_len, container_byte_offset, container_width_bits, destination_lsb, source_lsb, width) {
+    let outcome: u8 = match |scalar_fragments|::validate_fragment(
+            materialization_length,
+            container_byte_offset,
+            container_width_bits,
+            destination_lsb,
+            source_lsb,
+            width
+        ) {
         0u8 -> MR_OK,
         11u8 -> MR_ERR_INVALID_CONTAINER,
         12u8 ->
@@ -738,21 +753,21 @@ machine planned_is_non_decreasing_slice(
 
 machine planned_sift_down_slice(
     rows: @mutable [PlannedEntryRow],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
     reaches none
-    requires heap_len <= rows.length
-    requires heap_len <= 4294967296u64
-    requires root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= rows.length
+    requires heap_length <= 4294967296u64
+    requires root < heap_length
+    terminates by heap_length - root
 {
     let left: u64 = root + root + 1u64;
-    match left < heap_len {
+    match left < heap_length {
         false -> {},
         true -> {
             let right: u64 = left + 1u64;
-            let largest: u64 = match right < heap_len {
+            let largest: u64 = match right < heap_length {
                 true ->
                     match planned_row_less_than(rows[left], rows[right]) {
                         true -> right,
@@ -760,12 +775,12 @@ machine planned_sift_down_slice(
                     },
                 false -> left
             };
-            match largest < heap_len && heap_len - largest < heap_len - root && planned_row_less_than(rows[root], rows[largest]) {
+            match largest < heap_length && heap_length - largest < heap_length - root && planned_row_less_than(rows[root], rows[largest]) {
                 true -> {
                     let temporary: PlannedEntryRow = rows[root];
                     rows[root] = rows[largest];
                     rows[largest] = temporary;
-                    planned_sift_down_slice(rows, heap_len, largest)
+                    planned_sift_down_slice(rows, heap_length, largest)
                 },
                 false -> {}
             }
@@ -775,20 +790,20 @@ machine planned_sift_down_slice(
 
 machine planned_build_heap_slice(
     rows: @mutable [PlannedEntryRow],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
     reaches none
-    requires heap_len <= rows.length
-    requires heap_len <= 4294967296u64
-    requires next_root <= heap_len
+    requires heap_length <= rows.length
+    requires heap_length <= 4294967296u64
+    requires next_root <= heap_length
     terminates by next_root
 {
     match next_root > 0u64 {
         true -> {
             let root: u64 = next_root - 1u64;
-            planned_sift_down_slice(rows, heap_len, root);
-            planned_build_heap_slice(rows, heap_len, root)
+            planned_sift_down_slice(rows, heap_length, root);
+            planned_build_heap_slice(rows, heap_length, root)
         },
         false -> {}
     };
@@ -796,16 +811,16 @@ machine planned_build_heap_slice(
 
 machine planned_extract_heap_slice(
     rows: @mutable [PlannedEntryRow],
-    end_len: u64
+    end_length: u64
 )
     reaches none
-    requires end_len <= rows.length
-    requires end_len <= 4294967296u64
-    terminates by end_len
+    requires end_length <= rows.length
+    requires end_length <= 4294967296u64
+    terminates by end_length
 {
-    match end_len > 1u64 {
+    match end_length > 1u64 {
         true -> {
-            let last: u64 = end_len - 1u64;
+            let last: u64 = end_length - 1u64;
             let temporary: PlannedEntryRow = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = temporary;

@@ -746,12 +746,12 @@ fn batched_insert_many_fresh_eq_shared_and_root_rows_nth_fast_paths() {
 
     // RootRowsIter O(1) nth / nth_back and slice starts_with_shared fast paths.
     let view = rows.span_or_empty(second);
-    let mut iter = view.iter();
-    assert_eq!(iter.nth(100), Some(&110));
-    assert_eq!(iter.nth_back(50), Some(&249));
-    assert_eq!(iter.len(), 138);
-    assert_eq!(iter.nth(200), None);
-    assert_eq!(iter.next(), None);
+    let mut iterator = view.iter();
+    assert_eq!(iterator.nth(100), Some(&110));
+    assert_eq!(iterator.nth_back(50), Some(&249));
+    assert_eq!(iterator.len(), 138);
+    assert_eq!(iterator.nth(200), None);
+    assert_eq!(iterator.next(), None);
 
     let slice = [10u32, 20, 30, 40];
     let slice_view = RootRows::from_slice(&slice);

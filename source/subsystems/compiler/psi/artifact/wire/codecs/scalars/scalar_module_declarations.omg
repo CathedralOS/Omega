@@ -81,18 +81,18 @@ machine checked_row(
         false -> false,
         true -> {
             let start: u64 = cursor_position.offset;
-            let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
-            $parameter_shortage = decl.status == |declaration|::CALLABLE_ERR_COLLECTION_TOO_LONG;
-            let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
+            let machine_declaration_decoding: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
+            $parameter_shortage = machine_declaration_decoding.status == |declaration|::CALLABLE_ERR_COLLECTION_TOO_LONG;
+            let header: @|declaration|::CheckedMachineDeclaration = @machine_declaration_decoding.declaration;
             match {
-                decl.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
+                machine_declaration_decoding.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
                 !known(header.machine, identities.length) || !known(header.state, identities.length) || !known(header.semantic_declaration, identities.length) || !known(header.callable, identities.length) || !known(header.result_type, identities.length) ->
                     false,
                 header.parameter_count > parameters.length || !known_parameters(parameters, identities.length, header.parameter_count, 0) -> false,
                 _ -> {
-                    cursor_position.offset = decl.next_offset;
+                    cursor_position.offset = machine_declaration_decoding.next_offset;
                     row.start = start;
-                    row.end = decl.next_offset;
+                    row.end = machine_declaration_decoding.next_offset;
                     row.callable = header.callable;
                     row.result_type = header.result_type;
                     row.parameter_count = header.parameter_count;
@@ -115,15 +115,15 @@ machine known_parameters(
     indices: @[u32],
     count: u64,
     used: u64,
-    param_index: u64
+    parameter_index: u64
 ) -> bool8
-    requires param_index <= used
-    terminates by used - param_index
+    requires parameter_index <= used
+    terminates by used - parameter_index
 {
     let outcome: bool8 = match {
-        param_index == used -> true,
-        param_index >= indices.length || !known(indices[param_index], count) -> false,
-        _ -> known_parameters(indices, count, used, param_index + 1)
+        parameter_index == used -> true,
+        parameter_index >= indices.length || !known(indices[parameter_index], count) -> false,
+        _ -> known_parameters(indices, count, used, parameter_index + 1)
     };
     outcome
 }
@@ -387,20 +387,20 @@ machine nonzero(
 public machine fixed_unsigned_widths(
     bytes: @[u8],
     count: u64,
-    out: @mutable [u16]
+    output: @mutable [u16]
 ) -> bool8 {
-    fixed_unsigned_widths_at(bytes, 4, count, out)
+    fixed_unsigned_widths_at(bytes, 4, count, output)
 }
 
 public machine fixed_unsigned_widths_at(
     bytes: @[u8],
     identity_start: u64,
     count: u64,
-    out: @mutable [u16]
+    output: @mutable [u16]
 ) -> bool8 {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
-    transition count <= out.length {
-        true -> widths(bytes, @mutable rr, count, out, 0),
+    transition count <= output.length {
+        true -> widths(bytes, @mutable rr, count, output, 0),
         _ -> false
     }
 }
@@ -409,9 +409,9 @@ public machine fixed_unsigned_widths_at(
 public machine scalar_types(
     bytes: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    out: @mutable [|body|::ScalarType]
+    output: @mutable [|body|::ScalarType]
 ) -> bool8 {
-    identities.length <= out.length && resolved_types(bytes, identities, out, 0)
+    identities.length <= output.length && resolved_types(bytes, identities, output, 0)
 }
 
 // The ordered prefix has already checked UTF-8 and uniqueness. Resolve
@@ -518,10 +518,10 @@ machine read_scalar_identity(
 machine resolved_types(
     bytes: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    out: @mutable [|body|::ScalarType],
+    output: @mutable [|body|::ScalarType],
     index: u64
 ) -> bool8
-    requires index <= identities.length && identities.length <= out.length
+    requires index <= identities.length && identities.length <= output.length
     terminates by identities.length - index
 {
     let outcome: bool8 = match index == identities.length {
@@ -531,8 +531,8 @@ machine resolved_types(
             match {
                 span.start > span.end || span.end > bytes.length -> false,
                 _ -> {
-                    out[index] = scalar_identity(@bytes[span.start..span.end]);
-                    resolved_types(bytes, identities, out, index + 1)
+                    output[index] = scalar_identity(@bytes[span.start..span.end]);
+                    resolved_types(bytes, identities, output, index + 1)
                 }
             }
         }
@@ -544,7 +544,7 @@ machine widths(
     bytes: @[u8],
     rr: @mutable |record|::WireReader,
     count: u64,
-    out: @mutable [u16],
+    output: @mutable [u16],
     identity_index: u64
 ) -> bool8
     requires identity_index <= count
@@ -552,16 +552,16 @@ machine widths(
 {
     let outcome: bool8 = match {
         identity_index == count -> true,
-        identity_index >= out.length -> false,
+        identity_index >= output.length -> false,
         _ -> {
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
             match row.ok {
                 true -> {
-                    out[identity_index] = match row.scalar_type.signed {
+                    output[identity_index] = match row.scalar_type.signed {
                         true -> 0,
                         _ -> row.scalar_type.width
                     };
-                    widths(bytes, rr, count, out, identity_index + 1)
+                    widths(bytes, rr, count, output, identity_index + 1)
                 },
                 _ -> false
             }
@@ -1062,15 +1062,15 @@ machine visit_slices(
         let outcome: bool8 = match bytes.length == 0 || formation_total == 0 || places_end == 0 {
             true -> true,
             false -> {
-                mutable cur: |cursor|::Cursor = |cursor|::Cursor { offset: places_end };
-                let claims: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cur);
+                mutable current_cursor: |cursor|::Cursor = |cursor|::Cursor { offset: places_end };
+                let claims: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable current_cursor);
                 match !claims.ok || claims.value != 0u32 {
                     true -> true,
                     false -> {
-                        let form_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cur);
+                        let form_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable current_cursor);
                         match !form_count.ok || (form_count.value as u64) != formation_total {
                             true -> false,
-                            false -> walk_formations(bytes, cur.offset, queue, seen, selected_count, count, formation_total)
+                            false -> walk_formations(bytes, current_cursor.offset, queue, seen, selected_count, count, formation_total)
                         }
                     }
                 }

@@ -558,13 +558,13 @@ pub fn packed_integer_unary_array_type<'types>(
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
 
-fn is_plain_packed_type(ty: &StructuralTypeDeclaration) -> bool {
-    ty.is_copyable()
-        && !ty.owns_linear_claim
-        && ty.scalar_restriction.is_none()
-        && ty.requires.is_empty()
-        && ty.quotient_carrier.is_none()
-        && ty.nominal_cleanup.is_none()
+fn is_plain_packed_type(value_type: &StructuralTypeDeclaration) -> bool {
+    value_type.is_copyable()
+        && !value_type.owns_linear_claim
+        && value_type.scalar_restriction.is_none()
+        && value_type.requires.is_empty()
+        && value_type.quotient_carrier.is_none()
+        && value_type.nominal_cleanup.is_none()
 }
 
 /// Packed arithmetic constructs every bit in an unrestricted, one-dimensional array.

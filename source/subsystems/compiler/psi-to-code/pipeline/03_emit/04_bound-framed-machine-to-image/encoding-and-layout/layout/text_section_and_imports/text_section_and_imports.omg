@@ -156,25 +156,25 @@ machine dedup_and_assign_symbols_loop(
     items: @mutable [NormalizedImportDecl],
     function_count: u64,
     count: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires count <= items.length && read_idx <= count && write_idx <= read_idx && function_count <= 0xffffffffu64 && count <= 0xffffffffu64
-    terminates by count - read_idx
+    requires count <= items.length && read_index <= count && write_index <= read_index && function_count <= 0xffffffffu64 && count <= 0xffffffffu64
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx >= count {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= count {
+        true -> write_index,
         false -> {
-            let current: NormalizedImportDecl = items[read_idx];
-            match write_idx > 0u64 && key_eq(items[write_idx - 1u64], current) {
-                true -> dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx),
+            let current: NormalizedImportDecl = items[read_index];
+            match write_index > 0u64 && key_eq(items[write_index - 1u64], current) {
+                true -> dedup_and_assign_symbols_loop(items, function_count, count, read_index + 1u64, write_index),
                 false -> {
-                    items[write_idx] = NormalizedImportDecl {
-                        symbol: function_count + write_idx + 1u64,
+                    items[write_index] = NormalizedImportDecl {
+                        symbol: function_count + write_index + 1u64,
                         boundary: current.boundary,
                         ordinal: current.ordinal
                     };
-                    dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx + 1u64)
+                    dedup_and_assign_symbols_loop(items, function_count, count, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -186,10 +186,10 @@ machine find_import_symbol_bsearch(
     imports: @[NormalizedImportDecl],
     boundary: u64,
     ordinal: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= imports.length && span <= imports.length - lo
+    requires lower_bound <= imports.length && span <= imports.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
@@ -197,17 +197,17 @@ machine find_import_symbol_bsearch(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < imports.length - lo {
+            match half <= span_m1 && half < imports.length - lower_bound {
                 false -> 0u64,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let decl: NormalizedImportDecl = imports[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let decl: NormalizedImportDecl = imports[midpoint];
                     match decl.boundary == boundary && decl.ordinal == ordinal {
                         true -> decl.symbol,
                         false ->
                             match decl.boundary < boundary || (decl.boundary == boundary && decl.ordinal < ordinal) {
-                                true -> find_import_symbol_bsearch(imports, boundary, ordinal, mid + 1u64, span_m1 - half),
-                                false -> find_import_symbol_bsearch(imports, boundary, ordinal, lo, half)
+                                true -> find_import_symbol_bsearch(imports, boundary, ordinal, midpoint + 1u64, span_m1 - half),
+                                false -> find_import_symbol_bsearch(imports, boundary, ordinal, lower_bound, half)
                             }
                     }
                 }
@@ -276,12 +276,12 @@ machine validate_and_count_foreign_fields(
 
 machine collect_import_keys_loop(
     fields: @[ForeignFieldRow],
-    out_imports: @mutable [NormalizedImportDecl],
+    output_imports: @mutable [NormalizedImportDecl],
     index: u64,
     imp_count: u64,
     fixed_count: u64
 ) -> PartitionCounts
-    requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
+    requires index <= fields.length && imp_count <= output_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
     terminates by fields.length - index
 {
     let outcome: PartitionCounts = match index >= fields.length {
@@ -294,16 +294,16 @@ machine collect_import_keys_loop(
             let row: ForeignFieldRow = fields[index];
             match row.state == STATE_IMPORT {
                 true ->
-                    match imp_count < out_imports.length {
+                    match imp_count < output_imports.length {
                         false -> PartitionCounts { ok: false, import_fields: 0u64, fixed_activations: 0u64 },
                         true -> {
-                            out_imports[imp_count] = NormalizedImportDecl { symbol: 0u64, boundary: row.boundary, ordinal: row.ordinal };
-                            collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count + 1u64, fixed_count)
+                            output_imports[imp_count] = NormalizedImportDecl { symbol: 0u64, boundary: row.boundary, ordinal: row.ordinal };
+                            collect_import_keys_loop(fields, output_imports, index + 1u64, imp_count + 1u64, fixed_count)
                         }
                     },
                 false ->
                     match row.state == STATE_FIXED_ACTIVATION {
-                        true -> collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count, fixed_count + 1u64),
+                        true -> collect_import_keys_loop(fields, output_imports, index + 1u64, imp_count, fixed_count + 1u64),
                         false -> PartitionCounts { ok: false, import_fields: 0u64, fixed_activations: 0u64 }
                     }
             }
@@ -316,11 +316,11 @@ machine bind_import_fields_loop(
     fields: @[ForeignFieldRow],
     imports: @[NormalizedImportDecl],
     import_count: u64,
-    out_bindings: @mutable [BoundImportField],
+    output_bindings: @mutable [BoundImportField],
     index: u64,
     written: u64
 ) -> BuildImportsResult
-    requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 1073741824u64
+    requires index <= fields.length && import_count <= imports.length && written <= output_bindings.length && fields.length <= 1073741824u64
     terminates by fields.length - index
 {
     let outcome: BuildImportsResult = match index >= fields.length {
@@ -333,9 +333,9 @@ machine bind_import_fields_loop(
         false -> {
             let row: ForeignFieldRow = fields[index];
             match row.state == STATE_IMPORT {
-                false -> bind_import_fields_loop(fields, imports, import_count, out_bindings, index + 1u64, written),
+                false -> bind_import_fields_loop(fields, imports, import_count, output_bindings, index + 1u64, written),
                 true ->
-                    match written < out_bindings.length {
+                    match written < output_bindings.length {
                         false -> BuildImportsResult {
                                 ok: false,
                                 import_count: 0u64,
@@ -343,8 +343,8 @@ machine bind_import_fields_loop(
                                 fixed_activation_count: 0u64
                             },
                         true -> {
-                            let sym: u64 = find_import_symbol(imports, import_count, row.boundary, row.ordinal);
-                            match sym == 0u64 {
+                            let symbol: u64 = find_import_symbol(imports, import_count, row.boundary, row.ordinal);
+                            match symbol == 0u64 {
                                 true -> BuildImportsResult {
                                         ok: false,
                                         import_count: 0u64,
@@ -352,8 +352,8 @@ machine bind_import_fields_loop(
                                         fixed_activation_count: 0u64
                                     },
                                 false -> {
-                                    out_bindings[written] = BoundImportField { symbol: sym, field_index: index };
-                                    bind_import_fields_loop(fields, imports, import_count, out_bindings, index + 1u64, written + 1u64)
+                                    output_bindings[written] = BoundImportField { symbol: symbol, field_index: index };
+                                    bind_import_fields_loop(fields, imports, import_count, output_bindings, index + 1u64, written + 1u64)
                                 }
                             }
                         }
@@ -473,8 +473,8 @@ machine validate_imports_canonical_loop(
         true -> true,
         false -> {
             let current: NormalizedImportDecl = imports[index];
-            let expected_sym: u64 = function_count + index + 1u64;
-            match current.symbol == expected_sym {
+            let expected_symbol: u64 = function_count + index + 1u64;
+            match current.symbol == expected_symbol {
                 false -> false,
                 true -> {
                     let order_ok: bool8 = match index == 0u64 {
@@ -516,14 +516,14 @@ machine validate_bound_fields_loop(
     bindings: @[BoundImportField],
     expected_fixed_activation_count: u64,
     seen_overflow: @mutable [bool8],
-    field_idx: u64,
-    bound_idx: u64,
+    field_index: u64,
+    bound_index: u64,
     fixed_seen: u64,
     used_inline: u64,
     used_count: u64
 ) -> bool8
-    requires field_idx <= fields.length
-        && bound_idx <= bindings.length
+    requires field_index <= fields.length
+        && bound_index <= bindings.length
         && fixed_seen <= fields.length
         && used_count <= imports.length
         && function_count <= 0xffffffffu64
@@ -531,33 +531,33 @@ machine validate_bound_fields_loop(
         && imports.length <= 1073741824u64
         && bindings.length <= 1073741824u64
         && (imports.length <= 64u64 || imports.length <= seen_overflow.length)
-    terminates by fields.length - field_idx
+    terminates by fields.length - field_index
 {
-    let outcome: bool8 = match field_idx >= fields.length {
-        true -> bound_idx == bindings.length && fixed_seen == expected_fixed_activation_count && used_count == imports.length,
+    let outcome: bool8 = match field_index >= fields.length {
+        true -> bound_index == bindings.length && fixed_seen == expected_fixed_activation_count && used_count == imports.length,
         false -> {
-            let row: ForeignFieldRow = fields[field_idx];
+            let row: ForeignFieldRow = fields[field_index];
             match row.state == STATE_IMPORT {
                 true ->
-                    match bound_idx < bindings.length {
+                    match bound_index < bindings.length {
                         false -> false,
                         true -> {
-                            let binding: BoundImportField = bindings[bound_idx];
+                            let binding: BoundImportField = bindings[bound_index];
                             let import_base: u64 = function_count + 1u64;
-                            match binding.field_index == field_idx && binding.symbol >= import_base {
+                            match binding.field_index == field_index && binding.symbol >= import_base {
                                 false -> false,
                                 true -> {
-                                    let imp_idx: u64 = binding.symbol - import_base;
-                                    match imp_idx < imports.length {
+                                    let imp_index: u64 = binding.symbol - import_base;
+                                    match imp_index < imports.length {
                                         false -> false,
                                         true -> {
-                                            let imp: NormalizedImportDecl = imports[imp_idx];
+                                            let imp: NormalizedImportDecl = imports[imp_index];
                                             match imp.boundary == row.boundary && imp.ordinal == row.ordinal {
                                                 false -> false,
                                                 true ->
                                                     match imports.length <= 64u64 {
                                                         true -> {
-                                                            let bit: u64 = 1u64 << (imp_idx & 63u64);
+                                                            let bit: u64 = 1u64 << (imp_index & 63u64);
                                                             match (used_inline & bit) == 0u64 {
                                                                 true ->
                                                                     match used_count < imports.length {
@@ -570,8 +570,8 @@ machine validate_bound_fields_loop(
                                                                                 bindings,
                                                                                 expected_fixed_activation_count,
                                                                                 seen_overflow,
-                                                                                field_idx + 1u64,
-                                                                                bound_idx + 1u64,
+                                                                                field_index + 1u64,
+                                                                                bound_index + 1u64,
                                                                                 fixed_seen,
                                                                                 used_inline | bit,
                                                                                 used_count + 1u64
@@ -585,8 +585,8 @@ machine validate_bound_fields_loop(
                                                                         bindings,
                                                                         expected_fixed_activation_count,
                                                                         seen_overflow,
-                                                                        field_idx + 1u64,
-                                                                        bound_idx + 1u64,
+                                                                        field_index + 1u64,
+                                                                        bound_index + 1u64,
                                                                         fixed_seen,
                                                                         used_inline,
                                                                         used_count
@@ -594,12 +594,12 @@ machine validate_bound_fields_loop(
                                                             }
                                                         },
                                                         false ->
-                                                            match seen_overflow[imp_idx] {
+                                                            match seen_overflow[imp_index] {
                                                                 false ->
                                                                     match used_count < imports.length {
                                                                         false -> false,
                                                                         true -> {
-                                                                            seen_overflow[imp_idx] = true;
+                                                                            seen_overflow[imp_index] = true;
                                                                             validate_bound_fields_loop(
                                                                                 function_count,
                                                                                 fields,
@@ -607,8 +607,8 @@ machine validate_bound_fields_loop(
                                                                                 bindings,
                                                                                 expected_fixed_activation_count,
                                                                                 seen_overflow,
-                                                                                field_idx + 1u64,
-                                                                                bound_idx + 1u64,
+                                                                                field_index + 1u64,
+                                                                                bound_index + 1u64,
                                                                                 fixed_seen,
                                                                                 used_inline,
                                                                                 used_count + 1u64
@@ -623,8 +623,8 @@ machine validate_bound_fields_loop(
                                                                         bindings,
                                                                         expected_fixed_activation_count,
                                                                         seen_overflow,
-                                                                        field_idx + 1u64,
-                                                                        bound_idx + 1u64,
+                                                                        field_index + 1u64,
+                                                                        bound_index + 1u64,
                                                                         fixed_seen,
                                                                         used_inline,
                                                                         used_count
@@ -649,8 +649,8 @@ machine validate_bound_fields_loop(
                                 bindings,
                                 expected_fixed_activation_count,
                                 seen_overflow,
-                                field_idx + 1u64,
-                                bound_idx,
+                                field_index + 1u64,
+                                bound_index,
                                 fixed_seen + 1u64,
                                 used_inline,
                                 used_count
@@ -721,16 +721,16 @@ public machine validate_bound_imports_inline(
 }
 
 machine write_u32_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     value: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64
+    requires output_bytes.length >= 4u64 && offset <= output_bytes.length - 4u64
 {
-    out[offset] = (value & 0xffu32) as u8;
-    out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
-    out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
-    out[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+    output_bytes[offset] = (value & 0xffu32) as u8;
+    output_bytes[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    output_bytes[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    output_bytes[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
 }
 
 public machine encode_import_stub_bytes(

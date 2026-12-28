@@ -9,7 +9,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         path: @[u8] in |paths|::Path,
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_open(path, flags)
     }
 
@@ -18,7 +19,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         flags: i32,
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_open_create(path, flags, mode)
     }
 
@@ -26,79 +28,87 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         path: @[u8] in |paths|::Path,
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_create(path, mode)
     }
 
     machine read(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         count: u64
     ) -> i64
-        reaches |authority|::FilesystemContentRead {
-        |operations|::macos_arm64_posix_read(fd, buffer, count)
+        reaches |authority|::FilesystemContentRead
+    {
+        |operations|::macos_arm64_posix_read(file_descriptor, buffer, count)
     }
 
     machine write(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8]
     ) -> i64
-        reaches |authority|::FilesystemContentWrite {
-        |operations|::macos_arm64_posix_write(fd, bytes)
+        reaches |authority|::FilesystemContentWrite
+    {
+        |operations|::macos_arm64_posix_write(file_descriptor, bytes)
     }
 
     machine read_at(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         count: u64,
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentRead {
-        |operations|::macos_arm64_posix_read_at(fd, buffer, count, offset)
+        reaches |authority|::FilesystemContentRead
+    {
+        |operations|::macos_arm64_posix_read_at(file_descriptor, buffer, count, offset)
     }
 
     machine write_at(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentWrite {
-        |operations|::macos_arm64_posix_write_at(fd, bytes, offset)
+        reaches |authority|::FilesystemContentWrite
+    {
+        |operations|::macos_arm64_posix_write_at(file_descriptor, bytes, offset)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32 {
-        |operations|::macos_arm64_posix_close(fd)
+        |operations|::macos_arm64_posix_close(file_descriptor)
     }
 
     machine remove(
         path: @[u8] in |paths|::Path
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_remove(path)
     }
 
     machine seek(
-        fd: i32,
+        file_descriptor: i32,
         offset: i64,
         whence: i32
     ) -> i64 {
-        |operations|::macos_arm64_posix_seek(fd, offset, whence)
+        |operations|::macos_arm64_posix_seek(file_descriptor, offset, whence)
     }
 
     machine create_dir(
         path: @[u8] in |paths|::Path,
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_create_dir(path, mode)
     }
 
     machine remove_dir(
         path: @[u8] in |paths|::Path
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_remove_dir(path)
     }
 
@@ -106,7 +116,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         name: @[u8],
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_create_dir_name(name, mode)
     }
 
@@ -115,7 +126,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         name: @[u8],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_open_at(dirfd, name, flags)
     }
 
@@ -124,7 +136,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         name: @[u8],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_unlink_at(dirfd, name, flags)
     }
 
@@ -132,23 +145,26 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         path: @[u8] in |paths|::Path,
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |operations|::macos_arm64_posix_set_permissions(path, mode)
     }
 
     machine set_file_permissions(
-        fd: i32,
+        file_descriptor: i32,
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_set_file_permissions(fd, mode)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_set_file_permissions(file_descriptor, mode)
     }
 
     machine rename(
         from: @[u8] in |paths|::Path,
         to: @[u8] in |paths|::Path
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_rename(from, to)
     }
 
@@ -156,7 +172,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         original: @[u8] in |paths|::Path,
         link: @[u8] in |paths|::Path
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_hard_link(original, link)
     }
 
@@ -164,7 +181,8 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         target: @[u8] in |paths|::Path,
         link: @[u8] in |paths|::Path
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_symlink(target, link)
     }
 
@@ -173,31 +191,35 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         buffer: @mutable [u8],
         count: u64
     ) -> i64
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |operations|::macos_arm64_posix_read_link(path, buffer, count)
     }
 
     machine read_dir(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         count: u64,
         position: @mutable i64
     ) -> i64
-        reaches |authority|::DirectoryEnumeration {
-        |operations|::macos_arm64_posix_read_dir(fd, buffer, count, position)
+        reaches |authority|::DirectoryEnumeration
+    {
+        |operations|::macos_arm64_posix_read_dir(file_descriptor, buffer, count, position)
     }
 
     machine remove_name(
         path: @[u8]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_remove_name(path)
     }
 
     machine remove_dir_name(
         path: @[u8]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |operations|::macos_arm64_posix_remove_dir_name(path)
     }
 
@@ -205,23 +227,26 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         path: @[u8] in |paths|::Path,
         buffer: @mutable [u8; 144]
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |operations|::macos_arm64_posix_read_metadata(path, buffer)
     }
 
     machine read_file_metadata(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8; 144]
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
-        |operations|::macos_arm64_posix_read_file_metadata(fd, buffer)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |operations|::macos_arm64_posix_read_file_metadata(file_descriptor, buffer)
     }
 
     machine read_symlink_metadata(
         path: @[u8] in |paths|::Path,
         buffer: @mutable [u8; 144]
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |operations|::macos_arm64_posix_read_symlink_metadata(path, buffer)
     }
 
@@ -231,75 +256,81 @@ public MacosArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
         buffer: @mutable [u8; 144],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |operations|::macos_arm64_posix_read_metadata_at(directory_descriptor, name, buffer, flags)
     }
 
     machine set_len(
-        fd: i32,
+        file_descriptor: i32,
         length: i64
     ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_set_len(fd, length)
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_set_len(file_descriptor, length)
     }
 
     machine set_file_times(
-        fd: i32,
+        file_descriptor: i32,
         times: @[u8; 32]
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_set_file_times(fd, times)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_set_file_times(file_descriptor, times)
     }
 
     machine sync(
-        fd: i32
+        file_descriptor: i32
     ) -> i32 {
-        |operations|::macos_arm64_posix_sync(fd)
+        |operations|::macos_arm64_posix_sync(file_descriptor)
     }
 
     machine sync_data(
-        fd: i32
+        file_descriptor: i32
     ) -> i32 {
-        |operations|::macos_arm64_posix_sync_data(fd)
+        |operations|::macos_arm64_posix_sync_data(file_descriptor)
     }
 
     machine duplicate(
-        fd: i32
+        file_descriptor: i32
     ) -> i32 {
-        |operations|::macos_arm64_posix_duplicate(fd)
+        |operations|::macos_arm64_posix_duplicate(file_descriptor)
     }
 
     machine lock_file(
-        fd: i32,
+        file_descriptor: i32,
         operation: i32
     ) -> i32 {
-        |operations|::macos_arm64_posix_lock_file(fd, operation)
+        |operations|::macos_arm64_posix_lock_file(file_descriptor, operation)
     }
 
     machine change_owner(
         path: @[u8] in |paths|::Path,
-        uid: i32,
-        gid: i32
+        user_id: i32,
+        group_id: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_change_owner(path, uid, gid)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_change_owner(path, user_id, group_id)
     }
 
     machine change_owner_no_follow(
         path: @[u8] in |paths|::Path,
-        uid: i32,
-        gid: i32
+        user_id: i32,
+        group_id: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_change_owner_no_follow(path, uid, gid)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_change_owner_no_follow(path, user_id, group_id)
     }
 
     machine change_file_owner(
-        fd: i32,
-        uid: i32,
-        gid: i32
+        file_descriptor: i32,
+        user_id: i32,
+        group_id: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |operations|::macos_arm64_posix_change_file_owner(fd, uid, gid)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |operations|::macos_arm64_posix_change_file_owner(file_descriptor, user_id, group_id)
     }
 }

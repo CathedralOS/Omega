@@ -5,14 +5,14 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_value_foundations}/value_foundations.omg as foundations;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use publication/canonical_publish.omg as canon;
 use publication/machines/graph/machine_graph.omg;
 use publication/machines/encoding/operand_paths.omg;
-use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/extended_operation_encoding.omg;
 
 machine validate_nonzero_struct_ids(
     input: @|canon|::CanonicalPublishInput,
@@ -36,7 +36,7 @@ machine validate_sorted_domain_ids(
     first: u64,
     count: u64,
     offset: u64,
-    prev: u64
+    previous: u64
 ) -> bool8
     requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
@@ -46,7 +46,7 @@ machine validate_sorted_domain_ids(
         true -> true,
         _ -> {
             let did: u64 = input.struct_ids[first + offset];
-            match did > prev && |machine_graph|::find_domain_by_id_top(input, did, 0u64) < input.structural_domain_count {
+            match did > previous && |machine_graph|::find_domain_by_id_top(input, did, 0u64) < input.structural_domain_count {
                 true -> validate_sorted_domain_ids(input, first, count, offset + 1u64, did),
                 false -> false
             }
@@ -126,7 +126,7 @@ machine validate_fixed_array(
     owner: |canon|::PublishedMachineSpec,
     operation: |scalar|::ScalarOperation,
     sop: |canon|::PublishedStructOp,
-    first_op: u64,
+    first_operation_index: u64,
     preceding: u64
 ) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -165,14 +165,14 @@ machine validate_fixed_array(
                             };
                             match {
                                 array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                                     home && (unrestricted || |canon|::affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
                                         && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM
                                         || element.shape_tag == |stype|::TAG_FIXED_ARRAY) && !element.owns_linear_claim && element.no_code_affine_cleanup
                                         && element.descriptor_cleanup && structural_elements(
                                         input,
                                         owner,
-                                        first_op,
+                                        first_operation_index,
                                         preceding,
                                         element.id,
                                         !unrestricted,
@@ -199,7 +199,15 @@ machine validate_fixed_array(
                                         false,
                                         false
                                     );
-                                    status == |foundations|::OK && scalar_elements(input, owner, first_op, preceding, element.primitive_scalar, first, count)
+                                    status == |foundations|::OK && scalar_elements(
+                                        input,
+                                        owner,
+                                        first_operation_index,
+                                        preceding,
+                                        element.primitive_scalar,
+                                        first,
+                                        count
+                                    )
                                 }
                             }
                         }
@@ -238,7 +246,7 @@ machine operation_result_home(
 machine structural_elements(
     input: @|canon|::CanonicalPublishInput,
     owner: |canon|::PublishedMachineSpec,
-    first_op: u64,
+    first_operation_index: u64,
     preceding: u64,
     element: u64,
     consume: bool8,
@@ -259,9 +267,9 @@ machine structural_elements(
                     element,
                     owner.first_structural_param as u64,
                     owner.structural_param_count as u64
-                ) || produced(input, source, element, first_op, preceding)) {
+                ) || produced(input, source, element, first_operation_index, preceding)) {
                 false -> false,
-                true -> structural_elements(input, owner, first_op, preceding, element, consume, destination, first + 1, count - 1)
+                true -> structural_elements(input, owner, first_operation_index, preceding, element, consume, destination, first + 1, count - 1)
             }
         }
     };
@@ -341,7 +349,7 @@ machine structural_elements(
 machine scalar_elements(
     input: @|canon|::CanonicalPublishInput,
     owner: |canon|::PublishedMachineSpec,
-    first_op: u64,
+    first_operation_index: u64,
     preceding: u64,
     leaf: |places|::ScalarTypeWire,
     first: u64,
@@ -353,10 +361,17 @@ machine scalar_elements(
         count == 0 -> true,
         first >= input.struct_ids.length || input.struct_ids[first] == 0 -> false,
         _ -> {
-            let actual: |scalar|::ScalarType = element_type(input, input.struct_ids[first], owner.first_param, owner.param_count, first_op, preceding);
+            let actual: |scalar|::ScalarType = element_type(
+                input,
+                input.struct_ids[first],
+                owner.first_param,
+                owner.param_count,
+                first_operation_index,
+                preceding
+            );
             let wire: |places|::ScalarTypeWire = |canon|::publication_type(actual);
             match actual.tag == wire.tag && wire.tag == leaf.tag && wire.sub_tag == leaf.sub_tag && wire.width_bits == leaf.width_bits && wire.contract_id == leaf.contract_id {
-                true -> scalar_elements(input, owner, first_op, preceding, leaf, first + 1, count - 1),
+                true -> scalar_elements(input, owner, first_operation_index, preceding, leaf, first + 1, count - 1),
                 false -> false
             }
         }
@@ -367,22 +382,22 @@ machine scalar_elements(
 machine element_type(
     input: @|canon|::CanonicalPublishInput,
     value: u64,
-    first_param: u64,
-    params: u64,
-    first_op: u64,
-    ops: u64
+    first_parameter: u64,
+    parameters: u64,
+    first_operation_index: u64,
+    remaining_operations: u64
 ) -> |scalar|::ScalarType
-    terminates by params
+    terminates by parameters
 {
     let outcome: |scalar|::ScalarType = match {
-        params > 0 && first_param < input.param_count && first_param < input.params.length -> {
-            let param: |scalar|::ScalarValue = input.params[first_param].value;
+        parameters > 0 && first_parameter < input.param_count && first_parameter < input.params.length -> {
+            let param: |scalar|::ScalarValue = input.params[first_parameter].value;
             match param.id == value {
                 true -> param.scalar_type,
-                false -> element_type(input, value, first_param + 1, params - 1, first_op, ops)
+                false -> element_type(input, value, first_parameter + 1, parameters - 1, first_operation_index, remaining_operations)
             }
         },
-        _ -> preceding_type(input, value, first_op, ops)
+        _ -> preceding_type(input, value, first_operation_index, remaining_operations)
     };
     outcome
 }
@@ -390,17 +405,17 @@ machine element_type(
 machine preceding_type(
     input: @|canon|::CanonicalPublishInput,
     value: u64,
-    first_op: u64,
-    ops: u64
+    first_operation_index: u64,
+    remaining_operations: u64
 ) -> |scalar|::ScalarType
-    terminates by ops
+    terminates by remaining_operations
 {
     let outcome: |scalar|::ScalarType = match {
-        ops > 0 && first_op < input.op_count && first_op < input.ops.length -> {
-            let result: |scalar|::ScalarValue = input.ops[first_op].result;
+        remaining_operations > 0 && first_operation_index < input.op_count && first_operation_index < input.ops.length -> {
+            let result: |scalar|::ScalarValue = input.ops[first_operation_index].result;
             match result.id == value {
                 true -> result.scalar_type,
-                false -> preceding_type(input, value, first_op + 1, ops - 1)
+                false -> preceding_type(input, value, first_operation_index + 1, remaining_operations - 1)
             }
         },
         _ -> |scalar|::unknown_type()
@@ -419,15 +434,15 @@ machine valid_scalar_view(
     view: |canon|::PublishedStructOp
 ) -> bool8 {
     let stored: u64 = view.id_b;
-    let arg: u64 = view.first_a as u64;
+    let argument: u64 = view.first_a as u64;
     let destination: u64 = view.result_idx as u64;
     let outcome: bool8 = match {
         preceding < 2 || first > input.ops.length || preceding > input.ops.length - first -> false,
-        view.count_a != 1 || arg >= input.struct_arg_count || arg >= input.struct_args.length -> false,
+        view.count_a != 1 || argument >= input.struct_arg_count || argument >= input.struct_args.length -> false,
         view.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL || destination >= input.struct_op_result_count || destination >= input.struct_op_results.length ->
             false,
         _ -> {
-            let source: |canon|::PublishedStructArg = input.struct_args[arg];
+            let source: |canon|::PublishedStructArg = input.struct_args[argument];
             let result: |canon|::PublishedStructOpResult = input.struct_op_results[destination];
             let local: |scalar|::ScalarOperation = input.ops[first + preceding - 2];
             let operation: u64 = local.constant;
@@ -446,7 +461,8 @@ machine valid_scalar_view(
                     let cell: |canon|::PublishedStructOp = input.struct_ops[operation];
                     let source_value: u64 = cell.result_idx as u64;
                     match {
-                        cell.op_tag != |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL || cell.flag || cell.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL -> false,
+                        cell.op_tag != |structural_operation_encode|::OP_ESTABLISH_PRIMITIVE_LOCAL || cell.flag || cell.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL ->
+                            false,
                         source_value >= input.struct_op_result_count || source_value >= input.struct_op_results.length || stored == 0 || stored > input.structural_types.length ->
                             false,
                         _ -> {
@@ -470,19 +486,19 @@ machine valid_scalar_view(
 // access. Both operations share one argument row, including its path.
 machine measured_source(
     input: @|canon|::CanonicalPublishInput,
-    first_op: u64,
+    first_operation_index: u64,
     preceding: u64,
     access: |canon|::PublishedStructOp,
     tag: u8
 ) -> bool8 {
     let outcome: bool8 = match {
-        preceding == 0 || first_op >= input.ops.length || preceding > input.ops.length - first_op -> false,
+        preceding == 0 || first_operation_index >= input.ops.length || preceding > input.ops.length - first_operation_index -> false,
         _ -> {
-            let length_id: u64 = match access.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE {
+            let length_id: u64 = match access.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE {
                 true -> access.id_c,
                 false -> access.id_b
             };
-            let producer: |scalar|::ScalarOperation = input.ops[first_op + (preceding - 1)];
+            let producer: |scalar|::ScalarOperation = input.ops[first_operation_index + (preceding - 1)];
             let slot: u64 = producer.constant;
             match {
                 producer.kind != |canon|::OP_STRUCTURAL_DISPATCH || producer.result.id != length_id -> false,
@@ -508,13 +524,13 @@ machine valid_byte_access(
     row: |canon|::PublishedStructOp,
     access: u8
 ) -> bool8 {
-    let write: bool8 = row.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE;
+    let write: bool8 = row.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE;
     let mutable_view: bool8 = access == |decl_tags|::ACCESS_MUTABLE_BORROW;
     let outcome: bool8 = match {
         row.id_a == 0 || row.id_b == 0 || row.id_c == 0 || preceding == 0 -> false,
-        !measured_source(input, first, preceding, row, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH) -> false,
+        !measured_source(input, first, preceding, row, |structural_operation_encode|::OP_BYTE_SEQUENCE_LENGTH) -> false,
         write && (!mutable_view || row.result_kind != |bwire|::TAG_OP_RESULT_UNIT || row.id_d == 0 || row.id_a == row.id_c || row.id_b == row.id_c) -> false,
-        !write && (row.op_tag != |sop_enc|::OP_BYTE_SEQUENCE_READ || row.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || row.id_a == row.id_b || row.id_d != 0 || (!mutable_view && access != |decl_tags|::ACCESS_SHARED_BORROW)) ->
+        !write && (row.op_tag != |structural_operation_encode|::OP_BYTE_SEQUENCE_READ || row.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || row.id_a == row.id_b || row.id_d != 0 || (!mutable_view && access != |decl_tags|::ACCESS_SHARED_BORROW)) ->
             false,
         _ -> {
             let offset: |scalar|::ScalarType = element_type(input, row.id_a, owner.first_param, owner.param_count, first, preceding - 1);
@@ -535,7 +551,7 @@ machine validate_one_struct_op(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
-    first_op: u64,
+    first_operation_index: u64,
     preceding: u64,
     operation: |scalar|::ScalarOperation,
     sargs: @mutable [|spwire|::StructuralArgument]
@@ -557,16 +573,16 @@ machine validate_one_struct_op(
         false -> false,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
-            let res_ok: bool8 = validate_struct_op_result(input, operation, sop);
+            let result_ok: bool8 = validate_struct_op_result(input, operation, sop);
             let fa: u64 = sop.first_a as u64;
             let ca: u64 = sop.count_a as u64;
             let fb: u64 = sop.first_b as u64;
             let cb: u64 = sop.count_b as u64;
-            let args_ok: bool8 = operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start;
-            match res_ok && args_ok {
+            let arguments_ok: bool8 = operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start;
+            match result_ok && arguments_ok {
                 false -> false,
                 true -> {
-                    match sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
+                    match sop.op_tag == |structural_operation_encode|::OP_BOUNDARY_CALL {
                         true -> {
                             let bm_slot: u64 = |machine_graph|::find_boundary_by_id_top(input, sop.id_a, 0u64);
                             match bm_slot < input.boundary_machine_count && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && fb <= input.struct_id_count
@@ -574,7 +590,7 @@ machine validate_one_struct_op(
                                 false -> false,
                                 true -> {
                                     let bm: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
-                                    let prev: u64 = scratch.ext_exit_count[m_idx];
+                                    let previous: u64 = scratch.ext_exit_count[m_idx];
                                     let index: u64 = sop.result_idx as u64;
                                     let valid: bool8 = match {
                                         bm.result.tag != sop.result_kind -> false,
@@ -593,10 +609,10 @@ machine validate_one_struct_op(
                                             )
                                         }
                                     };
-                                    match valid && prev < |canon|::CANONICAL_MAX_OPS {
+                                    match valid && previous < |canon|::CANONICAL_MAX_OPS {
                                         false -> false,
                                         true -> {
-                                            scratch.ext_exit_count[m_idx] = prev + 1u64;
+                                            scratch.ext_exit_count[m_idx] = previous + 1u64;
                                             true
                                         }
                                     }
@@ -608,7 +624,7 @@ machine validate_one_struct_op(
                             mutable canon_path: [|sfields|::CanonicalStructuralSegment; 16];
                             mutable sarg: |spwire|::StructuralArgument;
                             match {
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
                                     // value_foundations.rs::validate_establish_zeroed_structural
                                     // requires a nonlinear result in this machine's own operation place.
                                     let index: u64 = sop.result_idx as u64;
@@ -627,30 +643,29 @@ machine validate_one_struct_op(
                                         }
                                     }
                                 },
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
-                                    validate_fixed_array(input, input.machines[m_idx], operation, sop, first_op, preceding),
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && (sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || |machine_graph|::find_structural_case_slot_top(
-                                        input,
-                                        sop.id_a,
-                                        0u64
-                                    ) < input.structural_case_count) && |operand_paths|::measure_constructor(input, sop).status == |decl_err|::CODEC_OK,
-                                sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_LOCAL ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+                                    validate_fixed_array(input, input.machines[m_idx], operation, sop, first_operation_index, preceding),
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && (sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_RECORD
+                                        || |machine_graph|::find_structural_case_slot_top(input, sop.id_a, 0u64) < input.structural_case_count)
+                                        && |operand_paths|::measure_constructor(input, sop).status == |decl_err|::CODEC_OK,
+                                sop.op_tag == |structural_operation_encode|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |structural_operation_encode|::OP_SCALAR_STRUCTURAL_FIELD ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64 && |operand_paths|::materialize_canonical_path(
                                         input,
                                         fa,
                                         ca,
                                         @mutable canon_path[..]
                                     ),
-                                sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
+                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::is_boolean(operation.result.scalar_type) && sop.id_a != 0u64
                                         && |machine_graph|::find_structural_case_slot_top(input, sop.id_b, 0u64) < input.structural_case_count
                                         && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY ->
+                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_LEAF_COPY ->
                                     (sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR || sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL)
                                         && sop.id_a != 0u64 && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_LEAF_COPY ->
+                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_CASE_LEAF_COPY ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && |operand_paths|::materialize_canonical_path(
                                         input,
                                         fa,
@@ -660,31 +675,22 @@ machine validate_one_struct_op(
                                 sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0 && sop.id_b != 0 && sop.id_c != 0 && sop.id_c != sop.id_a
                                         && sop.id_d == 0 && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
+                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
-                                        && (sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.id_d != 0u64) && |operand_paths|::materialize_operand_path(
-                                        input,
-                                        fa,
-                                        ca,
-                                        false,
-                                        @mutable op_path
-                                    ),
-                                sop.op_tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || sop.op_tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || sop.op_tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && (sop.op_tag != |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE
-                                        || ca == 0u64) && (sop.op_tag != |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || ca > 0u64) && (sop.op_tag != |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED
-                                        || sop.id_c != 0u64) && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL ->
+                                        && (sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.id_d != 0u64)
+                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || ca > 0u64)
+                                        && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED || sop.id_c != 0u64)
+                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_PRIMITIVE_LOCAL ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && (!sop.flag || sop.id_b != 0u64),
-                                sop.op_tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ || sop.op_tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.op_tag != |sop_enc|::OP_PRIMITIVE_SCALAR_READ
-                                        || ca == 0u64) && (sop.op_tag != |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || ca > 0u64) && |operand_paths|::materialize_operand_path(
-                                        input,
-                                        fa,
-                                        ca,
-                                        false,
-                                        @mutable op_path
-                                    ),
-                                sop.op_tag == |sop_enc|::OP_MOVE_STRUCTURAL_FIELD ->
+                                sop.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ || sop.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ
+                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || ca > 0u64)
+                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_FIELD ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && |operand_paths|::materialize_operand_path(
                                         input,
                                         fa,
@@ -692,7 +698,7 @@ machine validate_one_struct_op(
                                         false,
                                         @mutable op_path
                                     ),
-                                sop.op_tag == |sop_enc|::OP_MOVE_STRUCTURAL_VALUE ->
+                                sop.op_tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_VALUE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && ca == 1u64 && |operand_paths|::materialize_struct_arg(
                                         input,
                                         fa,
@@ -713,21 +719,16 @@ machine validate_one_struct_op(
                                         @mutable sarg
                                     ),
                                 sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
-                                    valid_scalar_view(input, input.machines[m_idx], first_op, preceding, operation.id, sop) && |operand_paths|::materialize_struct_arg(
+                                    valid_scalar_view(input, input.machines[m_idx], first_operation_index, preceding, operation.id, sop) && |operand_paths|::materialize_struct_arg(
                                         input,
                                         fa,
                                         @mutable sarg
                                     ),
-                                sop.op_tag == |sop_enc|::OP_RELEASE_REFERENCE || sop.op_tag == |sop_enc|::OP_RELEASE_REFERENCE_PROJECTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && (sop.op_tag != |sop_enc|::OP_RELEASE_REFERENCE
-                                        || ca == 0u64) && (sop.op_tag != |sop_enc|::OP_RELEASE_REFERENCE_PROJECTED || ca > 0u64) && |operand_paths|::materialize_operand_path(
-                                        input,
-                                        fa,
-                                        ca,
-                                        false,
-                                        @mutable op_path
-                                    ),
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
+                                sop.op_tag == |structural_operation_encode|::OP_RELEASE_REFERENCE || sop.op_tag == |structural_operation_encode|::OP_RELEASE_REFERENCE_PROJECTED ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_RELEASE_REFERENCE
+                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_RELEASE_REFERENCE_PROJECTED || ca > 0u64)
+                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && literal_destination(
                                         input,
                                         sop.id_a,
@@ -735,26 +736,26 @@ machine validate_one_struct_op(
                                         input.machines[m_idx].structural_place_count as u64
                                     ) && fa <= input.name_len && ca <= input.name_len - fa && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                                         && validate_sorted_domain_ids(input, fb, cb, 0u64, 0u64),
-                                sop.op_tag == |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW || sop.op_tag == |sop_enc|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && |machine_graph|::find_structural_type_slot_top(
                                         input,
                                         sop.id_b,
                                         0u64
                                     ) < input.structural_type_count && ca == 1u64 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg)
-                                        && sop.sub_tag <= |sop_enc|::ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION && (cb == 0u64 || (cb == 1u64 && fb < input.struct_id_count
-                                        && input.struct_ids[fb] != 0u64)),
-                                sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE ->
+                                        && sop.sub_tag <= |structural_operation_encode|::ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION && (cb == 0u64
+                                        || (cb == 1u64 && fb < input.struct_id_count && input.struct_ids[fb] != 0u64)),
+                                sop.op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                         && sop.id_d != 0u64 && cb == 1u64 && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path)
                                         && |operand_paths|::materialize_struct_arg(input, fb, @mutable sarg),
-                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_PREDICATE ->
+                                sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_PREDICATE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
                                         operation.result.scalar_type,
                                         |scalar|::boolean_type()
-                                    ) && |sop_enc|::byte_predicate_tag(sop.id_a) != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0 && ca == 1
-                                        && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
-                                        && measured_source(input, first_op, preceding, sop, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH),
-                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_EQUAL ->
+                                    ) && |structural_operation_encode|::byte_predicate_tag(sop.id_a) != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0
+                                        && ca == 1 && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                                        && measured_source(input, first_operation_index, preceding, sop, |structural_operation_encode|::OP_BYTE_SEQUENCE_LENGTH),
+                                sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_EQUAL ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
                                         operation.result.scalar_type,
                                         |scalar|::boolean_type()
@@ -764,11 +765,11 @@ machine validate_one_struct_op(
                                         @mutable sarg
                                     ) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW && |operand_paths|::materialize_struct_arg(input, fb, @mutable sarg)
                                         && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
-                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE ->
+                                sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_READ || sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE ->
                                     ca == 1 && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && valid_byte_access(
                                         input,
                                         input.machines[m_idx],
-                                        first_op,
+                                        first_operation_index,
                                         preceding,
                                         operation,
                                         sop,
@@ -780,55 +781,57 @@ machine validate_one_struct_op(
                                         && ((sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ && cb == 0) || (sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
                                         && cb > 0)) && |operand_paths|::materialize_operand_path(input, fb, cb, false, @mutable op_path) && measured_source(
                                         input,
-                                        first_op,
+                                        first_operation_index,
                                         preceding,
                                         sop,
-                                        |sop_enc|::OP_ELEMENT_VIEW_LENGTH
+                                        |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH
                                     ),
-                                |sop_enc|::is_structural_measure(sop.op_tag) -> {
+                                |structural_operation_encode|::is_structural_measure(sop.op_tag) -> {
                                     let result_type: |scalar|::ScalarType = |canon|::structural_measure_type(sop.op_tag);
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(operation.result.scalar_type, result_type)
                                         && ca == 1 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && (sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
-                                        || ((sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_LENGTH || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_LENGTH)
+                                        || ((sop.op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH || sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_LENGTH)
                                         && sarg.access == |decl_tags|::ACCESS_MUTABLE_BORROW))
                                 },
-                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
+                                sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_SUBSLICE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                         && sop.id_d != 0u64 && ca == 1u64 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg),
                                 |machine_graph|::is_struct_direct_call_tag(sop.op_tag) -> {
-                                    let res_kind_ok: bool8 = match {
-                                        sop.op_tag == |sop_enc|::OP_CALL_SCALAR || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR ->
+                                    let result_kind_ok: bool8 = match {
+                                        sop.op_tag == |structural_operation_encode|::OP_CALL_SCALAR || sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR ->
                                             sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR,
-                                        sop.op_tag == |sop_enc|::OP_CALL_UNIT -> sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT,
+                                        sop.op_tag == |structural_operation_encode|::OP_CALL_UNIT -> sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT,
                                         _ -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
                                     };
-                                    let scalar_ok: bool8 = sop.op_tag != |sop_enc|::OP_CALL_STRUCTURAL || operation.argument_count == 0u64;
-                                    let struct_ok: bool8 = match sop.op_tag == |sop_enc|::OP_CALL_SCALAR {
+                                    let scalar_ok: bool8 = sop.op_tag != |structural_operation_encode|::OP_CALL_STRUCTURAL || operation.argument_count == 0u64;
+                                    let struct_ok: bool8 = match sop.op_tag == |structural_operation_encode|::OP_CALL_SCALAR {
                                         true -> ca == 0u64,
                                         false -> |operand_paths|::materialize_struct_args(input, fa, ca, sargs)
                                     };
-                                    res_kind_ok && scalar_ok && struct_ok && sop.id_a >= 1u64 && sop.id_a <= input.machine_count && (sop.sub_tag & 252u8) == 0u8
+                                    result_kind_ok && scalar_ok && struct_ok && sop.id_a >= 1u64 && sop.id_a <= input.machine_count && (sop.sub_tag & 252u8) == 0u8
                                         && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64)
                                 },
-                                sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST ->
+                                sop.op_tag == |structural_operation_encode|::OP_INTEGER_EXACT_CAST ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64,
-                                sop.op_tag >= |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT && sop.op_tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER ->
+                                sop.op_tag >= |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_RIGHT && sop.op_tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64,
-                                sop.op_tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT ->
+                                sop.op_tag == |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && ((sop.sub_tag == |places|::FLOAT_BINARY32 && sop.id_a <= 4294967295u64)
                                         || sop.sub_tag == |places|::FLOAT_BINARY64),
-                                sop.op_tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |sop_enc|::FLOAT_CMP_GREATER_OR_EQUAL && sop.id_a != 0u64
-                                        && sop.id_b != 0u64,
-                                sop.op_tag == |sop_enc|::OP_TRAPPING_INTEGER ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && ((sop.sub_tag >= |sop_enc|::TRAPPING_ADD
-                                        && sop.sub_tag <= |sop_enc|::TRAPPING_SHIFT_RIGHT && sop.id_b != 0u64) || sop.sub_tag == |sop_enc|::TRAPPING_CONVERT),
-                                sop.op_tag == |sop_enc|::OP_FLOAT_RESULT_POLICY ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.sub_tag == |sop_enc|::FLOAT_POLICY_TRAPPING
-                                        || (sop.sub_tag == |sop_enc|::FLOAT_POLICY_SATURATING && sop.id_b != 0u64)),
-                                sop.op_tag == |sop_enc|::OP_INTEGER_BIT_OP ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |sop_enc|::BIT_OP_COUNT_ONES && sop.id_a != 0u64,
-                                |ext_enc|::is_extended_struct_op_tag(sop.op_tag) -> |ext_enc|::validate_extended_struct_op(input, sop),
+                                sop.op_tag == |structural_operation_encode|::OP_IEEE_FLOAT_COMPARE ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |structural_operation_encode|::FLOAT_CMP_GREATER_OR_EQUAL
+                                        && sop.id_a != 0u64 && sop.id_b != 0u64,
+                                sop.op_tag == |structural_operation_encode|::OP_TRAPPING_INTEGER ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && ((sop.sub_tag >= |structural_operation_encode|::TRAPPING_ADD
+                                        && sop.sub_tag <= |structural_operation_encode|::TRAPPING_SHIFT_RIGHT && sop.id_b != 0u64) || sop.sub_tag == |structural_operation_encode|::TRAPPING_CONVERT),
+                                sop.op_tag == |structural_operation_encode|::OP_FLOAT_RESULT_POLICY ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.sub_tag == |structural_operation_encode|::FLOAT_POLICY_TRAPPING
+                                        || (sop.sub_tag == |structural_operation_encode|::FLOAT_POLICY_SATURATING && sop.id_b != 0u64)),
+                                sop.op_tag == |structural_operation_encode|::OP_INTEGER_BIT_OP ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |structural_operation_encode|::BIT_OP_COUNT_ONES
+                                        && sop.id_a != 0u64,
+                                |extended_operation_encoding|::is_extended_struct_op_tag(sop.op_tag) ->
+                                    |extended_operation_encoding|::validate_extended_struct_op(input, sop),
                                 _ -> false
                             }
                         }
@@ -871,11 +874,11 @@ machine validate_ops_in_block(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
         m_idx: u64,
-        first_op: u64,
+        first_operation_index: u64,
         count: u64,
         offset: u64
     ) -> bool8
-        requires offset <= count, first_op <= input.op_count, count <= input.op_count - first_op
+        requires offset <= count, first_operation_index <= input.op_count, count <= input.op_count - first_operation_index
         requires input.op_count <= |canon|::CANONICAL_MAX_OPS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
         requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
         requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -890,19 +893,19 @@ machine validate_ops_in_block(
         requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
     {
         mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
-        validate_ops_loop(input, scratch, m_idx, first_op, count, offset, @mutable sargs[..])
+        validate_ops_loop(input, scratch, m_idx, first_operation_index, count, offset, @mutable sargs[..])
     }
 
     machine validate_ops_loop(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
         m_idx: u64,
-        first_op: u64,
+        first_operation_index: u64,
         count: u64,
         offset: u64,
         sargs: @mutable [|spwire|::StructuralArgument]
     ) -> bool8
-        requires offset <= count, first_op <= input.op_count, count <= input.op_count - first_op
+        requires offset <= count, first_operation_index <= input.op_count, count <= input.op_count - first_operation_index
         requires input.op_count <= |canon|::CANONICAL_MAX_OPS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
         requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
         requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -920,13 +923,13 @@ machine validate_ops_in_block(
         let outcome: bool8 = match offset == count {
             true -> true,
             _ -> {
-                let operation: |scalar|::ScalarOperation = input.ops[first_op + offset];
+                let operation: |scalar|::ScalarOperation = input.ops[first_operation_index + offset];
                 let ok: bool8 = match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH {
                     false -> true,
-                    true -> validate_one_struct_op(input, scratch, m_idx, first_op, offset, operation, sargs)
+                    true -> validate_one_struct_op(input, scratch, m_idx, first_operation_index, offset, operation, sargs)
                 };
                 match ok {
-                    true -> validate_ops_loop(input, scratch, m_idx, first_op, count, offset + 1u64, sargs),
+                    true -> validate_ops_loop(input, scratch, m_idx, first_operation_index, count, offset + 1u64, sargs),
                     false -> false
                 }
             }

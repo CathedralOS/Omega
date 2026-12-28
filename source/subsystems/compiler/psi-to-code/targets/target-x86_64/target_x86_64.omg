@@ -5,73 +5,74 @@
 // - `inspection/`: instruction inspection (`inspection.omg`) and raw byte decoding (`instruction_bytes.omg`)
 // - `model/`: catalog/effects, float sizes, form effects, frame protocol, MSRs, physical model, and preservation storage
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {psi_layouts_geometry}/scalar_fragments.omg as sf;
-use {backend_target}/target_profile.omg as tp;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/register_model.omg as rm;
-use {backend_register_model}/preservation_storage.omg as ps;
-use {backend_register_model}/constraint_catalog.omg as cc;
-use {backend_calling_conventions}/vocabulary.omg as voc;
-use {backend_calling_conventions}/plans.omg as pl;
-use entry/callback_geometry.omg as cg;
-use entry/calling_and_keys.omg as ck;
-use entry/generated_entry.omg as ge;
-use entry/hosted_kernel.omg as hk;
-use entry/import_thunk.omg as it;
-use entry/write_line.omg as wl;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {psi_layouts_geometry}/scalar_fragments.omg;
+use {backend_target}/target_profile.omg;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/register_model.omg;
+use {backend_register_model}/preservation_storage.omg;
+use {backend_register_model}/constraint_catalog.omg;
+use {backend_calling_conventions}/vocabulary.omg;
+use {backend_calling_conventions}/plans.omg;
+use entry/callback_geometry.omg;
+use entry/calling_and_keys.omg;
+use entry/generated_entry.omg;
+use entry/hosted_kernel.omg;
+use entry/import_thunk.omg;
+use entry/write_line.omg;
 use inspection/inspection.omg as insp;
-use inspection/instruction_bytes.omg as ib;
-use model/catalog_and_effects.omg as ce;
-use model/float_sizes.omg as fs;
-use model/form_effects.omg as fe;
-use model/frame_protocol.omg as fp;
-use model/model_specific_state.omg as msr;
-use model/physical_model.omg as pm;
+use inspection/instruction_bytes.omg;
+use model/catalog_and_effects.omg;
+use model/float_sizes.omg;
+use model/form_effects.omg;
+use model/frame_protocol.omg;
+use model/model_specific_state.omg;
+use model/physical_model.omg;
 use model/preservation_storage.omg as xps;
 
 public machine x86_callback_field_bytes(
-    root: |na|::MachineRegister,
-    placements: @[|sf|::LayoutPlacementReport]
-) -> |cg|::OptU16 {
-    |cg|::callback_field_bytes(root, placements)
+    root: |native_architecture|::MachineRegister,
+    placements: @[|scalar_fragments|::LayoutPlacementReport]
+) -> |callback_geometry|::OptU16 {
+    |callback_geometry|::callback_field_bytes(root, placements)
 }
 
 public machine x86_key_call(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |ck|::key_call(variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |calling_and_keys|::key_call(variant)
 }
 
 public machine x86_decode_generated_entry(
     bytes: @[u8],
     has_body_call: bool8,
     body_call_field: u32,
-    insts_out: @mutable [|pl|::GeneratedEntryInstruction],
-    reg_pool_out: @mutable [|na|::MachineRegister],
-    reads_out: @mutable [|na|::MachineRegister],
-    writes_out: @mutable [|na|::MachineRegister]
-) -> |ge|::X86GeneratedEntryDecode {
-    |ge|::decode_x86_64_generated_entry(bytes, has_body_call, body_call_field, insts_out, reg_pool_out, reads_out, writes_out)
+    insts_out: @mutable [|plans|::GeneratedEntryInstruction],
+    reg_pool_out: @mutable [|native_architecture|::MachineRegister],
+    reads_out: @mutable [|native_architecture|::MachineRegister],
+    writes_out: @mutable [|native_architecture|::MachineRegister]
+) -> |generated_entry|::X86GeneratedEntryDecode {
+    |generated_entry|::decode_x86_64_generated_entry(bytes, has_body_call, body_call_field, insts_out, reg_pool_out, reads_out, writes_out)
 }
 
 public machine x86_hosted_kernel(
-    target: |tp|::NativeTarget
-) -> |hk|::OptHostedKernel {
-    |hk|::hosted_kernel(target)
+    target: |target_profile|::NativeTarget
+) -> |hosted_kernel|::OptHostedKernel {
+    |hosted_kernel|::hosted_kernel(target)
 }
 
 public machine x86_import_thunk_footprint_state(
-) -> |voc|::MachineStateSet {
-    |it|::x86_64_import_thunk_footprint_state()
+) -> |vocabulary|::MachineStateSet {
+    |import_thunk|::x86_64_import_thunk_footprint_state()
 }
 
 public machine x86_write_line_layout(
     literal_bytes: u64
-) -> |wl|::WriteLineLayout
-    ensures result.data_start <= result.total_end {
-    |wl|::layout(literal_bytes)
+) -> |write_line|::WriteLineLayout
+    ensures result.data_start <= result.total_end
+{
+    |write_line|::layout(literal_bytes)
 }
 
 public machine x86_decode_immediate_port_write(
@@ -82,64 +83,64 @@ public machine x86_decode_immediate_port_write(
 
 public machine x86_decode_instruction_one(
     bytes: @[u8]
-) -> |ib|::DecodedInst {
-    |ib|::decode_one(bytes)
+) -> |instruction_bytes|::DecodedInst {
+    |instruction_bytes|::decode_one(bytes)
 }
 
 public machine x86_check_catalog_model(
     arch: u8,
     is_canonical_identity: bool8
 ) -> u8 {
-    |ce|::check_x86_64_catalog_model(arch, is_canonical_identity)
+    |catalog_and_effects|::check_x86_64_catalog_model(arch, is_canonical_identity)
 }
 
 public machine x86_float_result_policy_size(
     policy: u8
-) -> |fs|::MachineSizeBounds {
-    |fs|::float_result_policy_size(policy)
+) -> |float_sizes|::MachineSizeBounds {
+    |float_sizes|::float_result_policy_size(policy)
 }
 
 public machine x86_machine_register_encoding(
-    register: |na|::MachineRegister
-) -> |fe|::OptU8 {
-    |fe|::x86_64_machine_register_encoding(register)
+    register: |native_architecture|::MachineRegister
+) -> |form_effects|::OptU8 {
+    |form_effects|::x86_64_machine_register_encoding(register)
 }
 
 public machine x86_expected_stack_probe_touches(
     frame_size_bytes: u64
 ) -> u64 {
-    |fp|::expected_stack_probe_touches(frame_size_bytes)
+    |frame_protocol|::expected_stack_probe_touches(frame_size_bytes)
 }
 
 public machine x86_model_specific_register_state(
     op_kind: u8,
     has_selector: bool8,
     selector: u32
-) -> |msr|::MsrStateEffectsResult {
-    |msr|::x86_64_model_specific_register_state(op_kind, has_selector, selector)
+) -> |model_specific_state|::MsrStateEffectsResult {
+    |model_specific_state|::x86_64_model_specific_register_state(op_kind, has_selector, selector)
 }
 
 public machine x86_fixed_register_view(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    register: |na|::MachineRegister
-) -> |pm|::OptViewId {
-    |pm|::x86_64_fixed_register_view(model_identity, canonical_identity, register)
+    register: |native_architecture|::MachineRegister
+) -> |physical_model|::OptViewId {
+    |physical_model|::x86_64_fixed_register_view(model_identity, canonical_identity, register)
 }
 
 public machine x86_preservation_storage_catalog(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     covered_scratch: @mutable [bool8],
     model_identity: @[u8; 32],
     canonical_model_identity: @[u8; 32],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     model_unit_count: u64,
-    model_views: @[|rv|::RegisterView],
-    model_conventions: @[|rm|::PreservationConvention],
+    model_views: @[|register_vocabulary|::RegisterView],
+    model_conventions: @[|register_model|::PreservationConvention],
     model_name_pool: @[u8],
     model_unit_pool: @[u16],
-    groups_out: @mutable [|ps|::PreservationStorageGroup],
+    groups_out: @mutable [|preservation_storage|::PreservationStorageGroup],
     group_name_pool_out: @mutable [u8],
     group_unit_pool_out: @mutable [u16]
 ) -> |xps|::X86PreservationCatalogResult {
@@ -164,14 +165,14 @@ public machine x86_preservation_storage_catalog(
 // --- PR 1 facade exports (inspection, frame protocol, physical model) ---
 
 public machine x86_64_selected_system_call_effects(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
     is_normalized_foreign_call: bool8,
     alternative_variant: u32,
     expected_alternative_variant: u32,
-    constraints: @[|cc|::RegisterInstructionConstraint],
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    constraints: @[|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     operand_views: @[u16],
     operand_accesses: @[u8],
     number: i64,
@@ -194,10 +195,10 @@ public machine x86_64_selected_system_call_effects(
 }
 
 public machine x86_64_selected_table_call_effects(
-    table_addr: |fe|::TableAddressResult,
+    table_addr: |form_effects|::TableAddressResult,
     alternative_variant: u32,
-    row: |cc|::RegisterInstructionConstraint,
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    row: |constraint_catalog|::RegisterInstructionConstraint,
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     views: @[u16],
     accesses: @[u8],
     bytes: @[u8]
@@ -209,93 +210,93 @@ public machine x86_64_plan_system_v_frame_protocol(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
     frame_size_bytes: u64,
-    probe: |fp|::X86_64StackProbe,
-    slots: @[|fp|::X86_64FrameSlot]
-) -> |fp|::X86_64FrameProtocolPlanResult {
-    |fp|::plan_system_v_amd64_frame_protocol(model_identity, canonical_identity, frame_size_bytes, probe, slots)
+    probe: |frame_protocol|::X86_64StackProbe,
+    slots: @[|frame_protocol|::X86_64FrameSlot]
+) -> |frame_protocol|::X86_64FrameProtocolPlanResult {
+    |frame_protocol|::plan_system_v_amd64_frame_protocol(model_identity, canonical_identity, frame_size_bytes, probe, slots)
 }
 
 public machine x86_64_use_vex_xmm_saves(
-    plan: |fp|::X86_64FrameProtocolPlan
+    plan: |frame_protocol|::X86_64FrameProtocolPlan
 ) -> bool8 {
-    |fp|::use_vex_xmm_saves(plan)
+    |frame_protocol|::use_vex_xmm_saves(plan)
 }
 
 public machine x86_64_with_vex_xmm_saves(
-    plan: |fp|::X86_64FrameProtocolPlan,
+    plan: |frame_protocol|::X86_64FrameProtocolPlan,
     enabled: bool8
-) -> |fp|::X86_64FrameProtocolPlan {
-    |fp|::with_vex_xmm_saves(plan, enabled)
+) -> |frame_protocol|::X86_64FrameProtocolPlan {
+    |frame_protocol|::with_vex_xmm_saves(plan, enabled)
 }
 
 public machine x86_64_canonical_view_id_named(
     name: @[u8]
-) -> |pm|::OptViewId {
-    |pm|::canonical_view_id_named(name)
+) -> |physical_model|::OptViewId {
+    |physical_model|::canonical_view_id_named(name)
 }
 
 public machine x86_64_machine_register(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     view_id: u16
-) -> |pm|::OptMachineRegister {
-    |pm|::x86_64_machine_register(model_identity, canonical_identity, views, view_id)
+) -> |physical_model|::OptMachineRegister {
+    |physical_model|::x86_64_machine_register(model_identity, canonical_identity, views, view_id)
 }
 
 // --- PR 2 facade exports (constraint keys & register-constraint catalog) ---
 
 public machine x86_64_call_bank(
     abi: u8,
-    keys_out: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::X86SelectedKeysLayout {
-    |ck|::x86_64_call_bank(abi, keys_out)
+    keys_out: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::X86SelectedKeysLayout {
+    |calling_and_keys|::x86_64_call_bank(abi, keys_out)
 }
 
 public machine x86_64_selected_constraint_keys(
-    target: |tp|::NativeTarget,
-    keys_out: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::X86SelectedKeysLayout {
-    |ck|::x86_64_selected_constraint_keys(target, keys_out)
+    target: |target_profile|::NativeTarget,
+    keys_out: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::X86SelectedKeysLayout {
+    |calling_and_keys|::x86_64_selected_constraint_keys(target, keys_out)
 }
 
 public machine x86_64_required_register_constraints(
-    keys_out: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::KeyEmitResult {
-    |ck|::x86_64_required_register_constraints(keys_out)
+    keys_out: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::KeyEmitResult {
+    |calling_and_keys|::x86_64_required_register_constraints(keys_out)
 }
 
 public machine x86_64_register_constraint_catalog_for(
     model_arch: u8,
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    required: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::CallRowPoolCursor {
-    |ce|::x86_64_register_constraint_catalog_for(model_arch, rows, op_pool, unit_pool, required)
+    required: @mutable [|constraint_catalog|::RegisterConstraintKey]
+) -> |calling_and_keys|::CallRowPoolCursor {
+    |catalog_and_effects|::x86_64_register_constraint_catalog_for(model_arch, rows, op_pool, unit_pool, required)
 }
 
 public machine x86_64_validate_register_constraint_catalog(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     physical_identity: @[u8; 32],
     is_canonical_identity: bool8,
     catalog_arch: u8,
     model_arch: u8,
     model_unit_count: u64,
-    model_views: @[|rv|::RegisterView],
-    model_classes: @[|rv|::RegisterClass],
+    model_views: @[|register_vocabulary|::RegisterView],
+    model_classes: @[|register_vocabulary|::RegisterClass],
     model_view_pool: @[u16],
-    required: @[|cc|::RegisterConstraintKey],
-    constraints: @[|cc|::RegisterInstructionConstraint],
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    required: @[|constraint_catalog|::RegisterConstraintKey],
+    constraints: @[|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @[u16],
-    canonical_required: @[|cc|::RegisterConstraintKey],
-    canonical_rows: @[|cc|::RegisterInstructionConstraint],
-    canonical_operands: @[|cc|::RegisterOperandConstraint],
+    canonical_required: @[|constraint_catalog|::RegisterConstraintKey],
+    canonical_rows: @[|constraint_catalog|::RegisterInstructionConstraint],
+    canonical_operands: @[|constraint_catalog|::RegisterOperandConstraint],
     canonical_units: @[u16]
-) -> |ce|::X86CatalogValidationResult {
-    |ce|::validate_x86_64_register_constraint_catalog(
+) -> |catalog_and_effects|::X86CatalogValidationResult {
+    |catalog_and_effects|::validate_x86_64_register_constraint_catalog(
         enc,
         scratch,
         physical_identity,
@@ -322,43 +323,43 @@ public machine x86_64_validate_register_constraint_catalog(
 public machine x86_64_machine_effect_decl(
     semantic: u16,
     variant: u32
-) -> |ce|::X86MachineEffectDecl {
-    |ce|::x86_64_machine_effect_decl(semantic, variant)
+) -> |catalog_and_effects|::X86MachineEffectDecl {
+    |catalog_and_effects|::x86_64_machine_effect_decl(semantic, variant)
 }
 
 public machine x86_64_atomic_machine_effect_decl(
     atomic_op: u8
-) -> |ce|::X86MachineEffectDecl {
-    |ce|::x86_64_atomic_machine_effect_decl(atomic_op)
+) -> |catalog_and_effects|::X86MachineEffectDecl {
+    |catalog_and_effects|::x86_64_atomic_machine_effect_decl(atomic_op)
 }
 
 public machine x86_64_saturating_machine_effect_decl(
     sat_op: u8,
     carrier: u8
-) -> |ce|::X86MachineEffectDecl {
-    |ce|::x86_64_saturating_machine_effect_decl(sat_op, carrier)
+) -> |catalog_and_effects|::X86MachineEffectDecl {
+    |catalog_and_effects|::x86_64_saturating_machine_effect_decl(sat_op, carrier)
 }
 
 public machine x86_64_trapping_integer_machine_effect_decl(
     trap_op: u8,
     carrier: u8,
     source_is_signed: bool8
-) -> |ce|::X86MachineEffectDecl {
-    |ce|::x86_64_trapping_integer_machine_effect_decl(trap_op, carrier, source_is_signed)
+) -> |catalog_and_effects|::X86MachineEffectDecl {
+    |catalog_and_effects|::x86_64_trapping_integer_machine_effect_decl(trap_op, carrier, source_is_signed)
 }
 
 public machine x86_64_machine_effect_catalog(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     catalog_arch: u8,
-    decls_out: @mutable [|ce|::X86MachineEffectDecl]
-) -> |ce|::X86MachineEffectCatalogResult {
-    |ce|::x86_64_machine_effect_catalog(target, catalog_arch, decls_out)
+    decls_out: @mutable [|catalog_and_effects|::X86MachineEffectDecl]
+) -> |catalog_and_effects|::X86MachineEffectCatalogResult {
+    |catalog_and_effects|::x86_64_machine_effect_catalog(target, catalog_arch, decls_out)
 }
 
 public machine x86_64_validate_machine_effect_catalog(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     catalog_arch: u8,
-    decls: @[|ce|::X86MachineEffectDecl]
-) -> |ce|::X86MachineEffectCatalogResult {
-    |ce|::validate_x86_64_machine_effect_catalog(target, catalog_arch, decls)
+    decls: @[|catalog_and_effects|::X86MachineEffectDecl]
+) -> |catalog_and_effects|::X86MachineEffectCatalogResult {
+    |catalog_and_effects|::validate_x86_64_machine_effect_catalog(target, catalog_arch, decls)
 }

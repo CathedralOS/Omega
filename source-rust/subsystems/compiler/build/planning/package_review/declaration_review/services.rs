@@ -36,7 +36,7 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
         .map(|(index, declaration)| (declaration.exact_identity.as_ref(), index))
         .collect();
     if indexed.len() > 1 {
-        indexed.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        indexed.sort_unstable_by(|left_entry, right_entry| left_entry.0.cmp(right_entry.0));
     }
     let mut surfaces = Vec::with_capacity(module.interfaces.service_schemas.len());
     for schema in &module.interfaces.service_schemas {

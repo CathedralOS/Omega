@@ -36,14 +36,14 @@ impl OrdBranch {
 fn ord_case(
     builder: &Builder<'_>,
     ind: OrdInd,
-    int_decl: u32,
+    int_declaration: u32,
     var_name: &'static str,
     motive: TermHandle,
     scrutinee: TermHandle,
     mut branch: impl FnMut(&Builder<'_>, OrdBranch) -> TermHandle,
 ) -> TermHandle {
     kernel_term!(builder, {
-        let int_type = (decl int_decl);
+        let int_type = (decl int_declaration);
         let c_nan = (expr branch(builder, OrdBranch::NaN));
         let c_ninf = (expr branch(builder, OrdBranch::NegInf));
         let c_pinf = (expr branch(builder, OrdBranch::PosInf));
@@ -515,14 +515,14 @@ pub(super) fn emit_ieee_order_laws(
             let p2 = (expr rel_ty(builder, r2, by, "b", bz, "c"));
             (lam [h2: p2] {
                 let p3 = (expr rel_ty(builder, r3, bx, "a", bz, "c"));
-                let h1 = (var h1);
-                let h2 = (var h2);
+                let bound_h_1_term = (var h1);
+                let bound_h_2_term = (var h2);
                 (expr if r2.eval_tag(by, bz) == Some(false) {
-                                                            kernel_term!(builder, (call two_zero_ne_one, p3, h2))
+                                                            kernel_term!(builder, (call two_zero_ne_one, p3, bound_h_2_term))
                                                         } else if r3.eval_tag(bx, bz) == Some(true) {
                                                             kernel_term!(builder, (refl two, (two_one)))
                                                         } else {
-                                                            kernel_term!(builder, (call bin_trans, (var a), (var b), (var c), h1, h2))
+                                                            kernel_term!(builder, (call bin_trans, (var a), (var b), (var c), bound_h_1_term, bound_h_2_term))
                                                         })
             })
         }))

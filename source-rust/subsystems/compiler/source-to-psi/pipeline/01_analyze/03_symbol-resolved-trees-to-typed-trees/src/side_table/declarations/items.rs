@@ -9,7 +9,7 @@ impl<'input> SideTableTyper<'input> {
         span: SourceSpan,
     ) -> Option<TypeId> {
         use syntax_trees::item::MathematicalTypeNode;
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         let mut current = handle;
         let mut depth = 0usize;
         while depth < 64 {
@@ -18,29 +18,37 @@ impl<'input> SideTableTyper<'input> {
                 MathematicalTypeNode::Arrow {
                     domain, codomain, ..
                 } => {
-                    let param_ty = match self.ast.items.mathematical_type(*domain) {
+                    let parameter_type = match self.ast.items.mathematical_type(*domain) {
                         MathematicalTypeNode::Ordinary(type_ref) => self
                             .lower_type_reference(*type_ref, span)
                             .unwrap_or(TypeId::UNIT),
                         MathematicalTypeNode::Arrow { .. }
                         | MathematicalTypeNode::Application { .. } => TypeId::UNIT,
                     };
-                    params.push(param_ty);
+                    parameters.push(parameter_type);
                     current = *codomain;
                 }
                 MathematicalTypeNode::Ordinary(type_ref) => {
                     let return_type = self.lower_type_reference(*type_ref, span)?;
-                    return if params.is_empty() {
+                    return if parameters.is_empty() {
                         Some(return_type)
                     } else {
-                        Some(self.typed.type_pool.intern_machine(&params, return_type))
+                        Some(
+                            self.typed
+                                .type_pool
+                                .intern_machine(&parameters, return_type),
+                        )
                     };
                 }
                 MathematicalTypeNode::Application { .. } => {
-                    return if params.is_empty() {
+                    return if parameters.is_empty() {
                         Some(TypeId::UNIT)
                     } else {
-                        Some(self.typed.type_pool.intern_machine(&params, TypeId::UNIT))
+                        Some(
+                            self.typed
+                                .type_pool
+                                .intern_machine(&parameters, TypeId::UNIT),
+                        )
                     };
                 }
             }
@@ -277,13 +285,13 @@ impl<'input> SideTableTyper<'input> {
         }
         let mut methods = Vec::new();
         for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
-            let sig = self.ast.items.state_signature(sig_handle);
-            let (sig_type, method_generic_owner) =
-                self.lower_state_signature_type_with_owner(sig, sig.name.source_span());
+            let signature = self.ast.items.state_signature(sig_handle);
+            let (signature_type, method_generic_owner) =
+                self.lower_state_signature_type_with_owner(signature, signature.name.source_span());
             let parameter_domains = self
                 .ast
                 .items
-                .state_parameters(sig.parameters)
+                .state_parameters(signature.parameters)
                 .iter()
                 .map(|&param_handle| {
                     let param = self.ast.items.state_parameter(param_handle);
@@ -295,15 +303,15 @@ impl<'input> SideTableTyper<'input> {
                     trait_symbol: owner_sym,
                     signature_index: u32::try_from(methods.len()).expect("signature index"),
                 },
-                name: std::sync::Arc::from(sig.name.as_str(self.ast)),
+                name: std::sync::Arc::from(signature.name.as_str(self.ast)),
                 signature_handle: sig_handle,
-                signature_type: sig_type,
+                signature_type,
                 method_generic_owner,
                 parameter_domains,
-                has_default: sig.default_body.is_some(),
+                has_default: signature.default_body.is_some(),
                 effects: MethodEffects {
-                    blocks: sig.block_modality,
-                    suspends: sig.suspend_modality,
+                    blocks: signature.block_modality,
+                    suspends: signature.suspend_modality,
                 },
             });
         }
@@ -393,11 +401,11 @@ impl<'input> SideTableTyper<'input> {
         let mut index_param_syms = Vec::with_capacity(index_handles.len());
         for &arg in index_handles {
             let lowered = self.lower_type_reference(arg, domain.name.source_span());
-            let param_sym = lowered.and_then(|ty| {
+            let parameter_symbol = lowered.and_then(|ty| {
                 let row = self.typed.type_pool.row(ty)?;
                 (row.kind == TypeKind::GenericParam).then_some(row.data_first)
             });
-            index_param_syms.push(param_sym);
+            index_param_syms.push(parameter_symbol);
         }
         if owner_sym != 0 && !index_param_syms.is_empty() {
             self.domain_index_param_symbols
@@ -419,23 +427,26 @@ impl<'input> SideTableTyper<'input> {
         symbol: Option<SymbolId>,
         item_slot: Option<u32>,
     ) {
-        let mut param_types = Vec::new();
+        let mut parameter_types = Vec::new();
         if measure.parameter.is_valid() {
-            let param = self.ast.items.state_parameter(measure.parameter);
-            let param_ty = self
-                .lower_type_reference(param.type_reference, param.name.source_span())
+            let parameter = self.ast.items.state_parameter(measure.parameter);
+            let parameter_type = self
+                .lower_type_reference(parameter.type_reference, parameter.name.source_span())
                 .unwrap_or(TypeId::UNIT);
-            param_types.push(param_ty);
+            parameter_types.push(parameter_type);
         }
-        let return_ty = self
+        let return_type = self
             .lower_type_reference(measure.return_type, SourceSpan::default())
             .unwrap_or(TypeId::UNIT);
-        let measure_ty = self.typed.type_pool.intern_machine(&param_types, return_ty);
+        let measure_type = self
+            .typed
+            .type_pool
+            .intern_machine(&parameter_types, return_type);
         if let Some(measure_sym) = symbol {
-            self.bind_symbol_type(measure_sym, measure_ty);
+            self.bind_symbol_type(measure_sym, measure_type);
         }
         if let Some(slot) = item_slot {
-            let _ = self.typed.bind_item_type(slot, measure_ty);
+            let _ = self.typed.bind_item_type(slot, measure_type);
         }
     }
 

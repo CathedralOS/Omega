@@ -15,8 +15,8 @@ machine has_kind(
     symbol: u32,
     kind: u8
 ) -> bool8 {
-    let id: u64 = symbol as u64;
-    id > 0 && symbol <= table.symbol_count && id <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(table, id - 1) == kind
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0 && symbol <= table.symbol_count && symbol_id <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(table, symbol_id - 1) == kind
 }
 
 // Resolve each subject under its own declaration. Positions are one-based.
@@ -35,13 +35,13 @@ machine requirement(
     offset: u32,
     provider: u32
 ) -> Requirement {
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     let supplied: u64 = provider as u64;
     let binder: u64 = |symbols|::formal_binder(table, owner, offset) as u64;
     let empty: Requirement = Requirement { .. };
     let outcome: Requirement = match {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
-        binder == 0 || binder > table.implementation_heads.length || |symbols|::generic_binders_get(table, id - 1).lifetimes != 0 -> empty,
+        owner_id == 0 || owner_id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
+        binder == 0 || binder > table.implementation_heads.length || |symbols|::generic_binders_get(table, owner_id - 1).lifetimes != 0 -> empty,
         |symbols|::generic_binders_get(table, supplied - 1).lifetimes != 0 -> empty,
         _ -> {
             let bound: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(table, binder - 1);
@@ -73,13 +73,14 @@ machine named_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     handle: |spans|::PageHandle
 ) -> u32 {
-    let id: u64 = handle.arena_index as u64;
+    let handle_index: u64 = handle.arena_index as u64;
     let outcome: u32 = match {
         handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> 0,
-        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> 0,
+        handle_index == 0 || handle_index > tables.type_references.count || handle_index > tables.type_references.nodes.length || handle_index > resolved.type_syms.length ->
+            0,
         _ ->
-            match |refs|::tref_nodes_get(@tables.type_references, id - 1) {
-                |refs|::TypeReferenceNode::Named { .. } -> |symbols|::type_syms_get(resolved, id - 1),
+            match |refs|::tref_nodes_get(@tables.type_references, handle_index - 1) {
+                |refs|::TypeReferenceNode::Named { .. } -> |symbols|::type_syms_get(resolved, handle_index - 1),
                 _ -> 0
             }
     };
@@ -97,17 +98,21 @@ machine selection(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     handle: |spans|::PageHandle
 ) -> Selection {
-    let id: u64 = handle.arena_index as u64;
+    let handle_index: u64 = handle.arena_index as u64;
     let outcome: Selection = match {
         handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> Selection { .. },
-        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> Selection { .. },
-        !has_kind(resolved, |symbols|::type_syms_get(resolved, id - 1), |symbols|::KIND_CONFORMANCE) -> Selection { .. },
+        handle_index == 0 || handle_index > tables.type_references.count || handle_index > tables.type_references.nodes.length || handle_index > resolved.type_syms.length ->
+            Selection { .. },
+        !has_kind(resolved, |symbols|::type_syms_get(resolved, handle_index - 1), |symbols|::KIND_CONFORMANCE) -> Selection { .. },
         _ ->
-            match |refs|::tref_nodes_get(@tables.type_references, id - 1) {
-                |refs|::TypeReferenceNode::Named { .. } -> Selection { provider: |symbols|::type_syms_get(resolved, id - 1), .. },
+            match |refs|::tref_nodes_get(@tables.type_references, handle_index - 1) {
+                |refs|::TypeReferenceNode::Named { .. } -> Selection {
+                        provider: |symbols|::type_syms_get(resolved, handle_index - 1),
+                        ..
+                    },
                 |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                     Selection {
-                        provider: |symbols|::type_syms_get(resolved, id - 1),
+                        provider: |symbols|::type_syms_get(resolved, handle_index - 1),
                         inputs: arguments,
                         lifetimes: lifetime_arguments.count
                     },
@@ -144,23 +149,23 @@ machine matches_parameter(
     handle: |spans|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> bool8 {
-    let id: u64 = binder as u64;
+    let binder_id: u64 = binder as u64;
     let index: u64 = handle.arena_index as u64;
     let outcome: bool8 = match {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> false,
+        binder_id == 0 || binder_id > |symbols|::MAX_SYMBOLS || handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> false,
         index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
-        |symbols|::parameter_role_get(resolved, id - 1) == |symbols|::PARAMETER_VALUE -> {
-            let carrier: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, id - 1);
+        |symbols|::parameter_role_get(resolved, binder_id - 1) == |symbols|::PARAMETER_VALUE -> {
+            let carrier: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, binder_id - 1);
             let target: u32 = |symbols|::lookup_lexical(resolved, binder, carrier.name, |symbols|::NS_TYPE);
-            let at: u64 = target as u64;
-            let ty: u32 = match carrier.qualifier == 0 && has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) && at > 0 && at <= typed.sym_types.length
-                    && fixed_integer(@resolved.names, carrier.name) {
-                true -> |types|::sym_types_get(typed, at - 1),
+            let entry_position: u64 = target as u64;
+            let type_id: u32 = match carrier.qualifier == 0 && has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) && entry_position > 0
+                    && entry_position <= typed.sym_types.length && fixed_integer(@resolved.names, carrier.name) {
+                true -> |types|::sym_types_get(typed, entry_position - 1),
                 false -> |types|::TYPE_NONE
             };
-            retain_value(tables, resolved, handle, ty, typed)
+            retain_value(tables, resolved, handle, type_id, typed)
         },
-        |symbols|::parameter_role_get(resolved, id - 1) != |symbols|::PARAMETER_TYPE -> false,
+        |symbols|::parameter_role_get(resolved, binder_id - 1) != |symbols|::PARAMETER_TYPE -> false,
         _ ->
             match |refs|::tref_nodes_get(@tables.type_references, index - 1) {
                 |refs|::TypeReferenceNode::ConstExpression { .. } -> false,
@@ -186,12 +191,12 @@ machine fixed_integer(
     names: @|symbols|::NamePool,
     name: u32
 ) -> bool8 {
-    let id: u64 = name as u64;
-    let outcome: bool8 = match id > 0 && id <= |symbols|::MAX_NAMES && name <= names.count {
+    let name_id: u64 = name as u64;
+    let outcome: bool8 = match name_id > 0 && name_id <= |symbols|::MAX_NAMES && name <= names.count {
         false -> false,
         true -> {
-            let start: u64 = |symbols|::name_starts_get(names, id - 1) as u64;
-            let end: u64 = start + (|symbols|::name_lengths_get(names, id - 1) as u64);
+            let start: u64 = |symbols|::name_starts_get(names, name_id - 1) as u64;
+            let end: u64 = start + (|symbols|::name_lengths_get(names, name_id - 1) as u64);
             match start < end && end <= names.bytes.length {
                 true -> {
                     let parsed: |integers|::OptFixedInteger = |integers|::fixed_int_from_decimal_spelling(@|symbols|::name_bytes_slice(names)[start..end]);
@@ -289,12 +294,12 @@ public machine prepare(
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let first: u64 = arguments.start.arena_index as u64;
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     match {
         arguments.start.generation != tables.text.sources[0].generation -> {},
         first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> {},
-        arguments.count == 1 && has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && id > 0 && id <= resolved.alias_targets.length && |symbols|::alias_targets_get(resolved, id - 1).fixed_subject != 0 -> {
-            let fixed: u32 = |symbols|::named_declaration(resolved, |symbols|::alias_targets_get(resolved, id - 1).fixed_subject);
+        arguments.count == 1 && has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && owner_id > 0 && owner_id <= resolved.alias_targets.length && |symbols|::alias_targets_get(resolved, owner_id - 1).fixed_subject != 0 -> {
+            let fixed: u32 = |symbols|::named_declaration(resolved, |symbols|::alias_targets_get(resolved, owner_id - 1).fixed_subject);
             let subject: u32 = |symbols|::named_declaration(
                 resolved,
                 named_symbol(tables, resolved, |refs|::tref_arguments_get(@tables.type_references, first - 1))
@@ -304,9 +309,9 @@ public machine prepare(
                 false -> {}
             }
         },
-        id == 0 || id > |symbols|::MAX_SYMBOLS || |symbols|::generic_binders_get(resolved, id - 1).plain_types -> {},
+        owner_id == 0 || owner_id > |symbols|::MAX_SYMBOLS || |symbols|::generic_binders_get(resolved, owner_id - 1).plain_types -> {},
         !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
-        arguments.count != |symbols|::type_parameters_get(resolved, id - 1).count -> {},
+        arguments.count != |symbols|::type_parameters_get(resolved, owner_id - 1).count -> {},
         _ -> visit(tables, resolved, owner, arguments, arguments.count, typed)
     };
 
@@ -338,7 +343,7 @@ public machine prepare(
                             false -> subject_at(tables, resolved, supplied.inputs, bound.provider_position)
                         };
                         let index: u64 = subject as u64;
-                        let at: u64 = handle.arena_index as u64;
+                        let handle_index: u64 = handle.arena_index as u64;
                         match {
                             supplied.inputs.count != expected ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, supplied.inputs.count),
@@ -356,7 +361,7 @@ public machine prepare(
                             // the subject. Otherwise the postorder walk interns P<...>
                             // with every argument, including independent const values.
                             expected > 1 || (expected == 1 && bound.provider_position == 0) -> {},
-                            at == 0 || at > typed.type_ref_types.length || |types|::sym_types_get(typed, index - 1) == |types|::TYPE_NONE ->
+                            handle_index == 0 || handle_index > typed.type_ref_types.length || |types|::sym_types_get(typed, index - 1) == |types|::TYPE_NONE ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
                             _ -> {
                                 let subject_type: u32 = |types|::sym_types_get(typed, index - 1);
@@ -367,7 +372,7 @@ public machine prepare(
                                     bound.selected,
                                     subject_type
                                 );
-                                retain(typed, at -| 1, value)
+                                retain(typed, handle_index -| 1, value)
                             }
                         }
                     },
@@ -403,8 +408,8 @@ public machine deferred(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     alias: u32
 ) -> bool8 {
-    let at: u64 = alias as u64;
-    at > 0 && at <= resolved.provider_aliases.length && |symbols|::provider_aliases_get(resolved, at - 1).owner != 0
+    let entry_position: u64 = alias as u64;
+    entry_position > 0 && entry_position <= resolved.provider_aliases.length && |symbols|::provider_aliases_get(resolved, entry_position - 1).owner != 0
 }
 
 machine installed_module(
@@ -419,12 +424,12 @@ public machine valid_alias(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     alias: u32
 ) -> bool8 {
-    let id: u64 = alias as u64;
+    let alias_id: u64 = alias as u64;
     let outcome: bool8 = match {
-        !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
+        !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || alias_id == 0 || alias_id > |symbols|::MAX_SYMBOLS -> false,
         _ -> {
-            let owner: u64 = |symbols|::symbol_parent_get(resolved, id - 1) as u64;
-            let row: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(resolved, id - 1);
+            let owner: u64 = |symbols|::symbol_parent_get(resolved, alias_id - 1) as u64;
+            let row: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(resolved, alias_id - 1);
             let provider: u64 = row.provider as u64;
             match {
                 !installed_module(resolved, owner) -> false,
@@ -432,7 +437,7 @@ public machine valid_alias(
                 !has_kind(resolved, row.provider, |symbols|::KIND_CONFORMANCE) || provider == 0 || provider > |symbols|::MAX_SYMBOLS -> false,
                 _ ->
                     |symbols|::symbol_parent_get(resolved, provider - 1) as u64 == owner && |symbols|::type_parameters_get(resolved, provider - 1).count == 1
-                        && |symbols|::type_parameters_get(resolved, id - 1).count == 1
+                        && |symbols|::type_parameters_get(resolved, alias_id - 1).count == 1
             }
         }
     };
@@ -446,14 +451,16 @@ machine closed_record(
     symbol: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: u32 = match {
-        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || id == 0 || id > |symbols|::MAX_SYMBOLS || id > typed.sym_types.length -> |types|::TYPE_NONE,
-        |symbols|::type_parameters_get(resolved, id - 1).count != 0 || |symbols|::data_lifetime_count_get(resolved, id - 1) != 0 -> |types|::TYPE_NONE,
+        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || symbol_id > typed.sym_types.length ->
+            |types|::TYPE_NONE,
+        |symbols|::type_parameters_get(resolved, symbol_id - 1).count != 0 || |symbols|::data_lifetime_count_get(resolved, symbol_id - 1) != 0 ->
+            |types|::TYPE_NONE,
         _ -> {
-            let ty: u32 = |types|::sym_types_get(typed, id - 1);
-            match |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) == symbol {
-                true -> ty,
+            let type_id: u32 = |types|::sym_types_get(typed, symbol_id - 1);
+            match |types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, type_id) == symbol {
+                true -> type_id,
                 false -> |types|::TYPE_NONE
             }
         }
@@ -468,10 +475,10 @@ public machine closed_subject(
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
     let symbol: u32 = |symbols|::named_declaration(resolved, named_symbol(tables, resolved, argument));
-    let ty: u32 = closed_record(resolved, symbol, typed);
-    let at: u64 = argument.arena_index as u64;
-    let outcome: u32 = match at > 0 && at <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, at - 1) == ty {
-        true -> ty,
+    let type_id: u32 = closed_record(resolved, symbol, typed);
+    let argument_index: u64 = argument.arena_index as u64;
+    let outcome: u32 = match argument_index > 0 && argument_index <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, argument_index - 1) == type_id {
+        true -> type_id,
         false -> |types|::TYPE_NONE
     };
     outcome
@@ -492,12 +499,12 @@ machine application_targets(
     ty: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> AliasTargets {
-    let id: u64 = target as u64;
+    let target_id: u64 = target as u64;
     let first: u64 = arguments.start.arena_index as u64;
     let start: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     let outcome: AliasTargets = match {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || arguments.start.generation != tables.text.sources[0].generation -> AliasTargets { .. },
+        target_id == 0 || target_id > |symbols|::MAX_SYMBOLS || arguments.start.generation != tables.text.sources[0].generation -> AliasTargets { .. },
         first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> AliasTargets { .. },
         start >= typed.pool.args.length || start + 1 >= typed.pool.args.length || start + 1 >= (typed.pool.args_count as u64) -> AliasTargets { .. },
         _ -> {
@@ -510,7 +517,7 @@ machine application_targets(
                 |types|::type_kind(@typed.pool, value) != |types|::TY_KIND_CONST_IMPLEMENTATION || |types|::type_data_c(@typed.pool, value) != subject ->
                     AliasTargets { .. },
                 arguments.count == 1 && valid_alias(resolved, target) -> {
-                    let row: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(resolved, id - 1);
+                    let row: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(resolved, target_id - 1);
                     match row.owner == owner && row.provider == provider && row.requirement == required {
                         true -> AliasTargets { template: target, .. },
                         false -> AliasTargets { .. }
@@ -519,14 +526,15 @@ machine application_targets(
                 arguments.count != 2 || target != owner || !has_kind(resolved, target, |symbols|::KIND_DATA) -> AliasTargets { .. },
                 first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> AliasTargets { .. },
                 _ -> {
-                    let parent: u64 = |symbols|::symbol_parent_get(resolved, id - 1) as u64;
+                    let parent: u64 = |symbols|::symbol_parent_get(resolved, target_id - 1) as u64;
                     let nominal: u32 = |types|::type_data_a(@typed.pool, subject);
                     let bound: Requirement = requirement(resolved, owner, 1, provider);
                     match {
                         !installed_module(resolved, parent) -> AliasTargets { .. },
                         provider != named_symbol(tables, resolved, |refs|::tref_arguments_get(@tables.type_references, first)) || !has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) ->
                             AliasTargets { .. },
-                        |symbols|::type_parameters_get(resolved, id - 1).count != 2 || bound.position != 1 || bound.subject != nominal -> AliasTargets { .. },
+                        |symbols|::type_parameters_get(resolved, target_id - 1).count != 2 || bound.position != 1 || bound.subject != nominal ->
+                            AliasTargets { .. },
                         required == 0 || required != bound.selected -> AliasTargets { .. },
                         _ -> AliasTargets { direct: target, .. }
                     }
@@ -544,7 +552,7 @@ public machine alias_targets(
     ty: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> AliasTargets {
-    let id: u64 = definition.expansion.arena_index as u64;
+    let expansion_index: u64 = definition.expansion.arena_index as u64;
     let outcome: AliasTargets = match {
         !resolved.has_file_selection || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_c(@typed.pool, ty) != 2 ->
             AliasTargets { .. },
@@ -552,12 +560,13 @@ public machine alias_targets(
         definition.expansion.generation == 0 || definition.expansion.generation != tables.text.sources[0].generation -> AliasTargets { .. },
         definition.authored_expansion.arena_index != definition.expansion.arena_index || definition.authored_expansion.generation != definition.expansion.generation ->
             AliasTargets { .. },
-        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> AliasTargets { .. },
+        expansion_index == 0 || expansion_index > tables.type_references.count || expansion_index > tables.type_references.nodes.length || expansion_index > resolved.type_syms.length ->
+            AliasTargets { .. },
         _ ->
-            match |refs|::tref_nodes_get(@tables.type_references, id - 1) {
+            match |refs|::tref_nodes_get(@tables.type_references, expansion_index - 1) {
                 |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
                     match base_name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && base_name.path.count == 1 && lifetime_arguments.count == 0 {
-                        true -> application_targets(tables, resolved, |symbols|::type_syms_get(resolved, id - 1), arguments, ty, typed),
+                        true -> application_targets(tables, resolved, |symbols|::type_syms_get(resolved, expansion_index - 1), arguments, ty, typed),
                         false -> AliasTargets { .. }
                     },
                 _ -> AliasTargets { .. }

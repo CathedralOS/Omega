@@ -2,7 +2,7 @@
 
 use simd/simd_v128.omg as simd;
 use simd/simd_stream.omg;
-use simd/helpers.omg;
+use simd/sequence_emitters.omg;
 
 // ---------------------------------------------------------------------------
 // 4. PackedFloatUnaryOperation emitter (1:1 with `simd.rs` lines 2020-2197)
@@ -47,7 +47,7 @@ public machine emit_packed_float_unary(
         (kind == |simd_stream|::OP_FLOAT_UNARY_CONVERT_F16X4_TO_F32X4) || (kind == |simd_stream|::OP_FLOAT_UNARY_CONVERT_F32X4_TO_F16X4) || (kind == |simd_stream|::OP_FLOAT_UNARY_CONVERT_F16X8_TO_F32X8) || (kind == |simd_stream|::OP_FLOAT_UNARY_CONVERT_F32X8_TO_F16X8) ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_UNSUPPORTED_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         simple_subop != |simd_stream|::SUBOP_NONE -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_unary_load_op_store_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_unary_load_op_store_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -183,9 +183,17 @@ public machine emit_packed_float_unary(
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_FLOAT_UNARY_SHUFFLE_F32X4 ->
-            |helpers|::emit_shuffle_4x32(out_bytes, start_cursor, allocated_local_types, scratch, operation.immediate_byte, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_shuffle_4x32(
+                out_bytes,
+                start_cursor,
+                allocated_local_types,
+                scratch,
+                operation.immediate_byte,
+                source_pointer,
+                destination_pointer
+            ),
         (kind == |simd_stream|::OP_FLOAT_UNARY_LOAD_LE_F32X4) || (kind == |simd_stream|::OP_FLOAT_UNARY_STORE_LE_F32X4) || (kind == |simd_stream|::OP_FLOAT_UNARY_LOAD_LE_F64X2) || (kind == |simd_stream|::OP_FLOAT_UNARY_STORE_LE_F64X2) -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_v128_copy_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_v128_copy_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -195,7 +203,7 @@ public machine emit_packed_float_unary(
             );
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
-        _ -> |helpers|::emit_reduce_float_wasm(out_bytes, start_cursor, allocated_local_types, scratch, kind, source_pointer, destination_pointer)
+        _ -> |sequence_emitters|::emit_reduce_float_wasm(out_bytes, start_cursor, allocated_local_types, scratch, kind, source_pointer, destination_pointer)
     };
     outcome
 }
@@ -227,7 +235,7 @@ machine lookup_float_binary_simple_subop(
 }
 
 machine emit_float_minmax_chunk_stream(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     left_pointer: u32,
     right_pointer: u32,
@@ -238,19 +246,26 @@ machine emit_float_minmax_chunk_stream(
     equal_subopcode: u32,
     byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
-    current_stream = |simd_stream|::emit_v128_load(out_bytes, current_stream, byte_offset);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, first_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, right_pointer);
-    current_stream = |simd_stream|::emit_v128_load(out_bytes, current_stream, byte_offset);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, second_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, destination_pointer);
-    current_stream = |helpers|::emit_float_minmax_pair_stream(out_bytes, current_stream, first_local, second_local, minmax_subopcode, equal_subopcode);
-    |simd_stream|::emit_v128_store(out_bytes, current_stream, byte_offset)
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, left_pointer);
+    current_stream = |simd_stream|::emit_v128_load(output_bytes, current_stream, byte_offset);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, first_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, right_pointer);
+    current_stream = |simd_stream|::emit_v128_load(output_bytes, current_stream, byte_offset);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, second_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, destination_pointer);
+    current_stream = |sequence_emitters|::emit_float_minmax_pair_stream(
+        output_bytes,
+        current_stream,
+        first_local,
+        second_local,
+        minmax_subopcode,
+        equal_subopcode
+    );
+    |simd_stream|::emit_v128_store(output_bytes, current_stream, byte_offset)
 }
 
 /// Emits Wasm `0xFD` bytecode for `PackedFloatBinaryOperation` matching
@@ -273,7 +288,7 @@ public machine emit_packed_float_binary(
     let simple_subop: u32 = lookup_float_binary_simple_subop(operation_kind);
     let outcome: |simd_stream|::SimdEmitResult = match {
         simple_subop != |simd_stream|::SUBOP_NONE -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_simple_binop_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_simple_binop_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 left_pointer,
@@ -288,7 +303,7 @@ public machine emit_packed_float_binary(
                 true -> |simd|::SUBOP_F32X4_ADD,
                 _ -> |simd_stream|::SUBOP_F32X4_MUL
             };
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_chunked_binop_loop(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_chunked_binop_loop(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 left_pointer,
@@ -306,7 +321,7 @@ public machine emit_packed_float_binary(
                 operation_kind == |simd_stream|::OP_FLOAT_BINARY_SUB_F32X8 -> |simd_stream|::SUBOP_F32X4_SUB,
                 _ -> |simd_stream|::SUBOP_F32X4_MUL
             };
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_chunked_binop_loop(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_chunked_binop_loop(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 left_pointer,
@@ -409,7 +424,7 @@ public machine emit_packed_float_binary(
 // ---------------------------------------------------------------------------
 
 machine emit_fma_f32_wide_loop(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     accumulator_pointer: u32,
     left_factor_pointer: u32,
@@ -418,9 +433,9 @@ machine emit_fma_f32_wide_loop(
     chunk_index: u64,
     chunk_count: u64
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
-    ensures result.cursor <= out_bytes.length
+    ensures result.cursor <= output_bytes.length
     terminates by chunk_count - chunk_index
 {
     let outcome: |simd_stream|::SimdByteStream = match chunk_index < chunk_count {
@@ -428,18 +443,18 @@ machine emit_fma_f32_wide_loop(
         _ -> {
             let byte_offset: u64 = chunk_index * 16u64;
             mutable next_stream: |simd_stream|::SimdByteStream = stream;
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, destination_pointer);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, left_factor_pointer);
-            next_stream = |simd_stream|::emit_v128_load(out_bytes, next_stream, byte_offset);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, right_factor_pointer);
-            next_stream = |simd_stream|::emit_v128_load(out_bytes, next_stream, byte_offset);
-            next_stream = |simd_stream|::emit_simd_op(out_bytes, next_stream, |simd_stream|::SUBOP_F32X4_MUL);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, accumulator_pointer);
-            next_stream = |simd_stream|::emit_v128_load(out_bytes, next_stream, byte_offset);
-            next_stream = |simd_stream|::emit_simd_op(out_bytes, next_stream, |simd|::SUBOP_F32X4_ADD);
-            next_stream = |simd_stream|::emit_v128_store(out_bytes, next_stream, byte_offset);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, destination_pointer);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, left_factor_pointer);
+            next_stream = |simd_stream|::emit_v128_load(output_bytes, next_stream, byte_offset);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, right_factor_pointer);
+            next_stream = |simd_stream|::emit_v128_load(output_bytes, next_stream, byte_offset);
+            next_stream = |simd_stream|::emit_simd_op(output_bytes, next_stream, |simd_stream|::SUBOP_F32X4_MUL);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, accumulator_pointer);
+            next_stream = |simd_stream|::emit_v128_load(output_bytes, next_stream, byte_offset);
+            next_stream = |simd_stream|::emit_simd_op(output_bytes, next_stream, |simd|::SUBOP_F32X4_ADD);
+            next_stream = |simd_stream|::emit_v128_store(output_bytes, next_stream, byte_offset);
             emit_fma_f32_wide_loop(
-                out_bytes,
+                output_bytes,
                 next_stream,
                 accumulator_pointer,
                 left_factor_pointer,

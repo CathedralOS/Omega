@@ -3,8 +3,8 @@
 // mirroring `proof.rs`, `construction.rs`, `unoptimized.rs`, and
 // `structural_places.rs` in `optimization-unit`.
 
-use {function_identity}/function_identity.omg as fi;
-use {wire}/hashes/digest_encoder.omg as de;
+use {function_identity}/function_identity.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const OWNER_OPERATION: u8 = 0u8;
 public const OWNER_EDGE: u8 = 1u8;
@@ -30,7 +30,7 @@ public const MAX_FACTS: u64 = 64u64;
 
 public data AcceptedObligationFactRecord [copy] {
     identity: [u8; 32];
-    psi: |fi|::TerminalPsiIdentity;
+    psi: |function_identity|::TerminalPsiIdentity;
     proof_bundle_fp: [u8; 32];
 
     machine: u64;
@@ -114,15 +114,15 @@ public machine bytes32_eq(
     left_slice: [u8; 32],
     bytes: [u8; 32]
 ) -> bool8 {
-    |fi|::bytes_equal(@left_slice[..], @bytes[..])
+    |function_identity|::bytes_equal(@left_slice[..], @bytes[..])
 }
 
 // Streamed canonical BLAKE3 digest for `AcceptedObligationFactIdentity`,
 // matching `optimization-records/src/identities.rs` + `proof.rs::accepted_obligation_fact_identity`
 // byte-for-byte with zero intermediate buffer allocation.
 public machine accepted_obligation_fact_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
-    psi: |fi|::TerminalPsiIdentity,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    psi: |function_identity|::TerminalPsiIdentity,
     proof_bundle_fp: [u8; 32],
     machine_id: u64,
     owner_kind: u8,
@@ -145,43 +145,43 @@ public machine accepted_obligation_fact_identity(
     // Two fingerprints, vocabulary marker, owner kind and four u64 fields.
     let canonical_len: u64 = fact_domain.length + 32 + 32 + 2 + 1 + 4 * 8 + proposition.length + recv_extra;
 
-    |de|::dde_init(enc, @outer_domain[..]);
-    |de|::dde_u64(enc, canonical_len);
-    |de|::dde_raw(enc, @fact_domain[..]);
+    |digest_encoder|::dde_init(enc, @outer_domain[..]);
+    |digest_encoder|::dde_u64(enc, canonical_len);
+    |digest_encoder|::dde_raw(enc, @fact_domain[..]);
     let prog_fp: [u8; 32] = psi.program_fingerprint;
-    |de|::dde_raw(enc, @prog_fp[..]);
-    |de|::dde_u16(enc, psi.vocabulary_marker);
-    |de|::dde_raw(enc, @proof_bundle_fp[..]);
-    |de|::dde_u64(enc, machine_id);
-    |de|::dde_byte(enc, owner_kind);
-    |de|::dde_u64(enc, owner_id);
-    |de|::dde_u64(enc, obligation);
-    |de|::dde_u64(enc, proposition.length);
-    |de|::dde_raw(enc, proposition);
+    |digest_encoder|::dde_raw(enc, @prog_fp[..]);
+    |digest_encoder|::dde_u16(enc, psi.vocabulary_marker);
+    |digest_encoder|::dde_raw(enc, @proof_bundle_fp[..]);
+    |digest_encoder|::dde_u64(enc, machine_id);
+    |digest_encoder|::dde_byte(enc, owner_kind);
+    |digest_encoder|::dde_u64(enc, owner_id);
+    |digest_encoder|::dde_u64(enc, obligation);
+    |digest_encoder|::dde_u64(enc, proposition.length);
+    |digest_encoder|::dde_raw(enc, proposition);
     match has_scalar_receiving {
         true -> {
-            |de|::dde_raw(enc, @recv_domain[..]);
-            |de|::dde_raw(enc, receiving_bytes);
+            |digest_encoder|::dde_raw(enc, @recv_domain[..]);
+            |digest_encoder|::dde_raw(enc, receiving_bytes);
         },
         false -> {}
     };
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_finish(enc)
 }
 
 // Mirrors AcceptedObligationFact::new for checked integer operations.
 // These sites have no proposition bytes or scalar receiving payload.
 public machine checked_integer_fact(
-    psi: |fi|::TerminalPsiIdentity,
+    psi: |function_identity|::TerminalPsiIdentity,
     proof_bundle_fp: [u8; 32],
     machine_id: u64,
     operation: u64,
     obligation: u64
 ) -> AcceptedObligationFactRecord {
-    mutable enc: |de|::DomainDigestEncoder = zero_value::<|de|::DomainDigestEncoder>();
+    mutable digest_encoder: |digest_encoder|::DomainDigestEncoder = zero_value::<|digest_encoder|::DomainDigestEncoder>();
     let empty: [u8; 1] = [0u8];
     AcceptedObligationFactRecord {
         identity: accepted_obligation_fact_identity(
-            @mutable enc,
+            @mutable digest_encoder,
             psi,
             proof_bundle_fp,
             machine_id,
@@ -271,12 +271,12 @@ public machine retained_fact(
                 match half_span < remaining_span && half_span < facts.length - low_index {
                     false -> ObligationLookup { .. },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let fact: AcceptedObligationFactRecord = facts[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let fact: AcceptedObligationFactRecord = facts[midpoint];
                         match {
                             fact_key_eq(fact, key) -> ObligationLookup { found: true, identity: fact.identity },
                             fact_key_lt(fact, key) -> {
-                                let next_low: u64 = mid + 1;
+                                let next_low: u64 = midpoint + 1;
                                 let next_span: u64 = remaining_span - half_span - 1;
                                 match next_low <= facts.length && next_span <= facts.length - next_low && next_span < remaining_span {
                                     true -> search(facts, key, next_low, next_span),
@@ -294,22 +294,22 @@ public machine retained_fact(
 }
 
 machine validate_and_copy_facts(
-    enc: @mutable |de|::DomainDigestEncoder,
-    unit_psi: |fi|::TerminalPsiIdentity,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    unit_psi: |function_identity|::TerminalPsiIdentity,
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
     recv_arena: @[u8],
     index: u64,
     count: u64,
-    out_sorted: @mutable [AcceptedObligationFactRecord]
+    output_sorted: @mutable [AcceptedObligationFactRecord]
 ) -> u8
-    requires count <= out_sorted.length && count == facts.length && index <= count
+    requires count <= output_sorted.length && count == facts.length && index <= count
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
             let field_value: AcceptedObligationFactRecord = facts[index];
-            match !|fi|::terminal_identity_equals(field_value.psi, unit_psi) {
+            match !|function_identity|::terminal_identity_equals(field_value.psi, unit_psi) {
                 true -> ATTACH_PSI_MISMATCH,
                 false ->
                     match field_value.owner_kind > OWNER_TERMINATOR {
@@ -331,7 +331,7 @@ machine validate_and_copy_facts(
                                         false -> recv_arena[0u64..0u64]
                                     };
                                     let expected_id: [u8; 32] = accepted_obligation_fact_identity(
-                                        enc,
+                                        digest_encoder,
                                         field_value.psi,
                                         field_value.proof_bundle_fp,
                                         field_value.machine,
@@ -344,8 +344,8 @@ machine validate_and_copy_facts(
                                     );
                                     match bytes32_eq(field_value.identity, expected_id) {
                                         true -> {
-                                            out_sorted[index] = field_value;
-                                            validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, index + 1u64, count, out_sorted)
+                                            output_sorted[index] = field_value;
+                                            validate_and_copy_facts(digest_encoder, unit_psi, facts, prop_arena, recv_arena, index + 1u64, count, output_sorted)
                                         },
                                         false -> ATTACH_INVALID_IDENTITY
                                     }
@@ -366,19 +366,19 @@ const FACTS_ORDER_DUPLICATE: u8 = 1u8;
 const FACTS_ORDER_UNSORTED: u8 = 2u8;
 
 machine classify_facts_order(
-    out_sorted: @[AcceptedObligationFactRecord],
+    output_sorted: @[AcceptedObligationFactRecord],
     scan_index: u64,
     limit: u64
 ) -> u8
-    requires limit < out_sorted.length && scan_index <= limit
+    requires limit < output_sorted.length && scan_index <= limit
     terminates by limit - scan_index
 {
     let outcome: u8 = match scan_index < limit {
         true -> {
-            let left_fact: AcceptedObligationFactRecord = out_sorted[scan_index];
-            let right_fact: AcceptedObligationFactRecord = out_sorted[scan_index + 1u64];
+            let left_fact: AcceptedObligationFactRecord = output_sorted[scan_index];
+            let right_fact: AcceptedObligationFactRecord = output_sorted[scan_index + 1u64];
             match fact_key_lt(left_fact, right_fact) {
-                true -> classify_facts_order(out_sorted, scan_index + 1u64, limit),
+                true -> classify_facts_order(output_sorted, scan_index + 1u64, limit),
                 false ->
                     match fact_key_eq(left_fact, right_fact) {
                         true -> FACTS_ORDER_DUPLICATE,
@@ -392,37 +392,37 @@ machine classify_facts_order(
 }
 
 machine sift_down_facts(
-    out_sorted: @mutable [AcceptedObligationFactRecord],
-    heap_len: u64,
+    output_sorted: @mutable [AcceptedObligationFactRecord],
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= out_sorted.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= output_sorted.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match fact_key_lt(out_sorted[left_child], out_sorted[right_child]) {
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match fact_key_lt(output_sorted[left_child], output_sorted[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && fact_key_lt(
-                    out_sorted[root_index],
-                    out_sorted[largest_child]
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && fact_key_lt(
+                    output_sorted[root_index],
+                    output_sorted[largest_child]
                 ) {
                 true -> {
-                    let temporary: AcceptedObligationFactRecord = out_sorted[root_index];
-                    out_sorted[root_index] = out_sorted[largest_child];
-                    out_sorted[largest_child] = temporary;
-                    sift_down_facts(out_sorted, heap_len, largest_child)
+                    let temporary: AcceptedObligationFactRecord = output_sorted[root_index];
+                    output_sorted[root_index] = output_sorted[largest_child];
+                    output_sorted[largest_child] = temporary;
+                    sift_down_facts(output_sorted, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -432,71 +432,71 @@ machine sift_down_facts(
 }
 
 machine build_facts_heap(
-    out_sorted: @mutable [AcceptedObligationFactRecord],
+    output_sorted: @mutable [AcceptedObligationFactRecord],
     count: u64,
     remaining: u64
 )
-    requires count <= out_sorted.length && remaining <= count
+    requires count <= output_sorted.length && remaining <= count
     terminates by remaining
 {
     match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_facts(out_sorted, count, node_index);
-            build_facts_heap(out_sorted, count, node_index)
+            sift_down_facts(output_sorted, count, node_index);
+            build_facts_heap(output_sorted, count, node_index)
         },
         false -> {}
     };
 }
 
 machine extract_facts_heap(
-    out_sorted: @mutable [AcceptedObligationFactRecord],
-    heap_len: u64
+    output_sorted: @mutable [AcceptedObligationFactRecord],
+    heap_length: u64
 )
-    requires heap_len <= out_sorted.length
-    terminates by heap_len
+    requires heap_length <= output_sorted.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let top_fact: AcceptedObligationFactRecord = out_sorted[0u64];
-            out_sorted[0u64] = out_sorted[last_index];
-            out_sorted[last_index] = top_fact;
-            sift_down_facts(out_sorted, last_index, 0u64);
-            extract_facts_heap(out_sorted, last_index)
+            let last_index: u64 = heap_length - 1u64;
+            let top_fact: AcceptedObligationFactRecord = output_sorted[0u64];
+            output_sorted[0u64] = output_sorted[last_index];
+            output_sorted[last_index] = top_fact;
+            sift_down_facts(output_sorted, last_index, 0u64);
+            extract_facts_heap(output_sorted, last_index)
         },
         false -> {}
     };
 }
 
 machine sort_facts_heapsort(
-    out_sorted: @mutable [AcceptedObligationFactRecord],
+    output_sorted: @mutable [AcceptedObligationFactRecord],
     count: u64
 )
-    requires count <= out_sorted.length
+    requires count <= output_sorted.length
 {
     match count <= 1u64 {
         true -> {},
         false -> {
-            build_facts_heap(out_sorted, count, count / 2u64);
-            extract_facts_heap(out_sorted, count)
+            build_facts_heap(output_sorted, count, count / 2u64);
+            extract_facts_heap(output_sorted, count)
         }
     };
 }
 
 machine check_dup_facts(
-    out_sorted: @[AcceptedObligationFactRecord],
+    output_sorted: @[AcceptedObligationFactRecord],
     depth: u64,
     limit: u64
 ) -> bool8
-    requires limit < out_sorted.length && depth <= limit
+    requires limit < output_sorted.length && depth <= limit
     terminates by limit - depth
 {
     let outcome: bool8 = match depth < limit {
         true ->
-            match fact_key_eq(out_sorted[depth], out_sorted[depth + 1u64]) {
+            match fact_key_eq(output_sorted[depth], output_sorted[depth + 1u64]) {
                 true -> true,
-                false -> check_dup_facts(out_sorted, depth + 1u64, limit)
+                false -> check_dup_facts(output_sorted, depth + 1u64, limit)
             },
         false -> false
     };
@@ -506,9 +506,9 @@ machine check_dup_facts(
 // Validates, sorts by `(machine, owner, obligation)`, and rejects duplicate
 // owners, mirroring `proof.rs::attach_accepted_obligation_facts`.
 public machine attach_accepted_obligation_facts(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     already_attached: bool8,
-    unit_psi: |fi|::TerminalPsiIdentity,
+    unit_psi: |function_identity|::TerminalPsiIdentity,
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
     recv_arena: @[u8],
@@ -602,11 +602,11 @@ machine check_cleanup_order(
 // Verifies strict ascending order on `(machine, edge, action_ordinal)` for
 // verified source-owned cleanup custody (`proof.rs::validate_owned_cleanup_evidence`).
 public machine cleanup_catalog_valid(
-    catalog_psi: |fi|::TerminalPsiIdentity,
-    unit_psi: |fi|::TerminalPsiIdentity,
+    catalog_psi: |function_identity|::TerminalPsiIdentity,
+    unit_psi: |function_identity|::TerminalPsiIdentity,
     rows: @[SourceOwnedCleanupRow]
 ) -> bool8 {
-    let outcome: bool8 = match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
+    let outcome: bool8 = match !|function_identity|::terminal_identity_equals(catalog_psi, unit_psi) {
         true -> false,
         false ->
             match rows.length <= 1u64 {
@@ -632,14 +632,14 @@ machine owns_cleanup_loop(
 {
     let outcome: bool8 = match lo < hi && remaining > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: SourceOwnedCleanupRow = rows[mid];
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let row: SourceOwnedCleanupRow = rows[midpoint];
             match row.machine == machine_id && row.edge == edge && row.action_ordinal == action_ordinal {
                 true -> bytes32_eq(row.invocation_digest, invocation_digest),
                 false ->
                     match cleanup_key_lt(row.machine, row.edge, row.action_ordinal, machine_id, edge, action_ordinal) {
-                        true -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, mid + 1u64, hi, remaining - 1u64),
-                        false -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, lo, mid, remaining - 1u64)
+                        true -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, midpoint + 1u64, hi, remaining - 1u64),
+                        false -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, lo, midpoint, remaining - 1u64)
                     }
             }
         },
@@ -671,10 +671,10 @@ machine check_fn_blocks_sorted(
     let outcome: bool8 = match b_idx < count - 1u64 {
         true -> {
             let index: u64 = offset + b_idx;
-            let next_idx: u64 = index + 1u64;
-            match index < all_blocks.length && next_idx < all_blocks.length {
+            let next_index: u64 = index + 1u64;
+            match index < all_blocks.length && next_index < all_blocks.length {
                 true ->
-                    match all_blocks[index] >= all_blocks[next_idx] {
+                    match all_blocks[index] >= all_blocks[next_index] {
                         true -> false,
                         false -> check_fn_blocks_sorted(all_blocks, offset, count, b_idx + 1u64)
                     },
@@ -735,9 +735,9 @@ public machine validate_unit_seed_order(
     functions: @[SeedFunctionHeader],
     all_blocks: @[u64]
 ) -> u8 {
-    let fn_rc: u8 = check_seed_functions_loop(functions, all_blocks, 0u64);
-    let outcome: u8 = match fn_rc != SEED_OK {
-        true -> fn_rc,
+    let function_rc: u8 = check_seed_functions_loop(functions, all_blocks, 0u64);
+    let outcome: u8 = match function_rc != SEED_OK {
+        true -> function_rc,
         false ->
             match functions.length > 1u64 {
                 true -> check_machine_order_loop(functions, 0u64),
@@ -750,15 +750,15 @@ public machine validate_unit_seed_order(
 // Mirrors `unoptimized.rs::OptimizedAbstractProgram::unoptimized`.
 public machine validate_unoptimized_admission(
     psi_phase_selection_count: u64,
-    unit_psi: |fi|::TerminalPsiIdentity,
-    plan_psi: |fi|::TerminalPsiIdentity,
+    unit_psi: |function_identity|::TerminalPsiIdentity,
+    plan_psi: |function_identity|::TerminalPsiIdentity,
     unit_entry: u64,
     plan_entry: u64
 ) -> u8 {
     let outcome: u8 = match psi_phase_selection_count > 0u64 {
         true -> UNOPT_UNCONSUMED_PSI_PHASE,
         false ->
-            match !|fi|::terminal_identity_equals(unit_psi, plan_psi) || unit_entry != plan_entry {
+            match !|function_identity|::terminal_identity_equals(unit_psi, plan_psi) || unit_entry != plan_entry {
                 true -> UNOPT_DETACHED_FROM_PLAN,
                 false -> UNOPT_OK
             }
@@ -903,8 +903,8 @@ machine find_structural_case(
 }
 
 machine descend_path_loop(
-    pos_kind: u8,
-    cur_id: u64,
+    position_kind: u8,
+    current_id: u64,
     path: @[PathSegment],
     state: u64,
     types: @[StructuralTypeEntry],
@@ -914,27 +914,28 @@ machine descend_path_loop(
     requires state <= path.length
     terminates by path.length - state
 {
-    let outcome: DescentResult = match state < path.length {
+    let outcome: DescentResult = match
+    state < path.length {
         true -> {
-            let seg: PathSegment = path[state];
-            match pos_kind == POS_TYPE {
+            let segment: PathSegment = path[state];
+            match position_kind == POS_TYPE {
                 true -> {
-                    let t_idx: u64 = find_structural_type(types, cur_id);
+                    let t_idx: u64 = find_structural_type(types, current_id);
                     match t_idx < types.length {
                         true -> {
                             let ty: StructuralTypeEntry = types[t_idx];
-                            match seg.kind == SEG_REFERENT {
+                            match segment.kind == SEG_REFERENT {
                                 true ->
                                     match ty.shape_kind == SHAPE_REFERENCE && (ty.access == ACCESS_READ || ty.access == ACCESS_MUTABLE) {
                                         true -> descend_path_loop(POS_TYPE, ty.referent_or_element, path, state + 1u64, types, fields, cases),
                                         false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                     },
                                 false ->
-                                    match seg.kind == SEG_FIELD {
+                                    match segment.kind == SEG_FIELD {
                                         true ->
                                             match ty.shape_kind == SHAPE_RECORD {
                                                 true -> {
-                                                    let f_idx: u64 = find_structural_field(fields, ty.member_offset, ty.member_count, seg.id_or_index);
+                                                    let f_idx: u64 = find_structural_field(fields, ty.member_offset, ty.member_count, segment.id_or_index);
                                                     match f_idx < fields.length && fields[f_idx].is_structural {
                                                         true ->
                                                             descend_path_loop(POS_TYPE, fields[f_idx].next_type_id, path, state + 1u64, types, fields, cases),
@@ -944,16 +945,16 @@ machine descend_path_loop(
                                                 false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                             },
                                         false ->
-                                            match seg.kind == SEG_FIXED_INDEX {
+                                            match segment.kind == SEG_FIXED_INDEX {
                                                 true ->
                                                     match ty.shape_kind == SHAPE_FIXED_ARRAY {
                                                         true -> descend_path_loop(POS_TYPE, ty.referent_or_element, path, state + 1u64, types, fields, cases),
                                                         false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                                     },
                                                 false ->
-                                                    match seg.kind == SEG_CASE && ty.shape_kind == SHAPE_SUM {
+                                                    match segment.kind == SEG_CASE && ty.shape_kind == SHAPE_SUM {
                                                         true -> {
-                                                            let c_idx: u64 = find_structural_case(cases, ty.member_offset, ty.member_count, seg.id_or_index);
+                                                            let c_idx: u64 = find_structural_case(cases, ty.member_offset, ty.member_count, segment.id_or_index);
                                                             match c_idx < cases.length {
                                                                 true -> descend_path_loop(POS_CASE_PAYLOAD, c_idx, path, state + 1u64, types, fields, cases),
                                                                 false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
@@ -969,10 +970,10 @@ machine descend_path_loop(
                     }
                 },
                 false ->
-                    match seg.kind == SEG_FIELD && cur_id < cases.length {
+                    match segment.kind == SEG_FIELD && current_id < cases.length {
                         true -> {
-                            let c_entry: StructuralCaseEntry = cases[cur_id];
-                            let f_idx: u64 = find_structural_field(fields, c_entry.field_offset, c_entry.field_count, seg.id_or_index);
+                            let c_entry: StructuralCaseEntry = cases[current_id];
+                            let f_idx: u64 = find_structural_field(fields, c_entry.field_offset, c_entry.field_count, segment.id_or_index);
                             match f_idx < fields.length && fields[f_idx].is_structural {
                                 true -> descend_path_loop(POS_TYPE, fields[f_idx].next_type_id, path, state + 1u64, types, fields, cases),
                                 false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
@@ -981,9 +982,13 @@ machine descend_path_loop(
                         false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                     }
             }
-        },
-        false -> DescentResult { found: true, pos_kind: pos_kind, id_or_case_idx: cur_id }
-    };
+        }, false -> DescentResult {
+            found: true,
+            pos_kind: position_kind,
+            id_or_case_idx: current_id
+        }
+    }
+    ;
     outcome
 }
 

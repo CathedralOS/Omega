@@ -7,7 +7,7 @@
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
-use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables.omg;
 
 public const ACCESS_OWNED: u8 = 1u8;
 public const ACCESS_SHARED_BORROW: u8 = 2u8;
@@ -76,11 +76,11 @@ public data CallingSignatureEntry [copy] {
     boundary_id: u64;
     is_ok: bool8;
     application_id: u64;
-    error_text: |ext|::ExtensionByteSpan;
+    error_text: |semantic_extension_tables|::ExtensionByteSpan;
 }
 
 public data LayoutEntrySpec [copy] {
-    field: |ext|::ExtensionByteSpan;
+    field: |semantic_extension_tables|::ExtensionByteSpan;
     has_member_identity: bool8;
     member_identity: u64;
     slot_tag: u8;
@@ -165,7 +165,7 @@ public data AccessProfileRequirementEntry [copy] {
 public data AccessLifecyclePlanEntry [copy] {
     boundary_id: u64;
     has_target: bool8;
-    target_name: |ext|::ExtensionByteSpan;
+    target_name: |semantic_extension_tables|::ExtensionByteSpan;
     pointer_size: u64;
     pointer_alignment: u64;
     case_tag_size: u64;
@@ -259,29 +259,32 @@ public data ReborrowRestoredCallUseEntry [copy] {
 
 machine ok_status(
     next_pos: u64
-) -> |ext|::ExtensionWriteStatus {
-    |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: next_pos }
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    |semantic_extension_tables|::ExtensionWriteStatus {
+        code: |semantic_extension_tables|::EXT_OK,
+        next_pos: next_pos
+    }
 }
 
 machine err_status(
     code: u8,
     offset: u64
-) -> |ext|::ExtensionWriteStatus {
-    |ext|::ExtensionWriteStatus { code: code, next_pos: offset }
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    |semantic_extension_tables|::ExtensionWriteStatus { code: code, next_pos: offset }
 }
 
 machine write_optional_u64(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     present: bool8,
     value: u64
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match present {
-        false -> |ext|::write_byte_checked(out, offset, 0u8),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match present {
+        false -> |semantic_extension_tables|::write_byte_checked(output_bytes, offset, 0u8),
         true -> {
-            let tag: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
-            match tag.code == |ext|::EXT_OK {
-                true -> |ext|::write_u64_checked(out, tag.next_pos, value),
+            let tag: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(output_bytes, offset, 1u8);
+            match tag.code == |semantic_extension_tables|::EXT_OK {
+                true -> |semantic_extension_tables|::write_u64_checked(output_bytes, tag.next_pos, value),
                 false -> tag
             }
         }
@@ -295,20 +298,24 @@ machine write_u64_slice(
     values: @[u64],
     start: u64,
     count: u64
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match start <= values.length {
-        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= values.length {
+        false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
         true ->
             match count <= values.length - start {
-                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
                 true ->
                     match count <= 4294967295u64 {
-                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
                         true -> {
-                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
-                            match hdr.code == |ext|::EXT_OK {
-                                true -> write_items(out, hdr.next_pos, values, start, count, 0u64),
-                                false -> hdr
+                            let count_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                out,
+                                offset,
+                                count as u32
+                            );
+                            match count_write_status.code == |semantic_extension_tables|::EXT_OK {
+                                true -> write_items(out, count_write_status.next_pos, values, start, count, 0u64),
+                                false -> count_write_status
                             }
                         }
                     }
@@ -323,19 +330,23 @@ machine write_u64_slice(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= values.length
         requires count <= values.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let res: |ext|::ExtensionWriteStatus = |ext|::write_u64_checked(out, cursor, values[start + index]);
-                match res.code == |ext|::EXT_OK {
-                    true -> write_items(out, res.next_pos, values, start, count, index + 1u64),
-                    false -> res
+                let values_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u64_checked(
+                    out,
+                    cursor,
+                    values[start + index]
+                );
+                match values_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_items(out, values_write_status.next_pos, values, start, count, index + 1u64),
+                    false -> values_write_status
                 }
             }
         };
@@ -350,12 +361,12 @@ public machine encode_structural_qualification_changes_section(
     offset: u64,
     changes: @[QualificationChangeEntry],
     establishments: @[QualificationEstablishmentEntry]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match changes.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match changes.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, changes.length as u32);
-            match hdr.code == |ext|::EXT_OK {
+            let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(out, offset, changes.length as u32);
+            match hdr.code == |semantic_extension_tables|::EXT_OK {
                 true -> write_rows(out, hdr.next_pos, changes, establishments, 0u64, 0u64, 0u64, 0u32),
                 false -> hdr
             }
@@ -369,18 +380,22 @@ public machine encode_structural_qualification_changes_section(
         establishments: @[QualificationEstablishmentEntry],
         start: u64,
         count: u64
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= establishments.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= establishments.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= establishments.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_est_loop(out, hdr.next_pos, establishments, start, count, 0u64, 0u64),
                                     false -> hdr
                                 }
@@ -399,25 +414,25 @@ public machine encode_structural_qualification_changes_section(
         count: u64,
         index: u64,
         prev_domain: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= establishments.length
         requires count <= establishments.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
                 let est: QualificationEstablishmentEntry = establishments[start + index];
                 match index > 0u64 && est.domain_id <= prev_domain {
-                    true -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, est.domain_id);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u64_checked(out, s0.next_pos, est.route_index as u64),
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, est.domain_id);
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, est.route_index as u64),
                             false -> s0
                         };
-                        match s1.code == |ext|::EXT_OK {
+                        match s1.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_est_loop(out, s1.next_pos, establishments, start, count, index + 1u64, est.domain_id),
                             false -> s1
                         }
@@ -437,43 +452,54 @@ public machine encode_structural_qualification_changes_section(
         prev_machine: u64,
         prev_edge: u64,
         prev_ordinal: u32
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= changes.length
         terminates by changes.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= changes.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= changes.length {
             true -> ok_status(cursor),
             false -> {
                 let row: QualificationChangeEntry = changes[index];
                 let ordered: bool8 = index == 0u64 || prev_machine < row.machine_id || (prev_machine == row.machine_id && (prev_edge < row.edge_id
                     || (prev_edge == row.edge_id && prev_ordinal < row.argument_ordinal)));
                 match ordered {
-                    false -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
                     true -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.machine_id);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s0.next_pos, row.edge_id),
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.machine_id);
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, s0.next_pos, row.edge_id),
                             false -> s0
                         };
-                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s1.next_pos, row.argument_ordinal),
+                        let argument_ordinal_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s1.next_pos, row.argument_ordinal),
                             false -> s1
                         };
-                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s2.next_pos, row.source_id),
-                            false -> s2
+                        let source_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match argument_ordinal_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, argument_ordinal_write_status.next_pos, row.source_id),
+                            false -> argument_ordinal_write_status
                         };
-                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s3.next_pos, row.destination_id),
-                            false -> s3
+                        let destination_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match source_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, source_id_write_status.next_pos, row.destination_id),
+                            false -> source_id_write_status
                         };
-                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-                            true -> write_establishments(out, s4.next_pos, establishments, row.establishment_start, row.establishment_len),
-                            false -> s4
+                        let establishment_length_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match destination_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true ->
+                                write_establishments(out, destination_id_write_status.next_pos, establishments, row.establishment_start, row.establishment_len),
+                            false -> destination_id_write_status
                         };
-                        match s5.code == |ext|::EXT_OK {
-                            true -> write_rows(out, s5.next_pos, changes, establishments, index + 1u64, row.machine_id, row.edge_id, row.argument_ordinal),
-                            false -> s5
+                        match establishment_length_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true ->
+                                write_rows(
+                                    out,
+                                    establishment_length_write_status.next_pos,
+                                    changes,
+                                    establishments,
+                                    index + 1u64,
+                                    row.machine_id,
+                                    row.edge_id,
+                                    row.argument_ordinal
+                                ),
+                            false -> establishment_length_write_status
                         }
                     }
                 }
@@ -490,14 +516,18 @@ public machine encode_calling_signatures_section(
     offset: u64,
     signatures: @[CallingSignatureEntry],
     text_bytes: @[u8]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match signatures.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match signatures.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, signatures.length as u32);
-            match hdr.code == |ext|::EXT_OK {
-                true -> write_rows(out, hdr.next_pos, signatures, text_bytes, 0u64, 0u64),
-                false -> hdr
+            let signatures_length_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                out,
+                offset,
+                signatures.length as u32
+            );
+            match signatures_length_write_status.code == |semantic_extension_tables|::EXT_OK {
+                true -> write_rows(out, signatures_length_write_status.next_pos, signatures, text_bytes, 0u64, 0u64),
+                false -> signatures_length_write_status
             }
         }
     };
@@ -510,33 +540,38 @@ public machine encode_calling_signatures_section(
         text_bytes: @[u8],
         index: u64,
         prev_boundary: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= signatures.length
         terminates by signatures.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= signatures.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= signatures.length {
             true -> ok_status(cursor),
             false -> {
                 let row: CallingSignatureEntry = signatures[index];
                 match index > 0u64 && row.boundary_id <= prev_boundary {
-                    true -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.boundary_id);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_bool_checked(out, s0.next_pos, row.is_ok),
-                            false -> s0
+                        let boundary_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(
+                            out,
+                            cursor,
+                            row.boundary_id
+                        );
+                        let is_ok_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match boundary_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_bool_checked(out, boundary_id_write_status.next_pos, row.is_ok),
+                            false -> boundary_id_write_status
                         };
-                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                            false -> s1,
+                        let application_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match is_ok_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            false -> is_ok_write_status,
                             true ->
                                 match row.is_ok {
-                                    true -> |ext|::write_id_checked(out, s1.next_pos, row.application_id),
-                                    false -> |ext|::write_length_prefixed_bytes(out, s1.next_pos, text_bytes, row.error_text)
+                                    true -> |semantic_extension_tables|::write_id_checked(out, is_ok_write_status.next_pos, row.application_id),
+                                    false ->
+                                        |semantic_extension_tables|::write_length_prefixed_bytes(out, is_ok_write_status.next_pos, text_bytes, row.error_text)
                                 }
                         };
-                        match s2.code == |ext|::EXT_OK {
-                            true -> write_rows(out, s2.next_pos, signatures, text_bytes, index + 1u64, row.boundary_id),
-                            false -> s2
+                        match application_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> write_rows(out, application_id_write_status.next_pos, signatures, text_bytes, index + 1u64, row.boundary_id),
+                            false -> application_id_write_status
                         }
                     }
                 }
@@ -551,14 +586,18 @@ public machine encode_access_view_inputs_section(
     out: @mutable [u8],
     offset: u64,
     inputs: @[|decl_tags|::AccessViewInputRecord]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match inputs.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match inputs.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, inputs.length as u32);
-            match hdr.code == |ext|::EXT_OK {
-                true -> write_rows(out, hdr.next_pos, inputs, 0u64),
-                false -> hdr
+            let inputs_length_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                out,
+                offset,
+                inputs.length as u32
+            );
+            match inputs_length_write_status.code == |semantic_extension_tables|::EXT_OK {
+                true -> write_rows(out, inputs_length_write_status.next_pos, inputs, 0u64),
+                false -> inputs_length_write_status
             }
         }
     };
@@ -569,18 +608,18 @@ public machine encode_access_view_inputs_section(
         cursor: u64,
         inputs: @[|decl_tags|::AccessViewInputRecord],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= inputs.length
         terminates by inputs.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= inputs.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= inputs.length {
             true -> ok_status(cursor),
             false -> {
                 mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: cursor, role: 0u8 };
                 let status: u8 = |decl_tags|::encode_access_view_input(@mutable writer, out, @inputs[index]);
                 match status == |decl_err|::CODEC_OK {
                     true -> write_rows(out, writer.offset, inputs, index + 1u64),
-                    false -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor)
                 }
             }
         };
@@ -592,34 +631,34 @@ machine write_field_access_spec(
     out: @mutable [u8],
     offset: u64,
     entry: FieldAccessSpec
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match {
-        entry.kind == FIELD_ACCESS_INACCESSIBLE -> |ext|::write_byte_checked(out, offset, FIELD_ACCESS_INACCESSIBLE),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match {
+        entry.kind == FIELD_ACCESS_INACCESSIBLE -> |semantic_extension_tables|::write_byte_checked(out, offset, FIELD_ACCESS_INACCESSIBLE),
         entry.kind == FIELD_ACCESS_STABLE -> {
             match entry.exposure > EXPOSURE_BINDING_PRIVATE {
-                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset),
                 false -> write_stable_entry(out, offset, entry)
             }
         },
         entry.kind == FIELD_ACCESS_EXTERNAL -> {
             match entry.external_read > EXTERNAL_READ_TAKE || entry.exposure > EXPOSURE_BINDING_PRIVATE {
-                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset),
                 false -> write_external_entry(out, offset, entry)
             }
         },
         entry.kind == FIELD_ACCESS_ATOMIC -> {
             match entry.exposure > EXPOSURE_BINDING_PRIVATE {
-                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset),
                 false -> write_atomic_entry(out, offset, entry)
             }
         },
         entry.kind == FIELD_ACCESS_REGION -> {
             match entry.observation > REGION_OBSERVATION_EXTERNAL || entry.exposure > EXPOSURE_BINDING_PRIVATE {
-                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset),
                 false -> write_region_entry(out, offset, entry)
             }
         },
-        _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset)
+        _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset)
     };
     outcome
 
@@ -627,22 +666,22 @@ machine write_field_access_spec(
         out: @mutable [u8],
         cursor: u64,
         entry: FieldAccessSpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_bool_checked(out, cursor, entry.flag0);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s0.next_pos, entry.flag1),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_bool_checked(out, cursor, entry.flag0);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s0.next_pos, entry.flag1),
             false -> s0
         };
-        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s1.next_pos, entry.flag2),
+        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s1.next_pos, entry.flag2),
             false -> s1
         };
-        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag3),
+        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s2.next_pos, entry.flag3),
             false -> s2
         };
-        transition s3.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.exposure),
+        transition s3.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, s3.next_pos, entry.exposure),
             false -> s3
         }
     }
@@ -651,13 +690,13 @@ machine write_field_access_spec(
         out: @mutable [u8],
         cursor: u64,
         entry: FieldAccessSpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_STABLE);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, FIELD_ACCESS_STABLE);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
             false -> s0
         };
-        transition s1.code == |ext|::EXT_OK {
+        transition s1.code == |semantic_extension_tables|::EXT_OK {
             true -> write_ordinary_and_exposure(out, s1.next_pos, entry),
             false -> s1
         }
@@ -667,22 +706,22 @@ machine write_field_access_spec(
         out: @mutable [u8],
         cursor: u64,
         entry: FieldAccessSpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_EXTERNAL);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, FIELD_ACCESS_EXTERNAL);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
             false -> s0
         };
-        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s1.next_pos, entry.external_read),
+        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, s1.next_pos, entry.external_read),
             false -> s1
         };
-        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag0),
+        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s2.next_pos, entry.flag0),
             false -> s2
         };
-        transition s3.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.exposure),
+        transition s3.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, s3.next_pos, entry.exposure),
             false -> s3
         }
     }
@@ -691,63 +730,63 @@ machine write_field_access_spec(
         out: @mutable [u8],
         cursor: u64,
         entry: FieldAccessSpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_ATOMIC);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, FIELD_ACCESS_ATOMIC);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
             false -> s0
         };
-        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s1.next_pos, entry.flag0),
+        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s1.next_pos, entry.flag0),
             false -> s1
         };
-        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag1),
+        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s2.next_pos, entry.flag1),
             false -> s2
         };
-        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s3.next_pos, entry.flag2),
+        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s3.next_pos, entry.flag2),
             false -> s3
         };
-        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s4.next_pos, entry.flag3),
+        let flag3_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, s4.next_pos, entry.flag3),
             false -> s4
         };
-        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s5.next_pos, entry.flag4),
-            false -> s5
+        let flag4_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag3_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag3_write_status.next_pos, entry.flag4),
+            false -> flag3_write_status
         };
-        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s6.next_pos, entry.flag5),
-            false -> s6
+        let flag5_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag4_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag4_write_status.next_pos, entry.flag5),
+            false -> flag4_write_status
         };
-        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s7.next_pos, entry.flag6),
-            false -> s7
+        let flag6_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag5_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag5_write_status.next_pos, entry.flag6),
+            false -> flag5_write_status
         };
-        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s8.next_pos, entry.flag7),
-            false -> s8
+        let flag7_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag6_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag6_write_status.next_pos, entry.flag7),
+            false -> flag6_write_status
         };
-        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s9.next_pos, entry.flag8),
-            false -> s9
+        let flag8_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag7_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag7_write_status.next_pos, entry.flag8),
+            false -> flag7_write_status
         };
-        let s11: |ext|::ExtensionWriteStatus = match s10.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s10.next_pos, entry.flag9),
-            false -> s10
+        let flag9_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag8_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag8_write_status.next_pos, entry.flag9),
+            false -> flag8_write_status
         };
-        let s12: |ext|::ExtensionWriteStatus = match s11.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s11.next_pos, entry.flag10),
-            false -> s11
+        let flag10_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag9_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag9_write_status.next_pos, entry.flag10),
+            false -> flag9_write_status
         };
-        let s13: |ext|::ExtensionWriteStatus = match s12.code == |ext|::EXT_OK {
-            true -> |ext|::write_bool_checked(out, s12.next_pos, entry.flag11),
-            false -> s12
+        let flag11_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match flag10_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_bool_checked(out, flag10_write_status.next_pos, entry.flag11),
+            false -> flag10_write_status
         };
-        transition s13.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s13.next_pos, entry.exposure),
-            false -> s13
+        transition flag11_write_status.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, flag11_write_status.next_pos, entry.exposure),
+            false -> flag11_write_status
         }
     }
 
@@ -755,25 +794,25 @@ machine write_field_access_spec(
         out: @mutable [u8],
         cursor: u64,
         entry: FieldAccessSpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_REGION);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_u64_checked(out, s0.next_pos, entry.byte_length),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, FIELD_ACCESS_REGION);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, entry.byte_length),
             false -> s0
         };
-        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-            true -> |ext|::write_u64_checked(out, s1.next_pos, entry.byte_alignment),
+        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u64_checked(out, s1.next_pos, entry.byte_alignment),
             false -> s1
         };
-        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-            true -> |ext|::write_u16_le(out, s2.next_pos, entry.transfer_width_bits),
+        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u16_le(out, s2.next_pos, entry.transfer_width_bits),
             false -> s2
         };
-        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.observation),
+        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, s3.next_pos, entry.observation),
             false -> s3
         };
-        transition s4.code == |ext|::EXT_OK {
+        transition s4.code == |semantic_extension_tables|::EXT_OK {
             true -> write_ordinary_and_exposure(out, s4.next_pos, entry),
             false -> s4
         }
@@ -789,41 +828,41 @@ machine write_validated_placement(
     field_accesses: @[FieldAccessSpec],
     reach_services: @[u64],
     text_bytes: @[u8]
-) -> |ext|::ExtensionWriteStatus {
-    let s0: |ext|::ExtensionWriteStatus = |ext|::write_u64_checked(out, offset, spec.schema_report_fingerprint);
-    let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u64_checked(out, offset, spec.schema_report_fingerprint);
+    let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
         true -> write_optional_u64(out, s0.next_pos, spec.has_size, spec.size),
         false -> s0
     };
-    let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-        true -> |ext|::write_u64_checked(out, s1.next_pos, spec.align),
+    let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+        true -> |semantic_extension_tables|::write_u64_checked(out, s1.next_pos, spec.align),
         false -> s1
     };
-    let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+    let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
         false -> s2,
         true ->
             match spec.has_offsets {
-                false -> |ext|::write_byte_checked(out, s2.next_pos, 0u8),
+                false -> |semantic_extension_tables|::write_byte_checked(out, s2.next_pos, 0u8),
                 true -> {
-                    let tag: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, s2.next_pos, 1u8);
-                    match tag.code == |ext|::EXT_OK {
+                    let tag: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, s2.next_pos, 1u8);
+                    match tag.code == |semantic_extension_tables|::EXT_OK {
                         true -> write_u64_slice(out, tag.next_pos, layout_offsets, spec.offset_start, spec.offset_len),
                         false -> tag
                     }
                 }
             }
     };
-    let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+    let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
         true -> write_layout_entries(out, s3.next_pos, layout_entries, spec.entry_start, spec.entry_len, text_bytes),
         false -> s3
     };
-    let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+    let access_length_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
         true -> write_field_access_list(out, s4.next_pos, field_accesses, spec.access_start, spec.access_len),
         false -> s4
     };
-    transition s5.code == |ext|::EXT_OK {
-        true -> write_u64_slice(out, s5.next_pos, reach_services, spec.reach_start, spec.reach_len),
-        false -> s5
+    transition access_length_write_status.code == |semantic_extension_tables|::EXT_OK {
+        true -> write_u64_slice(out, access_length_write_status.next_pos, reach_services, spec.reach_start, spec.reach_len),
+        false -> access_length_write_status
     }
 
     machine write_layout_entries(
@@ -833,18 +872,22 @@ machine write_validated_placement(
         start: u64,
         count: u64,
         text_bytes: @[u8]
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= entries.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= entries.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= entries.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_entry_loop(out, hdr.next_pos, entries, start, count, text_bytes, 0u64),
                                     false -> hdr
                                 }
@@ -863,26 +906,31 @@ machine write_validated_placement(
         count: u64,
         text_bytes: @[u8],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= entries.length
         requires count <= entries.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
                 let entry: LayoutEntrySpec = entries[start + index];
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_length_prefixed_bytes(out, cursor, text_bytes, entry.field);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_length_prefixed_bytes(
+                    out,
+                    cursor,
+                    text_bytes,
+                    entry.field
+                );
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_optional_u64(out, s0.next_pos, entry.has_member_identity, entry.member_identity),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_slot(out, s1.next_pos, entry),
                     false -> s1
                 };
-                match s2.code == |ext|::EXT_OK {
+                match s2.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_entry_loop(out, s2.next_pos, entries, start, count, text_bytes, index + 1u64),
                     false -> s2
                 }
@@ -895,39 +943,39 @@ machine write_validated_placement(
         out: @mutable [u8],
         cursor: u64,
         entry: LayoutEntrySpec
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match {
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match {
             entry.slot_tag == LAYOUT_SLOT_AT -> {
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LAYOUT_SLOT_AT);
-                match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s0.next_pos, entry.offset),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, LAYOUT_SLOT_AT);
+                match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, entry.offset),
                     false -> s0
                 }
             },
             entry.slot_tag == LAYOUT_SLOT_BITS -> {
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LAYOUT_SLOT_BITS);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s0.next_pos, entry.container),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, LAYOUT_SLOT_BITS);
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, entry.container),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s1.next_pos, entry.container_width),
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s1.next_pos, entry.container_width),
                     false -> s1
                 };
-                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s2.next_pos, entry.destination_lsb),
+                let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s2.next_pos, entry.destination_lsb),
                     false -> s2
                 };
-                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s3.next_pos, entry.source_lsb),
+                let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s3.next_pos, entry.source_lsb),
                     false -> s3
                 };
-                match s4.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s4.next_pos, entry.width),
+                match s4.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s4.next_pos, entry.width),
                     false -> s4
                 }
             },
-            _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+            _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor)
         };
         outcome
     }
@@ -938,18 +986,22 @@ machine write_validated_placement(
         entries: @[FieldAccessSpec],
         start: u64,
         count: u64
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= entries.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= entries.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= entries.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_access_loop(out, hdr.next_pos, entries, start, count, 0u64),
                                     false -> hdr
                                 }
@@ -967,19 +1019,19 @@ machine write_validated_placement(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= entries.length
         requires count <= entries.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let res: |ext|::ExtensionWriteStatus = write_field_access_spec(out, cursor, entries[start + index]);
-                match res.code == |ext|::EXT_OK {
-                    true -> write_access_loop(out, res.next_pos, entries, start, count, index + 1u64),
-                    false -> res
+                let entries_write_status: |semantic_extension_tables|::ExtensionWriteStatus = write_field_access_spec(out, cursor, entries[start + index]);
+                match entries_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_access_loop(out, entries_write_status.next_pos, entries, start, count, index + 1u64),
+                    false -> entries_write_status
                 }
             }
         };
@@ -999,12 +1051,12 @@ public machine encode_access_view_plans_section(
     field_accesses: @[FieldAccessSpec],
     reach_services: @[u64],
     text_bytes: @[u8]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match plans.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match plans.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, plans.length as u32);
-            match hdr.code == |ext|::EXT_OK {
+            let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(out, offset, plans.length as u32);
+            match hdr.code == |semantic_extension_tables|::EXT_OK {
                 true ->
                     write_rows(
                         out,
@@ -1031,18 +1083,22 @@ public machine encode_access_view_plans_section(
         accessors: @[AccessorEntry],
         start: u64,
         count: u64
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= accessors.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= accessors.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= accessors.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_acc_loop(out, hdr.next_pos, accessors, start, count, 0u64),
                                     false -> hdr
                                 }
@@ -1060,25 +1116,29 @@ public machine encode_access_view_plans_section(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= accessors.length
         requires count <= accessors.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let acc: AccessorEntry = accessors[start + index];
-                match acc.kind > ACCESSOR_KIND_SWAP {
-                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                let accessor_entry: AccessorEntry = accessors[start + index];
+                match accessor_entry.kind > ACCESSOR_KIND_SWAP {
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, acc.boundary_id);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_byte_checked(out, s0.next_pos, acc.kind),
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(
+                            out,
+                            cursor,
+                            accessor_entry.boundary_id
+                        );
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, s0.next_pos, accessor_entry.kind),
                             false -> s0
                         };
-                        match s1.code == |ext|::EXT_OK {
+                        match s1.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_acc_loop(out, s1.next_pos, accessors, start, count, index + 1u64),
                             false -> s1
                         }
@@ -1096,18 +1156,22 @@ public machine encode_access_view_plans_section(
         start: u64,
         count: u64,
         accessors: @[AccessorEntry]
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= fields.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= fields.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= fields.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_field_loop(out, hdr.next_pos, fields, start, count, accessors, 0u64),
                                     false -> hdr
                                 }
@@ -1126,34 +1190,34 @@ public machine encode_access_view_plans_section(
         count: u64,
         accessors: @[AccessorEntry],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= fields.length
         requires count <= fields.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
                 let fp: AccessFieldPlanEntry = fields[start + index];
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, fp.access_slot);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s0.next_pos, fp.view_field),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(out, cursor, fp.access_slot);
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, fp.view_field),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s1.next_pos, fp.schema_field),
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s1.next_pos, fp.schema_field),
                     false -> s1
                 };
-                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                    true -> |ext|::write_id_checked(out, s2.next_pos, fp.accessor_id),
+                let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, s2.next_pos, fp.accessor_id),
                     false -> s2
                 };
-                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_accessors(out, s3.next_pos, accessors, fp.operation_start, fp.operation_len),
                     false -> s3
                 };
-                match s4.code == |ext|::EXT_OK {
+                match s4.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_field_loop(out, s4.next_pos, fields, start, count, accessors, index + 1u64),
                     false -> s4
                 }
@@ -1174,49 +1238,58 @@ public machine encode_access_view_plans_section(
         reach_services: @[u64],
         text_bytes: @[u8],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= plans.length
         terminates by plans.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= plans.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= plans.length {
             true -> ok_status(cursor),
             false -> {
                 let row: AccessViewPlanEntry = plans[index];
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.carrier_id);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_id_checked(out, s0.next_pos, row.schema_id),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.carrier_id);
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_id_checked(out, s0.next_pos, row.schema_id),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s1.next_pos, row.view_identity),
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s1.next_pos, row.view_identity),
                     false -> s1
                 };
-                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s2.next_pos, row.policy_identity),
+                let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s2.next_pos, row.policy_identity),
                     false -> s2
                 };
-                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s3.next_pos, row.policy_plan_machine_identity),
+                let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s3.next_pos, row.policy_plan_machine_identity),
                     false -> s3
                 };
-                let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s4.next_pos, row.schema_identity),
+                let schema_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s4.next_pos, row.schema_identity),
                     false -> s4
                 };
-                let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+                let text_bytes_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match schema_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
                     true ->
-                        write_validated_placement(out, s5.next_pos, row.placement, layout_entries, layout_offsets, field_accesses, reach_services, text_bytes),
-                    false -> s5
+                        write_validated_placement(
+                            out,
+                            schema_identity_write_status.next_pos,
+                            row.placement,
+                            layout_entries,
+                            layout_offsets,
+                            field_accesses,
+                            reach_services,
+                            text_bytes
+                        ),
+                    false -> schema_identity_write_status
                 };
-                let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
-                    true -> write_fields(out, s6.next_pos, field_plans, row.field_start, row.field_len, accessors),
-                    false -> s6
+                let accessors_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match text_bytes_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_fields(out, text_bytes_write_status.next_pos, field_plans, row.field_start, row.field_len, accessors),
+                    false -> text_bytes_write_status
                 };
-                match s7.code == |ext|::EXT_OK {
+                match accessors_write_status.code == |semantic_extension_tables|::EXT_OK {
                     true ->
                         write_rows(
                             out,
-                            s7.next_pos,
+                            accessors_write_status.next_pos,
                             plans,
                             field_plans,
                             accessors,
@@ -1227,7 +1300,7 @@ public machine encode_access_view_plans_section(
                             text_bytes,
                             index + 1u64
                         ),
-                    false -> s7
+                    false -> accessors_write_status
                 }
             }
         };
@@ -1247,12 +1320,12 @@ public machine encode_access_lifecycle_plans_section(
     field_accesses: @[FieldAccessSpec],
     reach_services: @[u64],
     text_bytes: @[u8]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match plans.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match plans.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, plans.length as u32);
-            match hdr.code == |ext|::EXT_OK {
+            let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(out, offset, plans.length as u32);
+            match hdr.code == |semantic_extension_tables|::EXT_OK {
                 true ->
                     write_rows(
                         out,
@@ -1278,33 +1351,33 @@ public machine encode_access_lifecycle_plans_section(
         cursor: u64,
         row: AccessLifecyclePlanEntry,
         text_bytes: @[u8]
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match row.has_target {
-            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match row.has_target {
+            false -> |semantic_extension_tables|::write_byte_checked(out, cursor, 0u8),
             true -> {
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_length_prefixed_bytes(out, s0.next_pos, text_bytes, row.target_name),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(out, cursor, 1u8);
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_length_prefixed_bytes(out, s0.next_pos, text_bytes, row.target_name),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s1.next_pos, row.pointer_size),
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s1.next_pos, row.pointer_size),
                     false -> s1
                 };
-                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s2.next_pos, row.pointer_alignment),
+                let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s2.next_pos, row.pointer_alignment),
                     false -> s2
                 };
-                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s3.next_pos, row.case_tag_size),
+                let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s3.next_pos, row.case_tag_size),
                     false -> s3
                 };
-                let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u64_checked(out, s4.next_pos, row.case_tag_alignment),
+                let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u64_checked(out, s4.next_pos, row.case_tag_alignment),
                     false -> s4
                 };
-                match s5.code == |ext|::EXT_OK {
-                    true -> |ext|::write_bool_checked(out, s5.next_pos, row.little_endian),
+                match s5.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_bool_checked(out, s5.next_pos, row.little_endian),
                     false -> s5
                 }
             }
@@ -1318,18 +1391,22 @@ public machine encode_access_lifecycle_plans_section(
         reqs: @[AccessProfileRequirementEntry],
         start: u64,
         count: u64
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= reqs.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= reqs.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= reqs.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_req_loop(out, hdr.next_pos, reqs, start, count, 0u64),
                                     false -> hdr
                                 }
@@ -1347,26 +1424,30 @@ public machine encode_access_lifecycle_plans_section(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= reqs.length
         requires count <= reqs.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let req: AccessProfileRequirementEntry = reqs[start + index];
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, req.boundary_id);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s0.next_pos, req.owner_identity),
+                let access_profile_requirement_entry: AccessProfileRequirementEntry = reqs[start + index];
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(
+                    out,
+                    cursor,
+                    access_profile_requirement_entry.boundary_id
+                );
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, access_profile_requirement_entry.owner_identity),
                     false -> s0
                 };
-                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                    true -> |ext|::write_u32_checked(out, s1.next_pos, req.callable_identity),
+                let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_u32_checked(out, s1.next_pos, access_profile_requirement_entry.callable_identity),
                     false -> s1
                 };
-                match s2.code == |ext|::EXT_OK {
+                match s2.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_req_loop(out, s2.next_pos, reqs, start, count, index + 1u64),
                     false -> s2
                 }
@@ -1380,21 +1461,25 @@ public machine encode_access_lifecycle_plans_section(
         cursor: u64,
         row: AccessLifecyclePlanEntry,
         profile_reqs: @[AccessProfileRequirementEntry]
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match {
-            row.execution == LIFECYCLE_EXEC_SELECTED_PROVIDER -> |ext|::write_byte_checked(out, cursor, LIFECYCLE_EXEC_SELECTED_PROVIDER),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match {
+            row.execution == LIFECYCLE_EXEC_SELECTED_PROVIDER -> |semantic_extension_tables|::write_byte_checked(out, cursor, LIFECYCLE_EXEC_SELECTED_PROVIDER),
             row.execution == LIFECYCLE_EXEC_COMPILER_PRIMITIVE -> {
-                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LIFECYCLE_EXEC_COMPILER_PRIMITIVE);
-                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                    true -> |ext|::write_optional_id_checked(out, s0.next_pos, row.has_profile_type, row.profile_type_id),
+                let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                    out,
+                    cursor,
+                    LIFECYCLE_EXEC_COMPILER_PRIMITIVE
+                );
+                let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                    true -> |semantic_extension_tables|::write_optional_id_checked(out, s0.next_pos, row.has_profile_type, row.profile_type_id),
                     false -> s0
                 };
-                match s1.code == |ext|::EXT_OK {
+                match s1.code == |semantic_extension_tables|::EXT_OK {
                     true -> write_profile_reqs(out, s1.next_pos, profile_reqs, row.profile_req_start, row.profile_req_len),
                     false -> s1
                 }
             },
-            _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+            _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor)
         };
         outcome
     }
@@ -1411,75 +1496,75 @@ public machine encode_access_lifecycle_plans_section(
         reach_services: @[u64],
         text_bytes: @[u8],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= plans.length
         terminates by plans.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= plans.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= plans.length {
             true -> ok_status(cursor),
             false -> {
                 let row: AccessLifecyclePlanEntry = plans[index];
                 match row.operation != LIFECYCLE_OP_VIEW || row.owner != LIFECYCLE_OWNER_EXTENT {
-                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.boundary_id);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.boundary_id);
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_target(out, s0.next_pos, row, text_bytes),
                             false -> s0
                         };
-                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                            true -> |ext|::write_byte_checked(out, s1.next_pos, LIFECYCLE_OP_VIEW),
+                        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, s1.next_pos, LIFECYCLE_OP_VIEW),
                             false -> s1
                         };
-                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_execution(out, s2.next_pos, row, profile_reqs),
                             false -> s2
                         };
-                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s3.next_pos, row.schema_id),
+                        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, s3.next_pos, row.schema_id),
                             false -> s3
                         };
-                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-                            true -> |ext|::write_nonzero_ids(out, s4.next_pos, image_fields, row.image_field_start, row.image_field_len),
+                        let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_nonzero_ids(out, s4.next_pos, image_fields, row.image_field_start, row.image_field_len),
                             false -> s4
                         };
-                        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s5.next_pos, row.carrier_id),
+                        let carrier_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s5.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, s5.next_pos, row.carrier_id),
                             false -> s5
                         };
-                        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
-                            true -> |ext|::write_byte_checked(out, s6.next_pos, LIFECYCLE_OWNER_EXTENT),
-                            false -> s6
+                        let lifecycle_owner_extent_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match carrier_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, carrier_id_write_status.next_pos, LIFECYCLE_OWNER_EXTENT),
+                            false -> carrier_id_write_status
                         };
-                        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s7.next_pos, row.base_id),
-                            false -> s7
+                        let base_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match lifecycle_owner_extent_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, lifecycle_owner_extent_write_status.next_pos, row.base_id),
+                            false -> lifecycle_owner_extent_write_status
                         };
-                        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s8.next_pos, row.length_id),
-                            false -> s8
+                        let length_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match base_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, base_id_write_status.next_pos, row.length_id),
+                            false -> base_id_write_status
                         };
-                        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
-                            true -> |ext|::write_id_checked(out, s9.next_pos, row.granted_id),
-                            false -> s9
+                        let granted_id_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match length_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_id_checked(out, length_id_write_status.next_pos, row.granted_id),
+                            false -> length_id_write_status
                         };
-                        let s11: |ext|::ExtensionWriteStatus = match s10.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s10.next_pos, row.policy_identity),
-                            false -> s10
+                        let policy_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match granted_id_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, granted_id_write_status.next_pos, row.policy_identity),
+                            false -> granted_id_write_status
                         };
-                        let s12: |ext|::ExtensionWriteStatus = match s11.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s11.next_pos, row.policy_plan_machine_identity),
-                            false -> s11
+                        let policy_plan_machine_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, policy_identity_write_status.next_pos, row.policy_plan_machine_identity),
+                            false -> policy_identity_write_status
                         };
-                        let s13: |ext|::ExtensionWriteStatus = match s12.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s12.next_pos, row.schema_identity),
-                            false -> s12
+                        let schema_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match policy_plan_machine_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, policy_plan_machine_identity_write_status.next_pos, row.schema_identity),
+                            false -> policy_plan_machine_identity_write_status
                         };
-                        let s14: |ext|::ExtensionWriteStatus = match s13.code == |ext|::EXT_OK {
+                        let text_bytes_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match schema_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
                             true ->
                                 write_validated_placement(
                                     out,
-                                    s13.next_pos,
+                                    schema_identity_write_status.next_pos,
                                     row.placement,
                                     layout_entries,
                                     layout_offsets,
@@ -1487,13 +1572,13 @@ public machine encode_access_lifecycle_plans_section(
                                     reach_services,
                                     text_bytes
                                 ),
-                            false -> s13
+                            false -> schema_identity_write_status
                         };
-                        match s14.code == |ext|::EXT_OK {
+                        match text_bytes_write_status.code == |semantic_extension_tables|::EXT_OK {
                             true ->
                                 write_rows(
                                     out,
-                                    s14.next_pos,
+                                    text_bytes_write_status.next_pos,
                                     plans,
                                     profile_reqs,
                                     image_fields,
@@ -1504,7 +1589,7 @@ public machine encode_access_lifecycle_plans_section(
                                     text_bytes,
                                     index + 1u64
                                 ),
-                            false -> s14
+                            false -> text_bytes_write_status
                         }
                     }
                 }
@@ -1515,34 +1600,42 @@ public machine encode_access_lifecycle_plans_section(
 }
 
 machine write_borrow_boundary(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     boundary: BorrowBoundarySpec
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match {
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match {
         boundary.kind == BORROW_BOUNDARY_STATEMENT -> {
-            let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, BORROW_BOUNDARY_STATEMENT);
-            match s0.code == |ext|::EXT_OK {
-                true -> |ext|::write_u64_checked(out, s0.next_pos, boundary.statement_index),
+            let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                output_bytes,
+                offset,
+                BORROW_BOUNDARY_STATEMENT
+            );
+            match s0.code == |semantic_extension_tables|::EXT_OK {
+                true -> |semantic_extension_tables|::write_u64_checked(output_bytes, s0.next_pos, boundary.statement_index),
                 false -> s0
             }
         },
         boundary.kind == BORROW_BOUNDARY_CALL -> {
-            let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, BORROW_BOUNDARY_CALL);
-            let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                true -> |ext|::write_u64_checked(out, s0.next_pos, boundary.statement_index),
+            let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                output_bytes,
+                offset,
+                BORROW_BOUNDARY_CALL
+            );
+            let statement_index_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                true -> |semantic_extension_tables|::write_u64_checked(output_bytes, s0.next_pos, boundary.statement_index),
                 false -> s0
             };
-            let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                true -> |ext|::write_u64_checked(out, s1.next_pos, boundary.call_ordinal),
-                false -> s1
+            let call_ordinal_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match statement_index_write_status.code == |semantic_extension_tables|::EXT_OK {
+                true -> |semantic_extension_tables|::write_u64_checked(output_bytes, statement_index_write_status.next_pos, boundary.call_ordinal),
+                false -> statement_index_write_status
             };
-            match s2.code == |ext|::EXT_OK {
-                true -> |ext|::write_u32_checked(out, s2.next_pos, boundary.target_identity),
-                false -> s2
+            match call_ordinal_write_status.code == |semantic_extension_tables|::EXT_OK {
+                true -> |semantic_extension_tables|::write_u32_checked(output_bytes, call_ordinal_write_status.next_pos, boundary.target_identity),
+                false -> call_ordinal_write_status
             }
         },
-        _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset)
+        _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, offset)
     };
     outcome
 }
@@ -1553,20 +1646,24 @@ machine write_borrow_owner_path(
     segments: @[BorrowOwnerSegmentSpec],
     start: u64,
     count: u64
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match start <= segments.length {
-        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= segments.length {
+        false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
         true ->
             match count <= segments.length - start {
-                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
                 true ->
                     match count <= 4294967295u64 {
-                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
                         true -> {
-                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
-                            match hdr.code == |ext|::EXT_OK {
-                                true -> write_segs(out, hdr.next_pos, segments, start, count, 0u64),
-                                false -> hdr
+                            let count_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                out,
+                                offset,
+                                count as u32
+                            );
+                            match count_write_status.code == |semantic_extension_tables|::EXT_OK {
+                                true -> write_segs(out, count_write_status.next_pos, segments, start, count, 0u64),
+                                false -> count_write_status
                             }
                         }
                     }
@@ -1581,37 +1678,46 @@ machine write_borrow_owner_path(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= segments.length
         requires count <= segments.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let seg: BorrowOwnerSegmentSpec = segments[start + index];
-                let res: |ext|::ExtensionWriteStatus = match {
-                    seg.kind == BORROW_OWNER_FIELD || seg.kind == BORROW_OWNER_CASE -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, seg.kind);
-                        match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s0.next_pos, seg.identity),
+                let borrow_owner_segment_spec: BorrowOwnerSegmentSpec = segments[start + index];
+                let segment_kind_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match {
+                    borrow_owner_segment_spec.kind == BORROW_OWNER_FIELD || borrow_owner_segment_spec.kind == BORROW_OWNER_CASE -> {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                            out,
+                            cursor,
+                            borrow_owner_segment_spec.kind
+                        );
+                        match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, borrow_owner_segment_spec.identity),
                             false -> s0
                         }
                     },
-                    seg.kind == BORROW_OWNER_FIXED_INDEX -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_OWNER_FIXED_INDEX);
-                        match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.index),
+                    borrow_owner_segment_spec.kind == BORROW_OWNER_FIXED_INDEX -> {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                            out,
+                            cursor,
+                            BORROW_OWNER_FIXED_INDEX
+                        );
+                        match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, borrow_owner_segment_spec.index),
                             false -> s0
                         }
                     },
-                    seg.kind == BORROW_OWNER_DYNAMIC_INDEX -> |ext|::write_byte_checked(out, cursor, BORROW_OWNER_DYNAMIC_INDEX),
-                    _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                    borrow_owner_segment_spec.kind == BORROW_OWNER_DYNAMIC_INDEX ->
+                        |semantic_extension_tables|::write_byte_checked(out, cursor, BORROW_OWNER_DYNAMIC_INDEX),
+                    _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor)
                 };
-                match res.code == |ext|::EXT_OK {
-                    true -> write_segs(out, res.next_pos, segments, start, count, index + 1u64),
-                    false -> res
+                match segment_kind_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_segs(out, segment_kind_write_status.next_pos, segments, start, count, index + 1u64),
+                    false -> segment_kind_write_status
                 }
             }
         };
@@ -1625,20 +1731,24 @@ machine write_borrow_place_path(
     segments: @[BorrowPlaceSegmentSpec],
     start: u64,
     count: u64
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match start <= segments.length {
-        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= segments.length {
+        false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
         true ->
             match count <= segments.length - start {
-                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, offset),
                 true ->
                     match count <= 4294967295u64 {
-                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
                         true -> {
-                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
-                            match hdr.code == |ext|::EXT_OK {
-                                true -> write_segs(out, hdr.next_pos, segments, start, count, 0u64),
-                                false -> hdr
+                            let count_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                out,
+                                offset,
+                                count as u32
+                            );
+                            match count_write_status.code == |semantic_extension_tables|::EXT_OK {
+                                true -> write_segs(out, count_write_status.next_pos, segments, start, count, 0u64),
+                                false -> count_write_status
                             }
                         }
                     }
@@ -1653,47 +1763,59 @@ machine write_borrow_place_path(
         start: u64,
         count: u64,
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= segments.length
         requires count <= segments.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let seg: BorrowPlaceSegmentSpec = segments[start + index];
-                let res: |ext|::ExtensionWriteStatus = match {
-                    seg.kind == BORROW_PLACE_FIELD || seg.kind == BORROW_PLACE_CASE || seg.kind == BORROW_PLACE_CAPTURED_SELECTOR -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, seg.kind);
-                        match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s0.next_pos, seg.identity),
+                let borrow_place_segment_spec: BorrowPlaceSegmentSpec = segments[start + index];
+                let segment_kind_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match {
+                    borrow_place_segment_spec.kind == BORROW_PLACE_FIELD || borrow_place_segment_spec.kind == BORROW_PLACE_CASE || borrow_place_segment_spec.kind == BORROW_PLACE_CAPTURED_SELECTOR -> {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                            out,
+                            cursor,
+                            borrow_place_segment_spec.kind
+                        );
+                        match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, borrow_place_segment_spec.identity),
                             false -> s0
                         }
                     },
-                    seg.kind == BORROW_PLACE_FIXED_INDEX -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_PLACE_FIXED_INDEX);
-                        match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.index),
+                    borrow_place_segment_spec.kind == BORROW_PLACE_FIXED_INDEX -> {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                            out,
+                            cursor,
+                            BORROW_PLACE_FIXED_INDEX
+                        );
+                        match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, borrow_place_segment_spec.index),
                             false -> s0
                         }
                     },
-                    seg.kind == BORROW_PLACE_FIXED_RANGE -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_PLACE_FIXED_RANGE);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.range_start),
+                    borrow_place_segment_spec.kind == BORROW_PLACE_FIXED_RANGE -> {
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_byte_checked(
+                            out,
+                            cursor,
+                            BORROW_PLACE_FIXED_RANGE
+                        );
+                        let range_start_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u64_checked(out, s0.next_pos, borrow_place_segment_spec.range_start),
                             false -> s0
                         };
-                        match s1.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u64_checked(out, s1.next_pos, seg.range_end),
-                            false -> s1
+                        match range_start_write_status.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u64_checked(out, range_start_write_status.next_pos, borrow_place_segment_spec.range_end),
+                            false -> range_start_write_status
                         }
                     },
-                    _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                    _ -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor)
                 };
-                match res.code == |ext|::EXT_OK {
-                    true -> write_segs(out, res.next_pos, segments, start, count, index + 1u64),
-                    false -> res
+                match segment_kind_write_status.code == |semantic_extension_tables|::EXT_OK {
+                    true -> write_segs(out, segment_kind_write_status.next_pos, segments, start, count, index + 1u64),
+                    false -> segment_kind_write_status
                 }
             }
         };
@@ -1702,15 +1824,19 @@ machine write_borrow_place_path(
 }
 
 machine write_borrow_place(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     place: BorrowPlaceSpec,
     place_segs: @[BorrowPlaceSegmentSpec]
-) -> |ext|::ExtensionWriteStatus {
-    let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, place.root_identity);
-    transition s0.code == |ext|::EXT_OK {
-        true -> write_borrow_place_path(out, s0.next_pos, place_segs, place.path_start, place.path_len),
-        false -> s0
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let root_identity_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+        output_bytes,
+        offset,
+        place.root_identity
+    );
+    transition root_identity_write_status.code == |semantic_extension_tables|::EXT_OK {
+        true -> write_borrow_place_path(output_bytes, root_identity_write_status.next_pos, place_segs, place.path_start, place.path_len),
+        false -> root_identity_write_status
     }
 }
 
@@ -1722,12 +1848,12 @@ public machine encode_reborrow_restored_call_uses_section(
     owner_segs: @[BorrowOwnerSegmentSpec],
     place_segs: @[BorrowPlaceSegmentSpec],
     cohorts: @[BorrowCohortMemberEntry]
-) -> |ext|::ExtensionWriteStatus {
-    let outcome: |ext|::ExtensionWriteStatus = match uses.length > 4294967295u64 {
-        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match uses.length > 4294967295u64 {
+        true -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, offset),
         false -> {
-            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, uses.length as u32);
-            match hdr.code == |ext|::EXT_OK {
+            let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(out, offset, uses.length as u32);
+            match hdr.code == |semantic_extension_tables|::EXT_OK {
                 true -> write_rows(out, hdr.next_pos, uses, owner_segs, place_segs, cohorts, 0u64),
                 false -> hdr
             }
@@ -1743,18 +1869,22 @@ public machine encode_reborrow_restored_call_uses_section(
         count: u64,
         owner_segs: @[BorrowOwnerSegmentSpec],
         place_segs: @[BorrowPlaceSegmentSpec]
-    ) -> |ext|::ExtensionWriteStatus {
-        let outcome: |ext|::ExtensionWriteStatus = match start <= cohorts.length {
-            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match start <= cohorts.length {
+            false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
             true ->
                 match count <= cohorts.length - start {
-                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    false -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_SPAN, cursor),
                     true ->
                         match count <= 4294967295u64 {
-                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            false -> err_status(|semantic_extension_tables|::EXT_ERR_COUNT_OVERFLOW, cursor),
                             true -> {
-                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
-                                match hdr.code == |ext|::EXT_OK {
+                                let hdr: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                                    out,
+                                    cursor,
+                                    count as u32
+                                );
+                                match hdr.code == |semantic_extension_tables|::EXT_OK {
                                     true -> write_cohort_loop(out, hdr.next_pos, cohorts, start, count, owner_segs, place_segs, 0u64),
                                     false -> hdr
                                 }
@@ -1774,41 +1904,52 @@ public machine encode_reborrow_restored_call_uses_section(
         owner_segs: @[BorrowOwnerSegmentSpec],
         place_segs: @[BorrowPlaceSegmentSpec],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires start <= cohorts.length
         requires count <= cohorts.length - start
         requires index <= count
         terminates by count - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= count {
             true -> ok_status(cursor),
             false -> {
-                let m: BorrowCohortMemberEntry = cohorts[start + index];
-                match m.child_access < ACCESS_OWNED || m.child_access > ACCESS_WRITE_ONLY_BORROW {
-                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                let borrow_cohort_member_entry: BorrowCohortMemberEntry = cohorts[start + index];
+                match borrow_cohort_member_entry.child_access < ACCESS_OWNED || borrow_cohort_member_entry.child_access > ACCESS_WRITE_ONLY_BORROW {
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, m.child_owner_identity);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> write_borrow_owner_path(out, s0.next_pos, owner_segs, m.child_owner_path_start, m.child_owner_path_len),
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_u32_checked(
+                            out,
+                            cursor,
+                            borrow_cohort_member_entry.child_owner_identity
+                        );
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true ->
+                                write_borrow_owner_path(
+                                    out,
+                                    s0.next_pos,
+                                    owner_segs,
+                                    borrow_cohort_member_entry.child_owner_path_start,
+                                    borrow_cohort_member_entry.child_owner_path_len
+                                ),
                             false -> s0
                         };
-                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                            true -> write_borrow_place(out, s1.next_pos, m.child_place, place_segs),
+                        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                            true -> write_borrow_place(out, s1.next_pos, borrow_cohort_member_entry.child_place, place_segs),
                             false -> s1
                         };
-                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
-                            true -> |ext|::write_byte_checked(out, s2.next_pos, m.child_access),
+                        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, s2.next_pos, borrow_cohort_member_entry.child_access),
                             false -> s2
                         };
-                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-                            true -> write_borrow_boundary(out, s3.next_pos, m.child_activation),
+                        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+                            true -> write_borrow_boundary(out, s3.next_pos, borrow_cohort_member_entry.child_activation),
                             false -> s3
                         };
-                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-                            true -> write_borrow_boundary(out, s4.next_pos, m.child_weakening),
+                        let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+                            true -> write_borrow_boundary(out, s4.next_pos, borrow_cohort_member_entry.child_weakening),
                             false -> s4
                         };
-                        match s5.code == |ext|::EXT_OK {
+                        match s5.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_cohort_loop(out, s5.next_pos, cohorts, start, count, owner_segs, place_segs, index + 1u64),
                             false -> s5
                         }
@@ -1825,49 +1966,49 @@ public machine encode_reborrow_restored_call_uses_section(
         row: ReborrowRestoredCallUseEntry,
         owner_segs: @[BorrowOwnerSegmentSpec],
         place_segs: @[BorrowPlaceSegmentSpec]
-    ) -> |ext|::ExtensionWriteStatus {
-        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.machine_id);
-        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-            true -> |ext|::write_id_checked(out, s0.next_pos, row.operation_id),
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus {
+        let s0: |semantic_extension_tables|::ExtensionWriteStatus = |semantic_extension_tables|::write_id_checked(out, cursor, row.machine_id);
+        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_id_checked(out, s0.next_pos, row.operation_id),
             false -> s0
         };
-        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-            true -> |ext|::write_byte_checked(out, s1.next_pos, row.restoration_class),
+        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_byte_checked(out, s1.next_pos, row.restoration_class),
             false -> s1
         };
-        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
             true -> write_borrow_boundary(out, s2.next_pos, row.call_boundary),
             false -> s2
         };
-        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
-            true -> |ext|::write_id_checked(out, s3.next_pos, row.call_target_machine),
+        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_id_checked(out, s3.next_pos, row.call_target_machine),
             false -> s3
         };
-        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
-            true -> |ext|::write_u32_checked(out, s4.next_pos, row.source_machine_identity),
+        let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u32_checked(out, s4.next_pos, row.source_machine_identity),
             false -> s4
         };
-        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
-            true -> |ext|::write_u32_checked(out, s5.next_pos, row.source_state_identity),
+        let s6: |semantic_extension_tables|::ExtensionWriteStatus = match s5.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u32_checked(out, s5.next_pos, row.source_state_identity),
             false -> s5
         };
-        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
-            true -> |ext|::write_u32_checked(out, s6.next_pos, row.direct_root_owner_identity),
+        let s7: |semantic_extension_tables|::ExtensionWriteStatus = match s6.code == |semantic_extension_tables|::EXT_OK {
+            true -> |semantic_extension_tables|::write_u32_checked(out, s6.next_pos, row.direct_root_owner_identity),
             false -> s6
         };
-        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+        let s8: |semantic_extension_tables|::ExtensionWriteStatus = match s7.code == |semantic_extension_tables|::EXT_OK {
             true -> write_borrow_owner_path(out, s7.next_pos, owner_segs, row.direct_root_owner_path_start, row.direct_root_owner_path_len),
             false -> s7
         };
-        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+        let s9: |semantic_extension_tables|::ExtensionWriteStatus = match s8.code == |semantic_extension_tables|::EXT_OK {
             true -> write_borrow_place(out, s8.next_pos, row.direct_root_place, place_segs),
             false -> s8
         };
-        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+        let s10: |semantic_extension_tables|::ExtensionWriteStatus = match s9.code == |semantic_extension_tables|::EXT_OK {
             true -> write_borrow_boundary(out, s9.next_pos, row.direct_root_activation),
             false -> s9
         };
-        transition s10.code == |ext|::EXT_OK {
+        transition s10.code == |semantic_extension_tables|::EXT_OK {
             true -> write_borrow_boundary(out, s10.next_pos, row.direct_root_weakening),
             false -> s10
         }
@@ -1881,61 +2022,61 @@ public machine encode_reborrow_restored_call_uses_section(
         place_segs: @[BorrowPlaceSegmentSpec],
         cohorts: @[BorrowCohortMemberEntry],
         index: u64
-    ) -> |ext|::ExtensionWriteStatus
+    ) -> |semantic_extension_tables|::ExtensionWriteStatus
         requires index <= uses.length
         terminates by uses.length - index
     {
-        let outcome: |ext|::ExtensionWriteStatus = match index >= uses.length {
+        let outcome: |semantic_extension_tables|::ExtensionWriteStatus = match index >= uses.length {
             true -> ok_status(cursor),
             false -> {
                 let row: ReborrowRestoredCallUseEntry = uses[index];
                 let class_ok: bool8 = row.restoration_class == RESTORATION_EXCLUSIVE_REACTIVATION || row.restoration_class == RESTORATION_SHARED_FREEZE;
                 let access_ok: bool8 = row.child_access >= ACCESS_OWNED && row.child_access <= ACCESS_WRITE_ONLY_BORROW;
                 match !class_ok || !access_ok {
-                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    true -> err_status(|semantic_extension_tables|::EXT_ERR_INVALID_TAG, cursor),
                     false -> {
-                        let s0: |ext|::ExtensionWriteStatus = write_one_head(out, cursor, row, owner_segs, place_segs);
-                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s0.next_pos, row.direct_root_lifetime_identity),
+                        let s0: |semantic_extension_tables|::ExtensionWriteStatus = write_one_head(out, cursor, row, owner_segs, place_segs);
+                        let s1: |semantic_extension_tables|::ExtensionWriteStatus = match s0.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s0.next_pos, row.direct_root_lifetime_identity),
                             false -> s0
                         };
-                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-                            true -> |ext|::write_u32_checked(out, s1.next_pos, row.child_owner_identity),
+                        let s2: |semantic_extension_tables|::ExtensionWriteStatus = match s1.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_u32_checked(out, s1.next_pos, row.child_owner_identity),
                             false -> s1
                         };
-                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                        let s3: |semantic_extension_tables|::ExtensionWriteStatus = match s2.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_owner_path(out, s2.next_pos, owner_segs, row.child_owner_path_start, row.child_owner_path_len),
                             false -> s2
                         };
-                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                        let s4: |semantic_extension_tables|::ExtensionWriteStatus = match s3.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_place(out, s3.next_pos, row.child_place, place_segs),
                             false -> s3
                         };
-                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                        let s5: |semantic_extension_tables|::ExtensionWriteStatus = match s4.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_place_path(out, s4.next_pos, place_segs, row.projection_remainder_start, row.projection_remainder_len),
                             false -> s4
                         };
-                        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
-                            true -> |ext|::write_byte_checked(out, s5.next_pos, row.child_access),
+                        let s6: |semantic_extension_tables|::ExtensionWriteStatus = match s5.code == |semantic_extension_tables|::EXT_OK {
+                            true -> |semantic_extension_tables|::write_byte_checked(out, s5.next_pos, row.child_access),
                             false -> s5
                         };
-                        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+                        let s7: |semantic_extension_tables|::ExtensionWriteStatus = match s6.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_boundary(out, s6.next_pos, row.child_activation),
                             false -> s6
                         };
-                        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+                        let s8: |semantic_extension_tables|::ExtensionWriteStatus = match s7.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_boundary(out, s7.next_pos, row.formation_boundary),
                             false -> s7
                         };
-                        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+                        let s9: |semantic_extension_tables|::ExtensionWriteStatus = match s8.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_borrow_boundary(out, s8.next_pos, row.child_weakening),
                             false -> s8
                         };
-                        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+                        let s10: |semantic_extension_tables|::ExtensionWriteStatus = match s9.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_cohorts(out, s9.next_pos, cohorts, row.cohort_start, row.cohort_len, owner_segs, place_segs),
                             false -> s9
                         };
-                        match s10.code == |ext|::EXT_OK {
+                        match s10.code == |semantic_extension_tables|::EXT_OK {
                             true -> write_rows(out, s10.next_pos, uses, owner_segs, place_segs, cohorts, index + 1u64),
                             false -> s10
                         }
@@ -1951,7 +2092,7 @@ public machine encode_reborrow_restored_call_uses_section(
 // `access_view_plans`, `access_lifecycle_plans`, `access_view_inputs`,
 // and `reborrow_restored_call_uses`.
 public machine write_access_sections_full(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     view_plans: @[AccessViewPlanEntry],
     field_plans: @[AccessFieldPlanEntry],
@@ -1969,9 +2110,9 @@ public machine write_access_sections_full(
     owner_segs: @[BorrowOwnerSegmentSpec],
     place_segs: @[BorrowPlaceSegmentSpec],
     cohorts: @[BorrowCohortMemberEntry]
-) -> |ext|::ExtensionWriteStatus {
-    let s0: |ext|::ExtensionWriteStatus = encode_access_view_plans_section(
-        out,
+) -> |semantic_extension_tables|::ExtensionWriteStatus {
+    let text_bytes_write_status: |semantic_extension_tables|::ExtensionWriteStatus = encode_access_view_plans_section(
+        output_bytes,
         offset,
         view_plans,
         field_plans,
@@ -1982,11 +2123,11 @@ public machine write_access_sections_full(
         reach_services,
         text_bytes
     );
-    let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+    let text_bytes_write_status_2: |semantic_extension_tables|::ExtensionWriteStatus = match text_bytes_write_status.code == |semantic_extension_tables|::EXT_OK {
         true ->
             encode_access_lifecycle_plans_section(
-                out,
-                s0.next_pos,
+                output_bytes,
+                text_bytes_write_status.next_pos,
                 lifecycle_plans,
                 profile_reqs,
                 image_fields,
@@ -1996,14 +2137,14 @@ public machine write_access_sections_full(
                 reach_services,
                 text_bytes
             ),
-        false -> s0
+        false -> text_bytes_write_status
     };
-    let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
-        true -> encode_access_view_inputs_section(out, s1.next_pos, view_inputs),
-        false -> s1
+    let view_inputs_write_status: |semantic_extension_tables|::ExtensionWriteStatus = match text_bytes_write_status_2.code == |semantic_extension_tables|::EXT_OK {
+        true -> encode_access_view_inputs_section(output_bytes, text_bytes_write_status_2.next_pos, view_inputs),
+        false -> text_bytes_write_status_2
     };
-    transition s2.code == |ext|::EXT_OK {
-        true -> encode_reborrow_restored_call_uses_section(out, s2.next_pos, reborrow_uses, owner_segs, place_segs, cohorts),
-        false -> s2
+    transition view_inputs_write_status.code == |semantic_extension_tables|::EXT_OK {
+        true -> encode_reborrow_restored_call_uses_section(output_bytes, view_inputs_write_status.next_pos, reborrow_uses, owner_segs, place_segs, cohorts),
+        false -> view_inputs_write_status
     }
 }

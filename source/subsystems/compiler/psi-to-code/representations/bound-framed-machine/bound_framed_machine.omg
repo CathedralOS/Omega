@@ -10,8 +10,8 @@
 // before stage 11 encodes them.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine.rs` 1:1.
 
-use issuer.omg as iss;
-use entries.omg as ent;
+use issuer.omg;
+use entries.omg;
 
 // Summary of `PlannedFunctionBody<FrameOrigin, ImportOrigin>`.
 public data PlannedFunctionBodySummary [copy] {
@@ -31,7 +31,7 @@ public data BoundEncodingRequirementsSummary [copy] {
 // The checked frame, its selected entry recipes, bound fixed-activation plans,
 // and the obligations encoding must discharge.
 public data BoundFunctionBody [copy] {
-    origin: |iss|::BindingOrigin;
+    origin: |issuer|::BindingOrigin;
     program: PlannedFunctionBodySummary;
     installation_count: u32;
     fixed_activation_count: u64;
@@ -39,14 +39,14 @@ public data BoundFunctionBody [copy] {
 }
 
 public machine bound_function_body_from_binding(
-    issuer: |iss|::BindingIssuer,
+    issuer: |issuer|::BindingIssuer,
     program: PlannedFunctionBodySummary,
     installation_count: u32,
-    fixed_activations: @[|ent|::BoundFixedActivationCall],
+    fixed_activations: @[|entries|::BoundFixedActivationCall],
     requirements: BoundEncodingRequirementsSummary
 ) -> BoundFunctionBody {
     BoundFunctionBody {
-        origin: |iss|::binding_origin(issuer),
+        origin: |issuer|::binding_origin(issuer),
         program: program,
         installation_count: installation_count,
         fixed_activation_count: fixed_activations.length,
@@ -68,16 +68,16 @@ public machine bound_function_body_requirements(
 
 public machine bound_function_body_is_valid(
     body: BoundFunctionBody,
-    fixed_activations: @[|ent|::BoundFixedActivationCall]
+    fixed_activations: @[|entries|::BoundFixedActivationCall]
 ) -> bool8 {
-    let base_ok: bool8 = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
+    let base_ok: bool8 = |issuer|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
     transition !base_ok {
         true -> false,
         false -> check_activations(fixed_activations, 0u64)
     }
 
     machine check_activations(
-        items: @[|ent|::BoundFixedActivationCall],
+        items: @[|entries|::BoundFixedActivationCall],
         index: u64
     ) -> bool8
         requires index <= items.length
@@ -85,7 +85,7 @@ public machine bound_function_body_is_valid(
     {
         let outcome: bool8 = match index < items.length {
             true -> {
-                match !|ent|::bound_fixed_activation_is_valid(items[index]) {
+                match !|entries|::bound_fixed_activation_is_valid(items[index]) {
                     true -> false,
                     false -> check_activations(items, index + 1u64)
                 }

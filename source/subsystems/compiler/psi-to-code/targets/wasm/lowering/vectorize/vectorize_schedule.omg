@@ -9,10 +9,10 @@
 // storage, accumulates `WasmSimd128` vector pressure and arithmetic demand,
 // and selects the equal-work unroll width via `wasm_simd128_group_width`.
 
-use {selected_analyses_dataflow}/simd_cost.omg as sc;
+use {selected_analyses_dataflow}/simd_cost.omg;
 use simd/simd_stream.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Overflow-safe upper bound so `node_count * 8 + 16` and `pending.length` stay strictly below u64::MAX.
 public const VECTOR_NODE_INDEX_LIMIT: u64 = 0x0FFFFFFFu64;
@@ -102,7 +102,7 @@ public data VectorScheduleResult {
     needs_s4: bool8;
     has_abs_diff: bool8;
     has_widening_load: bool8;
-    demand: |sc|::WasmSimd128;
+    demand: |simd_cost|::WasmSimd128;
 }
 
 data ScheduleFlags [copy] {
@@ -361,8 +361,8 @@ public machine empty_schedule_step(
 }
 
 machine empty_demand(
-) -> |sc|::WasmSimd128 {
-    |sc|::WasmSimd128 {
+) -> |simd_cost|::WasmSimd128 {
+    |simd_cost|::WasmSimd128 {
         loads: 0u16,
         multiplies: 0u16,
         other_arithmetic: 0u16,
@@ -477,11 +477,11 @@ machine load_aliases_output(
                 false -> false,
                 true -> {
                     let arr_end: EndChecked = array_end_checked(array);
-                    let out_end: EndChecked = array_end_checked(@target.output);
-                    match arr_end.ok && out_end.ok {
+                    let output_end: EndChecked = array_end_checked(@target.output);
+                    match arr_end.ok && output_end.ok {
                         false -> true,
                         true -> {
-                            let overlaps: bool8 = array.offset < out_end.end && target.output.offset < arr_end.end;
+                            let overlaps: bool8 = array.offset < output_end.end && target.output.offset < arr_end.end;
                             match overlaps {
                                 false -> false,
                                 true -> !arrays_equal(array, @target.output) || has_offset
@@ -496,21 +496,21 @@ machine load_aliases_output(
 }
 
 machine find_broadcast_loop(
-    out_broadcasts: @[VectorUniform],
+    output_broadcasts: @[VectorUniform],
     count: u64,
     source: @VectorUniform,
     cursor: u64
 ) -> u64
-    requires count <= out_broadcasts.length && cursor <= count
+    requires count <= output_broadcasts.length && cursor <= count
     ensures result <= count
     terminates by count - cursor
 {
     let outcome: u64 = match cursor < count {
         false -> count,
         true -> {
-            match uniforms_equal(@out_broadcasts[cursor], source) {
+            match uniforms_equal(@output_broadcasts[cursor], source) {
                 true -> cursor,
-                false -> find_broadcast_loop(out_broadcasts, count, source, cursor + 1u64)
+                false -> find_broadcast_loop(output_broadcasts, count, source, cursor + 1u64)
             }
         }
     };
@@ -518,21 +518,21 @@ machine find_broadcast_loop(
 }
 
 machine find_or_insert_broadcast(
-    out_broadcasts: @mutable [VectorUniform],
+    output_broadcasts: @mutable [VectorUniform],
     count: u64,
     source: @VectorUniform
 ) -> BroadcastInsertResult
-    requires count <= out_broadcasts.length
-    ensures result.next_count <= out_broadcasts.length
+    requires count <= output_broadcasts.length
+    ensures result.next_count <= output_broadcasts.length
 {
-    let found: u64 = find_broadcast_loop(@out_broadcasts[..], count, source, 0u64);
+    let found: u64 = find_broadcast_loop(@output_broadcasts[..], count, source, 0u64);
     let outcome: BroadcastInsertResult = match found < count {
         true -> BroadcastInsertResult { ok: true, slot: found, next_count: count, added: false },
         false -> {
-            match count < out_broadcasts.length {
+            match count < output_broadcasts.length {
                 false -> BroadcastInsertResult { ok: false, slot: 0u64, next_count: count, added: false },
                 true -> {
-                    out_broadcasts[count] = VectorUniform {
+                    output_broadcasts[count] = VectorUniform {
                         kind: source.kind,
                         bits: source.bits,
                         local: source.local,
@@ -547,18 +547,18 @@ machine find_or_insert_broadcast(
 }
 
 machine clear_reused_loop(
-    out_reused: @mutable [bool8],
+    output_reused: @mutable [bool8],
     count: u64,
     cursor: u64
 )
-    requires count <= out_reused.length && cursor <= count
+    requires count <= output_reused.length && cursor <= count
     terminates by count - cursor
 {
     match cursor < count {
         false -> {},
         true -> {
-            out_reused[cursor] = false;
-            clear_reused_loop(out_reused, count, cursor + 1u64)
+            output_reused[cursor] = false;
+            clear_reused_loop(output_reused, count, cursor + 1u64)
         }
     };
 }
@@ -595,7 +595,7 @@ machine finish_schedule(
     broadcast_count: u64,
     reused_count: u16,
     capacity_in: u64,
-    demand_in: |sc|::WasmSimd128,
+    demand_in: |simd_cost|::WasmSimd128,
     flags: ScheduleFlags
 ) -> VectorScheduleResult
     ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count
@@ -640,7 +640,7 @@ machine finish_schedule(
                                     match vectors > 0u64 {
                                         false -> invalid_schedule(),
                                         true -> {
-                                            let demand_final: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                            let demand_final: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                                 loads: demand_in.loads,
                                                 multiplies: demand_in.multiplies,
                                                 other_arithmetic: other_final,
@@ -648,7 +648,7 @@ machine finish_schedule(
                                                 peak_vectors: peak_final,
                                                 reduction: target_is_reduction
                                             };
-                                            let width: u32 = |sc|::wasm_simd128_group_width(@demand_final, vectors);
+                                            let width: u32 = |simd_cost|::wasm_simd128_group_width(@demand_final, vectors);
                                             VectorScheduleResult {
                                                 valid: true,
                                                 step_count: step_count,
@@ -693,36 +693,36 @@ machine schedule_dfs_step(
     node_count: u64,
     scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
-    pending_len: u64,
+    pending_length: u64,
     scheduled_count: u64,
     reused_count: u16,
     step_count: u64,
     broadcast_count: u64,
     capacity: u64,
-    demand: |sc|::WasmSimd128,
+    demand: |simd_cost|::WasmSimd128,
     depth: u16,
     flags: ScheduleFlags,
-    out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool8],
-    out_broadcasts: @mutable [VectorUniform],
+    output_steps: @mutable [VectorScheduleStep],
+    output_reused: @mutable [bool8],
+    output_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT
-    requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires pending_len <= pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
-    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    requires node_count <= scheduled.length && node_count <= output_reused.length
+    requires pending_length <= pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
+    requires step_count <= output_steps.length && broadcast_count <= output_broadcasts.length
+    ensures result.step_count <= output_steps.length && result.broadcast_count <= output_broadcasts.length
     terminates by rem_steps
 {
-    let outcome: VectorScheduleResult = match pending_len == 0u64 {
+    let outcome: VectorScheduleResult = match pending_length == 0u64 {
         true -> finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, flags),
         false -> {
             match rem_steps == 0u64 {
                 true -> invalid_schedule(),
                 false -> {
-                    let top_idx: u64 = pending_len - 1u64;
-                    let entry_index: u64 = pending[top_idx].index;
-                    let is_ready: bool8 = pending[top_idx].ready;
+                    let top_index: u64 = pending_length - 1u64;
+                    let entry_index: u64 = pending[top_index].index;
+                    let is_ready: bool8 = pending[top_index].ready;
                     match entry_index < node_count {
                         false -> invalid_schedule(),
                         true -> {
@@ -736,7 +736,7 @@ machine schedule_dfs_step(
                                         node_count,
                                         scheduled,
                                         pending,
-                                        top_idx,
+                                        top_index,
                                         entry_index,
                                         scheduled_count,
                                         reused_count,
@@ -746,9 +746,9 @@ machine schedule_dfs_step(
                                         demand,
                                         depth,
                                         flags,
-                                        out_steps,
-                                        out_reused,
-                                        out_broadcasts,
+                                        output_steps,
+                                        output_reused,
+                                        output_broadcasts,
                                         rem_steps - 1u64
                                     ),
                                 false ->
@@ -760,7 +760,7 @@ machine schedule_dfs_step(
                                         node_count,
                                         scheduled,
                                         pending,
-                                        top_idx,
+                                        top_index,
                                         entry_index,
                                         scheduled_count,
                                         reused_count,
@@ -770,9 +770,9 @@ machine schedule_dfs_step(
                                         demand,
                                         depth,
                                         flags,
-                                        out_steps,
-                                        out_reused,
-                                        out_broadcasts,
+                                        output_steps,
+                                        output_reused,
+                                        output_broadcasts,
                                         rem_steps - 1u64
                                     )
                             }
@@ -793,26 +793,26 @@ machine schedule_visit_unready(
     node_count: u64,
     scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
-    base_len: u64,
+    base_length: u64,
     entry_index: u64,
     scheduled_count: u64,
     reused_count: u16,
     step_count: u64,
     broadcast_count: u64,
     capacity: u64,
-    demand: |sc|::WasmSimd128,
+    demand: |simd_cost|::WasmSimd128,
     depth: u16,
     flags: ScheduleFlags,
-    out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool8],
-    out_broadcasts: @mutable [VectorUniform],
+    output_steps: @mutable [VectorScheduleStep],
+    output_reused: @mutable [bool8],
+    output_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT && entry_index < node_count
-    requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
-    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    requires node_count <= scheduled.length && node_count <= output_reused.length
+    requires base_length < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
+    requires step_count <= output_steps.length && broadcast_count <= output_broadcasts.length
+    ensures result.step_count <= output_steps.length && result.broadcast_count <= output_broadcasts.length
     terminates by rem_steps
 {
     let outcome: VectorScheduleResult = match rem_steps == 0u64 {
@@ -831,17 +831,17 @@ machine schedule_visit_unready(
                                 false -> scheduled_count
                             }
                     };
-                    let b_ins: BroadcastInsertResult = find_or_insert_broadcast(out_broadcasts, broadcast_count, @nodes[entry_index].uniform);
-                    match b_ins.ok && step_count < out_steps.length {
+                    let b_ins: BroadcastInsertResult = find_or_insert_broadcast(output_broadcasts, broadcast_count, @nodes[entry_index].uniform);
+                    match b_ins.ok && step_count < output_steps.length {
                         false -> invalid_schedule(),
                         true -> {
-                            out_steps[step_count] = VectorScheduleStep { kind: STEP_BROADCAST, index: b_ins.slot };
+                            output_steps[step_count] = VectorScheduleStep { kind: STEP_BROADCAST, index: b_ins.slot };
                             let next_depth: u16 = sat_add_u16(depth, 1u16);
                             let next_bcast_demand: u16 = match b_ins.added {
                                 true -> sat_add_u16(demand.broadcasts, 1u16),
                                 false -> demand.broadcasts
                             };
-                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                            let next_demand: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                 loads: demand.loads,
                                 multiplies: demand.multiplies,
                                 other_arithmetic: demand.other_arithmetic,
@@ -857,7 +857,7 @@ machine schedule_visit_unready(
                                 node_count,
                                 scheduled,
                                 pending,
-                                base_len,
+                                base_length,
                                 next_sched,
                                 reused_count,
                                 step_count + 1u64,
@@ -866,9 +866,9 @@ machine schedule_visit_unready(
                                 next_demand,
                                 next_depth,
                                 flags,
-                                out_steps,
-                                out_reused,
-                                out_broadcasts,
+                                output_steps,
+                                output_reused,
+                                output_broadcasts,
                                 rem_steps - 1u64
                             )
                         }
@@ -877,18 +877,18 @@ machine schedule_visit_unready(
                 false -> {
                     match scheduled[entry_index] {
                         true -> {
-                            let was_reused: bool8 = out_reused[entry_index];
-                            out_reused[entry_index] = true;
+                            let was_reused: bool8 = output_reused[entry_index];
+                            output_reused[entry_index] = true;
                             let next_reused: u16 = match was_reused {
                                 true -> reused_count,
                                 false -> sat_add_u16(reused_count, 1u16)
                             };
-                            match step_count < out_steps.length {
+                            match step_count < output_steps.length {
                                 false -> invalid_schedule(),
                                 true -> {
-                                    out_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: entry_index };
+                                    output_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: entry_index };
                                     let next_depth: u16 = sat_add_u16(depth, 1u16);
-                                    let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                    let next_demand: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                         loads: demand.loads,
                                         multiplies: demand.multiplies,
                                         other_arithmetic: demand.other_arithmetic,
@@ -904,7 +904,7 @@ machine schedule_visit_unready(
                                         node_count,
                                         scheduled,
                                         pending,
-                                        base_len,
+                                        base_length,
                                         scheduled_count,
                                         next_reused,
                                         step_count + 1u64,
@@ -913,9 +913,9 @@ machine schedule_visit_unready(
                                         next_demand,
                                         next_depth,
                                         flags,
-                                        out_steps,
-                                        out_reused,
-                                        out_broadcasts,
+                                        output_steps,
+                                        output_reused,
+                                        output_broadcasts,
                                         rem_steps - 1u64
                                     )
                                 }
@@ -927,17 +927,17 @@ machine schedule_visit_unready(
                                 true -> scheduled_count + 1u64,
                                 false -> scheduled_count
                             };
-                            pending[base_len] = PendingFrame { index: entry_index, ready: true };
+                            pending[base_length] = PendingFrame { index: entry_index, ready: true };
                             let node_left: u64 = nodes[entry_index].left;
                             let node_right: u64 = nodes[entry_index].right;
                             let is_binary: bool8 = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
                             match is_binary {
                                 true -> {
-                                    match node_left < entry_index && node_right < entry_index && base_len + 3u64 <= pending.length {
+                                    match node_left < entry_index && node_right < entry_index && base_length + 3u64 <= pending.length {
                                         false -> invalid_schedule(),
                                         true -> {
-                                            pending[base_len + 1u64] = PendingFrame { index: node_right, ready: false };
-                                            pending[base_len + 2u64] = PendingFrame { index: node_left, ready: false };
+                                            pending[base_length + 1u64] = PendingFrame { index: node_right, ready: false };
+                                            pending[base_length + 2u64] = PendingFrame { index: node_left, ready: false };
                                             schedule_dfs_step(
                                                 target,
                                                 bound,
@@ -946,7 +946,7 @@ machine schedule_visit_unready(
                                                 node_count,
                                                 scheduled,
                                                 pending,
-                                                base_len + 3u64,
+                                                base_length + 3u64,
                                                 next_sched,
                                                 reused_count,
                                                 step_count,
@@ -955,9 +955,9 @@ machine schedule_visit_unready(
                                                 demand,
                                                 depth,
                                                 flags,
-                                                out_steps,
-                                                out_reused,
-                                                out_broadcasts,
+                                                output_steps,
+                                                output_reused,
+                                                output_broadcasts,
                                                 rem_steps - 1u64
                                             )
                                         }
@@ -968,10 +968,10 @@ machine schedule_visit_unready(
                                         || node_kind == NODE_PAIRWISE_SUM;
                                     match is_unary {
                                         true -> {
-                                            match node_left < entry_index && base_len + 2u64 <= pending.length {
+                                            match node_left < entry_index && base_length + 2u64 <= pending.length {
                                                 false -> invalid_schedule(),
                                                 true -> {
-                                                    pending[base_len + 1u64] = PendingFrame { index: node_left, ready: false };
+                                                    pending[base_length + 1u64] = PendingFrame { index: node_left, ready: false };
                                                     schedule_dfs_step(
                                                         target,
                                                         bound,
@@ -980,7 +980,7 @@ machine schedule_visit_unready(
                                                         node_count,
                                                         scheduled,
                                                         pending,
-                                                        base_len + 2u64,
+                                                        base_length + 2u64,
                                                         next_sched,
                                                         reused_count,
                                                         step_count,
@@ -989,9 +989,9 @@ machine schedule_visit_unready(
                                                         demand,
                                                         depth,
                                                         flags,
-                                                        out_steps,
-                                                        out_reused,
-                                                        out_broadcasts,
+                                                        output_steps,
+                                                        output_reused,
+                                                        output_broadcasts,
                                                         rem_steps - 1u64
                                                     )
                                                 }
@@ -1006,7 +1006,7 @@ machine schedule_visit_unready(
                                                 node_count,
                                                 scheduled,
                                                 pending,
-                                                base_len + 1u64,
+                                                base_length + 1u64,
                                                 next_sched,
                                                 reused_count,
                                                 step_count,
@@ -1015,9 +1015,9 @@ machine schedule_visit_unready(
                                                 demand,
                                                 depth,
                                                 flags,
-                                                out_steps,
-                                                out_reused,
-                                                out_broadcasts,
+                                                output_steps,
+                                                output_reused,
+                                                output_broadcasts,
                                                 rem_steps - 1u64
                                             )
                                     }
@@ -1040,32 +1040,32 @@ machine schedule_visit_ready(
     node_count: u64,
     scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
-    base_len: u64,
+    base_length: u64,
     entry_index: u64,
     scheduled_count: u64,
     reused_count: u16,
     step_count: u64,
     broadcast_count: u64,
     capacity: u64,
-    demand: |sc|::WasmSimd128,
+    demand: |simd_cost|::WasmSimd128,
     depth: u16,
     flags: ScheduleFlags,
-    out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool8],
-    out_broadcasts: @mutable [VectorUniform],
+    output_steps: @mutable [VectorScheduleStep],
+    output_reused: @mutable [bool8],
+    output_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT && entry_index < node_count
-    requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
-    requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    requires node_count <= scheduled.length && node_count <= output_reused.length
+    requires base_length < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
+    requires step_count <= output_steps.length && broadcast_count <= output_broadcasts.length
+    ensures result.step_count <= output_steps.length && result.broadcast_count <= output_broadcasts.length
     terminates by rem_steps
 {
-    let outcome: VectorScheduleResult = match rem_steps == 0u64 || step_count >= out_steps.length {
+    let outcome: VectorScheduleResult = match rem_steps == 0u64 || step_count >= output_steps.length {
         true -> invalid_schedule(),
         false -> {
-            out_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: entry_index };
+            output_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: entry_index };
             let node_kind: u8 = nodes[entry_index].kind;
             match node_kind == NODE_LOAD {
                 true -> {
@@ -1077,7 +1077,7 @@ machine schedule_visit_ready(
                                 false -> 0u16
                             };
                             let next_depth: u16 = sat_add_u16(depth, 1u16);
-                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                            let next_demand: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                 loads: sat_add_u16(demand.loads, 1u16),
                                 multiplies: demand.multiplies,
                                 other_arithmetic: sat_add_u16(demand.other_arithmetic, widen_cost),
@@ -1099,7 +1099,7 @@ machine schedule_visit_ready(
                                 node_count,
                                 scheduled,
                                 pending,
-                                base_len,
+                                base_length,
                                 scheduled_count,
                                 reused_count,
                                 step_count + 1u64,
@@ -1108,9 +1108,9 @@ machine schedule_visit_ready(
                                 next_demand,
                                 next_depth,
                                 next_flags,
-                                out_steps,
-                                out_reused,
-                                out_broadcasts,
+                                output_steps,
+                                output_reused,
+                                output_broadcasts,
                                 rem_steps - 1u64
                             )
                         }
@@ -1137,7 +1137,7 @@ machine schedule_visit_ready(
                                                 false -> 1u16
                                             }
                                     };
-                                    let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                                    let next_demand: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                         loads: demand.loads,
                                         multiplies: sat_add_u16(demand.multiplies, add_mul),
                                         other_arithmetic: sat_add_u16(demand.other_arithmetic, add_other),
@@ -1153,7 +1153,7 @@ machine schedule_visit_ready(
                                         node_count,
                                         scheduled,
                                         pending,
-                                        base_len,
+                                        base_length,
                                         scheduled_count,
                                         reused_count,
                                         step_count + 1u64,
@@ -1167,9 +1167,9 @@ machine schedule_visit_ready(
                                             has_abs_diff: flags.has_abs_diff || is_abs_diff,
                                             has_widening_load: flags.has_widening_load
                                         },
-                                        out_steps,
-                                        out_reused,
-                                        out_broadcasts,
+                                        output_steps,
+                                        output_reused,
+                                        output_broadcasts,
                                         rem_steps - 1u64
                                     )
                                 }
@@ -1184,7 +1184,7 @@ machine schedule_visit_ready(
                                         false -> 1u16
                                     }
                             };
-                            let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
+                            let next_demand: |simd_cost|::WasmSimd128 = |simd_cost|::WasmSimd128 {
                                 loads: demand.loads,
                                 multiplies: demand.multiplies,
                                 other_arithmetic: sat_add_u16(demand.other_arithmetic, add_other),
@@ -1200,7 +1200,7 @@ machine schedule_visit_ready(
                                 node_count,
                                 scheduled,
                                 pending,
-                                base_len,
+                                base_length,
                                 scheduled_count,
                                 reused_count,
                                 step_count + 1u64,
@@ -1209,9 +1209,9 @@ machine schedule_visit_ready(
                                 next_demand,
                                 depth,
                                 flags,
-                                out_steps,
-                                out_reused,
-                                out_broadcasts,
+                                output_steps,
+                                output_reused,
+                                output_broadcasts,
                                 rem_steps - 1u64
                             )
                         }
@@ -1235,27 +1235,27 @@ public machine schedule_counted_loop(
     out_broadcasts: @mutable [VectorUniform]
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
 {
     let lanes: u32 = lanes_for_bytes(lane_bytes);
     let outcome: VectorScheduleResult = match lanes == 0u32 || node_count == 0u64 || node_count > VECTOR_NODE_INDEX_LIMIT || root >= node_count {
         true -> invalid_schedule(),
         false -> {
-            let pending_cap: u64 = node_count * 3u64 + 4u64;
-            match |dyn|::allocate_zeroed::<bool8>(node_count) {
-                |dyn|::CreateOutcome::Failed -> invalid_schedule(),
-                |dyn|::CreateOutcome::Ok { buffer as sched_init } ->
-                    match |dyn|::allocate_zeroed::<PendingFrame>(pending_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<bool8>(move sched_init);
+            let pending_capacity: u64 = node_count * 3u64 + 4u64;
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(node_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> invalid_schedule(),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sched_init } ->
+                    match |dynamic_buffer|::allocate_zeroed::<PendingFrame>(pending_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<bool8>(move sched_init);
                             invalid_schedule()
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as pend_init } -> {
-                            mutable sched_buf: |dyn|::DynamicBuffer<bool8> = move sched_init;
-                            mutable pend_buf: |dyn|::DynamicBuffer<PendingFrame> = move pend_init;
-                            let scheduled: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable sched_buf);
-                            let pending: @mutable [PendingFrame] = |dyn|::as_mut_slice::<PendingFrame>(@mutable pend_buf);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pend_init } -> {
+                            mutable sched_buffer: |dynamic_buffer|::DynamicBuffer<bool8> = move sched_init;
+                            mutable pend_buffer: |dynamic_buffer|::DynamicBuffer<PendingFrame> = move pend_init;
+                            let scheduled: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable sched_buffer);
+                            let pending: @mutable [PendingFrame] = |dynamic_buffer|::as_mut_slice::<PendingFrame>(@mutable pend_buffer);
                             clear_reused_loop(out_reused, node_count, 0u64);
                             pending[0u64] = PendingFrame { index: root, ready: false };
                             let init_capacity: u64 = match target.kind == TARGET_MAP {
@@ -1291,8 +1291,8 @@ public machine schedule_counted_loop(
                                 out_broadcasts,
                                 max_steps
                             );
-                            |dyn|::release::<PendingFrame>(move pend_buf);
-                            |dyn|::release::<bool8>(move sched_buf);
+                            |dynamic_buffer|::release::<PendingFrame>(move pend_buffer);
+                            |dynamic_buffer|::release::<bool8>(move sched_buffer);
                             result
                         }
                     }

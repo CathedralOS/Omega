@@ -131,14 +131,14 @@ pub(super) fn candidates_with(
         .analyses()
         .map_err(|error| Error::from_graph(module, error))?;
     let type_index = analyses.types();
-    let n = module.machines.len();
-    let mut slot_by_id = vec![None; n + 1];
+    let machine_count = module.machines.len();
+    let mut slot_by_id = vec![None; machine_count + 1];
     for (slot, machine) in module.machines.iter().enumerate() {
         if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
             *entry = Some(slot);
         }
     }
-    let mut has_caller = vec![false; n];
+    let mut has_caller = vec![false; machine_count];
     {
         use crate::descriptor_results::DescriptorInvocationTarget;
         let mut mark_called = |target: MachineId| {
@@ -175,7 +175,7 @@ pub(super) fn candidates_with(
     let new_state = || {
         (
             analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-            vec![0u8; n + 1],
+            vec![0u8; machine_count + 1],
             MachineCandidatesScratch::default(),
         )
     };
@@ -222,13 +222,13 @@ pub(super) fn candidates_with(
     // identity checks and the first refusal in module order.
     let per_machine: Vec<_> = if active_count >= 16 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
-        (0..n)
+        (0..machine_count)
             .into_par_iter()
             .map_init(new_state, compute_machine)
             .collect()
     } else {
         let mut state = new_state();
-        (0..n)
+        (0..machine_count)
             .map(|slot| compute_machine(&mut state, slot))
             .collect()
     };

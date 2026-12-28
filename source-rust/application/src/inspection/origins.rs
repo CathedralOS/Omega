@@ -142,17 +142,18 @@ fn transient_origins_refer_to_the_ordinary_psi_module() {
         let lines = std::fs::read_to_string(root).unwrap().lines().count();
         assert_eq!(inspection.source_lines(), Some(lines as u64));
 
-        let main = module
+        let main_machine = module
             .machines
             .iter()
             .find(|machine| inspection.machine_name(machine.id).as_deref() == Some("main"))
             .expect("main machine");
         assert!(
-            main.blocks
+            main_machine
+                .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
                 .any(|operation| inspection
-                    .operation_location(main.id, operation.id)
+                    .operation_location(main_machine.id, operation.id)
                     .is_some_and(|site| site.path == "main.omg" && site.line >= 16))
         );
     });

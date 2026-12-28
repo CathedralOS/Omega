@@ -56,15 +56,15 @@ machine osr_slice_upper_bound(
     let outcome: u64 = match span == 0u64 {
         true -> lo,
         _ -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < rows.length - lo {
+            match half <= span_minus_one && half < rows.length - lo {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match owner_key_le(rows[mid].owner, key) {
+                    let midpoint: u64 = lo + half;
+                    match owner_key_le(rows[midpoint].owner, key) {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let remaining: u64 = span_m1 - half;
+                            let next_lo: u64 = midpoint + 1u64;
+                            let remaining: u64 = span_minus_one - half;
                             match next_lo <= rows.length && remaining <= rows.length - next_lo {
                                 true -> osr_slice_upper_bound(rows, next_lo, remaining, key),
                                 _ -> rows.length
@@ -94,15 +94,15 @@ machine osr_slice_lower_bound(
     let outcome: u64 = match span == 0u64 {
         true -> lo,
         _ -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < rows.length - lo {
+            match half <= span_minus_one && half < rows.length - lo {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match owner_key_lt(rows[mid].owner, key) {
+                    let midpoint: u64 = lo + half;
+                    match owner_key_lt(rows[midpoint].owner, key) {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let remaining: u64 = span_m1 - half;
+                            let next_lo: u64 = midpoint + 1u64;
+                            let remaining: u64 = span_minus_one - half;
                             match next_lo <= rows.length && remaining <= rows.length - next_lo {
                                 true -> osr_slice_lower_bound(rows, next_lo, remaining, key),
                                 _ -> rows.length

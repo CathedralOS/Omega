@@ -172,14 +172,14 @@ public machine validate_pending_git_source_custody(
 
 public machine acquisition_pin_matches_request(
     pin_transport: u64,
-    req_transport: u64,
+    request_transport: u64,
     locator_matches: bool8,
     lineage_matches: bool8,
     identity_matches: bool8,
     rev_matches: bool8
 ) -> PinMatchResult {
     // Reject unknown transport profiles and transport mismatches before string/lineage comparisons.
-    let outcome: PinMatchResult = match (!is_valid_transport(pin_transport) || !is_valid_transport(req_transport) || pin_transport != req_transport) {
+    let outcome: PinMatchResult = match (!is_valid_transport(pin_transport) || !is_valid_transport(request_transport) || pin_transport != request_transport) {
         true -> PinMatchResult { matched: false, string_compares: 0u64 },
         false -> {
             let all_ok: bool8 = locator_matches && lineage_matches && identity_matches && rev_matches;

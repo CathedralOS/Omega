@@ -144,7 +144,7 @@ fn mathematical_carrier_fixture(
     let machine_one_name = ids.intern("machine_one");
     let machine_two_name = ids.intern("machine_two");
     let state_name = ids.intern("state");
-    let decl_name = ids.intern("decl");
+    let declaration_name = ids.intern("decl");
 
     let mut module = TerminalModule::declarations();
     module.identities = ids.build();
@@ -158,7 +158,7 @@ fn mathematical_carrier_fixture(
 
     let mut callee = crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap());
     if let Some(declaration) = callee.contract.declaration.as_mut() {
-        declaration.semantic_declaration = decl_name;
+        declaration.semantic_declaration = declaration_name;
         declaration.machine = terminal_psi::NominalDeclarationIdentity::new(machine_one_name);
         declaration.state = terminal_psi::NominalDeclarationIdentity::new(state_name);
     }
@@ -172,7 +172,7 @@ fn mathematical_carrier_fixture(
 
     let mut caller = crate::semantic_module::entry_tests::unit_machine(MachineId::new(2).unwrap());
     if let Some(declaration) = caller.contract.declaration.as_mut() {
-        declaration.semantic_declaration = decl_name;
+        declaration.semantic_declaration = declaration_name;
         declaration.machine = terminal_psi::NominalDeclarationIdentity::new(machine_two_name);
         declaration.state = terminal_psi::NominalDeclarationIdentity::new(state_name);
     }

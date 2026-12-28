@@ -1,47 +1,49 @@
-use conformers.omg as cf;
-use const_scope.omg as cs;
+use conformers.omg;
+use const_scope.omg;
 
 public machine scan_authored_contracts(
-    clauses: @[|cf|::ContractClauseRow]
-) -> |cf|::AuthoredContractFlags {
-    |cf|::scan_authored_contracts(clauses)
+    clauses: @[|conformers|::ContractClauseRow]
+) -> |conformers|::AuthoredContractFlags {
+    |conformers|::scan_authored_contracts(clauses)
 }
 
 public machine validate_declared_satisfies_edge(
-    spec: |cf|::SatisfiesEdgeSpec
+    spec: |conformers|::SatisfiesEdgeSpec
 ) -> u64 {
-    |cf|::validate_declared_satisfies_edge(spec)
+    |conformers|::validate_declared_satisfies_edge(spec)
 }
 
 public machine prepare_const_scope(
-    formals: @[|cs|::FormalShapeRow],
-    binders: @[|cs|::ConstBinderRow],
+    formals: @[|const_scope|::FormalShapeRow],
+    binders: @[|const_scope|::ConstBinderRow],
     record_binder_count: u64,
     extra_scalar_binders: u64,
     has_declared_result: bool8,
-    out: @mutable [|cs|::ConstBindingOut],
+    out: @mutable [|const_scope|::ConstBindingOut],
     scratch_syms: @mutable [u64]
-) -> |cs|::ConstPrepareResult
-    ensures result.binding_count <= out.length {
-    |cs|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out, scratch_syms)
+) -> |const_scope|::ConstPrepareResult
+    ensures result.binding_count <= out.length
+{
+    |const_scope|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out, scratch_syms)
 }
 
 public machine validate_const_binders_with_scratch(
-    binders: @[|cs|::ConstBinderRow],
+    binders: @[|const_scope|::ConstBinderRow],
     scratch_syms: @mutable [u64]
 ) -> u64 {
-    |cs|::validate_const_binders_with_scratch(binders, scratch_syms)
+    |const_scope|::validate_const_binders_with_scratch(binders, scratch_syms)
 }
 
 public machine assume_type_equations_with_scratch(
-    eqs: @[|cs|::TypeEquationRow],
+    eqs: @[|const_scope|::TypeEquationRow],
     dep_pool: @[u64],
     rigid_indices: @mutable [u64],
     states: @mutable [u64],
     stack_node: @mutable [u64],
     stack_fin: @mutable [bool8],
     order: @mutable [u64]
-) -> |cs|::TopoResult
-    ensures result.order_count <= order.length {
-    |cs|::assume_type_equations_with_scratch(eqs, dep_pool, rigid_indices, states, stack_node, stack_fin, order)
+) -> |const_scope|::TopoResult
+    ensures result.order_count <= order.length
+{
+    |const_scope|::assume_type_equations_with_scratch(eqs, dep_pool, rigid_indices, states, stack_node, stack_fin, order)
 }

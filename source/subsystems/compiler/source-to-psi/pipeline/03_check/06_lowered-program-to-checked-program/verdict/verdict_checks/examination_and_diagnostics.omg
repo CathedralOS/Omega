@@ -5,8 +5,8 @@ use {compiler_checked_output}/counts.omg as output;
 //
 // 1:1 port of `verdict/{examination.rs, diagnostics.rs, accepted.rs, compilation.rs, affine.rs}`.
 
-use verdict.omg as vd;
-use witnesses.omg as wt;
+use verdict.omg;
+use witnesses.omg;
 
 // ============================================================================
 // Shared arithmetic & sorting helpers (zero-overflow, strictly tail-recursive)
@@ -292,7 +292,7 @@ public data SourceOrigin [copy] {
 }
 
 public data LocatedRefusal [copy] {
-    refusal: |vd|::Refusal;
+    refusal: |verdict|::Refusal;
     construct_kind: u8;
     payload_tag: u8;
     span: SourceSpan;
@@ -319,7 +319,7 @@ public data MachineRosterRow [copy] {
 public data SourceLookupResult [copy] {
     found: bool8;
     origin: SourceOrigin;
-    defect_refusal: |vd|::Refusal;
+    defect_refusal: |verdict|::Refusal;
 }
 
 public data DiagnosticRecord [copy] {
@@ -341,7 +341,7 @@ public data DiagnosticPair [copy] {
 }
 
 public data RefusalClassification [copy] {
-    summary: |vd|::VerdictSummary;
+    summary: |verdict|::VerdictSummary;
     refusal_kind: u8;
     span: SourceSpan;
 }
@@ -429,10 +429,10 @@ public machine absent_origin(
 }
 
 public machine empty_refusal(
-) -> |vd|::Refusal {
-    |vd|::Refusal {
+) -> |verdict|::Refusal {
+    |verdict|::Refusal {
         reason: 0u8,
-        site_kind: |vd|::SITE_PROGRAM,
+        site_kind: |verdict|::SITE_PROGRAM,
         machine: 0u64,
         construct: 0u64,
         detail_code: 0u64
@@ -575,9 +575,9 @@ public machine exceeded_reach_refusal_kind(
 // 1:1 port of `diagnostics.rs::reject_formations`.
 public machine reject_formations(
     formations_count: u64
-) -> |vd|::VerdictSummary {
-    |vd|::VerdictSummary {
-        outcome: |vd|::VERDICT_REJECTED,
+) -> |verdict|::VerdictSummary {
+    |verdict|::VerdictSummary {
+        outcome: |verdict|::VERDICT_REJECTED,
         primary_reason: 0u8,
         primary_machine: 0u64,
         formations_count: formations_count,
@@ -593,12 +593,12 @@ public machine reject_formations(
 public machine classify_refusal_full(
     located: LocatedRefusal
 ) -> RefusalClassification {
-    let refused: |vd|::Refusal = located.refusal;
-    let selected_outcome: RefusalClassification = match refused.reason == |vd|::REASON_UNSUPPORTED {
+    let refused: |verdict|::Refusal = located.refusal;
+    let selected_outcome: RefusalClassification = match refused.reason == |verdict|::REASON_UNSUPPORTED {
         true ->
             RefusalClassification {
-                summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_FALLBACK,
+                summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_FALLBACK,
                     primary_reason: refused.reason,
                     primary_machine: refused.machine,
                     formations_count: 0u64,
@@ -612,11 +612,11 @@ public machine classify_refusal_full(
                 span: located.span
             },
         false ->
-            match refused.site_kind == |vd|::SITE_MACHINE {
+            match refused.site_kind == |verdict|::SITE_MACHINE {
                 false ->
                     RefusalClassification {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_DEFECT,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_DEFECT,
                             primary_reason: refused.reason,
                             primary_machine: refused.machine,
                             formations_count: 0u64,
@@ -638,12 +638,12 @@ public machine classify_refusal_full(
 machine classify_machine_refusal(
     located: LocatedRefusal
 ) -> RefusalClassification {
-    let refused: |vd|::Refusal = located.refusal;
-    let selected_outcome: RefusalClassification = match refused.reason == REASON_CONFLICTING_LOAN || refused.reason == |vd|::REASON_CONFLICT {
+    let refused: |verdict|::Refusal = located.refusal;
+    let selected_outcome: RefusalClassification = match refused.reason == REASON_CONFLICTING_LOAN || refused.reason == |verdict|::REASON_CONFLICT {
         true ->
             RefusalClassification {
-                summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_REJECTED,
+                summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_REJECTED,
                     primary_reason: refused.reason,
                     primary_machine: refused.machine,
                     formations_count: 0u64,
@@ -657,11 +657,11 @@ machine classify_machine_refusal(
                 span: located.span
             },
         false ->
-            match refused.reason == |vd|::REASON_UNESTABLISHED {
+            match refused.reason == |verdict|::REASON_UNESTABLISHED {
                 true ->
                     RefusalClassification {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_REJECTED,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_REJECTED,
                             primary_reason: refused.reason,
                             primary_machine: refused.machine,
                             formations_count: 0u64,
@@ -678,8 +678,8 @@ machine classify_machine_refusal(
                     match refused.reason == REASON_EXCEEDED_CEILING {
                         true ->
                             RefusalClassification {
-                                summary: |vd|::VerdictSummary {
-                                    outcome: |vd|::VERDICT_REJECTED,
+                                summary: |verdict|::VerdictSummary {
+                                    outcome: |verdict|::VERDICT_REJECTED,
                                     primary_reason: refused.reason,
                                     primary_machine: refused.machine,
                                     formations_count: 0u64,
@@ -693,11 +693,11 @@ machine classify_machine_refusal(
                                 span: located.span
                             },
                         false ->
-                            match refused.reason == |vd|::REASON_VIOLATION {
+                            match refused.reason == |verdict|::REASON_VIOLATION {
                                 true ->
                                     RefusalClassification {
-                                        summary: |vd|::VerdictSummary {
-                                            outcome: |vd|::VERDICT_REJECTED,
+                                        summary: |verdict|::VerdictSummary {
+                                            outcome: |verdict|::VERDICT_REJECTED,
                                             primary_reason: refused.reason,
                                             primary_machine: refused.machine,
                                             formations_count: 0u64,
@@ -712,8 +712,8 @@ machine classify_machine_refusal(
                                     },
                                 false ->
                                     RefusalClassification {
-                                        summary: |vd|::VerdictSummary {
-                                            outcome: |vd|::VERDICT_DEFECT,
+                                        summary: |verdict|::VerdictSummary {
+                                            outcome: |verdict|::VERDICT_DEFECT,
                                             primary_reason: refused.reason,
                                             primary_machine: refused.machine,
                                             formations_count: 0u64,
@@ -754,9 +754,9 @@ machine find_origin_step(
             SourceLookupResult {
                 found: false,
                 origin: absent_origin(),
-                defect_refusal: |vd|::Refusal {
-                    reason: |vd|::REASON_FOREIGN_IDENTITY,
-                    site_kind: |vd|::SITE_MACHINE,
+                defect_refusal: |verdict|::Refusal {
+                    reason: |verdict|::REASON_FOREIGN_IDENTITY,
+                    site_kind: |verdict|::SITE_MACHINE,
                     machine: machine,
                     construct: construct_id,
                     detail_code: 0u64
@@ -790,9 +790,9 @@ public machine source_of_checked(
             SourceLookupResult {
                 found: false,
                 origin: absent_origin(),
-                defect_refusal: |vd|::Refusal {
-                    reason: |vd|::REASON_FOREIGN_IDENTITY,
-                    site_kind: |vd|::SITE_MACHINE,
+                defect_refusal: |verdict|::Refusal {
+                    reason: |verdict|::REASON_FOREIGN_IDENTITY,
+                    site_kind: |verdict|::SITE_MACHINE,
                     machine: machine,
                     construct: construct_id,
                     detail_code: 0u64
@@ -837,7 +837,7 @@ public machine locate_refusal(
     origins: @[ConstructOriginRow],
     located: LocatedRefusal
 ) -> LocatedRefusal {
-    let outcome: LocatedRefusal = match located.refusal.site_kind == |vd|::SITE_MACHINE {
+    let outcome: LocatedRefusal = match located.refusal.site_kind == |verdict|::SITE_MACHINE {
         false -> located,
         true -> {
             let
@@ -1221,8 +1221,8 @@ public data AffineMachinePlanRow [copy] {
 
 public data AffineCheckResult [copy] {
     ok: bool8;
-    verdict: |vd|::VerdictSummary;
-    first_unsupported: |vd|::Refusal;
+    verdict: |verdict|::VerdictSummary;
+    first_unsupported: |verdict|::Refusal;
     further_count: u64;
     unestablished_count: u64;
     verified_borrow_ends_count: u64;
@@ -1247,9 +1247,9 @@ public machine no_shared_analyses_verdict(
         false -> 0u64
     };
     let raw: LocatedRefusal = LocatedRefusal {
-        refusal: |vd|::Refusal {
-            reason: |vd|::REASON_FOREIGN_IDENTITY,
-            site_kind: |vd|::SITE_MACHINE,
+        refusal: |verdict|::Refusal {
+            reason: |verdict|::REASON_FOREIGN_IDENTITY,
+            site_kind: |verdict|::SITE_MACHINE,
             machine: machine,
             construct: construct_id,
             detail_code: detail_code
@@ -1309,13 +1309,13 @@ public machine locate_reference_end_error(
     origins: @[ConstructOriginRow],
     error: ReferenceEndError
 ) -> RefusalClassification {
-    let reason: u8 = |vd|::reference_end_refusal_reason(error.error_kind);
+    let reason: u8 = |verdict|::reference_end_refusal_reason(error.error_kind);
     let concerns_kind: u8 = reference_end_concerns_kind(error);
     let concerns_id: u64 = reference_end_concerns_id(error);
     let raw: LocatedRefusal = LocatedRefusal {
-        refusal: |vd|::Refusal {
+        refusal: |verdict|::Refusal {
             reason: reason,
-            site_kind: |vd|::SITE_MACHINE,
+            site_kind: |verdict|::SITE_MACHINE,
             machine: error.machine,
             construct: concerns_id,
             detail_code: error.detail_code
@@ -1403,9 +1403,9 @@ public machine evaluate_single_affine_plan(
                 borrowed_header_ends_count: 0u64,
                 has_sources: has_sources,
                 refusal: LocatedRefusal {
-                    refusal: |vd|::Refusal {
-                        reason: |vd|::REASON_FOREIGN_IDENTITY,
-                        site_kind: |vd|::SITE_MACHINE,
+                    refusal: |verdict|::Refusal {
+                        reason: |verdict|::REASON_FOREIGN_IDENTITY,
+                        site_kind: |verdict|::SITE_MACHINE,
                         machine: machine,
                         construct: 0u64,
                         detail_code: 1u64
@@ -1444,9 +1444,9 @@ public machine evaluate_single_affine_plan(
                                 borrowed_header_ends_count: 0u64,
                                 has_sources: has_sources,
                                 refusal: LocatedRefusal {
-                                    refusal: |vd|::Refusal {
-                                        reason: |vd|::REASON_FOREIGN_IDENTITY,
-                                        site_kind: |vd|::SITE_MACHINE,
+                                    refusal: |verdict|::Refusal {
+                                        reason: |verdict|::REASON_FOREIGN_IDENTITY,
+                                        site_kind: |verdict|::SITE_MACHINE,
                                         machine: machine,
                                         construct: 0u64,
                                         detail_code: 2u64
@@ -1563,9 +1563,9 @@ machine affine_defect_result(
 ) -> AffineCheckResult {
     AffineCheckResult {
         ok: false,
-        verdict: |vd|::VerdictSummary {
-            outcome: |vd|::VERDICT_DEFECT,
-            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+        verdict: |verdict|::VerdictSummary {
+            outcome: |verdict|::VERDICT_DEFECT,
+            primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
             primary_machine: machine,
             formations_count: 0u64,
             violations_count: 0u64,
@@ -1594,9 +1594,9 @@ machine check_affine_plans_step(
     borrow_ends_count: u64,
     claim_machines_out: @mutable [u64],
     claims_count: u64,
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
     unsupported_count: u64,
-    further_out: @mutable [|vd|::Refusal]
+    further_out: @mutable [|verdict|::Refusal]
 ) -> AffineCheckResult
     requires plan_index <= plans.length
     requires unestablished_count <= unestablished_out.length
@@ -1624,7 +1624,7 @@ machine check_affine_plans_step(
                     match unsupported_count < unsupported_scratch.length {
                         false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                         true -> {
-                            let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, plan.machine, plan.refusal.refusal);
+                            let next_unsupported: u64 = |verdict|::note_unsupported(unsupported_scratch, unsupported_count, plan.machine, plan.refusal.refusal);
                             check_affine_plans_step(
                                 roster,
                                 origins,
@@ -1782,24 +1782,24 @@ machine finish_affine_plans(
     borrow_ends_count: u64,
     claim_machines_out: @mutable [u64],
     claims_count: u64,
-    unsupported_scratch: @[|vd|::UnsupportedEntry],
+    unsupported_scratch: @[|verdict|::UnsupportedEntry],
     unsupported_count: u64,
-    further_out: @mutable [|vd|::Refusal],
+    further_out: @mutable [|verdict|::Refusal],
     unestablished_count: u64
 ) -> AffineCheckResult
     requires borrow_ends_count <= borrow_end_machines_out.length
     requires claims_count <= claim_machines_out.length
     requires unsupported_count <= unsupported_scratch.length
 {
-    let unsupported_res: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(unsupported_scratch, unsupported_count, further_out);
-    let selected_outcome: AffineCheckResult = match unsupported_res.has_verdict {
+    let unsupported_result: |verdict|::UnsupportedVerdictResult = |verdict|::unsupported_verdict(unsupported_scratch, unsupported_count, further_out);
+    let selected_outcome: AffineCheckResult = match unsupported_result.has_verdict {
         true ->
             AffineCheckResult {
                 ok: false,
-                verdict: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_FALLBACK,
-                    primary_reason: |vd|::REASON_UNSUPPORTED,
-                    primary_machine: unsupported_res.first.machine,
+                verdict: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_FALLBACK,
+                    primary_reason: |verdict|::REASON_UNSUPPORTED,
+                    primary_machine: unsupported_result.first.machine,
                     formations_count: 0u64,
                     violations_count: 0u64,
                     unproved_count: 0u64,
@@ -1807,8 +1807,8 @@ machine finish_affine_plans(
                     conflicts_count: 0u64,
                     exceeded_count: 0u64
                 },
-                first_unsupported: unsupported_res.first,
-                further_count: unsupported_res.further_count,
+                first_unsupported: unsupported_result.first,
+                further_count: unsupported_result.further_count,
                 unestablished_count: unestablished_count,
                 verified_borrow_ends_count: 0u64,
                 claims_count: 0u64
@@ -1818,8 +1818,8 @@ machine finish_affine_plans(
             sort_u64_asc(claim_machines_out, claims_count);
             AffineCheckResult {
                 ok: true,
-                verdict: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                verdict: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -1849,8 +1849,8 @@ public machine check_affine_plans(
     unestablished_out: @mutable [UnestablishedDetail],
     borrow_end_machines_out: @mutable [u64],
     claim_machines_out: @mutable [u64],
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
-    further_out: @mutable [|vd|::Refusal]
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
+    further_out: @mutable [|verdict|::Refusal]
 ) -> AffineCheckResult {
     check_affine_plans_step(
         roster,
@@ -1935,13 +1935,13 @@ public data PrecheckInput [copy] {
 
 public data PrecheckResult [copy] {
     passed: bool8;
-    summary: |vd|::VerdictSummary;
+    summary: |verdict|::VerdictSummary;
     refusal_kind: u8;
     span: SourceSpan;
 }
 
 public data DischargeRefusalResult [copy] {
-    summary: |vd|::VerdictSummary;
+    summary: |verdict|::VerdictSummary;
     refusal_kind: u8;
     further_count: u64;
 }
@@ -2057,8 +2057,8 @@ public data PublicationGateInput [copy] {
 }
 
 public data ConcludeResult [copy] {
-    summary: |vd|::VerdictSummary;
-    first_unsupported: |vd|::Refusal;
+    summary: |verdict|::VerdictSummary;
+    first_unsupported: |verdict|::Refusal;
     further_count: u64;
     emit_operation_seals: bool8;
     kept_unproved_count: u64;
@@ -2083,9 +2083,9 @@ machine precheck_foreign_defect(
 ) -> PrecheckResult {
     PrecheckResult {
         passed: false,
-        summary: |vd|::VerdictSummary {
-            outcome: |vd|::VERDICT_DEFECT,
-            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+        summary: |verdict|::VerdictSummary {
+            outcome: |verdict|::VERDICT_DEFECT,
+            primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
             primary_machine: 1u64,
             formations_count: 0u64,
             violations_count: 0u64,
@@ -2124,13 +2124,13 @@ machine run_target_sum_and_handoff_prechecks(
     let outcome: PrecheckResult = match input.has_target_sum && input.target_sum_status != REF_TARGET_OK {
         true -> {
             let reason: u8 = match input.target_sum_status == REF_TARGET_LOST_DECL {
-                true -> |vd|::REASON_FOREIGN_IDENTITY,
-                false -> |vd|::REASON_VIOLATION
+                true -> |verdict|::REASON_FOREIGN_IDENTITY,
+                false -> |verdict|::REASON_VIOLATION
             };
             let raw: LocatedRefusal = LocatedRefusal {
-                refusal: |vd|::Refusal {
+                refusal: |verdict|::Refusal {
                     reason: reason,
-                    site_kind: |vd|::SITE_MACHINE,
+                    site_kind: |verdict|::SITE_MACHINE,
                     machine: input.target_sum_machine,
                     construct: input.target_sum_operation,
                     detail_code: input.target_sum_detail
@@ -2184,8 +2184,8 @@ machine run_effect_and_cleanup_prechecks(
                         true ->
                             PrecheckResult {
                                 passed: true,
-                                summary: |vd|::VerdictSummary {
-                                    outcome: |vd|::VERDICT_ACCEPTED,
+                                summary: |verdict|::VerdictSummary {
+                                    outcome: |verdict|::VERDICT_ACCEPTED,
                                     primary_reason: 0u8,
                                     primary_machine: 0u64,
                                     formations_count: 0u64,
@@ -2213,7 +2213,7 @@ public machine located_discharge_refusal(
     guarantee_obligation_matches: bool8
 ) -> RefusalClassification {
     let matches_content_conservation: bool8 = refused.refusal.reason == REASON_UNPROVED && refused.payload_tag == UNPROVED_CAUSE_NO_DERIVATION
-        && refused.refusal.site_kind == |vd|::SITE_MACHINE && refused.construct_kind == CONSTRUCT_OBLIGATION && is_published_content_conservation
+        && refused.refusal.site_kind == |verdict|::SITE_MACHINE && refused.construct_kind == CONSTRUCT_OBLIGATION && is_published_content_conservation
         && guarantee_obligation_matches;
     let selected_outcome: RefusalClassification = match matches_content_conservation {
         true -> {
@@ -2221,9 +2221,9 @@ public machine located_discharge_refusal(
             match lookup.found {
                 false ->
                     RefusalClassification {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_DEFECT,
-                            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_DEFECT,
+                            primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                             primary_machine: refused.refusal.machine,
                             formations_count: 0u64,
                             violations_count: 0u64,
@@ -2237,8 +2237,8 @@ public machine located_discharge_refusal(
                     },
                 true ->
                     RefusalClassification {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_REJECTED,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_REJECTED,
                             primary_reason: REASON_UNPROVED,
                             primary_machine: refused.refusal.machine,
                             formations_count: 0u64,
@@ -2259,10 +2259,10 @@ public machine located_discharge_refusal(
 }
 
 machine merge_rejected_summaries(
-    base: |vd|::VerdictSummary,
-    extra: |vd|::VerdictSummary
-) -> |vd|::VerdictSummary {
-    |vd|::VerdictSummary {
+    base: |verdict|::VerdictSummary,
+    extra: |verdict|::VerdictSummary
+) -> |verdict|::VerdictSummary {
+    |verdict|::VerdictSummary {
         outcome: base.outcome,
         primary_reason: base.primary_reason,
         primary_machine: base.primary_machine,
@@ -2280,9 +2280,9 @@ machine fold_extra_refusals_step(
     origins: @[ConstructOriginRow],
     extras: @[LocatedRefusal],
     extra_index: u64,
-    current_summary: |vd|::VerdictSummary,
+    current_summary: |verdict|::VerdictSummary,
     primary_refusal_kind: u8,
-    further_out: @mutable [|vd|::Refusal],
+    further_out: @mutable [|verdict|::Refusal],
     further_count: u64
 ) -> DischargeRefusalResult
     requires extra_index <= extras.length && further_count <= further_out.length
@@ -2298,13 +2298,13 @@ machine fold_extra_refusals_step(
         true -> {
             let extra_refusal: LocatedRefusal = extras[extra_index];
             let classified: RefusalClassification = located_discharge_refusal(roster, origins, extra_refusal, false, false);
-            match classified.summary.outcome == |vd|::VERDICT_REJECTED && current_summary.outcome == |vd|::VERDICT_REJECTED {
+            match classified.summary.outcome == |verdict|::VERDICT_REJECTED && current_summary.outcome == |verdict|::VERDICT_REJECTED {
                 true -> {
-                    let merged: |vd|::VerdictSummary = merge_rejected_summaries(current_summary, classified.summary);
+                    let merged: |verdict|::VerdictSummary = merge_rejected_summaries(current_summary, classified.summary);
                     fold_extra_refusals_step(roster, origins, extras, extra_index + 1u64, merged, primary_refusal_kind, further_out, further_count)
                 },
                 false ->
-                    match classified.summary.outcome == |vd|::VERDICT_FALLBACK && further_count < further_out.length {
+                    match classified.summary.outcome == |verdict|::VERDICT_FALLBACK && further_count < further_out.length {
                         true -> {
                             further_out[further_count] = extra_refusal.refusal;
                             fold_extra_refusals_step(
@@ -2345,12 +2345,12 @@ public machine fold_discharge_refusals(
     primary_guarantee_matches: bool8,
     extras: @[LocatedRefusal],
     affine_unavailable_count: u64,
-    further_out: @mutable [|vd|::Refusal]
+    further_out: @mutable [|verdict|::Refusal]
 ) -> DischargeRefusalResult
     ensures result.further_count <= further_out.length
 {
     let initial: RefusalClassification = located_discharge_refusal(roster, origins, primary, primary_is_content_conservation, primary_guarantee_matches);
-    let selected_outcome: DischargeRefusalResult = match initial.summary.outcome == |vd|::VERDICT_DEFECT {
+    let selected_outcome: DischargeRefusalResult = match initial.summary.outcome == |verdict|::VERDICT_DEFECT {
         true -> DischargeRefusalResult {
                 summary: initial.summary,
                 refusal_kind: initial.refusal_kind,
@@ -2367,9 +2367,9 @@ public machine fold_discharge_refusals(
                 further_out,
                 0u64
             );
-            let final_summary: |vd|::VerdictSummary = match folded.summary.outcome == |vd|::VERDICT_REJECTED {
+            let final_summary: |verdict|::VerdictSummary = match folded.summary.outcome == |verdict|::VERDICT_REJECTED {
                 true ->
-                    |vd|::VerdictSummary {
+                    |verdict|::VerdictSummary {
                         outcome: folded.summary.outcome,
                         primary_reason: folded.summary.primary_reason,
                         primary_machine: folded.summary.primary_machine,
@@ -2536,11 +2536,11 @@ machine summary_obligation_kind(
     full_kind: u8
 ) -> u8 {
     let outcome: u8 = match full_kind == OBL_KIND_NORMAL_GUARANTEE {
-        true -> |vd|::OBL_NORMAL_GUARANTEE,
+        true -> |verdict|::OBL_NORMAL_GUARANTEE,
         false ->
             match full_kind == OBL_KIND_PUBLISHED_GUARANTEE {
-                true -> |vd|::OBL_PUBLISHED_GUARANTEE,
-                false -> |vd|::OBL_OTHER
+                true -> |verdict|::OBL_PUBLISHED_GUARANTEE,
+                false -> |verdict|::OBL_OTHER
             }
     };
     outcome
@@ -2548,7 +2548,7 @@ machine summary_obligation_kind(
 
 data ConcludeMachineState [copy] {
     stopped: bool8;
-    stop_summary: |vd|::VerdictSummary;
+    stop_summary: |verdict|::VerdictSummary;
     stop_refusal_kind: u8;
     unproved_count: u64;
     unestablished_count: u64;
@@ -2567,9 +2567,9 @@ machine stop_state_defect(
 {
     ConcludeMachineState {
         stopped: true,
-        stop_summary: |vd|::VerdictSummary {
-            outcome: |vd|::VERDICT_DEFECT,
-            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+        stop_summary: |verdict|::VerdictSummary {
+            outcome: |verdict|::VERDICT_DEFECT,
+            primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
             primary_machine: machine,
             formations_count: 0u64,
             violations_count: 0u64,
@@ -2596,11 +2596,11 @@ machine conclude_verdicts_step(
     end_index: u64,
     conflicts_start: u64,
     conflicts_end: u64,
-    unproved_out: @mutable [|vd|::UnprovedObligation],
+    unproved_out: @mutable [|verdict|::UnprovedObligation],
     unproved_count: u64,
     unestablished_count: u64,
     conflicts_count: u64,
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
     unsupported_count: u64
 ) -> ConcludeMachineState
     requires row_index <= end_index && end_index <= verdict_rows.length
@@ -2615,8 +2615,8 @@ machine conclude_verdicts_step(
         false ->
             ConcludeMachineState {
                 stopped: false,
-                stop_summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                stop_summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -2654,7 +2654,7 @@ machine conclude_verdicts_step(
                         unsupported_count
                     ),
                 false -> {
-                    let is_listed_conflict: bool8 = row.refusal.refusal.reason == |vd|::REASON_CONFLICT && conflict_matches_loan_step(
+                    let is_listed_conflict: bool8 = row.refusal.refusal.reason == |verdict|::REASON_CONFLICT && conflict_matches_loan_step(
                         conflict_rows,
                         conflicts_start,
                         conflicts_end,
@@ -2680,12 +2680,12 @@ machine conclude_verdicts_step(
                                 unsupported_count
                             ),
                         false ->
-                            match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
+                            match row.refusal.refusal.reason == |verdict|::REASON_UNSUPPORTED {
                                 true ->
                                     match unsupported_count < unsupported_scratch.length {
                                         false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
                                         true -> {
-                                            let next_unsupported: u64 = |vd|::note_unsupported(
+                                            let next_unsupported: u64 = |verdict|::note_unsupported(
                                                 unsupported_scratch,
                                                 unsupported_count,
                                                 machine,
@@ -2733,7 +2733,7 @@ machine conclude_verdicts_step(
                                                     let next_unproved: u64 = append_unproved_obligation(
                                                         unproved_out,
                                                         unproved_count,
-                                                        |vd|::UnprovedObligation {
+                                                        |verdict|::UnprovedObligation {
                                                             machine: machine,
                                                             kind: summary_obligation_kind(row.obligation_kind),
                                                             source_obligation: row.obligation_id,
@@ -2772,9 +2772,9 @@ machine conclude_verdicts_step(
 }
 
 machine append_unproved_obligation(
-    buffer: @mutable [|vd|::UnprovedObligation],
+    buffer: @mutable [|verdict|::UnprovedObligation],
     count: u64,
-    entry: |vd|::UnprovedObligation
+    entry: |verdict|::UnprovedObligation
 ) -> u64
     requires count <= buffer.length
     ensures result <= buffer.length
@@ -2798,11 +2798,11 @@ machine conclude_windows_step(
     end_index: u64,
     reported_scratch: @mutable [u64],
     reported_count: u64,
-    unproved_out: @mutable [|vd|::UnprovedObligation],
+    unproved_out: @mutable [|verdict|::UnprovedObligation],
     unproved_count: u64,
     unestablished_count: u64,
     conflicts_count: u64,
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
     unsupported_count: u64
 ) -> ConcludeMachineState
     requires row_index <= end_index && end_index <= window_rows.length
@@ -2817,8 +2817,8 @@ machine conclude_windows_step(
         false ->
             ConcludeMachineState {
                 stopped: false,
-                stop_summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                stop_summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -2836,7 +2836,7 @@ machine conclude_windows_step(
             },
         true -> {
             let row: MachineWindowRow = window_rows[row_index];
-            match row.ok || row.refusal.refusal.reason == |vd|::REASON_UNESTABLISHED {
+            match row.ok || row.refusal.refusal.reason == |verdict|::REASON_UNESTABLISHED {
                 true ->
                     conclude_windows_step(
                         roster,
@@ -2855,12 +2855,17 @@ machine conclude_windows_step(
                         unsupported_count
                     ),
                 false ->
-                    match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
+                    match row.refusal.refusal.reason == |verdict|::REASON_UNSUPPORTED {
                         true ->
                             match unsupported_count < unsupported_scratch.length {
                                 false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
                                 true -> {
-                                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
+                                    let next_unsupported: u64 = |verdict|::note_unsupported(
+                                        unsupported_scratch,
+                                        unsupported_count,
+                                        machine,
+                                        row.refusal.refusal
+                                    );
                                     conclude_windows_step(
                                         roster,
                                         origins,
@@ -2928,7 +2933,7 @@ machine conclude_windows_step(
                                                     let next_unproved: u64 = append_unproved_obligation(
                                                         unproved_out,
                                                         unproved_count,
-                                                        |vd|::UnprovedObligation {
+                                                        |verdict|::UnprovedObligation {
                                                             machine: machine,
                                                             kind: summary_obligation_kind(row.obligation_kind),
                                                             source_obligation: row.opened_by,
@@ -2983,8 +2988,8 @@ machine conclude_conflicts_step(
         false ->
             ConcludeMachineState {
                 stopped: false,
-                stop_summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                stop_summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -3037,7 +3042,7 @@ machine conclude_uses_step(
     unproved_count: u64,
     unestablished_count: u64,
     conflicts_count: u64,
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
     unsupported_count: u64
 ) -> ConcludeMachineState
     requires row_index <= end_index && end_index <= use_rows.length
@@ -3049,8 +3054,8 @@ machine conclude_uses_step(
         false ->
             ConcludeMachineState {
                 stopped: false,
-                stop_summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                stop_summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -3084,12 +3089,17 @@ machine conclude_uses_step(
                         unsupported_count
                     ),
                 false ->
-                    match row.refusal.refusal.reason == |vd|::REASON_UNSUPPORTED {
+                    match row.refusal.refusal.reason == |verdict|::REASON_UNSUPPORTED {
                         true ->
                             match unsupported_count < unsupported_scratch.length {
                                 false -> stop_state_defect(machine, unproved_count, unestablished_count, conflicts_count, unsupported_count),
                                 true -> {
-                                    let next_unsupported: u64 = |vd|::note_unsupported(unsupported_scratch, unsupported_count, machine, row.refusal.refusal);
+                                    let next_unsupported: u64 = |verdict|::note_unsupported(
+                                        unsupported_scratch,
+                                        unsupported_count,
+                                        machine,
+                                        row.refusal.refusal
+                                    );
                                     conclude_uses_step(
                                         roster,
                                         origins,
@@ -3106,7 +3116,7 @@ machine conclude_uses_step(
                                 }
                             },
                         false ->
-                            match row.refusal.refusal.reason == |vd|::REASON_UNESTABLISHED {
+                            match row.refusal.refusal.reason == |verdict|::REASON_UNESTABLISHED {
                                 false -> {
                                     let located: LocatedRefusal = locate_refusal(roster, origins, row.refusal);
                                     let classified: RefusalClassification = classify_refusal_full(located);
@@ -3163,11 +3173,11 @@ machine conclude_machines_step(
     applied: u8,
     machine_index: u64,
     reported_scratch: @mutable [u64],
-    unproved_out: @mutable [|vd|::UnprovedObligation],
+    unproved_out: @mutable [|verdict|::UnprovedObligation],
     unproved_count: u64,
     unestablished_count: u64,
     conflicts_count: u64,
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
     unsupported_count: u64
 ) -> ConcludeMachineState
     requires machine_index <= headers.length
@@ -3181,8 +3191,8 @@ machine conclude_machines_step(
         false ->
             ConcludeMachineState {
                 stopped: false,
-                stop_summary: |vd|::VerdictSummary {
-                    outcome: |vd|::VERDICT_ACCEPTED,
+                stop_summary: |verdict|::VerdictSummary {
+                    outcome: |verdict|::VERDICT_ACCEPTED,
                     primary_reason: 0u8,
                     primary_machine: 0u64,
                     formations_count: 0u64,
@@ -3368,9 +3378,9 @@ machine conclude_publication_gates(
                     match gates.all_target_conditions_have_decl_owner && gates.all_array_extent_conditions_have_decl_owner {
                         false ->
                             ConcludeResult {
-                                summary: |vd|::VerdictSummary {
-                                    outcome: |vd|::VERDICT_DEFECT,
-                                    primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                                summary: |verdict|::VerdictSummary {
+                                    outcome: |verdict|::VERDICT_DEFECT,
+                                    primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                                     primary_machine: 1u64,
                                     formations_count: 0u64,
                                     violations_count: 0u64,
@@ -3411,9 +3421,9 @@ machine conclude_callable_and_seal_gates(
                     match gates.opaque_storage_restore_ok {
                         false ->
                             ConcludeResult {
-                                summary: |vd|::VerdictSummary {
-                                    outcome: |vd|::VERDICT_DEFECT,
-                                    primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                                summary: |verdict|::VerdictSummary {
+                                    outcome: |verdict|::VERDICT_DEFECT,
+                                    primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                                     primary_machine: 1u64,
                                     formations_count: 0u64,
                                     violations_count: 0u64,
@@ -3433,8 +3443,8 @@ machine conclude_callable_and_seal_gates(
                             },
                         true ->
                             ConcludeResult {
-                                summary: |vd|::VerdictSummary {
-                                    outcome: |vd|::VERDICT_ACCEPTED,
+                                summary: |verdict|::VerdictSummary {
+                                    outcome: |verdict|::VERDICT_ACCEPTED,
                                     primary_reason: 0u8,
                                     primary_machine: 0u64,
                                     formations_count: 0u64,
@@ -3476,10 +3486,10 @@ public machine conclude_examination(
     sync_failure: SyncFailureInput,
     gates: PublicationGateInput,
     reported_scratch: @mutable [u64],
-    unproved_scratch: @mutable [|vd|::UnprovedObligation],
-    filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
-    unsupported_scratch: @mutable [|vd|::UnsupportedEntry],
-    further_out: @mutable [|vd|::Refusal]
+    unproved_scratch: @mutable [|verdict|::UnprovedObligation],
+    filtered_unproved_out: @mutable [|verdict|::UnprovedObligation],
+    unsupported_scratch: @mutable [|verdict|::UnsupportedEntry],
+    further_out: @mutable [|verdict|::Refusal]
 ) -> ConcludeResult {
     let machine_state: ConcludeMachineState = conclude_machines_step(
         roster,
@@ -3513,14 +3523,18 @@ public machine conclude_examination(
                 primary_refusal_kind: machine_state.stop_refusal_kind
             },
         false -> {
-            let unsupported_res: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(unsupported_scratch, machine_state.unsupported_count, further_out);
-            match unsupported_res.has_verdict {
+            let unsupported_result: |verdict|::UnsupportedVerdictResult = |verdict|::unsupported_verdict(
+                unsupported_scratch,
+                machine_state.unsupported_count,
+                further_out
+            );
+            match unsupported_result.has_verdict {
                 true ->
                     ConcludeResult {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_FALLBACK,
-                            primary_reason: |vd|::REASON_UNSUPPORTED,
-                            primary_machine: unsupported_res.first.machine,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_FALLBACK,
+                            primary_reason: |verdict|::REASON_UNSUPPORTED,
+                            primary_machine: unsupported_result.first.machine,
                             formations_count: 0u64,
                             violations_count: 0u64,
                             unproved_count: 0u64,
@@ -3528,8 +3542,8 @@ public machine conclude_examination(
                             conflicts_count: 0u64,
                             exceeded_count: 0u64
                         },
-                        first_unsupported: unsupported_res.first,
-                        further_count: unsupported_res.further_count,
+                        first_unsupported: unsupported_result.first,
+                        further_count: unsupported_result.further_count,
                         emit_operation_seals: false,
                         kept_unproved_count: 0u64,
                         unestablished_count: 0u64,
@@ -3562,9 +3576,9 @@ machine conclude_after_machines(
     sync_failure: SyncFailureInput,
     gates: PublicationGateInput,
     machine_state: ConcludeMachineState,
-    unproved_scratch: @mutable [|vd|::UnprovedObligation],
-    filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
-    further_out: @mutable [|vd|::Refusal]
+    unproved_scratch: @mutable [|verdict|::UnprovedObligation],
+    filtered_unproved_out: @mutable [|verdict|::UnprovedObligation],
+    further_out: @mutable [|verdict|::Refusal]
 ) -> ConcludeResult
     requires machine_state.unproved_count <= unproved_scratch.length
 {
@@ -3574,7 +3588,7 @@ machine conclude_after_machines(
             let has_structural: bool8 = machine_state.unestablished_count > 0u64 || machine_state.conflicts_count > 0u64 || gates.exceeded_count > 0u64;
             match has_structural {
                 true -> {
-                    let summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
+                    let summary: |verdict|::VerdictSummary = |verdict|::conclude_verdict(
                         false,
                         0u64,
                         0u64,
@@ -3618,9 +3632,9 @@ machine conclude_after_machines(
 
 machine maybe_append_unproved_obligation(
     should_append: bool8,
-    buffer: @mutable [|vd|::UnprovedObligation],
+    buffer: @mutable [|verdict|::UnprovedObligation],
     count: u64,
-    entry: |vd|::UnprovedObligation
+    entry: |verdict|::UnprovedObligation
 ) -> u64
     requires count <= buffer.length
     ensures result <= buffer.length
@@ -3637,19 +3651,19 @@ machine conclude_sync_and_unproved(
     subject_kind: u8,
     sync_failure: SyncFailureInput,
     gates: PublicationGateInput,
-    unproved_scratch: @mutable [|vd|::UnprovedObligation],
+    unproved_scratch: @mutable [|verdict|::UnprovedObligation],
     unproved_count: u64,
-    filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
-    further_out: @mutable [|vd|::Refusal]
+    filtered_unproved_out: @mutable [|verdict|::UnprovedObligation],
+    further_out: @mutable [|verdict|::Refusal]
 ) -> ConcludeResult
     requires unproved_count <= unproved_scratch.length
 {
     let selected_outcome: ConcludeResult = match subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause == PROGRESS_DEADLOCK {
         true -> {
             let violation: LocatedRefusal = LocatedRefusal {
-                refusal: |vd|::Refusal {
-                    reason: |vd|::REASON_VIOLATION,
-                    site_kind: |vd|::SITE_MACHINE,
+                refusal: |verdict|::Refusal {
+                    reason: |verdict|::REASON_VIOLATION,
+                    site_kind: |verdict|::SITE_MACHINE,
                     machine: sync_failure.machine,
                     construct: sync_failure.operation_id,
                     detail_code: sync_failure.detail_code
@@ -3667,9 +3681,9 @@ machine conclude_sync_and_unproved(
             match add_sync_unproved && unproved_count >= unproved_scratch.length {
                 true ->
                     ConcludeResult {
-                        summary: |vd|::VerdictSummary {
-                            outcome: |vd|::VERDICT_DEFECT,
-                            primary_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                        summary: |verdict|::VerdictSummary {
+                            outcome: |verdict|::VERDICT_DEFECT,
+                            primary_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                             primary_machine: sync_failure.machine,
                             formations_count: 0u64,
                             violations_count: 0u64,
@@ -3692,9 +3706,9 @@ machine conclude_sync_and_unproved(
                         add_sync_unproved,
                         unproved_scratch,
                         unproved_count,
-                        |vd|::UnprovedObligation {
+                        |verdict|::UnprovedObligation {
                             machine: sync_failure.machine,
-                            kind: |vd|::OBL_OTHER,
+                            kind: |verdict|::OBL_OTHER,
                             source_obligation: sync_failure.operation_id,
                             published_target: 0u64,
                             is_incomplete: false
@@ -3711,11 +3725,11 @@ machine conclude_sync_and_unproved(
                                 false -> {
                                     let located_static: LocatedRefusal = locate_refusal(roster, origins, gates.static_contracts_refusal);
                                     let reason_code: u8 = located_static.refusal.reason;
-                                    match reason_code == |vd|::REASON_VIOLATION || reason_code == REASON_UNPROVED {
+                                    match reason_code == |verdict|::REASON_VIOLATION || reason_code == REASON_UNPROVED {
                                         true -> {
                                             static_violations_count = 1u64;
                                             static_refusal_kind = CHECK_REFUSAL_RULE_VIOLATION;
-                                            static_violation_machine = match located_static.refusal.site_kind == |vd|::SITE_MACHINE {
+                                            static_violation_machine = match located_static.refusal.site_kind == |verdict|::SITE_MACHINE {
                                                 true -> located_static.refusal.machine,
                                                 false -> 1u64
                                             };
@@ -3732,7 +3746,7 @@ machine conclude_sync_and_unproved(
                                     };
                                 }
                             };
-                            let raw_summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
+                            let raw_summary: |verdict|::VerdictSummary = |verdict|::conclude_verdict(
                                 false,
                                 0u64,
                                 0u64,
@@ -3744,9 +3758,9 @@ machine conclude_sync_and_unproved(
                                 total_unproved,
                                 filtered_unproved_out
                             );
-                            let summary: |vd|::VerdictSummary = match static_violations_count > 0u64 {
+                            let summary: |verdict|::VerdictSummary = match static_violations_count > 0u64 {
                                 true ->
-                                    |vd|::VerdictSummary {
+                                    |verdict|::VerdictSummary {
                                         outcome: raw_summary.outcome,
                                         primary_reason: raw_summary.primary_reason,
                                         primary_machine: static_violation_machine,
@@ -4265,14 +4279,19 @@ public machine collect_accepted_advisories(
     requires emitted_arms_count <= emitted_arms.length
     ensures result.written_count <= advisories_out.length
 {
-    let after_stmts: |output|::OutputCounts = collect_unreachable_stmt_advisories_step(unreachable_stmts, 0u64, advisories_out, |output|::OutputCounts { .. });
+    let after_statements: |output|::OutputCounts = collect_unreachable_stmt_advisories_step(
+        unreachable_stmts,
+        0u64,
+        advisories_out,
+        |output|::OutputCounts { .. }
+    );
     let after_arms: |output|::OutputCounts = collect_impossible_arm_advisories_step(
         arms_machine,
         emitted_arms,
         emitted_arms_count,
         0u64,
         advisories_out,
-        after_stmts
+        after_statements
     );
     let after_wildcards: |output|::OutputCounts = collect_dead_wildcard_advisories_step(dead_wildcards, 0u64, advisories_out, after_arms);
     collect_shadowed_pattern_advisories_step(shadowed_patterns, 0u64, advisories_out, after_wildcards)
@@ -4858,7 +4877,7 @@ public data CompilationJudgmentResult [copy] {
 }
 
 machine all_unproved_incomplete_step(
-    unproved: @[|vd|::UnprovedObligation],
+    unproved: @[|verdict|::UnprovedObligation],
     count: u64,
     row_index: u64
 ) -> bool8
@@ -4880,17 +4899,17 @@ machine verdict_row_from_classification(
     classified: RefusalClassification,
     detail_code: u64
 ) -> CompilationVerdictRow {
-    let selected_outcome: CompilationVerdictRow = match classified.summary.outcome == |vd|::VERDICT_FALLBACK {
+    let selected_outcome: CompilationVerdictRow = match classified.summary.outcome == |verdict|::VERDICT_FALLBACK {
         true ->
             CompilationVerdictRow {
                 kind: COMP_VERDICT_FALLBACK,
                 refusal_kind: COMP_REFUSAL_NONE,
-                refusal_reason: |vd|::REASON_UNSUPPORTED,
+                refusal_reason: |verdict|::REASON_UNSUPPORTED,
                 detail_code: detail_code,
                 count: 1u64
             },
         false ->
-            match classified.summary.outcome == |vd|::VERDICT_REJECTED {
+            match classified.summary.outcome == |verdict|::VERDICT_REJECTED {
                 true ->
                     CompilationVerdictRow {
                         kind: COMP_VERDICT_REJECTED,
@@ -4915,7 +4934,7 @@ machine verdict_row_from_classification(
 // 1:1 port of `compilation.rs::check_compilation_arrivals`.
 public machine check_compilation_arrivals_verdict(
     status: u8,
-    unproved: @[|vd|::UnprovedObligation],
+    unproved: @[|verdict|::UnprovedObligation],
     unproved_count: u64,
     refusal: LocatedRefusal
 ) -> ArrivalsCheckResult
@@ -5156,13 +5175,13 @@ machine append_form_verdicts_step(
         false -> written_count,
         true -> {
             let entry: FormVerdictEntry = form_entries[form_index];
-            let effective_verdict: CompilationVerdictRow = match entry.form_state == |wt|::FORM_EXAMINED || entry.form_state == |wt|::FORM_DECIDED {
+            let effective_verdict: CompilationVerdictRow = match entry.form_state == |witnesses|::FORM_EXAMINED || entry.form_state == |witnesses|::FORM_DECIDED {
                 true -> entry.verdict,
                 false ->
                     CompilationVerdictRow {
                         kind: COMP_VERDICT_REFUSAL,
                         refusal_kind: COMP_REFUSAL_ELABORATION,
-                        refusal_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                        refusal_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                         detail_code: 0u64,
                         count: 1u64
                     }
@@ -5218,7 +5237,7 @@ machine append_prepared_further_step(
 }
 
 machine append_exam_further_step(
-    examination_further: @[|vd|::Refusal],
+    examination_further: @[|verdict|::Refusal],
     exam_further_count: u64,
     row_index: u64,
     verdicts_out: @mutable [CompilationVerdictRow],
@@ -5232,7 +5251,7 @@ machine append_exam_further_step(
     let outcome: u64 = match row_index < exam_further_count {
         false -> written_count,
         true -> {
-            let item: |vd|::Refusal = examination_further[row_index];
+            let item: |verdict|::Refusal = examination_further[row_index];
             let next_written: u64 = append_comp_verdict(
                 verdicts_out,
                 written_count,
@@ -5266,7 +5285,7 @@ public machine assemble_compilation_judgment(
     witness_props: @[PropositionDigestRow],
     root_props: @[PropositionDigestRow],
     prepared_further: @[LocatedRefusal],
-    examination_further: @[|vd|::Refusal],
+    examination_further: @[|verdict|::Refusal],
     exam_further_count: u64,
     laws_status: u8,
     unproved_laws_count: u64,
@@ -5304,7 +5323,7 @@ public machine assemble_compilation_judgment(
                         CompilationVerdictRow {
                             kind: COMP_VERDICT_REFUSAL,
                             refusal_kind: COMP_REFUSAL_BINDING,
-                            refusal_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                            refusal_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                             detail_code: binding_defect_code,
                             count: 1u64
                         }
@@ -5358,7 +5377,7 @@ machine assemble_prepared_judgment(
     witness_props: @[PropositionDigestRow],
     root_props: @[PropositionDigestRow],
     prepared_further: @[LocatedRefusal],
-    examination_further: @[|vd|::Refusal],
+    examination_further: @[|verdict|::Refusal],
     exam_further_count: u64,
     laws_status: u8,
     unproved_laws_count: u64,
@@ -5379,7 +5398,7 @@ machine assemble_prepared_judgment(
                 CompilationVerdictRow {
                     kind: COMP_VERDICT_REFUSAL,
                     refusal_kind: COMP_REFUSAL_ELABORATION,
-                    refusal_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                    refusal_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                     detail_code: root_callee_check.refusal_detail_code,
                     count: 1u64
                 }
@@ -5409,7 +5428,7 @@ machine assemble_prepared_judgment(
                         CompilationVerdictRow {
                             kind: COMP_VERDICT_REFUSAL,
                             refusal_kind: COMP_REFUSAL_ELABORATION,
-                            refusal_reason: |vd|::REASON_FOREIGN_IDENTITY,
+                            refusal_reason: |verdict|::REASON_FOREIGN_IDENTITY,
                             detail_code: 3u64,
                             count: 1u64
                         }

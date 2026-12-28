@@ -10,7 +10,8 @@ public trait Stage04RequirementApplicationsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -21,21 +22,22 @@ machine assert_true(
 
 public machine test_callable_parameter_binding_and_argument_closure_guards()
     satisfies Stage04RequirementApplicationsTests::run
-    crashes? Trap {
-    let supported_params: [u8; 4] = [
+    crashes? Trap
+{
+    let supported_parameters: [u8; 4] = [
         |reqs|::PARAMETER_KIND_TYPE,
         |reqs|::PARAMETER_KIND_CONST,
         |reqs|::PARAMETER_KIND_VALUE,
         |reqs|::PARAMETER_KIND_MACHINE
     ];
-    let unsupported_params: [u8; 2] = [|reqs|::PARAMETER_KIND_TYPE, |reqs|::PARAMETER_KIND_PROOF];
+    let unsupported_parameters: [u8; 2] = [|reqs|::PARAMETER_KIND_TYPE, |reqs|::PARAMETER_KIND_PROOF];
 
-    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..4u64], 4u64) == |reqs|::BIND_CALLABLE_OK);
-    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..4u64], 3u64) == |reqs|::BIND_CALLABLE_ARITY_MISMATCH);
-    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..0u64], 0u64) == |reqs|::BIND_CALLABLE_SKIP_EMPTY);
-    assert_true(|reqs|::classify_callable_parameter_binding(@unsupported_params[0u64..2u64], 2u64) == |reqs|::BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER);
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_parameters[0u64..4u64], 4u64) == |reqs|::BIND_CALLABLE_OK);
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_parameters[0u64..4u64], 3u64) == |reqs|::BIND_CALLABLE_ARITY_MISMATCH);
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_parameters[0u64..0u64], 0u64) == |reqs|::BIND_CALLABLE_SKIP_EMPTY);
+    assert_true(|reqs|::classify_callable_parameter_binding(@unsupported_parameters[0u64..2u64], 2u64) == |reqs|::BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER);
 
-    let plain_args: [|reqs|::StaticArgumentSummary; 2] = [
+    let plain_arguments: [|reqs|::StaticArgumentSummary; 2] = [
         |reqs|::StaticArgumentSummary {
             has_application: false,
             has_const_literal: false,
@@ -47,7 +49,7 @@ public machine test_callable_parameter_binding_and_argument_closure_guards()
             has_evidence_projection: false
         }
     ];
-    let applied_args: [|reqs|::StaticArgumentSummary; 2] = [
+    let applied_arguments: [|reqs|::StaticArgumentSummary; 2] = [
         |reqs|::StaticArgumentSummary {
             has_application: true,
             has_const_literal: false,
@@ -62,24 +64,25 @@ public machine test_callable_parameter_binding_and_argument_closure_guards()
     let single_plain: [|reqs|::StaticArgumentSummary; 1] = [|reqs|::StaticArgumentSummary { has_application: false, has_const_literal: false, has_evidence_projection: false }];
 
     // No applications -> skip cloning requirement parameters.
-    assert_true(!|reqs|::needs_machine_argument_closure_pass(@plain_args[0u64..2u64], 2u64));
-    assert_true(|reqs|::needs_machine_argument_closure_pass(@applied_args[0u64..2u64], 2u64));
-    assert_true(!|reqs|::needs_machine_argument_closure_pass(@applied_args[0u64..2u64], 1u64));
+    assert_true(!|reqs|::needs_machine_argument_closure_pass(@plain_arguments[0u64..2u64], 2u64));
+    assert_true(|reqs|::needs_machine_argument_closure_pass(@applied_arguments[0u64..2u64], 2u64));
+    assert_true(!|reqs|::needs_machine_argument_closure_pass(@applied_arguments[0u64..2u64], 1u64));
 
-    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_MACHINE, applied_args[0u64]));
-    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_args[0u64]));
-    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_args[1u64]));
-    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_TYPE, applied_args[0u64]));
+    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_MACHINE, applied_arguments[0u64]));
+    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_arguments[0u64]));
+    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_arguments[1u64]));
+    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_TYPE, applied_arguments[0u64]));
 
     assert_true(|reqs|::is_single_plain_selected_argument(@single_plain[0u64..1u64]));
-    assert_true(!|reqs|::is_single_plain_selected_argument(@plain_args[0u64..2u64]));
+    assert_true(!|reqs|::is_single_plain_selected_argument(@plain_arguments[0u64..2u64]));
 }
 
 public machine test_select_implementation_requirement_row_validates_binders_and_uniqueness()
     satisfies Stage04RequirementApplicationsTests::run
-    crashes? Trap {
-    let value_params: [u8; 2] = [|reqs|::PARAMETER_KIND_CONST, |reqs|::PARAMETER_KIND_VALUE];
-    let type_params: [u8; 1] = [|reqs|::PARAMETER_KIND_TYPE];
+    crashes? Trap
+{
+    let value_parameters: [u8; 2] = [|reqs|::PARAMETER_KIND_CONST, |reqs|::PARAMETER_KIND_VALUE];
+    let type_parameters: [u8; 1] = [|reqs|::PARAMETER_KIND_TYPE];
     let rows: [|reqs|::ImplementationRowEntry; 4] = [
         |reqs|::ImplementationRowEntry {
             requirement_symbol: 10u64,
@@ -121,7 +124,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 10u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     );
     assert_true(ok_selection.status == |reqs|::SELECTION_OK);
@@ -135,7 +138,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 10u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_INVALID_BINDERS);
     assert_true(|reqs|::select_implementation_requirement_row(
@@ -144,7 +147,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 1u64,
             requirement_symbol: 10u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_INVALID_BINDERS);
     assert_true(|reqs|::select_implementation_requirement_row(
@@ -153,7 +156,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 10u64
         },
-        @type_params[0u64..1u64],
+        @type_parameters[0u64..1u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_INVALID_BINDERS);
 
@@ -164,7 +167,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 20u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_ROW_COUNT_MISMATCH);
     assert_true(|reqs|::select_implementation_requirement_row(
@@ -173,7 +176,7 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 99u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_ROW_COUNT_MISMATCH);
     assert_true(|reqs|::select_implementation_requirement_row(
@@ -182,15 +185,16 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
             conformance_bound_count: 0u64,
             requirement_symbol: 30u64
         },
-        @value_params[0u64..2u64],
+        @value_parameters[0u64..2u64],
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_INVALID_REALIZATION);
 }
 
 public machine test_requirement_dispatch_and_zero_clone_closure_indices()
     satisfies Stage04RequirementApplicationsTests::run
-    crashes? Trap {
-    let impl_param_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
+    crashes? Trap
+{
+    let implementation_parameter_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
         has_trait_signature: true,
         owner_is_boundary: false,
         owner_has_parameters: false,
@@ -200,7 +204,7 @@ public machine test_requirement_dispatch_and_zero_clone_closure_indices()
         has_valid_requirement_ref: true,
         has_static_record_bound: true
     });
-    assert_true(impl_param_rewrite == |reqs|::APPLY_REQ_REWRITE_IMPL_PARAM);
+    assert_true(implementation_parameter_rewrite == |reqs|::APPLY_REQ_REWRITE_IMPL_PARAM);
 
     let conformance_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
         has_trait_signature: true,
@@ -238,13 +242,13 @@ public machine test_requirement_dispatch_and_zero_clone_closure_indices()
     });
     assert_true(named_conformance_scope == |reqs|::APPLY_REQ_SCOPE_FROM_NAMED_CONFORMANCE);
 
-    let param_kinds: [u8; 4] = [
+    let parameter_kinds: [u8; 4] = [
         |reqs|::PARAMETER_KIND_TYPE,
         |reqs|::PARAMETER_KIND_MACHINE,
         |reqs|::PARAMETER_KIND_PROOF,
         |reqs|::PARAMETER_KIND_PROOF
     ];
-    let args: [|reqs|::StaticArgumentSummary; 4] = [
+    let arguments: [|reqs|::StaticArgumentSummary; 4] = [
         |reqs|::StaticArgumentSummary {
             has_application: true,
             has_const_literal: false,
@@ -267,7 +271,7 @@ public machine test_requirement_dispatch_and_zero_clone_closure_indices()
         }
     ];
     mutable out_indices: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let count: u64 = |reqs|::collect_machine_or_proof_closure_indices(@param_kinds[0u64..4u64], @args[0u64..4u64], @mutable out_indices[0u64..4u64]);
+    let count: u64 = |reqs|::collect_machine_or_proof_closure_indices(@parameter_kinds[0u64..4u64], @arguments[0u64..4u64], @mutable out_indices[0u64..4u64]);
     assert_true(count == 2u64);
     assert_true(out_indices[0u64] == 1u64);
     assert_true(out_indices[1u64] == 3u64);
@@ -275,7 +279,8 @@ public machine test_requirement_dispatch_and_zero_clone_closure_indices()
 
 public machine test_symbol_kind_guards_for_impl_param_and_receiver_probes()
     satisfies Stage04RequirementApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
     assert_true(!|reqs|::should_probe_implementation_parameter_owner(false, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
     assert_true(!|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_CONFORMANCE));

@@ -180,9 +180,9 @@ machine shift_forwarded_right(
     match cursor > stop {
         false -> {},
         true -> {
-            let prev: u64 = cursor - 1u64;
-            entries[cursor] = entries[prev];
-            shift_forwarded_right(entries, prev, stop)
+            let previous: u64 = cursor - 1u64;
+            entries[cursor] = entries[previous];
+            shift_forwarded_right(entries, previous, stop)
         }
     };
 }
@@ -253,8 +253,8 @@ machine forwarded_bsearch(
             match half <= span_minus_one && half < entries.length - low {
                 false -> 0u64,
                 true -> {
-                    let mid: u64 = low + half;
-                    let entry: ForwardedEntry = entries[mid];
+                    let midpoint: u64 = low + half;
+                    let entry: ForwardedEntry = entries[midpoint];
                     match entry.source_slot == slot {
                         true ->
                             match entry.has_expr {
@@ -263,7 +263,7 @@ machine forwarded_bsearch(
                             },
                         false ->
                             match entry.source_slot < slot {
-                                true -> forwarded_bsearch(entries, slot, mid + 1u64, span_minus_one - half),
+                                true -> forwarded_bsearch(entries, slot, midpoint + 1u64, span_minus_one - half),
                                 false -> forwarded_bsearch(entries, slot, low, half)
                             }
                     }
@@ -305,20 +305,20 @@ machine forwarded_inputs_loop(
     let outcome: bool8 = match position == arg_count {
         true -> true,
         false -> {
-            let arg_id: u64 = args[position];
-            let arg: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg_id);
+            let argument_id: u64 = args[position];
+            let argument_value: RankExpr = arena_get(@arena_nodes[..], $arena_count, argument_id);
             mutable has_slot: bool8 = false;
             mutable slot: u64 = 0u64;
-            match arg.kind == 1u64 {
+            match argument_value.kind == 1u64 {
                 true -> {
                     has_slot = true;
-                    slot = arg.a;
+                    slot = argument_value.a;
                 },
                 false ->
-                    match arg.kind == 10u64 {
+                    match argument_value.kind == 10u64 {
                         true -> {
-                            let place: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg.a);
-                            match (place.kind == 1u64) && (exact_type(place.result, arg.result)) {
+                            let place: RankExpr = arena_get(@arena_nodes[..], $arena_count, argument_value.a);
+                            match (place.kind == 1u64) && (exact_type(place.result, argument_value.result)) {
                                 true -> {
                                     has_slot = true;
                                     slot = place.a;
@@ -332,9 +332,9 @@ machine forwarded_inputs_loop(
             let step_ok: bool8 = match has_slot && (slot < source.param_count) && (position < target.param_count) {
                 false -> true,
                 true -> {
-                    let param: RankType = sig_param(params, source, slot);
+                    let parameter: RankType = sig_param(params, source, slot);
                     let received: RankType = sig_param(params, target, position);
-                    match same_shape(param, arg.result) && same_rank_input(params, source, slot, target, position) {
+                    match same_shape(parameter, argument_value.result) && same_rank_input(params, source, slot, target, position) {
                         false -> true,
                         true -> {
                             let formal_id: u64 = arena_push(arena_nodes, arena_count, RankExpr { kind: 1u64, a: position, b: 0u64, result: received });
@@ -373,7 +373,7 @@ public machine forwarded_inputs(
                 true -> ForwardedInputsResult { ok: true, count: 0u64 },
                 false -> {
                     mutable out_count: u64 = 0u64;
-                    let ok: bool8 = forwarded_inputs_loop(
+                    let forwarded_inputs_succeeded: bool8 = forwarded_inputs_loop(
                         params,
                         source,
                         target,
@@ -385,7 +385,7 @@ public machine forwarded_inputs(
                         @mutable out_count,
                         0u64
                     );
-                    ForwardedInputsResult { ok: ok, count: out_count }
+                    ForwardedInputsResult { ok: forwarded_inputs_succeeded, count: out_count }
                 }
             }
     };
@@ -438,9 +438,9 @@ machine integer_push_binary(
         false -> false,
         true -> {
             stack[pop_idx] = left;
-            let second_idx: u64 = pop_idx + 1u64;
-            stack[second_idx] = right;
-            $top = second_idx + 1u64;
+            let second_index: u64 = pop_idx + 1u64;
+            stack[second_index] = right;
+            $top = second_index + 1u64;
             true
         }
     };
@@ -460,8 +460,8 @@ machine integer_input_step(
 ) -> bool8 {
     let outcome: bool8 = match node.kind {
         1u64 -> {
-            let param: RankType = sig_param(params, caller, node.a);
-            match (exact_type(param, node.result)) && (!sig_is_borrowed_param(params, caller, node.a)) {
+            let parameter: RankType = sig_param(params, caller, node.a);
+            match (exact_type(parameter, node.result)) && (!sig_is_borrowed_param(params, caller, node.a)) {
                 true -> {
                     $top = pop_idx;
                     true
@@ -516,12 +516,12 @@ machine integer_input_loop(
             match (remaining_steps > 0u64) && ($top <= stack.length) {
                 false -> false,
                 true -> {
-                    let pop_idx: u64 = $top - 1u64;
-                    let node: RankExpr = arena_get(arena_nodes, arena_count, stack[pop_idx]);
+                    let pop_index: u64 = $top - 1u64;
+                    let node: RankExpr = arena_get(arena_nodes, arena_count, stack[pop_index]);
                     match (node.result.kind == SCALAR) && (node.result.integer_bits > 0u64) {
                         false -> false,
                         true ->
-                            match integer_input_step(arena_nodes, arena_count, params, caller, stack, top, pop_idx, node, max_place_depth) {
+                            match integer_input_step(arena_nodes, arena_count, params, caller, stack, top, pop_index, node, max_place_depth) {
                                 false -> false,
                                 true -> integer_input_loop(arena_nodes, arena_count, params, caller, stack, top, remaining_steps - 1u64, max_place_depth)
                             }
@@ -676,14 +676,14 @@ public machine substitute_place(
                 false -> raw_id
             };
             let actual: RankExpr = arena_get(@arena_nodes[..], $arena_count, actual_id);
-            let ok: bool8 = (actual.kind == 1u64) && same_shape(sig_param(params, owner, slot), root_node.result) && same_rank_input(
+            let check_passed: bool8 = (actual.kind == 1u64) && same_shape(sig_param(params, owner, slot), root_node.result) && same_rank_input(
                 params,
                 owner,
                 slot,
                 caller,
                 actual.a
             ) && (exact_type(sig_param(params, caller, actual.a), actual.result)) && (actual.result.kind == RECORD);
-            match ok {
+            match check_passed {
                 false -> 0u64,
                 true -> rebuild_place_fields(arena_nodes, arena_count, actual_id, @field_ids[..], @field_types[..], depth)
             }
@@ -915,23 +915,23 @@ machine substitute_phase_up(
             match ($val_top >= 2u64) && ($val_top <= val_stack.length) {
                 false -> false,
                 true -> {
-                    let right_idx: u64 = $val_top - 1u64;
-                    let left_idx: u64 = $val_top - 2u64;
+                    let right_index: u64 = $val_top - 1u64;
+                    let left_index: u64 = $val_top - 2u64;
                     let out_id: u64 = arena_push(
                         arena_nodes,
                         arena_count,
                         RankExpr {
                             kind: node.kind,
-                            a: val_stack[left_idx],
-                            b: val_stack[right_idx],
+                            a: val_stack[left_index],
+                            b: val_stack[right_index],
                             result: node.result
                         }
                     );
                     match out_id == 0u64 {
                         true -> false,
                         false -> {
-                            val_stack[left_idx] = out_id;
-                            $val_top = left_idx + 1u64;
+                            val_stack[left_index] = out_id;
+                            $val_top = left_index + 1u64;
                             $work_top = index;
                             true
                         }
@@ -942,12 +942,21 @@ machine substitute_phase_up(
             match ((node.kind == 6u64) || (node.kind == 7u64)) && ($val_top >= 1u64) && ($val_top <= val_stack.length) {
                 false -> false,
                 true -> {
-                    let inner_idx: u64 = $val_top - 1u64;
-                    let out_id: u64 = arena_push(arena_nodes, arena_count, RankExpr { kind: node.kind, a: val_stack[inner_idx], b: 0u64, result: node.result });
+                    let inner_index: u64 = $val_top - 1u64;
+                    let out_id: u64 = arena_push(
+                        arena_nodes,
+                        arena_count,
+                        RankExpr {
+                            kind: node.kind,
+                            a: val_stack[inner_index],
+                            b: 0u64,
+                            result: node.result
+                        }
+                    );
                     match out_id == 0u64 {
                         true -> false,
                         false -> {
-                            val_stack[inner_idx] = out_id;
+                            val_stack[inner_index] = out_id;
                             $work_top = index;
                             true
                         }
@@ -994,7 +1003,7 @@ machine substitute_loop(
                 true -> {
                     let index: u64 = $work_top - 1u64;
                     let node: RankExpr = arena_get(@arena_nodes[..], $arena_count, work_node[index]);
-                    let ok: bool8 = match work_phase[index] == 0u64 {
+                    let check_passed: bool8 = match work_phase[index] == 0u64 {
                         true ->
                             substitute_phase_down(
                                 arena_nodes,
@@ -1021,7 +1030,7 @@ machine substitute_loop(
                             ),
                         false -> substitute_phase_up(arena_nodes, arena_count, val_stack, val_top, work_top, index, node)
                     };
-                    match ok {
+                    match check_passed {
                         false -> 0u64,
                         true ->
                             substitute_loop(
@@ -1077,7 +1086,7 @@ public machine substitute(
         true -> 0u64,
         false -> {
             mutable work_top: u64 = 1u64;
-            mutable val_top: u64 = 0u64;
+            mutable value_top: u64 = 0u64;
             work_node[0u64] = rank_id;
             work_phase[0u64] = 0u64;
             substitute_loop(
@@ -1095,7 +1104,7 @@ public machine substitute(
                 work_phase,
                 @mutable work_top,
                 val_stack,
-                @mutable val_top,
+                @mutable value_top,
                 field_ids,
                 field_types,
                 int_stack,
@@ -1139,8 +1148,8 @@ machine seed_pending_loop(
         index == machine_count -> true,
         !valid_signature(params, @signatures[index]) -> false,
         _ -> {
-            let sig: RankSignature = signatures[index];
-            match sig.has_ranking && in_cycle[index] {
+            let signature: RankSignature = signatures[index];
+            match signature.has_ranking && in_cycle[index] {
                 false -> seed_pending_loop(machine_count, in_cycle, params, signatures, pending, pending_len, index + 1u64),
                 true ->
                     match $pending_len < pending.length {
@@ -1209,10 +1218,10 @@ machine try_carry(
             match owner.has_ranking && !target.has_ranking && site.arg_count == expected {
                 false -> true,
                 true -> {
-                    let args: @[u64] = @site_args[site.args_start..site.args_start + site.arg_count];
+                    let arguments: @[u64] = @site_args[site.args_start..site.args_start + site.arg_count];
                     mutable count: u64 = $arena_count;
                     let inputs: ForwardedInputsResult = match forward {
-                        true -> forwarded_inputs(params, @owner, @target, args, site.arg_count, arena_nodes, @mutable count, forwarded_scratch),
+                        true -> forwarded_inputs(params, @owner, @target, arguments, site.arg_count, arena_nodes, @mutable count, forwarded_scratch),
                         false -> ForwardedInputsResult { ok: true, count: 0u64 }
                     };
                     match inputs.ok {
@@ -1228,7 +1237,7 @@ machine try_carry(
                                 forward,
                                 @forwarded_scratch[..],
                                 inputs.count,
-                                args,
+                                arguments,
                                 site.arg_count,
                                 work_node,
                                 work_phase,
@@ -1250,7 +1259,7 @@ machine try_carry(
                                         forward,
                                         @forwarded_scratch[..],
                                         inputs.count,
-                                        args,
+                                        arguments,
                                         site.arg_count,
                                         work_node,
                                         work_phase,
@@ -1515,15 +1524,15 @@ public machine carry_rankings(
             || site_count > sites.length || $arena_count > arena_nodes.length {
         true -> CarryRankingsResult { ok: false, carried_count: 0u64 },
         false -> {
-            mutable pending_len: u64 = 0u64;
-            match !seed_pending_loop(machine_count, in_cycle, params, @signatures[..], pending, @mutable pending_len, 0u64) {
+            mutable pending_length: u64 = 0u64;
+            match !seed_pending_loop(machine_count, in_cycle, params, @signatures[..], pending, @mutable pending_length, 0u64) {
                 true -> CarryRankingsResult { ok: false, carried_count: 0u64 },
                 false ->
-                    match pending_len == 0u64 {
+                    match pending_length == 0u64 {
                         true -> CarryRankingsResult { ok: true, carried_count: 0u64 },
                         false -> {
                             mutable carried_count: u64 = 0u64;
-                            let ok: bool8 = carry_outer_loop(
+                            let carry_outer_succeeded: bool8 = carry_outer_loop(
                                 machine_count,
                                 component_ids,
                                 sites,
@@ -1534,7 +1543,7 @@ public machine carry_rankings(
                                 arena_nodes,
                                 arena_count,
                                 pending,
-                                @mutable pending_len,
+                                @mutable pending_length,
                                 forwarded_scratch,
                                 work_node,
                                 work_phase,
@@ -1548,7 +1557,7 @@ public machine carry_rankings(
                                 @mutable carried_count,
                                 max_outer_steps
                             );
-                            CarryRankingsResult { ok: ok, carried_count: carried_count }
+                            CarryRankingsResult { ok: carry_outer_succeeded, carried_count: carried_count }
                         }
                     }
             }

@@ -389,10 +389,10 @@ machine family_entries_nondecreasing(
             match index == 0u64 {
                 true -> family_entries_nondecreasing(entries, entry_count, 1u64),
                 false -> {
-                    let prev: FamilyPlanIndexEntry = entries[index - 1u64];
+                    let previous_family_plan_index_entry: FamilyPlanIndexEntry = entries[index - 1u64];
                     let current: FamilyPlanIndexEntry = entries[index];
-                    let ordered: bool8 = prev.schema_identifier < current.schema_identifier || (prev.schema_identifier == current.schema_identifier
-                        && prev.provider_identifier <= current.provider_identifier);
+                    let ordered: bool8 = previous_family_plan_index_entry.schema_identifier < current.schema_identifier || (previous_family_plan_index_entry.schema_identifier == current.schema_identifier
+                        && previous_family_plan_index_entry.provider_identifier <= current.provider_identifier);
                     match ordered {
                         false -> false,
                         true -> family_entries_nondecreasing(entries, entry_count, index + 1u64)

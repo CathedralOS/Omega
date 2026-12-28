@@ -3,7 +3,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use primary/paths.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public data MemberResult [copy] {
     case Parsed(value: |values|::TableMemberExpression, after: |input|::ParserCursor);
@@ -15,7 +15,7 @@ public machine parse_member_suffix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     dot: |input|::ParserCursor,
-    receiver: |rel|::PageHandle,
+    receiver: |relocation|::PageHandle,
     table: @mutable |values|::ExpressionTable
 ) -> MemberResult {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, dot);
@@ -23,9 +23,9 @@ public machine parse_member_suffix(
         |paths|::FieldName::Full -> MemberResult::Full,
         |paths|::FieldName::ExpectedIdentifier { site } -> MemberResult::ExpectedIdentifier { site: site },
         |paths|::FieldName::Parsed { alias, qualifier, name, rest } -> {
-            let access: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+            let access: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                 source_id: dot.source_id as u32,
-                span: |rel|::SyntaxSpan {
+                span: |relocation|::SyntaxSpan {
                     start: |tokens|::stream_span(stream, (dot.pos as u64)).start as u32,
                     end: name.source_span.span.end
                 }

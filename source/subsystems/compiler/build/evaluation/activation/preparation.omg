@@ -340,11 +340,11 @@ machine collect_accepted_build_bodies_loop(
     activation: BuildBodyScopeAnchor,
     candidates: @[BuildBodyCandidate],
     index: u64,
-    out: @mutable [AcceptedBuildBodyRow],
+    output: @mutable [AcceptedBuildBodyRow],
     written: u64
 ) -> CollectBuildBodiesResult
     requires index <= candidates.length
-    requires written <= out.length
+    requires written <= output.length
     terminates by candidates.length - index
     reaches none
 {
@@ -357,16 +357,16 @@ machine collect_accepted_build_bodies_loop(
                 candidate.scope
             );
             match eligible {
-                false -> collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, out, written),
+                false -> collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, output, written),
                 true -> {
-                    match written < out.length {
+                    match written < output.length {
                         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_ERR_CAPACITY, count: written },
                         true -> {
-                            out[written] = AcceptedBuildBodyRow {
+                            output[written] = AcceptedBuildBodyRow {
                                 declaration_id: candidate.declaration_id,
                                 machine_id: candidate.machine_id
                             };
-                            collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, out, written + 1u64)
+                            collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, output, written + 1u64)
                         }
                     }
                 }
@@ -381,9 +381,9 @@ machine collect_accepted_build_bodies_loop(
 public machine collect_accepted_build_bodies(
     activation: BuildBodyScopeAnchor,
     candidates: @[BuildBodyCandidate],
-    out: @mutable [AcceptedBuildBodyRow]
+    output: @mutable [AcceptedBuildBodyRow]
 ) -> CollectBuildBodiesResult
     reaches none
 {
-    collect_accepted_build_bodies_loop(activation, candidates, 0u64, out, 0u64)
+    collect_accepted_build_bodies_loop(activation, candidates, 0u64, output, 0u64)
 }

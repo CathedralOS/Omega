@@ -6,12 +6,12 @@ use {beta_encoding_theory_fixtures}/literal_rows.omg;
 use {proofs_support}/deep_stack.omg;
 use {proofs_support}/derivation_gate.omg;
 use {proofs_support}/wire.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data CounterCostLayout [copy] {
     max_terms: u64;
@@ -78,7 +78,8 @@ machine next_power_of_two(
     step: u64
 ) -> u64
     requires current >= 1 && step <= 64
-    terminates by 64 - step {
+    terminates by 64 - step
+{
     transition step < 64 && current < target && current <= 0x3FFFFFFFFFFFFFFFu64 {
         false -> current,
         true -> next_power_of_two(target, current * 2, step + 1)
@@ -160,7 +161,8 @@ public machine run_counter_cost(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::ProcessArguments
+{
     let prep: |runner_gate|::PreparedGateDynamic = blocks? |runner_gate|::prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, false);
     let outcome: i32 = match prep {
         |runner_gate|::PreparedGateDynamic::Failed -> 1,
@@ -193,7 +195,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: i32 = match prep {
             |runner_gate|::PreparedGateDynamic::Failed -> 1,
             |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
@@ -233,7 +236,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let ok1: bool8 = blocks? check_count(eval_path, checker, definitions, 1u64, false);
         let ok22: bool8 = ok1 && blocks? check_count(eval_path, checker, definitions, 22u64, false);
         let ok257: bool8 = ok22 && blocks? check_count(eval_path, checker, definitions, 257u64, true);
@@ -263,7 +267,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |vm|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
+    {
         mutable layout_overflow: bool8 = false;
         let layout: CounterCostLayout = compute_counter_cost_layout(count, 1u64, @mutable layout_overflow);
         let outcome: bool8 = match !layout_overflow && layout.total_dag_bytes >= 1 {
@@ -299,7 +304,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |vm|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match |deep_stack|::allocate_tertiary_byte_arena(est_req) {
             |deep_stack|::TertiaryByteArenaOutcome::Failed -> false,
             |deep_stack|::TertiaryByteArenaOutcome::Ok { arena as request_arena } -> {
@@ -343,7 +349,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         mutable layout_overflow: bool8 = false;
         let layout: CounterCostLayout = compute_counter_cost_layout(count, 1u64, @mutable layout_overflow);
         let outcome: bool8 = match !layout_overflow && layout.total_dag_bytes >= 1 {
@@ -383,7 +390,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: bool8 = match |deep_stack|::allocate_tertiary_byte_arena(est_req) {
             |deep_stack|::TertiaryByteArenaOutcome::Failed -> false,
             |deep_stack|::TertiaryByteArenaOutcome::Ok { arena as request_arena } -> {
@@ -412,7 +420,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let metrics: DagMetrics = build_shared_request(definitions, count, layout, dag_buffer, request_buffer);
         let outcome: bool8 = match metrics.ok && metrics.request_bytes <= request_buffer.length {
             false -> false,
@@ -465,7 +474,8 @@ public machine run_counter_cost(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: bool8 = match request_length >= 16 {
             false -> false,
             true -> {
@@ -497,7 +507,8 @@ public machine run_counter_cost(
         prefix: @[u8],
         metrics: DagMetrics
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         |console|::Console::write(prefix);
         |console|::Console::write("increments=");
         |runner_gate|::console_write_u64(metrics.increments);
@@ -525,7 +536,8 @@ public machine run_counter_cost(
         dag_buffer: @mutable [u8],
         request_buffer: @mutable [u8]
     ) -> DagMetrics
-        requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64 {
+        requires count >= 1 && count < 0xFFFFFFFFFFFFFFFFu64 && definitions.length <= 0xFFFFFFFFu64
+    {
         let outcome: DagMetrics = match dag_buffer.length < layout.total_dag_bytes {
             true -> empty_metrics(),
             false -> {
@@ -546,8 +558,8 @@ public machine run_counter_cost(
                 mutable term_map: [u32; 4096];
                 mutable proof_map: [u32; 4096];
                 step_increments(0, count, @mutable rows, layout, dag_buffer, @mutable dag, @mutable term_map, @mutable proof_map);
-                match !dag.overflow && dag.proof_count >= 1 && dag.term_count <= layout.max_terms && dag.proof_count <= layout.max_proofs
-                        && dag.term_count <= 0xFFFFFFFFu64 && dag.proof_count <= 0xFFFFFFFFu64 {
+                match !dag.overflow && dag.proof_count >= 1 && dag.term_count <= layout.max_terms && dag.proof_count <= layout.max_proofs && dag.term_count <= 0xFFFFFFFFu64
+                        && dag.proof_count <= 0xFFFFFFFFu64 {
                     false -> empty_metrics(),
                     true -> serialize_shared(definitions, count, layout, dag_buffer, @dag, request_buffer)
                 }
@@ -569,7 +581,8 @@ public machine run_counter_cost(
             && dag.proof_count <= layout.max_proofs
             && dag.term_count <= 0xFFFFFFFFu64
             && dag.proof_count <= 0xFFFFFFFFu64
-            && definitions.length <= 0xFFFFFFFFu64 {
+            && definitions.length <= 0xFFFFFFFFu64
+    {
         mutable read_overflow: bool8 = false;
         let last_offset: u64 = cc_get2(dag_buffer, layout.offset_proof_off, dag.proof_count - 1, @mutable read_overflow) as u64;
         let last_left: u32 = cc_get3(dag_buffer, layout.offset_proof_words, last_offset, 1, @mutable read_overflow);
@@ -664,41 +677,70 @@ public machine run_counter_cost(
         state: @mutable |wire|::ByteBufferState
     )
         requires index <= total
-        terminates by total - index {
+        terminates by total - index
+    {
         transition index < total && !state.overflow {
             false -> {},
             true -> emit_dag_records_advance(dag_buffer, off_base, len_base, words_base, total, index, request_buffer, state)
         }
 
-        machine emit_dag_records_advance(dag_buffer: @[u8], off_base: u64, len_base: u64, words_base: u64, total: u64, index: u64, request_buffer: @mutable [u8], state: @mutable |wire|::ByteBufferState)
-        requires index <= total
-        terminates by total - index
-            requires index < total && !state.overflow {
-                let record_offset: u64 = cc_get2(dag_buffer, off_base, index, @mutable state.overflow) as u64;
-                let record_length: u64 = cc_get2(dag_buffer, len_base, index, @mutable state.overflow) as u64;
-                transition !state.overflow && record_length <= 64 {
-                    false -> emit_dag_records_step_2(total, index, state, record_length),
-                    true -> emit_dag_records_step_3(dag_buffer, off_base, len_base, words_base, total, index, request_buffer, state, record_length, record_offset)
-                }
-
-                machine emit_dag_records_step_2(total: u64, index: u64, state: @mutable |wire|::ByteBufferState, record_length: u64)
-        requires index <= total
-        terminates by total - index
+        machine emit_dag_records_advance(
+            dag_buffer: @[u8],
+            off_base: u64,
+            len_base: u64,
+            words_base: u64,
+            total: u64,
+            index: u64,
+            request_buffer: @mutable [u8],
+            state: @mutable |wire|::ByteBufferState
+        )
+            requires index <= total
+            terminates by total - index
             requires index < total && !state.overflow
-                    requires !(!state.overflow && record_length <= 64) {
-                        state.overflow = true;
-                    }
-
-                machine emit_dag_records_step_3(dag_buffer: @[u8], off_base: u64, len_base: u64, words_base: u64, total: u64, index: u64, request_buffer: @mutable [u8], state: @mutable |wire|::ByteBufferState, record_length: u64, record_offset: u64)
-        requires index <= total
-        terminates by total - index
-            requires index < total && !state.overflow
-                    requires !state.overflow && record_length <= 64 {
-                        |wire|::push_u32_le(request_buffer, state, record_length as u32);
-                        emit_record_words(dag_buffer, words_base, record_offset, record_length, 0, request_buffer, state);
-                        emit_dag_records(dag_buffer, off_base, len_base, words_base, total, index + 1, request_buffer, state)
-                    }
+        {
+            let record_offset: u64 = cc_get2(dag_buffer, off_base, index, @mutable state.overflow) as u64;
+            let record_length: u64 = cc_get2(dag_buffer, len_base, index, @mutable state.overflow) as u64;
+            transition !state.overflow && record_length <= 64 {
+                false -> emit_dag_records_step_2(total, index, state, record_length),
+                true -> emit_dag_records_step_3(dag_buffer, off_base, len_base, words_base, total, index, request_buffer, state, record_length, record_offset)
             }
+
+            machine emit_dag_records_step_2(
+                total: u64,
+                index: u64,
+                state: @mutable |wire|::ByteBufferState,
+                record_length: u64
+            )
+                requires index <= total
+                terminates by total - index
+                requires index < total && !state.overflow
+                requires !(!state.overflow && record_length <= 64)
+            {
+                state.overflow = true;
+            }
+
+            machine emit_dag_records_step_3(
+                dag_buffer: @[u8],
+                off_base: u64,
+                len_base: u64,
+                words_base: u64,
+                total: u64,
+                index: u64,
+                request_buffer: @mutable [u8],
+                state: @mutable |wire|::ByteBufferState,
+                record_length: u64,
+                record_offset: u64
+            )
+                requires index <= total
+                terminates by total - index
+                requires index < total && !state.overflow
+                requires !state.overflow && record_length <= 64
+            {
+                |wire|::push_u32_le(request_buffer, state, record_length as u32);
+                emit_record_words(dag_buffer, words_base, record_offset, record_length, 0, request_buffer, state);
+                emit_dag_records(dag_buffer, off_base, len_base, words_base, total, index + 1, request_buffer, state)
+            }
+        }
 
         machine emit_record_words(
             dag_buffer: @[u8],
@@ -710,20 +752,30 @@ public machine run_counter_cost(
             state: @mutable |wire|::ByteBufferState
         )
             requires word_index <= record_length
-            terminates by record_length - word_index {
+            terminates by record_length - word_index
+        {
             transition word_index < record_length && !state.overflow {
                 false -> {},
                 true -> emit_record_words_advance(dag_buffer, words_base, record_offset, record_length, word_index, request_buffer, state)
             }
 
-            machine emit_record_words_advance(dag_buffer: @[u8], words_base: u64, record_offset: u64, record_length: u64, word_index: u64, request_buffer: @mutable [u8], state: @mutable |wire|::ByteBufferState)
-            requires word_index <= record_length
-            terminates by record_length - word_index
-                requires word_index < record_length && !state.overflow {
-                    let word_value: u32 = cc_get3(dag_buffer, words_base, record_offset, word_index, @mutable state.overflow);
-                    |wire|::push_u32_le(request_buffer, state, word_value);
-                    emit_record_words(dag_buffer, words_base, record_offset, record_length, word_index + 1, request_buffer, state)
-                }
+            machine emit_record_words_advance(
+                dag_buffer: @[u8],
+                words_base: u64,
+                record_offset: u64,
+                record_length: u64,
+                word_index: u64,
+                request_buffer: @mutable [u8],
+                state: @mutable |wire|::ByteBufferState
+            )
+                requires word_index <= record_length
+                terminates by record_length - word_index
+                requires word_index < record_length && !state.overflow
+            {
+                let word_value: u32 = cc_get3(dag_buffer, words_base, record_offset, word_index, @mutable state.overflow);
+                |wire|::push_u32_le(request_buffer, state, word_value);
+                emit_record_words(dag_buffer, words_base, record_offset, record_length, word_index + 1, request_buffer, state)
+            }
         }
     }
 
@@ -738,23 +790,34 @@ public machine run_counter_cost(
         proof_map: @mutable [u32; 4096]
     )
         requires start <= count && count < 0xFFFFFFFFFFFFFFFFu64
-        terminates by count - start {
+        terminates by count - start
+    {
         transition start < count && !dag.overflow {
             false -> {},
             true -> step_increments_advance(start, count, rows, layout, dag_buffer, dag, term_map, proof_map)
         }
 
-        machine step_increments_advance(start: u64, count: u64, rows: @mutable |literal_rows|::LiteralRows, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], proof_map: @mutable [u32; 4096])
-        requires start <= count && count < 0xFFFFFFFFFFFFFFFFu64
-        terminates by count - start
-            requires start < count && !dag.overflow {
-                let chunk_end: u64 = match count - start > 256 {
-                    true -> start + 256,
-                    false -> count
-                };
-                step_chunk(start, chunk_end, rows, layout, dag_buffer, dag, term_map, proof_map);
-                step_increments(chunk_end, count, rows, layout, dag_buffer, dag, term_map, proof_map)
-            }
+        machine step_increments_advance(
+            start: u64,
+            count: u64,
+            rows: @mutable |literal_rows|::LiteralRows,
+            layout: CounterCostLayout,
+            dag_buffer: @mutable [u8],
+            dag: @mutable DagState,
+            term_map: @mutable [u32; 4096],
+            proof_map: @mutable [u32; 4096]
+        )
+            requires start <= count && count < 0xFFFFFFFFFFFFFFFFu64
+            terminates by count - start
+            requires start < count && !dag.overflow
+        {
+            let chunk_end: u64 = match count - start > 256 {
+                true -> start + 256,
+                false -> count
+            };
+            step_chunk(start, chunk_end, rows, layout, dag_buffer, dag, term_map, proof_map);
+            step_increments(chunk_end, count, rows, layout, dag_buffer, dag, term_map, proof_map)
+        }
 
         machine step_chunk(
             counter_value: u64,
@@ -767,102 +830,249 @@ public machine run_counter_cost(
             proof_map: @mutable [u32; 4096]
         )
             requires counter_value <= end_value
-            terminates by end_value - counter_value {
+            terminates by end_value - counter_value
+        {
             transition counter_value < end_value && !dag.overflow {
                 false -> {},
                 true -> step_chunk_advance(counter_value, end_value, rows, layout, dag_buffer, dag, term_map, proof_map)
             }
 
-            machine step_chunk_advance(counter_value: u64, end_value: u64, rows: @mutable |literal_rows|::LiteralRows, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], proof_map: @mutable [u32; 4096])
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow {
-                    mutable source_digits: [u64; 8];
-                    mutable target_digits: [u64; 8];
-                    fill_u64_le(counter_value, @mutable source_digits, 0);
-                    fill_u64_le(counter_value + 1, @mutable target_digits, 0);
-                    let carries: u64 = count_trailing_255(@source_digits, 0);
-                    let markers: |counters|::SuccessorMarkers = |counters|::build_successor_rows(rows, @source_digits[..], true, @target_digits[..], carries);
-                    transition rows.overflow || markers.work < 5 || markers.public_term == 0u32 || markers.output_term == 0u32 {
-                        true -> step_chunk_step_2(counter_value, end_value, dag),
-                        false -> step_chunk_step_3(counter_value, end_value, rows, layout, dag_buffer, dag, term_map, proof_map, markers)
+            machine step_chunk_advance(
+                counter_value: u64,
+                end_value: u64,
+                rows: @mutable |literal_rows|::LiteralRows,
+                layout: CounterCostLayout,
+                dag_buffer: @mutable [u8],
+                dag: @mutable DagState,
+                term_map: @mutable [u32; 4096],
+                proof_map: @mutable [u32; 4096]
+            )
+                requires counter_value <= end_value
+                terminates by end_value - counter_value
+                requires counter_value < end_value && !dag.overflow
+            {
+                mutable source_digits: [u64; 8];
+                mutable target_digits: [u64; 8];
+                fill_u64_le(counter_value, @mutable source_digits, 0);
+                fill_u64_le(counter_value + 1, @mutable target_digits, 0);
+                let carries: u64 = count_trailing_255(@source_digits, 0);
+                let markers: |counters|::SuccessorMarkers = |counters|::build_successor_rows(rows, @source_digits[..], true, @target_digits[..], carries);
+                transition rows.overflow || markers.work < 5 || markers.public_term == 0u32 || markers.output_term == 0u32 {
+                    true -> step_chunk_step_2(counter_value, end_value, dag),
+                    false -> step_chunk_step_3(counter_value, end_value, rows, layout, dag_buffer, dag, term_map, proof_map, markers)
+                }
+
+                machine step_chunk_step_2(
+                    counter_value: u64,
+                    end_value: u64,
+                    dag: @mutable DagState
+                )
+                    requires counter_value <= end_value
+                    terminates by end_value - counter_value
+                    requires counter_value < end_value && !dag.overflow
+                {
+                    dag.overflow = true;
+                }
+
+                machine step_chunk_step_3(
+                    counter_value: u64,
+                    end_value: u64,
+                    rows: @mutable |literal_rows|::LiteralRows,
+                    layout: CounterCostLayout,
+                    dag_buffer: @mutable [u8],
+                    dag: @mutable DagState,
+                    term_map: @mutable [u32; 4096],
+                    proof_map: @mutable [u32; 4096],
+                    markers: |counters|::SuccessorMarkers
+                )
+                    requires counter_value <= end_value
+                    terminates by end_value - counter_value
+                    requires counter_value < end_value && !dag.overflow
+                {
+                    let row_work_delta: u64 = markers.work - 5;
+                    let current_unshared_terms: u64 = dag.unshared_terms;
+                    let current_unshared_proofs: u64 = dag.unshared_proofs;
+                    let current_unshared_work: u64 = dag.unshared_work;
+                    let rows_term_count: u64 = rows.term_count;
+                    let rows_proof_count: u64 = rows.proof_count;
+                    transition current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
+                            && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta {
+                        false ->
+                            step_chunk_step_4(
+                                counter_value,
+                                end_value,
+                                dag,
+                                rows_proof_count,
+                                rows_term_count,
+                                current_unshared_work,
+                                current_unshared_proofs,
+                                current_unshared_terms,
+                                row_work_delta
+                            ),
+                        true ->
+                            step_chunk_step_5(
+                                counter_value,
+                                end_value,
+                                rows,
+                                layout,
+                                dag_buffer,
+                                dag,
+                                term_map,
+                                proof_map,
+                                markers,
+                                rows_proof_count,
+                                rows_term_count,
+                                current_unshared_work,
+                                current_unshared_proofs,
+                                current_unshared_terms,
+                                row_work_delta
+                            )
                     }
 
-                    machine step_chunk_step_2(counter_value: u64, end_value: u64, dag: @mutable DagState)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow {
+                    machine step_chunk_step_4(
+                        counter_value: u64,
+                        end_value: u64,
+                        dag: @mutable DagState,
+                        rows_proof_count: u64,
+                        rows_term_count: u64,
+                        current_unshared_work: u64,
+                        current_unshared_proofs: u64,
+                        current_unshared_terms: u64,
+                        row_work_delta: u64
+                    )
+                        requires counter_value <= end_value
+                        terminates by end_value - counter_value
+                        requires counter_value < end_value && !dag.overflow
+                        requires !(current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta)
+                    {
+                        dag.overflow = true;
+                    }
+
+                    machine step_chunk_step_5(
+                        counter_value: u64,
+                        end_value: u64,
+                        rows: @mutable |literal_rows|::LiteralRows,
+                        layout: CounterCostLayout,
+                        dag_buffer: @mutable [u8],
+                        dag: @mutable DagState,
+                        term_map: @mutable [u32; 4096],
+                        proof_map: @mutable [u32; 4096],
+                        markers: |counters|::SuccessorMarkers,
+                        rows_proof_count: u64,
+                        rows_term_count: u64,
+                        current_unshared_work: u64,
+                        current_unshared_proofs: u64,
+                        current_unshared_terms: u64,
+                        row_work_delta: u64
+                    )
+                        requires counter_value <= end_value
+                        terminates by end_value - counter_value
+                        requires counter_value < end_value && !dag.overflow
+                        requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count
+                            && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
+                            && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta
+                    {
+                        dag.unshared_terms = current_unshared_terms + rows_term_count;
+                        dag.unshared_proofs = current_unshared_proofs + rows_proof_count;
+                        dag.unshared_work = current_unshared_work + row_work_delta;
+
+                        intern_rows_terms(rows, 0, layout, dag_buffer, dag, term_map);
+                        intern_rows_proofs(rows, 0, layout, dag_buffer, dag, term_map, proof_map);
+                        let left_index: u64 = (markers.public_term - 1u32) as u64;
+                        let right_index: u64 = (markers.output_term - 1u32) as u64;
+                        transition !dag.overflow && left_index < 4096 && right_index < 4096 {
+                            true ->
+                                step_chunk_step_6(
+                                    counter_value,
+                                    end_value,
+                                    rows,
+                                    layout,
+                                    dag_buffer,
+                                    dag,
+                                    term_map,
+                                    proof_map,
+                                    rows_proof_count,
+                                    rows_term_count,
+                                    current_unshared_work,
+                                    current_unshared_proofs,
+                                    current_unshared_terms,
+                                    row_work_delta,
+                                    right_index,
+                                    left_index
+                                ),
+                            false ->
+                                step_chunk_step_7(
+                                    counter_value,
+                                    end_value,
+                                    dag,
+                                    rows_proof_count,
+                                    rows_term_count,
+                                    current_unshared_work,
+                                    current_unshared_proofs,
+                                    current_unshared_terms,
+                                    row_work_delta,
+                                    right_index,
+                                    left_index
+                                )
+                        }
+
+                        machine step_chunk_step_6(
+                            counter_value: u64,
+                            end_value: u64,
+                            rows: @mutable |literal_rows|::LiteralRows,
+                            layout: CounterCostLayout,
+                            dag_buffer: @mutable [u8],
+                            dag: @mutable DagState,
+                            term_map: @mutable [u32; 4096],
+                            proof_map: @mutable [u32; 4096],
+                            rows_proof_count: u64,
+                            rows_term_count: u64,
+                            current_unshared_work: u64,
+                            current_unshared_proofs: u64,
+                            current_unshared_terms: u64,
+                            row_work_delta: u64,
+                            right_index: u64,
+                            left_index: u64
+                        )
+                            requires counter_value <= end_value
+                            terminates by end_value - counter_value
+                            requires counter_value < end_value && !dag.overflow
+                            requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count
+                                && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
+                                && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta
+                            requires !dag.overflow && left_index < 4096 && right_index < 4096
+                        {
+                            dag.last_left = term_map[left_index];
+                            dag.last_right = term_map[right_index];
+                            step_chunk(counter_value + 1, end_value, rows, layout, dag_buffer, dag, term_map, proof_map)
+                        }
+
+                        machine step_chunk_step_7(
+                            counter_value: u64,
+                            end_value: u64,
+                            dag: @mutable DagState,
+                            rows_proof_count: u64,
+                            rows_term_count: u64,
+                            current_unshared_work: u64,
+                            current_unshared_proofs: u64,
+                            current_unshared_terms: u64,
+                            row_work_delta: u64,
+                            right_index: u64,
+                            left_index: u64
+                        )
+                            requires counter_value <= end_value
+                            terminates by end_value - counter_value
+                            requires counter_value < end_value && !dag.overflow
+                            requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count
+                                && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
+                                && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta
+                            requires !(!dag.overflow && left_index < 4096 && right_index < 4096)
+                        {
                             dag.overflow = true;
                         }
-
-                    machine step_chunk_step_3(counter_value: u64, end_value: u64, rows: @mutable |literal_rows|::LiteralRows, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], proof_map: @mutable [u32; 4096], markers: |counters|::SuccessorMarkers)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow {
-                            let row_work_delta: u64 = markers.work - 5;
-                            let current_unshared_terms: u64 = dag.unshared_terms;
-                            let current_unshared_proofs: u64 = dag.unshared_proofs;
-                            let current_unshared_work: u64 = dag.unshared_work;
-                            let rows_term_count: u64 = rows.term_count;
-                            let rows_proof_count: u64 = rows.proof_count;
-                            transition current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
-                                    && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta {
-                                false -> step_chunk_step_4(counter_value, end_value, dag, rows_proof_count, rows_term_count, current_unshared_work, current_unshared_proofs, current_unshared_terms, row_work_delta),
-                                true -> step_chunk_step_5(counter_value, end_value, rows, layout, dag_buffer, dag, term_map, proof_map, markers, rows_proof_count, rows_term_count, current_unshared_work, current_unshared_proofs, current_unshared_terms, row_work_delta)
-                            }
-
-                            machine step_chunk_step_4(counter_value: u64, end_value: u64, dag: @mutable DagState, rows_proof_count: u64, rows_term_count: u64, current_unshared_work: u64, current_unshared_proofs: u64, current_unshared_terms: u64, row_work_delta: u64)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow
-                                requires !(current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
-                                    && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta) {
-                                    dag.overflow = true;
-                                }
-
-                            machine step_chunk_step_5(counter_value: u64, end_value: u64, rows: @mutable |literal_rows|::LiteralRows, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], proof_map: @mutable [u32; 4096], markers: |counters|::SuccessorMarkers, rows_proof_count: u64, rows_term_count: u64, current_unshared_work: u64, current_unshared_proofs: u64, current_unshared_terms: u64, row_work_delta: u64)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow
-                                requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
-                                    && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta {
-                                    dag.unshared_terms = current_unshared_terms + rows_term_count;
-                                    dag.unshared_proofs = current_unshared_proofs + rows_proof_count;
-                                    dag.unshared_work = current_unshared_work + row_work_delta;
-
-                                    intern_rows_terms(rows, 0, layout, dag_buffer, dag, term_map);
-                                    intern_rows_proofs(rows, 0, layout, dag_buffer, dag, term_map, proof_map);
-                                    let left_index: u64 = (markers.public_term - 1u32) as u64;
-                                    let right_index: u64 = (markers.output_term - 1u32) as u64;
-                                    transition !dag.overflow && left_index < 4096 && right_index < 4096 {
-                                        true -> step_chunk_step_6(counter_value, end_value, rows, layout, dag_buffer, dag, term_map, proof_map, rows_proof_count, rows_term_count, current_unshared_work, current_unshared_proofs, current_unshared_terms, row_work_delta, right_index, left_index),
-                                        false -> step_chunk_step_7(counter_value, end_value, dag, rows_proof_count, rows_term_count, current_unshared_work, current_unshared_proofs, current_unshared_terms, row_work_delta, right_index, left_index)
-                                    }
-
-                                    machine step_chunk_step_6(counter_value: u64, end_value: u64, rows: @mutable |literal_rows|::LiteralRows, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], proof_map: @mutable [u32; 4096], rows_proof_count: u64, rows_term_count: u64, current_unshared_work: u64, current_unshared_proofs: u64, current_unshared_terms: u64, row_work_delta: u64, right_index: u64, left_index: u64)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow
-                                requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
-                                    && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta
-                                        requires !dag.overflow && left_index < 4096 && right_index < 4096 {
-                                            dag.last_left = term_map[left_index];
-                                            dag.last_right = term_map[right_index];
-                                            step_chunk(counter_value + 1, end_value, rows, layout, dag_buffer, dag, term_map, proof_map)
-                                        }
-
-                                    machine step_chunk_step_7(counter_value: u64, end_value: u64, dag: @mutable DagState, rows_proof_count: u64, rows_term_count: u64, current_unshared_work: u64, current_unshared_proofs: u64, current_unshared_terms: u64, row_work_delta: u64, right_index: u64, left_index: u64)
-            requires counter_value <= end_value
-            terminates by end_value - counter_value
-                requires counter_value < end_value && !dag.overflow
-                                requires current_unshared_terms <= 0xFFFFFFFFFFFFFFFFu64 - rows_term_count && current_unshared_proofs <= 0xFFFFFFFFFFFFFFFFu64 - rows_proof_count
-                                    && current_unshared_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work_delta
-                                        requires !(!dag.overflow && left_index < 4096 && right_index < 4096) {
-                                            dag.overflow = true;
-                                        }
-                                }
-                        }
+                    }
                 }
+            }
         }
 
         machine fill_u64_le(
@@ -871,19 +1081,25 @@ public machine run_counter_cost(
             byte_index: u64
         )
             requires byte_index <= 8
-            terminates by 8 - byte_index {
+            terminates by 8 - byte_index
+        {
             transition byte_index < 8 {
                 false -> {},
                 true -> fill_u64_le_advance(packed_word, out_bytes, byte_index)
             }
 
-            machine fill_u64_le_advance(packed_word: u64, out_bytes: @mutable [u64; 8], byte_index: u64)
-            requires byte_index <= 8
-            terminates by 8 - byte_index
-                requires byte_index < 8 {
-                    out_bytes[byte_index] = (packed_word >>(byte_index * 8)) & 0xFFu64;
-                    fill_u64_le(packed_word, out_bytes, byte_index + 1)
-                }
+            machine fill_u64_le_advance(
+                packed_word: u64,
+                out_bytes: @mutable [u64; 8],
+                byte_index: u64
+            )
+                requires byte_index <= 8
+                terminates by 8 - byte_index
+                requires byte_index < 8
+            {
+                out_bytes[byte_index] = (packed_word >>(byte_index * 8)) & 0xFFu64;
+                fill_u64_le(packed_word, out_bytes, byte_index + 1)
+            }
         }
 
         machine count_trailing_255(
@@ -892,21 +1108,27 @@ public machine run_counter_cost(
         ) -> u64
             requires byte_index <= 8
             ensures result <= 8
-            terminates by 8 - byte_index {
+            terminates by 8 - byte_index
+        {
             transition byte_index < 8 {
                 false -> 8,
-                true ->
-                    count_trailing_255_advance(digits, byte_index)
+                true -> count_trailing_255_advance(digits, byte_index)
             }
 
-            machine count_trailing_255_advance(digits: @[u64; 8], byte_index: u64) -> u64
-            requires byte_index <= 8
-            ensures result <= 8
-            terminates by 8 - byte_index
-                requires byte_index < 8 { transition digits[byte_index] == 255 {
-                        false -> byte_index,
-                        true -> count_trailing_255(digits, byte_index + 1)
-                    } }
+            machine count_trailing_255_advance(
+                digits: @[u64; 8],
+                byte_index: u64
+            ) -> u64
+                requires byte_index <= 8
+                ensures result <= 8
+                terminates by 8 - byte_index
+                requires byte_index < 8
+            {
+                transition digits[byte_index] == 255 {
+                    false -> byte_index,
+                    true -> count_trailing_255(digits, byte_index + 1)
+                }
+            }
         }
     }
 
@@ -919,86 +1141,149 @@ public machine run_counter_cost(
         term_map: @mutable [u32; 4096]
     )
         requires index <= 4096
-        terminates by 4096 - index {
+        terminates by 4096 - index
+    {
         transition index < rows.term_count && index < 4096 && !dag.overflow {
             false -> {},
             true -> intern_rows_terms_advance(rows, index, layout, dag_buffer, dag, term_map)
         }
 
-        machine intern_rows_terms_advance(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096])
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow {
-                let term_offset: u64 = rows.term_offsets[index] as u64;
-                let term_length: u64 = rows.term_lengths[index] as u64;
-                transition term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset {
-                    false -> intern_rows_terms_step_2(rows, index, dag, term_length, term_offset),
-                    true -> intern_rows_terms_step_3(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset)
+        machine intern_rows_terms_advance(
+            rows: @|literal_rows|::LiteralRows,
+            index: u64,
+            layout: CounterCostLayout,
+            dag_buffer: @mutable [u8],
+            dag: @mutable DagState,
+            term_map: @mutable [u32; 4096]
+        )
+            requires index <= 4096
+            terminates by 4096 - index
+            requires index < rows.term_count && index < 4096 && !dag.overflow
+        {
+            let term_offset: u64 = rows.term_offsets[index] as u64;
+            let term_length: u64 = rows.term_lengths[index] as u64;
+            transition term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset {
+                false -> intern_rows_terms_step_2(rows, index, dag, term_length, term_offset),
+                true -> intern_rows_terms_step_3(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset)
+            }
+
+            machine intern_rows_terms_step_2(
+                rows: @|literal_rows|::LiteralRows,
+                index: u64,
+                dag: @mutable DagState,
+                term_length: u64,
+                term_offset: u64
+            )
+                requires index <= 4096
+                terminates by 4096 - index
+                requires index < rows.term_count && index < 4096 && !dag.overflow
+                requires !(term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset)
+            {
+                dag.overflow = true;
+            }
+
+            machine intern_rows_terms_step_3(
+                rows: @|literal_rows|::LiteralRows,
+                index: u64,
+                layout: CounterCostLayout,
+                dag_buffer: @mutable [u8],
+                dag: @mutable DagState,
+                term_map: @mutable [u32; 4096],
+                term_length: u64,
+                term_offset: u64
+            )
+                requires index <= 4096
+                terminates by 4096 - index
+                requires index < rows.term_count && index < 4096 && !dag.overflow
+                requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
+            {
+                let words_base: u64 = term_offset + 3;
+                let tag: u32 = rows.term_words[term_offset];
+                let sym: u32 = rows.term_words[term_offset + 1];
+                let arity: u64 = rows.term_words[term_offset + 2] as u64;
+                transition term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base {
+                    false -> intern_rows_terms_step_4(rows, index, dag, term_length, term_offset, arity, words_base),
+                    true -> intern_rows_terms_step_5(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset, arity, sym, tag, words_base)
                 }
 
-                machine intern_rows_terms_step_2(rows: @|literal_rows|::LiteralRows, index: u64, dag: @mutable DagState, term_length: u64, term_offset: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow
-                    requires !(term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset) {
-                        dag.overflow = true;
+                machine intern_rows_terms_step_4(
+                    rows: @|literal_rows|::LiteralRows,
+                    index: u64,
+                    dag: @mutable DagState,
+                    term_length: u64,
+                    term_offset: u64,
+                    arity: u64,
+                    words_base: u64
+                )
+                    requires index <= 4096
+                    terminates by 4096 - index
+                    requires index < rows.term_count && index < 4096 && !dag.overflow
+                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
+                    requires !(term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base)
+                {
+                    dag.overflow = true;
+                }
+
+                machine intern_rows_terms_step_5(
+                    rows: @|literal_rows|::LiteralRows,
+                    index: u64,
+                    layout: CounterCostLayout,
+                    dag_buffer: @mutable [u8],
+                    dag: @mutable DagState,
+                    term_map: @mutable [u32; 4096],
+                    term_length: u64,
+                    term_offset: u64,
+                    arity: u64,
+                    sym: u32,
+                    tag: u32,
+                    words_base: u64
+                )
+                    requires index <= 4096
+                    terminates by 4096 - index
+                    requires index < rows.term_count && index < 4096 && !dag.overflow
+                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
+                    requires term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base
+                {
+                    mutable record_words: [u32; 32];
+                    record_words[0] = tag;
+                    record_words[1] = sym;
+                    record_words[2] = arity as u32;
+                    map_term_children(rows, words_base, arity, 0, term_map, @mutable record_words, @mutable dag.overflow);
+                    transition dag.overflow {
+                        true -> {},
+                        false ->
+                            intern_rows_terms_step_6(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset, arity, words_base, record_words)
                     }
 
-                machine intern_rows_terms_step_3(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], term_length: u64, term_offset: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow
-                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset {
-                        let words_base: u64 = term_offset + 3;
-                        let tag: u32 = rows.term_words[term_offset];
-                        let sym: u32 = rows.term_words[term_offset + 1];
-                        let arity: u64 = rows.term_words[term_offset + 2] as u64;
-                        transition term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base {
-                            false -> intern_rows_terms_step_4(rows, index, dag, term_length, term_offset, arity, words_base),
-                            true -> intern_rows_terms_step_5(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset, arity, sym, tag, words_base)
-                        }
+                    machine intern_rows_terms_step_6(
+                        rows: @|literal_rows|::LiteralRows,
+                        index: u64,
+                        layout: CounterCostLayout,
+                        dag_buffer: @mutable [u8],
+                        dag: @mutable DagState,
+                        term_map: @mutable [u32; 4096],
+                        term_length: u64,
+                        term_offset: u64,
+                        arity: u64,
+                        words_base: u64,
+                        initial_record_words: [u32; 32]
+                    )
+                        requires index <= 4096
+                        terminates by 4096 - index
+                        requires index < rows.term_count && index < 4096 && !dag.overflow
+                        requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
+                        requires term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base
+                        requires !(dag.overflow)
+                    {
+                        mutable record_words: [u32; 32] = initial_record_words;
 
-                        machine intern_rows_terms_step_4(rows: @|literal_rows|::LiteralRows, index: u64, dag: @mutable DagState, term_length: u64, term_offset: u64, arity: u64, words_base: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow
-                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
-                            requires !(term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base) {
-                                dag.overflow = true;
-                            }
-
-                        machine intern_rows_terms_step_5(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], term_length: u64, term_offset: u64, arity: u64, sym: u32, tag: u32, words_base: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow
-                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
-                            requires term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base {
-                                mutable record_words: [u32; 32];
-                                record_words[0] = tag;
-                                record_words[1] = sym;
-                                record_words[2] = arity as u32;
-                                map_term_children(rows, words_base, arity, 0, term_map, @mutable record_words, @mutable dag.overflow);
-                                transition dag.overflow {
-                                    true -> {},
-                                    false -> intern_rows_terms_step_6(rows, index, layout, dag_buffer, dag, term_map, term_length, term_offset, arity, words_base, record_words)
-                                }
-
-                                machine intern_rows_terms_step_6(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @mutable [u32; 4096], term_length: u64, term_offset: u64, arity: u64, words_base: u64, initial_record_words: [u32; 32])
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.term_count && index < 4096 && !dag.overflow
-                    requires term_length >= 3 && term_length <= 32 && term_offset <= 32765 && term_length <= 32768 - term_offset
-                            requires term_length == 3 + arity && arity <= 16 && words_base <= 32768 && arity <= 32768 - words_base
-                                    requires !(dag.overflow) {
-                                    mutable record_words: [u32; 32] = initial_record_words;
-
-                                        let global_id: u32 = dag_intern_record(layout, dag_buffer, dag, true, @record_words[0..term_length]);
-                                        term_map[index] = global_id;
-                                        intern_rows_terms(rows, index + 1, layout, dag_buffer, dag, term_map)
-                                    }
-                            }
+                        let global_id: u32 = dag_intern_record(layout, dag_buffer, dag, true, @record_words[0..term_length]);
+                        term_map[index] = global_id;
+                        intern_rows_terms(rows, index + 1, layout, dag_buffer, dag, term_map)
                     }
+                }
             }
+        }
 
         machine map_term_children(
             rows: @|literal_rows|::LiteralRows,
@@ -1010,39 +1295,66 @@ public machine run_counter_cost(
             overflow: @mutable bool8
         )
             requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
-            terminates by arity - child_index {
+            terminates by arity - child_index
+        {
             transition child_index < arity && !$overflow {
                 false -> {},
                 true -> map_term_children_advance(rows, base, arity, child_index, term_map, record_words, overflow)
             }
 
-            machine map_term_children_advance(rows: @|literal_rows|::LiteralRows, base: u64, arity: u64, child_index: u64, term_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8)
-            requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
-            terminates by arity - child_index
-                requires child_index < arity && !$overflow {
-                    let local_ref: u32 = rows.term_words[base + child_index];
-                    transition local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096 {
-                        false -> map_term_children_step_2(base, arity, child_index, overflow, local_ref),
-                        true -> map_term_children_step_3(rows, base, arity, child_index, term_map, record_words, overflow, local_ref)
-                    }
-
-                    machine map_term_children_step_2(base: u64, arity: u64, child_index: u64, overflow: @mutable bool8, local_ref: u32)
-            requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
-            terminates by arity - child_index
+            machine map_term_children_advance(
+                rows: @|literal_rows|::LiteralRows,
+                base: u64,
+                arity: u64,
+                child_index: u64,
+                term_map: @[u32; 4096],
+                record_words: @mutable [u32; 32],
+                overflow: @mutable bool8
+            )
+                requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
+                terminates by arity - child_index
                 requires child_index < arity && !$overflow
-                        requires !(local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096) {
-                            $overflow = true;
-                        }
-
-                    machine map_term_children_step_3(rows: @|literal_rows|::LiteralRows, base: u64, arity: u64, child_index: u64, term_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8, local_ref: u32)
-            requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
-            terminates by arity - child_index
-                requires child_index < arity && !$overflow
-                        requires local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096 {
-                            record_words[3 + child_index] = term_map[(local_ref - 1u32) as u64];
-                            map_term_children(rows, base, arity, child_index + 1, term_map, record_words, overflow)
-                        }
+            {
+                let local_ref: u32 = rows.term_words[base + child_index];
+                transition local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096 {
+                    false -> map_term_children_step_2(base, arity, child_index, overflow, local_ref),
+                    true -> map_term_children_step_3(rows, base, arity, child_index, term_map, record_words, overflow, local_ref)
                 }
+
+                machine map_term_children_step_2(
+                    base: u64,
+                    arity: u64,
+                    child_index: u64,
+                    overflow: @mutable bool8,
+                    local_ref: u32
+                )
+                    requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
+                    terminates by arity - child_index
+                    requires child_index < arity && !$overflow
+                    requires !(local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096)
+                {
+                    $overflow = true;
+                }
+
+                machine map_term_children_step_3(
+                    rows: @|literal_rows|::LiteralRows,
+                    base: u64,
+                    arity: u64,
+                    child_index: u64,
+                    term_map: @[u32; 4096],
+                    record_words: @mutable [u32; 32],
+                    overflow: @mutable bool8,
+                    local_ref: u32
+                )
+                    requires base <= 32768 && arity <= 32768 - base && arity <= 16 && child_index <= arity
+                    terminates by arity - child_index
+                    requires child_index < arity && !$overflow
+                    requires local_ref >= 1u32 && ((local_ref - 1u32) as u64) < 4096
+                {
+                    record_words[3 + child_index] = term_map[(local_ref - 1u32) as u64];
+                    map_term_children(rows, base, arity, child_index + 1, term_map, record_words, overflow)
+                }
+            }
         }
     }
 
@@ -1056,114 +1368,202 @@ public machine run_counter_cost(
         proof_map: @mutable [u32; 4096]
     )
         requires index <= 4096
-        terminates by 4096 - index {
+        terminates by 4096 - index
+    {
         transition index < rows.proof_count && index < 4096 && !dag.overflow {
             false -> {},
             true -> intern_rows_proofs_advance(rows, index, layout, dag_buffer, dag, term_map, proof_map)
         }
 
-        machine intern_rows_proofs_advance(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @[u32; 4096], proof_map: @mutable [u32; 4096])
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow {
-                let proof_offset: u64 = rows.proof_offsets[index] as u64;
-                let proof_length: u64 = rows.proof_lengths[index] as u64;
-                transition proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset {
-                    false -> intern_rows_proofs_step_2(rows, index, dag, proof_length, proof_offset),
-                    true -> intern_rows_proofs_step_3(rows, index, layout, dag_buffer, dag, term_map, proof_map, proof_length, proof_offset)
+        machine intern_rows_proofs_advance(
+            rows: @|literal_rows|::LiteralRows,
+            index: u64,
+            layout: CounterCostLayout,
+            dag_buffer: @mutable [u8],
+            dag: @mutable DagState,
+            term_map: @[u32; 4096],
+            proof_map: @mutable [u32; 4096]
+        )
+            requires index <= 4096
+            terminates by 4096 - index
+            requires index < rows.proof_count && index < 4096 && !dag.overflow
+        {
+            let proof_offset: u64 = rows.proof_offsets[index] as u64;
+            let proof_length: u64 = rows.proof_lengths[index] as u64;
+            transition proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset {
+                false -> intern_rows_proofs_step_2(rows, index, dag, proof_length, proof_offset),
+                true -> intern_rows_proofs_step_3(rows, index, layout, dag_buffer, dag, term_map, proof_map, proof_length, proof_offset)
+            }
+
+            machine intern_rows_proofs_step_2(
+                rows: @|literal_rows|::LiteralRows,
+                index: u64,
+                dag: @mutable DagState,
+                proof_length: u64,
+                proof_offset: u64
+            )
+                requires index <= 4096
+                terminates by 4096 - index
+                requires index < rows.proof_count && index < 4096 && !dag.overflow
+                requires !(proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset)
+            {
+                dag.overflow = true;
+            }
+
+            machine intern_rows_proofs_step_3(
+                rows: @|literal_rows|::LiteralRows,
+                index: u64,
+                layout: CounterCostLayout,
+                dag_buffer: @mutable [u8],
+                dag: @mutable DagState,
+                term_map: @[u32; 4096],
+                proof_map: @mutable [u32; 4096],
+                proof_length: u64,
+                proof_offset: u64
+            )
+                requires index <= 4096
+                terminates by 4096 - index
+                requires index < rows.proof_count && index < 4096 && !dag.overflow
+                requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
+            {
+                let rule: u32 = rows.proof_words[proof_offset];
+                let left_ref: u32 = rows.proof_words[proof_offset + 1];
+                let right_ref: u32 = rows.proof_words[proof_offset + 2];
+                let left_index: u64 = match left_ref >= 1u32 {
+                    true -> (left_ref - 1u32) as u64,
+                    false -> 4096
+                };
+                let right_index: u64 = match right_ref >= 1u32 {
+                    true -> (right_ref - 1u32) as u64,
+                    false -> 4096
+                };
+                transition left_index < 4096 && right_index < 4096 {
+                    false -> intern_rows_proofs_step_4(rows, index, dag, proof_length, proof_offset, right_index, left_index),
+                    true ->
+                        intern_rows_proofs_step_5(
+                            rows,
+                            index,
+                            layout,
+                            dag_buffer,
+                            dag,
+                            term_map,
+                            proof_map,
+                            proof_length,
+                            proof_offset,
+                            right_index,
+                            left_index,
+                            rule
+                        )
                 }
 
-                machine intern_rows_proofs_step_2(rows: @|literal_rows|::LiteralRows, index: u64, dag: @mutable DagState, proof_length: u64, proof_offset: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow
-                    requires !(proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset) {
-                        dag.overflow = true;
+                machine intern_rows_proofs_step_4(
+                    rows: @|literal_rows|::LiteralRows,
+                    index: u64,
+                    dag: @mutable DagState,
+                    proof_length: u64,
+                    proof_offset: u64,
+                    right_index: u64,
+                    left_index: u64
+                )
+                    requires index <= 4096
+                    terminates by 4096 - index
+                    requires index < rows.proof_count && index < 4096 && !dag.overflow
+                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
+                    requires !(left_index < 4096 && right_index < 4096)
+                {
+                    dag.overflow = true;
+                }
+
+                machine intern_rows_proofs_step_5(
+                    rows: @|literal_rows|::LiteralRows,
+                    index: u64,
+                    layout: CounterCostLayout,
+                    dag_buffer: @mutable [u8],
+                    dag: @mutable DagState,
+                    term_map: @[u32; 4096],
+                    proof_map: @mutable [u32; 4096],
+                    proof_length: u64,
+                    proof_offset: u64,
+                    right_index: u64,
+                    left_index: u64,
+                    rule: u32
+                )
+                    requires index <= 4096
+                    terminates by 4096 - index
+                    requires index < rows.proof_count && index < 4096 && !dag.overflow
+                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
+                    requires left_index < 4096 && right_index < 4096
+                {
+                    mutable record_words: [u32; 32];
+                    record_words[0] = rule;
+                    record_words[1] = term_map[left_index];
+                    record_words[2] = term_map[right_index];
+                    map_proof_payload(rows, proof_offset, proof_length, rule, 3, proof_map, @mutable record_words, @mutable dag.overflow);
+                    transition dag.overflow {
+                        true -> {},
+                        false ->
+                            intern_rows_proofs_step_6(
+                                rows,
+                                index,
+                                layout,
+                                dag_buffer,
+                                dag,
+                                term_map,
+                                proof_map,
+                                proof_length,
+                                proof_offset,
+                                right_index,
+                                left_index,
+                                record_words
+                            )
                     }
 
-                machine intern_rows_proofs_step_3(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @[u32; 4096], proof_map: @mutable [u32; 4096], proof_length: u64, proof_offset: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow
-                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset {
-                        let rule: u32 = rows.proof_words[proof_offset];
-                        let left_ref: u32 = rows.proof_words[proof_offset + 1];
-                        let right_ref: u32 = rows.proof_words[proof_offset + 2];
-                        let left_index: u64 = match left_ref >= 1u32 {
-                            true -> (left_ref - 1u32) as u64,
-                            false -> 4096
-                        };
-                        let right_index: u64 = match right_ref >= 1u32 {
-                            true -> (right_ref - 1u32) as u64,
-                            false -> 4096
-                        };
-                        transition left_index < 4096 && right_index < 4096 {
-                            false -> intern_rows_proofs_step_4(rows, index, dag, proof_length, proof_offset, right_index, left_index),
-                            true -> intern_rows_proofs_step_5(rows, index, layout, dag_buffer, dag, term_map, proof_map, proof_length, proof_offset, right_index, left_index, rule)
-                        }
+                    machine intern_rows_proofs_step_6(
+                        rows: @|literal_rows|::LiteralRows,
+                        index: u64,
+                        layout: CounterCostLayout,
+                        dag_buffer: @mutable [u8],
+                        dag: @mutable DagState,
+                        term_map: @[u32; 4096],
+                        proof_map: @mutable [u32; 4096],
+                        proof_length: u64,
+                        proof_offset: u64,
+                        right_index: u64,
+                        left_index: u64,
+                        initial_record_words: [u32; 32]
+                    )
+                        requires index <= 4096
+                        terminates by 4096 - index
+                        requires index < rows.proof_count && index < 4096 && !dag.overflow
+                        requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
+                        requires left_index < 4096 && right_index < 4096
+                        requires !(dag.overflow)
+                    {
+                        mutable record_words: [u32; 32] = initial_record_words;
 
-                        machine intern_rows_proofs_step_4(rows: @|literal_rows|::LiteralRows, index: u64, dag: @mutable DagState, proof_length: u64, proof_offset: u64, right_index: u64, left_index: u64)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow
-                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
-                            requires !(left_index < 4096 && right_index < 4096) {
-                                dag.overflow = true;
-                            }
-
-                        machine intern_rows_proofs_step_5(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @[u32; 4096], proof_map: @mutable [u32; 4096], proof_length: u64, proof_offset: u64, right_index: u64, left_index: u64, rule: u32)
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow
-                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
-                            requires left_index < 4096 && right_index < 4096 {
-                                mutable record_words: [u32; 32];
-                                record_words[0] = rule;
-                                record_words[1] = term_map[left_index];
-                                record_words[2] = term_map[right_index];
-                                map_proof_payload(rows, proof_offset, proof_length, rule, 3, proof_map, @mutable record_words, @mutable dag.overflow);
-                                transition dag.overflow {
-                                    true -> {},
-                                    false -> intern_rows_proofs_step_6(rows, index, layout, dag_buffer, dag, term_map, proof_map, proof_length, proof_offset, right_index, left_index, record_words)
-                                }
-
-                                machine intern_rows_proofs_step_6(rows: @|literal_rows|::LiteralRows, index: u64, layout: CounterCostLayout, dag_buffer: @mutable [u8], dag: @mutable DagState, term_map: @[u32; 4096], proof_map: @mutable [u32; 4096], proof_length: u64, proof_offset: u64, right_index: u64, left_index: u64, initial_record_words: [u32; 32])
-        requires index <= 4096
-        terminates by 4096 - index
-            requires index < rows.proof_count && index < 4096 && !dag.overflow
-                    requires proof_length >= 3 && proof_length <= 32 && proof_offset <= 32765 && proof_length <= 32768 - proof_offset
-                            requires left_index < 4096 && right_index < 4096
-                                    requires !(dag.overflow) {
-                                    mutable record_words: [u32; 32] = initial_record_words;
-
-                                        let previous_count: u64 = dag.proof_count;
-                                        let global_id: u32 = dag_intern_record(layout, dag_buffer, dag, false, @record_words[0..proof_length]);
-                                        match dag.proof_count > previous_count && !dag.overflow {
-                                            true -> {
-                                                let row_work: u64 = compute_proof_row_work(
-                                                    layout,
-                                                    dag_buffer,
-                                                    @record_words[0..proof_length],
-                                                    @mutable dag.overflow
-                                                );
-                                                let current_work: u64 = dag.work;
-                                                match !dag.overflow && current_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work {
-                                                    true -> {
-                                                        dag.work = current_work + row_work;
-                                                    },
-                                                    false -> {
-                                                        dag.overflow = true;
-                                                    }
-                                                };
-                                            },
-                                            false -> {}
-                                        };
-                                        proof_map[index] = global_id;
-                                        intern_rows_proofs(rows, index + 1, layout, dag_buffer, dag, term_map, proof_map)
+                        let previous_count: u64 = dag.proof_count;
+                        let global_id: u32 = dag_intern_record(layout, dag_buffer, dag, false, @record_words[0..proof_length]);
+                        match dag.proof_count > previous_count && !dag.overflow {
+                            true -> {
+                                let row_work: u64 = compute_proof_row_work(layout, dag_buffer, @record_words[0..proof_length], @mutable dag.overflow);
+                                let current_work: u64 = dag.work;
+                                match !dag.overflow && current_work <= 0xFFFFFFFFFFFFFFFFu64 - row_work {
+                                    true -> {
+                                        dag.work = current_work + row_work;
+                                    },
+                                    false -> {
+                                        dag.overflow = true;
                                     }
-                            }
+                                };
+                            },
+                            false -> {}
+                        };
+                        proof_map[index] = global_id;
+                        intern_rows_proofs(rows, index + 1, layout, dag_buffer, dag, term_map, proof_map)
                     }
+                }
             }
+        }
 
         machine map_proof_payload(
             rows: @|literal_rows|::LiteralRows,
@@ -1176,56 +1576,108 @@ public machine run_counter_cost(
             overflow: @mutable bool8
         )
             requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index {
+            terminates by proof_length - word_index
+        {
             transition word_index < proof_length && !$overflow {
                 false -> {},
                 true -> map_proof_payload_advance(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow)
             }
 
-            machine map_proof_payload_advance(rows: @|literal_rows|::LiteralRows, proof_offset: u64, proof_length: u64, rule: u32, word_index: u64, proof_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8)
-            requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index
-                requires word_index < proof_length && !$overflow {
-                    let raw_word: u32 = rows.proof_words[proof_offset + word_index];
-                    transition rule == 3u32 || (rule == 4u32 && word_index > 3) {
-                        false -> map_proof_payload_step_2(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word),
-                        true ->
-                            map_proof_payload_step_3(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word)
+            machine map_proof_payload_advance(
+                rows: @|literal_rows|::LiteralRows,
+                proof_offset: u64,
+                proof_length: u64,
+                rule: u32,
+                word_index: u64,
+                proof_map: @[u32; 4096],
+                record_words: @mutable [u32; 32],
+                overflow: @mutable bool8
+            )
+                requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
+                terminates by proof_length - word_index
+                requires word_index < proof_length && !$overflow
+            {
+                let raw_word: u32 = rows.proof_words[proof_offset + word_index];
+                transition rule == 3u32 || (rule == 4u32 && word_index > 3) {
+                    false -> map_proof_payload_step_2(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word),
+                    true -> map_proof_payload_step_3(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word)
+                }
+
+                machine map_proof_payload_step_2(
+                    rows: @|literal_rows|::LiteralRows,
+                    proof_offset: u64,
+                    proof_length: u64,
+                    rule: u32,
+                    word_index: u64,
+                    proof_map: @[u32; 4096],
+                    record_words: @mutable [u32; 32],
+                    overflow: @mutable bool8,
+                    raw_word: u32
+                )
+                    requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
+                    terminates by proof_length - word_index
+                    requires word_index < proof_length && !$overflow
+                {
+                    record_words[word_index] = raw_word;
+                    map_proof_payload(rows, proof_offset, proof_length, rule, word_index + 1, proof_map, record_words, overflow)
+                }
+
+                machine map_proof_payload_step_3(
+                    rows: @|literal_rows|::LiteralRows,
+                    proof_offset: u64,
+                    proof_length: u64,
+                    rule: u32,
+                    word_index: u64,
+                    proof_map: @[u32; 4096],
+                    record_words: @mutable [u32; 32],
+                    overflow: @mutable bool8,
+                    raw_word: u32
+                )
+                    requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
+                    terminates by proof_length - word_index
+                    requires word_index < proof_length && !$overflow
+                {
+                    transition raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096 {
+                        true -> map_proof_payload_step_4(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word),
+                        false -> map_proof_payload_step_5(proof_offset, proof_length, word_index, overflow, raw_word)
                     }
 
-                    machine map_proof_payload_step_2(rows: @|literal_rows|::LiteralRows, proof_offset: u64, proof_length: u64, rule: u32, word_index: u64, proof_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8, raw_word: u32)
-            requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index
-                requires word_index < proof_length && !$overflow {
-                            record_words[word_index] = raw_word;
-                            map_proof_payload(rows, proof_offset, proof_length, rule, word_index + 1, proof_map, record_words, overflow)
-                        }
+                    machine map_proof_payload_step_4(
+                        rows: @|literal_rows|::LiteralRows,
+                        proof_offset: u64,
+                        proof_length: u64,
+                        rule: u32,
+                        word_index: u64,
+                        proof_map: @[u32; 4096],
+                        record_words: @mutable [u32; 32],
+                        overflow: @mutable bool8,
+                        raw_word: u32
+                    )
+                        requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
+                        terminates by proof_length - word_index
+                        requires word_index < proof_length && !$overflow
+                        requires raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096
+                    {
+                        record_words[word_index] = proof_map[(raw_word - 1u32) as u64];
+                        map_proof_payload(rows, proof_offset, proof_length, rule, word_index + 1, proof_map, record_words, overflow)
+                    }
 
-                    machine map_proof_payload_step_3(rows: @|literal_rows|::LiteralRows, proof_offset: u64, proof_length: u64, rule: u32, word_index: u64, proof_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8, raw_word: u32)
-            requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index
-                requires word_index < proof_length && !$overflow { transition raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096 {
-                                true -> map_proof_payload_step_4(rows, proof_offset, proof_length, rule, word_index, proof_map, record_words, overflow, raw_word),
-                                false -> map_proof_payload_step_5(proof_offset, proof_length, word_index, overflow, raw_word)
-                            }
-
-                machine map_proof_payload_step_4(rows: @|literal_rows|::LiteralRows, proof_offset: u64, proof_length: u64, rule: u32, word_index: u64, proof_map: @[u32; 4096], record_words: @mutable [u32; 32], overflow: @mutable bool8, raw_word: u32)
-            requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index
-                requires word_index < proof_length && !$overflow
-                    requires raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096 {
-                                    record_words[word_index] = proof_map[(raw_word - 1u32) as u64];
-                                    map_proof_payload(rows, proof_offset, proof_length, rule, word_index + 1, proof_map, record_words, overflow)
-                                }
-
-                machine map_proof_payload_step_5(proof_offset: u64, proof_length: u64, word_index: u64, overflow: @mutable bool8, raw_word: u32)
-            requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
-            terminates by proof_length - word_index
-                requires word_index < proof_length && !$overflow
-                    requires !(raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096) {
-                                    $overflow = true;
-                                } }
+                    machine map_proof_payload_step_5(
+                        proof_offset: u64,
+                        proof_length: u64,
+                        word_index: u64,
+                        overflow: @mutable bool8,
+                        raw_word: u32
+                    )
+                        requires proof_offset <= 32768 && proof_length <= 32 && proof_length <= 32768 - proof_offset && word_index <= proof_length
+                        terminates by proof_length - word_index
+                        requires word_index < proof_length && !$overflow
+                        requires !(raw_word >= 1u32 && ((raw_word - 1u32) as u64) < 4096)
+                    {
+                        $overflow = true;
+                    }
                 }
+            }
         }
 
         machine compute_proof_row_work(
@@ -1234,7 +1686,8 @@ public machine run_counter_cost(
             record_words: @[u32],
             overflow: @mutable bool8
         ) -> u64
-            requires record_words.length >= 3 {
+            requires record_words.length >= 3
+        {
             let rule: u32 = record_words[0];
             let outcome: u64 = match rule {
                 1u32 -> 3,
@@ -1304,7 +1757,8 @@ public machine run_counter_cost(
         is_term: bool8,
         record_words: @[u32]
     ) -> u32
-        requires record_words.length >= 3 && record_words.length <= 32 {
+        requires record_words.length >= 3 && record_words.length <= 32
+    {
         let initial_hash: u64 = hash_u32_slice(14695981039346656037u64, record_words, 0);
         let cap: u64 = match is_term {
             true -> layout.term_hash_cap,
@@ -1354,16 +1808,24 @@ public machine run_counter_cost(
             index: u64
         ) -> u64
             requires index <= record_words.length
-            terminates by record_words.length - index {
+            terminates by record_words.length - index
+        {
             transition index < record_words.length {
                 false -> hash_acc,
                 true -> hash_u32_slice_advance(hash_acc, record_words, index)
             }
 
-            machine hash_u32_slice_advance(hash_acc: u64, record_words: @[u32], index: u64) -> u64
-            requires index <= record_words.length
-            terminates by record_words.length - index
-                requires index < record_words.length { hash_u32_slice(mix_fnv_word(hash_acc, record_words[index]), record_words, index + 1) }
+            machine hash_u32_slice_advance(
+                hash_acc: u64,
+                record_words: @[u32],
+                index: u64
+            ) -> u64
+                requires index <= record_words.length
+                terminates by record_words.length - index
+                requires index < record_words.length
+            {
+                hash_u32_slice(mix_fnv_word(hash_acc, record_words[index]), record_words, index + 1)
+            }
         }
 
         machine mix_fnv_word(
@@ -1391,67 +1853,126 @@ public machine run_counter_cost(
             overflow: @mutable bool8
         ) -> u32
             requires probes <= cap
-            terminates by cap - probes {
+            terminates by cap - probes
+        {
             transition probes < cap && !$overflow {
                 false -> 0u32,
                 true -> probe_dag_advance(dag_buffer, hash_base, off_base, len_base, words_base, record_words, slot, mask, cap, probes, overflow)
             }
 
-            machine probe_dag_advance(dag_buffer: @[u8], hash_base: u64, off_base: u64, len_base: u64, words_base: u64, record_words: @[u32], slot: u64, mask: u64, cap: u64, probes: u64, overflow: @mutable bool8) -> u32
-            requires probes <= cap
-            terminates by cap - probes
-                requires probes < cap && !$overflow {
-                    let candidate_id: u32 = cc_get2(dag_buffer, hash_base, slot, overflow);
-                    transition $overflow || candidate_id == 0u32 {
+            machine probe_dag_advance(
+                dag_buffer: @[u8],
+                hash_base: u64,
+                off_base: u64,
+                len_base: u64,
+                words_base: u64,
+                record_words: @[u32],
+                slot: u64,
+                mask: u64,
+                cap: u64,
+                probes: u64,
+                overflow: @mutable bool8
+            ) -> u32
+                requires probes <= cap
+                terminates by cap - probes
+                requires probes < cap && !$overflow
+            {
+                let candidate_id: u32 = cc_get2(dag_buffer, hash_base, slot, overflow);
+                transition $overflow || candidate_id == 0u32 {
+                    true -> 0u32,
+                    false ->
+                        probe_dag_step_2(dag_buffer, hash_base, off_base, len_base, words_base, record_words, slot, mask, cap, probes, overflow, candidate_id)
+                }
+
+                machine probe_dag_step_2(
+                    dag_buffer: @[u8],
+                    hash_base: u64,
+                    off_base: u64,
+                    len_base: u64,
+                    words_base: u64,
+                    record_words: @[u32],
+                    slot: u64,
+                    mask: u64,
+                    cap: u64,
+                    probes: u64,
+                    overflow: @mutable bool8,
+                    candidate_id: u32
+                ) -> u32
+                    requires probes <= cap
+                    terminates by cap - probes
+                    requires probes < cap && !$overflow
+                {
+                    let entry_index: u64 = (candidate_id - 1u32) as u64;
+                    let candidate_length: u64 = cc_get2(dag_buffer, len_base, entry_index, overflow) as u64;
+                    let candidate_offset: u64 = cc_get2(dag_buffer, off_base, entry_index, overflow) as u64;
+                    let same: bool8 = !$overflow && candidate_length == record_words.length && words_eq(
+                        dag_buffer,
+                        words_base,
+                        candidate_offset,
+                        record_words,
+                        0,
+                        overflow
+                    );
+                    transition $overflow {
                         true -> 0u32,
-                        false -> probe_dag_step_2(dag_buffer, hash_base, off_base, len_base, words_base, record_words, slot, mask, cap, probes, overflow, candidate_id)
+                        false ->
+                            probe_dag_step_3(
+                                dag_buffer,
+                                hash_base,
+                                off_base,
+                                len_base,
+                                words_base,
+                                record_words,
+                                slot,
+                                mask,
+                                cap,
+                                probes,
+                                overflow,
+                                candidate_id,
+                                same
+                            )
                     }
 
-                    machine probe_dag_step_2(dag_buffer: @[u8], hash_base: u64, off_base: u64, len_base: u64, words_base: u64, record_words: @[u32], slot: u64, mask: u64, cap: u64, probes: u64, overflow: @mutable bool8, candidate_id: u32) -> u32
-            requires probes <= cap
-            terminates by cap - probes
-                requires probes < cap && !$overflow {
-                            let entry_index: u64 = (candidate_id - 1u32) as u64;
-                            let candidate_length: u64 = cc_get2(dag_buffer, len_base, entry_index, overflow) as u64;
-                            let candidate_offset: u64 = cc_get2(dag_buffer, off_base, entry_index, overflow) as u64;
-                            let same: bool8 = !$overflow && candidate_length == record_words.length && words_eq(
-                                dag_buffer,
-                                words_base,
-                                candidate_offset,
-                                record_words,
-                                0,
-                                overflow
-                            );
-                            transition $overflow {
-                                true -> 0u32,
-                                false -> probe_dag_step_3(dag_buffer, hash_base, off_base, len_base, words_base, record_words, slot, mask, cap, probes, overflow, candidate_id, same)
-                            }
-
-                            machine probe_dag_step_3(dag_buffer: @[u8], hash_base: u64, off_base: u64, len_base: u64, words_base: u64, record_words: @[u32], slot: u64, mask: u64, cap: u64, probes: u64, overflow: @mutable bool8, candidate_id: u32, same: bool8) -> u32
-            requires probes <= cap
-            terminates by cap - probes
-                requires probes < cap && !$overflow
-                                requires !($overflow) {
-                                    transition same {
-                                        true -> candidate_id,
-                                        false ->
-                                            probe_dag(
-                                                dag_buffer,
-                                                hash_base,
-                                                off_base,
-                                                len_base,
-                                                words_base,
-                                                record_words,
-                                                (slot +% 1) & mask,
-                                                mask,
-                                                cap,
-                                                probes + 1,
-                                                overflow
-                                            )
-                                    }
-                                }
+                    machine probe_dag_step_3(
+                        dag_buffer: @[u8],
+                        hash_base: u64,
+                        off_base: u64,
+                        len_base: u64,
+                        words_base: u64,
+                        record_words: @[u32],
+                        slot: u64,
+                        mask: u64,
+                        cap: u64,
+                        probes: u64,
+                        overflow: @mutable bool8,
+                        candidate_id: u32,
+                        same: bool8
+                    ) -> u32
+                        requires probes <= cap
+                        terminates by cap - probes
+                        requires probes < cap && !$overflow
+                        requires !($overflow)
+                    {
+                        transition same {
+                            true -> candidate_id,
+                            false ->
+                                probe_dag(
+                                    dag_buffer,
+                                    hash_base,
+                                    off_base,
+                                    len_base,
+                                    words_base,
+                                    record_words,
+                                    (slot +% 1) & mask,
+                                    mask,
+                                    cap,
+                                    probes + 1,
+                                    overflow
+                                )
                         }
+                    }
                 }
+            }
         }
 
         machine words_eq(
@@ -1463,22 +1984,31 @@ public machine run_counter_cost(
             overflow: @mutable bool8
         ) -> bool8
             requires index <= record_words.length
-            terminates by record_words.length - index {
+            terminates by record_words.length - index
+        {
             transition index < record_words.length && !$overflow {
                 false -> !$overflow,
                 true -> words_eq_advance(dag_buffer, words_base, word_offset, record_words, index, overflow)
             }
 
-            machine words_eq_advance(dag_buffer: @[u8], words_base: u64, word_offset: u64, record_words: @[u32], index: u64, overflow: @mutable bool8) -> bool8
-            requires index <= record_words.length
-            terminates by record_words.length - index
-                requires index < record_words.length && !$overflow {
-                    let word_value: u32 = cc_get3(dag_buffer, words_base, word_offset, index, overflow);
-                    transition !$overflow && word_value == record_words[index] {
-                        false -> false,
-                        true -> words_eq(dag_buffer, words_base, word_offset, record_words, index + 1, overflow)
-                    }
+            machine words_eq_advance(
+                dag_buffer: @[u8],
+                words_base: u64,
+                word_offset: u64,
+                record_words: @[u32],
+                index: u64,
+                overflow: @mutable bool8
+            ) -> bool8
+                requires index <= record_words.length
+                terminates by record_words.length - index
+                requires index < record_words.length && !$overflow
+            {
+                let word_value: u32 = cc_get3(dag_buffer, words_base, word_offset, index, overflow);
+                transition !$overflow && word_value == record_words[index] {
+                    false -> false,
+                    true -> words_eq(dag_buffer, words_base, word_offset, record_words, index + 1, overflow)
                 }
+            }
         }
 
         machine insert_dag(
@@ -1495,7 +2025,8 @@ public machine run_counter_cost(
             len_base: u64,
             words_base: u64
         ) -> u32
-            requires record_words.length <= 32 {
+            requires record_words.length <= 32
+        {
             let current_count: u64 = match is_term {
                 true -> dag.term_count,
                 false -> dag.proof_count
@@ -1549,19 +2080,28 @@ public machine run_counter_cost(
             overflow: @mutable bool8
         )
             requires index <= record_words.length
-            terminates by record_words.length - index {
+            terminates by record_words.length - index
+        {
             transition index < record_words.length && !$overflow {
                 false -> {},
                 true -> write_words_advance(dag_buffer, words_base, word_offset, record_words, index, overflow)
             }
 
-            machine write_words_advance(dag_buffer: @mutable [u8], words_base: u64, word_offset: u64, record_words: @[u32], index: u64, overflow: @mutable bool8)
-            requires index <= record_words.length
-            terminates by record_words.length - index
-                requires index < record_words.length && !$overflow {
-                    cc_set3(dag_buffer, words_base, word_offset, index, record_words[index], overflow);
-                    write_words(dag_buffer, words_base, word_offset, record_words, index + 1, overflow)
-                }
+            machine write_words_advance(
+                dag_buffer: @mutable [u8],
+                words_base: u64,
+                word_offset: u64,
+                record_words: @[u32],
+                index: u64,
+                overflow: @mutable bool8
+            )
+                requires index <= record_words.length
+                terminates by record_words.length - index
+                requires index < record_words.length && !$overflow
+            {
+                cc_set3(dag_buffer, words_base, word_offset, index, record_words[index], overflow);
+                write_words(dag_buffer, words_base, word_offset, record_words, index + 1, overflow)
+            }
         }
 
         machine store_dag_slot(
@@ -1575,28 +2115,45 @@ public machine run_counter_cost(
             probes: u64
         )
             requires probes <= cap
-            terminates by cap - probes {
+            terminates by cap - probes
+        {
             transition probes < cap && !dag.overflow {
                 false -> store_dag_slot_finish(dag, cap, probes),
-                true ->
-                    store_dag_slot_advance(dag_buffer, dag, hash_base, slot, mask, cap, next_id, probes)
+                true -> store_dag_slot_advance(dag_buffer, dag, hash_base, slot, mask, cap, next_id, probes)
             }
 
-            machine store_dag_slot_finish(dag: @mutable DagState, cap: u64, probes: u64)
-            requires probes <= cap
-            terminates by cap - probes
-                requires !(probes < cap && !dag.overflow) {
-                    dag.overflow = true;
-                }
+            machine store_dag_slot_finish(
+                dag: @mutable DagState,
+                cap: u64,
+                probes: u64
+            )
+                requires probes <= cap
+                terminates by cap - probes
+                requires !(probes < cap && !dag.overflow)
+            {
+                dag.overflow = true;
+            }
 
-            machine store_dag_slot_advance(dag_buffer: @mutable [u8], dag: @mutable DagState, hash_base: u64, slot: u64, mask: u64, cap: u64, next_id: u32, probes: u64)
-            requires probes <= cap
-            terminates by cap - probes
-                requires probes < cap && !dag.overflow { let selected_branch: bool8 = cc_get2(dag_buffer, hash_base, slot, @mutable dag.overflow) == 0u32;
+            machine store_dag_slot_advance(
+                dag_buffer: @mutable [u8],
+                dag: @mutable DagState,
+                hash_base: u64,
+                slot: u64,
+                mask: u64,
+                cap: u64,
+                next_id: u32,
+                probes: u64
+            )
+                requires probes <= cap
+                terminates by cap - probes
+                requires probes < cap && !dag.overflow
+            {
+                let selected_branch: bool8 = cc_get2(dag_buffer, hash_base, slot, @mutable dag.overflow) == 0u32;
                 transition selected_branch {
-                        true -> cc_set2(dag_buffer, hash_base, slot, next_id, @mutable dag.overflow),
-                        false -> store_dag_slot(dag_buffer, dag, hash_base, (slot +% 1) & mask, mask, cap, next_id, probes + 1)
-                    } }
+                    true -> cc_set2(dag_buffer, hash_base, slot, next_id, @mutable dag.overflow),
+                    false -> store_dag_slot(dag_buffer, dag, hash_base, (slot +% 1) & mask, mask, cap, next_id, probes + 1)
+                }
+            }
         }
     }
 

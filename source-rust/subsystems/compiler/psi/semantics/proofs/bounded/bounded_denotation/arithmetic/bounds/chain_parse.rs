@@ -169,12 +169,12 @@ impl Denotation {
                     let shifted_l = shift(&mut this.arena, with_lit.0, 0, 2);
                     let shifted_c = shift(&mut this.arena, cur_t, 0, 2);
                     let v1 = this.var(1);
-                    let rhs = if swapped {
+                    let right_operand = if swapped {
                         this.arena.apply_binary(op_fn, v1, shifted_c)
                     } else {
                         this.arena.apply_binary(op_fn, shifted_c, v1)
                     };
-                    let body = this.id(int, shifted_l, rhs);
+                    let body = this.id(int, shifted_l, right_operand);
                     let base = this.refl(int, with_lit.0);
                     this.id_elim(int, lit_t, sibling_t, sym_lit, base, body)
                 };
@@ -311,18 +311,25 @@ impl Denotation {
                             let canon = this
                                 .arena
                                 .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
-                            let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                            let expression_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
                             let eq = {
                                 let shifted_c = shift(&mut this.arena, canon, 0, 2);
                                 let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                                 let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
                                 let v1 = this.var(1);
-                                let rhs = this
+                                let right_operand = this
                                     .arena
                                     .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
-                                let body = this.id(int, shifted_c, rhs);
+                                let body = this.id(int, shifted_c, right_operand);
                                 let base = this.refl(int, canon);
-                                this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                                this.id_elim(
+                                    int,
+                                    inner_canon,
+                                    expression_inner,
+                                    eq_inner,
+                                    base,
+                                    body,
+                                )
                             };
                             (canon, eq)
                         }
@@ -339,18 +346,25 @@ impl Denotation {
                             let canon = this
                                 .arena
                                 .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
-                            let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                            let expression_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
                             let eq = {
                                 let shifted_c = shift(&mut this.arena, canon, 0, 2);
                                 let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                                 let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
                                 let v1 = this.var(1);
-                                let rhs = this
+                                let right_operand = this
                                     .arena
                                     .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
-                                let body = this.id(int, shifted_c, rhs);
+                                let body = this.id(int, shifted_c, right_operand);
                                 let base = this.refl(int, canon);
-                                this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                                this.id_elim(
+                                    int,
+                                    inner_canon,
+                                    expression_inner,
+                                    eq_inner,
+                                    base,
+                                    body,
+                                )
                             };
                             (canon, eq)
                         }
@@ -496,7 +510,7 @@ impl Denotation {
                     let canon = this
                         .arena
                         .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
-                    let expr_inner = if swapped {
+                    let expression_inner = if swapped {
                         this.arena.apply_binary(op_fn, sib_t, cur_t)
                     } else {
                         this.arena.apply_binary(op_fn, cur_t, sib_t)
@@ -506,12 +520,12 @@ impl Denotation {
                         let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                         let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
                         let v1 = this.var(1);
-                        let rhs = this
+                        let right_operand = this
                             .arena
                             .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
-                        let body = this.id(int, shifted_c, rhs);
+                        let body = this.id(int, shifted_c, right_operand);
                         let base = this.refl(int, canon);
-                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        this.id_elim(int, inner_canon, expression_inner, eq_inner, base, body)
                     };
                     Ok(Some((ChainOp::SaturatingAdd(literal_value), canon, eq)))
                 }
@@ -528,7 +542,7 @@ impl Denotation {
                     let op_fn = this.constant(core.int_sub);
                     let (inner_canon, eq_inner) =
                         subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
-                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let expression_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
                     let (_, _, clamp_laws) = this.integer_clamp_laws()?;
                     if ity.sign() == IntegerSign::Unsigned {
                         let clamp_fn = this.constant(clamp_laws.int_clamp_nonneg);
@@ -536,10 +550,10 @@ impl Denotation {
                         let eq = {
                             let shifted_c = shift(&mut this.arena, canon, 0, 2);
                             let v1 = this.var(1);
-                            let rhs = this.app(clamp_fn, v1);
-                            let body = this.id(int, shifted_c, rhs);
+                            let right_operand = this.app(clamp_fn, v1);
+                            let body = this.id(int, shifted_c, right_operand);
                             let base = this.refl(int, canon);
-                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            this.id_elim(int, inner_canon, expression_inner, eq_inner, base, body)
                         };
                         Ok(Some((
                             ChainOp::SaturatingSubUnsigned(literal_value),
@@ -563,12 +577,12 @@ impl Denotation {
                             let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                             let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
                             let v1 = this.var(1);
-                            let rhs = this
+                            let right_operand = this
                                 .arena
                                 .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
-                            let body = this.id(int, shifted_c, rhs);
+                            let body = this.id(int, shifted_c, right_operand);
                             let base = this.refl(int, canon);
-                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            this.id_elim(int, inner_canon, expression_inner, eq_inner, base, body)
                         };
                         Ok(Some((
                             ChainOp::SaturatingSubSigned(literal_value),
@@ -616,7 +630,7 @@ impl Denotation {
                     let canon = this
                         .arena
                         .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
-                    let expr_inner = if swapped {
+                    let expression_inner = if swapped {
                         this.arena.apply_binary(op_fn, sib_t, cur_t)
                     } else {
                         this.arena.apply_binary(op_fn, cur_t, sib_t)
@@ -626,12 +640,12 @@ impl Denotation {
                         let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                         let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
                         let v1 = this.var(1);
-                        let rhs = this
+                        let right_operand = this
                             .arena
                             .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
-                        let body = this.id(int, shifted_c, rhs);
+                        let body = this.id(int, shifted_c, right_operand);
                         let base = this.refl(int, canon);
-                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        this.id_elim(int, inner_canon, expression_inner, eq_inner, base, body)
                     };
                     Ok(Some((
                         ChainOp::WrappingAdd {
@@ -668,18 +682,18 @@ impl Denotation {
                     let canon = this
                         .arena
                         .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
-                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let expression_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
                     let eq = {
                         let shifted_c = shift(&mut this.arena, canon, 0, 2);
                         let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
                         let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
                         let v1 = this.var(1);
-                        let rhs = this
+                        let right_operand = this
                             .arena
                             .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
-                        let body = this.id(int, shifted_c, rhs);
+                        let body = this.id(int, shifted_c, right_operand);
                         let base = this.refl(int, canon);
-                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        this.id_elim(int, inner_canon, expression_inner, eq_inner, base, body)
                     };
                     Ok(Some((
                         ChainOp::WrappingAdd {
@@ -765,8 +779,8 @@ impl Denotation {
                         let shifted_cur = shift(&mut this.arena, cur_t, 0, 2);
                         let v1 = this.var(1);
                         let pv1 = this.app(pow2_fn, v1);
-                        let rhs = this.arena.apply_binary(op_fn, shifted_cur, pv1);
-                        let body = this.id(int, shifted_c, rhs);
+                        let right_operand = this.arena.apply_binary(op_fn, shifted_cur, pv1);
+                        let body = this.id(int, shifted_c, right_operand);
                         let base = this.refl(int, canon);
                         this.id_elim(int, lit_t, cnt_t, sym_lit, base, body)
                     } else {
@@ -843,18 +857,20 @@ impl Denotation {
             };
             let (def_prop, def_ev) = &defs[evidence_index];
             evidence_index += 1;
-            let Proposition::Equal(lhs, rhs) = def_prop else {
+            let Proposition::Equal(lhs, right_operand) = def_prop else {
                 return Ok(None);
             };
             let mut found: Option<(&ScalarTerm, ParsedStep)> = None;
-            for (cand_next, cand_expr) in [(lhs, rhs), (rhs, lhs)] {
-                if matches!(cand_next, ScalarTerm::Value { .. })
-                    && cand_next.scalar_type() == ScalarType::Integer(ity)
+            for (candidate_next_value, candidate_expression) in
+                [(lhs, right_operand), (right_operand, lhs)]
+            {
+                if matches!(candidate_next_value, ScalarTerm::Value { .. })
+                    && candidate_next_value.scalar_type() == ScalarType::Integer(ity)
                     && let Some((chain_op, canon_t, eq_canon_expr)) =
-                        parse_expr(self, cand_expr, current, opt_lit)?
+                        parse_expr(self, candidate_expression, current, opt_lit)?
                 {
-                    let expr_t = self.fixed_scalar_term(cand_expr)?;
-                    let next_t = self.fixed_scalar_term(cand_next)?;
+                    let expr_t = self.fixed_scalar_term(candidate_expression)?;
+                    let next_t = self.fixed_scalar_term(candidate_next_value)?;
                     let Some(eq_expr_next) =
                         self.directed_prop_eq(def_prop, *def_ev, expr_t, next_t)?
                     else {
@@ -869,22 +885,22 @@ impl Denotation {
                         eq_expr_next,
                     );
                     found = Some((
-                        cand_next,
+                        candidate_next_value,
                         ParsedStep {
                             op: chain_op,
-                            next: cand_next.clone(),
+                            next: candidate_next_value.clone(),
                             eq_expr_next: full_eq,
                         },
                     ));
                     break;
                 }
                 // Inverse exact add: `current = next + c` (or `c + next`) => `next = current - c`.
-                if cand_next == current
+                if candidate_next_value == current
                     && let ScalarTerm::ExactIntegerAdd {
                         scalar_type,
                         left,
                         right,
-                    } = cand_expr
+                    } = candidate_expression
                     && *scalar_type == ity
                 {
                     for (cand_op, sibling, swapped) in [(left, right, false), (right, left, true)] {
@@ -929,14 +945,14 @@ impl Denotation {
                             let add_fn = self.constant(core.int_add);
                             let sub_fn = self.constant(core.int_sub);
                             let cur_t = self.fixed_scalar_term(current)?;
-                            let expr_t = self.fixed_scalar_term(cand_expr)?;
+                            let expr_t = self.fixed_scalar_term(candidate_expression)?;
                             let next_t = self.fixed_scalar_term(cand_op)?;
                             let Some(cur_eq_expr) =
                                 self.directed_prop_eq(def_prop, *def_ev, cur_t, expr_t)?
                             else {
                                 return Ok(None);
                             };
-                            let expr_lit_t = if swapped {
+                            let expression_literal_t = if swapped {
                                 self.binary_terms(BinaryOp::Add, lit_t, next_t)?
                             } else {
                                 self.binary_terms(BinaryOp::Add, next_t, lit_t)?
@@ -946,12 +962,12 @@ impl Denotation {
                                     let shifted_l = shift(&mut self.arena, expr_t, 0, 2);
                                     let shifted_n = shift(&mut self.arena, next_t, 0, 2);
                                     let v1 = self.var(1);
-                                    let rhs = if swapped {
+                                    let right_operand = if swapped {
                                         self.arena.apply_binary(add_fn, v1, shifted_n)
                                     } else {
                                         self.arena.apply_binary(add_fn, shifted_n, v1)
                                     };
-                                    let body = self.id(int, shifted_l, rhs);
+                                    let body = self.id(int, shifted_l, right_operand);
                                     let base = self.refl(int, expr_t);
                                     self.id_elim(int, sib_t, lit_t, eq_vl, base, body)
                                 };
@@ -959,7 +975,7 @@ impl Denotation {
                                     int,
                                     cur_t,
                                     expr_t,
-                                    expr_lit_t,
+                                    expression_literal_t,
                                     cur_eq_expr,
                                     e_sub,
                                 )
@@ -973,7 +989,7 @@ impl Denotation {
                                 self.transitivity(
                                     int,
                                     cur_t,
-                                    expr_lit_t,
+                                    expression_literal_t,
                                     next_plus_lit,
                                     cur_eq_el,
                                     comm,
@@ -1013,12 +1029,12 @@ impl Denotation {
                     }
                 }
                 // Inverse wrapping add: `current = wrap_add(next, c)` (or `wrap_add(c, next)`).
-                if cand_next == current
+                if candidate_next_value == current
                     && let ScalarTerm::WrappingIntegerAdd {
                         scalar_type,
                         left,
                         right,
-                    } = cand_expr
+                    } = candidate_expression
                     && *scalar_type == ity
                     && ity.bits().is_some()
                     && let (Some(min_bound), Some(max_bound)) =
@@ -1064,7 +1080,7 @@ impl Denotation {
                             // Build `Id Int (int_wrap_range lo mod (next_t + lit_t)) cur_t`.
                             let add_fn = self.constant(core.int_add);
                             let cur_t = self.fixed_scalar_term(current)?;
-                            let expr_t = self.fixed_scalar_term(cand_expr)?;
+                            let expr_t = self.fixed_scalar_term(candidate_expression)?;
                             let next_t = self.fixed_scalar_term(cand_op)?;
                             let Some(expr_eq_cur) =
                                 self.directed_prop_eq(def_prop, *def_ev, expr_t, cur_t)?
@@ -1081,7 +1097,7 @@ impl Denotation {
                             } else {
                                 (inner_canon, self.refl(int, inner_canon))
                             };
-                            let expr_inner = if swapped {
+                            let expression_inner = if swapped {
                                 self.binary_terms(BinaryOp::Add, sib_t, next_t)?
                             } else {
                                 self.binary_terms(BinaryOp::Add, next_t, sib_t)?
@@ -1092,12 +1108,12 @@ impl Denotation {
                                     let shifted_l = shift(&mut self.arena, with_lit.0, 0, 2);
                                     let shifted_n = shift(&mut self.arena, next_t, 0, 2);
                                     let v1 = self.var(1);
-                                    let rhs = if swapped {
+                                    let right_operand = if swapped {
                                         self.arena.apply_binary(add_fn, v1, shifted_n)
                                     } else {
                                         self.arena.apply_binary(add_fn, shifted_n, v1)
                                     };
-                                    let body = self.id(int, shifted_l, rhs);
+                                    let body = self.id(int, shifted_l, right_operand);
                                     let base = self.refl(int, with_lit.0);
                                     self.id_elim(int, lit_t, sib_t, sym_lit, base, body)
                                 };
@@ -1105,7 +1121,7 @@ impl Denotation {
                                     int,
                                     inner_canon,
                                     with_lit.0,
-                                    expr_inner,
+                                    expression_inner,
                                     with_lit.1,
                                     e_lit,
                                 )
@@ -1119,24 +1135,31 @@ impl Denotation {
                             let wrap_canon = self
                                 .arena
                                 .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
-                            let eq_wrap_expr = {
+                            let eq_wrap_expression = {
                                 let shifted_c = shift(&mut self.arena, wrap_canon, 0, 2);
                                 let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
                                 let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
                                 let v1 = self.var(1);
-                                let rhs = self
+                                let right_operand = self
                                     .arena
                                     .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
-                                let body = self.id(int, shifted_c, rhs);
+                                let body = self.id(int, shifted_c, right_operand);
                                 let base = self.refl(int, wrap_canon);
-                                self.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                                self.id_elim(
+                                    int,
+                                    inner_canon,
+                                    expression_inner,
+                                    eq_inner,
+                                    base,
+                                    body,
+                                )
                             };
                             let full_eq = self.transitivity(
                                 int,
                                 wrap_canon,
                                 expr_t,
                                 cur_t,
-                                eq_wrap_expr,
+                                eq_wrap_expression,
                                 expr_eq_cur,
                             );
                             found = Some((

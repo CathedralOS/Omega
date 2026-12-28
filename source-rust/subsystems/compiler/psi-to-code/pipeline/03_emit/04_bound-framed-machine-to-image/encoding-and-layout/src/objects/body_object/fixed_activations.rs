@@ -170,8 +170,8 @@ pub fn resolved_text<'a>(
             "fixed call field roster differs from its physical calls",
         ));
     }
-    let arch = source.text().target.architecture;
-    let align_slack = usize::from(arch == target::Architecture::Aarch64) * 3;
+    let architecture = source.text().target.architecture;
+    let align_slack = usize::from(architecture == target::Architecture::Aarch64) * 3;
     let extra_capacity = routines.iter().try_fold(0usize, |accumulator, routine| {
         let mut total = accumulator
             .checked_add(routine.bytes().len())?
@@ -211,7 +211,7 @@ pub fn resolved_text<'a>(
                 "fixed activation routine differs from its reached calling plan",
             ));
         }
-        if arch == target::Architecture::Aarch64 {
+        if architecture == target::Architecture::Aarch64 {
             // Keep AArch64 routine entries 4-byte aligned.
             while !resolved.len().is_multiple_of(4) {
                 resolved.push(0);
@@ -230,7 +230,7 @@ pub fn resolved_text<'a>(
                 ))?;
                 // The local field must be inside this routine, even when previous routines exist.
                 let end = offset.checked_add(4).ok_or(Error::Overflow)?;
-                if (arch == target::Architecture::X86_64 && offset == 0)
+                if (architecture == target::Architecture::X86_64 && offset == 0)
                     || end > routine.bytes().len()
                 {
                     return Err(Error::Mismatch(
@@ -238,7 +238,7 @@ pub fn resolved_text<'a>(
                     ));
                 }
                 resolve_call(
-                    arch,
+                    architecture,
                     &mut resolved,
                     start.checked_add(offset).ok_or(Error::Overflow)?,
                     host(target.section_offset)?,
@@ -299,7 +299,7 @@ pub fn resolved_text<'a>(
                 let callee_target = source.text().function(stub.callee).ok_or(Error::Mismatch(
                     "split switch callee was not placed in this program",
                 ))?;
-                if arch == target::Architecture::Aarch64 {
+                if architecture == target::Architecture::Aarch64 {
                     while !resolved.len().is_multiple_of(4) {
                         resolved.push(0);
                     }
@@ -308,7 +308,7 @@ pub fn resolved_text<'a>(
                 resolved.extend_from_slice(&stub.bytes);
                 let callee_offset = host(callee_target.section_offset)?;
                 resolve_branch(
-                    arch,
+                    architecture,
                     &mut resolved,
                     stub_start
                         .checked_add(stub.direct_jump)
@@ -316,7 +316,7 @@ pub fn resolved_text<'a>(
                     callee_offset,
                 )?;
                 resolve_call(
-                    arch,
+                    architecture,
                     &mut resolved,
                     stub_start
                         .checked_add(stub.switched_call)
@@ -342,7 +342,7 @@ pub fn resolved_text<'a>(
             };
             let stub_start = switch_stubs[position].1;
             let offset = host(internal_call.field_section_offset)?;
-            retarget_call(arch, &mut resolved, offset, stub_start)?;
+            retarget_call(architecture, &mut resolved, offset, stub_start)?;
         }
     }
     let fixed_call_lookup = FixedCallLookup::build(calls, &fixed_call_indices, fields.len());
@@ -359,7 +359,7 @@ pub fn resolved_text<'a>(
                 "fixed activation field lacks one issued routine",
             ));
         };
-        let valid_field_layout = match arch {
+        let valid_field_layout = match architecture {
             target::Architecture::X86_64 => {
                 field.field_section_offset.checked_add(4)
                     == Some(field.next_instruction_section_offset)
@@ -384,7 +384,7 @@ pub fn resolved_text<'a>(
                 "fixed activation field is not a direct local call",
             ));
         }
-        resolve_call(arch, &mut resolved, offset, target)?;
+        resolve_call(architecture, &mut resolved, offset, target)?;
     }
     Ok(Cow::Owned(resolved))
 }
@@ -427,12 +427,12 @@ fn write_aarch64_branch26(
 // intentionally rewrites an already-resolved internal call to a split-switch stub.
 /// All offsets are section-relative. Only the selected four-byte operand may change.
 fn resolve_call(
-    arch: target::Architecture,
+    architecture: target::Architecture,
     text: &mut [u8],
     field: usize,
     target: usize,
 ) -> Result<(), Error> {
-    match arch {
+    match architecture {
         target::Architecture::X86_64 => {
             let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
             let end = field.checked_add(4).ok_or(Error::Overflow)?;
@@ -465,12 +465,12 @@ fn resolve_call(
 }
 
 fn resolve_branch(
-    arch: target::Architecture,
+    architecture: target::Architecture,
     text: &mut [u8],
     field: usize,
     target: usize,
 ) -> Result<(), Error> {
-    match arch {
+    match architecture {
         target::Architecture::X86_64 => {
             let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
             let end = field.checked_add(4).ok_or(Error::Overflow)?;
@@ -503,12 +503,12 @@ fn resolve_branch(
 }
 
 fn retarget_call(
-    arch: target::Architecture,
+    architecture: target::Architecture,
     text: &mut [u8],
     field: usize,
     target: usize,
 ) -> Result<(), Error> {
-    match arch {
+    match architecture {
         target::Architecture::X86_64 => {
             let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
             let end = field.checked_add(4).ok_or(Error::Overflow)?;

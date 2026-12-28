@@ -27,11 +27,11 @@ public machine prove(
     locals: @|homes|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     body: @|scalar|::ScalarBodyResult,
@@ -46,7 +46,7 @@ public machine prove(
     let outcome: Span = match {
         cursor_position.offset < 4 || cursor_position.offset > bytes.length || locals.result_place == 0 -> bad,
         source == 0 || source > locals.slots.length || count == 0 || count > fields.length -> bad,
-        !bind(locals, table, block_rows, block_params, record_rows, rt_rows, rr_rows, params, prior, arguments, body, @mutable fields[..count], block, source, 0) ->
+        !bind(locals, table, block_rows, block_parameters, record_rows, rt_rows, rr_rows, parameters, prior, arguments, body, @mutable fields[..count], block, source, 0) ->
             bad,
         _ -> {
             let start: u64 = cursor_position.offset -| 4;
@@ -80,11 +80,11 @@ machine bind(
     locals: @|homes|::Locals,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     body: @|scalar|::ScalarBodyResult,
@@ -103,21 +103,31 @@ machine bind(
         home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_keys.length -> false,
         body.layout.field_keys[slot].depth == 0 -> false,
         _ -> {
-            let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
+            let scalar_type: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
             let term: |conditions|::Term = |sources|::source(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, prior, source, index, block);
-            let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, block_rows, block_params, body, arguments, params, prior);
+            let value: |ranges|::ScalarInterval = |scalar|::term_range(
+                term,
+                scalar_type,
+                table,
+                block_rows,
+                block_parameters,
+                body,
+                arguments,
+                parameters,
+                prior
+            );
             fields[index] = |predicates|::Field { key: body.layout.field_keys[slot], value: value, .. };
-            match value.valid && |scalar|::same_type(ty, value.ty) {
+            match value.valid && |scalar|::same_type(scalar_type, value.ty) {
                 true ->
                     bind(
                         locals,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
-                        params,
+                        parameters,
                         prior,
                         arguments,
                         body,

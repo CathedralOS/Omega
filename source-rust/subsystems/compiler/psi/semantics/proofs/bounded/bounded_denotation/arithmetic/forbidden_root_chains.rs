@@ -33,7 +33,7 @@ impl Denotation {
     pub(super) fn chain_congruence(
         &mut self,
         int: TermHandle,
-        op: BinaryOp,
+        operation: BinaryOp,
         fixed: TermHandle,
         fixed_left: bool,
         from: TermHandle,
@@ -43,9 +43,9 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let bound_variable = self.var(1);
         let rewritten_term = if fixed_left {
-            self.binary_terms(op, fixed, bound_variable)?
+            self.binary_terms(operation, fixed, bound_variable)?
         } else {
-            self.binary_terms(op, bound_variable, fixed)?
+            self.binary_terms(operation, bound_variable, fixed)?
         };
         let (body, base) = (
             self.id(int, source_term, rewritten_term),
@@ -231,7 +231,7 @@ impl Denotation {
         for step in steps {
             let fl = self.symmetry(int, current_term, step.expression, step.definition);
             let mut bd = self.transitivity(int, step.expression, current_term, vt, fl, eq);
-            let mut expr = step.expression;
+            let mut expression = step.expression;
             if let Some(lit) = step.literal {
                 let rw = self.binary_terms(step.op, step.next, step.literal_term)?;
                 let cg = self.chain_congruence(
@@ -246,7 +246,7 @@ impl Denotation {
                 )?;
                 let cg = self.symmetry(int, step.expression, rw, cg);
                 bd = self.transitivity(int, rw, step.expression, vt, cg, bd);
-                expr = rw;
+                expression = rw;
             }
             match step.op {
                 BinaryOp::Add | BinaryOp::Sub => {
@@ -291,10 +291,10 @@ impl Denotation {
                     };
                     let (qt, le_pv) = (
                         self.integer_numeral(quotient_value)?,
-                        self.le_of_eq(expr, vt, bd)?,
+                        self.le_of_eq(expression, vt, bd)?,
                     );
-                    let fl = self.symmetry(int, expr, vt, bd);
-                    let le_vp = self.le_of_eq(vt, expr, fl)?;
+                    let fl = self.symmetry(int, expression, vt, bd);
+                    let le_vp = self.le_of_eq(vt, expression, fl)?;
                     let literal_is_positive = step.literal_value > 0;
                     let Some(literal_sign_evidence) = (if literal_is_positive {
                         self.integer_le_numeral(
@@ -454,7 +454,7 @@ impl Denotation {
                 step.definition,
                 cg,
             );
-            let mut expr = esib;
+            let mut expression = esib;
             if let Some(lit) = step.literal {
                 let cg = self.chain_congruence(
                     int,
@@ -468,7 +468,7 @@ impl Denotation {
                 )?;
                 let elit = self.binary_terms(step.op, vt, step.literal_term)?;
                 bd = self.transitivity(int, step.current, esib, elit, bd, cg);
-                expr = elit;
+                expression = elit;
             }
             let Some(ev) = step.op.eval_i128(current_value, step.literal_value) else {
                 return Ok(None);
@@ -486,7 +486,7 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            eq = self.transitivity(int, step.current, expr, evt, bd, es);
+            eq = self.transitivity(int, step.current, expression, evt, bd, es);
             inner = step.current;
             current_value = ev;
             vt = evt;
@@ -538,7 +538,7 @@ impl Denotation {
 
     pub(super) fn correlated_forbidden_roots_evidence(
         &mut self,
-        w: &IntegerCorrelatedForbiddenRootWitness,
+        integer_correlated_forbidden_root_witness: &IntegerCorrelatedForbiddenRootWitness,
         chk: &CheckedIntegerCorrelatedForbiddenRoots,
         ax_ev: &[(Proposition, TermHandle)],
         bd_ev: &[(Proposition, TermHandle)],
@@ -559,17 +559,20 @@ impl Denotation {
         let [lo_b, hi_b] = bd_ev else {
             return Ok(None);
         };
-        let expected_ax_len: usize = [&w.dividend, &w.divisor]
-            .into_iter()
-            .map(|branch| {
-                branch.steps.len()
-                    + branch
-                        .steps
-                        .iter()
-                        .filter(|step| step.literal_axiom.is_some())
-                        .count()
-            })
-            .sum();
+        let expected_ax_len: usize = [
+            &integer_correlated_forbidden_root_witness.dividend,
+            &integer_correlated_forbidden_root_witness.divisor,
+        ]
+        .into_iter()
+        .map(|branch| {
+            branch.steps.len()
+                + branch
+                    .steps
+                    .iter()
+                    .filter(|step| step.literal_axiom.is_some())
+                    .count()
+        })
+        .sum();
         if ax_ev.len() != expected_ax_len {
             return Ok(None);
         }
@@ -582,8 +585,18 @@ impl Denotation {
         );
         let mut cursor = 0;
         let (Some(mut d_steps), Some(mut r_steps)) = (
-            self.chain_steps(&w.dividend, ity, ax_ev, &mut cursor)?,
-            self.chain_steps(&w.divisor, ity, ax_ev, &mut cursor)?,
+            self.chain_steps(
+                &integer_correlated_forbidden_root_witness.dividend,
+                ity,
+                ax_ev,
+                &mut cursor,
+            )?,
+            self.chain_steps(
+                &integer_correlated_forbidden_root_witness.divisor,
+                ity,
+                ax_ev,
+                &mut cursor,
+            )?,
         ) else {
             return Ok(None);
         };
@@ -738,7 +751,7 @@ impl Denotation {
                         self.ord_subst(false, false, evt, divd_t, mp1_t, fl, ord)?
                     } else {
                         let below = ev < min;
-                        let (ep, mem) = self.carrier_bound(chk.dividend(), below, &ity)?;
+                        let (ep, memory) = self.carrier_bound(chk.dividend(), below, &ity)?;
                         let ept = self.fixed_scalar_term(&ep)?;
                         let empty_proof = self.endpoint_contradiction(
                             below,
@@ -747,7 +760,7 @@ impl Denotation {
                             evt,
                             if below { min } else { max },
                             ept,
-                            mem,
+                            memory,
                             eeq,
                         )?;
                         self.empty_elim(cb, empty_proof)

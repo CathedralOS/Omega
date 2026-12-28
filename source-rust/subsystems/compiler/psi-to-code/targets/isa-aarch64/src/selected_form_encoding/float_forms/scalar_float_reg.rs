@@ -132,21 +132,45 @@ fn encode(
             let &[lhs_v, rhs_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_float64(physical, lhs_v)?;
-            let rhs = resolve_float64(physical, rhs_v)?;
+            let left_operand = resolve_float64(physical, lhs_v)?;
+            let right_operand = resolve_float64(physical, rhs_v)?;
             let destination = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
             let mut words = enc::WordBuf::<2>::new();
             match form.operation {
-                Op::Multiply => words.push(f_two(double, 0b0000, destination, lhs, rhs)),
-                Op::Divide => words.push(f_two(double, 0b0001, destination, lhs, rhs)),
-                Op::Add => words.push(f_two(double, 0b0010, destination, lhs, rhs)),
-                Op::Subtract => words.push(f_two(double, 0b0011, destination, lhs, rhs)),
+                Op::Multiply => words.push(f_two(
+                    double,
+                    0b0000,
+                    destination,
+                    left_operand,
+                    right_operand,
+                )),
+                Op::Divide => words.push(f_two(
+                    double,
+                    0b0001,
+                    destination,
+                    left_operand,
+                    right_operand,
+                )),
+                Op::Add => words.push(f_two(
+                    double,
+                    0b0010,
+                    destination,
+                    left_operand,
+                    right_operand,
+                )),
+                Op::Subtract => words.push(f_two(
+                    double,
+                    0b0011,
+                    destination,
+                    left_operand,
+                    right_operand,
+                )),
                 Op::Minimum | Op::Maximum => {
                     let (first, second) = if form.operation == Op::Minimum {
-                        (rhs, lhs)
+                        (right_operand, left_operand)
                     } else {
-                        (lhs, rhs)
+                        (left_operand, right_operand)
                     };
                     // `fcmp a, b` sets NZCV without touching `dst`, so `fcsel`
                     // handles `dst == lhs` and `dst == rhs` without early_clobber.
@@ -155,7 +179,7 @@ fn encode(
                     // right-operand tie-breaking.
                     words.extend_slice(&[
                         fcmp(double, first, second),
-                        fcsel(double, destination, lhs, rhs, 0xc),
+                        fcsel(double, destination, left_operand, right_operand, 0xc),
                     ]);
                 }
                 Op::DirectedBinary { .. }
@@ -258,8 +282,8 @@ fn encode(
             let &[lhs_v, rhs_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_float64(physical, lhs_v)?;
-            let rhs = resolve_float64(physical, rhs_v)?;
+            let left_operand = resolve_float64(physical, lhs_v)?;
+            let right_operand = resolve_float64(physical, rhs_v)?;
             let destination = resolve_gpr64(physical, dst_v)?;
             let Op::Compare(cmp) = form.operation else {
                 return Err(Error::EncodedFormMismatch);
@@ -276,7 +300,10 @@ fn encode(
                 Rel::GreaterOrEqual => 0xa,
             };
             let double = !form.is_binary32();
-            let words = [fcmp(double, lhs, rhs), cset(destination, cond)];
+            let words = [
+                fcmp(double, left_operand, right_operand),
+                cset(destination, cond),
+            ];
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
             encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_clobbers = named_units("nzcv");
@@ -302,10 +329,10 @@ fn encode(
             let &[lhs_v, rhs_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_float64(physical, lhs_v)?;
-            let rhs = resolve_float64(physical, rhs_v)?;
+            let left_operand = resolve_float64(physical, lhs_v)?;
+            let right_operand = resolve_float64(physical, rhs_v)?;
             let double = matches!(format, semantic_vocabulary::IeeeFloatFormat::Binary64);
-            let word = fcmp(double, lhs, rhs);
+            let word = fcmp(double, left_operand, right_operand);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![]);
             encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_defs = named_units("nzcv");

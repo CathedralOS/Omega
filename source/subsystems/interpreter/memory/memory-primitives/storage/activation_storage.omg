@@ -296,12 +296,12 @@ public machine contains_sorted_place(
         let outcome: bool8 = match {
             start == end -> false,
             _ -> {
-                let mid: u64 = start + (end - start) / 2;
+                let midpoint: u64 = start + (end - start) / 2;
                 match {
-                    mid < start || mid >= end -> false,
-                    places[mid] == target -> true,
-                    places[mid] < target -> search(places, target, mid + 1, end),
-                    _ -> search(places, target, start, mid)
+                    midpoint < start || midpoint >= end -> false,
+                    places[midpoint] == target -> true,
+                    places[midpoint] < target -> search(places, target, midpoint + 1, end),
+                    _ -> search(places, target, start, midpoint)
                 }
             }
         };

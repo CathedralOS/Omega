@@ -9,8 +9,8 @@ use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
-use {stage01_types_and_cast_entries}/references.omg as refs;
-use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
+use {stage01_types_and_cast_entries}/references.omg;
+use {stage01_types_and_cast_entries}/arguments/arguments.omg;
 use clauses/facts.omg;
 use {syntax_trees_text}/types/types.omg as tref_mod;
 
@@ -40,7 +40,7 @@ public data Issue [copy] {
 public data Result [copy] {
     case Parsed(kind: |syntax|::ClauseKind, rest: |input|::ParserCursor);
     case Invalid(issue: Issue, site: |input|::ParserCursor);
-    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
+    case Type(error: |references|::TypeError, site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -101,10 +101,10 @@ public machine publish_slice(
     let invokes: u64 = state.invoke_count;
     let capacity: u64 = handles.length;
     let first: u64 = table.type_references.argument_count;
-    let dst_cap: u64 = table.type_references.arguments.length;
+    let destination_capacity: u64 = table.type_references.arguments.length;
     let outcome: bool8 = match {
-        first > dst_cap || reaches > dst_cap || invokes > dst_cap || reaches > capacity || invokes > capacity -> false,
-        first + reaches + invokes > dst_cap || reaches > capacity - invokes -> false,
+        first > destination_capacity || reaches > destination_capacity || invokes > destination_capacity || reaches > capacity || invokes > capacity -> false,
+        first + reaches + invokes > destination_capacity || reaches > capacity - invokes -> false,
         reaches > 0 && handles[reaches - 1].arena_index == 0 -> false,
         _ -> {
             let invoke_start: u64 = first + reaches;
@@ -119,8 +119,8 @@ public machine publish_slice(
                         0
                     );
                     table.type_references.argument_count = end;
-                    item.service_reaches = |args|::span(first, reaches, generation);
-                    item.invokes = |args|::span(invoke_start, invokes, generation);
+                    item.service_reaches = |arguments|::span(first, reaches, generation);
+                    item.invokes = |arguments|::span(invoke_start, invokes, generation);
                     item.service_reach_is_explicit = state.explicit;
                     item.service_reach_is_installation_bound = state.bound;
                     state.reaches_count = 0;
@@ -156,7 +156,7 @@ public machine parse_slice(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     handles: @mutable [|spans|::PageHandle],
     state: @mutable ServiceState,
     clause: Clause
@@ -204,7 +204,7 @@ machine members_slice(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     handles: @mutable [|spans|::PageHandle],
     state: @mutable ServiceState,
     clause: Clause,
@@ -225,10 +225,10 @@ machine members_slice(
                 site: |input|::cursor_advance(stream, cursor)
             },
         _ -> {
-            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
-                |refs|::TypeResult::Incomplete -> Result::Incomplete,
-                |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
-                |refs|::TypeResult::Parsed { handle, rest } -> {
+            match |references|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |references|::TypePosition::Effect, table, stack) {
+                |references|::TypeResult::Incomplete -> Result::Incomplete,
+                |references|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
+                |references|::TypeResult::Parsed { handle, rest } -> {
                     match {
                         rest.pos <= cursor.pos || !push_effect_slice(handles, state, clause, handle) -> Result::Incomplete,
                         clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },

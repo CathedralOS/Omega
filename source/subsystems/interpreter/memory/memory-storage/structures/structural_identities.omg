@@ -50,14 +50,14 @@ machine copy_root_identities(
 
 machine sorted_contains_inner(
     reserved: @[u64],
-    hi: u64,
-    lo: u64,
+    high: u64,
+    low: u64,
     span: u64,
     target: u64
 ) -> bool8
-    requires hi <= reserved.length
-    requires lo <= hi
-    requires span <= hi - lo
+    requires high <= reserved.length
+    requires low <= high
+    requires span <= high - low
     terminates by span
 {
     let outcome: bool8 = match span == 0u64 {
@@ -65,17 +65,17 @@ machine sorted_contains_inner(
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < hi - lo {
+            match half <= span_minus_one && half < high - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u64 = reserved[mid];
+                    let midpoint: u64 = low + half;
+                    let value: u64 = reserved[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> sorted_contains_inner(reserved, hi, mid + 1u64, span_minus_one - half, target),
-                                false -> sorted_contains_inner(reserved, hi, lo, half, target)
+                                true -> sorted_contains_inner(reserved, high, midpoint + 1u64, span_minus_one - half, target),
+                                false -> sorted_contains_inner(reserved, high, low, half, target)
                             }
                     }
                 }
@@ -136,15 +136,15 @@ public machine allocate_staged_loop(
         true -> AllocIdentityResult { ok: false, identity: 0u64, has_next: false, next: 0u64 },
         false -> {
             let next_has: bool8 = cursor < 18446744073709551615u64;
-            let next_val: u64 = checked_inc_val(cursor);
+            let next_value: u64 = checked_inc_val(cursor);
             match (!sorted_contains_loop(reserved, 0u64, reserved_len, cursor)) {
                 true -> AllocIdentityResult {
                         ok: true,
                         identity: cursor,
                         has_next: next_has,
-                        next: next_val
+                        next: next_value
                     },
-                false -> allocate_staged_loop(reserved, reserved_len, next_has, next_val, fuel - 1u64)
+                false -> allocate_staged_loop(reserved, reserved_len, next_has, next_value, fuel - 1u64)
             }
         }
     };

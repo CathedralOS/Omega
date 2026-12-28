@@ -115,18 +115,18 @@ fn render_expression(parsed: &SyntaxTrees, handle: ExpressionHandle, with_offset
             parts.join("::")
         }
         ExpressionNode::Unary(unary) => {
-            let op = match unary.operator {
+            let operator = match unary.operator {
                 UnaryOperator::LogicalNot => "!",
                 UnaryOperator::BitwiseNot => "~",
                 UnaryOperator::Dereference => "*",
             };
             format!(
-                "({op} {})",
+                "({operator} {})",
                 render_expression(parsed, unary.operand, with_offsets)
             )
         }
         ExpressionNode::Binary(binary) => {
-            let op = match (binary.operator, binary.policy) {
+            let operator = match (binary.operator, binary.policy) {
                 (BinaryOperator::Add, ArithmeticDomain::Exact) => "+",
                 (BinaryOperator::Add, ArithmeticDomain::Wrapping) => "+%",
                 (BinaryOperator::Add, ArithmeticDomain::Trapping) => "+!",
@@ -135,7 +135,7 @@ fn render_expression(parsed: &SyntaxTrees, handle: ExpressionHandle, with_offset
                 other => panic!("unexpected operator in test: {other:?}"),
             };
             format!(
-                "({} {op} {})",
+                "({} {operator} {})",
                 render_expression(parsed, binary.left, with_offsets),
                 render_expression(parsed, binary.right, with_offsets)
             )

@@ -1,14 +1,14 @@
 // Unit tests for interpreter byte sequences: storage budgets, direct copy &
 // concat, view subslice/CoW, and contiguous/cell byte reads.
 
-use access/storage.omg as st;
-use byte_sequences.omg as bs;
-use access/read.omg as rd;
-use fields/field_store.omg as fs;
-use access/write.omg as wr;
-use fields/field_index_store.omg as fis;
-use predicates/equality.omg as eq;
-use predicates/predicate.omg as pred;
+use access/storage.omg;
+use byte_sequences.omg;
+use access/read.omg;
+use fields/field_store.omg;
+use access/write.omg;
+use fields/field_index_store.omg;
+use predicates/equality.omg;
+use predicates/predicate.omg;
 
 public trait InterpreterByteSequencesTests {
     machine run()
@@ -18,7 +18,8 @@ public trait InterpreterByteSequencesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -29,55 +30,65 @@ machine assert_true(
 
 public machine test_storage_budget_replace_and_concat()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `staged_growth_shares_the_budget_and_refuses_without_replacing_contents`.
-    let init: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
+    let init: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
     let abc: [u8; 3] = [97u8, 98u8, 99u8];
     mutable buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let c1: |st|::StorageCopyResult = |bs|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable buffer[..]);
-    assert_true(c1.status == |st|::BS_OK && c1.new_len == 3u64 && c1.ledger.live_bytes == 3u64);
-    mutable tiny_dst: [u8; 2];
-    assert_true(|bs|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable tiny_dst[..]).status == |st|::BS_ERR_CAPACITY);
+    let c1: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable buffer[..]);
+    assert_true(c1.status == |storage|::BS_OK && c1.new_len == 3u64 && c1.ledger.live_bytes == 3u64);
+    mutable tiny_destination: [u8; 2];
+    assert_true(|byte_sequences|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable tiny_destination[..]).status == |storage|::BS_ERR_CAPACITY);
 
     // Sibling reserves 4 bytes -> live=7, limit=8.
-    let sib: |st|::BudgetOpResult = |st|::budget_grow(c1.ledger, 4u64);
-    assert_true(sib.status == |st|::BS_OK && sib.ledger.live_bytes == 7u64);
+    let sib: |storage|::BudgetOpResult = |storage|::budget_grow(c1.ledger, 4u64);
+    assert_true(sib.status == |storage|::BS_OK && sib.ledger.live_bytes == 7u64);
 
     // Replace with 5 bytes fails without altering contents or live budget.
     let five: [u8; 5] = [49u8, 50u8, 51u8, 52u8, 53u8];
-    let r_fail: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buffer[..]);
-    assert_true(r_fail.status == |st|::BS_ERR_BUDGET_EXCEEDED && r_fail.new_len == 3u64 && r_fail.ledger.live_bytes == 7u64);
+    let r_fail: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buffer[..]);
+    assert_true(r_fail.status == |storage|::BS_ERR_BUDGET_EXCEEDED && r_fail.new_len == 3u64 && r_fail.ledger.live_bytes == 7u64);
     assert_true(buffer[0u64] == 97u8 && buffer[1u64] == 98u8 && buffer[2u64] == 99u8);
 
     // Drop sibling -> live=3; now replace with 5 bytes succeeds (live=5).
-    let after_drop: |st|::BudgetOpResult = |st|::budget_shrink(r_fail.ledger, 4u64);
-    assert_true(after_drop.status == |st|::BS_OK && after_drop.ledger.live_bytes == 3u64);
-    let r_ok: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buffer[..]);
-    assert_true(r_ok.status == |st|::BS_OK && r_ok.new_len == 5u64 && r_ok.ledger.live_bytes == 5u64);
+    let after_drop: |storage|::BudgetOpResult = |storage|::budget_shrink(r_fail.ledger, 4u64);
+    assert_true(after_drop.status == |storage|::BS_OK && after_drop.ledger.live_bytes == 3u64);
+    let r_ok: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buffer[..]);
+    assert_true(r_ok.status == |storage|::BS_OK && r_ok.new_len == 5u64 && r_ok.ledger.live_bytes == 5u64);
     assert_true(buffer[0u64] == 49u8 && buffer[4u64] == 53u8);
 
     // Shrink to 1 byte releases 4 bytes of budget (live=1).
     let one: [u8; 1] = [120u8];
-    let r_shrink: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buffer[..]);
-    assert_true(r_shrink.status == |st|::BS_OK && r_shrink.new_len == 1u64 && r_shrink.ledger.live_bytes == 1u64);
+    let r_shrink: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buffer[..]);
+    assert_true(r_shrink.status == |storage|::BS_OK && r_shrink.new_len == 1u64 && r_shrink.ledger.live_bytes == 1u64);
 
     // Direct concatenation without pre-zeroing.
     let left: [u8; 2] = [10u8, 20u8];
     let right: [u8; 3] = [30u8, 40u8, 50u8];
     mutable cat: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let cat_res: |st|::StorageCopyResult = |bs|::bs_storage_concat_into(r_shrink.ledger, 6u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]);
-    assert_true(cat_res.status == |st|::BS_OK && cat_res.new_len == 5u64 && cat_res.ledger.live_bytes == 6u64);
+    let cat_res: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_concat_into(
+        r_shrink.ledger,
+        6u64,
+        @left[..],
+        2u64,
+        @right[..],
+        3u64,
+        @mutable cat[..]
+    );
+    assert_true(cat_res.status == |storage|::BS_OK && cat_res.new_len == 5u64 && cat_res.ledger.live_bytes == 6u64);
     assert_true(cat[0u64] == 10u8 && cat[1u64] == 20u8 && cat[2u64] == 30u8 && cat[4u64] == 50u8);
-    assert_true(|bs|::bs_storage_concat_into(r_shrink.ledger, 4u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]).status == |st|::BS_ERR_CAPACITY);
+    assert_true(|byte_sequences|::bs_storage_concat_into(r_shrink.ledger, 4u64, @left[..], 2u64, @right[..], 3u64, @mutable cat[..]).status == |storage|::BS_ERR_CAPACITY);
 }
 
 public machine test_view_subslice_cow_and_coordinates()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `copy_on_write_reserves_the_overlapping_window_before_mutation`.
     mutable backing: [u8; 4] = [97u8, 98u8, 99u8, 100u8];
-    mutable cow_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let orig: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+    mutable cow_buffer: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let orig: |byte_sequences|::ByteSequenceViewMeta = |byte_sequences|::ByteSequenceViewMeta {
         backing_id: 1u64,
         has_namespace: true,
         exposure_namespace: 11u64,
@@ -92,78 +103,116 @@ public machine test_view_subslice_cow_and_coordinates()
         array_offset: 0u64,
         array_len: 0u64
     };
-    let sub: |bs|::SubsliceResult = |bs|::view_subslice(orig, 1u64, 3u64);
-    assert_true(sub.status == |st|::BS_OK && |bs|::view_len(sub.view) == 2u64 && !sub.view.has_descriptor_home);
+    let sub: |byte_sequences|::SubsliceResult = |byte_sequences|::view_subslice(orig, 1u64, 3u64);
+    assert_true(sub.status == |storage|::BS_OK && |byte_sequences|::view_len(sub.view) == 2u64 && !sub.view.has_descriptor_home);
 
-    let coord: |bs|::AddressCoordinateResult = |bs|::view_storage_address_coordinate(sub.view, 1u64);
+    let coord: |byte_sequences|::AddressCoordinateResult = |byte_sequences|::view_storage_address_coordinate(sub.view, 1u64);
     assert_true(coord.valid && coord.namespace_id == 11u64 && coord.byte_index == 2u64);
 
     // Limit=5, live=4: CoW of 2-byte window fails without mutating backing.
-    let tight: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 5u64 };
-    let fail_cow: |bs|::ReplaceByteResult = |bs|::view_replace_byte(tight, sub.view, @mutable backing[..], @mutable cow_buf[..], 2u64, 0u64, 88u8);
-    assert_true(fail_cow.status == |st|::BS_ERR_BUDGET_EXCEEDED && backing[1u64] == 98u8 && fail_cow.ledger.live_bytes == 4u64);
+    let tight: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 5u64 };
+    let fail_cow: |byte_sequences|::ReplaceByteResult = |byte_sequences|::view_replace_byte(
+        tight,
+        sub.view,
+        @mutable backing[..],
+        @mutable cow_buffer[..],
+        2u64,
+        0u64,
+        88u8
+    );
+    assert_true(fail_cow.status == |storage|::BS_ERR_BUDGET_EXCEEDED && backing[1u64] == 98u8 && fail_cow.ledger.live_bytes == 4u64);
 
     // Limit=6, live=4: CoW succeeds (live=6), then unique in-place mutation allocates 0 (live stays 6).
-    let room: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 6u64 };
-    let ok_cow: |bs|::ReplaceByteResult = |bs|::view_replace_byte(room, sub.view, @mutable backing[..], @mutable cow_buf[..], 2u64, 0u64, 88u8);
-    assert_true(ok_cow.status == |st|::BS_OK && ok_cow.copied_on_write && ok_cow.ledger.live_bytes == 6u64);
-    assert_true(backing[1u64] == 98u8 && cow_buf[0u64] == 88u8 && cow_buf[1u64] == 99u8);
+    let room: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 6u64 };
+    let ok_cow: |byte_sequences|::ReplaceByteResult = |byte_sequences|::view_replace_byte(
+        room,
+        sub.view,
+        @mutable backing[..],
+        @mutable cow_buffer[..],
+        2u64,
+        0u64,
+        88u8
+    );
+    assert_true(ok_cow.status == |storage|::BS_OK && ok_cow.copied_on_write && ok_cow.ledger.live_bytes == 6u64);
+    assert_true(backing[1u64] == 98u8 && cow_buffer[0u64] == 88u8 && cow_buffer[1u64] == 99u8);
 
     mutable dummy: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let uniq: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ok_cow.ledger, ok_cow.view, @mutable cow_buf[..], @mutable dummy[..], 3u64, 1u64, 89u8);
-    assert_true(uniq.status == |st|::BS_OK && !uniq.copied_on_write && uniq.ledger.live_bytes == 6u64);
-    assert_true(cow_buf[0u64] == 88u8 && cow_buf[1u64] == 89u8);
+    let uniq: |byte_sequences|::ReplaceByteResult = |byte_sequences|::view_replace_byte(
+        ok_cow.ledger,
+        ok_cow.view,
+        @mutable cow_buffer[..],
+        @mutable dummy[..],
+        3u64,
+        1u64,
+        89u8
+    );
+    assert_true(uniq.status == |storage|::BS_OK && !uniq.copied_on_write && uniq.ledger.live_bytes == 6u64);
+    assert_true(cow_buffer[0u64] == 88u8 && cow_buffer[1u64] == 89u8);
 
     // Corrupt window (window_end > backing_len or window_start > window_end) and ref_count == 0 fail closed.
-    mutable oob_view: |bs|::ByteSequenceViewMeta = orig;
+    mutable oob_view: |byte_sequences|::ByteSequenceViewMeta = orig;
     oob_view.window_end = 5u64;
-    assert_true(|bs|::view_subslice(oob_view, 0u64, 1u64).status == |st|::BS_ERR_BOUNDS);
-    assert_true(!|bs|::view_storage_address_coordinate(oob_view, 0u64).valid);
-    assert_true(|bs|::view_replace_byte(room, oob_view, @mutable backing[..], @mutable cow_buf[..], 4u64, 0u64, 77u8).status == |st|::BS_ERR_BOUNDS);
+    assert_true(|byte_sequences|::view_subslice(oob_view, 0u64, 1u64).status == |storage|::BS_ERR_BOUNDS);
+    assert_true(!|byte_sequences|::view_storage_address_coordinate(oob_view, 0u64).valid);
+    assert_true(|byte_sequences|::view_replace_byte(room, oob_view, @mutable backing[..], @mutable cow_buffer[..], 4u64, 0u64, 77u8).status == |storage|::BS_ERR_BOUNDS);
 
-    mutable zero_ref: |bs|::ByteSequenceViewMeta = orig;
+    mutable zero_ref: |byte_sequences|::ByteSequenceViewMeta = orig;
     zero_ref.ref_count = 0u64;
-    assert_true(|bs|::view_replace_byte(room, zero_ref, @mutable backing[..], @mutable cow_buf[..], 4u64, 0u64, 77u8).status == |st|::BS_ERR_MALFORMED);
+    assert_true(|byte_sequences|::view_replace_byte(room, zero_ref, @mutable backing[..], @mutable cow_buffer[..], 4u64, 0u64, 77u8).status == |storage|::BS_ERR_MALFORMED);
 }
 
 public machine test_byte_read_contiguous_and_cells()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let backing: [u8; 4] = [4u8, 8u8, 15u8, 16u8];
-    let cells: [|rd|::ScalarByteCell; 4] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 4u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 15u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 16u64 }
+    let cells: [|read|::ScalarByteCell; 4] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 4u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 15u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 16u64 }
     ];
-    assert_true(|rd|::validate_cells_window(@cells[..], 1u64, 3u64));
-    assert_true(|rd|::contiguous_bytes_equal_loop(@backing[..], 1u64, @backing[..], 1u64, 2u64, 0u64));
-    assert_true(|rd|::contiguous_equals_cells_loop(@backing[..], 1u64, @cells[..], 1u64, 2u64, 0u64));
+    assert_true(|read|::validate_cells_window(@cells[..], 1u64, 3u64));
+    assert_true(|read|::contiguous_bytes_equal_loop(@backing[..], 1u64, @backing[..], 1u64, 2u64, 0u64));
+    assert_true(|read|::contiguous_equals_cells_loop(@backing[..], 1u64, @cells[..], 1u64, 2u64, 0u64));
 
-    mutable out: [u8; 2] = [0u8, 0u8];
-    assert_true(|rd|::copy_cells_to(@cells[..], 1u64, 2u64, @mutable out[..]) == |st|::BS_OK);
-    assert_true(out[0u64] == 8u8 && out[1u64] == 15u8);
+    mutable output: [u8; 2] = [0u8, 0u8];
+    assert_true(|read|::copy_cells_to(@cells[..], 1u64, 2u64, @mutable output[..]) == |storage|::BS_OK);
+    assert_true(output[0u64] == 8u8 && output[1u64] == 15u8);
 
     // Out-of-range scalar cell (>255) rejected on whole-window validation.
-    let bad_cells: [|rd|::ScalarByteCell; 2] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 256u64 }
+    let bad_cells: [|read|::ScalarByteCell; 2] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 8u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 256u64 }
     ];
-    assert_true(!|rd|::validate_cells_window(@bad_cells[..], 0u64, 2u64));
+    assert_true(!|read|::validate_cells_window(@bad_cells[..], 0u64, 2u64));
 
     // Component byte loan window validation.
-    assert_true(|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 10u64));
-    assert_true(!|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 11u64));
+    assert_true(|read|::validate_component_loan_window(16u64, 4u64, 2u64, 10u64));
+    assert_true(!|read|::validate_component_loan_window(16u64, 4u64, 2u64, 11u64));
 }
 
 public machine test_byte_field_capacity_store_and_access_policy()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
-    let r_owned: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_NONE, 32u64);
-    let r_shared: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BORROWED_VIEW, |fs|::ACCESS_SHARED, 0u64);
-    let r_wo_bad: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, |fs|::ACCESS_WRITE_ONLY, 16u64);
+    crashes? Trap
+{
+    let r_owned: |field_store|::ReadableFieldResult = |field_store|::readable_byte_field_capacity(
+        |field_store|::CARRIER_BOUNDED_OWNED,
+        |field_store|::ACCESS_NONE,
+        32u64
+    );
+    let r_shared: |field_store|::ReadableFieldResult = |field_store|::readable_byte_field_capacity(
+        |field_store|::CARRIER_BORROWED_VIEW,
+        |field_store|::ACCESS_SHARED,
+        0u64
+    );
+    let r_wo_bad: |field_store|::ReadableFieldResult = |field_store|::readable_byte_field_capacity(
+        |field_store|::CARRIER_BOUNDED_VIEW,
+        |field_store|::ACCESS_WRITE_ONLY,
+        16u64
+    );
 
-    let store_ok: |fs|::ByteFieldStoreInput = |fs|::ByteFieldStoreInput {
+    let store_ok: |field_store|::ByteFieldStoreInput = |field_store|::ByteFieldStoreInput {
         dest_place: 1u64,
         src_place: 2u64,
         source_is_claimed: false,
@@ -174,7 +223,7 @@ public machine test_byte_field_capacity_store_and_access_policy()
         source_shape_valid: true,
         matches_shared_home: true
     };
-    let store_self_bad: |fs|::ByteFieldStoreInput = |fs|::ByteFieldStoreInput {
+    let store_self_bad: |field_store|::ByteFieldStoreInput = |field_store|::ByteFieldStoreInput {
         dest_place: 1u64,
         src_place: 1u64,
         source_is_claimed: false,
@@ -186,125 +235,168 @@ public machine test_byte_field_capacity_store_and_access_policy()
         matches_shared_home: true
     };
 
-    assert_true(r_owned.ok && r_owned.has_capacity && r_owned.capacity == 32u64 && r_shared.ok && !r_shared.has_capacity && !r_wo_bad.ok && |fs|::byte_field_store_check(store_ok)
-        && !|fs|::byte_field_store_check(store_self_bad) && !|fs|::byte_field_access_policy(|fs|::ACCESS_WRITE_ONLY, true, false, false, true, true)
-        && |fs|::byte_field_access_policy(|fs|::ACCESS_WRITE_ONLY, true, false, false, true, false) && !|fs|::byte_field_access_policy(
-        |fs|::ACCESS_SHARED,
+    assert_true(r_owned.ok && r_owned.has_capacity && r_owned.capacity == 32u64 && r_shared.ok && !r_shared.has_capacity && !r_wo_bad.ok && |field_store|::byte_field_store_check(store_ok)
+        && !|field_store|::byte_field_store_check(store_self_bad) && !|field_store|::byte_field_access_policy(
+        |field_store|::ACCESS_WRITE_ONLY,
+        true,
+        false,
+        false,
+        true,
+        true
+    ) && |field_store|::byte_field_access_policy(|field_store|::ACCESS_WRITE_ONLY, true, false, false, true, false) && !|field_store|::byte_field_access_policy(
+        |field_store|::ACCESS_SHARED,
         true,
         true,
         true,
         false,
         false
-    ) && |fs|::byte_field_access_policy(|fs|::ACCESS_MUTABLE, true, true, true, false, false));
+    ) && |field_store|::byte_field_access_policy(|field_store|::ACCESS_MUTABLE, true, true, true, false, false));
 }
 
 public machine test_le_byte_write_and_mutable_storage_eligibility()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
-    let w8: u64 = |wr|::write_width_for_bits(true, false, 8u64);
-    let w32: u64 = |wr|::write_width_for_bits(true, false, 32u64);
-    let w16_bad: u64 = |wr|::write_width_for_bits(true, false, 16u64);
-    assert_true(|wr|::write_width_for_bits(true, false, 65544u64) == 0u64);
-    let addr_bad: u64 = |wr|::write_width_for_bits(true, true, 64u64);
+    crashes? Trap
+{
+    let w8: u64 = |write|::write_width_for_bits(true, false, 8u64);
+    let w32: u64 = |write|::write_width_for_bits(true, false, 32u64);
+    let w16_bad: u64 = |write|::write_width_for_bits(true, false, 16u64);
+    assert_true(|write|::write_width_for_bits(true, false, 65544u64) == 0u64);
+    let address_bad: u64 = |write|::write_width_for_bits(true, true, 64u64);
 
     // Write 0x04030201u32 at offset 2 into length-6 buffer -> bytes[2..6] = [1, 2, 3, 4].
-    mutable res_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let res_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable res_buf[..], 6u64, 6u64, 2u64, w32, 67305985u64);
-    mutable guard_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let oob_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 6u64, 3u64, w32, 67305985u64);
-    let len_mismatch_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 5u64, 0u64, w8, 42u64);
-    let invalid_width_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 6u64, 0u64, 2u64, 42u64);
-    assert_true(!invalid_width_ok && guard_buf[0u64] == 0u8);
-    mutable word_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let word_ok: bool8 = |wr|::encode_le_lanes_into(@mutable word_buf[..], 1u64, 2u64, 0xabcdu64);
-    assert_true(word_ok && word_buf[1u64] == 0xcdu8 && word_buf[2u64] == 0xabu8);
-    assert_true(!|wr|::encode_le_lanes_into(@mutable guard_buf[..], 7u64, 2u64, 0xabcdu64));
+    mutable res_buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let res_ok: bool8 = |write|::apply_le_byte_write_into(@mutable res_buffer[..], 6u64, 6u64, 2u64, w32, 67305985u64);
+    mutable guard_buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let oob_ok: bool8 = |write|::apply_le_byte_write_into(@mutable guard_buffer[..], 6u64, 6u64, 3u64, w32, 67305985u64);
+    let length_mismatch_ok: bool8 = |write|::apply_le_byte_write_into(@mutable guard_buffer[..], 6u64, 5u64, 0u64, w8, 42u64);
+    let invalid_width_ok: bool8 = |write|::apply_le_byte_write_into(@mutable guard_buffer[..], 6u64, 6u64, 0u64, 2u64, 42u64);
+    assert_true(!invalid_width_ok && guard_buffer[0u64] == 0u8);
+    mutable word_buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let word_ok: bool8 = |write|::encode_le_lanes_into(@mutable word_buffer[..], 1u64, 2u64, 0xabcdu64);
+    assert_true(word_ok && word_buffer[1u64] == 0xcdu8 && word_buffer[2u64] == 0xabu8);
+    assert_true(!|write|::encode_le_lanes_into(@mutable guard_buffer[..], 7u64, 2u64, 0xabcdu64));
 
-    assert_true(w8 == 1u64 && w32 == 4u64 && w16_bad == 0u64 && addr_bad == 0u64 && res_ok && res_buf[2u64] == 1u8 && res_buf[3u64] == 2u8 && res_buf[4u64] == 3u8
-        && res_buf[5u64] == 4u8 && !oob_ok && !len_mismatch_ok && |wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, false, true, false)
-        && !|wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, true, true, false) && |wr|::mutable_storage_eligible(
-        |wr|::STORAGE_AFFINE_RESULT,
+    assert_true(w8 == 1u64 && w32 == 4u64 && w16_bad == 0u64 && address_bad == 0u64 && res_ok && res_buffer[2u64] == 1u8 && res_buffer[3u64] == 2u8
+        && res_buffer[4u64] == 3u8 && res_buffer[5u64] == 4u8 && !oob_ok && !length_mismatch_ok && |write|::mutable_storage_eligible(
+        |write|::STORAGE_OWNED,
+        false,
+        false,
+        false,
+        true,
+        false
+    ) && !|write|::mutable_storage_eligible(|write|::STORAGE_OWNED, false, false, true, true, false) && |write|::mutable_storage_eligible(
+        |write|::STORAGE_AFFINE_RESULT,
         false,
         false,
         true,
         true,
         true
-    ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_AFFINE_RESULT, false, false, false, true, true));
+    ) && !|write|::mutable_storage_eligible(|write|::STORAGE_AFFINE_RESULT, false, false, false, true, true));
 }
 
 public machine test_field_index_store_equality_and_predicates()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Structural byte-sequence field length, indexed byte store, and indexed byte read.
-    mutable field_hdr: |fis|::StructuralByteFieldHeader = |fis|::structural_byte_field_header_new(1u64, 7u64, 3u64, true, 8u64, true);
+    mutable field_header: |field_index_store|::StructuralByteFieldHeader = |field_index_store|::structural_byte_field_header_new(
+        1u64,
+        7u64,
+        3u64,
+        true,
+        8u64,
+        true
+    );
     mutable field_bytes: [u8; 8] = [65u8, 66u8, 67u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
-    let len_ok: |fis|::FieldLengthOutcome = |fis|::execute_structural_byte_sequence_field_length_header(|fis|::RESULT_KIND_SCALAR_U64, @field_hdr);
-    assert_true(len_ok.status == |fis|::FIELD_INDEX_OK && len_ok.length == 3u64);
-    assert_true(|fis|::execute_structural_byte_sequence_field_length_header(|fis|::RESULT_KIND_UNIT, @field_hdr).status == |fis|::FIELD_INDEX_MALFORMED);
+    let length_ok: |field_index_store|::FieldLengthOutcome = |field_index_store|::execute_structural_byte_sequence_field_length_header(
+        |field_index_store|::RESULT_KIND_SCALAR_U64,
+        @field_header
+    );
+    assert_true(length_ok.status == |field_index_store|::FIELD_INDEX_OK && length_ok.length == 3u64);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_length_header(|field_index_store|::RESULT_KIND_UNIT, @field_header).status == |field_index_store|::FIELD_INDEX_MALFORMED);
 
-    let read_before: |fis|::FieldByteReadOutcome = |fis|::execute_structural_byte_sequence_field_read_slice(
-        |fis|::RESULT_KIND_SCALAR_U8,
-        @field_hdr,
+    let read_before: |field_index_store|::FieldByteReadOutcome = |field_index_store|::execute_structural_byte_sequence_field_read_slice(
+        |field_index_store|::RESULT_KIND_SCALAR_U8,
+        @field_header,
         @field_bytes[..],
         1u64,
         3u64
     );
-    assert_true(read_before.status == |fis|::FIELD_INDEX_OK && read_before.byte_value == 66u8);
-    assert_true(|fis|::execute_structural_byte_sequence_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @field_hdr, @field_bytes[..], 3u64, 3u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|fis|::execute_structural_byte_sequence_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @field_hdr, @field_bytes[..], 0u64, 4u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
+    assert_true(read_before.status == |field_index_store|::FIELD_INDEX_OK && read_before.byte_value == 66u8);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_read_slice(
+        |field_index_store|::RESULT_KIND_SCALAR_U8,
+        @field_header,
+        @field_bytes[..],
+        3u64,
+        3u64
+    ).status == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_read_slice(
+        |field_index_store|::RESULT_KIND_SCALAR_U8,
+        @field_header,
+        @field_bytes[..],
+        0u64,
+        4u64
+    ).status == |field_index_store|::FIELD_INDEX_LENGTH_MISMATCH);
 
     // Store byte at index 1 -> mutates in place and invalidates parent provenance.
-    assert_true(field_hdr.provenance_valid);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
-        |fis|::RESULT_KIND_UNIT,
-        @mutable field_hdr,
+    assert_true(field_header.provenance_valid);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable field_header,
         @mutable field_bytes[..],
         1u64,
         3u64,
         90u64
-    ) == |fis|::FIELD_INDEX_OK);
-    assert_true(!field_hdr.provenance_valid && field_bytes[1u64] == 90u8);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
-        |fis|::RESULT_KIND_UNIT,
-        @mutable field_hdr,
+    ) == |field_index_store|::FIELD_INDEX_OK);
+    assert_true(!field_header.provenance_valid && field_bytes[1u64] == 90u8);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable field_header,
         @mutable field_bytes[..],
         1u64,
         3u64,
         256u64
-    ) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
-        |fis|::RESULT_KIND_SCALAR_U8,
-        @mutable field_hdr,
+    ) == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_SCALAR_U8,
+        @mutable field_header,
         @mutable field_bytes[..],
         1u64,
         3u64,
         80u64
-    ) == |fis|::FIELD_INDEX_MALFORMED);
+    ) == |field_index_store|::FIELD_INDEX_MALFORMED);
 
-    mutable ro_hdr: |fis|::StructuralByteFieldHeader = |fis|::structural_byte_field_header_new(2u64, 8u64, 1u64, false, 0u64, false);
+    mutable ro_header: |field_index_store|::StructuralByteFieldHeader = |field_index_store|::structural_byte_field_header_new(
+        2u64,
+        8u64,
+        1u64,
+        false,
+        0u64,
+        false
+    );
     mutable ro_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
-        |fis|::RESULT_KIND_UNIT,
-        @mutable ro_hdr,
+    assert_true(|field_index_store|::execute_structural_byte_sequence_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable ro_header,
         @mutable ro_bytes[..],
         0u64,
         1u64,
         1u64
-    ) == |fis|::FIELD_INDEX_READ_ONLY);
+    ) == |field_index_store|::FIELD_INDEX_READ_ONLY);
 
     // 2. Byte-sequence equality.
-    let seq_a: [u8; 3] = [104u8, 105u8, 33u8];
-    let seq_b: [u8; 3] = [104u8, 105u8, 33u8];
-    let seq_c: [u8; 3] = [104u8, 105u8, 63u8];
-    let eq_same: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_b[..], 3u64);
-    let eq_diff: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_c[..], 3u64);
-    let eq_len: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_b[..], 2u64);
-    let eq_bad_res: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(false, @seq_a[..], 3u64, @seq_b[..], 3u64);
-    assert_true(eq_same.status == |eq|::EQUALITY_OK && eq_same.equal);
-    assert_true(eq_diff.status == |eq|::EQUALITY_OK && !eq_diff.equal);
-    assert_true(eq_len.status == |eq|::EQUALITY_OK && !eq_len.equal);
-    assert_true(eq_bad_res.status == |eq|::EQUALITY_MALFORMED_RESULT);
+    let sequence_a: [u8; 3] = [104u8, 105u8, 33u8];
+    let sequence_b: [u8; 3] = [104u8, 105u8, 33u8];
+    let sequence_c: [u8; 3] = [104u8, 105u8, 63u8];
+    let eq_same: |equality|::ByteSequenceEqualOutcome = |equality|::execute_byte_sequence_equal(true, @sequence_a[..], 3u64, @sequence_b[..], 3u64);
+    let eq_diff: |equality|::ByteSequenceEqualOutcome = |equality|::execute_byte_sequence_equal(true, @sequence_a[..], 3u64, @sequence_c[..], 3u64);
+    let eq_length: |equality|::ByteSequenceEqualOutcome = |equality|::execute_byte_sequence_equal(true, @sequence_a[..], 3u64, @sequence_b[..], 2u64);
+    let eq_bad_res: |equality|::ByteSequenceEqualOutcome = |equality|::execute_byte_sequence_equal(false, @sequence_a[..], 3u64, @sequence_b[..], 3u64);
+    assert_true(eq_same.status == |equality|::EQUALITY_OK && eq_same.equal);
+    assert_true(eq_diff.status == |equality|::EQUALITY_OK && !eq_diff.equal);
+    assert_true(eq_length.status == |equality|::EQUALITY_OK && !eq_length.equal);
+    assert_true(eq_bad_res.status == |equality|::EQUALITY_MALFORMED_RESULT);
 
     // 3. Byte-sequence predicates: ValidUtf8 (ASCII, 2/3/4-byte, surrogate & overlong rejection), NoNul, AsciiOnly, NonEmpty.
     // Valid 2-byte UTF-8: U+00E9 ("é") = [0xC3, 0xA9] = [195, 169].
@@ -318,43 +410,44 @@ public machine test_field_index_store_equality_and_predicates()
     // ASCII with embedded NUL.
     let ascii_with_nul: [u8; 3] = [65u8, 0u8, 66u8];
 
-    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_2byte[..], 2u64).verdict);
-    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_4byte[..], 4u64).verdict);
-    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_surrogate[..], 3u64).verdict);
-    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_overlong[..], 2u64).verdict);
-    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_ASCII_ONLY, @utf8_2byte[..], 2u64).verdict);
-    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_ASCII_ONLY, @ascii_with_nul[..], 3u64).verdict);
-    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NO_NUL, @ascii_with_nul[..], 3u64).verdict);
-    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NO_NUL, @seq_a[..], 3u64).verdict);
-    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NON_EMPTY, @seq_a[..], 0u64).verdict);
-    assert_true(|pred|::execute_byte_sequence_predicate(false, |pred|::BYTE_PREDICATE_NON_EMPTY, @seq_a[..], 3u64).status == |pred|::PREDICATE_MALFORMED_RESULT);
+    assert_true(|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_VALID_UTF8, @utf8_2byte[..], 2u64).verdict);
+    assert_true(|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_VALID_UTF8, @utf8_4byte[..], 4u64).verdict);
+    assert_true(!|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_VALID_UTF8, @utf8_surrogate[..], 3u64).verdict);
+    assert_true(!|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_VALID_UTF8, @utf8_overlong[..], 2u64).verdict);
+    assert_true(!|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_ASCII_ONLY, @utf8_2byte[..], 2u64).verdict);
+    assert_true(|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_ASCII_ONLY, @ascii_with_nul[..], 3u64).verdict);
+    assert_true(!|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_NO_NUL, @ascii_with_nul[..], 3u64).verdict);
+    assert_true(|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_NO_NUL, @sequence_a[..], 3u64).verdict);
+    assert_true(!|predicate|::execute_byte_sequence_predicate(true, |predicate|::BYTE_PREDICATE_NON_EMPTY, @sequence_a[..], 0u64).verdict);
+    assert_true(|predicate|::execute_byte_sequence_predicate(false, |predicate|::BYTE_PREDICATE_NON_EMPTY, @sequence_a[..], 3u64).status == |predicate|::PREDICATE_MALFORMED_RESULT);
 
     // Predicate holding mask, AsciiOnly => ValidUtf8 implication, and subslice preservation.
-    let ascii_mask: u8 = |pred|::byte_sequence_predicates_holding_mask(@seq_a[..], 3u64);
-    assert_true(ascii_mask == (|pred|::MASK_VALID_UTF8 | |pred|::MASK_NO_NUL | |pred|::MASK_ASCII_ONLY | |pred|::MASK_NON_EMPTY));
-    assert_true(|pred|::byte_sequence_predicate_implies(|pred|::MASK_ASCII_ONLY, |pred|::MASK_VALID_UTF8));
-    assert_true(!|pred|::byte_sequence_predicate_implies(|pred|::MASK_VALID_UTF8, |pred|::MASK_ASCII_ONLY));
-    assert_true(|pred|::byte_sequence_predicate_subslice_mask(ascii_mask) == (|pred|::MASK_NO_NUL | |pred|::MASK_ASCII_ONLY));
+    let ascii_mask: u8 = |predicate|::byte_sequence_predicates_holding_mask(@sequence_a[..], 3u64);
+    assert_true(ascii_mask == (|predicate|::MASK_VALID_UTF8 | |predicate|::MASK_NO_NUL | |predicate|::MASK_ASCII_ONLY | |predicate|::MASK_NON_EMPTY));
+    assert_true(|predicate|::byte_sequence_predicate_implies(|predicate|::MASK_ASCII_ONLY, |predicate|::MASK_VALID_UTF8));
+    assert_true(!|predicate|::byte_sequence_predicate_implies(|predicate|::MASK_VALID_UTF8, |predicate|::MASK_ASCII_ONLY));
+    assert_true(|predicate|::byte_sequence_predicate_subslice_mask(ascii_mask) == (|predicate|::MASK_NO_NUL | |predicate|::MASK_ASCII_ONLY));
 
     // OOB byte_length returns 0u8 instead of setting MASK_NON_EMPTY.
-    assert_true(|pred|::byte_sequence_predicates_holding_mask(@seq_a[..], 4u64) == 0u8);
+    assert_true(|predicate|::byte_sequence_predicates_holding_mask(@sequence_a[..], 4u64) == 0u8);
     // Unknown storage mode and carrier/root access tags fail closed.
-    assert_true(!|wr|::mutable_storage_eligible(99u64, false, false, false, true, true));
-    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
-    assert_true(!|fs|::byte_field_access_policy(99u64, false, true, false, false, false));
+    assert_true(!|write|::mutable_storage_eligible(99u64, false, false, false, true, true));
+    assert_true(!|field_store|::readable_byte_field_capacity(|field_store|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
+    assert_true(!|field_store|::byte_field_access_policy(99u64, false, true, false, false, false));
     // Transactional shrink failure leaves buf unchanged and reports current_len.
-    let low_ledger: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 1u64, peak_bytes: 5u64, limit_bytes: 8u64 };
-    mutable keep_buf: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
+    let low_ledger: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 1u64, peak_bytes: 5u64, limit_bytes: 8u64 };
+    mutable keep_buffer: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
     let rep_one: [u8; 1] = [99u8];
-    let shrink_fail: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buf[..]);
-    assert_true(shrink_fail.status != |st|::BS_OK && shrink_fail.new_len == 4u64 && keep_buf[0u64] == 11u8);
+    let shrink_fail: |storage|::StorageCopyResult = |byte_sequences|::bs_storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buffer[..]);
+    assert_true(shrink_fail.status != |storage|::BS_OK && shrink_fail.new_len == 4u64 && keep_buffer[0u64] == 11u8);
 }
 
 public machine test_wired_all_byte_sequences_entrypoints()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. byte_sequences
-    let vm: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+    let view_metadata: |byte_sequences|::ByteSequenceViewMeta = |byte_sequences|::ByteSequenceViewMeta {
         backing_id: 1u64,
         has_namespace: false,
         exposure_namespace: 0u64,
@@ -369,135 +462,177 @@ public machine test_wired_all_byte_sequences_entrypoints()
         array_offset: 0u64,
         array_len: 0u64
     };
-    assert_true(|bs|::view_len(vm) == 8u64);
+    assert_true(|byte_sequences|::view_len(view_metadata) == 8u64);
 
     // 2. equality + predicate
     let left_slice: [u8; 3] = [65u8, 66u8, 67u8];
     let bytes: [u8; 3] = [65u8, 66u8, 68u8];
-    assert_true(|bs|::bs_sequences_equal(@left_slice[..], 3u64, @left_slice[..], 3u64));
-    assert_true(!|bs|::bs_sequences_equal(@left_slice[..], 3u64, @bytes[..], 3u64));
-    assert_true(|bs|::bs_bytes_are_valid_utf8(@left_slice[..], 3u64));
+    assert_true(|byte_sequences|::bs_sequences_equal(@left_slice[..], 3u64, @left_slice[..], 3u64));
+    assert_true(!|byte_sequences|::bs_sequences_equal(@left_slice[..], 3u64, @bytes[..], 3u64));
+    assert_true(|byte_sequences|::bs_bytes_are_valid_utf8(@left_slice[..], 3u64));
     let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8];
-    assert_true(!|bs|::bs_bytes_are_valid_utf8(@bad_utf8[..], 2u64));
+    assert_true(!|byte_sequences|::bs_bytes_are_valid_utf8(@bad_utf8[..], 2u64));
 
     // 3. field_index_store + field_store
-    let fhdr: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(1u64, 2u64, 0u64, true, 32u64, true);
+    let fhdr: |field_index_store|::StructuralByteFieldHeader = |byte_sequences|::bs_field_header_new(1u64, 2u64, 0u64, true, 32u64, true);
     assert_true(fhdr.capacity_bytes == 32u64 && fhdr.is_writable);
-    let rcap: |fs|::ReadableFieldResult = |bs|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_OWNED, 16u64);
+    let rcap: |field_store|::ReadableFieldResult = |byte_sequences|::bs_readable_field_capacity(
+        |field_store|::CARRIER_BOUNDED_OWNED,
+        |field_store|::ACCESS_OWNED,
+        16u64
+    );
     assert_true(rcap.ok);
-    assert_true(!|bs|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
+    assert_true(!|byte_sequences|::bs_readable_field_capacity(|field_store|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
 
     // 4. read + storage + write
-    let cells: [|rd|::ScalarByteCell; 2] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 65u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 66u64 }
+    let cells: [|read|::ScalarByteCell; 2] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 65u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 66u64 }
     ];
-    assert_true(|bs|::bs_validate_cells_window(@cells[..], 0u64, 2u64));
-    assert_true(!|bs|::bs_validate_cells_window(@cells[..], 0u64, 3u64));
-    let led: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 16u64 };
-    let gr: |st|::BudgetOpResult = |bs|::bs_budget_grow(led, 4u64);
-    assert_true(gr.status == |st|::BS_OK && gr.ledger.live_bytes == 8u64);
-    assert_true(|bs|::bs_budget_grow(led, 32u64).status != |st|::BS_OK);
-    assert_true(|bs|::bs_write_width_for_bits(true, false, 32u64) == 4u64);
-    assert_true(|bs|::bs_write_width_for_bits(false, false, 32u64) == 0u64);
+    assert_true(|byte_sequences|::bs_validate_cells_window(@cells[..], 0u64, 2u64));
+    assert_true(!|byte_sequences|::bs_validate_cells_window(@cells[..], 0u64, 3u64));
+    let led: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 16u64 };
+    let gr: |storage|::BudgetOpResult = |byte_sequences|::bs_budget_grow(led, 4u64);
+    assert_true(gr.status == |storage|::BS_OK && gr.ledger.live_bytes == 8u64);
+    assert_true(|byte_sequences|::bs_budget_grow(led, 32u64).status != |storage|::BS_OK);
+    assert_true(|byte_sequences|::bs_write_width_for_bits(true, false, 32u64) == 4u64);
+    assert_true(|byte_sequences|::bs_write_width_for_bits(false, false, 32u64) == 0u64);
 }
 
 public machine test_zeroed_byte_read_view_bounds_copy_and_equality()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
-    let view: |rd|::ZeroedByteRead = |rd|::zeroed_byte_read(4u64);
-    let in_bounds: |rd|::ByteGetResult = |rd|::zeroed_read_byte(view, 3u64);
-    let out_of_bounds: |rd|::ByteGetResult = |rd|::zeroed_read_byte(view, 4u64);
+    crashes? Trap
+{
+    let view: |read|::ZeroedByteRead = |read|::zeroed_byte_read(4u64);
+    let in_bounds: |read|::ByteGetResult = |read|::zeroed_read_byte(view, 3u64);
+    let out_of_bounds: |read|::ByteGetResult = |read|::zeroed_read_byte(view, 4u64);
     assert_true(in_bounds.ok && in_bounds.byte == 0u8);
     assert_true(!out_of_bounds.ok);
 
     mutable destination: [u8; 4] = [7u8, 8u8, 9u8, 10u8];
-    assert_true(|rd|::zeroed_copy_to(view, @mutable destination[..]) == |st|::BS_OK);
+    assert_true(|read|::zeroed_copy_to(view, @mutable destination[..]) == |storage|::BS_OK);
     assert_true(destination[0u64] == 0u8 && destination[1u64] == 0u8 && destination[2u64] == 0u8 && destination[3u64] == 0u8);
-    mutable short_dest: [u8; 3] = [1u8, 2u8, 3u8];
-    assert_true(|rd|::zeroed_copy_to(view, @mutable short_dest[..]) == |st|::BS_ERR_MALFORMED);
+    mutable short_destination: [u8; 3] = [1u8, 2u8, 3u8];
+    assert_true(|read|::zeroed_copy_to(view, @mutable short_destination[..]) == |storage|::BS_ERR_MALFORMED);
 
-    assert_true(|rd|::zeroed_equals_zeroed(view, |rd|::zeroed_byte_read(4u64)));
-    assert_true(!|rd|::zeroed_equals_zeroed(view, |rd|::zeroed_byte_read(5u64)));
+    assert_true(|read|::zeroed_equals_zeroed(view, |read|::zeroed_byte_read(4u64)));
+    assert_true(!|read|::zeroed_equals_zeroed(view, |read|::zeroed_byte_read(5u64)));
 
     let all_zeros: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let nonzero: [u8; 4] = [0u8, 0u8, 1u8, 0u8];
-    assert_true(|rd|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 4u64));
-    assert_true(!|rd|::zeroed_equals_contiguous(view, @nonzero[..], 0u64, 4u64));
-    assert_true(!|rd|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 3u64));
+    assert_true(|read|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 4u64));
+    assert_true(!|read|::zeroed_equals_contiguous(view, @nonzero[..], 0u64, 4u64));
+    assert_true(!|read|::zeroed_equals_contiguous(view, @all_zeros[..], 0u64, 3u64));
 
-    let zero_cells: [|rd|::ScalarByteCell; 2] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 }
+    let zero_cells: [|read|::ScalarByteCell; 2] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 }
     ];
-    let bad_cells: [|rd|::ScalarByteCell; 2] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 5u64 }
+    let bad_cells: [|read|::ScalarByteCell; 2] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 0u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 5u64 }
     ];
-    let view2: |rd|::ZeroedByteRead = |rd|::zeroed_byte_read(2u64);
-    assert_true(|rd|::zeroed_equals_cells(view2, @zero_cells[..], 0u64, 2u64));
-    assert_true(!|rd|::zeroed_equals_cells(view2, @bad_cells[..], 0u64, 2u64));
+    let view2: |read|::ZeroedByteRead = |read|::zeroed_byte_read(2u64);
+    assert_true(|read|::zeroed_equals_cells(view2, @zero_cells[..], 0u64, 2u64));
+    assert_true(!|read|::zeroed_equals_cells(view2, @bad_cells[..], 0u64, 2u64));
 }
 
 public machine test_field_index_store_unbounded_slice()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 128-byte field buffer (> legacy MAX_FIELD_SEQUENCE_BYTES = 64).
     mutable field_bytes_128: [u8; 128];
-    mutable header: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(10u64, 3u64, 128u64, true, 128u64, true);
+    mutable header: |field_index_store|::StructuralByteFieldHeader = |byte_sequences|::bs_field_header_new(10u64, 3u64, 128u64, true, 128u64, true);
 
-    let len_ok: |fis|::FieldLengthOutcome = |bs|::bs_field_length_header(|fis|::RESULT_KIND_SCALAR_U64, @header);
-    assert_true(len_ok.status == |fis|::FIELD_INDEX_OK && len_ok.length == 128u64);
+    let length_ok: |field_index_store|::FieldLengthOutcome = |byte_sequences|::bs_field_length_header(|field_index_store|::RESULT_KIND_SCALAR_U64, @header);
+    assert_true(length_ok.status == |field_index_store|::FIELD_INDEX_OK && length_ok.length == 128u64);
 
     // Store and read back at index 127 (> legacy 64 cap) and verify provenance invalidation.
     assert_true(header.provenance_valid);
-    let store_ok: u8 = |bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 127u64, 128u64, 0xabu64);
-    assert_true(store_ok == |fis|::FIELD_INDEX_OK && !header.provenance_valid && field_bytes_128[127u64] == 0xabu8);
-    let read_ok: |fis|::FieldByteReadOutcome = |bs|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @header, @field_bytes_128[..], 127u64, 128u64);
-    assert_true(read_ok.status == |fis|::FIELD_INDEX_OK && read_ok.byte_value == 0xabu8);
+    let store_ok: u8 = |byte_sequences|::bs_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable header,
+        @mutable field_bytes_128[..],
+        127u64,
+        128u64,
+        0xabu64
+    );
+    assert_true(store_ok == |field_index_store|::FIELD_INDEX_OK && !header.provenance_valid && field_bytes_128[127u64] == 0xabu8);
+    let read_ok: |field_index_store|::FieldByteReadOutcome = |byte_sequences|::bs_field_read_slice(
+        |field_index_store|::RESULT_KIND_SCALAR_U8,
+        @header,
+        @field_bytes_128[..],
+        127u64,
+        128u64
+    );
+    assert_true(read_ok.status == |field_index_store|::FIELD_INDEX_OK && read_ok.byte_value == 0xabu8);
 
     // Negative twins: out-of-bounds index, length mismatch, read-only buffer, byte_value > 255.
-    assert_true(|bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 128u64, 128u64, 1u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 100u64, 128u64, 256u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|bs|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @header, @field_bytes_128[..], 100u64, 127u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
+    assert_true(|byte_sequences|::bs_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable header,
+        @mutable field_bytes_128[..],
+        128u64,
+        128u64,
+        1u64
+    ) == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|byte_sequences|::bs_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable header,
+        @mutable field_bytes_128[..],
+        100u64,
+        128u64,
+        256u64
+    ) == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|byte_sequences|::bs_field_read_slice(|field_index_store|::RESULT_KIND_SCALAR_U8, @header, @field_bytes_128[..], 100u64, 127u64).status == |field_index_store|::FIELD_INDEX_LENGTH_MISMATCH);
     header.is_writable = false;
-    assert_true(|bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable header, @mutable field_bytes_128[..], 100u64, 128u64, 1u64) == |fis|::FIELD_INDEX_READ_ONLY);
+    assert_true(|byte_sequences|::bs_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable header,
+        @mutable field_bytes_128[..],
+        100u64,
+        128u64,
+        1u64
+    ) == |field_index_store|::FIELD_INDEX_READ_ONLY);
 }
 
 public machine test_byte_write_unbounded_slice_128()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 128-byte buffer (> legacy 8-byte [u8; 8] write cap)
     mutable buf128: [u8; 128];
-    assert_true(|bs|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 120u64, 8u64, 0x0807060504030201u64));
+    assert_true(|byte_sequences|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 120u64, 8u64, 0x0807060504030201u64));
     assert_true(buf128[120u64] == 1u8 && buf128[123u64] == 4u8 && buf128[127u64] == 8u8);
-    assert_true(|bs|::bs_encode_le_lanes_into(@mutable buf128[..], 64u64, 4u64, 0xaabbccddu64));
+    assert_true(|byte_sequences|::bs_encode_le_lanes_into(@mutable buf128[..], 64u64, 4u64, 0xaabbccddu64));
     assert_true(buf128[64u64] == 0xddu8 && buf128[65u64] == 0xccu8 && buf128[66u64] == 0xbbu8 && buf128[67u64] == 0xaau8);
 
     // Negative twins: out-of-bounds offset, length mismatch, zero width, >8 width fail closed
-    assert_true(!|bs|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 121u64, 8u64, 1u64));
-    assert_true(!|bs|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 127u64, 120u64, 8u64, 1u64));
-    assert_true(!|bs|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 0u64, 1u64));
-    assert_true(!|bs|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 9u64, 1u64));
+    assert_true(!|byte_sequences|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 128u64, 121u64, 8u64, 1u64));
+    assert_true(!|byte_sequences|::bs_apply_le_byte_write_into(@mutable buf128[..], 128u64, 127u64, 120u64, 8u64, 1u64));
+    assert_true(!|byte_sequences|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 0u64, 1u64));
+    assert_true(!|byte_sequences|::bs_encode_le_lanes_into(@mutable buf128[..], 120u64, 9u64, 1u64));
 }
 
 public machine test_byte_sequences_hardened_atomicity_bounds_and_tags()
     satisfies InterpreterByteSequencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. copy_cells_to is atomic when a late cell is out of u8 range.
-    let late_bad_cells: [|rd|::ScalarByteCell; 2] = [
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 42u64 },
-        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 300u64 }
+    let late_bad_cells: [|read|::ScalarByteCell; 2] = [
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 42u64 },
+        |read|::ScalarByteCell { is_unsigned_u8: true, value: 300u64 }
     ];
     mutable destination: [u8; 2] = [77u8, 88u8];
-    assert_true(|rd|::copy_cells_to(@late_bad_cells[..], 0u64, 2u64, @mutable destination[..]) == |st|::BS_ERR_MALFORMED);
+    assert_true(|read|::copy_cells_to(@late_bad_cells[..], 0u64, 2u64, @mutable destination[..]) == |storage|::BS_ERR_MALFORMED);
     assert_true(destination[0u64] == 77u8 && destination[1u64] == 88u8);
 
     // 2. Unique in-place view_replace_byte rejects backing_buf shorter than view.window_end.
     mutable short_backing: [u8; 2] = [10u8, 20u8];
-    mutable cow_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let ledger: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 16u64 };
-    let wide_view: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+    mutable cow_buffer: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let ledger: |storage|::BudgetLedger = |storage|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 16u64 };
+    let wide_view: |byte_sequences|::ByteSequenceViewMeta = |byte_sequences|::ByteSequenceViewMeta {
         backing_id: 1u64,
         has_namespace: false,
         exposure_namespace: 0u64,
@@ -512,19 +647,34 @@ public machine test_byte_sequences_hardened_atomicity_bounds_and_tags()
         array_offset: 0u64,
         array_len: 0u64
     };
-    let short_rep: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ledger, wide_view, @mutable short_backing[..], @mutable cow_buf[..], 2u64, 0u64, 99u8);
-    assert_true(short_rep.status == |st|::BS_ERR_BOUNDS && short_backing[0u64] == 10u8);
+    let short_rep: |byte_sequences|::ReplaceByteResult = |byte_sequences|::view_replace_byte(
+        ledger,
+        wide_view,
+        @mutable short_backing[..],
+        @mutable cow_buffer[..],
+        2u64,
+        0u64,
+        99u8
+    );
+    assert_true(short_rep.status == |storage|::BS_ERR_BOUNDS && short_backing[0u64] == 10u8);
 
     // 3. Structural byte field read/store reject live_length exceeding backing buffer length.
     mutable slice_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    mutable slice_hdr: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(1u64, 2u64, 8u64, false, 0u64, true);
-    assert_true(|bs|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @slice_hdr, @slice_bytes[..], 0u64, 8u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|bs|::bs_field_byte_store_slice(|fis|::RESULT_KIND_UNIT, @mutable slice_hdr, @mutable slice_bytes[..], 0u64, 8u64, 9u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    mutable slice_header: |field_index_store|::StructuralByteFieldHeader = |byte_sequences|::bs_field_header_new(1u64, 2u64, 8u64, false, 0u64, true);
+    assert_true(|byte_sequences|::bs_field_read_slice(|field_index_store|::RESULT_KIND_SCALAR_U8, @slice_header, @slice_bytes[..], 0u64, 8u64).status == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|byte_sequences|::bs_field_byte_store_slice(
+        |field_index_store|::RESULT_KIND_UNIT,
+        @mutable slice_header,
+        @mutable slice_bytes[..],
+        0u64,
+        8u64,
+        9u64
+    ) == |field_index_store|::FIELD_INDEX_OUT_OF_BOUNDS);
     assert_true(slice_bytes[0u64] == 1u8);
 
     // 4. CARRIER_BOUNDED_OWNED rejects write-only and unknown access tags; predicate implication rejects unknown bits.
-    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_WRITE_ONLY, 16u64).ok);
-    assert_true(!|fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, 99u64, 16u64).ok);
-    assert_true(!|pred|::byte_sequence_predicate_implies(0x80u8, 0x80u8));
-    assert_true(!|pred|::byte_sequence_predicate_implies(|pred|::MASK_ASCII_ONLY, 0x10u8));
+    assert_true(!|field_store|::readable_byte_field_capacity(|field_store|::CARRIER_BOUNDED_OWNED, |field_store|::ACCESS_WRITE_ONLY, 16u64).ok);
+    assert_true(!|field_store|::readable_byte_field_capacity(|field_store|::CARRIER_BOUNDED_OWNED, 99u64, 16u64).ok);
+    assert_true(!|predicate|::byte_sequence_predicate_implies(0x80u8, 0x80u8));
+    assert_true(!|predicate|::byte_sequence_predicate_implies(|predicate|::MASK_ASCII_ONLY, 0x10u8));
 }

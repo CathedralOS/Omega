@@ -376,15 +376,15 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
     // Unframed source fragment
     let mut unframed_bytes = Vec::new();
     let mut unframed_rows = Vec::new();
-    for (idx, bytes) in row_bytes.iter().enumerate() {
+    for (row_byte_index, bytes) in row_bytes.iter().enumerate() {
         let off = unframed_bytes.len() as u64;
         unframed_bytes.extend_from_slice(bytes);
-        let ctrl = if idx == 4 {
+        let ctrl = if row_byte_index == 4 {
             ret_control.clone()
         } else {
             FunctionFragmentControlProvenance::None
         };
-        unframed_rows.push(make_row(idx as u32, off, bytes.clone(), ctrl));
+        unframed_rows.push(make_row(row_byte_index as u32, off, bytes.clone(), ctrl));
     }
     let unframed = FunctionFragment {
         machine: MachineId::new(1).unwrap(),
@@ -404,19 +404,19 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
     let mut framed_bytes = prologue.clone();
     let mut framed_rows = Vec::new();
     let mut epilogue_offset = 0;
-    for (idx, bytes) in row_bytes.iter().enumerate() {
-        if idx == 4 {
+    for (row_byte_index, bytes) in row_bytes.iter().enumerate() {
+        if row_byte_index == 4 {
             epilogue_offset = framed_bytes.len() as u64;
             framed_bytes.extend_from_slice(&epilogue);
         }
         let off = framed_bytes.len() as u64;
         framed_bytes.extend_from_slice(bytes);
-        let ctrl = if idx == 4 {
+        let ctrl = if row_byte_index == 4 {
             ret_control.clone()
         } else {
             FunctionFragmentControlProvenance::None
         };
-        framed_rows.push(make_row(idx as u32, off, bytes.clone(), ctrl));
+        framed_rows.push(make_row(row_byte_index as u32, off, bytes.clone(), ctrl));
     }
     let mut framed = FunctionFragment {
         machine: MachineId::new(1).unwrap(),
@@ -910,15 +910,15 @@ pub(super) fn make_x86_single_block_fragment(insns: &[&[u8]]) -> FunctionFragmen
     let mut bytes = Vec::new();
     let mut instructions = Vec::new();
     let mut offset = 0u64;
-    for (idx, insn) in insns.iter().enumerate() {
-        bytes.extend_from_slice(insn);
+    for (instruction_index, instruction) in insns.iter().enumerate() {
+        bytes.extend_from_slice(instruction);
         instructions.push(make_row(
-            idx as u32,
+            instruction_index as u32,
             offset,
-            insn.to_vec(),
+            instruction.to_vec(),
             FunctionFragmentControlProvenance::None,
         ));
-        offset += insn.len() as u64;
+        offset += instruction.len() as u64;
     }
     FunctionFragment {
         machine: MachineId::new(1).unwrap(),
@@ -1408,7 +1408,7 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
         row.alternative.family = family;
         row
     };
-    let insns: &[(&[u8], MachineAlternativeFamily)] = &[
+    let instructions: &[(&[u8], MachineAlternativeFamily)] = &[
         (lea_escaped, MachineAlternativeFamily::FrameAddress),
         (load_spill_rbx, MachineAlternativeFamily::Load64Frame),
         (load_escaped_r12, MachineAlternativeFamily::Load64Frame),
@@ -1421,7 +1421,7 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
     let mut bytes = Vec::new();
     let mut rows = Vec::new();
     let mut offset = 0u64;
-    for (idx, &(b, fam)) in insns.iter().enumerate() {
+    for (idx, &(b, fam)) in instructions.iter().enumerate() {
         bytes.extend_from_slice(b);
         rows.push(make_row_fam(idx as u32, offset, b, fam));
         offset += b.len() as u64;
@@ -2232,8 +2232,12 @@ fn emitted_score_counts_memory_and_register_dependencies() {
     let serial = measure(&[&[0x48, 0x89, 0xc1], &[0x48, 0x89, 0xca]]);
     let parallel = measure(&[&[0x48, 0x89, 0xc1], &[0x48, 0x89, 0xc2]]);
     assert!(serial.critical > parallel.critical);
-    let mem = measure(&[&[0x48, 0x8b, 0x04, 0x24], &[0x48, 0x89, 0x04, 0x24], &[]]);
-    assert!(mem.loads > 0 && mem.stores == mem.loads && mem.instructions == 2 * mem.loads);
+    let memory = measure(&[&[0x48, 0x8b, 0x04, 0x24], &[0x48, 0x89, 0x04, 0x24], &[]]);
+    assert!(
+        memory.loads > 0
+            && memory.stores == memory.loads
+            && memory.instructions == 2 * memory.loads
+    );
 }
 
 #[test]
@@ -2299,7 +2303,7 @@ fn fused_product_ends_carry_lifetime_but_preserves_its_inputs() {
 #[test]
 fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
     use super::x86::peephole::fuse_carry;
-    for (dst, expected) in [
+    for (destination, expected) in [
         (0, [0x48, 0x11, 0xd8]),
         (1, [0x48, 0x11, 0xd9]),
         (2, [0x48, 0x11, 0xda]),
@@ -2308,23 +2312,23 @@ fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
     ] {
         let mut f = make_x86_single_block_fragment(&[
             &[0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0],
-            &[0x48, 0x8d, 0x0c, 0x1a],         // rcx = rdx + rbx
-            &[0x48, 0x8d, dst << 3 | 4, 0x01], // dst = rcx + rax
+            &[0x48, 0x8d, 0x0c, 0x1a],                 // rcx = rdx + rbx
+            &[0x48, 0x8d, destination << 3 | 4, 0x01], // dst = rcx + rax
         ]);
         let rows = &mut f.blocks[0].instructions;
         assert!(!fuse_carry(rows, false, 0));
-        if dst != 1 {
+        if destination != 1 {
             assert!(!fuse_carry(rows, true, 2));
         }
-        if dst != 0 {
+        if destination != 0 {
             assert!(!fuse_carry(rows, true, 1));
         }
-        assert!(fuse_carry(rows, true, 1 << dst));
+        assert!(fuse_carry(rows, true, 1 << destination));
         assert!(rows[0].bytes.is_empty());
-        if dst == 2 || dst == 3 {
+        if destination == 2 || destination == 3 {
             assert!(rows[1].bytes.is_empty());
         } else {
-            assert_eq!(rows[1].bytes, [0x48, 0x89, 0xd0 | dst]);
+            assert_eq!(rows[1].bytes, [0x48, 0x89, 0xd0 | destination]);
         }
         assert_eq!(rows[2].bytes, expected);
     }
@@ -2332,7 +2336,7 @@ fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
 
 #[test]
 fn forward_stack_lanes_preserves_stores_and_checks_source_liveness() {
-    let insns: &[&[u8]] = &[
+    let instructions: &[&[u8]] = &[
         &[0x48, 0x8d, 0x8c, 0x24, 0, 2, 0, 0], // lea rcx,[rsp+512]
         &[0xc5, 0xf8, 0x11, 0x84, 0x24, 0, 2, 0, 0],
         &[0xc5, 0xf8, 0x11, 0x8c, 0x24, 16, 2, 0, 0],
@@ -2342,15 +2346,15 @@ fn forward_stack_lanes_preserves_stores_and_checks_source_liveness() {
         &[0xc5, 0x7c, 0x10, 0x51, 32], // ymm10 <- [rcx+32]
         &[0xc5, 0xfc, 0x10, 9],        // xmm0 no longer contains the first lane
     ];
-    let mut fragment = make_x86_single_block_fragment(insns);
+    let mut fragment = make_x86_single_block_fragment(instructions);
     let rows = &mut fragment.blocks[0].instructions;
     assert!(super::x86::peephole::forward_stack_lanes(rows));
-    for (row, original) in rows[..5].iter().zip(insns) {
+    for (row, original) in rows[..5].iter().zip(instructions) {
         assert_eq!(row.bytes, *original);
     }
     assert_eq!(rows[5].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
     assert_eq!(rows[6].bytes, [0xc4, 0x43, 0x35, 0x18, 0xd3, 1]);
-    assert_eq!(rows[7].bytes, insns[7]);
+    assert_eq!(rows[7].bytes, instructions[7]);
 }
 
 #[test]
@@ -2373,16 +2377,16 @@ fn forward_stack_lanes_requires_complete_uninterrupted_stack_coverage() {
         (3, &[0xc5, 0xfc, 0x10, 1, 0x90]),        // compound span
     ];
     for &(index, replacement) in cases {
-        let mut insns = original;
-        insns[index] = replacement;
-        let mut fragment = make_x86_single_block_fragment(&insns);
+        let mut instructions = original;
+        instructions[index] = replacement;
+        let mut fragment = make_x86_single_block_fragment(&instructions);
         assert!(!super::x86::peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
     }
-    let mut insns = original.to_vec();
-    insns.insert(3, &[0x48, 0x89, 0xd1]); // clobber rcx
-    let mut fragment = make_x86_single_block_fragment(&insns);
+    let mut instructions = original.to_vec();
+    instructions.insert(3, &[0x48, 0x89, 0xd1]); // clobber rcx
+    let mut fragment = make_x86_single_block_fragment(&instructions);
     assert!(!super::x86::peephole::forward_stack_lanes(
         &mut fragment.blocks[0].instructions
     ));
@@ -2458,7 +2462,7 @@ fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
     assert_eq!(rows[1].bytes, extract);
     assert_eq!(rows[4].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
 
-    for insns in [
+    for instructions in [
         [lea, low, extract, high, load],
         [lea, low, high, extract, load],
         [lea, &[0xc5, 0xf9, 0x7e, 0xc2], low, high, load], // vmovd edx,xmm0
@@ -2466,7 +2470,7 @@ fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
         [lea, &[0x48, 0x83, 0xec, 0x10], low, high, load], // sub rsp,16
         [lea, &[0xc5, 0xf8, 0x10, 0xc0, 0x90], low, high, load], // compound span
     ] {
-        let mut fragment = make_x86_single_block_fragment(&insns);
+        let mut fragment = make_x86_single_block_fragment(&instructions);
         assert!(!super::x86::peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
@@ -2475,20 +2479,20 @@ fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
 
 #[test]
 fn split_stack_reload_keeps_extended_registers_and_checks_disp8() {
-    let mut insns: Vec<&[u8]> = vec![&[0x4c, 0x8d, 0x24, 0x24]]; // lea r12,[rsp]
+    let mut instructions: Vec<&[u8]> = vec![&[0x4c, 0x8d, 0x24, 0x24]]; // lea r12,[rsp]
     let stores: Vec<_> = (0..10)
         .map(|i| [0xc5, 0xf8, 0x11, 0x84, 0x24, i * 16, 0, 0, 0])
         .collect();
     for store in &stores {
-        insns.push(store);
+        instructions.push(store);
     }
-    insns.extend_from_slice(&[
+    instructions.extend_from_slice(&[
         &[0xc4, 0xc1, 0x7c, 0x10, 0x0c, 0x24], // ymm1 <- [r12]
         &[0xc5, 0xfc, 0x11, 0x08],             // [rax] <- ymm1, unknown alias
     ]);
     for disp in [32, 112] {
         let load = [0xc4, 0x41, 0x7c, 0x10, 0x54, 0x24, disp]; // ymm10 <- [r12+disp]
-        let mut sequence = insns.clone();
+        let mut sequence = instructions.clone();
         sequence.push(&load);
         let mut fragment = make_x86_single_block_fragment(&sequence);
         let rows = &mut fragment.blocks[0].instructions;
@@ -2510,7 +2514,7 @@ fn split_stack_reload_keeps_extended_registers_and_checks_disp8() {
 
 #[test]
 fn stack_copies_with_interleaved_addresses_split_both_reloads() {
-    let mut insns: Vec<&[u8]> = vec![
+    let mut instructions: Vec<&[u8]> = vec![
         &[0x48, 0x8d, 0x14, 0x24],     // rdx = rsp
         &[0x48, 0x8d, 0x4c, 0x24, 64], // rcx = rsp+64
     ];
@@ -2519,21 +2523,21 @@ fn stack_copies_with_interleaved_addresses_split_both_reloads() {
         .collect();
     for (group, base) in [2, 1].into_iter().enumerate() {
         for store in &stores[group * 4..group * 4 + 4] {
-            insns.push(store);
+            instructions.push(store);
         }
-        insns.push(if base == 2 {
+        instructions.push(if base == 2 {
             &[0xc5, 0xfc, 0x10, 2]
         } else {
             &[0xc5, 0xfc, 0x10, 1]
         });
-        insns.push(&[0xc5, 0xfc, 0x11, 0]);
-        insns.push(if base == 2 {
+        instructions.push(&[0xc5, 0xfc, 0x11, 0]);
+        instructions.push(if base == 2 {
             &[0xc5, 0xfc, 0x10, 0x42, 32]
         } else {
             &[0xc5, 0xfc, 0x10, 0x41, 32]
         });
     }
-    let mut fragment = make_x86_single_block_fragment(&insns);
+    let mut fragment = make_x86_single_block_fragment(&instructions);
     let rows = &mut fragment.blocks[0].instructions;
     assert!(super::x86::peephole::forward_stack_lanes(rows));
     for (index, operand) in [(8, 0x42), (15, 0x41)] {
@@ -2670,33 +2674,33 @@ fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shif
 
     // 2. 8-bit register-writing `movb` (`0x8a` / `0x88` reg-reg) preserves upper 56 bits of destination,
     // so the destination register must appear in `reads`.
-    let movb_reg_reg = decode_x86_64(&[0x40, 0x88, 0xd8]); // movb %bl, %al
-    assert!(!movb_reg_reg.is_barrier);
+    let movb_register_register = decode_x86_64(&[0x40, 0x88, 0xd8]); // movb %bl, %al
+    assert!(!movb_register_register.is_barrier);
     assert_ne!(
-        movb_reg_reg.reads & (1 << 0),
+        movb_register_register.reads & (1 << 0),
         0,
         "movb %bl, %al must read %rax"
     );
     assert_ne!(
-        movb_reg_reg.reads & (1 << 3),
+        movb_register_register.reads & (1 << 3),
         0,
         "movb %bl, %al must read %rbx"
     );
-    assert_eq!(movb_reg_reg.writes, 1 << 0);
+    assert_eq!(movb_register_register.writes, 1 << 0);
 
-    let movb_mem_reg = decode_x86_64(&[0x40, 0x8a, 0x06]); // movb (%rsi), %al
-    assert!(!movb_mem_reg.is_barrier);
+    let movb_memory_register = decode_x86_64(&[0x40, 0x8a, 0x06]); // movb (%rsi), %al
+    assert!(!movb_memory_register.is_barrier);
     assert_ne!(
-        movb_mem_reg.reads & (1 << 0),
+        movb_memory_register.reads & (1 << 0),
         0,
         "movb (%rsi), %al must read %rax"
     );
     assert_ne!(
-        movb_mem_reg.reads & (1 << 6),
+        movb_memory_register.reads & (1 << 6),
         0,
         "movb (%rsi), %al must read %rsi"
     );
-    assert_eq!(movb_mem_reg.writes, 1 << 0);
+    assert_eq!(movb_memory_register.writes, 1 << 0);
 
     // 3. `0xc1` shifts by masked count 0 leave RFLAGS untouched; nonzero shifts write RFLAGS.
     let shl_nonzero = decode_x86_64(&[0x48, 0xc1, 0xe1, 3]); // shlq $3, %rcx
@@ -3362,7 +3366,7 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
     use register_model::RegisterViewId;
     use selected_instructions::{LocalStorageSlotId, MachineAlternativeFamily, VirtualRegisterId};
 
-    let addr_taken_spill = LocalStorageSlotId::Spill {
+    let address_taken_spill = LocalStorageSlotId::Spill {
         register: VirtualRegisterId(0),
     };
     let private_spill = LocalStorageSlotId::Spill {
@@ -3383,7 +3387,7 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
         },
         local_storage_slots: vec![
             LocalStorageFrameSlot {
-                id: addr_taken_spill,
+                id: address_taken_spill,
                 frame_offset_bytes: 0x10,
                 size_bytes: 8,
                 alignment_bytes: 8,
@@ -3749,14 +3753,14 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
     // Case 1: Only `%rdi` is unused by explicit loop body instructions, and `%rdi` is live-in
     // to the loop header (bit 7). Promotion must refuse to clobber `%rdi`.
     let mut frag_blocked = build_loop_fragment(true);
-    let succs = super::spill_reload::build_successors(&frag_blocked).unwrap();
+    let successors = super::spill_reload::build_successors(&frag_blocked).unwrap();
     let escape =
         super::spill_reload::StackEscapeInfo::build(&frag_blocked, Architecture::X86_64, None);
     let live_in = vec![0u32, 1u32 << 7, (1u32 << 0) | (1u32 << 2)];
     assert!(
         !super::spill_reload::promote_loop_invariant_reloads(
             &mut frag_blocked,
-            &succs,
+            &successors,
             &live_in,
             &escape,
         ),

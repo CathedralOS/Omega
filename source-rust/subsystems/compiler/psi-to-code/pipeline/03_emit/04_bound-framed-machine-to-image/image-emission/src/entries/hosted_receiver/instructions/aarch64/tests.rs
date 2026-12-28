@@ -364,8 +364,8 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
         assert_eq!(w0 & !0x60ff_ffe0, 0x9000_0010, "adrp x16");
         assert_eq!(w1 & !0x003f_fc00, 0xf940_0210, "ldr x16, [x16, #imm]");
         assert_eq!(w2, 0xd61f_0200, "br x16");
-        let imm = ((w0 >> 5) & 0x7ffff) << 2 | ((w0 >> 29) & 3);
-        let signed_pages = (i64::from(imm) << 43) >> 43;
+        let immediate = ((w0 >> 5) & 0x7ffff) << 2 | ((w0 >> 29) & 3);
+        let signed_pages = (i64::from(immediate) << 43) >> 43;
         let thunk_va = emitted.final_image_layout.text_address + region.section_offset as u64;
         let page_va = (thunk_va & !0xfff)
             .checked_add_signed(signed_pages * 4096)

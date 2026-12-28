@@ -206,16 +206,16 @@ mod tests {
             success: leaf,
             failure: leaf,
         };
-        let a = branch(&Return);
-        let b = branch(&a);
-        let c = branch(&b);
-        let d = branch(&c);
-        let e = branch(&d);
-        let full = Complete(15, &e);
+        let first_branch = branch(&Return);
+        let second_branch = branch(&first_branch);
+        let third_branch = branch(&second_branch);
+        let fourth_branch = branch(&third_branch);
+        let fifth_branch = branch(&fourth_branch);
+        let full = Complete(15, &fifth_branch);
         let evidence = encode(&[full], [0; 15]).unwrap();
         assert_eq!(evidence.executable[9], 64);
         assert_eq!(evidence.executable.len(), 138);
-        let extra = Complete(15, &Complete(15, &e));
+        let extra = Complete(15, &Complete(15, &fifth_branch));
         assert_eq!(encode(&[extra], [0; 15]), Err(EncodeError::NodeCount));
     }
 }

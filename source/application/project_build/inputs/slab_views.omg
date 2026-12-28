@@ -1,10 +1,10 @@
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
 // Storage shared by hosted and standalone builds.
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/pages.omg;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
@@ -13,7 +13,7 @@ use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg
 
 public machine empty_bindings(
 ) -> |pages|::ZeroedAllocation<|resolver|::ResolvedPage>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |pages|::allocate_empty_zeroed::<|resolver|::ResolvedPage>()
 }
@@ -36,7 +36,7 @@ public machine prepare_bindings(
     slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
     count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match count <= slot.count {
         true -> true,
@@ -58,10 +58,10 @@ public machine prepare_bindings(
 public data SourceRows [linear] {
     requests: |authored|::DynamicEntryImports;
     selection: |sources|::SelectionRows;
-    files: |db|::DynamicBuffer<|custody|::SourceFile>;
-    executable: |db|::DynamicBuffer<bool8>;
-    imports: |db|::DynamicBuffer<|sources|::SourceImportBinding>;
-    edges: |db|::DynamicBuffer<|authored|::Occurrence>;
+    files: |dynamic_buffer|::DynamicBuffer<|custody|::SourceFile>;
+    executable: |dynamic_buffer|::DynamicBuffer<bool8>;
+    imports: |dynamic_buffer|::DynamicBuffer<|sources|::SourceImportBinding>;
+    edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence>;
 }
 
 public data SourceRowsAllocation {
@@ -71,7 +71,7 @@ public data SourceRowsAllocation {
 
 public machine allocate_source_rows(
 ) -> SourceRowsAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SourceRowsAllocation = match |authored|::allocate_imports() {
         |authored|::DynamicEntryImportsAllocation::Failed -> SourceRowsAllocation::Failed,
@@ -82,13 +82,13 @@ public machine allocate_source_rows(
                     SourceRowsAllocation::Failed
                 },
                 |sources|::SelectionCreateOutcome::Ok { rows as selection } ->
-                    match |db|::allocate::<|custody|::SourceFile>(0u64) {
-                        |db|::CreateOutcome::Failed -> {
+                    match |dynamic_buffer|::allocate::<|custody|::SourceFile>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
                             |sources|::release_selection(move selection);
                             |authored|::release_dynamic_entry_imports(move requests);
                             SourceRowsAllocation::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as files } -> allocate_source_bindings(move requests, move selection, move files)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as files } -> allocate_source_bindings(move requests, move selection, move files)
                     }
             }
     };
@@ -98,37 +98,37 @@ public machine allocate_source_rows(
 machine allocate_source_bindings(
     requests: |authored|::DynamicEntryImports,
     selection: |sources|::SelectionRows,
-    files: |db|::DynamicBuffer<|custody|::SourceFile>
+    files: |dynamic_buffer|::DynamicBuffer<|custody|::SourceFile>
 ) -> SourceRowsAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SourceRowsAllocation = match |db|::allocate::<bool8>(0u64) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|custody|::SourceFile>(move files);
+    let outcome: SourceRowsAllocation = match |dynamic_buffer|::allocate::<bool8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|custody|::SourceFile>(move files);
             |sources|::release_selection(move selection);
             |authored|::release_dynamic_entry_imports(move requests);
             SourceRowsAllocation::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as executable } ->
-            match |db|::allocate::<|sources|::SourceImportBinding>(0u64) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<bool8>(move executable);
-                    |db|::release::<|custody|::SourceFile>(move files);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as executable } ->
+            match |dynamic_buffer|::allocate::<|sources|::SourceImportBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<bool8>(move executable);
+                    |dynamic_buffer|::release::<|custody|::SourceFile>(move files);
                     |sources|::release_selection(move selection);
                     |authored|::release_dynamic_entry_imports(move requests);
                     SourceRowsAllocation::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as imports } ->
-                    match |db|::allocate::<|authored|::Occurrence>(0u64) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|sources|::SourceImportBinding>(move imports);
-                            |db|::release::<bool8>(move executable);
-                            |db|::release::<|custody|::SourceFile>(move files);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as imports } ->
+                    match |dynamic_buffer|::allocate::<|authored|::Occurrence>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                            |dynamic_buffer|::release::<bool8>(move executable);
+                            |dynamic_buffer|::release::<|custody|::SourceFile>(move files);
                             |sources|::release_selection(move selection);
                             |authored|::release_dynamic_entry_imports(move requests);
                             SourceRowsAllocation::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as edges } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
                             SourceRowsAllocation::Ready {
                                 storage: SourceRows {
                                     requests: move requests,
@@ -148,13 +148,13 @@ machine allocate_source_bindings(
 public machine release_source_rows(
     rows: SourceRows
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { requests, selection, files, executable, imports, edges } = move rows;
-    |db|::release::<|authored|::Occurrence>(move edges);
-    |db|::release::<|sources|::SourceImportBinding>(move imports);
-    |db|::release::<bool8>(move executable);
-    |db|::release::<|custody|::SourceFile>(move files);
+    |dynamic_buffer|::release::<|authored|::Occurrence>(move edges);
+    |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+    |dynamic_buffer|::release::<bool8>(move executable);
+    |dynamic_buffer|::release::<|custody|::SourceFile>(move files);
     |sources|::release_selection(move selection);
     |authored|::release_dynamic_entry_imports(move requests);
 }
@@ -185,7 +185,7 @@ data ScratchBuffersOutcome {
 
 machine create_scratch_buffers(
 ) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ScratchBuffersOutcome = match |typing|::create_batch() {
         |typing|::BatchAllocation::Failed -> ScratchBuffersOutcome::Failed,
@@ -197,7 +197,7 @@ machine create_scratch_buffers(
 machine create_scratch_saved_facts(
     saved_types: |typing|::TypedBatch
 ) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ScratchBuffersOutcome = match |preparation|::create_batch() {
         |preparation|::BatchAllocation::Failed -> {
@@ -215,7 +215,7 @@ machine create_scratch_saved_facts(
 machine release_scratch_buffers(
     buffers: ScratchBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { saved_types, saved_facts } = move buffers;
     |preparation|::release_batch(move saved_facts);
@@ -224,7 +224,7 @@ machine release_scratch_buffers(
 
 public machine create_scratch(
 ) -> ScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ScratchOutcome = match create_scratch_buffers() {
         ScratchBuffersOutcome::Failed -> ScratchOutcome::Failed,
@@ -274,7 +274,7 @@ public machine create_scratch(
 public machine release_scratch(
     scratch: Scratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { parsed, saved_types, saved_facts, consumption, sources } = move scratch;
     release_source_rows(move sources);

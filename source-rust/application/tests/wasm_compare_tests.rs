@@ -84,14 +84,14 @@ fn require_wasmtime() -> PathBuf {
 fn omega_compare_tests(
     case: &str,
     build: &str,
-    main: &str,
+    main_source: &str,
     target: &str,
     extra_files: &[(&str, &[u8])],
 ) -> (TemporaryDirectory, Output) {
-    let dir = TemporaryDirectory::create(case, false).unwrap();
-    let root = dir.path();
+    let directory = TemporaryDirectory::create(case, false).unwrap();
+    let root = directory.path();
     std::fs::write(root.join("build.omg"), build).unwrap();
-    std::fs::write(root.join("main.omg"), main).unwrap();
+    std::fs::write(root.join("main.omg"), main_source).unwrap();
     for (name, bytes) in extra_files {
         std::fs::write(root.join(name), bytes).unwrap();
     }
@@ -101,7 +101,7 @@ fn omega_compare_tests(
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    (dir, output)
+    (directory, output)
 }
 
 fn assert_compare_passed(case: &str, target: &str, output: &Output, expected_tests: &[&str]) {
@@ -131,20 +131,20 @@ fn assert_compare_passed(case: &str, target: &str, output: &Output, expected_tes
 fn assert_omega_run_agrees_with_wasmtime(
     case: &str,
     build: &str,
-    main: &str,
+    main_source: &str,
     target: &str,
     expected_stdout: &str,
 ) {
-    let wt = require_wasmtime();
-    let dir = TemporaryDirectory::create(case, false).unwrap();
-    let root = dir.path();
+    let wasmtime = require_wasmtime();
+    let directory = TemporaryDirectory::create(case, false).unwrap();
+    let root = directory.path();
     std::fs::write(root.join("build.omg"), build).unwrap();
-    std::fs::write(root.join("main.omg"), main).unwrap();
-    let out_dir = dir.path().join("product");
+    std::fs::write(root.join("main.omg"), main_source).unwrap();
+    let output_directory = directory.path().join("product");
 
     let built = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", target, "--build-dir"])
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
         .current_dir(root)
         .stdin(Stdio::null())
@@ -155,17 +155,21 @@ fn assert_omega_run_agrees_with_wasmtime(
         "{case} ({target}) build failed:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let report = std::fs::read_to_string(out_dir.join("build-report.txt")).unwrap_or_default();
+    let report =
+        std::fs::read_to_string(output_directory.join("build-report.txt")).unwrap_or_default();
     let _ = report;
-    let wasm_path = std::fs::read_dir(&out_dir)
+    let wasm_path = std::fs::read_dir(&output_directory)
         .unwrap()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "wasm"))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "wasm")
+        })
         .unwrap_or_else(|| {
             panic!(
                 "{case} ({target}) produced no .wasm in {}",
-                out_dir.display()
+                output_directory.display()
             )
         });
 
@@ -184,27 +188,27 @@ fn assert_omega_run_agrees_with_wasmtime(
     let psi_stdout = psi.stdout;
     let psi_stderr = psi.stderr;
 
-    let mut wt_cmd = Command::new(&wt);
-    wt_cmd
+    let mut wasmtime_command = Command::new(&wasmtime);
+    wasmtime_command
         .env_clear()
         .current_dir(root)
         .args(["run", "-C", "cache=n", "-W", "simd=y"]);
     if target.starts_with("wasm64") {
-        wt_cmd.args(["-W", "memory64=y"]);
+        wasmtime_command.args(["-W", "memory64=y"]);
     }
     if target == "wasm32_wasi_p2" {
-        wt_cmd.args(["-W", "component-model=y", "-S", "cli=y"]);
+        wasmtime_command.args(["-W", "component-model=y", "-S", "cli=y"]);
     }
     if target.contains("wasi") {
-        wt_cmd.args(["--argv0=omega-program", "--dir=."]);
+        wasmtime_command.args(["--argv0=omega-program", "--dir=."]);
     }
-    wt_cmd.arg(&wasm_path);
-    let wt_out = wt_cmd.stdin(Stdio::null()).output().unwrap();
+    wasmtime_command.arg(&wasm_path);
+    let wasmtime_output = wasmtime_command.stdin(Stdio::null()).output().unwrap();
     assert!(
-        wt_out.status.success(),
+        wasmtime_output.status.success(),
         "{case} ({target}) wasmtime failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&wt_out.stdout),
-        String::from_utf8_lossy(&wt_out.stderr)
+        String::from_utf8_lossy(&wasmtime_output.stdout),
+        String::from_utf8_lossy(&wasmtime_output.stderr)
     );
     assert_eq!(
         String::from_utf8_lossy(&psi_stdout),
@@ -212,11 +216,11 @@ fn assert_omega_run_agrees_with_wasmtime(
         "{case} ({target}) Psi stdout mismatch"
     );
     assert_eq!(
-        wt_out.stdout, psi_stdout,
+        wasmtime_output.stdout, psi_stdout,
         "{case} ({target}) Wasm/Psi stdout mismatch"
     );
     assert_eq!(
-        wt_out.stderr, psi_stderr,
+        wasmtime_output.stderr, psi_stderr,
         "{case} ({target}) Wasm/Psi stderr mismatch"
     );
 }
@@ -230,14 +234,14 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::ok>();
 }
 "#;
-    let main = r#"trait Checks { machine ok(); }
+    let main_source = r#"trait Checks { machine ok(); }
 machine entry() {}
 machine pass_ok() satisfies Checks::ok {}
 "#;
-    let dir = TemporaryDirectory::create("wasm-missing-runner", false).unwrap();
-    std::fs::write(dir.path().join("build.omg"), build).unwrap();
-    std::fs::write(dir.path().join("main.omg"), main).unwrap();
-    let missing = dir.path().join("no-such-wasmtime.exe");
+    let directory = TemporaryDirectory::create("wasm-missing-runner", false).unwrap();
+    std::fs::write(directory.path().join("build.omg"), build).unwrap();
+    std::fs::write(directory.path().join("main.omg"), main_source).unwrap();
+    let missing = directory.path().join("no-such-wasmtime.exe");
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -247,7 +251,7 @@ machine pass_ok() satisfies Checks::ok {}
             "build.omg",
         ])
         .env("OMEGA_WASMTIME_BIN", &missing)
-        .current_dir(dir.path())
+        .current_dir(directory.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -261,7 +265,7 @@ machine pass_ok() satisfies Checks::ok {}
 
 #[test]
 fn wasm32_wasi_compute_floats_aggregates_dispatch_and_affine_agree() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_core_suite" };
@@ -269,7 +273,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::suite>();
 }
 "#;
-    let main = r#"use {omega}/language/core/float/float_operations.omg;
+    let main_source = r#"use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 trait Checks {
@@ -432,7 +436,8 @@ public machine entry() crashes? Trap terminates? {
     check_dispatch_and_affine();
 }
 "#;
-    let (_dir, output) = omega_compare_tests("wasm32-core-suite", build, main, "wasm32_wasi", &[]);
+    let (_directory, output) =
+        omega_compare_tests("wasm32-core-suite", build, main_source, "wasm32_wasi", &[]);
     assert_compare_passed(
         "wasm32_core_suite",
         "wasm32_wasi",
@@ -448,7 +453,7 @@ public machine entry() crashes? Trap terminates? {
 
 #[test]
 fn wasm32_wasi_trapping_faults_and_stderr_agree_on_psi_and_wasmtime() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -485,9 +490,14 @@ public machine entry() reaches |process_authority|::StandardError crashes? Trap 
     safe_case();
 }
 "#;
-    let (_dir_ok, ok_out) =
+    let (_directory_ok, success_output) =
         omega_compare_tests("wasm32-trap-pos", build, safe_main, "wasm32_wasi", &[]);
-    assert_compare_passed("wasm32_trap_pos", "wasm32_wasi", &ok_out, &["safe_case"]);
+    assert_compare_passed(
+        "wasm32_trap_pos",
+        "wasm32_wasi",
+        &success_output,
+        &["safe_case"],
+    );
 
     let trap_main = r#"use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/stderr.omg as errcon;
@@ -507,16 +517,16 @@ public machine entry() reaches |process_authority|::StandardError crashes? Trap 
     div_zero_case();
 }
 "#;
-    let (_dir_trap, trap_out) =
+    let (_directory_trap, trap_output) =
         omega_compare_tests("wasm32-trap-neg", build, trap_main, "wasm32_wasi", &[]);
     assert!(
-        !trap_out.status.success(),
+        !trap_output.status.success(),
         "trapping registered test must reject build"
     );
     let combined = format!(
         "{}\n{}",
-        String::from_utf8_lossy(&trap_out.stdout),
-        String::from_utf8_lossy(&trap_out.stderr)
+        String::from_utf8_lossy(&trap_output.stdout),
+        String::from_utf8_lossy(&trap_output.stderr)
     );
     assert!(
         combined.contains("crashed with Trap"),
@@ -586,7 +596,7 @@ fn wasi_preview1_reads_indexed_arguments() {
 
 #[test]
 fn wasm32_wasi_console_args_and_private_filesystem_agree() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 use fs_tests.omg;
 use {omega}/build/dependency.omg;
@@ -618,7 +628,7 @@ machine build(builder: @mutable BuildPlan) {
     TestGroup::expect_file(io_group, "out.txt", "hello world");
 }
 "#;
-    let main = r#"use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+    let main_source = r#"use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 
 public trait Checks {
@@ -705,10 +715,10 @@ blocks? crashes? Trap terminates?
     }
 }
 "#;
-    let (_dir, output) = omega_compare_tests(
+    let (_directory, output) = omega_compare_tests(
         "wasm32-wasi-services",
         build,
-        main,
+        main_source,
         "wasm32_wasi",
         &[("fs_tests.omg", fs_tests.as_bytes())],
     );
@@ -774,7 +784,7 @@ blocks? terminates?
 
 #[test]
 fn wasm32_wasi_virtual_memory_and_bump_allocator_agree() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -794,7 +804,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
 }
 "#;
-    let main = r#"use {allocation}/bump/bump.omg as bump;
+    let main_source = r#"use {allocation}/bump/bump.omg as bump;
 use {allocation}/extent.omg as ext;
 use {allocation}/main.omg as bump_mem;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -869,18 +879,18 @@ public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput c
     assert_omega_run_agrees_with_wasmtime(
         "wasm32-vm-bump",
         build,
-        main,
+        main_source,
         "wasm32_wasi",
         "vm-bump-ok",
     );
 }
 
 // Build only. A regression must never execute a matching indefinite wait.
-fn assert_wasm_protocol_refused(build: &str, main: &str, reason: &str) {
+fn assert_wasm_protocol_refused(build: &str, main_source: &str, reason: &str) {
     let directory = TemporaryDirectory::create("wasm32-protocol-refusal", false).unwrap();
     let root = directory.path();
     std::fs::write(root.join("build.omg"), build).unwrap();
-    std::fs::write(root.join("main.omg"), main).unwrap();
+    std::fs::write(root.join("main.omg"), main_source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "wasm32_wasi", "build.omg"])
         .current_dir(root)
@@ -1084,7 +1094,7 @@ fn wasm32_wasi_auto_vectorized_wave2_simd128_agree() {
 
 #[test]
 fn wasm32_wasi_simd_and_atomics_agree() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1101,7 +1111,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::suite>();
 }
 "#;
-    let main = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+    let main_source = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {hardware}/simd/i16x8.omg;
 use {hardware}/simd/simd.omg;
 
@@ -1144,35 +1154,40 @@ public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap termi
     blocks? run_simd_and_atomics();
 }
 "#;
-    let (_dir, output) =
-        omega_compare_tests("wasm32-simd-atomics", build, main, "wasm32_wasi", &[]);
+    let (_directory, output) = omega_compare_tests(
+        "wasm32-simd-atomics",
+        build,
+        main_source,
+        "wasm32_wasi",
+        &[],
+    );
     assert_compare_passed(
         "wasm32_simd_atomics",
         "wasm32_wasi",
         &output,
         &["run_simd_and_atomics"],
     );
-    let matching = main.replace("wait_word: u64 = 9u64", "wait_word: u64 = 7u64");
+    let matching = main_source.replace("wait_word: u64 = 9u64", "wait_word: u64 = 7u64");
     assert_wasm_protocol_refused(build, &matching, "unreviewed builtin WasmAtomicWait64");
-    let mixed = main.replace("let woken:", "let another: u64 = 7u64;\n    _ = blocks? |core_wait|::WaitWake::wait(@another, 7u64);\n    let woken:");
-    assert_ne!(mixed, main);
+    let mixed = main_source.replace("let woken:", "let another: u64 = 7u64;\n    _ = blocks? |core_wait|::WaitWake::wait(@another, 7u64);\n    let woken:");
+    assert_ne!(mixed, main_source);
     assert_wasm_protocol_refused(build, &mixed, "unreviewed builtin WasmAtomicWait64");
 }
 
 #[test]
 fn wasm32_wasi_fixed_activation_park_step_split_lease_agrees() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     // Verify source-level `FixedActivation` (`prepare`, `step_fixed`, `park_mutable`, `open_lease`,
     // `resume_lease`, `step_split`, `park_shared`, `lease_get`, `lease_get_mutable`, `park`, `resume`,
     // and `Activation::try_claim`) agrees end-to-end between Psi and native Wasmtime.
-    let act_build = r#"use main.omg as app;
+    let activation_build_source = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_fixed_activation" };
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry_act_main);
     _ = builder.tests.group::<|app|::Checks::suite>();
 }
 "#;
-    let act_main = r#"use {omega}/language/core/concurrency/activation.omg;
+    let activation_main_source = r#"use {omega}/language/core/concurrency/activation.omg;
 use {omega}/language/core/concurrency/generator.omg;
 use {omega}/language/core/types/never.omg;
 use {omega}/language/core/concurrency/reply.omg;
@@ -1425,33 +1440,33 @@ public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates?
     blocks? run_act_try_claim();
 }
 "#;
-    let (_act_dir, act_output) = omega_compare_tests(
+    let (_activation_directory, activation_output) = omega_compare_tests(
         "wasm32-fixed-activation",
-        act_build,
-        act_main,
+        activation_build_source,
+        activation_main_source,
         "wasm32_wasi",
         &[],
     );
     assert_compare_passed(
         "wasm32_fixed_activation",
         "wasm32_wasi",
-        &act_output,
+        &activation_output,
         &[
             "run_act_main_fixed",
             "run_act_split_and_leases",
             "run_act_try_claim",
         ],
     );
-    let nested = act_main.replace(
+    let nested = activation_main_source.replace(
         "machine worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
         "machine worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {
             suspends? nested_worker(move w)
         }
         machine nested_worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Trap {",
     );
-    let (_nested_dir, nested_output) = omega_compare_tests(
+    let (_nested_directory, nested_output) = omega_compare_tests(
         "wasm32-fixed-activation-nested",
-        act_build,
+        activation_build_source,
         &nested,
         "wasm32_wasi",
         &[],
@@ -1467,17 +1482,17 @@ public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates?
         ],
     );
     // @Volatile: wire tag 122 rejects suspension outside the closed caller-owned worker graph on Wasm.
-    let unowned_suspend = act_main.replace(
+    let unowned_suspend = activation_main_source.replace(
         "public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates? {",
         "machine outer_suspending() -> u32 reaches none suspends? crashes? Trap { 1u32 }
 public machine entry_act_main() blocks? suspends? crashes? Trap crashes? Abort terminates? {
     let _s: u32 = suspends? outer_suspending();",
     );
-    assert_wasm_protocol_refused(act_build, &unowned_suspend, "tag 122");
+    assert_wasm_protocol_refused(activation_build_source, &unowned_suspend, "tag 122");
     assert_omega_run_agrees_with_wasmtime(
         "wasm32-fixed-activation-run",
-        act_build,
-        act_main,
+        activation_build_source,
+        activation_main_source,
         "wasm32_wasi",
         "",
     );
@@ -1485,31 +1500,32 @@ public machine entry_act_main() blocks? suspends? crashes? Trap crashes? Abort t
 
 #[test]
 fn wasm32_wasi_negative_twins_refuse_asm_and_host_os_bindings() {
-    let asm_build = r#"use main.omg as app;
+    let assembly_build = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "asm_refusal" };
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
 }
 "#;
-    let asm_main = r#"public asm machine entry() { mfence; ret; }
+    let assembly_main = r#"public asm machine entry() { mfence; ret; }
 "#;
-    let dir_asm = TemporaryDirectory::create("wasm-neg-asm", false).unwrap();
-    std::fs::write(dir_asm.path().join("build.omg"), asm_build).unwrap();
-    std::fs::write(dir_asm.path().join("main.omg"), asm_main).unwrap();
-    let asm_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let directory_assembly = TemporaryDirectory::create("wasm-neg-asm", false).unwrap();
+    std::fs::write(directory_assembly.path().join("build.omg"), assembly_build).unwrap();
+    std::fs::write(directory_assembly.path().join("main.omg"), assembly_main).unwrap();
+    let assembly_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "wasm32_wasi", "build.omg"])
-        .current_dir(dir_asm.path())
+        .current_dir(directory_assembly.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let asm_stderr = String::from_utf8_lossy(&asm_out.stderr);
+    let assembly_stderr = String::from_utf8_lossy(&assembly_output.stderr);
     assert!(
-        !asm_out.status.success(),
-        "asm block must fail on wasm32_wasi: {asm_stderr}"
+        !assembly_output.status.success(),
+        "asm block must fail on wasm32_wasi: {assembly_stderr}"
     );
     assert!(
-        asm_stderr.contains("contains checked assembly") && asm_stderr.contains("wasm32_wasi"),
-        "expected Stage 01 checked-assembly refusal naming wasm32_wasi, got: {asm_stderr}"
+        assembly_stderr.contains("contains checked assembly")
+            && assembly_stderr.contains("wasm32_wasi"),
+        "expected Stage 01 checked-assembly refusal naming wasm32_wasi, got: {assembly_stderr}"
     );
 
     let host_bind_build = r#"use {omega}/language/core/process/external_binding.omg as native;
@@ -1534,24 +1550,24 @@ machine build(builder: @mutable BuildPlan) {
 }
 public machine entry() { let _ = HostApi::pid(); }
 "#;
-    let dir_bind = TemporaryDirectory::create("wasm-neg-pe", false).unwrap();
-    std::fs::write(dir_bind.path().join("build.omg"), host_bind_build).unwrap();
-    std::fs::write(dir_bind.path().join("main.omg"), host_bind_main).unwrap();
-    let bind_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let directory_bind = TemporaryDirectory::create("wasm-neg-pe", false).unwrap();
+    std::fs::write(directory_bind.path().join("build.omg"), host_bind_build).unwrap();
+    std::fs::write(directory_bind.path().join("main.omg"), host_bind_main).unwrap();
+    let bind_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "wasm32_wasi", "build.omg"])
-        .current_dir(dir_bind.path())
+        .current_dir(directory_bind.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert!(
-        !bind_out.status.success(),
+        !bind_output.status.success(),
         "PE DllImport must be refused on wasm32_wasi"
     );
 }
 
 #[test]
 fn wasm32_freestanding_compare_tests_and_shared_library_export() {
-    let wt = require_wasmtime();
+    let wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "freestanding32" };
@@ -1559,7 +1575,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::compute>();
 }
 "#;
-    let main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
+    let main_source = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 trait Checks { machine compute() crashes? Trap; }
 machine expect(ok: bool8) crashes? Trap {
     transition ok { true -> done(), false -> fail() }
@@ -1609,11 +1625,17 @@ machine policy_test() satisfies Checks::compute crashes? Trap {
 }
 public machine entry() crashes? Trap { arith_test(); }
 "#;
-    let (_dir, out) = omega_compare_tests("wasm32-free", build, main, "wasm32_freestanding", &[]);
+    let (_directory, command_output) = omega_compare_tests(
+        "wasm32-free",
+        build,
+        main_source,
+        "wasm32_freestanding",
+        &[],
+    );
     assert_compare_passed(
         "wasm32_freestanding",
         "wasm32_freestanding",
-        &out,
+        &command_output,
         &[
             "arith_test",
             "wrapping_test",
@@ -1623,7 +1645,7 @@ public machine entry() crashes? Trap { arith_test(); }
     );
 
     // SharedLibrary export check via wasmtime --invoke
-    let lib_build = r#"use {omega}/language/core/process/external_binding.omg as native;
+    let library_build = r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as lib;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "math32" };
@@ -1634,18 +1656,18 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let lib_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
+    let library_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 public machine add_pair(a: i32, b: i32) -> i32 { a +% b }
 "#;
-    let lib_dir = TemporaryDirectory::create("wasm32-free-lib", false).unwrap();
-    let out_dir = lib_dir.path().join("out");
-    std::fs::write(lib_dir.path().join("build.omg"), lib_build).unwrap();
-    std::fs::write(lib_dir.path().join("main.omg"), lib_main).unwrap();
+    let library_directory = TemporaryDirectory::create("wasm32-free-lib", false).unwrap();
+    let output_directory = library_directory.path().join("out");
+    std::fs::write(library_directory.path().join("build.omg"), library_build).unwrap();
+    std::fs::write(library_directory.path().join("main.omg"), library_main).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "wasm32_freestanding", "--build-dir"])
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
-        .current_dir(lib_dir.path())
+        .current_dir(library_directory.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1654,9 +1676,9 @@ public machine add_pair(a: i32, b: i32) -> i32 { a +% b }
         "wasm32_freestanding SharedLibrary build failed:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let wasm_path = out_dir.join("math32.wasm");
+    let wasm_path = output_directory.join("math32.wasm");
     assert!(wasm_path.is_file(), "expected {}", wasm_path.display());
-    let invoke = Command::new(&wt)
+    let invoke = Command::new(&wasmtime)
         .args(["run", "--invoke", "add_pair"])
         .arg(&wasm_path)
         .args(["19", "23"])
@@ -1672,7 +1694,7 @@ public machine add_pair(a: i32, b: i32) -> i32 { a +% b }
 
 #[test]
 fn wasm32_wasi_p2_compare_tests_and_shared_library_component_wit() {
-    let wt = require_wasmtime();
+    let wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
 use p2_tests.omg;
 use {omega}/build/dependency.omg;
@@ -1701,7 +1723,7 @@ machine build(builder: @mutable BuildPlan) {
     TestGroup::expect_file(g, "out.txt", "p2!");
 }
 "#;
-    let main = r#"use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+    let main_source = r#"use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 
 public trait Checks {
@@ -1782,17 +1804,22 @@ blocks? crashes? Trap
     }
 }
 "#;
-    let (_dir, out) = omega_compare_tests(
+    let (_directory, command_output) = omega_compare_tests(
         "wasm32-p2-app",
         build,
-        main,
+        main_source,
         "wasm32_wasi_p2",
         &[("p2_tests.omg", p2_tests.as_bytes())],
     );
-    assert_compare_passed("wasm32_p2_app", "wasm32_wasi_p2", &out, &["run_p2"]);
+    assert_compare_passed(
+        "wasm32_p2_app",
+        "wasm32_wasi_p2",
+        &command_output,
+        &["run_p2"],
+    );
 
     // SharedLibrary component + .wit check via `wasmtime compile -W component-model=y`
-    let lib_build = r#"use {omega}/language/core/process/external_binding.omg as native;
+    let library_build = r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as lib;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "greeter" };
@@ -1803,18 +1830,18 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let lib_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
+    let library_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 public machine double_val(v: i32) -> i32 { v *% 2i32 }
 "#;
-    let lib_dir = TemporaryDirectory::create("wasm32-p2-lib", false).unwrap();
-    let out_dir = lib_dir.path().join("out");
-    std::fs::write(lib_dir.path().join("build.omg"), lib_build).unwrap();
-    std::fs::write(lib_dir.path().join("main.omg"), lib_main).unwrap();
+    let library_directory = TemporaryDirectory::create("wasm32-p2-lib", false).unwrap();
+    let output_directory = library_directory.path().join("out");
+    std::fs::write(library_directory.path().join("build.omg"), library_build).unwrap();
+    std::fs::write(library_directory.path().join("main.omg"), library_main).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "wasm32_wasi_p2", "--build-dir"])
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
-        .current_dir(lib_dir.path())
+        .current_dir(library_directory.path())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1823,14 +1850,14 @@ public machine double_val(v: i32) -> i32 { v *% 2i32 }
         "wasm32_wasi_p2 SharedLibrary build failed:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let wasm_path = out_dir.join("greeter.wasm");
-    let wit_path = out_dir.join("greeter.wit");
-    let cwasm_path = out_dir.join("greeter.cwasm");
+    let wasm_path = output_directory.join("greeter.wasm");
+    let wit_path = output_directory.join("greeter.wit");
+    let cwasm_path = output_directory.join("greeter.cwasm");
     assert!(wasm_path.is_file(), "expected {}", wasm_path.display());
     assert!(wit_path.is_file(), "expected {}", wit_path.display());
     let wit = std::fs::read_to_string(&wit_path).unwrap();
     assert!(wit.contains("double-val"), "unexpected WIT:\n{wit}");
-    let compile = Command::new(&wt)
+    let compile = Command::new(&wasmtime)
         .args(["compile", "-W", "component-model=y", "-o"])
         .arg(&cwasm_path)
         .arg(&wasm_path)
@@ -1845,7 +1872,7 @@ public machine double_val(v: i32) -> i32 { v *% 2i32 }
 
 #[test]
 fn wasm64_wasi_and_wasm64_freestanding_compare_tests_agree() {
-    let _wt = require_wasmtime();
+    let _wasmtime = require_wasmtime();
     let build64_wasi_compare = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -1889,14 +1916,19 @@ public machine entry() reaches |proc_auth|::StandardOutput crashes? Trap {
     run_check64();
 }
 "#;
-    let (_d64c, out64c) = omega_compare_tests(
+    let (_wasi64_comparison_directory, wasi64_comparison_output) = omega_compare_tests(
         "wasm64-wasi-cmp",
         build64_wasi_compare,
         main64_wasi_compare,
         "wasm64_wasi",
         &[],
     );
-    assert_compare_passed("wasm64_wasi_cmp", "wasm64_wasi", &out64c, &["run_check64"]);
+    assert_compare_passed(
+        "wasm64_wasi_cmp",
+        "wasm64_wasi",
+        &wasi64_comparison_output,
+        &["run_check64"],
+    );
 
     let build64_vm = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -1956,7 +1988,7 @@ machine run_64() satisfies Checks::compute64 crashes? Trap {
 }
 public machine entry() crashes? Trap { run_64(); }
 "#;
-    let (_d64f, out64f) = omega_compare_tests(
+    let (_freestanding64_directory, freestanding64_output) = omega_compare_tests(
         "wasm64-free",
         build64_free,
         main64_free,
@@ -1966,7 +1998,7 @@ public machine entry() crashes? Trap { run_64(); }
     assert_compare_passed(
         "wasm64_freestanding",
         "wasm64_freestanding",
-        &out64f,
+        &freestanding64_output,
         &["run_64"],
     );
 }
@@ -1974,7 +2006,7 @@ public machine entry() crashes? Trap { run_64(); }
 #[test]
 fn wasm64_wasi_pointer_narrowing_fails_closed_above_4gib() {
     let _wasmtime = require_wasmtime();
-    let build64 = r#"use main.omg as app;
+    let wasm64_build_source = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 
@@ -1989,7 +2021,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::ptr_bounds>();
 }
 "#;
-    let main64 = r#"use {system}/console/platforms/wasm/wasm64_wasi/console_impl.omg as w64;
+    let wasm64_main_source = r#"use {system}/console/platforms/wasm/wasm64_wasi/console_impl.omg as w64;
 use {system}/filesystem/platforms/wasm/wasm64_wasi/filesystem_impl.omg as w64fs;
 
 trait Checks { machine ptr_bounds() crashes? Trap; }
@@ -2040,12 +2072,17 @@ machine run_ptr_bounds() satisfies Checks::ptr_bounds crashes? Trap {
 
 public machine entry() crashes? Trap { run_ptr_bounds(); }
 "#;
-    let (_d64p, out64p) =
-        omega_compare_tests("wasm64-ptr-narrow", build64, main64, "wasm64_wasi", &[]);
+    let (_pointer_bounds_directory, pointer_bounds_output) = omega_compare_tests(
+        "wasm64-ptr-narrow",
+        wasm64_build_source,
+        wasm64_main_source,
+        "wasm64_wasi",
+        &[],
+    );
     assert_compare_passed(
         "wasm64_wasi_ptr_narrow",
         "wasm64_wasi",
-        &out64p,
+        &pointer_bounds_output,
         &["run_ptr_bounds"],
     );
 }

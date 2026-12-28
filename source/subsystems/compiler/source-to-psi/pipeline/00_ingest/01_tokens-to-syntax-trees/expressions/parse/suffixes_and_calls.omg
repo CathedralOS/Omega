@@ -16,12 +16,12 @@ use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use parse/state.omg as st;
 use parse/match_expr.omg as mexpr;
 use parse/primary_and_struct.omg as prim;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // expressions/primary.rs::try_uninvoked_application. The name belongs to
 // this expression, so retain its path and extend only its expression span.
@@ -32,7 +32,7 @@ machine try_uninvoked_application(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     separator: |input|::ParserCursor,
     selected: |values|::StaticSymbolApplication,
     end: u64,
@@ -47,7 +47,7 @@ machine try_uninvoked_application(
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
-                    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+                    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
                     match {
                         |values|::has_application(application) || depth >= starts.length || starts[depth] != name.source_span.span.start ->
                             |st|::refuse(|st|::ExpressionError::ExplicitArguments, separator),
@@ -58,7 +58,7 @@ machine try_uninvoked_application(
                         _ -> {
                             let next_extra: u32 = |values|::store_name_extra(table, name, members, selected);
                             |values|::expr_nodes_set(table, index - 1, |values|::ExpressionNode::Name { members: members, extra: next_extra });
-                            mutable sp_row: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
+                            mutable sp_row: |relocation|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
                             sp_row.span.end = match end <= 4294967295u64 {
                                 true -> end as u32,
                                 false -> 0u32
@@ -87,7 +87,7 @@ machine outer_chain(
 ) -> bool8
     terminates by depth
 {
-    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+    let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
         depth == stack.base -> true,
         depth > stack.base && depth <= frames.length && ((frames[depth - 1] in |st|::Frame::Binary) || (frames[depth - 1] in |st|::Frame::Prefix) || (frames[depth - 1] in |st|::Frame::SimplePrefix)) ->
@@ -103,7 +103,7 @@ machine accepts_membership(
     depth: u64
 ) -> bool8 {
     let restricted: bool8 = (stack.goal in |st|::Goal::ProofFact) || (stack.goal in |st|::Goal::NoStructLiteralOrMembership) || (stack.goal in |st|::Goal::ConstInteger);
-    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+    let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
     let outcome: bool8 = match {
         restricted && outer_chain(stack, depth) -> false,
         depth == stack.base -> true,
@@ -135,10 +135,10 @@ public machine chain_operand(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
-    right: |rel|::PageHandle,
+    right: |relocation|::PageHandle,
     rest: |input|::ParserCursor
 ) -> |st|::Step
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let found: |operators|::Operator = |operators|::next_operator(stream, rest);
     let stop: bool8 = (stack.goal in |st|::Goal::ConstInteger) && |operators|::ends_static_argument(found.infix) && outer_chain(stack, depth);
@@ -147,7 +147,7 @@ public machine chain_operand(
         false -> found
     };
     let code: u8 = |input|::cursor_code(stream, rest);
-    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+    let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
     let outcome: |st|::Step = match {
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in") && accepts_membership(stack, depth) -> {
             stack.pending_membership = |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression);
@@ -162,7 +162,7 @@ public machine chain_operand(
                 false -> {
                     match frame {
                         |st|::Frame::Prefix -> {
-                            let pfs: @[|st|::PrefixFrame] = |dyn|::as_slice::<|st|::PrefixFrame>(@stack.prefix_frames);
+                            let pfs: @[|st|::PrefixFrame] = |dynamic_buffer|::as_slice::<|st|::PrefixFrame>(@stack.prefix_frames);
                             match depth <= pfs.length {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
@@ -187,9 +187,9 @@ public machine chain_operand(
                                 tag == 5u8 -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
                                 _ -> |unary|::Prefix::Negate
                             };
-                            let saved_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                            let saved_location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                 source_id: pf_sid as u32,
-                                span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
+                                span: |relocation|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                             };
                             match |unary|::apply_unary_prefix(source, table, saved_prefix_kind, saved_location, right) {
                                 |unary|::Applied::Refused { issue, site } -> |st|::refuse(|st|::ExpressionError::Unary { issue: issue }, site),
@@ -202,11 +202,11 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::FieldValue -> {
-                            match depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|named_fields|::TestField>(@stack.field_value_frames) {
+                            match depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dynamic_buffer|::len::<|named_fields|::TestField>(@stack.field_value_frames) {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
-                                    let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
-                                    let field: |named_fields|::TestField = |dyn|::as_slice::<|named_fields|::TestField>(@stack.field_value_frames)[depth - 1];
+                                    let state: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+                                    let field: |named_fields|::TestField = |dynamic_buffer|::as_slice::<|named_fields|::TestField>(@stack.field_value_frames)[depth - 1];
                                     match {
                                         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64))), "case") ->
                                             |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, field.site),
@@ -218,7 +218,7 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::Match -> {
-                            let mfs: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                            let mfs: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
                             match depth <= mfs.length {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, mfs[depth - 1], right, rest)
@@ -249,7 +249,7 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::Arguments -> {
-                            let cfs: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@stack.call_frames);
+                            let cfs: @[|st|::CallFrame] = |dynamic_buffer|::as_slice::<|st|::CallFrame>(@stack.call_frames);
                             match depth <= cfs.length {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
@@ -280,7 +280,7 @@ public machine chain_operand(
                             }
                         },
                         |st|::Frame::StructLiteral -> {
-                            let sfs: @[|constructors|::StructLiteralFrame] = |dyn|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
+                            let sfs: @[|constructors|::StructLiteralFrame] = |dynamic_buffer|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
                             match depth <= sfs.length {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
@@ -354,12 +354,12 @@ public machine chain_operand(
                                 },
                                 infix.precedence >= next.infix.precedence -> {
                                     let node: |values|::ExpressionNode = |operators|::binary_node(left, infix, right);
-                                    let op_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                    let operator_span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
-                                        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
+                                        span: |relocation|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                                     };
                                     |st|::Step::Value {
-                                        result: |st|::insert(table, generation, op_span, node, rest),
+                                        result: |st|::insert(table, generation, operator_span, node, rest),
                                         depth: depth - 1
                                     }
                                 },
@@ -400,7 +400,7 @@ public machine chain_operand(
 machine push_operator(
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
-    left: |rel|::PageHandle,
+    left: |relocation|::PageHandle,
     site: |input|::ParserCursor,
     next: |operators|::Operator
 ) -> |st|::Step {
@@ -443,7 +443,7 @@ public machine finish_zero_value(
     table: @mutable |values|::ExpressionTable,
     stack: @|st|::ExpressionStack,
     depth: u64,
-    type_reference: |rel|::PageHandle,
+    type_reference: |relocation|::PageHandle,
     cursor: |input|::ParserCursor
 ) -> |st|::Step {
     let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
@@ -461,10 +461,10 @@ public machine finish_zero_value(
             |st|::Step::Stop {
                 result: |st|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: closing }
             },
-        depth >= |dyn|::len::<u32>(@stack.starts) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+        depth >= |dynamic_buffer|::len::<u32>(@stack.starts) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         _ -> {
-            let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
-            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
+            let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
+            let location: |relocation|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
             let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
             |st|::Step::Value {
                 result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
@@ -479,9 +479,9 @@ public machine finish_requirement_binding(
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     types: @|types|::TypeReferenceTable,
-    machine_expr: |rel|::PageHandle,
+    machine_expr: |relocation|::PageHandle,
     depth: u64,
-    trait_reference: |rel|::PageHandle,
+    trait_reference: |relocation|::PageHandle,
     cursor: |input|::ParserCursor
 ) -> |st|::Step {
     let trait_slot: u64 = trait_reference.arena_index as u64;
@@ -495,13 +495,13 @@ public machine finish_requirement_binding(
                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
                 _ -> |types|::StaticName { .. }
             };
-            let lifetime_args: |rel|::PageHandleSpan = match node {
+            let lifetime_args: |relocation|::PageHandleSpan = match node {
                 |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments,
-                _ -> |rel|::PageHandleSpan { .. }
+                _ -> |relocation|::PageHandleSpan { .. }
             };
-            let type_args: |rel|::PageHandleSpan = match node {
+            let type_arguments: |relocation|::PageHandleSpan = match node {
                 |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
-                _ -> |rel|::PageHandleSpan { .. }
+                _ -> |relocation|::PageHandleSpan { .. }
             };
             let name_slot: u64 = trait_name_info.path.start.arena_index as u64;
             let valid_trait_name: bool8 = trait_name_info.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && trait_name_info.path.count == 1u32
@@ -526,14 +526,19 @@ public machine finish_requirement_binding(
                                         machine_expr: machine_expr,
                                         trait_name: |types|::tref_names_get(types, name_slot - 1u64),
                                         trait_lifetime_arguments: lifetime_args,
-                                        trait_arguments: type_args,
+                                        trait_arguments: type_arguments,
                                         requirement: requirement
                                     };
-                                    let start_span: |rel|::SyntaxSourceSpan = match machine_slot > 0u64 && machine_slot <= table.spans.length {
+                                    let start_span: |relocation|::SyntaxSourceSpan = match machine_slot > 0u64 && machine_slot <= table.spans.length {
                                         true -> |values|::expr_spans_get(table, machine_slot - 1u64),
                                         false -> requirement.source_span
                                     };
-                                    let handle: |rel|::PageHandle = |values|::insert_requirement_binding(table, trait_reference.generation, start_span, binding);
+                                    let handle: |relocation|::PageHandle = |values|::insert_requirement_binding(
+                                        table,
+                                        trait_reference.generation,
+                                        start_span,
+                                        binding
+                                    );
                                     let result: |st|::ExpressionResult = match handle.arena_index == 0u32 {
                                         true -> |st|::ExpressionResult::Incomplete,
                                         false -> |st|::ExpressionResult::Parsed {
@@ -560,22 +565,22 @@ public machine begin_applied_requirement(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
-    type_reference: |rel|::PageHandle,
+    type_reference: |relocation|::PageHandle,
     closing: u64,
     separator: u64,
     target: |identifiers|::Identifier,
     rest: |input|::ParserCursor
 ) -> |st|::Step {
-    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
     let outcome: |st|::Step = match depth < starts.length && closing < |tokens|::COMPACT_MAX_TOKENS {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            let location: |rel|::SyntaxSourceSpan = |st|::list_span(
+            let location: |relocation|::SyntaxSourceSpan = |st|::list_span(
                 stream,
                 starts[depth],
                 |input|::ParserCursor { source_id: rest.source_id, pos: (closing) as u32, .. }
             );
-            let receiver: |rel|::PageHandle = |values|::insert(
+            let receiver: |relocation|::PageHandle = |values|::insert(
                 table,
                 type_reference.generation,
                 location,
@@ -693,13 +698,13 @@ public machine finish_static_arguments(
             |st|::Step::StaticType
         },
         |generic|::Result::Uninvoked { application, end, after } -> {
-            let handle: |rel|::PageHandle = match head {
+            let handle: |relocation|::PageHandle = match head {
                 |st|::StaticHead::Pending { name, members } ->
                     |values|::insert_name(table, generation, name.source_span, name, members, |values|::StaticSymbolApplication { .. }),
                 |st|::StaticHead::Published { purpose } ->
                     match purpose {
                         |st|::ArgumentsPurpose::Call { callee } -> callee,
-                        _ -> |rel|::PageHandle { .. }
+                        _ -> |relocation|::PageHandle { .. }
                     }
             };
             try_uninvoked_application(source, stream, table, types, stack, depth, handle, separator, application, end, after)
@@ -745,7 +750,7 @@ public machine finish_arguments(
     base: u64,
     cursor: |input|::ParserCursor
 ) -> |st|::Step {
-    let owner: |rel|::PageHandle = match purpose {
+    let owner: |relocation|::PageHandle = match purpose {
         |st|::ArgumentsPurpose::Call { callee } -> callee,
         |st|::ArgumentsPurpose::AppliedRequirement { receiver,.. } -> receiver
     };
@@ -759,14 +764,14 @@ public machine finish_arguments(
             match |st|::publish_values(owner.generation, table, stack, base) {
                 |st|::Published::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 |st|::Published::List { handles } -> {
-                    let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+                    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
                     match depth < starts.length {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> {
-                            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
-                            let handle: |rel|::PageHandle = match purpose {
+                            let location: |relocation|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
+                            let handle: |relocation|::PageHandle = match purpose {
                                 |st|::ArgumentsPurpose::Call { callee } -> {
-                                    let built: |rel|::PageHandle = |calls|::build_call_expression_handle(
+                                    let built: |relocation|::PageHandle = |calls|::build_call_expression_handle(
                                         source,
                                         table,
                                         callee,
@@ -813,7 +818,7 @@ public machine begin_index(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
-    collection: |rel|::PageHandle,
+    collection: |relocation|::PageHandle,
     opening: |input|::ParserCursor
 ) -> |st|::Step {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (opening.pos as u64));
@@ -825,7 +830,7 @@ public machine begin_index(
     };
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let outcome: |st|::Step = match |st|::range_separator(|input|::cursor_code(stream, after)) {
-        true -> range_end(stream, table, stack, depth, site, |rel|::PageHandle { .. }, after),
+        true -> range_end(stream, table, stack, depth, site, |relocation|::PageHandle { .. }, after),
         false -> |st|::descend(stack, depth, |st|::Frame::IndexStart { site: site }, after)
     };
     outcome
@@ -837,7 +842,7 @@ machine range_end(
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
     site: |st|::IndexSite,
-    start: |rel|::PageHandle,
+    start: |relocation|::PageHandle,
     separator: |input|::ParserCursor
 ) -> |st|::Step {
     let inclusive: bool8 = |input|::cursor_code(stream, separator) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL;
@@ -846,7 +851,7 @@ machine range_end(
         |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_BRACKET ->
             |st|::descend(stack, depth, |st|::Frame::IndexEnd { site: site, start: start, end_inclusive: inclusive }, after),
         inclusive -> |st|::refuse(|st|::ExpressionError::InclusiveRangeMissingEnd, separator),
-        _ -> finish_range(stream, table, depth, site, start, |rel|::PageHandle { .. }, false, after)
+        _ -> finish_range(stream, table, depth, site, start, |relocation|::PageHandle { .. }, false, after)
     };
     outcome
 }
@@ -856,14 +861,14 @@ machine finish_range(
     table: @mutable |values|::ExpressionTable,
     depth: u64,
     site: |st|::IndexSite,
-    start: |rel|::PageHandle,
-    end: |rel|::PageHandle,
+    start: |relocation|::PageHandle,
+    end: |relocation|::PageHandle,
     inclusive: bool8,
     closing: |input|::ParserCursor
 ) -> |st|::Step {
     let bounds: |values|::TableRangeExpression = |values|::TableRangeExpression { start: start, end: end, end_inclusive: inclusive };
     let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
-    let handle: |rel|::PageHandle = |values|::insert(table, site.collection.generation, |rel|::SyntaxSourceSpan { .. }, node);
+    let handle: |relocation|::PageHandle = |values|::insert(table, site.collection.generation, |relocation|::SyntaxSourceSpan { .. }, node);
     transition handle.arena_index == 0 {
         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         false -> finish_index(stream, table, depth, site, handle, closing)
@@ -875,7 +880,7 @@ machine finish_index(
     table: @mutable |values|::ExpressionTable,
     depth: u64,
     site: |st|::IndexSite,
-    index: |rel|::PageHandle,
+    index: |relocation|::PageHandle,
     closing: |input|::ParserCursor
 ) -> |st|::Step {
     let outcome: |st|::Step = match |input|::cursor_code(stream, closing) == |input|::PUNCT_RIGHT_BRACKET {
@@ -883,9 +888,9 @@ machine finish_index(
         true -> {
             let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression { collection: site.collection, index: index };
             let node: |values|::ExpressionNode = |values|::ExpressionNode::Indexed { expression: indexed };
-            let operator_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+            let operator_span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                 source_id: site.source_id as u32,
-                span: |rel|::SyntaxSpan { start: site.span_start as u32, end: site.span_end as u32 }
+                span: |relocation|::SyntaxSpan { start: site.span_start as u32, end: site.span_end as u32 }
             };
             |st|::Step::Value {
                 result: |st|::insert(table, site.collection.generation, operator_span, node, |input|::cursor_advance(stream, closing)),

@@ -53,44 +53,44 @@ machine read_u32_le(
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
-    let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
-    let b3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
-    b0 | b1 | b2 | b3
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let shifted_byte_1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let shifted_byte_2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let shifted_byte_3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    input_byte_0 | shifted_byte_1 | shifted_byte_2 | shifted_byte_3
 }
 
 machine collect_spans_loop(
     fragment_section_offset: u64,
     function_end: u64,
     spans: @[AttributedSpan],
-    out_regions: @mutable [NativeCodeRegion],
+    output_regions: @mutable [NativeCodeRegion],
     index: u64,
     written: u64
 ) -> CanonicalRegionsResult
-    requires index <= spans.length && written <= out_regions.length
+    requires index <= spans.length && written <= output_regions.length
     terminates by spans.length - index
 {
     let outcome: CanonicalRegionsResult = match index >= spans.length {
         true -> CanonicalRegionsResult { ok: true, count: written },
         false -> {
             let span: AttributedSpan = spans[index];
-            let fn_off: u64 = span.function_offset;
-            let sec_off: u64 = span.section_offset;
+            let function_offset: u64 = span.function_offset;
+            let sec_offset: u64 = span.section_offset;
             let byte_length: u64 = span.byte_count;
-            let coord_ok: bool8 = sec_off >= fragment_section_offset && sec_off - fragment_section_offset == fn_off && sec_off <= function_end
-                && byte_length <= function_end - sec_off;
+            let coord_ok: bool8 = sec_offset >= fragment_section_offset && sec_offset - fragment_section_offset == function_offset && sec_offset <= function_end
+                && byte_length <= function_end - sec_offset;
             match coord_ok {
                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                 true ->
                     match byte_length == 0u64 {
-                        true -> collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written),
+                        true -> collect_spans_loop(fragment_section_offset, function_end, spans, output_regions, index + 1u64, written),
                         false ->
-                            match written < out_regions.length {
+                            match written < output_regions.length {
                                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                                 true -> {
-                                    out_regions[written] = NativeCodeRegion { section_offset: sec_off, length: byte_length };
-                                    collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written + 1u64)
+                                    output_regions[written] = NativeCodeRegion { section_offset: sec_offset, length: byte_length };
+                                    collect_spans_loop(fragment_section_offset, function_end, spans, output_regions, index + 1u64, written + 1u64)
                                 }
                             }
                     }
@@ -217,44 +217,44 @@ machine sort_regions_heapsort(
 machine coalesce_regions_loop(
     regions: @mutable [NativeCodeRegion],
     count: u64,
-    read_idx: u64,
-    write_idx: u64,
+    read_index: u64,
+    write_index: u64,
     previous_end: u64
 ) -> CanonicalRegionsResult
-    requires count <= regions.length && read_idx <= count && write_idx <= read_idx
-    terminates by count - read_idx
+    requires count <= regions.length && read_index <= count && write_index <= read_index
+    terminates by count - read_index
 {
-    let outcome: CanonicalRegionsResult = match read_idx >= count {
-        true -> CanonicalRegionsResult { ok: true, count: write_idx },
+    let outcome: CanonicalRegionsResult = match read_index >= count {
+        true -> CanonicalRegionsResult { ok: true, count: write_index },
         false -> {
-            let span: NativeCodeRegion = regions[read_idx];
-            let sec_off: u64 = span.section_offset;
+            let span: NativeCodeRegion = regions[read_index];
+            let sec_offset: u64 = span.section_offset;
             let byte_length: u64 = span.length;
-            match sec_off <= MAX_U64 - byte_length {
+            match sec_offset <= MAX_U64 - byte_length {
                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                 true -> {
-                    let end: u64 = sec_off + byte_length;
-                    match write_idx > 0u64 && sec_off <= previous_end {
+                    let end: u64 = sec_offset + byte_length;
+                    match write_index > 0u64 && sec_offset <= previous_end {
                         true -> {
                             let new_end: u64 = match end > previous_end {
                                 true -> end,
                                 false -> previous_end
                             };
-                            let prev: NativeCodeRegion = regions[write_idx - 1u64];
-                            match new_end >= prev.section_offset {
+                            let previous: NativeCodeRegion = regions[write_index - 1u64];
+                            match new_end >= previous.section_offset {
                                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                                 true -> {
-                                    regions[write_idx - 1u64] = NativeCodeRegion {
-                                        section_offset: prev.section_offset,
-                                        length: new_end - prev.section_offset
+                                    regions[write_index - 1u64] = NativeCodeRegion {
+                                        section_offset: previous.section_offset,
+                                        length: new_end - previous.section_offset
                                     };
-                                    coalesce_regions_loop(regions, count, read_idx + 1u64, write_idx, new_end)
+                                    coalesce_regions_loop(regions, count, read_index + 1u64, write_index, new_end)
                                 }
                             }
                         },
                         false -> {
-                            regions[write_idx] = span;
-                            coalesce_regions_loop(regions, count, read_idx + 1u64, write_idx + 1u64, end)
+                            regions[write_index] = span;
+                            coalesce_regions_loop(regions, count, read_index + 1u64, write_index + 1u64, end)
                         }
                     }
                 }
@@ -331,9 +331,9 @@ machine partition_point_regions_loop(
             match half <= span_m1 && half < regions.length - lo {
                 false -> lo,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match regions[mid].section_offset <= entry {
-                        true -> partition_point_regions_loop(regions, entry, mid + 1u64, span_m1 - half),
+                    let midpoint: u64 = lo + half;
+                    match regions[midpoint].section_offset <= entry {
+                        true -> partition_point_regions_loop(regions, entry, midpoint + 1u64, span_m1 - half),
                         false -> partition_point_regions_loop(regions, entry, lo, half)
                     }
                 }
@@ -510,19 +510,19 @@ public data BranchEdge [copy] {
 }
 
 machine clear_bools_loop(
-    out: @mutable [bool8],
+    output: @mutable [bool8],
     index: u64,
     count: u64
 )
     requires index <= count
-    requires count <= out.length
+    requires count <= output.length
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out[index] = false;
-            clear_bools_loop(out, index + 1u64, count)
+            output[index] = false;
+            clear_bools_loop(output, index + 1u64, count)
         }
     };
 }
@@ -582,30 +582,30 @@ public machine block_ids_strictly_sorted(
 machine find_block_index_binary(
     block_ids: @[u64],
     target: u64,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64,
     count: u64
 ) -> u64
     requires count <= block_ids.length
-    requires lo <= count
-    requires byte_length <= count - lo
+    requires lower_bound <= count
+    requires byte_length <= count - lower_bound
     terminates by byte_length
 {
     let outcome: u64 = match byte_length == 0u64 {
         true -> count,
         false -> {
             let half: u64 = byte_length / 2u64;
-            match half < byte_length && half < count - lo {
+            match half < byte_length && half < count - lower_bound {
                 false -> count,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: u64 = block_ids[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let current: u64 = block_ids[midpoint];
                     match current == target {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match current < target {
-                                true -> find_block_index_binary(block_ids, target, mid + 1u64, byte_length - half - 1u64, count),
-                                false -> find_block_index_binary(block_ids, target, lo, half, count)
+                                true -> find_block_index_binary(block_ids, target, midpoint + 1u64, byte_length - half - 1u64, count),
+                                false -> find_block_index_binary(block_ids, target, lower_bound, half, count)
                             }
                     }
                 }
@@ -724,8 +724,8 @@ machine clear_elided_fallthrough_loop_headers_loop(
     match index < block_ids.length {
         false -> {},
         true -> {
-            let prev: u64 = index - 1u64;
-            match headers[index] && pred_ends_with_elided_jump[prev] && pred_elided_jump_target[prev] == block_ids[index] {
+            let previous: u64 = index - 1u64;
+            match headers[index] && pred_ends_with_elided_jump[previous] && pred_elided_jump_target[previous] == block_ids[index] {
                 true -> {
                     headers[index] = false;
                 },

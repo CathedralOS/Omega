@@ -1,14 +1,14 @@
 use {native_selected_instructions}/conditions.omg;
-use ccmp_model.omg as cm;
-use ccmp_fold.omg as cf;
+use ccmp_model.omg;
+use ccmp_fold.omg;
 
 public data TestBufs {
-    insts: [|cm|::InstRec; 16];
+    insts: [|ccmp_model|::InstRec; 16];
     is_multi_def: [bool8; 16];
     use_counts: [u64; 16];
     const_01: [u8; 16];
-    bool_chains: [|cm|::ActiveBoolChain; 16];
-    metas: [|cm|::ChainMeta; 16];
+    bool_chains: [|ccmp_model|::ActiveBoolChain; 16];
+    metas: [|ccmp_model|::ChainMeta; 16];
     delete_flags: [bool8; 16];
 }
 
@@ -24,16 +24,16 @@ public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
 {
-    mutable bufs: TestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -42,10 +42,10 @@ machine require_true(
 }
 
 machine reset_bufs(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 ) -> u64 {
-    _ = reset_bool_loop(@mutable bufs.is_multi_def[..], 0u64);
-    reset_u64_loop(@mutable bufs.use_counts[..], 0u64)
+    _ = reset_bool_loop(@mutable buffers.is_multi_def[..], 0u64);
+    reset_u64_loop(@mutable buffers.use_counts[..], 0u64)
 }
 
 machine reset_bool_loop(
@@ -84,22 +84,22 @@ machine reset_u64_loop(
 
 machine make_cmp_imm(
     id: u64,
-    lhs: u64,
-    imm: u64
-) -> |cm|::InstRec {
-    |cm|::InstRec {
+    left_operand: u64,
+    immediate_value: u64
+) -> |ccmp_model|::InstRec {
+    |ccmp_model|::InstRec {
         id: id,
-        kind: |cm|::INST_CMP_IMM,
+        kind: |ccmp_model|::INST_CMP_IMM,
         cond: |conditions|::NONE,
         nzcv: 0u8,
-        imm_val: imm,
+        imm_val: immediate_value,
         op_count: 1u8,
-        op0: lhs,
-        op0_access: |cm|::ACCESS_USE,
+        op0: left_operand,
+        op0_access: |ccmp_model|::ACCESS_USE,
         op1: 0u64,
-        op1_access: |cm|::ACCESS_NONE,
+        op1_access: |ccmp_model|::ACCESS_NONE,
         op2: 0u64,
-        op2_access: |cm|::ACCESS_NONE,
+        op2_access: |ccmp_model|::ACCESS_NONE,
         reads_nzcv: false,
         writes_nzcv: true,
         simple: true,
@@ -112,22 +112,22 @@ machine make_cmp_imm(
 
 machine make_cmp_pair(
     id: u64,
-    lhs: u64,
-    rhs: u64
-) -> |cm|::InstRec {
-    |cm|::InstRec {
+    left_operand: u64,
+    right_operand: u64
+) -> |ccmp_model|::InstRec {
+    |ccmp_model|::InstRec {
         id: id,
-        kind: |cm|::INST_CMP_PAIR,
+        kind: |ccmp_model|::INST_CMP_PAIR,
         cond: |conditions|::NONE,
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 2u8,
-        op0: lhs,
-        op0_access: |cm|::ACCESS_USE,
-        op1: rhs,
-        op1_access: |cm|::ACCESS_USE,
+        op0: left_operand,
+        op0_access: |ccmp_model|::ACCESS_USE,
+        op1: right_operand,
+        op1_access: |ccmp_model|::ACCESS_USE,
         op2: 0u64,
-        op2_access: |cm|::ACCESS_NONE,
+        op2_access: |ccmp_model|::ACCESS_NONE,
         reads_nzcv: false,
         writes_nzcv: true,
         simple: true,
@@ -141,21 +141,21 @@ machine make_cmp_pair(
 machine make_mat_bool(
     id: u64,
     destination: u64,
-    cond: u8
-) -> |cm|::InstRec {
-    |cm|::InstRec {
+    condition_code: u8
+) -> |ccmp_model|::InstRec {
+    |ccmp_model|::InstRec {
         id: id,
-        kind: |cm|::INST_MAT_BOOL,
-        cond: cond,
+        kind: |ccmp_model|::INST_MAT_BOOL,
+        cond: condition_code,
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 1u8,
         op0: destination,
-        op0_access: |cm|::ACCESS_DEF,
+        op0_access: |ccmp_model|::ACCESS_DEF,
         op1: 0u64,
-        op1_access: |cm|::ACCESS_NONE,
+        op1_access: |ccmp_model|::ACCESS_NONE,
         op2: 0u64,
-        op2_access: |cm|::ACCESS_NONE,
+        op2_access: |ccmp_model|::ACCESS_NONE,
         reads_nzcv: true,
         writes_nzcv: false,
         simple: true,
@@ -170,20 +170,20 @@ machine make_mat_i64(
     id: u64,
     destination: u64,
     value: u64
-) -> |cm|::InstRec {
-    |cm|::InstRec {
+) -> |ccmp_model|::InstRec {
+    |ccmp_model|::InstRec {
         id: id,
-        kind: |cm|::INST_MAT_I64,
+        kind: |ccmp_model|::INST_MAT_I64,
         cond: |conditions|::NONE,
         nzcv: 0u8,
         imm_val: value,
         op_count: 1u8,
         op0: destination,
-        op0_access: |cm|::ACCESS_DEF,
+        op0_access: |ccmp_model|::ACCESS_DEF,
         op1: 0u64,
-        op1_access: |cm|::ACCESS_NONE,
+        op1_access: |ccmp_model|::ACCESS_NONE,
         op2: 0u64,
-        op2_access: |cm|::ACCESS_NONE,
+        op2_access: |ccmp_model|::ACCESS_NONE,
         reads_nzcv: false,
         writes_nzcv: false,
         simple: true,
@@ -199,21 +199,21 @@ machine make_select(
     target: u64,
     field_value: u64,
     destination: u64,
-    cond: u8
-) -> |cm|::InstRec {
-    |cm|::InstRec {
+    condition_code: u8
+) -> |ccmp_model|::InstRec {
+    |ccmp_model|::InstRec {
         id: id,
-        kind: |cm|::INST_SELECT_I64,
-        cond: cond,
+        kind: |ccmp_model|::INST_SELECT_I64,
+        cond: condition_code,
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 3u8,
         op0: target,
-        op0_access: |cm|::ACCESS_USE,
+        op0_access: |ccmp_model|::ACCESS_USE,
         op1: field_value,
-        op1_access: |cm|::ACCESS_USE,
+        op1_access: |ccmp_model|::ACCESS_USE,
         op2: destination,
-        op2_access: |cm|::ACCESS_DEF,
+        op2_access: |ccmp_model|::ACCESS_DEF,
         reads_nzcv: true,
         writes_nzcv: false,
         simple: true,
@@ -254,10 +254,10 @@ public machine test_ccmp_case_a_3step_chain_and_dce(
     bufs.use_counts[6u64] = 1u64;
     bufs.use_counts[7u64] = 1u64;
 
-    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         8u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -275,10 +275,10 @@ public machine test_ccmp_case_a_3step_chain_and_dce(
     require_true(bufs.insts[1].nzcv == 0 && bufs.insts[2].nzcv == 0);
     // Final 4 instructions: cmp v0,#0; ccmp v1,#5; ccmp v2,#7; cset v7, ILE (both mov #1/#0 and both inner cset removed!)
     require_true(outcome.kept_len == 4u64);
-    require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].imm_val == 0u64);
-    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].cond == |conditions|::NE && bufs.insts[1u64].imm_val == 5u64);
-    require_true(bufs.insts[2u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[2u64].cond == |conditions|::ULT && bufs.insts[2u64].imm_val == 7u64);
-    require_true(bufs.insts[3u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[3u64].cond == |conditions|::ILE && bufs.insts[3u64].op0 == 7u64);
+    require_true(bufs.insts[0u64].kind == |ccmp_model|::INST_CMP_IMM && bufs.insts[0u64].imm_val == 0u64);
+    require_true(bufs.insts[1u64].kind == |ccmp_model|::INST_CCMP_IMM && bufs.insts[1u64].cond == |conditions|::NE && bufs.insts[1u64].imm_val == 5u64);
+    require_true(bufs.insts[2u64].kind == |ccmp_model|::INST_CCMP_IMM && bufs.insts[2u64].cond == |conditions|::ULT && bufs.insts[2u64].imm_val == 7u64);
+    require_true(bufs.insts[3u64].kind == |ccmp_model|::INST_MAT_BOOL && bufs.insts[3u64].cond == |conditions|::ILE && bufs.insts[3u64].op0 == 7u64);
 }
 
 public machine test_ccmp_case_b_reorder_for_large_imm(
@@ -300,10 +300,10 @@ public machine test_ccmp_case_b_reorder_for_large_imm(
     bufs.use_counts[4u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -320,9 +320,9 @@ public machine test_ccmp_case_b_reorder_for_large_imm(
     require_true(outcome.changed && outcome.fold_count == 1u64 && outcome.kept_len == 3u64);
     require_true(bufs.insts[1].nzcv == 0);
     // Expected: cmp v1, #100; ccmp v0, #3, #nzcv_false(EQ)=0, UGE; cset v5, EQ
-    require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].op0 == 1u64 && bufs.insts[0u64].imm_val == 100u64);
-    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].op0 == 0u64 && bufs.insts[1u64].imm_val == 3u64 && bufs.insts[1u64].cond == |conditions|::UGE);
-    require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |conditions|::EQ && bufs.insts[2u64].op0 == 5u64);
+    require_true(bufs.insts[0u64].kind == |ccmp_model|::INST_CMP_IMM && bufs.insts[0u64].op0 == 1u64 && bufs.insts[0u64].imm_val == 100u64);
+    require_true(bufs.insts[1u64].kind == |ccmp_model|::INST_CCMP_IMM && bufs.insts[1u64].op0 == 0u64 && bufs.insts[1u64].imm_val == 3u64 && bufs.insts[1u64].cond == |conditions|::UGE);
+    require_true(bufs.insts[2u64].kind == |ccmp_model|::INST_MAT_BOOL && bufs.insts[2u64].cond == |conditions|::EQ && bufs.insts[2u64].op0 == 5u64);
 }
 
 public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
@@ -344,10 +344,10 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
     bufs.use_counts[5u64] = 1u64;
 
     // First verify live terminator NZCV blocks folding.
-    let blocked: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let blocked: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: true,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -364,10 +364,10 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
     require_true(!blocked.changed && blocked.kept_len == 5u64);
 
     // With dead terminator NZCV, folds with swapped operands (v2, v1) and cset ULT!
-    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -382,8 +382,8 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
         @mutable bufs.delete_flags[..]
     );
     require_true(outcome.changed && outcome.kept_len == 3u64);
-    require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_REG && bufs.insts[1u64].op0 == 2u64 && bufs.insts[1u64].op1 == 1u64);
-    require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |conditions|::ULT);
+    require_true(bufs.insts[1u64].kind == |ccmp_model|::INST_CCMP_REG && bufs.insts[1u64].op0 == 2u64 && bufs.insts[1u64].op1 == 1u64);
+    require_true(bufs.insts[2u64].kind == |ccmp_model|::INST_MAT_BOOL && bufs.insts[2u64].cond == |conditions|::ULT);
 }
 
 public machine test_ccmp_fail_closed_guards(
@@ -395,20 +395,20 @@ public machine test_ccmp_fail_closed_guards(
     _ = reset_bufs(bufs);
     // 1. Model helpers fail closed on invalid cond, non-Use compare operand, and out-of-range nzcv_live_after.
     require_true(!|conditions|::valid(|conditions|::NONE));
-    require_true(|cm|::combine_uniform_op(1u64, |cm|::OP_NONE, |cm|::OP_NONE) == |cm|::OP_NONE);
-    let bad_cmp: |cm|::InstRec = |cm|::InstRec {
+    require_true(|ccmp_model|::combine_uniform_op(1u64, |ccmp_model|::OP_NONE, |ccmp_model|::OP_NONE) == |ccmp_model|::OP_NONE);
+    let bad_cmp: |ccmp_model|::InstRec = |ccmp_model|::InstRec {
         id: 40u64,
-        kind: |cm|::INST_CMP_IMM,
+        kind: |ccmp_model|::INST_CMP_IMM,
         cond: |conditions|::NONE,
         nzcv: 0u8,
         imm_val: 3u64,
         op_count: 1u8,
         op0: 0u64,
-        op0_access: |cm|::ACCESS_DEF,
+        op0_access: |ccmp_model|::ACCESS_DEF,
         op1: 0u64,
-        op1_access: |cm|::ACCESS_NONE,
+        op1_access: |ccmp_model|::ACCESS_NONE,
         op2: 0u64,
-        op2_access: |cm|::ACCESS_NONE,
+        op2_access: |ccmp_model|::ACCESS_NONE,
         reads_nzcv: false,
         writes_nzcv: true,
         simple: true,
@@ -417,10 +417,10 @@ public machine test_ccmp_fail_closed_guards(
         has_edge_prov: false,
         protected_foreign: false
     };
-    require_true(|cm|::ccmp_form_for(bad_cmp, |conditions|::EQ, true).form_kind == |cm|::FORM_NONE);
-    require_true(|cm|::ccmp_form_for(make_cmp_imm(41u64, 0u64, 3u64), |conditions|::NONE, true).form_kind == |cm|::FORM_NONE);
-    require_true(|cm|::nzcv_live_after(@bufs.insts[..], 17u64, 0u64, false));
-    require_true(|cm|::nzcv_live_after(@bufs.insts[..], 4u64, 4u64, false));
+    require_true(|ccmp_model|::ccmp_form_for(bad_cmp, |conditions|::EQ, true).form_kind == |ccmp_model|::FORM_NONE);
+    require_true(|ccmp_model|::ccmp_form_for(make_cmp_imm(41u64, 0u64, 3u64), |conditions|::NONE, true).form_kind == |ccmp_model|::FORM_NONE);
+    require_true(|ccmp_model|::nzcv_live_after(@bufs.insts[..], 17u64, 0u64, false));
+    require_true(|ccmp_model|::nzcv_live_after(@bufs.insts[..], 4u64, 4u64, false));
 
     // 2. Undersized delete_flags or inst_count > insts.length refuses without truncating.
     bufs.insts[0u64] = make_cmp_imm(50u64, 0u64, 0u64);
@@ -432,10 +432,10 @@ public machine test_ccmp_fail_closed_guards(
     bufs.use_counts[4u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let short_del: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let short_del: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -452,10 +452,10 @@ public machine test_ccmp_fail_closed_guards(
     require_true(!short_del.changed && short_del.kept_len == 5u64);
 
     // 3. Full metas buffer refuses folding rather than silently dropping chain metadata.
-    let no_meta: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let no_metadata: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -469,7 +469,7 @@ public machine test_ccmp_fail_closed_guards(
         @mutable bufs.metas[0u64..0u64],
         @mutable bufs.delete_flags[..]
     );
-    require_true(!no_meta.changed && no_meta.kept_len == 5u64);
+    require_true(!no_metadata.changed && no_metadata.kept_len == 5u64);
 
     // 4. Case B refuses when head_idx has other_origin_dep.
     bufs.insts[0u64] = make_cmp_imm(60u64, 0u64, 3u64);
@@ -478,10 +478,10 @@ public machine test_ccmp_fail_closed_guards(
     bufs.insts[2u64] = make_mat_i64(62u64, 4u64, 0u64);
     bufs.insts[3u64] = make_cmp_imm(63u64, 1u64, 100u64);
     bufs.insts[4u64] = make_select(64u64, 3u64, 4u64, 5u64, |conditions|::UGE);
-    let head_dep: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let head_dep: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -508,10 +508,10 @@ public machine test_ccmp_fail_closed_guards(
     bufs.use_counts[3u64] = 1u64;
     bufs.use_counts[4u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
-    let kept_oob: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let kept_oob: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         6u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -547,10 +547,10 @@ public machine test_ccmp_settlement_guard(
     bufs.use_counts[4u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let neg: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let neg: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -566,10 +566,10 @@ public machine test_ccmp_settlement_guard(
     );
     require_true(!neg.changed && neg.kept_len == 5u64);
 
-    let position: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let position: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -595,8 +595,8 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
     satisfies CcmpTests::run
     crashes? Trap
 {
-    let vregs: [|cf|::CcmpVregOriginMeta; 2] = [
-        |cf|::CcmpVregOriginMeta {
+    let virtual_registers: [|ccmp_fold|::CcmpVregOriginMeta; 2] = [
+        |ccmp_fold|::CcmpVregOriginMeta {
             vreg: 1u64,
             is_entry_defined: false,
             has_entry_fixed_view: true,
@@ -604,7 +604,7 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
             has_spill_address_register: false,
             spill_address_register: 0u64
         },
-        |cf|::CcmpVregOriginMeta {
+        |ccmp_fold|::CcmpVregOriginMeta {
             vreg: 2u64,
             is_entry_defined: true,
             has_entry_fixed_view: false,
@@ -617,42 +617,42 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
     bufs.insts[1u64] = make_mat_i64(11u64, 3u64, 0u64);
     bufs.insts[2u64] = make_mat_i64(12u64, 4u64, 1u64);
     bufs.insts[3u64] = make_mat_i64(13u64, 5u64, 0u64);
-    let edges: [|cf|::CcmpEdgeRegister; 5] = [
-        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_STRUCTURAL, vreg: 3u64 },
-        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_CASE, vreg: 4u64 },
-        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_ARGUMENT, vreg: 2u64 },
-        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_CASE_PARAMETER, vreg: 5u64 },
-        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_PARAMETER, vreg: 6u64 }
+    let edges: [|ccmp_fold|::CcmpEdgeRegister; 5] = [
+        |ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_STRUCTURAL, vreg: 3u64 },
+        |ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_CASE, vreg: 4u64 },
+        |ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_ARGUMENT, vreg: 2u64 },
+        |ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_CASE_PARAMETER, vreg: 5u64 },
+        |ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_PARAMETER, vreg: 6u64 }
     ];
     mutable use_counts: [u64; 8];
-    mutable def_counts: [u64; 8];
-    mutable seen_params: [bool8; 8];
+    mutable definition_counts: [u64; 8];
+    mutable seen_parameters: [bool8; 8];
     mutable is_multi: [bool8; 8];
     let empty_spills: [u64; 0] = [];
-    let ok: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def(
-        @vregs[..],
+    let ok: bool8 = |ccmp_fold|::count_ccmp_vreg_uses_and_multi_def(
+        @virtual_registers[..],
         @bufs.insts[..],
         4u64,
         @edges[..],
         @empty_spills[..],
         @empty_spills[..],
         @mutable use_counts[..],
-        @mutable def_counts[..],
-        @mutable seen_params[..],
+        @mutable definition_counts[..],
+        @mutable seen_parameters[..],
         @mutable is_multi[..]
     );
     require_true(ok);
     // v1: entry_fixed_view + mk_mat def => multi-def!
-    require_true(def_counts[1u64] == 2u64 && is_multi[1u64]);
+    require_true(definition_counts[1u64] == 2u64 && is_multi[1u64]);
     // v2: entry_defined + Argument use => single-def, 1 use.
-    require_true(def_counts[2u64] == 1u64 && !is_multi[2u64] && use_counts[2u64] == 1u64);
+    require_true(definition_counts[2u64] == 1u64 && !is_multi[2u64] && use_counts[2u64] == 1u64);
     // v3 (Structural use) & v4 (Case use): non-zero use counts prevent dead MaterializeI64 deletion!
     require_true(use_counts[3u64] == 1u64 && !is_multi[3u64]);
     require_true(use_counts[4u64] == 1u64 && !is_multi[4u64]);
     // v5: mk_mat def + CaseParameter def => multi-def!
-    require_true(def_counts[5u64] == 2u64 && is_multi[5u64]);
+    require_true(definition_counts[5u64] == 2u64 && is_multi[5u64]);
     // v6: single Parameter def => single-def, 0 uses.
-    require_true(def_counts[6u64] == 1u64 && !is_multi[6u64] && use_counts[6u64] == 0u64);
+    require_true(definition_counts[6u64] == 1u64 && !is_multi[6u64] && use_counts[6u64] == 0u64);
 }
 
 // Mirrors Rust `#19166`: cross-block NZCV exit liveness blocks folding when a
@@ -675,16 +675,16 @@ public machine test_ccmp_cross_block_nzcv_liveness(
     bufs.use_counts[5u64] = 1u64;
 
     // Direct model helper checks:
-    require_true(|cm|::exit_live(|cm|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: false, succ_reads_nzcv: true,.. }));
-    require_true(!|cm|::exit_live(|cm|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: true, succ_reads_nzcv: true,.. }));
-    require_true(|cm|::exit_live(|cm|::BlockContext { term_reads_nzcv: true, term_writes_nzcv: true, succ_reads_nzcv: false,.. }));
-    require_true(!|cm|::exit_live(|cm|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: false, succ_reads_nzcv: false,.. }));
+    require_true(|ccmp_model|::exit_live(|ccmp_model|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: false, succ_reads_nzcv: true,.. }));
+    require_true(!|ccmp_model|::exit_live(|ccmp_model|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: true, succ_reads_nzcv: true,.. }));
+    require_true(|ccmp_model|::exit_live(|ccmp_model|::BlockContext { term_reads_nzcv: true, term_writes_nzcv: true, succ_reads_nzcv: false,.. }));
+    require_true(!|ccmp_model|::exit_live(|ccmp_model|::BlockContext { term_reads_nzcv: false, term_writes_nzcv: false, succ_reads_nzcv: false,.. }));
 
     // Negative twin: successor reads NZCV on entry and terminator does not overwrite NZCV -> no fold.
-    let succ_live: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let succ_live: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: true,
@@ -701,10 +701,10 @@ public machine test_ccmp_cross_block_nzcv_liveness(
     require_true(!succ_live.changed && succ_live.kept_len == 5u64);
 
     // Positive twin: terminator overwrites NZCV before entering the successor -> fold succeeds.
-    let term_kills: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let term_kills: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: true,
             succ_reads_nzcv: true,
@@ -734,8 +734,8 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
     // v1: BlockParameter also appearing in edge Parameter -> deduplicated to 1 def.
     // v2: BlockParameter without edge record + instruction def -> multi-def (2 defs).
     // v7: SpillAddress origin referencing v4 (used by a MaterializeI64).
-    let vregs: [|cf|::CcmpVregOriginMeta; 3] = [
-        |cf|::CcmpVregOriginMeta {
+    let virtual_registers: [|ccmp_fold|::CcmpVregOriginMeta; 3] = [
+        |ccmp_fold|::CcmpVregOriginMeta {
             vreg: 1u64,
             is_entry_defined: false,
             has_entry_fixed_view: false,
@@ -743,7 +743,7 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
             has_spill_address_register: false,
             spill_address_register: 0u64
         },
-        |cf|::CcmpVregOriginMeta {
+        |ccmp_fold|::CcmpVregOriginMeta {
             vreg: 2u64,
             is_entry_defined: false,
             has_entry_fixed_view: false,
@@ -751,7 +751,7 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
             has_spill_address_register: false,
             spill_address_register: 0u64
         },
-        |cf|::CcmpVregOriginMeta {
+        |ccmp_fold|::CcmpVregOriginMeta {
             vreg: 7u64,
             is_entry_defined: false,
             has_entry_fixed_view: false,
@@ -762,42 +762,42 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
     ];
     bufs.insts[0u64] = make_mat_i64(100u64, 2u64, 0u64);
     bufs.insts[1u64] = make_mat_i64(101u64, 4u64, 1u64);
-    let edges: [|cf|::CcmpEdgeRegister; 1] = [|cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_PARAMETER, vreg: 1u64 }];
+    let edges: [|ccmp_fold|::CcmpEdgeRegister; 1] = [|ccmp_fold|::CcmpEdgeRegister { role: |ccmp_fold|::CCMP_EDGE_ROLE_PARAMETER, vreg: 1u64 }];
     let spill_slots: [u64; 1] = [5u64];
     let spill_accesses: [u64; 1] = [6u64];
     mutable use_counts: [u64; 8];
-    mutable def_counts: [u64; 8];
-    mutable seen_params: [bool8; 8];
+    mutable definition_counts: [u64; 8];
+    mutable seen_parameters: [bool8; 8];
     mutable is_multi: [bool8; 8];
-    let ok: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def(
-        @vregs[..],
+    let ok: bool8 = |ccmp_fold|::count_ccmp_vreg_uses_and_multi_def(
+        @virtual_registers[..],
         @bufs.insts[..],
         2u64,
         @edges[..],
         @spill_slots[..],
         @spill_accesses[..],
         @mutable use_counts[..],
-        @mutable def_counts[..],
-        @mutable seen_params[..],
+        @mutable definition_counts[..],
+        @mutable seen_parameters[..],
         @mutable is_multi[..]
     );
     require_true(ok);
-    require_true(def_counts[1u64] == 1u64 && !is_multi[1u64]);
-    require_true(def_counts[2u64] == 2u64 && is_multi[2u64]);
+    require_true(definition_counts[1u64] == 1u64 && !is_multi[1u64]);
+    require_true(definition_counts[2u64] == 2u64 && is_multi[2u64]);
     require_true(use_counts[4u64] == 1u64 && use_counts[5u64] == 1u64 && use_counts[6u64] == 1u64);
 
     // Out-of-bounds spill register fails closed (returns false).
     let oob_spill_slots: [u64; 1] = [99u64];
-    let bad: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def(
-        @vregs[..],
+    let bad: bool8 = |ccmp_fold|::count_ccmp_vreg_uses_and_multi_def(
+        @virtual_registers[..],
         @bufs.insts[..],
         2u64,
         @edges[..],
         @oob_spill_slots[..],
         @spill_accesses[..],
         @mutable use_counts[..],
-        @mutable def_counts[..],
-        @mutable seen_params[..],
+        @mutable definition_counts[..],
+        @mutable seen_parameters[..],
         @mutable is_multi[..]
     );
     require_true(!bad);
@@ -809,28 +809,28 @@ public machine test_ccmp_condition_inverse_and_empty_block(
     satisfies CcmpTests::run
     crashes? Trap
 {
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::NONE) == |conditions|::NONE);
-    require_true(|cm|::cond_aarch64_nzcv_false(|conditions|::NONE) == |conditions|::NONE);
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::EQ) == 4 && |cm|::cond_aarch64_nzcv_false(|conditions|::EQ) == 0);
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::ULT) == 0 && |cm|::cond_aarch64_nzcv_false(|conditions|::ULT) == 2);
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::ILT) == 8 && |cm|::cond_aarch64_nzcv_false(|conditions|::ILT) == 0);
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::ULE) == 4 && |cm|::cond_aarch64_nzcv_false(|conditions|::ULE) == 2);
-    require_true(|cm|::cond_aarch64_nzcv_true(|conditions|::ILE) == 4 && |cm|::cond_aarch64_nzcv_false(|conditions|::ILE) == 0);
-    let limit: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(make_cmp_imm(1, 0, 31), |conditions|::ULT, true);
-    require_true(limit.form_kind == |cm|::FORM_IMM && limit.imm5 == 31 && !limit.swap);
-    require_true(|cm|::ccmp_form_for(make_cmp_imm(1, 0, 32), |conditions|::ULT, true).form_kind == |cm|::FORM_NONE);
-    let direct: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(make_cmp_pair(2, 0, 1), |conditions|::UGT, false);
-    require_true(direct.form_kind == |cm|::FORM_REG && !direct.swap && direct.eff_cond == |conditions|::UGT);
-    let reversed: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(make_cmp_pair(2, 0, 1), |conditions|::UGT, true);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::NONE) == |conditions|::NONE);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_false(|conditions|::NONE) == |conditions|::NONE);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::EQ) == 4 && |ccmp_model|::cond_aarch64_nzcv_false(|conditions|::EQ) == 0);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::ULT) == 0 && |ccmp_model|::cond_aarch64_nzcv_false(|conditions|::ULT) == 2);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::ILT) == 8 && |ccmp_model|::cond_aarch64_nzcv_false(|conditions|::ILT) == 0);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::ULE) == 4 && |ccmp_model|::cond_aarch64_nzcv_false(|conditions|::ULE) == 2);
+    require_true(|ccmp_model|::cond_aarch64_nzcv_true(|conditions|::ILE) == 4 && |ccmp_model|::cond_aarch64_nzcv_false(|conditions|::ILE) == 0);
+    let limit: |ccmp_model|::CcmpFormMatch = |ccmp_model|::ccmp_form_for(make_cmp_imm(1, 0, 31), |conditions|::ULT, true);
+    require_true(limit.form_kind == |ccmp_model|::FORM_IMM && limit.imm5 == 31 && !limit.swap);
+    require_true(|ccmp_model|::ccmp_form_for(make_cmp_imm(1, 0, 32), |conditions|::ULT, true).form_kind == |ccmp_model|::FORM_NONE);
+    let direct: |ccmp_model|::CcmpFormMatch = |ccmp_model|::ccmp_form_for(make_cmp_pair(2, 0, 1), |conditions|::UGT, false);
+    require_true(direct.form_kind == |ccmp_model|::FORM_REG && !direct.swap && direct.eff_cond == |conditions|::UGT);
+    let reversed: |ccmp_model|::CcmpFormMatch = |ccmp_model|::ccmp_form_for(make_cmp_pair(2, 0, 1), |conditions|::UGT, true);
     require_true(reversed.swap && reversed.eff_cond == |conditions|::ULT);
     require_true(|conditions|::encoding(|conditions|::EQ).inverse == |conditions|::NE);
     require_true(|conditions|::valid(|conditions|::EQ));
     require_true(!|conditions|::valid(|conditions|::NONE));
 
-    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         0u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -869,10 +869,10 @@ public machine test_ccmp_protects_foreign_transport_hosts(
     bufs.insts[6u64] = make_mat_i64(101u64, 9u64, 9u64);
     bufs.insts[6u64].protected_foreign = true;
 
-    let blocked: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let blocked: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         7u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,
@@ -905,10 +905,10 @@ public machine test_ccmp_protects_foreign_transport_hosts(
     bufs.insts[6u64].protected_foreign = true;
     bufs.insts[7u64] = make_mat_i64(104u64, 10u64, 11u64);
     bufs.use_counts[10u64] = 1u64;
-    let allowed: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let allowed: |ccmp_fold|::BlockFoldResult = |ccmp_fold|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         8u64,
-        |cm|::BlockContext {
+        |ccmp_model|::BlockContext {
             term_reads_nzcv: false,
             term_writes_nzcv: false,
             succ_reads_nzcv: false,

@@ -13,13 +13,14 @@ public machine memory_contains_dir(
     dir_count: u64,
     target: |filesystem_scope_core|::TextSpan
 ) -> bool8
-    requires dir_count <= dirs.length {
+    requires dir_count <= dirs.length
+{
     |delegated_and_successor|::memory_contains_dir(pool, dirs, dir_count, target)
 }
 
 public machine span_valid(
     span: |filesystem_scope_core|::TextSpan,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    |filesystem_scope_core|::span_valid(span, pool_len)
+    |filesystem_scope_core|::span_valid(span, pool_length)
 }

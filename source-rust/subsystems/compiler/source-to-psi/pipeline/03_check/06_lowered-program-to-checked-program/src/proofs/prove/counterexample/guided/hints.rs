@@ -39,8 +39,8 @@ impl Prover<'_> {
                 if let Some(Some(lit)) = forced.get(*id) {
                     return Some(lit.clone());
                 }
-                let rhs = self.definition_rhs(*id)?;
-                self.resolve_const_scalar(rhs, forced, depth - 1)
+                let right_operand = self.definition_rhs(*id)?;
+                self.resolve_const_scalar(right_operand, forced, depth - 1)
             }
             ScalarTerm::DeclarationApplication { .. }
             | ScalarTerm::Application { .. }
@@ -91,8 +91,8 @@ impl Prover<'_> {
         forced: &ValueRows<Option<ScalarTerm>>,
         depth: u8,
     ) -> Option<(IntegerType, u128)> {
-        let lit = self.resolve_const_scalar(term, forced, depth)?;
-        let (integer, value) = lit.integer_value()?;
+        let literal = self.resolve_const_scalar(term, forced, depth)?;
+        let (integer, value) = literal.integer_value()?;
         let width = u32::from(integer.bits()?);
         if width == 0 || width > 128 {
             return None;
@@ -410,8 +410,8 @@ impl Prover<'_> {
         }
         match term {
             ScalarTerm::Value { id, .. } => {
-                let rhs = self.definition_rhs(*id)?;
-                self.extract_variable_bitand(rhs, depth - 1)
+                let right_operand = self.definition_rhs(*id)?;
+                self.extract_variable_bitand(right_operand, depth - 1)
             }
             ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
                 let ScalarTerm::Value { id: left_id, .. } = left.as_ref() else {
@@ -500,14 +500,14 @@ impl Prover<'_> {
             return true;
         }
         let all = width_mask_u128(width);
-        for (expr, other) in [(left, right), (right, left)] {
+        for (expression, other) in [(left, right), (right, left)] {
             let Some((ty, raw)) = self.resolve_const_u128(other, &hints.forced, depth) else {
                 continue;
             };
             if ty != integer {
                 continue;
             }
-            if let ScalarTerm::Value { id, .. } = expr {
+            if let ScalarTerm::Value { id, .. } = expression {
                 let target = self.unwrap_value_alias(*id);
                 if self.is_assignable_structural_read_target(target) {
                     if equal {
@@ -521,7 +521,7 @@ impl Prover<'_> {
                 }
             }
             if let Some((base_id, base_ty, shift, mask)) =
-                self.extract_bitfield_view(expr, &hints.forced, depth)
+                self.extract_bitfield_view(expression, &hints.forced, depth)
                 && base_ty == integer
             {
                 let shifted_mask = (mask << shift) & all;
@@ -539,7 +539,7 @@ impl Prover<'_> {
                 return true;
             }
             if raw == 0
-                && let Some((a_id, b_id)) = self.extract_variable_bitand(expr, depth)
+                && let Some((a_id, b_id)) = self.extract_variable_bitand(expression, depth)
             {
                 if !equal {
                     let ok_a = hints.require_nonzero(a_id, integer, 1);
@@ -1752,7 +1752,7 @@ impl Prover<'_> {
                     }
                     let mut live_indices: [usize; 5] = [0; 5];
                     let mut live_count = 0usize;
-                    for (arm_idx, arm) in arms.iter().enumerate() {
+                    for (arm_index, arm) in arms.iter().enumerate() {
                         if eval_prop_fast(
                             arm,
                             &|id| hints.forced.get(id)?.clone(),
@@ -1765,7 +1765,7 @@ impl Prover<'_> {
                             continue;
                         }
                         if live_count < live_indices.len() {
-                            live_indices[live_count] = arm_idx;
+                            live_indices[live_count] = arm_index;
                         }
                         live_count += 1;
                         if live_count > 4 {
@@ -1776,10 +1776,10 @@ impl Prover<'_> {
                         return;
                     }
                     let mut surviving: Option<GuidedHints> = None;
-                    for &arm_idx in &live_indices[..live_count] {
+                    for &arm_index in &live_indices[..live_count] {
                         let mut candidate = hints.clone();
                         if !self.collect_proposition_hints(
-                            &arms[arm_idx],
+                            &arms[arm_index],
                             &mut candidate,
                             false,
                             12,

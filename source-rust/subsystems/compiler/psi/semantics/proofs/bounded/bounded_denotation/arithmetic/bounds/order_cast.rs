@@ -25,32 +25,32 @@ impl Denotation {
         cur_val: &BigInt,
         cur_lower: bool,
         cur_ev: TermHandle,
-        c: &BigInt,
+        big_int: &BigInt,
     ) -> Result<Option<(BigInt, bool, TermHandle)>, BoundedDenotationError> {
-        let Some((q_val, _)) = cur_val.div_rem(c) else {
+        let Some((q_val, _)) = cur_val.div_rem(big_int) else {
             return Ok(None);
         };
         let (core, _, _, _, div_laws) = self.integer_div_laws()?;
         let int = self.constant(core.int);
         let one = self.constant(core.int_one);
         let mul_fn = self.constant(core.int_mul);
-        let next_lower = cur_lower ^ c.is_negative();
-        let c_t = self.math_literal(c.clone())?;
+        let next_lower = cur_lower ^ big_int.is_negative();
+        let c_t = self.math_literal(big_int.clone())?;
         let q_t = self.math_literal(q_val.clone())?;
         let cur_val_t = self.math_literal(cur_val.clone())?;
-        let raw = if !c.is_negative() {
+        let raw = if !big_int.is_negative() {
             let one_big = BigInt::from_i64(1);
-            let Some(one_le_c) = self.big_le_numeral(&one_big, c)? else {
+            let Some(one_le_c) = self.big_le_numeral(&one_big, big_int)? else {
                 return Ok(None);
             };
             if !next_lower {
                 if q_val.is_negative() {
-                    let prod = q_val.mul(c);
+                    let prod = q_val.mul(big_int);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(v_le_p) = self.big_le_numeral(cur_val, &prod)? else {
                         return Ok(None);
                     };
-                    let mul_eq = self.rem_eval_mul_big(&q_val, c)?;
+                    let mul_eq = self.rem_eval_mul_big(&q_val, big_int)?;
                     let qc = self.binary_terms(BinaryOp::Mul, q_t, c_t)?;
                     let sym_eq = self.symmetry(int, qc, prod_t, mul_eq);
                     let v_le_qc =
@@ -67,12 +67,12 @@ impl Denotation {
                     };
                     let q1 = q_val.add(&one_big);
                     let q1_t = self.math_literal(q1.clone())?;
-                    let prod = q1.mul(c);
+                    let prod = q1.mul(big_int);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(v_lt_p) = self.big_lt_numeral(cur_val, &prod)? else {
                         return Ok(None);
                     };
-                    let mul_eq = self.rem_eval_mul_big(&q1, c)?;
+                    let mul_eq = self.rem_eval_mul_big(&q1, big_int)?;
                     let q1c = self.binary_terms(BinaryOp::Mul, q1_t, c_t)?;
                     let sym_eq = self.symmetry(int, q1c, prod_t, mul_eq);
                     let v_lt_q1c =
@@ -82,7 +82,7 @@ impl Denotation {
                     let q_plus_1 = self.binary_terms(BinaryOp::Add, q_t, one)?;
                     let qp1_c = self.binary_terms(BinaryOp::Mul, q_plus_1, c_t)?;
                     let succ_eq = self.rem_succ_applied_big(&q_val)?;
-                    let sym_succ = self.symmetry(int, q_plus_1, q1_t, succ_eq);
+                    let reversed_successor_equality = self.symmetry(int, q_plus_1, q1_t, succ_eq);
                     let mul_q1_eq = {
                         let shifted_kb = shift(&mut self.arena, q1c, 0, 2);
                         let shifted_c = shift(&mut self.arena, c_t, 0, 2);
@@ -90,21 +90,23 @@ impl Denotation {
                         let v1_c = self.arena.apply_binary(mul_fn, v1, shifted_c);
                         let body = self.id(int, shifted_kb, v1_c);
                         let base = self.refl(int, q1c);
-                        self.id_elim(int, q1_t, q_plus_1, sym_succ, base, body)
+                        self.id_elim(int, q1_t, q_plus_1, reversed_successor_equality, base, body)
                     };
-                    let cur_lt_expr =
+                    let dividend_below_product =
                         self.ord_subst(true, false, q1c, qp1_c, cur_t, mul_q1_eq, cur_lt_q1c)?;
                     let head = self.constant(div_laws.int_quot_bound_pos_upper_strict);
-                    self.arena
-                        .apply_arguments(head, &[c_t, cur_t, q_t, z_le_q, one_le_c, cur_lt_expr])
+                    self.arena.apply_arguments(
+                        head,
+                        &[c_t, cur_t, q_t, z_le_q, one_le_c, dividend_below_product],
+                    )
                 }
             } else if !q_val.is_negative() && !q_val.is_zero() {
-                let prod = q_val.mul(c);
+                let prod = q_val.mul(big_int);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(p_le_v) = self.big_le_numeral(&prod, cur_val)? else {
                     return Ok(None);
                 };
-                let mul_eq = self.rem_eval_mul_big(&q_val, c)?;
+                let mul_eq = self.rem_eval_mul_big(&q_val, big_int)?;
                 let qc = self.binary_terms(BinaryOp::Mul, q_t, c_t)?;
                 let sym_eq = self.symmetry(int, qc, prod_t, mul_eq);
                 let qc_le_v = self.ord_subst(false, true, prod_t, qc, cur_val_t, sym_eq, p_le_v)?;
@@ -120,12 +122,12 @@ impl Denotation {
                 };
                 let qm1 = q_val.sub(&one_big);
                 let qm1_t = self.math_literal(qm1.clone())?;
-                let prod = qm1.mul(c);
+                let prod = qm1.mul(big_int);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(p_lt_v) = self.big_lt_numeral(&prod, cur_val)? else {
                     return Ok(None);
                 };
-                let mul_eq = self.rem_eval_mul_big(&qm1, c)?;
+                let mul_eq = self.rem_eval_mul_big(&qm1, big_int)?;
                 let qm1c = self.binary_terms(BinaryOp::Mul, qm1_t, c_t)?;
                 let sym_eq = self.symmetry(int, qm1c, prod_t, mul_eq);
                 let qm1c_lt_v =
@@ -135,7 +137,7 @@ impl Denotation {
                 let q_sub_1 = self.binary_terms(BinaryOp::Sub, q_t, one)?;
                 let qm1_expr_c = self.binary_terms(BinaryOp::Mul, q_sub_1, c_t)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(&q_val)?;
-                let sym_sub = self.symmetry(int, q_sub_1, qm1_t, sub_eq);
+                let reversed_subtraction_equality = self.symmetry(int, q_sub_1, qm1_t, sub_eq);
                 let mul_qm1_eq = {
                     let shifted_kb = shift(&mut self.arena, qm1c, 0, 2);
                     let shifted_c = shift(&mut self.arena, c_t, 0, 2);
@@ -143,27 +145,36 @@ impl Denotation {
                     let v1_c = self.arena.apply_binary(mul_fn, v1, shifted_c);
                     let body = self.id(int, shifted_kb, v1_c);
                     let base = self.refl(int, qm1c);
-                    self.id_elim(int, qm1_t, q_sub_1, sym_sub, base, body)
+                    self.id_elim(
+                        int,
+                        qm1_t,
+                        q_sub_1,
+                        reversed_subtraction_equality,
+                        base,
+                        body,
+                    )
                 };
-                let expr_lt_cur =
+                let product_below_dividend =
                     self.ord_subst(true, true, qm1c, qm1_expr_c, cur_t, mul_qm1_eq, qm1c_lt_cur)?;
                 let head = self.constant(div_laws.int_quot_bound_pos_lower_strict);
-                self.arena
-                    .apply_arguments(head, &[c_t, cur_t, q_t, q_le_z, one_le_c, expr_lt_cur])
+                self.arena.apply_arguments(
+                    head,
+                    &[c_t, cur_t, q_t, q_le_z, one_le_c, product_below_dividend],
+                )
             }
         } else {
             let neg_one_big = BigInt::from_i64(-1);
-            let Some(c_le_n1) = self.big_le_numeral(c, &neg_one_big)? else {
+            let Some(c_le_n1) = self.big_le_numeral(big_int, &neg_one_big)? else {
                 return Ok(None);
             };
             if !next_lower {
                 if q_val.is_negative() {
-                    let prod = q_val.mul(c);
+                    let prod = q_val.mul(big_int);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(p_le_v) = self.big_le_numeral(&prod, cur_val)? else {
                         return Ok(None);
                     };
-                    let mul_eq = self.rem_eval_mul_big(&q_val, c)?;
+                    let mul_eq = self.rem_eval_mul_big(&q_val, big_int)?;
                     let qc = self.binary_terms(BinaryOp::Mul, q_t, c_t)?;
                     let sym_eq = self.symmetry(int, qc, prod_t, mul_eq);
                     let qc_le_v =
@@ -181,12 +192,12 @@ impl Denotation {
                     };
                     let q1 = q_val.add(&one_big);
                     let q1_t = self.math_literal(q1.clone())?;
-                    let prod = q1.mul(c);
+                    let prod = q1.mul(big_int);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(p_lt_v) = self.big_lt_numeral(&prod, cur_val)? else {
                         return Ok(None);
                     };
-                    let mul_eq = self.rem_eval_mul_big(&q1, c)?;
+                    let mul_eq = self.rem_eval_mul_big(&q1, big_int)?;
                     let q1c = self.binary_terms(BinaryOp::Mul, q1_t, c_t)?;
                     let sym_eq = self.symmetry(int, q1c, prod_t, mul_eq);
                     let q1c_lt_v =
@@ -196,7 +207,7 @@ impl Denotation {
                     let q_plus_1 = self.binary_terms(BinaryOp::Add, q_t, one)?;
                     let qp1_c = self.binary_terms(BinaryOp::Mul, q_plus_1, c_t)?;
                     let succ_eq = self.rem_succ_applied_big(&q_val)?;
-                    let sym_succ = self.symmetry(int, q_plus_1, q1_t, succ_eq);
+                    let reversed_successor_equality = self.symmetry(int, q_plus_1, q1_t, succ_eq);
                     let mul_q1_eq = {
                         let shifted_kb = shift(&mut self.arena, q1c, 0, 2);
                         let shifted_c = shift(&mut self.arena, c_t, 0, 2);
@@ -204,21 +215,23 @@ impl Denotation {
                         let v1_c = self.arena.apply_binary(mul_fn, v1, shifted_c);
                         let body = self.id(int, shifted_kb, v1_c);
                         let base = self.refl(int, q1c);
-                        self.id_elim(int, q1_t, q_plus_1, sym_succ, base, body)
+                        self.id_elim(int, q1_t, q_plus_1, reversed_successor_equality, base, body)
                     };
-                    let expr_lt_cur =
+                    let product_below_dividend =
                         self.ord_subst(true, true, q1c, qp1_c, cur_t, mul_q1_eq, q1c_lt_cur)?;
                     let head = self.constant(div_laws.int_quot_bound_neg_upper_strict);
-                    self.arena
-                        .apply_arguments(head, &[c_t, cur_t, q_t, z_le_q, c_le_n1, expr_lt_cur])
+                    self.arena.apply_arguments(
+                        head,
+                        &[c_t, cur_t, q_t, z_le_q, c_le_n1, product_below_dividend],
+                    )
                 }
             } else if !q_val.is_negative() && !q_val.is_zero() {
-                let prod = q_val.mul(c);
+                let prod = q_val.mul(big_int);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(v_le_p) = self.big_le_numeral(cur_val, &prod)? else {
                     return Ok(None);
                 };
-                let mul_eq = self.rem_eval_mul_big(&q_val, c)?;
+                let mul_eq = self.rem_eval_mul_big(&q_val, big_int)?;
                 let qc = self.binary_terms(BinaryOp::Mul, q_t, c_t)?;
                 let sym_eq = self.symmetry(int, qc, prod_t, mul_eq);
                 let v_le_qc =
@@ -236,12 +249,12 @@ impl Denotation {
                 };
                 let qm1 = q_val.sub(&one_big);
                 let qm1_t = self.math_literal(qm1.clone())?;
-                let prod = qm1.mul(c);
+                let prod = qm1.mul(big_int);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(v_lt_p) = self.big_lt_numeral(cur_val, &prod)? else {
                     return Ok(None);
                 };
-                let mul_eq = self.rem_eval_mul_big(&qm1, c)?;
+                let mul_eq = self.rem_eval_mul_big(&qm1, big_int)?;
                 let qm1c = self.binary_terms(BinaryOp::Mul, qm1_t, c_t)?;
                 let sym_eq = self.symmetry(int, qm1c, prod_t, mul_eq);
                 let v_lt_qm1c =
@@ -251,7 +264,7 @@ impl Denotation {
                 let q_sub_1 = self.binary_terms(BinaryOp::Sub, q_t, one)?;
                 let qm1_expr_c = self.binary_terms(BinaryOp::Mul, q_sub_1, c_t)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(&q_val)?;
-                let sym_sub = self.symmetry(int, q_sub_1, qm1_t, sub_eq);
+                let reversed_subtraction_equality = self.symmetry(int, q_sub_1, qm1_t, sub_eq);
                 let mul_qm1_eq = {
                     let shifted_kb = shift(&mut self.arena, qm1c, 0, 2);
                     let shifted_c = shift(&mut self.arena, c_t, 0, 2);
@@ -259,9 +272,16 @@ impl Denotation {
                     let v1_c = self.arena.apply_binary(mul_fn, v1, shifted_c);
                     let body = self.id(int, shifted_kb, v1_c);
                     let base = self.refl(int, qm1c);
-                    self.id_elim(int, qm1_t, q_sub_1, sym_sub, base, body)
+                    self.id_elim(
+                        int,
+                        qm1_t,
+                        q_sub_1,
+                        reversed_subtraction_equality,
+                        base,
+                        body,
+                    )
                 };
-                let cur_lt_expr = self.ord_subst(
+                let dividend_below_product = self.ord_subst(
                     true,
                     false,
                     qm1c,
@@ -271,8 +291,10 @@ impl Denotation {
                     cur_lt_qm1c,
                 )?;
                 let head = self.constant(div_laws.int_quot_bound_neg_lower_strict);
-                self.arena
-                    .apply_arguments(head, &[c_t, cur_t, q_t, q_le_z, c_le_n1, cur_lt_expr])
+                self.arena.apply_arguments(
+                    head,
+                    &[c_t, cur_t, q_t, q_le_z, c_le_n1, dividend_below_product],
+                )
             }
         };
         Ok(Some((q_val, next_lower, raw)))
@@ -282,14 +304,14 @@ impl Denotation {
         &mut self,
         prem: &Proposition,
         ev: TermHandle,
-        w: &IntegerAffineWitness,
+        integer_affine_witness: &IntegerAffineWitness,
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ScalarTerm::ExactIntegerSubtract {
             scalar_type: ty,
             left: left_operand,
             right: right_operand,
-        } = &w.target
+        } = &integer_affine_witness.target
         else {
             return Ok(None);
         };
@@ -298,9 +320,9 @@ impl Denotation {
         };
         if !ty.is_computational()
             || ty.sign() != IntegerSign::Unsigned
-            || !w.definition_axioms.is_empty()
-            || !w.literal_axioms.is_empty()
-            || &w.root != right_operand.as_ref()
+            || !integer_affine_witness.definition_axioms.is_empty()
+            || !integer_affine_witness.literal_axioms.is_empty()
+            || &integer_affine_witness.root != right_operand.as_ref()
             || left_operand == right_operand
             || !direct(left_operand)
             || !direct(right_operand)
@@ -400,8 +422,8 @@ impl Denotation {
                         pev,
                     )?
                 };
-                let ty = self.denote(goal)?;
-                return Ok(self.empty_elim(ty, absurd));
+                let value_type = self.denote(goal)?;
+                return Ok(self.empty_elim(value_type, absurd));
             }
             self.literal_order(eval_value, left.integer_value().expect("evaluated").1)?
         } else {
@@ -451,8 +473,8 @@ impl Denotation {
                         pev,
                     )?
                 };
-                let ty = self.denote(goal)?;
-                return Ok(self.empty_elim(ty, absurd));
+                let value_type = self.denote(goal)?;
+                return Ok(self.empty_elim(value_type, absurd));
             }
             let lt_ev =
                 self.literal_order(left.integer_value().expect("evaluated").1, eval_value)?;
@@ -515,8 +537,8 @@ impl Denotation {
             let (_, bv) = big.integer_value().expect("evaluated big");
             if cmp_integer_values(sv, bv).is_ge() {
                 let absurd = self.order_contradiction(true, smt, bgt, sv, bv, oev)?;
-                let ty = self.denote(goal)?;
-                return Ok(Some(self.empty_elim(ty, absurd)));
+                let value_type = self.denote(goal)?;
+                return Ok(Some(self.empty_elim(value_type, absurd)));
             }
             let dec = self.literal_order(lv, hv)?;
             let lb = self.symmetry(int, st, lot, sev);
@@ -1628,7 +1650,7 @@ impl Denotation {
         let p1 = self.pair(ev_c1, p2);
         let pe = self.pair(e_t, p1);
         let ps = self.pair(s_t, pe);
-        let goal_ty = self.app(exact_pred, n_t);
-        Ok(self.ascribe(goal_ty, ps))
+        let goal_type = self.app(exact_pred, n_t);
+        Ok(self.ascribe(goal_type, ps))
     }
 }

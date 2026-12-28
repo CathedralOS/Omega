@@ -301,11 +301,11 @@ public machine save_subject(
     capture: |relocation|::PageHandle,
     head: |relocation|::PageHandle
 ) -> |relocation|::PageHandle {
-    let id: u64 = capture.arena_index as u64;
-    let outcome: |relocation|::PageHandle = match id > 0 && id <= table.subjects.length {
+    let capture_index: u64 = capture.arena_index as u64;
+    let outcome: |relocation|::PageHandle = match capture_index > 0 && capture_index <= table.subjects.length {
         false -> |relocation|::PageHandle { .. },
         true -> {
-            let original: u64 = |values|::expr_subjects_get(table, id - 1).subject.arena_index as u64;
+            let original: u64 = |values|::expr_subjects_get(table, capture_index - 1).subject.arena_index as u64;
             insert_saved(table, capture, original, head)
         }
     };

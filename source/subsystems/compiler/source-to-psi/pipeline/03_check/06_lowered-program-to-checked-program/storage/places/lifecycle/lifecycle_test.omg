@@ -1,10 +1,10 @@
 // Tests for Stage 06 storage lifecycle cleanup epochs, arrival restoration,
 // owned-cleanup catalog validation, and touch/effect classification.
 
-use cleanup.omg as cln;
-use effects.omg as eff;
+use cleanup.omg;
+use effects.omg;
 use owned_cleanup.omg as owned;
-use lifecycle.omg as ep;
+use lifecycle.omg;
 
 public trait StorageLifecycleTests {
     machine run()
@@ -30,35 +30,35 @@ public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_an
     crashes? Trap
 {
     // segments[0..1] = [Field(0)], segments[1..2] = [Field(1)]
-    let segs: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    let segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 1u64 }
     ];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 0u64 };
-    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 1u64 };
-    let field1: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 1u64, path_len: 1u64 };
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 0u64 };
+    let first_backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 1u64 };
+    let second_backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 10u64, path_start: 1u64, path_len: 1u64 };
 
     // A write strictly below `root_place` (`field0`) does NOT end a `Case` query on `root_place`,
     // and does NOT close a `Window` on `root_place`, but DOES end a `Contents` query.
-    assert_true(|cln|::cleanup_write_ends(|cln|::ASKED_CONTENTS, root_place, field0, @segs[..]));
-    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_CASE, root_place, field0, @segs[..]));
-    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
+    assert_true(|cleanup|::cleanup_write_ends(|cleanup|::ASKED_CONTENTS, root_place, first_backing_place, @segments[..]));
+    assert_true(!|cleanup|::cleanup_write_ends(|cleanup|::ASKED_CASE, root_place, first_backing_place, @segments[..]));
+    assert_true(!|cleanup|::cleanup_write_ends(|cleanup|::ASKED_WINDOW, root_place, first_backing_place, @segments[..]));
     // Writing `root_place` closes a `Window` on `field0` (definite coverage!).
-    assert_true(|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, field0, root_place, @segs[..]));
+    assert_true(|cleanup|::cleanup_write_ends(|cleanup|::ASKED_WINDOW, first_backing_place, root_place, @segments[..]));
 
-    let writes: [|cln|::CleanupWriteRow; 2] = [
-        |cln|::CleanupWriteRow {
+    let writes: [|cleanup|::CleanupWriteRow; 2] = [
+        |cleanup|::CleanupWriteRow {
             edge: 5u64,
             action_ordinal: 0u64,
-            backing: field0,
-            content: |cln|::CONTENT_VACATED,
+            backing: first_backing_place,
+            content: |cleanup|::CONTENT_VACATED,
             only_carrier_above_referent: false
         },
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 5u64,
             action_ordinal: 1u64,
             backing: root_place,
-            content: |cln|::CONTENT_ESTABLISHED,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         }
     ];
@@ -67,61 +67,111 @@ public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_an
     // - Case query on root_place ignores payload vacancy (ends == false -> REACHED_NONE).
     // - Contents query on field0 sees REACHED_UNESTABLISHED.
     // - Contents query on disjoint field1 sees REACHED_NONE.
-    let pt_before1: |cln|::CleanupPoint = |cln|::CleanupPoint {
-        kind: |cln|::POINT_BEFORE_CLEANUP,
+    let pt_before1: |cleanup|::CleanupPoint = |cleanup|::CleanupPoint {
+        kind: |cleanup|::POINT_BEFORE_CLEANUP,
         block_id: 2u64,
         edge: 5u64,
         action_ordinal: 1u64
     };
-    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CASE, root_place, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_NONE);
-    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CONTENTS, field0, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
-    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CONTENTS, field1, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_NONE);
+    assert_true(|cleanup|::cleanup_at_point(@writes[..], 2u64, |cleanup|::ASKED_CASE, root_place, 2u64, pt_before1, @segments[..]) == |cleanup|::REACHED_NONE);
+    assert_true(|cleanup|::cleanup_at_point(@writes[..], 2u64, |cleanup|::ASKED_CONTENTS, first_backing_place, 2u64, pt_before1, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
+    assert_true(|cleanup|::cleanup_at_point(@writes[..], 2u64, |cleanup|::ASKED_CONTENTS, second_backing_place, 2u64, pt_before1, @segments[..]) == |cleanup|::REACHED_NONE);
 
     // AfterCleanup(edge=5, ordinal=1) sees ordinal 1 establishing root_place -> Window on field1 is CLOSED.
-    let pt_after1: |cln|::CleanupPoint = |cln|::CleanupPoint {
-        kind: |cln|::POINT_AFTER_CLEANUP,
+    let pt_after1: |cleanup|::CleanupPoint = |cleanup|::CleanupPoint {
+        kind: |cleanup|::POINT_AFTER_CLEANUP,
         block_id: 2u64,
         edge: 5u64,
         action_ordinal: 1u64
     };
-    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_WINDOW, field1, 2u64, pt_after1, @segs[..]) == |cln|::REACHED_CLOSED);
+    assert_true(|cleanup|::cleanup_at_point(@writes[..], 2u64, |cleanup|::ASKED_WINDOW, second_backing_place, 2u64, pt_after1, @segments[..]) == |cleanup|::REACHED_CLOSED);
 }
 
 public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_retires_contents_on_any()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
-    let edges: [|cln|::SuccessorEdgeRow; 3] = [
-        |cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
-        |cln|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
-        |cln|::SuccessorEdgeRow { edge: 12u64, target_block: 50u64 }
+    let segments: [|cleanup|::PathSeg; 1] = [|cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let edges: [|cleanup|::SuccessorEdgeRow; 3] = [
+        |cleanup|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
+        |cleanup|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
+        |cleanup|::SuccessorEdgeRow { edge: 12u64, target_block: 50u64 }
     ];
-    let one_edge_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: root_place, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
-    let both_edge_writes: [|cln|::CleanupWriteRow; 2] = [
+    let one_edge_writes: [|cleanup|::CleanupWriteRow; 1] = [|cleanup|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: root_place, content: |cleanup|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    let both_edge_writes: [|cleanup|::CleanupWriteRow; 2] = [
         one_edge_writes[0u64],
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 11u64,
             action_ordinal: 0u64,
             backing: root_place,
-            content: |cln|::CONTENT_ESTABLISHED,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         }
     ];
     mutable scratch: [bool8; 4];
 
     // Only edge 10 restores root_place: Window stays open (REACHED_NONE), Contents becomes REACHED_UNKNOWN.
-    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_NONE);
-    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_CONTENTS, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_UNKNOWN);
+    assert_true(|cleanup|::cleanup_arrival(
+        @one_edge_writes[..],
+        1u64,
+        |cleanup|::ASKED_WINDOW,
+        root_place,
+        @edges[..],
+        3u64,
+        99u64,
+        @segments[..],
+        @mutable scratch[..]
+    ) == |cleanup|::REACHED_NONE);
+    assert_true(|cleanup|::cleanup_arrival(
+        @one_edge_writes[..],
+        1u64,
+        |cleanup|::ASKED_CONTENTS,
+        root_place,
+        @edges[..],
+        3u64,
+        99u64,
+        @segments[..],
+        @mutable scratch[..]
+    ) == |cleanup|::REACHED_UNKNOWN);
 
     // Both incoming edges (10 and 11) restore root_place: Window is CLOSED!
-    assert_true(|cln|::cleanup_arrival(@both_edge_writes[..], 2u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_CLOSED);
+    assert_true(|cleanup|::cleanup_arrival(
+        @both_edge_writes[..],
+        2u64,
+        |cleanup|::ASKED_WINDOW,
+        root_place,
+        @edges[..],
+        3u64,
+        99u64,
+        @segments[..],
+        @mutable scratch[..]
+    ) == |cleanup|::REACHED_CLOSED);
 
     // Empty edges returns REACHED_NONE; non-window query leaves scratch untouched.
     scratch[0u64] = true;
-    assert_true(|cln|::cleanup_arrival(@both_edge_writes[..], 2u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 0u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_NONE);
-    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_CONTENTS, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_UNKNOWN);
+    assert_true(|cleanup|::cleanup_arrival(
+        @both_edge_writes[..],
+        2u64,
+        |cleanup|::ASKED_WINDOW,
+        root_place,
+        @edges[..],
+        0u64,
+        99u64,
+        @segments[..],
+        @mutable scratch[..]
+    ) == |cleanup|::REACHED_NONE);
+    assert_true(|cleanup|::cleanup_arrival(
+        @one_edge_writes[..],
+        1u64,
+        |cleanup|::ASKED_CONTENTS,
+        root_place,
+        @edges[..],
+        3u64,
+        99u64,
+        @segments[..],
+        @mutable scratch[..]
+    ) == |cleanup|::REACHED_UNKNOWN);
     assert_true(scratch[0u64]);
 }
 
@@ -129,60 +179,60 @@ public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_an
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let segs: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    let segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 1u64 }
     ];
-    let f0: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 1u64 };
-    let f1: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 1u64, path_len: 1u64 };
-    let writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 4u64, action_ordinal: 0u64, backing: f0, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    let first_backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 1u64 };
+    let second_backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 3u64, path_start: 1u64, path_len: 1u64 };
+    let writes: [|cleanup|::CleanupWriteRow; 1] = [|cleanup|::CleanupWriteRow { edge: 4u64, action_ordinal: 0u64, backing: first_backing_place, content: |cleanup|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
     // At ordinal 1: f0 was touched by ordinal 0, f1 is untouched; at ordinal 0, f0 is untouched.
-    assert_true(!|cln|::cleanup_untouched(@writes[..], 1u64, f0, 4u64, 1u64, @segs[..]));
-    assert_true(|cln|::cleanup_untouched(@writes[..], 1u64, f1, 4u64, 1u64, @segs[..]));
-    assert_true(|cln|::cleanup_untouched(@writes[..], 1u64, f0, 4u64, 0u64, @segs[..]));
+    assert_true(!|cleanup|::cleanup_untouched(@writes[..], 1u64, first_backing_place, 4u64, 1u64, @segments[..]));
+    assert_true(|cleanup|::cleanup_untouched(@writes[..], 1u64, second_backing_place, 4u64, 1u64, @segments[..]));
+    assert_true(|cleanup|::cleanup_untouched(@writes[..], 1u64, first_backing_place, 4u64, 0u64, @segments[..]));
 
     // Catalog checks.
-    let types: [|cln|::CleanupTypeDecl; 2] = [
-        |cln|::CleanupTypeDecl {
+    let types: [|cleanup|::CleanupTypeDecl; 2] = [
+        |cleanup|::CleanupTypeDecl {
             type_id: 1u64,
             has_owned_cleanup: true,
             cleanup_machine_id: 1u64
         },
-        |cln|::CleanupTypeDecl {
+        |cleanup|::CleanupTypeDecl {
             type_id: 2u64,
             has_owned_cleanup: true,
             cleanup_machine_id: 2u64
         }
     ];
-    let machines: [|cln|::CleanupMachineDecl; 2] = [
-        |cln|::CleanupMachineDecl {
+    let machines: [|cleanup|::CleanupMachineDecl; 2] = [
+        |cleanup|::CleanupMachineDecl {
             machine_id: 1u64,
             erased_scalar_count: 0u64,
             erased_proof_count: 0u64,
             requires_clause_count: 2u64
         },
-        |cln|::CleanupMachineDecl {
+        |cleanup|::CleanupMachineDecl {
             machine_id: 2u64,
             erased_scalar_count: 1u64,
             erased_proof_count: 0u64,
             requires_clause_count: 0u64
         }
     ];
-    let ok: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 1u64);
-    assert_true(ok.error_code == |cln|::CAT_OK && ok.requires_clause_count == 2u64);
-    let erased: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 2u64, 2u64);
-    assert_true(erased.error_code == |cln|::CAT_ERR_ERASED_PARAMS);
-    let wrong_target: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 2u64);
-    assert_true(wrong_target.error_code == |cln|::CAT_ERR_MISMATCHED_CLEANUP_TARGET);
+    let cleanup_catalog_check: |cleanup|::CleanupCatalogCheck = |cleanup|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 1u64);
+    assert_true(cleanup_catalog_check.error_code == |cleanup|::CAT_OK && cleanup_catalog_check.requires_clause_count == 2u64);
+    let erased: |cleanup|::CleanupCatalogCheck = |cleanup|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 2u64, 2u64);
+    assert_true(erased.error_code == |cleanup|::CAT_ERR_ERASED_PARAMS);
+    let wrong_target: |cleanup|::CleanupCatalogCheck = |cleanup|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 2u64);
+    assert_true(wrong_target.error_code == |cleanup|::CAT_ERR_MISMATCHED_CLEANUP_TARGET);
 }
 
 public machine test_operation_touch_and_storage_effect_classification_matches_rust()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let op_inv: [bool8; 4] = [false, true, false, false];
-    let leaf_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
-        |eff|::OperationTouchInput {
+    let operation_inv: [bool8; 4] = [false, true, false, false];
+    let leaf_touch: |effects|::OperationTouchDecision = |effects|::classify_operation_touch(
+        |effects|::OperationTouchInput {
             operation_id: 1u64,
             used_count: 1u64,
             named_has_case_segment: false,
@@ -190,12 +240,12 @@ public machine test_operation_touch_and_storage_effect_classification_matches_ru
             has_read_premises: true,
             is_case_membership: false
         },
-        @op_inv[..]
+        @operation_inv[..]
     );
-    assert_true(leaf_touch.emit_touch && leaf_touch.judged && leaf_touch.releases && leaf_touch.how == |eff|::TOUCH_LEAF && leaf_touch.relies_on_leaf);
+    assert_true(leaf_touch.emit_touch && leaf_touch.judged && leaf_touch.releases && leaf_touch.how == |effects|::TOUCH_LEAF && leaf_touch.relies_on_leaf);
 
-    let idle_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
-        |eff|::OperationTouchInput {
+    let idle_touch: |effects|::OperationTouchDecision = |effects|::classify_operation_touch(
+        |effects|::OperationTouchInput {
             operation_id: 2u64,
             used_count: 0u64,
             named_has_case_segment: false,
@@ -203,149 +253,159 @@ public machine test_operation_touch_and_storage_effect_classification_matches_ru
             has_read_premises: false,
             is_case_membership: false
         },
-        @op_inv[..]
+        @operation_inv[..]
     );
     assert_true(!idle_touch.emit_touch);
 
-    let ret_touch: |eff|::OperationTouchDecision = |eff|::classify_cleanup_action_touch(|eff|::CleanupActionTouchInput {
+    let return_touch: |effects|::OperationTouchDecision = |effects|::classify_cleanup_action_touch(|effects|::CleanupActionTouchInput {
         is_invoke_owned: false,
         has_mutable_omission_constructions: true
     });
-    assert_true(ret_touch.emit_touch && !ret_touch.judged && ret_touch.how == |eff|::TOUCH_RETIREMENT);
+    assert_true(return_touch.emit_touch && !return_touch.judged && return_touch.how == |effects|::TOUCH_RETIREMENT);
 
     // Call write-only covering check.
-    let segs: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    let segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 1u64 }
     ];
-    let root_p: |cln|::BackingPlace = |cln|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 0u64 };
-    let f0_p: |cln|::BackingPlace = |cln|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 1u64 };
-    let lenders_wo: [|eff|::CallLenderArg; 1] = [|eff|::CallLenderArg { access: |eff|::ACCESS_WRITE_ONLY_BORROW, place: root_p }];
-    let lenders_mixed: [|eff|::CallLenderArg; 2] = [
-        |eff|::CallLenderArg { access: |eff|::ACCESS_WRITE_ONLY_BORROW, place: root_p },
-        |eff|::CallLenderArg { access: |eff|::ACCESS_MUTABLE_BORROW, place: f0_p }
+    let root_p: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 0u64 };
+    let f0_p: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 1u64 };
+    let lenders_wo: [|effects|::CallLenderArg; 1] = [|effects|::CallLenderArg { access: |effects|::ACCESS_WRITE_ONLY_BORROW, place: root_p }];
+    let lenders_mixed: [|effects|::CallLenderArg; 2] = [
+        |effects|::CallLenderArg { access: |effects|::ACCESS_WRITE_ONLY_BORROW, place: root_p },
+        |effects|::CallLenderArg { access: |effects|::ACCESS_MUTABLE_BORROW, place: f0_p }
     ];
-    let call_entry: |eff|::WriteLogEntry = |eff|::WriteLogEntry {
+    let call_entry: |effects|::WriteLogEntry = |effects|::WriteLogEntry {
         operation_id: 1u64,
         destination: f0_p,
-        mutation_kind: |eff|::MUT_CALL_CHANGE
+        mutation_kind: |effects|::MUT_CALL_CHANGE
     };
-    assert_true(|eff|::classify_write_log_effect(call_entry, true, @lenders_wo[..], 1u64, @segs[..]) == |eff|::EFFECT_CALL_WRITE_ONLY);
-    assert_true(|eff|::classify_write_log_effect(call_entry, true, @lenders_mixed[..], 2u64, @segs[..]) == |eff|::EFFECT_CALL_MUTABLE);
+    assert_true(|effects|::classify_write_log_effect(call_entry, true, @lenders_wo[..], 1u64, @segments[..]) == |effects|::EFFECT_CALL_WRITE_ONLY);
+    assert_true(|effects|::classify_write_log_effect(call_entry, true, @lenders_mixed[..], 2u64, @segments[..]) == |effects|::EFFECT_CALL_MUTABLE);
 
-    let retained_entry: |eff|::WriteLogEntry = |eff|::WriteLogEntry {
+    let retained_entry: |effects|::WriteLogEntry = |effects|::WriteLogEntry {
         operation_id: 1u64,
         destination: f0_p,
-        mutation_kind: |eff|::MUT_RETAINED_MUTABLE_LOAN
+        mutation_kind: |effects|::MUT_RETAINED_MUTABLE_LOAN
     };
-    assert_true(|eff|::classify_write_log_effect(retained_entry, true, @lenders_wo[..], 1u64, @segs[..]) == |eff|::EFFECT_NONE);
+    assert_true(|effects|::classify_write_log_effect(retained_entry, true, @lenders_wo[..], 1u64, @segments[..]) == |effects|::EFFECT_NONE);
 }
 
 public machine test_edge_sorted_cleanup_write_spans_and_indexed_arrival()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let segs: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    let segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 1u64 }
     ];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
-    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
 
     // Sorted by (edge, action_ordinal): edge 10 ordinals [0, 2], edge 11 ordinal [0], edge 20 ordinal [1].
-    let sorted_writes: [|cln|::CleanupWriteRow; 4] = [
-        |cln|::CleanupWriteRow {
+    let sorted_writes: [|cleanup|::CleanupWriteRow; 4] = [
+        |cleanup|::CleanupWriteRow {
             edge: 10u64,
             action_ordinal: 0u64,
-            backing: field0,
-            content: |cln|::CONTENT_ESTABLISHED,
+            backing: backing_place,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         },
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 10u64,
             action_ordinal: 2u64,
             backing: root_place,
-            content: |cln|::CONTENT_ESTABLISHED,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         },
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 11u64,
             action_ordinal: 0u64,
             backing: root_place,
-            content: |cln|::CONTENT_ESTABLISHED,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         },
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 20u64,
             action_ordinal: 1u64,
             backing: root_place,
-            content: |cln|::CONTENT_VACATED,
+            content: |cleanup|::CONTENT_VACATED,
             only_carrier_above_referent: false
         }
     ];
 
-    let s10: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 10u64);
-    assert_true(s10.start_index == 0u64 && s10.end_index == 2u64);
-    let s10_before2: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, false);
-    assert_true(s10_before2.start_index == 0u64 && s10_before2.end_index == 1u64);
-    let s10_after2: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, true);
-    assert_true(s10_after2.start_index == 0u64 && s10_after2.end_index == 2u64);
-    let s_missing: |cln|::CleanupWriteSpan = |cln|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 15u64);
+    let first_cleanup_write_span: |cleanup|::CleanupWriteSpan = |cleanup|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 10u64);
+    assert_true(first_cleanup_write_span.start_index == 0u64 && first_cleanup_write_span.end_index == 2u64);
+    let second_cleanup_write_span: |cleanup|::CleanupWriteSpan = |cleanup|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, false);
+    assert_true(second_cleanup_write_span.start_index == 0u64 && second_cleanup_write_span.end_index == 1u64);
+    let third_cleanup_write_span: |cleanup|::CleanupWriteSpan = |cleanup|::cleanup_write_span_on_edge_up_to(@sorted_writes[..], 4u64, 10u64, 2u64, true);
+    assert_true(third_cleanup_write_span.start_index == 0u64 && third_cleanup_write_span.end_index == 2u64);
+    let s_missing: |cleanup|::CleanupWriteSpan = |cleanup|::cleanup_write_span_for_edge(@sorted_writes[..], 4u64, 15u64);
     assert_true(s_missing.start_index == s_missing.end_index);
 
     // Zero-scratch indexed arrival: both edges 10 and 11 restore root_place -> REACHED_CLOSED.
-    let edges: [|cln|::SuccessorEdgeRow; 3] = [
-        |cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
-        |cln|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
-        |cln|::SuccessorEdgeRow { edge: 20u64, target_block: 50u64 }
+    let edges: [|cleanup|::SuccessorEdgeRow; 3] = [
+        |cleanup|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
+        |cleanup|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
+        |cleanup|::SuccessorEdgeRow { edge: 20u64, target_block: 50u64 }
     ];
-    assert_true(|cln|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..]) == |cln|::REACHED_CLOSED);
+    assert_true(|cleanup|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segments[..]) == |cleanup|::REACHED_CLOSED);
     // Edge 20 vacates root_place -> REACHED_UNESTABLISHED.
-    assert_true(|cln|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 50u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+    assert_true(|cleanup|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, 50u64, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
 }
 
 public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
-    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+    let segments: [|cleanup|::PathSeg; 1] = [|cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
 
     // Unknown asked query kind (> ASKED_WINDOW) must fail closed (true) even on a sub-field write.
-    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
-    assert_true(|cln|::cleanup_write_ends(99u64, root_place, field0, @segs[..]));
+    assert_true(!|cleanup|::cleanup_write_ends(|cleanup|::ASKED_WINDOW, root_place, backing_place, @segments[..]));
+    assert_true(|cleanup|::cleanup_write_ends(99u64, root_place, backing_place, @segments[..]));
 
     // Unknown write content tag (> CONTENT_VACATED) must fail closed as REACHED_UNESTABLISHED
     // across cleanup_at_point, cleanup_arrival, and cleanup_arrival_indexed.
-    let bad_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: field0, content: 99u64, only_carrier_above_referent: true }];
-    let pt: |cln|::CleanupPoint = |cln|::CleanupPoint {
-        kind: |cln|::POINT_EDGE,
+    let bad_writes: [|cleanup|::CleanupWriteRow; 1] = [|cleanup|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: backing_place, content: 99u64, only_carrier_above_referent: true }];
+    let cleanup_point: |cleanup|::CleanupPoint = |cleanup|::CleanupPoint {
+        kind: |cleanup|::POINT_EDGE,
         block_id: 1u64,
         edge: 10u64,
         action_ordinal: 0u64
     };
-    assert_true(|cln|::cleanup_at_point(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, 1u64, pt, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+    assert_true(|cleanup|::cleanup_at_point(@bad_writes[..], 1u64, |cleanup|::ASKED_CASE, root_place, 1u64, cleanup_point, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
 
-    let edges: [|cln|::SuccessorEdgeRow; 1] = [|cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 }];
+    let edges: [|cleanup|::SuccessorEdgeRow; 1] = [|cleanup|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 }];
     mutable restored: [bool8; 1] = [false];
-    assert_true(|cln|::cleanup_arrival(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..], @mutable restored[..]) == |cln|::REACHED_UNESTABLISHED);
-    assert_true(|cln|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+    assert_true(|cleanup|::cleanup_arrival(
+        @bad_writes[..],
+        1u64,
+        |cleanup|::ASKED_CASE,
+        root_place,
+        @edges[..],
+        1u64,
+        99u64,
+        @segments[..],
+        @mutable restored[..]
+    ) == |cleanup|::REACHED_UNESTABLISHED);
+    assert_true(|cleanup|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cleanup|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
 }
 
 public machine test_lifecycle_entrypoints_wiring()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
-    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
-    assert_true(!|ep|::lifecycle_cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
-    assert_true(|ep|::lifecycle_cleanup_write_ends(99u64, root_place, field0, @segs[..]));
+    let segments: [|cleanup|::PathSeg; 1] = [|cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let backing_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+    assert_true(!|lifecycle|::lifecycle_cleanup_write_ends(|cleanup|::ASKED_WINDOW, root_place, backing_place, @segments[..]));
+    assert_true(|lifecycle|::lifecycle_cleanup_write_ends(99u64, root_place, backing_place, @segments[..]));
 
     let flags: [bool8; 2] = [false, true];
-    let touch_pos: |eff|::OperationTouchDecision = |ep|::lifecycle_classify_operation_touch(
-        |eff|::OperationTouchInput {
+    let touch_position: |effects|::OperationTouchDecision = |lifecycle|::lifecycle_classify_operation_touch(
+        |effects|::OperationTouchInput {
             operation_id: 1u64,
             used_count: 1u64,
             named_has_case_segment: false,
@@ -355,60 +415,67 @@ public machine test_lifecycle_entrypoints_wiring()
         },
         @flags[..]
     );
-    assert_true(touch_pos.emit_touch && touch_pos.releases && touch_pos.how == |eff|::TOUCH_LEAF);
-    let touch_neg: |eff|::OperationTouchDecision = |ep|::lifecycle_classify_cleanup_action_touch(|eff|::CleanupActionTouchInput {
+    assert_true(touch_position.emit_touch && touch_position.releases && touch_position.how == |effects|::TOUCH_LEAF);
+    let touch_neg: |effects|::OperationTouchDecision = |lifecycle|::lifecycle_classify_cleanup_action_touch(|effects|::CleanupActionTouchInput {
         is_invoke_owned: false,
         has_mutable_omission_constructions: false
     });
-    assert_true(!touch_neg.emit_touch && touch_neg.how == |eff|::TOUCH_NONE);
+    assert_true(!touch_neg.emit_touch && touch_neg.how == |effects|::TOUCH_NONE);
 
-    assert_true(|ep|::lifecycle_descriptor_graph_refusal_reason(|owned|::DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE, 0u64) == |owned|::REFUSAL_FOREIGN_IDENTITY);
-    assert_true(|ep|::lifecycle_storage_family_refusal_reason(999u64) == |owned|::REFUSAL_UNSUPPORTED);
+    assert_true(|lifecycle|::lifecycle_descriptor_graph_refusal_reason(|owned|::DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE, 0u64) == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(|lifecycle|::lifecycle_storage_family_refusal_reason(999u64) == |owned|::REFUSAL_UNSUPPORTED);
 }
 
 public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
     satisfies StorageLifecycleTests::run
     crashes? Trap
 {
-    let pairs: [|cln|::RecastUsePair; 6] = [
-        |cln|::RecastUsePair {
+    let pairs: [|cleanup|::RecastUsePair; 6] = [
+        |cleanup|::RecastUsePair {
             recast_index: 2u32,
-            location: |cln|::RecastLocation { block_id: 2u64, position: 5u64 }
+            location: |cleanup|::RecastLocation { block_id: 2u64, position: 5u64 }
         },
-        |cln|::RecastUsePair {
+        |cleanup|::RecastUsePair {
             recast_index: 0u32,
-            location: |cln|::RecastLocation { block_id: 2u64, position: 1u64 }
+            location: |cleanup|::RecastLocation { block_id: 2u64, position: 1u64 }
         },
-        |cln|::RecastUsePair {
+        |cleanup|::RecastUsePair {
             recast_index: 2u32,
-            location: |cln|::RecastLocation { block_id: 1u64, position: 3u64 }
+            location: |cleanup|::RecastLocation { block_id: 1u64, position: 3u64 }
         },
-        |cln|::RecastUsePair {
+        |cleanup|::RecastUsePair {
             recast_index: 0u32,
-            location: |cln|::RecastLocation { block_id: 1u64, position: 4u64 }
+            location: |cleanup|::RecastLocation { block_id: 1u64, position: 4u64 }
         },
-        |cln|::RecastUsePair {
+        |cleanup|::RecastUsePair {
             recast_index: 2u32,
-            location: |cln|::RecastLocation { block_id: 2u64, position: 5u64 }
+            location: |cleanup|::RecastLocation { block_id: 2u64, position: 5u64 }
         },
-        |cln|::RecastUsePair {
+        |cleanup|::RecastUsePair {
             recast_index: 0u32,
-            location: |cln|::RecastLocation { block_id: 1u64, position: 4u64 }
+            location: |cleanup|::RecastLocation { block_id: 1u64, position: 4u64 }
         }
     ];
     mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable points: [|cln|::RecastLocation; 6] = [
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 }
+    mutable points: [|cleanup|::RecastLocation; 6] = [
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 }
     ];
     mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
-    let out: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(4u64, @pairs[..], 6u64, @mutable offsets[..], @mutable points[..], @mutable scratch[..]);
-    assert_true(out.ok && out.total_points == 4u64);
+    let first_recast_use_csr_outcome: |cleanup|::RecastUseCsrOutcome = |cleanup|::build_recast_use_csr(
+        4u64,
+        @pairs[..],
+        6u64,
+        @mutable offsets[..],
+        @mutable points[..],
+        @mutable scratch[..]
+    );
+    assert_true(first_recast_use_csr_outcome.ok && first_recast_use_csr_outcome.total_points == 4u64);
     // Bucket 0: [(1,4), (2,1)], Bucket 1: [], Bucket 2: [(1,3), (2,5)], Bucket 3: []
     assert_true(offsets[0] == 0u32 && offsets[1] == 2u32 && offsets[2] == 2u32 && offsets[3] == 4u32 && offsets[4] == 4u32);
     assert_true(points[0].block_id == 1u64 && points[0].position == 4u64);
@@ -417,8 +484,8 @@ public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
     assert_true(points[3].block_id == 2u64 && points[3].position == 5u64);
 
     // Negative twin 1: out-of-range recast_index fails closed.
-    let bad_pairs: [|cln|::RecastUsePair; 1] = [|cln|::RecastUsePair { recast_index: 9u32, location: |cln|::RecastLocation { block_id: 1u64, position: 0u64 } }];
-    let bad_idx: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(
+    let bad_pairs: [|cleanup|::RecastUsePair; 1] = [|cleanup|::RecastUsePair { recast_index: 9u32, location: |cleanup|::RecastLocation { block_id: 1u64, position: 0u64 } }];
+    let invalid_index: |cleanup|::RecastUseCsrOutcome = |cleanup|::build_recast_use_csr(
         4u64,
         @bad_pairs[..],
         1u64,
@@ -426,14 +493,14 @@ public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
         @mutable points[..],
         @mutable scratch[..]
     );
-    assert_true(!bad_idx.ok && bad_idx.total_points == 0u64);
+    assert_true(!invalid_index.ok && invalid_index.total_points == 0u64);
 
     // Negative twin 2: short points_out buffer fails closed.
-    mutable short_points: [|cln|::RecastLocation; 2] = [
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
-        |cln|::RecastLocation { block_id: 0u64, position: 0u64 }
+    mutable short_points: [|cleanup|::RecastLocation; 2] = [
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cleanup|::RecastLocation { block_id: 0u64, position: 0u64 }
     ];
-    let bad_cap: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(
+    let bad_cap: |cleanup|::RecastUseCsrOutcome = |cleanup|::build_recast_use_csr(
         4u64,
         @pairs[..],
         6u64,
@@ -449,20 +516,27 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
     crashes? Trap
 {
     // 80 reverse-ordered duplicate pairs across 2 buckets (40 -> 20 unique per bucket).
-    mutable pairs: [|cln|::RecastUsePair; 80] = zero_value::<[|cln|::RecastUsePair; 80]>();
+    mutable pairs: [|cleanup|::RecastUsePair; 80] = zero_value::<[|cleanup|::RecastUsePair; 80]>();
     seed_pairs(@mutable pairs[..], 0u64, 20u64);
     mutable offsets: [u32; 3] = [0u32, 0u32, 0u32];
-    mutable points: [|cln|::RecastLocation; 80] = zero_value::<[|cln|::RecastLocation; 80]>();
+    mutable points: [|cleanup|::RecastLocation; 80] = zero_value::<[|cleanup|::RecastLocation; 80]>();
     mutable scratch: [u32; 2] = [0u32, 0u32];
 
-    let out: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(2u64, @pairs[..], 80u64, @mutable offsets[..], @mutable points[..], @mutable scratch[..]);
-    assert_true(out.ok && out.total_points == 40u64);
+    let recast_use_csr_outcome: |cleanup|::RecastUseCsrOutcome = |cleanup|::build_recast_use_csr(
+        2u64,
+        @pairs[..],
+        80u64,
+        @mutable offsets[..],
+        @mutable points[..],
+        @mutable scratch[..]
+    );
+    assert_true(recast_use_csr_outcome.ok && recast_use_csr_outcome.total_points == 40u64);
     assert_true(offsets[0u64] == 0u32 && offsets[1u64] == 20u32 && offsets[2u64] == 40u32);
     verify_bucket(@points[..], 0u64, 10u64, 0u64, 20u64);
     verify_bucket(@points[..], 20u64, 100u64, 0u64, 20u64);
 
     machine seed_pairs(
-        destination: @mutable [|cln|::RecastUsePair],
+        destination: @mutable [|cleanup|::RecastUsePair],
         index: u64,
         count: u64
     )
@@ -472,20 +546,23 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
         match index < count {
             false -> {},
             true -> {
-                let rev: u64 = 19u64 - index;
-                let loc0: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 10u64 + rev / 5u64, position: rev % 5u64 };
-                let loc1: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 100u64 + rev / 5u64, position: rev % 5u64 };
-                destination[index * 4u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
-                destination[index * 4u64 + 1u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
-                destination[index * 4u64 + 2u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
-                destination[index * 4u64 + 3u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
+                let reverse: u64 = 19u64 - index;
+                let first_recast_location: |cleanup|::RecastLocation = |cleanup|::RecastLocation { block_id: 10u64 + reverse / 5u64, position: reverse % 5u64 };
+                let second_recast_location: |cleanup|::RecastLocation = |cleanup|::RecastLocation {
+                    block_id: 100u64 + reverse / 5u64,
+                    position: reverse % 5u64
+                };
+                destination[index * 4u64] = |cleanup|::RecastUsePair { recast_index: 0u32, location: first_recast_location };
+                destination[index * 4u64 + 1u64] = |cleanup|::RecastUsePair { recast_index: 0u32, location: first_recast_location };
+                destination[index * 4u64 + 2u64] = |cleanup|::RecastUsePair { recast_index: 1u32, location: second_recast_location };
+                destination[index * 4u64 + 3u64] = |cleanup|::RecastUsePair { recast_index: 1u32, location: second_recast_location };
                 seed_pairs(destination, index + 1u64, count)
             }
         };
     }
 
     machine verify_bucket(
-        pts: @[|cln|::RecastLocation],
+        pts: @[|cleanup|::RecastLocation],
         base: u64,
         block_base: u64,
         index: u64,
@@ -498,7 +575,7 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
         match index < count {
             false -> {},
             true -> {
-                let got: |cln|::RecastLocation = pts[base + index];
+                let got: |cleanup|::RecastLocation = pts[base + index];
                 assert_true(got.block_id == block_base + index / 5u64 && got.position == index % 5u64);
                 verify_bucket(pts, base, block_base, index + 1u64, count)
             }

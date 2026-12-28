@@ -141,13 +141,13 @@ public machine is_reading_borrow(
 public machine validate_operation_signature(
     operation: u8,
     has_profile: bool8,
-    param_count: u64,
+    parameter_count: u64,
     p0_access: u8,
     p1_access: u8,
     profile_matches: bool8
 ) -> bool8 {
     let outcome: bool8 = match operation {
-        0u8 -> param_count == 2u64 && is_reading_borrow(p0_access) && p1_access == ACCESS_SHARED_BORROW && has_profile && profile_matches,
+        0u8 -> parameter_count == 2u64 && is_reading_borrow(p0_access) && p1_access == ACCESS_SHARED_BORROW && has_profile && profile_matches,
         _ -> false
     };
     outcome
@@ -444,12 +444,12 @@ machine vc_types_strictly_sorted_loop(
     let outcome: bool8 = match index >= types.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= types.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= types.length {
                 true -> true,
                 false -> {
-                    match types[index].type_id < types[next_idx].type_id {
-                        true -> vc_types_strictly_sorted_loop(types, next_idx),
+                    match types[index].type_id < types[next_index].type_id {
+                        true -> vc_types_strictly_sorted_loop(types, next_index),
                         false -> false
                     }
                 }
@@ -584,7 +584,7 @@ machine u32_slice_contains_loop(
 
 machine projected_path_contains_domain_loop(
     projected: @[StorageProjectedQualRow],
-    expected_len: u64,
+    expected_length: u64,
     seg0: u64,
     seg1: u64,
     granted: u32,
@@ -598,14 +598,14 @@ machine projected_path_contains_domain_loop(
         true -> false,
         false -> {
             let row: StorageProjectedQualRow = projected[row_index];
-            let segs_match: bool8 = match expected_len {
+            let segs_match: bool8 = match expected_length {
                 1u64 -> row.path_len == 1u64 && row.seg0_field_identity == seg0,
                 2u64 -> row.path_len == 2u64 && row.seg0_field_identity == seg0 && row.seg1_field_identity == seg1,
                 _ -> false
             };
             match segs_match && row.domain_id == granted {
                 true -> true,
-                false -> projected_path_contains_domain_loop(projected, expected_len, seg0, seg1, granted, row_index + 1u64)
+                false -> projected_path_contains_domain_loop(projected, expected_length, seg0, seg1, granted, row_index + 1u64)
             }
         }
     };
@@ -656,7 +656,7 @@ machine find_target_realization_unique_step(
     case_tag_alignment: u64,
     little_endian: bool8,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
     requires index <= rows.length
     terminates by rows.length - index
@@ -664,7 +664,7 @@ machine find_target_realization_unique_step(
     let outcome: u64 = match index == rows.length {
         true -> {
             match found_count == 1u64 {
-                true -> first_idx,
+                true -> first_index,
                 false -> rows.length
             }
         },
@@ -684,7 +684,7 @@ machine find_target_realization_unique_step(
                         case_tag_alignment,
                         little_endian,
                         found_count,
-                        first_idx
+                        first_index
                     ),
                 true -> {
                     match found_count == 0u64 {

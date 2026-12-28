@@ -43,10 +43,10 @@ fn project(
     entries: ProductEntries,
 ) -> TemporaryDirectory {
     let sandbox = TemporaryDirectory::create("staged-build-providers", false).unwrap();
-    let app = sandbox.path().join("app");
-    fs::create_dir(&app).unwrap();
+    let application_directory = sandbox.path().join("app");
+    fs::create_dir(&application_directory).unwrap();
     let (meter, import_root, dependency_import, registration) = match source {
-        ProviderSource::Local => (app.clone(), "", "", ""),
+        ProviderSource::Local => (application_directory.clone(), "", "", ""),
         ProviderSource::Dependency => {
             let meter = sandbox.path().join("meter");
             fs::create_dir(&meter).unwrap();
@@ -77,7 +77,7 @@ fn project(
         None => (String::new(), String::new()),
     };
     fs::write(
-        app.join("build.omg"),
+        application_directory.join("build.omg"),
         format!(
             r#"{dependency_import}{provider_files}
 machine build(builder: @mutable BuildPlan) {{
@@ -90,13 +90,13 @@ machine build(builder: @mutable BuildPlan) {{
     .unwrap();
     let (product_import, qualifier, shared_entries) = match entries {
         ProductEntries::Separate => {
-            fs::write(app.join("product.omg"), PRODUCT_ENTRIES).unwrap();
+            fs::write(application_directory.join("product.omg"), PRODUCT_ENTRIES).unwrap();
             ("use product.omg as entries;", "|entries|::", "")
         }
         ProductEntries::SharedWithBuild => ("", "", PRODUCT_ENTRIES),
     };
     fs::write(
-        app.join("configure.omg"),
+        application_directory.join("configure.omg"),
         format!(
             r#"use {import_root}main.omg as api;
 {product_import}
@@ -365,14 +365,14 @@ fn sandbox_standard_output_and_system_editor_guide() {
     fs::write(project.join("build_0.omg"), &poisoned_stage).unwrap();
 
     // Negative 1: retain InterpreterConsole, withhold the diagnostic sink.
-    let withheld_dir = work.path().join("withheld");
-    fs::create_dir(&withheld_dir).unwrap();
+    let withheld_directory = work.path().join("withheld");
+    fs::create_dir(&withheld_directory).unwrap();
     let withheld = open_products(
         ProjectInput::Staged(&project.join("build.omg")),
         &[target],
         true,
         false,
-        &withheld_dir,
+        &withheld_directory,
         RootBuildInputs {
             diagnostic_sink: DiagnosticSinkGrant::Withheld,
             ..Default::default()
@@ -402,13 +402,13 @@ fn sandbox_standard_output_and_system_editor_guide() {
     );
     assert_ne!(without_provider, original_build);
     fs::write(project.join("build.omg"), &without_provider).unwrap();
-    let missing_dir = work.path().join("missing-provider");
-    fs::create_dir(&missing_dir).unwrap();
+    let missing_directory = work.path().join("missing-provider");
+    fs::create_dir(&missing_directory).unwrap();
     let missing = package_manager::project::open_product(
         &project.join("build.omg"),
         target,
         true,
-        &missing_dir,
+        &missing_directory,
         None,
     )
     .err()
@@ -432,11 +432,11 @@ fn sandbox_standard_output_and_system_editor_guide() {
 #[test]
 fn a_returned_dependency_reads_only_its_own_captured_package() {
     let sandbox = TemporaryDirectory::create("board-filesystem", false).unwrap();
-    let app = sandbox.path().join("app");
+    let application_directory = sandbox.path().join("app");
     let board = sandbox.path().join("board");
-    fs::create_dir(&app).unwrap();
+    fs::create_dir(&application_directory).unwrap();
     fs::create_dir(&board).unwrap();
-    fs::write(app.join("build.omg"), r#"use {omega}/build/dependency.omg;
+    fs::write(application_directory.join("build.omg"), r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     let board: DependencyDescription = |dependency|::from_source(Source::Path { location: "../board" });
     _ = |dependency|::add(plan, board);
@@ -488,7 +488,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
                 "board.cfg",
                 "build.omg",
             ])
-            .current_dir(&app)
+            .current_dir(&application_directory)
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -499,7 +499,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
         );
         (output.status, report)
     };
-    fs::write(app.join("board.cfg"), b"P").unwrap();
+    fs::write(application_directory.join("board.cfg"), b"P").unwrap();
     fs::write(board.join("board.cfg"), b"R").unwrap();
     prepare_stock_filesystem(&board, &system);
     let (status, report) = check();
@@ -716,29 +716,38 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     };
     let select = r#"let generated: BuildPath = Build::output_path(plan, "generated");
     plan.package_root = BuildPackageRoot::Directory { path: generated };"#;
-    let (ok, report) = run(&generator, select);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = run(&generator, select);
+    assert!(command_succeeded, "{report}");
     for name in ["generated", "sibling.omg"] {
         assert!(!root.join(name).exists(), "{name} escaped private staging");
     }
 
-    let (ok, report) = run(&generator, "");
-    assert!(!ok && report.contains("next.omg"), "{report}");
-    let (ok, report) = run(
+    let (command_succeeded, report) = run(&generator, "");
+    assert!(
+        !command_succeeded && report.contains("next.omg"),
+        "{report}"
+    );
+    let (command_succeeded, report) = run(
         &generator.replace("use policy.omg;", "use parent_only.omg as policy;"),
         select,
     );
-    assert!(!ok && report.contains("parent_only.omg"), "{report}");
-    let (ok, report) = run(
+    assert!(
+        !command_succeeded && report.contains("parent_only.omg"),
+        "{report}"
+    );
+    let (command_succeeded, report) = run(
         &generator.replace("use policy.omg;", "use sibling.omg as policy;"),
         select,
     );
-    assert!(!ok && report.contains("sibling.omg"), "{report}");
-    let (ok, report) = run(
+    assert!(
+        !command_succeeded && report.contains("sibling.omg"),
+        "{report}"
+    );
+    let (command_succeeded, report) = run(
         &generator,
         "plan.package_root = BuildPackageRoot::Directory { path: BuildPath {} };",
     );
-    assert!(!ok && report.contains("issued"), "{report}");
+    assert!(!command_succeeded && report.contains("issued"), "{report}");
 }
 
 #[test]
@@ -765,7 +774,7 @@ fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
     .unwrap();
 
     let imports = "use {system}/filesystem/filesystem.omg as files;\nuse {system}/filesystem/filesystem_host.omg as paths;\n";
-    let helpers = r#"
+    let helper_definitions = r#"
 machine failed() crashes? Trap { crash Trap; }
 machine passed() {}
 machine expect(value: bool8) crashes? Trap { transition value { true -> passed(), false -> failed() } }
@@ -816,7 +825,7 @@ machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
     fs::write(
         package.join("configure.omg"),
         format!(
-            "{imports}{}{helpers}",
+            "{imports}{}{helper_definitions}",
             next_template.replace("DIRECTORIES", "")
         ),
     )
@@ -883,7 +892,7 @@ machine failed() crashes? Trap { crash Trap; }"#)).unwrap();
         fs::write(
             package.join("configure.omg"),
             format!(
-                "{imports}{}{helpers}",
+                "{imports}{}{helper_definitions}",
                 next_template.replace("DIRECTORIES", directories)
             ),
         )
@@ -1029,16 +1038,16 @@ fn concurrent_children_read_same_path_from_different_views() {
 
     let sandbox = TemporaryDirectory::create("concurrent-child-views", false).unwrap();
     let root = sandbox.path();
-    let dir_a = root.join("dir_a");
-    let dir_b = root.join("dir_b");
+    let directory_a = root.join("dir_a");
+    let directory_b = root.join("dir_b");
     let child = root.join("child");
     let parent = root.join("parent");
-    fs::create_dir_all(&dir_a).unwrap();
-    fs::create_dir_all(&dir_b).unwrap();
+    fs::create_dir_all(&directory_a).unwrap();
+    fs::create_dir_all(&directory_b).unwrap();
     fs::create_dir_all(&child).unwrap();
     fs::create_dir_all(&parent).unwrap();
-    fs::write(dir_a.join("tag.txt"), b"A").unwrap();
-    fs::write(dir_b.join("tag.txt"), b"B").unwrap();
+    fs::write(directory_a.join("tag.txt"), b"A").unwrap();
+    fs::write(directory_b.join("tag.txt"), b"B").unwrap();
 
     prepare_stock_filesystem(&child, &library.join("system"));
     let child_stage1 = fs::read_to_string(child.join("build.omg")).unwrap();
@@ -1100,43 +1109,48 @@ machine build(plan: @mutable BuildPlan) {
     )
     .unwrap();
 
-    let run_parent = |grant_dir: &std::path::Path, out_dir: &std::path::Path| -> String {
-        let mut dirs = DirectoryMappings::default();
-        dirs.grant(grant_dir, "/input", DirectoryAccess::ReadOnly)
+    let run_parent =
+        |grant_directory: &std::path::Path, output_directory: &std::path::Path| -> String {
+            let mut directory_mappings = DirectoryMappings::default();
+            directory_mappings
+                .grant(grant_directory, "/input", DirectoryAccess::ReadOnly)
+                .unwrap();
+            let products = open_products(
+                ProjectInput::Staged(&parent.join("build.omg")),
+                &[host],
+                true,
+                false,
+                output_directory,
+                RootBuildInputs {
+                    snapshot: Some(
+                        BuildSnapshotRequest::for_activation(false)
+                            .with_directories(directory_mappings),
+                    ),
+                    ..Default::default()
+                },
+            )
             .unwrap();
-        let products = open_products(
-            ProjectInput::Staged(&parent.join("build.omg")),
-            &[host],
-            true,
-            false,
-            out_dir,
-            RootBuildInputs {
-                snapshot: Some(BuildSnapshotRequest::for_activation(false).with_directories(dirs)),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let inputs = products.select(host).unwrap().package_inputs().unwrap();
-        let names: Vec<_> = inputs
-            .dependency_build_handoffs()
-            .map(|row| inputs.package_name(row.package()).unwrap().to_owned())
-            .collect();
-        assert_eq!(names.len(), 1, "expected one child handoff, got {names:?}");
-        names.into_iter().next().unwrap()
-    };
+            let inputs = products.select(host).unwrap().package_inputs().unwrap();
+            let names: Vec<_> = inputs
+                .dependency_build_handoffs()
+                .map(|row| inputs.package_name(row.package()).unwrap().to_owned())
+                .collect();
+            assert_eq!(names.len(), 1, "expected one child handoff, got {names:?}");
+            names.into_iter().next().unwrap()
+        };
 
     for round in 0..3 {
         let barrier = Barrier::new(2);
-        let out_a = root.join(format!("out-a-{round}"));
-        let out_b = root.join(format!("out-b-{round}"));
+        let output_a = root.join(format!("out-a-{round}"));
+        let output_b = root.join(format!("out-b-{round}"));
         let (seen_a, seen_b) = std::thread::scope(|scope| {
             let left = scope.spawn(|| {
                 barrier.wait();
-                run_parent(&dir_a, &out_a)
+                run_parent(&directory_a, &output_a)
             });
             let right = scope.spawn(|| {
                 barrier.wait();
-                run_parent(&dir_b, &out_b)
+                run_parent(&directory_b, &output_b)
             });
             (left.join().unwrap(), right.join().unwrap())
         });
@@ -1214,40 +1228,41 @@ fn missing_host_binding_rejects_before_first_observable_write() {
 
     let sandbox = TemporaryDirectory::create("missing-binding-before-write", false).unwrap();
     let root = sandbox.path();
-    let pkg = root.join("pkg");
-    let unbound_lib = root.join("unbound_lib");
-    let out_dir = root.join("host_out");
-    fs::create_dir_all(&pkg).unwrap();
-    fs::create_dir_all(&unbound_lib).unwrap();
-    fs::create_dir_all(&out_dir).unwrap();
+    let package_directory = root.join("pkg");
+    let unbound_library = root.join("unbound_lib");
+    let output_directory = root.join("host_out");
+    fs::create_dir_all(&package_directory).unwrap();
+    fs::create_dir_all(&unbound_library).unwrap();
+    fs::create_dir_all(&output_directory).unwrap();
     fs::write(
-        unbound_lib.join("build.omg"),
+        unbound_library.join("build.omg"),
         r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "unbound_lib" }; }"#,
     )
     .unwrap();
     fs::write(
-        unbound_lib.join("api.omg"),
+        unbound_library.join("api.omg"),
         r#"public boundary trait Unbound {
     machine ping() reaches none;
 }"#,
     )
     .unwrap();
-    let unbound_lib_req = BuildLibraryRequest {
+    let unbound_library_request = BuildLibraryRequest {
         alias: ProjectName::parse("unbound").unwrap(),
-        source: BuildDependencySource::Path(unbound_lib.to_str().unwrap().into()),
+        source: BuildDependencySource::Path(unbound_library.to_str().unwrap().into()),
         max_reach: Default::default(),
     };
-    let libraries = [system, unbound_lib_req];
-    let probe = out_dir.join("probe.txt");
+    let libraries = [system, unbound_library_request];
+    let probe = output_directory.join("probe.txt");
 
     let run = |source: &str, diagnostic_sink: DiagnosticSinkGrant, session_name: &str| {
-        fs::write(pkg.join("build.omg"), source).unwrap();
-        let mut dirs = DirectoryMappings::default();
-        dirs.grant(&out_dir, "/out", DirectoryAccess::ReadWrite)
+        fs::write(package_directory.join("build.omg"), source).unwrap();
+        let mut directory_mappings = DirectoryMappings::default();
+        directory_mappings
+            .grant(&output_directory, "/out", DirectoryAccess::ReadWrite)
             .unwrap();
         open_products(
             ProjectInput::WithBuildLibraries {
-                file: &pkg.join("build.omg"),
+                file: &package_directory.join("build.omg"),
                 libraries: &libraries,
             },
             &[host],
@@ -1255,7 +1270,9 @@ fn missing_host_binding_rejects_before_first_observable_write() {
             false,
             &root.join(session_name),
             RootBuildInputs {
-                snapshot: Some(BuildSnapshotRequest::for_activation(true).with_directories(dirs)),
+                snapshot: Some(
+                    BuildSnapshotRequest::for_activation(true).with_directories(directory_mappings),
+                ),
                 diagnostic_sink,
                 ..Default::default()
             },

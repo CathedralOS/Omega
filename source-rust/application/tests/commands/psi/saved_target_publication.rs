@@ -26,12 +26,12 @@ fn saved_callback_keeps_the_selected_write_ceiling() {
 fn a_failed_target_preserves_earlier_and_later_publications() {
     let project = TemporaryDirectory::create("saved-target-publication", false).unwrap();
     let root = project.path();
-    let run = |args: &[&str]| {
-        let mut args = args.to_vec();
+    let run = |command_arguments: &[&str]| {
+        let mut command_arguments = command_arguments.to_vec();
         for target in ["linux_arm64", "linux_x86_64", "windows_x86_64"] {
-            args.extend(["--target", target]);
+            command_arguments.extend(["--target", target]);
         }
-        project::omega(root, &args)
+        project::omega(root, &command_arguments)
     };
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/calls/run/scalar_contract_route_exit");
@@ -123,12 +123,12 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
         "windows_arm64",
     ];
     let saved_path = consumer.join("product.psi");
-    let mut emit_args = vec!["--emit-psi", saved_path.to_str().unwrap()];
+    let mut emit_arguments = vec!["--emit-psi", saved_path.to_str().unwrap()];
     for target in all_targets {
-        emit_args.extend(["--target", target]);
+        emit_arguments.extend(["--target", target]);
     }
-    emit_args.push("build.omg");
-    let issued = project::omega(&producer, &emit_args);
+    emit_arguments.push("build.omg");
+    let issued = project::omega(&producer, &emit_arguments);
     assert!(
         issued.status.success(),
         "{}",
@@ -152,30 +152,30 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
         "{}",
         String::from_utf8_lossy(&inspected.stderr)
     );
-    let inspect_out = String::from_utf8(inspected.stdout).unwrap();
+    let inspect_output = String::from_utf8(inspected.stdout).unwrap();
     assert!(
-        inspect_out.contains("psi program_fingerprint="),
-        "{inspect_out}"
+        inspect_output.contains("psi program_fingerprint="),
+        "{inspect_output}"
     );
 
     // Interpret both contained (untrusted) and trusted saved Psi.
-    for args in [
+    for command_arguments in [
         vec!["run", "product.psi"],
         vec!["run", "--trusted-artifact", &manifest, "product.psi"],
     ] {
-        let ran = project::omega(&consumer, &args);
+        let ran = project::omega(&consumer, &command_arguments);
         let stderr = String::from_utf8_lossy(&ran.stderr);
-        assert!(ran.status.success(), "{args:?}: {stderr}");
-        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+        assert!(ran.status.success(), "{command_arguments:?}: {stderr}");
+        assert!(stderr.is_empty(), "{command_arguments:?}: {stderr}");
     }
 
     // Compile the saved Psi to every hosted target in one consumer invocation.
-    let mut compile_args = vec!["--trusted-artifact", &manifest, "--build-dir", "out"];
+    let mut compile_arguments = vec!["--trusted-artifact", &manifest, "--build-dir", "out"];
     for target in all_targets {
-        compile_args.extend(["--target", target]);
+        compile_arguments.extend(["--target", target]);
     }
-    compile_args.push("product.psi");
-    let built = project::omega(&consumer, &compile_args);
+    compile_arguments.push("product.psi");
+    let built = project::omega(&consumer, &compile_arguments);
     assert!(
         built.status.success(),
         "{}",
@@ -236,7 +236,7 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
     }
 
     // Negative controls: CLI usage errors (64) and consumer admission refusals (1).
-    for usage_args in [
+    for usage_arguments in [
         vec!["build", "--trusted-artifact", &manifest, "product.psi"],
         vec![
             "--trusted-artifact",
@@ -247,17 +247,17 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
         ],
         vec!["run", "--build-input", "main.omg", "product.psi"],
     ] {
-        let rejected = project::omega(&consumer, &usage_args);
+        let rejected = project::omega(&consumer, &usage_arguments);
         assert_eq!(
             rejected.status.code(),
             Some(64),
-            "{usage_args:?}: {}",
+            "{usage_arguments:?}: {}",
             String::from_utf8_lossy(&rejected.stderr)
         );
     }
 
     let wrong_manifest = "0".repeat(64);
-    for refusal_args in [
+    for refusal_arguments in [
         vec!["--trusted-artifact", &wrong_manifest, "product.psi"],
         vec![
             "--trusted-artifact",
@@ -267,11 +267,11 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
             "product.psi",
         ],
     ] {
-        let refused = project::omega(&consumer, &refusal_args);
+        let refused = project::omega(&consumer, &refusal_arguments);
         assert_eq!(
             refused.status.code(),
             Some(1),
-            "{refusal_args:?}: {}",
+            "{refusal_arguments:?}: {}",
             String::from_utf8_lossy(&refused.stderr)
         );
     }
@@ -458,7 +458,7 @@ machine build(builder: @mutable BuildPlan) {{
 
     // Contained (untrusted) and trusted Psi runs both execute the reviewed CoreGraphics
     // and libSystem imports with identical stdout and exit status.
-    for args in [
+    for command_arguments in [
         vec!["run", "--target", target_name, "product.psi"],
         vec![
             "run",
@@ -469,13 +469,19 @@ machine build(builder: @mutable BuildPlan) {{
             "product.psi",
         ],
     ] {
-        let psi = consumer_omega(&args);
+        let psi = consumer_omega(&command_arguments);
         let psi_stderr = String::from_utf8_lossy(&psi.stderr);
-        assert!(psi.status.success(), "{args:?} failed: {psi_stderr}");
-        assert_eq!(psi.stdout, b"OK\n", "{args:?} unexpected Psi stdout");
+        assert!(
+            psi.status.success(),
+            "{command_arguments:?} failed: {psi_stderr}"
+        );
+        assert_eq!(
+            psi.stdout, b"OK\n",
+            "{command_arguments:?} unexpected Psi stdout"
+        );
         assert!(
             psi_stderr.is_empty(),
-            "{args:?} unexpected Psi stderr: {psi_stderr}"
+            "{command_arguments:?} unexpected Psi stderr: {psi_stderr}"
         );
     }
 

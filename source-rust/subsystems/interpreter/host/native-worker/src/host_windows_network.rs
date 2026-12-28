@@ -80,28 +80,32 @@ pub mod windows_network {
 
     pub fn connect_socket(
         socket_id: u64,
-        addr: &[u8; crate::host_storage::SOCKET_ADDRESS],
+        address: &[u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: i32,
     ) -> Result<i32, &'static str> {
         let socket_value = socket_handle(socket_id)?;
         validate_length(
             addrlen,
-            addr.len(),
+            address.len(),
             "connect addrlen exceeds 28-byte buffer",
         )?;
         // SAFETY: `addr` is readable for at least `addrlen` bytes.
-        Ok(unsafe { connect(socket_value, addr.as_ptr(), addrlen) })
+        Ok(unsafe { connect(socket_value, address.as_ptr(), addrlen) })
     }
 
     pub fn bind_socket(
         socket_id: u64,
-        addr: &[u8; crate::host_storage::SOCKET_ADDRESS],
+        address: &[u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: i32,
     ) -> Result<i32, &'static str> {
         let socket_value = socket_handle(socket_id)?;
-        validate_length(addrlen, addr.len(), "bind addrlen exceeds 28-byte buffer")?;
+        validate_length(
+            addrlen,
+            address.len(),
+            "bind addrlen exceeds 28-byte buffer",
+        )?;
         // SAFETY: `addr` is readable for at least `addrlen` bytes.
-        Ok(unsafe { bind(socket_value, addr.as_ptr(), addrlen) })
+        Ok(unsafe { bind(socket_value, address.as_ptr(), addrlen) })
     }
 
     pub fn listen_socket(socket_id: u64, backlog: i32) -> Result<i32, &'static str> {
@@ -112,32 +116,32 @@ pub mod windows_network {
 
     pub fn accept_socket(
         socket_id: u64,
-        addr: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
+        address: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: &mut i32,
     ) -> Result<u64, &'static str> {
         let socket_value = socket_handle(socket_id)?;
         validate_length(
             *addrlen,
-            addr.len(),
+            address.len(),
             "accept addrlen exceeds 28-byte buffer",
         )?;
         // SAFETY: `addr` is writable for `*addrlen` bytes and `addrlen` is a valid mutable `i32`.
-        Ok(unsafe { accept(socket_value, addr.as_mut_ptr(), addrlen as *mut i32) as u64 })
+        Ok(unsafe { accept(socket_value, address.as_mut_ptr(), addrlen as *mut i32) as u64 })
     }
 
     pub fn get_sock_name(
         socket_id: u64,
-        addr: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
+        address: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: &mut i32,
     ) -> Result<i32, &'static str> {
         let socket_value = socket_handle(socket_id)?;
         validate_length(
             *addrlen,
-            addr.len(),
+            address.len(),
             "getsockname addrlen exceeds 28-byte buffer",
         )?;
         // SAFETY: `addr` is writable for `*addrlen` bytes and `addrlen` is a valid mutable `i32`.
-        Ok(unsafe { getsockname(socket_value, addr.as_mut_ptr(), addrlen as *mut i32) })
+        Ok(unsafe { getsockname(socket_value, address.as_mut_ptr(), addrlen as *mut i32) })
     }
 
     pub fn set_sock_opt(

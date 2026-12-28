@@ -134,15 +134,15 @@ public machine work_queue_finish_one(
 
 // Mirrors `traversal.rs::OpenDirectoryHandles::open` eviction ceiling.
 public machine directory_cache_size_after_insert(
-    current_len: u64,
+    current_length: u64,
     already_cached: bool8
 ) -> u64 {
     let outcome: u64 = match (already_cached) {
-        true -> current_len,
+        true -> current_length,
         false -> {
-            match (current_len >= MAX_OPEN_DIRECTORIES) {
+            match (current_length >= MAX_OPEN_DIRECTORIES) {
                 true -> 1u64,
-                false -> current_len + 1u64
+                false -> current_length + 1u64
             }
         }
     };

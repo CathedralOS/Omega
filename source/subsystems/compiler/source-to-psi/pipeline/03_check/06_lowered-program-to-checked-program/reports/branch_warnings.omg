@@ -337,16 +337,16 @@ public machine prepare_query_points(
     let outcome: u64 = match branches.length == 0u64 {
         true -> 0u64,
         false -> {
-            let raw_len: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
-            match raw_len <= 1u64 {
-                true -> raw_len,
+            let raw_length: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
+            match raw_length <= 1u64 {
+                true -> raw_length,
                 false -> {
-                    let sort_len: u64 = match raw_len <= out.length {
-                        true -> raw_len,
+                    let sort_length: u64 = match raw_length <= out.length {
+                        true -> raw_length,
                         false -> out.length
                     };
-                    sort_points_heapsort(out, sort_len);
-                    dedup_points_step(out, raw_len, 0u64, 0u64)
+                    sort_points_heapsort(out, sort_length);
+                    dedup_points_step(out, raw_length, 0u64, 0u64)
                 }
             }
         }
@@ -368,18 +368,18 @@ machine find_query_point_step(
     let outcome: u64 = match lo < hi {
         false -> not_found,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> not_found,
                 true -> {
-                    let current: ProgramPoint = points[mid].point;
+                    let current: ProgramPoint = points[midpoint].point;
                     match point_equal(current, target) {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match point_less(current, target) {
                                 true -> find_query_point_step(points, target, next_lo, hi, not_found),
-                                false -> find_query_point_step(points, target, lo, mid, not_found)
+                                false -> find_query_point_step(points, target, lo, midpoint, not_found)
                             }
                     }
                 }
@@ -509,8 +509,8 @@ public machine verify_and_retain_citations(
         false -> CitationResult { valid: false, retained_len: 0u64 },
         true -> {
             clear_bools_step(used_scratch, assumption_rows.length, 0u64);
-            let ok: bool8 = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
-            match ok {
+            let mark_citations_step_succeeded: bool8 = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
+            match mark_citations_step_succeeded {
                 false -> CitationResult { valid: false, retained_len: 0u64 },
                 true -> collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64)
             }
@@ -725,12 +725,12 @@ machine collect_impossible_arms_step(
         true -> {
             let branch: BranchRow = branches[branch_idx];
             let r_before: ResolvedPoint = resolve_point(blocks, branch.decided_in, true);
-            let before_idx: u64 = match r_before.found {
+            let before_index: u64 = match r_before.found {
                 true -> find_query_point(points, points_len, r_before.point),
                 false -> points_len
             };
-            let already_refuted_before: bool8 = match before_idx < points_len && before_idx < points.length {
-                true -> points[before_idx].state == REFUTATION_REFUTED,
+            let already_refuted_before: bool8 = match before_index < points_len && before_index < points.length {
+                true -> points[before_index].state == REFUTATION_REFUTED,
                 false -> true
             };
             match already_refuted_before {
@@ -752,15 +752,15 @@ machine collect_impossible_arms_step(
                     ),
                 false -> {
                     let r_entry: ResolvedPoint = resolve_point(blocks, branch.block, false);
-                    let entry_idx: u64 = match r_entry.found {
+                    let entry_index: u64 = match r_entry.found {
                         true -> find_query_point(points, points_len, r_entry.point),
                         false -> points_len
                     };
-                    let entry_res: QueryStepResult = match entry_idx < points_len {
-                        true -> query_refuted_entry(points, entry_idx, oracles, searches),
+                    let entry_result: QueryStepResult = match entry_index < points_len {
+                        true -> query_refuted_entry(points, entry_index, oracles, searches),
                         false -> QueryStepResult { refuted: false, searches: searches }
                     };
-                    match entry_res.refuted {
+                    match entry_result.refuted {
                         false ->
                             collect_impossible_arms_step(
                                 blocks,
@@ -775,11 +775,11 @@ machine collect_impossible_arms_step(
                                 arms_written,
                                 out_premises,
                                 premises_written,
-                                entry_res.searches
+                                entry_result.searches
                             ),
                         true -> {
-                            let before_res: QueryStepResult = query_refuted_before(points, before_idx, oracles, entry_res.searches);
-                            match before_res.refuted {
+                            let before_result: QueryStepResult = query_refuted_before(points, before_index, oracles, entry_result.searches);
+                            match before_result.refuted {
                                 true ->
                                     collect_impossible_arms_step(
                                         blocks,
@@ -794,11 +794,11 @@ machine collect_impossible_arms_step(
                                         arms_written,
                                         out_premises,
                                         premises_written,
-                                        before_res.searches
+                                        before_result.searches
                                     ),
                                 false -> {
-                                    let entry_row: PointRefutation = match entry_idx < points.length {
-                                        true -> points[entry_idx],
+                                    let entry_row: PointRefutation = match entry_index < points.length {
+                                        true -> points[entry_index],
                                         false -> empty_point_refutation()
                                     };
                                     let new_prem_end: u64 = filter_branch_premises_step(
@@ -811,7 +811,7 @@ machine collect_impossible_arms_step(
                                         out_premises,
                                         premises_written
                                     );
-                                    let prem_len: u64 = match new_prem_end >= premises_written {
+                                    let premise_length: u64 = match new_prem_end >= premises_written {
                                         true -> new_prem_end - premises_written,
                                         false -> 0u64
                                     };
@@ -820,7 +820,7 @@ machine collect_impossible_arms_step(
                                             out_arms[arms_written] = ImpossibleArm {
                                                 block: branch.block,
                                                 premises_off: premises_written,
-                                                premises_len: prem_len
+                                                premises_len: premise_length
                                             };
                                             arms_written + 1u64
                                         },
@@ -839,7 +839,7 @@ machine collect_impossible_arms_step(
                                         next_arms,
                                         out_premises,
                                         new_prem_end,
-                                        before_res.searches
+                                        before_result.searches
                                     )
                                 }
                             }
@@ -870,13 +870,13 @@ public machine collect_impossible_arms(
                 query_points_len: 0u64
             },
         false -> {
-            let points_len: u64 = prepare_query_points(blocks, branches, points_scratch);
+            let points_length: u64 = prepare_query_points(blocks, branches, points_scratch);
             collect_impossible_arms_step(
                 blocks,
                 branches,
                 0u64,
                 points_scratch,
-                points_len,
+                points_length,
                 oracles,
                 rows_pool,
                 justifications,

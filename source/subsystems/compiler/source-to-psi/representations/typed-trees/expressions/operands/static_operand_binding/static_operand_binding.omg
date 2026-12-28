@@ -324,8 +324,8 @@ public machine plan_operand_post_checks(
                 },
             true -> {
                 let operation: OperandSummary = ops[index];
-                let p_idx: u64 = find_operand_parameter(params, index, operation.parameter);
-                match p_idx < params.length {
+                let parameter_index: u64 = find_operand_parameter(params, index, operation.parameter);
+                match parameter_index < params.length {
                     false ->
                         BindingPassPlan {
                             status: BIND_DEFECT_MISSING_PARAM,
@@ -334,8 +334,8 @@ public machine plan_operand_post_checks(
                             static_record_checks: rec_count
                         },
                     true -> {
-                        let param_entry: TypeParamSummary = params[p_idx];
-                        match param_entry.kind == PARAM_MACHINE_NOMINAL {
+                        let parameter_entry: TypeParamSummary = params[parameter_index];
+                        match parameter_entry.kind == PARAM_MACHINE_NOMINAL {
                             true -> {
                                 match operation.identity_kind == IDENTITY_DECLARATION || operation.identity_kind == IDENTITY_BOUND_CALLABLE {
                                     false ->
@@ -349,7 +349,7 @@ public machine plan_operand_post_checks(
                                 }
                             },
                             false -> {
-                                match param_entry.kind == PARAM_CONST && param_entry.has_static_record_schema {
+                                match parameter_entry.kind == PARAM_CONST && parameter_entry.has_static_record_schema {
                                     true -> walk(params, ops, index + 1u64, true, nom_count, rec_count + 1u64),
                                     false -> walk(params, ops, index + 1u64, needs_bindings, nom_count, rec_count)
                                 }

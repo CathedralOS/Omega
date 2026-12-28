@@ -1,8 +1,8 @@
 // Plan assumption dependencies, rewrite scoped references and form telescopes.
 use {psi_mathematical_term_arena}/core/syntax.omg;
 use proof_evidence/postorder.omg;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public const ABS_OK: u8 = 0u8;
 public const ABS_ERR_DUMMY_TERM: u8 = 1u8;
@@ -45,7 +45,7 @@ public data RewriteResult [copy] {
     handle: u32;
     next_len: u32;
     offending_decl: u32;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 data PushRevResult [copy] {
@@ -75,26 +75,26 @@ machine init_global_bindings(
 }
 
 machine mark_param_bindings(
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     selected: @[u32],
     bindings: @mutable [AbsBinding],
     selected_index: u64
 ) -> BindingPlanResult
-    requires decls.length <= bindings.length && selected.length <= 4294967295u64 && selected_index <= selected.length
+    requires declarations.length <= bindings.length && selected.length <= 4294967295u64 && selected_index <= selected.length
     terminates by selected.length - selected_index
 {
     let outcome: BindingPlanResult = match selected_index < selected.length {
         true -> {
             let depth: u32 = selected[selected_index];
             let di: u64 = depth as u64;
-            match di >= decls.length {
+            match di >= declarations.length {
                 true -> BindingPlanResult {
                         status: ABS_ERR_UNKNOWN_ASSUMPTION,
                         offending_decl: depth,
                         global_count: 0u32
                     },
                 _ -> {
-                    let decl: |tw|::Declaration = decls[di];
+                    let decl: |term_reduction|::Declaration = declarations[di];
                     match decl.has_body {
                         true -> BindingPlanResult {
                                 status: ABS_ERR_NOT_AN_ASSUMPTION,
@@ -121,7 +121,7 @@ machine mark_param_bindings(
                                                 value: selected_index as u32,
                                                 level_arity: 0u32
                                             };
-                                            mark_param_bindings(decls, selected, bindings, selected_index + 1u64)
+                                            mark_param_bindings(declarations, selected, bindings, selected_index + 1u64)
                                         }
                                     }
                             }
@@ -136,9 +136,9 @@ machine mark_param_bindings(
 
 // Classify dependencies against the already planned declaration prefix.
 public machine plan_abstraction_bindings(
-    nodes: @[|tw|::TermNode],
+    nodes: @[|term_reduction|::TermNode],
     node_len: u32,
-    decls: @[|tw|::Declaration],
+    decls: @[|term_reduction|::Declaration],
     selected: @[u32],
     out_bindings: @mutable [AbsBinding],
     dependencies: @mutable [bool8],
@@ -168,9 +168,9 @@ public machine plan_abstraction_bindings(
     outcome
 
     machine classify(
-        nodes: @[|tw|::TermNode],
+        nodes: @[|term_reduction|::TermNode],
         byte_length: u32,
-        declarations: @[|tw|::Declaration],
+        declarations: @[|term_reduction|::Declaration],
         bindings: @mutable [AbsBinding],
         dependencies: @mutable [bool8],
         marks: @mutable [|postorder|::Mark],
@@ -186,7 +186,7 @@ public machine plan_abstraction_bindings(
         let outcome: BindingPlanResult = match position < declarations.length {
             false -> BindingPlanResult { status: ABS_OK, global_count: globals, .. },
             true -> {
-                let declaration: |tw|::Declaration = declarations[position];
+                let declaration: |term_reduction|::Declaration = declarations[position];
                 let domain: u8 = analyze(nodes, byte_length, declaration.ty, @bindings[..position], dependencies, marks, pending, order, steps);
                 let status: u8 = match domain == ABS_OK && declaration.has_body {
                     true -> analyze(nodes, byte_length, declaration.body, @bindings[..position], dependencies, marks, pending, order, steps),
@@ -213,7 +213,7 @@ public machine plan_abstraction_bindings(
                             offending_decl: position as u32,
                             global_count: globals
                         },
-                    globals == |lv|::U32_MAX -> BindingPlanResult {
+                    globals == |levels|::U32_MAX -> BindingPlanResult {
                             status: ABS_ERR_DEPTH_OVERFLOW,
                             offending_decl: position as u32,
                             global_count: globals
@@ -244,7 +244,7 @@ public machine plan_abstraction_bindings(
     // A shared subterm is classified once. Constants can only refer to
     // declarations in the already completed prefix, whose bindings are final.
     machine analyze(
-        nodes: @[|tw|::TermNode],
+        nodes: @[|term_reduction|::TermNode],
         byte_length: u32,
         root: u32,
         bindings: @[AbsBinding],
@@ -256,9 +256,9 @@ public machine plan_abstraction_bindings(
     ) -> u8 {
         let plan: |postorder|::Schedule = |postorder|::visit(nodes, byte_length, root, marks, pending, order, steps);
         transition {
-            plan.status == |tw|::KERNEL_ERR_STEP_CEILING -> ABS_ERR_BUDGET_EXHAUSTED,
-            plan.status == |tw|::KERNEL_ERR_STACK_OVERFLOW -> ABS_ERR_STACK_OVERFLOW,
-            plan.status != |tw|::KERNEL_OK || plan.count > order.length -> ABS_ERR_DUMMY_TERM,
+            plan.status == |term_reduction|::KERNEL_ERR_STEP_CEILING -> ABS_ERR_BUDGET_EXHAUSTED,
+            plan.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW -> ABS_ERR_STACK_OVERFLOW,
+            plan.status != |term_reduction|::KERNEL_OK || plan.count > order.length -> ABS_ERR_DUMMY_TERM,
             _ -> evaluate(@order[..plan.count], bindings, dependencies, 0)
         }
     }
@@ -280,11 +280,11 @@ public machine plan_abstraction_bindings(
                 let declaration: u64 = entry.node.payload as u64;
                 match {
                     slot >= dependencies.length -> ABS_ERR_DUMMY_TERM,
-                    entry.node.tag == |tw|::TERM_CONSTANT && declaration >= bindings.length -> ABS_ERR_UNKNOWN_DECL,
+                    entry.node.tag == |term_reduction|::TERM_CONSTANT && declaration >= bindings.length -> ABS_ERR_UNKNOWN_DECL,
                     _ -> {
-                        let depends: bool8 = match entry.node.tag == |tw|::TERM_CONSTANT && declaration < bindings.length {
+                        let depends: bool8 = match entry.node.tag == |term_reduction|::TERM_CONSTANT && declaration < bindings.length {
                             true -> bindings[declaration].kind != BINDING_GLOBAL,
-                            false -> child_depends(entry.node, @dependencies[..], |tw|::term_child_count(entry.node.tag))
+                            false -> child_depends(entry.node, @dependencies[..], |term_reduction|::term_child_count(entry.node.tag))
                         };
                         dependencies[slot] = depends;
                         evaluate(order, bindings, dependencies, position + 1)
@@ -296,7 +296,7 @@ public machine plan_abstraction_bindings(
     }
 
     machine child_depends(
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         dependencies: @[bool8],
         count: u64
     ) -> bool8
@@ -305,7 +305,7 @@ public machine plan_abstraction_bindings(
         let outcome: bool8 = match count > 0 {
             false -> false,
             true -> {
-                let child: u64 = |tw|::term_child_at(node, count - 1) as u64;
+                let child: u64 = |term_reduction|::term_child_at(node, count - 1) as u64;
                 match child < dependencies.length && dependencies[child] {
                     true -> true,
                     false -> child_depends(node, dependencies, count - 1)
@@ -339,7 +339,7 @@ machine rewrite_error_step(
     status: u8,
     cur_len: u32,
     offending_decl: u32,
-    next_budget: |tw|::Budget
+    next_budget: |term_reduction|::Budget
 ) -> RewriteStep {
     RewriteStep {
         done: true,
@@ -360,7 +360,7 @@ machine rewrite_continue_step(
     next_len: u32,
     next_top: u64,
     next_vlen: u64,
-    next_budget: |tw|::Budget
+    next_budget: |term_reduction|::Budget
 ) -> RewriteStep {
     RewriteStep {
         done: false,
@@ -379,12 +379,12 @@ machine rewrite_continue_step(
 
 // Visit a term under its binder scope. Finish each parent after all children.
 public machine rewrite_abstracted_term(
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
     bindings: @[AbsBinding],
     root: u32,
     scope: AbsScope,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     work: @mutable [RewriteWork],
     values: @mutable [u32]
 ) -> RewriteResult {
@@ -416,7 +416,7 @@ public machine rewrite_abstracted_term(
     outcome
 
     machine push_children_rev(
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         cc: u64,
         sc: AbsScope,
         work: @mutable [RewriteWork],
@@ -431,12 +431,12 @@ public machine rewrite_abstracted_term(
         let outcome: PushRevResult = match remaining > 0u64 && top < work.length {
             true -> {
                 let key: u64 = remaining - 1u64;
-                let bind_add: u32 = |tw|::term_child_binders(node.tag, key);
-                match (sc.depth as u64) + (bind_add as u64) >(|lv|::U32_MAX as u64) {
+                let bind_add: u32 = |term_reduction|::term_child_binders(node.tag, key);
+                match (sc.depth as u64) + (bind_add as u64) >(|levels|::U32_MAX as u64) {
                     true -> PushRevResult { ok: false, top: top },
                     _ -> {
                         work[top] = RewriteWork {
-                            term: |tw|::term_child_at(node, key),
+                            term: |term_reduction|::term_child_at(node, key),
                             scope: AbsScope {
                                 available: sc.available,
                                 context: sc.context,
@@ -454,7 +454,7 @@ public machine rewrite_abstracted_term(
     }
 
     machine visit_constant_binding(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
         bindings: @[AbsBinding],
         work: @mutable [RewriteWork],
@@ -462,9 +462,9 @@ public machine rewrite_abstracted_term(
         frame_index: u64,
         vlen: u64,
         term_handle: u32,
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         sc: AbsScope,
-        next_budget: |tw|::Budget
+        next_budget: |term_reduction|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
         requires vlen <= values.length
@@ -483,16 +483,16 @@ public machine rewrite_abstracted_term(
                                 rewrite_continue_step(cur_len, frame_index, vlen + 1u64, next_budget)
                             },
                             _ -> {
-                                let rep: |tw|::TermNode = |tw|::TermNode {
-                                    tag: |tw|::TERM_CONSTANT,
+                                let rep: |term_reduction|::TermNode = |term_reduction|::TermNode {
+                                    tag: |term_reduction|::TERM_CONSTANT,
                                     payload: binding.value,
                                     c0: node.c0,
                                     c1: node.c1,
                                     c2: node.c2,
                                     c3: node.c3
                                 };
-                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rep);
-                                match pushed.status != |tw|::KERNEL_OK {
+                                let pushed: |term_reduction|::TermOpResult = |term_reduction|::term_push(nodes, cur_len, rep);
+                                match pushed.status != |term_reduction|::KERNEL_OK {
                                     true -> rewrite_error_step(ABS_ERR_ARENA_FULL, cur_len, 0u32, next_budget),
                                     _ -> {
                                         values[vlen] = pushed.handle;
@@ -509,19 +509,19 @@ public machine rewrite_abstracted_term(
                                 let rel: u64 = (sc.available as u64) - ord_plus1;
                                 let db_idx: u64 = (sc.depth as u64) + (sc.context as u64) + rel;
                                 match {
-                                    db_idx >(|lv|::U32_MAX as u64) -> rewrite_error_step(ABS_ERR_DEPTH_OVERFLOW, cur_len, 0u32, next_budget),
+                                    db_idx >(|levels|::U32_MAX as u64) -> rewrite_error_step(ABS_ERR_DEPTH_OVERFLOW, cur_len, 0u32, next_budget),
                                     vlen >= values.length -> rewrite_error_step(ABS_ERR_STACK_OVERFLOW, cur_len, 0u32, next_budget),
                                     _ -> {
-                                        let rep: |tw|::TermNode = |tw|::TermNode {
-                                            tag: |tw|::TERM_VARIABLE,
+                                        let rep: |term_reduction|::TermNode = |term_reduction|::TermNode {
+                                            tag: |term_reduction|::TERM_VARIABLE,
                                             payload: db_idx as u32,
                                             c0: 0u32,
                                             c1: 0u32,
                                             c2: 0u32,
                                             c3: 0u32
                                         };
-                                        let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rep);
-                                        match pushed.status != |tw|::KERNEL_OK {
+                                        let pushed: |term_reduction|::TermOpResult = |term_reduction|::term_push(nodes, cur_len, rep);
+                                        match pushed.status != |term_reduction|::KERNEL_OK {
                                             true -> rewrite_error_step(ABS_ERR_ARENA_FULL, cur_len, 0u32, next_budget),
                                             _ -> {
                                                 values[vlen] = pushed.handle;
@@ -552,14 +552,14 @@ public machine rewrite_abstracted_term(
         frame_index: u64,
         vlen: u64,
         term_handle: u32,
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         sc: AbsScope,
-        next_budget: |tw|::Budget
+        next_budget: |term_reduction|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
         requires vlen <= values.length
     {
-        let child_count: u64 = |tw|::term_child_count(node.tag);
+        let child_count: u64 = |term_reduction|::term_child_count(node.tag);
         let outcome: RewriteStep = match {
             child_count == 0u64 && vlen >= values.length -> rewrite_error_step(ABS_ERR_STACK_OVERFLOW, cur_len, 0u32, next_budget),
             child_count == 0u64 -> {
@@ -581,17 +581,17 @@ public machine rewrite_abstracted_term(
     }
 
     machine finish_node(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
         values: @mutable [u32],
         frame_index: u64,
         vlen: u64,
         first: u64,
         term_handle: u32,
-        node: |tw|::TermNode,
-        next_budget: |tw|::Budget
+        node: |term_reduction|::TermNode,
+        next_budget: |term_reduction|::Budget
     ) -> RewriteStep {
-        let child_count: u64 = |tw|::term_child_count(node.tag);
+        let child_count: u64 = |term_reduction|::term_child_count(node.tag);
         let outcome: RewriteStep = match first >= values.length || child_count > values.length - first || first + child_count != vlen {
             true -> rewrite_error_step(ABS_ERR_STACK_OVERFLOW, cur_len, 0u32, next_budget),
             _ -> {
@@ -611,7 +611,7 @@ public machine rewrite_abstracted_term(
                     true -> values[first + 3u64],
                     _ -> node.c3
                 };
-                let rebuilt: |tw|::TermNode = |tw|::TermNode {
+                let rebuilt: |term_reduction|::TermNode = |term_reduction|::TermNode {
                     tag: node.tag,
                     payload: node.payload,
                     c0: c0,
@@ -625,8 +625,8 @@ public machine rewrite_abstracted_term(
                         rewrite_continue_step(cur_len, frame_index, first + 1u64, next_budget)
                     },
                     _ -> {
-                        let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rebuilt);
-                        match pushed.status != |tw|::KERNEL_OK {
+                        let pushed: |term_reduction|::TermOpResult = |term_reduction|::term_push(nodes, cur_len, rebuilt);
+                        match pushed.status != |term_reduction|::KERNEL_OK {
                             true -> rewrite_error_step(ABS_ERR_ARENA_FULL, cur_len, 0u32, next_budget),
                             _ -> {
                                 values[first] = pushed.handle;
@@ -641,14 +641,14 @@ public machine rewrite_abstracted_term(
     }
 
     machine step_rewrite_frame(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
         bindings: @[AbsBinding],
         work: @mutable [RewriteWork],
         values: @mutable [u32],
         frame_index: u64,
         vlen: u64,
-        next_budget: |tw|::Budget
+        next_budget: |term_reduction|::Budget
     ) -> RewriteStep
         requires frame_index < work.length
         requires vlen <= values.length
@@ -659,13 +659,13 @@ public machine rewrite_abstracted_term(
         let outcome: RewriteStep = match slot >= (cur_len as u64) || slot >= nodes.length {
             true -> rewrite_error_step(ABS_ERR_DUMMY_TERM, cur_len, 0u32, next_budget),
             _ -> {
-                let node: |tw|::TermNode = nodes[slot];
-                match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                let node: |term_reduction|::TermNode = nodes[slot];
+                match node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT {
                     true -> rewrite_error_step(ABS_ERR_DUMMY_TERM, cur_len, 0u32, next_budget),
                     _ ->
                         match frame.action {
                             RewriteAction::Visit ->
-                                match node.tag == |tw|::TERM_CONSTANT {
+                                match node.tag == |term_reduction|::TERM_CONSTANT {
                                     true ->
                                         visit_constant_binding(
                                             nodes,
@@ -691,7 +691,7 @@ public machine rewrite_abstracted_term(
     }
 
     machine run(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
         bindings: @[AbsBinding],
         work: @mutable [RewriteWork],
@@ -714,11 +714,11 @@ public machine rewrite_abstracted_term(
                             handle: 0u32,
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                            budget: |term_reduction|::Budget { remaining_steps: remaining_steps }
                         },
                     _ -> {
                         let next_steps: u32 = remaining_steps - 1u32;
-                        let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: next_steps };
+                        let next_budget: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: next_steps };
                         let step: RewriteStep = step_rewrite_frame(nodes, cur_len, bindings, work, values, top - 1u64, vlen, next_budget);
                         match {
                             step.done -> step.result,
@@ -743,7 +743,7 @@ public machine rewrite_abstracted_term(
                             handle: 0u32,
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                            budget: |term_reduction|::Budget { remaining_steps: remaining_steps }
                         },
                     _ ->
                         RewriteResult {
@@ -751,7 +751,7 @@ public machine rewrite_abstracted_term(
                             handle: values[0u64],
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: |tw|::Budget { remaining_steps: remaining_steps }
+                            budget: |term_reduction|::Budget { remaining_steps: remaining_steps }
                         }
                 }
         };
@@ -761,12 +761,12 @@ public machine rewrite_abstracted_term(
 
 // Quantify the conclusion in selection order in the original signature.
 public machine quantify_declaration_parameters(
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
-    decls: @[|tw|::Declaration],
+    decls: @[|term_reduction|::Declaration],
     selected: @[u32],
     conclusion: u32,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     bindings: @mutable [AbsBinding],
     work: @mutable [RewriteWork],
     values: @mutable [u32]
@@ -829,14 +829,14 @@ public machine quantify_declaration_parameters(
     outcome
 
     machine wrap_pi_telescope(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
-        decls: @[|tw|::Declaration],
+        decls: @[|term_reduction|::Declaration],
         selected: @[u32],
         bindings: @[AbsBinding],
         remaining: u64,
         cur_ty: u32,
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         work: @mutable [RewriteWork],
         values: @mutable [u32]
     ) -> RewriteResult
@@ -861,16 +861,16 @@ public machine quantify_declaration_parameters(
                         match dom_res.status != ABS_OK {
                             true -> dom_res,
                             _ -> {
-                                let pi_node: |tw|::TermNode = |tw|::TermNode {
-                                    tag: |tw|::TERM_PI,
+                                let pi_node: |term_reduction|::TermNode = |term_reduction|::TermNode {
+                                    tag: |term_reduction|::TERM_PI,
                                     payload: 0u32,
                                     c0: dom_res.handle,
                                     c1: cur_ty,
                                     c2: 0u32,
                                     c3: 0u32
                                 };
-                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, dom_res.next_len, pi_node);
-                                match pushed.status != |tw|::KERNEL_OK {
+                                let pushed: |term_reduction|::TermOpResult = |term_reduction|::term_push(nodes, dom_res.next_len, pi_node);
+                                match pushed.status != |term_reduction|::KERNEL_OK {
                                     true ->
                                         RewriteResult {
                                             status: ABS_ERR_ARENA_FULL,

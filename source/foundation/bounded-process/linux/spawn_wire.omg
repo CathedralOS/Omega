@@ -64,17 +64,17 @@ public machine build_launch_flags(
     has_current_dir: bool8,
     has_private_root: bool8
 ) -> u32 {
-    let f0: u32 = match create_private_files {
+    let private_file_flags: u32 = match create_private_files {
         true -> FLAG_CREATE_PRIVATE_FILES,
         false -> 0u32
     };
-    let f1: u32 = match has_current_dir {
-        true -> f0 | FLAG_HAS_CURRENT_DIR,
-        false -> f0
+    let flags_after_current_directory: u32 = match has_current_dir {
+        true -> private_file_flags | FLAG_HAS_CURRENT_DIR,
+        false -> private_file_flags
     };
     transition has_private_root {
-        true -> f1 | FLAG_HAS_PRIVATE_ROOT,
-        false -> f1
+        true -> flags_after_current_directory | FLAG_HAS_PRIVATE_ROOT,
+        false -> flags_after_current_directory
     }
 }
 
@@ -161,11 +161,11 @@ machine read_u32_le(
 ) -> u32
     requires input.length >= 4u64 && offset <= input.length - 4u64
 {
-    let b0: u32 = input[offset] as u32;
-    let b1: u32 = (input[offset + 1u64] as u32) << 8u32;
-    let b2: u32 = (input[offset + 2u64] as u32) << 16u32;
-    let b3: u32 = (input[offset + 3u64] as u32) << 24u32;
-    b0 | b1 | b2 | b3
+    let least_significant_byte: u32 = input[offset] as u32;
+    let shifted_second_byte: u32 = (input[offset + 1u64] as u32) << 8u32;
+    let shifted_third_byte: u32 = (input[offset + 2u64] as u32) << 16u32;
+    let shifted_most_significant_byte: u32 = (input[offset + 3u64] as u32) << 24u32;
+    least_significant_byte | shifted_second_byte | shifted_third_byte | shifted_most_significant_byte
 }
 
 machine encode_rlimits_loop(

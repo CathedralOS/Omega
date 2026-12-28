@@ -60,9 +60,9 @@ machine slot_bit(
     let outcome: u64 = match shift < 64u64 {
         false -> 0u64,
         true -> {
-            let lo: u64 = shift & 7u64;
-            let hi: u64 = shift >> 3u64;
-            let right: u64 = match lo {
+            let lower_bound: u64 = shift & 7u64;
+            let upper_bound: u64 = shift >> 3u64;
+            let right: u64 = match lower_bound {
                 0u64 -> 1u64,
                 1u64 -> 2u64,
                 2u64 -> 4u64,
@@ -72,7 +72,7 @@ machine slot_bit(
                 6u64 -> 64u64,
                 _ -> 128u64
             };
-            match hi {
+            match upper_bound {
                 0u64 -> right,
                 1u64 -> right * 256u64,
                 2u64 -> right * 65536u64,
@@ -108,7 +108,7 @@ public machine join_fx_state(
                 true -> 2u8,
                 false -> existing.control
             };
-            let next_op: u32 = match incoming.control == 2u8 && existing.control == 1u8 {
+            let next_operation: u32 = match incoming.control == 2u8 && existing.control == 1u8 {
                 true -> incoming.arbitrary_op,
                 false -> existing.arbitrary_op
             };
@@ -117,7 +117,7 @@ public machine join_fx_state(
             FxJoinResult {
                 state: FxState {
                     control: next_ctrl,
-                    arbitrary_op: next_op,
+                    arbitrary_op: next_operation,
                     canonical_images: next_imgs
                 },
                 changed: ch
@@ -239,10 +239,10 @@ machine propagate_fx_succs(
             match target < block_count && target < entry_states.length {
                 false -> FxPushResult { ok: false, len: w_len },
                 true -> {
-                    let jr: FxJoinResult = join_fx_state(entry_states[target], incoming);
-                    match jr.changed {
+                    let fx_join_result: FxJoinResult = join_fx_state(entry_states[target], incoming);
+                    match fx_join_result.changed {
                         true -> {
-                            entry_states[target] = jr.state;
+                            entry_states[target] = fx_join_result.state;
                             match w_len < worklist.length && target <= 4294967295u64 {
                                 true -> {
                                     worklist[w_len] = target as u32;
@@ -327,41 +327,41 @@ machine fx_worklist_step_block(
     requires rem_len <= worklist.length
     ensures result.result.error_code != FX_OK || result.next_wlen <= worklist.length
 {
-    let op_start: u64 = block.op_start as u64;
-    let op_end: u64 = block.op_end as u64;
-    let outcome: FxStepOutcome = match op_start <= op_end && op_end <= ops.length {
+    let operation_start: u64 = block.op_start as u64;
+    let operation_end: u64 = block.op_end as u64;
+    let outcome: FxStepOutcome = match operation_start <= operation_end && operation_end <= ops.length {
         false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, init_state.arbitrary_op),
         true -> {
-            let walk_res: FxOpsResult = walk_fx_ops(op_start, op_end, ops, init_state);
+            let walk_result: FxOpsResult = walk_fx_ops(operation_start, operation_end, ops, init_state);
             match {
-                walk_res.error_code != FX_OK -> fx_step_err(walk_res.error_code, walk_res.site_id, walk_res.state.arbitrary_op),
-                walk_res.halted -> fx_step_ok(rem_len),
-                block.term_kind == 0u8 && walk_res.state.control == 2u8 -> fx_step_err(2u8, block.edge_id, walk_res.state.arbitrary_op),
+                walk_result.error_code != FX_OK -> fx_step_err(walk_result.error_code, walk_result.site_id, walk_result.state.arbitrary_op),
+                walk_result.halted -> fx_step_ok(rem_len),
+                block.term_kind == 0u8 && walk_result.state.control == 2u8 -> fx_step_err(2u8, block.edge_id, walk_result.state.arbitrary_op),
                 block.term_kind == 0u8 || block.term_kind == 1u8 -> fx_step_ok(rem_len),
                 block.term_kind == 2u8 -> {
                     let succ_start: u64 = block.succ_start as u64;
                     let succ_end: u64 = block.succ_end as u64;
                     match succ_start <= succ_end && succ_end <= succs.length {
-                        false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op),
+                        false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op),
                         true -> {
                             let pushed: FxPushResult = propagate_fx_succs(
                                 succ_start,
                                 succ_end,
                                 block_count,
-                                walk_res.state,
+                                walk_result.state,
                                 succs,
                                 entry_states,
                                 worklist,
                                 rem_len
                             );
                             match pushed.ok {
-                                false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op),
+                                false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op),
                                 true -> fx_step_ok(pushed.len)
                             }
                         }
                     }
                 },
-                _ -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op)
+                _ -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op)
             }
         }
     };
@@ -394,8 +394,8 @@ machine fx_worklist_loop(
                         source_fxrstor_op: 0u32
                     },
                 false -> {
-                    let rem_len: u64 = w_len - 1u64;
-                    let block_index: u64 = worklist[rem_len] as u64;
+                    let remainder_length: u64 = w_len - 1u64;
+                    let block_index: u64 = worklist[remainder_length] as u64;
                     match block_index < block_count && block_index < entry_states.length && block_index < blocks.length {
                         false -> FxCheckResult {
                                 error_code: FX_ERR_ANALYSIS_INCOMPLETE,
@@ -405,8 +405,9 @@ machine fx_worklist_loop(
                         true -> {
                             let init_state: FxState = entry_states[block_index];
                             let step: FxStepOutcome = match init_state.control == 0u8 {
-                                true -> fx_step_ok(rem_len),
-                                false -> fx_worklist_step_block(blocks[block_index], init_state, rem_len, block_count, ops, succs, entry_states, worklist)
+                                true -> fx_step_ok(remainder_length),
+                                false ->
+                                    fx_worklist_step_block(blocks[block_index], init_state, remainder_length, block_count, ops, succs, entry_states, worklist)
                             };
                             match step.result.error_code != FX_OK {
                                 true -> step.result,
@@ -558,11 +559,11 @@ public machine fx_pool_reset_for_machine(
     fill_u32_range(block_slot, 0u64, block_count, EMPTY_FX_SLOT);
     match meta.in_worklist_spill_dirty {
         true -> {
-            let clear_len: u64 = match meta.in_worklist_spill_words <= in_worklist_spill.length {
+            let clear_length: u64 = match meta.in_worklist_spill_words <= in_worklist_spill.length {
                 true -> meta.in_worklist_spill_words,
                 false -> in_worklist_spill.length
             };
-            clear_u64_spill(in_worklist_spill, 0u64, clear_len);
+            clear_u64_spill(in_worklist_spill, 0u64, clear_length);
         },
         false -> {}
     };
@@ -607,25 +608,25 @@ machine fx_pool_push_worklist(
                 },
                 false -> {
                     let extra: u64 = block_idx - 64u64;
-                    let word_idx: u64 = extra >> 6u64;
-                    let bit_off: u64 = extra & 63u64;
-                    match word_idx < in_worklist_spill.length {
+                    let word_index: u64 = extra >> 6u64;
+                    let bit_offset: u64 = extra & 63u64;
+                    match word_index < in_worklist_spill.length {
                         false -> FxPoolPushResult { ok: false, meta: meta },
                         true -> {
-                            let prev_used: u64 = match meta.in_worklist_spill_dirty && meta.in_worklist_spill_words <= in_worklist_spill.length {
+                            let previous_used: u64 = match meta.in_worklist_spill_dirty && meta.in_worklist_spill_words <= in_worklist_spill.length {
                                 true -> meta.in_worklist_spill_words,
                                 false -> 0u64
                             };
-                            let target_end: u64 = word_idx + 1u64;
-                            let next_used: u64 = match target_end > prev_used && target_end <= in_worklist_spill.length {
+                            let target_end: u64 = word_index + 1u64;
+                            let next_used: u64 = match target_end > previous_used && target_end <= in_worklist_spill.length {
                                 true -> {
-                                    clear_u64_spill(in_worklist_spill, prev_used, target_end);
+                                    clear_u64_spill(in_worklist_spill, previous_used, target_end);
                                     target_end
                                 },
-                                false -> prev_used
+                                false -> previous_used
                             };
-                            let mask: u64 = 1u64 << bit_off;
-                            let word: u64 = in_worklist_spill[word_idx];
+                            let mask: u64 = 1u64 << bit_offset;
+                            let word: u64 = in_worklist_spill[word_index];
                             match {
                                 (word & mask) != 0u64 ->
                                     FxPoolPushResult {
@@ -639,7 +640,7 @@ machine fx_pool_push_worklist(
                                         }
                                     },
                                 meta.worklist_len < worklist.length -> {
-                                    in_worklist_spill[word_idx] = word | mask;
+                                    in_worklist_spill[word_index] = word | mask;
                                     worklist[meta.worklist_len] = block_idx as u32;
                                     FxPoolPushResult {
                                         ok: true,
@@ -682,12 +683,12 @@ machine fx_pool_clear_in_worklist(
         },
         false -> {
             let extra: u64 = block_idx - 64u64;
-            let word_idx: u64 = extra >> 6u64;
-            let bit_off: u64 = extra & 63u64;
-            match meta.in_worklist_spill_dirty && word_idx < meta.in_worklist_spill_words && word_idx < in_worklist_spill.length {
+            let word_index: u64 = extra >> 6u64;
+            let bit_offset: u64 = extra & 63u64;
+            match meta.in_worklist_spill_dirty && word_index < meta.in_worklist_spill_words && word_index < in_worklist_spill.length {
                 true -> {
-                    let mask: u64 = 1u64 << bit_off;
-                    in_worklist_spill[word_idx] = in_worklist_spill[word_idx] & (18446744073709551615u64 ^ mask);
+                    let mask: u64 = 1u64 << bit_offset;
+                    in_worklist_spill[word_index] = in_worklist_spill[word_index] & (18446744073709551615u64 ^ mask);
                 },
                 false -> {}
             };
@@ -847,28 +848,28 @@ machine fx_worklist_step_pooled_block(
     requires popped_meta.worklist_len <= worklist.length
     ensures result.result.error_code != FX_OK || result.next_meta.worklist_len <= worklist.length
 {
-    let op_start: u64 = block.op_start as u64;
-    let op_end: u64 = block.op_end as u64;
-    let outcome: FxPoolStepOutcome = match op_start <= op_end && op_end <= ops.length {
+    let operation_start: u64 = block.op_start as u64;
+    let operation_end: u64 = block.op_end as u64;
+    let outcome: FxPoolStepOutcome = match operation_start <= operation_end && operation_end <= ops.length {
         false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, init_state.arbitrary_op, popped_meta),
         true -> {
-            let walk_res: FxOpsResult = walk_fx_ops(op_start, op_end, ops, init_state);
+            let walk_result: FxOpsResult = walk_fx_ops(operation_start, operation_end, ops, init_state);
             match {
-                walk_res.error_code != FX_OK -> fx_pool_step_err(walk_res.error_code, walk_res.site_id, walk_res.state.arbitrary_op, popped_meta),
-                walk_res.halted -> fx_pool_step_ok(popped_meta),
-                block.term_kind == 0u8 && walk_res.state.control == 2u8 -> fx_pool_step_err(2u8, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                walk_result.error_code != FX_OK -> fx_pool_step_err(walk_result.error_code, walk_result.site_id, walk_result.state.arbitrary_op, popped_meta),
+                walk_result.halted -> fx_pool_step_ok(popped_meta),
+                block.term_kind == 0u8 && walk_result.state.control == 2u8 -> fx_pool_step_err(2u8, block.edge_id, walk_result.state.arbitrary_op, popped_meta),
                 block.term_kind == 0u8 || block.term_kind == 1u8 -> fx_pool_step_ok(popped_meta),
                 block.term_kind == 2u8 -> {
                     let succ_start: u64 = block.succ_start as u64;
                     let succ_end: u64 = block.succ_end as u64;
                     match succ_start <= succ_end && succ_end <= succs.length {
-                        false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                        false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op, popped_meta),
                         true -> {
                             let pushed: FxPoolPushResult = propagate_fx_succs_pooled(
                                 succ_start,
                                 succ_end,
                                 block_count,
-                                walk_res.state,
+                                walk_result.state,
                                 succs,
                                 slab,
                                 block_slot,
@@ -877,13 +878,13 @@ machine fx_worklist_step_pooled_block(
                                 popped_meta
                             );
                             match pushed.ok {
-                                false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                                false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op, popped_meta),
                                 true -> fx_pool_step_ok(pushed.meta)
                             }
                         }
                     }
                 },
-                _ -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta)
+                _ -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_result.state.arbitrary_op, popped_meta)
             }
         }
     };
@@ -1014,14 +1015,14 @@ public machine validate_fx_control_pooled(
                 true -> {
                     slab[0u64] = FxState { control: 1u8, arbitrary_op: 0u32, canonical_images: 0u64 };
                     block_slot[entry_idx] = 0u32;
-                    let meta1: FxPoolMeta = FxPoolMeta {
+                    let second_fx_pool_metadata: FxPoolMeta = FxPoolMeta {
                         active_slots: 1u64,
                         worklist_len: 0u64,
                         in_worklist_inline: 0u64,
                         in_worklist_spill_dirty: false,
                         in_worklist_spill_words: 0u64
                     };
-                    let pushed: FxPoolPushResult = fx_pool_push_worklist(meta1, entry_idx, worklist, in_worklist_spill);
+                    let pushed: FxPoolPushResult = fx_pool_push_worklist(second_fx_pool_metadata, entry_idx, worklist, in_worklist_spill);
                     match pushed.ok {
                         false -> FxCheckResult {
                                 error_code: FX_ERR_ANALYSIS_INCOMPLETE,

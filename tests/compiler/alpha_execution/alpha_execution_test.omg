@@ -1,12 +1,12 @@
 use {alpha_entry}/alpha_entry_test.omg as fixture;
 use {alpha_ref_vm}/vm.omg as reference;
 use {system}/virtual_memory/dynamic_buffer.omg as buffer;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait AlphaExecutionTests {
     machine run()
         terminates?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -17,7 +17,7 @@ machine expect_exit(
     expected: u32
 )
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let bytes: @[u8] = |buffer|::as_slice::<u8>(@buffers.response);
@@ -57,7 +57,7 @@ machine expect_exit(
 public machine test_record_two_word_return()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -68,7 +68,7 @@ public machine test_record_two_word_return()
 public machine test_record_three_word_sret()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -79,7 +79,7 @@ public machine test_record_three_word_sret()
 public machine test_record_mutable_borrow()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -90,7 +90,7 @@ public machine test_record_mutable_borrow()
 public machine test_tagged_sum_dispatch()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -101,7 +101,7 @@ public machine test_tagged_sum_dispatch()
 public machine test_fixed_array()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -112,7 +112,7 @@ public machine test_fixed_array()
 public machine test_slice_loop()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -123,7 +123,7 @@ public machine test_slice_loop()
 public machine test_nested_borrow()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -137,7 +137,7 @@ public machine test_nested_borrow()
 public machine test_wide_return()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -151,7 +151,7 @@ public machine test_wide_return()
 public machine test_mut_slice()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -165,7 +165,7 @@ public machine test_mut_slice()
 public machine test_tag_record()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -179,7 +179,7 @@ public machine test_tag_record()
 public machine test_copy_field()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -193,7 +193,7 @@ public machine test_copy_field()
 public machine test_loop()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -209,7 +209,7 @@ public machine test_loop()
 public machine test_tail_call_read()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -223,7 +223,7 @@ public machine test_tail_call_read()
 public machine test_tail_call_read_then_add()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -237,7 +237,7 @@ public machine test_tail_call_read_then_add()
 public machine test_tail_call_write()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -251,7 +251,7 @@ public machine test_tail_call_write()
 public machine test_tail_call_read_first()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -267,7 +267,7 @@ public machine test_tail_call_read_first()
 public machine test_stack_argument_rotation()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -282,7 +282,7 @@ public machine test_stack_argument_rotation()
 public machine test_mixed_width_stack_arguments()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -298,7 +298,7 @@ public machine test_mixed_width_stack_arguments()
 public machine test_record_across_argument_bank()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -312,7 +312,7 @@ public machine test_record_across_argument_bank()
 public machine test_shared_bool8_slice()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
@@ -326,7 +326,7 @@ public machine test_shared_bool8_slice()
 public machine test_mutable_bool8_field_slice()
     satisfies AlphaExecutionTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();

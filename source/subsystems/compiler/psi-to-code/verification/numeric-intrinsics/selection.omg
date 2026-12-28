@@ -43,9 +43,9 @@ public machine validate_retained_provider_owners(
     external_providers: @[ExternalProviderRow],
     retained_requirements: @[u64]
 ) -> u8 {
-    let plan_err: u8 = check_plan_lengths(plans, 0u64);
-    let outcome: u8 = match plan_err != SEL_OK {
-        true -> plan_err,
+    let plan_error: u8 = check_plan_lengths(plans, 0u64);
+    let outcome: u8 = match plan_error != SEL_OK {
+        true -> plan_error,
         false -> {
             let retained_sorted: bool8 = retained_requirements.length > 4u64 && is_sorted_u64(retained_requirements, 1u64);
             let external_sorted: bool8 = external_providers.length > 4u64 && rows.length > 1u64 && external_providers_sorted(external_providers, 1u64);
@@ -112,9 +112,9 @@ public machine validate_retained_provider_owners(
     {
         let outcome: bool8 = match provider_index < providers.length {
             true -> {
-                let prev: ExternalProviderRow = providers[provider_index - 1u64];
+                let previous: ExternalProviderRow = providers[provider_index - 1u64];
                 let curr: ExternalProviderRow = providers[provider_index];
-                match external_key_lt(curr.matches_plan_index, curr.matches_requirement_id, prev.matches_plan_index, prev.matches_requirement_id) {
+                match external_key_lt(curr.matches_plan_index, curr.matches_requirement_id, previous.matches_plan_index, previous.matches_requirement_id) {
                     true -> false,
                     false -> external_providers_sorted(providers, provider_index + 1u64)
                 }
@@ -159,14 +159,14 @@ public machine validate_retained_provider_owners(
                 match half_span < remaining_span && half_span < retained.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let current: u64 = retained[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let current: u64 = retained[midpoint];
                         match current == req_id {
                             true -> true,
                             false ->
                                 match current < req_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= retained.length && next_span <= retained.length - next_low && next_span < remaining_span {
                                             true -> is_retained_sorted(retained, req_id, next_low, next_span),
@@ -244,11 +244,11 @@ public machine validate_retained_provider_owners(
                     match half_span < remaining_span && half_span < providers.length - low_index {
                         false -> low_index,
                         true -> {
-                            let mid: u64 = low_index + half_span;
-                            let ext: ExternalProviderRow = providers[mid];
+                            let midpoint: u64 = low_index + half_span;
+                            let ext: ExternalProviderRow = providers[midpoint];
                             match external_key_lt(ext.matches_plan_index, ext.matches_requirement_id, target_plan, target_req) {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= providers.length && next_span <= providers.length - next_low && next_span < remaining_span {
                                         true -> lower_bound(providers, target_plan, target_req, next_low, next_span),

@@ -1,10 +1,10 @@
 // Unit tests for `source/subsystems/compiler/foundation/source-provenance/`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use source-provenance/source_provenance.omg as prov;
 
 public data ProvTestBufs {
-    dde: |dde|::DomainDigestEncoder;
+    dde: |digest_encoder|::DomainDigestEncoder;
     enc_buf: [u8; 512];
 }
 
@@ -81,7 +81,7 @@ machine digest_eq(
 }
 
 public machine test_streaming_toolchain_owned_identity_matches_materialized(
-    bufs: @mutable ProvTestBufs
+    buffers: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
     crashes? Trap
@@ -93,7 +93,7 @@ public machine test_streaming_toolchain_owned_identity_matches_materialized(
     let lens: [u64; 2] = [4u64, 8u64];
 
     let streamed: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
-        @mutable bufs.dde,
+        @mutable buffers.dde,
         @ns[..],
         @path_pool[..],
         @starts[..],
@@ -102,9 +102,9 @@ public machine test_streaming_toolchain_owned_identity_matches_materialized(
     );
     require_true(streamed.ok);
 
-    let content_digest: [u8; 32] = |prov|::source_content_digest(@mutable bufs.dde, @source[..]);
-    let enc: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
-        @mutable bufs.enc_buf[..],
+    let content_digest: [u8; 32] = |prov|::source_content_digest(@mutable buffers.dde, @source[..]);
+    let consumed_unit_encode_result: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
+        @mutable buffers.enc_buf[..],
         0u64,
         |prov|::UNIT_KIND_TOOLCHAIN_OWNED,
         false,
@@ -117,25 +117,25 @@ public machine test_streaming_toolchain_owned_identity_matches_materialized(
         18u64,
         content_digest
     );
-    require_true(enc.status == |prov|::UNIT_OK);
+    require_true(consumed_unit_encode_result.status == |prov|::UNIT_OK);
     // Expected length: 1 + 1 + 1 + (8+5) + 8 + (8+4) + (8+8) + 8 + (8+32) = 100 bytes.
-    require_true(enc.written == 100u64);
-    let materialized: [u8; 32] = |prov|::toolchain_source_revision_digest(@mutable bufs.dde, @bufs.enc_buf[..100u64]);
+    require_true(consumed_unit_encode_result.written == 100u64);
+    let materialized: [u8; 32] = |prov|::toolchain_source_revision_digest(@mutable buffers.dde, @buffers.enc_buf[..100u64]);
     require_true(digest_eq(streamed.digest, materialized));
 
     // Entry contract digest is deterministic and sensitive to all inputs.
     let m1: [u8; 9] = "build.omg";
     let second_value: [u8; 8] = "main.omg";
     let r2: [u8; 8] = "util.omg";
-    let ec1: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @second_value[..], @source[..]);
-    let ec2: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @second_value[..], @source[..]);
-    let ec3: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @r2[..], @source[..]);
-    require_true(digest_eq(ec1, ec2));
-    require_true(!digest_eq(ec1, ec3));
+    let entry_contract_digest_result: [u8; 32] = |prov|::entry_contract_digest(@mutable buffers.dde, @m1[..], @second_value[..], @source[..]);
+    let entry_contract_digest_result_2: [u8; 32] = |prov|::entry_contract_digest(@mutable buffers.dde, @m1[..], @second_value[..], @source[..]);
+    let entry_contract_digest_result_3: [u8; 32] = |prov|::entry_contract_digest(@mutable buffers.dde, @m1[..], @r2[..], @source[..]);
+    require_true(digest_eq(entry_contract_digest_result, entry_contract_digest_result_2));
+    require_true(!digest_eq(entry_contract_digest_result, entry_contract_digest_result_3));
 }
 
 public machine test_rejects_invalid_coordinates_and_paths(
-    bufs: @mutable ProvTestBufs
+    buffers: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
     crashes? Trap
@@ -169,29 +169,29 @@ public machine test_rejects_invalid_coordinates_and_paths(
     let starts1: [u64; 1] = [0u64];
     let lens_ok: [u64; 1] = [5u64];
     let lens_bad: [u64; 1] = [7u64];
-    let empty_src: [u8; 0] = [];
-    let second_value: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
-        @mutable bufs.dde,
+    let empty_source: [u8; 0] = [];
+    let toolchain_owned_identity_digest_result: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
+        @mutable buffers.dde,
         @bad_ns[..],
         @ok_path[..],
         @starts1[..],
         @lens_ok[..],
-        @empty_src[..]
+        @empty_source[..]
     );
-    let r2: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
-        @mutable bufs.dde,
+    let digest_result: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
+        @mutable buffers.dde,
         @ok_ns[..],
         @bad_path[..],
         @starts1[..],
         @lens_bad[..],
-        @empty_src[..]
+        @empty_source[..]
     );
-    require_true(!second_value.ok);
-    require_true(!r2.ok);
+    require_true(!toolchain_owned_identity_digest_result.ok);
+    require_true(!digest_result.ok);
 }
 
 machine verify_streaming_case(
-    bufs: @mutable ProvTestBufs,
+    buffers: @mutable ProvTestBufs,
     kind: u8,
     has_package: bool8,
     package: |prov|::PackageKeyIdentity,
@@ -207,9 +207,9 @@ machine verify_streaming_case(
     crashes? Trap
 {
     let domain: [u8; 12] = "test-domain\0";
-    let expected_len: u64 = |prov|::canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
-    let enc: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
-        @mutable bufs.enc_buf[..],
+    let expected_length: u64 = |prov|::canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
+    let content_digest_write_result: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
+        @mutable buffers.enc_buf[..],
         0u64,
         kind,
         has_package,
@@ -222,18 +222,18 @@ machine verify_streaming_case(
         byte_count,
         content_digest
     );
-    require_true(enc.status == |prov|::UNIT_OK);
-    require_true(expected_len > 0u64 && enc.written == expected_len);
+    require_true(content_digest_write_result.status == |prov|::UNIT_OK);
+    require_true(expected_length > 0u64 && content_digest_write_result.written == expected_length);
 
-    match enc.written <= 512u64 {
+    match content_digest_write_result.written <= 512u64 {
         true -> {
-            |dde|::dde_init(@mutable bufs.dde, @domain[..]);
-            |dde|::dde_bytes(@mutable bufs.dde, @bufs.enc_buf[..enc.written]);
-            let materialized: [u8; 32] = |dde|::dde_finish(@bufs.dde);
+            |digest_encoder|::dde_init(@mutable buffers.dde, @domain[..]);
+            |digest_encoder|::dde_bytes(@mutable buffers.dde, @buffers.enc_buf[..content_digest_write_result.written]);
+            let materialized: [u8; 32] = |digest_encoder|::dde_finish(@buffers.dde);
 
-            |dde|::dde_init(@mutable bufs.dde, @domain[..]);
+            |digest_encoder|::dde_init(@mutable buffers.dde, @domain[..]);
             let stream_status: u8 = |prov|::hash_canonical_consumed_unit(
-                @mutable bufs.dde,
+                @mutable buffers.dde,
                 kind,
                 has_package,
                 package,
@@ -246,7 +246,7 @@ machine verify_streaming_case(
                 content_digest
             );
             require_true(stream_status == |prov|::UNIT_OK);
-            let streamed: [u8; 32] = |dde|::dde_finish(@bufs.dde);
+            let streamed: [u8; 32] = |digest_encoder|::dde_finish(@buffers.dde);
             require_true(digest_eq(streamed, materialized));
         },
         _ -> require_true(false)
@@ -262,28 +262,28 @@ machine make_digest(
 }
 
 public machine test_streaming_hash_canonical_consumed_unit_matches_materialized_bytes(
-    bufs: @mutable ProvTestBufs
+    buffers: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
     crashes? Trap
 {
-    let pkg: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_digest(9u8) };
-    let zero_pkg: |prov|::PackageKeyIdentity = |prov|::package_key_zero();
+    let package_key_identity: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_digest(9u8) };
+    let zero_package: |prov|::PackageKeyIdentity = |prov|::package_key_zero();
     let empty_ns: [u8; 0] = [];
     let ns_omega: [u8; 5] = "omega";
     let ns_host: [u8; 4] = "host";
 
-    let second_param: [u8; 11] = "srcmain.omg";
+    let second_parameter: [u8; 11] = "srcmain.omg";
     let s1: [u64; 2] = [0u64, 3u64];
     let l1: [u64; 2] = [3u64, 8u64];
     verify_streaming_case(
-        bufs,
+        buffers,
         |prov|::UNIT_KIND_PACKAGE_AUTHORED,
         true,
-        pkg,
+        package_key_identity,
         false,
         @empty_ns[..],
-        @second_param[..],
+        @second_parameter[..],
         @s1[..],
         @l1[..],
         42u64,
@@ -294,10 +294,10 @@ public machine test_streaming_hash_canonical_consumed_unit_matches_materialized_
     let s2: [u64; 3] = [0u64, 6u64, 15u64];
     let l2: [u64; 3] = [6u64, 9u64, 7u64];
     verify_streaming_case(
-        bufs,
+        buffers,
         |prov|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT,
         true,
-        pkg,
+        package_key_identity,
         false,
         @empty_ns[..],
         @p2[..],
@@ -306,32 +306,80 @@ public machine test_streaming_hash_canonical_consumed_unit_matches_materialized_
         10u64,
         make_digest(2u8)
     );
-    verify_streaming_case(bufs, |prov|::UNIT_KIND_PACKAGE_GENERATED_BUILD, true, pkg, false, @empty_ns[..], @p2[..], @s2[..], @l2[..], 11u64, make_digest(3u8));
+    verify_streaming_case(
+        buffers,
+        |prov|::UNIT_KIND_PACKAGE_GENERATED_BUILD,
+        true,
+        package_key_identity,
+        false,
+        @empty_ns[..],
+        @p2[..],
+        @s2[..],
+        @l2[..],
+        11u64,
+        make_digest(3u8)
+    );
 
     let p4: [u8; 11] = "prelude.omg";
     let s4: [u64; 1] = [0u64];
     let l4: [u64; 1] = [11u64];
-    verify_streaming_case(bufs, |prov|::UNIT_KIND_TOOLCHAIN_VIRTUAL, false, zero_pkg, false, @empty_ns[..], @p4[..], @s4[..], @l4[..], 7u64, make_digest(4u8));
+    verify_streaming_case(
+        buffers,
+        |prov|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
+        false,
+        zero_package,
+        false,
+        @empty_ns[..],
+        @p4[..],
+        @s4[..],
+        @l4[..],
+        7u64,
+        make_digest(4u8)
+    );
 
     let p5: [u8; 12] = "coremath.omg";
     let s5: [u64; 2] = [0u64, 4u64];
     let l5: [u64; 2] = [4u64, 8u64];
-    verify_streaming_case(bufs, |prov|::UNIT_KIND_TOOLCHAIN_OWNED, false, zero_pkg, true, @ns_omega[..], @p5[..], @s5[..], @l5[..], 99u64, make_digest(5u8));
+    verify_streaming_case(
+        buffers,
+        |prov|::UNIT_KIND_TOOLCHAIN_OWNED,
+        false,
+        zero_package,
+        true,
+        @ns_omega[..],
+        @p5[..],
+        @s5[..],
+        @l5[..],
+        99u64,
+        make_digest(5u8)
+    );
 
     let p6: [u8; 6] = "fs.omg";
     let s6: [u64; 1] = [0u64];
     let l6: [u64; 1] = [6u64];
-    verify_streaming_case(bufs, |prov|::UNIT_KIND_TOOLCHAIN_CONTRACT, false, zero_pkg, true, @ns_host[..], @p6[..], @s6[..], @l6[..], 55u64, make_digest(6u8));
+    verify_streaming_case(
+        buffers,
+        |prov|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+        false,
+        zero_package,
+        true,
+        @ns_host[..],
+        @p6[..],
+        @s6[..],
+        @l6[..],
+        55u64,
+        make_digest(6u8)
+    );
 
     // Invalid coordinates reject before hashing.
     let bad_status: u8 = |prov|::hash_canonical_consumed_unit(
-        @mutable bufs.dde,
+        @mutable buffers.dde,
         |prov|::UNIT_KIND_PACKAGE_AUTHORED,
         false,
-        zero_pkg,
+        zero_package,
         false,
         @empty_ns[..],
-        @second_param[..],
+        @second_parameter[..],
         @s1[..],
         @l1[..],
         42u64,

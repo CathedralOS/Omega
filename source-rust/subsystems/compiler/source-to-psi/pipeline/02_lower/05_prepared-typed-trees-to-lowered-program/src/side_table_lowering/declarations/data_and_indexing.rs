@@ -129,12 +129,12 @@ pub(super) fn collect_data_dep_symbols_in_type_id(
             }
         }
         typed_trees::side_table::TypeKind::Tuple => {
-            let args: Vec<u32> = context
+            let arguments: Vec<u32> = context
                 .typed
                 .type_pool
                 .arguments_slice(row.data_first, row.data_second)
                 .to_vec();
-            for raw in args {
+            for raw in arguments {
                 if let Some(elem) = TypeId::new(raw) {
                     collect_data_dep_symbols_in_type_id(context, elem, out);
                 }
@@ -281,10 +281,10 @@ pub(in super::super) fn index_item_tree(
                 (!trait_def.type_parameters.is_empty()).then_some(trait_def.type_parameters);
             for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
                 context.bind_trait_state_signature(sig_handle, item_handle);
-                let state_sig = context.syntax.items.state_signature(sig_handle);
-                if let Some(default_body) = state_sig.default_body {
-                    let child_generic = (!state_sig.type_parameters.is_empty())
-                        .then_some(state_sig.type_parameters)
+                let state_signature = context.syntax.items.state_signature(sig_handle);
+                if let Some(default_body) = state_signature.default_body {
+                    let child_generic = (!state_signature.type_parameters.is_empty())
+                        .then_some(state_signature.type_parameters)
                         .or(trait_generic);
                     for nested_handle in default_body.nested_machines.handles() {
                         index_item_tree(
@@ -559,10 +559,10 @@ fn data_item_is_mathematical_only(
 
 pub(super) fn is_mathematical_proof_only_machine(
     context: &SideTableContext<'_>,
-    machine_decl: &syntax_trees::item::Machine,
+    machine_declaration: &syntax_trees::item::Machine,
 ) -> bool {
     let syntax = context.syntax;
-    if let &[state_handle] = syntax.items.state_handles(machine_decl.states) {
+    if let &[state_handle] = syntax.items.state_handles(machine_declaration.states) {
         let state = syntax.items.state(state_handle);
         let mut visiting = Vec::new();
         let carries_mathematical_type = (state.return_type.is_valid()
@@ -581,20 +581,20 @@ pub(super) fn is_mathematical_proof_only_machine(
                         .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0))
                 });
         if carries_mathematical_type
-            && machine_decl.type_parameters.is_empty()
+            && machine_declaration.type_parameters.is_empty()
             && context.indexed.records.is_empty()
         {
             return true;
         }
     }
-    if machine_decl.is_public
-        || !machine_decl.type_parameters.is_empty()
-        || !machine_decl.nested_machines.is_empty()
+    if machine_declaration.is_public
+        || !machine_declaration.type_parameters.is_empty()
+        || !machine_declaration.nested_machines.is_empty()
     {
         return false;
     }
     let syntax = context.syntax;
-    let &[state_handle] = syntax.items.state_handles(machine_decl.states) else {
+    let &[state_handle] = syntax.items.state_handles(machine_declaration.states) else {
         return false;
     };
     let state = syntax.items.state(state_handle);
@@ -634,7 +634,7 @@ pub(super) fn is_mathematical_proof_only_machine(
     // A primitive identity is a runtime proof obligation even for an empty body.
     if syntax
         .items
-        .capability_contracts(machine_decl.contracts)
+        .capability_contracts(machine_declaration.contracts)
         .iter()
         .chain(syntax.items.capability_contracts(state.contracts))
         .flat_map(|contract| syntax.items.proof_facts(contract.facts))
@@ -698,7 +698,7 @@ pub(super) fn is_mathematical_proof_only_machine(
     }
     syntax
         .items
-        .capability_contracts(machine_decl.contracts)
+        .capability_contracts(machine_declaration.contracts)
         .iter()
         .chain(syntax.items.capability_contracts(state.contracts).iter())
         .any(|contract| {
@@ -748,14 +748,14 @@ pub(super) fn math_def_is_non_scalar_predicate(
     if !def.type_parameters.is_empty() {
         return true;
     }
-    let params = syntax.items.mathematical_parameters(def.parameters);
-    if params.is_empty() {
+    let parameters = syntax.items.mathematical_parameters(def.parameters);
+    if parameters.is_empty() {
         return true;
     }
-    params.iter().any(|&param_handle| {
-        let param = syntax.items.mathematical_parameter(param_handle);
+    parameters.iter().any(|&param_handle| {
+        let parameter = syntax.items.mathematical_parameter(param_handle);
         if let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-            syntax.items.mathematical_type(param.ty)
+            syntax.items.mathematical_type(parameter.ty)
         {
             context
                 .type_reference_type(*type_ref)

@@ -1096,10 +1096,13 @@ mod tests {
             descend(depth - 1) + usize::from(frame[frame.len() - 1])
         }
         let budget = ExecutionBudget::with_workers(1).unwrap();
-        assert_eq!(budget.run(|| descend(96)), (0..=96).map(|d| d % 256).sum());
+        assert_eq!(
+            budget.run(|| descend(96)),
+            (0..=96).map(|depth| depth % 256).sum()
+        );
         assert_eq!(
             within_budget(|| descend(96)),
-            (0..=96).map(|d| d % 256).sum()
+            (0..=96).map(|depth| depth % 256).sum()
         );
     }
 
@@ -1189,36 +1192,48 @@ mod tests {
             let evens: Vec<usize> = (0..64usize)
                 .into_par_iter()
                 .with_min_len(16)
-                .filter(|x| x % 2 == 0)
+                .filter(|input_value| input_value % 2 == 0)
                 .collect();
-            assert_eq!(evens, (0..64).filter(|x| x % 2 == 0).collect::<Vec<_>>());
+            assert_eq!(
+                evens,
+                (0..64)
+                    .filter(|input_value| input_value % 2 == 0)
+                    .collect::<Vec<_>>()
+            );
 
             let mapped: Vec<usize> = (0..32usize)
                 .into_par_iter()
-                .filter_map(|x| (x % 3 == 0).then_some(x + 1))
+                .filter_map(|input_value| (input_value % 3 == 0).then_some(input_value + 1))
                 .collect();
             assert_eq!(
                 mapped,
                 (0..32)
-                    .filter_map(|x| (x % 3 == 0).then_some(x + 1))
+                    .filter_map(|input_value| (input_value % 3 == 0).then_some(input_value + 1))
                     .collect::<Vec<_>>()
             );
 
             let flattened: Vec<usize> = (0..8usize)
                 .into_par_iter()
-                .flat_map(|x| vec![x, x * 10])
+                .flat_map(|input_value| vec![input_value, input_value * 10])
                 .collect();
             assert_eq!(
                 flattened,
-                (0..8).flat_map(|x| [x, x * 10]).collect::<Vec<_>>()
+                (0..8)
+                    .flat_map(|input_value| [input_value, input_value * 10])
+                    .collect::<Vec<_>>()
             );
 
             let mut target = Vec::new();
             (0..10usize)
                 .into_par_iter()
-                .map(|x| x * x)
+                .map(|input_value| input_value * input_value)
                 .collect_into_vec(&mut target);
-            assert_eq!(target, (0..10).map(|x| x * x).collect::<Vec<_>>());
+            assert_eq!(
+                target,
+                (0..10)
+                    .map(|input_value| input_value * input_value)
+                    .collect::<Vec<_>>()
+            );
         });
     }
 

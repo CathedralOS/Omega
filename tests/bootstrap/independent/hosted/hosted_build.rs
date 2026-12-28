@@ -225,10 +225,10 @@ fn write_rows(path: &Path, rows: &[String]) -> Result<(), String> {
 
 fn main() -> Result<(), String> {
     let (snapshot, output, mode) = parse_args()?;
-    let snapshot = snapshot.canonicalize().map_err(|e| e.to_string())?;
+    let snapshot = snapshot.canonicalize().map_err(|error| error.to_string())?;
     let library = PathBuf::from(env::var_os("OMEGA_LIBRARY_ROOT").ok_or("set OMEGA_LIBRARY_ROOT")?)
         .canonicalize()
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| error.to_string())?;
     let product = open_product(
         &snapshot.join("source/application/build.omg"),
         TargetProfile::LinuxX64,
@@ -236,13 +236,13 @@ fn main() -> Result<(), String> {
         &output,
         None,
     )
-    .map_err(|e| format!("{e:?}"))?;
+    .map_err(|error| format!("{error:?}"))?;
     let relative = |path: &Path| -> Result<String, String> {
         if let Ok(file) = path.strip_prefix(&library) {
             return Ok(format!("installed/{}", file.display()));
         }
         path.strip_prefix(&snapshot)
-            .map(|p| p.display().to_string())
+            .map(|source_path| source_path.display().to_string())
             .map_err(|_| {
                 format!(
                     "source outside snapshot and installation: {}",

@@ -89,11 +89,11 @@ machine find_selection_index_sorted(
     let outcome: u64 = match target_symbol == 0 || selections.length == 0 {
         true -> selections.length,
         false -> {
-            let s64: u64 = target_symbol as u64;
-            let first_sym: u64 = selections[0].placeholder_symbol as u64;
-            match s64 >= first_sym {
+            let target_symbol_index: u64 = target_symbol as u64;
+            let first_symbol: u64 = selections[0].placeholder_symbol as u64;
+            match target_symbol_index >= first_symbol {
                 true -> {
-                    let delta: u64 = s64 - first_sym;
+                    let delta: u64 = target_symbol_index - first_symbol;
                     match delta < selections.length && selections[delta].placeholder_symbol == target_symbol {
                         true -> delta,
                         false -> bsearch(selections, 0u64, selections.length, target_symbol)
@@ -122,13 +122,13 @@ machine find_selection_index_sorted(
                 let half: u64 = span / 2u64;
                 match half <= last && half < rows.length - lo {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let sym: u32 = rows[mid].placeholder_symbol;
-                        match sym == wanted {
-                            true -> mid,
+                        let midpoint: u64 = lo + half;
+                        let symbol_id: u32 = rows[midpoint].placeholder_symbol;
+                        match symbol_id == wanted {
+                            true -> midpoint,
                             false ->
-                                match sym < wanted {
-                                    true -> bsearch(rows, mid + 1u64, last - half, wanted),
+                                match symbol_id < wanted {
+                                    true -> bsearch(rows, midpoint + 1u64, last - half, wanted),
                                     false -> bsearch(rows, lo, half, wanted)
                                 }
                         }
@@ -290,17 +290,17 @@ machine lookup_formal_identity(
         false ->
             match formal_index == 0 {
                 true -> {
-                    let s64: u64 = symbol as u64;
-                    match s64 - 1 < formals.length && formals[s64 - 1].symbol == symbol {
-                        true -> formals[s64 - 1].type_identity,
+                    let symbol_index: u64 = symbol as u64;
+                    match symbol_index - 1 < formals.length && formals[symbol_index - 1].symbol == symbol {
+                        true -> formals[symbol_index - 1].type_identity,
                         false ->
-                            match s64 < formals.length && formals[s64].symbol == symbol {
-                                true -> formals[s64].type_identity,
+                            match symbol_index < formals.length && formals[symbol_index].symbol == symbol {
+                                true -> formals[symbol_index].type_identity,
                                 false -> {
-                                    let first_sym: u64 = formals[0].symbol as u64;
-                                    match s64 >= first_sym {
+                                    let first_symbol: u64 = formals[0].symbol as u64;
+                                    match symbol_index >= first_symbol {
                                         true -> {
-                                            let delta: u64 = s64 - first_sym;
+                                            let delta: u64 = symbol_index - first_symbol;
                                             match delta < formals.length && formals[delta].symbol == symbol {
                                                 true -> formals[delta].type_identity,
                                                 false -> scan(formals, symbol, 0)
@@ -593,8 +593,8 @@ machine fold_projections_driver(
                 remaining_candidates: active_len
             },
         false -> {
-            let next_len: u64 = run_projection_round_loop(nodes, (round + 1u64) as u32, worklist, active_len, 0u64, 0u64);
-            match next_len < active_len {
+            let next_length: u64 = run_projection_round_loop(nodes, (round + 1u64) as u32, worklist, active_len, 0u64, 0u64);
+            match next_length < active_len {
                 false ->
                     ProjectionFoldSummary {
                         initial_candidates: initial_count,
@@ -603,9 +603,9 @@ machine fold_projections_driver(
                         remaining_candidates: active_len
                     },
                 true -> {
-                    let folded_here: u64 = active_len - next_len;
+                    let folded_here: u64 = active_len - next_length;
                     let next_folded: u64 = folded_total + folded_here;
-                    fold_projections_driver(nodes, worklist, next_len, round + 1u64, max_rounds, initial_count, next_folded)
+                    fold_projections_driver(nodes, worklist, next_length, round + 1u64, max_rounds, initial_count, next_folded)
                 }
             }
         }

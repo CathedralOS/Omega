@@ -218,8 +218,9 @@ machine classify_transfer(
         },
         class_bits == 0x39000000u32 || class_bits == 0x38000000u32 -> {
             // Exclude atomic and authenticated forms from the register offset class.
-            let is_excluded_reg_offset: bool8 = (instruction_word & (1u32 << 24u32)) == 0u32 && (instruction_word & (1u32 << 21u32)) != 0u32 && (instruction_word & 0xc00u32) != 0x800u32;
-            match is_excluded_reg_offset {
+            let is_excluded_register_offset: bool8 = (instruction_word & (1u32 << 24u32)) == 0u32 && (instruction_word & (1u32 << 21u32)) != 0u32
+                && (instruction_word & 0xc00u32) != 0x800u32;
+            match is_excluded_register_offset {
                 true -> TransferClass { some: false, is_load: false, bucket: 0u64, is_zero: false },
                 false -> {
                     let opcode_bits: u32 = (instruction_word >> 22u32) & 3u32;
@@ -344,19 +345,19 @@ machine sort_store_byte_ranges(
     machine sift_down_ranges(
         entries: @mutable [StoreByteRange],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= entries.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= entries.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
                         match range_greater_than(entries[right], entries[left]) {
                             true -> right,
                             false -> left
@@ -364,12 +365,12 @@ machine sort_store_byte_ranges(
                     },
                     false -> left
                 };
-                match largest > root && heap_len - largest < heap_len - root && range_greater_than(entries[largest], entries[root]) {
+                match largest > root && heap_length - largest < heap_length - root && range_greater_than(entries[largest], entries[root]) {
                     true -> {
                         let saved: StoreByteRange = entries[root];
                         entries[root] = entries[largest];
                         entries[largest] = saved;
-                        sift_down_ranges(entries, largest, heap_len)
+                        sift_down_ranges(entries, largest, heap_length)
                     },
                     false -> {}
                 }

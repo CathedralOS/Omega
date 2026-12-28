@@ -221,10 +221,10 @@ machine walk_array_dimensions_loop(
     is_empty: bool8,
     leaf_product: u64,
     product_overflowed: bool8,
-    dimensions_out: @mutable [u64]
+    dimensions_output: @mutable [u64]
 ) -> ArrayLeafPathResult
     requires row_count <= rows.length
-    requires dimension_count <= dimensions_out.length
+    requires dimension_count <= dimensions_output.length
     reaches none
     terminates by remaining_steps
 {
@@ -246,14 +246,14 @@ machine walk_array_dimensions_loop(
                     let row: SortedArrayTypeRow = rows[found_index];
                     match row.shape_kind == SHAPE_FIXED_ARRAY && row.has_literal_length {
                         true ->
-                            match dimension_count == dimensions_out.length {
+                            match dimension_count == dimensions_output.length {
                                 true -> ArrayLeafPathResult {
                                         is_valid: false,
                                         dimension_count: 0u64,
                                         total_leaf_count: 0u64
                                     },
                                 false -> {
-                                    dimensions_out[dimension_count] = row.literal_length;
+                                    dimensions_output[dimension_count] = row.literal_length;
                                     let next_empty: bool8 = is_empty || (row.literal_length == 0u64);
                                     let mul_res: CheckedMulResult = match product_overflowed {
                                         true -> CheckedMulResult { overflowed: true, value: 0u64 },
@@ -268,7 +268,7 @@ machine walk_array_dimensions_loop(
                                         next_empty,
                                         mul_res.value,
                                         mul_res.overflowed,
-                                        dimensions_out
+                                        dimensions_output
                                     )
                                 }
                             },
@@ -314,10 +314,10 @@ machine decompose_ordinal_reverse_loop(
     dimensions: @[u64],
     remaining_count: u64,
     remaining_ordinal: u64,
-    coordinates_out: @mutable [u64]
+    coordinates_output: @mutable [u64]
 ) -> bool8
     requires remaining_count <= dimensions.length
-    requires remaining_count <= coordinates_out.length
+    requires remaining_count <= coordinates_output.length
     reaches none
     terminates by remaining_count
 {
@@ -325,12 +325,12 @@ machine decompose_ordinal_reverse_loop(
         true -> true,
         false -> {
             let dim_index: u64 = remaining_count - 1u64;
-            let dim_len: u64 = dimensions[dim_index];
-            match dim_len == 0u64 {
+            let dim_length: u64 = dimensions[dim_index];
+            match dim_length == 0u64 {
                 true -> false,
                 false -> {
-                    coordinates_out[dim_index] = remaining_ordinal % dim_len;
-                    decompose_ordinal_reverse_loop(dimensions, dim_index, remaining_ordinal / dim_len, coordinates_out)
+                    coordinates_output[dim_index] = remaining_ordinal % dim_length;
+                    decompose_ordinal_reverse_loop(dimensions, dim_index, remaining_ordinal / dim_length, coordinates_output)
                 }
             }
         }

@@ -586,7 +586,7 @@ pub(super) fn lower_program(
     let clause_applications = Vec::new();
     let mut static_reach_applications = Vec::new();
     let mut installed_interrupt_sites = Vec::new();
-    let decl_contracts_len = module.execution.declaration_contracts.len();
+    let declaration_contracts_length = module.execution.declaration_contracts.len();
     let structural_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
@@ -676,7 +676,7 @@ pub(super) fn lower_program(
                     .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
                 let component = components.invocation_members(id)?;
                 let non_tail_component = components.non_tail_members(id)?;
-                let contract = u64::try_from(decl_contracts_len)
+                let contract = u64::try_from(declaration_contracts_length)
                     .ok()
                     .and_then(|count| count.checked_add(id.get()))
                     .and_then(semantic_vocabulary::ContractId::new)
@@ -762,8 +762,8 @@ pub(super) fn lower_program(
             }
         };
         for (wave_offset, lowered) in lowered_wave.into_iter().enumerate() {
-            let zero_idx = wave_start + wave_offset;
-            let position = zero_idx + 1;
+            let zero_index = wave_start + wave_offset;
+            let position = zero_index + 1;
             let Some(mut lowered) = lowered? else {
                 let tail = frozen_tail.expect("frozen_tail present when slot skipped");
                 let offset = position - (tail.first_machine_id.get() as usize);

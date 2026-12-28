@@ -1,7 +1,7 @@
 // Inspect the Linux x86-64 write loop, its relative branches, and the trailing literal.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/write_line.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const CODE_BYTES: u64 = 52u64;
 
@@ -64,7 +64,7 @@ machine rel32_target_matches(
 ) -> bool8
     requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64
 {
-    let raw: u32 = |cb|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
+    let raw: u32 = |codec_bytes|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
     let offset: i64 = u32_to_i64_signed(raw);
     let next_ip: i64 = (field + 4u64) as i64;
     let target: i64 = next_ip + offset;
@@ -77,11 +77,11 @@ public machine decode(
     let outcome: WriteLineDecode = match bytes.length < CODE_BYTES {
         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
         _ -> {
-            let len_u32: u32 = |cb|::u32_from_le_bytes(bytes[13u64], bytes[14u64], bytes[15u64], bytes[16u64]);
-            match len_u32 == 0u32 {
+            let length_u32: u32 = |codec_bytes|::u32_from_le_bytes(bytes[13u64], bytes[14u64], bytes[15u64], bytes[16u64]);
+            match length_u32 == 0u32 {
                 true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                 _ -> {
-                    let lay: WriteLineLayout = layout((len_u32 - 1u32) as u64);
+                    let lay: WriteLineLayout = layout((length_u32 - 1u32) as u64);
                     match !lay.ok || bytes.length != lay.total_end || lay.total_end > 9223372036854775807u64 {
                         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                         _ -> {

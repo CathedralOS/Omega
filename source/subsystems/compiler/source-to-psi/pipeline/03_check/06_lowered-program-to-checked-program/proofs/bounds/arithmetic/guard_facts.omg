@@ -1,7 +1,7 @@
 // A taken conjunction or a rejected disjunction establishes both operands.
 // Keep other connectives whole. Consumers see only facts for the chosen edge.
 use proofs/bounds/arithmetic/branch_bounds.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public data Root [copy] {
     case Value(id: u32);
@@ -33,11 +33,11 @@ public machine splits(
     positive: bool8,
     negative: bool8
 ) -> bool8 {
-    positive != negative && ((positive && op == |ir|::OP_LOG_AND) || (negative && op == |ir|::OP_LOG_OR))
+    positive != negative && ((positive && op == |lowered_program|::OP_LOG_AND) || (negative && op == |lowered_program|::OP_LOG_OR))
 }
 
 public machine collect(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     root: Root,
     positive: bool8,
     output: @mutable [Fact]
@@ -60,7 +60,7 @@ public machine collect(
 }
 
 machine walk(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     positive: bool8,
     pending: @mutable [u32; PENDING],
     count: u64,
@@ -80,11 +80,11 @@ machine walk(
             let slot: u64 = count - 1u64;
             let value: u32 = pending[slot];
             let initializer: u32 = |branch_bounds|::unique_immutable_init(program, value);
-            let id: u64 = initializer as u64;
-            match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            let initializer_id: u64 = initializer as u64;
+            match initializer_id == 0u64 || initializer_id >(program.inst_count as u64) || initializer_id > program.insts.length {
                 true -> walk(program, positive, pending, slot, output, used, false, remaining - 1u64),
                 false -> {
-                    let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, initializer_id - 1u64);
                     let split: bool8 = splits(row.op, positive, !positive);
                     let expand: bool8 = split && slot + 2u64 <= PENDING;
                     output[used] = Fact {

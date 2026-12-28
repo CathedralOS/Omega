@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(0);
 
 fn run_omega(source: &str) -> Output {
-    let dir = std::env::temp_dir().join(format!(
+    let directory = std::env::temp_dir().join(format!(
         "omega-exact-math-div-{}-{}",
         std::process::id(),
         NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    let main_path = dir.join("main.omg");
+    std::fs::create_dir_all(&directory).expect("create temp dir");
+    let main_path = directory.join("main.omg");
     std::fs::write(&main_path, source).expect("write main.omg");
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
@@ -27,7 +27,7 @@ fn run_omega(source: &str) -> Output {
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .output()
         .expect("run omega");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&directory);
     output
 }
 

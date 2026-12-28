@@ -1,76 +1,78 @@
-use content_contracts.omg as cc;
-use proof_stratum.omg as ps;
+use content_contracts.omg;
+use proof_stratum.omg;
 
 public machine normalize_content_equation(
-    nodes: @[|cc|::ResidualNode],
+    nodes: @[|content_contracts|::ResidualNode],
     left_expr: u64,
     right_expr: u64,
     parts_out: @mutable [u64]
-) -> |cc|::ResidualUnwrapResult
-    ensures result.part_count <= parts_out.length {
-    |cc|::normalize_content_equation(nodes, left_expr, right_expr, parts_out)
+) -> |content_contracts|::ResidualUnwrapResult
+    ensures result.part_count <= parts_out.length
+{
+    |content_contracts|::normalize_content_equation(nodes, left_expr, right_expr, parts_out)
 }
 
 public machine resolve_content_path(
-    carriers: @[|cc|::PathCarrierRow],
-    children: @[|cc|::PathChildRow],
-    steps: @[|cc|::PathStepRow],
+    carriers: @[|content_contracts|::PathCarrierRow],
+    children: @[|content_contracts|::PathChildRow],
+    steps: @[|content_contracts|::PathStepRow],
     carrier: u64,
-    out_segs: @mutable [|cc|::PathSegmentOut]
-) -> |cc|::ContentPathResult
-    ensures result.segment_count <= out_segs.length {
-    |cc|::resolve_content_path(carriers, children, steps, carrier, out_segs)
+    out_segs: @mutable [|content_contracts|::PathSegmentOut]
+) -> |content_contracts|::ContentPathResult
+    ensures result.segment_count <= out_segs.length
+{
+    |content_contracts|::resolve_content_path(carriers, children, steps, carrier, out_segs)
 }
 
 public machine contains_itself_directly(
-    decls: @[|ps|::DataDeclRow],
-    edges: @[|ps|::FieldEdgeRow],
+    decls: @[|proof_stratum|::DataDeclRow],
+    edges: @[|proof_stratum|::FieldEdgeRow],
     decl_idx: u64
 ) -> bool8 {
-    |ps|::contains_itself_directly(decls, edges, decl_idx)
+    |proof_stratum|::contains_itself_directly(decls, edges, decl_idx)
 }
 
 public machine contains_itself_with_scratch(
-    decls: @[|ps|::DataDeclRow],
-    edges: @[|ps|::FieldEdgeRow],
+    decls: @[|proof_stratum|::DataDeclRow],
+    edges: @[|proof_stratum|::FieldEdgeRow],
     decl_idx: u64,
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> bool8 {
-    |ps|::contains_itself_with_scratch(decls, edges, decl_idx, visited, stack)
+    |proof_stratum|::contains_itself_with_scratch(decls, edges, decl_idx, visited, stack)
 }
 
 public machine is_mathematical_data_with_scratch(
-    decls: @[|ps|::DataDeclRow],
-    edges: @[|ps|::FieldEdgeRow],
+    decls: @[|proof_stratum|::DataDeclRow],
+    edges: @[|proof_stratum|::FieldEdgeRow],
     decl_idx: u64,
     outer_visited: @mutable [bool8],
     outer_stack: @mutable [u64],
     cycle_visited: @mutable [bool8],
     cycle_stack: @mutable [u64]
 ) -> bool8 {
-    |ps|::is_mathematical_data_with_scratch(decls, edges, decl_idx, outer_visited, outer_stack, cycle_visited, cycle_stack)
+    |proof_stratum|::is_mathematical_data_with_scratch(decls, edges, decl_idx, outer_visited, outer_stack, cycle_visited, cycle_stack)
 }
 
 public machine is_proof_machine(
-    machines: @[|ps|::MachineStratumSpec],
+    machines: @[|proof_stratum|::MachineStratumSpec],
     index: u64
 ) -> bool8 {
-    |ps|::is_proof_machine(machines, index)
+    |proof_stratum|::is_proof_machine(machines, index)
 }
 
 public machine generic_carrier_base_matches(
-    input: |cc|::GenericCarrierMatchInput
+    input: |content_contracts|::GenericCarrierMatchInput
 ) -> bool8 {
-    |cc|::generic_carrier_base_matches(input)
+    |content_contracts|::generic_carrier_base_matches(input)
 }
 
 public machine resolve_algebra_parameter(
-    nodes: @[|cc|::AlgebraParamNode],
+    nodes: @[|content_contracts|::AlgebraParamNode],
     arg_indices: @[u64],
     root: u64,
     machine_type_params: @[u64],
     concrete_carrier_args: @[u64]
-) -> |cc|::AlgebraParamResolveResult {
-    |cc|::resolve_algebra_parameter(nodes, arg_indices, root, machine_type_params, concrete_carrier_args)
+) -> |content_contracts|::AlgebraParamResolveResult {
+    |content_contracts|::resolve_algebra_parameter(nodes, arg_indices, root, machine_type_params, concrete_carrier_args)
 }

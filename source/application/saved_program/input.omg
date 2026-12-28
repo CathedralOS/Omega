@@ -1,20 +1,20 @@
 // saved_program/input.rs::read_artifact. Use one descriptor for the size
 // check and the read. Streams can report zero and regular files can grow.
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use read_file.omg as pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use filesystem_error.omg as errors;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/console/stderr.omg as err;
-use {omega_source}/source.omg as src;
+use {system}/console/stderr.omg;
+use {omega_source}/source.omg as source_tools;
 use {cli_execution}/run.omg as policy;
 
 public data ReadError [copy] {
     case InvalidPath;
-    case Io(kind: |fs|::ErrorKind);
+    case Io(kind: |filesystem|::ErrorKind);
     case HostLimit(bytes: u64);
     case WorkspaceFull;
     case AllocationFailed;
@@ -38,7 +38,7 @@ public machine snapshot(
     limited: bool8,
     limit: u64
 ) -> Snapshot
-    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap
@@ -57,17 +57,17 @@ machine open_snapshot(
     limit: u64
 ) -> Snapshot
     requires |bytes|::no_nul(path)
-    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: Snapshot = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-        |fs|::OpenResult::Error { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
-        |fs|::OpenResult::Ok { file } -> {
+    let outcome: Snapshot = match blocks? |filesystem|::Filesystem::open(path as + |paths|::Path) {
+        |filesystem|::OpenResult::Error { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
+        |filesystem|::OpenResult::Ok { file } -> {
             let result: Snapshot = blocks? read_snapshot(file, limited, limit);
-            _ = blocks? |fs|::Filesystem::close(file);
+            _ = blocks? |filesystem|::Filesystem::close(file);
             result
         }
     };
@@ -75,11 +75,11 @@ machine open_snapshot(
 }
 
 machine read_snapshot(
-    file: |fs|::File,
+    file: |filesystem|::File,
     limited: bool8,
     limit: u64
 ) -> Snapshot
-    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
     crashes? Trap
@@ -89,8 +89,8 @@ machine read_snapshot(
         true -> limit + 1,
         false -> 18446744073709551615u64
     };
-    let hint: u64 = match blocks? |fs|::Filesystem::metadata(file) {
-        |fs|::MetadataResult::Ok { meta } ->
+    let hint: u64 = match blocks? |filesystem|::Filesystem::metadata(file) {
+        |filesystem|::MetadataResult::Ok { meta } ->
             match meta.length > 0 {
                 true -> meta.length as u64,
                 false -> 0
@@ -101,7 +101,7 @@ machine read_snapshot(
         limited && hint > limit -> Snapshot::Failed { reason: ReadError::HostLimit { bytes: limit } },
         _ -> {
             let size: u64 = match hint > 0 && hint < 9223372036854775808u64 {
-                true -> |vm|::page_round_up_4k(hint + 1),
+                true -> |virtual_memory|::page_round_up_4k(hint + 1),
                 false -> 8192
             };
             match |pages|::allocate(size) {
@@ -133,7 +133,7 @@ public machine read_artifact(
     has_limit: bool8,
     limit: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -151,15 +151,15 @@ machine open_and_read(
     limit: u64
 ) -> Result
     requires |bytes|::no_nul(path)
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let outcome: Result = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-        |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
-        |fs|::OpenResult::Ok { file } -> {
+    let outcome: Result = match blocks? |filesystem|::Filesystem::open(path as + |paths|::Path) {
+        |filesystem|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
+        |filesystem|::OpenResult::Ok { file } -> {
             let result: Result = blocks? read_open(file, output, has_limit, limit);
-            _ = blocks? |fs|::Filesystem::close(file);
+            _ = blocks? |filesystem|::Filesystem::close(file);
             result
         }
     };
@@ -167,12 +167,12 @@ machine open_and_read(
 }
 
 machine read_open(
-    file: |fs|::File,
+    file: |filesystem|::File,
     output: @mutable [u8],
     has_limit: bool8,
     limit: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -180,9 +180,9 @@ machine read_open(
     let outcome: Result = match has_limit {
         false -> blocks? fill(file, output, window, 0),
         true -> {
-            match blocks? |fs|::Filesystem::metadata(file) {
-                |fs|::MetadataResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
-                |fs|::MetadataResult::Ok { meta } -> {
+            match blocks? |filesystem|::Filesystem::metadata(file) {
+                |filesystem|::MetadataResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
+                |filesystem|::MetadataResult::Ok { meta } -> {
                     match meta.length >= 0 && |policy|::check_artifact_read_size(has_limit, limit, meta.length as u64) in |policy|::ArtifactReadStatus::ExceedsLimit {
                         true -> Result::Failed { reason: ReadError::HostLimit { bytes: limit } },
                         false -> blocks? fill(file, output, window, 0)
@@ -195,13 +195,13 @@ machine read_open(
 }
 
 machine fill(
-    file: |fs|::File,
+    file: |filesystem|::File,
     output: @mutable [u8],
     window: |policy|::ArtifactReadWindow,
     position: u64
 ) -> Result
     requires position <= window.length && window.length <= output.length
-    reaches |auth|::FilesystemContentRead
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
 {
@@ -211,27 +211,27 @@ machine fill(
         true -> 65536u64,
         false -> remaining
     };
-    let read: |fs|::IoResult = match step == 0 {
+    let read: |filesystem|::IoResult = match step == 0 {
         true -> {
             mutable probe: [u8; 1];
-            blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1)
+            blocks? |filesystem|::Filesystem::read(file, @mutable probe[..], 1)
         },
-        false -> blocks? |fs|::Filesystem::read(file, @mutable output[position..position + step], step)
+        false -> blocks? |filesystem|::Filesystem::read(file, @mutable output[position..position + step], step)
     };
     let outcome: Result = match read {
-        |fs|::IoResult::Error { kind } ->
+        |filesystem|::IoResult::Error { kind } ->
             match kind {
-                |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, window, position),
+                |filesystem|::ErrorKind::Interrupted -> blocks? fill(file, output, window, position),
                 _ -> Result::Failed { reason: ReadError::Io { kind: kind } }
             },
-        |fs|::IoResult::Ok { count } -> {
+        |filesystem|::IoResult::Ok { count } -> {
             match {
                 count == 0 -> Result::Ok { length: position },
                 step == 0 && window.host_limited -> Result::Failed { reason: ReadError::HostLimit { bytes: window.length } },
                 step == 0 -> Result::Failed { reason: ReadError::WorkspaceFull },
                 count <= step && count <= remaining -> blocks? fill(file, output, window, position + count),
                 _ -> Result::Failed {
-                        reason: ReadError::Io { kind: |fs|::ErrorKind::InvalidInput }
+                        reason: ReadError::Io { kind: |filesystem|::ErrorKind::InvalidInput }
                     }
             }
         }
@@ -246,16 +246,16 @@ public machine report(
     reaches |process|::StandardError
 {
     match reason {
-        ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
-        ReadError::Io { kind } -> |err|::ErrorConsole::write_line(|errors|::message(kind, "could not read file")),
-        ReadError::AllocationFailed -> |err|::ErrorConsole::write_line("cannot allocate saved Psi storage"),
-        ReadError::WorkspaceFull -> |err|::ErrorConsole::write_line("saved Psi exceeds workspace buffer capacity"),
+        ReadError::InvalidPath -> |stderr|::ErrorConsole::write_line("path contains a NUL byte"),
+        ReadError::Io { kind } -> |stderr|::ErrorConsole::write_line(|errors|::message(kind, "could not read file")),
+        ReadError::AllocationFailed -> |stderr|::ErrorConsole::write_line("cannot allocate saved Psi storage"),
+        ReadError::WorkspaceFull -> |stderr|::ErrorConsole::write_line("saved Psi exceeds workspace buffer capacity"),
         ReadError::HostLimit { bytes } -> {
             mutable decimal: [u8; 20];
-            let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0, bytes);
-            |err|::ErrorConsole::write("saved Psi exceeds the host input limit of ");
-            |err|::ErrorConsole::write(@decimal[..length]);
-            |err|::ErrorConsole::write_line(" bytes");
+            let length: u64 = |source_tools|::append_u64_decimal(@mutable decimal[..], 0, bytes);
+            |stderr|::ErrorConsole::write("saved Psi exceeds the host input limit of ");
+            |stderr|::ErrorConsole::write(@decimal[..length]);
+            |stderr|::ErrorConsole::write_line(" bytes");
         }
     };
 }

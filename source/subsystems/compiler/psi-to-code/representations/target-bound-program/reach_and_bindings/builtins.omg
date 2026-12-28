@@ -1,4 +1,4 @@
-use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
+use {target_bound_program_native_execution_scope}/provider_identity.omg;
 // Builtins selected for reachable Psi boundaries, before native instruction selection.
 
 public const BLT_OK: u32 = 0u32;
@@ -9,7 +9,7 @@ public const BLT_ERR_EXTERNAL_FAILED: u32 = 4u32;
 public const BLT_ERR_NUMERIC_DISAGREES: u32 = 5u32;
 
 public data DirectBoundaryLeafSummary [copy] {
-    plan_digest: |pi|::ProviderPlanDigest;
+    plan_digest: |provider_identity|::ProviderPlanDigest;
     calling_custody_ok: bool8;
     satisfied_schema_digest: [u8; 32];
     is_intrinsic_execution: bool8;
@@ -20,7 +20,7 @@ public data DirectBoundaryLeafSummary [copy] {
 public data SelectedCompilerBuiltin [copy] {
     requirement_id: u32;
     plan_index: u64;
-    selection_digest: |pi|::SelectedProviderClosureDigest;
+    selection_digest: |provider_identity|::SelectedProviderClosureDigest;
     artifact_psi: [u8; 32];
     boundary_id: u32;
     has_identity: bool8;
@@ -43,23 +43,23 @@ data MatchLeafOutcome [copy] {
 
 machine find_direct_leaf_iter(
     leaves: @[DirectBoundaryLeafSummary],
-    plan_digest: |pi|::ProviderPlanDigest,
+    plan_digest: |provider_identity|::ProviderPlanDigest,
     index: u64,
     count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> MatchLeafOutcome
     requires index <= leaves.length
     terminates by leaves.length - index
 {
     let outcome: MatchLeafOutcome = match (index >= leaves.length) {
-        true -> MatchLeafOutcome { count: count, first_idx: first_idx },
+        true -> MatchLeafOutcome { count: count, first_idx: first_index },
         false -> {
-            match (!|pi|::same_plan(leaves[index].plan_digest, plan_digest)) {
-                true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, count, first_idx),
+            match (!|provider_identity|::same_plan(leaves[index].plan_digest, plan_digest)) {
+                true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, count, first_index),
                 false -> {
                     match (count == 0u64) {
                         true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, 1u64, index),
-                        false -> MatchLeafOutcome { count: 2u64, first_idx: first_idx }
+                        false -> MatchLeafOutcome { count: 2u64, first_idx: first_index }
                     }
                 }
             }
@@ -71,10 +71,10 @@ machine find_direct_leaf_iter(
 public data BuiltinDemand [copy] {
     requirement_id: u32;
     plan_index: u64;
-    plan_digest: |pi|::ProviderPlanDigest;
+    plan_digest: |provider_identity|::ProviderPlanDigest;
     plan_schema_digest: [u8; 32];
     semantic_schema_digest: [u8; 32];
-    selection_digest: |pi|::SelectedProviderClosureDigest;
+    selection_digest: |provider_identity|::SelectedProviderClosureDigest;
     artifact_psi: [u8; 32];
     boundary_id: u32;
     has_row_exec: bool8;
@@ -93,9 +93,9 @@ public data ExternalExecution [copy] {
 
 public machine builtin_belongs_to(
     builtin: SelectedCompilerBuiltin,
-    selection_digest: |pi|::SelectedProviderClosureDigest
+    selection_digest: |provider_identity|::SelectedProviderClosureDigest
 ) -> bool8 {
-    |pi|::same_selection(builtin.selection_digest, selection_digest)
+    |provider_identity|::same_selection(builtin.selection_digest, selection_digest)
 }
 
 public machine select_one_compiler_builtin(
@@ -112,7 +112,7 @@ public machine select_one_compiler_builtin(
             let leaf: DirectBoundaryLeafSummary = direct_leaves[found.first_idx];
             match {
                 !leaf.calling_custody_ok -> SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_CUSTODY_INVALID, .. },
-                !leaf.is_intrinsic_execution || leaf.has_execution != demand.has_row_exec || (leaf.has_execution && leaf.execution_id != demand.row_exec_id) || |pi|::compare(@leaf.satisfied_schema_digest, @demand.semantic_schema_digest) != 0 ->
+                !leaf.is_intrinsic_execution || leaf.has_execution != demand.has_row_exec || (leaf.has_execution && leaf.execution_id != demand.row_exec_id) || |provider_identity|::compare(@leaf.satisfied_schema_digest, @demand.semantic_schema_digest) != 0 ->
                     SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_SETTLEMENT_DRIFT, .. },
                 _ -> selected(demand, demand.has_row_exec, demand.row_exec_id)
             }
@@ -140,7 +140,7 @@ public machine select_one_compiler_builtin(
                         identity: execution_id,
                         has_format: row.has_format,
                         format_code: row.format_code,
-                        has_override_schema: |pi|::compare(@row.semantic_schema_digest, @row.plan_schema_digest) != 0,
+                        has_override_schema: |provider_identity|::compare(@row.semantic_schema_digest, @row.plan_schema_digest) != 0,
                         satisfied_schema_digest: row.semantic_schema_digest
                     }
                 }

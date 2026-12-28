@@ -143,7 +143,7 @@ public machine prepare_integer_families_from(
         let outcome: IntegerFamilyPrepResult = match site < type_ref_len {
             true -> {
                 let node: TypeRefNode = type_refs[site];
-                let base_idx: u64 = node.symbol as u64;
+                let base_index: u64 = node.symbol as u64;
                 let invalid_handle: IntegerFamilyPrepResult = IntegerFamilyPrepResult {
                     status: PREP_ERR_INVALID_HANDLE,
                     settled_count: settled,
@@ -154,25 +154,25 @@ public machine prepare_integer_families_from(
                 match {
                     node.tag > TY_CALLABLE -> invalid_handle,
                     !is_family_generic -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
-                    base_idx >= symbol_families.length -> invalid_handle,
+                    base_index >= symbol_families.length -> invalid_handle,
                     _ -> {
-                        let sign: u8 = symbol_families[base_idx];
+                        let sign: u8 = symbol_families[base_index];
                         match {
                             sign == INT_FAMILY_NONE -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
                             !|families|::is_integer_family_sign(sign) || (node.arg_start as u64) >= arg_pool.length -> invalid_handle,
                             _ -> {
-                                let arg_handle: u32 = arg_pool[node.arg_start as u64];
-                                let arg_idx: u64 = arg_handle as u64;
-                                match arg_idx >= type_ref_len || arg_idx >= type_refs.length {
+                                let argument_handle: u32 = arg_pool[node.arg_start as u64];
+                                let argument_index: u64 = argument_handle as u64;
+                                match argument_index >= type_ref_len || argument_index >= type_refs.length {
                                     true -> invalid_handle,
                                     _ -> {
-                                        let arg_node: TypeRefNode = type_refs[arg_idx];
-                                        match arg_node.tag == TY_NAMED {
+                                        let argument_node: TypeRefNode = type_refs[argument_index];
+                                        match argument_node.tag == TY_NAMED {
                                             // Open width (e.g., generic `u<N>`) stays untouched until specialized.
                                             true -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
                                             _ -> {
-                                                let scalar: u8 = match arg_node.tag == TY_CONST_INT {
-                                                    true -> closed_integer_family_scalar(sign, arg_node.width_value),
+                                                let scalar: u8 = match argument_node.tag == TY_CONST_INT {
+                                                    true -> closed_integer_family_scalar(sign, argument_node.width_value),
                                                     false -> SCALAR_NONE
                                                 };
                                                 match scalar == SCALAR_NONE {
@@ -200,14 +200,14 @@ public machine prepare_integer_families_from(
                                                                     arg_start: 0u32,
                                                                     arg_len: 0u32,
                                                                     lifetime_len: 0u32,
-                                                                    width_value: arg_node.width_value,
+                                                                    width_value: argument_node.width_value,
                                                                     scalar_kind: scalar,
                                                                     inner_ref: 0u32
                                                                 };
                                                                 retained[r_idx] = RetainedFamilyArgument {
                                                                     site: site as u32,
                                                                     family_symbol: node.symbol,
-                                                                    argument_ref: arg_handle
+                                                                    argument_ref: argument_handle
                                                                 };
                                                                 scan(
                                                                     type_refs,

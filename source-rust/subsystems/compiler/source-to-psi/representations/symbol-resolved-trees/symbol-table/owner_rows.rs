@@ -74,18 +74,18 @@ impl<T: OwnedRow> OwnerSortedRows<T> {
     /// The positions of `owner`'s rows, in insertion order.
     pub fn positions_owned_by(&self, owner: SymbolHandle) -> std::ops::Range<usize> {
         let key = owner_key(owner);
-        let len = self.rows.len();
+        let row_count = self.rows.len();
         let start = self
             .rows
             .partition_point(|row| owner_key(row.row_owner()) < key);
         // Fast-path 0 and 1 matching rows (the common case) before binary-searching the upper bound.
-        if start == len || owner_key(self.rows[start].row_owner()) != key {
+        if start == row_count || owner_key(self.rows[start].row_owner()) != key {
             return start..start;
         }
-        if start + 1 == len || owner_key(self.rows[start + 1].row_owner()) != key {
+        if start + 1 == row_count || owner_key(self.rows[start + 1].row_owner()) != key {
             return start..start + 1;
         }
-        let (mut low, mut high) = (start + 2, len);
+        let (mut low, mut high) = (start + 2, row_count);
         while low < high {
             let mid = low + (high - low) / 2;
             if owner_key(self.rows[mid].row_owner()) <= key {

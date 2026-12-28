@@ -236,7 +236,7 @@ impl Denotation {
         let meaning_ty = self.meaning_carrier(format)?;
         let eq_decl = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
         let lt_decl = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::LessThan)?;
-        let lower_decl = self.ieee_comparison_decl(format, *lower_kind)?;
+        let lower_declaration = self.ieee_comparison_decl(format, *lower_kind)?;
         let core_pos = self.interned_keyed(
             |denotation| &mut denotation.tables.float_integer_exact_core,
             (format, target),
@@ -247,7 +247,7 @@ impl Denotation {
         )?;
         let eq_c = self.constant(eq_decl);
         let lt_c = self.constant(lt_decl);
-        let lower_c = self.constant(lower_decl);
+        let lower_c = self.constant(lower_declaration);
         let core_c = self.constant(core_pos);
         let upper_m = self.projected_float(upper_lit)?;
         let lower_m = self.projected_float(lower_lit)?;
@@ -272,9 +272,10 @@ impl Denotation {
         let t0 = self.sigma(c0, t1);
 
         let body = self.lam(meaning_ty, t0);
-        let ty = self.pi(meaning_ty, self.type_zero);
+        let value_type = self.pi(meaning_ty, self.type_zero);
         let decl_pos = self.position()?;
-        self.declarations.push(Declaration::definition(0, ty, body));
+        self.declarations
+            .push(Declaration::definition(0, value_type, body));
         self.tables
             .float_integer_exact
             .insert((format, target), decl_pos);
@@ -430,8 +431,8 @@ impl Denotation {
         let subj_eq_lit = self
             .arena
             .apply_arguments(to_id, &[subj_m, q_t, nz, oriented_eq]);
-        let meaning_ty = self.meaning_carrier(*format)?;
-        let lit_eq_subj = self.symmetry(meaning_ty, subj_m, lit_m, subj_eq_lit);
+        let meaning_type = self.meaning_carrier(*format)?;
+        let lit_eq_subj = self.symmetry(meaning_type, subj_m, lit_m, subj_eq_lit);
 
         match goal {
             Proposition::IeeeFloatIntegerExact { source, target } if source == subject => {
@@ -439,7 +440,7 @@ impl Denotation {
                 let pred = self.constant(pred_pos);
                 let witness_var = self.var(1);
                 let body = self.app(pred, witness_var);
-                Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
+                Ok(self.id_elim(meaning_type, lit_m, subj_m, lit_eq_subj, comp_ev, body))
             }
             Proposition::ScalarIeeeFloatComparison {
                 kind,
@@ -469,7 +470,7 @@ impl Denotation {
                 };
                 let app = self.arena.apply_arguments(comp, &[wl, wr]);
                 let body = self.id(self.two, app, expected_bit);
-                Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
+                Ok(self.id_elim(meaning_type, lit_m, subj_m, lit_eq_subj, comp_ev, body))
             }
             Proposition::Truth
             | Proposition::Falsehood
@@ -527,28 +528,29 @@ impl Denotation {
     pub(in crate::bounded_denotation) fn content_carrier_at(
         &mut self,
         kind: ContentAlgebraKind,
-        param: TermHandle,
+        parameter: TermHandle,
         level: Level,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let slot = usize::from(matches!(kind, ContentAlgebraKind::Quantity));
-        let decl = match self.tables.content_families[slot] {
+        let declaration = match self.tables.content_families[slot] {
             Some(decl_pos) => decl_pos,
             None => {
                 let dom = self
                     .arena
                     .insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-                let ty = self.pi(dom, self.type_zero);
+                let value_type = self.pi(dom, self.type_zero);
                 let decl_pos = self.position()?;
-                self.declarations.push(Declaration::assumption(1, ty));
+                self.declarations
+                    .push(Declaration::assumption(1, value_type));
                 self.tables.content_families[slot] = Some(decl_pos);
                 decl_pos
             }
         };
         let head_fn = self.arena.insert(Term::Constant {
-            declaration: decl,
+            declaration,
             levels: vec![level],
         });
-        Ok(self.app(head_fn, param))
+        Ok(self.app(head_fn, parameter))
     }
 
     pub(in crate::bounded_denotation) fn content_term(
@@ -566,13 +568,13 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn integer_operation(
         &mut self,
-        op: IntegerOperation,
+        operation: IntegerOperation,
     ) -> Result<u32, BoundedDenotationError> {
-        let decl_pos = self.interned_keyed(
+        let declaration_position = self.interned_keyed(
             |denotation| &mut denotation.tables.integer_operations,
-            op,
+            operation,
             |denotation| {
-                let mut ty = match op {
+                let mut ty = match operation {
                     #[cfg(test)]
                     IntegerOperation::TypedEqual(_) => denotation.two,
                     IntegerOperation::TypedValue(ty) => {
@@ -580,7 +582,7 @@ impl Denotation {
                     }
                     _ => denotation.integer_constant()?,
                 };
-                let dom = match op {
+                let dom = match operation {
                     #[cfg(test)]
                     IntegerOperation::TypedEqual(ty) => {
                         denotation.carrier(ScalarType::Integer(ty))?
@@ -590,27 +592,29 @@ impl Denotation {
                     }
                     _ => denotation.integer_constant()?,
                 };
-                for _ in 0..op.arity() {
+                for _ in 0..operation.arity() {
                     ty = denotation.pi(dom, ty);
                 }
                 Ok(ty)
             },
         )?;
-        self.tables.integer_operation_by_decl.insert(decl_pos, op);
-        Ok(decl_pos)
+        self.tables
+            .integer_operation_by_decl
+            .insert(declaration_position, operation);
+        Ok(declaration_position)
     }
 
     pub(in crate::bounded_denotation) fn apply_integer_operation(
         &mut self,
-        op: IntegerOperation,
-        l: TermHandle,
+        operation: IntegerOperation,
+        term_handle: TermHandle,
         right_term: Option<TermHandle>,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let op_pos = self.integer_operation(op)?;
+        let op_pos = self.integer_operation(operation)?;
         let op_fn = self.constant(op_pos);
         Ok(match right_term {
-            Some(right_term) => self.arena.apply_binary(op_fn, l, right_term),
-            None => self.app(op_fn, l),
+            Some(right_term) => self.arena.apply_binary(op_fn, term_handle, right_term),
+            None => self.app(op_fn, term_handle),
         })
     }
 
@@ -619,26 +623,26 @@ impl Denotation {
     /// parameter also abstracts every occurrence of it in an identity.
     pub(in crate::bounded_denotation) fn typed_integer_value(
         &mut self,
-        ty: IntegerType,
+        value_type: IntegerType,
         subject: &ScalarTerm,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let value = self.fixed_scalar_term(subject)?;
-        self.apply_integer_operation(IntegerOperation::TypedValue(ty), value, None)
+        self.apply_integer_operation(IntegerOperation::TypedValue(value_type), value, None)
     }
 
     /// Apply one function to both ends of a proved identity by identity elimination.
     pub(in crate::bounded_denotation) fn map_integer_identity(
         &mut self,
-        op: IntegerOperation,
+        operation: IntegerOperation,
         domain: TermHandle,
         codomain: TermHandle,
         left: TermHandle,
         right: TermHandle,
         proof: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let image = self.apply_integer_operation(op, left, None)?;
+        let image = self.apply_integer_operation(operation, left, None)?;
         let endpoint = self.var(1);
-        let other = self.apply_integer_operation(op, endpoint, None)?;
+        let other = self.apply_integer_operation(operation, endpoint, None)?;
         let body = self.id(codomain, image, other);
         let base = self.refl(codomain, image);
         Ok(self.id_elim(domain, left, right, proof, base, body))
@@ -649,20 +653,20 @@ impl Denotation {
     /// license recovering the exact integer after conversion to a finite type.
     pub(in crate::bounded_denotation) fn integer_round_trip(
         &mut self,
-        ty: IntegerType,
+        value_type: IntegerType,
         subject: &ScalarTerm,
         value: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let mut arguments = [value; 3];
-        let mut arg_len = 1usize;
-        for (index, endpoint) in round_trip_endpoints(ty)?.into_iter().enumerate() {
+        let mut argument_length = 1usize;
+        for (index, endpoint) in round_trip_endpoints(value_type)?.into_iter().enumerate() {
             let Some(endpoint) = endpoint else {
                 continue;
             };
             let lower = index == 0;
             let evidence = match subject {
                 ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. } => {
-                    self.carrier_bound(subject, lower, &ty)?.1
+                    self.carrier_bound(subject, lower, &value_type)?.1
                 }
                 ScalarTerm::WideInteger { value, .. }
                     if lower && !value.is_negative() && endpoint.is_zero() =>
@@ -672,7 +676,7 @@ impl Denotation {
                 literal @ ScalarTerm::Integer { .. }
                     if let Some((_, exact)) = literal.integer_value() =>
                 {
-                    let Some(endpoint) = ty.compact_literal(&endpoint) else {
+                    let Some(endpoint) = value_type.compact_literal(&endpoint) else {
                         return Ok(None);
                     };
                     let proof = if lower {
@@ -728,11 +732,14 @@ impl Denotation {
                 | ScalarTerm::WideInteger { .. }
                 | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
             };
-            arguments[arg_len] = evidence;
-            arg_len += 1;
+            arguments[argument_length] = evidence;
+            argument_length += 1;
         }
-        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments[..arg_len])
-            .map(Some)
+        self.law(
+            CoreLaw::IntegerValueRoundTrip(value_type),
+            &arguments[..argument_length],
+        )
+        .map(Some)
     }
 
     /// Source predicates can spell a true comparison as an equality of exact
@@ -922,12 +929,12 @@ impl Denotation {
             self.fixed_scalar_term(right_term)?,
         );
         let (_, cmp) = self.integer_compare_ops()?;
-        let decl = match kind {
+        let declaration = match kind {
             RelOp::Eq => cmp.int_eq_bool,
             RelOp::Lt => cmp.int_lt_bool,
             RelOp::Le => cmp.int_le_bool,
         };
-        let head = self.constant(decl);
+        let head = self.constant(declaration);
         Ok(Some(self.arena.apply_binary(head, lt, rt)))
     }
 
@@ -974,17 +981,17 @@ impl Denotation {
                 }
             }
         }
-        let mut args = Vec::with_capacity(indices.len());
+        let mut arguments = Vec::with_capacity(indices.len());
         for field_index in indices {
             if field_index.scalar_type().as_integer().is_some() {
-                args.push(self.fixed_scalar_term(field_index)?);
+                arguments.push(self.fixed_scalar_term(field_index)?);
             } else {
                 return Ok(None);
             }
         }
         let int = self.integer_constant()?;
-        let arity = args.len();
-        let decl_pos = self.interned_keyed(
+        let arity = arguments.len();
+        let declaration_position = self.interned_keyed(
             |denotation| &mut denotation.tables.indexed_reads,
             (*root, *scalar_type, shape),
             |denotation| {
@@ -995,8 +1002,8 @@ impl Denotation {
                 Ok(ty)
             },
         )?;
-        let head = self.constant(decl_pos);
-        Ok(Some(self.arena.apply_arguments(head, &args)))
+        let head = self.constant(declaration_position);
+        Ok(Some(self.arena.apply_arguments(head, &arguments)))
     }
 
     pub(in crate::bounded_denotation) fn math_term(
@@ -1169,9 +1176,10 @@ impl Denotation {
             self.tables.math_terms.insert_with_hash(hash, key, term_pos);
             return Ok(self.constant(term_pos));
         }
-        let ty = self.integer_constant()?;
+        let value_type = self.integer_constant()?;
         let term_pos = self.position()?;
-        self.declarations.push(Declaration::assumption(0, ty));
+        self.declarations
+            .push(Declaration::assumption(0, value_type));
         if let MathTermKey::Closed(closed_value) = &key {
             self.record_closed_math_value(term_pos, closed_value.clone());
         }
@@ -1927,7 +1935,7 @@ impl Denotation {
         }
         let mut skeleton_values = Vec::with_capacity(identity.values.len());
         let mut carriers = Vec::new();
-        let mut args = Vec::new();
+        let mut arguments = Vec::new();
         for value in &identity.values {
             if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
                 let refl = self.denote(&Proposition::Equal(term.clone(), term.clone()))?;
@@ -1935,7 +1943,7 @@ impl Denotation {
                     return Ok(None);
                 };
                 carriers.push(carrier);
-                args.push(arg);
+                arguments.push(arg);
                 skeleton_values.push((value.carrier, None));
             } else {
                 skeleton_values.push((value.carrier, Some(value.operand.clone())));
@@ -1947,7 +1955,7 @@ impl Denotation {
             right: identity.right,
             carriers: carriers.clone(),
         };
-        let decl_pos = self.interned_keyed(
+        let declaration_position = self.interned_keyed(
             |denotation| &mut denotation.tables.declaration_identity_predicates,
             key,
             |denotation| {
@@ -1958,8 +1966,8 @@ impl Denotation {
                 Ok(ty)
             },
         )?;
-        let head = self.constant(decl_pos);
-        Ok(Some(self.arena.apply_arguments(head, &args)))
+        let head = self.constant(declaration_position);
+        Ok(Some(self.arena.apply_arguments(head, &arguments)))
     }
 
     /// Denotes a `FloatIntegerConversion` as an uninterpreted predicate applied
@@ -2091,10 +2099,13 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn decision(
         &mut self,
-        ty: TermHandle,
+        value_type: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let decision_pos =
-            self.interned_keyed(|denotation| &mut denotation.decisions, ty, |_| Ok(ty))?;
+        let decision_pos = self.interned_keyed(
+            |denotation| &mut denotation.decisions,
+            value_type,
+            |_| Ok(value_type),
+        )?;
         Ok(self.constant(decision_pos))
     }
 
@@ -2158,10 +2169,11 @@ impl Denotation {
         let sig_e = self.sigma(int, t1);
         let sig_s = self.sigma(int, sig_e);
         let body = self.lam(int, sig_s);
-        let ty = self.pi(int, self.type_zero);
+        let value_type = self.pi(int, self.type_zero);
 
         let decl_pos = self.position()?;
-        self.declarations.push(Declaration::definition(0, ty, body));
+        self.declarations
+            .push(Declaration::definition(0, value_type, body));
         self.tables.integer_float_exact.insert(target, decl_pos);
         Ok(decl_pos)
     }
@@ -2197,7 +2209,7 @@ impl Denotation {
             ))?;
             ScalarTerm::integer_literal(*ity, bound_val).expect("carrier endpoint is representable")
         };
-        let decl_pos = self.interned_keyed(
+        let declaration_position = self.interned_keyed(
             |denotation| &mut denotation.tables.carrier_bounds,
             (op.clone(), lower),
             |denotation| {
@@ -2209,7 +2221,7 @@ impl Denotation {
                 denotation.denote(&prop)
             },
         )?;
-        Ok((ep, self.constant(decl_pos)))
+        Ok((ep, self.constant(declaration_position)))
     }
 }
 

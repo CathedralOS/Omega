@@ -1,4 +1,4 @@
-use callable_contracts.omg as cc;
+use callable_contracts.omg;
 
 public trait CallableContractsTests {
     machine run()
@@ -23,41 +23,44 @@ public machine test_catalog_envelopes_fast_and_last_wins()
     satisfies CallableContractsTests::run
     crashes? Trap
 {
-    let contracts: [|cc|::CatalogContractSpec; 2] = [
-        |cc|::CatalogContractSpec {
+    let contracts: [|callable_contracts|::CatalogContractSpec; 2] = [
+        |callable_contracts|::CatalogContractSpec {
             id: 1u64,
             has_requirement: true,
             requirement_nonempty: true,
             identity_nonempty: true
         },
-        |cc|::CatalogContractSpec {
+        |callable_contracts|::CatalogContractSpec {
             id: 2u64,
             has_requirement: false,
             requirement_nonempty: false,
             identity_nonempty: true
         }
     ];
-    let mach_envs: [|cc|::MachineEnvelopeSpec; 2] = [
-        |cc|::MachineEnvelopeSpec {
+    let mach_envs: [|callable_contracts|::MachineEnvelopeSpec; 2] = [
+        |callable_contracts|::MachineEnvelopeSpec {
             present: true,
             machine_id: 1u64,
             machine_has_declaration: true
         },
-        |cc|::MachineEnvelopeSpec {
+        |callable_contracts|::MachineEnvelopeSpec {
             present: false,
             machine_id: 0u64,
             machine_has_declaration: false
         }
     ];
     let sync_pool: [u64; 2] = [10u64, 20u64];
-    let inv_pool: [|cc|::InvocationEntry; 3] = [
-        |cc|::InvocationEntry { kind: |cc|::INV_SERVICE, service_id: 10u64 },
-        |cc|::InvocationEntry { kind: |cc|::INV_PARAMETER, service_id: 999u64 },
-        |cc|::InvocationEntry { kind: |cc|::INV_SERVICE, service_id: 20u64 }
+    let inv_pool: [|callable_contracts|::InvocationEntry; 3] = [
+        |callable_contracts|::InvocationEntry { kind: |callable_contracts|::INV_SERVICE, service_id: 10u64 },
+        |callable_contracts|::InvocationEntry {
+            kind: |callable_contracts|::INV_PARAMETER,
+            service_id: 999u64
+        },
+        |callable_contracts|::InvocationEntry { kind: |callable_contracts|::INV_SERVICE, service_id: 20u64 }
     ];
     // Strictly increasing boundaries (fast path: direct binary search, zero copy/sort).
-    let bounds_strict: [|cc|::BoundaryDeclSpec; 2] = [
-        |cc|::BoundaryDeclSpec {
+    let bounds_strict: [|callable_contracts|::BoundaryDeclSpec; 2] = [
+        |callable_contracts|::BoundaryDeclSpec {
             id: 1u64,
             has_declaration: true,
             published_service_ceiling_hash: 777u64,
@@ -67,7 +70,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             published_may_block: true,
             unconditional_termination: true
         },
-        |cc|::BoundaryDeclSpec {
+        |callable_contracts|::BoundaryDeclSpec {
             id: 2u64,
             has_declaration: false,
             published_service_ceiling_hash: 0u64,
@@ -78,8 +81,8 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             unconditional_termination: false
         }
     ];
-    let b_envs_ok: [|cc|::BoundaryEnvelopeSpec; 2] = [
-        |cc|::BoundaryEnvelopeSpec {
+    let b_envs_ok: [|callable_contracts|::BoundaryEnvelopeSpec; 2] = [
+        |callable_contracts|::BoundaryEnvelopeSpec {
             present: true,
             boundary_id: 1u64,
             service_reach_hash: 777u64,
@@ -89,7 +92,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             blocks: true,
             unconditional_termination: true
         },
-        |cc|::BoundaryEnvelopeSpec {
+        |callable_contracts|::BoundaryEnvelopeSpec {
             present: false,
             boundary_id: 0u64,
             service_reach_hash: 0u64,
@@ -100,8 +103,8 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             unconditional_termination: false
         }
     ];
-    mutable scratch: [|cc|::BoundaryDeclSpec; 4];
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    mutable scratch: [|callable_contracts|::BoundaryDeclSpec; 4];
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @contracts[..],
         @mach_envs[..],
         @bounds_strict[..],
@@ -109,11 +112,11 @@ public machine test_catalog_envelopes_fast_and_last_wins()
         @sync_pool[..],
         @inv_pool[..],
         @mutable scratch[..]
-    ) == |cc|::ERR_OK);
+    ) == |callable_contracts|::ERR_OK);
 
     // Unsorted with duplicate boundary id=1: last-wins entry matches b_envs_ok!
-    let bounds_dup: [|cc|::BoundaryDeclSpec; 2] = [
-        |cc|::BoundaryDeclSpec {
+    let bounds_dup: [|callable_contracts|::BoundaryDeclSpec; 2] = [
+        |callable_contracts|::BoundaryDeclSpec {
             id: 1u64,
             has_declaration: true,
             published_service_ceiling_hash: 111u64,
@@ -123,7 +126,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             published_may_block: false,
             unconditional_termination: false
         },
-        |cc|::BoundaryDeclSpec {
+        |callable_contracts|::BoundaryDeclSpec {
             id: 1u64,
             has_declaration: true,
             published_service_ceiling_hash: 777u64,
@@ -134,7 +137,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
             unconditional_termination: true
         }
     ];
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @contracts[..],
         @mach_envs[..],
         @bounds_dup[..],
@@ -142,11 +145,11 @@ public machine test_catalog_envelopes_fast_and_last_wins()
         @sync_pool[..],
         @inv_pool[..],
         @mutable scratch[..]
-    ) == |cc|::ERR_OK);
+    ) == |callable_contracts|::ERR_OK);
 
     // Missing envelope for checked boundary 1 is refused.
-    let b_envs_missing: [|cc|::BoundaryEnvelopeSpec; 1] = [|cc|::BoundaryEnvelopeSpec { present: false, boundary_id: 0u64, service_reach_hash: 0u64, invocations_start: 0u64, invocations_len: 0u64, suspends: false, blocks: false, unconditional_termination: false }];
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    let b_envs_missing: [|callable_contracts|::BoundaryEnvelopeSpec; 1] = [|callable_contracts|::BoundaryEnvelopeSpec { present: false, boundary_id: 0u64, service_reach_hash: 0u64, invocations_start: 0u64, invocations_len: 0u64, suspends: false, blocks: false, unconditional_termination: false }];
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @contracts[..],
         @mach_envs[..],
         @bounds_strict[..],
@@ -154,7 +157,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
         @sync_pool[..],
         @inv_pool[..],
         @mutable scratch[..]
-    ) == |cc|::ERR_MISSING_BOUNDARY_ENVELOPE);
+    ) == |callable_contracts|::ERR_MISSING_BOUNDARY_ENVELOPE);
 }
 
 public machine test_disjointness_ceilings_and_entry_claims()
@@ -164,15 +167,25 @@ public machine test_disjointness_ceilings_and_entry_claims()
     let body_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
     let no_sel: [bool8; 3] = [false, false, false];
     let with_sel: [bool8; 3] = [false, true, false];
-    let decl_disjoint: [u64; 2] = [5u64, 25u64];
-    let decl_alias: [u64; 2] = [5u64, 20u64];
+    let declaration_disjoint: [u64; 2] = [5u64, 25u64];
+    let declaration_alias: [u64; 2] = [5u64, 20u64];
     mutable scratch: [u64; 4];
-    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @no_sel[..], @decl_disjoint[..], @mutable scratch[..]) == |cc|::ERR_OK);
-    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @no_sel[..], @decl_alias[..], @mutable scratch[..]) == |cc|::ERR_BODY_CONTRACT_ALIAS);
-    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @with_sel[..], @decl_disjoint[..], @mutable scratch[..]) == |cc|::ERR_BODY_SELECTED_APP);
+    require_true(|callable_contracts|::validate_body_decl_contract_disjointness(
+        @body_unsorted[..],
+        @no_sel[..],
+        @declaration_disjoint[..],
+        @mutable scratch[..]
+    ) == |callable_contracts|::ERR_OK);
+    require_true(|callable_contracts|::validate_body_decl_contract_disjointness(@body_unsorted[..], @no_sel[..], @declaration_alias[..], @mutable scratch[..]) == |callable_contracts|::ERR_BODY_CONTRACT_ALIAS);
+    require_true(|callable_contracts|::validate_body_decl_contract_disjointness(
+        @body_unsorted[..],
+        @with_sel[..],
+        @declaration_disjoint[..],
+        @mutable scratch[..]
+    ) == |callable_contracts|::ERR_BODY_SELECTED_APP);
 
     // Effect ceiling & declaration contract parity.
-    let eff_ok: |cc|::EffectCeilingSpec = |cc|::EffectCeilingSpec {
+    let eff_ok: |callable_contracts|::EffectCeilingSpec = |callable_contracts|::EffectCeilingSpec {
         has_declared_reach: true,
         declared_reach_hash: 42u64,
         published_reach_hash: 42u64,
@@ -187,7 +200,7 @@ public machine test_disjointness_ceilings_and_entry_claims()
         fixed_block: true,
         published_may_block: true
     };
-    let decl_ok: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+    let declaration_ok: |callable_contracts|::DeclContractSpec = |callable_contracts|::DeclContractSpec {
         id: 5u64,
         has_declaration: true,
         commitment_nonzero: true,
@@ -200,7 +213,7 @@ public machine test_disjointness_ceilings_and_entry_claims()
         erased_scalar_len: 1u64,
         erased_value_proof_len: 1u64
     };
-    let decl_bad_roster: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+    let declaration_bad_roster: |callable_contracts|::DeclContractSpec = |callable_contracts|::DeclContractSpec {
         id: 5u64,
         has_declaration: true,
         commitment_nonzero: true,
@@ -213,9 +226,9 @@ public machine test_disjointness_ceilings_and_entry_claims()
         erased_scalar_len: 1u64,
         erased_value_proof_len: 1u64
     };
-    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_ok) == |cc|::ERR_OK);
-    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_bad_roster) == |cc|::ERR_FORMAL_ROSTER_MISMATCH);
-    let decl_wrap_roster: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+    require_true(|callable_contracts|::validate_effect_ceilings_and_decl_contract(eff_ok, declaration_ok) == |callable_contracts|::ERR_OK);
+    require_true(|callable_contracts|::validate_effect_ceilings_and_decl_contract(eff_ok, declaration_bad_roster) == |callable_contracts|::ERR_FORMAL_ROSTER_MISMATCH);
+    let declaration_wrap_roster: |callable_contracts|::DeclContractSpec = |callable_contracts|::DeclContractSpec {
         id: 5u64,
         has_declaration: true,
         commitment_nonzero: true,
@@ -228,38 +241,44 @@ public machine test_disjointness_ceilings_and_entry_claims()
         erased_scalar_len: 1u64,
         erased_value_proof_len: 1u64
     };
-    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_wrap_roster) == |cc|::ERR_FORMAL_ROSTER_MISMATCH);
+    require_true(|callable_contracts|::validate_effect_ceilings_and_decl_contract(eff_ok, declaration_wrap_roster) == |callable_contracts|::ERR_FORMAL_ROSTER_MISMATCH);
 
     // Entry claim lookup & multiplicity check.
-    let params: [|cc|::StructuralParamSpec; 2] = [
-        |cc|::StructuralParamSpec { place_id: 1u64, multiplicity: |cc|::MULT_AFFINE },
-        |cc|::StructuralParamSpec { place_id: 4u64, multiplicity: |cc|::MULT_UNRESTRICTED }
+    let parameters: [|callable_contracts|::StructuralParamSpec; 2] = [
+        |callable_contracts|::StructuralParamSpec {
+            place_id: 1u64,
+            multiplicity: |callable_contracts|::MULT_AFFINE
+        },
+        |callable_contracts|::StructuralParamSpec {
+            place_id: 4u64,
+            multiplicity: |callable_contracts|::MULT_UNRESTRICTED
+        }
     ];
     let claims_ok: [u64; 1] = [1u64];
     let claims_unrestricted: [u64; 1] = [4u64];
     let claims_missing: [u64; 1] = [9u64];
-    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_ok[..]) == |cc|::ERR_OK);
-    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_unrestricted[..]) == |cc|::ERR_CLAIM_UNRESTRICTED);
-    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_missing[..]) == |cc|::ERR_CLAIM_NO_FORMAL);
+    require_true(|callable_contracts|::validate_entry_claim_formals(@parameters[..], @claims_ok[..]) == |callable_contracts|::ERR_OK);
+    require_true(|callable_contracts|::validate_entry_claim_formals(@parameters[..], @claims_unrestricted[..]) == |callable_contracts|::ERR_CLAIM_UNRESTRICTED);
+    require_true(|callable_contracts|::validate_entry_claim_formals(@parameters[..], @claims_missing[..]) == |callable_contracts|::ERR_CLAIM_NO_FORMAL);
 }
 
 public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     satisfies CallableContractsTests::run
     crashes? Trap
 {
-    let empty_contracts: [|cc|::CatalogContractSpec; 0] = [];
-    let empty_mach: [|cc|::MachineEnvelopeSpec; 0] = [];
+    let empty_contracts: [|callable_contracts|::CatalogContractSpec; 0] = [];
+    let empty_mach: [|callable_contracts|::MachineEnvelopeSpec; 0] = [];
     let empty_sync: [u64; 0] = [];
-    let empty_inv: [|cc|::InvocationEntry; 0] = [];
+    let empty_inv: [|callable_contracts|::InvocationEntry; 0] = [];
 
     // 1. 72 unsorted boundary specs (> 64 -> in-place stable mergesort) covering 24 IDs x 3 waves.
     // Waves 0 and 1 have wrong hashes (111, 222); wave 2 (last-wins) has exact matching hash 1000 + id.
-    mutable bounds72: [|cc|::BoundaryDeclSpec; 72];
-    mutable b_envs24: [|cc|::BoundaryEnvelopeSpec; 24];
-    mutable scratch72: [|cc|::BoundaryDeclSpec; 72];
+    mutable bounds72: [|callable_contracts|::BoundaryDeclSpec; 72];
+    mutable b_envs24: [|callable_contracts|::BoundaryEnvelopeSpec; 24];
+    mutable scratch72: [|callable_contracts|::BoundaryDeclSpec; 72];
     fill_bounds_72(@mutable bounds72[..], 0u64);
     fill_b_envs(@mutable b_envs24[..], 24u64, 0u64);
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @empty_contracts[..],
         @empty_mach[..],
         @bounds72[..],
@@ -267,12 +286,12 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         @empty_sync[..],
         @empty_inv[..],
         @mutable scratch72[..]
-    ) == |cc|::ERR_OK);
+    ) == |callable_contracts|::ERR_OK);
 
     // Fail-closed twin: corrupting one wave-2 (last-wins) hash must be caught.
     let saved_hash: u64 = bounds72[60u64].published_service_ceiling_hash;
     bounds72[60u64].published_service_ceiling_hash = 999999u64;
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @empty_contracts[..],
         @empty_mach[..],
         @bounds72[..],
@@ -280,16 +299,16 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         @empty_sync[..],
         @empty_inv[..],
         @mutable scratch72[..]
-    ) != |cc|::ERR_OK);
+    ) != |callable_contracts|::ERR_OK);
     bounds72[60u64].published_service_ceiling_hash = saved_hash;
 
     // 2. 36 unsorted boundary specs (<= 64 -> 64-entry local scratch stable mergesort) covering 12 IDs x 3 waves.
-    mutable bounds36: [|cc|::BoundaryDeclSpec; 36];
-    mutable b_envs12: [|cc|::BoundaryEnvelopeSpec; 12];
-    mutable scratch36: [|cc|::BoundaryDeclSpec; 36];
+    mutable bounds36: [|callable_contracts|::BoundaryDeclSpec; 36];
+    mutable b_envs12: [|callable_contracts|::BoundaryEnvelopeSpec; 12];
+    mutable scratch36: [|callable_contracts|::BoundaryDeclSpec; 36];
     fill_bounds_36(@mutable bounds36[..], 0u64);
     fill_b_envs(@mutable b_envs12[..], 12u64, 0u64);
-    require_true(|cc|::validate_callable_catalog_and_envelopes(
+    require_true(|callable_contracts|::validate_callable_catalog_and_envelopes(
         @empty_contracts[..],
         @empty_mach[..],
         @bounds36[..],
@@ -297,7 +316,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         @empty_sync[..],
         @empty_inv[..],
         @mutable scratch36[..]
-    ) == |cc|::ERR_OK);
+    ) == |callable_contracts|::ERR_OK);
 
     // 3. 48 unsorted body contract IDs via sort_u64s heapsort in validate_body_decl_contract_disjointness.
     mutable body48: [u64; 48];
@@ -305,14 +324,14 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     mutable decl24: [u64; 24];
     mutable scratch48: [u64; 48];
     fill_disjoint_48(@mutable body48[..], @mutable sel48[..], @mutable decl24[..], 0u64);
-    require_true(|cc|::validate_body_decl_contract_disjointness(@body48[..], @sel48[..], @decl24[..], @mutable scratch48[..]) == |cc|::ERR_OK);
+    require_true(|callable_contracts|::validate_body_decl_contract_disjointness(@body48[..], @sel48[..], @decl24[..], @mutable scratch48[..]) == |callable_contracts|::ERR_OK);
 
     // Fail-closed alias twin: colliding one decl ID with a heapsorted body ID.
     decl24[19u64] = body48[31u64];
-    require_true(|cc|::validate_body_decl_contract_disjointness(@body48[..], @sel48[..], @decl24[..], @mutable scratch48[..]) == |cc|::ERR_BODY_CONTRACT_ALIAS);
+    require_true(|callable_contracts|::validate_body_decl_contract_disjointness(@body48[..], @sel48[..], @decl24[..], @mutable scratch48[..]) == |callable_contracts|::ERR_BODY_CONTRACT_ALIAS);
 
     machine fill_bounds_72(
-        destination: @mutable [|cc|::BoundaryDeclSpec],
+        destination: @mutable [|callable_contracts|::BoundaryDeclSpec],
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
@@ -329,7 +348,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                     true -> 1000u64 + id,
                     false -> 111u64 + wave
                 };
-                destination[index] = |cc|::BoundaryDeclSpec {
+                destination[index] = |callable_contracts|::BoundaryDeclSpec {
                     id: id,
                     has_declaration: true,
                     published_service_ceiling_hash: hash_val,
@@ -345,7 +364,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     }
 
     machine fill_bounds_36(
-        destination: @mutable [|cc|::BoundaryDeclSpec],
+        destination: @mutable [|callable_contracts|::BoundaryDeclSpec],
         index: u64
     )
         requires destination.length == 36u64 && index <= 36u64
@@ -362,7 +381,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                     true -> 1000u64 + id,
                     false -> 222u64 + wave
                 };
-                destination[index] = |cc|::BoundaryDeclSpec {
+                destination[index] = |callable_contracts|::BoundaryDeclSpec {
                     id: id,
                     has_declaration: true,
                     published_service_ceiling_hash: hash_val,
@@ -378,7 +397,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     }
 
     machine fill_b_envs(
-        destination: @mutable [|cc|::BoundaryEnvelopeSpec],
+        destination: @mutable [|callable_contracts|::BoundaryEnvelopeSpec],
         count: u64,
         index: u64
     )
@@ -389,7 +408,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
             false -> {},
             true -> {
                 let id: u64 = index + 1u64;
-                destination[index] = |cc|::BoundaryEnvelopeSpec {
+                destination[index] = |callable_contracts|::BoundaryEnvelopeSpec {
                     present: true,
                     boundary_id: id,
                     service_reach_hash: 1000u64 + id,

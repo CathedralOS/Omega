@@ -90,8 +90,8 @@ pub fn build_and_run_command(command: &mut Command) -> BuiltProgram {
     let saved = command
         .get_args()
         .last()
-        .and_then(|arg| Path::new(arg).extension())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"));
+        .and_then(|argument| Path::new(argument).extension())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"));
     let report_path = scratch.path().join("build-report.txt");
     if !saved {
         command.arg("--report-file").arg(&report_path);

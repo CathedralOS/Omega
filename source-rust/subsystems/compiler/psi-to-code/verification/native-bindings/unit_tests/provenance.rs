@@ -1795,13 +1795,13 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             storage: None,
         });
     }
-    let granted_decl = backed_module
+    let granted_declaration = backed_module
         .types
         .structural_domains
         .iter_mut()
         .find(|domain| domain.id == granted_domain_id)
         .unwrap();
-    granted_decl.carrier = region_type_id;
+    granted_declaration.carrier = region_type_id;
     let region_projection = terminal_psi::StructuralPathQualification {
         path: [terminal_psi::StructuralPathSegment::Field(
             region_field_name,

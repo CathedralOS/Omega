@@ -769,7 +769,7 @@ fn establish_in_fragments(
         } else {
             shape.byte_size - 8
         };
-        let frag_reg = if entries.is_empty() {
+        let frag_register = if entries.is_empty() {
             super::super::fragmented_scalar::constant(builder, row, result.place, 0)?
         } else if let [(0, 8, reg, scalar)] = entries.as_slice() {
             if builder.registers[reg.0 as usize].class != builder.class {
@@ -847,7 +847,7 @@ fn establish_in_fragments(
                 place: result.place,
                 byte_offset: frag_offset,
                 byte_size: frag_size,
-                register: frag_reg,
+                register: frag_register,
             });
     }
     Ok(true)

@@ -5,8 +5,8 @@
 // - `bindings.omg`, `schemas.omg`, `scoped_selection.omg`: direct binding, schema, and scoped-selection checks
 
 use bindings.omg as bnd;
-use schemas.omg as sch;
-use scoped_selection.omg as sc;
+use schemas.omg;
+use scoped_selection.omg;
 
 public machine db_direct_binding_source_from_execution(
     execution_kind: u8
@@ -15,13 +15,13 @@ public machine db_direct_binding_source_from_execution(
 }
 
 public machine db_empty_projected_schema(
-) -> |sch|::ProjectedServiceSchema {
-    |sch|::empty_projected_schema()
+) -> |schemas|::ProjectedServiceSchema {
+    |schemas|::empty_projected_schema()
 }
 
 public machine db_check_nominees(
     nominees: @[u64],
     leaf_matches: @[bool8]
 ) -> u8 {
-    |sc|::check_nominees(nominees, leaf_matches)
+    |scoped_selection|::check_nominees(nominees, leaf_matches)
 }

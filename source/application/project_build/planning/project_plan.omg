@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {system}/virtual_memory/pages.omg as vm_pages;
 // Pure build-planning, child-evaluation, and snapshot-checking helpers shared
@@ -44,7 +44,7 @@ use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as executio
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use project_build/inputs/source_position.omg as diagnostics;
@@ -56,7 +56,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declar
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {backend_target}/target_profile.omg as targets;
-use {omega_source}/source_encoding.omg as src;
+use {omega_source}/source_encoding.omg;
 use project_build/inputs/slab_views.omg;
 
 public data SourceCheck [copy] {
@@ -164,7 +164,7 @@ public machine resolve_retained_product(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
 ) -> ProductPass
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ProductPass = match captured {
         |batch|::BatchResult::Complete { .. } -> {
@@ -249,7 +249,7 @@ public machine resolve_unbound_product_no_children(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> ProductPass
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ProductPass = match captured {
         |batch|::BatchResult::Complete { .. } -> {
@@ -292,7 +292,7 @@ public machine resolve_unbound_product(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
 ) -> ProductPass
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ProductPass = match captured {
         |batch|::BatchResult::Complete { .. } -> {
@@ -346,17 +346,17 @@ machine prepare_providers(
     root_collected: bool8,
     retained_children: @|child_selections|::Retained,
     inputs: |build_sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
 ) -> ProviderStep
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ProviderStep = match {
         !(result in |resolver|::ModuleResult::Complete) -> ProviderStep::Stop { pass: finished(result) },
-        retained_children.providers.length != 0 && !|child_selections|::collect_missing_providers(retained_children, inputs, packages_bufs, additional_bindings, product_pool, resolved, extras) ->
+        retained_children.providers.length != 0 && !|child_selections|::collect_missing_providers(retained_children, inputs, package_buffers, additional_bindings, product_pool, resolved, extras) ->
             ProviderStep::Stop {
                 pass: ProductPass::Finished { result: ProductResolution::MissingProviders }
             },
@@ -364,7 +364,7 @@ machine prepare_providers(
                 pass: ProductPass::Finished { result: ProductResolution::MissingProviders }
             },
         extras.rows.length > previous -> ProviderStep::Stop { pass: ProductPass::RetainMore },
-        retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, inputs, packages_bufs, additional_bindings, product_pool, resolved) ->
+        retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, inputs, package_buffers, additional_bindings, product_pool, resolved) ->
             ProviderStep::Stop { pass: provider_failure(resolved) },
         _ -> ProviderStep::Ready
     };
@@ -606,7 +606,7 @@ public machine advance(
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> Handoff
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -736,7 +736,7 @@ public machine evaluate_child(
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -820,10 +820,10 @@ machine evaluate_retained(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -851,7 +851,7 @@ machine evaluate_retained(
                 publication,
                 artifact,
                 runtime,
-                vm,
+                interpreter,
                 session_buffers
             ),
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
@@ -882,10 +882,10 @@ machine evaluate_captured(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -924,7 +924,7 @@ machine evaluate_captured(
                         publication,
                         artifact,
                         runtime,
-                        vm,
+                        interpreter,
                         session_buffers
                     )
             }
@@ -956,10 +956,10 @@ machine evaluate_stage(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1025,7 +1025,7 @@ machine evaluate_stage(
                                             arguments,
                                             runtime,
                                             dec_scratch,
-                                            vm,
+                                            interpreter,
                                             session_buffers
                                         )
                                     }
@@ -1056,7 +1056,7 @@ public machine analyze_stage(
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> Analysis
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
         @frontend_workspace.parsed.roots,
@@ -1114,7 +1114,7 @@ machine prepare_selected(
     companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> BuildCompilation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1282,7 +1282,7 @@ machine check_selected(
     companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> BuildCompilation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1405,7 +1405,7 @@ public machine plan_children(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> ChildStep
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1509,7 +1509,7 @@ public machine bind_catalog(
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8]
 ) -> Libraries
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = inputs.requests.package_count;
@@ -1594,10 +1594,10 @@ machine check_aliases(
                     },
                 |supplied|::Selection::Invalid -> Libraries::Invalid,
                 |supplied|::Selection::Direct { dependency,.. } -> {
-                    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+                    let plan_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
                     match {
-                        dependency >= plan_deps.length -> Libraries::Invalid,
-                        !captured && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
+                        dependency >= plan_dependencies.length -> Libraries::Invalid,
+                        !captured && plan_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
                             match |bundles|::is_description_only(parsed, additional, @mutable scratch.parsed, requests, index) {
                                 true -> check_aliases(plan, plan_buffers, parsed, additional, scratch, requests, captured, all_deferred, index + 1),
                                 false -> Libraries::NeedsLocal
@@ -1653,7 +1653,7 @@ public machine product_reach(
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> |reach|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |reach|::check(
         packages,
@@ -1673,7 +1673,7 @@ public machine snapshot_reach(
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     product_reach(graph, packages_bufs, |packages|::readable(graph, packages_bufs), product, checked, scratch) in |reach|::Result::Admitted
 }
@@ -1697,7 +1697,7 @@ public machine bind_services(
 
 machine bind_services_loop(
     pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     index: u64,
@@ -1706,27 +1706,27 @@ machine bind_services_loop(
     requires index <= count
     terminates by count - index
 {
-    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@packages_bufs.ceilings);
+    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@package_buffers.ceilings);
     let outcome: u64 = match {
         index == count -> count,
         index >= services_view.length -> index,
         _ -> {
             let current_identity: |ceilings|::Identity = services_view[index].identity;
             match current_identity {
-                |ceilings|::Identity::Reflected -> bind_services_loop(pages, packages_bufs, additional_bindings, resolved, index + 1, count),
+                |ceilings|::Identity::Reflected -> bind_services_loop(pages, package_buffers, additional_bindings, resolved, index + 1, count),
                 |ceilings|::Identity::Selected { page, member } -> {
                     let slot: u64 = page -| 1;
                     match {
                         page == 0 || page >= pages.retained || slot >= additional_bindings.length || additional_bindings[slot].headers_only -> index,
                         _ -> {
                             let scope: u32 = additional_bindings[slot].module_scope;
-                            let symbol: u32 = |service_declarations|::resolve(resolved, scope, |ceilings|::names_slice(@packages_bufs.ceilings), member);
-                            let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable packages_bufs.ceilings);
+                            let symbol: u32 = |service_declarations|::resolve(resolved, scope, |ceilings|::names_slice(@package_buffers.ceilings), member);
+                            let mutable_services: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable package_buffers.ceilings);
                             match {
-                                symbol == 0 || index >= services_mut.length -> index,
+                                symbol == 0 || index >= mutable_services.length -> index,
                                 _ -> {
-                                    services_mut[index].identity = |ceilings|::Identity::Resolved { symbol: symbol };
-                                    bind_services_loop(pages, packages_bufs, additional_bindings, resolved, index + 1, count)
+                                    mutable_services[index].identity = |ceilings|::Identity::Resolved { symbol: symbol };
+                                    bind_services_loop(pages, package_buffers, additional_bindings, resolved, index + 1, count)
                                 }
                             }
                         }
@@ -1765,7 +1765,7 @@ public machine parse_member(
             match {
                 checked.verdict.admitted && checked.lowered.boundary_provider_selection_count == 0 && checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.providers.length == 0 && retained_children.natives.length == 0 ->
                     MemberParse::Reused,
-                !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
+                !(|source_encoding|::validate_source_encoding(source) in |source_encoding|::SourceEncoding::Valid) ->
                     MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
                 !(|syntax|::parse_scalar_page(source, 0, 1, @mutable checked.parsed) in |syntax|::ParseResult::Complete) ->
                     MemberParse::Failed { reason: |bound|::Preparation::ParseFailed },
@@ -1791,7 +1791,7 @@ public machine check_snapshot(
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
-    product_pool: @mutable |db|::DynamicBuffer<u8>,
+    product_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     pages: @mutable |build_sources|::Workspace,
     packages_bufs: @mutable |packages|::ClosureBuffers,
     children: @|child_selections|::Retained,
@@ -1802,7 +1802,7 @@ public machine check_snapshot(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1862,17 +1862,17 @@ machine prepare_snapshot(
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
-    product_pool: @mutable |db|::DynamicBuffer<u8>,
+    product_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
+    policy_buffers: @|returned_providers|::ExecutedBuffers,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1894,7 +1894,7 @@ machine prepare_snapshot(
                         |build_sources|::ExtraMembersOutcome::Failed -> |bound|::Preparation::InvalidSources,
                         |build_sources|::ExtraMembersOutcome::Ok { extras as owned_extras } -> {
                             mutable extras: |build_sources|::ExtraMembers = move owned_extras;
-                            let max_passes: u64 = children.providers.length +| product.planning.providers.requests.count +| 1u64;
+                            let maximum_passes: u64 = children.providers.length +| product.planning.providers.requests.count +| 1u64;
                             let resolved_ok: bool8 = resolve_snapshot(
                                 inputs,
                                 inputs_pool,
@@ -1907,23 +1907,23 @@ machine prepare_snapshot(
                                 used,
                                 product,
                                 policy_names,
-                                policy_bufs,
+                                policy_buffers,
                                 bound_pool,
                                 checked,
                                 pages,
-                                packages_bufs,
+                                package_buffers,
                                 additional,
                                 additional_bindings,
                                 scratch,
                                 product_pool,
                                 children,
                                 @mutable extras,
-                                max_passes
+                                maximum_passes
                             );
                             |build_sources|::extra_members_release(move extras);
                             match {
                                 !resolved_ok -> |bound|::Preparation::InvalidSources,
-                                !(lower_resolved(pages, additional, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), typed_pages, prepared_pages, scratch, |db|::as_slice::<u8>(product_pool), checked) in ProductStep::Ready) ->
+                                !(lower_resolved(pages, additional, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), typed_pages, prepared_pages, scratch, |dynamic_buffer|::as_slice::<u8>(product_pool), checked) in ProductStep::Ready) ->
                                     |bound|::Preparation::InvalidSources,
                                 _ -> {
                                     let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @$typed_pages, @$prepared_pages, checked);
@@ -1935,15 +1935,15 @@ machine prepare_snapshot(
                                         children,
                                         pages,
                                         @scratch.sources,
-                                        packages_bufs,
+                                        package_buffers,
                                         |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
-                                        |db|::as_slice::<u8>(product_pool),
+                                        |dynamic_buffer|::as_slice::<u8>(product_pool),
                                         path,
                                         body,
                                         used,
                                         product,
                                         policy_names,
-                                        policy_bufs,
+                                        policy_buffers,
                                         bound_pool,
                                         checked
                                     )
@@ -1969,20 +1969,20 @@ machine resolve_snapshot(
     used: u64,
     product: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
+    policy_buffers: @|returned_providers|::ExecutedBuffers,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace,
     pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
-    product_pool: @mutable |db|::DynamicBuffer<u8>,
+    product_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     children: @|child_selections|::Retained,
     extras: @mutable |build_sources|::ExtraMembers,
     remaining: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1998,7 +1998,7 @@ machine resolve_snapshot(
         bound_pool,
         checked,
         pages,
-        packages_bufs,
+        package_buffers,
         additional,
         scratch,
         product_pool,
@@ -2013,13 +2013,13 @@ machine resolve_snapshot(
             roots,
             @product.planning,
             policy_names,
-            policy_bufs,
+            policy_buffers,
             pages,
-            packages_bufs,
+            package_buffers,
             additional,
             additional_bindings,
             scratch,
-            |db|::as_slice::<u8>(product_pool),
+            |dynamic_buffer|::as_slice::<u8>(product_pool),
             @mutable checked.resolved,
             extras
         ) {
@@ -2045,11 +2045,11 @@ machine resolve_snapshot(
                         used,
                         product,
                         policy_names,
-                        policy_bufs,
+                        policy_buffers,
                         bound_pool,
                         checked,
                         pages,
-                        packages_bufs,
+                        package_buffers,
                         additional,
                         additional_bindings,
                         scratch,
@@ -2078,13 +2078,13 @@ machine retain_bound_snapshot(
     bound_pool: @[u8],
     checked: @|frontend|::Stage06Workspace,
     pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     additional: @mutable |packed|::Block,
     scratch: @mutable |slab_views|::Scratch,
-    product_pool: @mutable |db|::DynamicBuffer<u8>,
+    product_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     extras: @|build_sources|::ExtraMembers
 ) -> |batch|::BatchResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -2092,7 +2092,7 @@ machine retain_bound_snapshot(
         used > bound_pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
         path.start > body.start || product.file_count > product.files.files.length -> |batch|::BatchResult::InvalidSource,
         _ -> {
-            let registered: bool8 = |packages|::readable(@pages.packages, packages_bufs);
+            let registered: bool8 = |packages|::readable(@pages.packages, package_buffers);
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let name: @[u8] = @bound_pool[path.start..body.start];
             let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
@@ -2100,7 +2100,7 @@ machine retain_bound_snapshot(
                 author: match registered {
                     true -> |custody|::SourceFile {
                             has_package_identity: true,
-                            package_identity: |packages|::identity(@pages.packages, packages_bufs, 0),
+                            package_identity: |packages|::identity(@pages.packages, package_buffers, 0),
                             ..
                         },
                     false -> inputs.files[0]
@@ -2119,7 +2119,7 @@ machine retain_bound_snapshot(
                 inventory,
                 extras,
                 pages,
-                packages_bufs,
+                package_buffers,
                 additional,
                 scratch,
                 product_pool
@@ -2137,7 +2137,7 @@ machine check_bound_member(
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     rows: @|slab_views|::SourceRows,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
     path: |custody|::TextSpan,
@@ -2145,11 +2145,11 @@ machine check_bound_member(
     used: u64,
     product: @mutable |bound|::Workspace,
     policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
+    policy_buffers: @|returned_providers|::ExecutedBuffers,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |bound|::Preparation = match used > bound_pool.length || body.start >= used || body.len > used - body.start || path.len == 0
             || path.start > body.start || path.len != body.start - path.start {
@@ -2158,7 +2158,7 @@ machine check_bound_member(
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let count: u64 = pages.packages.ceilings.count;
             let index: u64 = match loaded in SourceCheck::Pending {
-                true -> bind_services(pages, packages_bufs, additional_bindings, @checked.resolved, 0, count),
+                true -> bind_services(pages, package_buffers, additional_bindings, @checked.resolved, 0, count),
                 false -> count
             };
             match index < count {
@@ -2171,12 +2171,12 @@ machine check_bound_member(
                         roots,
                         retained_children,
                         |build_sources|::product_view(pages, rows),
-                        packages_bufs,
+                        package_buffers,
                         additional_bindings,
                         product_pool,
                         @product.planning,
                         policy_names,
-                        policy_bufs,
+                        policy_buffers,
                         checked
                     );
                     bound_member_preparation(check_product_verdict(loaded, source, checked))
@@ -2202,7 +2202,7 @@ public machine bind_bound_member(
     policy_bufs: @|returned_providers|::ExecutedBuffers,
     checked: @mutable |frontend|::Stage06Workspace
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match loaded in SourceCheck::Pending && (!|providers|::bind(
             inputs,

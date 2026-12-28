@@ -1,24 +1,24 @@
 // Stage 04 static_arguments.rs. Convert checked operands to specialization
 // keys and infer omitted arguments from the call's formal and actual types.
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as type_nodes;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 // The caller knows the full arity before extraction. Allocate each column
 // once and keep the common small application entirely on the stack.
 public const INLINE_ARGUMENTS: u64 = 16u64;
 
 public data WideArguments [linear] {
-    symbols: |dyn|::DynamicBuffer<u32>;
-    structures: |dyn|::DynamicBuffer<u32>;
-    constants: |dyn|::DynamicBuffer<bool8>;
-    values: |dyn|::DynamicBuffer<u64>;
+    symbols: |dynamic_buffer|::DynamicBuffer<u32>;
+    structures: |dynamic_buffer|::DynamicBuffer<u32>;
+    constants: |dynamic_buffer|::DynamicBuffer<bool8>;
+    values: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 public data WideAllocation {
@@ -29,32 +29,32 @@ public data WideAllocation {
 public machine allocate_arguments(
     count: u64
 ) -> WideAllocation {
-    let outcome: WideAllocation = match |dyn|::allocate_zeroed::<u32>(count) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: WideAllocation = match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             WideAllocation::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
-            match |dyn|::allocate_zeroed::<u32>(count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move symbols);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move symbols);
                     WideAllocation::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as structures } ->
-                    match |dyn|::allocate_zeroed::<bool8>(count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move symbols);
-                            |dyn|::release::<u32>(move structures);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as structures } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move symbols);
+                            |dynamic_buffer|::release::<u32>(move structures);
                             WideAllocation::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as constants } ->
-                            match |dyn|::allocate_zeroed::<u64>(count) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u32>(move symbols);
-                                    |dyn|::release::<u32>(move structures);
-                                    |dyn|::release::<bool8>(move constants);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as constants } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move symbols);
+                                    |dynamic_buffer|::release::<u32>(move structures);
+                                    |dynamic_buffer|::release::<bool8>(move constants);
                                     WideAllocation::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as values } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as values } ->
                                     WideAllocation::Ready {
                                         columns: WideArguments {
                                             symbols: move symbols,
@@ -74,10 +74,10 @@ public machine release_arguments(
     columns: WideArguments
 ) {
     let { symbols, structures, constants, values } = move columns;
-    |dyn|::release::<u32>(move symbols);
-    |dyn|::release::<u32>(move structures);
-    |dyn|::release::<bool8>(move constants);
-    |dyn|::release::<u64>(move values);
+    |dynamic_buffer|::release::<u32>(move symbols);
+    |dynamic_buffer|::release::<u32>(move structures);
+    |dynamic_buffer|::release::<bool8>(move constants);
+    |dynamic_buffer|::release::<u64>(move values);
 }
 
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -88,21 +88,23 @@ const MAX_U32_U64: u64 = 4294967295u64;
 // Compound aliases (arrays, slices, generic instances) return SYMBOL_NONE
 // so `static_structure` carries their closed type identity instead.
 public machine canonical_type_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let id: u64 = symbol as u64;
-    let outcome: u32 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TYPE_ALIAS {
+    let symbol_id: u64 = symbol as u64;
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64)
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
         false -> symbol,
         true -> {
-            match id <= typed.sym_types.length && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
-                false -> |rside|::SYMBOL_NONE,
+            match symbol_id <= typed.sym_types.length && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count == 0 {
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 true -> {
-                    let target: u32 = |tside|::sym_types_get(typed, id - 1);
+                    let target: u32 = |typed_syntax_side_table|::sym_types_get(typed, symbol_id - 1);
                     match {
-                        target == |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
-                        |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_DATA -> |tside|::type_data_a(@typed.pool, target),
+                        target == |typed_syntax_side_table|::TYPE_NONE -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        |typed_syntax_side_table|::type_kind(@typed.pool, target) == |typed_syntax_side_table|::TY_KIND_DATA ->
+                            |typed_syntax_side_table|::type_data_a(@typed.pool, target),
                         _ -> inferred_builtin_symbol(resolved, typed, target)
                     }
                 }
@@ -115,18 +117,19 @@ public machine canonical_type_symbol(
 // A bare name can also denote a binder or a value. Only closed types
 // can be keyed by the selected declaration alone.
 public machine concrete_type_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let id: u64 = symbol as u64;
-    let outcome: u32 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
-        false -> |rside|::SYMBOL_NONE,
+    let symbol_id: u64 = symbol as u64;
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
-            let kind: u8 = |rside|::symbol_kind_get(resolved, id - 1);
-            match (kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_CONSTANT
-                    || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
+            match (kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_MACHINE
+                    || kind == |resolved_syntax_side_table|::KIND_CONSTANT || kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE)
+                    && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count == 0 {
                 true -> symbol,
-                false -> |rside|::SYMBOL_NONE
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }
         }
     };
@@ -136,29 +139,32 @@ public machine concrete_type_symbol(
 // Walks outward through nested states to find the nearest enclosing owner
 // declaring generic parameters, returning SYMBOL_NONE when none exists.
 public machine enclosing_generic_owner(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
     walk_owner(resolved, symbol, 16u64)
 
     machine walk_owner(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         current_symbol: u32,
         remaining_steps: u64
     ) -> u32
         terminates by remaining_steps
     {
         let symbol_id: u64 = current_symbol as u64;
-        let outcome: u32 = match remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
-            true -> |rside|::SYMBOL_NONE,
+        let outcome: u32 = match remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
             false -> {
-                let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, symbol_id - 1u64).count > 0u32;
+                let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(
+                    resolved,
+                    symbol_id - 1u64
+                ).count > 0u32;
                 match has_own_generics {
                     true -> current_symbol,
                     false ->
-                        match |rside|::symbol_kind_get(resolved, symbol_id - 1u64) == |rside|::KIND_STATE {
-                            true -> walk_owner(resolved, |rside|::symbol_parent_get(resolved, symbol_id - 1u64), remaining_steps - 1u64),
-                            false -> |rside|::SYMBOL_NONE
+                        match |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
+                            true -> walk_owner(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64), remaining_steps - 1u64),
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
                         }
                 }
             }
@@ -168,17 +174,17 @@ public machine enclosing_generic_owner(
 }
 
 public machine caller_binder(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     caller: u32,
     symbol: u32
 ) -> bool8 {
-    let id: u64 = symbol as u64;
-    let outcome: bool8 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+    let symbol_id: u64 = symbol as u64;
+    let outcome: bool8 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
         true -> {
             let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
-            let binder_parent: u32 = |rside|::symbol_parent_get(resolved, id - 1);
-            |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_GENERIC_PARAM && (binder_parent == caller || (generic_owner != |rside|::SYMBOL_NONE
-                && binder_parent == generic_owner))
+            let binder_parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1);
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && (binder_parent == caller
+                || (generic_owner != |resolved_syntax_side_table|::SYMBOL_NONE && binder_parent == generic_owner))
         },
         false -> false
     };
@@ -188,38 +194,38 @@ public machine caller_binder(
 // A compound operand can still contain caller parameters even when
 // none of the top-level operands is a binder (for example Box<T>).
 public machine static_structure(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     supplied: u32
 ) -> u32 {
-    let kind: u8 = |tside|::type_kind(@typed.pool, supplied);
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, supplied);
     let outcome: u32 = match {
-        enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE) ->
+        enclosing_generic_owner(resolved, caller) != |resolved_syntax_side_table|::SYMBOL_NONE && (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE) ->
             supplied,
-        _ -> |tside|::structured_argument(resolved, @typed.pool, supplied)
+        _ -> |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, supplied)
     };
     outcome
 }
 
 // Preparation keys use declaration symbols, not indices in the type pool.
 public machine extract_inferred_arguments(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     instance: u32,
     result_symbols: @mutable [u32],
     structures: @mutable [u32],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> u64
     ensures result <= result_symbols.length && result <= structures.length
 {
-    let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
+    let count: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, instance) as u64;
     let outcome: u64 = match count <= result_symbols.length && count <= structures.length && fill(
             resolved,
             typed,
             caller,
-            |tside|::type_data_b(@typed.pool, instance),
+            |typed_syntax_side_table|::type_data_b(@typed.pool, instance),
             0,
             count,
             result_symbols,
@@ -227,15 +233,15 @@ public machine extract_inferred_arguments(
         ) {
         true -> count,
         false -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             0
         }
     };
     outcome
 
     machine fill(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         caller: u32,
         base: u32,
         offset: u64,
@@ -251,7 +257,7 @@ public machine extract_inferred_arguments(
             offset >= count -> true,
             index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
             _ -> {
-                let argument: InferredStaticArg = inferred_arg_from_type(resolved, typed, caller, |tside|::pool_args_get(@typed.pool, index));
+                let argument: InferredStaticArg = inferred_arg_from_type(resolved, typed, caller, |typed_syntax_side_table|::pool_args_get(@typed.pool, index));
                 match argument.found {
                     false -> false,
                     true -> {
@@ -275,19 +281,19 @@ data InferredStaticArg [copy] {
 }
 
 machine find_generic_param_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32,
     target_offset: u64
 ) -> u32 {
-    let parents: @[u32] = |rside|::symbol_parent_slice(resolved);
-    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
-    let next_siblings: @[u32] = |rside|::parent_child_next_slice(resolved);
-    let sym_count: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+    let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
+    let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
+    let next_siblings: @[u32] = |resolved_syntax_side_table|::parent_child_next_slice(resolved);
+    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
         true -> resolved.symbol_count as u64,
-        false -> |rside|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
     };
-    let cap_p: u64 = match sym_count <= parents.length {
-        true -> sym_count,
+    let cap_p: u64 = match symbol_count <= parents.length {
+        true -> symbol_count,
         false -> parents.length
     };
     let scan_limit: u64 = match cap_p <= kinds.length {
@@ -295,18 +301,19 @@ machine find_generic_param_symbol(
         false -> kinds.length
     };
     let outcome: u32 = match {
-        owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
-        |rside|::child_list_ready(resolved) ->
+        owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+            |resolved_syntax_side_table|::SYMBOL_NONE,
+        |resolved_syntax_side_table|::child_list_ready(resolved) ->
             walk_children(
                 parents,
                 kinds,
                 next_siblings,
                 owner,
-                |rside|::first_child_symbol(resolved, owner),
+                |resolved_syntax_side_table|::first_child_symbol(resolved, owner),
                 0u64,
                 target_offset,
                 scan_limit,
-                |rside|::MAX_SYMBOLS
+                |resolved_syntax_side_table|::MAX_SYMBOLS
             ),
         _ -> walk_all(parents, kinds, owner, 0u64, 0u64, target_offset, scan_limit)
     };
@@ -326,15 +333,15 @@ machine find_generic_param_symbol(
         requires limit <= parents.length && limit <= kinds.length
         terminates by remaining
     {
-        let outcome: u32 = match child == |rside|::SYMBOL_NONE || remaining == 0u64 {
-            true -> |rside|::SYMBOL_NONE,
+        let outcome: u32 = match child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
             false -> {
                 let slot: u64 = (child - 1u32) as u64;
                 let next: u32 = match slot < next_siblings.length {
                     true -> next_siblings[slot],
-                    false -> |rside|::SYMBOL_NONE
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
                 };
-                match slot < limit && parents[slot] == owner && kinds[slot] == |rside|::KIND_GENERIC_PARAM {
+                match slot < limit && parents[slot] == owner && kinds[slot] == |resolved_syntax_side_table|::KIND_GENERIC_PARAM {
                     true ->
                         match seen == target_offset {
                             true -> child,
@@ -356,12 +363,12 @@ machine find_generic_param_symbol(
         target_offset: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= parents.length && limit <= kinds.length
+        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= parents.length && limit <= kinds.length
         terminates by limit - index
     {
         let outcome: u32 = match {
-            index >= limit -> |rside|::SYMBOL_NONE,
-            parents[index] == owner && kinds[index] == |rside|::KIND_GENERIC_PARAM ->
+            index >= limit -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            parents[index] == owner && kinds[index] == |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
                 match seen == target_offset {
                     true -> (index + 1u64) as u32,
                     false -> walk_all(parents, kinds, owner, index + 1u64, seen +| 1u64, target_offset, limit)
@@ -373,40 +380,40 @@ machine find_generic_param_symbol(
 }
 
 machine inferred_builtin_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> u32 {
-    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
-    let sym_types: @[u32] = |tside|::sym_types_slice(typed);
-    let next_siblings: @[u32] = |rside|::parent_child_next_slice(resolved);
-    let sym_count: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+    let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
+    let symbol_types: @[u32] = |typed_syntax_side_table|::sym_types_slice(typed);
+    let next_siblings: @[u32] = |resolved_syntax_side_table|::parent_child_next_slice(resolved);
+    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
         true -> resolved.symbol_count as u64,
-        false -> |rside|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
     };
-    let cap_k: u64 = match sym_count <= kinds.length {
-        true -> sym_count,
+    let cap_k: u64 = match symbol_count <= kinds.length {
+        true -> symbol_count,
         false -> kinds.length
     };
-    let scan_limit: u64 = match cap_k <= sym_types.length {
+    let scan_limit: u64 = match cap_k <= symbol_types.length {
         true -> cap_k,
-        false -> sym_types.length
+        false -> symbol_types.length
     };
-    let outcome: u32 = match type_id == |tside|::TYPE_NONE {
-        true -> |rside|::SYMBOL_NONE,
+    let outcome: u32 = match type_id == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
         false ->
-            match |rside|::child_list_ready(resolved) {
+            match |resolved_syntax_side_table|::child_list_ready(resolved) {
                 true ->
                     walk_root(
                         kinds,
-                        sym_types,
+                        symbol_types,
                         next_siblings,
                         type_id,
-                        |rside|::first_child_symbol(resolved, |rside|::ROOT_SYMBOL),
+                        |resolved_syntax_side_table|::first_child_symbol(resolved, |resolved_syntax_side_table|::ROOT_SYMBOL),
                         scan_limit,
-                        |rside|::MAX_SYMBOLS
+                        |resolved_syntax_side_table|::MAX_SYMBOLS
                     ),
-                false -> scan_all(kinds, sym_types, type_id, 0u64, scan_limit)
+                false -> scan_all(kinds, symbol_types, type_id, 0u64, scan_limit)
             }
     };
     outcome
@@ -423,15 +430,15 @@ machine inferred_builtin_symbol(
         requires limit <= kinds.length && limit <= sym_types.length
         terminates by remaining
     {
-        let outcome: u32 = match symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
-            true -> |rside|::SYMBOL_NONE,
+        let outcome: u32 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
             false -> {
                 let slot: u64 = (symbol - 1u32) as u64;
                 let next: u32 = match slot < next_siblings.length {
                     true -> next_siblings[slot],
-                    false -> |rside|::SYMBOL_NONE
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
                 };
-                match slot < limit && kinds[slot] == |rside|::KIND_BUILTIN_TYPE && sym_types[slot] == type_id {
+                match slot < limit && kinds[slot] == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && sym_types[slot] == type_id {
                     true -> symbol,
                     false -> walk_root(kinds, sym_types, next_siblings, type_id, next, limit, remaining - 1u64)
                 }
@@ -447,37 +454,38 @@ machine inferred_builtin_symbol(
         index: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= kinds.length && limit <= sym_types.length
+        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= kinds.length && limit <= sym_types.length
         terminates by limit - index
     {
         transition {
-            index >= limit -> |rside|::SYMBOL_NONE,
-            kinds[index] == |rside|::KIND_BUILTIN_TYPE && sym_types[index] == type_id -> (index + 1u64) as u32,
+            index >= limit -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            kinds[index] == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && sym_types[index] == type_id -> (index + 1u64) as u32,
             _ -> scan_all(kinds, sym_types, type_id, index + 1u64, limit)
         }
     }
 }
 
 machine inferred_arg_from_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     caller: u32,
     actual_type: u32
 ) -> InferredStaticArg {
-    let outcome: InferredStaticArg = match actual_type == |tside|::TYPE_NONE {
+    let outcome: InferredStaticArg = match actual_type == |typed_syntax_side_table|::TYPE_NONE {
         true -> InferredStaticArg { .. },
         false -> {
-            let structure: u32 = match |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_CONST_INTEGER {
+            let structure: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER {
                 true -> actual_type,
                 false -> static_structure(resolved, typed, caller, actual_type)
             };
             let symbol: u32 = match {
-                structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
-                |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_DATA || |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_GENERIC_PARAM ->
-                    |tside|::type_data_a(@typed.pool, actual_type),
+                structure != |typed_syntax_side_table|::TYPE_NONE -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                    |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type),
                 _ -> inferred_builtin_symbol(resolved, typed, actual_type)
             };
-            match structure == |tside|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == |rside|::SYMBOL_NONE && !caller_binder(resolved, caller, symbol) {
+            match structure == |typed_syntax_side_table|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == |resolved_syntax_side_table|::SYMBOL_NONE
+                    && !caller_binder(resolved, caller, symbol) {
                 true -> InferredStaticArg { .. },
                 false -> InferredStaticArg {
                         found: true,
@@ -505,9 +513,9 @@ data InferenceCursor [copy] {
 
 machine match_generic_param(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: u32,
     param_symbol: u32,
     formal_type: u32,
@@ -524,9 +532,9 @@ machine match_generic_param(
 
     machine search(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
         param_symbol: u32,
         path: @mutable [InferenceCursor],
@@ -564,34 +572,34 @@ machine match_generic_param(
     }
 
     machine next_argument(
-        typed: @|tside|::TypedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         cursor: InferenceCursor
     ) -> InferenceCursor {
         let formal_type: u32 = cursor.formal_type;
         let actual_type: u32 = cursor.actual_type;
         let offset: u64 = cursor.next_child;
-        let kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
-        let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
+        let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, formal_type);
+        let actual_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, actual_type);
         let outcome: InferenceCursor = match {
-            formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferenceCursor { .. },
-            offset == 0 && kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_SLICE ->
-                slice_elements(@typed.pool, |tside|::type_data_a(@typed.pool, formal_type), actual_type),
-            offset == 0 && kind == |tside|::TY_KIND_SLICE && actual_kind == |tside|::TY_KIND_REFERENCE ->
-                slice_elements(@typed.pool, formal_type, |tside|::type_data_a(@typed.pool, actual_type)),
+            formal_type == |typed_syntax_side_table|::TYPE_NONE || actual_type == |typed_syntax_side_table|::TYPE_NONE -> InferenceCursor { .. },
+            offset == 0 && kind == |typed_syntax_side_table|::TY_KIND_REFERENCE && actual_kind == |typed_syntax_side_table|::TY_KIND_SLICE ->
+                slice_elements(@typed.pool, |typed_syntax_side_table|::type_data_a(@typed.pool, formal_type), actual_type),
+            offset == 0 && kind == |typed_syntax_side_table|::TY_KIND_SLICE && actual_kind == |typed_syntax_side_table|::TY_KIND_REFERENCE ->
+                slice_elements(@typed.pool, formal_type, |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type)),
             kind != actual_kind -> InferenceCursor { .. },
-            offset == 0 && (kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC) ->
+            offset == 0 && (kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC) ->
                 elements(@typed.pool, formal_type, actual_type),
-            kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) -> {
-                let formal_base: u64 = |tside|::type_data_b(@typed.pool, formal_type) as u64;
-                let actual_base: u64 = |tside|::type_data_b(@typed.pool, actual_type) as u64;
+            kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::type_data_a(@typed.pool, formal_type) == |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type) && |typed_syntax_side_table|::type_data_c(@typed.pool, formal_type) == |typed_syntax_side_table|::type_data_c(@typed.pool, actual_type) -> {
+                let formal_base: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, formal_type) as u64;
+                let actual_base: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, actual_type) as u64;
                 match {
-                    offset >= (|tside|::type_data_c(@typed.pool, formal_type) as u64) -> InferenceCursor { .. },
+                    offset >= (|typed_syntax_side_table|::type_data_c(@typed.pool, formal_type) as u64) -> InferenceCursor { .. },
                     formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferenceCursor { .. },
                     actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferenceCursor { .. },
                     _ ->
                         InferenceCursor {
-                            formal_type: |tside|::pool_args_get(@typed.pool, formal_base + offset),
-                            actual_type: |tside|::pool_args_get(@typed.pool, actual_base + offset),
+                            formal_type: |typed_syntax_side_table|::pool_args_get(@typed.pool, formal_base + offset),
+                            actual_type: |typed_syntax_side_table|::pool_args_get(@typed.pool, actual_base + offset),
                             present: true,
                             ..
                         }
@@ -606,11 +614,14 @@ machine match_generic_param(
 // Only a slice view may be represented with the extra reference on
 // one side. Never strip an unmatched reference from an arbitrary type.
 machine slice_elements(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     formal: u32,
     actual: u32
 ) -> InferenceCursor {
-    let outcome: InferenceCursor = match |tside|::type_kind(pool, formal) == |tside|::TY_KIND_SLICE && |tside|::type_kind(pool, actual) == |tside|::TY_KIND_SLICE {
+    let outcome: InferenceCursor = match |typed_syntax_side_table|::type_kind(pool, formal) == |typed_syntax_side_table|::TY_KIND_SLICE && |typed_syntax_side_table|::type_kind(
+            pool,
+            actual
+        ) == |typed_syntax_side_table|::TY_KIND_SLICE {
         true -> elements(pool, formal, actual),
         false -> InferenceCursor { .. }
     };
@@ -618,13 +629,13 @@ machine slice_elements(
 }
 
 machine elements(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     formal: u32,
     actual: u32
 ) -> InferenceCursor {
     InferenceCursor {
-        formal_type: |tside|::type_data_a(pool, formal),
-        actual_type: |tside|::type_data_a(pool, actual),
+        formal_type: |typed_syntax_side_table|::type_data_a(pool, formal),
+        actual_type: |typed_syntax_side_table|::type_data_a(pool, actual),
         present: true,
         ..
     }
@@ -632,27 +643,27 @@ machine elements(
 
 machine match_current_param(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: u32,
     param_symbol: u32,
     formal_type: u32,
     actual_type: u32
 ) -> InferredStaticArg {
-    let formal_kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
-    let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
+    let formal_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, formal_type);
+    let actual_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, actual_type);
     let outcome: InferredStaticArg = match {
-        formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
-        formal_kind == |tside|::TY_KIND_GENERIC_PARAM ->
-            match |tside|::type_data_a(@typed.pool, formal_type) == param_symbol {
+        formal_type == |typed_syntax_side_table|::TYPE_NONE || actual_type == |typed_syntax_side_table|::TYPE_NONE -> InferredStaticArg { .. },
+        formal_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+            match |typed_syntax_side_table|::type_data_a(@typed.pool, formal_type) == param_symbol {
                 true -> inferred_arg_from_type(resolved, typed, caller, actual_type),
                 false -> InferredStaticArg { .. }
             },
-        formal_kind == |tside|::TY_KIND_ARRAY && actual_kind == |tside|::TY_KIND_ARRAY ->
-            match |tside|::array_length(@typed.pool, formal_type) {
-                |tside|::FixedArrayLength::ConstParameter { symbol } if symbol == param_symbol ->
-                    inferred_extent(tables, resolved, prepared, caller, |tside|::array_length(@typed.pool, actual_type)),
+        formal_kind == |typed_syntax_side_table|::TY_KIND_ARRAY && actual_kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
+            match |typed_syntax_side_table|::array_length(@typed.pool, formal_type) {
+                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol } if symbol == param_symbol ->
+                    inferred_extent(tables, resolved, prepared, caller, |typed_syntax_side_table|::array_length(@typed.pool, actual_type)),
                 _ -> InferredStaticArg { .. }
             },
         _ -> InferredStaticArg { .. }
@@ -662,27 +673,30 @@ machine match_current_param(
 
 machine inferred_extent(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: u32,
-    extent: |tside|::FixedArrayLength
+    extent: |typed_syntax_side_table|::FixedArrayLength
 ) -> InferredStaticArg {
     let outcome: InferredStaticArg = match extent {
-        |tside|::FixedArrayLength::Literal { value } -> constant_extent(value),
-        |tside|::FixedArrayLength::ConstParameter { symbol } ->
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> constant_extent(value),
+        |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol } ->
             match caller_binder(resolved, caller, symbol) {
                 true -> InferredStaticArg { found: true, symbol: symbol, .. },
                 false -> InferredStaticArg { .. }
             },
-        |tside|::FixedArrayLength::Expression { module, type_reference } -> {
+        |typed_syntax_side_table|::FixedArrayLength::Expression { module, type_reference } -> {
             let index: u64 = type_reference.arena_index as u64;
             match {
                 module != resolved.active_module || index == 0 || index > tables.type_references.nodes.length -> InferredStaticArg { .. },
                 _ ->
                     match |type_nodes|::tref_nodes_get(@tables.type_references, index - 1) {
                         |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
-                            let folded: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.arena_index);
-                            match folded.kind == |pside|::CONST_UINT {
+                            let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                prepared,
+                                expression.arena_index
+                            );
+                            match folded.kind == |prepared_syntax_side_table|::CONST_UINT {
                                 true -> constant_extent(folded.u64_val),
                                 false -> InferredStaticArg { .. }
                             }
@@ -691,7 +705,7 @@ machine inferred_extent(
                     }
             }
         },
-        |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
+        |typed_syntax_side_table|::FixedArrayLength::Missing -> InferredStaticArg { .. }
     };
     outcome
 }
@@ -707,12 +721,12 @@ machine constant_extent(
 
 public machine infer_trailing_static_arguments(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: u32,
     target_sym: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     start_offset: u64,
     expected_count: u64,
     type_args_out: @mutable [u32],
@@ -724,18 +738,19 @@ public machine infer_trailing_static_arguments(
 {
     let target_slot: u64 = (target_sym as u64) -| 1u64;
     let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
-        true -> |tside|::sym_types_get(typed, target_slot),
-        false -> |tside|::TYPE_NONE
+        true -> |typed_syntax_side_table|::sym_types_get(typed, target_slot),
+        false -> |typed_syntax_side_table|::TYPE_NONE
     };
-    let param_base: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-    let param_count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
-    let arg_count: u64 = arguments.count as u64;
-    let arg_base: u64 = (arguments.start.arena_index as u64) -| 1u64;
+    let parameter_base: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, signature) as u64;
+    let parameter_count: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, signature) as u64;
+    let argument_count: u64 = arguments.count as u64;
+    let argument_base: u64 = (arguments.start.arena_index as u64) -| 1u64;
     let outcome: u64 = match {
-        |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> start_offset,
-        arguments.start.arena_index == 0u32 || arg_count == 0u64 || arg_count != param_count -> start_offset,
-        arg_base > tables.expressions.expression_handles.length || param_count > tables.expressions.expression_handles.length - arg_base -> start_offset,
-        param_base > typed.pool.args.length || param_count > typed.pool.args.length - param_base -> start_offset,
+        |typed_syntax_side_table|::type_kind(@typed.pool, signature) != |typed_syntax_side_table|::TY_KIND_MACHINE -> start_offset,
+        arguments.start.arena_index == 0u32 || argument_count == 0u64 || argument_count != parameter_count -> start_offset,
+        argument_base > tables.expressions.expression_handles.length || parameter_count > tables.expressions.expression_handles.length - argument_base ->
+            start_offset,
+        parameter_base > typed.pool.args.length || parameter_count > typed.pool.args.length - parameter_base -> start_offset,
         expected_count > type_args_out.length || expected_count > structures_out.length || expected_count > has_consts_out.length || expected_count > const_vals_out.length ->
             start_offset,
         _ ->
@@ -746,9 +761,9 @@ public machine infer_trailing_static_arguments(
                 prepared,
                 caller,
                 target_sym,
-                param_base,
-                arg_base,
-                param_count,
+                parameter_base,
+                argument_base,
+                parameter_count,
                 start_offset,
                 expected_count,
                 type_args_out,
@@ -761,9 +776,9 @@ public machine infer_trailing_static_arguments(
 
     machine infer_loop(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
         target_sym: u32,
         param_base: u64,
@@ -786,29 +801,29 @@ public machine infer_trailing_static_arguments(
         let outcome: u64 = match offset >= expected_count {
             true -> expected_count,
             false -> {
-                let param_symbol: u32 = find_generic_param_symbol(resolved, target_sym, offset);
-                match param_symbol == |rside|::SYMBOL_NONE {
+                let parameter_symbol: u32 = find_generic_param_symbol(resolved, target_sym, offset);
+                match parameter_symbol == |resolved_syntax_side_table|::SYMBOL_NONE {
                     true -> offset,
                     false -> {
-                        let inferred_arg: InferredStaticArg = scan_params(
+                        let inferred_argument: InferredStaticArg = scan_params(
                             tables,
                             resolved,
                             typed,
                             prepared,
                             caller,
-                            param_symbol,
+                            parameter_symbol,
                             param_base,
                             arg_base,
                             param_count,
                             0u64
                         );
-                        match inferred_arg.found {
+                        match inferred_argument.found {
                             false -> offset,
                             true -> {
-                                type_args_out[offset] = inferred_arg.symbol;
-                                structures_out[offset] = inferred_arg.structure;
-                                has_consts_out[offset] = inferred_arg.has_const;
-                                const_vals_out[offset] = inferred_arg.const_val;
+                                type_args_out[offset] = inferred_argument.symbol;
+                                structures_out[offset] = inferred_argument.structure;
+                                has_consts_out[offset] = inferred_argument.has_const;
+                                const_vals_out[offset] = inferred_argument.const_val;
                                 infer_loop(
                                     tables,
                                     resolved,
@@ -837,9 +852,9 @@ public machine infer_trailing_static_arguments(
 
     machine scan_params(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
         param_symbol: u32,
         param_base: u64,
@@ -855,13 +870,13 @@ public machine infer_trailing_static_arguments(
         let outcome: InferredStaticArg = match arg_index >= param_count {
             true -> InferredStaticArg { .. },
             false -> {
-                let arg_handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_base + arg_index);
-                let arg_slot: u64 = (arg_handle.arena_index as u64) -| 1u64;
-                let actual_type: u32 = match arg_handle.arena_index > 0u32 && arg_slot < typed.expr_types.length {
-                    true -> |tside|::expr_types_get(typed, arg_slot),
-                    false -> |tside|::TYPE_NONE
+                let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_base + arg_index);
+                let argument_slot: u64 = (argument_handle.arena_index as u64) -| 1u64;
+                let actual_type: u32 = match argument_handle.arena_index > 0u32 && argument_slot < typed.expr_types.length {
+                    true -> |typed_syntax_side_table|::expr_types_get(typed, argument_slot),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                let formal_type: u32 = |tside|::pool_args_get(@typed.pool, param_base + arg_index);
+                let formal_type: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, param_base + arg_index);
                 let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type);
                 match candidate.found {
                     true -> candidate,

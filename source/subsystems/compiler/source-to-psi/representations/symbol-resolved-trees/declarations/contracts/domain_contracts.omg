@@ -1,7 +1,7 @@
 // Domain roles and establishment routes selected by source resolution.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/domain_contracts.rs` 1:1.
 
-use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/declaration-identity/symbol.omg;
 
 public const DOMAIN_ROLE_ARITHMETIC_POLICY: u8 = 0u8;
 
@@ -63,14 +63,14 @@ public data DomainEstablishmentRoute [copy] {
     kind: u8;
     // `trait_definition` for CheckedRequirement, `boundary_trait` for BoundaryRequirement,
     // `machine` for ExactMachine.
-    source: |sym|::SymbolHandle;
+    source: |symbol|::SymbolHandle;
     // `requirement` for CheckedRequirement/BoundaryRequirement, `machine` for ExactMachine.
-    target: |sym|::SymbolHandle;
+    target: |symbol|::SymbolHandle;
 }
 
 public machine route_checked_requirement(
-    trait_definition: |sym|::SymbolHandle,
-    requirement: |sym|::SymbolHandle
+    trait_definition: |symbol|::SymbolHandle,
+    requirement: |symbol|::SymbolHandle
 ) -> DomainEstablishmentRoute
     reaches none
 {
@@ -82,8 +82,8 @@ public machine route_checked_requirement(
 }
 
 public machine route_boundary_requirement(
-    boundary_trait: |sym|::SymbolHandle,
-    requirement: |sym|::SymbolHandle
+    boundary_trait: |symbol|::SymbolHandle,
+    requirement: |symbol|::SymbolHandle
 ) -> DomainEstablishmentRoute
     reaches none
 {
@@ -95,7 +95,7 @@ public machine route_boundary_requirement(
 }
 
 public machine route_exact_machine(
-    machine_sym: |sym|::SymbolHandle
+    machine_sym: |symbol|::SymbolHandle
 ) -> DomainEstablishmentRoute
     reaches none
 {
@@ -121,7 +121,7 @@ public machine route_kind_name(
 
 public machine route_source_symbol(
     route: DomainEstablishmentRoute
-) -> |sym|::SymbolHandle
+) -> |symbol|::SymbolHandle
     reaches none
 {
     route.source
@@ -129,7 +129,7 @@ public machine route_source_symbol(
 
 public machine route_established_declaration(
     route: DomainEstablishmentRoute
-) -> |sym|::SymbolHandle
+) -> |symbol|::SymbolHandle
     reaches none
 {
     route.target
@@ -137,11 +137,11 @@ public machine route_established_declaration(
 
 public machine route_requirement_symbol(
     route: DomainEstablishmentRoute
-) -> |sym|::SymbolHandle
+) -> |symbol|::SymbolHandle
     reaches none
 {
     transition route.kind == ROUTE_EXACT_MACHINE {
-        true -> |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
+        true -> |symbol|::SymbolHandle { raw: |symbol|::HANDLE_INVALID },
         _ -> route.target
     }
 }

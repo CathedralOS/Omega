@@ -1,8 +1,8 @@
-use numerics_test.omg as num_test;
+use numerics_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_host_numerics" };
-    _ = builder.tests.group::<|num_test|::InterpreterHostNumericsTests::run>();
+    _ = builder.tests.group::<|numerics_test|::InterpreterHostNumericsTests::run>();
 }

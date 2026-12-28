@@ -45,11 +45,11 @@ machine sift_down(
             entries[parent] = displaced;
         },
         true -> {
-            let rem_after_left: u64 = tail_count - (parent + 1u64);
-            let left: u64 = count - rem_after_left;
-            let larger: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (parent + 1u64);
+            let left: u64 = count - remaining_after_left;
+            let larger: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = count - (rem_after_left - 1u64);
+                    let right: u64 = count - (remaining_after_left - 1u64);
                     match before(entries[left], entries[right], paths) {
                         true -> right,
                         false -> left

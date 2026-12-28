@@ -322,12 +322,12 @@ public machine validate_package_catalog(
             false -> CAT_OK,
             true -> {
                 let row: PackageOpeningRow = openings[entry_index];
-                let decl: LookupIdx = find_schema_bsearch(schemas, row.record);
-                match !decl.found || decl.index >= schemas.length {
+                let lookup_index: LookupIdx = find_schema_bsearch(schemas, row.record);
+                match !lookup_index.found || lookup_index.index >= schemas.length {
                     true -> CAT_UNDECLARED_PACKAGE,
                     _ -> {
-                        let expected_len: u64 = schemas[decl.index].witnesses_len;
-                        match row.subject_type != row.record || row.witnesses_len != expected_len || !all_clean_opaque(
+                        let expected_length: u64 = schemas[lookup_index.index].witnesses_len;
+                        match row.subject_type != row.record || row.witnesses_len != expected_length || !all_clean_opaque(
                                 types,
                                 witness_ids,
                                 row.witnesses_start,
@@ -410,10 +410,10 @@ public machine bind_witness_substitution(
                 match contains_id(opened, pair.formal, 0) {
                     false -> check_pairs(types, opened, pairs, bindings, entry_index + 1, count),
                     true -> {
-                        let prev: LookupIdx = lookup(@bindings[..count], pair.formal, 0);
-                        match prev.found {
+                        let previous_lookup_index: LookupIdx = lookup(@bindings[..count], pair.formal, 0);
+                        match previous_lookup_index.found {
                             true ->
-                                match prev.index < count && bindings[prev.index].actual == pair.actual {
+                                match previous_lookup_index.index < count && bindings[previous_lookup_index.index].actual == pair.actual {
                                     true -> check_pairs(types, opened, pairs, bindings, entry_index + 1, count),
                                     false -> false
                                 },
@@ -560,8 +560,8 @@ public machine validate_package_sites(
                     true -> SITE_TERMINATOR_ESCAPES_PACKAGE,
                     _ -> {
                         let ev: u8 = find_site_event(sites, operation.machine_id, operation.operation_id, 0u64);
-                        let is_pkg_rec: bool8 = operation.is_establish_record && find_schema_bsearch(schemas, operation.result_type).found;
-                        match is_pkg_rec && ev != EVENT_CONSTRUCT {
+                        let is_package_rec: bool8 = operation.is_establish_record && find_schema_bsearch(schemas, operation.result_type).found;
+                        match is_package_rec && ev != EVENT_CONSTRUCT {
                             true -> SITE_CONSTRUCT_MISSING_SUBSTITUTION,
                             _ -> {
                                 let callee_projected: bool8 = operation.is_call_machine && (has_projected(

@@ -353,7 +353,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
     satisfies Stage07SourceTests::run
     crashes? Trap
 {
-    let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+    let metadata: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
         custody_lo: 111u64,
         custody_hi: 222u64,
         has_captured_entry: true,
@@ -409,7 +409,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Wrong custody identity fails immediately.
     let wrong_id: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         223u64,
         true,
@@ -432,7 +432,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Mismatched requested entry fails.
     let bad_entry: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         222u64,
         true,
@@ -455,7 +455,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Single-call fast path succeeds without writing `scratch`.
     let single_ok: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         222u64,
         true,
@@ -479,7 +479,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Single-call miss rejects cleanly.
     let single_miss: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         222u64,
         true,
@@ -502,7 +502,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Multi-call path sorts and verifies both invocation and descriptor joins.
     let multi_ok: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         222u64,
         true,
@@ -525,7 +525,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
     // Missing descriptor is reported before consent failure.
     let missing_desc: u64 = |sel|::admit_captured_execution(
-        meta,
+        metadata,
         111u64,
         222u64,
         true,
@@ -551,7 +551,7 @@ public machine test_invocation_consent_and_supplied_library()
     satisfies Stage07SourceTests::run
     crashes? Trap
 {
-    let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+    let metadata: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
         custody_lo: 17u64,
         custody_hi: 29u64,
         has_captured_entry: false,
@@ -575,23 +575,23 @@ public machine test_invocation_consent_and_supplied_library()
             target_decl: 10u64
         }
     ];
-    let decls: [|sel|::DeclarationRow; 2] = [
+    let declarations: [|sel|::DeclarationRow; 2] = [
         |sel|::DeclarationRow { id: 10u64, custody_kind: |sel|::CUSTODY_PACKAGE },
         |sel|::DeclarationRow { id: 11u64, custody_kind: |sel|::CUSTODY_OTHER }
     ];
 
-    fail_if(!|sel|::allows_question(meta, 17u64, 29u64, @consent[..], 3u64, 7u64));
-    fail_if(|sel|::allows_question(meta, 17u64, 29u64, @consent[..], 3u64, 8u64));
-    fail_if(|sel|::allows_question(meta, 17u64, 30u64, @consent[..], 3u64, 7u64));
+    fail_if(!|sel|::allows_question(metadata, 17u64, 29u64, @consent[..], 3u64, 7u64));
+    fail_if(|sel|::allows_question(metadata, 17u64, 29u64, @consent[..], 3u64, 8u64));
+    fail_if(|sel|::allows_question(metadata, 17u64, 30u64, @consent[..], 3u64, 7u64));
 
     // Package declaration with matching packet & consent is allowed.
-    fail_if(!|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 2u64));
+    fail_if(!|sel|::allows_supplied_library(metadata, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @declarations[..], 2u64, 2u64));
     // Non-package custody is denied.
-    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 7u64));
+    fail_if(|sel|::allows_supplied_library(metadata, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @declarations[..], 2u64, 7u64));
     // Non-declaration selection reference is denied.
-    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 15u64));
+    fail_if(|sel|::allows_supplied_library(metadata, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @declarations[..], 2u64, 15u64));
     // Different packet identity is denied.
-    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, false, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 2u64));
+    fail_if(|sel|::allows_supplied_library(metadata, 17u64, 29u64, false, @consent[..], 3u64, @questions[..], 3u64, @declarations[..], 2u64, 2u64));
 }
 
 public machine test_wired_all_source_entrypoints(
@@ -617,15 +617,15 @@ public machine test_wired_all_source_entrypoints(
     ));
 
     // selections.omg through facade
-    let sm: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+    let selection_metadata: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
         custody_lo: 11u64,
         custody_hi: 22u64,
         has_captured_entry: false,
         captured_entry: 0u64
     };
-    fail_if(!|ep|::custody_matches(sm, 11u64, 22u64));
-    fail_if(|ep|::custody_matches(sm, 11u64, 99u64));
+    fail_if(!|ep|::custody_matches(selection_metadata, 11u64, 22u64));
+    fail_if(|ep|::custody_matches(selection_metadata, 11u64, 99u64));
     let consent: [u64; 1] = [7u64];
-    fail_if(!|ep|::allows_question(sm, 11u64, 22u64, @consent[..], 1u64, 7u64));
-    fail_if(|ep|::allows_question(sm, 11u64, 22u64, @consent[..], 1u64, 8u64));
+    fail_if(!|ep|::allows_question(selection_metadata, 11u64, 22u64, @consent[..], 1u64, 7u64));
+    fail_if(|ep|::allows_question(selection_metadata, 11u64, 22u64, @consent[..], 1u64, 8u64));
 }

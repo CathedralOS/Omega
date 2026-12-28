@@ -2,8 +2,8 @@
 // base relocation table emitter.
 // Mirrors `sections/sections.rs` and `sections/relocations.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use headers.omg as hdr;
+use {wire}/codec_bytes.omg;
+use headers.omg;
 
 public const REL_BASED_ABSOLUTE: u16 = 0u16;
 public const REL_BASED_DIR64: u16 = 10u16;
@@ -104,9 +104,9 @@ public machine final_image_layout(
     plan: PeSectionsPlan
 ) -> FinalImageLayout {
     FinalImageLayout {
-        text_address: |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64),
-        data_address: |hdr|::IMAGE_BASE + (plan.data_rva as u64),
-        bss_address: |hdr|::IMAGE_BASE + (plan.bss_rva as u64)
+        text_address: |headers|::IMAGE_BASE + (|headers|::TEXT_RVA as u64),
+        data_address: |headers|::IMAGE_BASE + (plan.data_rva as u64),
+        bss_address: |headers|::IMAGE_BASE + (plan.bss_rva as u64)
     }
 }
 
@@ -145,7 +145,7 @@ public machine plan_pe_sections(
     let outcome: PeSectionsPlan = match text_len == 0u64 {
         true -> fail_plan,
         _ -> {
-            let rdata_rva: OptU32 = next_section_rva(|hdr|::TEXT_RVA, text_len);
+            let rdata_rva: OptU32 = next_section_rva(|headers|::TEXT_RVA, text_len);
             match rdata_rva.some {
                 false -> fail_plan,
                 _ -> {
@@ -153,11 +153,11 @@ public machine plan_pe_sections(
                     match data_rva.some {
                         false -> fail_plan,
                         _ -> {
-                            let reloc_rva: OptU32 = next_section_rva(data_rva.value, data_len);
-                            match reloc_rva.some {
+                            let relocation_rva: OptU32 = next_section_rva(data_rva.value, data_len);
+                            match relocation_rva.some {
                                 false -> fail_plan,
                                 _ -> {
-                                    let bss_rva: OptU32 = next_section_rva(reloc_rva.value, reloc_len);
+                                    let bss_rva: OptU32 = next_section_rva(relocation_rva.value, reloc_len);
                                     match bss_rva.some {
                                         false -> fail_plan,
                                         _ -> {
@@ -173,7 +173,7 @@ public machine plan_pe_sections(
                                                         bss_size,
                                                         rdata_rva.value,
                                                         data_rva.value,
-                                                        reloc_rva.value,
+                                                        relocation_rva.value,
                                                         bss_rva.value,
                                                         size_of_image.value,
                                                         fail_plan
@@ -192,21 +192,21 @@ public machine plan_pe_sections(
     outcome
 
     machine finish_plan(
-        text_len: u64,
+        text_length: u64,
         rdata_virtual_size: u64,
-        data_len: u64,
-        reloc_len: u64,
+        data_length: u64,
+        relocation_length: u64,
         bss_size: u64,
         rdata_rva: u32,
         data_rva: u32,
-        reloc_rva: u32,
+        relocation_rva: u32,
         bss_rva: u32,
         size_of_image: u32,
         fail_plan: PeSectionsPlan
     ) -> PeSectionsPlan {
         let has_rdata: bool8 = rdata_virtual_size > 0u64;
-        let has_data: bool8 = data_len > 0u64;
-        let has_reloc: bool8 = reloc_len > 0u64;
+        let has_data: bool8 = data_length > 0u64;
+        let has_relocation: bool8 = relocation_length > 0u64;
         let has_bss: bool8 = bss_size > 0u64;
         let c_rdata: u64 = match has_rdata {
             true -> 1u64,
@@ -216,7 +216,7 @@ public machine plan_pe_sections(
             true -> 1u64,
             _ -> 0u64
         };
-        let c_reloc: u64 = match has_reloc {
+        let c_reloc: u64 = match has_relocation {
             true -> 1u64,
             _ -> 0u64
         };
@@ -225,23 +225,23 @@ public machine plan_pe_sections(
             _ -> 0u64
         };
         let section_count: u64 = 1u64 + c_rdata + c_data + c_reloc + c_bss;
-        let sec_hdr_bytes: u64 = match section_count {
+        let sec_header_bytes: u64 = match section_count {
             1u64 -> 40u64,
             2u64 -> 80u64,
             3u64 -> 120u64,
             4u64 -> 160u64,
             _ -> 200u64
         };
-        let raw_hdr_bytes: u64 = |hdr|::DOS_HEADER_SIZE + 4u64 + |hdr|::COFF_HEADER_SIZE + |hdr|::OPTIONAL_HEADER_SIZE + sec_hdr_bytes;
-        let headers_size: OptU64 = align_to_u64(raw_hdr_bytes, |hdr|::FILE_ALIGNMENT);
-        let text_raw_size: OptU64 = align_to_u64(text_len, |hdr|::FILE_ALIGNMENT);
-        let rdata_raw_size: OptU64 = align_to_u64(rdata_virtual_size, |hdr|::FILE_ALIGNMENT);
-        let data_raw_size: OptU64 = align_to_u64(data_len, |hdr|::FILE_ALIGNMENT);
-        let reloc_raw_size: OptU64 = align_to_u64(reloc_len, |hdr|::FILE_ALIGNMENT);
+        let raw_header_bytes: u64 = |headers|::DOS_HEADER_SIZE + 4u64 + |headers|::COFF_HEADER_SIZE + |headers|::OPTIONAL_HEADER_SIZE + sec_header_bytes;
+        let headers_size: OptU64 = align_to_u64(raw_header_bytes, |headers|::FILE_ALIGNMENT);
+        let text_raw_size: OptU64 = align_to_u64(text_length, |headers|::FILE_ALIGNMENT);
+        let rdata_raw_size: OptU64 = align_to_u64(rdata_virtual_size, |headers|::FILE_ALIGNMENT);
+        let data_raw_size: OptU64 = align_to_u64(data_length, |headers|::FILE_ALIGNMENT);
+        let relocation_raw_size: OptU64 = align_to_u64(relocation_length, |headers|::FILE_ALIGNMENT);
         let pe_u32_max: u64 = 4294967295u64;
-        let outcome: PeSectionsPlan = match !headers_size.some || !text_raw_size.some || !rdata_raw_size.some || !data_raw_size.some || !reloc_raw_size.some
+        let outcome: PeSectionsPlan = match !headers_size.some || !text_raw_size.some || !rdata_raw_size.some || !data_raw_size.some || !relocation_raw_size.some
                 || headers_size.value > pe_u32_max || text_raw_size.value > pe_u32_max || rdata_raw_size.value > pe_u32_max || data_raw_size.value > pe_u32_max
-                || reloc_raw_size.value > pe_u32_max || rdata_raw_size.value > pe_u32_max - data_raw_size.value {
+                || relocation_raw_size.value > pe_u32_max || rdata_raw_size.value > pe_u32_max - data_raw_size.value {
             true -> fail_plan,
             _ -> {
                 let text_raw: u64 = headers_size.value;
@@ -256,31 +256,31 @@ public machine plan_pe_sections(
                                 match data_raw_size.value > pe_u32_max - data_raw {
                                     true -> fail_plan,
                                     _ -> {
-                                        let reloc_raw: u64 = data_raw + data_raw_size.value;
-                                        match reloc_raw_size.value > pe_u32_max - reloc_raw {
+                                        let relocation_raw: u64 = data_raw + data_raw_size.value;
+                                        match relocation_raw_size.value > pe_u32_max - relocation_raw {
                                             true -> fail_plan,
                                             _ ->
                                                 PeSectionsPlan {
                                                     ok: true,
-                                                    text_virtual_size: text_len,
+                                                    text_virtual_size: text_length,
                                                     rdata_virtual_size: rdata_virtual_size,
                                                     has_rdata: has_rdata,
                                                     has_data: has_data,
-                                                    has_reloc: has_reloc,
+                                                    has_reloc: has_relocation,
                                                     has_bss: has_bss,
                                                     section_count: section_count,
                                                     headers_size: headers_size.value,
                                                     text_raw_size: text_raw_size.value,
                                                     rdata_raw_size: rdata_raw_size.value,
                                                     data_raw_size: data_raw_size.value,
-                                                    reloc_raw_size: reloc_raw_size.value,
+                                                    reloc_raw_size: relocation_raw_size.value,
                                                     text_raw: text_raw,
                                                     rdata_raw: rdata_raw,
                                                     data_raw: data_raw,
-                                                    reloc_raw: reloc_raw,
+                                                    reloc_raw: relocation_raw,
                                                     rdata_rva: rdata_rva,
                                                     data_rva: data_rva,
-                                                    reloc_rva: reloc_rva,
+                                                    reloc_rva: relocation_rva,
                                                     bss_rva: bss_rva,
                                                     size_of_image: size_of_image
                                                 }
@@ -337,20 +337,20 @@ public machine build_base_relocations(
     machine rva_heap_sift_down(
         rvas: @mutable [u32],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= rvas.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= rvas.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match rvas[left_child] < rvas[right_child] {
                             true -> right_child,
                             false -> left_child
@@ -358,12 +358,12 @@ public machine build_base_relocations(
                     },
                     false -> left_child
                 };
-                match heap_len - best_child < heap_len - root_index && rvas[root_index] < rvas[best_child] {
+                match heap_length - best_child < heap_length - root_index && rvas[root_index] < rvas[best_child] {
                     true -> {
                         let saved: u32 = rvas[root_index];
                         rvas[root_index] = rvas[best_child];
                         rvas[best_child] = saved;
-                        rva_heap_sift_down(rvas, best_child, heap_len)
+                        rva_heap_sift_down(rvas, best_child, heap_length)
                     },
                     false -> {}
                 }
@@ -391,15 +391,15 @@ public machine build_base_relocations(
 
     machine rva_heap_extract(
         rvas: @mutable [u32],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= rvas.length
-        terminates by heap_len
+        requires heap_length <= rvas.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last_index: u64 = heap_len - 1u64;
+                let last_index: u64 = heap_length - 1u64;
                 let max_rva: u32 = rvas[0u64];
                 rvas[0u64] = rvas[last_index];
                 rvas[last_index] = max_rva;
@@ -459,7 +459,7 @@ public machine build_base_relocations(
         rvas: @[u32],
         rva_index: u64,
         end: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64
     ) -> RelocEmitResult
         requires rva_index <= end && end <= rvas.length
@@ -469,9 +469,9 @@ public machine build_base_relocations(
             true -> {
                 let off12: u16 = (rvas[rva_index] & 4095u32) as u16;
                 let word: u16 = (REL_BASED_DIR64 << 12u16) | off12;
-                let range_value: |cb|::WriteResult = |cb|::write_u16(out, position, word);
+                let range_value: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, position, word);
                 match range_value.ok {
-                    true -> emit_entries(rvas, rva_index + 1u64, end, out, range_value.next_pos),
+                    true -> emit_entries(rvas, rva_index + 1u64, end, output_bytes, range_value.next_pos),
                     _ -> RelocEmitResult { ok: false, written: position }
                 }
             },
@@ -484,7 +484,7 @@ public machine build_base_relocations(
         rvas: @[u32],
         byte_length: u64,
         rva_index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64
     ) -> RelocEmitResult
         requires rva_index <= byte_length && byte_length <= rvas.length
@@ -501,10 +501,20 @@ public machine build_base_relocations(
                         let odd: bool8 = (entry_count & 1u64) != 0u64;
                         match entry_count <= 1073741820u64 {
                             true -> {
-                                let page_res: RelocEmitResult = emit_one_page(rvas, byte_length, rva_index, block_end, page, entry_count, odd, out, position);
-                                match page_res.ok {
-                                    false -> page_res,
-                                    _ -> emit_pages(rvas, byte_length, block_end, out, page_res.written)
+                                let page_result: RelocEmitResult = emit_one_page(
+                                    rvas,
+                                    byte_length,
+                                    rva_index,
+                                    block_end,
+                                    page,
+                                    entry_count,
+                                    odd,
+                                    output_bytes,
+                                    position
+                                );
+                                match page_result.ok {
+                                    false -> page_result,
+                                    _ -> emit_pages(rvas, byte_length, block_end, output_bytes, page_result.written)
                                 }
                             },
                             _ -> RelocEmitResult { ok: false, written: position }
@@ -525,7 +535,7 @@ public machine build_base_relocations(
         page: u32,
         entry_count: u64,
         odd: bool8,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64
     ) -> RelocEmitResult
         requires rva_index <= block_end && block_end <= byte_length && byte_length <= rvas.length && entry_count <= 1073741820u64
@@ -537,18 +547,22 @@ public machine build_base_relocations(
         };
         let word_bytes: u64 = word_count + word_count;
         let block_size: u64 = 8u64 + word_bytes;
-        let second_value: |cb|::WriteResult = |cb|::write_u32(out, position, page);
-        let outcome: RelocEmitResult = match second_value.ok {
+        let after_writing_page: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position, page);
+        let outcome: RelocEmitResult = match after_writing_page.ok {
             false -> RelocEmitResult { ok: false, written: position },
             _ -> {
-                let r2: |cb|::WriteResult = |cb|::write_u32(out, second_value.next_pos, block_size as u32);
-                match r2.ok {
+                let after_writing_block_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
+                    output_bytes,
+                    after_writing_page.next_pos,
+                    block_size as u32
+                );
+                match after_writing_block_size.ok {
                     false -> RelocEmitResult { ok: false, written: position },
                     _ -> {
-                        let e_res: RelocEmitResult = emit_entries(rvas, rva_index, block_end, out, r2.next_pos);
+                        let e_res: RelocEmitResult = emit_entries(rvas, rva_index, block_end, output_bytes, after_writing_block_size.next_pos);
                         match e_res.ok {
                             false -> e_res,
-                            _ -> write_pad(out, e_res.written, odd)
+                            _ -> write_pad(output_bytes, e_res.written, odd)
                         }
                     }
                 }
@@ -558,13 +572,13 @@ public machine build_base_relocations(
     }
 
     machine write_pad(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         odd: bool8
     ) -> RelocEmitResult {
         let outcome: RelocEmitResult = match odd {
             true -> {
-                let range_value: |cb|::WriteResult = |cb|::write_u16(out, position, REL_BASED_ABSOLUTE << 12u16);
+                let range_value: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, position, REL_BASED_ABSOLUTE << 12u16);
                 RelocEmitResult { ok: range_value.ok == true, written: range_value.next_pos }
             },
             _ -> RelocEmitResult { ok: true, written: position }

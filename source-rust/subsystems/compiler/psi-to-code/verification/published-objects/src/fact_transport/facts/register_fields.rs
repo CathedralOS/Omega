@@ -734,13 +734,13 @@ mod tests {
                 node: op,
             },
         };
-        let arg = StructuralArgument {
+        let argument = StructuralArgument {
             place,
             path: Vec::new(),
             access: StructuralAccess::Owned,
         };
 
-        let semantic_param = StructuralParameterDeclaration {
+        let semantic_parameter = StructuralParameterDeclaration {
             place,
             position: 0,
             structural_type: type_id,
@@ -756,7 +756,7 @@ mod tests {
                 operation: OperationId::new(1).unwrap(),
                 result: Some(def(v_first, 1)),
                 kind: LegalizedScalarInstructionKind::StructuralScalarFieldRead {
-                    source: arg.clone(),
+                    source: argument.clone(),
                     case: None,
                     field: StructuralFieldId::new(1).unwrap(),
                 },
@@ -768,7 +768,7 @@ mod tests {
                 operation: OperationId::new(2).unwrap(),
                 result: Some(def(v_second, 2)),
                 kind: LegalizedScalarInstructionKind::StructuralScalarFieldRead {
-                    source: arg.clone(),
+                    source: argument.clone(),
                     case: None,
                     field: StructuralFieldId::new(2).unwrap(),
                 },
@@ -828,7 +828,7 @@ mod tests {
                 byte_size: 8,
             }]
         };
-        let param_shape = if is_u64_pair {
+        let parameter_shape = if is_u64_pair {
             ValueShape::integer(16, 8)
         } else {
             ValueShape::integer(8, 4)
@@ -837,16 +837,16 @@ mod tests {
             result: None,
             structural_types: vec![declaration.clone()].into(),
             parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
-                semantic: semantic_param,
+                semantic: semantic_parameter,
                 target: TargetStructuralParameter {
                     place,
                     structural_type: type_id,
                     access: StructuralAccess::Owned,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     projected_qualifications: Vec::new().into(),
-                    shape: param_shape,
+                    shape: parameter_shape,
                     placement: ValuePlacement {
-                        shape: param_shape,
+                        shape: parameter_shape,
                         locations,
                     },
                 },
@@ -863,7 +863,7 @@ mod tests {
         let call_plan = calling_conventions::evaluate_call_plan(
             CallingPolicy::SystemVAMD64,
             &CallSignature {
-                parameters: vec![param_shape],
+                parameters: vec![parameter_shape],
                 result: Some(ValueShape::integer(8, 8)),
             },
         )

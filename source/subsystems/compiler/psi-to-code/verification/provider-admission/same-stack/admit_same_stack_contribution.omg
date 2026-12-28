@@ -2,8 +2,8 @@
 // requirement, and admission receipt.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/same-stack/src/admit_same_stack_contribution.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/hashes/digest_encoder.omg;
+use {wire}/hashes/fnv1a.omg;
 
 public const ERR_OK: u8 = 0u8;
 public const ERR_ZERO_NORMALIZED_IDENTITY: u8 = 1u8;
@@ -118,33 +118,33 @@ public machine digest_cmp(
 public machine admitted_contribution_report_fingerprint(
     candidate: @SameStackContributionAdmissionCandidate
 ) -> u64 {
-    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_u64(@mutable hash, candidate.provider_plan_report_identity);
-    |fnv|::fnv1a_bytes(@mutable hash, @candidate.provider_plan_commitment[..]);
-    |fnv|::fnv1a_u64(@mutable hash, candidate.requirement_identity as u64);
-    |fnv|::fnv1a_u64(@mutable hash, candidate.receipt);
-    |fnv|::fnv1a_u64(@mutable hash, candidate.bytes);
-    |fnv|::fnv1a_u64(@mutable hash, candidate.alignment);
-    |fnv|::fnv1a_finish_or(hash, |fnv|::FNV1A_OFFSET_BASIS)
+    mutable hash: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_u64(@mutable hash, candidate.provider_plan_report_identity);
+    |fnv1a|::fnv1a_bytes(@mutable hash, @candidate.provider_plan_commitment[..]);
+    |fnv1a|::fnv1a_u64(@mutable hash, candidate.requirement_identity as u64);
+    |fnv1a|::fnv1a_u64(@mutable hash, candidate.receipt);
+    |fnv1a|::fnv1a_u64(@mutable hash, candidate.bytes);
+    |fnv1a|::fnv1a_u64(@mutable hash, candidate.alignment);
+    |fnv1a|::fnv1a_finish_or(hash, |fnv1a|::FNV1A_OFFSET_BASIS)
 }
 
 public machine admitted_contribution_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     candidate: @SameStackContributionAdmissionCandidate
 ) -> [u8; 32] {
     let domain: [u8; 38] = "omega.task.same-stack-contribution.v1\0";
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_u64(enc, candidate.provider_plan_report_identity);
-    |de|::dde_raw(enc, @candidate.provider_plan_commitment[..]);
-    |de|::dde_u32(enc, candidate.requirement_identity);
-    |de|::dde_u64(enc, candidate.receipt);
-    |de|::dde_u64(enc, candidate.bytes);
-    |de|::dde_u64(enc, candidate.alignment);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_u64(enc, candidate.provider_plan_report_identity);
+    |digest_encoder|::dde_raw(enc, @candidate.provider_plan_commitment[..]);
+    |digest_encoder|::dde_u32(enc, candidate.requirement_identity);
+    |digest_encoder|::dde_u64(enc, candidate.receipt);
+    |digest_encoder|::dde_u64(enc, candidate.bytes);
+    |digest_encoder|::dde_u64(enc, candidate.alignment);
+    |digest_encoder|::dde_finish(enc)
 }
 
 public machine admit_same_stack_contribution(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     candidate: @SameStackContributionAdmissionCandidate,
     selected_provider_plan_report_identity: u64,
     selected_provider_plan_commitment: @[u8; 32],
@@ -152,13 +152,13 @@ public machine admit_same_stack_contribution(
     out: @mutable AdmittedSameStackContribution
 ) -> u8 {
     let sel_zero: bool8 = digest_is_zero(selected_provider_plan_commitment);
-    let cand_zero: bool8 = digest_is_zero(@candidate.provider_plan_commitment);
+    let candidate_zero: bool8 = digest_is_zero(@candidate.provider_plan_commitment);
     let comm_eq: bool8 = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
     let outcome: u8 = match {
         selected_provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
         sel_zero -> ERR_ZERO_SELECTED_COMMITMENT,
         candidate.provider_plan_report_identity != selected_provider_plan_report_identity -> ERR_REPORT_IDENTITY_MISMATCH,
-        cand_zero || !comm_eq -> ERR_COMMITMENT_MISMATCH,
+        candidate_zero || !comm_eq -> ERR_COMMITMENT_MISMATCH,
         selected_requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
         candidate.requirement_identity != selected_requirement_identity -> ERR_REQUIREMENT_IDENTITY_MISMATCH,
         candidate.receipt == 0u64 -> ERR_ZERO_NORMALIZED_IDENTITY,
@@ -199,20 +199,20 @@ machine copy_digests_loop(
 
 machine sift_down_digests(
     array: @mutable [[u8; 32]],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= array.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= array.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match digest_cmp(@array[left_child], @array[right_child]) < 0i8 {
                         true -> right_child,
                         false -> left_child
@@ -220,12 +220,12 @@ machine sift_down_digests(
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && digest_cmp(@array[root_index], @array[largest_child]) < 0i8 {
+            match largest_child < heap_length && heap_length - largest_child < heap_length - root_index && digest_cmp(@array[root_index], @array[largest_child]) < 0i8 {
                 true -> {
                     let temporary: [u8; 32] = array[root_index];
                     array[root_index] = array[largest_child];
                     array[largest_child] = temporary;
-                    sift_down_digests(array, heap_len, largest_child)
+                    sift_down_digests(array, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -254,14 +254,14 @@ machine build_digests_heap(
 
 machine extract_digests_heap(
     array: @mutable [[u8; 32]],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length
-    terminates by heap_len
+    requires heap_length <= array.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_digest: [u8; 32] = array[0u64];
             array[0u64] = array[last_index];
             array[last_index] = top_digest;
@@ -285,8 +285,8 @@ machine dedup_sorted_digests_loop(
     let outcome: u64 = match read_index < count {
         true -> {
             let current: [u8; 32] = array[read_index];
-            let prev: [u8; 32] = array[write_index - 1u64];
-            match digest_eq(@prev, @current) {
+            let previous: [u8; 32] = array[write_index - 1u64];
+            match digest_eq(@previous, @current) {
                 true -> dedup_sorted_digests_loop(array, count, read_index + 1u64, write_index),
                 false -> {
                     array[write_index] = current;
@@ -400,7 +400,7 @@ machine collect_unique_digests_loop(
 }
 
 machine hash_unique_digests_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     unique: @[[u8; 32]],
     index: u64,
     u_cnt: u64
@@ -410,8 +410,8 @@ machine hash_unique_digests_loop(
 {
     match index < u_cnt {
         true -> {
-            |de|::dde_raw(enc, @unique[index][..]);
-            hash_unique_digests_loop(enc, unique, index + 1u64, u_cnt)
+            |digest_encoder|::dde_raw(digest_encoder, @unique[index][..]);
+            hash_unique_digests_loop(digest_encoder, unique, index + 1u64, u_cnt)
         },
         false -> {}
     };
@@ -436,7 +436,7 @@ machine ordered_frames(
 }
 
 machine frame_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     base: [u8; 32],
     frames: @[[u8; 32]],
     count: u64
@@ -447,11 +447,11 @@ machine frame_commitment(
         true -> base,
         false -> {
             let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
-            |de|::dde_init(enc, @domain[..]);
-            |de|::dde_raw(enc, @base[..]);
-            |de|::dde_u64(enc, count);
+            |digest_encoder|::dde_init(enc, @domain[..]);
+            |digest_encoder|::dde_raw(enc, @base[..]);
+            |digest_encoder|::dde_u64(enc, count);
             hash_unique_digests_loop(enc, frames, 0u64, count);
-            |de|::dde_finish(enc)
+            |digest_encoder|::dde_finish(enc)
         }
     };
     outcome
@@ -460,7 +460,7 @@ machine frame_commitment(
 // The caller owns the backing storage. Authenticate its published prefix
 // before extending the set. Every update folds the original admission once.
 public machine with_hosted_foreign_frames(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     admitted: @mutable AdmittedSameStackContribution,
     frames: @mutable [[u8; 32]],
     receipts: @[[u8; 32]],

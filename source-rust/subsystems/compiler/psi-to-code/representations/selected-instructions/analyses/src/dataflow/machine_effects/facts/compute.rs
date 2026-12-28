@@ -331,7 +331,7 @@ fn check_operands(
             required.len()
         ));
     }
-    let vregs = function.virtual_registers.as_slice();
+    let virtual_registers = function.virtual_registers.as_slice();
     for (operand, expected) in operands.iter().zip(required) {
         let register_id = operand.virtual_register;
         if operand.operand == expected.operand
@@ -340,31 +340,33 @@ fn check_operands(
             && operand.fixed_view == expected.fixed_view
             && operand.tied_to == expected.tied_to
             && operand.early_clobber == expected.early_clobber
-            && let Some(register) = vregs.get(register_id.0 as usize)
+            && let Some(register) = virtual_registers.get(register_id.0 as usize)
             && register.id.0 == register_id.0
             && register.class == expected.class
         {
             continue;
         }
-        return check_operands_mismatch(vregs, operand, expected);
+        return check_operands_mismatch(virtual_registers, operand, expected);
     }
     Ok(())
 }
 
 #[cold]
 fn check_operands_mismatch(
-    vregs: &[selected_instructions::VirtualRegister],
+    virtual_registers: &[selected_instructions::VirtualRegister],
     operand: &selected_instructions::SelectedOperand,
     expected: &register_model::RegisterOperandConstraint,
 ) -> Result<(), String> {
     let number = expected.operand;
     let register_id = operand.virtual_register;
-    let register = vregs.get(register_id.0 as usize).ok_or_else(|| {
-        format!(
-            "operand {number} refers to missing virtual register {}",
-            register_id.0
-        )
-    })?;
+    let register = virtual_registers
+        .get(register_id.0 as usize)
+        .ok_or_else(|| {
+            format!(
+                "operand {number} refers to missing virtual register {}",
+                register_id.0
+            )
+        })?;
     check_operand_field(number, "number", number, operand.operand)?;
     check_operand_field(number, "access", expected.access, operand.access)?;
     check_operand_field(number, "register class", expected.class, operand.class)?;

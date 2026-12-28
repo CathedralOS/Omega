@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn successor_mentions_recognizes_borrowed_case_dispatch_pointer() {
-        let ptr = VirtualRegisterId(7);
+        let pointer = VirtualRegisterId(7);
         let other = VirtualRegisterId(8);
         let successor = SelectedSuccessor {
             block: selected_instructions::SelectedBlockId(1),
@@ -134,7 +134,7 @@ mod tests {
             structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
                 source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
                     place: semantic_vocabulary::PlaceId::new(1).unwrap(),
-                    pointer: ptr,
+                    pointer,
                     byte_size: 16,
                 },
                 case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
@@ -144,7 +144,7 @@ mod tests {
             }),
             work: Vec::new(),
         };
-        assert!(successor_mentions(&successor, ptr));
+        assert!(successor_mentions(&successor, pointer));
         assert!(!successor_mentions(&successor, other));
     }
 }

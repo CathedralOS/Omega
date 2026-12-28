@@ -276,17 +276,17 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
     let keep_raw = keep_owned.as_raw_fd();
 
     // Open an unretained non-CLOEXEC ambient descriptor that must be closed across exec.
-    let (amb_read, amb_write) = std::os::unix::net::UnixStream::pair().unwrap();
-    let amb_raw = amb_write.as_raw_fd();
-    let amb_owned: OwnedFd = amb_write.into();
+    let (ambient_reader, ambient_writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let ambient_descriptor = ambient_writer.as_raw_fd();
+    let ambient_owned_descriptor: OwnedFd = ambient_writer.into();
     // SAFETY: clearing FD_CLOEXEC on a valid descriptor we own.
     assert_eq!(
-        unsafe { libc::fcntl(amb_owned.as_raw_fd(), libc::F_SETFD, 0) },
+        unsafe { libc::fcntl(ambient_owned_descriptor.as_raw_fd(), libc::F_SETFD, 0) },
         0
     );
 
     let script = format!(
-        "if [ -e /proc/self/fd/{amb_raw} ]; then echo ambient_leaked; exit 1; fi; \
+        "if [ -e /proc/self/fd/{ambient_descriptor} ]; then echo ambient_leaked; exit 1; fi; \
          printf retained >&{keep_raw}"
     );
     let mut command = Command::new(
@@ -314,8 +314,8 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    drop(amb_owned);
-    drop(amb_read);
+    drop(ambient_owned_descriptor);
+    drop(ambient_reader);
 
     let mut retained_bytes = Vec::new();
     keep_read.read_to_end(&mut retained_bytes).unwrap();
@@ -325,12 +325,13 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
 #[test]
 fn env_clear_does_not_leak_parent_environment() {
     assert!(std::env::var_os("PATH").is_some());
-    let env_bin = Path::new("/usr/bin/env")
+    let environment_binary = Path::new("/usr/bin/env")
         .canonicalize()
         .expect("canonical env");
-    let mut cmd = Command::new(&env_bin);
-    cmd.env_clear().env("OMEGA_EXPLICIT_ENV", "1");
-    let prepared = BoundedProcessPrepared::new(cmd, process_limits(), "env_clear test").unwrap();
+    let mut command = Command::new(&environment_binary);
+    command.env_clear().env("OMEGA_EXPLICIT_ENV", "1");
+    let prepared =
+        BoundedProcessPrepared::new(command, process_limits(), "env_clear test").unwrap();
     let output = run_bounded_process(
         prepared,
         BoundedProcessInput::Null,
@@ -379,7 +380,7 @@ fn private_filesystem_admission_probe_succeeds_and_reports_low_peak_rss() {
     let peak_rss_bytes = output
         .resource_usage
         .as_ref()
-        .and_then(|u| u.peak_resident_bytes)
+        .and_then(|usage| usage.peak_resident_bytes)
         .expect("peak_resident_bytes collected");
     assert!(
         peak_rss_bytes > 0 && peak_rss_bytes < 32 * 1024 * 1024,
@@ -396,9 +397,9 @@ fn fresh_process_with_fd3_free_spawns_via_trampoline() {
         // Ensure fd 3.. are closed so `memfd_create` inside `trampoline_memfd()`
         // initially allocates fd 3 and must relocate it above 0..=3.
         // SAFETY: single-test subprocess with `--nocapture`; only fds 0..=2 are needed.
-        let rc = unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) };
+        let return_code = unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) };
         assert_eq!(
-            rc,
+            return_code,
             0,
             "close_range failed: {}",
             std::io::Error::last_os_error()
@@ -426,8 +427,8 @@ fn fresh_process_with_fd3_free_spawns_via_trampoline() {
         return;
     }
 
-    let exe = std::env::current_exe().expect("current test binary");
-    let status = Command::new(exe)
+    let executable_path = std::env::current_exe().expect("current test binary");
+    let status = Command::new(executable_path)
         .args([
             "--exact",
             "bounded_process::tests::fresh_process_with_fd3_free_spawns_via_trampoline",

@@ -9,40 +9,40 @@
 // - `alternative_family.omg` — machine alternative families and barrier rules
 // - `catalog_validation_test.omg`, `encoded_effects_test.omg`, `semantic_and_family_test.omg` — package tests
 
-use alternative_family.omg as eff_af;
-use catalog_validation.omg as eff_cv;
-use encoded_effects.omg as eff_enc;
-use semantic_kind.omg as eff_sk;
+use alternative_family.omg;
+use catalog_validation.omg;
+use encoded_effects.omg;
+use semantic_kind.omg;
 
 public machine eff_encode_memory_effect_slice(
     out_bytes: @mutable [u8],
-    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
-    memory: |eff_enc|::EncodedMemoryEffect
+    cursor: @mutable |encoded_effects|::EncodedEffectSliceResult,
+    memory: |encoded_effects|::EncodedMemoryEffect
 ) {
-    |eff_enc|::encode_memory_effect_slice(out_bytes, cursor, memory);
+    |encoded_effects|::encode_memory_effect_slice(out_bytes, cursor, memory);
 }
 
 public machine eff_encode_stack_effect_slice(
     out_bytes: @mutable [u8],
-    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
-    stack: |eff_enc|::EncodedStackEffect
+    cursor: @mutable |encoded_effects|::EncodedEffectSliceResult,
+    stack: |encoded_effects|::EncodedStackEffect
 ) {
-    |eff_enc|::encode_stack_effect_slice(out_bytes, cursor, stack);
+    |encoded_effects|::encode_stack_effect_slice(out_bytes, cursor, stack);
 }
 
 public machine eff_encode_control_effect_slice(
     out_bytes: @mutable [u8],
-    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
-    control: |eff_enc|::EncodedControlEffect
+    cursor: @mutable |encoded_effects|::EncodedEffectSliceResult,
+    control: |encoded_effects|::EncodedControlEffect
 ) {
-    |eff_enc|::encode_control_effect_slice(out_bytes, cursor, control);
+    |encoded_effects|::encode_control_effect_slice(out_bytes, cursor, control);
 }
 
 public machine eff_validate_size_knowledge(
     semantic: u16,
-    size: |eff_cv|::MachineSizeKnowledge
+    size: |catalog_validation|::MachineSizeKnowledge
 ) -> u8 {
-    |eff_cv|::validate_size_knowledge(semantic, size)
+    |catalog_validation|::validate_size_knowledge(semantic, size)
 }
 
 public machine eff_encode_machine_encoded_effects_identity_slices(
@@ -51,20 +51,20 @@ public machine eff_encode_machine_encoded_effects_identity_slices(
     uses: @[u16],
     defs: @[u16],
     clobbers: @[u16],
-    memory: |eff_enc|::EncodedMemoryEffect,
-    stack: |eff_enc|::EncodedStackEffect,
+    memory: |encoded_effects|::EncodedMemoryEffect,
+    stack: |encoded_effects|::EncodedStackEffect,
     trap: u8,
-    control: |eff_enc|::EncodedControlEffect,
+    control: |encoded_effects|::EncodedControlEffect,
     out_bytes: @mutable [u8]
-) -> |eff_enc|::EncodedEffectSliceResult {
-    |eff_enc|::encode_machine_encoded_effects_identity_slices(reads, writes, uses, defs, clobbers, memory, stack, trap, control, out_bytes)
+) -> |encoded_effects|::EncodedEffectSliceResult {
+    |encoded_effects|::encode_machine_encoded_effects_identity_slices(reads, writes, uses, defs, clobbers, memory, stack, trap, control, out_bytes)
 }
 
 public machine eff_validate_applicability_slice(
-    operands: @[|eff_cv|::RegisterOperandConstraint],
-    applicability: |eff_cv|::MachineAlternativeApplicability
+    operands: @[|catalog_validation|::RegisterOperandConstraint],
+    applicability: |catalog_validation|::MachineAlternativeApplicability
 ) -> bool8 {
-    |eff_cv|::validate_applicability_slice(operands, applicability)
+    |catalog_validation|::validate_applicability_slice(operands, applicability)
 }
 
 public machine eff_ordinary_call_constraints_slices(
@@ -73,8 +73,8 @@ public machine eff_ordinary_call_constraints_slices(
     call_scalar: @[u32],
     call_aggregate: @[u32],
     out_keys: @mutable [u32]
-) -> |eff_cv|::KeyListSliceResult {
-    |eff_cv|::ordinary_call_constraints_slices(call_unit, call_unit_mixed, call_scalar, call_aggregate, out_keys)
+) -> |catalog_validation|::KeyListSliceResult {
+    |catalog_validation|::ordinary_call_constraints_slices(call_unit, call_unit_mixed, call_scalar, call_aggregate, out_keys)
 }
 
 public machine eff_declaration_keys_for_semantic_slices(
@@ -89,8 +89,8 @@ public machine eff_declaration_keys_for_semantic_slices(
     call_normalized_foreign: @[u32],
     call_scalar: @[u32],
     out_keys: @mutable [u32]
-) -> |eff_cv|::KeyListSliceResult {
-    |eff_cv|::declaration_keys_for_semantic_slices(
+) -> |catalog_validation|::KeyListSliceResult {
+    |catalog_validation|::declaration_keys_for_semantic_slices(
         semantic,
         return_i64,
         return_float,
@@ -112,30 +112,30 @@ public machine eff_push_dedup_alias_key_slice(
     primary_key: u32,
     has_alias: bool8,
     alias_key: u32
-) -> |eff_cv|::KeyListSliceResult {
-    |eff_cv|::push_dedup_alias_key_slice(out_keys, count, has_primary, primary_key, has_alias, alias_key)
+) -> |catalog_validation|::KeyListSliceResult {
+    |catalog_validation|::push_dedup_alias_key_slice(out_keys, count, has_primary, primary_key, has_alias, alias_key)
 }
 
 public machine eff_semantic_kind_is_valid(
-    desc: |eff_sk|::SemanticKindDesc
+    desc: |semantic_kind|::SemanticKindDesc
 ) -> bool8 {
-    |eff_sk|::semantic_kind_is_valid(desc)
+    |semantic_kind|::semantic_kind_is_valid(desc)
 }
 
 public machine eff_semantic_kind_indexed_load_bytes(
     tag: u16
-) -> |eff_sk|::OptU16 {
-    |eff_sk|::semantic_kind_indexed_load_bytes(tag)
+) -> |semantic_kind|::OptU16 {
+    |semantic_kind|::semantic_kind_indexed_load_bytes(tag)
 }
 
 public machine eff_alternative_family_from_semantic(
-    desc: |eff_sk|::SemanticKindDesc
-) -> |eff_af|::OptAlternativeFamily {
-    |eff_af|::alternative_family_from_semantic(desc)
+    desc: |semantic_kind|::SemanticKindDesc
+) -> |alternative_family|::OptAlternativeFamily {
+    |alternative_family|::alternative_family_from_semantic(desc)
 }
 
 public machine eff_is_external_effect_barrier(
-    family: |eff_af|::AlternativeFamilyDesc
+    family: |alternative_family|::AlternativeFamilyDesc
 ) -> bool8 {
-    |eff_af|::is_external_effect_barrier(family)
+    |alternative_family|::is_external_effect_barrier(family)
 }

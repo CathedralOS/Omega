@@ -1,7 +1,7 @@
 use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/errors.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
@@ -46,16 +46,16 @@ machine windows_filesystem_kind(
 }
 
 machine windows_filesystem_metadata_result(
-    outcome: |win_fs|::WindowsMetadataResult
+    outcome: |windows_filesystem|::WindowsMetadataResult
 ) -> |filesystem|::MetadataResult {
     let selected_outcome: |filesystem|::MetadataResult = match outcome {
-        |win_fs|::WindowsMetadataResult::Error { code } -> (|filesystem|::MetadataResult::Error { kind: |errors|::windows_filesystem_error(code) }),
-        |win_fs|::WindowsMetadataResult::Value { metadata } -> value(metadata)
+        |windows_filesystem|::WindowsMetadataResult::Error { code } -> (|filesystem|::MetadataResult::Error { kind: |errors|::windows_filesystem_error(code) }),
+        |windows_filesystem|::WindowsMetadataResult::Value { metadata } -> value(metadata)
     };
     selected_outcome
 
     machine value(
-        metadata: |win_fs|::WindowsFileMetadata
+        metadata: |windows_filesystem|::WindowsFileMetadata
     ) -> |filesystem|::MetadataResult {
         transition metadata.length >= 0 {
             true -> valid(metadata),
@@ -64,7 +64,7 @@ machine windows_filesystem_metadata_result(
     }
 
     machine valid(
-        metadata: |win_fs|::WindowsFileMetadata
+        metadata: |windows_filesystem|::WindowsFileMetadata
     ) -> |filesystem|::MetadataResult {
         let windows_identity: |filesystem|::WindowsIdentityResult = match metadata.has_file_id {
             true ->
@@ -110,7 +110,7 @@ machine windows_filesystem_metadata(
     ) -> |filesystem|::MetadataResult
         blocks?
     {
-        let outcome: |win_fs|::WindowsMetadataResult = blocks? |win_fs|::WindowsFilesystemHost::metadata(file.handle);
+        let outcome: |windows_filesystem|::WindowsMetadataResult = blocks? |windows_filesystem|::WindowsFilesystemHost::metadata(file.handle);
         windows_filesystem_metadata_result(outcome)
     }
 }
@@ -122,7 +122,7 @@ machine windows_filesystem_metadata_path(
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    let outcome: |win_fs|::WindowsMetadataResult = blocks? |win_fs|::WindowsFilesystemHost::read_metadata(path, no_follow);
+    let outcome: |windows_filesystem|::WindowsMetadataResult = blocks? |windows_filesystem|::WindowsFilesystemHost::read_metadata(path, no_follow);
     windows_filesystem_metadata_result(outcome)
 }
 
@@ -248,7 +248,7 @@ machine windows_filesystem_set_times(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_file_time(file.handle, accessed, modified);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::set_file_time(file.handle, accessed, modified);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -274,7 +274,7 @@ machine windows_filesystem_set_permissions(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_path_readonly(path, readonly);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::set_path_readonly(path, readonly);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -310,7 +310,7 @@ machine windows_filesystem_set_file_permissions(
     ) -> |filesystem|::UnitResult
         blocks?
     {
-        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_handle_readonly(file.handle, readonly);
+        let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::set_handle_readonly(file.handle, readonly);
         |errors|::windows_filesystem_unit(status)
     }
 }

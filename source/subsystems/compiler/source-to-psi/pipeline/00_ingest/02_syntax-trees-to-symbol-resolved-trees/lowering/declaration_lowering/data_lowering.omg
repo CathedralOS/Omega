@@ -174,10 +174,10 @@ machine classify_type_params_loop(
             }
         },
         true -> {
-            let param: TypeParamEntry = params[index];
-            let is_machine: bool8 = param.kind == TYPE_PARAM_MACHINE_INFERRED || param.kind == TYPE_PARAM_MACHINE_REQ_ID || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL
-                || param.kind == TYPE_PARAM_MACHINE_NOMINAL;
-            match is_machine && !param.has_contract {
+            let parameter: TypeParamEntry = params[index];
+            let is_machine: bool8 = parameter.kind == TYPE_PARAM_MACHINE_INFERRED || parameter.kind == TYPE_PARAM_MACHINE_REQ_ID || parameter.kind == TYPE_PARAM_MACHINE_STRUCTURAL
+                || parameter.kind == TYPE_PARAM_MACHINE_NOMINAL;
+            match is_machine && !parameter.has_contract {
                 true ->
                     TypeParamLoweringSummary {
                         status: TYPE_PARAM_ERR_MISSING_MACHINE_CONTRACT,
@@ -186,7 +186,7 @@ machine classify_type_params_loop(
                         pending_callable_type_count: 0u32
                     },
                 false ->
-                    match param.kind == TYPE_PARAM_PROPOSITION && !param.has_contract {
+                    match parameter.kind == TYPE_PARAM_PROPOSITION && !parameter.has_contract {
                         true ->
                             TypeParamLoweringSummary {
                                 status: TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT,
@@ -195,8 +195,8 @@ machine classify_type_params_loop(
                                 pending_callable_type_count: 0u32
                             },
                         false -> {
-                            let needs_reach: bool8 = param.kind == TYPE_PARAM_PROOF || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL;
-                            let next_callable: u32 = match param.kind == TYPE_PARAM_MACHINE_INFERRED {
+                            let needs_reach: bool8 = parameter.kind == TYPE_PARAM_PROOF || parameter.kind == TYPE_PARAM_MACHINE_STRUCTURAL;
+                            let next_callable: u32 = match parameter.kind == TYPE_PARAM_MACHINE_INFERRED {
                                 true -> saturating_inc_u32(callable_count),
                                 false -> callable_count
                             };
@@ -302,11 +302,11 @@ machine collect_origins_loop(
                 true -> mark_origin_overflow(counts),
                 false -> {
                     let top_slot: u32 = work_len - 1u32;
-                    let top_idx: u64 = top_slot as u64;
-                    match top_idx < worklist.length {
+                    let top_index: u64 = top_slot as u64;
+                    match top_index < worklist.length {
                         false -> mark_origin_overflow(counts),
                         true -> {
-                            let handle: u32 = worklist[top_idx];
+                            let handle: u32 = worklist[top_index];
                             let h_idx: u64 = handle as u64;
                             match h_idx < nodes.length && h_idx < visited.length {
                                 false -> mark_origin_overflow(counts),
@@ -316,7 +316,7 @@ machine collect_origins_loop(
                                         false -> {
                                             visited[h_idx] = 1u8;
                                             let node: TypeRefOriginNode = nodes[h_idx];
-                                            let next_exprs: u32 = match node.has_const_norm && node.authored_expr_valid {
+                                            let next_expressions: u32 = match node.has_const_norm && node.authored_expr_valid {
                                                 true -> saturating_inc_u32(counts.authored_expr_count),
                                                 false -> counts.authored_expr_count
                                             };
@@ -330,7 +330,7 @@ machine collect_origins_loop(
                                             };
                                             let next_counts: DerivedOriginCounts = DerivedOriginCounts {
                                                 visited_nodes: saturating_inc_u32(counts.visited_nodes),
-                                                authored_expr_count: next_exprs,
+                                                authored_expr_count: next_expressions,
                                                 selection_origin_count: next_sels,
                                                 builtin_operator_count: next_ops,
                                                 overflow: counts.overflow
@@ -349,13 +349,21 @@ machine collect_origins_loop(
                                                     match p2.overflow {
                                                         true -> mark_origin_overflow(next_counts),
                                                         false -> {
-                                                            let p3: WorklistPushResult = match node.kind == TYPE_GRAPH_BINARY {
+                                                            let third_worklist_push_result: WorklistPushResult = match node.kind == TYPE_GRAPH_BINARY {
                                                                 true -> push_worklist(worklist, p2.len, node.child_b),
                                                                 false -> WorklistPushResult { len: p2.len, overflow: false }
                                                             };
-                                                            match p3.overflow {
+                                                            match third_worklist_push_result.overflow {
                                                                 true -> mark_origin_overflow(next_counts),
-                                                                false -> collect_origins_loop(nodes, visited, worklist, p3.len, next_counts, budget - 1u64)
+                                                                false ->
+                                                                    collect_origins_loop(
+                                                                        nodes,
+                                                                        visited,
+                                                                        worklist,
+                                                                        third_worklist_push_result.len,
+                                                                        next_counts,
+                                                                        budget - 1u64
+                                                                    )
                                                             }
                                                         }
                                                     }
@@ -378,17 +386,17 @@ public machine collect_derived_const_arg_origins(
     visited: @mutable [u8],
     worklist: @mutable [u32]
 ) -> DerivedOriginCounts {
-    let init: DerivedOriginCounts = DerivedOriginCounts {
+    let derived_origin_counts: DerivedOriginCounts = DerivedOriginCounts {
         visited_nodes: 0u32,
         authored_expr_count: 0u32,
         selection_origin_count: 0u32,
         builtin_operator_count: 0u32,
         overflow: false
     };
-    let first_param: WorklistPushResult = push_worklist(worklist, 0u32, root);
-    let outcome: DerivedOriginCounts = match first_param.overflow {
-        true -> mark_origin_overflow(init),
-        false -> collect_origins_loop(nodes, visited, worklist, first_param.len, init, origin_dfs_budget(nodes.length))
+    let first_worklist_push_result: WorklistPushResult = push_worklist(worklist, 0u32, root);
+    let outcome: DerivedOriginCounts = match first_worklist_push_result.overflow {
+        true -> mark_origin_overflow(derived_origin_counts),
+        false -> collect_origins_loop(nodes, visited, worklist, first_worklist_push_result.len, derived_origin_counts, origin_dfs_budget(nodes.length))
     };
     outcome
 }

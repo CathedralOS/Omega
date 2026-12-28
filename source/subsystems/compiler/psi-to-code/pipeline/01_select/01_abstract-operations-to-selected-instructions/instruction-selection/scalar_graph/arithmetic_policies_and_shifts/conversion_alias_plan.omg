@@ -7,7 +7,7 @@
 //     stores reject cross-type on all operands; terminators/other ops reject both)
 //   - Early exit when all candidates have been rejected (`remaining_aliasable == 0`)
 
-use arithmetic_policies_and_shifts.omg as aps;
+use arithmetic_policies_and_shifts.omg;
 
 public const ALIAS_NONE: u8 = 0u8;
 public const ALIAS_SAME_TYPE_BIT: u8 = 1u8;
@@ -32,8 +32,8 @@ public data AliasDefinitionRow [copy] {
     definition_kind: u8;
     has_empty_path_or_indices: bool8;
     has_case_filter: bool8;
-    source_type: |aps|::ScalarTypeDesc;
-    result_type: |aps|::ScalarTypeDesc;
+    source_type: |arithmetic_policies_and_shifts|::ScalarTypeDesc;
+    result_type: |arithmetic_policies_and_shifts|::ScalarTypeDesc;
 }
 
 public data AliasConsumerRow [copy] {
@@ -54,10 +54,20 @@ public machine is_alias_candidate(
                 true -> row.has_empty_path_or_indices && !row.has_case_filter,
                 false ->
                     match row.definition_kind == DEF_KIND_INTEGER_WIDEN {
-                        true -> |aps|::conversion_normalization(|aps|::CONV_WIDEN, row.source_type, row.result_type) == |aps|::NORM_COPY_I64,
+                        true ->
+                            |arithmetic_policies_and_shifts|::conversion_normalization(
+                                |arithmetic_policies_and_shifts|::CONV_WIDEN,
+                                row.source_type,
+                                row.result_type
+                            ) == |arithmetic_policies_and_shifts|::NORM_COPY_I64,
                         false ->
                             match row.definition_kind == DEF_KIND_INTEGER_EXACT_CAST {
-                                true -> |aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, row.source_type, row.result_type) == |aps|::NORM_COPY_I64,
+                                true ->
+                                    |arithmetic_policies_and_shifts|::conversion_normalization(
+                                        |arithmetic_policies_and_shifts|::CONV_EXACT_CAST,
+                                        row.source_type,
+                                        row.result_type
+                                    ) == |arithmetic_policies_and_shifts|::NORM_COPY_I64,
                                 false -> false
                             }
                     }

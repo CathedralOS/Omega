@@ -803,25 +803,25 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     module.machines.push(target_machine);
     module.identities = identities.build();
 
-    let caller_decl = packet.declarations.push(declaration_row(
+    let caller_declaration = packet.declarations.push(declaration_row(
         "caller",
         package(1),
         SelectionPurpose::Product,
     ));
-    let target_decl = packet.declarations.push(declaration_row(
+    let target_declaration = packet.declarations.push(declaration_row(
         "target",
         package(2),
         SelectionPurpose::Product,
     ));
-    let folded_helper_decl = packet.declarations.push(declaration_row(
+    let folded_helper_declaration = packet.declarations.push(declaration_row(
         "folded_helper",
         package(1),
         SelectionPurpose::Product,
     ));
 
     let mut call_question = source_question(
-        caller_decl,
-        SelectionReference::Declaration(target_decl),
+        caller_declaration,
+        SelectionReference::Declaration(target_declaration),
         SelectionPurpose::Product,
     );
     call_question.form = SelectionForm::Published;
@@ -829,8 +829,8 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     let call_qid = packet.questions.push(call_question);
 
     let mut desc_question = source_question(
-        caller_decl,
-        SelectionReference::Declaration(target_decl),
+        caller_declaration,
+        SelectionReference::Declaration(target_declaration),
         SelectionPurpose::Product,
     );
     desc_question.form = SelectionForm::Published;
@@ -838,23 +838,23 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     let desc_qid = packet.questions.push(desc_question);
 
     packet.joins.push(SelectionJoin::Machine {
-        declaration: caller_decl,
+        declaration: caller_declaration,
         machine: caller_id,
         head: BlockId::new(1).unwrap(),
     });
     packet.joins.push(SelectionJoin::Machine {
-        declaration: target_decl,
+        declaration: target_declaration,
         machine: target_id,
         head: BlockId::new(1).unwrap(),
     });
     packet.joins.push(SelectionJoin::Machine {
-        declaration: folded_helper_decl,
+        declaration: folded_helper_declaration,
         machine: target_id,
         head: BlockId::new(2).unwrap(),
     });
     packet.joins.push(SelectionJoin::Invocation {
         question: call_qid,
-        original_caller: caller_decl,
+        original_caller: caller_declaration,
         machine: caller_id,
         site: CallableInvocationSite::Invocation(InvocationSite::Operation(
             OperationId::new(1).unwrap(),
@@ -866,7 +866,7 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
         machine: caller_id,
         operation: OperationId::new(2).unwrap(),
         descriptor,
-        selected: target_decl,
+        selected: target_declaration,
     });
 
     // Baseline with distinct heads and target entry declaration selected is valid.
@@ -875,7 +875,7 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     // Direct call cannot attribute execution to a folded non-entry helper inside `target`.
     let mut bad_call = packet.clone();
     bad_call.questions.get_mut(call_qid).unwrap().selected =
-        SelectionReference::Declaration(folded_helper_decl);
+        SelectionReference::Declaration(folded_helper_declaration);
     assert!(
         validate_selection_questions(&module, &bad_call)
             .unwrap_err()
@@ -885,9 +885,9 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     // Machine descriptor cannot attribute execution to a folded non-entry helper inside `target`.
     let mut bad_desc = packet.clone();
     bad_desc.questions.get_mut(desc_qid).unwrap().selected =
-        SelectionReference::Declaration(folded_helper_decl);
+        SelectionReference::Declaration(folded_helper_declaration);
     if let SelectionJoin::Descriptor { selected, .. } = bad_desc.joins.last_mut().unwrap() {
-        *selected = folded_helper_decl;
+        *selected = folded_helper_declaration;
     }
     assert!(
         validate_selection_questions(&module, &bad_desc)
@@ -898,7 +898,7 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
     // Two distinct declarations cannot share the same `(machine, head)` block.
     let mut colliding_head = packet;
     colliding_head.joins.push(SelectionJoin::Machine {
-        declaration: folded_helper_decl,
+        declaration: folded_helper_declaration,
         machine: target_id,
         head: BlockId::new(1).unwrap(),
     });

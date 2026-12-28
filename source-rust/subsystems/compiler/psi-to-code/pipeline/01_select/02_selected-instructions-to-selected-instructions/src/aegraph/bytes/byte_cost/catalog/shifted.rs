@@ -20,8 +20,8 @@ fn expected_word(word: u32) -> Witness {
 
 // x0 (rax) is the base. The index is x0 for a product, x1 (rcx) for
 // two independent inputs. Always use x2 (rdx) for the distinct result.
-fn expected_add(arch: Architecture, shift: u32, index: u32) -> Option<Witness> {
-    match arch {
+fn expected_add(architecture: Architecture, shift: u32, index: u32) -> Option<Witness> {
+    match architecture {
         Architecture::Aarch64 => Some(expected_word(0x8b00_0002 | index << 16 | shift << 10)),
         Architecture::X86_64 if shift <= 3 => Some(Witness {
             bytes: [0x48, 0x8d, 0x14, ((shift << 6) | (index << 3)) as u8],
@@ -35,18 +35,18 @@ fn expected_add(arch: Architecture, shift: u32, index: u32) -> Option<Witness> {
     }
 }
 
-fn product_catalog(arch: Architecture, coefficient: u64) -> Vec<Witness> {
+fn product_catalog(architecture: Architecture, coefficient: u64) -> Vec<Witness> {
     // Enumerate legal words, then evaluate their coefficient. Do not
     // factor the source literal as the production matcher does.
     let mut expected = Vec::new();
     for shift in 1..64 {
         let scale = 1u64 << shift;
         if 1 + scale == coefficient
-            && let Some(add) = expected_add(arch, shift, 0)
+            && let Some(add) = expected_add(architecture, shift, 0)
         {
             expected.push(add);
         }
-        if arch == Architecture::Aarch64 && 1u64.wrapping_sub(scale) == coefficient {
+        if architecture == Architecture::Aarch64 && 1u64.wrapping_sub(scale) == coefficient {
             expected.push(expected_word(0xcb00_0002 | shift << 10));
         }
     }

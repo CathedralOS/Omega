@@ -23,10 +23,10 @@ impl Binary {
     }
 }
 
-fn inst_is_unconstrained(inst: &SelectedInstruction) -> bool {
-    inst.implicit_uses.is_empty()
-        && inst.implicit_defs.is_empty()
-        && inst.operands.iter().all(|operand| {
+fn inst_is_unconstrained(instruction: &SelectedInstruction) -> bool {
+    instruction.implicit_uses.is_empty()
+        && instruction.implicit_defs.is_empty()
+        && instruction.operands.iter().all(|operand| {
             operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
         })
 }
@@ -53,16 +53,16 @@ fn row_is_clean_packed(row: &RegisterInstructionConstraint, expected_operands: u
 fn can_transfer_producers(
     instructions: &[SelectedInstruction],
     producers: &[usize],
-    consumer_idx: usize,
+    consumer_index: usize,
 ) -> bool {
-    if !instructions[consumer_idx]
+    if !instructions[consumer_index]
         .provenance
         .work_settles_only_claimed_sites()
     {
         return false;
     }
     for &prod_idx in producers {
-        if prod_idx >= consumer_idx {
+        if prod_idx >= consumer_index {
             return false;
         }
         let prod = &instructions[prod_idx];
@@ -73,11 +73,13 @@ fn can_transfer_producers(
             return false;
         }
         if !prod.provenance.work.is_empty()
-            && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
-                mid.kind.effect().may_trap
-                    || mid.kind.is_call_or_barrier()
-                    || mid.provenance.has_any_obligations()
-            })
+            && instructions[prod_idx + 1..consumer_index]
+                .iter()
+                .any(|mid| {
+                    mid.kind.effect().may_trap
+                        || mid.kind.is_call_or_barrier()
+                        || mid.provenance.has_any_obligations()
+                })
         {
             return false;
         }
@@ -88,11 +90,11 @@ fn can_transfer_producers(
 fn transfer_producers(
     instructions: &mut [SelectedInstruction],
     producers: &[usize],
-    consumer_idx: usize,
+    consumer_index: usize,
 ) {
     for &prod_idx in producers {
         let prod_prov = std::mem::take(&mut instructions[prod_idx].provenance);
-        merge_provenance_into(&mut instructions[consumer_idx].provenance, prod_prov);
+        merge_provenance_into(&mut instructions[consumer_index].provenance, prod_prov);
     }
 }
 
@@ -219,7 +221,7 @@ pub(super) fn fold_block(
                     && can_transfer_producers(&block.instructions, &[xor, and], index)
                 {
                     let inst = &mut block.instructions[index];
-                    let inst_id = inst.id;
+                    let instruction_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(
                         inst,
@@ -227,7 +229,7 @@ pub(super) fn fold_block(
                         row,
                         &[mask, first_value, second_value, destination],
                     );
-                    rehomed_origins.push((destination, inst_id, 3));
+                    rehomed_origins.push((destination, instruction_id, 3));
                     transfer_producers(&mut block.instructions, &[xor, and], index);
                     changed = true;
                 } else if track {
@@ -306,10 +308,10 @@ pub(super) fn fold_block(
                     && can_transfer_producers(&block.instructions, &[and_idx, andnot_idx], index)
                 {
                     let inst = &mut block.instructions[index];
-                    let inst_id = inst.id;
+                    let instruction_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, if_true, if_false, destination]);
-                    rehomed_origins.push((destination, inst_id, 3));
+                    rehomed_origins.push((destination, instruction_id, 3));
                     transfer_producers(&mut block.instructions, &[and_idx, andnot_idx], index);
                     changed = true;
                 }
@@ -330,14 +332,14 @@ pub(super) fn fold_block(
 }
 
 fn replace_operands(
-    inst: &mut SelectedInstruction,
+    instruction: &mut SelectedInstruction,
     key: RegisterConstraintKey,
     row: &RegisterInstructionConstraint,
-    regs: &[VirtualRegisterId],
+    registers: &[VirtualRegisterId],
 ) {
-    inst.constraint = key;
-    inst.operands = make_operands(row, regs).into();
-    inst.implicit_uses = (row.implicit_uses).as_slice().into();
-    inst.implicit_defs = (row.implicit_defs).as_slice().into();
-    inst.clobbers = (row.clobbers).as_slice().into();
+    instruction.constraint = key;
+    instruction.operands = make_operands(row, registers).into();
+    instruction.implicit_uses = (row.implicit_uses).as_slice().into();
+    instruction.implicit_defs = (row.implicit_defs).as_slice().into();
+    instruction.clobbers = (row.clobbers).as_slice().into();
 }

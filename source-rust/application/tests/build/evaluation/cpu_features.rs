@@ -40,13 +40,17 @@ machine main() {
             r#"use {{omega}}/language/core/hardware/aarch64.omg as chip;
 machine main() {{ let observed: bool8 = {marker} |chip|::cpu_supports(|chip|::Feature::DotProd); }}"#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "feature-waiting",
             &[("build.omg", build), ("main.omg", &marked)],
             &["--check", "build.omg"],
         );
-        assert_eq!(ok, marker.ends_with('?'), "{marker}: {report}");
-        if !ok {
+        assert_eq!(
+            command_succeeded,
+            marker.ends_with('?'),
+            "{marker}: {report}"
+        );
+        if !command_succeeded {
             assert!(
                 report.contains("CPU feature queries never suspend or block"),
                 "{report}"
@@ -59,7 +63,7 @@ machine main() {{ let observed: bool8 = {marker} |chip|::cpu_supports(|chip|::Fe
         .replace("false -> done()", "false -> guarded()");
     let imitation = source.replace("{omega}/language/core/hardware/aarch64.omg", "other.omg");
     for invalid in [reversed, imitation] {
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "unproved-feature",
             &[
                 ("build.omg", build),
@@ -73,7 +77,7 @@ public machine cpu_supports(feature: Feature) -> bool8 { false }",
             &["--check", "build.omg"],
         );
         assert!(
-            !ok && report.contains("cannot prove requires contract"),
+            !command_succeeded && report.contains("cannot prove requires contract"),
             "{report}"
         );
     }
@@ -195,12 +199,12 @@ machine main() {
             ("Sha3", "Runtime"),
             ("Neon", policy),
         ]);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "arm-baseline-override",
             &[("build.omg", &plan), ("main.omg", source)],
             &["--check", "--target", "macos_arm64", "build.omg"],
         );
-        assert_eq!(ok, accepted, "{policy}: {report}");
+        assert_eq!(command_succeeded, accepted, "{policy}: {report}");
         if policy == "Runtime" {
             assert!(report.contains("uncovered Trap"), "{report}");
         } else if policy == "Disabled" {
@@ -640,7 +644,7 @@ fn arch_aarch64_missing_feature_precondition_is_refused_at_compile_time() {
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/build.omg");
     let dotprod_zero_main =
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/main.omg");
-    let dotprod_acc_main = r#"use {hardware}/aarch64/aarch64.omg as reg;
+    let dot_product_accumulation_source = r#"use {hardware}/aarch64/aarch64.omg as reg;
 use {hardware}/aarch64/dotprod.omg;
 
 machine main() {
@@ -672,7 +676,10 @@ machine main() {
     for target in ["linux_arm64", "windows_arm64"] {
         for (case_name, source) in [
             ("arch-aarch64-missing-dotprod-zero", dotprod_zero_main),
-            ("arch-aarch64-missing-dotprod-u32", dotprod_acc_main),
+            (
+                "arch-aarch64-missing-dotprod-u32",
+                dot_product_accumulation_source,
+            ),
             ("arch-aarch64-missing-dotprod-s32", dotprod_signed_main),
             ("arch-aarch64-missing-pmull", pmull_main),
         ] {

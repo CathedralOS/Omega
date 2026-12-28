@@ -43,7 +43,7 @@ public machine write_value(
 public machine read_value(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable IntegerValue
+    output: @mutable IntegerValue
 ) -> u8 {
     let sign: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match {
@@ -58,7 +58,7 @@ public machine read_value(
             match high.status == |codec|::CODEC_OK {
                 false -> high.status,
                 true -> {
-                    $out = IntegerValue { sign_tag: sign.value, low: low.value, high: high.value };
+                    $output = IntegerValue { sign_tag: sign.value, low: low.value, high: high.value };
                     |codec|::CODEC_OK
                 }
             }
@@ -72,7 +72,7 @@ public machine read_value(
 public machine read_range(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable IntegerRange
+    output: @mutable IntegerRange
 ) -> u8 {
     let carrier: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     mutable minimum: IntegerValue;
@@ -87,7 +87,7 @@ public machine read_range(
     };
     match last == |codec|::CODEC_OK {
         true -> {
-            $out = IntegerRange {
+            $output = IntegerRange {
                 integer_type: carrier.value,
                 minimum: minimum,
                 maximum: maximum

@@ -13,7 +13,7 @@ frame deduplication, and package command transaction state/target admission chec
 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
-use {omega_arena}/direct_probe.omg as dp;
+use {omega_arena}/direct_probe.omg;
 
 public const PURPOSE_PRODUCT: u8 = 0;
 public const PURPOSE_BUILD: u8 = 1;
@@ -278,10 +278,10 @@ machine insert_req_sorted_shift(
 {
     let outcome: u64 = match index > 0 {
         true -> {
-            let prev: RequestEntry = entries[index - 1];
-            match req_key_less(entry.purpose, entry.ordinal, prev.purpose, prev.ordinal) {
+            let previous_request_entry: RequestEntry = entries[index - 1];
+            match req_key_less(entry.purpose, entry.ordinal, previous_request_entry.purpose, previous_request_entry.ordinal) {
                 true -> {
-                    entries[index] = prev;
+                    entries[index] = previous_request_entry;
                     insert_req_sorted_shift(entries, entry, index - 1)
                 },
                 false -> {
@@ -455,10 +455,17 @@ machine insert_completed_sorted_shift(
 {
     let outcome: u64 = match insert_index > 0 {
         true -> {
-            let prev: CompletedDependencyEntry = entries[insert_index - 1];
-            match completed_key_less(entry.package_id, entry.purpose, entry.target, prev.package_id, prev.purpose, prev.target) {
+            let previous_completed_dependency_entry: CompletedDependencyEntry = entries[insert_index - 1];
+            match completed_key_less(
+                    entry.package_id,
+                    entry.purpose,
+                    entry.target,
+                    previous_completed_dependency_entry.package_id,
+                    previous_completed_dependency_entry.purpose,
+                    previous_completed_dependency_entry.target
+                ) {
                 true -> {
-                    entries[insert_index] = prev;
+                    entries[insert_index] = previous_completed_dependency_entry;
                     insert_completed_sorted_shift(entries, entry, insert_index - 1)
                 },
                 false -> {
@@ -751,31 +758,31 @@ machine contains_u64_prefix(
 
 machine merge_keys_loop(
     frame: @mutable [u64],
-    frame_len: u64,
+    frame_length: u64,
     keys: @[u64],
     index: u64
 ) -> u64
-    requires frame_len <= frame.length, index <= keys.length
+    requires frame_length <= frame.length, index <= keys.length
     ensures result <= frame.length
     terminates by keys.length - index
 {
     let outcome: u64 = match index < keys.length {
         true -> {
             let key: u64 = keys[index];
-            match contains_u64_prefix(frame, frame_len, key, 0) {
-                true -> merge_keys_loop(frame, frame_len, keys, index + 1),
+            match contains_u64_prefix(frame, frame_length, key, 0) {
+                true -> merge_keys_loop(frame, frame_length, keys, index + 1),
                 false -> {
-                    match frame_len < frame.length {
+                    match frame_length < frame.length {
                         true -> {
-                            frame[frame_len] = key;
-                            merge_keys_loop(frame, frame_len + 1, keys, index + 1)
+                            frame[frame_length] = key;
+                            merge_keys_loop(frame, frame_length + 1, keys, index + 1)
                         },
-                        false -> frame_len
+                        false -> frame_length
                     }
                 }
             }
         },
-        false -> frame_len
+        false -> frame_length
     };
     outcome
 }
@@ -788,18 +795,18 @@ const U64_SET_CAP: u64 = 128u64;
 machine seed_frame_set_loop(
     frame: @[u64],
     index: u64,
-    frame_len: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    slots: @mutable [|dp|::DirectProbeSlotU64U32]
+    frame_length: u64,
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 )
-    requires frame_len <= frame.length && index <= frame_len
-    terminates by frame_len - index
+    requires frame_length <= frame.length && index <= frame_length
+    terminates by frame_length - index
 {
-    match index >= frame_len {
+    match index >= frame_length {
         true -> {},
         false -> {
-            _ = |dp|::direct_probe_u64_u32_insert(hdr, slots, frame[index], 1u32);
-            seed_frame_set_loop(frame, index + 1u64, frame_len, hdr, slots)
+            _ = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, slots, frame[index], 1u32);
+            seed_frame_set_loop(frame, index + 1u64, frame_length, direct_probe_header, slots)
         }
     };
 }
@@ -809,8 +816,8 @@ machine merge_keys_indexed_loop(
     frame_len: u64,
     keys: @[u64],
     index: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    slots: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> u64
     requires frame_len <= frame.length && index <= keys.length
     ensures result <= frame.length
@@ -823,21 +830,21 @@ machine merge_keys_indexed_loop(
                 true -> frame_len,
                 false -> {
                     let key: u64 = keys[index];
-                    let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, key, 1u32);
-                    match ins.status == |dp|::DIRECT_PROBE_OK && !ins.replaced {
+                    let ins: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, slots, key, 1u32);
+                    match ins.status == |direct_probe|::DIRECT_PROBE_OK && !ins.replaced {
                         true -> {
                             frame[frame_len] = key;
-                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, hdr, slots)
+                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, direct_probe_header, slots)
                         },
                         false ->
-                            match ins.status == |dp|::DIRECT_PROBE_OK {
-                                true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, hdr, slots),
+                            match ins.status == |direct_probe|::DIRECT_PROBE_OK {
+                                true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, direct_probe_header, slots),
                                 false ->
                                     match contains_u64_prefix(frame, frame_len, key, 0u64) {
-                                        true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, hdr, slots),
+                                        true -> merge_keys_indexed_loop(frame, frame_len, keys, index + 1u64, direct_probe_header, slots),
                                         false -> {
                                             frame[frame_len] = key;
-                                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, hdr, slots)
+                                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, index + 1u64, direct_probe_header, slots)
                                         }
                                     }
                             }
@@ -852,8 +859,8 @@ machine merge_keys_indexed_loop(
 machine check_unique_aliases_indexed_loop(
     aliases: @[u64],
     index: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    slots: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> bool8
     requires index <= aliases.length
     terminates by aliases.length - index
@@ -862,17 +869,17 @@ machine check_unique_aliases_indexed_loop(
         true -> true,
         false -> {
             let current: u64 = aliases[index];
-            let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, current, 1u32);
-            match ins.status == |dp|::DIRECT_PROBE_OK {
+            let ins: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, slots, current, 1u32);
+            match ins.status == |direct_probe|::DIRECT_PROBE_OK {
                 true ->
                     match ins.replaced {
                         true -> false,
-                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, hdr, slots)
+                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, direct_probe_header, slots)
                     },
                 false ->
                     match contains_u64_prefix(aliases, index, current, 0u64) {
                         true -> false,
-                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, hdr, slots)
+                        false -> check_unique_aliases_indexed_loop(aliases, index + 1u64, direct_probe_header, slots)
                     }
             }
         }
@@ -882,30 +889,35 @@ machine check_unique_aliases_indexed_loop(
 
 public machine merge_bundled_child_frame(
     frame: @mutable [u64],
-    frame_len: u64,
+    frame_length: u64,
     transitive_keys: @[u64],
     self_key: u64
 ) -> u64
-    requires frame_len <= frame.length
+    requires frame_length <= frame.length
     ensures result <= frame.length
 {
     let outcome: u64 = match transitive_keys.length > 12u64 && frame.length <= U64_SET_CAP {
         true -> {
-            mutable slots: [|dp|::DirectProbeSlotU64U32; 256];
-            mutable hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable slots[..], U64_SET_SLOTS);
-            seed_frame_set_loop(@frame[..], 0u64, frame_len, @mutable hdr, @mutable slots[..]);
-            let after_trans: u64 = merge_keys_indexed_loop(frame, frame_len, transitive_keys, 0u64, @mutable hdr, @mutable slots[..]);
+            mutable slots: [|direct_probe|::DirectProbeSlotU64U32; 256];
+            mutable direct_probe_header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(@mutable slots[..], U64_SET_SLOTS);
+            seed_frame_set_loop(@frame[..], 0u64, frame_length, @mutable direct_probe_header, @mutable slots[..]);
+            let after_trans: u64 = merge_keys_indexed_loop(frame, frame_length, transitive_keys, 0u64, @mutable direct_probe_header, @mutable slots[..]);
             match after_trans < frame.length {
                 false -> after_trans,
                 true -> {
-                    let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(@mutable hdr, @mutable slots[..], self_key, 1u32);
-                    match ins.status == |dp|::DIRECT_PROBE_OK && !ins.replaced {
+                    let ins: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
+                        @mutable direct_probe_header,
+                        @mutable slots[..],
+                        self_key,
+                        1u32
+                    );
+                    match ins.status == |direct_probe|::DIRECT_PROBE_OK && !ins.replaced {
                         true -> {
                             frame[after_trans] = self_key;
                             after_trans + 1u64
                         },
                         false ->
-                            match ins.status == |dp|::DIRECT_PROBE_OK || contains_u64_prefix(frame, after_trans, self_key, 0u64) {
+                            match ins.status == |direct_probe|::DIRECT_PROBE_OK || contains_u64_prefix(frame, after_trans, self_key, 0u64) {
                                 true -> after_trans,
                                 false -> {
                                     frame[after_trans] = self_key;
@@ -917,7 +929,7 @@ public machine merge_bundled_child_frame(
             }
         },
         false -> {
-            let after_trans: u64 = merge_keys_loop(frame, frame_len, transitive_keys, 0);
+            let after_trans: u64 = merge_keys_loop(frame, frame_length, transitive_keys, 0);
             match contains_u64_prefix(frame, after_trans, self_key, 0) {
                 true -> after_trans,
                 false -> {
@@ -984,9 +996,12 @@ public machine check_unique_supplied_aliases(
         false ->
             match aliases.length > 12u64 && aliases.length <= U64_SET_CAP {
                 true -> {
-                    mutable slots: [|dp|::DirectProbeSlotU64U32; 256];
-                    mutable hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable slots[..], U64_SET_SLOTS);
-                    check_unique_aliases_indexed_loop(aliases, 0u64, @mutable hdr, @mutable slots[..])
+                    mutable slots: [|direct_probe|::DirectProbeSlotU64U32; 256];
+                    mutable direct_probe_header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(
+                        @mutable slots[..],
+                        U64_SET_SLOTS
+                    );
+                    check_unique_aliases_indexed_loop(aliases, 0u64, @mutable direct_probe_header, @mutable slots[..])
                 },
                 false -> check_unique_aliases_loop(aliases, 1, aliases[0], true)
             }
@@ -1042,9 +1057,9 @@ machine shift_u64_right(
 {
     match destination > slot {
         true -> {
-            let prev: u64 = destination - 1u64;
-            buffer[destination] = buffer[prev];
-            shift_u64_right(buffer, prev, slot)
+            let previous_index: u64 = destination - 1u64;
+            buffer[destination] = buffer[previous_index];
+            shift_u64_right(buffer, previous_index, slot)
         },
         false -> {}
     };
@@ -1136,15 +1151,15 @@ machine check_unique_aliases_sorted_tail(
     aliases: @[u64],
     index: u64,
     seen: @mutable [u64],
-    seen_len: u64
+    seen_length: u64
 ) -> bool8
     requires index <= aliases.length
-    requires seen_len <= seen.length
+    requires seen_length <= seen.length
     terminates by aliases.length - index
 {
     let selected_outcome: bool8 = match index < aliases.length {
         true -> {
-            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, aliases[index]);
+            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_length, aliases[index]);
             match outcome.inserted {
                 true -> check_unique_aliases_sorted_tail(aliases, index + 1u64, seen, outcome.new_len),
                 false -> false
@@ -1207,23 +1222,23 @@ public machine check_unique_supplied_aliases_indexed(
 
 machine seed_sorted_seen_keys(
     frame: @[u64],
-    frame_len: u64,
+    frame_length: u64,
     index: u64,
     seen: @mutable [u64],
-    seen_len: u64
+    seen_length: u64
 ) -> u64
-    requires frame_len <= frame.length
-    requires index <= frame_len
-    requires seen_len <= seen.length
+    requires frame_length <= frame.length
+    requires index <= frame_length
+    requires seen_length <= seen.length
     ensures result <= seen.length
-    terminates by frame_len - index
+    terminates by frame_length - index
 {
-    let selected_outcome: u64 = match index < frame_len {
+    let selected_outcome: u64 = match index < frame_length {
         true -> {
-            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, frame[index]);
-            seed_sorted_seen_keys(frame, frame_len, index + 1u64, seen, outcome.new_len)
+            let outcome: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_length, frame[index]);
+            seed_sorted_seen_keys(frame, frame_length, index + 1u64, seen, outcome.new_len)
         },
-        false -> seen_len
+        false -> seen_length
     };
     selected_outcome
 }
@@ -1274,18 +1289,18 @@ machine merge_keys_indexed_loop(
 // flat sorted binary-search deduplication over `seen_scratch`.
 public machine merge_bundled_child_frame_indexed(
     frame: @mutable [u64],
-    frame_len: u64,
+    frame_length: u64,
     transitive_keys: @[u64],
     self_key: u64,
     seen_scratch: @mutable [u64]
 ) -> u64
-    requires frame_len <= frame.length
+    requires frame_length <= frame.length
     ensures result <= frame.length
 {
-    let seeded_len: u64 = seed_sorted_seen_keys(@frame[..], frame_len, 0u64, seen_scratch, 0u64);
-    let merged: MergeFrameResult = merge_keys_indexed_loop(frame, frame_len, transitive_keys, 0u64, seen_scratch, seeded_len);
-    let self_res: InsertUniqueResult = insert_sorted_u64_unique(seen_scratch, merged.seen_len, self_key);
-    let outcome: u64 = match self_res.inserted {
+    let seeded_length: u64 = seed_sorted_seen_keys(@frame[..], frame_length, 0u64, seen_scratch, 0u64);
+    let merged: MergeFrameResult = merge_keys_indexed_loop(frame, frame_length, transitive_keys, 0u64, seen_scratch, seeded_length);
+    let self_result: InsertUniqueResult = insert_sorted_u64_unique(seen_scratch, merged.seen_len, self_key);
+    let outcome: u64 = match self_result.inserted {
         true -> {
             match merged.frame_len < frame.length {
                 true -> {
@@ -1304,8 +1319,8 @@ machine seed_frame_buckets(
     frame: @[u64],
     frame_count: u64,
     existing_index: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    buckets: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    buckets: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 )
     requires frame_count <= frame.length
     requires existing_index <= frame_count
@@ -1313,8 +1328,8 @@ machine seed_frame_buckets(
 {
     match existing_index < frame_count {
         true -> {
-            _ = |dp|::direct_probe_u64_u32_insert(hdr, buckets, frame[existing_index], 1u32);
-            seed_frame_buckets(frame, frame_count, existing_index + 1u64, hdr, buckets)
+            _ = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, buckets, frame[existing_index], 1u32);
+            seed_frame_buckets(frame, frame_count, existing_index + 1u64, direct_probe_header, buckets)
         },
         false -> {}
     };
@@ -1324,14 +1339,14 @@ machine append_frame_key_hashed(
     frame: @mutable [u64],
     frame_count: u64,
     candidate_key: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    buckets: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    buckets: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> u64
     requires frame_count <= frame.length
     ensures result <= frame.length
 {
-    let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, buckets, candidate_key, 1u32);
-    let outcome: u64 = match ins.status == |dp|::DIRECT_PROBE_OK {
+    let ins: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, buckets, candidate_key, 1u32);
+    let outcome: u64 = match ins.status == |direct_probe|::DIRECT_PROBE_OK {
         true ->
             match !ins.replaced && frame_count < frame.length {
                 true -> {
@@ -1362,8 +1377,8 @@ machine merge_transitive_keys_hashed(
     frame_count: u64,
     transitive_keys: @[u64],
     key_index: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    buckets: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    buckets: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> u64
     requires frame_count <= frame.length
     requires key_index <= transitive_keys.length
@@ -1372,8 +1387,8 @@ machine merge_transitive_keys_hashed(
 {
     let outcome: u64 = match key_index < transitive_keys.length {
         true -> {
-            let next_count: u64 = append_frame_key_hashed(frame, frame_count, transitive_keys[key_index], hdr, buckets);
-            merge_transitive_keys_hashed(frame, next_count, transitive_keys, key_index + 1u64, hdr, buckets)
+            let next_count: u64 = append_frame_key_hashed(frame, frame_count, transitive_keys[key_index], direct_probe_header, buckets);
+            merge_transitive_keys_hashed(frame, next_count, transitive_keys, key_index + 1u64, direct_probe_header, buckets)
         },
         false -> frame_count
     };
@@ -1387,13 +1402,13 @@ public machine merge_bundled_child_frame_hashed(
     frame_count: u64,
     transitive_keys: @[u64],
     self_key: u64,
-    buckets: @mutable [|dp|::DirectProbeSlotU64U32]
+    buckets: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> u64
     requires frame_count <= frame.length
     ensures result <= frame.length
 {
-    mutable hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(buckets, buckets.length);
-    let outcome: u64 = match hdr.slot_count == 0u64 {
+    mutable direct_probe_header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(buckets, buckets.length);
+    let outcome: u64 = match direct_probe_header.slot_count == 0u64 {
         true -> {
             let after_transitive: u64 = merge_keys_loop(frame, frame_count, transitive_keys, 0u64);
             match contains_u64_prefix(@frame[..], after_transitive, self_key, 0u64) {
@@ -1410,9 +1425,9 @@ public machine merge_bundled_child_frame_hashed(
             }
         },
         false -> {
-            seed_frame_buckets(@frame[..], frame_count, 0u64, @mutable hdr, buckets);
-            let after_transitive: u64 = merge_transitive_keys_hashed(frame, frame_count, transitive_keys, 0u64, @mutable hdr, buckets);
-            append_frame_key_hashed(frame, after_transitive, self_key, @mutable hdr, buckets)
+            seed_frame_buckets(@frame[..], frame_count, 0u64, @mutable direct_probe_header, buckets);
+            let after_transitive: u64 = merge_transitive_keys_hashed(frame, frame_count, transitive_keys, 0u64, @mutable direct_probe_header, buckets);
+            append_frame_key_hashed(frame, after_transitive, self_key, @mutable direct_probe_header, buckets)
         }
     };
     outcome
@@ -1472,15 +1487,15 @@ public machine can_run_rechecks_alongside(
 // =========================================================================
 
 public machine validate_command_admission(
-    cmd: u8,
+    command: u8,
     has_build_inputs: bool8,
     has_explicit_targets: bool8,
     has_recovered_pub: bool8,
     recovered_is_install: bool8,
     has_pending_proposal: bool8
 ) -> u8 {
-    let is_resume: bool8 = cmd == CMD_RESUME_INSTALL || cmd == CMD_RESUME_UPDATE;
-    let is_discard: bool8 = cmd == CMD_DISCARD_REVIEW;
+    let is_resume: bool8 = command == CMD_RESUME_INSTALL || command == CMD_RESUME_UPDATE;
+    let is_discard: bool8 = command == CMD_DISCARD_REVIEW;
     let outcome: u8 = match has_build_inputs && (is_resume || is_discard) {
         true -> ADMIT_ERR_INPUTS_OVERRIDE,
         false ->
@@ -1491,7 +1506,7 @@ public machine validate_command_admission(
                         false ->
                             match has_recovered_pub {
                                 true -> {
-                                    let expected_install: bool8 = cmd == CMD_RESUME_INSTALL;
+                                    let expected_install: bool8 = command == CMD_RESUME_INSTALL;
                                     match expected_install == recovered_is_install {
                                         true -> ADMIT_RECOVERED_PUBLISHED,
                                         false -> ADMIT_ERR_RECOVERED_WRONG_KIND
@@ -1700,36 +1715,36 @@ machine has_adj_dup_u64(
 machine append_missing_accepted(
     accepted: @[u64],
     index: u64,
-    sorted_prefix_len: u64,
-    out: @mutable [u64],
-    out_len: u64
+    sorted_prefix_length: u64,
+    output: @mutable [u64],
+    output_length: u64
 ) -> AugmentResult
-    requires index <= accepted.length, sorted_prefix_len <= out_len, out_len <= out.length
-    ensures result.len <= out.length
+    requires index <= accepted.length, sorted_prefix_length <= output_length, output_length <= output.length
+    ensures result.len <= output.length
     terminates by accepted.length - index
 {
     let outcome: AugmentResult = match index < accepted.length {
         true -> {
             let target: u64 = accepted[index];
-            let in_prefix: bool8 = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, target);
+            let in_prefix: bool8 = binary_search_u64_prefix(output, 0u64, sorted_prefix_length, target);
             let present: bool8 = match in_prefix {
                 true -> true,
-                false -> contains_u64_prefix(out, out_len, target, sorted_prefix_len)
+                false -> contains_u64_prefix(output, output_length, target, sorted_prefix_length)
             };
             match present {
-                true -> append_missing_accepted(accepted, index + 1, sorted_prefix_len, out, out_len),
+                true -> append_missing_accepted(accepted, index + 1, sorted_prefix_length, output, output_length),
                 false -> {
-                    match out_len < out.length {
+                    match output_length < output.length {
                         true -> {
-                            out[out_len] = target;
-                            append_missing_accepted(accepted, index + 1, sorted_prefix_len, out, out_len + 1)
+                            output[output_length] = target;
+                            append_missing_accepted(accepted, index + 1, sorted_prefix_length, output, output_length + 1)
                         },
                         false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
                     }
                 }
             }
         },
-        false -> AugmentResult { status: AUGMENT_OK, len: out_len }
+        false -> AugmentResult { status: AUGMENT_OK, len: output_length }
     };
     outcome
 }
@@ -1748,16 +1763,16 @@ public machine augment_command_targets(
             match requested.length <= out_targets.length {
                 true -> {
                     let _c: u64 = copy_u64_slice(requested, out_targets, 0);
-                    let req_len: u64 = requested.length;
-                    let _s1: u64 = sort_u64_if_needed(out_targets, req_len);
-                    let dup: bool8 = match req_len > 1 {
-                        true -> has_adj_dup_u64(out_targets, req_len, 0),
+                    let request_length: u64 = requested.length;
+                    let _s1: u64 = sort_u64_if_needed(out_targets, request_length);
+                    let duplicate: bool8 = match request_length > 1 {
+                        true -> has_adj_dup_u64(out_targets, request_length, 0),
                         false -> false
                     };
-                    match dup {
+                    match duplicate {
                         true -> AugmentResult { status: AUGMENT_ERR_DUPLICATE, len: 0 },
                         false -> {
-                            let aug: AugmentResult = append_missing_accepted(accepted, 0, req_len, out_targets, req_len);
+                            let aug: AugmentResult = append_missing_accepted(accepted, 0, request_length, out_targets, request_length);
                             match aug.status != AUGMENT_OK {
                                 true -> aug,
                                 false -> {
@@ -1777,7 +1792,7 @@ public machine augment_command_targets(
                                             }
                                         },
                                         false -> {
-                                            let added: bool8 = aug.len > req_len;
+                                            let added: bool8 = aug.len > request_length;
                                             let _s2: u64 = match added {
                                                 true -> sort_u64_if_needed(out_targets, aug.len),
                                                 false -> aug.len

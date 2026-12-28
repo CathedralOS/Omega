@@ -324,9 +324,9 @@ machine drain(
                         first > end || end > predecessors.length -> false,
                         _ -> {
                             states[source].scheduled = false;
-                            let out: u64 = successor_uses(blocks, @states[..], @targets[start..start + count], 0, block.edge_reads);
-                            let incoming: u64 = block.uses | (out & (~block.definitions));
-                            states[source].live_out = out;
+                            let output: u64 = successor_uses(blocks, @states[..], @targets[start..start + count], 0, block.edge_reads);
+                            let incoming: u64 = block.uses | (output & (~block.definitions));
+                            states[source].live_out = output;
                             let next: u64 = match incoming == states[source].live_in {
                                 true -> top,
                                 false -> {

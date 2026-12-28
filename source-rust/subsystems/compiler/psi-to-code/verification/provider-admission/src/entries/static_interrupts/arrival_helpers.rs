@@ -640,11 +640,11 @@ fn require_ack(
     }
 }
 
-fn is_shared_arrival_frame_reference(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+fn is_shared_arrival_frame_reference(module: &TerminalModule, type_id: StructuralTypeId) -> bool {
     let Some(StructuralTypeShape::Reference {
         referent,
         access: StructuralAccess::SharedBorrow,
-    }) = module.structural_type(ty).map(|row| &row.shape)
+    }) = module.structural_type(type_id).map(|row| &row.shape)
     else {
         return false;
     };
@@ -1264,12 +1264,12 @@ mod tests {
     fn run_arrival_frame_case(
         result_shape: StructuralTypeShape,
         pass_token: bool,
-        with_ack_param: bool,
+        with_ack_parameter: bool,
     ) -> Result<Vec<AdmittedInstalledInterruptHelper>, String> {
         let u64_ty = StructuralTypeId::new(1).unwrap();
-        let ack_ty = StructuralTypeId::new(3).unwrap();
-        let ctx_ty = StructuralTypeId::new(4).unwrap();
-        let result_ty = StructuralTypeId::new(5).unwrap();
+        let ack_type = StructuralTypeId::new(3).unwrap();
+        let context_type = StructuralTypeId::new(4).unwrap();
+        let result_type = StructuralTypeId::new(5).unwrap();
         let u64_scalar =
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64_u8.into()).unwrap());
 
@@ -1351,7 +1351,7 @@ mod tests {
                 structural_parameters: vec![StructuralParameterDeclaration {
                     place: ack_place,
                     position: 0,
-                    structural_type: ack_ty,
+                    structural_type: ack_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::SharedBorrow,
                     qualifications: Vec::new(),
@@ -1360,7 +1360,7 @@ mod tests {
                 }],
                 result: BoundaryMachineResult::Structural(
                     terminal_psi::BoundaryStructuralResultDeclaration {
-                        structural_type: result_ty,
+                        structural_type: result_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -1401,14 +1401,14 @@ mod tests {
                 id: local_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: forged_op_id,
-                    structural_type: ack_ty,
+                    structural_type: ack_type,
                 },
             });
             ops.push(Operation::unsuspended(
                 forged_op_id,
                 OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: local_place,
-                    structural_type: ack_ty,
+                    structural_type: ack_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     qualifications: Vec::new(),
                     projected_qualifications: Vec::new(),
@@ -1423,14 +1423,14 @@ mod tests {
             id: res_place,
             kind: StructuralPlaceKind::OperationResult {
                 producer: op_id,
-                structural_type: result_ty,
+                structural_type: result_type,
             },
         });
         ops.push(Operation::unsuspended(
             op_id,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: res_place,
-                structural_type: result_ty,
+                structural_type: result_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -1480,7 +1480,7 @@ mod tests {
         handler.structural_parameters = vec![StructuralParameterDeclaration {
             place: ack_place,
             position: 0,
-            structural_type: ack_ty,
+            structural_type: ack_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: Vec::new(),
@@ -1516,7 +1516,7 @@ mod tests {
         };
         let root = Root {
             registration: &registration,
-            context: ctx_ty,
+            context: context_type,
             completion: completion_id,
         };
         let mut identities = bodies.map(|_, _| None);
@@ -1533,7 +1533,7 @@ mod tests {
             0,
             Invocation {
                 machine: handler_id,
-                parameters: if with_ack_param {
+                parameters: if with_ack_parameter {
                     vec![(0, Token::Acknowledgement)]
                 } else {
                     Vec::new()

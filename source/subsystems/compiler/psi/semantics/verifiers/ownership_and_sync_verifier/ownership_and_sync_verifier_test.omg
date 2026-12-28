@@ -271,7 +271,7 @@ machine test_stage6_7_suspension_slices()
 {
     // 18 suspension births with one surviving entry per birth.
     // and 10 frontier ops (> 4 legacy cap) with call at pos 6.
-    let arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
+    let argument_path: [|suspension_loans|::ArgPathSeg; 0] = [];
     mutable births: [|suspension_loans|::BirthNode; 18];
     mutable surviving: [|suspension_loans|::SurvivingEntry; 18];
     init_suspension_births_and_surviving(@mutable births[..], @mutable surviving[..], 18u64, 0u64);
@@ -305,9 +305,9 @@ machine test_stage6_7_suspension_slices()
         frontier_loans_materialized_for_suspension: true
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
+    let success_pillar_verify_outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
-        @arg_path[..],
+        @argument_path[..],
         @births[..],
         @mutable surviving[..],
         @mutable mat_loans[..],
@@ -317,7 +317,7 @@ machine test_stage6_7_suspension_slices()
         @op_defs[..],
         @op_uses[..]
     );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(success_pillar_verify_outcome) == 0u8);
 
     // The preceding success left every emitted bit set. A malformed birth
     // must be refused before those old handles can be observed.
@@ -325,7 +325,7 @@ machine test_stage6_7_suspension_slices()
     births[0].kind = 255u8;
     let invalid_birth: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
-        @arg_path[..],
+        @argument_path[..],
         @births[..],
         @mutable surviving[..],
         @mutable mat_loans[..],
@@ -342,7 +342,7 @@ machine test_stage6_7_suspension_slices()
     // instead of silently treating loan_count == 0 as vacuously backed.
     let small_loans: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
-        @arg_path[..],
+        @argument_path[..],
         @births[..],
         @mutable surviving[..],
         @mutable mat_loans[0u64..8u64],
@@ -358,7 +358,7 @@ machine test_stage6_7_suspension_slices()
     cfg.frontier_loans_materialized_for_suspension = false;
     let unsafe_frontier: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
-        @arg_path[..],
+        @argument_path[..],
         @births[..],
         @mutable surviving[..],
         @mutable mat_loans[..],
@@ -650,7 +650,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
     mutable returned_discover: [u64; 8];
     mutable returned_in_work: [bool8; 4];
     mutable returned_queue: [u64; 16];
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
+    let success_pillar_verify_outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
         @cfg,
         @homes[..],
         @segments[..],
@@ -671,7 +671,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
         @ic_types[..],
         @ic_fields[..]
     );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(success_pillar_verify_outcome) == 0u8);
 
     // Negative twin: undersized shared_mut_marks scratch fails closed to MUT_UNBOUNDED -> REFUSAL_SHARED_MUTATION_CONFLICT.
     let small_marks: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
@@ -947,8 +947,12 @@ machine test_affine_stage1_2_fences_perms_slices(
         allow_nonzero_fence: bundle.affine.permissions.allow_nonzero_fence
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(@cfg, @perm_types[..], @perm_children[..]);
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+    let success_pillar_verify_outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(
+        @cfg,
+        @perm_types[..],
+        @perm_children[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(success_pillar_verify_outcome) == 0u8);
 
     // Negative twin: non-copyable child 68 under copyable parent 69 (beyond 64-type cap) fails closed.
     perm_types[68u64].is_copyable = false;
@@ -1046,14 +1050,14 @@ machine test_affine_stage3_5_moves_access_slices(
         successor_projection_accessible: bundle.affine.access.successor_projection_accessible
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_moves_and_access_slices(
+    let success_pillar_verify_outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_moves_and_access_slices(
         @cfg,
         @dom[..],
         @op_events[..],
         @moves[..],
         @move_paths[..]
     );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(success_pillar_verify_outcome) == 0u8);
 
     // Negative twin: undersized dom_matrix (16 < 36) fails closed.
     let small_dom: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_moves_and_access_slices(
@@ -1099,7 +1103,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
         shape_shared_byte_slots: false
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_partial_and_shapes_slices(
+    let success_pillar_verify_outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_partial_and_shapes_slices(
         @cfg,
         @partial_segs[..],
         @partial_slices[..],
@@ -1116,7 +1120,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
         @mutable claim_closure[..],
         @mutable out_routed[..]
     );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(success_pillar_verify_outcome) == 0u8);
 
     // Negative twin: undersized shape_state scratch (16 < 36) fails closed.
     let small_shape: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_partial_and_shapes_slices(

@@ -133,15 +133,15 @@ machine find_unique_view_plan(
     entry_index: u64,
     carrier_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueHit
     requires entry_index <= plans.length
-    requires found_count == 0u64 || found_idx < plans.length
+    requires found_count == 0u64 || found_index < plans.length
     ensures result.count != 1u64 || result.index < plans.length
     terminates by plans.length - entry_index
 {
     let outcome: UniqueHit = match entry_index < plans.length {
-        false -> UniqueHit { count: found_count, index: found_idx },
+        false -> UniqueHit { count: found_count, index: found_index },
         true ->
             match plans[entry_index].carrier_id == carrier_id {
                 true ->
@@ -149,7 +149,7 @@ machine find_unique_view_plan(
                         true -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, 1u64, entry_index),
                         false -> UniqueHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, found_count, found_idx)
+                false -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, found_count, found_index)
             }
     };
     outcome
@@ -161,16 +161,16 @@ machine find_unique_view_field(
     end: u64,
     schema_field: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueHit
     requires end <= fields.length
     requires entry_index <= end
-    requires found_count == 0u64 || found_idx < end
+    requires found_count == 0u64 || found_index < end
     ensures result.count != 1u64 || result.index < fields.length
     terminates by end - entry_index
 {
     let outcome: UniqueHit = match entry_index < end {
-        false -> UniqueHit { count: found_count, index: found_idx },
+        false -> UniqueHit { count: found_count, index: found_index },
         true ->
             match fields[entry_index].schema_field == schema_field {
                 true ->
@@ -178,7 +178,7 @@ machine find_unique_view_field(
                         true -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, 1u64, entry_index),
                         false -> UniqueHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, found_count, found_idx)
+                false -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, found_count, found_index)
             }
     };
     outcome
@@ -332,9 +332,9 @@ public machine dense_machine_set_contains(
 ) -> bool8
     requires overflow_len <= overflow.length
 {
-    let word_idx: u64 = id >> 6u64;
-    let outcome: bool8 = match word_idx < words.length {
-        true -> (words[word_idx] & (1u64 << (id & 63u64))) != 0u64,
+    let word_index: u64 = id >> 6u64;
+    let outcome: bool8 = match word_index < words.length {
+        true -> (words[word_index] & (1u64 << (id & 63u64))) != 0u64,
         false -> bsearch_u64(overflow, 0u64, overflow_len, overflow_len, id).count == 1u64
     };
     outcome
@@ -349,15 +349,15 @@ public machine dense_machine_set_insert(
     requires overflow_len <= overflow.length
     ensures result.overflow_len <= overflow.length
 {
-    let word_idx: u64 = id >> 6u64;
-    let outcome: DenseSetInsertResult = match word_idx < words.length {
+    let word_index: u64 = id >> 6u64;
+    let outcome: DenseSetInsertResult = match word_index < words.length {
         true -> {
             let mask: u64 = 1u64 << (id & 63u64);
-            let prev: u64 = words[word_idx];
-            words[word_idx] = prev | mask;
+            let previous: u64 = words[word_index];
+            words[word_index] = previous | mask;
             DenseSetInsertResult {
                 ok: true,
-                inserted: (prev & mask) == 0u64,
+                inserted: (previous & mask) == 0u64,
                 overflow_len: overflow_len
             }
         },
@@ -506,20 +506,20 @@ public machine parameter_supplies_domain(
 }
 
 machine any_param_supplies_domain(
-    params: @[ParamSupplyRow],
+    parameters: @[ParamSupplyRow],
     index: u64,
     quals: @[ParamQualRow],
     domain_id: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index < params.length {
+    let outcome: bool8 = match index < parameters.length {
         false -> false,
         true ->
-            match parameter_supplies_domain(params[index], quals, domain_id) {
+            match parameter_supplies_domain(parameters[index], quals, domain_id) {
                 true -> true,
-                false -> any_param_supplies_domain(params, index + 1u64, quals, domain_id)
+                false -> any_param_supplies_domain(parameters, index + 1u64, quals, domain_id)
             }
     };
     outcome
@@ -669,9 +669,9 @@ machine graph_step_done(
 machine graph_step_next(
     sp: u64,
     mode: u8,
-    enter_domain_idx: u64,
+    enter_domain_index: u64,
     enter_carrier: u64,
-    return_val: bool8
+    return_value: bool8
 ) -> DomainGraphStepState
     ensures result.sp == sp
 {
@@ -680,9 +680,9 @@ machine graph_step_next(
         outcome: false,
         sp: sp,
         mode: mode,
-        enter_domain_idx: enter_domain_idx,
+        enter_domain_idx: enter_domain_index,
         enter_carrier: enter_carrier,
-        return_val: return_val
+        return_val: return_value
     }
 }
 
@@ -706,13 +706,13 @@ machine pop_frame_return(
     visited: @mutable [bool8],
     domain_index: u64,
     next_sp: u64,
-    return_val: bool8
+    return_value: bool8
 ) -> DomainGraphStepState
     requires domain_count <= visited.length
     ensures result.sp == next_sp
 {
     clear_visited_if_valid(domain_count, visited, domain_index);
-    graph_step_next(next_sp, EVAL_MODE_RETURN, 0u64, 0u64, return_val)
+    graph_step_next(next_sp, EVAL_MODE_RETURN, 0u64, 0u64, return_value)
 }
 
 machine step_domain_graph_enter(
@@ -721,26 +721,26 @@ machine step_domain_graph_enter(
     visited: @mutable [bool8],
     stack: @mutable [GraphEvalFrame],
     sp: u64,
-    enter_domain_idx: u64,
+    enter_domain_index: u64,
     enter_carrier: u64
 ) -> DomainGraphStepState
     requires domains.length <= visited.length
     requires sp <= stack.length
     ensures result.sp <= stack.length
 {
-    let outcome: DomainGraphStepState = match enter_domain_idx >= domains.length || visited[enter_domain_idx] {
+    let outcome: DomainGraphStepState = match enter_domain_index >= domains.length || visited[enter_domain_index] {
         true -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, false),
         false -> {
-            let domain: DomainNodeRow = domains[enter_domain_idx];
+            let domain: DomainNodeRow = domains[enter_domain_index];
             let valid_domain: bool8 = domain.carrier_id == enter_carrier && domain.is_sealed && domain.routes_start <= routes.length && domain.routes_len <= routes.length - domain.routes_start;
             match {
                 !valid_domain -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, false),
                 domain.routes_len == 0u64 -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, domain.external_entry_supplies),
                 sp >= stack.length -> graph_step_done(false),
                 _ -> {
-                    visited[enter_domain_idx] = true;
+                    visited[enter_domain_index] = true;
                     stack[sp] = GraphEvalFrame {
-                        domain_index: enter_domain_idx,
+                        domain_index: enter_domain_index,
                         next_route_idx: domain.routes_start,
                         routes_end: domain.routes_start + domain.routes_len,
                         in_dep_scan: false,
@@ -761,21 +761,21 @@ machine step_domain_graph_return(
     visited: @mutable [bool8],
     stack: @mutable [GraphEvalFrame],
     sp: u64,
-    return_val: bool8
+    return_value: bool8
 ) -> DomainGraphStepState
     requires domains.length <= visited.length
     requires sp <= stack.length
     ensures result.sp <= stack.length
 {
     let outcome: DomainGraphStepState = match sp == 0u64 {
-        true -> graph_step_done(return_val),
+        true -> graph_step_done(return_value),
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let top: GraphEvalFrame = stack[top_idx];
+            let top_index: u64 = sp - 1u64;
+            let top: GraphEvalFrame = stack[top_index];
             match {
                 // Current dep-bearing route succeeded (OR over deps); advance to next route.
-                return_val && top.next_route_idx < top.routes_end -> {
-                    stack[top_idx] = GraphEvalFrame {
+                return_value && top.next_route_idx < top.routes_end -> {
+                    stack[top_index] = GraphEvalFrame {
                         domain_index: top.domain_index,
                         next_route_idx: top.next_route_idx + 1u64,
                         routes_end: top.routes_end,
@@ -786,9 +786,9 @@ machine step_domain_graph_return(
                     graph_step_next(sp, EVAL_MODE_STEP, 0u64, 0u64, false)
                 },
                 // Try next dependency in OR scan; if exhausted, pop this frame with false.
-                !return_val && top.in_dep_scan && top.next_dep_idx < top.deps_end && top.next_dep_idx + 1u64 < top.deps_end && top.next_dep_idx + 1u64 < deps.length -> {
+                !return_value && top.in_dep_scan && top.next_dep_idx < top.deps_end && top.next_dep_idx + 1u64 < top.deps_end && top.next_dep_idx + 1u64 < deps.length -> {
                     let next_dep: u64 = top.next_dep_idx + 1u64;
-                    stack[top_idx] = GraphEvalFrame {
+                    stack[top_index] = GraphEvalFrame {
                         domain_index: top.domain_index,
                         next_route_idx: top.next_route_idx,
                         routes_end: top.routes_end,
@@ -799,7 +799,7 @@ machine step_domain_graph_return(
                     let dep: DomainDepTarget = deps[next_dep];
                     graph_step_next(sp, EVAL_MODE_ENTER, dep.domain_index, dep.expected_carrier, false)
                 },
-                _ -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false)
+                _ -> pop_frame_return(domains.length, visited, top.domain_index, top_index, false)
             }
         }
     };
@@ -821,17 +821,17 @@ machine step_domain_graph_route(
     let outcome: DomainGraphStepState = match sp == 0u64 {
         true -> graph_step_done(false),
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let top: GraphEvalFrame = stack[top_idx];
+            let top_index: u64 = sp - 1u64;
+            let top: GraphEvalFrame = stack[top_index];
             match {
                 // All routes admitted (AND succeeded); pop with true.
-                top.next_route_idx >= top.routes_end -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, true),
-                top.next_route_idx >= routes.length -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false),
+                top.next_route_idx >= top.routes_end -> pop_frame_return(domains.length, visited, top.domain_index, top_index, true),
+                top.next_route_idx >= routes.length -> pop_frame_return(domains.length, visited, top.domain_index, top_index, false),
                 _ -> {
                     let route: DomainRouteEdge = routes[top.next_route_idx];
                     match {
                         !route_needs_deps(route) && route_immediate_admitted(route) -> {
-                            stack[top_idx] = GraphEvalFrame {
+                            stack[top_index] = GraphEvalFrame {
                                 domain_index: top.domain_index,
                                 next_route_idx: top.next_route_idx + 1u64,
                                 routes_end: top.routes_end,
@@ -842,7 +842,7 @@ machine step_domain_graph_route(
                             graph_step_next(sp, EVAL_MODE_STEP, 0u64, 0u64, false)
                         },
                         route_needs_deps(route) && route_dep_precondition(route) && route.deps_len > 0u64 && route.deps_start < deps.length && route.deps_len <= deps.length - route.deps_start -> {
-                            stack[top_idx] = GraphEvalFrame {
+                            stack[top_index] = GraphEvalFrame {
                                 domain_index: top.domain_index,
                                 next_route_idx: top.next_route_idx,
                                 routes_end: top.routes_end,
@@ -853,7 +853,7 @@ machine step_domain_graph_route(
                             let dep: DomainDepTarget = deps[route.deps_start];
                             graph_step_next(sp, EVAL_MODE_ENTER, dep.domain_index, dep.expected_carrier, false)
                         },
-                        _ -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false)
+                        _ -> pop_frame_return(domains.length, visited, top.domain_index, top_index, false)
                     }
                 }
             }
@@ -872,9 +872,9 @@ machine eval_domain_graph_step(
     stack: @mutable [GraphEvalFrame],
     sp: u64,
     mode: u8,
-    enter_domain_idx: u64,
+    enter_domain_index: u64,
     enter_carrier: u64,
-    return_val: bool8,
+    return_value: bool8,
     fuel: u64
 ) -> bool8
     requires domains.length <= visited.length
@@ -885,8 +885,8 @@ machine eval_domain_graph_step(
         true -> false,
         false -> {
             let next: DomainGraphStepState = match {
-                mode == EVAL_MODE_ENTER -> step_domain_graph_enter(domains, routes, visited, stack, sp, enter_domain_idx, enter_carrier),
-                mode == EVAL_MODE_RETURN -> step_domain_graph_return(domains, deps, visited, stack, sp, return_val),
+                mode == EVAL_MODE_ENTER -> step_domain_graph_enter(domains, routes, visited, stack, sp, enter_domain_index, enter_carrier),
+                mode == EVAL_MODE_RETURN -> step_domain_graph_return(domains, deps, visited, stack, sp, return_value),
                 _ -> step_domain_graph_route(domains, routes, deps, visited, stack, sp)
             };
             match next.done {

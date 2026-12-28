@@ -91,9 +91,9 @@ public machine declaration_for_machine(
             let probe: u64 = machine_id - 1u64;
             match probe < limit {
                 true -> {
-                    let cand: MachineDeclEntry = entries[probe];
-                    match cand.machine_id == machine_id {
-                        true -> MachineDeclLookup { found: true, proof_decl_id: cand.proof_decl_id },
+                    let candidate: MachineDeclEntry = entries[probe];
+                    match candidate.machine_id == machine_id {
+                        true -> MachineDeclLookup { found: true, proof_decl_id: candidate.proof_decl_id },
                         _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
                     }
                 },
@@ -156,12 +156,12 @@ public machine declaration_for_boundary(
             let probe: u64 = boundary_id - 1u64;
             match probe < limit {
                 true -> {
-                    let cand: BoundaryDeclEntry = entries[probe];
-                    match cand.boundary_id == boundary_id {
+                    let candidate: BoundaryDeclEntry = entries[probe];
+                    match candidate.boundary_id == boundary_id {
                         true -> BoundaryDeclLookup {
                                 found: true,
-                                proof_decl_id: cand.proof_decl_id,
-                                executable: cand.executable
+                                proof_decl_id: candidate.proof_decl_id,
+                                executable: candidate.executable
                             },
                         _ -> bsearch_boundary_decl(entries, 0u64, limit, boundary_id)
                     }

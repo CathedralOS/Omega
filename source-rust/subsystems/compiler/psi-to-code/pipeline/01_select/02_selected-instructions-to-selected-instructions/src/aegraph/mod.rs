@@ -159,8 +159,8 @@ pub(crate) fn optimize_function_aegraph(
     gpr64_class: RegisterClassId,
     proved_value_ranges: Option<EntryRanges<'_>>,
 ) -> bool {
-    let arch = environment.physical().model().architecture;
-    if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
+    let architecture = environment.physical().model().architecture;
+    if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
         return false;
     }
     let model = TargetCostModel::for_target(environment.target());

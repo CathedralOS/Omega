@@ -1,4 +1,4 @@
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/posix/filesystem_host.omg as posix;
@@ -10,7 +10,7 @@ public Linux satisfies |live|::DirectoryHost {
         path: @[u8]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
         blocks? anchor_root(path)
     }
@@ -22,7 +22,7 @@ public Linux satisfies |live|::DirectoryHost {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
         blocks? open_file(root, relative, flags, mode)
     }
@@ -32,7 +32,7 @@ public Linux satisfies |live|::DirectoryHost {
         relative: @[u8]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
         let held: i32 = blocks? open_relative(root, relative, 2097152, 0);
         let outcome: i32 = match held < 0 {
@@ -47,31 +47,31 @@ public Linux satisfies |live|::DirectoryHost {
     }
 
     machine read(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentRead
+        reaches |filesystem_authority|::FilesystemContentRead
     {
-        |posix|::PosixFilesystemHost::read(fd, bytes, bytes.length)
+        |posix|::PosixFilesystemHost::read(file_descriptor, bytes, bytes.length)
     }
 
     machine write(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8]
     ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentWrite
+        reaches |filesystem_authority|::FilesystemContentWrite
     {
-        |posix|::PosixFilesystemHost::write(fd, bytes)
+        |posix|::PosixFilesystemHost::write(file_descriptor, bytes)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
         reaches none
     {
-        |posix|::PosixFilesystemHost::close(fd)
+        |posix|::PosixFilesystemHost::close(file_descriptor)
     }
 
     machine create_directory(
@@ -80,7 +80,7 @@ public Linux satisfies |live|::DirectoryHost {
         mode: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         |linux|::OpenBeneath::create_directory(parent, name, mode)
     }
@@ -92,7 +92,7 @@ public Linux satisfies |live|::DirectoryHost {
         to: @[u8; 4096]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         |linux|::OpenBeneath::rename_entry(source, from, destination, to)
     }
@@ -103,41 +103,41 @@ public Linux satisfies |live|::DirectoryHost {
         flags: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         |posix|::PosixFilesystemHost::unlink_at(parent, name, flags)
     }
 
     machine seek(
-        fd: i32,
+        file_descriptor: i32,
         offset: i64,
         whence: i32
     ) -> i64
         blocks?
         reaches none
     {
-        |posix|::PosixFilesystemHost::seek(fd, offset, whence)
+        |posix|::PosixFilesystemHost::seek(file_descriptor, offset, whence)
     }
 
     machine permissions(
-        fd: i32,
+        file_descriptor: i32,
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation
+        reaches |filesystem_authority|::FilesystemMetadataMutation
     {
-        |posix|::PosixFilesystemHost::set_file_permissions(fd, mode)
+        |posix|::PosixFilesystemHost::set_file_permissions(file_descriptor, mode)
     }
 
     machine enumerate(
-        fd: i32,
-        out: @mutable [u8]
+        file_descriptor: i32,
+        output_buffer: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |auth|::DirectoryEnumeration
+        reaches |filesystem_authority|::DirectoryEnumeration
     {
         mutable position: i64 = 0;
-        |posix|::PosixFilesystemHost::read_dir(fd, out, out.length, @mutable position)
+        |posix|::PosixFilesystemHost::read_dir(file_descriptor, output_buffer, output_buffer.length, @mutable position)
     }
 
     machine same_directory(
@@ -145,7 +145,7 @@ public Linux satisfies |live|::DirectoryHost {
         current: i32
     ) -> bool8
         blocks?
-        reaches |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemMetadataQuery
     {
         // Both supported Linux stat records start with dev_t and ino_t.
         mutable left: [u8; 144];
@@ -162,23 +162,23 @@ public Linux satisfies |live|::DirectoryHost {
     }
 
     machine metadata(
-        fd: i32,
-        out: @mutable [u8; 144]
+        file_descriptor: i32,
+        output: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemMetadataQuery
     {
-        |posix|::PosixFilesystemHost::read_file_metadata(fd, out)
+        |posix|::PosixFilesystemHost::read_file_metadata(file_descriptor, output)
     }
 
     machine metadata_at(
         root: i32,
         relative: @[u8],
         flags: i32,
-        out: @mutable [u8; 144]
+        output: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
         let outcome: i32 = match flags == 0 || flags == 256 {
             false -> (-22),
@@ -193,7 +193,7 @@ public Linux satisfies |live|::DirectoryHost {
                 match held < 0 {
                     true -> held,
                     false -> {
-                        let result: i32 = |posix|::PosixFilesystemHost::read_file_metadata(held, out);
+                        let result: i32 = |posix|::PosixFilesystemHost::read_file_metadata(held, output);
                         _ = |posix|::PosixFilesystemHost::close(held);
                         result
                     }
@@ -208,7 +208,7 @@ machine anchor_root(
     path: @[u8]
 ) -> i32
     blocks?
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
     let outcome: i32 = match {
         path.length == 0 || !|bytes|::no_nul(path) -> (-22),
@@ -233,7 +233,7 @@ machine anchor_root(
         path: @[u8]
     ) -> i32
         requires |bytes|::no_nul(path)
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
         // O_PATH | O_DIRECTORY | O_CLOEXEC. Pin the root named by the caller.
         |posix|::PosixFilesystemHost::open(path as + |paths|::Path, 2686976)
@@ -247,7 +247,7 @@ machine open_relative(
     mode: u32
 ) -> i32
     blocks?
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
     let descriptor: i32 = match {
         root < 0 || path.length == 0 || path[0] == 47 || !|bytes|::no_nul(path) -> (-22),
@@ -275,7 +275,7 @@ machine open_file(
     mode: u32
 ) -> i32
     blocks?
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
     let supported: u32 = 3u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 32768u32 | 65536u32 | 131072u32 | 524288u32 | 1048576u32;
     let creating: bool8 = (flags & 64u32) != 0;
@@ -306,7 +306,7 @@ machine reopen(
     pinned: i32,
     flags: u32
 ) -> i32
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
     let outcome: i32 = match pinned < 0 {
         true -> pinned,

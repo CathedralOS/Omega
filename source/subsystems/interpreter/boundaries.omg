@@ -9,7 +9,7 @@
 // the boundary machine's declared `crash_routes`.
 
 use crash_predicates.omg as crash_pred;
-use instructions/values.omg as vals;
+use instructions/values.omg as scalar_values;
 use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as crash_wire;
@@ -117,10 +117,10 @@ public machine find_boundary_row(
 machine classify_predicate_guard(
     semantic: @[u8],
     statement: |prop_table|::Statement,
-    scalar_args: @[|vals|::ScalarVal],
+    scalar_arguments: @[|scalar_values|::ScalarVal],
     scalar_count: u64
 ) -> u8 {
-    |crash_pred|::evaluate_statement(semantic, statement, scalar_args, scalar_count)
+    |crash_pred|::evaluate_statement(semantic, statement, scalar_arguments, scalar_count)
 }
 
 data GuardStreamOutcome [copy] {
@@ -132,7 +132,7 @@ data GuardStreamOutcome [copy] {
 machine validate_bucket_guards_stream(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    scalar_args: @[|vals|::ScalarVal],
+    scalar_arguments: @[|scalar_values|::ScalarVal],
     scalar_count: u64,
     remaining_guards: u64,
     total_guards: u64,
@@ -166,7 +166,7 @@ machine validate_bucket_guards_stream(
                             validate_bucket_guards_stream(
                                 reader,
                                 semantic,
-                                scalar_args,
+                                scalar_arguments,
                                 scalar_count,
                                 remaining_guards - 1u64,
                                 total_guards,
@@ -175,17 +175,21 @@ machine validate_bucket_guards_stream(
                             )
                     },
                 guard_tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
-                    let stmt: |prop_table|::Statement = |prop_reader|::read(reader, semantic, |prop_reader|::Mode::Canonical);
-                    match stmt.status != |codec|::CODEC_OK {
-                        true -> GuardStreamOutcome { status: stmt.status, saw_true: false, saw_unsupported: false },
+                    let statement: |prop_table|::Statement = |prop_reader|::read(reader, semantic, |prop_reader|::Mode::Canonical);
+                    match statement.status != |codec|::CODEC_OK {
+                        true -> GuardStreamOutcome {
+                                status: statement.status,
+                                saw_true: false,
+                                saw_unsupported: false
+                            },
                         false -> {
-                            let guard_kind: u8 = classify_predicate_guard(semantic, stmt, scalar_args, scalar_count);
+                            let guard_kind: u8 = classify_predicate_guard(semantic, statement, scalar_arguments, scalar_count);
                             let next_true: bool8 = saw_true || guard_kind == |crash_fx|::CRASH_GUARD_PREDICATE_TRUE;
                             let next_unsupported: bool8 = saw_unsupported || guard_kind == |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED;
                             validate_bucket_guards_stream(
                                 reader,
                                 semantic,
-                                scalar_args,
+                                scalar_arguments,
                                 scalar_count,
                                 remaining_guards - 1u64,
                                 total_guards,
@@ -209,7 +213,7 @@ machine validate_bucket_guards_stream(
 machine validate_crash_buckets_stream(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    scalar_args: @[|vals|::ScalarVal],
+    scalar_arguments: @[|scalar_values|::ScalarVal],
     scalar_count: u64,
     remaining_buckets: u64,
     has_previous_cause: bool8,
@@ -244,7 +248,7 @@ machine validate_crash_buckets_stream(
                     let guards: GuardStreamOutcome = validate_bucket_guards_stream(
                         reader,
                         semantic,
-                        scalar_args,
+                        scalar_arguments,
                         scalar_count,
                         guard_count.value,
                         guard_count.value,
@@ -271,7 +275,7 @@ machine validate_crash_buckets_stream(
                             validate_crash_buckets_stream(
                                 reader,
                                 semantic,
-                                scalar_args,
+                                scalar_arguments,
                                 scalar_count,
                                 remaining_buckets - 1u64,
                                 true,
@@ -298,7 +302,7 @@ public machine validate_boundary_crash_route_with_scalars(
     semantic: @[u8],
     row: |access_calling|::BoundaryMachineRow,
     cause_tag: u8,
-    scalar_args: @[|vals|::ScalarVal],
+    scalar_args: @[|scalar_values|::ScalarVal],
     scalar_count: u64
 ) -> u8 {
     let valid_cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(cause_tag);
@@ -346,6 +350,6 @@ public machine validate_boundary_crash_route(
     row: |access_calling|::BoundaryMachineRow,
     cause_tag: u8
 ) -> u8 {
-    let empty_scalars: [|vals|::ScalarVal; 0] = [];
+    let empty_scalars: [|scalar_values|::ScalarVal; 0] = [];
     validate_boundary_crash_route_with_scalars(semantic, row, cause_tag, @empty_scalars[..], 0u64)
 }

@@ -251,10 +251,10 @@ mod tests {
         .unwrap();
         let account = sponsor.begin_invocation(measurement, 100).unwrap();
 
-        let region_ty = StructuralTypeId::new(1).unwrap();
-        let view_ty = StructuralTypeId::new(2).unwrap();
-        let layout_ty = StructuralTypeId::new(3).unwrap();
-        let dst_place = PlaceId::new(1).unwrap();
+        let region_type = StructuralTypeId::new(1).unwrap();
+        let view_type = StructuralTypeId::new(2).unwrap();
+        let layout_type = StructuralTypeId::new(3).unwrap();
+        let destination_place = PlaceId::new(1).unwrap();
         let op_id = OperationId::new(1).unwrap();
         let target_machine = layout.machine;
 
@@ -290,7 +290,7 @@ mod tests {
             requires: Vec::new(),
         };
         module.types.structural_types.push(make_type(
-            region_ty,
+            region_type,
             StructuralTypeShape::Record {
                 fields: vec![
                     make_field(
@@ -308,14 +308,14 @@ mod tests {
             },
         ));
         module.types.structural_types.push(make_type(
-            view_ty,
+            view_type,
             StructuralTypeShape::ElementView {
-                element: region_ty,
+                element: region_type,
                 access: config.view_access,
             },
         ));
         module.types.structural_types.push(make_type(
-            layout_ty,
+            layout_type,
             StructuralTypeShape::Record {
                 fields: vec![
                     make_field(
@@ -323,7 +323,7 @@ mod tests {
                         StructuralFieldType::Scalar(ScalarType::Integer(config.entry_type)),
                         config.entry_erased,
                     ),
-                    make_field(4, StructuralFieldType::Structural(view_ty), false),
+                    make_field(4, StructuralFieldType::Structural(view_type), false),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -331,10 +331,10 @@ mod tests {
         module.machines[0]
             .structural_places
             .push(StructuralPlaceDeclaration {
-                id: dst_place,
+                id: destination_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_id,
-                    structural_type: layout_ty,
+                    structural_type: layout_type,
                 },
             });
 
@@ -358,8 +358,8 @@ mod tests {
         let operation = Operation::unsuspended(
             op_id,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: dst_place,
-                structural_type: layout_ty,
+                place: destination_place,
+                structural_type: layout_type,
                 multiplicity: StructuralMultiplicity::Affine,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -453,14 +453,14 @@ mod tests {
         }
 
         // Negative 3: 64-bit address outside a 32-bit address field fails closed without mutating state.
-        let wide_addr = sample_layout(0x1_0000_0010, 0x1_0000_0000, 64);
+        let wide_address = sample_layout(0x1_0000_0010, 0x1_0000_0000, 64);
         let (sponsor, mut execution, operation) = build_execution(
             LayoutShapeConfig {
                 entry_type: IntegerType::address(32).unwrap(),
                 base_type: IntegerType::address(32).unwrap(),
                 ..Default::default()
             },
-            wide_addr,
+            wide_address,
             64,
         );
         let cursor_before = execution.local_structural_identities.cursor();

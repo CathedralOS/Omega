@@ -13,11 +13,11 @@
 // Mirrors `source-rust/subsystems/compiler/build/publication/publication.rs` 1:1.
 
 use alpha.omg;
-use components_wasm.omg as cw;
+use components_wasm.omg;
 use output.omg;
 use output_directory.omg;
 use psi_section_stream.omg as psi_stream;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -75,7 +75,7 @@ public machine is_components_sidecar_filename(
     name: @[u8]
 ) -> bool8 {
     let expected: [u8; 20] = components_sidecar_filename();
-    |cw|::bytes_eq(name, @expected[..])
+    |components_wasm|::bytes_eq(name, @expected[..])
 }
 
 public machine has_valid_components_sidecar_header(
@@ -84,7 +84,7 @@ public machine has_valid_components_sidecar_header(
     let expected: [u8; 27] = components_sidecar_header();
     transition contents.length < expected.length {
         true -> false,
-        false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
+        false -> |components_wasm|::bytes_eq(@contents[0u64..expected.length], @expected[..])
     }
 }
 
@@ -102,7 +102,7 @@ public machine is_symbols_sidecar_filename(
     name: @[u8]
 ) -> bool8 {
     let expected: [u8; 17] = symbols_sidecar_filename();
-    |cw|::bytes_eq(name, @expected[..])
+    |components_wasm|::bytes_eq(name, @expected[..])
 }
 
 public machine has_valid_symbols_sidecar_header(
@@ -111,7 +111,7 @@ public machine has_valid_symbols_sidecar_header(
     let expected: [u8; 76] = symbols_sidecar_header();
     transition contents.length < expected.length {
         true -> false,
-        false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
+        false -> |components_wasm|::bytes_eq(@contents[0u64..expected.length], @expected[..])
     }
 }
 
@@ -179,11 +179,11 @@ public machine format_component_export_index(
     pool: @[u8],
     out: @mutable [u8]
 ) -> FormatIndexResult {
-    let hdr: [u8; 27] = index_header();
+    let header: [u8; 27] = index_header();
     let outcome: FormatIndexResult = match out.length < 27u64 {
         true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
         false -> {
-            copy_bytes(@mutable out[0u64..27u64], @hdr[..], 0u64);
+            copy_bytes(@mutable out[0u64..27u64], @header[..], 0u64);
             loop_rows(expected_target, rows, pool, out, 0u64, 27u64)
         }
     };
@@ -289,22 +289,32 @@ public machine format_component_export_index(
                                     ) {
                                     false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
                                     true -> {
-                                        let w1: FormatIndexResult = append_span(pool, row.requirement, out, position);
-                                        match w1.status != PUB_OK || w1.len >= out.length {
-                                            true -> fail_status(w1.status),
+                                        let span_write_result: FormatIndexResult = append_span(pool, row.requirement, out, position);
+                                        match span_write_result.status != PUB_OK || span_write_result.len >= out.length {
+                                            true -> fail_status(span_write_result.status),
                                             false -> {
-                                                out[w1.len] = 9u8; // '\t'
-                                                let w2: FormatIndexResult = append_span(pool, row.image_filename, out, w1.len + 1u64);
-                                                match w2.status != PUB_OK || w2.len >= out.length {
-                                                    true -> fail_status(w2.status),
+                                                out[span_write_result.len] = 9u8; // '\t'
+                                                let span_write_result_2: FormatIndexResult = append_span(
+                                                    pool,
+                                                    row.image_filename,
+                                                    out,
+                                                    span_write_result.len + 1u64
+                                                );
+                                                match span_write_result_2.status != PUB_OK || span_write_result_2.len >= out.length {
+                                                    true -> fail_status(span_write_result_2.status),
                                                     false -> {
-                                                        out[w2.len] = 9u8; // '\t'
-                                                        let w3: FormatIndexResult = append_span(pool, row.export_symbol, out, w2.len + 1u64);
-                                                        match w3.status != PUB_OK || w3.len >= out.length {
-                                                            true -> fail_status(w3.status),
+                                                        out[span_write_result_2.len] = 9u8; // '\t'
+                                                        let span_write_result_3: FormatIndexResult = append_span(
+                                                            pool,
+                                                            row.export_symbol,
+                                                            out,
+                                                            span_write_result_2.len + 1u64
+                                                        );
+                                                        match span_write_result_3.status != PUB_OK || span_write_result_3.len >= out.length {
+                                                            true -> fail_status(span_write_result_3.status),
                                                             false -> {
-                                                                out[w3.len] = 10u8; // '\n'
-                                                                loop_rows(exp_t, rows, pool, out, index + 1u64, w3.len + 1u64)
+                                                                out[span_write_result_3.len] = 10u8; // '\n'
+                                                                loop_rows(exp_t, rows, pool, out, index + 1u64, span_write_result_3.len + 1u64)
                                                             }
                                                         }
                                                     }
@@ -371,7 +381,7 @@ public machine check_companion_files(
                 let span: TextSpan = comp_names[inner_index];
                 match span.len == name.length && span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
                     true ->
-                        match |cw|::bytes_eq(@pool[span.start..span.start + span.len], name) {
+                        match |components_wasm|::bytes_eq(@pool[span.start..span.start + span.len], name) {
                             true -> true,
                             false -> collides_with_components(comp_names, pool, name, inner_index + 1u64)
                         },
@@ -401,7 +411,7 @@ public machine check_companion_files(
                 match comps[inner_index].contents_hash != hash && span.len == name.length && span.start <= pool.length && span.len <= pool.length - span.start
                         && span.start <= U64_MAX - span.len {
                     true ->
-                        match |cw|::bytes_eq(@pool[span.start..span.start + span.len], name) {
+                        match |components_wasm|::bytes_eq(@pool[span.start..span.start + span.len], name) {
                             true -> true,
                             false -> prior_disagrees(comps, pool, name, hash, inner_index + 1u64, limit)
                         },
@@ -430,7 +440,12 @@ public machine check_companion_files(
                     false -> PUB_ERR_COMPANION_COLLISION,
                     true -> {
                         let name: @[u8] = @pool[count.filename.start..count.filename.start + count.filename.len];
-                        match (out_name.length == name.length && |cw|::bytes_eq(out_name, name)) || collides_with_components(comp_names, pool, name, 0u64) {
+                        match (out_name.length == name.length && |components_wasm|::bytes_eq(out_name, name)) || collides_with_components(
+                                comp_names,
+                                pool,
+                                name,
+                                0u64
+                            ) {
                             true -> PUB_ERR_COMPANION_COLLISION,
                             false ->
                                 match prior_disagrees(comps, pool, name, count.contents_hash, 0u64, index) {
@@ -448,18 +463,18 @@ public machine check_companion_files(
 }
 
 public machine check_alpha_tape_staging(
-    tape_len: u64,
+    tape_length: u64,
     component_count: u64,
     executable_mode: bool8
 ) -> u8 {
-    |alpha|::check_alpha_tape_staging(tape_len, component_count, executable_mode)
+    |alpha|::check_alpha_tape_staging(tape_length, component_count, executable_mode)
 }
 
 public machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    |cw|::bytes_eq(left_slice, bytes)
+    |components_wasm|::bytes_eq(left_slice, bytes)
 }
 
 public machine product_output_kind(
@@ -476,22 +491,22 @@ public machine check_owner_record(
 }
 
 public machine stream_encode_psi_section(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     section_id: u32,
     vocabulary_marker: u16,
     stream_offset: u64,
     payload: @[u8],
     out_frame: @mutable [u8]
 ) -> |psi_stream|::StreamWriteResult {
-    |psi_stream|::stream_encode_section(enc, section_id, vocabulary_marker, stream_offset, payload, out_frame)
+    |psi_stream|::stream_encode_section(domain_digest_encoder, section_id, vocabulary_marker, stream_offset, payload, out_frame)
 }
 
 public machine stream_decode_and_verify_psi_section(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     frame: @[u8]
 ) -> |psi_stream|::StreamReadResult {
-    |psi_stream|::stream_decode_and_verify_section(enc, expected_stream_offset, frame)
+    |psi_stream|::stream_decode_and_verify_section(domain_digest_encoder, expected_stream_offset, frame)
 }
 
 public machine stream_verify_psi_directory(

@@ -12,14 +12,14 @@ impl Selector<'_> {
         &mut self,
         argument: &StructuralArgument,
     ) -> Result<(), String> {
-        let leaf_ty = if argument.path.is_empty() {
+        let leaf_type = if argument.path.is_empty() {
             self.local_address(argument.place)?;
             self.place_type(argument.place).ok()
         } else {
             self.resolve_local_path(argument.place, &argument.path, &[])?
                 .leaf_type
         };
-        if let Some(ty) = leaf_ty
+        if let Some(ty) = leaf_type
             && let Some(resolver) = self.resolver.as_ref()
             && let Ok(decl) = resolver.declaration(ty)
             && matches!(
@@ -36,24 +36,24 @@ impl Selector<'_> {
         &mut self,
         result_place: PlaceId,
         source: &StructuralArgument,
-        src_word_offset: usize,
+        source_word_offset: usize,
         word_count: usize,
     ) -> Result<(), String> {
         debug_assert!(word_count == 2 || word_count == 4);
         self.resolve_packed_argument(source)?;
         self.code.push(Instruction::Mov(TEMP1, SCRATCH));
-        for _ in 0..src_word_offset {
+        for _ in 0..source_word_offset {
             self.code.push(Instruction::Add(TEMP1, STRIDE));
         }
-        let regs = [P0, P1, P2, P3];
-        for (index, &reg) in regs[..word_count].iter().enumerate() {
+        let registers = [P0, P1, P2, P3];
+        for (index, &reg) in registers[..word_count].iter().enumerate() {
             self.code.push(Instruction::Load(reg, TEMP1));
             if index + 1 < word_count {
                 self.code.push(Instruction::Add(TEMP1, STRIDE));
             }
         }
         self.local_address(result_place)?;
-        for (index, &reg) in regs[..word_count].iter().enumerate() {
+        for (index, &reg) in registers[..word_count].iter().enumerate() {
             self.code.push(Instruction::Store(SCRATCH, reg));
             if index + 1 < word_count {
                 self.code.push(Instruction::Add(SCRATCH, STRIDE));
@@ -152,7 +152,7 @@ impl Selector<'_> {
         lane_bytes: u8,
         lane_count: usize,
         signed: bool,
-        op: PackedLaneBinOp,
+        operation: PackedLaneBinOp,
     ) -> Result<(), String> {
         let (left, right) = operands;
         self.resolve_packed_argument(left)?;
@@ -174,7 +174,7 @@ impl Selector<'_> {
         self.code.push(Instruction::Mov(SCRATCH, P2));
         self.load_le_bytes_to(P5, lane_bytes, signed)?;
 
-        match op {
+        match operation {
             PackedLaneBinOp::WrappingAdd => {
                 self.code.push(Instruction::Add(P4, P5));
             }
@@ -186,12 +186,12 @@ impl Selector<'_> {
             }
             PackedLaneBinOp::SaturatingAdd | PackedLaneBinOp::SaturatingSub => {
                 self.code
-                    .push(if matches!(op, PackedLaneBinOp::SaturatingAdd) {
+                    .push(if matches!(operation, PackedLaneBinOp::SaturatingAdd) {
                         Instruction::Add(P4, P5)
                     } else {
                         Instruction::Sub(P4, P5)
                     });
-                let (min_val, max_val) = match (lane_bytes, signed) {
+                let (minimum_value, maximum_value) = match (lane_bytes, signed) {
                     (1, false) => (0u64, 255u64),
                     (1, true) => (-128i64 as u64, 127u64),
                     (2, false) => (0u64, 65535u64),
@@ -201,9 +201,9 @@ impl Selector<'_> {
                 let clamp_to_scratch = self.label();
                 let clamped = self.label();
                 self.code.extend([
-                    Instruction::Imm(SCRATCH, min_val),
+                    Instruction::Imm(SCRATCH, minimum_value),
                     Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
-                    Instruction::Imm(SCRATCH, max_val),
+                    Instruction::Imm(SCRATCH, maximum_value),
                     Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
                     Instruction::Jump(clamped),
                     Instruction::Label(clamp_to_scratch),
@@ -354,7 +354,7 @@ impl Selector<'_> {
 
         self.code.push(Instruction::Mov(SCRATCH, P3));
         self.store_le_bytes(P4, lane_bytes)?;
-        let step_reg = if lane_bytes == 8 {
+        let step_register = if lane_bytes == 8 {
             STRIDE
         } else {
             self.code
@@ -362,9 +362,9 @@ impl Selector<'_> {
             SCRATCH
         };
         self.code.extend([
-            Instruction::Add(P1, step_reg),
-            Instruction::Add(P2, step_reg),
-            Instruction::Add(P3, step_reg),
+            Instruction::Add(P1, step_register),
+            Instruction::Add(P2, step_register),
+            Instruction::Add(P3, step_register),
             Instruction::Imm(RIGHT_SCRATCH, 1),
             Instruction::Sub(P0, RIGHT_SCRATCH),
             Instruction::Jump(loop_head),
@@ -422,10 +422,10 @@ impl Selector<'_> {
         source: &StructuralArgument,
         lane_bytes: u8,
         lane_count: usize,
-        op: PackedLaneUnaryOp,
+        operation: PackedLaneUnaryOp,
     ) -> Result<(), String> {
         let lane_bits = lane_bytes * 8;
-        match op {
+        match operation {
             PackedLaneUnaryOp::ShiftLeft(count)
             | PackedLaneUnaryOp::ShiftRightLogical(count)
             | PackedLaneUnaryOp::ShiftRightArithmetic(count) => {
@@ -438,7 +438,7 @@ impl Selector<'_> {
             PackedLaneUnaryOp::Abs => {}
         }
         let signed_load = matches!(
-            op,
+            operation,
             PackedLaneUnaryOp::Abs | PackedLaneUnaryOp::ShiftRightArithmetic(_)
         );
         self.resolve_packed_argument(source)?;
@@ -456,7 +456,7 @@ impl Selector<'_> {
         ]);
         self.load_le_bytes_to(P4, lane_bytes, signed_load)?;
 
-        match op {
+        match operation {
             PackedLaneUnaryOp::Abs => {
                 let is_neg = self.label();
                 let non_neg = self.label();
@@ -522,7 +522,7 @@ impl Selector<'_> {
 
         self.code.push(Instruction::Mov(SCRATCH, P2));
         self.store_le_bytes(P4, lane_bytes)?;
-        let step_reg = if lane_bytes == 8 {
+        let step_register = if lane_bytes == 8 {
             STRIDE
         } else {
             self.code
@@ -530,8 +530,8 @@ impl Selector<'_> {
             SCRATCH
         };
         self.code.extend([
-            Instruction::Add(P1, step_reg),
-            Instruction::Add(P2, step_reg),
+            Instruction::Add(P1, step_register),
+            Instruction::Add(P2, step_register),
             Instruction::Imm(RIGHT_SCRATCH, 1),
             Instruction::Sub(P0, RIGHT_SCRATCH),
             Instruction::Jump(loop_head),
@@ -547,7 +547,7 @@ impl Selector<'_> {
         lane_bytes: u8,
         lane_count: usize,
         signed: bool,
-        op: PackedLaneReduceOp,
+        operation: PackedLaneReduceOp,
     ) -> Result<(), String> {
         self.resolve_packed_argument(source)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
@@ -565,7 +565,7 @@ impl Selector<'_> {
             Instruction::Mov(SCRATCH, P1),
         ]);
         self.load_le_bytes_to(P5, lane_bytes, signed)?;
-        match op {
+        match operation {
             PackedLaneReduceOp::Add => {
                 self.code.push(Instruction::Add(P4, P5));
             }

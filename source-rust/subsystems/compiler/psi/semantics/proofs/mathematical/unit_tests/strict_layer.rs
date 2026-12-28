@@ -73,17 +73,17 @@ fn stuck_empty_eliminations_collapse_under_scrutinee_irrelevance() {
         .extend(f_binding);
 
     let target = variable(&mut arena, 3);
-    let e = variable(&mut arena, 1);
-    let left = empty_elim(&mut arena, target, e);
+    let first_empty_proof = variable(&mut arena, 1);
+    let left = empty_elim(&mut arena, target, first_empty_proof);
     let target = variable(&mut arena, 3);
-    let f = variable(&mut arena, 0);
-    let right = empty_elim(&mut arena, target, f);
+    let second_empty_proof = variable(&mut arena, 0);
+    let right = empty_elim(&mut arena, target, second_empty_proof);
     let shared = variable(&mut arena, 3);
     assert!(convertible(&mut arena, &context, left, right, shared, &mut budget).unwrap());
 
     let other_target = variable(&mut arena, 2);
-    let e = variable(&mut arena, 1);
-    let other = empty_elim(&mut arena, other_target, e);
+    let first_empty_proof = variable(&mut arena, 1);
+    let other = empty_elim(&mut arena, other_target, first_empty_proof);
     let shared = variable(&mut arena, 3);
     assert!(matches!(
         convertible(&mut arena, &context, left, other, shared, &mut budget),
@@ -191,10 +191,20 @@ fn squashed_proofs_are_irrelevant_but_never_extract_to_relevant_data() {
         conv!(&mut arena => &context => neutral_left => right => shared => &mut budget).unwrap()
     );
 
-    let a = variable(&mut arena, 6);
-    let b = variable(&mut arena, 5);
+    let first_relevant_value = variable(&mut arena, 6);
+    let second_relevant_value = variable(&mut arena, 5);
     let relevant_shared = variable(&mut arena, 7);
-    assert!(!convertible(&mut arena, &context, a, b, relevant_shared, &mut budget).unwrap());
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            first_relevant_value,
+            second_relevant_value,
+            relevant_shared,
+            &mut budget
+        )
+        .unwrap()
+    );
 
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 1);

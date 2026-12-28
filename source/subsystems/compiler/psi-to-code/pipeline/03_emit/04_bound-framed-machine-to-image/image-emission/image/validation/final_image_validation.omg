@@ -26,11 +26,11 @@ machine read_u32_le(
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = bytes[offset + 1u64] as u32;
-    let b2: u32 = bytes[offset + 2u64] as u32;
-    let b3: u32 = bytes[offset + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
+    input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
 }
 
 machine read_u64_le(
@@ -60,22 +60,22 @@ public machine decode_x86_relative_target(
             match text_address <= 18446744073709551615u64 - relocation_offset {
                 false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
                 true -> {
-                    let field_addr: u64 = text_address + relocation_offset;
-                    match field_addr <= 18446744073709551611u64 {
+                    let field_address: u64 = text_address + relocation_offset;
+                    match field_address <= 18446744073709551611u64 {
                         false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
                         true -> {
-                            let rip_end: u64 = field_addr + 4u64;
-                            let disp_raw: u32 = read_u32_le(final_text, relocation_offset);
-                            match disp_raw < 2147483648u32 {
+                            let rip_end: u64 = field_address + 4u64;
+                            let displacement_raw: u32 = read_u32_le(final_text, relocation_offset);
+                            match displacement_raw < 2147483648u32 {
                                 true -> {
-                                    let pos_d: u64 = disp_raw as u64;
-                                    match rip_end <= 18446744073709551615u64 - pos_d {
-                                        true -> TargetAddrResult { status: FIV_OK, address: rip_end + pos_d },
+                                    let position_d: u64 = displacement_raw as u64;
+                                    match rip_end <= 18446744073709551615u64 - position_d {
+                                        true -> TargetAddrResult { status: FIV_OK, address: rip_end + position_d },
                                         false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
                                     }
                                 },
                                 false -> {
-                                    let neg_d: u64 = 4294967296u64 - (disp_raw as u64);
+                                    let neg_d: u64 = 4294967296u64 - (displacement_raw as u64);
                                     match rip_end >= neg_d {
                                         true -> TargetAddrResult { status: FIV_OK, address: rip_end - neg_d },
                                         false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
@@ -108,26 +108,26 @@ public machine decode_aarch64_page_target(
                     let adrp: u32 = read_u32_le(final_text, page_relocation_offset);
                     let add: u32 = read_u32_le(final_text, page_offset_relocation_offset);
                     let imm21: u32 = (((adrp >> 5u32) & 0x7ffffu32) << 2u32) | ((adrp >> 29u32) & 3u32);
-                    let page_off: u64 = ((add >> 10u32) & 0xfffu32) as u64;
-                    let instr_page: u64 = (text_address + page_relocation_offset) & 0xfffffffffffff000u64;
+                    let page_offset: u64 = ((add >> 10u32) & 0xfffu32) as u64;
+                    let instruction_page: u64 = (text_address + page_relocation_offset) & 0xfffffffffffff000u64;
                     match imm21 >= 0x200000u32 {
                         true -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
                         false ->
                             match (imm21 & 0x100000u32) == 0u32 {
                                 true -> {
                                     let delta: u64 = (imm21 as u64) * 4096u64;
-                                    let position: TargetAddrResult = checked_add_u64(instr_page, delta);
+                                    let position: TargetAddrResult = checked_add_u64(instruction_page, delta);
                                     match position.status != FIV_OK {
                                         true -> position,
-                                        false -> checked_add_u64(position.address, page_off)
+                                        false -> checked_add_u64(position.address, page_offset)
                                     }
                                 },
                                 false -> {
                                     let neg_pages: u64 = (0x200000u32 - imm21) as u64;
                                     let neg_delta: u64 = neg_pages * 4096u64;
-                                    match instr_page >= neg_delta {
+                                    match instruction_page >= neg_delta {
                                         false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
-                                        true -> checked_add_u64(instr_page - neg_delta, page_off)
+                                        true -> checked_add_u64(instruction_page - neg_delta, page_offset)
                                     }
                                 }
                             }
@@ -254,8 +254,8 @@ public machine validate_native_code_layout_words(
                     let w1: u64 = read_u64_le(final_data, desc_data_offset + 8u64);
                     let w2: u64 = read_u64_le(final_data, desc_data_offset + 16u64);
                     let exp_entry: u64 = text_address + entry_section_offset;
-                    let exp_ptr: u64 = data_address + (desc_data_offset + 24u64);
-                    match w0 != exp_entry || w1 != exp_ptr || w2 != region_offsets.length {
+                    let exp_pointer: u64 = data_address + (desc_data_offset + 24u64);
+                    match w0 != exp_entry || w1 != exp_pointer || w2 != region_offsets.length {
                         true -> FIV_ERR_WORD_MISMATCH,
                         false -> check_regions(final_data, text_address, desc_data_offset + 24u64, region_offsets, region_lengths, 0u64)
                     }
@@ -279,16 +279,16 @@ public machine validate_native_code_layout_words(
         let outcome: u8 = match index < offs.length {
             false -> FIV_OK,
             true -> {
-                let off_i: u64 = offs[index];
+                let offset_i: u64 = offs[index];
                 match data.length >= 16u64 && position <= data.length - 16u64 && position <= 18446744073709551599u64 {
                     false -> FIV_ERR_TRUNCATED,
                     true ->
-                        match text_addr <= 18446744073709551615u64 - off_i {
+                        match text_addr <= 18446744073709551615u64 - offset_i {
                             false -> FIV_ERR_OVERFLOW,
                             true -> {
                                 let base_w: u64 = read_u64_le(data, position);
-                                let len_w: u64 = read_u64_le(data, position + 8u64);
-                                match base_w < text_addr || base_w - text_addr != off_i || len_w != lens[index] {
+                                let length_w: u64 = read_u64_le(data, position + 8u64);
+                                match base_w < text_addr || base_w - text_addr != offset_i || length_w != lens[index] {
                                     true -> FIV_ERR_WORD_MISMATCH,
                                     false -> check_regions(data, text_addr, position + 16u64, offs, lens, index + 1u64)
                                 }
@@ -315,10 +315,10 @@ public machine validate_byte_literal_pool_bytes(
     let outcome: bool8 = match pool_len <= orig_text.length && pool_offset <= orig_text.length - pool_len && ns_text_offset <= 18446744073709551615u64 - pool_offset {
         false -> false,
         true -> {
-            let final_off: u64 = ns_text_offset + pool_offset;
-            match pool_len <= final_text.length && final_off <= final_text.length - pool_len {
+            let final_offset: u64 = ns_text_offset + pool_offset;
+            match pool_len <= final_text.length && final_offset <= final_text.length - pool_len {
                 false -> false,
-                true -> cmp_bytes(orig_text, pool_offset, final_text, final_off, pool_len, 0u64)
+                true -> cmp_bytes(orig_text, pool_offset, final_text, final_offset, pool_len, 0u64)
             }
         }
     };
@@ -422,7 +422,7 @@ public machine validate_compiler_region_bijection(
     machine count_hits(
         offset: u64,
         size: u64,
-        sym: u32,
+        symbol: u32,
         r_offs: @[u64],
         r_szs: @[u64],
         r_syms: @[u32],
@@ -436,11 +436,11 @@ public machine validate_compiler_region_bijection(
         let outcome: u64 = match index < r_offs.length && accumulator < 2u64 {
             false -> accumulator,
             true -> {
-                let next_acc: u64 = match r_offs[index] == offset && r_szs[index] == size && r_syms[index] == sym {
+                let next_acc: u64 = match r_offs[index] == offset && r_szs[index] == size && r_syms[index] == symbol {
                     true -> accumulator + 1u64,
                     false -> accumulator
                 };
-                count_hits(offset, size, sym, r_offs, r_szs, r_syms, index + 1u64, next_acc)
+                count_hits(offset, size, symbol, r_offs, r_szs, r_syms, index + 1u64, next_acc)
             }
         };
         outcome

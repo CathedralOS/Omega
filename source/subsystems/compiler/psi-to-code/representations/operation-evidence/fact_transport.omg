@@ -4,9 +4,9 @@
 // Submodules (`fact_transport/`):
 // - `fact_transport/table.omg`: sorting, deduplication, carrier-batch merging, span lookup, and integrity verification
 // - `fact_transport/accounting.omg`: witness digests, downstream proof matching, and boundary accounting/verification
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/semantic-records/proofs/fact_transport.omg as ft;
-use value_ranges.omg as vr;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/semantic-records/proofs/fact_transport.omg;
+use value_ranges.omg;
 
 public const MAX_CARRIER_HANDLE: u32 = 1073741823u32;
 
@@ -88,7 +88,7 @@ public data EntryContractRangeProvenance [copy] {
     value_id: u64;
     clause_origin: EntryContractClauseOrigin;
     clause_digest: [u8; 32];
-    proved_range: |vr|::ValueRange;
+    proved_range: |value_ranges|::ValueRange;
     provenance_identity: [u8; 32];
 }
 
@@ -99,7 +99,7 @@ public data EntryContractOrderProvenance [copy] {
     right_value_id: u64;
     clause_origin: EntryContractClauseOrigin;
     clause_digest: [u8; 32];
-    proved_order: |vr|::ValueOrder;
+    proved_order: |value_ranges|::ValueOrder;
     provenance_identity: [u8; 32];
 }
 
@@ -114,8 +114,8 @@ public data SealedSiteFact [copy] {
     obligation_id: u64;
     accepted_fact: [u8; 32];
     fact_family: u8;
-    subject: |ft|::FactSubjectIdentity;
-    validity_scope: |ft|::FactValidityScope;
+    subject: |fact_transport|::FactSubjectIdentity;
+    validity_scope: |fact_transport|::FactValidityScope;
 }
 
 public data PhysicalCarrier [copy] {
@@ -129,7 +129,7 @@ public data RetainedProofIdentity [copy] {
     has_operation: bool8;
     operation_id: u64;
     subject_index: u32;
-    disposition: |ft|::BoundaryDisposition;
+    disposition: |fact_transport|::BoundaryDisposition;
 }
 
 public data PhysicalCarrierEntry [copy] {
@@ -166,7 +166,7 @@ public data FactTransportIntegrityError [copy] {
     primary_id: u64;
     secondary_id: u64;
     carrier: PhysicalCarrier;
-    subject: |ft|::FactSubjectIdentity;
+    subject: |fact_transport|::FactSubjectIdentity;
 }
 
 public data CarrierMergeResult [copy] {
@@ -190,7 +190,7 @@ public data BoundaryVerificationResult [copy] {
     upstream_integrity: FactTransportIntegrityError;
     downstream_integrity: FactTransportIntegrityError;
     accounting: BoundaryAccountingSummary;
-    ledger_result: |ft|::LedgerValidationResult;
+    ledger_result: |fact_transport|::LedgerValidationResult;
 }
 
 public data DownstreamProofMatch [copy] {
@@ -253,17 +253,17 @@ public machine digests_equal(
     }
 
     machine cmp_eq(
-        lhs: @[u8],
-        rhs: @[u8],
+        left_operand: @[u8],
+        right_operand: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= lhs.length && lhs.length == rhs.length
-        terminates by lhs.length - byte_index
+        requires byte_index <= left_operand.length && left_operand.length == right_operand.length
+        terminates by left_operand.length - byte_index
     {
-        let outcome: bool8 = match byte_index < lhs.length {
+        let outcome: bool8 = match byte_index < left_operand.length {
             true ->
-                match lhs[byte_index] == rhs[byte_index] {
-                    true -> cmp_eq(lhs, rhs, byte_index + 1u64),
+                match left_operand[byte_index] == right_operand[byte_index] {
+                    true -> cmp_eq(left_operand, right_operand, byte_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -277,11 +277,11 @@ machine compare_bytes(
     left: @[u8],
     right: @[u8]
 ) -> i8 {
-    let min_len: u64 = match left.length <= right.length {
+    let min_length: u64 = match left.length <= right.length {
         true -> left.length,
         false -> right.length
     };
-    let diff: i8 = cmp_loop(left, right, min_len, 0u64);
+    let diff: i8 = cmp_loop(left, right, min_length, 0u64);
     let outcome: i8 = match diff != 0i8 {
         true -> diff,
         false ->
@@ -297,22 +297,22 @@ machine compare_bytes(
     outcome
 
     machine cmp_loop(
-        lhs: @[u8],
-        rhs: @[u8],
+        left_operand: @[u8],
+        right_operand: @[u8],
         limit: u64,
         byte_index: u64
     ) -> i8
-        requires byte_index <= limit && limit <= lhs.length && limit <= rhs.length
+        requires byte_index <= limit && limit <= left_operand.length && limit <= right_operand.length
         terminates by limit - byte_index
     {
         let outcome: i8 = match byte_index < limit {
             true ->
-                match lhs[byte_index] < rhs[byte_index] {
+                match left_operand[byte_index] < right_operand[byte_index] {
                     true -> -1i8,
                     false ->
-                        match lhs[byte_index] > rhs[byte_index] {
+                        match left_operand[byte_index] > right_operand[byte_index] {
                             true -> 1i8,
-                            false -> cmp_loop(lhs, rhs, limit, byte_index + 1u64)
+                            false -> cmp_loop(left_operand, right_operand, limit, byte_index + 1u64)
                         }
                 },
             false -> 0i8
@@ -367,13 +367,13 @@ machine compare_u64(
 }
 
 machine compare_i128(
-    left: |vr|::I128,
-    right: |vr|::I128
+    left: |value_ranges|::I128,
+    right: |value_ranges|::I128
 ) -> i8 {
-    let outcome: i8 = match |vr|::i128_lt(left, right) {
+    let outcome: i8 = match |value_ranges|::i128_lt(left, right) {
         true -> -1i8,
         false ->
-            match |vr|::i128_gt(left, right) {
+            match |value_ranges|::i128_gt(left, right) {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -382,19 +382,19 @@ machine compare_i128(
 }
 
 machine dde_domain_nul(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     domain_prefix: @[u8]
 ) {
-    |dde|::dde_init(encoder, domain_prefix);
-    |dde|::dde_byte(encoder, 0u8);
+    |digest_encoder|::dde_init(encoder, domain_prefix);
+    |digest_encoder|::dde_byte(encoder, 0u8);
 }
 
 machine dde_i128(
-    encoder: @mutable |dde|::DomainDigestEncoder,
-    value: |vr|::I128
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    value: |value_ranges|::I128
 ) {
-    |dde|::dde_u64(encoder, value.lo);
-    |dde|::dde_i64(encoder, value.hi);
+    |digest_encoder|::dde_u64(encoder, value.lo);
+    |digest_encoder|::dde_i64(encoder, value.hi);
 }
 
 // -----------------------------------------------------------------------------
@@ -471,9 +471,9 @@ public machine compare_clause_origin(
                 0u8 -> compare_u32(left.clause_index, right.clause_index),
                 1u8 -> compare_u32(left.clause_index, right.clause_index),
                 2u8 -> {
-                    let idx_cmp: i8 = compare_u32(left.clause_index, right.clause_index);
-                    match idx_cmp != 0i8 {
-                        true -> idx_cmp,
+                    let index_cmp: i8 = compare_u32(left.clause_index, right.clause_index);
+                    match index_cmp != 0i8 {
+                        true -> index_cmp,
                         false -> compare_u64(left.obligation_id, right.obligation_id)
                     }
                 },
@@ -484,24 +484,24 @@ public machine compare_clause_origin(
 }
 
 machine encode_clause_origin(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     origin: EntryContractClauseOrigin
 ) {
     match origin.kind {
         0u8 -> {
-            |dde|::dde_byte(encoder, 0u8);
-            |dde|::dde_u32(encoder, origin.clause_index);
+            |digest_encoder|::dde_byte(encoder, 0u8);
+            |digest_encoder|::dde_u32(encoder, origin.clause_index);
         },
         1u8 -> {
-            |dde|::dde_byte(encoder, 1u8);
-            |dde|::dde_u32(encoder, origin.clause_index);
+            |digest_encoder|::dde_byte(encoder, 1u8);
+            |digest_encoder|::dde_u32(encoder, origin.clause_index);
         },
         2u8 -> {
-            |dde|::dde_byte(encoder, 2u8);
-            |dde|::dde_u32(encoder, origin.clause_index);
-            |dde|::dde_u64(encoder, origin.obligation_id);
+            |digest_encoder|::dde_byte(encoder, 2u8);
+            |digest_encoder|::dde_u32(encoder, origin.clause_index);
+            |digest_encoder|::dde_u64(encoder, origin.obligation_id);
         },
-        _ -> |dde|::dde_byte(encoder, 3u8)
+        _ -> |digest_encoder|::dde_byte(encoder, 3u8)
     };
 }
 
@@ -581,13 +581,13 @@ public machine physical_carrier_encoded_id(
     carrier: PhysicalCarrier
 ) -> u32 {
     let outcome: u32 = match carrier.handle <= MAX_CARRIER_HANDLE {
-        false -> |ft|::UNASSIGNED_CARRIER_ID,
+        false -> |fact_transport|::UNASSIGNED_CARRIER_ID,
         true ->
             match carrier.kind {
                 0u8 -> VIRTUAL_REGISTER_TAG_BITS | carrier.handle,
                 1u8 -> SELECTED_INSTRUCTION_TAG_BITS | carrier.handle,
                 2u8 -> ECLASS_TAG_BITS | carrier.handle,
-                _ -> |ft|::UNASSIGNED_CARRIER_ID
+                _ -> |fact_transport|::UNASSIGNED_CARRIER_ID
             }
     };
     outcome
@@ -601,7 +601,7 @@ public machine integrity_ok(
         primary_id: 0u64,
         secondary_id: 0u64,
         carrier: physical_carrier_virtual_register(0u32),
-        subject: |ft|::subject_ssa_value(0u64)
+        subject: |fact_transport|::subject_ssa_value(0u64)
     }
 }
 
@@ -611,7 +611,7 @@ machine integrity_err(
     primary_id: u64,
     secondary_id: u64,
     carrier: PhysicalCarrier,
-    subject: |ft|::FactSubjectIdentity
+    subject: |fact_transport|::FactSubjectIdentity
 ) -> FactTransportIntegrityError {
     FactTransportIntegrityError {
         kind: kind,
@@ -628,49 +628,49 @@ machine integrity_err(
 // -----------------------------------------------------------------------------
 
 public machine declared_carrier_clause_digest(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     value_id: u64,
-    proved_range: |vr|::ValueRange
+    proved_range: |value_ranges|::ValueRange
 ) -> [u8; 32] {
     dde_domain_nul(encoder, "omega.declared-carrier-range-clause.v1");
-    |dde|::dde_u64(encoder, machine_id);
-    |dde|::dde_u64(encoder, contract_id);
-    |dde|::dde_u64(encoder, value_id);
+    |digest_encoder|::dde_u64(encoder, machine_id);
+    |digest_encoder|::dde_u64(encoder, contract_id);
+    |digest_encoder|::dde_u64(encoder, value_id);
     dde_i128(encoder, proved_range.min);
     dde_i128(encoder, proved_range.max);
-    |dde|::dde_finish(encoder)
+    |digest_encoder|::dde_finish(encoder)
 }
 
 public machine compute_entry_range_provenance_identity(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     value_id: u64,
     clause_origin: EntryContractClauseOrigin,
     clause_digest: @[u8],
-    proved_range: |vr|::ValueRange
+    proved_range: |value_ranges|::ValueRange
 ) -> [u8; 32] {
     dde_domain_nul(encoder, "omega.entry-contract-range-provenance.v1");
-    |dde|::dde_u64(encoder, machine_id);
-    |dde|::dde_u64(encoder, contract_id);
-    |dde|::dde_u64(encoder, value_id);
+    |digest_encoder|::dde_u64(encoder, machine_id);
+    |digest_encoder|::dde_u64(encoder, contract_id);
+    |digest_encoder|::dde_u64(encoder, value_id);
     encode_clause_origin(encoder, clause_origin);
-    |dde|::dde_raw(encoder, clause_digest);
+    |digest_encoder|::dde_raw(encoder, clause_digest);
     dde_i128(encoder, proved_range.min);
     dde_i128(encoder, proved_range.max);
-    |dde|::dde_finish(encoder)
+    |digest_encoder|::dde_finish(encoder)
 }
 
 public machine entry_range_provenance_new(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     value_id: u64,
     clause_origin: EntryContractClauseOrigin,
     clause_digest: [u8; 32],
-    proved_range: |vr|::ValueRange
+    proved_range: |value_ranges|::ValueRange
 ) -> EntryContractRangeProvenance {
     let identity: [u8; 32] = compute_entry_range_provenance_identity(
         encoder,
@@ -693,27 +693,27 @@ public machine entry_range_provenance_new(
 }
 
 public machine entry_range_provenance_for_declared_carrier(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     value_id: u64,
-    proved_range: |vr|::ValueRange
+    proved_range: |value_ranges|::ValueRange
 ) -> EntryContractRangeProvenance {
     let clause_digest: [u8; 32] = declared_carrier_clause_digest(encoder, machine_id, contract_id, value_id, proved_range);
     entry_range_provenance_new(encoder, machine_id, contract_id, value_id, clause_origin_declared_carrier_type(), clause_digest, proved_range)
 }
 
 public machine entry_range_provenance_has_canonical_identity(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     row: EntryContractRangeProvenance
 ) -> bool8 {
-    let outcome: bool8 = match digest_is_zero(@row.clause_digest[..]) || |vr|::i128_gt(row.proved_range.min, row.proved_range.max) {
+    let outcome: bool8 = match digest_is_zero(@row.clause_digest[..]) || |value_ranges|::i128_gt(row.proved_range.min, row.proved_range.max) {
         true -> false,
         false -> {
             let valid_clause_index: bool8 = match row.clause_origin.kind {
-                0u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
-                1u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
-                2u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                0u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
+                1u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
+                2u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
                 3u8 -> true,
                 _ -> false
             };
@@ -757,43 +757,43 @@ public machine entry_range_provenance_has_canonical_identity(
 
 public machine entry_range_provenance_supporting_evidence(
     row: EntryContractRangeProvenance
-) -> |ft|::SupportingEvidenceKind {
+) -> |fact_transport|::SupportingEvidenceKind {
     transition row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
-        true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
-        false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
+        true -> |fact_transport|::evidence_sealed_obligation(row.provenance_identity),
+        false -> |fact_transport|::evidence_contract_clause(row.clause_origin.clause_index)
     }
 }
 
 public machine compute_entry_order_provenance_identity(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     left_value_id: u64,
     right_value_id: u64,
     clause_origin: EntryContractClauseOrigin,
     clause_digest: @[u8],
-    proved_order: |vr|::ValueOrder
+    proved_order: |value_ranges|::ValueOrder
 ) -> [u8; 32] {
     dde_domain_nul(encoder, "omega.entry-contract-order-provenance.v1");
-    |dde|::dde_u64(encoder, machine_id);
-    |dde|::dde_u64(encoder, contract_id);
-    |dde|::dde_u64(encoder, left_value_id);
-    |dde|::dde_u64(encoder, right_value_id);
+    |digest_encoder|::dde_u64(encoder, machine_id);
+    |digest_encoder|::dde_u64(encoder, contract_id);
+    |digest_encoder|::dde_u64(encoder, left_value_id);
+    |digest_encoder|::dde_u64(encoder, right_value_id);
     encode_clause_origin(encoder, clause_origin);
-    |dde|::dde_raw(encoder, clause_digest);
-    |dde|::dde_byte(encoder, proved_order.bits);
-    |dde|::dde_finish(encoder)
+    |digest_encoder|::dde_raw(encoder, clause_digest);
+    |digest_encoder|::dde_byte(encoder, proved_order.bits);
+    |digest_encoder|::dde_finish(encoder)
 }
 
 public machine entry_order_provenance_new(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_id: u64,
     contract_id: u64,
     left_value_id: u64,
     right_value_id: u64,
     clause_origin: EntryContractClauseOrigin,
     clause_digest: [u8; 32],
-    proved_order: |vr|::ValueOrder
+    proved_order: |value_ranges|::ValueOrder
 ) -> EntryContractOrderProvenance {
     let canonical_left: u64 = match left_value_id <= right_value_id {
         true -> left_value_id,
@@ -803,9 +803,9 @@ public machine entry_order_provenance_new(
         true -> right_value_id,
         false -> left_value_id
     };
-    let canonical_order: |vr|::ValueOrder = match left_value_id <= right_value_id {
+    let canonical_order: |value_ranges|::ValueOrder = match left_value_id <= right_value_id {
         true -> proved_order,
-        false -> |vr|::value_order_reversed(proved_order)
+        false -> |value_ranges|::value_order_reversed(proved_order)
     };
     let identity: [u8; 32] = compute_entry_order_provenance_identity(
         encoder,
@@ -830,17 +830,17 @@ public machine entry_order_provenance_new(
 }
 
 public machine entry_order_provenance_has_canonical_identity(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     row: EntryContractOrderProvenance
 ) -> bool8 {
     let outcome: bool8 = match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8
-            || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
+            || row.proved_order.bits > |value_ranges|::VALUE_ORDER_ANY {
         true -> false,
         false -> {
             let valid_origin: bool8 = match row.clause_origin.kind {
-                0u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
-                1u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
-                2u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                0u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
+                1u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
+                2u8 -> row.clause_origin.clause_index != |fact_transport|::UNASSIGNED_CARRIER_ID,
                 _ -> false
             };
             match valid_origin {
@@ -866,10 +866,10 @@ public machine entry_order_provenance_has_canonical_identity(
 
 public machine entry_order_provenance_supporting_evidence(
     row: EntryContractOrderProvenance
-) -> |ft|::SupportingEvidenceKind {
+) -> |fact_transport|::SupportingEvidenceKind {
     transition row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
-        true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
-        false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
+        true -> |fact_transport|::evidence_sealed_obligation(row.provenance_identity),
+        false -> |fact_transport|::evidence_contract_clause(row.clause_origin.clause_index)
     }
 }
 
@@ -878,8 +878,8 @@ public machine entry_order_provenance_supporting_evidence(
 // -----------------------------------------------------------------------------
 
 public machine compare_subject(
-    left: |ft|::FactSubjectIdentity,
-    right: |ft|::FactSubjectIdentity
+    left: |fact_transport|::FactSubjectIdentity,
+    right: |fact_transport|::FactSubjectIdentity
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     let outcome: i8 = match kind_cmp != 0i8 {
@@ -917,14 +917,14 @@ public machine compare_subject(
 }
 
 public machine compare_scope(
-    left: |ft|::FactValidityScope,
-    right: |ft|::FactValidityScope
+    left: |fact_transport|::FactValidityScope,
+    right: |fact_transport|::FactValidityScope
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     let outcome: i8 = match kind_cmp != 0i8 {
         true -> kind_cmp,
         false ->
-            match left.kind == |ft|::SCOPE_MACHINE_ENTRY {
+            match left.kind == |fact_transport|::SCOPE_MACHINE_ENTRY {
                 true -> 0i8,
                 false -> compare_u64(left.site, right.site)
             }
@@ -933,8 +933,8 @@ public machine compare_scope(
 }
 
 public machine compare_disposition(
-    left: |ft|::BoundaryDisposition,
-    right: |ft|::BoundaryDisposition
+    left: |fact_transport|::BoundaryDisposition,
+    right: |fact_transport|::BoundaryDisposition
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     let outcome: i8 = match kind_cmp != 0i8 {
@@ -970,8 +970,8 @@ public machine compare_disposition(
 }
 
 public machine disposition_eq(
-    left: |ft|::BoundaryDisposition,
-    right: |ft|::BoundaryDisposition
+    left: |fact_transport|::BoundaryDisposition,
+    right: |fact_transport|::BoundaryDisposition
 ) -> bool8 {
     compare_disposition(left, right) == 0i8
 }
@@ -1065,16 +1065,16 @@ public machine compare_sealed_site_fact(
 }
 
 public machine compare_sealed_index_order(
-    left: |vr|::SealedIndexOrder,
-    right: |vr|::SealedIndexOrder
+    left: |value_ranges|::SealedIndexOrder,
+    right: |value_ranges|::SealedIndexOrder
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     let outcome: i8 = match m_cmp != 0i8 {
         true -> m_cmp,
         false -> {
-            let op_cmp: i8 = compare_u64(left.operation_id, right.operation_id);
-            match op_cmp != 0i8 {
-                true -> op_cmp,
+            let operation_cmp: i8 = compare_u64(left.operation_id, right.operation_id);
+            match operation_cmp != 0i8 {
+                true -> operation_cmp,
                 false -> {
                     let ob_cmp: i8 = compare_u64(left.obligation_id, right.obligation_id);
                     match ob_cmp != 0i8 {
@@ -1084,9 +1084,9 @@ public machine compare_sealed_index_order(
                             match d_cmp != 0i8 {
                                 true -> d_cmp,
                                 false -> {
-                                    let idx_cmp: i8 = compare_u64(left.index_value_id, right.index_value_id);
-                                    match idx_cmp != 0i8 {
-                                        true -> idx_cmp,
+                                    let index_cmp: i8 = compare_u64(left.index_value_id, right.index_value_id);
+                                    match index_cmp != 0i8 {
+                                        true -> index_cmp,
                                         false -> compare_u64(left.length_value_id, right.length_value_id)
                                     }
                                 }
@@ -1133,9 +1133,9 @@ public machine compare_retained_proof(
             match d_cmp != 0i8 {
                 true -> d_cmp,
                 false -> {
-                    let op_cmp: i8 = compare_optional_operation(left.has_operation, left.operation_id, right.has_operation, right.operation_id);
-                    match op_cmp != 0i8 {
-                        true -> op_cmp,
+                    let operation_cmp: i8 = compare_optional_operation(left.has_operation, left.operation_id, right.has_operation, right.operation_id);
+                    match operation_cmp != 0i8 {
+                        true -> operation_cmp,
                         false -> {
                             let si_cmp: i8 = compare_u32(left.subject_index, right.subject_index);
                             match si_cmp != 0i8 {
@@ -1167,10 +1167,10 @@ machine compare_pending_batch_key(
 // -----------------------------------------------------------------------------
 
 machine first_accounted_machine_id(
-    upstream_ranges: @|vr|::ProvedValueRanges,
-    upstream_rows: @[|vr|::MachineRangesRow],
-    upstream_param_orders: @[|vr|::ParameterOrder],
-    upstream_sealed_orders: @[|vr|::SealedIndexOrder],
+    upstream_ranges: @|value_ranges|::ProvedValueRanges,
+    upstream_rows: @[|value_ranges|::MachineRangesRow],
+    upstream_parameter_orders: @[|value_ranges|::ParameterOrder],
+    upstream_sealed_orders: @[|value_ranges|::SealedIndexOrder],
     upstream_entry_ranges: @[EntryContractRangeProvenance],
     upstream_entry_orders: @[EntryContractOrderProvenance],
     upstream_sealed_sites: @[SealedSiteFact],
@@ -1178,7 +1178,7 @@ machine first_accounted_machine_id(
 ) -> u64 {
     transition {
         upstream_ranges.count > 0u64 && upstream_ranges.count <= upstream_rows.length -> upstream_rows[0u64].machine_id,
-        upstream_param_orders.length > 0u64 -> upstream_param_orders[0u64].machine_id,
+        upstream_parameter_orders.length > 0u64 -> upstream_parameter_orders[0u64].machine_id,
         upstream_sealed_orders.length > 0u64 -> upstream_sealed_orders[0u64].machine_id,
         upstream_entry_ranges.length > 0u64 -> upstream_entry_ranges[0u64].machine_id,
         upstream_entry_orders.length > 0u64 -> upstream_entry_orders[0u64].machine_id,

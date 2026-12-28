@@ -98,9 +98,9 @@ impl PreservationWritePolicy<'_> {
             if let Some(restricted_low) = self.fast_restricted_low
                 && !clean_footprint_addrs.is_empty()
             {
-                let addr = std::ptr::from_ref(footprint) as usize;
-                let slot = (addr >> 4) & (clean_footprint_addrs.len() - 1);
-                if clean_footprint_addrs[slot] == addr {
+                let address = std::ptr::from_ref(footprint) as usize;
+                let slot = (address >> 4) & (clean_footprint_addrs.len() - 1);
+                if clean_footprint_addrs[slot] == address {
                     return Ok(touches_stack);
                 }
                 let mut all_clean_low = true;
@@ -115,7 +115,7 @@ impl PreservationWritePolicy<'_> {
                     validate(unit)?;
                 }
                 if all_clean_low {
-                    clean_footprint_addrs[slot] = addr;
+                    clean_footprint_addrs[slot] = address;
                 }
                 return Ok(touches_stack);
             }

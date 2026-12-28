@@ -37,7 +37,7 @@ impl<'input> SideTableTyper<'input> {
     pub(in crate::side_table) fn check_const_trait_arguments(
         &mut self,
         owner: u32,
-        static_args: &[StaticMachineArgument],
+        static_arguments: &[StaticMachineArgument],
         call_bindings: &[(u32, TypeId)],
         span: SourceSpan,
     ) {
@@ -52,7 +52,7 @@ impl<'input> SideTableTyper<'input> {
         }
         let total_entries = self.generic_params.owner_count(owner);
         let align_const =
-            static_args.len() < total_entries && static_args.len() == const_entries.len();
+            static_arguments.len() < total_entries && static_arguments.len() == const_entries.len();
         let mut effective_call_bindings = call_bindings.to_vec();
         for (const_idx, &(param_index, _, _)) in const_entries.iter().enumerate() {
             let Some(param_symbol) = self
@@ -68,12 +68,12 @@ impl<'input> SideTableTyper<'input> {
             {
                 continue;
             }
-            let arg_pos = if align_const {
+            let argument_position = if align_const {
                 const_idx
             } else {
                 param_index as usize
             };
-            let Some(argument) = static_args.get(arg_pos) else {
+            let Some(argument) = static_arguments.get(argument_position) else {
                 continue;
             };
             let Some(supplied) = self
@@ -85,15 +85,15 @@ impl<'input> SideTableTyper<'input> {
             if self.resolved.conformance_trait(supplied).is_none() {
                 continue;
             }
-            let lowered_conf_args = self
+            let lowered_conf_arguments = self
                 .lower_conformance_application_arguments(supplied, argument, span)
                 .unwrap_or_default();
-            let supplied_type = if lowered_conf_args.is_empty() {
+            let supplied_type = if lowered_conf_arguments.is_empty() {
                 self.typed.type_pool.intern_data(supplied.raw())
             } else {
                 self.typed
                     .type_pool
-                    .intern_generic_instance(supplied.raw(), &lowered_conf_args)
+                    .intern_generic_instance(supplied.raw(), &lowered_conf_arguments)
             };
             effective_call_bindings.push((param_symbol.raw(), supplied_type));
         }
@@ -107,12 +107,12 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             };
             if trait_row.kind == TypeKind::Machine && !is_value_param {
-                let arg_pos = if align_const {
+                let argument_position = if align_const {
                     const_idx
                 } else {
                     param_index as usize
                 };
-                let Some(argument) = static_args.get(arg_pos) else {
+                let Some(argument) = static_arguments.get(argument_position) else {
                     continue;
                 };
                 let Some(supplied) = self
@@ -121,7 +121,7 @@ impl<'input> SideTableTyper<'input> {
                 else {
                     continue;
                 };
-                let expected_sig = substitute_type(
+                let expected_signature = substitute_type(
                     &mut self.typed.type_pool,
                     const_ty,
                     &effective_call_bindings,
@@ -135,7 +135,7 @@ impl<'input> SideTableTyper<'input> {
                     self.record_refusal(
                         TypeRefusalKind::ContractMismatch,
                         span,
-                        Some(expected_sig),
+                        Some(expected_signature),
                         Some(actual_sig),
                     );
                     continue;
@@ -145,7 +145,7 @@ impl<'input> SideTableTyper<'input> {
                 let actual_sig =
                     substitute_type(&mut self.typed.type_pool, actual_sig, &supplied_bindings);
                 let (Some(exp_row), Some(act_row)) = (
-                    self.typed.type_pool.row(expected_sig),
+                    self.typed.type_pool.row(expected_signature),
                     self.typed.type_pool.row(actual_sig),
                 ) else {
                     continue;
@@ -183,27 +183,30 @@ impl<'input> SideTableTyper<'input> {
                         ),
                     );
                 } else {
-                    let exp_params = self
+                    let exp_parameters = self
                         .typed
                         .type_pool
                         .arguments_slice(exp_row.data_first, exp_row.data_second);
-                    let act_params = self
+                    let act_parameters = self
                         .typed
                         .type_pool
                         .arguments_slice(act_row.data_first, act_row.data_second);
-                    let params_match = exp_params.len() == act_params.len()
-                        && exp_params.iter().zip(act_params).all(|(expected, actual)| {
-                            TypeId::new(*expected)
-                                .zip(TypeId::new(*actual))
-                                .is_some_and(|(formal, supplied)| {
-                                    self.callback_type_matches(formal, supplied)
-                                })
-                        });
+                    let params_match = exp_parameters.len() == act_parameters.len()
+                        && exp_parameters
+                            .iter()
+                            .zip(act_parameters)
+                            .all(|(expected, actual)| {
+                                TypeId::new(*expected)
+                                    .zip(TypeId::new(*actual))
+                                    .is_some_and(|(formal, supplied)| {
+                                        self.callback_type_matches(formal, supplied)
+                                    })
+                            });
                     if !params_match {
                         self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,
                             span,
-                            Some(expected_sig),
+                            Some(expected_signature),
                             Some(actual_sig),
                             format!(
                                 "`{callback_name}` does not satisfy the callback binder of `{owner_name}::{param_name}`: its parameter signature is not the binder's"
@@ -226,12 +229,12 @@ impl<'input> SideTableTyper<'input> {
             else {
                 continue;
             };
-            let arg_pos = if align_const {
+            let argument_position = if align_const {
                 const_idx
             } else {
                 param_index as usize
             };
-            let Some(argument) = static_args.get(arg_pos) else {
+            let Some(argument) = static_arguments.get(argument_position) else {
                 continue;
             };
             let Some(supplied) = self
@@ -242,7 +245,7 @@ impl<'input> SideTableTyper<'input> {
             };
             let Some(implemented) = self.resolved.conformance_trait(supplied) else {
                 // Forwarded `const O: Trait<...>` generic parameter from the enclosing machine.
-                let arg_span = argument
+                let argument_span = argument
                     .selected_members(self.ast)
                     .last()
                     .map(|ident| ident.source_span())
@@ -252,7 +255,7 @@ impl<'input> SideTableTyper<'input> {
                     .last()
                     .map(|ident| ident.as_str(self.ast))
                     .unwrap_or("");
-                let forwarded_const_ty = self
+                let forwarded_const_type = self
                     .active_generic_params
                     .iter()
                     .rev()
@@ -261,7 +264,7 @@ impl<'input> SideTableTyper<'input> {
                             || param.param_name.as_ref() == supplied_leaf
                     })
                     .and_then(|param| param.const_type);
-                if let Some(param_const_ty) = forwarded_const_ty
+                if let Some(param_const_ty) = forwarded_const_type
                     && let Some(param_row) = self.typed.type_pool.row(param_const_ty)
                     && matches!(param_row.kind, TypeKind::Data | TypeKind::GenericInstance)
                     && let Some(supplied_trait) = SymbolId::new(param_row.data_first)
@@ -272,7 +275,7 @@ impl<'input> SideTableTyper<'input> {
                     if !self.trait_inherits_or_equals(supplied_trait, required_trait) {
                         self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,
-                            arg_span,
+                            argument_span,
                             None,
                             None,
                             format!(
@@ -283,7 +286,7 @@ impl<'input> SideTableTyper<'input> {
                         && param_row.kind == TypeKind::GenericInstance
                         && supplied_trait == required_trait
                     {
-                        let required_args: Vec<TypeId> = self
+                        let required_arguments: Vec<TypeId> = self
                             .typed
                             .type_pool
                             .arguments_slice(trait_row.data_second, trait_row.data_third)
@@ -298,7 +301,7 @@ impl<'input> SideTableTyper<'input> {
                                 )
                             })
                             .collect();
-                        let supplied_args: Vec<TypeId> = self
+                        let supplied_arguments: Vec<TypeId> = self
                             .typed
                             .type_pool
                             .arguments_slice(param_row.data_second, param_row.data_third)
@@ -306,15 +309,15 @@ impl<'input> SideTableTyper<'input> {
                             .into_iter()
                             .filter_map(TypeId::new)
                             .collect();
-                        let args_ok = required_args.len() == supplied_args.len()
-                            && required_args
+                        let args_ok = required_arguments.len() == supplied_arguments.len()
+                            && required_arguments
                                 .iter()
-                                .zip(supplied_args.iter())
+                                .zip(supplied_arguments.iter())
                                 .all(|(&req, &act)| self.const_arguments_compatible(req, act));
                         if !args_ok {
                             self.record_diagnostic(
                                 TypeRefusalKind::ContractMismatch,
-                                arg_span,
+                                argument_span,
                                 None,
                                 None,
                                 format!(
@@ -326,7 +329,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 continue;
             };
-            let arg_span = argument
+            let argument_span = argument
                 .selected_members(self.ast)
                 .last()
                 .map(|ident| ident.source_span())
@@ -349,7 +352,7 @@ impl<'input> SideTableTyper<'input> {
                     .map_or("", |schema| schema.name.as_ref());
                 self.record_diagnostic(
                     TypeRefusalKind::ContractMismatch,
-                    arg_span,
+                    argument_span,
                     None,
                     None,
                     format!(
@@ -358,9 +361,9 @@ impl<'input> SideTableTyper<'input> {
                 );
                 continue;
             }
-            self.check_operational_refinements(supplied, required_trait, arg_span);
+            self.check_operational_refinements(supplied, required_trait, argument_span);
             if trait_row.kind == TypeKind::GenericInstance {
-                let required_args: Vec<TypeId> = self
+                let required_arguments: Vec<TypeId> = self
                     .typed
                     .type_pool
                     .arguments_slice(trait_row.data_second, trait_row.data_third)
@@ -371,12 +374,12 @@ impl<'input> SideTableTyper<'input> {
                         substitute_type(&mut self.typed.type_pool, arg, &effective_call_bindings)
                     })
                     .collect();
-                let mut supplied_args = self
+                let mut supplied_arguments = self
                     .conformance_keys
                     .iter()
                     .find(|key| key.alias_symbol == Some(supplied))
                     .map(|key| key.argument_types.to_vec());
-                if let Some(actual_args) = supplied_args.as_mut()
+                if let Some(actual_args) = supplied_arguments.as_mut()
                     && let Some(conf_arg_raws) =
                         self.lower_conformance_application_arguments(supplied, argument, span)
                     && !conf_arg_raws.is_empty()
@@ -387,22 +390,22 @@ impl<'input> SideTableTyper<'input> {
                         &conf_arg_raws,
                     );
                     if !conf_bindings.is_empty() {
-                        for supplied_arg in actual_args.iter_mut() {
-                            *supplied_arg = substitute_type(
+                        for supplied_argument in actual_args.iter_mut() {
+                            *supplied_argument = substitute_type(
                                 &mut self.typed.type_pool,
-                                *supplied_arg,
+                                *supplied_argument,
                                 &conf_bindings,
                             );
                         }
                     }
                 }
-                let matches = if let Some(actual_args) = supplied_args.as_deref() {
+                let matches = if let Some(actual_args) = supplied_arguments.as_deref() {
                     if inherits_required {
                         self.project_trait_arguments(implemented, actual_args, required_trait)
                             .is_some_and(|projected_supplied| {
                                 self.trait_arguments_match(
                                     required_trait,
-                                    &required_args,
+                                    &required_arguments,
                                     &projected_supplied,
                                 )
                             })
@@ -410,7 +413,7 @@ impl<'input> SideTableTyper<'input> {
                         match (
                             self.project_trait_arguments(
                                 required_trait,
-                                &required_args,
+                                &required_arguments,
                                 common_parent,
                             ),
                             self.project_trait_arguments(implemented, actual_args, common_parent),
@@ -432,7 +435,7 @@ impl<'input> SideTableTyper<'input> {
                 if !matches {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
-                        arg_span,
+                        argument_span,
                         None,
                         None,
                         format!(
@@ -457,15 +460,15 @@ impl<'input> SideTableTyper<'input> {
                 .type_reference(argument.type_reference)
             {
                 TypeReferenceNode::Generic { arguments, .. } => {
-                    let arg_handles = self
+                    let argument_handles = self
                         .ast
                         .type_references
                         .type_reference_handles(*arguments)
                         .to_vec();
-                    let mut lowered_arguments = Vec::with_capacity(arg_handles.len());
-                    for arg_handle in arg_handles {
+                    let mut lowered_arguments = Vec::with_capacity(argument_handles.len());
+                    for argument_handle in argument_handles {
                         self.type_argument_depth += 1;
-                        let lowered = self.lower_type_reference(arg_handle, span);
+                        let lowered = self.lower_type_reference(argument_handle, span);
                         self.type_argument_depth -= 1;
                         lowered_arguments.push(lowered?.raw());
                     }
@@ -499,18 +502,18 @@ impl<'input> SideTableTyper<'input> {
         }
         let mut lowered_arguments = Vec::with_capacity(application.arguments.len());
         for (argument_index, nested_argument) in application.arguments.iter().enumerate() {
-            let expected_param = self
+            let expected_parameter = self
                 .generic_params
                 .param_by_index(conformance_symbol.raw(), argument_index as u32)
                 .filter(|entry| entry.is_const)
                 .map(|entry| (entry.const_type, entry.is_value_param));
-            let expected_const_type = expected_param.and_then(|(ty, _)| ty);
-            let is_value_param = expected_param.is_some_and(|(_, value)| value);
+            let expected_const_type = expected_parameter.and_then(|(ty, _)| ty);
+            let is_value_parameter = expected_parameter.is_some_and(|(_, value)| value);
             self.type_argument_depth += 1;
             let lowered = self.lower_static_machine_argument_with_expected(
                 nested_argument,
                 expected_const_type,
-                is_value_param,
+                is_value_parameter,
                 span,
             );
             self.type_argument_depth -= 1;
@@ -615,10 +618,10 @@ impl<'input> SideTableTyper<'input> {
                 .zip(required_arguments.iter())
                 .enumerate()
                 .all(|(argument_index, (&supplied_arg, &required_arg))| {
-                    let is_const_param = self
+                    let is_const_parameter = self
                         .generic_params
                         .is_const_param(trait_symbol.raw(), argument_index as u32);
-                    if is_const_param {
+                    if is_const_parameter {
                         self.const_arguments_compatible(required_arg, supplied_arg)
                     } else {
                         self.types_compatible_for_conformance(required_arg, supplied_arg, 0)

@@ -1,11 +1,11 @@
 // ELF64 constants, static ET_EXEC section planning, ELF64/program headers, and
 // static executable emission. Mirrors `image-elf/src/{lib.rs,static_executable/}`.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use {native_stack_demand}/model/linux_stack.omg;
-use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
-use {backend_target}/target_profile.omg as tp;
-use dynamic/relocation.omg as rel;
+use {encoding_and_layout_entry_encoders}/entry_encoders.omg;
+use {backend_target}/target_profile.omg;
+use dynamic/relocation.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {published_object_verification}/containers/obj_verify.omg;
 
@@ -79,7 +79,7 @@ public machine elf_page_size(
     arch: u8
 ) -> u64 {
     // configuration.md:57: every Linux ELF target aligns PT_LOAD segments to 64 KiB.
-    transition arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 || arch == |tp|::ARCH_RISCV64 {
+    transition arch == |target_profile|::ARCH_X86_64 || arch == |target_profile|::ARCH_AARCH64 || arch == |target_profile|::ARCH_RISCV64 {
         true -> 65536u64,
         false -> 0u64
     }
@@ -88,13 +88,13 @@ public machine elf_page_size(
 public machine elf_machine_for_arch(
     arch: u8
 ) -> u16 {
-    let outcome: u16 = match arch == |tp|::ARCH_X86_64 {
+    let outcome: u16 = match arch == |target_profile|::ARCH_X86_64 {
         true -> EM_X86_64,
         false ->
-            match arch == |tp|::ARCH_AARCH64 {
+            match arch == |target_profile|::ARCH_AARCH64 {
                 true -> EM_AARCH64,
                 false ->
-                    match arch == |tp|::ARCH_RISCV64 {
+                    match arch == |target_profile|::ARCH_RISCV64 {
                         true -> EM_RISCV,
                         false -> 0u16
                     }
@@ -115,23 +115,23 @@ public machine is_power_of_two_u64(
 public machine checked_align_u64(
     value: u64,
     alignment: u64
-) -> |cb|::OptU64 {
-    let outcome: |cb|::OptU64 = match alignment == 0u64 {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
+) -> |codec_bytes|::OptU64 {
+    let outcome: |codec_bytes|::OptU64 = match alignment == 0u64 {
+        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
         false ->
             match alignment == 1u64 {
-                true -> |cb|::OptU64 { some: true, value: value },
+                true -> |codec_bytes|::OptU64 { some: true, value: value },
                 false ->
                     match !is_power_of_two_u64(alignment) {
-                        true -> |cb|::OptU64 { some: false, value: 0u64 },
+                        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                         false -> {
                             let mask: u64 = alignment - 1u64;
                             match value <= 18446744073709551615u64 - mask {
-                                true -> |cb|::OptU64 {
+                                true -> |codec_bytes|::OptU64 {
                                         some: true,
                                         value: (value + mask) & (mask ^ 18446744073709551615u64)
                                     },
-                                false -> |cb|::OptU64 { some: false, value: 0u64 }
+                                false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                             }
                         }
                     }
@@ -163,7 +163,7 @@ public machine plan_elf_sections(
         false -> {
             let page_size: u64 = elf_page_size(arch);
             let header_end: u64 = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * STATIC_PROGRAM_HEADER_COUNT;
-            let offset: |cb|::OptU64 = checked_align_u64(header_end, TEXT_OFFSET_ALIGNMENT);
+            let offset: |codec_bytes|::OptU64 = checked_align_u64(header_end, TEXT_OFFSET_ALIGNMENT);
             let text_offset: u64 = offset.value;
             match !offset.some || text_len > 18446744073709551615u64 - text_offset {
                 true -> empty,
@@ -188,27 +188,27 @@ public machine plan_elf_sections(
         text_offset: u64,
         text_end: u64,
         text_address: u64,
-        data_len: u64,
+        data_length: u64,
         bss_size: u64,
         bss_alignment: u64
     ) -> ElfSections
         requires text_end <= 18446744073709551615u64 - IMAGE_BASE
     {
-        let outcome: ElfSections = match data_len == 0u64 {
+        let outcome: ElfSections = match data_length == 0u64 {
             true -> {
-                let da_opt: |cb|::OptU64 = checked_align_u64(IMAGE_BASE + text_end, page_size);
+                let da_opt: |codec_bytes|::OptU64 = checked_align_u64(IMAGE_BASE + text_end, page_size);
                 match !da_opt.some {
                     true -> empty,
                     false -> finish_bss(empty, page_size, text_offset, 0u64, text_address, da_opt.value, 0u64, text_end, bss_size, bss_alignment)
                 }
             },
             false -> {
-                let do_opt: |cb|::OptU64 = checked_align_u64(text_end, page_size);
+                let do_opt: |codec_bytes|::OptU64 = checked_align_u64(text_end, page_size);
                 match !do_opt.some {
                     true -> empty,
                     false -> {
                         let data_offset: u64 = do_opt.value;
-                        match data_offset > 18446744073709551615u64 - IMAGE_BASE || data_len > 18446744073709551615u64 - data_offset {
+                        match data_offset > 18446744073709551615u64 - IMAGE_BASE || data_length > 18446744073709551615u64 - data_offset {
                             true -> empty,
                             false ->
                                 finish_bss(
@@ -218,8 +218,8 @@ public machine plan_elf_sections(
                                     data_offset,
                                     text_address,
                                     IMAGE_BASE + data_offset,
-                                    data_len,
-                                    data_offset + data_len,
+                                    data_length,
+                                    data_offset + data_length,
                                     bss_size,
                                     bss_alignment
                                 )
@@ -238,15 +238,15 @@ public machine plan_elf_sections(
         data_offset: u64,
         text_address: u64,
         data_address: u64,
-        data_len: u64,
+        data_length: u64,
         total_file_size: u64,
         bss_size: u64,
         bss_alignment: u64
     ) -> ElfSections {
-        let outcome: ElfSections = match data_len > 18446744073709551615u64 - data_address {
+        let outcome: ElfSections = match data_length > 18446744073709551615u64 - data_address {
             true -> empty,
             false -> {
-                let bss_opt: |cb|::OptU64 = checked_align_u64(data_address + data_len, bss_alignment);
+                let bss_opt: |codec_bytes|::OptU64 = checked_align_u64(data_address + data_length, bss_alignment);
                 match !bss_opt.some || bss_opt.value < data_address {
                     true -> empty,
                     false -> {
@@ -287,30 +287,32 @@ public machine write_elf_header_with_flags(
     shentsize: u16,
     shnum: u16,
     shstrndx: u16
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     let ident: [u8; 16] = [
         127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let first_value: |cb|::WriteResult = |cb|::write_bytes(out, position, @ident[..]);
-    let outcome: |cb|::WriteResult = match !first_value.ok {
-        true -> first_value,
+    let after_writing_ident: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, position, @ident[..]);
+    let outcome: |codec_bytes|::WriteResult = match !after_writing_ident.ok {
+        true -> after_writing_ident,
         false -> {
-            let second_value: |cb|::WriteResult = |cb|::write_u16(out, first_value.next_pos, elf_type);
-            let r2: |cb|::WriteResult = |cb|::write_u16(out, second_value.next_pos, machine_id);
-            let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, EV_CURRENT);
-            let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, entry_address);
-            let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, phoff);
-            let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, shoff);
-            let r7: |cb|::WriteResult = |cb|::write_u32(out, r6.next_pos, elf_flags);
-            let r8: |cb|::WriteResult = |cb|::write_u16(out, r7.next_pos, ELF_HEADER_SIZE as u16);
-            let r9: |cb|::WriteResult = |cb|::write_u16(out, r8.next_pos, PROGRAM_HEADER_SIZE as u16);
-            let r10: |cb|::WriteResult = |cb|::write_u16(out, r9.next_pos, phnum);
-            let r11: |cb|::WriteResult = |cb|::write_u16(out, r10.next_pos, shentsize);
-            let r12: |cb|::WriteResult = |cb|::write_u16(out, r11.next_pos, shnum);
-            let r13: |cb|::WriteResult = |cb|::write_u16(out, r12.next_pos, shstrndx);
-            |cb|::WriteResult {
-                ok: second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok && r10.ok && r11.ok && r12.ok && r13.ok,
-                next_pos: r13.next_pos
+            let after_writing_elf_type: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_ident.next_pos, elf_type);
+            let after_writing_machine_id: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_elf_type.next_pos, machine_id);
+            let after_writing_evidence_current: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, after_writing_machine_id.next_pos, EV_CURRENT);
+            let after_writing_entry_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_evidence_current.next_pos, entry_address);
+            let after_writing_phoff: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_entry_address.next_pos, phoff);
+            let after_writing_shoff: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_phoff.next_pos, shoff);
+            let after_writing_elf_flags: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, after_writing_shoff.next_pos, elf_flags);
+            let r8: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_elf_flags.next_pos, ELF_HEADER_SIZE as u16);
+            let after_writing_program_header_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, r8.next_pos, PROGRAM_HEADER_SIZE as u16);
+            let after_writing_phnum: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_program_header_size.next_pos, phnum);
+            let after_writing_shentsize: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_phnum.next_pos, shentsize);
+            let after_writing_shnum: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_shentsize.next_pos, shnum);
+            let after_writing_shstrndx: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, after_writing_shnum.next_pos, shstrndx);
+            |codec_bytes|::WriteResult {
+                ok: after_writing_elf_type.ok && after_writing_machine_id.ok && after_writing_evidence_current.ok && after_writing_entry_address.ok
+                    && after_writing_phoff.ok && after_writing_shoff.ok && after_writing_elf_flags.ok && r8.ok && after_writing_program_header_size.ok
+                    && after_writing_phnum.ok && after_writing_shentsize.ok && after_writing_shnum.ok && after_writing_shstrndx.ok,
+                next_pos: after_writing_shstrndx.next_pos
             }
         }
     };
@@ -329,7 +331,7 @@ public machine write_elf_header(
     shentsize: u16,
     shnum: u16,
     shstrndx: u16
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     write_elf_header_with_flags(out, position, elf_type, machine_id, entry_address, phoff, shoff, 0u32, phnum, shentsize, shnum, shstrndx)
 }
 
@@ -344,41 +346,42 @@ public machine write_program_header(
     file_size: u64,
     memory_size: u64,
     alignment: u64
-) -> |cb|::WriteResult {
-    let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, segment_type);
-    let second_value: |cb|::WriteResult = |cb|::write_u32(out, first_value.next_pos, flags);
-    let r2: |cb|::WriteResult = |cb|::write_u64(out, second_value.next_pos, offset);
-    let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, virtual_address);
-    let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, physical_address);
-    let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, file_size);
-    let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, memory_size);
-    let r7: |cb|::WriteResult = |cb|::write_u64(out, r6.next_pos, alignment);
-    |cb|::WriteResult {
-        ok: first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok,
-        next_pos: r7.next_pos
+) -> |codec_bytes|::WriteResult {
+    let after_writing_segment_type: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, position, segment_type);
+    let after_writing_flags: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, after_writing_segment_type.next_pos, flags);
+    let field_write_2: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_flags.next_pos, offset);
+    let after_writing_virtual_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, field_write_2.next_pos, virtual_address);
+    let after_writing_physical_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_virtual_address.next_pos, physical_address);
+    let after_writing_file_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_physical_address.next_pos, file_size);
+    let after_writing_memory_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_file_size.next_pos, memory_size);
+    let after_writing_alignment: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, after_writing_memory_size.next_pos, alignment);
+    |codec_bytes|::WriteResult {
+        ok: after_writing_segment_type.ok && after_writing_flags.ok && field_write_2.ok && after_writing_virtual_address.ok && after_writing_physical_address.ok
+            && after_writing_file_size.ok && after_writing_memory_size.ok && after_writing_alignment.ok,
+        next_pos: after_writing_alignment.next_pos
     }
 }
 
 machine zero_range(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= out.length
+    requires start <= end && end <= output_bytes.length
     terminates by end - start
 {
     match end >= 16u64 && start <= end - 16u64 {
         true -> {
             // Zero 16 bytes per step with two u64 stores over 64 KiB ELF padding.
-            |byte_obs|::store_u64_le(out, start, 0u64);
-            |byte_obs|::store_u64_le(out, start + 8u64, 0u64);
-            zero_range(out, start + 16u64, end)
+            |byte_obs|::store_u64_le(output_bytes, start, 0u64);
+            |byte_obs|::store_u64_le(output_bytes, start + 8u64, 0u64);
+            zero_range(output_bytes, start + 16u64, end)
         },
         false -> {
             match start < end {
                 true -> {
-                    out[start] = 0u8;
-                    zero_range(out, start + 1u64, end)
+                    output_bytes[start] = 0u8;
+                    zero_range(output_bytes, start + 1u64, end)
                 },
                 false -> {}
             }
@@ -395,9 +398,9 @@ machine elf_entry_instruction_valid(
         true -> false,
         false ->
             match {
-                arch == |tp|::ARCH_X86_64 -> true,
-                arch == |tp|::ARCH_AARCH64 -> (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64,
-                arch == |tp|::ARCH_RISCV64 ->
+                arch == |target_profile|::ARCH_X86_64 -> true,
+                arch == |target_profile|::ARCH_AARCH64 -> (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64,
+                arch == |target_profile|::ARCH_RISCV64 ->
                     (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64 && (text[entry_offset] & 3u8) == 3u8 && (text[entry_offset] & 31u8) != 31u8,
                 _ -> false
             }
@@ -466,11 +469,11 @@ public machine emit_static_elf_executable(
                                                     },
                                                 false -> {
                                                     let entry_address: u64 = sections.text_address + entry_offset;
-                                                    let elf_flags: u32 = match arch == |tp|::ARCH_RISCV64 {
+                                                    let elf_flags: u32 = match arch == |target_profile|::ARCH_RISCV64 {
                                                         true -> EF_RISCV_FLOAT_ABI_DOUBLE,
                                                         false -> 0u32
                                                     };
-                                                    let h0: |cb|::WriteResult = write_elf_header_with_flags(
+                                                    let field_write_0: |codec_bytes|::WriteResult = write_elf_header_with_flags(
                                                         out,
                                                         0u64,
                                                         ET_EXEC,
@@ -484,22 +487,22 @@ public machine emit_static_elf_executable(
                                                         0u16,
                                                         0u16
                                                     );
-                                                    let text_seg_size: u64 = sections.text_offset + text.length;
-                                                    let h1: |cb|::WriteResult = write_program_header(
+                                                    let text_segment_size: u64 = sections.text_offset + text.length;
+                                                    let field_write_1: |codec_bytes|::WriteResult = write_program_header(
                                                         out,
-                                                        h0.next_pos,
+                                                        field_write_0.next_pos,
                                                         PT_LOAD,
                                                         PF_R | PF_X,
                                                         0u64,
                                                         IMAGE_BASE,
                                                         IMAGE_BASE,
-                                                        text_seg_size,
-                                                        text_seg_size,
+                                                        text_segment_size,
+                                                        text_segment_size,
                                                         sections.page_size
                                                     );
-                                                    let h2: |cb|::WriteResult = write_program_header(
+                                                    let field_write_2: |codec_bytes|::WriteResult = write_program_header(
                                                         out,
-                                                        h1.next_pos,
+                                                        field_write_1.next_pos,
                                                         PT_LOAD,
                                                         PF_R | PF_W,
                                                         sections.data_offset,
@@ -509,22 +512,23 @@ public machine emit_static_elf_executable(
                                                         sections.data_memory_size,
                                                         sections.page_size
                                                     );
-                                                    match h2.next_pos <= sections.text_offset {
-                                                        true -> zero_range(out, h2.next_pos, sections.text_offset),
+                                                    match field_write_2.next_pos <= sections.text_offset {
+                                                        true -> zero_range(out, field_write_2.next_pos, sections.text_offset),
                                                         false -> {}
                                                     };
-                                                    let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
-                                                    let wd: |cb|::WriteResult = match data.length > 0u64 {
+                                                    let wt: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, sections.text_offset, text);
+                                                    let wd: |codec_bytes|::WriteResult = match
+                                                    data.length > 0u64 {
                                                         true -> {
                                                             match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
                                                                 true -> zero_range(out, wt.next_pos, sections.data_offset),
                                                                 false -> {}
                                                             };
-                                                            |cb|::write_bytes(out, sections.data_offset, data)
-                                                        },
-                                                        false -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
-                                                    };
-                                                    match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
+                                                            |codec_bytes|::write_bytes(out, sections.data_offset, data)
+                                                        }, false -> |codec_bytes|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                                    }
+                                                    ;
+                                                    match field_write_0.ok && field_write_1.ok && field_write_2.ok && wt.ok && wd.ok {
                                                         false ->
                                                             StaticEmitResult {
                                                                 status: ELF_ERR_BUFFER_TOO_SMALL,
@@ -570,7 +574,7 @@ public machine emit_riscv64_executable(
     text: @[u8]
 ) -> StaticEmitResult {
     let empty: [u8; 1] = [0u8];
-    let sections: ElfSections = plan_elf_sections(|tp|::ARCH_RISCV64, text.length, 0u64, 0u64, 1u64);
+    let sections: ElfSections = plan_elf_sections(|target_profile|::ARCH_RISCV64, text.length, 0u64, 0u64, 1u64);
     let valid_entry: bool8 = match text.length < 4u64 {
         true -> false,
         false -> (text[0u64] & 3u8) == 3u8 && (text[0u64] & 31u8) != 31u8
@@ -582,7 +586,7 @@ public machine emit_riscv64_executable(
                 entry_address: 0u64,
                 sections: sections
             },
-        false -> emit_static_elf_executable(out, |tp|::ARCH_RISCV64, text, @empty[0u64..0u64], 0u64, 0u64, 1u64)
+        false -> emit_static_elf_executable(out, |target_profile|::ARCH_RISCV64, text, @empty[0u64..0u64], 0u64, 0u64, 1u64)
     }
 }
 
@@ -600,7 +604,7 @@ public machine emit_linux_framed_executable(
     bss_alignment: u64
 ) -> StaticEmitResult {
     let invalid: StaticEmitResult = StaticEmitResult { status: ELF_ERR_INVALID_ENTRY, .. };
-    let x86: bool8 = architecture == |tp|::ARCH_X86_64;
+    let x86: bool8 = architecture == |target_profile|::ARCH_X86_64;
     let overhead: u64 = match x86 {
         true -> 8,
         false -> 0
@@ -609,42 +613,49 @@ public machine emit_linux_framed_executable(
         frame_bytes,
         overhead,
         false,
-        |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
-        |tp|::LOADER_STACK_HEADROOM_BYTES
+        |target_profile|::POSIX_LOADER_STACK_LIMIT_BYTES,
+        |target_profile|::LOADER_STACK_HEADROOM_BYTES
     );
     let outcome: StaticEmitResult = match {
         !stack.ok -> invalid,
-        architecture != |tp|::ARCH_X86_64 && architecture != |tp|::ARCH_AARCH64 -> StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
+        architecture != |target_profile|::ARCH_X86_64 && architecture != |target_profile|::ARCH_AARCH64 ->
+            StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
         function_size == 0u64 || function_size > text.length -> invalid,
         _ -> {
-            let prefix: |enc|::EncodeResult = |enc|::encode_linux_stack(architecture, stack.mapping_bytes, text, function_size);
+            let prefix: |entry_encoders|::EncodeResult = |entry_encoders|::encode_linux_stack(architecture, stack.mapping_bytes, text, function_size);
             let stub_offset: u64 = prefix.next_pos;
             match {
                 !prefix.ok || stub_offset > text.length || text.length - stub_offset < 16 -> StaticEmitResult { status: ELF_ERR_BUFFER_TOO_SMALL, .. },
                 x86 && stub_offset > 2147483643u64 -> invalid,
                 _ -> {
                     let entry: @mutable [u8] = @mutable text[stub_offset..stub_offset + 16u64];
-                    let linked: bool8 = match architecture == |tp|::ARCH_X86_64 {
+                    let linked: bool8 = match architecture == |target_profile|::ARCH_X86_64 {
                         true -> {
                             // call rel32, mov edi,eax, mov eax,231, syscall, ud2
                             let stub: [u8; 16] = [
                                 0xe8, 0, 0, 0, 0, 0x89, 0xc7, 0xb8, 231, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b
                             ];
-                            |cb|::write_bytes(entry, 0, @stub[..]).ok && |rel|::apply_elf_fixup(entry, 1, |rel|::FIXUP_X86_PC_REL32, stub_offset + 1u64, 0) == |rel|::RELOC_OK
+                            |codec_bytes|::write_bytes(entry, 0, @stub[..]).ok && |relocation|::apply_elf_fixup(
+                                entry,
+                                1,
+                                |relocation|::FIXUP_X86_PC_REL32,
+                                stub_offset + 1u64,
+                                0
+                            ) == |relocation|::RELOC_OK
                         },
                         false -> {
                             // bl imm26, mov x8,94, svc #0, brk #0 (status already in x0)
-                            |cb|::write_u32(entry, 0, 0x94000000u32).ok && |cb|::write_u32(entry, 4, 0xd2800bc8u32).ok && |cb|::write_u32(
+                            |codec_bytes|::write_u32(entry, 0, 0x94000000u32).ok && |codec_bytes|::write_u32(entry, 4, 0xd2800bc8u32).ok && |codec_bytes|::write_u32(
                                 entry,
                                 8,
                                 0xd4000001u32
-                            ).ok && |cb|::write_u32(entry, 12, 0xd4200000u32).ok && |rel|::apply_elf_fixup(
+                            ).ok && |codec_bytes|::write_u32(entry, 12, 0xd4200000u32).ok && |relocation|::apply_elf_fixup(
                                 entry,
                                 0,
-                                |rel|::FIXUP_AARCH64_BRANCH26,
+                                |relocation|::FIXUP_AARCH64_BRANCH26,
                                 stub_offset,
                                 0
-                            ) == |rel|::RELOC_OK
+                            ) == |relocation|::RELOC_OK
                         }
                     };
                     match linked {
@@ -682,35 +693,39 @@ public machine append_elf64_local_symtab(
             match strtab[0u64] != 0u8 || strtab[strtab.length - 1u64] != 0u8 {
                 true -> base_size,
                 false -> {
-                    let sym_off_opt: |cb|::OptU64 = checked_align_u64(base_size, 8u64);
-                    let sym_off: u64 = sym_off_opt.value;
-                    match !sym_off_opt.some || sym_off < base_size || symtab.length > 18446744073709551615u64 - sym_off {
+                    let symbol_offset_opt: |codec_bytes|::OptU64 = checked_align_u64(base_size, 8u64);
+                    let symbol_offset: u64 = symbol_offset_opt.value;
+                    match !symbol_offset_opt.some || symbol_offset < base_size || symtab.length > 18446744073709551615u64 - symbol_offset {
                         true -> base_size,
                         false -> {
-                            let str_off: u64 = sym_off + symtab.length;
-                            match strtab.length > 18446744073709551615u64 - str_off {
+                            let str_offset: u64 = symbol_offset + symtab.length;
+                            match strtab.length > 18446744073709551615u64 - str_offset {
                                 true -> base_size,
                                 false -> {
-                                    let shstr_off: u64 = str_off + strtab.length;
-                                    let shstr_len: u64 = 33u64;
-                                    match shstr_len > 18446744073709551615u64 - shstr_off {
+                                    let shstr_offset: u64 = str_offset + strtab.length;
+                                    let shstr_length: u64 = 33u64;
+                                    match shstr_length > 18446744073709551615u64 - shstr_offset {
                                         true -> base_size,
                                         false -> {
-                                            let shoff_opt: |cb|::OptU64 = checked_align_u64(shstr_off + shstr_len, 8u64);
+                                            let shoff_opt: |codec_bytes|::OptU64 = checked_align_u64(shstr_offset + shstr_length, 8u64);
                                             let shoff: u64 = shoff_opt.value;
                                             let shdrs_bytes: u64 = 5u64 * ELF64_SECTION_HEADER_SIZE;
-                                            match !shoff_opt.some || shoff < shstr_off + shstr_len || shdrs_bytes > 18446744073709551615u64 - shoff {
+                                            match !shoff_opt.some || shoff < shstr_offset + shstr_length || shdrs_bytes > 18446744073709551615u64 - shoff {
                                                 true -> base_size,
                                                 false -> {
                                                     let total: u64 = shoff + shdrs_bytes;
                                                     match total > out.length {
                                                         true -> base_size,
                                                         false -> {
-                                                            zero_range(out, base_size, sym_off);
-                                                            let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, sym_off, symtab);
-                                                            let w_str: |cb|::WriteResult = |cb|::write_bytes(out, str_off, strtab);
-                                                            let w_shstr: |cb|::WriteResult = |cb|::write_bytes(out, shstr_off, @shstrtab[..]);
-                                                            zero_range(out, shstr_off + shstr_len, shoff);
+                                                            zero_range(out, base_size, symbol_offset);
+                                                            let w_sym: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, symbol_offset, symtab);
+                                                            let w_str: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, str_offset, strtab);
+                                                            let w_shstr: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                                                out,
+                                                                shstr_offset,
+                                                                @shstrtab[..]
+                                                            );
+                                                            zero_range(out, shstr_offset + shstr_length, shoff);
                                                             zero_range(out, shoff, total);
                                                             let s1: bool8 = write_elf64_shdr(
                                                                 out,
@@ -733,7 +748,7 @@ public machine append_elf64_local_symtab(
                                                                 2u32,
                                                                 0u64,
                                                                 0u64,
-                                                                sym_off,
+                                                                symbol_offset,
                                                                 symtab.length,
                                                                 3u32,
                                                                 nsyms as u32,
@@ -747,7 +762,7 @@ public machine append_elf64_local_symtab(
                                                                 3u32,
                                                                 0u64,
                                                                 0u64,
-                                                                str_off,
+                                                                str_offset,
                                                                 strtab.length,
                                                                 0u32,
                                                                 0u32,
@@ -761,19 +776,23 @@ public machine append_elf64_local_symtab(
                                                                 3u32,
                                                                 0u64,
                                                                 0u64,
-                                                                shstr_off,
-                                                                shstr_len,
+                                                                shstr_offset,
+                                                                shstr_length,
                                                                 0u32,
                                                                 0u32,
                                                                 1u64,
                                                                 0u64
                                                             );
-                                                            let first_param: |cb|::WriteResult = |cb|::write_u64(out, 40u64, shoff);
-                                                            let second_param: |cb|::WriteResult = |cb|::write_u16(out, 58u64, ELF64_SECTION_HEADER_SIZE as u16);
-                                                            let p2: |cb|::WriteResult = |cb|::write_u16(out, 60u64, 5u16);
-                                                            let p3: |cb|::WriteResult = |cb|::write_u16(out, 62u64, 4u16);
-                                                            match w_sym.ok && w_str.ok && w_shstr.ok && s1 && s2 && s3 && s4 && first_param.ok
-                                                                    && second_param.ok && p2.ok && p3.ok {
+                                                            let after_writing_shoff: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, 40u64, shoff);
+                                                            let after_writing_elf64_section_header_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(
+                                                                out,
+                                                                58u64,
+                                                                ELF64_SECTION_HEADER_SIZE as u16
+                                                            );
+                                                            let field_write_2: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, 60u64, 5u16);
+                                                            let field_write_3: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, 62u64, 4u16);
+                                                            match w_sym.ok && w_str.ok && w_shstr.ok && s1 && s2 && s3 && s4 && after_writing_shoff.ok
+                                                                    && after_writing_elf64_section_header_size.ok && field_write_2.ok && field_write_3.ok {
                                                                 true -> total,
                                                                 false -> base_size
                                                             }
@@ -799,7 +818,7 @@ public machine append_elf64_local_symtab(
         sh_name: u32,
         sh_type: u32,
         sh_flags: u64,
-        sh_addr: u64,
+        sh_address: u64,
         sh_offset: u64,
         sh_size: u64,
         sh_link: u32,
@@ -807,16 +826,17 @@ public machine append_elf64_local_symtab(
         sh_addralign: u64,
         sh_entsize: u64
     ) -> bool8 {
-        let first_value: |cb|::WriteResult = |cb|::write_u32(buffer, position, sh_name);
-        let second_value: |cb|::WriteResult = |cb|::write_u32(buffer, first_value.next_pos, sh_type);
-        let r2: |cb|::WriteResult = |cb|::write_u64(buffer, second_value.next_pos, sh_flags);
-        let r3: |cb|::WriteResult = |cb|::write_u64(buffer, r2.next_pos, sh_addr);
-        let r4: |cb|::WriteResult = |cb|::write_u64(buffer, r3.next_pos, sh_offset);
-        let r5: |cb|::WriteResult = |cb|::write_u64(buffer, r4.next_pos, sh_size);
-        let r6: |cb|::WriteResult = |cb|::write_u32(buffer, r5.next_pos, sh_link);
-        let r7: |cb|::WriteResult = |cb|::write_u32(buffer, r6.next_pos, sh_info);
-        let r8: |cb|::WriteResult = |cb|::write_u64(buffer, r7.next_pos, sh_addralign);
-        let r9: |cb|::WriteResult = |cb|::write_u64(buffer, r8.next_pos, sh_entsize);
-        first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok
+        let after_writing_sh_name: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, position, sh_name);
+        let after_writing_sh_type: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_name.next_pos, sh_type);
+        let after_writing_sh_flags: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_type.next_pos, sh_flags);
+        let after_writing_sh_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_flags.next_pos, sh_address);
+        let after_writing_sh_offset: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_address.next_pos, sh_offset);
+        let after_writing_sh_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_offset.next_pos, sh_size);
+        let after_writing_sh_link: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_size.next_pos, sh_link);
+        let after_writing_sh_info: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_link.next_pos, sh_info);
+        let r8: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_info.next_pos, sh_addralign);
+        let after_writing_sh_entsize: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, r8.next_pos, sh_entsize);
+        after_writing_sh_name.ok && after_writing_sh_type.ok && after_writing_sh_flags.ok && after_writing_sh_address.ok && after_writing_sh_offset.ok
+            && after_writing_sh_size.ok && after_writing_sh_link.ok && after_writing_sh_info.ok && r8.ok && after_writing_sh_entsize.ok
     }
 }

@@ -1,5 +1,5 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use host/dependencies/package_closure.omg as packages;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use product/service_declarations.omg as services;
@@ -16,7 +16,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
 use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use product/declarations/imported_member_test.omg as fixture;
 use {build_evaluation_result}/executed_bindings.omg as executed;
@@ -24,7 +24,7 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public trait ProductImportTests {
     machine run()
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -45,12 +45,12 @@ machine check(
 machine span(
     start: u64,
     end: u64
-) -> |rel|::SyntaxSourceSpan
+) -> |relocation|::SyntaxSourceSpan
     requires start <= 4294967295u64 && end <= 4294967295u64
 {
-    |rel|::SyntaxSourceSpan {
+    |relocation|::SyntaxSourceSpan {
         source_id: 0,
-        span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
+        span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
     }
 }
 
@@ -65,7 +65,7 @@ machine name(
 
 public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     satisfies ProductImportTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
@@ -143,7 +143,7 @@ machine refused(
 
 public machine test_query_uses_the_exact_spelling_and_issuing_page()
     satisfies ProductImportTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |companion_names|::companion_names_create() {
@@ -161,7 +161,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
 machine run_query_spelling_checks(
     names: @mutable |companion_names|::CompanionNames
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "use old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
@@ -175,7 +175,7 @@ machine run_query_spelling_checks(
     mutable operand: |types|::ProductOperands;
     operand.source_span = span(38, 58);
     operand.subject.name = |companion_names|::intern_name(names, "|app|::Ops::run::this");
-    operand.subject.written = |rel|::SyntaxSpan { start: 59, end: 80 };
+    operand.subject.written = |relocation|::SyntaxSpan { start: 59, end: 80 };
     let selected: |product|::Selection = |product|::select_query(
         source,
         0,
@@ -247,7 +247,7 @@ machine run_query_spelling_checks(
     let provider_source: @[u8] = "use old.omg; use src/main.omg as app; Build::select_provider::<|app|::Acquire<|old|::Backing<u8>, i32>, |app|::Host>(builder, target);";
     mutable subject: |types|::ProductOperand = operand.subject;
     subject.name = |companion_names|::intern_name(names, "|app|::Acquire");
-    subject.written = |rel|::SyntaxSpan { start: 63, end: 102 };
+    subject.written = |relocation|::SyntaxSpan { start: 63, end: 102 };
     let head: @[u8] = |product|::text(provider_source, |product|::requirement_path(provider_source, subject, @($names)));
     check(|bytes|::bytes_equal(head, "|app|::Acquire"));
     check(|product|::spelling(provider_source, subject, @($names)).len == 0);
@@ -260,7 +260,7 @@ machine run_query_spelling_checks(
     mutable binding: |types|::ProductOperands = operand;
     binding.subject.name = |companion_names|::intern_name(names, "|app|::Ops::run");
     binding.source_span = span(38, 56);
-    binding.subject.written = |rel|::SyntaxSpan { start: 59, end: 96 };
+    binding.subject.written = |relocation|::SyntaxSpan { start: 59, end: 96 };
     let path: @[u8] = |product|::text(applied, |product|::requirement_path(applied, binding.subject, @($names)));
     check(|bytes|::bytes_equal(|product|::text(path, |product|::member(path, "app")), "Ops::run"));
     binding.subject.applied = false;
@@ -299,7 +299,7 @@ machine facts_name_path<'view>(
 
 public machine test_child_uses_installed_path_from_the_issuing_import()
     satisfies ProductImportTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
@@ -338,7 +338,7 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
 
 public machine test_service_import_belongs_to_the_returning_build()
     satisfies ProductImportTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "use {sys}/clock.omg as s;";
@@ -346,18 +346,18 @@ public machine test_service_import_belongs_to_the_returning_build()
     mutable items: [|imports|::Row; 1];
     items[0] = |imports|::declared(name(5, 8), 0, 1, 1, name(23, 24), span(0, 24));
     mutable closure: |packages|::Closure;
-    mutable closure_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+    mutable closure_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
         |packages|::ClosureBuffersOutcome::Ok { buffers as allocated } -> move allocated,
         |packages|::ClosureBuffersOutcome::Failed -> {
             crash Trap;
         }
     };
     closure.count = 4;
-    check(|db|::resize_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable closure_bufs.packages, 4u64));
-    check(|db|::resize_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable closure_bufs.edges, 2u64));
-    check(|db|::resize_zeroed_in_place::<u8>(@mutable closure_bufs.aliases, 6u64));
-    check(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable closure_bufs.ceilings.services, 2u64));
-    check(|ceilings|::append_name_bytes(@mutable closure_bufs.ceilings, "|s|::Time"));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable closure_buffers.packages, 4u64));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable closure_buffers.edges, 2u64));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable closure_buffers.aliases, 6u64));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable closure_buffers.ceilings.services, 2u64));
+    check(|ceilings|::append_name_bytes(@mutable closure_buffers.ceilings, "|s|::Time"));
     mutable pkg0: |graph|::PackageKeyDigest;
     pkg0.bytes[31] = 1;
     mutable pkg1: |graph|::PackageKeyDigest;
@@ -366,18 +366,18 @@ public machine test_service_import_belongs_to_the_returning_build()
     pkg2.bytes[31] = 3;
     mutable pkg3: |graph|::PackageKeyDigest;
     pkg3.bytes[31] = 4;
-    let pkgs_mut_u1: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(@mutable closure_bufs);
-    check(pkgs_mut_u1.length >= 4u64);
-    pkgs_mut_u1[0] = pkg0;
-    pkgs_mut_u1[1] = pkg1;
-    pkgs_mut_u1[2] = pkg2;
-    pkgs_mut_u1[3] = pkg3;
+    let package_keys: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(@mutable closure_buffers);
+    check(package_keys.length >= 4u64);
+    package_keys[0] = pkg0;
+    package_keys[1] = pkg1;
+    package_keys[2] = pkg2;
+    package_keys[3] = pkg3;
 
     closure.root = pkg0;
     closure.length = 2;
     closure.used = 6;
-    check(|codec|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable closure_bufs.aliases), 0, "syssys"));
-    let edges_mut_u2: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(@mutable closure_bufs);
+    check(|codec|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable closure_buffers.aliases), 0, "syssys"));
+    let edges_mut_u2: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(@mutable closure_buffers);
     check(edges_mut_u2.length >= 2u64);
     edges_mut_u2[0] = |graph|::PackageDependencyEdge {
         requester: closure.root,
@@ -396,7 +396,7 @@ public machine test_service_import_belongs_to_the_returning_build()
 
     closure.ceilings.count = 1;
     closure.ceilings.used = 9;
-    let svcs_mut_u3: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+    let svcs_mut_u3: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_buffers.ceilings);
     check(svcs_mut_u3.length >= 2u64);
     svcs_mut_u3[0] = |ceilings|::Service {
         identity: |ceilings|::Identity::Deferred,
@@ -404,10 +404,10 @@ public machine test_service_import_belongs_to_the_returning_build()
         ..
     };
 
-    check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
-    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
+    check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, @mutable closure_buffers.ceilings, 0));
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_buffers.ceilings, 0));
     // The child returns before the root, and reuses the same qualifier.
-    let svcs_mut_u4: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+    let svcs_mut_u4: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_buffers.ceilings);
     check(svcs_mut_u4.length >= 2u64);
     svcs_mut_u4[0].bound = true;
     svcs_mut_u4[1] = svcs_mut_u4[0];
@@ -416,29 +416,29 @@ public machine test_service_import_belongs_to_the_returning_build()
 
     closure.ceilings.count = 2;
     closure.ceilings.bound = 2;
-    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 1));
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_buffers.ceilings, 1));
     closure.status = |packages|::Status::Closed;
     mutable files: |authored|::EntryImports;
     check(|local|::begin("main.omg", @mutable files));
-    check(|services|::reserve(@mutable closure, @mutable closure_bufs, @mutable files));
+    check(|services|::reserve(@mutable closure, @mutable closure_buffers, @mutable files));
     check(files.count == 0 && files.local_count == 2);
     check(files.owners[0] == 4 && files.owners[1] == 3);
-    let svcs_view: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
-    let names_view: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
-    check(svcs_view.length >= 1u64);
-    let svc_id0: |ceilings|::Identity = svcs_view[0].identity;
+    let service_rows: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_buffers.ceilings);
+    let names_view: @[u8] = |ceilings|::names_slice(@closure_buffers.ceilings);
+    check(service_rows.length >= 1u64);
+    let first_service_identity: |ceilings|::Identity = service_rows[0].identity;
     check(
-        match svc_id0 {
+        match first_service_identity {
             |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(names_view, member, "Time"),
             _ -> false
         }
     );
-    |packages|::release_closure_buffers(move closure_bufs);
+    |packages|::release_closure_buffers(move closure_buffers);
 }
 
 public machine test_product_path_ranges_reject_overflow_and_truncation()
     satisfies ProductImportTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let span: |custody|::TextSpan = |product|::member("|app|::member", "app");

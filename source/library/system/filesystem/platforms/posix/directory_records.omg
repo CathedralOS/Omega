@@ -23,10 +23,11 @@ public machine directory_record(
         type_offset: u64,
         name_offset: u64
     ) -> DirectoryRecord
-        requires offset < 1007 {
-        let hi: u64 = offset + 17;
-        transition hi < bytes.length {
-            true -> length(bytes, offset, type_offset, name_offset, hi),
+        requires offset < 1007
+    {
+        let high: u64 = offset + 17;
+        transition high < bytes.length {
+            true -> length(bytes, offset, type_offset, name_offset, high),
             false -> DirectoryRecord::Malformed
         }
     }
@@ -36,10 +37,11 @@ public machine directory_record(
         offset: u64,
         type_offset: u64,
         name_offset: u64,
-        hi: u64
+        high: u64
     ) -> DirectoryRecord
-        requires hi > 0 && hi < bytes.length {
-        let size: u64 = ((bytes[hi] as u64) << 8) | (bytes[hi - 1] as u64);
+        requires high > 0 && high < bytes.length
+    {
+        let size: u64 = ((bytes[high] as u64) << 8) | (bytes[high - 1] as u64);
         transition size > name_offset && offset <= 1024 && size <= 1024 && type_offset < name_offset {
             true -> bounds(bytes, offset, type_offset, name_offset, size),
             false -> DirectoryRecord::Malformed
@@ -53,7 +55,8 @@ public machine directory_record(
         name_offset: u64,
         size: u64
     ) -> DirectoryRecord
-        requires offset <= 1024 && size <= 1024 && type_offset < name_offset && name_offset < size {
+        requires offset <= 1024 && size <= 1024 && type_offset < name_offset && name_offset < size
+    {
         let next: u64 = offset + size;
         let start: u64 = offset + name_offset;
         let kind: u64 = offset + type_offset;
@@ -72,7 +75,8 @@ public machine directory_record(
         dtype: u8,
         dots: bool8
     ) -> DirectoryRecord
-        terminates by remaining {
+        terminates by remaining
+    {
         transition at < next && at < bytes.length && at < 1024 && remaining > 0 {
             true -> inspect(bytes, next, start, at, remaining, dtype, dots),
             false -> DirectoryRecord::Malformed
@@ -89,7 +93,8 @@ public machine directory_record(
         dots: bool8
     ) -> DirectoryRecord
         requires at < bytes.length && at < 1024 && remaining > 0
-        terminates by remaining {
+        terminates by remaining
+    {
         let byte: u8 = bytes[at];
         transition byte == 0 {
             true -> finish(next, start, at, dtype, dots),
@@ -117,7 +122,8 @@ public machine directory_record(
         dtype: u8,
         dots: bool8
     ) -> DirectoryRecord
-        requires at > start {
+        requires at > start
+    {
         let length: u64 = at - start;
         transition dots && length <= 2 {
             true -> (DirectoryRecord::Dot { next: next }),

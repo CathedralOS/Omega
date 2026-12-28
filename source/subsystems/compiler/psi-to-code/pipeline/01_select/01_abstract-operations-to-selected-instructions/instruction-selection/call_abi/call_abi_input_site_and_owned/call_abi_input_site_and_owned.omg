@@ -91,31 +91,31 @@ public data OwnedArgHeaderSpec [copy] {
 }
 
 machine find_op_cut_loop(
-    ops: @[OpEntry],
+    operations: @[OpEntry],
     index: u64,
-    target_op: u64,
+    target_operation: u64,
     found_count: u64,
     found_block: u64,
-    found_pos: u64
+    found_position: u64
 ) -> UseCutResult
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: UseCutResult = match index >= ops.length {
+    let outcome: UseCutResult = match index >= operations.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
-                position: found_pos
+                position: found_position
             },
         false -> {
-            let entry: OpEntry = ops[index];
-            match entry.operation_id == target_op {
+            let entry: OpEntry = operations[index];
+            match entry.operation_id == target_operation {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_op_cut_loop(ops, index + 1u64, target_op, 1u64, entry.block_id, entry.position),
+                        true -> find_op_cut_loop(operations, index + 1u64, target_operation, 1u64, entry.block_id, entry.position),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_op_cut_loop(ops, index + 1u64, target_op, found_count, found_block, found_pos)
+                false -> find_op_cut_loop(operations, index + 1u64, target_operation, found_count, found_block, found_position)
             }
         }
     };
@@ -129,7 +129,7 @@ machine find_term_cut_loop(
     target_edge: u64,
     found_count: u64,
     found_block: u64,
-    found_pos: u64
+    found_position: u64
 ) -> UseCutResult
     requires index <=
     blocks.length
@@ -140,7 +140,7 @@ machine find_term_cut_loop(
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
-                position: found_pos
+                position: found_position
             },
         false -> {
             let block: BlockSpec = blocks[index];
@@ -150,7 +150,7 @@ machine find_term_cut_loop(
                         true -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, 1u64, block.block_id, block.instr_len),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, found_count, found_block, found_pos)
+                false -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, found_count, found_block, found_position)
             }
         }
     };
@@ -164,7 +164,7 @@ machine find_cleanup_cut_loop(
     action_ordinal: u64,
     found_count: u64,
     found_block: u64,
-    found_pos: u64
+    found_position: u64
 ) -> UseCutResult
     requires index <= cleanups.length
     terminates by cleanups.length - index
@@ -173,7 +173,7 @@ machine find_cleanup_cut_loop(
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
-                position: found_pos
+                position: found_position
             },
         false -> {
             let count: CleanupEntry = cleanups[index];
@@ -183,7 +183,7 @@ machine find_cleanup_cut_loop(
                         true -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, 1u64, count.block_id, count.block_instr_len),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_block, found_pos)
+                false -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_block, found_position)
             }
         }
     };
@@ -218,20 +218,20 @@ public machine find_use_cut(
 }
 
 machine find_producer_loop(
-    ops: @[OpEntry],
+    operations: @[OpEntry],
     index: u64,
-    producer_op: u64,
+    producer_operation: u64,
     used_block: u64,
-    used_pos: u64,
+    used_position: u64,
     found_count: u64,
     found_entry: OpEntry
 ) -> ProducerResult
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: ProducerResult = match index >= ops.length {
+    let outcome: ProducerResult = match index >= operations.length {
         true ->
-            match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_pos) {
+            match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_position) {
                 true ->
                     ProducerResult {
                         found: true,
@@ -251,11 +251,11 @@ machine find_producer_loop(
                     }
             },
         false -> {
-            let entry: OpEntry = ops[index];
-            match entry.operation_id == producer_op {
+            let entry: OpEntry = operations[index];
+            match entry.operation_id == producer_operation {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_producer_loop(ops, index + 1u64, producer_op, used_block, used_pos, 1u64, entry),
+                        true -> find_producer_loop(operations, index + 1u64, producer_operation, used_block, used_position, 1u64, entry),
                         false -> ProducerResult {
                                 found: false,
                                 block_id: 0u64,
@@ -265,7 +265,7 @@ machine find_producer_loop(
                                 structural_type_id: 0u64
                             }
                     },
-                false -> find_producer_loop(ops, index + 1u64, producer_op, used_block, used_pos, found_count, found_entry)
+                false -> find_producer_loop(operations, index + 1u64, producer_operation, used_block, used_position, found_count, found_entry)
             }
         }
     };

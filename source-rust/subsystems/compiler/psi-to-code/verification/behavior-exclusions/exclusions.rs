@@ -228,25 +228,25 @@ pub(crate) fn sort_and_dedup_strict<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
-pub(crate) fn union_sorted_dedup<T: Ord + Clone>(destination: &mut Vec<T>, rhs: &[T]) {
-    if rhs.is_empty() {
+pub(crate) fn union_sorted_dedup<T: Ord + Clone>(destination: &mut Vec<T>, right_operand: &[T]) {
+    if right_operand.is_empty() {
         return;
     }
     if destination.is_empty() {
-        destination.extend_from_slice(rhs);
+        destination.extend_from_slice(right_operand);
         return;
     }
     // Disjoint ascending ranges can append in place without allocating a merge buffer.
-    if let (Some(last), Some(first)) = (destination.last(), rhs.first())
+    if let (Some(last), Some(first)) = (destination.last(), right_operand.first())
         && last < first
     {
-        destination.extend_from_slice(rhs);
+        destination.extend_from_slice(right_operand);
         return;
     }
-    let mut merged = Vec::with_capacity(destination.len() + rhs.len());
+    let mut merged = Vec::with_capacity(destination.len() + right_operand.len());
     {
         let mut left_iter = destination.drain(..).peekable();
-        let mut right_iter = rhs.iter().peekable();
+        let mut right_iter = right_operand.iter().peekable();
         loop {
             match (left_iter.peek(), right_iter.peek()) {
                 (Some(left), Some(right)) => match left.cmp(right) {

@@ -131,16 +131,16 @@ machine visit_neighbors_loop(
     next_scratch: @[u64],
     visited_out: @mutable [bool8],
     queue_scratch: @mutable [u64],
-    edge_idx: u64,
+    edge_index: u64,
     q_tail: u64
 ) -> u64
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= visited_out.length && node_count <= queue_scratch.length
-    requires edge_idx < edge_count && q_tail <= node_count
+    requires edge_index < edge_count && q_tail <= node_count
     ensures result >= q_tail && result <= node_count
-    terminates by edge_idx
+    terminates by edge_index
 {
-    let tgt: u64 = edges[edge_idx].target;
-    let next_edge: u64 = next_scratch[edge_idx];
+    let tgt: u64 = edges[edge_index].target;
+    let next_edge: u64 = next_scratch[edge_index];
     let next_tail: u64 = match (tgt < node_count && !visited_out[tgt] && q_tail < node_count) {
         true -> {
             visited_out[tgt] = true;
@@ -149,7 +149,7 @@ machine visit_neighbors_loop(
         },
         false -> q_tail
     };
-    transition (next_edge < edge_idx) {
+    transition (next_edge < edge_index) {
         true -> visit_neighbors_loop(edges, edge_count, node_count, next_scratch, visited_out, queue_scratch, next_edge, next_tail),
         false -> next_tail
     }

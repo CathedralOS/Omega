@@ -615,12 +615,12 @@ pub(super) fn publish_envelopes_and_reach(
                         }
                         _ => {}
                     }
-                    for (target_id, edge_args) in succs {
+                    for (target_id, edge_arguments) in succs {
                         let Some(target_block) = machine.block(&target_id) else {
                             continue;
                         };
                         for (&arg_val, target_param) in
-                            edge_args.iter().zip(target_block.parameters.iter())
+                            edge_arguments.iter().zip(target_block.parameters.iter())
                         {
                             let Some(src_coords) = origins
                                 .iter()
@@ -650,9 +650,9 @@ pub(super) fn publish_envelopes_and_reach(
             machine_param_origins.push((machine.id, origins));
         }
 
-        let mut param_inv_changed = true;
-        while param_inv_changed {
-            param_inv_changed = false;
+        let mut parameter_inv_changed = true;
+        while parameter_inv_changed {
+            parameter_inv_changed = false;
             let snapshot_envelopes = machine_envelopes.map(|_, entry| {
                 entry
                     .as_ref()
@@ -741,7 +741,7 @@ pub(super) fn publish_envelopes_and_reach(
                     if entry.envelope.invocations.len() != before {
                         entry.envelope.invocations.sort_unstable();
                         entry.envelope.invocations.dedup();
-                        param_inv_changed = true;
+                        parameter_inv_changed = true;
                     }
                 }
             }

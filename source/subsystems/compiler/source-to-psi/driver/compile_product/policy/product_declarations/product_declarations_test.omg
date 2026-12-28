@@ -1,4 +1,4 @@
-use product_declarations.omg as decls;
+use product_declarations.omg;
 
 public trait CompilerDriverProductDeclarationsTests {
     machine run()
@@ -23,10 +23,10 @@ public machine test_request_alignment_and_service_audit_admission()
     satisfies CompilerDriverProductDeclarationsTests::run
     crashes? Trap
 {
-    let formations: [|decls|::AuthoredFormationRow; 2] = [
-        |decls|::AuthoredFormationRow {
-            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 },
-            operation: |decls|::OP_SERVICE_AUDIT,
+    let formations: [|product_declarations|::AuthoredFormationRow; 2] = [
+        |product_declarations|::AuthoredFormationRow {
+            occurrence: |product_declarations|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 },
+            operation: |product_declarations|::OP_SERVICE_AUDIT,
             author_symbol_id: 70u64,
             author_in_build_scope: true,
             request_signature_id: 1001u64,
@@ -40,9 +40,9 @@ public machine test_request_alignment_and_service_audit_admission()
             adapter_symbol_id: 0u64,
             authored_path_id: 1u64
         },
-        |decls|::AuthoredFormationRow {
-            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 30u64, span_end: 45u64 },
-            operation: |decls|::OP_SERVICE_AUDIT,
+        |product_declarations|::AuthoredFormationRow {
+            occurrence: |product_declarations|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 30u64, span_end: 45u64 },
+            operation: |product_declarations|::OP_SERVICE_AUDIT,
             author_symbol_id: 70u64,
             author_in_build_scope: true,
             request_signature_id: 1002u64,
@@ -59,18 +59,21 @@ public machine test_request_alignment_and_service_audit_admission()
     ];
 
     // Wire compatibility request is refused
-    let wire_ops: [u8; 1] = [|decls|::OP_WIRE_COMPATIBILITY];
-    let ok_ops: [u8; 2] = [|decls|::OP_SERVICE_AUDIT, |decls|::OP_SERVICE_AUDIT];
-    require_true(|decls|::check_declaration_request_alignment(wire_ops[0u64..1u64], ok_ops[0u64..0u64], formations[0u64..0u64]) == |decls|::DECL_UNSUPPORTED_OPERATION);
+    let wire_ops: [u8; 1] = [|product_declarations|::OP_WIRE_COMPATIBILITY];
+    let ok_ops: [u8; 2] = [
+        |product_declarations|::OP_SERVICE_AUDIT,
+        |product_declarations|::OP_SERVICE_AUDIT
+    ];
+    require_true(|product_declarations|::check_declaration_request_alignment(wire_ops[0u64..1u64], ok_ops[0u64..0u64], formations[0u64..0u64]) == |product_declarations|::DECL_UNSUPPORTED_OPERATION);
     // Mismatched formation count is refused
-    require_true(|decls|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..1u64]) == |decls|::DECL_FORMATION_MISSING);
+    require_true(|product_declarations|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..1u64]) == |product_declarations|::DECL_FORMATION_MISSING);
     // Exact alignment passes
-    require_true(|decls|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..2u64]) == |decls|::DECL_OK);
+    require_true(|product_declarations|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..2u64]) == |product_declarations|::DECL_OK);
 
     // Executed events produce sorted deduplicated audit symbols [501, 502]
-    let executed: [|decls|::ExecutedDeclarationEvent; 3] = [
-        |decls|::ExecutedDeclarationEvent {
-            operation: |decls|::OP_SERVICE_AUDIT,
+    let executed: [|product_declarations|::ExecutedDeclarationEvent; 3] = [
+        |product_declarations|::ExecutedDeclarationEvent {
+            operation: |product_declarations|::OP_SERVICE_AUDIT,
             occurrence: formations[0u64].occurrence,
             request_signature_id: 1001u64,
             has_target_or_composition: false,
@@ -81,8 +84,8 @@ public machine test_request_alignment_and_service_audit_admission()
             closed_requirement_symbol_id: 0u64,
             has_evaluated_configuration: false
         },
-        |decls|::ExecutedDeclarationEvent {
-            operation: |decls|::OP_SERVICE_AUDIT,
+        |product_declarations|::ExecutedDeclarationEvent {
+            operation: |product_declarations|::OP_SERVICE_AUDIT,
             occurrence: formations[1u64].occurrence,
             request_signature_id: 1002u64,
             has_target_or_composition: false,
@@ -93,8 +96,8 @@ public machine test_request_alignment_and_service_audit_admission()
             closed_requirement_symbol_id: 0u64,
             has_evaluated_configuration: false
         },
-        |decls|::ExecutedDeclarationEvent {
-            operation: |decls|::OP_SERVICE_AUDIT,
+        |product_declarations|::ExecutedDeclarationEvent {
+            operation: |product_declarations|::OP_SERVICE_AUDIT,
             occurrence: formations[0u64].occurrence,
             request_signature_id: 1001u64,
             has_target_or_composition: false,
@@ -107,21 +110,36 @@ public machine test_request_alignment_and_service_audit_admission()
         }
     ];
     mutable services: [u64; 2];
-    let audits: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], executed[..], @mutable services[..]);
-    require_true(audits.status == |decls|::DECL_OK && audits.count == 2);
+    let audits: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        executed[..],
+        @mutable services[..]
+    );
+    require_true(audits.status == |product_declarations|::DECL_OK && audits.count == 2);
     require_true(services[0] == 501 && services[1] == 502);
 
-    let short: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], executed[..], @mutable services[0..1]);
-    require_true(short.status == |decls|::DECL_CAPACITY_EXCEEDED && short.count == 0);
-    mutable wrong_operation: |decls|::ExecutedDeclarationEvent = executed[0];
-    wrong_operation.operation = |decls|::OP_TEST_GROUP_REGISTRATION;
-    let missing: |decls|::FormationMatchResult = |decls|::find_executed_formation_index(true, formations[..], wrong_operation);
-    require_true(missing.status == |decls|::DECL_OCCURRENCE_MISSING);
+    let short: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        executed[..],
+        @mutable services[0..1]
+    );
+    require_true(short.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && short.count == 0);
+    mutable wrong_operation: |product_declarations|::ExecutedDeclarationEvent = executed[0];
+    wrong_operation.operation = |product_declarations|::OP_TEST_GROUP_REGISTRATION;
+    let missing: |product_declarations|::FormationMatchResult = |product_declarations|::find_executed_formation_index(true, formations[..], wrong_operation);
+    require_true(missing.status == |product_declarations|::DECL_OCCURRENCE_MISSING);
 
-    mutable invalid: [|decls|::AuthoredFormationRow; 2] = formations;
+    mutable invalid: [|product_declarations|::AuthoredFormationRow; 2] = formations;
     invalid[1].primary_symbol_id = 0;
-    let skipped: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, invalid[..], executed[0..1], @mutable services[..]);
-    require_true(skipped.status == |decls|::DECL_OPERAND_INVALID && skipped.count == 0);
+    let skipped: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        invalid[..],
+        executed[0..1],
+        @mutable services[..]
+    );
+    require_true(skipped.status == |product_declarations|::DECL_OPERAND_INVALID && skipped.count == 0);
 }
 
 public machine test_deferred_service_parent_graph_expansion()
@@ -129,26 +147,26 @@ public machine test_deferred_service_parent_graph_expansion()
     crashes? Trap
 {
     // Two routes to the same ancestor, a cycle, and two equivalent identities.
-    let nodes: [|decls|::ServiceReachNode; 4] = [
-        |decls|::ServiceReachNode {
+    let nodes: [|product_declarations|::ServiceReachNode; 4] = [
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 100,
             application_identity_id: 3000,
             parent_start: 0,
             parent_end: 2
         },
-        |decls|::ServiceReachNode {
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 101,
             application_identity_id: 1000,
             parent_start: 2,
             parent_end: 4
         },
-        |decls|::ServiceReachNode {
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 102,
             application_identity_id: 1000,
             parent_start: 4,
             parent_end: 5
         },
-        |decls|::ServiceReachNode {
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 103,
             application_identity_id: 2000,
             parent_start: 0,
@@ -157,68 +175,68 @@ public machine test_deferred_service_parent_graph_expansion()
     ];
     let parents: [u64; 5] = [2, 3, 3, 4, 1];
     mutable seen: [bool8; 4];
-    mutable ids: [u64; 4];
-    let out: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+    mutable identifiers: [u64; 4];
+    let deferred_service_identities: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
         100,
         55,
         nodes[..],
         parents[..],
         @mutable seen[..],
-        @mutable ids[..]
+        @mutable identifiers[..]
     );
-    require_true(out.status == |decls|::DECL_OK && out.authored_path_id == 55 && out.identity_count == 3);
+    require_true(deferred_service_identities.status == |product_declarations|::DECL_OK && deferred_service_identities.authored_path_id == 55 && deferred_service_identities.identity_count == 3);
     let expected: [u64; 3] = [1000, 2000, 3000];
-    require_true(|decls|::deferred_identity_sets_equal(ids[0..3], expected[..]));
-    require_true(!|decls|::deferred_identity_sets_equal(ids[0..2], expected[..]));
-    require_true(!|decls|::deferred_identity_sets_equal(ids[1..3], expected[0..2]));
+    require_true(|product_declarations|::deferred_identity_sets_equal(identifiers[0..3], expected[..]));
+    require_true(!|product_declarations|::deferred_identity_sets_equal(identifiers[0..2], expected[..]));
+    require_true(!|product_declarations|::deferred_identity_sets_equal(identifiers[1..3], expected[0..2]));
 
-    let leaf: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+    let leaf: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
         103,
         56,
         nodes[..],
         parents[..],
         @mutable seen[..],
-        @mutable ids[0..1]
+        @mutable identifiers[0..1]
     );
-    require_true(leaf.status == |decls|::DECL_OK && leaf.identity_count == 1 && ids[0] == 2000);
-    let short: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+    require_true(leaf.status == |product_declarations|::DECL_OK && leaf.identity_count == 1 && identifiers[0] == 2000);
+    let short: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
         100,
         55,
         nodes[..],
         parents[..],
         @mutable seen[..],
-        @mutable ids[0..3]
+        @mutable identifiers[0..3]
     );
-    require_true(short.status == |decls|::DECL_CAPACITY_EXCEEDED && short.identity_count == 0);
-    let marks: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+    require_true(short.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && short.identity_count == 0);
+    let marks: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
         100,
         55,
         nodes[..],
         parents[..],
         @mutable seen[0..3],
-        @mutable ids[..]
+        @mutable identifiers[..]
     );
-    require_true(marks.status == |decls|::DECL_CAPACITY_EXCEEDED && marks.identity_count == 0);
+    require_true(marks.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && marks.identity_count == 0);
 }
 
 public machine test_deferred_service_rejects_invalid_reach_data()
     satisfies CompilerDriverProductDeclarationsTests::run
     crashes? Trap
 {
-    let nodes: [|decls|::ServiceReachNode; 3] = [
-        |decls|::ServiceReachNode {
+    let nodes: [|product_declarations|::ServiceReachNode; 3] = [
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 1,
             application_identity_id: 11,
             parent_start: 0,
             parent_end: 1
         },
-        |decls|::ServiceReachNode {
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 2,
             application_identity_id: 0,
             parent_start: 0,
             parent_end: 0
         },
-        |decls|::ServiceReachNode {
+        |product_declarations|::ServiceReachNode {
             service_symbol_id: 3,
             application_identity_id: 33,
             parent_start: 1,
@@ -234,23 +252,23 @@ public machine test_deferred_service_rejects_invalid_reach_data()
     expect_invalid(nodes[..], parents[..], 3);
 
     machine expect_invalid(
-        nodes: @[|decls|::ServiceReachNode],
+        nodes: @[|product_declarations|::ServiceReachNode],
         parents: @[u64],
         symbol: u64
     )
         crashes? Trap
     {
         mutable seen: [bool8; 3];
-        mutable ids: [u64; 3];
-        let out: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+        mutable identifiers: [u64; 3];
+        let deferred_service_identities: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
             symbol,
             55,
             nodes,
             parents,
             @mutable seen[..],
-            @mutable ids[..]
+            @mutable identifiers[..]
         );
-        require_true(out.status == |decls|::DECL_OPERAND_INVALID && out.identity_count == 0);
+        require_true(deferred_service_identities.status == |product_declarations|::DECL_OPERAND_INVALID && deferred_service_identities.identity_count == 0);
     }
 }
 
@@ -258,24 +276,24 @@ public machine test_dense_parent_graph_visits_each_service_once()
     satisfies CompilerDriverProductDeclarationsTests::run
     crashes? Trap
 {
-    mutable nodes: [|decls|::ServiceReachNode; 40];
+    mutable nodes: [|product_declarations|::ServiceReachNode; 40];
     mutable parents: [u64; 40];
     mutable seen: [bool8; 40];
-    mutable ids: [u64; 40];
+    mutable identifiers: [u64; 40];
     fill(@mutable nodes[..], @mutable parents[..], 0);
-    let out: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
+    let deferred_service_identities: |product_declarations|::DeferredServiceIdentities = |product_declarations|::expand_deferred_service_identities(
         1,
         55,
         nodes[..],
         parents[..],
         @mutable seen[..],
-        @mutable ids[..]
+        @mutable identifiers[..]
     );
-    require_true(out.status == |decls|::DECL_OK && out.identity_count == 40);
-    verify(ids[..], 0);
+    require_true(deferred_service_identities.status == |product_declarations|::DECL_OK && deferred_service_identities.identity_count == 40);
+    verify(identifiers[..], 0);
 
     machine fill(
-        nodes: @mutable [|decls|::ServiceReachNode],
+        nodes: @mutable [|product_declarations|::ServiceReachNode],
         parents: @mutable [u64],
         index: u64
     )
@@ -285,7 +303,7 @@ public machine test_dense_parent_graph_visits_each_service_once()
         match index < nodes.length {
             false -> {},
             true -> {
-                nodes[index] = |decls|::ServiceReachNode {
+                nodes[index] = |product_declarations|::ServiceReachNode {
                     service_symbol_id: index + 1,
                     application_identity_id: nodes.length - index,
                     parent_start: 0,
@@ -319,10 +337,10 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
     satisfies CompilerDriverProductDeclarationsTests::run
     crashes? Trap
 {
-    let formations: [|decls|::AuthoredFormationRow; 2] = [
-        |decls|::AuthoredFormationRow {
-            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 25u64 },
-            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+    let formations: [|product_declarations|::AuthoredFormationRow; 2] = [
+        |product_declarations|::AuthoredFormationRow {
+            occurrence: |product_declarations|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 25u64 },
+            operation: |product_declarations|::OP_TEST_GROUP_REGISTRATION,
             author_symbol_id: 80u64,
             author_in_build_scope: true,
             request_signature_id: 2001u64,
@@ -336,9 +354,9 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             adapter_symbol_id: 950u64,
             authored_path_id: 10u64
         },
-        |decls|::AuthoredFormationRow {
-            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 30u64, span_end: 45u64 },
-            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+        |product_declarations|::AuthoredFormationRow {
+            occurrence: |product_declarations|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 30u64, span_end: 45u64 },
+            operation: |product_declarations|::OP_TEST_GROUP_REGISTRATION,
             author_symbol_id: 80u64,
             author_in_build_scope: true,
             request_signature_id: 2002u64,
@@ -353,9 +371,9 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             authored_path_id: 11u64
         }
     ];
-    let events_ok: [|decls|::ExecutedDeclarationEvent; 2] = [
-        |decls|::ExecutedDeclarationEvent {
-            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+    let events_ok: [|product_declarations|::ExecutedDeclarationEvent; 2] = [
+        |product_declarations|::ExecutedDeclarationEvent {
+            operation: |product_declarations|::OP_TEST_GROUP_REGISTRATION,
             occurrence: formations[0u64].occurrence,
             request_signature_id: 2001u64,
             has_target_or_composition: false,
@@ -366,8 +384,8 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             closed_requirement_symbol_id: 9001u64,
             has_evaluated_configuration: true
         },
-        |decls|::ExecutedDeclarationEvent {
-            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+        |product_declarations|::ExecutedDeclarationEvent {
+            operation: |product_declarations|::OP_TEST_GROUP_REGISTRATION,
             occurrence: formations[1u64].occurrence,
             request_signature_id: 2002u64,
             has_target_or_composition: false,
@@ -380,50 +398,95 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         }
     ];
 
-    mutable groups: [|decls|::AdmittedTestGroupRow; 2];
-    let admitted: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events_ok[..], @mutable groups[..]);
-    require_true(admitted.status == |decls|::DECL_OK && admitted.count == 2);
+    mutable groups: [|product_declarations|::AdmittedTestGroupRow; 2];
+    let admitted: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        events_ok[..],
+        @mutable groups[..]
+    );
+    require_true(admitted.status == |product_declarations|::DECL_OK && admitted.count == 2);
     require_true(groups[0].adapter_symbol_id == 950 && groups[0].closed_requirement_symbol_id == 9001);
     require_true(groups[1].adapter_symbol_id == 0 && groups[1].event_ordinal == 1);
 
     // Check the exact application before configuration and available storage.
-    mutable repeated: [|decls|::ExecutedDeclarationEvent; 2] = [events_ok[0], events_ok[0]];
+    mutable repeated: [|product_declarations|::ExecutedDeclarationEvent; 2] = [events_ok[0], events_ok[0]];
     repeated[1].has_evaluated_configuration = false;
-    let duplicate: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[0..1]);
-    require_true(duplicate.status == |decls|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
+    let duplicate: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        repeated[..],
+        @mutable groups[0..1]
+    );
+    require_true(duplicate.status == |product_declarations|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     repeated[1].closed_requirement_symbol_id = 9002;
-    let unconfigured: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
-    require_true(unconfigured.status == |decls|::DECL_OPERAND_INVALID && unconfigured.count == 0);
+    let unconfigured: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        repeated[..],
+        @mutable groups[..]
+    );
+    require_true(unconfigured.status == |product_declarations|::DECL_OPERAND_INVALID && unconfigured.count == 0);
     repeated[1].has_evaluated_configuration = true;
-    let distinct: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
-    require_true(distinct.status == |decls|::DECL_OK && distinct.count == 2 && groups[1].closed_requirement_symbol_id == 9002);
+    let distinct: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        repeated[..],
+        @mutable groups[..]
+    );
+    require_true(distinct.status == |product_declarations|::DECL_OK && distinct.count == 2 && groups[1].closed_requirement_symbol_id == 9002);
     repeated[1].closed_requirement_symbol_id = 0;
-    let missing: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
-    require_true(missing.status == |decls|::DECL_OPERAND_INVALID && missing.count == 0);
+    let missing: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        repeated[..],
+        @mutable groups[..]
+    );
+    require_true(missing.status == |product_declarations|::DECL_OPERAND_INVALID && missing.count == 0);
 }
 
 public machine test_interleaved_declarations_past_sixteen()
     satisfies CompilerDriverProductDeclarationsTests::run
     crashes? Trap
 {
-    mutable formations: [|decls|::AuthoredFormationRow; 40];
-    mutable events: [|decls|::ExecutedDeclarationEvent; 40];
+    mutable formations: [|product_declarations|::AuthoredFormationRow; 40];
+    mutable events: [|product_declarations|::ExecutedDeclarationEvent; 40];
     mutable services: [u64; 20];
-    mutable groups: [|decls|::AdmittedTestGroupRow; 20];
+    mutable groups: [|product_declarations|::AdmittedTestGroupRow; 20];
     fill(@mutable formations[..], @mutable events[..], 0);
-    let audits: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[..]);
-    let registered: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[..], @mutable groups[..]);
-    require_true(audits.status == |decls|::DECL_OK && audits.count == 20);
-    require_true(registered.status == |decls|::DECL_OK && registered.count == 20);
+    let audits: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        events[..],
+        @mutable services[..]
+    );
+    let registered: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        events[..],
+        @mutable groups[..]
+    );
+    require_true(audits.status == |product_declarations|::DECL_OK && audits.count == 20);
+    require_true(registered.status == |product_declarations|::DECL_OK && registered.count == 20);
     verify(services[..], groups[..], 0);
-    let short: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[..], @mutable groups[0..19]);
-    require_true(short.status == |decls|::DECL_CAPACITY_EXCEEDED && short.count == 0);
-    let empty: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[0..0], @mutable groups[0..0]);
-    require_true(empty.status == |decls|::DECL_OK && empty.count == 0);
+    let short: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        events[..],
+        @mutable groups[0..19]
+    );
+    require_true(short.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && short.count == 0);
+    let empty: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+        true,
+        formations[..],
+        events[0..0],
+        @mutable groups[0..0]
+    );
+    require_true(empty.status == |product_declarations|::DECL_OK && empty.count == 0);
 
     machine fill(
-        formations: @mutable [|decls|::AuthoredFormationRow],
-        events: @mutable [|decls|::ExecutedDeclarationEvent],
+        formations: @mutable [|product_declarations|::AuthoredFormationRow],
+        events: @mutable [|product_declarations|::ExecutedDeclarationEvent],
         index: u64
     )
         requires index <= formations.length, formations.length == events.length
@@ -434,11 +497,15 @@ public machine test_interleaved_declarations_past_sixteen()
             true -> {
                 let audit: bool8 = index % 2 == 0;
                 let operation: u8 = match audit {
-                    true -> |decls|::OP_SERVICE_AUDIT,
-                    false -> |decls|::OP_TEST_GROUP_REGISTRATION
+                    true -> |product_declarations|::OP_SERVICE_AUDIT,
+                    false -> |product_declarations|::OP_TEST_GROUP_REGISTRATION
                 };
-                let occurrence: |decls|::DeclarationOccurrenceKey = |decls|::DeclarationOccurrenceKey { source_id: 1, span_start: index, span_end: index + 1 };
-                formations[index] = |decls|::AuthoredFormationRow {
+                let occurrence: |product_declarations|::DeclarationOccurrenceKey = |product_declarations|::DeclarationOccurrenceKey {
+                    source_id: 1,
+                    span_start: index,
+                    span_end: index + 1
+                };
+                formations[index] = |product_declarations|::AuthoredFormationRow {
                     occurrence: occurrence,
                     operation: operation,
                     author_symbol_id: 7,
@@ -450,7 +517,7 @@ public machine test_interleaved_declarations_past_sixteen()
                     primary_is_boundary: audit,
                     ..
                 };
-                events[index] = |decls|::ExecutedDeclarationEvent {
+                events[index] = |product_declarations|::ExecutedDeclarationEvent {
                     occurrence: occurrence,
                     operation: operation,
                     author_symbol_id: 7,
@@ -466,7 +533,7 @@ public machine test_interleaved_declarations_past_sixteen()
 
     machine verify(
         services: @[u64],
-        groups: @[|decls|::AdmittedTestGroupRow],
+        groups: @[|product_declarations|::AdmittedTestGroupRow],
         index: u64
     )
         crashes? Trap
@@ -490,26 +557,41 @@ public machine test_service_audit_buffered_duplicate_compaction()
 {
     // 4 distinct audit formations exercised by 12 events with duplicates so a
     // tight 4-slot output slice triggers mid-stream sort-and-dedup compaction.
-    mutable formations: [|decls|::AuthoredFormationRow; 4];
-    mutable events: [|decls|::ExecutedDeclarationEvent; 12];
+    mutable formations: [|product_declarations|::AuthoredFormationRow; 4];
+    mutable events: [|product_declarations|::ExecutedDeclarationEvent; 12];
     init_dup_audits(@mutable formations[..], @mutable events[..], 0);
 
     mutable services: [u64; 4];
-    let exact: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[..]);
-    require_true(exact.status == |decls|::DECL_OK && exact.count == 4);
+    let exact: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        events[..],
+        @mutable services[..]
+    );
+    require_true(exact.status == |product_declarations|::DECL_OK && exact.count == 4);
     require_true(services[0] == 100 && services[1] == 200 && services[2] == 300 && services[3] == 400);
 
     // Negative twin 1: 3-slot slice refuses when 4 distinct services are admitted.
-    let tight: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[0..3]);
-    require_true(tight.status == |decls|::DECL_CAPACITY_EXCEEDED && tight.count == 0);
+    let tight: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        events[..],
+        @mutable services[0..3]
+    );
+    require_true(tight.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && tight.count == 0);
 
     // Negative twin 2: 0-slot slice refuses non-empty audit events cleanly.
-    let zero_buf: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[0..1], @mutable services[0..0]);
-    require_true(zero_buf.status == |decls|::DECL_CAPACITY_EXCEEDED && zero_buf.count == 0);
+    let zero_buffer: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
+        true,
+        formations[..],
+        events[0..1],
+        @mutable services[0..0]
+    );
+    require_true(zero_buffer.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && zero_buffer.count == 0);
 
     machine init_dup_audits(
-        formations: @mutable [|decls|::AuthoredFormationRow],
-        events: @mutable [|decls|::ExecutedDeclarationEvent],
+        formations: @mutable [|product_declarations|::AuthoredFormationRow],
+        events: @mutable [|product_declarations|::ExecutedDeclarationEvent],
         index: u64
     )
         requires formations.length == 4, events.length == 12, index <= 12
@@ -519,12 +601,16 @@ public machine test_service_audit_buffered_duplicate_compaction()
             false -> {},
             true -> {
                 let slot: u64 = index % 4;
-                let occ: |decls|::DeclarationOccurrenceKey = |decls|::DeclarationOccurrenceKey { source_id: 2, span_start: slot * 10, span_end: slot * 10 + 5 };
+                let occurrence: |product_declarations|::DeclarationOccurrenceKey = |product_declarations|::DeclarationOccurrenceKey {
+                    source_id: 2,
+                    span_start: slot * 10,
+                    span_end: slot * 10 + 5
+                };
                 match index < 4 {
                     true -> {
-                        formations[index] = |decls|::AuthoredFormationRow {
-                            occurrence: occ,
-                            operation: |decls|::OP_SERVICE_AUDIT,
+                        formations[index] = |product_declarations|::AuthoredFormationRow {
+                            occurrence: occurrence,
+                            operation: |product_declarations|::OP_SERVICE_AUDIT,
                             author_symbol_id: 9,
                             author_in_build_scope: true,
                             request_signature_id: index + 1,
@@ -537,9 +623,9 @@ public machine test_service_audit_buffered_duplicate_compaction()
                     },
                     false -> {}
                 };
-                events[index] = |decls|::ExecutedDeclarationEvent {
-                    occurrence: occ,
-                    operation: |decls|::OP_SERVICE_AUDIT,
+                events[index] = |product_declarations|::ExecutedDeclarationEvent {
+                    occurrence: occurrence,
+                    operation: |product_declarations|::OP_SERVICE_AUDIT,
                     author_symbol_id: 9,
                     has_valid_author: true,
                     request_signature_id: slot + 1,

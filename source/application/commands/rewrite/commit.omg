@@ -214,19 +214,19 @@ machine journal_separator(
 machine build_journal_entry_path(
     root: @[u8],
     entry: @[u8],
-    out: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
+    ensures result <= output_buffer.length
 {
-    let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
-    let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, ".omega-rewrite-recovery");
-    let sep_pos: u64 = second.next_pos;
-    let outcome: u64 = match first.ok && second.ok && sep_pos < out.length {
+    let first: |codec|::WriteResult = |codec|::write_bytes(output_buffer, 0, root);
+    let second: |codec|::WriteResult = |codec|::write_bytes(output_buffer, first.next_pos, ".omega-rewrite-recovery");
+    let separator_position: u64 = second.next_pos;
+    let outcome: u64 = match first.ok && second.ok && separator_position < output_buffer.length {
         false -> 0,
         true -> {
-            out[sep_pos] = journal_separator(root);
-            let third: |codec|::WriteResult = |codec|::write_bytes(out, sep_pos + 1u64, entry);
-            match third.ok && third.next_pos <= out.length {
+            output_buffer[separator_position] = journal_separator(root);
+            let third: |codec|::WriteResult = |codec|::write_bytes(output_buffer, separator_position + 1u64, entry);
+            match third.ok && third.next_pos <= output_buffer.length {
                 true -> third.next_pos,
                 false -> 0
             }
@@ -238,13 +238,13 @@ machine build_journal_entry_path(
 machine build_journal_path(
     root: @[u8],
     suffix: @[u8],
-    out: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
+    ensures result <= output_buffer.length
 {
-    let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
-    let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, suffix);
-    transition first.ok && second.ok && second.next_pos <= out.length {
+    let first: |codec|::WriteResult = |codec|::write_bytes(output_buffer, 0, root);
+    let second: |codec|::WriteResult = |codec|::write_bytes(output_buffer, first.next_pos, suffix);
+    transition first.ok && second.ok && second.next_pos <= output_buffer.length {
         true -> second.next_pos,
         false -> 0
     }
@@ -283,20 +283,20 @@ machine cleanup_journal(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    mutable path_buf: [u8; 8256];
-    let manifest_len: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buf[..]);
-    match manifest_len > 0 && manifest_len <= path_buf.length {
-        true -> blocks? |stage|::discard(@path_buf[..manifest_len]),
+    mutable path_buffer: [u8; 8256];
+    let manifest_length: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buffer[..]);
+    match manifest_length > 0 && manifest_length <= path_buffer.length {
+        true -> blocks? |stage|::discard(@path_buffer[..manifest_length]),
         false -> {}
     };
-    let backup_len: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buf[..]);
-    match backup_len > 0 && backup_len <= path_buf.length {
-        true -> blocks? |stage|::discard(@path_buf[..backup_len]),
+    let backup_length: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buffer[..]);
+    match backup_length > 0 && backup_length <= path_buffer.length {
+        true -> blocks? |stage|::discard(@path_buffer[..backup_length]),
         false -> {}
     };
-    let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
-    transition dir_len > 0 && dir_len <= path_buf.length {
-        true -> blocks? remove_dir_checked(@path_buf[..dir_len]),
+    let directory_length: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buffer[..]);
+    transition directory_length > 0 && directory_length <= path_buffer.length {
+        true -> blocks? remove_dir_checked(@path_buffer[..directory_length]),
         false -> {}
     }
 }
@@ -314,17 +314,17 @@ machine write_journal(
     let outcome: u8 = match valid_manifest_path(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
-            mutable path_buf: [u8; 8256];
-            let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
-            match dir_len > 0 && dir_len <= path_buf.length {
+            mutable path_buffer: [u8; 8256];
+            let directory_length: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buffer[..]);
+            match directory_length > 0 && directory_length <= path_buffer.length {
                 false -> |transaction|::TXN_ERR_CAPACITY_EXCEEDED,
                 true ->
-                    match blocks? create_dir_checked(@path_buf[..dir_len]) {
+                    match blocks? create_dir_checked(@path_buffer[..directory_length]) {
                         |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED,
                         |filesystem|::UnitResult::Ok -> {
-                            let backup_len: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buf[..]);
-                            let backup_ok: bool8 = match backup_len > 0 && backup_len <= path_buf.length {
-                                true -> blocks? |stage|::write_and_sync_file(@path_buf[..backup_len], permissions, original),
+                            let backup_length: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buffer[..]);
+                            let backup_ok: bool8 = match backup_length > 0 && backup_length <= path_buffer.length {
+                                true -> blocks? |stage|::write_and_sync_file(@path_buffer[..backup_length], permissions, original),
                                 false -> false
                             };
                             match backup_ok {
@@ -333,14 +333,19 @@ machine write_journal(
                                     |transaction|::TXN_ERR_WRITE_FAILED
                                 },
                                 true -> {
-                                    mutable manifest_buf: [u8; 8256];
-                                    let head: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], 0, "backup_000000.orig\t");
-                                    let mid: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], head.next_pos, path);
-                                    let tail: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], mid.next_pos, "\n");
-                                    let manifest_len: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buf[..]);
-                                    let manifest_ok: bool8 = match head.ok && mid.ok && tail.ok && tail.next_pos <= manifest_buf.length && manifest_len > 0
-                                            && manifest_len <= path_buf.length {
-                                        true -> blocks? |stage|::write_and_sync_file(@path_buf[..manifest_len], permissions, @manifest_buf[..tail.next_pos]),
+                                    mutable manifest_buffer: [u8; 8256];
+                                    let head: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buffer[..], 0, "backup_000000.orig\t");
+                                    let mid: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buffer[..], head.next_pos, path);
+                                    let tail: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buffer[..], mid.next_pos, "\n");
+                                    let manifest_length: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buffer[..]);
+                                    let manifest_ok: bool8 = match head.ok && mid.ok && tail.ok && tail.next_pos <= manifest_buffer.length && manifest_length > 0
+                                            && manifest_length <= path_buffer.length {
+                                        true ->
+                                            blocks? |stage|::write_and_sync_file(
+                                                @path_buffer[..manifest_length],
+                                                permissions,
+                                                @manifest_buffer[..tail.next_pos]
+                                            ),
                                         false -> false
                                     };
                                     match manifest_ok {

@@ -3,7 +3,7 @@ use publication_inputs.omg as retained_inputs;
 // A suspended query names a source page in the checked Build. Only its
 // own publication can supply the name pool for the deferred operand.
 use host/queries/query_requests.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {source_admission}/custody.omg;
 use product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -71,7 +71,7 @@ public machine owner_name(
             let start: u64 = query.operand.subject.written.start;
             let end: u64 = query.operand.subject.written.end;
             match {
-                query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION && query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+                query.operation != |build_operations|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |build_operations|::BUILD_OP_CASE_DESCRIPTION && query.operation != |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION ->
                     none,
                 start >= end || end > source.length || first >= limit || limit > source.length -> none,
                 _ -> {

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Instantiation core and scalar/math/proposition transport engine.
 
 use model.omg;
@@ -46,7 +46,7 @@ machine find_rigid_type_binding_step(
     ensures result < binding_count || result == |model|::INVALID_INDEX
     terminates by binding_count - binding_index
 {
-    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
+    let bindings: @[|model|::RigidTypeBinding] = |dynamic_buffer|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
     let outcome: u64 = match binding_index < binding_count {
         false -> |model|::INVALID_INDEX,
         true ->
@@ -69,12 +69,12 @@ public machine instantiation_bind_type(
     let existing_slot: u64 = find_rigid_type_binding_step(state, binding_count, rigid_ordinal, 0u64);
     let outcome: bool8 = match existing_slot < binding_count {
         false ->
-            |dyn|::push_in_place::<|model|::RigidTypeBinding>(
+            |dynamic_buffer|::push_in_place::<|model|::RigidTypeBinding>(
                 @mutable state.type_bindings,
                 |model|::RigidTypeBinding { rigid_ordinal: rigid_ordinal, argument: argument }
             ),
         true -> {
-            let bindings: @mutable [|model|::RigidTypeBinding] = |dyn|::as_mut_slice::<|model|::RigidTypeBinding>(@mutable state.type_bindings);
+            let bindings: @mutable [|model|::RigidTypeBinding] = |dynamic_buffer|::as_mut_slice::<|model|::RigidTypeBinding>(@mutable state.type_bindings);
             let known: |model|::TypeArgument = bindings[existing_slot].argument;
             match known.kind == |model|::TYPE_ARG_SCALAR && argument.kind == |model|::TYPE_ARG_SCALAR {
                 true -> {
@@ -125,7 +125,7 @@ public machine instantiation_bind_value_parameter(
                     match parameter_position < state.rigid_value_parameter_count && parameter_position < state.bound_parameters.length {
                         false -> false,
                         true -> {
-                            let parameters: @mutable [|model|::BoundValueParameter] = |dyn|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
+                            let parameters: @mutable [|model|::BoundValueParameter] = |dynamic_buffer|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
                             let current: |model|::BoundValueParameter = parameters[parameter_position];
                             match current.is_bound {
                                 true ->
@@ -179,7 +179,7 @@ public machine instantiation_moved_value(
                             match parameter_offset < state.bound_parameters.length {
                                 false -> none_result,
                                 true -> {
-                                    let parameters: @[|model|::BoundValueParameter] = |dyn|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
+                                    let parameters: @[|model|::BoundValueParameter] = |dynamic_buffer|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
                                     let bound_slot: |model|::BoundValueParameter = parameters[parameter_offset];
                                     match bound_slot.is_bound && bound_slot.scalar_type.kind == |model|::SCALAR_KIND_INTEGER {
                                         true ->
@@ -266,7 +266,7 @@ public machine instantiation_moved_value_as(
                     match parameter_offset < state.rigid_value_parameter_count && parameter_offset < state.bound_parameters.length {
                         false -> none_result,
                         true -> {
-                            let parameters: @[|model|::BoundValueParameter] = |dyn|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
+                            let parameters: @[|model|::BoundValueParameter] = |dynamic_buffer|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
                             let bound_slot: |model|::BoundValueParameter = parameters[parameter_offset];
                             match bound_slot.is_bound && bound_slot.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && |terms_and_equality|::scalar_types_equal(
                                     bound_slot.scalar_type,
@@ -937,27 +937,27 @@ public machine local_transport_scalar_term(
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
 {
     let slots: u64 = (source_terms.length +| 1u64) *| 3u64;
-    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: |model|::NodeTransportResult = match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
                 counts: counts
             }
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            match |dynamic_buffer|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
                         result_node_index: |model|::INVALID_INDEX,
                         counts: counts
                     }
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
-                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dynamic_buffer|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
                     let outcome: |model|::NodeTransportResult = transport_scalar_term_slice(
                         policy,
                         instantiation,
@@ -968,12 +968,12 @@ public machine local_transport_scalar_term(
                         root_term_index,
                         dest_terms,
                         counts,
-                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dynamic_buffer|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     outcome
                 }
             }
@@ -1377,27 +1377,27 @@ public machine local_transport_integer_math_term(
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
 {
     let slots: u64 = (source_maths.length +| 1u64) *| 3u64;
-    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: |model|::NodeTransportResult = match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
                 counts: counts
             }
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            match |dynamic_buffer|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
                         result_node_index: |model|::INVALID_INDEX,
                         counts: counts
                     }
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
-                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dynamic_buffer|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
                     let outcome: |model|::NodeTransportResult = transport_integer_math_term_slice(
                         policy,
                         instantiation,
@@ -1408,12 +1408,12 @@ public machine local_transport_integer_math_term(
                         root_math_index,
                         dest_maths,
                         counts,
-                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dynamic_buffer|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     outcome
                 }
             }
@@ -1810,14 +1810,14 @@ machine transport_build_float_cmp_prop(
                                 counts: after_right_counts
                             },
                         true -> {
-                            let term_cmp: u8 = |terms_and_equality|::local_compare_scalar_terms(
+                            let term_comparison: u8 = |terms_and_equality|::local_compare_scalar_terms(
                                 @dest_terms[..],
                                 moved_left.result_node_index,
                                 @dest_terms[..],
                                 moved_right.result_node_index
                             );
                             mutable built_prop: |model|::PropositionNode = source_prop;
-                            match |terms_and_equality|::float_comparison_is_symmetric(source_prop.float_cmp_kind) && term_cmp == |model|::CMP_GREATER {
+                            match |terms_and_equality|::float_comparison_is_symmetric(source_prop.float_cmp_kind) && term_comparison == |model|::CMP_GREATER {
                                 true -> {
                                     built_prop.left_index = moved_right.result_node_index;
                                     built_prop.right_index = moved_left.result_node_index;
@@ -1939,7 +1939,7 @@ machine transport_build_float_meaning_prop(
             },
         true -> {
             let out_start: u64 = dest_prop_child_count;
-            let list_res: |model|::NodeTransportResult = transport_float_source_list_step(
+            let list_result: |model|::NodeTransportResult = transport_float_source_list_step(
                 policy,
                 instantiation,
                 specialization_values,
@@ -1956,13 +1956,13 @@ machine transport_build_float_meaning_prop(
                 dest_prop_child_count
             );
             let after_list_counts: |model|::ArenaCounts = prop_arena_counts(
-                list_res.counts.scalar_term_count,
+                list_result.counts.scalar_term_count,
                 dest_math_count,
-                list_res.counts.prop_child_count
+                list_result.counts.prop_child_count
             );
-            match list_res.status == |model|::STATUS_OK {
+            match list_result.status == |model|::STATUS_OK {
                 false -> BuiltPropositionNode {
-                        status: list_res.status,
+                        status: list_result.status,
                         prop: source_prop,
                         counts: after_list_counts
                     },
@@ -2000,7 +2000,7 @@ machine transport_build_float_int_conv_prop(
     ensures result.counts.math_term_count == dest_math_count
     ensures result.counts.prop_child_count == dest_prop_child_count
 {
-    let moved_src: |model|::NodeTransportResult = local_transport_scalar_term(
+    let moved_source: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
         specialization_values,
@@ -2011,15 +2011,15 @@ machine transport_build_float_int_conv_prop(
         dest_terms,
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
-    let outcome: BuiltPropositionNode = match moved_src.status == |model|::STATUS_OK {
+    let outcome: BuiltPropositionNode = match moved_source.status == |model|::STATUS_OK {
         false ->
             BuiltPropositionNode {
-                status: moved_src.status,
+                status: moved_source.status,
                 prop: source_prop,
-                counts: prop_arena_counts(moved_src.counts.scalar_term_count, dest_math_count, dest_prop_child_count)
+                counts: prop_arena_counts(moved_source.counts.scalar_term_count, dest_math_count, dest_prop_child_count)
             },
         true -> {
-            let moved_res: |model|::NodeTransportResult = local_transport_scalar_term(
+            let moved_result: |model|::NodeTransportResult = local_transport_scalar_term(
                 policy,
                 instantiation,
                 specialization_values,
@@ -2028,35 +2028,35 @@ machine transport_build_float_int_conv_prop(
                 source_terms,
                 source_prop.right_index,
                 dest_terms,
-                prop_arena_counts(moved_src.counts.scalar_term_count, 0u64, 0u64)
+                prop_arena_counts(moved_source.counts.scalar_term_count, 0u64, 0u64)
             );
-            let after_res_counts: |model|::ArenaCounts = prop_arena_counts(moved_res.counts.scalar_term_count, dest_math_count, dest_prop_child_count);
-            let indices_ok: bool8 = moved_res.status == |model|::STATUS_OK && moved_src.result_node_index < dest_terms.length && moved_res.result_node_index < dest_terms.length;
+            let after_result_counts: |model|::ArenaCounts = prop_arena_counts(moved_result.counts.scalar_term_count, dest_math_count, dest_prop_child_count);
+            let indices_ok: bool8 = moved_result.status == |model|::STATUS_OK && moved_source.result_node_index < dest_terms.length && moved_result.result_node_index < dest_terms.length;
             match indices_ok {
                 false -> BuiltPropositionNode {
                         status: |model|::STATUS_UNMAPPED_NODE,
                         prop: source_prop,
-                        counts: after_res_counts
+                        counts: after_result_counts
                     },
                 true -> {
-                    let src_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_src.result_node_index]);
-                    let res_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_res.result_node_index]);
-                    let valid_pair: bool8 = (src_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT && res_type.kind == |model|::SCALAR_KIND_INTEGER)
-                        || (src_type.kind == |model|::SCALAR_KIND_INTEGER && res_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT);
+                    let source_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_source.result_node_index]);
+                    let result_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_result.result_node_index]);
+                    let valid_pair: bool8 = (source_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT && result_type.kind == |model|::SCALAR_KIND_INTEGER)
+                        || (source_type.kind == |model|::SCALAR_KIND_INTEGER && result_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT);
                     match valid_pair {
                         false -> BuiltPropositionNode {
                                 status: |model|::STATUS_UNMAPPED_NODE,
                                 prop: source_prop,
-                                counts: after_res_counts
+                                counts: after_result_counts
                             },
                         true -> {
                             mutable built_prop: |model|::PropositionNode = source_prop;
-                            built_prop.left_index = moved_src.result_node_index;
-                            built_prop.right_index = moved_res.result_node_index;
+                            built_prop.left_index = moved_source.result_node_index;
+                            built_prop.right_index = moved_result.result_node_index;
                             BuiltPropositionNode {
                                 status: |model|::STATUS_OK,
                                 prop: built_prop,
-                                counts: after_res_counts
+                                counts: after_result_counts
                             }
                         }
                     }
@@ -2085,7 +2085,7 @@ machine transport_build_float_int_exact_prop(
     ensures result.counts.math_term_count == dest_math_count
     ensures result.counts.prop_child_count == dest_prop_child_count
 {
-    let moved_src: |model|::NodeTransportResult = local_transport_scalar_term(
+    let moved_source: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
         specialization_values,
@@ -2096,30 +2096,30 @@ machine transport_build_float_int_exact_prop(
         dest_terms,
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
-    let after_src_counts: |model|::ArenaCounts = prop_arena_counts(moved_src.counts.scalar_term_count, dest_math_count, dest_prop_child_count);
-    let outcome: BuiltPropositionNode = match moved_src.status == |model|::STATUS_OK && moved_src.result_node_index < dest_terms.length {
+    let after_source_counts: |model|::ArenaCounts = prop_arena_counts(moved_source.counts.scalar_term_count, dest_math_count, dest_prop_child_count);
+    let outcome: BuiltPropositionNode = match moved_source.status == |model|::STATUS_OK && moved_source.result_node_index < dest_terms.length {
         false -> BuiltPropositionNode {
                 status: |model|::STATUS_UNMAPPED_NODE,
                 prop: source_prop,
-                counts: after_src_counts
+                counts: after_source_counts
             },
         true -> {
-            let src_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_src.result_node_index]);
-            let src_ok: bool8 = (source_prop.kind == |model|::PROP_IEEE_FLOAT_INT_EXACT && src_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT) || (source_prop.kind == |model|::PROP_INT_IEEE_FLOAT_EXACT
-                && src_type.kind == |model|::SCALAR_KIND_INTEGER);
-            match src_ok {
+            let source_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_term_node_type(dest_terms[moved_source.result_node_index]);
+            let source_valid: bool8 = (source_prop.kind == |model|::PROP_IEEE_FLOAT_INT_EXACT && source_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT)
+                || (source_prop.kind == |model|::PROP_INT_IEEE_FLOAT_EXACT && source_type.kind == |model|::SCALAR_KIND_INTEGER);
+            match source_valid {
                 false -> BuiltPropositionNode {
                         status: |model|::STATUS_UNMAPPED_NODE,
                         prop: source_prop,
-                        counts: after_src_counts
+                        counts: after_source_counts
                     },
                 true -> {
                     mutable built_prop: |model|::PropositionNode = source_prop;
-                    built_prop.left_index = moved_src.result_node_index;
+                    built_prop.left_index = moved_source.result_node_index;
                     BuiltPropositionNode {
                         status: |model|::STATUS_OK,
                         prop: built_prop,
-                        counts: after_src_counts
+                        counts: after_source_counts
                     }
                 }
             }
@@ -2809,27 +2809,27 @@ public machine local_transport_proposition(
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
 {
     let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| 1u64) *| 3u64;
-    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: |model|::NodeTransportResult = match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
                 counts: counts
             }
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            match |dynamic_buffer|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
                         status: |model|::STATUS_CAPACITY_EXCEEDED,
                         result_node_index: |model|::INVALID_INDEX,
                         counts: counts
                     }
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
-                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dynamic_buffer|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
                     let outcome: |model|::NodeTransportResult = transport_proposition_slice(
                         policy,
                         instantiation,
@@ -2846,12 +2846,12 @@ public machine local_transport_proposition(
                         dest_props,
                         dest_prop_children,
                         counts,
-                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dynamic_buffer|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
                     outcome
                 }
             }

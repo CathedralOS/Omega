@@ -1,12 +1,12 @@
 // Reuse verified declaration prefixes at complete inductive block boundaries.
 
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public const NO_TRIE_NODE: u32 = 4294967295u32;
 
 public data PrefixTrieNode [copy] {
-    declaration: |tw|::Declaration;
-    entry: |tw|::SignatureEntry;
+    declaration: |term_reduction|::Declaration;
+    entry: |term_reduction|::SignatureEntry;
     first_child: u32;
     next_sibling: u32;
     owner_signature: u32;
@@ -40,18 +40,18 @@ public machine prefix_trie_init(
 }
 
 machine signature_is_block_boundary(
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     index: u64
 ) -> bool8
-    requires index <= decls.length
+    requires index <= declarations.length
 {
-    let outcome: bool8 = match index == 0u64 || index == decls.length {
+    let outcome: bool8 = match index == 0u64 || index == declarations.length {
         true -> true,
         false -> {
-            let row: |tw|::Declaration = decls[index];
+            let row: |term_reduction|::Declaration = declarations[index];
             match row.kind {
-                |tw|::DeclarationKind::Ordinary -> true,
-                |tw|::DeclarationKind::Inductive { block } -> block.mutual_index == 0,
+                |term_reduction|::DeclarationKind::Ordinary -> true,
+                |term_reduction|::DeclarationKind::Inductive { block } -> block.mutual_index == 0,
                 _ -> false
             }
         }
@@ -63,7 +63,7 @@ machine trie_find_child(
     nodes: @[PrefixTrieNode],
     node_len: u64,
     first_child: u32,
-    decl: |tw|::Declaration
+    decl: |term_reduction|::Declaration
 ) -> u32
     requires node_len <= nodes.length
 {
@@ -73,7 +73,7 @@ machine trie_find_child(
         nodes: @[PrefixTrieNode],
         node_len: u64,
         child: u32,
-        decl: |tw|::Declaration,
+        decl: |term_reduction|::Declaration,
         budget: u64
     ) -> u32
         requires node_len <= nodes.length
@@ -105,8 +105,8 @@ machine trie_find_child(
 public machine prefix_trie_find_longest(
     trie: @SignaturePrefixTrie,
     nodes: @[PrefixTrieNode],
-    decls: @[|tw|::Declaration],
-    signature: @mutable [|tw|::SignatureEntry]
+    decls: @[|term_reduction|::Declaration],
+    signature: @mutable [|term_reduction|::SignatureEntry]
 ) -> PrefixTrieLookup
     ensures result.prefix_len <= decls.length
 {
@@ -124,8 +124,8 @@ public machine prefix_trie_find_longest(
     machine walk(
         nodes: @[PrefixTrieNode],
         node_len: u64,
-        decls: @[|tw|::Declaration],
-        signature: @mutable [|tw|::SignatureEntry],
+        decls: @[|term_reduction|::Declaration],
+        signature: @mutable [|term_reduction|::SignatureEntry],
         first_child: u32,
         depth: u64,
         best: PrefixTrieLookup
@@ -174,8 +174,8 @@ public machine prefix_trie_find_longest(
 public machine prefix_trie_insert_from(
     trie: @mutable SignaturePrefixTrie,
     nodes: @mutable [PrefixTrieNode],
-    decls: @[|tw|::Declaration],
-    signature: @[|tw|::SignatureEntry],
+    decls: @[|term_reduction|::Declaration],
+    signature: @[|term_reduction|::SignatureEntry],
     parent: u32,
     start_index: u64
 ) -> bool8 {
@@ -203,8 +203,8 @@ public machine prefix_trie_insert_from(
     machine insert_loop(
         trie: @mutable SignaturePrefixTrie,
         nodes: @mutable [PrefixTrieNode],
-        decls: @[|tw|::Declaration],
-        signature: @[|tw|::SignatureEntry],
+        decls: @[|term_reduction|::Declaration],
+        signature: @[|term_reduction|::SignatureEntry],
         parent: u32,
         index: u64,
         sig_index: u32
@@ -280,10 +280,10 @@ public machine prefix_trie_insert_from(
 }
 
 machine declaration_eq(
-    left: |tw|::Declaration,
-    right: |tw|::Declaration
+    left: |term_reduction|::Declaration,
+    right: |term_reduction|::Declaration
 ) -> bool8 {
-    left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && |tw|::same_kind(
+    left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && |term_reduction|::same_kind(
         left.kind,
         right.kind
     )

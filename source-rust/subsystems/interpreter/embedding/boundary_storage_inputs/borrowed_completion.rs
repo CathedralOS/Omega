@@ -461,14 +461,14 @@ fn completion_leaves_keep_value_order_and_count_after_a_case_change() {
         opaque_identity: 7,
         path: Vec::new(),
     };
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let case = StructuralCaseId::new(1).unwrap();
     let leaves = [
         StorageLeaf {
             path: vec![FixedIndex(0)],
             kind: StorageLeafKind::Case {
                 destination: home(),
-                structural_type: ty,
+                structural_type: structural_type_id,
                 case,
             },
         },
@@ -476,7 +476,7 @@ fn completion_leaves_keep_value_order_and_count_after_a_case_change() {
             path: vec![FixedIndex(1)],
             kind: StorageLeafKind::Opaque {
                 destination: home(),
-                declaration: ty,
+                declaration: structural_type_id,
             },
         },
         StorageLeaf {

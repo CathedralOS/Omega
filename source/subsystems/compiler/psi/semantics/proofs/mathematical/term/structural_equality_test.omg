@@ -1,14 +1,14 @@
 // Unit & parity tests for `structural_equality.omg`.
 
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
 
 public data SeqTestBufs {
-    terms: [|tw|::TermNode; 128];
-    levels: [|lv|::LevelNode; 32];
-    visits: [|seq|::PairVisit; 128];
+    terms: [|term_reduction|::TermNode; 128];
+    levels: [|levels|::LevelNode; 32];
+    visits: [|structural_equality|::PairVisit; 128];
 }
 
 public trait StructuralEqualityTests {
@@ -31,14 +31,14 @@ machine assert_check(
 }
 
 machine push_term(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     length: u32,
-    node: |tw|::TermNode
-) -> |tw|::TermOpResult
+    node: |term_reduction|::TermNode
+) -> |term_reduction|::TermOpResult
     crashes? Trap
 {
-    let outcome: |tw|::TermOpResult = |tw|::term_push(terms, length, node);
-    assert_check(outcome.status == |tw|::KERNEL_OK);
+    let outcome: |term_reduction|::TermOpResult = |term_reduction|::term_push(terms, length, node);
+    assert_check(outcome.status == |term_reduction|::KERNEL_OK);
     outcome
 }
 
@@ -47,18 +47,18 @@ public machine test_shifted_correspondence_shared_scopes()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
-    mutable level_visits: [|lv|::LevelVisit; 32];
-    mutable normal_params: [|lv|::NormalParameter; 64];
-    mutable remap_slots: [|rm|::RemapSlot; 96];
-    mutable remap_frames: [|tw|::RemapFrame; 96];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 64];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
 
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
-    let r_two: |tw|::TermOpResult = push_term(
+    let r_two: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         0u32,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_TWO,
             payload: 0u32,
             c0: 0u32,
             c1: 0u32,
@@ -66,11 +66,11 @@ public machine test_shifted_correspondence_shared_scopes()
             c3: 0u32
         }
     );
-    let r_v0: |tw|::TermOpResult = push_term(
+    let r_v0: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_two.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_VARIABLE,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
             payload: 0u32,
             c0: 0u32,
             c1: 0u32,
@@ -78,11 +78,11 @@ public machine test_shifted_correspondence_shared_scopes()
             c3: 0u32
         }
     );
-    let r_v1: |tw|::TermOpResult = push_term(
+    let r_v1: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_v0.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_VARIABLE,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
             payload: 1u32,
             c0: 0u32,
             c1: 0u32,
@@ -90,11 +90,11 @@ public machine test_shifted_correspondence_shared_scopes()
             c3: 0u32
         }
     );
-    let r_rel: |tw|::TermOpResult = push_term(
+    let r_rel: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_v1.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_ID,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_ID,
             payload: 0u32,
             c0: r_two.handle,
             c1: r_v0.handle,
@@ -102,11 +102,11 @@ public machine test_shifted_correspondence_shared_scopes()
             c3: 0u32
         }
     );
-    let r_lam: |tw|::TermOpResult = push_term(
+    let r_lam: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_rel.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_LAMBDA,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_LAMBDA,
             payload: 0u32,
             c0: r_two.handle,
             c1: r_rel.handle,
@@ -114,11 +114,11 @@ public machine test_shifted_correspondence_shared_scopes()
             c3: 0u32
         }
     );
-    let r_src: |tw|::TermOpResult = push_term(
+    let r_src: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_lam.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_SIGMA,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SIGMA,
             payload: 0u32,
             c0: r_rel.handle,
             c1: r_lam.handle,
@@ -128,8 +128,8 @@ public machine test_shifted_correspondence_shared_scopes()
     );
 
     // Shift by 0, 1, 3 via `term_shift` and verify positive & negative correspondence.
-    let s0: |tw|::TermOpResult = |tw|::shift(
-        @|tw|::NO_SUMMARIES[..],
+    let s0: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         r_src.next_len,
         r_src.handle,
@@ -139,36 +139,36 @@ public machine test_shifted_correspondence_shared_scopes()
         @mutable remap_frames[..],
         65536
     );
-    assert_check(s0.status == |tw|::KERNEL_OK);
-    assert_check(|seq|::structurally_equal(
+    assert_check(s0.status == |term_reduction|::KERNEL_OK);
+    assert_check(|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s0.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s0.handle,
-        |seq|::Comparison::Shifted { inserted: 0u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 0u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s0.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s0.handle,
-        |seq|::Comparison::Shifted { inserted: 1u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
 
-    let s1: |tw|::TermOpResult = |tw|::shift(
-        @|tw|::NO_SUMMARIES[..],
+    let s1: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         s0.next_len,
         r_src.handle,
@@ -178,36 +178,36 @@ public machine test_shifted_correspondence_shared_scopes()
         @mutable remap_frames[..],
         65536
     );
-    assert_check(s1.status == |tw|::KERNEL_OK);
-    assert_check(|seq|::structurally_equal(
+    assert_check(s1.status == |term_reduction|::KERNEL_OK);
+    assert_check(|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s1.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s1.handle,
-        |seq|::Comparison::Shifted { inserted: 1u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s1.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s1.handle,
-        |seq|::Comparison::Shifted { inserted: 2u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 2u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
 
-    let s3: |tw|::TermOpResult = |tw|::shift(
-        @|tw|::NO_SUMMARIES[..],
+    let s3: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         s1.next_len,
         r_src.handle,
@@ -217,28 +217,28 @@ public machine test_shifted_correspondence_shared_scopes()
         @mutable remap_frames[..],
         65536
     );
-    assert_check(s3.status == |tw|::KERNEL_OK);
-    assert_check(|seq|::structurally_equal(
+    assert_check(s3.status == |term_reduction|::KERNEL_OK);
+    assert_check(|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s3.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s3.handle,
-        |seq|::Comparison::Shifted { inserted: 3u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 3u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         s3.next_len,
         @bufs.levels[..],
         0u32,
         r_src.handle,
         s3.handle,
-        |seq|::Comparison::Shifted { inserted: 4u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 4u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
@@ -251,15 +251,15 @@ public machine test_binder_cycle_rejected_at_any_offset()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
-    mutable level_visits: [|lv|::LevelVisit; 32];
-    mutable normal_params: [|lv|::NormalParameter; 64];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
-    let r_two: |tw|::TermOpResult = push_term(
+    let r_two: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         0u32,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_TWO,
             payload: 0u32,
             c0: 0u32,
             c1: 0u32,
@@ -267,12 +267,12 @@ public machine test_binder_cycle_rejected_at_any_offset()
             c3: 0u32
         }
     );
-    let r_cyc: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_two.next_len, |tw|::term_node_dummy());
+    let r_cyc: |term_reduction|::TermOpResult = push_term(@mutable bufs.terms[..], r_two.next_len, |term_reduction|::term_node_dummy());
     let cyc_idx: u64 = r_cyc.handle as u64;
     match cyc_idx < 128u64 {
         true -> {
-            bufs.terms[cyc_idx] = |tw|::TermNode {
-                tag: |tw|::TERM_LAMBDA,
+            bufs.terms[cyc_idx] = |term_reduction|::TermNode {
+                tag: |term_reduction|::TERM_LAMBDA,
                 payload: 0u32,
                 c0: r_two.handle,
                 c1: r_cyc.handle,
@@ -285,40 +285,40 @@ public machine test_binder_cycle_rejected_at_any_offset()
         }
     };
 
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_cyc.next_len,
         @bufs.levels[..],
         0u32,
         r_cyc.handle,
         r_cyc.handle,
-        |seq|::Comparison::Shifted { inserted: 0u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 0u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_cyc.next_len,
         @bufs.levels[..],
         0u32,
         r_cyc.handle,
         r_cyc.handle,
-        |seq|::Comparison::Shifted { inserted: 1u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 1u32 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_cyc.next_len,
         @bufs.levels[..],
         0u32,
         r_cyc.handle,
         r_cyc.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
@@ -331,37 +331,37 @@ public machine test_dummy_and_oob_fail_closed()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
-    mutable level_visits: [|lv|::LevelVisit; 32];
-    mutable normal_params: [|lv|::NormalParameter; 64];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
-    let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
-    let r_d1: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |tw|::term_node_dummy());
+    let r_d0: |term_reduction|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |term_reduction|::term_node_dummy());
+    let r_d1: |term_reduction|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |term_reduction|::term_node_dummy());
 
     // Unknown term tags (> TERM_CONSTANT) and invalid TERM_SORT payloads (> 1) must fail closed.
-    let bad_tag: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT + 1u8,
+    let bad_tag: |term_reduction|::TermNode = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT + 1u8,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    let bad_sort: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    let bad_sort: |term_reduction|::TermNode = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 2u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    let r_bad_tag: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d1.next_len, bad_tag);
-    let r_bad_sort: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_bad_tag.next_len, bad_sort);
-    let r_pair_dummy_a: |tw|::TermOpResult = push_term(
+    let r_bad_tag: |term_reduction|::TermOpResult = push_term(@mutable bufs.terms[..], r_d1.next_len, bad_tag);
+    let r_bad_sort: |term_reduction|::TermOpResult = push_term(@mutable bufs.terms[..], r_bad_tag.next_len, bad_sort);
+    let r_pair_dummy_a: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_bad_sort.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_d0.handle,
             c1: r_d0.handle,
@@ -369,11 +369,11 @@ public machine test_dummy_and_oob_fail_closed()
             c3: 0u32
         }
     );
-    let r_pair_dummy_b: |tw|::TermOpResult = push_term(
+    let r_pair_dummy_b: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_pair_dummy_a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_d0.handle,
             c1: r_d0.handle,
@@ -381,11 +381,11 @@ public machine test_dummy_and_oob_fail_closed()
             c3: 0u32
         }
     );
-    let r_pair_oob_a: |tw|::TermOpResult = push_term(
+    let r_pair_oob_a: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_pair_dummy_b.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: 99u32,
             c1: 99u32,
@@ -393,11 +393,11 @@ public machine test_dummy_and_oob_fail_closed()
             c3: 0u32
         }
     );
-    let r_pair_oob_b: |tw|::TermOpResult = push_term(
+    let r_pair_oob_b: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_pair_oob_a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: 99u32,
             c1: 99u32,
@@ -407,145 +407,145 @@ public machine test_dummy_and_oob_fail_closed()
     );
     let total_len: u32 = r_pair_oob_b.next_len;
 
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_d0.handle,
         r_d0.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_d0.handle,
         r_d0.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_d0.handle,
         r_d1.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         99u32,
         99u32,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         99u32,
         99u32,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_bad_tag.handle,
         r_bad_tag.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_bad_sort.handle,
         r_bad_sort.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_pair_dummy_a.handle,
         r_pair_dummy_b.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         r_pair_oob_a.handle,
         r_pair_oob_b.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
 
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0,
         r_bad_tag.handle,
         r_bad_tag.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         2,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         total_len,
         @bufs.levels[..],
         0,
         r_bad_sort.handle,
         r_bad_sort.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         2,
         @mutable level_visits[..],
@@ -558,20 +558,20 @@ public machine test_dag_memoization_and_sort_payloads()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
-    mutable level_visits: [|lv|::LevelVisit; 32];
-    mutable normal_params: [|lv|::NormalParameter; 64];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
-    let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
-    assert_check(l0.status == |lv|::LEVEL_OK);
-    let l1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], l0.next_len, 1u32);
-    assert_check(l1.status == |lv|::LEVEL_OK);
+    let l0: |levels|::LevelAllocResult = |levels|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
+    assert_check(l0.status == |levels|::LEVEL_OK);
+    let l1: |levels|::LevelAllocResult = |levels|::level_constant(@mutable bufs.levels[..], l0.next_len, 1u32);
+    assert_check(l1.status == |levels|::LEVEL_OK);
 
-    let r_s0a: |tw|::TermOpResult = push_term(
+    let r_s0a: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         0u32,
-        |tw|::TermNode {
-            tag: |tw|::TERM_SORT,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SORT,
             payload: 0u32,
             c0: l0.handle,
             c1: 0u32,
@@ -579,11 +579,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_s0b: |tw|::TermOpResult = push_term(
+    let r_s0b: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_s0a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_SORT,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SORT,
             payload: 0u32,
             c0: l0.handle,
             c1: 0u32,
@@ -591,11 +591,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_s1: |tw|::TermOpResult = push_term(
+    let r_s1: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_s0b.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_SORT,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SORT,
             payload: 0u32,
             c0: l1.handle,
             c1: 0u32,
@@ -603,11 +603,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_strict0: |tw|::TermOpResult = push_term(
+    let r_strict0: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_s1.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_SORT,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SORT,
             payload: 1u32,
             c0: l0.handle,
             c1: 0u32,
@@ -617,11 +617,11 @@ public machine test_dag_memoization_and_sort_payloads()
     );
 
     // Build shared diamond DAGs on both sides with distinct handles.
-    let r_p1a: |tw|::TermOpResult = push_term(
+    let r_p1a: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_strict0.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_s0a.handle,
             c1: r_s0a.handle,
@@ -629,11 +629,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_p2a: |tw|::TermOpResult = push_term(
+    let r_p2a: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_p1a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_p1a.handle,
             c1: r_p1a.handle,
@@ -641,11 +641,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_p1b: |tw|::TermOpResult = push_term(
+    let r_p1b: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_p2a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_s0b.handle,
             c1: r_s0b.handle,
@@ -653,11 +653,11 @@ public machine test_dag_memoization_and_sort_payloads()
             c3: 0u32
         }
     );
-    let r_p2b: |tw|::TermOpResult = push_term(
+    let r_p2b: |term_reduction|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         r_p1b.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_p1b.handle,
             c1: r_p1b.handle,
@@ -666,53 +666,53 @@ public machine test_dag_memoization_and_sort_payloads()
         }
     );
 
-    assert_check(|seq|::structurally_equal(
+    assert_check(|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_p2b.next_len,
         @bufs.levels[..],
         l1.next_len,
         r_p2a.handle,
         r_p2b.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(|seq|::structurally_equal(
+    assert_check(|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_p2b.next_len,
         @bufs.levels[..],
         l1.next_len,
         r_p2a.handle,
         r_p2b.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_p2b.next_len,
         @bufs.levels[..],
         l1.next_len,
         r_s0a.handle,
         r_s1.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @bufs.terms[..],
         r_p2b.next_len,
         @bufs.levels[..],
         l1.next_len,
         r_s0a.handle,
         r_strict0.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
@@ -726,7 +726,7 @@ data ChainResult [copy] {
 }
 
 machine build_lambda_chain(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     length: u32,
     dom: u32,
     body: u32,
@@ -738,11 +738,11 @@ machine build_lambda_chain(
     let outcome: ChainResult = match remaining == 0u32 {
         true -> ChainResult { handle: body, next_len: length },
         _ -> {
-            let step: |tw|::TermOpResult = push_term(
+            let step: |term_reduction|::TermOpResult = push_term(
                 terms,
                 length,
-                |tw|::TermNode {
-                    tag: |tw|::TERM_LAMBDA,
+                |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_LAMBDA,
                     payload: 0u32,
                     c0: dom,
                     c1: body,
@@ -761,18 +761,18 @@ public machine test_deep_comparisons_share_one_visit_table()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
-    mutable level_visits: [|lv|::LevelVisit; 32];
-    mutable normal_params: [|lv|::NormalParameter; 64];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
     let bufs: @mutable SeqTestBufs = @mutable storage;
-    mutable terms: [|tw|::TermNode; 448];
-    mutable visits: [|seq|::PairVisit; 320];
+    mutable terms: [|term_reduction|::TermNode; 448];
+    mutable visits: [|structural_equality|::PairVisit; 320];
 
-    let r_two: |tw|::TermOpResult = push_term(
+    let r_two: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         0u32,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_TWO,
             payload: 0u32,
             c0: 0u32,
             c1: 0u32,
@@ -780,11 +780,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_v0: |tw|::TermOpResult = push_term(
+    let r_v0: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_two.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_VARIABLE,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
             payload: 0u32,
             c0: 0u32,
             c1: 0u32,
@@ -792,11 +792,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_v140: |tw|::TermOpResult = push_term(
+    let r_v140: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_v0.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_VARIABLE,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
             payload: 140u32,
             c0: 0u32,
             c1: 0u32,
@@ -804,11 +804,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_v142: |tw|::TermOpResult = push_term(
+    let r_v142: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_v140.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_VARIABLE,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
             payload: 142u32,
             c0: 0u32,
             c1: 0u32,
@@ -816,11 +816,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_leaf_a: |tw|::TermOpResult = push_term(
+    let r_leaf_a: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_v142.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_v0.handle,
             c1: r_v140.handle,
@@ -828,11 +828,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_leaf_b_eq: |tw|::TermOpResult = push_term(
+    let r_leaf_b_eq: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_leaf_a.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_v0.handle,
             c1: r_v140.handle,
@@ -840,11 +840,11 @@ public machine test_deep_comparisons_share_one_visit_table()
             c3: 0u32
         }
     );
-    let r_leaf_c_shift2: |tw|::TermOpResult = push_term(
+    let r_leaf_c_shift2: |term_reduction|::TermOpResult = push_term(
         @mutable terms[..],
         r_leaf_b_eq.next_len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_PAIR,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
             payload: 0u32,
             c0: r_v0.handle,
             c1: r_v142.handle,
@@ -859,40 +859,40 @@ public machine test_deep_comparisons_share_one_visit_table()
     let total_len: u32 = chain_c_shift2.next_len;
 
     // Compare the same two chains as a checked DAG and as open terms.
-    assert_check(|seq|::structurally_equal(
+    assert_check(|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable visits[..],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(|seq|::structurally_equal(
+    assert_check(|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable visits[..],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(|seq|::structurally_equal(
+    assert_check(|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_c_shift2.handle,
-        |seq|::Comparison::Shifted { inserted: 2u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..],
         1024u64,
         @mutable level_visits[..],
@@ -900,40 +900,40 @@ public machine test_deep_comparisons_share_one_visit_table()
     ));
 
     // Reject a wrong shift, an unshifted mismatch and insufficient visits.
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_c_shift2.handle,
-        |seq|::Comparison::Shifted { inserted: 1u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 1u32 },
         @mutable visits[..],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_c_shift2.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable visits[..],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable bufs.visits[..],
         1024,
         @mutable level_visits[..],
@@ -941,79 +941,79 @@ public machine test_deep_comparisons_share_one_visit_table()
     ));
 
     // Neither exhausted visit storage nor an exhausted budget establishes equality.
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable visits[..128u64],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::Shifted { inserted: 0 },
+        |structural_equality|::Comparison::Shifted { inserted: 0 },
         @mutable visits[..64u64],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable visits[..0u64],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_c_shift2.handle,
-        |seq|::Comparison::Shifted { inserted: 2u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..0u64],
         1024u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_b_eq.handle,
-        |seq|::Comparison::CheckedDag,
+        |structural_equality|::Comparison::CheckedDag,
         @mutable visits[..],
         100u64,
         @mutable level_visits[..],
         @mutable normal_params[..]
     ));
-    assert_check(!|seq|::structurally_equal(
+    assert_check(!|structural_equality|::structurally_equal(
         @terms[..],
         total_len,
         @bufs.levels[..],
         0u32,
         chain_a.handle,
         chain_c_shift2.handle,
-        |seq|::Comparison::Shifted { inserted: 2u32 },
+        |structural_equality|::Comparison::Shifted { inserted: 2u32 },
         @mutable visits[..],
         100u64,
         @mutable level_visits[..],

@@ -14,12 +14,12 @@
 // domain-separated BLAKE3 identity (`PhysicalRegisterModelIdentity`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_model.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_target}/target_profile.omg as tp;
-use register_vocabulary.omg as rv;
-use identities.omg as id;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_target}/target_profile.omg;
+use register_vocabulary.omg;
+use identities.omg;
 
 // RegisterModelValidationError codes.
 public const REG_MODEL_OK: u8 = 0u8;
@@ -48,20 +48,20 @@ public const REG_MODEL_ERR_BUFFER_TOO_SMALL: u8 = 22u8;
 public const REG_MODEL_ERR_INVALID_TAG: u8 = 23u8;
 
 public data PreservationConvention [copy] {
-    name: |rv|::SliceRange;
-    argument_views: |rv|::SliceRange;
-    result_views: |rv|::SliceRange;
-    caller_saved: |rv|::SliceRange;
-    callee_saved: |rv|::SliceRange;
-    fixed: |rv|::SliceRange;
+    name: |register_vocabulary|::SliceRange;
+    argument_views: |register_vocabulary|::SliceRange;
+    result_views: |register_vocabulary|::SliceRange;
+    caller_saved: |register_vocabulary|::SliceRange;
+    callee_saved: |register_vocabulary|::SliceRange;
+    fixed: |register_vocabulary|::SliceRange;
     stack_alignment: u16;
     red_zone_bytes: u16;
 }
 
 public data RegisterReservationOverlay [copy] {
-    name: |rv|::SliceRange;
+    name: |register_vocabulary|::SliceRange;
     reason: u8;
-    units: |rv|::SliceRange;
+    units: |register_vocabulary|::SliceRange;
 }
 
 public data PhysicalModelValidationResult [copy] {
@@ -77,12 +77,12 @@ machine fail_model(
     PhysicalModelValidationResult {
         error: failure,
         bad_id: bad_id,
-        identity: |af|::digest32_zero()
+        identity: |aarch64_features|::digest32_zero()
     }
 }
 
 machine check_unit_ids_sequential(
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     unit_index: u64
 ) -> bool8
     requires unit_index <= units.length
@@ -101,7 +101,7 @@ machine check_unit_ids_sequential(
 }
 
 machine check_view_ids_sequential(
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     view_index: u64
 ) -> bool8
     requires view_index <= views.length
@@ -120,7 +120,7 @@ machine check_view_ids_sequential(
 }
 
 machine check_class_ids_sequential(
-    classes: @[|rv|::RegisterClass],
+    classes: @[|register_vocabulary|::RegisterClass],
     class_index: u64
 ) -> bool8
     requires class_index <= classes.length
@@ -139,30 +139,30 @@ machine check_class_ids_sequential(
 }
 
 machine name_slice_eq(
-    left: |rv|::SliceRange,
-    right: |rv|::SliceRange,
+    left: |register_vocabulary|::SliceRange,
+    right: |register_vocabulary|::SliceRange,
     pool: @[u8]
 ) -> bool8 {
     transition left.start <= left.end && left.end <= pool.length && right.start <= right.end && right.end <= pool.length {
-        true -> |rv|::bytes_eq(pool[left.start..left.end], pool[right.start..right.end]),
+        true -> |register_vocabulary|::bytes_eq(pool[left.start..left.end], pool[right.start..right.end]),
         false -> false
     }
 }
 
 // Returns -1i8 if a < b, 0i8 if a == b, 1i8 if a > b, or 2i8 if either slice is out of bounds.
 machine name_slice_cmp(
-    left: |rv|::SliceRange,
-    right: |rv|::SliceRange,
+    left: |register_vocabulary|::SliceRange,
+    right: |register_vocabulary|::SliceRange,
     pool: @[u8]
 ) -> i8 {
     transition left.start <= left.end && left.end <= pool.length && right.start <= right.end && right.end <= pool.length {
-        true -> |rv|::bytes_cmp(pool[left.start..left.end], pool[right.start..right.end]),
+        true -> |register_vocabulary|::bytes_cmp(pool[left.start..left.end], pool[right.start..right.end]),
         false -> 2i8
     }
 }
 
 machine unique_unit_names(
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     pool: @[u8],
     outer_index: u64
 ) -> bool8
@@ -186,7 +186,7 @@ machine unique_unit_names(
 
     // 0u8 = strictly ascending (unique), 1u8 = adjacent duplicate, 2u8 = unsorted.
     machine scan_strict(
-        units: @[|rv|::RegisterUnit],
+        units: @[|register_vocabulary|::RegisterUnit],
         pool: @[u8],
         element_index: u64
     ) -> u8
@@ -212,7 +212,7 @@ machine unique_unit_names(
     }
 
     machine scan_outer(
-        units: @[|rv|::RegisterUnit],
+        units: @[|register_vocabulary|::RegisterUnit],
         pool: @[u8],
         scan_index: u64
     ) -> bool8
@@ -232,7 +232,7 @@ machine unique_unit_names(
     }
 
     machine has_dup(
-        units: @[|rv|::RegisterUnit],
+        units: @[|register_vocabulary|::RegisterUnit],
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
@@ -254,7 +254,7 @@ machine unique_unit_names(
 }
 
 machine unique_view_names(
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     pool: @[u8],
     outer_index: u64
 ) -> bool8
@@ -277,7 +277,7 @@ machine unique_view_names(
     outcome
 
     machine scan_strict(
-        views: @[|rv|::RegisterView],
+        views: @[|register_vocabulary|::RegisterView],
         pool: @[u8],
         element_index: u64
     ) -> u8
@@ -303,7 +303,7 @@ machine unique_view_names(
     }
 
     machine scan_outer(
-        views: @[|rv|::RegisterView],
+        views: @[|register_vocabulary|::RegisterView],
         pool: @[u8],
         scan_index: u64
     ) -> bool8
@@ -323,7 +323,7 @@ machine unique_view_names(
     }
 
     machine has_dup(
-        views: @[|rv|::RegisterView],
+        views: @[|register_vocabulary|::RegisterView],
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
@@ -345,7 +345,7 @@ machine unique_view_names(
 }
 
 machine unique_class_names(
-    classes: @[|rv|::RegisterClass],
+    classes: @[|register_vocabulary|::RegisterClass],
     pool: @[u8],
     outer_index: u64
 ) -> bool8
@@ -368,7 +368,7 @@ machine unique_class_names(
     outcome
 
     machine scan_strict(
-        classes: @[|rv|::RegisterClass],
+        classes: @[|register_vocabulary|::RegisterClass],
         pool: @[u8],
         element_index: u64
     ) -> u8
@@ -394,7 +394,7 @@ machine unique_class_names(
     }
 
     machine scan_outer(
-        classes: @[|rv|::RegisterClass],
+        classes: @[|register_vocabulary|::RegisterClass],
         pool: @[u8],
         scan_index: u64
     ) -> bool8
@@ -414,7 +414,7 @@ machine unique_class_names(
     }
 
     machine has_dup(
-        classes: @[|rv|::RegisterClass],
+        classes: @[|register_vocabulary|::RegisterClass],
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
@@ -618,7 +618,7 @@ machine unique_res_names(
 }
 
 machine any_zero_width_unit(
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     unit_index: u64
 ) -> bool8
     requires unit_index <= units.length
@@ -640,7 +640,7 @@ machine check_unit_set(
     set: @[u16],
     unit_count: u64
 ) -> PhysicalModelValidationResult {
-    let outcome: PhysicalModelValidationResult = match !|rv|::u16_slice_is_strictly_sorted(set) {
+    let outcome: PhysicalModelValidationResult = match !|register_vocabulary|::u16_slice_is_strictly_sorted(set) {
         true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_UNIT_SET, 0u16),
         false -> walk(set, unit_count, 0u64)
     };
@@ -672,7 +672,7 @@ machine check_view_set(
     set: @[u16],
     view_count: u64
 ) -> PhysicalModelValidationResult {
-    let outcome: PhysicalModelValidationResult = match !|rv|::u16_slice_is_strictly_sorted(set) {
+    let outcome: PhysicalModelValidationResult = match !|register_vocabulary|::u16_slice_is_strictly_sorted(set) {
         true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, 0u16),
         false -> walk(set, view_count, 0u64)
     };
@@ -704,7 +704,7 @@ machine check_ordered_views(
     ordered: @[u16],
     view_count: u64
 ) -> PhysicalModelValidationResult {
-    let duplicate: bool8 = match |rv|::u16_slice_is_strictly_sorted(ordered) {
+    let duplicate: bool8 = match |register_vocabulary|::u16_slice_is_strictly_sorted(ordered) {
         true -> false,
         false -> {
             mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -767,7 +767,7 @@ machine check_ordered_views(
     {
         let outcome: bool8 = match element_index < vals.length {
             true -> {
-                match |rv|::u16_slice_contains_linear(vals[element_index + 1u64..vals.length], vals[element_index]) {
+                match |register_vocabulary|::u16_slice_contains_linear(vals[element_index + 1u64..vals.length], vals[element_index]) {
                     true -> true,
                     false -> has_dup(vals, element_index + 1u64)
                 }
@@ -848,7 +848,7 @@ machine mark_flags(
 
 machine sum_unit_bits(
     set: @[u16],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     element_index: u64,
     accumulator: u64
 ) -> u64
@@ -879,7 +879,7 @@ machine all_units_in_sorted(
 {
     let outcome: bool8 = match element_index < sub.length {
         true -> {
-            match |rv|::u16_slice_contains_sorted(sup, sub[element_index]) {
+            match |register_vocabulary|::u16_slice_contains_sorted(sup, sub[element_index]) {
                 true -> all_units_in_sorted(sub, sup, element_index + 1u64),
                 false -> false
             }
@@ -891,7 +891,7 @@ machine all_units_in_sorted(
 
 machine any_non_zero_unit(
     set: @[u16],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     element_index: u64
 ) -> bool8
     requires element_index <= set.length
@@ -901,7 +901,7 @@ machine any_non_zero_unit(
         true -> {
             let unit_slot: u64 = set[element_index] as u64;
             let is_zero: bool8 = match unit_slot < units.length {
-                true -> units[unit_slot].kind == |rv|::UNIT_KIND_ZERO,
+                true -> units[unit_slot].kind == |register_vocabulary|::UNIT_KIND_ZERO,
                 false -> false
             };
             match !is_zero {
@@ -965,26 +965,26 @@ machine first_unset_flag(
 }
 
 machine rm_encode_one_unit(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    unit_value: |rv|::RegisterUnit,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    unit_value: |register_vocabulary|::RegisterUnit,
     name_pool: @[u8]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match unit_value.kind > |rv|::UNIT_KIND_FLOATING_CONTROL {
-        true -> |cb|::WriteResult { ok: false, next_pos: current.next_pos },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match unit_value.kind > |register_vocabulary|::UNIT_KIND_FLOATING_CONTROL {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: current.next_pos },
         false -> {
-            let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, unit_value.id);
+            let left: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, current.next_pos, unit_value.id);
             match !left.ok {
                 true -> left,
                 false -> {
-                    let right: |cb|::WriteResult = |id|::encode_string_range(out, left.next_pos, unit_value.name, name_pool);
+                    let right: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, left.next_pos, unit_value.name, name_pool);
                     match !right.ok {
                         true -> right,
                         false -> {
-                            let count: |cb|::WriteResult = |cb|::write_u16(out, right.next_pos, unit_value.bits);
+                            let count: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, right.next_pos, unit_value.bits);
                             match !count.ok {
                                 true -> count,
-                                false -> |cb|::write_byte(out, count.next_pos, unit_value.kind)
+                                false -> |codec_bytes|::write_byte(output_bytes, count.next_pos, unit_value.kind)
                             }
                         }
                     }
@@ -996,56 +996,56 @@ machine rm_encode_one_unit(
 }
 
 machine rm_encode_units_loop(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    units: @[|rv|::RegisterUnit],
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    units: @[|register_vocabulary|::RegisterUnit],
     name_pool: @[u8],
     unit_index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires unit_index <= units.length
     terminates by units.length - unit_index
 {
-    let outcome: |cb|::WriteResult = match !current.ok || unit_index >= units.length {
+    let outcome: |codec_bytes|::WriteResult = match !current.ok || unit_index >= units.length {
         true -> current,
         false -> {
-            let next: |cb|::WriteResult = rm_encode_one_unit(out, current, units[unit_index], name_pool);
-            rm_encode_units_loop(out, next, units, name_pool, unit_index + 1u64)
+            let next: |codec_bytes|::WriteResult = rm_encode_one_unit(output_bytes, current, units[unit_index], name_pool);
+            rm_encode_units_loop(output_bytes, next, units, name_pool, unit_index + 1u64)
         }
     };
     outcome
 }
 
 machine rm_encode_units(
-    out: @mutable [u8],
-    prev: |cb|::WriteResult,
-    units: @[|rv|::RegisterUnit],
+    output_bytes: @mutable [u8],
+    previous: |codec_bytes|::WriteResult,
+    units: @[|register_vocabulary|::RegisterUnit],
     name_pool: @[u8]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match !prev.ok {
-        true -> prev,
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match !previous.ok {
+        true -> previous,
         false -> {
-            let writer: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, units.length);
-            rm_encode_units_loop(out, writer, units, name_pool, 0u64)
+            let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, previous.next_pos, units.length);
+            rm_encode_units_loop(output_bytes, writer, units, name_pool, 0u64)
         }
     };
     outcome
 }
 
 machine rm_encode_one_view_tail(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    value: |rv|::RegisterView,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    value: |register_vocabulary|::RegisterView,
     unit_pool: @[u16]
-) -> |cb|::WriteResult {
-    let entry: |cb|::WriteResult = |id|::encode_u16_range(out, current.next_pos, value.write_units, unit_pool);
-    let outcome: |cb|::WriteResult = match !entry.ok {
+) -> |codec_bytes|::WriteResult {
+    let entry: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, current.next_pos, value.write_units, unit_pool);
+    let outcome: |codec_bytes|::WriteResult = match !entry.ok {
         true -> entry,
         false -> {
-            let field_value: |cb|::WriteResult = |cb|::write_u16(out, entry.next_pos, value.bits);
+            let field_value: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, entry.next_pos, value.bits);
             match !field_value.ok {
                 true -> field_value,
                 false -> {
-                    let group: |cb|::WriteResult = |cb|::write_byte(out, field_value.next_pos, value.write_semantics);
+                    let group: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, field_value.next_pos, value.write_semantics);
                     match !group.ok {
                         true -> group,
                         false -> {
@@ -1053,7 +1053,7 @@ machine rm_encode_one_view_tail(
                                 true -> 1u8,
                                 false -> 0u8
                             };
-                            |cb|::write_byte(out, group.next_pos, alloc_b)
+                            |codec_bytes|::write_byte(output_bytes, group.next_pos, alloc_b)
                         }
                     }
                 }
@@ -1064,31 +1064,31 @@ machine rm_encode_one_view_tail(
 }
 
 machine rm_encode_one_view(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    value: |rv|::RegisterView,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    value: |register_vocabulary|::RegisterView,
     name_pool: @[u8],
     unit_pool: @[u16]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match value.write_semantics > |rv|::WRITE_SEM_INSTRUCTION_DEFINED {
-        true -> |cb|::WriteResult { ok: false, next_pos: current.next_pos },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match value.write_semantics > |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: current.next_pos },
         false -> {
-            let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, value.id);
+            let left: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, current.next_pos, value.id);
             match !left.ok {
                 true -> left,
                 false -> {
-                    let right: |cb|::WriteResult = |id|::encode_string_range(out, left.next_pos, value.name, name_pool);
+                    let right: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, left.next_pos, value.name, name_pool);
                     match !right.ok {
                         true -> right,
                         false -> {
-                            let count: |cb|::WriteResult = |cb|::write_u16(out, right.next_pos, value.class_id);
+                            let count: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, right.next_pos, value.class_id);
                             match !count.ok {
                                 true -> count,
                                 false -> {
-                                    let depth: |cb|::WriteResult = |id|::encode_u16_range(out, count.next_pos, value.units, unit_pool);
+                                    let depth: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, count.next_pos, value.units, unit_pool);
                                     match !depth.ok {
                                         true -> depth,
-                                        false -> rm_encode_one_view_tail(out, depth, value, unit_pool)
+                                        false -> rm_encode_one_view_tail(output_bytes, depth, value, unit_pool)
                                     }
                                 }
                             }
@@ -1102,68 +1102,68 @@ machine rm_encode_one_view(
 }
 
 machine rm_encode_views_loop(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    views: @[|rv|::RegisterView],
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    views: @[|register_vocabulary|::RegisterView],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires view_index <= views.length
     terminates by views.length - view_index
 {
-    let outcome: |cb|::WriteResult = match !current.ok || view_index >= views.length {
+    let outcome: |codec_bytes|::WriteResult = match !current.ok || view_index >= views.length {
         true -> current,
         false -> {
-            let next: |cb|::WriteResult = rm_encode_one_view(out, current, views[view_index], name_pool, unit_pool);
-            rm_encode_views_loop(out, next, views, name_pool, unit_pool, view_index + 1u64)
+            let next: |codec_bytes|::WriteResult = rm_encode_one_view(output_bytes, current, views[view_index], name_pool, unit_pool);
+            rm_encode_views_loop(output_bytes, next, views, name_pool, unit_pool, view_index + 1u64)
         }
     };
     outcome
 }
 
 machine rm_encode_views(
-    out: @mutable [u8],
-    prev: |cb|::WriteResult,
-    views: @[|rv|::RegisterView],
+    output_bytes: @mutable [u8],
+    previous: |codec_bytes|::WriteResult,
+    views: @[|register_vocabulary|::RegisterView],
     name_pool: @[u8],
     unit_pool: @[u16]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match !prev.ok {
-        true -> prev,
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match !previous.ok {
+        true -> previous,
         false -> {
-            let writer: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, views.length);
-            rm_encode_views_loop(out, writer, views, name_pool, unit_pool, 0u64)
+            let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, previous.next_pos, views.length);
+            rm_encode_views_loop(output_bytes, writer, views, name_pool, unit_pool, 0u64)
         }
     };
     outcome
 }
 
 machine rm_encode_classes_loop(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
-    classes: @[|rv|::RegisterClass],
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
+    classes: @[|register_vocabulary|::RegisterClass],
     name_pool: @[u8],
     view_pool: @[u16],
     class_index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires class_index <= classes.length
     terminates by classes.length - class_index
 {
-    let outcome: |cb|::WriteResult = match !current.ok || class_index >= classes.length {
+    let outcome: |codec_bytes|::WriteResult = match !current.ok || class_index >= classes.length {
         true -> current,
         false -> {
-            let cl: |rv|::RegisterClass = classes[class_index];
-            let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, cl.id);
+            let cl: |register_vocabulary|::RegisterClass = classes[class_index];
+            let left: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, current.next_pos, cl.id);
             match !left.ok {
                 true -> left,
                 false -> {
-                    let right: |cb|::WriteResult = |id|::encode_string_range(out, left.next_pos, cl.name, name_pool);
+                    let right: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, left.next_pos, cl.name, name_pool);
                     match !right.ok {
                         true -> right,
                         false -> {
-                            let count: |cb|::WriteResult = |id|::encode_u16_range(out, right.next_pos, cl.views, view_pool);
-                            rm_encode_classes_loop(out, count, classes, name_pool, view_pool, class_index + 1u64)
+                            let count: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, right.next_pos, cl.views, view_pool);
+                            rm_encode_classes_loop(output_bytes, count, classes, name_pool, view_pool, class_index + 1u64)
                         }
                     }
                 }
@@ -1174,40 +1174,40 @@ machine rm_encode_classes_loop(
 }
 
 machine rm_encode_classes(
-    out: @mutable [u8],
-    prev: |cb|::WriteResult,
-    classes: @[|rv|::RegisterClass],
+    output_bytes: @mutable [u8],
+    previous: |codec_bytes|::WriteResult,
+    classes: @[|register_vocabulary|::RegisterClass],
     name_pool: @[u8],
     view_pool: @[u16]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match !prev.ok {
-        true -> prev,
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match !previous.ok {
+        true -> previous,
         false -> {
-            let writer: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, classes.length);
-            rm_encode_classes_loop(out, writer, classes, name_pool, view_pool, 0u64)
+            let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, previous.next_pos, classes.length);
+            rm_encode_classes_loop(output_bytes, writer, classes, name_pool, view_pool, 0u64)
         }
     };
     outcome
 }
 
 machine rm_encode_one_convention_tail(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
     cv: PreservationConvention,
     unit_pool: @[u16]
-) -> |cb|::WriteResult {
-    let entry: |cb|::WriteResult = |id|::encode_u16_range(out, current.next_pos, cv.callee_saved, unit_pool);
-    let outcome: |cb|::WriteResult = match !entry.ok {
+) -> |codec_bytes|::WriteResult {
+    let entry: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, current.next_pos, cv.callee_saved, unit_pool);
+    let outcome: |codec_bytes|::WriteResult = match !entry.ok {
         true -> entry,
         false -> {
-            let field_value: |cb|::WriteResult = |id|::encode_u16_range(out, entry.next_pos, cv.fixed, unit_pool);
+            let field_value: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, entry.next_pos, cv.fixed, unit_pool);
             match !field_value.ok {
                 true -> field_value,
                 false -> {
-                    let group: |cb|::WriteResult = |cb|::write_u16(out, field_value.next_pos, cv.stack_alignment);
+                    let group: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, field_value.next_pos, cv.stack_alignment);
                     match !group.ok {
                         true -> group,
-                        false -> |cb|::write_u16(out, group.next_pos, cv.red_zone_bytes)
+                        false -> |codec_bytes|::write_u16(output_bytes, group.next_pos, cv.red_zone_bytes)
                     }
                 }
             }
@@ -1217,29 +1217,29 @@ machine rm_encode_one_convention_tail(
 }
 
 machine rm_encode_one_convention(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
     cv: PreservationConvention,
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16]
-) -> |cb|::WriteResult {
-    let left: |cb|::WriteResult = |id|::encode_string_range(out, current.next_pos, cv.name, name_pool);
-    let outcome: |cb|::WriteResult = match !left.ok {
+) -> |codec_bytes|::WriteResult {
+    let left: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, current.next_pos, cv.name, name_pool);
+    let outcome: |codec_bytes|::WriteResult = match !left.ok {
         true -> left,
         false -> {
-            let right: |cb|::WriteResult = |id|::encode_u16_range(out, left.next_pos, cv.argument_views, view_pool);
+            let right: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, left.next_pos, cv.argument_views, view_pool);
             match !right.ok {
                 true -> right,
                 false -> {
-                    let count: |cb|::WriteResult = |id|::encode_u16_range(out, right.next_pos, cv.result_views, view_pool);
+                    let count: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, right.next_pos, cv.result_views, view_pool);
                     match !count.ok {
                         true -> count,
                         false -> {
-                            let depth: |cb|::WriteResult = |id|::encode_u16_range(out, count.next_pos, cv.caller_saved, unit_pool);
+                            let depth: |codec_bytes|::WriteResult = |identities|::encode_u16_range(output_bytes, count.next_pos, cv.caller_saved, unit_pool);
                             match !depth.ok {
                                 true -> depth,
-                                false -> rm_encode_one_convention_tail(out, depth, cv, unit_pool)
+                                false -> rm_encode_one_convention_tail(output_bytes, depth, cv, unit_pool)
                             }
                         }
                     }
@@ -1251,73 +1251,78 @@ machine rm_encode_one_convention(
 }
 
 machine rm_encode_conventions_loop(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
     convs: @[PreservationConvention],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16],
     convention_index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires convention_index <= convs.length
     terminates by convs.length - convention_index
 {
-    let outcome: |cb|::WriteResult = match !current.ok || convention_index >= convs.length {
+    let outcome: |codec_bytes|::WriteResult = match !current.ok || convention_index >= convs.length {
         true -> current,
         false -> {
-            let next: |cb|::WriteResult = rm_encode_one_convention(out, current, convs[convention_index], name_pool, unit_pool, view_pool);
-            rm_encode_conventions_loop(out, next, convs, name_pool, unit_pool, view_pool, convention_index + 1u64)
+            let next: |codec_bytes|::WriteResult = rm_encode_one_convention(output_bytes, current, convs[convention_index], name_pool, unit_pool, view_pool);
+            rm_encode_conventions_loop(output_bytes, next, convs, name_pool, unit_pool, view_pool, convention_index + 1u64)
         }
     };
     outcome
 }
 
 machine rm_encode_conventions(
-    out: @mutable [u8],
-    prev: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    previous: |codec_bytes|::WriteResult,
     convs: @[PreservationConvention],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match !prev.ok {
-        true -> prev,
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match !previous.ok {
+        true -> previous,
         false -> {
-            let writer: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, convs.length);
-            rm_encode_conventions_loop(out, writer, convs, name_pool, unit_pool, view_pool, 0u64)
+            let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, previous.next_pos, convs.length);
+            rm_encode_conventions_loop(output_bytes, writer, convs, name_pool, unit_pool, view_pool, 0u64)
         }
     };
     outcome
 }
 
 machine rm_encode_reservations_loop(
-    out: @mutable [u8],
-    current: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    current: |codec_bytes|::WriteResult,
     outcome: @[RegisterReservationOverlay],
     name_pool: @[u8],
     unit_pool: @[u16],
     reservation_index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires reservation_index <= outcome.length
     terminates by outcome.length - reservation_index
 {
-    let selected_outcome: |cb|::WriteResult = match !current.ok || reservation_index >= outcome.length {
+    let selected_outcome: |codec_bytes|::WriteResult = match !current.ok || reservation_index >= outcome.length {
         true -> current,
         false -> {
             let register: RegisterReservationOverlay = outcome[reservation_index];
             match register.reason > 8u8 {
-                true -> |cb|::WriteResult { ok: false, next_pos: current.next_pos },
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: current.next_pos },
                 false -> {
-                    let left: |cb|::WriteResult = |id|::encode_string_range(out, current.next_pos, register.name, name_pool);
+                    let left: |codec_bytes|::WriteResult = |identities|::encode_string_range(output_bytes, current.next_pos, register.name, name_pool);
                     match !left.ok {
                         true -> left,
                         false -> {
-                            let right: |cb|::WriteResult = |cb|::write_byte(out, left.next_pos, register.reason);
+                            let right: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, left.next_pos, register.reason);
                             match !right.ok {
                                 true -> right,
                                 false -> {
-                                    let count: |cb|::WriteResult = |id|::encode_u16_range(out, right.next_pos, register.units, unit_pool);
-                                    rm_encode_reservations_loop(out, count, outcome, name_pool, unit_pool, reservation_index + 1u64)
+                                    let count: |codec_bytes|::WriteResult = |identities|::encode_u16_range(
+                                        output_bytes,
+                                        right.next_pos,
+                                        register.units,
+                                        unit_pool
+                                    );
+                                    rm_encode_reservations_loop(output_bytes, count, outcome, name_pool, unit_pool, reservation_index + 1u64)
                                 }
                             }
                         }
@@ -1330,17 +1335,17 @@ machine rm_encode_reservations_loop(
 }
 
 machine rm_encode_reservations(
-    out: @mutable [u8],
-    prev: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    previous: |codec_bytes|::WriteResult,
     outcome: @[RegisterReservationOverlay],
     name_pool: @[u8],
     unit_pool: @[u16]
-) -> |cb|::WriteResult {
-    let selected_outcome: |cb|::WriteResult = match !prev.ok {
-        true -> prev,
+) -> |codec_bytes|::WriteResult {
+    let selected_outcome: |codec_bytes|::WriteResult = match !previous.ok {
+        true -> previous,
         false -> {
-            let writer: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, outcome.length);
-            rm_encode_reservations_loop(out, writer, outcome, name_pool, unit_pool, 0u64)
+            let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, previous.next_pos, outcome.length);
+            rm_encode_reservations_loop(output_bytes, writer, outcome, name_pool, unit_pool, 0u64)
         }
     };
     selected_outcome
@@ -1349,32 +1354,32 @@ machine rm_encode_reservations(
 // Encodes canonical bytes of `PhysicalRegisterModel` into `scratch` and computes
 // `PhysicalRegisterModelIdentity` (`"omega.physical-register-model-identity.v1\0"`).
 public machine compute_physical_register_model_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     architecture: u8,
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     conventions: @[PreservationConvention],
     reservations: @[RegisterReservationOverlay],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16]
 ) -> PhysicalModelValidationResult {
-    let outcome: PhysicalModelValidationResult = match architecture > |tp|::ARCH_RISCV64 {
+    let outcome: PhysicalModelValidationResult = match architecture > |target_profile|::ARCH_RISCV64 {
         true -> fail_model(REG_MODEL_ERR_INVALID_TAG, architecture as u16),
         false -> {
-            let w0: |cb|::WriteResult = |cb|::write_byte(scratch, 0u64, architecture);
-            let w1: |cb|::WriteResult = rm_encode_units(scratch, w0, units, name_pool);
-            let w2: |cb|::WriteResult = rm_encode_views(scratch, w1, views, name_pool, unit_pool);
-            let w3: |cb|::WriteResult = rm_encode_classes(scratch, w2, classes, name_pool, view_pool);
-            let w4: |cb|::WriteResult = rm_encode_conventions(scratch, w3, conventions, name_pool, unit_pool, view_pool);
-            let w5: |cb|::WriteResult = rm_encode_reservations(scratch, w4, reservations, name_pool, unit_pool);
-            match !w5.ok || w5.next_pos > scratch.length {
+            let after_writing_architecture: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(scratch, 0u64, architecture);
+            let field_write_1: |codec_bytes|::WriteResult = rm_encode_units(scratch, after_writing_architecture, units, name_pool);
+            let field_write_2: |codec_bytes|::WriteResult = rm_encode_views(scratch, field_write_1, views, name_pool, unit_pool);
+            let field_write_3: |codec_bytes|::WriteResult = rm_encode_classes(scratch, field_write_2, classes, name_pool, view_pool);
+            let field_write_4: |codec_bytes|::WriteResult = rm_encode_conventions(scratch, field_write_3, conventions, name_pool, unit_pool, view_pool);
+            let field_write_5: |codec_bytes|::WriteResult = rm_encode_reservations(scratch, field_write_4, reservations, name_pool, unit_pool);
+            match !field_write_5.ok || field_write_5.next_pos > scratch.length {
                 true -> fail_model(REG_MODEL_ERR_BUFFER_TOO_SMALL, 0u16),
                 false -> {
                     let domain: [u8; 42] = "omega.physical-register-model-identity.v1\0";
-                    let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+                    let dig: [u8; 32] = |identities|::domain_digest(enc, @domain[..], @scratch[0u64..field_write_5.next_pos]);
                     PhysicalModelValidationResult { error: REG_MODEL_OK, bad_id: 0u16, identity: dig }
                 }
             }
@@ -1384,7 +1389,7 @@ public machine compute_physical_register_model_identity(
 }
 
 machine rm_check_unit_kinds(
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     unit_index: u64
 ) -> PhysicalModelValidationResult
     requires unit_index <= units.length
@@ -1393,7 +1398,7 @@ machine rm_check_unit_kinds(
     let outcome: PhysicalModelValidationResult = match unit_index < units.length {
         false -> fail_model(REG_MODEL_OK, 0u16),
         true -> {
-            match units[unit_index].kind > |rv|::UNIT_KIND_FLOATING_CONTROL {
+            match units[unit_index].kind > |register_vocabulary|::UNIT_KIND_FLOATING_CONTROL {
                 true -> fail_model(REG_MODEL_ERR_INVALID_TAG, units[unit_index].id),
                 false -> rm_check_unit_kinds(units, unit_index + 1u64)
             }
@@ -1404,8 +1409,8 @@ machine rm_check_unit_kinds(
 
 machine rm_validate_one_view_footprint(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
-    value: |rv|::RegisterView,
+    units: @[|register_vocabulary|::RegisterUnit],
+    value: |register_vocabulary|::RegisterView,
     class_count: u64,
     vu: @[u16],
     vw: @[u16]
@@ -1420,9 +1425,9 @@ machine rm_validate_one_view_footprint(
                     match !all_units_in_sorted(vu, vw, 0u64) {
                         true -> fail_model(REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH, value.id),
                         false -> {
-                            let same: bool8 = |rv|::u16_slices_eq(vu, vw);
-                            let bad_sem: bool8 = (value.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW && !same) || (value.write_semantics == |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT
-                                && same) || (value.write_semantics == |rv|::WRITE_SEM_DISCARDS && any_non_zero_unit(vu, units, 0u64));
+                            let same: bool8 = |register_vocabulary|::u16_slices_eq(vu, vw);
+                            let bad_sem: bool8 = (value.write_semantics == |register_vocabulary|::WRITE_SEM_EXACT_VIEW && !same) || (value.write_semantics == |register_vocabulary|::WRITE_SEM_ZERO_EXTENDS_PARENT
+                                && same) || (value.write_semantics == |register_vocabulary|::WRITE_SEM_DISCARDS && any_non_zero_unit(vu, units, 0u64));
                             match bad_sem {
                                 true -> fail_model(REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH, value.id),
                                 false -> {
@@ -1442,15 +1447,15 @@ machine rm_validate_one_view_footprint(
 
 machine rm_validate_one_view(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
-    value: |rv|::RegisterView,
+    units: @[|register_vocabulary|::RegisterUnit],
+    value: |register_vocabulary|::RegisterView,
     class_count: u64,
     unit_pool: @[u16]
 ) -> PhysicalModelValidationResult {
     let outcome: PhysicalModelValidationResult = match value.bits == 0u16 {
         true -> fail_model(REG_MODEL_ERR_ZERO_WIDTH_VIEW, value.id),
         false -> {
-            match value.write_semantics > |rv|::WRITE_SEM_INSTRUCTION_DEFINED {
+            match value.write_semantics > |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED {
                 true -> fail_model(REG_MODEL_ERR_INVALID_TAG, value.id),
                 false -> {
                     match value.units.start < value.units.end && value.units.end <= unit_pool.length && value.write_units.start <= value.write_units.end
@@ -1481,8 +1486,8 @@ machine rm_validate_one_view(
 
 machine rm_check_views(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
     class_count: u64,
     unit_pool: @[u16],
     view_index: u64
@@ -1505,7 +1510,7 @@ machine rm_check_views(
 
 machine rm_all_views_in_class(
     cv: @[u16],
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     cid: u16,
     class_view_index: u64
 ) -> bool8
@@ -1526,8 +1531,8 @@ machine rm_all_views_in_class(
 }
 
 machine rm_check_classes(
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     view_pool: @[u16],
     class_index: u64
 ) -> PhysicalModelValidationResult
@@ -1537,7 +1542,7 @@ machine rm_check_classes(
     let outcome: PhysicalModelValidationResult = match class_index < classes.length {
         false -> fail_model(REG_MODEL_OK, 0u16),
         true -> {
-            let cl: |rv|::RegisterClass = classes[class_index];
+            let cl: |register_vocabulary|::RegisterClass = classes[class_index];
             match cl.views.start <= cl.views.end && cl.views.end <= view_pool.length {
                 false -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, cl.id),
                 true -> {
@@ -1560,8 +1565,8 @@ machine rm_check_classes(
 }
 
 machine rm_check_view_class_backrefs(
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     view_pool: @[u16],
     view_index: u64
 ) -> PhysicalModelValidationResult
@@ -1571,17 +1576,17 @@ machine rm_check_view_class_backrefs(
     let outcome: PhysicalModelValidationResult = match view_index < views.length {
         false -> fail_model(REG_MODEL_OK, 0u16),
         true -> {
-            let value: |rv|::RegisterView = views[view_index];
+            let value: |register_vocabulary|::RegisterView = views[view_index];
             let class_slot: u64 = value.class_id as u64;
             match class_slot < classes.length {
                 false -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, value.id),
                 true -> {
-                    let range_value: |rv|::SliceRange = classes[class_slot].views;
+                    let range_value: |register_vocabulary|::SliceRange = classes[class_slot].views;
                     match range_value.start <= range_value.end && range_value.end <= view_pool.length {
                         false -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, value.id),
                         true -> {
                             let cv: @[u16] = view_pool[range_value.start..range_value.end];
-                            match |rv|::u16_slice_contains_sorted(cv, value.id) {
+                            match |register_vocabulary|::u16_slice_contains_sorted(cv, value.id) {
                                 true -> rm_check_view_class_backrefs(views, classes, view_pool, view_index + 1u64),
                                 false -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, value.id)
                             }
@@ -1596,7 +1601,7 @@ machine rm_check_view_class_backrefs(
 
 machine rm_validate_convention_partition(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     caller: @[u16],
     callee: @[u16],
     fixed: @[u16]
@@ -1632,7 +1637,7 @@ machine rm_validate_convention_partition(
 
 machine rm_validate_convention_unit_sets(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     caller: @[u16],
     callee: @[u16],
     fixed: @[u16]
@@ -1661,7 +1666,7 @@ machine rm_validate_convention_unit_sets(
 
 machine rm_validate_one_convention(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     view_count: u64,
     cv: PreservationConvention,
     unit_pool: @[u16],
@@ -1714,7 +1719,7 @@ machine rm_validate_one_convention(
 
 machine rm_check_conventions(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
+    units: @[|register_vocabulary|::RegisterUnit],
     view_count: u64,
     conventions: @[PreservationConvention],
     unit_pool: @[u16],
@@ -1779,9 +1784,9 @@ machine rm_check_reservations(
 
 machine rm_validate_views_and_classes(
     flags: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     unit_pool: @[u16],
     view_pool: @[u16]
 ) -> PhysicalModelValidationResult
@@ -1815,13 +1820,13 @@ machine rm_validate_views_and_classes(
 }
 
 machine rm_validate_conventions_and_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     flags: @mutable [bool8],
     architecture: u8,
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     conventions: @[PreservationConvention],
     reservations: @[RegisterReservationOverlay],
     name_pool: @[u8],
@@ -1839,7 +1844,7 @@ machine rm_validate_conventions_and_identity(
                 true -> rr,
                 false ->
                     compute_physical_register_model_identity(
-                        enc,
+                        digest_encoder,
                         scratch,
                         architecture,
                         units,
@@ -1858,13 +1863,13 @@ machine rm_validate_conventions_and_identity(
 }
 
 machine rm_check_names_and_body(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     flags: @mutable [bool8],
     architecture: u8,
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     conventions: @[PreservationConvention],
     reservations: @[RegisterReservationOverlay],
     name_pool: @[u8],
@@ -1890,7 +1895,7 @@ machine rm_check_names_and_body(
                                 true -> vc,
                                 false ->
                                     rm_validate_conventions_and_identity(
-                                        enc,
+                                        digest_encoder,
                                         scratch,
                                         flags,
                                         architecture,
@@ -1914,20 +1919,20 @@ machine rm_check_names_and_body(
 }
 
 public machine validate_physical_register_model(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     flags_scratch: @mutable [bool8],
     architecture: u8,
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
     conventions: @[PreservationConvention],
     reservations: @[RegisterReservationOverlay],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16]
 ) -> PhysicalModelValidationResult {
-    let outcome: PhysicalModelValidationResult = match architecture > |tp|::ARCH_RISCV64 {
+    let outcome: PhysicalModelValidationResult = match architecture > |target_profile|::ARCH_RISCV64 {
         true -> fail_model(REG_MODEL_ERR_INVALID_TAG, architecture as u16),
         false -> {
             match units.length > flags_scratch.length {

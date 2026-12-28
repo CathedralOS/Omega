@@ -35,34 +35,34 @@ fn resolve_exact_gprs<const N: usize>(
     if operands.len() != N {
         return Err(Error::EncodedFormMismatch);
     }
-    let mut out = [0u8; N];
-    for (slot, &id) in out.iter_mut().zip(operands.iter()) {
+    let mut output_bytes = [0u8; N];
+    for (slot, &id) in output_bytes.iter_mut().zip(operands.iter()) {
         *slot = resolve_gpr64(physical, id)?;
     }
-    Ok(out)
+    Ok(output_bytes)
 }
 
 fn mem_footprint(
     operands: &[RegisterViewId],
-    read_idx: Vec<u16>,
-    write_idx: Vec<u16>,
+    read_index: Vec<u16>,
+    write_index: Vec<u16>,
     implicit_unit_uses: Vec<register_model::RegisterUnitId>,
     memory: MemEff,
     trap: Trap,
 ) -> Footprint {
     Footprint {
-        register_reads: read_idx
+        register_reads: read_index
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)])
             .collect(),
-        register_writes: write_idx
+        register_writes: write_index
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)])
             .collect(),
         writes_nzcv: false,
         encoded: MachineEncodedEffects {
-            external_operand_reads: read_idx,
-            external_operand_writes: write_idx,
+            external_operand_reads: read_index,
+            external_operand_writes: write_index,
             implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses,
             implicit_unit_defs: Vec::new(),
@@ -153,7 +153,7 @@ struct FrameSlotAddress {
 fn encode_frame_ldst_bytes(
     encoding: FrameLdStEncoding,
     rt: u8,
-    addr_reg: u8,
+    address_register: u8,
     address: FrameSlotAddress,
 ) -> Result<Vec<u8>, Error> {
     let FrameLdStEncoding {
@@ -167,10 +167,14 @@ fn encode_frame_ldst_bytes(
         byte_offset,
     } = address;
     if alignment_bytes != 1 {
-        let mut bytes =
-            aligned_frame_address_bytes(addr_reg, displacement, alignment_bytes, byte_offset)
-                .ok_or(Error::EncodedFormMismatch)?;
-        bytes.extend_from_slice(&enc::ldst_imm(scaled_op, rt, addr_reg, 0).to_le_bytes());
+        let mut bytes = aligned_frame_address_bytes(
+            address_register,
+            displacement,
+            alignment_bytes,
+            byte_offset,
+        )
+        .ok_or(Error::EncodedFormMismatch)?;
+        bytes.extend_from_slice(&enc::ldst_imm(scaled_op, rt, address_register, 0).to_le_bytes());
         Ok(bytes)
     } else if displacement.is_multiple_of(scale) && displacement / scale <= 4095 {
         Ok(enc::ldst_imm(scaled_op, rt, 31, displacement / scale)
@@ -184,18 +188,25 @@ fn encode_frame_ldst_bytes(
         )
     } else if displacement.is_multiple_of(scale) {
         let pages = u64::from(displacement >> 12);
-        let mut bytes =
-            Vec::with_capacity((page_step_word_count_for(addr_reg, 31, pages) as usize + 1) * 4);
-        append_page_step_bytes(&mut bytes, ADD_IMMEDIATE, addr_reg, 31, pages);
-        let ldst = enc::ldst_imm(scaled_op, rt, addr_reg, (displacement & 4095) / scale);
+        let mut bytes = Vec::with_capacity(
+            (page_step_word_count_for(address_register, 31, pages) as usize + 1) * 4,
+        );
+        append_page_step_bytes(&mut bytes, ADD_IMMEDIATE, address_register, 31, pages);
+        let ldst = enc::ldst_imm(
+            scaled_op,
+            rt,
+            address_register,
+            (displacement & 4095) / scale,
+        );
         bytes.extend_from_slice(&ldst.to_le_bytes());
         Ok(bytes)
     } else {
         let mut bytes = Vec::with_capacity(
-            (address_word_count_for(addr_reg, 31, u64::from(displacement)) as usize + 1) * 4,
+            (address_word_count_for(address_register, 31, u64::from(displacement)) as usize + 1)
+                * 4,
         );
-        append_address_bytes(&mut bytes, addr_reg, 31, u64::from(displacement));
-        bytes.extend_from_slice(&enc::ldst_imm(scaled_op, rt, addr_reg, 0).to_le_bytes());
+        append_address_bytes(&mut bytes, address_register, 31, u64::from(displacement));
+        bytes.extend_from_slice(&enc::ldst_imm(scaled_op, rt, address_register, 0).to_le_bytes());
         Ok(bytes)
     }
 }
@@ -385,7 +396,7 @@ pub fn encode_aarch64_selected_frame_form(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let (reg, scratch) = if store {
+    let (register, scratch) = if store {
         let [value_register, scratch_register] = resolve_exact_gprs::<2>(physical, operands)?;
         if value_register == scratch_register {
             return Err(Error::EncodedFormMismatch);
@@ -403,18 +414,19 @@ pub fn encode_aarch64_selected_frame_form(
         if scratch.is_some() && !byte_offset.is_multiple_of(8) {
             return Err(Error::EncodedFormMismatch);
         }
-        let addr = scratch.unwrap_or(reg);
-        let mut out = aligned_frame_address_bytes(addr, displacement, alignment_bytes, byte_offset)
-            .ok_or(Error::EncodedFormMismatch)?;
+        let address = scratch.unwrap_or(register);
+        let mut out =
+            aligned_frame_address_bytes(address, displacement, alignment_bytes, byte_offset)
+                .ok_or(Error::EncodedFormMismatch)?;
         if scratch.is_some() {
-            out.extend_from_slice(&enc::ldst_imm(0xf900_0000, reg, addr, 0).to_le_bytes());
+            out.extend_from_slice(&enc::ldst_imm(0xf900_0000, register, address, 0).to_le_bytes());
         }
         out
     } else if let Some(scratch) = scratch {
         if displacement <= 4095 * 8 {
             // Unsigned scaled-offset `str xReg, [sp, #displacement]` covers
             // 0..=32,760 bytes directly without a scratch address add.
-            enc::ldst_imm(0xf900_0000, reg, 31, displacement / 8)
+            enc::ldst_imm(0xf900_0000, register, 31, displacement / 8)
                 .to_le_bytes()
                 .to_vec()
         } else {
@@ -423,15 +435,16 @@ pub fn encode_aarch64_selected_frame_form(
             let mut out = Vec::with_capacity((page_steps + 1) * 4);
             append_page_step_bytes(&mut out, ADD_IMMEDIATE, scratch, 31, pages);
             out.extend_from_slice(
-                &enc::ldst_imm(0xf900_0000, reg, scratch, (displacement & 4095) / 8).to_le_bytes(),
+                &enc::ldst_imm(0xf900_0000, register, scratch, (displacement & 4095) / 8)
+                    .to_le_bytes(),
             );
             out
         }
     } else {
         let mut out = Vec::with_capacity(
-            address_word_count_for(reg, 31, u64::from(displacement)) as usize * 4,
+            address_word_count_for(register, 31, u64::from(displacement)) as usize * 4,
         );
-        append_address_bytes(&mut out, reg, 31, u64::from(displacement));
+        append_address_bytes(&mut out, register, 31, u64::from(displacement));
         out
     };
     Ok(frame_ldst_encoded(

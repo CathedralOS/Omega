@@ -189,10 +189,10 @@ pub(super) fn collect_record_fields(
     record_type: StructuralTypeId,
     out: &mut Vec<(FieldKey, FieldLayout)>,
 ) -> Result<(), String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(record_type)
         .map_err(|error| format!("unknown Alpha local record type {record_type:?}: {error:?}"))?;
-    let StructuralTypeShape::Record { fields, storage } = &decl.shape else {
+    let StructuralTypeShape::Record { fields, storage } = &declaration.shape else {
         return Err(format!(
             "expected record shape for Alpha local {record_type:?}"
         ));
@@ -265,10 +265,10 @@ pub(super) fn collect_sum_fields(
     fields_out: &mut Vec<(FieldKey, FieldLayout)>,
     cases_out: &mut Vec<((PlaceId, StructuralCaseId), usize)>,
 ) -> Result<(), String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(sum_type)
         .map_err(|error| format!("unknown Alpha local sum type {sum_type:?}: {error:?}"))?;
-    let (common_decls, case_decls) = decl
+    let (common_decls, case_decls) = declaration
         .shape
         .sum_members()
         .ok_or_else(|| format!("expected sum shape for Alpha local {sum_type:?}"))?;
@@ -352,10 +352,10 @@ pub(super) fn resolve_record_field(
     record_type: StructuralTypeId,
     matcher: impl Fn(&StructuralFieldDeclaration) -> bool,
 ) -> Result<ResolvedField, String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(record_type)
         .map_err(|error| format!("unknown Alpha record type {record_type:?}: {error:?}"))?;
-    let StructuralTypeShape::Record { fields, storage } = &decl.shape else {
+    let StructuralTypeShape::Record { fields, storage } = &declaration.shape else {
         return Err(format!("expected record shape for Alpha {record_type:?}"));
     };
     if !matches!(
@@ -448,10 +448,10 @@ pub(super) fn resolve_sum_field(
     case: Option<StructuralCaseId>,
     matcher: impl Fn(&StructuralFieldDeclaration) -> bool,
 ) -> Result<ResolvedField, String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(sum_type)
         .map_err(|error| format!("unknown Alpha sum type {sum_type:?}: {error:?}"))?;
-    let (common_decls, case_decls) = decl
+    let (common_decls, case_decls) = declaration
         .shape
         .sum_members()
         .ok_or_else(|| format!("expected sum shape for Alpha {sum_type:?}"))?;
@@ -643,11 +643,11 @@ pub(super) fn resolve_local_element_view_with_access(
     view_type: StructuralTypeId,
     fallback_access: Option<StructuralAccess>,
 ) -> Result<LocalElementView, String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(view_type)
         .map_err(|error| format!("unknown Alpha element view type {view_type:?}: {error:?}"))?;
     if let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) =
-        decl.shape
+        declaration.shape
     {
         let u8_scalar = ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
@@ -660,23 +660,23 @@ pub(super) fn resolve_local_element_view_with_access(
             writable: access.or(fallback_access) == Some(StructuralAccess::MutableBorrow),
         });
     }
-    let StructuralTypeShape::ElementView { element, access } = decl.shape else {
+    let StructuralTypeShape::ElementView { element, access } = declaration.shape else {
         return Err(format!(
             "unsupported Alpha element view shape {view_type:?}: {:?}",
-            decl.shape
+            declaration.shape
         ));
     };
     let access = access
         .or(fallback_access)
         .ok_or_else(|| format!("unsupported Alpha element view shape {view_type:?}"))?;
-    let elem_decl = resolver
+    let element_declaration = resolver
         .declaration(element)
         .map_err(|error| format!("unknown Alpha element view element {element:?}: {error:?}"))?;
     let elem_shape = resolver
         .shape(element)
         .map_err(|error| format!("invalid Alpha element view element shape: {error:?}"))?;
     let (element_width, element_scalar) =
-        if let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape {
+        if let StructuralTypeShape::PrimitiveScalar(scalar) = element_declaration.shape {
             let closed = ClosedScalarType::try_from(scalar)
                 .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
             let supported = match closed {
@@ -714,10 +714,10 @@ pub(super) fn resolve_structural_array_layout(
     resolver: &StructuralLayoutResolver<'_>,
     array_type: StructuralTypeId,
 ) -> Result<StructuralArrayLayout, String> {
-    let decl = resolver.declaration(array_type).map_err(|error| {
+    let declaration = resolver.declaration(array_type).map_err(|error| {
         format!("unknown Alpha structural array type {array_type:?}: {error:?}")
     })?;
-    let StructuralTypeShape::FixedArray { element, length } = decl.shape else {
+    let StructuralTypeShape::FixedArray { element, length } = declaration.shape else {
         return Err(format!(
             "unsupported Alpha non-fixed structural array {array_type:?}"
         ));

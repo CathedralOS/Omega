@@ -76,9 +76,9 @@ public machine cmp_structural_path_slice(
     left_path: @|scalar_terms|::StructuralPathSlice,
     right_path: @|scalar_terms|::StructuralPathSlice
 ) -> u8 {
-    let root_ord: u8 = |expression_ops|::cmp_u64(left_path.root_place, right_path.root_place);
-    let outcome: u8 = match root_ord != |expression_ops|::EXPR_CMP_EQ {
-        true -> root_ord,
+    let root_comparison: u8 = |expression_ops|::cmp_u64(left_path.root_place, right_path.root_place);
+    let outcome: u8 = match root_comparison != |expression_ops|::EXPR_CMP_EQ {
+        true -> root_comparison,
         false -> {
             let left_len: u64 = match left_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
                 true -> left_path.segment_count,
@@ -111,9 +111,9 @@ public machine cmp_structural_path_slice(
         let outcome: u8 = match index < shared {
             false -> |expression_ops|::cmp_u64(left_len, right_len),
             true -> {
-                let seg_ord: u8 = |expression_ops|::cmp_canonical_segment(left_path.segments[index], right_path.segments[index]);
-                match seg_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> seg_ord,
+                let segment_comparison: u8 = |expression_ops|::cmp_canonical_segment(left_path.segments[index], right_path.segments[index]);
+                match segment_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> segment_comparison,
                     false -> scan(left_path, right_path, index + 1u64, shared, left_len, right_len)
                 }
             }
@@ -169,15 +169,15 @@ machine clamp_u64(
 machine push_prop_step_slice(
     steps: @mutable [PropWorkStep],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     step: PropWorkStep
 ) -> u64
     ensures result <= steps.length
 {
-    let outcome: u64 = match stack_len < steps.length {
+    let outcome: u64 = match stack_length < steps.length {
         true -> {
-            steps[stack_len] = step;
-            stack_len + 1u64
+            steps[stack_length] = step;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;
@@ -401,13 +401,13 @@ public machine full_prop_cmp_into(
     {
         let left_kind: u8 = left_prop_nodes[left_idx].kind;
         let right_kind: u8 = right_prop_nodes[right_idx].kind;
-        let rank_ord: u8 = |expression_ops|::cmp_u64(full_prop_rank(left_kind) as u64, full_prop_rank(right_kind) as u64);
-        let outcome: u8 = match rank_ord != |expression_ops|::EXPR_CMP_EQ {
-            true -> rank_ord,
+        let rank_comparison: u8 = |expression_ops|::cmp_u64(full_prop_rank(left_kind) as u64, full_prop_rank(right_kind) as u64);
+        let outcome: u8 = match rank_comparison != |expression_ops|::EXPR_CMP_EQ {
+            true -> rank_comparison,
             false ->
                 match full_prop_is_atomic(left_kind) {
                     true -> {
-                        let atomic_ord: u8 = cmp_atomic(
+                        let atomic_comparison: u8 = cmp_atomic(
                             left_prop_nodes,
                             left_math_nodes,
                             left_scalar_nodes,
@@ -430,8 +430,8 @@ public machine full_prop_cmp_into(
                             scalar_steps,
                             overflowed
                         );
-                        match atomic_ord != |expression_ops|::EXPR_CMP_EQ {
-                            true -> atomic_ord,
+                        match atomic_comparison != |expression_ops|::EXPR_CMP_EQ {
+                            true -> atomic_comparison,
                             false ->
                                 loop_cmp(
                                     left_prop_nodes,
@@ -527,25 +527,25 @@ public machine full_prop_cmp_into(
         let outcome: u8 = match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
             true -> {
                 let left_start: u64 = left_prop_nodes[left_idx].child_start as u64;
-                let left_len: u64 = left_prop_nodes[left_idx].child_len as u64;
+                let left_length: u64 = left_prop_nodes[left_idx].child_len as u64;
                 let right_start: u64 = right_prop_nodes[right_idx].child_start as u64;
-                let right_len: u64 = right_prop_nodes[right_idx].child_len as u64;
-                let after_len: u64 = push_prop_step_slice(
+                let right_length: u64 = right_prop_nodes[right_idx].child_len as u64;
+                let after_length: u64 = push_prop_step_slice(
                     steps,
                     overflowed,
                     stack_len,
                     PropWorkStep {
                         kind: PROP_CMP_STEP_ORDER,
-                        order: |expression_ops|::cmp_u64(left_len, right_len),
+                        order: |expression_ops|::cmp_u64(left_length, right_length),
                         left_index: 0u16,
                         right_index: 0u16
                     }
                 );
-                let shared: u64 = match left_len <= right_len {
-                    true -> left_len,
-                    false -> right_len
+                let shared: u64 = match left_length <= right_length {
+                    true -> left_length,
+                    false -> right_length
                 };
-                let next_len: u64 = push_children_rev(left_prop_children, left_start, right_prop_children, right_start, shared, steps, overflowed, after_len);
+                let next_len: u64 = push_children_rev(left_prop_children, left_start, right_prop_children, right_start, shared, steps, overflowed, after_length);
                 loop_cmp(
                     left_prop_nodes,
                     left_prop_children,
@@ -624,7 +624,7 @@ public machine full_prop_cmp_into(
                         )
                     },
                     false -> {
-                        let head_ord: u8 = match kind == |value_ids|::FULL_PROP_UNIVERSAL {
+                        let head_comparison: u8 = match kind == |value_ids|::FULL_PROP_UNIVERSAL {
                             false -> |expression_ops|::EXPR_CMP_EQ,
                             true -> {
                                 let carrier_ord: u8 = |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier);
@@ -638,8 +638,8 @@ public machine full_prop_cmp_into(
                                 }
                             }
                         };
-                        match head_ord != |expression_ops|::EXPR_CMP_EQ {
-                            true -> head_ord,
+                        match head_comparison != |expression_ops|::EXPR_CMP_EQ {
+                            true -> head_comparison,
                             false -> {
                                 let next_len: u64 = push_prop_step_slice(
                                     steps,
@@ -703,9 +703,9 @@ public machine full_prop_cmp_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let left_pos: u64 = left_start + offset;
-                let right_pos: u64 = right_start + offset;
-                match left_pos < left_prop_children.length && right_pos < right_prop_children.length {
+                let left_position: u64 = left_start + offset;
+                let right_position: u64 = right_start + offset;
+                match left_position < left_prop_children.length && right_position < right_prop_children.length {
                     false -> stack_len,
                     true -> {
                         let next_len: u64 = push_prop_step_slice(
@@ -715,8 +715,8 @@ public machine full_prop_cmp_into(
                             PropWorkStep {
                                 kind: PROP_CMP_STEP_NODE,
                                 order: |expression_ops|::EXPR_CMP_EQ,
-                                left_index: left_prop_children[left_pos],
-                                right_index: right_prop_children[right_pos]
+                                left_index: left_prop_children[left_position],
+                                right_index: right_prop_children[right_position]
                             }
                         );
                         push_children_rev(left_prop_children, left_start, right_prop_children, right_start, offset, steps, overflowed, next_len)
@@ -957,7 +957,7 @@ public machine full_prop_cmp_into(
                 match first_ord != |expression_ops|::EXPR_CMP_EQ {
                     true -> first_ord,
                     false -> {
-                        let second_ord: u8 = |expr_int_math|::integer_math_cmp_into(
+                        let second_comparison: u8 = |expr_int_math|::integer_math_cmp_into(
                             left_math_nodes,
                             left_scalar_nodes,
                             left_scalar_projections,
@@ -982,7 +982,7 @@ public machine full_prop_cmp_into(
                                 $overflowed = true;
                                 |expression_ops|::EXPR_CMP_ERROR
                             },
-                            false -> second_ord
+                            false -> second_comparison
                         }
                     }
                 }
@@ -1160,12 +1160,12 @@ public machine full_prop_cmp_into(
                         match fmt_ord != |expression_ops|::EXPR_CMP_EQ {
                             true -> fmt_ord,
                             false -> {
-                                let left_ord: u8 = cmp_structural_path_slice(
+                                let left_comparison: u8 = cmp_structural_path_slice(
                                     @left_prop_nodes[left_idx].left_field_path,
                                     @right_prop_nodes[right_idx].left_field_path
                                 );
-                                match left_ord != |expression_ops|::EXPR_CMP_EQ {
-                                    true -> left_ord,
+                                match left_comparison != |expression_ops|::EXPR_CMP_EQ {
+                                    true -> left_comparison,
                                     false ->
                                         cmp_structural_path_slice(@left_prop_nodes[left_idx].right_field_path, @right_prop_nodes[right_idx].right_field_path)
                                 }
@@ -1210,9 +1210,9 @@ public machine full_prop_cmp_into(
                 }
             },
             _ -> {
-                let subj_ord: u8 = cmp_structural_path_slice(@left_prop_nodes[left_idx].left_field_path, @right_prop_nodes[right_idx].left_field_path);
-                match subj_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> subj_ord,
+                let subject_comparison: u8 = cmp_structural_path_slice(@left_prop_nodes[left_idx].left_field_path, @right_prop_nodes[right_idx].left_field_path);
+                match subject_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> subject_comparison,
                     false -> |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier)
                 }
             }
@@ -1245,9 +1245,9 @@ public machine full_prop_cmp_into(
         let outcome: u8 = match kind {
             15u8 -> |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier),
             16u8 -> {
-                let tag_ord: u8 = |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier);
-                match tag_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> tag_ord,
+                let tag_comparison: u8 = |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier);
+                match tag_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> tag_comparison,
                     false ->
                         cmp_scalar_pair(
                             left_scalar_nodes,
@@ -1422,15 +1422,15 @@ public machine full_prop_eq_into(
 machine push_prop_hash_slice(
     hash_stack: @mutable [u16],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     prop_node: u16
 ) -> u64
     ensures result <= hash_stack.length
 {
-    let outcome: u64 = match stack_len < hash_stack.length {
+    let outcome: u64 = match stack_length < hash_stack.length {
         true -> {
-            hash_stack[stack_len] = prop_node;
-            stack_len + 1u64
+            hash_stack[stack_length] = prop_node;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;
@@ -1791,7 +1791,7 @@ public machine full_prop_hash_into_slice(
         overflowed: @mutable bool8
     ) -> u64 {
         mutable sub_ovf: bool8 = false;
-        let out: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
+        let output: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
             state,
             scalar_nodes,
             scalar_projections,
@@ -1809,7 +1809,7 @@ public machine full_prop_hash_into_slice(
             },
             false -> {}
         };
-        out
+        output
     }
 
     machine hash_scalar_pair(
@@ -2171,25 +2171,25 @@ public machine full_prop_hash_slice(
 // ---------------------------------------------------------------------------
 
 public machine full_prop_clone_into(
-    src_nodes: @[|value_ids|::FullPropNode],
-    src_children: @[u16],
-    src_scalar_refs: @[u16],
-    dst_nodes: @mutable [|value_ids|::FullPropNode],
-    dst_node_len: @mutable u64,
-    dst_children: @mutable [u16],
-    dst_child_len: @mutable u64,
-    dst_scalar_refs: @mutable [u16],
-    dst_scalar_ref_len: @mutable u64
+    source_nodes: @[|value_ids|::FullPropNode],
+    source_children: @[u16],
+    source_scalar_refs: @[u16],
+    destination_nodes: @mutable [|value_ids|::FullPropNode],
+    destination_node_length: @mutable u64,
+    destination_children: @mutable [u16],
+    destination_child_length: @mutable u64,
+    destination_scalar_refs: @mutable [u16],
+    destination_scalar_ref_length: @mutable u64
 ) -> u8 {
-    let outcome: u8 = match src_nodes.length > dst_nodes.length || src_children.length > dst_children.length || src_scalar_refs.length > dst_scalar_refs.length {
+    let outcome: u8 = match source_nodes.length > destination_nodes.length || source_children.length > destination_children.length || source_scalar_refs.length > destination_scalar_refs.length {
         true -> FULL_PROP_ERR_CAPACITY,
         false -> {
-            copy_nodes(src_nodes, dst_nodes, 0u64, src_nodes.length);
-            copy_children(src_children, dst_children, 0u64, src_children.length);
-            copy_refs(src_scalar_refs, dst_scalar_refs, 0u64, src_scalar_refs.length);
-            $dst_node_len = src_nodes.length;
-            $dst_child_len = src_children.length;
-            $dst_scalar_ref_len = src_scalar_refs.length;
+            copy_nodes(source_nodes, destination_nodes, 0u64, source_nodes.length);
+            copy_children(source_children, destination_children, 0u64, source_children.length);
+            copy_refs(source_scalar_refs, destination_scalar_refs, 0u64, source_scalar_refs.length);
+            $destination_node_length = source_nodes.length;
+            $destination_child_length = source_children.length;
+            $destination_scalar_ref_length = source_scalar_refs.length;
             FULL_PROP_OK
         }
     };
@@ -2602,9 +2602,9 @@ public machine full_prop_validate_node_slice(
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[source_node]);
-                let target_ty: |integer_types|::IntegerType = prop_nodes[prop_index].target_int_type;
-                let target_fixed: bool8 = target_ty.carrier == |scalars|::INT_CARRIER_FIXED && !target_ty.width.is_param && target_ty.width.bits >= 1u16
-                    && target_ty.width.bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
+                let target_type: |integer_types|::IntegerType = prop_nodes[prop_index].target_int_type;
+                let target_fixed: bool8 = target_type.carrier == |scalars|::INT_CARRIER_FIXED && !target_type.width.is_param && target_type.width.bits >= 1u16
+                    && target_type.width.bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
                 match source_ty.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && target_fixed {
                     true -> FULL_PROP_OK,
                     false -> FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT
@@ -2686,12 +2686,12 @@ public machine full_prop_validate_node_slice(
         let outcome: u8 = match first_node < scalar_nodes.length && second_node < scalar_nodes.length {
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let first_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[first_node]);
-                let second_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[second_node]);
-                let first_ok: bool8 = first_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && first_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
-                    && first_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && first_ty.int_bits == first_bits;
-                let second_ok: bool8 = second_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && second_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
-                    && second_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && second_ty.int_bits == second_bits;
+                let first_type: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[first_node]);
+                let second_type: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[second_node]);
+                let first_ok: bool8 = first_type.kind == |scalars|::SCALAR_TYPE_INTEGER && first_type.int_carrier == |scalars|::INT_CARRIER_FIXED
+                    && first_type.int_sign == |integer_carrier|::SIGN_UNSIGNED && first_type.int_bits == first_bits;
+                let second_ok: bool8 = second_type.kind == |scalars|::SCALAR_TYPE_INTEGER && second_type.int_carrier == |scalars|::INT_CARRIER_FIXED
+                    && second_type.int_sign == |integer_carrier|::SIGN_UNSIGNED && second_type.int_bits == second_bits;
                 match first_ok && second_ok {
                     true -> FULL_PROP_OK,
                     false -> FULL_PROP_ERR_TYPE_MISMATCH

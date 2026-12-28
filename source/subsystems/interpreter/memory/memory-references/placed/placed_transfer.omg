@@ -2,7 +2,7 @@
 // Claims and completions share typed paths from the operation's step pool.
 use views/origin_backings.omg;
 use placed/placed.omg;
-use {psi_semantics_structural_projections}/static_path.omg as sp;
+use {psi_semantics_structural_projections}/static_path.omg;
 
 public const OP_RESULT_UNIT: u8 = 0;
 public const OP_RESULT_STRUCTURAL: u8 = 1;
@@ -10,14 +10,14 @@ public const OP_RESULT_OTHER: u8 = 2;
 
 public data LoanCompletionRecord [copy] {
     place_id: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 public data TransferClaimRecord [copy] {
     claim_id: u64;
     place_id: u64;
     has_place: bool8;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     multiplicity: u8;
 }
 
@@ -155,13 +155,13 @@ public machine validate_placed_transfer_incoming_operand(
     child_is_access_value: bool8,
     child_opaque_identity: u64,
     selected_opaque_identity: u64,
-    steps: @[|sp|::PathSegment],
-    child_path: |sp|::PathSpan,
-    selected_path: |sp|::PathSpan
+    steps: @[|static_path|::PathSegment],
+    child_path: |static_path|::PathSpan,
+    selected_path: |static_path|::PathSpan
 ) -> u8 {
     let qualified: bool8 = child_structural_type == value_type && restorable_qualifications_satisfied && restorable_projected_satisfied;
-    let valid_paths: bool8 = |sp|::valid_runtime_path(steps, child_path, false) && |sp|::valid_runtime_path(steps, selected_path, false);
-    let overlaps: bool8 = child_is_access_value && child_opaque_identity == selected_opaque_identity && |sp|::structural_paths_may_overlap(
+    let valid_paths: bool8 = |static_path|::valid_runtime_path(steps, child_path, false) && |static_path|::valid_runtime_path(steps, selected_path, false);
+    let overlaps: bool8 = child_is_access_value && child_opaque_identity == selected_opaque_identity && |static_path|::structural_paths_may_overlap(
         steps,
         child_path,
         selected_path
@@ -173,7 +173,7 @@ public machine validate_placed_transfer_incoming_operand(
 }
 
 machine valid_completions(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     completions: @[LoanCompletionRecord],
     index: u64
 ) -> bool8
@@ -182,14 +182,14 @@ machine valid_completions(
 {
     let outcome: bool8 = match {
         index == completions.length -> true,
-        !|sp|::valid_runtime_path(steps, completions[index].path, false) -> false,
+        !|static_path|::valid_runtime_path(steps, completions[index].path, false) -> false,
         _ -> valid_completions(steps, completions, index + 1)
     };
     outcome
 }
 
 machine valid_claims(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     claims: @[TransferClaimRecord],
     index: u64
 ) -> bool8
@@ -198,17 +198,17 @@ machine valid_claims(
 {
     let outcome: bool8 = match {
         index == claims.length -> true,
-        !|sp|::valid_runtime_path(steps, claims[index].path, false) -> false,
+        !|static_path|::valid_runtime_path(steps, claims[index].path, false) -> false,
         _ -> valid_claims(steps, claims, index + 1)
     };
     outcome
 }
 
 machine completed(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     completions: @[LoanCompletionRecord],
     place: u64,
-    path: |sp|::PathSpan,
+    path: |static_path|::PathSpan,
     index: u64
 ) -> bool8
     requires index <= completions.length
@@ -216,7 +216,7 @@ machine completed(
 {
     let outcome: bool8 = match {
         index == completions.length -> false,
-        completions[index].place_id == place && |sp|::structural_path_starts_with(steps, path, completions[index].path) -> true,
+        completions[index].place_id == place && |static_path|::structural_path_starts_with(steps, path, completions[index].path) -> true,
         _ -> completed(steps, completions, place, path, index + 1)
     };
     outcome
@@ -225,7 +225,7 @@ machine completed(
 // Compact the staged claims in encounter order. Retain claims without a
 // place and every claim outside the completed subtrees.
 machine retain_claims(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     completions: @[LoanCompletionRecord],
     claims: @mutable [TransferClaimRecord],
     read: u64,
@@ -259,8 +259,8 @@ public machine plan_placed_transfer_custody(
     frame_depth: u64,
     current_call_depth: u64,
     frame_place_id: u64,
-    local_path: |sp|::PathSpan,
-    steps: @[|sp|::PathSegment],
+    local_path: |static_path|::PathSpan,
+    steps: @[|static_path|::PathSegment],
     completions: @[LoanCompletionRecord],
     staged_claims: @mutable [TransferClaimRecord]
 ) -> PlacedTransferCustodyPlan {
@@ -268,7 +268,7 @@ public machine plan_placed_transfer_custody(
     let reading: bool8 = signature.accessor_kind == |placed|::ACCESSOR_READ;
     let outcome: PlacedTransferCustodyPlan = match {
         status != |placed|::PLACED_ERR_OK -> PlacedTransferCustodyPlan { error_code: status, .. },
-        !|sp|::valid_runtime_path(steps, local_path, true) || !valid_completions(steps, completions, 0) || !valid_claims(steps, @staged_claims[..], 0) ->
+        !|static_path|::valid_runtime_path(steps, local_path, true) || !valid_completions(steps, completions, 0) || !valid_claims(steps, @staged_claims[..], 0) ->
             PlacedTransferCustodyPlan { error_code: |placed|::PLACED_ERR_MALFORMED, .. },
         _ -> {
             let local: bool8 = frame_depth == current_call_depth;

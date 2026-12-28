@@ -1,7 +1,7 @@
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {compiler_build_inputs_build_value}/optimization.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use host/queries/query_product.omg as named;
 use host/bindings/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -17,7 +17,7 @@ use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs.omg as receiver;
 use {omega_interpreter}/memory/storage.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
@@ -34,7 +34,7 @@ public trait ReturnedProductTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -43,7 +43,7 @@ machine check(
     condition: bool8
 )
     ensures condition
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition condition {
@@ -59,7 +59,7 @@ machine check(
 machine publish_plan(
     buffer: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |publish|::reset_publish_input(@mutable buffer.input);
@@ -229,7 +229,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
     b: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedProductTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -283,7 +283,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             };
             let semantic: @[u8] = |tables|::semantic(@b.tables);
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
-            mutable out: [u8; 32];
+            mutable output: [u8; 32];
             check(|product|::complete_closed(
                 semantic,
                 names,
@@ -291,7 +291,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @b.vm,
                 3,
                 root,
-                @mutable out[..]
+                @mutable output[..]
             ) in |product|::Destination::InvalidPackageRoot);
             check(|product|::complete_closed(
                 semantic,
@@ -300,7 +300,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @b.vm,
                 3,
                 root,
-                @mutable out[..]
+                @mutable output[..]
             ) in |product|::Destination::InvalidDirectories);
             // A closed invocation never suspended. Supply its admitted module
             // summary just as the interpreter does when it emits a request.
@@ -316,39 +316,44 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
 machine exercise(
     artifact: @[u8],
     semantic: @[u8],
-    ids: @[|prefix|::IdentitySlot],
+    identity_slots: @[|prefix|::IdentitySlot],
     tables: @|tables|::ModuleCatalogTables,
     publication: @|companion|::Companions,
     session: @mutable |installed|::Session,
     session_buffers: @mutable |installed|::SessionBuffers,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     root: u64
 )
     terminates?
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let types: @[|catalog|::StructuralRow] = |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6);
-    mutable out: [u8; 32];
-    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
-    check(|product|::read(semantic, ids, types, vm, 3, 0, @mutable out[..]) in |product|::Destination::InvalidPlan);
-    check(vm.field_map_count == 6 && |fixtures|::vm_field_case_id(vm, 0) == 4 && |fixtures|::vm_field_case_id(vm, 1) == 8 && |fixtures|::vm_field_id(vm, 2) == 7);
+    mutable output: [u8; 32];
+    check(|product|::read(semantic, identity_slots, types, interpreter, 3, root, @mutable output[..]) in |product|::Destination::Unselected);
+    check(|product|::read(semantic, identity_slots, types, interpreter, 3, 0, @mutable output[..]) in |product|::Destination::InvalidPlan);
+    check(interpreter.field_map_count == 6 && |fixtures|::vm_field_case_id(interpreter, 0) == 4 && |fixtures|::vm_field_case_id(interpreter, 1) == 8
+        && |fixtures|::vm_field_id(interpreter, 2) == 7);
     let package_root: |storage|::PathKey = |storage|::path_append(
         |storage|::empty_path(),
         |storage|::SEG_KIND_FIELD,
-        |fixtures|::vm_field_identity(vm, 3) as u64
+        |fixtures|::vm_field_identity(interpreter, 3) as u64
     );
-    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::MissingProjectRole);
-    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 2) as u64);
+    check(|product|::complete_closed(semantic, identity_slots, types, interpreter, 3, root, @mutable output[..]) in |product|::Destination::MissingProjectRole);
+    let path: |storage|::PathKey = |storage|::path_append(
+        |storage|::empty_path(),
+        |storage|::SEG_KIND_FIELD,
+        |fixtures|::vm_field_identity(interpreter, 2) as u64
+    );
     let package: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 4);
-    let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 0) as u64);
+    let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(interpreter, 0) as u64);
     let successor: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 8);
-    let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 1) as u64);
-    check(|storage|::case_set(vm, root, path, 4));
-    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
-    check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, 16u64));
-    check(|codec|::write_bytes(|dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena), 0, "xtinyproduct.omg").ok);
-    vm.byte_arena_used = 16;
+    let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(interpreter, 1) as u64);
+    check(|storage|::case_set(interpreter, root, path, 4));
+    check(|product|::read(semantic, identity_slots, types, interpreter, 3, root, @mutable output[..]) in |product|::Destination::InvalidPayload);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable interpreter.byte_arena, 16u64));
+    check(|codec|::write_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable interpreter.byte_arena), 0, "xtinyproduct.omg").ok);
+    interpreter.byte_arena_used = 16;
     mutable value: |storage|::PlaceBinding = |storage|::PlaceBinding {
         kind: |storage|::PLACE_BYTES_ARENA,
         access: |tags|::ACCESS_SHARED_BORROW,
@@ -359,14 +364,14 @@ machine exercise(
         cap: 4,
         ..
     };
-    check(|storage|::byte_field_set(vm, root, name, value));
-    match |product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) {
+    check(|storage|::byte_field_set(interpreter, root, name, value));
+    match |product|::read(semantic, identity_slots, types, interpreter, 3, root, @mutable output[..]) {
         |product|::Destination::Named { variant, length } -> check(variant == |project|::PRODUCT_VARIANT_PACKAGE && length == 4),
         _ -> {
             crash Trap;
         }
     };
-    check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
+    check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
     // A declaration answer is bound to the acquired graph and activation,
     // including when a resumed Build changes the same byte view in place.
     mutable source: |named|::NamedSource;
@@ -397,36 +402,36 @@ machine exercise(
     session.host.receiver_type = 3;
     session.host.registrations.owner.activation_id = 17;
     session.host.last_serial = 1;
-    vm.waiting.serial = 2;
-    vm.waiting.call.serial = 2;
-    vm.waiting.call.receiver_root = root;
-    vm.waiting.call.available = true;
+    interpreter.waiting.serial = 2;
+    interpreter.waiting.call.serial = 2;
+    interpreter.waiting.call.receiver_root = root;
+    interpreter.waiting.call.available = true;
     source.activation = 18;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     source.activation = 17;
     source.variant = |project|::PRODUCT_VARIANT_APPLICATION;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     source.variant = |project|::PRODUCT_VARIANT_PACKAGE;
     source.name[0] = 109;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     source.name[0] = 116;
     member.package_identity.digest[1] = 1;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     member.package_identity = source.owner;
     session.query_serial = 3;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     session.query_serial = 2;
     session.query_name[0] = 109;
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     session.query_name[0] = 116;
-    |fixtures|::set_byte(vm, 1, 109u8);
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
-    |fixtures|::set_byte(vm, 1, 116u8);
+    |fixtures|::set_byte(interpreter, 1, 109u8);
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
+    |fixtures|::set_byte(interpreter, 1, 116u8);
     check(session.host.last_serial == 1);
-    check(|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
+    check(|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
     check(session.host.last_serial == 2);
-    check(!|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
-    vm.waiting.call.available = false;
+    check(!|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
+    interpreter.waiting.call.available = false;
     let done: |engine|::RecordStart = |engine|::RecordStart::Finished {
         invocation: |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: root }
     };
@@ -438,22 +443,22 @@ machine exercise(
         17,
         2,
         done,
-        ids,
+        identity_slots,
         tables,
-        vm,
-        @mutable out[..]
+        interpreter,
+        @mutable output[..]
     );
     check(normal in |receiver|::Invocation::Completed && session.host.roots.returned);
     // A fresh pause with the same named source completes on the original
     // root but mutates the byte view before returning.
     |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
     session.query_serial = 3;
-    vm.waiting.serial = 3;
-    vm.waiting.call.serial = 3;
-    vm.waiting.call.available = true;
-    check(|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
-    vm.waiting.call.available = false;
-    |fixtures|::set_byte(vm, 1, 109u8);
+    interpreter.waiting.serial = 3;
+    interpreter.waiting.call.serial = 3;
+    interpreter.waiting.call.available = true;
+    check(|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
+    interpreter.waiting.call.available = false;
+    |fixtures|::set_byte(interpreter, 1, 109u8);
     let changed: |receiver|::Invocation = |receiver|::after_query(
         artifact,
         publication,
@@ -462,10 +467,10 @@ machine exercise(
         17,
         3,
         done,
-        ids,
+        identity_slots,
         tables,
-        vm,
-        @mutable out[..]
+        interpreter,
+        @mutable output[..]
     );
     match changed {
         |receiver|::Invocation::ChangedQueryProduct { returned } -> check(returned),
@@ -474,7 +479,7 @@ machine exercise(
         }
     };
     check(!session.host.roots.active && !session.host.roots.returned && session.query_length == 0);
-    |fixtures|::set_byte(vm, 1, 116u8);
+    |fixtures|::set_byte(interpreter, 1, 116u8);
     // The same named package accepts a dormant site above. Dispatch
     // both halves of that binding and return from a fresh pause.
     |tickets|::begin(@mutable session.host.roots, @mutable session_buffers.activation, owner, original);
@@ -489,76 +494,168 @@ machine exercise(
     session.query_variant = source.variant;
     session.host.receiver_type = 3;
     session.host.registrations.owner.activation_id = 17;
-    vm.waiting.serial = 4;
-    vm.waiting.call.serial = 4;
-    vm.waiting.call.available = true;
-    check(|named|::admit(@source, @member, artifact, ids, tables, @session_buffers.catalog_bufs, session, vm));
-    vm.waiting.call.available = false;
-    let bound: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, session_buffers, 17, 4, done, ids, tables, vm, @mutable out[..]);
+    interpreter.waiting.serial = 4;
+    interpreter.waiting.call.serial = 4;
+    interpreter.waiting.call.available = true;
+    check(|named|::admit(@source, @member, artifact, identity_slots, tables, @session_buffers.catalog_bufs, session, interpreter));
+    interpreter.waiting.call.available = false;
+    let bound: |receiver|::Invocation = |receiver|::after_query(
+        artifact,
+        publication,
+        session,
+        session_buffers,
+        17,
+        4,
+        done,
+        identity_slots,
+        tables,
+        interpreter,
+        @mutable output[..]
+    );
     check(bound in |receiver|::Invocation::PackageRoot);
     check(!session.host.roots.returned && session.host.roots.committed == 0 && session.query_length == 0);
     let returned_named: |product|::Destination = |product|::complete_closed(
         semantic,
-        ids,
+        identity_slots,
         |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
-        vm,
+        interpreter,
         3,
         root,
-        @mutable out[..]
+        @mutable output[..]
     );
     check(returned_named in |product|::Destination::Named);
     check(|plan|::product_kind(returned_named) == |planner|::PRODUCT_KIND_PACKAGE);
     check(|plan|::product_kind(|product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_APPLICATION, length: 4 }) == |planner|::PRODUCT_KIND_APPLICATION);
     check(|plan|::product_kind(|product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_SHARED_LIBRARY, length: 4 }) == |planner|::PRODUCT_KIND_SHARED_LIBRARY);
     check(|plan|::product_kind(|product|::Destination::Unselected) == |planner|::PRODUCT_KIND_NONE);
-    check_plan(returned_named, @out[..], root, false);
+    check_plan(returned_named, @output[..], root, false);
     check_named_variant(|project|::PRODUCT_VARIANT_APPLICATION, |planner|::PRODUCT_KIND_APPLICATION, "demo_app", root);
     check_named_variant(|project|::PRODUCT_VARIANT_SHARED_LIBRARY, |planner|::PRODUCT_KIND_SHARED_LIBRARY, "demo_lib", root);
-    check(|storage|::case_set(vm, root, package_root, 4));
-    check(|product|::complete_closed(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
-    check(|storage|::case_set(vm, root, package_root, 12));
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..3]) in |product|::Destination::Capacity);
-    |fixtures|::set_byte(vm, 1, 65u8);
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidProjectName);
-    |fixtures|::set_byte(vm, 1, 255u8);
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidText);
+    check(|storage|::case_set(interpreter, root, package_root, 4));
+    check(|product|::complete_closed(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidPackageRoot);
+    check(|storage|::case_set(interpreter, root, package_root, 12));
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..3]
+    ) in |product|::Destination::Capacity);
+    |fixtures|::set_byte(interpreter, 1, 65u8);
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidProjectName);
+    |fixtures|::set_byte(interpreter, 1, 255u8);
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidText);
 
     // The old field still exists under a different case. It cannot name
     // the new entry, even though both fields have the same local ID.
-    check(|storage|::case_set(vm, root, path, 8));
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
+    check(|storage|::case_set(interpreter, root, path, 8));
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidPayload);
     value.offset = 5;
     value.len = 11;
     value.cap = 11;
-    check(|storage|::byte_field_set(vm, root, entry, value));
-    match |product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) {
+    check(|storage|::byte_field_set(interpreter, root, entry, value));
+    match |product|::read(
+            semantic,
+            identity_slots,
+            |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+            interpreter,
+            3,
+            root,
+            @mutable output[..]
+        ) {
         |product|::Destination::Successor { length } -> check(length == 11),
         _ -> {
             crash Trap;
         }
     };
-    check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 11 }, "product.omg"));
+    check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 11 }, "product.omg"));
     let returned_successor: |product|::Destination = |product|::complete_closed(
         semantic,
-        ids,
+        identity_slots,
         |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
-        vm,
+        interpreter,
         3,
         root,
-        @mutable out[..]
+        @mutable output[..]
     );
     check(returned_successor in |product|::Destination::Successor);
-    check_plan(returned_successor, @out[..], root, true);
-    check(|storage|::case_set(vm, root, package_root, 14));
-    check(|product|::complete_closed(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::DirectoryNeedsHost);
-    check(|storage|::case_set(vm, root, package_root, 12));
-    vm.byte_arena_used = 15;
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
-    vm.byte_arena_used = 16;
-    |fixtures|::set_byte(vm, 5, 47u8);
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidEntryPath);
-    check(|storage|::case_set(vm, root, path, 7));
-    check(|product|::read(semantic, ids, |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6), vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidCase);
+    check_plan(returned_successor, @output[..], root, true);
+    check(|storage|::case_set(interpreter, root, package_root, 14));
+    check(|product|::complete_closed(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::DirectoryNeedsHost);
+    check(|storage|::case_set(interpreter, root, package_root, 12));
+    interpreter.byte_arena_used = 15;
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidPayload);
+    interpreter.byte_arena_used = 16;
+    |fixtures|::set_byte(interpreter, 5, 47u8);
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidEntryPath);
+    check(|storage|::case_set(interpreter, root, path, 7));
+    check(|product|::read(
+        semantic,
+        identity_slots,
+        |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6),
+        interpreter,
+        3,
+        root,
+        @mutable output[..]
+    ) in |product|::Destination::InvalidCase);
 }
 
 machine check_plan(
@@ -567,7 +664,7 @@ machine check_plan(
     root: u64,
     successor: bool8
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -592,9 +689,9 @@ machine check_plan(
                         true -> |receiver|::ProofLimit::Absent,
                         false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
                     };
-                    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
-                    slots.selected[(|rules|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |build_opt|::OPT_DISABLE;
-                    slots.selected[(|rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION as u64) - 1] = |build_opt|::OPT_ENABLE;
+                    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
+                    slots.selected[(|rules|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |optimization|::OPT_DISABLE;
+                    slots.selected[(|rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION as u64) - 1] = |optimization|::OPT_ENABLE;
                     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
                         receiver_type: 3,
                         root_id: root,
@@ -663,7 +760,7 @@ machine check_named_variant(
     name: @[u8],
     root: u64
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -689,7 +786,7 @@ machine check_named_variant(
                         root_id: root,
                         destination: destination,
                         proof: |receiver|::ProofLimit::Absent,
-                        optimization_slots: |build_opt|::initial_optimization_slots(),
+                        optimization_slots: |optimization|::initial_optimization_slots(),
                         tests_disabled: false,
                         settings: |returned_settings|::defaults()
                     };
@@ -724,7 +821,7 @@ public machine test_returned_settings_round_trip_and_completeness(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedProductTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(buffers.product_text.length > 0u64);
@@ -787,7 +884,7 @@ public machine test_returned_settings_round_trip_and_completeness(
         read_settings: |returned_settings|::Settings,
         expected_status: u8
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         mutable manifest: |planner|::ParsedBuildManifest;
@@ -815,7 +912,7 @@ public machine test_returned_settings_round_trip_and_completeness(
                                 length: 4u64
                             },
                             proof: |receiver|::ProofLimit::Absent,
-                            optimization_slots: |build_opt|::initial_optimization_slots(),
+                            optimization_slots: |optimization|::initial_optimization_slots(),
                             tests_disabled: false,
                             settings: read_settings
                         };

@@ -473,20 +473,22 @@ impl Denotation {
     pub(in crate::bounded_denotation) fn double_pow_mul_eq_applied(
         &mut self,
         k: u64,
-        y: TermHandle,
+        term_handle: TermHandle,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
         let (core, _, mul) = self.ensure_integer_mul_laws()?;
         let mut cur_a = self.constant(core.int_one);
-        let mut target = y;
+        let mut target = term_handle;
         let one_left = self.constant(mul.int_mul_one_left);
-        let mut eq = self.app(one_left, y);
+        let mut eq = self.app(one_left, term_handle);
         if k == 0 {
             return Ok((cur_a, target, eq));
         }
         let dbl_fn = self.constant(core.int_double);
         let step_fn = self.constant(mul.int_double_mul_step);
         for _ in 0..k {
-            eq = self.arena.apply_arguments(step_fn, &[cur_a, y, target, eq]);
+            eq = self
+                .arena
+                .apply_arguments(step_fn, &[cur_a, term_handle, target, eq]);
             cur_a = self.app(dbl_fn, cur_a);
             target = self.app(dbl_fn, target);
         }
@@ -1091,7 +1093,7 @@ impl Denotation {
 
     pub(super) fn numeral_binary_equation(
         &mut self,
-        op: BinaryOp,
+        operation: BinaryOp,
         l: IntegerValue,
         r: IntegerValue,
         res: IntegerValue,
@@ -1100,7 +1102,7 @@ impl Denotation {
         rest: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         self.numeral_binary_equation_big(
-            op,
+            operation,
             unbounded_integer(l),
             unbounded_integer(r),
             unbounded_integer(res),

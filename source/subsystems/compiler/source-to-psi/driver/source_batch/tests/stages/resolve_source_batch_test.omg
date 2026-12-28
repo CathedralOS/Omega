@@ -1,9 +1,9 @@
 use {omega}/language/core/collections/slice.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
@@ -345,7 +345,7 @@ public machine test_duplicate_roots_and_invalid_module_pages()
                         }
                     };
                     check(|resolve_batch|::resolve_module_pages(@bytes[0..27], |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-                    let _e_gen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pages.entries);
+                    let _e_gen: @mutable [|packed|::DirectoryEntry] = |dynamic_buffer|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pages.entries);
                     check(1 < _e_gen.length);
                     _e_gen[1].source.generation = 1u32;
                     check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
@@ -665,14 +665,14 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
                             check(|typed_side|::sym_types_get(@typed, (rank as u64) - 1) == |typed_side|::TYPE_U64);
                             check(|typed_side|::expr_types_get(@typed, 0) == |typed_side|::TYPE_U64);
                             check(|typed_side|::expr_types_get(@typed, 1) == |typed_side|::TYPE_U64);
-                            mutable h0: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
-                            h0.generation = 2u32;
-                            |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 0, h0);
+                            mutable page_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
+                            page_handle.generation = 2u32;
+                            |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 0, page_handle);
                             |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
                             check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_INVALID_HANDLE);
                             |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
                             check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
-                            mutable h0b: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
+                            mutable h0b: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0);
                             h0b.generation = 1u32;
                             |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 0, h0b);
                             file.roots.tables.expressions.handle_count = 0;
@@ -1095,9 +1095,9 @@ public machine test_ranking_inputs_use_entry_parameters()
                     check(|side|::expr_syms_get(@symbols, 3) == index);
                     check(|side|::expr_syms_get(@symbols, 4) == index);
                     check(|side|::expr_syms_get(@symbols, 5) == limit);
-                    mutable h2: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
-                    h2.generation = 2u32;
-                    |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, h2);
+                    mutable page_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
+                    page_handle.generation = 2u32;
+                    |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, page_handle);
                     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
                     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
                     |syntax|::parsed_text_release(move file);
@@ -1239,9 +1239,9 @@ machine resolve_views(
             check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
             |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, symbols);
             check(|side|::is_ok(symbols));
-            let sym_out: u32 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
+            let symbol_output: u32 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
             |syntax|::parsed_text_release(move parsed);
-            sym_out
+            symbol_output
         }
     };
 }
@@ -1576,9 +1576,9 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
                                 |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1)
                             );
                             check(ranking_of(@symbols, |resolve_batch|::symbol_at(@symbols, first.root_syms, 3)) in |side|::RankingViewSelection::Unresolved);
-                            mutable sf1_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_t);
+                            mutable source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            source_file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                            |packed|::set_source_file(@mutable pages, 1, source_file);
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 @bytes[..225],
                                 files[0],
@@ -1701,12 +1701,12 @@ public machine test_ordinary_machines_cannot_supply_natural_rankings()
     {
         _ = resolve_views(bytes, symbols);
         let name: u32 = |side|::lookup_name_id(@symbols.names, "Nat::Descending");
-        let sym: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
-        check(sym > 0);
-        check(sym <= symbols.natural_ranking_view.length);
-        check(|side|::natural_ranking_view_get(symbols, sym - 1) == |catalog|::RANKING_VIEW_NULL);
-        |side|::mark_cold(symbols, |side|::COLD_NATURAL_RANKING_VIEW, sym - 1);
-        |side|::natural_ranking_view_set(symbols, sym - 1, |catalog|::RANKING_VIEW_NAT_DESCENDING);
+        let symbol_id: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
+        check(symbol_id > 0);
+        check(symbol_id <= symbols.natural_ranking_view.length);
+        check(|side|::natural_ranking_view_get(symbols, symbol_id - 1) == |catalog|::RANKING_VIEW_NULL);
+        |side|::mark_cold(symbols, |side|::COLD_NATURAL_RANKING_VIEW, symbol_id - 1);
+        |side|::natural_ranking_view_set(symbols, symbol_id - 1, |catalog|::RANKING_VIEW_NAT_DESCENDING);
     }
 }
 
@@ -1714,24 +1714,24 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
 {
-    let entry_src: @[u8] = "use helper.omg as helper; machine main() -> u64 { let v: u64 = |helper|::read(); v }";
-    let helper_src: @[u8] = "public machine read() -> u64 { 7 } public trait Reader { machine read() -> u64; } public Actual satisfies Reader { machine read() -> u64 { 7 } }";
-    let missing_src: @[u8] = "use missing.omg as missing; machine main() -> u64 { 0 }";
+    let entry_source: @[u8] = "use helper.omg as helper; machine main() -> u64 { let v: u64 = |helper|::read(); v }";
+    let helper_source: @[u8] = "public machine read() -> u64 { 7 } public trait Reader { machine read() -> u64; } public Actual satisfies Reader { machine read() -> u64 { 7 } }";
+    let missing_source: @[u8] = "use missing.omg as missing; machine main() -> u64 { 0 }";
     let path_str: @[u8] = "helper.omg";
     let bytes: @[u8] = "helper.omguse helper.omg as helper; machine main() -> u64 { let v: u64 = |helper|::read(); v }public machine read() -> u64 { 7 } public trait Reader { machine read() -> u64; } public Actual satisfies Reader { machine read() -> u64 { 7 } }";
 
     let entry_start: u64 = path_str.length;
-    let helper_start: u64 = entry_start + entry_src.length;
+    let helper_start: u64 = entry_start + entry_source.length;
     let files: [|custody|::SourceFile; 2] = [
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(0),
-            source: |custody|::TextSpan { start: entry_start, len: entry_src.length },
+            source: |custody|::TextSpan { start: entry_start, len: entry_source.length },
             ..
         },
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(1),
             path: |custody|::TextSpan { start: 0, len: path_str.length },
-            source: |custody|::TextSpan { start: helper_start, len: helper_src.length },
+            source: |custody|::TextSpan { start: helper_start, len: helper_source.length },
             ..
         }
     ];
@@ -1755,7 +1755,7 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                     // Positive: `bind_parsed_imports` matches `use helper.omg as helper;` to `pages[1]` and resolves `|helper|::read()`.
                     mutable imports: [|sources|::SourceImportBinding; 2];
                     match |resolve_batch|::bind_parsed_imports(
-                            entry_src,
+                            entry_source,
                             0,
                             @pages_entry.roots,
                             bytes,
@@ -1781,7 +1781,7 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
                             check(|resolve_batch|::resolve_imported_with_entry(
-                                entry_src,
+                                entry_source,
                                 files[0],
                                 @pages_entry.roots,
                                 bytes,
@@ -1794,7 +1794,7 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                             ) in |resolve_batch|::ModuleResult::Complete);
 
                             // Negative twin: unmatched `use missing.omg as missing;` fails closed with `ImportBindResult::Unmatched`.
-                            let missing_files: [|custody|::SourceFile; 1] = [file(0, 0, missing_src.length)];
+                            let missing_files: [|custody|::SourceFile; 1] = [file(0, 0, missing_source.length)];
                             match |packed|::block_create() {
                                 |packed|::BlockCreateOutcome::Failed -> {
                                     crash Trap;
@@ -1808,10 +1808,10 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                                         },
                                         |syntax|::ParsedTextCreateOutcome::Ok { parsed as missing_pages_entry_init } -> {
                                             mutable missing_pages_entry: |syntax|::ParsedText = move missing_pages_entry_init;
-                                            check(|batch|::parse_selected(@missing_files[..], missing_src, @all, 9u32, @mutable missing_pages) in |batch|::BatchResult::Complete);
+                                            check(|batch|::parse_selected(@missing_files[..], missing_source, @all, 9u32, @mutable missing_pages) in |batch|::BatchResult::Complete);
                                             check(|packed|::read(|packed|::view(@missing_pages), 0, @mutable missing_pages_entry));
                                             match |resolve_batch|::bind_parsed_imports(
-                                                    missing_src,
+                                                    missing_source,
                                                     0,
                                                     @missing_pages_entry.roots,
                                                     bytes,
@@ -1862,11 +1862,11 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     let p_a_helper: @[u8] = "a/helper.omg";
     let p_b_helper: @[u8] = "b/helper.omg";
 
-    let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
-    let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
-    let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
-    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool8 { true }";
-    let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
+    let entry_source: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
+    let helper_source: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
+    let policy_source: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
+    let integer_source: @[u8] = "public machine is_fixed_width_integer<T>() -> bool8 { true }";
+    let console_source: @[u8] = "public machine tag() -> u64 { 2u64 }";
 
     let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/console/mod.omgother/console/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool8 { true }public machine tag() -> u64 { 2u64 }";
 
@@ -1877,42 +1877,42 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     let o_a_helper: u64 = o_other_console + p_other_console.length;
     let o_b_helper: u64 = o_a_helper + p_a_helper.length;
     let s_entry: u64 = o_b_helper + p_b_helper.length;
-    let s_helper: u64 = s_entry + entry_src.length;
-    let s_policy: u64 = s_helper + helper_src.length;
-    let s_integer: u64 = s_policy + policy_src.length;
-    let s_console: u64 = s_integer + integer_src.length;
+    let s_helper: u64 = s_entry + entry_source.length;
+    let s_policy: u64 = s_helper + helper_source.length;
+    let s_integer: u64 = s_policy + policy_source.length;
+    let s_console: u64 = s_integer + integer_source.length;
 
     let files: [|custody|::SourceFile; 5] = [
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(0),
-            source: |custody|::TextSpan { start: s_entry, len: entry_src.length },
+            source: |custody|::TextSpan { start: s_entry, len: entry_source.length },
             ..
         },
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(1),
             path: |custody|::TextSpan { start: 0, len: p_helper.length },
-            source: |custody|::TextSpan { start: s_helper, len: helper_src.length },
+            source: |custody|::TextSpan { start: s_helper, len: helper_source.length },
             ..
         },
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(2),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             path: |custody|::TextSpan { start: o_policy, len: p_policy.length },
-            source: |custody|::TextSpan { start: s_policy, len: policy_src.length },
+            source: |custody|::TextSpan { start: s_policy, len: policy_source.length },
             ..
         },
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(3),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             path: |custody|::TextSpan { start: o_integer, len: p_integer.length },
-            source: |custody|::TextSpan { start: s_integer, len: integer_src.length },
+            source: |custody|::TextSpan { start: s_integer, len: integer_source.length },
             ..
         },
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(4),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             path: |custody|::TextSpan { start: o_console, len: p_console.length },
-            source: |custody|::TextSpan { start: s_console, len: console_src.length },
+            source: |custody|::TextSpan { start: s_console, len: console_source.length },
             ..
         }
     ];
@@ -1937,7 +1937,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                     // `{system}/console/console.omg` (via `system/console/console/mod.omg`), and transitive `numeric/integer.omg`.
                     mutable imports: [|sources|::SourceImportBinding; 6];
                     match |resolve_batch|::bind_all_parsed_imports(
-                            entry_src,
+                            entry_source,
                             0,
                             @pages_entry.roots,
                             bytes,
@@ -1974,7 +1974,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
                             check(|resolve_batch|::resolve_imported_with_entry(
-                                entry_src,
+                                entry_source,
                                 files[0],
                                 @pages_entry.roots,
                                 bytes,
@@ -1987,11 +1987,11 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                             ) in |resolve_batch|::ModuleResult::Complete);
 
                             // Negative twin 1: `{omega}/...` refuses user-origin spoofing.
-                            mutable sf2_u2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2_u2.origin = |custody|::SOURCE_ORIGIN_USER;
-                            |packed|::set_source_file(@mutable pages, 2, sf2_u2);
+                            mutable first_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                            first_source_file.origin = |custody|::SOURCE_ORIGIN_USER;
+                            |packed|::set_source_file(@mutable pages, 2, first_source_file);
                             match |resolve_batch|::bind_parsed_imports(
-                                    entry_src,
+                                    entry_source,
                                     0,
                                     @pages_entry.roots,
                                     bytes,
@@ -2005,16 +2005,16 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                                     crash Trap;
                                 }
                             };
-                            mutable sf2_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-                            |packed|::set_source_file(@mutable pages, 2, sf2_t);
+                            mutable second_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                            second_source_file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                            |packed|::set_source_file(@mutable pages, 2, second_source_file);
 
                             // Negative twin 2: `{system}/console/console.omg` refuses `other/console/console.omg` (wrong root).
-                            mutable sf4_o: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
-                            sf4_o.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
-                            |packed|::set_source_file(@mutable pages, 4, sf4_o);
+                            mutable third_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
+                            third_source_file.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
+                            |packed|::set_source_file(@mutable pages, 4, third_source_file);
                             match |resolve_batch|::bind_parsed_imports(
-                                    entry_src,
+                                    entry_source,
                                     0,
                                     @pages_entry.roots,
                                     bytes,
@@ -2028,21 +2028,21 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                                     crash Trap;
                                 }
                             };
-                            mutable sf4_c: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
-                            sf4_c.path = |custody|::TextSpan { start: o_console, len: p_console.length };
-                            |packed|::set_source_file(@mutable pages, 4, sf4_c);
+                            mutable fourth_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 4);
+                            fourth_source_file.path = |custody|::TextSpan { start: o_console, len: p_console.length };
+                            |packed|::set_source_file(@mutable pages, 4, fourth_source_file);
 
                             // Negative twin 3: ambiguous relative `use helper.omg as h;` refuses when both `a/helper.omg` and `b/helper.omg` exist.
-                            mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1_a.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
-                            mutable sf2_b: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2_b.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
-                            |packed|::set_source_file(@mutable pages, 2, sf2_b);
+                            mutable fifth_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            fifth_source_file.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
+                            |packed|::set_source_file(@mutable pages, 1, fifth_source_file);
+                            mutable sixth_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                            sixth_source_file.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
+                            |packed|::set_source_file(@mutable pages, 2, sixth_source_file);
                             // A toolchain page cannot satisfy a sibling import, even when its
                             // filename matches. Give both candidates the entry's origin for the tie.
                             match |resolve_batch|::bind_parsed_imports(
-                                    entry_src,
+                                    entry_source,
                                     0,
                                     @pages_entry.roots,
                                     bytes,
@@ -2054,11 +2054,11 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                                     crash Trap;
                                 }
                             };
-                            mutable sf2_u3: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2_u3.origin = |custody|::SOURCE_ORIGIN_USER;
-                            |packed|::set_source_file(@mutable pages, 2, sf2_u3);
+                            mutable seventh_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                            seventh_source_file.origin = |custody|::SOURCE_ORIGIN_USER;
+                            |packed|::set_source_file(@mutable pages, 2, seventh_source_file);
                             match |resolve_batch|::bind_parsed_imports(
-                                    entry_src,
+                                    entry_source,
                                     0,
                                     @pages_entry.roots,
                                     bytes,
@@ -2224,10 +2224,10 @@ public machine test_resolve_selected_package_pages()
                             ));
 
                             // A directory with an index file cannot stand in for the requested filename.
-                            mutable sf1_p: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1_p.path = |custody|::TextSpan { start: 26, len: 18 };
-                            sf1_p.package_root = |custody|::TextSpan { start: 26, len: 4 };
-                            |packed|::set_source_file(@mutable pages, 1, sf1_p);
+                            mutable source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            source_file.path = |custody|::TextSpan { start: 26, len: 18 };
+                            source_file.package_root = |custody|::TextSpan { start: 26, len: 4 };
+                            |packed|::set_source_file(@mutable pages, 1, source_file);
                             mutable imports: [|sources|::SourceImportBinding; 1];
                             check(|resolve_batch|::bind_all_parsed_imports_from_entry(
                                 entry,

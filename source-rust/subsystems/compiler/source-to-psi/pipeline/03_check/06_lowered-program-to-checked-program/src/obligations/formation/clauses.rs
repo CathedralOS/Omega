@@ -87,7 +87,7 @@ impl ClauseBindings for Scope<'_, '_> {
         version: Version,
         place: PlaceId,
         path: &[Segment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
@@ -123,7 +123,7 @@ impl ClauseBindings for Scope<'_, '_> {
                 .ok_or(BindingError::Malformed(
                     "contract field is not an allowed scalar projection",
                 ))?;
-        if found != ty {
+        if found != value_type {
             return Err(BindingError::Malformed(
                 "contract field scalar type differs from its declaration",
             ));
@@ -139,7 +139,10 @@ impl ClauseBindings for Scope<'_, '_> {
         } else {
             Version::Current
         };
-        self.observe(Observation::Field(version, index, path.into_owned()), ty)
+        self.observe(
+            Observation::Field(version, index, path.into_owned()),
+            value_type,
+        )
     }
 
     fn structural_read(
@@ -282,11 +285,11 @@ impl ClauseBindings for Scope<'_, '_> {
         &mut self,
         place: PlaceId,
         path: &[Segment],
-        ty: semantic_vocabulary::IntegerType,
+        value_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path).into_owned();
-        self.descriptor_extent(index, root, path, ty)
+        self.descriptor_extent(index, root, path, value_type)
     }
 
     fn byte_predicate(

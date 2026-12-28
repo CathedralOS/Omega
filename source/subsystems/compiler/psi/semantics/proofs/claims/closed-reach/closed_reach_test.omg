@@ -1,4 +1,4 @@
-use closed_reach.omg as cr;
+use closed_reach.omg;
 
 public trait ClosedReachTests {
     machine run()
@@ -29,33 +29,33 @@ public machine test_telescope_rows_and_bindings()
     satisfies ClosedReachTests::run
     crashes? Trap
 {
-    let kinds: [u8; 2] = [|cr|::PARAM_TYPE, |cr|::PARAM_CONST];
-    let ok_params: [|cr|::TelescopeParam; 2] = [
-        |cr|::TelescopeParam { kind: |cr|::PARAM_TYPE, const_is_canonical: true },
-        |cr|::TelescopeParam { kind: |cr|::PARAM_CONST, const_is_canonical: true }
+    let kinds: [u8; 2] = [|closed_reach|::PARAM_TYPE, |closed_reach|::PARAM_CONST];
+    let ok_params: [|closed_reach|::TelescopeParam; 2] = [
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true },
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true }
     ];
-    let bad_const: [|cr|::TelescopeParam; 2] = [
-        |cr|::TelescopeParam { kind: |cr|::PARAM_TYPE, const_is_canonical: true },
-        |cr|::TelescopeParam { kind: |cr|::PARAM_CONST, const_is_canonical: false }
+    let bad_const: [|closed_reach|::TelescopeParam; 2] = [
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true },
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: false }
     ];
-    require_true(|cr|::validate_telescope(@kinds[..], @ok_params[..]) == |cr|::CR_OK);
-    require_true(|cr|::validate_telescope(@kinds[..], @bad_const[..]) == |cr|::CR_NON_CANONICAL_CONST);
+    require_true(|closed_reach|::validate_telescope(@kinds[..], @ok_params[..]) == |closed_reach|::CR_OK);
+    require_true(|closed_reach|::validate_telescope(@kinds[..], @bad_const[..]) == |closed_reach|::CR_NON_CANONICAL_CONST);
 
     // Service 1 (no parents), Service 2 (parent 1)
     let parent_ids: [u64; 1] = [1u64];
-    let services: [|cr|::ServiceDecl; 2] = [
-        |cr|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 },
-        |cr|::ServiceDecl { id: 2u64, parents_start: 0u64, parents_len: 1u64 }
+    let services: [|closed_reach|::ServiceDecl; 2] = [
+        |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 },
+        |closed_reach|::ServiceDecl { id: 2u64, parents_start: 0u64, parents_len: 1u64 }
     ];
     let rows: [u64; 5] = [1u64, 2u64, 2u64, 2u64, 1u64];
     // [1, 2] valid & parent-closed
-    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 0u64, 2u64) == |cr|::CR_OK);
+    require_true(|closed_reach|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 0u64, 2u64) == |closed_reach|::CR_OK);
     // [2] alone misses parent 1
-    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 2u64, 1u64) == |cr|::CR_MISSING_PARENT);
+    require_true(|closed_reach|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 2u64, 1u64) == |closed_reach|::CR_MISSING_PARENT);
     // [2, 1] unordered
-    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 3u64, 2u64) == |cr|::CR_ROW_UNORDERED);
+    require_true(|closed_reach|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 3u64, 2u64) == |closed_reach|::CR_ROW_UNORDERED);
 
-    let ok_binding: |cr|::CallbackBinding = |cr|::CallbackBinding {
+    let ok_binding: |closed_reach|::CallbackBinding = |closed_reach|::CallbackBinding {
         has_nominal_requirement: false,
         selected_may_suspend: false,
         upper_bound_may_suspend: true,
@@ -71,7 +71,7 @@ public machine test_telescope_rows_and_bindings()
         has_upper_bound: true,
         upper_bound_mask: 14u64
     };
-    let bad_term: |cr|::CallbackBinding = |cr|::CallbackBinding {
+    let bad_term: |closed_reach|::CallbackBinding = |closed_reach|::CallbackBinding {
         has_nominal_requirement: false,
         selected_may_suspend: false,
         upper_bound_may_suspend: false,
@@ -87,69 +87,99 @@ public machine test_telescope_rows_and_bindings()
         has_upper_bound: false,
         upper_bound_mask: 0u64
     };
-    require_true(|cr|::validate_callback_binding(ok_binding) == |cr|::CR_OK);
-    require_true(|cr|::validate_callback_binding(bad_term) == |cr|::CR_OMITS_TERMINATES);
+    require_true(|closed_reach|::validate_callback_binding(ok_binding) == |closed_reach|::CR_OK);
+    require_true(|closed_reach|::validate_callback_binding(bad_term) == |closed_reach|::CR_OMITS_TERMINATES);
 
-    let bindings: [|cr|::CallbackBinding; 1] = [ok_binding];
+    let bindings: [|closed_reach|::CallbackBinding; 1] = [ok_binding];
     let deps: [u64; 1] = [0u64];
     let occ_present: [u64; 1] = [1u64];
     let occ_empty: [u64; 1] = [0u64];
     // Concrete=8, dep 0 adds 6 (total 14) with occurrence bit 0 set -> OK
-    let u_ok: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_present[..], 14u64);
-    require_true(u_ok.status == |cr|::CR_OK);
+    let u_ok: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_present[..], 14u64);
+    require_true(u_ok.status == |closed_reach|::CR_OK);
     require_true(u_ok.union_mask == 14u64);
     // Missing call/forwarded occurrence for structural dependency -> refused
-    let u_miss: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_empty[..], 14u64);
-    require_true(u_miss.status == |cr|::CR_MISSING_OCCURRENCE);
+    let u_miss: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_empty[..], 14u64);
+    require_true(u_miss.status == |closed_reach|::CR_MISSING_OCCURRENCE);
 }
 
 public machine test_service_declaration_order()
     satisfies ClosedReachTests::run
     crashes? Trap
 {
-    let root: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 3u64, .. };
-    let child: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 17u64, parents_start: 1u64, parents_len: 1u64 };
-    let other: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 9u64, .. };
-    let ordered: [|cr|::ServiceDecl; 3] = [root, other, child];
-    let shuffled: [|cr|::ServiceDecl; 3] = [child, root, other];
-    let ambiguous: [|cr|::ServiceDecl; 3] = [root, child, root];
-    let adjacent: [|cr|::ServiceDecl; 3] = [root, child, child];
+    let root: |closed_reach|::ServiceDecl = |closed_reach|::ServiceDecl { id: 3u64, .. };
+    let child: |closed_reach|::ServiceDecl = |closed_reach|::ServiceDecl { id: 17u64, parents_start: 1u64, parents_len: 1u64 };
+    let other: |closed_reach|::ServiceDecl = |closed_reach|::ServiceDecl { id: 9u64, .. };
+    let ordered: [|closed_reach|::ServiceDecl; 3] = [root, other, child];
+    let shuffled: [|closed_reach|::ServiceDecl; 3] = [child, root, other];
+    let ambiguous: [|closed_reach|::ServiceDecl; 3] = [root, child, root];
+    let adjacent: [|closed_reach|::ServiceDecl; 3] = [root, child, child];
     let parents: [u64; 2] = [99u64, 3u64];
     let packed: [u64; 4] = [99u64, 3u64, 17u64, 9u64];
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_OK);
-    require_true(|cr|::validate_service_row(@shuffled[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_OK);
-    require_true(|cr|::validate_service_row(@ambiguous[..], @parents[..], @packed[..], 1u64, 2u64) == |cr|::CR_AMBIGUOUS_SERVICE);
-    require_true(|cr|::validate_service_row(@adjacent[..], @parents[..], @packed[..], 1u64, 1u64) == |cr|::CR_AMBIGUOUS_SERVICE);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 1u64) == |cr|::CR_MISSING_PARENT);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..1u64], @packed[..], 1u64, 2u64) == |cr|::CR_MISSING_PARENT);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 2u64) == |cr|::CR_ROW_UNORDERED);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 0u64, 1u64) == |cr|::CR_UNKNOWN_SERVICE);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 4u64, 0u64) == |cr|::CR_OK);
-    require_true(|cr|::validate_service_row(@ordered[..], @parents[..], @packed[..], 5u64, 0u64) == |cr|::CR_UNKNOWN_SERVICE)
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 1u64, 2u64) == |closed_reach|::CR_OK);
+    require_true(|closed_reach|::validate_service_row(@shuffled[..], @parents[..], @packed[..], 1u64, 2u64) == |closed_reach|::CR_OK);
+    require_true(|closed_reach|::validate_service_row(@ambiguous[..], @parents[..], @packed[..], 1u64, 2u64) == |closed_reach|::CR_AMBIGUOUS_SERVICE);
+    require_true(|closed_reach|::validate_service_row(@adjacent[..], @parents[..], @packed[..], 1u64, 1u64) == |closed_reach|::CR_AMBIGUOUS_SERVICE);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 1u64) == |closed_reach|::CR_MISSING_PARENT);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..1u64], @packed[..], 1u64, 2u64) == |closed_reach|::CR_MISSING_PARENT);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 2u64, 2u64) == |closed_reach|::CR_ROW_UNORDERED);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 0u64, 1u64) == |closed_reach|::CR_UNKNOWN_SERVICE);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 4u64, 0u64) == |closed_reach|::CR_OK);
+    require_true(|closed_reach|::validate_service_row(@ordered[..], @parents[..], @packed[..], 5u64, 0u64) == |closed_reach|::CR_UNKNOWN_SERVICE)
 }
 
 public machine test_packed_binder_occurrences()
     satisfies ClosedReachTests::run
     crashes? Trap
 {
-    mutable bindings: [|cr|::CallbackBinding; 66];
-    bindings[0u64] = |cr|::CallbackBinding { selected_reach_mask: 1u64, .. };
-    bindings[63u64] = |cr|::CallbackBinding { selected_reach_mask: 2u64, .. };
-    bindings[64u64] = |cr|::CallbackBinding { selected_reach_mask: 4u64, .. };
-    bindings[65u64] = |cr|::CallbackBinding { has_nominal_requirement: true, selected_reach_mask: 8u64, .. };
+    mutable bindings: [|closed_reach|::CallbackBinding; 66];
+    bindings[0u64] = |closed_reach|::CallbackBinding { selected_reach_mask: 1u64, .. };
+    bindings[63u64] = |closed_reach|::CallbackBinding { selected_reach_mask: 2u64, .. };
+    bindings[64u64] = |closed_reach|::CallbackBinding { selected_reach_mask: 4u64, .. };
+    bindings[65u64] = |closed_reach|::CallbackBinding { has_nominal_requirement: true, selected_reach_mask: 8u64, .. };
     let dependencies: [u64; 4] = [0u64, 63u64, 64u64, 65u64];
     let occurrences: [u64; 2] = [1u64 | (1u64 << 63u64), 1u64];
-    let complete: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..], 31u64);
-    require_true(complete.status == |cr|::CR_OK && complete.union_mask == 31u64);
-    let missing: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..1u64], 31u64);
-    require_true(missing.status == |cr|::CR_MISSING_OCCURRENCE && missing.union_mask == 19u64);
-    let outside: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..64u64], @occurrences[..], 31u64);
-    require_true(outside.status == |cr|::CR_TELESCOPE_MISMATCH && outside.union_mask == 19u64);
-    let mismatch: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..], 19u64);
-    require_true(mismatch.status == |cr|::CR_UNION_MISMATCH && mismatch.union_mask == 31u64);
+    let complete: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        16u64,
+        @dependencies[..],
+        @bindings[..],
+        @occurrences[..],
+        31u64
+    );
+    require_true(complete.status == |closed_reach|::CR_OK && complete.union_mask == 31u64);
+    let missing: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        16u64,
+        @dependencies[..],
+        @bindings[..],
+        @occurrences[..1u64],
+        31u64
+    );
+    require_true(missing.status == |closed_reach|::CR_MISSING_OCCURRENCE && missing.union_mask == 19u64);
+    let outside: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        16u64,
+        @dependencies[..],
+        @bindings[..64u64],
+        @occurrences[..],
+        31u64
+    );
+    require_true(outside.status == |closed_reach|::CR_TELESCOPE_MISMATCH && outside.union_mask == 19u64);
+    let mismatch: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        16u64,
+        @dependencies[..],
+        @bindings[..],
+        @occurrences[..],
+        19u64
+    );
+    require_true(mismatch.status == |closed_reach|::CR_UNION_MISMATCH && mismatch.union_mask == 31u64);
     let mixed_occ: [u64; 1] = [1u64 | (1u64 << 63u64)];
-    let mixed: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(0u64, @dependencies[..2u64], @bindings[..], @mixed_occ[..], 3u64);
-    require_true(mixed.status == |cr|::CR_OK && mixed.union_mask == 3u64)
+    let mixed: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        0u64,
+        @dependencies[..2u64],
+        @bindings[..],
+        @mixed_occ[..],
+        3u64
+    );
+    require_true(mixed.status == |closed_reach|::CR_OK && mixed.union_mask == 3u64)
 }
 
 public machine test_external_completion_passthrough()
@@ -159,62 +189,62 @@ public machine test_external_completion_passthrough()
     // Machine formal value 10 forwarded from Block 0 to Block 1 param 20 (via two branches),
     // then passed to ExternalCompletion(kind=1, args=[20]).
     let formals: [u64; 1] = [10u64];
-    let block_params: [u64; 1] = [20u64];
-    let edge_args_ok: [u64; 2] = [10u64, 10u64];
-    let edge_args_mutated: [u64; 2] = [10u64, 99u64];
-    let ext_args: [u64; 1] = [20u64];
-    let edges: [|cr|::IncomingEdgeRow; 2] = [
-        |cr|::IncomingEdgeRow {
+    let block_parameters: [u64; 1] = [20u64];
+    let edge_arguments_ok: [u64; 2] = [10u64, 10u64];
+    let edge_arguments_mutated: [u64; 2] = [10u64, 99u64];
+    let ext_arguments: [u64; 1] = [20u64];
+    let edges: [|closed_reach|::IncomingEdgeRow; 2] = [
+        |closed_reach|::IncomingEdgeRow {
             target_block: 1u64,
-            edge_kind: |cr|::EDGE_FORWARD,
+            edge_kind: |closed_reach|::EDGE_FORWARD,
             args_start: 0u64,
             args_len: 1u64
         },
-        |cr|::IncomingEdgeRow {
+        |closed_reach|::IncomingEdgeRow {
             target_block: 1u64,
-            edge_kind: |cr|::EDGE_FORWARD,
+            edge_kind: |closed_reach|::EDGE_FORWARD,
             args_start: 1u64,
             args_len: 1u64
         }
     ];
-    let blocks_ok: [|cr|::BlockRow; 2] = [
-        |cr|::BlockRow {
+    let blocks_ok: [|closed_reach|::BlockRow; 2] = [
+        |closed_reach|::BlockRow {
             id: 0u64,
             params_start: 0u64,
             params_len: 0u64,
-            term_kind: |cr|::TERM_INTERNAL,
+            term_kind: |closed_reach|::TERM_INTERNAL,
             ext_kind: 0u64,
             ext_has_struct_args: false,
             ext_args_start: 0u64,
             ext_args_len: 0u64
         },
-        |cr|::BlockRow {
+        |closed_reach|::BlockRow {
             id: 1u64,
             params_start: 0u64,
             params_len: 1u64,
-            term_kind: |cr|::TERM_EXTERNAL,
+            term_kind: |closed_reach|::TERM_EXTERNAL,
             ext_kind: 1u64,
             ext_has_struct_args: false,
             ext_args_start: 0u64,
             ext_args_len: 1u64
         }
     ];
-    let blocks_wrong_kind: [|cr|::BlockRow; 2] = [
-        |cr|::BlockRow {
+    let blocks_wrong_kind: [|closed_reach|::BlockRow; 2] = [
+        |closed_reach|::BlockRow {
             id: 0u64,
             params_start: 0u64,
             params_len: 0u64,
-            term_kind: |cr|::TERM_INTERNAL,
+            term_kind: |closed_reach|::TERM_INTERNAL,
             ext_kind: 0u64,
             ext_has_struct_args: false,
             ext_args_start: 0u64,
             ext_args_len: 0u64
         },
-        |cr|::BlockRow {
+        |closed_reach|::BlockRow {
             id: 1u64,
             params_start: 0u64,
             params_len: 1u64,
-            term_kind: |cr|::TERM_EXTERNAL,
+            term_kind: |closed_reach|::TERM_EXTERNAL,
             ext_kind: 2u64,
             ext_has_struct_args: false,
             ext_args_start: 0u64,
@@ -222,146 +252,146 @@ public machine test_external_completion_passthrough()
         }
     ];
 
-    mutable frames: [|cr|::TraceFrame; 8];
+    mutable frames: [|closed_reach|::TraceFrame; 8];
     mutable param_marks: [u8; 8];
     mutable param_heights: [u64; 8];
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_ok[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_OK);
+    ) == |closed_reach|::EXT_OK);
     // One branch substitutes computed value 99 -> ChangedArguments
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_ok[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_mutated[..],
-        @ext_args[..],
+        @edge_arguments_mutated[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_CHANGED_ARGS);
+    ) == |closed_reach|::EXT_CHANGED_ARGS);
     // Wrong completion kind -> OtherKind
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_wrong_kind[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_OTHER_KIND);
+    ) == |closed_reach|::EXT_OTHER_KIND);
     // Structural parameters -> Unfollowed
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         true,
         @formals[..],
         @blocks_ok[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_UNFOLLOWED);
+    ) == |closed_reach|::EXT_UNFOLLOWED);
 
     // Negative twin: unknown telescope parameter kind (99) is rejected even when both arrays carry it.
     let bad_kinds: [u8; 1] = [99u8];
-    let bad_params: [|cr|::TelescopeParam; 1] = [|cr|::TelescopeParam { kind: 99u8, const_is_canonical: true }];
-    require_true(|cr|::validate_telescope(@bad_kinds[..], @bad_params[..]) == |cr|::CR_TELESCOPE_MISMATCH);
+    let bad_parameters: [|closed_reach|::TelescopeParam; 1] = [|closed_reach|::TelescopeParam { kind: 99u8, const_is_canonical: true }];
+    require_true(|closed_reach|::validate_telescope(@bad_kinds[..], @bad_parameters[..]) == |closed_reach|::CR_TELESCOPE_MISMATCH);
 
     // Negative twin: unknown incoming edge_kind (99) fails closed instead of passing as EDGE_FORWARD.
-    let edges_unknown_kind: [|cr|::IncomingEdgeRow; 1] = [|cr|::IncomingEdgeRow { target_block: 1u64, edge_kind: 99u8, args_start: 0u64, args_len: 1u64 }];
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    let edges_unknown_kind: [|closed_reach|::IncomingEdgeRow; 1] = [|closed_reach|::IncomingEdgeRow { target_block: 1u64, edge_kind: 99u8, args_start: 0u64, args_len: 1u64 }];
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_ok[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges_unknown_kind[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_CHANGED_ARGS);
+    ) == |closed_reach|::EXT_CHANGED_ARGS);
 
     // Negative twin: unknown terminator kind (99) fails closed as EXT_UNFOLLOWED.
-    let blocks_unknown_term: [|cr|::BlockRow; 1] = [|cr|::BlockRow { id: 0u64, params_start: 0u64, params_len: 0u64, term_kind: 99u8, ext_kind: 1u64, ext_has_struct_args: false, ext_args_start: 0u64, ext_args_len: 1u64 }];
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    let blocks_unknown_term: [|closed_reach|::BlockRow; 1] = [|closed_reach|::BlockRow { id: 0u64, params_start: 0u64, params_len: 0u64, term_kind: 99u8, ext_kind: 1u64, ext_has_struct_args: false, ext_args_start: 0u64, ext_args_len: 1u64 }];
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_unknown_term[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_UNFOLLOWED);
+    ) == |closed_reach|::EXT_UNFOLLOWED);
 
     // Negative twin: wrapping ext_args_start fails closed instead of reading ext_args[0].
-    let blocks_wrap_ext: [|cr|::BlockRow; 2] = [
+    let blocks_wrap_ext: [|closed_reach|::BlockRow; 2] = [
         blocks_ok[0u64],
-        |cr|::BlockRow {
+        |closed_reach|::BlockRow {
             id: 1u64,
             params_start: 0u64,
             params_len: 1u64,
-            term_kind: |cr|::TERM_EXTERNAL,
+            term_kind: |closed_reach|::TERM_EXTERNAL,
             ext_kind: 1u64,
             ext_has_struct_args: false,
             ext_args_start: 0xFFFF_FFFF_FFFF_FFFFu64,
             ext_args_len: 1u64
         }
     ];
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
         @blocks_wrap_ext[..],
-        @block_params[..],
+        @block_parameters[..],
         @edges[..],
-        @edge_args_ok[..],
-        @ext_args[..],
+        @edge_arguments_ok[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_CHANGED_ARGS);
+    ) == |closed_reach|::EXT_CHANGED_ARGS);
 }
 
 machine fill_dirty_trace_scratch(
-    param_marks: @mutable [u8],
-    param_heights: @mutable [u64],
+    parameter_marks: @mutable [u8],
+    parameter_heights: @mutable [u64],
     slot_cursor: u64
 )
-    requires slot_cursor <= param_marks.length
-    requires param_marks.length <= param_heights.length
-    terminates by param_marks.length - slot_cursor
+    requires slot_cursor <= parameter_marks.length
+    requires parameter_marks.length <= parameter_heights.length
+    terminates by parameter_marks.length - slot_cursor
 {
-    match slot_cursor == param_marks.length {
+    match slot_cursor == parameter_marks.length {
         true -> {},
         false -> {
-            param_marks[slot_cursor] = 2u8;
-            param_heights[slot_cursor] = 0u64;
-            fill_dirty_trace_scratch(param_marks, param_heights, slot_cursor + 1u64)
+            parameter_marks[slot_cursor] = 2u8;
+            parameter_heights[slot_cursor] = 0u64;
+            fill_dirty_trace_scratch(parameter_marks, parameter_heights, slot_cursor + 1u64)
         }
     };
 }
@@ -369,41 +399,41 @@ machine fill_dirty_trace_scratch(
 // Builds a `stages`-stage diamond CFG (`stages + 1` blocks, `stages` block params, `2 * stages` edges)
 // where block `k` (`1..=stages`) receives two parallel forward edges from block `k - 1`.
 machine build_diamond_cfg(
-    blocks: @mutable [|cr|::BlockRow],
-    block_params: @mutable [u64],
-    edges: @mutable [|cr|::IncomingEdgeRow],
-    edge_args: @mutable [u64],
+    blocks: @mutable [|closed_reach|::BlockRow],
+    block_parameters: @mutable [u64],
+    edges: @mutable [|closed_reach|::IncomingEdgeRow],
+    edge_arguments: @mutable [u64],
     stage_cursor: u64,
     stages: u64,
-    formal_val: u64
+    formal_value: u64
 )
     requires stages >= 1u64 && stages <= 200u64
     requires stage_cursor <= stages
     requires stages + 1u64 <=
     blocks.length
-    requires stages <= block_params.length
+    requires stages <= block_parameters.length
     requires 2u64 * stages <= edges.length
-    requires 2u64 * stages <= edge_args.length
+    requires 2u64 * stages <= edge_arguments.length
     terminates by stages - stage_cursor
 {
     match stage_cursor == stages {
         true -> {},
         false -> {
             let block_id: u64 = stage_cursor + 1u64;
-            let param_val: u64 = 100u64 + block_id;
-            let incoming_val: u64 = match stage_cursor == 0u64 {
-                true -> formal_val,
+            let parameter_value: u64 = 100u64 + block_id;
+            let incoming_value: u64 = match stage_cursor == 0u64 {
+                true -> formal_value,
                 false -> 100u64 + stage_cursor
             };
             let term_kind: u8 = match block_id == stages {
-                true -> |cr|::TERM_EXTERNAL,
-                false -> |cr|::TERM_INTERNAL
+                true -> |closed_reach|::TERM_EXTERNAL,
+                false -> |closed_reach|::TERM_INTERNAL
             };
             let ext_args_len: u64 = match block_id == stages {
                 true -> 1u64,
                 false -> 0u64
             };
-            blocks[block_id] = |cr|::BlockRow {
+            blocks[block_id] = |closed_reach|::BlockRow {
                 id: block_id,
                 params_start: stage_cursor,
                 params_len: 1u64,
@@ -413,28 +443,28 @@ machine build_diamond_cfg(
                 ext_args_start: 0u64,
                 ext_args_len: ext_args_len
             };
-            block_params[stage_cursor] = param_val;
+            block_parameters[stage_cursor] = parameter_value;
             let edge_base: u64 = 2u64 * stage_cursor;
-            match edge_base < edges.length && edge_base + 1u64 < edges.length && edge_base < edge_args.length && edge_base + 1u64 < edge_args.length {
+            match edge_base < edges.length && edge_base + 1u64 < edges.length && edge_base < edge_arguments.length && edge_base + 1u64 < edge_arguments.length {
                 true -> {
-                    edges[edge_base] = |cr|::IncomingEdgeRow {
+                    edges[edge_base] = |closed_reach|::IncomingEdgeRow {
                         target_block: block_id,
-                        edge_kind: |cr|::EDGE_FORWARD,
+                        edge_kind: |closed_reach|::EDGE_FORWARD,
                         args_start: edge_base,
                         args_len: 1u64
                     };
-                    edges[edge_base + 1u64] = |cr|::IncomingEdgeRow {
+                    edges[edge_base + 1u64] = |closed_reach|::IncomingEdgeRow {
                         target_block: block_id,
-                        edge_kind: |cr|::EDGE_FORWARD,
+                        edge_kind: |closed_reach|::EDGE_FORWARD,
                         args_start: edge_base + 1u64,
                         args_len: 1u64
                     };
-                    edge_args[edge_base] = incoming_val;
-                    edge_args[edge_base + 1u64] = incoming_val;
+                    edge_arguments[edge_base] = incoming_value;
+                    edge_arguments[edge_base + 1u64] = incoming_value;
                 },
                 false -> {}
             };
-            build_diamond_cfg(blocks, block_params, edges, edge_args, stage_cursor + 1u64, stages, formal_val)
+            build_diamond_cfg(blocks, block_parameters, edges, edge_arguments, stage_cursor + 1u64, stages, formal_value)
         }
     };
 }
@@ -446,32 +476,32 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
     // 45-stage diamond CFG (46 blocks, 45 block params, 90 edges):
     // 2^45 paths (~35 trillion without memoization) and 33^45 would overflow u64.
     let formals: [u64; 2] = [10u64, 20u64];
-    mutable blocks: [|cr|::BlockRow; 46];
-    blocks[0u64] = |cr|::BlockRow {
+    mutable blocks: [|closed_reach|::BlockRow; 46];
+    blocks[0u64] = |closed_reach|::BlockRow {
         id: 0u64,
         params_start: 0u64,
         params_len: 0u64,
-        term_kind: |cr|::TERM_INTERNAL,
+        term_kind: |closed_reach|::TERM_INTERNAL,
         ext_kind: 0u64,
         ext_has_struct_args: false,
         ext_args_start: 0u64,
         ext_args_len: 0u64
     };
     mutable block_params: [u64; 45];
-    mutable edges: [|cr|::IncomingEdgeRow; 90];
+    mutable edges: [|closed_reach|::IncomingEdgeRow; 90];
     mutable edge_args: [u64; 90];
     build_diamond_cfg(@mutable blocks[..], @mutable block_params[..], @mutable edges[..], @mutable edge_args[..], 0u64, 45u64, 10u64);
 
-    let ext_args: [u64; 1] = [145u64];
+    let ext_arguments: [u64; 1] = [145u64];
     let single_formal: [u64; 1] = [10u64];
 
-    mutable frames: [|cr|::TraceFrame; 50];
+    mutable frames: [|closed_reach|::TraceFrame; 50];
     mutable param_marks: [u8; 45];
     mutable param_heights: [u64; 45];
     fill_dirty_trace_scratch(@mutable param_marks[..], @mutable param_heights[..], 0u64);
 
     // Exact budget == 45 succeeds across 45-stage diamond even with dirty scratch.
-    let traced_ok: |cr|::LookupU64 = |cr|::trace_received_value_with_scratch(
+    let traced_ok: |closed_reach|::LookupU64 = |closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],
@@ -486,7 +516,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
     require_true(traced_ok.found && traced_ok.value == 10u64);
 
     // Tight budget == 44 fails cleanly via exact hop-height tracking.
-    let traced_short: |cr|::LookupU64 = |cr|::trace_received_value_with_scratch(
+    let traced_short: |closed_reach|::LookupU64 = |closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],
@@ -501,7 +531,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
     require_true(!traced_short.found);
 
     // Full machine validation passes using caller scratch slices.
-    require_true(|cr|::validate_external_completion_machine_with_scratch(
+    require_true(|closed_reach|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @single_formal[..],
@@ -509,17 +539,17 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
         @block_params[..],
         @edges[..],
         @edge_args[..],
-        @ext_args[..],
+        @ext_arguments[..],
         @mutable frames[..],
         @mutable param_marks[..],
         @mutable param_heights[..]
-    ) == |cr|::EXT_OK);
+    ) == |closed_reach|::EXT_OK);
 
     // Undersized scratch fails closed (`found == false`).
-    mutable small_frames: [|cr|::TraceFrame; 16];
+    mutable small_frames: [|closed_reach|::TraceFrame; 16];
     mutable small_marks: [u8; 16];
     mutable small_heights: [u64; 16];
-    require_true(!|cr|::trace_received_value_with_scratch(
+    require_true(!|closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],
@@ -531,7 +561,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
         @mutable param_marks[..],
         @mutable param_heights[..]
     ).found);
-    require_true(!|cr|::trace_received_value_with_scratch(
+    require_true(!|closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],
@@ -543,7 +573,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
         @mutable small_marks[..],
         @mutable param_heights[..]
     ).found);
-    require_true(!|cr|::trace_received_value_with_scratch(
+    require_true(!|closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],
@@ -558,7 +588,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
 
     // Conflicting formal on one arm of stage 20 rejects cleanly.
     edge_args[41u64] = 20u64;
-    require_true(!|cr|::trace_received_value_with_scratch(
+    require_true(!|closed_reach|::trace_received_value_with_scratch(
         @formals[..],
         @blocks[..],
         @block_params[..],
@@ -573,7 +603,7 @@ public machine test_external_completion_diamond_and_unbounded_scratch()
 
     // Deep cycle (stage 20 edge pointing forward to stage 40) rejects via active mark.
     edge_args[41u64] = 140u64;
-    require_true(!|cr|::trace_received_value_with_scratch(
+    require_true(!|closed_reach|::trace_received_value_with_scratch(
         @single_formal[..],
         @blocks[..],
         @block_params[..],

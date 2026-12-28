@@ -280,11 +280,11 @@ machine main() -> u64 { helper(41u64) }
         use std::fmt::Write;
 
         let mut text = String::from("machine main() -> u64 { worker_0(0u64) }\n");
-        for i in 0..32 {
+        for worker_index in 0..32 {
             writeln!(
                 text,
-                "machine worker_{i}(x: u64) -> u64 {{ worker_{}(identity::<u64>(x +% 1u64)) }}",
-                i + 1
+                "machine worker_{worker_index}(x: u64) -> u64 {{ worker_{}(identity::<u64>(x +% 1u64)) }}",
+                worker_index + 1
             )
             .unwrap();
         }

@@ -8,7 +8,7 @@ use host/dependencies/dependency_requests.omg as requests;
 use host/dependencies/staged_children.omg as children;
 use host/dependencies/planned_children.omg as planned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 
 public data Result [copy] {
@@ -55,7 +55,7 @@ public machine prepare(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |planner|::manifest_init(manifest);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);

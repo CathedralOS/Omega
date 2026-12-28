@@ -1101,21 +1101,21 @@ machine callee_publishes_sum_write(
     types: @[|fields|::StructuralTypeDecl],
     members: @[|fields|::StructuralFieldDecl]
 ) -> bool8 {
-    let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target, by_id, by_id.length, dense);
-    let position: u64 = hit.slot;
-    let outcome: bool8 = match !hit.found || position >= machines.length {
+    let slot_lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(target, by_id, by_id.length, dense);
+    let position: u64 = slot_lookup.slot;
+    let outcome: bool8 = match !slot_lookup.found || position >= machines.length {
         true -> false,
         false -> {
             let callee: GraphMachineSpec = machines[position];
             let pointer: u64 = callee.param_start;
-            let params_end: u64 = graph_end(pointer, callee.param_count);
+            let parameters_end: u64 = graph_end(pointer, callee.param_count);
             let width: u64 = callee.published_write_start;
             let published_end: u64 = graph_end(width, callee.published_write_count);
             match {
                 callee.block_count == 0 || callee.published_write_count == 0 -> false,
-                pointer > params_end || params_end > parameters.length -> true,
+                pointer > parameters_end || parameters_end > parameters.length -> true,
                 width > published_end || published_end > writes.length -> true,
-                _ -> includes_sum(@parameters[pointer..params_end], @writes[width..published_end], 0, path, types, members)
+                _ -> includes_sum(@parameters[pointer..parameters_end], @writes[width..published_end], 0, path, types, members)
             }
         }
     };
@@ -1279,13 +1279,13 @@ machine block_demand(
         false -> {
             let block: GraphBlockSpec = blocks[index];
             let position: u64 = block.param_start;
-            let params_end: u64 = graph_end(position, block.param_count);
+            let parameters_end: u64 = graph_end(position, block.param_count);
             let offset: u64 = block.op_start;
             let ops_end: u64 = graph_end(offset, block.op_count);
             match {
-                position > params_end || params_end > block_params.length -> true,
+                position > parameters_end || parameters_end > block_params.length -> true,
                 offset > ops_end || ops_end > operations.length -> true,
-                block_parameter_demand(@block_params[position..params_end], 0, types, cases, members, pending, visited) -> true,
+                block_parameter_demand(@block_params[position..parameters_end], 0, types, cases, members, pending, visited) -> true,
                 operation_demand(@operations[offset..ops_end], 0, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
                     true,
                 _ ->
@@ -1332,18 +1332,18 @@ machine machine_demands_reference_graph(
     visited: @mutable [bool8]
 ) -> bool8 {
     let position: u64 = lowered.param_start;
-    let params_end: u64 = graph_end(position, lowered.param_count);
+    let parameters_end: u64 = graph_end(position, lowered.param_count);
     let target: u64 = lowered.place_type_start;
     let places_end: u64 = graph_end(target, lowered.place_type_count);
     let right: u64 = lowered.block_start;
     let body_end: u64 = graph_end(right, lowered.block_count);
     let outcome: bool8 = match {
-        position > params_end || params_end > machine_params.length -> true,
+        position > parameters_end || parameters_end > machine_params.length -> true,
         target > places_end || places_end > place_types.length -> true,
         right > body_end || body_end > blocks.length -> true,
         lowered.has_structural_result && |queries|::type_contains(types, cases, members, lowered.result_structural_type, |queries|::Query::BorrowedStorage, pending, visited) ->
             true,
-        parameter_demand(@machine_params[position..params_end], 0, types, cases, members, pending, visited) -> true,
+        parameter_demand(@machine_params[position..parameters_end], 0, types, cases, members, pending, visited) -> true,
         place_demand(@place_types[target..places_end], 0, types, cases, members, pending, visited) -> true,
         _ ->
             block_demand(
@@ -1400,9 +1400,9 @@ machine find_operation_at_position_step(
     let outcome: u64 = match operation_index < operation_count {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
-            let current_op: GraphOperationSpec = operations[operation_index];
-            match current_op.block_identifier == target_block && current_op.operation_position == target_position {
-                true -> current_op.operation_identifier,
+            let current_operation: GraphOperationSpec = operations[operation_index];
+            match current_operation.block_identifier == target_block && current_operation.operation_position == target_position {
+                true -> current_operation.operation_identifier,
                 false -> find_operation_at_position_step(operations, operation_count, operation_index + 1u64, target_block, target_position)
             }
         }
@@ -1419,16 +1419,16 @@ public machine graph_refusal(
     requires operation_count <= operations.length
 {
     let reason: u64 = descriptor_graph_refusal_reason(error_spec);
-    let resolved_op_id: u64 = match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE && error_spec.has_position {
+    let resolved_operation_id: u64 = match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE && error_spec.has_position {
         true -> find_operation_at_position_step(operations, operation_count, 0u64, error_spec.position_block, error_spec.position_index),
         false -> |conflicts_mod|::ABSENT_U64
     };
-    let construct_kind: u64 = match resolved_op_id != |conflicts_mod|::ABSENT_U64 {
+    let construct_kind: u64 = match resolved_operation_id != |conflicts_mod|::ABSENT_U64 {
         true -> CONSTRUCT_OPERATION,
         false -> CONSTRUCT_MACHINE
     };
-    let construct_identifier: u64 = match resolved_op_id != |conflicts_mod|::ABSENT_U64 {
-        true -> resolved_op_id,
+    let construct_identifier: u64 = match resolved_operation_id != |conflicts_mod|::ABSENT_U64 {
+        true -> resolved_operation_id,
         false -> error_spec.machine_identifier
     };
     RefusalRecord {
@@ -1454,8 +1454,8 @@ machine scoped_addresses(
     let outcome: u64 = match index >= schemas.length {
         true -> count,
         false -> {
-            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(schemas[index].machine_identifier, by_id, by_id.length, dense);
-            let next: u64 = match hit.found {
+            let slot_lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(schemas[index].machine_identifier, by_id, by_id.length, dense);
+            let next: u64 = match slot_lookup.found {
                 true -> count + 1,
                 false -> count
             };
@@ -1578,12 +1578,13 @@ public machine reference_graph(
             let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@pending[..machines.length], slots_by_id, handles);
             let by_id: @[|slots|::MachineSlotEntry] = @slots_by_id[..built.count];
             let dense: @[u32] = @handles[..built.dense_len];
-            let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target_machine, by_id, by_id.length, dense);
+            let slot_lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(target_machine, by_id, by_id.length, dense);
             match {
                 built.status == |slots|::BUILD_DUPLICATE -> refused_graph(built.duplicate_id, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
                 built.status != |slots|::BUILD_OK -> refused_graph(target_machine, |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL, false, 0),
-                !hit.found || hit.slot >= machines.length -> refused_graph(target_machine, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
-                !machine_demands_reference_graph(machines[hit.slot], machines, by_id, dense, machine_params, place_types, blocks, block_params, operations, published_writes, write_fields, types, cases, members, pending, visited) ->
+                !slot_lookup.found || slot_lookup.slot >= machines.length ->
+                    refused_graph(target_machine, |sources_formation_mod|::STATUS_FOREIGN_IDENTITY, false, 0),
+                !machine_demands_reference_graph(machines[slot_lookup.slot], machines, by_id, dense, machine_params, place_types, blocks, block_params, operations, published_writes, write_fields, types, cases, members, pending, visited) ->
                     ReferenceGraphResult {
                         status: |sources_formation_mod|::STATUS_OK,
                         demanded: false,

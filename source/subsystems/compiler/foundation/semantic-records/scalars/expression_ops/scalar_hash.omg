@@ -190,13 +190,13 @@ public machine scalar_term_hash_into_slice(
                     nodes[node_idx].child_len as u64
                 ),
             42u8 -> {
-                let after_ty: u64 = |eops|::hash_integer_type(state, nodes[node_idx].primary_int_type);
+                let after_type: u64 = |eops|::hash_integer_type(state, nodes[node_idx].primary_int_type);
                 let sign_byte: u8 = match nodes[node_idx].wide_is_negative {
                     true -> 1u8,
                     false -> 0u8
                 };
                 let mag: @[u64] = |scalar_terms|::wide_magnitude_slice(limbs, nodes[node_idx].child_start, nodes[node_idx].child_len);
-                hash_limbs(|eops|::hash_mix_u64(|eops|::hash_mix_u8(after_ty, sign_byte), mag.length), mag, mag.length)
+                hash_limbs(|eops|::hash_mix_u64(|eops|::hash_mix_u8(after_type, sign_byte), mag.length), mag, mag.length)
             },
             _ -> state
         };
@@ -359,11 +359,11 @@ public machine scalar_term_hash_into_slice(
             true -> {
                 let entry: |scalar_terms|::ScalarReadProjectionEntry = projections[position];
                 let with_rank: u64 = |eops|::hash_mix_u8(accumulator, |eops|::scalar_read_projection_rank(entry.kind));
-                let next_acc: u64 = match entry.kind == |scalar_terms|::PROJ_STATIC {
+                let next_accumulator: u64 = match entry.kind == |scalar_terms|::PROJ_STATIC {
                     true -> |eops|::hash_canonical_segment(with_rank, entry.static_segment),
                     false -> with_rank
                 };
-                scan_headers(next_acc, projections, position + 1u64, end)
+                scan_headers(next_accumulator, projections, position + 1u64, end)
             }
         };
         outcome

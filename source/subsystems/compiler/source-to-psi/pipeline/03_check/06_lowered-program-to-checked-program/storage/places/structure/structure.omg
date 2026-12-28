@@ -1,18 +1,18 @@
 // Unified package entrypoints for Stage 06 storage structure shape resolution
 // and content boundary access checks.
 
-use shapes.omg as sh;
-use contents.omg as ct;
+use shapes.omg;
+use contents.omg;
 
 public machine structure_lookup_declaration(
-    types: @[|sh|::StructuralTypeDecl],
+    types: @[|shapes|::StructuralTypeDecl],
     type_id: u64
-) -> |sh|::TypeDeclLookup {
-    |sh|::lookup_declaration(types, type_id)
+) -> |shapes|::TypeDeclLookup {
+    |shapes|::lookup_declaration(types, type_id)
 }
 
 public machine structure_access_covers_shared(
     access: u64
 ) -> bool8 {
-    |ct|::access_covers_shared(access)
+    |contents|::access_covers_shared(access)
 }

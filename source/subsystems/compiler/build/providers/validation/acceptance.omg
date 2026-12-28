@@ -287,21 +287,21 @@ public machine id_slice_intern(
 
 // The canonical permission pass has already sorted and checked uniqueness.
 machine append_identity(
-    dst_bytes: @mutable [u8],
+    destination_bytes: @mutable [u8],
     byte_len: u64,
-    dst_spans: @mutable [TextSpan],
+    destination_spans: @mutable [TextSpan],
     count: u64,
     text: @[u8]
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
+    ensures !result.ok || (result.new_byte_len <= destination_bytes.length && result.new_count <= destination_spans.length)
 {
     let byte_length: u64 = text.length;
-    let outcome: IdentitySliceInternResult = match count < dst_spans.length && count < MAX_U32_U64 && byte_len <= dst_bytes.length && byte_length <= dst_bytes.length - byte_len
-            && byte_len <= MAX_U32_U64 && byte_length <= MAX_U32_U64 {
+    let outcome: IdentitySliceInternResult = match count < destination_spans.length && count < MAX_U32_U64 && byte_len <= destination_bytes.length
+            && byte_length <= destination_bytes.length - byte_len && byte_len <= MAX_U32_U64 && byte_length <= MAX_U32_U64 {
         true -> {
             let end_byte: u64 = byte_len + byte_length;
-            copy_slice_bytes(@mutable dst_bytes[byte_len..end_byte], text, 0u64);
-            dst_spans[count] = TextSpan { start: byte_len as u32, len: byte_length as u32 };
+            copy_slice_bytes(@mutable destination_bytes[byte_len..end_byte], text, 0u64);
+            destination_spans[count] = TextSpan { start: byte_len as u32, len: byte_length as u32 };
             IdentitySliceInternResult {
                 ok: true,
                 id: count as u32,
@@ -320,39 +320,39 @@ machine append_identity(
 }
 
 machine id_slice_intern_from(
-    dst_bytes: @mutable [u8],
-    dst_byte_len: u64,
-    dst_spans: @mutable [TextSpan],
-    dst_count: u64,
-    src_bytes: @[u8],
-    src_spans: @[TextSpan],
-    src_count: u64,
+    destination_bytes: @mutable [u8],
+    destination_byte_length: u64,
+    destination_spans: @mutable [TextSpan],
+    destination_count: u64,
+    source_bytes: @[u8],
+    source_spans: @[TextSpan],
+    source_count: u64,
     src_id: u32
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
+    ensures !result.ok || (result.new_byte_len <= destination_bytes.length && result.new_count <= destination_spans.length)
 {
     let sidx: u64 = src_id as u64;
-    let outcome: IdentitySliceInternResult = match sidx < src_count && sidx < src_spans.length {
+    let outcome: IdentitySliceInternResult = match sidx < source_count && sidx < source_spans.length {
         false -> IdentitySliceInternResult {
                 ok: false,
                 id: 4294967295u32,
-                new_byte_len: dst_byte_len,
-                new_count: dst_count
+                new_byte_len: destination_byte_length,
+                new_count: destination_count
             },
         true -> {
-            let sp: TextSpan = src_spans[sidx];
-            let s_start: u64 = sp.start as u64;
-            let s_len: u64 = sp.len as u64;
-            match s_start <= src_bytes.length && s_len <= src_bytes.length - s_start {
+            let text_span: TextSpan = source_spans[sidx];
+            let s_start: u64 = text_span.start as u64;
+            let s_len: u64 = text_span.len as u64;
+            match s_start <= source_bytes.length && s_len <= source_bytes.length - s_start {
                 true -> {
                     let s_end: u64 = s_start + s_len;
-                    append_identity(dst_bytes, dst_byte_len, dst_spans, dst_count, @src_bytes[s_start..s_end])
+                    append_identity(destination_bytes, destination_byte_length, destination_spans, destination_count, @source_bytes[s_start..s_end])
                 },
                 false -> IdentitySliceInternResult {
                         ok: false,
                         id: 4294967295u32,
-                        new_byte_len: dst_byte_len,
-                        new_count: dst_count
+                        new_byte_len: destination_byte_length,
+                        new_count: destination_count
                     }
             }
         }
@@ -370,9 +370,9 @@ public machine id_slice_text_valid(
     let outcome: bool8 = match index < count && index < spans.length {
         false -> false,
         true -> {
-            let sp: TextSpan = spans[index];
-            let state: u64 = sp.start as u64;
-            let left_bound: u64 = sp.len as u64;
+            let text_span: TextSpan = spans[index];
+            let state: u64 = text_span.start as u64;
+            let left_bound: u64 = text_span.len as u64;
             match left_bound > 0u64 && state <= bytes.length && left_bound <= bytes.length - state {
                 true -> !invalid_text(bytes, state, left_bound),
                 false -> false
@@ -449,9 +449,9 @@ machine validate_single_pass_slice(
     role: u8,
     schema_digest: @[u8; 32],
     permissions: @[ServiceTerminalAuthorityPermission],
-    src_bytes: @[u8],
-    src_spans: @[TextSpan],
-    src_ident_count: u64,
+    source_bytes: @[u8],
+    source_spans: @[TextSpan],
+    source_identifier_count: u64,
     index: u64
 ) -> u8
     requires index <= permissions.length
@@ -467,9 +467,18 @@ machine validate_single_pass_slice(
                     match !digest32_eq(@position.service_schema[..], @schema_digest[..]) {
                         true -> ACC_BIND_ERR_SCHEMA_MISMATCH,
                         false ->
-                            match !id_slice_text_valid(src_bytes, src_spans, src_ident_count, position.requirement_identity) {
+                            match !id_slice_text_valid(source_bytes, source_spans, source_identifier_count, position.requirement_identity) {
                                 true -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
-                                false -> validate_single_pass_slice(role, schema_digest, permissions, src_bytes, src_spans, src_ident_count, index + 1u64)
+                                false ->
+                                    validate_single_pass_slice(
+                                        role,
+                                        schema_digest,
+                                        permissions,
+                                        source_bytes,
+                                        source_spans,
+                                        source_identifier_count,
+                                        index + 1u64
+                                    )
                             }
                     }
             }
@@ -563,11 +572,11 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                         true -> sort_perms_slice(scratch_sorted, count, src_bytes, src_spans, src_ident_count),
                         false -> {}
                     };
-                    let dup: bool8 = match count > 1u64 {
+                    let duplicate: bool8 = match count > 1u64 {
                         true -> has_dup_req_slice(@scratch_sorted[0u64..count], src_bytes, src_spans, src_ident_count, 1u64),
                         false -> false
                     };
-                    match dup {
+                    match duplicate {
                         true ->
                             AcceptedPermissionsSliceResult {
                                 status: ACC_BIND_ERR_DUPLICATE_REQ,

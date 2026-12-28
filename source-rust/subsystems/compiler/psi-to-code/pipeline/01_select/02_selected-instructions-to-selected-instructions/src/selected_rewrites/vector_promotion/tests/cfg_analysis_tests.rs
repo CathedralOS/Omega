@@ -64,18 +64,18 @@ fn insert_late_vzeroupper_shifts_boundary_settlements() {
         }),
         entry_block: SelectedBlockId(0),
         blocks: vec![
-            blk(
+            block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    inst0(
+                    instruction_without_operands(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::SaveFloatingControl {
                             slot: LocalStorageSlotId::Boundary { operation: op_id },
                         },
                         keys.return_unit,
                     ),
-                    inst_prov(
+                    instruction_with_provenance(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::NormalizedForeignCall {
                             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
@@ -90,21 +90,21 @@ fn insert_late_vzeroupper_shifts_boundary_settlements() {
                         },
                     ),
                 ],
-                ret_unit(3, keys.return_unit, 1),
+                return_unit_terminator(3, keys.return_unit, 1),
             ),
-            blk(1, 2, vec![], ret_unit(4, keys.return_unit, 2)),
-            blk(
+            block_from_raw_ids(1, 2, vec![], return_unit_terminator(4, keys.return_unit, 2)),
+            block_from_raw_ids(
                 2,
                 3,
                 vec![],
                 SelectedTerminator::ConditionalBranch {
-                    instruction: inst0(
+                    instruction: instruction_without_operands(
                         SelectedInstructionId(5),
                         SelectedInstructionKind::BranchIfNonZeroI64,
                         keys.jump,
                     ),
-                    when_nonzero: succ(0, 1, 3),
-                    when_zero: succ(1, 2, 4),
+                    when_nonzero: successor_from_raw_ids(0, 1, 3),
+                    when_zero: successor_from_raw_ids(1, 2, 4),
                 },
             ),
         ]
@@ -180,13 +180,14 @@ fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges
         .expect("x86_64 vec256 register class");
     let zero_key = keys.zero_bytes.expect("x86_64 zero_bytes");
 
-    let make_succ =
-        |block_id: u32, edge_id: u64, target_id: u64| succ(block_id, target_id, edge_id);
+    let make_succ = |block_id: u32, edge_id: u64, target_id: u64| {
+        successor_from_raw_ids(block_id, target_id, edge_id)
+    };
     let make_inst = |id: u32, kind: SelectedInstructionKind, constraint| {
-        inst0(SelectedInstructionId(id), kind, constraint)
+        instruction_without_operands(SelectedInstructionId(id), kind, constraint)
     };
     let make_return = |id: u32, edge_id: u64| {
-        ret_term(
+        return_terminator(
             make_inst(id, SelectedInstructionKind::ReturnUnit, keys.return_unit),
             edge_id,
         )
@@ -220,8 +221,8 @@ fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges
         contracts: base_contracts(),
         entry_block: SelectedBlockId(0),
         blocks: vec![
-            blk(0, 1, vec![], make_branch_term(1, 1, 1, 2, 2)),
-            blk(
+            block_from_raw_ids(0, 1, vec![], make_branch_term(1, 1, 1, 2, 2)),
+            block_from_raw_ids(
                 1,
                 2,
                 vec![make_inst(
@@ -231,8 +232,8 @@ fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges
                 )],
                 make_jump_term(3, 3, 3, 4),
             ),
-            blk(2, 3, vec![], make_jump_term(4, 3, 4, 4)),
-            blk(3, 4, vec![], make_return(5, 5)),
+            block_from_raw_ids(2, 3, vec![], make_jump_term(4, 3, 4, 4)),
+            block_from_raw_ids(3, 4, vec![], make_return(5, 5)),
         ]
         .into(),
     };
@@ -305,8 +306,8 @@ fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges
         contracts: base_contracts(),
         entry_block: SelectedBlockId(0),
         blocks: vec![
-            blk(0, 1, vec![], make_branch_term(1, 1, 1, 2, 2)),
-            blk(
+            block_from_raw_ids(0, 1, vec![], make_branch_term(1, 1, 1, 2, 2)),
+            block_from_raw_ids(
                 1,
                 2,
                 vec![make_inst(
@@ -316,8 +317,8 @@ fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges
                 )],
                 make_branch_term(3, 1, 3, 3, 4),
             ),
-            blk(2, 3, vec![], make_jump_term(4, 3, 5, 4)),
-            blk(3, 4, vec![], make_return(5, 6)),
+            block_from_raw_ids(2, 3, vec![], make_jump_term(4, 3, 5, 4)),
+            block_from_raw_ids(3, 4, vec![], make_return(5, 6)),
         ]
         .into(),
     };
@@ -431,50 +432,50 @@ fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
         .units
         .clone();
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let vec_ty = packed_vector_scalar_type();
+    let vec_type = packed_vector_scalar_type();
 
     let make_func = |with_settlement: bool, flag_reader: bool, observe_mm0: bool| {
         let mut vregs = vec![
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(0),
                 vec128_class,
-                vec_ty,
+                vec_type,
                 entry_origin(0, 1),
             ),
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(1),
                 vec128_class,
-                vec_ty,
+                vec_type,
                 entry_origin(1, 2),
             ),
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(2),
                 gpr_class,
                 u64_ty,
                 scratch_origin(1, 1),
             ),
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(3),
                 gpr_class,
                 u64_ty,
                 scratch_origin(2, 1),
             ),
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(4),
                 gpr_class,
                 u64_ty,
                 scratch_origin(3, 2),
             ),
         ];
-        let mut insts = vec![
-            row_inst(
+        let mut instructions = vec![
+            instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::PackedMovemaskU8x16Reg,
                 mm_key,
                 make_operands(mm_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]).into(),
                 mm_row,
             ),
-            row_inst(
+            instruction_from_constraint_row(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::PackedMovemaskU8x16Reg,
                 mm_key,
@@ -506,17 +507,17 @@ fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
             },
         ];
         if flag_reader {
-            vregs.push(plain_vreg(
+            vregs.push(plain_virtual_register(
                 VirtualRegisterId(5),
                 gpr_class,
                 u64_ty,
                 scratch_origin(4, 0),
             ));
-            insts.push(SelectedInstruction {
+            instructions.push(SelectedInstruction {
                 id: SelectedInstructionId(4),
                 kind: SelectedInstructionKind::MaterializeBooleanEqual,
                 constraint: keys.materialize_boolean,
-                operands: (vec![plain_op(
+                operands: (vec![plain_register_operand(
                     0,
                     VirtualRegisterId(5),
                     RegisterOperandAccess::Def,
@@ -530,7 +531,7 @@ fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
             });
         }
         if observe_mm0 {
-            vregs.push(plain_vreg(
+            vregs.push(plain_virtual_register(
                 VirtualRegisterId(6),
                 gpr_class,
                 u64_ty,
@@ -540,18 +541,18 @@ fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
                     byte_offset: 0,
                 },
             ));
-            insts.push(plain_inst(
+            instructions.push(plain_instruction(
                 SelectedInstructionId(5),
                 SelectedInstructionKind::CopyI64,
                 keys.copy_i64,
                 (vec![
-                    plain_op(
+                    plain_register_operand(
                         0,
                         VirtualRegisterId(6),
                         RegisterOperandAccess::Use,
                         gpr_class,
                     ),
-                    plain_op(
+                    plain_register_operand(
                         1,
                         VirtualRegisterId(6),
                         RegisterOperandAccess::Def,
@@ -585,7 +586,13 @@ fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
                 ..empty_contracts(semantic_vocabulary::MachineId::new(1).unwrap(), vregs)
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(0, 1, insts, ret_unit(9, keys.return_unit, 1))].into(),
+            blocks: vec![block_from_raw_ids(
+                0,
+                1,
+                instructions,
+                return_unit_terminator(9, keys.return_unit, 1),
+            )]
+            .into(),
         }
     };
 

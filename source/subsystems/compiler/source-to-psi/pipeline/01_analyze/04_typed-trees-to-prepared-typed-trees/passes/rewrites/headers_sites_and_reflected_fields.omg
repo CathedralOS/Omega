@@ -461,12 +461,16 @@ public machine entered_machine(
     let index: u64 = target as u64;
     let outcome: EnteredMachine = match index < symbols.length {
         true -> {
-            let sym: SymbolEntry = symbols[index];
-            match sym.kind == SYM_KIND_MACHINE {
+            let symbol_id: SymbolEntry = symbols[index];
+            match symbol_id.kind == SYM_KIND_MACHINE {
                 true -> EnteredMachine { valid: true, machine_symbol: target, names_state: false },
                 _ ->
-                    match sym.kind == SYM_KIND_STATE {
-                        true -> EnteredMachine { valid: true, machine_symbol: sym.parent, names_state: true },
+                    match symbol_id.kind == SYM_KIND_STATE {
+                        true -> EnteredMachine {
+                                valid: true,
+                                machine_symbol: symbol_id.parent,
+                                names_state: true
+                            },
                         _ -> EnteredMachine { valid: false, machine_symbol: 0u32, names_state: false }
                     }
             }
@@ -656,25 +660,25 @@ machine scan_clause_sites_pass(
     {
         let outcome: |output|::OutputCounts = match ci < clauses.length {
             true -> {
-                let cl: ClauseExprRow = clauses[ci];
-                let eidx: u64 = cl.expr_handle as u64;
-                let next_len: |output|::OutputCounts = match eidx < exprs.length {
+                let clause_expression_row: ClauseExprRow = clauses[ci];
+                let eidx: u64 = clause_expression_row.expr_handle as u64;
+                let next_length: |output|::OutputCounts = match eidx < exprs.length {
                     true -> {
                         let expression: ExprNodeRow = exprs[eidx];
                         match expression.kind == EXPR_KIND_CALL {
                             true -> {
                                 let ent: EnteredMachine = entered_machine(symbols, expression.target_symbol);
-                                let midx: u64 = ent.machine_symbol as u64;
-                                match ent.valid && midx < machine_summaries.length {
+                                let machine_index: u64 = ent.machine_symbol as u64;
+                                match ent.valid && machine_index < machine_summaries.length {
                                     true -> {
-                                        let summ: MachineParamSummary = machine_summaries[midx];
+                                        let summ: MachineParamSummary = machine_summaries[machine_index];
                                         match summ.param_len > 0u32 && summ.all_type_or_scalar_const {
                                             true -> {
                                                 match out_len.written_count < out.length {
                                                     true -> {
                                                         out[out_len.written_count] = DiscoveredSite {
                                                             kind: SITE_KIND_EXPRESSION,
-                                                            handle: cl.expr_handle,
+                                                            handle: clause_expression_row.expr_handle,
                                                             target_symbol: expression.target_symbol,
                                                             application: expression.application,
                                                             has_application: expression.has_application,
@@ -696,7 +700,7 @@ machine scan_clause_sites_pass(
                     },
                     _ -> out_len
                 };
-                walk(exprs, symbols, machine_summaries, clauses, ci + 1u64, out, next_len)
+                walk(exprs, symbols, machine_summaries, clauses, ci + 1u64, out, next_length)
             },
             _ -> out_len
         };
@@ -928,17 +932,17 @@ public machine lookup_reflection_target(
     let outcome: u8 = match targets.length == 0u64 {
         true -> REFLECT_NONE,
         false -> {
-            let s64: u64 = symbol as u64;
-            match s64 > 0u64 && s64 - 1u64 < targets.length && targets[s64 - 1u64].symbol == symbol {
-                true -> targets[s64 - 1u64].operation,
+            let symbol_index: u64 = symbol as u64;
+            match symbol_index > 0u64 && symbol_index - 1u64 < targets.length && targets[symbol_index - 1u64].symbol == symbol {
+                true -> targets[symbol_index - 1u64].operation,
                 false ->
-                    match s64 < targets.length && targets[s64].symbol == symbol {
-                        true -> targets[s64].operation,
+                    match symbol_index < targets.length && targets[symbol_index].symbol == symbol {
+                        true -> targets[symbol_index].operation,
                         false -> {
-                            let first_sym: u64 = targets[0u64].symbol as u64;
-                            match s64 >= first_sym {
+                            let first_symbol: u64 = targets[0u64].symbol as u64;
+                            match symbol_index >= first_symbol {
                                 true -> {
-                                    let delta: u64 = s64 - first_sym;
+                                    let delta: u64 = symbol_index - first_symbol;
                                     match delta < targets.length && targets[delta].symbol == symbol {
                                         true -> targets[delta].operation,
                                         false -> scan(targets, 0u64, symbol)
@@ -993,12 +997,12 @@ public machine find_reflection_site(
     {
         let outcome: ReflectionSiteMatch = match index < stmts.length {
             true -> {
-                let st: StmtNodeRow = stmts[index];
-                match st.kind == STMT_KIND_CALL {
+                let statement_node_row: StmtNodeRow = stmts[index];
+                match statement_node_row.kind == STMT_KIND_CALL {
                     true -> {
-                        let op_entry: u8 = lookup_reflection_target(targets, st.target_symbol);
-                        match op_entry != REFLECT_NONE {
-                            true -> ReflectionSiteMatch { found: true, stmt_index: index, operation: op_entry },
+                        let operation_entry: u8 = lookup_reflection_target(targets, statement_node_row.target_symbol);
+                        match operation_entry != REFLECT_NONE {
+                            true -> ReflectionSiteMatch { found: true, stmt_index: index, operation: operation_entry },
                             _ -> scan(stmts, targets, index + 1u64)
                         }
                     },
@@ -1053,7 +1057,7 @@ public machine plan_record_field_expansion(
                         included_field_count: 0u64
                     },
                 _ -> {
-                    let ctx_err: u8 = match has_written_context && has_borrowed_context {
+                    let context_error: u8 = match has_written_context && has_borrowed_context {
                         true ->
                             match written_context_id == borrowed_context_id {
                                 true -> REFLECT_ERR_NONE,
@@ -1065,18 +1069,18 @@ public machine plan_record_field_expansion(
                                 _ -> REFLECT_ERR_MISSING_CONTEXT
                             }
                     };
-                    match ctx_err != REFLECT_ERR_NONE {
+                    match context_error != REFLECT_ERR_NONE {
                         true -> RecordExpansionPlan {
-                                err_kind: ctx_err,
+                                err_kind: context_error,
                                 resolved_context_identity: 0u32,
                                 included_field_count: 0u64
                             },
                         _ -> {
-                            let resolved_ctx: u32 = match has_written_context {
+                            let resolved_context: u32 = match has_written_context {
                                 true -> written_context_id,
                                 _ -> borrowed_context_id
                             };
-                            scan_members(operation, resolved_ctx, members, 0u64, included_fields_out, 0u64)
+                            scan_members(operation, resolved_context, members, 0u64, included_fields_out, 0u64)
                         }
                     }
                 }
@@ -1107,14 +1111,14 @@ public machine plan_record_field_expansion(
                         },
                     _ -> {
                         let include: bool8 = operation == REFLECT_INSPECT || !mask.is_erased;
-                        let next_len: u64 = match include && out_len < included_fields_out.length {
+                        let next_length: u64 = match include && out_len < included_fields_out.length {
                             true -> {
                                 included_fields_out[out_len] = mask.field_symbol;
                                 out_len + 1u64
                             },
                             _ -> out_len
                         };
-                        scan_members(operation, resolved_ctx, members, index + 1u64, included_fields_out, next_len)
+                        scan_members(operation, resolved_ctx, members, index + 1u64, included_fields_out, next_length)
                     }
                 }
             },

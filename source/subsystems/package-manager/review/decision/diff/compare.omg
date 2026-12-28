@@ -276,12 +276,12 @@ machine charge_row_bytes(
     reaches none
 {
     let max_u64: u64 = 18446744073709551615u64;
-    let cur_b: u64 = accumulator.bytes;
-    let cur_c: u64 = accumulator.count;
-    let outcome: bool8 = match b_left <= max_u64 - b_right && (b_left + b_right) <= max_u64 - cur_b && cur_c < max_u64 {
+    let current_byte_count: u64 = accumulator.bytes;
+    let current_count: u64 = accumulator.count;
+    let outcome: bool8 = match b_left <= max_u64 - b_right && (b_left + b_right) <= max_u64 - current_byte_count && current_count < max_u64 {
         true -> {
-            accumulator.count = cur_c + 1u64;
-            accumulator.bytes = cur_b + b_left + b_right;
+            accumulator.count = current_count + 1u64;
+            accumulator.bytes = current_byte_count + b_left + b_right;
             true
         },
         _ -> false
@@ -370,14 +370,14 @@ machine emit_row_changes_step(
     candidate_context: u64,
     li: u64,
     ri: u64,
-    out: @mutable [PackagePolicyRowChange],
+    output: @mutable [PackagePolicyRowChange],
     width: u64
 ) -> MergeRowsSliceResult
     requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN
         && candidate.length <= MAX_UNBOUNDED_MERGE_LEN
         && li <= baseline.length
         && ri <= candidate.length
-        && width <= out.length
+        && width <= output.length
     reaches none
     terminates by baseline.length - li + candidate.length - ri
 {
@@ -390,10 +390,10 @@ machine emit_row_changes_step(
                     let cmp: i8 = row_key_cmp(right, count);
                     match cmp < 0i8 {
                         true -> {
-                            match width < out.length {
+                            match width < output.length {
                                 false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                 true -> {
-                                    out[width] = PackagePolicyRowChange {
+                                    output[width] = PackagePolicyRowChange {
                                         change_kind: CHANGE_REMOVED,
                                         has_baseline: true,
                                         has_candidate: false,
@@ -414,7 +414,7 @@ machine emit_row_changes_step(
                                         candidate_context,
                                         li + 1u64,
                                         ri,
-                                        out,
+                                        output,
                                         width + 1u64
                                     )
                                 }
@@ -423,14 +423,14 @@ machine emit_row_changes_step(
                         _ -> {
                             match cmp > 0i8 {
                                 true -> {
-                                    match width < out.length {
+                                    match width < output.length {
                                         false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
                                             let req: bool8 = match existing_package {
                                                 true -> count.update_requires_decision,
                                                 _ -> count.initial_requires_decision
                                             };
-                                            out[width] = PackagePolicyRowChange {
+                                            output[width] = PackagePolicyRowChange {
                                                 change_kind: CHANGE_ADDED,
                                                 has_baseline: false,
                                                 has_candidate: true,
@@ -451,7 +451,7 @@ machine emit_row_changes_step(
                                                 candidate_context,
                                                 li,
                                                 ri + 1u64,
-                                                out,
+                                                output,
                                                 width + 1u64
                                             )
                                         }
@@ -469,18 +469,18 @@ machine emit_row_changes_step(
                                                 candidate_context,
                                                 li + 1u64,
                                                 ri + 1u64,
-                                                out,
+                                                output,
                                                 width
                                             ),
                                         _ -> {
-                                            match width < out.length {
+                                            match width < output.length {
                                                 false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                                 true -> {
                                                     let req: bool8 = match existing_package {
                                                         true -> right.update_requires_decision || count.update_requires_decision,
                                                         _ -> count.initial_requires_decision
                                                     };
-                                                    out[width] = PackagePolicyRowChange {
+                                                    output[width] = PackagePolicyRowChange {
                                                         change_kind: CHANGE_MODIFIED,
                                                         has_baseline: true,
                                                         has_candidate: true,
@@ -501,7 +501,7 @@ machine emit_row_changes_step(
                                                         candidate_context,
                                                         li + 1u64,
                                                         ri + 1u64,
-                                                        out,
+                                                        output,
                                                         width + 1u64
                                                     )
                                                 }
@@ -514,11 +514,11 @@ machine emit_row_changes_step(
                     }
                 },
                 _ -> {
-                    match width < out.length {
+                    match width < output.length {
                         false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                         true -> {
                             let second: AcceptanceRowSummary = baseline[li];
-                            out[width] = PackagePolicyRowChange {
+                            output[width] = PackagePolicyRowChange {
                                 change_kind: CHANGE_REMOVED,
                                 has_baseline: true,
                                 has_candidate: false,
@@ -539,7 +539,7 @@ machine emit_row_changes_step(
                                 candidate_context,
                                 li + 1u64,
                                 ri,
-                                out,
+                                output,
                                 width + 1u64
                             )
                         }
@@ -550,7 +550,7 @@ machine emit_row_changes_step(
         _ -> {
             match ri < candidate.length {
                 true -> {
-                    match width < out.length {
+                    match width < output.length {
                         false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                         true -> {
                             let third: AcceptanceRowSummary = candidate[ri];
@@ -558,7 +558,7 @@ machine emit_row_changes_step(
                                 true -> third.update_requires_decision,
                                 _ -> third.initial_requires_decision
                             };
-                            out[width] = PackagePolicyRowChange {
+                            output[width] = PackagePolicyRowChange {
                                 change_kind: CHANGE_ADDED,
                                 has_baseline: false,
                                 has_candidate: true,
@@ -579,7 +579,7 @@ machine emit_row_changes_step(
                                 candidate_context,
                                 li,
                                 ri + 1u64,
-                                out,
+                                output,
                                 width + 1u64
                             )
                         }
@@ -603,7 +603,7 @@ public machine merge_acceptance_rows_into(
     has_candidate_context: bool8,
     candidate_context: u64,
     budget: @mutable ChangeBudget,
-    out: @mutable [PackagePolicyRowChange]
+    output: @mutable [PackagePolicyRowChange]
 ) -> MergeRowsSliceResult
     reaches none
 {
@@ -615,9 +615,9 @@ public machine merge_acceptance_rows_into(
             match !count_row_changes_step(baseline, candidate, occurrence_changed, 0u64, 0u64, @mutable accumulator) {
                 true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                 _ -> {
-                    let st: u8 = budget_charge_changed(budget, accumulator.count, accumulator.bytes);
-                    match st != COMPARE_OK {
-                        true -> MergeRowsSliceResult { len: 0u64, status: st },
+                    let budget_charge_changed_status: u8 = budget_charge_changed(budget, accumulator.count, accumulator.bytes);
+                    match budget_charge_changed_status != COMPARE_OK {
+                        true -> MergeRowsSliceResult { len: 0u64, status: budget_charge_changed_status },
                         _ ->
                             emit_row_changes_step(
                                 baseline,
@@ -628,7 +628,7 @@ public machine merge_acceptance_rows_into(
                                 candidate_context,
                                 0u64,
                                 0u64,
-                                out,
+                                output,
                                 0u64
                             )
                     }
@@ -723,11 +723,11 @@ machine count_binding_replacements(
                     match cmp > 0i8 {
                         true -> count_binding_replacements(old_b, new_b, oi, ni + 1u64, accumulator),
                         _ -> {
-                            let next_acc: u64 = match old_b[oi].selected_key != new_b[ni].selected_key {
+                            let next_accumulator: u64 = match old_b[oi].selected_key != new_b[ni].selected_key {
                                 true -> accumulator + 1u64,
                                 _ -> accumulator
                             };
-                            count_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, next_acc)
+                            count_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, next_accumulator)
                         }
                     }
                 }
@@ -742,44 +742,44 @@ machine emit_binding_replacements(
     new_b: @[BindingSelection],
     oi: u64,
     ni: u64,
-    out: @mutable [SourceReplacement],
+    output: @mutable [SourceReplacement],
     width: u64
 ) -> ReplacementsSliceResult
     requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN
         && new_b.length <= MAX_UNBOUNDED_MERGE_LEN
         && oi <= old_b.length
         && ni <= new_b.length
-        && width <= out.length
+        && width <= output.length
     reaches none
     terminates by old_b.length - oi + new_b.length - ni
 {
     let outcome: ReplacementsSliceResult = match oi < old_b.length && ni < new_b.length {
         false -> ReplacementsSliceResult { len: width, status: COMPARE_OK },
         true -> {
-            let prev: BindingSelection = old_b[oi];
+            let previous_binding_selection: BindingSelection = old_b[oi];
             let curr: BindingSelection = new_b[ni];
-            let cmp: i8 = binding_cmp(prev, curr);
+            let cmp: i8 = binding_cmp(previous_binding_selection, curr);
             match cmp < 0i8 {
-                true -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni, out, width),
+                true -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni, output, width),
                 _ -> {
                     match cmp > 0i8 {
-                        true -> emit_binding_replacements(old_b, new_b, oi, ni + 1u64, out, width),
+                        true -> emit_binding_replacements(old_b, new_b, oi, ni + 1u64, output, width),
                         _ -> {
-                            match prev.selected_key != curr.selected_key {
-                                false -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, out, width),
+                            match previous_binding_selection.selected_key != curr.selected_key {
+                                false -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, output, width),
                                 true -> {
-                                    match width < out.length {
+                                    match width < output.length {
                                         false -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
-                                            out[width] = SourceReplacement {
+                                            output[width] = SourceReplacement {
                                                 is_root: false,
-                                                requester: prev.requester,
-                                                purpose: prev.purpose,
-                                                alias_id: prev.alias_id,
-                                                baseline_key: prev.selected_key,
+                                                requester: previous_binding_selection.requester,
+                                                purpose: previous_binding_selection.purpose,
+                                                alias_id: previous_binding_selection.alias_id,
+                                                baseline_key: previous_binding_selection.selected_key,
                                                 candidate_key: curr.selected_key
                                             };
-                                            emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, out, width + 1u64)
+                                            emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, output, width + 1u64)
                                         }
                                     }
                                 }
@@ -802,7 +802,7 @@ public machine compare_source_replacements_into(
     old_bindings: @[BindingSelection],
     new_bindings: @[BindingSelection],
     budget: @mutable ChangeBudget,
-    out: @mutable [SourceReplacement]
+    output: @mutable [SourceReplacement]
 ) -> ReplacementsSliceResult
     reaches none
 {
@@ -818,16 +818,16 @@ public machine compare_source_replacements_into(
                         _ -> 0u64
                     };
                     let total_count: u64 = count_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, init_count);
-                    let st: u8 = budget_charge_source_replacements(budget, total_count);
-                    match st != COMPARE_OK {
-                        true -> ReplacementsSliceResult { len: 0u64, status: st },
+                    let budget_charge_source_replacements_status: u8 = budget_charge_source_replacements(budget, total_count);
+                    match budget_charge_source_replacements_status != COMPARE_OK {
+                        true -> ReplacementsSliceResult { len: 0u64, status: budget_charge_source_replacements_status },
                         _ -> {
                             match root_changed {
                                 true -> {
-                                    match out.length > 0u64 {
+                                    match output.length > 0u64 {
                                         false -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
-                                            out[0u64] = SourceReplacement {
+                                            output[0u64] = SourceReplacement {
                                                 is_root: true,
                                                 requester: 0u64,
                                                 purpose: 0u8,
@@ -835,11 +835,11 @@ public machine compare_source_replacements_into(
                                                 baseline_key: old_root,
                                                 candidate_key: new_root
                                             };
-                                            emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, out, 1u64)
+                                            emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, output, 1u64)
                                         }
                                     }
                                 },
-                                false -> emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, out, 0u64)
+                                false -> emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, output, 0u64)
                             }
                         }
                     }

@@ -148,13 +148,21 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
     assert!(library.ends_with(".dll") && export.starts_with("__omega_slot_"));
     for (name, is_dll) in [("number_application.exe", false), (*library, true)] {
         let bytes = fs::read(output.join(name)).unwrap();
-        let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
-        assert_eq!(&bytes[pe..pe + 4], b"PE\0\0");
+        let pe_header_offset = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[pe_header_offset..pe_header_offset + 4], b"PE\0\0");
         assert_eq!(
-            u16::from_le_bytes(bytes[pe + 4..pe + 6].try_into().unwrap()),
+            u16::from_le_bytes(
+                bytes[pe_header_offset + 4..pe_header_offset + 6]
+                    .try_into()
+                    .unwrap()
+            ),
             0xaa64
         );
-        let characteristics = u16::from_le_bytes(bytes[pe + 22..pe + 24].try_into().unwrap());
+        let characteristics = u16::from_le_bytes(
+            bytes[pe_header_offset + 22..pe_header_offset + 24]
+                .try_into()
+                .unwrap(),
+        );
         assert_eq!(characteristics & 0x2000 != 0, is_dll);
         assert!(
             bytes
@@ -200,7 +208,7 @@ fn require_native_suppliers(consumer: &Path, output: &Path, expected: usize) {
     let components: Vec<_> = fs::read_dir(output)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "so"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "so"))
         .collect();
     assert_eq!(
         components.len(),
@@ -388,7 +396,7 @@ fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
     let supplier_build = read("supplier/build.omg");
     let supplier = read("supplier/main.omg");
     let build = read("application/build.omg");
-    let main = read("application/main.omg");
+    let main_source = read("application/main.omg");
     for (provider, value, require_termination) in [
         ("ObservedWait", "1", true),
         ("ObservedWait", "0", true),
@@ -409,7 +417,7 @@ fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
                 ),
                 (
                     "application/main.omg",
-                    &main.replace("store(0", &format!("store({value}")),
+                    &main_source.replace("store(0", &format!("store({value}")),
                 ),
             ],
         );
@@ -540,7 +548,7 @@ fn a_fused_supplier_cannot_publish_an_unranked_wait() {
     let supplier = read("supplier/main.omg");
     let build = read("application/build.omg")
         .replace("CompositionMode::Independent", "CompositionMode::Fused");
-    let main = read("application/main.omg").replace("store(0", "store(1");
+    let main_source = read("application/main.omg").replace("store(0", "store(1");
     for (provider, require_termination) in [("ObservedWait", true), ("ImmediateWait", false)] {
         let scratch = project::stage(
             "fused-selected-wait",
@@ -554,10 +562,10 @@ fn a_fused_supplier_cannot_publish_an_unranked_wait() {
                     "application/build.omg",
                     &build.replace("ObservedWait", provider),
                 ),
-                ("application/main.omg", &main),
+                ("application/main.omg", &main_source),
             ],
         );
-        let project_dir = scratch.path().join("application");
+        let project_directory = scratch.path().join("application");
         for command in [
             &[
                 "build",
@@ -576,9 +584,10 @@ fn a_fused_supplier_cannot_publish_an_unranked_wait() {
                 "build.omg",
             ][..],
         ] {
-            let (ok, diagnostic) = project::status(&project::omega(&project_dir, command));
+            let (command_succeeded, diagnostic) =
+                project::status(&project::omega(&project_directory, command));
             assert_eq!(
-                ok, !require_termination,
+                command_succeeded, !require_termination,
                 "{provider} {command:?}: {diagnostic}"
             );
             if require_termination {

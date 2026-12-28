@@ -1,5 +1,5 @@
 // 1:1 Omega port of
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs`.
 //
 // Central host import routing, authority validation, capability binding, and
@@ -195,12 +195,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },
@@ -305,13 +305,13 @@ public machine lookup_sorted_structural_type(
     outcome
 
     machine binary_search_interior(
-        ids: @[u64],
+        identifiers: @[u64],
         limit_index: u64,
         needle: u64,
         low_index: u64,
         span: u64
     ) -> StructuralTypeLookupResult
-        requires limit_index <= ids.length
+        requires limit_index <= identifiers.length
         requires low_index <= limit_index
         requires span <= limit_index - low_index
         terminates by span
@@ -325,13 +325,13 @@ public machine lookup_sorted_structural_type(
                     false -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                     true -> {
                         let midpoint: u64 = low_index + half;
-                        let candidate_id: u64 = ids[midpoint];
+                        let candidate_id: u64 = identifiers[midpoint];
                         match candidate_id == needle {
                             true -> StructuralTypeLookupResult { found: true, row_index: midpoint, used_direct_slot: false },
                             false ->
                                 match candidate_id < needle {
-                                    true -> binary_search_interior(ids, limit_index, needle, midpoint + 1u64, span_minus_one - half),
-                                    false -> binary_search_interior(ids, limit_index, needle, low_index, half)
+                                    true -> binary_search_interior(identifiers, limit_index, needle, midpoint + 1u64, span_minus_one - half),
+                                    false -> binary_search_interior(identifiers, limit_index, needle, low_index, half)
                                 }
                         }
                     }
@@ -776,17 +776,17 @@ public machine dispatch_foreign_host_import_slot(
     machine dispatch_priority_range(
         probes: @[u8],
         probe_index: u64,
-        pre_fs_limit: u64,
-        fs_failed: bool8,
-        fs_descriptor_io: bool8,
-        mapped_fs: bool8
+        pre_filesystem_limit: u64,
+        filesystem_failed: bool8,
+        filesystem_descriptor_io: bool8,
+        mapped_filesystem: bool8
     ) -> ForeignDispatchOutcome
         requires probes.length == PROBE_TABLE_LENGTH
-        requires pre_fs_limit == 9u64
-        requires probe_index <= pre_fs_limit
-        terminates by pre_fs_limit - probe_index
+        requires pre_filesystem_limit == 9u64
+        requires probe_index <= pre_filesystem_limit
+        terminates by pre_filesystem_limit - probe_index
     {
-        let outcome: ForeignDispatchOutcome = match probe_index < pre_fs_limit {
+        let outcome: ForeignDispatchOutcome = match probe_index < pre_filesystem_limit {
             true -> {
                 let probe_state: u8 = probes[probe_index];
                 let adapter_id: u8 = (probe_index + 2u64) as u8;
@@ -798,7 +798,15 @@ public machine dispatch_foreign_host_import_slot(
                         },
                     false ->
                         match probe_state == PROBE_NONE {
-                            true -> dispatch_priority_range(probes, probe_index + 1u64, pre_fs_limit, fs_failed, fs_descriptor_io, mapped_fs),
+                            true ->
+                                dispatch_priority_range(
+                                    probes,
+                                    probe_index + 1u64,
+                                    pre_filesystem_limit,
+                                    filesystem_failed,
+                                    filesystem_descriptor_io,
+                                    mapped_filesystem
+                                ),
                             false ->
                                 ForeignDispatchOutcome {
                                     status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
@@ -810,7 +818,7 @@ public machine dispatch_foreign_host_import_slot(
             },
             false ->
                 // Step 2: context.filesystem.admit(...) & descriptor_io sponsor gate.
-                match fs_failed {
+                match filesystem_failed {
                     true ->
                         ForeignDispatchOutcome {
                             status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
@@ -818,7 +826,7 @@ public machine dispatch_foreign_host_import_slot(
                             failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
                         },
                     false ->
-                        match fs_descriptor_io {
+                        match filesystem_descriptor_io {
                             true -> {
                                 let sponsor_probe: u8 = probes[9u64];
                                 match sponsor_probe == PROBE_ADMITTED {
@@ -845,7 +853,7 @@ public machine dispatch_foreign_host_import_slot(
                                         }
                                 }
                             },
-                            false -> dispatch_post_filesystem(probes, 10u64, mapped_fs)
+                            false -> dispatch_post_filesystem(probes, 10u64, mapped_filesystem)
                         }
                 }
         };
@@ -855,7 +863,7 @@ public machine dispatch_foreign_host_import_slot(
     machine dispatch_post_filesystem(
         probes: @[u8],
         probe_index: u64,
-        mapped_fs: bool8
+        mapped_filesystem: bool8
     ) -> ForeignDispatchOutcome
         requires probes.length == PROBE_TABLE_LENGTH
         requires probe_index <= PROBE_TABLE_LENGTH
@@ -873,7 +881,7 @@ public machine dispatch_foreign_host_import_slot(
                         },
                     false ->
                         match probe_state == PROBE_NONE {
-                            true -> dispatch_post_filesystem(probes, probe_index + 1u64, mapped_fs),
+                            true -> dispatch_post_filesystem(probes, probe_index + 1u64, mapped_filesystem),
                             false ->
                                 ForeignDispatchOutcome {
                                     status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
@@ -884,7 +892,7 @@ public machine dispatch_foreign_host_import_slot(
                 }
             },
             false ->
-                match mapped_fs {
+                match mapped_filesystem {
                     true ->
                         ForeignDispatchOutcome {
                             status: DISPATCH_STATUS_ERR_UNMATCHED_MAPPED,

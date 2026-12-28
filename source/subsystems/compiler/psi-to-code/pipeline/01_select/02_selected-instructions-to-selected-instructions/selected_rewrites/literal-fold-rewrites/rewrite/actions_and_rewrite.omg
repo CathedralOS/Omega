@@ -1,6 +1,6 @@
 // 1:1 port of literal_fold_rewrites/selected_lowering/literal_fold/compute/{actions.rs, function_rewrite.rs, usage.rs}.
 
-use pairs/pair_predicates.omg as pp;
+use pairs/pair_predicates.omg;
 
 public data RegUseSummary [copy] {
     defs: u32;
@@ -76,50 +76,50 @@ machine clear_summaries_loop(
 
 machine accumulate_summaries_loop(
     operands: @[SummaryOperand],
-    op_index: u64,
+    operand_index: u64,
     summaries: @mutable [RegUseSummary]
 ) -> u8
-    requires op_index <= operands.length
-    terminates by operands.length - op_index
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
 {
-    let outcome: u8 = match op_index >= operands.length {
+    let outcome: u8 = match operand_index >= operands.length {
         true -> 0u8,
         _ -> {
-            let operation: SummaryOperand = operands[op_index];
-            let reg_idx: u64 = operation.vreg as u64;
-            match reg_idx >= summaries.length {
-                true -> accumulate_summaries_loop(operands, op_index + 1u64, summaries),
+            let operand: SummaryOperand = operands[operand_index];
+            let register_index: u64 = operand.vreg as u64;
+            match register_index >= summaries.length {
+                true -> accumulate_summaries_loop(operands, operand_index + 1u64, summaries),
                 _ -> {
-                    let current: RegUseSummary = summaries[reg_idx];
-                    match operation.access == |pp|::ACCESS_DEF {
+                    let current: RegUseSummary = summaries[register_index];
+                    match operand.access == |pair_predicates|::ACCESS_DEF {
                         true -> {
-                            let next_defs: u32 = saturate_inc_u32(current.defs);
-                            summaries[reg_idx].defs = next_defs;
-                            summaries[reg_idx].disqualified = current.disqualified || next_defs > 1u32;
-                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
+                            let next_definitions: u32 = saturate_inc_u32(current.defs);
+                            summaries[register_index].defs = next_definitions;
+                            summaries[register_index].disqualified = current.disqualified || next_definitions > 1u32;
+                            accumulate_summaries_loop(operands, operand_index + 1u64, summaries)
                         },
                         _ -> {
-                            match operation.access == |pp|::ACCESS_USE {
+                            match operand.access == |pair_predicates|::ACCESS_USE {
                                 true -> {
                                     match current.has_use {
                                         true -> {
-                                            summaries[reg_idx].disqualified = true;
-                                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
+                                            summaries[register_index].disqualified = true;
+                                            accumulate_summaries_loop(operands, operand_index + 1u64, summaries)
                                         },
                                         _ -> {
-                                            summaries[reg_idx].has_use = true;
-                                            summaries[reg_idx].use_block = operation.block_index;
-                                            summaries[reg_idx].use_in_body = operation.in_block_body;
-                                            summaries[reg_idx].use_inst_index = operation.inst_index;
-                                            summaries[reg_idx].use_operand = operation.operand;
-                                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
+                                            summaries[register_index].has_use = true;
+                                            summaries[register_index].use_block = operand.block_index;
+                                            summaries[register_index].use_in_body = operand.in_block_body;
+                                            summaries[register_index].use_inst_index = operand.inst_index;
+                                            summaries[register_index].use_operand = operand.operand;
+                                            accumulate_summaries_loop(operands, operand_index + 1u64, summaries)
                                         }
                                     }
                                 },
                                 _ -> {
                                     // Both ACCESS_USE_DEF and any unknown access tag fail closed.
-                                    summaries[reg_idx].disqualified = true;
-                                    accumulate_summaries_loop(operands, op_index + 1u64, summaries)
+                                    summaries[register_index].disqualified = true;
+                                    accumulate_summaries_loop(operands, operand_index + 1u64, summaries)
                                 }
                             }
                         }
@@ -132,23 +132,23 @@ machine accumulate_summaries_loop(
 }
 
 machine disqualify_edge_regs_loop(
-    edge_regs: @[u32],
+    edge_registers: @[u32],
     edge_index: u64,
     summaries: @mutable [RegUseSummary]
 ) -> u8
-    requires edge_index <= edge_regs.length
-    terminates by edge_regs.length - edge_index
+    requires edge_index <= edge_registers.length
+    terminates by edge_registers.length - edge_index
 {
-    let outcome: u8 = match edge_index >= edge_regs.length {
+    let outcome: u8 = match edge_index >= edge_registers.length {
         true -> 0u8,
         _ -> {
-            let reg_idx: u64 = edge_regs[edge_index] as u64;
-            match reg_idx < summaries.length {
+            let register_index: u64 = edge_registers[edge_index] as u64;
+            match register_index < summaries.length {
                 true -> {
-                    summaries[reg_idx].disqualified = true;
-                    disqualify_edge_regs_loop(edge_regs, edge_index + 1u64, summaries)
+                    summaries[register_index].disqualified = true;
+                    disqualify_edge_regs_loop(edge_registers, edge_index + 1u64, summaries)
                 },
-                _ -> disqualify_edge_regs_loop(edge_regs, edge_index + 1u64, summaries)
+                _ -> disqualify_edge_regs_loop(edge_registers, edge_index + 1u64, summaries)
             }
         }
     };
@@ -172,8 +172,8 @@ public machine build_reg_use_summaries(
     edge_regs: @[u32],
     summaries: @mutable [RegUseSummary]
 ) -> u8 {
-    let no_meta_regs: [u32; 0] = [];
-    build_reg_use_summaries_with_metadata(operands, edge_regs, @no_meta_regs[..], summaries)
+    let no_metadata_registers: [u32; 0] = [];
+    build_reg_use_summaries_with_metadata(operands, edge_regs, @no_metadata_registers[..], summaries)
 }
 
 public machine sole_use(
@@ -244,12 +244,12 @@ machine partition_point_u32_loop(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 true -> {
-                    match sorted[mid] < needle {
-                        true -> partition_point_u32_loop(sorted, mid + 1u64, hi, needle),
-                        _ -> partition_point_u32_loop(sorted, lo, mid, needle)
+                    match sorted[midpoint] < needle {
+                        true -> partition_point_u32_loop(sorted, midpoint + 1u64, hi, needle),
+                        _ -> partition_point_u32_loop(sorted, lo, midpoint, needle)
                     }
                 },
                 _ -> lo
@@ -328,11 +328,11 @@ public machine compute_function_fold_steps(
     let outcome: FoldUsageResult = match inst_plus_term_count > 9223372036854775807u64 {
         true -> FoldUsageResult { ok: false, validation_steps: 0u64, applied: 0u64 },
         _ -> {
-            let two_inst: u64 = inst_plus_term_count + inst_plus_term_count;
-            match vreg_count > max_u64 - two_inst {
+            let two_instruction: u64 = inst_plus_term_count + inst_plus_term_count;
+            match vreg_count > max_u64 - two_instruction {
                 true -> FoldUsageResult { ok: false, validation_steps: 0u64, applied: 0u64 },
                 _ -> {
-                    let s1: u64 = vreg_count + two_inst;
+                    let s1: u64 = vreg_count + two_instruction;
                     match s1 > max_u64 - successor_site_count {
                         true -> FoldUsageResult { ok: false, validation_steps: 0u64, applied: 0u64 },
                         _ -> {
@@ -344,10 +344,10 @@ public machine compute_function_fold_steps(
                                     match scan_plus_edges > 2147483647u64 {
                                         true -> FoldUsageResult { ok: false, validation_steps: 0u64, applied: 0u64 },
                                         _ -> {
-                                            let per_def: u64 = scan_plus_edges + scan_plus_edges;
-                                            match per_def <= 2147483647u64 && audited_implicit_defs_total <= 2147483647u64 {
+                                            let per_definition: u64 = scan_plus_edges + scan_plus_edges;
+                                            match per_definition <= 2147483647u64 && audited_implicit_defs_total <= 2147483647u64 {
                                                 true -> {
-                                                    let audit_steps: u64 = audited_implicit_defs_total * per_def;
+                                                    let audit_steps: u64 = audited_implicit_defs_total * per_definition;
                                                     match base_steps > 18446744073709551615u64 - audit_steps {
                                                         true -> FoldUsageResult { ok: false, validation_steps: 0u64, applied: 0u64 },
                                                         _ ->
@@ -374,22 +374,22 @@ public machine compute_function_fold_steps(
 }
 
 machine redensify_spill_vregs_loop(
-    spill_vregs: @mutable [u32],
-    removed_vregs_sorted: @[u32],
+    spill_virtual_registers: @mutable [u32],
+    removed_virtual_registers_sorted: @[u32],
     index: u64
 ) -> bool8
-    requires index <= spill_vregs.length
-    terminates by spill_vregs.length - index
+    requires index <= spill_virtual_registers.length
+    terminates by spill_virtual_registers.length - index
 {
-    let outcome: bool8 = match index >= spill_vregs.length {
+    let outcome: bool8 = match index >= spill_virtual_registers.length {
         true -> true,
         _ -> {
-            let lowered: LowerIdResult = lower_id_validated_sorted(spill_vregs[index], removed_vregs_sorted);
+            let lowered: LowerIdResult = lower_id_validated_sorted(spill_virtual_registers[index], removed_virtual_registers_sorted);
             match !lowered.ok {
                 true -> false,
                 _ -> {
-                    spill_vregs[index] = lowered.value;
-                    redensify_spill_vregs_loop(spill_vregs, removed_vregs_sorted, index + 1u64)
+                    spill_virtual_registers[index] = lowered.value;
+                    redensify_spill_vregs_loop(spill_virtual_registers, removed_virtual_registers_sorted, index + 1u64)
                 }
             }
         }

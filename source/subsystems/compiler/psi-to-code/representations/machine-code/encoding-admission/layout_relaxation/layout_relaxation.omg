@@ -265,18 +265,18 @@ machine bs_block_offset(
             match half < span && half < entries.length - lo {
                 false -> LookupResult { found: false, offset: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    match mid < entries.length && remaining >= 1u64 {
+                    match midpoint < entries.length && remaining >= 1u64 {
                         false -> LookupResult { found: false, offset: 0u64 },
                         true -> {
-                            let entry: BlockOffsetEntry = entries[mid];
+                            let entry: BlockOffsetEntry = entries[midpoint];
                             match entry.block == block_id {
                                 true -> LookupResult { found: true, offset: entry.offset },
                                 false ->
                                     match entry.block < block_id {
                                         true -> {
-                                            let right_lo: u64 = mid + 1u64;
+                                            let right_lo: u64 = midpoint + 1u64;
                                             let right_span: u64 = remaining - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> bs_block_offset(entries, block_id, right_lo, right_span),
@@ -348,9 +348,9 @@ public machine branch_preserves_edge(
 ) -> bool8 {
     let outcome: bool8 = match original.kind == BRANCH_JUMP && current.kind == BRANCH_JUMP {
         true -> {
-            let hdr_ok: bool8 = original.source_block == current.source_block && original.target_edge == current.target_edge && original.target_block == current.target_block
+            let header_ok: bool8 = original.source_block == current.source_block && original.target_edge == current.target_edge && original.target_block == current.target_block
                 && original.decoded_effects == current.decoded_effects && current.decoded_effects == form.encoded_effects;
-            match hdr_ok {
+            match header_ok {
                 false -> false,
                 true -> {
                     let target_lookup: LookupResult = lookup_block_offset(offsets, current.target_block);
@@ -367,12 +367,12 @@ public machine branch_preserves_edge(
                 false -> false,
                 true -> {
                     let ft_lookup: LookupResult = lookup_block_offset(offsets, current.fallthrough_block);
-                    let hdr_ok: bool8 = original.predicate == current.predicate && original.source_block == current.source_block && original.target_edge == current.target_edge
+                    let header_ok: bool8 = original.predicate == current.predicate && original.source_block == current.source_block && original.target_edge == current.target_edge
                         && original.target_block == current.target_block && original.fallthrough_edge == current.fallthrough_edge && original.fallthrough_block == current.fallthrough_block
                         && ft_lookup.found && ft_lookup.offset == end_offset && current.fallthrough_offset == end_offset && original.decoded_effects == current.decoded_effects
                         && current.decoded_effects == form.encoded_effects && original.decoded_register_reads == current.decoded_register_reads
                         && current.decoded_register_reads == form.register_reads;
-                    match hdr_ok {
+                    match header_ok {
                         false -> false,
                         true -> {
                             let target_lookup: LookupResult = lookup_block_offset(offsets, current.target_block);
@@ -418,7 +418,7 @@ machine find_control_form_loop(
     forms: @[FormAlternative],
     instruction: u64,
     alternative_id: u64,
-    byte_len: u64,
+    byte_length: u64,
     index: u64
 ) -> u64
     requires index <= forms.length
@@ -428,9 +428,9 @@ machine find_control_form_loop(
         true -> forms.length,
         false -> {
             let field_value: FormAlternative = forms[index];
-            match field_value.instruction == instruction && field_value.alternative_id == alternative_id && field_value.byte_len == byte_len {
+            match field_value.instruction == instruction && field_value.alternative_id == alternative_id && field_value.byte_len == byte_length {
                 true -> index,
-                false -> find_control_form_loop(forms, instruction, alternative_id, byte_len, index + 1u64)
+                false -> find_control_form_loop(forms, instruction, alternative_id, byte_length, index + 1u64)
             }
         }
     };
@@ -439,7 +439,7 @@ machine find_control_form_loop(
 
 machine block_ranges_in_bounds(
     blocks: @[BlockLayout],
-    rows_len: u64,
+    rows_length: u64,
     index: u64
 ) -> bool8
     requires index <=
@@ -451,9 +451,9 @@ machine block_ranges_in_bounds(
         true -> true,
         false -> {
             let block: BlockLayout = blocks[index];
-            match block.inst_start <= rows_len && block.inst_len <= rows_len - block.inst_start {
+            match block.inst_start <= rows_length && block.inst_len <= rows_length - block.inst_start {
                 false -> false,
-                true -> block_ranges_in_bounds(blocks, rows_len, index + 1u64)
+                true -> block_ranges_in_bounds(blocks, rows_length, index + 1u64)
             }
         }
     };
@@ -478,21 +478,21 @@ machine fallthrough_commits_loop(
                 true -> commits,
                 false -> {
                     let block_id: BlockLayout = blocks[index];
-                    let next_blk: BlockLayout = blocks[index + 1u64];
+                    let next_block: BlockLayout = blocks[index + 1u64];
                     let is_commit: bool8 = match block_id.inst_len == 0u64 {
                         true -> false,
                         false -> {
-                            let last_off: u64 = block_id.inst_len - 1u64;
+                            let last_offset: u64 = block_id.inst_len - 1u64;
                             let start: u64 = block_id.inst_start;
-                            match last_off <= 0xffffffffffffffffu64 - start {
+                            match last_offset <= 0xffffffffffffffffu64 - start {
                                 false -> false,
                                 true -> {
-                                    let last_idx: u64 = start + last_off;
-                                    match last_idx < rows.length {
+                                    let last_index: u64 = start + last_offset;
+                                    match last_index < rows.length {
                                         false -> false,
                                         true -> {
-                                            let last_row: FormRow = rows[last_idx];
-                                            last_row.byte_len > 0u64 && last_row.branch.kind == BRANCH_JUMP && last_row.branch.target_block == next_blk.block
+                                            let last_row: FormRow = rows[last_index];
+                                            last_row.byte_len > 0u64 && last_row.branch.kind == BRANCH_JUMP && last_row.branch.target_block == next_block.block
                                         }
                                     }
                                 }
@@ -600,18 +600,18 @@ machine validate_row_pair(
                                                 && next_block_id == source.branch.target_block && is_last_in_block;
                                             match is_elided_fallthrough {
                                                 true -> {
-                                                    let src_form_idx: u64 = find_control_form_loop(
+                                                    let source_form_index: u64 = find_control_form_loop(
                                                         control_forms,
                                                         source.instruction,
                                                         source.alternative_id,
                                                         source.byte_len,
                                                         0u64
                                                     );
-                                                    match src_form_idx < control_forms.length {
+                                                    match source_form_index < control_forms.length {
                                                         false -> StepResult { status: ERR_ARTIFACT_MISMATCH, next_offset: end_offset },
                                                         true -> {
-                                                            let src_form: FormAlternative = control_forms[src_form_idx];
-                                                            match preserves_fallthrough_jump(source, row, true, src_form, offsets) {
+                                                            let source_form: FormAlternative = control_forms[source_form_index];
+                                                            match preserves_fallthrough_jump(source, row, true, source_form, offsets) {
                                                                 true -> StepResult { status: STATUS_OK, next_offset: end_offset },
                                                                 false -> StepResult { status: ERR_ARTIFACT_MISMATCH, next_offset: end_offset }
                                                             }
@@ -619,22 +619,22 @@ machine validate_row_pair(
                                                     }
                                                 },
                                                 false -> {
-                                                    let form_idx: u64 = find_control_form_loop(
+                                                    let form_index: u64 = find_control_form_loop(
                                                         control_forms,
                                                         row.instruction,
                                                         row.alternative_id,
                                                         row.byte_len,
                                                         0u64
                                                     );
-                                                    match form_idx < control_forms.length {
+                                                    match form_index < control_forms.length {
                                                         false -> StepResult { status: ERR_ARTIFACT_MISMATCH, next_offset: end_offset },
                                                         true -> {
-                                                            let form: FormAlternative = control_forms[form_idx];
+                                                            let form: FormAlternative = control_forms[form_index];
                                                             let family_ok: bool8 = row.alternative_family == source.alternative_family && form.family == row.alternative_family;
                                                             let unchanged_form: bool8 = row.alternative_id == source.alternative_id && row.byte_len == source.byte_len;
-                                                            let shortened_cond: bool8 = !elide_fallthrough && row.branch.kind == BRANCH_CONDITIONAL
+                                                            let shortened_condition: bool8 = !elide_fallthrough && row.branch.kind == BRANCH_CONDITIONAL
                                                                 && form.is_shortened && row.byte_len < source.byte_len;
-                                                            match family_ok && (unchanged_form || shortened_cond) && branch_preserves_edge(
+                                                            match family_ok && (unchanged_form || shortened_condition) && branch_preserves_edge(
                                                                     source.branch,
                                                                     row.branch,
                                                                     form,
@@ -664,7 +664,7 @@ machine validate_block_rows_loop(
     after_rows: @[FormRow],
     before_start: u64,
     after_start: u64,
-    inst_len: u64,
+    instruction_length: u64,
     position: u64,
     output_byte_offset: u64,
     has_next_block: bool8,
@@ -673,10 +673,10 @@ machine validate_block_rows_loop(
     control_forms: @[FormAlternative],
     elide_fallthrough: bool8
 ) -> StepResult
-    requires position <= inst_len
-    terminates by inst_len - position
+    requires position <= instruction_length
+    terminates by instruction_length - position
 {
-    let outcome: StepResult = match position >= inst_len {
+    let outcome: StepResult = match position >= instruction_length {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
             match position <= before_rows.length {
@@ -719,7 +719,7 @@ machine validate_block_rows_loop(
                                                         true -> {
                                                             let source: FormRow = before_rows[b_idx];
                                                             let destination: FormRow = after_rows[a_idx];
-                                                            let is_last: bool8 = position + 1u64 == inst_len;
+                                                            let is_last: bool8 = position + 1u64 == instruction_length;
                                                             let step: StepResult = validate_row_pair(
                                                                 source,
                                                                 destination,
@@ -739,7 +739,7 @@ machine validate_block_rows_loop(
                                                                         after_rows,
                                                                         before_start,
                                                                         after_start,
-                                                                        inst_len,
+                                                                        instruction_length,
                                                                         position + 1u64,
                                                                         step.next_offset,
                                                                         has_next_block,
@@ -769,37 +769,37 @@ machine validate_blocks_loop(
     offsets: @[BlockOffsetEntry],
     control_forms: @[FormAlternative],
     elide_fallthrough: bool8,
-    blk_idx: u64,
+    block_index: u64,
     output_byte_offset: u64
 ) -> StepResult
-    requires blk_idx <= before_blocks.length
-    terminates by before_blocks.length - blk_idx
+    requires block_index <= before_blocks.length
+    terminates by before_blocks.length - block_index
 {
-    let outcome: StepResult = match blk_idx >= before_blocks.length {
+    let outcome: StepResult = match block_index >= before_blocks.length {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
-            match blk_idx < after_blocks.length {
+            match block_index < after_blocks.length {
                 false -> StepResult {
                         status: ERR_ARTIFACT_MISMATCH,
                         next_offset: output_byte_offset
                     },
                 true -> {
-                    let original: BlockLayout = before_blocks[blk_idx];
-                    let block: BlockLayout = after_blocks[blk_idx];
-                    let off_lu: LookupResult = lookup_block_offset(offsets, block.block);
-                    match original.block != block.block || block.offset != output_byte_offset || original.inst_len != block.inst_len || !off_lu.found
-                            || off_lu.offset != block.offset {
+                    let original: BlockLayout = before_blocks[block_index];
+                    let block: BlockLayout = after_blocks[block_index];
+                    let offset_lu: LookupResult = lookup_block_offset(offsets, block.block);
+                    match original.block != block.block || block.offset != output_byte_offset || original.inst_len != block.inst_len || !offset_lu.found
+                            || offset_lu.offset != block.offset {
                         true -> StepResult {
                                 status: ERR_ARTIFACT_MISMATCH,
                                 next_offset: output_byte_offset
                             },
                         false -> {
-                            let has_next: bool8 = blk_idx + 1u64 < before_blocks.length;
-                            let next_id: u64 = match blk_idx + 1u64 < before_blocks.length {
-                                true -> before_blocks[blk_idx + 1u64].block,
+                            let has_next: bool8 = block_index + 1u64 < before_blocks.length;
+                            let next_id: u64 = match block_index + 1u64 < before_blocks.length {
+                                true -> before_blocks[block_index + 1u64].block,
                                 false -> 0u64
                             };
-                            let rows_res: StepResult = validate_block_rows_loop(
+                            let rows_result: StepResult = validate_block_rows_loop(
                                 before_rows,
                                 after_rows,
                                 original.inst_start,
@@ -813,19 +813,19 @@ machine validate_blocks_loop(
                                 control_forms,
                                 elide_fallthrough
                             );
-                            match rows_res.status != STATUS_OK {
-                                true -> rows_res,
+                            match rows_result.status != STATUS_OK {
+                                true -> rows_result,
                                 false ->
-                                    match rows_res.next_offset < block.offset {
+                                    match rows_result.next_offset < block.offset {
                                         true -> StepResult {
                                                 status: ERR_ARTIFACT_MISMATCH,
-                                                next_offset: rows_res.next_offset
+                                                next_offset: rows_result.next_offset
                                             },
                                         false ->
-                                            match block.byte_count != rows_res.next_offset - block.offset {
+                                            match block.byte_count != rows_result.next_offset - block.offset {
                                                 true -> StepResult {
                                                         status: ERR_ARTIFACT_MISMATCH,
-                                                        next_offset: rows_res.next_offset
+                                                        next_offset: rows_result.next_offset
                                                     },
                                                 false ->
                                                     validate_blocks_loop(
@@ -836,8 +836,8 @@ machine validate_blocks_loop(
                                                         offsets,
                                                         control_forms,
                                                         elide_fallthrough,
-                                                        blk_idx + 1u64,
-                                                        rows_res.next_offset
+                                                        block_index + 1u64,
+                                                        rows_result.next_offset
                                                     )
                                             }
                                     }
@@ -861,14 +861,14 @@ public machine validate_function_transition(
     control_forms: @[FormAlternative],
     elide_fallthrough: bool8
 ) -> u64 {
-    let hdr_ok: bool8 = after_hdr.selected == before_hdr.selected && after_hdr.
+    let header_ok: bool8 = after_hdr.selected == before_hdr.selected && after_hdr.
 
     machine == before_hdr.machine && after_hdr.pre_layout == before_hdr.pre_layout && after_hdr.policy == before_hdr.policy && after_hdr.architecture == before_hdr.architecture && after_hdr.architecture == ARCH_X86_64 && after_hdr.function_machine == before_hdr.function_machine && before_blocks.length == after_blocks.length && offsets_strictly_sorted(
         offsets
     )
         && blocks_have_unique_ids_loop(before_blocks, 0u64);
 
-    let selected_outcome: u64 = match hdr_ok {
+    let selected_outcome: u64 = match header_ok {
         false -> ERR_ARTIFACT_MISMATCH,
         true -> {
             let outcome: StepResult = validate_blocks_loop(

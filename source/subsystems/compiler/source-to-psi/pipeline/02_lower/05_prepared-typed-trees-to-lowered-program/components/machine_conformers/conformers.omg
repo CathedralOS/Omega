@@ -126,9 +126,9 @@ public machine scan_authored_contracts_loop(
         true -> AuthoredContractFlags { inherit_requires: !has_req, inherit_ensures: !has_ens },
         false -> {
             let count: ContractClauseRow = clauses[index];
-            let next_req: bool8 = has_req || (count.kind == CLAUSE_REQUIRES && count.has_keyword_span);
+            let next_requirement: bool8 = has_req || (count.kind == CLAUSE_REQUIRES && count.has_keyword_span);
             let next_ens: bool8 = has_ens || (count.kind == CLAUSE_ENSURES && count.has_keyword_span);
-            scan_authored_contracts_loop(clauses, index + 1u64, next_req, next_ens)
+            scan_authored_contracts_loop(clauses, index + 1u64, next_requirement, next_ens)
         }
     };
     outcome
@@ -203,12 +203,12 @@ public machine check_value_binder_correspondence_loop(
     let outcome: BinderCheckResult = match index >= required.length {
         true -> BinderCheckResult { status: MC_OK, count: required.length },
         false -> {
-            let req: RequiredBinderSpec = required[index];
+            let required_binder_specification: RequiredBinderSpec = required[index];
             let parameter: ReqParamRow = params[index];
             match parameter.kind != PARAM_CONST && parameter.kind != PARAM_VALUE {
                 true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
                 false ->
-                    match parameter.scalar_tag != req.expected_scalar_tag {
+                    match parameter.scalar_tag != required_binder_specification.expected_scalar_tag {
                         true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
                         false -> check_value_binder_correspondence_loop(required, params, index + 1u64)
                     }

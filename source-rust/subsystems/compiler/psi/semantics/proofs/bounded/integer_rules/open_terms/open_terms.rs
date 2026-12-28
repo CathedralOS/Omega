@@ -450,16 +450,16 @@ impl Normalizer {
         raw_coeff: BigInt,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
-        let coeff = self.coefficient(if negate {
+        let coefficient = self.coefficient(if negate {
             raw_coeff.negate()
         } else {
             raw_coeff
         });
-        if coeff.is_zero() {
+        if coefficient.is_zero() {
             return Ok(());
         }
         self.charge(1)?;
-        acc.constant = self.coefficient(acc.constant.add(&coeff));
+        acc.constant = self.coefficient(acc.constant.add(&coefficient));
         Ok(())
     }
 
@@ -473,12 +473,12 @@ impl Normalizer {
         if monomial.is_constant() {
             return self.add_constant(acc, raw_coeff, negate);
         }
-        let coeff = self.coefficient(if negate {
+        let coefficient = self.coefficient(if negate {
             raw_coeff.negate()
         } else {
             raw_coeff
         });
-        if coeff.is_zero() {
+        if coefficient.is_zero() {
             return Ok(());
         }
         self.charge(1)?;
@@ -494,7 +494,7 @@ impl Normalizer {
                                     .as_ref()
                                     .expect("occupied inline slot")
                                     .1
-                                    .add(&coeff),
+                                    .add(&coefficient),
                             );
                             if merged.is_zero() {
                                 for shift_index in term_index..(*len - 1) {
@@ -519,14 +519,14 @@ impl Normalizer {
                     for shift_index in (insert_pos..*len).rev() {
                         slots[shift_index + 1] = slots[shift_index].take();
                     }
-                    slots[insert_pos] = Some((monomial, coeff));
+                    slots[insert_pos] = Some((monomial, coefficient));
                     *len += 1;
                 } else {
                     let mut vec = Vec::with_capacity(INLINE_MONOMIALS * 2);
                     for slot in slots.iter_mut().take(insert_pos) {
                         vec.push(slot.take().expect("occupied inline slot"));
                     }
-                    vec.push((monomial, coeff));
+                    vec.push((monomial, coefficient));
                     for slot in slots.iter_mut().take(*len).skip(insert_pos) {
                         vec.push(slot.take().expect("occupied inline slot"));
                     }
@@ -536,7 +536,7 @@ impl Normalizer {
             TermStorage::Heap(vec) => {
                 match vec.binary_search_by(|(existing, _)| existing.cmp(&monomial)) {
                     Ok(index) => {
-                        let merged = self.coefficient(vec[index].1.add(&coeff));
+                        let merged = self.coefficient(vec[index].1.add(&coefficient));
                         if merged.is_zero() {
                             vec.remove(index);
                         } else {
@@ -544,7 +544,7 @@ impl Normalizer {
                         }
                     }
                     Err(index) => {
-                        vec.insert(index, (monomial, coeff));
+                        vec.insert(index, (monomial, coefficient));
                     }
                 }
             }
@@ -754,31 +754,31 @@ impl Normalizer {
         &mut self,
         term: &'a IntegerMathTerm,
         negate: bool,
-        acc: &mut NormalForm<'a>,
+        accumulator: &mut NormalForm<'a>,
     ) -> Result<(), ClosedIntegerEvaluationError> {
         match term {
             IntegerMathTerm::IntegerLiteral(literal) => {
-                self.add_constant(acc, big_integer_literal(*literal), negate)
+                self.add_constant(accumulator, big_integer_literal(*literal), negate)
             }
             IntegerMathTerm::MathValue { .. } => self.add_term(
-                acc,
+                accumulator,
                 Monomial::Single(Cow::Borrowed(term)),
                 BigInt::from_u128(1),
                 negate,
             ),
             IntegerMathTerm::Add(left, right) => {
-                self.accumulate(left, negate, acc)?;
-                self.accumulate(right, negate, acc)
+                self.accumulate(left, negate, accumulator)?;
+                self.accumulate(right, negate, accumulator)
             }
             IntegerMathTerm::Subtract(left, right) => {
-                self.accumulate(left, negate, acc)?;
-                self.accumulate(right, !negate, acc)
+                self.accumulate(left, negate, accumulator)?;
+                self.accumulate(right, !negate, accumulator)
             }
             IntegerMathTerm::Multiply(left, right) => {
                 let left_form = self.normalize(left)?;
                 let right_form = self.normalize(right)?;
                 let prod = self.product(&left_form, &right_form)?;
-                self.merge(acc, prod, negate)
+                self.merge(accumulator, prod, negate)
             }
             IntegerMathTerm::Embed(_)
             | IntegerMathTerm::ShiftLeft { .. }
@@ -795,12 +795,12 @@ impl Normalizer {
                     && &expanded != term
                 {
                     let expanded_form = self.normalize(&expanded)?;
-                    return self.merge(acc, expanded_form.into_owned(), negate);
+                    return self.merge(accumulator, expanded_form.into_owned(), negate);
                 }
                 match ClosedIntegerEvaluator::default().evaluate_closed(term)? {
-                    Some(value) => self.add_constant(acc, value, negate),
+                    Some(value) => self.add_constant(accumulator, value, negate),
                     None => self.add_term(
-                        acc,
+                        accumulator,
                         Monomial::Single(Cow::Borrowed(term)),
                         BigInt::from_u128(1),
                         negate,

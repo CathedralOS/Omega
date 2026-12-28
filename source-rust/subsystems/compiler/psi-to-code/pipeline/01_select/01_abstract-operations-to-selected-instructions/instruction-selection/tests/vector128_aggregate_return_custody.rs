@@ -105,9 +105,9 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         ),
     ];
 
-    let mut param_decl = parameter_at(1, ty(3));
-    param_decl.access = StructuralAccess::Owned;
-    let result_decl = StructuralResultDeclaration {
+    let mut parameter_declaration = parameter_at(1, ty(3));
+    parameter_declaration.access = StructuralAccess::Owned;
+    let result_declaration = StructuralResultDeclaration {
         place: place(99),
         structural_type: ty(4),
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -142,8 +142,8 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         attachment: None,
         entry: block_id(1),
         parameters: std::sync::Arc::from([]),
-        structural_parameters: std::sync::Arc::from([param_decl.clone()]),
-        result: AbstractFunctionResult::Structural(result_decl),
+        structural_parameters: std::sync::Arc::from([parameter_declaration.clone()]),
+        result: AbstractFunctionResult::Structural(result_declaration),
         entry_claims: std::sync::Arc::from([]),
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
@@ -159,12 +159,12 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
     .unwrap();
 
     let policy = CallingPolicy::native_for_target(target);
-    let param_shape = ValueShape::vector128(2);
+    let parameter_shape = ValueShape::vector128(2);
     let return_shape = ValueShape::integer(16, 2);
     let call_plan = evaluate_call_plan(
         policy,
         &CallSignature {
-            parameters: vec![param_shape],
+            parameters: vec![parameter_shape],
             result: Some(return_shape),
         },
     )
@@ -201,12 +201,12 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
     lowered.target = target;
     lowered.functions[0].graph.call_plan = call_plan.clone();
     lowered.functions[0].graph.parameters = vec![TargetStructuralParameter {
-        place: param_decl.place,
+        place: parameter_declaration.place,
         structural_type: ty(3),
-        multiplicity: param_decl.multiplicity,
-        access: param_decl.access,
+        multiplicity: parameter_declaration.multiplicity,
+        access: parameter_declaration.access,
         projected_qualifications: Vec::new().into(),
-        shape: param_shape,
+        shape: parameter_shape,
         placement: call_plan.parameters[0].clone(),
     }]
     .into();

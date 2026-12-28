@@ -1,8 +1,8 @@
 use filesystem/platforms/windows/raw/control.omg;
-use filesystem/platforms/windows/raw/native.omg as win_io;
-use filesystem/platforms/windows/raw/position_native.omg as position_io;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
+use filesystem/platforms/windows/raw/position_native.omg;
 use filesystem/platforms/windows/raw/transfer.omg;
-use filesystem/platforms/windows/raw/transfer_native.omg as transfer_io;
+use filesystem/platforms/windows/raw/transfer_native.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Shared acquisition and cleanup for positioned transfers on the caller's own
@@ -12,7 +12,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 data WindowsPinnedAccessResult {
     case Error(code: u32);
-    case Value(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, access: u32);
+    case Value(handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent, access: u32);
 }
 
 machine windows_positioned_error(
@@ -26,13 +26,13 @@ machine windows_positioned_error(
 }
 
 machine windows_positioned_handle(
-    handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+    handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
 ) -> u64 {
-    |numeric|::narrow_i64_to_u64_wrapping(handle as - |transfer_io|::WindowsSynchronousFileOrAbsent)
+    |numeric|::narrow_i64_to_u64_wrapping(handle as - |transfer_native|::WindowsSynchronousFileOrAbsent)
 }
 
 machine windows_positioned_close(
-    handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+    handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
 ) -> i32
     blocks?
 {
@@ -44,27 +44,29 @@ machine windows_positioned_pin(
 ) -> WindowsPinnedAccessResult
     blocks?
 {
-    let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
-    transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+    let duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
+    transition (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? query(duplicate),
         false -> failed()
     }
 
     machine failed(
     ) -> WindowsPinnedAccessResult {
-        WindowsPinnedAccessResult::Error { code: |win_io|::WindowsFilesystemIo::c_get_last_error() }
+        WindowsPinnedAccessResult::Error {
+            code: |windows_native_io|::WindowsFilesystemIo::c_get_last_error()
+        }
     }
 
     machine query(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent
     ) -> WindowsPinnedAccessResult
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
         blocks?
     {
-        mutable information: |position_io|::WindowsNativeObjectBasicInfo;
+        mutable information: |position_native|::WindowsNativeObjectBasicInfo;
         mutable returned: u32 = 0;
-        let raw: i64 = duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent;
-        let status: i32 = blocks? |position_io|::WindowsFilesystemPositionIo::object_access(raw, 0, @mutable information, 56, @mutable returned);
+        let raw: i64 = duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent;
+        let status: i32 = blocks? |position_native|::WindowsFilesystemPositionIo::object_access(raw, 0, @mutable information, 56, @mutable returned);
         transition status == 0 {
             true -> blocks? complete(duplicate, information.granted_access, returned),
             false -> blocks? query_failed(duplicate, status)
@@ -72,11 +74,11 @@ machine windows_positioned_pin(
     }
 
     machine complete(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         access: u32,
         returned: u32
     ) -> WindowsPinnedAccessResult
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
         blocks?
     {
         transition returned == 56 {
@@ -86,23 +88,23 @@ machine windows_positioned_pin(
     }
 
     machine query_failed(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         status: i32
     ) -> WindowsPinnedAccessResult
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
         blocks?
     {
-        let code: u32 = |win_io|::WindowsFilesystemIo::c_status_to_error(status);
+        let code: u32 = |windows_native_io|::WindowsFilesystemIo::c_status_to_error(status);
         transition {
             _ -> blocks? refuse(duplicate, code)
         }
     }
 
     machine refuse(
-        duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        duplicate: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         code: u32
     ) -> WindowsPinnedAccessResult
-        requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (duplicate as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
         blocks?
     {
         let released: i32 = blocks? windows_positioned_close(duplicate);
@@ -111,7 +113,7 @@ machine windows_positioned_pin(
 }
 
 machine windows_positioned_finish(
-    handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+    handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
     saved: i64,
     result: i64
 ) -> i64
@@ -148,7 +150,7 @@ machine windows_positioned_finish(
 }
 
 machine windows_positioned_seek_failed(
-    handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+    handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
     saved: i64,
     position: i64
 ) -> i64

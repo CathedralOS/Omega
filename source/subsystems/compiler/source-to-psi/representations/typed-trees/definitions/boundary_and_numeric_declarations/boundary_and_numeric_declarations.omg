@@ -75,11 +75,11 @@ public machine classify_process_exit_completion(
 ) -> u8
     reaches none
 {
-    let ok: bool8 = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
+    let check_passed: bool8 = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
         && cand.sig_lifetime_count == 0u32 && cand.sig_type_param_count == 0u32 && cand.sig_callback_param_count == 0u32 && !cand.suspends && !cand.blocks
         && cand.declares_no_crash_route && cand.unconditional_terminates && cand.param_count == 1u32 && !cand.param_is_erased && !cand.param_is_const
         && !cand.param_is_mutable && cand.param_is_i32 && cand.return_is_nominal_never && cand.sealed_process_exit_intrinsic;
-    transition ok {
+    transition check_passed {
         true -> COMP_EXTERNAL_PROCESS_EXIT,
         false -> COMP_NORMAL_RETURN
     }

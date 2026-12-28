@@ -513,14 +513,14 @@ machine OmegaScalarCompiler::declares_console_service(
         }
     }
     machine read_byte_cases(cursor: i32, limit: i32, seen: i32, io_res: i32, item: OmegaCallableSignatureSyntax, data_idx: i32, first_case: i32) {
-        let c0: OmegaDataCaseSyntax = self.parser.data_cases[first_case];
-        let c1: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 1];
-        let c2: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 2];
-        transition (c0.payload_field_count == 0) && (self.span_equals(source, c0.name.start, c0.name.end, "Eof") == 1) &&
-            (c1.payload_field_count == 1) && (self.span_equals(source, c1.name.start, c1.name.end, "Byte") == 1) &&
-            (c2.payload_field_count == 0) && (self.span_equals(source, c2.name.start, c2.name.end, "Error") == 1) {
+        let eof_case: OmegaDataCaseSyntax = self.parser.data_cases[first_case];
+        let byte_case: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 1];
+        let error_case: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 2];
+        transition (eof_case.payload_field_count == 0) && (self.span_equals(source, eof_case.name.start, eof_case.name.end, "Eof") == 1) &&
+            (byte_case.payload_field_count == 1) && (self.span_equals(source, byte_case.name.start, byte_case.name.end, "Byte") == 1) &&
+            (error_case.payload_field_count == 0) && (self.span_equals(source, error_case.name.start, error_case.name.end, "Error") == 1) {
             true -> read_byte_payload(cursor, limit, seen, io_res, item, data_idx,
-                self.parser.type_references[self.parser.data_payload_fields[c1.first_payload_field].type_reference])
+                self.parser.type_references[self.parser.data_payload_fields[byte_case.first_payload_field].type_reference])
             _ -> 0
         }
     }
@@ -807,11 +807,11 @@ machine OmegaScalarCompiler::check_io_result_cases(
         _ -> 0
     }
     machine cases(first_case: i32) {
-        let c0: OmegaDataCaseSyntax = self.parser.data_cases[first_case];
-        let c1: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 1];
-        transition (c0.payload_field_count == 1) && (self.span_equals(source, c0.name.start, c0.name.end, "Error") == 1) &&
-            (c1.payload_field_count == 1) && (self.span_equals(source, c1.name.start, c1.name.end, "Ok") == 1) {
-            true -> ok_type(self.parser.type_references[self.parser.data_payload_fields[c1.first_payload_field].type_reference])
+        let error_case: OmegaDataCaseSyntax = self.parser.data_cases[first_case];
+        let success_case: OmegaDataCaseSyntax = self.parser.data_cases[first_case + 1];
+        transition (error_case.payload_field_count == 1) && (self.span_equals(source, error_case.name.start, error_case.name.end, "Error") == 1) &&
+            (success_case.payload_field_count == 1) && (self.span_equals(source, success_case.name.start, success_case.name.end, "Ok") == 1) {
+            true -> ok_type(self.parser.type_references[self.parser.data_payload_fields[success_case.first_payload_field].type_reference])
             _ -> 0
         }
     }

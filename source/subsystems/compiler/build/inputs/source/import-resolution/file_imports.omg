@@ -194,8 +194,8 @@ public machine select_toolchain_import(
             }
         },
         false -> {
-            let core_res: CoreRelativeResult = core_relative_strip(relative);
-            match core_res.status != CORE_STRIP_OK {
+            let core_result: CoreRelativeResult = core_relative_strip(relative);
+            match core_result.status != CORE_STRIP_OK {
                 true ->
                     FileSelectionOutcome {
                         kind: SELECTION_ERR_TOOLCHAIN_INVALID,
@@ -510,8 +510,8 @@ machine has_omg_extension(
             let s2: u8 = bytes[end - 2u64];
             let s3: u8 = bytes[end - 1u64];
             // Must not be "/.omg" either.
-            let prev: u8 = bytes[end - 5u64];
-            prev != 47u8 && s0 == 46u8 && s1 == 111u8 && s2 == 109u8 && s3 == 103u8
+            let previous: u8 = bytes[end - 5u64];
+            previous != 47u8 && s0 == 46u8 && s1 == 111u8 && s2 == 109u8 && s3 == 103u8
         }
     };
     outcome

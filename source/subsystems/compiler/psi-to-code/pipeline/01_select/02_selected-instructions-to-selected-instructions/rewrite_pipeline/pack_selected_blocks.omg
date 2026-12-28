@@ -1,7 +1,7 @@
 // Blocks own instruction spans in selection order. Local rewrites shrink
 // those spans without moving their successors. Slide survivors left in
 // order so the next pass sees only instructions still owned by a block.
-use {native_selected_instructions}/selected_instruction_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg;
 
 data Result [copy] {
     case Packed(count: u64);
@@ -9,14 +9,14 @@ data Result [copy] {
 }
 
 machine pack(
-    blocks: @mutable [|ir|::SelectedBlockEntry],
-    instructions: @mutable [|ir|::SelectedInstructionEntry]
+    blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry]
 ) -> Result {
     visit(blocks, instructions, 0, 0, 0)
 
     machine visit(
-        blocks: @mutable [|ir|::SelectedBlockEntry],
-        instructions: @mutable [|ir|::SelectedInstructionEntry],
+        blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+        instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64,
         read_end: u64,
         write: u64
@@ -56,7 +56,7 @@ machine pack(
     }
 
     machine move_left(
-        rows: @mutable [|ir|::SelectedInstructionEntry],
+        rows: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         from: u64,
         to: u64,
         count: u64

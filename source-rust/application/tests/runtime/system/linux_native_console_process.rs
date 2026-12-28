@@ -334,19 +334,19 @@ terminates? {
 
 #[test]
 fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-native-console-process",
         &[("build.omg", CP_BUILD), ("main.omg", CP_MAIN)],
     );
-    let dir = dir.path();
-    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
+    let directory = directory.path();
+    let built = project::omega(directory, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/linux_cp_test"))
-        .current_dir(dir)
+    let ran = Command::new(directory.join("out/linux_cp_test"))
+        .current_dir(directory)
         .output()
         .unwrap();
     assert!(
@@ -367,15 +367,15 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let out_dir = format!("out-{target}");
+        let output_directory = format!("out-{target}");
         let cross = project::omega(
-            dir,
+            directory,
             &[
                 "build",
                 "--target",
                 target,
                 "--build-dir",
-                &out_dir,
+                &output_directory,
                 "build.omg",
             ],
         );
@@ -389,7 +389,7 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
 
 #[test]
 fn linux_native_console_process_requires_program_launch_ceiling() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-native-console-process-reach",
         &[
             (
@@ -437,7 +437,7 @@ reaches |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch {
         ],
     );
     let output = project::omega(
-        dir.path(),
+        directory.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
     let reason = String::from_utf8_lossy(&output.stderr);

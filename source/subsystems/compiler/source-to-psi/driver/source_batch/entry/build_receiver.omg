@@ -5,7 +5,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use {stage07_build_custody}/receiver.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/types/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
@@ -135,7 +135,7 @@ machine names_plan(
     parameter: |machines|::StateParameterNode,
     generation: u32
 ) -> bool8 {
-    let handle: |rel|::PageHandle = parameter.type_reference;
+    let handle: |relocation|::PageHandle = parameter.type_reference;
     let index: u64 = (handle.arena_index as u64) -| 1;
     let outcome: bool8 = match {
         handle.generation != generation || handle.arena_index == 0 || index >= table.count || index >= table.nodes.length -> false,
@@ -167,7 +167,7 @@ machine validate_parameter(
     let kind: u8 = |typed|::type_kind(pool, referee);
     let nominal: bool8 = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
     let symbol: u32 = |typed|::type_data_a(pool, referee);
-    let refs: [|receiver|::TypeRefEntry; 2] = [
+    let references: [|receiver|::TypeRefEntry; 2] = [
         |receiver|::TypeRefEntry {
             kind: match mutable_borrow {
                 true -> |receiver|::TYPE_REF_REFERENCE,
@@ -187,7 +187,7 @@ machine validate_parameter(
             ..
         }
     ];
-    |receiver|::source_receiver(entry, @refs[..])
+    |receiver|::source_receiver(entry, @references[..])
 }
 
 public machine refusal_message(

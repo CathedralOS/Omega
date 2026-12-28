@@ -4,8 +4,8 @@
 // - `native_bindings.omg`: entry facade
 // - `bindings.omg`, `function_field.omg`, `function_field_provenance.omg`, `provenance.omg`: binding and provenance verification
 
-use function_field.omg as ff;
-use function_field_provenance.omg as ffp;
+use function_field.omg;
+use function_field_provenance.omg;
 use provenance.omg as prov;
 
 // 1. bindings.omg
@@ -14,9 +14,9 @@ public machine nb_resolve_function_field_candidate(
     target_member_hash: u64,
     pointer_bytes: u64,
     require_readable: bool8,
-    candidates: @[|ff|::FunctionFieldCandidate]
-) -> |ff|::FunctionFieldResult {
-    |ff|::resolve_function_field_candidate(owner_matches, target_member_hash, pointer_bytes, require_readable, candidates)
+    candidates: @[|function_field|::FunctionFieldCandidate]
+) -> |function_field|::FunctionFieldResult {
+    |function_field|::resolve_function_field_candidate(owner_matches, target_member_hash, pointer_bytes, require_readable, candidates)
 }
 
 // 3. function_field_provenance.omg
@@ -26,18 +26,19 @@ public machine nb_dense_machine_set_contains(
     overflow_len: u64,
     id: u64
 ) -> bool8
-    requires overflow_len <= overflow.length {
-    |ffp|::dense_machine_set_contains(words, overflow, overflow_len, id)
+    requires overflow_len <= overflow.length
+{
+    |function_field_provenance|::dense_machine_set_contains(words, overflow, overflow_len, id)
 }
 
 public machine nb_parameter_has_backing_grant(
-    param: |ffp|::ParamSupplyRow,
-    quals: @[|ffp|::ParamQualRow],
+    param: |function_field_provenance|::ParamSupplyRow,
+    quals: @[|function_field_provenance|::ParamQualRow],
     has_region_field: bool8,
     region_field_identity: u64,
     granted_domain_id: u64
 ) -> bool8 {
-    |ffp|::parameter_has_backing_grant(param, quals, has_region_field, region_field_identity, granted_domain_id)
+    |function_field_provenance|::parameter_has_backing_grant(param, quals, has_region_field, region_field_identity, granted_domain_id)
 }
 
 // 4. provenance.omg

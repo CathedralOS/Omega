@@ -19,18 +19,22 @@ pub(crate) const REG_SP: RegMask = 1_u128 << 31;
 pub(crate) const REG_FLAGS: RegMask = 1_u128 << 64;
 
 #[inline]
-pub(crate) const fn gpr_or_zr(reg: u32) -> RegMask {
-    if reg < 31 { 1_u128 << reg } else { 0 }
+pub(crate) const fn gpr_or_zr(register: u32) -> RegMask {
+    if register < 31 { 1_u128 << register } else { 0 }
 }
 
 #[inline]
-pub(crate) const fn gpr_or_sp(reg: u32) -> RegMask {
-    if reg < 31 { 1_u128 << reg } else { REG_SP }
+pub(crate) const fn gpr_or_sp(register: u32) -> RegMask {
+    if register < 31 {
+        1_u128 << register
+    } else {
+        REG_SP
+    }
 }
 
 #[inline]
-pub(crate) const fn simd_reg(reg: u32) -> RegMask {
-    1_u128 << (32 + (reg & 31))
+pub(crate) const fn simd_reg(register: u32) -> RegMask {
+    1_u128 << (32 + (register & 31))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -787,7 +791,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
             opc != 0
         };
         let rt_mask = if is_simd { simd_reg(rt) } else { gpr_or_zr(rt) };
-        let addr_reads = gpr_or_sp(rn) | gpr_or_zr(rm);
+        let address_reads = gpr_or_sp(rn) | gpr_or_zr(rm);
         let class = match (is_load, is_simd) {
             (true, false) => InstructionSchedulingClass::ScalarLoad,
             (true, true) => InstructionSchedulingClass::VecLoad,
@@ -796,7 +800,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         };
         return if is_load {
             DecodedInsn::memory_classed(
-                addr_reads,
+                address_reads,
                 rt_mask,
                 MemAccess::Load(MemLoc::Unknown),
                 class,
@@ -804,7 +808,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
             )
         } else {
             DecodedInsn::memory_classed(
-                addr_reads | rt_mask,
+                address_reads | rt_mask,
                 0,
                 MemAccess::Store(MemLoc::Unknown),
                 class,

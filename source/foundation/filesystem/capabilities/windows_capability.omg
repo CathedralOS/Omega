@@ -5,7 +5,7 @@
 // and rename/link information sizing.
 // Mirrors `source-rust/foundation/filesystem/capability/windows.rs` 1:1.
 
-use capabilities/capability_and_custody.omg as cap;
+use capabilities/capability_and_custody.omg;
 
 public const FILE_ATTRIBUTE_READONLY: u32 = 1u32;
 public const FILE_ATTRIBUTE_DIRECTORY: u32 = 16u32;
@@ -104,11 +104,11 @@ public machine classify_windows_attributes_file_type(
     attributes: u32
 ) -> u8 {
     let outcome: u8 = match (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
-        true -> |cap|::FILE_TYPE_SYMLINK,
+        true -> |capability_and_custody|::FILE_TYPE_SYMLINK,
         false ->
             match (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0u32 {
-                true -> |cap|::FILE_TYPE_DIRECTORY,
-                false -> |cap|::FILE_TYPE_REGULAR
+                true -> |capability_and_custody|::FILE_TYPE_DIRECTORY,
+                false -> |capability_and_custody|::FILE_TYPE_REGULAR
             }
     };
     outcome
@@ -169,7 +169,7 @@ public machine windows_filetime_to_unix_offset(
 
 public machine plan_windows_capability_open(
     is_dot_path: bool8,
-    options: @|cap|::OpenOptionsSpec
+    options: @|capability_and_custody|::OpenOptionsSpec
 ) -> WindowsOpenPlan {
     let outcome: WindowsOpenPlan = match is_dot_path {
         true ->

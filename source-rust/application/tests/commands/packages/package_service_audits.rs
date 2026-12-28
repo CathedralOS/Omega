@@ -203,7 +203,7 @@ fn fresh_audit_reports_each_build_and_a_version_four_lock_refuses_the_chain() {
     ] {
         fs::write(root.join(file), source).unwrap();
     }
-    let command = |args: &[&str]| {
+    let command = |arguments: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_omega"))
             .current_dir(root)
             .env(
@@ -211,7 +211,7 @@ fn fresh_audit_reports_each_build_and_a_version_four_lock_refuses_the_chain() {
                 support::repository_root().join("source/library"),
             )
             .arg("packages")
-            .args(args)
+            .args(arguments)
             .args(["--target", "linux_x86_64", "--offline"])
             .output()
             .unwrap();
@@ -590,7 +590,7 @@ public machine main() reaches |native_exec|::NativeImageLoad {
 }"#,
     )
     .unwrap();
-    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let successful_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["--check", "--target", "linux_x86_64", "build.omg"])
         .env(
             "OMEGA_LIBRARY_ROOT",
@@ -600,9 +600,9 @@ public machine main() reaches |native_exec|::NativeImageLoad {
         .output()
         .unwrap();
     assert!(
-        ok.status.success(),
+        successful_output.status.success(),
         "NativeImageLoad without enable_unsafe should pass:\n{}",
-        String::from_utf8_lossy(&ok.stderr)
+        String::from_utf8_lossy(&successful_output.stderr)
     );
 
     // Negative twin 1: calling NativeImageLoad under `reaches none` rejects.
@@ -631,7 +631,7 @@ public machine main() reaches none {
 }"#,
     )
     .unwrap();
-    let ceiling_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let ceiling_error = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["--check", "--target", "linux_x86_64", "build.omg"])
         .env(
             "OMEGA_LIBRARY_ROOT",
@@ -640,8 +640,8 @@ public machine main() reaches none {
         .current_dir(bad_ceiling.path())
         .output()
         .unwrap();
-    assert!(!ceiling_err.status.success());
-    let ceiling_stderr = String::from_utf8_lossy(&ceiling_err.stderr);
+    assert!(!ceiling_error.status.success());
+    let ceiling_stderr = String::from_utf8_lossy(&ceiling_error.stderr);
     assert!(
         ceiling_stderr.contains("NativeImageLoad"),
         "expected NativeImageLoad refusal, got:\n{ceiling_stderr}"
@@ -677,7 +677,7 @@ public machine main() {
 }"#,
     )
     .unwrap();
-    let unsafe_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let unsafe_error = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["--check", "--target", "linux_x86_64", "build.omg"])
         .env(
             "OMEGA_LIBRARY_ROOT",
@@ -686,8 +686,8 @@ public machine main() {
         .current_dir(missing_unsafe.path())
         .output()
         .unwrap();
-    assert!(!unsafe_err.status.success());
-    let unsafe_stderr = String::from_utf8_lossy(&unsafe_err.stderr);
+    assert!(!unsafe_error.status.success());
+    let unsafe_stderr = String::from_utf8_lossy(&unsafe_error.stderr);
     assert!(
         unsafe_stderr.contains("Unsafe + ForeignCodeExecution"),
         "expected Unsafe + ForeignCodeExecution refusal, got:\n{unsafe_stderr}"
@@ -711,7 +711,7 @@ public machine main() reaches |native_exec|::NativeCodeExecution {}
 "#,
     )
     .unwrap();
-    let retired_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let retired_error = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["--check", "--target", "linux_x86_64", "build.omg"])
         .env(
             "OMEGA_LIBRARY_ROOT",
@@ -720,8 +720,8 @@ public machine main() reaches |native_exec|::NativeCodeExecution {}
         .current_dir(retired.path())
         .output()
         .unwrap();
-    assert!(!retired_err.status.success());
-    let retired_stderr = String::from_utf8_lossy(&retired_err.stderr);
+    assert!(!retired_error.status.success());
+    let retired_stderr = String::from_utf8_lossy(&retired_error.stderr);
     assert!(
         retired_stderr.contains("NativeCodeExecution"),
         "expected NativeCodeExecution unresolved error, got:\n{retired_stderr}"
@@ -794,28 +794,28 @@ machine build(plan: @mutable BuildPlan) {
         report.contains("source-changed unknown (no accepted baseline)"),
         "{report}"
     );
-    let dep_section = report
+    let dependency_section = report
         .split_once(r#"fresh package "hardware""#)
         .unwrap_or_else(|| panic!("missing hardware package section:\n{report}"))
         .1;
-    let dep_critical = dep_section
+    let dependency_critical = dependency_section
         .split_once("  dangerous-authority 1 ")
-        .unwrap_or_else(|| panic!("missing dangerous-authority 1:\n{dep_section}"))
+        .unwrap_or_else(|| panic!("missing dangerous-authority 1:\n{dependency_section}"))
         .1
         .split_once("  dangerous-authority-slack ")
         .unwrap()
         .0;
     assert!(
-        dep_critical.contains(r#"ConsumerAudit "hardware"::"main.omg::MotorControl""#),
-        "{dep_critical}"
+        dependency_critical.contains(r#"ConsumerAudit "hardware"::"main.omg::MotorControl""#),
+        "{dependency_critical}"
     );
     assert!(
-        dep_critical.contains(r#"exposed by "hardware"::"main.omg::move_arm""#),
-        "{dep_critical}"
+        dependency_critical.contains(r#"exposed by "hardware"::"main.omg::move_arm""#),
+        "{dependency_critical}"
     );
     assert!(
-        !dep_critical.contains("read_status") && !dep_critical.contains("version"),
-        "{dep_critical}"
+        !dependency_critical.contains("read_status") && !dependency_critical.contains("version"),
+        "{dependency_critical}"
     );
 
     // Accept the baseline, then widen controller::status() to reach MotorControl.

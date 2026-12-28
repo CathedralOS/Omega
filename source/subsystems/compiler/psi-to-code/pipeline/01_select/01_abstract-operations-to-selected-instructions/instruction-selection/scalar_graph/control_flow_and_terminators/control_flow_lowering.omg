@@ -9,7 +9,7 @@
 //     (float bridge, trailing MaterializeI64 direct return), Jump, Conditional (static fold, float/int
 //     predicate lowering, live MaterializeBoolean flag reuse), edge value binding, and project_block_storage
 
-use control_flow_and_terminators.omg as cft;
+use control_flow_and_terminators.omg;
 
 // ============================================================================
 // Status codes & constants
@@ -443,12 +443,12 @@ machine cf_empty_term(
 }
 
 machine cf_alloc_vreg(
-    st: @mutable CfEmitState
+    emission_state: @mutable CfEmitState
 ) -> u32 {
-    let id: u32 = st.next_vreg;
+    let id: u32 = emission_state.next_vreg;
     let outcome: u32 = match id < 4294967295u32 {
         true -> {
-            st.next_vreg = id + 1u32;
+            emission_state.next_vreg = id + 1u32;
             id
         },
         false -> id
@@ -457,16 +457,16 @@ machine cf_alloc_vreg(
 }
 
 machine cf_push_inst(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
-    inst: CfInst
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
+    instruction: CfInst
 ) -> u8 {
-    let index: u64 = st.inst_len;
-    let outcome: u8 = match index >= insts.length {
+    let index: u64 = emission_state.inst_len;
+    let outcome: u8 = match index >= instructions.length {
         true -> CF_ERR_CAPACITY,
         false -> {
-            insts[index] = inst;
-            st.inst_len = index + 1u64;
+            instructions[index] = instruction;
+            emission_state.inst_len = index + 1u64;
             CF_OK
         }
     };
@@ -474,16 +474,16 @@ machine cf_push_inst(
 }
 
 machine cf_push_block(
-    st: @mutable CfEmitState,
+    emission_state: @mutable CfEmitState,
     blocks: @mutable [CfClosedBlock],
     block: CfClosedBlock
 ) -> u8 {
-    let index: u64 = st.block_len;
+    let index: u64 = emission_state.block_len;
     let outcome: u8 = match index >= blocks.length {
         true -> CF_ERR_CAPACITY,
         false -> {
             blocks[index] = block;
-            st.block_len = index + 1u64;
+            emission_state.block_len = index + 1u64;
             CF_OK
         }
     };
@@ -491,16 +491,16 @@ machine cf_push_block(
 }
 
 machine cf_push_slot(
-    st: @mutable CfEmitState,
+    emission_state: @mutable CfEmitState,
     slots: @mutable [CfLocalSlot],
     slot: CfLocalSlot
 ) -> u8 {
-    let index: u64 = st.slot_len;
+    let index: u64 = emission_state.slot_len;
     let outcome: u8 = match index >= slots.length {
         true -> CF_ERR_CAPACITY,
         false -> {
             slots[index] = slot;
-            st.slot_len = index + 1u64;
+            emission_state.slot_len = index + 1u64;
             CF_OK
         }
     };
@@ -508,7 +508,7 @@ machine cf_push_slot(
 }
 
 machine cf_push_fp(
-    st: @mutable CfEmitState,
+    emission_state: @mutable CfEmitState,
     fps: @mutable [CfFootprint],
     is_write: bool8,
     origin_id: u64,
@@ -516,7 +516,7 @@ machine cf_push_fp(
     byte_offset: u32,
     byte_count: u32
 ) -> u8 {
-    let index: u64 = st.fp_len;
+    let index: u64 = emission_state.fp_len;
     let outcome: u8 = match index >= fps.length {
         true -> CF_ERR_CAPACITY,
         false -> {
@@ -527,7 +527,7 @@ machine cf_push_fp(
                 byte_offset: byte_offset,
                 byte_count: byte_count
             };
-            st.fp_len = index + 1u64;
+            emission_state.fp_len = index + 1u64;
             CF_OK
         }
     };
@@ -535,16 +535,16 @@ machine cf_push_fp(
 }
 
 machine cf_push_settlement(
-    st: @mutable CfEmitState,
+    emission_state: @mutable CfEmitState,
     settlements: @mutable [CfSettlement],
     state: CfSettlement
 ) -> u8 {
-    let index: u64 = st.settlement_len;
+    let index: u64 = emission_state.settlement_len;
     let outcome: u8 = match index >= settlements.length {
         true -> CF_ERR_CAPACITY,
         false -> {
             settlements[index] = state;
-            st.settlement_len = index + 1u64;
+            emission_state.settlement_len = index + 1u64;
             CF_OK
         }
     };
@@ -552,12 +552,12 @@ machine cf_push_settlement(
 }
 
 machine resolve_cf_scalar_loop(
-    defs: @mutable [CfScalarDef],
+    definitions: @mutable [CfScalarDef],
     limit: u64,
     index: u64,
     target: u64
 ) -> CfResolvedScalar
-    requires limit <= defs.length
+    requires limit <= definitions.length
     requires index <= limit
     terminates by limit - index
 {
@@ -573,7 +573,7 @@ machine resolve_cf_scalar_loop(
                 is_live_vec_float: false
             },
         true -> {
-            let entry: CfScalarDef = defs[index];
+            let entry: CfScalarDef = definitions[index];
             match entry.value == target {
                 true ->
                     CfResolvedScalar {
@@ -585,7 +585,7 @@ machine resolve_cf_scalar_loop(
                         is_float64_reg: entry.is_float64_reg,
                         is_live_vec_float: entry.is_live_vec_float
                     },
-                false -> resolve_cf_scalar_loop(defs, limit, index + 1u64, target)
+                false -> resolve_cf_scalar_loop(definitions, limit, index + 1u64, target)
             }
         }
     };
@@ -605,22 +605,22 @@ public machine resolve_cf_scalar(
 }
 
 machine find_ptr_loop(
-    ptrs: @[CfPtrEntry],
+    pointers: @[CfPtrEntry],
     limit: u64,
     index: u64,
     place: u64
 ) -> CfVregRes
-    requires limit <= ptrs.length
+    requires limit <= pointers.length
     requires index <= limit
     terminates by limit - index
 {
     let outcome: CfVregRes = match index < limit {
         false -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
         true -> {
-            let entry: CfPtrEntry = ptrs[index];
+            let entry: CfPtrEntry = pointers[index];
             match entry.place == place {
                 true -> CfVregRes { status: CF_OK, vreg: entry.vreg },
-                false -> find_ptr_loop(ptrs, limit, index + 1u64, place)
+                false -> find_ptr_loop(pointers, limit, index + 1u64, place)
             }
         }
     };
@@ -668,13 +668,13 @@ public machine emit_invoke_no_normal(
     let outcome: CfTermRes = match !spec.shape_valid || !spec.source_valid || !spec.abi_valid || k_inv == 0u32 || spec.arg_count > 2u8 || spec.location_count > 2u8 {
         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
         false -> {
-            let cur_slen: u64 = st.slot_len;
-            let slim: u64 = match cur_slen <= slots.length {
-                true -> cur_slen,
+            let current_slen: u64 = st.slot_len;
+            let slim: u64 = match current_slen <= slots.length {
+                true -> current_slen,
                 false -> slots.length
             };
             let dup: bool8 = spec.is_indirect_result && has_invocation_slot_loop(slots, slim, 0u64, spec.psi_edge);
-            let plan: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(
+            let plan: |control_flow_and_terminators|::NoNormalResultPlan = |control_flow_and_terminators|::plan_no_normal_result_operands(
                 spec.has_result_placement,
                 spec.is_indirect_result,
                 dup,
@@ -684,7 +684,7 @@ public machine emit_invoke_no_normal(
             match !plan.ok || plan.extra_operands > 2u64 {
                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                 false -> {
-                    let ind_res: CfVregRes = match !plan.adds_local_slot {
+                    let ind_result: CfVregRes = match !plan.adds_local_slot {
                         true -> CfVregRes { status: CF_OK, vreg: 0u32 },
                         false -> {
                             let k_fa: u32 = st.keys.frame_address;
@@ -730,11 +730,11 @@ public machine emit_invoke_no_normal(
                             }
                         }
                     };
-                    match ind_res.status != CF_OK {
-                        true -> CfTermRes { status: ind_res.status, terminator: cf_empty_term() },
+                    match ind_result.status != CF_OK {
+                        true -> CfTermRes { status: ind_result.status, terminator: cf_empty_term() },
                         false -> {
                             let extra0: u32 = match plan.adds_local_slot {
-                                true -> ind_res.vreg,
+                                true -> ind_result.vreg,
                                 false ->
                                     match plan.extra_operands >= 1u64 {
                                         true -> cf_alloc_vreg(st),
@@ -745,7 +745,7 @@ public machine emit_invoke_no_normal(
                                 true -> cf_alloc_vreg(st),
                                 false -> 0u32
                             };
-                            let total_ops: u8 = spec.arg_count + (plan.extra_operands as u8);
+                            let total_operand_count: u8 = spec.arg_count + (plan.extra_operands as u8);
                             let first_param: u32 = match spec.arg_count >= 1u8 {
                                 true -> spec.arg0_vreg,
                                 false -> extra0
@@ -770,7 +770,7 @@ public machine emit_invoke_no_normal(
                                 true -> extra1,
                                 false -> 0u32
                             };
-                            let inst_idx: u64 = st.inst_len;
+                            let instruction_index: u64 = st.inst_len;
                             let se: u8 = cf_push_inst(
                                 st,
                                 insts,
@@ -781,7 +781,7 @@ public machine emit_invoke_no_normal(
                                     byte_offset: 0u32,
                                     byte_width: 0u32,
                                     sub_kind: 0u8,
-                                    operand_count: total_ops,
+                                    operand_count: total_operand_count,
                                     op0: first_param,
                                     op1: second_param,
                                     op2: p2,
@@ -796,7 +796,7 @@ public machine emit_invoke_no_normal(
                                     edge_or_op: spec.psi_edge,
                                     taken_block: 0u64,
                                     fallthrough_block: 0u64,
-                                    inst_index: inst_idx
+                                    inst_index: instruction_index
                                 }
                             }
                         }
@@ -813,18 +813,18 @@ public machine emit_invoke_no_normal(
 // ============================================================================
 
 machine emit_exit_crash(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
     psi_edge: u64
 ) -> CfTermRes {
-    let k_cr: u32 = st.keys.crash;
+    let k_cr: u32 = emission_state.keys.crash;
     let outcome: CfTermRes = match k_cr == 0u32 {
         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
         false -> {
-            let index: u64 = st.inst_len;
+            let index: u64 = emission_state.inst_len;
             let state: u8 = cf_push_inst(
-                st,
-                insts,
+                emission_state,
+                instructions,
                 CfInst {
                     kind: CfInstKind::Crash,
                     constraint_key: k_cr,
@@ -862,9 +862,9 @@ public machine emit_process_exit(
     defs: @mutable [CfScalarDef],
     spec: ProcessExitSpec
 ) -> CfTermRes {
-    let cur_dlen: u64 = st.def_len;
-    let source: CfResolvedScalar = resolve_cf_scalar(defs, cur_dlen, spec.source_value);
-    let route: u64 = |cft|::classify_process_exit_route(
+    let current_dlen: u64 = st.def_len;
+    let source: CfResolvedScalar = resolve_cf_scalar(defs, current_dlen, spec.source_value);
+    let route: u64 = |control_flow_and_terminators|::classify_process_exit_route(
         spec.is_process_exit,
         spec.arg_count,
         source.found && source.scalar_type == SCALAR_I32,
@@ -875,7 +875,7 @@ public machine emit_process_exit(
         spec.is_normalized_foreign,
         spec.is_hosted_builtin
     );
-    let outcome: CfTermRes = match route == |cft|::EXIT_ROUTE_CHECKED_CALL {
+    let outcome: CfTermRes = match route == |control_flow_and_terminators|::EXIT_ROUTE_CHECKED_CALL {
         true -> {
             let k_call: u32 = st.keys.call_unit;
             match k_call == 0u32 {
@@ -906,7 +906,7 @@ public machine emit_process_exit(
             }
         },
         false ->
-            match route == |cft|::EXIT_ROUTE_NORMALIZED_FOREIGN {
+            match route == |control_flow_and_terminators|::EXIT_ROUTE_NORMALIZED_FOREIGN {
                 true -> {
                     let k_nf: u32 = st.keys.normalized_foreign;
                     match k_nf == 0u32 {
@@ -937,15 +937,15 @@ public machine emit_process_exit(
                     }
                 },
                 false ->
-                    match route == |cft|::EXIT_ROUTE_HOSTED_BUILTIN {
+                    match route == |control_flow_and_terminators|::EXIT_ROUTE_HOSTED_BUILTIN {
                         false -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                         true -> {
                             let k_ex: u32 = st.keys.hosted_exit_process_i32;
-                            let cur_ilen: u64 = st.inst_len;
-                            match k_ex == 0u32 || cur_ilen < spec.block_start {
+                            let current_ilen: u64 = st.inst_len;
+                            match k_ex == 0u32 || current_ilen < spec.block_start {
                                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                                 false -> {
-                                    let rel: u64 = cur_ilen - spec.block_start;
+                                    let rel: u64 = current_ilen - spec.block_start;
                                     match rel > 4294967295u64 {
                                         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                                         false -> {
@@ -989,7 +989,7 @@ public machine emit_process_exit(
                                                             edge_or_op: spec.psi_edge,
                                                             taken_block: 0u64,
                                                             fallthrough_block: 0u64,
-                                                            inst_index: cur_ilen
+                                                            inst_index: current_ilen
                                                         }
                                                     }
                                                 }
@@ -1072,47 +1072,47 @@ public machine op_close_block(
 }
 
 machine op_open_operation_block(
-    st: @mutable CfEmitState,
+    emission_state: @mutable CfEmitState,
     block_id: u64,
     source_block: u64,
     operation: u64
 ) {
-    st.has_open_block = true;
-    st.open_block_id = block_id;
-    st.open_block_origin = BLOCK_ORIGIN_OPERATION;
-    st.open_block_source = source_block;
-    st.open_block_aux = operation;
-    st.open_block_start = st.inst_len;
+    emission_state.has_open_block = true;
+    emission_state.open_block_id = block_id;
+    emission_state.open_block_origin = BLOCK_ORIGIN_OPERATION;
+    emission_state.open_block_source = source_block;
+    emission_state.open_block_aux = operation;
+    emission_state.open_block_start = emission_state.inst_len;
 }
 
 machine op_validate_open_source(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst]
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst]
 ) -> u8 {
-    let origin_ok: bool8 = st.open_block_origin == BLOCK_ORIGIN_SOURCE || st.open_block_origin == BLOCK_ORIGIN_OPERATION;
-    transition !st.has_open_block || !origin_ok || st.has_block_body_end {
+    let origin_ok: bool8 = emission_state.open_block_origin == BLOCK_ORIGIN_SOURCE || emission_state.open_block_origin == BLOCK_ORIGIN_OPERATION;
+    transition !emission_state.has_open_block || !origin_ok || emission_state.has_block_body_end {
         true -> CF_ERR_CUSTODY,
-        false -> op_settle_preceding(st, insts)
+        false -> op_settle_preceding(emission_state, instructions)
     }
 }
 
 machine op_emit_branch_nonzero_and_close(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
     blocks: @mutable [CfClosedBlock],
     operation: u64,
-    predicate_vreg: u32,
+    predicate_virtual_register: u32,
     when_nonzero: u64,
     when_zero: u64
 ) -> u8 {
-    let k_cz: u32 = st.keys.compare_i64_zero;
-    let k_br: u32 = st.keys.conditional_branch;
+    let k_cz: u32 = emission_state.keys.compare_i64_zero;
+    let k_br: u32 = emission_state.keys.conditional_branch;
     let outcome: u8 = match k_cz == 0u32 || k_br == 0u32 {
         true -> CF_ERR_CUSTODY,
         false -> {
             let s0: u8 = cf_push_inst(
-                st,
-                insts,
+                emission_state,
+                instructions,
                 CfInst {
                     kind: CfInstKind::CompareI64Zero,
                     constraint_key: k_cz,
@@ -1121,7 +1121,7 @@ machine op_emit_branch_nonzero_and_close(
                     byte_width: 0u32,
                     sub_kind: 0u8,
                     operand_count: 1u8,
-                    op0: predicate_vreg,
+                    op0: predicate_virtual_register,
                     op1: 0u32,
                     op2: 0u32,
                     op3: 0u32
@@ -1130,17 +1130,17 @@ machine op_emit_branch_nonzero_and_close(
             match s0 != CF_OK {
                 true -> s0,
                 false -> {
-                    let br_idx: u64 = st.inst_len;
+                    let br_index: u64 = emission_state.inst_len;
                     let s1: u8 = cf_push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         CfInst {
                             kind: CfInstKind::ConditionalBranch,
                             constraint_key: k_br,
                             aux_u64: operation,
                             byte_offset: 0u32,
                             byte_width: 0u32,
-                            sub_kind: |cft|::BR_NONZERO as u8,
+                            sub_kind: |control_flow_and_terminators|::BR_NONZERO as u8,
                             operand_count: 0u8,
                             op0: 0u32,
                             op1: 0u32,
@@ -1152,17 +1152,17 @@ machine op_emit_branch_nonzero_and_close(
                         true -> s1,
                         false ->
                             op_close_block(
-                                st,
+                                emission_state,
                                 blocks,
                                 CfTerminator {
                                     kind: CfTermKind::ConditionalBranch,
-                                    branch_kind: |cft|::BR_NONZERO,
+                                    branch_kind: |control_flow_and_terminators|::BR_NONZERO,
                                     edge_or_op: operation,
                                     taken_block: when_nonzero,
                                     fallthrough_block: when_zero,
-                                    inst_index: br_idx
+                                    inst_index: br_index
                                 },
-                                br_idx
+                                br_index
                             )
                     }
                 }
@@ -1173,20 +1173,20 @@ machine op_emit_branch_nonzero_and_close(
 }
 
 machine op_emit_jump_and_close(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
     blocks: @mutable [CfClosedBlock],
     operation: u64,
     destination: u64
 ) -> u8 {
-    let k_j: u32 = st.keys.jump;
+    let k_j: u32 = emission_state.keys.jump;
     let outcome: u8 = match k_j == 0u32 {
         true -> CF_ERR_CUSTODY,
         false -> {
-            let j_idx: u64 = st.inst_len;
+            let j_idx: u64 = emission_state.inst_len;
             let state: u8 = cf_push_inst(
-                st,
-                insts,
+                emission_state,
+                instructions,
                 CfInst {
                     kind: CfInstKind::Jump,
                     constraint_key: k_j,
@@ -1205,7 +1205,7 @@ machine op_emit_jump_and_close(
                 true -> state,
                 false ->
                     op_close_block(
-                        st,
+                        emission_state,
                         blocks,
                         CfTerminator {
                             kind: CfTermKind::Jump,
@@ -1229,11 +1229,12 @@ public machine op_when_nonzero_begin(
     blocks: @mutable [CfClosedBlock],
     operation: u64,
     predicate_vreg: u32
-) -> |cft|::OpControlRegion {
+) -> |control_flow_and_terminators|::OpControlRegion {
     let sv: u8 = op_validate_open_source(st, insts);
-    let plan: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(st.open_block_id, st.next_block);
-    let outcome: |cft|::OpControlRegion = match sv != CF_OK || !plan.ok {
-        true -> |cft|::OpControlRegion {
+    let plan: |control_flow_and_terminators|::OpControlRegion = |control_flow_and_terminators|::plan_when_nonzero_blocks(st.open_block_id, st.next_block);
+    let outcome: |control_flow_and_terminators|::OpControlRegion = match sv != CF_OK || !plan.ok {
+        true ->
+            |control_flow_and_terminators|::OpControlRegion {
                 ok: false,
                 entry_block: 0u64,
                 body_block: 0u64,
@@ -1247,7 +1248,7 @@ public machine op_when_nonzero_begin(
             let sb: u8 = op_emit_branch_nonzero_and_close(st, insts, blocks, operation, predicate_vreg, plan.body_block, plan.continuation_block);
             match sb != CF_OK {
                 true ->
-                    |cft|::OpControlRegion {
+                    |control_flow_and_terminators|::OpControlRegion {
                         ok: false,
                         entry_block: 0u64,
                         body_block: 0u64,
@@ -1295,7 +1296,7 @@ public machine op_require_nonzero(
     predicate_vreg: u32
 ) -> u8 {
     let sv: u8 = op_validate_open_source(st, insts);
-    let plan: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(st.open_block_id, st.next_block);
+    let plan: |control_flow_and_terminators|::OpControlRegion = |control_flow_and_terminators|::plan_when_nonzero_blocks(st.open_block_id, st.next_block);
     let k_cr: u32 = st.keys.crash;
     let outcome: u8 = match sv != CF_OK || !plan.ok || k_cr == 0u32 {
         true -> CF_ERR_CUSTODY,
@@ -1308,7 +1309,7 @@ public machine op_require_nonzero(
                 true -> sb,
                 false -> {
                     op_open_operation_block(st, plan.body_block, source, operation);
-                    let trap_idx: u64 = st.inst_len;
+                    let trap_index: u64 = st.inst_len;
                     let sc: u8 = cf_push_inst(
                         st,
                         insts,
@@ -1338,9 +1339,9 @@ public machine op_require_nonzero(
                                     edge_or_op: operation,
                                     taken_block: 0u64,
                                     fallthrough_block: 0u64,
-                                    inst_index: trap_idx
+                                    inst_index: trap_index
                                 },
-                                trap_idx
+                                trap_index
                             );
                             match scl != CF_OK {
                                 true -> scl,
@@ -1363,11 +1364,12 @@ public machine op_while_nonzero_begin(
     insts: @mutable [CfInst],
     blocks: @mutable [CfClosedBlock],
     operation: u64
-) -> |cft|::OpControlRegion {
+) -> |control_flow_and_terminators|::OpControlRegion {
     let sv: u8 = op_validate_open_source(st, insts);
-    let plan: |cft|::OpControlRegion = |cft|::plan_while_nonzero_blocks(st.open_block_id, st.next_block);
-    let outcome: |cft|::OpControlRegion = match sv != CF_OK || !plan.ok {
-        true -> |cft|::OpControlRegion {
+    let plan: |control_flow_and_terminators|::OpControlRegion = |control_flow_and_terminators|::plan_while_nonzero_blocks(st.open_block_id, st.next_block);
+    let outcome: |control_flow_and_terminators|::OpControlRegion = match sv != CF_OK || !plan.ok {
+        true ->
+            |control_flow_and_terminators|::OpControlRegion {
                 ok: false,
                 entry_block: 0u64,
                 body_block: 0u64,
@@ -1381,7 +1383,7 @@ public machine op_while_nonzero_begin(
             let sj: u8 = op_emit_jump_and_close(st, insts, blocks, operation, plan.test_block);
             match sj != CF_OK {
                 true ->
-                    |cft|::OpControlRegion {
+                    |control_flow_and_terminators|::OpControlRegion {
                         ok: false,
                         entry_block: 0u64,
                         body_block: 0u64,
@@ -1405,7 +1407,7 @@ public machine op_while_nonzero_branch(
     blocks: @mutable [CfClosedBlock],
     operation: u64,
     predicate_vreg: u32,
-    plan: |cft|::OpControlRegion
+    plan: |control_flow_and_terminators|::OpControlRegion
 ) -> u8 {
     let source: u64 = st.open_block_source;
     let sb: u8 = op_emit_branch_nonzero_and_close(st, insts, blocks, operation, predicate_vreg, plan.body_block, plan.continuation_block);
@@ -1424,7 +1426,7 @@ public machine op_while_nonzero_end(
     insts: @mutable [CfInst],
     blocks: @mutable [CfClosedBlock],
     operation: u64,
-    plan: |cft|::OpControlRegion
+    plan: |control_flow_and_terminators|::OpControlRegion
 ) -> u8 {
     let source: u64 = st.open_block_source;
     let sj: u8 = op_emit_jump_and_close(st, insts, blocks, operation, plan.test_block);
@@ -1448,9 +1450,9 @@ public machine op_finish_installation_work(
     let outcome: u8 = match byte_length == 0u64 || byte_length > insts.length {
         true -> CF_ERR_CUSTODY,
         false -> {
-            let last_idx: u64 = byte_length - 1u64;
-            let last_inst: CfInst = insts[last_idx];
-            let last_kind: CfInstKind = last_inst.kind;
+            let last_index: u64 = byte_length - 1u64;
+            let last_instruction: CfInst = insts[last_index];
+            let last_kind: CfInstKind = last_instruction.kind;
             let is_inv: bool8 = match last_kind {
                 CfInstKind::InvokeNoNormal -> true,
                 _ -> false
@@ -1467,9 +1469,9 @@ public machine op_finish_installation_work(
                             edge_or_op: operation,
                             taken_block: 0u64,
                             fallthrough_block: 0u64,
-                            inst_index: last_idx
+                            inst_index: last_index
                         },
-                        last_idx
+                        last_index
                     )
             }
         }
@@ -1612,36 +1614,36 @@ public machine classify_case_payload_transport(
 }
 
 machine emit_case_chain_loop(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
     blocks: @mutable [CfClosedBlock],
     cases: @[StructuralCaseArm],
-    tested_len: u64,
+    tested_length: u64,
     ordinal: u64,
-    tag_vreg: u32,
+    tag_virtual_register: u32,
     extra_base: u64,
     source_block: u64,
     first_term: CfTerminator
 ) -> CfTermRes
-    requires tested_len < cases.length
-    requires ordinal <= tested_len
+    requires tested_length < cases.length
+    requires ordinal <= tested_length
     requires extra_base <= 4294967295u64
-    terminates by tested_len - ordinal
+    terminates by tested_length - ordinal
 {
-    let outcome: CfTermRes = match ordinal < tested_len {
+    let outcome: CfTermRes = match ordinal < tested_length {
         false -> CfTermRes { status: CF_OK, terminator: first_term },
         true -> {
-            let seg_start: u64 = st.inst_len;
+            let segment_start: u64 = emission_state.inst_len;
             let arm: StructuralCaseArm = cases[ordinal];
             let s_cmp: u8 = match arm.case_tag == 0u64 {
                 true -> {
-                    let k_cz: u32 = st.keys.compare_i64_zero;
+                    let k_cz: u32 = emission_state.keys.compare_i64_zero;
                     match k_cz == 0u32 {
                         true -> CF_ERR_CUSTODY,
                         false ->
                             cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::CompareI64Zero,
                                     constraint_key: k_cz,
@@ -1650,7 +1652,7 @@ machine emit_case_chain_loop(
                                     byte_width: 0u32,
                                     sub_kind: 0u8,
                                     operand_count: 1u8,
-                                    op0: tag_vreg,
+                                    op0: tag_virtual_register,
                                     op1: 0u32,
                                     op2: 0u32,
                                     op3: 0u32
@@ -1659,15 +1661,15 @@ machine emit_case_chain_loop(
                     }
                 },
                 false -> {
-                    let k_m: u32 = st.keys.materialize_i64;
-                    let k_c: u32 = st.keys.compare_i64;
+                    let k_m: u32 = emission_state.keys.materialize_i64;
+                    let k_c: u32 = emission_state.keys.compare_i64;
                     match k_m == 0u32 || k_c == 0u32 {
                         true -> CF_ERR_CUSTODY,
                         false -> {
-                            let exp: u32 = cf_alloc_vreg(st);
+                            let exp: u32 = cf_alloc_vreg(emission_state);
                             let sm: u8 = cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::MaterializeI64,
                                     constraint_key: k_m,
@@ -1686,8 +1688,8 @@ machine emit_case_chain_loop(
                                 true -> sm,
                                 false ->
                                     cf_push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         CfInst {
                                             kind: CfInstKind::CompareI64,
                                             constraint_key: k_c,
@@ -1696,7 +1698,7 @@ machine emit_case_chain_loop(
                                             byte_width: 0u32,
                                             sub_kind: 0u8,
                                             operand_count: 2u8,
-                                            op0: tag_vreg,
+                                            op0: tag_virtual_register,
                                             op1: exp,
                                             op2: 0u32,
                                             op3: 0u32
@@ -1710,21 +1712,21 @@ machine emit_case_chain_loop(
             match s_cmp != CF_OK {
                 true -> CfTermRes { status: s_cmp, terminator: cf_empty_term() },
                 false -> {
-                    let k_br: u32 = st.keys.conditional_branch;
+                    let k_br: u32 = emission_state.keys.conditional_branch;
                     match k_br == 0u32 {
                         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                         false -> {
-                            let br_idx: u64 = st.inst_len;
+                            let br_index: u64 = emission_state.inst_len;
                             let sb: u8 = cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::ConditionalBranch,
                                     constraint_key: k_br,
                                     aux_u64: arm.edge,
                                     byte_offset: 0u32,
                                     byte_width: 0u32,
-                                    sub_kind: |cft|::BR_NONZERO as u8,
+                                    sub_kind: |control_flow_and_terminators|::BR_NONZERO as u8,
                                     operand_count: 0u8,
                                     op0: 0u32,
                                     op1: 0u32,
@@ -1735,58 +1737,69 @@ machine emit_case_chain_loop(
                             match sb != CF_OK {
                                 true -> CfTermRes { status: sb, terminator: cf_empty_term() },
                                 false -> {
-                                    let is_last_tested: bool8 = ordinal + 1u64 == tested_len;
+                                    let is_last_tested: bool8 = ordinal + 1u64 == tested_length;
                                     let when_nonzero: u64 = match is_last_tested {
-                                        true -> cases[tested_len].target_block,
+                                        true -> cases[tested_length].target_block,
                                         false ->
                                             match ordinal <= 4294967295u64 - extra_base {
                                                 true -> extra_base + ordinal,
                                                 false -> 0u64
                                             }
                                     };
-                                    let term: CfTerminator = CfTerminator {
+                                    let terminator: CfTerminator = CfTerminator {
                                         kind: CfTermKind::ConditionalBranch,
-                                        branch_kind: |cft|::BR_NONZERO,
+                                        branch_kind: |control_flow_and_terminators|::BR_NONZERO,
                                         edge_or_op: arm.edge,
                                         taken_block: when_nonzero,
                                         fallthrough_block: arm.target_block,
-                                        inst_index: br_idx
+                                        inst_index: br_index
                                     };
                                     match ordinal == 0u64 {
                                         true -> {
-                                            st.has_block_body_end = true;
-                                            st.block_body_end = br_idx;
-                                            emit_case_chain_loop(st, insts, blocks, cases, tested_len, 1u64, tag_vreg, extra_base, source_block, term)
+                                            emission_state.has_block_body_end = true;
+                                            emission_state.block_body_end = br_index;
+                                            emit_case_chain_loop(
+                                                emission_state,
+                                                instructions,
+                                                blocks,
+                                                cases,
+                                                tested_length,
+                                                1u64,
+                                                tag_virtual_register,
+                                                extra_base,
+                                                source_block,
+                                                terminator
+                                            )
                                         },
                                         false -> {
-                                            let prev_ord: u64 = ordinal - 1u64;
-                                            match prev_ord > 4294967295u64 - extra_base {
+                                            let previous_ord: u64 = ordinal - 1u64;
+                                            match previous_ord > 4294967295u64 - extra_base {
                                                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                                                 false -> {
                                                     let s_blk: u8 = cf_push_block(
-                                                        st,
+                                                        emission_state,
                                                         blocks,
                                                         CfClosedBlock {
-                                                            block_id: extra_base + prev_ord,
+                                                            block_id: extra_base + previous_ord,
                                                             origin_kind: BLOCK_ORIGIN_CASE_DISPATCH,
                                                             source_block: source_block,
                                                             origin_aux: ordinal,
-                                                            inst_start: seg_start,
-                                                            inst_end: br_idx,
-                                                            terminator: term
+                                                            inst_start: segment_start,
+                                                            inst_end: br_index,
+                                                            terminator: terminator
                                                         }
                                                     );
                                                     match s_blk != CF_OK {
                                                         true -> CfTermRes { status: s_blk, terminator: cf_empty_term() },
                                                         false ->
                                                             emit_case_chain_loop(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 blocks,
                                                                 cases,
-                                                                tested_len,
+                                                                tested_length,
                                                                 ordinal + 1u64,
-                                                                tag_vreg,
+                                                                tag_virtual_register,
                                                                 extra_base,
                                                                 source_block,
                                                                 first_term
@@ -1830,9 +1843,9 @@ public machine emit_structural_case(
     let outcome: CfTermRes = match cases.length == 0u64 || !tag_ok || !spec.case_tags_match_layout {
         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
         false -> {
-            let cur_plen: u64 = st.ptr_len;
+            let current_plen: u64 = st.ptr_len;
             let disp: CfCaseDispatchSource = match spec.source_kind == CASE_SRC_OP_RESULT {
-                true -> resolve_operation_result_dispatch(spec.source_owner_id, spec.source_place, spec.root_byte_size, ptrs, cur_plen),
+                true -> resolve_operation_result_dispatch(spec.source_owner_id, spec.source_place, spec.root_byte_size, ptrs, current_plen),
                 false ->
                     match spec.source_kind == CASE_SRC_BLOCK_PARAM {
                         true ->
@@ -1856,8 +1869,8 @@ public machine emit_structural_case(
                                         byte_size: spec.root_byte_size
                                     },
                                 false -> {
-                                    let limit: u64 = match cur_plen <= ptrs.length {
-                                        true -> cur_plen,
+                                    let limit: u64 = match current_plen <= ptrs.length {
+                                        true -> current_plen,
                                         false -> ptrs.length
                                     };
                                     let field_value: CfVregRes = find_ptr_loop(ptrs, limit, 0u64, spec.source_place);
@@ -1876,11 +1889,11 @@ public machine emit_structural_case(
                             }
                     }
             };
-            let src_ok: bool8 = match disp.is_local {
+            let source_ok: bool8 = match disp.is_local {
                 true -> spec.local_slot_verified,
                 false -> disp.pointer_vreg != 0u32
             };
-            match !src_ok {
+            match !source_ok {
                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                 false ->
                     match cases.length == 1u64 {
@@ -1922,7 +1935,7 @@ public machine emit_structural_case(
                             }
                         },
                         false -> {
-                            let ptr_res: CfVregRes = match !disp.is_local {
+                            let pointer_result: CfVregRes = match !disp.is_local {
                                 true -> CfVregRes { status: CF_OK, vreg: disp.pointer_vreg },
                                 false -> {
                                     let k_fa: u32 = st.keys.frame_address;
@@ -1952,19 +1965,19 @@ public machine emit_structural_case(
                                     }
                                 }
                             };
-                            match ptr_res.status != CF_OK || spec.tag_byte_offset > 4294967295u32 - spec.byte_offset {
+                            match pointer_result.status != CF_OK || spec.tag_byte_offset > 4294967295u32 - spec.byte_offset {
                                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                                 false -> {
-                                    let total_tag_off: u32 = spec.byte_offset + spec.tag_byte_offset;
+                                    let total_tag_offset: u32 = spec.byte_offset + spec.tag_byte_offset;
                                     let k_ld: u32 = st.keys.load_tag;
                                     match k_ld == 0u32 {
                                         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
                                         false -> {
-                                            let fp_s: u8 = cf_push_fp(st, fps, false, spec.psi_block, spec.source_place, total_tag_off, spec.tag_byte_size);
+                                            let fp_s: u8 = cf_push_fp(st, fps, false, spec.psi_block, spec.source_place, total_tag_offset, spec.tag_byte_size);
                                             match fp_s != CF_OK {
                                                 true -> CfTermRes { status: fp_s, terminator: cf_empty_term() },
                                                 false -> {
-                                                    let tag_vreg: u32 = cf_alloc_vreg(st);
+                                                    let tag_virtual_register: u32 = cf_alloc_vreg(st);
                                                     let sl: u8 = cf_push_inst(
                                                         st,
                                                         insts,
@@ -1972,12 +1985,12 @@ public machine emit_structural_case(
                                                             kind: CfInstKind::LoadTag,
                                                             constraint_key: k_ld,
                                                             aux_u64: spec.psi_block,
-                                                            byte_offset: total_tag_off,
+                                                            byte_offset: total_tag_offset,
                                                             byte_width: spec.tag_byte_size,
                                                             sub_kind: 0u8,
                                                             operand_count: 2u8,
-                                                            op0: ptr_res.vreg,
-                                                            op1: tag_vreg,
+                                                            op0: pointer_result.vreg,
+                                                            op1: tag_virtual_register,
                                                             op2: 0u32,
                                                             op3: 0u32
                                                         }
@@ -1985,8 +1998,8 @@ public machine emit_structural_case(
                                                     match sl != CF_OK {
                                                         true -> CfTermRes { status: sl, terminator: cf_empty_term() },
                                                         false -> {
-                                                            let tested_len: u64 = cases.length - 1u64;
-                                                            let extra_needed: u64 = tested_len - 1u64;
+                                                            let tested_length: u64 = cases.length - 1u64;
+                                                            let extra_needed: u64 = tested_length - 1u64;
                                                             let extra_base: u64 = st.next_block;
                                                             match extra_base > 4294967295u64 || extra_needed > 4294967295u64 - extra_base {
                                                                 true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
@@ -1997,9 +2010,9 @@ public machine emit_structural_case(
                                                                         insts,
                                                                         blocks,
                                                                         cases,
-                                                                        tested_len,
+                                                                        tested_length,
                                                                         0u64,
-                                                                        tag_vreg,
+                                                                        tag_virtual_register,
                                                                         extra_base,
                                                                         spec.source_block_id,
                                                                         cf_empty_term()
@@ -2028,32 +2041,32 @@ public machine emit_structural_case(
 // ============================================================================
 
 machine emit_privilege_exit_term(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
     fps: @mutable [CfFootprint],
-    defs: @mutable [CfScalarDef],
+    definitions: @mutable [CfScalarDef],
     spec: TerminatorSpec
 ) -> CfTermRes {
     let restores_block: bool8 = spec.priv_kind == PRIV_EXIT_IRQ_RET_FULL || spec.priv_kind == PRIV_EXIT_SYS_RET_FULL;
     let key: u32 = match spec.priv_kind == PRIV_EXIT_IRQ_RET {
-        true -> st.keys.priv_irq_ret,
+        true -> emission_state.keys.priv_irq_ret,
         false ->
             match spec.priv_kind == PRIV_EXIT_IRQ_RET_FULL {
-                true -> st.keys.priv_irq_ret_full,
+                true -> emission_state.keys.priv_irq_ret_full,
                 false ->
                     match spec.priv_kind == PRIV_EXIT_SYS_RET {
-                        true -> st.keys.priv_sys_ret,
+                        true -> emission_state.keys.priv_sys_ret,
                         false ->
                             match spec.priv_kind == PRIV_EXIT_SYS_RET_FULL {
-                                true -> st.keys.priv_sys_ret_full,
+                                true -> emission_state.keys.priv_sys_ret_full,
                                 false -> 0u32
                             }
                     }
             }
     };
-    let cur_dlen: u64 = st.def_len;
+    let current_dlen: u64 = emission_state.def_len;
     let first_value: CfResolvedScalar = match spec.operand_count >= 1u8 {
-        true -> resolve_cf_scalar(defs, cur_dlen, spec.op0_value),
+        true -> resolve_cf_scalar(definitions, current_dlen, spec.op0_value),
         false ->
             CfResolvedScalar {
                 found: true,
@@ -2066,7 +2079,7 @@ machine emit_privilege_exit_term(
             }
     };
     let second_value: CfResolvedScalar = match spec.operand_count >= 2u8 {
-        true -> resolve_cf_scalar(defs, cur_dlen, spec.op1_value),
+        true -> resolve_cf_scalar(definitions, current_dlen, spec.op1_value),
         false ->
             CfResolvedScalar {
                 found: true,
@@ -2078,29 +2091,29 @@ machine emit_privilege_exit_term(
                 is_live_vec_float: false
             }
     };
-    let ops_u64_ok: bool8 = spec.operand_count <= 2u8 && first_value.found && first_value.scalar_type == SCALAR_U64 && !first_value.is_address
+    let operands_are_u64: bool8 = spec.operand_count <= 2u8 && first_value.found && first_value.scalar_type == SCALAR_U64 && !first_value.is_address
         && second_value.found && second_value.scalar_type == SCALAR_U64 && !second_value.is_address;
-    let valid: bool8 = key != 0u32 && |cft|::validate_privilege_exit(
+    let valid: bool8 = key != 0u32 && |control_flow_and_terminators|::validate_privilege_exit(
         restores_block,
         spec.has_restored_regs,
-        ops_u64_ok,
+        operands_are_u64,
         spec.restored_regs_indices_match,
         spec.restored_regs_has_scalar_desc
     );
     let outcome: CfTermRes = match !valid || spec.operand_count > 2u8 {
         true -> CfTermRes { status: CF_ERR_CUSTODY, terminator: cf_empty_term() },
         false -> {
-            let addr_res: CfVregRes = match !spec.has_restored_regs {
+            let address_result: CfVregRes = match !spec.has_restored_regs {
                 true -> CfVregRes { status: CF_OK, vreg: 0u32 },
                 false -> {
-                    let k_pp: u32 = st.keys.place_pointer;
+                    let k_pp: u32 = emission_state.keys.place_pointer;
                     match k_pp == 0u32 {
                         true -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
                         false -> {
-                            let base: u32 = cf_alloc_vreg(st);
+                            let base: u32 = cf_alloc_vreg(emission_state);
                             let sp: u8 = cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::PlacePointer,
                                     constraint_key: k_pp,
@@ -2119,7 +2132,15 @@ machine emit_privilege_exit_term(
                                 true -> CfVregRes { status: sp, vreg: 0u32 },
                                 false -> {
                                     // 15 GP registers * 8 bytes = 120 bytes ReadPlace footprint.
-                                    let sfp: u8 = cf_push_fp(st, fps, false, spec.psi_edge, spec.restored_regs_place, spec.restored_regs_offset, 120u32);
+                                    let sfp: u8 = cf_push_fp(
+                                        emission_state,
+                                        fps,
+                                        false,
+                                        spec.psi_edge,
+                                        spec.restored_regs_place,
+                                        spec.restored_regs_offset,
+                                        120u32
+                                    );
                                     CfVregRes { status: sfp, vreg: base }
                                 }
                             }
@@ -2127,33 +2148,33 @@ machine emit_privilege_exit_term(
                     }
                 }
             };
-            match addr_res.status != CF_OK {
-                true -> CfTermRes { status: addr_res.status, terminator: cf_empty_term() },
+            match address_result.status != CF_OK {
+                true -> CfTermRes { status: address_result.status, terminator: cf_empty_term() },
                 false -> {
-                    let total_ops: u8 = spec.operand_count + match spec.has_restored_regs {
+                    let total_operand_count: u8 = spec.operand_count + match spec.has_restored_regs {
                         true -> 1u8,
                         false -> 0u8
                     };
                     let first_param: u32 = match spec.operand_count >= 1u8 {
                         true -> first_value.vreg,
-                        false -> addr_res.vreg
+                        false -> address_result.vreg
                     };
                     let second_param: u32 = match spec.operand_count >= 2u8 {
                         true -> second_value.vreg,
                         false ->
                             match spec.operand_count == 1u8 {
-                                true -> addr_res.vreg,
+                                true -> address_result.vreg,
                                 false -> 0u32
                             }
                     };
                     let p2: u32 = match spec.operand_count == 2u8 {
-                        true -> addr_res.vreg,
+                        true -> address_result.vreg,
                         false -> 0u32
                     };
-                    let index: u64 = st.inst_len;
+                    let index: u64 = emission_state.inst_len;
                     let se: u8 = cf_push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         CfInst {
                             kind: CfInstKind::PrivilegeExit,
                             constraint_key: key,
@@ -2161,7 +2182,7 @@ machine emit_privilege_exit_term(
                             byte_offset: 0u32,
                             byte_width: 0u32,
                             sub_kind: spec.priv_kind,
-                            operand_count: total_ops,
+                            operand_count: total_operand_count,
                             op0: first_param,
                             op1: second_param,
                             op2: p2,
@@ -2187,9 +2208,9 @@ machine emit_privilege_exit_term(
 }
 
 machine emit_return_term(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
-    defs: @mutable [CfScalarDef],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
+    definitions: @mutable [CfScalarDef],
     spec: TerminatorSpec
 ) -> CfTermRes {
     let cleanup_bad: bool8 = spec.term_kind == TERM_KIND_RETURN_CLEANUP && (spec.cleanup_count == 0u8 || !spec.cleanup_edges_match);
@@ -2201,17 +2222,17 @@ machine emit_return_term(
         false ->
             match !spec.has_scalar_return {
                 true -> {
-                    let k_ru: u32 = st.keys.return_unit;
+                    let k_ru: u32 = emission_state.keys.return_unit;
                     match k_ru == 0u32 {
                         true -> CfTermRes {
                                 status: CF_ERR_UNSUPPORTED_SHAPE,
                                 terminator: cf_empty_term()
                             },
                         false -> {
-                            let index: u64 = st.inst_len;
+                            let index: u64 = emission_state.inst_len;
                             let state: u8 = cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::ReturnUnit,
                                     constraint_key: k_ru,
@@ -2241,12 +2262,12 @@ machine emit_return_term(
                     }
                 },
                 false -> {
-                    let cur_dlen: u64 = st.def_len;
-                    let rv: CfResolvedScalar = resolve_cf_scalar(defs, cur_dlen, spec.return_value);
+                    let current_dlen: u64 = emission_state.def_len;
+                    let rv: CfResolvedScalar = resolve_cf_scalar(definitions, current_dlen, spec.return_value);
                     let is_float: bool8 = spec.return_scalar_type == SCALAR_F32 || spec.return_scalar_type == SCALAR_F64;
                     let k_ret: u32 = match is_float {
-                        true -> st.keys.return_float,
-                        false -> st.keys.return_i64
+                        true -> emission_state.keys.return_float,
+                        false -> emission_state.keys.return_i64
                     };
                     match !spec.return_shape_matches || !rv.found || rv.scalar_type != spec.return_scalar_type || k_ret == 0u32 {
                         true -> CfTermRes {
@@ -2256,27 +2277,27 @@ machine emit_return_term(
                         false -> {
                             let no_cleanup: bool8 = spec.term_kind == TERM_KIND_RETURN;
                             // Check if trailing MaterializeI64 directly defines `rv.vreg` (zero-copy literal return).
-                            let cur_ilen: u64 = st.inst_len;
-                            let direct_lit: bool8 = match cur_ilen > 0u64 && cur_ilen <= insts.length {
+                            let current_ilen: u64 = emission_state.inst_len;
+                            let direct_lit: bool8 = match current_ilen > 0u64 && current_ilen <= instructions.length {
                                 false -> false,
                                 true -> {
-                                    let last: CfInst = insts[cur_ilen - 1u64];
+                                    let last: CfInst = instructions[current_ilen - 1u64];
                                     match last.kind {
                                         CfInstKind::MaterializeI64 -> last.operand_count == 1u8 && last.op0 == rv.vreg,
                                         _ -> false
                                     }
                                 }
                             };
-                            let out_res: CfVregRes = match no_cleanup && is_float && spec.return_is_register_float && rv.is_live_vec_float {
+                            let output_result: CfVregRes = match no_cleanup && is_float && spec.return_is_register_float && rv.is_live_vec_float {
                                 true -> {
-                                    let k_br: u32 = st.keys.arith_bridge_to_float64;
+                                    let k_br: u32 = emission_state.keys.arith_bridge_to_float64;
                                     match k_br == 0u32 {
                                         true -> CfVregRes { status: CF_ERR_UNSUPPORTED_SHAPE, vreg: 0u32 },
                                         false -> {
-                                            let out: u32 = cf_alloc_vreg(st);
+                                            let output: u32 = cf_alloc_vreg(emission_state);
                                             let sb: u8 = cf_push_inst(
-                                                st,
-                                                insts,
+                                                emission_state,
+                                                instructions,
                                                 CfInst {
                                                     kind: CfInstKind::ArithBridgeToFloat64,
                                                     constraint_key: k_br,
@@ -2286,26 +2307,26 @@ machine emit_return_term(
                                                     sub_kind: 0u8,
                                                     operand_count: 2u8,
                                                     op0: rv.vreg,
-                                                    op1: out,
+                                                    op1: output,
                                                     op2: 0u32,
                                                     op3: 0u32
                                                 }
                                             );
-                                            CfVregRes { status: sb, vreg: out }
+                                            CfVregRes { status: sb, vreg: output }
                                         }
                                     }
                                 },
                                 false ->
                                     match no_cleanup && is_float && spec.return_is_register_float && rv.is_float64_reg {
                                         true -> {
-                                            let k_cf: u32 = st.keys.copy_float64;
+                                            let k_cf: u32 = emission_state.keys.copy_float64;
                                             match k_cf == 0u32 {
                                                 true -> CfVregRes { status: CF_ERR_UNSUPPORTED_SHAPE, vreg: 0u32 },
                                                 false -> {
-                                                    let out: u32 = cf_alloc_vreg(st);
+                                                    let output: u32 = cf_alloc_vreg(emission_state);
                                                     let sc: u8 = cf_push_inst(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         CfInst {
                                                             kind: CfInstKind::CopyFloat64,
                                                             constraint_key: k_cf,
@@ -2315,26 +2336,26 @@ machine emit_return_term(
                                                             sub_kind: 0u8,
                                                             operand_count: 2u8,
                                                             op0: rv.vreg,
-                                                            op1: out,
+                                                            op1: output,
                                                             op2: 0u32,
                                                             op3: 0u32
                                                         }
                                                     );
-                                                    CfVregRes { status: sc, vreg: out }
+                                                    CfVregRes { status: sc, vreg: output }
                                                 }
                                             }
                                         },
                                         false ->
                                             match is_float {
                                                 true -> {
-                                                    let k_ft: u32 = st.keys.outgoing_float_transfer;
+                                                    let k_ft: u32 = emission_state.keys.outgoing_float_transfer;
                                                     match k_ft == 0u32 {
                                                         true -> CfVregRes { status: CF_ERR_UNSUPPORTED_SHAPE, vreg: 0u32 },
                                                         false -> {
-                                                            let out: u32 = cf_alloc_vreg(st);
+                                                            let output: u32 = cf_alloc_vreg(emission_state);
                                                             let sf: u8 = cf_push_inst(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 CfInst {
                                                                     kind: CfInstKind::OutgoingFloatTransfer,
                                                                     constraint_key: k_ft,
@@ -2344,12 +2365,12 @@ machine emit_return_term(
                                                                     sub_kind: 0u8,
                                                                     operand_count: 2u8,
                                                                     op0: rv.vreg,
-                                                                    op1: out,
+                                                                    op1: output,
                                                                     op2: 0u32,
                                                                     op3: 0u32
                                                                 }
                                                             );
-                                                            CfVregRes { status: sf, vreg: out }
+                                                            CfVregRes { status: sf, vreg: output }
                                                         }
                                                     }
                                                 },
@@ -2357,14 +2378,14 @@ machine emit_return_term(
                                                     match direct_lit {
                                                         true -> CfVregRes { status: CF_OK, vreg: rv.vreg },
                                                         false -> {
-                                                            let k_cp: u32 = st.keys.copy_i64;
+                                                            let k_cp: u32 = emission_state.keys.copy_i64;
                                                             match k_cp == 0u32 {
                                                                 true -> CfVregRes { status: CF_ERR_UNSUPPORTED_SHAPE, vreg: 0u32 },
                                                                 false -> {
-                                                                    let out: u32 = cf_alloc_vreg(st);
+                                                                    let output: u32 = cf_alloc_vreg(emission_state);
                                                                     let sc: u8 = cf_push_inst(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         CfInst {
                                                                             kind: CfInstKind::CopyI64,
                                                                             constraint_key: k_cp,
@@ -2374,12 +2395,12 @@ machine emit_return_term(
                                                                             sub_kind: 0u8,
                                                                             operand_count: 2u8,
                                                                             op0: rv.vreg,
-                                                                            op1: out,
+                                                                            op1: output,
                                                                             op2: 0u32,
                                                                             op3: 0u32
                                                                         }
                                                                     );
-                                                                    CfVregRes { status: sc, vreg: out }
+                                                                    CfVregRes { status: sc, vreg: output }
                                                                 }
                                                             }
                                                         }
@@ -2387,13 +2408,13 @@ machine emit_return_term(
                                             }
                                     }
                             };
-                            match out_res.status != CF_OK {
-                                true -> CfTermRes { status: out_res.status, terminator: cf_empty_term() },
+                            match output_result.status != CF_OK {
+                                true -> CfTermRes { status: output_result.status, terminator: cf_empty_term() },
                                 false -> {
-                                    let entry_index: u64 = st.inst_len;
+                                    let entry_index: u64 = emission_state.inst_len;
                                     let sr: u8 = cf_push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         CfInst {
                                             kind: CfInstKind::ReturnScalar,
                                             constraint_key: k_ret,
@@ -2402,7 +2423,7 @@ machine emit_return_term(
                                             byte_width: 0u32,
                                             sub_kind: 0u8,
                                             operand_count: 1u8,
-                                            op0: out_res.vreg,
+                                            op0: output_result.vreg,
                                             op1: 0u32,
                                             op2: 0u32,
                                             op3: 0u32
@@ -2430,32 +2451,32 @@ machine emit_return_term(
 }
 
 machine emit_conditional_term(
-    st: @mutable CfEmitState,
-    insts: @mutable [CfInst],
-    defs: @mutable [CfScalarDef],
+    emission_state: @mutable CfEmitState,
+    instructions: @mutable [CfInst],
+    definitions: @mutable [CfScalarDef],
     spec: TerminatorSpec
 ) -> CfTermRes {
     // 1. Static branch fold for integer compare -> direct Jump.
-    let outcome: CfTermRes = match spec.cond_source == COND_SRC_INT_COMPARE && st.has_static_branch_result {
+    let outcome: CfTermRes = match spec.cond_source == COND_SRC_INT_COMPARE && emission_state.has_static_branch_result {
         true -> {
-            let taken: bool8 = st.static_branch_result != spec.cond_inverted;
-            st.has_static_branch_result = false;
-            st.branch_compare_inverted = false;
+            let taken: bool8 = emission_state.static_branch_result != spec.cond_inverted;
+            emission_state.has_static_branch_result = false;
+            emission_state.branch_compare_inverted = false;
             let chosen: u64 = match taken {
                 true -> spec.target_true_block,
                 false -> spec.target_false_block
             };
-            let k_j: u32 = st.keys.jump;
+            let k_j: u32 = emission_state.keys.jump;
             match k_j == 0u32 {
                 true -> CfTermRes {
                         status: CF_ERR_UNSUPPORTED_SHAPE,
                         terminator: cf_empty_term()
                     },
                 false -> {
-                    let index: u64 = st.inst_len;
+                    let index: u64 = emission_state.inst_len;
                     let sj: u8 = cf_push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         CfInst {
                             kind: CfInstKind::Jump,
                             constraint_key: k_j,
@@ -2485,7 +2506,7 @@ machine emit_conditional_term(
             }
         },
         false -> {
-            let k_br: u32 = st.keys.conditional_branch;
+            let k_br: u32 = emission_state.keys.conditional_branch;
             match k_br == 0u32 {
                 true -> CfTermRes {
                         status: CF_ERR_UNSUPPORTED_SHAPE,
@@ -2494,26 +2515,26 @@ machine emit_conditional_term(
                 false ->
                     match spec.cond_source == COND_SRC_INT_COMPARE {
                         true -> {
-                            let inv: bool8 = spec.cond_inverted != st.branch_compare_inverted;
-                            st.branch_compare_inverted = false;
-                            let sel: |cft|::BranchSelection = |cft|::select_conditional_branch(
+                            let inv: bool8 = spec.cond_inverted != emission_state.branch_compare_inverted;
+                            emission_state.branch_compare_inverted = false;
+                            let selection: |control_flow_and_terminators|::BranchSelection = |control_flow_and_terminators|::select_conditional_branch(
                                 spec.int_predicate,
                                 spec.int_signed,
                                 inv,
                                 spec.target_true_block,
                                 spec.target_false_block
                             );
-                            let entry_index: u64 = st.inst_len;
+                            let entry_index: u64 = emission_state.inst_len;
                             let sb: u8 = cf_push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 CfInst {
                                     kind: CfInstKind::ConditionalBranch,
                                     constraint_key: k_br,
                                     aux_u64: spec.psi_edge,
                                     byte_offset: 0u32,
                                     byte_width: 0u32,
-                                    sub_kind: (sel.branch_kind & 255u64) as u8,
+                                    sub_kind: (selection.branch_kind & 255u64) as u8,
                                     operand_count: 0u8,
                                     op0: 0u32,
                                     op1: 0u32,
@@ -2525,10 +2546,10 @@ machine emit_conditional_term(
                                 status: sb,
                                 terminator: CfTerminator {
                                     kind: CfTermKind::ConditionalBranch,
-                                    branch_kind: sel.branch_kind,
+                                    branch_kind: selection.branch_kind,
                                     edge_or_op: spec.psi_edge,
-                                    taken_block: sel.taken_target,
-                                    fallthrough_block: sel.fallthrough_target,
+                                    taken_block: selection.taken_target,
+                                    fallthrough_block: selection.fallthrough_target,
                                     inst_index: entry_index
                                 }
                             }
@@ -2536,9 +2557,12 @@ machine emit_conditional_term(
                         false ->
                             match spec.cond_source == COND_SRC_FLOAT_COMPARE {
                                 true -> {
-                                    st.branch_compare_inverted = false;
-                                    st.has_static_branch_result = false;
-                                    let fp: |cft|::FloatBranchPred = |cft|::lower_float_branch_predicate(st.arch, spec.float_cmp);
+                                    emission_state.branch_compare_inverted = false;
+                                    emission_state.has_static_branch_result = false;
+                                    let fp: |control_flow_and_terminators|::FloatBranchPred = |control_flow_and_terminators|::lower_float_branch_predicate(
+                                        emission_state.arch,
+                                        spec.float_cmp
+                                    );
                                     match !fp.ok {
                                         true -> CfTermRes {
                                                 status: CF_ERR_UNSUPPORTED_SHAPE,
@@ -2546,24 +2570,24 @@ machine emit_conditional_term(
                                             },
                                         false -> {
                                             let inv: bool8 = spec.cond_inverted != fp.flip_invert;
-                                            let sel: |cft|::BranchSelection = |cft|::select_conditional_branch(
+                                            let selection: |control_flow_and_terminators|::BranchSelection = |control_flow_and_terminators|::select_conditional_branch(
                                                 fp.predicate,
                                                 false,
                                                 inv,
                                                 spec.target_true_block,
                                                 spec.target_false_block
                                             );
-                                            let item_index: u64 = st.inst_len;
+                                            let item_index: u64 = emission_state.inst_len;
                                             let sb: u8 = cf_push_inst(
-                                                st,
-                                                insts,
+                                                emission_state,
+                                                instructions,
                                                 CfInst {
                                                     kind: CfInstKind::ConditionalBranch,
                                                     constraint_key: k_br,
                                                     aux_u64: spec.psi_edge,
                                                     byte_offset: 0u32,
                                                     byte_width: 0u32,
-                                                    sub_kind: (sel.branch_kind & 255u64) as u8,
+                                                    sub_kind: (selection.branch_kind & 255u64) as u8,
                                                     operand_count: 0u8,
                                                     op0: 0u32,
                                                     op1: 0u32,
@@ -2575,10 +2599,10 @@ machine emit_conditional_term(
                                                 status: sb,
                                                 terminator: CfTerminator {
                                                     kind: CfTermKind::ConditionalBranch,
-                                                    branch_kind: sel.branch_kind,
+                                                    branch_kind: selection.branch_kind,
                                                     edge_or_op: spec.psi_edge,
-                                                    taken_block: sel.taken_target,
-                                                    fallthrough_block: sel.fallthrough_target,
+                                                    taken_block: selection.taken_target,
+                                                    fallthrough_block: selection.fallthrough_target,
                                                     inst_index: item_index
                                                 }
                                             }
@@ -2586,10 +2610,10 @@ machine emit_conditional_term(
                                     }
                                 },
                                 false -> {
-                                    st.branch_compare_inverted = false;
-                                    st.has_static_branch_result = false;
-                                    let cur_dlen: u64 = st.def_len;
-                                    let base: CfResolvedScalar = resolve_cf_scalar(defs, cur_dlen, spec.cond_base_value);
+                                    emission_state.branch_compare_inverted = false;
+                                    emission_state.has_static_branch_result = false;
+                                    let current_dlen: u64 = emission_state.def_len;
+                                    let base: CfResolvedScalar = resolve_cf_scalar(definitions, current_dlen, spec.cond_base_value);
                                     match !base.found || base.scalar_type != SCALAR_BOOL {
                                         true -> CfTermRes {
                                                 status: CF_ERR_UNSUPPORTED_SHAPE,
@@ -2597,28 +2621,29 @@ machine emit_conditional_term(
                                             },
                                         false -> {
                                             // Check live flags from trailing MaterializeBoolean* defining `base.vreg`.
-                                            let cur_ilen: u64 = st.inst_len;
-                                            let live_pred: u64 = match cur_ilen > 0u64 && cur_ilen <= insts.length {
+                                            let current_ilen: u64 = emission_state.inst_len;
+                                            let live_pred: u64 = match current_ilen > 0u64 && current_ilen <= instructions.length {
                                                 false -> 99u64,
                                                 true -> {
-                                                    let last: CfInst = insts[cur_ilen - 1u64];
+                                                    let last: CfInst = instructions[current_ilen - 1u64];
                                                     match last.operand_count >= 1u8 && last.op0 == base.vreg {
                                                         false -> 99u64,
                                                         true ->
                                                             match last.kind {
-                                                                CfInstKind::MaterializeBooleanEqual -> |cft|::BPRED_EQUAL,
-                                                                CfInstKind::MaterializeBooleanU64LessThan -> |cft|::BPRED_LESS_THAN,
-                                                                CfInstKind::MaterializeBooleanI64LessThan -> |cft|::BPRED_LESS_THAN,
-                                                                CfInstKind::MaterializeBooleanU64LessOrEqual -> |cft|::BPRED_U64_LESS_OR_EQUAL,
+                                                                CfInstKind::MaterializeBooleanEqual -> |control_flow_and_terminators|::BPRED_EQUAL,
+                                                                CfInstKind::MaterializeBooleanU64LessThan -> |control_flow_and_terminators|::BPRED_LESS_THAN,
+                                                                CfInstKind::MaterializeBooleanI64LessThan -> |control_flow_and_terminators|::BPRED_LESS_THAN,
+                                                                CfInstKind::MaterializeBooleanU64LessOrEqual ->
+                                                                    |control_flow_and_terminators|::BPRED_U64_LESS_OR_EQUAL,
                                                                 _ -> 99u64
                                                             }
                                                     }
                                                 }
                                             };
-                                            let live_signed: bool8 = match cur_ilen > 0u64 && cur_ilen <= insts.length {
+                                            let live_signed: bool8 = match current_ilen > 0u64 && current_ilen <= instructions.length {
                                                 false -> false,
                                                 true -> {
-                                                    let last2: CfInst = insts[cur_ilen - 1u64];
+                                                    let last2: CfInst = instructions[current_ilen - 1u64];
                                                     let k2: CfInstKind = last2.kind;
                                                     match k2 {
                                                         CfInstKind::MaterializeBooleanI64LessThan -> true,
@@ -2630,13 +2655,13 @@ machine emit_conditional_term(
                                             let s_cz: u8 = match use_live {
                                                 true -> CF_OK,
                                                 false -> {
-                                                    let k_cz: u32 = st.keys.compare_i64_zero;
+                                                    let k_cz: u32 = emission_state.keys.compare_i64_zero;
                                                     match k_cz == 0u32 {
                                                         true -> CF_ERR_UNSUPPORTED_SHAPE,
                                                         false ->
                                                             cf_push_inst(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 CfInst {
                                                                     kind: CfInstKind::CompareI64Zero,
                                                                     constraint_key: k_cz,
@@ -2659,30 +2684,30 @@ machine emit_conditional_term(
                                                 false -> {
                                                     let eff_pred: u64 = match use_live {
                                                         true -> live_pred,
-                                                        false -> |cft|::BPRED_EQUAL
+                                                        false -> |control_flow_and_terminators|::BPRED_EQUAL
                                                     };
                                                     let eff_inv: bool8 = match use_live {
                                                         true -> spec.cond_inverted,
                                                         false -> !spec.cond_inverted
                                                     };
-                                                    let sel: |cft|::BranchSelection = |cft|::select_conditional_branch(
+                                                    let selection: |control_flow_and_terminators|::BranchSelection = |control_flow_and_terminators|::select_conditional_branch(
                                                         eff_pred,
                                                         live_signed,
                                                         eff_inv,
                                                         spec.target_true_block,
                                                         spec.target_false_block
                                                     );
-                                                    let slot_index: u64 = st.inst_len;
+                                                    let slot_index: u64 = emission_state.inst_len;
                                                     let sb: u8 = cf_push_inst(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         CfInst {
                                                             kind: CfInstKind::ConditionalBranch,
                                                             constraint_key: k_br,
                                                             aux_u64: spec.psi_edge,
                                                             byte_offset: 0u32,
                                                             byte_width: 0u32,
-                                                            sub_kind: (sel.branch_kind & 255u64) as u8,
+                                                            sub_kind: (selection.branch_kind & 255u64) as u8,
                                                             operand_count: 0u8,
                                                             op0: 0u32,
                                                             op1: 0u32,
@@ -2694,10 +2719,10 @@ machine emit_conditional_term(
                                                         status: sb,
                                                         terminator: CfTerminator {
                                                             kind: CfTermKind::ConditionalBranch,
-                                                            branch_kind: sel.branch_kind,
+                                                            branch_kind: selection.branch_kind,
                                                             edge_or_op: spec.psi_edge,
-                                                            taken_block: sel.taken_target,
-                                                            fallthrough_block: sel.fallthrough_target,
+                                                            taken_block: selection.taken_target,
+                                                            fallthrough_block: selection.fallthrough_target,
                                                             inst_index: slot_index
                                                         }
                                                     }
@@ -2877,15 +2902,15 @@ public machine classify_edge_value_binding(
                     }
                 },
                 false -> {
-                    let cur_dlen: u64 = st.def_len;
-                    let arg: CfResolvedScalar = resolve_cf_scalar(defs, cur_dlen, spec.argument_value);
-                    let param: CfResolvedScalar = resolve_cf_scalar(defs, cur_dlen, spec.parameter_value);
+                    let current_dlen: u64 = st.def_len;
+                    let argument: CfResolvedScalar = resolve_cf_scalar(defs, current_dlen, spec.argument_value);
+                    let parameter: CfResolvedScalar = resolve_cf_scalar(defs, current_dlen, spec.parameter_value);
                     // Known static boolean condition elided before edge: materialize constant into scratch.
-                    let known_cond: bool8 = spec.has_known_condition && spec.argument_value == spec.known_condition_value && spec.expected_scalar_type == SCALAR_BOOL
-                        && !arg.found;
-                    match known_cond {
+                    let known_condition: bool8 = spec.has_known_condition && spec.argument_value == spec.known_condition_value && spec.expected_scalar_type == SCALAR_BOOL
+                        && !argument.found;
+                    match known_condition {
                         true ->
-                            match !param.found || param.scalar_type != SCALAR_BOOL || st.keys.materialize_i64 == 0u32 {
+                            match !parameter.found || parameter.scalar_type != SCALAR_BOOL || st.keys.materialize_i64 == 0u32 {
                                 true -> EdgeValueBindingRes {
                                         status: CF_ERR_CUSTODY,
                                         transport_kind: VALUE_TRANSPORT_UNUSED,
@@ -2919,12 +2944,12 @@ public machine classify_edge_value_binding(
                                         status: sm,
                                         transport_kind: VALUE_TRANSPORT_REGISTERS,
                                         arg_vreg: temporary,
-                                        param_vreg: param.vreg
+                                        param_vreg: parameter.vreg
                                     }
                                 }
                             },
                         false ->
-                            match !arg.found || !param.found || arg.scalar_type != spec.expected_scalar_type || param.scalar_type != spec.expected_scalar_type {
+                            match !argument.found || !parameter.found || argument.scalar_type != spec.expected_scalar_type || parameter.scalar_type != spec.expected_scalar_type {
                                 true -> EdgeValueBindingRes {
                                         status: CF_ERR_CUSTODY,
                                         transport_kind: VALUE_TRANSPORT_UNUSED,
@@ -2932,7 +2957,7 @@ public machine classify_edge_value_binding(
                                         param_vreg: 0u32
                                     },
                                 false ->
-                                    match param.is_float64_reg && !arg.is_float64_reg {
+                                    match parameter.is_float64_reg && !argument.is_float64_reg {
                                         true -> {
                                             let k_ft: u32 = st.keys.outgoing_float_transfer;
                                             match k_ft == 0u32 {
@@ -2956,7 +2981,7 @@ public machine classify_edge_value_binding(
                                                             byte_width: 8u32,
                                                             sub_kind: 0u8,
                                                             operand_count: 2u8,
-                                                            op0: arg.vreg,
+                                                            op0: argument.vreg,
                                                             op1: conv,
                                                             op2: 0u32,
                                                             op3: 0u32
@@ -2966,7 +2991,7 @@ public machine classify_edge_value_binding(
                                                         status: sf,
                                                         transport_kind: VALUE_TRANSPORT_REGISTERS,
                                                         arg_vreg: conv,
-                                                        param_vreg: param.vreg
+                                                        param_vreg: parameter.vreg
                                                     }
                                                 }
                                             }
@@ -2975,8 +3000,8 @@ public machine classify_edge_value_binding(
                                             EdgeValueBindingRes {
                                                 status: CF_OK,
                                                 transport_kind: VALUE_TRANSPORT_REGISTERS,
-                                                arg_vreg: arg.vreg,
-                                                param_vreg: param.vreg
+                                                arg_vreg: argument.vreg,
+                                                param_vreg: parameter.vreg
                                             }
                                     }
                             }
@@ -3008,7 +3033,7 @@ public machine project_block_storage(
                     },
                 false -> {
                     let is_local: bool8 = spec.transport_kind == STRUCT_TRANSPORT_ADDRESS_LOCAL || spec.transport_kind == STRUCT_TRANSPORT_SCALAR_REF_LOCAL;
-                    let base_res: CfVregRes = match !is_local {
+                    let base_result: CfVregRes = match !is_local {
                         true -> CfVregRes { status: CF_OK, vreg: spec.base_vreg },
                         false -> {
                             let k_fa: u32 = st.keys.frame_address;
@@ -3038,21 +3063,21 @@ public machine project_block_storage(
                             }
                         }
                     };
-                    match base_res.status != CF_OK {
+                    match base_result.status != CF_OK {
                         true -> StorageProjectionRes {
-                                status: base_res.status,
+                                status: base_result.status,
                                 transport_kind: STRUCT_TRANSPORT_UNUSED,
                                 result_vreg: 0u32
                             },
                         false -> {
-                            let bv_res: CfVregRes = match !spec.has_base_byte_offset {
-                                true -> base_res,
+                            let bv_result: CfVregRes = match !spec.has_base_byte_offset {
+                                true -> base_result,
                                 false -> {
                                     let k_bv: u32 = st.keys.byte_view_address;
                                     match k_bv == 0u32 {
                                         true -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
                                         false -> {
-                                            let out: u32 = cf_alloc_vreg(st);
+                                            let output: u32 = cf_alloc_vreg(st);
                                             let slice: u8 = cf_push_inst(
                                                 st,
                                                 insts,
@@ -3064,32 +3089,32 @@ public machine project_block_storage(
                                                     byte_width: 0u32,
                                                     sub_kind: 0u8,
                                                     operand_count: 2u8,
-                                                    op0: base_res.vreg,
-                                                    op1: out,
+                                                    op0: base_result.vreg,
+                                                    op1: output,
                                                     op2: 0u32,
                                                     op3: 0u32
                                                 }
                                             );
-                                            CfVregRes { status: slice, vreg: out }
+                                            CfVregRes { status: slice, vreg: output }
                                         }
                                     }
                                 }
                             };
-                            match bv_res.status != CF_OK {
+                            match bv_result.status != CF_OK {
                                 true -> StorageProjectionRes {
-                                        status: bv_res.status,
+                                        status: bv_result.status,
                                         transport_kind: STRUCT_TRANSPORT_UNUSED,
                                         result_vreg: 0u32
                                     },
                                 false -> {
-                                    let cr_res: CfVregRes = match !spec.has_pointer_slots {
-                                        true -> bv_res,
+                                    let cr_result: CfVregRes = match !spec.has_pointer_slots {
+                                        true -> bv_result,
                                         false -> {
                                             let k_cr: u32 = st.keys.cross_ref;
                                             match k_cr == 0u32 {
                                                 true -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
                                                 false -> {
-                                                    let out: u32 = cf_alloc_vreg(st);
+                                                    let output: u32 = cf_alloc_vreg(st);
                                                     let size: u8 = cf_push_inst(
                                                         st,
                                                         insts,
@@ -3101,32 +3126,32 @@ public machine project_block_storage(
                                                             byte_width: 0u32,
                                                             sub_kind: 0u8,
                                                             operand_count: 2u8,
-                                                            op0: bv_res.vreg,
-                                                            op1: out,
+                                                            op0: bv_result.vreg,
+                                                            op1: output,
                                                             op2: 0u32,
                                                             op3: 0u32
                                                         }
                                                     );
-                                                    CfVregRes { status: size, vreg: out }
+                                                    CfVregRes { status: size, vreg: output }
                                                 }
                                             }
                                         }
                                     };
-                                    match cr_res.status != CF_OK {
+                                    match cr_result.status != CF_OK {
                                         true -> StorageProjectionRes {
-                                                status: cr_res.status,
+                                                status: cr_result.status,
                                                 transport_kind: STRUCT_TRANSPORT_UNUSED,
                                                 result_vreg: 0u32
                                             },
                                         false -> {
-                                            let sc_res: CfVregRes = match !spec.has_indices {
-                                                true -> cr_res,
+                                            let sc_result: CfVregRes = match !spec.has_indices {
+                                                true -> cr_result,
                                                 false -> {
                                                     let k_sc: u32 = st.keys.scale_index;
                                                     match k_sc == 0u32 {
                                                         true -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
                                                         false -> {
-                                                            let out: u32 = cf_alloc_vreg(st);
+                                                            let output: u32 = cf_alloc_vreg(st);
                                                             let shift: u8 = cf_push_inst(
                                                                 st,
                                                                 insts,
@@ -3138,18 +3163,18 @@ public machine project_block_storage(
                                                                     byte_width: 0u32,
                                                                     sub_kind: 0u8,
                                                                     operand_count: 2u8,
-                                                                    op0: cr_res.vreg,
-                                                                    op1: out,
+                                                                    op0: cr_result.vreg,
+                                                                    op1: output,
                                                                     op2: 0u32,
                                                                     op3: 0u32
                                                                 }
                                                             );
-                                                            CfVregRes { status: shift, vreg: out }
+                                                            CfVregRes { status: shift, vreg: output }
                                                         }
                                                     }
                                                 }
                                             };
-                                            let out_kind: u8 = match spec.transport_kind == STRUCT_TRANSPORT_ADDRESS_LOCAL {
+                                            let output_kind: u8 = match spec.transport_kind == STRUCT_TRANSPORT_ADDRESS_LOCAL {
                                                 true -> STRUCT_TRANSPORT_ADDRESS_REG,
                                                 false ->
                                                     match spec.transport_kind == STRUCT_TRANSPORT_SCALAR_REF_LOCAL {
@@ -3158,9 +3183,9 @@ public machine project_block_storage(
                                                     }
                                             };
                                             StorageProjectionRes {
-                                                status: sc_res.status,
-                                                transport_kind: out_kind,
-                                                result_vreg: sc_res.vreg
+                                                status: sc_result.status,
+                                                transport_kind: output_kind,
+                                                result_vreg: sc_result.vreg
                                             }
                                         }
                                     }

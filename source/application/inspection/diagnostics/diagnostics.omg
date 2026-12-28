@@ -132,11 +132,11 @@ public machine find_cause_cutoff(
         32u8, 119u8, 104u8, 105u8, 108u8, 101u8, 32u8, 114u8, 101u8, 97u8, 100u8, 105u8, 110u8, 103u8, 32u8
     ];
     let semi_space: [u8; 2] = [59u8, 32u8];
-    let pos_while: u64 = find_pattern_loop(message, @while_reading[..], 0u64);
-    let pos_semi: u64 = find_pattern_loop(message, @semi_space[..], 0u64);
-    transition pos_while < pos_semi {
-        true -> pos_while,
-        false -> pos_semi
+    let while_reading_position: u64 = find_pattern_loop(message, @while_reading[..], 0u64);
+    let semicolon_position: u64 = find_pattern_loop(message, @semi_space[..], 0u64);
+    transition while_reading_position < semicolon_position {
+        true -> while_reading_position,
+        false -> semicolon_position
     }
 }
 

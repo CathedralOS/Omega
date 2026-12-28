@@ -134,7 +134,7 @@ pub(crate) fn shift_into(
     if count >= 64 {
         return Err(invalid());
     }
-    let (output, inst_provenance) = match destination {
+    let (output, instruction_provenance) = match destination {
         Some(definition) => (
             builder.register(
                 definition.value,
@@ -154,7 +154,7 @@ pub(crate) fn shift_into(
         kind,
         builder.constraints.extend_integer_word,
         &[input, output],
-        inst_provenance,
+        instruction_provenance,
     )?;
     Ok(output)
 }
@@ -201,7 +201,7 @@ pub(crate) fn mask_low_bits_into(
         _ => None,
     };
     if let Some(kind) = unary_kind {
-        let (output, inst_provenance) = match destination {
+        let (output, instruction_provenance) = match destination {
             Some(definition) => (
                 builder.register(
                     definition.value,
@@ -217,11 +217,11 @@ pub(crate) fn mask_low_bits_into(
         } else {
             builder.constraints.copy_i64
         };
-        builder.emit(kind, key, &[input, output], inst_provenance)?;
+        builder.emit(kind, key, &[input, output], instruction_provenance)?;
         return Ok(output);
     }
     let mask_bits = mask(width)?;
-    let mask_reg = constant(builder, row, place, mask_bits)?;
+    let mask_register = constant(builder, row, place, mask_bits)?;
     if let Some(definition) = destination {
         let output = builder.register(
             definition.value,
@@ -232,7 +232,7 @@ pub(crate) fn mask_low_bits_into(
         builder.emit(
             SelectedInstructionKind::BitwiseAndI64,
             constraint,
-            &[input, mask_reg, output],
+            &[input, mask_register, output],
             super::super::operation_provenance(row, vec![definition.value]),
         )?;
         return Ok(output);
@@ -243,7 +243,7 @@ pub(crate) fn mask_low_bits_into(
         place,
         SelectedInstructionKind::BitwiseAndI64,
         input,
-        mask_reg,
+        mask_register,
     )
 }
 

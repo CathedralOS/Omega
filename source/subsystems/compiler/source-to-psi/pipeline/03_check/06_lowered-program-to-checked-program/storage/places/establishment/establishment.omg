@@ -265,14 +265,14 @@ machine lower_bound_data_domain(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match rows[mid].operation_id < op_id {
+                    match rows[midpoint].operation_id < op_id {
                         true -> lower_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
-                        false -> lower_bound_data_domain(rows, min_bound, lo, mid, max_bound, op_id)
+                        false -> lower_bound_data_domain(rows, min_bound, lo, midpoint, max_bound, op_id)
                     }
             }
         }
@@ -299,14 +299,14 @@ machine upper_bound_data_domain(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match rows[mid].operation_id <= op_id {
+                    match rows[midpoint].operation_id <= op_id {
                         true -> upper_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
-                        false -> upper_bound_data_domain(rows, min_bound, lo, mid, max_bound, op_id)
+                        false -> upper_bound_data_domain(rows, min_bound, lo, midpoint, max_bound, op_id)
                     }
             }
         }

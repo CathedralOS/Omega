@@ -1,7 +1,7 @@
 // Hosted Linux and Darwin x86-64 kernel syscall tables.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/hosted_kernel.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 public const DARWIN_UNIX_CLASS: u32 = 33554432u32; // 0x0200_0000
 
@@ -22,15 +22,15 @@ public data OptU32 [copy] {
 }
 
 public machine hosted_kernel(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptHostedKernel {
-    let outcome: OptHostedKernel = match |tp|::native_target_eq(target, |tp|::target_linux_x64()) {
+    let outcome: OptHostedKernel = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_x64()) {
         true -> OptHostedKernel {
                 some: true,
                 value: HostedKernel { write: 1u32, exit: 231u32, carry_reports_failure: false }
             },
         _ -> {
-            match |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
+            match |target_profile|::native_target_eq(target, |target_profile|::target_macos_x64()) {
                 true -> OptHostedKernel {
                         some: true,
                         value: HostedKernel {
@@ -50,13 +50,13 @@ public machine hosted_kernel(
 }
 
 public machine hosted_syscall_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
     hosted_kernel(target).some
 }
 
 public machine hosted_exit_syscall_number(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptU32 {
     let key: OptHostedKernel = hosted_kernel(target);
     OptU32 { some: key.some, value: key.value.exit }

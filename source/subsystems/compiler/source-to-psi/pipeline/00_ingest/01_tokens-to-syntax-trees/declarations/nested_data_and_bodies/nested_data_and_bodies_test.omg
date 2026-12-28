@@ -360,12 +360,12 @@ public machine test_wired_all_nested_data_and_bodies_entrypoints()
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
             |tokens|::stream_init(@mutable stream, 0u32);
             |tokens|::stream_finish(@mutable stream);
-            let empty_src: [u8; 0] = [];
+            let empty_source: [u8; 0] = [];
             let empty_kinds: [u8; 0] = [];
-            assert_true(!|entrypoints|::nested_data_assembly_prefix(@empty_src[..], @stream, @empty_kinds[..], 0u64));
+            assert_true(!|entrypoints|::nested_data_assembly_prefix(@empty_source[..], @stream, @empty_kinds[..], 0u64));
             match stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                 true ->
-                    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 0u64) == |bodies|::BODY_MEMBER_STATEMENT),
+                    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_source[..], @stream, 0u64, 0u64) == |bodies|::BODY_MEMBER_STATEMENT),
                 false -> {
                     crash Trap;
                 }
@@ -375,7 +375,7 @@ public machine test_wired_all_nested_data_and_bodies_entrypoints()
             |tokens|::stream_finish(@mutable stream);
             match stream.finished && stream.token_len >= 1u64 && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                 true ->
-                    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_src[..], @stream, 0u64, 1u64) == |bodies|::BODY_MEMBER_END_OF_BODY),
+                    assert_true(|entrypoints|::nested_data_classify_body_member_start(@empty_source[..], @stream, 0u64, 1u64) == |bodies|::BODY_MEMBER_END_OF_BODY),
                 false -> {
                     crash Trap;
                 }

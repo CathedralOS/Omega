@@ -496,10 +496,10 @@ fn require_strict_order<T, K: Ord>(
     Ok(())
 }
 
-fn encode_edge_site(out: &mut Writer, site: ObservationEdgeSite) {
-    out.id(site.machine);
-    out.id(site.block);
-    out.id(site.edge);
+fn encode_edge_site(output_writer: &mut Writer, site: ObservationEdgeSite) {
+    output_writer.id(site.machine);
+    output_writer.id(site.block);
+    output_writer.id(site.edge);
 }
 
 fn decode_edge_site(
@@ -512,10 +512,10 @@ fn decode_edge_site(
     })
 }
 
-fn encode_operation_site(out: &mut Writer, site: ObservationOperationSite) {
-    out.id(site.machine);
-    out.id(site.block);
-    out.id(site.operation);
+fn encode_operation_site(output_writer: &mut Writer, site: ObservationOperationSite) {
+    output_writer.id(site.machine);
+    output_writer.id(site.block);
+    output_writer.id(site.operation);
 }
 
 fn decode_operation_site(
@@ -529,19 +529,19 @@ fn decode_operation_site(
 }
 
 fn encode_inputs(
-    out: &mut Writer,
+    output_writer: &mut Writer,
     inputs: &[ObservationInputSchema],
 ) -> Result<(), ObservationProfileError> {
-    out.len("observation inputs", inputs.len())?;
+    output_writer.len("observation inputs", inputs.len())?;
     for input in inputs {
         match input {
             ObservationInputSchema::Scalar(schema) => {
-                out.u8(1);
-                encode_scalar_schema(out, *schema)?;
+                output_writer.u8(1);
+                encode_scalar_schema(output_writer, *schema)?;
             }
             ObservationInputSchema::Structural(schema) => {
-                out.u8(2);
-                encode_structural_schema(out, schema)?;
+                output_writer.u8(2);
+                encode_structural_schema(output_writer, schema)?;
             }
         }
     }
@@ -577,21 +577,21 @@ pub(crate) fn decode_input_schema(
 }
 
 fn encode_result(
-    out: &mut Writer,
+    output_writer: &mut Writer,
     result: &ObservationResultSchema,
 ) -> Result<(), ObservationProfileError> {
     match result {
         ObservationResultSchema::Unit => {
-            out.u8(1);
+            output_writer.u8(1);
             Ok(())
         }
         ObservationResultSchema::Scalar(schema) => {
-            out.u8(2);
-            encode_scalar_schema(out, *schema)
+            output_writer.u8(2);
+            encode_scalar_schema(output_writer, *schema)
         }
         ObservationResultSchema::Structural(schema) => {
-            out.u8(3);
-            encode_structural_schema(out, schema)
+            output_writer.u8(3);
+            encode_structural_schema(output_writer, schema)
         }
     }
 }
@@ -614,8 +614,8 @@ pub(crate) fn decode_result(
     }
 }
 
-fn encode_comparison(out: &mut Writer, rule: ObservationComparisonRule) {
-    out.u8(match rule {
+fn encode_comparison(output_writer: &mut Writer, rule: ObservationComparisonRule) {
+    output_writer.u8(match rule {
         ObservationComparisonRule::Exact => 1,
     });
 }
@@ -633,12 +633,12 @@ pub(crate) fn decode_comparison(
 }
 
 fn encode_scalar_schema(
-    out: &mut Writer,
+    output_writer: &mut Writer,
     schema: ObservationScalarSchema,
 ) -> Result<(), ObservationProfileError> {
     validate_scalar_type(schema.scalar_type)?;
-    encode_comparison(out, schema.comparison);
-    encode_scalar_type(out, schema.scalar_type)?;
+    encode_comparison(output_writer, schema.comparison);
+    encode_scalar_type(output_writer, schema.scalar_type)?;
     Ok(())
 }
 
@@ -655,17 +655,17 @@ fn decode_scalar_schema(
 }
 
 fn encode_structural_schema(
-    out: &mut Writer,
+    output_writer: &mut Writer,
     schema: &ObservationStructuralSchema,
 ) -> Result<(), ObservationProfileError> {
-    encode_comparison(out, schema.comparison);
-    out.id(schema.structural_type);
-    encode_multiplicity(out, schema.multiplicity);
-    encode_structural_access(out, schema.access);
-    out.ids("observation qualifications", &schema.qualifications)?;
+    encode_comparison(output_writer, schema.comparison);
+    output_writer.id(schema.structural_type);
+    encode_multiplicity(output_writer, schema.multiplicity);
+    encode_structural_access(output_writer, schema.access);
+    output_writer.ids("observation qualifications", &schema.qualifications)?;
     // Projected qualification count: reserved as 0 in revision 2 so v2 profiles
     // commit only to whole-root qualifications.
-    out.u32(0);
+    output_writer.u32(0);
     Ok(())
 }
 
@@ -701,20 +701,23 @@ fn decode_structural_schema(
     })
 }
 
-fn encode_fixed_integer(out: &mut Writer, ty: IntegerType) -> Result<(), ObservationProfileError> {
-    require_fixed_integer(ty)?;
-    encode_integer_type(out, ty)?;
+fn encode_fixed_integer(
+    output_writer: &mut Writer,
+    value_type: IntegerType,
+) -> Result<(), ObservationProfileError> {
+    require_fixed_integer(value_type)?;
+    encode_integer_type(output_writer, value_type)?;
     Ok(())
 }
 
 fn decode_fixed_integer(reader: &mut Reader<'_>) -> Result<IntegerType, ObservationProfileError> {
-    let ty = decode_integer_type(reader)?;
-    require_fixed_integer(ty)?;
-    Ok(ty)
+    let value_type = decode_integer_type(reader)?;
+    require_fixed_integer(value_type)?;
+    Ok(value_type)
 }
 
 fn encode_trap_denotation(
-    out: &mut Writer,
+    output_writer: &mut Writer,
     denotation: ObservationTrapDenotation,
 ) -> Result<(), ObservationProfileError> {
     match denotation {
@@ -723,7 +726,7 @@ fn encode_trap_denotation(
             result,
             operand,
         } => {
-            out.u8(match primitive {
+            output_writer.u8(match primitive {
                 TrappingIntegerPrimitive::Add => 1,
                 TrappingIntegerPrimitive::Subtract => 2,
                 TrappingIntegerPrimitive::Multiply => 3,
@@ -733,12 +736,12 @@ fn encode_trap_denotation(
                 TrappingIntegerPrimitive::ShiftRight => 7,
                 TrappingIntegerPrimitive::Convert => 8,
             });
-            encode_fixed_integer(out, result)?;
-            encode_fixed_integer(out, operand)
+            encode_fixed_integer(output_writer, result)?;
+            encode_fixed_integer(output_writer, operand)
         }
         ObservationTrapDenotation::NonFiniteFloat(format) => {
-            out.u8(9);
-            encode_ieee_float_format(out, format);
+            output_writer.u8(9);
+            encode_ieee_float_format(output_writer, format);
             Ok(())
         }
     }
@@ -798,8 +801,8 @@ pub(crate) fn decode_event_kind(
     }
 }
 
-fn encode_external_completion_kind(out: &mut Writer, kind: ExternalCompletionKind) {
-    out.u8(match kind {
+fn encode_external_completion_kind(output_writer: &mut Writer, kind: ExternalCompletionKind) {
+    output_writer.u8(match kind {
         ExternalCompletionKind::ProcessExit => 1,
     });
 }

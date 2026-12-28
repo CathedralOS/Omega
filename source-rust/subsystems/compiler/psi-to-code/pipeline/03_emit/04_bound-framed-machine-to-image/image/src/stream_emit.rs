@@ -792,7 +792,7 @@ mod tests {
         let total_size = data_offset + image.memory.data.len();
 
         let mut buffer = OutputBuffer::with_capacity(total_size, 4).unwrap();
-        let initial_ptr = buffer.as_bytes().as_ptr();
+        let initial_pointer = buffer.as_bytes().as_ptr();
         buffer.write_zeros(header_size);
         buffer.record_u32_patch(8, 0x1234_5678).unwrap();
         buffer.record_u64_patch(16, 0x1122_3344_5566_7788).unwrap();
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(buffer.len(), total_size);
         assert_eq!(
             buffer.as_bytes().as_ptr(),
-            initial_ptr,
+            initial_pointer,
             "pre-sized OutputBuffer must not reallocate"
         );
         assert_eq!(

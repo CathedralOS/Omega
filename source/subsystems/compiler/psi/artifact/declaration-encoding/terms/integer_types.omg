@@ -259,14 +259,14 @@ machine insert_closed_entry(
     requires entry_count <= INT_MAX_TYPES && insert_index <= entry_count
     reaches none
 {
-    let closed_res: IntegerLookupResult = int_close(integer);
-    let outcome: u8 = match closed_res.status != |err|::CODEC_OK {
-        true -> closed_res.status,
+    let closed_result: IntegerLookupResult = int_close(integer);
+    let outcome: u8 = match closed_result.status != |err|::CODEC_OK {
+        true -> closed_result.status,
         false -> {
             match entry_count < INT_MAX_TYPES {
                 true -> {
                     int_shift(tbl, insert_index, entry_count);
-                    tbl.entries[insert_index] = EncodedIntegerEntry { key: integer, closed: closed_res.closed };
+                    tbl.entries[insert_index] = EncodedIntegerEntry { key: integer, closed: closed_result.closed };
                     tbl.len = entry_count + 1u64;
                     mark_fixed_bit(tbl, integer);
                     |err|::CODEC_OK
@@ -356,18 +356,21 @@ public machine encoded_integer_types_record(
 machine copy_integer_entries(
     destination: @mutable EncodedIntegerTypesTable,
     source: @[EncodedIntegerEntry],
-    dst_start: u64,
+    destination_start: u64,
     entry_count: u64,
     entry_index: u64
 )
-    requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= source.length && entry_index <= entry_count
+    requires destination_start <= INT_MAX_TYPES
+        && entry_count <= INT_MAX_TYPES - destination_start
+        && entry_count <= source.length
+        && entry_index <= entry_count
     reaches none
     terminates by entry_count - entry_index
 {
     match entry_index < entry_count {
         true -> {
-            destination.entries[dst_start + entry_index] = source[entry_index];
-            copy_integer_entries(destination, source, dst_start, entry_count, entry_index + 1u64)
+            destination.entries[destination_start + entry_index] = source[entry_index];
+            copy_integer_entries(destination, source, destination_start, entry_count, entry_index + 1u64)
         },
         false -> {}
     };
@@ -381,23 +384,27 @@ data MergeEntriesResult [copy] {
 machine merge_sorted_entries(
     left: @EncodedIntegerTypesTable,
     left_count: u64,
-    left_rem: u64,
+    left_remaining: u64,
     right: @EncodedIntegerTypesTable,
     right_count: u64,
-    right_rem: u64,
+    right_remaining: u64,
     merged: @mutable [EncodedIntegerEntry],
     merged_count: u64
 ) -> MergeEntriesResult
-    requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= merged.length
+    requires left_count <= INT_MAX_TYPES
+        && left_remaining <= left_count
+        && right_count <= INT_MAX_TYPES
+        && right_remaining <= right_count
+        && merged_count <= merged.length
     ensures result.merged_count <= merged.length
     reaches none
     terminates by merged.length - merged_count
 {
-    let left_index: u64 = left_count - left_rem;
-    let right_index: u64 = right_count - right_rem;
-    let outcome: MergeEntriesResult = match left_rem > 0u64 || right_rem > 0u64 {
+    let left_index: u64 = left_count - left_remaining;
+    let right_index: u64 = right_count - right_remaining;
+    let outcome: MergeEntriesResult = match left_remaining > 0u64 || right_remaining > 0u64 {
         true ->
-            match left_rem > 0u64 && right_rem > 0u64 {
+            match left_remaining > 0u64 && right_remaining > 0u64 {
                 true ->
                     match merged_count < merged.length {
                         true -> {
@@ -408,23 +415,41 @@ machine merge_sorted_entries(
                             match left_key < right_key {
                                 true -> {
                                     merged[merged_count] = left_entry;
-                                    merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_remaining - 1u64,
+                                        right,
+                                        right_count,
+                                        right_remaining,
+                                        merged,
+                                        merged_count + 1u64
+                                    )
                                 },
                                 false ->
                                     match left_key > right_key {
                                         true -> {
                                             merged[merged_count] = right_entry;
-                                            merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
+                                            merge_sorted_entries(
+                                                left,
+                                                left_count,
+                                                left_remaining,
+                                                right,
+                                                right_count,
+                                                right_remaining - 1u64,
+                                                merged,
+                                                merged_count + 1u64
+                                            )
                                         },
                                         false -> {
                                             merged[merged_count] = right_entry;
                                             merge_sorted_entries(
                                                 left,
                                                 left_count,
-                                                left_rem - 1u64,
+                                                left_remaining - 1u64,
                                                 right,
                                                 right_count,
-                                                right_rem - 1u64,
+                                                right_remaining - 1u64,
                                                 merged,
                                                 merged_count + 1u64
                                             )
@@ -438,12 +463,21 @@ machine merge_sorted_entries(
                             }
                     },
                 false ->
-                    match left_rem > 0u64 {
+                    match left_remaining > 0u64 {
                         true ->
                             match merged_count < merged.length {
                                 true -> {
                                     merged[merged_count] = left.entries[left_index];
-                                    merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_remaining - 1u64,
+                                        right,
+                                        right_count,
+                                        right_remaining,
+                                        merged,
+                                        merged_count + 1u64
+                                    )
                                 },
                                 false -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -454,7 +488,16 @@ machine merge_sorted_entries(
                             match merged_count < merged.length {
                                 true -> {
                                     merged[merged_count] = right.entries[right_index];
-                                    merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_remaining,
+                                        right,
+                                        right_count,
+                                        right_remaining - 1u64,
+                                        merged,
+                                        merged_count + 1u64
+                                    )
                                 },
                                 false -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -483,18 +526,18 @@ machine merge_fixed_bits(
 machine merge_nonempty_tables(
     destination: @mutable EncodedIntegerTypesTable,
     source: @EncodedIntegerTypesTable,
-    dst_count: u64,
-    src_count: u64
+    destination_count: u64,
+    source_count: u64
 ) -> u8
-    requires dst_count > 0u64 && dst_count <= INT_MAX_TYPES && src_count > 0u64 && src_count <= INT_MAX_TYPES
+    requires destination_count > 0u64 && destination_count <= INT_MAX_TYPES && source_count > 0u64 && source_count <= INT_MAX_TYPES
     reaches none
 {
-    let outcome: u8 = match src_count == 1u64 && contains_fixed_bit(destination, source.entries[0u64].key) {
+    let outcome: u8 = match source_count == 1u64 && contains_fixed_bit(destination, source.entries[0u64].key) {
         true -> |err|::CODEC_OK,
         false ->
-            match int_key_pack(destination.entries[dst_count - 1u64].key) < int_key_pack(source.entries[0u64].key) {
-                true -> append_sorted_entries(destination, source, dst_count, src_count),
-                false -> merge_overlapping_entries(destination, source, dst_count, src_count)
+            match int_key_pack(destination.entries[destination_count - 1u64].key) < int_key_pack(source.entries[0u64].key) {
+                true -> append_sorted_entries(destination, source, destination_count, source_count),
+                false -> merge_overlapping_entries(destination, source, destination_count, source_count)
             }
     };
     outcome
@@ -503,16 +546,16 @@ machine merge_nonempty_tables(
 machine append_sorted_entries(
     destination: @mutable EncodedIntegerTypesTable,
     source: @EncodedIntegerTypesTable,
-    dst_count: u64,
-    src_count: u64
+    destination_count: u64,
+    source_count: u64
 ) -> u8
-    requires dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES
+    requires destination_count <= INT_MAX_TYPES && source_count <= INT_MAX_TYPES
     reaches none
 {
-    let outcome: u8 = match src_count <= INT_MAX_TYPES - dst_count {
+    let outcome: u8 = match source_count <= INT_MAX_TYPES - destination_count {
         true -> {
-            copy_integer_entries(destination, @source.entries[..], dst_count, src_count, 0u64);
-            destination.len = dst_count + src_count;
+            copy_integer_entries(destination, @source.entries[..], destination_count, source_count, 0u64);
+            destination.len = destination_count + source_count;
             merge_fixed_bits(destination, source);
             |err|::CODEC_OK
         },
@@ -524,14 +567,23 @@ machine append_sorted_entries(
 machine merge_overlapping_entries(
     destination: @mutable EncodedIntegerTypesTable,
     source: @EncodedIntegerTypesTable,
-    dst_count: u64,
-    src_count: u64
+    destination_count: u64,
+    source_count: u64
 ) -> u8
-    requires dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES
+    requires destination_count <= INT_MAX_TYPES && source_count <= INT_MAX_TYPES
     reaches none
 {
     mutable merged: [EncodedIntegerEntry; 16];
-    let merge_result: MergeEntriesResult = merge_sorted_entries(destination, dst_count, dst_count, source, src_count, src_count, @mutable merged[..], 0u64);
+    let merge_result: MergeEntriesResult = merge_sorted_entries(
+        destination,
+        destination_count,
+        destination_count,
+        source,
+        source_count,
+        source_count,
+        @mutable merged[..],
+        0u64
+    );
     let outcome: u8 = match merge_result.status != |err|::CODEC_OK {
         true -> merge_result.status,
         false -> {
@@ -550,25 +602,25 @@ public machine encoded_integer_types_merge(
 ) -> u8
     reaches none
 {
-    let dst_count: u64 = destination.len;
-    let src_count: u64 = source.len;
-    let outcome: u8 = match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
+    let destination_count: u64 = destination.len;
+    let source_count: u64 = source.len;
+    let outcome: u8 = match destination_count <= INT_MAX_TYPES && source_count <= INT_MAX_TYPES {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
-            match src_count == 0u64 {
+            match source_count == 0u64 {
                 true -> |err|::CODEC_OK,
                 false ->
-                    match dst_count == 0u64 {
+                    match destination_count == 0u64 {
                         true -> {
-                            copy_integer_entries(destination, @source.entries[..], 0u64, src_count, 0u64);
-                            destination.len = src_count;
+                            copy_integer_entries(destination, @source.entries[..], 0u64, source_count, 0u64);
+                            destination.len = source_count;
                             destination.fixed_signed_lo = source.fixed_signed_lo;
                             destination.fixed_signed_hi = source.fixed_signed_hi;
                             destination.fixed_unsigned_lo = source.fixed_unsigned_lo;
                             destination.fixed_unsigned_hi = source.fixed_unsigned_hi;
                             |err|::CODEC_OK
                         },
-                        false -> merge_nonempty_tables(destination, source, dst_count, src_count)
+                        false -> merge_nonempty_tables(destination, source, destination_count, source_count)
                     }
             }
     };

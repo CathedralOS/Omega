@@ -603,26 +603,26 @@ machine expected_strictly_increasing(
 machine binary_search_expected_direct(
     expected: @[PhysicalOccurrence],
     needle: PhysicalOccurrence,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> u64
-    requires lo <= expected.length && byte_length <= expected.length - lo
+    requires lower_bound <= expected.length && byte_length <= expected.length - lower_bound
     terminates by byte_length
 {
     let outcome: u64 = match byte_length > 0u64 {
         false -> expected.length,
         true -> {
             let half: u64 = byte_length / 2u64;
-            let mid: u64 = lo + half;
-            let current: PhysicalOccurrence = expected[mid];
+            let midpoint: u64 = lower_bound + half;
+            let current: PhysicalOccurrence = expected[midpoint];
             match occurrence_eq(current, needle) {
-                true -> mid,
+                true -> midpoint,
                 false ->
                     match occurrence_lt(current, needle) {
-                        true -> binary_search_expected_direct(expected, needle, mid + 1u64, byte_length - half - 1u64),
+                        true -> binary_search_expected_direct(expected, needle, midpoint + 1u64, byte_length - half - 1u64),
                         false ->
-                            match half <= expected.length - lo {
-                                true -> binary_search_expected_direct(expected, needle, lo, half),
+                            match half <= expected.length - lower_bound {
+                                true -> binary_search_expected_direct(expected, needle, lower_bound, half),
                                 false -> expected.length
                             }
                     }
@@ -774,20 +774,20 @@ machine init_order_indices_loop(
 
 machine ordered_occ_lt(
     expected: @[PhysicalOccurrence],
-    left_idx: u64,
-    right_idx: u64
+    left_index: u64,
+    right_index: u64
 ) -> bool8 {
-    let outcome: bool8 = match left_idx < expected.length && right_idx < expected.length {
+    let outcome: bool8 = match left_index < expected.length && right_index < expected.length {
         false -> false,
         true -> {
-            let left: PhysicalOccurrence = expected[left_idx];
-            let right: PhysicalOccurrence = expected[right_idx];
+            let left: PhysicalOccurrence = expected[left_index];
+            let right: PhysicalOccurrence = expected[right_index];
             match occurrence_lt(left, right) {
                 true -> true,
                 false ->
                     match occurrence_lt(right, left) {
                         true -> false,
-                        false -> left_idx < right_idx
+                        false -> left_index < right_index
                     }
             }
         }
@@ -889,9 +889,9 @@ machine ordered_has_duplicate(
     let outcome: bool8 = match index < count {
         false -> false,
         true -> {
-            let prev_idx: u64 = order[index - 1u64];
-            let cur_idx: u64 = order[index];
-            match prev_idx < expected.length && cur_idx < expected.length && occurrence_eq(expected[prev_idx], expected[cur_idx]) {
+            let previous_index: u64 = order[index - 1u64];
+            let current_index: u64 = order[index];
+            match previous_index < expected.length && current_index < expected.length && occurrence_eq(expected[previous_index], expected[current_index]) {
                 true -> true,
                 false -> ordered_has_duplicate(expected, order, count, index + 1u64)
             }
@@ -904,18 +904,18 @@ machine binary_search_expected_ordered(
     expected: @[PhysicalOccurrence],
     order: @[u64],
     needle: PhysicalOccurrence,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> u64
-    requires expected.length <= order.length && lo <= expected.length && byte_length <= expected.length - lo
+    requires expected.length <= order.length && lower_bound <= expected.length && byte_length <= expected.length - lower_bound
     terminates by byte_length
 {
     let outcome: u64 = match byte_length > 0u64 {
         false -> expected.length,
         true -> {
             let half: u64 = byte_length / 2u64;
-            let mid: u64 = lo + half;
-            let slot: u64 = order[mid];
+            let midpoint: u64 = lower_bound + half;
+            let slot: u64 = order[midpoint];
             match slot < expected.length {
                 false -> expected.length,
                 true -> {
@@ -924,10 +924,10 @@ machine binary_search_expected_ordered(
                         true -> slot,
                         false ->
                             match occurrence_lt(current, needle) {
-                                true -> binary_search_expected_ordered(expected, order, needle, mid + 1u64, byte_length - half - 1u64),
+                                true -> binary_search_expected_ordered(expected, order, needle, midpoint + 1u64, byte_length - half - 1u64),
                                 false ->
-                                    match half <= expected.length - lo {
-                                        true -> binary_search_expected_ordered(expected, order, needle, lo, half),
+                                    match half <= expected.length - lower_bound {
+                                        true -> binary_search_expected_ordered(expected, order, needle, lower_bound, half),
                                         false -> expected.length
                                     }
                             }
@@ -1053,26 +1053,26 @@ machine plan_row_lt(
 machine binary_search_plan_id(
     plans: @[SelectedPlanRow],
     plan_id: u64,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> bool8
-    requires lo <= plans.length && byte_length <= plans.length - lo
+    requires lower_bound <= plans.length && byte_length <= plans.length - lower_bound
     terminates by byte_length
 {
     let outcome: bool8 = match byte_length > 0u64 {
         false -> false,
         true -> {
             let half: u64 = byte_length / 2u64;
-            let mid: u64 = lo + half;
-            let cur_id: u64 = plans[mid].report_identity;
-            match cur_id == plan_id {
+            let midpoint: u64 = lower_bound + half;
+            let current_id: u64 = plans[midpoint].report_identity;
+            match current_id == plan_id {
                 true -> true,
                 false ->
-                    match cur_id < plan_id {
-                        true -> binary_search_plan_id(plans, plan_id, mid + 1u64, byte_length - half - 1u64),
+                    match current_id < plan_id {
+                        true -> binary_search_plan_id(plans, plan_id, midpoint + 1u64, byte_length - half - 1u64),
                         false ->
-                            match half <= plans.length - lo {
-                                true -> binary_search_plan_id(plans, plan_id, lo, half),
+                            match half <= plans.length - lower_bound {
+                                true -> binary_search_plan_id(plans, plan_id, lower_bound, half),
                                 false -> false
                             }
                     }
@@ -1086,27 +1086,27 @@ machine binary_search_plan_pair(
     plans: @[SelectedPlanRow],
     plan_id: u64,
     req_id: u64,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> bool8
-    requires lo <= plans.length && byte_length <= plans.length - lo
+    requires lower_bound <= plans.length && byte_length <= plans.length - lower_bound
     terminates by byte_length
 {
     let outcome: bool8 = match byte_length > 0u64 {
         false -> false,
         true -> {
             let half: u64 = byte_length / 2u64;
-            let mid: u64 = lo + half;
-            let current: SelectedPlanRow = plans[mid];
+            let midpoint: u64 = lower_bound + half;
+            let current: SelectedPlanRow = plans[midpoint];
             let target: SelectedPlanRow = SelectedPlanRow { report_identity: plan_id, req_id: req_id };
             match current.report_identity == plan_id && current.req_id == req_id {
                 true -> true,
                 false ->
                     match plan_row_lt(current, target) {
-                        true -> binary_search_plan_pair(plans, plan_id, req_id, mid + 1u64, byte_length - half - 1u64),
+                        true -> binary_search_plan_pair(plans, plan_id, req_id, midpoint + 1u64, byte_length - half - 1u64),
                         false ->
-                            match half <= plans.length - lo {
-                                true -> binary_search_plan_pair(plans, plan_id, req_id, lo, half),
+                            match half <= plans.length - lower_bound {
+                                true -> binary_search_plan_pair(plans, plan_id, req_id, lower_bound, half),
                                 false -> false
                             }
                     }
@@ -1182,13 +1182,13 @@ machine validate_reports_loop(
             },
         true -> {
             let current: ProviderExecutionRow = reported[index];
-            let order_err: u8 = match index > 0u64 {
+            let order_error: u8 = match index > 0u64 {
                 true -> {
-                    let prev: ProviderExecutionRow = reported[index - 1u64];
-                    match exec_key_lt(prev, current) {
+                    let previous: ProviderExecutionRow = reported[index - 1u64];
+                    match exec_key_lt(previous, current) {
                         false -> EVIDENCE_EXEC_ORDER,
                         true ->
-                            match prev.req_id == current.req_id {
+                            match previous.req_id == current.req_id {
                                 true -> EVIDENCE_DUP_REQ_EXEC,
                                 false -> EVIDENCE_OK
                             }
@@ -1196,8 +1196,8 @@ machine validate_reports_loop(
                 },
                 false -> EVIDENCE_OK
             };
-            match order_err != EVIDENCE_OK {
-                true -> order_err,
+            match order_error != EVIDENCE_OK {
+                true -> order_error,
                 false ->
                     match binary_search_plan_id(plans, current.plan_report_id, 0u64, plans.length) {
                         false -> EVIDENCE_UNSELECTED_PLAN,

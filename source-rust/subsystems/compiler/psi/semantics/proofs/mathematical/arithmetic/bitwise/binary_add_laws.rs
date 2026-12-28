@@ -274,13 +274,13 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
             let e67 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (shift dah, 0, 1), (var t))),
                 (call core.int_add, dbh1, one), (call core.int_add, dbh, two_sum),
                 (call order_laws.int_add_assoc, dbh, one, one));
-            let e89 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), two_sum)),
+            let congruence_proof_89 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), two_sum)),
                 (call core.int_add, dah, dbh), (call core.int_double, abh),
                 (call int_double_add, (var ah), (var bh)));
-            let e910 = (cong int_type, int_type,
+            let congruence_proof_910 = (cong int_type, int_type,
                 (lam [t: int_type] (call core.int_add, (shift (call core.int_double, abh), 0, 1), (var t))),
                 two_sum, d1, (sym int_type, d1, two_sum, (call order_laws.int_double_eq_add, one)));
-            let e1112 = (cong int_type, int_type, (decl core.int_double), (call core.int_add, abh, one),
+            let congruence_proof_1112 = (cong int_type, int_type, (decl core.int_double), (call core.int_add, abh, one),
                 (call core.int_add, (var sh), one),
                 (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), one)), abh, (var sh), (var eh)));
             (trans_chain int_type, (call core.int_add, (var a), right_term), [(call core.int_add, oah, right_term), e01],
@@ -289,10 +289,10 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                 [(call core.int_add, dah, (call core.int_add, one, dbh1)), (call order_laws.int_add_assoc, dah, one, dbh1)],
                 [(call core.int_add, dah, (call core.int_add, dbh1, one)), e56], [s7, e67],
                 [s8, (sym int_type, s8, s7, (call order_laws.int_add_assoc, dah, dbh, two_sum))],
-                [(call core.int_add, (call core.int_double, abh), two_sum), e89],
-                [(call core.int_add, (call core.int_double, abh), d1), e910],
+                [(call core.int_add, (call core.int_double, abh), two_sum), congruence_proof_89],
+                [(call core.int_add, (call core.int_double, abh), d1), congruence_proof_910],
                 [(call core.int_double, (call core.int_add, abh, one)), (call int_double_add, abh, one)],
-                [(call core.int_double, (call core.int_add, (var sh), one)), e1112],
+                [(call core.int_double, (call core.int_add, (var sh), one)), congruence_proof_1112],
                 [(call core.int_double, (var sh1)), (cong int_type, int_type, (decl core.int_double), (call core.int_add, (var sh), one), (var sh1), (var eh1))],
                 [(var s), (var es)])
         }

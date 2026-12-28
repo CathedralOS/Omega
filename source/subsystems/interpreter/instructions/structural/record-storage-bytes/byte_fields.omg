@@ -106,8 +106,8 @@ public machine prepare_constructor_byte_field_check(
     let outcome: u64 = match (input.carrier_kind == CARRIER_NONE) {
         true -> BYTE_FIELD_NOT_BYTE,
         false -> {
-            let arg_ok: bool8 = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
-            match (!arg_ok) {
+            let argument_ok: bool8 = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
+            match (!argument_ok) {
                 true -> BYTE_FIELD_MALFORMED,
                 false -> {
                     match (input.carrier_kind == CARRIER_SHARED_VIEW) {

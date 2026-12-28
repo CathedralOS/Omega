@@ -1,6 +1,6 @@
-use cleanup_passes.omg as cp;
+use cleanup_passes.omg;
 use aarch64_bitops.omg as neon;
-use strength_reduce.omg as sr;
+use strength_reduce.omg;
 use strength_reduce_and_cleanup.omg as entry;
 
 public trait StrengthReduceAndCleanupTests {
@@ -35,56 +35,56 @@ public machine test_mul_decomposition_unsigned_magic_and_range_fold()
     crashes? Trap
 {
     // 1. Constant multiply decompositions across AArch64 (max_add_shift=63) and x86-64 (max_add_shift=3)
-    let d0: |sr|::MulDecomp = |sr|::decompose_mul_constant(0u64, 63u8, 63u8);
-    require_true(d0.kind == 1u8);
+    let multiply_decomp_0: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(0u64, 63u8, 63u8);
+    require_true(multiply_decomp_0.kind == 1u8);
 
-    let d1: |sr|::MulDecomp = |sr|::decompose_mul_constant(1u64, 63u8, 63u8);
-    require_true(d1.kind == 2u8);
+    let multiply_decomp_1: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(1u64, 63u8, 63u8);
+    require_true(multiply_decomp_1.kind == 2u8);
 
-    let d16: |sr|::MulDecomp = |sr|::decompose_mul_constant(16u64, 3u8, 63u8);
-    require_true(d16.kind == 3u8 && d16.b == 4u8);
+    let multiply_decomp_16: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(16u64, 3u8, 63u8);
+    require_true(multiply_decomp_16.kind == 3u8 && multiply_decomp_16.b == 4u8);
 
     // 24 = (2^1 + 1) * 2^3 -> AddShifted { a: 1, b: 3 }
-    let d24: |sr|::MulDecomp = |sr|::decompose_mul_constant(24u64, 3u8, 63u8);
-    require_true(d24.kind == 4u8 && d24.a == 1u8 && d24.b == 3u8);
+    let multiply_decomp_24: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(24u64, 3u8, 63u8);
+    require_true(multiply_decomp_24.kind == 4u8 && multiply_decomp_24.a == 1u8 && multiply_decomp_24.b == 3u8);
 
     // 17 = (2^4 + 1) * 2^0 -> allowed on AArch64 (a=4 <= 63), rejected on x86-64 (a=4 > 3)
-    let d17_arm: |sr|::MulDecomp = |sr|::decompose_mul_constant(17u64, 63u8, 63u8);
+    let d17_arm: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(17u64, 63u8, 63u8);
     require_true(d17_arm.kind == 4u8 && d17_arm.a == 4u8 && d17_arm.b == 0u8);
-    let d17_x86: |sr|::MulDecomp = |sr|::decompose_mul_constant(17u64, 3u8, 63u8);
+    let d17_x86: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(17u64, 3u8, 63u8);
     require_true(d17_x86.kind == 0u8);
 
     // 7 is not (2^a + 1) * 2^b -> None
-    let d7: |sr|::MulDecomp = |sr|::decompose_mul_constant(7u64, 63u8, 63u8);
-    require_true(d7.kind == 0u8);
+    let multiply_decomp_7: |strength_reduce|::MulDecomp = |strength_reduce|::decompose_mul_constant(7u64, 63u8, 63u8);
+    require_true(multiply_decomp_7.kind == 0u8);
 
     // 2. Unsigned 64-bit division magic numbers (verified against textbook Granlund-Montgomery values):
     // d = 3 -> multiplier = 0xAAAAAAAAAAAAAAAB (12297829382473034411), shift = 1, add = false
-    let m3: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(3u64);
+    let m3: |strength_reduce|::UnsignedDivMagic = |strength_reduce|::magic_unsigned_u64(3u64);
     require_true(m3.multiplier == 12297829382473034411u64);
     require_true(m3.shift == 1u8);
     require_true(!m3.add_indicator);
 
     // d = 7 -> requires add indicator: multiplier = 0x2492492492492493 (2635249153387078803), shift = 3, add = true
-    let m7: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(7u64);
+    let m7: |strength_reduce|::UnsignedDivMagic = |strength_reduce|::magic_unsigned_u64(7u64);
     require_true(m7.multiplier == 2635249153387078803u64);
     require_true(m7.shift == 3u8);
     require_true(m7.add_indicator);
 
     // d = 10 -> multiplier = 0xCCCCCCCCCCCCCCCD (14757395258967641293), shift = 3, add = false
-    let m10: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(10u64);
+    let m10: |strength_reduce|::UnsignedDivMagic = |strength_reduce|::magic_unsigned_u64(10u64);
     require_true(m10.multiplier == 14757395258967641293u64);
     require_true(m10.shift == 3u8);
     require_true(!m10.add_indicator);
 
     // 3. Unsigned half-open range check folding (`'0' <= x && x < ':'` -> `(x - 48) <= 9`)
-    let r_digit: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(1u8, 48u64, 2u8, 58u64);
+    let r_digit: |strength_reduce|::RangeFoldResult = |strength_reduce|::combine_half_open_unsigned_range(1u8, 48u64, 2u8, 58u64);
     require_true(r_digit.valid && r_digit.lo == 48u64 && r_digit.width == 10u64);
 
-    let r_rev: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(2u8, 58u64, 1u8, 48u64);
+    let r_rev: |strength_reduce|::RangeFoldResult = |strength_reduce|::combine_half_open_unsigned_range(2u8, 58u64, 1u8, 48u64);
     require_true(r_rev.valid && r_rev.lo == 48u64 && r_rev.width == 10u64);
 
-    let r_too_wide: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(1u8, 10u64, 2u8, 5000u64);
+    let r_too_wide: |strength_reduce|::RangeFoldResult = |strength_reduce|::combine_half_open_unsigned_range(1u8, 10u64, 2u8, 5000u64);
     require_true(!r_too_wide.valid);
 }
 
@@ -100,8 +100,8 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     //   [4] PackedRoundingShiftRightI32x4(v4, 12) -> v14
     //   [5] PackedRoundingShiftRightI32x4(v5, 12) -> v15
     //   [6] PackedPackI32x4PairToI16x8(v14, v15) -> v16 ==> PackedRoundingShiftRightNarrow(v4, v5, 12) (sqrshrn)
-    mutable insts: [|cp|::PackedInstRow; 7] = [
-        |cp|::PackedInstRow {
+    mutable instructions: [|cleanup_passes|::PackedInstRow; 7] = [
+        |cleanup_passes|::PackedInstRow {
             kind: 5u8,
             op0: 1u32,
             op1: 0u32,
@@ -112,7 +112,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 5u8,
             op0: 2u32,
             op1: 0u32,
@@ -123,7 +123,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 2u8,
             op0: 10u32,
             op1: 11u32,
@@ -134,7 +134,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 9u8,
             op0: 3u32,
             op1: 12u32,
@@ -145,7 +145,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 6u8,
             op0: 4u32,
             op1: 0u32,
@@ -156,7 +156,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 6u8,
             op0: 5u32,
             op1: 0u32,
@@ -167,7 +167,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 11u8,
             op0: 14u32,
             op1: 15u32,
@@ -179,7 +179,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         }
     ];
-    let empty_prod: |cp|::ProducerEntry = |cp|::ProducerEntry {
+    let empty_prod: |cleanup_passes|::ProducerEntry = |cleanup_passes|::ProducerEntry {
         stamp: 0u32,
         tag: 0u8,
         prod_idx: 0u32,
@@ -187,7 +187,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         src1: 0u32,
         shift_count: 0u8
     };
-    mutable producers: [|cp|::ProducerEntry; 20] = [
+    mutable producers: [|cleanup_passes|::ProducerEntry; 20] = [
         empty_prod,
         empty_prod,
         empty_prod,
@@ -210,15 +210,20 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         empty_prod
     ];
 
-    let stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable insts[..], @mutable producers[..], 1u32);
+    let stats: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block(
+        true,
+        @mutable instructions[..],
+        @mutable producers[..],
+        1u32
+    );
     require_true(stats.fused_count == 3u32);
     require_true(stats.provenance_transfers == 5u32);
-    require_true(insts[2u64].kind == 3u8 && insts[2u64].op0 == 1u32 && insts[2u64].op1 == 2u32);
-    require_true(insts[3u64].kind == 22u8 && insts[3u64].op0 == 1u32 && insts[3u64].op1 == 2u32 && insts[3u64].op2 == 3u32);
-    require_true(insts[6u64].kind == 25u8 && insts[6u64].op0 == 4u32 && insts[6u64].op1 == 5u32 && insts[6u64].shift_count == 12u8);
+    require_true(instructions[2u64].kind == 3u8 && instructions[2u64].op0 == 1u32 && instructions[2u64].op1 == 2u32);
+    require_true(instructions[3u64].kind == 22u8 && instructions[3u64].op0 == 1u32 && instructions[3u64].op1 == 2u32 && instructions[3u64].op2 == 3u32);
+    require_true(instructions[6u64].kind == 25u8 && instructions[6u64].op0 == 4u32 && instructions[6u64].op1 == 5u32 && instructions[6u64].shift_count == 12u8);
 
     // 2. CompareI64Zero + ConditionalBranch -> cbz / cbnz fusion checks
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: false,
@@ -233,7 +238,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 1u8,
         term_has_operands: false
     }) == 1u8);
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: false,
@@ -248,7 +253,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 2u8,
         term_has_operands: false
     }) == 2u8);
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: false,
@@ -263,7 +268,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 2u8,
         term_has_operands: false
     }) == 0u8);
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: false,
@@ -279,7 +284,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_has_operands: false
     }) == 0u8);
     // Negative twins for #19175 / #19192 guards: live successor flags, pinned/tied operand, origin dep.
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: false,
         has_pinned_or_tied_operand: false,
@@ -294,7 +299,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 1u8,
         term_has_operands: false
     }) == 0u8);
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: true,
@@ -309,7 +314,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 1u8,
         term_has_operands: false
     }) == 0u8);
-    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+    require_true(|cleanup_passes|::plan_compare_zero_branch_fusion(|cleanup_passes|::CompareZeroBranchInput {
         is_compare_zero: true,
         flags_dead_into_successors: true,
         has_pinned_or_tied_operand: false,
@@ -326,8 +331,8 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     }) == 0u8);
 
     // 3. Negative twins: self-aliased operand Add(v10, v10) and overwritten producer must not fuse.
-    mutable neg_insts: [|cp|::PackedInstRow; 4] = [
-        |cp|::PackedInstRow {
+    mutable neg_instructions: [|cleanup_passes|::PackedInstRow; 4] = [
+        |cleanup_passes|::PackedInstRow {
             kind: 1u8,
             op0: 1u32,
             op1: 2u32,
@@ -339,7 +344,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         },
         // Add(v10, v10) must not fuse into Mla32(v1, v2, v10).
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 8u8,
             op0: 10u32,
             op1: 10u32,
@@ -351,7 +356,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         },
         // Redefine v10 with an unhandled/non-recordable op -> must clear stale Mul32 producer.
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 0u8,
             op0: 3u32,
             op1: 0u32,
@@ -363,7 +368,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: true
         },
         // Add(v4, v10) must not fuse stale Mul32 producer of v10.
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 8u8,
             op0: 4u32,
             op1: 10u32,
@@ -375,12 +380,17 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         }
     ];
-    let neg_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable neg_insts[..], @mutable producers[..], 2u32);
-    require_true(neg_stats.fused_count == 0u32 && neg_insts[1u64].kind == 8u8 && neg_insts[3u64].kind == 8u8);
+    let neg_stats: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block(
+        true,
+        @mutable neg_instructions[..],
+        @mutable producers[..],
+        2u32
+    );
+    require_true(neg_stats.fused_count == 0u32 && neg_instructions[1u64].kind == 8u8 && neg_instructions[3u64].kind == 8u8);
 
     // 4. AArch64 2x WidenU8x8 + PackedMulAddI16x8 -> umlal (kind 22) and Sshr16 + NarrowU8x8 -> sqshrun.8b (kind 32).
-    mutable extra_insts: [|cp|::PackedInstRow; 5] = [
-        |cp|::PackedInstRow {
+    mutable extra_instructions: [|cleanup_passes|::PackedInstRow; 5] = [
+        |cleanup_passes|::PackedInstRow {
             kind: 5u8,
             op0: 1u32,
             op1: 0u32,
@@ -391,7 +401,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 5u8,
             op0: 2u32,
             op1: 0u32,
@@ -402,7 +412,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 4u8,
             op0: 10u32,
             op1: 11u32,
@@ -413,7 +423,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 7u8,
             op0: 4u32,
             op1: 0u32,
@@ -424,7 +434,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 13u8,
             op0: 13u32,
             op1: 0u32,
@@ -436,14 +446,19 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         }
     ];
-    let extra_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable extra_insts[..], @mutable producers[..], 3u32);
+    let extra_stats: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block(
+        true,
+        @mutable extra_instructions[..],
+        @mutable producers[..],
+        3u32
+    );
     require_true(extra_stats.fused_count == 2u32 && extra_stats.provenance_transfers == 3u32);
-    require_true(extra_insts[2u64].kind == 22u8 && extra_insts[2u64].op0 == 1u32 && extra_insts[2u64].op1 == 2u32 && extra_insts[2u64].op2 == 3u32);
-    require_true(extra_insts[4u64].kind == 32u8 && extra_insts[4u64].op0 == 4u32 && extra_insts[4u64].shift_count == 5u8);
+    require_true(extra_instructions[2u64].kind == 22u8 && extra_instructions[2u64].op0 == 1u32 && extra_instructions[2u64].op1 == 2u32 && extra_instructions[2u64].op2 == 3u32);
+    require_true(extra_instructions[4u64].kind == 32u8 && extra_instructions[4u64].op0 == 4u32 && extra_instructions[4u64].shift_count == 5u8);
 
     // Negative twin: x86-64 must not fuse AArch64-only sqshrun.8b.
-    mutable x86_insts: [|cp|::PackedInstRow; 2] = [
-        |cp|::PackedInstRow {
+    mutable x86_instructions: [|cleanup_passes|::PackedInstRow; 2] = [
+        |cleanup_passes|::PackedInstRow {
             kind: 7u8,
             op0: 4u32,
             op1: 0u32,
@@ -454,7 +469,7 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             single_use_dst: true,
             multi_def_any: false
         },
-        |cp|::PackedInstRow {
+        |cleanup_passes|::PackedInstRow {
             kind: 13u8,
             op0: 13u32,
             op1: 0u32,
@@ -466,8 +481,13 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
             multi_def_any: false
         }
     ];
-    let x86_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(false, @mutable x86_insts[..], @mutable producers[..], 4u32);
-    require_true(x86_stats.fused_count == 0u32 && x86_insts[1u64].kind == 13u8);
+    let x86_stats: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block(
+        false,
+        @mutable x86_instructions[..],
+        @mutable producers[..],
+        4u32
+    );
+    require_true(x86_stats.fused_count == 0u32 && x86_instructions[1u64].kind == 13u8);
 }
 
 machine bitop(
@@ -476,9 +496,9 @@ machine bitop(
     right: u32,
     destination: u32,
     unique: bool8,
-    multi_def: bool8
-) -> |cp|::PackedInstRow {
-    |cp|::PackedInstRow {
+    multi_definition: bool8
+) -> |cleanup_passes|::PackedInstRow {
+    |cleanup_passes|::PackedInstRow {
         kind: kind,
         op0: left,
         op1: right,
@@ -487,7 +507,7 @@ machine bitop(
         shift_count: 0u8,
         has_edges: false,
         single_use_dst: unique,
-        multi_def_any: multi_def
+        multi_def_any: multi_definition
     }
 }
 
@@ -495,7 +515,7 @@ public machine test_packed_bsl_and_bic()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
 {
-    mutable producers: [|cp|::ProducerEntry; 16];
+    mutable producers: [|cleanup_passes|::ProducerEntry; 16];
     _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 2u32, 1u32, 4u32, true, false), 0u32, @mutable producers[..], 1u32);
     _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_AND, 3u32, 4u32, 5u32, true, false), 1u32, @mutable producers[..], 1u32);
     let bsl: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
@@ -577,64 +597,94 @@ public machine test_unsigned_div_rem_3op_and_4op_mulhi_planner()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
 {
-    require_true(|sr|::mulhi_operand_count_supported(3u8));
-    require_true(|sr|::mulhi_operand_count_supported(4u8));
-    require_true(!|sr|::mulhi_operand_count_supported(2u8));
-    require_true(!|sr|::mulhi_operand_count_supported(5u8));
+    require_true(|strength_reduce|::mulhi_operand_count_supported(3u8));
+    require_true(|strength_reduce|::mulhi_operand_count_supported(4u8));
+    require_true(!|strength_reduce|::mulhi_operand_count_supported(2u8));
+    require_true(!|strength_reduce|::mulhi_operand_count_supported(5u8));
 
     // 1. x86-64 4-operand `lhs / 3`: Materialize, MultiplyHighU64_4OP([lhs, magic, low, hi]), ShiftRight(hi, 1 -> dst).
-    let div3_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 99u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    let div3_x86: |strength_reduce|::DivRemPlan = |strength_reduce|::plan_unsigned_div_rem_by_const(
+        3u64,
+        false,
+        4u8,
+        99u32,
+        10u32,
+        11u32,
+        12u32,
+        100u32,
+        200u32
+    );
     require_true(div3_x86.ok && div3_x86.step_count == 3u64);
-    require_true(div3_x86.steps[0u64].kind == |sr|::STEP_MATERIALIZE_I64 && div3_x86.steps[0u64].imm == 12297829382473034411u64);
+    require_true(div3_x86.steps[0u64].kind == |strength_reduce|::STEP_MATERIALIZE_I64 && div3_x86.steps[0u64].imm == 12297829382473034411u64);
     require_true(div3_x86.steps[0u64].op0 == 200u32 && !div3_x86.steps[0u64].is_final);
-    require_true(div3_x86.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_4OP);
+    require_true(div3_x86.steps[1u64].kind == |strength_reduce|::STEP_MULTIPLY_HIGH_U64_4OP);
     require_true(div3_x86.steps[1u64].op0 == 10u32 && div3_x86.steps[1u64].op1 == 200u32);
     require_true(div3_x86.steps[1u64].op2 == 202u32 && div3_x86.steps[1u64].op3 == 201u32 && !div3_x86.steps[1u64].is_final);
-    require_true(div3_x86.steps[2u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && div3_x86.steps[2u64].imm == 1u64);
+    require_true(div3_x86.steps[2u64].kind == |strength_reduce|::STEP_SHIFT_RIGHT_U64_IMM && div3_x86.steps[2u64].imm == 1u64);
     require_true(div3_x86.steps[2u64].inst_id == 99u32 && div3_x86.steps[2u64].op0 == 201u32 && div3_x86.steps[2u64].op1 == 12u32 && div3_x86.steps[2u64].is_final);
     require_true(div3_x86.next_vreg == 203u32);
 
     // 2. AArch64 3-operand `lhs / 3`: MultiplyHighU64_3OP([lhs, magic, hi]) allocates one fewer scratch vreg.
-    let div3_arm: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(3u64, false, 3u8, 99u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    let div3_arm: |strength_reduce|::DivRemPlan = |strength_reduce|::plan_unsigned_div_rem_by_const(
+        3u64,
+        false,
+        3u8,
+        99u32,
+        10u32,
+        11u32,
+        12u32,
+        100u32,
+        200u32
+    );
     require_true(div3_arm.ok && div3_arm.step_count == 3u64);
-    require_true(div3_arm.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_3OP);
+    require_true(div3_arm.steps[1u64].kind == |strength_reduce|::STEP_MULTIPLY_HIGH_U64_3OP);
     require_true(div3_arm.steps[1u64].op0 == 10u32 && div3_arm.steps[1u64].op1 == 200u32 && div3_arm.steps[1u64].op2 == 201u32);
     require_true(div3_arm.next_vreg == 202u32);
 
     // 3. x86-64 4-operand `lhs % 7` (add_indicator = true, shift = 3): full 8-step sequence ending in `dst = lhs - prod`.
-    let rem7_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(7u64, true, 4u8, 77u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    let rem7_x86: |strength_reduce|::DivRemPlan = |strength_reduce|::plan_unsigned_div_rem_by_const(7u64, true, 4u8, 77u32, 10u32, 11u32, 12u32, 100u32, 200u32);
     require_true(rem7_x86.ok && rem7_x86.step_count == 8u64);
-    require_true(rem7_x86.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_4OP);
-    require_true(rem7_x86.steps[2u64].kind == |sr|::STEP_WRAPPING_SUB_I64);
-    require_true(rem7_x86.steps[3u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[3u64].imm == 1u64);
-    require_true(rem7_x86.steps[4u64].kind == |sr|::STEP_WRAPPING_ADD_I64);
-    require_true(rem7_x86.steps[5u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[5u64].imm == 2u64);
-    require_true(rem7_x86.steps[6u64].kind == |sr|::STEP_WRAPPING_MUL_I64 && rem7_x86.steps[6u64].op1 == 11u32);
-    require_true(rem7_x86.steps[7u64].kind == |sr|::STEP_WRAPPING_SUB_I64 && rem7_x86.steps[7u64].inst_id == 77u32 && rem7_x86.steps[7u64].op2 == 12u32
+    require_true(rem7_x86.steps[1u64].kind == |strength_reduce|::STEP_MULTIPLY_HIGH_U64_4OP);
+    require_true(rem7_x86.steps[2u64].kind == |strength_reduce|::STEP_WRAPPING_SUB_I64);
+    require_true(rem7_x86.steps[3u64].kind == |strength_reduce|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[3u64].imm == 1u64);
+    require_true(rem7_x86.steps[4u64].kind == |strength_reduce|::STEP_WRAPPING_ADD_I64);
+    require_true(rem7_x86.steps[5u64].kind == |strength_reduce|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[5u64].imm == 2u64);
+    require_true(rem7_x86.steps[6u64].kind == |strength_reduce|::STEP_WRAPPING_MUL_I64 && rem7_x86.steps[6u64].op1 == 11u32);
+    require_true(rem7_x86.steps[7u64].kind == |strength_reduce|::STEP_WRAPPING_SUB_I64 && rem7_x86.steps[7u64].inst_id == 77u32 && rem7_x86.steps[7u64].op2 == 12u32
         && rem7_x86.steps[7u64].is_final);
 
     // 4. x86-64 4-operand `lhs % 10` (add_indicator = false, shift = 3): 5-step sequence.
-    let rem10_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(10u64, true, 4u8, 88u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    let rem10_x86: |strength_reduce|::DivRemPlan = |strength_reduce|::plan_unsigned_div_rem_by_const(
+        10u64,
+        true,
+        4u8,
+        88u32,
+        10u32,
+        11u32,
+        12u32,
+        100u32,
+        200u32
+    );
     require_true(rem10_x86.ok && rem10_x86.step_count == 5u64);
     require_true(rem10_x86.steps[4u64].inst_id == 88u32 && rem10_x86.steps[4u64].is_final);
 
     // 5. Fail-closed controls: divisor < 3, power of two, invalid operand count, ID overflow.
-    require_true(!|sr|::plan_unsigned_div_rem_by_const(2u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
-    require_true(!|sr|::plan_unsigned_div_rem_by_const(8u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
-    require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 5u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
-    require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 4294967290u32, 20u32).ok);
+    require_true(!|strength_reduce|::plan_unsigned_div_rem_by_const(2u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|strength_reduce|::plan_unsigned_div_rem_by_const(8u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|strength_reduce|::plan_unsigned_div_rem_by_const(3u64, false, 5u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|strength_reduce|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 4294967290u32, 20u32).ok);
 }
 
 public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
 {
-    mutable row: |cp|::PackedInstRow;
-    mutable prods: [|cp|::ProducerEntry; 2];
+    mutable row: |cleanup_passes|::PackedInstRow;
+    mutable prods: [|cleanup_passes|::ProducerEntry; 2];
     let rw: |neon|::BitopRewrite = |entry|::strength_reduce_fold_packed_bitop(true, true, true, row, 0u32, @mutable prods[..], 1u32);
     require_true(rw.transfer_first == |neon|::NO_TRANSFER);
 
-    mutable cmp_in: |cp|::CompareZeroBranchInput;
+    mutable cmp_in: |cleanup_passes|::CompareZeroBranchInput;
     require_true(|entry|::strength_reduce_plan_compare_zero_branch_fusion(cmp_in) == 0u8);
 
     require_true(|entry|::strength_reduce_mulhi_operand_count_supported(3u8));
@@ -645,12 +695,12 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
     let q28_31: [u32; 4] = [28u32, 29u32, 30u32, 31u32];
     let pinned_other: [u32; 1] = [10u32];
     let pinned_q28: [u32; 1] = [28u32];
-    require_true(|cp|::clobbers_safe_at(@pinned_other[..], false, @q28_31[..]));
-    require_true(!|cp|::clobbers_safe_at(@pinned_q28[..], false, @q28_31[..]));
-    require_true(!|cp|::clobbers_safe_at(@pinned_other[..], true, @q28_31[..]));
+    require_true(|cleanup_passes|::clobbers_safe_at(@pinned_other[..], false, @q28_31[..]));
+    require_true(!|cleanup_passes|::clobbers_safe_at(@pinned_q28[..], false, @q28_31[..]));
+    require_true(!|cleanup_passes|::clobbers_safe_at(@pinned_other[..], true, @q28_31[..]));
 
-    mutable mls_insts: [|cp|::PackedInstRow; 2];
-    mls_insts[0u64] = |cp|::PackedInstRow {
+    mutable mls_instructions: [|cleanup_passes|::PackedInstRow; 2];
+    mls_instructions[0u64] = |cleanup_passes|::PackedInstRow {
         kind: 1u8,
         op0: 0u32,
         op1: 1u32,
@@ -661,7 +711,7 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
         single_use_dst: true,
         multi_def_any: true
     };
-    mls_insts[1u64] = |cp|::PackedInstRow {
+    mls_instructions[1u64] = |cleanup_passes|::PackedInstRow {
         kind: 14u8,
         op0: 2u32,
         op1: 3u32,
@@ -672,68 +722,69 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
         single_use_dst: true,
         multi_def_any: false
     };
-    mutable mls_prods: [|cp|::ProducerEntry; 8];
-    let multi_def_flags: [bool8; 8] = [true, false, false, false, false, false, false, false];
-    let mls_ok: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+    mutable mls_prods: [|cleanup_passes|::ProducerEntry; 8];
+    let multi_definition_flags: [bool8; 8] = [true, false, false, false, false, false, false, false];
+    let mls_ok: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block_checked(
         true,
-        @mutable mls_insts[..],
+        @mutable mls_instructions[..],
         @mutable mls_prods[..],
         10u32,
-        @multi_def_flags[..],
+        @multi_definition_flags[..],
         @pinned_other[..],
         false,
         @q28_31[..]
     );
-    require_true(mls_ok.fused_count == 1u32 && mls_insts[1u64].kind == 27u8 && mls_insts[1u64].op0 == 0u32 && mls_insts[1u64].op1 == 1u32 && mls_insts[1u64].op2 == 2u32);
+    require_true(mls_ok.fused_count == 1u32 && mls_instructions[1u64].kind == 27u8 && mls_instructions[1u64].op0 == 0u32 && mls_instructions[1u64].op1 == 1u32
+        && mls_instructions[1u64].op2 == 2u32);
 
     // Pinned q28 blocks fusion.
-    mls_insts[1u64].kind = 14u8;
-    mls_insts[1u64].op0 = 2u32;
-    mls_insts[1u64].op1 = 3u32;
-    let mls_pinned: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+    mls_instructions[1u64].kind = 14u8;
+    mls_instructions[1u64].op0 = 2u32;
+    mls_instructions[1u64].op1 = 3u32;
+    let mls_pinned: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block_checked(
         true,
-        @mutable mls_insts[..],
+        @mutable mls_instructions[..],
         @mutable mls_prods[..],
         11u32,
-        @multi_def_flags[..],
+        @multi_definition_flags[..],
         @pinned_q28[..],
         false,
         @q28_31[..]
     );
-    require_true(mls_pinned.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+    require_true(mls_pinned.fused_count == 0u32 && mls_instructions[1u64].kind == 14u8);
 
     // Minuend product does not fuse into mls.4s, nor does x86-64.
-    mls_insts[1u64].op0 = 3u32;
-    mls_insts[1u64].op1 = 2u32;
-    let mls_minuend: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+    mls_instructions[1u64].op0 = 3u32;
+    mls_instructions[1u64].op1 = 2u32;
+    let mls_minuend: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block_checked(
         true,
-        @mutable mls_insts[..],
+        @mutable mls_instructions[..],
         @mutable mls_prods[..],
         12u32,
-        @multi_def_flags[..],
+        @multi_definition_flags[..],
         @pinned_other[..],
         false,
         @q28_31[..]
     );
-    require_true(mls_minuend.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+    require_true(mls_minuend.fused_count == 0u32 && mls_instructions[1u64].kind == 14u8);
 
-    mls_insts[1u64].op0 = 2u32;
-    mls_insts[1u64].op1 = 3u32;
-    let mls_x86: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+    mls_instructions[1u64].op0 = 2u32;
+    mls_instructions[1u64].op1 = 3u32;
+    let mls_x86: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block_checked(
         false,
-        @mutable mls_insts[..],
+        @mutable mls_instructions[..],
         @mutable mls_prods[..],
         13u32,
-        @multi_def_flags[..],
+        @multi_definition_flags[..],
         @pinned_other[..],
         false,
         @q28_31[..]
     );
-    require_true(mls_x86.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+    require_true(mls_x86.fused_count == 0u32 && mls_instructions[1u64].kind == 14u8);
 
     // Redefined factor between mul.4s and sub.4s refuses fusion.
-    mutable redef_insts: [|cp|::PackedInstRow; 3];
-    redef_insts[0u64] = |cp|::PackedInstRow {
+    mutable redef_instructions: [|cleanup_passes|::PackedInstRow; 3];
+    redef_instructions[0u64] = |cleanup_passes|::PackedInstRow {
         kind: 1u8,
         op0: 0u32,
         op1: 1u32,
@@ -744,7 +795,7 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
         single_use_dst: true,
         multi_def_any: false
     };
-    redef_insts[1u64] = |cp|::PackedInstRow {
+    redef_instructions[1u64] = |cleanup_passes|::PackedInstRow {
         kind: 99u8,
         op0: 2u32,
         op1: 0u32,
@@ -755,7 +806,7 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
         single_use_dst: true,
         multi_def_any: false
     };
-    redef_insts[2u64] = |cp|::PackedInstRow {
+    redef_instructions[2u64] = |cleanup_passes|::PackedInstRow {
         kind: 14u8,
         op0: 2u32,
         op1: 3u32,
@@ -766,17 +817,17 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
         single_use_dst: true,
         multi_def_any: false
     };
-    require_true(|cp|::registers_redefined_between(@redef_insts[..], 0u64, 2u64, 2u8, 0u32, 1u32));
-    require_true(!|cp|::registers_redefined_between(@redef_insts[..], 0u64, 2u64, 2u8, 0u32, 5u32));
-    let mls_redef: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+    require_true(|cleanup_passes|::registers_redefined_between(@redef_instructions[..], 0u64, 2u64, 2u8, 0u32, 1u32));
+    require_true(!|cleanup_passes|::registers_redefined_between(@redef_instructions[..], 0u64, 2u64, 2u8, 0u32, 5u32));
+    let mls_redef: |cleanup_passes|::PackedFusionStats = |cleanup_passes|::fuse_packed_reg_ops_in_block_checked(
         true,
-        @mutable redef_insts[..],
+        @mutable redef_instructions[..],
         @mutable mls_prods[..],
         14u32,
-        @multi_def_flags[..],
+        @multi_definition_flags[..],
         @pinned_other[..],
         false,
         @q28_31[..]
     );
-    require_true(mls_redef.fused_count == 0u32 && redef_insts[2u64].kind == 14u8);
+    require_true(mls_redef.fused_count == 0u32 && redef_instructions[2u64].kind == 14u8);
 }

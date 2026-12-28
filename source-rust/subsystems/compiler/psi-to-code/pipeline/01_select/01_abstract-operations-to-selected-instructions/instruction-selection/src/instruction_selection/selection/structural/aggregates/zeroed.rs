@@ -280,7 +280,7 @@ mod tests {
             builder.next_block = 1;
             let mut names = TerminalIdentityTableBuilder::default();
             let u8_ty = StructuralTypeId::new(1).unwrap();
-            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let array_type = StructuralTypeId::new(2).unwrap();
             let u8_scalar =
                 ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
             let types = vec![
@@ -302,7 +302,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: arr_ty,
+                    id: array_type,
                     identity: names.intern("[u8; N]"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -326,7 +326,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::EstablishZeroedStructural {
                     result: StructuralOperationResult {
                         place: arr_place,
-                        structural_type: arr_ty,
+                        structural_type: array_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -387,8 +387,9 @@ mod tests {
             let geometries =
                 NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
                     .unwrap();
-            let (decl, inputs) = function.native_layout_inputs();
-            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            let (declaration, inputs) = function.native_layout_inputs();
+            let source =
+                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
             establish(&source, &row, builder).unwrap();
             kinds = builder.instructions.iter().map(|ins| ins.kind).collect();
         });
@@ -678,7 +679,7 @@ mod tests {
             builder.next_block = 1;
             let mut names = TerminalIdentityTableBuilder::default();
             let u32_ty = StructuralTypeId::new(1).unwrap();
-            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let array_type = StructuralTypeId::new(2).unwrap();
             let u32_scalar =
                 ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
             let types = vec![
@@ -700,7 +701,7 @@ mod tests {
                 StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     quotient_carrier: None,
-                    id: arr_ty,
+                    id: array_type,
                     identity: names.intern("[u32; 1024]"),
                     owns_linear_claim: false,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -717,12 +718,12 @@ mod tests {
                 },
             ];
             let shape = ValueShape::integer(4096, 4);
-            let param_place = PlaceId::new(1).unwrap();
+            let parameter_place = PlaceId::new(1).unwrap();
             let zero_place = PlaceId::new(2).unwrap();
-            let param_decl = terminal_psi::StructuralParameterDeclaration {
+            let parameter_declaration = terminal_psi::StructuralParameterDeclaration {
                 position: 0,
-                place: param_place,
-                structural_type: arr_ty,
+                place: parameter_place,
+                structural_type: array_type,
                 access: terminal_psi::StructuralAccess::MutableBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
@@ -735,7 +736,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::EstablishZeroedStructural {
                     result: StructuralOperationResult {
                         place: zero_place,
-                        structural_type: arr_ty,
+                        structural_type: array_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
@@ -759,7 +760,7 @@ mod tests {
                     streaming: false,
                     destination:
                         operation_operands::structural_stores::StructuralWindowRoot::Parameter(
-                            param_decl.clone(),
+                            parameter_declaration.clone(),
                         ),
                     path: Vec::new().into(),
                     field: None,
@@ -802,7 +803,7 @@ mod tests {
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,
                     parameters: Vec::new(),
-                    structural_parameters: std::sync::Arc::from([param_decl]),
+                    structural_parameters: std::sync::Arc::from([parameter_declaration]),
                     instructions: vec![establish_row.clone(), store_row.clone()],
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
@@ -819,18 +820,22 @@ mod tests {
             let geometries =
                 NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
                     .unwrap();
-            let (decl, inputs) = function.native_layout_inputs();
-            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            let (declaration, inputs) = function.native_layout_inputs();
+            let source =
+                NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
             builder.transport.place_aliasing =
                 crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(&source, false);
-            let param_ptr =
+            let parameter_pointer =
                 crate::instruction_selection::selection::structural::transport_register(
                     builder,
-                    param_place,
+                    parameter_place,
                     0,
                 )
                 .unwrap();
-            builder.transport.pointers.push((param_place, param_ptr));
+            builder
+                .transport
+                .pointers
+                .push((parameter_place, parameter_pointer));
             establish(&source, &establish_row, builder).unwrap();
             assert!(
                 builder.transport.local_slots.is_empty(),

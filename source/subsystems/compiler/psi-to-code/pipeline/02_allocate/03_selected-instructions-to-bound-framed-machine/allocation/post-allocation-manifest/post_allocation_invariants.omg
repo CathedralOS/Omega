@@ -255,41 +255,41 @@ machine record_homes_loop(
         true -> {
             let row: HomeAssignmentRow = assignments[index];
             let vid: u64 = row.view as u64;
-            let vreg_idx: u64 = row.vreg as u64;
+            let virtual_register_index: u64 = row.vreg as u64;
             match vid >= view_count {
                 true ->
                     InvariantOutcome {
                         status: INVARIANT_ERR_UNKNOWN_REGISTER_VIEW,
-                        primary_id: vreg_idx,
+                        primary_id: virtual_register_index,
                         secondary_id: 0u64,
                         first_view: row.view,
                         second_view: 0u32,
                         shared_unit: NO_SHARED_UNIT
                     },
                 false ->
-                    match vreg_idx >= assigned.length {
+                    match virtual_register_index >= assigned.length {
                         true ->
                             InvariantOutcome {
                                 status: INVARIANT_ERR_SCRATCH_CAPACITY,
-                                primary_id: vreg_idx,
+                                primary_id: virtual_register_index,
                                 secondary_id: assigned.length,
                                 first_view: row.view,
                                 second_view: 0u32,
                                 shared_unit: NO_SHARED_UNIT
                             },
                         false ->
-                            match assigned[vreg_idx] != NO_VIEW_ASSIGNED {
+                            match assigned[virtual_register_index] != NO_VIEW_ASSIGNED {
                                 true ->
                                     InvariantOutcome {
                                         status: INVARIANT_ERR_DUPLICATE_REGISTER_HOME,
-                                        primary_id: vreg_idx,
+                                        primary_id: virtual_register_index,
                                         secondary_id: 0u64,
-                                        first_view: assigned[vreg_idx],
+                                        first_view: assigned[virtual_register_index],
                                         second_view: row.view,
                                         shared_unit: NO_SHARED_UNIT
                                     },
                                 false -> {
-                                    assigned[vreg_idx] = row.view;
+                                    assigned[virtual_register_index] = row.view;
                                     record_homes_loop(assignments, view_count, assigned, index + 1u64)
                                 }
                             }
@@ -321,13 +321,13 @@ machine check_live_ranges_assigned_loop(
         true -> {
             let range_value: LiveRangeSummaryRow = ranges[index];
             let is_live: bool8 = range_value.occurrence_count > 0u32 || range_value.fragment_count > 0u32;
-            let vreg_idx: u64 = range_value.vreg as u64;
-            let missing: bool8 = is_live && (vreg_idx >= assigned.length || assigned[vreg_idx] == NO_VIEW_ASSIGNED);
+            let virtual_register_index: u64 = range_value.vreg as u64;
+            let missing: bool8 = is_live && (virtual_register_index >= assigned.length || assigned[virtual_register_index] == NO_VIEW_ASSIGNED);
             match missing {
                 true ->
                     InvariantOutcome {
                         status: INVARIANT_ERR_MISSING_REGISTER_HOME,
-                        primary_id: vreg_idx,
+                        primary_id: virtual_register_index,
                         secondary_id: 0u64,
                         first_view: 0u32,
                         second_view: 0u32,
@@ -361,14 +361,14 @@ machine check_interference_edges_loop(
             },
         true -> {
             let edge: InterferenceEdgeRow = edges[index];
-            let lo_idx: u64 = edge.lower as u64;
-            let hi_idx: u64 = edge.higher as u64;
-            let both_present: bool8 = lo_idx < assigned.length && hi_idx < assigned.length;
+            let lo_index: u64 = edge.lower as u64;
+            let hi_index: u64 = edge.higher as u64;
+            let both_present: bool8 = lo_index < assigned.length && hi_index < assigned.length;
             match !both_present {
                 true -> check_interference_edges_loop(edges, assigned, footprints, index + 1u64),
                 false -> {
-                    let second_value: u32 = assigned[lo_idx];
-                    let third_value: u32 = assigned[hi_idx];
+                    let second_value: u32 = assigned[lo_index];
+                    let third_value: u32 = assigned[hi_index];
                     match second_value == NO_VIEW_ASSIGNED || third_value == NO_VIEW_ASSIGNED {
                         true -> check_interference_edges_loop(edges, assigned, footprints, index + 1u64),
                         false -> {
@@ -378,8 +378,8 @@ machine check_interference_edges_loop(
                                 true ->
                                     InvariantOutcome {
                                         status: INVARIANT_ERR_UNKNOWN_REGISTER_VIEW,
-                                        primary_id: lo_idx,
-                                        secondary_id: hi_idx,
+                                        primary_id: lo_index,
+                                        secondary_id: hi_index,
                                         first_view: second_value,
                                         second_view: third_value,
                                         shared_unit: NO_SHARED_UNIT
@@ -391,8 +391,8 @@ machine check_interference_edges_loop(
                                         true ->
                                             InvariantOutcome {
                                                 status: INVARIANT_ERR_CONFLICTING_PHYSICAL_REGISTER,
-                                                primary_id: lo_idx,
-                                                secondary_id: hi_idx,
+                                                primary_id: lo_index,
+                                                secondary_id: hi_index,
                                                 first_view: second_value,
                                                 second_view: third_value,
                                                 shared_unit: first_shared_unit(m1, m2)
@@ -456,18 +456,18 @@ machine contains_u32_loop(
 }
 
 machine find_inst_pos_loop(
-    insts: @[BlockInstRow],
+    instructions: @[BlockInstRow],
     base: u64,
     end: u64,
     needle: u32,
     index: u64
 ) -> u64
-    requires base <= index && index <= end && end <= insts.length
+    requires base <= index && index <= end && end <= instructions.length
     ensures base <= result && result <= end
 {
     let outcome: u64 = match index == base && base < end {
         true -> {
-            let first_id: u64 = insts[base].inst_id as u64;
+            let first_id: u64 = instructions[base].inst_id as u64;
             let n64: u64 = needle as u64;
             match n64 >= first_id {
                 true -> {
@@ -475,18 +475,18 @@ machine find_inst_pos_loop(
                     match delta < end - base {
                         true -> {
                             let probe: u64 = base + delta;
-                            match probe < insts.length && insts[probe].inst_id == needle {
+                            match probe < instructions.length && instructions[probe].inst_id == needle {
                                 true -> probe,
-                                false -> scan(insts, base, end, needle, base)
+                                false -> scan(instructions, base, end, needle, base)
                             }
                         },
-                        false -> scan(insts, base, end, needle, base)
+                        false -> scan(instructions, base, end, needle, base)
                     }
                 },
-                false -> scan(insts, base, end, needle, base)
+                false -> scan(instructions, base, end, needle, base)
             }
         },
-        false -> scan(insts, base, end, needle, index)
+        false -> scan(instructions, base, end, needle, index)
     };
     outcome
 
@@ -521,25 +521,25 @@ public data BlockScanOutcome [copy] {
 }
 
 machine scan_block_reverse_loop(
-    insts: @[BlockInstRow],
+    instructions: @[BlockInstRow],
     base: u64,
     end: u64,
     victim_boundaries: @[u32]
 ) -> BlockScanOutcome
-    requires base <= end && end <= insts.length
+    requires base <= end && end <= instructions.length
     terminates by end - base
 {
     let outcome: BlockScanOutcome = match end > base {
         false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 },
         true -> {
             let position: u64 = end - 1u64;
-            let row: BlockInstRow = insts[position];
+            let row: BlockInstRow = instructions[position];
             match contains_u32_loop(victim_boundaries, row.inst_id, 0u64) {
                 true -> BlockScanOutcome { kind: 0u8, clobbering_inst: 0u32 },
                 false ->
                     match row.writes_target_slot {
                         true -> BlockScanOutcome { kind: 1u8, clobbering_inst: row.inst_id },
-                        false -> scan_block_reverse_loop(insts, base, position, victim_boundaries)
+                        false -> scan_block_reverse_loop(instructions, base, position, victim_boundaries)
                     }
             }
         }
@@ -570,33 +570,33 @@ public data PushPredsResult [copy] {
 
 machine push_preds_loop(
     pred_edges: @[u32],
-    edge_idx: u64,
+    edge_index: u64,
     edge_end: u64,
     visited: @mutable [bool8],
     worklist: @mutable [u32],
     sp: u64
 ) -> PushPredsResult
-    requires edge_end <= pred_edges.length && edge_idx <= edge_end && sp <= worklist.length
+    requires edge_end <= pred_edges.length && edge_index <= edge_end && sp <= worklist.length
     ensures result.new_sp <= worklist.length
-    terminates by edge_end - edge_idx
+    terminates by edge_end - edge_index
 {
-    let outcome: PushPredsResult = match edge_idx < edge_end {
+    let outcome: PushPredsResult = match edge_index < edge_end {
         false -> PushPredsResult { ok: true, new_sp: sp },
         true -> {
-            let pred: u32 = pred_edges[edge_idx];
+            let pred: u32 = pred_edges[edge_index];
             let pred_u64: u64 = pred as u64;
             match pred_u64 >= visited.length {
                 true -> PushPredsResult { ok: false, new_sp: sp },
                 false ->
                     match visited[pred_u64] {
-                        true -> push_preds_loop(pred_edges, edge_idx + 1u64, edge_end, visited, worklist, sp),
+                        true -> push_preds_loop(pred_edges, edge_index + 1u64, edge_end, visited, worklist, sp),
                         false ->
                             match sp >= worklist.length {
                                 true -> PushPredsResult { ok: false, new_sp: sp },
                                 false -> {
                                     visited[pred_u64] = true;
                                     worklist[sp] = pred;
-                                    push_preds_loop(pred_edges, edge_idx + 1u64, edge_end, visited, worklist, sp + 1u64)
+                                    push_preds_loop(pred_edges, edge_index + 1u64, edge_end, visited, worklist, sp + 1u64)
                                 }
                             }
                     }
@@ -608,7 +608,7 @@ machine push_preds_loop(
 
 machine walk_preds_loop(
     blocks: @[BlockInstRange],
-    insts: @[BlockInstRow],
+    instructions: @[BlockInstRow],
     pred_offsets: @[u32],
     pred_edges: @[u32],
     victim_boundaries: @[u32],
@@ -652,7 +652,7 @@ machine walk_preds_loop(
                         true ->
                             walk_preds_loop(
                                 blocks,
-                                insts,
+                                instructions,
                                 pred_offsets,
                                 pred_edges,
                                 victim_boundaries,
@@ -676,18 +676,18 @@ machine walk_preds_loop(
                                 false -> {
                                     let base: u64 = block.start as u64;
                                     let byte_length: u64 = block.len as u64;
-                                    match base > insts.length || byte_length > insts.length - base {
+                                    match base > instructions.length || byte_length > instructions.length - base {
                                         true ->
                                             InvariantOutcome {
                                                 status: INVARIANT_ERR_SCRATCH_CAPACITY,
                                                 primary_id: base,
-                                                secondary_id: insts.length,
+                                                secondary_id: instructions.length,
                                                 first_view: 0u32,
                                                 second_view: 0u32,
                                                 shared_unit: NO_SHARED_UNIT
                                             },
                                         false -> {
-                                            let scan: BlockScanOutcome = scan_block_reverse_loop(insts, base, base + byte_length, victim_boundaries);
+                                            let scan: BlockScanOutcome = scan_block_reverse_loop(instructions, base, base + byte_length, victim_boundaries);
                                             match scan.kind == 1u8 {
                                                 true ->
                                                     InvariantOutcome {
@@ -703,7 +703,7 @@ machine walk_preds_loop(
                                                         true ->
                                                             walk_preds_loop(
                                                                 blocks,
-                                                                insts,
+                                                                instructions,
                                                                 pred_offsets,
                                                                 pred_edges,
                                                                 victim_boundaries,
@@ -759,7 +759,7 @@ machine walk_preds_loop(
                                                                                 false ->
                                                                                     walk_preds_loop(
                                                                                         blocks,
-                                                                                        insts,
+                                                                                        instructions,
                                                                                         pred_offsets,
                                                                                         pred_edges,
                                                                                         victim_boundaries,
@@ -790,7 +790,7 @@ machine walk_preds_loop(
 
 machine verify_reloads_loop(
     blocks: @[BlockInstRange],
-    insts: @[BlockInstRow],
+    instructions: @[BlockInstRow],
     pred_offsets: @[u32],
     pred_edges: @[u32],
     victim_boundaries: @[u32],
@@ -829,29 +829,29 @@ machine verify_reloads_loop(
                     let block: BlockInstRange = blocks[b_idx];
                     let base: u64 = block.start as u64;
                     let byte_length: u64 = block.len as u64;
-                    match base > insts.length || byte_length > insts.length - base {
+                    match base > instructions.length || byte_length > instructions.length - base {
                         true ->
                             InvariantOutcome {
                                 status: INVARIANT_ERR_SCRATCH_CAPACITY,
                                 primary_id: base,
-                                secondary_id: insts.length,
+                                secondary_id: instructions.length,
                                 first_view: 0u32,
                                 second_view: 0u32,
                                 shared_unit: NO_SHARED_UNIT
                             },
                         false -> {
                             let is_term: bool8 = block.terminator_id == site.reload_inst_id;
-                            let blk_end: u64 = base + byte_length;
+                            let block_end: u64 = base + byte_length;
                             let scan_end: u64 = match is_term {
-                                true -> blk_end,
-                                false -> find_inst_pos_loop(insts, base, blk_end, site.reload_inst_id, base)
+                                true -> block_end,
+                                false -> find_inst_pos_loop(instructions, base, block_end, site.reload_inst_id, base)
                             };
-                            let found: bool8 = is_term || scan_end < blk_end;
+                            let found: bool8 = is_term || scan_end < block_end;
                             match !found {
                                 true ->
                                     verify_reloads_loop(
                                         blocks,
-                                        insts,
+                                        instructions,
                                         pred_offsets,
                                         pred_edges,
                                         victim_boundaries,
@@ -861,8 +861,8 @@ machine verify_reloads_loop(
                                         index + 1u64
                                     ),
                                 false -> {
-                                    let scan: BlockScanOutcome = match base <= scan_end && scan_end <= insts.length {
-                                        true -> scan_block_reverse_loop(insts, base, scan_end, victim_boundaries),
+                                    let scan: BlockScanOutcome = match base <= scan_end && scan_end <= instructions.length {
+                                        true -> scan_block_reverse_loop(instructions, base, scan_end, victim_boundaries),
                                         false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 }
                                     };
                                     match scan.kind == 1u8 {
@@ -880,7 +880,7 @@ machine verify_reloads_loop(
                                                 true ->
                                                     verify_reloads_loop(
                                                         blocks,
-                                                        insts,
+                                                        instructions,
                                                         pred_offsets,
                                                         pred_edges,
                                                         victim_boundaries,
@@ -935,7 +935,7 @@ machine verify_reloads_loop(
                                                                         false -> {
                                                                             let walk: InvariantOutcome = walk_preds_loop(
                                                                                 blocks,
-                                                                                insts,
+                                                                                instructions,
                                                                                 pred_offsets,
                                                                                 pred_edges,
                                                                                 victim_boundaries,
@@ -950,7 +950,7 @@ machine verify_reloads_loop(
                                                                                 false ->
                                                                                     verify_reloads_loop(
                                                                                         blocks,
-                                                                                        insts,
+                                                                                        instructions,
                                                                                         pred_offsets,
                                                                                         pred_edges,
                                                                                         victim_boundaries,
@@ -1041,13 +1041,13 @@ machine scan_frame_slots_loop(
     slots: @[FrameLayoutSlotRow],
     frame_size: u64,
     index: u64,
-    st: SortedScanState
+    sorted_scan_state: SortedScanState
 ) -> SortedScanState
     requires index <= slots.length
     terminates by slots.length - index
 {
     let outcome: SortedScanState = match index < slots.length {
-        false -> st,
+        false -> sorted_scan_state,
         true -> {
             let slot: FrameLayoutSlotRow = slots[index];
             let end_byte: u64 = slot.offset +| slot.size;
@@ -1068,23 +1068,23 @@ machine scan_frame_slots_loop(
                     },
                 false ->
                     match slot.size == 0u64 {
-                        true -> scan_frame_slots_loop(slots, frame_size, index + 1u64, st),
+                        true -> scan_frame_slots_loop(slots, frame_size, index + 1u64, sorted_scan_state),
                         false -> {
-                            let next_nonempty: u64 = st.nonempty_count +| 1u64;
-                            match !st.sorted {
+                            let next_nonempty: u64 = sorted_scan_state.nonempty_count +| 1u64;
+                            match !sorted_scan_state.sorted {
                                 true ->
                                     scan_frame_slots_loop(
                                         slots,
                                         frame_size,
                                         index + 1u64,
                                         SortedScanState {
-                                            status: st.status,
-                                            oob_slot: st.oob_slot,
+                                            status: sorted_scan_state.status,
+                                            oob_slot: sorted_scan_state.oob_slot,
                                             sorted: false,
-                                            has_prev: st.has_prev,
-                                            prev_start: st.prev_start,
-                                            prev_end: st.prev_end,
-                                            prev_slot: st.prev_slot,
+                                            has_prev: sorted_scan_state.has_prev,
+                                            prev_start: sorted_scan_state.prev_start,
+                                            prev_end: sorted_scan_state.prev_end,
+                                            prev_slot: sorted_scan_state.prev_slot,
                                             has_conflict: false,
                                             conflict_first: 0u32,
                                             conflict_second: 0u32,
@@ -1092,7 +1092,7 @@ machine scan_frame_slots_loop(
                                         }
                                     ),
                                 false ->
-                                    match !st.has_prev {
+                                    match !sorted_scan_state.has_prev {
                                         true ->
                                             scan_frame_slots_loop(
                                                 slots,
@@ -1113,7 +1113,8 @@ machine scan_frame_slots_loop(
                                                 }
                                             ),
                                         false -> {
-                                            let out_of_order: bool8 = slot.offset < st.prev_start || (slot.offset == st.prev_start && end_byte < st.prev_end);
+                                            let out_of_order: bool8 = slot.offset < sorted_scan_state.prev_start || (slot.offset == sorted_scan_state.prev_start
+                                                && end_byte < sorted_scan_state.prev_end);
                                             match out_of_order {
                                                 true ->
                                                     scan_frame_slots_loop(
@@ -1135,15 +1136,15 @@ machine scan_frame_slots_loop(
                                                         }
                                                     ),
                                                 false -> {
-                                                    let hit_now: bool8 = !st.has_conflict && slot.offset < st.prev_end;
-                                                    let next_has_c: bool8 = st.has_conflict || hit_now;
+                                                    let hit_now: bool8 = !sorted_scan_state.has_conflict && slot.offset < sorted_scan_state.prev_end;
+                                                    let next_has_c: bool8 = sorted_scan_state.has_conflict || hit_now;
                                                     let next_c1: u32 = match hit_now {
-                                                        true -> st.prev_slot,
-                                                        false -> st.conflict_first
+                                                        true -> sorted_scan_state.prev_slot,
+                                                        false -> sorted_scan_state.conflict_first
                                                     };
                                                     let next_c2: u32 = match hit_now {
                                                         true -> slot.slot_id,
-                                                        false -> st.conflict_second
+                                                        false -> sorted_scan_state.conflict_second
                                                     };
                                                     scan_frame_slots_loop(
                                                         slots,
@@ -1262,26 +1263,26 @@ public machine verify_frame_layout_disjointness(
         conflict_second: 0u32,
         nonempty_count: 0u64
     };
-    let st: SortedScanState = scan_frame_slots_loop(slots, frame_size, 0u64, init);
-    let outcome: InvariantOutcome = match st.status != INVARIANT_OK {
+    let sorted_scan_state: SortedScanState = scan_frame_slots_loop(slots, frame_size, 0u64, init);
+    let outcome: InvariantOutcome = match sorted_scan_state.status != INVARIANT_OK {
         true ->
             InvariantOutcome {
-                status: st.status,
-                primary_id: st.oob_slot as u64,
+                status: sorted_scan_state.status,
+                primary_id: sorted_scan_state.oob_slot as u64,
                 secondary_id: frame_size,
                 first_view: 0u32,
                 second_view: 0u32,
                 shared_unit: NO_SHARED_UNIT
             },
         false ->
-            match st.sorted {
+            match sorted_scan_state.sorted {
                 true ->
-                    match st.has_conflict {
+                    match sorted_scan_state.has_conflict {
                         true ->
                             InvariantOutcome {
                                 status: INVARIANT_ERR_CONFLICTING_FRAME_SLOTS,
-                                primary_id: st.conflict_first as u64,
-                                secondary_id: st.conflict_second as u64,
+                                primary_id: sorted_scan_state.conflict_first as u64,
+                                secondary_id: sorted_scan_state.conflict_second as u64,
                                 first_view: 0u32,
                                 second_view: 0u32,
                                 shared_unit: NO_SHARED_UNIT
@@ -1297,7 +1298,7 @@ public machine verify_frame_layout_disjointness(
                             }
                     },
                 false ->
-                    match st.nonempty_count < 2u64 {
+                    match sorted_scan_state.nonempty_count < 2u64 {
                         true ->
                             InvariantOutcome {
                                 status: INVARIANT_OK,

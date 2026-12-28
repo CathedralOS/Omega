@@ -131,13 +131,13 @@ machine csr_zero_u8(
 }
 
 machine csr_is_pointer_overwritten(
-    inst: CsrAddressInstruction,
+    instruction: CsrAddressInstruction,
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
 ) -> bool8 {
-    transition inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
+    transition instruction.operand_start <= operands.length && instruction.operand_count <= operands.length - instruction.operand_start {
         false -> false,
-        true -> scan_ops(operands, inst.operand_start, inst.operand_count, 0u64, pointer)
+        true -> scan_ops(operands, instruction.operand_start, instruction.operand_count, 0u64, pointer)
     }
 
     machine scan_ops(
@@ -153,9 +153,9 @@ machine csr_is_pointer_overwritten(
         let outcome: bool8 = match index < count {
             false -> false,
             true -> {
-                let operation: CsrAddressOperand = operands[start + index];
-                let full_overwrite: bool8 = operation.view_id == pointer.view_id && operation.write_units_mask == pointer.storage_units_mask && (operation.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
-                    || operation.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
+                let operand: CsrAddressOperand = operands[start + index];
+                let full_overwrite: bool8 = operand.view_id == pointer.view_id && operand.write_units_mask == pointer.storage_units_mask && (operand.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
+                    || operand.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
                 match full_overwrite {
                     true -> true,
                     false -> scan_ops(operands, start, count, index + 1u64, pointer)
@@ -167,14 +167,14 @@ machine csr_is_pointer_overwritten(
 }
 
 machine csr_is_direct_load_through_pointer(
-    inst: CsrAddressInstruction,
+    instruction: CsrAddressInstruction,
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
 ) -> bool8 {
-    let outcome: bool8 = match inst.address_op_kind <= 255u32 && is_confined_direct_access_op(inst.address_op_kind as u8) && inst.operand_start <= operands.length
-            && inst.operand_count <= operands.length - inst.operand_start {
+    let outcome: bool8 = match instruction.address_op_kind <= 255u32 && is_confined_direct_access_op(instruction.address_op_kind as u8) && instruction.operand_start <= operands.length
+            && instruction.operand_count <= operands.length - instruction.operand_start {
         false -> false,
-        true -> check_ops(operands, inst.operand_start, inst.operand_count, 0u64, inst.load_base_operand_id, pointer, false)
+        true -> check_ops(operands, instruction.operand_start, instruction.operand_count, 0u64, instruction.load_base_operand_id, pointer, false)
     };
     outcome
 
@@ -193,17 +193,17 @@ machine csr_is_direct_load_through_pointer(
         let outcome: bool8 = match index < count {
             false -> found_base,
             true -> {
-                let operation: CsrAddressOperand = operands[start + index];
-                match operation.operand_id == base_id {
+                let operand: CsrAddressOperand = operands[start + index];
+                match operand.operand_id == base_id {
                     true -> {
-                        let base_ok: bool8 = operation.view_id == pointer.view_id && operation.virtual_register == pointer.virtual_register;
+                        let base_ok: bool8 = operand.view_id == pointer.view_id && operand.virtual_register == pointer.virtual_register;
                         match base_ok {
                             false -> false,
                             true -> check_ops(operands, start, count, index + 1u64, base_id, pointer, true)
                         }
                     },
                     false ->
-                        match (operation.read_units_mask & pointer.storage_units_mask) != 0u64 {
+                        match (operand.read_units_mask & pointer.storage_units_mask) != 0u64 {
                             true -> false,
                             false -> check_ops(operands, start, count, index + 1u64, base_id, pointer, found_base)
                         }
@@ -215,21 +215,24 @@ machine csr_is_direct_load_through_pointer(
 }
 
 machine csr_scan_origin_block(
-    insts: @[CsrAddressInstruction],
+    instructions: @[CsrAddressInstruction],
     operands: @[CsrAddressOperand],
     block_start: u64,
     block_count: u64,
-    local_idx: u64,
+    local_index: u64,
     pointer: CsrAddressOperand,
     remaining_budget: u64,
-    out_reads: @mutable [u64],
+    output_reads: @mutable [u64],
     read_count: u64
 ) -> CsrOriginScanOutcome
-    requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count && read_count <= out_reads.length
-    ensures result.read_count <= out_reads.length
-    terminates by block_count - local_idx
+    requires block_start <= instructions.length
+        && block_count <= instructions.length - block_start
+        && local_index <= block_count
+        && read_count <= output_reads.length
+    ensures result.read_count <= output_reads.length
+    terminates by block_count - local_index
 {
-    let outcome: CsrOriginScanOutcome = match local_idx < block_count {
+    let outcome: CsrOriginScanOutcome = match local_index < block_count {
         false -> CsrOriginScanOutcome {
                 status: CSR_ADDR_CONFINED,
                 read_count: read_count,
@@ -246,8 +249,8 @@ machine csr_scan_origin_block(
                     },
                 false -> {
                     let next_budget: u64 = remaining_budget - 1u64;
-                    let inst: CsrAddressInstruction = insts[block_start + local_idx];
-                    match (inst.implicit_unit_uses_mask & pointer.storage_units_mask) != 0u64 {
+                    let instruction: CsrAddressInstruction = instructions[block_start + local_index];
+                    match (instruction.implicit_unit_uses_mask & pointer.storage_units_mask) != 0u64 {
                         true -> CsrOriginScanOutcome {
                                 status: CSR_ADDR_ESCAPED,
                                 read_count: 0u64,
@@ -255,10 +258,10 @@ machine csr_scan_origin_block(
                                 killed: 0u64
                             },
                         false -> {
-                            let uses_ptr: bool8 = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
-                            match uses_ptr {
+                            let uses_pointer: bool8 = (instruction.unit_uses_mask & pointer.storage_units_mask) != 0u64;
+                            match uses_pointer {
                                 true ->
-                                    match csr_is_direct_load_through_pointer(inst, operands, pointer) {
+                                    match csr_is_direct_load_through_pointer(instruction, operands, pointer) {
                                         false ->
                                             CsrOriginScanOutcome {
                                                 status: CSR_ADDR_ESCAPED,
@@ -267,7 +270,7 @@ machine csr_scan_origin_block(
                                                 killed: 0u64
                                             },
                                         true ->
-                                            match read_count < out_reads.length {
+                                            match read_count < output_reads.length {
                                                 false ->
                                                     CsrOriginScanOutcome {
                                                         status: CSR_ADDR_CAPACITY,
@@ -276,9 +279,9 @@ machine csr_scan_origin_block(
                                                         killed: 0u64
                                                     },
                                                 true -> {
-                                                    out_reads[read_count] = local_idx;
+                                                    output_reads[read_count] = local_index;
                                                     let next_reads: u64 = read_count + 1u64;
-                                                    match csr_is_pointer_overwritten(inst, operands, pointer) {
+                                                    match csr_is_pointer_overwritten(instruction, operands, pointer) {
                                                         true ->
                                                             CsrOriginScanOutcome {
                                                                 status: CSR_ADDR_CONFINED,
@@ -287,7 +290,7 @@ machine csr_scan_origin_block(
                                                                 killed: 1u64
                                                             },
                                                         false ->
-                                                            match ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
+                                                            match ((instruction.unit_defs_mask | instruction.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
                                                                 true ->
                                                                     CsrOriginScanOutcome {
                                                                         status: CSR_ADDR_ESCAPED,
@@ -297,14 +300,14 @@ machine csr_scan_origin_block(
                                                                     },
                                                                 false ->
                                                                     csr_scan_origin_block(
-                                                                        insts,
+                                                                        instructions,
                                                                         operands,
                                                                         block_start,
                                                                         block_count,
-                                                                        local_idx + 1u64,
+                                                                        local_index + 1u64,
                                                                         pointer,
                                                                         next_budget,
-                                                                        out_reads,
+                                                                        output_reads,
                                                                         next_reads
                                                                     )
                                                             }
@@ -313,7 +316,7 @@ machine csr_scan_origin_block(
                                             }
                                     },
                                 false ->
-                                    match csr_is_pointer_overwritten(inst, operands, pointer) {
+                                    match csr_is_pointer_overwritten(instruction, operands, pointer) {
                                         true ->
                                             CsrOriginScanOutcome {
                                                 status: CSR_ADDR_CONFINED,
@@ -322,7 +325,7 @@ machine csr_scan_origin_block(
                                                 killed: 1u64
                                             },
                                         false ->
-                                            match ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
+                                            match ((instruction.unit_defs_mask | instruction.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
                                                 true ->
                                                     CsrOriginScanOutcome {
                                                         status: CSR_ADDR_ESCAPED,
@@ -332,14 +335,14 @@ machine csr_scan_origin_block(
                                                     },
                                                 false ->
                                                     csr_scan_origin_block(
-                                                        insts,
+                                                        instructions,
                                                         operands,
                                                         block_start,
                                                         block_count,
-                                                        local_idx + 1u64,
+                                                        local_index + 1u64,
                                                         pointer,
                                                         next_budget,
-                                                        out_reads,
+                                                        output_reads,
                                                         read_count
                                                     )
                                             }
@@ -354,18 +357,18 @@ machine csr_scan_origin_block(
 }
 
 machine csr_scan_successor_block(
-    insts: @[CsrAddressInstruction],
+    instructions: @[CsrAddressInstruction],
     operands: @[CsrAddressOperand],
     block_start: u64,
     block_count: u64,
-    local_idx: u64,
+    local_index: u64,
     pointer: CsrAddressOperand,
     remaining_budget: u64
 ) -> CsrBlockScanOutcome
-    requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count
-    terminates by block_count - local_idx
+    requires block_start <= instructions.length && block_count <= instructions.length - block_start && local_index <= block_count
+    terminates by block_count - local_index
 {
-    let outcome: CsrBlockScanOutcome = match local_idx < block_count {
+    let outcome: CsrBlockScanOutcome = match local_index < block_count {
         false -> CsrBlockScanOutcome {
                 status: CSR_ADDR_CONFINED,
                 remaining_budget: remaining_budget,
@@ -380,28 +383,29 @@ machine csr_scan_successor_block(
                     },
                 false -> {
                     let next_budget: u64 = remaining_budget - 1u64;
-                    let inst: CsrAddressInstruction = insts[block_start + local_idx];
-                    match ((inst.implicit_unit_uses_mask | inst.unit_uses_mask) & pointer.storage_units_mask) != 0u64 {
+                    let instruction: CsrAddressInstruction = instructions[block_start + local_index];
+                    match ((instruction.implicit_unit_uses_mask | instruction.unit_uses_mask) & pointer.storage_units_mask) != 0u64 {
                         true -> CsrBlockScanOutcome {
                                 status: CSR_ADDR_ESCAPED,
                                 remaining_budget: next_budget,
                                 killed: 0u64
                             },
                         false ->
-                            match csr_is_pointer_overwritten(inst, operands, pointer) {
+                            match csr_is_pointer_overwritten(instruction, operands, pointer) {
                                 true -> CsrBlockScanOutcome {
                                         status: CSR_ADDR_CONFINED,
                                         remaining_budget: next_budget,
                                         killed: 1u64
                                     },
                                 false ->
-                                    match ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
+                                    match ((instruction.unit_defs_mask | instruction.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64 {
                                         true -> CsrBlockScanOutcome {
                                                 status: CSR_ADDR_ESCAPED,
                                                 remaining_budget: next_budget,
                                                 killed: 0u64
                                             },
-                                        false -> csr_scan_successor_block(insts, operands, block_start, block_count, local_idx + 1u64, pointer, next_budget)
+                                        false ->
+                                            csr_scan_successor_block(instructions, operands, block_start, block_count, local_index + 1u64, pointer, next_budget)
                                     }
                             }
                     }
@@ -462,7 +466,7 @@ machine csr_enqueue_successors(
         edge_count: u64,
         index: u64,
         block_count: u64,
-        pointer_vreg: u32,
+        pointer_virtual_register: u32,
         use_inline_visited: bool8,
         inline_visited: u64,
         visited: @mutable [u8],
@@ -485,7 +489,7 @@ machine csr_enqueue_successors(
                 },
             true -> {
                 let edge: CsrAddressEdge = edges[edge_start + index];
-                match (edge.transports_vreg != 0u32 && edge.transported_vreg == pointer_vreg) || edge.target_block >= block_count {
+                match (edge.transports_vreg != 0u32 && edge.transported_vreg == pointer_virtual_register) || edge.target_block >= block_count {
                     true -> CsrEnqueueOutcome {
                             status: CSR_ADDR_ESCAPED,
                             pending_count: pending_count,
@@ -511,7 +515,7 @@ machine csr_enqueue_successors(
                                                     edge_count,
                                                     index + 1u64,
                                                     block_count,
-                                                    pointer_vreg,
+                                                    pointer_virtual_register,
                                                     use_inline_visited,
                                                     inline_visited,
                                                     visited,
@@ -534,7 +538,7 @@ machine csr_enqueue_successors(
                                                             edge_count,
                                                             index + 1u64,
                                                             block_count,
-                                                            pointer_vreg,
+                                                            pointer_virtual_register,
                                                             use_inline_visited,
                                                             inline_visited | bit,
                                                             visited,
@@ -555,7 +559,7 @@ machine csr_enqueue_successors(
                                             edge_count,
                                             index + 1u64,
                                             block_count,
-                                            pointer_vreg,
+                                            pointer_virtual_register,
                                             use_inline_visited,
                                             inline_visited,
                                             visited,
@@ -579,7 +583,7 @@ machine csr_enqueue_successors(
                                                     edge_count,
                                                     index + 1u64,
                                                     block_count,
-                                                    pointer_vreg,
+                                                    pointer_virtual_register,
                                                     use_inline_visited,
                                                     inline_visited,
                                                     visited,
@@ -600,7 +604,7 @@ machine csr_enqueue_successors(
 
 machine csr_drain_pending_blocks(
     blocks: @[CsrAddressBlock],
-    insts: @[CsrAddressInstruction],
+    instructions: @[CsrAddressInstruction],
     operands: @[CsrAddressOperand],
     edges: @[CsrAddressEdge],
     pointer: CsrAddressOperand,
@@ -621,17 +625,17 @@ machine csr_drain_pending_blocks(
             match remaining_pops == 0u64 {
                 true -> CSR_ADDR_CAPACITY,
                 false -> {
-                    let top_idx: u64 = pending_count - 1u64;
-                    let blk_idx: u64 = pending[top_idx];
-                    match blk_idx < blocks.length {
+                    let top_index: u64 = pending_count - 1u64;
+                    let block_index: u64 = pending[top_index];
+                    match block_index < blocks.length {
                         false -> CSR_ADDR_ESCAPED,
                         true -> {
-                            let block: CsrAddressBlock = blocks[blk_idx];
-                            match block.inst_start <= insts.length && block.inst_count <= insts.length - block.inst_start {
+                            let block: CsrAddressBlock = blocks[block_index];
+                            match block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start {
                                 false -> CSR_ADDR_ESCAPED,
                                 true -> {
                                     let scan: CsrBlockScanOutcome = csr_scan_successor_block(
-                                        insts,
+                                        instructions,
                                         operands,
                                         block.inst_start,
                                         block.inst_count,
@@ -646,7 +650,7 @@ machine csr_drain_pending_blocks(
                                                 true ->
                                                     csr_drain_pending_blocks(
                                                         blocks,
-                                                        insts,
+                                                        instructions,
                                                         operands,
                                                         edges,
                                                         pointer,
@@ -654,7 +658,7 @@ machine csr_drain_pending_blocks(
                                                         inline_visited,
                                                         visited,
                                                         pending,
-                                                        top_idx,
+                                                        top_index,
                                                         scan.remaining_budget,
                                                         remaining_pops - 1u64
                                                     ),
@@ -668,14 +672,14 @@ machine csr_drain_pending_blocks(
                                                         inline_visited,
                                                         visited,
                                                         pending,
-                                                        top_idx
+                                                        top_index
                                                     );
                                                     match enq.status != CSR_ADDR_CONFINED {
                                                         true -> enq.status,
                                                         false ->
                                                             csr_drain_pending_blocks(
                                                                 blocks,
-                                                                insts,
+                                                                instructions,
                                                                 operands,
                                                                 edges,
                                                                 pointer,
@@ -725,11 +729,11 @@ public machine analyze_confined_address_reads_csr(
             match origin.inst_start > insts.length || origin.inst_count > insts.length - origin.inst_start || origin_point >= origin.inst_count {
                 true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
                 false -> {
-                    let origin_inst: CsrAddressInstruction = insts[origin.inst_start + origin_point];
-                    match origin_inst.operand_count == 1u64 && origin_inst.operand_start < operands.length {
+                    let origin_instruction: CsrAddressInstruction = insts[origin.inst_start + origin_point];
+                    match origin_instruction.operand_count == 1u64 && origin_instruction.operand_start < operands.length {
                         false -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
                         true -> {
-                            let pointer: CsrAddressOperand = operands[origin_inst.operand_start];
+                            let pointer: CsrAddressOperand = operands[origin_instruction.operand_start];
                             match pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
                                 true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
                                 false -> {

@@ -4,8 +4,8 @@ use codecs/values/semantic_prefix.omg as prefix;
 use loading_and_sections.omg as loading;
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
-use {wire}/hashes/digest_encoder.omg as de;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg;
+use {wire}/codec_bytes.omg;
 
 public data Scan [copy] {
     ok: bool8;
@@ -18,7 +18,7 @@ public machine scan(
     encoded: @[u8],
     start: u64,
     slots: @mutable [|prefix|::IdentitySlot],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     work: @mutable |loading|::LoadAccount
 ) -> Scan {
     mutable position: |records|::WireReader = |records|::WireReader { offset: start };
@@ -31,9 +31,9 @@ public machine scan(
         _ -> {
             slots[0] = |prefix|::IdentitySlot { start: 0, end: 0 };
             |prefix|::clear_slots(@mutable slots[count..size], 0);
-            |de|::dde_len(enc, count);
-            |de|::dde_len(enc, 0);
-            read_names(encoded, @mutable position, @mutable slots[0..size], enc, work, count, 1)
+            |digest_encoder|::dde_len(domain_digest_encoder, count);
+            |digest_encoder|::dde_len(domain_digest_encoder, 0);
+            read_names(encoded, @mutable position, @mutable slots[0..size], domain_digest_encoder, work, count, 1)
         }
     };
     outcome
@@ -43,7 +43,7 @@ machine read_names(
     encoded: @[u8],
     position: @mutable |records|::WireReader,
     slots: @mutable [|prefix|::IdentitySlot],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     work: @mutable |loading|::LoadAccount,
     count: u64,
     index: u64
@@ -69,8 +69,8 @@ machine read_names(
                         |prefix|::InsertResult::Duplicate -> Scan { ok: false, .. },
                         |prefix|::InsertResult::Exhausted -> Scan { ok: false, exhausted: true, count: count, .. },
                         |prefix|::InsertResult::Added -> {
-                            |de|::dde_bytes(enc, @encoded[span.start..end]);
-                            read_names(encoded, position, slots, enc, work, count, index + 1)
+                            |digest_encoder|::dde_bytes(domain_digest_encoder, @encoded[span.start..end]);
+                            read_names(encoded, position, slots, domain_digest_encoder, work, count, index + 1)
                         }
                     }
                 }
@@ -85,11 +85,11 @@ public machine write(
     position: u64,
     pool: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match {
-        names.length == 0 || names.length > 4294967295 || names[0].start != names[0].end -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match {
+        names.length == 0 || names.length > 4294967295 || names[0].start != names[0].end -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         _ -> {
-            let head: |cb|::WriteResult = |cb|::write_u32(out, position, names.length as u32);
+            let head: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, position, names.length as u32);
             write_names(out, head, pool, names, 1)
         }
     };
@@ -97,27 +97,27 @@ public machine write(
 
     machine write_names(
         out: @mutable [u8],
-        previous: |cb|::WriteResult,
+        previous: |codec_bytes|::WriteResult,
         pool: @[u8],
         names: @[|prefix|::IdentitySlot],
         index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires index <= names.length
         terminates by names.length - index
     {
-        let outcome: |cb|::WriteResult = match !previous.ok || index == names.length {
+        let outcome: |codec_bytes|::WriteResult = match !previous.ok || index == names.length {
             true -> previous,
             false -> {
                 let name: |prefix|::IdentitySlot = names[index];
                 match {
                     name.start >= name.end || name.end > pool.length || name.end - name.start > |records|::MAX_CONTENT_IDENTITY_BYTES ->
-                        |cb|::WriteResult { ok: false, next_pos: previous.next_pos },
+                        |codec_bytes|::WriteResult { ok: false, next_pos: previous.next_pos },
                     _ -> {
-                        let byte_length: |cb|::WriteResult = |cb|::write_u32(out, previous.next_pos, (name.end - name.start) as u32);
+                        let byte_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, previous.next_pos, (name.end - name.start) as u32);
                         match byte_length.ok {
                             false -> byte_length,
                             true -> {
-                                let part: |cb|::WriteResult = |cb|::write_bytes(out, byte_length.next_pos, @pool[name.start..name.end]);
+                                let part: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, byte_length.next_pos, @pool[name.start..name.end]);
                                 write_names(out, part, pool, names, index + 1)
                             }
                         }

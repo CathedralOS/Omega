@@ -30,9 +30,9 @@ machine sat_add(
     left: u64,
     right: u64
 ) -> u64 {
-    let max_u64: u64 = 18446744073709551615u64;
-    transition left > max_u64 - right {
-        true -> max_u64,
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition left > maximum_u64 - right {
+        true -> maximum_u64,
         false -> left + right
     }
 }
@@ -226,16 +226,16 @@ machine eval_remainder_slices_loop(
         true -> EvalPremisesSlicesOut { ok: true, evaluated: evaluated },
         false -> {
             let pid: u64 = pool[start + offset];
-            let word_idx: u64 = pid >> 6u64;
+            let word_index: u64 = pid >> 6u64;
             let phase_ok: bool8 = match at_completion {
                 true -> true,
                 false -> pid < completion_only_min
             };
-            match phase_ok && word_idx < words_per_checkpoint {
+            match phase_ok && word_index < words_per_checkpoint {
                 false -> EvalPremisesSlicesOut { ok: false, evaluated: sat_add(evaluated, 1u64) },
                 true -> {
                     let bit: u64 = 1u64 << (pid & 63u64);
-                    active_words[word_idx] = active_words[word_idx] | bit;
+                    active_words[word_index] = active_words[word_index] | bit;
                     eval_remainder_slices_loop(
                         pool,
                         start,
@@ -302,14 +302,14 @@ machine requirement_proved_slices(
     let outcome: bool8 = match req_id == 0u64 {
         true -> true,
         false -> {
-            let word_idx: u64 = req_id >> 6u64;
+            let word_index: u64 = req_id >> 6u64;
             let phase_ok: bool8 = match at_completion {
                 true -> true,
                 false -> req_id < completion_only_min
             };
-            match phase_ok && word_idx < words_per_checkpoint {
+            match phase_ok && word_index < words_per_checkpoint {
                 false -> false,
-                true -> (active_words[word_idx] & (1u64 << (req_id & 63u64))) != 0u64
+                true -> (active_words[word_index] & (1u64 << (req_id & 63u64))) != 0u64
             }
         }
     };
@@ -387,7 +387,7 @@ machine check_calls_slices_loop(
         false -> {
             let call: ClauseCallRow = calls[position];
             let active_cp: u64 = unwind_checkpoint_headers_loop(pool, call, @checkpoints[..], cp_len);
-            let mut_prefix_and_offset_ok: bool8 = match active_cp == 0u64 {
+            let mutable_prefix_and_offset_valid: bool8 = match active_cp == 0u64 {
                 true -> {
                     zero_words_loop(active_words, words_per_checkpoint, 0u64);
                     true
@@ -403,7 +403,7 @@ machine check_calls_slices_loop(
                     }
                 }
             };
-            match mut_prefix_and_offset_ok {
+            match mutable_prefix_and_offset_valid {
                 false ->
                     ClauseCheckOut {
                         ok: false,
@@ -412,7 +412,7 @@ machine check_calls_slices_loop(
                         checkpoints_pushed: checkpoints_pushed
                     },
                 true -> {
-                    let prefix_len: u64 = match active_cp == 0u64 {
+                    let prefix_length: u64 = match active_cp == 0u64 {
                         true -> 0u64,
                         false -> checkpoints[active_cp - 1u64].premise_len
                     };
@@ -429,7 +429,7 @@ machine check_calls_slices_loop(
                     let eval_out: EvalPremisesSlicesOut = eval_call_remainder_slices(
                         pool,
                         call,
-                        prefix_len,
+                        prefix_length,
                         completion_only_min,
                         words_per_checkpoint,
                         active_words
@@ -444,15 +444,15 @@ machine check_calls_slices_loop(
                                 checkpoints_pushed: checkpoints_pushed
                             },
                         true -> {
-                            let rem_len: u64 = match call.premise_len >= prefix_len {
-                                true -> call.premise_len - prefix_len,
+                            let remainder_length: u64 = match call.premise_len >= prefix_length {
+                                true -> call.premise_len - prefix_length,
                                 false -> 0u64
                             };
                             let next_cp: u64 = maybe_push_checkpoint_slices(
                                 call,
                                 position,
                                 call_count,
-                                rem_len,
+                                remainder_length,
                                 words_per_checkpoint,
                                 @active_words[..],
                                 checkpoints,
@@ -742,13 +742,13 @@ public machine form_application_literal_equation(
     requires equation_count <= equations.length
     ensures result.equation_count <= equations.length
 {
-    let valid_rhs: bool8 = match rhs_kind {
+    let valid_right_operand: bool8 = match rhs_kind {
         1u8 -> carrier.kind == SCALAR_CARRIER_INTEGER,
         2u8 -> carrier.kind == SCALAR_CARRIER_BOOLEAN,
         3u8 -> carrier.kind == SCALAR_CARRIER_FLOAT,
         _ -> false
     };
-    let outcome: FactFormationResult = match application_id == 0u64 || !valid_rhs {
+    let outcome: FactFormationResult = match application_id == 0u64 || !valid_right_operand {
         true -> FactFormationResult {
                 succeeded: false,
                 appended: false,
@@ -819,11 +819,11 @@ machine catalog_has_unique_layout_alignment_bound(
                     }
                 },
             false -> {
-                let hit: bool8 = catalog[entry_index].application_id == application_id;
-                match hit && found_slot < catalog.length {
+                let match_found: bool8 = catalog[entry_index].application_id == application_id;
+                match match_found && found_slot < catalog.length {
                     true -> false,
                     false -> {
-                        let next_found: u64 = match hit {
+                        let next_found: u64 = match match_found {
                             true -> entry_index,
                             false -> found_slot
                         };
@@ -863,8 +863,8 @@ machine collect_embedded_scalar_bounds_loop(
                 bounds_added: bounds_added
             },
         _ -> {
-            let popped_len: u64 = stack_len - 1u64;
-            let node_index: u64 = scalar_stack[popped_len];
+            let popped_length: u64 = stack_len - 1u64;
+            let node_index: u64 = scalar_stack[popped_length];
             match node_index >= scalar_nodes.length {
                 true -> DivisorFormationResult {
                         succeeded: false,
@@ -906,7 +906,7 @@ machine collect_embedded_scalar_bounds_loop(
                                         catalog,
                                         scalar_nodes,
                                         scalar_stack,
-                                        popped_len,
+                                        popped_length,
                                         equations,
                                         next_eq_count,
                                         next_added,
@@ -916,19 +916,19 @@ machine collect_embedded_scalar_bounds_loop(
                             }
                         },
                         node.kind == EMBED_SCALAR_UNARY ->
-                            match node.left_child == NO_TERM_CHILD || popped_len >= scalar_stack.length {
+                            match node.left_child == NO_TERM_CHILD || popped_length >= scalar_stack.length {
                                 true -> DivisorFormationResult {
                                         succeeded: false,
                                         equation_count: equation_count,
                                         bounds_added: bounds_added
                                     },
                                 false -> {
-                                    scalar_stack[popped_len] = node.left_child;
+                                    scalar_stack[popped_length] = node.left_child;
                                     collect_embedded_scalar_bounds_loop(
                                         catalog,
                                         scalar_nodes,
                                         scalar_stack,
-                                        popped_len + 1u64,
+                                        popped_length + 1u64,
                                         equations,
                                         equation_count,
                                         bounds_added,
@@ -937,7 +937,7 @@ machine collect_embedded_scalar_bounds_loop(
                                 }
                             },
                         node.kind == EMBED_SCALAR_BINARY -> {
-                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_len + 1u64 < scalar_stack.length;
+                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_length + 1u64 < scalar_stack.length;
                             match has_room {
                                 false -> DivisorFormationResult {
                                         succeeded: false,
@@ -945,13 +945,13 @@ machine collect_embedded_scalar_bounds_loop(
                                         bounds_added: bounds_added
                                     },
                                 true -> {
-                                    scalar_stack[popped_len] = node.left_child;
-                                    scalar_stack[popped_len + 1u64] = node.right_child;
+                                    scalar_stack[popped_length] = node.left_child;
+                                    scalar_stack[popped_length + 1u64] = node.right_child;
                                     collect_embedded_scalar_bounds_loop(
                                         catalog,
                                         scalar_nodes,
                                         scalar_stack,
-                                        popped_len + 2u64,
+                                        popped_length + 2u64,
                                         equations,
                                         equation_count,
                                         bounds_added,
@@ -965,7 +965,7 @@ machine collect_embedded_scalar_bounds_loop(
                                 catalog,
                                 scalar_nodes,
                                 scalar_stack,
-                                popped_len,
+                                popped_length,
                                 equations,
                                 equation_count,
                                 bounds_added,
@@ -1008,8 +1008,8 @@ machine collect_divisor_bounds_loop(
                 bounds_added: bounds_added
             },
         _ -> {
-            let popped_len: u64 = divisor_stack_len - 1u64;
-            let node_index: u64 = divisor_stack[popped_len];
+            let popped_length: u64 = divisor_stack_len - 1u64;
+            let node_index: u64 = divisor_stack[popped_length];
             match node_index >= divisor_nodes.length {
                 true -> DivisorFormationResult {
                         succeeded: false,
@@ -1046,7 +1046,7 @@ machine collect_divisor_bounds_loop(
                                                 divisor_nodes,
                                                 scalar_nodes,
                                                 divisor_stack,
-                                                popped_len,
+                                                popped_length,
                                                 scalar_stack,
                                                 equations,
                                                 embed_out.equation_count,
@@ -1057,7 +1057,7 @@ machine collect_divisor_bounds_loop(
                                 }
                             },
                         node.kind == DIVISOR_NODE_BINARY -> {
-                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_len + 1u64 < divisor_stack.length;
+                            let has_room: bool8 = node.left_child != NO_TERM_CHILD && node.right_child != NO_TERM_CHILD && popped_length + 1u64 < divisor_stack.length;
                             match has_room {
                                 false -> DivisorFormationResult {
                                         succeeded: false,
@@ -1065,14 +1065,14 @@ machine collect_divisor_bounds_loop(
                                         bounds_added: bounds_added
                                     },
                                 true -> {
-                                    divisor_stack[popped_len] = node.left_child;
-                                    divisor_stack[popped_len + 1u64] = node.right_child;
+                                    divisor_stack[popped_length] = node.left_child;
+                                    divisor_stack[popped_length + 1u64] = node.right_child;
                                     collect_divisor_bounds_loop(
                                         catalog,
                                         divisor_nodes,
                                         scalar_nodes,
                                         divisor_stack,
-                                        popped_len + 2u64,
+                                        popped_length + 2u64,
                                         scalar_stack,
                                         equations,
                                         equation_count,
@@ -1088,7 +1088,7 @@ machine collect_divisor_bounds_loop(
                                 divisor_nodes,
                                 scalar_nodes,
                                 divisor_stack,
-                                popped_len,
+                                popped_length,
                                 scalar_stack,
                                 equations,
                                 equation_count,

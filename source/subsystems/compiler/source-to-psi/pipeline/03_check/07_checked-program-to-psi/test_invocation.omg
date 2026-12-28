@@ -1,9 +1,9 @@
 // Before publication renumbers machines, project the checked adapter's
 // synchronous call closure onto Psi's normal-return invocation analysis.
 use {compiler_psi}/required_invocation.omg as solver;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data GraphCounts [copy] {
     call_count: u32;
@@ -12,10 +12,10 @@ data GraphCounts [copy] {
 }
 
 data DynamicGraphA [linear] {
-    bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>;
-    blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>;
-    calls: |dyn|::DynamicBuffer<u32>;
-    successors: |dyn|::DynamicBuffer<u32>;
+    bodies: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBodySpan>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBlockSpan>;
+    calls: |dynamic_buffer|::DynamicBuffer<u32>;
+    successors: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data DynamicGraphACreate {
@@ -24,11 +24,11 @@ data DynamicGraphACreate {
 }
 
 data DynamicGraphB [linear] {
-    pending: |dyn|::DynamicBuffer<u32>;
-    occupied: |dyn|::DynamicBuffer<bool8>;
-    transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>;
-    visited: |dyn|::DynamicBuffer<bool8>;
-    stack: |dyn|::DynamicBuffer<u32>;
+    pending: |dynamic_buffer|::DynamicBuffer<u32>;
+    occupied: |dynamic_buffer|::DynamicBuffer<bool8>;
+    transparent_calls: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>;
+    visited: |dynamic_buffer|::DynamicBuffer<bool8>;
+    stack: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data DynamicGraphBCreate {
@@ -37,12 +37,12 @@ data DynamicGraphBCreate {
 }
 
 data DynamicSolveBuffers [linear] {
-    head: |dyn|::DynamicBuffer<u32>;
-    callers: |dyn|::DynamicBuffer<u32>;
-    links: |dyn|::DynamicBuffer<u32>;
-    summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>;
-    queued: |dyn|::DynamicBuffer<bool8>;
-    machines: |dyn|::DynamicBuffer<u32>;
+    head: |dynamic_buffer|::DynamicBuffer<u32>;
+    callers: |dynamic_buffer|::DynamicBuffer<u32>;
+    links: |dynamic_buffer|::DynamicBuffer<u32>;
+    summaries: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>;
+    queued: |dynamic_buffer|::DynamicBuffer<bool8>;
+    machines: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data DynamicSolveCreate {
@@ -51,19 +51,19 @@ data DynamicSolveCreate {
 }
 
 public machine required(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     adapter_id: u32,
     test_id: u32
 ) -> bool8 {
     let machine_count: u64 = program.machine_count as u64;
     let block_count: u64 = program.block_count as u64;
-    let inst_count: u64 = program.inst_count as u64;
+    let instruction_count: u64 = program.inst_count as u64;
     let outcome: bool8 = match {
-        !|ir|::is_ok(program) || machine_count == 0u64 || block_count == 0u64 -> false,
-        machine_count > program.machines.length || block_count > program.blocks.length || inst_count > program.insts.length -> false,
-        machine_count > 2147483647u64 || block_count > 1073741823u64 || inst_count > 2147483647u64 -> false,
+        !|lowered_program|::is_ok(program) || machine_count == 0u64 || block_count == 0u64 -> false,
+        machine_count > program.machines.length || block_count > program.blocks.length || instruction_count > program.insts.length -> false,
+        machine_count > 2147483647u64 || block_count > 1073741823u64 || instruction_count > 2147483647u64 -> false,
         adapter_id == test_id -> false,
-        _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, inst_count)
+        _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, instruction_count)
     };
     outcome
 }
@@ -74,67 +74,67 @@ machine create_dynamic_graph_a(
     call_alloc: u64,
     succ_count: u64
 ) -> DynamicGraphACreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DynamicGraphACreate = match |dyn|::allocate_zeroed::<|solver|::DirectBodySpan>(machine_count) {
-        |dyn|::CreateOutcome::Failed -> DynamicGraphACreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as bodies } -> with_blocks(bodies, block_count, call_alloc, succ_count)
+    let outcome: DynamicGraphACreate = match |dynamic_buffer|::allocate_zeroed::<|solver|::DirectBodySpan>(machine_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicGraphACreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bodies } -> with_blocks(bodies, block_count, call_alloc, succ_count)
     };
     outcome
 
     machine with_blocks(
-        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
+        bodies: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBodySpan>,
         block_count: u64,
         call_alloc: u64,
         succ_count: u64
     ) -> DynamicGraphACreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphACreate = match |dyn|::allocate_zeroed::<|solver|::DirectBlockSpan>(block_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+        let outcome: DynamicGraphACreate = match |dynamic_buffer|::allocate_zeroed::<|solver|::DirectBlockSpan>(block_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|solver|::DirectBodySpan>(move bodies);
                 DynamicGraphACreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as blocks } -> with_calls(bodies, blocks, call_alloc, succ_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } -> with_calls(bodies, blocks, call_alloc, succ_count)
         };
         outcome
     }
 
     machine with_calls(
-        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
-        blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>,
+        bodies: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBodySpan>,
+        blocks: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBlockSpan>,
         call_alloc: u64,
         succ_count: u64
     ) -> DynamicGraphACreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphACreate = match |dyn|::allocate_zeroed::<u32>(call_alloc) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
-                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+        let outcome: DynamicGraphACreate = match |dynamic_buffer|::allocate_zeroed::<u32>(call_alloc) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|solver|::DirectBlockSpan>(move blocks);
+                |dynamic_buffer|::release::<|solver|::DirectBodySpan>(move bodies);
                 DynamicGraphACreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as calls } -> with_succs(bodies, blocks, calls, succ_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } -> with_succs(bodies, blocks, calls, succ_count)
         };
         outcome
     }
 
     machine with_succs(
-        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
-        blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>,
-        calls: |dyn|::DynamicBuffer<u32>,
+        bodies: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBodySpan>,
+        blocks: |dynamic_buffer|::DynamicBuffer<|solver|::DirectBlockSpan>,
+        calls: |dynamic_buffer|::DynamicBuffer<u32>,
         succ_count: u64
     ) -> DynamicGraphACreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphACreate = match |dyn|::allocate_zeroed::<u32>(succ_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<u32>(move calls);
-                |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
-                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+        let outcome: DynamicGraphACreate = match |dynamic_buffer|::allocate_zeroed::<u32>(succ_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move calls);
+                |dynamic_buffer|::release::<|solver|::DirectBlockSpan>(move blocks);
+                |dynamic_buffer|::release::<|solver|::DirectBodySpan>(move bodies);
                 DynamicGraphACreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as successors } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as successors } ->
                 DynamicGraphACreate::Ok {
                     part: DynamicGraphA {
                         bodies: move bodies,
@@ -151,101 +151,101 @@ machine create_dynamic_graph_a(
 machine release_dynamic_graph_a(
     part: DynamicGraphA
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { bodies, blocks, calls, successors } = move part;
-    |dyn|::release::<u32>(move successors);
-    |dyn|::release::<u32>(move calls);
-    |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
-    |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+    |dynamic_buffer|::release::<u32>(move successors);
+    |dynamic_buffer|::release::<u32>(move calls);
+    |dynamic_buffer|::release::<|solver|::DirectBlockSpan>(move blocks);
+    |dynamic_buffer|::release::<|solver|::DirectBodySpan>(move bodies);
 }
 
 machine create_dynamic_graph_b(
     machine_count: u64,
     block_count: u64
 ) -> DynamicGraphBCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DynamicGraphBCreate = match |dyn|::allocate_zeroed::<u32>(machine_count) {
-        |dyn|::CreateOutcome::Failed -> DynamicGraphBCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as pending } -> with_occupied(pending, machine_count, block_count)
+    let outcome: DynamicGraphBCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicGraphBCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } -> with_occupied(pending, machine_count, block_count)
     };
     outcome
 
     machine with_occupied(
-        pending: |dyn|::DynamicBuffer<u32>,
+        pending: |dynamic_buffer|::DynamicBuffer<u32>,
         machine_count: u64,
         block_count: u64
     ) -> DynamicGraphBCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphBCreate = match |dyn|::allocate_zeroed::<bool8>(block_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<u32>(move pending);
+        let outcome: DynamicGraphBCreate = match |dynamic_buffer|::allocate_zeroed::<bool8>(block_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move pending);
                 DynamicGraphBCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as occupied } -> with_transparent(pending, occupied, machine_count, block_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as occupied } -> with_transparent(pending, occupied, machine_count, block_count)
         };
         outcome
     }
 
     machine with_transparent(
-        pending: |dyn|::DynamicBuffer<u32>,
-        occupied: |dyn|::DynamicBuffer<bool8>,
+        pending: |dynamic_buffer|::DynamicBuffer<u32>,
+        occupied: |dynamic_buffer|::DynamicBuffer<bool8>,
         machine_count: u64,
         block_count: u64
     ) -> DynamicGraphBCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphBCreate = match |dyn|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<bool8>(move occupied);
-                |dyn|::release::<u32>(move pending);
+        let outcome: DynamicGraphBCreate = match |dynamic_buffer|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move occupied);
+                |dynamic_buffer|::release::<u32>(move pending);
                 DynamicGraphBCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as transparent_calls } -> with_visited(pending, occupied, transparent_calls, block_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as transparent_calls } -> with_visited(pending, occupied, transparent_calls, block_count)
         };
         outcome
     }
 
     machine with_visited(
-        pending: |dyn|::DynamicBuffer<u32>,
-        occupied: |dyn|::DynamicBuffer<bool8>,
-        transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        pending: |dynamic_buffer|::DynamicBuffer<u32>,
+        occupied: |dynamic_buffer|::DynamicBuffer<bool8>,
+        transparent_calls: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>,
         block_count: u64
     ) -> DynamicGraphBCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphBCreate = match |dyn|::allocate_zeroed::<bool8>(block_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
-                |dyn|::release::<bool8>(move occupied);
-                |dyn|::release::<u32>(move pending);
+        let outcome: DynamicGraphBCreate = match |dynamic_buffer|::allocate_zeroed::<bool8>(block_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+                |dynamic_buffer|::release::<bool8>(move occupied);
+                |dynamic_buffer|::release::<u32>(move pending);
                 DynamicGraphBCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as visited } -> with_stack(pending, occupied, transparent_calls, visited, block_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as visited } -> with_stack(pending, occupied, transparent_calls, visited, block_count)
         };
         outcome
     }
 
     machine with_stack(
-        pending: |dyn|::DynamicBuffer<u32>,
-        occupied: |dyn|::DynamicBuffer<bool8>,
-        transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
-        visited: |dyn|::DynamicBuffer<bool8>,
+        pending: |dynamic_buffer|::DynamicBuffer<u32>,
+        occupied: |dynamic_buffer|::DynamicBuffer<bool8>,
+        transparent_calls: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>,
+        visited: |dynamic_buffer|::DynamicBuffer<bool8>,
         block_count: u64
     ) -> DynamicGraphBCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicGraphBCreate = match |dyn|::allocate_zeroed::<u32>(block_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<bool8>(move visited);
-                |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
-                |dyn|::release::<bool8>(move occupied);
-                |dyn|::release::<u32>(move pending);
+        let outcome: DynamicGraphBCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(block_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move visited);
+                |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+                |dynamic_buffer|::release::<bool8>(move occupied);
+                |dynamic_buffer|::release::<u32>(move pending);
                 DynamicGraphBCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as stack } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
                 DynamicGraphBCreate::Ok {
                     part: DynamicGraphB {
                         pending: move pending,
@@ -263,126 +263,126 @@ machine create_dynamic_graph_b(
 machine release_dynamic_graph_b(
     part: DynamicGraphB
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { pending, occupied, transparent_calls, visited, stack } = move part;
-    |dyn|::release::<u32>(move stack);
-    |dyn|::release::<bool8>(move visited);
-    |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
-    |dyn|::release::<bool8>(move occupied);
-    |dyn|::release::<u32>(move pending);
+    |dynamic_buffer|::release::<u32>(move stack);
+    |dynamic_buffer|::release::<bool8>(move visited);
+    |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+    |dynamic_buffer|::release::<bool8>(move occupied);
+    |dynamic_buffer|::release::<u32>(move pending);
 }
 
 machine create_dynamic_solve(
     machine_count: u64,
     edge_alloc: u64
 ) -> DynamicSolveCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<u32>(machine_count) {
-        |dyn|::CreateOutcome::Failed -> DynamicSolveCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as head } -> with_callers(head, machine_count, edge_alloc)
+    let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicSolveCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as head } -> with_callers(head, machine_count, edge_alloc)
     };
     outcome
 
     machine with_callers(
-        head: |dyn|::DynamicBuffer<u32>,
+        head: |dynamic_buffer|::DynamicBuffer<u32>,
         machine_count: u64,
         edge_alloc: u64
     ) -> DynamicSolveCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<u32>(edge_alloc) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<u32>(move head);
+        let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_alloc) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move head);
                 DynamicSolveCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as callers } -> with_links(head, callers, machine_count, edge_alloc)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as callers } -> with_links(head, callers, machine_count, edge_alloc)
         };
         outcome
     }
 
     machine with_links(
-        head: |dyn|::DynamicBuffer<u32>,
-        callers: |dyn|::DynamicBuffer<u32>,
+        head: |dynamic_buffer|::DynamicBuffer<u32>,
+        callers: |dynamic_buffer|::DynamicBuffer<u32>,
         machine_count: u64,
         edge_alloc: u64
     ) -> DynamicSolveCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<u32>(edge_alloc) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<u32>(move callers);
-                |dyn|::release::<u32>(move head);
+        let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_alloc) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move callers);
+                |dynamic_buffer|::release::<u32>(move head);
                 DynamicSolveCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as links } -> with_summaries(head, callers, links, machine_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as links } -> with_summaries(head, callers, links, machine_count)
         };
         outcome
     }
 
     machine with_summaries(
-        head: |dyn|::DynamicBuffer<u32>,
-        callers: |dyn|::DynamicBuffer<u32>,
-        links: |dyn|::DynamicBuffer<u32>,
+        head: |dynamic_buffer|::DynamicBuffer<u32>,
+        callers: |dynamic_buffer|::DynamicBuffer<u32>,
+        links: |dynamic_buffer|::DynamicBuffer<u32>,
         machine_count: u64
     ) -> DynamicSolveCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<u32>(move links);
-                |dyn|::release::<u32>(move callers);
-                |dyn|::release::<u32>(move head);
+        let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move links);
+                |dynamic_buffer|::release::<u32>(move callers);
+                |dynamic_buffer|::release::<u32>(move head);
                 DynamicSolveCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as summaries } -> with_queued(head, callers, links, summaries, machine_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as summaries } -> with_queued(head, callers, links, summaries, machine_count)
         };
         outcome
     }
 
     machine with_queued(
-        head: |dyn|::DynamicBuffer<u32>,
-        callers: |dyn|::DynamicBuffer<u32>,
-        links: |dyn|::DynamicBuffer<u32>,
-        summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        head: |dynamic_buffer|::DynamicBuffer<u32>,
+        callers: |dynamic_buffer|::DynamicBuffer<u32>,
+        links: |dynamic_buffer|::DynamicBuffer<u32>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>,
         machine_count: u64
     ) -> DynamicSolveCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<bool8>(machine_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
-                |dyn|::release::<u32>(move links);
-                |dyn|::release::<u32>(move callers);
-                |dyn|::release::<u32>(move head);
+        let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<bool8>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move summaries);
+                |dynamic_buffer|::release::<u32>(move links);
+                |dynamic_buffer|::release::<u32>(move callers);
+                |dynamic_buffer|::release::<u32>(move head);
                 DynamicSolveCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as queued } -> with_machines(head, callers, links, summaries, queued, machine_count)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as queued } -> with_machines(head, callers, links, summaries, queued, machine_count)
         };
         outcome
     }
 
     machine with_machines(
-        head: |dyn|::DynamicBuffer<u32>,
-        callers: |dyn|::DynamicBuffer<u32>,
-        links: |dyn|::DynamicBuffer<u32>,
-        summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
-        queued: |dyn|::DynamicBuffer<bool8>,
+        head: |dynamic_buffer|::DynamicBuffer<u32>,
+        callers: |dynamic_buffer|::DynamicBuffer<u32>,
+        links: |dynamic_buffer|::DynamicBuffer<u32>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|solver|::BeforeInvocation>,
+        queued: |dynamic_buffer|::DynamicBuffer<bool8>,
         machine_count: u64
     ) -> DynamicSolveCreate
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DynamicSolveCreate = match |dyn|::allocate_zeroed::<u32>(machine_count) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<bool8>(move queued);
-                |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
-                |dyn|::release::<u32>(move links);
-                |dyn|::release::<u32>(move callers);
-                |dyn|::release::<u32>(move head);
+        let outcome: DynamicSolveCreate = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move queued);
+                |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move summaries);
+                |dynamic_buffer|::release::<u32>(move links);
+                |dynamic_buffer|::release::<u32>(move callers);
+                |dynamic_buffer|::release::<u32>(move head);
                 DynamicSolveCreate::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as machines } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
                 DynamicSolveCreate::Ok {
                     buffers: DynamicSolveBuffers {
                         head: move head,
@@ -401,26 +401,26 @@ machine create_dynamic_solve(
 machine release_dynamic_solve(
     buffers: DynamicSolveBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { head, callers, links, summaries, queued, machines } = move buffers;
-    |dyn|::release::<u32>(move machines);
-    |dyn|::release::<bool8>(move queued);
-    |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
-    |dyn|::release::<u32>(move links);
-    |dyn|::release::<u32>(move callers);
-    |dyn|::release::<u32>(move head);
+    |dynamic_buffer|::release::<u32>(move machines);
+    |dynamic_buffer|::release::<bool8>(move queued);
+    |dynamic_buffer|::release::<|solver|::BeforeInvocation>(move summaries);
+    |dynamic_buffer|::release::<u32>(move links);
+    |dynamic_buffer|::release::<u32>(move callers);
+    |dynamic_buffer|::release::<u32>(move head);
 }
 
 machine required_dynamic(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     adapter_id: u32,
     test_id: u32,
     machine_count: u64,
     block_count: u64,
     inst_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires machine_count >= 1u64 && block_count >= 1u64 && block_count <= 1073741823u64
 {
     let call_alloc: u64 = match inst_count == 0u64 {
@@ -445,15 +445,15 @@ machine required_dynamic(
                         adapter_id,
                         test_id,
                         @mutable counts,
-                        |dyn|::as_mut_slice::<|solver|::DirectBodySpan>(@mutable part_a.bodies),
-                        |dyn|::as_mut_slice::<|solver|::DirectBlockSpan>(@mutable part_a.blocks),
-                        |dyn|::as_mut_slice::<u32>(@mutable part_a.calls),
-                        |dyn|::as_mut_slice::<u32>(@mutable part_a.successors),
-                        |dyn|::as_mut_slice::<u32>(@mutable part_b.pending),
-                        |dyn|::as_mut_slice::<bool8>(@mutable part_b.occupied),
-                        |dyn|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable part_b.transparent_calls),
-                        |dyn|::as_mut_slice::<bool8>(@mutable part_b.visited),
-                        |dyn|::as_mut_slice::<u32>(@mutable part_b.stack)
+                        |dynamic_buffer|::as_mut_slice::<|solver|::DirectBodySpan>(@mutable part_a.bodies),
+                        |dynamic_buffer|::as_mut_slice::<|solver|::DirectBlockSpan>(@mutable part_a.blocks),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_a.calls),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_a.successors),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.pending),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable part_b.occupied),
+                        |dynamic_buffer|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable part_b.transparent_calls),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable part_b.visited),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.stack)
                     );
                     match built {
                         false -> {
@@ -462,21 +462,21 @@ machine required_dynamic(
                             false
                         },
                         true -> {
-                            let ok: bool8 = solve_dynamic(
-                                |dyn|::as_slice::<|solver|::DirectBodySpan>(@part_a.bodies),
-                                |dyn|::as_slice::<|solver|::DirectBlockSpan>(@part_a.blocks),
-                                |dyn|::as_slice::<u32>(@part_a.calls),
-                                |dyn|::as_slice::<u32>(@part_a.successors),
+                            let solve_dynamic_succeeded: bool8 = solve_dynamic(
+                                |dynamic_buffer|::as_slice::<|solver|::DirectBodySpan>(@part_a.bodies),
+                                |dynamic_buffer|::as_slice::<|solver|::DirectBlockSpan>(@part_a.blocks),
+                                |dynamic_buffer|::as_slice::<u32>(@part_a.calls),
+                                |dynamic_buffer|::as_slice::<u32>(@part_a.successors),
                                 counts.call_count as u64,
                                 machine_count,
                                 (adapter_id as u64) -| 1u64,
                                 (test_id as u64) -| 1u64,
-                                |dyn|::as_mut_slice::<bool8>(@mutable part_b.visited),
-                                |dyn|::as_mut_slice::<u32>(@mutable part_b.stack)
+                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable part_b.visited),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable part_b.stack)
                             );
                             release_dynamic_graph_b(move part_b);
                             release_dynamic_graph_a(move part_a);
-                            ok
+                            solve_dynamic_succeeded
                         }
                     }
                 }
@@ -498,7 +498,7 @@ machine solve_dynamic(
     visited: @mutable [bool8],
     block_pending: @mutable [u32]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires machine_count >= 1u64
 {
     let edge_alloc: u64 = match call_count == 0u64 {
@@ -512,14 +512,15 @@ machine solve_dynamic(
                 DynamicSolveCreate::Failed -> false,
                 DynamicSolveCreate::Ok { buffers as created } -> {
                     mutable buffers: DynamicSolveBuffers = move created;
-                    let head: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.head);
-                    let callers: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.callers);
-                    let links: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.links);
-                    let summaries: @mutable [|solver|::BeforeInvocation] = |dyn|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable buffers.summaries);
-                    let queued: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable buffers.queued);
-                    let machines: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.machines);
-                    let ok: bool8 = match machine_count <= head.length && call_count <= callers.length && call_count <= links.length && machine_count <= summaries.length
-                            && machine_count <= queued.length && machine_count <= machines.length && call_count <= 4294967295u64 && machine_count <= 4294967295u64 {
+                    let head: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.head);
+                    let callers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.callers);
+                    let links: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.links);
+                    let summaries: @mutable [|solver|::BeforeInvocation] = |dynamic_buffer|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable buffers.summaries);
+                    let queued: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable buffers.queued);
+                    let machines: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.machines);
+                    let within_bounds: bool8 = match machine_count <= head.length && call_count <= callers.length && call_count <= links.length
+                            && machine_count <= summaries.length && machine_count <= queued.length && machine_count <= machines.length && call_count <= 4294967295u64
+                            && machine_count <= 4294967295u64 {
                         false -> false,
                         true ->
                             |solver|::invocation_on_return(
@@ -541,7 +542,7 @@ machine solve_dynamic(
                             ) in |solver|::Invocation::Required
                     };
                     release_dynamic_solve(move buffers);
-                    ok
+                    within_bounds
                 }
             }
     };
@@ -549,7 +550,7 @@ machine solve_dynamic(
 }
 
 machine build_graph(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     adapter_id: u32,
     test_id: u32,
     counts: @mutable GraphCounts,
@@ -574,7 +575,7 @@ machine build_graph(
 // Machine and block IDs are one-based; the solver uses zero-based machine
 // slots, global block spans and body-local entry and successor offsets.
 machine discover(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     counts: @mutable GraphCounts,
     bodies: @mutable [|solver|::DirectBodySpan],
     blocks: @[|solver|::DirectBlockSpan],
@@ -589,7 +590,7 @@ machine discover(
         bodies[slot].has_body -> true,
         next >= pending.length || slot >= transparent_calls.length -> false,
         _ -> {
-            let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
             let first: u64 = row.block_start as u64;
             let end: u64 = first +| (row.block_count as u64);
             let entry: u64 = row.entry_block as u64;
@@ -614,7 +615,7 @@ machine discover(
 }
 
 machine project(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     counts: @mutable GraphCounts,
     bodies: @mutable [|solver|::DirectBodySpan],
     blocks: @mutable [|solver|::DirectBlockSpan],
@@ -668,7 +669,7 @@ machine project(
 }
 
 machine project_blocks(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     counts: @mutable GraphCounts,
     bodies: @mutable [|solver|::DirectBodySpan],
     blocks: @mutable [|solver|::DirectBlockSpan],
@@ -692,7 +693,7 @@ machine project_blocks(
         slot == (body.block_end as u64) -> connected(blocks, calls, successors, transparent_calls, visited, stack, body),
         slot >= blocks.length || slot >= program.blocks.length || slot >= occupied.length || occupied[slot] -> false,
         _ -> {
-            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+            let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
             let first: u64 = block.inst_start as u64;
             let end: u64 = first +| (block.inst_count as u64);
             let call_start: u32 = counts.call_count;
@@ -708,7 +709,7 @@ machine project_blocks(
                         call_end: counts.call_count,
                         succ_start: succ_start,
                         succ_end: counts.successor_count,
-                        returns: block.terminator_kind == |ir|::TERM_RETURN
+                        returns: block.terminator_kind == |lowered_program|::TERM_RETURN
                     };
                     project_blocks(
                         program,
@@ -757,7 +758,7 @@ machine connected(
 }
 
 machine record_calls(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     counts: @mutable GraphCounts,
     bodies: @mutable [|solver|::DirectBodySpan],
     blocks: @[|solver|::DirectBlockSpan],
@@ -773,23 +774,25 @@ machine record_calls(
     let outcome: bool8 = match slot < end {
         false -> true,
         true -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
             match {
                 // Boundary exits and callback resolution need facts outside
                 // LoweredProgram. They cannot establish a direct path here.
-                inst.op == |ir|::OP_INDIRECT_CALL || inst.op == |ir|::OP_BOUNDARY_CALL || inst.op == |ir|::OP_AUTHORED_ASSEMBLY -> false,
-                inst.op == |ir|::OP_NONE || inst.op > |ir|::OP_UPGRADE_MUTABILITY -> false,
-                inst.op != |ir|::OP_CALL -> record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end),
+                instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_AUTHORED_ASSEMBLY ->
+                    false,
+                instruction.op == |lowered_program|::OP_NONE || instruction.op > |lowered_program|::OP_UPGRADE_MUTABILITY -> false,
+                instruction.op != |lowered_program|::OP_CALL ->
+                    record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end),
                 _ -> {
                     // Match publication's call_arguments::direct: arg_a is
                     // a specialization ID, never a symbol or machine ID.
-                    let id: u32 = |ir|::find_machine_by_spec(program, inst.arg_a);
+                    let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a);
                     let next: u64 = counts.call_count as u64;
                     match {
-                        inst.selection != 0u32 || id == 0u32 || next >= calls.length || next >= 4294967295u64 || !discover(program, counts, bodies, blocks, pending, transparent_calls, id) ->
+                        instruction.selection != 0u32 || machine_id == 0u32 || next >= calls.length || next >= 4294967295u64 || !discover(program, counts, bodies, blocks, pending, transparent_calls, machine_id) ->
                             false,
                         _ -> {
-                            calls[next] = id - 1u32;
+                            calls[next] = machine_id - 1u32;
                             counts.call_count = (next + 1u64) as u32;
                             record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end)
                         }
@@ -805,14 +808,14 @@ machine record_exit(
     counts: @mutable GraphCounts,
     successors: @mutable [u32],
     body: |solver|::DirectBodySpan,
-    block: |ir|::LoweredBlock
+    block: |lowered_program|::LoweredBlock
 ) -> bool8 {
     let kind: u8 = block.terminator_kind;
     let outcome: bool8 = match {
-        kind == |ir|::TERM_RETURN || kind == |ir|::TERM_CRASH -> true,
-        kind != |ir|::TERM_JUMP && kind != |ir|::TERM_BRANCH -> false,
+        kind == |lowered_program|::TERM_RETURN || kind == |lowered_program|::TERM_CRASH -> true,
+        kind != |lowered_program|::TERM_JUMP && kind != |lowered_program|::TERM_BRANCH -> false,
         !successor(counts, successors, body, block.term_target_true) -> false,
-        _ -> kind == |ir|::TERM_JUMP || successor(counts, successors, body, block.term_target_false)
+        _ -> kind == |lowered_program|::TERM_JUMP || successor(counts, successors, body, block.term_target_false)
     };
     outcome
 }

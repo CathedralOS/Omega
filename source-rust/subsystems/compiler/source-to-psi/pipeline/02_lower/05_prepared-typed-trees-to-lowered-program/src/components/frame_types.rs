@@ -196,12 +196,12 @@ impl FrameTypeMap {
         self.cases.insert(from, to);
     }
 
-    pub(crate) fn mapped_type(&self, ty: StructuralTypeId) -> Option<StructuralTypeId> {
-        self.types.get_ref(ty).copied()
+    pub(crate) fn mapped_type(&self, type_id: StructuralTypeId) -> Option<StructuralTypeId> {
+        self.types.get_ref(type_id).copied()
     }
 
-    pub(crate) fn structural_type(&self, ty: StructuralTypeId) -> StructuralTypeId {
-        self.mapped_type(ty).unwrap_or(ty)
+    pub(crate) fn structural_type(&self, type_id: StructuralTypeId) -> StructuralTypeId {
+        self.mapped_type(type_id).unwrap_or(type_id)
     }
 
     pub(crate) fn field(&self, id: StructuralFieldId) -> StructuralFieldId {
@@ -848,13 +848,13 @@ impl FoldedFrameTypes {
         &self,
         frame: MachineId,
         member: MachineId,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> StructuralTypeId {
         if frame == member {
-            return ty;
+            return type_id;
         }
         self.map(frame, member)
-            .map_or(ty, |map| map.structural_type(ty))
+            .map_or(type_id, |map| map.structural_type(type_id))
     }
 
     pub(crate) fn rebind_signature<'a>(
@@ -905,9 +905,9 @@ mod tests {
                 let to_ty = StructuralTypeId::new(item_raw + 1000 + member_raw).unwrap();
                 map.insert_type(from_ty, to_ty);
                 // Overwriting replaces the target cleanly.
-                let updated_ty = StructuralTypeId::new(item_raw + 2000 + member_raw).unwrap();
-                map.insert_type(from_ty, updated_ty);
-                assert_eq!(map.structural_type(from_ty), updated_ty);
+                let updated_type = StructuralTypeId::new(item_raw + 2000 + member_raw).unwrap();
+                map.insert_type(from_ty, updated_type);
+                assert_eq!(map.structural_type(from_ty), updated_type);
             }
             let from_field = StructuralFieldId::new(member_raw).unwrap();
             let to_field = StructuralFieldId::new(member_raw + 500).unwrap();
@@ -922,9 +922,9 @@ mod tests {
             folded.insert(frame_id, member_id, map);
         }
         let query_member = MachineId::new(25).unwrap();
-        let query_ty = StructuralTypeId::new(12).unwrap();
+        let query_type = StructuralTypeId::new(12).unwrap();
         assert_eq!(
-            folded.type_in_frame(frame_id, query_member, query_ty),
+            folded.type_in_frame(frame_id, query_member, query_type),
             StructuralTypeId::new(12 + 2000 + 25).unwrap()
         );
         // Unmapped type falls back to identity.

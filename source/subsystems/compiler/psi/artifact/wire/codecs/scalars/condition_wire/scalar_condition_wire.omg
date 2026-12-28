@@ -201,14 +201,14 @@ public machine encode_bigint(
                 true -> 1u8,
                 false -> 0u8
             };
-            let c0: DecodeCursor = write_u8(buffer, offset, neg_byte);
-            match c0.code == OK {
-                false -> c0,
+            let after_neg_byte: DecodeCursor = write_u8(buffer, offset, neg_byte);
+            match after_neg_byte.code == OK {
+                false -> after_neg_byte,
                 true -> {
-                    let c1: DecodeCursor = write_u32_le(buffer, c0.offset, words.length as u32);
-                    match c1.code == OK {
-                        false -> c1,
-                        true -> write_words_loop(buffer, c1.offset, words, 0u64)
+                    let after_words_length: DecodeCursor = write_u32_le(buffer, after_neg_byte.offset, words.length as u32);
+                    match after_words_length.code == OK {
+                        false -> after_words_length,
+                        true -> write_words_loop(buffer, after_words_length.offset, words, 0u64)
                     }
                 }
             }
@@ -270,11 +270,11 @@ public machine decode_bigint(
                             },
                         true -> {
                             let total_count: u64 = count.value as u64;
-                            let rem_bytes: u64 = match count.offset <= buffer.length {
+                            let remaining_bytes: u64 = match count.offset <= buffer.length {
                                 true -> buffer.length - count.offset,
                                 false -> 0u64
                             };
-                            match total_count >(rem_bytes / 8u64) {
+                            match total_count >(remaining_bytes / 8u64) {
                                 true -> DecodeBigInt {
                                         code: ERR_UNEXPECTED_END,
                                         negative: false,
@@ -455,14 +455,14 @@ public machine decode_requirement(
                     match tag == REQ_FIXED {
                         false -> DecodeCursor { code: ERR_INVALID_REQ_TAG, offset: offset },
                         true -> {
-                            let lo: DecodeBigInt = decode_bigint(buffer, next);
-                            match lo.code == OK {
-                                false -> DecodeCursor { code: lo.code, offset: offset },
+                            let bigint_decoding: DecodeBigInt = decode_bigint(buffer, next);
+                            match bigint_decoding.code == OK {
+                                false -> DecodeCursor { code: bigint_decoding.code, offset: offset },
                                 true -> {
-                                    let hi: DecodeBigInt = decode_bigint(buffer, lo.offset);
-                                    match hi.code == OK {
-                                        false -> DecodeCursor { code: hi.code, offset: offset },
-                                        true -> DecodeCursor { code: OK, offset: hi.offset }
+                                    let bigint_decoding_2: DecodeBigInt = decode_bigint(buffer, bigint_decoding.offset);
+                                    match bigint_decoding_2.code == OK {
+                                        false -> DecodeCursor { code: bigint_decoding_2.code, offset: offset },
+                                        true -> DecodeCursor { code: OK, offset: bigint_decoding_2.offset }
                                     }
                                 }
                             }
@@ -583,28 +583,31 @@ public machine decode_observation(
                                 false -> DecodeCursor { code: ERR_INVALID_OBS_TAG, offset: offset },
                                 true -> {
                                     // application (non-zero u64) + machine (non-zero u64) + result (non-zero u64) + ScalarType
-                                    let first_value: DecodeU64 = read_u64_le(buffer, next);
-                                    match first_value.code == OK {
-                                        false -> DecodeCursor { code: first_value.code, offset: offset },
+                                    let u64_le_decoding: DecodeU64 = read_u64_le(buffer, next);
+                                    match u64_le_decoding.code == OK {
+                                        false -> DecodeCursor { code: u64_le_decoding.code, offset: offset },
                                         true ->
-                                            match first_value.value == 0u64 {
+                                            match u64_le_decoding.value == 0u64 {
                                                 true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
                                                 false -> {
-                                                    let second_value: DecodeU64 = read_u64_le(buffer, first_value.offset);
-                                                    match second_value.code == OK {
-                                                        false -> DecodeCursor { code: second_value.code, offset: offset },
+                                                    let u64_le_decoding_2: DecodeU64 = read_u64_le(buffer, u64_le_decoding.offset);
+                                                    match u64_le_decoding_2.code == OK {
+                                                        false -> DecodeCursor { code: u64_le_decoding_2.code, offset: offset },
                                                         true ->
-                                                            match second_value.value == 0u64 {
+                                                            match u64_le_decoding_2.value == 0u64 {
                                                                 true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
                                                                 false -> {
-                                                                    let r2: DecodeU64 = read_u64_le(buffer, second_value.offset);
-                                                                    match r2.code == OK {
-                                                                        false -> DecodeCursor { code: r2.code, offset: offset },
+                                                                    let u64_le_decoding_3: DecodeU64 = read_u64_le(buffer, u64_le_decoding_2.offset);
+                                                                    match u64_le_decoding_3.code == OK {
+                                                                        false -> DecodeCursor { code: u64_le_decoding_3.code, offset: offset },
                                                                         true ->
-                                                                            match r2.value == 0u64 {
+                                                                            match u64_le_decoding_3.value == 0u64 {
                                                                                 true -> DecodeCursor { code: ERR_ZERO_IDENTITY, offset: offset },
                                                                                 false -> {
-                                                                                    let sc: DecodeCursor = decode_scalar_type_wire(buffer, r2.offset);
+                                                                                    let sc: DecodeCursor = decode_scalar_type_wire(
+                                                                                        buffer,
+                                                                                        u64_le_decoding_3.offset
+                                                                                    );
                                                                                     match sc.code == OK {
                                                                                         false -> DecodeCursor { code: sc.code, offset: offset },
                                                                                         true -> sc
@@ -638,12 +641,15 @@ public machine decode_bound_step(
             let next: u64 = offset + 1u64;
             match tag == STEP_BOUNDS {
                 true -> {
-                    let lo: DecodeBigInt = decode_bigint(buffer, next);
-                    match lo.code == OK {
-                        false -> DecodeCursor { code: lo.code, offset: offset },
+                    let bigint_decoding: DecodeBigInt = decode_bigint(buffer, next);
+                    match bigint_decoding.code == OK {
+                        false -> DecodeCursor { code: bigint_decoding.code, offset: offset },
                         true -> {
-                            let hi: DecodeBigInt = decode_bigint(buffer, lo.offset);
-                            DecodeCursor { code: hi.code, offset: hi.offset }
+                            let bigint_decoding_2: DecodeBigInt = decode_bigint(buffer, bigint_decoding.offset);
+                            DecodeCursor {
+                                code: bigint_decoding_2.code,
+                                offset: bigint_decoding_2.offset
+                            }
                         }
                     }
                 },
@@ -697,20 +703,20 @@ public machine decode_range_condition_frame(
                     match role_code == OK {
                         false -> DecodeCursor { code: role_code, offset: offset },
                         true -> {
-                            let req: DecodeCursor = decode_requirement(buffer, subj.offset + 1u64);
-                            match req.code == OK {
-                                false -> req,
+                            let requirement_decoding: DecodeCursor = decode_requirement(buffer, subj.offset + 1u64);
+                            match requirement_decoding.code == OK {
+                                false -> requirement_decoding,
                                 true -> {
-                                    let count: DecodeU32 = read_u32_le(buffer, req.offset);
+                                    let count: DecodeU32 = read_u32_le(buffer, requirement_decoding.offset);
                                     match count.code == OK {
                                         false -> DecodeCursor { code: count.code, offset: offset },
                                         true -> {
                                             let step_count: u64 = count.value as u64;
-                                            let rem_bytes: u64 = match count.offset <= buffer.length {
+                                            let remaining_bytes: u64 = match count.offset <= buffer.length {
                                                 true -> buffer.length - count.offset,
                                                 false -> 0u64
                                             };
-                                            match step_count > rem_bytes {
+                                            match step_count > remaining_bytes {
                                                 true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
                                                 false -> decode_steps_loop(buffer, count.offset, step_count)
                                             }

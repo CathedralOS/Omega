@@ -1,13 +1,13 @@
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/core/syntax.omg;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use typing/delta_congruence.omg as delta;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq_eq;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use typing/typing_and_conversion.omg as tc;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use proof_evidence/signature_and_proof_evidence.omg as spe;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use typing/typing_and_conversion.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use proof_evidence/signature_and_proof_evidence.omg;
 use proof_evidence/signature_prefixes.omg as prefixes;
 
 public trait SignaturePrefixTests {
@@ -19,7 +19,8 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         false -> {
@@ -30,34 +31,35 @@ machine require_true(
 
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies SignaturePrefixTests::run
-    crashes? Trap {
-    mutable summary_storage: [|tw|::TermSummary; 128];
+    crashes? Trap
+{
+    mutable summary_storage: [|term_reduction|::TermSummary; 128];
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
-    mutable normal_params: [|lv|::NormalParameter; 128];
-    mutable level_visits: [|lv|::LevelVisit; 64];
-    mutable remap_slots: [|rm|::RemapSlot; 96];
-    mutable remap_frames: [|tw|::RemapFrame; 96];
+    mutable normal_params: [|levels|::NormalParameter; 128];
+    mutable level_visits: [|levels|::LevelVisit; 64];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
 
-    mutable terms: [|tw|::TermNode; 96];
-    mutable levels: [|lv|::LevelNode; 64];
+    mutable terms: [|term_reduction|::TermNode; 96];
+    mutable levels: [|levels|::LevelNode; 64];
     // Level 0 = Constant(0), Level 1 = Constant(1)
-    levels[0] = |lv|::LevelNode {
-        tag: |lv|::LEVEL_CONSTANT,
+    levels[0] = |levels|::LevelNode {
+        tag: |levels|::LEVEL_CONSTANT,
         payload: 0u32,
         left: 0u32,
         right: 0u32
     };
-    levels[1] = |lv|::LevelNode {
-        tag: |lv|::LEVEL_CONSTANT,
+    levels[1] = |levels|::LevelNode {
+        tag: |levels|::LEVEL_CONSTANT,
         payload: 1u32,
         left: 0u32,
         right: 0u32
     };
     // Term 0 = Sort(0) : Sort(1)
-    terms[0] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    terms[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -65,8 +67,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         c3: 0u32
     };
     // Term 1 = Sort(1)
-    terms[1] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    terms[1] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 1u32,
         c0: 0u32,
         c1: 0u32,
@@ -74,8 +76,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         c3: 0u32
     };
     // Term 2 = Two : Sort(0)
-    terms[2] = |tw|::TermNode {
-        tag: |tw|::TERM_TWO,
+    terms[2] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_TWO,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -83,8 +85,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         c3: 0u32
     };
     // Term 3 = TwoZero : Two
-    terms[3] = |tw|::TermNode {
-        tag: |tw|::TERM_TWO_ZERO,
+    terms[3] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_TWO_ZERO,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -92,51 +94,51 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         c3: 0u32
     };
 
-    let decl0: |tw|::Declaration = |tw|::Declaration {
+    let decl0: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 0u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let decl1: |tw|::Declaration = |tw|::Declaration {
+    let decl1: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 2u32,
         has_body: true,
         body: 3u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let decl2: |tw|::Declaration = |tw|::Declaration {
+    let decl2: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 0u32,
         has_body: true,
         body: 2u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let bad_decl: |tw|::Declaration = |tw|::Declaration {
+    let bad_decl: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 2u32,
         has_body: true,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
 
-    let batch1: [|tw|::Declaration; 1] = [decl0];
-    let batch2: [|tw|::Declaration; 2] = [decl0, decl1];
-    let batch3: [|tw|::Declaration; 3] = [decl0, decl1, decl2];
-    let bad_batch: [|tw|::Declaration; 2] = [decl0, bad_decl];
+    let batch1: [|term_reduction|::Declaration; 1] = [decl0];
+    let batch2: [|term_reduction|::Declaration; 2] = [decl0, decl1];
+    let batch3: [|term_reduction|::Declaration; 3] = [decl0, decl1, decl2];
+    let bad_batch: [|term_reduction|::Declaration; 2] = [decl0, bad_decl];
     let empty_ctx: [u32; 0] = [];
 
     mutable prefix_cache: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 5];
     mutable scratch_ctx: [u32; 4];
     mutable applications: [|delta|::Application; 48];
-    mutable visits: [|seq_eq|::PairVisit; 48];
+    mutable visits: [|structural_equality|::PairVisit; 48];
     mutable scratch_frames_types: [|types|::Slot; 128];
-    mutable scratch_frames: [|tc|::JudgmentFrame; 16];
+    mutable scratch_frames: [|typing_and_conversion|::JudgmentFrame; 16];
 
     // Record 1: checks [decl0] (1 checked, 0 skipped).
-    mutable checked_entries: [|tw|::SignatureEntry; 3];
+    mutable checked_entries: [|term_reduction|::SignatureEntry; 3];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -144,7 +146,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable block_args: [u32; 0];
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
-    let second_value: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let second_value: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -159,7 +161,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @empty_ctx[..],
         3u32,
         2u32,
-        |tw|::budget_default(),
+        |term_reduction|::budget_default(),
         @mutable block_members[..],
         @mutable block_constructors[..],
         @mutable block_storage[..],
@@ -179,11 +181,11 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(second_value.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(second_value.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
 
     // Record 2: skips decl0, checks only decl1 (cumulative: 2 checked, 1 skipped).
-    let r2: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let r2: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -218,11 +220,11 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(r2.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(r2.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 2u64 && prefix_cache.decls_checked == 2u64 && prefix_cache.decls_skipped == 1u64);
 
     // Record 3: skips [decl0, decl1], checks only decl2 (cumulative: 3 checked, 3 skipped).
-    let r3: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let r3: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -257,12 +259,12 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(r3.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(r3.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 3u64 && prefix_cache.decls_checked == 3u64 && prefix_cache.decls_skipped == 3u64);
 
     // Revisit a shorter signature, then the original longer one.
     // A batch remembers checked branches across intervening records.
-    let shorter: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let shorter: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -297,8 +299,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(shorter.status == |spe|::PROOF_EVIDENCE_OK);
-    let again: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    require_true(shorter.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
+    let again: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -333,11 +335,11 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(again.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(again.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.decls_checked == 3 && prefix_cache.decls_skipped == 7 && prefix_cache.records_verified == 5);
 
     // Reject the divergent declaration without publishing its suffix.
-    let r4: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let r4: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -372,13 +374,14 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(r4.status != |spe|::PROOF_EVIDENCE_OK && r4.failed_stage == |spe|::STAGE_SIGNATURE && r4.failed_index == 1u64);
+    require_true(r4.status != |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && r4.failed_stage == |signature_and_proof_evidence|::STAGE_SIGNATURE
+        && r4.failed_index == 1u64);
     require_true(prefix_cache.node_len == 3 && prefix_cache.records_verified == 5 && prefix_cache.decls_checked == 3);
 
     // A cache that cannot hold the checked tail still verifies the record.
     mutable tiny: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable one_node: [|prefixes|::PrefixTrieNode; 1];
-    let uncached: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let uncached: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -393,7 +396,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @empty_ctx[..],
         3,
         2,
-        |tw|::budget_default(),
+        |term_reduction|::budget_default(),
         @mutable block_members[..],
         @mutable block_constructors[..],
         @mutable block_storage[..],
@@ -413,47 +416,48 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(uncached.status == |spe|::PROOF_EVIDENCE_OK && tiny.decls_checked == 3 && tiny.node_len == 0);
+    require_true(uncached.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && tiny.decls_checked == 3 && tiny.node_len == 0);
 }
 
 public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     satisfies SignaturePrefixTests::run
-    crashes? Trap {
-    let ord0: |tw|::Declaration = |tw|::Declaration {
+    crashes? Trap
+{
+    let ord0: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 0u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let ord1: |tw|::Declaration = |tw|::Declaration {
+    let ord1: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 1u32,
         has_body: true,
         body: 7u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let ord2: |tw|::Declaration = |tw|::Declaration {
+    let ord2: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 2u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let ord3: |tw|::Declaration = |tw|::Declaration {
+    let ord3: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 3u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let ind0: |tw|::Declaration = |tw|::Declaration {
+    let ind0: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 10u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive {
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive {
                 num_mutual: 2,
                 mutual_index: 0,
                 num_params: 0,
@@ -461,13 +465,13 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
             }
         }
     };
-    let ind1: |tw|::Declaration = |tw|::Declaration {
+    let ind1: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 11u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive {
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive {
                 num_mutual: 2,
                 mutual_index: 1,
                 num_params: 0,
@@ -475,40 +479,40 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
             }
         }
     };
-    let ctor0: |tw|::Declaration = |tw|::Declaration {
+    let ctor0: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 12u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Constructor {
-            slot: |tw|::Constructor { inductive: 1, constructor_index: 0 }
+        kind: |term_reduction|::DeclarationKind::Constructor {
+            slot: |term_reduction|::Constructor { inductive: 1, constructor_index: 0 }
         }
     };
-    let rec0: |tw|::Declaration = |tw|::Declaration {
+    let rec0: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 13u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 1 }
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 1 }
     };
 
     mutable trie: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable trie_nodes: [|prefixes|::PrefixTrieNode; 32];
 
-    mutable cached: [|tw|::SignatureEntry; 7];
-    let sig_a: [|tw|::Declaration; 3] = [ord0, ord1, ord2];
-    require_true(|tw|::introduce(@sig_a[..], @mutable cached[..], 0));
+    mutable cached: [|term_reduction|::SignatureEntry; 7];
+    let sig_a: [|term_reduction|::Declaration; 3] = [ord0, ord1, ord2];
+    require_true(|term_reduction|::introduce(@sig_a[..], @mutable cached[..], 0));
     require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_a[..], @cached[..], |prefixes|::NO_TRIE_NODE, 0u64));
 
-    let sig_b: [|tw|::Declaration; 3] = [ord0, ord1, ord3];
+    let sig_b: [|term_reduction|::Declaration; 3] = [ord0, ord1, ord3];
     // Scramble the output so a lookup that merely counts a prefix fails.
-    cached[0] = |tw|::entry(ord3);
-    cached[1] = |tw|::entry(ord3);
-    cached[2] = |tw|::entry(ord0);
+    cached[0] = |term_reduction|::entry(ord3);
+    cached[1] = |term_reduction|::entry(ord3);
+    cached[2] = |term_reduction|::entry(ord0);
     let hit_b: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..], @mutable cached[..]);
     require_true(cached[0].ty == ord0.ty && cached[1].ty == ord1.ty && cached[2].ty == ord0.ty);
     match cached[1].rule {
-        |tw|::Rule::Definition { value } -> {
+        |term_reduction|::Rule::Definition { value } -> {
             require_true(value == 7);
         },
         _ -> {
@@ -516,17 +520,17 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
         }
     };
     require_true(hit_b.found && hit_b.prefix_len == 2u64 && hit_b.owner_signature == 0u32);
-    require_true(|tw|::introduce(@sig_b[..], @mutable cached[..], hit_b.prefix_len));
+    require_true(|term_reduction|::introduce(@sig_b[..], @mutable cached[..], hit_b.prefix_len));
     require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_b[..], @cached[..], hit_b.node_index, hit_b.prefix_len));
     require_true(trie.node_len == 4u64);
 
     // Two mutual heads, one constructor and two recursors form one atomic block.
-    mutable rec1: |tw|::Declaration = rec0;
-    rec1.kind = |tw|::DeclarationKind::Recursor { inductive: 2 };
-    let sig_ind: [|tw|::Declaration; 6] = [ord0, ind0, ind1, ctor0, rec0, rec1];
+    mutable rec1: |term_reduction|::Declaration = rec0;
+    rec1.kind = |term_reduction|::DeclarationKind::Recursor { inductive: 2 };
+    let sig_ind: [|term_reduction|::Declaration; 6] = [ord0, ind0, ind1, ctor0, rec0, rec1];
     let hit_ind0: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..], @mutable cached[..]);
     require_true(hit_ind0.found && hit_ind0.prefix_len == 1u64);
-    require_true(|tw|::introduce(@sig_ind[..], @mutable cached[..], hit_ind0.prefix_len));
+    require_true(|term_reduction|::introduce(@sig_ind[..], @mutable cached[..], hit_ind0.prefix_len));
     require_true(|prefixes|::prefix_trie_insert_from(
         @mutable trie,
         @mutable trie_nodes[..],
@@ -543,13 +547,13 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     require_true(through_ctor.found && through_ctor.prefix_len == 1);
     require_true(short_rec.found && short_rec.prefix_len == 1);
 
-    let extension: [|tw|::Declaration; 7] = [ord0, ind0, ind1, ctor0, rec0, rec1, ord2];
+    let extension: [|term_reduction|::Declaration; 7] = [ord0, ind0, ind1, ctor0, rec0, rec1, ord2];
     let complete: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @extension[..], @mutable cached[..]);
     require_true(complete.found && complete.prefix_len == 6);
 
-    mutable changed: [|tw|::Declaration; 6] = sig_ind;
-    changed[1].kind = |tw|::DeclarationKind::Inductive {
-        block: |tw|::Inductive {
+    mutable changed: [|term_reduction|::Declaration; 6] = sig_ind;
+    changed[1].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive {
             num_mutual: 2,
             mutual_index: 1,
             num_params: 0,
@@ -559,8 +563,8 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     let mismatch: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(!mismatch.found);
     changed = sig_ind;
-    changed[1].kind = |tw|::DeclarationKind::Inductive {
-        block: |tw|::Inductive {
+    changed[1].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive {
             num_mutual: 2,
             mutual_index: 0,
             num_params: 0,
@@ -570,8 +574,8 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     let more_ctors: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(more_ctors.found && more_ctors.prefix_len == 1);
     changed = sig_ind;
-    changed[1].kind = |tw|::DeclarationKind::Inductive {
-        block: |tw|::Inductive {
+    changed[1].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive {
             num_mutual: 2,
             mutual_index: 0,
             num_params: 1,
@@ -581,19 +585,19 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     let parameterized: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(parameterized.found && parameterized.prefix_len == 1);
     changed = sig_ind;
-    changed[3].kind = |tw|::DeclarationKind::Constructor {
-        slot: |tw|::Constructor { inductive: 2, constructor_index: 0 }
+    changed[3].kind = |term_reduction|::DeclarationKind::Constructor {
+        slot: |term_reduction|::Constructor { inductive: 2, constructor_index: 0 }
     };
     let other_owner: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_owner.found && other_owner.prefix_len == 1);
     changed = sig_ind;
-    changed[3].kind = |tw|::DeclarationKind::Constructor {
-        slot: |tw|::Constructor { inductive: 1, constructor_index: 1 }
+    changed[3].kind = |term_reduction|::DeclarationKind::Constructor {
+        slot: |term_reduction|::Constructor { inductive: 1, constructor_index: 1 }
     };
     let other_slot: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_slot.found && other_slot.prefix_len == 1);
     changed = sig_ind;
-    changed[5].kind = |tw|::DeclarationKind::Recursor { inductive: 1 };
+    changed[5].kind = |term_reduction|::DeclarationKind::Recursor { inductive: 1 };
     let other_recursor: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @changed[..], @mutable cached[..]);
     require_true(other_recursor.found && other_recursor.prefix_len == 1);
 

@@ -5,12 +5,12 @@
 // grouped receivers, binder arrays, indexed boundary receivers, evaluation order,
 // IndexRange/ByteRange traps, and negative refusal twins.
 
-use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {epsilon_bootstrap_common}/bytes.omg;
 use {epsilon_bootstrap_common}/eval_harness.omg as harness;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -38,33 +38,33 @@ machine run_negative_twin_with_tail(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
     let console_raw: @[u8] = |pages|::as_slice::<u8>(@environment.console_bytes.run);
-    let console_length: u64 = |bytes_mod|::min_u64(environment.console_bytes.length, console_raw.length);
+    let console_length: u64 = |bytes|::min_u64(environment.console_bytes.length, console_raw.length);
     let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@environment.epsilon_compiler.run);
-    let compiler_length: u64 = |bytes_mod|::min_u64(environment.epsilon_compiler.length, compiler_raw.length);
+    let compiler_length: u64 = |bytes|::min_u64(environment.epsilon_compiler.length, compiler_raw.length);
     let evaluator_raw: @[u8] = |pages|::as_slice::<u8>(@environment.evaluator.run);
-    let evaluator_length: u64 = |bytes_mod|::min_u64(environment.evaluator.length, evaluator_raw.length);
-    let outcome: bool8 = match |bytes_mod|::buffer_open(console_length +| tail_source.length +| 16u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as source_init } ->
-            match |bytes_mod|::buffer_push_slice(move source_init, @console_raw[0..console_length]) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+    let evaluator_length: u64 = |bytes|::min_u64(environment.evaluator.length, evaluator_raw.length);
+    let outcome: bool8 = match |bytes|::buffer_open(console_length +| tail_source.length +| 16u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as source_init } ->
+            match |bytes|::buffer_push_slice(move source_init, @console_raw[0..console_length]) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as source_prefix } ->
-                    match |bytes_mod|::buffer_push_slice(move source_prefix, tail_source) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
+                |bytes|::BufferGrowOutcome::Ok { buffer as source_prefix } ->
+                    match |bytes|::buffer_push_slice(move source_prefix, tail_source) {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes|::buffer_close(move kept);
                             false
                         },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
+                        |bytes|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
                             let source_raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
-                            let source_length: u64 = |bytes_mod|::min_u64(source_buffer.length, source_raw.length);
+                            let source_length: u64 = |bytes|::min_u64(source_buffer.length, source_raw.length);
                             let matched: bool8 = blocks? |harness|::verify_negative_twin(
                                 @compiler_raw[0..compiler_length],
                                 @evaluator_raw[0..evaluator_length],
@@ -72,7 +72,7 @@ machine run_negative_twin_with_tail(
                                 @source_raw[0..source_length],
                                 label
                             );
-                            |bytes_mod|::buffer_close(move source_buffer);
+                            |bytes|::buffer_close(move source_buffer);
                             matched
                         }
                     }
@@ -86,7 +86,7 @@ machine run_all_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
@@ -124,7 +124,7 @@ machine run_all_cases(
 public machine main()
     blocks?
     terminates?
-    reaches |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    reaches |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort
 {

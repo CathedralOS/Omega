@@ -72,12 +72,12 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     let machine = NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?));
     let state = NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?));
     let semantic_declaration = TerminalIdentityIndex(reader.u32()?);
-    let param_count = bounded_count(reader, 4)?;
+    let parameter_count = bounded_count(reader, 4)?;
     let mut parameter_types = Vec::new();
-    if param_count > 0 {
-        let raw_bytes = reader.take(param_count * 4)?;
+    if parameter_count > 0 {
+        let raw_bytes = reader.take(parameter_count * 4)?;
         parameter_types
-            .try_reserve_exact(param_count)
+            .try_reserve_exact(parameter_count)
             .map_err(|_| CodecError::CollectionTooLong("machine parameter identities"))?;
         for chunk in raw_bytes.as_chunks::<4>().0 {
             parameter_types.push(TerminalIdentityIndex(u32::from_le_bytes(*chunk)));

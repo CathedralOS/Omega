@@ -4,8 +4,8 @@
 // Aggregate plan leaf-count and erased-establishment summaries using indexed
 // O(log N) node lookup and single-pass record field aggregation.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const AGGREGATE_FIELD_SCALAR: u8 = 0u8;
 public const AGGREGATE_FIELD_READABLE_BYTES: u8 = 1u8;
@@ -383,7 +383,7 @@ machine summarize_sum_cases_loop(
     case_fields: @[RecordFieldDescriptor],
     sorted_nodes: @[IndexedNodeSummary],
     node_count: u64,
-    max_case_leaves: u64,
+    maximum_case_leaves: u64,
     requires_erased: bool8
 ) -> AggregateSummaryResult
     requires case_count <= cases.length
@@ -395,7 +395,7 @@ machine summarize_sum_cases_loop(
         false -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
-                leaf_count: max_case_leaves,
+                leaf_count: maximum_case_leaves,
                 requires_erased_establishment: requires_erased,
                 ..
             },
@@ -423,9 +423,9 @@ machine summarize_sum_cases_loop(
                             match case_summary.is_valid && case_summary.has_count {
                                 false -> AggregateSummaryResult { .. },
                                 true -> {
-                                    let next_max: u64 = match case_summary.leaf_count > max_case_leaves {
+                                    let next_maximum: u64 = match case_summary.leaf_count > maximum_case_leaves {
                                         true -> case_summary.leaf_count,
-                                        false -> max_case_leaves
+                                        false -> maximum_case_leaves
                                     };
                                     summarize_sum_cases_loop(
                                         cases,
@@ -434,7 +434,7 @@ machine summarize_sum_cases_loop(
                                         case_fields,
                                         sorted_nodes,
                                         node_count,
-                                        next_max,
+                                        next_maximum,
                                         requires_erased || case_summary.requires_erased_establishment
                                     )
                                 }
@@ -474,7 +474,7 @@ public data IdentityNodeEntry [copy] {
 public data IdentityNodeTable [linear] {
     entry_count: u64;
     small: [IdentityNodeEntry; 16];
-    slots: |dyn|::DynamicBuffer<IdentityNodeEntry>;
+    slots: |dynamic_buffer|::DynamicBuffer<IdentityNodeEntry>;
 }
 
 public data IdentityTableAllocation {
@@ -489,11 +489,11 @@ public data IdentityNodeLookup [copy] {
 
 public machine identity_node_table_empty(
 ) -> IdentityTableAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: IdentityTableAllocation = match |dyn|::allocate::<IdentityNodeEntry>(0u64) {
-        |dyn|::CreateOutcome::Failed -> IdentityTableAllocation::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
+    let outcome: IdentityTableAllocation = match |dynamic_buffer|::allocate::<IdentityNodeEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> IdentityTableAllocation::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
             IdentityTableAllocation::Ready {
                 table: IdentityNodeTable {
                     small: zero_value::<[IdentityNodeEntry; 16]>(),
@@ -508,10 +508,10 @@ public machine identity_node_table_empty(
 public machine release_identity_table(
     table: IdentityNodeTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { entry_count as _, small as _, slots } = move table;
-    |dyn|::release::<IdentityNodeEntry>(move slots);
+    |dynamic_buffer|::release::<IdentityNodeEntry>(move slots);
 }
 
 machine identity_hash(
@@ -558,7 +558,7 @@ public machine identity_node_table_get(
 ) -> IdentityNodeLookup {
     let outcome: IdentityNodeLookup = match table.slots.length == 0 {
         true -> lookup(@table.small[..], type_id, false),
-        false -> lookup(|dyn|::as_slice::<IdentityNodeEntry>(@table.slots), type_id, true)
+        false -> lookup(|dynamic_buffer|::as_slice::<IdentityNodeEntry>(@table.slots), type_id, true)
     };
     outcome
 
@@ -603,7 +603,7 @@ machine rehash_entries(
 machine grow_identity_table(
     table: @mutable IdentityNodeTable
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let length: u64 = table.slots.length;
     let outcome: bool8 = match length <= 9223372036854775807u64 {
@@ -613,24 +613,24 @@ machine grow_identity_table(
                 true -> 64u64,
                 false -> length * 2u64
             };
-            match |dyn|::allocate_zeroed::<IdentityNodeEntry>(next_length) {
-                |dyn|::CreateOutcome::Failed -> false,
-                |dyn|::CreateOutcome::Ok { buffer } -> {
-                    mutable next: |dyn|::DynamicBuffer<IdentityNodeEntry> = move buffer;
-                    let target: @mutable [IdentityNodeEntry] = |dyn|::as_mut_slice::<IdentityNodeEntry>(@mutable next);
+            match |dynamic_buffer|::allocate_zeroed::<IdentityNodeEntry>(next_length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable next: |dynamic_buffer|::DynamicBuffer<IdentityNodeEntry> = move buffer;
+                    let target: @mutable [IdentityNodeEntry] = |dynamic_buffer|::as_mut_slice::<IdentityNodeEntry>(@mutable next);
                     let copied: bool8 = match length == 0 {
                         true -> rehash_entries(@table.small[..], target, 0),
-                        false -> rehash_entries(|dyn|::as_slice::<IdentityNodeEntry>(@table.slots), target, 0)
+                        false -> rehash_entries(|dynamic_buffer|::as_slice::<IdentityNodeEntry>(@table.slots), target, 0)
                     };
                     match copied {
                         false -> {
-                            |dyn|::release::<IdentityNodeEntry>(move next);
+                            |dynamic_buffer|::release::<IdentityNodeEntry>(move next);
                             false
                         },
                         true -> {
-                            let previous: |dyn|::DynamicBuffer<IdentityNodeEntry> = move table.slots;
+                            let previous: |dynamic_buffer|::DynamicBuffer<IdentityNodeEntry> = move table.slots;
                             table.slots = move next;
-                            |dyn|::release::<IdentityNodeEntry>(move previous);
+                            |dynamic_buffer|::release::<IdentityNodeEntry>(move previous);
                             true
                         }
                     }
@@ -646,7 +646,7 @@ public machine identity_node_table_insert(
     type_id: u64,
     node_index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let entry: IdentityNodeEntry = IdentityNodeEntry { occupied: true, type_id: type_id, node_index: node_index };
     let length: u64 = table.slots.length;
@@ -660,7 +660,7 @@ public machine identity_node_table_insert(
         false ->
             match table.slots.length == 0 {
                 true -> store(@mutable table.small[..], false, @mutable table.entry_count, entry),
-                false -> store(|dyn|::as_mut_slice::<IdentityNodeEntry>(@mutable table.slots), true, @mutable table.entry_count, entry)
+                false -> store(|dynamic_buffer|::as_mut_slice::<IdentityNodeEntry>(@mutable table.slots), true, @mutable table.entry_count, entry)
             }
     };
     outcome
@@ -701,7 +701,7 @@ public machine identity_node_table_clear(
     table.entry_count = 0;
     match table.slots.length == 0 {
         true -> clear(@mutable table.small[..], 0),
-        false -> clear(|dyn|::as_mut_slice::<IdentityNodeEntry>(@mutable table.slots), 0)
+        false -> clear(|dynamic_buffer|::as_mut_slice::<IdentityNodeEntry>(@mutable table.slots), 0)
     };
 
     machine clear(
@@ -935,21 +935,21 @@ machine find_decl_by_id_loop(
 
     machine scan(
         declarations: @[AggregateTypeDecl],
-        decl_count: u64,
+        declaration_count: u64,
         target_id: u64,
         cursor: u64
     ) -> DeclLookup
-        requires decl_count <= declarations.length
-        requires cursor <= decl_count
-        ensures !result.found || result.decl_index < decl_count
-        terminates by decl_count - cursor
+        requires declaration_count <= declarations.length
+        requires cursor <= declaration_count
+        ensures !result.found || result.decl_index < declaration_count
+        terminates by declaration_count - cursor
     {
-        let outcome: DeclLookup = match cursor < decl_count {
+        let outcome: DeclLookup = match cursor < declaration_count {
             false -> DeclLookup { found: false, decl_index: 0u64 },
             true ->
                 match declarations[cursor].structural_type_id == target_id {
                     true -> DeclLookup { found: true, decl_index: cursor },
-                    false -> scan(declarations, decl_count, target_id, cursor + 1u64)
+                    false -> scan(declarations, declaration_count, target_id, cursor + 1u64)
                 }
         };
         outcome
@@ -958,20 +958,20 @@ machine find_decl_by_id_loop(
 
 machine active_stack_contains(
     active_ids: @[u64],
-    active_len: u64,
+    active_length: u64,
     target_id: u64,
     index: u64
 ) -> bool8
-    requires active_len <= active_ids.length
-    requires index <= active_len
-    terminates by active_len - index
+    requires active_length <= active_ids.length
+    requires index <= active_length
+    terminates by active_length - index
 {
-    let outcome: bool8 = match index < active_len {
+    let outcome: bool8 = match index < active_length {
         false -> false,
         true ->
             match active_ids[index] == target_id {
                 true -> true,
-                false -> active_stack_contains(active_ids, active_len, target_id, index + 1u64)
+                false -> active_stack_contains(active_ids, active_length, target_id, index + 1u64)
             }
     };
     outcome
@@ -984,29 +984,29 @@ data PendingPushState [copy] {
 
 machine push_child_decl_to_pending(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     child_id: u64,
     identity_table: @IdentityNodeTable,
-    pending_decl: @mutable [u64],
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
-    pending_len: u64
+    pending_length: u64
 ) -> PendingPushState
-    requires decl_count <= declarations.length
-    requires pending_decl.length == pending_finish.length
-    requires pending_len <= pending_decl.length
-    ensures result.pending_len <= pending_decl.length
+    requires declaration_count <= declarations.length
+    requires pending_declaration.length == pending_finish.length
+    requires pending_length <= pending_declaration.length
+    ensures result.pending_len <= pending_declaration.length
 {
     let existing: IdentityNodeLookup = identity_node_table_get(identity_table, child_id);
     let outcome: PendingPushState = match existing.found {
-        true -> PendingPushState { ok: true, pending_len: pending_len },
+        true -> PendingPushState { ok: true, pending_len: pending_length },
         false -> {
-            let found: DeclLookup = find_decl_by_id_loop(declarations, decl_count, child_id, 0u64);
-            match found.found && pending_len < pending_decl.length {
-                false -> PendingPushState { ok: false, pending_len: pending_len },
+            let found: DeclLookup = find_decl_by_id_loop(declarations, declaration_count, child_id, 0u64);
+            match found.found && pending_length < pending_declaration.length {
+                false -> PendingPushState { ok: false, pending_len: pending_length },
                 true -> {
-                    pending_decl[pending_len] = found.decl_index;
-                    pending_finish[pending_len] = false;
-                    PendingPushState { ok: true, pending_len: pending_len + 1u64 }
+                    pending_declaration[pending_length] = found.decl_index;
+                    pending_finish[pending_length] = false;
+                    PendingPushState { ok: true, pending_len: pending_length + 1u64 }
                 }
             }
         }
@@ -1016,45 +1016,45 @@ machine push_child_decl_to_pending(
 
 machine push_fields_reverse_to_pending(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     fields: @[AggregateFieldDecl],
     field_start: u64,
     cursor: u64,
     reject_erased: bool8,
     identity_table: @IdentityNodeTable,
-    pending_decl: @mutable [u64],
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
-    pending_len: u64
+    pending_length: u64
 ) -> PendingPushState
-    requires decl_count <= declarations.length
+    requires declaration_count <= declarations.length
     requires field_start <= cursor
     requires cursor <= fields.length
-    requires pending_decl.length == pending_finish.length
-    requires pending_len <= pending_decl.length
-    ensures result.pending_len <= pending_decl.length
+    requires pending_declaration.length == pending_finish.length
+    requires pending_length <= pending_declaration.length
+    ensures result.pending_len <= pending_declaration.length
     terminates by cursor - field_start
 {
     let outcome: PendingPushState = match cursor == field_start {
-        true -> PendingPushState { ok: true, pending_len: pending_len },
+        true -> PendingPushState { ok: true, pending_len: pending_length },
         false -> {
             let field_index: u64 = cursor - 1u64;
             let field: AggregateFieldDecl = fields[field_index];
             match field.is_erased {
                 true ->
                     match reject_erased {
-                        true -> PendingPushState { ok: false, pending_len: pending_len },
+                        true -> PendingPushState { ok: false, pending_len: pending_length },
                         false ->
                             push_fields_reverse_to_pending(
                                 declarations,
-                                decl_count,
+                                declaration_count,
                                 fields,
                                 field_start,
                                 field_index,
                                 reject_erased,
                                 identity_table,
-                                pending_decl,
+                                pending_declaration,
                                 pending_finish,
-                                pending_len
+                                pending_length
                             )
                     },
                 false ->
@@ -1062,25 +1062,25 @@ machine push_fields_reverse_to_pending(
                         true -> {
                             let pushed: PendingPushState = push_child_decl_to_pending(
                                 declarations,
-                                decl_count,
+                                declaration_count,
                                 field.child_structural_type_id,
                                 identity_table,
-                                pending_decl,
+                                pending_declaration,
                                 pending_finish,
-                                pending_len
+                                pending_length
                             );
                             match pushed.ok {
                                 false -> pushed,
                                 true ->
                                     push_fields_reverse_to_pending(
                                         declarations,
-                                        decl_count,
+                                        declaration_count,
                                         fields,
                                         field_start,
                                         field_index,
                                         reject_erased,
                                         identity_table,
-                                        pending_decl,
+                                        pending_declaration,
                                         pending_finish,
                                         pushed.pending_len
                                     )
@@ -1088,19 +1088,19 @@ machine push_fields_reverse_to_pending(
                         },
                         false ->
                             match aggregate_field_is_plain_leaf(field.field_kind, field.is_shared_readable_bytes) {
-                                false -> PendingPushState { ok: false, pending_len: pending_len },
+                                false -> PendingPushState { ok: false, pending_len: pending_length },
                                 true ->
                                     push_fields_reverse_to_pending(
                                         declarations,
-                                        decl_count,
+                                        declaration_count,
                                         fields,
                                         field_start,
                                         field_index,
                                         reject_erased,
                                         identity_table,
-                                        pending_decl,
+                                        pending_declaration,
                                         pending_finish,
-                                        pending_len
+                                        pending_length
                                     )
                             }
                     }
@@ -1112,58 +1112,58 @@ machine push_fields_reverse_to_pending(
 
 machine push_sum_cases_to_pending(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     case_start: u64,
     case_count: u64,
     case_offset: u64,
     identity_table: @IdentityNodeTable,
-    pending_decl: @mutable [u64],
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
-    pending_len: u64
+    pending_length: u64
 ) -> PendingPushState
-    requires decl_count <= declarations.length
+    requires declaration_count <= declarations.length
     requires case_start <= cases.length
     requires case_count <= cases.length - case_start
     requires case_offset <= case_count
-    requires pending_decl.length == pending_finish.length
-    requires pending_len <= pending_decl.length
-    ensures result.pending_len <= pending_decl.length
+    requires pending_declaration.length == pending_finish.length
+    requires pending_length <= pending_declaration.length
+    ensures result.pending_len <= pending_declaration.length
     terminates by case_count - case_offset
 {
     let outcome: PendingPushState = match case_offset < case_count {
-        false -> PendingPushState { ok: true, pending_len: pending_len },
+        false -> PendingPushState { ok: true, pending_len: pending_length },
         true -> {
-            let case_decl: AggregateCaseDecl = cases[case_start + case_offset];
-            match case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
-                false -> PendingPushState { ok: false, pending_len: pending_len },
+            let case_declaration: AggregateCaseDecl = cases[case_start + case_offset];
+            match case_declaration.field_start <= fields.length && case_declaration.field_count <= fields.length - case_declaration.field_start {
+                false -> PendingPushState { ok: false, pending_len: pending_length },
                 true -> {
                     let pushed: PendingPushState = push_fields_reverse_to_pending(
                         declarations,
-                        decl_count,
+                        declaration_count,
                         fields,
-                        case_decl.field_start,
-                        case_decl.field_start + case_decl.field_count,
+                        case_declaration.field_start,
+                        case_declaration.field_start + case_declaration.field_count,
                         true,
                         identity_table,
-                        pending_decl,
+                        pending_declaration,
                         pending_finish,
-                        pending_len
+                        pending_length
                     );
                     match pushed.ok {
                         false -> pushed,
                         true ->
                             push_sum_cases_to_pending(
                                 declarations,
-                                decl_count,
+                                declaration_count,
                                 fields,
                                 cases,
                                 case_start,
                                 case_count,
                                 case_offset + 1u64,
                                 identity_table,
-                                pending_decl,
+                                pending_declaration,
                                 pending_finish,
                                 pushed.pending_len
                             )
@@ -1359,7 +1359,7 @@ machine finish_sum_cases_loop(
     nodes: @[AggregatePlanNode],
     node_count: u64,
     identity_table: @IdentityNodeTable,
-    max_leaves: u64,
+    maximum_leaves: u64,
     requires_erased: bool8
 ) -> AggregateSummaryResult
     requires case_start <= cases.length
@@ -1372,19 +1372,19 @@ machine finish_sum_cases_loop(
         false -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
-                leaf_count: max_leaves,
+                leaf_count: maximum_leaves,
                 requires_erased_establishment: requires_erased,
                 ..
             },
         true -> {
-            let case_decl: AggregateCaseDecl = cases[case_start + case_offset];
-            match case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
+            let case_declaration: AggregateCaseDecl = cases[case_start + case_offset];
+            match case_declaration.field_start <= fields.length && case_declaration.field_count <= fields.length - case_declaration.field_start {
                 false -> AggregateSummaryResult { .. },
                 true -> {
                     let case_summary: AggregateSummaryResult = finish_sum_case_fields_loop(
                         fields,
-                        case_decl.field_start,
-                        case_decl.field_count,
+                        case_declaration.field_start,
+                        case_declaration.field_count,
                         0u64,
                         nodes,
                         node_count,
@@ -1395,9 +1395,9 @@ machine finish_sum_cases_loop(
                     match case_summary.is_valid && case_summary.has_count {
                         false -> AggregateSummaryResult { .. },
                         true -> {
-                            let next_max: u64 = match case_summary.leaf_count > max_leaves {
+                            let next_maximum: u64 = match case_summary.leaf_count > maximum_leaves {
                                 true -> case_summary.leaf_count,
-                                false -> max_leaves
+                                false -> maximum_leaves
                             };
                             finish_sum_cases_loop(
                                 fields,
@@ -1408,7 +1408,7 @@ machine finish_sum_cases_loop(
                                 nodes,
                                 node_count,
                                 identity_table,
-                                next_max,
+                                next_maximum,
                                 requires_erased || case_summary.requires_erased_establishment
                             )
                         }
@@ -1436,83 +1436,87 @@ data AggregatePlanStepState [copy] {
 
 machine expand_pending_aggregate_decl(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     allow_cases: bool8,
-    decl: AggregateTypeDecl,
-    decl_index: u64,
-    out_identity_table: @IdentityNodeTable,
-    pending_decl: @mutable [u64],
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
+    output_identity_table: @IdentityNodeTable,
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
     popped_pending: u64,
     active_ids: @mutable [u64],
-    active_len: u64,
+    active_length: u64,
     node_count: u64
 ) -> AggregatePlanStepState
-    requires decl_count <= declarations.length
-    requires pending_decl.length == pending_finish.length
-    requires popped_pending <= pending_decl.length
-    requires active_len <= active_ids.length
-    ensures !result.ok || (result.pending_len <= pending_decl.length && result.active_len <= active_ids.length && result.node_count == node_count)
+    requires declaration_count <= declarations.length
+    requires pending_declaration.length == pending_finish.length
+    requires popped_pending <= pending_declaration.length
+    requires active_length <= active_ids.length
+    ensures !result.ok || (result.pending_len <= pending_declaration.length && result.active_len <= active_ids.length && result.node_count == node_count)
 {
-    let outcome: AggregatePlanStepState = match decl.has_quotient_carrier || active_stack_contains(active_ids, active_len, decl.structural_type_id, 0u64)
-            || active_len >= active_ids.length || popped_pending >= pending_decl.length {
+    let outcome: AggregatePlanStepState = match declaration.has_quotient_carrier || active_stack_contains(
+            active_ids,
+            active_length,
+            declaration.structural_type_id,
+            0u64
+        ) || active_length >= active_ids.length || popped_pending >= pending_declaration.length {
         true -> AggregatePlanStepState { .. },
         false -> {
-            active_ids[active_len] = decl.structural_type_id;
-            let next_active_len: u64 = active_len + 1u64;
-            pending_decl[popped_pending] = decl_index;
+            active_ids[active_length] = declaration.structural_type_id;
+            let next_active_length: u64 = active_length + 1u64;
+            pending_declaration[popped_pending] = declaration_index;
             pending_finish[popped_pending] = true;
             let after_finish_push: u64 = popped_pending + 1u64;
             let expanded: PendingPushState = match {
-                decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR -> PendingPushState { ok: true, pending_len: after_finish_push },
-                decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && decl.is_shared_readable_bytes ->
+                declaration.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR -> PendingPushState { ok: true, pending_len: after_finish_push },
+                declaration.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && declaration.is_shared_readable_bytes ->
                     PendingPushState { ok: true, pending_len: after_finish_push },
-                decl.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && decl.element_view_access_allowed ->
+                declaration.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && declaration.element_view_access_allowed ->
                     push_child_decl_to_pending(
                         declarations,
-                        decl_count,
-                        decl.element_type_id,
-                        out_identity_table,
-                        pending_decl,
+                        declaration_count,
+                        declaration.element_type_id,
+                        output_identity_table,
+                        pending_declaration,
                         pending_finish,
                         after_finish_push
                     ),
-                decl.shape_kind == AGGREGATE_SHAPE_RECORD && !decl.record_storage_is_view_or_accessor && decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start ->
+                declaration.shape_kind == AGGREGATE_SHAPE_RECORD && !declaration.record_storage_is_view_or_accessor && declaration.field_start <= fields.length && declaration.field_count <= fields.length - declaration.field_start ->
                     push_fields_reverse_to_pending(
                         declarations,
-                        decl_count,
+                        declaration_count,
                         fields,
-                        decl.field_start,
-                        decl.field_start + decl.field_count,
+                        declaration.field_start,
+                        declaration.field_start + declaration.field_count,
                         false,
-                        out_identity_table,
-                        pending_decl,
+                        output_identity_table,
+                        pending_declaration,
                         pending_finish,
                         after_finish_push
                     ),
-                decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY ->
+                declaration.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY ->
                     push_child_decl_to_pending(
                         declarations,
-                        decl_count,
-                        decl.element_type_id,
-                        out_identity_table,
-                        pending_decl,
+                        declaration_count,
+                        declaration.element_type_id,
+                        output_identity_table,
+                        pending_declaration,
                         pending_finish,
                         after_finish_push
                     ),
-                allow_cases && result_cases_allowed(decl.shape_kind, decl.field_count) && decl.case_start <= cases.length && decl.case_count <= cases.length - decl.case_start ->
+                allow_cases && result_cases_allowed(declaration.shape_kind, declaration.field_count) && declaration.case_start <= cases.length && declaration.case_count <= cases.length - declaration.case_start ->
                     push_sum_cases_to_pending(
                         declarations,
-                        decl_count,
+                        declaration_count,
                         fields,
                         cases,
-                        decl.case_start,
-                        decl.case_count,
+                        declaration.case_start,
+                        declaration.case_count,
                         0u64,
-                        out_identity_table,
-                        pending_decl,
+                        output_identity_table,
+                        pending_declaration,
                         pending_finish,
                         after_finish_push
                     ),
@@ -1521,7 +1525,7 @@ machine expand_pending_aggregate_decl(
             AggregatePlanStepState {
                 ok: expanded.ok,
                 pending_len: expanded.pending_len,
-                active_len: next_active_len,
+                active_len: next_active_length,
                 node_count: node_count
             }
         }
@@ -1530,45 +1534,45 @@ machine expand_pending_aggregate_decl(
 }
 
 machine finish_pending_aggregate_decl(
-    decl: AggregateTypeDecl,
-    decl_index: u64,
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     allow_cases: bool8,
-    out_nodes: @mutable [AggregatePlanNode],
-    out_identity_table: @mutable IdentityNodeTable,
+    output_nodes: @mutable [AggregatePlanNode],
+    output_identity_table: @mutable IdentityNodeTable,
     popped_pending: u64,
     active_ids: @[u64],
-    active_len: u64,
+    active_length: u64,
     node_count: u64
 ) -> AggregatePlanStepState
-    reaches |vm|::OsPageMemory
-    requires active_len <= active_ids.length
-    requires node_count <= out_nodes.length
-    ensures !result.ok || (result.pending_len == popped_pending && result.active_len <= active_ids.length && result.node_count <= out_nodes.length)
+    reaches |virtual_memory|::OsPageMemory
+    requires active_length <= active_ids.length
+    requires node_count <= output_nodes.length
+    ensures !result.ok || (result.pending_len == popped_pending && result.active_len <= active_ids.length && result.node_count <= output_nodes.length)
 {
-    let outcome: AggregatePlanStepState = match active_len == 0u64 || node_count >= out_nodes.length {
+    let outcome: AggregatePlanStepState = match active_length == 0u64 || node_count >= output_nodes.length {
         true -> AggregatePlanStepState { .. },
         false -> {
-            let popped_active: u64 = active_len - 1u64;
-            match active_ids[popped_active] == decl.structural_type_id {
+            let popped_active: u64 = active_length - 1u64;
+            match active_ids[popped_active] == declaration.structural_type_id {
                 false -> AggregatePlanStepState { .. },
                 true -> {
                     let built: AggregatePlanNodeResult = build_finished_node(
-                        decl,
-                        decl_index,
+                        declaration,
+                        declaration_index,
                         fields,
                         cases,
                         allow_cases,
-                        out_nodes,
+                        output_nodes,
                         node_count,
-                        out_identity_table
+                        output_identity_table
                     );
                     match built.is_valid {
                         false -> AggregatePlanStepState { .. },
                         true -> {
-                            out_nodes[node_count] = built.node;
-                            let inserted: bool8 = identity_node_table_insert(out_identity_table, decl.structural_type_id, node_count);
+                            output_nodes[node_count] = built.node;
+                            let inserted: bool8 = identity_node_table_insert(output_identity_table, declaration.structural_type_id, node_count);
                             AggregatePlanStepState {
                                 ok: inserted,
                                 pending_len: popped_pending,
@@ -1586,34 +1590,34 @@ machine finish_pending_aggregate_decl(
 
 machine build_aggregate_plan_loop(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     allow_cases: bool8,
-    out_nodes: @mutable [AggregatePlanNode],
-    out_identity_table: @mutable IdentityNodeTable,
-    pending_decl: @mutable [u64],
+    output_nodes: @mutable [AggregatePlanNode],
+    output_identity_table: @mutable IdentityNodeTable,
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
-    pending_len: u64,
+    pending_length: u64,
     active_ids: @mutable [u64],
-    active_len: u64,
+    active_length: u64,
     node_count: u64,
     remaining_steps: u64
 ) -> AggregatePlanResult
-    requires decl_count <= declarations.length
-    reaches |vm|::OsPageMemory
-    requires pending_decl.length == pending_finish.length
-    requires pending_len <= pending_decl.length
-    requires active_len <= active_ids.length
-    requires node_count <= out_nodes.length
-    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= out_nodes.length && result.root_index == result.node_count - 1u64)
+    requires declaration_count <= declarations.length
+    reaches |virtual_memory|::OsPageMemory
+    requires pending_declaration.length == pending_finish.length
+    requires pending_length <= pending_declaration.length
+    requires active_length <= active_ids.length
+    requires node_count <= output_nodes.length
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= output_nodes.length && result.root_index == result.node_count - 1u64)
     terminates by remaining_steps
 {
     let outcome: AggregatePlanResult = match {
-        pending_len == 0u64 && node_count == 0u64 -> invalid_aggregate_plan_result(),
-        pending_len == 0u64 -> {
+        pending_length == 0u64 && node_count == 0u64 -> invalid_aggregate_plan_result(),
+        pending_length == 0u64 -> {
             let root_index: u64 = node_count - 1u64;
-            let root_node: AggregatePlanNode = out_nodes[root_index];
+            let root_node: AggregatePlanNode = output_nodes[root_index];
             match root_node.has_count {
                 false -> invalid_aggregate_plan_result(),
                 true ->
@@ -1623,56 +1627,56 @@ machine build_aggregate_plan_loop(
                         root_index: root_index,
                         leaf_count: root_node.leaf_count,
                         requires_erased_establishment: root_node.requires_erased_establishment,
-                        is_scalar_only: aggregate_plan_is_scalar(out_nodes, node_count)
+                        is_scalar_only: aggregate_plan_is_scalar(output_nodes, node_count)
                     }
             }
         },
         remaining_steps == 0u64 -> invalid_aggregate_plan_result(),
         _ -> {
-            let top_index: u64 = pending_len - 1u64;
-            let decl_index: u64 = pending_decl[top_index];
+            let top_index: u64 = pending_length - 1u64;
+            let declaration_index: u64 = pending_declaration[top_index];
             let is_finish: bool8 = pending_finish[top_index];
-            match decl_index < decl_count {
+            match declaration_index < declaration_count {
                 false -> invalid_aggregate_plan_result(),
                 true -> {
-                    let decl: AggregateTypeDecl = declarations[decl_index];
-                    let existing: IdentityNodeLookup = identity_node_table_get(out_identity_table, decl.structural_type_id);
+                    let declaration: AggregateTypeDecl = declarations[declaration_index];
+                    let existing: IdentityNodeLookup = identity_node_table_get(output_identity_table, declaration.structural_type_id);
                     let step: AggregatePlanStepState = match {
                         existing.found -> AggregatePlanStepState {
                                 ok: true,
                                 pending_len: top_index,
-                                active_len: active_len,
+                                active_len: active_length,
                                 node_count: node_count
                             },
                         !is_finish ->
                             expand_pending_aggregate_decl(
                                 declarations,
-                                decl_count,
+                                declaration_count,
                                 fields,
                                 cases,
                                 allow_cases,
-                                decl,
-                                decl_index,
-                                out_identity_table,
-                                pending_decl,
+                                declaration,
+                                declaration_index,
+                                output_identity_table,
+                                pending_declaration,
                                 pending_finish,
                                 top_index,
                                 active_ids,
-                                active_len,
+                                active_length,
                                 node_count
                             ),
                         _ ->
                             finish_pending_aggregate_decl(
-                                decl,
-                                decl_index,
+                                declaration,
+                                declaration_index,
                                 fields,
                                 cases,
                                 allow_cases,
-                                out_nodes,
-                                out_identity_table,
+                                output_nodes,
+                                output_identity_table,
                                 top_index,
                                 active_ids,
-                                active_len,
+                                active_length,
                                 node_count
                             )
                     };
@@ -1681,13 +1685,13 @@ machine build_aggregate_plan_loop(
                         true ->
                             build_aggregate_plan_loop(
                                 declarations,
-                                decl_count,
+                                declaration_count,
                                 fields,
                                 cases,
                                 allow_cases,
-                                out_nodes,
-                                out_identity_table,
-                                pending_decl,
+                                output_nodes,
+                                output_identity_table,
+                                pending_declaration,
                                 pending_finish,
                                 step.pending_len,
                                 active_ids,
@@ -1714,14 +1718,14 @@ machine invalid_plan_node_result(
 }
 
 machine build_finished_leaf_node(
-    decl_index: u64,
+    declaration_index: u64,
     node_kind: u8,
     is_scalar_only: bool8
 ) -> AggregatePlanNodeResult {
     AggregatePlanNodeResult {
         is_valid: true,
         node: AggregatePlanNode {
-            decl_index: decl_index,
+            decl_index: declaration_index,
             node_kind: node_kind,
             has_count: true,
             leaf_count: 1u64,
@@ -1732,8 +1736,8 @@ machine build_finished_leaf_node(
 }
 
 machine build_finished_record_node(
-    decl: AggregateTypeDecl,
-    decl_index: u64,
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
     fields: @[AggregateFieldDecl],
     nodes: @[AggregatePlanNode],
     node_count: u64,
@@ -1741,13 +1745,13 @@ machine build_finished_record_node(
 ) -> AggregatePlanNodeResult
     requires node_count <= nodes.length
 {
-    let outcome: AggregatePlanNodeResult = match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+    let outcome: AggregatePlanNodeResult = match declaration.field_start <= fields.length && declaration.field_count <= fields.length - declaration.field_start {
         false -> invalid_plan_node_result(),
         true -> {
             let summary: AggregateSummaryResult = finish_record_fields_loop(
                 fields,
-                decl.field_start,
-                decl.field_count,
+                declaration.field_start,
+                declaration.field_count,
                 0u64,
                 nodes,
                 node_count,
@@ -1763,7 +1767,7 @@ machine build_finished_record_node(
                     AggregatePlanNodeResult {
                         is_valid: true,
                         node: AggregatePlanNode {
-                            decl_index: decl_index,
+                            decl_index: declaration_index,
                             node_kind: AGGREGATE_NODE_RECORD,
                             has_count: summary.has_count,
                             leaf_count: summary.leaf_count,
@@ -1779,38 +1783,38 @@ machine build_finished_record_node(
 }
 
 machine build_finished_array_node(
-    decl: AggregateTypeDecl,
-    decl_index: u64,
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
     nodes: @[AggregatePlanNode],
     node_count: u64,
     identity_table: @IdentityNodeTable
 ) -> AggregatePlanNodeResult
     requires node_count <= nodes.length
 {
-    let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, decl.element_type_id);
+    let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, declaration.element_type_id);
     let outcome: AggregatePlanNodeResult = match child_lookup.found && child_lookup.node_index < node_count {
         false -> invalid_plan_node_result(),
         true -> {
             let element_node: AggregatePlanNode = nodes[child_lookup.node_index];
             let element_summary: IndexedNodeSummary = IndexedNodeSummary {
-                structural_type_id: decl.element_type_id,
+                structural_type_id: declaration.element_type_id,
                 has_count: element_node.has_count,
                 leaf_count: element_node.leaf_count,
                 requires_erased_establishment: element_node.requires_erased_establishment,
                 is_scalar_only: element_node.is_scalar_only
             };
-            let summary: AggregateSummaryResult = summarize_fixed_array_aggregate(element_summary, decl.array_length);
+            let summary: AggregateSummaryResult = summarize_fixed_array_aggregate(element_summary, declaration.array_length);
             AggregatePlanNodeResult {
                 is_valid: true,
                 node: AggregatePlanNode {
-                    decl_index: decl_index,
+                    decl_index: declaration_index,
                     node_kind: AGGREGATE_NODE_ARRAY,
                     has_count: summary.has_count,
                     leaf_count: summary.leaf_count,
                     requires_erased_establishment: summary.requires_erased_establishment,
                     is_scalar_only: element_node.is_scalar_only,
                     element_node_index: child_lookup.node_index,
-                    array_length: decl.array_length
+                    array_length: declaration.array_length
                 }
             }
         }
@@ -1819,8 +1823,8 @@ machine build_finished_array_node(
 }
 
 machine build_finished_sum_node(
-    decl: AggregateTypeDecl,
-    decl_index: u64,
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     nodes: @[AggregatePlanNode],
@@ -1828,14 +1832,14 @@ machine build_finished_sum_node(
     identity_table: @IdentityNodeTable
 ) -> AggregatePlanNodeResult
     requires node_count <= nodes.length
-    requires decl.case_start <= cases.length
-    requires decl.case_count <= cases.length - decl.case_start
+    requires declaration.case_start <= cases.length
+    requires declaration.case_count <= cases.length - declaration.case_start
 {
     let summary: AggregateSummaryResult = finish_sum_cases_loop(
         fields,
         cases,
-        decl.case_start,
-        decl.case_count,
+        declaration.case_start,
+        declaration.case_count,
         0u64,
         nodes,
         node_count,
@@ -1849,7 +1853,7 @@ machine build_finished_sum_node(
             AggregatePlanNodeResult {
                 is_valid: true,
                 node: AggregatePlanNode {
-                    decl_index: decl_index,
+                    decl_index: declaration_index,
                     node_kind: AGGREGATE_NODE_SUM,
                     has_count: true,
                     leaf_count: summary.leaf_count,
@@ -1861,8 +1865,8 @@ machine build_finished_sum_node(
 }
 
 machine build_finished_node(
-    decl: AggregateTypeDecl,
-    decl_index: u64,
+    declaration: AggregateTypeDecl,
+    declaration_index: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     allow_cases: bool8,
@@ -1872,20 +1876,21 @@ machine build_finished_node(
 ) -> AggregatePlanNodeResult
     requires node_count <= nodes.length
 {
-    let invalid_scalar_decl: bool8 = decl.scalar_type_tag < SCALAR_TAG_BOOL || decl.scalar_type_tag > SCALAR_TAG_I64 || (decl.has_scalar_restriction
-        && (decl.restriction_scalar_type_tag != decl.scalar_type_tag || decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED));
+    let invalid_scalar_declaration: bool8 = declaration.scalar_type_tag < SCALAR_TAG_BOOL || declaration.scalar_type_tag > SCALAR_TAG_I64 || (declaration.has_scalar_restriction
+        && (declaration.restriction_scalar_type_tag != declaration.scalar_type_tag || declaration.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED));
     let outcome: AggregatePlanNodeResult = match {
-        decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR && invalid_scalar_decl -> invalid_plan_node_result(),
-        decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR -> build_finished_leaf_node(decl_index, AGGREGATE_NODE_SCALAR, true),
-        decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && decl.is_shared_readable_bytes ->
-            build_finished_leaf_node(decl_index, AGGREGATE_NODE_BYTE_LEAF, false),
-        decl.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && decl.element_view_access_allowed ->
-            build_finished_leaf_node(decl_index, AGGREGATE_NODE_ELEMENT_VIEW_LEAF, false),
-        decl.shape_kind == AGGREGATE_SHAPE_RECORD -> build_finished_record_node(decl, decl_index, fields, nodes, node_count, identity_table),
-        decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY && decl.array_extent_is_literal ->
-            build_finished_array_node(decl, decl_index, nodes, node_count, identity_table),
-        allow_cases && result_cases_allowed(decl.shape_kind, decl.field_count) && decl.case_start <= cases.length && decl.case_count <= cases.length - decl.case_start ->
-            build_finished_sum_node(decl, decl_index, fields, cases, nodes, node_count, identity_table),
+        declaration.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR && invalid_scalar_declaration -> invalid_plan_node_result(),
+        declaration.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR -> build_finished_leaf_node(declaration_index, AGGREGATE_NODE_SCALAR, true),
+        declaration.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && declaration.is_shared_readable_bytes ->
+            build_finished_leaf_node(declaration_index, AGGREGATE_NODE_BYTE_LEAF, false),
+        declaration.shape_kind == AGGREGATE_SHAPE_ELEMENT_VIEW && declaration.element_view_access_allowed ->
+            build_finished_leaf_node(declaration_index, AGGREGATE_NODE_ELEMENT_VIEW_LEAF, false),
+        declaration.shape_kind == AGGREGATE_SHAPE_RECORD ->
+            build_finished_record_node(declaration, declaration_index, fields, nodes, node_count, identity_table),
+        declaration.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY && declaration.array_extent_is_literal ->
+            build_finished_array_node(declaration, declaration_index, nodes, node_count, identity_table),
+        allow_cases && result_cases_allowed(declaration.shape_kind, declaration.field_count) && declaration.case_start <= cases.length && declaration.case_count <= cases.length - declaration.case_start ->
+            build_finished_sum_node(declaration, declaration_index, fields, cases, nodes, node_count, identity_table),
         _ -> invalid_plan_node_result()
     };
     outcome
@@ -1946,18 +1951,18 @@ public machine build_aggregate_plan_with_scratch(
 ) -> AggregatePlanResult
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= out_nodes.length && result.root_index == result.node_count - 1u64)
 {
     identity_node_table_clear(out_identity_table);
-    let root_decl: AggregateTypeDecl = declarations[root_decl_index];
-    let outcome: AggregatePlanResult = match root_decl.has_quotient_carrier || out_nodes.length == 0 {
+    let root_declaration: AggregateTypeDecl = declarations[root_decl_index];
+    let outcome: AggregatePlanResult = match root_declaration.has_quotient_carrier || out_nodes.length == 0 {
         true -> invalid_aggregate_plan_result(),
         false ->
-            match root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
+            match root_declaration.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
                 true ->
-                    match root_decl.scalar_type_tag < SCALAR_TAG_BOOL || root_decl.scalar_type_tag > SCALAR_TAG_I64 || (root_decl.has_scalar_restriction
-                            && (root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag || root_decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED)) {
+                    match root_declaration.scalar_type_tag < SCALAR_TAG_BOOL || root_declaration.scalar_type_tag > SCALAR_TAG_I64 || (root_declaration.has_scalar_restriction
+                            && (root_declaration.restriction_scalar_type_tag != root_declaration.scalar_type_tag || root_declaration.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED)) {
                         true -> invalid_aggregate_plan_result(),
                         false -> {
                             out_nodes[0u64] = AggregatePlanNode {
@@ -1968,7 +1973,7 @@ public machine build_aggregate_plan_with_scratch(
                                 is_scalar_only: true,
                                 ..
                             };
-                            let inserted: bool8 = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
+                            let inserted: bool8 = identity_node_table_insert(out_identity_table, root_declaration.structural_type_id, 0u64);
                             AggregatePlanResult {
                                 is_valid: inserted,
                                 node_count: 1u64,
@@ -1979,7 +1984,7 @@ public machine build_aggregate_plan_with_scratch(
                         }
                     },
                 false ->
-                    match root_decl.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && root_decl.is_shared_readable_bytes {
+                    match root_declaration.shape_kind == AGGREGATE_SHAPE_BYTE_SEQUENCE && root_declaration.is_shared_readable_bytes {
                         true -> {
                             out_nodes[0u64] = AggregatePlanNode {
                                 decl_index: root_decl_index,
@@ -1988,7 +1993,7 @@ public machine build_aggregate_plan_with_scratch(
                                 leaf_count: 1u64,
                                 ..
                             };
-                            let inserted: bool8 = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
+                            let inserted: bool8 = identity_node_table_insert(out_identity_table, root_declaration.structural_type_id, 0u64);
                             AggregatePlanResult { is_valid: inserted, node_count: 1u64, leaf_count: 1u64, .. }
                         },
                         false ->
@@ -2037,22 +2042,22 @@ public data ScalarVisitFrame [copy] {
 
 machine copy_path_segments(
     source: @[CanonicalPathSegment],
-    dest: @mutable [CanonicalPathSegment],
-    dest_start: u64,
+    destination: @mutable [CanonicalPathSegment],
+    destination_start: u64,
     count: u64,
     index: u64
 )
     requires count <= source.length
-    requires dest_start <= dest.length
-    requires count <= dest.length - dest_start
+    requires destination_start <= destination.length
+    requires count <= destination.length - destination_start
     requires index <= count
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            dest[dest_start + index] = source[index];
-            copy_path_segments(source, dest, dest_start, count, index + 1u64)
+            destination[destination_start + index] = source[index];
+            copy_path_segments(source, destination, destination_start, count, index + 1u64)
         }
     };
 }
@@ -2067,27 +2072,27 @@ machine push_record_fields_to_visit_reverse(
     field_start: u64,
     cursor: u64,
     visit_stack: @mutable [ScalarVisitFrame],
-    visit_len: u64
+    visit_length: u64
 ) -> VisitPushResult
     requires field_start <= cursor
     requires cursor <= fields.length
-    requires visit_len <= visit_stack.length
+    requires visit_length <= visit_stack.length
     ensures result.visit_len <= visit_stack.length
     terminates by cursor - field_start
 {
     let outcome: VisitPushResult = match cursor == field_start {
-        true -> VisitPushResult { ok: true, visit_len: visit_len },
+        true -> VisitPushResult { ok: true, visit_len: visit_length },
         false -> {
             let field_index: u64 = cursor - 1u64;
             let field: AggregateFieldDecl = fields[field_index];
             match field.is_erased {
-                true -> push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len),
+                true -> push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_length),
                 false ->
-                    match visit_len < visit_stack.length {
-                        false -> VisitPushResult { ok: false, visit_len: visit_len },
+                    match visit_length < visit_stack.length {
+                        false -> VisitPushResult { ok: false, visit_len: visit_length },
                         true -> {
-                            visit_stack[visit_len] = ScalarVisitFrame { kind: VISIT_FIELD, primary: field_index, .. };
-                            push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len + 1u64)
+                            visit_stack[visit_length] = ScalarVisitFrame { kind: VISIT_FIELD, primary: field_index, .. };
+                            push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_length + 1u64)
                         }
                     }
             }
@@ -2125,21 +2130,21 @@ machine expand_scalar_visit_node(
     node_count: u64,
     node_index: u64,
     visit_stack: @mutable [ScalarVisitFrame],
-    next_visit_len: u64,
+    next_visit_length: u64,
     path_stack: @[CanonicalPathSegment],
-    path_len: u64,
-    out_leaves: @mutable [ExpectedScalarLeaf],
+    path_length: u64,
+    output_leaves: @mutable [ExpectedScalarLeaf],
     leaf_count: u64,
-    out_segments: @mutable [CanonicalPathSegment],
+    output_segments: @mutable [CanonicalPathSegment],
     segment_count: u64
 ) -> ExpandScalarStepState
     requires node_count <= nodes.length
-    requires next_visit_len <= visit_stack.length
-    requires path_len <= path_stack.length
-    requires leaf_count <= out_leaves.length
-    requires segment_count <= out_segments.length
+    requires next_visit_length <= visit_stack.length
+    requires path_length <= path_stack.length
+    requires leaf_count <= output_leaves.length
+    requires segment_count <= output_segments.length
     ensures !result.ok
-        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= output_leaves.length && result.segment_count <= output_segments.length)
 {
     let outcome: ExpandScalarStepState = match node_index < node_count {
         false -> invalid_expand_step(),
@@ -2149,61 +2154,61 @@ machine expand_scalar_visit_node(
                 node.has_count && node.leaf_count == 0u64 ->
                     ExpandScalarStepState {
                         ok: true,
-                        visit_len: next_visit_len,
-                        path_len: path_len,
+                        visit_len: next_visit_length,
+                        path_len: path_length,
                         leaf_count: leaf_count,
                         segment_count: segment_count
                     },
-                node.node_kind == AGGREGATE_NODE_SCALAR && node.decl_index < declarations.length && leaf_count < out_leaves.length && path_len <= out_segments.length - segment_count -> {
-                    let decl: AggregateTypeDecl = declarations[node.decl_index];
-                    copy_path_segments(path_stack, out_segments, segment_count, path_len, 0u64);
-                    let restr_kind: u8 = match decl.has_scalar_restriction {
-                        true -> decl.restriction_kind,
+                node.node_kind == AGGREGATE_NODE_SCALAR && node.decl_index < declarations.length && leaf_count < output_leaves.length && path_length <= output_segments.length - segment_count -> {
+                    let declaration: AggregateTypeDecl = declarations[node.decl_index];
+                    copy_path_segments(path_stack, output_segments, segment_count, path_length, 0u64);
+                    let restr_kind: u8 = match declaration.has_scalar_restriction {
+                        true -> declaration.restriction_kind,
                         false -> SCALAR_RESTRICTION_NONE
                     };
-                    out_leaves[leaf_count] = ExpectedScalarLeaf {
+                    output_leaves[leaf_count] = ExpectedScalarLeaf {
                         path_start: segment_count,
-                        path_len: path_len,
-                        logical_scalar_type_tag: decl.scalar_type_tag,
-                        stored_scalar_type_tag: decl.scalar_type_tag,
+                        path_len: path_length,
+                        logical_scalar_type_tag: declaration.scalar_type_tag,
+                        stored_scalar_type_tag: declaration.scalar_type_tag,
                         restriction_kind: restr_kind,
-                        restriction_min_unsigned: decl.restriction_min_unsigned,
-                        restriction_max_unsigned: decl.restriction_max_unsigned,
-                        restriction_min_signed: decl.restriction_min_signed,
-                        restriction_max_signed: decl.restriction_max_signed
+                        restriction_min_unsigned: declaration.restriction_min_unsigned,
+                        restriction_max_unsigned: declaration.restriction_max_unsigned,
+                        restriction_min_signed: declaration.restriction_min_signed,
+                        restriction_max_signed: declaration.restriction_max_signed
                     };
                     ExpandScalarStepState {
                         ok: true,
-                        visit_len: next_visit_len,
-                        path_len: path_len,
+                        visit_len: next_visit_length,
+                        path_len: path_length,
                         leaf_count: leaf_count + 1u64,
-                        segment_count: segment_count + path_len
+                        segment_count: segment_count + path_length
                     }
                 },
                 node.node_kind == AGGREGATE_NODE_RECORD && node.decl_index < declarations.length -> {
-                    let decl: AggregateTypeDecl = declarations[node.decl_index];
-                    match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                    let declaration: AggregateTypeDecl = declarations[node.decl_index];
+                    match declaration.field_start <= fields.length && declaration.field_count <= fields.length - declaration.field_start {
                         false -> invalid_expand_step(),
                         true -> {
                             let pushed: VisitPushResult = push_record_fields_to_visit_reverse(
                                 fields,
-                                decl.field_start,
-                                decl.field_start + decl.field_count,
+                                declaration.field_start,
+                                declaration.field_start + declaration.field_count,
                                 visit_stack,
-                                next_visit_len
+                                next_visit_length
                             );
                             ExpandScalarStepState {
                                 ok: pushed.ok,
                                 visit_len: pushed.visit_len,
-                                path_len: path_len,
+                                path_len: path_length,
                                 leaf_count: leaf_count,
                                 segment_count: segment_count
                             }
                         }
                     }
                 },
-                node.node_kind == AGGREGATE_NODE_ARRAY && next_visit_len < visit_stack.length -> {
-                    visit_stack[next_visit_len] = ScalarVisitFrame {
+                node.node_kind == AGGREGATE_NODE_ARRAY && next_visit_length < visit_stack.length -> {
+                    visit_stack[next_visit_length] = ScalarVisitFrame {
                         kind: VISIT_ELEMENT,
                         primary: node.element_node_index,
                         length: node.array_length,
@@ -2211,8 +2216,8 @@ machine expand_scalar_visit_node(
                     };
                     ExpandScalarStepState {
                         ok: true,
-                        visit_len: next_visit_len + 1u64,
-                        path_len: path_len,
+                        visit_len: next_visit_length + 1u64,
+                        path_len: path_length,
                         leaf_count: leaf_count,
                         segment_count: segment_count
                     }
@@ -2229,29 +2234,29 @@ machine expand_scalar_visit_field(
     identity_table: @IdentityNodeTable,
     field_index: u64,
     visit_stack: @mutable [ScalarVisitFrame],
-    next_visit_len: u64,
+    next_visit_length: u64,
     path_stack: @mutable [CanonicalPathSegment],
-    path_len: u64,
-    out_leaves: @mutable [ExpectedScalarLeaf],
+    path_length: u64,
+    output_leaves: @mutable [ExpectedScalarLeaf],
     leaf_count: u64,
-    out_segments: @mutable [CanonicalPathSegment],
+    output_segments: @mutable [CanonicalPathSegment],
     segment_count: u64
 ) -> ExpandScalarStepState
-    requires next_visit_len <= visit_stack.length
-    requires path_len <= path_stack.length
-    requires leaf_count <= out_leaves.length
-    requires segment_count <= out_segments.length
+    requires next_visit_length <= visit_stack.length
+    requires path_length <= path_stack.length
+    requires leaf_count <= output_leaves.length
+    requires segment_count <= output_segments.length
     ensures !result.ok
-        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= output_leaves.length && result.segment_count <= output_segments.length)
 {
-    let outcome: ExpandScalarStepState = match field_index < fields.length && path_len < path_stack.length && next_visit_len < visit_stack.length {
+    let outcome: ExpandScalarStepState = match field_index < fields.length && path_length < path_stack.length && next_visit_length < visit_stack.length {
         false -> invalid_expand_step(),
         true -> {
             let field: AggregateFieldDecl = fields[field_index];
-            path_stack[path_len] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIELD, value: field.field_id };
-            let next_path_len: u64 = path_len + 1u64;
-            visit_stack[next_visit_len] = ScalarVisitFrame { kind: VISIT_POP, .. };
-            let after_pop_push: u64 = next_visit_len + 1u64;
+            path_stack[path_length] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIELD, value: field.field_id };
+            let next_path_length: u64 = path_length + 1u64;
+            visit_stack[next_visit_length] = ScalarVisitFrame { kind: VISIT_POP, .. };
+            let after_pop_push: u64 = next_visit_length + 1u64;
             match {
                 field.field_kind == AGGREGATE_FIELD_STRUCTURAL -> {
                     let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, field.child_structural_type_id);
@@ -2262,22 +2267,22 @@ machine expand_scalar_visit_field(
                             ExpandScalarStepState {
                                 ok: true,
                                 visit_len: after_pop_push + 1u64,
-                                path_len: next_path_len,
+                                path_len: next_path_length,
                                 leaf_count: leaf_count,
                                 segment_count: segment_count
                             }
                         }
                     }
                 },
-                field.field_kind == AGGREGATE_FIELD_SCALAR && leaf_count < out_leaves.length && next_path_len <= out_segments.length - segment_count -> {
-                    copy_path_segments(path_stack, out_segments, segment_count, next_path_len, 0u64);
+                field.field_kind == AGGREGATE_FIELD_SCALAR && leaf_count < output_leaves.length && next_path_length <= output_segments.length - segment_count -> {
+                    copy_path_segments(path_stack, output_segments, segment_count, next_path_length, 0u64);
                     let stored_tag: u32 = match field.has_stored_scalar {
                         true -> field.stored_scalar_type_tag,
                         false -> field.scalar_type_tag
                     };
-                    out_leaves[leaf_count] = ExpectedScalarLeaf {
+                    output_leaves[leaf_count] = ExpectedScalarLeaf {
                         path_start: segment_count,
-                        path_len: next_path_len,
+                        path_len: next_path_length,
                         logical_scalar_type_tag: field.scalar_type_tag,
                         stored_scalar_type_tag: stored_tag,
                         restriction_kind: field.restriction_kind,
@@ -2289,9 +2294,9 @@ machine expand_scalar_visit_field(
                     ExpandScalarStepState {
                         ok: true,
                         visit_len: after_pop_push,
-                        path_len: next_path_len,
+                        path_len: next_path_length,
                         leaf_count: leaf_count + 1u64,
-                        segment_count: segment_count + next_path_len
+                        segment_count: segment_count + next_path_length
                     }
                 },
                 _ -> invalid_expand_step()
@@ -2304,14 +2309,14 @@ machine expand_scalar_visit_field(
 machine expand_scalar_visit_element(
     frame: ScalarVisitFrame,
     visit_stack: @mutable [ScalarVisitFrame],
-    next_visit_len: u64,
+    next_visit_length: u64,
     path_stack: @mutable [CanonicalPathSegment],
-    path_len: u64,
+    path_length: u64,
     leaf_count: u64,
     segment_count: u64
 ) -> ExpandScalarStepState
-    requires next_visit_len <= visit_stack.length
-    requires path_len <= path_stack.length
+    requires next_visit_length <= visit_stack.length
+    requires path_length <= path_stack.length
     ensures !result.ok
         || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count == leaf_count && result.segment_count == segment_count)
 {
@@ -2319,25 +2324,25 @@ machine expand_scalar_visit_element(
         frame.secondary >= frame.length ->
             ExpandScalarStepState {
                 ok: true,
-                visit_len: next_visit_len,
-                path_len: path_len,
+                visit_len: next_visit_length,
+                path_len: path_length,
                 leaf_count: leaf_count,
                 segment_count: segment_count
             },
-        path_len < path_stack.length && visit_stack.length >= 3u64 && next_visit_len <= visit_stack.length - 3u64 -> {
-            visit_stack[next_visit_len] = ScalarVisitFrame {
+        path_length < path_stack.length && visit_stack.length >= 3u64 && next_visit_length <= visit_stack.length - 3u64 -> {
+            visit_stack[next_visit_length] = ScalarVisitFrame {
                 kind: VISIT_ELEMENT,
                 primary: frame.primary,
                 secondary: frame.secondary + 1u64,
                 length: frame.length
             };
-            path_stack[path_len] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIXED_INDEX, value: frame.secondary };
-            visit_stack[next_visit_len + 1u64] = ScalarVisitFrame { kind: VISIT_POP, .. };
-            visit_stack[next_visit_len + 2u64] = ScalarVisitFrame { kind: VISIT_NODE, primary: frame.primary, .. };
+            path_stack[path_length] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIXED_INDEX, value: frame.secondary };
+            visit_stack[next_visit_length + 1u64] = ScalarVisitFrame { kind: VISIT_POP, .. };
+            visit_stack[next_visit_length + 2u64] = ScalarVisitFrame { kind: VISIT_NODE, primary: frame.primary, .. };
             ExpandScalarStepState {
                 ok: true,
-                visit_len: next_visit_len + 3u64,
-                path_len: path_len + 1u64,
+                visit_len: next_visit_length + 3u64,
+                path_len: path_length + 1u64,
                 leaf_count: leaf_count,
                 segment_count: segment_count
             }
@@ -2355,21 +2360,21 @@ machine step_expand_scalar_fields(
     identity_table: @IdentityNodeTable,
     frame: ScalarVisitFrame,
     visit_stack: @mutable [ScalarVisitFrame],
-    next_visit_len: u64,
+    next_visit_length: u64,
     path_stack: @mutable [CanonicalPathSegment],
-    path_len: u64,
-    out_leaves: @mutable [ExpectedScalarLeaf],
+    path_length: u64,
+    output_leaves: @mutable [ExpectedScalarLeaf],
     leaf_count: u64,
-    out_segments: @mutable [CanonicalPathSegment],
+    output_segments: @mutable [CanonicalPathSegment],
     segment_count: u64
 ) -> ExpandScalarStepState
     requires node_count <= nodes.length
-    requires next_visit_len <= visit_stack.length
-    requires path_len <= path_stack.length
-    requires leaf_count <= out_leaves.length
-    requires segment_count <= out_segments.length
+    requires next_visit_length <= visit_stack.length
+    requires path_length <= path_stack.length
+    requires leaf_count <= output_leaves.length
+    requires segment_count <= output_segments.length
     ensures !result.ok
-        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+        || (result.visit_len <= visit_stack.length && result.path_len <= path_stack.length && result.leaf_count <= output_leaves.length && result.segment_count <= output_segments.length)
 {
     transition {
         frame.kind == VISIT_NODE ->
@@ -2380,12 +2385,12 @@ machine step_expand_scalar_fields(
                 node_count,
                 frame.primary,
                 visit_stack,
-                next_visit_len,
+                next_visit_length,
                 path_stack,
-                path_len,
-                out_leaves,
+                path_length,
+                output_leaves,
                 leaf_count,
-                out_segments,
+                output_segments,
                 segment_count
             ),
         frame.kind == VISIT_FIELD ->
@@ -2394,20 +2399,20 @@ machine step_expand_scalar_fields(
                 identity_table,
                 frame.primary,
                 visit_stack,
-                next_visit_len,
+                next_visit_length,
                 path_stack,
-                path_len,
-                out_leaves,
+                path_length,
+                output_leaves,
                 leaf_count,
-                out_segments,
+                output_segments,
                 segment_count
             ),
-        frame.kind == VISIT_ELEMENT -> expand_scalar_visit_element(frame, visit_stack, next_visit_len, path_stack, path_len, leaf_count, segment_count),
-        frame.kind == VISIT_POP && path_len > 0u64 ->
+        frame.kind == VISIT_ELEMENT -> expand_scalar_visit_element(frame, visit_stack, next_visit_length, path_stack, path_length, leaf_count, segment_count),
+        frame.kind == VISIT_POP && path_length > 0u64 ->
             ExpandScalarStepState {
                 ok: true,
-                visit_len: next_visit_len,
-                path_len: path_len - 1u64,
+                visit_len: next_visit_length,
+                path_len: path_length - 1u64,
                 leaf_count: leaf_count,
                 segment_count: segment_count
             },
@@ -2422,24 +2427,24 @@ machine expand_scalar_fields_loop(
     node_count: u64,
     identity_table: @IdentityNodeTable,
     visit_stack: @mutable [ScalarVisitFrame],
-    visit_len: u64,
+    visit_length: u64,
     path_stack: @mutable [CanonicalPathSegment],
-    path_len: u64,
-    out_leaves: @mutable [ExpectedScalarLeaf],
+    path_length: u64,
+    output_leaves: @mutable [ExpectedScalarLeaf],
     leaf_count: u64,
-    out_segments: @mutable [CanonicalPathSegment],
+    output_segments: @mutable [CanonicalPathSegment],
     segment_count: u64,
     remaining_steps: u64
 ) -> ExpandScalarFieldsResult
     requires node_count <= nodes.length
-    requires visit_len <= visit_stack.length
-    requires path_len <= path_stack.length
-    requires leaf_count <= out_leaves.length
-    requires segment_count <= out_segments.length
-    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+    requires visit_length <= visit_stack.length
+    requires path_length <= path_stack.length
+    requires leaf_count <= output_leaves.length
+    requires segment_count <= output_segments.length
+    ensures !result.is_valid || (result.leaf_count <= output_leaves.length && result.segment_count <= output_segments.length)
     terminates by remaining_steps
 {
-    let outcome: ExpandScalarFieldsResult = match visit_len == 0u64 {
+    let outcome: ExpandScalarFieldsResult = match visit_length == 0u64 {
         true -> ExpandScalarFieldsResult {
                 is_valid: true,
                 leaf_count: leaf_count,
@@ -2449,8 +2454,8 @@ machine expand_scalar_fields_loop(
             match remaining_steps == 0u64 {
                 true -> invalid_expand_result(),
                 false -> {
-                    let next_visit_len: u64 = visit_len - 1u64;
-                    let frame: ScalarVisitFrame = visit_stack[next_visit_len];
+                    let next_visit_length: u64 = visit_length - 1u64;
+                    let frame: ScalarVisitFrame = visit_stack[next_visit_length];
                     let step: ExpandScalarStepState = step_expand_scalar_fields(
                         declarations,
                         fields,
@@ -2459,12 +2464,12 @@ machine expand_scalar_fields_loop(
                         identity_table,
                         frame,
                         visit_stack,
-                        next_visit_len,
+                        next_visit_length,
                         path_stack,
-                        path_len,
-                        out_leaves,
+                        path_length,
+                        output_leaves,
                         leaf_count,
-                        out_segments,
+                        output_segments,
                         segment_count
                     );
                     match step.ok {
@@ -2480,9 +2485,9 @@ machine expand_scalar_fields_loop(
                                 step.visit_len,
                                 path_stack,
                                 step.path_len,
-                                out_leaves,
+                                output_leaves,
                                 step.leaf_count,
-                                out_segments,
+                                output_segments,
                                 step.segment_count,
                                 remaining_steps - 1u64
                             )
@@ -2557,9 +2562,9 @@ machine canonical_paths_equal(
     let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            let left_seg: CanonicalPathSegment = left_segments[left_start + index];
-            let right_seg: CanonicalPathSegment = right_segments[right_start + index];
-            match left_seg.kind == right_seg.kind && left_seg.value == right_seg.value {
+            let left_segment: CanonicalPathSegment = left_segments[left_start + index];
+            let right_segment: CanonicalPathSegment = right_segments[right_start + index];
+            match left_segment.kind == right_segment.kind && left_segment.value == right_segment.value {
                 false -> false,
                 true -> canonical_paths_equal(left_segments, left_start, right_segments, right_start, count, index + 1u64)
             }
@@ -2778,8 +2783,8 @@ machine check_case_fields_loop(
                     let path_ok: bool8 = match supplied.path_len == 1u64 && supplied.path_start < supplied_segments.length {
                         false -> false,
                         true -> {
-                            let seg: CanonicalPathSegment = supplied_segments[supplied.path_start];
-                            seg.kind == AGGREGATE_PATH_FIELD && seg.value == field.field_id
+                            let segment: CanonicalPathSegment = supplied_segments[supplied.path_start];
+                            segment.kind == AGGREGATE_PATH_FIELD && segment.value == field.field_id
                         }
                     };
                     let stored_ok: bool8 = !require_stored_match || supplied.stored_scalar_type_tag == stored_tag;
@@ -2864,10 +2869,10 @@ machine check_and_apply_case_fields_loop(
 
 machine check_or_bind_declared_scalar_fields_with_scratch(
     declarations: @[AggregateTypeDecl],
-    decl_count: u64,
+    declaration_count: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
-    root_decl_index: u64,
+    root_declaration_index: u64,
     value_structural_type_id: u64,
     has_result_case: bool8,
     selected_case_id: u64,
@@ -2875,7 +2880,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
     mutate_stored_scalar: bool8,
-    pending_decl: @mutable [u64],
+    pending_declaration: @mutable [u64],
     pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     expected_leaves: @mutable [ExpectedScalarLeaf],
@@ -2885,19 +2890,19 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
     plan_step_budget: u64,
     expand_step_budget: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
-    requires decl_count <= declarations.length
-    requires root_decl_index < decl_count
+    reaches |virtual_memory|::OsPageMemory
+    requires declaration_count <= declarations.length
+    requires root_declaration_index < declaration_count
     requires supplied_count <= supplied_fields.length
 {
-    let root_decl: AggregateTypeDecl = declarations[root_decl_index];
-    let outcome: bool8 = match root_decl.structural_type_id != value_structural_type_id || root_decl.has_quotient_carrier {
+    let root_declaration: AggregateTypeDecl = declarations[root_declaration_index];
+    let outcome: bool8 = match root_declaration.structural_type_id != value_structural_type_id || root_declaration.has_quotient_carrier {
         true -> false,
         false ->
             match has_result_case {
                 false -> {
-                    let is_scalar_carrier_shape: bool8 = root_decl.shape_kind == AGGREGATE_SHAPE_RECORD || root_decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY
-                        || root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR;
+                    let is_scalar_carrier_shape: bool8 = root_declaration.shape_kind == AGGREGATE_SHAPE_RECORD || root_declaration.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY
+                        || root_declaration.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR;
                     match is_scalar_carrier_shape {
                         false -> false,
                         true -> {
@@ -2905,23 +2910,23 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
                                 IdentityTableAllocation::Failed -> false,
                                 IdentityTableAllocation::Ready { table } -> {
                                     mutable scratch_table: IdentityNodeTable = move table;
-                                    match |dyn|::allocate_zeroed::<AggregatePlanNode>(decl_count) {
-                                        |dyn|::CreateOutcome::Failed -> {
+                                    match |dynamic_buffer|::allocate_zeroed::<AggregatePlanNode>(declaration_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
                                             release_identity_table(move scratch_table);
                                             false
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer } -> {
-                                            mutable scratch_nodes: |dyn|::DynamicBuffer<AggregatePlanNode> = move buffer;
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                                            mutable scratch_nodes: |dynamic_buffer|::DynamicBuffer<AggregatePlanNode> = move buffer;
                                             let plan: AggregatePlanResult = build_aggregate_plan_with_scratch(
                                                 declarations,
-                                                decl_count,
+                                                declaration_count,
                                                 fields,
                                                 cases,
-                                                root_decl_index,
+                                                root_declaration_index,
                                                 false,
-                                                |dyn|::as_mut_slice::<AggregatePlanNode>(@mutable scratch_nodes),
+                                                |dynamic_buffer|::as_mut_slice::<AggregatePlanNode>(@mutable scratch_nodes),
                                                 @mutable scratch_table,
-                                                pending_decl,
+                                                pending_declaration,
                                                 pending_finish,
                                                 active_ids,
                                                 plan_step_budget
@@ -2933,7 +2938,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
                                                     let expanded: ExpandScalarFieldsResult = expand_aggregate_scalar_fields_with_scratch(
                                                         declarations,
                                                         fields,
-                                                        |dyn|::as_slice::<AggregatePlanNode>(@scratch_nodes),
+                                                        |dynamic_buffer|::as_slice::<AggregatePlanNode>(@scratch_nodes),
                                                         plan.node_count,
                                                         plan.root_index,
                                                         @scratch_table,
@@ -2958,7 +2963,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
                                                     }
                                                 }
                                             };
-                                            |dyn|::release::<AggregatePlanNode>(move scratch_nodes);
+                                            |dynamic_buffer|::release::<AggregatePlanNode>(move scratch_nodes);
                                             release_identity_table(move scratch_table);
                                             accepted
                                         }
@@ -2969,20 +2974,27 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
                     }
                 },
                 true ->
-                    match result_cases_allowed(root_decl.shape_kind, root_decl.field_count) && root_decl.case_start <= cases.length && root_decl.case_count <= cases.length - root_decl.case_start {
+                    match result_cases_allowed(root_declaration.shape_kind, root_declaration.field_count) && root_declaration.case_start <= cases.length
+                            && root_declaration.case_count <= cases.length - root_declaration.case_start {
                         false -> false,
                         true -> {
-                            let found_case: CaseLookup = find_case_by_id_loop(cases, root_decl.case_start, root_decl.case_count, 0u64, selected_case_id);
+                            let found_case: CaseLookup = find_case_by_id_loop(
+                                cases,
+                                root_declaration.case_start,
+                                root_declaration.case_count,
+                                0u64,
+                                selected_case_id
+                            );
                             match found_case.found {
                                 false -> false,
                                 true -> {
-                                    let case_decl: AggregateCaseDecl = cases[found_case.case_index];
-                                    match case_decl.field_count == supplied_count && case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
+                                    let case_declaration: AggregateCaseDecl = cases[found_case.case_index];
+                                    match case_declaration.field_count == supplied_count && case_declaration.field_start <= fields.length && case_declaration.field_count <= fields.length - case_declaration.field_start {
                                         false -> false,
                                         true ->
                                             check_and_apply_case_fields_loop(
                                                 fields,
-                                                case_decl.field_start,
+                                                case_declaration.field_start,
                                                 supplied_fields,
                                                 supplied_segments,
                                                 supplied_count,
@@ -3021,7 +3033,7 @@ public machine validate_aggregate_scalar_fields_with_scratch(
     plan_step_budget: u64,
     expand_step_budget: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length
@@ -3073,7 +3085,7 @@ public machine set_aggregate_declared_scalar_storage_with_scratch(
     plan_step_budget: u64,
     expand_step_budget: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length

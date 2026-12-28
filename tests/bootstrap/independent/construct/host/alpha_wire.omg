@@ -1,5 +1,5 @@
 use alpha_order.omg as model;
-use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/buffer.omg;
 use {construct_lib}/alpha_ocreq.omg as alpha;
 use {construct_lib}/hosted_graph.omg as graph;
 use {system}/virtual_memory/pages.omg;
@@ -7,54 +7,58 @@ use {system}/virtual_memory/pages.omg;
 // Snapshot bytes and lineages share an append-only arena. No package body
 // moves while identities, graph indices and final ordinals are resolved.
 machine append(
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     value: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let position: u64 = output.length;
     let outcome: bool8 = match position <= |alpha|::OCREQ_SUBJECT_LIMIT && value.length <= |alpha|::OCREQ_SUBJECT_LIMIT - position {
         false -> false,
         true -> {
             output.length = position + value.length;
-            |buf|::buffer_write_bytes_at(output, position, value)
+            |buffer|::buffer_write_bytes_at(output, position, value)
         }
     };
     outcome
 }
 
 machine word(
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let position: u64 = output.length;
     let outcome: bool8 = match value <= 4294967295u64 && position <= |alpha|::OCREQ_SUBJECT_LIMIT - 4u64 {
         false -> false,
         true -> {
             output.length = position + 4u64;
-            |buf|::buffer_write_u32_le_at(output, position, value as u32)
+            |buffer|::buffer_write_u32_le_at(output, position, value as u32)
         }
     };
     outcome
 }
 
 machine field(
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     value: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     word(output, value.length) && append(output, value)
 }
 
 machine order_packages(
     subject: @mutable |model|::Subject,
     names: @[u8],
-    store: @mutable |buf|::ByteBuffer,
+    store: @mutable |buffer|::ByteBuffer,
     index: u64,
     total: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let advanced: bool8 = match index >= total {
         true -> true,
         false ->
@@ -82,11 +86,8 @@ machine order_packages(
                                 true -> {
                                     subject.packages[index].lineage_start = start;
                                     subject.packages[index].lineage_end = end;
-                                    |alpha|::blake3_package_key(
-                                        @names[pkg.name_start..pkg.name_end],
-                                        @raw[start..end],
-                                        @mutable subject.packages[index].key
-                                    ) && |model|::insert_package(subject, index)
+                                    |alpha|::blake3_package_key(@names[pkg.name_start..pkg.name_end], @raw[start..end], @mutable subject.packages[index].key)
+                                        && |model|::insert_package(subject, index)
                                 }
                             }
                         }
@@ -104,11 +105,12 @@ machine order_edges(
     subject: @mutable |model|::Subject,
     names: @[u8],
     scope: u32,
-    table: @|buf|::ByteBuffer,
+    table: @|buffer|::ByteBuffer,
     offset: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |pages|::as_slice::<u8>(@table.run);
     let advanced: bool8 = match offset == table.length {
         true -> true,
@@ -117,8 +119,8 @@ machine order_edges(
                     && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64 {
                 false -> false,
                 true -> {
-                    let owner: u64 = |buf|::read_u32_le(rows, offset) as u64;
-                    let target: u64 = |buf|::read_u32_le(rows, offset +| 4u64) as u64;
+                    let owner: u64 = |buffer|::read_u32_le(rows, offset) as u64;
+                    let target: u64 = |buffer|::read_u32_le(rows, offset +| 4u64) as u64;
                     match owner < 2048u64 && target < 2048u64 {
                         false -> false,
                         true -> {
@@ -129,8 +131,8 @@ machine order_edges(
                                     owner: subject.ordinal[owner],
                                     target: subject.ordinal[target],
                                     scope: scope,
-                                    start: |buf|::read_u32_le(rows, offset +| 8u64) as u64,
-                                    end: |buf|::read_u32_le(rows, offset +| 12u64) as u64
+                                    start: |buffer|::read_u32_le(rows, offset +| 8u64) as u64,
+                                    end: |buffer|::read_u32_le(rows, offset +| 12u64) as u64
                                 }
                             ));
                             kept
@@ -150,11 +152,12 @@ machine write_packages(
     subject: @|model|::Subject,
     names: @[u8],
     snapshots: @[u8],
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     position: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let advanced: bool8 = match position >= subject.count {
         true -> true,
         false ->
@@ -199,13 +202,14 @@ machine write_packages(
 }
 
 machine write_span(
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     source: @[u8],
     start: u64,
     end: u64,
     prefixed: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match start <= end && end <= source.length {
         false -> false,
         true ->
@@ -220,11 +224,12 @@ machine write_span(
 machine write_edges(
     subject: @|model|::Subject,
     names: @[u8],
-    output: @mutable |buf|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer,
     position: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let advanced: bool8 = match position >= subject.edge_count {
         true -> true,
         false ->
@@ -250,11 +255,12 @@ public machine encode(
     subject: @mutable |model|::Subject,
     inventory: @|graph|::HostedGraph,
     names: @[u8],
-    store: @mutable |buf|::ByteBuffer,
-    output: @mutable |buf|::ByteBuffer
+    store: @mutable |buffer|::ByteBuffer,
+    output: @mutable |buffer|::ByteBuffer
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let ordered: bool8 = order_packages(subject, names, store, 0u64, |graph|::hosted_graph_package_count(inventory)) && order_edges(
         subject,
         names,

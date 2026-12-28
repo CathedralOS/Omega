@@ -1,7 +1,7 @@
 use input/platforms/linux/input.omg as linux_input;
 use {omega}/language/core/process/external_binding.omg as native;
 use input/platforms/windows/input.omg as win;
-use input/platforms/darwin/input.omg as mac;
+use input/platforms/darwin/input.omg;
 
 machine configure(
     builder: @mutable BuildPlan
@@ -76,7 +76,7 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageW" }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::point>(
+    Build::bind_native::<|input|::AppKitInput::point>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -86,7 +86,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::timestamp>(
+    Build::bind_native::<|input|::AppKitInput::timestamp>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -96,7 +96,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::delta>(
+    Build::bind_native::<|input|::AppKitInput::delta>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -176,7 +176,7 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageW" }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::point>(
+    Build::bind_native::<|input|::AppKitInput::point>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -186,7 +186,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::timestamp>(
+    Build::bind_native::<|input|::AppKitInput::timestamp>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -196,7 +196,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::AppKitInput::delta>(
+    Build::bind_native::<|input|::AppKitInput::delta>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {

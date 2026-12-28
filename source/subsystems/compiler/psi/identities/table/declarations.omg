@@ -1,7 +1,7 @@
 // Nominal and checked machine declaration cross-table identity equality.
 // 1:1 port of source-rust/subsystems/compiler/psi/identities/declarations.rs.
 
-use table.omg as tbl;
+use table.omg;
 
 public data CheckedMachineCapture [copy] {
     template_identity: u32;
@@ -37,13 +37,13 @@ public data CheckedMachineDeclaration [copy] {
 
 public machine nominal_same_identity_as_slice(
     a_id: u32,
-    a_hdr: |tbl|::IdentityTableHeader,
+    left_header: |table|::IdentityTableHeader,
     a_text: @[u8],
     a_starts: @[u64],
     a_lens: @[u64],
     a_locals: @[u32],
     b_id: u32,
-    b_hdr: |tbl|::IdentityTableHeader,
+    right_header: |table|::IdentityTableHeader,
     b_text: @[u8],
     b_starts: @[u64],
     b_lens: @[u64],
@@ -51,51 +51,65 @@ public machine nominal_same_identity_as_slice(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match |tbl|::table_is_invocation_local_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_id) || |tbl|::table_is_invocation_local_slice(
-            b_hdr,
+    let outcome: bool8 = match |table|::table_is_invocation_local_slice(left_header, a_text, a_starts, a_lens, a_locals, a_id) || |table|::table_is_invocation_local_slice(
+            right_header,
             b_text,
             b_starts,
             b_lens,
             b_locals,
             b_id
         ) {
-        true -> |tbl|::table_same_invocation_declaration_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_id, b_hdr, b_text, b_starts, b_lens, b_locals, b_id),
-        false -> |tbl|::table_texts_equal_slice(a_hdr, a_text, a_starts, a_lens, a_id, b_hdr, b_text, b_starts, b_lens, b_id, true)
+        true ->
+            |table|::table_same_invocation_declaration_slice(
+                left_header,
+                a_text,
+                a_starts,
+                a_lens,
+                a_locals,
+                a_id,
+                right_header,
+                b_text,
+                b_starts,
+                b_lens,
+                b_locals,
+                b_id
+            ),
+        false -> |table|::table_texts_equal_slice(left_header, a_text, a_starts, a_lens, a_id, right_header, b_text, b_starts, b_lens, b_id, true)
     };
     outcome
 }
 
 public machine checked_declaration_matches_selection(
-    decl: CheckedMachineDeclaration,
+    declaration: CheckedMachineDeclaration,
     identity: u32,
     contract: u64
 ) -> bool8
     reaches none
 {
-    decl.semantic_declaration == identity && decl.contract == contract && contract != 0u64
+    declaration.semantic_declaration == identity && declaration.contract == contract && contract != 0u64
 }
 
 machine capture_same_identity_as_slice(
     left: CheckedMachineCapture,
-    a_hdr: |tbl|::IdentityTableHeader,
+    left_header: |table|::IdentityTableHeader,
     a_text: @[u8],
     a_starts: @[u64],
     a_lens: @[u64],
     right: CheckedMachineCapture,
-    b_hdr: |tbl|::IdentityTableHeader,
+    right_header: |table|::IdentityTableHeader,
     b_text: @[u8],
     b_starts: @[u64],
     b_lens: @[u64]
 ) -> bool8
     reaches none
 {
-    left.template_commitment == right.template_commitment && left.specialization_commitment == right.specialization_commitment && |tbl|::table_texts_equal_slice(
-        a_hdr,
+    left.template_commitment == right.template_commitment && left.specialization_commitment == right.specialization_commitment && |table|::table_texts_equal_slice(
+        left_header,
         a_text,
         a_starts,
         a_lens,
         left.template_identity,
-        b_hdr,
+        right_header,
         b_text,
         b_starts,
         b_lens,
@@ -106,12 +120,12 @@ machine capture_same_identity_as_slice(
 
 machine param_types_same_slice_step(
     a_params: @[u32],
-    a_hdr: |tbl|::IdentityTableHeader,
+    left_header: |table|::IdentityTableHeader,
     a_text: @[u8],
     a_starts: @[u64],
     a_lens: @[u64],
     b_params: @[u32],
-    b_hdr: |tbl|::IdentityTableHeader,
+    right_header: |table|::IdentityTableHeader,
     b_text: @[u8],
     b_starts: @[u64],
     b_lens: @[u64],
@@ -125,13 +139,13 @@ machine param_types_same_slice_step(
     let outcome: bool8 = match parameter_index == a_params.length {
         true -> true,
         false -> {
-            match !|tbl|::table_texts_equal_slice(
-                    a_hdr,
+            match !|table|::table_texts_equal_slice(
+                    left_header,
                     a_text,
                     a_starts,
                     a_lens,
                     a_params[parameter_index],
-                    b_hdr,
+                    right_header,
                     b_text,
                     b_starts,
                     b_lens,
@@ -140,7 +154,19 @@ machine param_types_same_slice_step(
                 ) {
                 true -> false,
                 false ->
-                    param_types_same_slice_step(a_params, a_hdr, a_text, a_starts, a_lens, b_params, b_hdr, b_text, b_starts, b_lens, parameter_index + 1u64)
+                    param_types_same_slice_step(
+                        a_params,
+                        left_header,
+                        a_text,
+                        a_starts,
+                        a_lens,
+                        b_params,
+                        right_header,
+                        b_text,
+                        b_starts,
+                        b_lens,
+                        parameter_index + 1u64
+                    )
             }
         }
     };
@@ -149,13 +175,13 @@ machine param_types_same_slice_step(
 
 machine spec_same_identity_as_slice(
     left: CheckedMachineSpecialization,
-    a_hdr: |tbl|::IdentityTableHeader,
+    left_header: |table|::IdentityTableHeader,
     a_text: @[u8],
     a_starts: @[u64],
     a_lens: @[u64],
     a_locals: @[u32],
     right: CheckedMachineSpecialization,
-    b_hdr: |tbl|::IdentityTableHeader,
+    right_header: |table|::IdentityTableHeader,
     b_text: @[u8],
     b_starts: @[u64],
     b_lens: @[u64],
@@ -168,35 +194,35 @@ machine spec_same_identity_as_slice(
         false -> {
             let cap_ok: bool8 = !left.has_capture || capture_same_identity_as_slice(
                 left.capture,
-                a_hdr,
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 right.capture,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens
             );
-            cap_ok && |tbl|::table_texts_equal_slice(
-                a_hdr,
+            cap_ok && |table|::table_texts_equal_slice(
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 left.template_callable,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
                 right.template_callable,
                 true
-            ) && |tbl|::table_texts_equal_slice(
-                a_hdr,
+            ) && |table|::table_texts_equal_slice(
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 left.template_semantic_declaration,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
@@ -204,26 +230,26 @@ machine spec_same_identity_as_slice(
                 true
             ) && nominal_same_identity_as_slice(
                 left.template,
-                a_hdr,
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 a_locals,
                 right.template,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
                 b_locals
             ) && nominal_same_identity_as_slice(
                 left.template_entry,
-                a_hdr,
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 a_locals,
                 right.template_entry,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
@@ -237,14 +263,14 @@ machine spec_same_identity_as_slice(
 public machine checked_declaration_same_identity_as_slice(
     left: CheckedMachineDeclaration,
     a_params: @[u32],
-    a_hdr: |tbl|::IdentityTableHeader,
+    left_header: |table|::IdentityTableHeader,
     a_text: @[u8],
     a_starts: @[u64],
     a_lens: @[u64],
     a_locals: @[u32],
     right: CheckedMachineDeclaration,
     b_params: @[u32],
-    b_hdr: |tbl|::IdentityTableHeader,
+    right_header: |table|::IdentityTableHeader,
     b_text: @[u8],
     b_starts: @[u64],
     b_lens: @[u64],
@@ -259,43 +285,68 @@ public machine checked_declaration_same_identity_as_slice(
         false -> {
             let base_ok: bool8 = nominal_same_identity_as_slice(
                 left.machine,
-                a_hdr,
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 a_locals,
                 right.machine,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
                 b_locals
-            ) && nominal_same_identity_as_slice(left.state, a_hdr, a_text, a_starts, a_lens, a_locals, right.state, b_hdr, b_text, b_starts, b_lens, b_locals)
-                && |tbl|::table_texts_equal_slice(
-                a_hdr,
+            ) && nominal_same_identity_as_slice(
+                left.state,
+                left_header,
+                a_text,
+                a_starts,
+                a_lens,
+                a_locals,
+                right.state,
+                right_header,
+                b_text,
+                b_starts,
+                b_lens,
+                b_locals
+            ) && |table|::table_texts_equal_slice(
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 left.semantic_declaration,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
                 right.semantic_declaration,
                 false
-            ) && param_types_same_slice_step(a_params, a_hdr, a_text, a_starts, a_lens, b_params, b_hdr, b_text, b_starts, b_lens, 0u64) && |tbl|::table_texts_equal_slice(
-                a_hdr,
+            ) && param_types_same_slice_step(a_params, left_header, a_text, a_starts, a_lens, b_params, right_header, b_text, b_starts, b_lens, 0u64)
+                && |table|::table_texts_equal_slice(
+                left_header,
                 a_text,
                 a_starts,
                 a_lens,
                 left.callable,
-                b_hdr,
+                right_header,
                 b_text,
                 b_starts,
                 b_lens,
                 right.callable,
                 false
-            ) && |tbl|::table_texts_equal_slice(a_hdr, a_text, a_starts, a_lens, left.result_type, b_hdr, b_text, b_starts, b_lens, right.result_type, false);
+            ) && |table|::table_texts_equal_slice(
+                left_header,
+                a_text,
+                a_starts,
+                a_lens,
+                left.result_type,
+                right_header,
+                b_text,
+                b_starts,
+                b_lens,
+                right.result_type,
+                false
+            );
             match !base_ok {
                 true -> false,
                 false -> {
@@ -304,13 +355,13 @@ public machine checked_declaration_same_identity_as_slice(
                         false ->
                             spec_same_identity_as_slice(
                                 left.specialization,
-                                a_hdr,
+                                left_header,
                                 a_text,
                                 a_starts,
                                 a_lens,
                                 a_locals,
                                 right.specialization,
-                                b_hdr,
+                                right_header,
                                 b_text,
                                 b_starts,
                                 b_lens,

@@ -134,14 +134,14 @@ public machine plan_item_dispatch(
     machine_is_boundary: bool8,
     machine_is_token_bearing_boundary: bool8
 ) -> ItemDispatchPlan {
-    let decl_input: u8 = match item_kind {
+    let declaration_input: u8 = match item_kind {
         4u8 -> DECL_INPUT_CONFORMANCE,
         3u8 -> DECL_INPUT_TRAIT,
         _ -> DECL_INPUT_NONE
     };
     ItemDispatchPlan {
         scope_owner: classify_item_callable_scope(item_kind),
-        declaration_input: decl_input,
+        declaration_input: declaration_input,
         records_data_equation_source: item_kind == ITEM_DATA,
         exposure: classify_item_expression_exposure(item_kind, is_public, machine_is_boundary, machine_is_token_bearing_boundary)
     }

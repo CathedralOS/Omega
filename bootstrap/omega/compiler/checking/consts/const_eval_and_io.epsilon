@@ -1336,30 +1336,30 @@ machine OmegaScalarCompiler::eval_const_input(
             _ -> unsupported(bin.operator_start)
         }
     }
-    machine signed64_add(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
-        let l0: i32 = (l_lo & 65535) + (r_lo & 65535);
-        let l1: i32 = ((l_lo >> 16) & 65535) + ((r_lo >> 16) & 65535) + (l0 >> 16);
-        let h0: i32 = (l_hi & 65535) + (r_hi & 65535) + (l1 >> 16);
-        let h1: i32 = ((l_hi >> 16) & 65535) + ((r_hi >> 16) & 65535) + (h0 >> 16);
-        let sum_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
-        let sum_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
-        transition (((l_hi < 0) && (r_hi < 0) && (sum_hi >= 0)) ||
-            ((l_hi >= 0) && (r_hi >= 0) && (sum_hi < 0))) {
+    machine signed64_add(bin: OmegaBinaryExpressionSyntax, left_low_word: i32, left_high_word: i32, right_low_word: i32, right_high_word: i32) {
+        let low_word_lower_sum: i32 = (left_low_word & 65535) + (right_low_word & 65535);
+        let low_word_upper_sum: i32 = ((left_low_word >> 16) & 65535) + ((right_low_word >> 16) & 65535) + (low_word_lower_sum >> 16);
+        let high_word_lower_sum: i32 = (left_high_word & 65535) + (right_high_word & 65535) + (low_word_upper_sum >> 16);
+        let high_word_upper_sum: i32 = ((left_high_word >> 16) & 65535) + ((right_high_word >> 16) & 65535) + (high_word_lower_sum >> 16);
+        let sum_low_word: i32 = ((low_word_upper_sum & 65535) << 16) | (low_word_lower_sum & 65535);
+        let sum_high_word: i32 = ((high_word_upper_sum & 65535) << 16) | (high_word_lower_sum & 65535);
+        transition (((left_high_word < 0) && (right_high_word < 0) && (sum_high_word >= 0)) ||
+            ((left_high_word >= 0) && (right_high_word >= 0) && (sum_high_word < 0))) {
             true -> rejected(12, bin.operator_start)
-            _ -> done(sum_lo, sum_hi)
+            _ -> done(sum_low_word, sum_high_word)
         }
     }
-    machine signed64_sub(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
-        let nr_lo: i32 = r_lo ^ -1;
-        let nr_hi: i32 = r_hi ^ -1;
-        let l0: i32 = (l_lo & 65535) + (nr_lo & 65535) + 1;
-        let l1: i32 = ((l_lo >> 16) & 65535) + ((nr_lo >> 16) & 65535) + (l0 >> 16);
-        let h0: i32 = (l_hi & 65535) + (nr_hi & 65535) + (l1 >> 16);
-        let h1: i32 = ((l_hi >> 16) & 65535) + ((nr_hi >> 16) & 65535) + (h0 >> 16);
-        let diff_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
-        let diff_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
-        transition (((l_hi < 0) && (r_hi >= 0) && (diff_hi >= 0)) ||
-            ((l_hi >= 0) && (r_hi < 0) && (diff_hi < 0))) {
+    machine signed64_sub(bin: OmegaBinaryExpressionSyntax, left_low_word: i32, left_high_word: i32, right_low_word: i32, right_high_word: i32) {
+        let inverted_right_low_word: i32 = right_low_word ^ -1;
+        let inverted_right_high_word: i32 = right_high_word ^ -1;
+        let low_word_lower_sum: i32 = (left_low_word & 65535) + (inverted_right_low_word & 65535) + 1;
+        let low_word_upper_sum: i32 = ((left_low_word >> 16) & 65535) + ((inverted_right_low_word >> 16) & 65535) + (low_word_lower_sum >> 16);
+        let high_word_lower_sum: i32 = (left_high_word & 65535) + (inverted_right_high_word & 65535) + (low_word_upper_sum >> 16);
+        let high_word_upper_sum: i32 = ((left_high_word >> 16) & 65535) + ((inverted_right_high_word >> 16) & 65535) + (high_word_lower_sum >> 16);
+        let diff_lo: i32 = ((low_word_upper_sum & 65535) << 16) | (low_word_lower_sum & 65535);
+        let diff_hi: i32 = ((high_word_upper_sum & 65535) << 16) | (high_word_lower_sum & 65535);
+        transition (((left_high_word < 0) && (right_high_word >= 0) && (diff_hi >= 0)) ||
+            ((left_high_word >= 0) && (right_high_word < 0) && (diff_hi < 0))) {
             true -> rejected(12, bin.operator_start)
             _ -> done(diff_lo, diff_hi)
         }

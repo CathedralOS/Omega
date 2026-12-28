@@ -126,9 +126,9 @@ public machine validate_dependency_selection_kind(
                     match (spec.request_kind != REQ_GIT) {
                         true -> SEL_ERR_INVALID_KIND,
                         false -> {
-                            let src_ok: bool8 = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id
+                            let source_ok: bool8 = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id
                                 && spec.selected_resolution_kind == RES_GIT && (spec.selected_nav == NAV_ROOT || spec.selected_nav == NAV_MEMBER);
-                            match (!src_ok) {
+                            match (!source_ok) {
                                 true -> SEL_ERR_GIT_SOURCE_MISMATCH,
                                 false -> {
                                     match (spec.git_selection_valid) {
@@ -169,16 +169,16 @@ machine checked_add_within_limit(
 
 machine check_pkgs_slice_loop(
     pkgs: @[SubjectPackageRow],
-    pkg_len: u64,
+    package_length: u64,
     max_reqs: u64,
     index: u64,
     accumulator: u64
 ) -> AuthoredCheck
-    requires pkg_len <= pkgs.length
-    requires index <= pkg_len
-    terminates by pkg_len - index
+    requires package_length <= pkgs.length
+    requires index <= package_length
+    terminates by package_length - index
 {
-    let outcome: AuthoredCheck = match index < pkg_len {
+    let outcome: AuthoredCheck = match index < package_length {
         false -> AuthoredCheck { err: SUBJ_OK, total_authored: accumulator },
         true -> {
             let row: SubjectPackageRow = pkgs[index];
@@ -190,16 +190,16 @@ machine check_pkgs_slice_loop(
                     match after_bc.ok {
                         false -> AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: accumulator },
                         true -> {
-                            let next_acc: u64 = after_bc.sum;
+                            let next_accumulator: u64 = after_bc.sum;
                             match index > 0u64 {
                                 true -> {
-                                    let prev_idx: u64 = index - 1u64;
-                                    match pkgs[prev_idx].key_id >= row.key_id {
-                                        true -> AuthoredCheck { err: SUBJ_ERR_PKG_ORDER, total_authored: next_acc },
-                                        false -> check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, index + 1u64, next_acc)
+                                    let previous_index: u64 = index - 1u64;
+                                    match pkgs[previous_index].key_id >= row.key_id {
+                                        true -> AuthoredCheck { err: SUBJ_ERR_PKG_ORDER, total_authored: next_accumulator },
+                                        false -> check_pkgs_slice_loop(pkgs, package_length, max_reqs, index + 1u64, next_accumulator)
                                     }
                                 },
-                                false -> check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, index + 1u64, next_acc)
+                                false -> check_pkgs_slice_loop(pkgs, package_length, max_reqs, index + 1u64, next_accumulator)
                             }
                         }
                     }
@@ -220,23 +220,23 @@ machine edge_strictly_before(
 
 machine check_edges_order_slice_loop(
     edges: @[SubjectEdgeRow],
-    edge_len: u64,
+    edge_length: u64,
     index: u64
 ) -> bool8
-    requires edge_len <= edges.length
-    requires index <= edge_len
-    terminates by edge_len - index
+    requires edge_length <= edges.length
+    requires index <= edge_length
+    terminates by edge_length - index
 {
-    let outcome: bool8 = match index < edge_len {
+    let outcome: bool8 = match index < edge_length {
         false -> true,
         true -> {
             match index > 0u64 {
-                false -> check_edges_order_slice_loop(edges, edge_len, index + 1u64),
+                false -> check_edges_order_slice_loop(edges, edge_length, index + 1u64),
                 true -> {
-                    let prev_idx: u64 = index - 1u64;
-                    match edge_strictly_before(edges[prev_idx], edges[index]) {
+                    let previous_index: u64 = index - 1u64;
+                    match edge_strictly_before(edges[previous_index], edges[index]) {
                         false -> false,
-                        true -> check_edges_order_slice_loop(edges, edge_len, index + 1u64)
+                        true -> check_edges_order_slice_loop(edges, edge_length, index + 1u64)
                     }
                 }
             }
@@ -369,20 +369,20 @@ machine check_contiguous_aliases_unique_slice(
 
 machine advance_requester_cursor_slice(
     edges: @[SubjectEdgeRow],
-    edge_len: u64,
+    edge_length: u64,
     requester_key: u64,
     cursor: u64
 ) -> u64
-    requires edge_len <= edges.length
-    requires cursor <= edge_len
-    ensures result >= cursor && result <= edge_len
-    terminates by edge_len - cursor
+    requires edge_length <= edges.length
+    requires cursor <= edge_length
+    ensures result >= cursor && result <= edge_length
+    terminates by edge_length - cursor
 {
-    let outcome: u64 = match cursor < edge_len {
+    let outcome: u64 = match cursor < edge_length {
         false -> cursor,
         true -> {
             match edges[cursor].requester_key == requester_key {
-                true -> advance_requester_cursor_slice(edges, edge_len, requester_key, cursor + 1u64),
+                true -> advance_requester_cursor_slice(edges, edge_length, requester_key, cursor + 1u64),
                 false -> cursor
             }
         }
@@ -392,31 +392,38 @@ machine advance_requester_cursor_slice(
 
 machine check_all_requesters_slice_loop(
     pkgs: @[SubjectPackageRow],
-    pkg_len: u64,
+    package_length: u64,
     edges: @[SubjectEdgeRow],
-    edge_len: u64,
-    pkg_idx: u64,
+    edge_length: u64,
+    package_index: u64,
     edge_cursor: u64
 ) -> u64
-    requires pkg_len <= pkgs.length
-    requires edge_len <= edges.length
-    requires pkg_idx <= pkg_len
-    requires edge_cursor <= edge_len
-    terminates by pkg_len - pkg_idx
+    requires package_length <= pkgs.length
+    requires edge_length <= edges.length
+    requires package_index <= package_length
+    requires edge_cursor <= edge_length
+    terminates by package_length - package_index
 {
-    let outcome: u64 = match pkg_idx < pkg_len {
+    let outcome: u64 = match package_index < package_length {
         false -> SUBJ_OK,
         true -> {
-            let pkg: SubjectPackageRow = pkgs[pkg_idx];
-            let end: u64 = advance_requester_cursor_slice(edges, edge_len, pkg.key_id, edge_cursor);
-            let prod: PurposeSliceCheck = check_purpose_contiguous_slice_loop(edges, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64);
+            let subject_package_row: SubjectPackageRow = pkgs[package_index];
+            let end: u64 = advance_requester_cursor_slice(edges, edge_length, subject_package_row.key_id, edge_cursor);
+            let prod: PurposeSliceCheck = check_purpose_contiguous_slice_loop(edges, end, 0u64, subject_package_row.product_authored_count, edge_cursor, 0u64);
             match prod.status != SUBJ_OK {
                 true -> prod.status,
                 false -> {
                     match !check_contiguous_aliases_unique_slice(edges, edge_cursor, prod.next_cursor) {
                         true -> SUBJ_ERR_DUPLICATE_ALIAS,
                         false -> {
-                            let bld: PurposeSliceCheck = check_purpose_contiguous_slice_loop(edges, end, 1u64, pkg.build_authored_count, prod.next_cursor, 0u64);
+                            let bld: PurposeSliceCheck = check_purpose_contiguous_slice_loop(
+                                edges,
+                                end,
+                                1u64,
+                                subject_package_row.build_authored_count,
+                                prod.next_cursor,
+                                0u64
+                            );
                             match bld.status != SUBJ_OK {
                                 true -> bld.status,
                                 false -> {
@@ -425,7 +432,7 @@ machine check_all_requesters_slice_loop(
                                         false -> {
                                             match !check_contiguous_aliases_unique_slice(edges, prod.next_cursor, bld.next_cursor) {
                                                 true -> SUBJ_ERR_DUPLICATE_ALIAS,
-                                                false -> check_all_requesters_slice_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end)
+                                                false -> check_all_requesters_slice_loop(pkgs, package_length, edges, edge_length, package_index + 1u64, end)
                                             }
                                         }
                                     }
@@ -504,24 +511,28 @@ machine validate_catalog_rows_slice_loop(
             match row.purpose > 1u64 {
                 true -> CAT_ERR_INVALID_PURPOSE,
                 false -> {
-                    let pkg_plus_one: CheckedAddResult = checked_add_within_limit(total_packages, 1u64, maximum_packages);
-                    match pkg_plus_one.ok {
+                    let package_plus_one: CheckedAddResult = checked_add_within_limit(total_packages, 1u64, maximum_packages);
+                    match package_plus_one.ok {
                         false -> CAT_ERR_PACKAGE_LIMIT,
                         true -> {
-                            let pkg_next: CheckedAddResult = checked_add_within_limit(pkg_plus_one.sum, row.provider_packages, maximum_packages);
-                            match pkg_next.ok {
+                            let package_next: CheckedAddResult = checked_add_within_limit(package_plus_one.sum, row.provider_packages, maximum_packages);
+                            match package_next.ok {
                                 false -> CAT_ERR_PACKAGE_LIMIT,
                                 true -> {
-                                    let req_plus_one: CheckedAddResult = checked_add_within_limit(total_requests, 1u64, maximum_requests);
-                                    match req_plus_one.ok {
+                                    let request_plus_one: CheckedAddResult = checked_add_within_limit(total_requests, 1u64, maximum_requests);
+                                    match request_plus_one.ok {
                                         false -> CAT_ERR_REQUEST_LIMIT,
                                         true -> {
-                                            let req_next: CheckedAddResult = checked_add_within_limit(req_plus_one.sum, row.provider_requests, maximum_requests);
-                                            match req_next.ok {
+                                            let request_next: CheckedAddResult = checked_add_within_limit(
+                                                request_plus_one.sum,
+                                                row.provider_requests,
+                                                maximum_requests
+                                            );
+                                            match request_next.ok {
                                                 false -> CAT_ERR_REQUEST_LIMIT,
                                                 true -> {
-                                                    let next_packages: u64 = pkg_next.sum;
-                                                    let next_requests: u64 = req_next.sum;
+                                                    let next_packages: u64 = package_next.sum;
+                                                    let next_requests: u64 = request_next.sum;
                                                     match row_index > 0u64 {
                                                         true -> {
                                                             let previous_index: u64 = row_index - 1u64;
@@ -602,32 +613,32 @@ public machine validate_catalog_order_and_preparation_in_slice(
 
 public machine validate_subject_order_and_aliases_in_slice(
     pkgs: @[SubjectPackageRow],
-    pkg_len: u64,
+    package_length: u64,
     edges: @[SubjectEdgeRow],
-    edge_len: u64,
+    edge_length: u64,
     max_pkgs: u64,
     max_reqs: u64
 ) -> u64 {
-    let outcome: u64 = match pkg_len == 0u64 || pkg_len > max_pkgs || pkg_len > pkgs.length {
+    let outcome: u64 = match package_length == 0u64 || package_length > max_pkgs || package_length > pkgs.length {
         true -> SUBJ_ERR_PKG_LIMIT,
         false -> {
-            match edge_len > max_reqs || edge_len > edges.length {
+            match edge_length > max_reqs || edge_length > edges.length {
                 true -> SUBJ_ERR_REQ_LIMIT,
                 false -> {
-                    let ac: AuthoredCheck = check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, 0u64, 0u64);
+                    let ac: AuthoredCheck = check_pkgs_slice_loop(pkgs, package_length, max_reqs, 0u64, 0u64);
                     match ac.err != SUBJ_OK {
                         true -> ac.err,
                         false -> {
-                            match ac.total_authored != edge_len {
+                            match ac.total_authored != edge_length {
                                 true -> SUBJ_ERR_AUTHORED_MISMATCH,
                                 false -> {
-                                    match !check_edges_order_slice_loop(edges, edge_len, 0u64) {
+                                    match !check_edges_order_slice_loop(edges, edge_length, 0u64) {
                                         true -> SUBJ_ERR_EDGE_ORDER,
                                         false -> {
                                             // Empty-edges fast path matching Rust backport.
-                                            match edge_len == 0u64 {
+                                            match edge_length == 0u64 {
                                                 true -> SUBJ_OK,
-                                                false -> check_all_requesters_slice_loop(pkgs, pkg_len, edges, edge_len, 0u64, 0u64)
+                                                false -> check_all_requesters_slice_loop(pkgs, package_length, edges, edge_length, 0u64, 0u64)
                                             }
                                         }
                                     }

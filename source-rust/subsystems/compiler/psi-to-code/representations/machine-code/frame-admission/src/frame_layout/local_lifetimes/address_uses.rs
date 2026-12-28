@@ -54,10 +54,10 @@ impl<'a> PointerUnitMask<'a> {
 }
 
 fn overwritten(
-    inst: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
 ) -> bool {
-    inst.operands.iter().any(|operand| {
+    instruction.operands.iter().any(|operand| {
         operand.view == pointer.view
             && operand.write_units == pointer.storage_units
             && matches!(
@@ -68,29 +68,30 @@ fn overwritten(
 }
 
 fn fully_implicitly_defined(
-    inst: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
 ) -> bool {
     !pointer.storage_units.is_empty()
         && pointer
             .storage_units
             .iter()
-            .all(|unit| inst.implicit_unit_defs.contains(unit))
+            .all(|unit| instruction.implicit_unit_defs.contains(unit))
 }
 
 fn fully_clobbered(
-    inst: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
 ) -> bool {
     !pointer.storage_units.is_empty()
         && pointer.storage_units.iter().all(|unit| {
-            inst.unit_clobbers.contains(unit) || inst.implicit_unit_clobbers.contains(unit)
+            instruction.unit_clobbers.contains(unit)
+                || instruction.implicit_unit_clobbers.contains(unit)
         })
 }
 
-fn is_direct_internal_call(selected_inst: &SelectedInstruction) -> bool {
+fn is_direct_internal_call(selected_instruction: &SelectedInstruction) -> bool {
     matches!(
-        selected_inst.kind,
+        selected_instruction.kind,
         SelectedInstructionKind::CallUnit {
             target: SelectedCallTarget::Machine(_),
         } | SelectedInstructionKind::CallScalar {
@@ -101,9 +102,9 @@ fn is_direct_internal_call(selected_inst: &SelectedInstruction) -> bool {
     )
 }
 
-fn is_opaque_call(selected_inst: &SelectedInstruction) -> bool {
+fn is_opaque_call(selected_instruction: &SelectedInstruction) -> bool {
     matches!(
-        selected_inst.kind,
+        selected_instruction.kind,
         SelectedInstructionKind::NormalizedForeignCall { .. }
             | SelectedInstructionKind::CallUnit {
                 target: SelectedCallTarget::Callable { .. },
@@ -118,15 +119,15 @@ fn is_opaque_call(selected_inst: &SelectedInstruction) -> bool {
 }
 
 fn in_place_pointer_copy<'rows>(
-    inst: &PostAllocationMachineInstruction<'rows>,
-    selected_inst: &SelectedInstruction,
+    instruction: &PostAllocationMachineInstruction<'rows>,
+    selected_instruction: &SelectedInstruction,
     pointer: &PhysicalOperandFootprint,
     pointer_units: &PointerUnitMask<'_>,
 ) -> Option<&'rows PhysicalOperandFootprint> {
-    if selected_inst.kind != SelectedInstructionKind::CopyI64 {
+    if selected_instruction.kind != SelectedInstructionKind::CopyI64 {
         return None;
     }
-    let [source, destination] = inst.operands else {
+    let [source, destination] = instruction.operands else {
         return None;
     };
     if !operand_matches_pointer(source, pointer)
@@ -134,8 +135,8 @@ fn in_place_pointer_copy<'rows>(
         || destination.storage_units != pointer.storage_units
         || destination.write_units != pointer.storage_units
         || destination.write_semantics != Some(RegisterWriteSemantics::ExactView)
-        || pointer_units.intersects(&inst.unit_clobbers)
-        || pointer_units.intersects(&inst.implicit_unit_clobbers)
+        || pointer_units.intersects(&instruction.unit_clobbers)
+        || pointer_units.intersects(&instruction.implicit_unit_clobbers)
     {
         return None;
     }
@@ -153,13 +154,14 @@ fn operand_matches_pointer(
 
 fn reads_only_as_base(
     base_operand: u16,
-    inst: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
     pointer_units: &PointerUnitMask<'_>,
 ) -> bool {
-    inst.operand_footprint(base_operand)
+    instruction
+        .operand_footprint(base_operand)
         .is_some_and(|operand| operand_matches_pointer(operand, pointer))
-        && inst.operands.iter().all(|operand| {
+        && instruction.operands.iter().all(|operand| {
             operand.operand == base_operand || !pointer_units.intersects(&operand.read_units)
         })
 }
@@ -291,8 +293,8 @@ struct TrackedPointer<'a> {
 
 /// Admit only confined memory and non-escaping internal call uses through this pointer.
 fn classify_pointer_use(
-    inst: &PostAllocationMachineInstruction,
-    selected_inst: &SelectedInstruction,
+    instruction: &PostAllocationMachineInstruction,
+    selected_instruction: &SelectedInstruction,
     selected: &SelectedFunction,
     block: usize,
     position: usize,
@@ -307,7 +309,7 @@ fn classify_pointer_use(
         in_origin_block,
         indexed,
     } = tracked;
-    match inst.address() {
+    match instruction.address() {
         Some(
             Op::Load { base_operand, .. }
             | Op::LoadIndexed { base_operand, .. }
@@ -316,18 +318,15 @@ fn classify_pointer_use(
             | Op::CompareMemI64Immediate { base_operand, .. }
             | Op::AddMemI64 { base_operand, .. },
         ) => {
-            return reads_only_as_base(base_operand, inst, pointer, pointer_units).then_some((
-                0,
-                slot_byte_size,
-                false,
-            ));
+            return reads_only_as_base(base_operand, instruction, pointer, pointer_units)
+                .then_some((0, slot_byte_size, false));
         }
         Some(Op::Store {
             base_operand,
             byte_offset,
             byte_size,
         }) => {
-            if !reads_only_as_base(base_operand, inst, pointer, pointer_units) {
+            if !reads_only_as_base(base_operand, instruction, pointer, pointer_units) {
                 return None;
             }
             if in_origin_block && !indexed {
@@ -345,7 +344,7 @@ fn classify_pointer_use(
             byte_offset,
             width,
         }) => {
-            if !reads_only_as_base(base_operand, inst, pointer, pointer_units) {
+            if !reads_only_as_base(base_operand, instruction, pointer, pointer_units) {
                 return None;
             }
             if in_origin_block && !indexed {
@@ -359,11 +358,8 @@ fn classify_pointer_use(
             return Some((0, slot_byte_size, false));
         }
         Some(Op::StoreIndexed { base_operand, .. }) => {
-            return reads_only_as_base(base_operand, inst, pointer, pointer_units).then_some((
-                0,
-                slot_byte_size,
-                false,
-            ));
+            return reads_only_as_base(base_operand, instruction, pointer, pointer_units)
+                .then_some((0, slot_byte_size, false));
         }
         Some(
             Op::AccessorScalarAccess { .. }
@@ -381,29 +377,33 @@ fn classify_pointer_use(
     }
 
     if matches!(
-        selected_inst.kind,
+        selected_instruction.kind,
         SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes
     ) {
-        if !reads_only_as_base(0, inst, pointer, pointer_units) {
+        if !reads_only_as_base(0, instruction, pointer, pointer_units) {
             return None;
         }
         let full_write = in_origin_block
             && base_offset == 0
-            && (has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size)
-                || constant_count_equals(selected, block, position, 1, slot_byte_size));
+            && (has_full_slot_write_access(
+                selected,
+                selected_instruction.id,
+                slot,
+                slot_byte_size,
+            ) || constant_count_equals(selected, block, position, 1, slot_byte_size));
         return Some((0, slot_byte_size, full_write));
     }
     if matches!(
-        selected_inst.kind,
+        selected_instruction.kind,
         SelectedInstructionKind::CopyBytes | SelectedInstructionKind::VectorCopyBytes
     ) {
-        let reads_source = inst
+        let reads_source = instruction
             .operand_footprint(0)
             .is_some_and(|operand| pointer_units.intersects(&operand.read_units));
-        let reads_dest = inst
+        let reads_dest = instruction
             .operand_footprint(1)
             .is_some_and(|operand| pointer_units.intersects(&operand.read_units));
-        let reads_other = inst.operands.iter().any(|operand| {
+        let reads_other = instruction.operands.iter().any(|operand| {
             operand.operand != 0
                 && operand.operand != 1
                 && pointer_units.intersects(&operand.read_units)
@@ -412,13 +412,13 @@ fn classify_pointer_use(
             return None;
         }
         if reads_source {
-            let source_matches = inst
+            let source_matches = instruction
                 .operand_footprint(0)
                 .is_some_and(|operand| operand_matches_pointer(operand, pointer));
             return source_matches.then_some((0, slot_byte_size, false));
         }
         if reads_dest {
-            let dest_matches = inst
+            let dest_matches = instruction
                 .operand_footprint(1)
                 .is_some_and(|operand| operand_matches_pointer(operand, pointer));
             if !dest_matches {
@@ -426,14 +426,18 @@ fn classify_pointer_use(
             }
             let full_write = in_origin_block
                 && base_offset == 0
-                && (has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size)
-                    || constant_count_equals(selected, block, position, 2, slot_byte_size));
+                && (has_full_slot_write_access(
+                    selected,
+                    selected_instruction.id,
+                    slot,
+                    slot_byte_size,
+                ) || constant_count_equals(selected, block, position, 2, slot_byte_size));
             return Some((0, slot_byte_size, full_write));
         }
         return None;
     }
     if matches!(
-        selected_inst.kind,
+        selected_instruction.kind,
         SelectedInstructionKind::CallUnit {
             target: SelectedCallTarget::Machine(_),
         } | SelectedInstructionKind::CallScalar {
@@ -445,14 +449,14 @@ fn classify_pointer_use(
         let call_contract = selected
             .calls
             .iter()
-            .find(|contract| contract.instruction == selected_inst.id)?;
+            .find(|contract| contract.instruction == selected_instruction.id)?;
         if call_contract.call.suspension_crossing.is_some()
             || !call_contract.call.descriptor_origins.is_empty()
         {
             return None;
         }
         let mut read_count = 0usize;
-        for operand in inst.operands {
+        for operand in instruction.operands {
             if pointer_units.intersects(&operand.read_units) {
                 if !operand_matches_pointer(operand, pointer) {
                     return None;
@@ -463,12 +467,12 @@ fn classify_pointer_use(
         if read_count == 0 {
             return None;
         }
-        let is_indirect_sret_operand = !selected_inst.operands.is_empty()
-            && selected_inst
+        let is_indirect_sret_operand = !selected_instruction.operands.is_empty()
+            && selected_instruction
                 .operands
                 .iter()
                 .all(|operand| operand.access == RegisterOperandAccess::Use)
-            && inst
+            && instruction
                 .operands
                 .last()
                 .is_some_and(|last| operand_matches_pointer(last, pointer))
@@ -481,11 +485,11 @@ fn classify_pointer_use(
             && base_offset == 0
             && read_count == 1
             && matches!(
-                selected_inst.kind,
+                selected_instruction.kind,
                 SelectedInstructionKind::CallAggregate { .. }
             )
             && is_indirect_sret_operand
-            && !has_slot_read_access(selected, selected_inst.id, slot)
+            && !has_slot_read_access(selected, selected_instruction.id, slot)
             && (call_contract
                 .call
                 .structural_result
@@ -494,7 +498,12 @@ fn classify_pointer_use(
                     Some(result.place) == slot.structural_place()
                         && call_contract.owner.operation() == slot.operation()
                 })
-                || has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size));
+                || has_full_slot_write_access(
+                    selected,
+                    selected_instruction.id,
+                    slot,
+                    slot_byte_size,
+                ));
         return Some((0, slot_byte_size, is_sret_write));
     }
     None
@@ -536,7 +545,7 @@ impl VisitedBlocks {
     }
 
     #[inline]
-    fn mark(&mut self, block: usize, vreg: VirtualRegisterId) -> VisitState {
+    fn mark(&mut self, block: usize, virtual_register: VirtualRegisterId) -> VisitState {
         match self {
             Self::Inline {
                 mask,
@@ -551,7 +560,7 @@ impl VisitedBlocks {
                             (override_block == block).then_some(register)
                         })
                         .or(*common_vreg);
-                    if recorded == Some(vreg) {
+                    if recorded == Some(virtual_register) {
                         VisitState::AlreadyVisitedSameRegister
                     } else {
                         VisitState::ConflictingRegister
@@ -559,19 +568,21 @@ impl VisitedBlocks {
                 } else {
                     *mask |= bit;
                     match *common_vreg {
-                        None => *common_vreg = Some(vreg),
-                        Some(common) if common == vreg => {}
-                        Some(_) => overrides.push((block, vreg)),
+                        None => *common_vreg = Some(virtual_register),
+                        Some(common) if common == virtual_register => {}
+                        Some(_) => overrides.push((block, virtual_register)),
                     }
                     VisitState::FirstVisit
                 }
             }
             Self::Large(entries) => match entries[block] {
                 None => {
-                    entries[block] = Some(vreg);
+                    entries[block] = Some(virtual_register);
                     VisitState::FirstVisit
                 }
-                Some(existing) if existing == vreg => VisitState::AlreadyVisitedSameRegister,
+                Some(existing) if existing == virtual_register => {
+                    VisitState::AlreadyVisitedSameRegister
+                }
                 Some(_) => VisitState::ConflictingRegister,
             },
         }
@@ -638,12 +649,12 @@ impl<'a> PendingBlocks<'a> {
 
 fn edge_escapes_pointer(
     edge: &selected_instructions::SelectedSuccessor,
-    vreg: VirtualRegisterId,
+    virtual_register: VirtualRegisterId,
 ) -> bool {
     if edge.bindings.iter().any(|binding| {
         matches!(
             binding.transport,
-            SelectedValueTransport::Registers { argument, .. } if argument == vreg
+            SelectedValueTransport::Registers { argument, .. } if argument == virtual_register
         )
     }) {
         return true;
@@ -652,7 +663,9 @@ fn edge_escapes_pointer(
         .structural_bindings
         .iter()
         .any(|binding| match binding.transport {
-            SelectedStructuralTransport::WholeValue { argument, .. } => argument == vreg,
+            SelectedStructuralTransport::WholeValue { argument, .. } => {
+                argument == virtual_register
+            }
             SelectedStructuralTransport::Address {
                 base: SelectedAddressBase::Register(argument),
                 ..
@@ -660,7 +673,7 @@ fn edge_escapes_pointer(
             | SelectedStructuralTransport::ScalarReference {
                 base: SelectedAddressBase::Register(argument),
                 ..
-            } => argument == vreg,
+            } => argument == virtual_register,
             SelectedStructuralTransport::Unused
             | SelectedStructuralTransport::Address { .. }
             | SelectedStructuralTransport::ScalarReference { .. } => false,
@@ -671,14 +684,14 @@ fn edge_escapes_pointer(
     if let Some(case) = &edge.structural_case {
         if matches!(
             case.source,
-            SelectedCaseDispatchSource::Borrowed { pointer, .. } if pointer == vreg
+            SelectedCaseDispatchSource::Borrowed { pointer, .. } if pointer == virtual_register
         ) {
             return true;
         }
         if case.payloads.iter().any(|payload| {
             matches!(
                 payload.transport,
-                SelectedCasePayloadTransport::Registers { argument, .. } if argument == vreg
+                SelectedCasePayloadTransport::Registers { argument, .. } if argument == virtual_register
             )
         }) {
             return true;
@@ -763,7 +776,7 @@ pub(super) fn confined_accesses(
     let mut crossed_direct_call_clobber = false;
     let mut budget = 4096usize;
     let mut killed = false;
-    for (position, inst) in function
+    for (position, instruction) in function
         .blocks
         .at(origin)
         .instructions
@@ -772,36 +785,36 @@ pub(super) fn confined_accesses(
         .skip(point + 1)
     {
         budget = budget.checked_sub(1)?;
-        if pointer_units.intersects(&inst.implicit_unit_uses) {
+        if pointer_units.intersects(&instruction.implicit_unit_uses) {
             return None;
         }
-        if pointer_units.intersects(&inst.unit_uses) {
-            let selected_inst = selected_instruction_at(selected, origin, position)?;
+        if pointer_units.intersects(&instruction.unit_uses) {
+            let selected_instruction = selected_instruction_at(selected, origin, position)?;
             if let Some(destination) =
-                in_place_pointer_copy(&inst, selected_inst, pointer, &pointer_units)
+                in_place_pointer_copy(&instruction, selected_instruction, pointer, &pointer_units)
             {
                 pointer = destination;
                 continue;
             }
             // An in-place index calculation leaves only one address to
             // track. A later load may read any byte of the original home.
-            if inst.address().is_none()
+            if instruction.address().is_none()
                 && !indexed
                 && matches!(
-                    selected_inst.kind,
+                    selected_instruction.kind,
                     SelectedInstructionKind::AddShiftedLeftI64 { .. }
                 )
             {
-                let [_, _, destination] = inst.operands else {
+                let [_, _, destination] = instruction.operands else {
                     return None;
                 };
-                if !reads_only_as_base(0, &inst, pointer, &pointer_units)
+                if !reads_only_as_base(0, &instruction, pointer, &pointer_units)
                     || destination.view != pointer.view
                     || destination.storage_units.as_slice() != units
                     || destination.write_units.as_slice() != units
                     || destination.write_semantics != Some(RegisterWriteSemantics::ExactView)
-                    || pointer_units.intersects(&inst.unit_clobbers)
-                    || pointer_units.intersects(&inst.implicit_unit_clobbers)
+                    || pointer_units.intersects(&instruction.unit_clobbers)
+                    || pointer_units.intersects(&instruction.implicit_unit_clobbers)
                 {
                     return None;
                 }
@@ -810,8 +823,8 @@ pub(super) fn confined_accesses(
                 continue;
             }
             let (start, end, write) = classify_pointer_use(
-                &inst,
-                selected_inst,
+                &instruction,
+                selected_instruction,
                 selected,
                 origin,
                 position,
@@ -833,20 +846,20 @@ pub(super) fn confined_accesses(
                 write,
             });
         }
-        if overwritten(&inst, pointer) || fully_implicitly_defined(&inst, pointer) {
+        if overwritten(&instruction, pointer) || fully_implicitly_defined(&instruction, pointer) {
             killed = true;
             break;
         }
-        if pointer_units.intersects(&inst.unit_defs)
-            || pointer_units.intersects(&inst.implicit_unit_defs)
+        if pointer_units.intersects(&instruction.unit_defs)
+            || pointer_units.intersects(&instruction.implicit_unit_defs)
         {
             return None;
         }
-        if pointer_units.intersects(&inst.unit_clobbers)
-            || pointer_units.intersects(&inst.implicit_unit_clobbers)
+        if pointer_units.intersects(&instruction.unit_clobbers)
+            || pointer_units.intersects(&instruction.implicit_unit_clobbers)
         {
-            let selected_inst = selected_instruction_at(selected, origin, position)?;
-            if is_opaque_call(selected_inst) && fully_clobbered(&inst, pointer) {
+            let selected_instruction = selected_instruction_at(selected, origin, position)?;
+            if is_opaque_call(selected_instruction) && fully_clobbered(&instruction, pointer) {
                 killed = true;
                 break;
             }
@@ -856,7 +869,7 @@ pub(super) fn confined_accesses(
             // Never treat a direct call's conservative clobber as a must-kill:
             // keep walking so post-call accesses through `pointer` remain
             // tracked (and disallow killing writes past the call).
-            if is_direct_internal_call(selected_inst) {
+            if is_direct_internal_call(selected_instruction) {
                 crossed_direct_call_clobber = true;
                 continue;
             }
@@ -878,22 +891,25 @@ pub(super) fn confined_accesses(
     )?;
     while let Some((block, mut block_pointer)) = pending.pop() {
         let mut block_killed = false;
-        for (position, inst) in function.blocks.at(block).instructions.iter().enumerate() {
+        for (position, instruction) in function.blocks.at(block).instructions.iter().enumerate() {
             budget = budget.checked_sub(1)?;
-            if pointer_units.intersects(&inst.implicit_unit_uses) {
+            if pointer_units.intersects(&instruction.implicit_unit_uses) {
                 return None;
             }
-            if pointer_units.intersects(&inst.unit_uses) {
-                let selected_inst = selected_instruction_at(selected, block, position)?;
-                if let Some(destination) =
-                    in_place_pointer_copy(&inst, selected_inst, block_pointer, &pointer_units)
-                {
+            if pointer_units.intersects(&instruction.unit_uses) {
+                let selected_instruction = selected_instruction_at(selected, block, position)?;
+                if let Some(destination) = in_place_pointer_copy(
+                    &instruction,
+                    selected_instruction,
+                    block_pointer,
+                    &pointer_units,
+                ) {
                     block_pointer = destination;
                     continue;
                 }
                 let (start, end, write) = classify_pointer_use(
-                    &inst,
-                    selected_inst,
+                    &instruction,
+                    selected_instruction,
                     selected,
                     block,
                     position,
@@ -915,24 +931,28 @@ pub(super) fn confined_accesses(
                     write,
                 });
             }
-            if overwritten(&inst, block_pointer) || fully_implicitly_defined(&inst, block_pointer) {
+            if overwritten(&instruction, block_pointer)
+                || fully_implicitly_defined(&instruction, block_pointer)
+            {
                 block_killed = true;
                 break;
             }
-            if pointer_units.intersects(&inst.unit_defs)
-                || pointer_units.intersects(&inst.implicit_unit_defs)
+            if pointer_units.intersects(&instruction.unit_defs)
+                || pointer_units.intersects(&instruction.implicit_unit_defs)
             {
                 return None;
             }
-            if pointer_units.intersects(&inst.unit_clobbers)
-                || pointer_units.intersects(&inst.implicit_unit_clobbers)
+            if pointer_units.intersects(&instruction.unit_clobbers)
+                || pointer_units.intersects(&instruction.implicit_unit_clobbers)
             {
-                let selected_inst = selected_instruction_at(selected, block, position)?;
-                if is_opaque_call(selected_inst) && fully_clobbered(&inst, block_pointer) {
+                let selected_instruction = selected_instruction_at(selected, block, position)?;
+                if is_opaque_call(selected_instruction)
+                    && fully_clobbered(&instruction, block_pointer)
+                {
                     block_killed = true;
                     break;
                 }
-                if is_direct_internal_call(selected_inst) {
+                if is_direct_internal_call(selected_instruction) {
                     continue;
                 }
                 return None;
@@ -967,11 +987,11 @@ mod tests {
     use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
     use std::sync::Arc;
 
-    fn dummy_footprint(vreg: u32, view: u16, unit: u16) -> PhysicalOperandFootprint {
+    fn dummy_footprint(virtual_register: u32, view: u16, unit: u16) -> PhysicalOperandFootprint {
         let units = RegisterUnitList::from_slice(&[RegisterUnitId(unit)]);
         PhysicalOperandFootprint {
             operand: 0,
-            virtual_register: VirtualRegisterId(vreg),
+            virtual_register: VirtualRegisterId(virtual_register),
             class: RegisterClassId(0),
             view: RegisterViewId(view),
             access: RegisterOperandAccess::Def,
@@ -984,52 +1004,58 @@ mod tests {
 
     #[test]
     fn visited_and_pending_blocks_handle_inline_and_overflow() {
-        let r0 = VirtualRegisterId(0);
-        let r1 = VirtualRegisterId(1);
+        let virtual_register_0 = VirtualRegisterId(0);
+        let virtual_register_1 = VirtualRegisterId(1);
         let mut inline_visited = VisitedBlocks::new(128);
         assert!(matches!(
             inline_visited,
             VisitedBlocks::Inline { mask: 0, .. }
         ));
-        assert!(matches!(inline_visited.mark(0, r0), VisitState::FirstVisit));
         assert!(matches!(
-            inline_visited.mark(0, r0),
-            VisitState::AlreadyVisitedSameRegister
-        ));
-        assert!(matches!(
-            inline_visited.mark(0, r1),
-            VisitState::ConflictingRegister
-        ));
-        assert!(matches!(
-            inline_visited.mark(127, r1),
+            inline_visited.mark(0, virtual_register_0),
             VisitState::FirstVisit
         ));
         assert!(matches!(
-            inline_visited.mark(127, r1),
+            inline_visited.mark(0, virtual_register_0),
             VisitState::AlreadyVisitedSameRegister
         ));
         assert!(matches!(
-            inline_visited.mark(127, r0),
+            inline_visited.mark(0, virtual_register_1),
+            VisitState::ConflictingRegister
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, virtual_register_1),
+            VisitState::FirstVisit
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, virtual_register_1),
+            VisitState::AlreadyVisitedSameRegister
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, virtual_register_0),
             VisitState::ConflictingRegister
         ));
 
         let mut large_visited = VisitedBlocks::new(160);
         assert!(matches!(large_visited, VisitedBlocks::Large(_)));
-        assert!(matches!(large_visited.mark(0, r0), VisitState::FirstVisit));
         assert!(matches!(
-            large_visited.mark(0, r0),
-            VisitState::AlreadyVisitedSameRegister
-        ));
-        assert!(matches!(
-            large_visited.mark(0, r1),
-            VisitState::ConflictingRegister
-        ));
-        assert!(matches!(
-            large_visited.mark(159, r1),
+            large_visited.mark(0, virtual_register_0),
             VisitState::FirstVisit
         ));
         assert!(matches!(
-            large_visited.mark(159, r1),
+            large_visited.mark(0, virtual_register_0),
+            VisitState::AlreadyVisitedSameRegister
+        ));
+        assert!(matches!(
+            large_visited.mark(0, virtual_register_1),
+            VisitState::ConflictingRegister
+        ));
+        assert!(matches!(
+            large_visited.mark(159, virtual_register_1),
+            VisitState::FirstVisit
+        ));
+        assert!(matches!(
+            large_visited.mark(159, virtual_register_1),
             VisitState::AlreadyVisitedSameRegister
         ));
 

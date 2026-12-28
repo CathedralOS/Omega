@@ -1,7 +1,7 @@
 // Transfer a complete set of bundled and local Product requests before the command
 // reuses the interpreter or its child buffers. The request owns the locator.
 // The issuer owns an explicit alias and the selected child owns its default.
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -19,29 +19,29 @@ public machine apply(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = manifest.text_len;
     let before: u64 = manifest.dependency_count;
     let prior_services: u64 = manifest.service_count;
-    let text_cap: u64 = |planner|::manifest_text_slice(manifest_buffers).length;
+    let text_capacity: u64 = |planner|::manifest_text_slice(manifest_buffers).length;
     let result: |children|::Result = match {
         manifest.dependency_count != 0 || prior_services != 0 || manifest.has_invalid_dependency -> |children|::Result::InvalidRegistration,
-        manifest.has_capacity_overflow || start > text_cap -> |children|::Result::Capacity,
+        manifest.has_capacity_overflow || start > text_capacity -> |children|::Result::Capacity,
         _ -> {
             let checked: |children|::Result = |children|::check(host, host_bufs, work);
             match checked {
                 |children|::Result::Checked { count } -> {
                     let used: u64 = host.used;
                     let names: u64 = work.used;
-                    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+                    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
                     let host_text: @[u8] = |requests|::text_slice(host_bufs);
                     let work_names: @[u8] = |children|::names_slice(work);
                     let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
                     match {
-                        count > host_deps.length || count > work_bindings.length || used > host_text.length || names > work_names.length ->
+                        count > host_dependencies.length || count > work_bindings.length || used > host_text.length || names > work_names.length ->
                             |children|::Result::Capacity,
-                        _ -> append(host, host_bufs, @host_deps[..count], work, @host_text[..used], @work_names[..names], manifest, manifest_buffers, 0)
+                        _ -> append(host, host_bufs, @host_dependencies[..count], work, @host_text[..used], @work_names[..names], manifest, manifest_buffers, 0)
                     }
                 },
                 _ -> checked
@@ -64,7 +64,7 @@ public machine apply(
 
 machine append(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     rows: @[|requests|::Dependency],
     work: @|children|::Workspace,
     issued: @[u8],
@@ -74,7 +74,7 @@ machine append(
     index: u64
 ) -> |children|::Result
     requires index <= rows.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by rows.length - index
 {
     let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
@@ -108,12 +108,12 @@ machine append(
                         false -> result,
                         true -> {
                             set_dep_identity(manifest_buffers, index, work_keys[index]);
-                            transfer_reach(host, host_bufs, rows[index], index, manifest, manifest_buffers)
+                            transfer_reach(host, host_buffers, rows[index], index, manifest, manifest_buffers)
                         }
                     };
                     match transferred in |children|::Result::Retained {
                         false -> transferred,
-                        true -> append(host, host_bufs, rows, work, issued, names, manifest, manifest_buffers, index + 1)
+                        true -> append(host, host_buffers, rows, work, issued, names, manifest, manifest_buffers, index + 1)
                     }
                 }
             }
@@ -127,10 +127,10 @@ machine set_dep_identity(
     slot: u64,
     identity: |planner|::DependencyIdentity
 ) {
-    let deps_mut: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
-    match slot < deps_mut.length {
+    let mutable_dependencies: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
+    match slot < mutable_dependencies.length {
         true -> {
-            deps_mut[slot].identity = identity;
+            mutable_dependencies[slot].identity = identity;
         },
         false -> {}
     };
@@ -141,18 +141,18 @@ machine set_dep_identity(
 // the receiving package and target are known.
 machine transfer_reach(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     row: |requests|::Dependency,
     dependency: u64,
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let used: u64 = host.roots.service_bytes;
     let owner: |tickets|::Owner = host.roots.owner;
-    let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
-    let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_bufs);
+    let host_service_ids: @[u32] = |requests|::service_ids_slice(host_buffers);
+    let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_buffers);
     let outcome: |children|::Result = match {
         row.service_count == 0 && row.deferred_count == 0 -> |children|::Result::Retained,
         owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner) -> |children|::Result::InvalidRegistration,
@@ -188,7 +188,7 @@ machine copy_reach(
     index: u64
 ) -> |children|::Result
     requires index <= count
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by count - index
 {
     let outcome: |children|::Result = match {
@@ -221,7 +221,7 @@ machine store(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |children|::Result = match {
         alias.length == 0 || alias.offset > pool.length || alias.length > pool.length - alias.offset -> |children|::Result::InvalidRegistration,

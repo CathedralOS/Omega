@@ -1110,8 +1110,8 @@ mod refusal_tests {
     #[test]
     fn semantics_refusal_separates_malformed_ir_from_unsupported_carriers() {
         let machine = MachineId::new(1).unwrap();
-        let op = OperationId::new(2).unwrap();
-        let refuse = semantics_refusal(machine, op);
+        let operation_id = OperationId::new(2).unwrap();
+        let refuse = semantics_refusal(machine, operation_id);
         let malformed = refuse(terminal_semantics::OperationSemanticError::UnknownValue(
             ValueId::new(9).unwrap(),
         ));
@@ -1270,7 +1270,7 @@ mod refusal_tests {
             contract: &contract,
             tables: &tables,
         };
-        for err in [
+        for error in [
             bindings
                 .field(
                     semantic_vocabulary::ContentPlaceVersion::Current,
@@ -1293,7 +1293,7 @@ mod refusal_tests {
                 )
                 .unwrap_err(),
         ] {
-            let refused = err.refusal(machine, concerns);
+            let refused = error.refusal(machine, concerns);
             assert_eq!(
                 refused.reason,
                 RefusalReason::ForeignIdentity,

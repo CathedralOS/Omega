@@ -23,7 +23,7 @@ pub(super) fn layout_type_operand<'a>(
     {
         return None;
     }
-    let args = if call.callee.is_valid()
+    let arguments = if call.callee.is_valid()
         && let ExpressionNode::Name {
             application: Some(application),
             ..
@@ -39,7 +39,7 @@ pub(super) fn layout_type_operand<'a>(
     } else {
         &call.machine_arguments
     };
-    let [operand] = args.as_ref() else {
+    let [operand] = arguments.as_ref() else {
         return None;
     };
     (operand.const_literal.is_none() && operand.evidence_projection.is_none()).then_some(operand)
@@ -245,7 +245,7 @@ pub(super) fn evaluate_exact_rational_const(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     fractional: &mut bool,
-    fractional_expr: &mut Option<ExpressionHandle>,
+    fractional_expression: &mut Option<ExpressionHandle>,
 ) -> Option<(i128, i128)> {
     match syntax.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => {
@@ -256,43 +256,51 @@ pub(super) fn evaluate_exact_rational_const(
             Some((value, 1))
         }
         ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
-            evaluate_exact_rational_const(syntax, block.tail, fractional, fractional_expr)
+            evaluate_exact_rational_const(syntax, block.tail, fractional, fractional_expression)
         }
         ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
-            let (l_num, l_den) =
-                evaluate_exact_rational_const(syntax, binary.left, fractional, fractional_expr)?;
-            let (r_num, r_den) =
-                evaluate_exact_rational_const(syntax, binary.right, fractional, fractional_expr)?;
+            let (l_num, l_den) = evaluate_exact_rational_const(
+                syntax,
+                binary.left,
+                fractional,
+                fractional_expression,
+            )?;
+            let (r_num, r_den) = evaluate_exact_rational_const(
+                syntax,
+                binary.right,
+                fractional,
+                fractional_expression,
+            )?;
             match binary.operator {
                 BinaryOperator::Add => {
                     let num = l_num
                         .checked_mul(r_den)?
                         .checked_add(r_num.checked_mul(l_den)?)?;
-                    let den = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, den)
+                    let denominator = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, denominator)
                 }
                 BinaryOperator::Subtract => {
                     let num = l_num
                         .checked_mul(r_den)?
                         .checked_sub(r_num.checked_mul(l_den)?)?;
-                    let den = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, den)
+                    let denominator = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, denominator)
                 }
                 BinaryOperator::Multiply => {
                     let num = l_num.checked_mul(r_num)?;
-                    let den = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, den)
+                    let denominator = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, denominator)
                 }
                 BinaryOperator::Divide => {
                     if r_num == 0 {
                         return None;
                     }
                     let num = l_num.checked_mul(r_den)?;
-                    let den = l_den.checked_mul(r_num)?;
-                    let reduced = reduce_rational(num, den)?;
+                    let denominator = l_den.checked_mul(r_num)?;
+                    let reduced = reduce_rational(num, denominator)?;
                     if reduced.1 != 1 {
                         *fractional = true;
-                        fractional_expr.get_or_insert(expression);
+                        fractional_expression.get_or_insert(expression);
                     }
                     Some(reduced)
                 }
@@ -503,9 +511,9 @@ pub(super) fn wide_integer_literal(
             i128::try_from(magnitude).ok()?
         };
         if width < 128 {
-            let min_val = -(1i128 << (width - 1));
-            let max_val = (1i128 << (width - 1)) - 1;
-            if signed_value < min_val || signed_value > max_val {
+            let minimum_value = -(1i128 << (width - 1));
+            let maximum_value = (1i128 << (width - 1)) - 1;
+            if signed_value < minimum_value || signed_value > maximum_value {
                 return None;
             }
         }
@@ -589,11 +597,14 @@ pub(super) fn wrap_signed_to_width(value: i64, bit_width: Option<u32>) -> i64 {
     }
 }
 
-pub(super) fn is_untyped_numeric_const_expr(syntax: &SyntaxTrees, expr: ExpressionHandle) -> bool {
-    if !expr.is_valid() {
+pub(super) fn is_untyped_numeric_const_expr(
+    syntax: &SyntaxTrees,
+    expression: ExpressionHandle,
+) -> bool {
+    if !expression.is_valid() {
         return false;
     }
-    match syntax.expressions.expression(expr) {
+    match syntax.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => literal.landing().is_none(),
         ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
             is_untyped_numeric_const_expr(syntax, block.tail)
@@ -847,12 +858,12 @@ pub(super) fn evaluate_binary_const(
             }
         }
         (PreparedConstValue::Int(lhs), PreparedConstValue::Int(rhs)) => {
-            let (min_val, max_val) = signed_width_bounds(bit_width);
+            let (minimum_value, max_val) = signed_width_bounds(bit_width);
             match operator {
                 BinaryOperator::Add => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_add(rhs)
-                        .filter(|&value| value >= min_val && value <= max_val)
+                        .filter(|&value| value >= minimum_value && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -871,14 +882,14 @@ pub(super) fn evaluate_binary_const(
                         wrap_signed_to_width(lhs.wrapping_add(rhs), bit_width),
                     )),
                     ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_add(rhs).clamp(min_val, max_val),
+                        lhs.saturating_add(rhs).clamp(minimum_value, max_val),
                     )),
                     _ => None,
                 },
                 BinaryOperator::Subtract => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_sub(rhs)
-                        .filter(|&value| value >= min_val && value <= max_val)
+                        .filter(|&value| value >= minimum_value && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -897,14 +908,14 @@ pub(super) fn evaluate_binary_const(
                         wrap_signed_to_width(lhs.wrapping_sub(rhs), bit_width),
                     )),
                     ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_sub(rhs).clamp(min_val, max_val),
+                        lhs.saturating_sub(rhs).clamp(minimum_value, max_val),
                     )),
                     _ => None,
                 },
                 BinaryOperator::Multiply => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_mul(rhs)
-                        .filter(|&value| value >= min_val && value <= max_val)
+                        .filter(|&value| value >= minimum_value && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -923,7 +934,7 @@ pub(super) fn evaluate_binary_const(
                         wrap_signed_to_width(lhs.wrapping_mul(rhs), bit_width),
                     )),
                     ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_mul(rhs).clamp(min_val, max_val),
+                        lhs.saturating_mul(rhs).clamp(minimum_value, max_val),
                     )),
                     _ => None,
                 },
@@ -951,7 +962,7 @@ pub(super) fn evaluate_binary_const(
                     } else {
                         match lhs
                             .checked_div(rhs)
-                            .filter(|&value| value >= min_val && value <= max_val)
+                            .filter(|&value| value >= minimum_value && value <= max_val)
                         {
                             Some(result) => Some(PreparedConstValue::Int(result)),
                             None => {
@@ -1141,10 +1152,10 @@ pub(super) fn evaluate_cast_const(
     match (row.kind, value) {
         (TypeKind::Int, PreparedConstValue::Uint(unsigned_value)) => {
             if row.data_first == 1 {
-                let (min_val, max_val) = signed_width_bounds(bit_width);
+                let (minimum_value, max_val) = signed_width_bounds(bit_width);
                 match i64::try_from(unsigned_value)
                     .ok()
-                    .filter(|&value| value >= min_val && value <= max_val)
+                    .filter(|&value| value >= minimum_value && value <= max_val)
                 {
                     Some(converted) => Some(PreparedConstValue::Int(converted)),
                     None => {
@@ -1197,8 +1208,8 @@ pub(super) fn evaluate_cast_const(
                     }
                 }
             } else {
-                let (min_val, max_val) = signed_width_bounds(bit_width);
-                if signed_value >= min_val && signed_value <= max_val {
+                let (minimum_value, max_val) = signed_width_bounds(bit_width);
+                if signed_value >= minimum_value && signed_value <= max_val {
                     Some(PreparedConstValue::Int(signed_value))
                 } else {
                     record_const_refusal_if_required(

@@ -1,6 +1,6 @@
 use calling/calling.omg as abi;
 use calling/platforms/posix/byte_view_calling.omg as byte_views;
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 
 public boundary trait LinuxX64VirtualMemoryIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine mprotect(
@@ -8,14 +8,14 @@ public boundary trait LinuxX64VirtualMemoryIo: |abi|::Calling<|byte_views|::Linu
         length: u64,
         protection: i32
     ) -> i64
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine madvise(
         base: u64,
         length: u64,
         advice: i32
     ) -> i64
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine mmap(
         addr: u64,
@@ -25,11 +25,11 @@ public boundary trait LinuxX64VirtualMemoryIo: |abi|::Calling<|byte_views|::Linu
         fd: i64,
         offset: u64
     ) -> i64
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine munmap(
         addr: u64,
         len: u64
     ) -> i64
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 }

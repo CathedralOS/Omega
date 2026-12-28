@@ -278,8 +278,8 @@ impl VectorSsaPlan {
             for parameter in &block.parameters {
                 next_value_raw = next_value_raw.max(parameter.value.get().saturating_add(1));
             }
-            for inst in &block.instructions {
-                if let Some(result) = inst.result {
+            for instruction in &block.instructions {
+                if let Some(result) = instruction.result {
                     next_value_raw = next_value_raw.max(result.value.get().saturating_add(1));
                 }
             }
@@ -289,7 +289,7 @@ impl VectorSsaPlan {
             let selected_block = SelectedBlockId(
                 u32::try_from(block_index).map_err(|_| SelectedInstructionError::custody())?,
             );
-            let mut next_param_idx = block.parameters.len();
+            let mut next_parameter_index = block.parameters.len();
             let start = self
                 .block_parameters
                 .partition_point(|entry| entry.source_block < block.id);
@@ -301,27 +301,27 @@ impl VectorSsaPlan {
             }
             for entry in &mut self.block_parameters[start..end] {
                 entry.selected_block = selected_block;
-                let reg_class = class_for_width(entry.spec.chunk_bytes)?;
+                let register_class = class_for_width(entry.spec.chunk_bytes)?;
                 let scalar_type = vector_scalar_type(entry.spec.chunk_bytes)?;
                 let count = usize::from(entry.chunk_count);
                 for slot in entry.chunks.iter_mut().take(count) {
                     let source_value = ValueId::new(next_value_raw)
                         .ok_or_else(SelectedInstructionError::custody)?;
                     next_value_raw = next_value_raw.saturating_add(1);
-                    let vreg_id = VirtualRegisterId(
+                    let virtual_register_id = VirtualRegisterId(
                         u32::try_from(registers.len())
                             .map_err(|_| SelectedInstructionError::custody())?,
                     );
-                    let position = u32::try_from(next_param_idx)
+                    let position = u32::try_from(next_parameter_index)
                         .map_err(|_| SelectedInstructionError::custody())?;
                     registers.push(VirtualRegister {
-                        id: vreg_id,
+                        id: virtual_register_id,
                         scalar_type,
-                        class: reg_class,
+                        class: register_class,
                         origin: VirtualRegisterOrigin::BlockParameter {
                             source_value,
                             block: selected_block,
-                            parameter_index: next_param_idx,
+                            parameter_index: next_parameter_index,
                         },
                         definition_site: Some(ValueDefinitionSite::TransportParameter {
                             block: block.id,
@@ -329,8 +329,8 @@ impl VectorSsaPlan {
                         }),
                         entry_fixed_view: None,
                     });
-                    *slot = (source_value, vreg_id);
-                    next_param_idx += 1;
+                    *slot = (source_value, virtual_register_id);
+                    next_parameter_index += 1;
                 }
             }
         }
@@ -394,12 +394,12 @@ impl VectorSsaPlan {
             .map(|b_idx| {
                 let mut f = proved_block_features[b_idx];
                 if has_256 {
-                    for inst in &source.blocks[b_idx].instructions {
-                        if is_int256_op(&inst.kind) {
+                    for instruction in &source.blocks[b_idx].instructions {
+                        if is_int256_op(&instruction.kind) {
                             f = f.union(
                                 X86FeatureSet::from_feature(X86TargetFeature::Avx2).with_implied(),
                             );
-                        } else if is_f32x8_op(&inst.kind) {
+                        } else if is_f32x8_op(&instruction.kind) {
                             f = f.union(
                                 X86FeatureSet::from_feature(X86TargetFeature::Avx).with_implied(),
                             );
@@ -812,14 +812,14 @@ impl VectorSsaPlan {
             let mut worklist = simd_places.clone();
             while let Some(place) = worklist.pop() {
                 let start = simd_edges.partition_point(|&(a, _)| a < place);
-                let mut i = start;
-                while i < simd_edges.len() && simd_edges[i].0 == place {
-                    let neighbor = simd_edges[i].1;
+                let mut simd_edge_index = start;
+                while simd_edge_index < simd_edges.len() && simd_edges[simd_edge_index].0 == place {
+                    let neighbor = simd_edges[simd_edge_index].1;
                     if let Err(pos) = simd_places.binary_search(&neighbor) {
                         simd_places.insert(pos, neighbor);
                         worklist.push(neighbor);
                     }
-                    i += 1;
+                    simd_edge_index += 1;
                 }
             }
         }
@@ -1329,7 +1329,7 @@ impl VectorSsaPlan {
                         && !place_aliasing::is_view_descriptor(source, result.structural_type)
                         && !place_aliasing.is_fragment_eligible(*src_place) =>
                     {
-                        let src_is_small_owned_param =
+                        let source_is_small_owned_parameter =
                             crate::instruction_selection::selection::arrival_parameter_input::parameter(
                                 source,
                                 *src_place,
@@ -1341,7 +1341,7 @@ impl VectorSsaPlan {
                                         .shape(parameter.structural_type)
                                         .is_ok_and(|param_shape| param_shape.byte_size <= 16)
                             });
-                        if !src_is_small_owned_param
+                        if !source_is_small_owned_parameter
                             && let operation_operands::structural_stores::StructuralCopyPath::Ordinary(
                                 segments,
                             ) = path
@@ -2198,13 +2198,13 @@ impl VectorSsaPlan {
                     && let CandidateKind::BlockParameter { source_block, .. } = kind
                 {
                     let mut incoming_count = 0usize;
-                    for (pred_idx, pred_block) in source.blocks.iter().enumerate() {
+                    for (pred_index, pred_block) in source.blocks.iter().enumerate() {
                         for succ in terminator_structural_successors(&pred_block.terminator) {
                             if succ.target != source_block {
                                 continue;
                             }
                             incoming_count += 1;
-                            if !block_admits_chunk(pred_idx, spec.chunk_bytes) {
+                            if !block_admits_chunk(pred_index, spec.chunk_bytes) {
                                 reject_reason =
                                     Some(VectorMemoryReason::UnsupportedBlockVectorFeature);
                                 break;
@@ -2284,13 +2284,14 @@ impl VectorSsaPlan {
                             }
                             continue;
                         }
-                        let inst = &source.blocks[block_index].instructions[inst_u32 as usize];
-                        if is_defining_mention(kind, inst.operation, place, place_aliasing) {
+                        let instruction =
+                            &source.blocks[block_index].instructions[inst_u32 as usize];
+                        if is_defining_mention(kind, instruction.operation, place, place_aliasing) {
                             continue;
                         }
                         if let Err(reason) = instruction_admits_vector_place(
                             place_target,
-                            inst,
+                            instruction,
                             BlockVectorFeatures {
                                 chunk: block_features[block_index],
                                 proved: proved_block_features[block_index],
@@ -2311,7 +2312,7 @@ impl VectorSsaPlan {
                             && let Some(chunk_index) = staged_scalar_lane_read_chunk(
                                 source,
                                 target_env,
-                                inst,
+                                instruction,
                                 place,
                                 spec,
                                 constraints,

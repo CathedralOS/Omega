@@ -5,7 +5,7 @@ use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as w
 use {build_host_requests}/dependency_options.omg as options;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Catalog {
     count: u64;
@@ -38,7 +38,7 @@ public machine allocate_dynamic(
     initial_services: u64,
     initial_parents: u64
 ) -> DynamicCatalogOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let initial_slots: u64 = match initial_services <= 9223372036854775807u64 {
         true -> initial_services * 2u64,
@@ -56,7 +56,7 @@ public machine allocate_dynamic(
         initial_slots: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<u64>(initial_slots) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -74,7 +74,7 @@ public machine allocate_dynamic(
         initial_services: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<|options|::ServiceNode>(initial_services) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -95,7 +95,7 @@ public machine allocate_dynamic(
         initial_services: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<|paths|::PathSpan>(initial_services) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -116,7 +116,7 @@ public machine allocate_dynamic(
         names_buf: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<u64>(initial_parents) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -144,7 +144,7 @@ public machine allocate_dynamic(
 public machine release_dynamic(
     catalog: DynamicCatalog
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { ids, index_slots, services, names, parents } = move catalog;
     |dynamic_buffer|::release::<u64>(move ids);
@@ -172,7 +172,7 @@ public machine load_dynamic(
     parents: @[u64],
     identity_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match |dynamic_buffer|::len::<u64>(@catalog.ids) != 0u64 || |dynamic_buffer|::len::<u64>(@catalog.parents) != 0u64 {
         true -> false,
@@ -282,11 +282,11 @@ machine insert_id_index_slot(
                     match existing >= ids.length || ids[existing] == service {
                         true -> false,
                         false -> {
-                            let next_pos: u64 = match position + 1u64 == index_slots.length {
+                            let next_position: u64 = match position + 1u64 == index_slots.length {
                                 true -> 0u64,
                                 false -> position + 1u64
                             };
-                            insert_id_index_slot(ids, index_slots, entry_index, service, next_pos, probes_left - 1u64)
+                            insert_id_index_slot(ids, index_slots, entry_index, service, next_position, probes_left - 1u64)
                         }
                     }
                 }
@@ -371,11 +371,11 @@ machine probe_slot_indexed(
                             match ids[entry_index] == service {
                                 true -> entry_index,
                                 false -> {
-                                    let next_pos: u64 = match position + 1u64 == index_slots.length {
+                                    let next_position: u64 = match position + 1u64 == index_slots.length {
                                         true -> 0u64,
                                         false -> position + 1u64
                                     };
-                                    probe_slot_indexed(ids, index_slots, service, next_pos, probes_left - 1u64)
+                                    probe_slot_indexed(ids, index_slots, service, next_position, probes_left - 1u64)
                                 }
                             }
                     }
@@ -435,14 +435,14 @@ machine validate_and_copy_rows(
     rows: @[|wire|::ServiceDeclarationRow],
     parent_count: u64,
     identities: u64,
-    dst_ids: @mutable [u64],
-    dst_services: @mutable [|options|::ServiceNode],
+    destination_ids: @mutable [u64],
+    destination_services: @mutable [|options|::ServiceNode],
     index: u64,
     previous: u64,
     first: u64
 ) -> bool8
     requires index <= rows.length
-    requires rows.length <= dst_ids.length && rows.length <= dst_services.length
+    requires rows.length <= destination_ids.length && rows.length <= destination_services.length
     terminates by rows.length - index
 {
     let outcome: bool8 = match {
@@ -453,13 +453,22 @@ machine validate_and_copy_rows(
                 row.service_id <= previous || row.identity == 0 || (row.identity as u64) >= identities -> false,
                 row.parents_start != first || first > parent_count || row.parents_count > parent_count - first -> false,
                 _ -> {
-                    dst_ids[index] = row.service_id;
-                    dst_services[index] = |options|::ServiceNode {
+                    destination_ids[index] = row.service_id;
+                    destination_services[index] = |options|::ServiceNode {
                         identity_index: row.identity,
                         parent_start: row.parents_start,
                         parent_count: row.parents_count
                     };
-                    validate_and_copy_rows(rows, parent_count, identities, dst_ids, dst_services, index + 1, row.service_id, first + row.parents_count)
+                    validate_and_copy_rows(
+                        rows,
+                        parent_count,
+                        identities,
+                        destination_ids,
+                        destination_services,
+                        index + 1,
+                        row.service_id,
+                        first + row.parents_count
+                    )
                 }
             }
         }
@@ -625,20 +634,21 @@ public machine load_into(
     rows: @[|wire|::ServiceDeclarationRow],
     parents: @[u64],
     identity_count: u64,
-    dst_ids: @mutable [u64],
-    dst_services: @mutable [|options|::ServiceNode],
-    dst_parents: @mutable [u64],
+    destination_ids: @mutable [u64],
+    destination_services: @mutable [|options|::ServiceNode],
+    destination_parents: @mutable [u64],
     slots: @mutable [u64]
 ) -> bool8 {
     let outcome: bool8 = match {
-        rows.length > dst_ids.length || rows.length > dst_services.length || rows.length > slots.length || parents.length > dst_parents.length -> false,
-        !validate_and_copy_rows(rows, parents.length, identity_count, dst_ids, dst_services, 0, 0, 0) -> false,
+        rows.length > destination_ids.length || rows.length > destination_services.length || rows.length > slots.length || parents.length > destination_parents.length ->
+            false,
+        !validate_and_copy_rows(rows, parents.length, identity_count, destination_ids, destination_services, 0, 0, 0) -> false,
         _ -> {
-            heapsort_services(dst_ids, dst_services, rows.length);
+            heapsort_services(destination_ids, destination_services, rows.length);
             match {
-                rows.length > 1 && !identities_strictly_increasing(@dst_services[..rows.length], 1) -> false,
-                !build_id_index(@dst_ids[..rows.length], slots) -> false,
-                _ -> resolve_parents(@dst_ids[..rows.length], slots, parents, dst_parents, 0)
+                rows.length > 1 && !identities_strictly_increasing(@destination_services[..rows.length], 1) -> false,
+                !build_id_index(@destination_ids[..rows.length], slots) -> false,
+                _ -> resolve_parents(@destination_ids[..rows.length], slots, parents, destination_parents, 0)
             }
         }
     };

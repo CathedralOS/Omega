@@ -20,32 +20,32 @@ use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {compiler_facade}/consent/request_outcome.omg as req_outcome;
+use {omega}/language/core/process/program_launch.omg;
+use {compiler_facade}/consent/request_outcome.omg;
 use {cli_command_policies}/policy.omg as command_policies;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 
 use project_build/inputs/host_target.omg as hosted;
 use project_build/project_build.omg as build;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use project_build/planning/staged_entry.omg as staged;
 use project_build/inputs/build_directory.omg as output;
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments/arguments.omg as argv;
-use {system}/console/console.omg as out;
+use {system}/console/console.omg;
 use {system}/time/time_host.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {compiler_build_settings}/optimization_requests.omg as rollback;
-use {compiler_foundation}/optimization-selections/selections.omg as opt_sel;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 
 public machine list_profiles(
     root_arg_index: u64,
     argument: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -57,7 +57,7 @@ public machine list_profiles(
     };
     let outcome: bool8 = match end > 0 && end <= argument.length {
         false -> {
-            |err|::ErrorConsole::write_line("omega: cannot read profile source path");
+            |stderr|::ErrorConsole::write_line("omega: cannot read profile source path");
             false
         },
         true -> blocks? |parsed|::inspect(|parsed|::Query::BuildProfiles, @argument[..end])
@@ -73,22 +73,22 @@ machine write_u64_stderr(
     mutable buffer: [u8; 24];
     let byte_length: u64 = format_u64_digits(value, @mutable buffer[..]);
     match byte_length > 0 && byte_length <= buffer.length {
-        true -> |err|::ErrorConsole::write(@buffer[..byte_length]),
-        false -> |err|::ErrorConsole::write("0")
+        true -> |stderr|::ErrorConsole::write(@buffer[..byte_length]),
+        false -> |stderr|::ErrorConsole::write("0")
     };
 }
 
 machine format_u64_digits(
     value: u64,
-    out_buf: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> u64
-    ensures result <= out_buf.length
+    ensures result <= output_buffer.length
 {
     let outcome: u64 = match value == 0u64 {
         true ->
-            match out_buf.length > 0u64 {
+            match output_buffer.length > 0u64 {
                 true -> {
-                    out_buf[0u64] = 48u8;
+                    output_buffer[0u64] = 48u8;
                     1u64
                 },
                 false -> 0u64
@@ -96,7 +96,7 @@ machine format_u64_digits(
         false -> {
             mutable rev: [u8; 24];
             let count: u64 = collect_digits_rev(value, @mutable rev[..], 0u64);
-            copy_reversed(@rev[..], count, out_buf, 0u64)
+            copy_reversed(@rev[..], count, output_buffer, 0u64)
         }
     };
     outcome
@@ -170,11 +170,11 @@ machine write_stage_timing_text(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("stage ");
-    |err|::ErrorConsole::write(label);
-    |err|::ErrorConsole::write(": ");
+    |stderr|::ErrorConsole::write("stage ");
+    |stderr|::ErrorConsole::write(label);
+    |stderr|::ErrorConsole::write(": ");
     write_u64_stderr(ticks_to_ms(delta, freq));
-    |err|::ErrorConsole::write_line(" ms");
+    |stderr|::ErrorConsole::write_line(" ms");
 }
 
 machine emit_compile_observations(
@@ -204,9 +204,9 @@ machine emit_compile_observations(
                 },
                 false -> {}
             };
-            |err|::ErrorConsole::write("elapsed: ");
+            |stderr|::ErrorConsole::write("elapsed: ");
             write_u64_stderr(elapsed_ms);
-            |err|::ErrorConsole::write_line(" ms");
+            |stderr|::ErrorConsole::write_line(" ms");
         },
         false -> {}
     };
@@ -235,16 +235,16 @@ machine first_target_label(
 }
 
 machine write_failure_report_if_requested(
-    report_arg_index: u64,
+    report_argument_index: u64,
     target_name: @[u8],
     message: @[u8],
     windows: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
-    blocks? write_failure_report_with_roster_if_requested(report_arg_index, false, target_name, message, windows);
+    blocks? write_failure_report_with_roster_if_requested(report_argument_index, false, target_name, message, windows);
 }
 
 machine write_failure_report_with_roster_if_requested(
@@ -254,7 +254,7 @@ machine write_failure_report_with_roster_if_requested(
     message: @[u8],
     windows: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
@@ -286,7 +286,7 @@ machine write_bridge_failure_report_if_requested(
     err_buf: @mutable [u8],
     windows: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
@@ -339,7 +339,7 @@ machine write_bridge_failure_report_if_requested(
 }
 
 machine write_compile_report(
-    report_arg_index: u64,
+    report_argument_index: u64,
     entry: @[u8],
     rows: @[|output|::Directory],
     portable_manifest: @[u8],
@@ -348,20 +348,20 @@ machine write_compile_report(
     windows: bool8,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow],
-    outcome: |req_outcome|::CompilerRequestOutcome
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    outcome: |request_outcome|::CompilerRequestOutcome
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match report_arg_index == 0u64 {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match report_argument_index == 0u64 {
         true -> outcome,
         false -> {
-            match outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
+            match outcome.kind == |request_outcome|::OUTCOME_COMPLETE {
                 true ->
                     match blocks? |report|::write_with_validators(
-                            report_arg_index,
+                            report_argument_index,
                             entry,
                             rows,
                             portable_manifest,
@@ -371,8 +371,8 @@ machine write_compile_report(
                             validator_header,
                             validator_rows
                         ) {
-                        true -> |req_outcome|::outcome_complete(),
-                        false -> |req_outcome|::outcome_reject()
+                        true -> |request_outcome|::outcome_complete(),
+                        false -> |request_outcome|::outcome_reject()
                     },
                 false -> {
                     let failed_target: @[u8] = match rows.length > 0u64 {
@@ -380,9 +380,9 @@ machine write_compile_report(
                         false -> "host default"
                     };
                     let halt_code: i32 = |command_policies|::compiler_refusal_halt_code(
-                        outcome.kind != |req_outcome|::OUTCOME_COMPLETE,
-                        outcome.kind == |req_outcome|::OUTCOME_INTERNAL_FAILURE,
-                        outcome.kind == |req_outcome|::OUTCOME_INCOMPLETE
+                        outcome.kind != |request_outcome|::OUTCOME_COMPLETE,
+                        outcome.kind == |request_outcome|::OUTCOME_INTERNAL_FAILURE,
+                        outcome.kind == |request_outcome|::OUTCOME_INCOMPLETE
                     );
                     let failure_reason: @[u8] = match {
                         halt_code == |command_policies|::COMPILER_HALT_INCOMPLETE -> "compilation incomplete",
@@ -392,7 +392,7 @@ machine write_compile_report(
                     };
                     let no_failure_rows: [|sv|::StageValidationRow; 0] = [];
                     _ = blocks? |report|::write_failure_with_validators(
-                        report_arg_index,
+                        report_argument_index,
                         validator_header.emit_roster,
                         failed_target,
                         failure_reason,
@@ -417,16 +417,20 @@ machine emit_disabled_default_optimization_warning(
     match request.mode in |compile|::ProjectBuildModeKind::Check {
         true -> {},
         false -> {
-            let defaults: |opt_sel|::OptimizationSelections = |opt_sel|::opt_selections_default_enabled();
-            let disabled: |opt_sel|::OptimizationSelections = |rollback|::rollback_disabled_defaults(request.optimization_rollback, defaults);
+            let defaults: |selections|::OptimizationSelections = |selections|::opt_selections_default_enabled();
+            let disabled: |selections|::OptimizationSelections = |rollback|::rollback_disabled_defaults(request.optimization_rollback, defaults);
             match disabled.mask == 0u128 {
                 true -> {},
                 false -> {
-                    mutable warning_buf: [u8; 4096];
-                    let formatted: |rollback|::DisplayFormatResult = |rollback|::format_disabled_default_warning(disabled, defaults, @mutable warning_buf[..]);
-                    match formatted.ok && formatted.len > 0u64 && formatted.len <= warning_buf.length {
-                        true -> |err|::ErrorConsole::write_line(@warning_buf[..formatted.len]),
-                        false -> |err|::ErrorConsole::write_line("warning: default optimizations disabled")
+                    mutable warning_buffer: [u8; 4096];
+                    let formatted: |rollback|::DisplayFormatResult = |rollback|::format_disabled_default_warning(
+                        disabled,
+                        defaults,
+                        @mutable warning_buffer[..]
+                    );
+                    match formatted.ok && formatted.len > 0u64 && formatted.len <= warning_buffer.length {
+                        true -> |stderr|::ErrorConsole::write_line(@warning_buffer[..formatted.len]),
+                        false -> |stderr|::ErrorConsole::write_line("warning: default optimizations disabled")
                     };
                 }
             }
@@ -439,8 +443,8 @@ public machine run_build(
     names: @|compile|::TargetNames,
     inputs: @|capture|::Inventory,
     argument: @mutable [u8]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
     blocks?
     terminates?
     crashes? Trap
@@ -452,31 +456,31 @@ public machine run_build(
     };
     let host_windows: bool8 = is_windows_host();
     let report_target: @[u8] = first_target_label(names);
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |compile|::hosted_build_support(request) {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |compile|::hosted_build_support(request) {
         |compile|::HostedBuildSupport::Validators -> blocks? run_with_validators(request, names, inputs, argument, report_target, host_windows, start_ticks),
         |compile|::HostedBuildSupport::DirectoryMappings -> {
-            let msg: @[u8] = "omega: --build-directories-* mappings are not yet wired in the hosted compiler";
-            |err|::ErrorConsole::write_line(msg);
-            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
-            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
+            let message: @[u8] = "omega: --build-directories-* mappings are not yet wired in the hosted compiler";
+            |stderr|::ErrorConsole::write_line(message);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, message, host_windows);
+            |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::FloorOnly -> {
-            let msg: @[u8] = "omega: --floor-only is not yet wired in the hosted compiler";
-            |err|::ErrorConsole::write_line(msg);
-            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
-            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
+            let message: @[u8] = "omega: --floor-only is not yet wired in the hosted compiler";
+            |stderr|::ErrorConsole::write_line(message);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, message, host_windows);
+            |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::InvalidRollbackScope -> {
-            let msg: @[u8] = "error: --disable-optimization rule is invalid for the selected output mode";
-            |err|::ErrorConsole::write_line(msg);
-            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
-            |req_outcome|::outcome_reject()
+            let message: @[u8] = "error: --disable-optimization rule is invalid for the selected output mode";
+            |stderr|::ErrorConsole::write_line(message);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, message, host_windows);
+            |request_outcome|::outcome_reject()
         },
         |compile|::HostedBuildSupport::PortableRollback -> {
-            let msg: @[u8] = "omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler";
-            |err|::ErrorConsole::write_line(msg);
-            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
-            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
+            let message: @[u8] = "omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler";
+            |stderr|::ErrorConsole::write_line(message);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, message, host_windows);
+            |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::Supported -> {
             let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
@@ -509,8 +513,8 @@ machine report_refused_targets(
     report_target: @[u8],
     host_windows: bool8,
     emit_validator_roster: bool8
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
@@ -540,7 +544,7 @@ machine report_refused_targets(
         },
         0
     );
-    |err|::ErrorConsole::write_line("");
+    |stderr|::ErrorConsole::write_line("");
     blocks? write_failure_report_with_roster_if_requested(
         request.report_arg_index,
         emit_validator_roster,
@@ -548,7 +552,7 @@ machine report_refused_targets(
         "invalid target selection",
         host_windows
     );
-    |req_outcome|::outcome_reject()
+    |request_outcome|::outcome_reject()
 }
 
 machine report_unavailable_targets(
@@ -556,15 +560,15 @@ machine report_unavailable_targets(
     report_target: @[u8],
     host_windows: bool8,
     emit_validator_roster: bool8
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
     let msg: @[u8] = "target selection buffer exhausted";
     report_internal_error(msg);
     blocks? write_failure_report_with_roster_if_requested(request.report_arg_index, emit_validator_roster, report_target, msg, host_windows);
-    |req_outcome|::outcome_internal_failure()
+    |request_outcome|::outcome_internal_failure()
 }
 
 machine execute_project_for_targets(
@@ -575,8 +579,8 @@ machine execute_project_for_targets(
     start_ticks: u64,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -585,7 +589,7 @@ machine execute_project_for_targets(
 {
     emit_disabled_default_optimization_warning(request);
     mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
-    let outcome: |req_outcome|::CompilerRequestOutcome = blocks? open_project(
+    let outcome: |request_outcome|::CompilerRequestOutcome = blocks? open_project(
         request,
         targets,
         inputs,
@@ -594,7 +598,7 @@ machine execute_project_for_targets(
         validator_header,
         validator_rows
     );
-    emit_compile_observations(request, outcome.kind == |req_outcome|::OUTCOME_COMPLETE, start_ticks, @stage_timings);
+    emit_compile_observations(request, outcome.kind == |request_outcome|::OUTCOME_COMPLETE, start_ticks, @stage_timings);
     outcome
 }
 
@@ -606,8 +610,8 @@ machine run_with_validators(
     report_target: @[u8],
     host_windows: bool8,
     start_ticks: u64
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
     blocks?
     terminates?
     crashes? Trap
@@ -656,16 +660,16 @@ machine run_with_validators(
         host_windows: bool8,
         msg: @[u8],
         reject: bool8
-    ) -> |req_outcome|::CompilerRequestOutcome
-        reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    ) -> |request_outcome|::CompilerRequestOutcome
+        reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
         blocks?
         terminates?
     {
-        |err|::ErrorConsole::write_line(msg);
+        |stderr|::ErrorConsole::write_line(msg);
         blocks? write_failure_report_with_roster_if_requested(request.report_arg_index, request.every_validator, report_target, msg, host_windows);
-        let outcome: |req_outcome|::CompilerRequestOutcome = match reject {
-            true -> |req_outcome|::outcome_reject(),
-            false -> |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
+        let outcome: |request_outcome|::CompilerRequestOutcome = match reject {
+            true -> |request_outcome|::outcome_reject(),
+            false -> |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())
         };
         outcome
     }
@@ -678,8 +682,8 @@ machine run_with_validators(
         report_target: @[u8],
         host_windows: bool8,
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+    ) -> |request_outcome|::CompilerRequestOutcome
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -702,8 +706,8 @@ machine run_with_validators(
         report_target: @[u8],
         host_windows: bool8,
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+    ) -> |request_outcome|::CompilerRequestOutcome
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -773,9 +777,9 @@ machine run_with_validators(
         report_target: @[u8],
         host_windows: bool8,
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires target_count <= target_profiles.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -825,9 +829,9 @@ machine run_with_validators(
         err_buf: @mutable [u8],
         report_target: @[u8],
         host_windows: bool8
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires target_count <= target_profiles.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
         blocks?
         terminates?
     {
@@ -850,7 +854,7 @@ machine run_with_validators(
             err_buf,
             host_windows
         );
-        |req_outcome|::outcome_reject()
+        |request_outcome|::outcome_reject()
     }
 
     machine run_non_native_every(
@@ -867,9 +871,9 @@ machine run_with_validators(
         report_target: @[u8],
         host_windows: bool8,
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires target_count <= target_profiles.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -892,8 +896,8 @@ machine run_with_validators(
         err_buf: @mutable [u8],
         report_target: @[u8],
         host_windows: bool8
-    ) -> |req_outcome|::CompilerRequestOutcome
-        reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    ) -> |request_outcome|::CompilerRequestOutcome
+        reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
         blocks?
         terminates?
     {
@@ -913,7 +917,7 @@ machine run_with_validators(
             err_buf,
             host_windows
         );
-        |req_outcome|::outcome_reject()
+        |request_outcome|::outcome_reject()
     }
 
     machine proceed_non_native_every(
@@ -926,9 +930,9 @@ machine run_with_validators(
         inputs: @|capture|::Inventory,
         argument: @mutable [u8],
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires row_count <= rows.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -939,7 +943,7 @@ machine run_with_validators(
             mode_reason_code: mode_reason,
             row_count: row_count
         };
-        let outcome: |req_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
+        let outcome: |request_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
             request,
             targets,
             inputs,
@@ -948,7 +952,7 @@ machine run_with_validators(
             validator_header,
             rows
         );
-        match outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
+        match outcome.kind == |request_outcome|::OUTCOME_COMPLETE {
             true -> {
                 |validators|::emit_bridge_timings_count(request.timings, row_count);
                 |validators|::emit_validation_rows(rows, row_count, mode_reason);
@@ -969,9 +973,9 @@ machine run_with_validators(
         report_target: @[u8],
         host_windows: bool8,
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires target_count <= target_profiles.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -1020,9 +1024,9 @@ machine run_with_validators(
         err_buf: @mutable [u8],
         report_target: @[u8],
         host_windows: bool8
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires target_count <= target_profiles.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
         blocks?
         terminates?
     {
@@ -1047,7 +1051,7 @@ machine run_with_validators(
             err_buf,
             host_windows
         );
-        |req_outcome|::outcome_reject()
+        |request_outcome|::outcome_reject()
     }
 
     machine run_native_inapplicable_every(
@@ -1059,9 +1063,9 @@ machine run_with_validators(
         inputs: @|capture|::Inventory,
         argument: @mutable [u8],
         start_ticks: u64
-    ) -> |req_outcome|::CompilerRequestOutcome
+    ) -> |request_outcome|::CompilerRequestOutcome
         requires row_count <= rows.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+        reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch
         blocks?
         terminates?
         crashes? Trap
@@ -1073,7 +1077,7 @@ machine run_with_validators(
             mode_reason_code: |validators|::MODE_REASON_NONE,
             row_count: row_count
         };
-        let outcome: |req_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
+        let outcome: |request_outcome|::CompilerRequestOutcome = blocks? execute_project_for_targets(
             request,
             targets,
             inputs,
@@ -1082,7 +1086,7 @@ machine run_with_validators(
             validator_header,
             rows
         );
-        match outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
+        match outcome.kind == |request_outcome|::OUTCOME_COMPLETE {
             true -> {
                 |validators|::emit_bridge_timings_count(request.timings, row_count);
                 |validators|::emit_validation_rows(rows, row_count, |validators|::MODE_REASON_NONE);
@@ -1149,9 +1153,9 @@ machine report_group(
                             match {
                                 verbose && count > 1 -> report_group(names, verbose, wild, count - 1, index + 1),
                                 count > 1 -> {
-                                    |err|::ErrorConsole::write("\n    and ");
+                                    |stderr|::ErrorConsole::write("\n    and ");
                                     write_count(count - 1);
-                                    |err|::ErrorConsole::write(" more with this cause; --verbose lists every one");
+                                    |stderr|::ErrorConsole::write(" more with this cause; --verbose lists every one");
                                 },
                                 _ -> {}
                             }
@@ -1172,10 +1176,10 @@ machine write_count(
     let digits: @[u8] = "0123456789";
     let tens: u64 = count / 10;
     match tens > 0 && tens < digits.length {
-        true -> |err|::ErrorConsole::write_byte(digits[tens] as i32),
+        true -> |stderr|::ErrorConsole::write_byte(digits[tens] as i32),
         false -> {}
     };
-    |err|::ErrorConsole::write_byte(48 + ((count % 10) as i32));
+    |stderr|::ErrorConsole::write_byte(48 + ((count % 10) as i32));
 }
 
 const TARGET_REFUSAL_SMALL: u64 = 1536u64;
@@ -1192,7 +1196,7 @@ machine try_report_name_in(
     let written: u64 = |compile|::render_target_refusal(name, wild, verbose, output);
     let outcome: bool8 = match written > 0 && written <= output.length {
         true -> {
-            |err|::ErrorConsole::write(@output[..written]);
+            |stderr|::ErrorConsole::write(@output[..written]);
             true
         },
         false -> false
@@ -1233,7 +1237,7 @@ machine report_name_large(
     mutable output: [u8; 18432];
     match try_report_name_in(name, wild, verbose, @mutable output[..]) {
         true -> {},
-        false -> |err|::ErrorConsole::write("\n  error: invalid target profile")
+        false -> |stderr|::ErrorConsole::write("\n  error: invalid target profile")
     };
 }
 
@@ -1256,8 +1260,8 @@ machine report_internal_error(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("omega: ");
-    |err|::ErrorConsole::write_line(detail);
+    |stderr|::ErrorConsole::write("omega: ");
+    |stderr|::ErrorConsole::write_line(detail);
 }
 
 // The argument scratch has been reused by target and directory options.
@@ -1267,11 +1271,11 @@ machine open_project(
     targets: |compile|::RequestedTargets,
     inputs: @|capture|::Inventory,
     argument: @mutable [u8],
-    out_timings: @mutable |build|::StageTimings,
+    output_timings: @mutable |build|::StageTimings,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -1284,12 +1288,12 @@ machine open_project(
             |argv|::ArgumentRead::Ok { length: request.discovered_length },
         _ -> |argv|::ArgumentRead::End
     };
-    let outcome: |req_outcome|::CompilerRequestOutcome = match root {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match root {
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= argument.length {
                 false -> {
                     report_internal_error("project path exceeds hosted argument buffer");
-                    |req_outcome|::outcome_internal_failure()
+                    |request_outcome|::outcome_internal_failure()
                 },
                 true -> {
                     let entry: @[u8] = @argument[..length];
@@ -1306,16 +1310,25 @@ machine open_project(
                         |argv|::ArgumentRead::Ok { length as used } -> {
                             match used <= directory.length && (used > 0 || destination == 0) {
                                 true ->
-                                    blocks? execute_targets(entry, @directory[..used], targets, request, inputs, out_timings, validator_header, validator_rows),
+                                    blocks? execute_targets(
+                                        entry,
+                                        @directory[..used],
+                                        targets,
+                                        request,
+                                        inputs,
+                                        output_timings,
+                                        validator_header,
+                                        validator_rows
+                                    ),
                                 false -> {
                                     report_internal_error("destination directory path exceeds hosted argument buffer");
-                                    |req_outcome|::outcome_internal_failure()
+                                    |request_outcome|::outcome_internal_failure()
                                 }
                             }
                         },
                         _ -> {
                             report_internal_error("could not read destination directory argument");
-                            |req_outcome|::outcome_internal_failure()
+                            |request_outcome|::outcome_internal_failure()
                         }
                     }
                 }
@@ -1323,7 +1336,7 @@ machine open_project(
         },
         _ -> {
             report_internal_error("could not read project root argument");
-            |req_outcome|::outcome_internal_failure()
+            |request_outcome|::outcome_internal_failure()
         }
     };
     outcome
@@ -1343,32 +1356,32 @@ machine execute_targets(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    out_timings: @mutable |build|::StageTimings,
+    output_timings: @mutable |build|::StageTimings,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |vm_pages|::allocate_zeroed::<BatchWorkspace>(1u64) {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |vm_pages|::allocate_zeroed::<BatchWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<BatchWorkspace> = move owned;
-            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? execute_targets_with_storage(
+            let outcome: |request_outcome|::CompilerRequestOutcome = blocks? execute_targets_with_storage(
                 entry,
                 directory,
                 targets,
                 request,
                 inputs,
                 |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage),
-                out_timings,
+                output_timings,
                 validator_header,
                 validator_rows
             );
@@ -1386,24 +1399,24 @@ machine execute_targets_with_storage(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     slots: @mutable [BatchWorkspace],
-    out_timings: @mutable |build|::StageTimings,
+    output_timings: @mutable |build|::StageTimings,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |req_outcome|::CompilerRequestOutcome = match slots.length > 0 {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match slots.length > 0 {
         false -> {
             report_internal_error("internal error: missing batch workspace slot");
-            |req_outcome|::outcome_internal_failure()
+            |request_outcome|::outcome_internal_failure()
         },
         true -> {
-            let ran: |req_outcome|::CompilerRequestOutcome = blocks? prepare_batch(
+            let ran: |request_outcome|::CompilerRequestOutcome = blocks? prepare_batch(
                 entry,
                 directory,
                 targets,
@@ -1413,12 +1426,12 @@ machine execute_targets_with_storage(
                 validator_header,
                 validator_rows
             );
-            out_timings.enabled = slots[0].project.timings.enabled;
-            out_timings.open_root_build_ticks = slots[0].project.timings.open_root_build_ticks;
-            out_timings.run_root_build_ticks = slots[0].project.timings.run_root_build_ticks;
-            out_timings.dependency_acquire_ticks = slots[0].project.timings.dependency_acquire_ticks;
-            out_timings.product_prepare_ticks = slots[0].project.timings.product_prepare_ticks;
-            out_timings.native_emit_ticks = slots[0].project.timings.native_emit_ticks;
+            output_timings.enabled = slots[0].project.timings.enabled;
+            output_timings.open_root_build_ticks = slots[0].project.timings.open_root_build_ticks;
+            output_timings.run_root_build_ticks = slots[0].project.timings.run_root_build_ticks;
+            output_timings.dependency_acquire_ticks = slots[0].project.timings.dependency_acquire_ticks;
+            output_timings.product_prepare_ticks = slots[0].project.timings.product_prepare_ticks;
+            output_timings.native_emit_ticks = slots[0].project.timings.native_emit_ticks;
             ran
         }
     };
@@ -1432,7 +1445,7 @@ machine check_host_packages_batch(
     index: u64
 ) -> bool8
     requires count <= profiles.length, index <= count
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1451,7 +1464,7 @@ machine check_host_packages_for_targets(
     windows: bool8,
     targets: |compile|::RequestedTargets
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1478,41 +1491,41 @@ machine prepare_batch(
     batch: @mutable BatchWorkspace,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
             blocks? prepare_source_entry("", @mutable none[..0], entry, directory, targets, request, inputs, batch, validator_header, validator_rows)
         },
         !request.input.trusted -> {
-            |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
-            |req_outcome|::outcome_reject()
+            |stderr|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
+            |request_outcome|::outcome_reject()
         },
-        !(blocks? check_host_packages_for_targets(is_windows_host(), targets)) -> |req_outcome|::outcome_reject(),
+        !(blocks? check_host_packages_for_targets(is_windows_host(), targets)) -> |request_outcome|::outcome_reject(),
         _ -> {
             match blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
                 |snapshot|::Snapshot::Failed { reason } -> {
-                    |err|::ErrorConsole::write("error: cannot read Psi artifact ");
-                    |err|::ErrorConsole::write(entry);
-                    |err|::ErrorConsole::write(": ");
+                    |stderr|::ErrorConsole::write("error: cannot read Psi artifact ");
+                    |stderr|::ErrorConsole::write(entry);
+                    |stderr|::ErrorConsole::write(": ");
                     |snapshot|::report(reason);
-                    |req_outcome|::outcome_reject()
+                    |request_outcome|::outcome_reject()
                 },
                 |snapshot|::Snapshot::Ready { buffer, length } -> {
                     let storage: @[u8] = |pages|::as_slice(@buffer);
-                    let outcome: |req_outcome|::CompilerRequestOutcome = match length <= storage.length {
+                    let outcome: |request_outcome|::CompilerRequestOutcome = match length <= storage.length {
                         true ->
                             match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                                 |index_pages|::Allocation::Failed -> {
-                                    |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
-                                    |req_outcome|::outcome_internal_failure()
+                                    |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                                    |request_outcome|::outcome_internal_failure()
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
                                     blocks? prepare_indexed(
@@ -1529,7 +1542,7 @@ machine prepare_batch(
                                     )
                                 }
                             },
-                        false -> |req_outcome|::outcome_internal_failure()
+                        false -> |request_outcome|::outcome_internal_failure()
                     };
                     |pages|::release(move buffer);
                     outcome
@@ -1551,8 +1564,8 @@ machine prepare_indexed(
     batch: @mutable BatchWorkspace,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -1561,7 +1574,7 @@ machine prepare_indexed(
 {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |index_pages|::as_mut_slice(@mutable active);
-    let accepted: |req_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot(
+    let accepted: |request_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot(
         artifact,
         index_slots,
         entry,
@@ -1578,7 +1591,7 @@ machine prepare_indexed(
 }
 
 machine finish_entry_report(
-    outcome: |req_outcome|::CompilerRequestOutcome,
+    outcome: |request_outcome|::CompilerRequestOutcome,
     entry: @[u8],
     rows: @[|output|::Directory],
     manifest: @[u8],
@@ -1586,15 +1599,15 @@ machine finish_entry_report(
     windows: bool8,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::DirectoryEnumeration
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let reported: |req_outcome|::CompilerRequestOutcome = blocks? write_compile_report(
+    let reported: |request_outcome|::CompilerRequestOutcome = blocks? write_compile_report(
         request.report_arg_index,
         entry,
         rows,
@@ -1612,7 +1625,7 @@ machine finish_entry_report(
 
 machine prepare_source_entry(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
@@ -1621,8 +1634,8 @@ machine prepare_source_entry(
     batch: @mutable BatchWorkspace,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
@@ -1632,17 +1645,17 @@ machine prepare_source_entry(
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match parts.parent_end <= entry.length {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match parts.parent_end <= entry.length {
         false -> {
             report_internal_error("internal error: invalid staged entry parent path");
-            |req_outcome|::outcome_internal_failure()
+            |request_outcome|::outcome_internal_failure()
         },
         true -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
             match batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                 false -> {
                     report_internal_error("internal error: no output directory prepared for target");
-                    |req_outcome|::outcome_internal_failure()
+                    |request_outcome|::outcome_internal_failure()
                 },
                 true -> {
                     let result: |staged|::Preparation = match batch.dirs.any_active {
@@ -1659,11 +1672,11 @@ machine prepare_source_entry(
                             false -> |inventory|::Mode::Build
                         }
                     );
-                    let outcome: |req_outcome|::CompilerRequestOutcome = match admitted {
+                    let outcome: |request_outcome|::CompilerRequestOutcome = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
                             blocks? allocate_emission_for_selected(
                                 artifact,
-                                ids,
+                                identity_slots,
                                 rows,
                                 batch.dirs.batch,
                                 selected,
@@ -1673,7 +1686,7 @@ machine prepare_source_entry(
                                 inputs,
                                 @mutable batch.project
                             ),
-                        |inventory|::Admission::Refused -> |req_outcome|::outcome_reject()
+                        |inventory|::Admission::Refused -> |request_outcome|::outcome_reject()
                     };
                     blocks? finish_entry_report(
                         outcome,
@@ -1694,7 +1707,7 @@ machine prepare_source_entry(
 
 machine allocate_emission_for_selected(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -1703,24 +1716,37 @@ machine allocate_emission_for_selected(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
             let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission);
-            let outcome: |req_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
-                true -> blocks? allocate_buffers_and_compile(artifact, ids, rows, batch, result, entry, path, request, inputs, project, @mutable emissions[0]),
-                false -> |req_outcome|::outcome_internal_failure()
+            let outcome: |request_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
+                true ->
+                    blocks? allocate_buffers_and_compile(
+                        artifact,
+                        identity_slots,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        @mutable emissions[0]
+                    ),
+                false -> |request_outcome|::outcome_internal_failure()
             };
             |page_slabs|::release_emission(move emission);
             outcome
@@ -1731,7 +1757,7 @@ machine allocate_emission_for_selected(
 
 machine allocate_buffers_and_compile(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -1741,20 +1767,20 @@ machine allocate_buffers_and_compile(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_root() {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-            blocks? compile_batch(artifact, ids, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
+            blocks? compile_batch(artifact, identity_slots, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
         }
     };
     outcome
@@ -1762,7 +1788,7 @@ machine allocate_buffers_and_compile(
 
 machine prepare_saved_snapshot(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
@@ -1771,24 +1797,24 @@ machine prepare_saved_snapshot(
     batch: @mutable BatchWorkspace,
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot_with_emission(
+            let outcome: |request_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot_with_emission(
                 artifact,
-                ids,
+                identity_slots,
                 entry,
                 directory,
                 targets,
@@ -1808,7 +1834,7 @@ machine prepare_saved_snapshot(
 
 machine prepare_saved_snapshot_with_emission(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
@@ -1818,29 +1844,29 @@ machine prepare_saved_snapshot_with_emission(
     emissions: @mutable [|executable|::Workspace],
     validator_header: |validators|::ValidatorReportHeader,
     validator_rows: @[|sv|::StageValidationRow]
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     requires validator_header.row_count <= validator_rows.length
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
-        false -> |req_outcome|::outcome_internal_failure(),
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
+        false -> |request_outcome|::outcome_internal_failure(),
         true -> {
             let emission: @mutable |executable|::Workspace = @mutable emissions[0];
             let host_id: u8 = |hosted|::HostTarget::profile();
             let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
             let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
             match {
-                !|saved|::check(artifact, ids, request.input, emission) -> |req_outcome|::outcome_reject(),
+                !|saved|::check(artifact, identity_slots, request.input, emission) -> |request_outcome|::outcome_reject(),
                 parts.parent_end <= entry.length -> {
                     blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
                     match batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                         false -> {
                             report_internal_error("internal error: no output directory prepared for target");
-                            |req_outcome|::outcome_internal_failure()
+                            |request_outcome|::outcome_internal_failure()
                         },
                         true -> {
                             let rows: @mutable [|output|::Directory] = @mutable batch.dirs.rows[..batch.dirs.count];
@@ -1853,11 +1879,11 @@ machine prepare_saved_snapshot_with_emission(
                                     false -> |inventory|::Mode::Build
                                 }
                             );
-                            let outcome: |req_outcome|::CompilerRequestOutcome = match admitted {
+                            let outcome: |request_outcome|::CompilerRequestOutcome = match admitted {
                                 |inventory|::Admission::Selected { entry as selected } ->
                                     blocks? allocate_buffers_and_compile(
                                         artifact,
-                                        ids,
+                                        identity_slots,
                                         rows,
                                         batch.dirs.batch,
                                         selected,
@@ -1868,7 +1894,7 @@ machine prepare_saved_snapshot_with_emission(
                                         @mutable batch.project,
                                         emission
                                     ),
-                                |inventory|::Admission::Refused -> |req_outcome|::outcome_reject()
+                                |inventory|::Admission::Refused -> |request_outcome|::outcome_reject()
                             };
                             blocks? finish_entry_report(
                                 outcome,
@@ -1885,7 +1911,7 @@ machine prepare_saved_snapshot_with_emission(
                 },
                 _ -> {
                     report_internal_error("internal error: invalid staged entry parent path");
-                    |req_outcome|::outcome_internal_failure()
+                    |request_outcome|::outcome_internal_failure()
                 }
             }
         }
@@ -1895,7 +1921,7 @@ machine prepare_saved_snapshot_with_emission(
 
 machine compile_batch(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -1906,49 +1932,49 @@ machine compile_batch(
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
     owned_root: |page_slabs|::PageStorage
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     mutable root: |page_slabs|::PageStorage = move owned_root;
-    let outcome: |req_outcome|::CompilerRequestOutcome = match rows.length <= 15 {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match rows.length <= 15 {
         false -> {
             |page_slabs|::release(move root);
             report_internal_error("too many requested targets (maximum 15)");
-            |req_outcome|::outcome_internal_failure()
+            |request_outcome|::outcome_internal_failure()
         },
         true -> {
             match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |page_slabs|::release(move root);
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    |req_outcome|::outcome_internal_failure()
+                    |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    |request_outcome|::outcome_internal_failure()
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
-                    match |db|::allocate_zeroed::<u8>(0u64) {
-                        |db|::CreateOutcome::Failed -> {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
                             |page_slabs|::release(move root);
                             |frontend|::stage06_workspace_release(move stage06);
 
-                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                            |req_outcome|::outcome_internal_failure()
+                            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                            |request_outcome|::outcome_internal_failure()
                         },
-                        |db|::CreateOutcome::Ok { buffer as owned_subject_bytes } -> {
-                            mutable subject_bytes: |db|::DynamicBuffer<u8> = move owned_subject_bytes;
-                            match |db|::allocate_zeroed::<u8>(0u64) {
-                                |db|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_subject_bytes } -> {
+                            mutable subject_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move owned_subject_bytes;
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |page_slabs|::release(move root);
                                     |frontend|::stage06_workspace_release(move stage06);
-                                    |db|::release::<u8>(move subject_bytes);
-                                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                                    |req_outcome|::outcome_internal_failure()
+                                    |dynamic_buffer|::release::<u8>(move subject_bytes);
+                                    |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                                    |request_outcome|::outcome_internal_failure()
                                 },
-                                |db|::CreateOutcome::Ok { buffer as owned_library_bytes } -> {
-                                    mutable library_bytes: |db|::DynamicBuffer<u8> = move owned_library_bytes;
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_library_bytes } -> {
+                                    mutable library_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move owned_library_bytes;
                                     blocks? load_batch(
                                         rows,
                                         result,
@@ -1962,20 +1988,20 @@ machine compile_batch(
                                         @mutable root
                                     );
                                     let windows: BatchWindows = batch_windows(@($project), @request);
-                                    match |db|::allocate_zeroed::<u8>(windows.capacity) {
-                                        |db|::CreateOutcome::Failed -> {
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(windows.capacity) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |page_slabs|::release(move root);
                                             |frontend|::stage06_workspace_release(move stage06);
-                                            |db|::release::<u8>(move subject_bytes);
-                                            |db|::release::<u8>(move library_bytes);
-                                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                                            |req_outcome|::outcome_internal_failure()
+                                            |dynamic_buffer|::release::<u8>(move subject_bytes);
+                                            |dynamic_buffer|::release::<u8>(move library_bytes);
+                                            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                                            |request_outcome|::outcome_internal_failure()
                                         },
-                                        |db|::CreateOutcome::Ok { buffer as owned_storage } -> {
-                                            mutable storage: |db|::DynamicBuffer<u8> = move owned_storage;
-                                            let built_storage: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_storage } -> {
+                                            mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = move owned_storage;
+                                            let built_storage: |request_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
                                                 artifact,
-                                                ids,
+                                                identity_slots,
                                                 rows,
                                                 batch,
                                                 result,
@@ -1992,9 +2018,9 @@ machine compile_batch(
                                                 emission,
                                                 move root
                                             );
-                                            |db|::release::<u8>(move storage);
-                                            |db|::release::<u8>(move library_bytes);
-                                            |db|::release::<u8>(move subject_bytes);
+                                            |dynamic_buffer|::release::<u8>(move storage);
+                                            |dynamic_buffer|::release::<u8>(move library_bytes);
+                                            |dynamic_buffer|::release::<u8>(move subject_bytes);
                                             |frontend|::stage06_workspace_release(move stage06);
                                             built_storage
                                         }
@@ -2018,11 +2044,11 @@ machine load_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject: @mutable |db|::DynamicBuffer<u8>,
+    subject: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
     root: @mutable |page_slabs|::PageStorage
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -2104,7 +2130,7 @@ machine batch_windows(
 
 machine compile_batch_in_storage(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -2113,15 +2139,15 @@ machine compile_batch_in_storage(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
-    storage: @mutable |db|::DynamicBuffer<u8>,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     root: |page_slabs|::PageStorage
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
     terminates?
@@ -2129,16 +2155,16 @@ machine compile_batch_in_storage(
     crashes? Abort
 {
     // Only a Build can run children, issue queries or check a bound product.
-    let outcome: |req_outcome|::CompilerRequestOutcome = match |build|::allocate_batch(move root, project) {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match |build|::allocate_batch(move root, project) {
         |build|::BatchAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         |build|::BatchAllocation::Ready { storage as owned } -> {
             mutable slabs: |build|::BatchStorage = move owned;
-            let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_loaded_batch(
+            let built: |request_outcome|::CompilerRequestOutcome = blocks? compile_loaded_batch(
                 artifact,
-                ids,
+                identity_slots,
                 rows,
                 batch,
                 result,
@@ -2164,7 +2190,7 @@ machine compile_batch_in_storage(
 
 machine compile_loaded_batch(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -2173,15 +2199,15 @@ machine compile_loaded_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
-    storage: @mutable |db|::DynamicBuffer<u8>,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |build|::BatchStorage
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |request_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
     terminates?
@@ -2190,20 +2216,20 @@ machine compile_loaded_batch(
 {
     let artifact_end: u64 = windows.artifact_end;
     let capacity: u64 = windows.capacity;
-    let outcome: |req_outcome|::CompilerRequestOutcome = match storage.length == capacity {
+    let outcome: |request_outcome|::CompilerRequestOutcome = match storage.length == capacity {
         false -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |request_outcome|::outcome_internal_failure()
         },
         true -> {
-            let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(storage);
+            let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(storage);
             match artifact_end <= bytes.length {
-                false -> |req_outcome|::outcome_internal_failure(),
+                false -> |request_outcome|::outcome_internal_failure(),
                 true -> {
                     mutable failed: [bool8; 15];
                     let count: u64 = blocks? run_plan_targets(
                         artifact,
-                        ids,
+                        identity_slots,
                         rows,
                         batch,
                         result,
@@ -2224,22 +2250,22 @@ machine compile_loaded_batch(
                     match batch && !request.input.saved && count > 0 {
                         true -> {
                             write_count(count);
-                            |err|::ErrorConsole::write(" of ");
+                            |stderr|::ErrorConsole::write(" of ");
                             write_count(rows.length);
-                            |err|::ErrorConsole::write(" targets failed: ");
+                            |stderr|::ErrorConsole::write(" targets failed: ");
                             report_names(@rows[..], @failed[..], 0, false);
-                            |err|::ErrorConsole::write_line("");
+                            |stderr|::ErrorConsole::write_line("");
                         },
                         false -> {}
                     };
                     match {
-                        count > 0 -> |req_outcome|::outcome_reject(),
+                        count > 0 -> |request_outcome|::outcome_reject(),
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi ->
                             match blocks? |build|::save_portable(project, @bytes[artifact_end..], @rows[..], request.psi) {
-                                true -> |req_outcome|::outcome_complete(),
-                                false -> |req_outcome|::outcome_reject()
+                                true -> |request_outcome|::outcome_complete(),
+                                false -> |request_outcome|::outcome_reject()
                             },
-                        _ -> |req_outcome|::outcome_complete()
+                        _ -> |request_outcome|::outcome_complete()
                     }
                 }
             }
@@ -2265,10 +2291,10 @@ machine report_names(
             match failed[index] {
                 true -> {
                     match separated {
-                        true -> |err|::ErrorConsole::write(", "),
+                        true -> |stderr|::ErrorConsole::write(", "),
                         false -> {}
                     };
-                    |err|::ErrorConsole::write(|profile|::profile_target_name(rows[index].target));
+                    |stderr|::ErrorConsole::write(|profile|::profile_target_name(rows[index].target));
                 },
                 false -> {}
             };
@@ -2309,7 +2335,7 @@ machine selected_file_count(
 
 machine run_plan_targets(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -2318,8 +2344,8 @@ machine run_plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     bytes: @mutable [u8],
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -2327,7 +2353,7 @@ machine run_plan_targets(
     slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8]
 ) -> u64
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
     requires rows.length <= failed.length
@@ -2341,7 +2367,7 @@ machine run_plan_targets(
         true ->
             blocks? plan_targets(
                 artifact,
-                ids,
+                identity_slots,
                 rows,
                 batch,
                 result,
@@ -2366,7 +2392,7 @@ machine run_plan_targets(
 
 machine plan_targets(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
     batch: bool8,
     result: |staged|::Preparation,
@@ -2375,18 +2401,18 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
+    artifact_buffer: @mutable [u8],
     retained_bytes: @mutable [u8],
     slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8],
     index: u64,
     failures: u64
 ) -> u64
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires failures <= index
     requires index <= rows.length
@@ -2401,9 +2427,9 @@ machine plan_targets(
             let name: @[u8] = |profile|::profile_target_name(rows[index].target);
             match batch && !request.input.saved {
                 true -> {
-                    |out|::Console::write("target ");
-                    |out|::Console::write(name);
-                    |out|::Console::write_line(":");
+                    |console|::Console::write("target ");
+                    |console|::Console::write(name);
+                    |console|::Console::write_line(":");
                 },
                 false -> {}
             };
@@ -2412,7 +2438,8 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, workspace, emission, @rows[index], batch, artifact, ids, request.input.identity),
+                request.input.saved ->
+                    blocks? |build|::compile_saved(project, workspace, emission, @rows[index], batch, artifact, identity_slots, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
@@ -2424,7 +2451,7 @@ machine plan_targets(
                                         library_bytes,
                                         workspace,
                                         emission,
-                                        artifact_buf,
+                                        artifact_buffer,
                                         retained_bytes,
                                         slabs,
                                         entry,
@@ -2453,7 +2480,7 @@ machine plan_targets(
                             rows[index].destination = |output|::Destination::Check { selected_files: selected };
                             mutable text: [u8; 8384];
                             let length: u64 = |report|::check_summary(@mutable text[..], entry, selected);
-                            |out|::Console::write(@text[..length]);
+                            |console|::Console::write(@text[..length]);
                         },
                         false -> {}
                     };
@@ -2463,9 +2490,9 @@ machine plan_targets(
             failed[index] = !target_ok;
             match batch && !request.input.saved && !target_ok {
                 true -> {
-                    |out|::Console::write("target ");
-                    |out|::Console::write(name);
-                    |out|::Console::write_line(" failed");
+                    |console|::Console::write("target ");
+                    |console|::Console::write(name);
+                    |console|::Console::write_line(" failed");
                 },
                 false -> {}
             };
@@ -2473,7 +2500,7 @@ machine plan_targets(
                 true ->
                     blocks? plan_targets(
                         artifact,
-                        ids,
+                        identity_slots,
                         rows,
                         batch,
                         result,
@@ -2486,7 +2513,7 @@ machine plan_targets(
                         library_bytes,
                         workspace,
                         emission,
-                        artifact_buf,
+                        artifact_buffer,
                         retained_bytes,
                         slabs,
                         failed,
@@ -2496,7 +2523,7 @@ machine plan_targets(
                 false ->
                     blocks? plan_targets(
                         artifact,
-                        ids,
+                        identity_slots,
                         rows,
                         batch,
                         result,
@@ -2509,7 +2536,7 @@ machine plan_targets(
                         library_bytes,
                         workspace,
                         emission,
-                        artifact_buf,
+                        artifact_buffer,
                         retained_bytes,
                         slabs,
                         failed,

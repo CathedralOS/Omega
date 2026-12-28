@@ -65,17 +65,20 @@ fn request(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let mut regs = [0u8; 3];
+    let mut registers = [0u8; 3];
     for (slot_index, &operand_id) in operands.iter().enumerate() {
         let code = resolve_gpr64_code(physical, operand_id)?;
-        if slot_index < regs.len() {
-            regs[slot_index] = code;
+        if slot_index < registers.len() {
+            registers[slot_index] = code;
         }
     }
-    if operands.len() != regs.len() {
+    if operands.len() != registers.len() {
         return Err(Error::OperandCountMismatch);
     }
-    if regs[2] == regs[0] || regs[2] == regs[1] || (load && regs[0] == regs[1]) {
+    if registers[2] == registers[0]
+        || registers[2] == registers[1]
+        || (load && registers[0] == registers[1])
+    {
         return Err(Error::EncodedFormMismatch);
     }
     let reads = if load { vec![0u16] } else { vec![0, 1] };
@@ -111,7 +114,7 @@ fn request(
             control: MachineEncodedControlEffect::FallThroughV1,
         },
     };
-    Ok((load, width, disp, regs, footprint))
+    Ok((load, width, disp, registers, footprint))
 }
 
 // Emits a little-endian byte-by-byte sequence: loads zero-extend each byte into

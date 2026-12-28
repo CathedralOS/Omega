@@ -421,7 +421,7 @@ mod tests {
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
     }
 
-    fn const_inst(operation_id: u64, value_id: u64, imm: u128) -> LegalizedScalarInstruction {
+    fn const_inst(operation_id: u64, value_id: u64, immediate: u128) -> LegalizedScalarInstruction {
         LegalizedScalarInstruction {
             operation: OperationId::new(operation_id).unwrap(),
             result: Some(LegalizedValueDefinition {
@@ -432,7 +432,7 @@ mod tests {
                     node: operation_id as u32,
                 },
             }),
-            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(imm)),
+            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(immediate)),
             work: Vec::new().into(),
             effect: EffectLink {
                 input: operation_id,
@@ -442,12 +442,12 @@ mod tests {
         }
     }
 
-    fn mk_call(target: NativeCallTarget, arg: Option<ValueId>) -> LegalizedScalarCall {
+    fn mk_call(target: NativeCallTarget, argument: Option<ValueId>) -> LegalizedScalarCall {
         let shape = calling_conventions::ValueShape::for_closed_scalar(u64_ty()).unwrap();
         let call_plan = evaluate_call_plan(
             CallingPolicy::Aapcs64,
             &CallSignature {
-                parameters: if arg.is_some() {
+                parameters: if argument.is_some() {
                     vec![shape]
                 } else {
                     Vec::new()
@@ -464,7 +464,7 @@ mod tests {
             source: NativeCallOrigin::Authored,
             target,
             call_plan,
-            arguments: arg
+            arguments: argument
                 .into_iter()
                 .map(|value| LegalizedScalarArgument::Scalar {
                     source: operation_operands::values::AbstractResult {
@@ -546,7 +546,7 @@ mod tests {
             "unused pure constant should remain unrequired"
         );
 
-        let cleanup_arg = ValueId::new(3).unwrap();
+        let cleanup_argument = ValueId::new(3).unwrap();
         let cleanup_selector = ValueId::new(4).unwrap();
         let cleanup_fn = mk_function(
             vec![
@@ -575,7 +575,7 @@ mod tests {
                             callee: cleanup_selector,
                             contract: CallableContractId::new(2).unwrap(),
                         },
-                        Some(cleanup_arg),
+                        Some(cleanup_argument),
                     ),
                 )]
                 .into(),
@@ -583,7 +583,7 @@ mod tests {
         );
         let cleanup_req = required_values(&cleanup_fn, &[], Default::default());
         assert!(
-            cleanup_req.contains(&cleanup_arg),
+            cleanup_req.contains(&cleanup_argument),
             "ReturnCleanup cleanup-call scalar argument must be demanded"
         );
         assert!(

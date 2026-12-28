@@ -1,7 +1,7 @@
 // Type property brackets for copy and linear types.
 
 use {psi_tokens}/token_stream.omg as text;
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 
@@ -43,18 +43,18 @@ machine result_at(
 // Mirrors types/properties.rs. Affine means no explicit property has been
 // written. A second recognized property is either a duplicate or a conflict.
 public machine parse_property_brackets(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source: @[u8],
     start: u64,
     end: u64
 ) -> DataPropertiesResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS
 {
-    let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
+    let kinds: @[u8] = |compact|::stream_kinds_range(stream, 0u64, end);
     let outcome: DataPropertiesResult = match start <= kinds.length {
         false -> result_at(PROP_OK, MULT_AFFINE, start),
         true -> {
-            let opening: u64 = |cm|::next_semantic(kinds, start);
+            let opening: u64 = |compact|::next_semantic(kinds, start);
             match opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
                 false -> result_at(PROP_OK, MULT_AFFINE, opening),
                 true -> {
@@ -63,7 +63,7 @@ public machine parse_property_brackets(
                     match {
                         first.status != PROP_OK || first.multiplicity == MULT_AFFINE -> first,
                         following < kinds.length && kinds[following] == |delimiters|::RIGHT_BRACKET ->
-                            result_at(PROP_OK, first.multiplicity, |cm|::next_semantic(kinds, following + 1u64)),
+                            result_at(PROP_OK, first.multiplicity, |compact|::next_semantic(kinds, following + 1u64)),
                         // Only a closing bracket can succeed after a comma. A second
                         // property still needs its own spelling and diagnostic site.
                         following < kinds.length && kinds[following] == |delimiters|::COMMA ->
@@ -77,7 +77,7 @@ public machine parse_property_brackets(
     outcome
 
     machine parse_property(
-        stream: @|cm|::CompactTokenStream,
+        stream: @|compact|::CompactTokenStream,
         source: @[u8],
         kinds: @[u8],
         start: u64,
@@ -85,14 +85,14 @@ public machine parse_property_brackets(
     ) -> DataPropertiesResult
         requires start <= kinds.length
     {
-        let position: u64 = |cm|::next_semantic(kinds, start);
+        let position: u64 = |compact|::next_semantic(kinds, start);
         let outcome: DataPropertiesResult = match {
             position == kinds.length -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
-            kinds[position] == |delimiters|::RIGHT_BRACKET -> result_at(PROP_OK, multiplicity, |cm|::next_semantic(kinds, position + 1u64)),
-            !|cm|::compact_is_identifier_for_parser(kinds[position]) -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
+            kinds[position] == |delimiters|::RIGHT_BRACKET -> result_at(PROP_OK, multiplicity, |compact|::next_semantic(kinds, position + 1u64)),
+            !|compact|::compact_is_identifier_for_parser(kinds[position]) -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
             _ -> {
-                let word: @[u8] = |text|::spelling(source, |cm|::stream_span(stream, position));
-                let following: u64 = |cm|::next_semantic(kinds, position + 1u64);
+                let word: @[u8] = |text|::spelling(source, |compact|::stream_span(stream, position));
+                let following: u64 = |compact|::next_semantic(kinds, position + 1u64);
                 match word.length > 0u64 {
                     true -> classify(word, multiplicity, position, following),
                     false -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position)

@@ -1025,11 +1025,11 @@ fn machine_callable_name<'a>(
     module: &'a TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<&'a str> {
-    let decl = machine.contract.declaration.as_ref()?;
+    let declaration = machine.contract.declaration.as_ref()?;
     module
         .identities
-        .text(decl.callable)
-        .or_else(|| module.identities.text(decl.semantic_declaration))
+        .text(declaration.callable)
+        .or_else(|| module.identities.text(declaration.semantic_declaration))
 }
 
 /// Extract the inner declaration path from canonical identities such as

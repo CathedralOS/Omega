@@ -135,28 +135,28 @@ public machine plan_register_arguments(
 }
 
 machine measure(
-    args: @[CallArgumentAbiDesc],
+    arguments: @[CallArgumentAbiDesc],
     index: u64,
     ordered: u64,
     total: u64,
     vector_bank: bool8
 ) -> RegisterArgumentPlan
-    requires ordered <= index && index <= args.length
-    terminates by args.length - index
+    requires ordered <= index && index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: RegisterArgumentPlan = match index < args.length {
+    let outcome: RegisterArgumentPlan = match index < arguments.length {
         false -> RegisterArgumentPlan::Planned {
                 ordered_count: ordered,
                 register_count: total,
                 uses_vector_bank: vector_bank
             },
         true -> {
-            let arg: CallArgumentAbiDesc = args[index];
-            let count: u64 = arg.register_location_count;
+            let argument: CallArgumentAbiDesc = arguments[index];
+            let count: u64 = argument.register_location_count;
             match {
-                count == 0u64 -> measure(args, index + 1u64, ordered, total, vector_bank),
+                count == 0u64 -> measure(arguments, index + 1u64, ordered, total, vector_bank),
                 count > 18446744073709551615u64 - total -> RegisterArgumentPlan::OperandOverflow,
-                _ -> measure(args, index + 1u64, ordered + 1u64, total + count, vector_bank || arg.value_class == CLASS_VECTOR128)
+                _ -> measure(arguments, index + 1u64, ordered + 1u64, total + count, vector_bank || argument.value_class == CLASS_VECTOR128)
             }
         }
     };
@@ -164,7 +164,7 @@ machine measure(
 }
 
 machine write_bank(
-    args: @[CallArgumentAbiDesc],
+    arguments: @[CallArgumentAbiDesc],
     order: @mutable [u64],
     starts: @mutable [u64],
     later_banks: u64,
@@ -173,32 +173,32 @@ machine write_bank(
     operand: u64,
     plan: RegisterArgumentPlan
 ) -> RegisterArgumentPlan
-    requires index <= args.length && args.length <= starts.length
-    terminates by (later_banks, args.length - index)
+    requires index <= arguments.length && arguments.length <= starts.length
+    terminates by (later_banks, arguments.length - index)
 {
-    let outcome: RegisterArgumentPlan = match index < args.length {
+    let outcome: RegisterArgumentPlan = match index < arguments.length {
         false -> {
             match later_banks == 0u64 {
                 true -> plan,
-                false -> write_bank(args, order, starts, later_banks - 1u64, 0u64, written, operand, plan)
+                false -> write_bank(arguments, order, starts, later_banks - 1u64, 0u64, written, operand, plan)
             }
         },
         true -> {
-            let arg: CallArgumentAbiDesc = args[index];
-            let count: u64 = arg.register_location_count;
+            let argument: CallArgumentAbiDesc = arguments[index];
+            let count: u64 = argument.register_location_count;
             match {
-                is_fp_or_vec_class(arg.value_class) != (later_banks == 0u64) ->
-                    write_bank(args, order, starts, later_banks, index + 1u64, written, operand, plan),
+                is_fp_or_vec_class(argument.value_class) != (later_banks == 0u64) ->
+                    write_bank(arguments, order, starts, later_banks, index + 1u64, written, operand, plan),
                 count == 0u64 -> {
                     starts[index] = ARG_OPERAND_ABSENT;
-                    write_bank(args, order, starts, later_banks, index + 1u64, written, operand, plan)
+                    write_bank(arguments, order, starts, later_banks, index + 1u64, written, operand, plan)
                 },
                 written >= order.length -> RegisterArgumentPlan::CapacityError,
                 count > 18446744073709551615u64 - operand -> RegisterArgumentPlan::OperandOverflow,
                 _ -> {
                     starts[index] = operand;
                     order[written] = index;
-                    write_bank(args, order, starts, later_banks, index + 1u64, written + 1u64, operand + count, plan)
+                    write_bank(arguments, order, starts, later_banks, index + 1u64, written + 1u64, operand + count, plan)
                 }
             }
         }

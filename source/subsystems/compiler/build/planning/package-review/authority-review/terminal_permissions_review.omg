@@ -3,7 +3,7 @@
 // distinct permission enforcement.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/authority_review/terminal_permissions.rs`.
 
-use authority-review/authority_review.omg as ar;
+use authority-review/authority_review.omg;
 
 // Status codes for terminal permissions review.
 public const TP_OK: u8 = 0u8;
@@ -305,7 +305,10 @@ public machine match_unique_calling_application(
             true -> {
                 let left: CallingApplicationSummary = apps[index];
                 let hit: bool8 = left.requirement_id_key == quotient.requirement_id_key && left.abi_tag == quotient.abi_tag && left.report_fingerprint == quotient.report_fingerprint
-                    && |ar|::bytes_eq(@left.commitment[..], @quotient.commitment[..]) && |ar|::bytes_eq(@left.promise[..], @quotient.promise[..]);
+                    && |authority_review|::bytes_eq(@left.commitment[..], @quotient.commitment[..]) && |authority_review|::bytes_eq(
+                    @left.promise[..],
+                    @quotient.promise[..]
+                );
                 match hit {
                     true ->
                         match found_count == 0u64 {

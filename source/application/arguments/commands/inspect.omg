@@ -29,66 +29,64 @@ machine finalize_psi_inspect(
     state: @InspectParseState,
     verbose: bool8
 ) -> |request|::Invocation {
-    let outcome: |request|::Invocation = match state.help {
-        true -> |request|::Invocation::InspectHelp,
-        false ->
-            match |policies|::validate_inspect_flag_combinations(
-                    state.has_artifact,
-                    state.has_root_path,
-                    state.has_machine,
-                    state.has_target,
-                    state.has_output,
-                    state.has_profile,
-                    state.has_max_bytes,
-                    state.root_is_psi_ext
-                ) {
-                |policies|::InspectFlagValidation::ArtifactMode ->
-                    |request|::Invocation::InspectArtifact {
-                        length: state.artifact_len,
-                        has_max_bytes: state.has_max_bytes,
-                        max_bytes: state.max_bytes,
-                        profile_kind: state.profile_kind,
-                        profile_arg_index: state.profile_arg_index
-                    },
-                |policies|::InspectFlagValidation::SourceMode ->
-                    |request|::Invocation::InspectSource {
-                        request: |request|::InspectSourceRequest {
-                            root_arg_index: state.root_arg_index,
-                            machine_arg_index: state.machine_arg_index,
-                            has_target: state.has_target,
-                            target_arg_index: state.target_arg_index,
-                            has_output: state.has_output,
-                            output_arg_index: state.output_arg_index,
-                            verbose: verbose
-                        }
-                    },
-                |policies|::InspectFlagValidation::ArtifactMixedWithSource ->
-                    |request|::Invocation::InspectUsage {
-                        reason: |request|::InspectUsageReason::ArtifactMixedWithSource
-                    },
-                |policies|::InspectFlagValidation::ProfileRequiresArtifact ->
-                    |request|::Invocation::InspectUsage {
-                        reason: |request|::InspectUsageReason::ProfileRequiresArtifact
-                    },
-                |policies|::InspectFlagValidation::MaxBytesRequiresArtifact ->
-                    |request|::Invocation::InspectUsage {
-                        reason: |request|::InspectUsageReason::MaxBytesRequiresArtifact
-                    },
-                |policies|::InspectFlagValidation::MissingRootPath ->
-                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingRootPath },
-                |policies|::InspectFlagValidation::SourceModeGivenPsiFile ->
-                    |request|::Invocation::InspectUsage {
-                        reason: |request|::InspectUsageReason::SourceModeGivenPsiFile
-                    },
-                |policies|::InspectFlagValidation::MissingMachine ->
-                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
-            }
-    };
+    let outcome: |request|::Invocation = match
+    state.help {
+        true -> |request|::Invocation::InspectHelp, false -> match |policies|::validate_inspect_flag_combinations(
+                state.has_artifact,
+                state.has_root_path,
+                state.has_machine,
+                state.has_target,
+                state.has_output,
+                state.has_profile,
+                state.has_max_bytes,
+                state.root_is_psi_ext
+            ) {
+            |policies|::InspectFlagValidation::ArtifactMode ->
+                |request|::Invocation::InspectArtifact {
+                    length: state.artifact_len,
+                    has_max_bytes: state.has_max_bytes,
+                    max_bytes: state.max_bytes,
+                    profile_kind: state.profile_kind,
+                    profile_arg_index: state.profile_arg_index
+                },
+            |policies|::InspectFlagValidation::SourceMode ->
+                |request|::Invocation::InspectSource {
+                    request: |request|::InspectSourceRequest {
+                        root_arg_index: state.root_arg_index,
+                        machine_arg_index: state.machine_arg_index,
+                        has_target: state.has_target,
+                        target_arg_index: state.target_arg_index,
+                        has_output: state.has_output,
+                        output_arg_index: state.output_arg_index,
+                        verbose: verbose
+                    }
+                },
+            |policies|::InspectFlagValidation::ArtifactMixedWithSource ->
+                |request|::Invocation::InspectUsage {
+                    reason: |request|::InspectUsageReason::ArtifactMixedWithSource
+                },
+            |policies|::InspectFlagValidation::ProfileRequiresArtifact ->
+                |request|::Invocation::InspectUsage {
+                    reason: |request|::InspectUsageReason::ProfileRequiresArtifact
+                },
+            |policies|::InspectFlagValidation::MaxBytesRequiresArtifact ->
+                |request|::Invocation::InspectUsage {
+                    reason: |request|::InspectUsageReason::MaxBytesRequiresArtifact
+                },
+            |policies|::InspectFlagValidation::MissingRootPath -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingRootPath },
+            |policies|::InspectFlagValidation::SourceModeGivenPsiFile ->
+                |request|::Invocation::InspectUsage {
+                    reason: |request|::InspectUsageReason::SourceModeGivenPsiFile
+                },
+            |policies|::InspectFlagValidation::MissingMachine -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
+        }
+    }
+    ;
     outcome
 }
 
 machine parse_psi_inspect_loop(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     scratch: @mutable [u8],
     state: @mutable InspectParseState
@@ -96,9 +94,9 @@ machine parse_psi_inspect_loop(
     reaches |process|::ProcessArguments
     terminates?
 {
-    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(arguments, scratch, false);
     let outcome: |request|::Invocation = match next {
-        |argv|::ArgumentRead::End -> finalize_psi_inspect(state, args.verbose),
+        |argv|::ArgumentRead::End -> finalize_psi_inspect(state, arguments.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
@@ -109,11 +107,11 @@ machine parse_psi_inspect_loop(
                             match state.has_artifact {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateArtifact },
                                 false ->
-                                    match |cursor|::take_option_value(args, output) {
+                                    match |cursor|::take_option_value(arguments, output) {
                                         |argv|::ArgumentRead::Ok { length as path_len } -> {
                                             state.has_artifact = true;
                                             state.artifact_len = path_len;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -124,7 +122,7 @@ machine parse_psi_inspect_loop(
                             match state.has_max_bytes {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateMaxBytes },
                                 false ->
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
                                             match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
@@ -135,7 +133,7 @@ machine parse_psi_inspect_loop(
                                                         true -> {
                                                             state.has_max_bytes = true;
                                                             state.max_bytes = parsed.value;
-                                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                                         }
                                                     }
                                                 }
@@ -151,7 +149,7 @@ machine parse_psi_inspect_loop(
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateHelp },
                                 false -> {
                                     state.help = true;
-                                    parse_psi_inspect_loop(args, output, scratch, state)
+                                    parse_psi_inspect_loop(arguments, output, scratch, state)
                                 }
                             }
                         },
@@ -159,13 +157,13 @@ machine parse_psi_inspect_loop(
                             match state.has_profile {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MultipleProfiles },
                                 false -> {
-                                    let val_index: u64 = args.index;
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    let value_index: u64 = arguments.index;
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_profile = true;
                                             state.profile_kind = |request|::ProfileActionKind::Emit;
-                                            state.profile_arg_index = val_index;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            state.profile_arg_index = value_index;
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -177,13 +175,13 @@ machine parse_psi_inspect_loop(
                             match state.has_profile {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MultipleProfiles },
                                 false -> {
-                                    let val_index: u64 = args.index;
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    let value_index: u64 = arguments.index;
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_profile = true;
                                             state.profile_kind = |request|::ProfileActionKind::Verify;
-                                            state.profile_arg_index = val_index;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            state.profile_arg_index = value_index;
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -195,12 +193,12 @@ machine parse_psi_inspect_loop(
                             match state.has_output {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateOutput },
                                 false -> {
-                                    let val_index: u64 = args.index;
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    let value_index: u64 = arguments.index;
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_output = true;
-                                            state.output_arg_index = val_index;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            state.output_arg_index = value_index;
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -212,12 +210,12 @@ machine parse_psi_inspect_loop(
                             match state.has_machine {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateMachine },
                                 false -> {
-                                    let val_index: u64 = args.index;
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    let value_index: u64 = arguments.index;
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_machine = true;
-                                            state.machine_arg_index = val_index;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            state.machine_arg_index = value_index;
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -229,12 +227,12 @@ machine parse_psi_inspect_loop(
                             match state.has_target {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateTarget },
                                 false -> {
-                                    let val_index: u64 = args.index;
-                                    match |cursor|::take_option_value(args, scratch) {
+                                    let value_index: u64 = arguments.index;
+                                    match |cursor|::take_option_value(arguments, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_target = true;
-                                            state.target_arg_index = val_index;
-                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                            state.target_arg_index = value_index;
+                                            parse_psi_inspect_loop(arguments, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
                                         _ -> |request|::Invocation::ReadError
@@ -248,9 +246,9 @@ machine parse_psi_inspect_loop(
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::UnexpectedPositional },
                                 false -> {
                                     state.has_root_path = true;
-                                    state.root_arg_index = args.index -| 1u64;
+                                    state.root_arg_index = arguments.index -| 1u64;
                                     state.root_is_psi_ext = |tokens|::has_psi_extension(token);
-                                    parse_psi_inspect_loop(args, output, scratch, state)
+                                    parse_psi_inspect_loop(arguments, output, scratch, state)
                                 }
                             }
                         }
@@ -264,7 +262,7 @@ machine parse_psi_inspect_loop(
 }
 
 machine parse_psi_inspect(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
@@ -290,7 +288,7 @@ machine parse_psi_inspect(
         has_max_bytes: false,
         max_bytes: 0u64
     };
-    parse_psi_inspect_loop(args, output, @mutable scratch[..], @mutable state)
+    parse_psi_inspect_loop(arguments, output, @mutable scratch[..], @mutable state)
 }
 
 public machine psi_command(

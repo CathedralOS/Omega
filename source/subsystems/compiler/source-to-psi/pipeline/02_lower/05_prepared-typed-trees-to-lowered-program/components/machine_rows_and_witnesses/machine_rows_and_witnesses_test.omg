@@ -1,5 +1,5 @@
-use rows.omg as rw;
-use witnesses.omg as wt;
+use rows.omg;
+use witnesses.omg;
 use machine_rows_and_witnesses.omg as entry;
 
 public trait Stage05MachineRowsAndWitnessesTests {
@@ -24,23 +24,23 @@ public machine test_row_reserve_complete_and_abandon()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable table: |rw|::RowTable = |rw|::empty_row_table();
-    require_ok(|rw|::next_identity(@table) == 1u64);
-    require_ok(|rw|::complete_row(@mutable table, 1u64, 10u64, 0u64, true, false) == |rw|::STATUS_FOREIGN);
+    mutable table: |rows|::RowTable = |rows|::empty_row_table();
+    require_ok(|rows|::next_identity(@table) == 1u64);
+    require_ok(|rows|::complete_row(@mutable table, 1u64, 10u64, 0u64, true, false) == |rows|::STATUS_FOREIGN);
 
-    let second_value: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 5u64);
-    require_ok(second_value.status == |rw|::STATUS_OK && second_value.machine_id == 1u64);
-    require_ok(!|rw|::row_is_read(@table, 1u64));
-    require_ok(|rw|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rw|::STATUS_OK);
-    require_ok(|rw|::row_is_read(@table, 1u64));
-    require_ok(|rw|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rw|::STATUS_FOREIGN);
+    let second_value: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 5u64);
+    require_ok(second_value.status == |rows|::STATUS_OK && second_value.machine_id == 1u64);
+    require_ok(!|rows|::row_is_read(@table, 1u64));
+    require_ok(|rows|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_OK);
+    require_ok(|rows|::row_is_read(@table, 1u64));
+    require_ok(|rows|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_FOREIGN);
 
-    let r2: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 6u64);
-    require_ok(r2.status == |rw|::STATUS_OK && r2.machine_id == 2u64);
+    let r2: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 6u64);
+    require_ok(r2.status == |rows|::STATUS_OK && r2.machine_id == 2u64);
     // Abandoning non-last row is a no-op; abandoning last row pops cleanly.
-    |rw|::abandon_row(@mutable table, 1u64);
+    |rows|::abandon_row(@mutable table, 1u64);
     require_ok(table.len == 2u64);
-    |rw|::abandon_row(@mutable table, 2u64);
+    |rows|::abandon_row(@mutable table, 2u64);
     require_ok(table.len == 1u64);
 }
 
@@ -48,13 +48,13 @@ public machine test_machine_lookup_and_reading_modes()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable table: |rw|::RowTable = |rw|::empty_row_table();
-    let second_value: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 7u64);
-    require_ok(second_value.status == |rw|::STATUS_OK);
-    require_ok(|rw|::complete_row(@mutable table, 1u64, 100u64, 0u64, true, false) == |rw|::STATUS_OK);
+    mutable table: |rows|::RowTable = |rows|::empty_row_table();
+    let second_reserve_result: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 7u64);
+    require_ok(second_reserve_result.status == |rows|::STATUS_OK);
+    require_ok(|rows|::complete_row(@mutable table, 1u64, 100u64, 0u64, true, false) == |rows|::STATUS_OK);
 
     // Closed fast-path hit reuses MachineId 1 immediately.
-    let closed_hit: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+    let closed_hit: |rows|::MachineLookupInput = |rows|::MachineLookupInput {
         symbol: 7u64,
         rigid: false,
         mathematical: false,
@@ -68,16 +68,16 @@ public machine test_machine_lookup_and_reading_modes()
         is_open_type_template: false,
         is_math_template: false,
         is_family_theorem: false,
-        type_purpose: |rw|::PURPOSE_ORDINARY,
+        type_purpose: |rows|::PURPOSE_ORDINARY,
         has_alternative: false,
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    let hit_res: |rw|::MachineLookupResult = |rw|::resolve_machine_reading(@table, closed_hit);
-    require_ok(hit_res.status == |rw|::STATUS_OK && hit_res.reading_kind == |rw|::READING_REUSE_EXISTING && hit_res.machine_id == 1u64);
+    let hit_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@table, closed_hit);
+    require_ok(hit_result.status == |rows|::STATUS_OK && hit_result.reading_kind == |rows|::READING_REUSE_EXISTING && hit_result.machine_id == 1u64);
 
     // New mathematical family theorem selects GenericEntry at next_id = 2.
-    let math_family: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+    let math_family: |rows|::MachineLookupInput = |rows|::MachineLookupInput {
         symbol: 8u64,
         rigid: false,
         mathematical: true,
@@ -91,16 +91,16 @@ public machine test_machine_lookup_and_reading_modes()
         is_open_type_template: false,
         is_math_template: false,
         is_family_theorem: true,
-        type_purpose: |rw|::PURPOSE_ORDINARY,
+        type_purpose: |rows|::PURPOSE_ORDINARY,
         has_alternative: false,
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    let mf_res: |rw|::MachineLookupResult = |rw|::resolve_machine_reading(@table, math_family);
-    require_ok(mf_res.status == |rw|::STATUS_OK && mf_res.reading_kind == |rw|::READING_GENERIC_ENTRY && mf_res.machine_id == 2u64);
+    let mf_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@table, math_family);
+    require_ok(mf_result.status == |rows|::STATUS_OK && mf_result.reading_kind == |rows|::READING_GENERIC_ENTRY && mf_result.machine_id == 2u64);
 
     // StorageDescription rejects new machine admission as Foreign.
-    let storage_closed: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+    let storage_closed: |rows|::MachineLookupInput = |rows|::MachineLookupInput {
         symbol: 9u64,
         rigid: false,
         mathematical: false,
@@ -114,19 +114,19 @@ public machine test_machine_lookup_and_reading_modes()
         is_open_type_template: false,
         is_math_template: false,
         is_family_theorem: false,
-        type_purpose: |rw|::PURPOSE_STORAGE_DESCRIPTION,
+        type_purpose: |rows|::PURPOSE_STORAGE_DESCRIPTION,
         has_alternative: false,
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    require_ok(|rw|::resolve_machine_reading(@table, storage_closed).status == |rw|::STATUS_FOREIGN);
+    require_ok(|rows|::resolve_machine_reading(@table, storage_closed).status == |rows|::STATUS_FOREIGN);
 }
 
 public machine test_witness_selection_and_signature_fast_path()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    let by_ref_generic: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
+    let by_reference_generic: |witnesses|::WitnessSelectionInput = |witnesses|::WitnessSelectionInput {
         rigid: false,
         declaring_trait: 10u64,
         requirement_symbol: 20u64,
@@ -144,10 +144,10 @@ public machine test_witness_selection_and_signature_fast_path()
         expected_header: 21u64,
         expected_template: 20u64
     };
-    let sel_res: |wt|::WitnessSelectionResult = |wt|::select_witness_header(by_ref_generic);
-    require_ok(sel_res.status == |rw|::STATUS_OK && sel_res.selected_header == 21u64 && sel_res.source_kind == |wt|::WITNESS_SELECTED);
+    let selection_result: |witnesses|::WitnessSelectionResult = |witnesses|::select_witness_header(by_reference_generic);
+    require_ok(selection_result.status == |rows|::STATUS_OK && selection_result.selected_header == 21u64 && selection_result.source_kind == |witnesses|::WITNESS_SELECTED);
 
-    let rebind_bad: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
+    let rebind_bad: |witnesses|::WitnessSelectionInput = |witnesses|::WitnessSelectionInput {
         rigid: false,
         declaring_trait: 10u64,
         requirement_symbol: 20u64,
@@ -165,24 +165,24 @@ public machine test_witness_selection_and_signature_fast_path()
         expected_header: 0u64,
         expected_template: 0u64
     };
-    require_ok(|wt|::select_witness_header(rebind_bad).status == |rw|::STATUS_VIOLATION);
+    require_ok(|witnesses|::select_witness_header(rebind_bad).status == |rows|::STATUS_VIOLATION);
 
     // Equal signatures skip lifetime-renaming allocation path.
-    let cmp_eq: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(true, false, false, false);
-    require_ok(cmp_eq.status == |rw|::STATUS_OK && !cmp_eq.checked_lifetime_renaming);
+    let comparison_equal: |witnesses|::SignatureCompareResult = |witnesses|::compare_witness_signatures(true, false, false, false);
+    require_ok(comparison_equal.status == |rows|::STATUS_OK && !comparison_equal.checked_lifetime_renaming);
 
-    let cmp_renamed: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(false, true, true, true);
-    require_ok(cmp_renamed.status == |rw|::STATUS_OK && cmp_renamed.checked_lifetime_renaming);
+    let comparison_renamed: |witnesses|::SignatureCompareResult = |witnesses|::compare_witness_signatures(false, true, true, true);
+    require_ok(comparison_renamed.status == |rows|::STATUS_OK && comparison_renamed.checked_lifetime_renaming);
 
-    let cmp_mismatch: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(false, true, false, false);
-    require_ok(cmp_mismatch.status == |rw|::STATUS_VIOLATION && cmp_mismatch.checked_lifetime_renaming);
+    let comparison_mismatch: |witnesses|::SignatureCompareResult = |witnesses|::compare_witness_signatures(false, true, false, false);
+    require_ok(comparison_mismatch.status == |rows|::STATUS_VIOLATION && comparison_mismatch.checked_lifetime_renaming);
 }
 
 public machine test_applied_service_and_requirement_header_cache()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    let ok_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
+    let ok_call: |witnesses|::AppliedServiceInput = |witnesses|::AppliedServiceInput {
         is_trait_method: true,
         owner_is_boundary: true,
         declared_matches_target: true,
@@ -196,9 +196,9 @@ public machine test_applied_service_and_requirement_header_cache()
         has_applied_header: true,
         header_binder_count: 1u64
     };
-    require_ok(|wt|::validate_applied_service_call(ok_call) == |rw|::STATUS_OK);
+    require_ok(|witnesses|::validate_applied_service_call(ok_call) == |rows|::STATUS_OK);
 
-    let lt_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
+    let lt_call: |witnesses|::AppliedServiceInput = |witnesses|::AppliedServiceInput {
         is_trait_method: true,
         owner_is_boundary: true,
         declared_matches_target: true,
@@ -212,11 +212,11 @@ public machine test_applied_service_and_requirement_header_cache()
         has_applied_header: true,
         header_binder_count: 0u64
     };
-    require_ok(|wt|::validate_applied_service_call(lt_call) == |rw|::STATUS_UNSERVED);
+    require_ok(|witnesses|::validate_applied_service_call(lt_call) == |rows|::STATUS_UNSERVED);
 
-    let headers: [|wt|::RequirementHeaderRow; 2] = [
-        |wt|::RequirementHeaderRow {
-            origin_kind: |wt|::ORIGIN_DECLARED,
+    let headers: [|witnesses|::RequirementHeaderRow; 2] = [
+        |witnesses|::RequirementHeaderRow {
+            origin_kind: |witnesses|::ORIGIN_DECLARED,
             origin_symbol: 30u64,
             receiver_key: 0u64,
             machine_id: 4u64,
@@ -226,8 +226,8 @@ public machine test_applied_service_and_requirement_header_cache()
             scope_hash: 222u64,
             source_scope_hash: 333u64
         },
-        |wt|::RequirementHeaderRow {
-            origin_kind: |wt|::ORIGIN_APPLIED_SERVICE,
+        |witnesses|::RequirementHeaderRow {
+            origin_kind: |witnesses|::ORIGIN_APPLIED_SERVICE,
             origin_symbol: 31u64,
             receiver_key: 99u64,
             machine_id: 5u64,
@@ -238,14 +238,14 @@ public machine test_applied_service_and_requirement_header_cache()
             source_scope_hash: 555u64
         }
     ];
-    require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 99u64, 0u64, 2u64, 444u64, 555u64) == 5u64);
-    require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 88u64, 0u64, 2u64, 444u64, 555u64) == 0u64);
+    require_ok(|witnesses|::find_cached_requirement_header(@headers[..], |witnesses|::ORIGIN_APPLIED_SERVICE, 31u64, 99u64, 0u64, 2u64, 444u64, 555u64) == 5u64);
+    require_ok(|witnesses|::find_cached_requirement_header(@headers[..], |witnesses|::ORIGIN_APPLIED_SERVICE, 31u64, 88u64, 0u64, 2u64, 444u64, 555u64) == 0u64);
 }
 
 machine insert_reverse_width_params_step(
     remaining: u64,
-    table: @mutable |rw|::WidthParameterTable,
-    entries: @mutable [|rw|::WidthParameterRow],
+    table: @mutable |rows|::WidthParameterTable,
+    entries: @mutable [|rows|::WidthParameterRow],
     slots: @mutable [u64]
 ) -> u64
     requires remaining <= 40u64
@@ -256,11 +256,11 @@ machine insert_reverse_width_params_step(
         true -> 0u64,
         false -> {
             let arena_value: u32 = (remaining + 9u64) as u32;
-            _ = |rw|::width_parameter_get_or_insert(
+            _ = |rows|::width_parameter_get_or_insert(
                 table,
                 entries,
                 slots,
-                |rw|::WidthParameterKey { is_signed: true, arena_index: arena_value, generation: 1u32 },
+                |rows|::WidthParameterKey { is_signed: true, arena_index: arena_value, generation: 1u32 },
                 (arena_value as u64) + 100u64
             );
             insert_reverse_width_params_step(remaining - 1u64, table, entries, slots)
@@ -273,11 +273,11 @@ public machine test_width_parameter_table_inline_and_open_spill()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    let zero_row: |rw|::WidthParameterRow = |rw|::WidthParameterRow {
-        width_key: |rw|::WidthParameterKey { is_signed: false, arena_index: 0u32, generation: 0u32 },
+    let zero_row: |rows|::WidthParameterRow = |rows|::WidthParameterRow {
+        width_key: |rows|::WidthParameterKey { is_signed: false, arena_index: 0u32, generation: 0u32 },
         type_reference_id: 0u64
     };
-    mutable entries: [|rw|::WidthParameterRow; 48] = [
+    mutable entries: [|rows|::WidthParameterRow; 48] = [
         zero_row,
         zero_row,
         zero_row,
@@ -327,7 +327,7 @@ public machine test_width_parameter_table_inline_and_open_spill()
         zero_row,
         zero_row
     ];
-    let element: u64 = |rw|::WIDTH_PARAM_EMPTY_SLOT;
+    let element: u64 = |rows|::WIDTH_PARAM_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
         element,
         element,
@@ -394,14 +394,14 @@ public machine test_width_parameter_table_inline_and_open_spill()
         element,
         element
     ];
-    mutable table: |rw|::WidthParameterTable = |rw|::new_width_parameter_table();
+    mutable table: |rows|::WidthParameterTable = |rows|::new_width_parameter_table();
 
-    let key_signed: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 5u32, generation: 1u32 };
-    let key_unsigned: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: false, arena_index: 5u32, generation: 1u32 };
-    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 50u64) == 50u64);
+    let key_signed: |rows|::WidthParameterKey = |rows|::WidthParameterKey { is_signed: true, arena_index: 5u32, generation: 1u32 };
+    let key_unsigned: |rows|::WidthParameterKey = |rows|::WidthParameterKey { is_signed: false, arena_index: 5u32, generation: 1u32 };
+    require_ok(|rows|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 50u64) == 50u64);
     // First-insert-wins preserves 50u64 when re-inserted inline.
-    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 999u64) == 50u64);
-    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_unsigned, 51u64) == 51u64);
+    require_ok(|rows|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_signed, 999u64) == 50u64);
+    require_ok(|rows|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_unsigned, 51u64) == 51u64);
     require_ok(!table.using_open_slots && table.entry_count == 2u64);
 
     // Spill past 16 entries in descending order.
@@ -409,21 +409,21 @@ public machine test_width_parameter_table_inline_and_open_spill()
     require_ok(table.using_open_slots && table.entry_count == 32u64);
 
     // First-insert-wins after spill + distinct generation stays separate.
-    let key_twenty: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 1u32 };
-    let key_twenty_gen2: |rw|::WidthParameterKey = |rw|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 2u32 };
-    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty, 888u64) == 120u64);
-    require_ok(|rw|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty_gen2, 220u64) == 220u64);
+    let key_twenty: |rows|::WidthParameterKey = |rows|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 1u32 };
+    let key_twenty_gen2: |rows|::WidthParameterKey = |rows|::WidthParameterKey { is_signed: true, arena_index: 20u32, generation: 2u32 };
+    require_ok(|rows|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty, 888u64) == 120u64);
+    require_ok(|rows|::width_parameter_get_or_insert(@mutable table, @mutable entries[..], @mutable slots[..], key_twenty_gen2, 220u64) == 220u64);
     require_ok(table.entry_count == 33u64);
 
-    let hit_signed: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_signed);
-    let hit_unsigned: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_unsigned);
-    let hit_twenty: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty);
-    let hit_twenty_gen2: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty_gen2);
-    let hit_miss: |rw|::WidthParameterLookup = |rw|::width_parameter_lookup(
+    let hit_signed: |rows|::WidthParameterLookup = |rows|::width_parameter_lookup(table, @entries[..], @slots[..], key_signed);
+    let hit_unsigned: |rows|::WidthParameterLookup = |rows|::width_parameter_lookup(table, @entries[..], @slots[..], key_unsigned);
+    let hit_twenty: |rows|::WidthParameterLookup = |rows|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty);
+    let hit_twenty_gen2: |rows|::WidthParameterLookup = |rows|::width_parameter_lookup(table, @entries[..], @slots[..], key_twenty_gen2);
+    let hit_miss: |rows|::WidthParameterLookup = |rows|::width_parameter_lookup(
         table,
         @entries[..],
         @slots[..],
-        |rw|::WidthParameterKey { is_signed: true, arena_index: 999u32, generation: 1u32 }
+        |rows|::WidthParameterKey { is_signed: true, arena_index: 999u32, generation: 1u32 }
     );
     require_ok(hit_signed.found && hit_signed.type_reference_id == 50u64);
     require_ok(hit_unsigned.found && hit_unsigned.type_reference_id == 51u64);
@@ -434,8 +434,8 @@ public machine test_width_parameter_table_inline_and_open_spill()
 
 machine register_reverse_applied_step(
     remaining: u64,
-    table: @mutable |rw|::AppliedMachineTable,
-    entries: @mutable [|rw|::AppliedMachineEntry],
+    table: @mutable |rows|::AppliedMachineTable,
+    entries: @mutable [|rows|::AppliedMachineEntry],
     by_machine: @mutable [u64],
     symbol_slots: @mutable [u64]
 ) -> u64
@@ -450,11 +450,11 @@ machine register_reverse_applied_step(
                 true -> 200u64,
                 false -> 300u64 + machine_id
             };
-            let args_fp: u64 = match machine_id == 18u64 {
+            let arguments_fp: u64 = match machine_id == 18u64 {
                 true -> 999u64,
                 false -> 111u64
             };
-            _ = |rw|::register_applied_machine(table, entries, by_machine, symbol_slots, machine_id, symbol_id, args_fp, true, 1u64);
+            _ = |rows|::register_applied_machine(table, entries, by_machine, symbol_slots, machine_id, symbol_id, arguments_fp, true, 1u64);
             register_reverse_applied_step(remaining - 1u64, table, entries, by_machine, symbol_slots)
         }
     };
@@ -465,14 +465,14 @@ public machine test_applied_machine_table_inline_and_open_spill()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    let empty_entry: |rw|::AppliedMachineEntry = |rw|::AppliedMachineEntry {
+    let empty_entry: |rows|::AppliedMachineEntry = |rows|::AppliedMachineEntry {
         machine_id: 0u64,
         symbol_id: 0u64,
         arguments_fingerprint: 0u64,
         has_caller: false,
         caller_machine_id: 0u64
     };
-    mutable entries: [|rw|::AppliedMachineEntry; 24] = [
+    mutable entries: [|rows|::AppliedMachineEntry; 24] = [
         empty_entry,
         empty_entry,
         empty_entry,
@@ -498,7 +498,7 @@ public machine test_applied_machine_table_inline_and_open_spill()
         empty_entry,
         empty_entry
     ];
-    let element: u64 = |rw|::APPLIED_MACHINE_EMPTY_SLOT;
+    let element: u64 = |rows|::APPLIED_MACHINE_EMPTY_SLOT;
     mutable by_machine: [u64; 24] = [
         element,
         element,
@@ -591,9 +591,9 @@ public machine test_applied_machine_table_inline_and_open_spill()
         element,
         element
     ];
-    mutable table: |rw|::AppliedMachineTable = |rw|::new_applied_machine_table();
+    mutable table: |rows|::AppliedMachineTable = |rows|::new_applied_machine_table();
 
-    require_ok(|rw|::register_applied_machine(
+    require_ok(|rows|::register_applied_machine(
         @mutable table,
         @mutable entries[..],
         @mutable by_machine[..],
@@ -605,46 +605,52 @@ public machine test_applied_machine_table_inline_and_open_spill()
         0u64
     ));
     require_ok(!table.using_open_slots && table.entry_count == 1u64);
-    require_ok(|rw|::applied_contains_machine(@by_machine[..], 1u64));
-    let snap_inline: |rw|::AppliedMachineTable = |rw|::AppliedMachineTable {
+    require_ok(|rows|::applied_contains_machine(@by_machine[..], 1u64));
+    let snap_inline: |rows|::AppliedMachineTable = |rows|::AppliedMachineTable {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots
     };
-    require_ok(|rw|::applied_is_root_application(snap_inline, @entries[..], @by_machine[..], 1u64));
+    require_ok(|rows|::applied_is_root_application(snap_inline, @entries[..], @by_machine[..], 1u64));
 
     // Spill past 16 entries in descending machine ID order.
     _ = register_reverse_applied_step(23u64, @mutable table, @mutable entries[..], @mutable by_machine[..], @mutable symbol_slots[..]);
     require_ok(table.using_open_slots && table.entry_count == 24u64);
 
-    let snap: |rw|::AppliedMachineTable = |rw|::AppliedMachineTable {
+    let applied_machine_table: |rows|::AppliedMachineTable = |rows|::AppliedMachineTable {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots
     };
-    require_ok(|rw|::applied_is_root_application(snap, @entries[..], @by_machine[..], 1u64));
-    require_ok(!|rw|::applied_is_root_application(snap, @entries[..], @by_machine[..], 18u64));
+    require_ok(|rows|::applied_is_root_application(applied_machine_table, @entries[..], @by_machine[..], 1u64));
+    require_ok(!|rows|::applied_is_root_application(applied_machine_table, @entries[..], @by_machine[..], 18u64));
 
-    let caller18: |rw|::AppliedCallerLookup = |rw|::applied_caller_of(snap, @entries[..], @by_machine[..], 18u64);
+    let caller18: |rows|::AppliedCallerLookup = |rows|::applied_caller_of(applied_machine_table, @entries[..], @by_machine[..], 18u64);
     require_ok(caller18.registered && caller18.has_caller && caller18.caller_machine_id == 1u64);
-    let missing_caller: |rw|::AppliedCallerLookup = |rw|::applied_caller_of(snap, @entries[..], @by_machine[..], 99u64);
+    let missing_caller: |rows|::AppliedCallerLookup = |rows|::applied_caller_of(applied_machine_table, @entries[..], @by_machine[..], 99u64);
     require_ok(!missing_caller.registered);
 
-    let hit_root: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 100u64, 111u64);
+    let hit_root: |rows|::AppliedMatchLookup = |rows|::find_applied_for_symbol(applied_machine_table, @entries[..], @symbol_slots[..], 100u64, 111u64);
     require_ok(hit_root.found && hit_root.machine_id == 1u64);
-    let hit_18: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 200u64, 999u64);
+    let hit_18: |rows|::AppliedMatchLookup = |rows|::find_applied_for_symbol(applied_machine_table, @entries[..], @symbol_slots[..], 200u64, 999u64);
     require_ok(hit_18.found && hit_18.machine_id == 18u64);
-    let miss: |rw|::AppliedMatchLookup = |rw|::find_applied_for_symbol(snap, @entries[..], @symbol_slots[..], 100u64, 999u64);
-    require_ok(!miss.found);
+    let second_applied_match_lookup: |rows|::AppliedMatchLookup = |rows|::find_applied_for_symbol(
+        applied_machine_table,
+        @entries[..],
+        @symbol_slots[..],
+        100u64,
+        999u64
+    );
+    require_ok(!second_applied_match_lookup.found);
 }
 
 public machine test_machine_rows_and_witnesses_entrypoints_wiring()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable tbl: |rw|::RowTable = |entry|::empty_row_table();
-    let range_value: |rw|::ReserveResult = |entry|::reserve_row(@mutable tbl, 10u64);
-    require_ok((range_value.status == |rw|::STATUS_OK) && (tbl.len == 1u64));
+    mutable tbl: |rows|::RowTable = |entry|::empty_row_table();
+    let range_value: |rows|::ReserveResult = |entry|::reserve_row(@mutable tbl, 10u64);
+    require_ok((range_value.status == |rows|::STATUS_OK) && (tbl.len == 1u64));
 
-    let cmp_ok: |wt|::SignatureCompareResult = |entry|::compare_witness_signatures(true, true, true, true);
-    let cmp_bad: |wt|::SignatureCompareResult = |entry|::compare_witness_signatures(false, false, false, false);
-    require_ok((cmp_ok.status == |rw|::STATUS_OK) && (cmp_bad.status != |rw|::STATUS_OK));
+    let comparison_valid: |witnesses|::SignatureCompareResult = |entry|::compare_witness_signatures(true, true, true, true);
+    let comparison_invalid: |witnesses|::SignatureCompareResult = |entry|::compare_witness_signatures(false, false, false, false);
+    require_ok((comparison_valid.status == |rows|::STATUS_OK) && (comparison_invalid.status != |rows|::STATUS_OK));
 }

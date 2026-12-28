@@ -6,7 +6,7 @@ use project_build/queries/query_pages.omg as pages;
 use commands/packages/toolchain_snapshot.omg as snapshot;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 
@@ -32,9 +32,9 @@ public machine installed<'library>(
 ) -> Pinned<'library> {
     let count: u64 = workspace.batch.count;
     let end: u64 = workspace.batch.used;
-    let sources_view: @'library [|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@buffers.batch_sources);
-    let members_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.batch_members);
-    let records_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
+    let sources_view: @'library [|bundled|::Source] = |dynamic_buffer|::as_slice::<|bundled|::Source>(@buffers.batch_sources);
+    let members_view: @'library [|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.batch_members);
+    let records_view: @'library [|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.audit.records);
     let outcome: Pinned<'library> = match {
         !workspace.opened || index >= count || count > sources_view.length || end > members_view.length -> Pinned::Unavailable,
         _ -> {

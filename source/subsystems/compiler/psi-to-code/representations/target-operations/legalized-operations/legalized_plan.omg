@@ -3,9 +3,9 @@ use {native_machine_forms}/entry.omg as entry_contract;
 // and prepared callable invocation routing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/lib.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/facts/execution_facts.omg as ef;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
+use {target_vocabulary}/facts/execution_facts.omg;
 
 // LegalizedExactIntegerOperator tags.
 public const EXACT_OP_ADD: u8 = 0u8;
@@ -31,22 +31,22 @@ public data FunctionAbiRow [copy] {
 }
 
 public data LegalizedOperationPlanSummary [copy] {
-    psi: |fi|::TerminalPsiIdentity;
+    psi: |function_identity|::TerminalPsiIdentity;
     optimization_unit: [u8; 32];
     work_schedule_marker: u64;
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     has_profile: bool8;
     profile: u8;
     entry: u64;
     has_execution: bool8;
-    execution_roots: |ef|::NativeExecutionRoots;
+    execution_roots: |execution_facts|::NativeExecutionRoots;
 }
 
 public data PreparationReceipt [copy] {
     validator_id: [u8; 32];
     optimization_unit: [u8; 32];
     work_schedule_marker: u64;
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     function_count: u64;
 }
 
@@ -97,14 +97,14 @@ public machine plan_find_function_abi(
                 match half_span < remaining_span && half_span < abis.length - low_index {
                     false -> IndexLookup { found: false, index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let value: u64 = abis[mid].machine_id;
+                        let midpoint: u64 = low_index + half_span;
+                        let value: u64 = abis[midpoint].machine_id;
                         match value == target {
-                            true -> IndexLookup { found: true, index: mid },
+                            true -> IndexLookup { found: true, index: midpoint },
                             _ -> {
                                 match value < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
                                             true -> search(abis, next_low, next_span, target),
@@ -238,7 +238,7 @@ public machine seal_prepared_execution_plan(
 // checks the O(1)/O(log n) execution summary roster first, then confirms membership in `functions`.
 public machine plan_callable_invocations_from(
     main_entry: u64,
-    execution_entries: @[|ef|::EntrySummarySpan],
+    execution_entries: @[|execution_facts|::EntrySummarySpan],
     functions: @[LegalizedFunctionSummary],
     query_entry: u64
 ) -> IndexLookup {
@@ -250,7 +250,7 @@ public machine plan_callable_invocations_from(
             }
         },
         _ -> {
-            let entry_index: u64 = |ef|::find_entry_summary(execution_entries, query_entry);
+            let entry_index: u64 = |execution_facts|::find_entry_summary(execution_entries, query_entry);
             match entry_index >= execution_entries.length {
                 true -> IndexLookup { found: false, index: 0u64 },
                 _ -> {

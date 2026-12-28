@@ -186,8 +186,8 @@ impl TerminalExecution<'_> {
                     } else {
                         StructuralMultiplicity::Unrestricted
                     };
-                    let decl = self.structural_types().get(&expected_type)?;
-                    if view.owned_multiplicity(decl) != Some(expected_mult) {
+                    let declaration = self.structural_types().get(&expected_type)?;
+                    if view.owned_multiplicity(declaration) != Some(expected_mult) {
                         return None;
                     }
                 }
@@ -202,32 +202,32 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn install_fast_borrowed_funded(
         &mut self,
-        param_place: PlaceId,
+        parameter_place: PlaceId,
         binding: FastBorrowedValue,
         budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
     ) -> Result<(), TerminalInterpretError> {
         match binding {
             FastBorrowedValue::Plain(value) => {
                 self.structural_values
-                    .insert_funded(param_place, value, budget)?;
+                    .insert_funded(parameter_place, value, budget)?;
             }
             FastBorrowedValue::SharedByteSequence(value, bytes) => {
                 self.structural_values
-                    .insert_funded(param_place, value, budget)?;
+                    .insert_funded(parameter_place, value, budget)?;
                 self.byte_sequence_values
-                    .insert_funded(param_place, bytes, budget)?;
+                    .insert_funded(parameter_place, bytes, budget)?;
             }
             FastBorrowedValue::SharedElementView(value, view) => {
                 self.structural_values
-                    .insert_funded(param_place, value, budget)?;
+                    .insert_funded(parameter_place, value, budget)?;
                 self.element_view_values
-                    .insert_funded(param_place, view, budget)?;
+                    .insert_funded(parameter_place, view, budget)?;
             }
             FastBorrowedValue::PrimitiveLoan(value, loan) => {
                 self.structural_values
-                    .insert_funded(param_place, value, budget)?;
+                    .insert_funded(parameter_place, value, budget)?;
                 self.primitive_loan_values
-                    .insert_funded(param_place, loan, budget)?;
+                    .insert_funded(parameter_place, loan, budget)?;
             }
         }
         Ok(())
@@ -271,9 +271,9 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_pure_scalar_call(
         &mut self,
-        callee_idx: usize,
-        args: &[usize],
-        dst: Option<(usize, ValueId)>,
+        callee_index: usize,
+        arguments: &[usize],
+        destination: Option<(usize, ValueId)>,
         program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         if self.call_observations.is_some()
@@ -285,37 +285,37 @@ impl TerminalExecution<'_> {
         if !std::ptr::eq(program, self.program.as_ref()) {
             return Err(malformed());
         }
-        let callee = program.compiled_machine(callee_idx)?;
-        self.enter_scalar_frame(callee, args, dst)
+        let callee = program.compiled_machine(callee_index)?;
+        self.enter_scalar_frame(callee, arguments, destination)
     }
 
     #[inline]
     pub(in crate::instructions::vm) fn enter_scalar_frame(
         &mut self,
         callee: &CompiledMachine,
-        args: &[usize],
-        dst: Option<(usize, ValueId)>,
+        arguments: &[usize],
+        destination: Option<(usize, ValueId)>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if args.len() != callee.scalar_params.len as usize {
+        if arguments.len() != callee.scalar_params.len as usize {
             return Ok(None);
         }
-        let callee_scalar_params = callee.scalar_params.slice(&callee.pools.param_slots);
+        let callee_scalar_parameters = callee.scalar_params.slice(&callee.pools.param_slots);
         if self.next_operation.checked_add(1).is_none() {
             return Err(malformed());
         }
-        let result = match dst {
+        let result = match destination {
             Some((_, id)) => SuspendedCallResult::Scalar(id),
             None => SuspendedCallResult::Unit,
         };
-        if args.is_empty() {
+        if arguments.is_empty() {
             self.suspend_with(result, Vec::new())?;
         } else {
-            if !self.valid_scalar_sources(args, callee_scalar_params) {
+            if !self.valid_scalar_sources(arguments, callee_scalar_parameters) {
                 return Ok(None);
             }
-            let mut budget = self.reserve_cell_budget(1 + args.len())?;
+            let mut budget = self.reserve_cell_budget(1 + arguments.len())?;
             self.suspend_with_funded(result, Vec::new(), &mut budget)?;
-            self.bind_suspended_scalars(args, callee_scalar_params, &mut budget)?;
+            self.bind_suspended_scalars(arguments, callee_scalar_parameters, &mut budget)?;
         }
         self.current_machine = callee.id;
         self.current = callee.entry_block_id;
@@ -347,10 +347,10 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_borrowed_call(
         &mut self,
-        callee_idx: usize,
-        scalar_args: &[usize],
-        structural_args: &[FastStructuralArg],
-        dst: &FastCallDestination,
+        callee_index: usize,
+        scalar_arguments: &[usize],
+        structural_arguments: &[FastStructuralArg],
+        destination: &FastCallDestination,
         pools: &CompiledMachinePools,
         program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
@@ -365,10 +365,10 @@ impl TerminalExecution<'_> {
         if !std::ptr::eq(program, self.program.as_ref()) {
             return Err(malformed());
         }
-        let callee = program.compiled_machine(callee_idx)?;
-        let callee_scalar_params = callee.scalar_params.slice(&callee.pools.param_slots);
-        if scalar_args.len() != callee_scalar_params.len()
-            || structural_args.len() != callee.structural_params.len()
+        let callee = program.compiled_machine(callee_index)?;
+        let callee_scalar_parameters = callee.scalar_params.slice(&callee.pools.param_slots);
+        if scalar_arguments.len() != callee_scalar_parameters.len()
+            || structural_arguments.len() != callee.structural_params.len()
         {
             return Ok(None);
         }
@@ -376,7 +376,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut structural_cells = 0usize;
-        for argument in structural_args.iter().rev() {
+        for argument in structural_arguments.iter().rev() {
             let Some(binding) = self.fast_borrowed_binding(
                 argument.place,
                 argument.expected_type,
@@ -388,10 +388,10 @@ impl TerminalExecution<'_> {
             structural_cells += binding.cell_count();
             self.scratch.borrowed.push(binding);
         }
-        if !self.valid_scalar_sources(scalar_args, callee_scalar_params) {
+        if !self.valid_scalar_sources(scalar_arguments, callee_scalar_parameters) {
             return Ok(None);
         }
-        let call_result = match dst {
+        let call_result = match destination {
             FastCallDestination::Unit => SuspendedCallResult::Unit,
             FastCallDestination::Scalar { id, .. } => SuspendedCallResult::Scalar(*id),
             FastCallDestination::Structural(result_index) => {
@@ -419,7 +419,7 @@ impl TerminalExecution<'_> {
             }
         };
         if self.may_have_descriptor_cells()
-            && structural_args.iter().any(|arg| {
+            && structural_arguments.iter().any(|arg| {
                 arg.kind.is_affine_owned()
                     && self
                         .structural_values
@@ -431,9 +431,9 @@ impl TerminalExecution<'_> {
         }
         // Reserve every callee frame, scalar, and structural cell upfront so
         // budget exhaustion fails before retiring caller affine sources.
-        let mut budget = self.reserve_cell_budget(1 + scalar_args.len() + structural_cells)?;
+        let mut budget = self.reserve_cell_budget(1 + scalar_arguments.len() + structural_cells)?;
         // Retire affine owned sources from the caller before suspending.
-        for arg in structural_args.iter() {
+        for arg in structural_arguments.iter() {
             if arg.kind.is_affine_owned() {
                 self.structural_values.remove(&arg.place);
                 let range = crate::engine::custody::frontier_place_range(
@@ -460,14 +460,14 @@ impl TerminalExecution<'_> {
             }
         }
         let caller = self.suspend_with_funded(call_result, Vec::new(), &mut budget)?;
-        if !structural_args.is_empty() {
+        if !structural_arguments.is_empty() {
             caller.recycle_bindings = true;
             self.acquire_borrowed_bindings();
         }
         for &(place, structural_type, kind) in callee.structural_params.iter() {
             self.install_staged_binding(place, structural_type, kind, &mut budget)?;
         }
-        self.bind_suspended_scalars(scalar_args, callee_scalar_params, &mut budget)?;
+        self.bind_suspended_scalars(scalar_arguments, callee_scalar_parameters, &mut budget)?;
         self.current_machine = callee.id;
         self.current = callee.entry_block_id;
         self.next_operation = 0;

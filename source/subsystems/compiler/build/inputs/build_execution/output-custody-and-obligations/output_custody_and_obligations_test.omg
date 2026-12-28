@@ -1,5 +1,5 @@
-use obligations_runtime.omg as obr;
-use output_custody.omg as oc;
+use obligations_runtime.omg;
+use output_custody.omg;
 use output_custody_and_obligations.omg as entrypoints;
 
 public trait OutputCustodyAndObligationsTests {
@@ -25,15 +25,15 @@ public machine test_output_custody_settlement_and_metadata_verification()
     satisfies OutputCustodyAndObligationsTests::run
     crashes? Trap
 {
-    let obs_ok: [|oc|::ObligationRecord; 2] = [
-        |oc|::ObligationRecord {
+    let obs_ok: [|output_custody|::ObligationRecord; 2] = [
+        |output_custody|::ObligationRecord {
             root_id: 2u32,
             path_id: 10u32,
             state: 1u8,
             receipt_idx: 0u64,
             post_mutation_count: 0u64
         },
-        |oc|::ObligationRecord {
+        |output_custody|::ObligationRecord {
             root_id: 2u32,
             path_id: 20u32,
             state: 1u8,
@@ -41,47 +41,53 @@ public machine test_output_custody_settlement_and_metadata_verification()
             post_mutation_count: 0u64
         }
     ];
-    let receipts: [|oc|::ReceiptRecord; 2] = [
-        |oc|::ReceiptRecord {
+    let receipts: [|output_custody|::ReceiptRecord; 2] = [
+        |output_custody|::ReceiptRecord {
             obligation_idx: 0u64,
             root_id: 2u32,
             staged_path_id: 100u32,
             sealed_at: 5u64
         },
-        |oc|::ReceiptRecord {
+        |output_custody|::ReceiptRecord {
             obligation_idx: 1u64,
             root_id: 2u32,
             staged_path_id: 200u32,
             sealed_at: 9u64
         }
     ];
-    let staged: [|oc|::StagedEntryRecord; 3] = [
-        |oc|::StagedEntryRecord { path_id: 100u32, is_regular_file: true, is_sealed: true },
-        |oc|::StagedEntryRecord { path_id: 200u32, is_regular_file: true, is_sealed: true },
-        |oc|::StagedEntryRecord { path_id: 300u32, is_regular_file: false, is_sealed: true }
+    let staged: [|output_custody|::StagedEntryRecord; 3] = [
+        |output_custody|::StagedEntryRecord { path_id: 100u32, is_regular_file: true, is_sealed: true },
+        |output_custody|::StagedEntryRecord { path_id: 200u32, is_regular_file: true, is_sealed: true },
+        |output_custody|::StagedEntryRecord { path_id: 300u32, is_regular_file: false, is_sealed: true }
     ];
-    let empty_s: |oc|::SettlementRecord = |oc|::SettlementRecord { path_id: 0u32, staged_path_id: 0u32, sealed_at: 0u64 };
-    mutable out: [|oc|::SettlementRecord; 4] = [empty_s, empty_s, empty_s, empty_s];
+    let empty_s: |output_custody|::SettlementRecord = |output_custody|::SettlementRecord { path_id: 0u32, staged_path_id: 0u32, sealed_at: 0u64 };
+    mutable output: [|output_custody|::SettlementRecord; 4] = [empty_s, empty_s, empty_s, empty_s];
 
-    let ok: |oc|::SettleResult = |oc|::settle_build_output_obligations(2u32, @obs_ok[..], @receipts[..], @staged[..], @mutable out[..]);
+    let ok: |output_custody|::SettleResult = |output_custody|::settle_build_output_obligations(
+        2u32,
+        @obs_ok[..],
+        @receipts[..],
+        @staged[..],
+        @mutable output[..]
+    );
     require_true(ok.status == 0u8 && ok.count == 2u64);
-    require_true(out[0u64].staged_path_id == 100u32 && out[0u64].sealed_at == 5u64);
-    require_true(out[1u64].staged_path_id == 200u32 && out[1u64].sealed_at == 9u64);
+    require_true(output[0u64].staged_path_id == 100u32 && output[0u64].sealed_at == 5u64);
+    require_true(output[1u64].staged_path_id == 200u32 && output[1u64].sealed_at == 9u64);
 
     // Foreign root fails closed with status 1.
-    let obs_root: [|oc|::ObligationRecord; 1] = [|oc|::ObligationRecord { root_id: 99u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 0u64 }];
-    require_true(|oc|::settle_build_output_obligations(2u32, @obs_root[..], @receipts[..], @staged[..], @mutable out[..]).status == 1u8);
+    let obs_root: [|output_custody|::ObligationRecord; 1] = [|output_custody|::ObligationRecord { root_id: 99u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 0u64 }];
+    require_true(|output_custody|::settle_build_output_obligations(2u32, @obs_root[..], @receipts[..], @staged[..], @mutable output[..]).status == 1u8);
 
     // Post-completion mutation fails closed with status 6.
-    let obs_mut: [|oc|::ObligationRecord; 1] = [|oc|::ObligationRecord { root_id: 2u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 1u64 }];
-    require_true(|oc|::settle_build_output_obligations(2u32, @obs_mut[..], @receipts[..], @staged[..], @mutable out[..]).status == 6u8);
+    let obs_mut: [|output_custody|::ObligationRecord; 1] = [|output_custody|::ObligationRecord { root_id: 2u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 1u64 }];
+    require_true(|output_custody|::settle_build_output_obligations(2u32, @obs_mut[..], @receipts[..], @staged[..], @mutable output[..]).status == 6u8);
 
     // Unknown obligation state (>= 3) on second entry fails closed without mutating out[0].
-    let sentinel_s: |oc|::SettlementRecord = |oc|::SettlementRecord { path_id: 777u32, staged_path_id: 888u32, sealed_at: 999u64 };
-    out[0u64] = sentinel_s;
-    let obs_unknown_state: [|oc|::ObligationRecord; 2] = [
+    let sentinel_s: |output_custody|::SettlementRecord = |output_custody|::SettlementRecord { path_id: 777u32, staged_path_id: 888u32, sealed_at: 999u64 };
+    output[0u64] = sentinel_s;
+    let obs_unknown_state: [|output_custody|::ObligationRecord; 2] = [
         obs_ok[0u64],
-        |oc|::ObligationRecord {
+        |output_custody|::ObligationRecord {
             root_id: 2u32,
             path_id: 20u32,
             state: 99u8,
@@ -89,12 +95,18 @@ public machine test_output_custody_settlement_and_metadata_verification()
             post_mutation_count: 0u64
         }
     ];
-    let bad_state_res: |oc|::SettleResult = |oc|::settle_build_output_obligations(2u32, @obs_unknown_state[..], @receipts[..], @staged[..], @mutable out[..]);
-    require_true(bad_state_res.status == 3u8 && bad_state_res.count == 0u64 && bad_state_res.offending_idx == 1u64);
-    require_true(out[0u64].path_id == 777u32 && out[0u64].staged_path_id == 888u32);
+    let bad_state_result: |output_custody|::SettleResult = |output_custody|::settle_build_output_obligations(
+        2u32,
+        @obs_unknown_state[..],
+        @receipts[..],
+        @staged[..],
+        @mutable output[..]
+    );
+    require_true(bad_state_result.status == 3u8 && bad_state_result.count == 0u64 && bad_state_result.offending_idx == 1u64);
+    require_true(output[0u64].path_id == 777u32 && output[0u64].staged_path_id == 888u32);
 
     // Completed-output file metadata verification.
-    let m_ok: |oc|::EntryMetadata = |oc|::EntryMetadata {
+    let m_ok: |output_custody|::EntryMetadata = |output_custody|::EntryMetadata {
         dev: 1u64,
         ino: 42u64,
         ctime_sec: 100i64,
@@ -108,7 +120,7 @@ public machine test_output_custody_settlement_and_metadata_verification()
         is_file: true,
         is_dir: false
     };
-    let m_hardlink: |oc|::EntryMetadata = |oc|::EntryMetadata {
+    let m_hardlink: |output_custody|::EntryMetadata = |output_custody|::EntryMetadata {
         dev: 1u64,
         ino: 42u64,
         ctime_sec: 100i64,
@@ -122,7 +134,7 @@ public machine test_output_custody_settlement_and_metadata_verification()
         is_file: true,
         is_dir: false
     };
-    let m_swapped: |oc|::EntryMetadata = |oc|::EntryMetadata {
+    let m_swapped: |output_custody|::EntryMetadata = |output_custody|::EntryMetadata {
         dev: 1u64,
         ino: 43u64,
         ctime_sec: 100i64,
@@ -136,7 +148,7 @@ public machine test_output_custody_settlement_and_metadata_verification()
         is_file: true,
         is_dir: false
     };
-    let m_contradictory_dir: |oc|::EntryMetadata = |oc|::EntryMetadata {
+    let m_contradictory_dir: |output_custody|::EntryMetadata = |output_custody|::EntryMetadata {
         dev: 1u64,
         ino: 42u64,
         ctime_sec: 100i64,
@@ -150,11 +162,11 @@ public machine test_output_custody_settlement_and_metadata_verification()
         is_file: true,
         is_dir: true
     };
-    require_true(|oc|::verify_file_metadata(m_ok, m_ok, 128u64, true) == 0u8);
-    require_true(|oc|::verify_file_metadata(m_ok, m_swapped, 128u64, true) == 2u8);
-    require_true(|oc|::verify_file_metadata(m_ok, m_ok, 64u64, true) == 3u8);
-    require_true(|oc|::verify_file_metadata(m_hardlink, m_hardlink, 128u64, true) == 4u8);
-    require_true(|oc|::verify_file_metadata(m_contradictory_dir, m_contradictory_dir, 128u64, true) == 1u8);
+    require_true(|output_custody|::verify_file_metadata(m_ok, m_ok, 128u64, true) == 0u8);
+    require_true(|output_custody|::verify_file_metadata(m_ok, m_swapped, 128u64, true) == 2u8);
+    require_true(|output_custody|::verify_file_metadata(m_ok, m_ok, 64u64, true) == 3u8);
+    require_true(|output_custody|::verify_file_metadata(m_hardlink, m_hardlink, 128u64, true) == 4u8);
+    require_true(|output_custody|::verify_file_metadata(m_contradictory_dir, m_contradictory_dir, 128u64, true) == 1u8);
 }
 
 public machine test_obligation_path_collision_and_single_pass_completion()
@@ -165,135 +177,159 @@ public machine test_obligation_path_collision_and_single_pass_completion()
     let p_ab: [u8; 3] = [97u8, 47u8, 98u8];
     let p_abc: [u8; 5] = [97u8, 47u8, 98u8, 47u8, 99u8];
     let p_ab_sib: [u8; 4] = [97u8, 47u8, 98u8, 99u8];
-    require_true(|obr|::paths_collide(@p_ab[..], @p_ab[..]));
-    require_true(|obr|::paths_collide(@p_ab[..], @p_abc[..]));
-    require_true(|obr|::paths_collide(@p_abc[..], @p_ab[..]));
-    require_true(!|obr|::paths_collide(@p_ab[..], @p_ab_sib[..]));
+    require_true(|obligations_runtime|::paths_collide(@p_ab[..], @p_ab[..]));
+    require_true(|obligations_runtime|::paths_collide(@p_ab[..], @p_abc[..]));
+    require_true(|obligations_runtime|::paths_collide(@p_abc[..], @p_ab[..]));
+    require_true(!|obligations_runtime|::paths_collide(@p_ab[..], @p_ab_sib[..]));
 
     // Single-pass sealed obligation completion.
-    mutable obs: [|obr|::RuntimeObligation; 2] = [
-        |obr|::RuntimeObligation {
+    mutable obs: [|obligations_runtime|::RuntimeObligation; 2] = [
+        |obligations_runtime|::RuntimeObligation {
             path_id: 10u32,
             state: 0u8,
             receipt_idx: 0u64,
             completed_at: 0u64
         },
-        |obr|::RuntimeObligation {
+        |obligations_runtime|::RuntimeObligation {
             path_id: 20u32,
             state: 0u8,
             receipt_idx: 0u64,
             completed_at: 0u64
         }
     ];
-    let sealed: [|obr|::SealedEntry; 1] = [|obr|::SealedEntry { path_id: 10u32, sealed_at: 7u64 }];
-    let empty_r: |obr|::RuntimeReceipt = |obr|::RuntimeReceipt {
+    let sealed: [|obligations_runtime|::SealedEntry; 1] = [|obligations_runtime|::SealedEntry { path_id: 10u32, sealed_at: 7u64 }];
+    let empty_r: |obligations_runtime|::RuntimeReceipt = |obligations_runtime|::RuntimeReceipt {
         obligation_idx: 0u64,
         path_id: 0u32,
         sealed_at: 0u64,
         completed_at: 0u64
     };
-    mutable receipts: [|obr|::RuntimeReceipt; 2] = [empty_r, empty_r];
+    mutable receipts: [|obligations_runtime|::RuntimeReceipt; 2] = [empty_r, empty_r];
 
     // Unsealed path_id 20 fails closed with status 3.
-    let unsealed: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 1u64, 20u32, @sealed[..], @mutable receipts[..], 0u64, 12u64);
+    let unsealed: |obligations_runtime|::CompleteResult = |obligations_runtime|::complete_obligation_single_pass(
+        @mutable obs[..],
+        1u64,
+        20u32,
+        @sealed[..],
+        @mutable receipts[..],
+        0u64,
+        12u64
+    );
     require_true(unsealed.status == 3u8);
 
     // Sealed path_id 10 completes in a single pass with receipt 0.
-    let done: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 0u64, 10u32, @sealed[..], @mutable receipts[..], 0u64, 12u64);
+    let done: |obligations_runtime|::CompleteResult = |obligations_runtime|::complete_obligation_single_pass(
+        @mutable obs[..],
+        0u64,
+        10u32,
+        @sealed[..],
+        @mutable receipts[..],
+        0u64,
+        12u64
+    );
     require_true(done.status == 0u8 && done.receipt_idx == 0u64);
     require_true(obs[0u64].state == 1u8 && receipts[0u64].sealed_at == 7u64 && receipts[0u64].completed_at == 12u64);
 
     // Repeating completion on already-consumed obligation 0 fails closed with status 2.
-    let dup: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 0u64, 10u32, @sealed[..], @mutable receipts[..], 1u64, 13u64);
-    require_true(dup.status == 2u8);
+    let complete_result: |obligations_runtime|::CompleteResult = |obligations_runtime|::complete_obligation_single_pass(
+        @mutable obs[..],
+        0u64,
+        10u32,
+        @sealed[..],
+        @mutable receipts[..],
+        1u64,
+        13u64
+    );
+    require_true(complete_result.status == 2u8);
 }
 
 public machine test_flat_expected_entry_table_verification()
     satisfies OutputCustodyAndObligationsTests::run
     crashes? Trap
 {
-    mutable entries: [|oc|::ExpectedEntrySlot; 4] = [
-        |oc|::ExpectedEntrySlot {
+    mutable entries: [|output_custody|::ExpectedEntrySlot; 4] = [
+        |output_custody|::ExpectedEntrySlot {
             path_key: 10u64,
             kind: 0u8,
             expected_len: 0u64,
             remaining: true
         },
-        |oc|::ExpectedEntrySlot {
+        |output_custody|::ExpectedEntrySlot {
             path_key: 20u64,
             kind: 1u8,
             expected_len: 64u64,
             remaining: true
         },
-        |oc|::ExpectedEntrySlot {
+        |output_custody|::ExpectedEntrySlot {
             path_key: 30u64,
             kind: 2u8,
             expected_len: 128u64,
             remaining: true
         },
-        |oc|::ExpectedEntrySlot {
+        |output_custody|::ExpectedEntrySlot {
             path_key: 40u64,
             kind: 1u8,
             expected_len: 16u64,
             remaining: true
         }
     ];
-    require_true(|oc|::expected_entries_strictly_sorted(@entries[..], 4u64));
+    require_true(|output_custody|::expected_entries_strictly_sorted(@entries[..], 4u64));
 
     // Negative twin: unsorted table is rejected by strict-order check and take_expected_entry without mutation.
-    mutable unsorted: [|oc|::ExpectedEntrySlot; 2] = [
-        |oc|::ExpectedEntrySlot {
+    mutable unsorted: [|output_custody|::ExpectedEntrySlot; 2] = [
+        |output_custody|::ExpectedEntrySlot {
             path_key: 30u64,
             kind: 1u8,
             expected_len: 1u64,
             remaining: true
         },
-        |oc|::ExpectedEntrySlot {
+        |output_custody|::ExpectedEntrySlot {
             path_key: 10u64,
             kind: 0u8,
             expected_len: 0u64,
             remaining: true
         }
     ];
-    require_true(!|oc|::expected_entries_strictly_sorted(@unsorted[..], 2u64));
-    require_true(!|oc|::take_expected_entry(@mutable unsorted[..], 2u64, 30u64).found);
+    require_true(!|output_custody|::expected_entries_strictly_sorted(@unsorted[..], 2u64));
+    require_true(!|output_custody|::take_expected_entry(@mutable unsorted[..], 2u64, 30u64).found);
     require_true(unsorted[0u64].remaining);
 
     // Negative twin: unknown slot kind (> 2) fails closed without consuming the entry.
-    mutable bad_kind: [|oc|::ExpectedEntrySlot; 1] = [|oc|::ExpectedEntrySlot { path_key: 10u64, kind: 9u8, expected_len: 0u64, remaining: true }];
-    require_true(!|oc|::take_expected_entry(@mutable bad_kind[..], 1u64, 10u64).found);
+    mutable bad_kind: [|output_custody|::ExpectedEntrySlot; 1] = [|output_custody|::ExpectedEntrySlot { path_key: 10u64, kind: 9u8, expected_len: 0u64, remaining: true }];
+    require_true(!|output_custody|::take_expected_entry(@mutable bad_kind[..], 1u64, 10u64).found);
     require_true(bad_kind[0u64].remaining);
 
     // First missing starts at canonical smallest key (10).
-    let m0: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
-    require_true(m0.has_missing && m0.path_key == 10u64);
+    let expected_missing_result: |output_custody|::ExpectedMissingResult = |output_custody|::first_missing_expected_entry(@entries[..], 4u64);
+    require_true(expected_missing_result.has_missing && expected_missing_result.path_key == 10u64);
 
     // Positive take on key 10 succeeds once; duplicate take fails closed.
-    let t10: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
-    require_true(t10.found && t10.kind == 0u8 && t10.expected_len == 0u64);
-    let t10_dup: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
+    let expected_entry_take_result: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
+    require_true(expected_entry_take_result.found && expected_entry_take_result.kind == 0u8 && expected_entry_take_result.expected_len == 0u64);
+    let t10_dup: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
     require_true(!t10_dup.found);
 
     // Negative twins: below-first, interior, and after-last unexpected keys fail closed.
-    let t5: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 5u64);
-    require_true(!t5.found);
-    let t25: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 25u64);
-    require_true(!t25.found);
-    let t99: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 99u64);
-    require_true(!t99.found);
+    let expected_entry_take_result_2: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 5u64);
+    require_true(!expected_entry_take_result_2.found);
+    let expected_entry_take_result_3: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 25u64);
+    require_true(!expected_entry_take_result_3.found);
+    let expected_entry_take_result_4: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 99u64);
+    require_true(!expected_entry_take_result_4.found);
 
     // Out-of-order take on key 40 still leaves key 20 as lexicographically first missing.
-    let t40: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 40u64);
-    require_true(t40.found && t40.kind == 1u8 && t40.expected_len == 16u64);
-    let m1: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
-    require_true(m1.has_missing && m1.path_key == 20u64);
+    let expected_entry_take_result_5: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 40u64);
+    require_true(expected_entry_take_result_5.found && expected_entry_take_result_5.kind == 1u8 && expected_entry_take_result_5.expected_len == 16u64);
+    let expected_missing_result_2: |output_custody|::ExpectedMissingResult = |output_custody|::first_missing_expected_entry(@entries[..], 4u64);
+    require_true(expected_missing_result_2.has_missing && expected_missing_result_2.path_key == 20u64);
 
     // Consume remaining keys 20 and 30 -> zero missing entries.
-    let t20: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 20u64);
-    require_true(t20.found && t20.kind == 1u8 && t20.expected_len == 64u64);
-    let t30: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 30u64);
-    require_true(t30.found && t30.kind == 2u8 && t30.expected_len == 128u64);
-    let m_done: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
+    let expected_entry_take_result_6: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 20u64);
+    require_true(expected_entry_take_result_6.found && expected_entry_take_result_6.kind == 1u8 && expected_entry_take_result_6.expected_len == 64u64);
+    let expected_entry_take_result_7: |output_custody|::ExpectedEntryTakeResult = |output_custody|::take_expected_entry(@mutable entries[..], 4u64, 30u64);
+    require_true(expected_entry_take_result_7.found && expected_entry_take_result_7.kind == 2u8 && expected_entry_take_result_7.expected_len == 128u64);
+    let m_done: |output_custody|::ExpectedMissingResult = |output_custody|::first_missing_expected_entry(@entries[..], 4u64);
     require_true(!m_done.has_missing);
 }
 
@@ -307,7 +343,7 @@ public machine test_wired_output_custody_and_obligations_entrypoints()
     require_true(|entrypoints|::is_descendant_path(@child[..], @parent[..]));
     require_true(!|entrypoints|::is_descendant_path(@child[..], @other[..]));
 
-    let meta_a: |oc|::EntryMetadata = |oc|::EntryMetadata {
+    let meta_a: |output_custody|::EntryMetadata = |output_custody|::EntryMetadata {
         dev: 1u64,
         ino: 2u64,
         ctime_sec: 10i64,
@@ -321,7 +357,7 @@ public machine test_wired_output_custody_and_obligations_entrypoints()
         is_file: true,
         is_dir: false
     };
-    mutable meta_b: |oc|::EntryMetadata = meta_a;
+    mutable meta_b: |output_custody|::EntryMetadata = meta_a;
     meta_b.len = 128u64;
     require_true(|entrypoints|::metadata_unchanged(meta_a, meta_a));
     require_true(!|entrypoints|::metadata_unchanged(meta_a, meta_b));

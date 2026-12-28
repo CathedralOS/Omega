@@ -113,8 +113,8 @@ public machine classify_machine_supply_mode(
     let outcome: u8 = match compiler_provided {
         true -> SUPPLY_COMPILER_PROVIDED,
         false -> {
-            let top_level_req: bool8 = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
-            match top_level_req {
+            let top_level_requirement: bool8 = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
+            match top_level_requirement {
                 true -> SUPPLY_TOP_LEVEL_REQUIREMENT,
                 false ->
                     match header.is_bodyless {
@@ -295,17 +295,17 @@ machine collect_first_external_via_step(
         true -> accum,
         false -> {
             let binding_id: u32 = clause_binding_ids[index];
-            let has_expr: bool8 = clause_has_via_expr[index];
+            let has_expression: bool8 = clause_has_via_expr[index];
             let next_has_binding: bool8 = accum.has_binding || binding_id != NO_EXTERNAL_BINDING_ID;
             let next_first_id: u32 = match accum.has_binding {
                 true -> accum.first_binding_id,
                 false -> binding_id
             };
-            let next_has_expr: bool8 = accum.has_via_expression || has_expr;
+            let next_has_expression: bool8 = accum.has_via_expression || has_expression;
             let next: ExternalViaSummary = ExternalViaSummary {
                 has_binding: next_has_binding,
                 first_binding_id: next_first_id,
-                has_via_expression: next_has_expr
+                has_via_expression: next_has_expression
             };
             match next.has_binding && next.has_via_expression {
                 true -> next,

@@ -699,8 +699,8 @@ impl<'a> Prover<'a> {
             };
             let Some((_, offset)) =
                 terminal_semantics::inhabitation::known_scalar_value_with(residual, |id| {
-                    let ty = self.values.scalar_type(id)?;
-                    Some((ty, ty.as_integer()?.zero()))
+                    let value_type = self.values.scalar_type(id)?;
+                    Some((value_type, value_type.as_integer()?.zero()))
                 })
             else {
                 continue;

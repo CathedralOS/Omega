@@ -8,8 +8,8 @@
 // - Deterministic ascending package-ID wave extraction and fail-closed cycle
 //   detection (`WAVE_STATUS_CYCLE`) on both paths.
 
-use {build_package_review}/policy_and_preparations.omg as pr;
-use {build_planning_product}/checked_product.omg as cp;
+use {build_package_review}/policy_and_preparations.omg;
+use {build_planning_product}/checked_product.omg;
 
 public const INLINE_PACKAGE_LIMIT: u64 = 64u64;
 
@@ -70,13 +70,13 @@ public machine inline_queue_init(
 
 public machine inline_queue_add_dep(
     queue: @mutable InlinePackageJobQueue,
-    pkg_id: u64,
+    package_id: u64,
     dep_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match pkg_id < queue.package_count && dep_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT && dep_id < INLINE_PACKAGE_LIMIT {
+    let outcome: bool8 = match package_id < queue.package_count && dep_id < queue.package_count && package_id < INLINE_PACKAGE_LIMIT && dep_id < INLINE_PACKAGE_LIMIT {
         false -> false,
         true -> {
-            queue.dep_masks[pkg_id] = queue.dep_masks[pkg_id] | (1u64 << dep_id);
+            queue.dep_masks[package_id] = queue.dep_masks[package_id] | (1u64 << dep_id);
             true
         }
     };
@@ -160,10 +160,10 @@ public machine inline_queue_complete_wave(
     {
         match index < limit {
             true -> {
-                let pkg_id: u64 = wave[index];
-                match pkg_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT {
+                let package_id: u64 = wave[index];
+                match package_id < queue.package_count && package_id < INLINE_PACKAGE_LIMIT {
                     true -> {
-                        let bit: u64 = 1u64 << pkg_id;
+                        let bit: u64 = 1u64 << package_id;
                         match (queue.completed_mask & bit) == 0u64 {
                             true -> {
                                 queue.completed_mask = queue.completed_mask | bit;
@@ -246,15 +246,15 @@ public machine spill_queue_init(
 public machine spill_queue_add_dep(
     queue: @SpillPackageJobQueue,
     dep_words: @mutable [u64],
-    pkg_id: u64,
+    package_id: u64,
     dep_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match pkg_id < queue.package_count && dep_id < queue.package_count {
+    let outcome: bool8 = match package_id < queue.package_count && dep_id < queue.package_count {
         false -> false,
         true -> {
             let word_offset: u64 = dep_id >> 6u64;
             let bit_index: u64 = dep_id & 63u64;
-            let row_base: u64 = pkg_id *| queue.words_per_pkg;
+            let row_base: u64 = package_id *| queue.words_per_pkg;
             let cell: u64 = row_base +| word_offset;
             match word_offset < queue.words_per_pkg && cell < dep_words.length {
                 false -> false,
@@ -379,10 +379,10 @@ public machine spill_queue_complete_wave(
     {
         match index < limit {
             true -> {
-                let pkg_id: u64 = wave[index];
-                let word_offset: u64 = pkg_id >> 6u64;
-                let bit_index: u64 = pkg_id & 63u64;
-                match pkg_id < queue.package_count && word_offset < completed_words.length {
+                let package_id: u64 = wave[index];
+                let word_offset: u64 = package_id >> 6u64;
+                let bit_index: u64 = package_id & 63u64;
+                match package_id < queue.package_count && word_offset < completed_words.length {
                     true -> {
                         let bit: u64 = 1u64 << bit_index;
                         match (completed_words[word_offset] & bit) == 0u64 {
@@ -514,20 +514,20 @@ public machine intrusive_spill_queue_add_dep(
                     match (dep_words[cell] & bit) != 0u64 {
                         true -> true,
                         false -> {
-                            let cur_indeg: u32 = remaining_indegree[pkg_id];
+                            let current_indeg: u32 = remaining_indegree[pkg_id];
                             let node_idx: u64 = queue.node_count;
-                            match node_idx < dependent_nodes.length && node_idx < 4294967295u64 && cur_indeg < 4294967295u32 {
+                            match node_idx < dependent_nodes.length && node_idx < 4294967295u64 && current_indeg < 4294967295u32 {
                                 false -> false,
                                 true -> {
                                     dep_words[cell] = dep_words[cell] | bit;
                                     match (completed_words[word_offset] & bit) == 0u64 {
                                         true -> {
-                                            remaining_indegree[pkg_id] = cur_indeg + 1u32;
+                                            remaining_indegree[pkg_id] = current_indeg + 1u32;
                                         },
                                         false -> {}
                                     };
-                                    let prev_head: u32 = dependent_head[dep_id];
-                                    dependent_nodes[node_idx] = DependentEdgeNode { dependent_id: pkg_id as u32, next_node: prev_head };
+                                    let previous_head: u32 = dependent_head[dep_id];
+                                    dependent_nodes[node_idx] = DependentEdgeNode { dependent_id: pkg_id as u32, next_node: previous_head };
                                     dependent_head[dep_id] = node_idx as u32;
                                     queue.node_count = node_idx + 1u64;
                                     true
@@ -675,10 +675,10 @@ public machine intrusive_spill_queue_complete_wave(
         let outcome: bool8 = match index >= limit {
             true -> true,
             false -> {
-                let pkg_id: u64 = wave[index];
-                let word_offset: u64 = pkg_id >> 6u64;
-                let bit_index: u64 = pkg_id & 63u64;
-                match pkg_id < queue.package_count && pkg_id < dependent_head.length && word_offset < completed_words.length && queue.node_count <= dependent_nodes.length {
+                let package_id: u64 = wave[index];
+                let word_offset: u64 = package_id >> 6u64;
+                let bit_index: u64 = package_id & 63u64;
+                match package_id < queue.package_count && package_id < dependent_head.length && word_offset < completed_words.length && queue.node_count <= dependent_nodes.length {
                     false -> false,
                     true -> {
                         let bit: u64 = 1u64 << bit_index;
@@ -692,7 +692,7 @@ public machine intrusive_spill_queue_complete_wave(
                                         queue.node_count,
                                         remaining_indegree,
                                         dependent_nodes,
-                                        dependent_head[pkg_id],
+                                        dependent_head[package_id],
                                         queue.node_count
                                     ) {
                                     false -> false,
@@ -721,15 +721,15 @@ public machine intrusive_spill_queue_complete_wave(
 public machine intrusive_spill_queue_has_dep(
     queue: @IntrusiveSpillPackageJobQueue,
     dep_words: @[u64],
-    pkg_id: u64,
+    package_id: u64,
     dep_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match pkg_id < queue.package_count && dep_id < queue.package_count {
+    let outcome: bool8 = match package_id < queue.package_count && dep_id < queue.package_count {
         false -> false,
         true -> {
             let word_offset: u64 = dep_id >> 6u64;
             let bit_index: u64 = dep_id & 63u64;
-            let cell: u64 = (pkg_id *| queue.words_per_pkg) +| word_offset;
+            let cell: u64 = (package_id *| queue.words_per_pkg) +| word_offset;
             match word_offset < queue.words_per_pkg && cell < dep_words.length {
                 false -> false,
                 true -> (dep_words[cell] & (1u64 << bit_index)) != 0u64
@@ -1020,7 +1020,7 @@ public machine review_package_module_authority(
     has_unretained_callback_applications: bool8,
     has_service_register_access: bool8
 ) -> u8 {
-    |pr|::validate_module_authority_inventory(
+    |policy_and_preparations|::validate_module_authority_inventory(
         has_provider_instance_requirements,
         has_boundary_application_candidates,
         has_boundary_application_demands,
@@ -1038,7 +1038,12 @@ public machine review_build_config_inventory(
     has_grants: bool8,
     has_behavior_exclusions: bool8
 ) -> bool8 {
-    |pr|::validate_build_config_inventory(has_default_provider_selections, has_wire_compatibility_demands, has_grants, has_behavior_exclusions)
+    |policy_and_preparations|::validate_build_config_inventory(
+        has_default_provider_selections,
+        has_wire_compatibility_demands,
+        has_grants,
+        has_behavior_exclusions
+    )
 }
 
 // Wired facade over `build_planning_product::plan_checked_targets`.
@@ -1047,6 +1052,6 @@ public machine plan_product_checked_targets(
     requested_mask: u16,
     bound_entries_mask: u16,
     is_application_or_shared_lib: bool8
-) -> |cp|::TargetCheckPlan {
-    |cp|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_entries_mask, is_application_or_shared_lib)
+) -> |checked_product|::TargetCheckPlan {
+    |checked_product|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_entries_mask, is_application_or_shared_lib)
 }

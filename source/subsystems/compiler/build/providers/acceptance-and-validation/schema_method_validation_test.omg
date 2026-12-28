@@ -299,7 +299,7 @@ public machine test_schema_method_validation_unbounded_slices()
     // 1. 16 progress routes (> 8 cap): valid unique routes pass; duplicate at index 15 fails closed.
     mutable routes: [|schema_method_validation|::ProgressRouteRow; 16] = zero_value::<[|schema_method_validation|::ProgressRouteRow; 16]>();
     init_routes_16(@mutable routes[..], 0u64);
-    let hdr: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
+    let progress_premise_header: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
         method_terminates_guarantee: true,
         method_parameter_count: 20u64,
         profile_non_empty: true,
@@ -307,9 +307,9 @@ public machine test_schema_method_validation_unbounded_slices()
         subject_parameter_index: 19u64,
         has_empty_subject_projection: false
     };
-    assert_true(|schema_method_validation|::validate_progress_premise_slice(hdr, @routes[..]) == |schema_method_validation|::VALIDATION_OK);
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(progress_premise_header, @routes[..]) == |schema_method_validation|::VALIDATION_OK);
     routes[15u64].requirement_identity = routes[0u64].requirement_identity;
-    assert_true(|schema_method_validation|::validate_progress_premise_slice(hdr, @routes[..]) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(progress_premise_header, @routes[..]) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
 
     // 2. 16 strictly increasing entry claims & 16 strictly increasing result claims (> 8 cap):
     mutable e_claims: [|schema_method_validation|::EntryClaimRow; 16] = zero_value::<[|schema_method_validation|::EntryClaimRow; 16]>();

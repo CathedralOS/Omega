@@ -196,9 +196,9 @@ pub(in crate::post_alloc_opt) fn fuse_carry(
 pub(super) fn carry_consumer(
     rows: &[FunctionFragmentInstructionSpan],
     start: usize,
-    carry_reg: u8,
+    carry_register: u8,
 ) -> Option<usize> {
-    let protected = REG_FLAGS | (1u128 << carry_reg);
+    let protected = REG_FLAGS | (1u128 << carry_register);
     for (offset, row) in rows[start..].iter().take(12).enumerate() {
         if row.bytes.is_empty() {
             continue;

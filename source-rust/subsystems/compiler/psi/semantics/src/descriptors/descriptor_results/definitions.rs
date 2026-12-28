@@ -221,7 +221,7 @@ impl<'a> Definitions<'a> {
             }
             _ => (DescriptorDefinition::Local, None),
         };
-        let ty = owners
+        let value_type = owners
             .first()
             .map(|(_, (_, parameter))| parameter.structural_type)
             .or_else(|| match place.kind {
@@ -231,7 +231,7 @@ impl<'a> Definitions<'a> {
                     .map(|result| result.structural_type),
                 _ => place.kind.produced_structural_type(),
             });
-        Some((definition, ty, owned_retained))
+        Some((definition, value_type, owned_retained))
     }
 }
 

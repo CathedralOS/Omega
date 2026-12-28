@@ -67,14 +67,14 @@ fn format_type_argument(context: &SideTableContext<'_>, raw: u32) -> String {
                     _ => None,
                 })
                 .unwrap_or("_");
-            let args: Vec<String> = context
+            let arguments: Vec<String> = context
                 .typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third)
                 .iter()
                 .map(|&arg| format_type_argument(context, arg))
                 .collect();
-            format!("{name}<{}>", args.join(", "))
+            format!("{name}<{}>", arguments.join(", "))
         }
         TypeKind::GenericParam => "T".to_string(),
         _ => "_".to_string(),
@@ -109,7 +109,7 @@ fn check_relation_identity_carrier(
     if !super::super::contracts::is_identity(context, body_expr, inner_call) {
         return Ok(());
     }
-    let static_arg = inner_call.machine_arguments.first().or_else(|| {
+    let static_argument = inner_call.machine_arguments.first().or_else(|| {
         if inner_call.callee.is_valid()
             && let ExpressionNode::Name {
                 application: Some(application),
@@ -121,7 +121,7 @@ fn check_relation_identity_carrier(
             None
         }
     });
-    let Some(written) = static_arg else {
+    let Some(written) = static_argument else {
         return Ok(());
     };
     let written_type = written
@@ -151,7 +151,7 @@ fn check_relation_identity_carrier(
             .last()
             .map(|ident| ident.as_str(syntax))
             .unwrap_or_default();
-        let param_names: Vec<&str> = syntax
+        let parameter_names: Vec<&str> = syntax
             .items
             .type_parameters(math_def.type_parameters)
             .iter()
@@ -171,14 +171,16 @@ fn check_relation_identity_carrier(
                         _ => None,
                     }
                 });
-                let actual_args = context
+                let actual_arguments = context
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third);
                 let mismatch = actual_name != Some(expected_leaf)
-                    || actual_args.len() != application.arguments.len()
-                    || actual_args.iter().zip(application.arguments.iter()).any(
-                        |(&actual, written_arg)| {
+                    || actual_arguments.len() != application.arguments.len()
+                    || actual_arguments
+                        .iter()
+                        .zip(application.arguments.iter())
+                        .any(|(&actual, written_arg)| {
                             if written_arg.type_reference.is_valid()
                                 && let Some(exp) =
                                     context.type_reference_type(written_arg.type_reference)
@@ -191,7 +193,7 @@ fn check_relation_identity_carrier(
                                     .and_then(|arg_row| {
                                         (arg_row.kind == TypeKind::GenericParam)
                                             .then(|| {
-                                                param_names
+                                                parameter_names
                                                     .get(arg_row.data_first as usize)
                                                     .copied()
                                             })
@@ -202,8 +204,7 @@ fn check_relation_identity_carrier(
                                 return last.as_str(syntax) != actual_text;
                             }
                             false
-                        },
-                    );
+                        });
                 if mismatch {
                     return Err(crate::reject(
                         machine,
@@ -344,12 +345,12 @@ pub(in crate::side_table_lowering) fn formation(
                         && matches_pair(*expression, *expected)
                 })
         {
-            let params = syntax.items.state_parameters(state.parameters);
-            let left_name = params
+            let parameters = syntax.items.state_parameters(state.parameters);
+            let left_name = parameters
                 .get(output[0])
                 .map(|&handle| syntax.items.state_parameter(handle).name.as_str(syntax))
                 .unwrap_or("_");
-            let right_name = params
+            let right_name = parameters
                 .get(output[1])
                 .map(|&handle| syntax.items.state_parameter(handle).name.as_str(syntax))
                 .unwrap_or("_");
@@ -362,7 +363,7 @@ pub(in crate::side_table_lowering) fn formation(
                     ),
                 ));
             }
-            let open_args: Vec<&str> = syntax
+            let open_arguments: Vec<&str> = syntax
                 .items
                 .type_parameters(definition.type_parameters)
                 .iter()
@@ -370,7 +371,7 @@ pub(in crate::side_table_lowering) fn formation(
                 .collect();
             let mut lines = vec![format!(
                 "cannot prove ensures contract for `{selected}::{law}`: {relation}::<{}>({left_name}, {right_name})",
-                open_args.join(", ")
+                open_arguments.join(", ")
             )];
             for row in &context.typed.type_pool.rows {
                 if row.kind != TypeKind::GenericInstance || row.data_first != definition_symbol {

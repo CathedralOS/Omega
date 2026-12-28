@@ -385,21 +385,21 @@ public machine admit_windows_stdio_import(
     scalar_params: @[u8],
     param_order: @[u8]
 ) -> WindowsStdIoAdmitResult {
-    let op_entry: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
-    let outcome: WindowsStdIoAdmitResult = match op_entry == WINDOWS_STDIO_OP_NONE {
+    let operation_entry: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
+    let outcome: WindowsStdIoAdmitResult = match operation_entry == WINDOWS_STDIO_OP_NONE {
         true -> WindowsStdIoAdmitResult {
                 status: WINDOWS_STDIO_ADMIT_UNMATCHED,
                 operation: WINDOWS_STDIO_OP_NONE,
                 ..
             },
         false -> {
-            let reach_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+            let reach_ok: bool8 = match operation_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                 true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN | STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
                 false ->
-                    match op_entry == WINDOWS_STDIO_OP_READ_FILE {
+                    match operation_entry == WINDOWS_STDIO_OP_READ_FILE {
                         true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN),
                         false ->
-                            match op_entry == WINDOWS_STDIO_OP_WRITE_FILE {
+                            match operation_entry == WINDOWS_STDIO_OP_WRITE_FILE {
                                 true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
                                 false -> input.allow_get_last_error && input.fixed_service_reach_empty
                             }
@@ -408,42 +408,42 @@ public machine admit_windows_stdio_import(
             match !reach_ok {
                 true -> WindowsStdIoAdmitResult {
                         status: WINDOWS_STDIO_ADMIT_UNMATCHED,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false -> {
-                    let sig_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+                    let sig_ok: bool8 = match operation_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                         true ->
                             scalar_params.length == 1u64 && scalar_params[0u64] == STDIO_SCALAR_I32 && input.structural_param_count == 0u64 && param_order.length == 1u64
                                 && param_order[0u64] == STDIO_PARAM_SCALAR && input.result_scalar == STDIO_SCALAR_I64,
                         false ->
-                            match op_entry == WINDOWS_STDIO_OP_GET_LAST_ERROR {
+                            match operation_entry == WINDOWS_STDIO_OP_GET_LAST_ERROR {
                                 true ->
                                     scalar_params.length == 0u64 && input.structural_param_count == 0u64 && param_order.length == 0u64 && input.result_scalar == STDIO_SCALAR_U32,
                                 false -> {
-                                    let buf_access_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_READ_FILE {
+                                    let buffer_access_ok: bool8 = match operation_entry == WINDOWS_STDIO_OP_READ_FILE {
                                         true -> input.buf_access_is_mutable,
                                         false -> input.buf_access_is_shared
                                     };
-                                    input.structural_param_count == 2u64 && input.buf_is_borrowed_byte_view_matching_access && buf_access_ok && input.buf_unrestricted_plain
-                                        && input.count_is_u32_mut_unrestricted_plain && scalar_params.length == 2u64 && scalar_params[0u64] == STDIO_SCALAR_I64
-                                        && scalar_params[1u64] == STDIO_SCALAR_U64 && param_order.length == 4u64 && param_order[0u64] == STDIO_PARAM_SCALAR
-                                        && param_order[1u64] == STDIO_PARAM_STRUCTURAL && param_order[2u64] == STDIO_PARAM_STRUCTURAL && param_order[3u64] == STDIO_PARAM_SCALAR
-                                        && input.result_scalar == STDIO_SCALAR_I32
+                                    input.structural_param_count == 2u64 && input.buf_is_borrowed_byte_view_matching_access && buffer_access_ok
+                                        && input.buf_unrestricted_plain && input.count_is_u32_mut_unrestricted_plain && scalar_params.length == 2u64
+                                        && scalar_params[0u64] == STDIO_SCALAR_I64 && scalar_params[1u64] == STDIO_SCALAR_U64 && param_order.length == 4u64
+                                        && param_order[0u64] == STDIO_PARAM_SCALAR && param_order[1u64] == STDIO_PARAM_STRUCTURAL && param_order[2u64] == STDIO_PARAM_STRUCTURAL
+                                        && param_order[3u64] == STDIO_PARAM_SCALAR && input.result_scalar == STDIO_SCALAR_I32
                                 }
                             }
                     };
                     match !sig_ok || !input.exact_foreign_call_valid {
                         true -> WindowsStdIoAdmitResult {
                                 status: WINDOWS_STDIO_ADMIT_ERR_CONTRACT,
-                                operation: op_entry,
+                                operation: operation_entry,
                                 ..
                             },
                         false ->
                             WindowsStdIoAdmitResult {
                                 status: WINDOWS_STDIO_ADMIT_OK,
-                                operation: op_entry,
-                                needs_storage_arg1: op_entry == WINDOWS_STDIO_OP_READ_FILE || op_entry == WINDOWS_STDIO_OP_WRITE_FILE,
+                                operation: operation_entry,
+                                needs_storage_arg1: operation_entry == WINDOWS_STDIO_OP_READ_FILE || operation_entry == WINDOWS_STDIO_OP_WRITE_FILE,
                                 serves_contained_execution: input.has_output_limits
                             }
                     }

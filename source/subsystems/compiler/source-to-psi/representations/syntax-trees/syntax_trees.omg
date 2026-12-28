@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Syntax-trees representation entry point (`syntax_trees`).
 //
 // Directory map:
@@ -9,8 +9,8 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // and expressions refer to the same file's pages by one-based handles.
 use storage/owner.omg;
 use storage/string_pool.omg;
-use storage/relocation.omg as rel;
-use names/identifiers.omg as ids;
+use storage/relocation.omg;
+use names/identifiers.omg;
 use declarations.omg;
 use mathematics.omg as math;
 use names/machine_declarations.omg as machines;
@@ -18,7 +18,7 @@ use expressions/values.omg;
 use types/types.omg;
 use statements/control_flow.omg as flow;
 use statements/assembly.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Fields and variants share one page across all declarations. Match the
 // type page size, but keep a separate limit for payload-free variants.
@@ -30,7 +30,7 @@ public const DATA_MEMBER_CAPACITY: u64 = 1024u64;
 public data RetiredIdentities [linear]
     requires self.values.length <= 4294967294u64
 {
-    values: |dyn|::DynamicBuffer<u64>;
+    values: |dynamic_buffer|::DynamicBuffer<u64>;
     count: u64;
 }
 
@@ -43,15 +43,15 @@ public data SyntaxTreeTables [linear]
     spellings: |string_pool|::StringPool;
     generics: |declarations|::GenericParameterPage;
     mathematics: |math|::Page;
-    data_members: |dyn|::DynamicBuffer<|declarations|::DataMember>;
+    data_members: |dynamic_buffer|::DynamicBuffer<|declarations|::DataMember>;
     data_member_count: u64;
-    inline_data_defs: |dyn|::DynamicBuffer<|declarations|::DataDefinition>;
+    inline_data_defs: |dynamic_buffer|::DynamicBuffer<|declarations|::DataDefinition>;
     inline_data_count: u64;
-    inline_data_members: |dyn|::DynamicBuffer<|declarations|::DataMember>;
+    inline_data_members: |dynamic_buffer|::DynamicBuffer<|declarations|::DataMember>;
     inline_data_member_count: u64;
-    payload_fields: |dyn|::DynamicBuffer<|declarations|::DataField>;
+    payload_fields: |dynamic_buffer|::DynamicBuffer<|declarations|::DataField>;
     payload_field_count: u64;
-    capability_members: |dyn|::DynamicBuffer<|declarations|::CapabilityMember>;
+    capability_members: |dynamic_buffer|::DynamicBuffer<|declarations|::CapabilityMember>;
     capability_member_count: u64;
     nested_machines: |machines|::MachinePage;
     expressions: |values|::ExpressionTable;
@@ -96,17 +96,17 @@ public machine subject_at(
     tables: @SyntaxTreeTables,
     terminal: bool8,
     slot: u64
-) -> |rel|::PageHandle {
-    let outcome: |rel|::PageHandle = match terminal {
+) -> |relocation|::PageHandle {
+    let outcome: |relocation|::PageHandle = match terminal {
         true ->
             match slot < tables.statements.dispatches.used.subjects as u64 && slot < tables.statements.dispatches.subjects.length {
                 true -> |flow|::disp_subjects_get(@tables.statements.dispatches, slot),
-                false -> |rel|::PageHandle { .. }
+                false -> |relocation|::PageHandle { .. }
             },
         false ->
             match slot < tables.expressions.subject_count as u64 && slot < tables.expressions.subjects.length {
                 true -> |values|::expr_subjects_get(@tables.expressions, slot).subject,
-                false -> |rel|::PageHandle { .. }
+                false -> |relocation|::PageHandle { .. }
             }
     };
     outcome
@@ -167,7 +167,7 @@ public machine clear(
     tables.statements.transition_count = 0;
     tables.statements.proof_output_binding_count = 0;
     tables.statements.assignment_count = 0;
-    |ids|::ident_text_arena_init(@mutable tables.statements.generated_names);
+    |identifiers|::ident_text_arena_init(@mutable tables.statements.generated_names);
     |types|::rewind(@mutable tables.type_references, |types|::TypeCheckpoint { .. });
 }
 
@@ -181,13 +181,13 @@ public data RetiredIdentitiesCreateOutcome {
 
 public machine retired_identities_create(
 ) -> RetiredIdentitiesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: RetiredIdentitiesCreateOutcome = match |dyn|::allocate_zeroed::<u64>(DATA_MEMBER_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: RetiredIdentitiesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(DATA_MEMBER_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             RetiredIdentitiesCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as values } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as values } -> {
             RetiredIdentitiesCreateOutcome::Ok { value: RetiredIdentities { values: move values,.. } }
         }
     };
@@ -197,10 +197,10 @@ public machine retired_identities_create(
 public machine retired_identities_release(
     value: RetiredIdentities
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { values, .. } = move value;
-    |dyn|::release::<u64>(move values);
+    |dynamic_buffer|::release::<u64>(move values);
 }
 
 public machine retired_values_slice(
@@ -209,7 +209,7 @@ public machine retired_values_slice(
     ensures result.length == retired.values.length
     reaches none
 {
-    |dyn|::as_slice::<u64>(@retired.values)
+    |dynamic_buffer|::as_slice::<u64>(@retired.values)
 }
 
 public machine retired_values_mut_slice(
@@ -218,7 +218,7 @@ public machine retired_values_mut_slice(
     ensures result.length == retired.values.length
     reaches none
 {
-    |dyn|::as_mut_slice::<u64>(@mutable retired.values)
+    |dynamic_buffer|::as_mut_slice::<u64>(@mutable retired.values)
 }
 
 public machine retired_values_set(
@@ -229,7 +229,7 @@ public machine retired_values_set(
     ensures retired.values.length == old(retired.values.length)
     reaches none
 {
-    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable retired.values);
+    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable retired.values);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -244,7 +244,7 @@ public machine retired_values_get(
 ) -> u64
     reaches none
 {
-    let rows: @[u64] = |dyn|::as_slice::<u64>(@retired.values);
+    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@retired.values);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<u64>()
@@ -258,7 +258,7 @@ public data SyntaxTreeTablesCreateOutcome {
 
 public machine syntax_tree_tables_create(
 ) -> SyntaxTreeTablesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SyntaxTreeTablesCreateOutcome = match |owner|::owner_create() {
         |owner|::SyntaxTextOwnerCreateOutcome::Failed -> SyntaxTreeTablesCreateOutcome::Failed,
@@ -270,7 +270,7 @@ public machine syntax_tree_tables_create(
 machine syntax_tree_tables_create_with_text(
     text: |owner|::SyntaxTextOwner
 ) -> SyntaxTreeTablesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SyntaxTreeTablesCreateOutcome = match retired_identities_create() {
         RetiredIdentitiesCreateOutcome::Failed -> {
@@ -320,7 +320,7 @@ machine syntax_tree_tables_create_mid(
     spellings: |string_pool|::StringPool,
     generics: |declarations|::GenericParameterPage
 ) -> SyntaxTreeTablesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SyntaxTreeTablesCreateOutcome = match |math|::math_page_create() {
         |math|::PageCreateOutcome::Failed -> {
@@ -383,7 +383,7 @@ machine syntax_tree_tables_create_stages(
     nested_machines: |machines|::MachinePage,
     expressions: |values|::ExpressionTable
 ) -> SyntaxTreeTablesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SyntaxTreeTablesCreateOutcome = match |flow|::statement_table_create() {
         |flow|::StatementTableCreateOutcome::Failed -> {
@@ -442,10 +442,10 @@ machine syntax_tree_tables_create_tail(
     statements: |flow|::StatementTable,
     type_references: |types|::TypeReferenceTable
 ) -> SyntaxTreeTablesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SyntaxTreeTablesCreateOutcome = match |dyn|::allocate_zeroed::<|declarations|::DataMember>(DATA_MEMBER_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataMember>(DATA_MEMBER_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             release_syntax_prefix(
                 move text,
                 move retired_members,
@@ -460,10 +460,10 @@ machine syntax_tree_tables_create_tail(
             );
             SyntaxTreeTablesCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as data_members } -> {
-            match |dyn|::allocate_zeroed::<|declarations|::DataDefinition>(16u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|declarations|::DataMember>(move data_members);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as data_members } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataDefinition>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
                     release_syntax_prefix(
                         move text,
                         move retired_members,
@@ -478,11 +478,11 @@ machine syntax_tree_tables_create_tail(
                     );
                     SyntaxTreeTablesCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as inline_data_defs } -> {
-                    match |dyn|::allocate_zeroed::<|declarations|::DataMember>(64u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|declarations|::DataDefinition>(move inline_data_defs);
-                            |dyn|::release::<|declarations|::DataMember>(move data_members);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as inline_data_defs } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataMember>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
+                            |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
                             release_syntax_prefix(
                                 move text,
                                 move retired_members,
@@ -497,7 +497,7 @@ machine syntax_tree_tables_create_tail(
                             );
                             SyntaxTreeTablesCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as inline_data_members } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as inline_data_members } ->
                             syntax_tree_tables_create_finish(
                                 move text,
                                 move retired_members,
@@ -532,18 +532,18 @@ machine syntax_tree_tables_create_finish(
     expressions: |values|::ExpressionTable,
     statements: |flow|::StatementTable,
     type_references: |types|::TypeReferenceTable,
-    data_members: |dyn|::DynamicBuffer<|declarations|::DataMember>,
-    inline_data_defs: |dyn|::DynamicBuffer<|declarations|::DataDefinition>,
-    inline_data_members: |dyn|::DynamicBuffer<|declarations|::DataMember>
+    data_members: |dynamic_buffer|::DynamicBuffer<|declarations|::DataMember>,
+    inline_data_defs: |dynamic_buffer|::DynamicBuffer<|declarations|::DataDefinition>,
+    inline_data_members: |dynamic_buffer|::DynamicBuffer<|declarations|::DataMember>
 ) -> SyntaxTreeTablesCreateOutcome
     requires data_members.length <= 4294967294u64 && inline_data_defs.length <= 4294967294u64 && inline_data_members.length <= 4294967294u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SyntaxTreeTablesCreateOutcome = match |dyn|::allocate_zeroed::<|declarations|::DataField>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|declarations|::DataMember>(move inline_data_members);
-            |dyn|::release::<|declarations|::DataDefinition>(move inline_data_defs);
-            |dyn|::release::<|declarations|::DataMember>(move data_members);
+    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataField>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
+            |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
+            |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
             release_syntax_prefix(
                 move text,
                 move retired_members,
@@ -558,13 +558,13 @@ machine syntax_tree_tables_create_finish(
             );
             SyntaxTreeTablesCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as payload_fields } -> {
-            match |dyn|::allocate_zeroed::<|declarations|::CapabilityMember>(128u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|declarations|::DataField>(move payload_fields);
-                    |dyn|::release::<|declarations|::DataMember>(move inline_data_members);
-                    |dyn|::release::<|declarations|::DataDefinition>(move inline_data_defs);
-                    |dyn|::release::<|declarations|::DataMember>(move data_members);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as payload_fields } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|declarations|::CapabilityMember>(128u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|declarations|::DataField>(move payload_fields);
+                    |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
+                    |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
+                    |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
                     release_syntax_prefix(
                         move text,
                         move retired_members,
@@ -579,7 +579,7 @@ machine syntax_tree_tables_create_finish(
                     );
                     SyntaxTreeTablesCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as capability_members } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as capability_members } ->
                     SyntaxTreeTablesCreateOutcome::Ok {
                         tables: SyntaxTreeTables {
                             retired_members: move retired_members,
@@ -618,7 +618,7 @@ machine release_syntax_prefix(
     statements: |flow|::StatementTable,
     type_references: |types|::TypeReferenceTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |types|::type_reference_table_release(move type_references);
     |flow|::statement_table_release(move statements);
@@ -635,7 +635,7 @@ machine release_syntax_prefix(
 public machine syntax_tree_tables_release(
     value: SyntaxTreeTables
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         retired_members,
@@ -655,11 +655,11 @@ public machine syntax_tree_tables_release(
         capability_members,
         ..
     } = move value;
-    |dyn|::release::<|declarations|::CapabilityMember>(move capability_members);
-    |dyn|::release::<|declarations|::DataField>(move payload_fields);
-    |dyn|::release::<|declarations|::DataMember>(move inline_data_members);
-    |dyn|::release::<|declarations|::DataDefinition>(move inline_data_defs);
-    |dyn|::release::<|declarations|::DataMember>(move data_members);
+    |dynamic_buffer|::release::<|declarations|::CapabilityMember>(move capability_members);
+    |dynamic_buffer|::release::<|declarations|::DataField>(move payload_fields);
+    |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
+    |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);
+    |dynamic_buffer|::release::<|declarations|::DataMember>(move data_members);
     release_syntax_prefix(
         move text,
         move retired_members,
@@ -680,7 +680,7 @@ public machine tables_data_members_slice(
     ensures result.length == tables.data_members.length
     reaches none
 {
-    |dyn|::as_slice::<|declarations|::DataMember>(@tables.data_members)
+    |dynamic_buffer|::as_slice::<|declarations|::DataMember>(@tables.data_members)
 }
 
 public machine tables_data_members_mut_slice(
@@ -689,7 +689,7 @@ public machine tables_data_members_mut_slice(
     ensures result.length == tables.data_members.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.data_members)
+    |dynamic_buffer|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.data_members)
 }
 
 public machine tables_data_members_set(
@@ -700,7 +700,7 @@ public machine tables_data_members_set(
     ensures tables.data_members.length == old(tables.data_members.length)
     reaches none
 {
-    let rows: @mutable [|declarations|::DataMember] = |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.data_members);
+    let rows: @mutable [|declarations|::DataMember] = |dynamic_buffer|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.data_members);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -715,7 +715,7 @@ public machine tables_data_members_get(
 ) -> |declarations|::DataMember
     reaches none
 {
-    let rows: @[|declarations|::DataMember] = |dyn|::as_slice::<|declarations|::DataMember>(@tables.data_members);
+    let rows: @[|declarations|::DataMember] = |dynamic_buffer|::as_slice::<|declarations|::DataMember>(@tables.data_members);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::DataMember>()
@@ -728,7 +728,7 @@ public machine tables_inline_data_defs_slice(
     ensures result.length == tables.inline_data_defs.length
     reaches none
 {
-    |dyn|::as_slice::<|declarations|::DataDefinition>(@tables.inline_data_defs)
+    |dynamic_buffer|::as_slice::<|declarations|::DataDefinition>(@tables.inline_data_defs)
 }
 
 public machine tables_inline_data_defs_mut_slice(
@@ -737,7 +737,7 @@ public machine tables_inline_data_defs_mut_slice(
     ensures result.length == tables.inline_data_defs.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs)
+    |dynamic_buffer|::as_mut_slice::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs)
 }
 
 public machine tables_inline_data_defs_set(
@@ -748,7 +748,7 @@ public machine tables_inline_data_defs_set(
     ensures tables.inline_data_defs.length == old(tables.inline_data_defs.length)
     reaches none
 {
-    let rows: @mutable [|declarations|::DataDefinition] = |dyn|::as_mut_slice::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs);
+    let rows: @mutable [|declarations|::DataDefinition] = |dynamic_buffer|::as_mut_slice::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -763,7 +763,7 @@ public machine tables_inline_data_defs_get(
 ) -> |declarations|::DataDefinition
     reaches none
 {
-    let rows: @[|declarations|::DataDefinition] = |dyn|::as_slice::<|declarations|::DataDefinition>(@tables.inline_data_defs);
+    let rows: @[|declarations|::DataDefinition] = |dynamic_buffer|::as_slice::<|declarations|::DataDefinition>(@tables.inline_data_defs);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::DataDefinition>()
@@ -776,7 +776,7 @@ public machine tables_inline_data_members_slice(
     ensures result.length == tables.inline_data_members.length
     reaches none
 {
-    |dyn|::as_slice::<|declarations|::DataMember>(@tables.inline_data_members)
+    |dynamic_buffer|::as_slice::<|declarations|::DataMember>(@tables.inline_data_members)
 }
 
 public machine tables_inline_data_members_mut_slice(
@@ -785,7 +785,7 @@ public machine tables_inline_data_members_mut_slice(
     ensures result.length == tables.inline_data_members.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.inline_data_members)
+    |dynamic_buffer|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.inline_data_members)
 }
 
 public machine tables_inline_data_members_set(
@@ -796,7 +796,7 @@ public machine tables_inline_data_members_set(
     ensures tables.inline_data_members.length == old(tables.inline_data_members.length)
     reaches none
 {
-    let rows: @mutable [|declarations|::DataMember] = |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.inline_data_members);
+    let rows: @mutable [|declarations|::DataMember] = |dynamic_buffer|::as_mut_slice::<|declarations|::DataMember>(@mutable tables.inline_data_members);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -811,7 +811,7 @@ public machine tables_inline_data_members_get(
 ) -> |declarations|::DataMember
     reaches none
 {
-    let rows: @[|declarations|::DataMember] = |dyn|::as_slice::<|declarations|::DataMember>(@tables.inline_data_members);
+    let rows: @[|declarations|::DataMember] = |dynamic_buffer|::as_slice::<|declarations|::DataMember>(@tables.inline_data_members);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::DataMember>()
@@ -824,7 +824,7 @@ public machine tables_payload_fields_slice(
     ensures result.length == tables.payload_fields.length
     reaches none
 {
-    |dyn|::as_slice::<|declarations|::DataField>(@tables.payload_fields)
+    |dynamic_buffer|::as_slice::<|declarations|::DataField>(@tables.payload_fields)
 }
 
 public machine tables_payload_fields_mut_slice(
@@ -833,7 +833,7 @@ public machine tables_payload_fields_mut_slice(
     ensures result.length == tables.payload_fields.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|declarations|::DataField>(@mutable tables.payload_fields)
+    |dynamic_buffer|::as_mut_slice::<|declarations|::DataField>(@mutable tables.payload_fields)
 }
 
 public machine tables_payload_fields_set(
@@ -844,7 +844,7 @@ public machine tables_payload_fields_set(
     ensures tables.payload_fields.length == old(tables.payload_fields.length)
     reaches none
 {
-    let rows: @mutable [|declarations|::DataField] = |dyn|::as_mut_slice::<|declarations|::DataField>(@mutable tables.payload_fields);
+    let rows: @mutable [|declarations|::DataField] = |dynamic_buffer|::as_mut_slice::<|declarations|::DataField>(@mutable tables.payload_fields);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -859,7 +859,7 @@ public machine tables_payload_fields_get(
 ) -> |declarations|::DataField
     reaches none
 {
-    let rows: @[|declarations|::DataField] = |dyn|::as_slice::<|declarations|::DataField>(@tables.payload_fields);
+    let rows: @[|declarations|::DataField] = |dynamic_buffer|::as_slice::<|declarations|::DataField>(@tables.payload_fields);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::DataField>()
@@ -872,7 +872,7 @@ public machine tables_capability_members_slice(
     ensures result.length == tables.capability_members.length
     reaches none
 {
-    |dyn|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members)
+    |dynamic_buffer|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members)
 }
 
 public machine tables_capability_members_mut_slice(
@@ -881,7 +881,7 @@ public machine tables_capability_members_mut_slice(
     ensures result.length == tables.capability_members.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members)
+    |dynamic_buffer|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members)
 }
 
 public machine tables_capability_members_set(
@@ -892,7 +892,7 @@ public machine tables_capability_members_set(
     ensures tables.capability_members.length == old(tables.capability_members.length)
     reaches none
 {
-    let rows: @mutable [|declarations|::CapabilityMember] = |dyn|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members);
+    let rows: @mutable [|declarations|::CapabilityMember] = |dynamic_buffer|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable tables.capability_members);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -907,7 +907,7 @@ public machine tables_capability_members_get(
 ) -> |declarations|::CapabilityMember
     reaches none
 {
-    let rows: @[|declarations|::CapabilityMember] = |dyn|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members);
+    let rows: @[|declarations|::CapabilityMember] = |dynamic_buffer|::as_slice::<|declarations|::CapabilityMember>(@tables.capability_members);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|declarations|::CapabilityMember>()

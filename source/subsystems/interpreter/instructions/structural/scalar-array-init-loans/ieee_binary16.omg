@@ -9,35 +9,35 @@ machine highest_set_bit_low10(
 ) -> u32
     ensures result <= 9u32
 {
-    let m0: u32 = fraction_bits & 0x03ffu32;
-    let outcome: u32 = match (m0 & 0x0300u32) != 0u32 {
+    let fraction: u32 = fraction_bits & 0x03ffu32;
+    let outcome: u32 = match (fraction & 0x0300u32) != 0u32 {
         true ->
-            match (m0 & 0x0200u32) != 0u32 {
+            match (fraction & 0x0200u32) != 0u32 {
                 true -> 9u32,
                 false -> 8u32
             },
         false -> {
-            let hi4: bool8 = (m0 & 0x00f0u32) != 0u32;
-            let m1: u32 = match hi4 {
-                true -> m0 >> 4u32,
-                false -> m0
+            let has_high_nibble: bool8 = (fraction & 0x00f0u32) != 0u32;
+            let selected_nibble: u32 = match has_high_nibble {
+                true -> fraction >> 4u32,
+                false -> fraction
             };
-            let b1: u32 = match hi4 {
+            let nibble_offset: u32 = match has_high_nibble {
                 true -> 4u32,
                 false -> 0u32
             };
-            let hi2: bool8 = (m1 & 0x000cu32) != 0u32;
-            let m2: u32 = match hi2 {
-                true -> m1 >> 2u32,
-                false -> m1
+            let has_high_pair: bool8 = (selected_nibble & 0x000cu32) != 0u32;
+            let selected_pair: u32 = match has_high_pair {
+                true -> selected_nibble >> 2u32,
+                false -> selected_nibble
             };
-            let b2: u32 = match hi2 {
-                true -> b1 + 2u32,
-                false -> b1
+            let pair_offset: u32 = match has_high_pair {
+                true -> nibble_offset + 2u32,
+                false -> nibble_offset
             };
-            match (m2 & 0x0002u32) != 0u32 {
-                true -> b2 + 1u32,
-                false -> b2
+            match (selected_pair & 0x0002u32) != 0u32 {
+                true -> pair_offset + 1u32,
+                false -> pair_offset
             }
         }
     };

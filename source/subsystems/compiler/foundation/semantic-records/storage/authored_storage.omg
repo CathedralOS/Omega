@@ -45,11 +45,11 @@ machine empty_interval(
 
 machine invalid_dest_intervals(
 ) -> DestIntervals {
-    let third_value: BitInterval = empty_interval();
+    let bit_interval: BitInterval = empty_interval();
     DestIntervals {
         ok: false,
         count: 0u64,
-        items: [third_value, third_value, third_value]
+        items: [bit_interval, bit_interval, bit_interval]
     }
 }
 
@@ -246,9 +246,9 @@ public machine fragment_physical_byte_fragments(
 {
     let span: OptByteSpan = fragment_destination_bytes(field_value);
     let p_first: OptU64 = fragment_physical_byte(field_value, span.first, false);
-    let src_end: OptU64 = checked_add_u64(field_value.source_lsb, field_value.width);
+    let source_end: OptU64 = checked_add_u64(field_value.source_lsb, field_value.width);
     transition span.ok && field_value.width > 0u64 && field_value.width <= 65535u64 && (field_value.container_width_bits % 8u64) == 0u64 && field_value.destination_lsb <= field_value.container_width_bits
-            && field_value.width <= field_value.container_width_bits - field_value.destination_lsb && p_first.ok && src_end.ok && span.first <= span.last {
+            && field_value.width <= field_value.container_width_bits - field_value.destination_lsb && p_first.ok && source_end.ok && span.first <= span.last {
         false -> SplitResult { ok: false, written: 0u64 },
         true -> emit_be_bytes(field_value, span.first, span.last, out, position, 0u64)
     }
@@ -294,15 +294,15 @@ public machine fragment_physical_byte_fragments(
                                     false -> byte_hi
                                 };
                                 let delta: u64 = start - field_value.destination_lsb;
-                                let src_add: OptU64 = checked_add_u64(field_value.source_lsb, delta);
-                                match stop > start && phys_off.ok && src_add.ok {
+                                let source_add: OptU64 = checked_add_u64(field_value.source_lsb, delta);
+                                match stop > start && phys_off.ok && source_add.ok {
                                     false -> SplitResult { ok: false, written: written },
                                     true -> {
                                         out[position] = AuthoredBitFragment {
                                             container_byte_offset: phys_off.value,
                                             container_width_bits: 8u64,
                                             destination_lsb: start % 8u64,
-                                            source_lsb: src_add.value,
+                                            source_lsb: source_add.value,
                                             width: stop - start
                                         };
                                         match cur_byte == first {

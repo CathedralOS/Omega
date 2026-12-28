@@ -56,7 +56,7 @@ machine next_random(
 
 // Buckets the first `edge_count` edges, then schedules the graph.
 machine schedule_edges(
-    bufs: @mutable ProofDagWavesTestBufs,
+    buffers: @mutable ProofDagWavesTestBufs,
     node_count: u64,
     edge_count: u64
 ) -> |waves|::ProofDagSchedule
@@ -64,25 +64,25 @@ machine schedule_edges(
     requires node_count <= 1000u64 && edge_count <= 4096u64
 {
     let built: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(
-        @bufs.sources[0..edge_count],
-        @bufs.targets[0..edge_count],
-        @mutable bufs.offsets[0..node_count + 1u64],
-        @mutable bufs.adjacency[0..edge_count]
+        @buffers.sources[0..edge_count],
+        @buffers.targets[0..edge_count],
+        @mutable buffers.offsets[0..node_count + 1u64],
+        @mutable buffers.adjacency[0..edge_count]
     );
     require_true(built.status == |buckets|::BUCKETS_OK);
     |waves|::schedule_proof_dag(
-        @bufs.offsets[0..node_count + 1u64],
-        @bufs.adjacency[0..edge_count],
-        @mutable bufs.nodes[..],
-        @mutable bufs.component_offsets[..],
-        @mutable bufs.wave_offsets[..],
-        @mutable bufs.schedule[..]
+        @buffers.offsets[0..node_count + 1u64],
+        @buffers.adjacency[0..edge_count],
+        @mutable buffers.nodes[..],
+        @mutable buffers.component_offsets[..],
+        @mutable buffers.wave_offsets[..],
+        @mutable buffers.schedule[..]
     )
 }
 
 // Every cross-component edge must point to an earlier wave.
 machine check_edges(
-    bufs: @ProofDagWavesTestBufs,
+    buffers: @ProofDagWavesTestBufs,
     edge_count: u64,
     edge: u64
 )
@@ -93,17 +93,17 @@ machine check_edges(
     match edge < edge_count {
         false -> {},
         true -> {
-            let source: u64 = bufs.sources[edge] as u64;
-            let target: u64 = bufs.targets[edge] as u64;
+            let source: u64 = buffers.sources[edge] as u64;
+            let target: u64 = buffers.targets[edge] as u64;
             match source < 1000u64 && target < 1000u64 {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let same: bool8 = bufs.nodes[source].component == bufs.nodes[target].component;
-                    require_true(same || bufs.nodes[target].wave < bufs.nodes[source].wave);
-                    require_true(!same || bufs.nodes[target].wave == bufs.nodes[source].wave);
-                    check_edges(bufs, edge_count, edge + 1u64)
+                    let same: bool8 = buffers.nodes[source].component == buffers.nodes[target].component;
+                    require_true(same || buffers.nodes[target].wave < buffers.nodes[source].wave);
+                    require_true(!same || buffers.nodes[target].wave == buffers.nodes[source].wave);
+                    check_edges(buffers, edge_count, edge + 1u64)
                 }
             }
         }
@@ -188,37 +188,37 @@ machine check_layout(
 }
 
 machine set_edge(
-    bufs: @mutable ProofDagWavesTestBufs,
+    buffers: @mutable ProofDagWavesTestBufs,
     edge: u64,
     source: u32,
     target: u32
 )
     requires edge < 4096u64
 {
-    bufs.sources[edge] = source;
-    bufs.targets[edge] = target;
+    buffers.sources[edge] = source;
+    buffers.targets[edge] = target;
 }
 
 public machine test_empty_disconnected_and_self_dependent_graphs(
-    bufs: @mutable ProofDagWavesTestBufs
+    buffers: @mutable ProofDagWavesTestBufs
 )
     satisfies ProofDagWavesTests::run
     crashes? Trap
 {
-    let empty: |waves|::ProofDagSchedule = schedule_edges(bufs, 0u64, 0u64);
+    let empty: |waves|::ProofDagSchedule = schedule_edges(buffers, 0u64, 0u64);
     require_true(empty.status == |waves|::WAVES_OK && empty.component_count == 0u64 && empty.wave_count == 0u64);
-    require_true(|waves|::wave_components(empty, @bufs.wave_offsets[..], 0u32).length == 0u64);
+    require_true(|waves|::wave_components(empty, @buffers.wave_offsets[..], 0u32).length == 0u64);
 
-    let disconnected: |waves|::ProofDagSchedule = schedule_edges(bufs, 5u64, 0u64);
-    check_layout(bufs, disconnected, 5u64);
-    let only_wave: |waves|::ComponentRange = |waves|::wave_components(disconnected, @bufs.wave_offsets[..], 0u32);
+    let disconnected: |waves|::ProofDagSchedule = schedule_edges(buffers, 5u64, 0u64);
+    check_layout(buffers, disconnected, 5u64);
+    let only_wave: |waves|::ComponentRange = |waves|::wave_components(disconnected, @buffers.wave_offsets[..], 0u32);
     require_true(disconnected.wave_count == 1u64 && only_wave.start == 0u64 && only_wave.length == 5u64);
-    require_true(bufs.schedule[0] == 0u32 && bufs.schedule[4] == 4u32);
+    require_true(buffers.schedule[0] == 0u32 && buffers.schedule[4] == 4u32);
 
     // A self-dependent node is its own component and does not block itself.
-    set_edge(bufs, 0u64, 0u32, 0u32);
-    let recursive: |waves|::ProofDagSchedule = schedule_edges(bufs, 1u64, 1u64);
-    check_layout(bufs, recursive, 1u64);
+    set_edge(buffers, 0u64, 0u32, 0u32);
+    let recursive: |waves|::ProofDagSchedule = schedule_edges(buffers, 1u64, 1u64);
+    check_layout(buffers, recursive, 1u64);
     require_true(recursive.component_count == 1u64 && recursive.wave_count == 1u64);
 }
 

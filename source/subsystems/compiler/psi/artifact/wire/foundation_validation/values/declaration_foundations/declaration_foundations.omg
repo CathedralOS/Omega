@@ -4,8 +4,8 @@
 // Validates structural domain declarations, service parent graphs and installation reach bounds,
 // boundary machine declarations, and provider candidate conformances + scalar contracts.
 
-use codecs/sections/contracts/service_reach_catalog.omg as svc;
-use foundation_validation/foundation_validation.omg as fv;
+use codecs/sections/contracts/service_reach_catalog.omg;
+use foundation_validation/foundation_validation.omg;
 
 public const OK: u32 = 0u32;
 public const ERR_DOMAIN_PREREQUISITES: u32 = 1u32;
@@ -211,7 +211,7 @@ machine has_structural_type(
 }
 
 public machine has_service(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     service_id: u64,
     index: u64
 ) -> bool8
@@ -287,7 +287,7 @@ machine find_machine_by_id(
 }
 
 machine require_known_services_slice(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     service_ids: @[u64],
     start: u64,
     remaining: u64
@@ -315,8 +315,8 @@ machine check_routes_strictly_increasing(
     routes: @[IssuerRoute],
     start: u64,
     remaining: u64,
-    has_prev: bool8,
-    prev_key: u64
+    has_previous: bool8,
+    previous_key: u64
 ) -> bool8
     terminates by remaining
 {
@@ -327,9 +327,9 @@ machine check_routes_strictly_increasing(
                 true -> false,
                 false -> {
                     let key: u64 = routes[start].route_key;
-                    match has_prev {
+                    match has_previous {
                         true ->
-                            match key <= prev_key {
+                            match key <= previous_key {
                                 true -> false,
                                 false -> check_routes_strictly_increasing(routes, start + 1u64, remaining - 1u64, true, key)
                             },
@@ -460,24 +460,24 @@ data ExactBoundaryMatch [copy] {
 
 machine find_exact_boundary_by_identity(
     boundaries: @[BoundaryDecl],
-    req_identity: u64,
+    required_identity: u64,
     entry_index: u64,
     matches: u64,
-    first_idx: u64
+    first_index: u64
 ) -> ExactBoundaryMatch
     requires entry_index <= boundaries.length
     terminates by boundaries.length - entry_index
 {
     let outcome: ExactBoundaryMatch = match entry_index >= boundaries.length {
-        true -> ExactBoundaryMatch { count: matches, index: first_idx },
+        true -> ExactBoundaryMatch { count: matches, index: first_index },
         false ->
-            match boundaries[entry_index].identity == req_identity {
+            match boundaries[entry_index].identity == required_identity {
                 true ->
                     match matches == 0u64 {
-                        true -> find_exact_boundary_by_identity(boundaries, req_identity, entry_index + 1u64, 1u64, entry_index),
-                        false -> ExactBoundaryMatch { count: 2u64, index: first_idx }
+                        true -> find_exact_boundary_by_identity(boundaries, required_identity, entry_index + 1u64, 1u64, entry_index),
+                        false -> ExactBoundaryMatch { count: 2u64, index: first_index }
                     },
-                false -> find_exact_boundary_by_identity(boundaries, req_identity, entry_index + 1u64, matches, first_idx)
+                false -> find_exact_boundary_by_identity(boundaries, required_identity, entry_index + 1u64, matches, first_index)
             }
     };
     outcome
@@ -487,8 +487,8 @@ machine slice_is_strictly_increasing(
     items: @[u64],
     start: u64,
     remaining: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     terminates by remaining
 {
@@ -499,9 +499,9 @@ machine slice_is_strictly_increasing(
                 true -> false,
                 false -> {
                     let value: u64 = items[start];
-                    match has_prev {
+                    match has_previous {
                         true ->
-                            match value <= prev {
+                            match value <= previous {
                                 true -> false,
                                 false -> slice_is_strictly_increasing(items, start + 1u64, remaining - 1u64, true, value)
                             },
@@ -597,7 +597,7 @@ machine sorted_slice_contains_u64(
 
 machine all_in_ceiling(
     source: @[u64],
-    src_start: u64,
+    source_start: u64,
     remaining: u64,
     ceil: @[u64],
     ceil_start: u64,
@@ -609,12 +609,12 @@ machine all_in_ceiling(
     let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
-            match src_start >= source.length {
+            match source_start >= source.length {
                 true -> false,
                 false ->
-                    match sorted_slice_contains_u64(ceil, ceil_start, ceil_count, source[src_start]) {
+                    match sorted_slice_contains_u64(ceil, ceil_start, ceil_count, source[source_start]) {
                         false -> false,
-                        true -> all_in_ceiling(source, src_start + 1u64, remaining - 1u64, ceil, ceil_start, ceil_count)
+                        true -> all_in_ceiling(source, source_start + 1u64, remaining - 1u64, ceil, ceil_start, ceil_count)
                     }
             }
     };
@@ -728,7 +728,7 @@ machine reach_union_matches_ceiling_general(
 }
 
 machine validate_install_deps_loop(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     install_deps: @[InstallDependency],
     dep_upper_bounds: @[u64],
     boundaries: @[BoundaryDecl],
@@ -800,25 +800,25 @@ machine validate_install_deps_loop(
 // The wire catalog supplies strictly increasing service IDs. As in the Rust
 // receiver, validate the complete graph before consuming any reach rows.
 public machine validate_root_services(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     service_parents: @[u64],
-    visits: @mutable [|fv|::ServiceVisit],
+    visits: @mutable [|foundation_validation|::ServiceVisit],
     root_concrete: @[u64]
 ) -> u32 {
-    let graph: u32 = |fv|::validate_service_parent_graph(services, service_parents, visits);
+    let graph: u32 = |foundation_validation|::validate_service_parent_graph(services, service_parents, visits);
     transition {
-        graph == |fv|::ERR_SERVICE_PARENT -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
-        graph == |fv|::ERR_SERVICE_CYCLE -> ERR_SERVICE_CYCLE,
-        graph == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE -> ERR_SERVICE_CLOSURE_INCOMPLETE,
-        graph != |fv|::ERR_OK -> ERR_SERVICE_CAPACITY,
+        graph == |foundation_validation|::ERR_SERVICE_PARENT -> ERR_SERVICE_SELF_OR_UNKNOWN_PARENT,
+        graph == |foundation_validation|::ERR_SERVICE_CYCLE -> ERR_SERVICE_CYCLE,
+        graph == |foundation_validation|::ERR_SERVICE_CLOSURE_INCOMPLETE -> ERR_SERVICE_CLOSURE_INCOMPLETE,
+        graph != |foundation_validation|::ERR_OK -> ERR_SERVICE_CAPACITY,
         _ -> require_known_services_slice(services, root_concrete, 0u64, root_concrete.length)
     }
 }
 
 public machine validate_services(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     service_parents: @[u64],
-    visits: @mutable [|fv|::ServiceVisit],
+    visits: @mutable [|foundation_validation|::ServiceVisit],
     root_concrete: @[u64],
     install_deps: @[InstallDependency],
     dep_upper_bounds: @[u64],
@@ -838,7 +838,7 @@ public machine validate_services(
 machine validate_boundary_requires_loop(
     boundary: BoundaryDecl,
     domains: @[DomainDecl],
-    params: @[BoundaryParam],
+    parameters: @[BoundaryParam],
     clauses: @[BoundaryQualClause],
     start: u64,
     remaining: u64
@@ -851,18 +851,18 @@ machine validate_boundary_requires_loop(
             match start >= clauses.length {
                 true -> ERR_BOUNDARY_REQ_ARG_INDEX,
                 false -> {
-                    let req: BoundaryQualClause = clauses[start];
-                    let arg_idx: u64 = req.argument_index as u64;
-                    let param_start: u64 = boundary.struct_param_start;
-                    let param_count: u64 = boundary.struct_param_count;
-                    match param_start <= params.length {
+                    let boundary_qual_clause: BoundaryQualClause = clauses[start];
+                    let arg_idx: u64 = boundary_qual_clause.argument_index as u64;
+                    let parameter_start: u64 = boundary.struct_param_start;
+                    let parameter_count: u64 = boundary.struct_param_count;
+                    match parameter_start <= parameters.length {
                         false -> ERR_BOUNDARY_REQ_ARG_INDEX,
                         true -> {
-                            let tail: @[BoundaryParam] = @params[param_start..];
-                            match param_count <= tail.length && arg_idx < param_count {
+                            let tail: @[BoundaryParam] = @parameters[parameter_start..];
+                            match parameter_count <= tail.length && arg_idx < parameter_count {
                                 false -> ERR_BOUNDARY_REQ_ARG_INDEX,
                                 true -> {
-                                    let d_lookup: LookupResult = find_domain(domains, req.domain_id, 0u64);
+                                    let d_lookup: LookupResult = find_domain(domains, boundary_qual_clause.domain_id, 0u64);
                                     match d_lookup.found {
                                         false -> ERR_BOUNDARY_REQ_DOMAIN,
                                         true ->
@@ -870,16 +870,16 @@ machine validate_boundary_requires_loop(
                                                 true -> ERR_BOUNDARY_REQ_DOMAIN,
                                                 false -> {
                                                     let domain: DomainDecl = domains[d_lookup.index];
-                                                    match req.has_resolved_carrier {
+                                                    match boundary_qual_clause.has_resolved_carrier {
                                                         false -> ERR_BOUNDARY_REQ_CARRIER,
                                                         true ->
-                                                            match req.resolved_carrier == domain.carrier {
+                                                            match boundary_qual_clause.resolved_carrier == domain.carrier {
                                                                 false -> ERR_BOUNDARY_REQ_CARRIER,
                                                                 true ->
                                                                     validate_boundary_requires_loop(
                                                                         boundary,
                                                                         domains,
-                                                                        params,
+                                                                        parameters,
                                                                         clauses,
                                                                         start + 1u64,
                                                                         remaining - 1u64
@@ -902,7 +902,7 @@ machine validate_boundary_requires_loop(
 machine validate_boundary_normal_quals_loop(
     boundary: BoundaryDecl,
     domains: @[DomainDecl],
-    params: @[BoundaryParam],
+    parameters: @[BoundaryParam],
     clauses: @[BoundaryQualClause],
     start: u64,
     remaining: u64
@@ -917,16 +917,16 @@ machine validate_boundary_normal_quals_loop(
                 false -> {
                     let guar: BoundaryQualClause = clauses[start];
                     let arg_idx: u64 = guar.argument_index as u64;
-                    let param_start: u64 = boundary.struct_param_start;
-                    let param_count: u64 = boundary.struct_param_count;
-                    match param_start <= params.length {
+                    let parameter_start: u64 = boundary.struct_param_start;
+                    let parameter_count: u64 = boundary.struct_param_count;
+                    match parameter_start <= parameters.length {
                         false -> ERR_BOUNDARY_GUAR_ARG_INDEX,
                         true -> {
-                            let tail: @[BoundaryParam] = @params[param_start..];
-                            match param_count <= tail.length && arg_idx < param_count && arg_idx < tail.length {
+                            let tail: @[BoundaryParam] = @parameters[parameter_start..];
+                            match parameter_count <= tail.length && arg_idx < parameter_count && arg_idx < tail.length {
                                 false -> ERR_BOUNDARY_GUAR_ARG_INDEX,
                                 true -> {
-                                    let param: BoundaryParam = tail[arg_idx];
+                                    let parameter: BoundaryParam = tail[arg_idx];
                                     let d_lookup: LookupResult = find_domain(domains, guar.domain_id, 0u64);
                                     match d_lookup.found {
                                         false -> ERR_BOUNDARY_GUAR_DOMAIN,
@@ -935,7 +935,7 @@ machine validate_boundary_normal_quals_loop(
                                                 true -> ERR_BOUNDARY_GUAR_DOMAIN,
                                                 false -> {
                                                     let domain: DomainDecl = domains[d_lookup.index];
-                                                    match param.access == ACCESS_MUTABLE_BORROW {
+                                                    match parameter.access == ACCESS_MUTABLE_BORROW {
                                                         false -> ERR_BOUNDARY_GUAR_CARRIER,
                                                         true ->
                                                             match guar.has_resolved_carrier {
@@ -947,7 +947,7 @@ machine validate_boundary_normal_quals_loop(
                                                                             validate_boundary_normal_quals_loop(
                                                                                 boundary,
                                                                                 domains,
-                                                                                params,
+                                                                                parameters,
                                                                                 clauses,
                                                                                 start + 1u64,
                                                                                 remaining - 1u64
@@ -970,7 +970,7 @@ machine validate_boundary_normal_quals_loop(
 
 machine validate_boundary_tail(
     boundary: BoundaryDecl,
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     pub_ceilings: @[u64],
     fixed_reaches: @[u64],
     sync_entries: @[u64]
@@ -1006,7 +1006,7 @@ public machine valid_installation_reach(
 }
 
 public machine validate_service_owner(
-    services: @[|svc|::ServiceDeclarationRow],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
     kind: u8,
     present: bool8,
     owner: u64
@@ -1028,9 +1028,9 @@ public machine validate_boundary_machine(
     boundary: BoundaryDecl,
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[|svc|::ServiceDeclarationRow],
-    params: @[BoundaryParam],
-    req_clauses: @[BoundaryQualClause],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
+    parameters: @[BoundaryParam],
+    requires_clauses: @[BoundaryQualClause],
     norm_clauses: @[BoundaryQualClause],
     pub_ceilings: @[u64],
     fixed_reaches: @[u64],
@@ -1069,21 +1069,21 @@ public machine validate_boundary_machine(
                                                     match boundary.param_order_valid {
                                                         false -> ERR_BOUNDARY_PARAM_ORDER,
                                                         true -> {
-                                                            let req_code: u32 = validate_boundary_requires_loop(
+                                                            let requires_status: u32 = validate_boundary_requires_loop(
                                                                 boundary,
                                                                 domains,
-                                                                params,
-                                                                req_clauses,
+                                                                parameters,
+                                                                requires_clauses,
                                                                 boundary.req_start,
                                                                 boundary.req_count
                                                             );
-                                                            match req_code == OK {
-                                                                false -> req_code,
+                                                            match requires_status == OK {
+                                                                false -> requires_status,
                                                                 true -> {
                                                                     let norm_code: u32 = validate_boundary_normal_quals_loop(
                                                                         boundary,
                                                                         domains,
-                                                                        params,
+                                                                        parameters,
                                                                         norm_clauses,
                                                                         boundary.norm_start,
                                                                         boundary.norm_count
@@ -1177,14 +1177,14 @@ machine all_truth_in_slice(
 machine all_non_truth_contained(
     needles: @[u64],
     n_start: u64,
-    n_rem: u64,
+    n_remaining: u64,
     haystack: @[u64],
     h_start: u64,
     h_count: u64
 ) -> bool8
-    terminates by n_rem
+    terminates by n_remaining
 {
-    let outcome: bool8 = match n_rem == 0u64 {
+    let outcome: bool8 = match n_remaining == 0u64 {
         true -> true,
         false ->
             match n_start >= needles.length {
@@ -1192,11 +1192,11 @@ machine all_non_truth_contained(
                 false -> {
                     let position: u64 = needles[n_start];
                     match position == PROP_TRUTH {
-                        true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count),
+                        true -> all_non_truth_contained(needles, n_start + 1u64, n_remaining - 1u64, haystack, h_start, h_count),
                         false ->
                             match slice_contains_u64(haystack, h_start, h_count, position) {
                                 false -> false,
-                                true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count)
+                                true -> all_non_truth_contained(needles, n_start + 1u64, n_remaining - 1u64, haystack, h_start, h_count)
                             }
                     }
                 }
@@ -1207,49 +1207,49 @@ machine all_non_truth_contained(
 
 public machine validate_provider_scalar_contract(
     boundary: BoundaryDecl,
-    machine_decl: MachineDecl,
-    boundary_scalar_params: @[u64],
-    machine_scalar_params: @[u64],
-    boundary_struct_params: @[BoundaryParam],
-    machine_struct_params: @[BoundaryParam],
+    machine_declaration: MachineDecl,
+    boundary_scalar_parameters: @[u64],
+    machine_scalar_parameters: @[u64],
+    boundary_struct_parameters: @[BoundaryParam],
+    machine_struct_parameters: @[BoundaryParam],
     boundary_scalar_reqs: @[u64],
     machine_checked_reqs: @[u64],
     boundary_scalar_ens: @[u64],
     machine_ensures: @[u64]
 ) -> u32 {
-    let outcome: u32 = match boundary.scalar_param_count == machine_decl.scalar_param_count {
+    let outcome: u32 = match boundary.scalar_param_count == machine_declaration.scalar_param_count {
         false -> ERR_PROVIDER_SCALAR_SIG,
         true ->
             match slices_equal_u64(
-                    boundary_scalar_params,
+                    boundary_scalar_parameters,
                     boundary.scalar_param_start,
-                    machine_scalar_params,
-                    machine_decl.scalar_param_start,
+                    machine_scalar_parameters,
+                    machine_declaration.scalar_param_start,
                     boundary.scalar_param_count
                 ) {
                 false -> ERR_PROVIDER_SCALAR_SIG,
                 true ->
-                    match machine_decl.result_accepted {
+                    match machine_declaration.result_accepted {
                         false -> ERR_PROVIDER_RESULT_DISAGREES,
                         true ->
-                            match boundary.struct_param_count == machine_decl.struct_param_count {
+                            match boundary.struct_param_count == machine_declaration.struct_param_count {
                                 false -> ERR_PROVIDER_STRUCTURAL_SIG,
                                 true ->
                                     match struct_params_match(
-                                            boundary_struct_params,
+                                            boundary_struct_parameters,
                                             boundary.struct_param_start,
-                                            machine_struct_params,
-                                            machine_decl.struct_param_start,
+                                            machine_struct_parameters,
+                                            machine_declaration.struct_param_start,
                                             boundary.struct_param_count
                                         ) {
                                         false -> ERR_PROVIDER_STRUCTURAL_SIG,
                                         true ->
-                                            match machine_decl.has_erased_formals {
+                                            match machine_declaration.has_erased_formals {
                                                 true -> ERR_PROVIDER_ERASED_FORMALS,
                                                 false ->
                                                     validate_provider_scalar_clauses(
                                                         boundary,
-                                                        machine_decl,
+                                                        machine_declaration,
                                                         boundary_scalar_reqs,
                                                         machine_checked_reqs,
                                                         boundary_scalar_ens,
@@ -1266,7 +1266,7 @@ public machine validate_provider_scalar_contract(
 
 machine validate_provider_scalar_clauses(
     boundary: BoundaryDecl,
-    machine_decl: MachineDecl,
+    machine_declaration: MachineDecl,
     boundary_scalar_reqs: @[u64],
     machine_checked_reqs: @[u64],
     boundary_scalar_ens: @[u64],
@@ -1274,12 +1274,12 @@ machine validate_provider_scalar_clauses(
 ) -> u32 {
     // Fast path: empty boundary scalar_requires -> machine may only carry Truth obligations.
     let reqs_ok: bool8 = match boundary.scalar_req_count == 0u64 {
-        true -> all_truth_in_slice(machine_checked_reqs, machine_decl.checked_req_start, machine_decl.checked_req_count),
+        true -> all_truth_in_slice(machine_checked_reqs, machine_declaration.checked_req_start, machine_declaration.checked_req_count),
         false ->
             all_non_truth_contained(
                 machine_checked_reqs,
-                machine_decl.checked_req_start,
-                machine_decl.checked_req_count,
+                machine_declaration.checked_req_start,
+                machine_declaration.checked_req_count,
                 boundary_scalar_reqs,
                 boundary.scalar_req_start,
                 boundary.scalar_req_count
@@ -1296,8 +1296,8 @@ machine validate_provider_scalar_clauses(
                             boundary.scalar_ens_start,
                             boundary.scalar_ens_count,
                             machine_ensures,
-                            machine_decl.ensures_start,
-                            machine_decl.ensures_count
+                            machine_declaration.ensures_start,
+                            machine_declaration.ensures_count
                         ) {
                         false -> ERR_PROVIDER_ENSURES_MISSING,
                         true -> OK
@@ -1357,7 +1357,7 @@ machine check_sig_param_domains(
 machine check_provider_sig_params(
     known_types: @[u64],
     domains: @[DomainDecl],
-    sig_params: @[ProviderSigParam],
+    signature_parameters: @[ProviderSigParam],
     sig_quals: @[u64],
     start: u64,
     remaining: u64
@@ -1367,17 +1367,22 @@ machine check_provider_sig_params(
     let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
-            match start >= sig_params.length {
+            match start >= signature_parameters.length {
                 true -> ERR_PROVIDER_SIG_UNKNOWN_TYPE,
                 false -> {
-                    let sp: ProviderSigParam = sig_params[start];
-                    match has_structural_type(known_types, sp.structural_type) {
+                    let provider_signature_parameter: ProviderSigParam = signature_parameters[start];
+                    match has_structural_type(known_types, provider_signature_parameter.structural_type) {
                         false -> ERR_PROVIDER_SIG_UNKNOWN_TYPE,
                         true -> {
-                            let d_code: u32 = check_sig_param_domains(domains, sig_quals, sp.qual_start, sp.qual_count);
+                            let d_code: u32 = check_sig_param_domains(
+                                domains,
+                                sig_quals,
+                                provider_signature_parameter.qual_start,
+                                provider_signature_parameter.qual_count
+                            );
                             match d_code == OK {
                                 false -> d_code,
-                                true -> check_provider_sig_params(known_types, domains, sig_params, sig_quals, start + 1u64, remaining - 1u64)
+                                true -> check_provider_sig_params(known_types, domains, signature_parameters, sig_quals, start + 1u64, remaining - 1u64)
                             }
                         }
                     }
@@ -1455,16 +1460,16 @@ public machine validate_provider_candidate(
     machines: @[MachineDecl],
     known_types: @[u64],
     domains: @[DomainDecl],
-    services: @[|svc|::ServiceDeclarationRow],
-    boundary_scalar_params: @[u64],
-    machine_scalar_params: @[u64],
-    boundary_struct_params: @[BoundaryParam],
-    machine_struct_params: @[BoundaryParam],
+    services: @[|service_reach_catalog|::ServiceDeclarationRow],
+    boundary_scalar_parameters: @[u64],
+    machine_scalar_parameters: @[u64],
+    boundary_struct_parameters: @[BoundaryParam],
+    machine_struct_parameters: @[BoundaryParam],
     boundary_scalar_reqs: @[u64],
     machine_checked_reqs: @[u64],
     boundary_scalar_ens: @[u64],
     machine_ensures: @[u64],
-    sig_params: @[ProviderSigParam],
+    signature_parameters: @[ProviderSigParam],
     sig_quals: @[u64],
     realized_ceilings: @[u64]
 ) -> u32 {
@@ -1501,14 +1506,14 @@ public machine validate_provider_candidate(
                                                             match boundary.role == BOUNDARY_ROLE_CALLABLE {
                                                                 false -> ERR_PROVIDER_NON_CALLABLE_ROLE,
                                                                 true -> {
-                                                                    let machine_decl: MachineDecl = machines[m_lookup.index];
+                                                                    let machine_declaration: MachineDecl = machines[m_lookup.index];
                                                                     let contract_code: u32 = validate_provider_scalar_contract(
                                                                         boundary,
-                                                                        machine_decl,
-                                                                        boundary_scalar_params,
-                                                                        machine_scalar_params,
-                                                                        boundary_struct_params,
-                                                                        machine_struct_params,
+                                                                        machine_declaration,
+                                                                        boundary_scalar_parameters,
+                                                                        machine_scalar_parameters,
+                                                                        boundary_struct_parameters,
+                                                                        machine_struct_parameters,
                                                                         boundary_scalar_reqs,
                                                                         machine_checked_reqs,
                                                                         boundary_scalar_ens,
@@ -1520,7 +1525,7 @@ public machine validate_provider_candidate(
                                                                             let sig_code: u32 = check_provider_sig_params(
                                                                                 known_types,
                                                                                 domains,
-                                                                                sig_params,
+                                                                                signature_parameters,
                                                                                 sig_quals,
                                                                                 candidate.sig_param_start,
                                                                                 candidate.sig_param_count

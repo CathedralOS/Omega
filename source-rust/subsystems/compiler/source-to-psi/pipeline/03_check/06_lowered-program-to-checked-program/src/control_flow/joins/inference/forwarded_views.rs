@@ -99,11 +99,11 @@ impl ForwardedViewRoots {
 
     pub(super) fn is_view(
         module: &terminal_psi::TerminalModule,
-        ty: semantic_vocabulary::StructuralTypeId,
+        type_id: semantic_vocabulary::StructuralTypeId,
     ) -> bool {
-        module.structural_type(ty).is_some_and(|ty| {
+        module.structural_type(type_id).is_some_and(|type_id| {
             matches!(
-                ty.shape,
+                type_id.shape,
                 terminal_psi::StructuralTypeShape::ElementView { .. }
                     | terminal_psi::StructuralTypeShape::ByteSequence(_)
             )
@@ -115,13 +115,13 @@ impl ForwardedViewRoots {
         machine: &TerminalMachine,
     ) -> Self {
         use semantic_vocabulary::PlaceId;
-        let has_view_param = machine.blocks.iter().any(|block| {
+        let has_view_parameter = machine.blocks.iter().any(|block| {
             block
                 .structural_parameters
                 .iter()
                 .any(|param| Self::is_view(module, param.structural_type))
         });
-        if !has_view_param {
+        if !has_view_parameter {
             return Self { roots: Vec::new() };
         }
         // Mark every view-typed block parameter and descriptor result first so

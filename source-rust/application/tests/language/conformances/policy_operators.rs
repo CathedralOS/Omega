@@ -255,7 +255,7 @@ machine main() crashes? Trap {
     );
 
     // Mixing the imported core domain with a same-named local domain has no declared `+`.
-    let (out, report) = invoke_source(
+    let (command_output, report) = invoke_source(
         r"
 use {omega}/language/core/numeric/numeric_policy.omg;
 
@@ -274,11 +274,11 @@ machine mixed(
 ",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("with no declared `+`"), "{report}");
 
     // A same-named local domain with no `+` declaration is refused instead of falling back to core.
-    let (out, report) = invoke_source(
+    let (command_output, report) = invoke_source(
         r"
 use {omega}/language/core/numeric/numeric_policy.omg;
 
@@ -290,14 +290,14 @@ machine add_local(left: u32 in Saturating, right: u32 in Saturating) -> u32 in S
 ",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("with no declared `+`"), "{report}");
 }
 
 #[test]
 fn invalid_imported_core_policy_uses_are_refused() {
     // Mixing two distinct imported core policies has no declared `+`.
-    let (out, report) = invoke_source(
+    let (command_output, report) = invoke_source(
         r"
 use {omega}/language/core/numeric/numeric_policy.omg;
 
@@ -310,7 +310,7 @@ machine mixed(
 ",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("with no declared `+`"), "{report}");
 
     // Non-fixed-width carriers reject as ineligible domain applications.
@@ -323,8 +323,8 @@ machine mixed(
             "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine bad(value: {carrier} in |numeric_policy|::Wrapping) -> {carrier} in |numeric_policy|::Wrapping {{ value }}\n"
         );
-        let (out, report) = invoke_source(&source, &["--check"]);
-        assert!(!out.status.success(), "{carrier}: {report}");
+        let (command_output, report) = invoke_source(&source, &["--check"]);
+        assert!(!command_output.status.success(), "{carrier}: {report}");
         assert!(report.contains(expected), "{carrier}: {report}");
     }
 
@@ -336,8 +336,8 @@ machine mixed(
                  value / 0u32\n\
              }}\n"
         );
-        let (out, report) = invoke_source(&source, &["--check"]);
-        assert!(!out.status.success(), "{domain}: {report}");
+        let (command_output, report) = invoke_source(&source, &["--check"]);
+        assert!(!command_output.status.success(), "{domain}: {report}");
     }
 }
 
@@ -346,16 +346,16 @@ fn bare_policy_names_without_declaration_are_refused() {
     for domain in ["Wrapping", "Saturating", "Trapping"] {
         let in_type =
             format!("machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n");
-        let (out, report) = invoke_source(&in_type, &["--check"]);
+        let (command_output, report) = invoke_source(&in_type, &["--check"]);
         assert!(
-            !out.status.success(),
+            !command_output.status.success(),
             "bare type constraint `{domain}` must be refused: {report}"
         );
 
         let in_cast = format!("machine bad() -> u32 {{ (1u32 as +{domain}) as -{domain} }}\n");
-        let (out, report) = invoke_source(&in_cast, &["--check"]);
+        let (command_output, report) = invoke_source(&in_cast, &["--check"]);
         assert!(
-            !out.status.success(),
+            !command_output.status.success(),
             "bare cast domain `{domain}` must be refused: {report}"
         );
 
@@ -365,9 +365,9 @@ fn bare_policy_names_without_declaration_are_refused() {
             "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n"
         );
-        let (out, report) = invoke_source(&imported_but_bare, &["--check"]);
+        let (command_output, report) = invoke_source(&imported_but_bare, &["--check"]);
         assert!(
-            !out.status.success(),
+            !command_output.status.success(),
             "bare `{domain}` despite file import must be refused: {report}"
         );
     }
@@ -438,9 +438,9 @@ machine main() crashes? Trap {
                  value / 0i13\n\
              }}\n"
         );
-        let (out, report) = invoke_source(&source, &["--check"]);
+        let (command_output, report) = invoke_source(&source, &["--check"]);
         assert!(
-            !out.status.success(),
+            !command_output.status.success(),
             "i13 {domain} division by zero must be refused: {report}"
         );
     }
@@ -568,8 +568,11 @@ machine main() {
     ];
 
     for (label, source, expected_actual, expected_required) in cases {
-        let (out, report) = invoke_source(source, &["--check"]);
-        assert!(!out.status.success(), "{label} must be refused: {report}");
+        let (command_output, report) = invoke_source(source, &["--check"]);
+        assert!(
+            !command_output.status.success(),
+            "{label} must be refused: {report}"
+        );
         assert!(
             !report.contains("internal compiler error"),
             "{label} hit internal compiler error: {report}"

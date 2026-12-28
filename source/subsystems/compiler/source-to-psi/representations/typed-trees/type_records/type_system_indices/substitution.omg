@@ -1,10 +1,10 @@
 // Substitute the receiver's parameters into a declared type. Pool
 // entries are interned after their children. Mark only reachable entries in
 // descending order, then rebuild them bottom up, sharing unchanged types.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use typed_syntax_side_table.omg as types;
 use type_rows.omg;
 
@@ -14,7 +14,7 @@ public machine instantiate(
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let root: u64 = declared as u64;
     let outcome: u32 = match {
@@ -40,7 +40,7 @@ machine instantiate_composite(
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
     let outcome: u32 = match {
@@ -59,22 +59,22 @@ machine instantiate_composite(
         declared: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> u32
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let row_count: u64 = declared as u64;
         let selected_outcome: u32 = match row_count == 0u64 || row_count > |types|::MAX_TYPES {
             true -> |types|::TYPE_NONE,
             false ->
-                match |dyn|::allocate_zeroed::<|type_rows|::TypeRow>(row_count) {
-                    |dyn|::CreateOutcome::Failed -> |types|::TYPE_NONE,
-                    |dyn|::CreateOutcome::Ok { buffer } -> {
-                        mutable wide_rows: |dyn|::DynamicBuffer<|type_rows|::TypeRow> = move buffer;
-                        let rows_view: @mutable [|type_rows|::TypeRow] = |dyn|::as_mut_slice::<|type_rows|::TypeRow>(@mutable wide_rows);
+                match |dynamic_buffer|::allocate_zeroed::<|type_rows|::TypeRow>(row_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |types|::TYPE_NONE,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                        mutable wide_rows: |dynamic_buffer|::DynamicBuffer<|type_rows|::TypeRow> = move buffer;
+                        let rows_view: @mutable [|type_rows|::TypeRow] = |dynamic_buffer|::as_mut_slice::<|type_rows|::TypeRow>(@mutable wide_rows);
                         let outcome: u32 = match mark_types(resolved, receiver, declared, typed, rows_view) {
                             true -> rebuild_types(resolved, receiver, declared, typed, rows_view),
                             false -> |types|::TYPE_NONE
                         };
-                        |dyn|::release::<|type_rows|::TypeRow>(move wide_rows);
+                        |dynamic_buffer|::release::<|type_rows|::TypeRow>(move wide_rows);
                         outcome
                     }
                 }
@@ -155,7 +155,7 @@ machine parameter(
         // Receiver arguments can never bind the hidden storage type.
         |symbols|::parameter_role_get(resolved, param - 1) == |symbols|::PARAMETER_WITNESS -> original,
         _ -> {
-            let parameters: |rel|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner - 1);
+            let parameters: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner - 1);
             let first: u64 = parameters.start.arena_index as u64;
             let slot: u64 = |symbols|::symbol_decl_index_get(resolved, param - 1) as u64;
             let base: u64 = |types|::type_data_b(pool, receiver) as u64;
@@ -382,9 +382,9 @@ machine array_alias(
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let id: u64 = symbol as u64;
-    id > 0 && id <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, id - 1) == |symbols|::KIND_TYPE_ALIAS && id <= typed.index_values.length
-        && |types|::index_values_get(typed, id - 1) in |types|::IndexValue::Literal
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0 && symbol_id <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, symbol_id - 1) == |symbols|::KIND_TYPE_ALIAS
+        && symbol_id <= typed.index_values.length && |types|::index_values_get(typed, symbol_id - 1) in |types|::IndexValue::Literal
 }
 
 machine expand_array_argument(
@@ -392,10 +392,10 @@ machine expand_array_argument(
     alias: u32,
     start: u32
 ) -> u32 {
-    let id: u64 = alias as u64;
+    let alias_id: u64 = alias as u64;
     let slot: u64 = start as u64;
     let outcome: u32 = match {
-        id == 0 || id > typed.index_values.length || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
+        alias_id == 0 || alias_id > typed.index_values.length || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
         _ -> {
             let argument: u32 = |types|::pool_args_get(@typed.pool, slot);
             let extent: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, argument);
@@ -415,12 +415,12 @@ public machine close_array_alias(
     alias: u32,
     value: u64
 ) -> u32 {
-    let id: u64 = alias as u64;
+    let alias_id: u64 = alias as u64;
     let outcome: u32 = match {
-        id == 0 || id > typed.index_values.length || id > typed.sym_types.length || |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, id - 1)) != |types|::TY_KIND_ARRAY ->
+        alias_id == 0 || alias_id > typed.index_values.length || alias_id > typed.sym_types.length || |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, alias_id - 1)) != |types|::TY_KIND_ARRAY ->
             |types|::TYPE_NONE,
         _ -> {
-            let saved: |types|::IndexValue = |types|::index_values_get(typed, id - 1);
+            let saved: |types|::IndexValue = |types|::index_values_get(typed, alias_id - 1);
             match saved {
                 |types|::IndexValue::Literal { value as offset } -> {
                     match value > 18446744073709551615u64 - offset {
@@ -429,7 +429,7 @@ public machine close_array_alias(
                             |types|::TYPE_NONE
                         },
                         false -> {
-                            let element: u32 = |types|::type_data_a(@typed.pool, |types|::sym_types_get(typed, id - 1));
+                            let element: u32 = |types|::type_data_a(@typed.pool, |types|::sym_types_get(typed, alias_id - 1));
                             let result: u32 = |types|::intern_array(@mutable typed.pool, element, |types|::FixedArrayLength::Literal { value: value + offset });
                             match result == 0 {
                                 true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, alias, 0),

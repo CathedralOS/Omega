@@ -134,8 +134,8 @@ public machine check_unchanged_entry(
     same_type: bool8,
     same_identity: bool8,
     same_perms: bool8,
-    len_a: u64,
-    len_b: u64,
+    length_a: u64,
+    length_b: u64,
     ctime_a: u64,
     ctime_b: u64,
     mtime_a: u64,
@@ -146,7 +146,7 @@ public machine check_unchanged_entry(
         true -> UnchangedResult { status: UNCHANGED_ERR_IDENTITY, checked_mtime: false },
         false -> {
             let ctime_differs: bool8 = is_unix && (ctime_a != ctime_b);
-            match (len_a != len_b || ctime_differs) {
+            match (length_a != length_b || ctime_differs) {
                 true -> UnchangedResult { status: UNCHANGED_ERR_LEN_OR_CTIME, checked_mtime: false },
                 false -> {
                     match (mtime_a != mtime_b) {
@@ -161,25 +161,25 @@ public machine check_unchanged_entry(
 }
 
 public machine check_bounded_read_step(
-    current_len: u64,
-    chunk_len: u64,
+    current_length: u64,
+    chunk_length: u64,
     remaining: u64,
-    expected_len: u64,
+    expected_length: u64,
     is_eof: bool8
 ) -> u64 {
     let outcome: u64 = match (is_eof) {
         true -> {
-            match (current_len == expected_len) {
+            match (current_length == expected_length) {
                 true -> READ_STEP_DONE,
                 false -> READ_STEP_ERR_DRIFT
             }
         },
         false -> {
-            match (current_len > U64_MAX_VALUE - chunk_len) {
+            match (current_length > U64_MAX_VALUE - chunk_length) {
                 true -> READ_STEP_ERR_TOO_MANY_BYTES,
                 false -> {
-                    let next_len: u64 = current_len + chunk_len;
-                    match (next_len > remaining) {
+                    let next_length: u64 = current_length + chunk_length;
+                    match (next_length > remaining) {
                         true -> READ_STEP_ERR_TOO_MANY_BYTES,
                         false -> READ_STEP_CONTINUE
                     }
@@ -193,17 +193,17 @@ public machine check_bounded_read_step(
 machine check_canonical_unix_slice_loop(
     bytes: @[u8],
     index: u64,
-    comp_len: u64,
+    comp_length: u64,
     dot_count: u64
 ) -> bool8
     requires index <= bytes.length
-    requires comp_len <= index
-    requires dot_count <= comp_len
+    requires comp_length <= index
+    requires dot_count <= comp_length
     terminates by bytes.length - index
 {
     let outcome: bool8 = match (index >= bytes.length) {
         true -> {
-            comp_len > 0u64 && !(dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))
+            comp_length > 0u64 && !(dot_count == comp_length && (comp_length == 1u64 || comp_length == 2u64))
         },
         false -> {
             let byte: u8 = bytes[index];
@@ -212,7 +212,7 @@ machine check_canonical_unix_slice_loop(
                 false -> {
                     match (byte == 47u8) {
                         true -> {
-                            match (comp_len == 0u64 || (dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))) {
+                            match (comp_length == 0u64 || (dot_count == comp_length && (comp_length == 1u64 || comp_length == 2u64))) {
                                 true -> false,
                                 false -> check_canonical_unix_slice_loop(bytes, index + 1u64, 0u64, 0u64)
                             }
@@ -222,7 +222,7 @@ machine check_canonical_unix_slice_loop(
                                 true -> dot_count + 1u64,
                                 false -> dot_count
                             };
-                            check_canonical_unix_slice_loop(bytes, index + 1u64, comp_len + 1u64, next_dots)
+                            check_canonical_unix_slice_loop(bytes, index + 1u64, comp_length + 1u64, next_dots)
                         }
                     }
                 }
@@ -244,7 +244,7 @@ public machine native_capture_path_is_canonical_unix_slice(
 public machine admit_path_budget(
     state: SharedBudgetState,
     path_is_canonical: bool8,
-    path_len: u64
+    path_length: u64
 ) -> BudgetUpdate {
     let outcome: BudgetUpdate = match (state.rows >= state.row_limit) {
         true -> BudgetUpdate {
@@ -269,14 +269,14 @@ public machine admit_path_budget(
                         }
                     },
                 true -> {
-                    match (state.path_bytes > U64_MAX_VALUE - path_len) {
+                    match (state.path_bytes > U64_MAX_VALUE - path_length) {
                         true -> BudgetUpdate {
                                 status: BUDGET_ERR_PATH_BYTE_LIMIT,
                                 remaining_bytes: 0u64,
                                 state: state
                             },
                         false -> {
-                            let next_path_bytes: u64 = state.path_bytes + path_len;
+                            let next_path_bytes: u64 = state.path_bytes + path_length;
                             match (next_path_bytes > state.path_byte_limit) {
                                 true -> BudgetUpdate {
                                         status: BUDGET_ERR_PATH_BYTE_LIMIT,
@@ -308,16 +308,16 @@ public machine admit_path_budget(
 
 public machine reserve_file_bytes_budget(
     state: SharedBudgetState,
-    expected_len: u64
+    expected_length: u64
 ) -> BudgetUpdate {
-    let outcome: BudgetUpdate = match (state.captured_bytes > U64_MAX_VALUE - expected_len) {
+    let outcome: BudgetUpdate = match (state.captured_bytes > U64_MAX_VALUE - expected_length) {
         true -> BudgetUpdate {
                 status: BUDGET_ERR_TOO_MANY_BYTES,
                 remaining_bytes: 0u64,
                 state: state
             },
         false -> {
-            let next_captured: u64 = state.captured_bytes + expected_len;
+            let next_captured: u64 = state.captured_bytes + expected_length;
             match (next_captured > state.max_bytes) {
                 true -> BudgetUpdate {
                         status: BUDGET_ERR_TOO_MANY_BYTES,
@@ -525,12 +525,12 @@ machine compare_slice_bytes_loop(
     left: @[u8],
     right: @[u8],
     index: u64,
-    common_len: u64
+    common_length: u64
 ) -> u8
-    requires common_len <= left.length && common_len <= right.length && index <= common_len
-    terminates by common_len - index
+    requires common_length <= left.length && common_length <= right.length && index <= common_length
+    terminates by common_length - index
 {
-    let outcome: u8 = match (index >= common_len) {
+    let outcome: u8 = match (index >= common_length) {
         true ->
             match left.length < right.length {
                 true -> SCOPED_CMP_LESS,
@@ -548,7 +548,7 @@ machine compare_slice_bytes_loop(
                 false ->
                     match lb > rb {
                         true -> SCOPED_CMP_GREATER,
-                        false -> compare_slice_bytes_loop(left, right, index + 1u64, common_len)
+                        false -> compare_slice_bytes_loop(left, right, index + 1u64, common_length)
                     }
             }
         }
@@ -565,11 +565,11 @@ machine compare_scoped_entry_to_target(
         false -> SCOPED_CMP_LESS,
         true -> {
             let left: @[u8] = arena[entry.offset..entry.offset + entry.length];
-            let common_len: u64 = match left.length < target.length {
+            let common_length: u64 = match left.length < target.length {
                 true -> left.length,
                 false -> target.length
             };
-            compare_slice_bytes_loop(left, target, 0u64, common_len)
+            compare_slice_bytes_loop(left, target, 0u64, common_length)
         }
     };
     outcome

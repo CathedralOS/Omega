@@ -64,7 +64,7 @@ pub(super) fn append_constraints(
 
     constraints.reserve(2 * (72 + 144));
     let mut unit_starts: [Option<usize>; 2] = [None, None];
-    for (abi_idx, darwin) in [false, true].into_iter().enumerate() {
+    for (abi_index, darwin) in [false, true].into_iter().enumerate() {
         let base_key = aarch64_register_unit_call_keys(darwin)[0];
         let keys = aarch64_mixed_unit_call_keys(darwin);
         let Some(base) = find_register_constraint(constraints, base_key).cloned() else {
@@ -96,11 +96,11 @@ pub(super) fn append_constraints(
                 constraints.push(row);
             }
         }
-        unit_starts[abi_idx] = Some(start);
+        unit_starts[abi_index] = Some(start);
     }
     let result_views_all = [x_views[0], x_views[1]];
-    for (abi_idx, darwin) in [false, true].into_iter().enumerate() {
-        let Some(start) = unit_starts[abi_idx] else {
+    for (abi_index, darwin) in [false, true].into_iter().enumerate() {
+        let Some(start) = unit_starts[abi_index] else {
             return;
         };
         for (ordinal, key) in aarch64_mixed_aggregate_call_keys(darwin)

@@ -98,9 +98,9 @@ public machine loans_of(
 public machine call_needs_loans(
     live_mask: u64,
     borrow_bearing_roots_mask: u64,
-    any_arg_non_owned_or_borrows: bool8
+    any_argument_non_owned_or_borrows: bool8
 ) -> bool8 {
-    ((live_mask & borrow_bearing_roots_mask) != 0u64) || any_arg_non_owned_or_borrows
+    ((live_mask & borrow_bearing_roots_mask) != 0u64) || any_argument_non_owned_or_borrows
 }
 
 /// Computes a block's exact `(uses, defs)` transfer summary in a single reverse
@@ -170,7 +170,7 @@ public machine compute_live_in(
             build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks[..]);
             mutable worklist: [u64; 64];
             mutable in_worklist: [bool8; 64];
-            let initial_len: u64 = seed_worklist(num_blocks, succ_masks, 0u64, @mutable worklist[..], @mutable in_worklist[..], 0u64);
+            let initial_length: u64 = seed_worklist(num_blocks, succ_masks, 0u64, @mutable worklist[..], @mutable in_worklist[..], 0u64);
             let step_budget: u64 = num_blocks * 65u64;
             drain_worklist(
                 num_blocks,
@@ -180,7 +180,7 @@ public machine compute_live_in(
                 @pred_masks[..],
                 @mutable worklist[..],
                 @mutable in_worklist[..],
-                initial_len,
+                initial_length,
                 step_budget,
                 live_in
             );
@@ -338,16 +338,17 @@ public machine compute_live_in(
         requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && state <= num_blocks
         terminates by num_blocks - state
     {
-        let outcome: u64 = match state < num_blocks {
+        let outcome: u64 = match
+        state < num_blocks {
             true -> {
                 let add: u64 = match (succ_mask & bit_u64(state)) != 0u64 {
                     true -> live_in[state],
                     _ -> 0u64
                 };
                 union_succs(num_blocks, succ_mask, live_in, state + 1u64, accumulator | add)
-            },
-            _ -> accumulator
-        };
+            }, _ -> accumulator
+        }
+        ;
         outcome
     }
 
@@ -376,19 +377,19 @@ public machine compute_live_in(
         match remaining_steps > 0u64 && worklist_len > 0u64 {
             false -> {},
             true -> {
-                let popped_len: u64 = worklist_len - 1u64;
-                let block_index: u64 = worklist[popped_len];
+                let popped_length: u64 = worklist_len - 1u64;
+                let block_index: u64 = worklist[popped_length];
                 let next_len: u64 = match block_index < num_blocks {
-                    false -> popped_len,
+                    false -> popped_length,
                     true -> {
                         in_worklist[block_index] = false;
                         let live_out: u64 = union_succs(num_blocks, succ_masks[block_index], @live_in[..], 0u64, 0u64);
                         let next_in: u64 = block_uses[block_index] | (live_out & ~block_defs[block_index]);
                         match next_in != live_in[block_index] {
-                            false -> popped_len,
+                            false -> popped_length,
                             true -> {
                                 live_in[block_index] = next_in;
-                                enqueue_preds(num_blocks, pred_masks[block_index], 0u64, worklist, in_worklist, popped_len)
+                                enqueue_preds(num_blocks, pred_masks[block_index], 0u64, worklist, in_worklist, popped_length)
                             }
                         }
                     }
@@ -406,15 +407,15 @@ public machine compute_live_after_call(
     op_defs: @[u64],
     op_uses: @[u64],
     num_ops: u64,
-    call_pos: u64,
+    call_position: u64,
     term_uses: u64,
     live_out: u64
 ) -> u64
-    requires num_ops <= op_defs.length && num_ops <= op_uses.length && call_pos < num_ops
+    requires num_ops <= op_defs.length && num_ops <= op_uses.length && call_position < num_ops
 {
-    let after_call: u64 = rev_tail(op_defs, op_uses, num_ops, call_pos + 1u64, live_out | term_uses);
+    let after_call: u64 = rev_tail(op_defs, op_uses, num_ops, call_position + 1u64, live_out | term_uses);
     // The parked call has not completed, so its own result is not established.
-    after_call & ~op_defs[call_pos]
+    after_call & ~op_defs[call_position]
 
     machine rev_tail(
         op_defs: @[u64],
@@ -444,9 +445,9 @@ public machine compute_live_after_call(
 public machine call_needs_loans_words(
     live_words: @[u64],
     borrow_bearing_roots_words: @[u64],
-    any_arg_non_owned_or_borrows: bool8
+    any_argument_non_owned_or_borrows: bool8
 ) -> bool8 {
-    transition any_arg_non_owned_or_borrows || live_words.length != borrow_bearing_roots_words.length {
+    transition any_argument_non_owned_or_borrows || live_words.length != borrow_bearing_roots_words.length {
         true -> true,
         _ -> scan(live_words, borrow_bearing_roots_words, 0u64)
     }
@@ -525,7 +526,7 @@ public machine compute_live_in_csr_with_scratch(
                                     match !scatter_ok {
                                         true -> false,
                                         _ -> {
-                                            let initial_len: u64 = seed_worklist_csr(num_blocks, succ_counts, 0u64, worklist, in_worklist, 0u64);
+                                            let initial_length: u64 = seed_worklist_csr(num_blocks, succ_counts, 0u64, worklist, in_worklist, 0u64);
                                             let step_budget: u64 = num_blocks * 65u64;
                                             drain_worklist_csr(
                                                 num_blocks,
@@ -539,7 +540,7 @@ public machine compute_live_in_csr_with_scratch(
                                                 @pred_targets[..],
                                                 worklist,
                                                 in_worklist,
-                                                initial_len,
+                                                initial_length,
                                                 step_budget,
                                                 live_in
                                             );
@@ -639,10 +640,11 @@ public machine compute_live_in_csr_with_scratch(
                 match start <= succ_targets.length && count <= succ_targets.length - start {
                     false -> EdgeCountResult { ok: false, total: 0u64 },
                     true -> {
-                        let next_res: EdgeCountResult = count_preds_in_span(num_blocks, succ_targets, start, count, pred_counts, 0u64, acc_total);
-                        match !next_res.ok {
-                            true -> next_res,
-                            _ -> count_preds_and_validate(num_blocks, succ_starts, succ_counts, succ_targets, pred_counts, block_index + 1u64, next_res.total)
+                        let next_result: EdgeCountResult = count_preds_in_span(num_blocks, succ_targets, start, count, pred_counts, 0u64, acc_total);
+                        match !next_result.ok {
+                            true -> next_result,
+                            _ ->
+                                count_preds_and_validate(num_blocks, succ_starts, succ_counts, succ_targets, pred_counts, block_index + 1u64, next_result.total)
                         }
                     }
                 }
@@ -820,10 +822,11 @@ public machine compute_live_in_csr_with_scratch(
             false -> accumulator,
             true -> {
                 let state: u64 = succ_targets[start + offset];
-                let add: u64 = match state < num_blocks {
-                    true -> live_in[state],
-                    _ -> 0u64
-                };
+                let add: u64 = match
+                state < num_blocks {
+                    true -> live_in[state], _ -> 0u64
+                }
+                ;
                 union_succs_csr(num_blocks, succ_targets, start, count, live_in, offset + 1u64, accumulator | add)
             }
         };
@@ -896,10 +899,10 @@ public machine compute_live_in_csr_with_scratch(
         match remaining_steps > 0u64 && worklist_len > 0u64 {
             false -> {},
             true -> {
-                let popped_len: u64 = worklist_len - 1u64;
-                let block_index: u64 = worklist[popped_len];
+                let popped_length: u64 = worklist_len - 1u64;
+                let block_index: u64 = worklist[popped_length];
                 let next_len: u64 = match block_index < num_blocks {
-                    false -> popped_len,
+                    false -> popped_length,
                     true -> {
                         in_worklist[block_index] = false;
                         let sstart: u64 = succ_starts[block_index];
@@ -910,14 +913,14 @@ public machine compute_live_in_csr_with_scratch(
                         };
                         let next_in: u64 = block_uses[block_index] | (live_out & ~block_defs[block_index]);
                         match next_in != live_in[block_index] {
-                            false -> popped_len,
+                            false -> popped_length,
                             true -> {
                                 live_in[block_index] = next_in;
                                 let pstart: u64 = pred_starts[block_index];
                                 let pcount: u64 = pred_counts[block_index];
                                 match pstart <= pred_targets.length && pcount <= pred_targets.length - pstart {
-                                    true -> enqueue_preds_csr(num_blocks, pred_targets, pstart, pcount, 0u64, worklist, in_worklist, popped_len),
-                                    false -> popped_len
+                                    true -> enqueue_preds_csr(num_blocks, pred_targets, pstart, pcount, 0u64, worklist, in_worklist, popped_length),
+                                    false -> popped_length
                                 }
                             }
                         }

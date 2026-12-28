@@ -180,21 +180,21 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
             type_reference: unit_ref,
             ..Default::default()
         });
-    let unit_param = syntax.items.append_state_parameter_handle(unit_param_node);
+    let unit_parameter = syntax.items.append_state_parameter_handle(unit_param_node);
     let lit_seven = syntax
         .expressions
         .insert(syntax_trees::expression::ExpressionNode::Integer(
             numeric_literals::IntegerLiteral::from_value(7),
         ));
-    let ret_stmt = syntax
+    let return_statement = syntax
         .statements
         .insert(StatementNode::Expression(lit_seven));
-    let ret_stmt_ref = syntax.items.append_statement_handle(ret_stmt);
+    let return_statement_handle = syntax.items.append_statement_handle(return_statement);
     let helper_state = syntax.items.insert_state(&State {
         name: test_ident("helper"),
-        parameters: HandleSpan::from_parts(unit_param, 1),
+        parameters: HandleSpan::from_parts(unit_parameter, 1),
         return_type: u32_ref,
-        statements: HandleSpan::from_parts(ret_stmt_ref, 1),
+        statements: HandleSpan::from_parts(return_statement_handle, 1),
         ..Default::default()
     });
     let helper_state_ref = syntax.items.append_state_handle(helper_state);
@@ -206,15 +206,15 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_nat = SymbolId::from_zero_based(1);
-    let sym_cell = SymbolId::from_zero_based(2);
-    let sym_atomic = SymbolId::from_zero_based(3);
-    let sym_lemma = SymbolId::from_zero_based(4);
-    let sym_helper = SymbolId::from_zero_based(5);
-    resolved.bind_item_symbol(&dense, nat_item, sym_nat);
-    resolved.bind_item_symbol(&dense, cell_item, sym_cell);
-    resolved.bind_item_symbol(&dense, lemma_item, sym_lemma);
-    resolved.bind_item_symbol(&dense, helper_item, sym_helper);
+    let symbol_nat = SymbolId::from_zero_based(1);
+    let symbol_cell = SymbolId::from_zero_based(2);
+    let symbol_atomic = SymbolId::from_zero_based(3);
+    let symbol_lemma = SymbolId::from_zero_based(4);
+    let symbol_helper = SymbolId::from_zero_based(5);
+    resolved.bind_item_symbol(&dense, nat_item, symbol_nat);
+    resolved.bind_item_symbol(&dense, cell_item, symbol_cell);
+    resolved.bind_item_symbol(&dense, lemma_item, symbol_lemma);
+    resolved.bind_item_symbol(&dense, helper_item, symbol_helper);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -223,13 +223,21 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
         type_reference_count: dense.type_references.len(),
         symbol_count: 8,
     });
-    let nat_ty = typed.type_pool.intern(TypeKind::Data, sym_nat.raw(), 0, 0);
-    let atomic_ty = typed
+    let natural_number_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_atomic.raw(), 0, 0);
-    typed.bind_type_reference_type(dense.type_reference_slot(nat_ref).unwrap(), nat_ty);
-    typed.bind_type_reference_type(dense.type_reference_slot(nat_ret_ref).unwrap(), nat_ty);
-    typed.bind_type_reference_type(dense.type_reference_slot(atomic_ref).unwrap(), atomic_ty);
+        .intern(TypeKind::Data, symbol_nat.raw(), 0, 0);
+    let atomic_type = typed
+        .type_pool
+        .intern(TypeKind::Data, symbol_atomic.raw(), 0, 0);
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(nat_ref).unwrap(),
+        natural_number_type,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(nat_ret_ref).unwrap(),
+        natural_number_type,
+    );
+    typed.bind_type_reference_type(dense.type_reference_slot(atomic_ref).unwrap(), atomic_type);
     typed.bind_type_reference_type(dense.type_reference_slot(unit_ref).unwrap(), TypeId::UNIT);
     typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
     typed.bind_expression_type(dense.expression_slot(lit_seven).unwrap(), TypeId::U32);
@@ -384,12 +392,12 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_subject = SymbolId::from_zero_based(1);
-    let sym_counts = SymbolId::from_zero_based(2);
-    let sym_visit = SymbolId::from_zero_based(3);
-    resolved.bind_item_symbol(&dense, subject_item, sym_subject);
-    resolved.bind_item_symbol(&dense, counts_item, sym_counts);
-    resolved.bind_item_symbol(&dense, visit_item, sym_visit);
+    let symbol_subject = SymbolId::from_zero_based(1);
+    let symbol_counts = SymbolId::from_zero_based(2);
+    let symbol_visit = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense, subject_item, symbol_subject);
+    resolved.bind_item_symbol(&dense, counts_item, symbol_counts);
+    resolved.bind_item_symbol(&dense, visit_item, symbol_visit);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -398,12 +406,12 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
         type_reference_count: dense.type_references.len(),
         symbol_count: 8,
     });
-    let subject_ty = typed
+    let subject_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
-    let counts_ty = typed
+        .intern(TypeKind::Data, symbol_subject.raw(), 0, 0);
+    let counts_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_counts.raw(), 0, 0);
+        .intern(TypeKind::Data, symbol_counts.raw(), 0, 0);
     // Mirror Stage 03: both `T` and `Context` have `data_second = 0` with distinct symbol ids.
     let gp_t = typed.type_pool.intern(TypeKind::GenericParam, 100, 0, 0);
     let gp_ctx = typed.type_pool.intern(TypeKind::GenericParam, 102, 0, 0);
@@ -423,10 +431,10 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
     let mut prepared = PreparedSideTable::new();
     let spec_id = prepared
         .register_specialization(
-            sym_visit.raw(),
+            symbol_visit.raw(),
             0,
             false,
-            &[subject_ty.raw(), 0x4123_4567, counts_ty.raw()],
+            &[subject_type.raw(), 0x4123_4567, counts_type.raw()],
             0,
             0,
         )
@@ -442,19 +450,19 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
     )
     .expect("multi-param generic specialization must lower cleanly");
 
-    let (_, sig) = signatures.iter().next().expect("lowered visit machine");
-    assert_eq!(sig.parameters.len(), 2);
+    let (_, signature) = signatures.iter().next().expect("lowered visit machine");
+    assert_eq!(signature.parameters.len(), 2);
     assert_ne!(
-        sig.parameters[0], sig.parameters[1],
+        signature.parameters[0], signature.parameters[1],
         "`value: @T` (Subject) and `context: @mutable Context` (Counts) must lower to distinct record types"
     );
-    assert_eq!(sig.borrowed.len(), 2);
+    assert_eq!(signature.borrowed.len(), 2);
     assert_eq!(
-        sig.borrowed[0].access,
+        signature.borrowed[0].access,
         language_core::ReferenceAccess::Shared
     );
     assert_eq!(
-        sig.borrowed[1].access,
+        signature.borrowed[1].access,
         language_core::ReferenceAccess::Mutable
     );
 }
@@ -519,8 +527,8 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_read_at = SymbolId::from_zero_based(1);
-    resolved.bind_item_symbol(&dense, machine_item, sym_read_at);
+    let symbol_read_at = SymbolId::from_zero_based(1);
+    resolved.bind_item_symbol(&dense, machine_item, symbol_read_at);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -535,7 +543,7 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
 
     let mut prepared = PreparedSideTable::new();
     let spec_id = prepared
-        .register_specialization(sym_read_at.raw(), 0, false, &[0x4123_4567], 0, 0)
+        .register_specialization(symbol_read_at.raw(), 0, false, &[0x4123_4567], 0, 0)
         .expect("register specialization");
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
@@ -548,14 +556,14 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
     )
     .expect("value type parameter machine must lower cleanly");
 
-    let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
+    let (_, signature) = signatures.iter().next().expect("lowered read_at signature");
     assert_eq!(
-        sig.parameters.len(),
+        signature.parameters.len(),
         2,
         "runtime value type parameter `Index: u32` must be appended as trailing formal"
     );
     assert_ne!(
-        sig.parameters[0], sig.parameters[1],
+        signature.parameters[0], signature.parameters[1],
         "`limit: u64` and trailing `Index: u32` must have distinct scalar types"
     );
 }
@@ -566,7 +574,7 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
 
     // The typed call target takes precedence over the resolved overload group.
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let call_expr = syntax
+    let call_expression = syntax
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(
             TableCallExpression {
@@ -582,7 +590,7 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
                 operational_acknowledgement: Default::default(),
             },
         )));
-    let plain_expr = syntax.expressions.insert(ExpressionNode::Name {
+    let plain_expression = syntax.expressions.insert(ExpressionNode::Name {
         members: arena::HandleSpan::empty(),
         application: None,
     });
@@ -590,8 +598,8 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
     let stage02_two_arg = SymbolId::from_zero_based(10);
     let stage03_three_arg = SymbolId::from_zero_based(11);
-    resolved.bind_expression_symbol(&dense, call_expr, stage02_two_arg);
-    resolved.bind_expression_symbol(&dense, plain_expr, stage02_two_arg);
+    resolved.bind_expression_symbol(&dense, call_expression, stage02_two_arg);
+    resolved.bind_expression_symbol(&dense, plain_expression, stage02_two_arg);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -601,20 +609,20 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
         symbol_count: 16,
     });
     typed.record_call_target(
-        dense.expression_slot(call_expr).unwrap(),
+        dense.expression_slot(call_expression).unwrap(),
         stage03_three_arg.raw(),
     );
     let prepared = PreparedSideTable::new();
     let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
 
     let mut syms = Vec::new();
-    collect_machine_refs_in_expr(&context, call_expr, &mut syms);
+    collect_machine_refs_in_expr(&context, call_expression, &mut syms);
     assert_eq!(syms, vec![stage03_three_arg.raw()]);
     assert!(!syms.contains(&stage02_two_arg.raw()));
 
     // Negative twin: without a Stage 03 overload override, falls back to Stage 02 symbol.
     syms.clear();
-    collect_machine_refs_in_expr(&context, plain_expr, &mut syms);
+    collect_machine_refs_in_expr(&context, plain_expression, &mut syms);
     assert_eq!(syms, vec![stage02_two_arg.raw()]);
 }
 
@@ -695,13 +703,15 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
     let p_start = build_syntax.items.append_state_parameter_handle(p0);
     let _ = build_syntax.items.append_state_parameter_handle(p1);
     let _ = build_syntax.items.append_state_parameter_handle(p2);
-    let extend_sig = build_syntax.items.insert_state_signature(&StateSignature {
+    let extend_signature = build_syntax.items.insert_state_signature(&StateSignature {
         name: Identifier::generated("extend_reach"),
         parameters: arena::HandleSpan::from_parts(p_start, 3),
         return_type: prior_ref,
         ..Default::default()
     });
-    let sig_h = build_syntax.items.append_state_signature_handle(extend_sig);
+    let sig_h = build_syntax
+        .items
+        .append_state_signature_handle(extend_signature);
     let _trait_item = build_syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
         is_public: true,
@@ -742,20 +752,21 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
         type_reference_count: build_dense.type_references.len(),
         symbol_count: 8,
     });
-    let plan_ty = build_typed.type_pool.intern_data(plan_sym.raw());
-    let builder_ty = build_typed
+    let plan_type = build_typed.type_pool.intern_data(plan_sym.raw());
+    let builder_type = build_typed
         .type_pool
-        .intern_reference(plan_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
-    let svc_ty = build_typed.type_pool.intern_data(svc_sym.raw());
+        .intern_reference(plan_type, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+    let svc_type = build_typed.type_pool.intern_data(svc_sym.raw());
     build_typed.bind_type_reference_type(
         build_dense.type_reference_slot(builder_ref).unwrap(),
-        builder_ty,
+        builder_type,
     );
     build_typed.bind_type_reference_type(
         build_dense.type_reference_slot(prior_ref).unwrap(),
         TypeId::U64,
     );
-    build_typed.bind_type_reference_type(build_dense.type_reference_slot(svc_ref).unwrap(), svc_ty);
+    build_typed
+        .bind_type_reference_type(build_dense.type_reference_slot(svc_ref).unwrap(), svc_type);
 
     let build_prepared = PreparedSideTable::new();
     let mut build_ctx = SideTableContext::new(
@@ -867,8 +878,8 @@ fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_bound = SymbolId::from_zero_based(1);
-    resolved.bind_item_symbol(&dense, machine_item, sym_bound);
+    let symbol_bound = SymbolId::from_zero_based(1);
+    resolved.bind_item_symbol(&dense, machine_item, symbol_bound);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -877,33 +888,33 @@ fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
         type_reference_count: dense.type_references.len(),
         symbol_count: 4,
     });
-    let slice_ty = typed.type_pool.intern_slice(TypeId::U64);
-    let shared_slice_ty = typed
+    let slice_type = typed.type_pool.intern_slice(TypeId::U64);
+    let shared_slice_type = typed
         .type_pool
-        .intern_reference(slice_ty, REFERENCE_ACCESS_SHARED);
-    let mutable_slice_ty = typed
+        .intern_reference(slice_type, REFERENCE_ACCESS_SHARED);
+    let mutable_slice_type = typed
         .type_pool
-        .intern_reference(slice_ty, REFERENCE_ACCESS_MUTABLE);
-    let owned_array_ty = typed
+        .intern_reference(slice_type, REFERENCE_ACCESS_MUTABLE);
+    let owned_array_type = typed
         .type_pool
         .intern_array(TypeId::U64, typed_trees::FixedArrayExtent::Literal(2))
         .expect("intern fixed array");
     typed.bind_type_reference_type(
         dense.type_reference_slot(shared_slice_ref).unwrap(),
-        shared_slice_ty,
+        shared_slice_type,
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(mutable_slice_ref).unwrap(),
-        mutable_slice_ty,
+        mutable_slice_type,
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(owned_array_ref).unwrap(),
-        owned_array_ty,
+        owned_array_type,
     );
 
     let mut prepared = PreparedSideTable::new();
     let spec_id = prepared
-        .register_monomorphic_specialization(sym_bound.raw(), 0, false, 0, 0)
+        .register_monomorphic_specialization(symbol_bound.raw(), 0, false, 0, 0)
         .expect("register specialization");
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
@@ -916,25 +927,25 @@ fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
     )
     .expect("borrowed slice signature must lower cleanly");
 
-    let (_, sig) = signatures.iter().next().expect("lowered bound signature");
-    assert_eq!(sig.parameters.len(), 3);
+    let (_, signature) = signatures.iter().next().expect("lowered bound signature");
+    assert_eq!(signature.parameters.len(), 3);
     assert_eq!(
-        sig.borrowed.len(),
+        signature.borrowed.len(),
         2,
         "shared and mutable slice formals must be borrowed while owned fixed arrays are not"
     );
-    assert_eq!(sig.borrowed[0].position, 0);
+    assert_eq!(signature.borrowed[0].position, 0);
     assert_eq!(
-        sig.borrowed[0].access,
+        signature.borrowed[0].access,
         language_core::ReferenceAccess::Shared
     );
-    assert_eq!(sig.borrowed[0].referent, BorrowedReferent::Slice);
-    assert_eq!(sig.borrowed[1].position, 1);
+    assert_eq!(signature.borrowed[0].referent, BorrowedReferent::Slice);
+    assert_eq!(signature.borrowed[1].position, 1);
     assert_eq!(
-        sig.borrowed[1].access,
+        signature.borrowed[1].access,
         language_core::ReferenceAccess::Mutable
     );
-    assert_eq!(sig.borrowed[1].referent, BorrowedReferent::Slice);
+    assert_eq!(signature.borrowed[1].referent, BorrowedReferent::Slice);
 }
 
 #[test]
@@ -986,10 +997,10 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_user = SymbolId::from_zero_based(1);
-    let sym_imported = SymbolId::from_zero_based(2);
-    resolved.bind_item_symbol(&dense, user_item, sym_user);
-    resolved.bind_item_symbol(&dense, imported_item, sym_imported);
+    let symbol_user = SymbolId::from_zero_based(1);
+    let symbol_imported = SymbolId::from_zero_based(2);
+    resolved.bind_item_symbol(&dense, user_item, symbol_user);
+    resolved.bind_item_symbol(&dense, imported_item, symbol_imported);
 
     let typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -1001,10 +1012,10 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
 
     let mut prepared = PreparedSideTable::new();
     prepared
-        .register_monomorphic_specialization(sym_user.raw(), 0, false, 0, 0)
+        .register_monomorphic_specialization(symbol_user.raw(), 0, false, 0, 0)
         .expect("register user spec");
     prepared
-        .register_monomorphic_specialization(sym_imported.raw(), 0, false, 0, 0)
+        .register_monomorphic_specialization(symbol_imported.raw(), 0, false, 0, 0)
         .expect("register imported spec");
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
@@ -1020,11 +1031,11 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
         "only the primary source machine must be planned; imported `entry` must not hijack reachability"
     );
     assert!(
-        context.machine_for_symbol(sym_user.raw()).is_some(),
+        context.machine_for_symbol(symbol_user.raw()).is_some(),
         "primary source machine `write_past_top` must not be pruned"
     );
     assert!(
-        context.machine_for_symbol(sym_imported.raw()).is_none(),
+        context.machine_for_symbol(symbol_imported.raw()).is_none(),
         "unreferenced imported `entry` machine must not hijack entry selection"
     );
 }
@@ -1245,10 +1256,10 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_entry = SymbolId::from_zero_based(1);
+    let symbol_entry = SymbolId::from_zero_based(1);
     let sym_atomic_u32 = SymbolId::from_zero_based(2);
-    let sym_atomic_bool = SymbolId::from_zero_based(3);
-    resolved.bind_item_symbol(&dense, entry_item, sym_entry);
+    let symbol_atomic_bool = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense, entry_item, symbol_entry);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -1260,13 +1271,13 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
     let atomic_u32_ty = typed
         .type_pool
         .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
-    let atomic_bool_ty = typed
+    let atomic_bool_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_atomic_bool.raw(), 0, 0);
-    let atomic_bool_array_ty = typed
+        .intern(TypeKind::Data, symbol_atomic_bool.raw(), 0, 0);
+    let atomic_bool_array_type = typed
         .type_pool
         .intern_array(
-            atomic_bool_ty,
+            atomic_bool_type,
             typed_trees::side_table::FixedArrayExtent::Literal(2),
         )
         .unwrap();
@@ -1276,11 +1287,11 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(atomic_bool_ref).unwrap(),
-        atomic_bool_ty,
+        atomic_bool_type,
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(atomic_bool_array_ref).unwrap(),
-        atomic_bool_array_ty,
+        atomic_bool_array_type,
     );
 
     let prepared = PreparedSideTable::new();
@@ -1395,13 +1406,13 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_user_data = SymbolId::from_zero_based(1);
-    let sym_user_alias = SymbolId::from_zero_based(2);
-    let sym_builtin_atomic = SymbolId::from_zero_based(3);
-    let sym_entry = SymbolId::from_zero_based(4);
-    resolved.bind_item_symbol(&dense, user_data_item, sym_user_data);
-    resolved.bind_item_symbol(&dense, user_alias_item, sym_user_alias);
-    resolved.bind_item_symbol(&dense, entry_item, sym_entry);
+    let symbol_user_data = SymbolId::from_zero_based(1);
+    let symbol_user_alias = SymbolId::from_zero_based(2);
+    let symbol_builtin_atomic = SymbolId::from_zero_based(3);
+    let symbol_entry = SymbolId::from_zero_based(4);
+    resolved.bind_item_symbol(&dense, user_data_item, symbol_user_data);
+    resolved.bind_item_symbol(&dense, user_alias_item, symbol_user_alias);
+    resolved.bind_item_symbol(&dense, entry_item, symbol_entry);
 
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
         item_count: dense.items.len(),
@@ -1410,15 +1421,16 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
         type_reference_count: dense.type_references.len(),
         symbol_count: 8,
     });
-    let user_data_ty = typed
+    let user_data_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_user_data.raw(), 0, 0);
-    let user_alias_ty = typed
+        .intern(TypeKind::Data, symbol_user_data.raw(), 0, 0);
+    let user_alias_type = typed
         .type_pool
-        .intern(TypeKind::Data, sym_user_alias.raw(), 0, 0);
-    let builtin_atomic_ty = typed
-        .type_pool
-        .intern(TypeKind::Data, sym_builtin_atomic.raw(), 0, 0);
+        .intern(TypeKind::Data, symbol_user_alias.raw(), 0, 0);
+    let builtin_atomic_type =
+        typed
+            .type_pool
+            .intern(TypeKind::Data, symbol_builtin_atomic.raw(), 0, 0);
     typed.bind_type_reference_type(
         dense.type_reference_slot(u32_field_ref).unwrap(),
         TypeId::U32,
@@ -1429,15 +1441,15 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(user_data_ref).unwrap(),
-        user_data_ty,
+        user_data_type,
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(user_alias_ref).unwrap(),
-        user_alias_ty,
+        user_alias_type,
     );
     typed.bind_type_reference_type(
         dense.type_reference_slot(builtin_atomic_ref).unwrap(),
-        builtin_atomic_ty,
+        builtin_atomic_type,
     );
 
     let prepared = PreparedSideTable::new();
@@ -1448,7 +1460,7 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     let expected_u32 =
         AtomicCellType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let builtin_record_id = context
-        .record_for_symbol(sym_builtin_atomic.raw())
+        .record_for_symbol(symbol_builtin_atomic.raw())
         .expect("builtin AtomicU32 must be preregistered");
     assert_eq!(
         context.records.get(builtin_record_id).unwrap().shape,
@@ -1457,7 +1469,7 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     );
 
     let user_record_id = context
-        .record_for_symbol(sym_user_data.raw())
+        .record_for_symbol(symbol_user_data.raw())
         .expect("user data AtomicU32 must lower as a user record");
     assert_ne!(
         user_record_id, builtin_record_id,
@@ -1472,12 +1484,12 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     );
 
     assert!(
-        context.record_for_symbol(sym_user_alias.raw()).is_none(),
+        context.record_for_symbol(symbol_user_alias.raw()).is_none(),
         "user type alias AtomicI64 must not be preregistered as a builtin AtomicCell"
     );
-    let entry_machine = context.machine_for_symbol(sym_entry.raw()).unwrap();
+    let entry_machine = context.machine_for_symbol(symbol_entry.raw()).unwrap();
     let lowered_alias = context
-        .lower_type(entry_machine, user_alias_ty, &[])
+        .lower_type(entry_machine, user_alias_type, &[])
         .expect("user type alias AtomicI64 must lower to its expansion");
     assert_eq!(
         lowered_alias,

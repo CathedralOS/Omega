@@ -3,7 +3,7 @@ use commands/run/files.omg;
 use commands/run/observation.omg;
 use commands/run/open_files.omg as handles;
 use {cli_execution}/run.omg as run_policy;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/time/time_host.omg;
 use {system}/time/time.omg;
 use {omega_interpreter}/engine/clock.omg as host_clock;
@@ -12,8 +12,8 @@ use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/console.omg;
-use {system}/filesystem/filesystem.omg as fs;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Each transfer borrows only the active buffer. Read on demand so prompts
 // appear before input blocks and no read consumes the next guest request.
@@ -25,7 +25,7 @@ public machine finish(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -41,51 +41,51 @@ machine drive(
     event: |engine|::RunEvent,
     artifact: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     let outcome: |engine|::RunEvent = match event {
         |engine|::RunEvent::Filesystem -> {
-            match blocks? |files|::answer(active, table, |catalog|::semantic(tables), vm) {
+            match blocks? |files|::answer(active, table, |catalog|::semantic(tables), interpreter) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
-                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
-                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_buffers, interpreter);
+                    blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
                 }
             }
         },
         |engine|::RunEvent::ReadClock -> {
-            match answer_clock(vm) {
+            match answer_clock(interpreter) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
-                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
-                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_buffers, interpreter);
+                    blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
                 }
             }
         },
         |engine|::RunEvent::WaitTimer { milliseconds } -> {
             blocks? |time_host|::TimeHost::sleep(milliseconds);
-            let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
-            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+            let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_buffers, interpreter);
+            blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
         },
         |engine|::RunEvent::ReadStdin { length } -> {
             // One scalar carrier is at most 128 bits.
             mutable buffer: [u8; 16];
             match {
-                length == 0 || length > buffer.length || length != vm.pending_read.count -> |engine|::RunEvent::SynchronizationRefused,
+                length == 0 || length > buffer.length || length != interpreter.pending_read.count -> |engine|::RunEvent::SynchronizationRefused,
                 _ -> {
                     match blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..length]) {
-                        |fs|::IoResult::Error { kind as _ } -> |engine|::RunEvent::Unavailable,
-                        |fs|::IoResult::Ok { count } -> {
+                        |filesystem|::IoResult::Error { kind as _ } -> |engine|::RunEvent::Unavailable,
+                        |filesystem|::IoResult::Ok { count } -> {
                             match count <= length {
                                 false -> |engine|::RunEvent::SynchronizationRefused,
                                 true -> {
-                                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, @buffer[..count], tables, catalog_bufs, vm);
-                                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+                                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, @buffer[..count], tables, catalog_buffers, interpreter);
+                                    blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
                                 }
                             }
                         }
@@ -94,12 +94,12 @@ machine drive(
             }
         },
         |engine|::RunEvent::WriteStdout { length } -> {
-            let next: |engine|::RunEvent = drain(length, true, artifact, tables, catalog_bufs, vm);
-            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+            let next: |engine|::RunEvent = drain(length, true, artifact, tables, catalog_buffers, interpreter);
+            blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
         },
         |engine|::RunEvent::WriteStderr { length } -> {
-            let next: |engine|::RunEvent = drain(length, false, artifact, tables, catalog_bufs, vm);
-            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+            let next: |engine|::RunEvent = drain(length, false, artifact, tables, catalog_buffers, interpreter);
+            blocks? drive(active, table, next, artifact, tables, catalog_buffers, interpreter)
         },
         _ -> event
     };
@@ -111,14 +111,14 @@ machine drain(
     stdout: bool8,
     artifact: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|storage|::CatalogBuffers,
-    vm: @mutable |storage|::InterpreterState
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    reaches |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     terminates?
 {
-    let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, length);
-    let outcome: |engine|::RunEvent = match length == vm.out_len && output.length == length {
+    let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@interpreter.out_buf, length);
+    let outcome: |engine|::RunEvent = match length == interpreter.out_len && output.length == length {
         false -> |engine|::RunEvent::SynchronizationRefused,
         true -> {
             let status: i32 = match stdout {
@@ -126,7 +126,7 @@ machine drain(
                 false -> |observation|::forward_output("", output)
             };
             match status == |run_policy|::RUN_OK_EXIT {
-                true -> |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm),
+                true -> |engine|::resume_stream(artifact, "", tables, catalog_buffers, interpreter),
                 false -> |engine|::RunEvent::Unavailable
             }
         }
@@ -135,22 +135,22 @@ machine drain(
 }
 
 machine answer_clock(
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |time_host|::TimeHost + |vmem|::OsPageMemory
+    reaches |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        !vm.pending_clock.active -> false,
-        vm.pending_clock.wall -> {
+        !interpreter.pending_clock.active -> false,
+        interpreter.pending_clock.wall -> {
             let now: |time|::SystemTime = |time|::system_time_now();
             match now.seconds_since_unix_epoch >= 0 {
-                true -> |host_clock|::supply(vm, now.seconds_since_unix_epoch as u64, now.subsecond_nanoseconds),
+                true -> |host_clock|::supply(interpreter, now.seconds_since_unix_epoch as u64, now.subsecond_nanoseconds),
                 false -> false
             }
         },
         _ -> {
             let now: |time|::Instant = |time|::instant_now();
-            |host_clock|::supply(vm, now.seconds, now.subsecond_nanoseconds)
+            |host_clock|::supply(interpreter, now.seconds, now.subsecond_nanoseconds)
         }
     };
     outcome

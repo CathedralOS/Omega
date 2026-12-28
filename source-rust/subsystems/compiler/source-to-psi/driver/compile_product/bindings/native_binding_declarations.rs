@@ -611,10 +611,10 @@ impl<'syntax> BoundaryServices<'syntax> {
             .resolved
             .boundary_member(requirement.signature)
             .ok_or("missing boundary member symbol")?;
-        let signature_decl = syntax.items.state_signature(requirement.signature);
-        let is_generic =
-            !definition.type_parameters.is_empty() || !signature_decl.type_parameters.is_empty();
-        let has_default_body = signature_decl.default_body.is_some();
+        let signature_declaration = syntax.items.state_signature(requirement.signature);
+        let is_generic = !definition.type_parameters.is_empty()
+            || !signature_declaration.type_parameters.is_empty();
+        let has_default_body = signature_declaration.default_body.is_some();
         Ok(ResolvedRequirement {
             arguments: Vec::new(),
             applied_operands: Vec::new(),
@@ -1124,15 +1124,15 @@ mod side_table_commitment_tests {
     #[test]
     fn side_table_service_commitments_and_package_intents_validate_and_fail_closed() {
         let mut files = SourceMap::default();
-        let pkg = PackageKeyIdentity::from_digest([0x31; 32]).unwrap();
-        let src = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
+        let package = PackageKeyIdentity::from_digest([0x31; 32]).unwrap();
+        let source = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
 public machine main() -> u64 { 0u64 }";
         let source_id = files
             .add_checked_instance(
                 Path::new("pkg/main.omg").to_path_buf(),
-                src,
+                source,
                 "pkg".into(),
-                Some(pkg),
+                Some(package),
                 source_admission::SourceOrigin::User,
                 source_admission::SourceResolutionStratum::Base,
                 source_provenance::DependencyScope::Product,
@@ -1161,17 +1161,17 @@ public machine main() -> u64 { 0u64 }";
         assert!(services.named(None, "foreign::Clock::now").is_err());
 
         // Empty formations + executed intents succeed cleanly.
-        let (decls, intents) = capture_package_intents_from_side_tables(
+        let (declarations, intents) = capture_package_intents_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
             &files,
-            pkg,
+            package,
             &[],
             &[],
         )
         .expect("empty intents capture succeeds");
-        assert!(decls.is_empty() && intents.is_empty());
+        assert!(declarations.is_empty() && intents.is_empty());
     }
 
     #[test]
@@ -1258,7 +1258,7 @@ public machine main() -> u64 { 0u64 }";
         let mut selected = services.named(Some(io_source), "ThreadIo::spawn").unwrap();
 
         let mut graph = ProductStaticOperandGraph::default();
-        let arg_path = graph.names.insert_many([
+        let argument_path = graph.names.insert_many([
             ProductOperandName {
                 text: "|impl_mod|".into(),
                 source_span: SourceSpan::new(bindings_source, source_text::Span::new(0, 1)),
@@ -1275,11 +1275,11 @@ public machine main() -> u64 { 0u64 }";
                 ..Default::default()
             },
         ]);
-        let arg_handle = graph.operands.insert(ProductStaticOperand {
-            path: arg_path,
+        let argument_handle = graph.operands.insert(ProductStaticOperand {
+            path: argument_path,
             ..Default::default()
         });
-        let args_span = graph.static_arguments.insert_many([arg_handle]);
+        let args_span = graph.static_arguments.insert_many([argument_handle]);
         let app_handle = graph.applications.insert(ProductStaticApplication {
             arguments: args_span,
             ..Default::default()

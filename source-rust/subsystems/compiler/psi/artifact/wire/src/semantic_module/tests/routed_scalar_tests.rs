@@ -1208,16 +1208,16 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
 
     let mut worker = crate::semantic_module::entry_tests::unit_machine(worker_id);
     worker.contract.termination = Termination::Terminates;
-    let worker_decl = worker.declaration.as_mut().unwrap();
-    worker_decl.semantic_declaration = worker_identity;
-    worker_decl.callable = worker_callable;
-    worker_decl.result_type = unit_identity;
-    worker_decl.contract = [3; 32];
-    worker_decl.published_may_suspend = false;
-    worker_decl.published_may_block = false;
-    let worker_contract = worker_decl.contract;
+    let worker_declaration = worker.declaration.as_mut().unwrap();
+    worker_declaration.semantic_declaration = worker_identity;
+    worker_declaration.callable = worker_callable;
+    worker_declaration.result_type = unit_identity;
+    worker_declaration.contract = [3; 32];
+    worker_declaration.published_may_suspend = false;
+    worker_declaration.published_may_block = false;
+    let worker_contract = worker_declaration.contract;
 
-    let mut boundary_source = worker_decl.clone();
+    let mut boundary_source = worker_declaration.clone();
     boundary_source.semantic_declaration = boundary_identity;
     boundary_source.callable = boundary_identity;
     boundary_source.machine = boundary_owner.clone();
@@ -1338,13 +1338,13 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
             requirement_obligations: Vec::new(),
         },
     ));
-    let wrapper_decl = wrapper.declaration.as_mut().unwrap();
-    wrapper_decl.semantic_declaration = wrapper_identity;
-    wrapper_decl.callable = wrapper_callable;
-    wrapper_decl.result_type = unit_identity;
-    wrapper_decl.contract = [6; 32];
-    wrapper_decl.published_may_suspend = false;
-    wrapper_decl.published_may_block = false;
+    let wrapper_declaration = wrapper.declaration.as_mut().unwrap();
+    wrapper_declaration.semantic_declaration = wrapper_identity;
+    wrapper_declaration.callable = wrapper_callable;
+    wrapper_declaration.result_type = unit_identity;
+    wrapper_declaration.contract = [6; 32];
+    wrapper_declaration.published_may_suspend = false;
+    wrapper_declaration.published_may_block = false;
     let telescope = vec![ClosedReachParameter::Machine(
         terminal_psi::ClosedReachMachineBinding {
             nominal_requirement: None,
@@ -1376,7 +1376,7 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
         .machine_argument(module.identities.text(worker_identity).unwrap())
         .unwrap();
     let spec_commitment = commitment_builder.finish();
-    wrapper_decl.specialization = Some(terminal_psi::CheckedMachineSpecialization {
+    wrapper_declaration.specialization = Some(terminal_psi::CheckedMachineSpecialization {
         capture: None,
         template_entry: NominalDeclarationIdentity::new(wrapper_identity),
         template: NominalDeclarationIdentity::new(wrapper_identity),

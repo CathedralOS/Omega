@@ -2,8 +2,8 @@
 // cannot carry a reference out of the call. Walk the actual lowered carriers,
 // including every payload of a sum and the applied fields of an instance.
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 // The active path is threaded through the type IDs themselves. An unseen
 // carrier has no parent. A completed carrier can be shared by any later field.
@@ -32,7 +32,7 @@ machine scalar(
 }
 
 machine reference_free(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32
 ) -> bool8 {
@@ -49,7 +49,7 @@ machine reference_free(
 // nesting depth. Shared (`@`) references are read-only and cannot receive a
 // stored temporary loan during a call.
 machine mutable_reference_free(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32
 ) -> bool8 {
@@ -63,7 +63,7 @@ machine mutable_reference_free(
 }
 
 machine walk(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32,
     allow_shared_refs: bool8
@@ -72,30 +72,30 @@ machine walk(
 {
     // Each carrier finishes once. Allow even overlapping case field spans,
     // one pass over the type arguments and a step to finish a unary carrier.
-    let steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
+    let steps: u64 = (|lowered_program|::MAX_RECORD_CASES + 1) * (|lowered_program|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
     let needed: u64 = facts.pool.count as u64;
-    let outcome: bool8 = match |dyn|::allocate_zeroed::<Visit>(needed) {
-        |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable visits: |dyn|::DynamicBuffer<Visit> = move buffer;
-            let slots: @mutable [Visit] = |dyn|::as_mut_slice::<Visit>(@mutable visits);
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Visit>(needed) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dynamic_buffer|::DynamicBuffer<Visit> = move buffer;
+            let slots: @mutable [Visit] = |dynamic_buffer|::as_mut_slice::<Visit>(@mutable visits);
             let slot: u64 = (root as u64) - 1u64;
-            let ok: bool8 = match slot < slots.length {
+            let check_passed: bool8 = match slot < slots.length {
                 false -> false,
                 true -> {
                     slots[slot].parent = root;
                     visit(program, facts, slots, root, allow_shared_refs, needed *| steps)
                 }
             };
-            |dyn|::release::<Visit>(move visits);
-            ok
+            |dynamic_buffer|::release::<Visit>(move visits);
+            check_passed
         }
     };
     outcome
 }
 
 machine visit(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     visits: @mutable [Visit],
     current: u32,
@@ -139,7 +139,7 @@ machine visit(
 }
 
 machine next(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     carrier: u32,
     allow_shared_refs: bool8,
@@ -162,16 +162,16 @@ machine next(
         kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> Step::MayCarryReference,
         kind == |types|::TY_KIND_GENERIC_INSTANCE && !|types|::valid_data_application(facts, carrier) -> Step::MayCarryReference,
         _ -> {
-            match |lpir|::record_for(program, owner) {
-                |lpir|::SourceRecord::Fields { first, count } -> field(program, facts, carrier, cursor, first, count),
-                |lpir|::SourceRecord::Cases { first, count } -> {
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> field(program, facts, carrier, cursor, first, count),
+                |lowered_program|::SourceRecord::Cases { first, count } -> {
                     let index: u64 = (first as u64) + (cursor.variant as u64);
                     match {
                         count == 0 -> Step::MayCarryReference,
                         cursor.variant >= count -> Step::Finished,
                         index >= program.case_count || index >= program.cases.length -> Step::MayCarryReference,
                         _ -> {
-                            let row: |lpir|::SourceCase = |lpir|::cases_at(program, index);
+                            let row: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, index);
                             match cursor.field >= row.count {
                                 false -> field(program, facts, carrier, cursor, row.first, row.count),
                                 true -> {
@@ -191,7 +191,7 @@ machine next(
 }
 
 machine field(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     carrier: u32,
     cursor: @mutable Visit,
@@ -203,7 +203,7 @@ machine field(
         cursor.field >= count -> Step::Finished,
         index >= program.field_count || index >= program.fields.length -> Step::MayCarryReference,
         _ -> {
-            let row: |lpir|::SourceField = |lpir|::fields_at(program, index);
+            let row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, index);
             let concrete: bool8 = |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_DATA;
             let applied: u32 = match concrete {
                 true -> row.type_id,
@@ -229,12 +229,12 @@ machine field(
                     Step::Advance
                 },
                 _ -> {
-                    let arg: u64 = (|types|::type_data_b(@facts.pool, carrier) as u64) + (cursor.argument as u64);
-                    match arg < facts.pool.args.length && arg < (facts.pool.args_count as u64) {
+                    let argument_value: u64 = (|types|::type_data_b(@facts.pool, carrier) as u64) + (cursor.argument as u64);
+                    match argument_value < facts.pool.args.length && argument_value < (facts.pool.args_count as u64) {
                         false -> Step::MayCarryReference,
                         true -> {
                             cursor.argument = cursor.argument + 1;
-                            Step::Child { carrier: |types|::pool_arg_at(@facts.pool, arg) }
+                            Step::Child { carrier: |types|::pool_arg_at(@facts.pool, argument_value) }
                         }
                     }
                 }

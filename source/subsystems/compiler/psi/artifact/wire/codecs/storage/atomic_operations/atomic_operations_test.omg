@@ -1,4 +1,4 @@
-use atomic_operations.omg as ao;
+use atomic_operations.omg;
 
 public trait AtomicOperationsTests {
     machine run()
@@ -25,60 +25,61 @@ public machine test_once_custody_and_atomic_events_round_trip()
     mutable buffer: [u8; 64];
 
     // Canonical CompareExchangeOnce (SingleAttempt + Observing + CompareExchangeOnceOutcome).
-    let good_c: |ao|::OnceCustodyRecord = |ao|::OnceCustodyRecord {
-        attempt: |ao|::TAG_ATTEMPT_SINGLE_ATTEMPT,
-        observation: |ao|::TAG_OBSERVATION_OBSERVING,
-        outcome_identity: |ao|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE
+    let good_c: |atomic_operations|::OnceCustodyRecord = |atomic_operations|::OnceCustodyRecord {
+        attempt: |atomic_operations|::TAG_ATTEMPT_SINGLE_ATTEMPT,
+        observation: |atomic_operations|::TAG_OBSERVATION_OBSERVING,
+        outcome_identity: |atomic_operations|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE
     };
-    let ev: |ao|::AtomicEventRecord = |ao|::AtomicEventRecord {
-        tag: |ao|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
+    let ev: |atomic_operations|::AtomicEventRecord = |atomic_operations|::AtomicEventRecord {
+        tag: |atomic_operations|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
         rmw_op: 0u8,
         custody: good_c,
         value_a: 11u64,
         value_b: 22u64,
-        ordering_a: |ao|::TAG_ORD_RECEIVE_PUBLISH,
-        ordering_b: |ao|::TAG_ORD_RECEIVE
+        ordering_a: |atomic_operations|::TAG_ORD_RECEIVE_PUBLISH,
+        ordering_b: |atomic_operations|::TAG_ORD_RECEIVE
     };
-    let w0: |ao|::WireCursor = |ao|::encode_atomic_event(@mutable buffer[..], 0u64, ev);
-    assert_true(w0.code == |ao|::OK && w0.offset == 22u64);
-    let d0: |ao|::DecodeAtomicEvent = |ao|::decode_atomic_event(@buffer[..], 0u64);
-    assert_true(d0.code == |ao|::OK && d0.offset == 22u64 && d0.value.tag == |ao|::TAG_EVENT_COMPARE_EXCHANGE_ONCE && d0.value.value_a == 11u64
-        && d0.value.value_b == 22u64 && d0.value.ordering_a == |ao|::TAG_ORD_RECEIVE_PUBLISH && d0.value.ordering_b == |ao|::TAG_ORD_RECEIVE);
+    let after_atomic_event: |atomic_operations|::WireCursor = |atomic_operations|::encode_atomic_event(@mutable buffer[..], 0u64, ev);
+    assert_true(after_atomic_event.code == |atomic_operations|::OK && after_atomic_event.offset == 22u64);
+    let atomic_event_decoding: |atomic_operations|::DecodeAtomicEvent = |atomic_operations|::decode_atomic_event(@buffer[..], 0u64);
+    assert_true(atomic_event_decoding.code == |atomic_operations|::OK && atomic_event_decoding.offset == 22u64 && atomic_event_decoding.value.tag == |atomic_operations|::TAG_EVENT_COMPARE_EXCHANGE_ONCE
+        && atomic_event_decoding.value.value_a == 11u64 && atomic_event_decoding.value.value_b == 22u64 && atomic_event_decoding.value.ordering_a == |atomic_operations|::TAG_ORD_RECEIVE_PUBLISH
+        && atomic_event_decoding.value.ordering_b == |atomic_operations|::TAG_ORD_RECEIVE);
 
     // Non-canonical custody fails fast BEFORE writing any bytes.
-    _ = |ao|::write_u8(@mutable buffer[..], 32u64, 88u8);
-    let bad_c: |ao|::OnceCustodyRecord = |ao|::OnceCustodyRecord {
-        attempt: |ao|::TAG_ATTEMPT_DECISIVE,
-        observation: |ao|::TAG_OBSERVATION_OBSERVING,
-        outcome_identity: |ao|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE
+    _ = |atomic_operations|::write_u8(@mutable buffer[..], 32u64, 88u8);
+    let bad_c: |atomic_operations|::OnceCustodyRecord = |atomic_operations|::OnceCustodyRecord {
+        attempt: |atomic_operations|::TAG_ATTEMPT_DECISIVE,
+        observation: |atomic_operations|::TAG_OBSERVATION_OBSERVING,
+        outcome_identity: |atomic_operations|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE
     };
-    let bad_ev: |ao|::AtomicEventRecord = |ao|::AtomicEventRecord {
-        tag: |ao|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
+    let bad_ev: |atomic_operations|::AtomicEventRecord = |atomic_operations|::AtomicEventRecord {
+        tag: |atomic_operations|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
         rmw_op: 0u8,
         custody: bad_c,
         value_a: 11u64,
         value_b: 22u64,
-        ordering_a: |ao|::TAG_ORD_RECEIVE,
-        ordering_b: |ao|::TAG_ORD_NO_ORDERING
+        ordering_a: |atomic_operations|::TAG_ORD_RECEIVE,
+        ordering_b: |atomic_operations|::TAG_ORD_NO_ORDERING
     };
-    let w_bad: |ao|::WireCursor = |ao|::encode_atomic_event(@mutable buffer[..], 32u64, bad_ev);
-    assert_true(w_bad.code == |ao|::ERR_INCONSISTENT_RESULT_CUSTODY && w_bad.offset == 32u64 && buffer[32u64] == 88u8);
+    let w_bad: |atomic_operations|::WireCursor = |atomic_operations|::encode_atomic_event(@mutable buffer[..], 32u64, bad_ev);
+    assert_true(w_bad.code == |atomic_operations|::ERR_INCONSISTENT_RESULT_CUSTODY && w_bad.offset == 32u64 && buffer[32u64] == 88u8);
 
     // RMW FetchXor round-trip.
-    let empty_c: |ao|::OnceCustodyRecord = |ao|::OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 };
-    let rmw: |ao|::AtomicEventRecord = |ao|::AtomicEventRecord {
-        tag: |ao|::TAG_EVENT_RMW,
-        rmw_op: |ao|::TAG_RMW_FETCH_XOR,
+    let empty_c: |atomic_operations|::OnceCustodyRecord = |atomic_operations|::OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 };
+    let rmw: |atomic_operations|::AtomicEventRecord = |atomic_operations|::AtomicEventRecord {
+        tag: |atomic_operations|::TAG_EVENT_RMW,
+        rmw_op: |atomic_operations|::TAG_RMW_FETCH_XOR,
         custody: empty_c,
         value_a: 7u64,
         value_b: 0u64,
-        ordering_a: |ao|::TAG_ORD_GLOBAL_ORDER,
+        ordering_a: |atomic_operations|::TAG_ORD_GLOBAL_ORDER,
         ordering_b: 0u8
     };
-    let wr: |ao|::WireCursor = |ao|::encode_atomic_event(@mutable buffer[..], 40u64, rmw);
-    assert_true(wr.code == |ao|::OK && wr.offset == 51u64);
-    let dr: |ao|::DecodeAtomicEvent = |ao|::decode_atomic_event(@buffer[..], 40u64);
-    assert_true(dr.code == |ao|::OK && dr.offset == 51u64 && dr.value.rmw_op == |ao|::TAG_RMW_FETCH_XOR && dr.value.value_a == 7u64);
+    let wr: |atomic_operations|::WireCursor = |atomic_operations|::encode_atomic_event(@mutable buffer[..], 40u64, rmw);
+    assert_true(wr.code == |atomic_operations|::OK && wr.offset == 51u64);
+    let dr: |atomic_operations|::DecodeAtomicEvent = |atomic_operations|::decode_atomic_event(@buffer[..], 40u64);
+    assert_true(dr.code == |atomic_operations|::OK && dr.offset == 51u64 && dr.value.rmw_op == |atomic_operations|::TAG_RMW_FETCH_XOR && dr.value.value_a == 7u64);
 }
 
 public machine test_fence_orderings_and_malformed_wire_custody()
@@ -87,18 +88,18 @@ public machine test_fence_orderings_and_malformed_wire_custody()
 {
     mutable buffer: [u8; 16];
 
-    assert_true(|ao|::is_valid_fence_ordering(|ao|::TAG_FENCE_RECEIVE));
-    assert_true(|ao|::is_valid_fence_ordering(|ao|::TAG_FENCE_RECEIVE_PUBLISH));
-    assert_true(!|ao|::is_valid_fence_ordering(0u8));
-    assert_true(!|ao|::is_valid_fence_ordering(4u8));
+    assert_true(|atomic_operations|::is_valid_fence_ordering(|atomic_operations|::TAG_FENCE_RECEIVE));
+    assert_true(|atomic_operations|::is_valid_fence_ordering(|atomic_operations|::TAG_FENCE_RECEIVE_PUBLISH));
+    assert_true(!|atomic_operations|::is_valid_fence_ordering(0u8));
+    assert_true(!|atomic_operations|::is_valid_fence_ordering(4u8));
 
     // Valid tag values but inconsistent combination (SingleAttempt + Observing + TryExchangeOnceOutcome).
-    _ = |ao|::write_u8(@mutable buffer[..], 0u64, |ao|::TAG_ATTEMPT_SINGLE_ATTEMPT);
-    _ = |ao|::write_u8(@mutable buffer[..], 1u64, |ao|::TAG_OBSERVATION_OBSERVING);
-    _ = |ao|::write_u8(@mutable buffer[..], 2u64, |ao|::TAG_OUTCOME_TRY_EXCHANGE_ONCE);
-    assert_true(|ao|::decode_once_custody(@buffer[..], 0u64).code == |ao|::ERR_INCONSISTENT_RESULT_CUSTODY);
+    _ = |atomic_operations|::write_u8(@mutable buffer[..], 0u64, |atomic_operations|::TAG_ATTEMPT_SINGLE_ATTEMPT);
+    _ = |atomic_operations|::write_u8(@mutable buffer[..], 1u64, |atomic_operations|::TAG_OBSERVATION_OBSERVING);
+    _ = |atomic_operations|::write_u8(@mutable buffer[..], 2u64, |atomic_operations|::TAG_OUTCOME_TRY_EXCHANGE_ONCE);
+    assert_true(|atomic_operations|::decode_once_custody(@buffer[..], 0u64).code == |atomic_operations|::ERR_INCONSISTENT_RESULT_CUSTODY);
 
     // Invalid tag value (9) reports ERR_INVALID_TAG.
-    _ = |ao|::write_u8(@mutable buffer[..], 2u64, 9u8);
-    assert_true(|ao|::decode_once_custody(@buffer[..], 0u64).code == |ao|::ERR_INVALID_TAG);
+    _ = |atomic_operations|::write_u8(@mutable buffer[..], 2u64, 9u8);
+    assert_true(|atomic_operations|::decode_once_custody(@buffer[..], 0u64).code == |atomic_operations|::ERR_INVALID_TAG);
 }

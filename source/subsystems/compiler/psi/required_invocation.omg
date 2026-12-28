@@ -206,13 +206,13 @@ public machine eval_body_before_invocation(
         let selected_outcome: BeforeInvocation = match stack_len == 0u64 || steps == 0u64 {
             true -> BeforeInvocation { enters: enters, returns: returns },
             false -> {
-                let next_len: u64 = stack_len - 1u64;
-                let local_idx: u64 = block_pending[next_len] as u64;
-                let abs_idx: u64 = match local_idx < b_count {
-                    true -> b_start + local_idx,
+                let next_length: u64 = stack_len - 1u64;
+                let local_index: u64 = block_pending[next_length] as u64;
+                let abs_index: u64 = match local_index < b_count {
+                    true -> b_start + local_index,
                     false -> blocks.length
                 };
-                match local_idx < b_count && abs_idx < blocks.length {
+                match local_index < b_count && abs_index < blocks.length {
                     false ->
                         dfs_blocks(
                             b_start,
@@ -224,13 +224,13 @@ public machine eval_body_before_invocation(
                             machine_count,
                             visited,
                             block_pending,
-                            next_len,
+                            next_length,
                             enters,
                             returns,
                             steps - 1u64
                         ),
                     true -> {
-                        let block: DirectBlockSpan = blocks[abs_idx];
+                        let block: DirectBlockSpan = blocks[abs_index];
                         let c_start: u64 = block.call_start as u64;
                         let c_end: u64 = block.call_end as u64;
                         let outcome: CallCheckOutcome = match c_start <= c_end && c_end <= calls.length {
@@ -249,7 +249,7 @@ public machine eval_body_before_invocation(
                                     machine_count,
                                     visited,
                                     block_pending,
-                                    next_len,
+                                    next_length,
                                     outcome.enters,
                                     returns,
                                     steps - 1u64
@@ -258,9 +258,9 @@ public machine eval_body_before_invocation(
                                 let next_returns: bool8 = returns || block.returns;
                                 let s_start: u64 = block.succ_start as u64;
                                 let s_end: u64 = block.succ_end as u64;
-                                let pushed_len: u64 = match s_start <= s_end && s_end <= successors.length {
-                                    true -> push_unvisited_succs(successors, s_start, s_end, b_count, visited, block_pending, next_len),
-                                    false -> next_len
+                                let pushed_length: u64 = match s_start <= s_end && s_end <= successors.length {
+                                    true -> push_unvisited_succs(successors, s_start, s_end, b_count, visited, block_pending, next_length),
+                                    false -> next_length
                                 };
                                 dfs_blocks(
                                     b_start,
@@ -272,7 +272,7 @@ public machine eval_body_before_invocation(
                                     machine_count,
                                     visited,
                                     block_pending,
-                                    pushed_len,
+                                    pushed_length,
                                     outcome.enters,
                                     next_returns,
                                     steps - 1u64
@@ -384,9 +384,9 @@ public machine invocation_on_return(
             true -> {
                 caller_head[index] = NO_INDEX;
                 queued[index] = false;
-                let is_req: bool8 = index == required_machine;
+                let is_required_machine: bool8 = index == required_machine;
                 let has_b: bool8 = bodies[index].has_body;
-                summaries[index] = match is_req {
+                summaries[index] = match is_required_machine {
                     true -> BeforeInvocation { enters: true, returns: false },
                     false ->
                         match has_b {
@@ -723,8 +723,8 @@ public machine invocation_on_return(
             p_len == 0u64 -> true,
             steps == 0u64 -> false,
             _ -> {
-                let popped_len: u64 = p_len - 1u64;
-                let m_idx: u64 = machine_pending[popped_len] as u64;
+                let popped_length: u64 = p_len - 1u64;
+                let m_idx: u64 = machine_pending[popped_length] as u64;
                 match {
                     m_idx >= machine_count -> false,
                     !body_fits(bodies[m_idx], blocks.length, visited.length, block_pending.length) -> false,
@@ -740,10 +740,10 @@ public machine invocation_on_return(
                             visited,
                             block_pending
                         );
-                        let prev: BeforeInvocation = summaries[m_idx];
-                        let changed: bool8 = prev.enters != answer.enters || prev.returns != answer.returns;
+                        let previous_before_invocation: BeforeInvocation = summaries[m_idx];
+                        let changed: bool8 = previous_before_invocation.enters != answer.enters || previous_before_invocation.returns != answer.returns;
                         let next_p_len: u64 = match changed {
-                            false -> popped_len,
+                            false -> popped_length,
                             true -> {
                                 summaries[m_idx] = answer;
                                 notify_callers(
@@ -754,7 +754,7 @@ public machine invocation_on_return(
                                     caller_head[m_idx],
                                     queued,
                                     machine_pending,
-                                    popped_len,
+                                    popped_length,
                                     node_count
                                 )
                             }

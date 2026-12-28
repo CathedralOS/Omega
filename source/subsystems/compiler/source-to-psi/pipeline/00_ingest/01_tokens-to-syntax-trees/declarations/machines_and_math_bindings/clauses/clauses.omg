@@ -10,17 +10,17 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as text;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse/state.omg as expr_state;
 use clauses/facts.omg;
 use clauses/effects.omg as services;
-use {stage01_types_and_cast_entries}/references.omg as refs;
-use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
+use {stage01_types_and_cast_entries}/references.omg;
+use {stage01_types_and_cast_entries}/arguments/arguments.omg;
 use clauses/ranking.omg;
 use clauses/conformance.omg;
 
@@ -90,7 +90,7 @@ public data Result [copy] {
     case Identifier(refusal: |input|::ParseRefusal);
     case Invalid(issue: Issue, site: |input|::SourceSpan);
     case Expected(site: |input|::ParserCursor, code: u8);
-    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
+    case Type(error: |references|::TypeError, site: |input|::ParserCursor);
     case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case Incomplete;
 }
@@ -101,7 +101,7 @@ data Step [copy] {
     case NeedsServices;
     case Invalid(issue: Issue, at: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
-    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
+    case Type(error: |references|::TypeError, site: |input|::ParserCursor);
     case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case Identifier(refusal: |input|::ParseRefusal);
     case Incomplete;
@@ -181,7 +181,7 @@ public machine parse_machine_clauses(
     owner: Owner,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -206,7 +206,7 @@ machine parse_machine_clauses_with_pending(
     owner: Owner,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -262,7 +262,7 @@ machine continue_with_services(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     enter: u8
@@ -303,7 +303,7 @@ machine continue_with_services_wide(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     enter: u8
@@ -317,18 +317,18 @@ machine continue_with_services_wide(
             match !stream.finished {
                 true -> continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    match |args|::handle_list_create() {
-                        |args|::HandleListCreateOutcome::Failed -> Result::Incomplete,
-                        |args|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
-                            mutable handles: |args|::HandleList = move mut_handles_init;
+                    match |arguments|::handle_list_create() {
+                        |arguments|::HandleListCreateOutcome::Failed -> Result::Incomplete,
+                        |arguments|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
+                            mutable handles: |arguments|::HandleList = move mut_handles_init;
                             mutable state: |services|::ServiceState;
-                            match |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
                                 false -> {
-                                    |args|::handle_list_release(move handles);
+                                    |arguments|::handle_list_release(move handles);
                                     Result::Incomplete
                                 },
                                 true -> {
-                                    let res: Result = scan(
+                                    let operation_result: Result = scan(
                                         source,
                                         stream,
                                         cursor,
@@ -338,11 +338,11 @@ machine continue_with_services_wide(
                                         stack,
                                         context,
                                         index,
-                                        |args|::arguments_mut_slice(@mutable handles),
+                                        |arguments|::arguments_mut_slice(@mutable handles),
                                         @mutable state
                                     );
-                                    |args|::handle_list_release(move handles);
-                                    res
+                                    |arguments|::handle_list_release(move handles);
+                                    operation_result
                                 }
                             }
                         }
@@ -369,12 +369,12 @@ machine advance_outcome_taken(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     kind: |syntax|::ClauseKind,
     rest: |input|::ParserCursor,
-    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+    outcomes: @mutable |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry>
 ) -> OutcomeAdvance
     crashes? Trap
 {
@@ -388,7 +388,7 @@ machine advance_outcome_taken(
             let generation: u32 = declaration.path.start.generation;
             let label: |input|::OptionalLabel = match (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures) {
                 true -> |input|::take_optional_label(stream, rest, generation),
-                false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
+                false -> |input|::OptionalLabel { binding: |identifiers|::ident_missing(), rest: rest }
             };
             mutable conflict: |facts|::OutcomeConflict = |facts|::OutcomeConflict::None;
             let fact_result: |facts|::Result = |facts|::parse_machine_facts_with_outcomes(
@@ -487,7 +487,7 @@ machine advance_outcome_taken(
                                     },
                                 false -> |spans|::PageHandleSpan { .. }
                             };
-                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                            let named: bool8 = !refinement && |identifiers|::ident_is_source_backed(label.binding);
                             let sel_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (rest.pos as u64));
                             let duplicate_selector: bool8 = named && (kind in |syntax|::ClauseKind::Ensures) && (has_selector(
                                 source,
@@ -495,7 +495,7 @@ machine advance_outcome_taken(
                                 first as u64,
                                 index as u64,
                                 sel_span
-                            ) || |facts|::has_outcome_selector(source, |dyn|::as_slice::<|facts|::OutcomeEntry>(outcomes), sel_span));
+                            ) || |facts|::has_outcome_selector(source, |dynamic_buffer|::as_slice::<|facts|::OutcomeEntry>(outcomes), sel_span));
                             match {
                                 named && rows.count != 1 ->
                                     OutcomeAdvance::Done {
@@ -544,7 +544,7 @@ machine continue_with_outcomes(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     enter: u8
@@ -558,11 +558,11 @@ machine continue_with_outcomes(
             match !stream.finished {
                 true -> continue_with_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    match |dyn|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
-                        |dyn|::CreateOutcome::Failed -> Result::Incomplete,
-                        |dyn|::CreateOutcome::Ok { buffer as outcomes_init } -> {
-                            mutable outcomes: |dyn|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
-                            |dyn|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
+                    match |dynamic_buffer|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as outcomes_init } -> {
+                            mutable outcomes: |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
+                            |dynamic_buffer|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
                             let result: Result = scan_outcomes_without_services(
                                 source,
                                 stream,
@@ -575,7 +575,7 @@ machine continue_with_outcomes(
                                 index,
                                 @mutable outcomes
                             );
-                            |dyn|::release::<|facts|::OutcomeEntry>(move outcomes);
+                            |dynamic_buffer|::release::<|facts|::OutcomeEntry>(move outcomes);
                             result
                         }
                     }
@@ -593,7 +593,7 @@ machine continue_with_outcomes_with_services(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     handles: @mutable [|spans|::PageHandle],
@@ -609,11 +609,11 @@ machine continue_with_outcomes_with_services(
             match !stream.finished {
                 true -> continue_with_outcomes_with_services(source, stream, cursor, declaration, page, table, stack, context, index, handles, state, 1u8),
                 false -> {
-                    match |dyn|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
-                        |dyn|::CreateOutcome::Failed -> Result::Incomplete,
-                        |dyn|::CreateOutcome::Ok { buffer as outcomes_init } -> {
-                            mutable outcomes: |dyn|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
-                            |dyn|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
+                    match |dynamic_buffer|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as outcomes_init } -> {
+                            mutable outcomes: |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
+                            |dynamic_buffer|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
                             let result: Result = scan_outcomes_with_services(
                                 source,
                                 stream,
@@ -628,7 +628,7 @@ machine continue_with_outcomes_with_services(
                                 state,
                                 @mutable outcomes
                             );
-                            |dyn|::release::<|facts|::OutcomeEntry>(move outcomes);
+                            |dynamic_buffer|::release::<|facts|::OutcomeEntry>(move outcomes);
                             result
                         }
                     }
@@ -646,10 +646,10 @@ machine continue_services_for_outcomes(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
-    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>,
+    outcomes: @mutable |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry>,
     enter: u8
 ) -> Result
     terminates by 1u8 -| enter
@@ -685,7 +685,7 @@ machine continue_services_for_outcomes(
                         true -> {
                             |trees|::rewind_operand(table, saved_operand);
                             page.fact_count = saved_facts;
-                            |dyn|::truncate::<|facts|::OutcomeEntry>(outcomes, saved_outcomes);
+                            |dynamic_buffer|::truncate::<|facts|::OutcomeEntry>(outcomes, saved_outcomes);
                             continue_services_wide_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 0u8)
                         }
                     }
@@ -703,10 +703,10 @@ machine continue_services_wide_for_outcomes(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
-    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>,
+    outcomes: @mutable |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry>,
     enter: u8
 ) -> Result
     terminates by 1u8 -| enter
@@ -718,14 +718,14 @@ machine continue_services_wide_for_outcomes(
             match !stream.finished {
                 true -> continue_services_wide_for_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, outcomes, 1u8),
                 false -> {
-                    match |args|::handle_list_create() {
-                        |args|::HandleListCreateOutcome::Failed -> Result::Incomplete,
-                        |args|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
-                            mutable handles: |args|::HandleList = move mut_handles_init;
+                    match |arguments|::handle_list_create() {
+                        |arguments|::HandleListCreateOutcome::Failed -> Result::Incomplete,
+                        |arguments|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
+                            mutable handles: |arguments|::HandleList = move mut_handles_init;
                             mutable state: |services|::ServiceState;
-                            match |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
                                 false -> {
-                                    |args|::handle_list_release(move handles);
+                                    |arguments|::handle_list_release(move handles);
                                     Result::Incomplete
                                 },
                                 true -> {
@@ -739,11 +739,11 @@ machine continue_services_wide_for_outcomes(
                                         stack,
                                         context,
                                         index,
-                                        |args|::arguments_mut_slice(@mutable handles),
+                                        |arguments|::arguments_mut_slice(@mutable handles),
                                         @mutable state,
                                         outcomes
                                     );
-                                    |args|::handle_list_release(move handles);
+                                    |arguments|::handle_list_release(move handles);
                                     res
                                 }
                             }
@@ -763,10 +763,10 @@ machine scan_outcomes_without_services(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
-    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+    outcomes: @mutable |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry>
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap
@@ -865,12 +865,12 @@ machine scan_outcomes_with_services(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     handles: @mutable [|spans|::PageHandle],
     state: @mutable |services|::ServiceState,
-    outcomes: @mutable |dyn|::DynamicBuffer<|facts|::OutcomeEntry>
+    outcomes: @mutable |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry>
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap
@@ -969,7 +969,7 @@ machine scan_without_services(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32
 ) -> Result
@@ -1052,9 +1052,9 @@ machine scan_without_services(
                             let generation: u32 = declaration.path.start.generation;
                             let label: |input|::OptionalLabel = match (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures) {
                                 true -> |input|::take_optional_label(stream, rest, generation),
-                                false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
+                                false -> |input|::OptionalLabel { binding: |identifiers|::ident_missing(), rest: rest }
                             };
-                            match (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
+                            match (kind in |syntax|::ClauseKind::Ensures) && !|identifiers|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
                                     stream,
                                     label.rest
                                 ) {
@@ -1094,7 +1094,7 @@ machine scan_without_services(
                                                     },
                                                 false -> |spans|::PageHandleSpan { .. }
                                             };
-                                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                                            let named: bool8 = !refinement && |identifiers|::ident_is_source_backed(label.binding);
                                             match {
                                                 named && rows.count != 1 ->
                                                     Result::Invalid {
@@ -1155,7 +1155,7 @@ machine scan(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     context: ClauseContext,
     index: u32,
     handles: @mutable [|spans|::PageHandle],
@@ -1243,9 +1243,9 @@ machine scan(
                             let generation: u32 = declaration.path.start.generation;
                             let label: |input|::OptionalLabel = match (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures) {
                                 true -> |input|::take_optional_label(stream, rest, generation),
-                                false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
+                                false -> |input|::OptionalLabel { binding: |identifiers|::ident_missing(), rest: rest }
                             };
-                            match (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
+                            match (kind in |syntax|::ClauseKind::Ensures) && !|identifiers|::ident_is_source_backed(label.binding) && |facts|::starts_outcome_case_group(
                                     stream,
                                     label.rest
                                 ) {
@@ -1299,7 +1299,7 @@ machine scan(
                                                     },
                                                 false -> |spans|::PageHandleSpan { .. }
                                             };
-                                            let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
+                                            let named: bool8 = !refinement && |identifiers|::ident_is_source_backed(label.binding);
                                             match {
                                                 named && rows.count != 1 ->
                                                     Result::Invalid {
@@ -1368,7 +1368,7 @@ machine take_non_service_clause(
     item: @mutable |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     first: bool8,
     context: ClauseContext,
     index: u32
@@ -1523,7 +1523,7 @@ machine take_clause(
     item: @mutable |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     handles: @mutable [|spans|::PageHandle],
     state: @mutable |services|::ServiceState,
     first: bool8,
@@ -1718,7 +1718,7 @@ machine parse_delegation_args(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> |facts|::Result
     terminates by remaining
@@ -1730,21 +1730,21 @@ machine parse_delegation_args(
             |facts|::Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         (page.fact_count as u64) >= page.facts.length || page.fact_count == 4294967295u32 -> |facts|::Result::Incomplete,
         _ -> {
-            match |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+            match |references|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> |facts|::Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let current_fact_count: u32 = page.fact_count;
                     let slot: u64 = current_fact_count as u64;
-                    let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
+                    let start_token: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                     |syntax|::clause_facts_set(page, slot, |syntax|::ProofFact::Expression { value: handle });
                     |syntax|::clause_fact_spans_set(
                         page,
                         slot,
                         |spans|::SyntaxSourceSpan {
                             source_id: cursor.source_id as u32,
-                            span: |spans|::SyntaxSpan { start: start_tok.start as u32, end: start_tok.end as u32 }
+                            span: |spans|::SyntaxSpan { start: start_token.start as u32, end: start_token.end as u32 }
                         }
                     );
                     page.fact_count = current_fact_count + 1u32;
@@ -1775,7 +1775,7 @@ machine take_crash(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     index: u32
 ) -> Step
     crashes? Trap
@@ -1815,7 +1815,7 @@ machine take_crash(
                                 |input|::IdentifierResult::Taken { member, rest as after_binder } -> {
                                     let base: u32 = page.fact_count;
                                     let has_parens: bool8 = |input|::cursor_code(stream, after_binder) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
-                                    let args_res: |facts|::Result = match has_parens {
+                                    let arguments_result: |facts|::Result = match has_parens {
                                         false -> |facts|::Result::Parsed { rest: after_binder },
                                         true ->
                                             parse_delegation_args(
@@ -1829,7 +1829,7 @@ machine take_crash(
                                                 page.facts.length
                                             )
                                     };
-                                    match args_res {
+                                    match arguments_result {
                                         |facts|::Result::Incomplete -> Step::Incomplete,
                                         |facts|::Result::Expected { site, code } -> Step::Expected { site: site, code: code },
                                         |facts|::Result::Expression { site, error } -> Step::Expression { site: site, error: error },

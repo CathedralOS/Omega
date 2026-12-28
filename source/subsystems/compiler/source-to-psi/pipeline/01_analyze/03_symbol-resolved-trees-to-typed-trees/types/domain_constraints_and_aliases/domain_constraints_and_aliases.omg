@@ -2,32 +2,33 @@
 // Wires all 3 sibling modules (carrier_qualifications, domain_aliases,
 // domain_constraints_and_qualifications).
 
-use carrier_qualifications.omg as cq;
-use domain_aliases.omg as da;
-use domain_constraints_and_qualifications.omg as dcq;
+use carrier_qualifications.omg;
+use domain_aliases.omg;
+use domain_constraints_and_qualifications.omg;
 
 public machine domain_constraints_plan_domain_alias_expansion(
     resolved_is_alias: bool8,
     typed_alias_expanded_ready: bool8
 ) -> u32 {
-    |cq|::plan_domain_alias_expansion(resolved_is_alias, typed_alias_expanded_ready)
+    |carrier_qualifications|::plan_domain_alias_expansion(resolved_is_alias, typed_alias_expanded_ready)
 }
 
 public machine domain_constraints_deduplicate_expanded_members_ordered(
-    members: @mutable [|da|::ExpandedMemberKey],
+    members: @mutable [|domain_aliases|::ExpandedMemberKey],
     member_count: u64,
     keep: @mutable [bool8],
-    indexed_keys: @mutable [|da|::IndexedMemberKey]
+    indexed_keys: @mutable [|domain_aliases|::IndexedMemberKey]
 ) -> u64
     requires member_count <= members.length
     requires member_count <= keep.length
     requires member_count <= indexed_keys.length
-    ensures result <= member_count {
-    |da|::deduplicate_expanded_members_ordered(members, member_count, keep, indexed_keys)
+    ensures result <= member_count
+{
+    |domain_aliases|::deduplicate_expanded_members_ordered(members, member_count, keep, indexed_keys)
 }
 
 public machine domain_constraints_span_has_domain_constraint(
-    entries: @[|dcq|::ConstraintEntry]
+    entries: @[|domain_constraints_and_qualifications|::ConstraintEntry]
 ) -> bool8 {
-    |dcq|::span_has_domain_constraint(entries)
+    |domain_constraints_and_qualifications|::span_has_domain_constraint(entries)
 }

@@ -154,8 +154,8 @@ pub fn classify_stage03_disjointness(
 /// Verify Stage-03 non-aliasing / disjointness between `dst_place` and all `src_places`.
 pub fn proves_stage03_disjointness(
     structural: Option<&LegalizedStructuralContract>,
-    dst_place: PlaceId,
-    src_places: &[PlaceId],
+    destination_place: PlaceId,
+    source_places: &[PlaceId],
 ) -> bool {
-    classify_stage03_disjointness(structural, dst_place, src_places).is_disjoint()
+    classify_stage03_disjointness(structural, destination_place, source_places).is_disjoint()
 }

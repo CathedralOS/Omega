@@ -1,5 +1,5 @@
-use scalar_qualifications.omg as sq;
-use scalar_field_requirements.omg as sfr;
+use scalar_qualifications.omg;
+use scalar_field_requirements.omg;
 
 public trait PsiSemanticsScalarQualificationsTests {
     machine run()
@@ -9,7 +9,8 @@ public trait PsiSemanticsScalarQualificationsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -20,12 +21,21 @@ machine assert_true(
 
 public machine test_scalar_qualifications_and_coercions()
     satisfies PsiSemanticsScalarQualificationsTests::run
-    crashes? Trap {
-    let u64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: false };
-    let bool_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_BOOL, bits: 1u8, is_signed: false };
+    crashes? Trap
+{
+    let u64_tag: |scalar_qualifications|::ScalarTypeTag = |scalar_qualifications|::ScalarTypeTag {
+        kind: |scalar_qualifications|::SCALAR_INT,
+        bits: 64u8,
+        is_signed: false
+    };
+    let bool_tag: |scalar_qualifications|::ScalarTypeTag = |scalar_qualifications|::ScalarTypeTag {
+        kind: |scalar_qualifications|::SCALAR_BOOL,
+        bits: 1u8,
+        is_signed: false
+    };
 
     // Arithmetic policy matching with cheap-checks-first gating.
-    let wrap_dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+    let wrap_dom: |scalar_qualifications|::ScalarDomainRow = |scalar_qualifications|::ScalarDomainRow {
         id: 1u64,
         carrier: u64_tag,
         semantic_domain: 1u64,
@@ -37,7 +47,7 @@ public machine test_scalar_qualifications_and_coercions()
         has_required_memberships: true,
         required_count: 0u64
     };
-    let pred_dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+    let pred_dom: |scalar_qualifications|::ScalarDomainRow = |scalar_qualifications|::ScalarDomainRow {
         id: 2u64,
         carrier: u64_tag,
         semantic_domain: 2u64,
@@ -49,31 +59,35 @@ public machine test_scalar_qualifications_and_coercions()
         has_required_memberships: true,
         required_count: 0u64
     };
-    assert_true(|sq|::matches_arithmetic_policy(wrap_dom, u64_tag, |sq|::POLICY_WRAPPING, 0u64));
-    assert_true(!|sq|::matches_arithmetic_policy(wrap_dom, u64_tag, |sq|::POLICY_EXACT, 0u64));
-    assert_true(!|sq|::matches_arithmetic_policy(wrap_dom, bool_tag, |sq|::POLICY_WRAPPING, 0u64));
-    assert_true(!|sq|::matches_arithmetic_policy(pred_dom, u64_tag, |sq|::POLICY_WRAPPING, 0u64));
+    assert_true(|scalar_qualifications|::matches_arithmetic_policy(wrap_dom, u64_tag, |scalar_qualifications|::POLICY_WRAPPING, 0u64));
+    assert_true(!|scalar_qualifications|::matches_arithmetic_policy(wrap_dom, u64_tag, |scalar_qualifications|::POLICY_EXACT, 0u64));
+    assert_true(!|scalar_qualifications|::matches_arithmetic_policy(wrap_dom, bool_tag, |scalar_qualifications|::POLICY_WRAPPING, 0u64));
+    assert_true(!|scalar_qualifications|::matches_arithmetic_policy(pred_dom, u64_tag, |scalar_qualifications|::POLICY_WRAPPING, 0u64));
 
     // Canonical set ordering checks.
     let dom_pool: [u64; 3] = [1u64, 2u64, 1u64];
-    let sets_ok: [|sq|::ScalarSetRow; 1] = [|sq|::ScalarSetRow { id: 1u64, dom_start: 0u64, dom_len: 2u64 }];
-    let sets_bad: [|sq|::ScalarSetRow; 1] = [|sq|::ScalarSetRow { id: 1u64, dom_start: 1u64, dom_len: 2u64 }];
-    assert_true(|sq|::sets_canonical_loop(@sets_ok[..], 1u64, @dom_pool[..], 0u64));
-    assert_true(!|sq|::sets_canonical_loop(@sets_bad[..], 1u64, @dom_pool[..], 0u64));
+    let sets_ok: [|scalar_qualifications|::ScalarSetRow; 1] = [|scalar_qualifications|::ScalarSetRow { id: 1u64, dom_start: 0u64, dom_len: 2u64 }];
+    let sets_bad: [|scalar_qualifications|::ScalarSetRow; 1] = [|scalar_qualifications|::ScalarSetRow { id: 1u64, dom_start: 1u64, dom_len: 2u64 }];
+    assert_true(|scalar_qualifications|::sets_canonical_loop(@sets_ok[..], 1u64, @dom_pool[..], 0u64));
+    assert_true(!|scalar_qualifications|::sets_canonical_loop(@sets_bad[..], 1u64, @dom_pool[..], 0u64));
 
     // Coercion validation: unrestricted leaf add succeeds; erasing access rules fails; predicate add needs invariant + completion.
-    let domains: [|sq|::ScalarDomainRow; 2] = [wrap_dom, pred_dom];
-    let v_src: |sq|::ValueDeclRow = |sq|::ValueDeclRow { id: 10u64, scalar_type: u64_tag, qualifications: 0u64 };
-    let v_dst: |sq|::ValueDeclRow = |sq|::ValueDeclRow { id: 11u64, scalar_type: u64_tag, qualifications: 1u64 };
+    let domains: [|scalar_qualifications|::ScalarDomainRow; 2] = [wrap_dom, pred_dom];
+    let source_value: |scalar_qualifications|::ValueDeclRow = |scalar_qualifications|::ValueDeclRow { id: 10u64, scalar_type: u64_tag, qualifications: 0u64 };
+    let destination_value: |scalar_qualifications|::ValueDeclRow = |scalar_qualifications|::ValueDeclRow {
+        id: 11u64,
+        scalar_type: u64_tag,
+        qualifications: 1u64
+    };
     let empty_u64: [u64; 1] = [0u64];
     let d1: [u64; 1] = [1u64];
     let d2: [u64; 1] = [2u64];
 
-    assert_true(|sq|::validate_scalar_coercion(
+    assert_true(|scalar_qualifications|::validate_scalar_coercion(
         @domains[..],
         2u64,
-        v_src,
-        v_dst,
+        source_value,
+        destination_value,
         @empty_u64[..],
         0u64,
         0u64,
@@ -84,13 +98,13 @@ public machine test_scalar_qualifications_and_coercions()
         0u64,
         @empty_u64[..],
         0u64
-    ) == |sq|::COERCION_OK);
+    ) == |scalar_qualifications|::COERCION_OK);
 
-    assert_true(|sq|::validate_scalar_coercion(
+    assert_true(|scalar_qualifications|::validate_scalar_coercion(
         @domains[..],
         2u64,
-        v_src,
-        v_dst,
+        source_value,
+        destination_value,
         @d2[..],
         0u64,
         1u64,
@@ -101,13 +115,13 @@ public machine test_scalar_qualifications_and_coercions()
         0u64,
         @empty_u64[..],
         0u64
-    ) == |sq|::COERCION_ERASES_ACCESS_RULES);
+    ) == |scalar_qualifications|::COERCION_ERASES_ACCESS_RULES);
 
-    assert_true(|sq|::validate_scalar_coercion(
+    assert_true(|scalar_qualifications|::validate_scalar_coercion(
         @domains[..],
         2u64,
-        v_src,
-        v_dst,
+        source_value,
+        destination_value,
         @empty_u64[..],
         0u64,
         0u64,
@@ -118,72 +132,119 @@ public machine test_scalar_qualifications_and_coercions()
         0u64,
         @d2[..],
         1u64
-    ) == |sq|::COERCION_MISSING_PREDICATE_ARRIVAL);
+    ) == |scalar_qualifications|::COERCION_MISSING_PREDICATE_ARRIVAL);
 
-    assert_true(|sq|::validate_scalar_coercion(@domains[..], 2u64, v_src, v_dst, @empty_u64[..], 0u64, 0u64, @d2[..], 0u64, 1u64, @d2[..], 1u64, @d2[..], 1u64) == |sq|::COERCION_OK);
+    assert_true(|scalar_qualifications|::validate_scalar_coercion(
+        @domains[..],
+        2u64,
+        source_value,
+        destination_value,
+        @empty_u64[..],
+        0u64,
+        0u64,
+        @d2[..],
+        0u64,
+        1u64,
+        @d2[..],
+        1u64,
+        @d2[..],
+        1u64
+    ) == |scalar_qualifications|::COERCION_OK);
 
     // Return origin authorization.
-    assert_true(|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_VACUOUS, |sq|::SITE_COMPLETION, wrap_dom, false, false, false));
-    assert_true(!|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_VACUOUS, |sq|::SITE_NORMAL_EXIT, wrap_dom, false, false, false));
-    assert_true(|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_PROVED, |sq|::SITE_COMPLETION, pred_dom, false, false, false));
+    assert_true(|scalar_qualifications|::scalar_return_origin_authorized(
+        |scalar_qualifications|::ORIGIN_VACUOUS,
+        |scalar_qualifications|::SITE_COMPLETION,
+        wrap_dom,
+        false,
+        false,
+        false
+    ));
+    assert_true(!|scalar_qualifications|::scalar_return_origin_authorized(
+        |scalar_qualifications|::ORIGIN_VACUOUS,
+        |scalar_qualifications|::SITE_NORMAL_EXIT,
+        wrap_dom,
+        false,
+        false,
+        false
+    ));
+    assert_true(|scalar_qualifications|::scalar_return_origin_authorized(
+        |scalar_qualifications|::ORIGIN_PROVED,
+        |scalar_qualifications|::SITE_COMPLETION,
+        pred_dom,
+        false,
+        false,
+        false
+    ));
 }
 
 public machine test_scalar_field_requirements()
     satisfies PsiSemanticsScalarQualificationsTests::run
-    crashes? Trap {
-    let i64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: true };
-    let narrow: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
-        kind: |sfr|::FIELD_BOUNDED_INT,
+    crashes? Trap
+{
+    let i64_tag: |scalar_qualifications|::ScalarTypeTag = |scalar_qualifications|::ScalarTypeTag {
+        kind: |scalar_qualifications|::SCALAR_INT,
+        bits: 64u8,
+        is_signed: true
+    };
+    let narrow: |scalar_field_requirements|::BoundedFieldSpec = |scalar_field_requirements|::BoundedFieldSpec {
+        kind: |scalar_field_requirements|::FIELD_BOUNDED_INT,
         carrier: i64_tag,
         min_i64: 1i64,
         max_i64: 10i64,
         has_bounds: true
     };
-    let wide: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
-        kind: |sfr|::FIELD_BOUNDED_INT,
+    let wide: |scalar_field_requirements|::BoundedFieldSpec = |scalar_field_requirements|::BoundedFieldSpec {
+        kind: |scalar_field_requirements|::FIELD_BOUNDED_INT,
         carrier: i64_tag,
         min_i64: -5i64,
         max_i64: 20i64,
         has_bounds: true
     };
-    let atomic_pos: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
-        kind: |sfr|::FIELD_ATOMIC_BOUNDED_INT,
+    let atomic_position: |scalar_field_requirements|::BoundedFieldSpec = |scalar_field_requirements|::BoundedFieldSpec {
+        kind: |scalar_field_requirements|::FIELD_ATOMIC_BOUNDED_INT,
         carrier: i64_tag,
         min_i64: 1i64,
         max_i64: 10i64,
         has_bounds: true
     };
 
-    assert_true(|sfr|::scalar_field_requires_evidence(|sfr|::FIELD_BOUNDED_INT));
-    assert_true(!|sfr|::scalar_field_requires_evidence(|sfr|::FIELD_ATOMIC_BOUNDED_INT));
-    assert_true(|sfr|::scalar_field_requires_initialization_evidence(|sfr|::FIELD_ATOMIC_BOUNDED_INT));
+    assert_true(|scalar_field_requirements|::scalar_field_requires_evidence(|scalar_field_requirements|::FIELD_BOUNDED_INT));
+    assert_true(!|scalar_field_requirements|::scalar_field_requires_evidence(|scalar_field_requirements|::FIELD_ATOMIC_BOUNDED_INT));
+    assert_true(|scalar_field_requirements|::scalar_field_requires_initialization_evidence(|scalar_field_requirements|::FIELD_ATOMIC_BOUNDED_INT));
 
-    assert_true(!|sfr|::scalar_field_accepts_zero(narrow, false));
-    assert_true(|sfr|::scalar_field_accepts_zero(wide, false));
-    assert_true(!|sfr|::scalar_field_accepts_zero(atomic_pos, false));
+    assert_true(!|scalar_field_requirements|::scalar_field_accepts_zero(narrow, false));
+    assert_true(|scalar_field_requirements|::scalar_field_accepts_zero(wide, false));
+    assert_true(!|scalar_field_requirements|::scalar_field_accepts_zero(atomic_position, false));
 
-    assert_true(|sfr|::bounded_field_entails(narrow, wide));
-    assert_true(!|sfr|::bounded_field_entails(wide, narrow));
+    assert_true(|scalar_field_requirements|::bounded_field_entails(narrow, wide));
+    assert_true(!|scalar_field_requirements|::bounded_field_entails(wide, narrow));
 
-    assert_true(!|sfr|::scalar_domain_admits_zero(true, |sq|::SCALAR_INT, false, true));
-    assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, false, false));
-    assert_true(!|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_CALLABLE, true, true));
-    assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, true, true));
+    assert_true(!|scalar_field_requirements|::scalar_domain_admits_zero(true, |scalar_qualifications|::SCALAR_INT, false, true));
+    assert_true(|scalar_field_requirements|::scalar_domain_admits_zero(false, |scalar_qualifications|::SCALAR_INT, false, false));
+    assert_true(!|scalar_field_requirements|::scalar_domain_admits_zero(false, |scalar_qualifications|::SCALAR_CALLABLE, true, true));
+    assert_true(|scalar_field_requirements|::scalar_domain_admits_zero(false, |scalar_qualifications|::SCALAR_INT, true, true));
 }
 
 public machine test_scalar_type_identity()
     satisfies PsiSemanticsScalarQualificationsTests::run
-    crashes? Trap {
-    mutable tag: |sq|::ScalarTypeTag;
+    crashes? Trap
+{
+    mutable tag: |scalar_qualifications|::ScalarTypeTag;
     tag.bits = 64u8;
-    assert_true(|sq|::scalar_type_eq(tag, tag));
+    assert_true(|scalar_qualifications|::scalar_type_eq(tag, tag));
 }
 
 public machine test_validate_bodies_selected_filters_without_weakening_lookup()
     satisfies PsiSemanticsScalarQualificationsTests::run
-    crashes? Trap {
-    let u64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: false };
-    let dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+    crashes? Trap
+{
+    let u64_tag: |scalar_qualifications|::ScalarTypeTag = |scalar_qualifications|::ScalarTypeTag {
+        kind: |scalar_qualifications|::SCALAR_INT,
+        bits: 64u8,
+        is_signed: false
+    };
+    let dom: |scalar_qualifications|::ScalarDomainRow = |scalar_qualifications|::ScalarDomainRow {
         id: 1u64,
         carrier: u64_tag,
         semantic_domain: 1u64,
@@ -196,71 +257,106 @@ public machine test_validate_bodies_selected_filters_without_weakening_lookup()
         required_count: 0u64
     };
     let machines: [u64; 3] = [10u64, 20u64, 30u64];
-    let coercions_ok: [|sq|::CoercionBodyCheck; 2] = [
-        |sq|::CoercionBodyCheck { machine_id: 10u64, coercion_valid: true },
-        |sq|::CoercionBodyCheck { machine_id: 20u64, coercion_valid: false }
+    let coercions_ok: [|scalar_qualifications|::CoercionBodyCheck; 2] = [
+        |scalar_qualifications|::CoercionBodyCheck { machine_id: 10u64, coercion_valid: true },
+        |scalar_qualifications|::CoercionBodyCheck { machine_id: 20u64, coercion_valid: false }
     ];
-    let returns_ok: [|sq|::ReturnBodyCheck; 2] = [
-        |sq|::ReturnBodyCheck {
+    let returns_ok: [|scalar_qualifications|::ReturnBodyCheck; 2] = [
+        |scalar_qualifications|::ReturnBodyCheck {
             machine_id: 10u64,
-            origin: |sq|::ORIGIN_FORWARDED,
-            site: |sq|::SITE_COMPLETION,
+            origin: |scalar_qualifications|::ORIGIN_FORWARDED,
+            site: |scalar_qualifications|::SITE_COMPLETION,
             domain: dom,
             source_satisfies_closure: false,
             edge_fact_holds: true,
             route_authorized: false
         },
         // Unselected unchanged machine 20 has unanalyzed edge_fact_holds == false (Pass 2 case).
-        |sq|::ReturnBodyCheck {
+        |scalar_qualifications|::ReturnBodyCheck {
             machine_id: 20u64,
-            origin: |sq|::ORIGIN_FORWARDED,
-            site: |sq|::SITE_COMPLETION,
+            origin: |scalar_qualifications|::ORIGIN_FORWARDED,
+            site: |scalar_qualifications|::SITE_COMPLETION,
             domain: dom,
             source_satisfies_closure: false,
             edge_fact_holds: false,
             route_authorized: false
         }
     ];
-    let edges_ok: [|sq|::MachineEdgeBodyCheck; 2] = [
-        |sq|::MachineEdgeBodyCheck { machine_id: 10u64, edges_valid: true },
-        |sq|::MachineEdgeBodyCheck { machine_id: 20u64, edges_valid: false }
+    let edges_ok: [|scalar_qualifications|::MachineEdgeBodyCheck; 2] = [
+        |scalar_qualifications|::MachineEdgeBodyCheck { machine_id: 10u64, edges_valid: true },
+        |scalar_qualifications|::MachineEdgeBodyCheck { machine_id: 20u64, edges_valid: false }
     ];
 
     // Unsorted + duplicate bodies list skips machine 20 cleanly.
     let bodies_unsorted: [u64; 3] = [30u64, 10u64, 10u64];
     mutable scratch: [u64; 4];
-    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_unsorted[..], @mutable scratch[..], @coercions_ok[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_VALIDATE_OK);
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
+        @machines[..],
+        @bodies_unsorted[..],
+        @mutable scratch[..],
+        @coercions_ok[..],
+        @returns_ok[..],
+        @edges_ok[..]
+    ) == |scalar_qualifications|::BODY_VALIDATE_OK);
 
     // Selecting machine 20 surfaces invalid coercion, return, and edge failures.
     let bodies_with_20: [u64; 2] = [10u64, 20u64];
-    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_with_20[..], @mutable scratch[..], @coercions_ok[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_ERR_INVALID_COERCION);
-    let empty_coercions: [|sq|::CoercionBodyCheck; 0] = [];
-    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_with_20[..], @mutable scratch[..], @empty_coercions[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_ERR_INVALID_RETURN);
-    let empty_returns: [|sq|::ReturnBodyCheck; 0] = [];
-    assert_true(|sq|::validate_bodies_selected(
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
+        @machines[..],
+        @bodies_with_20[..],
+        @mutable scratch[..],
+        @coercions_ok[..],
+        @returns_ok[..],
+        @edges_ok[..]
+    ) == |scalar_qualifications|::BODY_ERR_INVALID_COERCION);
+    let empty_coercions: [|scalar_qualifications|::CoercionBodyCheck; 0] = [];
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
+        @machines[..],
+        @bodies_with_20[..],
+        @mutable scratch[..],
+        @empty_coercions[..],
+        @returns_ok[..],
+        @edges_ok[..]
+    ) == |scalar_qualifications|::BODY_ERR_INVALID_RETURN);
+    let empty_returns: [|scalar_qualifications|::ReturnBodyCheck; 0] = [];
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
         @machines[..],
         @bodies_with_20[..],
         @mutable scratch[..],
         @empty_coercions[..],
         @empty_returns[..],
         @edges_ok[..]
-    ) == |sq|::BODY_ERR_INVALID_EDGE);
+    ) == |scalar_qualifications|::BODY_ERR_INVALID_EDGE);
 
     // Unselected coercion or return naming an absent machine still fails closed.
-    let missing_coercion: [|sq|::CoercionBodyCheck; 1] = [|sq|::CoercionBodyCheck { machine_id: 999u64, coercion_valid: true }];
+    let missing_coercion: [|scalar_qualifications|::CoercionBodyCheck; 1] = [|scalar_qualifications|::CoercionBodyCheck { machine_id: 999u64, coercion_valid: true }];
     let only_10: [u64; 1] = [10u64];
-    assert_true(|sq|::validate_bodies_selected(@machines[..], @only_10[..], @mutable scratch[..], @missing_coercion[..], @empty_returns[..], @edges_ok[..]) == |sq|::BODY_ERR_MISSING_MACHINE);
-    let missing_return: [|sq|::ReturnBodyCheck; 1] = [|sq|::ReturnBodyCheck { machine_id: 999u64, origin: |sq|::ORIGIN_FORWARDED, site: |sq|::SITE_COMPLETION, domain: dom, source_satisfies_closure: true, edge_fact_holds: true, route_authorized: false }];
-    assert_true(|sq|::validate_bodies_selected(@machines[..], @only_10[..], @mutable scratch[..], @empty_coercions[..], @missing_return[..], @edges_ok[..]) == |sq|::BODY_ERR_MISSING_MACHINE);
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
+        @machines[..],
+        @only_10[..],
+        @mutable scratch[..],
+        @missing_coercion[..],
+        @empty_returns[..],
+        @edges_ok[..]
+    ) == |scalar_qualifications|::BODY_ERR_MISSING_MACHINE);
+    let missing_return: [|scalar_qualifications|::ReturnBodyCheck; 1] = [|scalar_qualifications|::ReturnBodyCheck { machine_id: 999u64, origin: |scalar_qualifications|::ORIGIN_FORWARDED, site: |scalar_qualifications|::SITE_COMPLETION, domain: dom, source_satisfies_closure: true, edge_fact_holds: true, route_authorized: false }];
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
+        @machines[..],
+        @only_10[..],
+        @mutable scratch[..],
+        @empty_coercions[..],
+        @missing_return[..],
+        @edges_ok[..]
+    ) == |scalar_qualifications|::BODY_ERR_MISSING_MACHINE);
 
     // Undersized sort scratch fails closed when input bodies are unsorted.
     mutable tiny_scratch: [u64; 1];
-    assert_true(|sq|::validate_bodies_selected(
+    assert_true(|scalar_qualifications|::validate_bodies_selected(
         @machines[..],
         @bodies_unsorted[..],
         @mutable tiny_scratch[..],
         @coercions_ok[..],
         @returns_ok[..],
         @edges_ok[..]
-    ) == |sq|::BODY_ERR_SCRATCH_TOO_SMALL);
+    ) == |scalar_qualifications|::BODY_ERR_SCRATCH_TOO_SMALL);
 }

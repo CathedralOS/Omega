@@ -39,10 +39,10 @@ use crate::wasm::lower::function::{
 };
 
 pub(in crate::wasm::lower) fn lower_worker_coroutine(
-    func: &AbstractFunction,
+    function: &AbstractFunction,
     meta: &CompiledFunctionMeta,
     step_func_idx: u32,
-    step_type_idx: u32,
+    step_type_index: u32,
     body_plan: &target_lowering::stack::StackBodyPlan<'_>,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
@@ -62,22 +62,22 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     // `[0..96) header | scalar args (8B each) | struct args (8B aligned) | result | reply area |
     //  spilled locals (8B each) | embedded shadow frame (16B aligned)`.
     let ctrl_ptr_local = 0u32;
-    let mut arg_cursor = CORO_HEADER_BYTES;
-    let mut scalar_arg_offsets = Vec::with_capacity(func.parameters.len());
-    for p in func.parameters.iter() {
-        scalar_arg_offsets.push((arg_cursor, p.scalar_type));
-        arg_cursor += 8;
+    let mut argument_cursor = CORO_HEADER_BYTES;
+    let mut scalar_arg_offsets = Vec::with_capacity(function.parameters.len());
+    for parameter in function.parameters.iter() {
+        scalar_arg_offsets.push((argument_cursor, parameter.scalar_type));
+        argument_cursor += 8;
     }
-    let mut struct_arg_offsets = Vec::with_capacity(func.structural_parameters.len());
-    for sp in func.structural_parameters.iter() {
-        let sz = layouts
-            .get(sp.structural_type)
-            .map_or(layouts.pointer_size, |l| l.size);
-        struct_arg_offsets.push((arg_cursor, sz));
-        arg_cursor += align_up(sz.max(8), 8);
+    let mut struct_arg_offsets = Vec::with_capacity(function.structural_parameters.len());
+    for structural_parameter in function.structural_parameters.iter() {
+        let argument_size = layouts
+            .get(structural_parameter.structural_type)
+            .map_or(layouts.pointer_size, |layout| layout.size);
+        struct_arg_offsets.push((argument_cursor, argument_size));
+        argument_cursor += align_up(argument_size.max(8), 8);
     }
-    let res_offset = arg_cursor;
-    let res_bytes = match &func.result {
+    let res_offset = argument_cursor;
+    let res_bytes = match &function.result {
         AbstractFunctionResult::Unit => 0,
         AbstractFunctionResult::Scalar(_) => 8,
         AbstractFunctionResult::Structural(_) => align_up(meta.sret_size.unwrap_or(0).max(8), 8),
@@ -134,73 +134,83 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     ctx.tmp_addr_a = ctx.alloc_local(addr_ty);
     ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
 
-    let mut scalar_param_locals = Vec::with_capacity(func.parameters.len());
-    for p in func.parameters.iter() {
-        let vt = scalar_to_val_type(p.scalar_type, is_memory64);
+    let mut scalar_param_locals = Vec::with_capacity(function.parameters.len());
+    for parameter in function.parameters.iter() {
+        let vt = scalar_to_val_type(parameter.scalar_type, is_memory64);
         let loc = ctx.alloc_local(vt);
-        ctx.value_locals.insert(p.value, (loc, vt));
-        ctx.value_scalars.insert(p.value, p.scalar_type);
-        scalar_param_locals.push((loc, p.scalar_type));
+        ctx.value_locals.insert(parameter.value, (loc, vt));
+        ctx.value_scalars
+            .insert(parameter.value, parameter.scalar_type);
+        scalar_param_locals.push((loc, parameter.scalar_type));
     }
-    let mut struct_param_locals = Vec::with_capacity(func.structural_parameters.len());
-    for sp in func.structural_parameters.iter() {
+    let mut struct_param_locals = Vec::with_capacity(function.structural_parameters.len());
+    for structural_parameter in function.structural_parameters.iter() {
         let loc = ctx.alloc_local(addr_ty);
-        ctx.place_ptr_locals.insert(sp.place, loc);
-        ctx.place_types.insert(sp.place, sp.structural_type);
+        ctx.place_ptr_locals.insert(structural_parameter.place, loc);
+        ctx.place_types.insert(
+            structural_parameter.place,
+            structural_parameter.structural_type,
+        );
         struct_param_locals.push(loc);
     }
     if meta.sret_size.is_some() {
         ctx.sret_param_local = Some(ctx.alloc_local(addr_ty));
     }
 
-    let block_idx_map: FlatIdMap<BlockId, CfgBlockId> = func
+    let block_idx_map: FlatIdMap<BlockId, CfgBlockId> = function
         .blocks
         .iter()
         .enumerate()
         .map(|(i, b)| (b.block, CfgBlockId(i)))
         .collect();
 
-    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(func.blocks.len());
+    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(function.blocks.len());
     let mut extra_cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::new();
-    let mut next_cfg_id = func.blocks.len();
+    let mut next_cfg_id = function.blocks.len();
     let mut block_param_locals =
-        crate::wasm::lower::function::BlockParamLocals::with_block_capacity(func.blocks.len());
+        crate::wasm::lower::function::BlockParamLocals::with_block_capacity(function.blocks.len());
     let mut block_borrowed_places =
-        crate::wasm::lower::function::BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
-    for blk in &func.blocks {
-        for bp in &blk.parameters {
+        crate::wasm::lower::function::BlockBorrowedPlaces::with_block_capacity(
+            function.blocks.len(),
+        );
+    for block in &function.blocks {
+        for bp in &block.parameters {
             let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
             let loc = ctx.bind_value(bp.value, vt);
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
             block_param_locals.push_local(loc, vt);
         }
-        for sp in &blk.structural_parameters {
-            ctx.place_types.or_insert(sp.place, sp.structural_type);
-            if sp.access != terminal_psi::StructuralAccess::Owned {
-                let ptr_loc = ctx.alloc_local(addr_ty);
-                ctx.place_ptr_locals.insert(sp.place, ptr_loc);
-                block_param_locals.push_local(ptr_loc, addr_ty);
-                block_borrowed_places.push_place(sp.place);
+        for structural_parameter in &block.structural_parameters {
+            ctx.place_types.or_insert(
+                structural_parameter.place,
+                structural_parameter.structural_type,
+            );
+            if structural_parameter.access != terminal_psi::StructuralAccess::Owned {
+                let parameter_pointer_local = ctx.alloc_local(addr_ty);
+                ctx.place_ptr_locals
+                    .insert(structural_parameter.place, parameter_pointer_local);
+                block_param_locals.push_local(parameter_pointer_local, addr_ty);
+                block_borrowed_places.push_place(structural_parameter.place);
             }
         }
         block_param_locals.finish_block();
         block_borrowed_places.finish_block();
     }
 
-    for (blk_idx, blk) in func.blocks.iter().enumerate() {
-        let mut cur_id = block_idx_map[&blk.block];
-        let mut cur_params = block_param_locals.for_block_vec(blk_idx);
-        let mut cur_insns = Vec::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let mut cur_id = block_idx_map[&block.block];
+        let mut cur_params = block_param_locals.for_block_vec(block_index);
+        let mut block_instructions = Vec::new();
         let mut term_opt = None;
 
-        for op in &blk.operations {
+        for operation in &block.operations {
             // 1. Check direct Park / ParkLease boundary calls inside this worker.
             if let AbstractOperation::BoundaryCall {
                 boundary,
                 structural_arguments,
                 result,
                 ..
-            } = op
+            } = operation
                 && let Some(fc) = fixed_activations.get(boundary).cloned()
                 && let FixedActivationAction::Park {
                     anchor,
@@ -214,20 +224,20 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     ..
                 } = fc.action
             {
-                let (pub_ptr, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
+                let (publication_pointer, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
                     &mut ctx,
                     &structural_arguments[0],
-                    &mut cur_insns,
+                    &mut block_instructions,
                 );
                 // Store anchor directly into `[ctrl_ptr + ANCHOR_OFFSET]` without a temp local.
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
+                block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
                 emit_load_uint_to_i64(
-                    pub_ptr,
+                    publication_pointer,
                     u64::from(anchor.offset),
                     anchor.bytes,
-                    &mut cur_insns,
+                    &mut block_instructions,
                 );
-                cur_insns.push(Instruction::I64Store(MemArg {
+                block_instructions.push(Instruction::I64Store(MemArg {
                     align: 0,
                     offset: ANCHOR_OFFSET,
                 }));
@@ -240,22 +250,22 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                         let payload_ptr = crate::wasm::lower::ops_ext::resolve_borrowed_target_ptr(
                             &mut ctx,
                             &structural_arguments[1],
-                            &mut cur_insns,
+                            &mut block_instructions,
                         );
-                        cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                        cur_insns.push(Instruction::LocalGet(payload_ptr));
+                        block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+                        block_instructions.push(Instruction::LocalGet(payload_ptr));
                         if !is_memory64 {
-                            cur_insns.push(Instruction::I64ExtendI32U);
+                            block_instructions.push(Instruction::I64ExtendI32U);
                         }
-                        cur_insns.push(Instruction::I64Store(MemArg {
+                        block_instructions.push(Instruction::I64Store(MemArg {
                             align: 0,
                             offset: LEASE_PTR_OFFSET,
                         }));
                         (u64::from(mode) << 32) | u64::from(payload_type.0)
                     } else {
-                        cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                        cur_insns.push(Instruction::I64Const(0));
-                        cur_insns.push(Instruction::I64Store(MemArg {
+                        block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+                        block_instructions.push(Instruction::I64Const(0));
+                        block_instructions.push(Instruction::I64Store(MemArg {
                             align: 0,
                             offset: LEASE_PTR_OFFSET,
                         }));
@@ -270,30 +280,30 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     pid
                 };
 
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::I64Const(lease_meta_u64 as i64));
-                cur_insns.push(Instruction::I64Store(MemArg {
+                block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+                block_instructions.push(Instruction::I64Const(lease_meta_u64 as i64));
+                block_instructions.push(Instruction::I64Store(MemArg {
                     align: 0,
                     offset: LEASE_LEN_OFFSET,
                 }));
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::I64Const(i64::from(reply_type.0)));
-                cur_insns.push(Instruction::I64Store(MemArg {
+                block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+                block_instructions.push(Instruction::I64Const(i64::from(reply_type.0)));
+                block_instructions.push(Instruction::I64Store(MemArg {
                     align: 0,
                     offset: CORO_REPLY_TYPE_OFFSET,
                 }));
-                cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
-                cur_insns.push(Instruction::I64Const(i64::from(reply_bytes)));
-                cur_insns.push(Instruction::I64Store(MemArg {
+                block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+                block_instructions.push(Instruction::I64Const(i64::from(reply_bytes)));
+                block_instructions.push(Instruction::I64Store(MemArg {
                     align: 0,
                     offset: CORO_REPLY_BYTES_OFFSET,
                 }));
-                emit_coro_mark_parked(ctrl_ptr_local, park_id, &mut cur_insns);
+                emit_coro_mark_parked(ctrl_ptr_local, park_id, &mut block_instructions);
 
                 cfg_blocks.push(CfgBlock {
                     id: cur_id,
                     param_locals: std::mem::take(&mut cur_params),
-                    ops: std::mem::take(&mut cur_insns),
+                    ops: std::mem::take(&mut block_instructions),
                     terminator: CfgTerminator::Terminal(vec![
                         Instruction::I32Const(OUTCOME_PARKED),
                         Instruction::Return,
@@ -310,30 +320,30 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 match result {
                     AbstractBoundaryResult::Scalar(res) => {
                         let vt = scalar_to_val_type(res.scalar_type, is_memory64);
-                        let dst = ctx.bind_value(res.value, vt);
+                        let destination_value = ctx.bind_value(res.value, vt);
                         ctx.value_scalars.insert(res.value, res.scalar_type);
-                        cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
+                        block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
                         emit_scalar_load(
                             res.scalar_type,
                             reply_offset,
                             is_memory64,
-                            &mut cur_insns,
+                            &mut block_instructions,
                         );
-                        cur_insns.push(Instruction::LocalSet(dst));
+                        block_instructions.push(Instruction::LocalSet(destination_value));
                     }
                     AbstractBoundaryResult::Structural(sret) => {
                         ctx.place_types.insert(sret.place, sret.structural_type);
                         if reply_bytes > 0 {
-                            ctx.record_place_ptr(sret.place, &mut cur_insns);
-                            cur_insns.push(Instruction::LocalGet(ctrl_ptr_local));
+                            ctx.record_place_ptr(sret.place, &mut block_instructions);
+                            block_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
                             if reply_offset > 0 {
-                                emit_addr_const(reply_offset, is_memory64, &mut cur_insns);
-                                emit_addr_add(is_memory64, &mut cur_insns);
+                                emit_addr_const(reply_offset, is_memory64, &mut block_instructions);
+                                emit_addr_add(is_memory64, &mut block_instructions);
                             }
                             emit_memory_copy_const_len(
                                 u64::from(reply_bytes),
                                 is_memory64,
-                                &mut cur_insns,
+                                &mut block_instructions,
                             );
                         }
                     }
@@ -343,7 +353,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
             }
 
             // 2. Check nested `suspends?` calls whose callee is also a worker coroutine.
-            let nested_coro = match op {
+            let nested_coroutine = match operation {
                 AbstractOperation::Call {
                     callee,
                     arguments,
@@ -368,7 +378,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     suspension_crossing: Some(_),
                     ..
                 } => worker_layouts.get(callee).map(|sub| {
-                    let (sc_res, st_res) = match result {
+                    let (scalar_result, structural_result) = match result {
                         AbstractStructuralCallResult::Scalar(r) => {
                             (Some((r.value, r.scalar_type)), None)
                         }
@@ -381,8 +391,8 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                         sub.clone(),
                         arguments.as_slice(),
                         structural_arguments.as_slice(),
-                        sc_res,
-                        st_res,
+                        scalar_result,
+                        structural_result,
                     )
                 }),
                 AbstractOperation::BoundaryCall {
@@ -395,13 +405,13 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     ..
                 } => crate::wasm::lower::ops_ext::lookup_installed_call(
                     installed_calls,
-                    func.machine,
+                    function.machine,
                     InvocationSite::Operation(*psi_operation),
                     *boundary,
                 )
                 .and_then(|callee| worker_layouts.get(&callee))
                 .map(|sub| {
-                    let (sc_res, st_res) = match result {
+                    let (scalar_result, structural_result) = match result {
                         AbstractBoundaryResult::Scalar(r) => (Some((r.value, r.scalar_type)), None),
                         AbstractBoundaryResult::Structural(s) => {
                             (None, Some((s.place, s.structural_type)))
@@ -412,8 +422,8 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                         sub.clone(),
                         arguments.as_slice(),
                         structural_arguments.as_slice(),
-                        sc_res,
-                        st_res,
+                        scalar_result,
+                        structural_result,
                     )
                 }),
                 AbstractOperation::EstablishActivationClaim { .. }
@@ -522,55 +532,76 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 | AbstractOperation::PrivilegeExit { .. } => None,
             };
 
-            if let Some((sub, args, sargs, sc_res, st_res)) = nested_coro {
-                let sub_off = ctx.frame.alloc_scratch(sub.total_retained_bytes, 16);
-                let sub_ctrl = ctx.alloc_local(addr_ty);
-                cur_insns.push(Instruction::LocalGet(ctx.frame_ptr_local));
-                if sub_off > 0 {
-                    emit_addr_const(sub_off, is_memory64, &mut cur_insns);
-                    emit_addr_add(is_memory64, &mut cur_insns);
+            if let Some((
+                nested_plan,
+                scalar_arguments,
+                structural_arguments,
+                scalar_result,
+                structural_result,
+            )) = nested_coroutine
+            {
+                let nested_frame_offset = ctx
+                    .frame
+                    .alloc_scratch(nested_plan.total_retained_bytes, 16);
+                let nested_control_pointer = ctx.alloc_local(addr_ty);
+                block_instructions.push(Instruction::LocalGet(ctx.frame_ptr_local));
+                if nested_frame_offset > 0 {
+                    emit_addr_const(nested_frame_offset, is_memory64, &mut block_instructions);
+                    emit_addr_add(is_memory64, &mut block_instructions);
                 }
-                cur_insns.push(Instruction::LocalSet(sub_ctrl));
-                let sub_len_loc = ctx.alloc_local(addr_ty);
-                emit_addr_const(sub.total_retained_bytes, is_memory64, &mut cur_insns);
-                cur_insns.push(Instruction::LocalSet(sub_len_loc));
-                emit_init_coro_header(
-                    sub_ctrl,
-                    sub_ctrl,
-                    sub_len_loc,
-                    sub.reply_offset,
+                block_instructions.push(Instruction::LocalSet(nested_control_pointer));
+                let retained_length_local = ctx.alloc_local(addr_ty);
+                emit_addr_const(
+                    nested_plan.total_retained_bytes,
                     is_memory64,
-                    &mut cur_insns,
+                    &mut block_instructions,
                 );
-                for (i, &(arg_off, sc)) in sub.scalar_arg_offsets.iter().enumerate() {
-                    if let Some(&v) = args.get(i) {
-                        let vt = scalar_to_val_type(sc, is_memory64);
-                        let vloc = ctx.ensure_value_as_type(v, vt, &mut cur_insns);
+                block_instructions.push(Instruction::LocalSet(retained_length_local));
+                emit_init_coro_header(
+                    nested_control_pointer,
+                    nested_control_pointer,
+                    retained_length_local,
+                    nested_plan.reply_offset,
+                    is_memory64,
+                    &mut block_instructions,
+                );
+                for (argument_index, &(argument_offset, scalar_type)) in
+                    nested_plan.scalar_arg_offsets.iter().enumerate()
+                {
+                    if let Some(&argument_value) = scalar_arguments.get(argument_index) {
+                        let value_type = scalar_to_val_type(scalar_type, is_memory64);
+                        let argument_local = ctx.ensure_value_as_type(
+                            argument_value,
+                            value_type,
+                            &mut block_instructions,
+                        );
                         emit_store_scalar_to_mem(
-                            sub_ctrl,
-                            arg_off,
-                            vloc,
-                            sc,
+                            nested_control_pointer,
+                            argument_offset,
+                            argument_local,
+                            scalar_type,
                             is_memory64,
-                            &mut cur_insns,
+                            &mut block_instructions,
                         );
                     }
                 }
-                for (i, &(arg_off, sz)) in sub.struct_arg_offsets.iter().enumerate() {
-                    if let Some(sa) = sargs.get(i) {
-                        let (src_ptr, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
+                for (argument_index, &(argument_offset, argument_byte_count)) in
+                    nested_plan.struct_arg_offsets.iter().enumerate()
+                {
+                    if let Some(structural_argument) = structural_arguments.get(argument_index) {
+                        let (source_pointer, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
                             &mut ctx,
-                            sa,
-                            &mut cur_insns,
+                            structural_argument,
+                            &mut block_instructions,
                         );
                         emit_copy_bytes(
-                            sub_ctrl,
-                            arg_off,
-                            src_ptr,
+                            nested_control_pointer,
+                            argument_offset,
+                            source_pointer,
                             0,
-                            sz,
+                            argument_byte_count,
                             is_memory64,
-                            &mut cur_insns,
+                            &mut block_instructions,
                         );
                     }
                 }
@@ -586,18 +617,18 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
 
                 let park_id = {
                     let coro = ctx.coro.as_mut().unwrap();
-                    let pid = coro.next_park_id;
+                    let next_park_id = coro.next_park_id;
                     coro.next_park_id += 1;
-                    coro.max_reply_bytes = coro.max_reply_bytes.max(sub.reply_area_bytes);
+                    coro.max_reply_bytes = coro.max_reply_bytes.max(nested_plan.reply_area_bytes);
                     coro.spill_sites.push(park_yield_id);
-                    coro.resume_blocks.push((pid, resume_id));
-                    pid
+                    coro.resume_blocks.push((next_park_id, resume_id));
+                    next_park_id
                 };
 
                 cfg_blocks.push(CfgBlock {
                     id: cur_id,
                     param_locals: std::mem::take(&mut cur_params),
-                    ops: std::mem::take(&mut cur_insns),
+                    ops: std::mem::take(&mut block_instructions),
                     terminator: CfgTerminator::Goto(CfgEdge {
                         target: loop_id,
                         arg_locals: Vec::new(),
@@ -610,8 +641,8 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     ops: Vec::new(),
                     terminator: CfgTerminator::Branch {
                         cond_ops: vec![
-                            Instruction::LocalGet(sub_ctrl),
-                            Instruction::Call(sub.step_func_idx),
+                            Instruction::LocalGet(nested_control_pointer),
+                            Instruction::Call(nested_plan.step_func_idx),
                             Instruction::I32Eqz,
                         ],
                         then_edge: CfgEdge {
@@ -634,7 +665,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     CORO_REPLY_BYTES_OFFSET,
                 ] {
                     yield_ops.push(Instruction::LocalGet(ctrl_ptr_local));
-                    yield_ops.push(Instruction::LocalGet(sub_ctrl));
+                    yield_ops.push(Instruction::LocalGet(nested_control_pointer));
                     yield_ops.push(Instruction::I64Load(MemArg {
                         align: 0,
                         offset: hdr_off,
@@ -656,9 +687,9 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 });
 
                 let mut resume_ops = Vec::new();
-                resume_ops.push(Instruction::LocalGet(sub_ctrl));
-                if sub.reply_offset > 0 {
-                    emit_addr_const(sub.reply_offset, is_memory64, &mut resume_ops);
+                resume_ops.push(Instruction::LocalGet(nested_control_pointer));
+                if nested_plan.reply_offset > 0 {
+                    emit_addr_const(nested_plan.reply_offset, is_memory64, &mut resume_ops);
                     emit_addr_add(is_memory64, &mut resume_ops);
                 }
                 resume_ops.push(Instruction::LocalGet(ctrl_ptr_local));
@@ -678,7 +709,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                     dst_mem: 0,
                     src_mem: 0,
                 });
-                resume_ops.push(Instruction::LocalGet(sub_ctrl));
+                resume_ops.push(Instruction::LocalGet(nested_control_pointer));
                 resume_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
                 resume_ops.push(Instruction::I32Store(MemArg {
                     align: 0,
@@ -695,25 +726,40 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
                 });
 
                 cur_id = done_id;
-                if let Some((val_id, sc)) = sc_res {
-                    let vt = scalar_to_val_type(sc, is_memory64);
-                    let dst = ctx.bind_value(val_id, vt);
-                    ctx.value_scalars.insert(val_id, sc);
-                    cur_insns.push(Instruction::LocalGet(sub_ctrl));
-                    emit_scalar_load(sc, sub.res_offset, is_memory64, &mut cur_insns);
-                    cur_insns.push(Instruction::LocalSet(dst));
-                } else if let Some((sret_place, sret_tid)) = st_res {
-                    ctx.place_types.insert(sret_place, sret_tid);
-                    if sub.res_bytes > 0 {
-                        let sz = layouts.get(sret_tid).map_or(sub.res_bytes, |l| l.size);
-                        if sz > 0 {
-                            ctx.record_place_ptr(sret_place, &mut cur_insns);
-                            cur_insns.push(Instruction::LocalGet(sub_ctrl));
-                            if sub.res_offset > 0 {
-                                emit_addr_const(sub.res_offset, is_memory64, &mut cur_insns);
-                                emit_addr_add(is_memory64, &mut cur_insns);
+                if let Some((result_value, scalar_type)) = scalar_result {
+                    let value_type = scalar_to_val_type(scalar_type, is_memory64);
+                    let destination_value = ctx.bind_value(result_value, value_type);
+                    ctx.value_scalars.insert(result_value, scalar_type);
+                    block_instructions.push(Instruction::LocalGet(nested_control_pointer));
+                    emit_scalar_load(
+                        scalar_type,
+                        nested_plan.res_offset,
+                        is_memory64,
+                        &mut block_instructions,
+                    );
+                    block_instructions.push(Instruction::LocalSet(destination_value));
+                } else if let Some((result_place, result_type)) = structural_result {
+                    ctx.place_types.insert(result_place, result_type);
+                    if nested_plan.res_bytes > 0 {
+                        let result_byte_count = layouts
+                            .get(result_type)
+                            .map_or(nested_plan.res_bytes, |layout| layout.size);
+                        if result_byte_count > 0 {
+                            ctx.record_place_ptr(result_place, &mut block_instructions);
+                            block_instructions.push(Instruction::LocalGet(nested_control_pointer));
+                            if nested_plan.res_offset > 0 {
+                                emit_addr_const(
+                                    nested_plan.res_offset,
+                                    is_memory64,
+                                    &mut block_instructions,
+                                );
+                                emit_addr_add(is_memory64, &mut block_instructions);
                             }
-                            emit_memory_copy_const_len(sz, is_memory64, &mut cur_insns);
+                            emit_memory_copy_const_len(
+                                result_byte_count,
+                                is_memory64,
+                                &mut block_instructions,
+                            );
                         }
                     }
                 }
@@ -721,18 +767,22 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
             }
 
             if let Some(term) = try_lower_terminator_op(
-                op,
-                blk,
+                operation,
+                block,
                 &block_idx_map,
                 &block_borrowed_places,
                 &mut extra_cfg_blocks,
                 &mut next_cfg_id,
                 &mut ctx,
-                &mut cur_insns,
+                &mut block_instructions,
             )? {
                 term_opt = Some(term);
             } else {
-                crate::wasm::lower::ops::lower_operation(op, &mut ctx, &mut cur_insns)?;
+                crate::wasm::lower::ops::lower_operation(
+                    operation,
+                    &mut ctx,
+                    &mut block_instructions,
+                )?;
             }
         }
         let terminator =
@@ -740,7 +790,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
         cfg_blocks.push(CfgBlock {
             id: cur_id,
             param_locals: cur_params,
-            ops: cur_insns,
+            ops: block_instructions,
             terminator,
         });
     }
@@ -757,8 +807,8 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     // Append spill instructions to each `Park` / `ParkLease` / nested yield block.
     let spill_insns = build_local_spill_insns(ctrl_ptr_local, locals_offset, &ctx.extra_locals);
     for spill_id in &coro_info.spill_sites {
-        if let Some(blk) = cfg_blocks.iter_mut().find(|b| b.id == *spill_id) {
-            blk.ops.extend_from_slice(&spill_insns);
+        if let Some(block) = cfg_blocks.iter_mut().find(|b| b.id == *spill_id) {
+            block.ops.extend_from_slice(&spill_insns);
         }
     }
 
@@ -795,7 +845,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
         init_ops.push(Instruction::LocalSet(sret_loc));
     }
     let orig_entry_cfg_id = block_idx_map
-        .get(&func.entry)
+        .get(&function.entry)
         .copied()
         .unwrap_or(CfgBlockId(0));
     cfg_blocks.push(CfgBlock {
@@ -917,13 +967,13 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     }
 
     let step_def = DefinedFunction {
-        type_idx: step_type_idx,
-        name: Some(format!("worker_step_{}", func.machine.get()).into()),
+        type_idx: step_type_index,
+        name: Some(format!("worker_step_{}", function.machine.get()).into()),
         locals: ctx.extra_locals,
         body: final_body,
     };
     let layout = WorkerCoroutineLayout {
-        machine_id: func.machine,
+        machine_id: function.machine,
         step_func_idx,
         arg_offset: CORO_HEADER_BYTES,
         scalar_arg_offsets,
@@ -941,14 +991,18 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
 
 /// Packs `park_id` (at `+0`, `STATE_TAG_OFFSET`) and `OUTCOME_PARKED` (`1i32`
 /// at `+4`, `OUTCOME_TAG_OFFSET`) into a single little-endian `i64.store`.
-fn emit_coro_mark_parked(ctrl_ptr_local: u32, park_id: i32, out: &mut Vec<Instruction>) {
+fn emit_coro_mark_parked(
+    ctrl_ptr_local: u32,
+    park_id: i32,
+    output_instructions: &mut Vec<Instruction>,
+) {
     const {
         assert!(STATE_TAG_OFFSET == 0 && OUTCOME_TAG_OFFSET == 4);
     }
     let packed = u64::from(park_id as u32) | (u64::from(OUTCOME_PARKED as u32) << 32);
-    out.push(Instruction::LocalGet(ctrl_ptr_local));
-    out.push(Instruction::I64Const(packed as i64));
-    out.push(Instruction::I64Store(MemArg {
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+    output_instructions.push(Instruction::I64Const(packed as i64));
+    output_instructions.push(Instruction::I64Store(MemArg {
         align: 0,
         offset: STATE_TAG_OFFSET,
     }));
@@ -961,9 +1015,9 @@ fn build_local_spill_insns(
     locals_offset: u64,
     extra_locals: &[ValType],
 ) -> Vec<Instruction> {
-    let mut insns = Vec::with_capacity(extra_locals.len() * 3);
-    for (i, vt) in extra_locals.iter().enumerate() {
-        let off = locals_offset + (i as u64) * 8;
+    let mut instructions = Vec::with_capacity(extra_locals.len() * 3);
+    for (extra_local_index, vt) in extra_locals.iter().enumerate() {
+        let off = locals_offset + (extra_local_index as u64) * 8;
         let store_op = match vt {
             ValType::I32 => Instruction::I32Store(MemArg {
                 align: 0,
@@ -983,12 +1037,12 @@ fn build_local_spill_insns(
             }),
             ValType::V128 | ValType::FuncRef | ValType::ExternRef => continue,
         };
-        let local_idx = 1 + i as u32;
-        insns.push(Instruction::LocalGet(ctrl_ptr_local));
-        insns.push(Instruction::LocalGet(local_idx));
-        insns.push(store_op);
+        let local_index = 1 + extra_local_index as u32;
+        instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+        instructions.push(Instruction::LocalGet(local_index));
+        instructions.push(store_op);
     }
-    insns
+    instructions
 }
 
 fn build_local_restore_insns(
@@ -996,9 +1050,9 @@ fn build_local_restore_insns(
     locals_offset: u64,
     extra_locals: &[ValType],
 ) -> Vec<Instruction> {
-    let mut insns = Vec::with_capacity(extra_locals.len() * 3);
-    for (i, vt) in extra_locals.iter().enumerate() {
-        let off = locals_offset + (i as u64) * 8;
+    let mut instructions = Vec::with_capacity(extra_locals.len() * 3);
+    for (extra_local_index, vt) in extra_locals.iter().enumerate() {
+        let off = locals_offset + (extra_local_index as u64) * 8;
         let load_op = match vt {
             ValType::I32 => Instruction::I32Load(MemArg {
                 align: 0,
@@ -1018,12 +1072,12 @@ fn build_local_restore_insns(
             }),
             ValType::V128 | ValType::FuncRef | ValType::ExternRef => continue,
         };
-        let local_idx = 1 + i as u32;
-        insns.push(Instruction::LocalGet(ctrl_ptr_local));
-        insns.push(load_op);
-        insns.push(Instruction::LocalSet(local_idx));
+        let local_index = 1 + extra_local_index as u32;
+        instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+        instructions.push(load_op);
+        instructions.push(Instruction::LocalSet(local_index));
     }
-    insns
+    instructions
 }
 
 pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
@@ -1036,42 +1090,46 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     let is_memory64 = ctx.is_memory64;
-    let addr_ty = ctx.addr_ty;
-    let decl_scalar_params: Vec<ScalarType> = ctx
+    let address_type = ctx.addr_ty;
+    let declaration_scalar_parameters: Vec<ScalarType> = ctx
         .body_plan
         .boundary_machine(boundary)
-        .map(|d| d.scalar_parameters.clone())
+        .map(|declaration| declaration.scalar_parameters.clone())
         .unwrap_or_default();
 
-    let alloc_zeroed_sret = |ctx: &mut FnLowerCtx<'_>,
-                             out: &mut Vec<Instruction>|
+    let allocate_zeroed_structural_result = |ctx: &mut FnLowerCtx<'_>,
+                                             out: &mut Vec<Instruction>|
      -> (u32, Option<StructuralTypeId>, u64) {
         if let Some(AbstractBoundaryResult::Structural(sret)) = result {
             ctx.place_types.insert(sret.place, sret.structural_type);
-            let sz = ctx
+            let result_byte_count = ctx
                 .layouts
                 .get(sret.structural_type)
-                .map_or(ctx.layouts.pointer_size, |l| l.size);
-            let ptr_loc = ctx.alloc_local(addr_ty);
+                .map_or(ctx.layouts.pointer_size, |layout| layout.size);
+            let result_pointer_local = ctx.alloc_local(address_type);
             ctx.record_place_ptr(sret.place, out);
-            out.push(Instruction::LocalSet(ptr_loc));
-            emit_zero_struct(ptr_loc, sz, is_memory64, out);
-            (ptr_loc, Some(sret.structural_type), sz)
+            out.push(Instruction::LocalSet(result_pointer_local));
+            emit_zero_struct(result_pointer_local, result_byte_count, is_memory64, out);
+            (
+                result_pointer_local,
+                Some(sret.structural_type),
+                result_byte_count,
+            )
         } else {
-            let dummy = ctx.alloc_local(addr_ty);
+            let null_pointer_local = ctx.alloc_local(address_type);
             emit_addr_const(0, is_memory64, out);
-            out.push(Instruction::LocalSet(dummy));
-            (dummy, None, 0)
+            out.push(Instruction::LocalSet(null_pointer_local));
+            (null_pointer_local, None, 0)
         }
     };
 
     let load_owner_ctrl_ptr =
         |ctx: &mut FnLowerCtx<'_>, sa: &StructuralArgument, out: &mut Vec<Instruction>| -> u32 {
             let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-            let ctrl_ptr = ctx.alloc_local(addr_ty);
+            let control_pointer = ctx.alloc_local(address_type);
             emit_addr_load(off, is_memory64, out);
-            out.push(Instruction::LocalSet(ctrl_ptr));
-            ctrl_ptr
+            out.push(Instruction::LocalSet(control_pointer));
+            control_pointer
         };
 
     let worker_layouts = ctx.worker_layouts;
@@ -1093,9 +1151,11 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     "FixedActivation::Prepare missing retained backing slice",
                 )]
             })?;
-            let (buf_ptr, buf_len) =
+            let (buffer_pointer, buffer_length) =
                 crate::wasm::lower::ops_ext::resolve_slice_ptr_len(ctx, retained_sa, out);
-            let arg_sa_ptr = if decl_scalar_params.is_empty() && structural_arguments.len() >= 2 {
+            let structural_argument_pointer = if declaration_scalar_parameters.is_empty()
+                && structural_arguments.len() >= 2
+            {
                 Some(
                     crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[0], out)
                         .0,
@@ -1103,24 +1163,25 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             } else {
                 None
             };
-            let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
-            let (ready_cid, ready_fields) = sret_tid_opt
+            let (result_pointer_local, optional_result_type, _) =
+                allocate_zeroed_structural_result(ctx, out);
+            let (ready_cid, ready_fields) = optional_result_type
                 .and_then(|tid| wasm_sum_case_info(ctx, tid, ready.tag))
                 .ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::Prepare missing Wasm sum layout for Ready case",
                     )]
                 })?;
-            let (rej_cid, rej_fields) = sret_tid_opt
+            let (rej_cid, rej_fields) = optional_result_type
                 .and_then(|tid| wasm_sum_case_info(ctx, tid, rejected.tag))
                 .ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::Prepare missing Wasm sum layout for Rejected case",
                     )]
                 })?;
-            let sret_tid = sret_tid_opt.unwrap();
+            let structural_result_type = optional_result_type.unwrap();
 
-            out.push(Instruction::LocalGet(buf_len));
+            out.push(Instruction::LocalGet(buffer_length));
             emit_addr_const(layout.total_retained_bytes, is_memory64, out);
             out.push(if is_memory64 {
                 Instruction::I64LtU
@@ -1130,27 +1191,55 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             out.push(Instruction::If(BlockType::Empty));
             {
                 // Rejected: write Wasm sum tag, original arguments, original retained slice.
-                emit_write_sum_tag(ctx.layouts, sret_tid, rej_cid, sret_ptr, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    rej_cid,
+                    result_pointer_local,
+                    out,
+                );
                 let (rej_arg_off, rej_arg_sz) = rej_fields[0];
                 let (rej_ret_off, _) = rej_fields[1];
                 if let (Some(&arg_v), Some(&arg_sc)) =
-                    (arguments.first(), decl_scalar_params.first())
+                    (arguments.first(), declaration_scalar_parameters.first())
                 {
                     let vt = scalar_to_val_type(arg_sc, is_memory64);
                     let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
-                    emit_store_scalar_to_mem(sret_ptr, rej_arg_off, vloc, arg_sc, is_memory64, out);
-                } else if let Some(sa0) = arg_sa_ptr {
-                    emit_copy_bytes(sret_ptr, rej_arg_off, sa0, 0, rej_arg_sz, is_memory64, out);
+                    emit_store_scalar_to_mem(
+                        result_pointer_local,
+                        rej_arg_off,
+                        vloc,
+                        arg_sc,
+                        is_memory64,
+                        out,
+                    );
+                } else if let Some(sa0) = structural_argument_pointer {
+                    emit_copy_bytes(
+                        result_pointer_local,
+                        rej_arg_off,
+                        sa0,
+                        0,
+                        rej_arg_sz,
+                        is_memory64,
+                        out,
+                    );
                 }
-                emit_store_slice_field(sret_ptr, rej_ret_off, buf_ptr, buf_len, is_memory64, out);
+                emit_store_slice_field(
+                    result_pointer_local,
+                    rej_ret_off,
+                    buffer_pointer,
+                    buffer_length,
+                    is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::Else);
             {
                 // Ready: initialize header inside retained buffer, copy arguments, return Ready owner.
                 emit_init_coro_header(
-                    buf_ptr,
-                    buf_ptr,
-                    buf_len,
+                    buffer_pointer,
+                    buffer_pointer,
+                    buffer_length,
                     layout.reply_offset,
                     is_memory64,
                     out,
@@ -1160,14 +1249,34 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                 {
                     let vt = scalar_to_val_type(arg_sc, is_memory64);
                     let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
-                    emit_store_scalar_to_mem(buf_ptr, arg_off, vloc, arg_sc, is_memory64, out);
-                } else if let (Some(sa0), Some(&(arg_off, arg_sz))) =
-                    (arg_sa_ptr, layout.struct_arg_offsets.first())
-                {
-                    emit_copy_bytes(buf_ptr, arg_off, sa0, 0, arg_sz, is_memory64, out);
+                    emit_store_scalar_to_mem(
+                        buffer_pointer,
+                        arg_off,
+                        vloc,
+                        arg_sc,
+                        is_memory64,
+                        out,
+                    );
+                } else if let (Some(sa0), Some(&(arg_off, arg_sz))) = (
+                    structural_argument_pointer,
+                    layout.struct_arg_offsets.first(),
+                ) {
+                    emit_copy_bytes(buffer_pointer, arg_off, sa0, 0, arg_sz, is_memory64, out);
                 }
-                emit_write_sum_tag(ctx.layouts, sret_tid, ready_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, ready_fields[0].0, buf_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    ready_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    ready_fields[0].0,
+                    buffer_pointer,
+                    is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::End);
         }
@@ -1183,24 +1292,25 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     worker
                 ))]
             })?;
-            let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
-            let sret_tid = sret_tid_opt.ok_or_else(|| {
+            let control_pointer = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
+            let (result_pointer_local, optional_result_type, _) =
+                allocate_zeroed_structural_result(ctx, out);
+            let structural_result_type = optional_result_type.ok_or_else(|| {
                 vec![Diagnostic::error(
                     "FixedActivation::Step missing Wasm sret type",
                 )]
             })?;
-            out.push(Instruction::LocalGet(ctrl_ptr));
+            out.push(Instruction::LocalGet(control_pointer));
             out.push(Instruction::Call(layout.step_func_idx));
 
             emit_step_outcome_store(
-                ctrl_ptr,
+                control_pointer,
                 StepOutcomeLayout {
-                    sret_ptr,
-                    sret_tid,
+                    result_pointer_local,
+                    structural_result_type,
                     returned_tag: returned.tag,
                     parked_tag: parked.tag,
-                    res_offset: layout.res_offset,
+                    result_byte_offset: layout.res_offset,
                 },
                 is_memory64,
                 ctx,
@@ -1220,20 +1330,21 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     worker
                 ))]
             })?;
-            let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let (exec_ptr, exec_len) = crate::wasm::lower::ops_ext::resolve_slice_ptr_len(
+            let control_pointer = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
+            let (exec_pointer, exec_len) = crate::wasm::lower::ops_ext::resolve_slice_ptr_len(
                 ctx,
                 &structural_arguments[1],
                 out,
             );
-            let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
-            let sret_tid = sret_tid_opt.ok_or_else(|| {
+            let (result_pointer_local, optional_result_type, _) =
+                allocate_zeroed_structural_result(ctx, out);
+            let structural_result_type = optional_result_type.ok_or_else(|| {
                 vec![Diagnostic::error(
                     "FixedActivation::StepSplit missing Wasm sret type",
                 )]
             })?;
-            let (rej_cid, rej_fields) = wasm_sum_case_info(ctx, sret_tid, rejected.tag)
-                .ok_or_else(|| {
+            let (rej_cid, rej_fields) =
+                wasm_sum_case_info(ctx, structural_result_type, rejected.tag).ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::StepSplit missing Wasm sum layout for Rejected case",
                     )]
@@ -1248,13 +1359,25 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             });
             out.push(Instruction::If(BlockType::Empty));
             {
-                emit_write_sum_tag(ctx.layouts, sret_tid, rej_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, rej_fields[0].0, ctrl_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    rej_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    rej_fields[0].0,
+                    control_pointer,
+                    is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::Else);
             {
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::LocalGet(exec_ptr));
+                out.push(Instruction::LocalGet(control_pointer));
+                out.push(Instruction::LocalGet(exec_pointer));
                 if !is_memory64 {
                     out.push(Instruction::I64ExtendI32U);
                 }
@@ -1262,7 +1385,7 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     align: 0,
                     offset: CORO_EXEC_PTR_OFFSET,
                 }));
-                out.push(Instruction::LocalGet(ctrl_ptr));
+                out.push(Instruction::LocalGet(control_pointer));
                 out.push(Instruction::LocalGet(exec_len));
                 if !is_memory64 {
                     out.push(Instruction::I64ExtendI32U);
@@ -1271,17 +1394,17 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     align: 0,
                     offset: CORO_EXEC_LEN_OFFSET,
                 }));
-                out.push(Instruction::LocalGet(ctrl_ptr));
+                out.push(Instruction::LocalGet(control_pointer));
                 out.push(Instruction::Call(layout.step_func_idx));
 
                 emit_step_outcome_store(
-                    ctrl_ptr,
+                    control_pointer,
                     StepOutcomeLayout {
-                        sret_ptr,
-                        sret_tid,
+                        result_pointer_local,
+                        structural_result_type,
                         returned_tag: returned.tag,
                         parked_tag: parked.tag,
-                        res_offset: layout.res_offset,
+                        result_byte_offset: layout.res_offset,
                     },
                     is_memory64,
                     ctx,
@@ -1299,27 +1422,28 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             mismatch,
             ..
         } => {
-            let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let (permit_ptr, _) =
+            let control_pointer = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
+            let (permit_pointer, _) =
                 crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
             let permit_anchor = ctx.alloc_local(ValType::I64);
-            emit_load_uint_to_i64(permit_ptr, u64::from(anchor.offset), anchor.bytes, out);
+            emit_load_uint_to_i64(permit_pointer, u64::from(anchor.offset), anchor.bytes, out);
             out.push(Instruction::LocalSet(permit_anchor));
             let expected_lease_meta = (u64::from(*mode) << 32) | u64::from(payload_type.0);
-            let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
-            let sret_tid = sret_tid_opt.ok_or_else(|| {
+            let (result_pointer_local, optional_result_type, _) =
+                allocate_zeroed_structural_result(ctx, out);
+            let structural_result_type = optional_result_type.ok_or_else(|| {
                 vec![Diagnostic::error(
                     "FixedActivation::OpenLease missing Wasm sret type",
                 )]
             })?;
-            let (leased_cid, leased_fields) = wasm_sum_case_info(ctx, sret_tid, leased.tag)
-                .ok_or_else(|| {
+            let (leased_cid, leased_fields) =
+                wasm_sum_case_info(ctx, structural_result_type, leased.tag).ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::OpenLease missing Wasm sum layout for Leased case",
                     )]
                 })?;
-            let (mis_cid, mis_fields) = wasm_sum_case_info(ctx, sret_tid, mismatch.tag)
-                .ok_or_else(|| {
+            let (mis_cid, mis_fields) =
+                wasm_sum_case_info(ctx, structural_result_type, mismatch.tag).ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::OpenLease missing Wasm sum layout for Mismatch case",
                     )]
@@ -1328,7 +1452,7 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             // Check: ctrl_ptr != 0 && outcome == PARKED && anchor == permit_anchor
             //        && lease_meta == expected_lease_meta && reply_type == expected_reply_type
             emit_open_lease_guard(
-                ctrl_ptr,
+                control_pointer,
                 permit_anchor,
                 expected_lease_meta,
                 u64::from(reply_type.0),
@@ -1338,17 +1462,41 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
 
             out.push(Instruction::If(BlockType::Empty));
             {
-                emit_write_sum_tag(ctx.layouts, sret_tid, leased_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, leased_fields[0].0, ctrl_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    leased_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    leased_fields[0].0,
+                    control_pointer,
+                    is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::Else);
             {
-                emit_write_sum_tag(ctx.layouts, sret_tid, mis_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, mis_fields[0].0, ctrl_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    mis_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    mis_fields[0].0,
+                    control_pointer,
+                    is_memory64,
+                    out,
+                );
                 emit_copy_bytes(
-                    sret_ptr,
+                    result_pointer_local,
                     mis_fields[1].0,
-                    permit_ptr,
+                    permit_pointer,
                     0,
                     mis_fields[1].1,
                     is_memory64,
@@ -1358,14 +1506,14 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             out.push(Instruction::End);
         }
         FixedActivationAction::LeaseGet { .. } => {
-            let lease_holder_ptr = crate::wasm::lower::ops_ext::resolve_borrowed_target_ptr(
+            let lease_holder_pointer = crate::wasm::lower::ops_ext::resolve_borrowed_target_ptr(
                 ctx,
                 &structural_arguments[0],
                 out,
             );
-            let (sret_ptr, _, _) = alloc_zeroed_sret(ctx, out);
-            out.push(Instruction::LocalGet(sret_ptr));
-            out.push(Instruction::LocalGet(lease_holder_ptr));
+            let (result_pointer_local, _, _) = allocate_zeroed_structural_result(ctx, out);
+            out.push(Instruction::LocalGet(result_pointer_local));
+            out.push(Instruction::LocalGet(lease_holder_pointer));
             emit_addr_load(0, is_memory64, out);
             out.push(Instruction::I64Load(MemArg {
                 align: 0,
@@ -1388,13 +1536,15 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             mismatch,
             ..
         } => {
-            let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let (permit_ptr, _) =
+            let control_pointer = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
+            let (permit_pointer, _) =
                 crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
             let permit_anchor = ctx.alloc_local(ValType::I64);
-            emit_load_uint_to_i64(permit_ptr, u64::from(anchor.offset), anchor.bytes, out);
+            emit_load_uint_to_i64(permit_pointer, u64::from(anchor.offset), anchor.bytes, out);
             out.push(Instruction::LocalSet(permit_anchor));
-            let val_sa_ptr = if decl_scalar_params.is_empty() && structural_arguments.len() >= 3 {
+            let structural_value_pointer = if declaration_scalar_parameters.is_empty()
+                && structural_arguments.len() >= 3
+            {
                 Some(
                     crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[2], out)
                         .0,
@@ -1402,27 +1552,28 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             } else {
                 None
             };
-            let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
-            let sret_tid = sret_tid_opt.ok_or_else(|| {
+            let (result_pointer_local, optional_result_type, _) =
+                allocate_zeroed_structural_result(ctx, out);
+            let structural_result_type = optional_result_type.ok_or_else(|| {
                 vec![Diagnostic::error(
                     "FixedActivation::Resume missing Wasm sret type",
                 )]
             })?;
-            let (ready_cid, ready_fields) = wasm_sum_case_info(ctx, sret_tid, ready.tag)
-                .ok_or_else(|| {
+            let (ready_cid, ready_fields) =
+                wasm_sum_case_info(ctx, structural_result_type, ready.tag).ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::Resume missing Wasm sum layout for Ready case",
                     )]
                 })?;
-            let (mis_cid, mis_fields) = wasm_sum_case_info(ctx, sret_tid, mismatch.tag)
-                .ok_or_else(|| {
+            let (mis_cid, mis_fields) =
+                wasm_sum_case_info(ctx, structural_result_type, mismatch.tag).ok_or_else(|| {
                     vec![Diagnostic::error(
                         "FixedActivation::Resume missing Wasm sum layout for Mismatch case",
                     )]
                 })?;
 
             emit_resume_guard(
-                ctrl_ptr,
+                control_pointer,
                 permit_anchor,
                 u64::from(reply_type.0),
                 u64::from(*reply_bytes),
@@ -1432,8 +1583,8 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
 
             out.push(Instruction::If(BlockType::Empty));
             {
-                let reply_dst = ctx.alloc_local(addr_ty);
-                out.push(Instruction::LocalGet(ctrl_ptr));
+                let reply_dst = ctx.alloc_local(address_type);
+                out.push(Instruction::LocalGet(control_pointer));
                 out.push(Instruction::I64Load(MemArg {
                     align: 0,
                     offset: REPLY_SLOT_OFFSET,
@@ -1443,12 +1594,12 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                 }
                 out.push(Instruction::LocalSet(reply_dst));
                 if let (Some(&arg_v), Some(&arg_sc)) =
-                    (arguments.first(), decl_scalar_params.first())
+                    (arguments.first(), declaration_scalar_parameters.first())
                 {
                     let vt = scalar_to_val_type(arg_sc, is_memory64);
                     let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
                     emit_store_scalar_to_mem(reply_dst, 0, vloc, arg_sc, is_memory64, out);
-                } else if let Some(sa2) = val_sa_ptr {
+                } else if let Some(sa2) = structural_value_pointer {
                     emit_copy_bytes(
                         reply_dst,
                         0,
@@ -1459,44 +1610,68 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                         out,
                     );
                 }
-                out.push(Instruction::LocalGet(ctrl_ptr));
+                out.push(Instruction::LocalGet(control_pointer));
                 out.push(Instruction::I32Const(OUTCOME_RETURNED));
                 out.push(Instruction::I32Store(MemArg {
                     align: 0,
                     offset: OUTCOME_TAG_OFFSET,
                 }));
-                emit_write_sum_tag(ctx.layouts, sret_tid, ready_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, ready_fields[0].0, ctrl_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    ready_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    ready_fields[0].0,
+                    control_pointer,
+                    is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::Else);
             {
-                emit_write_sum_tag(ctx.layouts, sret_tid, mis_cid, sret_ptr, out);
-                emit_store_addr_field(sret_ptr, mis_fields[0].0, ctrl_ptr, is_memory64, out);
+                emit_write_sum_tag(
+                    ctx.layouts,
+                    structural_result_type,
+                    mis_cid,
+                    result_pointer_local,
+                    out,
+                );
+                emit_store_addr_field(
+                    result_pointer_local,
+                    mis_fields[0].0,
+                    control_pointer,
+                    is_memory64,
+                    out,
+                );
                 emit_copy_bytes(
-                    sret_ptr,
+                    result_pointer_local,
                     mis_fields[1].0,
-                    permit_ptr,
+                    permit_pointer,
                     0,
                     mis_fields[1].1,
                     is_memory64,
                     out,
                 );
                 if let (Some(&arg_v), Some(&arg_sc)) =
-                    (arguments.first(), decl_scalar_params.first())
+                    (arguments.first(), declaration_scalar_parameters.first())
                 {
                     let vt = scalar_to_val_type(arg_sc, is_memory64);
                     let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
                     emit_store_scalar_to_mem(
-                        sret_ptr,
+                        result_pointer_local,
                         mis_fields[2].0,
                         vloc,
                         arg_sc,
                         is_memory64,
                         out,
                     );
-                } else if let Some(sa2) = val_sa_ptr {
+                } else if let Some(sa2) = structural_value_pointer {
                     emit_copy_bytes(
-                        sret_ptr,
+                        result_pointer_local,
                         mis_fields[2].0,
                         sa2,
                         0,
@@ -1509,9 +1684,9 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
             out.push(Instruction::End);
         }
         FixedActivationAction::ResumeLease { reply_bytes, .. } => {
-            let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let reply_dst = ctx.alloc_local(addr_ty);
-            out.push(Instruction::LocalGet(ctrl_ptr));
+            let control_pointer = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
+            let reply_dst = ctx.alloc_local(address_type);
+            out.push(Instruction::LocalGet(control_pointer));
             out.push(Instruction::I64Load(MemArg {
                 align: 0,
                 offset: REPLY_SLOT_OFFSET,
@@ -1520,7 +1695,9 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                 out.push(Instruction::I32WrapI64);
             }
             out.push(Instruction::LocalSet(reply_dst));
-            if let (Some(&arg_v), Some(&arg_sc)) = (arguments.first(), decl_scalar_params.first()) {
+            if let (Some(&arg_v), Some(&arg_sc)) =
+                (arguments.first(), declaration_scalar_parameters.first())
+            {
                 let vt = scalar_to_val_type(arg_sc, is_memory64);
                 let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
                 emit_store_scalar_to_mem(reply_dst, 0, vloc, arg_sc, is_memory64, out);
@@ -1537,14 +1714,14 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
                     out,
                 );
             }
-            out.push(Instruction::LocalGet(ctrl_ptr));
+            out.push(Instruction::LocalGet(control_pointer));
             out.push(Instruction::I32Const(OUTCOME_RETURNED));
             out.push(Instruction::I32Store(MemArg {
                 align: 0,
                 offset: OUTCOME_TAG_OFFSET,
             }));
-            let (sret_ptr, _, _) = alloc_zeroed_sret(ctx, out);
-            emit_store_addr_field(sret_ptr, 0, ctrl_ptr, is_memory64, out);
+            let (result_pointer_local, _, _) = allocate_zeroed_structural_result(ctx, out);
+            emit_store_addr_field(result_pointer_local, 0, control_pointer, is_memory64, out);
         }
         FixedActivationAction::Park { .. } | FixedActivationAction::ParkLease { .. } => {
             return Err(vec![Diagnostic::error(
@@ -1556,11 +1733,11 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
 }
 
 fn wasm_sum_case_info(
-    ctx: &FnLowerCtx<'_>,
-    sret_tid: StructuralTypeId,
+    context: &FnLowerCtx<'_>,
+    structural_result_type: StructuralTypeId,
     case_tag: u64,
 ) -> Option<(StructuralCaseId, Vec<(u64, u64)>)> {
-    let layout = ctx.layouts.get(sret_tid)?;
+    let layout = context.layouts.get(structural_result_type)?;
     let WasmTypeLayoutKind::Sum { cases, .. } = &layout.kind else {
         return None;
     };
@@ -1568,10 +1745,10 @@ fn wasm_sum_case_info(
         .iter()
         .find(|c| c.tag_value == case_tag as i64)
         .or_else(|| cases.get(case_tag as usize))?;
-    let decl = ctx.body_plan.structural_type(sret_tid)?;
-    let decl_cases = decl.shape.cases();
-    let decl_case = decl_cases.get(case_layout.ordinal)?;
-    let fields = decl_case
+    let declaration = context.body_plan.structural_type(structural_result_type)?;
+    let declaration_cases = declaration.shape.cases();
+    let declaration_case = declaration_cases.get(case_layout.ordinal)?;
+    let fields = declaration_case
         .fields
         .iter()
         .zip(&case_layout.fields)
@@ -1582,193 +1759,215 @@ fn wasm_sum_case_info(
 }
 
 fn emit_open_lease_guard(
-    ctrl_ptr: u32,
+    control_pointer: u32,
     permit_anchor: u32,
     expected_lease_meta: u64,
     expected_reply_type: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(ctrl_ptr));
+    output_instructions.push(Instruction::LocalGet(control_pointer));
     if is_memory64 {
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::I64Ne);
+        output_instructions.push(Instruction::I64Const(0));
+        output_instructions.push(Instruction::I64Ne);
     }
-    out.push(Instruction::If(BlockType::Val(ValType::I32)));
+    output_instructions.push(Instruction::If(BlockType::Val(ValType::I32)));
     {
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I32Load(MemArg {
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I32Load(MemArg {
             align: 0,
             offset: OUTCOME_TAG_OFFSET,
         }));
-        out.push(Instruction::I32Const(OUTCOME_PARKED));
-        out.push(Instruction::I32Eq);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::I32Const(OUTCOME_PARKED));
+        output_instructions.push(Instruction::I32Eq);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: ANCHOR_OFFSET,
         }));
-        out.push(Instruction::LocalGet(permit_anchor));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::LocalGet(permit_anchor));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: LEASE_LEN_OFFSET,
         }));
-        out.push(Instruction::I64Const(expected_lease_meta as i64));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::I64Const(expected_lease_meta as i64));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: CORO_REPLY_TYPE_OFFSET,
         }));
-        out.push(Instruction::I64Const(expected_reply_type as i64));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
+        output_instructions.push(Instruction::I64Const(expected_reply_type as i64));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
     }
-    out.push(Instruction::Else);
-    out.push(Instruction::I32Const(0));
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::Else);
+    output_instructions.push(Instruction::I32Const(0));
+    output_instructions.push(Instruction::End);
 }
 
 fn emit_resume_guard(
-    ctrl_ptr: u32,
+    control_pointer: u32,
     permit_anchor: u32,
     expected_reply_type: u64,
     expected_reply_bytes: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(ctrl_ptr));
+    output_instructions.push(Instruction::LocalGet(control_pointer));
     if is_memory64 {
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::I64Ne);
+        output_instructions.push(Instruction::I64Const(0));
+        output_instructions.push(Instruction::I64Ne);
     }
-    out.push(Instruction::If(BlockType::Val(ValType::I32)));
+    output_instructions.push(Instruction::If(BlockType::Val(ValType::I32)));
     {
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I32Load(MemArg {
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I32Load(MemArg {
             align: 0,
             offset: OUTCOME_TAG_OFFSET,
         }));
-        out.push(Instruction::I32Const(OUTCOME_PARKED));
-        out.push(Instruction::I32Eq);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::I32Const(OUTCOME_PARKED));
+        output_instructions.push(Instruction::I32Eq);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: ANCHOR_OFFSET,
         }));
-        out.push(Instruction::LocalGet(permit_anchor));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::LocalGet(permit_anchor));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: LEASE_LEN_OFFSET,
         }));
-        out.push(Instruction::I64Eqz);
-        out.push(Instruction::I32And);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::I64Eqz);
+        output_instructions.push(Instruction::I32And);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: CORO_REPLY_TYPE_OFFSET,
         }));
-        out.push(Instruction::I64Const(expected_reply_type as i64));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        output_instructions.push(Instruction::I64Const(expected_reply_type as i64));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: CORO_REPLY_BYTES_OFFSET,
         }));
-        out.push(Instruction::I64Const(expected_reply_bytes as i64));
-        out.push(Instruction::I64Eq);
-        out.push(Instruction::I32And);
+        output_instructions.push(Instruction::I64Const(expected_reply_bytes as i64));
+        output_instructions.push(Instruction::I64Eq);
+        output_instructions.push(Instruction::I32And);
     }
-    out.push(Instruction::Else);
-    out.push(Instruction::I32Const(0));
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::Else);
+    output_instructions.push(Instruction::I32Const(0));
+    output_instructions.push(Instruction::End);
 }
 
 #[derive(Clone, Copy)]
 struct StepOutcomeLayout {
-    sret_ptr: u32,
-    sret_tid: StructuralTypeId,
+    result_pointer_local: u32,
+    structural_result_type: StructuralTypeId,
     returned_tag: u64,
     parked_tag: u64,
-    res_offset: u64,
+    result_byte_offset: u64,
 }
 
 fn emit_step_outcome_store(
-    ctrl_ptr: u32,
+    control_pointer: u32,
     outcome: StepOutcomeLayout,
     is_memory64: bool,
-    ctx: &mut FnLowerCtx<'_>,
-    out: &mut Vec<Instruction>,
+    context: &mut FnLowerCtx<'_>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     let StepOutcomeLayout {
-        sret_ptr,
-        sret_tid,
+        result_pointer_local,
+        structural_result_type,
         returned_tag,
         parked_tag,
-        res_offset,
+        result_byte_offset,
     } = outcome;
-    let (ret_cid, ret_fields) =
-        wasm_sum_case_info(ctx, sret_tid, returned_tag).ok_or_else(|| {
+    let (returned_case, returned_fields) =
+        wasm_sum_case_info(context, structural_result_type, returned_tag).ok_or_else(|| {
             vec![Diagnostic::error(
                 "FixedActivation::Step missing Wasm sum layout for Returned case",
             )]
         })?;
-    let (parked_cid, parked_fields) =
-        wasm_sum_case_info(ctx, sret_tid, parked_tag).ok_or_else(|| {
+    let (parked_case, parked_fields) =
+        wasm_sum_case_info(context, structural_result_type, parked_tag).ok_or_else(|| {
             vec![Diagnostic::error(
                 "FixedActivation::Step missing Wasm sum layout for Parked case",
             )]
         })?;
-    let ptr_sz = if is_memory64 { 8 } else { 4 };
+    let pointer_byte_count = if is_memory64 { 8 } else { 4 };
     // Consumes top-of-stack `step_func` outcome directly (`0 == OUTCOME_RETURNED`).
-    out.push(Instruction::I32Eqz);
-    out.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::I32Eqz);
+    output_instructions.push(Instruction::If(BlockType::Empty));
     {
-        emit_write_sum_tag(ctx.layouts, sret_tid, ret_cid, sret_ptr, out);
-        emit_copy_bytes(
-            sret_ptr,
-            ret_fields[0].0,
-            ctrl_ptr,
-            res_offset,
-            ret_fields[0].1,
-            is_memory64,
-            out,
+        emit_write_sum_tag(
+            context.layouts,
+            structural_result_type,
+            returned_case,
+            result_pointer_local,
+            output_instructions,
         );
-        out.push(Instruction::LocalGet(sret_ptr));
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        emit_copy_bytes(
+            result_pointer_local,
+            returned_fields[0].0,
+            control_pointer,
+            result_byte_offset,
+            returned_fields[0].1,
+            is_memory64,
+            output_instructions,
+        );
+        output_instructions.push(Instruction::LocalGet(result_pointer_local));
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: CORO_RETAINED_PTR_OFFSET,
         }));
         if !is_memory64 {
-            out.push(Instruction::I32WrapI64);
+            output_instructions.push(Instruction::I32WrapI64);
         }
-        emit_addr_store(ret_fields[1].0, is_memory64, out);
-        out.push(Instruction::LocalGet(sret_ptr));
-        out.push(Instruction::LocalGet(ctrl_ptr));
-        out.push(Instruction::I64Load(MemArg {
+        emit_addr_store(returned_fields[1].0, is_memory64, output_instructions);
+        output_instructions.push(Instruction::LocalGet(result_pointer_local));
+        output_instructions.push(Instruction::LocalGet(control_pointer));
+        output_instructions.push(Instruction::I64Load(MemArg {
             align: 0,
             offset: CORO_RETAINED_LEN_OFFSET,
         }));
         if !is_memory64 {
-            out.push(Instruction::I32WrapI64);
+            output_instructions.push(Instruction::I32WrapI64);
         }
-        emit_addr_store(ret_fields[1].0 + ptr_sz, is_memory64, out);
+        emit_addr_store(
+            returned_fields[1].0 + pointer_byte_count,
+            is_memory64,
+            output_instructions,
+        );
     }
-    out.push(Instruction::Else);
+    output_instructions.push(Instruction::Else);
     {
-        emit_write_sum_tag(ctx.layouts, sret_tid, parked_cid, sret_ptr, out);
-        emit_store_addr_field(sret_ptr, parked_fields[0].0, ctrl_ptr, is_memory64, out);
+        emit_write_sum_tag(
+            context.layouts,
+            structural_result_type,
+            parked_case,
+            result_pointer_local,
+            output_instructions,
+        );
+        emit_store_addr_field(
+            result_pointer_local,
+            parked_fields[0].0,
+            control_pointer,
+            is_memory64,
+            output_instructions,
+        );
     }
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::End);
     Ok(())
 }
 

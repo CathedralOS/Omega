@@ -44,20 +44,20 @@ public machine stored_reference_access(
 // Mirrors `descriptor_geometry_matches(source, destination)`.
 public machine descriptor_geometry_matches(
     source: ViewShapeSpec,
-    dest: ViewShapeSpec
+    destination: ViewShapeSpec
 ) -> bool8 {
-    let outcome: bool8 = match source.kind != dest.kind {
+    let outcome: bool8 = match source.kind != destination.kind {
         true -> false,
         false -> {
             match source.kind == RV_SHAPE_ELEMENT_VIEW {
                 true -> {
-                    source.payload_type_id == dest.payload_type_id
+                    source.payload_type_id == destination.payload_type_id
                 },
                 false -> {
                     match source.kind == RV_SHAPE_BORROWED_BYTES {
                         true -> true,
                         false -> {
-                            source.kind == RV_SHAPE_BOUNDED_BYTES && source.byte_capacity == dest.byte_capacity
+                            source.kind == RV_SHAPE_BOUNDED_BYTES && source.byte_capacity == destination.byte_capacity
                         }
                     }
                 }
@@ -108,15 +108,15 @@ public machine descriptor_reborrow_shapes_match(
 public machine mutability_upgrade_shapes_match(
     source: ViewShapeSpec,
     source_occurrence_access: u8,
-    dest: ViewShapeSpec
+    destination: ViewShapeSpec
 ) -> bool8 {
-    let outcome: bool8 = match source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
+    let outcome: bool8 = match source.kind == RV_SHAPE_REFERENCE && destination.kind == RV_SHAPE_REFERENCE {
         true -> {
-            source.access == RV_ACCESS_SHARED && dest.access == RV_ACCESS_MUTABLE && source.payload_type_id == dest.payload_type_id
+            source.access == RV_ACCESS_SHARED && destination.access == RV_ACCESS_MUTABLE && source.payload_type_id == destination.payload_type_id
         },
         false -> {
-            let eff_src: u8 = fallback_access(stored_reference_access(source), source_occurrence_access);
-            descriptor_geometry_matches(source, dest) && eff_src == RV_ACCESS_SHARED && stored_reference_access(dest) == RV_ACCESS_MUTABLE
+            let eff_source: u8 = fallback_access(stored_reference_access(source), source_occurrence_access);
+            descriptor_geometry_matches(source, destination) && eff_source == RV_ACCESS_SHARED && stored_reference_access(destination) == RV_ACCESS_MUTABLE
         }
     };
     outcome

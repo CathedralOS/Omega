@@ -12,7 +12,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
-use {omega_source_text}/source_text.omg as src;
+use {omega_source_text}/source_text.omg;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {stage01_machines_and_math_bindings}/clauses/effects.omg as services;
@@ -24,7 +24,7 @@ use {stage01_statements_and_transitions}/patterns/pattern_fields.omg as fields;
 use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 
@@ -133,7 +133,7 @@ public data Reason [copy] {
     case Domain(issue: DomainError);
     case StableIdentity;
     case Data(issue: DataError);
-    case TypeReference(issue: |refs|::TypeError);
+    case TypeReference(issue: |references|::TypeError);
     case Token(code: u8);
     case Expression(issue: |expr_state|::ExpressionError);
     case DiscardNonCall;
@@ -351,11 +351,11 @@ public machine expression_error(
 public machine type_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    problem: |refs|::TypeError
+    problem: |references|::TypeError
 ) -> ParseError {
     transition problem {
-        |refs|::TypeError::Expected { code } -> token(stream, cursor, code),
-        |refs|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
+        |references|::TypeError::Expected { code } -> token(stream, cursor, code),
+        |references|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
         _ -> here(stream, cursor, Reason::TypeReference { issue: problem })
     }
 }
@@ -487,8 +487,8 @@ machine operator_choices(
     let outcome: u64 = match index == |semantics|::OP_COUNT {
         true -> used,
         false -> {
-            let space: u64 = |src|::append_bytes(out, used, " ");
-            let next: u64 = |src|::append_bytes(out, space, |semantics|::operator_symbol(index as u8));
+            let space: u64 = |source_text|::append_bytes(out, used, " ");
+            let next: u64 = |source_text|::append_bytes(out, space, |semantics|::operator_symbol(index as u8));
             operator_choices(out, next, index + 1)
         }
     };
@@ -689,15 +689,15 @@ machine append_expected(
                 _ -> ""
             };
             match lexeme.length == 0 {
-                true -> |src|::append_bytes(out, used, describe_token(kind)),
+                true -> |source_text|::append_bytes(out, used, describe_token(kind)),
                 false -> {
-                    let opening: u64 = |src|::append_bytes(out, used, "`");
-                    let spelling: u64 = |src|::append_bytes(out, opening, lexeme);
-                    |src|::append_bytes(out, spelling, "`")
+                    let opening: u64 = |source_text|::append_bytes(out, used, "`");
+                    let spelling: u64 = |source_text|::append_bytes(out, opening, lexeme);
+                    |source_text|::append_bytes(out, spelling, "`")
                 }
             }
         },
-        _ -> |src|::append_bytes(out, used, expected_name(reason))
+        _ -> |source_text|::append_bytes(out, used, expected_name(reason))
     };
     outcome
 }
@@ -711,25 +711,25 @@ machine expected_token(
 {
     let outcome: u64 = match {
         error.found == |tokens|::TAG_INVALID && (error.reason in Reason::Assembly || error.reason in Reason::Declaration) -> {
-            let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
+            let prefix: u64 = |source_text|::append_bytes(out, 0, "expected ");
             let expected: u64 = append_expected(out, prefix, error.reason);
-            |src|::append_bytes(out, expected, ", found EOF")
+            |source_text|::append_bytes(out, expected, ", found EOF")
         },
-        error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
+        error.found == |tokens|::TAG_INVALID -> |source_text|::append_bytes(out, 0, "expected token, found EOF"),
         error.start <= error.end && error.end <= source.length -> {
-            let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
+            let prefix: u64 = |source_text|::append_bytes(out, 0, "expected ");
             let expected: u64 = append_expected(out, prefix, error.reason);
-            let separator: u64 = |src|::append_bytes(out, expected, ", found ");
+            let separator: u64 = |source_text|::append_bytes(out, expected, ", found ");
             let found: |tokens|::TokenKind = |tokens|::compact_decode(error.found);
-            let description: u64 = |src|::append_bytes(out, separator, describe_token(found));
+            let description: u64 = |source_text|::append_bytes(out, separator, describe_token(found));
             match found {
                 |tokens|::TokenKind::StringLiteral -> description,
                 |tokens|::TokenKind::Whitespace -> description,
                 |tokens|::TokenKind::Comment { .. } -> description,
                 _ -> {
-                    let opening: u64 = |src|::append_bytes(out, description, " `");
-                    let spelling: u64 = |src|::append_bytes(out, opening, @source[(error.start as u64)..(error.end as u64)]);
-                    |src|::append_bytes(out, spelling, "`")
+                    let opening: u64 = |source_text|::append_bytes(out, description, " `");
+                    let spelling: u64 = |source_text|::append_bytes(out, opening, @source[(error.start as u64)..(error.end as u64)]);
+                    |source_text|::append_bytes(out, spelling, "`")
                 }
             }
         },
@@ -747,39 +747,43 @@ machine property_message(
 {
     let outcome: u64 = match issue {
         |props|::PropertyError::Unknown { word } -> {
-            let left: u64 = |src|::append_bytes(out, 0, "unknown type property `");
-            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, word));
-            |src|::append_bytes(out, right, "`; declared properties are `copy`, `linear`, and `erased`")
+            let left: u64 = |source_text|::append_bytes(out, 0, "unknown type property `");
+            let right: u64 = |source_text|::append_bytes(out, left, |text|::spelling(source, word));
+            |source_text|::append_bytes(out, right, "`; declared properties are `copy`, `linear`, and `erased`")
         },
         |props|::PropertyError::Duplicate { word } -> {
-            let first: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
-            let second: u64 = |src|::append_bytes(out, first, |text|::spelling(source, word));
-            |src|::append_bytes(out, second, "`")
+            let first: u64 = |source_text|::append_bytes(out, 0, "duplicate type property `");
+            let second: u64 = |source_text|::append_bytes(out, first, |text|::spelling(source, word));
+            |source_text|::append_bytes(out, second, "`")
         },
         |props|::PropertyError::Conflict { previous } -> {
             let name: @[u8] = match previous == |semantics|::MULTIPLICITY_LINEAR {
                 true -> "linear",
                 false -> "copy"
             };
-            let left_value: u64 = |src|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
-            let right_value: u64 = |src|::append_bytes(out, left_value, name);
-            |src|::append_bytes(out, right_value, "` was already declared")
+            let left_value: u64 = |source_text|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
+            let right_value: u64 = |source_text|::append_bytes(out, left_value, name);
+            |source_text|::append_bytes(out, right_value, "` was already declared")
         },
         |props|::PropertyError::ZeroInit ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`[zero_init]` was removed; zero-initialization validity is derived automatically from the type's default domain and zero case"
             ),
         |props|::PropertyError::Carry ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`carry(...)` is not a valid type property; Omega has no type property for suspension, thread affinity, or address stability"
             ),
         |props|::PropertyError::Send ->
-            |src|::append_bytes(out, 0, "type property `[send]` is retired: Omega has no data property or generic bound for suspension or thread affinity"),
-        |props|::PropertyError::Sized -> |src|::append_bytes(out, 0, "type property `sized` is computed from the data shape and cannot be declared")
+            |source_text|::append_bytes(
+                out,
+                0,
+                "type property `[send]` is retired: Omega has no data property or generic bound for suspension or thread affinity"
+            ),
+        |props|::PropertyError::Sized -> |source_text|::append_bytes(out, 0, "type property `sized` is computed from the data shape and cannot be declared")
     };
     outcome
 }
@@ -793,80 +797,100 @@ machine generic_message(
 {
     let outcome: u64 = match issue {
         |generics|::Issue::LeadingBounds ->
-            |src|::append_bytes(out, 0, "property brackets attach to the name they follow: write the bounds after the type parameter, like `T [copy]`"),
-        |generics|::Issue::LateLifetime -> |src|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
-        |generics|::Issue::SomeOutsideData -> |src|::append_bytes(out, 0, "a `some` type binder belongs to a data declaration"),
-        |generics|::Issue::MachineBounds -> |src|::append_bytes(out, 0, "a static callable parameter takes its contract as its type, not property brackets"),
+            |source_text|::append_bytes(out, 0, "property brackets attach to the name they follow: write the bounds after the type parameter, like `T [copy]`"),
+        |generics|::Issue::LateLifetime -> |source_text|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
+        |generics|::Issue::SomeOutsideData -> |source_text|::append_bytes(out, 0, "a `some` type binder belongs to a data declaration"),
+        |generics|::Issue::MachineBounds ->
+            |source_text|::append_bytes(out, 0, "a static callable parameter takes its contract as its type, not property brackets"),
         |generics|::Issue::PropositionBounds ->
-            |src|::append_bytes(out, 0, "a relation family takes its signature as its mathematical type, not property brackets"),
+            |source_text|::append_bytes(out, 0, "a relation family takes its signature as its mathematical type, not property brackets"),
         |generics|::Issue::Relation { name, issue as relation } -> {
             let prefix: @[u8] = match relation in |families|::Issue::NoDomain {
                 true -> "`",
                 false -> "relation family `"
             };
-            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, prefix), out);
+            let first: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, prefix), out);
             match relation {
-                |families|::Issue::Domain -> |src|::append_bytes(out, first, "` takes ordinary types as its domains, not functions or applied families"),
-                |families|::Issue::ResultSort -> |src|::append_bytes(out, first, "` must end in its result sort, like `C -> C -> |proof|::Type`"),
+                |families|::Issue::Domain -> |source_text|::append_bytes(out, first, "` takes ordinary types as its domains, not functions or applied families"),
+                |families|::Issue::ResultSort -> |source_text|::append_bytes(out, first, "` must end in its result sort, like `C -> C -> |proof|::Type`"),
                 |families|::Issue::NoDomain -> {
-                    let next: u64 = |src|::append_bytes(out, first, ": ...` in a trait declares a relation family, which needs at least one domain, like `");
+                    let next: u64 = |source_text|::append_bytes(
+                        out,
+                        first,
+                        ": ...` in a trait declares a relation family, which needs at least one domain, like `"
+                    );
                     let end: u64 = append_name(source, name, next, out);
-                    |src|::append_bytes(out, end, ": C -> C -> |proof|::Type`")
+                    |source_text|::append_bytes(out, end, ": C -> C -> |proof|::Type`")
                 }
             }
         },
         |generics|::Issue::Duplicate { name } -> {
-            let end: u64 = append_name(source, name, |src|::append_bytes(out, 0, "duplicate generic parameter `"), out);
-            |src|::append_bytes(out, end, "`")
+            let end: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, "duplicate generic parameter `"), out);
+            |source_text|::append_bytes(out, end, "`")
         },
         |generics|::Issue::PropertyBound { name, bound } -> {
             let property: @[u8] = match bound.start < bound.end && bound.end <= source.length {
                 true -> @source[(bound.start as u64)..(bound.end as u64)],
                 false -> "copy"
             };
-            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "type parameter `"), out);
-            let second: u64 = append_name(source, name, |src|::append_bytes(out, first, "` takes property bounds in brackets after its name: write `"), out);
-            let opening: u64 = |src|::append_bytes(out, second, " [");
-            let left: u64 = |src|::append_bytes(out, opening, property);
-            let third: u64 = append_name(source, name, |src|::append_bytes(out, left, "]`, not `"), out);
-            let colon: u64 = |src|::append_bytes(out, third, ": ");
-            let right: u64 = |src|::append_bytes(out, colon, property);
-            |src|::append_bytes(out, right, "`")
+            let first: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, "type parameter `"), out);
+            let second: u64 = append_name(
+                source,
+                name,
+                |source_text|::append_bytes(out, first, "` takes property bounds in brackets after its name: write `"),
+                out
+            );
+            let opening: u64 = |source_text|::append_bytes(out, second, " [");
+            let left: u64 = |source_text|::append_bytes(out, opening, property);
+            let third: u64 = append_name(source, name, |source_text|::append_bytes(out, left, "]`, not `"), out);
+            let colon: u64 = |source_text|::append_bytes(out, third, ": ");
+            let right: u64 = |source_text|::append_bytes(out, colon, property);
+            |source_text|::append_bytes(out, right, "`")
         },
         |generics|::Issue::ConformanceSubject { name } -> {
             let end: u64 = append_name(
                 source,
                 name,
-                |src|::append_bytes(out, 0, "a conformance has no data subject; write the evidence binder as `const "),
+                |source_text|::append_bytes(out, 0, "a conformance has no data subject; write the evidence binder as `const "),
                 out
             );
-            |src|::append_bytes(out, end, ": Trait<Data>`")
+            |source_text|::append_bytes(out, end, ": Trait<Data>`")
         },
         |generics|::Issue::RetiredEvidence { name } -> {
-            let end: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`satisfies` is retired in generic parameter lists; write `const "), out);
-            |src|::append_bytes(out, end, ": Trait<...>` for an implementation parameter")
+            let end: u64 = append_name(
+                source,
+                name,
+                |source_text|::append_bytes(out, 0, "`satisfies` is retired in generic parameter lists; write `const "),
+                out
+            );
+            |source_text|::append_bytes(out, end, ": Trait<...>` for an implementation parameter")
         },
         |generics|::Issue::RemovedBound { name, bound } -> {
-            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`<"), out);
-            let left: u64 = append_bound(source, bound, |src|::append_bytes(out, first, " satisfies "), out);
-            let second: u64 = append_name(source, name, |src|::append_bytes(out, left, ">` was removed; write `const "), out);
-            let right: u64 = append_bound(source, bound, |src|::append_bytes(out, second, ": "), out);
-            |src|::append_bytes(out, right, "` instead")
+            let first: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, "`<"), out);
+            let left: u64 = append_bound(source, bound, |source_text|::append_bytes(out, first, " satisfies "), out);
+            let second: u64 = append_name(source, name, |source_text|::append_bytes(out, left, ">` was removed; write `const "), out);
+            let right: u64 = append_bound(source, bound, |source_text|::append_bytes(out, second, ": "), out);
+            |source_text|::append_bytes(out, right, "` instead")
         },
         |generics|::Issue::RetiredMachine { name, in_trait } -> {
-            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`<machine "), out);
-            let second: u64 = append_name(source, name, |src|::append_bytes(out, first, ">` is retired; write a typed static parameter instead: `const "), out);
-            let third: u64 = append_name(source, name, |src|::append_bytes(out, second, ": Callback`, `const "), out);
+            let first: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, "`<machine "), out);
+            let second: u64 = append_name(
+                source,
+                name,
+                |source_text|::append_bytes(out, first, ">` is retired; write a typed static parameter instead: `const "),
+                out
+            );
+            let third: u64 = append_name(source, name, |source_text|::append_bytes(out, second, ": Callback`, `const "), out);
             let separator: u64 = match in_trait {
-                true -> |src|::append_bytes(out, third, ": Trait::member`, or `const "),
-                false -> |src|::append_bytes(out, third, ": Trait::member`, `const ")
+                true -> |source_text|::append_bytes(out, third, ": Trait::member`, or `const "),
+                false -> |source_text|::append_bytes(out, third, ": Trait::member`, `const ")
             };
             let fourth: u64 = append_name(source, name, separator, out);
             match in_trait {
-                true -> |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`"),
+                true -> |source_text|::append_bytes(out, fourth, ": |reflect|::CallableInfo`"),
                 false -> {
-                    let fifth: u64 = append_name(source, name, |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`, or `const "), out);
-                    |src|::append_bytes(out, fifth, ": machine`")
+                    let fifth: u64 = append_name(source, name, |source_text|::append_bytes(out, fourth, ": |reflect|::CallableInfo`, or `const "), out);
+                    |source_text|::append_bytes(out, fifth, ": machine`")
                 }
             }
         }
@@ -885,7 +909,7 @@ machine append_bound(
 {
     transition bound.start < bound.end {
         true -> append_name(source, bound, used, out),
-        false -> |src|::append_bytes(out, used, "Trait<...>")
+        false -> |source_text|::append_bytes(out, used, "Trait<...>")
     }
 }
 
@@ -899,7 +923,7 @@ machine append_name(
     ensures result <= out.length
 {
     transition name.start <= name.end && name.end <= source.length {
-        true -> |src|::append_bytes(out, used, @source[(name.start as u64)..(name.end as u64)]),
+        true -> |source_text|::append_bytes(out, used, @source[(name.start as u64)..(name.end as u64)]),
         false -> used
     }
 }
@@ -914,22 +938,27 @@ machine data_message(
     let outcome: u64 = match issue {
         DataError::Property { property_error } -> property_message(source, property_error, out),
         DataError::QuotientLifetimes ->
-            |src|::append_bytes(out, 0, "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free"
+            ),
         DataError::LinearQuotient ->
-            |src|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
-        DataError::OpaquePredicate -> |src|::append_bytes(out, 0, "opaque `boundary data` has no visible fields for default-domain predicates"),
-        DataError::CallableParameters -> |src|::append_bytes(out, 0, "expected the parameter list of a callable alias"),
-        DataError::CallableTerminator -> |src|::append_bytes(out, 0, "expected `;` after the callable alias signature"),
+            |source_text|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
+        DataError::OpaquePredicate -> |source_text|::append_bytes(out, 0, "opaque `boundary data` has no visible fields for default-domain predicates"),
+        DataError::CallableParameters -> |source_text|::append_bytes(out, 0, "expected the parameter list of a callable alias"),
+        DataError::CallableTerminator -> |source_text|::append_bytes(out, 0, "expected `;` after the callable alias signature"),
         DataError::CallableBound ->
-            |src|::append_bytes(out, 0, "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter"),
+            |source_text|::append_bytes(out, 0, "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter"),
         DataError::AliasAccessPolicy ->
-            |src|::append_bytes(out, 0, "a transparent type alias inherits its expansion's access policy; it may assert only `copy` or `linear`"),
-        DataError::DuplicateAccess -> |src|::append_bytes(out, 0, "duplicate `access` clause on data declaration"),
-        DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
-        DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
-        DataError::IdentityOverflow -> |src|::append_bytes(out, 0, "stable identity must be a nonnegative u64 value"),
-        DataError::Reserved -> |src|::append_bytes(out, 0, "`reserved` is retired: tombstone an identity number with `retired #N;`"),
-        DataError::Version -> |src|::append_bytes(out, 0, "data `version` blocks are removed; declare immutable version data types and a sum type instead"),
+            |source_text|::append_bytes(out, 0, "a transparent type alias inherits its expansion's access policy; it may assert only `copy` or `linear`"),
+        DataError::DuplicateAccess -> |source_text|::append_bytes(out, 0, "duplicate `access` clause on data declaration"),
+        DataError::AliasSome -> |source_text|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
+        DataError::ReservedSlice -> |source_text|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
+        DataError::IdentityOverflow -> |source_text|::append_bytes(out, 0, "stable identity must be a nonnegative u64 value"),
+        DataError::Reserved -> |source_text|::append_bytes(out, 0, "`reserved` is retired: tombstone an identity number with `retired #N;`"),
+        DataError::Version ->
+            |source_text|::append_bytes(out, 0, "data `version` blocks are removed; declare immutable version data types and a sum type instead"),
         DataError::Numbering { cases, payload, issue as verdict } -> {
             let scope: @[u8] = match {
                 payload -> "structured case-payload fields",
@@ -938,44 +967,48 @@ machine data_message(
             };
             match verdict {
                 |members|::Verdict::Partial -> {
-                    let start: u64 = |src|::append_bytes(out, 0, "stable identities are all-or-nothing for ");
-                    let end: u64 = |src|::append_bytes(out, start, scope);
-                    |src|::append_bytes(out, end, ": number every member with `#N` or number none of them")
+                    let start: u64 = |source_text|::append_bytes(out, 0, "stable identities are all-or-nothing for ");
+                    let end: u64 = |source_text|::append_bytes(out, start, scope);
+                    |source_text|::append_bytes(out, end, ": number every member with `#N` or number none of them")
                 },
                 |members|::Verdict::NeedsNumbers -> {
-                    let start: u64 = |src|::append_bytes(out, 0, "`retired #N;` enters numbered mode for ");
-                    let end: u64 = |src|::append_bytes(out, start, scope);
-                    |src|::append_bytes(out, end, ": every live member also needs `#N`")
+                    let start: u64 = |source_text|::append_bytes(out, 0, "`retired #N;` enters numbered mode for ");
+                    let end: u64 = |source_text|::append_bytes(out, start, scope);
+                    |source_text|::append_bytes(out, end, ": every live member also needs `#N`")
                 },
                 |members|::Verdict::Duplicate { number } -> {
-                    let start: u64 = |src|::append_bytes(out, 0, "stable identity #");
-                    let digits: u64 = |src|::append_u64_decimal(out, start, number);
-                    let middle: u64 = |src|::append_bytes(out, digits, " is declared more than once among ");
-                    let end: u64 = |src|::append_bytes(out, middle, scope);
-                    |src|::append_bytes(out, end, " and their retired identities")
+                    let start: u64 = |source_text|::append_bytes(out, 0, "stable identity #");
+                    let digits: u64 = |source_text|::append_u64_decimal(out, start, number);
+                    let middle: u64 = |source_text|::append_bytes(out, digits, " is declared more than once among ");
+                    let end: u64 = |source_text|::append_bytes(out, middle, scope);
+                    |source_text|::append_bytes(out, end, " and their retired identities")
                 },
                 _ -> 0
             }
         },
         DataError::Mixed ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`data` cannot declare both fields and cases; put the sum in a field instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`"
             ),
         DataError::CasePredicate ->
-            |src|::append_bytes(out, 0, "case-local predicate clauses are retired; write the predicate in the data declaration's default-domain `requires`"),
-        DataError::CaseBlock -> |src|::append_bytes(out, 0, "case declaration blocks are not supported; declare each `case Name` separately"),
-        DataError::CaseHash -> |src|::append_bytes(out, 0, "numbered cases are spelled `#N case Name`, not `case #N Name`"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "case-local predicate clauses are retired; write the predicate in the data declaration's default-domain `requires`"
+            ),
+        DataError::CaseBlock -> |source_text|::append_bytes(out, 0, "case declaration blocks are not supported; declare each `case Name` separately"),
+        DataError::CaseHash -> |source_text|::append_bytes(out, 0, "numbered cases are spelled `#N case Name`, not `case #N Name`"),
         DataError::MissingColon { field } -> {
             match field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
-                    let left: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
-                    let right: u64 = |src|::append_bytes(out, left, @source[(field.start as u64)..(field.end as u64)]);
-                    let count: u64 = |src|::append_bytes(out, right, "` (alternatives are spelled `case ");
-                    let depth: u64 = |src|::append_bytes(out, count, @source[(field.start as u64)..(field.end as u64)]);
-                    |src|::append_bytes(out, depth, ";`)")
+                    let left: u64 = |source_text|::append_bytes(out, 0, "expected `:` after data field `");
+                    let right: u64 = |source_text|::append_bytes(out, left, @source[(field.start as u64)..(field.end as u64)]);
+                    let count: u64 = |source_text|::append_bytes(out, right, "` (alternatives are spelled `case ");
+                    let depth: u64 = |source_text|::append_bytes(out, count, @source[(field.start as u64)..(field.end as u64)]);
+                    |source_text|::append_bytes(out, depth, ";`)")
                 }
             }
         },
@@ -983,9 +1016,9 @@ machine data_message(
             match field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
-                    let first: u64 = |src|::append_bytes(out, 0, "data field `");
-                    let second: u64 = |src|::append_bytes(out, first, @source[(field.start as u64)..(field.end as u64)]);
-                    |src|::append_bytes(
+                    let first: u64 = |source_text|::append_bytes(out, 0, "data field `");
+                    let second: u64 = |source_text|::append_bytes(out, first, @source[(field.start as u64)..(field.end as u64)]);
+                    |source_text|::append_bytes(
                         out,
                         second,
                         "` declares a default initializer -- field defaults are retired: every field is zero-initialized (ZII), and a constructed default belongs in an ordinary constructor machine that writes the field"
@@ -1005,11 +1038,11 @@ machine duplicate_pattern_name(
 ) -> u64
     ensures result <= out.length
 {
-    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
-    let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+    let prefix: u64 = |source_text|::append_bytes(out, 0, |expr_state|::error_message(issue));
+    let label: u64 = |source_text|::append_bytes(out, prefix, |text|::spelling(source, name));
     transition issue {
-        |expr_state|::ExpressionError::DuplicateArmBinding { .. } -> |src|::append_bytes(out, label, "` is introduced more than once in this arm"),
-        _ -> |src|::append_bytes(out, label, "` is bound more than once in this arm")
+        |expr_state|::ExpressionError::DuplicateArmBinding { .. } -> |source_text|::append_bytes(out, label, "` is introduced more than once in this arm"),
+        _ -> |source_text|::append_bytes(out, label, "` is bound more than once in this arm")
     }
 }
 
@@ -1021,94 +1054,106 @@ public machine error_message(
     ensures result <= out.length
 {
     let outcome: u64 = match error.reason {
-        Reason::DispatchRule { kind } -> |src|::append_bytes(out, 0, |dispatch_rules|::message(kind)),
+        Reason::DispatchRule { kind } -> |source_text|::append_bytes(out, 0, |dispatch_rules|::message(kind)),
         Reason::Declaration -> expected_token(source, error, out),
         Reason::Token { code } -> expected_token(source, error, out),
         Reason::Member { issue } -> {
             match issue {
-                MemberError::Export -> |src|::append_bytes(out, 0, "nested machines are lexical declarations and cannot be package-exported"),
-                MemberError::Resumed -> |src|::append_bytes(out, 0, "executable statements cannot follow nested machine declarations"),
+                MemberError::Export -> |source_text|::append_bytes(out, 0, "nested machines are lexical declarations and cannot be package-exported"),
+                MemberError::Resumed -> |source_text|::append_bytes(out, 0, "executable statements cannot follow nested machine declarations"),
                 MemberError::State ->
-                    |src|::append_bytes(out, 0, "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract"
+                    ),
                 MemberError::Entry ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "nested `entry` blocks were removed; put the signature on `machine` (or `public machine`) and statements directly in its body"
                     ),
                 MemberError::Invariant ->
-                    |src|::append_bytes(out, 0, "machine `invariant` members were removed; use `requires` for state entry facts and `ensures` for result facts"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "machine `invariant` members were removed; use `requires` for state entry facts and `ensures` for result facts"
+                    ),
                 _ -> expected_token(source, error, out)
             }
         },
-        Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
+        Reason::TypeReference { issue } -> |source_text|::append_bytes(out, 0, |references|::error_message(issue)),
         Reason::Contract { issue } -> contract_message(source, issue, out),
         Reason::Generic { issue } -> generic_message(source, issue, out),
         Reason::Mathematical { issue } ->
             match issue {
                 MathError::Lifetimes ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "a mathematical `let` takes no lifetime parameters; universe binders are value-shaped `u: core::Level` entries in the same telescope"
                     ),
                 MathError::Body ->
-                    |src|::append_bytes(out, 0, "a top-level `let` needs a body: `= term;`. The bodyless assumption form is spelled `boundary let`"),
+                    |source_text|::append_bytes(out, 0, "a top-level `let` needs a body: `= term;`. The bodyless assumption form is spelled `boundary let`"),
                 MathError::Comma ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "a dependent binder names one domain type; curry further parameters through nested `->` domains, not a comma list"
                     ),
-                MathError::Arrow -> |src|::append_bytes(out, 0, "a named domain binder `(x: T)` must be followed by `->`")
+                MathError::Arrow -> |source_text|::append_bytes(out, 0, "a named domain binder `(x: T)` must be followed by `->`")
             },
         Reason::Domain { issue } ->
             match issue {
-                DomainError::Lifetimes -> |src|::append_bytes(out, 0, "domain families take a base type and const parameters, not lifetime parameters"),
+                DomainError::Lifetimes -> |source_text|::append_bytes(out, 0, "domain families take a base type and const parameters, not lifetime parameters"),
                 DomainError::RefinementAlias ->
-                    |src|::append_bytes(out, 0, "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly"),
+                    |source_text|::append_bytes(out, 0, "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly"),
                 DomainError::SubjectBinder ->
-                    |src|::append_bytes(out, 0, "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates"),
+                    |source_text|::append_bytes(out, 0, "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates"),
                 DomainError::Body ->
-                    |src|::append_bytes(out, 0, "write domain predicates in `requires` and select a policy with `access`; end the declaration with `;`"),
+                    |source_text|::append_bytes(out, 0, "write domain predicates in `requires` and select a policy with `access`; end the declaration with `;`"),
                 DomainError::UnknownClassification { name } -> {
-                    let start: u64 = |src|::append_bytes(out, 0, "unknown compiler-owned domain classification `");
+                    let start: u64 = |source_text|::append_bytes(out, 0, "unknown compiler-owned domain classification `");
                     let end: u64 = append_name(source, name, start, out);
-                    |src|::append_bytes(out, end, "`; expected `ProgressProfile`")
+                    |source_text|::append_bytes(out, end, "`; expected `ProgressProfile`")
                 },
-                DomainError::DuplicateClassification -> |src|::append_bytes(out, 0, "a domain may select at most one compiler-owned classification"),
+                DomainError::DuplicateClassification -> |source_text|::append_bytes(out, 0, "a domain may select at most one compiler-owned classification"),
                 DomainError::LateClassification ->
-                    |src|::append_bytes(out, 0, "a domain classification must appear immediately after the domain head, before `requires`"),
-                DomainError::PolicyApplication -> |src|::append_bytes(out, 0, "access requires a complete policy application"),
-                DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
+                    |source_text|::append_bytes(out, 0, "a domain classification must appear immediately after the domain head, before `requires`"),
+                DomainError::PolicyApplication -> |source_text|::append_bytes(out, 0, "access requires a complete policy application"),
+                DomainError::ExpectedEnd -> |source_text|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
             },
         Reason::StableIdentity -> expected_token(source, error, out),
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
-            |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm machine` instead"),
+            |source_text|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm machine` instead"),
         Reason::RetiredAbi ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention"
             ),
-        Reason::RetiredTarget -> |src|::append_bytes(out, 0, "`target` declarations were removed; pass the target to the compiler invocation instead"),
+        Reason::RetiredTarget -> |source_text|::append_bytes(out, 0, "`target` declarations were removed; pass the target to the compiler invocation instead"),
         Reason::RetiredTargetPrefix ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`"
             ),
         Reason::RetiredInvariant ->
-            |src|::append_bytes(out, 0, "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts"
+            ),
         Reason::RetiredLibrary ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`"
             ),
         Reason::PolicyOperator ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a suffixed policy operator such as `+%`, `+|` or `+!` is a compiler-owned integer primitive; a declaration cannot bind one"
@@ -1117,51 +1162,59 @@ public machine error_message(
             match error.start <= symbol_end && symbol_end <= source.length {
                 false -> 0,
                 true -> {
-                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown operator spelling `");
-                    let written: u64 = |src|::append_bytes(out, prefix, @source[error.start..symbol_end]);
-                    let choices: u64 = |src|::append_bytes(out, written, "`; expected one of");
+                    let prefix: u64 = |source_text|::append_bytes(out, 0, "unknown operator spelling `");
+                    let written: u64 = |source_text|::append_bytes(out, prefix, @source[error.start..symbol_end]);
+                    let choices: u64 = |source_text|::append_bytes(out, written, "`; expected one of");
                     operator_choices(out, choices, 0)
                 }
             }
         },
         Reason::RetiredOperator ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "standalone `operator` declarations are retired; bind fixed operator tokens on a `machine <token> Name(...)` declaration"
             ),
         Reason::RetiredHost ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`provides` declarations (including `host ... provides`) are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`"
             ),
         Reason::RetiredPlatform ->
-            |src|::append_bytes(out, 0, "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses"
+            ),
         Reason::RetiredSatisfies ->
-            |src|::append_bytes(out, 0, "the subjectless `satisfies Trait as Name { ... }` conformance header is retired; write `Name satisfies Trait { ... }`"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "the subjectless `satisfies Trait as Name { ... }` conformance header is retired; write `Name satisfies Trait { ... }`"
+            ),
         Reason::RetiredModule ->
-            |src|::append_bytes(out, 0, "`module` headers are not valid; the source directory relative to its package root defines its namespace"),
+            |source_text|::append_bytes(out, 0, "`module` headers are not valid; the source directory relative to its package root defines its namespace"),
         Reason::RetiredBoundaryRequirement ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "standalone `boundary requirement` was removed; declare it in a `boundary trait Owner { machine operation(...) reaches ...; }`"
             ),
         Reason::RetiredBoundaryOperator ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration"
             ),
-        Reason::MutableInput -> |src|::append_bytes(out, 0, "a parameter is an immutable input; declare a writable local with `mutable name: T`"),
-        Reason::RetiredSelf -> |src|::append_bytes(out, 0, "`self` receivers are retired; declare an explicit named parameter and type"),
-        Reason::DuplicateErased -> |src|::append_bytes(out, 0, "duplicate binding property `erased`"),
+        Reason::MutableInput -> |source_text|::append_bytes(out, 0, "a parameter is an immutable input; declare a writable local with `mutable name: T`"),
+        Reason::RetiredSelf -> |source_text|::append_bytes(out, 0, "`self` receivers are retired; declare an explicit named parameter and type"),
+        Reason::DuplicateErased -> |source_text|::append_bytes(out, 0, "duplicate binding property `erased`"),
         Reason::Pattern { issue } -> pattern_message(source, issue, out),
-        Reason::MissingLocalType -> |src|::append_bytes(out, 0, "a named local must declare its type"),
-        Reason::RetiredLetMutable -> |src|::append_bytes(out, 0, "declare a writable local with `mutable name: T`"),
+        Reason::MissingLocalType -> |source_text|::append_bytes(out, 0, "a named local must declare its type"),
+        Reason::RetiredLetMutable -> |source_text|::append_bytes(out, 0, "declare a writable local with `mutable name: T`"),
         Reason::RetiredProofPackage ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "generated proof-output packages were removed; bind results and proofs with `let (value; out: local) = call();` or `let (; out: local) = call();`"
@@ -1172,176 +1225,205 @@ public machine error_message(
             match start <= end && end <= source.length {
                 true -> {
                     let prefix: u64 = match site {
-                        BindingSite::DataField -> |src|::append_bytes(out, 0, "unknown data-field binding property `"),
-                        BindingSite::Local -> |src|::append_bytes(out, 0, "unknown local binding property `"),
-                        BindingSite::Parameter -> |src|::append_bytes(out, 0, "unknown parameter binding property `")
+                        BindingSite::DataField -> |source_text|::append_bytes(out, 0, "unknown data-field binding property `"),
+                        BindingSite::Local -> |source_text|::append_bytes(out, 0, "unknown local binding property `"),
+                        BindingSite::Parameter -> |source_text|::append_bytes(out, 0, "unknown parameter binding property `")
                     };
-                    let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
-                    |src|::append_bytes(out, written, "`; declared binding properties are `erased`")
+                    let written: u64 = |source_text|::append_bytes(out, prefix, @source[start..end]);
+                    |source_text|::append_bytes(out, written, "`; declared binding properties are `erased`")
                 },
                 false -> 0
             }
         },
-        Reason::ExpectedCapabilityContract -> |src|::append_bytes(out, 0, "expected capability contract"),
+        Reason::ExpectedCapabilityContract -> |source_text|::append_bytes(out, 0, "expected capability contract"),
         Reason::RetiredCapabilityBoundary ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`"
             ),
         Reason::RetiredCapabilityEntry ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`"
             ),
         Reason::MachineClause { issue } -> clause_message(source, issue, out),
-        Reason::RetiredTrap -> |src|::append_bytes(out, 0, "statement `trap` is retired; write `crash Trap;` and publish a covering `crashes Trap` route"),
+        Reason::RetiredTrap ->
+            |source_text|::append_bytes(out, 0, "statement `trap` is retired; write `crash Trap;` and publish a covering `crashes Trap` route"),
         Reason::RetiredRelax ->
-            |src|::append_bytes(out, 0, "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit"),
+            |source_text|::append_bytes(out, 0, "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit"),
         Reason::RetiredSpawn ->
-            |src|::append_bytes(out, 0, "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`"
+            ),
         Reason::RetiredIf ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "the `if` statement is retired; dispatch is `transition <guard> { true -> ..., _ -> ... }` (every arm set must provably cover all cases)"
             ),
-        Reason::InvalidCompoundTarget -> |src|::append_bytes(out, 0, "compound assignment target must be a place"),
+        Reason::InvalidCompoundTarget -> |source_text|::append_bytes(out, 0, "compound assignment target must be a place"),
         Reason::Conformance { issue } -> {
             match issue {
                 ConformanceError::DirectSubject ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "`data` cannot satisfy traits directly; write `Name satisfies Trait<Data> { ... }` with the data type as a trait argument"
                     ),
                 ConformanceError::ExpectedSatisfies -> expected_token(source, error, out),
                 ConformanceError::MissingMap ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "a named implementation owns one complete closed map; add `{ ... }` binding every requirement after the selected trait application"
                     ),
                 ConformanceError::ExpectedMember ->
-                    |src|::append_bytes(out, 0, "a named implementation member is an inline `machine` or a selection row `Trait::member = Existing::machine;`"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "a named implementation member is an inline `machine` or a selection row `Trait::member = Existing::machine;`"
+                    ),
                 ConformanceError::Operator ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "a conformance member supplies an implementation and cannot declare an operator token; the requirement owns the token binding"
                     ),
                 ConformanceError::Attached ->
-                    |src|::append_bytes(out, 0, "a conformance-block machine names only its requirement slot; declare its data parameters explicitly")
+                    |source_text|::append_bytes(out, 0, "a conformance-block machine names only its requirement slot; declare its data parameters explicitly")
             }
         },
         Reason::Trait { issue } -> {
             match issue {
                 TraitError::RefinementParents ->
-                    |src|::append_bytes(out, 0, "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"
+                    ),
                 TraitError::RefinementHeader ->
-                    |src|::append_bytes(out, 0, "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait"
+                    ),
                 TraitError::RefinementRequirement ->
-                    |src|::append_bytes(out, 0, "a refinement narrows its base contract; it cannot add `requires` requirements"),
-                TraitError::RefinementInvariant -> |src|::append_bytes(out, 0, "the `invariant` clause is retired: a refinement narrows operational axes only"),
-                TraitError::RefinementQualifier -> |src|::append_bytes(out, 0, "a refinement clause qualifies its requirement with the base trait name"),
+                    |source_text|::append_bytes(out, 0, "a refinement narrows its base contract; it cannot add `requires` requirements"),
+                TraitError::RefinementInvariant ->
+                    |source_text|::append_bytes(out, 0, "the `invariant` clause is retired: a refinement narrows operational axes only"),
+                TraitError::RefinementQualifier -> |source_text|::append_bytes(out, 0, "a refinement clause qualifies its requirement with the base trait name"),
                 TraitError::RefinementSignature ->
-                    |src|::append_bytes(out, 0, "a refinement clause names an existing base requirement; it declares no parameters, generics, or result"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "a refinement clause names an existing base requirement; it declares no parameters, generics, or result"
+                    ),
                 TraitError::QualifiedRequirement ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "trait requirements must use a bare name; pass needed data types as trait parameters instead of qualifying the name"
                     ),
                 TraitError::Invariant ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "`invariant` clauses are removed; use `requires` and `ensures` on traits, or put value-wide facts in the type's default domain"
                     ),
                 TraitError::Default ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "the `default` keyword is retired: a trait machine with a body IS the default -- drop the keyword and keep the body"
                     ),
                 TraitError::Operator ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "the `operator` introducer is retired: a trait requirement binds operator syntax as an ordinary machine -- write `machine + name(...)`, or `machine name(...)` without a token"
                     ),
                 TraitError::ExpectedMember ->
-                    |src|::append_bytes(out, 0, "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body"),
+                    |source_text|::append_bytes(out, 0, "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body"),
                 TraitError::MissingReach { owner, method } -> {
                     match owner.start <= owner.end && owner.end <= source.length && method.start <= method.end && method.end <= source.length {
                         false -> 0,
                         true -> {
-                            let prefix: u64 = |src|::append_bytes(out, 0, "boundary trait method `");
-                            let name: u64 = |src|::append_bytes(out, prefix, @source[(owner.start as u64)..(owner.end as u64)]);
-                            let separator: u64 = |src|::append_bytes(out, name, "::");
-                            let target: u64 = |src|::append_bytes(out, separator, @source[(method.start as u64)..(method.end as u64)]);
-                            |src|::append_bytes(out, target, "` must declare an explicit `reaches` clause (use `reaches none` for pure methods)")
+                            let prefix: u64 = |source_text|::append_bytes(out, 0, "boundary trait method `");
+                            let name: u64 = |source_text|::append_bytes(out, prefix, @source[(owner.start as u64)..(owner.end as u64)]);
+                            let separator: u64 = |source_text|::append_bytes(out, name, "::");
+                            let target: u64 = |source_text|::append_bytes(out, separator, @source[(method.start as u64)..(method.end as u64)]);
+                            |source_text|::append_bytes(out, target, "` must declare an explicit `reaches` clause (use `reaches none` for pure methods)")
                         }
                     }
                 }
             }
         },
-        Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
+        Reason::DiscardNonCall -> |source_text|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
         Reason::Assembly { issue } -> {
             match issue {
                 |assembly|::Issue::RootRank ->
-                    |src|::append_bytes(out, 0, "put `terminates by` on the cyclic nested `asm machine` block that the loop returns to"),
-                |assembly|::Issue::DuplicateRank -> |src|::append_bytes(out, 0, "an asm machine may declare `terminates by` only once"),
-                |assembly|::Issue::RankView -> |src|::append_bytes(out, 0, "an assembly loop rank uses the view `|nat|::Nat::Descending`"),
+                    |source_text|::append_bytes(out, 0, "put `terminates by` on the cyclic nested `asm machine` block that the loop returns to"),
+                |assembly|::Issue::DuplicateRank -> |source_text|::append_bytes(out, 0, "an asm machine may declare `terminates by` only once"),
+                |assembly|::Issue::RankView -> |source_text|::append_bytes(out, 0, "an assembly loop rank uses the view `|nat|::Nat::Descending`"),
                 |assembly|::Issue::ExpectedBy ->
-                    |src|::append_bytes(out, 0, "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`"),
-                |assembly|::Issue::LocalMachine -> |src|::append_bytes(out, 0, "a local assembly block must be declared with `asm machine`"),
-                |assembly|::Issue::LocalLabel -> |src|::append_bytes(out, 0, "declare an assembly block with `asm machine` and transfer to it explicitly"),
+                    |source_text|::append_bytes(out, 0, "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`"),
+                |assembly|::Issue::LocalMachine -> |source_text|::append_bytes(out, 0, "a local assembly block must be declared with `asm machine`"),
+                |assembly|::Issue::LocalLabel ->
+                    |source_text|::append_bytes(out, 0, "declare an assembly block with `asm machine` and transfer to it explicitly"),
                 |assembly|::Issue::RetiredStatement ->
-                    |src|::append_bytes(out, 0, "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments"),
-                |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
+                    |source_text|::append_bytes(out, 0, "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments"),
+                |assembly|::Issue::Separator -> |source_text|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
                 |assembly|::Issue::RetiredClobbers ->
-                    |src|::append_bytes(out, 0, "assembly clobbers are inferred from the instructions and register bindings; remove the `clobbers` clause"),
-                |assembly|::Issue::DuplicateRegisters -> |src|::append_bytes(out, 0, "an asm machine may declare `registers` only once"),
+                    |source_text|::append_bytes(
+                        out,
+                        0,
+                        "assembly clobbers are inferred from the instructions and register bindings; remove the `clobbers` clause"
+                    ),
+                |assembly|::Issue::DuplicateRegisters -> |source_text|::append_bytes(out, 0, "an asm machine may declare `registers` only once"),
                 |assembly|::Issue::Registers ->
-                    |src|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
+                    |source_text|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
                 |assembly|::Issue::MachineClause -> expected_token(source, error, out),
                 |assembly|::Issue::Clause -> expected_token(source, error, out)
             }
         },
         Reason::BlockStatement ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a block value holds `let` bindings, assignments, calls, `transition` and `crash` statements before its final expression; an `asm`, root or proof-output binding statement cannot appear in it"
             ),
         Reason::Dispatch { error as issue } -> {
             match issue {
-                |blocks|::Issue::Empty -> |src|::append_bytes(out, 0, "a transition block must carry at least one arm; an empty dispatch can never proceed"),
-                |blocks|::Issue::MissingBlock -> |src|::append_bytes(out, 0, "expected transition block delimiter"),
-                |blocks|::Issue::Subject -> |src|::append_bytes(out, 0, "expected transition subject expression"),
-                |blocks|::Issue::Pattern -> |src|::append_bytes(out, 0, "expected transition pattern"),
-                |blocks|::Issue::AnonymousTuple -> |src|::append_bytes(out, 0, "anonymous transition blocks do not support tuple patterns"),
+                |blocks|::Issue::Empty ->
+                    |source_text|::append_bytes(out, 0, "a transition block must carry at least one arm; an empty dispatch can never proceed"),
+                |blocks|::Issue::MissingBlock -> |source_text|::append_bytes(out, 0, "expected transition block delimiter"),
+                |blocks|::Issue::Subject -> |source_text|::append_bytes(out, 0, "expected transition subject expression"),
+                |blocks|::Issue::Pattern -> |source_text|::append_bytes(out, 0, "expected transition pattern"),
+                |blocks|::Issue::AnonymousTuple -> |source_text|::append_bytes(out, 0, "anonymous transition blocks do not support tuple patterns"),
                 |blocks|::Issue::Excess { expected } -> {
-                    let begin: u64 = |src|::append_bytes(out, 0, "pattern has more than the ");
-                    let count: u64 = |src|::append_u64_decimal(out, begin, expected);
-                    |src|::append_bytes(out, count, " components its subjects require")
+                    let begin: u64 = |source_text|::append_bytes(out, 0, "pattern has more than the ");
+                    let count: u64 = |source_text|::append_u64_decimal(out, begin, expected);
+                    |source_text|::append_bytes(out, count, " components its subjects require")
                 },
                 |blocks|::Issue::Duplicate { name } -> {
-                    let opening: u64 = |src|::append_bytes(out, 0, "tuple destructure binding `");
-                    let label: u64 = |src|::append_bytes(out, opening, |text|::spelling(source, name));
-                    |src|::append_bytes(out, label, "` is introduced by more than one subject; rename one binding with `as`")
+                    let opening: u64 = |source_text|::append_bytes(out, 0, "tuple destructure binding `");
+                    let label: u64 = |source_text|::append_bytes(out, opening, |text|::spelling(source, name));
+                    |source_text|::append_bytes(out, label, "` is introduced by more than one subject; rename one binding with `as`")
                 },
                 |blocks|::Issue::Arity { expected, actual } -> {
-                    let begin: u64 = |src|::append_bytes(out, 0, "pattern arity ");
-                    let count: u64 = |src|::append_u64_decimal(out, begin, actual);
-                    let middle: u64 = |src|::append_bytes(out, count, " does not match subject arity ");
-                    |src|::append_u64_decimal(out, middle, expected)
+                    let begin: u64 = |source_text|::append_bytes(out, 0, "pattern arity ");
+                    let count: u64 = |source_text|::append_u64_decimal(out, begin, actual);
+                    let middle: u64 = |source_text|::append_bytes(out, count, " does not match subject arity ");
+                    |source_text|::append_u64_decimal(out, middle, expected)
                 }
             }
         },
-        Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
+        Reason::BareArrow ->
+            |source_text|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             match issue {
                 |expr_state|::ExpressionError::DuplicateArmBinding { name } -> duplicate_pattern_name(source, out, issue, name),
@@ -1349,71 +1431,76 @@ public machine error_message(
                 |expr_state|::ExpressionError::DuplicateEvidenceTerm { name } -> duplicate_pattern_name(source, out, issue, name),
                 |expr_state|::ExpressionError::CarrierEntry { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
-                    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
-                    let first: u64 = |src|::append_bytes(out, prefix, sign);
-                    let suggestion: u64 = |src|::append_bytes(
+                    let prefix: u64 = |source_text|::append_bytes(out, 0, |expr_state|::error_message(issue));
+                    let first: u64 = |source_text|::append_bytes(out, prefix, sign);
+                    let suggestion: u64 = |source_text|::append_bytes(
                         out,
                         first,
                         "` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) "
                     );
-                    let last: u64 = |src|::append_bytes(out, suggestion, sign);
-                    |src|::append_bytes(out, last, " ...`")
+                    let last: u64 = |source_text|::append_bytes(out, suggestion, sign);
+                    |source_text|::append_bytes(out, last, " ...`")
                 },
                 |expr_state|::ExpressionError::MissingDomain { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
-                    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
-                    let first: u64 = |src|::append_bytes(out, prefix, sign);
-                    let example: u64 = |src|::append_bytes(out, first, "` after a cast starts a domain entry like `");
-                    let name: u64 = |src|::append_bytes(out, example, sign);
-                    let suggestion: u64 = |src|::append_bytes(out, name, "Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) ");
-                    let last: u64 = |src|::append_bytes(out, suggestion, sign);
-                    |src|::append_bytes(out, last, " ...`")
+                    let prefix: u64 = |source_text|::append_bytes(out, 0, |expr_state|::error_message(issue));
+                    let first: u64 = |source_text|::append_bytes(out, prefix, sign);
+                    let example: u64 = |source_text|::append_bytes(out, first, "` after a cast starts a domain entry like `");
+                    let name: u64 = |source_text|::append_bytes(out, example, sign);
+                    let suggestion: u64 = |source_text|::append_bytes(
+                        out,
+                        name,
+                        "Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) "
+                    );
+                    let last: u64 = |source_text|::append_bytes(out, suggestion, sign);
+                    |source_text|::append_bytes(out, last, " ...`")
                 },
                 |expr_state|::ExpressionError::ConstantPolicy { start, spelling_end,.. } -> {
-                    let first: u64 = |src|::append_bytes(out, 0, "the policy operator `");
+                    let first: u64 = |source_text|::append_bytes(out, 0, "the policy operator `");
                     let start_u64: u64 = start as u64;
                     let end_u64: u64 = spelling_end as u64;
                     let after: u64 = match start_u64 <= end_u64 && end_u64 <= source.length {
-                        true -> |src|::append_bytes(out, first, @source[start_u64..end_u64]),
+                        true -> |source_text|::append_bytes(out, first, @source[start_u64..end_u64]),
                         false -> first
                     };
-                    |src|::append_bytes(out, after, |expr_state|::error_message(issue))
+                    |source_text|::append_bytes(out, after, |expr_state|::error_message(issue))
                 },
-                _ -> |src|::append_bytes(out, 0, |expr_state|::error_message(issue))
+                _ -> |source_text|::append_bytes(out, 0, |expr_state|::error_message(issue))
             }
         },
         Reason::UntypedAnonymousConstant ->
-            |src|::append_bytes(out, 0, "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)"),
-        Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
-        Reason::DuplicatePublic -> |src|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
+            |source_text|::append_bytes(out, 0, "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)"),
+        Reason::PublicUnsupported -> |source_text|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
+        Reason::DuplicatePublic -> |source_text|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
-            let position: |src|::SourcePosition = |src|::line_column_at_offset(source, original);
+            let position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, original);
             match error.start <= error.end && error.end <= source.length {
                 true -> {
-                    let left: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
-                    let right: u64 = |src|::append_bytes(out, left, @source[(error.start as u64)..(error.end as u64)]);
-                    let third: u64 = |src|::append_bytes(out, right, "`, first imported at line ");
-                    let depth: u64 = |src|::append_u64_decimal(out, third, position.line);
-                    let entry: u64 = |src|::append_bytes(out, depth, ", column ");
-                    |src|::append_u64_decimal(out, entry, position.column)
+                    let left: u64 = |source_text|::append_bytes(out, 0, "duplicate file import alias `");
+                    let right: u64 = |source_text|::append_bytes(out, left, @source[(error.start as u64)..(error.end as u64)]);
+                    let third: u64 = |source_text|::append_bytes(out, right, "`, first imported at line ");
+                    let depth: u64 = |source_text|::append_u64_decimal(out, third, position.line);
+                    let entry: u64 = |source_text|::append_bytes(out, depth, ", column ");
+                    |source_text|::append_u64_decimal(out, entry, position.column)
                 },
                 false -> 0
             }
         },
         Reason::Import { status } -> {
             match status {
-                |imports|::ImportStatus::ExpectedComponent -> |src|::append_bytes(out, 0, "expected a logical filename component"),
-                |imports|::ImportStatus::ExplicitAliasRequired -> |src|::append_bytes(out, 0, "this filename needs an explicit file alias (as name)"),
-                |imports|::ImportStatus::ExpectedAlias -> |src|::append_bytes(out, 0, "expected a file import alias"),
+                |imports|::ImportStatus::ExpectedComponent -> |source_text|::append_bytes(out, 0, "expected a logical filename component"),
+                |imports|::ImportStatus::ExplicitAliasRequired -> |source_text|::append_bytes(out, 0, "this filename needs an explicit file alias (as name)"),
+                |imports|::ImportStatus::ExpectedAlias -> |source_text|::append_bytes(out, 0, "expected a file import alias"),
                 _ -> expected_token(source, error, out)
             }
         },
         Reason::DuplicateCallback { name } -> {
-            let prefix: u64 = |src|::append_bytes(out, 0, "native callback parameter `");
-            let written: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
-            |src|::append_bytes(out, written, "` is declared more than once")
+            let prefix: u64 = |source_text|::append_bytes(out, 0, "native callback parameter `");
+            let written: u64 = |source_text|::append_bytes(out, prefix, |text|::spelling(source, name));
+            |source_text|::append_bytes(out, written, "` is declared more than once")
         },
-        Reason::CallbackOnMethod -> |src|::append_bytes(out, 0, "`native callback ... from ...` is permitted only on a bodyless boundary-trait requirement"),
+        Reason::CallbackOnMethod ->
+            |source_text|::append_bytes(out, 0, "`native callback ... from ...` is permitted only on a bodyless boundary-trait requirement"),
         Reason::ExpectedCallback -> expected_token(source, error, out),
         Reason::ExpectedFrom -> expected_token(source, error, out),
         Reason::Identifier -> expected_token(source, error, out)
@@ -1442,21 +1529,21 @@ machine contract_message(
 {
     let outcome: u64 = match issue {
         |requirements|::Issue::Qualified ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "one-off `requires machine T::member(...)` requirements are unsupported; declare a trait and bind an explicit conformance"
             ),
         |requirements|::Issue::Removed { name, satisfies_trait } -> {
-            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "`requires machine "), out);
+            let first: u64 = append_name(source, name, |source_text|::append_bytes(out, 0, "`requires machine "), out);
             let advice: u64 = match satisfies_trait {
-                true -> |src|::append_bytes(out, first, " satisfies ...` has been removed; declare it in the parameter list as `const "),
-                false -> |src|::append_bytes(out, first, "(...)` was removed; declare `data Callback = machine(...);` and use `const ")
+                true -> |source_text|::append_bytes(out, first, " satisfies ...` has been removed; declare it in the parameter list as `const "),
+                false -> |source_text|::append_bytes(out, first, "(...)` was removed; declare `data Callback = machine(...);` and use `const ")
             };
             let next: u64 = append_name(source, name, advice, out);
             match satisfies_trait {
-                true -> |src|::append_bytes(out, next, ": Trait::requirement`"),
-                false -> |src|::append_bytes(out, next, ": Callback`")
+                true -> |source_text|::append_bytes(out, next, ": Trait::requirement`"),
+                false -> |source_text|::append_bytes(out, next, ": Callback`")
             }
         }
     };
@@ -1472,177 +1559,190 @@ machine clause_message(
 {
     let outcome: u64 = match issue {
         |clauses|::Issue::Contract { detail } -> contract_message(source, detail, out),
-        |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
-        |clauses|::Issue::MissingFactSeparator -> |src|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
-        |clauses|::Issue::MissingFactTerminator -> |src|::append_bytes(out, 0, "expected proof fact terminator"),
-        |clauses|::Issue::WildcardGuarantee -> |src|::append_bytes(out, 0, "a refinement postcondition names one exact base requirement"),
+        |clauses|::Issue::NamedRequires ->
+            |source_text|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
+        |clauses|::Issue::MissingFactSeparator -> |source_text|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
+        |clauses|::Issue::MissingFactTerminator -> |source_text|::append_bytes(out, 0, "expected proof fact terminator"),
+        |clauses|::Issue::WildcardGuarantee -> |source_text|::append_bytes(out, 0, "a refinement postcondition names one exact base requirement"),
         |clauses|::Issue::RefinementBound ->
-            |src|::append_bytes(out, 0, "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set"),
-        |clauses|::Issue::RefinementReaches -> |src|::append_bytes(out, 0, "duplicate `reaches` clause on a refinement member"),
-        |clauses|::Issue::RefinementSuspends -> |src|::append_bytes(out, 0, "duplicate `suspends` clause on a refinement member"),
-        |clauses|::Issue::RefinementBlocks -> |src|::append_bytes(out, 0, "duplicate `blocks` clause on a refinement member"),
-        |clauses|::Issue::RefinementTerminates -> |src|::append_bytes(out, 0, "duplicate `terminates?` clause on a refinement member"),
+            |source_text|::append_bytes(out, 0, "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set"),
+        |clauses|::Issue::RefinementReaches -> |source_text|::append_bytes(out, 0, "duplicate `reaches` clause on a refinement member"),
+        |clauses|::Issue::RefinementSuspends -> |source_text|::append_bytes(out, 0, "duplicate `suspends` clause on a refinement member"),
+        |clauses|::Issue::RefinementBlocks -> |source_text|::append_bytes(out, 0, "duplicate `blocks` clause on a refinement member"),
+        |clauses|::Issue::RefinementTerminates -> |source_text|::append_bytes(out, 0, "duplicate `terminates?` clause on a refinement member"),
         |clauses|::Issue::RefinementBareTermination ->
-            |src|::append_bytes(out, 0, "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ write `terminates?` to opt out"),
-        |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
-        |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
-        |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ write `terminates?` to opt out"
+            ),
+        |clauses|::Issue::DuplicateTermination -> |source_text|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
+        |clauses|::Issue::DuplicateBlock -> |source_text|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
+        |clauses|::Issue::DuplicateSuspend -> |source_text|::append_bytes(out, 0, "duplicate `suspends` operational clause"),
         |clauses|::Issue::BoundOnBody ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization"
             ),
         |clauses|::Issue::BoundOnOrdinary ->
-            |src|::append_bytes(out, 0, "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement"),
-        |clauses|::Issue::BoundOnMethod -> |src|::append_bytes(out, 0, "`reaches <= Bound` is permitted only on a bodyless boundary-trait requirement"),
+            |source_text|::append_bytes(out, 0, "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement"),
+        |clauses|::Issue::BoundOnMethod -> |source_text|::append_bytes(out, 0, "`reaches <= Bound` is permitted only on a bodyless boundary-trait requirement"),
         |clauses|::Issue::Service { issue as service } -> {
             match service {
-                |services|::Issue::Missing -> |src|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
+                |services|::Issue::Missing ->
+                    |source_text|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
                 |services|::Issue::Trailing ->
-                    |src|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
-                |services|::Issue::DuplicateBound -> |src|::append_bytes(out, 0, "an installation-bound reach row must be declared once as `reaches <= Bound`"),
-                |services|::Issue::Combined -> |src|::append_bytes(out, 0, "an installation-bound reach bound cannot be combined with another `reaches` clause"),
+                    |source_text|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
+                |services|::Issue::DuplicateBound ->
+                    |source_text|::append_bytes(out, 0, "an installation-bound reach row must be declared once as `reaches <= Bound`"),
+                |services|::Issue::Combined ->
+                    |source_text|::append_bytes(out, 0, "an installation-bound reach bound cannot be combined with another `reaches` clause"),
                 |services|::Issue::EmptyBound ->
-                    |src|::append_bytes(out, 0, "an installation-bound reach row requires a nonempty upper bound after `reaches <=`"),
+                    |source_text|::append_bytes(out, 0, "an installation-bound reach row requires a nonempty upper bound after `reaches <=`"),
                 |services|::Issue::Retired { name, replacement } -> {
-                    let prefix: u64 = |src|::append_bytes(out, 0, "`reaches ");
-                    let spelling: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
-                    let info: u64 = |src|::append_bytes(out, spelling, "` is invalid: `reaches` contains boundary-service identities only; write `");
+                    let prefix: u64 = |source_text|::append_bytes(out, 0, "`reaches ");
+                    let spelling: u64 = |source_text|::append_bytes(out, prefix, |text|::spelling(source, name));
+                    let info: u64 = |source_text|::append_bytes(out, spelling, "` is invalid: `reaches` contains boundary-service identities only; write `");
                     let clause: @[u8] = match replacement {
                         |checks|::RETIRED_REACH_SUSPEND -> "suspends",
                         |checks|::RETIRED_REACH_BLOCK -> "blocks",
                         _ -> "the appropriate independent `suspends` and/or `blocks` clause"
                     };
-                    let suggestion: u64 = |src|::append_bytes(out, info, clause);
-                    |src|::append_bytes(out, suggestion, "` as an independent operational clause")
+                    let suggestion: u64 = |source_text|::append_bytes(out, info, clause);
+                    |source_text|::append_bytes(out, suggestion, "` as an independent operational clause")
                 }
             }
         },
-        |clauses|::Issue::RetiredCrashNone -> |src|::append_bytes(out, 0, "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes"),
-        |clauses|::Issue::RetiredEffects -> |src|::append_bytes(out, 0, "the `effects` reach clause is retired; write `reaches <Service> + ...`"),
+        |clauses|::Issue::RetiredCrashNone ->
+            |source_text|::append_bytes(out, 0, "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes"),
+        |clauses|::Issue::RetiredEffects -> |source_text|::append_bytes(out, 0, "the `effects` reach clause is retired; write `reaches <Service> + ...`"),
         |clauses|::Issue::BareTrait { head } -> {
             let name: @[u8] = |text|::spelling(source, head);
-            let first: u64 = |src|::append_bytes(out, 0, "bare `satisfies ");
-            let bound: u64 = |src|::append_bytes(out, first, name);
-            let advice: u64 = |src|::append_bytes(out, bound, "` on a machine is retired; bind one exact requirement as `satisfies ");
-            let again: u64 = |src|::append_bytes(out, advice, name);
-            |src|::append_bytes(out, again, "::requirement`")
+            let first: u64 = |source_text|::append_bytes(out, 0, "bare `satisfies ");
+            let bound: u64 = |source_text|::append_bytes(out, first, name);
+            let advice: u64 = |source_text|::append_bytes(out, bound, "` on a machine is retired; bind one exact requirement as `satisfies ");
+            let again: u64 = |source_text|::append_bytes(out, advice, name);
+            |source_text|::append_bytes(out, again, "::requirement`")
         },
         |clauses|::Issue::MultipleRequirements ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`"
             ),
         |clauses|::Issue::OperatorRealization ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a machine with a `satisfies` clause is a realization and cannot declare an operator token; the satisfied requirement owns the token binding"
             ),
         |clauses|::Issue::BodylessRealization ->
-            |src|::append_bytes(out, 0, "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`"
+            ),
         |clauses|::Issue::LateRequirement { method } -> {
             let prefix: u64 = match method {
                 true ->
-                    |src|::append_bytes(
+                    |source_text|::append_bytes(
                         out,
                         0,
                         "expected one of `requires`, `ensures`, `reaches`, `invokes`, `suspends`, `suspends?`, `blocks`, `blocks?`, `crashes`, `crashes?`, `terminates?`, `;`, `{`, found "
                     ),
-                false -> |src|::append_bytes(out, 0, machine_clause_expectation())
+                false -> |source_text|::append_bytes(out, 0, machine_clause_expectation())
             };
-            |src|::append_bytes(out, prefix, "identifier `satisfies`")
+            |source_text|::append_bytes(out, prefix, "identifier `satisfies`")
         },
         |clauses|::Issue::RetiredVia ->
-            |src|::append_bytes(out, 0, "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"),
-        |clauses|::Issue::StackDuplicate -> |src|::append_bytes(out, 0, "duplicate `stack N bytes` clause"),
-        |clauses|::Issue::StackZero -> |src|::append_bytes(out, 0, "`stack` demand must be a positive byte count; zero does not admit a foreign leaf"),
-        |clauses|::Issue::StackLarge -> |src|::append_bytes(out, 0, "integer literal exceeds i64; this position needs a parse-time number"),
-        |clauses|::Issue::StackOnBody -> |src|::append_bytes(out, 0, "`stack N bytes` admits demand only on a bodyless boundary requirement"),
-        |clauses|::Issue::StackOnRequirement -> |src|::append_bytes(out, 0, "`stack N bytes` requires a bodyless foreign boundary requirement"),
+            |source_text|::append_bytes(out, 0, "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"),
+        |clauses|::Issue::StackDuplicate -> |source_text|::append_bytes(out, 0, "duplicate `stack N bytes` clause"),
+        |clauses|::Issue::StackZero -> |source_text|::append_bytes(out, 0, "`stack` demand must be a positive byte count; zero does not admit a foreign leaf"),
+        |clauses|::Issue::StackLarge -> |source_text|::append_bytes(out, 0, "integer literal exceeds i64; this position needs a parse-time number"),
+        |clauses|::Issue::StackOnBody -> |source_text|::append_bytes(out, 0, "`stack N bytes` admits demand only on a bodyless boundary requirement"),
+        |clauses|::Issue::StackOnRequirement -> |source_text|::append_bytes(out, 0, "`stack N bytes` requires a bodyless foreign boundary requirement"),
         |clauses|::Issue::StackOnOrdinary ->
-            |src|::append_bytes(out, 0, "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement"),
+            |source_text|::append_bytes(out, 0, "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement"),
         |clauses|::Issue::InvalidCallbackDelegation ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`from <Callback>` delegation is allowed only on relaxed `?` clauses of bodyless `boundary machine` or `boundary trait` declarations"
             ),
         |clauses|::Issue::SignatureRank ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "`terminates by ...` is not allowed on a bodyless requirement; termination is the default and the implementation supplies the proof"
             ),
         |clauses|::Issue::SignatureTermination ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ omit it to promise termination or write `terminates?` to opt out"
             ),
         |clauses|::Issue::BareTermination ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
             ),
-        |clauses|::Issue::ConflictingOptOut -> |src|::append_bytes(out, 0, "`terminates?` cannot be combined with a `terminates by` ranking witness"),
+        |clauses|::Issue::ConflictingOptOut -> |source_text|::append_bytes(out, 0, "`terminates?` cannot be combined with a `terminates by` ranking witness"),
         |clauses|::Issue::RetiredDecreases ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a standalone `decreases` clause is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
             ),
         |clauses|::Issue::RetiredIncreases ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a standalone `increases` clause is retired (decision 23): select a bounded ranking view with `terminates by <subject> -> Nat::IncreasingTo(<bound>)`"
             ),
         |clauses|::Issue::RetiredRankingBlock ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "the `terminates { decreases ...; }` block form is retired (decision 23): attach the ranking witness to the guarantee as `terminates by <subjects> [-> View] [in <range>]`"
             ),
         |clauses|::Issue::MissingRangeSeparator { found } -> {
-            let prefix: u64 = |src|::append_bytes(out, 0, "expected one of `..`, `..=`, found ");
+            let prefix: u64 = |source_text|::append_bytes(out, 0, "expected one of `..`, `..=`, found ");
             clause_found(found, out, prefix)
         },
-        |clauses|::Issue::ConflictingRank -> |src|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
+        |clauses|::Issue::ConflictingRank -> |source_text|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
         |clauses|::Issue::MissingBody { found } -> {
             let wanted: @[u8] = match found == |input|::PUNCT_RIGHT_BRACE {
                 true -> "expected one of `;`, `{`, found ",
                 false -> machine_clause_expectation()
             };
-            let prefix: u64 = |src|::append_bytes(out, 0, wanted);
+            let prefix: u64 = |source_text|::append_bytes(out, 0, wanted);
             clause_found(found, out, prefix)
         },
-        |clauses|::Issue::NamedFactCount -> |src|::append_bytes(out, 0, "a named requires or ensures clause must contain exactly one proposition"),
-        |clauses|::Issue::ExpectedFactSeparator -> |src|::append_bytes(out, 0, "expected `;`, `,`, or end of proof facts"),
+        |clauses|::Issue::NamedFactCount -> |source_text|::append_bytes(out, 0, "a named requires or ensures clause must contain exactly one proposition"),
+        |clauses|::Issue::ExpectedFactSeparator -> |source_text|::append_bytes(out, 0, "expected `;`, `,`, or end of proof facts"),
         |clauses|::Issue::DuplicateSelector { name } -> {
-            let left: u64 = |src|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
-            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
-            |src|::append_bytes(out, right, "`")
+            let left: u64 = |source_text|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
+            let right: u64 = |source_text|::append_bytes(out, left, |text|::spelling(source, name));
+            |source_text|::append_bytes(out, right, "`")
         },
         |clauses|::Issue::DuplicateOutcomeGroup { name } -> {
-            let left: u64 = |src|::append_bytes(out, 0, "duplicate outcome-specific ensures group for `");
-            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
-            |src|::append_bytes(out, right, "`")
+            let left: u64 = |source_text|::append_bytes(out, 0, "duplicate outcome-specific ensures group for `");
+            let right: u64 = |source_text|::append_bytes(out, left, |text|::spelling(source, name));
+            |source_text|::append_bytes(out, right, "`")
         },
-        |clauses|::Issue::OutcomeGroupEmpty -> |src|::append_bytes(out, 0, "an outcome-specific ensures group must contain at least one guarantee"),
-        |clauses|::Issue::OutcomeGroupRowCount -> |src|::append_bytes(out, 0, "each outcome-specific ensures row must contain exactly one guarantee"),
-        |clauses|::Issue::OutcomeGroupSeparator -> |src|::append_bytes(out, 0, "expected `;` or `}` after outcome-specific ensures row"),
+        |clauses|::Issue::OutcomeGroupEmpty -> |source_text|::append_bytes(out, 0, "an outcome-specific ensures group must contain at least one guarantee"),
+        |clauses|::Issue::OutcomeGroupRowCount -> |source_text|::append_bytes(out, 0, "each outcome-specific ensures row must contain exactly one guarantee"),
+        |clauses|::Issue::OutcomeGroupSeparator -> |source_text|::append_bytes(out, 0, "expected `;` or `}` after outcome-specific ensures row"),
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;
             match start <= end && end <= source.length {
                 true -> {
-                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown crash cause `");
-                    let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
-                    |src|::append_bytes(out, written, "`; expected `Trap` or `Abort`")
+                    let prefix: u64 = |source_text|::append_bytes(out, 0, "unknown crash cause `");
+                    let written: u64 = |source_text|::append_bytes(out, prefix, @source[start..end]);
+                    |source_text|::append_bytes(out, written, "`; expected `Trap` or `Abort`")
                 },
                 false -> 0
             }
@@ -1687,31 +1787,36 @@ machine pattern_message(
 {
     let outcome: u64 = match issue {
         |fields|::Issue::Duplicate { name } -> {
-            let left: u64 = |src|::append_bytes(out, 0, "pattern binding `");
-            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
-            |src|::append_bytes(out, right, "` is introduced more than once in this pattern")
+            let left: u64 = |source_text|::append_bytes(out, 0, "pattern binding `");
+            let right: u64 = |source_text|::append_bytes(out, left, |text|::spelling(source, name));
+            |source_text|::append_bytes(out, right, "` is introduced more than once in this pattern")
         },
-        |fields|::Issue::MissingBrace -> |src|::append_bytes(out, 0, "expected `{` to open the fields of this data pattern"),
+        |fields|::Issue::MissingBrace -> |source_text|::append_bytes(out, 0, "expected `{` to open the fields of this data pattern"),
         |fields|::Issue::FieldTest ->
-            |src|::append_bytes(out, 0, "a `let` pattern binds or waives each field and cannot test its value; use a `match` arm for a pattern that can fail"),
-        |fields|::Issue::FieldSeparator -> |src|::append_bytes(out, 0, "expected `,` or `}` after a field of this data pattern"),
+            |source_text|::append_bytes(
+                out,
+                0,
+                "a `let` pattern binds or waives each field and cannot test its value; use a `match` arm for a pattern that can fail"
+            ),
+        |fields|::Issue::FieldSeparator -> |source_text|::append_bytes(out, 0, "expected `,` or `}` after a field of this data pattern"),
         |fields|::Issue::FieldRest ->
-            |src|::append_bytes(out, 0, "`..` waives the fields this pattern does not mention, so it is the last thing in the pattern"),
-        |fields|::Issue::PositionRest -> |src|::append_bytes(out, 0, "`..` waives the remaining components, so it is the last thing in a positional pattern"),
+            |source_text|::append_bytes(out, 0, "`..` waives the fields this pattern does not mention, so it is the last thing in the pattern"),
+        |fields|::Issue::PositionRest ->
+            |source_text|::append_bytes(out, 0, "`..` waives the remaining components, so it is the last thing in a positional pattern"),
         |fields|::Issue::Single ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "a single name in parentheses is not a positional pattern; use `(name,)` for a 1-field record or `let name: T = ...` to bind the value"
             ),
         |fields|::Issue::InvalidComponent ->
-            |src|::append_bytes(
+            |source_text|::append_bytes(
                 out,
                 0,
                 "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value"
             ),
-        |fields|::Issue::ComponentSeparator -> |src|::append_bytes(out, 0, "expected `,` or `)` after a positional pattern component"),
-        |fields|::Issue::MissingComponent -> |src|::append_bytes(out, 0, "expected a positional pattern component or `)`")
+        |fields|::Issue::ComponentSeparator -> |source_text|::append_bytes(out, 0, "expected `,` or `)` after a positional pattern component"),
+        |fields|::Issue::MissingComponent -> |source_text|::append_bytes(out, 0, "expected a positional pattern component or `)`")
     };
     outcome
 }
@@ -1762,16 +1867,16 @@ machine clause_found(
 {
     let outcome: u64 = match |tokens|::compact_decode(found) {
         |tokens|::TokenKind::Punctuation { punctuation } -> {
-            let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
-            let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
-            |src|::append_bytes(out, end, "`")
+            let opening: u64 = |source_text|::append_bytes(out, prefix, "punctuation `");
+            let end: u64 = |source_text|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+            |source_text|::append_bytes(out, end, "`")
         },
         |tokens|::TokenKind::Keyword { keyword } -> {
-            let opening: u64 = |src|::append_bytes(out, prefix, "keyword `");
-            let end: u64 = |src|::append_bytes(out, opening, |keywords|::keyword_lexeme(keyword));
-            |src|::append_bytes(out, end, "`")
+            let opening: u64 = |source_text|::append_bytes(out, prefix, "keyword `");
+            let end: u64 = |source_text|::append_bytes(out, opening, |keywords|::keyword_lexeme(keyword));
+            |source_text|::append_bytes(out, end, "`")
         },
-        _ -> |src|::append_bytes(out, prefix, "EOF")
+        _ -> |source_text|::append_bytes(out, prefix, "EOF")
     };
     outcome
 }

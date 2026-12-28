@@ -1,4 +1,4 @@
-use contract_forms.omg as cf;
+use contract_forms.omg;
 
 public trait ContractFormsTests {
     machine run()
@@ -24,152 +24,162 @@ public machine test_equal_clauses_conjunction_and_routes()
     crashes? Trap
 {
     // Closed boolean equality folds to Truth/Falsehood.
-    let bt: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
-        kind: |cf|::TERM_BOOL,
+    let bt: |contract_forms|::ScalarTermSpec = |contract_forms|::ScalarTermSpec {
+        kind: |contract_forms|::TERM_BOOL,
         scalar_type_id: 1u32,
         val_or_decl: 0u64,
         bool_val: true,
         order_key: 1u64
     };
-    let bf: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
-        kind: |cf|::TERM_BOOL,
+    let bf: |contract_forms|::ScalarTermSpec = |contract_forms|::ScalarTermSpec {
+        kind: |contract_forms|::TERM_BOOL,
         scalar_type_id: 1u32,
         val_or_decl: 0u64,
         bool_val: false,
         order_key: 0u64
     };
-    require_true(|cf|::canonical_equal(bt, bt).prop_kind == |cf|::PROP_TRUTH);
-    require_true(|cf|::canonical_equal(bt, bf).prop_kind == |cf|::PROP_FALSEHOOD);
+    require_true(|contract_forms|::canonical_equal(bt, bt).prop_kind == |contract_forms|::PROP_TRUTH);
+    require_true(|contract_forms|::canonical_equal(bt, bf).prop_kind == |contract_forms|::PROP_FALSEHOOD);
 
     // Value equality normalizes order_key ascending.
-    let v9: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
-        kind: |cf|::TERM_VALUE,
+    let scalar_term_spec: |contract_forms|::ScalarTermSpec = |contract_forms|::ScalarTermSpec {
+        kind: |contract_forms|::TERM_VALUE,
         scalar_type_id: 2u32,
         val_or_decl: 9u64,
         bool_val: false,
         order_key: 90u64
     };
-    let v3: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
-        kind: |cf|::TERM_VALUE,
+    let scalar_term_spec_2: |contract_forms|::ScalarTermSpec = |contract_forms|::ScalarTermSpec {
+        kind: |contract_forms|::TERM_VALUE,
         scalar_type_id: 2u32,
         val_or_decl: 3u64,
         bool_val: false,
         order_key: 30u64
     };
-    let eq_ord: |cf|::EqualResult = |cf|::canonical_equal(v9, v3);
-    require_true(eq_ord.prop_kind == |cf|::PROP_EQUAL);
+    let eq_ord: |contract_forms|::EqualResult = |contract_forms|::canonical_equal(scalar_term_spec, scalar_term_spec_2);
+    require_true(eq_ord.prop_kind == |contract_forms|::PROP_EQUAL);
     require_true(eq_ord.left_val == 3u64 && eq_ord.right_val == 9u64);
 
     // Same-type DeclarationApplication routes to PROP_DECL_IDENTITY.
-    let app: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
-        kind: |cf|::TERM_DECL_APP,
+    let app: |contract_forms|::ScalarTermSpec = |contract_forms|::ScalarTermSpec {
+        kind: |contract_forms|::TERM_DECL_APP,
         scalar_type_id: 2u32,
         val_or_decl: 77u64,
         bool_val: false,
         order_key: 100u64
     };
-    require_true(|cf|::canonical_equal(app, v3).prop_kind == |cf|::PROP_DECL_IDENTITY);
+    require_true(|contract_forms|::canonical_equal(app, scalar_term_spec_2).prop_kind == |contract_forms|::PROP_DECL_IDENTITY);
 
     // Clauses: refuse vs merge duplicates + nested conjunction flattening.
-    let c_in: [|cf|::ClauseSpec; 3] = [
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+    let c_in: [|contract_forms|::ClauseSpec; 3] = [
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 50u64,
             sub_start: 0u64,
             sub_len: 0u64
         },
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 10u64,
             sub_start: 0u64,
             sub_len: 0u64
         },
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 50u64,
             sub_start: 0u64,
             sub_len: 0u64
         }
     ];
-    mutable c_out: [|cf|::ClauseSpec; 4];
-    require_true(|cf|::canonicalize_clauses(@c_in[..], |cf|::REPEATED_REFUSE, @mutable c_out[..]).status == |cf|::ERR_DUPLICATE_CLAUSE);
-    let cm: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@c_in[..], |cf|::REPEATED_MERGE, @mutable c_out[..]);
-    require_true(cm.status == |cf|::ERR_OK && cm.count == 2u64);
+    mutable c_out: [|contract_forms|::ClauseSpec; 4];
+    require_true(|contract_forms|::canonicalize_clauses(@c_in[..], |contract_forms|::REPEATED_REFUSE, @mutable c_out[..]).status == |contract_forms|::ERR_DUPLICATE_CLAUSE);
+    let cm: |contract_forms|::ClauseListResult = |contract_forms|::canonicalize_clauses(@c_in[..], |contract_forms|::REPEATED_MERGE, @mutable c_out[..]);
+    require_true(cm.status == |contract_forms|::ERR_OK && cm.count == 2u64);
     require_true(c_out[0u64].order_key == 10u64 && c_out[1u64].order_key == 50u64);
 
     // Conjunction flattens nested conjunction and unwraps singletons; empty disjunction -> Falsehood.
-    let nested_pool: [|cf|::ClauseSpec; 2] = [
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+    let nested_pool: [|contract_forms|::ClauseSpec; 2] = [
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 20u64,
             sub_start: 0u64,
             sub_len: 0u64
         },
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 5u64,
             sub_start: 0u64,
             sub_len: 0u64
         }
     ];
-    let top_conj: [|cf|::ClauseSpec; 2] = [
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_CONJUNCTION,
+    let top_conj: [|contract_forms|::ClauseSpec; 2] = [
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_CONJUNCTION,
             order_key: 0u64,
             sub_start: 0u64,
             sub_len: 2u64
         },
-        |cf|::ClauseSpec {
-            kind: |cf|::PROP_EQUAL,
+        |contract_forms|::ClauseSpec {
+            kind: |contract_forms|::PROP_EQUAL,
             order_key: 20u64,
             sub_start: 0u64,
             sub_len: 0u64
         }
     ];
-    mutable scratch_c: [|cf|::ClauseSpec; 4];
-    let cj: |cf|::ClauseListResult = |cf|::normalize_conjunction(@top_conj[..], @nested_pool[..], @mutable scratch_c[..], @mutable c_out[..]);
-    require_true(cj.status == |cf|::ERR_OK && cj.prop_kind == |cf|::PROP_CONJUNCTION && cj.count == 2u64);
+    mutable scratch_c: [|contract_forms|::ClauseSpec; 4];
+    let cj: |contract_forms|::ClauseListResult = |contract_forms|::normalize_conjunction(
+        @top_conj[..],
+        @nested_pool[..],
+        @mutable scratch_c[..],
+        @mutable c_out[..]
+    );
+    require_true(cj.status == |contract_forms|::ERR_OK && cj.prop_kind == |contract_forms|::PROP_CONJUNCTION && cj.count == 2u64);
     require_true(c_out[0u64].order_key == 5u64 && c_out[1u64].order_key == 20u64);
-    require_true(|cf|::normalize_disjunction(@c_in[..0], @mutable c_out[..]).prop_kind == |cf|::PROP_FALSEHOOD);
+    require_true(|contract_forms|::normalize_disjunction(@c_in[..0], @mutable c_out[..]).prop_kind == |contract_forms|::PROP_FALSEHOOD);
 
     // Routes: sort, dedup, bucket by cause, and absorb Truth inline.
-    let alts: [|cf|::RouteAltSpec; 5] = [
-        |cf|::RouteAltSpec {
+    let alts: [|contract_forms|::RouteAltSpec; 5] = [
+        |contract_forms|::RouteAltSpec {
             cause_id: 2u32,
-            guard_kind: |cf|::GUARD_PREDICATE,
+            guard_kind: |contract_forms|::GUARD_PREDICATE,
             pred_key: 99u64
         },
-        |cf|::RouteAltSpec {
+        |contract_forms|::RouteAltSpec {
             cause_id: 1u32,
-            guard_kind: |cf|::GUARD_PREDICATE,
+            guard_kind: |contract_forms|::GUARD_PREDICATE,
             pred_key: 40u64
         },
-        |cf|::RouteAltSpec {
+        |contract_forms|::RouteAltSpec {
             cause_id: 2u32,
-            guard_kind: |cf|::GUARD_TRUTH,
+            guard_kind: |contract_forms|::GUARD_TRUTH,
             pred_key: 0u64
         },
-        |cf|::RouteAltSpec {
+        |contract_forms|::RouteAltSpec {
             cause_id: 1u32,
-            guard_kind: |cf|::GUARD_PREDICATE,
+            guard_kind: |contract_forms|::GUARD_PREDICATE,
             pred_key: 10u64
         },
-        |cf|::RouteAltSpec {
+        |contract_forms|::RouteAltSpec {
             cause_id: 1u32,
-            guard_kind: |cf|::GUARD_PREDICATE,
+            guard_kind: |contract_forms|::GUARD_PREDICATE,
             pred_key: 40u64
         }
     ];
-    mutable r_scratch: [|cf|::RouteAltSpec; 5];
-    mutable r_buckets: [|cf|::RouteBucketSpan; 4];
-    mutable r_guards: [|cf|::RouteAltSpec; 5];
-    let rr: |cf|::RouteResult = |cf|::canonicalize_routes(@alts[..], @mutable r_scratch[..], @mutable r_buckets[..], @mutable r_guards[..]);
-    require_true(rr.status == |cf|::ERR_OK && rr.bucket_count == 2u64 && rr.guard_count == 3u64);
+    mutable r_scratch: [|contract_forms|::RouteAltSpec; 5];
+    mutable r_buckets: [|contract_forms|::RouteBucketSpan; 4];
+    mutable r_guards: [|contract_forms|::RouteAltSpec; 5];
+    let rr: |contract_forms|::RouteResult = |contract_forms|::canonicalize_routes(
+        @alts[..],
+        @mutable r_scratch[..],
+        @mutable r_buckets[..],
+        @mutable r_guards[..]
+    );
+    require_true(rr.status == |contract_forms|::ERR_OK && rr.bucket_count == 2u64 && rr.guard_count == 3u64);
     // Cause 1: 2 deduped predicates (10, 40). Cause 2: collapsed to single Truth.
     require_true(r_buckets[0u64].cause_id == 1u32 && r_buckets[0u64].guard_len == 2u64);
     require_true(r_guards[0u64].pred_key == 10u64 && r_guards[1u64].pred_key == 40u64);
     require_true(r_buckets[1u64].cause_id == 2u32 && r_buckets[1u64].guard_len == 1u64);
-    require_true(r_guards[2u64].guard_kind == |cf|::GUARD_TRUTH);
+    require_true(r_guards[2u64].guard_kind == |contract_forms|::GUARD_TRUTH);
 }
 
 public machine test_formal_storage_restatement_and_alignment()
@@ -177,19 +187,19 @@ public machine test_formal_storage_restatement_and_alignment()
     crashes? Trap
 {
     // Same-location-view only for whole SharedBorrow or MutableBorrow.
-    require_true(|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 0u64));
-    require_true(|cf|::formal_same_location_view(|cf|::ACCESS_MUTABLE_BORROW, 0u64));
-    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_WRITE_ONLY_BORROW, 0u64));
-    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_OWNED, 0u64));
-    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 1u64));
+    require_true(|contract_forms|::formal_same_location_view(|contract_forms|::ACCESS_SHARED_BORROW, 0u64));
+    require_true(|contract_forms|::formal_same_location_view(|contract_forms|::ACCESS_MUTABLE_BORROW, 0u64));
+    require_true(!|contract_forms|::formal_same_location_view(|contract_forms|::ACCESS_WRITE_ONLY_BORROW, 0u64));
+    require_true(!|contract_forms|::formal_same_location_view(|contract_forms|::ACCESS_OWNED, 0u64));
+    require_true(!|contract_forms|::formal_same_location_view(|contract_forms|::ACCESS_SHARED_BORROW, 1u64));
 
-    let prefix_pool: [|cf|::ProjStep; 2] = [
-        |cf|::ProjStep { kind: |cf|::PROJ_STATIC_FIELD, id: 4u64 },
-        |cf|::ProjStep { kind: |cf|::PROJ_RUNTIME_INDEX, id: 7u64 }
+    let prefix_pool: [|contract_forms|::ProjStep; 2] = [
+        |contract_forms|::ProjStep { kind: |contract_forms|::PROJ_STATIC_FIELD, id: 4u64 },
+        |contract_forms|::ProjStep { kind: |contract_forms|::PROJ_RUNTIME_INDEX, id: 7u64 }
     ];
-    let formals: [|cf|::FormalStorageSpec; 4] = [
+    let formals: [|contract_forms|::FormalStorageSpec; 4] = [
         // Formal 1: whole shared borrow -> same_location_view = true
-        |cf|::FormalStorageSpec {
+        |contract_forms|::FormalStorageSpec {
             present: true,
             root_place: 9u64,
             prefix_start: 0u64,
@@ -197,7 +207,7 @@ public machine test_formal_storage_restatement_and_alignment()
             same_location_view: true
         },
         // Formal 2: owned -> same_location_view = false
-        |cf|::FormalStorageSpec {
+        |contract_forms|::FormalStorageSpec {
             present: true,
             root_place: 9u64,
             prefix_start: 0u64,
@@ -205,7 +215,7 @@ public machine test_formal_storage_restatement_and_alignment()
             same_location_view: false
         },
         // Formal 3: runtime-indexed prefix -> lowers field reads to StructuralRead, refuses byte predicates
-        |cf|::FormalStorageSpec {
+        |contract_forms|::FormalStorageSpec {
             present: true,
             root_place: 5u64,
             prefix_start: 1u64,
@@ -213,7 +223,7 @@ public machine test_formal_storage_restatement_and_alignment()
             same_location_view: false
         },
         // Formal 4: unmappable actual
-        |cf|::FormalStorageSpec {
+        |contract_forms|::FormalStorageSpec {
             present: false,
             root_place: 0u64,
             prefix_start: 0u64,
@@ -221,12 +231,12 @@ public machine test_formal_storage_restatement_and_alignment()
             same_location_view: false
         }
     ];
-    mutable out_path: [|cf|::ProjStep; 4];
+    mutable out_path: [|contract_forms|::ProjStep; 4];
 
     // Alignment read allowed on formal 1 (same_location_view), rejected on formal 2.
-    let align_path: [|cf|::ProjStep; 1] = [|cf|::ProjStep { kind: |cf|::PROJ_ALIGNMENT, id: 0u64 }];
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    let align_path: [|contract_forms|::ProjStep; 1] = [|contract_forms|::ProjStep { kind: |contract_forms|::PROJ_ALIGNMENT, id: 0u64 }];
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         1u64,
         false,
         false,
@@ -235,9 +245,9 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_OK);
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    ).status == |contract_forms|::ERR_OK);
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         2u64,
         false,
         false,
@@ -246,12 +256,12 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_ALIGNMENT_VIEW);
+    ).status == |contract_forms|::ERR_ALIGNMENT_VIEW);
 
     // Field read below runtime-indexed formal 3 lowers to StructuralRead with prefixed path [idx(7), field(2)].
-    let field_path: [|cf|::ProjStep; 1] = [|cf|::ProjStep { kind: |cf|::PROJ_STATIC_FIELD, id: 2u64 }];
-    let rf: |cf|::RestatePathResult = |cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    let field_path: [|contract_forms|::ProjStep; 1] = [|contract_forms|::ProjStep { kind: |contract_forms|::PROJ_STATIC_FIELD, id: 2u64 }];
+    let rf: |contract_forms|::RestatePathResult = |contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         3u64,
         true,
         false,
@@ -261,13 +271,13 @@ public machine test_formal_storage_restatement_and_alignment()
         @prefix_pool[..],
         @mutable out_path[..]
     );
-    require_true(rf.status == |cf|::ERR_OK && rf.root_place == 5u64 && rf.path_len == 2u64 && rf.lowered_to_structural_read);
-    require_true(out_path[0u64].kind == |cf|::PROJ_RUNTIME_INDEX && out_path[0u64].id == 7u64);
-    require_true(out_path[1u64].kind == |cf|::PROJ_STATIC_FIELD && out_path[1u64].id == 2u64);
+    require_true(rf.status == |contract_forms|::ERR_OK && rf.root_place == 5u64 && rf.path_len == 2u64 && rf.lowered_to_structural_read);
+    require_true(out_path[0u64].kind == |contract_forms|::PROJ_RUNTIME_INDEX && out_path[0u64].id == 7u64);
+    require_true(out_path[1u64].kind == |contract_forms|::PROJ_STATIC_FIELD && out_path[1u64].id == 2u64);
 
     // Prior snapshot rejected; byte predicate rejected when disabled or below runtime index; missing actual rejected.
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_PRIOR,
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_PRIOR,
         1u64,
         true,
         false,
@@ -276,9 +286,9 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_PRIOR_SNAPSHOT);
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    ).status == |contract_forms|::ERR_PRIOR_SNAPSHOT);
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         1u64,
         false,
         true,
@@ -287,9 +297,9 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_NO_BYTE_OBS);
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    ).status == |contract_forms|::ERR_NO_BYTE_OBS);
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         3u64,
         false,
         true,
@@ -298,9 +308,9 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_RUNTIME_INDEX);
-    require_true(|cf|::restate_formal_read(
-        |cf|::VERSION_CURRENT,
+    ).status == |contract_forms|::ERR_RUNTIME_INDEX);
+    require_true(|contract_forms|::restate_formal_read(
+        |contract_forms|::VERSION_CURRENT,
         4u64,
         true,
         false,
@@ -309,7 +319,7 @@ public machine test_formal_storage_restatement_and_alignment()
         @formals[..],
         @prefix_pool[..],
         @mutable out_path[..]
-    ).status == |cf|::ERR_NO_CANONICAL_PATH);
+    ).status == |contract_forms|::ERR_NO_CANONICAL_PATH);
 }
 
 public machine test_clauses_and_routes_heapsorts_72()
@@ -317,37 +327,54 @@ public machine test_clauses_and_routes_heapsorts_72()
     crashes? Trap
 {
     // 1. 72 unsorted clauses (48 unique keys 100..570 step 10 + 24 duplicates).
-    mutable clauses72: [|cf|::ClauseSpec; 72];
-    mutable clauses_out: [|cf|::ClauseSpec; 72];
+    mutable clauses72: [|contract_forms|::ClauseSpec; 72];
+    mutable clauses_out: [|contract_forms|::ClauseSpec; 72];
     fill_clauses_72(@mutable clauses72[..], 0u64);
 
     // REPEATED_REFUSE must fail closed with ERR_DUPLICATE_CLAUSE.
-    let ref_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@clauses72[..], |cf|::REPEATED_REFUSE, @mutable clauses_out[..]);
-    require_true(ref_res.status == |cf|::ERR_DUPLICATE_CLAUSE);
+    let ref_result: |contract_forms|::ClauseListResult = |contract_forms|::canonicalize_clauses(
+        @clauses72[..],
+        |contract_forms|::REPEATED_REFUSE,
+        @mutable clauses_out[..]
+    );
+    require_true(ref_result.status == |contract_forms|::ERR_DUPLICATE_CLAUSE);
 
     // REPEATED_MERGE heapsorts and deduplicates to exact 48 ascending clauses.
-    let mrg_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@clauses72[..], |cf|::REPEATED_MERGE, @mutable clauses_out[..]);
-    require_true(mrg_res.status == |cf|::ERR_OK && mrg_res.count == 48u64);
+    let mrg_result: |contract_forms|::ClauseListResult = |contract_forms|::canonicalize_clauses(
+        @clauses72[..],
+        |contract_forms|::REPEATED_MERGE,
+        @mutable clauses_out[..]
+    );
+    require_true(mrg_result.status == |contract_forms|::ERR_OK && mrg_result.count == 48u64);
     verify_clauses_48(@clauses_out[..], 0u64);
 
     // 48 unique sorted clauses succeed under REPEATED_REFUSE (non-decreasing fast path).
-    mutable unique48: [|cf|::ClauseSpec; 48];
+    mutable unique48: [|contract_forms|::ClauseSpec; 48];
     fill_unique_48(@mutable unique48[..], 0u64);
-    let fast_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@unique48[..], |cf|::REPEATED_REFUSE, @mutable clauses_out[..]);
-    require_true(fast_res.status == |cf|::ERR_OK && fast_res.count == 48u64);
+    let fast_result: |contract_forms|::ClauseListResult = |contract_forms|::canonicalize_clauses(
+        @unique48[..],
+        |contract_forms|::REPEATED_REFUSE,
+        @mutable clauses_out[..]
+    );
+    require_true(fast_result.status == |contract_forms|::ERR_OK && fast_result.count == 48u64);
     verify_clauses_48(@clauses_out[..], 0u64);
 
     // 2. 72 unsorted route alternatives across 6 causes (causes 1..6):
     // Causes 1, 2, 3, 5, 6 each have 8 unique predicates + 4 dups = 12 entries.
     // Cause 4 has 11 predicates + 1 GUARD_TRUTH -> collapses to 1 Truth guard!
-    mutable alts72: [|cf|::RouteAltSpec; 72];
-    mutable r_scratch: [|cf|::RouteAltSpec; 72];
-    mutable r_buckets: [|cf|::RouteBucketSpan; 8];
-    mutable r_guards: [|cf|::RouteAltSpec; 72];
+    mutable alts72: [|contract_forms|::RouteAltSpec; 72];
+    mutable r_scratch: [|contract_forms|::RouteAltSpec; 72];
+    mutable r_buckets: [|contract_forms|::RouteBucketSpan; 8];
+    mutable r_guards: [|contract_forms|::RouteAltSpec; 72];
     fill_alts_72(@mutable alts72[..], 0u64);
 
-    let rr: |cf|::RouteResult = |cf|::canonicalize_routes(@alts72[..], @mutable r_scratch[..], @mutable r_buckets[..], @mutable r_guards[..]);
-    require_true(rr.status == |cf|::ERR_OK && rr.bucket_count == 6u64 && rr.guard_count == 41u64);
+    let rr: |contract_forms|::RouteResult = |contract_forms|::canonicalize_routes(
+        @alts72[..],
+        @mutable r_scratch[..],
+        @mutable r_buckets[..],
+        @mutable r_guards[..]
+    );
+    require_true(rr.status == |contract_forms|::ERR_OK && rr.bucket_count == 6u64 && rr.guard_count == 41u64);
     require_true(r_buckets[0u64].cause_id == 1u32 && r_buckets[0u64].guard_len == 8u64);
     require_true(r_buckets[1u64].cause_id == 2u32 && r_buckets[1u64].guard_len == 8u64);
     require_true(r_buckets[2u64].cause_id == 3u32 && r_buckets[2u64].guard_len == 8u64);
@@ -356,14 +383,14 @@ public machine test_clauses_and_routes_heapsorts_72()
     require_true(r_buckets[5u64].cause_id == 6u32 && r_buckets[5u64].guard_len == 8u64);
 
     // Verify Cause 4 collapsed to GUARD_TRUTH at guard index 24.
-    require_true(r_buckets[3u64].guard_start == 24u64 && r_guards[24u64].guard_kind == |cf|::GUARD_TRUTH);
+    require_true(r_buckets[3u64].guard_start == 24u64 && r_guards[24u64].guard_kind == |contract_forms|::GUARD_TRUTH);
 
     // Verify Cause 1 (indices 0..8) and Cause 6 (indices 33..41) have exact ascending pred_keys.
     verify_bucket_preds_8(@r_guards[..], 0u64, 0u64);
     verify_bucket_preds_8(@r_guards[..], 33u64, 0u64);
 
     machine fill_clauses_72(
-        destination: @mutable [|cf|::ClauseSpec],
+        destination: @mutable [|contract_forms|::ClauseSpec],
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
@@ -376,8 +403,8 @@ public machine test_clauses_and_routes_heapsorts_72()
                     true -> (index * 29u64 + 7u64) % 48u64,
                     false -> ((index - 48u64) * 19u64 + 3u64) % 48u64
                 };
-                destination[index] = |cf|::ClauseSpec {
-                    kind: |cf|::PROP_EQUAL,
+                destination[index] = |contract_forms|::ClauseSpec {
+                    kind: |contract_forms|::PROP_EQUAL,
                     order_key: 100u64 + key * 10u64,
                     sub_start: 0u64,
                     sub_len: 0u64
@@ -388,7 +415,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     }
 
     machine fill_unique_48(
-        destination: @mutable [|cf|::ClauseSpec],
+        destination: @mutable [|contract_forms|::ClauseSpec],
         index: u64
     )
         requires destination.length == 48u64 && index <= 48u64
@@ -397,8 +424,8 @@ public machine test_clauses_and_routes_heapsorts_72()
         match index < 48u64 {
             false -> {},
             true -> {
-                destination[index] = |cf|::ClauseSpec {
-                    kind: |cf|::PROP_EQUAL,
+                destination[index] = |contract_forms|::ClauseSpec {
+                    kind: |contract_forms|::PROP_EQUAL,
                     order_key: 100u64 + index * 10u64,
                     sub_start: 0u64,
                     sub_len: 0u64
@@ -409,7 +436,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     }
 
     machine verify_clauses_48(
-        array: @[|cf|::ClauseSpec],
+        array: @[|contract_forms|::ClauseSpec],
         index: u64
     )
         requires array.length >= 48u64 && index <= 48u64
@@ -426,7 +453,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     }
 
     machine fill_alts_72(
-        destination: @mutable [|cf|::RouteAltSpec],
+        destination: @mutable [|contract_forms|::RouteAltSpec],
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
@@ -440,17 +467,17 @@ public machine test_clauses_and_routes_heapsorts_72()
                 let within: u64 = perm % 12u64;
                 match cause == 4u64 && within == 11u64 {
                     true -> {
-                        destination[index] = |cf|::RouteAltSpec {
+                        destination[index] = |contract_forms|::RouteAltSpec {
                             cause_id: 4u32,
-                            guard_kind: |cf|::GUARD_TRUTH,
+                            guard_kind: |contract_forms|::GUARD_TRUTH,
                             pred_key: 0u64
                         };
                     },
                     false -> {
                         let pk: u64 = (within % 8u64) * 10u64 + 10u64;
-                        destination[index] = |cf|::RouteAltSpec {
+                        destination[index] = |contract_forms|::RouteAltSpec {
                             cause_id: cause as u32,
-                            guard_kind: |cf|::GUARD_PREDICATE,
+                            guard_kind: |contract_forms|::GUARD_PREDICATE,
                             pred_key: pk
                         };
                     }
@@ -461,7 +488,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     }
 
     machine verify_bucket_preds_8(
-        guards: @[|cf|::RouteAltSpec],
+        guards: @[|contract_forms|::RouteAltSpec],
         base: u64,
         index: u64
     )
@@ -472,8 +499,8 @@ public machine test_clauses_and_routes_heapsorts_72()
         match index < 8u64 {
             false -> {},
             true -> {
-                let group: |cf|::RouteAltSpec = guards[base + index];
-                require_true(group.guard_kind == |cf|::GUARD_PREDICATE && group.pred_key == index * 10u64 + 10u64);
+                let group: |contract_forms|::RouteAltSpec = guards[base + index];
+                require_true(group.guard_kind == |contract_forms|::GUARD_PREDICATE && group.pred_key == index * 10u64 + 10u64);
                 verify_bucket_preds_8(guards, base, index + 1u64)
             }
         };

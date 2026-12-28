@@ -16,153 +16,195 @@ const COND_NE: u32 = 0x1;
 const COND_CS: u32 = 0x2;
 const COND_CC: u32 = 0x3;
 
-fn emit(out: &mut Vec<u8>, insn: u32) {
-    out.extend_from_slice(&insn.to_le_bytes());
+fn emit(output_bytes: &mut Vec<u8>, instruction: u32) {
+    output_bytes.extend_from_slice(&instruction.to_le_bytes());
 }
 
-fn mov_imm64(out: &mut Vec<u8>, rd: u8, imm: u64) {
+fn mov_imm64(output_bytes: &mut Vec<u8>, rd: u8, immediate: u64) {
     let rd = u32::from(rd);
     let mut emitted = false;
     for hw in 0..4u32 {
-        let chunk = ((imm >> (hw * 16)) & 0xffff) as u32;
+        let chunk = ((immediate >> (hw * 16)) & 0xffff) as u32;
         if chunk != 0 || (hw == 3 && !emitted) {
             let opcode = if !emitted { 0xd280_0000 } else { 0xf280_0000 };
-            emit(out, opcode | (hw << 21) | (chunk << 5) | rd);
+            emit(output_bytes, opcode | (hw << 21) | (chunk << 5) | rd);
             emitted = true;
         }
     }
 }
 
-fn mov_reg(out: &mut Vec<u8>, rd: u8, rm: u8) {
-    emit(out, 0xaa00_03e0 | (u32::from(rm) << 16) | u32::from(rd));
-}
-
-fn mov_from_sp(out: &mut Vec<u8>, rd: u8) {
-    emit(out, 0x9100_03e0 | u32::from(rd));
-}
-
-fn mov_to_sp(out: &mut Vec<u8>, rn: u8) {
-    emit(out, 0x9100_001f | (u32::from(rn) << 5));
-}
-
-fn add_reg(out: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
+fn mov_reg(output_bytes: &mut Vec<u8>, rd: u8, rm: u8) {
     emit(
-        out,
+        output_bytes,
+        0xaa00_03e0 | (u32::from(rm) << 16) | u32::from(rd),
+    );
+}
+
+fn mov_from_sp(output_bytes: &mut Vec<u8>, rd: u8) {
+    emit(output_bytes, 0x9100_03e0 | u32::from(rd));
+}
+
+fn mov_to_sp(output_bytes: &mut Vec<u8>, rn: u8) {
+    emit(output_bytes, 0x9100_001f | (u32::from(rn) << 5));
+}
+
+fn add_reg(output_bytes: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
+    emit(
+        output_bytes,
         0x8b00_0000 | (u32::from(rm) << 16) | (u32::from(rn) << 5) | u32::from(rd),
     );
 }
 
-fn adds_reg(out: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
+fn adds_reg(output_bytes: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
     emit(
-        out,
+        output_bytes,
         0xab00_0000 | (u32::from(rm) << 16) | (u32::from(rn) << 5) | u32::from(rd),
     );
 }
 
-fn subs_reg(out: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
+fn subs_reg(output_bytes: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
     emit(
-        out,
+        output_bytes,
         0xeb00_0000 | (u32::from(rm) << 16) | (u32::from(rn) << 5) | u32::from(rd),
     );
 }
 
-fn and_reg(out: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
+fn and_reg(output_bytes: &mut Vec<u8>, rd: u8, rn: u8, rm: u8) {
     emit(
-        out,
+        output_bytes,
         0x8a00_0000 | (u32::from(rm) << 16) | (u32::from(rn) << 5) | u32::from(rd),
     );
 }
 
-fn cmp_reg(out: &mut Vec<u8>, rn: u8, rm: u8) {
+fn cmp_reg(output_bytes: &mut Vec<u8>, rn: u8, rm: u8) {
     emit(
-        out,
+        output_bytes,
         0xeb00_001f | (u32::from(rm) << 16) | (u32::from(rn) << 5),
     );
 }
 
-fn cmp_imm12(out: &mut Vec<u8>, rn: u8, imm12: u32) {
+fn cmp_imm12(output_bytes: &mut Vec<u8>, rn: u8, imm12: u32) {
     emit(
-        out,
+        output_bytes,
         0xf100_001f | ((imm12 & 0xfff) << 10) | (u32::from(rn) << 5),
     );
 }
 
-fn subs_imm1(out: &mut Vec<u8>, rd: u8, rn: u8) {
-    emit(out, 0xf100_0400 | (u32::from(rn) << 5) | u32::from(rd));
+fn subs_imm1(output_bytes: &mut Vec<u8>, rd: u8, rn: u8) {
+    emit(
+        output_bytes,
+        0xf100_0400 | (u32::from(rn) << 5) | u32::from(rd),
+    );
 }
 
-fn ldr_u64(out: &mut Vec<u8>, rt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn ldr_u64(
+    output_bytes: &mut Vec<u8>,
+    rt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if !offset.is_multiple_of(8) || offset / 8 >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0xf940_0000 | ((offset / 8) << 10) | (u32::from(rn) << 5) | u32::from(rt),
     );
     Ok(())
 }
 
-fn str_u64(out: &mut Vec<u8>, rt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn str_u64(
+    output_bytes: &mut Vec<u8>,
+    rt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if !offset.is_multiple_of(8) || offset / 8 >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0xf900_0000 | ((offset / 8) << 10) | (u32::from(rn) << 5) | u32::from(rt),
     );
     Ok(())
 }
 
-fn ldrb_u8(out: &mut Vec<u8>, rt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn ldrb_u8(
+    output_bytes: &mut Vec<u8>,
+    rt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if offset >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0x3940_0000 | (offset << 10) | (u32::from(rn) << 5) | u32::from(rt),
     );
     Ok(())
 }
 
-fn strb_u8(out: &mut Vec<u8>, rt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn strb_u8(
+    output_bytes: &mut Vec<u8>,
+    rt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if offset >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0x3900_0000 | (offset << 10) | (u32::from(rn) << 5) | u32::from(rt),
     );
     Ok(())
 }
 
-fn ldr_d(out: &mut Vec<u8>, dt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn ldr_d(
+    output_bytes: &mut Vec<u8>,
+    dt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if !offset.is_multiple_of(8) || offset / 8 >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0xfd40_0000 | ((offset / 8) << 10) | (u32::from(rn) << 5) | u32::from(dt),
     );
     Ok(())
 }
 
-fn str_d(out: &mut Vec<u8>, dt: u8, rn: u8, offset: u32) -> Result<(), AdapterEncodingError> {
+fn str_d(
+    output_bytes: &mut Vec<u8>,
+    dt: u8,
+    rn: u8,
+    offset: u32,
+) -> Result<(), AdapterEncodingError> {
     if !offset.is_multiple_of(8) || offset / 8 >= 4096 {
         return Err(AdapterEncodingError);
     }
     emit(
-        out,
+        output_bytes,
         0xfd00_0000 | ((offset / 8) << 10) | (u32::from(rn) << 5) | u32::from(dt),
     );
     Ok(())
 }
 
-fn ldrb_post1(out: &mut Vec<u8>, rt: u8, rn: u8) {
-    emit(out, 0x3840_1400 | (u32::from(rn) << 5) | u32::from(rt));
+fn ldrb_post1(output_bytes: &mut Vec<u8>, rt: u8, rn: u8) {
+    emit(
+        output_bytes,
+        0x3840_1400 | (u32::from(rn) << 5) | u32::from(rt),
+    );
 }
 
-fn strb_post1(out: &mut Vec<u8>, rt: u8, rn: u8) {
-    emit(out, 0x3800_1400 | (u32::from(rn) << 5) | u32::from(rt));
+fn strb_post1(output_bytes: &mut Vec<u8>, rt: u8, rn: u8) {
+    emit(
+        output_bytes,
+        0x3800_1400 | (u32::from(rn) << 5) | u32::from(rt),
+    );
 }
 
 fn patch_branch26(
@@ -218,67 +260,67 @@ fn patch_branch19(
 }
 
 fn set_phase(
-    out: &mut Vec<u8>,
-    owner_reg: u8,
+    output_bytes: &mut Vec<u8>,
+    owner_register: u8,
     layout: FixedControlLayout,
     phase: Phase,
 ) -> Result<(), AdapterEncodingError> {
-    mov_imm64(out, 9, u64::from(phase as u8));
-    strb_u8(out, 9, owner_reg, layout.phase)
+    mov_imm64(output_bytes, 9, u64::from(phase as u8));
+    strb_u8(output_bytes, 9, owner_register, layout.phase)
 }
 
 fn expect_phase(
-    out: &mut Vec<u8>,
-    owner_reg: u8,
+    output_bytes: &mut Vec<u8>,
+    owner_register: u8,
     layout: FixedControlLayout,
     phase: Phase,
 ) -> Result<(), AdapterEncodingError> {
-    ldrb_u8(out, 9, owner_reg, layout.phase)?;
-    cmp_imm12(out, 9, u32::from(phase as u8));
-    emit(out, 0x5400_0040 | COND_EQ); // b.eq +2 instructions (skip brk)
-    emit(out, 0xd420_0000); // brk #0
+    ldrb_u8(output_bytes, 9, owner_register, layout.phase)?;
+    cmp_imm12(output_bytes, 9, u32::from(phase as u8));
+    emit(output_bytes, 0x5400_0040 | COND_EQ); // b.eq +2 instructions (skip brk)
+    emit(output_bytes, 0xd420_0000); // brk #0
     Ok(())
 }
 
 /// Save or restore SP, x19..=x30, d8..=d15, and FPCR at `[owner_reg + offset]`.
 /// Uses `x9` as scratch; never touches `x18` or `owner_reg` (`x0`).
 fn context(
-    out: &mut Vec<u8>,
-    owner_reg: u8,
+    output_bytes: &mut Vec<u8>,
+    owner_register: u8,
     layout: FixedControlLayout,
     offset: u32,
     load: bool,
 ) -> Result<(), AdapterEncodingError> {
     if load {
-        ldr_u64(out, 9, owner_reg, offset)?;
-        mov_to_sp(out, 9);
+        ldr_u64(output_bytes, 9, owner_register, offset)?;
+        mov_to_sp(output_bytes, 9);
     } else {
-        mov_from_sp(out, 9);
-        str_u64(out, 9, owner_reg, offset)?;
+        mov_from_sp(output_bytes, 9);
+        str_u64(output_bytes, 9, owner_register, offset)?;
     }
     for (index, &reg) in AARCH64_SAVED_GPRS.iter().enumerate() {
         let slot = offset + 8 * (1 + index as u32);
         if load {
-            ldr_u64(out, reg, owner_reg, slot)?;
+            ldr_u64(output_bytes, reg, owner_register, slot)?;
         } else {
-            str_u64(out, reg, owner_reg, slot)?;
+            str_u64(output_bytes, reg, owner_register, slot)?;
         }
     }
     for (index, &dreg) in AARCH64_SAVED_D_REGS.iter().enumerate() {
         let slot = offset + layout.vector_offset + 8 * index as u32;
         if load {
-            ldr_d(out, dreg, owner_reg, slot)?;
+            ldr_d(output_bytes, dreg, owner_register, slot)?;
         } else {
-            str_d(out, dreg, owner_reg, slot)?;
+            str_d(output_bytes, dreg, owner_register, slot)?;
         }
     }
     let fpcr_slot = offset + layout.fp_control_offset;
     if load {
-        ldr_u64(out, 9, owner_reg, fpcr_slot)?;
-        emit(out, 0xd51b_4409); // msr fpcr, x9
+        ldr_u64(output_bytes, 9, owner_register, fpcr_slot)?;
+        emit(output_bytes, 0xd51b_4409); // msr fpcr, x9
     } else {
-        emit(out, 0xd53b_4409); // mrs x9, fpcr
-        str_u64(out, 9, owner_reg, fpcr_slot)?;
+        emit(output_bytes, 0xd53b_4409); // mrs x9, fpcr
+        str_u64(output_bytes, 9, owner_register, fpcr_slot)?;
     }
     Ok(())
 }

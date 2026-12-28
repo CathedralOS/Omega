@@ -8,8 +8,8 @@
 // - `wrapper_peeling_and_const_slots.omg`: type wrapper peeling and const slot handling.
 // - `type_reference_resolution_test.omg`: Psi + native verification suite.
 
-use trait_slot_classification.omg as tsc;
-use type_reference_queries.omg as trq;
+use trait_slot_classification.omg;
+use type_reference_queries.omg;
 use value_expression_and_slot_binding.omg as vesb;
 use wrapper_peeling_and_const_slots.omg as wpcs;
 
@@ -18,16 +18,16 @@ public machine trr_classify_trait_parameter_slot_flags(
     parameter_kind: u32,
     const_names_trait: bool8
 ) -> u8 {
-    |tsc|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
+    |trait_slot_classification|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
 }
 
 // 2. type_reference_queries.omg
 public machine trr_unwrap_type_reference_carrier_symbol(
-    nodes: @[|trq|::TypeReferenceQueryNode],
+    nodes: @[|type_reference_queries|::TypeReferenceQueryNode],
     root_node: u32,
     remaining_steps: u32
 ) -> u32 {
-    |trq|::unwrap_type_reference_carrier_symbol(nodes, root_node, remaining_steps)
+    |type_reference_queries|::unwrap_type_reference_carrier_symbol(nodes, root_node, remaining_steps)
 }
 
 // 3. value_expression_and_slot_binding.omg

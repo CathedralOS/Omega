@@ -156,10 +156,10 @@ machine sort_and_check_disjoint(
         let outcome: bool8 = match index > 0u64 {
             false -> true,
             true -> {
-                let prev: u64 = index - 1u64;
-                match occupied[index].start < occupied[prev].end {
+                let previous_index: u64 = index - 1u64;
+                match occupied[index].start < occupied[previous_index].end {
                     true -> false,
-                    false -> check_adjacent(occupied, prev)
+                    false -> check_adjacent(occupied, previous_index)
                 }
             }
         };
@@ -404,8 +404,8 @@ public machine validate_boundary_shape_graph(
         requires shapes.length <= frames.length
         requires root_idx < shapes.length
     {
-        let s0: BoundaryShape = shapes[root_idx];
-        let outcome: u8 = match !is_power_of_two_u32(s0.alignment) {
+        let boundary_shape: BoundaryShape = shapes[root_idx];
+        let outcome: u8 = match !is_power_of_two_u32(boundary_shape.alignment) {
             true -> 4u8,
             false -> {
                 colors[root_idx] = 1u8;
@@ -496,7 +496,7 @@ public machine validate_boundary_shape_graph(
                                         match sh.elem_or_first_field <= fields.length && sh.len_or_field_count <= fields.length - sh.elem_or_first_field {
                                             false -> 2u8,
                                             true -> {
-                                                let scan_pos: u64 = match fr.child_pos <= sh.len_or_field_count {
+                                                let scan_position: u64 = match fr.child_pos <= sh.len_or_field_count {
                                                     true -> fr.child_pos,
                                                     false -> sh.len_or_field_count
                                                 };
@@ -506,7 +506,7 @@ public machine validate_boundary_shape_graph(
                                                     @colors[..],
                                                     sh.elem_or_first_field,
                                                     sh.len_or_field_count,
-                                                    scan_pos
+                                                    scan_position
                                                 );
                                                 match next.status == 10u8 {
                                                     true ->

@@ -621,7 +621,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         StructuralMultiplicity, StructuralResultDeclaration, StructuralTypeDeclaration,
         StructuralTypeShape, TerminalIdentityIndex, TerminalMachineResult,
     };
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let case = StructuralCaseId::new(1).unwrap();
     let field = StructuralFieldId::new(1).unwrap();
     module
@@ -630,7 +630,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         .push(StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex(1),
             quotient_carrier: None,
-            id: ty,
+            id: structural_type_id,
             identity: TerminalIdentityIndex(1),
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -678,7 +678,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         });
     let result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place: PlaceId::new(11).unwrap(),
-        structural_type: ty,
+        structural_type: structural_type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         qualifications: Vec::new(),
         projected_qualifications: Vec::new(),
@@ -688,7 +688,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         declared_scalar_domains(
             &module,
             &StructuralTypeIndex::new(&module.types.structural_types),
-            ty,
+            structural_type_id,
             &DescriptorLocation {
                 root: PlaceId::new(11).unwrap(),
                 path: vec![
@@ -766,7 +766,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
             &StructuralTypeIndex::new(&module.types.structural_types),
             None,
             selected.place,
-            ty,
+            structural_type_id,
             &[],
             &selected.projected_qualifications
         )

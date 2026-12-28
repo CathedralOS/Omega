@@ -72,7 +72,8 @@ data Grid [copy]
         && self.next[12] <= 1, self.next[13] >= 0
         && self.next[13] <= 1, self.next[14] >= 0
         && self.next[14] <= 1, self.next[15] >= 0
-        && self.next[15] <= 1 {
+        && self.next[15] <= 1
+{
     board: [i32; 16];
     next: [i32; 16];
     offset: i32 in |numeric_policy|::Wrapping;
@@ -952,12 +953,12 @@ machine step_bottom(
 machine checksum(
     context: @mutable Main
 ) -> i32 {
-    let row_0: i32 = context.g.next[0] + context.g.next[1] + context.g.next[2] + context.g.next[3];
-    let row_1: i32 = context.g.next[4] + context.g.next[5] + context.g.next[6] + context.g.next[7];
-    let row_2: i32 = context.g.next[8] + context.g.next[9] + context.g.next[10] + context.g.next[11];
-    let row_3: i32 = context.g.next[12] + context.g.next[13] + context.g.next[14] + context.g.next[15];
+    let first_row_population: i32 = context.g.next[0] + context.g.next[1] + context.g.next[2] + context.g.next[3];
+    let second_row_population: i32 = context.g.next[4] + context.g.next[5] + context.g.next[6] + context.g.next[7];
+    let third_row_population: i32 = context.g.next[8] + context.g.next[9] + context.g.next[10] + context.g.next[11];
+    let fourth_row_population: i32 = context.g.next[12] + context.g.next[13] + context.g.next[14] + context.g.next[15];
     transition {
-        _ -> (row_0 + row_1 + row_2 + row_3)
+        _ -> (first_row_population + second_row_population + third_row_population + fourth_row_population)
     }
 }
 
@@ -966,7 +967,8 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("game_of_life: one generation of a 2x2 still-life block on a 4x4 grid");
     // Seed the board with the 2x2 block still-life.
     init_board(context);
@@ -987,7 +989,8 @@ machine main(
         context: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: block still-life preserved, checksum 4 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable context.pause[..]);
@@ -998,7 +1001,8 @@ machine main(
         context: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: wrong checksum after one generation (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable context.pause[..]);
@@ -1010,7 +1014,8 @@ machine main(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -1,4 +1,4 @@
-use {omega_source_text}/source_text.omg as src;
+use {omega_source_text}/source_text.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 
@@ -198,13 +198,13 @@ public machine test_nested_lookup_tables_share_the_pending_list()
             // The second table needs 256 pending handles while the enclosing
             // array still holds the first table. Publish the outer pair last.
             mutable source: [u8; 1066];
-            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { [[x");
+            let first: u64 = |source_text|::append_bytes(@mutable source[..], 0, "machine f() { [[x");
             let left: u64 = write_entries(@mutable source[..], first, 255);
-            let second: u64 = |src|::append_bytes(@mutable source[..], left, "],[x");
+            let second: u64 = |source_text|::append_bytes(@mutable source[..], left, "],[x");
             let right: u64 = write_entries(@mutable source[..], second, 255);
-            let end: u64 = |src|::append_bytes(@mutable source[..], right, "]] }");
+            let end: u64 = |source_text|::append_bytes(@mutable source[..], right, "]] }");
             // The next declaration must retain its path after the 512 table entries.
-            check(|src|::append_bytes(@mutable source[..], end, " machine g() { T::x }") == source.length);
+            check(|source_text|::append_bytes(@mutable source[..], end, " machine g() { T::x }") == source.length);
             check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.expressions.count == 516 && file.roots.tables.expressions.handle_count == 514);
             check(file.roots.tables.expressions.path_count == 514);
@@ -250,7 +250,7 @@ public machine test_nested_lookup_tables_share_the_pending_list()
     {
         let next: u64 = match remaining == 0 {
             true -> offset,
-            false -> |src|::append_bytes(bytes, offset, ",x")
+            false -> |source_text|::append_bytes(bytes, offset, ",x")
         };
         transition remaining == 0 {
             true -> offset,

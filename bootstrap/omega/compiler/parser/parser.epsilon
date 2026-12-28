@@ -7773,8 +7773,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // remain `MatchExpr`; when a braced value-match arm sits inside a CaseMatch
     // or non-promotable expression, fall back to a `CaseArmBody` block.
     machine block_arm_fallback(mode: i32) {
-        let cur: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (mode == 0) && (self.parsing_const == 0) && (cur.block_test < 0) {
+        let active_match_frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition (mode == 0) && (self.parsing_const == 0) && (active_match_frame.block_test < 0) {
             true -> open_named_block()
             _ -> incomplete_root()
         }
@@ -8095,17 +8095,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.arm_scope_ends[frame.binder_arm] = self.statement_count;
         transition true { true -> close_match_chain(frame, frame.block_test) }
     }
-    machine close_match_chain(frame: OmegaMatchExpressionFrame, cur: i32) {
+    machine close_match_chain(frame: OmegaMatchExpressionFrame, test_statement_index: i32) {
         transition self.statement_count < 16384 {
-            true -> close_match_chain_step(frame, cur, self.match_ends[cur])
+            true -> close_match_chain_step(frame, test_statement_index, self.match_ends[test_statement_index])
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
         }
     }
-    machine close_match_chain_step(frame: OmegaMatchExpressionFrame, cur: i32, prev: i32) {
-        self.match_ends[cur] = self.statement_count;
-        self.statements[self.statement_count].item_index = cur;
-        transition prev >= 0 {
-            true -> close_match_chain_inner(frame, prev)
+    machine close_match_chain_step(frame: OmegaMatchExpressionFrame, test_statement_index: i32, previous_test_index: i32) {
+        self.match_ends[test_statement_index] = self.statement_count;
+        self.statements[self.statement_count].item_index = test_statement_index;
+        transition previous_test_index >= 0 {
+            true -> close_match_chain_inner(frame, previous_test_index)
             _ -> close_match_chain_outer(frame)
         }
     }

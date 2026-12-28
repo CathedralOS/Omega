@@ -30,20 +30,25 @@ public data ProviderPlanKey [copy] {
 machine cmp_name_bytes_loop(
     pool: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     b_off: u64,
-    b_len: u64,
+    right_length: u64,
     index: u64
 ) -> i8
-    requires a_off <= pool.length && a_len <= pool.length - a_off && b_off <= pool.length && b_len <= pool.length - b_off && index <= a_len && index <= b_len
-    terminates by a_len - index
+    requires a_off <= pool.length
+        && left_length <= pool.length - a_off
+        && b_off <= pool.length
+        && right_length <= pool.length - b_off
+        && index <= left_length
+        && index <= right_length
+    terminates by left_length - index
 {
-    let outcome: i8 = match (index < a_len && index < b_len) {
+    let outcome: i8 = match (index < left_length && index < right_length) {
         false ->
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> -1i8,
                 false ->
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -56,7 +61,7 @@ machine cmp_name_bytes_loop(
                 false ->
                     match ca > cb {
                         true -> 1i8,
-                        false -> cmp_name_bytes_loop(pool, a_off, a_len, b_off, b_len, index + 1u64)
+                        false -> cmp_name_bytes_loop(pool, a_off, left_length, b_off, right_length, index + 1u64)
                     }
             }
         }
@@ -97,11 +102,11 @@ machine check_names_nonempty_and_ascending(
                     match index == 0u64 {
                         true -> check_names_nonempty_and_ascending(pool, spans, 1u64, ascending),
                         false -> {
-                            let prev: NameSpan = spans[index - 1u64];
-                            match prev.offset <= pool.length && prev.length <= pool.length - prev.offset {
+                            let previous_name_span: NameSpan = spans[index - 1u64];
+                            match previous_name_span.offset <= pool.length && previous_name_span.length <= pool.length - previous_name_span.offset {
                                 false -> 1u8,
                                 true -> {
-                                    let next_asc: bool8 = ascending && cmp_name_span(pool, prev, current) < 0i8;
+                                    let next_asc: bool8 = ascending && cmp_name_span(pool, previous_name_span, current) < 0i8;
                                     check_names_nonempty_and_ascending(pool, spans, index + 1u64, next_asc)
                                 }
                             }
@@ -229,11 +234,11 @@ machine sift_down_name_order(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match name_idx_less(pool, spans, order[left], order[right]) {
                         true -> right,
                         false -> left
@@ -408,29 +413,32 @@ public machine validate_unused_generic_unbound_params(
 machine copy_ordinals_slice_loop(
     binders: @[u32],
     index: u64,
-    out: @mutable [u64]
+    output: @mutable [u64]
 )
-    requires binders.length <= out.length && index <= binders.length
+    requires binders.length <= output.length && index <= binders.length
     terminates by binders.length - index
 {
     match (index < binders.length) {
         false -> {},
         true -> {
-            out[index] = binders[index] as u64;
-            copy_ordinals_slice_loop(binders, index + 1u64, out)
+            output[index] = binders[index] as u64;
+            copy_ordinals_slice_loop(binders, index + 1u64, output)
         }
     };
 }
 
 public machine collect_omitted_callback_ordinals_into(
-    binder_static_param_ordinals: @[u32],
-    out: @mutable [u64]
+    binder_static_parameter_ordinals: @[u32],
+    output: @mutable [u64]
 ) -> OmittedOrdinalsSliceResult {
-    let outcome: OmittedOrdinalsSliceResult = match binder_static_param_ordinals.length > out.length {
+    let outcome: OmittedOrdinalsSliceResult = match binder_static_parameter_ordinals.length > output.length {
         true -> OmittedOrdinalsSliceResult { status: BIDV_ERR_CAPACITY, count: 0u64 },
         false -> {
-            copy_ordinals_slice_loop(binder_static_param_ordinals, 0u64, out);
-            OmittedOrdinalsSliceResult { status: BIDV_OK, count: binder_static_param_ordinals.length }
+            copy_ordinals_slice_loop(binder_static_parameter_ordinals, 0u64, output);
+            OmittedOrdinalsSliceResult {
+                status: BIDV_OK,
+                count: binder_static_parameter_ordinals.length
+            }
         }
     };
     outcome
@@ -439,10 +447,10 @@ public machine collect_omitted_callback_ordinals_into(
 machine coords_strictly_ascending_loop(
     coords: @[DataCoordinate],
     index: u64,
-    has_prev_name: bool8,
-    prev_name: u64,
-    has_prev_id: bool8,
-    prev_id: u64
+    has_previous_name: bool8,
+    previous_name: u64,
+    has_previous_id: bool8,
+    previous_id: u64
 ) -> bool8
     requires index <= coords.length
     terminates by coords.length - index
@@ -451,15 +459,15 @@ machine coords_strictly_ascending_loop(
         false -> true,
         true -> {
             let count: DataCoordinate = coords[index];
-            let name_ok: bool8 = !has_prev_name || prev_name < count.name_key;
-            let id_ok: bool8 = !count.has_identity || !has_prev_id || prev_id < count.identity;
+            let name_ok: bool8 = !has_previous_name || previous_name < count.name_key;
+            let id_ok: bool8 = !count.has_identity || !has_previous_id || previous_id < count.identity;
             match name_ok && id_ok {
                 false -> false,
                 true -> {
-                    let next_has_id: bool8 = has_prev_id || count.has_identity;
+                    let next_has_id: bool8 = has_previous_id || count.has_identity;
                     let next_id: u64 = match count.has_identity {
                         true -> count.identity,
-                        false -> prev_id
+                        false -> previous_id
                     };
                     coords_strictly_ascending_loop(coords, index + 1u64, true, count.name_key, next_has_id, next_id)
                 }
@@ -472,21 +480,21 @@ machine coords_strictly_ascending_loop(
 machine matches_prior_coord(
     coords: @[DataCoordinate],
     current: DataCoordinate,
-    prior_idx: u64,
+    prior_index: u64,
     limit: u64
 ) -> bool8
-    requires limit <= coords.length && prior_idx <= limit
-    terminates by limit - prior_idx
+    requires limit <= coords.length && prior_index <= limit
+    terminates by limit - prior_index
 {
-    let outcome: bool8 = match (prior_idx < limit) {
+    let outcome: bool8 = match (prior_index < limit) {
         false -> false,
         true -> {
-            let position: DataCoordinate = coords[prior_idx];
+            let position: DataCoordinate = coords[prior_index];
             let same_name: bool8 = position.name_key == current.name_key;
             let same_id: bool8 = current.has_identity && position.has_identity && position.identity == current.identity;
             match same_name || same_id {
                 true -> true,
-                false -> matches_prior_coord(coords, current, prior_idx + 1u64, limit)
+                false -> matches_prior_coord(coords, current, prior_index + 1u64, limit)
             }
         }
     };
@@ -547,11 +555,11 @@ machine sift_down_coord_order(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match coord_key_less(coords, by_identity, order[left], order[right]) {
                         true -> right,
                         false -> left
@@ -619,22 +627,22 @@ machine collect_identity_indices_loop(
     coords: @[DataCoordinate],
     order: @mutable [u64],
     index: u64,
-    out_len: u64
+    output_length: u64
 ) -> u64
     requires coords.length <= order.length
     requires index <= coords.length
-    requires out_len <= index
+    requires output_length <= index
     ensures result <= coords.length
     terminates by coords.length - index
 {
     let outcome: u64 = match (index < coords.length) {
-        false -> out_len,
+        false -> output_length,
         true ->
             match coords[index].has_identity {
-                false -> collect_identity_indices_loop(coords, order, index + 1u64, out_len),
+                false -> collect_identity_indices_loop(coords, order, index + 1u64, output_length),
                 true -> {
-                    order[out_len] = index;
-                    collect_identity_indices_loop(coords, order, index + 1u64, out_len + 1u64)
+                    order[output_length] = index;
+                    collect_identity_indices_loop(coords, order, index + 1u64, output_length + 1u64)
                 }
             }
     };

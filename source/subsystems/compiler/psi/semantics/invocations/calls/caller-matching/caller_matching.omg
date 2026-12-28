@@ -99,33 +99,33 @@ public machine caller_nominal_matches(
 }
 
 machine check_telescope_args_loop(
-    static_args: @[u64],
+    static_arguments: @[u64],
     telescope: @[TelescopeParamRow],
     index: u64
 ) -> u64
-    requires index <= static_args.length
-    terminates by static_args.length - index
+    requires index <= static_arguments.length
+    terminates by static_arguments.length - index
 {
-    let outcome: u64 = match index < static_args.length {
+    let outcome: u64 = match index < static_arguments.length {
         false -> MATCH_TRUE,
         true ->
             match index < telescope.length {
                 false -> MATCH_FALSE,
                 true -> {
-                    let arg: u64 = static_args[index];
-                    let param: TelescopeParamRow = telescope[index];
-                    match param.kind == PARAM_TYPE {
+                    let argument: u64 = static_arguments[index];
+                    let parameter: TelescopeParamRow = telescope[index];
+                    match parameter.kind == PARAM_TYPE {
                         true ->
-                            match arg == param.expected_id {
+                            match argument == parameter.expected_id {
                                 false -> MATCH_FALSE,
-                                true -> check_telescope_args_loop(static_args, telescope, index + 1u64)
+                                true -> check_telescope_args_loop(static_arguments, telescope, index + 1u64)
                             },
                         false ->
-                            match param.kind == PARAM_CONST {
+                            match parameter.kind == PARAM_CONST {
                                 true ->
-                                    match param.has_const_identity && arg == param.expected_id {
+                                    match parameter.has_const_identity && argument == parameter.expected_id {
                                         false -> MATCH_FALSE,
-                                        true -> check_telescope_args_loop(static_args, telescope, index + 1u64)
+                                        true -> check_telescope_args_loop(static_arguments, telescope, index + 1u64)
                                     },
                                 false -> MATCH_ERR_UNSUPPORTED_PARAM
                             }
@@ -140,7 +140,7 @@ machine check_telescope_args_loop(
 // with cheap-first owner & semantic rejection.
 public machine caller_matches_machine(
     input: MachineCallerInput,
-    static_args: @[u64],
+    static_arguments: @[u64],
     telescope: @[TelescopeParamRow]
 ) -> u64 {
     let outcome: u64 = match input.is_exact_machine_route {
@@ -163,7 +163,7 @@ public machine caller_matches_machine(
                                                 true ->
                                                     match input.has_specialization {
                                                         false ->
-                                                            match static_args.length == 0u64 {
+                                                            match static_arguments.length == 0u64 {
                                                                 true -> MATCH_TRUE,
                                                                 false -> MATCH_FALSE
                                                             },
@@ -175,9 +175,9 @@ public machine caller_matches_machine(
                                                                         true -> MATCH_ERR_CAPTURE,
                                                                         false ->
                                                                             match input.spec_commitment == input.app_commitment && input.spec_template_id == input.app_template_id
-                                                                                    && static_args.length == telescope.length {
+                                                                                    && static_arguments.length == telescope.length {
                                                                                 false -> MATCH_FALSE,
-                                                                                true -> check_telescope_args_loop(static_args, telescope, 0u64)
+                                                                                true -> check_telescope_args_loop(static_arguments, telescope, 0u64)
                                                                             }
                                                                     }
                                                             }
@@ -266,28 +266,28 @@ machine push_unique_id(
 }
 
 machine expand_required_edges_loop(
-    req_edges: @[u64],
+    requirement_edges: @[u64],
     start: u64,
     byte_length: u64,
     offset: u64,
-    out_buf: @mutable [u64],
-    out_len: u64
+    output_buffer: @mutable [u64],
+    output_length: u64
 ) -> ClosureCollectResult
-    requires offset <= byte_length && out_len <= out_buf.length
-    ensures result.len <= out_buf.length
+    requires offset <= byte_length && output_length <= output_buffer.length
+    ensures result.len <= output_buffer.length
     terminates by byte_length - offset
 {
     let outcome: ClosureCollectResult = match offset < byte_length {
-        false -> ClosureCollectResult { ok: true, len: out_len },
+        false -> ClosureCollectResult { ok: true, len: output_length },
         true ->
-            match start <= req_edges.length && offset < req_edges.length - start {
-                false -> ClosureCollectResult { ok: false, len: out_len },
+            match start <= requirement_edges.length && offset < requirement_edges.length - start {
+                false -> ClosureCollectResult { ok: false, len: output_length },
                 true -> {
                     let index: u64 = start + offset;
-                    let step: ClosureCollectResult = push_unique_id(out_buf, out_len, req_edges[index]);
+                    let step: ClosureCollectResult = push_unique_id(output_buffer, output_length, requirement_edges[index]);
                     match step.ok {
                         false -> step,
-                        true -> expand_required_edges_loop(req_edges, start, byte_length, offset + 1u64, out_buf, step.len)
+                        true -> expand_required_edges_loop(requirement_edges, start, byte_length, offset + 1u64, output_buffer, step.len)
                     }
                 }
             }
@@ -298,20 +298,20 @@ machine expand_required_edges_loop(
 machine closure_seed_loop(
     seeds: @[u64],
     index: u64,
-    out_buf: @mutable [u64],
-    out_len: u64
+    output_buffer: @mutable [u64],
+    output_length: u64
 ) -> ClosureCollectResult
-    requires index <= seeds.length && out_len <= out_buf.length
-    ensures result.len <= out_buf.length
+    requires index <= seeds.length && output_length <= output_buffer.length
+    ensures result.len <= output_buffer.length
     terminates by seeds.length - index
 {
     let outcome: ClosureCollectResult = match index < seeds.length {
-        false -> ClosureCollectResult { ok: true, len: out_len },
+        false -> ClosureCollectResult { ok: true, len: output_length },
         true -> {
-            let step: ClosureCollectResult = push_unique_id(out_buf, out_len, seeds[index]);
+            let step: ClosureCollectResult = push_unique_id(output_buffer, output_length, seeds[index]);
             match step.ok {
                 false -> step,
-                true -> closure_seed_loop(seeds, index + 1u64, out_buf, step.len)
+                true -> closure_seed_loop(seeds, index + 1u64, output_buffer, step.len)
             }
         }
     };
@@ -320,35 +320,35 @@ machine closure_seed_loop(
 
 machine closure_bfs_loop(
     domains: @[DomainDeclRow],
-    req_edges: @[u64],
-    out_buf: @mutable [u64],
-    scan_idx: u64,
-    cur_len: u64,
+    requirement_edges: @[u64],
+    output_buffer: @mutable [u64],
+    scan_index: u64,
+    current_length: u64,
     steps: u64,
     max_steps: u64
 ) -> ClosureCollectResult
-    requires scan_idx <= out_buf.length && cur_len <= out_buf.length && steps <= max_steps
-    ensures result.len <= out_buf.length
-    terminates by out_buf.length - scan_idx
+    requires scan_index <= output_buffer.length && current_length <= output_buffer.length && steps <= max_steps
+    ensures result.len <= output_buffer.length
+    terminates by output_buffer.length - scan_index
 {
-    let outcome: ClosureCollectResult = match scan_idx >= cur_len {
-        true -> ClosureCollectResult { ok: true, len: cur_len },
+    let outcome: ClosureCollectResult = match scan_index >= current_length {
+        true -> ClosureCollectResult { ok: true, len: current_length },
         false ->
-            match steps < max_steps && scan_idx < out_buf.length {
-                false -> ClosureCollectResult { ok: false, len: cur_len },
+            match steps < max_steps && scan_index < output_buffer.length {
+                false -> ClosureCollectResult { ok: false, len: current_length },
                 true -> {
-                    let id: u64 = out_buf[scan_idx];
+                    let id: u64 = output_buffer[scan_index];
                     let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
                     let expanded: ClosureCollectResult = match dhit.found && dhit.value < domains.length {
-                        false -> ClosureCollectResult { ok: true, len: cur_len },
+                        false -> ClosureCollectResult { ok: true, len: current_length },
                         true -> {
                             let declaration: DomainDeclRow = domains[dhit.value];
-                            expand_required_edges_loop(req_edges, declaration.req_start, declaration.req_len, 0u64, out_buf, cur_len)
+                            expand_required_edges_loop(requirement_edges, declaration.req_start, declaration.req_len, 0u64, output_buffer, current_length)
                         }
                     };
                     match expanded.ok {
                         false -> expanded,
-                        true -> closure_bfs_loop(domains, req_edges, out_buf, scan_idx + 1u64, expanded.len, steps + 1u64, max_steps)
+                        true -> closure_bfs_loop(domains, requirement_edges, output_buffer, scan_index + 1u64, expanded.len, steps + 1u64, max_steps)
                     }
                 }
             }
@@ -358,34 +358,34 @@ machine closure_bfs_loop(
 
 public machine domain_closure_collect(
     domains: @[DomainDeclRow],
-    req_edges: @[u64],
+    requirement_edges: @[u64],
     seeds: @[u64],
-    out_buf: @mutable [u64],
+    output_buffer: @mutable [u64],
     fuel: u64
 ) -> ClosureCollectResult {
-    let seeded: ClosureCollectResult = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
+    let seeded: ClosureCollectResult = closure_seed_loop(seeds, 0u64, output_buffer, 0u64);
     transition seeded.ok {
         false -> seeded,
-        true -> closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded.len, 0u64, fuel)
+        true -> closure_bfs_loop(domains, requirement_edges, output_buffer, 0u64, seeded.len, 0u64, fuel)
     }
 }
 
 machine check_routed_domains_loop(
     domains: @[DomainDeclRow],
-    req_edges: @[u64],
+    requirement_edges: @[u64],
     required_ids: @[u64],
-    req_len: u64,
+    required_id_count: u64,
     delivered_seeds: @[u64],
-    deliv_buf: @mutable [u64],
+    deliv_buffer: @mutable [u64],
     deliv_computed: bool8,
-    deliv_len: u64,
+    deliv_length: u64,
     fuel: u64,
     index: u64
 ) -> LookupU64
-    requires index <= req_len
-    terminates by req_len - index
+    requires index <= required_id_count
+    terminates by required_id_count - index
 {
-    let outcome: LookupU64 = match index < req_len {
+    let outcome: LookupU64 = match index < required_id_count {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match index < required_ids.length {
@@ -397,35 +397,35 @@ machine check_routed_domains_loop(
                         false ->
                             check_routed_domains_loop(
                                 domains,
-                                req_edges,
+                                requirement_edges,
                                 required_ids,
-                                req_len,
+                                required_id_count,
                                 delivered_seeds,
-                                deliv_buf,
+                                deliv_buffer,
                                 deliv_computed,
-                                deliv_len,
+                                deliv_length,
                                 fuel,
                                 index + 1u64
                             ),
                         true -> {
-                            let deliv_res: ClosureCollectResult = match deliv_computed {
-                                true -> ClosureCollectResult { ok: true, len: deliv_len },
-                                false -> domain_closure_collect(domains, req_edges, delivered_seeds, deliv_buf, fuel)
+                            let deliv_result: ClosureCollectResult = match deliv_computed {
+                                true -> ClosureCollectResult { ok: true, len: deliv_length },
+                                false -> domain_closure_collect(domains, requirement_edges, delivered_seeds, deliv_buffer, fuel)
                             };
-                            match deliv_res.ok {
+                            match deliv_result.ok {
                                 false -> LookupU64 { found: true, value: id },
                                 true ->
-                                    match u64_slice_contains_loop(@deliv_buf[..], deliv_res.len, id, 0u64) {
+                                    match u64_slice_contains_loop(@deliv_buffer[..], deliv_result.len, id, 0u64) {
                                         true ->
                                             check_routed_domains_loop(
                                                 domains,
-                                                req_edges,
+                                                requirement_edges,
                                                 required_ids,
-                                                req_len,
+                                                required_id_count,
                                                 delivered_seeds,
-                                                deliv_buf,
+                                                deliv_buffer,
                                                 true,
-                                                deliv_res.len,
+                                                deliv_result.len,
                                                 fuel,
                                                 index + 1u64
                                             ),
@@ -434,13 +434,13 @@ machine check_routed_domains_loop(
                                                 true ->
                                                     check_routed_domains_loop(
                                                         domains,
-                                                        req_edges,
+                                                        requirement_edges,
                                                         required_ids,
-                                                        req_len,
+                                                        required_id_count,
                                                         delivered_seeds,
-                                                        deliv_buf,
+                                                        deliv_buffer,
                                                         true,
-                                                        deliv_res.len,
+                                                        deliv_result.len,
                                                         fuel,
                                                         index + 1u64
                                                     ),
@@ -459,20 +459,38 @@ machine check_routed_domains_loop(
 // 1:1 port of `unauthorized_routed_domain` with lazy delivered-closure computation.
 public machine find_unauthorized_routed_domain(
     domains: @[DomainDeclRow],
-    req_edges: @[u64],
+    requirement_edges: @[u64],
     required_seeds: @[u64],
     delivered_seeds: @[u64],
-    req_buf: @mutable [u64],
-    deliv_buf: @mutable [u64],
+    required_closure_buffer: @mutable [u64],
+    deliv_buffer: @mutable [u64],
     fuel: u64
 ) -> LookupU64 {
     let outcome: LookupU64 = match required_seeds.length == 0u64 {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
-            let req_res: ClosureCollectResult = domain_closure_collect(domains, req_edges, required_seeds, req_buf, fuel);
-            match req_res.ok {
+            let required_closure_result: ClosureCollectResult = domain_closure_collect(
+                domains,
+                requirement_edges,
+                required_seeds,
+                required_closure_buffer,
+                fuel
+            );
+            match required_closure_result.ok {
                 false -> LookupU64 { found: true, value: required_seeds[0u64] },
-                true -> check_routed_domains_loop(domains, req_edges, @req_buf[..], req_res.len, delivered_seeds, deliv_buf, false, 0u64, fuel, 0u64)
+                true ->
+                    check_routed_domains_loop(
+                        domains,
+                        requirement_edges,
+                        @required_closure_buffer[..],
+                        required_closure_result.len,
+                        delivered_seeds,
+                        deliv_buffer,
+                        false,
+                        0u64,
+                        fuel,
+                        0u64
+                    )
             }
         }
     };

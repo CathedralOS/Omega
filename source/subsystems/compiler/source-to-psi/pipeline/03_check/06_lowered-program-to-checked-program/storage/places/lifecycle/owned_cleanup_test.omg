@@ -2,8 +2,8 @@
 // resolution, materialization, write ceiling derivation, edge entry points,
 // route disposal/restoration windows, refusal classification, and generic storage.
 
-use cleanup.omg as cln;
-use effects.omg as eff;
+use cleanup.omg;
+use effects.omg;
 use owned_cleanup.omg as owned;
 
 public trait OwnedCleanupTests {
@@ -28,7 +28,7 @@ machine assert_true(
 machine default_place_node(
 ) -> |owned|::PlaceInternNode {
     |owned|::PlaceInternNode {
-        parent_place_id: |cln|::ABSENT_U64,
+        parent_place_id: |cleanup|::ABSENT_U64,
         segment_kind: 0u64,
         segment_value: 0u64
     }
@@ -70,7 +70,7 @@ machine default_action_range(
 
 machine default_cleanup_write(
 ) -> |owned|::OwnedCleanupWrite {
-    let empty_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 0u64, path_start: 0u64, path_len: 0u64 };
+    let empty_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 0u64, path_start: 0u64, path_len: 0u64 };
     |owned|::OwnedCleanupWrite {
         edge_id: 0u64,
         action_ordinal: 0u64,
@@ -81,14 +81,14 @@ machine default_cleanup_write(
 }
 
 machine default_segment(
-) -> |cln|::PathSeg {
-    |cln|::PathSeg { kind: 0u64, value: 0u64 }
+) -> |cleanup|::PathSeg {
+    |cleanup|::PathSeg { kind: 0u64, value: 0u64 }
 }
 
 machine default_cleanup_point(
-) -> |cln|::CleanupPoint {
-    |cln|::CleanupPoint {
-        kind: |cln|::POINT_OTHER,
+) -> |cleanup|::CleanupPoint {
+    |cleanup|::CleanupPoint {
+        kind: |cleanup|::POINT_OTHER,
         block_id: 0u64,
         edge: 0u64,
         action_ordinal: 0u64
@@ -97,7 +97,7 @@ machine default_cleanup_point(
 
 machine default_source_origin(
 ) -> |owned|::DescriptorSourceOriginRow {
-    let empty_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 0u64, path_start: 0u64, path_len: 0u64 };
+    let empty_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 0u64, path_start: 0u64, path_len: 0u64 };
     |owned|::DescriptorSourceOriginRow {
         kind: |owned|::SRC_ORIGIN_BACKING_EMPTY,
         source_place_id: 0u64,
@@ -177,7 +177,7 @@ machine make_valid_machine_decl(
         structural_parameter_count: 1u64,
         first_param_position: 0u64,
         first_param_structural_type: subject_type_id,
-        first_param_access: |eff|::ACCESS_OWNED,
+        first_param_access: |effects|::ACCESS_OWNED,
         first_param_multiplicity: |owned|::MULT_AFFINE,
         erased_scalar_count: 0u64,
         erased_proof_count: 0u64,
@@ -230,7 +230,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
         structural_parameter_count: 1u64,
         first_param_position: 0u64,
         first_param_structural_type: 2u64,
-        first_param_access: |eff|::ACCESS_OWNED,
+        first_param_access: |effects|::ACCESS_OWNED,
         first_param_multiplicity: |owned|::MULT_AFFINE,
         erased_scalar_count: 1u64,
         erased_proof_count: 0u64,
@@ -267,7 +267,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
         7u64,
         1u64,
         1u64,
-        |eff|::ACCESS_OWNED,
+        |effects|::ACCESS_OWNED,
         true
     );
     assert_true(ok_target.refusal.reason == |owned|::REFUSAL_NONE);
@@ -286,7 +286,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
         7u64,
         2u64,
         2u64,
-        |eff|::ACCESS_OWNED,
+        |effects|::ACCESS_OWNED,
         true
     );
     assert_true(erased_refused.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
@@ -303,7 +303,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
         7u64,
         1u64,
         1u64,
-        |eff|::ACCESS_MUTABLE_BORROW,
+        |effects|::ACCESS_MUTABLE_BORROW,
         true
     );
     assert_true(borrow_refused.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
@@ -326,10 +326,10 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
     assert_true(dup_refusal.detail_code == |owned|::DETAIL_NON_DENSE_MACHINES);
 
     // Inline path validation & projection interning vs referent rejection.
-    let segments: [|cln|::PathSeg; 3] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 2u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIXED_INDEX, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_REFERENT, value: 0u64 }
+    let segments: [|cleanup|::PathSeg; 3] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 2u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIXED_INDEX, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_REFERENT, value: 0u64 }
     ];
     let node_init: |owned|::PlaceInternNode = default_place_node();
     mutable places: [|owned|::PlaceInternNode; 4] = [node_init, node_init, node_init, node_init];
@@ -358,7 +358,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
     assert_true(looked_up.exact_place_id == 2u64);
 
     // Negative twin: path containing SEG_REFERENT is refused as non-inline.
-    let bad_ref_path: |owned|::ExactPlaceResult = |owned|::intern_actual_place(
+    let invalid_reference_path: |owned|::ExactPlaceResult = |owned|::intern_actual_place(
         1u64,
         0u64,
         true,
@@ -368,8 +368,8 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
         @mutable places[..],
         interned_again.place_count
     );
-    assert_true(bad_ref_path.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
-    assert_true(bad_ref_path.refusal.detail_code == |owned|::DETAIL_NO_EXACT_INLINE_OWNED_PATH);
+    assert_true(invalid_reference_path.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(invalid_reference_path.refusal.detail_code == |owned|::DETAIL_NO_EXACT_INLINE_OWNED_PATH);
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +382,7 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
 {
     let types: [|owned|::OwnedCleanupTypeDecl; 1] = [make_valid_type_decl(1u64, 10u64, 1u64)];
     let machines: [|owned|::OwnedCleanupMachineDecl; 1] = [make_valid_machine_decl(1u64, 1u64, 2u64, false)];
-    let segments: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 4u64 }];
+    let segments: [|cleanup|::PathSeg; 1] = [|cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 4u64 }];
     let edge_sources: [|owned|::EdgeSourceRow; 1] = [|owned|::EdgeSourceRow { machine_id: 1u64, edge_id: 9u64, source_id: 77u64 }];
     let actions: [|owned|::CleanupActionInput; 2] = [
         |owned|::CleanupActionInput {
@@ -397,7 +397,7 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
             subject_place_id: 1u64,
             subject_root_exact_place_id: 0u64,
             subject_has_place_type: true,
-            subject_access: |eff|::ACCESS_OWNED,
+            subject_access: |effects|::ACCESS_OWNED,
             subject_path_start: 0u64,
             subject_path_len: 1u64,
             existing_requirement_count: 0u64
@@ -414,7 +414,7 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
             subject_place_id: 1u64,
             subject_root_exact_place_id: 0u64,
             subject_has_place_type: true,
-            subject_access: |eff|::ACCESS_OWNED,
+            subject_access: |effects|::ACCESS_OWNED,
             subject_path_start: 0u64,
             subject_path_len: 0u64,
             existing_requirement_count: 0u64
@@ -489,7 +489,7 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
     // Negative twin 1: duplicate existing invocations refused.
     let first_invocation: |owned|::CleanupInvocationRow = invocations[0u64];
     invocations[1u64] = first_invocation;
-    let dup_res: |owned|::MaterializeResult = |owned|::materialize_owned_cleanups(
+    let duplicate_result: |owned|::MaterializeResult = |owned|::materialize_owned_cleanups(
         @actions[..],
         1u64,
         @types[..],
@@ -509,12 +509,12 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
         result.obligation_count,
         @mutable updated_actions[..]
     );
-    assert_true(dup_res.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
-    assert_true(dup_res.refusal.detail_code == |owned|::DETAIL_DUPLICATE_INVOCATION_ROWS);
+    assert_true(duplicate_result.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(duplicate_result.refusal.detail_code == |owned|::DETAIL_DUPLICATE_INVOCATION_ROWS);
 
     // Negative twin 2: pre-existing requirement obligations with no owning invocation refused.
-    let orphan_actions: [|owned|::CleanupActionInput; 1] = [|owned|::CleanupActionInput { machine_index: 0u64, machine_id: 1u64, block_index: 0u64, edge_id: 9u64, action_ordinal: 0u64, is_invoke_owned: true, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_place_id: 1u64, subject_root_exact_place_id: 0u64, subject_has_place_type: true, subject_access: |eff|::ACCESS_OWNED, subject_path_start: 0u64, subject_path_len: 1u64, existing_requirement_count: 1u64 }];
-    let orphan_res: |owned|::MaterializeResult = |owned|::materialize_owned_cleanups(
+    let orphan_actions: [|owned|::CleanupActionInput; 1] = [|owned|::CleanupActionInput { machine_index: 0u64, machine_id: 1u64, block_index: 0u64, edge_id: 9u64, action_ordinal: 0u64, is_invoke_owned: true, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_place_id: 1u64, subject_root_exact_place_id: 0u64, subject_has_place_type: true, subject_access: |effects|::ACCESS_OWNED, subject_path_start: 0u64, subject_path_len: 1u64, existing_requirement_count: 1u64 }];
+    let orphan_result: |owned|::MaterializeResult = |owned|::materialize_owned_cleanups(
         @orphan_actions[..],
         1u64,
         @types[..],
@@ -534,8 +534,8 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
         0u64,
         @mutable updated_actions[..]
     );
-    assert_true(orphan_res.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
-    assert_true(orphan_res.refusal.detail_code == |owned|::DETAIL_REQUIREMENTS_WITHOUT_INVOCATION);
+    assert_true(orphan_result.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(orphan_result.refusal.detail_code == |owned|::DETAIL_REQUIREMENTS_WITHOUT_INVOCATION);
 }
 
 // ---------------------------------------------------------------------------
@@ -558,17 +558,17 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
     mutable type_slots: [u64; 2] = [0u64, 0u64];
     mutable machine_slots: [u64; 2] = [0u64, 0u64];
 
-    let input_segments: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    let input_segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 1u64 }
     ];
-    let subject_loc: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 0u64 };
-    let carried_loc: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 1u64 };
-    let caller_bytes_loc: |cln|::BackingPlace = |cln|::BackingPlace { root: 5u64, path_start: 0u64, path_len: 0u64 };
-    let caller_counter_loc: |cln|::BackingPlace = |cln|::BackingPlace { root: 6u64, path_start: 1u64, path_len: 1u64 };
+    let subject_local: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 0u64 };
+    let carried_local: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 1u64 };
+    let caller_bytes_local: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 5u64, path_start: 0u64, path_len: 0u64 };
+    let caller_counter_local: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 6u64, path_start: 1u64, path_len: 1u64 };
 
     // Origin 0: Provider delegating to Origin 1 (Backing Argument -> root 5).
-    let base_src: |owned|::DescriptorSourceOriginRow = default_source_origin();
+    let base_source: |owned|::DescriptorSourceOriginRow = default_source_origin();
     let provider_origin: |owned|::DescriptorSourceOriginRow = |owned|::DescriptorSourceOriginRow {
         kind: |owned|::SRC_ORIGIN_PROVIDER,
         source_place_id: 0u64,
@@ -581,9 +581,9 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         has_enclosing_storage: false,
         enclosing_path_start: 0u64,
         enclosing_path_len: 0u64,
-        incoming_slot_backing: caller_bytes_loc,
+        incoming_slot_backing: caller_bytes_local,
         incoming_query_status: |owned|::INCOMING_QUERY_ERR,
-        incoming_exact_location: caller_bytes_loc,
+        incoming_exact_location: caller_bytes_local,
         incoming_steps_root: 0u64,
         incoming_steps_start: 0u64,
         incoming_steps_len: 0u64,
@@ -596,7 +596,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         origin_place_has_type: false,
         origin_place_is_reference: false
     };
-    let arg_origin: |owned|::DescriptorSourceOriginRow = |owned|::DescriptorSourceOriginRow {
+    let argument_origin: |owned|::DescriptorSourceOriginRow = |owned|::DescriptorSourceOriginRow {
         kind: |owned|::SRC_ORIGIN_BACKING_ARGUMENT,
         source_place_id: 5u64,
         source_has_type: true,
@@ -608,9 +608,9 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         has_enclosing_storage: false,
         enclosing_path_start: 0u64,
         enclosing_path_len: 0u64,
-        incoming_slot_backing: caller_bytes_loc,
+        incoming_slot_backing: caller_bytes_local,
         incoming_query_status: |owned|::INCOMING_QUERY_ERR,
-        incoming_exact_location: caller_bytes_loc,
+        incoming_exact_location: caller_bytes_local,
         incoming_steps_root: 0u64,
         incoming_steps_start: 0u64,
         incoming_steps_len: 0u64,
@@ -635,9 +635,9 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         has_enclosing_storage: false,
         enclosing_path_start: 0u64,
         enclosing_path_len: 0u64,
-        incoming_slot_backing: caller_bytes_loc,
+        incoming_slot_backing: caller_bytes_local,
         incoming_query_status: |owned|::INCOMING_QUERY_ERR,
-        incoming_exact_location: caller_bytes_loc,
+        incoming_exact_location: caller_bytes_local,
         incoming_steps_root: 0u64,
         incoming_steps_start: 0u64,
         incoming_steps_len: 0u64,
@@ -650,11 +650,16 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         origin_place_has_type: false,
         origin_place_is_reference: false
     };
-    let source_origins: [|owned|::DescriptorSourceOriginRow; 4] = [provider_origin, arg_origin, invocation_local_origin, base_src];
+    let source_origins: [|owned|::DescriptorSourceOriginRow; 4] = [
+        provider_origin,
+        argument_origin,
+        invocation_local_origin,
+        base_source
+    ];
     let provider_debts: [u64; 1] = [1u64];
     let contents_steps: [|owned|::ContentsStepRow; 1] = [|owned|::ContentsStepRow { step_kind: |owned|::CONTENTS_STEP_ADDRESS, segment: input_segments[0u64] }];
     let call_origins: [|owned|::DescriptorCallOriginRow; 1] = [default_call_origin()];
-    let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 1u64, is_establish_access_without_resident: false, source_has_type: false, source_place: caller_bytes_loc, source_path_is_typed: false }];
+    let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 1u64, is_establish_access_without_resident: false, source_has_type: false, source_place: caller_bytes_local, source_path_is_typed: false }];
     let unknowns: [|owned|::UnknownContentsRow; 2] = [
         |owned|::UnknownContentsRow {
             kind: |owned|::UNKNOWN_KIND_OPAQUE_BACKING,
@@ -678,7 +683,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
             carrier_shape: |owned|::VIEW_CARRIER_BORROWED_BYTE,
             access_opt: |owned|::OPT_ACCESS_MUTABLE_BORROW,
             projection_accessible: false,
-            captured_location: carried_loc,
+            captured_location: carried_local,
             origin_start: 0u64,
             origin_len: 0u64
         },
@@ -686,7 +691,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
             carrier_shape: |owned|::VIEW_CARRIER_BORROWED_BYTE,
             access_opt: |owned|::OPT_ACCESS_MUTABLE_BORROW,
             projection_accessible: true,
-            captured_location: carried_loc,
+            captured_location: carried_local,
             origin_start: 0u64,
             origin_len: 1u64
         },
@@ -694,7 +699,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
             carrier_shape: |owned|::VIEW_CARRIER_BORROWED_BYTE,
             access_opt: |owned|::OPT_ACCESS_MUTABLE_BORROW,
             projection_accessible: true,
-            captured_location: carried_loc,
+            captured_location: carried_local,
             origin_start: 2u64,
             origin_len: 1u64
         }
@@ -702,14 +707,14 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
 
     // Ref slot 0: inactive reference (`FAMILY_EMPTY`).
     // Ref slot 1: active mutable reference with direct backing `caller_counter_loc`.
-    let ref_slots: [|owned|::CarriedReferenceSlotRow; 2] = [
+    let reference_slots: [|owned|::CarriedReferenceSlotRow; 2] = [
         |owned|::CarriedReferenceSlotRow {
             is_reference_shape: true,
-            access: |eff|::ACCESS_MUTABLE_BORROW,
+            access: |effects|::ACCESS_MUTABLE_BORROW,
             projection_accessible: true,
-            captured_location: carried_loc,
+            captured_location: carried_local,
             has_direct_backing: false,
-            direct_backing: caller_counter_loc,
+            direct_backing: caller_counter_local,
             family_status: |owned|::FAMILY_EMPTY,
             family_detail: 0u64,
             family_origin_start: 0u64,
@@ -720,11 +725,11 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         },
         |owned|::CarriedReferenceSlotRow {
             is_reference_shape: true,
-            access: |eff|::ACCESS_MUTABLE_BORROW,
+            access: |effects|::ACCESS_MUTABLE_BORROW,
             projection_accessible: true,
-            captured_location: carried_loc,
+            captured_location: carried_local,
             has_direct_backing: true,
-            direct_backing: caller_counter_loc,
+            direct_backing: caller_counter_local,
             family_status: |owned|::FAMILY_OK,
             family_detail: 0u64,
             family_origin_start: 0u64,
@@ -747,29 +752,29 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         write_init,
         write_init
     ];
-    let seg_init: |cln|::PathSeg = default_segment();
-    mutable output_segments: [|cln|::PathSeg; 16] = [
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init
+    let segment_initializer: |cleanup|::PathSeg = default_segment();
+    mutable output_segments: [|cleanup|::PathSeg; 16] = [
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer
     ];
 
     // Twin A: Inactive sum case (view slot 0, ref slot 0, shared-only opaque unknown 0) -> ONLY vacating write!
-    let inactive_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |eff|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_loc, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 1u64, view_slot_start: 0u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 1u64 }];
-    let inactive_res: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+    let inactive_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |effects|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_local, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 1u64, view_slot_start: 0u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 1u64 }];
+    let inactive_result: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
         @inactive_actions[..],
         1u64,
@@ -784,7 +789,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @source_origins[..],
         @provider_debts[..],
         @contents_steps[..],
-        @ref_slots[..],
+        @reference_slots[..],
         @call_origins[..],
         @access_ops[..],
         0u64,
@@ -793,13 +798,13 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @mutable output_writes[..],
         @mutable output_segments[..]
     );
-    assert_true(inactive_res.refusal.reason == |owned|::REFUSAL_NONE);
-    assert_true(inactive_res.write_count == 1u64);
-    assert_true(output_writes[0u64].content == |cln|::CONTENT_VACATED);
+    assert_true(inactive_result.refusal.reason == |owned|::REFUSAL_NONE);
+    assert_true(inactive_result.write_count == 1u64);
+    assert_true(output_writes[0u64].content == |cleanup|::CONTENT_VACATED);
 
     // Twin B: Active sum case (view slot 1 + ref slot 1) -> subject vacate + 2 Overwritten writes!
-    let active_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |eff|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_loc, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 1u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 1u64, ref_slot_len: 1u64 }];
-    let active_res: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+    let active_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |effects|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_local, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 1u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 1u64, ref_slot_len: 1u64 }];
+    let active_result: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
         @active_actions[..],
         1u64,
@@ -814,7 +819,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @source_origins[..],
         @provider_debts[..],
         @contents_steps[..],
-        @ref_slots[..],
+        @reference_slots[..],
         @call_origins[..],
         @access_ops[..],
         0u64,
@@ -823,15 +828,15 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @mutable output_writes[..],
         @mutable output_segments[..]
     );
-    assert_true(active_res.refusal.reason == |owned|::REFUSAL_NONE);
-    assert_true(active_res.write_count == 3u64);
+    assert_true(active_result.refusal.reason == |owned|::REFUSAL_NONE);
+    assert_true(active_result.write_count == 3u64);
     assert_true(output_writes[1u64].content == |owned|::CONTENT_OVERWRITTEN && output_writes[1u64].backing.root == 5u64);
     assert_true(output_writes[1u64].captured.path_len == 2u64);
     assert_true(output_writes[2u64].content == |owned|::CONTENT_OVERWRITTEN && output_writes[2u64].backing.root == 6u64);
 
     // Twin C: Published-empty-writes short-circuit skips carried slots (even if inventory absent).
-    let published_empty_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 2u64, cleanup_machine_id: 2u64, subject_access: |eff|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_loc, has_view_inventory: false, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 0u64, view_slot_len: 0u64, has_ref_inventory: false, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
-    let empty_pub_res: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+    let published_empty_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 2u64, cleanup_machine_id: 2u64, subject_access: |effects|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_local, has_view_inventory: false, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 0u64, view_slot_len: 0u64, has_ref_inventory: false, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
+    let empty_pub_result: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
         @published_empty_actions[..],
         1u64,
@@ -846,7 +851,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @source_origins[..],
         @provider_debts[..],
         @contents_steps[..],
-        @ref_slots[..],
+        @reference_slots[..],
         @call_origins[..],
         @access_ops[..],
         0u64,
@@ -855,12 +860,12 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @mutable output_writes[..],
         @mutable output_segments[..]
     );
-    assert_true(empty_pub_res.refusal.reason == |owned|::REFUSAL_NONE);
-    assert_true(empty_pub_res.write_count == 1u64);
+    assert_true(empty_pub_result.refusal.reason == |owned|::REFUSAL_NONE);
+    assert_true(empty_pub_result.write_count == 1u64);
 
     // Twin D: Invocation-local view origin -> REFUSAL_VIOLATION.
-    let violation_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |eff|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_loc, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 2u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
-    let violation_res: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+    let violation_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |effects|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_local, has_view_inventory: true, view_unknown_start: 0u64, view_unknown_len: 0u64, view_slot_start: 2u64, view_slot_len: 1u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
+    let violation_result: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
         @violation_actions[..],
         1u64,
@@ -875,7 +880,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @source_origins[..],
         @provider_debts[..],
         @contents_steps[..],
-        @ref_slots[..],
+        @reference_slots[..],
         @call_origins[..],
         @access_ops[..],
         0u64,
@@ -884,14 +889,14 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @mutable output_writes[..],
         @mutable output_segments[..]
     );
-    assert_true(violation_res.refusal.reason == |owned|::REFUSAL_VIOLATION);
-    assert_true(violation_res.refusal.detail_code == |owned|::DETAIL_VIEW_INVOCATION_LOCAL);
+    assert_true(violation_result.refusal.reason == |owned|::REFUSAL_VIOLATION);
+    assert_true(violation_result.refusal.detail_code == |owned|::DETAIL_VIEW_INVOCATION_LOCAL);
 
     // Twin E: Unknown parameter value contents -> REFUSAL_UNSUPPORTED.
-    let unknown_val_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |eff|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_loc, has_view_inventory: true, view_unknown_start: 1u64, view_unknown_len: 1u64, view_slot_start: 0u64, view_slot_len: 0u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
-    let unk_res: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+    let unknown_value_actions: [|owned|::WriteCeilingActionInput; 1] = [|owned|::WriteCeilingActionInput { edge_id: 5u64, action_ordinal: 0u64, structural_type_id: 1u64, cleanup_machine_id: 1u64, subject_access: |effects|::ACCESS_OWNED, subject_has_type: true, subject_has_inline_storage: true, subject_location: subject_local, has_view_inventory: true, view_unknown_start: 1u64, view_unknown_len: 1u64, view_slot_start: 0u64, view_slot_len: 0u64, has_ref_inventory: true, ref_unknown_start: 0u64, ref_unknown_len: 0u64, ref_slot_start: 0u64, ref_slot_len: 0u64 }];
+    let unknown_result: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
-        @unknown_val_actions[..],
+        @unknown_value_actions[..],
         1u64,
         @types[..],
         2u64,
@@ -904,7 +909,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @source_origins[..],
         @provider_debts[..],
         @contents_steps[..],
-        @ref_slots[..],
+        @reference_slots[..],
         @call_origins[..],
         @access_ops[..],
         0u64,
@@ -913,8 +918,8 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
         @mutable output_writes[..],
         @mutable output_segments[..]
     );
-    assert_true(unk_res.refusal.reason == |owned|::REFUSAL_UNSUPPORTED);
-    assert_true(unk_res.refusal.detail_code == |owned|::DETAIL_UNKNOWN_PARAM_CONTENTS);
+    assert_true(unknown_result.refusal.reason == |owned|::REFUSAL_UNSUPPORTED);
+    assert_true(unknown_result.refusal.detail_code == |owned|::DETAIL_UNKNOWN_PARAM_CONTENTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -925,28 +930,28 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
     satisfies OwnedCleanupTests::run
     crashes? Trap
 {
-    let input_segments: [|cln|::PathSeg; 2] = [
-        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 3u64 },
-        |cln|::PathSeg { kind: |cln|::SEG_FIXED_INDEX, value: 1u64 }
+    let input_segments: [|cleanup|::PathSeg; 2] = [
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 3u64 },
+        |cleanup|::PathSeg { kind: |cleanup|::SEG_FIXED_INDEX, value: 1u64 }
     ];
-    let seg_init: |cln|::PathSeg = default_segment();
-    mutable output_segments: [|cln|::PathSeg; 16] = [
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init,
-        seg_init
+    let segment_initializer: |cleanup|::PathSeg = default_segment();
+    mutable output_segments: [|cleanup|::PathSeg; 16] = [
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer,
+        segment_initializer
     ];
 
     // Argument backing: stripped reference origin collapses to empty path.
@@ -971,7 +976,7 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
     assert_true(stripped.backing.root == 12u64 && stripped.backing.path_len == 0u64);
 
     // Argument backing: stale projection detail maps through storage_family_refusal_reason.
-    let stale_arg: |owned|::BackingPathResult = |owned|::resolve_cleanup_argument_backing(
+    let stale_argument: |owned|::BackingPathResult = |owned|::resolve_cleanup_argument_backing(
         1u64,
         4u64,
         12u64,
@@ -988,7 +993,7 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
         @mutable output_segments[..],
         0u64
     );
-    assert_true(stale_arg.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(stale_argument.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
 
     // Incoming view steps: copies address prefix up to first element step.
     let contents_steps: [|owned|::ContentsStepRow; 3] = [
@@ -1005,13 +1010,13 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
             segment: input_segments[1u64]
         }
     ];
-    let dummy_loc: |cln|::BackingPlace = |cln|::BackingPlace { root: 8u64, path_start: 0u64, path_len: 1u64 };
-    let steps_res: |owned|::BackingPathResult = |owned|::resolve_incoming_view_write_backing(
+    let dummy_local: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 8u64, path_start: 0u64, path_len: 1u64 };
+    let steps_result: |owned|::BackingPathResult = |owned|::resolve_incoming_view_write_backing(
         1u64,
         4u64,
         |owned|::SRC_ORIGIN_INCOMING_CONTENTS,
         |owned|::INCOMING_QUERY_STEPS,
-        dummy_loc,
+        dummy_local,
         8u64,
         0u64,
         3u64,
@@ -1021,16 +1026,16 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
         @mutable output_segments[..],
         0u64
     );
-    assert_true(steps_res.refusal.reason == |owned|::REFUSAL_NONE);
-    assert_true(steps_res.backing.root == 8u64 && steps_res.backing.path_len == 1u64);
+    assert_true(steps_result.refusal.reason == |owned|::REFUSAL_NONE);
+    assert_true(steps_result.backing.root == 8u64 && steps_result.backing.path_len == 1u64);
 
     // Incoming view fallback: query error on parameter reference appends SEG_REFERENT.
-    let fallback_res: |owned|::BackingPathResult = |owned|::resolve_incoming_view_write_backing(
+    let fallback_result: |owned|::BackingPathResult = |owned|::resolve_incoming_view_write_backing(
         1u64,
         4u64,
         |owned|::SRC_ORIGIN_INCOMING_CONTENTS,
         |owned|::INCOMING_QUERY_ERR,
-        dummy_loc,
+        dummy_local,
         8u64,
         0u64,
         0u64,
@@ -1038,19 +1043,19 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
         @contents_steps[..],
         @input_segments[..],
         @mutable output_segments[..],
-        steps_res.segment_count
+        steps_result.segment_count
     );
-    assert_true(fallback_res.refusal.reason == |owned|::REFUSAL_NONE);
-    assert_true(fallback_res.backing.path_len == 2u64);
-    match fallback_res.backing.path_start < 15u64 {
-        true -> assert_true(output_segments[fallback_res.backing.path_start + 1u64].kind == |cln|::SEG_REFERENT),
+    assert_true(fallback_result.refusal.reason == |owned|::REFUSAL_NONE);
+    assert_true(fallback_result.backing.path_len == 2u64);
+    match fallback_result.backing.path_start < 15u64 {
+        true -> assert_true(output_segments[fallback_result.backing.path_start + 1u64].kind == |cleanup|::SEG_REFERENT),
         false -> {
             crash Trap;
         }
     };
 
     // Local access formation backing: matching caller op resolves source; foreign machine returns found=false.
-    let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 42u64, is_establish_access_without_resident: true, source_has_type: true, source_place: dummy_loc, source_path_is_typed: true }];
+    let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 42u64, is_establish_access_without_resident: true, source_has_type: true, source_place: dummy_local, source_path_is_typed: true }];
     let local_access: |owned|::OptionalBackingResult = |owned|::resolve_local_access_formation_backing(
         1u64,
         4u64,
@@ -1068,7 +1073,7 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
         1u64,
         @input_segments[..],
         @mutable output_segments[..],
-        fallback_res.segment_count
+        fallback_result.segment_count
     );
     assert_true(local_access.refusal.reason == |owned|::REFUSAL_NONE && local_access.found && local_access.backing.root == 8u64);
 
@@ -1109,7 +1114,7 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
     assert_true(local_native.refusal.reason == |owned|::REFUSAL_NONE && local_native.found);
     assert_true(local_native.backing.root == 9u64 && local_native.backing.path_len == 2u64);
     transition local_native.backing.path_start < 16u64 {
-        true -> assert_true(output_segments[local_native.backing.path_start].kind == |cln|::SEG_REFERENT),
+        true -> assert_true(output_segments[local_native.backing.path_start].kind == |cleanup|::SEG_REFERENT),
         false -> {
             crash Trap;
         }
@@ -1132,11 +1137,11 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
         |owned|::CleanupRosterRow { block_id: 1u64, edge_id: 10u64, action_count: 2u64 },
         |owned|::CleanupRosterRow { block_id: 1u64, edge_id: 11u64, action_count: 0u64 }
     ];
-    let point_init: |cln|::CleanupPoint = default_cleanup_point();
-    mutable entry_points: [|cln|::CleanupPoint; 2] = [point_init, point_init];
+    let point_init: |cleanup|::CleanupPoint = default_cleanup_point();
+    mutable entry_points: [|cleanup|::CleanupPoint; 2] = [point_init, point_init];
     mutable seen_edges: [bool8; 2] = [false, false];
 
-    let entry_res: |owned|::OwnedCleanupRefusal = |owned|::compute_edge_entry_points(
+    let entry_result: |owned|::OwnedCleanupRefusal = |owned|::compute_edge_entry_points(
         1u64,
         @caller_edges[..],
         2u64,
@@ -1145,9 +1150,9 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
         @mutable entry_points[..],
         @mutable seen_edges[..]
     );
-    assert_true(entry_res.reason == |owned|::REFUSAL_NONE);
-    assert_true(entry_points[0u64].kind == |cln|::POINT_BEFORE_CLEANUP && entry_points[0u64].action_ordinal == 0u64);
-    assert_true(entry_points[1u64].kind == |cln|::POINT_EDGE);
+    assert_true(entry_result.reason == |owned|::REFUSAL_NONE);
+    assert_true(entry_points[0u64].kind == |cleanup|::POINT_BEFORE_CLEANUP && entry_points[0u64].action_ordinal == 0u64);
+    assert_true(entry_points[1u64].kind == |cleanup|::POINT_EDGE);
 
     // Negative twins: duplicate roster edge & wrong source block.
     let dup_rosters: [|owned|::CleanupRosterRow; 2] = [
@@ -1180,10 +1185,10 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
     assert_true(wrong_block.detail_code == |owned|::DETAIL_CLEANUP_EDGE_WRONG_SOURCE_BLOCK);
 
     // Route disposal & restoration window verification across exit / crash / unwind.
-    let segments: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
-    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 4u64, path_start: 0u64, path_len: 0u64 };
-    let field_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 4u64, path_start: 0u64, path_len: 1u64 };
-    let restore_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 8u64, path_start: 0u64, path_len: 0u64 };
+    let segments: [|cleanup|::PathSeg; 1] = [|cleanup|::PathSeg { kind: |cleanup|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 4u64, path_start: 0u64, path_len: 0u64 };
+    let field_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 4u64, path_start: 0u64, path_len: 1u64 };
+    let restore_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 8u64, path_start: 0u64, path_len: 0u64 };
 
     let slots: [|owned|::OwnedObligationSlot; 2] = [
         |owned|::OwnedObligationSlot {
@@ -1203,19 +1208,19 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
             has_open_restoration_window: true
         }
     ];
-    let good_writes: [|cln|::CleanupWriteRow; 2] = [
-        |cln|::CleanupWriteRow {
+    let good_writes: [|cleanup|::CleanupWriteRow; 2] = [
+        |cleanup|::CleanupWriteRow {
             edge: 10u64,
             action_ordinal: 0u64,
             backing: root_place,
-            content: |cln|::CONTENT_VACATED,
+            content: |cleanup|::CONTENT_VACATED,
             only_carrier_above_referent: false
         },
-        |cln|::CleanupWriteRow {
+        |cleanup|::CleanupWriteRow {
             edge: 10u64,
             action_ordinal: 1u64,
             backing: restore_place,
-            content: |cln|::CONTENT_ESTABLISHED,
+            content: |cleanup|::CONTENT_ESTABLISHED,
             only_carrier_above_referent: false
         }
     ];
@@ -1387,7 +1392,7 @@ public machine test_generic_storage_declared_validates_binders_ordering_bounds_a
     assert_true(dup_carrier.detail_code == |owned|::DETAIL_GENERIC_DUPLICATE_CARRIER);
 
     // Negative 3: forged no_code_affine_cleanup on a type parameter -> DETAIL_GENERIC_CHANGED_BOUND_OR_CONTENTS.
-    let forged_param: |owned|::GenericStorageTypeRow = |owned|::GenericStorageTypeRow {
+    let forged_parameter: |owned|::GenericStorageTypeRow = |owned|::GenericStorageTypeRow {
         type_id: 2u64,
         is_type_parameter: true,
         identity_id: 20u64,
@@ -1401,7 +1406,7 @@ public machine test_generic_storage_declared_validates_binders_ordering_bounds_a
         has_scalar_restriction: false,
         requires_count: 0u64
     };
-    let forged_types: [|owned|::GenericStorageTypeRow; 2] = [concrete_type, forged_param];
+    let forged_types: [|owned|::GenericStorageTypeRow; 2] = [concrete_type, forged_parameter];
     let sorted_one: [|owned|::GenericStorageSourceRow; 1] = [src_t];
     let forged_refusal: |owned|::OwnedCleanupRefusal = |owned|::validate_generic_storage_declared(
         @forged_types[..],
@@ -1417,7 +1422,7 @@ public machine test_generic_storage_declared_validates_binders_ordering_bounds_a
 
     // Negative 4: wrong binder ID -> DETAIL_GENERIC_CHANGED_BINDER.
     let bad_binders: [u64; 2] = [999u64, 202u64];
-    let bad_binder_res: |owned|::OwnedCleanupRefusal = |owned|::validate_generic_storage_declared(
+    let invalid_binder_result: |owned|::OwnedCleanupRefusal = |owned|::validate_generic_storage_declared(
         @types[..],
         2u64,
         @sorted_one[..],
@@ -1426,15 +1431,15 @@ public machine test_generic_storage_declared_validates_binders_ordering_bounds_a
         2u64,
         @mutable scratch[..]
     );
-    assert_true(bad_binder_res.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
-    assert_true(bad_binder_res.detail_code == |owned|::DETAIL_GENERIC_CHANGED_BINDER);
+    assert_true(invalid_binder_result.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(invalid_binder_result.detail_code == |owned|::DETAIL_GENERIC_CHANGED_BINDER);
 }
 
 public machine test_unknown_origin_and_route_tags_fail_closed()
     satisfies OwnedCleanupTests::run
     crashes? Trap
 {
-    let type_decl: |owned|::OwnedCleanupTypeDecl = |owned|::OwnedCleanupTypeDecl {
+    let type_declaration: |owned|::OwnedCleanupTypeDecl = |owned|::OwnedCleanupTypeDecl {
         type_id: 1u64,
         identity_id: 10u64,
         multiplicity: |owned|::MULT_AFFINE,
@@ -1449,7 +1454,7 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         structural_parameter_count: 1u64,
         first_param_position: 0u64,
         first_param_structural_type: 1u64,
-        first_param_access: |eff|::ACCESS_OWNED,
+        first_param_access: |effects|::ACCESS_OWNED,
         first_param_multiplicity: |owned|::MULT_AFFINE,
         erased_scalar_count: 0u64,
         erased_proof_count: 0u64,
@@ -1457,11 +1462,11 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         has_published_writes: true,
         published_writes_empty: false
     };
-    let types: [|owned|::OwnedCleanupTypeDecl; 1] = [type_decl];
+    let types: [|owned|::OwnedCleanupTypeDecl; 1] = [type_declaration];
     let machines: [|owned|::OwnedCleanupMachineDecl; 1] = [cleanup_machine];
     mutable type_slots: [u64; 1] = [0u64];
     mutable machine_slots: [u64; 1] = [0u64];
-    let empty_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 1u64, path_start: 0u64, path_len: 0u64 };
+    let empty_place: |cleanup|::BackingPlace = |cleanup|::BackingPlace { root: 1u64, path_start: 0u64, path_len: 0u64 };
 
     // Twin 1: DescriptorSourceOrigin tag 8 (native address, non-local) passes; unknown tag 99 fails closed.
     let view_slot: |owned|::CarriedViewSlotRow = |owned|::CarriedViewSlotRow {
@@ -1473,17 +1478,17 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         origin_len: 1u64
     };
     let view_slots: [|owned|::CarriedViewSlotRow; 1] = [view_slot];
-    mutable native_src: |owned|::DescriptorSourceOriginRow = default_source_origin();
-    native_src.kind = |owned|::SRC_ORIGIN_BACKING_NATIVE_ADDRESS;
-    native_src.origin_machine_id = 999u64;
-    mutable bad_src: |owned|::DescriptorSourceOriginRow = native_src;
-    bad_src.kind = 99u64;
+    mutable native_source: |owned|::DescriptorSourceOriginRow = default_source_origin();
+    native_source.kind = |owned|::SRC_ORIGIN_BACKING_NATIVE_ADDRESS;
+    native_source.origin_machine_id = 999u64;
+    mutable invalid_source: |owned|::DescriptorSourceOriginRow = native_source;
+    invalid_source.kind = 99u64;
     let view_action: |owned|::WriteCeilingActionInput = |owned|::WriteCeilingActionInput {
         edge_id: 7u64,
         action_ordinal: 0u64,
         structural_type_id: 1u64,
         cleanup_machine_id: 1u64,
-        subject_access: |eff|::ACCESS_OWNED,
+        subject_access: |effects|::ACCESS_OWNED,
         subject_has_type: true,
         subject_has_inline_storage: true,
         subject_location: empty_place,
@@ -1502,10 +1507,10 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
     let unknowns: [|owned|::UnknownContentsRow; 1] = [|owned|::UnknownContentsRow { kind: 0u64, has_permission_path: false, mutable_accessible: false, write_only_accessible: false }];
     let debt_indices: [u64; 1] = [0u64];
     let contents_steps: [|owned|::ContentsStepRow; 1] = [|owned|::ContentsStepRow { step_kind: 0u64, segment: default_segment() }];
-    let ref_slots_empty: [|owned|::CarriedReferenceSlotRow; 1] = [|owned|::CarriedReferenceSlotRow { is_reference_shape: true, access: |eff|::ACCESS_MUTABLE_BORROW, projection_accessible: true, captured_location: empty_place, has_direct_backing: false, direct_backing: empty_place, family_status: |owned|::FAMILY_OK, family_detail: 0u64, family_origin_start: 0u64, family_origin_len: 1u64, has_provider_footprint: false, provider_origin_start: 0u64, provider_origin_len: 0u64 }];
+    let reference_slots_empty: [|owned|::CarriedReferenceSlotRow; 1] = [|owned|::CarriedReferenceSlotRow { is_reference_shape: true, access: |effects|::ACCESS_MUTABLE_BORROW, projection_accessible: true, captured_location: empty_place, has_direct_backing: false, direct_backing: empty_place, family_status: |owned|::FAMILY_OK, family_detail: 0u64, family_origin_start: 0u64, family_origin_len: 1u64, has_provider_footprint: false, provider_origin_start: 0u64, provider_origin_len: 0u64 }];
     let call_origins_empty: [|owned|::DescriptorCallOriginRow; 1] = [|owned|::DescriptorCallOriginRow { kind: |owned|::CALL_ORIGIN_NATIVE_ADDRESS, source_place_id: 0u64, source_has_type: false, source_path_is_typed: false, projection_status: |owned|::PROJ_VALID_NONE, projection_detail: 0u64, projection_path_start: 0u64, projection_path_len: 0u64, has_enclosing_storage: false, enclosing_path_start: 0u64, enclosing_path_len: 0u64, origin_machine_id: 999u64, origin_operation_id: 0u64, origin_place_id: 0u64, origin_place_has_type: false, origin_place_is_reference: false }];
     let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 0u64, is_establish_access_without_resident: false, source_has_type: false, source_place: empty_place, source_path_is_typed: false }];
-    let input_segs: [|cln|::PathSeg; 1] = [default_segment()];
+    let input_segs: [|cleanup|::PathSeg; 1] = [default_segment()];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable writes_out: [|owned|::OwnedCleanupWrite; 4] = [
         default_cleanup_write(),
@@ -1513,7 +1518,7 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         default_cleanup_write(),
         default_cleanup_write()
     ];
-    mutable segs_out: [|cln|::PathSeg; 8] = [
+    mutable segs_out: [|cleanup|::PathSeg; 8] = [
         default_segment(),
         default_segment(),
         default_segment(),
@@ -1524,8 +1529,8 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         default_segment()
     ];
 
-    let native_src_arr: [|owned|::DescriptorSourceOriginRow; 1] = [native_src];
-    let bad_src_arr: [|owned|::DescriptorSourceOriginRow; 1] = [bad_src];
+    let native_source_array: [|owned|::DescriptorSourceOriginRow; 1] = [native_source];
+    let invalid_source_array: [|owned|::DescriptorSourceOriginRow; 1] = [invalid_source];
     let ok_view_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
         @view_actions[..],
@@ -1538,10 +1543,10 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         @mutable machine_slots[..],
         @unknowns[..],
         @view_slots[..],
-        @native_src_arr[..],
+        @native_source_array[..],
         @debt_indices[..],
         @contents_steps[..],
-        @ref_slots_empty[..],
+        @reference_slots_empty[..],
         @call_origins_empty[..],
         @access_ops[..],
         0u64,
@@ -1563,10 +1568,10 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         @mutable machine_slots[..],
         @unknowns[..],
         @view_slots[..],
-        @bad_src_arr[..],
+        @invalid_source_array[..],
         @debt_indices[..],
         @contents_steps[..],
-        @ref_slots_empty[..],
+        @reference_slots_empty[..],
         @call_origins_empty[..],
         @access_ops[..],
         0u64,
@@ -1578,13 +1583,13 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
     assert_true(bad_view_origin.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
 
     // Twin 2: DescriptorCallOrigin tag 4 (native address, non-local) passes; unknown tag 99 fails closed.
-    mutable ref_action: |owned|::WriteCeilingActionInput = view_action;
-    ref_action.view_slot_len = 0u64;
-    ref_action.ref_slot_len = 1u64;
-    let ref_actions: [|owned|::WriteCeilingActionInput; 1] = [ref_action];
+    mutable reference_action: |owned|::WriteCeilingActionInput = view_action;
+    reference_action.view_slot_len = 0u64;
+    reference_action.ref_slot_len = 1u64;
+    let reference_actions: [|owned|::WriteCeilingActionInput; 1] = [reference_action];
     let ok_call_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
-        @ref_actions[..],
+        @reference_actions[..],
         1u64,
         @types[..],
         1u64,
@@ -1594,10 +1599,10 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         @mutable machine_slots[..],
         @unknowns[..],
         @view_slots[..],
-        @native_src_arr[..],
+        @native_source_array[..],
         @debt_indices[..],
         @contents_steps[..],
-        @ref_slots_empty[..],
+        @reference_slots_empty[..],
         @call_origins_empty[..],
         @access_ops[..],
         0u64,
@@ -1610,10 +1615,10 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
 
     mutable bad_call: |owned|::DescriptorCallOriginRow = call_origins_empty[0u64];
     bad_call.kind = 99u64;
-    let bad_call_arr: [|owned|::DescriptorCallOriginRow; 1] = [bad_call];
+    let invalid_call_array: [|owned|::DescriptorCallOriginRow; 1] = [bad_call];
     let bad_call_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
         1u64,
-        @ref_actions[..],
+        @reference_actions[..],
         1u64,
         @types[..],
         1u64,
@@ -1623,11 +1628,11 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
         @mutable machine_slots[..],
         @unknowns[..],
         @view_slots[..],
-        @native_src_arr[..],
+        @native_source_array[..],
         @debt_indices[..],
         @contents_steps[..],
-        @ref_slots_empty[..],
-        @bad_call_arr[..],
+        @reference_slots_empty[..],
+        @invalid_call_array[..],
         @access_ops[..],
         0u64,
         @input_segs[..],
@@ -1639,7 +1644,7 @@ public machine test_unknown_origin_and_route_tags_fail_closed()
 
     // Twin 3: route_kind == ROUTE_UNWIND skips when requires_cleanup_on_unwind=false; unknown route_kind 99 fails closed.
     let slots: [|owned|::OwnedObligationSlot; 1] = [|owned|::OwnedObligationSlot { place: empty_place, ownership_state: |owned|::OWNED_STATE_LIVE, requires_cleanup_on_exit: true, requires_cleanup_on_crash: false, requires_cleanup_on_unwind: false, has_open_restoration_window: false }];
-    let cln_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 0u64, action_ordinal: 0u64, backing: empty_place, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    let cln_writes: [|cleanup|::CleanupWriteRow; 1] = [|cleanup|::CleanupWriteRow { edge: 0u64, action_ordinal: 0u64, backing: empty_place, content: |cleanup|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
     let ok_unwind: |owned|::RouteDisposalResult = |owned|::verify_route_disposal_and_windows(
         1u64,
         1u64,

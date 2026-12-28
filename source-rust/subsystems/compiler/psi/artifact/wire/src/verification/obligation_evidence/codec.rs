@@ -1559,11 +1559,11 @@ impl EncodedOperationEvidence {
 
     pub fn encode_into_bytes(
         evidence: std::sync::Arc<EvidenceSeals>,
-        out: &mut Vec<u8>,
+        output_bytes: &mut Vec<u8>,
     ) -> Result<Self, CodecError> {
-        let mut writer = Writer::with_bytes(std::mem::take(out));
+        let mut writer = Writer::with_bytes(std::mem::take(output_bytes));
         let result = encode_operation_evidence_into(&evidence, &mut writer);
-        *out = writer.finish();
+        *output_bytes = writer.finish();
         result?;
         Ok(Self {
             evidence,

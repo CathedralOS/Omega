@@ -265,14 +265,14 @@ impl<'input> WindowsStdIoImport<'input> {
                 else {
                     return Err(invalid());
                 };
-                let buf_shape = program
+                let buffer_shape = program
                     .structural_type(buf_formal.structural_type)
                     .map(|row| &row.shape);
                 let count_shape = program
                     .structural_type(count_formal.structural_type)
                     .map(|row| &row.shape);
-                let buf_valid = matches!(
-                    buf_shape,
+                let buffer_valid = matches!(
+                    buffer_shape,
                     Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }))
                     if !access.is_some_and(|access| access != expected_buf_access)
                 ) && buf_formal.access == expected_buf_access
@@ -294,7 +294,7 @@ impl<'input> WindowsStdIoImport<'input> {
                             BoundaryParameterKind::Structural,
                             BoundaryParameterKind::Scalar,
                         ]
-                    || !buf_valid
+                    || !buffer_valid
                     || !count_valid
                     || declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
                 {
@@ -777,8 +777,8 @@ mod tests {
         let i32_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let boundary = BoundaryMachineId::new(1).unwrap();
-        let buf_ty = StructuralTypeId::new(1).unwrap();
-        let count_ty = StructuralTypeId::new(2).unwrap();
+        let buffer_type = StructuralTypeId::new(1).unwrap();
+        let count_type = StructuralTypeId::new(2).unwrap();
         let result = BoundaryMachineResult::Scalar(ScalarType::Integer(i32_type).into());
         let output = BufferedStreams::new(None);
         let mut adapter = WindowsStdIoImport {
@@ -789,14 +789,14 @@ mod tests {
                 ],
                 structural_parameters: vec![
                     TerminalImportStructuralParameter {
-                        structural_type: buf_ty,
+                        structural_type: buffer_type,
                         access: StructuralAccess::SharedBorrow,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
                     },
                     TerminalImportStructuralParameter {
-                        structural_type: count_ty,
+                        structural_type: count_type,
                         access: StructuralAccess::MutableBorrow,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         qualifications: Vec::new(),
@@ -843,8 +843,8 @@ mod tests {
                 },
             ],
             structural_arguments: vec![
-                TerminalStructuralValue::minted(1, buf_ty, Vec::new()),
-                TerminalStructuralValue::minted(2, count_ty, Vec::new()),
+                TerminalStructuralValue::minted(1, buffer_type, Vec::new()),
+                TerminalStructuralValue::minted(2, count_type, Vec::new()),
             ],
             byte_sequence_arguments: vec![Some(b"never-written".to_vec()), None],
             completion_receipts: Vec::new(),

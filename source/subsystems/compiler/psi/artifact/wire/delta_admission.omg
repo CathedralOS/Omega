@@ -14,8 +14,8 @@
 // Fails closed on mismatched slice lengths, zero digests, unequal declaration
 // tables, or malformed CSR ranges.
 
-use {omega_arena}/csr_table.omg as csr;
-use {omega_arena}/epoch_marks.omg as em;
+use {omega_arena}/csr_table.omg;
+use {omega_arena}/epoch_marks.omg;
 use loading_and_sections.omg as loading;
 
 public const DELTA_OK: u8 = 0u8;
@@ -52,10 +52,10 @@ public machine delta_admit_compute(
     next_abi: @[u64],
     prev_content: @[[u8; 32]],
     next_content: @[[u8; 32]],
-    rev_csr_header: @|csr|::CsrHeader,
+    rev_csr_header: @|csr_table|::CsrHeader,
     rev_csr_offsets: @[u32],
     rev_csr_callers: @[u32],
-    dirty_header: @mutable |em|::EpochMarksHeader,
+    dirty_header: @mutable |epoch_marks|::EpochMarksHeader,
     dirty_marks: @mutable [u32],
     verdicts_out: @mutable [u8]
 ) -> DeltaAdmitResult {
@@ -65,7 +65,7 @@ public machine delta_admit_compute(
             delta_result_err(DELTA_ERR_LENGTH_MISMATCH),
         rev_csr_header.row_count != machine_count || (count + 1u64) > rev_csr_offsets.length || (rev_csr_header.item_count as u64) > rev_csr_callers.length || rev_csr_offsets[0u64] != 0u32 || rev_csr_offsets[count] != rev_csr_header.item_count ->
             delta_result_err(DELTA_ERR_BAD_CSR),
-        !|em|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, count) -> delta_result_err(DELTA_ERR_MARKS_TOO_SMALL),
+        !|epoch_marks|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, count) -> delta_result_err(DELTA_ERR_MARKS_TOO_SMALL),
         !declarations_equal -> {
             fill_verdicts_abi(verdicts_out, count, 0u64);
             DeltaAdmitResult {
@@ -119,7 +119,7 @@ public machine delta_admit_compute(
 
     machine mark_direct_callers(
         callers: @[u32],
-        dirty_header: @mutable |em|::EpochMarksHeader,
+        dirty_header: @mutable |epoch_marks|::EpochMarksHeader,
         dirty_marks: @mutable [u32],
         index: u64,
         end: u64
@@ -130,7 +130,7 @@ public machine delta_admit_compute(
         let outcome: u8 = match index < end {
             true -> {
                 let caller: u32 = callers[index];
-                let marked: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, caller);
+                let marked: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(dirty_header, dirty_marks, caller);
                 match !marked.ok {
                     true -> DELTA_ERR_BAD_CSR,
                     false -> mark_direct_callers(callers, dirty_header, dirty_marks, index + 1u64, end)
@@ -149,10 +149,10 @@ public machine delta_admit_compute(
         prev_content: @[[u8; 32]],
         next_content: @[[u8; 32]],
         zero32: [u8; 32],
-        rev_csr_header: @|csr|::CsrHeader,
+        rev_csr_header: @|csr_table|::CsrHeader,
         rev_csr_offsets: @[u32],
         rev_csr_callers: @[u32],
-        dirty_header: @mutable |em|::EpochMarksHeader,
+        dirty_header: @mutable |epoch_marks|::EpochMarksHeader,
         dirty_marks: @mutable [u32],
         callee: u32
     ) -> u8
@@ -189,8 +189,8 @@ public machine delta_admit_compute(
                             callee + 1u32
                         ),
                     true -> {
-                        let self_mark: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, callee);
-                        let range: |csr|::CsrRowRange = |csr|::csr_row_range(rev_csr_header, rev_csr_offsets, rev_csr_callers.length, callee);
+                        let self_mark: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(dirty_header, dirty_marks, callee);
+                        let range: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(rev_csr_header, rev_csr_offsets, rev_csr_callers.length, callee);
                         match !self_mark.ok || !range.valid || range.start > range.end || range.end > rev_csr_callers.length {
                             true -> DELTA_ERR_BAD_CSR,
                             false -> {
@@ -229,7 +229,7 @@ public machine delta_admit_compute(
         prev_content: @[[u8; 32]],
         next_content: @[[u8; 32]],
         zero32: [u8; 32],
-        dirty_header: @|em|::EpochMarksHeader,
+        dirty_header: @|epoch_marks|::EpochMarksHeader,
         dirty_marks: @[u32],
         verdicts_out: @mutable [u8],
         index: u64,
@@ -250,7 +250,7 @@ public machine delta_admit_compute(
         let outcome: DeltaAdmitResult = match index < count {
             true -> {
                 let id: u32 = index as u32;
-                let dirty: bool8 = |em|::epoch_marks_is_marked(dirty_header, dirty_marks, id);
+                let dirty: bool8 = |epoch_marks|::epoch_marks_is_marked(dirty_header, dirty_marks, id);
                 let body_changed: bool8 = !|loading|::bytes32_eq(prev_content[index], next_content[index]) || |loading|::bytes32_eq(prev_content[index], zero32)
                     || |loading|::bytes32_eq(next_content[index], zero32);
                 match {

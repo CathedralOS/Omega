@@ -145,15 +145,15 @@ public machine zero_full_prop_node(
 
 public machine full_prop_push_into(
     nodes: @mutable [FullPropNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     node: FullPropNode
 ) -> PropBuildResult {
-    let slot: u64 = $node_len;
+    let slot: u64 = $node_length;
     let outcome: PropBuildResult = match slot >= nodes.length || slot > 65535u64 {
         true -> PropBuildResult { some: false, node_index: 0u16 },
         false -> {
             nodes[slot] = node;
-            $node_len = slot + 1u64;
+            $node_length = slot + 1u64;
             PropBuildResult { some: true, node_index: slot as u16 }
         }
     };
@@ -162,28 +162,28 @@ public machine full_prop_push_into(
 
 public machine full_prop_push_nary_into(
     nodes: @mutable [FullPropNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     children: @mutable [u16],
-    child_len: @mutable u64,
+    child_length: @mutable u64,
     kind: u8,
     members: @[u16]
 ) -> PropBuildResult {
-    let start: u64 = $child_len;
+    let start: u64 = $child_length;
     let outcome: PropBuildResult = match start > children.length || members.length > children.length - start || start > 65535u64 || members.length > 65535u64
             || start + members.length > 65535u64 {
         true -> PropBuildResult { some: false, node_index: 0u16 },
         false -> {
             copy_members(children, members, start, 0u64);
-            $child_len = start + members.length;
+            $child_length = start + members.length;
             mutable node: FullPropNode = zero_full_prop_node();
             node.kind = kind;
             node.child_start = start as u16;
             node.child_len = members.length as u16;
-            let result: PropBuildResult = full_prop_push_into(nodes, node_len, node);
+            let result: PropBuildResult = full_prop_push_into(nodes, node_length, node);
             match result.some {
                 true -> result,
                 false -> {
-                    $child_len = start;
+                    $child_length = start;
                     result
                 }
             }
@@ -215,31 +215,31 @@ public machine full_prop_push_nary_into(
 
 public machine full_prop_push_decl_identity_into(
     nodes: @mutable [FullPropNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     scalar_refs: @mutable [u16],
-    scalar_ref_len: @mutable u64,
+    scalar_ref_length: @mutable u64,
     clause_digest_id: u64,
     has_opaque_operand: bool8,
     scalar_inputs: @[u16]
 ) -> PropBuildResult {
-    let start: u64 = $scalar_ref_len;
+    let start: u64 = $scalar_ref_length;
     let outcome: PropBuildResult = match start > scalar_refs.length || scalar_inputs.length > scalar_refs.length - start || start > 65535u64 || scalar_inputs.length > 65535u64
             || start + scalar_inputs.length > 65535u64 {
         true -> PropBuildResult { some: false, node_index: 0u16 },
         false -> {
             copy_refs(scalar_refs, scalar_inputs, start, 0u64);
-            $scalar_ref_len = start + scalar_inputs.length;
+            $scalar_ref_length = start + scalar_inputs.length;
             mutable node: FullPropNode = zero_full_prop_node();
             node.kind = FULL_PROP_DECLARATION_IDENTITY;
             node.identifier = clause_digest_id;
             node.has_opaque_operand = has_opaque_operand;
             node.child_start = start as u16;
             node.child_len = scalar_inputs.length as u16;
-            let result: PropBuildResult = full_prop_push_into(nodes, node_len, node);
+            let result: PropBuildResult = full_prop_push_into(nodes, node_length, node);
             match result.some {
                 true -> result,
                 false -> {
-                    $scalar_ref_len = start;
+                    $scalar_ref_length = start;
                     result
                 }
             }
@@ -468,18 +468,18 @@ machine value_set_union_with_slots(
     target_ids: @mutable [u64],
     target_len: @mutable u64,
     other_ids: @[u64],
-    other_len: u64,
+    other_length: u64,
     slots: @mutable [u16],
     mask: u64
 ) -> bool8
     requires $target_len <= target_ids.length
         && target_ids.length <= VID_PROBE_WIDE_CAP
-        && other_len <= other_ids.length
+        && other_length <= other_ids.length
         && slots.length > 0u64
         && mask == slots.length - 1u64
 {
     vid_probe_seed(@target_ids[..], $target_len, 0u64, slots, mask);
-    step(target_ids, target_len, other_ids, 0u64, other_len, slots, mask)
+    step(target_ids, target_len, other_ids, 0u64, other_length, slots, mask)
 
     machine step(
         target_ids: @mutable [u64],
@@ -528,24 +528,24 @@ machine value_set_union_with_slots(
 
 machine value_set_union_wide(
     target_ids: @mutable [u64],
-    target_len: @mutable u64,
+    target_length: @mutable u64,
     other_ids: @[u64],
-    other_len: u64
+    other_length: u64
 ) -> bool8
-    requires $target_len <= target_ids.length && target_ids.length <= VID_PROBE_WIDE_CAP && other_len <= other_ids.length
+    requires $target_length <= target_ids.length && target_ids.length <= VID_PROBE_WIDE_CAP && other_length <= other_ids.length
 {
     mutable slots: [u16; 4096];
-    value_set_union_with_slots(target_ids, target_len, other_ids, other_len, @mutable slots[..], VID_PROBE_WIDE_MASK)
+    value_set_union_with_slots(target_ids, target_length, other_ids, other_length, @mutable slots[..], VID_PROBE_WIDE_MASK)
 }
 
 public machine value_set_union_slice_into_with_slots(
     target_ids: @mutable [u64],
     target_len: @mutable u64,
     other_ids: @[u64],
-    other_len: u64,
+    other_length: u64,
     slots: @mutable [u16]
 ) -> bool8 {
-    let outcome: bool8 = match other_len > other_ids.length || $target_len > target_ids.length {
+    let outcome: bool8 = match other_length > other_ids.length || $target_len > target_ids.length {
         true -> false,
         false ->
             match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && target_ids.length <= 65534u64 && target_ids.length <= slots.length {
@@ -553,9 +553,9 @@ public machine value_set_union_slice_into_with_slots(
                     let mask: u64 = slots.length - 1u64;
                     clear_u16_slots(slots, 0u64);
                     vid_probe_seed_unbounded(@target_ids[..], $target_len, 0u64, slots, mask);
-                    step_unbounded(target_ids, target_len, other_ids, 0u64, other_len, slots, mask)
+                    step_unbounded(target_ids, target_len, other_ids, 0u64, other_length, slots, mask)
                 },
-                false -> scan_unbounded(target_ids, target_len, other_ids, 0u64, other_len)
+                false -> scan_unbounded(target_ids, target_len, other_ids, 0u64, other_length)
             }
     };
     outcome
@@ -711,20 +711,20 @@ public machine value_set_union_slice_into(
     target_ids: @mutable [u64],
     target_len: @mutable u64,
     other_ids: @[u64],
-    other_len: u64
+    other_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match other_len > other_ids.length || $target_len > target_ids.length {
+    let outcome: bool8 = match other_length > other_ids.length || $target_len > target_ids.length {
         true -> false,
         false ->
-            match other_len > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_LINEAR && target_ids.length <= VID_PROBE_SMALL_CAP {
+            match other_length > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_LINEAR && target_ids.length <= VID_PROBE_SMALL_CAP {
                 true -> {
                     mutable slots: [u16; 512];
-                    value_set_union_with_slots(target_ids, target_len, other_ids, other_len, @mutable slots[..], VID_PROBE_SMALL_MASK)
+                    value_set_union_with_slots(target_ids, target_len, other_ids, other_length, @mutable slots[..], VID_PROBE_SMALL_MASK)
                 },
                 false ->
-                    match other_len > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_SMALL_CAP && target_ids.length <= VID_PROBE_WIDE_CAP {
-                        true -> value_set_union_wide(target_ids, target_len, other_ids, other_len),
-                        false -> scan(target_ids, target_len, other_ids, 0u64, other_len)
+                    match other_length > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_SMALL_CAP && target_ids.length <= VID_PROBE_WIDE_CAP {
+                        true -> value_set_union_wide(target_ids, target_len, other_ids, other_length),
+                        false -> scan(target_ids, target_len, other_ids, 0u64, other_length)
                     }
             }
     };
@@ -876,17 +876,17 @@ data PropChildSpan [copy] {
 
 machine prop_child_span_valid_slice(
     prop_nodes: @[FullPropNode],
-    prop_children_len: u64,
-    prop_idx: u64
+    proposition_children_length: u64,
+    proposition_index: u64
 ) -> PropChildSpan
-    requires prop_idx < prop_nodes.length
+    requires proposition_index < prop_nodes.length
 {
-    let start: u16 = prop_nodes[prop_idx].child_start;
-    let byte_length: u16 = prop_nodes[prop_idx].child_len;
+    let start: u16 = prop_nodes[proposition_index].child_start;
+    let byte_length: u16 = prop_nodes[proposition_index].child_len;
     let start_u64: u64 = start as u64;
-    let len_u64: u64 = byte_length as u64;
-    let end_u64: u64 = start_u64 + len_u64;
-    transition start_u64 <= prop_children_len && len_u64 <= prop_children_len - start_u64 && end_u64 <= 65535u64 {
+    let length_u64: u64 = byte_length as u64;
+    let end_u64: u64 = start_u64 + length_u64;
+    transition start_u64 <= proposition_children_length && length_u64 <= proposition_children_length - start_u64 && end_u64 <= 65535u64 {
         false -> PropChildSpan { ok: false, start: 0u16, end: 0u16 },
         true -> PropChildSpan { ok: true, start: start, end: end_u64 as u16 }
     }
@@ -899,15 +899,15 @@ machine prop_child_span_valid_slice(
 machine push_pending_slice(
     pending: @mutable [WalkPendingItem],
     counts: @mutable WalkScratchCounts,
-    stack_len: u64,
+    stack_length: u64,
     item: WalkPendingItem
 ) -> u64
     ensures result <= pending.length
 {
-    let outcome: u64 = match stack_len < pending.length {
+    let outcome: u64 = match stack_length < pending.length {
         true -> {
-            pending[stack_len] = item;
-            stack_len + 1u64
+            pending[stack_length] = item;
+            stack_length + 1u64
         },
         false -> {
             counts.overflowed = true;
@@ -3200,14 +3200,14 @@ public machine scalar_visit_terms_into(
 // Returns `false` if `visited_value_len > visited_values.length` or `out_ids` overflows.
 public machine collect_visited_value_set_into(
     visited_values: @[u64],
-    visited_value_len: u64,
+    visited_value_length: u64,
     out_ids: @mutable [u64],
     out_len: @mutable u64
 ) -> bool8 {
     $out_len = 0u64;
-    transition visited_value_len > visited_values.length {
+    transition visited_value_length > visited_values.length {
         true -> false,
-        false -> scan(visited_values, out_ids, out_len, 0u64, visited_value_len)
+        false -> scan(visited_values, out_ids, out_len, 0u64, visited_value_length)
     }
 
     machine scan(
@@ -3331,7 +3331,7 @@ public machine remap_prop_nodes_value_ids_into(
     scalar_arguments: @[u16],
     scalar_limbs: @[u64],
     remap_entries: @[ValueIdRemapEntry],
-    remap_len: u64,
+    remap_length: u64,
     use_offset: bool8,
     add_offset: u64,
     step_budget: u64,
@@ -3339,8 +3339,8 @@ public machine remap_prop_nodes_value_ids_into(
     scalar_steps: @mutable [|expression_ops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u64 {
-    let scalar_count: u64 = remap_scalar_nodes_value_ids_into(scalar_nodes, remap_entries, remap_len, use_offset, add_offset);
-    let math_count: u64 = remap_math_nodes_value_ids_into(math_nodes, remap_entries, remap_len, use_offset, add_offset);
+    let scalar_count: u64 = remap_scalar_nodes_value_ids_into(scalar_nodes, remap_entries, remap_length, use_offset, add_offset);
+    let math_count: u64 = remap_math_nodes_value_ids_into(math_nodes, remap_entries, remap_length, use_offset, add_offset);
     $overflowed = false;
     canonicalize_props(
         prop_nodes,

@@ -1,7 +1,7 @@
 // Access origin ordering and caller ranges from
 // source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs.
 use {psi_machine_calls}/call_contexts.omg as calls;
-use access_ram_origins.omg as aro;
+use access_ram_origins.omg;
 
 public data FlatAccessOrigin [copy] {
     kind: u8;
@@ -85,8 +85,8 @@ public machine canonicalize_access_origins(
                     false -> -1i8
                 };
                 let kind: u8 = rows[index].kind;
-                let formation: bool8 = kind == |aro|::ORIGIN_FORMATION || kind == |aro|::ORIGIN_PROVIDER_FORMATION;
-                let identified: bool8 = kind == |aro|::ORIGIN_PRIVATE_ENTRY || (formation && rows[index].operation_id != 0 && rows[index].place_id != 0);
+                let formation: bool8 = kind == |access_ram_origins|::ORIGIN_FORMATION || kind == |access_ram_origins|::ORIGIN_PROVIDER_FORMATION;
+                let identified: bool8 = kind == |access_ram_origins|::ORIGIN_PRIVATE_ENTRY || (formation && rows[index].operation_id != 0 && rows[index].place_id != 0);
                 let matches: bool8 = identified && rows[index].machine_id != 0 && carrier != 0 && rows[index].carrier == carrier;
                 scan(
                     rows,
@@ -95,7 +95,7 @@ public machine canonicalize_access_origins(
                     ordered && order <= 0i8,
                     repeated || order == 0i8,
                     valid && matches,
-                    needs_plan || kind != |aro|::ORIGIN_PROVIDER_FORMATION
+                    needs_plan || kind != |access_ram_origins|::ORIGIN_PROVIDER_FORMATION
                 )
             },
             false -> {

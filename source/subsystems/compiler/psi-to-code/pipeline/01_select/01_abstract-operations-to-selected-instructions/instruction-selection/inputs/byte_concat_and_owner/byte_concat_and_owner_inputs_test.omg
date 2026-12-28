@@ -1,5 +1,5 @@
-use byte_concat_and_owner_inputs.omg as bc;
-use established_view_input.omg as ev;
+use byte_concat_and_owner_inputs.omg;
+use established_view_input.omg;
 
 public trait ByteConcatAndOwnerInputsTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_byte_concat_and_owner_inputs_test<const Test: ByteConcatAndOw
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -32,15 +32,15 @@ public machine test_byte_concat_owner_type_and_capacity()
     crashes? Trap
 {
     let is_bounded: [bool8; 4] = [false, true, false, true];
-    let ops: [|bc|::ByteOwnerOpResult; 2] = [
-        |bc|::ByteOwnerOpResult {
+    let ops: [|byte_concat_and_owner_inputs|::ByteOwnerOpResult; 2] = [
+        |byte_concat_and_owner_inputs|::ByteOwnerOpResult {
             place_id: 10u64,
             structural_type: 1u64,
             is_concat_or_call: true,
             is_unrestricted: true,
             has_quals_or_claims: false
         },
-        |bc|::ByteOwnerOpResult {
+        |byte_concat_and_owner_inputs|::ByteOwnerOpResult {
             place_id: 20u64,
             structural_type: 2u64,
             is_concat_or_call: true,
@@ -48,14 +48,14 @@ public machine test_byte_concat_owner_type_and_capacity()
             has_quals_or_claims: false
         }
     ];
-    let params: [|bc|::ByteOwnerParam; 2] = [
-        |bc|::ByteOwnerParam {
+    let parameters: [|byte_concat_and_owner_inputs|::ByteOwnerParam; 2] = [
+        |byte_concat_and_owner_inputs|::ByteOwnerParam {
             place_id: 30u64,
             structural_type: 3u64,
             is_unrestricted: true,
             has_projected_quals: false
         },
-        |bc|::ByteOwnerParam {
+        |byte_concat_and_owner_inputs|::ByteOwnerParam {
             place_id: 40u64,
             structural_type: 3u64,
             is_unrestricted: true,
@@ -63,55 +63,105 @@ public machine test_byte_concat_owner_type_and_capacity()
         }
     ];
 
-    let r10: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 10u64);
-    assert_true(r10.found && r10.structural_type == 1u64);
+    let type_lookup_result_10: |byte_concat_and_owner_inputs|::TypeLookupResult = |byte_concat_and_owner_inputs|::find_owner_layout_type(
+        @ops[..],
+        @parameters[..],
+        @is_bounded[..],
+        10u64
+    );
+    assert_true(type_lookup_result_10.found && type_lookup_result_10.structural_type == 1u64);
 
     // Place 20 has non-bounded-owned type 2 -> rejected.
-    let r20: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 20u64);
-    assert_true(!r20.found);
+    let type_lookup_result_20: |byte_concat_and_owner_inputs|::TypeLookupResult = |byte_concat_and_owner_inputs|::find_owner_layout_type(
+        @ops[..],
+        @parameters[..],
+        @is_bounded[..],
+        20u64
+    );
+    assert_true(!type_lookup_result_20.found);
 
     // Place 30 falls back to parameter layout type 3; place 40 rejected for projected quals.
-    let r30: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 30u64);
-    assert_true(r30.found && r30.structural_type == 3u64);
-    let r40: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 40u64);
-    assert_true(!r40.found);
+    let type_lookup_result_30: |byte_concat_and_owner_inputs|::TypeLookupResult = |byte_concat_and_owner_inputs|::find_owner_layout_type(
+        @ops[..],
+        @parameters[..],
+        @is_bounded[..],
+        30u64
+    );
+    assert_true(type_lookup_result_30.found && type_lookup_result_30.structural_type == 3u64);
+    let type_lookup_result_40: |byte_concat_and_owner_inputs|::TypeLookupResult = |byte_concat_and_owner_inputs|::find_owner_layout_type(
+        @ops[..],
+        @parameters[..],
+        @is_bounded[..],
+        40u64
+    );
+    assert_true(!type_lookup_result_40.found);
 
     // Concatenation capacity: valid whole + field operands, non-aliasing, capacity + 8 <= u32::MAX.
-    let left_ok: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
-        kind: |bc|::OPERAND_WHOLE,
+    let left_ok: |byte_concat_and_owner_inputs|::ConcatOperandSpec = |byte_concat_and_owner_inputs|::ConcatOperandSpec {
+        kind: |byte_concat_and_owner_inputs|::OPERAND_WHOLE,
         source_place: 1u64,
-        access: |bc|::ACCESS_SHARED_BORROW,
+        access: |byte_concat_and_owner_inputs|::ACCESS_SHARED_BORROW,
         readable: true,
         is_byte_sequence: true,
         field_offset_valid: false
     };
-    let right_ok: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
-        kind: |bc|::OPERAND_FIELD,
+    let right_ok: |byte_concat_and_owner_inputs|::ConcatOperandSpec = |byte_concat_and_owner_inputs|::ConcatOperandSpec {
+        kind: |byte_concat_and_owner_inputs|::OPERAND_FIELD,
         source_place: 2u64,
-        access: |bc|::ACCESS_SHARED_BORROW,
+        access: |byte_concat_and_owner_inputs|::ACCESS_SHARED_BORROW,
         readable: true,
         is_byte_sequence: true,
         field_offset_valid: true
     };
-    let cap_ok: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 256u64, 10u64, left_ok, right_ok);
-    assert_true(cap_ok.valid && cap_ok.capacity == 256u64);
+    let capacity_ok: |byte_concat_and_owner_inputs|::ConcatCapacityResult = |byte_concat_and_owner_inputs|::validate_concatenation_capacity(
+        false,
+        true,
+        false,
+        true,
+        true,
+        256u64,
+        10u64,
+        left_ok,
+        right_ok
+    );
+    assert_true(capacity_ok.valid && capacity_ok.capacity == 256u64);
 
     // Aliasing result_place == 1 or capacity overflow rejected.
-    let cap_alias: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 256u64, 1u64, left_ok, right_ok);
-    assert_true(!cap_alias.valid);
-    let cap_ovf: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 4294967290u64, 10u64, left_ok, right_ok);
-    assert_true(!cap_ovf.valid);
+    let capacity_alias: |byte_concat_and_owner_inputs|::ConcatCapacityResult = |byte_concat_and_owner_inputs|::validate_concatenation_capacity(
+        false,
+        true,
+        false,
+        true,
+        true,
+        256u64,
+        1u64,
+        left_ok,
+        right_ok
+    );
+    assert_true(!capacity_alias.valid);
+    let capacity_ovf: |byte_concat_and_owner_inputs|::ConcatCapacityResult = |byte_concat_and_owner_inputs|::validate_concatenation_capacity(
+        false,
+        true,
+        false,
+        true,
+        true,
+        4294967290u64,
+        10u64,
+        left_ok,
+        right_ok
+    );
+    assert_true(!capacity_ovf.valid);
 
     // Unknown access tag on whole operand fails closed.
-    let left_unknown_access: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
-        kind: |bc|::OPERAND_WHOLE,
+    let left_unknown_access: |byte_concat_and_owner_inputs|::ConcatOperandSpec = |byte_concat_and_owner_inputs|::ConcatOperandSpec {
+        kind: |byte_concat_and_owner_inputs|::OPERAND_WHOLE,
         source_place: 1u64,
         access: 99u64,
         readable: true,
         is_byte_sequence: true,
         field_offset_valid: false
     };
-    let cap_unknown: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(
+    let capacity_unknown: |byte_concat_and_owner_inputs|::ConcatCapacityResult = |byte_concat_and_owner_inputs|::validate_concatenation_capacity(
         false,
         true,
         false,
@@ -122,17 +172,17 @@ public machine test_byte_concat_owner_type_and_capacity()
         left_unknown_access,
         right_ok
     );
-    assert_true(!cap_unknown.valid);
+    assert_true(!capacity_unknown.valid);
 }
 
 public machine test_byte_owner_view_header_and_sources()
     satisfies ByteConcatAndOwnerInputsTests::run
     crashes? Trap
 {
-    let hdr_ok: |bc|::ByteOwnerViewHeaderSpec = |bc|::ByteOwnerViewHeaderSpec {
+    let header_ok: |byte_concat_and_owner_inputs|::ByteOwnerViewHeaderSpec = |byte_concat_and_owner_inputs|::ByteOwnerViewHeaderSpec {
         use_cut_found: true,
-        semantic_access: |bc|::ACCESS_SHARED_BORROW,
-        target_access: |bc|::ACCESS_SHARED_BORROW,
+        semantic_access: |byte_concat_and_owner_inputs|::ACCESS_SHARED_BORROW,
+        target_access: |byte_concat_and_owner_inputs|::ACCESS_SHARED_BORROW,
         semantic_place: 5u64,
         target_place: 5u64,
         paths_match: true,
@@ -142,12 +192,12 @@ public machine test_byte_owner_view_header_and_sources()
         shape_byte_size: 16u64,
         shape_alignment: 8u64
     };
-    assert_true(|bc|::validate_byte_owner_view_header(hdr_ok));
+    assert_true(|byte_concat_and_owner_inputs|::validate_byte_owner_view_header(header_ok));
 
-    let hdr_wo: |bc|::ByteOwnerViewHeaderSpec = |bc|::ByteOwnerViewHeaderSpec {
+    let header_wo: |byte_concat_and_owner_inputs|::ByteOwnerViewHeaderSpec = |byte_concat_and_owner_inputs|::ByteOwnerViewHeaderSpec {
         use_cut_found: true,
-        semantic_access: |bc|::ACCESS_WRITE_ONLY_BORROW,
-        target_access: |bc|::ACCESS_WRITE_ONLY_BORROW,
+        semantic_access: |byte_concat_and_owner_inputs|::ACCESS_WRITE_ONLY_BORROW,
+        target_access: |byte_concat_and_owner_inputs|::ACCESS_WRITE_ONLY_BORROW,
         semantic_place: 5u64,
         target_place: 5u64,
         paths_match: true,
@@ -157,47 +207,47 @@ public machine test_byte_owner_view_header_and_sources()
         shape_byte_size: 16u64,
         shape_alignment: 8u64
     };
-    assert_true(!|bc|::validate_byte_owner_view_header(hdr_wo));
+    assert_true(!|byte_concat_and_owner_inputs|::validate_byte_owner_view_header(header_wo));
 
     // Placement, BlockParameter (non-entry), and StructuralHome (producer before cut).
-    let src_param: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
-        source_kind: |bc|::OWNER_SRC_PLACEMENT,
+    let source_parameter: |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec = |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec {
+        source_kind: |byte_concat_and_owner_inputs|::OWNER_SRC_PLACEMENT,
         unique_match: true,
         target_matches: true,
         is_entry_block: true,
         is_unrestricted: true,
-        access: |bc|::ACCESS_OWNED,
+        access: |byte_concat_and_owner_inputs|::ACCESS_OWNED,
         declares_block_param: false,
         backing_matches: false,
         producer_before_cut: false
     };
-    assert_true(|bc|::validate_byte_owner_source(src_param));
+    assert_true(|byte_concat_and_owner_inputs|::validate_byte_owner_source(source_parameter));
 
-    let src_blk_entry: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
-        source_kind: |bc|::OWNER_SRC_BLOCK_PARAM,
+    let source_block_entry: |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec = |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec {
+        source_kind: |byte_concat_and_owner_inputs|::OWNER_SRC_BLOCK_PARAM,
         unique_match: true,
         target_matches: true,
         is_entry_block: true,
         is_unrestricted: true,
-        access: |bc|::ACCESS_MUTABLE_BORROW,
+        access: |byte_concat_and_owner_inputs|::ACCESS_MUTABLE_BORROW,
         declares_block_param: true,
         backing_matches: true,
         producer_before_cut: false
     };
-    assert_true(!|bc|::validate_byte_owner_source(src_blk_entry));
+    assert_true(!|byte_concat_and_owner_inputs|::validate_byte_owner_source(source_block_entry));
 
-    let src_home: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
-        source_kind: |bc|::OWNER_SRC_STRUCTURAL_HOME,
+    let source_home: |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec = |byte_concat_and_owner_inputs|::ByteOwnerSourceCheckSpec {
+        source_kind: |byte_concat_and_owner_inputs|::OWNER_SRC_STRUCTURAL_HOME,
         unique_match: true,
         target_matches: true,
         is_entry_block: false,
         is_unrestricted: true,
-        access: |bc|::ACCESS_OWNED,
+        access: |byte_concat_and_owner_inputs|::ACCESS_OWNED,
         declares_block_param: false,
         backing_matches: false,
         producer_before_cut: true
     };
-    assert_true(|bc|::validate_byte_owner_source(src_home));
+    assert_true(|byte_concat_and_owner_inputs|::validate_byte_owner_source(source_home));
 }
 
 public machine test_established_view_access_descriptor_and_accepts()
@@ -205,70 +255,91 @@ public machine test_established_view_access_descriptor_and_accepts()
     crashes? Trap
 {
     // supplies & reference-chain authority narrowing & ceiling checks.
-    assert_true(|ev|::supplies(|ev|::ACCESS_OWNED, |ev|::ACCESS_MUTABLE_BORROW));
-    assert_true(|ev|::supplies(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
-    assert_true(!|ev|::supplies(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|ev|::supplies(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_SHARED_BORROW));
+    assert_true(|established_view_input|::supplies(|established_view_input|::ACCESS_OWNED, |established_view_input|::ACCESS_MUTABLE_BORROW));
+    assert_true(|established_view_input|::supplies(|established_view_input|::ACCESS_MUTABLE_BORROW, |established_view_input|::ACCESS_SHARED_BORROW));
+    assert_true(!|established_view_input|::supplies(|established_view_input|::ACCESS_SHARED_BORROW, |established_view_input|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|established_view_input|::supplies(|established_view_input|::ACCESS_WRITE_ONLY_BORROW, |established_view_input|::ACCESS_SHARED_BORROW));
 
-    let ref_chain: [u8; 2] = [|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW];
-    let narrowed: |ev|::OptAccess = |ev|::narrow_reference_authority(|ev|::ACCESS_OWNED, @ref_chain[..]);
-    assert_true(narrowed.found && narrowed.access == |ev|::ACCESS_SHARED_BORROW);
-    assert_true(|ev|::projected_source_access_ok(
-        |ev|::ACCESS_MUTABLE_BORROW,
-        |ev|::ACCESS_OWNED,
-        @ref_chain[..],
-        |ev|::PROJ_ENDPOINT_ELEMENT_VIEW,
+    let reference_chain: [u8; 2] = [
+        |established_view_input|::ACCESS_MUTABLE_BORROW,
+        |established_view_input|::ACCESS_SHARED_BORROW
+    ];
+    let narrowed: |established_view_input|::OptAccess = |established_view_input|::narrow_reference_authority(
+        |established_view_input|::ACCESS_OWNED,
+        @reference_chain[..]
+    );
+    assert_true(narrowed.found && narrowed.access == |established_view_input|::ACCESS_SHARED_BORROW);
+    assert_true(|established_view_input|::projected_source_access_ok(
+        |established_view_input|::ACCESS_MUTABLE_BORROW,
+        |established_view_input|::ACCESS_OWNED,
+        @reference_chain[..],
+        |established_view_input|::PROJ_ENDPOINT_ELEMENT_VIEW,
         false,
         0u8,
         true,
-        |ev|::ACCESS_SHARED_BORROW
+        |established_view_input|::ACCESS_SHARED_BORROW
     ));
     // Requesting mutable borrow after narrowing to shared fails closed.
-    assert_true(!|ev|::projected_source_access_ok(
-        |ev|::ACCESS_MUTABLE_BORROW,
-        |ev|::ACCESS_OWNED,
-        @ref_chain[..],
-        |ev|::PROJ_ENDPOINT_ELEMENT_VIEW,
+    assert_true(!|established_view_input|::projected_source_access_ok(
+        |established_view_input|::ACCESS_MUTABLE_BORROW,
+        |established_view_input|::ACCESS_OWNED,
+        @reference_chain[..],
+        |established_view_input|::PROJ_ENDPOINT_ELEMENT_VIEW,
         false,
         0u8,
         true,
-        |ev|::ACCESS_MUTABLE_BORROW
+        |established_view_input|::ACCESS_MUTABLE_BORROW
     ));
     // CollectionWindow and ScalarField projections fail closed.
-    assert_true(!|ev|::projected_ceiling_access(|ev|::PROJ_COLLECTION_WINDOW, false, 0u8, |ev|::ACCESS_OWNED, true).found);
-    assert_true(!|ev|::projected_ceiling_access(|ev|::PROJ_SCALAR_FIELD, false, 0u8, |ev|::ACCESS_OWNED, true).found);
+    assert_true(!|established_view_input|::projected_ceiling_access(
+        |established_view_input|::PROJ_COLLECTION_WINDOW,
+        false,
+        0u8,
+        |established_view_input|::ACCESS_OWNED,
+        true
+    ).found);
+    assert_true(!|established_view_input|::projected_ceiling_access(
+        |established_view_input|::PROJ_SCALAR_FIELD,
+        false,
+        0u8,
+        |established_view_input|::ACCESS_OWNED,
+        true
+    ).found);
 
     // place_is_transferred and place_requires_descriptor.
-    let term_uses: [|ev|::TerminatorUseRow; 2] = [
-        |ev|::TerminatorUseRow { terminator_kind: |ev|::TERM_JUMP, place_id: 10u64 },
-        |ev|::TerminatorUseRow {
-            terminator_kind: |ev|::TERM_RETURN_SHARED_DESC,
+    let term_uses: [|established_view_input|::TerminatorUseRow; 2] = [
+        |established_view_input|::TerminatorUseRow {
+            terminator_kind: |established_view_input|::TERM_JUMP,
+            place_id: 10u64
+        },
+        |established_view_input|::TerminatorUseRow {
+            terminator_kind: |established_view_input|::TERM_RETURN_SHARED_DESC,
             place_id: 20u64
         }
     ];
-    let inst_uses: [|ev|::InstructionUseRow; 2] = [
-        |ev|::InstructionUseRow {
-            use_kind: |ev|::INST_USE_PATH_REQUIRED,
+    let instruction_uses: [|established_view_input|::InstructionUseRow; 2] = [
+        |established_view_input|::InstructionUseRow {
+            use_kind: |established_view_input|::INST_USE_PATH_REQUIRED,
             place_id: 30u64,
             path_empty: true,
             ref_address_matches_and_no_ptr_slots: false
         },
-        |ev|::InstructionUseRow {
-            use_kind: |ev|::INST_USE_PATH_REQUIRED,
+        |established_view_input|::InstructionUseRow {
+            use_kind: |established_view_input|::INST_USE_PATH_REQUIRED,
             place_id: 40u64,
             path_empty: false,
             ref_address_matches_and_no_ptr_slots: false
         }
     ];
-    assert_true(|ev|::place_is_transferred(@term_uses[..], 10u64));
-    assert_true(!|ev|::place_is_transferred(@term_uses[..], 20u64));
-    assert_true(|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 20u64));
-    assert_true(!|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 30u64));
-    assert_true(|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 40u64));
+    assert_true(|established_view_input|::place_is_transferred(@term_uses[..], 10u64));
+    assert_true(!|established_view_input|::place_is_transferred(@term_uses[..], 20u64));
+    assert_true(|established_view_input|::place_requires_descriptor(@term_uses[..], @instruction_uses[..], 20u64));
+    assert_true(!|established_view_input|::place_requires_descriptor(@term_uses[..], @instruction_uses[..], 30u64));
+    assert_true(|established_view_input|::place_requires_descriptor(@term_uses[..], @instruction_uses[..], 40u64));
 
     // Type table: 1 = borrowed byte view, 2 = element view of u8 (3), 3 = u8 scalar.
-    let types: [|ev|::StructuralTypeInfo; 3] = [
-        |ev|::StructuralTypeInfo {
+    let types: [|established_view_input|::StructuralTypeInfo; 3] = [
+        |established_view_input|::StructuralTypeInfo {
             type_id: 1u64,
             is_borrowed_byte_carrier: true,
             is_borrowed_byte_view: true,
@@ -277,7 +348,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             is_u8_scalar: false,
             is_descriptor: true
         },
-        |ev|::StructuralTypeInfo {
+        |established_view_input|::StructuralTypeInfo {
             type_id: 2u64,
             is_borrowed_byte_carrier: false,
             is_borrowed_byte_view: false,
@@ -286,7 +357,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             is_u8_scalar: false,
             is_descriptor: true
         },
-        |ev|::StructuralTypeInfo {
+        |established_view_input|::StructuralTypeInfo {
             type_id: 3u64,
             is_borrowed_byte_carrier: false,
             is_borrowed_byte_view: false,
@@ -299,45 +370,45 @@ public machine test_established_view_access_descriptor_and_accepts()
 
     // Places: 100 = ByteSequenceLiteral(type 1), 101 = StructuralLeafCopy(from 100),
     // 102 = EstablishElementView(type 2, MutableBorrow), 103 = self-cycle LeafCopy (budget termination).
-    let places: [|ev|::PlaceDeclRow; 4] = [
-        |ev|::PlaceDeclRow {
+    let places: [|established_view_input|::PlaceDeclRow; 4] = [
+        |established_view_input|::PlaceDeclRow {
             place_id: 100u64,
-            kind: |ev|::PLACE_KIND_BYTE_LITERAL,
+            kind: |established_view_input|::PLACE_KIND_BYTE_LITERAL,
             owner_block: 0u64,
             position: 0u32,
             producer_op: 0u64,
             structural_type: 1u64
         },
-        |ev|::PlaceDeclRow {
+        |established_view_input|::PlaceDeclRow {
             place_id: 101u64,
-            kind: |ev|::PLACE_KIND_OP_RESULT,
+            kind: |established_view_input|::PLACE_KIND_OP_RESULT,
             owner_block: 0u64,
             position: 0u32,
             producer_op: 501u64,
             structural_type: 1u64
         },
-        |ev|::PlaceDeclRow {
+        |established_view_input|::PlaceDeclRow {
             place_id: 102u64,
-            kind: |ev|::PLACE_KIND_OP_RESULT,
+            kind: |established_view_input|::PLACE_KIND_OP_RESULT,
             owner_block: 0u64,
             position: 0u32,
             producer_op: 502u64,
             structural_type: 2u64
         },
-        |ev|::PlaceDeclRow {
+        |established_view_input|::PlaceDeclRow {
             place_id: 103u64,
-            kind: |ev|::PLACE_KIND_OP_RESULT,
+            kind: |established_view_input|::PLACE_KIND_OP_RESULT,
             owner_block: 0u64,
             position: 0u32,
             producer_op: 503u64,
             structural_type: 1u64
         }
     ];
-    let no_params: [|ev|::ParamViewDecl; 0] = [];
-    let producers: [|ev|::ViewProducerRow; 4] = [
-        |ev|::ViewProducerRow {
+    let no_parameters: [|established_view_input|::ParamViewDecl; 0] = [];
+    let producers: [|established_view_input|::ViewProducerRow; 4] = [
+        |established_view_input|::ViewProducerRow {
             operation_id: 500u64,
-            prod_kind: |ev|::PROD_KIND_BYTE_LITERAL,
+            prod_kind: |established_view_input|::PROD_KIND_BYTE_LITERAL,
             has_scalar_result: false,
             result_place: 0u64,
             destination_place: 100u64,
@@ -351,7 +422,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             qual_establishments_empty: true,
             claims_empty: true,
             has_descriptor_value_access: true,
-            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            descriptor_value_access: |established_view_input|::ACCESS_SHARED_BORROW,
             call_has_descriptor_origins: false,
             call_result_matches: false,
             copy_empty_ordinary_path: false,
@@ -363,9 +434,9 @@ public machine test_established_view_access_descriptor_and_accepts()
             source_access: 0u8,
             source_access_ok: false
         },
-        |ev|::ViewProducerRow {
+        |established_view_input|::ViewProducerRow {
             operation_id: 501u64,
-            prod_kind: |ev|::PROD_KIND_STRUCTURAL_LEAF_COPY,
+            prod_kind: |established_view_input|::PROD_KIND_STRUCTURAL_LEAF_COPY,
             has_scalar_result: false,
             result_place: 101u64,
             destination_place: 101u64,
@@ -379,7 +450,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             qual_establishments_empty: true,
             claims_empty: true,
             has_descriptor_value_access: true,
-            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            descriptor_value_access: |established_view_input|::ACCESS_SHARED_BORROW,
             call_has_descriptor_origins: false,
             call_result_matches: false,
             copy_empty_ordinary_path: true,
@@ -391,9 +462,9 @@ public machine test_established_view_access_descriptor_and_accepts()
             source_access: 0u8,
             source_access_ok: false
         },
-        |ev|::ViewProducerRow {
+        |established_view_input|::ViewProducerRow {
             operation_id: 502u64,
-            prod_kind: |ev|::PROD_KIND_ESTABLISH_ELEM_VIEW,
+            prod_kind: |established_view_input|::PROD_KIND_ESTABLISH_ELEM_VIEW,
             has_scalar_result: false,
             result_place: 102u64,
             destination_place: 102u64,
@@ -407,7 +478,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             qual_establishments_empty: true,
             claims_empty: true,
             has_descriptor_value_access: true,
-            descriptor_value_access: |ev|::ACCESS_MUTABLE_BORROW,
+            descriptor_value_access: |established_view_input|::ACCESS_MUTABLE_BORROW,
             call_has_descriptor_origins: false,
             call_result_matches: false,
             copy_empty_ordinary_path: false,
@@ -416,12 +487,12 @@ public machine test_established_view_access_descriptor_and_accepts()
             copy_shape_matches: false,
             copy_source_place: 0u64,
             copied_projected_view_ok: false,
-            source_access: |ev|::ACCESS_MUTABLE_BORROW,
+            source_access: |established_view_input|::ACCESS_MUTABLE_BORROW,
             source_access_ok: true
         },
-        |ev|::ViewProducerRow {
+        |established_view_input|::ViewProducerRow {
             operation_id: 503u64,
-            prod_kind: |ev|::PROD_KIND_STRUCTURAL_LEAF_COPY,
+            prod_kind: |established_view_input|::PROD_KIND_STRUCTURAL_LEAF_COPY,
             has_scalar_result: false,
             result_place: 103u64,
             destination_place: 103u64,
@@ -435,7 +506,7 @@ public machine test_established_view_access_descriptor_and_accepts()
             qual_establishments_empty: true,
             claims_empty: true,
             has_descriptor_value_access: true,
-            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            descriptor_value_access: |established_view_input|::ACCESS_SHARED_BORROW,
             call_has_descriptor_origins: false,
             call_result_matches: false,
             copy_empty_ordinary_path: true,
@@ -450,40 +521,65 @@ public machine test_established_view_access_descriptor_and_accepts()
     ];
 
     // view_type, element_view_type, readable_byte_type.
-    let vt100: |ev|::OptTypeId = |ev|::view_type(@types[..], @no_params[..], @producers[..], 100u64);
-    let evt102: |ev|::OptTypeId = |ev|::element_view_type(@types[..], @no_params[..], @producers[..], 102u64);
-    assert_true(vt100.found && vt100.type_id == 1u64);
+    let option_type_id_100: |established_view_input|::OptTypeId = |established_view_input|::view_type(@types[..], @no_parameters[..], @producers[..], 100u64);
+    let evt102: |established_view_input|::OptTypeId = |established_view_input|::element_view_type(@types[..], @no_parameters[..], @producers[..], 102u64);
+    assert_true(option_type_id_100.found && option_type_id_100.type_id == 1u64);
     assert_true(evt102.found && evt102.type_id == 2u64);
-    let rbt_fb: |ev|::OptTypeId = |ev|::readable_byte_type(@types[..], @no_params[..], @producers[..], 999u64, true, 77u64);
+    let rbt_fb: |established_view_input|::OptTypeId = |established_view_input|::readable_byte_type(
+        @types[..],
+        @no_parameters[..],
+        @producers[..],
+        999u64,
+        true,
+        77u64
+    );
     assert_true(rbt_fb.found && rbt_fb.type_id == 77u64);
 
     // resolve_view_access through leaf copy (101 -> 100), establish element view (102), and self-cycle (103 -> fails closed).
-    let a101: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 101u64);
-    let a102: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 102u64);
-    let a103: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 103u64);
-    assert_true(a101.found && a101.access == |ev|::ACCESS_SHARED_BORROW);
-    assert_true(a102.found && a102.access == |ev|::ACCESS_MUTABLE_BORROW);
-    assert_true(!a103.found);
+    let view_access_result_101: |established_view_input|::OptAccess = |established_view_input|::resolve_view_access(
+        @types[..],
+        @places[..],
+        @no_parameters[..],
+        @producers[..],
+        101u64
+    );
+    let view_access_result_102: |established_view_input|::OptAccess = |established_view_input|::resolve_view_access(
+        @types[..],
+        @places[..],
+        @no_parameters[..],
+        @producers[..],
+        102u64
+    );
+    let view_access_result_103: |established_view_input|::OptAccess = |established_view_input|::resolve_view_access(
+        @types[..],
+        @places[..],
+        @no_parameters[..],
+        @producers[..],
+        103u64
+    );
+    assert_true(view_access_result_101.found && view_access_result_101.access == |established_view_input|::ACCESS_SHARED_BORROW);
+    assert_true(view_access_result_102.found && view_access_result_102.access == |established_view_input|::ACCESS_MUTABLE_BORROW);
+    assert_true(!view_access_result_103.found);
 
     // accepts_at & accepts_view_loan on EstablishElementView (102): allows Shared & WriteOnly loan from MutableBorrow.
-    let loan_spec: |ev|::AcceptsViewArgSpec = |ev|::AcceptsViewArgSpec {
+    let loan_spec: |established_view_input|::AcceptsViewArgSpec = |established_view_input|::AcceptsViewArgSpec {
         use_cut_found: true,
         has_structural_signature: true,
-        source_kind: |ev|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
+        source_kind: |established_view_input|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
         source_block: 0u64,
         source_place: 102u64,
         source_operation: 502u64,
         target_place: 102u64,
         target_root_type: 2u64,
         target_type: 2u64,
-        target_access: |ev|::ACCESS_SHARED_BORROW,
+        target_access: |established_view_input|::ACCESS_SHARED_BORROW,
         block_param_found: false,
         block_param_type: 0u64,
         block_param_access: 0u8,
         block_param_projected_quals_ok: false,
         declares_block_param: false,
         has_view_access: true,
-        actual_view_access: |ev|::ACCESS_MUTABLE_BORROW,
+        actual_view_access: |established_view_input|::ACCESS_MUTABLE_BORROW,
         producer_before_use: true,
         borrowed_referent_matches: true,
         borrowed_presentation_unchanged: true,
@@ -491,30 +587,43 @@ public machine test_established_view_access_descriptor_and_accepts()
         declares_op_result: true,
         producer: producers[2u64]
     };
-    assert_true(|ev|::accepts_at(@types[..], loan_spec));
-    assert_true(|ev|::accepts_view_loan(@types[..], loan_spec));
+    assert_true(|established_view_input|::accepts_at(@types[..], loan_spec));
+    assert_true(|established_view_input|::accepts_view_loan(@types[..], loan_spec));
 
     // WriteOnly loan from MutableBorrow: rejected by accepts_at, accepted by accepts_view_loan!
-    mutable wo_spec: |ev|::AcceptsViewArgSpec = loan_spec;
-    wo_spec.target_access = |ev|::ACCESS_WRITE_ONLY_BORROW;
-    assert_true(!|ev|::accepts_at(@types[..], wo_spec));
-    assert_true(|ev|::accepts_view_loan(@types[..], wo_spec));
+    mutable wo_spec: |established_view_input|::AcceptsViewArgSpec = loan_spec;
+    wo_spec.target_access = |established_view_input|::ACCESS_WRITE_ONLY_BORROW;
+    assert_true(!|established_view_input|::accepts_at(@types[..], wo_spec));
+    assert_true(|established_view_input|::accepts_view_loan(@types[..], wo_spec));
 
     // Linear element view fails accepts_view_loan closed.
-    mutable lin_spec: |ev|::AcceptsViewArgSpec = loan_spec;
+    mutable lin_spec: |established_view_input|::AcceptsViewArgSpec = loan_spec;
     lin_spec.producer.is_linear = true;
-    assert_true(!|ev|::accepts_view_loan(@types[..], lin_spec));
+    assert_true(!|established_view_input|::accepts_view_loan(@types[..], lin_spec));
 }
 
 public machine test_wired_all_byte_concat_and_owner_entrypoints()
     satisfies ByteConcatAndOwnerInputsTests::run
     crashes? Trap
 {
-    mutable operation: |bc|::ConcatOperandSpec;
-    let outcome: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(true, true, false, true, true, 16u64, 1u64, operation, operation);
+    mutable operand: |byte_concat_and_owner_inputs|::ConcatOperandSpec;
+    let outcome: |byte_concat_and_owner_inputs|::ConcatCapacityResult = |byte_concat_and_owner_inputs|::validate_concatenation_capacity(
+        true,
+        true,
+        false,
+        true,
+        true,
+        16u64,
+        1u64,
+        operand,
+        operand
+    );
     assert_true(!outcome.valid);
 
     let no_steps: [u8; 0] = [];
-    let accumulator: |ev|::OptAccess = |ev|::narrow_reference_authority(|ev|::ACCESS_SHARED_BORROW, @no_steps[..]);
-    assert_true(accumulator.found && accumulator.access == |ev|::ACCESS_SHARED_BORROW);
+    let accumulator: |established_view_input|::OptAccess = |established_view_input|::narrow_reference_authority(
+        |established_view_input|::ACCESS_SHARED_BORROW,
+        @no_steps[..]
+    );
+    assert_true(accumulator.found && accumulator.access == |established_view_input|::ACCESS_SHARED_BORROW);
 }

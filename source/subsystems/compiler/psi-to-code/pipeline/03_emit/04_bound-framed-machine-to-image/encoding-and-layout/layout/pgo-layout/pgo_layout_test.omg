@@ -1,4 +1,4 @@
-use pgo_layout.omg as pgo;
+use pgo_layout.omg;
 use branch_flip.omg as bflip;
 
 public trait PgoLayoutTests {
@@ -15,11 +15,11 @@ public machine run_pgo_layout_test<const Test: PgoLayoutTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -38,51 +38,51 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let blocks: [|pgo|::BlockSummary; 4] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 4] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 1u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 3u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 3u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
+    let profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
     ];
     mutable is_cold: [bool8; 4] = [false, false, false, false];
     mutable in_loop: [bool8; 4] = [false, false, false, false];
@@ -94,8 +94,8 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
     mutable loop_queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable following: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable preceding: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 4] = [
-        |pgo|::FlipCandidate {
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 4] = [
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -103,7 +103,7 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -111,7 +111,7 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -119,7 +119,7 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -128,17 +128,17 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
             w_taken: 0u64
         }
     ];
-    mutable jump_cands: [|pgo|::JumpCandidate; 4] = [
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 4] = [
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
     mutable flipped: [bool8; 4] = [false, false, false, false];
     mutable placed: [bool8; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
@@ -153,8 +153,8 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -175,51 +175,51 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let blocks: [|pgo|::BlockSummary; 4] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 4] = [
+        |pgo_layout|::BlockSummary {
             block_id: 10u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 20u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 3u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 30u32,
             directly_cold: false,
             has_call: true,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 3u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 40u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
+    let profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
     ];
     mutable is_cold: [bool8; 4] = [false, false, false, false];
     mutable in_loop: [bool8; 4] = [false, false, false, false];
@@ -231,8 +231,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
     mutable loop_queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable following: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable preceding: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 4] = [
-        |pgo|::FlipCandidate {
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 4] = [
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -240,7 +240,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -248,7 +248,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -256,7 +256,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -265,18 +265,18 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
             w_taken: 0u64
         }
     ];
-    mutable jump_cands: [|pgo|::JumpCandidate; 4] = [
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 4] = [
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
     mutable flipped: [bool8; 4] = [false, false, false, false];
     mutable placed: [bool8; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Static priors (profile_count = 0): conditional call B2 stays warm inside the natural loop.
-    let res_static: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let res_static: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
@@ -291,8 +291,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -300,7 +300,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
     require_ok(res_static.order_len == 4u64 && !is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3]);
 
     // Empirical profile (profile_count = 2): B1->B2 count=0 marks B2 cold and sinks it to tail.
-    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
@@ -315,8 +315,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -331,41 +331,41 @@ public machine test_empirical_profile_overrides_static_priors()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 1u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 3u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 3u32, count: 5000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 0u64 }
+    let profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 3u32, count: 5000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 0u64 }
     ];
     mutable is_cold: [bool8; 3] = [false, false, false];
     mutable in_loop: [bool8; 3] = [false, false, false];
@@ -377,8 +377,8 @@ public machine test_empirical_profile_overrides_static_priors()
     mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable following: [u64; 3] = [0u64, 0u64, 0u64];
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 3] = [
-        |pgo|::FlipCandidate {
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3] = [
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -386,7 +386,7 @@ public machine test_empirical_profile_overrides_static_priors()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -394,7 +394,7 @@ public machine test_empirical_profile_overrides_static_priors()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -403,16 +403,16 @@ public machine test_empirical_profile_overrides_static_priors()
             w_taken: 0u64
         }
     ];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3] = [
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3] = [
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
     mutable flipped: [bool8; 3] = [false, false, false];
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -427,8 +427,8 @@ public machine test_empirical_profile_overrides_static_priors()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -443,9 +443,9 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let single_leaf: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: true, has_call: false, has_return: true, term_kind: |pgo|::TERM_NONE, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
-    let single_self_loop: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: false, has_call: false, has_return: false, term_kind: |pgo|::TERM_JUMP, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
-    let empty_profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    let single_leaf: [|pgo_layout|::BlockSummary; 1] = [|pgo_layout|::BlockSummary { block_id: 0u32, directly_cold: true, has_call: false, has_return: true, term_kind: |pgo_layout|::TERM_NONE, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
+    let single_self_loop: [|pgo_layout|::BlockSummary; 1] = [|pgo_layout|::BlockSummary { block_id: 0u32, directly_cold: false, has_call: false, has_return: false, term_kind: |pgo_layout|::TERM_JUMP, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
+    let empty_profile: [|pgo_layout|::EmpiricalEdge; 1] = [|pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
     mutable is_cold: [bool8; 1] = [true];
     mutable in_loop: [bool8; 1] = [true];
     mutable dfs_state: [u8; 1] = [2u8];
@@ -456,13 +456,13 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
     mutable loop_queue: [u64; 1] = [0u64];
     mutable following: [u64; 1] = [0u64];
     mutable preceding: [u64; 1] = [0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 1] = [|pgo|::FlipCandidate { src: 0u64, taken: 0u64, fall: 0u64, cold_fall_hot_taken: false, delta: 0u64, w_taken: 0u64 }];
-    mutable jump_cands: [|pgo|::JumpCandidate; 1] = [|pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }];
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 1] = [|pgo_layout|::FlipCandidate { src: 0u64, taken: 0u64, fall: 0u64, cold_fall_hot_taken: false, delta: 0u64, w_taken: 0u64 }];
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 1] = [|pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }];
     mutable flipped: [bool8; 1] = [true];
     mutable placed: [bool8; 1] = [false];
     mutable order: [u64; 1] = [9u64];
 
-    let leaf_result: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let leaf_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @single_leaf[..],
         1u64,
         @empty_profile[..],
@@ -477,8 +477,8 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -486,7 +486,7 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
     require_ok(leaf_result.order_len == 1u64 && leaf_result.flipped_count == 0u64 && leaf_result.cold_count == 0u64 && leaf_result.loop_block_count == 0u64
         && order[0] == 0u64 && !is_cold[0] && !in_loop[0] && !flipped[0]);
 
-    let loop_result: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let loop_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @single_self_loop[..],
         1u64,
         @empty_profile[..],
@@ -501,8 +501,8 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -520,63 +520,63 @@ public machine test_kahn_cold_propagation_worklist()
     // B3 -> jump B4 -> becomes cold!
     // B4 (directly cold trap)
     // B5 (warm return)
-    let blocks: [|pgo|::BlockSummary; 6] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 6] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 1u64,
             fallthrough: 2u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 3u64,
             fallthrough: 4u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 4u64,
             fallthrough: 5u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 3u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 4u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 4u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 5u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
@@ -591,7 +591,7 @@ public machine test_kahn_cold_propagation_worklist()
     ];
     mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_worklist(
+    let cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_worklist(
         @blocks[..],
         6u64,
         @mutable is_cold[..],
@@ -758,41 +758,41 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
     //   B2 (fast return) -> return
     // Empirical profile marks 0->2 hot (1000) and 0->1 cold (0), but can_flip=false
     // must prevent flipping B0 and preserve fallthrough adjacency [0, 1, 2].
-    let blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 1u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: true,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 2u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 1000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 0u64 }
+    let profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 1000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 0u64 }
     ];
 
     mutable is_cold: [bool8; 3] = [false, false, false];
@@ -805,8 +805,8 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
     mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable following: [u64; 3] = [0u64, 0u64, 0u64];
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 3] = [
-        |pgo|::FlipCandidate {
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3] = [
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -814,7 +814,7 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -822,7 +822,7 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -831,16 +831,16 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
             w_taken: 0u64
         }
     ];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3] = [
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3] = [
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
     mutable flipped: [bool8; 3] = [false, false, false];
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -855,8 +855,8 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -871,41 +871,41 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
     // CFG where B1 branches conditionally to entry block B0 (taken, empirical count 1_000_000)
     // vs fallthrough exit B2 (count 1). Soundness invariant: entry block B0 must stay pinned
     // at index 0 and never be preceded by flipping B1.
-    let blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 0u64,
             fallthrough: 2u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 0u32, count: 1000000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 1u64 }
+    let profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 0u32, count: 1000000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 1u64 }
     ];
 
     mutable is_cold: [bool8; 3] = [false, false, false];
@@ -918,8 +918,8 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
     mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable following: [u64; 3] = [0u64, 0u64, 0u64];
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 3] = [
-        |pgo|::FlipCandidate {
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3] = [
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -927,7 +927,7 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -935,7 +935,7 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
             delta: 0u64,
             w_taken: 0u64
         },
-        |pgo|::FlipCandidate {
+        |pgo_layout|::FlipCandidate {
             src: 0u64,
             taken: 0u64,
             fall: 0u64,
@@ -944,16 +944,16 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
             w_taken: 0u64
         }
     ];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3] = [
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
-        |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3] = [
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
+        |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
     mutable flipped: [bool8; 3] = [false, false, false];
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -968,8 +968,8 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
@@ -981,7 +981,7 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let empty_profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    let empty_profile: [|pgo_layout|::EmpiricalEdge; 1] = [|pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
     mutable is_cold: [bool8; 3] = [false, false, false];
     mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
@@ -992,7 +992,7 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable following: [u64; 3] = [0u64, 0u64, 0u64];
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
-    let zero_flip: |pgo|::FlipCandidate = |pgo|::FlipCandidate {
+    let zero_flip: |pgo_layout|::FlipCandidate = |pgo_layout|::FlipCandidate {
         src: 0u64,
         taken: 0u64,
         fall: 0u64,
@@ -1000,47 +1000,47 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         delta: 0u64,
         w_taken: 0u64
     };
-    let zero_jump: |pgo|::JumpCandidate = |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false };
-    mutable flip_cands: [|pgo|::FlipCandidate; 3] = [zero_flip, zero_flip, zero_flip];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3] = [zero_jump, zero_jump, zero_jump];
+    let zero_jump: |pgo_layout|::JumpCandidate = |pgo_layout|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false };
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3] = [zero_flip, zero_flip, zero_flip];
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3] = [zero_jump, zero_jump, zero_jump];
     mutable flipped: [bool8; 3] = [false, false, false];
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
     // 1. Mutual conditional fallthrough cycle (B1.fall = B2, B2.fall = B1) must fail closed (order_len == 0).
-    let cycle_blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let cycle_blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 0u64,
             fallthrough: 2u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 0u64,
             fallthrough: 1u64,
             can_flip: false
         }
     ];
-    let cycle_res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let cycle_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @cycle_blocks[..],
         3u64,
         @empty_profile[..],
@@ -1055,17 +1055,17 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(cycle_res.order_len == 0u64);
+    require_ok(cycle_result.order_len == 0u64);
 
     // 2. Unknown term_kind and out-of-bounds jump target fail closed with order_len == 0.
-    let bad_term_blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let bad_term_blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
@@ -1078,7 +1078,7 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         cycle_blocks[1],
         cycle_blocks[2]
     ];
-    let bad_term_res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let bad_term_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @bad_term_blocks[..],
         3u64,
         @empty_profile[..],
@@ -1093,47 +1093,47 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(bad_term_res.order_len == 0u64);
+    require_ok(bad_term_result.order_len == 0u64);
 
-    let oob_jump_blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let oob_jump_blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 99u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let oob_jump_res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let oob_jump_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @oob_jump_blocks[..],
         3u64,
         @empty_profile[..],
@@ -1148,42 +1148,42 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
         @mutable flipped[..],
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(oob_jump_res.order_len == 0u64);
+    require_ok(oob_jump_result.order_len == 0u64);
 
     // 3. Kahn cold propagation must NOT mark a TERM_COND block cold when one successor is OOB and the other is cold.
-    let kahn_oob_blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let kahn_oob_blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 99u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
@@ -1194,7 +1194,7 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     mutable pred_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pred_targets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 3] = [0u64, 0u64, 0u64];
-    let cold_cnt: u64 = |pgo|::propagate_cold_blocks_kahn_worklist(
+    let cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_worklist(
         @kahn_oob_blocks[..],
         3u64,
         @mutable is_cold[..],
@@ -1204,40 +1204,40 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
         @mutable pred_targets[..],
         @mutable worklist[..]
     );
-    require_ok(cold_cnt == 1u64 && !is_cold[0] && !is_cold[1] && is_cold[2]);
+    require_ok(cold_count == 1u64 && !is_cold[0] && !is_cold[1] && is_cold[2]);
 }
 
 public machine test_block_frequencies_priors_and_clamped_samples()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    let blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 10u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 1u64,
             fallthrough: 2u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 20u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 1u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 30u32,
             directly_cold: true,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
@@ -1245,13 +1245,13 @@ public machine test_block_frequencies_priors_and_clamped_samples()
     ];
     let is_cold: [bool8; 3] = [false, false, true];
     let in_loop: [bool8; 3] = [false, true, false];
-    let empty_prof: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    let empty_prof: [|pgo_layout|::EmpiricalEdge; 1] = [|pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
     mutable has_s: [bool8; 3] = [false, false, false];
     mutable sum_s: [u64; 3] = [0u64, 0u64, 0u64];
     mutable weights: [u64; 3] = [0u64, 0u64, 0u64];
 
     // 1. Empty profile retains layout priors (warm=10, loop=100, cold=1).
-    |pgo|::compute_block_frequencies(
+    |pgo_layout|::compute_block_frequencies(
         @blocks[..],
         3u64,
         @is_cold[..],
@@ -1262,14 +1262,14 @@ public machine test_block_frequencies_priors_and_clamped_samples()
         @mutable sum_s[..],
         @mutable weights[..]
     );
-    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == |pgo|::WEIGHT_HOT && weights[2u64] == |pgo|::WEIGHT_COLD);
+    require_ok(weights[0u64] == |pgo_layout|::WEIGHT_WARM && weights[1u64] == |pgo_layout|::WEIGHT_HOT && weights[2u64] == |pgo_layout|::WEIGHT_COLD);
 
     // 2. Profiled incoming edges sum into dst and clamp at 1_000_000 while unprofiled blocks keep priors.
-    let prof: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 600000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 700000u64 }
+    let prof: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 600000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 700000u64 }
     ];
-    |pgo|::compute_block_frequencies(
+    |pgo_layout|::compute_block_frequencies(
         @blocks[..],
         3u64,
         @is_cold[..],
@@ -1280,15 +1280,15 @@ public machine test_block_frequencies_priors_and_clamped_samples()
         @mutable sum_s[..],
         @mutable weights[..]
     );
-    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == |pgo|::FREQUENCY_CLAMP_MAX && weights[2u64] == |pgo|::WEIGHT_COLD);
+    require_ok(weights[0u64] == |pgo_layout|::WEIGHT_WARM && weights[1u64] == |pgo_layout|::FREQUENCY_CLAMP_MAX && weights[2u64] == |pgo_layout|::WEIGHT_COLD);
 
     // 3. Exact non-clamping incoming sum: 25 + 40 = 65 on block 1, 3 on block 2.
-    let prof2: [|pgo|::EmpiricalEdge; 3] = [
-        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 25u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 40u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 30u32, count: 3u64 }
+    let prof2: [|pgo_layout|::EmpiricalEdge; 3] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 25u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 40u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 30u32, count: 3u64 }
     ];
-    |pgo|::compute_block_frequencies(
+    |pgo_layout|::compute_block_frequencies(
         @blocks[..],
         3u64,
         @is_cold[..],
@@ -1299,7 +1299,7 @@ public machine test_block_frequencies_priors_and_clamped_samples()
         @mutable sum_s[..],
         @mutable weights[..]
     );
-    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == 65u64 && weights[2u64] == 3u64);
+    require_ok(weights[0u64] == |pgo_layout|::WEIGHT_WARM && weights[1u64] == 65u64 && weights[2u64] == 3u64);
 }
 
 public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
@@ -1308,41 +1308,41 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
 {
     // B0 branches conditionally to B2 (taken, hot=10000) or B1 (fallthrough, cold=1).
     // Negative twin: B1 uses TERM_FALLTHROUGH -> B2, so B0 MUST NOT flip to steal B2 ahead of B1.
-    mutable blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    mutable blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 1u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_FALLTHROUGH,
+            term_kind: |pgo_layout|::TERM_FALLTHROUGH,
             taken_or_jump: 0u64,
             fallthrough: 2u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let prof: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
+    let prof: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
     ];
     mutable is_cold: [bool8; 3];
     mutable in_loop: [bool8; 3];
@@ -1354,13 +1354,13 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
     mutable loop_queue: [u64; 3];
     mutable following: [u64; 3];
     mutable preceding: [u64; 3];
-    mutable flip_cands: [|pgo|::FlipCandidate; 3];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3];
-    mutable flipped_out: [bool8; 3];
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3];
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3];
+    mutable flipped_output: [bool8; 3];
     mutable placed: [bool8; 3];
-    mutable order_out: [u64; 3];
+    mutable order_output: [u64; 3];
 
-    let r_locked: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let r_locked: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @prof[..],
@@ -1375,18 +1375,18 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
-    require_ok(r_locked.order_len == 3u64 && r_locked.flipped_count == 0u64 && order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+    require_ok(r_locked.order_len == 3u64 && r_locked.flipped_count == 0u64 && order_output[0u64] == 0u64 && order_output[1u64] == 1u64 && order_output[2u64] == 2u64);
 
     // Positive twin: changing B1 to TERM_NONE (explicit return) allows B0 to flip to [0, 2, 1].
-    blocks[1u64].term_kind = |pgo|::TERM_NONE;
+    blocks[1u64].term_kind = |pgo_layout|::TERM_NONE;
     blocks[1u64].has_return = true;
-    let r_flipped: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let r_flipped: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @prof[..],
@@ -1401,16 +1401,16 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
-    require_ok(r_flipped.order_len == 3u64 && r_flipped.flipped_count == 1u64 && order_out[0u64] == 0u64 && order_out[1u64] == 2u64 && order_out[2u64] == 1u64);
+    require_ok(r_flipped.order_len == 3u64 && r_flipped.flipped_count == 1u64 && order_output[0u64] == 0u64 && order_output[1u64] == 2u64 && order_output[2u64] == 1u64);
 
     // Coldness propagates backward across TERM_FALLTHROUGH in Kahn worklist.
-    blocks[1u64].term_kind = |pgo|::TERM_FALLTHROUGH;
+    blocks[1u64].term_kind = |pgo_layout|::TERM_FALLTHROUGH;
     blocks[1u64].has_return = false;
     blocks[2u64].directly_cold = true;
     mutable rem_warm: [u64; 3];
@@ -1418,7 +1418,7 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
     mutable pred_offsets: [u64; 4];
     mutable pred_targets: [u64; 6];
     mutable worklist: [u64; 3];
-    let cold_cnt: u64 = |pgo|::propagate_cold_blocks_kahn_worklist(
+    let cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_worklist(
         @blocks[..],
         3u64,
         @mutable is_cold[..],
@@ -1428,7 +1428,7 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
         @mutable pred_targets[..],
         @mutable worklist[..]
     );
-    require_ok(cold_cnt == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
+    require_ok(cold_count == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
 }
 
 // 1:1 port of `#19261` `pgo_layout/tests.rs::preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches`.
@@ -1437,66 +1437,66 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
     crashes? Trap
 {
     // 1. Control provenance classification matrix (`is_cold_control` vs `is_exiting_control`).
-    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_RETURN) && |pgo|::is_exiting_control(|pgo|::CONTROL_RETURN));
-    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_TAIL_CALL) && |pgo|::is_exiting_control(|pgo|::CONTROL_TAIL_CALL));
-    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION) && !|pgo|::is_exiting_control(|pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION));
-    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL) && |pgo|::is_exiting_control(|pgo|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL));
-    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_OPERATION_TRAP) && |pgo|::is_exiting_control(|pgo|::CONTROL_OPERATION_TRAP));
-    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_CRASH) && |pgo|::is_exiting_control(|pgo|::CONTROL_CRASH));
-    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_NONE) && !|pgo|::is_exiting_control(|pgo|::CONTROL_NONE));
+    require_ok(!|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_RETURN) && |pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_RETURN));
+    require_ok(!|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_TAIL_CALL) && |pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_TAIL_CALL));
+    require_ok(|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION) && !|pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION));
+    require_ok(|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL) && |pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL));
+    require_ok(|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_OPERATION_TRAP) && |pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_OPERATION_TRAP));
+    require_ok(|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_CRASH) && |pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_CRASH));
+    require_ok(!|pgo_layout|::is_cold_control(|pgo_layout|::CONTROL_NONE) && !|pgo_layout|::is_exiting_control(|pgo_layout|::CONTROL_NONE));
 
-    let jz_b0: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
-        control_kind: |pgo|::CONTROL_NONE,
-        branch_kind: |pgo|::TERM_COND,
+    let jz_b0: |pgo_layout|::FragmentInstructionRow = |pgo_layout|::FragmentInstructionRow {
+        control_kind: |pgo_layout|::CONTROL_NONE,
+        branch_kind: |pgo_layout|::TERM_COND,
         taken_or_jump: 2u64,
         fallthrough: 1u64,
         can_flip: true
     };
-    let nop_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
-        control_kind: |pgo|::CONTROL_NONE,
-        branch_kind: |pgo|::TERM_NONE,
+    let nop_row: |pgo_layout|::FragmentInstructionRow = |pgo_layout|::FragmentInstructionRow {
+        control_kind: |pgo_layout|::CONTROL_NONE,
+        branch_kind: |pgo_layout|::TERM_NONE,
         taken_or_jump: 0u64,
         fallthrough: 0u64,
         can_flip: false
     };
-    let ret_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
-        control_kind: |pgo|::CONTROL_RETURN,
-        branch_kind: |pgo|::TERM_NONE,
+    let ret_row: |pgo_layout|::FragmentInstructionRow = |pgo_layout|::FragmentInstructionRow {
+        control_kind: |pgo_layout|::CONTROL_RETURN,
+        branch_kind: |pgo_layout|::TERM_NONE,
         taken_or_jump: 0u64,
         fallthrough: 0u64,
         can_flip: false
     };
-    let cleanup_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
-        control_kind: |pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION,
-        branch_kind: |pgo|::TERM_NONE,
+    let cleanup_row: |pgo_layout|::FragmentInstructionRow = |pgo_layout|::FragmentInstructionRow {
+        control_kind: |pgo_layout|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION,
+        branch_kind: |pgo_layout|::TERM_NONE,
         taken_or_jump: 0u64,
         fallthrough: 0u64,
         can_flip: false
     };
 
-    let three_single_spans: [|pgo|::FragmentBlockSpan; 3] = [
-        |pgo|::FragmentBlockSpan {
+    let three_single_spans: [|pgo_layout|::FragmentBlockSpan; 3] = [
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 0u32,
             instruction_start: 0u64,
             instruction_count: 1u64
         },
-        |pgo|::FragmentBlockSpan {
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 1u32,
             instruction_start: 1u64,
             instruction_count: 1u64
         },
-        |pgo|::FragmentBlockSpan {
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 2u32,
             instruction_start: 2u64,
             instruction_count: 1u64
         }
     ];
-    let hot_b2_profile: [|pgo|::EmpiricalEdge; 2] = [
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
-        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
+    let hot_b2_profile: [|pgo_layout|::EmpiricalEdge; 2] = [
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
+        |pgo_layout|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
     ];
 
-    mutable summaries_scratch: [|pgo|::BlockSummary; 3];
+    mutable summaries_scratch: [|pgo_layout|::BlockSummary; 3];
     mutable is_cold: [bool8; 3] = [false, false, false];
     mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
@@ -1507,16 +1507,16 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
     mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable following: [u64; 3] = [0u64, 0u64, 0u64];
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable flip_cands: [|pgo|::FlipCandidate; 3];
-    mutable jump_cands: [|pgo|::JumpCandidate; 3];
-    mutable flipped_out: [bool8; 3] = [false, false, false];
+    mutable flip_candidates: [|pgo_layout|::FlipCandidate; 3];
+    mutable jump_candidates: [|pgo_layout|::JumpCandidate; 3];
+    mutable flipped_output: [bool8; 3] = [false, false, false];
     mutable placed: [bool8; 3] = [false, false, false];
-    mutable order_out: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable order_output: [u64; 3] = [0u64, 0u64, 0u64];
 
     // Negative twin 1: B1 has no branch and no exiting control -> implicit fallthrough
     // B1 -> B2 must be locked, so B0 must NOT flip to pull B2 ahead of B1.
-    let implicit_fall_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, nop_row, ret_row];
-    let implicit_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+    let implicit_fall_instructions: [|pgo_layout|::FragmentInstructionRow; 3] = [jz_b0, nop_row, ret_row];
+    let implicit_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_fragment_layout(
         @three_single_spans[..],
         @implicit_fall_instructions[..],
         @hot_b2_profile[..],
@@ -1532,19 +1532,19 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
-    require_ok(implicit_result.order_len == 3u64 && implicit_result.flipped_count == 0u64 && !flipped_out[0u64]);
-    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
-    require_ok(summaries_scratch[1u64].term_kind == |pgo|::TERM_FALLTHROUGH && summaries_scratch[1u64].fallthrough == 2u64);
+    require_ok(implicit_result.order_len == 3u64 && implicit_result.flipped_count == 0u64 && !flipped_output[0u64]);
+    require_ok(order_output[0u64] == 0u64 && order_output[1u64] == 1u64 && order_output[2u64] == 2u64);
+    require_ok(summaries_scratch[1u64].term_kind == |pgo_layout|::TERM_FALLTHROUGH && summaries_scratch[1u64].fallthrough == 2u64);
 
     // Negative twin 2: cold cleanup call in B1 does NOT exit control flow -> still locks B1 -> B2.
-    let cleanup_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, cleanup_row, ret_row];
-    let cleanup_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+    let cleanup_instructions: [|pgo_layout|::FragmentInstructionRow; 3] = [jz_b0, cleanup_row, ret_row];
+    let cleanup_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_fragment_layout(
         @three_single_spans[..],
         @cleanup_instructions[..],
         @hot_b2_profile[..],
@@ -1560,18 +1560,18 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
     require_ok(cleanup_result.order_len == 3u64 && cleanup_result.flipped_count == 0u64);
-    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+    require_ok(order_output[0u64] == 0u64 && order_output[1u64] == 1u64 && order_output[2u64] == 2u64);
 
     // Positive twin: when B1 terminates with an explicit Return, B0 flips so hot B2 follows B0.
-    let explicit_exit_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, ret_row, ret_row];
-    let explicit_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+    let explicit_exit_instructions: [|pgo_layout|::FragmentInstructionRow; 3] = [jz_b0, ret_row, ret_row];
+    let explicit_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_fragment_layout(
         @three_single_spans[..],
         @explicit_exit_instructions[..],
         @hot_b2_profile[..],
@@ -1587,42 +1587,42 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
-    require_ok(explicit_result.order_len == 3u64 && explicit_result.flipped_count == 1u64 && flipped_out[0u64]);
-    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 2u64 && order_out[2u64] == 1u64);
+    require_ok(explicit_result.order_len == 3u64 && explicit_result.flipped_count == 1u64 && flipped_output[0u64]);
+    require_ok(order_output[0u64] == 0u64 && order_output[1u64] == 2u64 && order_output[2u64] == 1u64);
 
     // Negative twin 3: branch before final instruction in B0 fails closed to identity order.
-    let mid_branch_spans: [|pgo|::FragmentBlockSpan; 3] = [
-        |pgo|::FragmentBlockSpan {
+    let mid_branch_spans: [|pgo_layout|::FragmentBlockSpan; 3] = [
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 0u32,
             instruction_start: 0u64,
             instruction_count: 2u64
         },
-        |pgo|::FragmentBlockSpan {
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 1u32,
             instruction_start: 2u64,
             instruction_count: 1u64
         },
-        |pgo|::FragmentBlockSpan {
+        |pgo_layout|::FragmentBlockSpan {
             block_id: 2u32,
             instruction_start: 3u64,
             instruction_count: 1u64
         }
     ];
-    let mid_branch_instructions: [|pgo|::FragmentInstructionRow; 4] = [jz_b0, nop_row, ret_row, ret_row];
-    let mid_summary: |pgo|::FragmentSummaryStatus = |pgo|::summarize_fragment_blocks_for_pgo(
+    let mid_branch_instructions: [|pgo_layout|::FragmentInstructionRow; 4] = [jz_b0, nop_row, ret_row, ret_row];
+    let mid_summary: |pgo_layout|::FragmentSummaryStatus = |pgo_layout|::summarize_fragment_blocks_for_pgo(
         @mid_branch_spans[..],
         @mid_branch_instructions[..],
         @mutable summaries_scratch[..]
     );
-    require_ok(!mid_summary.ok && mid_summary.status_code == |pgo|::FRAGMENT_SUMMARY_ERR_MID_BLOCK_BRANCH && mid_summary.failing_block_index == 0u64);
+    require_ok(!mid_summary.ok && mid_summary.status_code == |pgo_layout|::FRAGMENT_SUMMARY_ERR_MID_BLOCK_BRANCH && mid_summary.failing_block_index == 0u64);
 
-    let mid_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+    let mid_result: |pgo_layout|::LayoutResult = |pgo_layout|::compute_pgo_fragment_layout(
         @mid_branch_spans[..],
         @mid_branch_instructions[..],
         @hot_b2_profile[..],
@@ -1638,26 +1638,26 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
         @mutable loop_queue[..],
         @mutable following[..],
         @mutable preceding[..],
-        @mutable flip_cands[..],
-        @mutable jump_cands[..],
-        @mutable flipped_out[..],
+        @mutable flip_candidates[..],
+        @mutable jump_candidates[..],
+        @mutable flipped_output[..],
         @mutable placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
-    require_ok(mid_result.order_len == 3u64 && mid_result.flipped_count == 0u64 && !flipped_out[0u64]);
-    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+    require_ok(mid_result.order_len == 3u64 && mid_result.flipped_count == 0u64 && !flipped_output[0u64]);
+    require_ok(order_output[0u64] == 0u64 && order_output[1u64] == 1u64 && order_output[2u64] == 2u64);
 }
 
 public machine test_wired_all_pgo_layout_entrypoints()
     satisfies PgoLayoutTests::run
     crashes? Trap
 {
-    require_ok(|pgo|::pgo_layout_invert_predicate(|bflip|::PRED_NON_ZERO_V1) == |bflip|::PRED_ZERO_V1);
-    require_ok(|pgo|::pgo_layout_invert_predicate(|bflip|::PRED_INVALID) == |bflip|::PRED_INVALID);
-    require_ok(|pgo|::pgo_layout_family_for_predicate(|bflip|::PRED_ZERO_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO);
-    require_ok(|pgo|::pgo_layout_is_cold_control(|pgo|::CONTROL_CRASH));
-    require_ok(!|pgo|::pgo_layout_is_cold_control(|pgo|::CONTROL_RETURN));
-    require_ok(|pgo|::pgo_layout_is_exiting_control(|pgo|::CONTROL_RETURN));
+    require_ok(|pgo_layout|::pgo_layout_invert_predicate(|bflip|::PRED_NON_ZERO_V1) == |bflip|::PRED_ZERO_V1);
+    require_ok(|pgo_layout|::pgo_layout_invert_predicate(|bflip|::PRED_INVALID) == |bflip|::PRED_INVALID);
+    require_ok(|pgo_layout|::pgo_layout_family_for_predicate(|bflip|::PRED_ZERO_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO);
+    require_ok(|pgo_layout|::pgo_layout_is_cold_control(|pgo_layout|::CONTROL_CRASH));
+    require_ok(!|pgo_layout|::pgo_layout_is_cold_control(|pgo_layout|::CONTROL_RETURN));
+    require_ok(|pgo_layout|::pgo_layout_is_exiting_control(|pgo_layout|::CONTROL_RETURN));
 }
 
 public machine test_kahn_in_place_csr_and_no_cold_fast_path()
@@ -1666,33 +1666,33 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
 {
     // 1. All-warm CFG: `propagate_cold_blocks_kahn_in_place` must exit early with 0
     //    without touching sentinel `pred_targets[0]`.
-    let warm_blocks: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let warm_blocks: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 2u64,
             fallthrough: 1u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
@@ -1705,7 +1705,7 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
     mutable worklist: [u64; 6];
     pred_targets[0u64] = 777u64;
 
-    let warm_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+    let warm_cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_in_place(
         @warm_blocks[..],
         3u64,
         @mutable is_cold[0u64..3u64],
@@ -1719,69 +1719,69 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
     // 2. 6-block diamond + chain mirroring Rust `cold_worklist_propagates_through_chains_and_diamonds_preserving_entry`:
     //    B0 -> {B1, B2}, B1 -> {B3, B4}, B2 -> {B4, B5}, B3 -> B4, B4 (cold trap), B5 (warm return).
     //    Reverse in-place scatter must also leave `pred_offsets` and ascending `pred_targets` exact.
-    let diamond_blocks: [|pgo|::BlockSummary; 6] = [
-        |pgo|::BlockSummary {
+    let diamond_blocks: [|pgo_layout|::BlockSummary; 6] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 1u64,
             fallthrough: 2u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 3u64,
             fallthrough: 4u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_COND,
+            term_kind: |pgo_layout|::TERM_COND,
             taken_or_jump: 4u64,
             fallthrough: 5u64,
             can_flip: true
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 3u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 4u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 4u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 5u32,
             directly_cold: false,
             has_call: false,
             has_return: true,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let diamond_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+    let diamond_cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_in_place(
         @diamond_blocks[..],
         6u64,
         @mutable is_cold[0u64..6u64],
@@ -1797,39 +1797,39 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
     require_ok(pred_targets[3u64] == 1u64 && pred_targets[4u64] == 2u64 && pred_targets[5u64] == 3u64);
 
     // 3. Entry preservation: even when every successor of B0 is cold, B0 stays warm.
-    let all_cold_succs: [|pgo|::BlockSummary; 3] = [
-        |pgo|::BlockSummary {
+    let all_cold_succs: [|pgo_layout|::BlockSummary; 3] = [
+        |pgo_layout|::BlockSummary {
             block_id: 0u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_FALLTHROUGH,
+            term_kind: |pgo_layout|::TERM_FALLTHROUGH,
             taken_or_jump: 0u64,
             fallthrough: 1u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 1u32,
             directly_cold: false,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_JUMP,
+            term_kind: |pgo_layout|::TERM_JUMP,
             taken_or_jump: 2u64,
             fallthrough: 0u64,
             can_flip: false
         },
-        |pgo|::BlockSummary {
+        |pgo_layout|::BlockSummary {
             block_id: 2u32,
             directly_cold: true,
             has_call: false,
             has_return: false,
-            term_kind: |pgo|::TERM_NONE,
+            term_kind: |pgo_layout|::TERM_NONE,
             taken_or_jump: 0u64,
             fallthrough: 0u64,
             can_flip: false
         }
     ];
-    let entry_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+    let entry_cold_count: u64 = |pgo_layout|::propagate_cold_blocks_kahn_in_place(
         @all_cold_succs[..],
         3u64,
         @mutable is_cold[0u64..3u64],
@@ -1877,7 +1877,7 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
     require_ok(prefix_entries[3u64].instruction_id == 5u32 && prefix_entries[3u64].alternatives.baseline.alternative_variant == 99u32);
 
     machine make_entry(
-        inst_id: u32,
+        instruction_id: u32,
         variant: u32
     ) -> |bflip|::ControlOverrideEntry {
         let base_alt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
@@ -1888,7 +1888,7 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
             bytes: [0x74u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
         };
         |bflip|::ControlOverrideEntry {
-            instruction_id: inst_id,
+            instruction_id: instruction_id,
             alternatives: |bflip|::EncodedControlAlternatives {
                 baseline: base_alt,
                 has_widened: false,
@@ -2001,7 +2001,7 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
         has_shortened: false,
         shortened: base_alt
     };
-    let flipped: |bflip|::OptControlAlternatives = |pgo|::pgo_layout_invert_control_alternatives(
+    let flipped: |bflip|::OptControlAlternatives = |pgo_layout|::pgo_layout_invert_control_alternatives(
         |bflip|::ARCH_X86_64,
         base_ctrl,
         |bflip|::PRED_U64_GREATER_OR_EQUAL_V1
@@ -2011,9 +2011,9 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
     // 1. Heapsort 80 descending override entries, then verify O(N) already-sorted idempotence.
     mutable overrides: [|bflip|::ControlOverrideEntry; 88];
     fill_descending_overrides(@mutable overrides[..], flipped.alternatives, 80u64, 0u64);
-    |pgo|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
+    |pgo_layout|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
     require_ok(verify_even_sorted_overrides(@overrides[..], 80u64, 0u64));
-    |pgo|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
+    |pgo_layout|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
     require_ok(verify_even_sorted_overrides(@overrides[..], 80u64, 0u64));
 
     // 2. Extend with disjoint backedge overrides (odd IDs) and verify sorted O(log N) lookup.
@@ -2022,13 +2022,13 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
         |bflip|::ControlOverrideEntry { instruction_id: 1u32, alternatives: base_ctrl },
         |bflip|::ControlOverrideEntry { instruction_id: 75u32, alternatives: base_ctrl }
     ];
-    let merged: |bflip|::OptOverrideCount = |pgo|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 80u64, @backedges[..], 3u64);
+    let merged: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 80u64, @backedges[..], 3u64);
     require_ok(merged.ok && merged.count == 83u64);
     require_ok(overrides[0u64].instruction_id == 1u32 && overrides[82u64].instruction_id == 161u32);
 
     // Duplicate backedge instruction_id fails closed.
     let dup_backedge: [|bflip|::ControlOverrideEntry; 1] = [|bflip|::ControlOverrideEntry { instruction_id: 75u32, alternatives: base_ctrl }];
-    let dup_res: |bflip|::OptOverrideCount = |pgo|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 83u64, @dup_backedge[..], 1u64);
+    let dup_res: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 83u64, @dup_backedge[..], 1u64);
     require_ok(!dup_res.ok && dup_res.count == 83u64);
 
     // Capacity overflow fails closed (capacity 88, 83 + 6 = 89 > 88).
@@ -2040,7 +2040,12 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
         |bflip|::ControlOverrideEntry { instruction_id: 209u32, alternatives: base_ctrl },
         |bflip|::ControlOverrideEntry { instruction_id: 211u32, alternatives: base_ctrl }
     ];
-    let overflow_res: |bflip|::OptOverrideCount = |pgo|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 83u64, @overflow_backedges[..], 6u64);
+    let overflow_res: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_extend_backedge_overrides(
+        @mutable overrides[..],
+        83u64,
+        @overflow_backedges[..],
+        6u64
+    );
     require_ok(!overflow_res.ok && overflow_res.count == 83u64);
 
     // 3. O(log N) lookup against sorted base table + sorted overrides + empty-override fast path.
@@ -2049,11 +2054,17 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
         |bflip|::ControlOverrideEntry { instruction_id: 99u32, alternatives: base_ctrl },
         |bflip|::ControlOverrideEntry { instruction_id: 500u32, alternatives: base_ctrl }
     ];
-    let hit_override: |bflip|::OptControlAlternatives = |pgo|::pgo_layout_resolved_controls_get_sorted(@sorted_base[..], 3u64, @overrides[..], 83u64, 2u32);
+    let hit_override: |bflip|::OptControlAlternatives = |pgo_layout|::pgo_layout_resolved_controls_get_sorted(
+        @sorted_base[..],
+        3u64,
+        @overrides[..],
+        83u64,
+        2u32
+    );
     require_ok(hit_override.some && hit_override.alternatives.baseline.bytes[0u64] == 0x73u8);
-    let hit_base: |bflip|::OptControlAlternatives = |pgo|::pgo_layout_resolved_controls_get_sorted(@sorted_base[..], 3u64, @overrides[..], 83u64, 99u32);
+    let hit_base: |bflip|::OptControlAlternatives = |pgo_layout|::pgo_layout_resolved_controls_get_sorted(@sorted_base[..], 3u64, @overrides[..], 83u64, 99u32);
     require_ok(hit_base.some && hit_base.alternatives.baseline.bytes[0u64] == 0x72u8);
-    let hit_empty_overrides: |bflip|::OptControlAlternatives = |pgo|::pgo_layout_resolved_controls_get_sorted(
+    let hit_empty_overrides: |bflip|::OptControlAlternatives = |pgo_layout|::pgo_layout_resolved_controls_get_sorted(
         @sorted_base[..],
         3u64,
         @overrides[..],
@@ -2061,29 +2072,35 @@ public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
         500u32
     );
     require_ok(hit_empty_overrides.some && hit_empty_overrides.alternatives.baseline.bytes[0u64] == 0x72u8);
-    let miss_sorted: |bflip|::OptControlAlternatives = |pgo|::pgo_layout_resolved_controls_get_sorted(@sorted_base[..], 3u64, @overrides[..], 83u64, 777u32);
+    let miss_sorted: |bflip|::OptControlAlternatives = |pgo_layout|::pgo_layout_resolved_controls_get_sorted(
+        @sorted_base[..],
+        3u64,
+        @overrides[..],
+        83u64,
+        777u32
+    );
     require_ok(!miss_sorted.some);
 
     // 4. Sorted deduplicated fallthrough guards (monotonic append, mid-insert, dedup, overflow).
     mutable guards: [u32; 4];
-    require_ok(!|pgo|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 0u64, 20u32));
-    let g1: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 0u64, 20u32);
+    require_ok(!|pgo_layout|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 0u64, 20u32));
+    let g1: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 0u64, 20u32);
     require_ok(g1.ok && g1.count == 1u64);
-    let g2: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 1u64, 40u32);
+    let g2: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 1u64, 40u32);
     require_ok(g2.ok && g2.count == 2u64);
-    let g3: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 2u64, 10u32);
+    let g3: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 2u64, 10u32);
     require_ok(g3.ok && g3.count == 3u64);
-    let g4: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 20u32);
+    let g4: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 20u32);
     require_ok(g4.ok && g4.count == 3u64);
-    let g5: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 30u32);
+    let g5: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 30u32);
     require_ok(g5.ok && g5.count == 4u64);
     require_ok(guards[0u64] == 10u32 && guards[1u64] == 20u32 && guards[2u64] == 30u32 && guards[3u64] == 40u32);
-    require_ok(|pgo|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 10u32));
-    require_ok(|pgo|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 30u32));
-    require_ok(!|pgo|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 25u32));
+    require_ok(|pgo_layout|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 10u32));
+    require_ok(|pgo_layout|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 30u32));
+    require_ok(!|pgo_layout|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 25u32));
     // Capacity overflow fails closed while duplicate at full capacity still succeeds idempotently.
-    let g_dup_full: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 30u32);
+    let g_dup_full: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 30u32);
     require_ok(g_dup_full.ok && g_dup_full.count == 4u64);
-    let g_overflow: |bflip|::OptOverrideCount = |pgo|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 50u32);
+    let g_overflow: |bflip|::OptOverrideCount = |pgo_layout|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 50u32);
     require_ok(!g_overflow.ok && g_overflow.count == 4u64);
 }

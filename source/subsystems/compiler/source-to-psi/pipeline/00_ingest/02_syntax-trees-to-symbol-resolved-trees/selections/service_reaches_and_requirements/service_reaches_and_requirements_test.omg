@@ -1,6 +1,6 @@
 use service_reaches.omg;
 use signature_free_requirements.omg;
-use service_reaches_and_requirements.omg as ep;
+use service_reaches_and_requirements.omg;
 
 public trait Stage02ServiceReachesAndRequirementsTests {
     machine run()
@@ -11,7 +11,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -35,7 +37,8 @@ machine assert_equal_u64(
 
 public machine test_single_pass_service_reach_validation_and_closure()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Service 0: Base (non-generic); Service 1: Child -> parent Service 0; Service 2: Generic Sensor<Id>.
     mutable services: [|service_reaches|::BoundaryServiceDescriptor; 3];
     services[0u64] = |service_reaches|::BoundaryServiceDescriptor {
@@ -120,9 +123,10 @@ public machine test_single_pass_service_reach_validation_and_closure()
 
 public machine test_invocation_reference_binding()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
-    mutable param_hashes: [u64; 1];
-    param_hashes[0u64] = 1001u64;
+    crashes? Trap
+{
+    mutable parameter_hashes: [u64; 1];
+    parameter_hashes[0u64] = 1001u64;
 
     mutable services: [|service_reaches|::BoundaryServiceDescriptor; 1];
     services[0u64] = |service_reaches|::BoundaryServiceDescriptor {
@@ -133,29 +137,29 @@ public machine test_invocation_reference_binding()
     };
 
     // Parameter name stays unbound even if a same-named boundary service exists.
-    let param_invoke: |service_reaches|::InvocationReferenceInput = |service_reaches|::InvocationReferenceInput {
+    let parameter_invoke: |service_reaches|::InvocationReferenceInput = |service_reaches|::InvocationReferenceInput {
         name_hash: 1001u64,
         resolved_service_id: 0u32,
         has_arguments: false,
         has_lifetime_arguments: false
     };
-    let param_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
-        @param_hashes[..],
+    let parameter_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
+        @parameter_hashes[..],
         @services[..],
-        param_invoke
+        parameter_invoke
     );
-    assert_equal_u32(param_result.status, |service_reaches|::REACH_OK);
-    assert_equal_u32(param_result.binding_kind, |service_reaches|::INVOCATION_RESULT_PARAMETER_OR_UNBOUND);
+    assert_equal_u32(parameter_result.status, |service_reaches|::REACH_OK);
+    assert_equal_u32(parameter_result.binding_kind, |service_reaches|::INVOCATION_RESULT_PARAMETER_OR_UNBOUND);
 
     // Parameter invocation with arguments must refuse.
-    mutable applied_param: |service_reaches|::InvocationReferenceInput = param_invoke;
-    applied_param.has_arguments = true;
-    let applied_param_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
-        @param_hashes[..],
+    mutable applied_parameter: |service_reaches|::InvocationReferenceInput = parameter_invoke;
+    applied_parameter.has_arguments = true;
+    let applied_parameter_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
+        @parameter_hashes[..],
         @services[..],
-        applied_param
+        applied_parameter
     );
-    assert_equal_u32(applied_param_result.status, |service_reaches|::REACH_ERR_APPLIED_NON_SERVICE_INVOCATION);
+    assert_equal_u32(applied_parameter_result.status, |service_reaches|::REACH_ERR_APPLIED_NON_SERVICE_INVOCATION);
 
     // Applied generic boundary service binds cleanly.
     let service_invoke: |service_reaches|::InvocationReferenceInput = |service_reaches|::InvocationReferenceInput {
@@ -165,7 +169,7 @@ public machine test_invocation_reference_binding()
         has_lifetime_arguments: false
     };
     let service_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
-        @param_hashes[..],
+        @parameter_hashes[..],
         @services[..],
         service_invoke
     );
@@ -176,7 +180,8 @@ public machine test_invocation_reference_binding()
 
 public machine test_evidence_forwarding_owner_binding()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machines: [|service_reaches|::MachineRootSummary; 1];
     machines[0u64] = |service_reaches|::MachineRootSummary {
         machine_symbol: 50u32,
@@ -227,7 +232,8 @@ public machine test_evidence_forwarding_owner_binding()
 
 public machine test_signature_free_diamond_inheritance_and_overload_refusal()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Diamond: Trait 0 (Child) -> Trait 1 (Left) & Trait 2 (Right); both -> Trait 3 (Root declaring `read`).
     mutable traits: [|signature_free_requirements|::TraitNodeRow; 4];
     traits[0u64] = |signature_free_requirements|::TraitNodeRow {
@@ -316,7 +322,8 @@ public machine test_signature_free_diamond_inheritance_and_overload_refusal()
 
 public machine test_signature_free_leaf_fast_path_and_early_stop()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Leaf trait (Trait 0, no parents) with 1 unique requirement and 2 overloaded requirements.
     // Chain: Trait 1 (Child) -> Trait 2 (Parent) -> Trait 3 (Grandparent).
     // Child and Parent both declare hash 9001; Grandparent should never be visited due to early stop.
@@ -446,22 +453,26 @@ public machine test_signature_free_leaf_fast_path_and_early_stop()
 
 public machine test_wired_service_reaches_and_requirements_entrypoints()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
-    crashes? Trap {
-    assert_equal_u32(|ep|::service_reaches_validate_application(false, false, false), |service_reaches|::REACH_OK);
-    assert_equal_u32(|ep|::service_reaches_validate_application(false, true, false), |service_reaches|::REACH_ERR_APPLIED_NON_GENERIC_SERVICE);
+    crashes? Trap
+{
+    assert_equal_u32(|service_reaches_and_requirements|::service_reaches_validate_application(false, false, false), |service_reaches|::REACH_OK);
+    assert_equal_u32(
+        |service_reaches_and_requirements|::service_reaches_validate_application(false, true, false),
+        |service_reaches|::REACH_ERR_APPLIED_NON_GENERIC_SERVICE
+    );
 
     mutable traits: [|signature_free_requirements|::TraitNodeRow; 1];
-    mutable reqs: [|signature_free_requirements|::TraitRequirementRow; 1];
+    mutable requirements: [|signature_free_requirements|::TraitRequirementRow; 1];
     let parents: [u32; 1] = [0u32];
     mutable visited: [u64; 1] = [0u64];
     mutable stack: [u32; 4];
-    let bad_path: |signature_free_requirements|::SignatureFreeResolutionOutcome = |ep|::service_reaches_resolve_signature_free_requirement(
+    let bad_path: |signature_free_requirements|::SignatureFreeResolutionOutcome = |service_reaches_and_requirements|::service_reaches_resolve_signature_free_requirement(
         1u32,
         |signature_free_requirements|::TRAIT_LOOKUP_NOT_FOUND,
         0u32,
         1u64,
         @traits[0u64..0u64],
-        @reqs[0u64..0u64],
+        @requirements[0u64..0u64],
         @parents[0u64..0u64],
         @mutable visited[..],
         @mutable stack[..]

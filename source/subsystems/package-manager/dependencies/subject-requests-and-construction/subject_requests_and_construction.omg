@@ -4,32 +4,42 @@
 // - `root_and_dependency_requests.omg`    — root and dependency request lineage matching
 // - `subject_construction_and_budget.omg` — subject graph construction and budget accounting
 
-use root_and_dependency_requests.omg as req;
-use subject_construction_and_budget.omg as scb;
+use root_and_dependency_requests.omg;
+use subject_construction_and_budget.omg;
 
 public machine subject_requests_resolution_matches_lineage(
     lineage_kind: u64,
     resolution_kind: u64
 ) -> u64 {
-    |req|::resolution_matches_lineage(lineage_kind, resolution_kind)
+    |root_and_dependency_requests|::resolution_matches_lineage(lineage_kind, resolution_kind)
 }
 
 public machine subject_requests_compiler_bounded_limits(
-    limits: |scb|::SubjectLimits
-) -> |scb|::SubjectLimits {
-    |scb|::compiler_bounded_limits(limits)
+    limits: |subject_construction_and_budget|::SubjectLimits
+) -> |subject_construction_and_budget|::SubjectLimits {
+    |subject_construction_and_budget|::compiler_bounded_limits(limits)
 }
 
 public machine subject_requests_assemble_resolved_subject_in_slice(
-    pkgs: @mutable [|scb|::ResolvedPackageEntry],
-    pkg_count: u64,
-    deps: @mutable [|scb|::ResolvedDepRequestEntry],
+    pkgs: @mutable [|subject_construction_and_budget|::ResolvedPackageEntry],
+    package_count: u64,
+    deps: @mutable [|subject_construction_and_budget|::ResolvedDepRequestEntry],
     dep_count: u64,
     navs_out: @mutable [u64],
     projs_out: @mutable [u64],
     catalog_count: u64,
     catalog_bytes: u64,
-    limits: |scb|::SubjectLimits
-) -> |scb|::ConstructedSubjectSummary {
-    |scb|::assemble_resolved_subject_in_slice(pkgs, pkg_count, deps, dep_count, navs_out, projs_out, catalog_count, catalog_bytes, limits)
+    limits: |subject_construction_and_budget|::SubjectLimits
+) -> |subject_construction_and_budget|::ConstructedSubjectSummary {
+    |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
+        pkgs,
+        package_count,
+        deps,
+        dep_count,
+        navs_out,
+        projs_out,
+        catalog_count,
+        catalog_bytes,
+        limits
+    )
 }

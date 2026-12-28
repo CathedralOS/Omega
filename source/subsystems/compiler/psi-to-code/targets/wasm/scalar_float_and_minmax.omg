@@ -2,7 +2,7 @@
 // `0..29`, plus `ADMIT_OP_CONST_INT` carrying IEEE-754 bit patterns into `f32`
 // or `f64` locals), integer `ADMIT_OP_MIN` / `ADMIT_OP_MAX` lowering, and
 // matching internal stack-checker classification for float and trunc-sat ops.
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use lowering/atomics_and_memory64.omg as atomics;
 use emit.omg as wasm;
 
@@ -49,81 +49,83 @@ machine wasm_op_misc_fc(
 }
 
 machine push_simple(
-    ops: @mutable [|atomics|::WasmOp],
+    operations: @mutable [|atomics|::WasmOp],
     cursor: u64,
     kind: u8
 ) -> u64
-    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1u64
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1u64
+    requires operations.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= operations.length + 1u64
+    ensures operations.length <= |wasm|::WASM_INDEX_LIMIT && result <= operations.length + 1u64
 {
-    |wasm|::push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(kind))
+    |wasm|::push_wasm_op(operations, cursor, |atomics|::wasm_op_simple(kind))
 }
 
 machine expected_float_left_scalar(
-    sub_op: u8
+    sub_operation: u8
 ) -> u8 {
     let outcome: u8 = match {
-        sub_op <= |ir|::FLOAT_OP_CMP_GE_F64 ->
-            match (sub_op & 1u8) != 0u8 {
-                true -> |ir|::SCALAR_TYPE_F64,
-                false -> |ir|::SCALAR_TYPE_F32
+        sub_operation <= |abstract_operation_program|::FLOAT_OP_CMP_GE_F64 ->
+            match (sub_operation & 1u8) != 0u8 {
+                true -> |abstract_operation_program|::SCALAR_TYPE_F64,
+                false -> |abstract_operation_program|::SCALAR_TYPE_F32
             },
-        sub_op == |ir|::FLOAT_OP_FROM_I32_F32 || sub_op == |ir|::FLOAT_OP_FROM_I32_F64 -> |ir|::SCALAR_TYPE_I32,
-        sub_op == |ir|::FLOAT_OP_FROM_I64_F32 || sub_op == |ir|::FLOAT_OP_FROM_I64_F64 -> |ir|::SCALAR_TYPE_I64,
-        sub_op <= |ir|::FLOAT_OP_TO_I64_SAT_F64 ->
-            match (sub_op & 1u8) != 0u8 {
-                true -> |ir|::SCALAR_TYPE_F64,
-                false -> |ir|::SCALAR_TYPE_F32
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I32_F32 || sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I32_F64 ->
+            |abstract_operation_program|::SCALAR_TYPE_I32,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I64_F32 || sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I64_F64 ->
+            |abstract_operation_program|::SCALAR_TYPE_I64,
+        sub_operation <= |abstract_operation_program|::FLOAT_OP_TO_I64_SAT_F64 ->
+            match (sub_operation & 1u8) != 0u8 {
+                true -> |abstract_operation_program|::SCALAR_TYPE_F64,
+                false -> |abstract_operation_program|::SCALAR_TYPE_F32
             },
-        sub_op == |ir|::FLOAT_OP_F32_TO_F64 -> |ir|::SCALAR_TYPE_F32,
-        sub_op == |ir|::FLOAT_OP_F64_TO_F32 -> |ir|::SCALAR_TYPE_F64,
-        _ -> |ir|::SCALAR_TYPE_INVALID
+        sub_operation == |abstract_operation_program|::FLOAT_OP_F32_TO_F64 -> |abstract_operation_program|::SCALAR_TYPE_F32,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_F64_TO_F32 -> |abstract_operation_program|::SCALAR_TYPE_F64,
+        _ -> |abstract_operation_program|::SCALAR_TYPE_INVALID
     };
     outcome
 }
 
 machine float_simple_opcode(
-    sub_op: u8
+    sub_operation: u8
 ) -> u8 {
     transition {
-        sub_op == |ir|::FLOAT_OP_ADD_F32 -> |atomics|::OP_F32_ADD,
-        sub_op == |ir|::FLOAT_OP_ADD_F64 -> |atomics|::OP_F64_ADD,
-        sub_op == |ir|::FLOAT_OP_SUB_F32 -> |atomics|::OP_F32_SUB,
-        sub_op == |ir|::FLOAT_OP_SUB_F64 -> |atomics|::OP_F64_SUB,
-        sub_op == |ir|::FLOAT_OP_MUL_F32 -> |atomics|::OP_F32_MUL,
-        sub_op == |ir|::FLOAT_OP_MUL_F64 -> |atomics|::OP_F64_MUL,
-        sub_op == |ir|::FLOAT_OP_DIV_F32 -> |atomics|::OP_F32_DIV,
-        sub_op == |ir|::FLOAT_OP_DIV_F64 -> |atomics|::OP_F64_DIV,
-        sub_op == |ir|::FLOAT_OP_CMP_EQ_F32 -> |atomics|::OP_F32_EQ,
-        sub_op == |ir|::FLOAT_OP_CMP_EQ_F64 -> |atomics|::OP_F64_EQ,
-        sub_op == |ir|::FLOAT_OP_CMP_NE_F32 -> |atomics|::OP_F32_NE,
-        sub_op == |ir|::FLOAT_OP_CMP_NE_F64 -> |atomics|::OP_F64_NE,
-        sub_op == |ir|::FLOAT_OP_CMP_LT_F32 -> |atomics|::OP_F32_LT,
-        sub_op == |ir|::FLOAT_OP_CMP_LT_F64 -> |atomics|::OP_F64_LT,
-        sub_op == |ir|::FLOAT_OP_CMP_LE_F32 -> |atomics|::OP_F32_LE,
-        sub_op == |ir|::FLOAT_OP_CMP_LE_F64 -> |atomics|::OP_F64_LE,
-        sub_op == |ir|::FLOAT_OP_CMP_GT_F32 -> |atomics|::OP_F32_GT,
-        sub_op == |ir|::FLOAT_OP_CMP_GT_F64 -> |atomics|::OP_F64_GT,
-        sub_op == |ir|::FLOAT_OP_CMP_GE_F32 -> |atomics|::OP_F32_GE,
-        sub_op == |ir|::FLOAT_OP_CMP_GE_F64 -> |atomics|::OP_F64_GE,
-        sub_op == |ir|::FLOAT_OP_FROM_I32_F32 -> |atomics|::OP_F32_CONVERT_I32_S,
-        sub_op == |ir|::FLOAT_OP_FROM_I32_F64 -> |atomics|::OP_F64_CONVERT_I32_S,
-        sub_op == |ir|::FLOAT_OP_FROM_I64_F32 -> |atomics|::OP_F32_CONVERT_I64_S,
-        sub_op == |ir|::FLOAT_OP_FROM_I64_F64 -> |atomics|::OP_F64_CONVERT_I64_S,
-        sub_op == |ir|::FLOAT_OP_F32_TO_F64 -> |atomics|::OP_F64_PROMOTE_F32,
-        sub_op == |ir|::FLOAT_OP_F64_TO_F32 -> |atomics|::OP_F32_DEMOTE_F64,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_ADD_F32 -> |atomics|::OP_F32_ADD,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_ADD_F64 -> |atomics|::OP_F64_ADD,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_SUB_F32 -> |atomics|::OP_F32_SUB,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_SUB_F64 -> |atomics|::OP_F64_SUB,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_MUL_F32 -> |atomics|::OP_F32_MUL,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_MUL_F64 -> |atomics|::OP_F64_MUL,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_DIV_F32 -> |atomics|::OP_F32_DIV,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_DIV_F64 -> |atomics|::OP_F64_DIV,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_EQ_F32 -> |atomics|::OP_F32_EQ,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_EQ_F64 -> |atomics|::OP_F64_EQ,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_NE_F32 -> |atomics|::OP_F32_NE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_NE_F64 -> |atomics|::OP_F64_NE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_LT_F32 -> |atomics|::OP_F32_LT,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_LT_F64 -> |atomics|::OP_F64_LT,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_LE_F32 -> |atomics|::OP_F32_LE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_LE_F64 -> |atomics|::OP_F64_LE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_GT_F32 -> |atomics|::OP_F32_GT,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_GT_F64 -> |atomics|::OP_F64_GT,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_GE_F32 -> |atomics|::OP_F32_GE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_CMP_GE_F64 -> |atomics|::OP_F64_GE,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I32_F32 -> |atomics|::OP_F32_CONVERT_I32_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I32_F64 -> |atomics|::OP_F64_CONVERT_I32_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I64_F32 -> |atomics|::OP_F32_CONVERT_I64_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_FROM_I64_F64 -> |atomics|::OP_F64_CONVERT_I64_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_F32_TO_F64 -> |atomics|::OP_F64_PROMOTE_F32,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_F64_TO_F32 -> |atomics|::OP_F32_DEMOTE_F64,
         _ -> 255u8
     }
 }
 
 machine float_trunc_sat_subop(
-    sub_op: u8
+    sub_operation: u8
 ) -> u32 {
     transition {
-        sub_op == |ir|::FLOAT_OP_TO_I32_SAT_F32 -> |atomics|::SUBOP_I32_TRUNC_SAT_F32_S,
-        sub_op == |ir|::FLOAT_OP_TO_I32_SAT_F64 -> |atomics|::SUBOP_I32_TRUNC_SAT_F64_S,
-        sub_op == |ir|::FLOAT_OP_TO_I64_SAT_F32 -> |atomics|::SUBOP_I64_TRUNC_SAT_F32_S,
-        sub_op == |ir|::FLOAT_OP_TO_I64_SAT_F64 -> |atomics|::SUBOP_I64_TRUNC_SAT_F64_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_TO_I32_SAT_F32 -> |atomics|::SUBOP_I32_TRUNC_SAT_F32_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_TO_I32_SAT_F64 -> |atomics|::SUBOP_I32_TRUNC_SAT_F64_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_TO_I64_SAT_F32 -> |atomics|::SUBOP_I64_TRUNC_SAT_F32_S,
+        sub_operation == |abstract_operation_program|::FLOAT_OP_TO_I64_SAT_F64 -> |atomics|::SUBOP_I64_TRUNC_SAT_F64_S,
         _ -> 255u32
     }
 }
@@ -131,7 +133,7 @@ machine float_trunc_sat_subop(
 public machine emit_float_constant(
     ops_pool: @mutable [|atomics|::WasmOp],
     ops_cursor: u64,
-    operation: @|ir|::AbstractOperationEntry,
+    operation: @|abstract_operation_program|::AbstractOperationEntry,
     destination: |wasm|::LocalBinding
 ) -> u64
     requires ops_pool.length <= |wasm|::WASM_INDEX_LIMIT && ops_cursor <= ops_pool.length
@@ -163,7 +165,7 @@ public machine emit_float_constant(
 public machine emit_scalar_float_op(
     ops_pool: @mutable [|atomics|::WasmOp],
     ops_cursor: u64,
-    operation: @|ir|::AbstractOperationEntry,
+    operation: @|abstract_operation_program|::AbstractOperationEntry,
     left: |wasm|::LocalBinding,
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
@@ -172,35 +174,36 @@ public machine emit_scalar_float_op(
     ensures ops_pool.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops_pool.length + 3u64
 {
     let has_right: bool8 = operation.right_value_id != 0u64;
-    let envelope_ok: bool8 = operation.operation_kind == |ir|::ADMIT_OP_SCALAR_FLOAT && !operation.has_immediate && !operation.immediate_negative
+    let envelope_ok: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_SCALAR_FLOAT && !operation.has_immediate && !operation.immediate_negative
         && operation.arithmetic.policy == 0u8 && operation.arithmetic.operator == 0u8 && operation.arguments.count == 0u32 && operation.result_field_count == 0u32
-        && |ir|::valid_scalar_float_op(operation.immediate_magnitude, operation.result_scalar_type, has_right);
+        && |abstract_operation_program|::valid_scalar_float_op(operation.immediate_magnitude, operation.result_scalar_type, has_right);
     let outcome: u64 = match {
-        !envelope_ok || operation.immediate_magnitude >= (|ir|::FLOAT_OP_COUNT as u64) -> ops_pool.length + 3u64,
+        !envelope_ok || operation.immediate_magnitude >= (|abstract_operation_program|::FLOAT_OP_COUNT as u64) -> ops_pool.length + 3u64,
         destination.value_id == 0u64 || left.value_id == 0u64 || (has_right && right.value_id == 0u64) -> ops_pool.length + 2u64,
         destination.scalar != operation.result_scalar_type -> ops_pool.length + 3u64,
         _ -> {
-            let sub_op: u8 = operation.immediate_magnitude as u8;
-            let expected_left: u8 = expected_float_left_scalar(sub_op);
-            let operands_match: bool8 = expected_left != |ir|::SCALAR_TYPE_INVALID && left.scalar == expected_left && (!has_right || right.scalar == expected_left);
+            let sub_operation: u8 = operation.immediate_magnitude as u8;
+            let expected_left: u8 = expected_float_left_scalar(sub_operation);
+            let operands_match: bool8 = expected_left != |abstract_operation_program|::SCALAR_TYPE_INVALID && left.scalar == expected_left && (!has_right
+                || right.scalar == expected_left);
             match !operands_match {
                 true -> ops_pool.length + 3u64,
                 false -> {
-                    let trunc_subop: u32 = float_trunc_sat_subop(sub_op);
-                    let simple_opcode: u8 = float_simple_opcode(sub_op);
+                    let trunc_subop: u32 = float_trunc_sat_subop(sub_operation);
+                    let simple_opcode: u8 = float_simple_opcode(sub_operation);
                     match trunc_subop == 255u32 && simple_opcode == 255u8 {
                         true -> ops_pool.length + 3u64,
                         false -> {
                             let after_left: u64 = |wasm|::push_wasm_op(ops_pool, ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left.local_index));
-                            let after_args: u64 = match has_right {
+                            let after_arguments: u64 = match has_right {
                                 true -> |wasm|::push_wasm_op(ops_pool, after_left, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right.local_index)),
                                 false -> after_left
                             };
-                            let after_op: u64 = match trunc_subop != 255u32 {
-                                true -> |wasm|::push_wasm_op(ops_pool, after_args, wasm_op_misc_fc(trunc_subop)),
-                                false -> push_simple(ops_pool, after_args, simple_opcode)
+                            let after_operation: u64 = match trunc_subop != 255u32 {
+                                true -> |wasm|::push_wasm_op(ops_pool, after_arguments, wasm_op_misc_fc(trunc_subop)),
+                                false -> push_simple(ops_pool, after_arguments, simple_opcode)
                             };
-                            |wasm|::push_wasm_op(ops_pool, after_op, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                            |wasm|::push_wasm_op(ops_pool, after_operation, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
                         }
                     }
                 }
@@ -213,7 +216,7 @@ public machine emit_scalar_float_op(
 public machine emit_min_max_op(
     ops_pool: @mutable [|atomics|::WasmOp],
     ops_cursor: u64,
-    operation: @|ir|::AbstractOperationEntry,
+    operation: @|abstract_operation_program|::AbstractOperationEntry,
     left: |wasm|::LocalBinding,
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
@@ -221,20 +224,20 @@ public machine emit_min_max_op(
     requires ops_pool.length <= |wasm|::WASM_INDEX_LIMIT && ops_cursor <= ops_pool.length
     ensures ops_pool.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops_pool.length + 3u64
 {
-    let is_min: bool8 = operation.operation_kind == |ir|::ADMIT_OP_MIN;
-    let is_max: bool8 = operation.operation_kind == |ir|::ADMIT_OP_MAX;
+    let is_min: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_MIN;
+    let is_max: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_MAX;
     let envelope_ok: bool8 = (is_min || is_max) && !operation.has_immediate && operation.arithmetic.policy == 0u8 && operation.arithmetic.operator == 0u8
         && operation.arguments.count == 0u32 && operation.result_field_count == 0u32;
     let outcome: u64 = match {
         !envelope_ok -> ops_pool.length + 3u64,
         destination.value_id == 0u64 || left.value_id == 0u64 || right.value_id == 0u64 -> ops_pool.length + 2u64,
-        !|ir|::is_integer(destination.scalar) || left.scalar != destination.scalar || right.scalar != destination.scalar || !is_int_val_type(destination.val_type) ->
+        !|abstract_operation_program|::is_integer(destination.scalar) || left.scalar != destination.scalar || right.scalar != destination.scalar || !is_int_val_type(destination.val_type) ->
             ops_pool.length + 3u64,
         _ -> {
             // `min(left, right)` selects `left` when `left < right`.
             // `max(left, right)` selects `left` when `right < left`.
-            let val_left: u64 = |wasm|::push_integer_operand(ops_pool, ops_cursor, left, true);
-            let val_right: u64 = |wasm|::push_integer_operand(ops_pool, val_left, right, true);
+            let value_left: u64 = |wasm|::push_integer_operand(ops_pool, ops_cursor, left, true);
+            let value_right: u64 = |wasm|::push_integer_operand(ops_pool, value_left, right, true);
             let cmp_first: |wasm|::LocalBinding = match is_min {
                 true -> left,
                 false -> right
@@ -243,13 +246,13 @@ public machine emit_min_max_op(
                 true -> right,
                 false -> left
             };
-            let cond_left: u64 = |wasm|::push_integer_operand(ops_pool, val_right, cmp_first, true);
-            let cond_right: u64 = |wasm|::push_integer_operand(ops_pool, cond_left, cmp_second, true);
-            let lt_opcode: u8 = match |ir|::signed_integer(destination.scalar) {
+            let condition_left: u64 = |wasm|::push_integer_operand(ops_pool, value_right, cmp_first, true);
+            let condition_right: u64 = |wasm|::push_integer_operand(ops_pool, condition_left, cmp_second, true);
+            let lt_opcode: u8 = match |abstract_operation_program|::signed_integer(destination.scalar) {
                 true -> |atomics|::OP_I64_LT_S,
                 false -> |atomics|::OP_I64_LT_U
             };
-            let after_cmp: u64 = push_simple(ops_pool, cond_right, lt_opcode);
+            let after_cmp: u64 = push_simple(ops_pool, condition_right, lt_opcode);
             let selected: u64 = push_simple(ops_pool, after_cmp, |atomics|::OP_SELECT_I64);
             let narrowed: u64 = match destination.val_type == |atomics|::VALTYPE_I32 {
                 true -> push_simple(ops_pool, selected, |atomics|::OP_I32_WRAP_I64),
@@ -262,14 +265,14 @@ public machine emit_min_max_op(
 }
 
 machine float_effect(
-    arg_count: u8,
-    arg_type: u8,
+    argument_count: u8,
+    argument_type: u8,
     result_type: u8
 ) -> FloatStackEffect {
     FloatStackEffect {
         matched: true,
-        arg_count: arg_count,
-        arg_type: arg_type,
+        arg_count: argument_count,
+        arg_type: argument_type,
         result_type: result_type
     }
 }

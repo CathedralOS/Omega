@@ -2,9 +2,9 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // Canonical integer and floating-point source literals, landed carriers, and evaluated constants.
 // Mirrors `source-rust/subsystems/compiler/foundation/numeric-literals/{numeric_literals,evaluated_constant}.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use numerics/arithmetic.omg as arith;
-use numerics/integer_carrier.omg as ic;
+use numerics/integer_carrier.omg;
 
 public const LANDED_NONE: u8 = 0u8;
 public const LANDED_FIXED: u8 = 1u8;
@@ -28,7 +28,7 @@ const NAME_ADDRESS: [u8; 7] = "address";
 
 public data LandedIntegerType [copy] {
     kind: u8;
-    carrier: |ic|::FixedInteger;
+    carrier: |integer_carrier|::FixedInteger;
 }
 
 public data IntegerLanding [copy] {
@@ -87,28 +87,37 @@ machine bytes_eq(
 
 public machine landed_none(
 ) -> LandedIntegerType {
-    LandedIntegerType { kind: LANDED_NONE, carrier: |ic|::fixed_int_u8() }
+    LandedIntegerType {
+        kind: LANDED_NONE,
+        carrier: |integer_carrier|::fixed_int_u8()
+    }
 }
 
 public machine landed_fixed(
-    carrier: |ic|::FixedInteger
+    carrier: |integer_carrier|::FixedInteger
 ) -> LandedIntegerType {
     LandedIntegerType { kind: LANDED_FIXED, carrier: carrier }
 }
 
 public machine landed_addr(
 ) -> LandedIntegerType {
-    LandedIntegerType { kind: LANDED_ADDR, carrier: |ic|::fixed_int_u64() }
+    LandedIntegerType {
+        kind: LANDED_ADDR,
+        carrier: |integer_carrier|::fixed_int_u64()
+    }
 }
 
 public machine landed_unbounded(
     signed: bool8
 ) -> LandedIntegerType {
     let outcome: LandedIntegerType = match signed {
-        true -> LandedIntegerType { kind: LANDED_UNBOUNDED_SIGNED, carrier: |ic|::fixed_int_u8() },
+        true -> LandedIntegerType {
+                kind: LANDED_UNBOUNDED_SIGNED,
+                carrier: |integer_carrier|::fixed_int_u8()
+            },
         false -> LandedIntegerType {
                 kind: LANDED_UNBOUNDED_UNSIGNED,
-                carrier: |ic|::fixed_int_u8()
+                carrier: |integer_carrier|::fixed_int_u8()
             }
     };
     outcome
@@ -121,7 +130,7 @@ public machine landed_eq(
     let outcome: bool8 = match left.kind == right.kind {
         true ->
             match left.kind == LANDED_FIXED {
-                true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
+                true -> |integer_carrier|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             },
         false -> false
@@ -141,7 +150,7 @@ public machine landed_from_name(
                     match name.length == 1u64 && name[0u64] == 117u8 {
                         true -> landed_unbounded(false),
                         false -> {
-                            let parsed: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling(name);
+                            let parsed: |integer_carrier|::OptFixedInteger = |integer_carrier|::fixed_int_from_decimal_spelling(name);
                             match parsed.some {
                                 true -> landed_fixed(parsed.carrier),
                                 false -> landed_none()
@@ -157,7 +166,7 @@ public machine landed_is_signed(
     lt: LandedIntegerType
 ) -> bool8 {
     transition lt.kind {
-        1u8 -> |ic|::fixed_int_is_signed(lt.carrier),
+        1u8 -> |integer_carrier|::fixed_int_is_signed(lt.carrier),
         3u8 -> true,
         _ -> false
     }
@@ -185,8 +194,8 @@ public machine landed_admits_i128(
         lt.kind == LANDED_UNBOUNDED_UNSIGNED -> value >= 0i128,
         lt.kind == LANDED_ADDR -> value >= 0i128 && value <= 18446744073709551615i128,
         lt.kind != LANDED_FIXED || width == 0u64 -> false,
-        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> admits_unsigned_width(width, value),
-        lt.carrier.sign != |ic|::SIGN_SIGNED -> false,
+        lt.carrier.sign == |integer_carrier|::SIGN_UNSIGNED -> admits_unsigned_width(width, value),
+        lt.carrier.sign != |integer_carrier|::SIGN_SIGNED -> false,
         width >= 128u64 -> true,
         _ -> admits_signed_width(width, value)
     }
@@ -299,8 +308,8 @@ public machine int_lit_with_landing(
 public machine int_lit_negated(
     lit: IntegerLiteral
 ) -> IntegerLiteral {
-    let keep_pos: bool8 = !lit.is_large && lit.magnitude == 0u64 && lit.radix == RADIX_DECIMAL;
-    let next_neg: bool8 = match keep_pos {
+    let keep_zero_positive: bool8 = !lit.is_large && lit.magnitude == 0u64 && lit.radix == RADIX_DECIMAL;
+    let next_neg: bool8 = match keep_zero_positive {
         true -> false,
         false -> !lit.negative
     };
@@ -459,24 +468,24 @@ machine count_non_underscore(
 }
 
 machine write_radix_prefix(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     radix: u8
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match radix {
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match radix {
         2u8 -> {
             let pointer: [u8; 2] = "0b";
-            |cb|::write_bytes(out, position, @pointer[..])
+            |codec_bytes|::write_bytes(output_bytes, position, @pointer[..])
         },
         8u8 -> {
             let place: [u8; 2] = "0o";
-            |cb|::write_bytes(out, position, @place[..])
+            |codec_bytes|::write_bytes(output_bytes, position, @place[..])
         },
         16u8 -> {
             let prefix: [u8; 2] = "0x";
-            |cb|::write_bytes(out, position, @prefix[..])
+            |codec_bytes|::write_bytes(output_bytes, position, @prefix[..])
         },
-        _ -> |cb|::WriteResult { ok: true, next_pos: position }
+        _ -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
     };
     outcome
 }
@@ -532,7 +541,7 @@ public machine integer128(
     digits: @[u8]
 ) -> Integer128 {
     let radix: u8 = value.radix;
-    let carrier: |ic|::FixedInteger = value.landing.landed_type.carrier;
+    let carrier: |integer_carrier|::FixedInteger = value.landing.landed_type.carrier;
     transition {
         !value.has_landing || value.landing.landed_type.kind != LANDED_FIXED || carrier.width != 128 || value.landing.domain != |arith|::ARITH_EXACT ->
             Integer128::Invalid,
@@ -590,8 +599,8 @@ public machine integer128(
         let sign_bit: u64 = 9223372036854775808u64;
         let outcome: Integer128 = match {
             value.is_large != (high != 0) || (high == 0 && low != value.magnitude) -> Integer128::Invalid,
-            sign == |ic|::SIGN_UNSIGNED && !value.negative -> Integer128::Bits { low: low, high: high },
-            sign != |ic|::SIGN_SIGNED -> Integer128::Invalid,
+            sign == |integer_carrier|::SIGN_UNSIGNED && !value.negative -> Integer128::Bits { low: low, high: high },
+            sign != |integer_carrier|::SIGN_SIGNED -> Integer128::Invalid,
             high > sign_bit || (high == sign_bit && (!value.negative || low != 0)) -> Integer128::Invalid,
             !value.negative -> Integer128::Bits { low: low, high: high },
             _ -> {
@@ -812,30 +821,30 @@ public machine int_lit_from_parts(
     ) -> IntegerParseResult
         requires start_index <= digits.length
     {
-        let sign_len: u64 = match literal.negative {
+        let sign_length: u64 = match literal.negative {
             true -> 1u64,
             false -> 0u64
         };
-        let prefix_len: u64 = radix_prefix_len(literal.radix);
+        let prefix_length: u64 = radix_prefix_len(literal.radix);
         let sig_digits: u64 = count_non_underscore(@digits[start_index..digits.length], 0u64, 0u64);
-        let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && sig_digits <= out.length - sign_len - prefix_len;
+        let fits_out: bool8 = sign_length <= out.length && prefix_length <= out.length - sign_length && sig_digits <= out.length - sign_length - prefix_length;
         let outcome: IntegerParseResult = match !fits_out {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
             false -> {
-                let first_value: |cb|::WriteResult = match literal.negative {
-                    true -> |cb|::write_byte(out, 0u64, 45u8),
-                    false -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+                let byte_45_write_result: |codec_bytes|::WriteResult = match literal.negative {
+                    true -> |codec_bytes|::write_byte(out, 0u64, 45u8),
+                    false -> |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 }
                 };
-                let second_value: |cb|::WriteResult = match first_value.ok {
-                    true -> write_radix_prefix(out, first_value.next_pos, literal.radix),
-                    false -> first_value
+                let radix_write_result: |codec_bytes|::WriteResult = match byte_45_write_result.ok {
+                    true -> write_radix_prefix(out, byte_45_write_result.next_pos, literal.radix),
+                    false -> byte_45_write_result
                 };
-                match !second_value.ok {
+                match !radix_write_result.ok {
                     true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
                     false -> {
-                        let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, second_value.next_pos);
-                        match r2.ok {
-                            true -> IntegerParseResult { ok: true, literal: literal, large_len: r2.next_pos },
+                        let write_result: |codec_bytes|::WriteResult = copy_sig(digits, start_index, out, radix_write_result.next_pos);
+                        match write_result.ok {
+                            true -> IntegerParseResult { ok: true, literal: literal, large_len: write_result.next_pos },
                             false -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 }
                         }
                     }
@@ -850,13 +859,13 @@ public machine int_lit_from_parts(
         digit_index: u64,
         out: @mutable [u8],
         position: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires digit_index <= digits.length
         terminates by digits.length - digit_index
     {
         transition digit_index < digits.length {
             true -> copy_sig_advance(digits, digit_index, out, position),
-            false -> |cb|::WriteResult { ok: true, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         }
 
         machine copy_sig_advance(
@@ -864,7 +873,7 @@ public machine int_lit_from_parts(
             digit_index: u64,
             out: @mutable [u8],
             position: u64
-        ) -> |cb|::WriteResult
+        ) -> |codec_bytes|::WriteResult
             requires digit_index <= digits.length
             terminates by digits.length - digit_index
             requires digit_index < digits.length
@@ -881,13 +890,13 @@ public machine int_lit_from_parts(
                 out: @mutable [u8],
                 position: u64,
                 byte: u8
-            ) -> |cb|::WriteResult
+            ) -> |codec_bytes|::WriteResult
                 requires digit_index <= digits.length
                 terminates by digits.length - digit_index
                 requires digit_index < digits.length
                 requires byte != 95u8
             {
-                let wr: |cb|::WriteResult = |cb|::write_byte(out, position, ascii_to_lower(byte));
+                let wr: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, ascii_to_lower(byte));
                 transition wr.ok {
                     true -> copy_sig(digits, digit_index + 1u64, out, wr.next_pos),
                     false -> wr
@@ -907,7 +916,7 @@ public machine int_lit_inline_spelling(
     literal: IntegerLiteral,
     buffer: @mutable [u8]
 ) -> u64 {
-    let written: |cb|::WriteResult = int_lit_canonical_spelling(literal, buffer);
+    let written: |codec_bytes|::WriteResult = int_lit_canonical_spelling(literal, buffer);
     transition written.ok {
         true -> written.next_pos,
         false -> 0
@@ -917,33 +926,33 @@ public machine int_lit_inline_spelling(
 public machine int_lit_canonical_spelling(
     lit: IntegerLiteral,
     out: @mutable [u8]
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     let valid_radix: bool8 = lit.radix == RADIX_BINARY || lit.radix == RADIX_OCTAL || lit.radix == RADIX_DECIMAL || lit.radix == RADIX_HEXADECIMAL;
-    let outcome: |cb|::WriteResult = match lit.is_large || !valid_radix {
-        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+    let outcome: |codec_bytes|::WriteResult = match lit.is_large || !valid_radix {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {
             mutable temporary: [u8; 64];
             let count: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable temporary[..], 0u64);
-            let sign_len: u64 = match lit.negative {
+            let sign_length: u64 = match lit.negative {
                 true -> 1u64,
                 false -> 0u64
             };
-            let prefix_len: u64 = radix_prefix_len(lit.radix);
-            let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && count <= out.length - sign_len - prefix_len;
+            let prefix_length: u64 = radix_prefix_len(lit.radix);
+            let fits_out: bool8 = sign_length <= out.length && prefix_length <= out.length - sign_length && count <= out.length - sign_length - prefix_length;
             match fits_out {
-                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                 true -> {
-                    let first_value: |cb|::WriteResult = match lit.negative {
-                        true -> |cb|::write_byte(out, 0u64, 45u8),
-                        false -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+                    let byte_45_write_result: |codec_bytes|::WriteResult = match lit.negative {
+                        true -> |codec_bytes|::write_byte(out, 0u64, 45u8),
+                        false -> |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 }
                     };
-                    let second_value: |cb|::WriteResult = match first_value.ok {
-                        true -> write_radix_prefix(out, first_value.next_pos, lit.radix),
-                        false -> first_value
+                    let radix_write_result: |codec_bytes|::WriteResult = match byte_45_write_result.ok {
+                        true -> write_radix_prefix(out, byte_45_write_result.next_pos, lit.radix),
+                        false -> byte_45_write_result
                     };
-                    match !second_value.ok {
-                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                        false -> emit_rev(out, second_value.next_pos, @temporary[..], count)
+                    match !radix_write_result.ok {
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+                        false -> emit_rev(out, radix_write_result.next_pos, @temporary[..], count)
                     }
                 }
             }
@@ -1076,13 +1085,13 @@ public machine int_lit_canonical_spelling(
         position: u64,
         buffer: @[u8],
         remaining: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires remaining <= buffer.length
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> emit_rev_advance(out, position, buffer, remaining),
-            false -> |cb|::WriteResult { ok: true, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         }
 
         machine emit_rev_advance(
@@ -1090,12 +1099,12 @@ public machine int_lit_canonical_spelling(
             position: u64,
             buffer: @[u8],
             remaining: u64
-        ) -> |cb|::WriteResult
+        ) -> |codec_bytes|::WriteResult
             requires remaining <= buffer.length
             terminates by remaining
             requires remaining > 0u64
         {
-            let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, buffer[remaining - 1u64]);
+            let range_value: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, buffer[remaining - 1u64]);
             transition range_value.ok {
                 true -> emit_rev(out, range_value.next_pos, buffer, remaining - 1u64),
                 false -> range_value
@@ -1123,13 +1132,13 @@ public machine float_strip_suffix(
     let outcome: FloatSuffixSplit = match source.length >= 3u64 {
         true -> {
             let count: u64 = source.length;
-            let b0: u8 = source[count - 3u64];
-            let b1: u8 = source[count - 2u64];
-            let b2: u8 = source[count - 1u64];
-            match b0 == 102u8 && b1 == 51u8 && b2 == 50u8 {
+            let source_byte_0: u8 = source[count - 3u64];
+            let source_byte_1: u8 = source[count - 2u64];
+            let source_byte_2: u8 = source[count - 1u64];
+            match source_byte_0 == 102u8 && source_byte_1 == 51u8 && source_byte_2 == 50u8 {
                 true -> FloatSuffixSplit { body_len: count - 3u64, landing: FLOAT_FMT_F32 },
                 false ->
-                    match b0 == 102u8 && b1 == 54u8 && b2 == 52u8 {
+                    match source_byte_0 == 102u8 && source_byte_1 == 54u8 && source_byte_2 == 52u8 {
                         true -> FloatSuffixSplit { body_len: count - 3u64, landing: FLOAT_FMT_F64 },
                         false ->
                             match bytes_eq(source, @SP_INF[..]) || bytes_eq(source, @SP_PINF[..]) || bytes_eq(source, @SP_NINF[..]) {
@@ -1376,8 +1385,8 @@ machine float_accepts_decimal_skip_underscores(
     let outcome: bool8 = match start0 < text.length {
         false -> false,
         true -> {
-            let b0: u8 = text[start0];
-            let start: u64 = match b0 == 43u8 || b0 == 45u8 {
+            let text_byte_0: u8 = text[start0];
+            let start: u64 = match text_byte_0 == 43u8 || text_byte_0 == 45u8 {
                 true -> next_non_underscore(text, start0 + 1u64),
                 false -> start0
             };
@@ -1638,13 +1647,13 @@ machine float_accepts_decimal_skip_underscores(
     ) -> bool8
         requires byte_index <= slice.length
     {
-        let sign_pos: u64 = next_non_underscore(slice, byte_index);
-        let outcome: bool8 = match sign_pos < slice.length {
+        let sign_position: u64 = next_non_underscore(slice, byte_index);
+        let outcome: bool8 = match sign_position < slice.length {
             true -> {
-                let byte: u8 = slice[sign_pos];
+                let byte: u8 = slice[sign_position];
                 let next: u64 = match byte == 43u8 || byte == 45u8 {
-                    true -> sign_pos + 1u64,
-                    false -> sign_pos
+                    true -> sign_position + 1u64,
+                    false -> sign_position
                 };
                 parse_exp_digits(slice, next, false)
             },
@@ -1710,11 +1719,11 @@ public machine float_lit_parse_normalize(
         false -> source.length
     };
     let body: @[u8] = @source[..blen];
-    let stripped_len: u64 = count_non_underscore(body, 0u64, 0u64);
-    let outcome: FloatParseResult = match stripped_len <= out.length && float_accepts_decimal_skip_underscores(body) {
+    let stripped_length: u64 = count_non_underscore(body, 0u64, 0u64);
+    let outcome: FloatParseResult = match stripped_length <= out.length && float_accepts_decimal_skip_underscores(body) {
         false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 },
         true -> {
-            let wr: |cb|::WriteResult = strip_underscores(body, 0u64, out, 0u64);
+            let wr: |codec_bytes|::WriteResult = strip_underscores(body, 0u64, out, 0u64);
             match wr.ok && wr.next_pos <= out.length {
                 true -> FloatParseResult { ok: true, landing: split.landing, text_len: wr.next_pos },
                 false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 }
@@ -1728,13 +1737,13 @@ public machine float_lit_parse_normalize(
         byte_index: u64,
         out: @mutable [u8],
         position: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires byte_index <= source.length
         terminates by source.length - byte_index
     {
         transition byte_index < source.length {
             true -> strip_underscores_advance(source, byte_index, out, position),
-            false -> |cb|::WriteResult { ok: true, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         }
 
         machine strip_underscores_advance(
@@ -1742,7 +1751,7 @@ public machine float_lit_parse_normalize(
             byte_index: u64,
             out: @mutable [u8],
             position: u64
-        ) -> |cb|::WriteResult
+        ) -> |codec_bytes|::WriteResult
             requires byte_index <= source.length
             terminates by source.length - byte_index
             requires byte_index < source.length
@@ -1759,13 +1768,13 @@ public machine float_lit_parse_normalize(
                 out: @mutable [u8],
                 position: u64,
                 byte: u8
-            ) -> |cb|::WriteResult
+            ) -> |codec_bytes|::WriteResult
                 requires byte_index <= source.length
                 terminates by source.length - byte_index
                 requires byte_index < source.length
                 requires byte != 95u8
             {
-                let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, byte);
+                let range_value: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, byte);
                 transition range_value.ok {
                     true -> strip_underscores(source, byte_index + 1u64, out, range_value.next_pos),
                     false -> range_value
@@ -1777,24 +1786,24 @@ public machine float_lit_parse_normalize(
 
 public machine negated_float_spelling(
     spelling: @[u8],
-    out: @mutable [u8]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match spelling.length > 0u64 && spelling[0u64] == 45u8 {
-        true -> |cb|::write_bytes(out, 0u64, @spelling[1u64..spelling.length]),
+    output_bytes: @mutable [u8]
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match spelling.length > 0u64 && spelling[0u64] == 45u8 {
+        true -> |codec_bytes|::write_bytes(output_bytes, 0u64, @spelling[1u64..spelling.length]),
         false -> {
             let has_plus: bool8 = spelling.length > 0u64 && spelling[0u64] == 43u8;
             let start: u64 = match has_plus {
                 true -> 1u64,
                 false -> 0u64
             };
-            let rest_len: u64 = spelling.length - start;
-            match out.length > 0u64 && rest_len <= out.length - 1u64 {
-                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+            let rest_length: u64 = spelling.length - start;
+            match output_bytes.length > 0u64 && rest_length <= output_bytes.length - 1u64 {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                 true -> {
-                    let first_value: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 45u8);
-                    match first_value.ok {
-                        true -> |cb|::write_bytes(out, first_value.next_pos, @spelling[start..spelling.length]),
-                        false -> first_value
+                    let byte_45_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, 0u64, 45u8);
+                    match byte_45_write_result.ok {
+                        true -> |codec_bytes|::write_bytes(output_bytes, byte_45_write_result.next_pos, @spelling[start..spelling.length]),
+                        false -> byte_45_write_result
                     }
                 }
             }

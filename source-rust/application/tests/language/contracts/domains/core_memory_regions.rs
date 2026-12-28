@@ -449,7 +449,7 @@ machine main() {}
         "omega-core-backing-acquire-{}.psi",
         std::process::id()
     ));
-    let artifact_str = artifact_path.to_string_lossy().into_owned();
+    let artifact_text = artifact_path.to_string_lossy().into_owned();
     let (output, report) = program::invoke(
         source,
         &[
@@ -458,7 +458,7 @@ machine main() {}
             "--machine",
             "allocate_and_release",
             "--output",
-            &artifact_str,
+            &artifact_text,
         ],
     );
     assert!(

@@ -28,8 +28,8 @@ fn try_known_sort(
     inferred_types: &mut InferredTypes,
     term: TermHandle,
 ) -> Option<TermHandle> {
-    let ty = try_infer_known(arena, context, inferred_types, term)?;
-    matches!(arena.node(ty), Term::Sort(_)).then_some(ty)
+    let type_term = try_infer_known(arena, context, inferred_types, term)?;
+    matches!(arena.node(type_term), Term::Sort(_)).then_some(type_term)
 }
 
 pub(super) fn step_operation(
@@ -333,7 +333,7 @@ pub(super) fn step_operation(
                     spines.args.push(argument);
                     spines.args.push(inner_arg);
                     let mut head = inner_fn;
-                    let mut known_head_ty = None;
+                    let mut known_head_type = None;
                     let base_scope = inferred_types.is_base_scope(context);
                     let mut non_base_scope: Option<InferenceScope> = None;
                     while let Term::Apply {
@@ -349,22 +349,22 @@ pub(super) fn step_operation(
                             *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
                         };
                         if let Some(ty) = inferred_types.get(head_scope, head) {
-                            known_head_ty = Some(ty);
+                            known_head_type = Some(ty);
                             break;
                         }
                         spines.args.push(next_arg);
                         head = next_fn;
                     }
                     spines.args[start..].reverse();
-                    let len = spines.args.len() - start;
+                    let argument_count = spines.args.len() - start;
                     let state = ApplySpineState {
                         spine_root: term,
                         args_start: u32::try_from(start).expect("spine stack overflow"),
-                        args_len: u32::try_from(len).expect("spine length overflow"),
+                        args_len: u32::try_from(argument_count).expect("spine length overflow"),
                         next_arg: 0,
                         applied_base: u32::try_from(start).expect("spine stack overflow"),
                     };
-                    if let Some(head_ty) = known_head_ty
+                    if let Some(head_ty) = known_head_type
                         .or_else(|| try_infer_trivial_leaf(arena, context, head))
                         .or_else(|| {
                             let head_scope = if base_scope {
@@ -403,7 +403,7 @@ pub(super) fn step_operation(
                         }));
                     }
                     if context.has_checked_environment() {
-                        let known_arg_ty = if let Some(ty) =
+                        let known_argument_type = if let Some(ty) =
                             try_infer_trivial_leaf(arena, context, argument)
                         {
                             Some(ty)
@@ -411,7 +411,7 @@ pub(super) fn step_operation(
                             let arg_scope = inferred_types.scope_for_term(arena, context, argument);
                             inferred_types.get(arg_scope, argument)
                         };
-                        if let Some(arg_ty) = known_arg_ty {
+                        if let Some(arg_ty) = known_argument_type {
                             if arg_ty == domain {
                                 return Ok(StepOutcome::Value(JudgmentValue::Inferred(
                                     substitute(arena, codomain, argument),

@@ -814,12 +814,12 @@ fn check_outgoing_with_roster(
                 OutgoingEvidence::ProviderSealed(plan_digest),
                 true,
             ) => {
-                let req_idx = provider_requirements
+                let req_index = provider_requirements
                     .binary_search_by_key(&plan_digest, |(digest, _)| *digest)
                     .map_err(|_| {
                         ComponentVerificationRejection::UnsealedProvider(row.identity.clone())
                     })?;
-                if provider_requirements[req_idx]
+                if provider_requirements[req_index]
                     .1
                     .binary_search(&row.identity.as_ref())
                     .is_err()

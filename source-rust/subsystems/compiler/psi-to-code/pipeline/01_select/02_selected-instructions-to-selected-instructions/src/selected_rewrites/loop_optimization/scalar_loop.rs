@@ -508,25 +508,25 @@ fn analyze_scalar_body(
 
         // Identify writes to vregs that are also read before being defined in the
         // body (or used via `UseDef` / self-update `dst = op(dst, rhs)`).
-        let mut inst_uses: Vec<VirtualRegisterId> = Vec::new();
-        let mut inst_defs: Vec<VirtualRegisterId> = Vec::new();
+        let mut instruction_uses: Vec<VirtualRegisterId> = Vec::new();
+        let mut instruction_defs: Vec<VirtualRegisterId> = Vec::new();
         for operand in &instruction.operands {
             match operand.access {
-                RegisterOperandAccess::Use => inst_uses.push(operand.virtual_register),
-                RegisterOperandAccess::Def => inst_defs.push(operand.virtual_register),
+                RegisterOperandAccess::Use => instruction_uses.push(operand.virtual_register),
+                RegisterOperandAccess::Def => instruction_defs.push(operand.virtual_register),
                 RegisterOperandAccess::UseDef => {
-                    inst_uses.push(operand.virtual_register);
-                    inst_defs.push(operand.virtual_register);
+                    instruction_uses.push(operand.virtual_register);
+                    instruction_defs.push(operand.virtual_register);
                 }
             }
         }
-        for &vreg in &inst_defs {
+        for &vreg in &instruction_defs {
             if vreg == induction_variable {
                 return None;
             }
-            let read_in_same_inst = inst_uses.contains(&vreg);
+            let read_in_same_instruction = instruction_uses.contains(&vreg);
             let already_defined = defined_in_body.contains(&vreg);
-            if read_in_same_inst && !already_defined {
+            if read_in_same_instruction && !already_defined {
                 if !carried_vregs.contains(&vreg) {
                     carried_vregs.push(vreg);
                 }
@@ -575,15 +575,15 @@ fn analyze_scalar_body(
             }
         }
         if touching_indices.len() == 1 {
-            let inst_index = touching_indices[0];
-            let instruction = &body.instructions[inst_index];
+            let instruction_index = touching_indices[0];
+            let instruction = &body.instructions[instruction_index];
             if let Some(reduction_operation) =
                 CertifiedReductionOp::from_instruction_kind(instruction.kind)
                 && is_pure_binary_reduction_update(instruction, carried)
             {
                 certified_reductions.push(CertifiedReductionAccumulator {
                     accumulator: carried,
-                    instruction_index: inst_index,
+                    instruction_index,
                     op: reduction_operation,
                     constraint: instruction.constraint,
                 });
@@ -701,11 +701,11 @@ fn find_induction_step(
 }
 
 fn structural_place(function: &SelectedFunction, register: VirtualRegisterId) -> Option<PlaceId> {
-    let vreg = function
+    let virtual_register = function
         .virtual_registers
         .iter()
         .find(|entry| entry.id == register)?;
-    match vreg.origin {
+    match virtual_register.origin {
         VirtualRegisterOrigin::StructuralParameter { place, .. }
         | VirtualRegisterOrigin::StructuralObservation { place, .. }
         | VirtualRegisterOrigin::AbiTransport { place, .. } => Some(place),
@@ -785,12 +785,12 @@ fn build_instruction(
     next_id: &mut u32,
     kind: SelectedInstructionKind,
     constraint: RegisterConstraintKey,
-    vregs: &[VirtualRegisterId],
+    virtual_registers: &[VirtualRegisterId],
     environment: &ValidatedTargetRegisterEnvironment,
     provenance: SelectedInstructionProvenance,
 ) -> Option<SelectedInstruction> {
     let row = environment.constraint(constraint)?;
-    if row.operands.len() != vregs.len() {
+    if row.operands.len() != virtual_registers.len() {
         return None;
     }
     let id = SelectedInstructionId(*next_id);
@@ -798,7 +798,7 @@ fn build_instruction(
     let operands = row
         .operands
         .iter()
-        .zip(vregs.iter().copied())
+        .zip(virtual_registers.iter().copied())
         .enumerate()
         .map(|(index, (row_operand, vreg))| SelectedOperand {
             operand: index as u16,
@@ -918,7 +918,7 @@ fn emit_scalar_loop_inner(
             let (acc_class, acc_scalar_type) = vreg_meta(function, reduction.accumulator)?;
             let mat_id = SelectedInstructionId(next_instruction_id);
             let odd_acc = push_virtual_register(function, acc_class, acc_scalar_type, mat_id, 0);
-            let mat_inst = build_instruction(
+            let mat_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::MaterializeI64 {
                     value: reduction.op.identity_value(),
@@ -928,7 +928,7 @@ fn emit_scalar_loop_inner(
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
-            init_insts.push(mat_inst);
+            init_insts.push(mat_instruction);
             odd_acc_pairs.push((reduction, odd_acc));
         }
         let init_jump = build_instruction(
@@ -964,7 +964,7 @@ fn emit_scalar_loop_inner(
     let iv_next_inst_id = SelectedInstructionId(next_instruction_id);
     let iv_next_vreg =
         push_virtual_register(function, iv_class, u64_scalar_type(), iv_next_inst_id, 1);
-    let iv_next_inst = build_instruction(
+    let iv_next_instruction = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::WrappingAddI64Immediate {
             offset: step_offset,
@@ -974,7 +974,7 @@ fn emit_scalar_loop_inner(
         environment,
         SelectedInstructionProvenance::default(),
     )?;
-    wide_body_instructions.push(iv_next_inst);
+    wide_body_instructions.push(iv_next_instruction);
 
     // Collect carried vregs so we preserve them across iteration 0 and map only
     // certified reduction accumulators to `acc_odd` in iteration 1.
@@ -1004,9 +1004,9 @@ fn emit_scalar_loop_inner(
     }
 
     // Clone one iteration (iter_idx = 0 uses `iv` and `acc`; iter_idx = 1 uses `iv_next` and `acc_odd`).
-    for iter_idx in 0..2usize {
+    for iter_index in 0..2usize {
         let mut iter_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-        if iter_idx == 1 {
+        if iter_index == 1 {
             iter_map.push((candidate.induction_variable, iv_next_vreg));
             for &(reduction, odd_acc) in &odd_acc_pairs {
                 iter_map.push((reduction.accumulator, odd_acc));
@@ -1017,12 +1017,12 @@ fn emit_scalar_loop_inner(
             if position == candidate.step_instruction_index {
                 continue;
             }
-            let inst_id = SelectedInstructionId(next_instruction_id);
+            let instruction_id = SelectedInstructionId(next_instruction_id);
             next_instruction_id += 1;
 
             let mut operands = Vec::with_capacity(original.operands.len());
             for (operand_position, orig_operand) in original.operands.iter().enumerate() {
-                let vreg = match orig_operand.access {
+                let virtual_register = match orig_operand.access {
                     RegisterOperandAccess::Def => {
                         if let Some(mapped) =
                             lookup_mapped(&iter_map, orig_operand.virtual_register)
@@ -1031,13 +1031,13 @@ fn emit_scalar_loop_inner(
                         } else if carried_set.contains(&orig_operand.virtual_register) {
                             orig_operand.virtual_register
                         } else {
-                            let (orig_class, orig_ty) =
+                            let (orig_class, orig_type) =
                                 vreg_meta(function, orig_operand.virtual_register)?;
                             let fresh = push_virtual_register(
                                 function,
                                 orig_class,
-                                orig_ty,
-                                inst_id,
+                                orig_type,
+                                instruction_id,
                                 operand_position as u16,
                             );
                             iter_map.push((orig_operand.virtual_register, fresh));
@@ -1050,7 +1050,7 @@ fn emit_scalar_loop_inner(
                     }
                 };
                 operands.push(SelectedOperand {
-                    virtual_register: vreg,
+                    virtual_register,
                     ..*orig_operand
                 });
             }
@@ -1062,13 +1062,13 @@ fn emit_scalar_loop_inner(
                 .cloned()
             {
                 wide_memory_accesses.push(SelectedMemoryAccess {
-                    instruction: inst_id,
+                    instruction: instruction_id,
                     ..existing_access
                 });
             }
 
             wide_body_instructions.push(SelectedInstruction {
-                id: inst_id,
+                id: instruction_id,
                 kind: original.kind,
                 constraint: original.constraint,
                 operands: operands.into(),
@@ -1080,8 +1080,8 @@ fn emit_scalar_loop_inner(
         }
     }
 
-    let orig_step_inst = &original_body_instructions[candidate.step_instruction_index];
-    let wide_step_inst = build_instruction(
+    let orig_step_instruction = &original_body_instructions[candidate.step_instruction_index];
+    let wide_step_instruction = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::WrappingAddI64Immediate {
             offset: wide_step_offset,
@@ -1089,9 +1089,9 @@ fn emit_scalar_loop_inner(
         keys.add_i64_immediate,
         &[candidate.induction_variable, candidate.induction_variable],
         environment,
-        orig_step_inst.provenance.clone(),
+        orig_step_instruction.provenance.clone(),
     )?;
-    wide_body_instructions.push(wide_step_inst);
+    wide_body_instructions.push(wide_step_instruction);
 
     let wide_body_jump = build_instruction(
         &mut next_instruction_id,
@@ -1116,7 +1116,7 @@ fn emit_scalar_loop_inner(
         LoopBound::Constant(limit) => {
             let max_start = limit.checked_sub(wide_step)?;
             let exclusive_cutoff = max_start.checked_add(1)?;
-            let compare_inst = build_instruction(
+            let compare_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
@@ -1126,7 +1126,7 @@ fn emit_scalar_loop_inner(
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
-            let branch_inst = build_instruction(
+            let branch_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
@@ -1137,9 +1137,9 @@ fn emit_scalar_loop_inner(
             new_blocks.push(SelectedBlock {
                 id: wide_guard_id,
                 origin: header_origin,
-                instructions: vec![compare_inst],
+                instructions: vec![compare_instruction],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
-                    instruction: branch_inst,
+                    instruction: branch_instruction,
                     when_less: edge_to(wide_body_id),
                     when_not_less: edge_to(guard_exit_target),
                 },
@@ -1177,13 +1177,13 @@ fn emit_scalar_loop_inner(
             let sub_row = environment.constraint(keys.subtract_i64)?;
             let rem_class = sub_row.operands.get(2).map(|operand| operand.class)?;
             let rem_inst_id = SelectedInstructionId(next_instruction_id);
-            let remaining_reg =
+            let remaining_register =
                 push_virtual_register(function, rem_class, u64_scalar_type(), rem_inst_id, 2);
-            let sub_inst = build_instruction(
+            let subtraction_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::WrappingSubtractI64,
                 keys.subtract_i64,
-                &[limit_reg, candidate.induction_variable, remaining_reg],
+                &[limit_reg, candidate.induction_variable, remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -1193,7 +1193,7 @@ fn emit_scalar_loop_inner(
                     immediate: IntegerValue::Unsigned(u128::from(wide_step)),
                 },
                 keys.compare_i64_immediate,
-                &[remaining_reg],
+                &[remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -1208,7 +1208,7 @@ fn emit_scalar_loop_inner(
             new_blocks.push(SelectedBlock {
                 id: rem_block_id,
                 origin: header_origin,
-                instructions: vec![sub_inst, cmp_rem],
+                instructions: vec![subtraction_instruction, cmp_rem],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                     instruction: branch_rem,
                     when_less: edge_to(guard_exit_target),
@@ -1234,7 +1234,7 @@ fn emit_scalar_loop_inner(
                 CertifiedReductionOp::BitwiseOrI64 => SelectedInstructionKind::BitwiseOrI64,
                 CertifiedReductionOp::BitwiseAndI64 => SelectedInstructionKind::BitwiseAndI64,
             };
-            let combine_inst = build_instruction(
+            let combine_instruction = build_instruction(
                 &mut next_instruction_id,
                 combine_kind,
                 reduction.constraint,
@@ -1242,7 +1242,7 @@ fn emit_scalar_loop_inner(
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
-            combine_insts.push(combine_inst);
+            combine_insts.push(combine_instruction);
         }
         let combine_jump = build_instruction(
             &mut next_instruction_id,
@@ -1313,14 +1313,14 @@ mod tests {
         id: u32,
         kind: SelectedInstructionKind,
         constraint: RegisterConstraintKey,
-        vregs: &[VirtualRegisterId],
+        virtual_registers: &[VirtualRegisterId],
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> SelectedInstruction {
         let row = environment.constraint(constraint).expect("constraint row");
         let operands = row
             .operands
             .iter()
-            .zip(vregs.iter().copied())
+            .zip(virtual_registers.iter().copied())
             .enumerate()
             .map(|(index, (row_operand, vreg))| SelectedOperand {
                 operand: index as u16,
@@ -1404,11 +1404,11 @@ mod tests {
         let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
         let u64_ty = u64_scalar_type();
 
-        let src_ptr = VirtualRegisterId(0);
-        let limit_reg = VirtualRegisterId(1);
+        let source_pointer = VirtualRegisterId(0);
+        let limit_register = VirtualRegisterId(1);
         let iv_reg = VirtualRegisterId(2);
-        let acc_reg = VirtualRegisterId(3);
-        let elem_reg = VirtualRegisterId(4);
+        let acc_register = VirtualRegisterId(3);
+        let element_register = VirtualRegisterId(4);
 
         let make_vreg = |id: VirtualRegisterId, origin| VirtualRegister {
             id,
@@ -1420,14 +1420,14 @@ mod tests {
         };
         let virtual_registers = vec![
             make_vreg(
-                src_ptr,
+                source_pointer,
                 VirtualRegisterOrigin::StructuralParameter {
                     place: PlaceId::new(2).unwrap(),
                     parameter_index: 0,
                 },
             ),
             make_vreg(
-                limit_reg,
+                limit_register,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(1).unwrap(),
                     parameter_index: 1,
@@ -1441,14 +1441,14 @@ mod tests {
                 },
             ),
             make_vreg(
-                acc_reg,
+                acc_register,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(1),
                     operand: 0,
                 },
             ),
             make_vreg(
-                elem_reg,
+                element_register,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(5),
                     operand: 2,
@@ -1486,7 +1486,7 @@ mod tests {
                         value: IntegerValue::Unsigned(0),
                     },
                     keys.materialize_i64,
-                    &[acc_reg],
+                    &[acc_register],
                     &environment,
                 ),
             ],
@@ -1508,7 +1508,7 @@ mod tests {
                 3,
                 SelectedInstructionKind::CompareI64,
                 keys.compare_i64,
-                &[iv_reg, limit_reg],
+                &[iv_reg, limit_register],
                 &environment,
             )],
             terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -1536,14 +1536,14 @@ mod tests {
                         signed: false,
                     },
                     keys.load_indexed.unwrap(),
-                    &[src_ptr, iv_reg, elem_reg],
+                    &[source_pointer, iv_reg, element_register],
                     &environment,
                 ),
                 inst(
                     6,
                     SelectedInstructionKind::WrappingAddI64,
                     keys.add_i64,
-                    &[acc_reg, elem_reg, acc_reg],
+                    &[acc_register, element_register, acc_register],
                     &environment,
                 ),
                 inst(
@@ -1618,7 +1618,7 @@ mod tests {
             .filter(|row| row.kind == SelectedInstructionKind::WrappingAddI64)
             .map(|row| row.operands[2].virtual_register)
             .collect();
-        assert!(distinct_add_dsts.iter().any(|&dst| dst != acc_reg));
+        assert!(distinct_add_dsts.iter().any(|&dst| dst != acc_register));
 
         let mut scratch = SelectedInvariantScratch::default();
         verify_selected_function_invariants_with_scratch(&function, &mut scratch)
@@ -1635,14 +1635,14 @@ mod tests {
         let u64_ty = u64_scalar_type();
         let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
 
-        let limit_reg = VirtualRegisterId(0);
+        let limit_register = VirtualRegisterId(0);
         let iv_reg = VirtualRegisterId(1);
         let acc_f64 = VirtualRegisterId(2);
         let delta_f64 = VirtualRegisterId(3);
 
         let virtual_registers = vec![
             VirtualRegister {
-                id: limit_reg,
+                id: limit_register,
                 scalar_type: u64_ty,
                 class: gpr_class,
                 origin: VirtualRegisterOrigin::EntryParameter {
@@ -1735,7 +1735,7 @@ mod tests {
                 2,
                 SelectedInstructionKind::CompareI64,
                 keys.compare_i64,
-                &[iv_reg, limit_reg],
+                &[iv_reg, limit_register],
                 &environment,
             )],
             terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -1845,11 +1845,11 @@ mod tests {
         let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
         let u64_ty = u64_scalar_type();
 
-        let dst_ptr = VirtualRegisterId(0);
-        let src_ptr = VirtualRegisterId(1);
-        let limit_reg = VirtualRegisterId(2);
+        let destination_pointer = VirtualRegisterId(0);
+        let source_pointer = VirtualRegisterId(1);
+        let limit_register = VirtualRegisterId(2);
         let iv_reg = VirtualRegisterId(3);
-        let tmp_reg = VirtualRegisterId(4);
+        let temporary_register = VirtualRegisterId(4);
 
         let make_vreg = |id: VirtualRegisterId, origin| VirtualRegister {
             id,
@@ -1861,21 +1861,21 @@ mod tests {
         };
         let virtual_registers = vec![
             make_vreg(
-                dst_ptr,
+                destination_pointer,
                 VirtualRegisterOrigin::StructuralParameter {
                     place: PlaceId::new(1).unwrap(),
                     parameter_index: 0,
                 },
             ),
             make_vreg(
-                src_ptr,
+                source_pointer,
                 VirtualRegisterOrigin::StructuralParameter {
                     place: PlaceId::new(2).unwrap(),
                     parameter_index: 1,
                 },
             ),
             make_vreg(
-                limit_reg,
+                limit_register,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(1).unwrap(),
                     parameter_index: 2,
@@ -1889,7 +1889,7 @@ mod tests {
                 },
             ),
             make_vreg(
-                tmp_reg,
+                temporary_register,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(4),
                     operand: 2,
@@ -1955,7 +1955,7 @@ mod tests {
                         2,
                         SelectedInstructionKind::CompareI64,
                         keys.compare_i64,
-                        &[iv_reg, limit_reg],
+                        &[iv_reg, limit_register],
                         &environment,
                     )],
                     terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -1983,7 +1983,7 @@ mod tests {
                                 signed: false,
                             },
                             keys.load_indexed.unwrap(),
-                            &[src_ptr, iv_reg, tmp_reg],
+                            &[source_pointer, iv_reg, temporary_register],
                             &environment,
                         ),
                         inst(
@@ -1994,7 +1994,7 @@ mod tests {
                                 scale: 8,
                             },
                             keys.store_indexed.unwrap(),
-                            &[dst_ptr, iv_reg, tmp_reg],
+                            &[destination_pointer, iv_reg, temporary_register],
                             &environment,
                         ),
                         inst(
@@ -2062,8 +2062,8 @@ mod tests {
         let u64_ty = u64_scalar_type();
         let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
-        let dst_ptr = VirtualRegisterId(0);
-        let src_ptr = VirtualRegisterId(1);
+        let destination_pointer = VirtualRegisterId(0);
+        let source_pointer = VirtualRegisterId(1);
         let iv_reg = VirtualRegisterId(2);
         let vec_a = VirtualRegisterId(3);
         let vec_b = VirtualRegisterId(4);
@@ -2094,7 +2094,7 @@ mod tests {
                 boundary_settlements: Vec::new(),
                 virtual_registers: vec![
                     VirtualRegister {
-                        id: dst_ptr,
+                        id: destination_pointer,
                         scalar_type: u64_ty,
                         class: gpr_class,
                         origin: VirtualRegisterOrigin::StructuralParameter {
@@ -2105,7 +2105,7 @@ mod tests {
                         entry_fixed_view: None,
                     },
                     VirtualRegister {
-                        id: src_ptr,
+                        id: source_pointer,
                         scalar_type: u64_ty,
                         class: gpr_class,
                         origin: VirtualRegisterOrigin::StructuralParameter {
@@ -2176,7 +2176,7 @@ mod tests {
                     scale: 4,
                 },
                 load128_key,
-                &[src_ptr, iv_reg, vec_a],
+                &[source_pointer, iv_reg, vec_a],
                 &environment,
             ),
             inst(
@@ -2193,7 +2193,7 @@ mod tests {
                     scale: 4,
                 },
                 store128_key,
-                &[dst_ptr, iv_reg, vec_b],
+                &[destination_pointer, iv_reg, vec_b],
                 &environment,
             ),
             inst(

@@ -501,18 +501,18 @@ fn deep_binder_domains_form_on_the_default_stack() {
 fn binder_formation_restores_the_exact_prefix_between_children() {
     let mut arena = TermArena::new();
     let universe = super::type_sort(&mut arena, 0);
-    let a = variable(&mut arena, 0);
-    let a_under_x = variable(&mut arena, 1);
-    let inner = pi(&mut arena, a, a_under_x);
+    let domain_type = variable(&mut arena, 0);
+    let domain_under_binder = variable(&mut arena, 1);
+    let inner = pi(&mut arena, domain_type, domain_under_binder);
     let term = pi(&mut arena, universe, inner);
     let inferred = infer_type(&mut arena, &Context::empty(), term, &mut default_budget()).unwrap();
     assert_eq!(
         arena.get(inferred),
         Term::Sort(crate::Sort::Type(crate::Level::Constant(1)))
     );
-    let proposition = arena.insert(Term::Squash { ty: a });
+    let proposition = arena.insert(Term::Squash { ty: domain_type });
     let boxed = arena.insert(Term::Box { ty: proposition });
-    let inner = pi(&mut arena, boxed, a_under_x);
+    let inner = pi(&mut arena, boxed, domain_under_binder);
     let composed = pi(&mut arena, universe, inner);
     let inferred = infer_type(
         &mut arena,
@@ -525,7 +525,7 @@ fn binder_formation_restores_the_exact_prefix_between_children() {
         arena.get(inferred),
         Term::Sort(crate::Sort::Type(crate::Level::Constant(1)))
     );
-    let invalid = pi(&mut arena, a, universe);
+    let invalid = pi(&mut arena, domain_type, universe);
     assert_eq!(
         infer_type(
             &mut arena,
@@ -539,7 +539,7 @@ fn binder_formation_restores_the_exact_prefix_between_children() {
         })
     );
     let two = super::two(&mut arena);
-    let invalid_sort = pi(&mut arena, two, a);
+    let invalid_sort = pi(&mut arena, two, domain_type);
     assert!(
         matches!(
             infer_type(

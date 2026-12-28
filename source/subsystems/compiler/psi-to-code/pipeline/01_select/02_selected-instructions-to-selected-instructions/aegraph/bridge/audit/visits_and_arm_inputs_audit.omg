@@ -182,17 +182,17 @@ public data ArmSlotEntry [copy] {
 machine append_arm_slot(
     entries: @mutable [ArmSlotEntry],
     count: @mutable u64,
-    loc: ArmArgumentLocation
+    location: ArmArgumentLocation
 ) -> u8 {
     let index: u64 = $count;
     let outcome: u8 = match index < entries.length {
         false -> VISIT_STATUS_CAPACITY,
         true -> {
             entries[index] = ArmSlotEntry {
-                register_number: loc.register_number,
-                has_scalar_source: loc.has_scalar_source,
-                source_value: loc.source_value,
-                source_scalar_tag: loc.source_scalar_tag
+                register_number: location.register_number,
+                has_scalar_source: location.has_scalar_source,
+                source_value: location.source_value,
+                source_scalar_tag: location.source_scalar_tag
             };
             $count = index + 1u64;
             VISIT_STATUS_OK
@@ -202,42 +202,42 @@ machine append_arm_slot(
 }
 
 machine classify_arm_location(
-    loc: ArmArgumentLocation,
+    location: ArmArgumentLocation,
     integers: @mutable [ArmSlotEntry],
     integer_count: @mutable u64,
     vectors: @mutable [ArmSlotEntry],
     vector_count: @mutable u64
 ) -> u8 {
-    let valid_kind: bool8 = loc.location_kind == ARM_LOC_REGISTER || loc.location_kind == ARM_LOC_INDIRECT_REG;
-    let number: u32 = loc.register_number;
+    let valid_kind: bool8 = location.location_kind == ARM_LOC_REGISTER || location.location_kind == ARM_LOC_INDIRECT_REG;
+    let number: u32 = location.register_number;
     let valid_x: bool8 = number <= 7u32 || (number >= 9u32 && number <= 15u32);
     transition true {
-        _ if loc.location_kind == ARM_LOC_STACK -> VISIT_STATUS_OK,
+        _ if location.location_kind == ARM_LOC_STACK -> VISIT_STATUS_OK,
         _ if !valid_kind -> VISIT_STATUS_UNKNOWN_ARM_REG,
-        _ if loc.bank_kind == ARM_BANK_X && valid_x -> append_arm_slot(integers, integer_count, loc),
-        _ if loc.bank_kind == ARM_BANK_V && number <= 7u32 -> append_arm_slot(vectors, vector_count, loc),
+        _ if location.bank_kind == ARM_BANK_X && valid_x -> append_arm_slot(integers, integer_count, location),
+        _ if location.bank_kind == ARM_BANK_V && number <= 7u32 -> append_arm_slot(vectors, vector_count, location),
         _ -> VISIT_STATUS_UNKNOWN_ARM_REG
     }
 }
 
 machine classify_arm_locations_loop(
-    locs: @[ArmArgumentLocation],
+    locations: @[ArmArgumentLocation],
     offset: u64,
     integers: @mutable [ArmSlotEntry],
     integer_count: @mutable u64,
     vectors: @mutable [ArmSlotEntry],
     vector_count: @mutable u64
 ) -> u8
-    requires offset <= locs.length
-    terminates by locs.length - offset
+    requires offset <= locations.length
+    terminates by locations.length - offset
 {
-    let outcome: u8 = match offset < locs.length {
+    let outcome: u8 = match offset < locations.length {
         false -> VISIT_STATUS_OK,
         true -> {
-            let status: u8 = classify_arm_location(locs[offset], integers, integer_count, vectors, vector_count);
+            let status: u8 = classify_arm_location(locations[offset], integers, integer_count, vectors, vector_count);
             match status != VISIT_STATUS_OK {
                 true -> status,
-                false -> classify_arm_locations_loop(locs, offset + 1u64, integers, integer_count, vectors, vector_count)
+                false -> classify_arm_locations_loop(locations, offset + 1u64, integers, integer_count, vectors, vector_count)
             }
         }
     };
@@ -255,11 +255,11 @@ machine slots_strictly_ascending_loop(
 {
     let outcome: bool8 = match cursor < count {
         true -> {
-            let next_idx: u64 = cursor + 1u64;
-            match next_idx < count {
+            let next_index: u64 = cursor + 1u64;
+            match next_index < count {
                 true ->
-                    match entries[cursor].register_number < entries[next_idx].register_number {
-                        true -> slots_strictly_ascending_loop(entries, next_idx, count),
+                    match entries[cursor].register_number < entries[next_index].register_number {
+                        true -> slots_strictly_ascending_loop(entries, next_index, count),
                         false -> false
                     },
                 false -> true
@@ -575,8 +575,8 @@ machine check_arm64_trailing_private_views(
     // Optional private X8 indirect result pointer `(class 0, view 16)`.
     match input_cursor < inputs_slice.length && input_cursor < 18446744073709551615u64 {
         true -> {
-            let cand: VisitInputView = inputs_slice[input_cursor];
-            match cand.has_fixed && cand.fixed_class == 0u32 && cand.fixed_view == 16u32 {
+            let candidate: VisitInputView = inputs_slice[input_cursor];
+            match candidate.has_fixed && candidate.fixed_class == 0u32 && candidate.fixed_view == 16u32 {
                 true -> {
                     input_cursor = input_cursor + 1u64;
                     private_views = 1u64;
@@ -587,15 +587,15 @@ machine check_arm64_trailing_private_views(
         false -> {}
     };
     // Optional trailing suspension owner X19 `(class 0, view 38)`.
-    let cur_rem: u64 = input_cursor;
-    let remaining: u64 = match inputs_slice.length >= cur_rem {
-        true -> inputs_slice.length - cur_rem,
+    let current_input_cursor: u64 = input_cursor;
+    let remaining: u64 = match inputs_slice.length >= current_input_cursor {
+        true -> inputs_slice.length - current_input_cursor,
         false -> 0u64
     };
     let outcome: ArmInputsSummary = match true {
         _ if remaining == 0u64 -> arm_summary(VISIT_STATUS_OK, checked_integers, checked_vectors, private_views, scalar_registers_count),
-        _ if remaining == 1u64 && cur_rem < inputs_slice.length -> {
-            let tail: VisitInputView = inputs_slice[cur_rem];
+        _ if remaining == 1u64 && current_input_cursor < inputs_slice.length -> {
+            let tail: VisitInputView = inputs_slice[current_input_cursor];
             let next_private: u64 = match private_views == 1u64 {
                 true -> 2u64,
                 false -> 1u64
@@ -875,12 +875,12 @@ machine record_call_block(
             },
         false -> {
             let bcount: u64 = $seen_block_count;
-            let reused_blk: bool8 = match bcount <= seen_blocks.length {
+            let reused_block: bool8 = match bcount <= seen_blocks.length {
                 true -> u32_prefix_contains_loop(@seen_blocks[..], 0u64, bcount, block_id),
                 false -> true
             };
             match true {
-                _ if reused_blk -> VISIT_STATUS_REUSED_CALL_BLOCK,
+                _ if reused_block -> VISIT_STATUS_REUSED_CALL_BLOCK,
                 _ if bcount < seen_blocks.length -> {
                     seen_blocks[bcount] = block_id;
                     $seen_block_count = bcount + 1u64;
@@ -908,11 +908,11 @@ machine check_matched_visit_call(
 ) -> u8 {
     let kind: u8 = site.site_kind;
     let kind_allowed: bool8 = is_term || kind == SITE_KIND_BARRIER || kind == SITE_KIND_SIDE_EFFECT || is_bypass_kind || (final_snapshot && kind == SITE_KIND_FINAL_INLINE);
-    let ops_mismatch: bool8 = call.op_count != site.op_count || (call.op_count > 0u8 && call.op0 != site.op0);
+    let operations_mismatch: bool8 = call.op_count != site.op_count || (call.op_count > 0u8 && call.op0 != site.op0);
     transition true {
         _ if call.is_terminator != is_term -> VISIT_STATUS_WRONG_TERMINATOR,
         _ if !kind_allowed -> VISIT_STATUS_INVALID_CALL_SITE_KIND,
-        _ if ops_mismatch -> VISIT_STATUS_WRONG_CALL_OPERATIONS,
+        _ if operations_mismatch -> VISIT_STATUS_WRONG_CALL_OPERATIONS,
         _ -> record_call_block(call.block_id, has_current_block, current_block, seen_blocks, seen_block_count)
     }
 }

@@ -135,16 +135,20 @@ public machine match_boolean_join_block(
     let outcome: JoinMatchResult = match header_ok {
         false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
         true -> {
-            let cmp_index: u64 = instructions.length - 1u64;
-            let cmp: BooleanChainInst = instructions[cmp_index];
+            let comparison_index: u64 = instructions.length - 1u64;
+            let cmp: BooleanChainInst = instructions[comparison_index];
             let cmp_ok: bool8 = cmp.kind == INST_COMPARE_I64_ZERO && cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
             match cmp_ok {
                 false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
                 true -> {
-                    let walk: CopyWalkResult = walk_copy_chain_to_zero(instructions, vreg_uses, cmp.source_register, cmp_index);
-                    let param_slot: u64 = walk.current_register as u64;
-                    let param_ok: bool8 = walk.valid && walk.current_register == block_param_register && param_slot < vreg_uses.length && vreg_uses[param_slot] == 1u32;
-                    JoinMatchResult { matched: param_ok, parameter_register: walk.current_register }
+                    let walk: CopyWalkResult = walk_copy_chain_to_zero(instructions, vreg_uses, cmp.source_register, comparison_index);
+                    let parameter_slot: u64 = walk.current_register as u64;
+                    let parameter_ok: bool8 = walk.valid && walk.current_register == block_param_register && parameter_slot < vreg_uses.length
+                        && vreg_uses[parameter_slot] == 1u32;
+                    JoinMatchResult {
+                        matched: parameter_ok,
+                        parameter_register: walk.current_register
+                    }
                 }
             }
         }
@@ -153,28 +157,32 @@ public machine match_boolean_join_block(
 
     machine walk_copy_chain_to_zero(
         instructions: @[BooleanChainInst],
-        vreg_uses: @[u32],
-        current_reg: u32,
+        virtual_register_uses: @[u32],
+        current_register: u32,
         scan_index: u64
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
         terminates by scan_index
     {
         let outcome: CopyWalkResult = match (scan_index == 0u64) {
-            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            true -> CopyWalkResult {
+                    valid: true,
+                    current_register: current_register,
+                    stop_index: 0u64
+                },
             false -> {
-                let prev_index: u64 = scan_index - 1u64;
-                let prev: BooleanChainInst = instructions[prev_index];
-                let reg_slot: u64 = current_reg as u64;
-                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
-                    && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32;
+                let previous_index: u64 = scan_index - 1u64;
+                let previous: BooleanChainInst = instructions[previous_index];
+                let register_slot: u64 = current_register as u64;
+                let step_ok: bool8 = previous.kind == INST_COPY_I64 && previous.plain_operands && !previous.has_obligations && !previous.has_memory_access
+                    && previous.dest_register == current_register && register_slot < virtual_register_uses.length && virtual_register_uses[register_slot] == 1u32;
                 match step_ok {
                     false -> CopyWalkResult {
                             valid: false,
-                            current_register: current_reg,
+                            current_register: current_register,
                             stop_index: scan_index
                         },
-                    true -> walk_copy_chain_to_zero(instructions, vreg_uses, prev.source_register, prev_index)
+                    true -> walk_copy_chain_to_zero(instructions, virtual_register_uses, previous.source_register, previous_index)
                 }
             }
         };
@@ -201,10 +209,10 @@ public machine match_constant_join_predecessor(
                 true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
                 false -> {
                     let mat: BooleanChainInst = instructions[mat_index];
-                    let reg_slot: u64 = walk.current_register as u64;
+                    let register_slot: u64 = walk.current_register as u64;
                     let mat_ok: bool8 = mat.kind == INST_MATERIALIZE_I64 && mat.plain_operands && !mat.has_obligations && !mat.has_memory_access
-                        && mat.dest_register == walk.current_register && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_result_or_scratch_inst.length
-                        && vreg_result_or_scratch_inst[reg_slot] == mat.instruction_id;
+                        && mat.dest_register == walk.current_register && register_slot < vreg_uses.length && vreg_uses[register_slot] == 1u32
+                        && register_slot < vreg_result_or_scratch_inst.length && vreg_result_or_scratch_inst[register_slot] == mat.instruction_id;
                     ConstantPredMatchResult {
                         matched: mat_ok,
                         materialize_index: mat_index,
@@ -218,9 +226,9 @@ public machine match_constant_join_predecessor(
 
     machine walk_trailing_copies(
         instructions: @[BooleanChainInst],
-        vreg_uses: @[u32],
-        vreg_origin_inst: @[u32],
-        current_reg: u32,
+        virtual_register_uses: @[u32],
+        virtual_register_origin_instruction: @[u32],
+        current_register: u32,
         scan_index: u64
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
@@ -228,20 +236,26 @@ public machine match_constant_join_predecessor(
         terminates by scan_index
     {
         let outcome: CopyWalkResult = match (scan_index == 0u64) {
-            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            true -> CopyWalkResult {
+                    valid: true,
+                    current_register: current_register,
+                    stop_index: 0u64
+                },
             false -> {
-                let prev_index: u64 = scan_index - 1u64;
-                let prev: BooleanChainInst = instructions[prev_index];
-                let reg_slot: u64 = current_reg as u64;
-                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
-                    && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_origin_inst.length && vreg_origin_inst[reg_slot] == prev.instruction_id;
+                let previous_index: u64 = scan_index - 1u64;
+                let previous: BooleanChainInst = instructions[previous_index];
+                let register_slot: u64 = current_register as u64;
+                let step_ok: bool8 = previous.kind == INST_COPY_I64 && previous.plain_operands && !previous.has_obligations && !previous.has_memory_access
+                    && previous.dest_register == current_register && register_slot < virtual_register_uses.length && virtual_register_uses[register_slot] == 1u32
+                    && register_slot < virtual_register_origin_instruction.length && virtual_register_origin_instruction[register_slot] == previous.instruction_id;
                 match step_ok {
                     false -> CopyWalkResult {
                             valid: true,
-                            current_register: current_reg,
+                            current_register: current_register,
                             stop_index: scan_index
                         },
-                    true -> walk_trailing_copies(instructions, vreg_uses, vreg_origin_inst, prev.source_register, prev_index)
+                    true ->
+                        walk_trailing_copies(instructions, virtual_register_uses, virtual_register_origin_instruction, previous.source_register, previous_index)
                 }
             }
         };
@@ -302,9 +316,9 @@ public machine plan_materialized_boolean_branch_fusion(
                                                 0u64,
                                                 cmp_zero_index
                                             );
-                                            let mat_reg_slot: u64 = walk.current_register as u64;
-                                            let mat_is_dead: bool8 = dead_info.all_copies_dead && !mat.has_obligations && mat_reg_slot < vreg_uses.length
-                                                && vreg_uses[mat_reg_slot] == 1u32 && mat_reg_slot < vreg_result_inst.length && vreg_result_inst[mat_reg_slot] == mat.instruction_id;
+                                            let mat_register_slot: u64 = walk.current_register as u64;
+                                            let mat_is_dead: bool8 = dead_info.all_copies_dead && !mat.has_obligations && mat_register_slot < vreg_uses.length
+                                                && vreg_uses[mat_register_slot] == 1u32 && mat_register_slot < vreg_result_inst.length && vreg_result_inst[mat_register_slot] == mat.instruction_id;
                                             let remove_from: u64 = match mat_is_dead {
                                                 true -> mat_index,
                                                 false ->
@@ -328,7 +342,7 @@ public machine plan_materialized_boolean_branch_fusion(
 
     machine walk_copies_plain(
         instructions: @[BooleanChainInst],
-        current_reg: u32,
+        current_register: u32,
         scan_index: u64
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
@@ -336,18 +350,22 @@ public machine plan_materialized_boolean_branch_fusion(
         terminates by scan_index
     {
         let outcome: CopyWalkResult = match (scan_index == 0u64) {
-            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            true -> CopyWalkResult {
+                    valid: true,
+                    current_register: current_register,
+                    stop_index: 0u64
+                },
             false -> {
-                let prev_index: u64 = scan_index - 1u64;
-                let prev: BooleanChainInst = instructions[prev_index];
-                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_memory_access && prev.dest_register == current_reg;
+                let previous_index: u64 = scan_index - 1u64;
+                let previous: BooleanChainInst = instructions[previous_index];
+                let step_ok: bool8 = previous.kind == INST_COPY_I64 && previous.plain_operands && !previous.has_memory_access && previous.dest_register == current_register;
                 match step_ok {
                     false -> CopyWalkResult {
                             valid: true,
-                            current_register: current_reg,
+                            current_register: current_register,
                             stop_index: scan_index
                         },
-                    true -> walk_copies_plain(instructions, prev.source_register, prev_index)
+                    true -> walk_copies_plain(instructions, previous.source_register, previous_index)
                 }
             }
         };
@@ -356,8 +374,8 @@ public machine plan_materialized_boolean_branch_fusion(
 
     machine count_dead_copies(
         instructions: @[BooleanChainInst],
-        vreg_uses: @[u32],
-        vreg_result_inst: @[u32],
+        virtual_register_uses: @[u32],
+        virtual_register_result_instruction: @[u32],
         cursor: u64,
         copy_start: u64,
         dead_so_far: u64,
@@ -376,9 +394,9 @@ public machine plan_materialized_boolean_branch_fusion(
             false -> {
                 let copy_index: u64 = cursor - 1u64;
                 let row: BooleanChainInst = instructions[copy_index];
-                let dst_slot: u64 = row.dest_register as u64;
-                let is_dead: bool8 = !row.has_obligations && dst_slot < vreg_uses.length && vreg_uses[dst_slot] == 1u32 && dst_slot < vreg_result_inst.length
-                    && vreg_result_inst[dst_slot] == row.instruction_id;
+                let destination_slot: u64 = row.dest_register as u64;
+                let is_dead: bool8 = !row.has_obligations && destination_slot < virtual_register_uses.length && virtual_register_uses[destination_slot] == 1u32
+                    && destination_slot < virtual_register_result_instruction.length && virtual_register_result_instruction[destination_slot] == row.instruction_id;
                 match is_dead {
                     false -> DeadCopyCountResult {
                             dead_copies: dead_so_far,
@@ -390,7 +408,15 @@ public machine plan_materialized_boolean_branch_fusion(
                             true -> dead_so_far + 1u64,
                             false -> dead_so_far
                         };
-                        count_dead_copies(instructions, vreg_uses, vreg_result_inst, copy_index, copy_start, next_dead, copy_index)
+                        count_dead_copies(
+                            instructions,
+                            virtual_register_uses,
+                            virtual_register_result_instruction,
+                            copy_index,
+                            copy_start,
+                            next_dead,
+                            copy_index
+                        )
                     }
                 }
             }

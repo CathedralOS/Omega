@@ -1527,7 +1527,7 @@ fn expand_displaced_stores(
             StructuralMultiplicity,
         )>,
     > = Vec::new();
-    let mut mutable_borrow_params = arena::EpochMarks::new(0);
+    let mut mutable_borrow_parameters = arena::EpochMarks::new(0);
     for (machine_index, machine) in module.machines.iter().enumerate() {
         if finished_slots.get(machine_index).copied().unwrap_or(false) {
             continue;
@@ -1541,7 +1541,7 @@ fn expand_displaced_stores(
         let place_count = machine.structural_places.len();
         place_info.clear();
         place_info.resize(place_count, None);
-        mutable_borrow_params.clear_and_resize(place_count);
+        mutable_borrow_parameters.clear_and_resize(place_count);
         for parameter in machine
             .structural_parameters
             .iter()
@@ -1553,7 +1553,7 @@ fn expand_displaced_stores(
             {
                 place_info[slot] = Some((parameter.structural_type, parameter.multiplicity));
                 if parameter.access == StructuralAccess::MutableBorrow {
-                    mutable_borrow_params.mark(slot as u32);
+                    mutable_borrow_parameters.mark(slot as u32);
                 }
             }
         }
@@ -1578,11 +1578,11 @@ fn expand_displaced_stores(
                 continue;
             };
             let crosses_referent = path.contains(&StructuralPathSegment::Referent);
-            let is_mutable_borrow_param = !crosses_referent
+            let is_mutable_borrow_parameter = !crosses_referent
                 && usize::try_from(destination.get() - 1)
                     .ok()
-                    .is_some_and(|slot| mutable_borrow_params.is_marked(slot as u32));
-            let borrowed_window = is_mutable_borrow_param || crosses_referent;
+                    .is_some_and(|slot| mutable_borrow_parameters.is_marked(slot as u32));
+            let borrowed_window = is_mutable_borrow_parameter || crosses_referent;
             if terminal_semantics::structural_store_value_admitted(
                 machine,
                 &type_index,
@@ -1912,10 +1912,10 @@ mod cleanup_tests {
             Terminator,
         };
 
-        let b1 = BlockId::new(1).unwrap();
-        let b2 = BlockId::new(2).unwrap();
-        let e1 = EdgeId::new(1).unwrap();
-        let e2 = EdgeId::new(2).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
+        let block_2 = BlockId::new(2).unwrap();
+        let edge_1 = EdgeId::new(1).unwrap();
+        let edge_2 = EdgeId::new(2).unwrap();
         let p_param = PlaceId::new(1).unwrap();
         let p_lit = PlaceId::new(2).unwrap();
         let p_rec = PlaceId::new(3).unwrap();
@@ -1998,10 +1998,10 @@ mod cleanup_tests {
             loan_completions: Default::default(),
             content_identity_reshuffles: Default::default(),
             content_partition_compositions: Default::default(),
-            entry: b1,
+            entry: block_1,
             blocks: vec![
                 Block {
-                    id: b1,
+                    id: block_1,
                     parameters: Default::default(),
                     erased_scalar_formals: Vec::new(),
                     erased_proof_formals: Vec::new(),
@@ -2048,8 +2048,8 @@ mod cleanup_tests {
                     ]
                     .into(),
                     terminator: Terminator::Jump {
-                        edge: e1,
-                        target: b2,
+                        edge: edge_1,
+                        target: block_2,
                         arguments: Vec::new(),
                         erased_arguments: Vec::new(),
                         erased_proof_arguments: Vec::new(),
@@ -2058,7 +2058,7 @@ mod cleanup_tests {
                     },
                 },
                 Block {
-                    id: b2,
+                    id: block_2,
                     parameters: Default::default(),
                     erased_scalar_formals: Vec::new(),
                     erased_proof_formals: Vec::new(),
@@ -2066,7 +2066,7 @@ mod cleanup_tests {
                     assembly_exit: None,
                     operations: Default::default(),
                     terminator: Terminator::ReturnUnit {
-                        edge: e2,
+                        edge: edge_2,
                         cleanup_actions: Vec::new(),
                     },
                 },
@@ -2078,37 +2078,37 @@ mod cleanup_tests {
         let always_borrowed = |_: PlaceId| true;
         let pure_machines = arena::IdSet::new();
 
-        // Positive: dead literal-backed record `p_rec` is untainted and unused after `b2`.
+        // Positive: dead literal-backed record `p_rec` is untainted and unused after `block_2`.
         assert!(successor_cleanup_places_all_dead_after_target(
             &machine,
-            &[(b2, p_rec)],
+            &[(block_2, p_rec)],
             &always_borrowed,
             &pure_machines,
         ));
         // Negative 1: machine parameter `p_param` fails closed.
         assert!(!successor_cleanup_places_all_dead_after_target(
             &machine,
-            &[(b2, p_param)],
+            &[(block_2, p_param)],
             &always_borrowed,
             &pure_machines,
         ));
         // Negative 2: dead reference `p_ref` derived from `p_param` is tainted and fails closed.
         assert!(!successor_cleanup_places_all_dead_after_target(
             &machine,
-            &[(b2, p_ref)],
+            &[(block_2, p_ref)],
             &always_borrowed,
             &pure_machines,
         ));
-        // Negative 3: `p_rec` still referenced in `b2` fails closed.
+        // Negative 3: `p_rec` still referenced in `block_2` fails closed.
         machine.blocks[1].terminator = Terminator::ReturnStructural {
-            edge: e2,
+            edge: edge_2,
             source: p_rec,
             returned_claims: Vec::new(),
             cleanup_actions: Vec::new(),
         };
         assert!(!successor_cleanup_places_all_dead_after_target(
             &machine,
-            &[(b2, p_rec)],
+            &[(block_2, p_rec)],
             &always_borrowed,
             &pure_machines,
         ));

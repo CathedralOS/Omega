@@ -1,8 +1,8 @@
 // Tests for Stage 06 premise-order CSR difference graph and counterexample solver.
 
-use counterexample.omg as ce;
-use ordering.omg as ep;
-use premise_order.omg as po;
+use counterexample.omg;
+use ordering.omg;
+use premise_order.omg;
 
 public trait OrderingTests {
     machine run()
@@ -30,25 +30,25 @@ public machine test_shifted_chain_and_equality_reversal()
 {
     // Nodes: 0 = Zero, 1 = a, 2 = b, 3 = c (all i64).
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_I64,
-        |po|::CARRIER_I64,
-        |po|::CARRIER_I64
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_I64,
+        |premise_order|::CARRIER_I64,
+        |premise_order|::CARRIER_I64
     ];
     // Facts:
     //   0: a + 2 <= b   (weight +2 from a -> b)
     //   1: c == b + 4   (forward c -> b weight -4; reversed b -> c weight +4)
-    let raw_edges: [|po|::OrderEdge; 2] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 2i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let raw_edges: [|premise_order|::OrderEdge; 2] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 2i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 0u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 4i64 },
-            relation: |po|::REL_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 4i64 },
+            relation: |premise_order|::REL_EQUAL,
             fact_index: 1u64
         }
     ];
@@ -56,11 +56,11 @@ public machine test_shifted_chain_and_equality_reversal()
     mutable in_counts: [u64; 4];
     mutable out_offsets: [u64; 5];
     mutable in_offsets: [u64; 5];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 4];
-    let meta: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @raw_edges[..],
         2u64,
         @carriers[..],
@@ -71,31 +71,31 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    assert_true(meta.out_edge_count == 3u64);
-    assert_true(meta.positive_start_count == 2u64);
-    assert_true(meta.active_subject_count == 3u64);
+    assert_true(metadata.out_edge_count == 3u64);
+    assert_true(metadata.positive_start_count == 2u64);
+    assert_true(metadata.active_subject_count == 3u64);
 
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
     mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
-    mutable steps: [|po|::Step; 16];
-    mutable out_steps: [|po|::Step; 16];
-    mutable back_steps: [|po|::Step; 16];
+    mutable steps: [|premise_order|::Step; 16];
+    mutable out_steps: [|premise_order|::Step; 16];
+    mutable back_steps: [|premise_order|::Step; 16];
     mutable cycle_scratch: [u64; 4];
 
     // Goal: a + 5 < c  (required weight = 6; path gives 2 + 4 = 6).
-    let goal_ok: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 5i64 },
-        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |po|::REL_LESS_THAN,
+    let goal_ok: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 5i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_THAN,
         fact_index: 99u64
     };
-    let second_value: |po|::SearchResult = |po|::meet_at_zero_search(
+    let second_value: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -114,7 +114,7 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(second_value.kind == |po|::SEARCH_PATH);
+    assert_true(second_value.kind == |premise_order|::SEARCH_PATH);
     assert_true(second_value.step_count == 2u64);
     assert_true(second_value.distance == 6i64);
     assert_true(out_steps[0u64].fact_or_subject == 0u64);
@@ -123,13 +123,13 @@ public machine test_shifted_chain_and_equality_reversal()
     assert_true(out_steps[1u64].reverse);
 
     // Ordinary goal `a < c` triggers ordinary_only -> NeedsOffsets fallback and still succeeds.
-    let goal_ord: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |po|::REL_LESS_THAN,
+    let goal_ord: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_THAN,
         fact_index: 100u64
     };
-    let r2: |po|::SearchResult = |po|::meet_at_zero_search(
+    let r2: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -148,17 +148,17 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(r2.kind == |po|::SEARCH_PATH);
+    assert_true(r2.kind == |premise_order|::SEARCH_PATH);
     assert_true(r2.distance == 6i64);
 
     // Unprovable goal: a + 7 <= c (requires 7 > 6).
-    let goal_too_tight: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 7i64 },
-        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_too_tight: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 7i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 101u64
     };
-    let r3: |po|::SearchResult = |po|::meet_at_zero_search(
+    let third_search_result: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -177,17 +177,17 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(r3.kind == |po|::SEARCH_UNREACHABLE);
+    assert_true(third_search_result.kind == |premise_order|::SEARCH_UNREACHABLE);
 
     // Unrecognized relation tag must return absent instead of falling through as <=.
-    let bad_rel: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
+    let bad_rel: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
         relation: 99u64,
         fact_index: 102u64
     };
-    let bad_req: |po|::OptI64 = |po|::edge_required(bad_rel);
-    assert_true(!bad_req.present);
+    let invalid_requirement: |premise_order|::OptI64 = |premise_order|::edge_required(bad_rel);
+    assert_true(!invalid_requirement.present);
 }
 
 // 2. Meet-at-zero bidirectional search through constants and integer carrier bounds.
@@ -197,25 +197,25 @@ public machine test_meet_at_zero_and_carriers()
 {
     // Nodes: 0 = Zero, 1 = x (u8: [0, 255]), 2 = y (i8: [-128, 127]), 3 = z (u8).
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_I8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_I8,
+        |premise_order|::CARRIER_U8
     ];
     // Facts:
     //   0: x <= 5    (x -> Zero, weight -5)
     //   1: 10 <= z   (Zero -> z, weight +10)
-    let raw_edges: [|po|::OrderEdge; 2] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 5i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let raw_edges: [|premise_order|::OrderEdge; 2] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 5i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 0u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 10i64 },
-            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
+            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 1u64
         }
     ];
@@ -223,11 +223,11 @@ public machine test_meet_at_zero_and_carriers()
     mutable in_counts: [u64; 4];
     mutable out_offsets: [u64; 5];
     mutable in_offsets: [u64; 5];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 4];
-    _ = |po|::build_order_graph(
+    _ = |premise_order|::build_order_graph(
         @raw_edges[..],
         2u64,
         @carriers[..],
@@ -238,28 +238,28 @@ public machine test_meet_at_zero_and_carriers()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
 
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
     mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
-    mutable steps: [|po|::Step; 16];
-    mutable out_steps: [|po|::Step; 16];
-    mutable back_steps: [|po|::Step; 16];
+    mutable steps: [|premise_order|::Step; 16];
+    mutable out_steps: [|premise_order|::Step; 16];
+    mutable back_steps: [|premise_order|::Step; 16];
     mutable cycle_scratch: [u64; 4];
 
     // x <= 5 and 10 <= z => x + 5 <= z (meet at Zero: -5 + 10 = +5).
-    let goal_xz: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 5i64 },
-        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_xz: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 5i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let rxz: |po|::SearchResult = |po|::meet_at_zero_search(
+    let rxz: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -278,18 +278,18 @@ public machine test_meet_at_zero_and_carriers()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(rxz.kind == |po|::SEARCH_PATH);
+    assert_true(rxz.kind == |premise_order|::SEARCH_PATH);
     assert_true(rxz.step_count == 2u64);
     assert_true(rxz.distance == 5i64);
 
     // Carrier bounds: y: i8 (<= 127) and x: u8 (>= 0) => y <= x + 127 (required -127, got -127 + 0).
-    let goal_yx: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: 1u64, offset: 127i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_yx: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 1u64, offset: 127i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let ryx: |po|::SearchResult = |po|::meet_at_zero_search(
+    let ryx: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -308,11 +308,11 @@ public machine test_meet_at_zero_and_carriers()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(ryx.kind == |po|::SEARCH_PATH);
+    assert_true(ryx.kind == |premise_order|::SEARCH_PATH);
     assert_true(ryx.step_count == 2u64);
     assert_true(ryx.distance == -127i64);
-    assert_true(out_steps[0u64].premise_kind == |po|::PREMISE_CARRIER_UPPER);
-    assert_true(out_steps[1u64].premise_kind == |po|::PREMISE_CARRIER_LOWER);
+    assert_true(out_steps[0u64].premise_kind == |premise_order|::PREMISE_CARRIER_UPPER);
+    assert_true(out_steps[1u64].premise_kind == |premise_order|::PREMISE_CARRIER_LOWER);
 }
 
 // 3. Contradiction search: 3-node strict cycle + carrier-bound contradiction.
@@ -321,29 +321,29 @@ public machine test_positive_cycle_contradiction()
     crashes? Trap
 {
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8
     ];
     // Facts: a < b, b < c, c <= a -> positive cycle of weight +2!
-    let raw_edges: [|po|::OrderEdge; 3] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+    let raw_edges: [|premise_order|::OrderEdge; 3] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 10u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 11u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 12u64
         }
     ];
@@ -351,11 +351,11 @@ public machine test_positive_cycle_contradiction()
     mutable in_counts: [u64; 4];
     mutable out_offsets: [u64; 5];
     mutable in_offsets: [u64; 5];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 4];
-    let meta: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @raw_edges[..],
         3u64,
         @carriers[..],
@@ -366,29 +366,29 @@ public machine test_positive_cycle_contradiction()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
 
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
     mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
-    mutable steps: [|po|::Step; 32];
-    mutable out_steps: [|po|::Step; 16];
+    mutable steps: [|premise_order|::Step; 32];
+    mutable out_steps: [|premise_order|::Step; 16];
     mutable cycle_scratch: [u64; 4];
 
-    assert_true(meta.positive_start_count <= 8u64);
-    assert_true(meta.active_subject_count <= 4u64);
-    let count: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(metadata.positive_start_count <= 8u64);
+    assert_true(metadata.active_subject_count <= 4u64);
+    let count: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
-        meta.positive_start_count,
+        @positive_edge_starts[..],
+        metadata.positive_start_count,
         @active_subjects[..],
-        meta.active_subject_count,
+        metadata.active_subject_count,
         4u64,
         @mutable frontier[..],
         @mutable next_frontier[..],
@@ -399,12 +399,12 @@ public machine test_positive_cycle_contradiction()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(count.kind == |po|::SEARCH_CYCLE);
+    assert_true(count.kind == |premise_order|::SEARCH_CYCLE);
     assert_true(count.step_count == 3u64);
 
     // Carrier-bound contradiction: x: u8 (0..=255) and 300 <= x (Zero -> x weight +300; x -> Zero weight -255 => +45 cycle!).
-    let raw_carrier_contra: [|po|::OrderEdge; 1] = [|po|::OrderEdge { left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 300i64 }, right: |po|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |po|::REL_LESS_OR_EQUAL, fact_index: 42u64, }];
-    let meta2: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let raw_carrier_contra: [|premise_order|::OrderEdge; 1] = [|premise_order|::OrderEdge { left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 300i64 }, right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |premise_order|::REL_LESS_OR_EQUAL, fact_index: 42u64, }];
+    let second_order_graph_metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @raw_carrier_contra[..],
         1u64,
         @carriers[..],
@@ -415,19 +415,19 @@ public machine test_positive_cycle_contradiction()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    assert_true(meta2.positive_start_count <= 8u64);
-    assert_true(meta2.active_subject_count <= 4u64);
-    let c2: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(second_order_graph_metadata.positive_start_count <= 8u64);
+    assert_true(second_order_graph_metadata.active_subject_count <= 4u64);
+    let search_result: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
-        meta2.positive_start_count,
+        @positive_edge_starts[..],
+        second_order_graph_metadata.positive_start_count,
         @active_subjects[..],
-        meta2.active_subject_count,
+        second_order_graph_metadata.active_subject_count,
         4u64,
         @mutable frontier[..],
         @mutable next_frontier[..],
@@ -438,21 +438,21 @@ public machine test_positive_cycle_contradiction()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(c2.kind == |po|::SEARCH_CYCLE);
-    assert_true(c2.step_count == 2u64);
+    assert_true(search_result.kind == |premise_order|::SEARCH_CYCLE);
+    assert_true(search_result.step_count == 2u64);
 }
 
 public machine test_strict_edge_checks_the_final_weight()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    mutable edges: [|ce|::DiffEdge; 1];
-    let lower: |ce|::OrderTerm = |ce|::OrderTerm { node: 0, offset: -1 };
-    let upper: |ce|::OrderTerm = |ce|::OrderTerm { node: 1, offset: |po|::I64_MAX_VAL };
-    let result: |ce|::EdgePushResult = |ce|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, true);
-    assert_true(result.ok && result.edge_count == 1 && edges[0].weight == |po|::I64_MAX_VAL);
+    mutable edges: [|counterexample|::DiffEdge; 1];
+    let lower: |counterexample|::OrderTerm = |counterexample|::OrderTerm { node: 0, offset: -1 };
+    let upper: |counterexample|::OrderTerm = |counterexample|::OrderTerm { node: 1, offset: |premise_order|::I64_MAX_VAL };
+    let result: |counterexample|::EdgePushResult = |counterexample|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, true);
+    assert_true(result.ok && result.edge_count == 1 && edges[0].weight == |premise_order|::I64_MAX_VAL);
     assert_true(edges[0].from == 1 && edges[0].to == 0);
-    let too_large: |ce|::EdgePushResult = |ce|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, false);
+    let too_large: |counterexample|::EdgePushResult = |counterexample|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, false);
     assert_true(!too_large.ok && too_large.edge_count == 0);
 }
 
@@ -460,17 +460,17 @@ public machine test_equality_never_leaves_a_single_direction()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    mutable edges: [|ce|::DiffEdge; 2];
+    mutable edges: [|counterexample|::DiffEdge; 2];
     edges[0].weight = 73;
-    mutable atom: |ce|::OrderAtom = |ce|::OrderAtom {
-        left: |ce|::OrderTerm { node: 1, offset: 0 },
-        right: |ce|::OrderTerm { node: 0, offset: 2 },
-        relation: |ce|::ATOM_EQUAL
+    mutable atom: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { node: 1, offset: 0 },
+        right: |counterexample|::OrderTerm { node: 0, offset: 2 },
+        relation: |counterexample|::ATOM_EQUAL
     };
-    let short: |ce|::EdgePushResult = |ce|::add_atom_edges(@mutable edges[..1], 0, 2, atom);
+    let short: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..1], 0, 2, atom);
     assert_true(!short.ok && short.edge_count == 0 && edges[0].weight == 73);
-    atom.right.offset = |po|::I64_MIN_VAL;
-    let overflow: |ce|::EdgePushResult = |ce|::add_atom_edges(@mutable edges[..], 0, 2, atom);
+    atom.right.offset = |premise_order|::I64_MIN_VAL;
+    let overflow: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..], 0, 2, atom);
     assert_true(!overflow.ok && overflow.edge_count == 0 && edges[0].weight == 73);
 }
 
@@ -478,14 +478,14 @@ public machine test_equality_tries_the_representable_reverse_order()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    mutable edges: [|ce|::DiffEdge; 1];
+    mutable edges: [|counterexample|::DiffEdge; 1];
     mutable assignment: [i64; 2];
-    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
-        left: |ce|::OrderTerm { node: 1, offset: |po|::I64_MAX_VAL },
-        right: |ce|::OrderTerm { node: 0, offset: -1 },
-        relation: |ce|::ATOM_EQUAL
+    let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { node: 1, offset: |premise_order|::I64_MAX_VAL },
+        right: |counterexample|::OrderTerm { node: 0, offset: -1 },
+        relation: |counterexample|::ATOM_EQUAL
     };
-    assert_true(|ce|::violate_goal(@mutable edges[..], 0, 2, goal, @mutable assignment[..]));
+    assert_true(|counterexample|::violate_goal(@mutable edges[..], 0, 2, goal, @mutable assignment[..]));
     assert_true(assignment[0] == 0 && assignment[1] == 0);
 }
 
@@ -493,21 +493,37 @@ public machine test_failed_weighted_projection_preserves_edges()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
     mutable lower: [i64; 2];
-    mutable edges: [|ce|::DiffEdge; 2];
+    mutable edges: [|counterexample|::DiffEdge; 2];
     edges[0].weight = 73;
     edges[1].weight = -73;
-    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
-        left: |ce|::OrderTerm { offset: |po|::I64_MAX_VAL, .. },
-        relation: |ce|::ATOM_LESS_THAN,
+    let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { offset: |premise_order|::I64_MAX_VAL, .. },
+        relation: |counterexample|::ATOM_LESS_THAN,
         ..
     };
-    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm { node: 1, offset: 1, coefficient: 1, on_left: true };
-    let overflow: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 0, @carriers[..], 2, goal, @mutable lower[..]);
+    let scaled: |counterexample|::WeightedTerm = |counterexample|::WeightedTerm { node: 1, offset: 1, coefficient: 1, on_left: true };
+    let overflow: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
+        scaled,
+        @mutable edges[..],
+        0,
+        @carriers[..],
+        2,
+        goal,
+        @mutable lower[..]
+    );
     assert_true(!overflow.ok && overflow.edge_count == 0 && overflow.goal.left.offset == goal.left.offset);
     assert_true(edges[0].weight == 73 && edges[1].weight == -73);
-    let full: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..1], 0, @carriers[..], 2, |ce|::OrderAtom { .. }, @mutable lower[..]);
+    let full: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
+        scaled,
+        @mutable edges[..1],
+        0,
+        @carriers[..],
+        2,
+        |counterexample|::OrderAtom { .. },
+        @mutable lower[..]
+    );
     assert_true(!full.ok && full.edge_count == 0 && edges[0].weight == 73);
 }
 
@@ -515,23 +531,31 @@ public machine test_only_the_final_weighted_offset_must_fit()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
     mutable lower: [i64; 2];
-    mutable edges: [|ce|::DiffEdge; 3];
-    edges[0] = |ce|::DiffEdge { from: 1, to: 0, weight: -1 };
+    mutable edges: [|counterexample|::DiffEdge; 3];
+    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -1 };
     // (1 + i64::MAX) * 1 + i64::MIN = 0. The intermediate sum needs 65 bits.
-    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm {
+    let scaled: |counterexample|::WeightedTerm = |counterexample|::WeightedTerm {
         node: 1,
-        offset: |po|::I64_MAX_VAL,
+        offset: |premise_order|::I64_MAX_VAL,
         coefficient: 1,
         on_left: true
     };
-    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
-        left: |ce|::OrderTerm { offset: |po|::I64_MIN_VAL, .. },
-        relation: |ce|::ATOM_LESS_OR_EQUAL,
+    let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { offset: |premise_order|::I64_MIN_VAL, .. },
+        relation: |counterexample|::ATOM_LESS_OR_EQUAL,
         ..
     };
-    let fixed: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 1, @carriers[..], 2, goal, @mutable lower[..]);
+    let fixed: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
+        scaled,
+        @mutable edges[..],
+        1,
+        @carriers[..],
+        2,
+        goal,
+        @mutable lower[..]
+    );
     assert_true(fixed.ok && fixed.fixed_value == 1 && fixed.goal.left.offset == 0);
 }
 
@@ -539,18 +563,26 @@ public machine test_large_weighted_projection_on_right()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    let carriers: [u64; 2] = [|premise_order|::CARRIER_NONE, |premise_order|::CARRIER_U16];
     mutable lower: [i64; 2];
-    mutable edges: [|ce|::DiffEdge; 3];
+    mutable edges: [|counterexample|::DiffEdge; 3];
     // The premise 2 <= count makes 2 the least feasible value.
-    edges[0] = |ce|::DiffEdge { from: 1, to: 0, weight: -2 };
-    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
-        left: |ce|::OrderTerm { offset: 4294967296, .. },
-        relation: |ce|::ATOM_LESS_THAN,
+    edges[0] = |counterexample|::DiffEdge { from: 1, to: 0, weight: -2 };
+    let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { offset: 4294967296, .. },
+        relation: |counterexample|::ATOM_LESS_THAN,
         ..
     };
-    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm { node: 1, offset: 0, coefficient: 2147483648, on_left: false };
-    let fixed: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 1, @carriers[..], 2, goal, @mutable lower[..]);
+    let scaled: |counterexample|::WeightedTerm = |counterexample|::WeightedTerm { node: 1, offset: 0, coefficient: 2147483648, on_left: false };
+    let fixed: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
+        scaled,
+        @mutable edges[..],
+        1,
+        @carriers[..],
+        2,
+        goal,
+        @mutable lower[..]
+    );
     assert_true(fixed.ok && fixed.edge_count == 3 && fixed.fixed_value == 2);
     assert_true(fixed.goal.right.offset == 4294967296 && fixed.goal.left.offset == goal.left.offset);
     assert_true(edges[1].from == 0 && edges[1].to == 1 && edges[1].weight == 2);
@@ -563,33 +595,37 @@ public machine test_counterexample_and_weighted_projection()
     crashes? Trap
 {
     // Nodes: 0 = Zero, 1 = rest (u16), 2 = count (u16).
-    let carriers: [u64; 3] = [|po|::CARRIER_NONE, |po|::CARRIER_U16, |po|::CARRIER_U16];
-    mutable edges: [|ce|::DiffEdge; 16];
-    let seeded: |ce|::EdgePushResult = |ce|::seed_carrier_edges(@carriers[..], 3u64, 0u64, @mutable edges[..], 0u64);
+    let carriers: [u64; 3] = [
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U16,
+        |premise_order|::CARRIER_U16
+    ];
+    mutable edges: [|counterexample|::DiffEdge; 16];
+    let seeded: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@carriers[..], 3u64, 0u64, @mutable edges[..], 0u64);
     assert_true(seeded.ok);
     assert_true(seeded.edge_count == 4u64);
 
     // Premise: count >= 10 (i.e. 10 <= count) and rest <= 50.
-    let second_param: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    let second_param: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
         seeded.edge_count,
         3u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 10i64 },
-            right: |ce|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
+            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
     assert_true(second_param.ok);
     assert_true(second_param.edge_count <= 16u64);
-    let p2: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    let p2: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
         second_param.edge_count,
         3u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 50i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
+            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 50i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
     assert_true(p2.ok);
@@ -599,16 +635,16 @@ public machine test_counterexample_and_weighted_projection()
     // Fix `count` at its least feasible value (10), folding `10 * 100 = 1000` into left offset:
     // reduced goal becomes `rest + 1000 <= 999`, which is violated by `rest = 0, count = 10`!
     mutable lower: [i64; 3];
-    let fixed: |ce|::WeightedFixResult = |ce|::fix_weighted_in(
-        |ce|::WeightedTerm { node: 2u64, offset: 0i64, coefficient: 100i64, on_left: true },
+    let fixed: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
+        |counterexample|::WeightedTerm { node: 2u64, offset: 0i64, coefficient: 100i64, on_left: true },
         @mutable edges[..],
         p2.edge_count,
         @carriers[..],
         3u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 999i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
+            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 999i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         },
         @mutable lower[..]
     );
@@ -618,41 +654,41 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(fixed.edge_count <= 16u64);
 
     mutable dist: [i64; 3];
-    let violated: bool8 = |ce|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable dist[..]);
+    let violated: bool8 = |counterexample|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable dist[..]);
     assert_true(violated);
     assert_true(dist[0u64] == 0i64);
     assert_true(dist[2u64] == 10i64);
-    let rest_val: i64 = dist[1u64];
-    match rest_val >= 0i64 && rest_val <= 50i64 {
-        true -> assert_true(rest_val + 1000i64 > 999i64),
+    let rest_value: i64 = dist[1u64];
+    match rest_value >= 0i64 && rest_value <= 50i64 {
+        true -> assert_true(rest_value + 1000i64 > 999i64),
         false -> {
             crash Trap;
         }
     };
 
     // Valid goal `count >= 10` (10 <= count) cannot be violated under the same premises.
-    let cannot_violate: bool8 = |ce|::violate_goal(
+    let cannot_violate: bool8 = |counterexample|::violate_goal(
         @mutable edges[..],
         p2.edge_count,
         3u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 10i64 },
-            right: |ce|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
+            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         },
         @mutable dist[..]
     );
     assert_true(!cannot_violate);
 
     // Equality goal `rest == 50` can be violated by the `<` orientation (`rest < 50`).
-    let eq_violated: bool8 = |ce|::violate_goal(
+    let eq_violated: bool8 = |counterexample|::violate_goal(
         @mutable edges[..],
         p2.edge_count,
         3u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 50i64 },
-            relation: |ce|::ATOM_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
+            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 50i64 },
+            relation: |counterexample|::ATOM_EQUAL
         },
         @mutable dist[..]
     );
@@ -663,26 +699,26 @@ public machine test_counterexample_and_weighted_projection()
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must still
     // run negative-cycle detection even though `node_count - 1 == 0` rounds ran.
-    let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
+    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
     mutable single_dist: [i64; 1];
-    assert_true(!|ce|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
+    assert_true(!|counterexample|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
 }
 
 public machine test_counterexample_rows_preserve_input_order()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let edges: [|ce|::DiffEdge; 4] = [
-        |ce|::DiffEdge { from: 2, to: 1, weight: 5 },
-        |ce|::DiffEdge { from: 1, to: 2, weight: 4 },
-        |ce|::DiffEdge { from: 2, to: 2, weight: 3 },
-        |ce|::DiffEdge { from: 1, to: 1, weight: 2 }
+    let edges: [|counterexample|::DiffEdge; 4] = [
+        |counterexample|::DiffEdge { from: 2, to: 1, weight: 5 },
+        |counterexample|::DiffEdge { from: 1, to: 2, weight: 4 },
+        |counterexample|::DiffEdge { from: 2, to: 2, weight: 3 },
+        |counterexample|::DiffEdge { from: 1, to: 1, weight: 2 }
     ];
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8
     ];
     mutable offsets: [u64; 5];
     mutable indices: [u64; 4];
@@ -690,7 +726,7 @@ public machine test_counterexample_rows_preserve_input_order()
     mutable queued: [bool8; 4];
     mutable worklist: [u64; 4];
     mutable distances: [i64; 4];
-    let solved: bool8 = |ep|::ordering_solve_spfa_csr(
+    let solved: bool8 = |ordering|::ordering_solve_spfa_csr(
         @edges[..],
         4,
         4,
@@ -704,7 +740,7 @@ public machine test_counterexample_rows_preserve_input_order()
     assert_true(solved);
     assert_true(offsets[0] == 0 && offsets[1] == 0 && offsets[2] == 2 && offsets[3] == 4 && offsets[4] == 4);
     assert_true(indices[0] == 1 && indices[1] == 3 && indices[2] == 0 && indices[3] == 2);
-    let minimum: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
+    let minimum: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
         @edges[..],
         4,
         @carriers[..],
@@ -731,70 +767,70 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     // Convergent DAG: 10 <= a, a + 5 <= b, b + 3 <= c, a + 2 <= c, c <= 100.
     // Tests multiple relaxations of `c` without triggering a false negative-cycle detection.
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U16,
-        |po|::CARRIER_U16,
-        |po|::CARRIER_U16
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U16,
+        |premise_order|::CARRIER_U16,
+        |premise_order|::CARRIER_U16
     ];
-    mutable edges: [|ce|::DiffEdge; 16];
-    let seeded: |ce|::EdgePushResult = |ce|::seed_carrier_edges(@carriers[..], 4u64, 0u64, @mutable edges[..], 0u64);
+    mutable edges: [|counterexample|::DiffEdge; 16];
+    let seeded: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@carriers[..], 4u64, 0u64, @mutable edges[..], 0u64);
     assert_true(seeded.ok);
-    let e1: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    let first_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
         seeded.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 10i64 },
-            right: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
+            right: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(e1.ok);
-    let e2: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    assert_true(first_edge_push_result.ok);
+    let second_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
-        e1.edge_count,
+        first_edge_push_result.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 1u64, offset: 5i64 },
-            right: |ce|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 1u64, offset: 5i64 },
+            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(e2.ok);
-    let e3: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    assert_true(second_edge_push_result.ok);
+    let third_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
-        e2.edge_count,
+        second_edge_push_result.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 2u64, offset: 3i64 },
-            right: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 2u64, offset: 3i64 },
+            right: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(e3.ok);
-    let e4: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    assert_true(third_edge_push_result.ok);
+    let fourth_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
-        e3.edge_count,
+        third_edge_push_result.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 1u64, offset: 2i64 },
-            right: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 1u64, offset: 2i64 },
+            right: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(e4.ok);
-    let e5: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    assert_true(fourth_edge_push_result.ok);
+    let fifth_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
-        e4.edge_count,
+        fourth_edge_push_result.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
-            right: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 100i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
+            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 100i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(e5.ok);
-    assert_true(e5.edge_count <= 16u64);
+    assert_true(fifth_edge_push_result.ok);
+    assert_true(fifth_edge_push_result.edge_count <= 16u64);
 
     mutable offsets: [u64; 5];
     mutable edge_indices: [u64; 16];
@@ -802,9 +838,9 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     mutable in_queue: [bool8; 4];
     mutable worklist: [u64; 4];
     mutable dist_spfa: [i64; 4];
-    let ok_spfa: bool8 = |ep|::ordering_solve_spfa_csr(
+    let ok_spfa: bool8 = |ordering|::ordering_solve_spfa_csr(
         @edges[..],
-        e5.edge_count,
+        fifth_edge_push_result.edge_count,
         4u64,
         @mutable offsets[..],
 
@@ -827,9 +863,9 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
 
     // Reverse CSR SPFA lower bound: a >= 10, b >= 15, c >= 18.
     mutable lower_spfa: [i64; 4];
-    let lo_c: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
+    let lo_c: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
         @edges[..],
-        e5.edge_count,
+        fifth_edge_push_result.edge_count,
         @carriers[..],
         4u64,
         3u64,
@@ -847,19 +883,19 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     assert_true(lower_spfa[2u64] == 15i64);
 
     // Add contradictory edge `c + 1 <= a` (negative cycle!) -> both forward and reverse SPFA reject.
-    let e_bad: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    let e_bad: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
         @mutable edges[..],
-        e5.edge_count,
+        fifth_edge_push_result.edge_count,
         4u64,
-        |ce|::OrderAtom {
-            left: |ce|::OrderTerm { node: 3u64, offset: 1i64 },
-            right: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
-            relation: |ce|::ATOM_LESS_OR_EQUAL
+        |counterexample|::OrderAtom {
+            left: |counterexample|::OrderTerm { node: 3u64, offset: 1i64 },
+            right: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
+            relation: |counterexample|::ATOM_LESS_OR_EQUAL
         }
     );
     assert_true(e_bad.ok);
     assert_true(e_bad.edge_count <= 16u64);
-    assert_true(!|ep|::ordering_solve_spfa_csr(
+    assert_true(!|ordering|::ordering_solve_spfa_csr(
         @edges[..],
         e_bad.edge_count,
         4u64,
@@ -871,7 +907,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         @mutable worklist[..],
         @mutable dist_spfa[..]
     ));
-    let lo_bad: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
+    let lo_bad: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
         @edges[..],
         e_bad.edge_count,
         @carriers[..],
@@ -886,18 +922,18 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         @mutable lower_spfa[..]
     );
     assert_true(!lo_bad.present);
-    let lo_bf_bad: |po|::OptI64 = |ce|::lower_endpoint(@edges[..], e_bad.edge_count, @carriers[..], 4u64, 3u64, @mutable lower_spfa[..]);
+    let lo_bf_bad: |premise_order|::OptI64 = |counterexample|::lower_endpoint(@edges[..], e_bad.edge_count, @carriers[..], 4u64, 3u64, @mutable lower_spfa[..]);
     assert_true(!lo_bf_bad.present);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
-    let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
+    let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
     mutable single_offsets: [u64; 2];
     mutable single_edges: [u64; 1];
     mutable single_lens: [u64; 1];
     mutable single_in_q: [bool8; 1];
     mutable single_q: [u64; 1];
     mutable single_dist: [i64; 1];
-    assert_true(!|ep|::ordering_solve_spfa_csr(
+    assert_true(!|ordering|::ordering_solve_spfa_csr(
         @self_loop[..],
         1u64,
         1u64,
@@ -912,8 +948,8 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
 }
 
 machine relax_reverse_subjects_loop(
-    table: @mutable |po|::SmallDistanceTable,
-    overflow_slots: @mutable [|po|::DistanceSlot],
+    table: @mutable |premise_order|::SmallDistanceTable,
+    overflow_slots: @mutable [|premise_order|::DistanceSlot],
     remaining: u64
 )
     requires overflow_slots.length > 0u64 && remaining <= 64u64
@@ -924,12 +960,17 @@ machine relax_reverse_subjects_loop(
         true -> {},
         false -> {
             let subject: u64 = remaining;
-            let second_value: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 10i64);
+            let second_value: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 10i64);
             assert_true(second_value.was_new && second_value.improved);
-            let r2: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 8i64);
+            let r2: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 8i64);
             assert_true(!r2.was_new && !r2.improved);
-            let r3: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 15i64);
-            assert_true(!r3.was_new && r3.improved);
+            let third_distance_relax_outcome: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(
+                table,
+                overflow_slots,
+                subject,
+                15i64
+            );
+            assert_true(!third_distance_relax_outcome.was_new && third_distance_relax_outcome.improved);
             relax_reverse_subjects_loop(table, overflow_slots, remaining - 1u64)
         }
     };
@@ -939,46 +980,46 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let edge_a: |po|::DirEdge = |po|::DirEdge {
+    let edge_a: |premise_order|::DirEdge = |premise_order|::DirEdge {
         neighbor: 0u64,
         weight: 1i64,
         fact_index: 11u64,
         reverse: false,
         ordinary: true
     };
-    let edge_b: |po|::DirEdge = |po|::DirEdge {
+    let edge_b: |premise_order|::DirEdge = |premise_order|::DirEdge {
         neighbor: 0u64,
         weight: -3i64,
         fact_index: 9u64,
         reverse: false,
         ordinary: true
     };
-    let edge_c: |po|::DirEdge = |po|::DirEdge {
+    let edge_c: |premise_order|::DirEdge = |premise_order|::DirEdge {
         neighbor: 0u64,
         weight: 2i64,
         fact_index: 12u64,
         reverse: false,
         ordinary: true
     };
-    let edge_d: |po|::DirEdge = |po|::DirEdge {
+    let edge_d: |premise_order|::DirEdge = |premise_order|::DirEdge {
         neighbor: 0u64,
         weight: 5i64,
         fact_index: 14u64,
         reverse: false,
         ordinary: true
     };
-    mutable rows: [|po|::OverflowDirEdgeRow; 4] = [
-        |po|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_a },
-        |po|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_b },
-        |po|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_c },
-        |po|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_d }
+    mutable rows: [|premise_order|::OverflowDirEdgeRow; 4] = [
+        |premise_order|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_a },
+        |premise_order|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_b },
+        |premise_order|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_c },
+        |premise_order|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_d }
     ];
-    mutable scratch: [|po|::OverflowDirEdgeRow; 4];
+    mutable scratch: [|premise_order|::OverflowDirEdgeRow; 4];
     mutable overflow_keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable overflow_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable overflow_edges: [|po|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
+    mutable overflow_edges: [|premise_order|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
 
-    let empty_summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let empty_summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         0u64,
         @mutable scratch[..],
@@ -988,7 +1029,7 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     );
     assert_true(empty_summary.key_count == 0u64 && empty_summary.edge_count == 0u64 && overflow_offsets[0u64] == 0u64);
 
-    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         4u64,
         @mutable scratch[..],
@@ -999,21 +1040,36 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     assert_true(summary.key_count == 2u64 && summary.edge_count == 4u64);
     assert_true(overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
 
-    let r20: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 20u64);
-    assert_true(r20.start == 0u64 && r20.end == 2u64);
+    let first_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @overflow_keys[..],
+        @overflow_offsets[..],
+        summary.key_count,
+        20u64
+    );
+    assert_true(first_slice_range_u64.start == 0u64 && first_slice_range_u64.end == 2u64);
     assert_true(overflow_edges[0u64].fact_index == 9u64 && overflow_edges[1u64].fact_index == 14u64);
 
-    let r50: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 50u64);
-    assert_true(r50.start == 2u64 && r50.end == 4u64);
+    let second_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @overflow_keys[..],
+        @overflow_offsets[..],
+        summary.key_count,
+        50u64
+    );
+    assert_true(second_slice_range_u64.start == 2u64 && second_slice_range_u64.end == 4u64);
     assert_true(overflow_edges[2u64].fact_index == 11u64 && overflow_edges[3u64].fact_index == 12u64);
 
-    let rmiss: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 99u64);
+    let rmiss: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @overflow_keys[..],
+        @overflow_offsets[..],
+        summary.key_count,
+        99u64
+    );
     assert_true(rmiss.start == rmiss.end);
 
     // SmallDistanceTable: inline fast path -> spill past 16 -> preserve prior improvements.
-    mutable table: |po|::SmallDistanceTable = |po|::small_distance_table_new();
-    let empty_slot: |po|::DistanceSlot = |po|::DistanceSlot { occupied: false, subject: 0u64, distance: 0i64 };
-    mutable slots: [|po|::DistanceSlot; 64] = [
+    mutable table: |premise_order|::SmallDistanceTable = |premise_order|::small_distance_table_new();
+    let empty_slot: |premise_order|::DistanceSlot = |premise_order|::DistanceSlot { occupied: false, subject: 0u64, distance: 0i64 };
+    mutable slots: [|premise_order|::DistanceSlot; 64] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -1083,7 +1139,7 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     assert_true(!table.spilled && table.inline_count == 16u64 && table.occupied_count == 16u64);
 
     // Undersized overflow table (8 slots for 16 inline entries) must fail closed without flipping `spilled`.
-    mutable tiny_slots: [|po|::DistanceSlot; 8] = [
+    mutable tiny_slots: [|premise_order|::DistanceSlot; 8] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -1093,16 +1149,16 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
         empty_slot,
         empty_slot
     ];
-    let spill_oob: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable tiny_slots[..], 99u64, 20i64);
+    let spill_oob: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable tiny_slots[..], 99u64, 20i64);
     assert_true(spill_oob.overflow && !table.spilled && table.occupied_count == 16u64);
 
-    let spill_new: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 99u64, 20i64);
+    let spill_new: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 99u64, 20i64);
     assert_true(!spill_new.overflow && spill_new.was_new && spill_new.improved && table.spilled && table.occupied_count == 17u64);
 
     // Earlier inline subject 5 keeps its improved distance (15) after spill.
-    let eq_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
+    let eq_after: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
     assert_true(!eq_after.overflow && !eq_after.was_new && !eq_after.improved);
-    let better_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
+    let better_after: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
     assert_true(!better_after.overflow && !better_after.was_new && better_after.improved);
 }
 
@@ -1110,15 +1166,15 @@ public machine test_wired_ordering_entrypoints()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let ok_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(40i64, 2i64);
+    let ok_sum: |premise_order|::OptI64 = |ordering|::ordering_checked_add_i64(40i64, 2i64);
     assert_true(ok_sum.present && ok_sum.value == 42i64);
-    let overflow_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(9223372036854775807i64, 1i64);
+    let overflow_sum: |premise_order|::OptI64 = |ordering|::ordering_checked_add_i64(9223372036854775807i64, 1i64);
     assert_true(!overflow_sum.present);
-    let min_i8: |po|::OptI64 = |ep|::ordering_carrier_min_i64(|po|::CARRIER_I8);
-    let max_i8: |po|::OptI64 = |ep|::ordering_carrier_max_i64(|po|::CARRIER_I8);
-    assert_true(min_i8.present && min_i8.value == -128i64);
-    assert_true(max_i8.present && max_i8.value == 127i64);
-    let unknown_min: |po|::OptI64 = |ep|::ordering_carrier_min_i64(999u64);
+    let minimum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_min_i64(|premise_order|::CARRIER_I8);
+    let maximum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_max_i64(|premise_order|::CARRIER_I8);
+    assert_true(minimum_i8.present && minimum_i8.value == -128i64);
+    assert_true(maximum_i8.present && maximum_i8.value == 127i64);
+    let unknown_min: |premise_order|::OptI64 = |ordering|::ordering_carrier_min_i64(999u64);
     assert_true(!unknown_min.present);
 }
 
@@ -1126,18 +1182,18 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let z_edge: |po|::DirEdge = |po|::DirEdge {
+    let z_edge: |premise_order|::DirEdge = |premise_order|::DirEdge {
         neighbor: 0u64,
         weight: 0i64,
         fact_index: 0u64,
         reverse: false,
         ordinary: true
     };
-    let z_row: |po|::OverflowDirEdgeRow = |po|::OverflowDirEdgeRow { value_id: 0u64, edge: z_edge };
-    mutable rows: [|po|::OverflowDirEdgeRow; 7] = [
-        |po|::OverflowDirEdgeRow {
+    let z_row: |premise_order|::OverflowDirEdgeRow = |premise_order|::OverflowDirEdgeRow { value_id: 0u64, edge: z_edge };
+    mutable rows: [|premise_order|::OverflowDirEdgeRow; 7] = [
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 1u64,
                 weight: 10i64,
                 fact_index: 101u64,
@@ -1145,9 +1201,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 2u64,
                 weight: 20i64,
                 fact_index: 102u64,
@@ -1155,9 +1211,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 3u64,
                 weight: 30i64,
                 fact_index: 103u64,
@@ -1165,9 +1221,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 100u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 4u64,
                 weight: 40i64,
                 fact_index: 104u64,
@@ -1175,9 +1231,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 5u64,
                 weight: 50i64,
                 fact_index: 105u64,
@@ -1185,9 +1241,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 6u64,
                 weight: 60i64,
                 fact_index: 106u64,
@@ -1195,9 +1251,9 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
                 ordinary: true
             }
         },
-        |po|::OverflowDirEdgeRow {
+        |premise_order|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge {
+            edge: |premise_order|::DirEdge {
                 neighbor: 7u64,
                 weight: 70i64,
                 fact_index: 107u64,
@@ -1206,12 +1262,12 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
             }
         }
     ];
-    mutable scratch: [|po|::OverflowDirEdgeRow; 7] = [z_row, z_row, z_row, z_row, z_row, z_row, z_row];
+    mutable scratch: [|premise_order|::OverflowDirEdgeRow; 7] = [z_row, z_row, z_row, z_row, z_row, z_row, z_row];
     mutable keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable edges: [|po|::DirEdge; 7] = [z_edge, z_edge, z_edge, z_edge, z_edge, z_edge, z_edge];
+    mutable edges: [|premise_order|::DirEdge; 7] = [z_edge, z_edge, z_edge, z_edge, z_edge, z_edge, z_edge];
 
-    let summary_empty: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary_empty: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         0u64,
         @mutable scratch[..],
@@ -1221,7 +1277,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     );
     assert_true(summary_empty.key_count == 0u64 && summary_empty.edge_count == 0u64 && offsets[0u64] == 0u64);
 
-    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],
@@ -1232,12 +1288,27 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(summary.key_count == 3u64 && summary.edge_count == 7u64);
     assert_true(keys[0u64] == 100u64 && keys[1u64] == 300u64 && keys[2u64] == 500u64);
 
-    let r100: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 100u64);
-    let r300: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 300u64);
-    let r500: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 500u64);
-    assert_true(r100.start == 0u64 && r100.end == 1u64);
-    assert_true(r300.start == 1u64 && r300.end == 4u64);
-    assert_true(r500.start == 4u64 && r500.end == 7u64);
+    let first_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @keys[..],
+        @offsets[..],
+        summary.key_count,
+        100u64
+    );
+    let second_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @keys[..],
+        @offsets[..],
+        summary.key_count,
+        300u64
+    );
+    let third_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+        @keys[..],
+        @offsets[..],
+        summary.key_count,
+        500u64
+    );
+    assert_true(first_slice_range_u64.start == 0u64 && first_slice_range_u64.end == 1u64);
+    assert_true(second_slice_range_u64.start == 1u64 && second_slice_range_u64.end == 4u64);
+    assert_true(third_slice_range_u64.start == 4u64 && third_slice_range_u64.end == 7u64);
 
     // Authored insertion order must be preserved inside each equal-value_id bucket.
     assert_true(edges[0u64].fact_index == 104u64);
@@ -1245,7 +1316,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(edges[4u64].fact_index == 101u64 && edges[5u64].fact_index == 103u64 && edges[6u64].fact_index == 106u64);
 
     // Re-running on already-sorted rows hits the O(N) fast path and yields identical CSR.
-    let summary_sorted: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary_sorted: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],
@@ -1262,29 +1333,29 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
     crashes? Trap
 {
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8
     ];
     // Graph: x <= 500 (1 -> 0, weight -500), y < z (2 -> 3, weight +1), z < y (3 -> 2, weight +1).
-    let raw_edges: [|po|::OrderEdge; 3] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 500i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let raw_edges: [|premise_order|::OrderEdge; 3] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 500i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 1u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 2u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 3u64
         }
     ];
@@ -1292,11 +1363,11 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
     mutable in_counts: [u64; 4];
     mutable out_offsets: [u64; 5];
     mutable in_offsets: [u64; 5];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 4];
-    _ = |po|::build_order_graph(
+    _ = |premise_order|::build_order_graph(
         @raw_edges[..],
         3u64,
         @carriers[..],
@@ -1307,30 +1378,30 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
 
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
     mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
-    mutable steps: [|po|::Step; 16];
-    mutable small_steps: [|po|::Step; 1];
-    mutable out_steps: [|po|::Step; 8];
-    mutable short_out_steps: [|po|::Step; 1];
-    mutable back_steps: [|po|::Step; 8];
+    mutable steps: [|premise_order|::Step; 16];
+    mutable small_steps: [|premise_order|::Step; 1];
+    mutable out_steps: [|premise_order|::Step; 8];
+    mutable short_out_steps: [|premise_order|::Step; 1];
+    mutable back_steps: [|premise_order|::Step; 8];
     mutable cycle_scratch: [u64; 4];
 
     // Forward carrier relaxation overflow: x <= 500 uses step 0 (-500), then u8 carrier (-255) needs step 1.
-    let goal_x_upper: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 255i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_x_upper: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 255i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let fwd_carrier_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+    let fwd_carrier_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1349,8 +1420,8 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(fwd_carrier_ok.kind == |po|::SEARCH_PATH);
-    let fwd_carrier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+    assert_true(fwd_carrier_ok.kind == |premise_order|::SEARCH_PATH);
+    let fwd_carrier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1369,16 +1440,16 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(fwd_carrier_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(fwd_carrier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Backward carrier relaxation overflow: 0 <= x fits with steps, overflows with 0 steps.
-    let goal_x_lower: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
-        right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_x_lower: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let bwd_carrier_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+    let bwd_carrier_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1397,8 +1468,8 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(bwd_carrier_ok.kind == |po|::SEARCH_PATH);
-    let bwd_carrier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+    assert_true(bwd_carrier_ok.kind == |premise_order|::SEARCH_PATH);
+    let bwd_carrier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1417,16 +1488,16 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(bwd_carrier_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(bwd_carrier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Cycle copy truncation in meet_at_zero_search: x <= y hits bwd cycle (y, z) of length 2.
-    let goal_xy: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_xy: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let cycle_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+    let cycle_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1445,8 +1516,8 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(cycle_ok.kind == |po|::SEARCH_CYCLE && cycle_ok.step_count == 2u64);
-    let cycle_truncated: |po|::SearchResult = |po|::meet_at_zero_search(
+    assert_true(cycle_ok.kind == |premise_order|::SEARCH_CYCLE && cycle_ok.step_count == 2u64);
+    let cycle_truncated: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1465,24 +1536,24 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(cycle_truncated.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(cycle_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Insufficient Zero path with later step overflow preserves SEARCH_OVERFLOW (never masks as UNREACHABLE).
-    let partial_edges: [|po|::OrderEdge; 2] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let partial_edges: [|premise_order|::OrderEdge; 2] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 10u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 11u64
         }
     ];
-    _ = |po|::build_order_graph(
+    _ = |premise_order|::build_order_graph(
         @partial_edges[..],
         2u64,
         @carriers[..],
@@ -1493,16 +1564,16 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    let goal_insufficient: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 1i64 },
-        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_insufficient: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 1i64 },
+        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let partial_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+    let partial_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1521,14 +1592,14 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(partial_overflow.kind == |po|::SEARCH_OVERFLOW);
-    let goal_exact_zero: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    assert_true(partial_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let goal_exact_zero: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let partial_proved: |po|::SearchResult = |po|::meet_at_zero_search(
+    let partial_proved: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1547,7 +1618,7 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(partial_proved.kind == |po|::SEARCH_PATH);
+    assert_true(partial_proved.kind == |premise_order|::SEARCH_PATH);
 }
 
 public machine test_contradiction_overflow_fails_closed()
@@ -1555,22 +1626,22 @@ public machine test_contradiction_overflow_fails_closed()
     crashes? Trap
 {
     let carriers: [u64; 4] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8
     ];
     // 300 <= x (u8 max 255): step 0 records Zero -> x, step 1 needs upper carrier x -> Zero.
-    let carrier_edges: [|po|::OrderEdge; 1] = [|po|::OrderEdge { left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 300i64 }, right: |po|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |po|::REL_LESS_OR_EQUAL, fact_index: 42u64 }];
+    let carrier_edges: [|premise_order|::OrderEdge; 1] = [|premise_order|::OrderEdge { left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 300i64 }, right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |premise_order|::REL_LESS_OR_EQUAL, fact_index: 42u64 }];
     mutable out_counts: [u64; 4];
     mutable in_counts: [u64; 4];
     mutable out_offsets: [u64; 5];
     mutable in_offsets: [u64; 5];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 4];
-    let meta_carrier: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let meta_carrier: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @carrier_edges[..],
         1u64,
         @carriers[..],
@@ -1581,26 +1652,26 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
-    mutable tiny_frontier: [|po|::FrontierEntry; 1];
-    mutable tiny_next_frontier: [|po|::FrontierEntry; 1];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
+    mutable tiny_frontier: [|premise_order|::FrontierEntry; 1];
+    mutable tiny_next_frontier: [|premise_order|::FrontierEntry; 1];
     mutable next_slot: [u64; 4];
     mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
-    mutable steps: [|po|::Step; 16];
-    mutable one_step: [|po|::Step; 1];
-    mutable out_steps: [|po|::Step; 8];
+    mutable steps: [|premise_order|::Step; 16];
+    mutable one_step: [|premise_order|::Step; 1];
+    mutable out_steps: [|premise_order|::Step; 8];
     mutable cycle_scratch: [u64; 4];
 
-    let upper_ok: |po|::SearchResult = |po|::contradiction_search(
+    let upper_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_carrier.positive_start_count,
         @active_subjects[..],
         meta_carrier.active_subject_count,
@@ -1614,12 +1685,12 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(upper_ok.kind == |po|::SEARCH_CYCLE);
-    let upper_overflow: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(upper_ok.kind == |premise_order|::SEARCH_CYCLE);
+    let upper_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_carrier.positive_start_count,
         @active_subjects[..],
         meta_carrier.active_subject_count,
@@ -1633,24 +1704,24 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(upper_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(upper_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Two distinct positive-start subjects with frontier length 1 must overflow instead of dropping one.
-    let two_starts: [|po|::OrderEdge; 2] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+    let two_starts: [|premise_order|::OrderEdge; 2] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 50u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 51u64
         }
     ];
-    let meta_two: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let meta_two: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @two_starts[..],
         2u64,
         @carriers[..],
@@ -1661,15 +1732,15 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
     assert_true(meta_two.positive_start_count == 2u64);
-    let seed_ok: |po|::SearchResult = |po|::contradiction_search(
+    let seed_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_two.positive_start_count,
         @active_subjects[..],
         meta_two.active_subject_count,
@@ -1683,12 +1754,12 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(seed_ok.kind == |po|::SEARCH_CYCLE);
-    let seed_overflow: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(seed_ok.kind == |premise_order|::SEARCH_CYCLE);
+    let seed_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_two.positive_start_count,
         @active_subjects[..],
         meta_two.active_subject_count,
@@ -1702,7 +1773,7 @@ public machine test_contradiction_overflow_fails_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(seed_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(seed_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 }
 
 public machine test_frontier_push_and_witness_truncation_fail_closed()
@@ -1710,30 +1781,30 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
     crashes? Trap
 {
     let carriers: [u64; 5] = [
-        |po|::CARRIER_NONE,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8,
-        |po|::CARRIER_U8
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8,
+        |premise_order|::CARRIER_U8
     ];
     // 1 <= 2, 1 <= 3, 3 <= 4: forward search from 1 pushes both 2 and 3 before reaching 4 in 2 steps.
-    let fwd_edges: [|po|::OrderEdge; 3] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let fwd_edges: [|premise_order|::OrderEdge; 3] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 1u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 2u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 4u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 4u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 3u64
         }
     ];
@@ -1741,11 +1812,11 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
     mutable in_counts: [u64; 5];
     mutable out_offsets: [u64; 6];
     mutable in_offsets: [u64; 6];
-    mutable out_edges: [|po|::DirEdge; 8];
-    mutable in_edges: [|po|::DirEdge; 8];
-    mutable pos_starts: [u64; 8];
+    mutable out_edges: [|premise_order|::DirEdge; 8];
+    mutable in_edges: [|premise_order|::DirEdge; 8];
+    mutable positive_edge_starts: [u64; 8];
     mutable active_subjects: [u64; 5];
-    _ = |po|::build_order_graph(
+    _ = |premise_order|::build_order_graph(
         @fwd_edges[..],
         3u64,
         @carriers[..],
@@ -1756,29 +1827,29 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    mutable frontier: [|po|::FrontierEntry; 8];
-    mutable next_frontier: [|po|::FrontierEntry; 8];
-    mutable tiny_frontier: [|po|::FrontierEntry; 1];
-    mutable tiny_next_frontier: [|po|::FrontierEntry; 1];
+    mutable frontier: [|premise_order|::FrontierEntry; 8];
+    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
+    mutable tiny_frontier: [|premise_order|::FrontierEntry; 1];
+    mutable tiny_next_frontier: [|premise_order|::FrontierEntry; 1];
     mutable next_slot: [u64; 5];
     mutable has_best: [bool8; 5];
     mutable best_dist: [i64; 5];
-    mutable steps: [|po|::Step; 16];
-    mutable out_steps: [|po|::Step; 8];
-    mutable short_out_steps: [|po|::Step; 1];
-    mutable back_steps: [|po|::Step; 8];
+    mutable steps: [|premise_order|::Step; 16];
+    mutable out_steps: [|premise_order|::Step; 8];
+    mutable short_out_steps: [|premise_order|::Step; 1];
+    mutable back_steps: [|premise_order|::Step; 8];
     mutable cycle_scratch: [u64; 5];
 
-    let goal_1_4: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |po|::Endpoint { subject: 4u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_1_4: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 4u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let fwd_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+    let fwd_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1797,9 +1868,9 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(fwd_ok.kind == |po|::SEARCH_PATH && fwd_ok.step_count == 2u64);
+    assert_true(fwd_ok.kind == |premise_order|::SEARCH_PATH && fwd_ok.step_count == 2u64);
 
-    let fwd_frontier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+    let fwd_frontier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1818,9 +1889,9 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(fwd_frontier_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(fwd_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 
-    let fwd_witness_truncated: |po|::SearchResult = |po|::meet_at_zero_search(
+    let fwd_witness_truncated: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1839,24 +1910,24 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(fwd_witness_truncated.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(fwd_witness_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // 2 <= 1 and 3 <= 1: backward search from 1 pushes both 2 and 3 into next_frontier.
-    let bwd_edges: [|po|::OrderEdge; 2] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+    let bwd_edges: [|premise_order|::OrderEdge; 2] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 10u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 11u64
         }
     ];
-    _ = |po|::build_order_graph(
+    _ = |premise_order|::build_order_graph(
         @bwd_edges[..],
         2u64,
         @carriers[..],
@@ -1867,16 +1938,16 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
-    let goal_0_1: |po|::OrderEdge = |po|::OrderEdge {
-        left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
-        right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-        relation: |po|::REL_LESS_OR_EQUAL,
+    let goal_0_1: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
         fact_index: 0u64
     };
-    let bwd_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+    let bwd_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1895,8 +1966,8 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(bwd_ok.kind == |po|::SEARCH_PATH);
-    let bwd_frontier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+    assert_true(bwd_ok.kind == |premise_order|::SEARCH_PATH);
+    let bwd_frontier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -1915,30 +1986,30 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(bwd_frontier_overflow.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(bwd_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Contradiction search: single positive start 1 with 1 < 2, 1 <= 3, 2 <= 1 overflows next_frontier[1].
-    let contra_edges: [|po|::OrderEdge; 3] = [
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |po|::REL_LESS_THAN,
+    let contra_edges: [|premise_order|::OrderEdge; 3] = [
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_THAN,
             fact_index: 20u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 21u64
         },
-        |po|::OrderEdge {
-            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |po|::REL_LESS_OR_EQUAL,
+        |premise_order|::OrderEdge {
+            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |premise_order|::REL_LESS_OR_EQUAL,
             fact_index: 22u64
         }
     ];
-    let meta_contra: |po|::OrderGraphMeta = |po|::build_order_graph(
+    let meta_contra: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
         @contra_edges[..],
         3u64,
         @carriers[..],
@@ -1949,15 +2020,15 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable out_edges[..],
         @mutable in_offsets[..],
         @mutable in_edges[..],
-        @mutable pos_starts[..],
+        @mutable positive_edge_starts[..],
         @mutable active_subjects[..]
     );
     assert_true(meta_contra.positive_start_count == 1u64);
-    let contra_ok: |po|::SearchResult = |po|::contradiction_search(
+    let contra_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_contra.positive_start_count,
         @active_subjects[..],
         meta_contra.active_subject_count,
@@ -1971,12 +2042,12 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(contra_ok.kind == |po|::SEARCH_CYCLE && contra_ok.step_count == 2u64);
-    let contra_frontier_overflow: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(contra_ok.kind == |premise_order|::SEARCH_CYCLE && contra_ok.step_count == 2u64);
+    let contra_frontier_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_contra.positive_start_count,
         @active_subjects[..],
         meta_contra.active_subject_count,
@@ -1990,12 +2061,12 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(contra_frontier_overflow.kind == |po|::SEARCH_OVERFLOW);
-    let contra_witness_truncated: |po|::SearchResult = |po|::contradiction_search(
+    assert_true(contra_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let contra_witness_truncated: |premise_order|::SearchResult = |premise_order|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
-        @pos_starts[..],
+        @positive_edge_starts[..],
         meta_contra.positive_start_count,
         @active_subjects[..],
         meta_contra.active_subject_count,
@@ -2009,5 +2080,5 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         @mutable short_out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(contra_witness_truncated.kind == |po|::SEARCH_OVERFLOW);
+    assert_true(contra_witness_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
 }

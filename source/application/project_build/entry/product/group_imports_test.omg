@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Check the imports and typed declarations using only a returned Build session.
 use product/group_imports.omg as groups;
@@ -20,7 +20,8 @@ machine check(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -33,7 +34,8 @@ machine span(
     begin: u64,
     end: u64
 ) -> |syntax|::SyntaxSourceSpan
-    requires begin <= 4294967295u64 && end <= 4294967295u64 {
+    requires begin <= 4294967295u64 && end <= 4294967295u64
+{
     |syntax|::SyntaxSourceSpan {
         source_id: 0,
         span: |syntax|::SyntaxSpan { start: begin as u32, end: end as u32 }
@@ -49,8 +51,9 @@ data Page [linear] {
 
 machine page_create(
 ) -> Page
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -70,7 +73,8 @@ machine page_create(
 machine page_release(
     page: Page
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let { file as _, items as _, members as _, resolved } = move page;
     |symbols|::resolved_syntax_side_table_release(move resolved);
 }
@@ -84,7 +88,8 @@ machine selects(
     expected: @[u8],
     imported: @mutable |declarations|::Import
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let output: @mutable |authored|::EntryImports = @mutable imported.request;
     output.count = 1;
     output.local_count = 1;
@@ -127,8 +132,9 @@ machine verify(
     session: @mutable |installed|::Session,
     group_names: @mutable |companion_names|::CompanionNames
 )
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable inputs: |declarations|::Inputs;
     resolve(session, group_names, @mutable inputs);
     |declarations|::verify(session, @($group_names), @inputs)
@@ -141,8 +147,9 @@ machine resolve(
     group_names: @mutable |companion_names|::CompanionNames,
     inputs: @mutable |declarations|::Inputs
 )
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let source: @[u8] = "use suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); }";
     mutable page: Page = page_create();
     page.file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -233,8 +240,9 @@ machine batch(
     page: @mutable Page,
     output: @mutable |authored|::EntryImports
 )
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let source: @[u8] = "use suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); _ = b.tests.group::<|fx|::Other::run>(); }";
     page.file.source.len = source.length;
     session.groups.rows[1] = session.groups.rows[0];

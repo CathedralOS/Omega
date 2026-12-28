@@ -3,26 +3,26 @@
 // - `licm.omg`: loop-invariant code motion checks
 // - `slot_analysis.omg`: stack-slot lifetime and reuse analysis
 
-use licm.omg as lc;
-use slot_analysis.omg as sa;
+use licm.omg;
+use slot_analysis.omg;
 
 public machine licm_compute_hoist_headroom(
     allocatable_vecs: u64,
     peak_live_vecs: u64,
     allocatable_gprs: u64,
     peak_live_gprs: u64
-) -> |lc|::Headroom {
-    |lc|::compute_hoist_headroom(allocatable_vecs, peak_live_vecs, allocatable_gprs, peak_live_gprs)
+) -> |licm|::Headroom {
+    |licm|::compute_hoist_headroom(allocatable_vecs, peak_live_vecs, allocatable_gprs, peak_live_gprs)
 }
 
 public machine licm_packed_bitset_new(
-) -> |sa|::PackedIdBitset {
-    |sa|::packed_bitset_new()
+) -> |slot_analysis|::PackedIdBitset {
+    |slot_analysis|::packed_bitset_new()
 }
 
 public machine licm_packed_bitset_contains(
-    bitset: @|sa|::PackedIdBitset,
+    bitset: @|slot_analysis|::PackedIdBitset,
     element_id: u32
 ) -> bool8 {
-    |sa|::packed_bitset_contains(bitset, element_id)
+    |slot_analysis|::packed_bitset_contains(bitset, element_id)
 }

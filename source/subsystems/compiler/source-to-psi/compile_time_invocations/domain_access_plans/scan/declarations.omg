@@ -514,15 +514,17 @@ machine scan_machine_states_loop(
                     |demand_storage|::saturating_add_u64(statement_arg_pool.length, |demand_storage|::saturating_add_u64(expression_arg_pool.length, 4u64))
                 )
             );
-            let work_params_start: u64 = match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
-                true -> state.params_start,
-                false -> 0u64
-            };
-            let work_params_length: u64 = match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
-                true -> state.params_length,
-                false -> 0u64
-            };
-            match work_params_start <= params.length && work_params_length <= params.length - work_params_start {
+            let work_parameters_start: u64 = match
+            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_start, false -> 0u64
+            }
+            ;
+            let work_parameters_length: u64 = match
+            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_length, false -> 0u64
+            }
+            ;
+            match work_parameters_start <= params.length && work_parameters_length <= params.length - work_parameters_start {
                 true -> {
                     |body_scan|::run_body_worklist_loop(
                         symbol_metas,
@@ -554,8 +556,8 @@ machine scan_machine_states_loop(
                         locals,
                         local_count,
                         params,
-                        work_params_start,
-                        work_params_length,
+                        work_parameters_start,
+                        work_parameters_length,
                         seen_expr_epochs,
                         seen_expr_epoch,
                         worklist,
@@ -1228,8 +1230,8 @@ machine scan_declaration(
                                     };
                                 },
                                 false -> {
-                                    let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, decl_symbol, 0u64);
-                                    match sig_index < trait_sigs.length {
+                                    let signature_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, decl_symbol, 0u64);
+                                    match signature_index < trait_sigs.length {
                                         true -> {
                                             scan_trait_signature(
                                                 symbol_metas,
@@ -1245,7 +1247,7 @@ machine scan_declaration(
                                                 expr_nodes,
                                                 params,
                                                 contracts,
-                                                trait_sigs[sig_index],
+                                                trait_sigs[signature_index],
                                                 candidates,
                                                 candidate_index,
                                                 candidate_count,

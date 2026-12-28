@@ -21,19 +21,20 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 fn command(directory: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(directory)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             support::repository_root().join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
-    let dir = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
-    let output = command(dir.path())
+    let directory = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
+    let output = command(directory.path())
         .args(["psi", "inspect", "--machine", machine, "build.omg"])
         .output()
         .unwrap();
@@ -71,13 +72,14 @@ ensures
 
 machine main() {}
 "#;
-    let (ok, stdout, stderr) = inspect("allocator-geometry-ok", "roundtrip", source);
-    assert!(ok, "stderr:\n{stderr}\nstdout:\n{stdout}");
+    let (command_succeeded, stdout, stderr) = inspect("allocator-geometry-ok", "roundtrip", source);
+    assert!(command_succeeded, "stderr:\n{stderr}\nstdout:\n{stdout}");
 
     // Negative: unaligned split offset (10 is not a multiple of align 16).
     let unaligned = source.replace("(claim, 32)", "(claim, 10)");
-    let (ok, _, stderr) = inspect("allocator-geometry-unaligned", "roundtrip", &unaligned);
-    assert!(!ok, "unaligned split must be rejected");
+    let (command_succeeded, _, stderr) =
+        inspect("allocator-geometry-unaligned", "roundtrip", &unaligned);
+    assert!(!command_succeeded, "unaligned split must be rejected");
     assert!(
         stderr.contains("cannot prove requires contract for call split_allocation"),
         "{stderr}"
@@ -96,24 +98,34 @@ machine bad_merge<'a>(
 }
 machine main() {}
 "#;
-    let (ok, _, stderr) = inspect("allocator-bad-backing", "bad_merge", bad_backing);
-    assert!(!ok, "incompatible backing must be rejected: {stderr}");
+    let (command_succeeded, _, stderr) = inspect("allocator-bad-backing", "bad_merge", bad_backing);
+    assert!(
+        !command_succeeded,
+        "incompatible backing must be rejected: {stderr}"
+    );
 
     // Negative: incompatible rights cannot be merged.
     let bad_rights = bad_backing.replace(
         "DeviceBacking, |alloc|::ReadWrite",
         "RamBacking, |alloc|::ReadOnly",
     );
-    let (ok, _, stderr) = inspect("allocator-bad-rights", "bad_merge", &bad_rights);
-    assert!(!ok, "incompatible rights must be rejected: {stderr}");
+    let (command_succeeded, _, stderr) = inspect("allocator-bad-rights", "bad_merge", &bad_rights);
+    assert!(
+        !command_succeeded,
+        "incompatible rights must be rejected: {stderr}"
+    );
 
     // Negative: incompatible reclamation cannot be merged.
     let bad_reclaim = bad_backing.replace(
         "DeviceBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease",
         "RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim",
     );
-    let (ok, _, stderr) = inspect("allocator-bad-reclaim", "bad_merge", &bad_reclaim);
-    assert!(!ok, "incompatible reclamation must be rejected: {stderr}");
+    let (command_succeeded, _, stderr) =
+        inspect("allocator-bad-reclaim", "bad_merge", &bad_reclaim);
+    assert!(
+        !command_succeeded,
+        "incompatible reclamation must be rejected: {stderr}"
+    );
 }
 
 #[test]
@@ -140,9 +152,10 @@ ensures
 
 machine main() {}
 "#;
-    let (ok, stdout, stderr) = inspect("allocator-distinct-ok", "combine_distinct", source);
+    let (command_succeeded, stdout, stderr) =
+        inspect("allocator-distinct-ok", "combine_distinct", source);
     assert!(
-        ok,
+        command_succeeded,
         "distinct compatible origins must combine cleanly:\n{stderr}\n{stdout}"
     );
 
@@ -151,8 +164,12 @@ machine main() {}
         "first.extent.length == 0 || second.extent.length == 0 ||\n        embed(second.extent.base) == embed(first.extent.base) + embed(first.extent.length)",
         "true",
     );
-    let (ok, _, stderr) = inspect("allocator-distinct-gap", "combine_distinct", &non_adjacent);
-    assert!(!ok, "non-adjacent distinct origins must be rejected");
+    let (command_succeeded, _, stderr) =
+        inspect("allocator-distinct-gap", "combine_distinct", &non_adjacent);
+    assert!(
+        !command_succeeded,
+        "non-adjacent distinct origins must be rejected"
+    );
     assert!(
         stderr.contains("cannot prove requires contract for call merge_allocations"),
         "{stderr}"
@@ -198,17 +215,18 @@ machine main() crashes? Trap {
     let valid = base
         .replace("EFFECTS", "reaches none")
         .replace("BODY", "pool.released = size;");
-    let dir = project::stage(
+    let directory = project::stage(
         "allocator-implicit-ok",
         &[("main.omg", &valid), ("build.omg", BUILD)],
     );
-    let interpreted = command(dir.path())
+    let interpreted = command(directory.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
     let report = String::from_utf8_lossy(&interpreted.stderr);
     assert!(interpreted.status.success(), "Psi failed:\n{report}");
-    let native = project::build_and_run_command(command(dir.path()).args(["build", "build.omg"]));
+    let native =
+        project::build_and_run_command(command(directory.path()).args(["build", "build.omg"]));
     assert!(native.compiler.status.success(), "{:?}", native.compiler);
     let guest = native.execution.unwrap();
     assert!(guest.status.success(), "{guest:?}");
@@ -217,9 +235,9 @@ machine main() crashes? Trap {
     let crashing = base
         .replace("EFFECTS", "reaches none crashes Trap")
         .replace("BODY", "pool.released = size; crash Trap;");
-    let (ok, _, stderr) = inspect("allocator-implicit-crash", "main", &crashing);
+    let (command_succeeded, _, stderr) = inspect("allocator-implicit-crash", "main", &crashing);
     assert!(
-        !ok,
+        !command_succeeded,
         "crashing implicit reclamation must be rejected: {stderr}"
     );
 
@@ -227,9 +245,9 @@ machine main() crashes? Trap {
     let blocking = base
         .replace("EFFECTS", "reaches none blocks")
         .replace("BODY", "pool.released = size;");
-    let (ok, _, stderr) = inspect("allocator-implicit-block", "main", &blocking);
+    let (command_succeeded, _, stderr) = inspect("allocator-implicit-block", "main", &blocking);
     assert!(
-        !ok,
+        !command_succeeded,
         "blocking implicit reclamation must be rejected: {stderr}"
     );
 
@@ -237,9 +255,9 @@ machine main() crashes? Trap {
     let suspending = base
         .replace("EFFECTS", "reaches none suspends")
         .replace("BODY", "pool.released = size;");
-    let (ok, _, stderr) = inspect("allocator-implicit-suspend", "main", &suspending);
+    let (command_succeeded, _, stderr) = inspect("allocator-implicit-suspend", "main", &suspending);
     assert!(
-        !ok,
+        !command_succeeded,
         "suspending implicit reclamation must be rejected: {stderr}"
     );
 
@@ -248,9 +266,10 @@ machine main() crashes? Trap {
         "BODY",
         "pool.released = size; spin(); machine spin() { transition { _ -> spin() } }",
     );
-    let (ok, _, stderr) = inspect("allocator-implicit-diverge", "main", &non_terminating);
+    let (command_succeeded, _, stderr) =
+        inspect("allocator-implicit-diverge", "main", &non_terminating);
     assert!(
-        !ok,
+        !command_succeeded,
         "non-terminating implicit reclamation must be rejected: {stderr}"
     );
 }
@@ -298,27 +317,28 @@ reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRele
 
 machine main() {}
 "#;
-    let (ok, stdout, stderr) = inspect("allocator-service-ok", "acquire_and_release", source);
-    assert!(ok, "stderr:\n{stderr}\nstdout:\n{stdout}");
+    let (command_succeeded, stdout, stderr) =
+        inspect("allocator-service-ok", "acquire_and_release", source);
+    assert!(command_succeeded, "stderr:\n{stderr}\nstdout:\n{stdout}");
 
-    let (ok, stdout, stderr) = inspect(
+    let (command_succeeded, stdout, stderr) = inspect(
         "allocator-try-service-ok",
         "try_acquire_and_release",
         source,
     );
     assert!(
-        ok,
+        command_succeeded,
         "try_allocate failed:\nstderr:\n{stderr}\nstdout:\n{stdout}"
     );
 
     // Negative 1: align == 0 is rejected by Allocator::allocate's requires contract.
     let zero_align = source.replace("allocate(64, 16)", "allocate(64, 0)");
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "allocator-service-zero-align",
         "acquire_and_release",
         &zero_align,
     );
-    assert!(!ok, "align == 0 must be rejected");
+    assert!(!command_succeeded, "align == 0 must be rejected");
     assert!(
         stderr.contains("cannot prove requires clause 1"),
         "{stderr}"
@@ -335,20 +355,27 @@ machine main() {}
         "reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>",
         "reaches none",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "allocator-service-no-reach",
         "acquire_and_release",
         &missing_reach,
     );
-    assert!(!ok, "missing Allocator reach must be rejected: {stderr}");
+    assert!(
+        !command_succeeded,
+        "missing Allocator reach must be rejected: {stderr}"
+    );
 
     // Negative 3: forgetting to deallocate an ExplicitRelease claim is rejected as a held linear value.
     let leaked = source.replace(
         "|alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(claim);",
         "",
     );
-    let (ok, _, stderr) = inspect("allocator-service-leak", "acquire_and_release", &leaked);
-    assert!(!ok, "leaking ExplicitRelease claim must be rejected");
+    let (command_succeeded, _, stderr) =
+        inspect("allocator-service-leak", "acquire_and_release", &leaked);
+    assert!(
+        !command_succeeded,
+        "leaking ExplicitRelease claim must be rejected"
+    );
     assert!(stderr.contains("a linear value is still held"), "{stderr}");
 
     // Negative 4: holding reach only for DeviceBacking does not authorize RamBacking allocation.
@@ -359,10 +386,13 @@ machine main() {}
         "data RamBacking {}",
         "data RamBacking {}\ndata DeviceBacking {}",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "allocator-service-wrong-reach",
         "acquire_and_release",
         &wrong_backing_reach,
     );
-    assert!(!ok, "wrong backing reach must be rejected: {stderr}");
+    assert!(
+        !command_succeeded,
+        "wrong backing reach must be rejected: {stderr}"
+    );
 }

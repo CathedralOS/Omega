@@ -1,19 +1,19 @@
 // Exact division and integer square roots for binary32 and binary64.
 // Use the same meaning, finite decoder and dyadic rounding as multiply and add.
-use arithmetic.omg as ibl;
-use ieee_meaning_order.omg as imo;
+use arithmetic.omg;
+use ieee_meaning_order.omg;
 
 data Quotient [copy] {
-    integer: |ibl|::Uint256;
-    remainder: |ibl|::Uint256;
+    integer: |arithmetic|::Uint256;
+    remainder: |arithmetic|::Uint256;
 }
 
 // Subtract one shifted divisor at a time. The first shift aligns the
 // leading bits, so every partial product fits in the dividend's width.
 machine divide(
-    divisor: |ibl|::Uint256,
-    quotient: |ibl|::Uint256,
-    remainder: |ibl|::Uint256,
+    divisor: |arithmetic|::Uint256,
+    quotient: |arithmetic|::Uint256,
+    remainder: |arithmetic|::Uint256,
     bits: u64
 ) -> Quotient
     terminates by bits
@@ -22,12 +22,12 @@ machine divide(
         true -> Quotient { integer: quotient, remainder: remainder },
         false -> {
             let index: u64 = bits - 1;
-            let trial: |ibl|::Uint256 = |ibl|::u256_shl(divisor, index);
-            match |ibl|::u256_cmp(remainder, trial) == 0 {
+            let trial: |arithmetic|::Uint256 = |arithmetic|::u256_shl(divisor, index);
+            match |arithmetic|::u256_cmp(remainder, trial) == 0 {
                 true -> divide(divisor, quotient, remainder, bits - 1),
                 false -> {
-                    let bit: |ibl|::Uint256 = |ibl|::u256_shl(|ibl|::u256_from_u64(1), index);
-                    divide(divisor, |ibl|::u256_add(quotient, bit), |ibl|::u256_sub(remainder, trial), bits - 1)
+                    let bit: |arithmetic|::Uint256 = |arithmetic|::u256_shl(|arithmetic|::u256_from_u64(1), index);
+                    divide(divisor, |arithmetic|::u256_add(quotient, bit), |arithmetic|::u256_sub(remainder, trial), bits - 1)
                 }
             }
         }
@@ -37,7 +37,7 @@ machine divide(
 
 // A scaled binary64 radicand has at most 109 bits.
 machine square_root(
-    radicand: |ibl|::Uint256,
+    radicand: |arithmetic|::Uint256,
     root: u64,
     bits: u64
 ) -> u64
@@ -48,7 +48,7 @@ machine square_root(
         true -> root,
         false -> {
             let trial: u64 = root | (1u64 << (bits - 1));
-            let next: u64 = match |ibl|::u256_cmp(radicand, |ibl|::u256_mul_u64(trial, trial)) == 0 {
+            let next: u64 = match |arithmetic|::u256_cmp(radicand, |arithmetic|::u256_mul_u64(trial, trial)) == 0 {
                 true -> root,
                 false -> trial
             };
@@ -61,7 +61,7 @@ machine square_root(
 // A quotient and a square root are both dyadic significands with a
 // remainder. Preserve every bit up to the shared rounding decision.
 data Scaled [copy] {
-    integer: |ibl|::Uint256;
+    integer: |arithmetic|::Uint256;
     exponent: i64;
 }
 
@@ -69,39 +69,39 @@ machine round_result(
     format: u8,
     direction: u8,
     negative: bool8,
-    value: |ibl|::Uint256,
-    remainder: |ibl|::Uint256,
+    value: |arithmetic|::Uint256,
+    remainder: |arithmetic|::Uint256,
     exponent: i64
-) -> |imo|::IeeeMeaning {
-    |ibl|::ieee_round_dyadic(format, direction, negative, value, exponent, !|ibl|::u256_is_zero(remainder))
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |arithmetic|::ieee_round_dyadic(format, direction, negative, value, exponent, !|arithmetic|::u256_is_zero(remainder))
 }
 
 machine division_input(
     format: u8,
-    left: |ibl|::Operand,
-    right: |ibl|::Operand
+    left: |arithmetic|::Operand,
+    right: |arithmetic|::Operand
 ) -> Scaled {
-    let base: u64 = match format == |ibl|::IEEE_FMT_BINARY32 {
+    let base: u64 = match format == |arithmetic|::IEEE_FMT_BINARY32 {
         true -> 25,
         false -> 54
     };
-    let delta: u64 = |ibl|::u64_bit_len(right.significand) -| |ibl|::u64_bit_len(left.significand);
+    let delta: u64 = |arithmetic|::u64_bit_len(right.significand) -| |arithmetic|::u64_bit_len(left.significand);
     let shift: u64 = base +| delta;
     Scaled {
-        integer: |ibl|::u256_shl(|ibl|::u256_from_u64(left.significand), shift),
+        integer: |arithmetic|::u256_shl(|arithmetic|::u256_from_u64(left.significand), shift),
         exponent: (left.exponent as i64) - (right.exponent as i64) - (shift as i64)
     }
 }
 
 machine root_input(
     format: u8,
-    input: |ibl|::Operand
+    input: |arithmetic|::Operand
 ) -> Scaled {
-    let width: u64 = match format == |ibl|::IEEE_FMT_BINARY32 {
+    let width: u64 = match format == |arithmetic|::IEEE_FMT_BINARY32 {
         true -> 50,
         false -> 108
     };
-    let base: u64 = width -| |ibl|::u64_bit_len(input.significand);
+    let base: u64 = width -| |arithmetic|::u64_bit_len(input.significand);
     let odd: bool8 = ((input.exponent as i64) & 1i64) != 0;
     let adjust: u64 = match odd == ((base & 1) != 0) {
         true -> 0,
@@ -109,7 +109,7 @@ machine root_input(
     };
     let shift: u64 = base +| adjust;
     Scaled {
-        integer: |ibl|::u256_shl(|ibl|::u256_from_u64(input.significand), shift),
+        integer: |arithmetic|::u256_shl(|arithmetic|::u256_from_u64(input.significand), shift),
         exponent: ((input.exponent as i64) - (shift as i64)) / 2i64
     }
 }
@@ -117,22 +117,23 @@ machine root_input(
 public machine eval_ieee_div(
     format: u8,
     direction: u8,
-    left: |imo|::IeeeMeaning,
-    right: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
-    let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
+    left: |ieee_meaning_order|::IeeeMeaning,
+    right: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let first_value: |arithmetic|::Operand = |arithmetic|::decode_operand(format, left);
+    let second_value: |arithmetic|::Operand = |arithmetic|::decode_operand(format, right);
     let negative: bool8 = first_value.is_negative != second_value.is_negative;
-    let outcome: |imo|::IeeeMeaning = match {
-        first_value.tag == |ibl|::EXACT_PROD_NAN || second_value.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
-        first_value.tag == second_value.tag && (first_value.tag == |ibl|::EXACT_PROD_INF || first_value.tag == |ibl|::EXACT_PROD_ZERO) -> |ibl|::ieee_nan(),
-        first_value.tag == |ibl|::EXACT_PROD_INF || second_value.tag == |ibl|::EXACT_PROD_ZERO -> |ibl|::ieee_signed_inf(negative),
-        first_value.tag == |ibl|::EXACT_PROD_ZERO || second_value.tag == |ibl|::EXACT_PROD_INF -> |ibl|::ieee_signed_zero(negative),
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match {
+        first_value.tag == |arithmetic|::EXACT_PROD_NAN || second_value.tag == |arithmetic|::EXACT_PROD_NAN -> |arithmetic|::ieee_nan(),
+        first_value.tag == second_value.tag && (first_value.tag == |arithmetic|::EXACT_PROD_INF || first_value.tag == |arithmetic|::EXACT_PROD_ZERO) ->
+            |arithmetic|::ieee_nan(),
+        first_value.tag == |arithmetic|::EXACT_PROD_INF || second_value.tag == |arithmetic|::EXACT_PROD_ZERO -> |arithmetic|::ieee_signed_inf(negative),
+        first_value.tag == |arithmetic|::EXACT_PROD_ZERO || second_value.tag == |arithmetic|::EXACT_PROD_INF -> |arithmetic|::ieee_signed_zero(negative),
         _ -> {
             let input: Scaled = division_input(format, first_value, second_value);
-            let divisor: |ibl|::Uint256 = |ibl|::u256_from_u64(second_value.significand);
-            let bits: u64 = (|ibl|::u256_bit_len(input.integer) -| |ibl|::u256_bit_len(divisor)) +| 1;
-            let qr: Quotient = divide(divisor, |ibl|::u256_zero(), input.integer, bits);
+            let divisor: |arithmetic|::Uint256 = |arithmetic|::u256_from_u64(second_value.significand);
+            let bits: u64 = (|arithmetic|::u256_bit_len(input.integer) -| |arithmetic|::u256_bit_len(divisor)) +| 1;
+            let qr: Quotient = divide(divisor, |arithmetic|::u256_zero(), input.integer, bits);
             round_result(format, direction, negative, qr.integer, qr.remainder, input.exponent)
         }
     };
@@ -142,18 +143,18 @@ public machine eval_ieee_div(
 public machine eval_ieee_sqrt(
     format: u8,
     direction: u8,
-    input: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let decoded: |ibl|::Operand = |ibl|::decode_operand(format, input);
-    let outcome: |imo|::IeeeMeaning = match {
-        decoded.tag == |ibl|::EXACT_PROD_ZERO -> input,
-        decoded.is_negative || decoded.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
-        decoded.tag == |ibl|::EXACT_PROD_INF -> input,
+    input: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let decoded: |arithmetic|::Operand = |arithmetic|::decode_operand(format, input);
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match {
+        decoded.tag == |arithmetic|::EXACT_PROD_ZERO -> input,
+        decoded.is_negative || decoded.tag == |arithmetic|::EXACT_PROD_NAN -> |arithmetic|::ieee_nan(),
+        decoded.tag == |arithmetic|::EXACT_PROD_INF -> input,
         _ -> {
             let scaled: Scaled = root_input(format, decoded);
             let root: u64 = square_root(scaled.integer, 0, 55);
-            let remainder: |ibl|::Uint256 = |ibl|::u256_sub(scaled.integer, |ibl|::u256_mul_u64(root, root));
-            round_result(format, direction, false, |ibl|::u256_from_u64(root), remainder, scaled.exponent)
+            let remainder: |arithmetic|::Uint256 = |arithmetic|::u256_sub(scaled.integer, |arithmetic|::u256_mul_u64(root, root));
+            round_result(format, direction, false, |arithmetic|::u256_from_u64(root), remainder, scaled.exponent)
         }
     };
     outcome
@@ -162,24 +163,25 @@ public machine eval_ieee_sqrt(
 public machine verify_ieee_div_fin_witness(
     format: u8,
     direction: u8,
-    left: |imo|::IeeeMeaning,
-    right: |imo|::IeeeMeaning,
-    quotient: |ibl|::Uint256,
-    remainder: |ibl|::Uint256,
-    expected: |imo|::IeeeMeaning
+    left: |ieee_meaning_order|::IeeeMeaning,
+    right: |ieee_meaning_order|::IeeeMeaning,
+    quotient: |arithmetic|::Uint256,
+    remainder: |arithmetic|::Uint256,
+    expected: |ieee_meaning_order|::IeeeMeaning
 ) -> bool8 {
-    let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
-    let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
+    let first_value: |arithmetic|::Operand = |arithmetic|::decode_operand(format, left);
+    let second_value: |arithmetic|::Operand = |arithmetic|::decode_operand(format, right);
     let outcome: bool8 = match {
-        first_value.tag != |ibl|::EXACT_PROD_FINITE || second_value.tag != |ibl|::EXACT_PROD_FINITE || quotient.word2 != 0 || quotient.word3 != 0 -> false,
+        first_value.tag != |arithmetic|::EXACT_PROD_FINITE || second_value.tag != |arithmetic|::EXACT_PROD_FINITE || quotient.word2 != 0 || quotient.word3 != 0 ->
+            false,
         _ -> {
             let scaled: Scaled = division_input(format, first_value, second_value);
             // Check q*d+r in a width that cannot discard a forged high word.
-            let low: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word0, second_value.significand);
-            let high: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word1, second_value.significand);
-            let product: |ibl|::Uint256 = |ibl|::u256_add(low, |ibl|::u256_shl(high, 64));
-            let total: |ibl|::Uint256 = |ibl|::u256_add(product, remainder);
-            let rounded: |imo|::IeeeMeaning = round_result(
+            let low: |arithmetic|::Uint256 = |arithmetic|::u256_mul_u64(quotient.word0, second_value.significand);
+            let high: |arithmetic|::Uint256 = |arithmetic|::u256_mul_u64(quotient.word1, second_value.significand);
+            let product: |arithmetic|::Uint256 = |arithmetic|::u256_add(low, |arithmetic|::u256_shl(high, 64));
+            let total: |arithmetic|::Uint256 = |arithmetic|::u256_add(product, remainder);
+            let rounded: |ieee_meaning_order|::IeeeMeaning = round_result(
                 format,
                 direction,
                 first_value.is_negative != second_value.is_negative,
@@ -187,10 +189,8 @@ public machine verify_ieee_div_fin_witness(
                 remainder,
                 scaled.exponent
             );
-            |ibl|::u256_cmp(remainder, |ibl|::u256_from_u64(second_value.significand)) == 0 && |ibl|::u256_cmp(total, scaled.integer) == 1 && |ibl|::ieee_meaning_structural_eq(
-                rounded,
-                expected
-            )
+            |arithmetic|::u256_cmp(remainder, |arithmetic|::u256_from_u64(second_value.significand)) == 0 && |arithmetic|::u256_cmp(total, scaled.integer) == 1
+                && |arithmetic|::ieee_meaning_structural_eq(rounded, expected)
         }
     };
     outcome
@@ -199,20 +199,30 @@ public machine verify_ieee_div_fin_witness(
 public machine verify_ieee_sqrt_fin_witness(
     format: u8,
     direction: u8,
-    input: |imo|::IeeeMeaning,
+    input: |ieee_meaning_order|::IeeeMeaning,
     root: u64,
-    remainder: |ibl|::Uint256,
-    expected: |imo|::IeeeMeaning
+    remainder: |arithmetic|::Uint256,
+    expected: |ieee_meaning_order|::IeeeMeaning
 ) -> bool8 {
-    let decoded: |ibl|::Operand = |ibl|::decode_operand(format, input);
+    let decoded: |arithmetic|::Operand = |arithmetic|::decode_operand(format, input);
     let outcome: bool8 = match {
-        decoded.tag != |ibl|::EXACT_PROD_FINITE || decoded.is_negative -> false,
+        decoded.tag != |arithmetic|::EXACT_PROD_FINITE || decoded.is_negative -> false,
         _ -> {
             let scaled: Scaled = root_input(format, decoded);
-            let total: |ibl|::Uint256 = |ibl|::u256_add(|ibl|::u256_mul_u64(root, root), remainder);
-            let twice: |ibl|::Uint256 = |ibl|::u256_shl(|ibl|::u256_from_u64(root), 1);
-            let rounded: |imo|::IeeeMeaning = round_result(format, direction, false, |ibl|::u256_from_u64(root), remainder, scaled.exponent);
-            |ibl|::u256_cmp(twice, remainder) != 0 && |ibl|::u256_cmp(total, scaled.integer) == 1 && |ibl|::ieee_meaning_structural_eq(rounded, expected)
+            let total: |arithmetic|::Uint256 = |arithmetic|::u256_add(|arithmetic|::u256_mul_u64(root, root), remainder);
+            let twice: |arithmetic|::Uint256 = |arithmetic|::u256_shl(|arithmetic|::u256_from_u64(root), 1);
+            let rounded: |ieee_meaning_order|::IeeeMeaning = round_result(
+                format,
+                direction,
+                false,
+                |arithmetic|::u256_from_u64(root),
+                remainder,
+                scaled.exponent
+            );
+            |arithmetic|::u256_cmp(twice, remainder) != 0 && |arithmetic|::u256_cmp(total, scaled.integer) == 1 && |arithmetic|::ieee_meaning_structural_eq(
+                rounded,
+                expected
+            )
         }
     };
     outcome

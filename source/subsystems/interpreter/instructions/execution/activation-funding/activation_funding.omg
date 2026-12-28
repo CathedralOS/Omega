@@ -7,8 +7,8 @@
 // - `driver_and_results.omg`: activation driver, token access, and lease lookup.
 // - `step_control_and_spills.omg`: step-control state transitions and spills.
 
-use driver_and_results.omg as dar;
-use step_control_and_spills.omg as scs;
+use driver_and_results.omg;
+use step_control_and_spills.omg;
 
 public const STORAGE_FIXED: u64 = 0u64;
 public const STORAGE_SPLIT: u64 = 1u64;
@@ -160,24 +160,24 @@ machine entry_param_width(
 }
 
 machine sum_entry_params_loop(
-    params: @[TaskValueRow],
+    parameters: @[TaskValueRow],
     index: u64,
     accumulator: u64
 ) -> SizeOption
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: SizeOption = match index < params.length {
+    let outcome: SizeOption = match index < parameters.length {
         false -> size_some(accumulator),
         true -> {
-            let width: SizeOption = entry_param_width(params[index]);
+            let width: SizeOption = entry_param_width(parameters[index]);
             match width.valid {
                 false -> size_none(),
                 true -> {
                     let next: SizeOption = checked_add_u64(accumulator, width.bytes);
                     match next.valid {
                         false -> size_none(),
-                        true -> sum_entry_params_loop(params, index + 1u64, next.bytes)
+                        true -> sum_entry_params_loop(parameters, index + 1u64, next.bytes)
                     }
                 }
             }
@@ -204,11 +204,11 @@ machine sum_values_range_loop(
     let outcome: SizeOption = match index < end {
         false -> size_some(accumulator),
         true -> {
-            let elem: SizeOption = task_value_size(values[index]);
-            match elem.valid {
+            let element: SizeOption = task_value_size(values[index]);
+            match element.valid {
                 false -> size_none(),
                 true -> {
-                    let next: SizeOption = checked_add_u64(accumulator, elem.bytes);
+                    let next: SizeOption = checked_add_u64(accumulator, element.bytes);
                     match next.valid {
                         false -> size_none(),
                         true -> sum_values_range_loop(values, index + 1u64, end, next.bytes)
@@ -264,12 +264,17 @@ machine frame_states_peak_loop(
     let outcome: SizeOption = match index < end {
         false -> size_some(peak),
         true -> {
-            let st: TaskStateRow = states[index];
-            match st.resident_start <= values.length && st.resident_len <= values.length - st.resident_start && st.crossing_start <= crossings.length
-                    && st.crossing_len <= crossings.length - st.crossing_start {
+            let task_state_row: TaskStateRow = states[index];
+            match task_state_row.resident_start <= values.length && task_state_row.resident_len <= values.length - task_state_row.resident_start
+                    && task_state_row.crossing_start <= crossings.length && task_state_row.crossing_len <= crossings.length - task_state_row.crossing_start {
                 false -> size_none(),
                 true -> {
-                    let base: SizeOption = sum_values_range_loop(values, st.resident_start, st.resident_start + st.resident_len, CONTROL_BYTES);
+                    let base: SizeOption = sum_values_range_loop(
+                        values,
+                        task_state_row.resident_start,
+                        task_state_row.resident_start + task_state_row.resident_len,
+                        CONTROL_BYTES
+                    );
                     match base.valid {
                         false -> size_none(),
                         true -> {
@@ -277,8 +282,8 @@ machine frame_states_peak_loop(
                             let after_cross: SizeOption = crossing_peak_loop(
                                 crossings,
                                 values,
-                                st.crossing_start,
-                                st.crossing_start + st.crossing_len,
+                                task_state_row.crossing_start,
+                                task_state_row.crossing_start + task_state_row.crossing_len,
                                 base.bytes,
                                 with_base
                             );
@@ -421,22 +426,22 @@ public machine find_sorted_frame_slot(
     {
         let outcome: SlotOption = match low_index < high_index {
             true -> {
-                let mid: u64 = low_index + ((high_index - low_index) / 2u64);
-                let mid_id: u64 = frames[mid].identity;
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let mid_id: u64 = frames[midpoint].identity;
                 match mid_id == target_id {
-                    true -> SlotOption { found: true, slot: mid },
+                    true -> SlotOption { found: true, slot: midpoint },
                     false ->
                         match mid_id < target_id {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 match next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(frames, target_id, next_low, high_index),
                                     false -> SlotOption { found: false, slot: 0u64 }
                                 }
                             },
                             false ->
-                                match mid - low_index < high_index - low_index {
-                                    true -> bsearch(frames, target_id, low_index, mid),
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> bsearch(frames, target_id, low_index, midpoint),
                                     false -> SlotOption { found: false, slot: 0u64 }
                                 }
                         }
@@ -461,28 +466,28 @@ machine push_callees_loop(
     filter: u64,
     pending_slot: @mutable [u64],
     pending_leaving: @mutable [bool8],
-    stack_len: u64
+    stack_length: u64
 ) -> PushCalleesResult
-    requires index <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
+    requires index <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_length <= pending_slot.length
     ensures result.stack_len <= pending_slot.length
     terminates by end - index
 {
     let outcome: PushCalleesResult = match index < end {
-        false -> PushCalleesResult { ok: true, stack_len: stack_len },
+        false -> PushCalleesResult { ok: true, stack_len: stack_length },
         true -> {
             let lookup: SlotOption = find_frame_slot(frames, calls[index]);
             match lookup.found && lookup.slot < frames.length {
-                false -> PushCalleesResult { ok: false, stack_len: stack_len },
+                false -> PushCalleesResult { ok: false, stack_len: stack_length },
                 true ->
                     match include_frame(frames[lookup.slot], filter) {
-                        false -> push_callees_loop(frames, calls, index + 1u64, end, filter, pending_slot, pending_leaving, stack_len),
+                        false -> push_callees_loop(frames, calls, index + 1u64, end, filter, pending_slot, pending_leaving, stack_length),
                         true ->
-                            match stack_len < pending_slot.length {
-                                false -> PushCalleesResult { ok: false, stack_len: stack_len },
+                            match stack_length < pending_slot.length {
+                                false -> PushCalleesResult { ok: false, stack_len: stack_length },
                                 true -> {
-                                    pending_slot[stack_len] = lookup.slot;
-                                    pending_leaving[stack_len] = false;
-                                    push_callees_loop(frames, calls, index + 1u64, end, filter, pending_slot, pending_leaving, stack_len + 1u64)
+                                    pending_slot[stack_length] = lookup.slot;
+                                    pending_leaving[stack_length] = false;
+                                    push_callees_loop(frames, calls, index + 1u64, end, filter, pending_slot, pending_leaving, stack_length + 1u64)
                                 }
                             }
                     }
@@ -535,19 +540,19 @@ machine path_bound_worklist_loop(
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
     pending_leaving: @mutable [bool8],
-    stack_len: u64,
+    stack_length: u64,
     fuel: u64
 ) -> bool8
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_length <= pending_slot.length
     terminates by fuel
 {
-    let outcome: bool8 = match stack_len == 0u64 {
+    let outcome: bool8 = match stack_length == 0u64 {
         true -> true,
         false ->
             match fuel == 0u64 {
                 true -> false,
                 false -> {
-                    let top: u64 = stack_len - 1u64;
+                    let top: u64 = stack_length - 1u64;
                     let slot: u64 = pending_slot[top];
                     let leaving: bool8 = pending_leaving[top];
                     match slot < frames.length && slot < sizes.length && slot < visit_states.length {
@@ -644,7 +649,7 @@ machine path_bound_worklist_loop(
                                                                         filter,
                                                                         pending_slot,
                                                                         pending_leaving,
-                                                                        stack_len
+                                                                        stack_length
                                                                     );
                                                                     match pushed.ok {
                                                                         false -> false,
@@ -815,7 +820,7 @@ machine split_execution_callees_loop(
     frames: @[TaskFrameRow],
     sizes: @[u64],
     calls: @[u64],
-    call_idx: u64,
+    call_index: u64,
     call_end: u64,
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
@@ -824,13 +829,13 @@ machine split_execution_callees_loop(
     fuel: u64,
     needed: u64
 ) -> SizeOption
-    requires call_idx <= call_end && call_end <= calls.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by call_end - call_idx
+    requires call_index <= call_end && call_end <= calls.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+    terminates by call_end - call_index
 {
-    let outcome: SizeOption = match call_idx < call_end {
+    let outcome: SizeOption = match call_index < call_end {
         false -> size_some(needed),
         true -> {
-            let callee_id: u64 = calls[call_idx];
+            let callee_id: u64 = calls[call_index];
             let lookup: SlotOption = find_frame_slot(frames, callee_id);
             match lookup.found && lookup.slot < frames.length {
                 false -> size_none(),
@@ -841,7 +846,7 @@ machine split_execution_callees_loop(
                                 frames,
                                 sizes,
                                 calls,
-                                call_idx + 1u64,
+                                call_index + 1u64,
                                 call_end,
                                 visit_states,
                                 bounds,
@@ -870,7 +875,7 @@ machine split_execution_callees_loop(
                                         frames,
                                         sizes,
                                         calls,
-                                        call_idx + 1u64,
+                                        call_index + 1u64,
                                         call_end,
                                         visit_states,
                                         bounds,
@@ -892,7 +897,7 @@ machine split_execution_frames_loop(
     frames: @[TaskFrameRow],
     sizes: @[u64],
     calls: @[u64],
-    frame_idx: u64,
+    frame_index: u64,
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
@@ -900,15 +905,16 @@ machine split_execution_frames_loop(
     fuel: u64,
     needed: u64
 ) -> SizeOption
-    requires frame_idx <= frames.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by frames.length - frame_idx
+    requires frame_index <= frames.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+    terminates by frames.length - frame_index
 {
-    let outcome: SizeOption = match frame_idx < frames.length {
+    let outcome: SizeOption = match frame_index < frames.length {
         false -> size_some(needed),
         true -> {
-            let frame: TaskFrameRow = frames[frame_idx];
+            let frame: TaskFrameRow = frames[frame_index];
             match frame.may_suspend {
-                false -> split_execution_frames_loop(frames, sizes, calls, frame_idx + 1u64, visit_states, bounds, pending_slot, pending_leaving, fuel, needed),
+                false ->
+                    split_execution_frames_loop(frames, sizes, calls, frame_index + 1u64, visit_states, bounds, pending_slot, pending_leaving, fuel, needed),
                 true ->
                     match frame.call_start <= calls.length && frame.call_len <= calls.length - frame.call_start {
                         false -> size_none(),
@@ -933,7 +939,7 @@ machine split_execution_frames_loop(
                                         frames,
                                         sizes,
                                         calls,
-                                        frame_idx + 1u64,
+                                        frame_index + 1u64,
                                         visit_states,
                                         bounds,
                                         pending_slot,
@@ -997,94 +1003,101 @@ public machine owned_activation_token_access_admitted(
     argument_access: u8,
     has_activation_atom: bool8
 ) -> bool8 {
-    |dar|::owned_activation_token_access_admitted(argument_access, has_activation_atom)
+    |driver_and_results|::owned_activation_token_access_admitted(argument_access, has_activation_atom)
 }
 
 public machine borrowed_activation_token_access_admitted(
     argument_access: u8,
     has_activation_atom: bool8
 ) -> bool8 {
-    |dar|::borrowed_activation_token_access_admitted(argument_access, has_activation_atom)
+    |driver_and_results|::borrowed_activation_token_access_admitted(argument_access, has_activation_atom)
 }
 
 public machine find_lease_reference_type(
-    entries: @[|dar|::ReferenceTypeEntry],
+    entries: @[|driver_and_results|::ReferenceTypeEntry],
     payload_type: u64,
     expected_access: u8
-) -> |dar|::ReferenceTypeLookup {
-    |dar|::find_lease_reference_type(entries, payload_type, expected_access)
+) -> |driver_and_results|::ReferenceTypeLookup {
+    |driver_and_results|::find_lease_reference_type(entries, payload_type, expected_access)
 }
 
 public machine classify_step_activation(
-    step_input: |dar|::StepActivationInput
+    step_input: |driver_and_results|::StepActivationInput
 ) -> u8 {
-    |dar|::classify_step_activation(step_input)
+    |driver_and_results|::classify_step_activation(step_input)
 }
 
 public machine step_control_running(
-) -> |scs|::StepControlState {
-    |scs|::step_control_running()
+) -> |step_control_and_spills|::StepControlState {
+    |step_control_and_spills|::step_control_running()
 }
 
 public machine step_control_park(
-    current_state: |scs|::StepControlState,
+    current_state: |step_control_and_spills|::StepControlState,
     suspension_identity: u64,
     publication_slot_identity: u64,
     reply_type_identity: u64,
     lease_mode: u8,
     lease_payload_type_identity: u64
-) -> |scs|::StepTransitionResult {
-    |scs|::step_control_park(current_state, suspension_identity, publication_slot_identity, reply_type_identity, lease_mode, lease_payload_type_identity)
+) -> |step_control_and_spills|::StepTransitionResult {
+    |step_control_and_spills|::step_control_park(
+        current_state,
+        suspension_identity,
+        publication_slot_identity,
+        reply_type_identity,
+        lease_mode,
+        lease_payload_type_identity
+    )
 }
 
 public machine step_control_answer_from(
-    current_state: |scs|::StepControlState,
+    current_state: |step_control_and_spills|::StepControlState,
     occurrence_identity: u64,
     permit_slot_identity: u64,
     reply_type_identity: u64
-) -> |scs|::StepTransitionResult {
-    |scs|::step_control_answer_from(current_state, occurrence_identity, permit_slot_identity, reply_type_identity)
+) -> |step_control_and_spills|::StepTransitionResult {
+    |step_control_and_spills|::step_control_answer_from(current_state, occurrence_identity, permit_slot_identity, reply_type_identity)
 }
 
 public machine flat_claim_spans_new(
-) -> |dar|::FlatClaimSpansState {
-    |dar|::flat_claim_spans_new()
+) -> |driver_and_results|::FlatClaimSpansState {
+    |driver_and_results|::flat_claim_spans_new()
 }
 
 public machine flat_claim_spans_push(
-    pool_state: @mutable |dar|::FlatClaimSpansState,
-    out_segments: @mutable [|dar|::ActivationPathSegment],
-    out_spans: @mutable [|dar|::ActivationPathSpan],
-    path: @[|dar|::ActivationPathSegment]
+    pool_state: @mutable |driver_and_results|::FlatClaimSpansState,
+    out_segments: @mutable [|driver_and_results|::ActivationPathSegment],
+    out_spans: @mutable [|driver_and_results|::ActivationPathSpan],
+    path: @[|driver_and_results|::ActivationPathSegment]
 ) {
-    |dar|::flat_claim_spans_push(pool_state, out_segments, out_spans, path);
+    |driver_and_results|::flat_claim_spans_push(pool_state, out_segments, out_spans, path);
 }
 
 public machine flat_claim_spans_push_joined(
-    pool_state: @mutable |dar|::FlatClaimSpansState,
-    out_segments: @mutable [|dar|::ActivationPathSegment],
-    out_spans: @mutable [|dar|::ActivationPathSpan],
-    prefix: @[|dar|::ActivationPathSegment],
-    suffix: @[|dar|::ActivationPathSegment]
+    pool_state: @mutable |driver_and_results|::FlatClaimSpansState,
+    out_segments: @mutable [|driver_and_results|::ActivationPathSegment],
+    out_spans: @mutable [|driver_and_results|::ActivationPathSpan],
+    prefix: @[|driver_and_results|::ActivationPathSegment],
+    suffix: @[|driver_and_results|::ActivationPathSegment]
 ) {
-    |dar|::flat_claim_spans_push_joined(pool_state, out_segments, out_spans, prefix, suffix);
+    |driver_and_results|::flat_claim_spans_push_joined(pool_state, out_segments, out_spans, prefix, suffix);
 }
 
 public machine flat_claim_spans_sort(
-    segs: @[|dar|::ActivationPathSegment],
-    spans: @mutable [|dar|::ActivationPathSpan],
+    segs: @[|driver_and_results|::ActivationPathSegment],
+    spans: @mutable [|driver_and_results|::ActivationPathSpan],
     count: u64
 ) {
-    |dar|::flat_claim_spans_sort(segs, spans, count);
+    |driver_and_results|::flat_claim_spans_sort(segs, spans, count);
 }
 
 public machine claim_paths_match_csr(
-    expected_segs: @[|dar|::ActivationPathSegment],
-    expected_spans: @mutable [|dar|::ActivationPathSpan],
+    expected_segs: @[|driver_and_results|::ActivationPathSegment],
+    expected_spans: @mutable [|driver_and_results|::ActivationPathSpan],
     expected_count: u64,
-    actual_segs: @[|dar|::ActivationPathSegment],
-    actual_spans: @mutable [|dar|::ActivationPathSpan],
+    actual_segs: @[|driver_and_results|::ActivationPathSegment],
+    actual_spans: @mutable [|driver_and_results|::ActivationPathSpan],
     actual_count: u64
 ) -> bool8 {
-    |dar|::claim_paths_match_csr(expected_segs, expected_spans, expected_count, actual_segs, actual_spans, actual_count)
+    |driver_and_results|::claim_paths_match_csr(expected_segs, expected_spans, expected_count, actual_segs, actual_spans, actual_count)
 }

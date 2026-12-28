@@ -529,11 +529,11 @@ pub(super) fn analyze_slots(
 fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<u32>) {
     let slot_count = analysis.slots.len();
     let mut consumer_counts = vec![0u32; slot_count];
-    for dst_slot in 0..slot_count {
-        for &edge in analysis.incoming(dst_slot) {
+    for destination_slot in 0..slot_count {
+        for &edge in analysis.incoming(destination_slot) {
             if let EdgeSource::BlockSlot(src_slot_u32) = edge
                 && let src_slot = src_slot_u32 as usize
-                && src_slot != dst_slot
+                && src_slot != destination_slot
                 && src_slot < slot_count
             {
                 consumer_counts[src_slot] += 1;
@@ -547,15 +547,15 @@ fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<u32>) {
     }
     consumer_counts.copy_from_slice(&consumer_offsets[..slot_count]);
     let mut consumer_targets = vec![0u32; consumer_offsets[slot_count] as usize];
-    for dst_slot in 0..slot_count {
-        for &edge in analysis.incoming(dst_slot) {
+    for destination_slot in 0..slot_count {
+        for &edge in analysis.incoming(destination_slot) {
             if let EdgeSource::BlockSlot(src_slot_u32) = edge
                 && let src_slot = src_slot_u32 as usize
-                && src_slot != dst_slot
+                && src_slot != destination_slot
                 && src_slot < slot_count
             {
                 let write_pos = consumer_counts[src_slot] as usize;
-                consumer_targets[write_pos] = dst_slot as u32;
+                consumer_targets[write_pos] = destination_slot as u32;
                 consumer_counts[src_slot] += 1;
             }
         }
@@ -599,9 +599,10 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
                 for &dst_slot_u32 in &consumer_targets[start..end] {
-                    let dst_slot = dst_slot_u32 as usize;
-                    if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
-                        in_worklist[dst_slot] = true;
+                    let destination_slot = dst_slot_u32 as usize;
+                    if pass1[destination_slot] != Lattice::Bottom && !in_worklist[destination_slot]
+                    {
+                        in_worklist[destination_slot] = true;
                         worklist.push(dst_slot_u32);
                     }
                 }
@@ -645,9 +646,10 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
                 for &dst_slot_u32 in &consumer_targets[start..end] {
-                    let dst_slot = dst_slot_u32 as usize;
-                    if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
-                        in_worklist[dst_slot] = true;
+                    let destination_slot = dst_slot_u32 as usize;
+                    if pass1[destination_slot] != Lattice::Bottom && !in_worklist[destination_slot]
+                    {
+                        in_worklist[destination_slot] = true;
                         worklist.push(dst_slot_u32);
                     }
                 }
@@ -701,16 +703,16 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 && state[slot_index] != Lattice::Bottom
                 && !matches!(pass1[slot_index], Lattice::Single(Root::Invariant(_)))
         };
-        for src_slot in 0..slot_count {
-            if pass2[src_slot] == Lattice::Top {
+        for source_slot in 0..slot_count {
+            if pass2[source_slot] == Lattice::Top {
                 continue;
             }
-            let start = consumer_offsets[src_slot] as usize;
-            let end = consumer_offsets[src_slot + 1] as usize;
+            let start = consumer_offsets[source_slot] as usize;
+            let end = consumer_offsets[source_slot + 1] as usize;
             for &dst_slot_u32 in &consumer_targets[start..end] {
-                let dst_slot = dst_slot_u32 as usize;
-                if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
-                    in_worklist[dst_slot] = true;
+                let destination_slot = dst_slot_u32 as usize;
+                if is_propagatable(destination_slot, &pass2) && !in_worklist[destination_slot] {
+                    in_worklist[destination_slot] = true;
                     worklist.push(dst_slot_u32);
                 }
             }
@@ -744,9 +746,9 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
                 for &dst_slot_u32 in &consumer_targets[start..end] {
-                    let dst_slot = dst_slot_u32 as usize;
-                    if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
-                        in_worklist[dst_slot] = true;
+                    let destination_slot = dst_slot_u32 as usize;
+                    if is_propagatable(destination_slot, &pass2) && !in_worklist[destination_slot] {
+                        in_worklist[destination_slot] = true;
                         worklist.push(dst_slot_u32);
                     }
                 }
@@ -783,13 +785,13 @@ pub(super) fn apply_address_promotions(
     let entry_source_block = function.blocks[analysis.entry_idx].source_block();
     let mut inserted_entry_insts: Vec<selected_instructions::SelectedInstruction> = Vec::new();
     let mut inserted_accesses: Vec<SelectedMemoryAccess> = Vec::new();
-    let mut reg_substitutions: Vec<Option<VirtualRegisterId>> =
+    let mut register_substitutions: Vec<Option<VirtualRegisterId>> =
         vec![None; function.virtual_registers.len()];
     let mut promoted_slot_ids: Vec<LocalStorageSlotId> = Vec::new();
 
     // Index existing `FrameAddress(Local(slot), 0)` instructions in `entry_block`
     // so `LocalSlotAddress` can reuse them without emitting a second `leaq`.
-    let mut entry_local_addr_reg = LocalSlotAddressTable::default();
+    let mut entry_local_address_register = LocalSlotAddressTable::default();
     for inst in &function.blocks[analysis.entry_idx].instructions {
         if let SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
@@ -798,7 +800,7 @@ pub(super) fn apply_address_promotions(
             && inst.operands.len() == 1
             && inst.operands[0].access == RegisterOperandAccess::Def
         {
-            entry_local_addr_reg.insert_if_absent(slot, inst.operands[0].virtual_register);
+            entry_local_address_register.insert_if_absent(slot, inst.operands[0].virtual_register);
         }
     }
 
@@ -814,7 +816,7 @@ pub(super) fn apply_address_promotions(
         let members = &sorted_pairs[group_start..group_end];
         group_start = group_end;
 
-        let live_reg = match inv {
+        let live_register = match inv {
             InvariantSource::Register(r_inv) => {
                 let src_vreg = contracts
                     .virtual_registers
@@ -865,7 +867,7 @@ pub(super) fn apply_address_promotions(
                 place,
                 byte_count,
             } => {
-                if let Some(existing_register) = entry_local_addr_reg.get(local_slot) {
+                if let Some(existing_register) = entry_local_address_register.get(local_slot) {
                     existing_register
                 } else {
                     let Some(frame_addr_key) = constraints.frame_address else {
@@ -923,7 +925,7 @@ pub(super) fn apply_address_promotions(
                         byte_count: byte_count.max(1),
                         role: SelectedMemoryAccessRole::AddressLocal { slot: local_slot },
                     });
-                    entry_local_addr_reg.insert_if_absent(local_slot, r_live);
+                    entry_local_address_register.insert_if_absent(local_slot, r_live);
                     r_live
                 }
             }
@@ -937,8 +939,8 @@ pub(super) fn apply_address_promotions(
                 referent_reg,
             } = slot.kind
             {
-                if let Some(entry) = reg_substitutions.get_mut(referent_reg.0 as usize) {
-                    *entry = Some(live_reg);
+                if let Some(entry) = register_substitutions.get_mut(referent_reg.0 as usize) {
+                    *entry = Some(live_register);
                 }
                 promoted_slot_ids.push(slot.slot_id);
                 promoted_instructions.push(addr_inst);
@@ -976,7 +978,11 @@ pub(super) fn apply_address_promotions(
         promoted_inst_set[id.0 as usize] = true;
     }
     let subst = |reg: &mut VirtualRegisterId| {
-        if let Some(replacement) = reg_substitutions.get(reg.0 as usize).copied().flatten() {
+        if let Some(replacement) = register_substitutions
+            .get(reg.0 as usize)
+            .copied()
+            .flatten()
+        {
             *reg = replacement;
         }
     };

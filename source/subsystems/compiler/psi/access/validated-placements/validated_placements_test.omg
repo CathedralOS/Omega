@@ -2,12 +2,12 @@
 // Mirrors Rust tests in `source-rust/subsystems/compiler/psi/access/validated-placements/tests.rs`.
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
-use access/access_fields.omg as af;
-use plan/executable_installation.omg as ei;
-use plan/plan.omg as pl;
-use plan/plan_policy.omg as pp;
-use access/resources.omg as res;
-use validated_placements.omg as vp;
+use access/access_fields.omg;
+use plan/executable_installation.omg;
+use plan/plan.omg;
+use plan/plan_policy.omg;
+use access/resources.omg;
+use validated_placements.omg;
 
 public trait PsiValidatedPlacementsTests {
     machine run()
@@ -65,10 +65,10 @@ machine zero_commitment(
 machine make_key(
     fp: u64,
     slot: u32
-) -> |af|::AccessFieldKey
+) -> |access_fields|::AccessFieldKey
     reaches none
 {
-    |af|::AccessFieldKey {
+    |access_fields|::AccessFieldKey {
         layout_report_fingerprint: fp,
         layout_commitment: zero_commitment(),
         slot: slot
@@ -81,10 +81,10 @@ machine make_perms(
     take: bool8,
     swap: bool8,
     atomic_mask: u16
-) -> |af|::AccessPermissionsSpec
+) -> |access_fields|::AccessPermissionsSpec
     reaches none
 {
-    |af|::AccessPermissionsSpec {
+    |access_fields|::AccessPermissionsSpec {
         read: read,
         write: write,
         take: take,
@@ -98,16 +98,16 @@ machine make_stable_region(
     length: u64,
     stable: u8,
     reach: u64
-) -> |res|::ResourceRegionSpec
+) -> |resources|::ResourceRegionSpec
     reaches none
 {
-    |res|::ResourceRegionSpec {
+    |resources|::ResourceRegionSpec {
         offset: offset,
         length: length,
-        peer: |res|::PEER_EXCLUSIVE,
+        peer: |resources|::PEER_EXCLUSIVE,
         stable: stable,
         has_external: false,
-        external_read: |res|::EXT_BEHAVIOR_NONE,
+        external_read: |resources|::EXT_BEHAVIOR_NONE,
         external_write: false,
         ext_rule_width_bits: 0u16,
         ext_rule_align_bytes: 0u64,
@@ -124,26 +124,26 @@ public machine test_region_projection_width_and_alignment()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let region: |af|::FieldRegion = |af|::FieldRegion {
+    let region: |access_fields|::FieldRegion = |access_fields|::FieldRegion {
         key: make_key(1u64, 0u32),
         byte_offset: 2u64,
         byte_length: 32u64,
         byte_alignment: 16u64,
         transfer_width_bits: 128u16,
-        observation: |af|::OBS_EXTERNAL,
+        observation: |access_fields|::OBS_EXTERNAL,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
     require_true(|geometry|::region_transfer_bytes(32u64, 16u64, 128u16) == 16u64);
     require_true(|geometry|::region_transfer_bytes(31u64, 16u64, 128u16) == 0u64);
     require_true(|geometry|::region_transfer_bytes(32u64, 0u64, 128u16) == 0u64);
     require_true(|geometry|::region_transfer_bytes(32u64, 16u64, 0u16) == 0u64);
-    let last: |af|::RegionProjectionResult = |af|::validate_region_projection(region, 18u64, 128u16);
-    require_true(last.status == |af|::ADM_OK && last.descriptor.container_byte_offset == 18u64 && last.descriptor.transfer_width_bits == 128u16);
+    let last: |access_fields|::RegionProjectionResult = |access_fields|::validate_region_projection(region, 18u64, 128u16);
+    require_true(last.status == |access_fields|::ADM_OK && last.descriptor.container_byte_offset == 18u64 && last.descriptor.transfer_width_bits == 128u16);
     require_true(last.fragment.layout_bit_offset == 144u64 && last.descriptor.effect_footprint.length_bytes == 16u64);
-    require_true(|af|::validate_region_projection(region, 2u64, 64u16).status == |af|::ADM_INVALID_PROJECTION);
-    require_true(|af|::validate_region_projection(region, 16u64, 128u16).status == |af|::ADM_INVALID_PROJECTION);
-    require_true(|af|::validate_region_projection(region, 34u64, 128u16).status == |af|::ADM_INVALID_PROJECTION);
+    require_true(|access_fields|::validate_region_projection(region, 2u64, 64u16).status == |access_fields|::ADM_INVALID_PROJECTION);
+    require_true(|access_fields|::validate_region_projection(region, 16u64, 128u16).status == |access_fields|::ADM_INVALID_PROJECTION);
+    require_true(|access_fields|::validate_region_projection(region, 34u64, 128u16).status == |access_fields|::ADM_INVALID_PROJECTION);
 }
 
 // 1:1 port of `field_access_bit_positions_must_fit_the_logical_extent` and
@@ -152,44 +152,60 @@ public machine test_bit_positions_and_region_projection_edge()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let last_byte: u64 = |af|::MAX_LAYOUT_BYTE_FOR_BITS;
+    let last_byte: u64 = |access_fields|::MAX_LAYOUT_BYTE_FOR_BITS;
 
     // 1-bit fragment at (last_byte, lsb=7) lands exactly on bit u64::MAX.
-    require_true(!|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, 0u64, 0u64).valid);
-    require_true(|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, |af|::U64_MAX, 1u64).valid);
-    require_true(!|af|::logical_field_fragment_from_layout_placement(0u64, 0u64, |af|::U64_MAX, 2u64).valid);
-    let edge: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 7u64, 0u64, 1u64);
-    let ov1: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte + 1u64, 0u64, 0u64, 8u64);
-    let ov2: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 8u64, 0u64, 1u64);
-    let ov3: |af|::LogicalFieldFragmentResult = |af|::logical_field_fragment_from_layout_placement(last_byte, 0u64, 0u64, 16u64);
+    require_true(!|access_fields|::logical_field_fragment_from_layout_placement(0u64, 0u64, 0u64, 0u64).valid);
+    require_true(|access_fields|::logical_field_fragment_from_layout_placement(0u64, 0u64, |access_fields|::U64_MAX, 1u64).valid);
+    require_true(!|access_fields|::logical_field_fragment_from_layout_placement(0u64, 0u64, |access_fields|::U64_MAX, 2u64).valid);
+    let edge: |access_fields|::LogicalFieldFragmentResult = |access_fields|::logical_field_fragment_from_layout_placement(last_byte, 7u64, 0u64, 1u64);
+    let logical_field_fragment_result: |access_fields|::LogicalFieldFragmentResult = |access_fields|::logical_field_fragment_from_layout_placement(
+        last_byte + 1u64,
+        0u64,
+        0u64,
+        8u64
+    );
+    let logical_field_fragment_result_2: |access_fields|::LogicalFieldFragmentResult = |access_fields|::logical_field_fragment_from_layout_placement(
+        last_byte,
+        8u64,
+        0u64,
+        1u64
+    );
+    let logical_field_fragment_result_3: |access_fields|::LogicalFieldFragmentResult = |access_fields|::logical_field_fragment_from_layout_placement(
+        last_byte,
+        0u64,
+        0u64,
+        16u64
+    );
 
-    let key: |af|::AccessFieldKey = make_key(1u64, 0u32);
-    let reg_ok: |af|::FieldRegion = |af|::FieldRegion {
+    let key: |access_fields|::AccessFieldKey = make_key(1u64, 0u32);
+    let reg_ok: |access_fields|::FieldRegion = |access_fields|::FieldRegion {
         key: key,
         byte_offset: last_byte - 1u64,
         byte_length: 2u64,
         byte_alignment: 2u64,
         transfer_width_bits: 16u16,
-        observation: |af|::OBS_EXTERNAL,
+        observation: |access_fields|::OBS_EXTERNAL,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    let proj_ok: |af|::RegionProjectionResult = |af|::validate_region_projection(reg_ok, last_byte - 1u64, 16u16);
+    let proj_ok: |access_fields|::RegionProjectionResult = |access_fields|::validate_region_projection(reg_ok, last_byte - 1u64, 16u16);
 
-    let reg_ov: |af|::FieldRegion = |af|::FieldRegion {
+    let reg_ov: |access_fields|::FieldRegion = |access_fields|::FieldRegion {
         key: key,
         byte_offset: last_byte,
         byte_length: 2u64,
         byte_alignment: 2u64,
         transfer_width_bits: 16u16,
-        observation: |af|::OBS_EXTERNAL,
+        observation: |access_fields|::OBS_EXTERNAL,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    let proj_ov: |af|::RegionProjectionResult = |af|::validate_region_projection(reg_ov, last_byte, 16u16);
+    let proj_ov: |access_fields|::RegionProjectionResult = |access_fields|::validate_region_projection(reg_ov, last_byte, 16u16);
 
-    require_true(edge.valid && edge.fragment.layout_bit_offset == |af|::U64_MAX && !ov1.valid && !ov2.valid && !ov3.valid && proj_ok.status == |af|::ADM_OK
-        && proj_ok.fragment.layout_bit_offset == (|af|::U64_MAX - 15u64) && proj_ov.status == |af|::ADM_PROJECTION_BIT_OVERFLOW);
+    require_true(edge.valid && edge.fragment.layout_bit_offset == |access_fields|::U64_MAX && !logical_field_fragment_result.valid && !logical_field_fragment_result_2.valid
+        && !logical_field_fragment_result_3.valid && proj_ok.status == |access_fields|::ADM_OK && proj_ok.fragment.layout_bit_offset == (|access_fields|::U64_MAX - 15u64)
+        && proj_ov.status == |access_fields|::ADM_PROJECTION_BIT_OVERFLOW);
 }
 
 // Mirrors external write coverage, destructive take overlap, atomic mixed-width overlap,
@@ -199,159 +215,159 @@ public machine test_policy_and_unit_overlap_rules()
     crashes? Trap
 {
     // External swap on a region must be refused.
-    let ext_swap_region: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_REGION,
+    let ext_swap_region: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_REGION,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_EXTERNAL,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_EXTERNAL,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, false, true, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 8u64,
         byte_alignment: 8u64
     };
-    let ext_swap_status: u8 = |pp|::validate_region_access_spec(ext_swap_region, 0u64, 8u64);
+    let ext_swap_status: u8 = |plan_policy|::validate_region_access_spec(ext_swap_region, 0u64, 8u64);
 
     // Multi-fragment coverage of a 4-byte container:
     // - reversed order exercises the unsorted fallback (`frags[0..2]`)
     // - ascending order exercises the O(F) sorted linear fast path (`sorted_frags[0..3]`)
     // - empty fragments match a 0-byte footprint and reject a non-empty footprint
-    mutable frags: [|af|::LogicalFieldFragment; 3];
-    frags[0] = |af|::LogicalFieldFragment {
+    mutable frags: [|access_fields|::LogicalFieldFragment; 3];
+    frags[0] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 16u64,
         source_bit_offset: 16u64,
         width_bits: 16u64
     };
-    frags[1] = |af|::LogicalFieldFragment {
+    frags[1] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 0u64,
         source_bit_offset: 0u64,
         width_bits: 16u64
     };
-    frags[2] = |af|::LogicalFieldFragment {
+    frags[2] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 0u64,
         source_bit_offset: 0u64,
         width_bits: 8u64
     };
-    mutable sorted_frags: [|af|::LogicalFieldFragment; 3];
-    sorted_frags[0] = |af|::LogicalFieldFragment {
+    mutable sorted_frags: [|access_fields|::LogicalFieldFragment; 3];
+    sorted_frags[0] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 0u64,
         source_bit_offset: 0u64,
         width_bits: 8u64
     };
-    sorted_frags[1] = |af|::LogicalFieldFragment {
+    sorted_frags[1] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 8u64,
         source_bit_offset: 8u64,
         width_bits: 8u64
     };
-    sorted_frags[2] = |af|::LogicalFieldFragment {
+    sorted_frags[2] = |access_fields|::LogicalFieldFragment {
         layout_bit_offset: 16u64,
         source_bit_offset: 16u64,
         width_bits: 16u64
     };
 
-    let fp4: |af|::ByteFootprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
-    let fp0: |af|::ByteFootprint = |af|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
-    let full_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..2], fp4);
-    let sorted_full_cov: bool8 = |pp|::logical_extent_covers_effect(@sorted_frags[0..3], fp4);
-    let empty_zero_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..0], fp0);
-    let empty_nonempty_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..0], fp4);
-    let partial_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[2..3], fp4);
+    let byte_footprint: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
+    let byte_footprint_2: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
+    let full_cov: bool8 = |plan_policy|::logical_extent_covers_effect(@frags[0..2], byte_footprint);
+    let sorted_full_cov: bool8 = |plan_policy|::logical_extent_covers_effect(@sorted_frags[0..3], byte_footprint);
+    let empty_zero_cov: bool8 = |plan_policy|::logical_extent_covers_effect(@frags[0..0], byte_footprint_2);
+    let empty_nonempty_cov: bool8 = |plan_policy|::logical_extent_covers_effect(@frags[0..0], byte_footprint);
+    let partial_cov: bool8 = |plan_policy|::logical_extent_covers_effect(@frags[2..3], byte_footprint);
 
     // Atomic mixed-width overlap (0..4 vs 0..8) rejected; identical atomic container (0..4 vs 0..4) allowed.
-    mutable atomic_descs: [|af|::FieldAccessDescriptor; 2];
-    atomic_descs[0] = |af|::FieldAccessDescriptor {
+    mutable atomic_descs: [|access_fields|::FieldAccessDescriptor; 2];
+    atomic_descs[0] = |access_fields|::FieldAccessDescriptor {
         key: make_key(7u64, 0u32),
         container_byte_offset: 0u64,
         transfer_width_bits: 32u16,
         fragment_start: 0u64,
         fragment_count: 2u64,
-        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
-        observation: |af|::OBS_ATOMIC,
+        effect_footprint: |access_fields|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
+        observation: |access_fields|::OBS_ATOMIC,
         permissions: make_perms(false, false, false, false, 1u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    atomic_descs[1] = |af|::FieldAccessDescriptor {
+    atomic_descs[1] = |access_fields|::FieldAccessDescriptor {
         key: make_key(7u64, 1u32),
         container_byte_offset: 0u64,
         transfer_width_bits: 64u16,
         fragment_start: 0u64,
         fragment_count: 2u64,
-        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 8u64 },
-        observation: |af|::OBS_ATOMIC,
+        effect_footprint: |access_fields|::ByteFootprint { start: 0u64, length_bytes: 8u64 },
+        observation: |access_fields|::OBS_ATOMIC,
         permissions: make_perms(false, false, false, false, 1u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    mutable dummy_regions: [|af|::FieldRegion; 1];
-    dummy_regions[0] = |af|::FieldRegion {
+    mutable dummy_regions: [|access_fields|::FieldRegion; 1];
+    dummy_regions[0] = |access_fields|::FieldRegion {
         key: make_key(7u64, 2u32),
         byte_offset: 16u64,
         byte_length: 8u64,
         byte_alignment: 8u64,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_STABLE,
+        observation: |access_fields|::OBS_STABLE,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    let mixed_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
+    let mixed_atomic: u8 = |plan_policy|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
 
     // Matching footprint atomic descriptors succeed.
-    atomic_descs[1].effect_footprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
+    atomic_descs[1].effect_footprint = |access_fields|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
     atomic_descs[1].transfer_width_bits = 32u16;
-    let same_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
+    let same_atomic: u8 = |plan_policy|::validate_unit_exclusivity(@atomic_descs[..], @frags[..], @dummy_regions[0..0]);
 
     // Destructive take overlapping another descriptor must be refused.
-    mutable dest_descs: [|af|::FieldAccessDescriptor; 2];
-    dest_descs[0] = |af|::FieldAccessDescriptor {
+    mutable dest_descs: [|access_fields|::FieldAccessDescriptor; 2];
+    dest_descs[0] = |access_fields|::FieldAccessDescriptor {
         key: make_key(7u64, 0u32),
         container_byte_offset: 0u64,
         transfer_width_bits: 32u16,
         fragment_start: 0u64,
         fragment_count: 2u64,
-        effect_footprint: fp4,
-        observation: |af|::OBS_EXTERNAL,
+        effect_footprint: byte_footprint,
+        observation: |access_fields|::OBS_EXTERNAL,
         permissions: make_perms(false, false, true, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    dest_descs[1] = |af|::FieldAccessDescriptor {
+    dest_descs[1] = |access_fields|::FieldAccessDescriptor {
         key: make_key(7u64, 1u32),
         container_byte_offset: 2u64,
         transfer_width_bits: 16u16,
         fragment_start: 0u64,
         fragment_count: 1u64,
-        effect_footprint: |af|::ByteFootprint { start: 2u64, length_bytes: 2u64 },
-        observation: |af|::OBS_STABLE,
+        effect_footprint: |access_fields|::ByteFootprint { start: 2u64, length_bytes: 2u64 },
+        observation: |access_fields|::OBS_STABLE,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    let dest_overlap: u8 = |pp|::validate_unit_exclusivity(@dest_descs[..], @frags[..], @dummy_regions[0..0]);
+    let destination_overlap: u8 = |plan_policy|::validate_unit_exclusivity(@dest_descs[..], @frags[..], @dummy_regions[0..0]);
 
     // Partial external write (8 bits of 32-bit container) must be refused.
-    mutable ext_wr: [|af|::FieldAccessDescriptor; 1];
-    ext_wr[0] = |af|::FieldAccessDescriptor {
+    mutable ext_wr: [|access_fields|::FieldAccessDescriptor; 1];
+    ext_wr[0] = |access_fields|::FieldAccessDescriptor {
         key: make_key(7u64, 0u32),
         container_byte_offset: 0u64,
         transfer_width_bits: 32u16,
         fragment_start: 2u64,
         fragment_count: 1u64,
-        effect_footprint: fp4,
-        observation: |af|::OBS_EXTERNAL,
+        effect_footprint: byte_footprint,
+        observation: |access_fields|::OBS_EXTERNAL,
         permissions: make_perms(false, true, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED
+        exposure: |access_fields|::EXPOSURE_EXPORTED
     };
-    let partial_ext_wr: u8 = |pp|::validate_unit_exclusivity(@ext_wr[..], @frags[..], @dummy_regions[0..0]);
+    let partial_ext_wr: u8 = |plan_policy|::validate_unit_exclusivity(@ext_wr[..], @frags[..], @dummy_regions[0..0]);
 
     // Single atomic descriptor and all-stable descriptors skip destructive and atomic pair scans.
-    let single_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[0..1], @frags[..], @dummy_regions[0..0]);
-    let stable_only: u8 = |pp|::validate_unit_exclusivity(@dest_descs[1..2], @frags[..], @dummy_regions[0..0]);
+    let single_atomic: u8 = |plan_policy|::validate_unit_exclusivity(@atomic_descs[0..1], @frags[..], @dummy_regions[0..0]);
+    let stable_only: u8 = |plan_policy|::validate_unit_exclusivity(@dest_descs[1..2], @frags[..], @dummy_regions[0..0]);
 
-    require_true(ext_swap_status == |af|::ADM_INVALID_REGION_PERMISSIONS && full_cov && sorted_full_cov && empty_zero_cov && !empty_nonempty_cov
-        && !partial_cov && mixed_atomic == |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP && same_atomic == |af|::ADM_OK && dest_overlap == |af|::ADM_DESTRUCTIVE_OVERLAP
-        && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE && single_atomic == |af|::ADM_OK && stable_only == |af|::ADM_OK);
+    require_true(ext_swap_status == |access_fields|::ADM_INVALID_REGION_PERMISSIONS && full_cov && sorted_full_cov && empty_zero_cov && !empty_nonempty_cov
+        && !partial_cov && mixed_atomic == |access_fields|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP && same_atomic == |access_fields|::ADM_OK && destination_overlap == |access_fields|::ADM_DESTRUCTIVE_OVERLAP
+        && partial_ext_wr == |access_fields|::ADM_PARTIAL_EXTERNAL_WRITE && single_atomic == |access_fields|::ADM_OK && stable_only == |access_fields|::ADM_OK);
 }
 
 machine verify_permissions(
-    stable: |af|::FieldAccessSpec,
-    region: |af|::FieldAccessSpec,
+    stable: |access_fields|::FieldAccessSpec,
+    region: |access_fields|::FieldAccessSpec,
     mask: u8
 )
     requires mask <= 16u8
@@ -361,12 +377,12 @@ machine verify_permissions(
     match (mask < 16u8) {
         false -> {},
         true -> {
-            mutable scalar: |af|::FieldAccessSpec = stable;
-            mutable repeated: |af|::FieldAccessSpec = region;
+            mutable scalar: |access_fields|::FieldAccessSpec = stable;
+            mutable repeated: |access_fields|::FieldAccessSpec = region;
             scalar.permissions = make_perms((mask & 1u8) != 0, (mask & 4u8) != 0, (mask & 2u8) != 0, (mask & 8u8) != 0, 0u16);
             repeated.permissions = scalar.permissions;
-            let one: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(scalar);
-            let many: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(repeated);
+            let one: |plan_policy|::EncodedFieldAccess = |plan_policy|::encode_field_access_bytes(scalar);
+            let many: |plan_policy|::EncodedFieldAccess = |plan_policy|::encode_field_access_bytes(repeated);
             require_true(one.bytes[9] == mask % 2u8 && one.bytes[10] == (mask / 2u8) % 2u8 && one.bytes[11] == (mask / 4u8) % 2u8 && one.bytes[12] == mask / 8u8);
             require_true(one.bytes[9] == many.bytes[26] && one.bytes[10] == many.bytes[27] && one.bytes[11] == many.bytes[28] && one.bytes[12] == many.bytes[29]);
             verify_permissions(stable, region, mask + 1u8)
@@ -379,71 +395,71 @@ public machine test_canonical_encoding_and_fingerprints()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let inac: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_INACCESSIBLE,
+    let inac: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_INACCESSIBLE,
         transfer_width_bits: 0u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let st_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_STABLE,
+    let st_take: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_STABLE,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, true, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let st_swap: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_STABLE,
+    let st_swap: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_STABLE,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, false, true, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let reg_spec: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_REGION,
+    let reg_spec: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_REGION,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, true, true, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 8u64,
         byte_alignment: 8u64
     };
 
     verify_permissions(st_take, reg_spec, 0u8);
-    mutable invalid: [|af|::FieldAccessSpec; 1] = [reg_spec];
+    mutable invalid: [|access_fields|::FieldAccessSpec; 1] = [reg_spec];
     invalid[0].kind = 255;
-    require_true(|pp|::access_plan_compatibility_fingerprint(42, @invalid[..]) == 0);
+    require_true(|plan_policy|::access_plan_compatibility_fingerprint(42, @invalid[..]) == 0);
 
-    let enc_inac: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(inac);
-    let enc_take: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(st_take);
-    let enc_reg: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(reg_spec);
+    let enc_inac: |plan_policy|::EncodedFieldAccess = |plan_policy|::encode_field_access_bytes(inac);
+    let enc_take: |plan_policy|::EncodedFieldAccess = |plan_policy|::encode_field_access_bytes(st_take);
+    let enc_reg: |plan_policy|::EncodedFieldAccess = |plan_policy|::encode_field_access_bytes(reg_spec);
 
-    mutable plan_take: [|af|::FieldAccessSpec; 1];
+    mutable plan_take: [|access_fields|::FieldAccessSpec; 1];
     plan_take[0] = st_take;
-    mutable plan_swap: [|af|::FieldAccessSpec; 1];
+    mutable plan_swap: [|access_fields|::FieldAccessSpec; 1];
     plan_swap[0] = st_swap;
-    let fp_take: u64 = |pp|::access_plan_compatibility_fingerprint(42u64, @plan_take[..]);
-    let fp_swap: u64 = |pp|::access_plan_compatibility_fingerprint(42u64, @plan_swap[..]);
+    let fp_take: u64 = |plan_policy|::access_plan_compatibility_fingerprint(42u64, @plan_take[..]);
+    let fp_swap: u64 = |plan_policy|::access_plan_compatibility_fingerprint(42u64, @plan_swap[..]);
 
     mutable reach: [u64; 1];
     reach[0] = 7u64;
-    let pl_take: u64 = |pp|::placement_compatibility_fingerprint(fp_take, @reach[..]);
-    let pl_swap: u64 = |pp|::placement_compatibility_fingerprint(fp_swap, @reach[..]);
+    let pl_take: u64 = |plan_policy|::placement_compatibility_fingerprint(fp_take, @reach[..]);
+    let pl_swap: u64 = |plan_policy|::placement_compatibility_fingerprint(fp_swap, @reach[..]);
 
     // Shared with Rust. Layout 42, field slot 0, u64 transfer, exported,
     // with either take or swap and exactly one service (identity 7).
@@ -459,64 +475,67 @@ public machine test_base_congruence_and_effective_supply()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let c0: |res|::BaseCongruence = |res|::base_congruence_unconstrained();
+    let base_congruence: |resources|::BaseCongruence = |resources|::base_congruence_unconstrained();
     // Offset 2 with alignment 4 requires base mod 4 == 2.
-    let c1: |res|::CongruenceResult = |res|::require_base_congruence(c0, 2u64, 4u64);
+    let congruence_result: |resources|::CongruenceResult = |resources|::require_base_congruence(base_congruence, 2u64, 4u64);
     // Offset 6 with alignment 8 requires base mod 8 == 2 (compatible with base mod 4 == 2, tightens to mod 8 == 2).
-    let c2: |res|::CongruenceResult = |res|::require_base_congruence(c1.congruence, 6u64, 8u64);
+    let congruence_result_2: |resources|::CongruenceResult = |resources|::require_base_congruence(congruence_result.congruence, 6u64, 8u64);
     // Offset 4 with alignment 8 requires base mod 8 == 4 (conflicts with base mod 8 == 2!).
-    let c_conflict: |res|::CongruenceResult = |res|::require_base_congruence(c2.congruence, 4u64, 8u64);
+    let c_conflict: |resources|::CongruenceResult = |resources|::require_base_congruence(congruence_result_2.congruence, 4u64, 8u64);
     // Non-power-of-two alignment 3 rejected.
-    let c_bad_align: |res|::CongruenceResult = |res|::require_base_congruence(c0, 0u64, 3u64);
+    let c_bad_align: |resources|::CongruenceResult = |resources|::require_base_congruence(base_congruence, 0u64, 3u64);
 
     // Stable ReadWrite satisfies Stable take/swap; Read-only or Write-only does not.
-    let rw_reg: |res|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |res|::STABLE_READ_WRITE, 1u64);
-    let ro_reg: |res|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |res|::STABLE_READ, 1u64);
-    let st_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_STABLE,
+    let rw_reg: |resources|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |resources|::STABLE_READ_WRITE, 1u64);
+    let ro_reg: |resources|::ResourceRegionSpec = make_stable_region(0u64, 16u64, |resources|::STABLE_READ, 1u64);
+    let st_take: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_STABLE,
         transfer_width_bits: 64u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(false, false, true, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let s_rw: |res|::EffectiveSupplyResult = |res|::select_effective_supply(st_take, rw_reg);
-    let s_ro: |res|::EffectiveSupplyResult = |res|::select_effective_supply(st_take, ro_reg);
+    let s_rw: |resources|::EffectiveSupplyResult = |resources|::select_effective_supply(st_take, rw_reg);
+    let s_ro: |resources|::EffectiveSupplyResult = |resources|::select_effective_supply(st_take, ro_reg);
 
     // External non-Take read falls back to Stable ReadWrite, whereas External Take cannot fall back to Stable.
-    let ext_read: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_EXTERNAL,
+    let ext_read: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_EXTERNAL,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_EXTERNAL,
-        external_read: |af|::EXTERNAL_READ_READ,
+        observation: |access_fields|::OBS_EXTERNAL,
+        external_read: |access_fields|::EXTERNAL_READ_READ,
         external_write: false,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let ext_take: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_EXTERNAL,
+    let ext_take: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_EXTERNAL,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_EXTERNAL,
-        external_read: |af|::EXTERNAL_READ_TAKE,
+        observation: |access_fields|::OBS_EXTERNAL,
+        external_read: |access_fields|::EXTERNAL_READ_TAKE,
         external_write: false,
         permissions: make_perms(false, false, true, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let fb_ok: |res|::EffectiveSupplyResult = |res|::select_effective_supply(ext_read, rw_reg);
-    let fb_no_take: |res|::EffectiveSupplyResult = |res|::select_effective_supply(ext_take, rw_reg);
+    let fb_ok: |resources|::EffectiveSupplyResult = |resources|::select_effective_supply(ext_read, rw_reg);
+    let fb_no_take: |resources|::EffectiveSupplyResult = |resources|::select_effective_supply(ext_take, rw_reg);
 
-    require_true(c1.status == |res|::RES_OK && c1.congruence.modulus == 4u64 && c1.congruence.residue == 2u64 && c2.status == |res|::RES_OK && c2.congruence.modulus == 8u64
-        && c2.congruence.residue == 2u64 && |res|::base_congruence_admits(c2.congruence, 10u64) && !|res|::base_congruence_admits(c2.congruence, 8u64)
-        && c_conflict.status == |res|::RES_CONGRUENCE_CONFLICT && c_bad_align.status == |res|::RES_INVALID_ALIGNMENT && s_rw.status == |res|::RES_OK
-        && s_rw.kind == |res|::SUPPLY_STABLE && s_rw.alignment_bytes == 8u64 && s_ro.status == |res|::RES_INCOMPATIBLE_SUPPLY && fb_ok.status == |res|::RES_OK
-        && fb_ok.kind == |res|::SUPPLY_STABLE && fb_ok.alignment_bytes == 4u64 && fb_no_take.status == |res|::RES_INCOMPATIBLE_SUPPLY);
+    require_true(congruence_result.status == |resources|::RES_OK && congruence_result.congruence.modulus == 4u64 && congruence_result.congruence.residue == 2u64
+        && congruence_result_2.status == |resources|::RES_OK && congruence_result_2.congruence.modulus == 8u64 && congruence_result_2.congruence.residue == 2u64
+        && |resources|::base_congruence_admits(congruence_result_2.congruence, 10u64) && !|resources|::base_congruence_admits(
+        congruence_result_2.congruence,
+        8u64
+    ) && c_conflict.status == |resources|::RES_CONGRUENCE_CONFLICT && c_bad_align.status == |resources|::RES_INVALID_ALIGNMENT && s_rw.status == |resources|::RES_OK
+        && s_rw.kind == |resources|::SUPPLY_STABLE && s_rw.alignment_bytes == 8u64 && s_ro.status == |resources|::RES_INCOMPATIBLE_SUPPLY && fb_ok.status == |resources|::RES_OK
+        && fb_ok.kind == |resources|::SUPPLY_STABLE && fb_ok.alignment_bytes == 4u64 && fb_no_take.status == |resources|::RES_INCOMPATIBLE_SUPPLY);
 }
 
 // Verifies resource profile normalization, coalescing, hostile-shared rejection,
@@ -525,35 +544,35 @@ public machine test_resource_profile_coalescing_and_restrict()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    mutable raw: [|res|::ResourceRegionSpec; 3];
-    raw[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
-    raw[1] = make_stable_region(8u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
-    raw[2] = make_stable_region(16u64, 16u64, |res|::STABLE_READ, 1u64);
+    mutable raw: [|resources|::ResourceRegionSpec; 3];
+    raw[0] = make_stable_region(0u64, 8u64, |resources|::STABLE_READ_WRITE, 3u64);
+    raw[1] = make_stable_region(8u64, 8u64, |resources|::STABLE_READ_WRITE, 3u64);
+    raw[2] = make_stable_region(16u64, 16u64, |resources|::STABLE_READ, 1u64);
 
-    mutable norm: [|res|::ResourceRegionSpec; 3];
-    let norm_res: |res|::NormalizeProfileResult = |res|::validate_sorted_resource_profile(@raw[..], 32u64, @mutable norm[..]);
+    mutable norm: [|resources|::ResourceRegionSpec; 3];
+    let normalization_result: |resources|::NormalizeProfileResult = |resources|::validate_sorted_resource_profile(@raw[..], 32u64, @mutable norm[..]);
 
     // First two adjacent identical regions coalesce to [0..16), leaving 2 regions total.
-    let read_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, true, false, 1u64);
-    let zero_len_ok: u8 = |res|::require_stable_region_supply(@norm[0..0], 16u64, 0u64, true, true, 1u64);
-    let write_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, false, true, 1u64);
-    let reach_miss: u8 = |res|::require_stable_region_supply(@norm[0..2], 16u64, 16u64, true, false, 2u64);
+    let read_all: u8 = |resources|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, true, false, 1u64);
+    let zero_length_ok: u8 = |resources|::require_stable_region_supply(@norm[0..0], 16u64, 0u64, true, true, 1u64);
+    let write_all: u8 = |resources|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, false, true, 1u64);
+    let reach_miss: u8 = |resources|::require_stable_region_supply(@norm[0..2], 16u64, 16u64, true, false, 2u64);
 
     // Restrict [8..24) with permitted reach mask 1 -> [0..8) RW reach=1, [8..16) R reach=1.
-    mutable clipped: [|res|::ResourceRegionSpec; 3];
-    let clip_res: |res|::NormalizeProfileResult = |res|::restrict_resource_profile(@norm[0..2], 32u64, 8u64, 16u64, 1u64, @mutable clipped[..]);
+    mutable clipped: [|resources|::ResourceRegionSpec; 3];
+    let clip_result: |resources|::NormalizeProfileResult = |resources|::restrict_resource_profile(@norm[0..2], 32u64, 8u64, 16u64, 1u64, @mutable clipped[..]);
 
     // HostileShared + Stable must be refused.
-    mutable hostile: [|res|::ResourceRegionSpec; 1];
-    hostile[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ, 1u64);
-    hostile[0].peer = |res|::PEER_HOSTILE_SHARED;
-    mutable hostile_out: [|res|::ResourceRegionSpec; 1];
-    let hostile_res: |res|::NormalizeProfileResult = |res|::validate_sorted_resource_profile(@hostile[..], 8u64, @mutable hostile_out[..]);
+    mutable hostile: [|resources|::ResourceRegionSpec; 1];
+    hostile[0] = make_stable_region(0u64, 8u64, |resources|::STABLE_READ, 1u64);
+    hostile[0].peer = |resources|::PEER_HOSTILE_SHARED;
+    mutable hostile_out: [|resources|::ResourceRegionSpec; 1];
+    let hostile_result: |resources|::NormalizeProfileResult = |resources|::validate_sorted_resource_profile(@hostile[..], 8u64, @mutable hostile_out[..]);
 
-    require_true(norm_res.status == |res|::RES_OK && norm_res.count == 2u64 && norm[0].offset == 0u64 && norm[0].length == 16u64 && norm[1].offset == 16u64
-        && norm[1].length == 16u64 && read_all == |res|::RES_OK && zero_len_ok == |res|::RES_OK && write_all == |res|::RES_LACKS_STABLE_PERM && reach_miss == |res|::RES_LACKS_BOUNDARY_REACH
-        && clip_res.status == |res|::RES_OK && clip_res.count == 2u64 && clipped[0].offset == 0u64 && clipped[0].length == 8u64 && clipped[0].reach_mask == 1u64
-        && clipped[1].offset == 8u64 && clipped[1].length == 8u64 && hostile_res.status == |res|::RES_HOSTILE_STABLE);
+    require_true(normalization_result.status == |resources|::RES_OK && normalization_result.count == 2u64 && norm[0].offset == 0u64 && norm[0].length == 16u64
+        && norm[1].offset == 16u64 && norm[1].length == 16u64 && read_all == |resources|::RES_OK && zero_length_ok == |resources|::RES_OK && write_all == |resources|::RES_LACKS_STABLE_PERM
+        && reach_miss == |resources|::RES_LACKS_BOUNDARY_REACH && clip_result.status == |resources|::RES_OK && clip_result.count == 2u64 && clipped[0].offset == 0u64
+        && clipped[0].length == 8u64 && clipped[0].reach_mask == 1u64 && clipped[1].offset == 8u64 && clipped[1].length == 8u64 && hostile_result.status == |resources|::RES_HOSTILE_STABLE);
 }
 
 // Verifies run relocation window sizing, stable read/write supply, and cell congruence.
@@ -561,24 +580,24 @@ public machine test_run_relocation_validation()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    mutable src_regs: [|res|::ResourceRegionSpec; 1];
-    src_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_READ, 1u64);
-    mutable dst_regs: [|res|::ResourceRegionSpec; 1];
-    dst_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_WRITE, 1u64);
+    mutable src_regs: [|resources|::ResourceRegionSpec; 1];
+    src_regs[0] = make_stable_region(0u64, 24u64, |resources|::STABLE_READ, 1u64);
+    mutable dst_regs: [|resources|::ResourceRegionSpec; 1];
+    dst_regs[0] = make_stable_region(0u64, 24u64, |resources|::STABLE_WRITE, 1u64);
 
-    let req8: |res|::BaseCongruence = |res|::BaseCongruence { modulus: 8u64, residue: 0u64 };
+    let base_congruence: |resources|::BaseCongruence = |resources|::BaseCongruence { modulus: 8u64, residue: 0u64 };
 
     // 3 cells of 8 bytes at aligned base 64 -> valid.
-    let ok_reloc: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 64u64, req8, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
+    let ok_reloc: u8 = |resources|::validate_run_relocation_windows(8u64, 3u64, 64u64, base_congruence, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
     // Unaligned destination base 68 -> rejected.
-    let bad_align: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 68u64, req8, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
+    let bad_align: u8 = |resources|::validate_run_relocation_windows(8u64, 3u64, 68u64, base_congruence, 1u64, 24u64, @src_regs[..], 24u64, @dst_regs[..]);
     // Wrong window size -> rejected.
-    let bad_win: u8 = |res|::validate_run_relocation_windows(8u64, 3u64, 64u64, req8, 1u64, 16u64, @src_regs[..], 24u64, @dst_regs[..]);
+    let bad_win: u8 = |resources|::validate_run_relocation_windows(8u64, 3u64, 64u64, base_congruence, 1u64, 16u64, @src_regs[..], 24u64, @dst_regs[..]);
     // 0 cells with 0-byte windows -> valid.
-    let empty_ok: u8 = |res|::validate_run_relocation_windows(8u64, 0u64, 68u64, req8, 1u64, 0u64, @src_regs[0..0], 0u64, @dst_regs[0..0]);
+    let empty_ok: u8 = |resources|::validate_run_relocation_windows(8u64, 0u64, 68u64, base_congruence, 1u64, 0u64, @src_regs[0..0], 0u64, @dst_regs[0..0]);
 
-    require_true(ok_reloc == |res|::RES_OK && bad_align == |res|::RES_RELOCATION_ALIGNMENT && bad_win == |res|::RES_RELOCATION_WINDOW_MISMATCH
-        && empty_ok == |res|::RES_OK);
+    require_true(ok_reloc == |resources|::RES_OK && bad_align == |resources|::RES_RELOCATION_ALIGNMENT && bad_win == |resources|::RES_RELOCATION_WINDOW_MISMATCH
+        && empty_ok == |resources|::RES_OK);
 }
 
 // Mirrors `plan.rs` AccessPlan rule validation, snapshot roundtrip, and
@@ -587,41 +606,41 @@ public machine test_access_plan_normalization_and_placement_admission()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let fields: [|pl|::GovernedFieldRef; 3] = [
-        |pl|::GovernedFieldRef { handle: 10u32, erased: false },
-        |pl|::GovernedFieldRef { handle: 20u32, erased: true },
-        |pl|::GovernedFieldRef { handle: 30u32, erased: false }
+    let fields: [|plan|::GovernedFieldRef; 3] = [
+        |plan|::GovernedFieldRef { handle: 10u32, erased: false },
+        |plan|::GovernedFieldRef { handle: 20u32, erased: true },
+        |plan|::GovernedFieldRef { handle: 30u32, erased: false }
     ];
-    let callers_ok: [|pl|::CallerDescriptor; 2] = [
-        |pl|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: true },
-        |pl|::CallerDescriptor { id: 2u64, has_complete_identity: true, valid_utf8: true }
+    let callers_ok: [|plan|::CallerDescriptor; 2] = [
+        |plan|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: true },
+        |plan|::CallerDescriptor { id: 2u64, has_complete_identity: true, valid_utf8: true }
     ];
-    let callers_bad: [|pl|::CallerDescriptor; 1] = [|pl|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: false }];
-    let readers_ok: [|pl|::CallerRuleRow; 2] = [
-        |pl|::CallerRuleRow { region: 1u32, callers_start: 0u64, callers_len: 1u64 },
-        |pl|::CallerRuleRow { region: 10u32, callers_start: 1u64, callers_len: 1u64 }
+    let callers_bad: [|plan|::CallerDescriptor; 1] = [|plan|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: false }];
+    let readers_ok: [|plan|::CallerRuleRow; 2] = [
+        |plan|::CallerRuleRow { region: 1u32, callers_start: 0u64, callers_len: 1u64 },
+        |plan|::CallerRuleRow { region: 10u32, callers_start: 1u64, callers_len: 1u64 }
     ];
-    let readers_bad_region: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 99u32, callers_start: 0u64, callers_len: 1u64 }];
-    let writers_empty: [|pl|::CallerRuleRow; 0] = [];
-    let obs_ok: [|pl|::ObservationRow; 2] = [
-        |pl|::ObservationRow {
+    let readers_bad_region: [|plan|::CallerRuleRow; 1] = [|plan|::CallerRuleRow { region: 99u32, callers_start: 0u64, callers_len: 1u64 }];
+    let writers_empty: [|plan|::CallerRuleRow; 0] = [];
+    let obs_ok: [|plan|::ObservationRow; 2] = [
+        |plan|::ObservationRow {
             region: 10u32,
             has_demand: true,
             operations_mask: 3u16,
             exposure: 1u8
         },
-        |pl|::ObservationRow {
+        |plan|::ObservationRow {
             region: 20u32,
             has_demand: false,
             operations_mask: 0u16,
             exposure: 0u8
         }
     ];
-    let obs_erased: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 20u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
-    let obs_missing: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 77u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
-    let obs_none_demand: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 20u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
+    let obs_erased: [|plan|::ObservationRow; 1] = [|plan|::ObservationRow { region: 20u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    let obs_missing: [|plan|::ObservationRow; 1] = [|plan|::ObservationRow { region: 77u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
+    let obs_none_demand: [|plan|::ObservationRow; 1] = [|plan|::ObservationRow { region: 20u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
 
-    let plan_ok: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+    let plan_ok: |plan|::AccessPlanSummary = |plan|::AccessPlanSummary {
         root_handle: 1u32,
         has_issuance: true,
         issuance_start: 0u64,
@@ -633,7 +652,7 @@ public machine test_access_plan_normalization_and_placement_admission()
         observations_len: 2u64,
         reach_services_len: 0u64
     };
-    let plan_issuer_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+    let plan_issuer_only: |plan|::AccessPlanSummary = |plan|::AccessPlanSummary {
         root_handle: 1u32,
         has_issuance: true,
         issuance_start: 0u64,
@@ -645,7 +664,7 @@ public machine test_access_plan_normalization_and_placement_admission()
         observations_len: 0u64,
         reach_services_len: 0u64
     };
-    let plan_consumers_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+    let plan_consumers_only: |plan|::AccessPlanSummary = |plan|::AccessPlanSummary {
         root_handle: 1u32,
         has_issuance: false,
         issuance_start: 0u64,
@@ -657,7 +676,7 @@ public machine test_access_plan_normalization_and_placement_admission()
         observations_len: 0u64,
         reach_services_len: 0u64
     };
-    let plan_auto_cleanup_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+    let plan_auto_cleanup_only: |plan|::AccessPlanSummary = |plan|::AccessPlanSummary {
         root_handle: 1u32,
         has_issuance: false,
         issuance_start: 0u64,
@@ -670,219 +689,233 @@ public machine test_access_plan_normalization_and_placement_admission()
         reach_services_len: 0u64
     };
 
-    let s_ok: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
-    let s_bad_caller: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_bad[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
-    let s_bad_region: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_bad_region[..], @writers_empty[..], @obs_ok[..]);
-    let s_bad_erased: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_erased[..]);
-    let s_bad_obs: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_missing[..]);
+    let s_ok: u8 = |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_caller: u8 = |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_bad[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_region: u8 = |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_bad_region[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_erased: u8 = |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_erased[..]);
+    let s_bad_obs: u8 = |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_missing[..]);
 
     // Placement validation positive + negative twins + snapshot roundtrip.
-    let v_ok: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 777u64, 3u64, 5u64);
-    let v_ok_other_reach: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 777u64, 3u64, 9u64);
-    let v_bad_access: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(false, 42u64, 777u64, 3u64, 5u64);
-    let v_bad_zero: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 0u64, 3u64, 5u64);
+    let v_ok: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(true, 42u64, 777u64, 3u64, 5u64);
+    let v_ok_other_reach: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(true, 42u64, 777u64, 3u64, 9u64);
+    let v_bad_access: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(false, 42u64, 777u64, 3u64, 5u64);
+    let v_bad_zero: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(true, 42u64, 0u64, 3u64, 5u64);
 
-    let snap_ok: |pl|::PlacementSnapshotSummary = |pl|::validated_placement_snapshot(v_ok.validated);
-    mutable snap_bad: |pl|::PlacementSnapshotSummary = snap_ok;
+    let snap_ok: |plan|::PlacementSnapshotSummary = |plan|::validated_placement_snapshot(v_ok.validated);
+    mutable snap_bad: |plan|::PlacementSnapshotSummary = snap_ok;
     snap_bad.snapshot_access_len = 2u64;
 
-    require_true(|pl|::access_plan_has_operation_rules(plan_ok) && !|pl|::access_plan_has_operation_rules(plan_issuer_only) && !|pl|::access_plan_has_operation_rules(plan_consumers_only)
-        && !|pl|::access_plan_has_operation_rules(plan_auto_cleanup_only) && |pl|::access_plan_has_consumer_rules(plan_consumers_only) && |pl|::access_plan_has_consumer_rules(plan_auto_cleanup_only)
-        && !|pl|::access_plan_has_consumer_rules(plan_issuer_only) && |pl|::access_plan_requires_observation_backing(@obs_ok[..]) && !|pl|::access_plan_requires_observation_backing(@obs_none_demand[..])
-        && s_ok == |pl|::PLAN_OK && s_bad_caller == |pl|::PLAN_ERR_BAD_CALLER && s_bad_region == |pl|::PLAN_ERR_MISSING_REGION && s_bad_erased == |pl|::PLAN_ERR_ERASED_OBSERVATION
-        && s_bad_obs == |pl|::PLAN_ERR_MISSING_OBS_FIELD && v_ok.status == |vp|::VALIDATE_PLACEMENT_OK && |pl|::placement_id_fingerprint(v_ok.validated.identity) != 0u64
-        && v_ok.validated.interpretation_id != 0u64 && |pl|::placement_id_fingerprint(v_ok.validated.identity) != |pl|::placement_id_fingerprint(v_ok_other_reach.validated.identity)
-        && v_bad_access.status == |vp|::VALIDATE_PLACEMENT_ERR_ACCESS && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
-        && |pl|::validate_placement_snapshot_cardinality(snap_bad) == |pl|::PLAN_ERR_SNAPSHOT_CARDINALITY);
+    require_true(|plan|::access_plan_has_operation_rules(plan_ok) && !|plan|::access_plan_has_operation_rules(plan_issuer_only) && !|plan|::access_plan_has_operation_rules(plan_consumers_only)
+        && !|plan|::access_plan_has_operation_rules(plan_auto_cleanup_only) && |plan|::access_plan_has_consumer_rules(plan_consumers_only) && |plan|::access_plan_has_consumer_rules(plan_auto_cleanup_only)
+        && !|plan|::access_plan_has_consumer_rules(plan_issuer_only) && |plan|::access_plan_requires_observation_backing(@obs_ok[..]) && !|plan|::access_plan_requires_observation_backing(@obs_none_demand[..])
+        && s_ok == |plan|::PLAN_OK && s_bad_caller == |plan|::PLAN_ERR_BAD_CALLER && s_bad_region == |plan|::PLAN_ERR_MISSING_REGION && s_bad_erased == |plan|::PLAN_ERR_ERASED_OBSERVATION
+        && s_bad_obs == |plan|::PLAN_ERR_MISSING_OBS_FIELD && v_ok.status == |validated_placements|::VALIDATE_PLACEMENT_OK && |plan|::placement_id_fingerprint(v_ok.validated.identity) != 0u64
+        && v_ok.validated.interpretation_id != 0u64 && |plan|::placement_id_fingerprint(v_ok.validated.identity) != |plan|::placement_id_fingerprint(v_ok_other_reach.validated.identity)
+        && v_bad_access.status == |validated_placements|::VALIDATE_PLACEMENT_ERR_ACCESS && v_bad_zero.status == |validated_placements|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY
+        && |plan|::validate_placement_snapshot_cardinality(snap_ok) == |plan|::PLAN_OK && |plan|::validate_placement_snapshot_cardinality(snap_bad) == |plan|::PLAN_ERR_SNAPSHOT_CARDINALITY);
 
     // Sparse endpoint/interior/out-of-range governed field lookups (handles 10, 20, 30).
-    let readers_tail: [|pl|::CallerRuleRow; 2] = [
-        |pl|::CallerRuleRow { region: 20u32, callers_start: 0u64, callers_len: 1u64 },
-        |pl|::CallerRuleRow { region: 30u32, callers_start: 1u64, callers_len: 1u64 }
+    let readers_tail: [|plan|::CallerRuleRow; 2] = [
+        |plan|::CallerRuleRow { region: 20u32, callers_start: 0u64, callers_len: 1u64 },
+        |plan|::CallerRuleRow { region: 30u32, callers_start: 1u64, callers_len: 1u64 }
     ];
-    let readers_low: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 5u32, callers_start: 0u64, callers_len: 1u64 }];
-    let readers_gap: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 15u32, callers_start: 0u64, callers_len: 1u64 }];
-    require_true(|pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_tail[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_OK
-        && |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_low[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION
-        && |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_gap[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION
-        && |pl|::validate_access_plan_rules(plan_ok, @fields[0u64..0u64], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]) == |pl|::PLAN_ERR_MISSING_REGION);
+    let readers_low: [|plan|::CallerRuleRow; 1] = [|plan|::CallerRuleRow { region: 5u32, callers_start: 0u64, callers_len: 1u64 }];
+    let readers_gap: [|plan|::CallerRuleRow; 1] = [|plan|::CallerRuleRow { region: 15u32, callers_start: 0u64, callers_len: 1u64 }];
+    require_true(|plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_tail[..], @writers_empty[..], @obs_ok[..]) == |plan|::PLAN_OK
+        && |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_low[..], @writers_empty[..], @obs_ok[..]) == |plan|::PLAN_ERR_MISSING_REGION
+        && |plan|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_gap[..], @writers_empty[..], @obs_ok[..]) == |plan|::PLAN_ERR_MISSING_REGION
+        && |plan|::validate_access_plan_rules(plan_ok, @fields[0u64..0u64], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]) == |plan|::PLAN_ERR_MISSING_REGION);
 
     // Dense contiguous governed field lookup fast path (handles 2, 3, 4).
-    let dense_fields: [|pl|::GovernedFieldRef; 3] = [
-        |pl|::GovernedFieldRef { handle: 2u32, erased: false },
-        |pl|::GovernedFieldRef { handle: 3u32, erased: false },
-        |pl|::GovernedFieldRef { handle: 4u32, erased: true }
+    let dense_fields: [|plan|::GovernedFieldRef; 3] = [
+        |plan|::GovernedFieldRef { handle: 2u32, erased: false },
+        |plan|::GovernedFieldRef { handle: 3u32, erased: false },
+        |plan|::GovernedFieldRef { handle: 4u32, erased: true }
     ];
-    let dense_readers: [|pl|::CallerRuleRow; 2] = [
-        |pl|::CallerRuleRow { region: 2u32, callers_start: 0u64, callers_len: 1u64 },
-        |pl|::CallerRuleRow { region: 3u32, callers_start: 1u64, callers_len: 1u64 }
+    let dense_readers: [|plan|::CallerRuleRow; 2] = [
+        |plan|::CallerRuleRow { region: 2u32, callers_start: 0u64, callers_len: 1u64 },
+        |plan|::CallerRuleRow { region: 3u32, callers_start: 1u64, callers_len: 1u64 }
     ];
-    let dense_obs: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 3u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
-    require_true(|pl|::validate_access_plan_rules(plan_ok, @dense_fields[..], @callers_ok[..], @dense_readers[..], @writers_empty[..], @dense_obs[..]) == |pl|::PLAN_OK);
+    let dense_obs: [|plan|::ObservationRow; 1] = [|plan|::ObservationRow { region: 3u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    require_true(|plan|::validate_access_plan_rules(plan_ok, @dense_fields[..], @callers_ok[..], @dense_readers[..], @writers_empty[..], @dense_obs[..]) == |plan|::PLAN_OK);
 
     // Dense 0-based and sparse slot-sorted FieldAccessDescriptor & FieldRegion lookups.
-    let k0: |af|::AccessFieldKey = make_key(100u64, 0u32);
-    let k1: |af|::AccessFieldKey = make_key(100u64, 1u32);
-    let k5: |af|::AccessFieldKey = make_key(100u64, 5u32);
-    let k_bad_fp: |af|::AccessFieldKey = make_key(999u64, 0u32);
-    let k_miss: |af|::AccessFieldKey = make_key(100u64, 3u32);
-    let p_ro: |af|::AccessPermissionsSpec = make_perms(true, false, false, false, 0u16);
-    let d0: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
-        key: k0,
+    let access_field_key: |access_fields|::AccessFieldKey = make_key(100u64, 0u32);
+    let access_field_key_2: |access_fields|::AccessFieldKey = make_key(100u64, 1u32);
+    let access_field_key_3: |access_fields|::AccessFieldKey = make_key(100u64, 5u32);
+    let k_bad_fp: |access_fields|::AccessFieldKey = make_key(999u64, 0u32);
+    let k_miss: |access_fields|::AccessFieldKey = make_key(100u64, 3u32);
+    let p_ro: |access_fields|::AccessPermissionsSpec = make_perms(true, false, false, false, 0u16);
+    let field_access_descriptor: |access_fields|::FieldAccessDescriptor = |access_fields|::FieldAccessDescriptor {
+        key: access_field_key,
         container_byte_offset: 0u64,
         transfer_width_bits: 32u16,
         fragment_start: 0u64,
         fragment_count: 1u64,
-        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
-        observation: |af|::OBS_STABLE,
+        effect_footprint: |access_fields|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
+        observation: |access_fields|::OBS_STABLE,
         permissions: p_ro,
-        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+        exposure: |access_fields|::EXPOSURE_BINDING_PRIVATE
     };
-    let d1: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
-        key: k1,
+    let field_access_descriptor_2: |access_fields|::FieldAccessDescriptor = |access_fields|::FieldAccessDescriptor {
+        key: access_field_key_2,
         container_byte_offset: 4u64,
         transfer_width_bits: 32u16,
         fragment_start: 1u64,
         fragment_count: 1u64,
-        effect_footprint: |af|::ByteFootprint { start: 4u64, length_bytes: 4u64 },
-        observation: |af|::OBS_STABLE,
+        effect_footprint: |access_fields|::ByteFootprint { start: 4u64, length_bytes: 4u64 },
+        observation: |access_fields|::OBS_STABLE,
         permissions: p_ro,
-        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+        exposure: |access_fields|::EXPOSURE_BINDING_PRIVATE
     };
-    let d5: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
-        key: k5,
+    let field_access_descriptor_3: |access_fields|::FieldAccessDescriptor = |access_fields|::FieldAccessDescriptor {
+        key: access_field_key_3,
         container_byte_offset: 8u64,
         transfer_width_bits: 32u16,
         fragment_start: 2u64,
         fragment_count: 1u64,
-        effect_footprint: |af|::ByteFootprint { start: 8u64, length_bytes: 4u64 },
-        observation: |af|::OBS_STABLE,
+        effect_footprint: |access_fields|::ByteFootprint { start: 8u64, length_bytes: 4u64 },
+        observation: |access_fields|::OBS_STABLE,
         permissions: p_ro,
-        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+        exposure: |access_fields|::EXPOSURE_BINDING_PRIVATE
     };
-    let descs: [|af|::FieldAccessDescriptor; 3] = [d0, d1, d5];
-    require_true(|af|::find_field_descriptor_by_key(@descs[..], k0) == 0u64 && |af|::find_field_descriptor_by_key(@descs[..], k1) == 1u64 && |af|::find_field_descriptor_by_key(
+    let descs: [|access_fields|::FieldAccessDescriptor; 3] = [
+        field_access_descriptor,
+        field_access_descriptor_2,
+        field_access_descriptor_3
+    ];
+    require_true(|access_fields|::find_field_descriptor_by_key(@descs[..], access_field_key) == 0u64 && |access_fields|::find_field_descriptor_by_key(
         @descs[..],
-        k5
-    ) == 2u64 && |af|::find_field_descriptor_by_key(@descs[..], k_bad_fp) == 3u64 && |af|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64
-        && |af|::find_field_descriptor_by_key(@descs[0u64..0u64], k0) == 0u64);
+        access_field_key_2
+    ) == 1u64 && |access_fields|::find_field_descriptor_by_key(@descs[..], access_field_key_3) == 2u64 && |access_fields|::find_field_descriptor_by_key(
+        @descs[..],
+        k_bad_fp
+    ) == 3u64 && |access_fields|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64 && |access_fields|::find_field_descriptor_by_key(
+        @descs[0u64..0u64],
+        access_field_key
+    ) == 0u64);
 
-    let first_register: |af|::FieldRegion = |af|::FieldRegion {
-        key: k0,
+    let field_region: |access_fields|::FieldRegion = |access_fields|::FieldRegion {
+        key: access_field_key,
         byte_offset: 0u64,
         byte_length: 16u64,
         byte_alignment: 4u64,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_STABLE,
+        observation: |access_fields|::OBS_STABLE,
         permissions: p_ro,
-        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+        exposure: |access_fields|::EXPOSURE_BINDING_PRIVATE
     };
-    let r5: |af|::FieldRegion = |af|::FieldRegion {
-        key: k5,
+    let field_region_2: |access_fields|::FieldRegion = |access_fields|::FieldRegion {
+        key: access_field_key_3,
         byte_offset: 16u64,
         byte_length: 16u64,
         byte_alignment: 4u64,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_STABLE,
+        observation: |access_fields|::OBS_STABLE,
         permissions: p_ro,
-        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+        exposure: |access_fields|::EXPOSURE_BINDING_PRIVATE
     };
-    let registers: [|af|::FieldRegion; 2] = [first_register, r5];
-    require_true(|af|::find_field_region_by_key(@registers[..], k0) == 0u64 && |af|::find_field_region_by_key(@registers[..], k5) == 1u64 && |af|::find_field_region_by_key(
+    let registers: [|access_fields|::FieldRegion; 2] = [field_region, field_region_2];
+    require_true(|access_fields|::find_field_region_by_key(@registers[..], access_field_key) == 0u64 && |access_fields|::find_field_region_by_key(
         @registers[..],
-        k_bad_fp
-    ) == 2u64 && |af|::find_field_region_by_key(@registers[..], k_miss) == 2u64 && |af|::find_field_region_by_key(@registers[0u64..0u64], k0) == 0u64);
+        access_field_key_3
+    ) == 1u64 && |access_fields|::find_field_region_by_key(@registers[..], k_bad_fp) == 2u64 && |access_fields|::find_field_region_by_key(
+        @registers[..],
+        k_miss
+    ) == 2u64 && |access_fields|::find_field_region_by_key(@registers[0u64..0u64], access_field_key) == 0u64);
 
     // Negative twins: unknown observation/exposure/external_read tags, mismatched permissions, zero-width fragment, unsorted/duplicate governed fields.
-    let bad_region_obs: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_REGION,
+    let bad_region_obs: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_REGION,
         transfer_width_bits: 64u16,
         observation: 9u8,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(true, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 8u64,
         byte_alignment: 8u64
     };
-    let bad_stable_atomic_mask: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_STABLE,
+    let bad_stable_atomic_mask: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_STABLE,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(true, false, false, false, 1u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let bad_ext_read_tag: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_EXTERNAL,
+    let bad_ext_read_tag: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_EXTERNAL,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_EXTERNAL,
+        observation: |access_fields|::OBS_EXTERNAL,
         external_read: 9u8,
         external_write: false,
         permissions: make_perms(false, false, false, false, 0u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let bad_atomic_non_atomic_perm: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_ATOMIC,
+    let bad_atomic_non_atomic_perm: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_ATOMIC,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_ATOMIC,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_ATOMIC,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(true, false, false, false, 1u16),
-        exposure: |af|::EXPOSURE_EXPORTED,
+        exposure: |access_fields|::EXPOSURE_EXPORTED,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let bad_exposure: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
-        kind: |af|::FIELD_ACCESS_STABLE,
+    let bad_exposure: |access_fields|::FieldAccessSpec = |access_fields|::FieldAccessSpec {
+        kind: |access_fields|::FIELD_ACCESS_STABLE,
         transfer_width_bits: 32u16,
-        observation: |af|::OBS_STABLE,
-        external_read: |af|::EXTERNAL_READ_NONE,
+        observation: |access_fields|::OBS_STABLE,
+        external_read: |access_fields|::EXTERNAL_READ_NONE,
         external_write: false,
         permissions: make_perms(true, false, false, false, 0u16),
         exposure: 9u8,
         byte_length: 0u64,
         byte_alignment: 0u64
     };
-    let zero_frag: [|af|::LogicalFieldFragment; 1] = [|af|::LogicalFieldFragment { layout_bit_offset: 32u64, source_bit_offset: 0u64, width_bits: 0u64 }];
-    let zero_fp: |af|::ByteFootprint = |af|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
+    let zero_frag: [|access_fields|::LogicalFieldFragment; 1] = [|access_fields|::LogicalFieldFragment { layout_bit_offset: 32u64, source_bit_offset: 0u64, width_bits: 0u64 }];
+    let zero_fp: |access_fields|::ByteFootprint = |access_fields|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
 
-    let dup_fields: [|pl|::GovernedFieldRef; 2] = [
-        |pl|::GovernedFieldRef { handle: 10u32, erased: false },
-        |pl|::GovernedFieldRef { handle: 10u32, erased: true }
+    let dup_fields: [|plan|::GovernedFieldRef; 2] = [
+        |plan|::GovernedFieldRef { handle: 10u32, erased: false },
+        |plan|::GovernedFieldRef { handle: 10u32, erased: true }
     ];
-    let unsorted_fields: [|pl|::GovernedFieldRef; 2] = [
-        |pl|::GovernedFieldRef { handle: 20u32, erased: true },
-        |pl|::GovernedFieldRef { handle: 10u32, erased: false }
+    let unsorted_fields: [|plan|::GovernedFieldRef; 2] = [
+        |plan|::GovernedFieldRef { handle: 20u32, erased: true },
+        |plan|::GovernedFieldRef { handle: 10u32, erased: false }
     ];
-    let obs_on_10: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 10u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
-    let empty_readers: [|pl|::CallerRuleRow; 0] = [];
+    let obs_on_10: [|plan|::ObservationRow; 1] = [|plan|::ObservationRow { region: 10u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    let empty_readers: [|plan|::CallerRuleRow; 0] = [];
 
-    require_true(|pp|::validate_region_access_spec(bad_region_obs, 0u64, 8u64) == |af|::ADM_INVALID_REGION_PERMISSIONS && |pp|::validate_entry_policy(bad_stable_atomic_mask).status == |af|::ADM_NO_OPERATION
-        && |pp|::validate_entry_policy(bad_ext_read_tag).status == |af|::ADM_NO_OPERATION && |pp|::validate_entry_policy(bad_atomic_non_atomic_perm).status == |af|::ADM_NO_OPERATION
-        && |pp|::validate_entry_policy(bad_exposure).status == |af|::ADM_NO_OPERATION && !|pp|::logical_extent_covers_effect(@zero_frag[..], zero_fp)
-        && |pl|::validate_access_plan_rules(plan_ok, @dup_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |pl|::PLAN_ERR_MISSING_REGION
-        && |pl|::validate_access_plan_rules(plan_ok, @unsorted_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |pl|::PLAN_ERR_MISSING_REGION);
+    require_true(|plan_policy|::validate_region_access_spec(bad_region_obs, 0u64, 8u64) == |access_fields|::ADM_INVALID_REGION_PERMISSIONS && |plan_policy|::validate_entry_policy(bad_stable_atomic_mask).status == |access_fields|::ADM_NO_OPERATION
+        && |plan_policy|::validate_entry_policy(bad_ext_read_tag).status == |access_fields|::ADM_NO_OPERATION && |plan_policy|::validate_entry_policy(bad_atomic_non_atomic_perm).status == |access_fields|::ADM_NO_OPERATION
+        && |plan_policy|::validate_entry_policy(bad_exposure).status == |access_fields|::ADM_NO_OPERATION && !|plan_policy|::logical_extent_covers_effect(
+        @zero_frag[..],
+        zero_fp
+    ) && |plan|::validate_access_plan_rules(plan_ok, @dup_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |plan|::PLAN_ERR_MISSING_REGION
+        && |plan|::validate_access_plan_rules(plan_ok, @unsorted_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |plan|::PLAN_ERR_MISSING_REGION);
 }
 
 public machine test_wired_validated_placements_entrypoints()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    require_true(|vp|::vp_is_power_of_two_u64(16u64) && !|vp|::vp_is_power_of_two_u64(3u64));
-    let empty_plan: |pl|::AccessPlanSummary = zero_value::<|pl|::AccessPlanSummary>();
-    require_true(!|vp|::vp_access_plan_has_operation_rules(empty_plan));
-    require_true(|vp|::vp_validate_transfer_range(0u64, 4u64, 8u64) == |af|::ADM_OK);
-    require_true(|vp|::vp_validate_transfer_range(6u64, 4u64, 8u64) != |af|::ADM_OK);
-    require_true(!|vp|::vp_stable_permits(0u8, true, true));
-    let ok_vp: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 1u64, 2u64, 1u64, 1u64);
-    let bad_vp: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(false, 1u64, 2u64, 1u64, 1u64);
-    require_true(ok_vp.status == |vp|::VALIDATE_PLACEMENT_OK && bad_vp.status != |vp|::VALIDATE_PLACEMENT_OK);
+    require_true(|validated_placements|::vp_is_power_of_two_u64(16u64) && !|validated_placements|::vp_is_power_of_two_u64(3u64));
+    let empty_plan: |plan|::AccessPlanSummary = zero_value::<|plan|::AccessPlanSummary>();
+    require_true(!|validated_placements|::vp_access_plan_has_operation_rules(empty_plan));
+    require_true(|validated_placements|::vp_validate_transfer_range(0u64, 4u64, 8u64) == |access_fields|::ADM_OK);
+    require_true(|validated_placements|::vp_validate_transfer_range(6u64, 4u64, 8u64) != |access_fields|::ADM_OK);
+    require_true(!|validated_placements|::vp_stable_permits(0u8, true, true));
+    let ok_vp: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(true, 1u64, 2u64, 1u64, 1u64);
+    let bad_vp: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(false, 1u64, 2u64, 1u64, 1u64);
+    require_true(ok_vp.status == |validated_placements|::VALIDATE_PLACEMENT_OK && bad_vp.status != |validated_placements|::VALIDATE_PLACEMENT_OK);
 }
 
 public machine test_auto_cleanup_and_dma_confinement()
@@ -890,7 +923,7 @@ public machine test_auto_cleanup_and_dma_confinement()
     crashes? Trap
 {
     // 1. AUD2-P0-3: auto_cleanup package ownership & allow_consumers
-    let ac_ok: |pl|::AutoCleanupSelection = |pl|::AutoCleanupSelection {
+    let ac_ok: |plan|::AutoCleanupSelection = |plan|::AutoCleanupSelection {
         has_auto_cleanup: true,
         domain_package_id: 7u64,
         carrier_package_id: 7u64,
@@ -898,25 +931,25 @@ public machine test_auto_cleanup_and_dma_confinement()
         authorized_in_allow_consumers: true,
         existing_cleanup_callable_id: 0u64
     };
-    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_ok) == |pl|::AUTO_CLEANUP_OK);
-    mutable ac_bad: |pl|::AutoCleanupSelection = ac_ok;
+    require_true(|validated_placements|::vp_validate_auto_cleanup_selection(ac_ok) == |plan|::AUTO_CLEANUP_OK);
+    mutable ac_bad: |plan|::AutoCleanupSelection = ac_ok;
     ac_bad.domain_package_id = 8u64;
-    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_PACKAGE_MISMATCH);
+    require_true(|validated_placements|::vp_validate_auto_cleanup_selection(ac_bad) == |plan|::AUTO_CLEANUP_ERR_PACKAGE_MISMATCH);
     ac_bad = ac_ok;
     ac_bad.authorized_in_allow_consumers = false;
-    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_UNLISTED_CONSUMER);
+    require_true(|validated_placements|::vp_validate_auto_cleanup_selection(ac_bad) == |plan|::AUTO_CLEANUP_ERR_UNLISTED_CONSUMER);
     ac_bad = ac_ok;
     ac_bad.existing_cleanup_callable_id = 99u64;
-    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_CONFLICTING_SELECTION);
+    require_true(|validated_placements|::vp_validate_auto_cleanup_selection(ac_bad) == |plan|::AUTO_CLEANUP_ERR_CONFLICTING_SELECTION);
     ac_bad = ac_ok;
     ac_bad.existing_cleanup_callable_id = 42u64;
-    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_OK);
+    require_true(|validated_placements|::vp_validate_auto_cleanup_selection(ac_bad) == |plan|::AUTO_CLEANUP_OK);
 
     // 2. AUD2-P1-3: DMA confinement, completion release, and ordering roles
-    let receipt: |pl|::DmaConfinementReceipt = |pl|::DmaConfinementReceipt {
+    let receipt: |plan|::DmaConfinementReceipt = |plan|::DmaConfinementReceipt {
         receipt_id: 1u64,
         borrower_id: 2u64,
-        direction: |pl|::DMA_DIR_DEVICE_WRITE,
+        direction: |plan|::DMA_DIR_DEVICE_WRITE,
         space_id: 3u64,
         confined_start: 4096u64,
         confined_len: 1024u64,
@@ -926,21 +959,21 @@ public machine test_auto_cleanup_and_dma_confinement()
         has_coherence_protocol: false,
         hardware_isolated: true
     };
-    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_OK);
-    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 2048u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_RANGE_OVERBROAD);
-    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_READ, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_DIRECTION_MISMATCH);
-    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 9u64, 6u64, 2u32) == |pl|::DMA_ERR_ERA_OR_LINEAGE_MISMATCH);
-    mutable bidir: |pl|::DmaConfinementReceipt = receipt;
-    bidir.direction = |pl|::DMA_DIR_BIDIRECTIONAL;
-    require_true(|vp|::vp_validate_dma_transfer_confinement(bidir, |pl|::DMA_DIR_BIDIRECTIONAL, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_BIDIR_REQUIRES_COHERENCE);
+    require_true(|validated_placements|::vp_validate_dma_transfer_confinement(receipt, |plan|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |plan|::DMA_OK);
+    require_true(|validated_placements|::vp_validate_dma_transfer_confinement(receipt, |plan|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 2048u64, 5u64, 6u64, 2u32) == |plan|::DMA_ERR_RANGE_OVERBROAD);
+    require_true(|validated_placements|::vp_validate_dma_transfer_confinement(receipt, |plan|::DMA_DIR_DEVICE_READ, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |plan|::DMA_ERR_DIRECTION_MISMATCH);
+    require_true(|validated_placements|::vp_validate_dma_transfer_confinement(receipt, |plan|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 9u64, 6u64, 2u32) == |plan|::DMA_ERR_ERA_OR_LINEAGE_MISMATCH);
+    mutable bidir: |plan|::DmaConfinementReceipt = receipt;
+    bidir.direction = |plan|::DMA_DIR_BIDIRECTIONAL;
+    require_true(|validated_placements|::vp_validate_dma_transfer_confinement(bidir, |plan|::DMA_DIR_BIDIRECTIONAL, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |plan|::DMA_ERR_BIDIR_REQUIRES_COHERENCE);
 
     // Device failure with proven release still restores custody; success without release rejects!
-    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, true, true, false) == |pl|::DMA_OK);
-    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, false, true, true) == |pl|::DMA_ERR_NOT_RELEASED);
-    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, true, false, true) == |pl|::DMA_ERR_ORDERING_INCOMPLETE);
+    require_true(|validated_placements|::vp_validate_dma_completion_release(10u64, true, true, true, false) == |plan|::DMA_OK);
+    require_true(|validated_placements|::vp_validate_dma_completion_release(10u64, true, false, true, true) == |plan|::DMA_ERR_NOT_RELEASED);
+    require_true(|validated_placements|::vp_validate_dma_completion_release(10u64, true, true, false, true) == |plan|::DMA_ERR_ORDERING_INCOMPLETE);
 
-    let pub_ev: |pl|::DmaOrderingEvent = |pl|::DmaOrderingEvent {
-        role: |pl|::DMA_ROLE_PUBLICATION,
+    let pub_ev: |plan|::DmaOrderingEvent = |plan|::DmaOrderingEvent {
+        role: |plan|::DMA_ROLE_PUBLICATION,
         device_instance_id: 11u64,
         scope_id: 12u64,
         request_id: 13u64,
@@ -948,9 +981,9 @@ public machine test_auto_cleanup_and_dma_confinement()
         range_len: 64u64,
         mapping_era: 5u64
     };
-    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, false) == |pl|::DMA_OK);
-    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_COMPLETION, 11u64, 12u64, 5u64, false) == |pl|::DMA_ERR_ROLE_MISMATCH);
-    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, true) == |pl|::DMA_ERR_PUBLICATION_INVALIDATED);
+    require_true(|validated_placements|::vp_validate_dma_ordering_event(pub_ev, |plan|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, false) == |plan|::DMA_OK);
+    require_true(|validated_placements|::vp_validate_dma_ordering_event(pub_ev, |plan|::DMA_ROLE_COMPLETION, 11u64, 12u64, 5u64, false) == |plan|::DMA_ERR_ROLE_MISMATCH);
+    require_true(|validated_placements|::vp_validate_dma_ordering_event(pub_ev, |plan|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, true) == |plan|::DMA_ERR_PUBLICATION_INVALIDATED);
 }
 
 public machine test_ba1_14_executable_installation_lifecycle_and_wx()
@@ -958,113 +991,140 @@ public machine test_ba1_14_executable_installation_lifecycle_and_wx()
     crashes? Trap
 {
     let placement_fp: u64 = 1437209140u64;
-    let admitted: |ei|::AdmitExecutableResult = |vp|::vp_admit_executable_artifact(7u64, 1001u64, 2002u64, 4u32, 4096u64, placement_fp);
-    require_true(admitted.status == |ei|::INSTALL_OK);
+    let admitted: |executable_installation|::AdmitExecutableResult = |validated_placements|::vp_admit_executable_artifact(
+        7u64,
+        1001u64,
+        2002u64,
+        4u32,
+        4096u64,
+        placement_fp
+    );
+    require_true(admitted.status == |executable_installation|::INSTALL_OK);
     require_true(!admitted.qualification.mutated);
 
     // Zero-digest or zero-footprint admission rejects fail-closed.
-    require_true(|vp|::vp_admit_executable_artifact(0u64, 1001u64, 2002u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_IDENTITY);
-    require_true(|vp|::vp_admit_executable_artifact(7u64, 0u64, 2002u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_CONTENT_DIGEST);
-    require_true(|vp|::vp_admit_executable_artifact(7u64, 1001u64, 0u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_EVIDENCE_DIGEST);
-    require_true(|vp|::vp_admit_executable_artifact(7u64, 1001u64, 2002u64, 4u32, 0u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_FOOTPRINT);
+    require_true(|validated_placements|::vp_admit_executable_artifact(0u64, 1001u64, 2002u64, 4u32, 4096u64, placement_fp).status == |executable_installation|::INSTALL_ERR_ZERO_IDENTITY);
+    require_true(|validated_placements|::vp_admit_executable_artifact(7u64, 0u64, 2002u64, 4u32, 4096u64, placement_fp).status == |executable_installation|::INSTALL_ERR_ZERO_CONTENT_DIGEST);
+    require_true(|validated_placements|::vp_admit_executable_artifact(7u64, 1001u64, 0u64, 4u32, 4096u64, placement_fp).status == |executable_installation|::INSTALL_ERR_ZERO_EVIDENCE_DIGEST);
+    require_true(|validated_placements|::vp_admit_executable_artifact(7u64, 1001u64, 2002u64, 4u32, 0u64, placement_fp).status == |executable_installation|::INSTALL_ERR_ZERO_FOOTPRINT);
 
     // Full positive lifecycle with HardwareEnforced and ConventionOnly W^X.
-    let writable: |ei|::CodePlacementTransition = |vp|::vp_new_writable_code_placement(placement_fp, 8192u64);
-    require_true(writable.status == |ei|::INSTALL_OK);
-    let materialized: |ei|::CodePlacementTransition = |vp|::vp_materialize_code_placement(writable.placement, admitted.qualification, 3003u64);
-    require_true(materialized.status == |ei|::INSTALL_OK);
-    let frozen: |ei|::CodePlacementTransition = |vp|::vp_freeze_code_placement(materialized.placement);
-    require_true(frozen.status == |ei|::INSTALL_OK);
+    let writable: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_new_writable_code_placement(placement_fp, 8192u64);
+    require_true(writable.status == |executable_installation|::INSTALL_OK);
+    let materialized: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_materialize_code_placement(
+        writable.placement,
+        admitted.qualification,
+        3003u64
+    );
+    require_true(materialized.status == |executable_installation|::INSTALL_OK);
+    let frozen: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_freeze_code_placement(materialized.placement);
+    require_true(frozen.status == |executable_installation|::INSTALL_OK);
 
     // Tampered final bytes reject while keeping Frozen state intact.
-    let bad_val: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(frozen.placement, 9999u64, 4096u64);
-    require_true(bad_val.status == |ei|::INSTALL_ERR_FINAL_BYTES_MISMATCH);
-    require_true(bad_val.placement.phase == |ei|::PLACEMENT_PHASE_FROZEN);
+    let bad_value: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_validate_code_placement_final_bytes(
+        frozen.placement,
+        9999u64,
+        4096u64
+    );
+    require_true(bad_value.status == |executable_installation|::INSTALL_ERR_FINAL_BYTES_MISMATCH);
+    require_true(bad_value.placement.phase == |executable_installation|::PLACEMENT_PHASE_FROZEN);
 
-    let validated: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(bad_val.placement, 3003u64, 4096u64);
-    require_true(validated.status == |ei|::INSTALL_OK);
+    let validated: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_validate_code_placement_final_bytes(
+        bad_value.placement,
+        3003u64,
+        4096u64
+    );
+    require_true(validated.status == |executable_installation|::INSTALL_OK);
 
     // Unsupported W^X rejects and preserves Validated placement.
-    let bad_wx: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+    let bad_wx: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_install_code_placement(
         validated.placement,
-        |ei|::InstallationProviderReport {
-            wx_mode: |ei|::WX_MODE_UNSUPPORTED,
-            audience: |ei|::AUDIENCE_DORMANT_OR_LOCAL,
+        |executable_installation|::InstallationProviderReport {
+            wx_mode: |executable_installation|::WX_MODE_UNSUPPORTED,
+            audience: |executable_installation|::AUDIENCE_DORMANT_OR_LOCAL,
             local_installation_complete: true,
             visibility_complete: true,
             replacement_quiescence_proved: true
         }
     );
-    require_true(bad_wx.status == |ei|::INSTALL_ERR_WX_UNSUPPORTED);
-    require_true(bad_wx.placement.phase == |ei|::PLACEMENT_PHASE_VALIDATED);
+    require_true(bad_wx.status == |executable_installation|::INSTALL_ERR_WX_UNSUPPORTED);
+    require_true(bad_wx.placement.phase == |executable_installation|::PLACEMENT_PHASE_VALIDATED);
 
     // Active executor replacement without quiescence rejects.
-    let bad_quiesce: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+    let bad_quiesce: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_install_code_placement(
         bad_wx.placement,
-        |ei|::InstallationProviderReport {
-            wx_mode: |ei|::WX_MODE_HARDWARE_ENFORCED,
-            audience: |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
+        |executable_installation|::InstallationProviderReport {
+            wx_mode: |executable_installation|::WX_MODE_HARDWARE_ENFORCED,
+            audience: |executable_installation|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
             local_installation_complete: true,
             visibility_complete: true,
             replacement_quiescence_proved: false
         }
     );
-    require_true(bad_quiesce.status == |ei|::INSTALL_ERR_AUDIENCE_GATE_UNMET);
+    require_true(bad_quiesce.status == |executable_installation|::INSTALL_ERR_AUDIENCE_GATE_UNMET);
 
     // HardwareEnforced install succeeds; clean retirement restores Writable.
-    let installed_hw: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+    let installed_hw: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_install_code_placement(
         bad_quiesce.placement,
-        |ei|::InstallationProviderReport {
-            wx_mode: |ei|::WX_MODE_HARDWARE_ENFORCED,
-            audience: |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
+        |executable_installation|::InstallationProviderReport {
+            wx_mode: |executable_installation|::WX_MODE_HARDWARE_ENFORCED,
+            audience: |executable_installation|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
             local_installation_complete: true,
             visibility_complete: true,
             replacement_quiescence_proved: true
         }
     );
-    require_true(installed_hw.status == |ei|::INSTALL_OK);
-    require_true(installed_hw.placement.phase == |ei|::PLACEMENT_PHASE_INSTALLED);
-    let retired_hw: |ei|::CodePlacementTransition = |vp|::vp_retire_code_placement(
+    require_true(installed_hw.status == |executable_installation|::INSTALL_OK);
+    require_true(installed_hw.placement.phase == |executable_installation|::PLACEMENT_PHASE_INSTALLED);
+    let retired_hw: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_retire_code_placement(
         installed_hw.placement,
-        |ei|::RetirementCompletionFacts {
+        |executable_installation|::RetirementCompletionFacts {
             quiescent: true,
             execute_removed: true,
             write_restored: true,
             provider_completed: true
         }
     );
-    require_true(retired_hw.status == |ei|::INSTALL_OK);
-    require_true(retired_hw.placement.phase == |ei|::PLACEMENT_PHASE_WRITABLE);
+    require_true(retired_hw.status == |executable_installation|::INSTALL_OK);
+    require_true(retired_hw.placement.phase == |executable_installation|::PLACEMENT_PHASE_WRITABLE);
 
     // ConventionOnly install succeeds; incomplete drain quarantines without restoring Writable.
-    let remat: |ei|::CodePlacementTransition = |vp|::vp_materialize_code_placement(retired_hw.placement, admitted.qualification, 4004u64);
-    let refrozen: |ei|::CodePlacementTransition = |vp|::vp_freeze_code_placement(remat.placement);
-    let reval: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(refrozen.placement, 4004u64, 4096u64);
-    let installed_conv: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+    let remat: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_materialize_code_placement(
+        retired_hw.placement,
+        admitted.qualification,
+        4004u64
+    );
+    let refrozen: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_freeze_code_placement(remat.placement);
+    let reval: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_validate_code_placement_final_bytes(
+        refrozen.placement,
+        4004u64,
+        4096u64
+    );
+    let installed_conv: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_install_code_placement(
         reval.placement,
-        |ei|::InstallationProviderReport {
-            wx_mode: |ei|::WX_MODE_CONVENTION_ONLY,
-            audience: |ei|::AUDIENCE_FUTURE_REMOTE_FETCHER,
+        |executable_installation|::InstallationProviderReport {
+            wx_mode: |executable_installation|::WX_MODE_CONVENTION_ONLY,
+            audience: |executable_installation|::AUDIENCE_FUTURE_REMOTE_FETCHER,
             local_installation_complete: true,
             visibility_complete: true,
             replacement_quiescence_proved: false
         }
     );
-    require_true(installed_conv.status == |ei|::INSTALL_OK);
-    let quarantined: |ei|::CodePlacementTransition = |vp|::vp_retire_code_placement(
+    require_true(installed_conv.status == |executable_installation|::INSTALL_OK);
+    let quarantined: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_retire_code_placement(
         installed_conv.placement,
-        |ei|::RetirementCompletionFacts {
+        |executable_installation|::RetirementCompletionFacts {
             quiescent: false,
             execute_removed: true,
             write_restored: true,
             provider_completed: true
         }
     );
-    require_true(quarantined.status == |ei|::INSTALL_ERR_RETIREMENT_QUARANTINED);
-    require_true(quarantined.placement.phase == |ei|::PLACEMENT_PHASE_QUARANTINED);
+    require_true(quarantined.status == |executable_installation|::INSTALL_ERR_RETIREMENT_QUARANTINED);
+    require_true(quarantined.placement.phase == |executable_installation|::PLACEMENT_PHASE_QUARANTINED);
 
     // Mutating the artifact destroys AdmittedExecutable and blocks materialization.
-    let mutated: |ei|::AdmittedExecutableQualification = |vp|::vp_invalidate_artifact_on_mutation(admitted.qualification);
-    let fresh_writable: |ei|::CodePlacementTransition = |vp|::vp_new_writable_code_placement(placement_fp, 8192u64);
-    require_true(|vp|::vp_materialize_code_placement(fresh_writable.placement, mutated, 5005u64).status == |ei|::INSTALL_ERR_MUTATED_ARTIFACT);
+    let mutated: |executable_installation|::AdmittedExecutableQualification = |validated_placements|::vp_invalidate_artifact_on_mutation(admitted.qualification);
+    let fresh_writable: |executable_installation|::CodePlacementTransition = |validated_placements|::vp_new_writable_code_placement(placement_fp, 8192u64);
+    require_true(|validated_placements|::vp_materialize_code_placement(fresh_writable.placement, mutated, 5005u64).status == |executable_installation|::INSTALL_ERR_MUTATED_ARTIFACT);
 }

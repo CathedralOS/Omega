@@ -1089,7 +1089,7 @@ fn composition_enforces_reachable_entry_ceilings_method_isolation_and_native_lea
             parents: Vec::new(),
         });
     let req_a = identities.intern("ServiceA::run");
-    let req_reg = identities.intern("Bus::register");
+    let req_register = identities.intern("Bus::register");
     let req_disp = identities.intern("Bus::dispatch");
     let bus_owner = identities.intern("Bus");
     let native_req = identities.intern("NativeBridge::callback");
@@ -1102,7 +1102,7 @@ fn composition_enforces_reachable_entry_ceilings_method_isolation_and_native_lea
     module
         .interfaces
         .boundary_machines
-        .push(unit_boundary(2, req_reg, bus_owner, vec![]));
+        .push(unit_boundary(2, req_register, bus_owner, vec![]));
     module.interfaces.boundary_machines.push(unit_boundary(
         3,
         req_disp,

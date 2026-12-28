@@ -1,16 +1,16 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Link direct calls after import admission. The immutable requests are in
 // dynamic symbol order. Their names are interned in the canonical .dynstr.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {backend_target}/target_profile.omg as tp;
-use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg;
+use {wire}/codec_bytes.omg;
 use {native_image}/relocations.omg as image_reloc;
-use dynamic/imports.omg as imp;
-use dynamic/tables.omg as dt;
-use dynamic/relocation.omg as rel;
+use dynamic/imports.omg;
+use dynamic/tables.omg;
+use dynamic/relocation.omg;
 use dynamic/layout.omg;
-use dynamic/executable.omg as exe;
+use dynamic/executable.omg;
 use dynamic/version_requirements.omg as versions;
 
 public data Call [copy] {
@@ -29,29 +29,29 @@ public data Workspace {
 }
 
 data LinkedElfBuffers [linear] {
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>;
-    versions: |dyn|::DynamicBuffer<u16>;
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>;
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>;
-    providers: |dyn|::DynamicBuffer<u32>;
-    names: |dyn|::DynamicBuffer<|dt|::NameSpan>;
-    symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>;
-    sysv_buckets: |dyn|::DynamicBuffer<u32>;
-    sysv_chains: |dyn|::DynamicBuffer<u32>;
-    sysv_tails: |dyn|::DynamicBuffer<u32>;
-    gnu_chains: |dyn|::DynamicBuffer<u32>;
-    relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>;
-    offsets: |dyn|::DynamicBuffer<u64>;
-    references: |dyn|::DynamicBuffer<u64>;
-    symbol_bytes: |dyn|::DynamicBuffer<u8>;
-    sysv_bytes: |dyn|::DynamicBuffer<u8>;
-    gnu_bytes: |dyn|::DynamicBuffer<u8>;
-    version_bytes: |dyn|::DynamicBuffer<u8>;
-    need_bytes: |dyn|::DynamicBuffer<u8>;
-    dynamic_bytes: |dyn|::DynamicBuffer<u8>;
-    rela_bytes: |dyn|::DynamicBuffer<u8>;
-    plt: |dyn|::DynamicBuffer<u8>;
-    got_slots: |dyn|::DynamicBuffer<u8>;
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>;
+    versions: |dynamic_buffer|::DynamicBuffer<u16>;
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>;
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>;
+    providers: |dynamic_buffer|::DynamicBuffer<u32>;
+    names: |dynamic_buffer|::DynamicBuffer<|tables|::NameSpan>;
+    symbols: |dynamic_buffer|::DynamicBuffer<|tables|::ElfDynamicSymbol>;
+    sysv_buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    sysv_chains: |dynamic_buffer|::DynamicBuffer<u32>;
+    sysv_tails: |dynamic_buffer|::DynamicBuffer<u32>;
+    gnu_chains: |dynamic_buffer|::DynamicBuffer<u32>;
+    relocs: |dynamic_buffer|::DynamicBuffer<|relocation|::ElfRelaEntry>;
+    offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    references: |dynamic_buffer|::DynamicBuffer<u64>;
+    symbol_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    sysv_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    gnu_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    version_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    need_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    dynamic_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    rela_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    plt: |dynamic_buffer|::DynamicBuffer<u8>;
+    got_slots: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data LinkedElfBuffersOutcome {
@@ -62,66 +62,66 @@ data LinkedElfBuffersOutcome {
 machine release_buffers(
     buffers: LinkedElfBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::release::<|versions|::VersionPair>(move buffers.pairs);
-    |dyn|::release::<u16>(move buffers.versions);
-    |dyn|::release::<|dt|::ElfVersionNeed>(move buffers.needs);
-    |dyn|::release::<|dt|::ElfVersionNeedAuxiliary>(move buffers.aux);
-    |dyn|::release::<u32>(move buffers.providers);
-    |dyn|::release::<|dt|::NameSpan>(move buffers.names);
-    |dyn|::release::<|dt|::ElfDynamicSymbol>(move buffers.symbols);
-    |dyn|::release::<u32>(move buffers.sysv_buckets);
-    |dyn|::release::<u32>(move buffers.sysv_chains);
-    |dyn|::release::<u32>(move buffers.sysv_tails);
-    |dyn|::release::<u32>(move buffers.gnu_chains);
-    |dyn|::release::<|rel|::ElfRelaEntry>(move buffers.relocs);
-    |dyn|::release::<u64>(move buffers.offsets);
-    |dyn|::release::<u64>(move buffers.references);
-    |dyn|::release::<u8>(move buffers.symbol_bytes);
-    |dyn|::release::<u8>(move buffers.sysv_bytes);
-    |dyn|::release::<u8>(move buffers.gnu_bytes);
-    |dyn|::release::<u8>(move buffers.version_bytes);
-    |dyn|::release::<u8>(move buffers.need_bytes);
-    |dyn|::release::<u8>(move buffers.dynamic_bytes);
-    |dyn|::release::<u8>(move buffers.rela_bytes);
-    |dyn|::release::<u8>(move buffers.plt);
-    |dyn|::release::<u8>(move buffers.got_slots);
+    |dynamic_buffer|::release::<|versions|::VersionPair>(move buffers.pairs);
+    |dynamic_buffer|::release::<u16>(move buffers.versions);
+    |dynamic_buffer|::release::<|tables|::ElfVersionNeed>(move buffers.needs);
+    |dynamic_buffer|::release::<|tables|::ElfVersionNeedAuxiliary>(move buffers.aux);
+    |dynamic_buffer|::release::<u32>(move buffers.providers);
+    |dynamic_buffer|::release::<|tables|::NameSpan>(move buffers.names);
+    |dynamic_buffer|::release::<|tables|::ElfDynamicSymbol>(move buffers.symbols);
+    |dynamic_buffer|::release::<u32>(move buffers.sysv_buckets);
+    |dynamic_buffer|::release::<u32>(move buffers.sysv_chains);
+    |dynamic_buffer|::release::<u32>(move buffers.sysv_tails);
+    |dynamic_buffer|::release::<u32>(move buffers.gnu_chains);
+    |dynamic_buffer|::release::<|relocation|::ElfRelaEntry>(move buffers.relocs);
+    |dynamic_buffer|::release::<u64>(move buffers.offsets);
+    |dynamic_buffer|::release::<u64>(move buffers.references);
+    |dynamic_buffer|::release::<u8>(move buffers.symbol_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.sysv_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.gnu_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.version_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.need_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.dynamic_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.rela_bytes);
+    |dynamic_buffer|::release::<u8>(move buffers.plt);
+    |dynamic_buffer|::release::<u8>(move buffers.got_slots);
 }
 
 machine alloc_buffers(
     import_count: u64
 ) -> LinkedElfBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: LinkedElfBuffersOutcome = match import_count == 0u64 || import_count > ELF_IMPORT_COUNT_LIMIT {
         true -> LinkedElfBuffersOutcome::Failed,
         false -> {
             let plus1: u64 = import_count + 1u64;
-            match |dyn|::allocate_zeroed::<|versions|::VersionPair>(import_count) {
-                |dyn|::CreateOutcome::Failed -> LinkedElfBuffersOutcome::Failed,
-                |dyn|::CreateOutcome::Ok { buffer as pairs } ->
-                    match |dyn|::allocate_zeroed::<u16>(plus1) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move pairs);
+            match |dynamic_buffer|::allocate_zeroed::<|versions|::VersionPair>(import_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> LinkedElfBuffersOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pairs } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u16>(plus1) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move pairs);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as versions } ->
-                            match |dyn|::allocate_zeroed::<|dt|::ElfVersionNeed>(import_count) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move pairs);
-                                    |dyn|::release(move versions);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as versions } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|tables|::ElfVersionNeed>(import_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release(move pairs);
+                                    |dynamic_buffer|::release(move versions);
                                     LinkedElfBuffersOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as needs } ->
-                                    match |dyn|::allocate_zeroed::<|dt|::ElfVersionNeedAuxiliary>(import_count) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move pairs);
-                                            |dyn|::release(move versions);
-                                            |dyn|::release(move needs);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as needs } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|tables|::ElfVersionNeedAuxiliary>(import_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release(move pairs);
+                                            |dynamic_buffer|::release(move versions);
+                                            |dynamic_buffer|::release(move needs);
                                             LinkedElfBuffersOutcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as aux } ->
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as aux } ->
                                             alloc_buffers_b(import_count, plus1, move pairs, move versions, move needs, move aux)
                                     }
                             }
@@ -135,56 +135,56 @@ machine alloc_buffers(
 machine alloc_buffers_b(
     import_count: u64,
     plus1: u64,
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>,
-    versions: |dyn|::DynamicBuffer<u16>,
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>,
+    versions: |dynamic_buffer|::DynamicBuffer<u16>,
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>,
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u32>(import_count) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move pairs);
-            |dyn|::release(move versions);
-            |dyn|::release(move needs);
-            |dyn|::release(move aux);
+    let outcome: LinkedElfBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(import_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release(move pairs);
+            |dynamic_buffer|::release(move versions);
+            |dynamic_buffer|::release(move needs);
+            |dynamic_buffer|::release(move aux);
             LinkedElfBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as providers } ->
-            match |dyn|::allocate_zeroed::<|dt|::NameSpan>(import_count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move providers);
-                    |dyn|::release(move pairs);
-                    |dyn|::release(move versions);
-                    |dyn|::release(move needs);
-                    |dyn|::release(move aux);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as providers } ->
+            match |dynamic_buffer|::allocate_zeroed::<|tables|::NameSpan>(import_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release(move providers);
+                    |dynamic_buffer|::release(move pairs);
+                    |dynamic_buffer|::release(move versions);
+                    |dynamic_buffer|::release(move needs);
+                    |dynamic_buffer|::release(move aux);
                     LinkedElfBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as names } ->
-                    match |dyn|::allocate_zeroed::<|dt|::ElfDynamicSymbol>(plus1) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move names);
-                            |dyn|::release(move providers);
-                            |dyn|::release(move pairs);
-                            |dyn|::release(move versions);
-                            |dyn|::release(move needs);
-                            |dyn|::release(move aux);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|tables|::ElfDynamicSymbol>(plus1) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move names);
+                            |dynamic_buffer|::release(move providers);
+                            |dynamic_buffer|::release(move pairs);
+                            |dynamic_buffer|::release(move versions);
+                            |dynamic_buffer|::release(move needs);
+                            |dynamic_buffer|::release(move aux);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
-                            match |dyn|::allocate_zeroed::<u32>(import_count) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move symbols);
-                                    |dyn|::release(move names);
-                                    |dyn|::release(move providers);
-                                    |dyn|::release(move pairs);
-                                    |dyn|::release(move versions);
-                                    |dyn|::release(move needs);
-                                    |dyn|::release(move aux);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(import_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release(move symbols);
+                                    |dynamic_buffer|::release(move names);
+                                    |dynamic_buffer|::release(move providers);
+                                    |dynamic_buffer|::release(move pairs);
+                                    |dynamic_buffer|::release(move versions);
+                                    |dynamic_buffer|::release(move needs);
+                                    |dynamic_buffer|::release(move aux);
                                     LinkedElfBuffersOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as sysv_buckets } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sysv_buckets } ->
                                     alloc_buffers_c(
                                         import_count,
                                         plus1,
@@ -207,76 +207,76 @@ machine alloc_buffers_b(
 machine alloc_buffers_c(
     import_count: u64,
     plus1: u64,
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>,
-    versions: |dyn|::DynamicBuffer<u16>,
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>,
-    providers: |dyn|::DynamicBuffer<u32>,
-    names: |dyn|::DynamicBuffer<|dt|::NameSpan>,
-    symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>,
-    sysv_buckets: |dyn|::DynamicBuffer<u32>
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>,
+    versions: |dynamic_buffer|::DynamicBuffer<u16>,
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>,
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>,
+    providers: |dynamic_buffer|::DynamicBuffer<u32>,
+    names: |dynamic_buffer|::DynamicBuffer<|tables|::NameSpan>,
+    symbols: |dynamic_buffer|::DynamicBuffer<|tables|::ElfDynamicSymbol>,
+    sysv_buckets: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u32>(plus1) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move sysv_buckets);
-            |dyn|::release(move symbols);
-            |dyn|::release(move names);
-            |dyn|::release(move providers);
-            |dyn|::release(move pairs);
-            |dyn|::release(move versions);
-            |dyn|::release(move needs);
-            |dyn|::release(move aux);
+    let outcome: LinkedElfBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(plus1) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release(move sysv_buckets);
+            |dynamic_buffer|::release(move symbols);
+            |dynamic_buffer|::release(move names);
+            |dynamic_buffer|::release(move providers);
+            |dynamic_buffer|::release(move pairs);
+            |dynamic_buffer|::release(move versions);
+            |dynamic_buffer|::release(move needs);
+            |dynamic_buffer|::release(move aux);
             LinkedElfBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as sysv_chains } ->
-            match |dyn|::allocate_zeroed::<u32>(import_count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move sysv_chains);
-                    |dyn|::release(move sysv_buckets);
-                    |dyn|::release(move symbols);
-                    |dyn|::release(move names);
-                    |dyn|::release(move providers);
-                    |dyn|::release(move pairs);
-                    |dyn|::release(move versions);
-                    |dyn|::release(move needs);
-                    |dyn|::release(move aux);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sysv_chains } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(import_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release(move sysv_chains);
+                    |dynamic_buffer|::release(move sysv_buckets);
+                    |dynamic_buffer|::release(move symbols);
+                    |dynamic_buffer|::release(move names);
+                    |dynamic_buffer|::release(move providers);
+                    |dynamic_buffer|::release(move pairs);
+                    |dynamic_buffer|::release(move versions);
+                    |dynamic_buffer|::release(move needs);
+                    |dynamic_buffer|::release(move aux);
                     LinkedElfBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as sysv_tails } ->
-                    match |dyn|::allocate_zeroed::<u32>(import_count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move sysv_tails);
-                            |dyn|::release(move sysv_chains);
-                            |dyn|::release(move sysv_buckets);
-                            |dyn|::release(move symbols);
-                            |dyn|::release(move names);
-                            |dyn|::release(move providers);
-                            |dyn|::release(move pairs);
-                            |dyn|::release(move versions);
-                            |dyn|::release(move needs);
-                            |dyn|::release(move aux);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sysv_tails } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(import_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move sysv_tails);
+                            |dynamic_buffer|::release(move sysv_chains);
+                            |dynamic_buffer|::release(move sysv_buckets);
+                            |dynamic_buffer|::release(move symbols);
+                            |dynamic_buffer|::release(move names);
+                            |dynamic_buffer|::release(move providers);
+                            |dynamic_buffer|::release(move pairs);
+                            |dynamic_buffer|::release(move versions);
+                            |dynamic_buffer|::release(move needs);
+                            |dynamic_buffer|::release(move aux);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as gnu_chains } ->
-                            match |dyn|::allocate_zeroed::<|rel|::ElfRelaEntry>(import_count) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move gnu_chains);
-                                    |dyn|::release(move sysv_tails);
-                                    |dyn|::release(move sysv_chains);
-                                    |dyn|::release(move sysv_buckets);
-                                    |dyn|::release(move symbols);
-                                    |dyn|::release(move names);
-                                    |dyn|::release(move providers);
-                                    |dyn|::release(move pairs);
-                                    |dyn|::release(move versions);
-                                    |dyn|::release(move needs);
-                                    |dyn|::release(move aux);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as gnu_chains } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|relocation|::ElfRelaEntry>(import_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release(move gnu_chains);
+                                    |dynamic_buffer|::release(move sysv_tails);
+                                    |dynamic_buffer|::release(move sysv_chains);
+                                    |dynamic_buffer|::release(move sysv_buckets);
+                                    |dynamic_buffer|::release(move symbols);
+                                    |dynamic_buffer|::release(move names);
+                                    |dynamic_buffer|::release(move providers);
+                                    |dynamic_buffer|::release(move pairs);
+                                    |dynamic_buffer|::release(move versions);
+                                    |dynamic_buffer|::release(move needs);
+                                    |dynamic_buffer|::release(move aux);
                                     LinkedElfBuffersOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as relocs } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as relocs } ->
                                     alloc_buffers_d(
                                         import_count,
                                         plus1,
@@ -303,96 +303,96 @@ machine alloc_buffers_c(
 machine alloc_buffers_d(
     import_count: u64,
     plus1: u64,
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>,
-    versions: |dyn|::DynamicBuffer<u16>,
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>,
-    providers: |dyn|::DynamicBuffer<u32>,
-    names: |dyn|::DynamicBuffer<|dt|::NameSpan>,
-    symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>,
-    sysv_buckets: |dyn|::DynamicBuffer<u32>,
-    sysv_chains: |dyn|::DynamicBuffer<u32>,
-    sysv_tails: |dyn|::DynamicBuffer<u32>,
-    gnu_chains: |dyn|::DynamicBuffer<u32>,
-    relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>,
+    versions: |dynamic_buffer|::DynamicBuffer<u16>,
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>,
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>,
+    providers: |dynamic_buffer|::DynamicBuffer<u32>,
+    names: |dynamic_buffer|::DynamicBuffer<|tables|::NameSpan>,
+    symbols: |dynamic_buffer|::DynamicBuffer<|tables|::ElfDynamicSymbol>,
+    sysv_buckets: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_tails: |dynamic_buffer|::DynamicBuffer<u32>,
+    gnu_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    relocations: |dynamic_buffer|::DynamicBuffer<|relocation|::ElfRelaEntry>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u64>(import_count) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move relocs);
-            |dyn|::release(move gnu_chains);
-            |dyn|::release(move sysv_tails);
-            |dyn|::release(move sysv_chains);
-            |dyn|::release(move sysv_buckets);
-            |dyn|::release(move symbols);
-            |dyn|::release(move names);
-            |dyn|::release(move providers);
-            |dyn|::release(move pairs);
-            |dyn|::release(move versions);
-            |dyn|::release(move needs);
-            |dyn|::release(move aux);
+    let outcome: LinkedElfBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(import_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release(move relocations);
+            |dynamic_buffer|::release(move gnu_chains);
+            |dynamic_buffer|::release(move sysv_tails);
+            |dynamic_buffer|::release(move sysv_chains);
+            |dynamic_buffer|::release(move sysv_buckets);
+            |dynamic_buffer|::release(move symbols);
+            |dynamic_buffer|::release(move names);
+            |dynamic_buffer|::release(move providers);
+            |dynamic_buffer|::release(move pairs);
+            |dynamic_buffer|::release(move versions);
+            |dynamic_buffer|::release(move needs);
+            |dynamic_buffer|::release(move aux);
             LinkedElfBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as offsets } ->
-            match |dyn|::allocate_zeroed::<u64>(import_count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move offsets);
-                    |dyn|::release(move relocs);
-                    |dyn|::release(move gnu_chains);
-                    |dyn|::release(move sysv_tails);
-                    |dyn|::release(move sysv_chains);
-                    |dyn|::release(move sysv_buckets);
-                    |dyn|::release(move symbols);
-                    |dyn|::release(move names);
-                    |dyn|::release(move providers);
-                    |dyn|::release(move pairs);
-                    |dyn|::release(move versions);
-                    |dyn|::release(move needs);
-                    |dyn|::release(move aux);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(import_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release(move offsets);
+                    |dynamic_buffer|::release(move relocations);
+                    |dynamic_buffer|::release(move gnu_chains);
+                    |dynamic_buffer|::release(move sysv_tails);
+                    |dynamic_buffer|::release(move sysv_chains);
+                    |dynamic_buffer|::release(move sysv_buckets);
+                    |dynamic_buffer|::release(move symbols);
+                    |dynamic_buffer|::release(move names);
+                    |dynamic_buffer|::release(move providers);
+                    |dynamic_buffer|::release(move pairs);
+                    |dynamic_buffer|::release(move versions);
+                    |dynamic_buffer|::release(move needs);
+                    |dynamic_buffer|::release(move aux);
                     LinkedElfBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as references } ->
-                    match |dyn|::allocate_zeroed::<u8>(plus1 * 24u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move references);
-                            |dyn|::release(move offsets);
-                            |dyn|::release(move relocs);
-                            |dyn|::release(move gnu_chains);
-                            |dyn|::release(move sysv_tails);
-                            |dyn|::release(move sysv_chains);
-                            |dyn|::release(move sysv_buckets);
-                            |dyn|::release(move symbols);
-                            |dyn|::release(move names);
-                            |dyn|::release(move providers);
-                            |dyn|::release(move pairs);
-                            |dyn|::release(move versions);
-                            |dyn|::release(move needs);
-                            |dyn|::release(move aux);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as references } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(plus1 * 24u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move references);
+                            |dynamic_buffer|::release(move offsets);
+                            |dynamic_buffer|::release(move relocations);
+                            |dynamic_buffer|::release(move gnu_chains);
+                            |dynamic_buffer|::release(move sysv_tails);
+                            |dynamic_buffer|::release(move sysv_chains);
+                            |dynamic_buffer|::release(move sysv_buckets);
+                            |dynamic_buffer|::release(move symbols);
+                            |dynamic_buffer|::release(move names);
+                            |dynamic_buffer|::release(move providers);
+                            |dynamic_buffer|::release(move pairs);
+                            |dynamic_buffer|::release(move versions);
+                            |dynamic_buffer|::release(move needs);
+                            |dynamic_buffer|::release(move aux);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as symbol_bytes } ->
-                            match |dyn|::allocate_zeroed::<u8>(12u64 + import_count * 8u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move symbol_bytes);
-                                    |dyn|::release(move references);
-                                    |dyn|::release(move offsets);
-                                    |dyn|::release(move relocs);
-                                    |dyn|::release(move gnu_chains);
-                                    |dyn|::release(move sysv_tails);
-                                    |dyn|::release(move sysv_chains);
-                                    |dyn|::release(move sysv_buckets);
-                                    |dyn|::release(move symbols);
-                                    |dyn|::release(move names);
-                                    |dyn|::release(move providers);
-                                    |dyn|::release(move pairs);
-                                    |dyn|::release(move versions);
-                                    |dyn|::release(move needs);
-                                    |dyn|::release(move aux);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_bytes } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(12u64 + import_count * 8u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release(move symbol_bytes);
+                                    |dynamic_buffer|::release(move references);
+                                    |dynamic_buffer|::release(move offsets);
+                                    |dynamic_buffer|::release(move relocations);
+                                    |dynamic_buffer|::release(move gnu_chains);
+                                    |dynamic_buffer|::release(move sysv_tails);
+                                    |dynamic_buffer|::release(move sysv_chains);
+                                    |dynamic_buffer|::release(move sysv_buckets);
+                                    |dynamic_buffer|::release(move symbols);
+                                    |dynamic_buffer|::release(move names);
+                                    |dynamic_buffer|::release(move providers);
+                                    |dynamic_buffer|::release(move pairs);
+                                    |dynamic_buffer|::release(move versions);
+                                    |dynamic_buffer|::release(move needs);
+                                    |dynamic_buffer|::release(move aux);
                                     LinkedElfBuffersOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as sysv_bytes } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sysv_bytes } ->
                                     alloc_buffers_e(
                                         import_count,
                                         plus1,
@@ -407,7 +407,7 @@ machine alloc_buffers_d(
                                         move sysv_chains,
                                         move sysv_tails,
                                         move gnu_chains,
-                                        move relocs,
+                                        move relocations,
                                         move offsets,
                                         move references,
                                         move symbol_bytes,
@@ -423,92 +423,92 @@ machine alloc_buffers_d(
 machine alloc_buffers_e(
     import_count: u64,
     plus1: u64,
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>,
-    versions: |dyn|::DynamicBuffer<u16>,
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>,
-    providers: |dyn|::DynamicBuffer<u32>,
-    names: |dyn|::DynamicBuffer<|dt|::NameSpan>,
-    symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>,
-    sysv_buckets: |dyn|::DynamicBuffer<u32>,
-    sysv_chains: |dyn|::DynamicBuffer<u32>,
-    sysv_tails: |dyn|::DynamicBuffer<u32>,
-    gnu_chains: |dyn|::DynamicBuffer<u32>,
-    relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>,
-    offsets: |dyn|::DynamicBuffer<u64>,
-    references: |dyn|::DynamicBuffer<u64>,
-    symbol_bytes: |dyn|::DynamicBuffer<u8>,
-    sysv_bytes: |dyn|::DynamicBuffer<u8>
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>,
+    versions: |dynamic_buffer|::DynamicBuffer<u16>,
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>,
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>,
+    providers: |dynamic_buffer|::DynamicBuffer<u32>,
+    names: |dynamic_buffer|::DynamicBuffer<|tables|::NameSpan>,
+    symbols: |dynamic_buffer|::DynamicBuffer<|tables|::ElfDynamicSymbol>,
+    sysv_buckets: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_tails: |dynamic_buffer|::DynamicBuffer<u32>,
+    gnu_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    relocations: |dynamic_buffer|::DynamicBuffer<|relocation|::ElfRelaEntry>,
+    offsets: |dynamic_buffer|::DynamicBuffer<u64>,
+    references: |dynamic_buffer|::DynamicBuffer<u64>,
+    symbol_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+    sysv_bytes: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(28u64 + import_count * 4u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move sysv_bytes);
-            |dyn|::release(move symbol_bytes);
-            |dyn|::release(move references);
-            |dyn|::release(move offsets);
-            |dyn|::release(move relocs);
-            |dyn|::release(move gnu_chains);
-            |dyn|::release(move sysv_tails);
-            |dyn|::release(move sysv_chains);
-            |dyn|::release(move sysv_buckets);
-            |dyn|::release(move symbols);
-            |dyn|::release(move names);
-            |dyn|::release(move providers);
-            |dyn|::release(move pairs);
-            |dyn|::release(move versions);
-            |dyn|::release(move needs);
-            |dyn|::release(move aux);
+    let outcome: LinkedElfBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(28u64 + import_count * 4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release(move sysv_bytes);
+            |dynamic_buffer|::release(move symbol_bytes);
+            |dynamic_buffer|::release(move references);
+            |dynamic_buffer|::release(move offsets);
+            |dynamic_buffer|::release(move relocations);
+            |dynamic_buffer|::release(move gnu_chains);
+            |dynamic_buffer|::release(move sysv_tails);
+            |dynamic_buffer|::release(move sysv_chains);
+            |dynamic_buffer|::release(move sysv_buckets);
+            |dynamic_buffer|::release(move symbols);
+            |dynamic_buffer|::release(move names);
+            |dynamic_buffer|::release(move providers);
+            |dynamic_buffer|::release(move pairs);
+            |dynamic_buffer|::release(move versions);
+            |dynamic_buffer|::release(move needs);
+            |dynamic_buffer|::release(move aux);
             LinkedElfBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as gnu_bytes } ->
-            match |dyn|::allocate_zeroed::<u8>(plus1 * 2u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move gnu_bytes);
-                    |dyn|::release(move sysv_bytes);
-                    |dyn|::release(move symbol_bytes);
-                    |dyn|::release(move references);
-                    |dyn|::release(move offsets);
-                    |dyn|::release(move relocs);
-                    |dyn|::release(move gnu_chains);
-                    |dyn|::release(move sysv_tails);
-                    |dyn|::release(move sysv_chains);
-                    |dyn|::release(move sysv_buckets);
-                    |dyn|::release(move symbols);
-                    |dyn|::release(move names);
-                    |dyn|::release(move providers);
-                    |dyn|::release(move pairs);
-                    |dyn|::release(move versions);
-                    |dyn|::release(move needs);
-                    |dyn|::release(move aux);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as gnu_bytes } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(plus1 * 2u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release(move gnu_bytes);
+                    |dynamic_buffer|::release(move sysv_bytes);
+                    |dynamic_buffer|::release(move symbol_bytes);
+                    |dynamic_buffer|::release(move references);
+                    |dynamic_buffer|::release(move offsets);
+                    |dynamic_buffer|::release(move relocations);
+                    |dynamic_buffer|::release(move gnu_chains);
+                    |dynamic_buffer|::release(move sysv_tails);
+                    |dynamic_buffer|::release(move sysv_chains);
+                    |dynamic_buffer|::release(move sysv_buckets);
+                    |dynamic_buffer|::release(move symbols);
+                    |dynamic_buffer|::release(move names);
+                    |dynamic_buffer|::release(move providers);
+                    |dynamic_buffer|::release(move pairs);
+                    |dynamic_buffer|::release(move versions);
+                    |dynamic_buffer|::release(move needs);
+                    |dynamic_buffer|::release(move aux);
                     LinkedElfBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as version_bytes } ->
-                    match |dyn|::allocate_zeroed::<u8>(import_count * 32u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move version_bytes);
-                            |dyn|::release(move gnu_bytes);
-                            |dyn|::release(move sysv_bytes);
-                            |dyn|::release(move symbol_bytes);
-                            |dyn|::release(move references);
-                            |dyn|::release(move offsets);
-                            |dyn|::release(move relocs);
-                            |dyn|::release(move gnu_chains);
-                            |dyn|::release(move sysv_tails);
-                            |dyn|::release(move sysv_chains);
-                            |dyn|::release(move sysv_buckets);
-                            |dyn|::release(move symbols);
-                            |dyn|::release(move names);
-                            |dyn|::release(move providers);
-                            |dyn|::release(move pairs);
-                            |dyn|::release(move versions);
-                            |dyn|::release(move needs);
-                            |dyn|::release(move aux);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as version_bytes } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(import_count * 32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move version_bytes);
+                            |dynamic_buffer|::release(move gnu_bytes);
+                            |dynamic_buffer|::release(move sysv_bytes);
+                            |dynamic_buffer|::release(move symbol_bytes);
+                            |dynamic_buffer|::release(move references);
+                            |dynamic_buffer|::release(move offsets);
+                            |dynamic_buffer|::release(move relocations);
+                            |dynamic_buffer|::release(move gnu_chains);
+                            |dynamic_buffer|::release(move sysv_tails);
+                            |dynamic_buffer|::release(move sysv_chains);
+                            |dynamic_buffer|::release(move sysv_buckets);
+                            |dynamic_buffer|::release(move symbols);
+                            |dynamic_buffer|::release(move names);
+                            |dynamic_buffer|::release(move providers);
+                            |dynamic_buffer|::release(move pairs);
+                            |dynamic_buffer|::release(move versions);
+                            |dynamic_buffer|::release(move needs);
+                            |dynamic_buffer|::release(move aux);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as need_bytes } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as need_bytes } ->
                             alloc_buffers_f(
                                 import_count,
                                 move pairs,
@@ -522,7 +522,7 @@ machine alloc_buffers_e(
                                 move sysv_chains,
                                 move sysv_tails,
                                 move gnu_chains,
-                                move relocs,
+                                move relocations,
                                 move offsets,
                                 move references,
                                 move symbol_bytes,
@@ -539,131 +539,131 @@ machine alloc_buffers_e(
 
 machine alloc_buffers_f(
     import_count: u64,
-    pairs: |dyn|::DynamicBuffer<|versions|::VersionPair>,
-    versions: |dyn|::DynamicBuffer<u16>,
-    needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
-    aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>,
-    providers: |dyn|::DynamicBuffer<u32>,
-    names: |dyn|::DynamicBuffer<|dt|::NameSpan>,
-    symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>,
-    sysv_buckets: |dyn|::DynamicBuffer<u32>,
-    sysv_chains: |dyn|::DynamicBuffer<u32>,
-    sysv_tails: |dyn|::DynamicBuffer<u32>,
-    gnu_chains: |dyn|::DynamicBuffer<u32>,
-    relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>,
-    offsets: |dyn|::DynamicBuffer<u64>,
-    references: |dyn|::DynamicBuffer<u64>,
-    symbol_bytes: |dyn|::DynamicBuffer<u8>,
-    sysv_bytes: |dyn|::DynamicBuffer<u8>,
-    gnu_bytes: |dyn|::DynamicBuffer<u8>,
-    version_bytes: |dyn|::DynamicBuffer<u8>,
-    need_bytes: |dyn|::DynamicBuffer<u8>
+    pairs: |dynamic_buffer|::DynamicBuffer<|versions|::VersionPair>,
+    versions: |dynamic_buffer|::DynamicBuffer<u16>,
+    needs: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeed>,
+    aux: |dynamic_buffer|::DynamicBuffer<|tables|::ElfVersionNeedAuxiliary>,
+    providers: |dynamic_buffer|::DynamicBuffer<u32>,
+    names: |dynamic_buffer|::DynamicBuffer<|tables|::NameSpan>,
+    symbols: |dynamic_buffer|::DynamicBuffer<|tables|::ElfDynamicSymbol>,
+    sysv_buckets: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    sysv_tails: |dynamic_buffer|::DynamicBuffer<u32>,
+    gnu_chains: |dynamic_buffer|::DynamicBuffer<u32>,
+    relocations: |dynamic_buffer|::DynamicBuffer<|relocation|::ElfRelaEntry>,
+    offsets: |dynamic_buffer|::DynamicBuffer<u64>,
+    references: |dynamic_buffer|::DynamicBuffer<u64>,
+    symbol_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+    sysv_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+    gnu_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+    version_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+    need_bytes: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u8>((import_count + 18u64) * 16u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move need_bytes);
-            |dyn|::release(move version_bytes);
-            |dyn|::release(move gnu_bytes);
-            |dyn|::release(move sysv_bytes);
-            |dyn|::release(move symbol_bytes);
-            |dyn|::release(move references);
-            |dyn|::release(move offsets);
-            |dyn|::release(move relocs);
-            |dyn|::release(move gnu_chains);
-            |dyn|::release(move sysv_tails);
-            |dyn|::release(move sysv_chains);
-            |dyn|::release(move sysv_buckets);
-            |dyn|::release(move symbols);
-            |dyn|::release(move names);
-            |dyn|::release(move providers);
-            |dyn|::release(move pairs);
-            |dyn|::release(move versions);
-            |dyn|::release(move needs);
-            |dyn|::release(move aux);
+    let outcome: LinkedElfBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>((import_count + 18u64) * 16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release(move need_bytes);
+            |dynamic_buffer|::release(move version_bytes);
+            |dynamic_buffer|::release(move gnu_bytes);
+            |dynamic_buffer|::release(move sysv_bytes);
+            |dynamic_buffer|::release(move symbol_bytes);
+            |dynamic_buffer|::release(move references);
+            |dynamic_buffer|::release(move offsets);
+            |dynamic_buffer|::release(move relocations);
+            |dynamic_buffer|::release(move gnu_chains);
+            |dynamic_buffer|::release(move sysv_tails);
+            |dynamic_buffer|::release(move sysv_chains);
+            |dynamic_buffer|::release(move sysv_buckets);
+            |dynamic_buffer|::release(move symbols);
+            |dynamic_buffer|::release(move names);
+            |dynamic_buffer|::release(move providers);
+            |dynamic_buffer|::release(move pairs);
+            |dynamic_buffer|::release(move versions);
+            |dynamic_buffer|::release(move needs);
+            |dynamic_buffer|::release(move aux);
             LinkedElfBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as dynamic_bytes } ->
-            match |dyn|::allocate_zeroed::<u8>(import_count * 24u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move dynamic_bytes);
-                    |dyn|::release(move need_bytes);
-                    |dyn|::release(move version_bytes);
-                    |dyn|::release(move gnu_bytes);
-                    |dyn|::release(move sysv_bytes);
-                    |dyn|::release(move symbol_bytes);
-                    |dyn|::release(move references);
-                    |dyn|::release(move offsets);
-                    |dyn|::release(move relocs);
-                    |dyn|::release(move gnu_chains);
-                    |dyn|::release(move sysv_tails);
-                    |dyn|::release(move sysv_chains);
-                    |dyn|::release(move sysv_buckets);
-                    |dyn|::release(move symbols);
-                    |dyn|::release(move names);
-                    |dyn|::release(move providers);
-                    |dyn|::release(move pairs);
-                    |dyn|::release(move versions);
-                    |dyn|::release(move needs);
-                    |dyn|::release(move aux);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as dynamic_bytes } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(import_count * 24u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release(move dynamic_bytes);
+                    |dynamic_buffer|::release(move need_bytes);
+                    |dynamic_buffer|::release(move version_bytes);
+                    |dynamic_buffer|::release(move gnu_bytes);
+                    |dynamic_buffer|::release(move sysv_bytes);
+                    |dynamic_buffer|::release(move symbol_bytes);
+                    |dynamic_buffer|::release(move references);
+                    |dynamic_buffer|::release(move offsets);
+                    |dynamic_buffer|::release(move relocations);
+                    |dynamic_buffer|::release(move gnu_chains);
+                    |dynamic_buffer|::release(move sysv_tails);
+                    |dynamic_buffer|::release(move sysv_chains);
+                    |dynamic_buffer|::release(move sysv_buckets);
+                    |dynamic_buffer|::release(move symbols);
+                    |dynamic_buffer|::release(move names);
+                    |dynamic_buffer|::release(move providers);
+                    |dynamic_buffer|::release(move pairs);
+                    |dynamic_buffer|::release(move versions);
+                    |dynamic_buffer|::release(move needs);
+                    |dynamic_buffer|::release(move aux);
                     LinkedElfBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as rela_bytes } ->
-                    match |dyn|::allocate_zeroed::<u8>(32u64 + import_count * 16u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move rela_bytes);
-                            |dyn|::release(move dynamic_bytes);
-                            |dyn|::release(move need_bytes);
-                            |dyn|::release(move version_bytes);
-                            |dyn|::release(move gnu_bytes);
-                            |dyn|::release(move sysv_bytes);
-                            |dyn|::release(move symbol_bytes);
-                            |dyn|::release(move references);
-                            |dyn|::release(move offsets);
-                            |dyn|::release(move relocs);
-                            |dyn|::release(move gnu_chains);
-                            |dyn|::release(move sysv_tails);
-                            |dyn|::release(move sysv_chains);
-                            |dyn|::release(move sysv_buckets);
-                            |dyn|::release(move symbols);
-                            |dyn|::release(move names);
-                            |dyn|::release(move providers);
-                            |dyn|::release(move pairs);
-                            |dyn|::release(move versions);
-                            |dyn|::release(move needs);
-                            |dyn|::release(move aux);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rela_bytes } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(32u64 + import_count * 16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release(move rela_bytes);
+                            |dynamic_buffer|::release(move dynamic_bytes);
+                            |dynamic_buffer|::release(move need_bytes);
+                            |dynamic_buffer|::release(move version_bytes);
+                            |dynamic_buffer|::release(move gnu_bytes);
+                            |dynamic_buffer|::release(move sysv_bytes);
+                            |dynamic_buffer|::release(move symbol_bytes);
+                            |dynamic_buffer|::release(move references);
+                            |dynamic_buffer|::release(move offsets);
+                            |dynamic_buffer|::release(move relocations);
+                            |dynamic_buffer|::release(move gnu_chains);
+                            |dynamic_buffer|::release(move sysv_tails);
+                            |dynamic_buffer|::release(move sysv_chains);
+                            |dynamic_buffer|::release(move sysv_buckets);
+                            |dynamic_buffer|::release(move symbols);
+                            |dynamic_buffer|::release(move names);
+                            |dynamic_buffer|::release(move providers);
+                            |dynamic_buffer|::release(move pairs);
+                            |dynamic_buffer|::release(move versions);
+                            |dynamic_buffer|::release(move needs);
+                            |dynamic_buffer|::release(move aux);
                             LinkedElfBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as plt } ->
-                            match |dyn|::allocate_zeroed::<u8>(24u64 + import_count * 8u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move plt);
-                                    |dyn|::release(move rela_bytes);
-                                    |dyn|::release(move dynamic_bytes);
-                                    |dyn|::release(move need_bytes);
-                                    |dyn|::release(move version_bytes);
-                                    |dyn|::release(move gnu_bytes);
-                                    |dyn|::release(move sysv_bytes);
-                                    |dyn|::release(move symbol_bytes);
-                                    |dyn|::release(move references);
-                                    |dyn|::release(move offsets);
-                                    |dyn|::release(move relocs);
-                                    |dyn|::release(move gnu_chains);
-                                    |dyn|::release(move sysv_tails);
-                                    |dyn|::release(move sysv_chains);
-                                    |dyn|::release(move sysv_buckets);
-                                    |dyn|::release(move symbols);
-                                    |dyn|::release(move names);
-                                    |dyn|::release(move providers);
-                                    |dyn|::release(move pairs);
-                                    |dyn|::release(move versions);
-                                    |dyn|::release(move needs);
-                                    |dyn|::release(move aux);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as plt } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(24u64 + import_count * 8u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release(move plt);
+                                    |dynamic_buffer|::release(move rela_bytes);
+                                    |dynamic_buffer|::release(move dynamic_bytes);
+                                    |dynamic_buffer|::release(move need_bytes);
+                                    |dynamic_buffer|::release(move version_bytes);
+                                    |dynamic_buffer|::release(move gnu_bytes);
+                                    |dynamic_buffer|::release(move sysv_bytes);
+                                    |dynamic_buffer|::release(move symbol_bytes);
+                                    |dynamic_buffer|::release(move references);
+                                    |dynamic_buffer|::release(move offsets);
+                                    |dynamic_buffer|::release(move relocations);
+                                    |dynamic_buffer|::release(move gnu_chains);
+                                    |dynamic_buffer|::release(move sysv_tails);
+                                    |dynamic_buffer|::release(move sysv_chains);
+                                    |dynamic_buffer|::release(move sysv_buckets);
+                                    |dynamic_buffer|::release(move symbols);
+                                    |dynamic_buffer|::release(move names);
+                                    |dynamic_buffer|::release(move providers);
+                                    |dynamic_buffer|::release(move pairs);
+                                    |dynamic_buffer|::release(move versions);
+                                    |dynamic_buffer|::release(move needs);
+                                    |dynamic_buffer|::release(move aux);
                                     LinkedElfBuffersOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as got_slots } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as got_slots } ->
                                     LinkedElfBuffersOutcome::Ok {
                                         buffers: LinkedElfBuffers {
                                             pairs: move pairs,
@@ -677,7 +677,7 @@ machine alloc_buffers_f(
                                             sysv_chains: move sysv_chains,
                                             sysv_tails: move sysv_tails,
                                             gnu_chains: move gnu_chains,
-                                            relocs: move relocs,
+                                            relocs: move relocations,
                                             offsets: move offsets,
                                             references: move references,
                                             symbol_bytes: move symbol_bytes,
@@ -701,9 +701,9 @@ machine alloc_buffers_f(
 machine prepare_symbols(
     arch: u8,
     strings: @[u8],
-    requests: @[|imp|::ElfImportRequest],
-    names: @mutable [|dt|::NameSpan],
-    symbols: @mutable [|dt|::ElfDynamicSymbol],
+    requests: @[|imports|::ElfImportRequest],
+    names: @mutable [|tables|::NameSpan],
+    symbols: @mutable [|tables|::ElfDynamicSymbol],
     references: @mutable [u64],
     row_index: u64
 ) -> bool8
@@ -713,13 +713,13 @@ machine prepare_symbols(
     let outcome: bool8 = match row_index < requests.length {
         false -> true,
         true -> {
-            let request: |imp|::ElfImportRequest = requests[row_index];
+            let request: |imports|::ElfImportRequest = requests[row_index];
             match {
-                request.plan_kind != |imp|::IMPORT_PLAN_ELF_VERSIONED || request.target_arch != arch || request.version.len == 0 || request.reloc_count == 0 || !|versions|::valid_name(strings, request.symbol) || request.symbol.start > 4294967295u64 ->
+                request.plan_kind != |imports|::IMPORT_PLAN_ELF_VERSIONED || request.target_arch != arch || request.version.len == 0 || request.reloc_count == 0 || !|versions|::valid_name(strings, request.symbol) || request.symbol.start > 4294967295u64 ->
                     false,
                 _ -> {
                     names[row_index] = request.symbol;
-                    symbols[row_index + 1] = |dt|::ElfDynamicSymbol { name: request.symbol.start as u32, info: 18, .. };
+                    symbols[row_index + 1] = |tables|::ElfDynamicSymbol { name: request.symbol.start as u32, info: 18, .. };
                     references[row_index] = request.reloc_count;
                     prepare_symbols(arch, strings, requests, names, symbols, references, row_index + 1)
                 }
@@ -749,24 +749,24 @@ machine patch_calls(
         false -> consumed(@references[..count], 0),
         true -> {
             let call: Call = calls[row_index];
-            let site: |rel|::CallSiteResult = |rel|::validate_call_site(plan.arch, text, call.relocation_offset, 4);
+            let site: |relocation|::CallSiteResult = |relocation|::validate_call_site(plan.arch, text, call.relocation_offset, 4);
             let index: u64 = call.request;
             let base: u64 = plan.text_address;
             let plt: u64 = plan.sections[8].virtual_address;
             match {
-                site.status != |rel|::RELOC_OK || index >= count || site.instruction_offset < end -> false,
+                site.status != |relocation|::RELOC_OK || index >= count || site.instruction_offset < end -> false,
                 references[index] == 0 || site.relocation_offset > 0xfffffffffffffffb || site.relocation_offset > 0xffffffffffffffff - base -> false,
                 _ -> {
-                    let kind: u8 = match plan.arch == |tp|::ARCH_X86_64 {
-                        true -> |rel|::FIXUP_X86_PC_REL32,
-                        false -> |rel|::FIXUP_AARCH64_BRANCH26
+                    let kind: u8 = match plan.arch == |target_profile|::ARCH_X86_64 {
+                        true -> |relocation|::FIXUP_X86_PC_REL32,
+                        false -> |relocation|::FIXUP_AARCH64_BRANCH26
                     };
                     let offset: u64 = offsets[index];
                     let result: u8 = match offset <= 0xffffffffffffffff - plt {
-                        false -> |rel|::RELOC_ERR_RANGE,
-                        true -> |rel|::apply_elf_fixup(text, site.relocation_offset, kind, base + site.relocation_offset, plt + offset)
+                        false -> |relocation|::RELOC_ERR_RANGE,
+                        true -> |relocation|::apply_elf_fixup(text, site.relocation_offset, kind, base + site.relocation_offset, plt + offset)
                     };
-                    match result == |rel|::RELOC_OK {
+                    match result == |relocation|::RELOC_OK {
                         false -> false,
                         true -> {
                             references[index] = references[index] - 1;
@@ -804,8 +804,13 @@ machine x64_header(
     requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef
 {
     let header: [u8; 16] = [255, 53, 0, 0, 0, 0, 255, 37, 0, 0, 0, 0, 15, 31, 64, 0];
-    |cb|::write_bytes(plt, 0, @header[..]).ok && |rel|::apply_elf_fixup(plt, 2, |rel|::FIXUP_X86_PC_REL32, plt_address + 2, got_slots + 8) == |rel|::RELOC_OK
-        && |rel|::apply_elf_fixup(plt, 8, |rel|::FIXUP_X86_PC_REL32, plt_address + 8, got_slots + 16) == |rel|::RELOC_OK
+    |codec_bytes|::write_bytes(plt, 0, @header[..]).ok && |relocation|::apply_elf_fixup(
+        plt,
+        2,
+        |relocation|::FIXUP_X86_PC_REL32,
+        plt_address + 2,
+        got_slots + 8
+    ) == |relocation|::RELOC_OK && |relocation|::apply_elf_fixup(plt, 8, |relocation|::FIXUP_X86_PC_REL32, plt_address + 8, got_slots + 16) == |relocation|::RELOC_OK
 }
 
 machine x64_entry(
@@ -818,13 +823,13 @@ machine x64_entry(
     requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT
 {
     let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
-    |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
+    |codec_bytes|::write_bytes(plt, start, @entry[..]).ok && |codec_bytes|::write_u32(plt, start + 7, ordinal).ok && |relocation|::apply_elf_fixup(
         plt,
         start + 2,
-        |rel|::FIXUP_X86_PC_REL32,
+        |relocation|::FIXUP_X86_PC_REL32,
         plt_address + start + 2,
         slot
-    ) == |rel|::RELOC_OK && |rel|::apply_elf_fixup(plt, start + 12, |rel|::FIXUP_X86_PC_REL32, plt_address + start + 12, plt_address) == |rel|::RELOC_OK
+    ) == |relocation|::RELOC_OK && |relocation|::apply_elf_fixup(plt, start + 12, |relocation|::FIXUP_X86_PC_REL32, plt_address + start + 12, plt_address) == |relocation|::RELOC_OK
 }
 
 machine arm_entry(
@@ -836,23 +841,26 @@ machine arm_entry(
     requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT
 {
     // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
-    |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
-        && |cb|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |rel|::apply_elf_fixup(plt, start, |rel|::FIXUP_AARCH64_PAGE21, plt_address + start, slot) == |rel|::RELOC_OK
-        && |rel|::apply_elf_fixup(plt, start + 4, |rel|::FIXUP_AARCH64_LOAD64_LOW12, plt_address + start + 4, slot) == |rel|::RELOC_OK && |rel|::apply_elf_fixup(
+    |codec_bytes|::write_u32(plt, start, 0x90000010u32).ok && |codec_bytes|::write_u32(plt, start + 4, 0xf9400211u32).ok && |codec_bytes|::write_u32(
         plt,
         start + 8,
-        |rel|::FIXUP_AARCH64_ADD_LOW12,
-        plt_address + start + 8,
+        0x91000210u32
+    ).ok && |codec_bytes|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |relocation|::apply_elf_fixup(
+        plt,
+        start,
+        |relocation|::FIXUP_AARCH64_PAGE21,
+        plt_address + start,
         slot
-    ) == |rel|::RELOC_OK
+    ) == |relocation|::RELOC_OK && |relocation|::apply_elf_fixup(plt, start + 4, |relocation|::FIXUP_AARCH64_LOAD64_LOW12, plt_address + start + 4, slot) == |relocation|::RELOC_OK
+        && |relocation|::apply_elf_fixup(plt, start + 8, |relocation|::FIXUP_AARCH64_ADD_LOW12, plt_address + start + 8, slot) == |relocation|::RELOC_OK
 }
 
 machine linkage(
     plan: @|layout|::DynamicLayoutPlan,
     offsets: @mutable [u64],
-    relocs: @mutable [|rel|::ElfRelaEntry],
+    relocations: @mutable [|relocation|::ElfRelaEntry],
     plt: @mutable [u8],
-    got_slots_buf: @mutable [u8],
+    got_slots_buffer: @mutable [u8],
     rela_bytes: @mutable [u8],
     import_count: u64,
     start: u64,
@@ -860,18 +868,18 @@ machine linkage(
 ) -> bool8
     requires import_count <= ELF_IMPORT_COUNT_LIMIT
         && import_count <= offsets.length
-        && import_count <= relocs.length
+        && import_count <= relocations.length
         && row_index <= import_count
         && start <= 32
     terminates by import_count - row_index
 {
     let plt_address: u64 = plan.sections[8].virtual_address;
     let got_slots: u64 = plan.sections[9].virtual_address;
-    let x64: bool8 = plan.arch == |tp|::ARCH_X86_64;
+    let x64: bool8 = plan.arch == |target_profile|::ARCH_X86_64;
     let outcome: bool8 = match {
         plt_address > PLT_BASE_LIMIT || got_slots > GOT_BASE_LIMIT -> false,
         row_index == import_count -> {
-            let addresses: |rel|::DynamicTargetAddresses = |rel|::DynamicTargetAddresses {
+            let addresses: |relocation|::DynamicTargetAddresses = |relocation|::DynamicTargetAddresses {
                 plt_address: plt_address,
                 got_address: got_slots,
                 dynamic_address: plan.sections[12].virtual_address,
@@ -880,22 +888,25 @@ machine linkage(
             let header_ok: bool8 = match x64 {
                 true -> x64_header(plt, plt_address, got_slots),
                 false ->
-                    |cb|::write_u32(plt, 0, 0xa9bf7bf0u32).ok && arm_entry(plt, 4, plt_address, got_slots + 16) && |cb|::write_u32(plt, 20, 0xd503201fu32).ok
-                        && |cb|::write_u32(plt, 24, 0xd503201fu32).ok && |cb|::write_u32(plt, 28, 0xd503201fu32).ok
+                    |codec_bytes|::write_u32(plt, 0, 0xa9bf7bf0u32).ok && arm_entry(plt, 4, plt_address, got_slots + 16) && |codec_bytes|::write_u32(
+                        plt,
+                        20,
+                        0xd503201fu32
+                    ).ok && |codec_bytes|::write_u32(plt, 24, 0xd503201fu32).ok && |codec_bytes|::write_u32(plt, 28, 0xd503201fu32).ok
             };
-            header_ok && |rel|::encode_got_plt_initial_words(plan.arch, got_slots_buf, addresses, @offsets[..import_count]) == |rel|::RELOC_OK
-                && |rel|::encode_rela_table(rela_bytes, 0, @relocs[..import_count]).ok
+            header_ok && |relocation|::encode_got_plt_initial_words(plan.arch, got_slots_buffer, addresses, @offsets[..import_count]) == |relocation|::RELOC_OK
+                && |relocation|::encode_rela_table(rela_bytes, 0, @relocations[..import_count]).ok
         },
         _ -> {
             let offset: u64 = start + row_index * 16;
             let slot: u64 = got_slots + 24 + row_index * 8;
             offsets[row_index] = offset;
-            relocs[row_index] = |rel|::ElfRelaEntry {
+            relocations[row_index] = |relocation|::ElfRelaEntry {
                 offset: slot,
                 symbol_index: (row_index + 1) as u32,
                 reloc_type: match x64 {
-                    true -> |rel|::R_X86_64_JUMP_SLOT,
-                    false -> |rel|::R_AARCH64_JUMP_SLOT
+                    true -> |relocation|::R_X86_64_JUMP_SLOT,
+                    false -> |relocation|::R_AARCH64_JUMP_SLOT
                 },
                 addend: 0
             };
@@ -905,7 +916,7 @@ machine linkage(
             };
             match ok {
                 false -> false,
-                true -> linkage(plan, offsets, relocs, plt, got_slots_buf, rela_bytes, import_count, start, row_index + 1)
+                true -> linkage(plan, offsets, relocations, plt, got_slots_buffer, rela_bytes, import_count, start, row_index + 1)
             }
         }
     };
@@ -914,10 +925,10 @@ machine linkage(
 
 machine prepare_tables(
     providers: @mutable [u32],
-    needs_buf: @[|dt|::ElfVersionNeed],
-    aux_buf: @[|dt|::ElfVersionNeedAuxiliary],
-    symbols: @mutable [|dt|::ElfDynamicSymbol],
-    names: @[|dt|::NameSpan],
+    needs_buffer: @[|tables|::ElfVersionNeed],
+    aux_buffer: @[|tables|::ElfVersionNeedAuxiliary],
+    symbols: @mutable [|tables|::ElfDynamicSymbol],
+    names: @[|tables|::NameSpan],
     versions: @[u16],
     sysv_buckets: @mutable [u32],
     sysv_chains: @mutable [u32],
@@ -938,18 +949,18 @@ machine prepare_tables(
         && import_count < symbols.length
         && import_count < versions.length
         && needs <= providers.length
-        && needs <= needs_buf.length
-        && aux <= aux_buf.length
+        && needs <= needs_buffer.length
+        && aux <= aux_buffer.length
         && row_index <= needs
     terminates by needs - row_index
 {
     let outcome: bool8 = match row_index < needs {
         true -> {
-            providers[row_index] = needs_buf[row_index].file;
+            providers[row_index] = needs_buffer[row_index].file;
             prepare_tables(
                 providers,
-                needs_buf,
-                aux_buf,
+                needs_buffer,
+                aux_buffer,
                 symbols,
                 names,
                 versions,
@@ -970,20 +981,26 @@ machine prepare_tables(
             )
         },
         false -> {
-            symbols[0] = |dt|::ElfDynamicSymbol { .. };
-            let sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(strings, @names[..import_count], sysv_buckets, sysv_chains, sysv_tails);
-            let gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(strings, @names[..import_count], gnu_chains);
-            sysv_hdr.ok && gnu_hdr.ok && |dt|::encode_dynsym(symbol_bytes, 0, @symbols[..import_count + 1]).ok && |dt|::encode_sysv_hash_slices(
+            symbols[0] = |tables|::ElfDynamicSymbol { .. };
+            let sysv_header: |tables|::ElfSysvHashHeader = |tables|::build_sysv_hash_slices(
+                strings,
+                @names[..import_count],
+                sysv_buckets,
+                sysv_chains,
+                sysv_tails
+            );
+            let gnu_header: |tables|::ElfGnuHashHeader = |tables|::build_gnu_hash_slices(strings, @names[..import_count], gnu_chains);
+            sysv_header.ok && gnu_header.ok && |tables|::encode_dynsym(symbol_bytes, 0, @symbols[..import_count + 1]).ok && |tables|::encode_sysv_hash_slices(
                 sysv_bytes,
                 0,
-                sysv_hdr,
+                sysv_header,
                 @sysv_buckets[..],
                 @sysv_chains[..]
-            ).ok && |dt|::encode_gnu_hash_slices(gnu_bytes, 0, gnu_hdr, @gnu_chains[..]).ok && |dt|::encode_versym(
+            ).ok && |tables|::encode_gnu_hash_slices(gnu_bytes, 0, gnu_header, @gnu_chains[..]).ok && |tables|::encode_versym(
                 version_bytes,
                 0,
                 @versions[..import_count + 1]
-            ).ok && |dt|::encode_verneed(need_bytes, 0, @needs_buf[..needs], @aux_buf[..aux]).ok
+            ).ok && |tables|::encode_verneed(need_bytes, 0, @needs_buffer[..needs], @aux_buffer[..aux]).ok
         }
     };
     outcome
@@ -992,15 +1009,15 @@ machine prepare_tables(
 machine dynamic(
     plan: @|layout|::DynamicLayoutPlan,
     dynamic_bytes: @mutable [u8],
-    providers_buf: @[u32],
+    providers_buffer: @[u32],
     providers: u64,
     string_size: u64,
     relocation_size: u64,
     size: u64
 ) -> bool8
-    requires providers <= providers_buf.length
+    requires providers <= providers_buffer.length
 {
-    let addresses: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+    let addresses: |tables|::DynamicTableAddresses = |tables|::DynamicTableAddresses {
         got_plt: plan.sections[9].virtual_address,
         sysv_hash: plan.sections[4].virtual_address,
         gnu_hash: plan.sections[7].virtual_address,
@@ -1011,10 +1028,10 @@ machine dynamic(
         versym: plan.sections[5].virtual_address,
         verneed: plan.sections[6].virtual_address
     };
-    let result: |cb|::WriteResult = |dt|::encode_dynamic_table(
+    let result: |codec_bytes|::WriteResult = |tables|::encode_dynamic_table(
         dynamic_bytes,
         0,
-        @providers_buf[..providers],
+        @providers_buffer[..providers],
         string_size,
         relocation_size,
         0,
@@ -1031,22 +1048,22 @@ machine emit_versioned_calls_with_bufs(
     data: @[u8],
     interpreter: @[u8],
     strings: @[u8],
-    requests: @[|imp|::ElfImportRequest],
+    requests: @[|imports|::ElfImportRequest],
     calls: @[Call],
     text_scratch: @mutable [u8],
     workspace: @mutable Workspace,
     pairs: @mutable [|versions|::VersionPair],
     versions: @mutable [u16],
-    needs: @mutable [|dt|::ElfVersionNeed],
-    aux: @mutable [|dt|::ElfVersionNeedAuxiliary],
+    needs: @mutable [|tables|::ElfVersionNeed],
+    aux: @mutable [|tables|::ElfVersionNeedAuxiliary],
     providers: @mutable [u32],
-    names: @mutable [|dt|::NameSpan],
-    symbols: @mutable [|dt|::ElfDynamicSymbol],
+    names: @mutable [|tables|::NameSpan],
+    symbols: @mutable [|tables|::ElfDynamicSymbol],
     sysv_buckets: @mutable [u32],
     sysv_chains: @mutable [u32],
     sysv_tails: @mutable [u32],
     gnu_chains: @mutable [u32],
-    relocs: @mutable [|rel|::ElfRelaEntry],
+    relocations: @mutable [|relocation|::ElfRelaEntry],
     offsets: @mutable [u64],
     references: @mutable [u64],
     symbol_bytes: @mutable [u8],
@@ -1058,30 +1075,30 @@ machine emit_versioned_calls_with_bufs(
     rela_bytes: @mutable [u8],
     plt: @mutable [u8],
     got_slots: @mutable [u8],
-    fragments: @mutable [|dt|::FileFragment],
+    fragments: @mutable [|tables|::FileFragment],
     output: @mutable [u8]
-) -> |exe|::DynamicEmitResult
+) -> |executable|::DynamicEmitResult
     ensures result.total_bytes <= output.length
 {
-    let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
+    let bad: |executable|::DynamicEmitResult = |executable|::DynamicEmitResult { status: |executable|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     let import_count: u64 = requests.length;
     workspace.plan.ok = false;
-    let outcome: |exe|::DynamicEmitResult = match {
-        import_count == 0 || import_count > ELF_IMPORT_COUNT_LIMIT || import_count > names.length || import_count >= symbols.length || import_count >= versions.length || import_count > references.length || import_count > offsets.length || import_count > relocs.length || import_count > providers.length || import_count > needs.length || import_count > aux.length || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
+    let outcome: |executable|::DynamicEmitResult = match {
+        import_count == 0 || import_count > ELF_IMPORT_COUNT_LIMIT || import_count > names.length || import_count >= symbols.length || import_count >= versions.length || import_count > references.length || import_count > offsets.length || import_count > relocations.length || import_count > providers.length || import_count > needs.length || import_count > aux.length || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
             bad,
         !prepare_symbols(arch, strings, requests, names, symbols, references, 0) -> bad,
         _ -> {
             let plan: |versions|::VersionPlan = |versions|::plan_version_needs(strings, requests, pairs, versions, needs, aux);
             let provider_count: u64 = plan.need_count;
             let auxiliary_count: u64 = plan.auxiliary_count;
-            let dynamic_size: |cb|::OptU64 = |dt|::dynamic_table_byte_size(provider_count, true);
+            let dynamic_size: |codec_bytes|::OptU64 = |tables|::dynamic_table_byte_size(provider_count, true);
             match {
                 !plan.ok || provider_count == 0 || provider_count > import_count || auxiliary_count > import_count || !dynamic_size.some || dynamic_size.value > dynamic_bytes.length || (import_count + 1) * 24 > symbol_bytes.length || 12 + 8 * import_count > sysv_bytes.length || (import_count + 1) * 2 > version_bytes.length || (provider_count + auxiliary_count) * 16 > need_bytes.length || 28 + 4 * import_count > gnu_bytes.length || 32 + 16 * import_count > plt.length || 24 + 8 * import_count > got_slots.length || import_count * 24 > rela_bytes.length ->
                     bad,
                 !prepare_tables(providers, @needs[..], @aux[..], symbols, @names[..], @versions[..], sysv_buckets, sysv_chains, sysv_tails, gnu_chains, symbol_bytes, sysv_bytes, gnu_bytes, version_bytes, need_bytes, strings, import_count, provider_count, auxiliary_count, 0) ->
                     bad,
                 _ -> {
-                    let header: u64 = match arch == |tp|::ARCH_X86_64 {
+                    let header: u64 = match arch == |target_profile|::ARCH_X86_64 {
                         true -> 16,
                         false -> 32
                     };
@@ -1110,11 +1127,11 @@ machine emit_versioned_calls_with_bufs(
                     match {
                         !|layout|::plan_dynamic_layout(inputs, @mutable workspace.plan) -> bad,
                         text.length > text_scratch.length || workspace.plan.total_file_size > output.length ->
-                            |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_BUFFER_TOO_SMALL, .. },
-                        !dynamic(@workspace.plan, dynamic_bytes, @providers[..], provider_count, strings.length, inputs.rela_plt_len, dynamic_size.value) || import_count > ELF_IMPORT_COUNT_LIMIT || !linkage(@workspace.plan, offsets, relocs, plt, got_slots, rela_bytes, import_count, header, 0) || !|cb|::write_bytes(text_scratch, 0, text).ok || !patch_calls(@mutable text_scratch[..text.length], calls, @workspace.plan, @offsets[..], references, import_count, 0, 0) ->
+                            |executable|::DynamicEmitResult { status: |executable|::DYN_EMIT_ERR_BUFFER_TOO_SMALL, .. },
+                        !dynamic(@workspace.plan, dynamic_bytes, @providers[..], provider_count, strings.length, inputs.rela_plt_len, dynamic_size.value) || import_count > ELF_IMPORT_COUNT_LIMIT || !linkage(@workspace.plan, offsets, relocations, plt, got_slots, rela_bytes, import_count, header, 0) || !|codec_bytes|::write_bytes(text_scratch, 0, text).ok || !patch_calls(@mutable text_scratch[..text.length], calls, @workspace.plan, @offsets[..], references, import_count, 0, 0) ->
                             bad,
                         _ ->
-                            |exe|::emit_dynamic_elf_executable(
+                            |executable|::emit_dynamic_elf_executable(
                                 @workspace.plan,
                                 @text_scratch[..text.length],
                                 data,
@@ -1148,29 +1165,29 @@ public machine emit_versioned_calls(
     data: @[u8],
     interpreter: @[u8],
     strings: @[u8],
-    requests: @[|imp|::ElfImportRequest],
+    requests: @[|imports|::ElfImportRequest],
     calls: @[Call],
     text_scratch: @mutable [u8],
     workspace: @mutable Workspace,
     output: @mutable [u8]
-) -> |exe|::DynamicEmitResult
-    reaches |vm|::OsPageMemory
+) -> |executable|::DynamicEmitResult
+    reaches |virtual_memory|::OsPageMemory
     ensures result.total_bytes <= output.length
 {
-    let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
+    let bad: |executable|::DynamicEmitResult = |executable|::DynamicEmitResult { status: |executable|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     workspace.plan.ok = false;
-    let selected_outcome: |exe|::DynamicEmitResult = match alloc_buffers(requests.length) {
+    let selected_outcome: |executable|::DynamicEmitResult = match alloc_buffers(requests.length) {
         LinkedElfBuffersOutcome::Failed -> bad,
         LinkedElfBuffersOutcome::Ok { buffers as bufs } ->
-            match |dyn|::allocate_zeroed::<|dt|::FileFragment>(|dt|::MAX_FRAGMENTS) {
-                |dyn|::CreateOutcome::Failed -> {
+            match |dynamic_buffer|::allocate_zeroed::<|tables|::FileFragment>(|tables|::MAX_FRAGMENTS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
                     release_buffers(move bufs);
                     bad
                 },
-                |dyn|::CreateOutcome::Ok { buffer as frag_buf } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as frag_buf } -> {
                     mutable buffer: LinkedElfBuffers = move bufs;
-                    mutable frags: |dyn|::DynamicBuffer<|dt|::FileFragment> = move frag_buf;
-                    let outcome: |exe|::DynamicEmitResult = emit_versioned_calls_with_bufs(
+                    mutable fragments: |dynamic_buffer|::DynamicBuffer<|tables|::FileFragment> = move frag_buf;
+                    let outcome: |executable|::DynamicEmitResult = emit_versioned_calls_with_bufs(
                         arch,
                         entry,
                         text,
@@ -1181,33 +1198,33 @@ public machine emit_versioned_calls(
                         calls,
                         text_scratch,
                         workspace,
-                        |dyn|::as_mut_slice::<|versions|::VersionPair>(@mutable buffer.pairs),
-                        |dyn|::as_mut_slice::<u16>(@mutable buffer.versions),
-                        |dyn|::as_mut_slice::<|dt|::ElfVersionNeed>(@mutable buffer.needs),
-                        |dyn|::as_mut_slice::<|dt|::ElfVersionNeedAuxiliary>(@mutable buffer.aux),
-                        |dyn|::as_mut_slice::<u32>(@mutable buffer.providers),
-                        |dyn|::as_mut_slice::<|dt|::NameSpan>(@mutable buffer.names),
-                        |dyn|::as_mut_slice::<|dt|::ElfDynamicSymbol>(@mutable buffer.symbols),
-                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_buckets),
-                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_chains),
-                        |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_tails),
-                        |dyn|::as_mut_slice::<u32>(@mutable buffer.gnu_chains),
-                        |dyn|::as_mut_slice::<|rel|::ElfRelaEntry>(@mutable buffer.relocs),
-                        |dyn|::as_mut_slice::<u64>(@mutable buffer.offsets),
-                        |dyn|::as_mut_slice::<u64>(@mutable buffer.references),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.symbol_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.sysv_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.gnu_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.version_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.need_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.dynamic_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.rela_bytes),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.plt),
-                        |dyn|::as_mut_slice::<u8>(@mutable buffer.got_slots),
-                        |dyn|::as_mut_slice::<|dt|::FileFragment>(@mutable frags),
+                        |dynamic_buffer|::as_mut_slice::<|versions|::VersionPair>(@mutable buffer.pairs),
+                        |dynamic_buffer|::as_mut_slice::<u16>(@mutable buffer.versions),
+                        |dynamic_buffer|::as_mut_slice::<|tables|::ElfVersionNeed>(@mutable buffer.needs),
+                        |dynamic_buffer|::as_mut_slice::<|tables|::ElfVersionNeedAuxiliary>(@mutable buffer.aux),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer.providers),
+                        |dynamic_buffer|::as_mut_slice::<|tables|::NameSpan>(@mutable buffer.names),
+                        |dynamic_buffer|::as_mut_slice::<|tables|::ElfDynamicSymbol>(@mutable buffer.symbols),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer.sysv_buckets),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer.sysv_chains),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer.sysv_tails),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffer.gnu_chains),
+                        |dynamic_buffer|::as_mut_slice::<|relocation|::ElfRelaEntry>(@mutable buffer.relocs),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffer.offsets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffer.references),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.symbol_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.sysv_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.gnu_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.version_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.need_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.dynamic_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.rela_bytes),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.plt),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.got_slots),
+                        |dynamic_buffer|::as_mut_slice::<|tables|::FileFragment>(@mutable fragments),
                         output
                     );
-                    |dyn|::release::<|dt|::FileFragment>(move frags);
+                    |dynamic_buffer|::release::<|tables|::FileFragment>(move fragments);
                     release_buffers(move buffer);
                     outcome
                 }
@@ -1219,7 +1236,7 @@ public machine emit_versioned_calls(
 // A final image can interleave imports and place callers out of order. Map
 // each live symbol slot to its compact dynamic symbol ordinal in place.
 machine index_requests(
-    requests: @[|imp|::ElfImportRequest],
+    requests: @[|imports|::ElfImportRequest],
     slots: @mutable [u32],
     index: u64
 ) -> bool8
@@ -1229,7 +1246,7 @@ machine index_requests(
     let outcome: bool8 = match index < requests.length {
         false -> true,
         true -> {
-            let request: |imp|::ElfImportRequest = requests[index];
+            let request: |imports|::ElfImportRequest = requests[index];
             let slot: u64 = request.symbol_handle.slot as u64;
             match slot < slots.length && index < 4294967295 {
                 false -> false,
@@ -1251,10 +1268,10 @@ data Placement [copy] {
 
 machine place_calls(
     arch: u8,
-    symbols: @[|imp|::SymbolRecord],
-    relocations: @[|imp|::RelocationRow],
+    symbols: @[|imports|::SymbolRecord],
+    relocations: @[|imports|::RelocationRow],
     slots: @[u32],
-    requests: @[|imp|::ElfImportRequest],
+    requests: @[|imports|::ElfImportRequest],
     calls: @mutable [Call],
     index: u64,
     count: u64,
@@ -1268,20 +1285,20 @@ machine place_calls(
     let outcome: Placement = match index < relocations.length {
         false -> Placement { ok: true, ordered: ordered, count: count },
         true -> {
-            let row: |imp|::RelocationRow = relocations[index];
+            let row: |imports|::RelocationRow = relocations[index];
             let slot: u64 = row.symbol_handle.slot as u64;
             match {
                 slot >= symbols.length || slot >= slots.length -> bad,
                 !symbols[slot].alive || symbols[slot].generation != row.symbol_handle.generation -> bad,
                 // Local addresses have already been resolved by the image producer.
-                symbols[slot].kind != |imp|::SYM_KIND_IMPORT -> place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count, ordered),
+                symbols[slot].kind != |imports|::SYM_KIND_IMPORT -> place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count, ordered),
                 _ -> {
                     let request: u64 = slots[slot] as u64;
                     match {
                         request >= requests.length || count >= calls.length -> bad,
                         requests[request].symbol_handle.slot != row.symbol_handle.slot || requests[request].symbol_handle.generation != row.symbol_handle.generation ->
                             bad,
-                        row.section != |imp|::SECTION_TEXT || row.addend != 0 || row.byte_width != 4 || (row.kind != |image_reloc|::REL_KIND_X86_64_RELATIVE32 && row.kind != |image_reloc|::REL_KIND_AARCH64_BRANCH26) || !|image_reloc|::relocation_kind_arch_ok(row.kind, arch) ->
+                        row.section != |imports|::SECTION_TEXT || row.addend != 0 || row.byte_width != 4 || (row.kind != |image_reloc|::REL_KIND_X86_64_RELATIVE32 && row.kind != |image_reloc|::REL_KIND_AARCH64_BRANCH26) || !|image_reloc|::relocation_kind_arch_ok(row.kind, arch) ->
                             bad,
                         _ -> {
                             let sorted: bool8 = ordered && (count == 0 || calls[count - 1].relocation_offset <= row.offset);
@@ -1380,26 +1397,26 @@ public machine emit_versioned_image(
     data: @[u8],
     interpreter: @[u8],
     strings: @[u8],
-    symbols: @[|imp|::SymbolRecord],
-    imports: @[|imp|::ImportRow],
-    relocations: @[|imp|::RelocationRow],
+    symbols: @[|imports|::SymbolRecord],
+    imports: @[|imports|::ImportRow],
+    relocations: @[|imports|::RelocationRow],
     slots: @mutable [u32],
     counts: @mutable [u64],
     identities: @mutable [u64],
-    requests: @mutable [|imp|::ElfImportRequest],
+    requests: @mutable [|imports|::ElfImportRequest],
     calls: @mutable [Call],
     text_scratch: @mutable [u8],
     workspace: @mutable Workspace,
     output: @mutable [u8]
-) -> |exe|::DynamicEmitResult
-    reaches |vm|::OsPageMemory
+) -> |executable|::DynamicEmitResult
+    reaches |virtual_memory|::OsPageMemory
     ensures result.total_bytes <= output.length
 {
     workspace.plan.ok = false;
-    let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
-    let admitted: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+    let bad: |executable|::DynamicEmitResult = |executable|::DynamicEmitResult { status: |executable|::DYN_EMIT_ERR_INVALID_PLAN, .. };
+    let admitted: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
         arch,
-        |tp|::FAMILY_LINUX,
+        |target_profile|::FAMILY_LINUX,
         symbols,
         imports,
         relocations,
@@ -1409,8 +1426,8 @@ public machine emit_versioned_image(
         requests
     );
     let total_count: u64 = admitted.request_count;
-    let outcome: |exe|::DynamicEmitResult = match {
-        admitted.status != |imp|::ELF_IMPORT_OK || total_count == 0 || total_count > ELF_IMPORT_COUNT_LIMIT -> bad,
+    let outcome: |executable|::DynamicEmitResult = match {
+        admitted.status != |imports|::ELF_IMPORT_OK || total_count == 0 || total_count > ELF_IMPORT_COUNT_LIMIT -> bad,
         !index_requests(@requests[..total_count], slots, 0) -> bad,
         _ -> {
             let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..total_count], calls, 0, 0, true);

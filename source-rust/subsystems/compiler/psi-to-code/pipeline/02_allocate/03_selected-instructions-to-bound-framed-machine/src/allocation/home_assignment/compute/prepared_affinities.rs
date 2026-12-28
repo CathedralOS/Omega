@@ -247,20 +247,20 @@ mod tests {
         let mut prepared = PreparedAffinities::new_weighted(3, &domain_of, &affinities, &depths);
 
         // Domain 0 has a single forward link to 1 (weight 1).
-        let d0 = prepared.get_domain_affinities(0);
-        assert_eq!(d0.len(), 1);
-        assert_eq!(d0[0].partner_domain, 1);
-        assert_eq!(d0[0].weight, 1);
-        assert!(d0[0].forward);
+        let first_domain_affinities = prepared.get_domain_affinities(0);
+        assert_eq!(first_domain_affinities.len(), 1);
+        assert_eq!(first_domain_affinities[0].partner_domain, 1);
+        assert_eq!(first_domain_affinities[0].weight, 1);
+        assert!(first_domain_affinities[0].forward);
 
         // Domain 1 has a reverse link to 0 (weight 1) and a forward link to 2 (weight 4).
-        let d1 = prepared.get_domain_affinities(1);
-        assert_eq!(d1.len(), 2);
-        assert_eq!(d1[0].partner_domain, 0);
-        assert!(!d1[0].forward);
-        assert_eq!(d1[1].partner_domain, 2);
-        assert_eq!(d1[1].weight, 4);
-        assert!(d1[1].forward);
+        let second_domain_affinities = prepared.get_domain_affinities(1);
+        assert_eq!(second_domain_affinities.len(), 2);
+        assert_eq!(second_domain_affinities[0].partner_domain, 0);
+        assert!(!second_domain_affinities[0].forward);
+        assert_eq!(second_domain_affinities[1].partner_domain, 2);
+        assert_eq!(second_domain_affinities[1].weight, 4);
+        assert!(second_domain_affinities[1].forward);
 
         // `entry_view` yields Some only for single-bit masks and None for 0 or multi-bit joins.
         assert_eq!(prepared.entry_view(0), None);

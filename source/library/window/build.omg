@@ -2,8 +2,8 @@ use {system}/window/desktop.omg;
 use platforms/windows/windows.omg;
 use platforms/darwin/darwin.omg;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fs;
-use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/native_execution_authority.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
@@ -21,7 +21,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "window" };
     Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     let allowed: [BoundaryServiceReference; 21] = [
-        Build::service::<|native_exec|::NativeImageLoad>(builder),
+        Build::service::<|native_execution_authority|::NativeImageLoad>(builder),
         Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
@@ -30,12 +30,12 @@ machine build(
         Build::service::<|presentation|::GlobalInputObservation>(builder),
         Build::service::<|time|::ClockObservation>(builder),
         Build::service::<|time|::ExecutionDelay>(builder),
-        Build::service::<|fs|::FilesystemContentRead>(builder),
-        Build::service::<|fs|::FilesystemContentWrite>(builder),
-        Build::service::<|fs|::FilesystemMetadataQuery>(builder),
-        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
-        Build::service::<|fs|::DirectoryEnumeration>(builder),
-        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|streams|::StandardInput>(builder),
         Build::service::<|streams|::StandardOutput>(builder),
         Build::service::<|streams|::ProcessArguments>(builder),

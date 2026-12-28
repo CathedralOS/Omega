@@ -463,15 +463,15 @@ impl Normalization {
 
     #[inline]
     fn push_user(&mut self, class_root: usize, user_id: usize) {
-        let node_idx = self.user_nodes.len() as u32;
+        let node_index = self.user_nodes.len() as u32;
         self.user_nodes.push((user_id, NO_USER_NODE));
         let prev_tail = self.user_tail[class_root];
         if prev_tail == NO_USER_NODE {
-            self.user_head[class_root] = node_idx;
+            self.user_head[class_root] = node_index;
         } else {
-            self.user_nodes[prev_tail as usize].1 = node_idx;
+            self.user_nodes[prev_tail as usize].1 = node_index;
         }
-        self.user_tail[class_root] = node_idx;
+        self.user_tail[class_root] = node_index;
         self.user_len[class_root] += 1;
     }
 

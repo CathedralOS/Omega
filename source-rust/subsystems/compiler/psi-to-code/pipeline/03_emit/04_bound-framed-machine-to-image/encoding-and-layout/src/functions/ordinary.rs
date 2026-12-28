@@ -349,19 +349,19 @@ fn derive_order_into<'a>(
         }
         let link_jump = |source: u32, destination: u32, blocks: &mut [OrderBlockState]| {
             let src_idx = source as usize;
-            let dst_idx = destination as usize;
+            let destination_index = destination as usize;
             if blocks[src_idx].following != NO_BLOCK
                 || destination == entry
                 || destination == source
-                || blocks[dst_idx].preceding != NO_BLOCK
+                || blocks[destination_index].preceding != NO_BLOCK
                 || blocks[src_idx].chain_head == destination
             {
                 return;
             }
             let head = blocks[src_idx].chain_head;
-            let tail = blocks[dst_idx].chain_tail;
+            let tail = blocks[destination_index].chain_tail;
             blocks[src_idx].following = destination;
-            blocks[dst_idx].preceding = source;
+            blocks[destination_index].preceding = source;
             blocks[head as usize].chain_tail = tail;
             blocks[tail as usize].chain_head = head;
         };
@@ -889,7 +889,7 @@ fn resolve_branch(
         }
         // x86-64 PC-relative displacements measure from the end of the branch;
         // AArch64 displacements measure from the branch instruction's own offset.
-        let instr_disp = byte_displacement(target_offset, instruction_offset)?;
+        let instruction_disp = byte_displacement(target_offset, instruction_offset)?;
         let displacement = match architecture {
             Architecture::X86_64 => byte_displacement(
                 target_offset,
@@ -897,7 +897,7 @@ fn resolve_branch(
                     .checked_add(encoded.bytes.len() as u64)
                     .ok_or(Error::OffsetOverflow)?,
             )?,
-            Architecture::Aarch64 => instr_disp,
+            Architecture::Aarch64 => instruction_disp,
             Architecture::Riscv64
             | Architecture::Alpha
             | Architecture::Wasm32
@@ -906,7 +906,7 @@ fn resolve_branch(
             }
         };
         let bytes = encoded
-            .patch(instr_disp)
+            .patch(instruction_disp)
             .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
         if !declared_size_matches(machine.size, bytes.len() as u64) {
             return unexpected(instruction.id);
@@ -964,10 +964,10 @@ fn resolve_branch(
     }
     // x86-64 PC-relative displacements measure from the end of the branch;
     // AArch64 displacements measure from the branch instruction's own offset.
-    let instr_disp = byte_displacement(taken_offset, instruction_offset)?;
+    let instruction_disp = byte_displacement(taken_offset, instruction_offset)?;
     let displacement = match architecture {
         Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
-        Architecture::Aarch64 => instr_disp,
+        Architecture::Aarch64 => instruction_disp,
         Architecture::Riscv64
         | Architecture::Alpha
         | Architecture::Wasm32
@@ -980,7 +980,7 @@ fn resolve_branch(
         return Err(Error::AlternativeMismatch(instruction.id));
     }
     let bytes = encoded
-        .patch(instr_disp)
+        .patch(instruction_disp)
         .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
     if encoded.footprint.encoded != machine.encoded {
         return Err(Error::BranchEffectsMismatch(instruction.id));

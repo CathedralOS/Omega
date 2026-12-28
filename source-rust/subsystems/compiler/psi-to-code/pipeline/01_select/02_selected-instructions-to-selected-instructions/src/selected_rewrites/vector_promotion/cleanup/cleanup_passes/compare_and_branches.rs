@@ -107,8 +107,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
     });
     let mut any_fused = false;
     let block_count = function.blocks.len();
-    for block_idx in 0..block_count {
-        let block = &function.blocks[block_idx];
+    for block_index in 0..block_count {
+        let block = &function.blocks[block_index];
         if !super::strength_reduce::flags_dead_into_successors(
             &block.terminator,
             &flags_live_on_entry,
@@ -127,7 +127,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
         let Some(last) = block.instructions.last() else {
             continue;
         };
-        let is_mem_inst = has_mem_accesses
+        let is_memory_instruction = has_mem_accesses
             && if let Some(ref set) = mem_inst_ids {
                 set.contains(last.id.0)
             } else {
@@ -154,7 +154,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             || !last.provenance.edges.is_empty()
             || !last.provenance.work_settles_only_claimed_sites()
             || (has_op_continuation && !last.provenance.work.is_empty())
-            || is_mem_inst
+            || is_memory_instruction
         {
             continue;
         }
@@ -165,16 +165,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
         }) {
             continue;
         }
-        let src_reg = last.operands[0].virtual_register;
+        let source_register = last.operands[0].virtual_register;
         let vreg_matches_class = function
             .virtual_registers
-            .get(src_reg.0 as usize)
-            .filter(|reg| reg.id == src_reg)
+            .get(source_register.0 as usize)
+            .filter(|reg| reg.id == source_register)
             .or_else(|| {
                 function
                     .virtual_registers
                     .iter()
-                    .find(|register| register.id == src_reg)
+                    .find(|register| register.id == source_register)
             })
             .is_some_and(|reg| reg.class == expected_class);
         if !vreg_matches_class {
@@ -216,7 +216,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => continue,
         };
-        let block = &mut function.blocks[block_idx];
+        let block = &mut function.blocks[block_index];
         let cmp = block.instructions.pop().expect("checked last above");
         let term = selected_instructions::terminator_instruction_mut(&mut block.terminator);
         term.kind = new_kind;
@@ -262,8 +262,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
     if has_cset_cbz {
         let use_counts = super::cleanup::collect_vreg_use_counts(function);
         let multi_def = super::collect_multi_def_vregs(function);
-        for block_idx in 0..block_count {
-            let block = &function.blocks[block_idx];
+        for block_index in 0..block_count {
+            let block = &function.blocks[block_index];
             if block.instructions.len() < 2
                 || !super::strength_reduce::flags_dead_into_successors(
                     &block.terminator,
@@ -276,7 +276,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 clippy::wildcard_enum_match_arm,
                 reason = "only ConditionalBranch/ConditionalBranchZero terminators can fuse with cmp0+cset"
             )]
-            let (term_reg, term_is_nonzero) = match &block.terminator {
+            let (term_register, term_is_nonzero) = match &block.terminator {
                 SelectedTerminator::ConditionalBranch { instruction, .. }
                     if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
                         && instruction.operands.len() == 1
@@ -309,7 +309,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             };
             if mat.operands.len() != 1
                 || mat.operands[0].access != RegisterOperandAccess::Def
-                || mat.operands[0].virtual_register != term_reg
+                || mat.operands[0].virtual_register != term_register
                 || mat.operands[0].fixed_view.is_some()
                 || mat.operands[0].tied_to.is_some()
                 || mat.operands[0].early_clobber
@@ -318,9 +318,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 || mat.provenance.has_any_obligations()
                 || !mat.provenance.edges.is_empty()
                 || !mat.provenance.work_settles_only_claimed_sites()
-                || origin_index.has_other(mat.id, term_reg)
-                || use_counts.get(term_reg.0).copied().unwrap_or(0) != 1
-                || multi_def.contains(&term_reg)
+                || origin_index.has_other(mat.id, term_register)
+                || use_counts.get(term_register.0).copied().unwrap_or(0) != 1
+                || multi_def.contains(&term_register)
             {
                 continue;
             }
@@ -379,22 +379,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             }) {
                 continue;
             }
-            let src_reg = cmp.operands[0].virtual_register;
+            let source_register = cmp.operands[0].virtual_register;
             let vreg_matches_class = function
                 .virtual_registers
-                .get(src_reg.0 as usize)
-                .filter(|reg| reg.id == src_reg)
+                .get(source_register.0 as usize)
+                .filter(|reg| reg.id == source_register)
                 .or_else(|| {
                     function
                         .virtual_registers
                         .iter()
-                        .find(|register| register.id == src_reg)
+                        .find(|register| register.id == source_register)
                 })
                 .is_some_and(|reg| reg.class == expected_class);
             if !vreg_matches_class {
                 continue;
             }
-            let block = &mut function.blocks[block_idx];
+            let block = &mut function.blocks[block_index];
             let mat = block.instructions.pop().expect("checked len >= 2");
             let cmp = block.instructions.pop().expect("checked len >= 2");
             if invert {
@@ -452,21 +452,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
 
 fn eval_select_condition(
     cond: selected_instructions::SelectI64Condition,
-    lhs: u64,
-    rhs: u64,
+    left_operand: u64,
+    right_operand: u64,
 ) -> bool {
     use selected_instructions::SelectI64Condition as C;
     match cond {
-        C::Equal => lhs == rhs,
-        C::NotEqual => lhs != rhs,
-        C::U64LessThan => lhs < rhs,
-        C::I64LessThan => (lhs as i64) < (rhs as i64),
-        C::U64GreaterOrEqual => lhs >= rhs,
-        C::I64GreaterOrEqual => (lhs as i64) >= (rhs as i64),
-        C::U64LessOrEqual => lhs <= rhs,
-        C::I64LessOrEqual => (lhs as i64) <= (rhs as i64),
-        C::U64GreaterThan => lhs > rhs,
-        C::I64GreaterThan => (lhs as i64) > (rhs as i64),
+        C::Equal => left_operand == right_operand,
+        C::NotEqual => left_operand != right_operand,
+        C::U64LessThan => left_operand < right_operand,
+        C::I64LessThan => (left_operand as i64) < (right_operand as i64),
+        C::U64GreaterOrEqual => left_operand >= right_operand,
+        C::I64GreaterOrEqual => (left_operand as i64) >= (right_operand as i64),
+        C::U64LessOrEqual => left_operand <= right_operand,
+        C::I64LessOrEqual => (left_operand as i64) <= (right_operand as i64),
+        C::U64GreaterThan => left_operand > right_operand,
+        C::I64GreaterThan => (left_operand as i64) > (right_operand as i64),
     }
 }
 
@@ -513,7 +513,7 @@ fn lookup_block_pos(
 fn all_protected_reachable_after_fold(
     blocks: &selected_instructions::SelectedBlocks,
     entry_block: SelectedBlockId,
-    folded_idx: usize,
+    folded_index: usize,
     live_target: SelectedBlockId,
     protected_blocks: &[usize],
 ) -> bool {
@@ -534,7 +534,7 @@ fn all_protected_reachable_after_fold(
     let mut stack = vec![entry_idx];
     reachable[entry_idx] = true;
     while let Some(block_index) = stack.pop() {
-        if block_index == folded_idx {
+        if block_index == folded_index {
             if let Some(next) = lookup_block_pos(blocks, blocks_sorted, &by_id, live_target)
                 && !reachable[next]
             {
@@ -887,7 +887,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
             let mut last_const_cmp: Option<(usize, u64, u64)> = None;
             let mut cmp_has_remaining_reader = false;
 
-            for inst_index in 0..block.instructions.len() {
+            for instruction_index in 0..block.instructions.len() {
                 let lookup = |register: VirtualRegisterId, local: &StampMap<u64>| -> Option<u64> {
                     local
                         .get(register.0)
@@ -895,7 +895,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         .or_else(|| global_consts.get(register.0).copied())
                 };
 
-                let inst = &mut block.instructions[inst_index];
+                let inst = &mut block.instructions[instruction_index];
                 // First, if flags are currently known from a constant compare and this
                 // instruction reads flags, fold SelectI64 or MaterializeBoolean* in place.
                 if let Some((_, lhs, rhs)) = last_const_cmp
@@ -985,7 +985,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         let left = lookup(inst.operands[0].virtual_register, local_consts);
                         let right = lookup(inst.operands[1].virtual_register, local_consts);
                         if let (Some(left_value), Some(right_value)) = (left, right) {
-                            last_const_cmp = Some((inst_index, left_value, right_value));
+                            last_const_cmp = Some((instruction_index, left_value, right_value));
                             cmp_has_remaining_reader = false;
                         } else {
                             last_const_cmp = None;
@@ -997,7 +997,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         let left = lookup(inst.operands[0].virtual_register, local_consts);
                         let right = integer_value_to_u64(immediate);
                         if let (Some(left_value), Some(right_value)) = (left, right) {
-                            last_const_cmp = Some((inst_index, left_value, right_value));
+                            last_const_cmp = Some((instruction_index, left_value, right_value));
                             cmp_has_remaining_reader = false;
                         } else {
                             last_const_cmp = None;
@@ -1007,7 +1007,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         if let Some(left_value) =
                             lookup(inst.operands[0].virtual_register, local_consts)
                         {
-                            last_const_cmp = Some((inst_index, left_value, 0));
+                            last_const_cmp = Some((instruction_index, left_value, 0));
                             cmp_has_remaining_reader = false;
                         } else {
                             last_const_cmp = None;

@@ -82,12 +82,12 @@ public machine declared_storage(
     ty: u32,
     locator: Locator
 ) -> u64 {
-    let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
+    let parameter_id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
     let outcome: u64 = match {
-        id == 0 || id > input.structural_types.length || locator in Locator::Invalid -> 0,
-        locator in Locator::FunctionField && input.structural_types[id - 1].shape_tag != |wire|::TAG_RECORD_PACKED -> 0,
-        !(locator in Locator::FunctionField) && input.structural_types[id - 1].shape_tag != |wire|::TAG_SUM -> 0,
-        |storage|::admits_storage(input, id, |storage|::BoundaryStorage::NativeLocator) -> id,
+        parameter_id == 0 || parameter_id > input.structural_types.length || locator in Locator::Invalid -> 0,
+        locator in Locator::FunctionField && input.structural_types[parameter_id - 1].shape_tag != |wire|::TAG_RECORD_PACKED -> 0,
+        !(locator in Locator::FunctionField) && input.structural_types[parameter_id - 1].shape_tag != |wire|::TAG_SUM -> 0,
+        |storage|::admits_storage(input, parameter_id, |storage|::BoundaryStorage::NativeLocator) -> parameter_id,
         _ -> 0
     };
     outcome

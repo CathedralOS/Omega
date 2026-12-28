@@ -328,8 +328,8 @@ impl<'input> SideTableTyper<'input> {
         };
         let member = self.ast.expressions.member(*member_handle);
         let receiver_slot = self.dense_index.expression_slot(member.receiver)?;
-        let receiver_ty = self.read_expression_type(receiver_slot)?;
-        let carrier = self.typed.type_pool.peel_references(receiver_ty);
+        let receiver_type = self.read_expression_type(receiver_slot)?;
+        let carrier = self.typed.type_pool.peel_references(receiver_type);
         let owner = match self.typed.type_pool.row(carrier) {
             Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
                 row.data_first
@@ -350,11 +350,11 @@ impl<'input> SideTableTyper<'input> {
     // and compound constraints can still supply domains at specialization.
     pub(super) fn field_domain_unresolved(
         &self,
-        ty: TypeId,
+        type_id: TypeId,
         reference: TypeReferenceHandle,
     ) -> bool {
         let pool = &self.typed.type_pool;
-        pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericParam)
+        pool.kind(pool.peel_references(type_id)) == Some(TypeKind::GenericParam)
             || self.has_compound_domain_constraint(reference)
     }
 
@@ -438,16 +438,16 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn expand_domain_alias_leaves(
         &self,
-        sym: SymbolId,
+        symbol: SymbolId,
         out: &mut Vec<SymbolId>,
         seen: &mut Vec<SymbolId>,
     ) {
-        if seen.contains(&sym) {
+        if seen.contains(&symbol) {
             return;
         }
-        seen.push(sym);
-        let Some(domain) = self.domain_definition(sym) else {
-            out.push(sym);
+        seen.push(symbol);
+        let Some(domain) = self.domain_definition(symbol) else {
+            out.push(symbol);
             return;
         };
         if let Some(alias) = domain.alias.as_ref() {
@@ -471,7 +471,7 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         } else {
-            out.push(sym);
+            out.push(symbol);
         }
     }
 
@@ -511,13 +511,13 @@ impl<'input> SideTableTyper<'input> {
 
     // A domain Stage 03 can account for exactly: a declared, non-const-indexed,
     // access-policy-free domain (including arithmetic policy domains).
-    pub(super) fn is_tracked_domain(&self, sym: SymbolId) -> bool {
-        self.domain_definition(sym).is_some_and(|domain| {
+    pub(super) fn is_tracked_domain(&self, symbol: SymbolId) -> bool {
+        self.domain_definition(symbol).is_some_and(|domain| {
             self.ast
                 .items
                 .type_parameters(domain.type_parameters)
                 .iter()
-                .all(|param| matches!(param.kind, TypeParameterKind::Type))
+                .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
                 && domain.index_arguments.is_empty()
                 && domain.access_policy.is_none()
         })
@@ -626,7 +626,9 @@ impl<'input> SideTableTyper<'input> {
                         BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
                             let left =
                                 self.known_supplied_domains_with_depth(binary.left, depth + 1)?;
-                            if left.len() <= 1 && left.iter().all(|&d| self.is_policy_domain(d)) {
+                            if left.len() <= 1
+                                && left.iter().all(|&domain| self.is_policy_domain(domain))
+                            {
                                 break left;
                             }
                             return None;
@@ -643,17 +645,21 @@ impl<'input> SideTableTyper<'input> {
                                 self.known_supplied_domains_with_depth(binary.left, depth + 1)?;
                             let right =
                                 self.known_supplied_domains_with_depth(binary.right, depth + 1)?;
-                            let left_ok =
-                                left.len() <= 1 && left.iter().all(|&d| self.is_policy_domain(d));
-                            let right_ok =
-                                right.len() <= 1 && right.iter().all(|&d| self.is_policy_domain(d));
-                            if !left_ok || !right_ok {
+                            let left_domains_supported = left.len() <= 1
+                                && left.iter().all(|&domain| self.is_policy_domain(domain));
+                            let right_domains_supported = right.len() <= 1
+                                && right.iter().all(|&domain| self.is_policy_domain(domain));
+                            if !left_domains_supported || !right_domains_supported {
                                 return None;
                             }
                             match (left.first().copied(), right.first().copied()) {
                                 (None, None) => break Vec::new(),
                                 (Some(policy), None) | (None, Some(policy)) => break vec![policy],
-                                (Some(lp), Some(rp)) if lp == rp => break vec![lp],
+                                (Some(left_policy), Some(right_policy))
+                                    if left_policy == right_policy =>
+                                {
+                                    break vec![left_policy];
+                                }
                                 (Some(_), Some(_)) => return None,
                             }
                         }
@@ -664,7 +670,9 @@ impl<'input> SideTableTyper<'input> {
                     UnaryOperator::BitwiseNot => {
                         let operand =
                             self.known_supplied_domains_with_depth(unary.operand, depth + 1)?;
-                        if operand.len() <= 1 && operand.iter().all(|&d| self.is_policy_domain(d)) {
+                        if operand.len() <= 1
+                            && operand.iter().all(|&domain| self.is_policy_domain(domain))
+                        {
                             break operand;
                         }
                         return None;

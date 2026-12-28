@@ -28,7 +28,8 @@ public trait ScalarResultsTests {
 
 public machine test_rust_ensures_result_bound()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 4u8 { 4u8 }.
     // SHA-256 f7f7f170f64844ba67d6570582da56678fcb86d23baaf82e046f2ec32e84da8c.
     // Checked declaration 57675..57738, machine 99509..99918.
@@ -128,7 +129,8 @@ public machine test_rust_ensures_result_bound()
 
 public machine test_rust_minimum_result_bound()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust PSIART for guard(x: u8) -> u8 ensures result >= 0u8 { x }.
     // SHA-256 b2495fd0c6fba75818ca7eb9593228c2ed26b866edacc0cf531c4847de996c54.
     // Checked declaration 57675..57738, machine 99509..99868.
@@ -176,7 +178,8 @@ public machine test_rust_minimum_result_bound()
 
 public machine test_rust_identity_result_bound()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 255u8 { x }.
     // SHA-256 b525c74c02b80dae02cda858f51186f5c25efa2e67393c3bbfb866fb316c9442.
     // Checked declaration 57675..57738, machine 99509..99868.
@@ -259,11 +262,12 @@ public machine test_rust_identity_result_bound()
 
 public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(32);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10, .. };
-    let ops: [|body|::ScalarOperation; 2] = [
+    let operations: [|body|::ScalarOperation; 2] = [
         |body|::ScalarOperation {
             id: 1,
             kind: |body|::INTEGER_CONSTANT,
@@ -336,8 +340,8 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
-        @ops[..],
+        @parameters[..],
+        @operations[..],
         @args[..]
     ));
     // The constant on the first edge satisfies the range but is not the input.
@@ -352,8 +356,8 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
-        @ops[..],
+        @parameters[..],
+        @operations[..],
         @args[..]
     ));
     table_rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
@@ -366,8 +370,8 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
-        @ops[..],
+        @parameters[..],
+        @operations[..],
         @args[..]
     ));
     table_rows[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } };
@@ -380,17 +384,18 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
-        @ops[..],
+        @parameters[..],
+        @operations[..],
         @args[..]
     ));
 }
 
 public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(32);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
     let values: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 4, scalar_type: word }];
     let operations: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { id: 1, kind: |body|::INTEGER_CONSTANT, constant: 40, result: |body|::ScalarValue { id: 3, scalar_type: word },.. }];
     let arguments: [u64; 2] = [3, 4];
@@ -466,7 +471,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
         @indices[..],
         @results[..],
         @expressions[..],
-        @params[..],
+        @parameters[..],
         @operations[..],
         @arguments[..]
     ));
@@ -482,7 +487,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
         @indices[..],
         @results[..],
         @expressions[..],
-        @params[..],
+        @parameters[..],
         @operations[..],
         @arguments[..]
     ));
@@ -499,7 +504,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
         @indices[..],
         @results[..],
         @expressions[..],
-        @params[..],
+        @parameters[..],
         @operations[..],
         @arguments[..]
     ));
@@ -507,9 +512,10 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
 
 public machine test_return_bound_includes_every_argument_at_the_join_position()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(32);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0] = |body|::ScalarOperation {
         id: 1,
@@ -572,7 +578,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         },
         ..
     };
-    let args: [u64; 4] = [1, 3, 1, 4];
+    let arguments: [u64; 4] = [1, 3, 1, 4];
     |fixtures|::require_true(|body|::proves_normal_bound(
         "",
         @row,
@@ -582,9 +588,9 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     row.result_bound.range.hi = 62;
     |fixtures|::require_true(!|body|::proves_normal_bound(
@@ -596,9 +602,9 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     row.result_bound.range.hi = 63;
     row.result_bound.range.lo = 41;
@@ -611,9 +617,9 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     row.result_bound.range.lo = 40;
     table.intervals.rows[1].valid = false;
@@ -626,9 +632,9 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
 
     // Forward the second parameter twice. Both outgoing edges share
@@ -661,7 +667,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
         @forwarded[..]
     ));
@@ -675,7 +681,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
         @forwarded[..]
     ));
@@ -690,7 +696,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
         @missing[..]
     ));
@@ -704,7 +710,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
         @forwarded[..]
     ));
@@ -719,7 +725,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
         @forwarded[..]
     ));
@@ -730,7 +736,8 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
 // parameter but require different result constructors.
 public machine test_rust_case_guarantee_follows_each_return()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable raw: [u8; 137];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable raw[..],
@@ -788,7 +795,8 @@ public machine test_rust_case_guarantee_follows_each_return()
 // Three numbered comparisons constrain field 3 of result place 1.
 public machine test_rust_record_result_clauses()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clauses: [u8; 205];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -838,7 +846,8 @@ public machine test_rust_record_result_clauses()
 
 public machine test_result_alternatives_reject_holes_and_wider_callees()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let low: |ranges|::ScalarInterval = |body|::literal_range(4, word);
     let high: |ranges|::ScalarInterval = |body|::literal_range(8, word);
@@ -1013,7 +1022,8 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
 
 public machine test_mathematical_equation_preserves_both_operand_types()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust trapping_probe/result_contracts. One equation, with a
     // MathValue on the left and two MathValues followed by Add.
     mutable wire: [u8; 58];
@@ -1074,7 +1084,8 @@ public machine test_mathematical_equation_preserves_both_operand_types()
 
 public machine test_exact_result_tracks_the_expression_at_each_call()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::signed_type(32);
     let source: |conditions|::Term = |conditions|::Term::Additive {
         left: |conditions|::Operand::Value { id: 2 },
@@ -1084,7 +1095,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     mutable params: [|body|::ScalarValue; 2];
     params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
     params[1] = |body|::ScalarValue { id: 2, scalar_type: word };
-    let args: [u64; 2] = [2, 1];
+    let arguments: [u64; 2] = [2, 1];
     let expected: |conditions|::Term = |conditions|::Term::Additive {
         left: |conditions|::Operand::Value { id: 1 },
         right: |conditions|::Operand::Value { id: 2 },
@@ -1125,14 +1136,14 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     let linked: |conditions|::Term = |body|::substitute(
         source,
         @params[..],
-        @args[..],
+        @arguments[..],
         @table,
         @table_rows[..],
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
         @row,
-        @args[..],
+        @arguments[..],
         |inputs|::Span { .. },
         @ops[..0]
     );
@@ -1140,14 +1151,14 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     |fixtures|::require_true(|body|::substitute(
         source,
         @params[..],
-        @args[..1],
+        @arguments[..1],
         @table,
         @table_rows[..],
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
         @row,
-        @args[..],
+        @arguments[..],
         |inputs|::Span { .. },
         @ops[..0]
     ) in |conditions|::Term::Invalid);
@@ -1171,7 +1182,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @table_rr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     // The normal branch of trapping subtraction carries the same
     // equation. A different primitive or a wrapping result cannot use it.
@@ -1188,7 +1199,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @table_rr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     // Both arms pass through the same block parameter. Replacing one
     // argument with another i32 preserves the range but loses the equation.
@@ -1264,7 +1275,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @table_rr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     ops[0].constant = 0;
     ops[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
@@ -1279,7 +1290,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @table_rr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     ops[0].kind = |body|::SCALAR_CALL;
     mutable expr_rows: [|conditions|::Term; 8];
@@ -1296,7 +1307,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @expr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
     |fixtures|::require_true(|conditions|::set_expression(@mutable table.expressions, @mutable expr_rows[..], @mutable ops[0].expression_slot, linked));
     |fixtures|::require_true(|body|::proves_normal_bound_with_expressions(
@@ -1311,13 +1322,14 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         @expr_rows[..],
         @params[..],
         @ops[..],
-        @args[..]
+        @arguments[..]
     ));
 }
 
 public machine test_exact_equality_needs_one_lossless_source_carrier()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust inline_member_helper: (result as i64) == (a as i64) + (b as i64).
     mutable wire: [u8; 97];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -1379,7 +1391,8 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
 
 public machine test_literal_operand_survives_call_substitution()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust callback_result_relation: v2 == v1 + 1. A literal one
     // must remain constant when the call renames formal one.
     let data: [u8; 72] = "\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19\x02\x40\0\0\0\0\0\x01\0\0\0";
@@ -1387,9 +1400,9 @@ public machine test_literal_operand_survives_call_substitution()
     mutable cursor_position: |cursor|::Cursor;
     let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 0, @mutable cursor_position);
     |fixtures|::require_true(cursor_position.offset == data.length && equation.relation == 4 && |conditions|::value_id(equation.left) == 2);
-    let args: [u64; 1] = [17];
-    let ty: |body|::ScalarType = |body|::unsigned_type(64);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: ty }];
+    let arguments: [u64; 1] = [17];
+    let scalar_type_2: |body|::ScalarType = |body|::unsigned_type(64);
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: scalar_type_2 }];
     mutable table: |body|::ScalarBlocks;
     mutable table_rows: [|body|::ScalarBlock; 128];
     mutable table_params: [|body|::ScalarValue; 128];
@@ -1401,15 +1414,15 @@ public machine test_literal_operand_survives_call_substitution()
     mutable ops: [|body|::ScalarOperation; 0];
     let actual: |conditions|::Term = |body|::substitute(
         equation.right,
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         @table,
         @table_rows[..],
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
         @caller,
-        @args[..],
+        @arguments[..],
         |inputs|::Span { .. },
         @ops[..]
     );
@@ -1422,7 +1435,8 @@ public machine test_literal_operand_survives_call_substitution()
 
 public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust integer_multiple_remainder/call_result. The exact u16
     // result is compared in mathematical integers with count * 2 + 0.
     mutable wire: [u8; 109];
@@ -1615,7 +1629,8 @@ public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
 
 public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |body|::ScalarBlocks;
     mutable table_rows: [|body|::ScalarBlock; 128];
     mutable table_params: [|body|::ScalarValue; 128];
@@ -1628,7 +1643,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     mutable params: [|body|::ScalarValue; 1];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
-    let args: [u64; 1] = [5];
+    let arguments: [u64; 1] = [5];
     mutable prior: [|body|::ScalarOperation; 1];
     prior[0].result = |body|::ScalarValue { id: 5, scalar_type: word };
     table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
@@ -1636,14 +1651,14 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     let linked: |conditions|::Term = |body|::substitute(
         formula,
         @params[..],
-        @args[..],
+        @arguments[..],
         @table,
         @table_rows[..],
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
         @caller,
-        @args[..],
+        @arguments[..],
         |inputs|::Span { .. },
         @prior[..]
     );
@@ -1655,7 +1670,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
         @table_rows[..],
         @table_params[..],
         @caller,
-        @args[..],
+        @arguments[..],
         @params[..0],
         @prior[..]
     );
@@ -1667,7 +1682,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
         @table_rows[..],
         @table_params[..],
         @caller,
-        @args[..],
+        @arguments[..],
         @params[..0],
         @prior[..]
     );
@@ -1680,7 +1695,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
         @table_rows[..],
         @table_params[..],
         @caller,
-        @args[..],
+        @arguments[..],
         @params[..0],
         @prior[..]
     ).valid);
@@ -1689,7 +1704,8 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
 // Rust publishes both directions of the order for a lossless u64 to u32 cast.
 public machine test_array_return_requires_the_whole_receiving_range()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|conditions|::Comparison; 2];
     let byte: |body|::ScalarType = |body|::unsigned_type(8);
     rows[0] = |conditions|::Comparison {
@@ -1794,7 +1810,8 @@ public machine test_array_return_requires_the_whole_receiving_range()
 
 public machine test_returned_cast_preserves_both_orders()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clauses: [u8; 90];
     clauses[0] = 1;
     clauses[8] = 1;
@@ -1846,7 +1863,8 @@ public machine test_returned_cast_preserves_both_orders()
 
 public machine test_returned_measurement_requires_its_declared_source()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust's result == (input as u64), followed by result == bytes.length.
     mutable widened: [u8; 58];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -2002,7 +2020,8 @@ machine proves_typed_exit(
 // between (left == result && right < left) and its complementary arm.
 public machine test_guarded_result_choice_checks_every_return()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clauses: [u8; 285];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -2169,7 +2188,8 @@ public machine test_guarded_result_choice_checks_every_return()
 // The branch chooses either the input or zero minus the input.
 public machine test_guarded_arithmetic_checks_the_expression_on_the_negative_edge()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clauses: [u8; 295];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -2292,7 +2312,8 @@ public machine test_guarded_arithmetic_checks_the_expression_on_the_negative_edg
 // contract, with the result projection, two inputs and one application.
 public machine test_float_bits_preserve_the_literal_after_call_linking()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clause: [u8; 59] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x03\x02\x20\0\x02\0\0\xc0\x7f\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x01\x2e\x01\0\0\0\0";
     mutable position: |cursor|::Cursor;
     mutable table: |body|::ScalarBlocks;
@@ -2303,7 +2324,7 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
     mutable records: [|inputs|::Input; 1];
     mutable indices: [|body|::RuntimeIndex; 1];
     mutable results: [|inputs|::RecordResult; 1];
-    let ty: |body|::ScalarType = |body|::float_type(32);
+    let scalar_type_2: |body|::ScalarType = |body|::float_type(32);
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let guarantee: |body|::BitReturn = |body|::BitReturn::FromWord { parameter: 1 };
     |body|::reset_blocks(@mutable table);
@@ -2318,7 +2339,7 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
         entry_block: 1,
         block_count: 1,
         operation_count: 2,
-        result: |body|::ScalarValue { id: 1, scalar_type: ty },
+        result: |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 },
         result_bound: |body|::ResultBound { present: true, count: 1, .. },
         ..
     };
@@ -2332,7 +2353,7 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
     };
     ops[1] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
-        result: |body|::ScalarValue { id: 3, scalar_type: ty },
+        result: |body|::ScalarValue { id: 3, scalar_type: scalar_type_2 },
         argument_count: 1,
         ..
     };
@@ -2356,17 +2377,18 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
     };
     |fixtures|::require_true(expected == 2143289344);
     |fixtures|::require_true(!|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
-    ops[1].bit_argument = |float_results|::linked_word(guarantee, @params[..], @args[..], ty);
+    ops[1].bit_argument = |float_results|::linked_word(guarantee, @params[..], @args[..], scalar_type_2);
     |fixtures|::require_true(|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
     ops[0].constant = 2143289345;
     |fixtures|::require_true(!|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
     params[0].scalar_type = |body|::unsigned_type(64);
-    |fixtures|::require_true(|float_results|::linked_word(guarantee, @params[..], @args[..], ty) == 0);
+    |fixtures|::require_true(|float_results|::linked_word(guarantee, @params[..], @args[..], scalar_type_2) == 0);
 }
 
 public machine test_float_bits_follow_the_value_in_the_borrowed_scalar()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clause: [u8; 51] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x20\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\x01\x2e\x01\0\0\0\0";
     |fixtures|::require_true(proves(@clause[..], 1, 1));
     |fixtures|::require_true(!proves(@clause[..], 0, 1));
@@ -2452,7 +2474,8 @@ public machine test_float_bits_follow_the_value_in_the_borrowed_scalar()
 
 public machine test_float_return_requires_the_exact_semantic_application()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clause: [u8; 251] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x17\x04\0\0\0\x03\x02\x04\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\x01\0\x09\x02\0\x5f\x3c\x63\xc3\x0e\xb1\xe4\x6e\x2f\x1f\x5c\xa8\x75\x9a\x01\x90\xcd\0\x1b\xb9\x38\xcb\xa2\x44\xd2\x93\x3f\xcc\xea\xdc\xd1\xe4\x02\x02\0\0\0\x01\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\0\0\0";
     |fixtures|::require_true(proves(@clause[..], 9, 2, 1, 2));
     |fixtures|::require_true(!proves(@clause[..], 10, 2, 1, 2));
@@ -2475,7 +2498,7 @@ public machine test_float_return_requires_the_exact_semantic_application()
         left: u64,
         right: u64
     ) -> bool8 {
-        let ty: |body|::ScalarType = |body|::float_type(64);
+        let scalar_type_2: |body|::ScalarType = |body|::float_type(64);
         mutable cursor_position: |cursor|::Cursor;
         mutable table: |body|::ScalarBlocks;
         mutable rows: [|body|::ScalarBlock; 1];
@@ -2496,19 +2519,19 @@ public machine test_float_return_requires_the_exact_semantic_application()
             block_count: 1,
             parameter_count: 2,
             operation_count: 1,
-            result: |body|::ScalarValue { id: 3, scalar_type: ty },
+            result: |body|::ScalarValue { id: 3, scalar_type: scalar_type_2 },
             result_bound: |body|::ResultBound { present: true, count: 1, .. },
             ..
         };
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: ty };
-        params[1] = |body|::ScalarValue { id: 2, scalar_type: ty };
+        params[0] = |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 };
+        params[1] = |body|::ScalarValue { id: 2, scalar_type: scalar_type_2 };
         args[0] = left;
         args[1] = right;
         ops[0] = |body|::ScalarOperation {
             kind: |body|::SCALAR_CALL,
             external: |body|::ExternalCall::FloatBuiltin { semantic: semantic, format: format },
             argument_count: 2,
-            result: |body|::ScalarValue { id: 4, scalar_type: ty },
+            result: |body|::ScalarValue { id: 4, scalar_type: scalar_type_2 },
             ..
         };
         |float_results|::normal_clauses(
@@ -2528,7 +2551,8 @@ public machine test_float_return_requires_the_exact_semantic_application()
 
 public machine test_boolean_literal_satisfies_only_its_own_result()
     satisfies ScalarResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_true(proves(0, 0));
     |fixtures|::require_true(proves(1, 1));
     |fixtures|::require_true(!proves(1, 0));

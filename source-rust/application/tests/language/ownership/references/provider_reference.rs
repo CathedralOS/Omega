@@ -586,18 +586,18 @@ machine build<'selection>(builder: @mutable BuildPlan) {{
 
     // 1. Positive: compile to a real native Linux shared library and invoke
     //    `plugin_apply` from a C host passing two distinct function tables.
-    let compiled_dir = directory.path().join("compiled");
+    let compiled_directory = directory.path().join("compiled");
     compile(
         omega_command(&directory, &root)
             .args(["build", "--build-dir"])
-            .arg(&compiled_dir)
+            .arg(&compiled_directory)
             .arg("build.omg"),
     );
-    let shared_lib = compiled_dir.join("libentry_table_plugin.so");
-    assert!(shared_lib.is_file(), "expected {shared_lib:?}");
+    let shared_library = compiled_directory.join("libentry_table_plugin.so");
+    assert!(shared_library.is_file(), "expected {shared_library:?}");
 
     let host_c = directory.path().join("host.c");
-    let host_bin = directory.path().join("host");
+    let host_binary = directory.path().join("host");
     std::fs::write(
         &host_c,
         r#"
@@ -638,10 +638,10 @@ int main(int argc, char **argv) {
             .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
             .arg(&host_c)
             .arg("-o")
-            .arg(&host_bin)
+            .arg(&host_binary)
             .arg("-ldl"),
     );
-    compile(Command::new(&host_bin).arg(&shared_lib));
+    compile(Command::new(&host_binary).arg(&shared_library));
 
     // 2. Positive (saved Psi): emit canonical `.psi` and a reviewed host lock,
     //    move the source tree away, reload from wire bytes, and verify native
@@ -687,11 +687,11 @@ int main(int argc, char **argv) {
         .providers(host_profile)
         .expect("host providers for target")
         .for_program(&admitted);
-    let saved_out = directory.path().join("reopened");
-    std::fs::create_dir(&saved_out).unwrap();
-    let mut app_meta = host_profile.standalone_application_metadata();
-    app_meta.name = Some("entry_table_plugin".into());
-    app_meta.foreign_shared_library = Some(target::ForeignSharedLibraryRequest {
+    let saved_output = directory.path().join("reopened");
+    std::fs::create_dir(&saved_output).unwrap();
+    let mut application_metadata = host_profile.standalone_application_metadata();
+    application_metadata.name = Some("entry_table_plugin".into());
+    application_metadata.foreign_shared_library = Some(target::ForeignSharedLibraryRequest {
         library_name: b"libentry_table_plugin.so".to_vec(),
         file_name: "libentry_table_plugin.so".into(),
         exports: vec![target::ForeignSharedLibraryExportRequest {
@@ -710,7 +710,7 @@ int main(int argc, char **argv) {
                     profile: host_profile,
                     installation,
                     requested_boundaries: Vec::new(),
-                    application: app_meta,
+                    application: application_metadata,
                     optimizations: &Default::default(),
                     behavior_exclusions: &[],
                     x86_features: target::X86FeatureSet::EMPTY,
@@ -728,12 +728,12 @@ int main(int argc, char **argv) {
         _ => panic!("expected native artifact from saved Psi"),
     };
     let saved_published = saved_native
-        .publish(&saved_out.join("program.psi"), &saved_out)
+        .publish(&saved_output.join("program.psi"), &saved_output)
         .expect("publish shared library from saved Psi");
     let saved_so = saved_published
         .checked_native_executable_path()
         .expect("saved Psi shared library path");
-    compile(Command::new(&host_bin).arg(saved_so));
+    compile(Command::new(&host_binary).arg(saved_so));
     std::fs::rename(&unavailable, &root).unwrap();
 
     // 3. Negative twin A: lookalike table constructed inside the exported entry

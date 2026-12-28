@@ -1,7 +1,7 @@
 // Fixed-width integer arithmetic and shift operand policies and obligation invariants.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/integer_arithmetic.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 // IntegerOverflowPolicy.
 public const OVERFLOW_WRAPPING: u8 = 0u8;
@@ -92,10 +92,10 @@ public machine integer_arithmetic_is(
 
 public machine integer_arithmetic_obligation(
     arith: IntegerArithmetic
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition arith.obligation != 0 {
-        true -> |cb|::OptU64 { some: true, value: arith.obligation },
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        true -> |codec_bytes|::OptU64 { some: true, value: arith.obligation },
+        _ -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     }
 }
 
@@ -112,10 +112,10 @@ public machine shift_policy_exact(
 
 public machine shift_policy_obligation(
     policy: IntegerShiftPolicy
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition policy.kind == SHIFT_POLICY_EXACT {
-        true -> |cb|::OptU64 { some: true, value: policy.obligation },
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        true -> |codec_bytes|::OptU64 { some: true, value: policy.obligation },
+        _ -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     }
 }
 

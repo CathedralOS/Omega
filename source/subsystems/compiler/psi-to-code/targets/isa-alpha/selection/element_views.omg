@@ -62,17 +62,17 @@ const UNSIGNED_BIAS: u64 = 9223372036854775808u64;
 
 machine emit_index_offset(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    index_reg: u8,
+    output_bytes: @mutable [u8],
+    index_register: u8,
     stride: u64
 ) {
     match stride {
         0u64 -> {},
-        1u64 -> |tape|::pair(table, out, |tape|::ADD, ADDRESS, index_reg),
+        1u64 -> |tape|::pair(table, output_bytes, |tape|::ADD, ADDRESS, index_register),
         _ -> {
-            |tape|::immediate(table, out, SCALED_INDEX, stride);
-            |tape|::pair(table, out, |tape|::MUL, SCALED_INDEX, index_reg);
-            |tape|::pair(table, out, |tape|::ADD, ADDRESS, SCALED_INDEX);
+            |tape|::immediate(table, output_bytes, SCALED_INDEX, stride);
+            |tape|::pair(table, output_bytes, |tape|::MUL, SCALED_INDEX, index_register);
+            |tape|::pair(table, output_bytes, |tape|::ADD, ADDRESS, SCALED_INDEX);
         }
     };
 }
@@ -94,7 +94,7 @@ public machine emit_flush_static_offset(
 
 machine emit_projected_path_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     steps: @[AlphaPathStep],
     cursor: u64,
     pending_static: u64
@@ -104,21 +104,22 @@ machine emit_projected_path_loop(
 {
     match cursor == steps.length {
         true -> {
-            emit_flush_static_offset(table, out, ADDRESS, pending_static);
+            emit_flush_static_offset(table, output_bytes, ADDRESS, pending_static);
         },
         false -> {
             let step: AlphaPathStep = steps[cursor];
             match {
-                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(table, out, steps, cursor + 1u64, pending_static +% step.static_offset),
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET ->
+                    emit_projected_path_loop(table, output_bytes, steps, cursor + 1u64, pending_static +% step.static_offset),
                 step.step_kind == ALPHA_PATH_DEREF_PTR -> {
-                    emit_flush_static_offset(table, out, ADDRESS, pending_static);
-                    |tape|::pair(table, out, |tape|::LOAD, ADDRESS, ADDRESS);
-                    emit_projected_path_loop(table, out, steps, cursor + 1u64, 0u64)
+                    emit_flush_static_offset(table, output_bytes, ADDRESS, pending_static);
+                    |tape|::pair(table, output_bytes, |tape|::LOAD, ADDRESS, ADDRESS);
+                    emit_projected_path_loop(table, output_bytes, steps, cursor + 1u64, 0u64)
                 },
                 _ -> {
-                    emit_flush_static_offset(table, out, ADDRESS, pending_static);
-                    emit_index_offset(table, out, step.index_reg, step.element_stride);
-                    emit_projected_path_loop(table, out, steps, cursor + 1u64, 0u64)
+                    emit_flush_static_offset(table, output_bytes, ADDRESS, pending_static);
+                    emit_index_offset(table, output_bytes, step.index_reg, step.element_stride);
+                    emit_projected_path_loop(table, output_bytes, steps, cursor + 1u64, 0u64)
                 }
             }
         }
@@ -159,26 +160,26 @@ public machine emit_projected_path(
 // finish all loads from the old descriptor before writing either word.
 machine store_descriptor(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     destination: u8,
     data_pointer: u8,
     length: u8
 ) {
-    |tape|::pair(table, out, |tape|::STORE, destination, data_pointer);
-    |tape|::immediate(table, out, OFFSET, 8u64);
-    |tape|::pair(table, out, |tape|::ADD, OFFSET, destination);
-    |tape|::pair(table, out, |tape|::STORE, OFFSET, length);
+    |tape|::pair(table, output_bytes, |tape|::STORE, destination, data_pointer);
+    |tape|::immediate(table, output_bytes, OFFSET, 8u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, OFFSET, destination);
+    |tape|::pair(table, output_bytes, |tape|::STORE, OFFSET, length);
 }
 
 machine load_length(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     view: u8,
     destination: u8
 ) {
-    |tape|::immediate(table, out, OFFSET, 8u64);
-    |tape|::pair(table, out, |tape|::ADD, OFFSET, view);
-    |tape|::pair(table, out, |tape|::LOAD, destination, OFFSET);
+    |tape|::immediate(table, output_bytes, OFFSET, 8u64);
+    |tape|::pair(table, output_bytes, |tape|::ADD, OFFSET, view);
+    |tape|::pair(table, output_bytes, |tape|::LOAD, destination, OFFSET);
 }
 
 public machine emit_element_view_establish(
@@ -218,41 +219,41 @@ public machine emit_element_view_length(
 // length in LENGTH. Representation byte ranges only check start <= end.
 machine store_range(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     destination: u8,
     start: u8,
     end: u8,
     stride: u64,
     check_length: bool8
 ) {
-    |tape|::immediate(table, out, OFFSET, UNSIGNED_BIAS);
-    |tape|::pair(table, out, |tape|::MOV, BIASED_START, start);
-    |tape|::pair(table, out, |tape|::ADD, BIASED_START, OFFSET);
-    |tape|::pair(table, out, |tape|::MOV, BIASED_END, end);
-    |tape|::pair(table, out, |tape|::ADD, BIASED_END, OFFSET);
-    |tape|::pair(table, out, |tape|::JLT, BIASED_END, BIASED_START);
-    let reversed: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, output_bytes, OFFSET, UNSIGNED_BIAS);
+    |tape|::pair(table, output_bytes, |tape|::MOV, BIASED_START, start);
+    |tape|::pair(table, output_bytes, |tape|::ADD, BIASED_START, OFFSET);
+    |tape|::pair(table, output_bytes, |tape|::MOV, BIASED_END, end);
+    |tape|::pair(table, output_bytes, |tape|::ADD, BIASED_END, OFFSET);
+    |tape|::pair(table, output_bytes, |tape|::JLT, BIASED_END, BIASED_START);
+    let reversed: u64 = |tape|::forward(table, output_bytes);
     let beyond_length: u64 = match check_length {
         true -> {
-            |tape|::pair(table, out, |tape|::ADD, LENGTH, OFFSET);
-            |tape|::pair(table, out, |tape|::JLT, LENGTH, BIASED_END);
-            |tape|::forward(table, out)
+            |tape|::pair(table, output_bytes, |tape|::ADD, LENGTH, OFFSET);
+            |tape|::pair(table, output_bytes, |tape|::JLT, LENGTH, BIASED_END);
+            |tape|::forward(table, output_bytes)
         },
         false -> 0u64
     };
-    |tape|::byte(table, out, |tape|::JMP);
-    let valid: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, reversed);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let valid: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, reversed);
     match check_length {
-        true -> |tape|::resolve(table, out, beyond_length),
+        true -> |tape|::resolve(table, output_bytes, beyond_length),
         false -> {}
     };
-    |tape|::byte(table, out, |tape|::TRAP);
-    |tape|::resolve(table, out, valid);
-    emit_index_offset(table, out, start, stride);
+    |tape|::byte(table, output_bytes, |tape|::TRAP);
+    |tape|::resolve(table, output_bytes, valid);
+    emit_index_offset(table, output_bytes, start, stride);
     // The equal biases cancel, leaving the original end minus start.
-    |tape|::pair(table, out, |tape|::SUB, BIASED_END, BIASED_START);
-    store_descriptor(table, out, destination, ADDRESS, BIASED_END);
+    |tape|::pair(table, output_bytes, |tape|::SUB, BIASED_END, BIASED_START);
+    store_descriptor(table, output_bytes, destination, ADDRESS, BIASED_END);
 }
 
 public machine emit_element_view_subslice(
@@ -359,28 +360,28 @@ public machine emit_element_view_establish_representation(
 // particular the bounds check must preserve every runtime index and value.
 machine resolve_element(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     view: u8,
     index: u8,
     stride: u64,
     check_bounds: bool8
 ) {
-    |tape|::pair(table, out, |tape|::LOAD, ADDRESS, view);
+    |tape|::pair(table, output_bytes, |tape|::LOAD, ADDRESS, view);
     match check_bounds {
         true -> {
-            load_length(table, out, view, LENGTH);
-            |tape|::immediate(table, out, OFFSET, UNSIGNED_BIAS);
-            |tape|::pair(table, out, |tape|::MOV, BIASED_START, index);
-            |tape|::pair(table, out, |tape|::ADD, BIASED_START, OFFSET);
-            |tape|::pair(table, out, |tape|::ADD, LENGTH, OFFSET);
-            |tape|::pair(table, out, |tape|::JLT, BIASED_START, LENGTH);
-            let in_bounds: u64 = |tape|::forward(table, out);
-            |tape|::byte(table, out, |tape|::TRAP);
-            |tape|::resolve(table, out, in_bounds);
+            load_length(table, output_bytes, view, LENGTH);
+            |tape|::immediate(table, output_bytes, OFFSET, UNSIGNED_BIAS);
+            |tape|::pair(table, output_bytes, |tape|::MOV, BIASED_START, index);
+            |tape|::pair(table, output_bytes, |tape|::ADD, BIASED_START, OFFSET);
+            |tape|::pair(table, output_bytes, |tape|::ADD, LENGTH, OFFSET);
+            |tape|::pair(table, output_bytes, |tape|::JLT, BIASED_START, LENGTH);
+            let in_bounds: u64 = |tape|::forward(table, output_bytes);
+            |tape|::byte(table, output_bytes, |tape|::TRAP);
+            |tape|::resolve(table, output_bytes, in_bounds);
         },
         false -> {}
     };
-    emit_index_offset(table, out, index, stride);
+    emit_index_offset(table, output_bytes, index, stride);
 }
 
 public machine emit_element_view_element_address(

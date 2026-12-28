@@ -89,16 +89,16 @@ fn direct_lookup_matches_builtin_spellings_and_core_declarations() {
     assert!(!BuiltinTypeAtom::is_builtin_type_spelling("AtomicCustom"));
     assert!(!BuiltinTypeAtom::is_builtin_type_spelling("Result"));
 
-    for (index, decl) in FixedCoreDeclaration::ALL.into_iter().enumerate() {
-        assert_eq!(decl.ordinal(), index);
-        assert_eq!(FixedCoreDeclaration::from_ordinal(index), Some(decl));
-        let member = decl
+    for (index, declaration) in FixedCoreDeclaration::ALL.into_iter().enumerate() {
+        assert_eq!(declaration.ordinal(), index);
+        assert_eq!(FixedCoreDeclaration::from_ordinal(index), Some(declaration));
+        let member = declaration
             .name()
             .strip_prefix("core::")
             .expect("core declaration name starts with core::");
         assert_eq!(
             FixedCoreDeclaration::from_foundation_member(member),
-            Some(decl)
+            Some(declaration)
         );
     }
     assert_eq!(

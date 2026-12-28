@@ -497,8 +497,10 @@ fn rewrite_function_with_counts(
             super::settlement_gaps::gap_tables(carries_settlements, block);
         let mut block_changed = false;
         let mut new_terminator: Option<selected_instructions::SelectedTerminator> = None;
-        for (inst_index, original_inst) in block.instructions.iter().enumerate() {
-            let current_pos = new_instructions.as_ref().map_or(inst_index, Vec::len);
+        for (instruction_index, original_instruction) in block.instructions.iter().enumerate() {
+            let current_pos = new_instructions
+                .as_ref()
+                .map_or(instruction_index, Vec::len);
             super::settlement_gaps::push_position(
                 &mut boundaries,
                 carries_settlements,
@@ -508,7 +510,7 @@ fn rewrite_function_with_counts(
             let prepared = prepared_instructions
                 .next()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?;
-            let inst_has_non_local =
+            let instruction_has_non_local =
                 occurrences
                     .instruction_operands(prepared)
                     .iter()
@@ -519,9 +521,9 @@ fn rewrite_function_with_counts(
                                 .get(slot as usize)
                                 .is_none_or(|occ| !occ.instruction_local)
                     });
-            if !inst_has_non_local {
-                if original_inst.id != prepared.id
-                    || original_inst.operands.len() != prepared.operand_len as usize
+            if !instruction_has_non_local {
+                if original_instruction.id != prepared.id
+                    || original_instruction.operands.len() != prepared.operand_len as usize
                 {
                     return Err(FixedOccurrencesError::SourceMismatch);
                 }
@@ -532,12 +534,12 @@ fn rewrite_function_with_counts(
                 )
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
                 if let Some(vec) = new_instructions.as_mut() {
-                    vec.push(original_inst.clone());
+                    vec.push(original_instruction.clone());
                 }
                 continue;
             }
-            let mut instruction = original_inst.clone();
-            let inst_changed = materialize(
+            let mut instruction = original_instruction.clone();
+            let instruction_changed = materialize(
                 &mut instruction,
                 &function.virtual_registers,
                 &mut registers,
@@ -548,12 +550,13 @@ fn rewrite_function_with_counts(
                 before,
                 after,
             )?;
-            let inst_changed = inst_changed || !before.is_empty() || !after.is_empty();
-            if inst_changed {
+            let instruction_changed =
+                instruction_changed || !before.is_empty() || !after.is_empty();
+            if instruction_changed {
                 block_changed = true;
                 let vec = new_instructions.get_or_insert_with(|| {
                     let mut vec = Vec::with_capacity(block_inst_count + 4);
-                    vec.extend_from_slice(&block.instructions[..inst_index]);
+                    vec.extend_from_slice(&block.instructions[..instruction_index]);
                     vec
                 });
                 vec.append(before);

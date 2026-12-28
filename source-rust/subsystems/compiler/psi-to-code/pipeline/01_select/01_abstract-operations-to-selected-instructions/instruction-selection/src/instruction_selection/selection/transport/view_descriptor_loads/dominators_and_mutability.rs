@@ -127,12 +127,12 @@ impl CfgDominators {
         let phase1_len = max_block_id + block_count;
         scratch.words.clear();
         scratch.words.resize(phase1_len, NONE_BLOCK_IDX);
-        let (id_to_idx, seen_succ_stamp) = scratch.words.split_at_mut(max_block_id);
-        let mut entry_idx = None;
+        let (id_to_index, seen_succ_stamp) = scratch.words.split_at_mut(max_block_id);
+        let mut entry_index = None;
         for (block_index, block) in function.blocks.iter().enumerate() {
-            id_to_idx[block.id.0 as usize] = block_index as u32;
+            id_to_index[block.id.0 as usize] = block_index as u32;
             if block.id == function.entry_block {
-                entry_idx = Some(block_index);
+                entry_index = Some(block_index);
             }
         }
 
@@ -149,7 +149,7 @@ impl CfgDominators {
             let start = targets.len();
             let mut block_epoch = 0u32;
             for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
-                let target_u32 = id_to_idx
+                let target_u32 = id_to_index
                     .get(succ.block.0 as usize)
                     .copied()
                     .unwrap_or(NONE_BLOCK_IDX);
@@ -216,7 +216,7 @@ impl CfgDominators {
             }
         }
 
-        let Some(entry) = entry_idx else {
+        let Some(entry) = entry_index else {
             self.entry_idx = None;
             self.entry_has_preds = false;
             self.has_any_loop = false;
@@ -441,7 +441,7 @@ impl CfgDominators {
 impl DescriptorMutability {
     pub(super) fn analyze(
         function: &SelectedFunction,
-        inst_accesses: &InstructionAccessIndex,
+        instruction_accesses: &InstructionAccessIndex,
         aliases: Vec<(PlaceId, PlaceId)>,
     ) -> Self {
         let mut result = Self {
@@ -457,7 +457,7 @@ impl DescriptorMutability {
                 result.record_instruction(
                     inst,
                     &function.memory_accesses,
-                    inst_accesses.of(inst.id),
+                    instruction_accesses.of(inst.id),
                 );
             }
             let term = terminator_instruction(&block.terminator);
@@ -518,22 +518,22 @@ pub(super) fn expand_aliased_written_places(
 impl DescriptorMutability {
     fn record_instruction(
         &mut self,
-        inst: &SelectedInstruction,
+        instruction: &SelectedInstruction,
         all_accesses: &[SelectedMemoryAccess],
         indices: &[u32],
     ) {
-        if is_non_writing_instruction(inst.kind) {
+        if is_non_writing_instruction(instruction.kind) {
             return;
         }
-        if is_internal_omega_call(inst.kind) {
+        if is_internal_omega_call(instruction.kind) {
             self.has_any_call = true;
             return;
         }
-        if !is_plain_store_with_explicit_writes(inst.kind, all_accesses, indices) {
+        if !is_plain_store_with_explicit_writes(instruction.kind, all_accesses, indices) {
             self.has_opaque_write = true;
-            if inst.kind.call_target().is_some()
+            if instruction.kind.call_target().is_some()
                 || matches!(
-                    inst.kind,
+                    instruction.kind,
                     SelectedInstructionKind::NormalizedForeignCall { .. }
                 )
             {
@@ -545,7 +545,7 @@ impl DescriptorMutability {
             let access = &all_accesses[idx as usize];
             match access.role {
                 SelectedMemoryAccessRole::WriteByteSpan { .. }
-                    if matches!(inst.kind, SelectedInstructionKind::Store { .. }) => {}
+                    if matches!(instruction.kind, SelectedInstructionKind::Store { .. }) => {}
                 SelectedMemoryAccessRole::WriteByteSequence { .. }
                 | SelectedMemoryAccessRole::WriteElementView { .. }
                 | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
@@ -818,7 +818,7 @@ struct HoistCandidate {
 
 pub(super) fn hoist_entry_parameter_descriptor_loads(
     function: &mut SelectedFunction,
-    inst_accesses: &InstructionAccessIndex,
+    instruction_accesses: &InstructionAccessIndex,
     usage: &RegisterUsage,
     base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
     view_places: &[PlaceId],
@@ -833,79 +833,82 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
     }
 
     // Collect immutable entry `StructuralParameter` borrowed view descriptors.
-    let mut entry_params: Vec<(PlaceId, VirtualRegisterId)> = Vec::new();
-    for vreg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::StructuralParameter { place, .. } = vreg.origin
+    let mut entry_parameters: Vec<(PlaceId, VirtualRegisterId)> = Vec::new();
+    for virtual_register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::StructuralParameter { place, .. } = virtual_register.origin
             && view_places.binary_search(&place).is_ok()
-            && usage.is_ssa_value(vreg.id)
+            && usage.is_ssa_value(virtual_register.id)
             && mutability.is_function_immutable(place, None)
-            && !entry_params.iter().any(|&(p, _)| p == place)
+            && !entry_parameters.iter().any(|&(p, _)| p == place)
         {
-            entry_params.push((place, vreg.id));
+            entry_parameters.push((place, virtual_register.id));
         }
     }
-    if entry_params.is_empty() {
+    if entry_parameters.is_empty() {
         return Vec::new();
     }
-    if entry_params.len() > 1 && !entry_params.is_sorted_by_key(|&(place, _)| place) {
-        entry_params.sort_unstable_by_key(|&(place, _)| place);
+    if entry_parameters.len() > 1 && !entry_parameters.is_sorted_by_key(|&(place, _)| place) {
+        entry_parameters.sort_unstable_by_key(|&(place, _)| place);
     }
 
     // Parallel table indexed by `(param_idx * 2 + word_slot)` where `word_slot` is 0 for offset 0 and 1 for offset 8.
-    let mut candidates: Vec<Option<HoistCandidate>> = vec![None; entry_params.len() * 2];
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        let is_entry = block_idx == entry_idx;
-        let is_loop = cfg.in_loop(block_idx);
-        for inst in &block.instructions {
+    let mut candidates: Vec<Option<HoistCandidate>> = vec![None; entry_parameters.len() * 2];
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let is_entry = block_index == entry_idx;
+        let is_loop = cfg.in_loop(block_index);
+        for instruction in &block.instructions {
             if let SelectedInstructionKind::Load64 {
                 byte_offset: offset @ (0 | 8),
-            } = inst.kind
-                && inst.clobbers.is_empty()
-                && inst.implicit_defs.is_empty()
-                && inst.implicit_uses.is_empty()
-                && inst.operands.len() == 2
-                && inst.operands[0].access == RegisterOperandAccess::Use
-                && inst.operands[1].access == RegisterOperandAccess::Def
-                && inst.operands[0].fixed_view.is_none()
-                && inst.operands[1].fixed_view.is_none()
-                && inst.operands[0].tied_to.is_none()
-                && inst.operands[1].tied_to.is_none()
-                && !inst.operands[0].early_clobber
-                && !inst.operands[1].early_clobber
+            } = instruction.kind
+                && instruction.clobbers.is_empty()
+                && instruction.implicit_defs.is_empty()
+                && instruction.implicit_uses.is_empty()
+                && instruction.operands.len() == 2
+                && instruction.operands[0].access == RegisterOperandAccess::Use
+                && instruction.operands[1].access == RegisterOperandAccess::Def
+                && instruction.operands[0].fixed_view.is_none()
+                && instruction.operands[1].fixed_view.is_none()
+                && instruction.operands[0].tied_to.is_none()
+                && instruction.operands[1].tied_to.is_none()
+                && !instruction.operands[0].early_clobber
+                && !instruction.operands[1].early_clobber
             {
-                let base = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                if !is_entry_fixed(function, dst)
-                    && usage.is_ssa_value(dst)
-                    && !usage.has_tied_use(dst)
-                    && !usage.has_fixed_operand(dst)
-                    && usage.uses_of(dst) > 0
+                let base = instruction.operands[0].virtual_register;
+                let destination_register = instruction.operands[1].virtual_register;
+                if !is_entry_fixed(function, destination_register)
+                    && usage.is_ssa_value(destination_register)
+                    && !usage.has_tied_use(destination_register)
+                    && !usage.has_fixed_operand(destination_register)
+                    && usage.uses_of(destination_register) > 0
                     && let Some((place, None)) = base_view.get(base.0 as usize).copied().flatten()
-                    && let Ok(param_idx) = entry_params.binary_search_by_key(&place, |&(p, _)| p)
+                    && let Ok(param_idx) =
+                        entry_parameters.binary_search_by_key(&place, |&(p, _)| p)
                     && is_any_view_descriptor_read(
                         &function.memory_accesses,
-                        inst_accesses.of(inst.id),
+                        instruction_accesses.of(instruction.id),
                         view_places,
                         offset,
                     )
-                    && let Some(dst_vreg) = function.virtual_registers.get(dst.0 as usize)
+                    && let Some(dst_vreg) = function
+                        .virtual_registers
+                        .get(destination_register.0 as usize)
                 {
                     let word_slot = usize::from(offset == 8);
-                    let slot_idx = param_idx * 2 + word_slot;
-                    let entry = candidates[slot_idx].get_or_insert_with(|| HoistCandidate {
+                    let slot_index = param_idx * 2 + word_slot;
+                    let entry = candidates[slot_index].get_or_insert_with(|| HoistCandidate {
                         already_in_entry: false,
                         distinct_blocks: 0,
                         last_block_idx: None,
                         in_loop: false,
-                        constraint: inst.constraint,
+                        constraint: instruction.constraint,
                         dst_vreg: dst_vreg.clone(),
                     });
                     if is_entry {
                         entry.already_in_entry = true;
                     }
-                    if entry.last_block_idx != Some(block_idx) {
+                    if entry.last_block_idx != Some(block_index) {
                         entry.distinct_blocks += 1;
-                        entry.last_block_idx = Some(block_idx);
+                        entry.last_block_idx = Some(block_index);
                     }
                     entry.in_loop |= is_loop;
                 }
@@ -914,7 +917,7 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
     }
 
     let mut to_hoist: Vec<(PlaceId, u32, VirtualRegisterId, HoistCandidate)> = Vec::new();
-    for (param_idx, &(place, param_reg)) in entry_params.iter().enumerate() {
+    for (param_idx, &(place, param_reg)) in entry_parameters.iter().enumerate() {
         for (word_slot, offset) in [(0usize, 0u32), (1usize, 8u32)] {
             if let Some(candidate) = candidates[param_idx * 2 + word_slot].take()
                 && !candidate.already_in_entry
@@ -930,7 +933,7 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
 
     let mut next_inst_id = function
         .instructions_and_terminators()
-        .map(|inst| inst.id.0)
+        .map(|instruction| instruction.id.0)
         .max()
         .map_or(0, |max_id| max_id.saturating_add(1));
     let entry_block_id = function.blocks[entry_idx].id;
@@ -943,30 +946,30 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
         let Some(param_vreg) = contracts.virtual_registers.get(param_reg.0 as usize) else {
             continue;
         };
-        let param_class = param_vreg.class;
+        let parameter_class = param_vreg.class;
         let Ok(vreg_idx) = u32::try_from(contracts.virtual_registers.len()) else {
             break;
         };
-        let inst_id = SelectedInstructionId(next_inst_id);
+        let instruction_id = SelectedInstructionId(next_inst_id);
         let Some(next_id) = next_inst_id.checked_add(1) else {
             break;
         };
         next_inst_id = next_id;
 
-        let hoisted_reg = VirtualRegisterId(vreg_idx);
+        let hoisted_register = VirtualRegisterId(vreg_idx);
         contracts.virtual_registers.push(VirtualRegister {
-            id: hoisted_reg,
+            id: hoisted_register,
             scalar_type: candidate.dst_vreg.scalar_type,
             class: candidate.dst_vreg.class,
             origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: inst_id,
+                instruction: instruction_id,
                 operand: 1,
             },
             definition_site: None,
             entry_fixed_view: None,
         });
         hoisted_insts.push(SelectedInstruction {
-            id: inst_id,
+            id: instruction_id,
             kind: SelectedInstructionKind::Load64 {
                 byte_offset: offset,
             },
@@ -975,7 +978,7 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
                 SelectedOperand {
                     operand: 0,
                     virtual_register: param_reg,
-                    class: param_class,
+                    class: parameter_class,
                     access: RegisterOperandAccess::Use,
                     fixed_view: None,
                     tied_to: None,
@@ -983,7 +986,7 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
                 },
                 SelectedOperand {
                     operand: 1,
-                    virtual_register: hoisted_reg,
+                    virtual_register: hoisted_register,
                     class: candidate.dst_vreg.class,
                     access: RegisterOperandAccess::Def,
                     fixed_view: None,
@@ -998,14 +1001,14 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
             provenance: SelectedInstructionProvenance::default(),
         });
         contracts.memory_accesses.push(SelectedMemoryAccess {
-            instruction: inst_id,
+            instruction: instruction_id,
             origin: SelectedMemoryAccessOrigin::Block(entry_source_block),
             place,
             byte_offset: offset,
             byte_count: 8,
             role: SelectedMemoryAccessRole::ReadPlace,
         });
-        hoisted_vregs.push(hoisted_reg);
+        hoisted_vregs.push(hoisted_register);
     }
 
     if hoisted_insts.is_empty() {
@@ -1037,7 +1040,7 @@ pub(super) struct DescriptorReuseContext<'a> {
 }
 
 pub(super) fn reuse_in_dom_tree(
-    block_idx: usize,
+    block_index: usize,
     context: DescriptorReuseContext<'_>,
     cfg: &CfgDominators,
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
@@ -1045,9 +1048,9 @@ pub(super) fn reuse_in_dom_tree(
     blocks: &mut [PureCseBlockSlot],
     (vregs, any_substituted): (&mut Vec<PureCseVregSlot>, &mut bool),
 ) {
-    blocks[block_idx].flags = 1;
+    blocks[block_index].flags = 1;
     reuse_in_block(
-        block_idx,
+        block_index,
         context,
         available_words,
         active_start,
@@ -1055,7 +1058,7 @@ pub(super) fn reuse_in_dom_tree(
         any_substituted,
     );
 
-    let children = cfg.dom_children(block_idx);
+    let children = cfg.dom_children(block_index);
     if children.is_empty() {
         return;
     }
@@ -1098,11 +1101,11 @@ pub(super) fn reuse_in_dom_tree(
 }
 
 pub(super) fn reuse_in_block(
-    block_idx: usize,
+    block_index: usize,
     context: DescriptorReuseContext<'_>,
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     active_start: usize,
-    vregs: &mut Vec<PureCseVregSlot>,
+    virtual_registers: &mut Vec<PureCseVregSlot>,
     any_substituted: &mut bool,
 ) {
     let DescriptorReuseContext {
@@ -1115,39 +1118,39 @@ pub(super) fn reuse_in_block(
         foreign_call_ops,
         is_hoisted_vreg,
     } = context;
-    let block = &function.blocks[block_idx];
-    for inst in &block.instructions {
+    let block = &function.blocks[block_index];
+    for instruction in &block.instructions {
         if let SelectedInstructionKind::Load64 {
             byte_offset: offset @ (0 | 8),
-        } = inst.kind
-            && inst.clobbers.is_empty()
-            && inst.implicit_defs.is_empty()
-            && inst.implicit_uses.is_empty()
-            && inst.operands.len() == 2
-            && inst.operands[0].access == RegisterOperandAccess::Use
-            && inst.operands[1].access == RegisterOperandAccess::Def
-            && inst.operands[0].fixed_view.is_none()
-            && inst.operands[1].fixed_view.is_none()
-            && inst.operands[0].tied_to.is_none()
-            && inst.operands[1].tied_to.is_none()
-            && !inst.operands[0].early_clobber
-            && !inst.operands[1].early_clobber
+        } = instruction.kind
+            && instruction.clobbers.is_empty()
+            && instruction.implicit_defs.is_empty()
+            && instruction.implicit_uses.is_empty()
+            && instruction.operands.len() == 2
+            && instruction.operands[0].access == RegisterOperandAccess::Use
+            && instruction.operands[1].access == RegisterOperandAccess::Def
+            && instruction.operands[0].fixed_view.is_none()
+            && instruction.operands[1].fixed_view.is_none()
+            && instruction.operands[0].tied_to.is_none()
+            && instruction.operands[1].tied_to.is_none()
+            && !instruction.operands[0].early_clobber
+            && !instruction.operands[1].early_clobber
         {
-            let base = inst.operands[0].virtual_register;
-            let dst = inst.operands[1].virtual_register;
+            let base = instruction.operands[0].virtual_register;
+            let destination_register = instruction.operands[1].virtual_register;
             let hoisted = is_hoisted_vreg
-                .get(dst.0 as usize)
+                .get(destination_register.0 as usize)
                 .copied()
                 .unwrap_or(false);
-            if !is_entry_fixed(function, dst)
-                && usage.is_ssa_value(dst)
-                && !usage.has_tied_use(dst)
-                && !usage.has_fixed_operand(dst)
-                && (usage.uses_of(dst) > 0 || hoisted)
+            if !is_entry_fixed(function, destination_register)
+                && usage.is_ssa_value(destination_register)
+                && !usage.has_tied_use(destination_register)
+                && !usage.has_fixed_operand(destination_register)
+                && (usage.uses_of(destination_register) > 0 || hoisted)
                 && let Some((place, slot_opt)) = base_view.get(base.0 as usize).copied().flatten()
                 && is_any_view_descriptor_read(
                     &function.memory_accesses,
-                    inst_accesses.of(inst.id),
+                    inst_accesses.of(instruction.id),
                     view_places,
                     offset,
                 )
@@ -1159,8 +1162,8 @@ pub(super) fn reuse_in_block(
                 {
                     let word_pos = active_start + rel_pos;
                     let existing = available_words[word_pos].1;
-                    let inst_reads_parameter_place = {
-                        let accesses = inst_accesses.of(inst.id);
+                    let instruction_reads_parameter_place = {
+                        let accesses = inst_accesses.of(instruction.id);
                         !accesses.is_empty()
                             && accesses
                                 .iter()
@@ -1168,7 +1171,7 @@ pub(super) fn reuse_in_block(
                     };
                     let entry_parameter_length_ok = slot_opt.is_none()
                         && offset == 8
-                        && inst_reads_parameter_place
+                        && instruction_reads_parameter_place
                         && mutability.is_function_immutable(place, None)
                         && is_entry_parameter_length_load(
                             function,
@@ -1178,24 +1181,29 @@ pub(super) fn reuse_in_block(
                             existing,
                             is_hoisted_vreg,
                         );
-                    if same_register_class(function, existing, dst)
-                        && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
-                        && (preserves_exact_arithmetic_provenance(function, usage, dst, existing)
-                            || entry_parameter_length_ok)
+                    if same_register_class(function, existing, destination_register)
+                        && !inst_in_sorted_foreign_call_ops(foreign_call_ops, instruction)
+                        && (preserves_exact_arithmetic_provenance(
+                            function,
+                            usage,
+                            destination_register,
+                            existing,
+                        ) || entry_parameter_length_ok)
                     {
-                        if vregs.is_empty() {
-                            vregs.resize(
+                        if virtual_registers.is_empty() {
+                            virtual_registers.resize(
                                 function.virtual_registers.len(),
                                 PureCseVregSlot::default(),
                             );
                         }
-                        vregs[dst.0 as usize].substitution = Some(existing);
+                        virtual_registers[destination_register.0 as usize].substitution =
+                            Some(existing);
                         *any_substituted = true;
                     } else {
-                        available_words[word_pos].1 = dst;
+                        available_words[word_pos].1 = destination_register;
                     }
                 } else {
-                    available_words.push((key, dst));
+                    available_words.push((key, destination_register));
                 }
             }
             continue;
@@ -1203,9 +1211,9 @@ pub(super) fn reuse_in_block(
 
         if available_words.len() > active_start {
             invalidate_available_for_instruction(
-                inst,
+                instruction,
                 &function.memory_accesses,
-                inst_accesses.of(inst.id),
+                inst_accesses.of(instruction.id),
                 mutability,
                 available_words,
                 active_start,
@@ -1224,7 +1232,7 @@ pub(super) fn reuse_in_block(
 /// arithmetic preserves sound provenance without keeping redundant loop loads.
 fn is_entry_parameter_length_load(
     function: &SelectedFunction,
-    inst_accesses: &InstructionAccessIndex,
+    instruction_accesses: &InstructionAccessIndex,
     base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
     place: PlaceId,
     existing: VirtualRegisterId,
@@ -1257,7 +1265,7 @@ fn is_entry_parameter_length_load(
         return false;
     };
     entry.instructions.iter().any(|inst| {
-        let accesses = inst_accesses.of(inst.id);
+        let accesses = instruction_accesses.of(inst.id);
         matches!(
             inst.kind,
             SelectedInstructionKind::Load64 { byte_offset: 8 }

@@ -65,32 +65,36 @@ public machine fragment_instruction_span(
 
     machine scan(
         rows: @[PlacedInstructionSpan],
-        inst: u32,
+        instruction: u32,
         index: u64,
         matches: u64,
-        found_off: u64,
-        found_cnt: u64
+        found_offset: u64,
+        found_count: u64
     ) -> SpanResult
         requires index <= rows.length
         terminates by rows.length - index
     {
         let outcome: SpanResult = match index < rows.length {
             true ->
-                match rows[index].instruction_id == inst {
+                match rows[index].instruction_id == instruction {
                     true ->
                         match matches > 0u64 {
                             true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
                             _ ->
                                 match rows[index].byte_count <= U64_MAX - rows[index].section_offset {
-                                    true -> scan(rows, inst, index + 1u64, 1u64, rows[index].section_offset, rows[index].byte_count),
+                                    true -> scan(rows, instruction, index + 1u64, 1u64, rows[index].section_offset, rows[index].byte_count),
                                     _ -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 }
                                 }
                         },
-                    _ -> scan(rows, inst, index + 1u64, matches, found_off, found_cnt)
+                    _ -> scan(rows, instruction, index + 1u64, matches, found_offset, found_count)
                 },
             _ ->
                 match matches == 1u64 {
-                    true -> SpanResult { ok: true, section_offset: found_off, byte_count: found_cnt },
+                    true -> SpanResult {
+                            ok: true,
+                            section_offset: found_offset,
+                            byte_count: found_count
+                        },
                     _ -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 }
                 }
         };
@@ -119,21 +123,21 @@ public machine resolve_instruction_sequence(
 
     machine step(
         rows: @[PlacedInstructionSpan],
-        seq: @[u32],
+        instruction_ids: @[u32],
         index: u64,
         start: u64,
         end: u64
     ) -> SpanResult
-        requires index <= seq.length
+        requires index <= instruction_ids.length
         requires start <= end
-        terminates by seq.length - index
+        terminates by instruction_ids.length - index
     {
-        let outcome: SpanResult = match index < seq.length {
+        let outcome: SpanResult = match index < instruction_ids.length {
             true -> {
-                let next: SpanResult = fragment_instruction_span(rows, seq[index]);
+                let next: SpanResult = fragment_instruction_span(rows, instruction_ids[index]);
                 match !next.ok || next.section_offset != end || next.byte_count > U64_MAX - next.section_offset {
                     true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
-                    _ -> step(rows, seq, index + 1u64, start, next.section_offset + next.byte_count)
+                    _ -> step(rows, instruction_ids, index + 1u64, start, next.section_offset + next.byte_count)
                 }
             },
             _ -> SpanResult { ok: true, section_offset: start, byte_count: end - start }
@@ -231,7 +235,7 @@ public machine resolve_call_field_offsets(
                         return_text_offset: 0u64
                     },
                 _ -> {
-                    let ret_off: u64 = call_span.section_offset + call_span.byte_count;
+                    let ret_offset: u64 = call_span.section_offset + call_span.byte_count;
                     scan(
                         fields,
                         caller_machine,
@@ -241,7 +245,7 @@ public machine resolve_call_field_offsets(
                         call_span,
                         boundary_id,
                         ordinal,
-                        ret_off,
+                        ret_offset,
                         0u64,
                         0u64,
                         0u64
@@ -260,13 +264,13 @@ public machine resolve_call_field_offsets(
         call_span: PlacedInstructionSpan,
         boundary: u64,
         ord: u32,
-        ret_off: u64,
+        ret_offset: u64,
         index: u64,
         matches: u64,
-        found_idx: u64
+        found_index: u64
     ) -> ResolvedFieldResult
         requires index <= rows.length
-        requires found_idx < rows.length || matches == 0u64
+        requires found_index < rows.length || matches == 0u64
         terminates by rows.length - index
     {
         let outcome: ResolvedFieldResult = match index < rows.length {
@@ -279,9 +283,9 @@ public machine resolve_call_field_offsets(
                                     text_offset: 0u64,
                                     return_text_offset: 0u64
                                 },
-                            _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_off, index + 1u64, 1u64, index)
+                            _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_offset, index + 1u64, 1u64, index)
                         },
-                    _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_off, index + 1u64, matches, found_idx)
+                    _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_offset, index + 1u64, matches, found_index)
                 },
             _ ->
                 match exp_state == FIELD_STATE_NONE {
@@ -290,7 +294,7 @@ public machine resolve_call_field_offsets(
                             true -> ResolvedFieldResult {
                                     status: PLACE_OK,
                                     text_offset: call_span.section_offset,
-                                    return_text_offset: ret_off
+                                    return_text_offset: ret_offset
                                 },
                             _ -> ResolvedFieldResult {
                                     status: PLACE_ERR_FIELD_COUNT_MISMATCH,
@@ -306,7 +310,7 @@ public machine resolve_call_field_offsets(
                                     return_text_offset: 0u64
                                 },
                             true -> {
-                                let field: UnresolvedForeignFieldView = rows[found_idx];
+                                let field: UnresolvedForeignFieldView = rows[found_index];
                                 let ok: bool8 = field.instruction_id == call_span.instruction_id && field.boundary_id == boundary && field.ordinal == ord
                                     && field.block_id == call_span.block_id && field.call_section_offset == call_span.section_offset && field.call_function_offset == call_span.function_offset
                                     && field.call_byte_count == call_span.byte_count && field.state == exp_state;
@@ -314,7 +318,7 @@ public machine resolve_call_field_offsets(
                                     true -> ResolvedFieldResult {
                                             status: PLACE_OK,
                                             text_offset: field.field_section_offset,
-                                            return_text_offset: ret_off
+                                            return_text_offset: ret_offset
                                         },
                                     _ -> ResolvedFieldResult {
                                             status: PLACE_ERR_FIELD_MISMATCH,

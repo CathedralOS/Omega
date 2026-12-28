@@ -26,16 +26,16 @@ machine fields_identity_loop(
 
 public machine fields_are_identical(
     public_fields: @[u64],
-    pub_len: u64,
+    pub_length: u64,
     supplied_fields: @[u64],
-    sup_len: u64
+    sup_length: u64
 ) -> bool8
-    requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
+    requires pub_length <= public_fields.length
+    requires sup_length <= supplied_fields.length
 {
-    transition (pub_len != sup_len) {
+    transition (pub_length != sup_length) {
         true -> false,
-        false -> fields_identity_loop(public_fields, supplied_fields, pub_len, 0u64)
+        false -> fields_identity_loop(public_fields, supplied_fields, pub_length, 0u64)
     }
 }
 
@@ -68,21 +68,21 @@ public machine remap_self_field_id(
     root_place: u64,
     field_id: u64,
     public_fields: @[u64],
-    pub_len: u64,
+    pub_length: u64,
     supplied_fields: @[u64],
-    sup_len: u64
+    sup_length: u64
 ) -> u64
-    requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
+    requires pub_length <= public_fields.length
+    requires sup_length <= supplied_fields.length
 {
     let outcome: u64 = match (root_place != 1u64) {
         true -> field_id,
         false -> {
-            match (pub_len != sup_len) {
+            match (pub_length != sup_length) {
                 true -> 0u64,
                 false -> {
-                    let position: u64 = find_field_pos_loop(public_fields, pub_len, 0u64, field_id);
-                    match (position >= sup_len) {
+                    let position: u64 = find_field_pos_loop(public_fields, pub_length, 0u64, field_id);
+                    match (position >= sup_length) {
                         true -> 0u64,
                         false -> supplied_fields[position]
                     }
@@ -124,7 +124,7 @@ machine find_unused_matching_clause_slice_loop(
     index: u64,
     mapped_root: u64,
     mapped_field: u64,
-    rhs: u64
+    right_hand_side: u64
 ) -> u64
     requires byte_length <= actual.length
     requires byte_length <= used.length
@@ -136,10 +136,10 @@ machine find_unused_matching_clause_slice_loop(
         true -> byte_length,
         false -> {
             let count: FieldClause = actual[index];
-            let hit: bool8 = !used[index] && count.root == mapped_root && count.field_id == mapped_field && count.rhs_const == rhs;
+            let hit: bool8 = !used[index] && count.root == mapped_root && count.field_id == mapped_field && count.rhs_const == right_hand_side;
             match (hit) {
                 true -> index,
-                false -> find_unused_matching_clause_slice_loop(actual, used, byte_length, index + 1u64, mapped_root, mapped_field, rhs)
+                false -> find_unused_matching_clause_slice_loop(actual, used, byte_length, index + 1u64, mapped_root, mapped_field, right_hand_side)
             }
         }
     };
@@ -251,19 +251,19 @@ public data OwnedOriginResult [copy] {
 machine follow_owned_origin_slice_loop(
     nodes: @[OwnedOriginNode],
     byte_length: u64,
-    cur_place: u64,
-    rem_unseen: u64,
+    current_place: u64,
+    remaining_unseen: u64,
     seen: @mutable [bool8]
 ) -> OwnedOriginResult
     requires byte_length <= nodes.length
     requires byte_length <= seen.length
-    requires rem_unseen <= byte_length
-    terminates by rem_unseen
+    requires remaining_unseen <= byte_length
+    terminates by remaining_unseen
 {
-    let outcome: OwnedOriginResult = match (rem_unseen == 0u64 || cur_place == 0u64 || cur_place > byte_length) {
+    let outcome: OwnedOriginResult = match (remaining_unseen == 0u64 || current_place == 0u64 || current_place > byte_length) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
-            let index: u64 = cur_place - 1u64;
+            let index: u64 = current_place - 1u64;
             match (seen[index]) {
                 true -> OwnedOriginResult { found: false, opening_id: 0u64 },
                 false -> {
@@ -271,7 +271,7 @@ machine follow_owned_origin_slice_loop(
                     let count: OwnedOriginNode = nodes[index];
                     match (count.kind) {
                         1u64 -> OwnedOriginResult { found: true, opening_id: count.opening_or_prev_place },
-                        2u64 -> follow_owned_origin_slice_loop(nodes, byte_length, count.opening_or_prev_place, rem_unseen - 1u64, seen),
+                        2u64 -> follow_owned_origin_slice_loop(nodes, byte_length, count.opening_or_prev_place, remaining_unseen - 1u64, seen),
                         _ -> OwnedOriginResult { found: false, opening_id: 0u64 }
                     }
                 }

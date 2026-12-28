@@ -2,18 +2,18 @@
 // codec, grant root-relative paths, host metadata layouts, canonical metadata
 // index validation, and staging growth admission.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {wire}/codec_bytes.omg as cb;
-use filesystem_authority.omg as fa;
-use grants.omg as gr;
-use metadata.omg as md;
-use staging.omg as st;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/codec_bytes.omg;
+use filesystem_authority.omg;
+use grants.omg;
+use metadata.omg;
+use staging.omg;
 use filesystem_authority.omg as fae;
 
 public trait FilesystemAuthorityTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -33,123 +33,127 @@ machine require_true(
 
 public machine test_operations_codec_and_grants()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Spot-check operation table across every length bucket + result kinds
     let n_open: [u8; 4] = "open";
-    require_true(|fa|::operation_from_canonical_name(@n_open[..]) == |fa|::OP_OPEN);
-    require_true(|fa|::operation_result_kind(|fa|::OP_OPEN) == |fa|::RESULT_I32);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_open[..]) == |filesystem_authority|::OP_OPEN);
+    require_true(|filesystem_authority|::operation_result_kind(|filesystem_authority|::OP_OPEN) == |filesystem_authority|::RESULT_I32);
 
     let n_read: [u8; 4] = "read";
-    require_true(|fa|::operation_from_canonical_name(@n_read[..]) == |fa|::OP_READ);
-    require_true(|fa|::operation_result_kind(|fa|::OP_READ) == |fa|::RESULT_I64);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_read[..]) == |filesystem_authority|::OP_READ);
+    require_true(|filesystem_authority|::operation_result_kind(|filesystem_authority|::OP_READ) == |filesystem_authority|::RESULT_I64);
 
     let n_final: [u8; 25] = "final_path_name_by_handle";
-    require_true(|fa|::operation_from_canonical_name(@n_final[..]) == |fa|::OP_FINAL_PATH_NAME_BY_HANDLE);
-    require_true(|fa|::operation_result_kind(|fa|::OP_FINAL_PATH_NAME_BY_HANDLE) == |fa|::RESULT_I64);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_final[..]) == |filesystem_authority|::OP_FINAL_PATH_NAME_BY_HANDLE);
+    require_true(|filesystem_authority|::operation_result_kind(|filesystem_authority|::OP_FINAL_PATH_NAME_BY_HANDLE) == |filesystem_authority|::RESULT_I64);
 
     let n_chown: [u8; 22] = "change_owner_no_follow";
-    require_true(|fa|::operation_from_canonical_name(@n_chown[..]) == |fa|::OP_CHANGE_OWNER_NO_FOLLOW);
-    require_true(|fa|::operation_result_kind(|fa|::OP_CHANGE_OWNER_NO_FOLLOW) == |fa|::RESULT_I32);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_chown[..]) == |filesystem_authority|::OP_CHANGE_OWNER_NO_FOLLOW);
+    require_true(|filesystem_authority|::operation_result_kind(|filesystem_authority|::OP_CHANGE_OWNER_NO_FOLLOW) == |filesystem_authority|::RESULT_I32);
 
     let n_errno: [u8; 5] = "errno";
-    require_true(|fa|::operation_from_canonical_name(@n_errno[..]) == |fa|::OP_ERRNO);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_errno[..]) == |filesystem_authority|::OP_ERRNO);
 
     let n_bad: [u8; 7] = "unknown";
-    require_true(|fa|::operation_from_canonical_name(@n_bad[..]) == |fa|::OP_UNKNOWN);
+    require_true(|filesystem_authority|::operation_from_canonical_name(@n_bad[..]) == |filesystem_authority|::OP_UNKNOWN);
 
     // Observation framed encoding
     mutable buffer: [u8; 16];
     let payload: [u8; 5] = "hello";
-    let wr: |cb|::WriteResult = |fa|::push_framed(@mutable buffer[..], 0, @payload[..]);
+    let wr: |codec_bytes|::WriteResult = |filesystem_authority|::push_framed(@mutable buffer[..], 0, @payload[..]);
     require_true(wr.ok && wr.next_pos == 13);
     require_true(buffer[0] == 5u8 && buffer[1] == 0u8 && buffer[8] == 104u8 && buffer[12] == 111u8);
 
     // Canonical root-relative path checks
     let empty_b: [u8; 1] = [0u8];
-    require_true(|gr|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], true));
-    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], false));
+    require_true(|grants|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], true));
+    require_true(!|grants|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], false));
     let good_p: [u8; 11] = "src/api.omg";
-    require_true(|gr|::filesystem_root_relative_path_is_canonical(@good_p[..], false));
+    require_true(|grants|::filesystem_root_relative_path_is_canonical(@good_p[..], false));
     let win_drive: [u8; 5] = "C:foo";
-    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@win_drive[..], false));
+    require_true(!|grants|::filesystem_root_relative_path_is_canonical(@win_drive[..], false));
     let dd: [u8; 6] = "a/../b";
-    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@dd[..], false));
+    require_true(!|grants|::filesystem_root_relative_path_is_canonical(@dd[..], false));
 
     // All 4 canonical target metadata layouts validate cleanly
-    let l_lx64: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_LINUX_X86_64);
-    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_LINUX_X86_64), @l_lx64[..]) == |gr|::LAYOUT_OK);
-    let l_la64: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_LINUX_AARCH64);
-    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_LINUX_AARCH64), @l_la64[..]) == |gr|::LAYOUT_OK);
-    let l_mac: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_MACOS);
-    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_MACOS), @l_mac[..]) == |gr|::LAYOUT_OK);
-    let l_win: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_WINDOWS_X86_64);
-    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_WINDOWS_X86_64), @l_win[..]) == |gr|::LAYOUT_OK);
+    let l_lx64: [|grants|::FilesystemMetadataFieldLayout; 14] = |grants|::host_layout_fields(|grants|::HOST_LINUX_X86_64);
+    require_true(|grants|::validate_metadata_layout(|grants|::host_layout_record_size(|grants|::HOST_LINUX_X86_64), @l_lx64[..]) == |grants|::LAYOUT_OK);
+    let l_la64: [|grants|::FilesystemMetadataFieldLayout; 14] = |grants|::host_layout_fields(|grants|::HOST_LINUX_AARCH64);
+    require_true(|grants|::validate_metadata_layout(|grants|::host_layout_record_size(|grants|::HOST_LINUX_AARCH64), @l_la64[..]) == |grants|::LAYOUT_OK);
+    let l_mac: [|grants|::FilesystemMetadataFieldLayout; 14] = |grants|::host_layout_fields(|grants|::HOST_MACOS);
+    require_true(|grants|::validate_metadata_layout(|grants|::host_layout_record_size(|grants|::HOST_MACOS), @l_mac[..]) == |grants|::LAYOUT_OK);
+    let l_win: [|grants|::FilesystemMetadataFieldLayout; 14] = |grants|::host_layout_fields(|grants|::HOST_WINDOWS_X86_64);
+    require_true(|grants|::validate_metadata_layout(|grants|::host_layout_record_size(|grants|::HOST_WINDOWS_X86_64), @l_win[..]) == |grants|::LAYOUT_OK);
 
     // Reject overlapping layout fields
-    mutable bad_mac: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_MACOS);
-    bad_mac[1] = |gr|::FilesystemMetadataFieldLayout { field: |gr|::FIELD_MODE, offset: 2, stored_width_bits: 16u16 };
-    require_true(|gr|::validate_metadata_layout(144, @bad_mac[..]) == |gr|::LAYOUT_OVERLAPPING_FIELDS);
+    mutable bad_mac: [|grants|::FilesystemMetadataFieldLayout; 14] = |grants|::host_layout_fields(|grants|::HOST_MACOS);
+    bad_mac[1] = |grants|::FilesystemMetadataFieldLayout {
+        field: |grants|::FIELD_MODE,
+        offset: 2,
+        stored_width_bits: 16u16
+    };
+    require_true(|grants|::validate_metadata_layout(144, @bad_mac[..]) == |grants|::LAYOUT_OVERLAPPING_FIELDS);
 }
 
 public machine test_metadata_index_and_staging()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Valid metadata index: "", "kit", "kit/api.omg", "kit/sub", "kit/sub/a.omg", "kit/sub/b.omg"
     let paths: [u8; 47] = "kitkit/api.omgkit/subkit/sub/a.omgkit/sub/b.omg";
-    let rows: [|md|::MetadataRowRef; 6] = [
-        |md|::MetadataRowRef {
+    let rows: [|metadata|::MetadataRowRef; 6] = [
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 0,
-            kind: |md|::ROW_DIRECTORY,
+            kind: |metadata|::ROW_DIRECTORY,
             executable: false,
             logical_byte_length: 0
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 3,
-            kind: |md|::ROW_DIRECTORY,
+            kind: |metadata|::ROW_DIRECTORY,
             executable: false,
             logical_byte_length: 0
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 3,
             path_len: 11,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 31
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 14,
             path_len: 7,
-            kind: |md|::ROW_DIRECTORY,
+            kind: |metadata|::ROW_DIRECTORY,
             executable: false,
             logical_byte_length: 0
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 21,
             path_len: 13,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 10
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 34,
             path_len: 13,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 20
         }
     ];
-    require_true(|md|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |md|::META_OK);
-    require_true(|md|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |md|::META_UNSUPPORTED_POLICY);
-    require_true(|gr|::field_semantic_width_bits(99u8) == 0u16);
-    let bad_kind_rows: [|md|::MetadataRowRef; 2] = [
+    require_true(|metadata|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |metadata|::META_OK);
+    require_true(|metadata|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |metadata|::META_UNSUPPORTED_POLICY);
+    require_true(|grants|::field_semantic_width_bits(99u8) == 0u16);
+    let bad_kind_rows: [|metadata|::MetadataRowRef; 2] = [
         rows[0],
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 3,
             kind: 99u8,
@@ -157,283 +161,287 @@ public machine test_metadata_index_and_staging()
             logical_byte_length: 0
         }
     ];
-    require_true(|md|::validate_metadata_index(1u32, @bad_kind_rows[..], @paths[..]) == |md|::META_INVALID_ROW_KIND);
+    require_true(|metadata|::validate_metadata_index(1u32, @bad_kind_rows[..], @paths[..]) == |metadata|::META_INVALID_ROW_KIND);
 
     // Lookup finds head "", interior "kit/api.omg" (index 2), tail "kit/sub/b.omg" (index 5),
     // and rejects interior gap and above-tail misses.
     let q_root: [u8; 0] = "";
-    let lk_root: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_root[..]);
+    let lk_root: |metadata|::RowLookupResult = |metadata|::lookup_metadata_row(@rows[..], @paths[..], @q_root[..]);
     require_true(lk_root.found && lk_root.index == 0);
     let q_file: [u8; 11] = "kit/api.omg";
-    let lk: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_file[..]);
-    require_true(lk.found && lk.index == 2);
+    let row_lookup_result: |metadata|::RowLookupResult = |metadata|::lookup_metadata_row(@rows[..], @paths[..], @q_file[..]);
+    require_true(row_lookup_result.found && row_lookup_result.index == 2);
     let q_sib: [u8; 13] = "kit/sub/b.omg";
-    let lk_sib: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_sib[..]);
+    let lk_sib: |metadata|::RowLookupResult = |metadata|::lookup_metadata_row(@rows[..], @paths[..], @q_sib[..]);
     require_true(lk_sib.found && lk_sib.index == 5);
     let q_gap: [u8; 11] = "kit/mid.omg";
-    require_true(!|md|::lookup_metadata_row(@rows[..], @paths[..], @q_gap[..]).found);
+    require_true(!|metadata|::lookup_metadata_row(@rows[..], @paths[..], @q_gap[..]).found);
     let q_above: [u8; 3] = "zzz";
-    require_true(!|md|::lookup_metadata_row(@rows[..], @paths[..], @q_above[..]).found);
+    require_true(!|metadata|::lookup_metadata_row(@rows[..], @paths[..], @q_above[..]).found);
 
     // Reject missing parent directory
-    let no_parent: [|md|::MetadataRowRef; 2] = [rows[0], rows[2]];
-    require_true(|md|::validate_metadata_index(1u32, @no_parent[..], @paths[..]) == |md|::META_MISSING_PARENT_DIRECTORY);
+    let no_parent: [|metadata|::MetadataRowRef; 2] = [rows[0], rows[2]];
+    require_true(|metadata|::validate_metadata_index(1u32, @no_parent[..], @paths[..]) == |metadata|::META_MISSING_PARENT_DIRECTORY);
 
     // Reject non-directory parent
-    let file_parent: [|md|::MetadataRowRef; 3] = [
+    let file_parent: [|metadata|::MetadataRowRef; 3] = [
         rows[0],
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 3,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 4
         },
         rows[2]
     ];
-    require_true(|md|::validate_metadata_index(1u32, @file_parent[..], @paths[..]) == |md|::META_PARENT_IS_NOT_DIRECTORY);
+    require_true(|metadata|::validate_metadata_index(1u32, @file_parent[..], @paths[..]) == |metadata|::META_PARENT_IS_NOT_DIRECTORY);
 
     // Reject logical_byte_length > i64::MAX
-    let huge_file: [|md|::MetadataRowRef; 2] = [
+    let huge_file: [|metadata|::MetadataRowRef; 2] = [
         rows[0],
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 3,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 9223372036854775808
         }
     ];
-    require_true(|md|::validate_metadata_index(1u32, @huge_file[..], @paths[..]) == |md|::META_LENGTH_EXCEEDS_I64);
+    require_true(|metadata|::validate_metadata_index(1u32, @huge_file[..], @paths[..]) == |metadata|::META_LENGTH_EXCEEDS_I64);
 
     // Staging sponsor growth admission
-    let limit: |st|::FilesystemSponsorLimits = |st|::default_sponsor_limits();
-    let acct: |st|::StagingAccountState = |st|::StagingAccountState { limits: limit, entries: 4095, logical_bytes: 1000 };
-    require_true(|st|::admit_growth(acct, 1, 512, 512) == |st|::STAGING_OK);
-    require_true(|st|::admit_growth(acct, 2, 0, 0) == |st|::STAGING_OK);
-    mutable sponsored: |st|::StagingAccountState = acct;
+    let limit: |staging|::FilesystemSponsorLimits = |staging|::default_sponsor_limits();
+    let acct: |staging|::StagingAccountState = |staging|::StagingAccountState { limits: limit, entries: 4095, logical_bytes: 1000 };
+    require_true(|staging|::admit_growth(acct, 1, 512, 512) == |staging|::STAGING_OK);
+    require_true(|staging|::admit_growth(acct, 2, 0, 0) == |staging|::STAGING_OK);
+    mutable sponsored: |staging|::StagingAccountState = acct;
     sponsored.limits.maximum_entries = 4096;
-    require_true(|st|::admit_growth(sponsored, 2, 0, 0) == |st|::STAGING_ENTRY_LIMIT_EXCEEDED);
-    require_true(|st|::admit_growth(acct, 18446744073709551615u64, 0, 0) == |st|::STAGING_ARITHMETIC_OVERFLOW);
-    require_true(|st|::admit_growth(acct, 1, |st|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |st|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
-    require_true(|st|::admit_growth(acct, 0, 0, |st|::COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT + 1) == |st|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
+    require_true(|staging|::admit_growth(sponsored, 2, 0, 0) == |staging|::STAGING_ENTRY_LIMIT_EXCEEDED);
+    require_true(|staging|::admit_growth(acct, 18446744073709551615u64, 0, 0) == |staging|::STAGING_ARITHMETIC_OVERFLOW);
+    require_true(|staging|::admit_growth(acct, 1, |staging|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |staging|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
+    require_true(|staging|::admit_growth(acct, 0, 0, |staging|::COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT + 1) == |staging|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
 }
 
 public machine test_staging_protocol_and_path_binding()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Path normalization (`staging.rs:normalize_absolute`)
     mutable norm_buf: [u8; 32];
     let rel_p: [u8; 5] = "a/b/c";
-    let r_rel: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@rel_p[..], @mutable norm_buf[..]);
-    require_true(r_rel.status == |st|::STAGING_PATH_MUST_BE_ABSOLUTE);
+    let r_rel: |staging|::PathNormalizeResult = |staging|::normalize_absolute_posix(@rel_p[..], @mutable norm_buf[..]);
+    require_true(r_rel.status == |staging|::STAGING_PATH_MUST_BE_ABSOLUTE);
 
     let esc_p: [u8; 3] = "/..";
-    let r_esc: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@esc_p[..], @mutable norm_buf[..]);
-    require_true(r_esc.status == |st|::STAGING_PATH_ESCAPES_ROOT);
+    let r_esc: |staging|::PathNormalizeResult = |staging|::normalize_absolute_posix(@esc_p[..], @mutable norm_buf[..]);
+    require_true(r_esc.status == |staging|::STAGING_PATH_ESCAPES_ROOT);
 
     let messy_p: [u8; 14] = "/a/b/.././c//d";
-    let r_messy: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@messy_p[..], @mutable norm_buf[..]);
-    require_true(r_messy.status == |st|::STAGING_OK && r_messy.len == 6);
+    let r_messy: |staging|::PathNormalizeResult = |staging|::normalize_absolute_posix(@messy_p[..], @mutable norm_buf[..]);
+    require_true(r_messy.status == |staging|::STAGING_OK && r_messy.len == 6);
     require_true(norm_buf[0] == 47u8 && norm_buf[1] == 97u8 && norm_buf[2] == 47u8 && norm_buf[3] == 99u8 && norm_buf[4] == 47u8 && norm_buf[5] == 100u8);
 
     let back_root: [u8; 5] = "/a/..";
-    let r_root: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@back_root[..], @mutable norm_buf[..]);
-    require_true(r_root.status == |st|::STAGING_OK && r_root.len == 1 && norm_buf[0] == 47u8);
+    let r_root: |staging|::PathNormalizeResult = |staging|::normalize_absolute_posix(@back_root[..], @mutable norm_buf[..]);
+    require_true(r_root.status == |staging|::STAGING_OK && r_root.len == 1 && norm_buf[0] == 47u8);
 
     // Path binding & private staging root ownership
     let sroot: [u8; 9] = "/tmp/root";
     let eq_p: [u8; 9] = "/tmp/root";
-    require_true(|st|::bind_normalized_path(@sroot[..], @eq_p[..]).status == |st|::STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY);
+    require_true(|staging|::bind_normalized_path(@sroot[..], @eq_p[..]).status == |staging|::STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY);
     let sib_p: [u8; 12] = "/tmp/root2/x";
-    require_true(|st|::bind_normalized_path(@sroot[..], @sib_p[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+    require_true(|staging|::bind_normalized_path(@sroot[..], @sib_p[..]).status == |staging|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
     let child_p: [u8; 18] = "/tmp/root/sub/a.rs";
-    let b_child: |st|::BindPathResult = |st|::bind_normalized_path(@sroot[..], @child_p[..]);
-    require_true(b_child.status == |st|::STAGING_OK && b_child.rel_start == 10 && b_child.rel_len == 8);
-    require_true(|st|::owns_private_staging_root(@sroot[..], true, @child_p[..]));
-    require_true(!|st|::owns_private_staging_root(@sroot[..], false, @child_p[..]));
-    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @eq_p[..]));
+    let b_child: |staging|::BindPathResult = |staging|::bind_normalized_path(@sroot[..], @child_p[..]);
+    require_true(b_child.status == |staging|::STAGING_OK && b_child.rel_start == 10 && b_child.rel_len == 8);
+    require_true(|staging|::owns_private_staging_root(@sroot[..], true, @child_p[..]));
+    require_true(!|staging|::owns_private_staging_root(@sroot[..], false, @child_p[..]));
+    require_true(!|staging|::owns_private_staging_root(@sroot[..], true, @eq_p[..]));
 
     // Staging account runtime transaction lifecycle
-    let tight_limits: |st|::FilesystemSponsorLimits = |st|::FilesystemSponsorLimits {
+    let tight_limits: |staging|::FilesystemSponsorLimits = |staging|::FilesystemSponsorLimits {
         maximum_entries: 4,
         maximum_total_logical_bytes: 100,
         maximum_object_extent: 80
     };
-    mutable slots: |dyn|::DynamicBuffer<|st|::StagingWriterSlot> = new_writers();
-    mutable account: |st|::FilesystemAccountRuntime = |st|::account_init(7, tight_limits, |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots));
+    mutable slots: |dynamic_buffer|::DynamicBuffer<|staging|::StagingWriterSlot> = new_writers();
+    mutable account: |staging|::FilesystemAccountRuntime = |staging|::account_init(
+        7,
+        tight_limits,
+        |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots)
+    );
     require_true(account.writer_count == 1 && account.next_transaction_id == 1 && !account.prepared.active);
 
     // Cross-account and existing-entry checks fail closed
-    require_true(|st|::prepare_create_directory(@mutable account, 8, false).status == |st|::STAGING_CROSS_ACCOUNT_OPERATION);
-    require_true(|st|::prepare_create_directory(@mutable account, 7, true).status == |st|::STAGING_ENTRY_ALREADY_EXISTS);
+    require_true(|staging|::prepare_create_directory(@mutable account, 8, false).status == |staging|::STAGING_CROSS_ACCOUNT_OPERATION);
+    require_true(|staging|::prepare_create_directory(@mutable account, 7, true).status == |staging|::STAGING_ENTRY_ALREADY_EXISTS);
 
     // Prepare directory, reject overlapping prepare, abort, then re-prepare and commit
-    let p_dir1: |st|::StagingPrepareResult = |st|::prepare_create_directory(@mutable account, 7, false);
-    require_true(p_dir1.status == |st|::STAGING_OK && p_dir1.transaction_id == 1);
-    require_true(|st|::prepare_create_directory(@mutable account, 7, false).status == |st|::STAGING_TRANSACTION_ALREADY_PREPARED);
-    require_true(!|st|::abort_transaction(@mutable account, 999));
-    require_true(|st|::abort_transaction(@mutable account, p_dir1.transaction_id));
+    let p_dir1: |staging|::StagingPrepareResult = |staging|::prepare_create_directory(@mutable account, 7, false);
+    require_true(p_dir1.status == |staging|::STAGING_OK && p_dir1.transaction_id == 1);
+    require_true(|staging|::prepare_create_directory(@mutable account, 7, false).status == |staging|::STAGING_TRANSACTION_ALREADY_PREPARED);
+    require_true(!|staging|::abort_transaction(@mutable account, 999));
+    require_true(|staging|::abort_transaction(@mutable account, p_dir1.transaction_id));
     require_true(account.entries == 0 && !account.prepared.active);
 
-    let p_dir2: |st|::StagingPrepareResult = |st|::prepare_create_directory(@mutable account, 7, false);
-    require_true(p_dir2.status == |st|::STAGING_OK && p_dir2.transaction_id == 2);
-    let c_dir: |st|::StagingCommitResult = |st|::commit_mutation(
+    let p_dir2: |staging|::StagingPrepareResult = |staging|::prepare_create_directory(@mutable account, 7, false);
+    require_true(p_dir2.status == |staging|::STAGING_OK && p_dir2.transaction_id == 2);
+    let c_dir: |staging|::StagingCommitResult = |staging|::commit_mutation(
         @mutable account,
-        |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots),
+        |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots),
         p_dir2.transaction_id
     );
-    require_true(c_dir.status == |st|::STAGING_OK && account.entries == 1);
+    require_true(c_dir.status == |staging|::STAGING_OK && account.entries == 1);
 
     // Create writer with initial extent 10, commit open
-    let p_open: |st|::StagingPrepareResult = |st|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots);
-    require_true(p_open.status == |st|::STAGING_OK);
-    let c_open: |st|::StagingCommitResult = |st|::commit_open(
+    let p_open: |staging|::StagingPrepareResult = |staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots);
+    require_true(p_open.status == |staging|::STAGING_OK);
+    let c_open: |staging|::StagingCommitResult = |staging|::commit_open(
         @mutable account,
-        |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots),
+        |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots),
         p_open.transaction_id
     );
-    require_true(c_open.status == |st|::STAGING_OK && c_open.has_descriptor);
+    require_true(c_open.status == |staging|::STAGING_OK && c_open.has_descriptor);
     require_true(c_open.descriptor.account_id == 7 && c_open.descriptor.writer_id == 1);
     require_true(account.entries == 2 && account.logical_bytes == 10 && account.writer_count == 2);
 
-    let writers: @mutable [|st|::StagingWriterSlot] = |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots);
+    let writers: @mutable [|staging|::StagingWriterSlot] = |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots);
     require_true(writers.length > 1);
     // Non-append write rejected; valid append prepared; over-reporting rejected; partial write commits exact bytes
-    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 5, 10).status == |st|::STAGING_UNSUPPORTED_NON_APPEND_WRITE);
-    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 75).status == |st|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
-    let p_wr: |st|::StagingPrepareResult = |st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 40);
-    require_true(p_wr.status == |st|::STAGING_OK);
-    require_true(|st|::commit_written(@mutable account, writers, p_wr.transaction_id, 41).status == |st|::STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED);
-    let c_wr: |st|::StagingCommitResult = |st|::commit_written(@mutable account, writers, p_wr.transaction_id, 25);
-    require_true(c_wr.status == |st|::STAGING_OK && account.logical_bytes == 35 && writers[1].extent == 35);
+    require_true(|staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 5, 10).status == |staging|::STAGING_UNSUPPORTED_NON_APPEND_WRITE);
+    require_true(|staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 75).status == |staging|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
+    let p_wr: |staging|::StagingPrepareResult = |staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 40);
+    require_true(p_wr.status == |staging|::STAGING_OK);
+    require_true(|staging|::commit_written(@mutable account, writers, p_wr.transaction_id, 41).status == |staging|::STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED);
+    let c_wr: |staging|::StagingCommitResult = |staging|::commit_written(@mutable account, writers, p_wr.transaction_id, 25);
+    require_true(c_wr.status == |staging|::STAGING_OK && account.logical_bytes == 35 && writers[1].extent == 35);
 
     // Close descriptor and verify reuse fails closed
-    let p_cl: |st|::StagingPrepareResult = |st|::prepare_close(@mutable account, @writers[..], c_open.descriptor);
-    require_true(p_cl.status == |st|::STAGING_OK);
-    let c_cl: |st|::StagingCommitResult = |st|::commit_mutation(@mutable account, writers, p_cl.transaction_id);
-    require_true(c_cl.status == |st|::STAGING_OK && !writers[1].active);
-    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 35, 1).status == |st|::STAGING_OPEN_DESCRIPTOR_NOT_FOUND);
-    require_true(|st|::commit_mutation(@mutable account, writers, p_cl.transaction_id).status == |st|::STAGING_TRANSACTION_NO_LONGER_CURRENT);
-    |dyn|::release::<|st|::StagingWriterSlot>(move slots);
+    let p_cl: |staging|::StagingPrepareResult = |staging|::prepare_close(@mutable account, @writers[..], c_open.descriptor);
+    require_true(p_cl.status == |staging|::STAGING_OK);
+    let c_cl: |staging|::StagingCommitResult = |staging|::commit_mutation(@mutable account, writers, p_cl.transaction_id);
+    require_true(c_cl.status == |staging|::STAGING_OK && !writers[1].active);
+    require_true(|staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 35, 1).status == |staging|::STAGING_OPEN_DESCRIPTOR_NOT_FOUND);
+    require_true(|staging|::commit_mutation(@mutable account, writers, p_cl.transaction_id).status == |staging|::STAGING_TRANSACTION_NO_LONGER_CURRENT);
+    |dynamic_buffer|::release::<|staging|::StagingWriterSlot>(move slots);
 }
 
 machine new_writers(
-) -> |dyn|::DynamicBuffer<|st|::StagingWriterSlot>
-    reaches |vm|::OsPageMemory
+) -> |dynamic_buffer|::DynamicBuffer<|staging|::StagingWriterSlot>
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |dyn|::DynamicBuffer<|st|::StagingWriterSlot> = match |dyn|::allocate_zeroed::<|st|::StagingWriterSlot>(1u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: |dynamic_buffer|::DynamicBuffer<|staging|::StagingWriterSlot> = match |dynamic_buffer|::allocate_zeroed::<|staging|::StagingWriterSlot>(1u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer } -> move buffer
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
     };
     outcome
 }
 
 public machine test_grow_writer_table_and_reject_invalid_count()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable slots: |dyn|::DynamicBuffer<|st|::StagingWriterSlot> = new_writers();
-    mutable account: |st|::FilesystemAccountRuntime = |st|::account_init(
+    mutable slots: |dynamic_buffer|::DynamicBuffer<|staging|::StagingWriterSlot> = new_writers();
+    mutable account: |staging|::FilesystemAccountRuntime = |staging|::account_init(
         7,
-        |st|::default_sponsor_limits(),
-        |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots)
+        |staging|::default_sponsor_limits(),
+        |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots)
     );
     // Simulate 4096 closed descriptors. Writer IDs cannot be reused.
     account.entries = 4096;
     account.writer_count = 4097;
-    require_true(|st|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots).status == |st|::STAGING_WRITER_CAPACITY_EXHAUSTED);
+    require_true(|staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots).status == |staging|::STAGING_WRITER_CAPACITY_EXHAUSTED);
     require_true(!account.prepared.active && account.next_transaction_id == 1);
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|st|::StagingWriterSlot>(@mutable slots, account.writer_count));
-    let opened: |st|::StagingPrepareResult = |st|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots);
-    require_true(opened.status == |st|::STAGING_OK);
-    let result_open: |st|::StagingCommitResult = |st|::commit_open(
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|staging|::StagingWriterSlot>(@mutable slots, account.writer_count));
+    let opened: |staging|::StagingPrepareResult = |staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots);
+    require_true(opened.status == |staging|::STAGING_OK);
+    let result_open: |staging|::StagingCommitResult = |staging|::commit_open(
         @mutable account,
-        |dyn|::as_mut_slice::<|st|::StagingWriterSlot>(@mutable slots),
+        |dynamic_buffer|::as_mut_slice::<|staging|::StagingWriterSlot>(@mutable slots),
         opened.transaction_id
     );
-    require_true(result_open.status == |st|::STAGING_OK && result_open.descriptor.writer_id == 4097 && account.entries == 4097);
-    |dyn|::release::<|st|::StagingWriterSlot>(move slots);
+    require_true(result_open.status == |staging|::STAGING_OK && result_open.descriptor.writer_id == 4097 && account.entries == 4097);
+    |dynamic_buffer|::release::<|staging|::StagingWriterSlot>(move slots);
 }
 
 public machine test_filesystem_authority_fail_closed_guards()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. bind_normalized_path and owns_private_staging_root reject trailing slash and unnormalized `..` traversal.
     let sroot: [u8; 9] = "/tmp/root";
     let trailing_slash: [u8; 10] = "/tmp/root/";
-    require_true(|st|::bind_normalized_path(@sroot[..], @trailing_slash[..]).status != |st|::STAGING_OK);
-    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @trailing_slash[..]));
+    require_true(|staging|::bind_normalized_path(@sroot[..], @trailing_slash[..]).status != |staging|::STAGING_OK);
+    require_true(!|staging|::owns_private_staging_root(@sroot[..], true, @trailing_slash[..]));
 
     let traversal: [u8; 26] = "/tmp/root/../../etc/passwd";
-    require_true(|st|::bind_normalized_path(@sroot[..], @traversal[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
-    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @traversal[..]));
+    require_true(|staging|::bind_normalized_path(@sroot[..], @traversal[..]).status == |staging|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+    require_true(!|staging|::owns_private_staging_root(@sroot[..], true, @traversal[..]));
 
     let dot_seg: [u8; 13] = "/tmp/root/./x";
-    require_true(|st|::bind_normalized_path(@sroot[..], @dot_seg[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+    require_true(|staging|::bind_normalized_path(@sroot[..], @dot_seg[..]).status == |staging|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
 
     // 2. normalize_absolute_posix leaves caller buffer untouched on root escape.
     mutable norm_guard: [u8; 16] = [
         88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8
     ];
     let escape_path: [u8; 8] = "/a/../..";
-    let esc_res: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@escape_path[..], @mutable norm_guard[..]);
-    require_true(esc_res.status == |st|::STAGING_PATH_ESCAPES_ROOT && norm_guard[0] == 88u8 && norm_guard[1] == 88u8);
+    let esc_result: |staging|::PathNormalizeResult = |staging|::normalize_absolute_posix(@escape_path[..], @mutable norm_guard[..]);
+    require_true(esc_result.status == |staging|::STAGING_PATH_ESCAPES_ROOT && norm_guard[0] == 88u8 && norm_guard[1] == 88u8);
 
     // 3. push_framed checks combined length before writing the 8-byte length prefix.
-    mutable frame_buf: [u8; 10] = [77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8];
+    mutable frame_buffer: [u8; 10] = [77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8, 77u8];
     let payload4: [u8; 4] = "abcd";
-    let pf_fail: |cb|::WriteResult = |fa|::push_framed(@mutable frame_buf[..], 0, @payload4[..]);
-    require_true(!pf_fail.ok && pf_fail.next_pos == 0 && frame_buf[0] == 77u8 && frame_buf[7] == 77u8);
+    let pf_fail: |codec_bytes|::WriteResult = |filesystem_authority|::push_framed(@mutable frame_buffer[..], 0, @payload4[..]);
+    require_true(!pf_fail.ok && pf_fail.next_pos == 0 && frame_buffer[0] == 77u8 && frame_buffer[7] == 77u8);
 
     // 4. Unknown host tag returns 0 record size instead of falling through to 144.
-    require_true(|gr|::host_layout_record_size(|gr|::HOST_LINUX_X86_64) == 144);
-    require_true(|gr|::host_layout_record_size(|gr|::HOST_LINUX_AARCH64) == 128);
-    require_true(|gr|::host_layout_record_size(|gr|::HOST_MACOS) == 144);
-    require_true(|gr|::host_layout_record_size(|gr|::HOST_WINDOWS_X86_64) == 144);
-    require_true(|gr|::host_layout_record_size(99u8) == 0);
+    require_true(|grants|::host_layout_record_size(|grants|::HOST_LINUX_X86_64) == 144);
+    require_true(|grants|::host_layout_record_size(|grants|::HOST_LINUX_AARCH64) == 128);
+    require_true(|grants|::host_layout_record_size(|grants|::HOST_MACOS) == 144);
+    require_true(|grants|::host_layout_record_size(|grants|::HOST_WINDOWS_X86_64) == 144);
+    require_true(|grants|::host_layout_record_size(99u8) == 0);
 
     // 5. Unsorted metadata rows fail closed in lookup_metadata_row.
     let paths: [u8; 2] = "ba";
-    let unsorted_rows: [|md|::MetadataRowRef; 2] = [
-        |md|::MetadataRowRef {
+    let unsorted_rows: [|metadata|::MetadataRowRef; 2] = [
+        |metadata|::MetadataRowRef {
             path_start: 0,
             path_len: 1,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 1
         },
-        |md|::MetadataRowRef {
+        |metadata|::MetadataRowRef {
             path_start: 1,
             path_len: 1,
-            kind: |md|::ROW_FILE,
+            kind: |metadata|::ROW_FILE,
             executable: false,
             logical_byte_length: 1
         }
     ];
     let key_b: [u8; 1] = "b";
     let key_a: [u8; 1] = "a";
-    require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_b[..]).found);
-    require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_a[..]).found);
+    require_true(!|metadata|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_b[..]).found);
+    require_true(!|metadata|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_a[..]).found);
 }
 
 public machine test_wired_all_filesystem_authority_entrypoints()
     satisfies FilesystemAuthorityTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. filesystem_authority.omg (positive canonical name vs fail-closed unknown)
     let op_ok: u16 = |fae|::fs_auth_operation_from_canonical_name("open");
     let op_bad: u16 = |fae|::fs_auth_operation_from_canonical_name("no_such_op");
-    require_true(op_ok == |fa|::OP_OPEN && op_bad != |fa|::OP_OPEN);
+    require_true(op_ok == |filesystem_authority|::OP_OPEN && op_bad != |filesystem_authority|::OP_OPEN);
 
     // 2. grants.omg (positive non-zero root identity vs fail-closed zero)
     require_true(|fae|::fs_auth_grant_root_identity_is_valid(1u32));
@@ -445,6 +453,6 @@ public machine test_wired_all_filesystem_authority_entrypoints()
     require_true(|fae|::fs_auth_metadata_path_is_canonical("", true));
 
     // 4. staging.omg
-    let lims: |st|::FilesystemSponsorLimits = |fae|::fs_auth_default_sponsor_limits();
+    let lims: |staging|::FilesystemSponsorLimits = |fae|::fs_auth_default_sponsor_limits();
     require_true(lims.maximum_entries > 0u64 && lims.maximum_total_logical_bytes > 0u64);
 }

@@ -147,13 +147,13 @@ impl AbiEncoding {
         offset: u32,
         load: bool,
     ) -> Result<(), AdapterEncodingError> {
-        let regs = if self.win64 {
+        let registers = if self.win64 {
             WIN64_SAVED_GPRS.as_slice()
         } else {
             SAVED_REGISTERS.as_slice()
         };
         let rsp_modrm = if self.win64 { 0xa1 } else { 0xa7 };
-        for (index, register) in regs.iter().copied().enumerate() {
+        for (index, register) in registers.iter().copied().enumerate() {
             let member = offset + 8 * index as u32;
             if register == MachineRegister::X86Rsp {
                 // The ordinary value encoder excludes RSP. Only this private
@@ -346,8 +346,8 @@ fn encode_park(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
     };
     park.extend_from_slice(&prelude);
     abi.expect_phase(&mut park, Phase::Running);
-    for (reg, offset) in slots {
-        pointer_word(&mut park, reg, R::X86R12, offset, false)?;
+    for (register, offset) in slots {
+        pointer_word(&mut park, register, R::X86R12, offset, false)?;
     }
     park.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
     for offset in [l.lease_payload, l.lease_tag, l.execution_stack_top] {
@@ -576,8 +576,8 @@ fn encode_park_lease(abi: AbiEncoding, lease_tag: u64) -> Result<Vec<u8>, Adapte
     };
     park.extend_from_slice(&prelude);
     abi.expect_phase(&mut park, Phase::Running);
-    for (reg, offset) in slots {
-        pointer_word(&mut park, reg, R::X86R12, offset, false)?;
+    for (register, offset) in slots {
+        pointer_word(&mut park, register, R::X86R12, offset, false)?;
     }
     park.extend_from_slice(&tag_mov);
     park.extend_from_slice(&lease_tag.to_le_bytes());
@@ -986,21 +986,21 @@ fn encode_x86_64_split_switch_stub(
     bytes.extend_from_slice(&saved_rsp_off.to_le_bytes());
     let mut offset = 0u32;
     while offset + 8 <= site.outgoing_copy_bytes {
-        let src_off = 8 + shadow + offset;
-        let dst_off = shadow + offset;
+        let source_stack_offset = 8 + shadow + offset;
+        let destination_stack_offset = shadow + offset;
         bytes.extend_from_slice(&[0x4c, 0x8b, 0x94, 0x24]); // mov src_off(%rsp), %r10
-        bytes.extend_from_slice(&src_off.to_le_bytes());
+        bytes.extend_from_slice(&source_stack_offset.to_le_bytes());
         bytes.extend_from_slice(&[0x4d, 0x89, 0x93]); // mov %r10, dst_off(%r11)
-        bytes.extend_from_slice(&dst_off.to_le_bytes());
+        bytes.extend_from_slice(&destination_stack_offset.to_le_bytes());
         offset += 8;
     }
     while offset < site.outgoing_copy_bytes {
-        let src_off = 8 + shadow + offset;
-        let dst_off = shadow + offset;
+        let source_stack_offset = 8 + shadow + offset;
+        let destination_stack_offset = shadow + offset;
         bytes.extend_from_slice(&[0x44, 0x8a, 0x94, 0x24]); // movb src_off(%rsp), %r10b
-        bytes.extend_from_slice(&src_off.to_le_bytes());
+        bytes.extend_from_slice(&source_stack_offset.to_le_bytes());
         bytes.extend_from_slice(&[0x45, 0x88, 0x93]); // movb %r10b, dst_off(%r11)
-        bytes.extend_from_slice(&dst_off.to_le_bytes());
+        bytes.extend_from_slice(&destination_stack_offset.to_le_bytes());
         offset += 1;
     }
     bytes.extend_from_slice(&[0x4c, 0x89, 0xdc]); // mov %r11, %rsp

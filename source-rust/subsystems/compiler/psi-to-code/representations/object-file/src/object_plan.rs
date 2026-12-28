@@ -945,16 +945,16 @@ mod tests {
         let mut target_id = MachineFunctionIdentity::default();
         let mut target_handle = Handle::invalid();
         let dup_id = MachineFunctionIdentity::callback_thunk(caller, 99).expect("valid dup id");
-        for i in 0usize..12 {
-            let identity = if i >= 10 {
+        for thunk_index in 0usize..12 {
+            let identity = if thunk_index >= 10 {
                 dup_id
             } else {
-                MachineFunctionIdentity::callback_thunk(caller, i + 1).expect("valid id")
+                MachineFunctionIdentity::callback_thunk(caller, thunk_index + 1).expect("valid id")
             };
             let handle = object.layout.symbols.insert(SymbolPlan {
-                name: format!("fn_{i}").into(),
+                name: format!("fn_{thunk_index}").into(),
                 section: SymbolSection::Section(SectionKind::Text),
-                offset: i * 16,
+                offset: thunk_index * 16,
                 size: 16,
                 kind: SymbolKind::Function,
             });
@@ -962,7 +962,7 @@ mod tests {
                 identity,
                 symbol: handle,
             });
-            if i == 5 {
+            if thunk_index == 5 {
                 target_id = identity;
                 target_handle = handle;
             }

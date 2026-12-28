@@ -5,9 +5,9 @@
 // (`scalar_terms/scalar_terms.rs`, `scalar_terms/value_queries.rs`,
 //  `scalar_terms/validation/validation.rs`, and `propositions/propositions.rs`) 1:1.
 
-use numerics/integer_carrier.omg as ic;
-use semantic-records/scalars/scalars.omg as sc;
-use semantic-records/scalars/integer_types.omg as it;
+use numerics/integer_carrier.omg;
+use semantic-records/scalars/scalars.omg;
+use semantic-records/scalars/integer_types.omg;
 
 // ScalarTerm node kinds.
 public const ST_BOOLEAN: u8 = 0u8;
@@ -64,10 +64,10 @@ public const PROP_ERR_CONFLICTING_VALUE: u8 = 13u8;
 public const PROP_ERR_CONFLICTING_PLACE: u8 = 14u8;
 
 public data ScalarNode [copy] {
-    int_val: |it|::IntegerVal;
-    int_type: |it|::IntegerType;
-    target_type: |it|::IntegerType;
-    scalar_type: |sc|::ScalarTypeDesc;
+    int_val: |integer_types|::IntegerVal;
+    int_type: |integer_types|::IntegerType;
+    target_type: |integer_types|::IntegerType;
+    scalar_type: |scalars|::ScalarTypeDesc;
     value_id: u64;
     root_place: u64;
     left: u16;
@@ -89,7 +89,7 @@ public data PropNode [copy] {
 
 public data CtxValueEntry [copy] {
     id: u64;
-    scalar_type: |sc|::ScalarTypeDesc;
+    scalar_type: |scalars|::ScalarTypeDesc;
 }
 
 public data CtxPlaceEntry [copy] {
@@ -104,14 +104,14 @@ public data OptBool [copy] {
 
 public data OptTypedInt [copy] {
     some: bool8;
-    int_type: |it|::IntegerType;
-    value: |it|::IntegerVal;
+    int_type: |integer_types|::IntegerType;
+    value: |integer_types|::IntegerVal;
 }
 
 public machine scalar_type_bool(
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
         int_sign: 0u8,
         int_bits: 0u16,
@@ -121,10 +121,10 @@ public machine scalar_type_bool(
 }
 
 public machine scalar_type_from_int(
-    type_entry: |it|::IntegerType
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_INTEGER,
+    type_entry: |integer_types|::IntegerType
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_INTEGER,
         int_carrier: type_entry.carrier,
         int_sign: type_entry.sign,
         int_bits: type_entry.width.bits,
@@ -135,9 +135,9 @@ public machine scalar_type_from_int(
 
 public machine scalar_type_float(
     fmt: u8
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
         int_carrier: 0u8,
         int_sign: 0u8,
         int_bits: 0u16,
@@ -147,8 +147,8 @@ public machine scalar_type_float(
 }
 
 public machine scalar_type_eq(
-    left: |sc|::ScalarTypeDesc,
-    right: |sc|::ScalarTypeDesc
+    left: |scalars|::ScalarTypeDesc,
+    right: |scalars|::ScalarTypeDesc
 ) -> bool8 {
     let outcome: bool8 = match left.kind == right.kind {
         false -> false,
@@ -156,7 +156,8 @@ public machine scalar_type_eq(
             match left.kind {
                 1u8 -> true,
                 2u8 -> left.int_carrier == right.int_carrier && left.int_sign == right.int_sign && left.int_bits == right.int_bits,
-                3u8 -> left.float_format == right.float_format && (left.float_format == |sc|::IEEE_FMT_BINARY32 || left.float_format == |sc|::IEEE_FMT_BINARY64),
+                3u8 ->
+                    left.float_format == right.float_format && (left.float_format == |scalars|::IEEE_FMT_BINARY32 || left.float_format == |scalars|::IEEE_FMT_BINARY64),
                 4u8 -> left.callable_contract_id == right.callable_contract_id,
                 _ -> false
             }
@@ -166,8 +167,8 @@ public machine scalar_type_eq(
 
 public machine scalar_node_type(
     count: @ScalarNode
-) -> |sc|::ScalarTypeDesc {
-    let outcome: |sc|::ScalarTypeDesc = match count.kind {
+) -> |scalars|::ScalarTypeDesc {
+    let outcome: |scalars|::ScalarTypeDesc = match count.kind {
         0u8 -> scalar_type_bool(),
         3u8 -> scalar_type_bool(),
         4u8 -> scalar_type_bool(),
@@ -182,29 +183,29 @@ public machine scalar_node_type(
         12u8 -> scalar_type_from_int(count.target_type),
         13u8 -> scalar_type_from_int(count.target_type),
         16u8 ->
-            match count.scalar_type.float_format == |sc|::IEEE_FMT_BINARY32 {
+            match count.scalar_type.float_format == |scalars|::IEEE_FMT_BINARY32 {
                 true ->
-                    |sc|::ScalarTypeDesc {
-                        kind: |sc|::SCALAR_TYPE_INTEGER,
-                        int_carrier: |sc|::INT_CARRIER_FIXED,
-                        int_sign: |ic|::SIGN_UNSIGNED,
+                    |scalars|::ScalarTypeDesc {
+                        kind: |scalars|::SCALAR_TYPE_INTEGER,
+                        int_carrier: |scalars|::INT_CARRIER_FIXED,
+                        int_sign: |integer_carrier|::SIGN_UNSIGNED,
                         int_bits: 32u16,
                         float_format: 0u8,
                         callable_contract_id: 0u64
                     },
                 false ->
-                    match count.scalar_type.float_format == |sc|::IEEE_FMT_BINARY64 {
+                    match count.scalar_type.float_format == |scalars|::IEEE_FMT_BINARY64 {
                         true ->
-                            |sc|::ScalarTypeDesc {
-                                kind: |sc|::SCALAR_TYPE_INTEGER,
-                                int_carrier: |sc|::INT_CARRIER_FIXED,
-                                int_sign: |ic|::SIGN_UNSIGNED,
+                            |scalars|::ScalarTypeDesc {
+                                kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                int_sign: |integer_carrier|::SIGN_UNSIGNED,
                                 int_bits: 64u16,
                                 float_format: 0u8,
                                 callable_contract_id: 0u64
                             },
                         false ->
-                            |sc|::ScalarTypeDesc {
+                            |scalars|::ScalarTypeDesc {
                                 kind: 0u8,
                                 int_carrier: 0u8,
                                 int_sign: 0u8,
@@ -227,11 +228,11 @@ public machine scalar_node_validate_slice(
     let outcome: u8 = match index < nodes.length {
         false -> PROP_ERR_OUT_OF_BOUNDS,
         true -> {
-            let ty: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[index]);
-            match ty.kind == |sc|::SCALAR_TYPE_CALLABLE {
+            let scalar_type_descriptor: |scalars|::ScalarTypeDesc = scalar_node_type(@nodes[index]);
+            match scalar_type_descriptor.kind == |scalars|::SCALAR_TYPE_CALLABLE {
                 true -> PROP_ERR_OPAQUE_CALLABLE,
                 false ->
-                    match |sc|::scalar_type_is_valid(ty) {
+                    match |scalars|::scalar_type_is_valid(scalar_type_descriptor) {
                         false -> PROP_ERR_TYPE_MISMATCH,
                         true -> check_kind(nodes, index)
                     }
@@ -253,13 +254,13 @@ public machine scalar_node_validate_slice(
             0u8 -> PROP_OK,
             2u8 -> PROP_OK,
             15u8 ->
-                match nodes[index].scalar_type.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && (nodes[index].scalar_type.float_format == |sc|::IEEE_FMT_BINARY32
-                        || nodes[index].scalar_type.float_format == |sc|::IEEE_FMT_BINARY64) {
+                match nodes[index].scalar_type.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && (nodes[index].scalar_type.float_format == |scalars|::IEEE_FMT_BINARY32
+                        || nodes[index].scalar_type.float_format == |scalars|::IEEE_FMT_BINARY64) {
                     true -> PROP_OK,
                     false -> PROP_ERR_TYPE_MISMATCH
                 },
             1u8 ->
-                match |it|::int_type_admits_val(nodes[index].int_type, nodes[index].int_val) {
+                match |integer_types|::int_type_admits_val(nodes[index].int_type, nodes[index].int_val) {
                     true -> PROP_OK,
                     false -> PROP_ERR_LITERAL_OUTSIDE_TYPE
                 },
@@ -267,7 +268,7 @@ public machine scalar_node_validate_slice(
                 match left_bound < index {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true ->
-                        match scalar_node_type(@nodes[left_bound]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                        match scalar_node_type(@nodes[left_bound]).kind == |scalars|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
                             false -> PROP_ERR_TYPE_MISMATCH
                         }
@@ -276,7 +277,7 @@ public machine scalar_node_validate_slice(
                 match left_bound < index && range_value < index {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true ->
-                        match scalar_node_type(@nodes[left_bound]).kind == |sc|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@nodes[range_value]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                        match scalar_node_type(@nodes[left_bound]).kind == |scalars|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@nodes[range_value]).kind == |scalars|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
                             false -> PROP_ERR_TYPE_MISMATCH
                         }
@@ -296,7 +297,7 @@ public machine scalar_node_validate_slice(
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> {
                         let fmt: u8 = nodes[index].scalar_type.float_format;
-                        match (fmt == |sc|::IEEE_FMT_BINARY32 || fmt == |sc|::IEEE_FMT_BINARY64) && scalar_type_eq(
+                        match (fmt == |scalars|::IEEE_FMT_BINARY32 || fmt == |scalars|::IEEE_FMT_BINARY64) && scalar_type_eq(
                                 scalar_node_type(@nodes[left_bound]),
                                 scalar_type_float(fmt)
                             ) {
@@ -312,7 +313,7 @@ public machine scalar_node_validate_slice(
 
     machine check_same_int(
         nodes: @[ScalarNode],
-        it_ty: |it|::IntegerType,
+        it_ty: |integer_types|::IntegerType,
         left_bound: u64,
         range_value: u64,
         index: u64
@@ -322,7 +323,7 @@ public machine scalar_node_validate_slice(
         let outcome: u8 = match left_bound < index && range_value < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(it_ty);
+                let exp: |scalars|::ScalarTypeDesc = scalar_type_from_int(it_ty);
                 match scalar_type_eq(scalar_node_type(@nodes[left_bound]), exp) && scalar_type_eq(scalar_node_type(@nodes[range_value]), exp) {
                     true -> PROP_OK,
                     false -> PROP_ERR_TYPE_MISMATCH
@@ -334,7 +335,7 @@ public machine scalar_node_validate_slice(
 
     machine check_exact_add(
         nodes: @[ScalarNode],
-        res_ty: |it|::IntegerType,
+        res_ty: |integer_types|::IntegerType,
         left_bound: u64,
         range_value: u64,
         index: u64
@@ -344,11 +345,11 @@ public machine scalar_node_validate_slice(
         let outcome: u8 = match left_bound < index && range_value < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[left_bound]);
-                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[range_value]);
-                let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(res_ty);
-                let count: |sc|::ScalarTypeDesc = scalar_type_from_int(|it|::int_type_width_binder());
-                match |it|::int_type_is_address(res_ty) {
+                let lt: |scalars|::ScalarTypeDesc = scalar_node_type(@nodes[left_bound]);
+                let rt: |scalars|::ScalarTypeDesc = scalar_node_type(@nodes[range_value]);
+                let exp: |scalars|::ScalarTypeDesc = scalar_type_from_int(res_ty);
+                let count: |scalars|::ScalarTypeDesc = scalar_type_from_int(|integer_types|::int_type_width_binder());
+                match |integer_types|::int_type_is_address(res_ty) {
                     true ->
                         match (scalar_type_eq(lt, exp) && scalar_type_eq(rt, count)) || (scalar_type_eq(lt, count) && scalar_type_eq(rt, exp)) {
                             true -> PROP_OK,
@@ -367,14 +368,14 @@ public machine scalar_node_validate_slice(
 
     machine check_word_pair(
         nodes: @[ScalarNode],
-        it_ty: |it|::IntegerType,
+        it_ty: |integer_types|::IntegerType,
         left_bound: u64,
         range_value: u64,
         index: u64
     ) -> u8
         requires index < nodes.length
     {
-        let outcome: u8 = match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
+        let outcome: u8 = match |integer_types|::int_type_is_unbounded(it_ty) || |integer_types|::int_type_is_address(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false -> check_same_int(nodes, it_ty, left_bound, range_value, index)
         };
@@ -383,13 +384,13 @@ public machine scalar_node_validate_slice(
 
     machine check_word_not(
         nodes: @[ScalarNode],
-        it_ty: |it|::IntegerType,
+        it_ty: |integer_types|::IntegerType,
         left_bound: u64,
         index: u64
     ) -> u8
         requires index < nodes.length
     {
-        let outcome: u8 = match |it|::int_type_is_unbounded(it_ty) {
+        let outcome: u8 = match |integer_types|::int_type_is_unbounded(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false ->
                 match left_bound < index {
@@ -406,8 +407,8 @@ public machine scalar_node_validate_slice(
 
     machine check_widen(
         nodes: @[ScalarNode],
-        source: |it|::IntegerType,
-        destination: |it|::IntegerType,
+        source: |integer_types|::IntegerType,
+        destination: |integer_types|::IntegerType,
         left_bound: u64,
         index: u64
     ) -> u8
@@ -416,7 +417,10 @@ public machine scalar_node_validate_slice(
         let outcome: u8 = match left_bound < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
-                match |it|::int_type_can_widen_to(source, destination) && scalar_type_eq(scalar_node_type(@nodes[left_bound]), scalar_type_from_int(source)) {
+                match |integer_types|::int_type_can_widen_to(source, destination) && scalar_type_eq(
+                        scalar_node_type(@nodes[left_bound]),
+                        scalar_type_from_int(source)
+                    ) {
                     true -> PROP_OK,
                     false -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
@@ -426,8 +430,8 @@ public machine scalar_node_validate_slice(
 
     machine check_exact_cast(
         nodes: @[ScalarNode],
-        source: |it|::IntegerType,
-        destination: |it|::IntegerType,
+        source: |integer_types|::IntegerType,
+        destination: |integer_types|::IntegerType,
         left_bound: u64,
         index: u64
     ) -> u8
@@ -436,7 +440,7 @@ public machine scalar_node_validate_slice(
         let outcome: u8 = match left_bound < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
-                match |it|::int_type_can_exact_cast_to(source, destination) && scalar_type_eq(
+                match |integer_types|::int_type_can_exact_cast_to(source, destination) && scalar_type_eq(
                         scalar_node_type(@nodes[left_bound]),
                         scalar_type_from_int(source)
                     ) {
@@ -460,8 +464,8 @@ public machine scalar_node_validate_slice(
                 match left_bound < index {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> {
-                        let depth: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[left_bound]);
-                        match depth.kind == |sc|::SCALAR_TYPE_INTEGER && depth.int_carrier != |sc|::INT_CARRIER_ADDRESS {
+                        let depth: |scalars|::ScalarTypeDesc = scalar_node_type(@nodes[left_bound]);
+                        match depth.kind == |scalars|::SCALAR_TYPE_INTEGER && depth.int_carrier != |scalars|::INT_CARRIER_ADDRESS {
                             true -> PROP_OK,
                             false -> PROP_ERR_STRUCTURAL_READ_INDEX
                         }
@@ -524,8 +528,8 @@ public machine scalar_arena_eval_all_into(
     ) -> OptTypedInt {
         OptTypedInt {
             some: false,
-            int_type: |it|::int_type_width_binder(),
-            value: |it|::int_val_u(0u64)
+            int_type: |integer_types|::int_type_width_binder(),
+            value: |integer_types|::int_val_u(0u64)
         }
     }
 
@@ -595,20 +599,20 @@ public machine scalar_arena_eval_all_into(
             false -> none_int(),
             true -> {
                 let operation: OptTypedInt = out_ints[left_bound];
-                match operation.some && |it|::int_type_eq(operation.int_type, nodes[index].int_type) {
+                match operation.some && |integer_types|::int_type_eq(operation.int_type, nodes[index].int_type) {
                     false -> none_int(),
                     true -> {
-                        let outcome: |it|::OptIntegerVal = match key {
-                            11u8 -> |it|::int_type_bitwise_not(nodes[index].int_type, operation.value),
-                            12u8 -> |it|::int_type_widen_val(nodes[index].int_type, nodes[index].target_type, operation.value),
-                            _ -> |it|::int_type_exact_cast_val(nodes[index].int_type, nodes[index].target_type, operation.value)
+                        let outcome: |integer_types|::OptIntegerVal = match key {
+                            11u8 -> |integer_types|::int_type_bitwise_not(nodes[index].int_type, operation.value),
+                            12u8 -> |integer_types|::int_type_widen_val(nodes[index].int_type, nodes[index].target_type, operation.value),
+                            _ -> |integer_types|::int_type_exact_cast_val(nodes[index].int_type, nodes[index].target_type, operation.value)
                         };
-                        let out_ty: |it|::IntegerType = match key == 11u8 {
+                        let output_type: |integer_types|::IntegerType = match key == 11u8 {
                             true -> nodes[index].int_type,
                             false -> nodes[index].target_type
                         };
                         match outcome.some {
-                            true -> OptTypedInt { some: true, int_type: out_ty, value: outcome.value },
+                            true -> OptTypedInt { some: true, int_type: output_type, value: outcome.value },
                             false -> none_int()
                         }
                     }
@@ -633,13 +637,16 @@ public machine scalar_arena_eval_all_into(
             true -> {
                 let lv: OptTypedInt = out_ints[left_bound];
                 let rv: OptTypedInt = out_ints[range_value];
-                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, nodes[index].int_type) && |it|::int_type_eq(rv.int_type, nodes[index].int_type) {
+                match lv.some && rv.some && |integer_types|::int_type_eq(lv.int_type, nodes[index].int_type) && |integer_types|::int_type_eq(
+                        rv.int_type,
+                        nodes[index].int_type
+                    ) {
                     false -> none_int(),
                     true -> {
-                        let outcome: |it|::OptIntegerVal = match key {
-                            8u8 -> |it|::int_type_exact_add(nodes[index].int_type, lv.value, rv.value),
-                            9u8 -> |it|::int_type_wrapping_add(nodes[index].int_type, lv.value, rv.value),
-                            _ -> |it|::int_type_wrapping_sub(nodes[index].int_type, lv.value, rv.value)
+                        let outcome: |integer_types|::OptIntegerVal = match key {
+                            8u8 -> |integer_types|::int_type_exact_add(nodes[index].int_type, lv.value, rv.value),
+                            9u8 -> |integer_types|::int_type_wrapping_add(nodes[index].int_type, lv.value, rv.value),
+                            _ -> |integer_types|::int_type_wrapping_sub(nodes[index].int_type, lv.value, rv.value)
                         };
                         match outcome.some {
                             true -> OptTypedInt {
@@ -705,17 +712,17 @@ public machine scalar_arena_eval_all_into(
             true -> {
                 let lv: OptTypedInt = out_ints[left_bound];
                 let rv: OptTypedInt = out_ints[range_value];
-                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, nodes[index].int_type) {
+                match lv.some && rv.some && |integer_types|::int_type_eq(lv.int_type, nodes[index].int_type) {
                     false -> none_bool(),
                     true -> {
-                        let cmp: u8 = |it|::int_type_compare_with(lv.int_type, lv.value, rv.int_type, rv.value);
-                        match cmp == |it|::INT_CMP_INVALID {
+                        let cmp: u8 = |integer_types|::int_type_compare_with(lv.int_type, lv.value, rv.int_type, rv.value);
+                        match cmp == |integer_types|::INT_CMP_INVALID {
                             true -> none_bool(),
                             false ->
                                 match key {
-                                    5u8 -> OptBool { some: true, value: cmp == |it|::INT_CMP_EQ },
-                                    6u8 -> OptBool { some: true, value: cmp == |it|::INT_CMP_LT },
-                                    _ -> OptBool { some: true, value: cmp != |it|::INT_CMP_GT }
+                                    5u8 -> OptBool { some: true, value: cmp == |integer_types|::INT_CMP_EQ },
+                                    6u8 -> OptBool { some: true, value: cmp == |integer_types|::INT_CMP_LT },
+                                    _ -> OptBool { some: true, value: cmp != |integer_types|::INT_CMP_GT }
                                 }
                         }
                     }
@@ -806,12 +813,12 @@ public machine prop_node_validate_slice(
         let outcome: u8 = match left_bound < scalars.length && range_value < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[left_bound]);
-                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[range_value]);
+                let lt: |scalars|::ScalarTypeDesc = scalar_node_type(@scalars[left_bound]);
+                let rt: |scalars|::ScalarTypeDesc = scalar_node_type(@scalars[range_value]);
                 match scalar_type_eq(lt, rt) {
                     false -> PROP_ERR_TYPE_MISMATCH,
                     true ->
-                        match lt.kind == |sc|::SCALAR_TYPE_INTEGER {
+                        match lt.kind == |scalars|::SCALAR_TYPE_INTEGER {
                             true -> PROP_OK,
                             false -> PROP_ERR_ORDERED_REQUIRES_INT
                         }
@@ -868,11 +875,11 @@ public machine prop_node_validate_slice(
         let outcome: u8 = match left < scalars.length && right < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[left]);
-                let tb: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[right]);
-                let ok_a: bool8 = ta.kind == |sc|::SCALAR_TYPE_INTEGER && ta.int_carrier == |sc|::INT_CARRIER_FIXED && ta.int_sign == |ic|::SIGN_UNSIGNED
+                let ta: |scalars|::ScalarTypeDesc = scalar_node_type(@scalars[left]);
+                let tb: |scalars|::ScalarTypeDesc = scalar_node_type(@scalars[right]);
+                let ok_a: bool8 = ta.kind == |scalars|::SCALAR_TYPE_INTEGER && ta.int_carrier == |scalars|::INT_CARRIER_FIXED && ta.int_sign == |integer_carrier|::SIGN_UNSIGNED
                     && ta.int_bits == a_bits;
-                let ok_b: bool8 = tb.kind == |sc|::SCALAR_TYPE_INTEGER && tb.int_carrier == |sc|::INT_CARRIER_FIXED && tb.int_sign == |ic|::SIGN_UNSIGNED
+                let ok_b: bool8 = tb.kind == |scalars|::SCALAR_TYPE_INTEGER && tb.int_carrier == |scalars|::INT_CARRIER_FIXED && tb.int_sign == |integer_carrier|::SIGN_UNSIGNED
                     && tb.int_bits == b_bits;
                 match ok_a && ok_b {
                     true -> PROP_OK,
@@ -889,7 +896,7 @@ public machine prop_context_insert_value_into(
     values: @mutable [CtxValueEntry],
     value_len: @mutable u64,
     id: u64,
-    scalar_type: |sc|::ScalarTypeDesc
+    scalar_type: |scalars|::ScalarTypeDesc
 ) -> u8 {
     let cur_len: u64 = $value_len;
     transition cur_len <= values.length {
@@ -902,7 +909,7 @@ public machine prop_context_insert_value_into(
         value_len: @mutable u64,
         cur_len: u64,
         id: u64,
-        scalar_type: |sc|::ScalarTypeDesc,
+        scalar_type: |scalars|::ScalarTypeDesc,
         value_index: u64
     ) -> u8
         requires cur_len <= values.length && value_index <= cur_len
@@ -1012,7 +1019,7 @@ public machine prop_context_check_scalar_slice(
     machine find_val(
         values: @[CtxValueEntry],
         id: u64,
-        expected: |sc|::ScalarTypeDesc,
+        expected: |scalars|::ScalarTypeDesc,
         value_index: u64
     ) -> u8
         requires value_index <= values.length
@@ -1619,8 +1626,8 @@ public machine prop_same_commutative_into(
                                             true -> {
                                                 let new_mask: u64 = mask_set_bit(field_value.matched_right_mask, ii);
                                                 let next_oi: u64 = oi + 1u64;
-                                                let next_l_idx: u64 = ls + next_oi;
-                                                match next_oi < lc && next_l_idx < prop_children.length {
+                                                let next_left_index: u64 = ls + next_oi;
+                                                match next_oi < lc && next_left_index < prop_children.length {
                                                     true -> {
                                                         frames[top].outer_idx = next_oi as u16;
                                                         frames[top].inner_idx = 0u16;
@@ -1628,7 +1635,7 @@ public machine prop_same_commutative_into(
                                                         enter_pair(
                                                             prop_nodes,
                                                             prop_children,
-                                                            prop_children[next_l_idx] as u64,
+                                                            prop_children[next_left_index] as u64,
                                                             prop_children[rs] as u64,
                                                             frames,
                                                             frame_len,
@@ -1652,8 +1659,8 @@ public machine prop_same_commutative_into(
                                                                 ),
                                                             false -> {
                                                                 let first_unmatched: u64 = next_unmatched_right(new_mask, 0u64, rc);
-                                                                let first_r_idx: u64 = rs + first_unmatched;
-                                                                match first_unmatched < rc && first_r_idx < prop_children.length {
+                                                                let first_right_index: u64 = rs + first_unmatched;
+                                                                match first_unmatched < rc && first_right_index < prop_children.length {
                                                                     false ->
                                                                         resume_frame(
                                                                             prop_nodes,
@@ -1673,7 +1680,7 @@ public machine prop_same_commutative_into(
                                                                         enter_pair(
                                                                             prop_nodes,
                                                                             prop_children,
-                                                                            prop_children[first_r_idx] as u64,
+                                                                            prop_children[first_right_index] as u64,
                                                                             prop_children[ls] as u64,
                                                                             frames,
                                                                             frame_len,
@@ -1719,8 +1726,8 @@ public machine prop_same_commutative_into(
                                                     false -> rc
                                                 };
                                                 let next_unmatched: u64 = next_unmatched_right(field_value.matched_right_mask, next_start, rc);
-                                                let next_r_idx: u64 = rs + next_unmatched;
-                                                match next_unmatched < rc && next_r_idx < prop_children.length {
+                                                let next_right_index: u64 = rs + next_unmatched;
+                                                match next_unmatched < rc && next_right_index < prop_children.length {
                                                     false ->
                                                         resume_frame(prop_nodes, prop_children, true, frames, top, left_stack, right_stack, rem_steps - 1u64),
                                                     true -> {
@@ -1729,7 +1736,7 @@ public machine prop_same_commutative_into(
                                                         enter_pair(
                                                             prop_nodes,
                                                             prop_children,
-                                                            prop_children[next_r_idx] as u64,
+                                                            prop_children[next_right_index] as u64,
                                                             prop_children[ls] as u64,
                                                             frames,
                                                             frame_len,

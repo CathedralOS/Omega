@@ -24,9 +24,9 @@ fn domain_block<'a>(report: &'a str, domain_path: &str) -> &'a str {
 
 #[test]
 fn review_lists_domain_issuance_and_uses_including_reaches_none_parameter_only() {
-    let dir = TemporaryDirectory::create("review-domain-uses-and-issuance", false).unwrap();
+    let directory = TemporaryDirectory::create("review-domain-uses-and-issuance", false).unwrap();
     fs::write(
-        dir.path().join("build.omg"),
+        directory.path().join("build.omg"),
         r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "tickets" };
@@ -35,7 +35,7 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
     fs::write(
-        dir.path().join("main.omg"),
+        directory.path().join("main.omg"),
         r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 
@@ -85,7 +85,7 @@ reaches none {
     .unwrap();
 
     let output = project::omega(
-        dir.path(),
+        directory.path(),
         &["packages", "audit", "--offline", "--target", "linux_x86_64"],
     );
     let report = String::from_utf8(output.stdout).unwrap();
@@ -98,14 +98,14 @@ reaches none {
 
     // 1. Domain used ONLY in a parameter type of a `reaches none` machine appears
     //    with its restricted issuance and its parameter use.
-    let param_only = domain_block(&report, "path(main.omg::Ticket::ParamOnly)");
+    let parameter_only = domain_block(&report, "path(main.omg::Ticket::ParamOnly)");
     assert!(
-        param_only.contains("restricted issuance")
-            && param_only.contains(r#"machine "tickets"::"main.omg::mint_param""#)
-            && param_only
+        parameter_only.contains("restricted issuance")
+            && parameter_only.contains(r#"machine "tickets"::"main.omg::mint_param""#)
+            && parameter_only
                 .contains(r#"used in parameter of "tickets"::"main.omg::accept_param_only""#)
-            && !param_only.contains("finding: unrestricted issuance"),
-        "{param_only}"
+            && !parameter_only.contains("finding: unrestricted issuance"),
+        "{parameter_only}"
     );
 
     // 2. Stamped domain lists parameter (boundary), result, and field uses, and
@@ -153,9 +153,9 @@ reaches none {
 
 #[test]
 fn review_highlights_restricted_to_unrestricted_domain_issuance_change() {
-    let dir = TemporaryDirectory::create("review-domain-issuance-regression", false).unwrap();
+    let directory = TemporaryDirectory::create("review-domain-issuance-regression", false).unwrap();
     fs::write(
-        dir.path().join("build.omg"),
+        directory.path().join("build.omg"),
         r#"machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "tickets" };
 }"#,
@@ -173,11 +173,15 @@ public domain Ticket::Alias = Ticket::Stamped;
 machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
-    fs::write(dir.path().join("main.omg"), restricted_issuance_source).unwrap();
+    fs::write(
+        directory.path().join("main.omg"),
+        restricted_issuance_source,
+    )
+    .unwrap();
 
     // Lock v1 with restricted issuance.
     let (accepted, diagnostic) = project::status(&project::omega(
-        dir.path(),
+        directory.path(),
         &[
             "packages",
             "update",
@@ -187,7 +191,7 @@ public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number 
         ],
     ));
     assert!(accepted, "locking v1 failed: {diagnostic}");
-    let lock = fs::read_to_string(dir.path().join("omega.lock")).unwrap();
+    let lock = fs::read_to_string(directory.path().join("omega.lock")).unwrap();
     assert!(lock.contains("row domain_issuance"), "{lock}");
 
     // Change v2 so Ticket::Stamped becomes unrestricted (and so do its child and alias).
@@ -210,10 +214,14 @@ OpenAccess satisfies |layout|::AccessPolicy {
 machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
-    fs::write(dir.path().join("main.omg"), unrestricted_issuance_source).unwrap();
+    fs::write(
+        directory.path().join("main.omg"),
+        unrestricted_issuance_source,
+    )
+    .unwrap();
 
     let output = project::omega(
-        dir.path(),
+        directory.path(),
         &["packages", "audit", "--offline", "--target", "linux_x86_64"],
     );
     let report = String::from_utf8(output.stdout).unwrap();

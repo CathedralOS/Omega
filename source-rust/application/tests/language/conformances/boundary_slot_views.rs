@@ -106,17 +106,20 @@ fn machines_named<'a>(module: &'a TerminalModule, suffix: &str) -> Vec<&'a Termi
         .machines
         .iter()
         .filter(|machine| {
-            machine.declaration.as_ref().is_some_and(|decl| {
+            machine.declaration.as_ref().is_some_and(|declaration| {
                 module
                     .identities
-                    .text(decl.machine.identity())
+                    .text(declaration.machine.identity())
                     .is_some_and(matches_name)
-                    || decl.specialization.as_ref().is_some_and(|spec| {
-                        module
-                            .identities
-                            .text(spec.template.identity())
-                            .is_some_and(matches_name)
-                    })
+                    || declaration
+                        .specialization
+                        .as_ref()
+                        .is_some_and(|specialization| {
+                            module
+                                .identities
+                                .text(specialization.template.identity())
+                                .is_some_and(matches_name)
+                        })
             })
         })
         .collect()
@@ -399,8 +402,10 @@ machine build(builder: @mutable BuildPlan) {{
         .boundary_machines
         .iter()
         .filter_map(|row| {
-            let decl = row.declaration.as_ref()?;
-            module.identities.text(decl.source.machine.identity())
+            let declaration = row.declaration.as_ref()?;
+            module
+                .identities
+                .text(declaration.source.machine.identity())
         })
         .collect();
     let wall_boundaries: Vec<_> = boundary_owners
@@ -428,7 +433,7 @@ machine build(builder: @mutable BuildPlan) {{
 /// signatures rejects.
 #[test]
 fn case_5_unrelated_trait_with_matching_signatures_rejects() {
-    let arg_source = format!(
+    let argument_source = format!(
         r#"{CLOCK_PRELUDE}
 trait OtherClockOps<S> {{
     machine now(state: @mutable S) -> u64
@@ -447,9 +452,9 @@ machine entry() reaches TimeObservation {{
 }}
 "#
     );
-    let (ok, report) = check_source("bsv-case-5-arg", &arg_source);
+    let (command_succeeded, report) = check_source("bsv-case-5-arg", &argument_source);
     assert!(
-        !ok,
+        !command_succeeded,
         "unrelated trait with matching signatures must reject as static argument"
     );
     assert!(!report.is_empty());
@@ -465,9 +470,9 @@ trait OtherClockOps<S> {{
 const BadView: OtherClockOps<NoState> = WallClock;
 "#
     );
-    let (ok, report) = check_source("bsv-case-5-const", &const_source);
+    let (command_succeeded, report) = check_source("bsv-case-5-const", &const_source);
     assert!(
-        !ok,
+        !command_succeeded,
         "unrelated trait with matching signatures must reject in const annotation"
     );
     assert!(!report.is_empty());
@@ -488,9 +493,9 @@ trait OpenReachClock<S> {
 
 boundary trait BadWallClock: OpenReachClock<NoState> {}
 "#;
-    let (ok, report) = check_source("bsv-case-6-reaches", open_reaches);
+    let (command_succeeded, report) = check_source("bsv-case-6-reaches", open_reaches);
     assert!(
-        !ok && report.contains("reaches") && report.contains("BadWallClock"),
+        !command_succeeded && report.contains("reaches") && report.contains("BadWallClock"),
         "missing reaches on inherited parent must reject at BadWallClock declaration: {report}"
     );
 
@@ -505,9 +510,9 @@ trait NonCrashingClock<S> {
 
 boundary trait GoodWallClock: NonCrashingClock<NoState> {}
 "#;
-    let (ok, report) = check_source("bsv-case-6-non-crashing", closed_non_crashing);
+    let (command_succeeded, report) = check_source("bsv-case-6-non-crashing", closed_non_crashing);
     assert!(
-        ok,
+        command_succeeded,
         "omitting crashes on inherited parent is closed non-crashing by default: {report}"
     );
 }
@@ -606,9 +611,9 @@ machine make_holder() -> Holder {{
 }}
 "#
     );
-    let (ok, report) = check_source("bsv-case-8-slot", &direct_slot);
+    let (command_succeeded, report) = check_source("bsv-case-8-slot", &direct_slot);
     assert!(
-        !ok && report.contains("proxy"),
+        !command_succeeded && report.contains("proxy"),
         "placing boundary slot view in runtime record must reject and name the proxy route: {report}"
     );
 
@@ -622,9 +627,9 @@ machine make_holder() -> Holder {{
 }}
 "#
     );
-    let (ok, report) = check_source("bsv-case-8-const", &via_const);
+    let (command_succeeded, report) = check_source("bsv-case-8-const", &via_const);
     assert!(
-        !ok && report.contains("proxy"),
+        !command_succeeded && report.contains("proxy"),
         "placing const boundary slot view in runtime record must reject and name the proxy route: {report}"
     );
 }
@@ -713,7 +718,7 @@ public ProviderB satisfies WallClock {
     }
 }
 "#;
-    let app_source = r#"
+    let application_source = r#"
 use {clock_kit}/main.omg as kit;
 
 machine entry() reaches none {
@@ -727,13 +732,13 @@ machine entry() reaches none {
     let scratch = project::stage(
         "bsv-case-9-psi",
         &[
-            ("main.omg", app_source),
+            ("main.omg", application_source),
             ("kit/main.omg", kit_source),
             ("kit/build.omg", kit_build),
         ],
     );
     let emit_with_provider = |artifact_name: &str, provider: &str| -> TerminalModule {
-        let app_build = format!(
+        let application_build = format!(
             r#"use main.omg as app;
 use {{clock_kit}}/main.omg as kit;
 use {{omega}}/build/dependency.omg;
@@ -745,7 +750,7 @@ machine build(builder: @mutable BuildPlan) {{
     Build::bind(builder, {target}::ProgramEntry, |app|::entry);
 }}"#
         );
-        std::fs::write(scratch.path().join("build.omg"), &app_build).unwrap();
+        std::fs::write(scratch.path().join("build.omg"), &application_build).unwrap();
         let artifact = scratch.path().join(artifact_name);
         let output = project::omega(
             scratch.path(),
@@ -771,55 +776,55 @@ machine build(builder: @mutable BuildPlan) {{
     assert_eq!(stamps_a.len(), 1);
     assert_eq!(stamps_b.len(), 1);
 
-    let decl_a: &CheckedMachineDeclaration = stamps_a[0].declaration.as_ref().unwrap();
-    let decl_b: &CheckedMachineDeclaration = stamps_b[0].declaration.as_ref().unwrap();
+    let declaration_a: &CheckedMachineDeclaration = stamps_a[0].declaration.as_ref().unwrap();
+    let declaration_b: &CheckedMachineDeclaration = stamps_b[0].declaration.as_ref().unwrap();
     assert_eq!(
-        decl_a
+        declaration_a
             .specialization
             .as_ref()
             .map(|specialization| specialization.commitment),
-        decl_b
+        declaration_b
             .specialization
             .as_ref()
             .map(|specialization| specialization.commitment),
         "switching selected provider must keep specialization commitment unchanged"
     );
     assert_eq!(
-        module_a.identities.text(decl_a.semantic_declaration),
-        module_b.identities.text(decl_b.semantic_declaration),
+        module_a.identities.text(declaration_a.semantic_declaration),
+        module_b.identities.text(declaration_b.semantic_declaration),
         "semantic_declaration changed"
     );
     assert_eq!(
-        module_a.identities.text(decl_a.callable),
-        module_b.identities.text(decl_b.callable),
+        module_a.identities.text(declaration_a.callable),
+        module_b.identities.text(declaration_b.callable),
         "callable changed"
     );
     assert_eq!(
-        decl_a.contract, decl_b.contract,
+        declaration_a.contract, declaration_b.contract,
         "contract commitment changed"
     );
     assert!(
-        decl_a.same_identity_as(&module_a.identities, decl_b, &module_b.identities),
+        declaration_a.same_identity_as(&module_a.identities, declaration_b, &module_b.identities),
         "switching selected provider must keep stamp<NoState, WallClock> identity unchanged:\nA machine={:?} state={:?} spec={:?}\nB machine={:?} state={:?} spec={:?}",
-        module_a.identities.text(decl_a.machine.identity()),
-        module_a.identities.text(decl_a.state.identity()),
-        decl_a.specialization,
-        module_b.identities.text(decl_b.machine.identity()),
-        module_b.identities.text(decl_b.state.identity()),
-        decl_b.specialization,
+        module_a.identities.text(declaration_a.machine.identity()),
+        module_a.identities.text(declaration_a.state.identity()),
+        declaration_a.specialization,
+        module_b.identities.text(declaration_b.machine.identity()),
+        module_b.identities.text(declaration_b.state.identity()),
+        declaration_b.specialization,
     );
 
     let providers_a: Vec<&str> = module_a
         .interfaces
         .provider_selections
         .iter()
-        .filter_map(|sel| module_a.identities.text(sel.provider_declaration))
+        .filter_map(|selection| module_a.identities.text(selection.provider_declaration))
         .collect();
     let providers_b: Vec<&str> = module_b
         .interfaces
         .provider_selections
         .iter()
-        .filter_map(|sel| module_b.identities.text(sel.provider_declaration))
+        .filter_map(|selection| module_b.identities.text(selection.provider_declaration))
         .collect();
     assert_ne!(
         providers_a, providers_b,

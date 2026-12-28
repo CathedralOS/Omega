@@ -327,7 +327,7 @@ fn check_prepared_machine(
         || lowered
             .boundary_invocations()
             .any(|call| !call.requirement_obligations.is_empty());
-    let layout_calls_vec = if has_call_requirements {
+    let layout_call_conditions = if has_call_requirements {
         terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
@@ -372,7 +372,7 @@ fn check_prepared_machine(
     } else {
         Vec::new()
     };
-    let mut layout_conditions = layout_calls_vec.iter().peekable();
+    let mut layout_conditions = layout_call_conditions.iter().peekable();
     let mut target_ranges = if module.scalars.scalar_applications.declarations().is_empty() {
         Vec::new()
     } else {

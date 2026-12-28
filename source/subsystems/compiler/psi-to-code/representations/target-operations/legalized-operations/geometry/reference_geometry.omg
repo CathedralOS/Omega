@@ -4,7 +4,7 @@
 // `collection_views.rs`, `field_access.rs`, and `scalar_codecs.rs` 1:1.
 
 use {target_vocabulary}/operations.omg as ops;
-use structural/structural_inputs.omg as si;
+use structural/structural_inputs.omg;
 
 // StructuralMultiplicity tags (matching `terminal_psi::StructuralMultiplicity`).
 public const MULT_UNRESTRICTED: u8 = 0u8;
@@ -60,7 +60,7 @@ public data CollectionWindowResult [copy] {
 machine is_valid_borrow_access(
     access: u8
 ) -> bool8 {
-    access == |ops|::ACCESS_SHARED || access == |ops|::ACCESS_EXCLUSIVE || access == |si|::ACCESS_WRITE_ONLY_BORROW
+    access == |ops|::ACCESS_SHARED || access == |ops|::ACCESS_EXCLUSIVE || access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_power_of_two_u64(
@@ -79,10 +79,10 @@ public machine borrow_crossing_admissible(
         true -> false,
         false -> {
             let access_ok: bool8 = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
-                || requested_access == |si|::ACCESS_WRITE_ONLY_BORROW));
+                || requested_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW));
             match access_ok {
                 false -> false,
-                true -> !(granted_access == |si|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
+                true -> !(granted_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
             }
         }
     };
@@ -100,10 +100,10 @@ public machine bounded_byte_borrow_access_valid(
 ) -> bool8 {
     let shared_owned_storage: bool8 = !owned && source_access == |ops|::ACCESS_OWNED && arg_access == |ops|::ACCESS_SHARED;
     let pair_ok: bool8 = shared_owned_storage || (source_access == |ops|::ACCESS_EXCLUSIVE && (arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE
-        || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED) || (source_access == |si|::ACCESS_WRITE_ONLY_BORROW
-        && arg_access == |si|::ACCESS_WRITE_ONLY_BORROW);
+        || arg_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW)) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED)
+        || (source_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW && arg_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW);
     let quals_ok: bool8 = !has_proj_quals && !((owned || arg_access != |ops|::ACCESS_SHARED) && has_quals);
-    let write_only_ok: bool8 = owned || arg_access != |si|::ACCESS_WRITE_ONLY_BORROW;
+    let write_only_ok: bool8 = owned || arg_access != |structural_inputs|::ACCESS_WRITE_ONLY_BORROW;
     pair_ok && source_mult == MULT_UNRESTRICTED && quals_ok && write_only_ok
 }
 
@@ -115,12 +115,13 @@ public machine collection_view_access_valid(
     activation_claim_bytes: bool8
 ) -> bool8 {
     let reading_pair: bool8 = arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE;
-    let mutating_pair: bool8 = arg_access == |ops|::ACCESS_EXCLUSIVE || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW;
+    let mutating_pair: bool8 = arg_access == |ops|::ACCESS_EXCLUSIVE || arg_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW;
     let access_ok: bool8 = (source_access == |ops|::ACCESS_EXCLUSIVE && reading_pair) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED)
         || (source_access == |ops|::ACCESS_OWNED && (arg_access == |ops|::ACCESS_SHARED || mutating_pair));
     let mult_valid: bool8 = source_mult <= MULT_LINEAR;
     let mult_ok: bool8 = source_mult == MULT_UNRESTRICTED || (source_mult == MULT_AFFINE && source_access == |ops|::ACCESS_OWNED && reading_pair)
-        || (source_mult == MULT_AFFINE && (source_access == |ops|::ACCESS_EXCLUSIVE || source_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || activation_claim_bytes;
+        || (source_mult == MULT_AFFINE && (source_access == |ops|::ACCESS_EXCLUSIVE || source_access == |structural_inputs|::ACCESS_WRITE_ONLY_BORROW))
+        || activation_claim_bytes;
     access_ok && mult_valid && mult_ok
 }
 
@@ -130,11 +131,11 @@ public machine scalar_access_within_storage(
     root_byte_size: u32,
     offset: u32,
     bytes: u32,
-    elements: @[|si|::RuntimeElement]
+    elements: @[|structural_inputs|::RuntimeElement]
 ) -> bool8 {
     transition root_is_descriptor_frame {
         true -> true,
-        false -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
+        false -> |structural_inputs|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
     }
 }
 
@@ -167,10 +168,10 @@ public machine whole_representation_length_scale(
 public machine apply_borrowed_element_index(
     geom: ReferenceSourceGeometry,
     slots: @mutable [PointerSlot],
-    elements: @mutable [|si|::RuntimeElement],
+    elements: @mutable [|structural_inputs|::RuntimeElement],
     fixed_offset: u32,
     has_selector: bool8,
-    sel_el: |si|::RuntimeElement
+    sel_el: |structural_inputs|::RuntimeElement
 ) -> ApplyBorrowedResult
     requires geom.pointer_slot_count < slots.length
     requires geom.element_count <= elements.length
@@ -285,7 +286,7 @@ public machine apply_borrowed_element_index(
     }
 
     machine shift_elements_right(
-        elements: @mutable [|si|::RuntimeElement],
+        elements: @mutable [|structural_inputs|::RuntimeElement],
         index: u64
     )
         requires index < elements.length
@@ -303,10 +304,10 @@ public machine apply_borrowed_element_index(
     machine finish(
         geom: ReferenceSourceGeometry,
         slots: @mutable [PointerSlot],
-        elements: @mutable [|si|::RuntimeElement],
+        elements: @mutable [|structural_inputs|::RuntimeElement],
         new_byte_offset: u32,
         has_selector: bool8,
-        sel_el: |si|::RuntimeElement
+        sel_el: |structural_inputs|::RuntimeElement
     ) -> ApplyBorrowedResult
         requires geom.pointer_slot_count < slots.length
         requires geom.element_count <= elements.length
@@ -335,10 +336,10 @@ public machine apply_borrowed_element_index(
     }
 
     machine prepend_element(
-        elements: @mutable [|si|::RuntimeElement],
+        elements: @mutable [|structural_inputs|::RuntimeElement],
         el_count: u64,
         has_selector: bool8,
-        sel_el: |si|::RuntimeElement
+        sel_el: |structural_inputs|::RuntimeElement
     ) -> u64
         requires el_count <= elements.length
         requires !has_selector || el_count < elements.length
@@ -374,7 +375,7 @@ public machine compute_collection_window(
     base_offset: u32,
     selected_size: u32
 ) -> CollectionWindowResult {
-    let fail_res: CollectionWindowResult = CollectionWindowResult {
+    let fail_result: CollectionWindowResult = CollectionWindowResult {
         ok: false,
         offset: 0u32,
         element_count: 0u64,
@@ -385,20 +386,20 @@ public machine compute_collection_window(
     let outcome: CollectionWindowResult = match has_window {
         true -> {
             match extent_kind != EXTENT_FIXED {
-                true -> fail_res,
+                true -> fail_result,
                 false -> {
                     match win_start > win_end {
-                        true -> fail_res,
+                        true -> fail_result,
                         false -> {
                             match win_end > extent_val {
-                                true -> fail_res,
+                                true -> fail_result,
                                 false -> {
-                                    let prod: |si|::MulU64Res = |si|::checked_mul_u64(win_start, element_stride as u64);
+                                    let prod: |structural_inputs|::MulU64Res = |structural_inputs|::checked_mul_u64(win_start, element_stride as u64);
                                     match prod.ok {
-                                        false -> fail_res,
+                                        false -> fail_result,
                                         true -> {
                                             match prod.value > 4294967295u64 {
-                                                true -> fail_res,
+                                                true -> fail_result,
                                                 false ->
                                                     finish_window(
                                                         prod.value as u32,
@@ -471,7 +472,7 @@ public machine compute_collection_window(
                                         base_offset,
                                         selected_size
                                     ),
-                                false -> fail_res
+                                false -> fail_result
                             }
                         }
                     }
@@ -484,8 +485,8 @@ public machine compute_collection_window(
     machine finish_window(
         window_offset: u32,
         element_count: u64,
-        out_extent_kind: u8,
-        out_extent_val: u64,
+        output_extent_kind: u8,
+        output_extent_value: u64,
         element_stride: u32,
         storage_kind: u8,
         has_rep_source_stride: bool8,
@@ -494,7 +495,7 @@ public machine compute_collection_window(
         base_offset: u32,
         selected_size: u32
     ) -> CollectionWindowResult {
-        let fail_res: CollectionWindowResult = CollectionWindowResult {
+        let failure_result: CollectionWindowResult = CollectionWindowResult {
             ok: false,
             offset: 0u32,
             element_count: 0u64,
@@ -503,36 +504,36 @@ public machine compute_collection_window(
             storage_size: 0u64
         };
         let outcome: CollectionWindowResult = match base_offset > 4294967295u32 - window_offset {
-            true -> fail_res,
+            true -> failure_result,
             false -> {
                 let offset: u32 = base_offset + window_offset;
-                let size_res: |si|::MulU64Res = compute_storage_size(
+                let size_result: |structural_inputs|::MulU64Res = compute_storage_size(
                     storage_kind,
-                    out_extent_kind,
+                    output_extent_kind,
                     element_count,
                     element_stride,
                     has_rep_source_stride,
                     rep_source_stride,
                     has_rep
                 );
-                match size_res.ok {
-                    false -> fail_res,
+                match size_result.ok {
+                    false -> failure_result,
                     true -> {
                         let win_off64: u64 = window_offset as u64;
-                        match size_res.value > 18446744073709551615u64 - win_off64 {
-                            true -> fail_res,
+                        match size_result.value > 18446744073709551615u64 - win_off64 {
+                            true -> failure_result,
                             false -> {
-                                let end: u64 = win_off64 + size_res.value;
+                                let end: u64 = win_off64 + size_result.value;
                                 match end > selected_size as u64 {
-                                    true -> fail_res,
+                                    true -> failure_result,
                                     false ->
                                         CollectionWindowResult {
                                             ok: true,
                                             offset: offset,
                                             element_count: element_count,
-                                            extent_kind: out_extent_kind,
-                                            extent_value: out_extent_val,
-                                            storage_size: size_res.value
+                                            extent_kind: output_extent_kind,
+                                            extent_value: output_extent_value,
+                                            storage_size: size_result.value
                                         }
                                 }
                             }
@@ -546,31 +547,31 @@ public machine compute_collection_window(
 
     machine compute_storage_size(
         storage_kind: u8,
-        out_extent_kind: u8,
+        output_extent_kind: u8,
         element_count: u64,
         element_stride: u32,
         has_rep_source_stride: bool8,
         rep_source_stride: u64,
         has_rep: bool8
-    ) -> |si|::MulU64Res {
-        let outcome: |si|::MulU64Res = match storage_kind == STORAGE_BORROWED {
+    ) -> |structural_inputs|::MulU64Res {
+        let outcome: |structural_inputs|::MulU64Res = match storage_kind == STORAGE_BORROWED {
             true -> {
-                let size: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
+                let size: u64 = match output_extent_kind == EXTENT_STORED_LENGTH {
                     true -> 16u64,
                     false -> 8u64
                 };
-                |si|::MulU64Res { ok: true, value: size }
+                |structural_inputs|::MulU64Res { ok: true, value: size }
             },
             false -> {
                 match storage_kind == STORAGE_INLINE {
-                    false -> |si|::MulU64Res { ok: false, value: 0u64 },
+                    false -> |structural_inputs|::MulU64Res { ok: false, value: 0u64 },
                     true -> {
                         match has_rep_source_stride {
-                            true -> |si|::checked_mul_u64(element_count, rep_source_stride),
+                            true -> |structural_inputs|::checked_mul_u64(element_count, rep_source_stride),
                             false -> {
                                 match has_rep {
-                                    true -> |si|::MulU64Res { ok: true, value: element_count },
-                                    false -> |si|::checked_mul_u64(element_count, element_stride as u64)
+                                    true -> |structural_inputs|::MulU64Res { ok: true, value: element_count },
+                                    false -> |structural_inputs|::checked_mul_u64(element_count, element_stride as u64)
                                 }
                             }
                         }

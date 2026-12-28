@@ -51,8 +51,8 @@ public machine borrowed_array_memberships_match(
     value_whole: u64,
     value_proj: u64
 ) -> bool8 {
-    let param_in_val: bool8 = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
-    let outcome: bool8 = match (!is_borrowed_access(param_access) || !param_in_val) {
+    let parameter_in_value: bool8 = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
+    let outcome: bool8 = match (!is_borrowed_access(param_access) || !parameter_in_value) {
         true -> false,
         false -> {
             match (param_access == ACCESS_SHARED) {
@@ -73,9 +73,9 @@ public machine prepare_scalar_array_loan_check(
     let outcome: u64 = match (input.param_access == ACCESS_OWNED || !input.has_lent_collection) {
         true -> LOAN_SKIP,
         false -> {
-            let param_memberships_ok: bool8 = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
+            let parameter_memberships_ok: bool8 = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
             let header_ok: bool8 = is_borrowed_access(input.param_access) && input.arg_access == input.param_access && input.param_multiplicity == MULT_UNRESTRICTED
-                && param_memberships_ok;
+                && parameter_memberships_ok;
             match (!header_ok) {
                 true -> LOAN_MALFORMED,
                 false -> {

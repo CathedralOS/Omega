@@ -1,8 +1,8 @@
 // Pre-optimization callback roots and installed interrupt helper roots.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/bodies/callback_roots.rs` 1:1.
 
-use callbacks/callbacks.omg as cb;
-use selection/external_providers.omg as ep;
+use callbacks/callbacks.omg;
+use selection/external_providers.omg;
 
 public const CBROOT_OK: u32 = 0u32;
 public const CBROOT_ERR_NO_UNIQUE_HELPER_APP: u32 = 1u32;
@@ -82,7 +82,7 @@ data ThreeHelperBodies [copy] {
 }
 
 machine find_three_helper_apps_iter(
-    applications: @[|cb|::CallbackApplicationRecord],
+    applications: @[|callbacks|::CallbackApplicationRecord],
     machine_id: u32,
     operation_id: u32,
     index: u64,
@@ -94,7 +94,7 @@ machine find_three_helper_apps_iter(
     let outcome: ThreeHelperApps = match (index >= applications.length) {
         true -> accumulator,
         false -> {
-            let app: |cb|::CallbackApplicationRecord = applications[index];
+            let app: |callbacks|::CallbackApplicationRecord = applications[index];
             let next: ThreeHelperApps = match app.registrar_machine_id == machine_id && app.registrar_operation_id == operation_id {
                 false -> accumulator,
                 true ->
@@ -178,12 +178,12 @@ machine find_three_helper_apps_iter(
 }
 
 machine find_three_helper_bodies_iter(
-    machines: @[|cb|::CallbackMachineRecord],
-    body1: |cb|::CallbackBodyIdentity,
+    machines: @[|callbacks|::CallbackMachineRecord],
+    body1: |callbacks|::CallbackBodyIdentity,
     check2: bool8,
-    body2: |cb|::CallbackBodyIdentity,
+    body2: |callbacks|::CallbackBodyIdentity,
     check3: bool8,
-    body3: |cb|::CallbackBodyIdentity,
+    body3: |callbacks|::CallbackBodyIdentity,
     index: u64,
     accumulator: ThreeHelperBodies
 ) -> ThreeHelperBodies
@@ -193,13 +193,13 @@ machine find_three_helper_bodies_iter(
     let outcome: ThreeHelperBodies = match (index >= machines.length) {
         true -> accumulator,
         false -> {
-            let machine_entry: |cb|::CallbackMachineRecord = machines[index];
+            let machine_entry: |callbacks|::CallbackMachineRecord = machines[index];
             let next: ThreeHelperBodies = match machine_entry.machine_id != 0u32 && machine_entry.has_declaration {
                 false -> accumulator,
                 true -> {
-                    let hit1: bool8 = |cb|::body_identity_eq(machine_entry.declaration, body1);
-                    let hit2: bool8 = check2 && |cb|::body_identity_eq(machine_entry.declaration, body2);
-                    let hit3: bool8 = check3 && |cb|::body_identity_eq(machine_entry.declaration, body3);
+                    let hit1: bool8 = |callbacks|::body_identity_eq(machine_entry.declaration, body1);
+                    let hit2: bool8 = check2 && |callbacks|::body_identity_eq(machine_entry.declaration, body2);
+                    let hit3: bool8 = check3 && |callbacks|::body_identity_eq(machine_entry.declaration, body3);
                     let c1: u64 = match hit1 {
                         true ->
                             match accumulator.cnt1 == 0u64 {
@@ -246,8 +246,8 @@ machine find_three_helper_bodies_iter(
 }
 
 machine resolve_registration_helpers(
-    applications: @[|cb|::CallbackApplicationRecord],
-    machines: @[|cb|::CallbackMachineRecord],
+    applications: @[|callbacks|::CallbackApplicationRecord],
+    machines: @[|callbacks|::CallbackMachineRecord],
     register: InstalledInterruptRegistration
 ) -> InstalledHelperRootsEntry {
     let outcome: InstalledHelperRootsEntry = match register.machine_id == 0u32 || register.operation_id == 0u32 {
@@ -281,14 +281,14 @@ machine resolve_registration_helpers(
                         helper_3: 0u32
                     },
                 false -> {
-                    let b1: |cb|::CallbackBodyIdentity = applications[apps.idx1].body_identity;
+                    let b1: |callbacks|::CallbackBodyIdentity = applications[apps.idx1].body_identity;
                     let has2: bool8 = apps.cnt2 == 1u64 && apps.idx2 < applications.length;
                     let has3: bool8 = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
-                    let b2: |cb|::CallbackBodyIdentity = match has2 {
+                    let b2: |callbacks|::CallbackBodyIdentity = match has2 {
                         true -> applications[apps.idx2].body_identity,
                         false -> b1
                     };
-                    let b3: |cb|::CallbackBodyIdentity = match has3 {
+                    let b3: |callbacks|::CallbackBodyIdentity = match has3 {
                         true -> applications[apps.idx3].body_identity,
                         false -> b1
                     };
@@ -495,33 +495,33 @@ machine heapsort_helper_entries(
 machine dedup_and_mark_duplicates_iter(
     buffer: @mutable [InstalledHelperRootsEntry],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx && write_idx > 0u64
-    terminates by byte_length - read_idx
+    requires byte_length <= buffer.length && read_index <= byte_length && write_index <= read_index && write_index > 0u64
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match (read_idx >= byte_length) {
-        true -> write_idx,
+    let outcome: u64 = match (read_index >= byte_length) {
+        true -> write_index,
         false -> {
-            let current: InstalledHelperRootsEntry = buffer[read_idx];
-            let prev: InstalledHelperRootsEntry = buffer[write_idx - 1u64];
-            let same_key: bool8 = current.machine_id == prev.machine_id && current.operation_id == prev.operation_id;
+            let current: InstalledHelperRootsEntry = buffer[read_index];
+            let previous: InstalledHelperRootsEntry = buffer[write_index - 1u64];
+            let same_key: bool8 = current.machine_id == previous.machine_id && current.operation_id == previous.operation_id;
             match (same_key) {
                 true -> {
-                    buffer[write_idx - 1u64] = InstalledHelperRootsEntry {
-                        machine_id: prev.machine_id,
-                        operation_id: prev.operation_id,
+                    buffer[write_index - 1u64] = InstalledHelperRootsEntry {
+                        machine_id: previous.machine_id,
+                        operation_id: previous.operation_id,
                         status: CBROOT_ERR_DUPLICATE_REGISTRATION,
                         helper_1: 0u32,
                         helper_2: 0u32,
                         helper_3: 0u32
                     };
-                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_idx + 1u64, write_idx)
+                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_index + 1u64, write_index)
                 },
                 false -> {
-                    buffer[write_idx] = current;
-                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    buffer[write_index] = current;
+                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -531,19 +531,19 @@ machine dedup_and_mark_duplicates_iter(
 
 machine build_helper_roots_iter(
     registrations: @[InstalledInterruptRegistration],
-    applications: @[|cb|::CallbackApplicationRecord],
-    machines: @[|cb|::CallbackMachineRecord],
+    applications: @[|callbacks|::CallbackApplicationRecord],
+    machines: @[|callbacks|::CallbackMachineRecord],
     index: u64,
-    out_entries: @mutable [InstalledHelperRootsEntry]
+    output_entries: @mutable [InstalledHelperRootsEntry]
 ) -> u32
-    requires index <= registrations.length && registrations.length <= out_entries.length
+    requires index <= registrations.length && registrations.length <= output_entries.length
     terminates by registrations.length - index
 {
     let outcome: u32 = match (index >= registrations.length) {
         true -> CBROOT_OK,
         false -> {
-            out_entries[index] = resolve_registration_helpers(applications, machines, registrations[index]);
-            build_helper_roots_iter(registrations, applications, machines, index + 1u64, out_entries)
+            output_entries[index] = resolve_registration_helpers(applications, machines, registrations[index]);
+            build_helper_roots_iter(registrations, applications, machines, index + 1u64, output_entries)
         }
     };
     outcome
@@ -551,8 +551,8 @@ machine build_helper_roots_iter(
 
 public machine installed_helper_roots(
     registrations: @[InstalledInterruptRegistration],
-    applications: @[|cb|::CallbackApplicationRecord],
-    machines: @[|cb|::CallbackMachineRecord],
+    applications: @[|callbacks|::CallbackApplicationRecord],
+    machines: @[|callbacks|::CallbackMachineRecord],
     out_entries: @mutable [InstalledHelperRootsEntry]
 ) -> InstalledHelperRootsOutcome {
     let outcome: InstalledHelperRootsOutcome = match (registrations.length == 0u64) {
@@ -573,8 +573,8 @@ public machine installed_helper_roots(
                                         true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: total },
                                         false -> {
                                             heapsort_helper_entries(out_entries, total);
-                                            let dedup_len: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
-                                            InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_len }
+                                            let dedup_length: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
+                                            InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_length }
                                         }
                                     }
                             }
@@ -685,7 +685,7 @@ machine evaluate_registration_foreign(
                                     },
                                 false -> {
                                     let row: PreparedCallbackProviderRow = prepared_rows[prepared_match.row_index];
-                                    match (row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
+                                    match (row.binding_kind == |external_providers|::BINDING_CHECKED_ADAPTER) {
                                         true -> {
                                             match (!row.adapter_body_ok || !row.adapter_supplies_checked_body) {
                                                 true -> ForeignEvalOutcome {
@@ -714,24 +714,24 @@ machine select_callbacks_iter(
     calling_requirements: @[u32],
     prepared_rows: @[PreparedCallbackProviderRow],
     index: u64,
-    out_roots: @mutable [u32],
-    roots_len: u64,
-    out_diags: @mutable [u32],
-    diags_len: u64
+    output_roots: @mutable [u32],
+    roots_length: u64,
+    output_diags: @mutable [u32],
+    diags_length: u64
 ) -> SelectCallbacksOutcome
-    requires index <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
+    requires index <= uses.length && roots_length <= output_roots.length && diags_length <= output_diags.length
     terminates by uses.length - index
 {
     let outcome: SelectCallbacksOutcome = match (index >= uses.length) {
         true -> {
-            let status: u32 = match (diags_len == 0u64) {
+            let status: u32 = match (diags_length == 0u64) {
                 true -> CBROOT_OK,
                 false -> CBROOT_ERR_DIAGNOSTICS
             };
             SelectCallbacksOutcome {
                 status: status,
-                roots_len: roots_len,
-                diagnostics_len: diags_len
+                roots_len: roots_length,
+                diagnostics_len: diags_length
             }
         },
         false -> {
@@ -739,15 +739,24 @@ machine select_callbacks_iter(
             let register: ForeignEvalOutcome = evaluate_registration_foreign(unit_value, prepared_rows);
             match (register.has_error) {
                 true -> {
-                    match (diags_len >= out_diags.length) {
+                    match (diags_length >= output_diags.length) {
                         true -> SelectCallbacksOutcome {
                                 status: CBROOT_ERR_CAPACITY,
-                                roots_len: roots_len,
-                                diagnostics_len: diags_len
+                                roots_len: roots_length,
+                                diagnostics_len: diags_length
                             },
                         false -> {
-                            out_diags[diags_len] = register.error_code;
-                            select_callbacks_iter(uses, calling_requirements, prepared_rows, index + 1u64, out_roots, roots_len, out_diags, diags_len + 1u64)
+                            output_diags[diags_length] = register.error_code;
+                            select_callbacks_iter(
+                                uses,
+                                calling_requirements,
+                                prepared_rows,
+                                index + 1u64,
+                                output_roots,
+                                roots_length,
+                                output_diags,
+                                diags_length + 1u64
+                            )
                         }
                     }
                 },
@@ -757,23 +766,23 @@ machine select_callbacks_iter(
                         true -> {
                             match (register.is_foreign && unit_value.satisfaction_is_boundary) {
                                 true -> {
-                                    match (diags_len >= out_diags.length) {
+                                    match (diags_length >= output_diags.length) {
                                         true -> SelectCallbacksOutcome {
                                                 status: CBROOT_ERR_CAPACITY,
-                                                roots_len: roots_len,
-                                                diagnostics_len: diags_len
+                                                roots_len: roots_length,
+                                                diagnostics_len: diags_length
                                             },
                                         false -> {
-                                            out_diags[diags_len] = CBDIAG_FOREIGN_NEEDS_CALLING_PLAN;
+                                            output_diags[diags_length] = CBDIAG_FOREIGN_NEEDS_CALLING_PLAN;
                                             select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
                                                 index + 1u64,
-                                                out_roots,
-                                                roots_len,
-                                                out_diags,
-                                                diags_len + 1u64
+                                                output_roots,
+                                                roots_length,
+                                                output_diags,
+                                                diags_length + 1u64
                                             )
                                         }
                                     }
@@ -781,23 +790,24 @@ machine select_callbacks_iter(
                                 false -> {
                                     match (plan_matches != 0u64) {
                                         true -> {
-                                            match (diags_len >= out_diags.length) {
-                                                true -> SelectCallbacksOutcome {
+                                            match (diags_length >= output_diags.length) {
+                                                true ->
+                                                    SelectCallbacksOutcome {
                                                         status: CBROOT_ERR_CAPACITY,
-                                                        roots_len: roots_len,
-                                                        diagnostics_len: diags_len
+                                                        roots_len: roots_length,
+                                                        diagnostics_len: diags_length
                                                     },
                                                 false -> {
-                                                    out_diags[diags_len] = CBDIAG_PLAN_WITHOUT_CHECKED_ENTRY;
+                                                    output_diags[diags_length] = CBDIAG_PLAN_WITHOUT_CHECKED_ENTRY;
                                                     select_callbacks_iter(
                                                         uses,
                                                         calling_requirements,
                                                         prepared_rows,
                                                         index + 1u64,
-                                                        out_roots,
-                                                        roots_len,
-                                                        out_diags,
-                                                        diags_len + 1u64
+                                                        output_roots,
+                                                        roots_length,
+                                                        output_diags,
+                                                        diags_length + 1u64
                                                     )
                                                 }
                                             }
@@ -808,10 +818,10 @@ machine select_callbacks_iter(
                                                 calling_requirements,
                                                 prepared_rows,
                                                 index + 1u64,
-                                                out_roots,
-                                                roots_len,
-                                                out_diags,
-                                                diags_len
+                                                output_roots,
+                                                roots_length,
+                                                output_diags,
+                                                diags_length
                                             )
                                     }
                                 }
@@ -820,23 +830,23 @@ machine select_callbacks_iter(
                         false -> {
                             match (plan_matches != 1u64) {
                                 true -> {
-                                    match (diags_len >= out_diags.length) {
+                                    match (diags_length >= output_diags.length) {
                                         true -> SelectCallbacksOutcome {
                                                 status: CBROOT_ERR_CAPACITY,
-                                                roots_len: roots_len,
-                                                diagnostics_len: diags_len
+                                                roots_len: roots_length,
+                                                diagnostics_len: diags_length
                                             },
                                         false -> {
-                                            out_diags[diags_len] = CBDIAG_WRONG_PLAN_COUNT;
+                                            output_diags[diags_length] = CBDIAG_WRONG_PLAN_COUNT;
                                             select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
                                                 index + 1u64,
-                                                out_roots,
-                                                roots_len,
-                                                out_diags,
-                                                diags_len + 1u64
+                                                output_roots,
+                                                roots_length,
+                                                output_diags,
+                                                diags_length + 1u64
                                             )
                                         }
                                     }
@@ -849,29 +859,30 @@ machine select_callbacks_iter(
                                                 calling_requirements,
                                                 prepared_rows,
                                                 index + 1u64,
-                                                out_roots,
-                                                roots_len,
-                                                out_diags,
-                                                diags_len
+                                                output_roots,
+                                                roots_length,
+                                                output_diags,
+                                                diags_length
                                             ),
                                         false -> {
-                                            match (roots_len >= out_roots.length) {
-                                                true -> SelectCallbacksOutcome {
+                                            match (roots_length >= output_roots.length) {
+                                                true ->
+                                                    SelectCallbacksOutcome {
                                                         status: CBROOT_ERR_CAPACITY,
-                                                        roots_len: roots_len,
-                                                        diagnostics_len: diags_len
+                                                        roots_len: roots_length,
+                                                        diagnostics_len: diags_length
                                                     },
                                                 false -> {
-                                                    out_roots[roots_len] = unit_value.usage_id;
+                                                    output_roots[roots_length] = unit_value.usage_id;
                                                     select_callbacks_iter(
                                                         uses,
                                                         calling_requirements,
                                                         prepared_rows,
                                                         index + 1u64,
-                                                        out_roots,
-                                                        roots_len + 1u64,
-                                                        out_diags,
-                                                        diags_len
+                                                        output_roots,
+                                                        roots_length + 1u64,
+                                                        output_diags,
+                                                        diags_length
                                                     )
                                                 }
                                             }

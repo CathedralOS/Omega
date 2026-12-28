@@ -7,7 +7,7 @@
 // - `known_test.omg`: Psi + native verification suite.
 
 use normalization.omg as norm;
-use value_rows.omg as vr;
+use value_rows.omg;
 
 public machine known_parent_declaration(
     child: |norm|::NormalizedPremisesMeta,
@@ -18,10 +18,10 @@ public machine known_parent_declaration(
 }
 
 public machine known_in_namespace(
-    fam: |vr|::ValueFamilyMeta,
+    fam: |value_rows|::ValueFamilyMeta,
     value_id: u64
 ) -> bool8 {
-    |vr|::in_namespace(fam, value_id)
+    |value_rows|::in_namespace(fam, value_id)
 }
 
 // ============================================================================
@@ -209,15 +209,15 @@ machine insert_sorted_entry_step(
     match entry_index == 0u64 {
         true -> {},
         false -> {
-            let prev_index: u64 = entry_index - 1u64;
-            let previous: ApplicationIndexEntry = entries[prev_index];
+            let previous_index: u64 = entry_index - 1u64;
+            let previous: ApplicationIndexEntry = entries[previous_index];
             let current: ApplicationIndexEntry = entries[entry_index];
             match compare_index_entries(previous, current) == 1i8 {
                 false -> {},
                 true -> {
-                    entries[prev_index] = current;
+                    entries[previous_index] = current;
                     entries[entry_index] = previous;
-                    insert_sorted_entry_step(entries, prev_index)
+                    insert_sorted_entry_step(entries, previous_index)
                 }
             }
         }
@@ -420,20 +420,23 @@ public machine update_application_index(
     requires state.entry_count <= entries.length
     ensures result.entry_count <= entries.length
 {
-    let outcome: ApplicationIndexState = match equation_count <= state.indexed_equations {
-        true -> state,
-        false -> {
+    let outcome: ApplicationIndexState = match equation_count <=
+    state.indexed_equations {
+        true ->
+        state, false -> {
             let appended_count: u64 = append_application_index_step(facts, equations, equation_count, state.indexed_equations, entries, state.entry_count);
-            let final_count: u64 = match appended_count != state.entry_count && appended_count > 1u64 {
-                false -> appended_count,
-                true -> {
+            let final_count: u64 = match appended_count !=
+            state.entry_count && appended_count > 1u64 {
+                false -> appended_count, true -> {
                     sort_application_entries_step(entries, appended_count, 1u64);
                     dedup_application_entries_step(entries, appended_count, 1u64, 1u64)
                 }
-            };
+            }
+            ;
             ApplicationIndexState { entry_count: final_count, indexed_equations: equation_count }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -458,10 +461,10 @@ machine binary_search_application_entry(
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let entry: ApplicationIndexEntry = entries[mid_index];
-                    let cmp: i8 = compare_application_key(entry.application_id, entry.carrier, application_id, carrier);
+                    let comparison: i8 = compare_application_key(entry.application_id, entry.carrier, application_id, carrier);
                     match {
-                        cmp == 0i8 -> entry.equation_index,
-                        cmp == -1i8 -> {
+                        comparison == 0i8 -> entry.equation_index,
+                        comparison == -1i8 -> {
                             let next_low: u64 = mid_index + 1u64;
                             let right_span: u64 = remaining_minus_one - half_span;
                             match next_low <= entries.length && right_span <= entries.length - next_low {

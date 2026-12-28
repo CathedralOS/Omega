@@ -1,7 +1,7 @@
 // Build-directory ownership marker format (`.omega-owner`) and admission identity verification.
 // Mirrors `source-rust/subsystems/compiler/build/publication/output_directory.rs` 1:1.
 
-use components_wasm.omg as cw;
+use components_wasm.omg;
 
 // Owner check outcomes.
 public const OWNER_OK: u8 = 0u8;
@@ -28,17 +28,17 @@ machine owner_prefix(
 // Formats `"omega-build-directory-owner 1\nroot <root>\n"`.
 public machine format_owner_record(
     root: @[u8],
-    out: @mutable [u8]
-) -> |cw|::WriteNameResult {
+    output_bytes: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
     let prefix: [u8; 35] = owner_prefix();
-    let outcome: |cw|::WriteNameResult = match root.length == 0u64 || out.length < 36u64 || root.length > out.length - 36u64 {
-        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |components_wasm|::WriteNameResult = match root.length == 0u64 || output_bytes.length < 36u64 || root.length > output_bytes.length - 36u64 {
+        true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             let end_root: u64 = 35u64 + root.length;
-            |cw|::copy_bytes(@mutable out[0u64..35u64], @prefix[..], 0u64);
-            |cw|::copy_bytes(@mutable out[35u64..end_root], root, 0u64);
-            out[end_root] = 10u8; // '\n'
-            |cw|::WriteNameResult { ok: true, len: end_root + 1u64 }
+            |components_wasm|::copy_bytes(@mutable output_bytes[0u64..35u64], @prefix[..], 0u64);
+            |components_wasm|::copy_bytes(@mutable output_bytes[35u64..end_root], root, 0u64);
+            output_bytes[end_root] = 10u8; // '\n'
+            |components_wasm|::WriteNameResult { ok: true, len: end_root + 1u64 }
         }
     };
     outcome
@@ -57,25 +57,25 @@ public machine check_owner_record(
                 recorded_len: 0u64
             },
         _ ->
-            match !|cw|::bytes_eq(@contents[0u64..35u64], @prefix[..]) || contents[contents.length - 1u64] != 10u8 {
+            match !|components_wasm|::bytes_eq(@contents[0u64..35u64], @prefix[..]) || contents[contents.length - 1u64] != 10u8 {
                 true -> OwnerCheckResult {
                         status: OWNER_INVALID,
                         recorded_start: 0u64,
                         recorded_len: 0u64
                     },
                 _ -> {
-                    let rec_len: u64 = (contents.length - 1u64) - 35u64;
+                    let rec_length: u64 = (contents.length - 1u64) - 35u64;
                     let recorded: @[u8] = @contents[35u64..contents.length - 1u64];
-                    match |cw|::bytes_eq(recorded, requested_root) {
+                    match |components_wasm|::bytes_eq(recorded, requested_root) {
                         true -> OwnerCheckResult {
                                 status: OWNER_OK,
                                 recorded_start: 35u64,
-                                recorded_len: rec_len
+                                recorded_len: rec_length
                             },
                         _ -> OwnerCheckResult {
                                 status: OWNER_ALIASED_ROOT,
                                 recorded_start: 35u64,
-                                recorded_len: rec_len
+                                recorded_len: rec_length
                             }
                     }
                 }
@@ -112,24 +112,24 @@ public machine confirm_admitted(
     observed_path: @[u8],
     observed: ObjectIdentity
 ) -> bool8 {
-    same_object(admitted, observed) && |cw|::bytes_eq(admitted_path, observed_path)
+    same_object(admitted, observed) && |components_wasm|::bytes_eq(admitted_path, observed_path)
 }
 
 machine write_u64_decimal(
     value: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cw|::WriteNameResult {
-    let outcome: |cw|::WriteNameResult = match position > out.length {
-        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+) -> |components_wasm|::WriteNameResult {
+    let outcome: |components_wasm|::WriteNameResult = match position > output_bytes.length {
+        true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             mutable digits: [u8; 20];
             let count: u64 = extract_digits(value, @mutable digits[..], 0u64);
-            match count > 20u64 || count > out.length - position {
-                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+            match count > 20u64 || count > output_bytes.length - position {
+                true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                 _ -> {
-                    write_rev(@digits[..], count, out, position, 0u64);
-                    |cw|::WriteNameResult { ok: true, len: position + count }
+                    write_rev(@digits[..], count, output_bytes, position, 0u64);
+                    |components_wasm|::WriteNameResult { ok: true, len: position + count }
                 }
             }
         }
@@ -171,8 +171,8 @@ machine write_u64_decimal(
     {
         match index < count {
             true -> {
-                let src_idx: u64 = (count - 1u64) - index;
-                destination[base + index] = buffer[src_idx];
+                let source_index: u64 = (count - 1u64) - index;
+                destination[base + index] = buffer[source_index];
                 write_rev(buffer, count, destination, base, index + 1u64)
             },
             _ -> done()
@@ -187,12 +187,12 @@ machine append_literal(
     destination: @mutable [u8],
     position: u64,
     source: @[u8]
-) -> |cw|::WriteNameResult {
-    let outcome: |cw|::WriteNameResult = match position > destination.length || source.length > destination.length - position {
-        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+) -> |components_wasm|::WriteNameResult {
+    let outcome: |components_wasm|::WriteNameResult = match position > destination.length || source.length > destination.length - position {
+        true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
-            |cw|::copy_bytes(@mutable destination[position..position + source.length], source, 0u64);
-            |cw|::WriteNameResult { ok: true, len: position + source.length }
+            |components_wasm|::copy_bytes(@mutable destination[position..position + source.length], source, 0u64);
+            |components_wasm|::WriteNameResult { ok: true, len: position + source.length }
         }
     };
     outcome
@@ -205,20 +205,20 @@ public machine format_occupant_record(
     pid: u64,
     host: @[u8],
     unix_ms: u64,
-    out: @mutable [u8]
-) -> |cw|::WriteNameResult {
-    let prefix: |cw|::WriteNameResult = append_literal(out, 0, "omega-build-directory-occupant 1\nroot ");
-    let entry: |cw|::WriteNameResult = append_literal(out, prefix.len, root);
-    let process: |cw|::WriteNameResult = match pid > 0 {
-        true -> number_field(out, entry.len, "\npid ", pid),
+    output_bytes: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
+    let prefix: |components_wasm|::WriteNameResult = append_literal(output_bytes, 0, "omega-build-directory-occupant 1\nroot ");
+    let entry: |components_wasm|::WriteNameResult = append_literal(output_bytes, prefix.len, root);
+    let process: |components_wasm|::WriteNameResult = match pid > 0 {
+        true -> number_field(output_bytes, entry.len, "\npid ", pid),
         false -> entry
     };
-    let label: |cw|::WriteNameResult = append_literal(out, process.len, "\nhost ");
-    let machine_name: |cw|::WriteNameResult = append_literal(out, label.len, host);
-    let timestamp: |cw|::WriteNameResult = number_field(out, machine_name.len, "\nunix_ms ", unix_ms);
+    let label: |components_wasm|::WriteNameResult = append_literal(output_bytes, process.len, "\nhost ");
+    let machine_name: |components_wasm|::WriteNameResult = append_literal(output_bytes, label.len, host);
+    let timestamp: |components_wasm|::WriteNameResult = number_field(output_bytes, machine_name.len, "\nunix_ms ", unix_ms);
     transition prefix.ok && entry.ok && process.ok && label.ok && machine_name.ok && timestamp.ok {
-        true -> append_literal(out, timestamp.len, "\n"),
-        false -> |cw|::WriteNameResult { ok: false, len: 0 }
+        true -> append_literal(output_bytes, timestamp.len, "\n"),
+        false -> |components_wasm|::WriteNameResult { ok: false, len: 0 }
     }
 
     machine number_field(
@@ -226,8 +226,8 @@ public machine format_occupant_record(
         position: u64,
         name: @[u8],
         value: u64
-    ) -> |cw|::WriteNameResult {
-        let field: |cw|::WriteNameResult = append_literal(buffer, position, name);
+    ) -> |components_wasm|::WriteNameResult {
+        let field: |components_wasm|::WriteNameResult = append_literal(buffer, position, name);
         transition field.ok {
             true -> write_u64_decimal(value, buffer, field.len),
             false -> field
@@ -238,12 +238,12 @@ public machine format_occupant_record(
 // Mirrors `contents.lines().skip(1).collect::<Vec<_>>().join(", ")` for `.omega-occupant` diagnostics.
 public machine format_occupant_detail(
     contents: @[u8],
-    out: @mutable [u8]
-) -> |cw|::WriteNameResult {
+    output_bytes: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
     let first_nl: u64 = find_nl(contents, 0u64);
     transition first_nl >= contents.length {
-        true -> |cw|::WriteNameResult { ok: true, len: 0u64 },
-        _ -> join_lines(@contents[first_nl + 1u64..contents.length], out, 0u64, false)
+        true -> |components_wasm|::WriteNameResult { ok: true, len: 0u64 },
+        _ -> join_lines(@contents[first_nl + 1u64..contents.length], output_bytes, 0u64, false)
     }
 
     machine find_nl(
@@ -270,11 +270,11 @@ public machine format_occupant_detail(
         destination: @mutable [u8],
         position: u64,
         wrote_any: bool8
-    ) -> |cw|::WriteNameResult
+    ) -> |components_wasm|::WriteNameResult
         requires position <= destination.length
         terminates by remaining.length
     {
-        let outcome: |cw|::WriteNameResult = match remaining.length > 0u64 {
+        let outcome: |components_wasm|::WriteNameResult = match remaining.length > 0u64 {
             true -> {
                 let nl_pos: u64 = find_nl(remaining, 0u64);
                 let line_end: u64 = match nl_pos < remaining.length && nl_pos > 0u64 && remaining[nl_pos - 1u64] == 13u8 {
@@ -282,26 +282,26 @@ public machine format_occupant_detail(
                     _ -> nl_pos
                 };
                 let sep: [u8; 2] = ", ";
-                let after_sep: |cw|::WriteNameResult = match wrote_any {
+                let after_sep: |components_wasm|::WriteNameResult = match wrote_any {
                     true -> append_literal(destination, position, @sep[..]),
-                    _ -> |cw|::WriteNameResult { ok: true, len: position }
+                    _ -> |components_wasm|::WriteNameResult { ok: true, len: position }
                 };
                 match !after_sep.ok || after_sep.len > destination.length {
-                    true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                    true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                     _ -> {
-                        let after_line: |cw|::WriteNameResult = append_literal(destination, after_sep.len, @remaining[0u64..line_end]);
+                        let after_line: |components_wasm|::WriteNameResult = append_literal(destination, after_sep.len, @remaining[0u64..line_end]);
                         match !after_line.ok || after_line.len > destination.length {
-                            true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                            true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                             _ ->
                                 match nl_pos < remaining.length {
                                     true -> join_lines(@remaining[nl_pos + 1u64..remaining.length], destination, after_line.len, true),
-                                    _ -> |cw|::WriteNameResult { ok: true, len: after_line.len }
+                                    _ -> |components_wasm|::WriteNameResult { ok: true, len: after_line.len }
                                 }
                         }
                     }
                 }
             },
-            _ -> |cw|::WriteNameResult { ok: true, len: position }
+            _ -> |components_wasm|::WriteNameResult { ok: true, len: position }
         };
         outcome
     }
@@ -315,36 +315,37 @@ public machine build_directory_path(
     requested: @[u8],
     target: @[u8],
     windows: bool8,
-    out: @mutable [u8]
-) -> |cw|::WriteNameResult {
-    let base: |cw|::WriteNameResult = match requested.length > 0 {
-        true -> append_literal(out, 0, requested),
+    output_bytes: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
+    let base: |components_wasm|::WriteNameResult = match requested.length > 0 {
+        true -> append_literal(output_bytes, 0, requested),
         false -> {
-            let root: |cw|::WriteNameResult = append_literal(out, 0, parent);
-            append_component(out, root, "build", windows)
+            let root: |components_wasm|::WriteNameResult = append_literal(output_bytes, 0, parent);
+            append_component(output_bytes, root, "build", windows)
         }
     };
-    append_component(out, base, target, windows)
+    append_component(output_bytes, base, target, windows)
 }
 
 machine append_component(
-    out: @mutable [u8],
-    base: |cw|::WriteNameResult,
+    output_bytes: @mutable [u8],
+    base: |components_wasm|::WriteNameResult,
     component: @[u8],
     windows: bool8
-) -> |cw|::WriteNameResult {
+) -> |components_wasm|::WriteNameResult {
     let position: u64 = base.len;
-    let outcome: |cw|::WriteNameResult = match {
-        !base.ok || position > out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+    let outcome: |components_wasm|::WriteNameResult = match {
+        !base.ok || position > output_bytes.length -> |components_wasm|::WriteNameResult { ok: false, len: 0 },
         component.length == 0 -> base,
-        position == 0 || out[position - 1] == 47u8 || (windows && out[position - 1] == 92u8) -> append_literal(out, position, component),
-        position == out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+        position == 0 || output_bytes[position - 1] == 47u8 || (windows && output_bytes[position - 1] == 92u8) ->
+            append_literal(output_bytes, position, component),
+        position == output_bytes.length -> |components_wasm|::WriteNameResult { ok: false, len: 0 },
         _ -> {
-            out[position] = match windows {
+            output_bytes[position] = match windows {
                 true -> 92u8,
                 false -> 47u8
             };
-            append_literal(out, position + 1, component)
+            append_literal(output_bytes, position + 1, component)
         }
     };
     outcome
@@ -424,13 +425,13 @@ public machine format_conflict(
         second: @[u8],
         suffix: @[u8]
     ) -> u64 {
-        let start: |cw|::WriteNameResult = append_literal(buffer, 0, prefix);
-        let named: |cw|::WriteNameResult = append_literal(buffer, start.len, path);
-        let explained: |cw|::WriteNameResult = append_literal(buffer, named.len, cause);
-        let primary: |cw|::WriteNameResult = append_literal(buffer, explained.len, first);
-        let middle: |cw|::WriteNameResult = append_literal(buffer, primary.len, separator);
-        let secondary: |cw|::WriteNameResult = append_literal(buffer, middle.len, second);
-        let end: |cw|::WriteNameResult = append_literal(buffer, secondary.len, suffix);
+        let start: |components_wasm|::WriteNameResult = append_literal(buffer, 0, prefix);
+        let named: |components_wasm|::WriteNameResult = append_literal(buffer, start.len, path);
+        let explained: |components_wasm|::WriteNameResult = append_literal(buffer, named.len, cause);
+        let primary: |components_wasm|::WriteNameResult = append_literal(buffer, explained.len, first);
+        let middle: |components_wasm|::WriteNameResult = append_literal(buffer, primary.len, separator);
+        let secondary: |components_wasm|::WriteNameResult = append_literal(buffer, middle.len, second);
+        let end: |components_wasm|::WriteNameResult = append_literal(buffer, secondary.len, suffix);
         transition start.ok && named.ok && explained.ok && primary.ok && middle.ok && secondary.ok && end.ok {
             true -> end.len,
             false -> 0u64

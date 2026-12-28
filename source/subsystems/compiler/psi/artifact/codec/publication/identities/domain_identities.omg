@@ -55,7 +55,7 @@ machine validate_domain_prereq_slice(
     first: u64,
     count: u64,
     offset: u64,
-    prev_req: u64
+    previous_prerequisite: u64
 ) -> bool8
     requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     terminates by count - offset
@@ -64,7 +64,7 @@ machine validate_domain_prereq_slice(
         true -> true,
         false -> {
             let req: u64 = input.domain_prereqs[first + offset];
-            match req > prev_req && find_domain_by_carrier_semantic(input, carrier, req, 0u64) < input.structural_domain_count {
+            match req > previous_prerequisite && find_domain_by_carrier_semantic(input, carrier, req, 0u64) < input.structural_domain_count {
                 true -> validate_domain_prereq_slice(input, carrier, first, count, offset + 1u64, req),
                 false -> false
             }
@@ -79,10 +79,10 @@ machine validate_domain_route_slice(
     first: u64,
     count: u64,
     offset: u64,
-    has_prev: bool8,
-    prev_tag: u8,
-    prev_decl: u32,
-    prev_target: u32
+    has_previous: bool8,
+    previous_tag: u8,
+    previous_declaration: u32,
+    previous_target: u32
 ) -> bool8
     requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     terminates by count - offset
@@ -100,14 +100,14 @@ machine validate_domain_route_slice(
             match tag_ok && dl > 0u64 && ds <= input.name_len && dl <= input.name_len - ds && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
                 false -> false,
                 _ -> {
-                    let decl_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ds..ds + dl]);
-                    let target_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
-                    scratch.domain_route_decl_idx[index] = decl_idx;
-                    scratch.domain_route_target_idx[index] = target_idx;
-                    let ordered: bool8 = !has_prev || range_value.tag > prev_tag || (range_value.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
-                        && target_idx > prev_target)));
-                    match decl_idx != 0u32 && target_idx != 0u32 && ordered {
-                        true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, range_value.tag, decl_idx, target_idx),
+                    let declaration_index: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ds..ds + dl]);
+                    let target_index: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
+                    scratch.domain_route_decl_idx[index] = declaration_index;
+                    scratch.domain_route_target_idx[index] = target_index;
+                    let ordered: bool8 = !has_previous || range_value.tag > previous_tag || (range_value.tag == previous_tag && (declaration_index > previous_declaration
+                        || (declaration_index == previous_declaration && target_index > previous_target)));
+                    match declaration_index != 0u32 && target_index != 0u32 && ordered {
+                        true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, range_value.tag, declaration_index, target_index),
                         false -> false
                     }
                 }
@@ -121,7 +121,7 @@ machine walk_structural_domains(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     domain_index: u64,
-    prev_id: u64
+    previous_id: u64
 ) -> bool8
     requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     terminates by input.structural_domain_count - domain_index
@@ -137,7 +137,7 @@ machine walk_structural_domains(
                 || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NON_EMPTY;
             let subj_bounds_ok: bool8 = !spec.has_subject_identity || (spec.subject_name_len > 0u64 && spec.subject_name_start <= input.name_len
                 && spec.subject_name_len <= input.name_len - spec.subject_name_start);
-            match spec.id > prev_id && spec.semantic_domain != 0u64 && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && |structural_identities|::has_structural_type_id(
+            match spec.id > previous_id && spec.semantic_domain != 0u64 && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && |structural_identities|::has_structural_type_id(
                     input,
                     spec.carrier,
                     0u64
@@ -146,7 +146,7 @@ machine walk_structural_domains(
                 _ -> {
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
-                    let dup: bool8 = |structural_identities|::has_duplicate_u32(@scratch.structural_domain_id_idx[..], 0u64, domain_index, name_id);
+                    let duplicate: bool8 = |structural_identities|::has_duplicate_u32(@scratch.structural_domain_id_idx[..], 0u64, domain_index, name_id);
                     scratch.structural_domain_id_idx[domain_index] = name_id;
                     let subj_id: u32 = match spec.has_subject_identity {
                         false -> 0u32,
@@ -173,7 +173,7 @@ machine walk_structural_domains(
                                 false -> false
                             }
                     };
-                    match name_id != 0u32 && !dup && (!spec.has_subject_identity || subj_id != 0u32) && prereqs_ok && routes_ok {
+                    match name_id != 0u32 && !duplicate && (!spec.has_subject_identity || subj_id != 0u32) && prereqs_ok && routes_ok {
                         true -> walk_structural_domains(input, scratch, domain_index + 1u64, spec.id),
                         false -> false
                     }

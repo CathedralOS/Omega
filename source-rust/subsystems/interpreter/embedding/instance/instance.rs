@@ -158,7 +158,7 @@ struct AdapterBoundarySets<'a> {
 }
 
 fn classify_synchronization_rows<B, E, C>(
-    ctx: SynchronizationRowContext<'_, B, E, C>,
+    context: SynchronizationRowContext<'_, B, E, C>,
     adapters: AdapterBoundarySets<'_>,
     mut record: impl FnMut(
         Option<&terminal_psi::TerminalMachine>,
@@ -183,7 +183,7 @@ fn classify_synchronization_rows<B, E, C>(
         boundary_supply,
         external_bindings_contains,
         admits_external_completion,
-    } = ctx;
+    } = context;
     let AdapterBoundarySets {
         descriptors,
         numeric,

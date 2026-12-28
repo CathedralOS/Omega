@@ -669,7 +669,7 @@ fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
 
 #[test]
 fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
-    let helper = AUTHORED_INTERVAL_LAWS
+    let helper_source = AUTHORED_INTERVAL_LAWS
         .replace(
             "machine keep(region: Region in Owned)",
             "machine boundary(base: u64, count: u64) -> u64\nrequires base <= 1000 && count <= 1000\nensures embed(result) == embed(base) + embed(count)\n{ base + count }\nmachine keep(region: Region in Owned)",
@@ -678,11 +678,11 @@ fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
             "Region { base: whole.base + cut, length: whole.length - cut }",
             "Region { base: boundary(whole.base, cut), length: whole.length - cut }",
         );
-    let (accepted, report) = check_authored_law(&helper, "split");
+    let (accepted, report) = check_authored_law(&helper_source, "split");
     assert!(accepted, "{report}");
 
     // A helper that promises nothing about its result leaves the gap open.
-    let silent = helper.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
+    let silent = helper_source.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
     let (accepted, report) = check_authored_law(&silent, "split");
     assert!(!accepted, "{report}");
 }
@@ -1146,7 +1146,7 @@ Keeper satisfies Move { Move::pass = keep; }
     )
     .unwrap();
     let artifact = scratch.path().join("forward.psi");
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         &source,
         &[
             "psi",
@@ -1157,7 +1157,7 @@ Keeper satisfies Move { Move::pass = keep; }
             artifact.to_str().unwrap(),
         ],
     );
-    assert!(out.status.success(), "{report}");
+    assert!(command_output.status.success(), "{report}");
     let saved =
         terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(artifact).unwrap())
             .unwrap();
@@ -1206,11 +1206,11 @@ Keeper satisfies Move { Move::pass = keep; }
     let [
         ContentTerm::Projection {
             projection: left,
-            subject: a,
+            subject: left_subject,
         },
         ContentTerm::Projection {
             projection: right,
-            subject: b,
+            subject: right_subject,
         },
     ] = [row.derived.left(), row.derived.right()]
     else {
@@ -1218,12 +1218,12 @@ Keeper satisfies Move { Move::pass = keep; }
     };
     assert_eq!(left, right);
     assert_eq!(
-        (a.version, b.version),
+        (left_subject.version, right_subject.version),
         (ContentPlaceVersion::Current, ContentPlaceVersion::Current)
     );
     let mut roots = [input.place, result.place];
     roots.sort_unstable();
-    assert_eq!([a.root, b.root], roots);
+    assert_eq!([left_subject.root, right_subject.root], roots);
     let receive = |module: &terminal_psi::TerminalModule| {
         let bytes = terminal_codec::encode_module(module).expect("the rows are encodable");
         terminal_codec::decode_module(&bytes)

@@ -142,9 +142,9 @@ public machine atomic_storage_integer_type_closed(
     scalar_kind: u8,
     integer: |arith|::ClosedIntegerDesc
 ) -> AtomicStorageResult {
-    let zero_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let zero_integer: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 0u8, sign: 0u8, bits: 0u16 };
     let outcome: AtomicStorageResult = match !atomic_ordering_is_legal(event_kind, ordering) {
-        true -> AtomicStorageResult { valid: false, integer: zero_int },
+        true -> AtomicStorageResult { valid: false, integer: zero_integer },
         _ -> {
             match scalar_kind == SCALAR_BOOL {
                 true ->
@@ -158,13 +158,13 @@ public machine atomic_storage_integer_type_closed(
                                     bits: 8u16
                                 }
                             },
-                        _ -> AtomicStorageResult { valid: false, integer: zero_int }
+                        _ -> AtomicStorageResult { valid: false, integer: zero_integer }
                     },
                 _ -> {
                     match scalar_kind == SCALAR_INTEGER && integer.carrier != |arith|::CARRIER_ADDRESS && integer.carrier == |arith|::CARRIER_FIXED
                             && integer.sign <= |arith|::SIGN_UNSIGNED && is_atomic_supported_integer_bits(integer.bits) {
                         true -> AtomicStorageResult { valid: true, integer: integer },
-                        _ -> AtomicStorageResult { valid: false, integer: zero_int }
+                        _ -> AtomicStorageResult { valid: false, integer: zero_integer }
                     }
                 }
             }

@@ -47,15 +47,15 @@ impl InputReferentTable {
             .map(|&(_, ty)| ty)
     }
 
-    fn insert(&mut self, input: Input, ty: StructuralTypeId) {
+    fn insert(&mut self, input: Input, type_id: StructuralTypeId) {
         let hash = hash_input_key(input.0, &input.1);
         if let Some((_, existing_ty)) = self
             .entries
             .get_mut(hash, |(entry_input, _)| *entry_input == input)
         {
-            *existing_ty = ty;
+            *existing_ty = type_id;
         } else {
-            let _ = self.entries.push_unchecked(hash, (input, ty));
+            let _ = self.entries.push_unchecked(hash, (input, type_id));
         }
     }
 }
@@ -88,16 +88,21 @@ impl ReturnedReferences {
         self.field_table(field).map(InputReferentTable::as_slice)
     }
 
-    fn insert(&mut self, field: Vec<StructuralPathSegment>, input: Input, ty: StructuralTypeId) {
+    fn insert(
+        &mut self,
+        field: Vec<StructuralPathSegment>,
+        input: Input,
+        type_id: StructuralTypeId,
+    ) {
         let hash = hash_field_segments(&field);
         if let Some((_, table)) = self
             .entries
             .get_mut(hash, |(entry_field, _)| *entry_field == field)
         {
-            table.insert(input, ty);
+            table.insert(input, type_id);
         } else {
             let mut table = InputReferentTable::default();
-            table.insert(input, ty);
+            table.insert(input, type_id);
             let _ = self.entries.push_unchecked(hash, (field, table));
         }
     }
@@ -504,8 +509,9 @@ pub(super) fn local_result_homes(
             if path.iter().any(|segment| segment.runtime_index().is_some()) {
                 return None;
             }
-            let ty = caller.structural_place_type(source)?;
-            if crate::runtime_structural_path_tip(analysis.type_index(), ty, &path)?.id != *referent
+            let value_type = caller.structural_place_type(source)?;
+            if crate::runtime_structural_path_tip(analysis.type_index(), value_type, &path)?.id
+                != *referent
             {
                 return None;
             }

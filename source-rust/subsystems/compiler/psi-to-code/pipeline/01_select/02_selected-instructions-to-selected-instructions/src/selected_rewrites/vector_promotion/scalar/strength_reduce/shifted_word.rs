@@ -25,22 +25,22 @@ impl WordFold {
     }
 }
 impl WordFolder<'_> {
-    fn definition(&self, reg: VirtualRegisterId, before: usize) -> Option<usize> {
+    fn definition(&self, virtual_register_id: VirtualRegisterId, before: usize) -> Option<usize> {
         (0..before).rev().find(|&instruction_index| {
             !self.deleted[instruction_index]
                 && self.instructions[instruction_index]
                     .operands
                     .iter()
                     .any(|operand| {
-                        operand.virtual_register == reg
+                        operand.virtual_register == virtual_register_id
                             && operand.access != RegisterOperandAccess::Use
                     })
         })
     }
     fn row(&self, instruction_index: usize, arity: usize) -> bool {
-        let inst = &self.instructions[instruction_index];
-        inst.operands.len() == arity
-            && inst
+        let instruction = &self.instructions[instruction_index];
+        instruction.operands.len() == arity
+            && instruction
                 .operands
                 .iter()
                 .enumerate()
@@ -56,11 +56,11 @@ impl WordFolder<'_> {
                                 RegisterOperandAccess::Use
                             }
                 })
-            && inst.implicit_uses.is_empty()
-            && inst.implicit_defs.is_empty()
-            && inst.clobbers.is_empty()
-            && inst.provenance.edges.is_empty()
-            && (self.memory.is_empty() || self.memory.binary_search(&inst.id).is_err())
+            && instruction.implicit_uses.is_empty()
+            && instruction.implicit_defs.is_empty()
+            && instruction.clobbers.is_empty()
+            && instruction.provenance.edges.is_empty()
+            && (self.memory.is_empty() || self.memory.binary_search(&instruction.id).is_err())
     }
     fn single(&self, register: VirtualRegisterId) -> bool {
         let register_index = register.0 as usize;
@@ -73,13 +73,13 @@ impl WordFolder<'_> {
     }
     fn shift_source(
         &self,
-        reg: VirtualRegisterId,
+        virtual_register_id: VirtualRegisterId,
         before: usize,
     ) -> Option<(VirtualRegisterId, ShiftDirection, u8, usize, Option<usize>)> {
-        if !self.single(reg) {
+        if !self.single(virtual_register_id) {
             return None;
         }
-        let mut position = self.definition(reg, before)?;
+        let mut position = self.definition(virtual_register_id, before)?;
         if !self.row(position, 2) {
             return None;
         }
@@ -116,7 +116,7 @@ impl WordFolder<'_> {
     }
     fn word_direction(
         &self,
-        reg: VirtualRegisterId,
+        virtual_register_id: VirtualRegisterId,
         direction: ShiftDirection,
         shift: u8,
         before: usize,
@@ -131,7 +131,7 @@ impl WordFolder<'_> {
         // Bits entering the low word come from the high half of the carrier.
         // A zero-extended source supplies zeros; a sign-extended one supplies
         // bit 31. This holds for either 64-bit right shift when shift < 32.
-        let kind = self.instructions[self.definition(reg, before)?].kind;
+        let kind = self.instructions[self.definition(virtual_register_id, before)?].kind;
         if matches!(
             kind,
             K::ZeroExtendU32
@@ -237,7 +237,7 @@ impl WordFolder<'_> {
         let (raw, dir, shift, producer, normalization) =
             self.shift_source(rhs.virtual_register, end)?;
 
-        let lhs_def = self.definition(lhs.virtual_register, end)?;
+        let left_def = self.definition(lhs.virtual_register, end)?;
         let norm = if let Some(norm_index) = normalization {
             self.instructions[norm_index].kind
         } else if matches!(
@@ -249,7 +249,7 @@ impl WordFolder<'_> {
             return None;
         };
         let dir = self.word_direction(raw, dir, shift, producer)?;
-        if self.instructions[lhs_def].kind != norm || !self.stable(raw, producer, end) {
+        if self.instructions[left_def].kind != norm || !self.stable(raw, producer, end) {
             return None;
         }
         Some((
@@ -278,12 +278,12 @@ impl WordFolder<'_> {
         if !self.row(alu, 3) {
             return None;
         }
-        let inst = &self.instructions[alu];
-        let first_operand = inst.operands[0].virtual_register;
-        let second_operand = inst.operands[1].virtual_register;
+        let instruction = &self.instructions[alu];
+        let first_operand = instruction.operands[0].virtual_register;
+        let second_operand = instruction.operands[1].virtual_register;
         #[allow(clippy::wildcard_enum_match_arm)]
         // Only low-word ring operations distribute over truncation.
-        let operation = match inst.kind {
+        let operation = match instruction.kind {
             K::WrappingAddI64 | K::ExactAddI64 { .. } | K::AddShiftedLeftI64 { .. } => {
                 ShiftedAluOp::Add
             }
@@ -296,10 +296,10 @@ impl WordFolder<'_> {
         };
         let fused = if let K::ShiftedAluI64 {
             shift_kind, shift, ..
-        } = inst.kind
+        } = instruction.kind
         {
             Some((shift_kind, shift))
-        } else if let K::AddShiftedLeftI64 { shift } = inst.kind {
+        } else if let K::AddShiftedLeftI64 { shift } = instruction.kind {
             Some((ShiftDirection::Left, shift))
         } else {
             None

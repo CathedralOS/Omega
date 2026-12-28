@@ -8,85 +8,87 @@
 // - `source_snapshot_rows.omg`      — source snapshot rows
 // - `staged_output_tree.omg`        — staged output directory trees
 
-use captured_source.omg as cs;
-use namespace_and_memory_tree.omg as nmt;
-use portable_paths.omg as pp;
-use required_outputs_roster.omg as ror;
-use source_snapshot_rows.omg as ssr;
-use staged_output_tree.omg as sot;
+use captured_source.omg;
+use namespace_and_memory_tree.omg;
+use portable_paths.omg;
+use required_outputs_roster.omg;
+use source_snapshot_rows.omg;
+use staged_output_tree.omg;
 
 // 1. captured_source.omg
 public machine trees_snapshot_path_is_canonical(
     path: @[u8],
     allow_empty: bool8
 ) -> bool8 {
-    |cs|::snapshot_path_is_canonical(path, allow_empty)
+    |captured_source|::snapshot_path_is_canonical(path, allow_empty)
 }
 
 // 2. namespace_and_memory_tree.omg
 public machine trees_admit_namespace_entry(
     pool: @[u8],
-    rows: @mutable [|nmt|::NamespaceEntry],
+    rows: @mutable [|namespace_and_memory_tree|::NamespaceEntry],
     byte_length: u64,
-    path: |nmt|::PathSpan,
+    path: |namespace_and_memory_tree|::PathSpan,
     kind: u8
-) -> |nmt|::NamespaceInsertResult
+) -> |namespace_and_memory_tree|::NamespaceInsertResult
     requires byte_length <= rows.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start {
-    |nmt|::admit_namespace_entry(pool, rows, byte_length, path, kind)
+    requires path.len <= pool.length - path.start
+{
+    |namespace_and_memory_tree|::admit_namespace_entry(pool, rows, byte_length, path, kind)
 }
 
 // 3. portable_paths.omg
 public machine trees_validate_canonical_relative_path(
     path: @[u8]
 ) -> u8 {
-    |pp|::validate_canonical_relative_path(path)
+    |portable_paths|::validate_canonical_relative_path(path)
 }
 
 // 4. required_outputs_roster.omg
 public machine trees_all_required_outputs_produced(
     pool: @[u8],
-    required: @[|nmt|::PathSpan],
-    req_len: u64,
-    completed_sorted: @[|nmt|::PathSpan],
-    comp_len: u64
+    required: @[|namespace_and_memory_tree|::PathSpan],
+    required_output_count: u64,
+    completed_sorted: @[|namespace_and_memory_tree|::PathSpan],
+    comp_length: u64
 ) -> bool8
-    requires req_len <= required.length
-    requires comp_len <= completed_sorted.length {
-    |ror|::all_required_outputs_produced(pool, required, req_len, completed_sorted, comp_len)
+    requires required_output_count <= required.length
+    requires comp_length <= completed_sorted.length
+{
+    |required_outputs_roster|::all_required_outputs_produced(pool, required, required_output_count, completed_sorted, comp_length)
 }
 
 // 5. source_snapshot_rows.omg
 public machine trees_charge_capture_path_bytes(
     aggregate: u64,
-    path_len: u64,
+    path_length: u64,
     limit: u64
-) -> |ssr|::CeilingChargeResult {
-    |ssr|::charge_capture_path_bytes(aggregate, path_len, limit)
+) -> |source_snapshot_rows|::CeilingChargeResult {
+    |source_snapshot_rows|::charge_capture_path_bytes(aggregate, path_length, limit)
 }
 
 // 6. staged_output_tree.omg
 public machine trees_zero_commitment(
-) -> |sot|::BuildStagedOutputTreeCommitment {
-    |sot|::zero_commitment()
+) -> |staged_output_tree|::BuildStagedOutputTreeCommitment {
+    |staged_output_tree|::zero_commitment()
 }
 
 public machine trees_lookup_entry(
-    entries: @[|sot|::TreeEntryRef],
+    entries: @[|staged_output_tree|::TreeEntryRef],
     paths: @[u8],
     relative_path: @[u8]
-) -> |sot|::LookupResult {
-    |sot|::lookup_entry(entries, paths, relative_path)
+) -> |staged_output_tree|::LookupResult {
+    |staged_output_tree|::lookup_entry(entries, paths, relative_path)
 }
 
 public machine trees_checked_retained_commitment_indexed(
-    entries: @[|sot|::TreeEntryRef],
+    entries: @[|staged_output_tree|::TreeEntryRef],
     paths: @[u8],
     payloads: @[u8],
     scratch_digests: @mutable [[u8; 32]],
     scratch_lens: @mutable [u64],
     scratch_slots: @mutable [u64]
-) -> |sot|::CommitmentResult {
-    |sot|::checked_retained_commitment_indexed(entries, paths, payloads, scratch_digests, scratch_lens, scratch_slots)
+) -> |staged_output_tree|::CommitmentResult {
+    |staged_output_tree|::checked_retained_commitment_indexed(entries, paths, payloads, scratch_digests, scratch_lens, scratch_slots)
 }

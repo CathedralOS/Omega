@@ -3,7 +3,7 @@
 // current word's size across reads even after the caller's output fills.
 use arguments/arguments.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 trait ArgumentFile {
     machine open(
@@ -146,19 +146,19 @@ machine consume(
 // Read `/proc/self/cmdline` into `out_line`, trimming trailing NULs and
 // replacing interior NUL separators between argv tokens with ASCII spaces.
 machine read_command_line<const File: ArgumentFile>(
-    out_line: @mutable [u8]
+    output_line: @mutable [u8]
 ) -> u64
-    ensures result <= out_line.length
+    ensures result <= output_line.length
     reaches |process|::ProcessArguments
 {
     let descriptor: i32 = open_command_line::<File>();
-    let capacity: u64 = out_line.length;
+    let capacity: u64 = output_line.length;
     let outcome: u64 = match descriptor >= 0 && capacity > 0 {
         true -> {
-            let total: u64 = read_loop::<File>(descriptor, out_line, 0, capacity, capacity);
+            let total: u64 = read_loop::<File>(descriptor, output_line, 0, capacity, capacity);
             _ = File::close(descriptor);
-            let trimmed: u64 = trim_trailing_nuls(out_line, total, capacity);
-            replace_nuls(out_line, 0, trimmed, capacity);
+            let trimmed: u64 = trim_trailing_nuls(output_line, total, capacity);
+            replace_nuls(output_line, 0, trimmed, capacity);
             trimmed
         },
         false -> {
@@ -176,18 +176,18 @@ machine read_command_line<const File: ArgumentFile>(
 
 machine read_loop<const File: ArgumentFile>(
     descriptor: i32,
-    out_line: @mutable [u8],
+    output_line: @mutable [u8],
     position: u64,
     remaining: u64,
     capacity: u64
 ) -> u64
-    requires capacity == out_line.length, position <= capacity, remaining <= capacity
+    requires capacity == output_line.length, position <= capacity, remaining <= capacity
     ensures result <= capacity
     reaches |process|::ProcessArguments
     terminates by remaining
 {
     let read_result: i64 = match position < capacity && remaining > 0 {
-        true -> File::read(descriptor, @mutable out_line[position..capacity]),
+        true -> File::read(descriptor, @mutable output_line[position..capacity]),
         false -> 0
     };
     let count: u64 = match read_result > 0 {
@@ -199,7 +199,7 @@ machine read_loop<const File: ArgumentFile>(
         false -> 0
     };
     transition count > 0 && count <= remaining && count <= capacity - position {
-        true -> read_loop::<File>(descriptor, out_line, position + count, remaining - count, capacity),
+        true -> read_loop::<File>(descriptor, output_line, position + count, remaining - count, capacity),
         false -> position
     }
 }
@@ -229,7 +229,7 @@ machine replace_nuls(
     terminates by limit - position
 {
     let found: u64 = match position < limit {
-        true -> |slice_ops|::find_byte(@buffer[..limit], 0u8, position),
+        true -> |slice_operations|::find_byte(@buffer[..limit], 0u8, position),
         false -> limit
     };
     match found >= position && found < limit {

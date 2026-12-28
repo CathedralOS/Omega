@@ -4,8 +4,8 @@
 //   - `selection/structural/views_and_bytes/element_establishment.rs`
 // Wires `structural_views_literals_and_writes.omg` and `views_literals_and_writes_lowering.omg`.
 
-use structural_views_literals_and_writes.omg as sv;
-use views_literals_and_writes_lowering.omg as vlw;
+use structural_views_literals_and_writes.omg;
+use views_literals_and_writes_lowering.omg;
 
 // Status codes (aligned with `views_literals_and_writes_lowering.omg`).
 public const BEV_OK: u8 = 0u8;
@@ -171,17 +171,17 @@ public data BevVregResult [copy] {
 
 // Low-level emission helpers.
 machine alloc_vreg(
-    st: @mutable BevEmitState
+    emission_state: @mutable BevEmitState
 ) -> BevVregResult {
-    let outcome: BevVregResult = match st.next_vreg == 4294967295u32 {
+    let outcome: BevVregResult = match emission_state.next_vreg == 4294967295u32 {
         true -> BevVregResult {
                 status: BEV_ERR_CAPACITY,
                 vreg: 0u32,
                 zero_offset_folded: false
             },
         false -> {
-            let id: u32 = st.next_vreg;
-            st.next_vreg = id + 1u32;
+            let id: u32 = emission_state.next_vreg;
+            emission_state.next_vreg = id + 1u32;
             BevVregResult { status: BEV_OK, vreg: id, zero_offset_folded: false }
         }
     };
@@ -189,16 +189,16 @@ machine alloc_vreg(
 }
 
 machine push_inst(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
-    inst: BevEmittedInst
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
+    instruction: BevEmittedInst
 ) -> u8 {
-    let index: u64 = st.inst_len;
-    let outcome: u8 = match index >= insts.length {
+    let index: u64 = emission_state.inst_len;
+    let outcome: u8 = match index >= instructions.length {
         true -> BEV_ERR_CAPACITY,
         false -> {
-            insts[index] = inst;
-            st.inst_len = index + 1u64;
+            instructions[index] = instruction;
+            emission_state.inst_len = index + 1u64;
             BEV_OK
         }
     };
@@ -206,17 +206,17 @@ machine push_inst(
 }
 
 machine push_fp(
-    st: @mutable BevEmitState,
+    emission_state: @mutable BevEmitState,
     fps: @mutable [BevEmittedFootprint],
     fp: BevEmittedFootprint
 ) -> u8 {
-    let index: u64 = st.fp_len;
+    let index: u64 = emission_state.fp_len;
     let outcome: u8 = match index >= fps.length {
         true -> BEV_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
-            fps[index].inst_index = st.inst_len;
-            st.fp_len = index + 1u64;
+            fps[index].inst_index = emission_state.inst_len;
+            emission_state.fp_len = index + 1u64;
             BEV_OK
         }
     };
@@ -247,10 +247,10 @@ machine pow2_shift(
 machine mk_inst2(
     kind: u8,
     key: u32,
-    imm_u64: u64,
-    imm_u32: u32,
-    imm_u8: u8,
-    op_count: u8,
+    immediate_u64: u64,
+    immediate_u32: u32,
+    immediate_u8: u8,
+    operand_count: u8,
     op0: u32,
     op1: u32,
     op2: u32
@@ -258,10 +258,10 @@ machine mk_inst2(
     BevEmittedInst {
         kind: kind,
         constraint_key: key,
-        imm_u64: imm_u64,
-        imm_u32: imm_u32,
-        imm_u8: imm_u8,
-        op_count: op_count,
+        imm_u64: immediate_u64,
+        imm_u32: immediate_u32,
+        imm_u8: immediate_u8,
+        op_count: operand_count,
         op0: op0,
         op1: op1,
         op2: op2,
@@ -274,19 +274,23 @@ machine mk_inst2(
 }
 
 machine emit_mat_i64(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     value: u64
 ) -> BevVregResult {
-    let vr: BevVregResult = alloc_vreg(st);
-    let keys: BevConstraintKeys = st.keys;
-    let outcome: BevVregResult = match vr.status != BEV_OK {
-        true -> vr,
+    let virtual_register: BevVregResult = alloc_vreg(emission_state);
+    let keys: BevConstraintKeys = emission_state.keys;
+    let outcome: BevVregResult = match virtual_register.status != BEV_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst2(BIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, vr.vreg, 0u32, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst2(BIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, virtual_register.vreg, 0u32, 0u32)
+            );
             match position != BEV_OK {
                 true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -294,19 +298,23 @@ machine emit_mat_i64(
 }
 
 machine emit_copy_i64(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     source: u32
 ) -> BevVregResult {
-    let vr: BevVregResult = alloc_vreg(st);
-    let keys: BevConstraintKeys = st.keys;
-    let outcome: BevVregResult = match vr.status != BEV_OK {
-        true -> vr,
+    let virtual_register: BevVregResult = alloc_vreg(emission_state);
+    let keys: BevConstraintKeys = emission_state.keys;
+    let outcome: BevVregResult = match virtual_register.status != BEV_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst2(BIK_COPY_I64, keys.copy_i64, 0u64, 0u32, 0u8, 2u8, source, vr.vreg, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst2(BIK_COPY_I64, keys.copy_i64, 0u64, 0u32, 0u8, 2u8, source, virtual_register.vreg, 0u32)
+            );
             match position != BEV_OK {
                 true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -314,20 +322,24 @@ machine emit_copy_i64(
 }
 
 machine emit_bva(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     base: u32,
     offset: u32
 ) -> BevVregResult {
-    let vr: BevVregResult = alloc_vreg(st);
-    let keys: BevConstraintKeys = st.keys;
-    let outcome: BevVregResult = match vr.status != BEV_OK {
-        true -> vr,
+    let virtual_register: BevVregResult = alloc_vreg(emission_state);
+    let keys: BevConstraintKeys = emission_state.keys;
+    let outcome: BevVregResult = match virtual_register.status != BEV_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst2(BIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, vr.vreg));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst2(BIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, virtual_register.vreg)
+            );
             match position != BEV_OK {
                 true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -335,20 +347,24 @@ machine emit_bva(
 }
 
 machine emit_addr_off(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     base: u32,
     offset: u32
 ) -> BevVregResult {
-    let vr: BevVregResult = alloc_vreg(st);
-    let keys: BevConstraintKeys = st.keys;
-    let outcome: BevVregResult = match vr.status != BEV_OK {
-        true -> vr,
+    let virtual_register: BevVregResult = alloc_vreg(emission_state);
+    let keys: BevConstraintKeys = emission_state.keys;
+    let outcome: BevVregResult = match virtual_register.status != BEV_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst2(BIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, vr.vreg, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst2(BIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, virtual_register.vreg, 0u32)
+            );
             match position != BEV_OK {
                 true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -356,13 +372,13 @@ machine emit_addr_off(
 }
 
 machine emit_load_width(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     base: u32,
     byte_offset: u32,
     byte_count: u32
 ) -> BevVregResult {
-    let keys: BevConstraintKeys = st.keys;
+    let keys: BevConstraintKeys = emission_state.keys;
     let ok: bool8 = match byte_count {
         1u32 -> keys.has_load8,
         2u32 -> keys.has_load16,
@@ -377,9 +393,9 @@ machine emit_load_width(
                 zero_offset_folded: false
             },
         false -> {
-            let vr: BevVregResult = alloc_vreg(st);
-            match vr.status != BEV_OK {
-                true -> vr,
+            let virtual_register: BevVregResult = alloc_vreg(emission_state);
+            match virtual_register.status != BEV_OK {
+                true -> virtual_register,
                 false -> {
                     let kind: u8 = match byte_count {
                         1u32 -> BIK_LOAD8,
@@ -393,10 +409,14 @@ machine emit_load_width(
                         4u32 -> keys.load32,
                         _ -> keys.load64
                     };
-                    let position: u8 = push_inst(st, insts, mk_inst2(kind, key, 0u64, byte_offset, byte_count as u8, 2u8, base, vr.vreg, 0u32));
+                    let position: u8 = push_inst(
+                        emission_state,
+                        instructions,
+                        mk_inst2(kind, key, 0u64, byte_offset, byte_count as u8, 2u8, base, virtual_register.vreg, 0u32)
+                    );
                     match position != BEV_OK {
                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                        false -> vr
+                        false -> virtual_register
                     }
                 }
             }
@@ -406,21 +426,21 @@ machine emit_load_width(
 }
 
 machine emit_store_w(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     base: u32,
     value: u32,
     byte_offset: u32,
     byte_width: u8
 ) -> u8 {
-    let keys: BevConstraintKeys = st.keys;
-    push_inst(st, insts, mk_inst2(BIK_STORE, keys.store, 0u64, byte_offset, byte_width, 2u8, base, value, 0u32))
+    let keys: BevConstraintKeys = emission_state.keys;
+    push_inst(emission_state, instructions, mk_inst2(BIK_STORE, keys.store, 0u64, byte_offset, byte_width, 2u8, base, value, 0u32))
 }
 
 machine emit_scale_by_stride(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
-    count_vreg: u32,
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
+    count_virtual_register: u32,
     stride: u64
 ) -> BevVregResult {
     let outcome: BevVregResult = match stride == 0u64 {
@@ -431,45 +451,69 @@ machine emit_scale_by_stride(
             },
         false -> {
             match stride == 1u64 {
-                true -> BevVregResult { status: BEV_OK, vreg: count_vreg, zero_offset_folded: false },
+                true -> BevVregResult {
+                        status: BEV_OK,
+                        vreg: count_virtual_register,
+                        zero_offset_folded: false
+                    },
                 false -> {
                     let sh: u8 = pow2_shift(stride);
-                    let keys: BevConstraintKeys = st.keys;
+                    let keys: BevConstraintKeys = emission_state.keys;
                     match sh < 64u8 {
                         true -> {
-                            let vr: BevVregResult = alloc_vreg(st);
-                            match vr.status != BEV_OK {
-                                true -> vr,
+                            let virtual_register: BevVregResult = alloc_vreg(emission_state);
+                            match virtual_register.status != BEV_OK {
+                                true -> virtual_register,
                                 false -> {
                                     let position: u8 = push_inst(
-                                        st,
-                                        insts,
-                                        mk_inst2(BIK_SHIFT_LEFT_I64_IMM, keys.extend_integer_word, 0u64, 0u32, sh, 2u8, count_vreg, vr.vreg, 0u32)
+                                        emission_state,
+                                        instructions,
+                                        mk_inst2(
+                                            BIK_SHIFT_LEFT_I64_IMM,
+                                            keys.extend_integer_word,
+                                            0u64,
+                                            0u32,
+                                            sh,
+                                            2u8,
+                                            count_virtual_register,
+                                            virtual_register.vreg,
+                                            0u32
+                                        )
                                     );
                                     match position != BEV_OK {
                                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                                        false -> vr
+                                        false -> virtual_register
                                     }
                                 }
                             }
                         },
                         false -> {
-                            let sc: BevVregResult = emit_mat_i64(st, insts, stride);
+                            let sc: BevVregResult = emit_mat_i64(emission_state, instructions, stride);
                             match sc.status != BEV_OK {
                                 true -> sc,
                                 false -> {
-                                    let vr: BevVregResult = alloc_vreg(st);
-                                    match vr.status != BEV_OK {
-                                        true -> vr,
+                                    let virtual_register: BevVregResult = alloc_vreg(emission_state);
+                                    match virtual_register.status != BEV_OK {
+                                        true -> virtual_register,
                                         false -> {
                                             let pointer: u8 = push_inst(
-                                                st,
-                                                insts,
-                                                mk_inst2(BIK_MUL_I64, keys.word_binary, 0u64, 0u32, 0u8, 3u8, count_vreg, sc.vreg, vr.vreg)
+                                                emission_state,
+                                                instructions,
+                                                mk_inst2(
+                                                    BIK_MUL_I64,
+                                                    keys.word_binary,
+                                                    0u64,
+                                                    0u32,
+                                                    0u8,
+                                                    3u8,
+                                                    count_virtual_register,
+                                                    sc.vreg,
+                                                    virtual_register.vreg
+                                                )
                                             );
                                             match pointer != BEV_OK {
                                                 true -> BevVregResult { status: pointer, vreg: 0u32, zero_offset_folded: false },
-                                                false -> vr
+                                                false -> virtual_register
                                             }
                                         }
                                     }
@@ -485,19 +529,23 @@ machine emit_scale_by_stride(
 }
 
 machine emit_add_scaled_stride_bev(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
-    base_vreg: u32,
-    index_vreg: u32,
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
+    base_virtual_register: u32,
+    index_virtual_register: u32,
     stride: u64
 ) -> BevVregResult {
     let outcome: BevVregResult = match stride == 0u64 {
-        true -> BevVregResult { status: BEV_OK, vreg: base_vreg, zero_offset_folded: false },
+        true -> BevVregResult {
+                status: BEV_OK,
+                vreg: base_virtual_register,
+                zero_offset_folded: false
+            },
         false -> {
-            let scaled: BevVregResult = emit_scale_by_stride(st, insts, index_vreg, stride);
+            let scaled: BevVregResult = emit_scale_by_stride(emission_state, instructions, index_virtual_register, stride);
             match scaled.status != BEV_OK {
                 true -> scaled,
-                false -> emit_bva(st, insts, base_vreg, scaled.vreg)
+                false -> emit_bva(emission_state, instructions, base_virtual_register, scaled.vreg)
             }
         }
     };
@@ -505,24 +553,28 @@ machine emit_add_scaled_stride_bev(
 }
 
 machine scale_indices_bev_loop(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
-    indices: @[|vlw|::RuntimeIndexRow],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
+    indices: @[|views_literals_and_writes_lowering|::RuntimeIndexRow],
     start: u64,
     end: u64,
-    root_vreg: u32
+    root_virtual_register: u32
 ) -> BevVregResult
     requires start <= end && end <= indices.length
     terminates by end - start
 {
     let outcome: BevVregResult = match start >= end {
-        true -> BevVregResult { status: BEV_OK, vreg: root_vreg, zero_offset_folded: false },
+        true -> BevVregResult {
+                status: BEV_OK,
+                vreg: root_virtual_register,
+                zero_offset_folded: false
+            },
         false -> {
-            let row: |vlw|::RuntimeIndexRow = indices[start];
-            let next: BevVregResult = emit_add_scaled_stride_bev(st, insts, root_vreg, row.index_vreg, row.stride);
+            let row: |views_literals_and_writes_lowering|::RuntimeIndexRow = indices[start];
+            let next: BevVregResult = emit_add_scaled_stride_bev(emission_state, instructions, root_virtual_register, row.index_vreg, row.stride);
             match next.status != BEV_OK {
                 true -> next,
-                false -> scale_indices_bev_loop(st, insts, indices, start + 1u64, end, next.vreg)
+                false -> scale_indices_bev_loop(emission_state, instructions, indices, start + 1u64, end, next.vreg)
             }
         }
     };
@@ -530,37 +582,37 @@ machine scale_indices_bev_loop(
 }
 
 machine cross_refs_bev_loop(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
     place: u64,
-    indices: @[|vlw|::RuntimeIndexRow],
-    slots: @[|vlw|::PointerSlotCrossRow],
-    slot_idx: u64,
-    first_idx: u64,
-    root_vreg: u32
+    indices: @[|views_literals_and_writes_lowering|::RuntimeIndexRow],
+    slots: @[|views_literals_and_writes_lowering|::PointerSlotCrossRow],
+    slot_index: u64,
+    first_index: u64,
+    root_virtual_register: u32
 ) -> BevVregResult
-    requires slot_idx <= slots.length && first_idx <= indices.length
-    terminates by slots.length - slot_idx
+    requires slot_index <= slots.length && first_index <= indices.length
+    terminates by slots.length - slot_index
 {
-    let outcome: BevVregResult = match slot_idx >= slots.length {
-        true -> scale_indices_bev_loop(st, insts, indices, first_idx, indices.length, root_vreg),
+    let outcome: BevVregResult = match slot_index >= slots.length {
+        true -> scale_indices_bev_loop(emission_state, instructions, indices, first_index, indices.length, root_virtual_register),
         false -> {
-            let sr: |vlw|::PointerSlotCrossRow = slots[slot_idx];
-            match sr.index_count > indices.length - first_idx {
+            let sr: |views_literals_and_writes_lowering|::PointerSlotCrossRow = slots[slot_index];
+            match sr.index_count > indices.length - first_index {
                 true -> BevVregResult {
                         status: BEV_ERR_INVALID,
                         vreg: 0u32,
                         zero_offset_folded: false
                     },
                 false -> {
-                    let seg_end: u64 = first_idx + sr.index_count;
-                    let scaled: BevVregResult = scale_indices_bev_loop(st, insts, indices, first_idx, seg_end, root_vreg);
+                    let segment_end: u64 = first_index + sr.index_count;
+                    let scaled: BevVregResult = scale_indices_bev_loop(emission_state, instructions, indices, first_index, segment_end, root_virtual_register);
                     match scaled.status != BEV_OK {
                         true -> scaled,
                         false -> {
                             let fp_st: u8 = push_fp(
-                                st,
+                                emission_state,
                                 fps,
                                 BevEmittedFootprint {
                                     role: BFP_READ_PLACE,
@@ -578,10 +630,21 @@ machine cross_refs_bev_loop(
                             match fp_st != BEV_OK {
                                 true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
                                 false -> {
-                                    let deref: BevVregResult = emit_load_width(st, insts, scaled.vreg, sr.slot_offset, 8u32);
+                                    let deref: BevVregResult = emit_load_width(emission_state, instructions, scaled.vreg, sr.slot_offset, 8u32);
                                     match deref.status != BEV_OK {
                                         true -> deref,
-                                        false -> cross_refs_bev_loop(st, insts, fps, place, indices, slots, slot_idx + 1u64, seg_end, deref.vreg)
+                                        false ->
+                                            cross_refs_bev_loop(
+                                                emission_state,
+                                                instructions,
+                                                fps,
+                                                place,
+                                                indices,
+                                                slots,
+                                                slot_index + 1u64,
+                                                segment_end,
+                                                deref.vreg
+                                            )
                                     }
                                 }
                             }
@@ -596,7 +659,7 @@ machine cross_refs_bev_loop(
 
 // Mirrors `byte_views.rs::charge_backing_roots` & `measured_span_reads`.
 machine emit_root_spans_loop(
-    st: @mutable BevEmitState,
+    emission_state: @mutable BevEmitState,
     fps: @mutable [BevEmittedFootprint],
     roots: @[BackingRootRow],
     index: u64,
@@ -613,7 +676,7 @@ machine emit_root_spans_loop(
         false -> {
             let row: BackingRootRow = roots[index];
             let position: u8 = push_fp(
-                st,
+                emission_state,
                 fps,
                 BevEmittedFootprint {
                     role: role,
@@ -630,7 +693,7 @@ machine emit_root_spans_loop(
             );
             match position != BEV_OK {
                 true -> position,
-                false -> emit_root_spans_loop(st, fps, roots, index + 1u64, role, byte_offset, obligation, accepted_fact)
+                false -> emit_root_spans_loop(emission_state, fps, roots, index + 1u64, role, byte_offset, obligation, accepted_fact)
             }
         }
     };
@@ -638,31 +701,31 @@ machine emit_root_spans_loop(
 }
 
 machine emit_charge_backing_roots(
-    st: @mutable BevEmitState,
+    emission_state: @mutable BevEmitState,
     fps: @mutable [BevEmittedFootprint],
     path_is_empty: bool8,
     roots: @[BackingRootRow],
     span_role: u8,
-    seq_role: u8,
+    sequence_role: u8,
     place: u64,
-    seq_offset: u32,
-    seq_count: u32,
+    sequence_offset: u32,
+    sequence_count: u32,
     index_value: u64,
     length_value: u64,
     obligation: u64,
     accepted_fact: u64
 ) -> u8 {
     transition path_is_empty && roots.length > 0u64 {
-        true -> emit_root_spans_loop(st, fps, roots, 0u64, span_role, 0u32, obligation, accepted_fact),
+        true -> emit_root_spans_loop(emission_state, fps, roots, 0u64, span_role, 0u32, obligation, accepted_fact),
         false ->
             push_fp(
-                st,
+                emission_state,
                 fps,
                 BevEmittedFootprint {
-                    role: seq_role,
+                    role: sequence_role,
                     place: place,
-                    byte_offset: seq_offset,
-                    byte_count: seq_count,
+                    byte_offset: sequence_offset,
+                    byte_count: sequence_count,
                     dynamic_extent: false,
                     index_value: index_value,
                     length_value: length_value,
@@ -686,8 +749,8 @@ public machine emit_backing_index_for_view(
     folded_imm: u64
 ) -> BevVregResult {
     let keys: BevConstraintKeys = st.keys;
-    let mode: u64 = |sv|::classify_byte_backing_index_mode(has_active_view, has_folded_imm, folded_imm);
-    let outcome: BevVregResult = match mode == |sv|::BACKING_INDEX_RAW {
+    let mode: u64 = |structural_views_literals_and_writes|::classify_byte_backing_index_mode(has_active_view, has_folded_imm, folded_imm);
+    let outcome: BevVregResult = match mode == |structural_views_literals_and_writes|::BACKING_INDEX_RAW {
         true ->
             match has_index_vreg {
                 true -> BevVregResult { status: BEV_OK, vreg: index_vreg, zero_offset_folded: false },
@@ -698,27 +761,37 @@ public machine emit_backing_index_for_view(
                     }
             },
         false -> {
-            match mode == |sv|::BACKING_INDEX_FOLDED_ZERO {
+            match mode == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_ZERO {
                 true -> BevVregResult {
                         status: BEV_OK,
                         vreg: view.byte_offset,
                         zero_offset_folded: true
                     },
                 false -> {
-                    match mode == |sv|::BACKING_INDEX_FOLDED_IMMEDIATE {
+                    match mode == |structural_views_literals_and_writes|::BACKING_INDEX_FOLDED_IMMEDIATE {
                         true -> {
-                            let vr: BevVregResult = alloc_vreg(st);
-                            match vr.status != BEV_OK {
-                                true -> vr,
+                            let virtual_register: BevVregResult = alloc_vreg(st);
+                            match virtual_register.status != BEV_OK {
+                                true -> virtual_register,
                                 false -> {
                                     let position: u8 = push_inst(
                                         st,
                                         insts,
-                                        mk_inst2(BIK_EXACT_ADD_I64_IMM, keys.add_i64_immediate, folded_imm, 0u32, 0u8, 2u8, view.byte_offset, vr.vreg, 0u32)
+                                        mk_inst2(
+                                            BIK_EXACT_ADD_I64_IMM,
+                                            keys.add_i64_immediate,
+                                            folded_imm,
+                                            0u32,
+                                            0u8,
+                                            2u8,
+                                            view.byte_offset,
+                                            virtual_register.vreg,
+                                            0u32
+                                        )
                                     );
                                     match position != BEV_OK {
                                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                                        false -> vr
+                                        false -> virtual_register
                                     }
                                 }
                             }
@@ -731,18 +804,28 @@ public machine emit_backing_index_for_view(
                                         zero_offset_folded: false
                                     },
                                 false -> {
-                                    let vr: BevVregResult = alloc_vreg(st);
-                                    match vr.status != BEV_OK {
-                                        true -> vr,
+                                    let virtual_register: BevVregResult = alloc_vreg(st);
+                                    match virtual_register.status != BEV_OK {
+                                        true -> virtual_register,
                                         false -> {
                                             let pointer: u8 = push_inst(
                                                 st,
                                                 insts,
-                                                mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, view.byte_offset, index_vreg, vr.vreg)
+                                                mk_inst2(
+                                                    BIK_EXACT_ADD_I64,
+                                                    keys.add_i64,
+                                                    0u64,
+                                                    0u32,
+                                                    0u8,
+                                                    3u8,
+                                                    view.byte_offset,
+                                                    index_vreg,
+                                                    virtual_register.vreg
+                                                )
                                             );
                                             match pointer != BEV_OK {
                                                 true -> BevVregResult { status: pointer, vreg: 0u32, zero_offset_folded: false },
-                                                false -> vr
+                                                false -> virtual_register
                                             }
                                         }
                                     }
@@ -790,14 +873,14 @@ public machine emit_byte_sequence_write(
     spec: ByteSequenceWriteSpec,
     backing_roots: @[BackingRootRow]
 ) -> u8 {
-    let form: u64 = |sv|::classify_byte_sequence_read_form(spec.value_is_unsigned_int, spec.value_bits);
-    let width: u8 = match form == |sv|::BYTE_READ_FORM_LOAD8_INDEXED {
+    let form: u64 = |structural_views_literals_and_writes|::classify_byte_sequence_read_form(spec.value_is_unsigned_int, spec.value_bits);
+    let width: u8 = match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_LOAD8_INDEXED {
         true -> 1u8,
         false ->
-            match form == |sv|::BYTE_READ_FORM_ADDR_LOAD32 {
+            match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD32 {
                 true -> 4u8,
                 false ->
-                    match form == |sv|::BYTE_READ_FORM_ADDR_LOAD64 {
+                    match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD64 {
                         true -> 8u8,
                         false -> 0u8
                     }
@@ -828,9 +911,9 @@ public machine emit_byte_sequence_write(
             match phys.status != BEV_OK {
                 true -> phys.status,
                 false -> {
-                    let addr: BevVregResult = emit_bva(st, insts, pointer, phys.vreg);
-                    match addr.status != BEV_OK {
-                        true -> addr.status,
+                    let address: BevVregResult = emit_bva(st, insts, pointer, phys.vreg);
+                    match address.status != BEV_OK {
+                        true -> address.status,
                         false -> {
                             let fp_st: u8 = emit_charge_backing_roots(
                                 st,
@@ -847,7 +930,7 @@ public machine emit_byte_sequence_write(
                                 spec.obligation,
                                 spec.accepted_fact
                             );
-                            let st_st: u8 = emit_store_w(st, insts, addr.vreg, spec.value_vreg, 0u32, width);
+                            let st_st: u8 = emit_store_w(st, insts, address.vreg, spec.value_vreg, 0u32, width);
                             match fp_st != BEV_OK || st_st != BEV_OK {
                                 true -> BEV_ERR_CAPACITY,
                                 false -> BEV_OK
@@ -892,14 +975,14 @@ public machine emit_byte_sequence_read(
     backing_roots: @[BackingRootRow]
 ) -> BevVregResult {
     let keys: BevConstraintKeys = st.keys;
-    let form: u64 = |sv|::classify_byte_sequence_read_form(spec.result_is_unsigned_int, spec.result_bits);
-    let width: u32 = match form == |sv|::BYTE_READ_FORM_LOAD8_INDEXED {
+    let form: u64 = |structural_views_literals_and_writes|::classify_byte_sequence_read_form(spec.result_is_unsigned_int, spec.result_bits);
+    let width: u32 = match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_LOAD8_INDEXED {
         true -> 1u32,
         false ->
-            match form == |sv|::BYTE_READ_FORM_ADDR_LOAD32 {
+            match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD32 {
                 true -> 4u32,
                 false ->
-                    match form == |sv|::BYTE_READ_FORM_ADDR_LOAD64 {
+                    match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_ADDR_LOAD64 {
                         true -> 8u32,
                         false -> 0u32
                     }
@@ -934,11 +1017,11 @@ public machine emit_byte_sequence_read(
             match phys.status != BEV_OK {
                 true -> phys,
                 false -> {
-                    let seq_off: u32 = match spec.path_is_empty && spec.is_owner_layout_place {
+                    let sequence_offset: u32 = match spec.path_is_empty && spec.is_owner_layout_place {
                         true -> 8u32,
                         false -> 0u32
                     };
-                    match form == |sv|::BYTE_READ_FORM_LOAD8_INDEXED {
+                    match form == |structural_views_literals_and_writes|::BYTE_READ_FORM_LOAD8_INDEXED {
                         true -> {
                             match !keys.has_load8_indexed {
                                 true -> BevVregResult {
@@ -955,7 +1038,7 @@ public machine emit_byte_sequence_read(
                                         BFP_READ_BYTE_SPAN,
                                         BFP_READ_BYTE_SEQUENCE,
                                         spec.place,
-                                        seq_off,
+                                        sequence_offset,
                                         width,
                                         spec.index_value,
                                         spec.length_value,
@@ -965,20 +1048,21 @@ public machine emit_byte_sequence_read(
                                     match fp_st != BEV_OK {
                                         true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
                                         false -> {
-                                            let out: BevVregResult = alloc_vreg(st);
-                                            match out.status != BEV_OK {
-                                                true -> out,
+                                            let output: BevVregResult = alloc_vreg(st);
+                                            match output.status != BEV_OK {
+                                                true -> output,
                                                 false -> {
                                                     let position: u8 = push_inst(
                                                         st,
                                                         insts,
-                                                        mk_inst2(BIK_LOAD8_INDEXED, keys.load8_indexed, 0u64, 0u32, 1u8, 3u8, pointer, phys.vreg, out.vreg)
+                                                        mk_inst2(BIK_LOAD8_INDEXED, keys.load8_indexed, 0u64, 0u32, 1u8, 3u8, pointer, phys.vreg, output.vreg)
                                                     );
                                                     match position != BEV_OK {
                                                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                                                        false -> BevVregResult {
+                                                        false ->
+                                                            BevVregResult {
                                                                 status: BEV_OK,
-                                                                vreg: out.vreg,
+                                                                vreg: output.vreg,
                                                                 zero_offset_folded: phys.zero_offset_folded
                                                             }
                                                     }
@@ -990,9 +1074,9 @@ public machine emit_byte_sequence_read(
                             }
                         },
                         false -> {
-                            let addr: BevVregResult = emit_bva(st, insts, pointer, phys.vreg);
-                            match addr.status != BEV_OK {
-                                true -> addr,
+                            let address: BevVregResult = emit_bva(st, insts, pointer, phys.vreg);
+                            match address.status != BEV_OK {
+                                true -> address,
                                 false -> {
                                     let fp_st: u8 = emit_charge_backing_roots(
                                         st,
@@ -1002,7 +1086,7 @@ public machine emit_byte_sequence_read(
                                         BFP_READ_BYTE_SPAN,
                                         BFP_READ_BYTE_SEQUENCE,
                                         spec.place,
-                                        seq_off,
+                                        sequence_offset,
                                         width,
                                         spec.index_value,
                                         spec.length_value,
@@ -1012,7 +1096,7 @@ public machine emit_byte_sequence_read(
                                     match fp_st != BEV_OK {
                                         true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
                                         false -> {
-                                            let ld: BevVregResult = emit_load_width(st, insts, addr.vreg, 0u32, width);
+                                            let ld: BevVregResult = emit_load_width(st, insts, address.vreg, 0u32, width);
                                             match ld.status != BEV_OK {
                                                 true -> ld,
                                                 false -> BevVregResult {
@@ -1055,7 +1139,7 @@ public machine emit_byte_sequence_length(
     fps: @mutable [BevEmittedFootprint],
     spec: ByteSequenceLengthSpec
 ) -> BevVregResult {
-    let route: u64 = |sv|::plan_byte_sequence_length_route(
+    let route: u64 = |structural_views_literals_and_writes|::plan_byte_sequence_length_route(
         spec.is_bounded_view,
         spec.is_bounded_owned,
         spec.length_byte_offset as u64,
@@ -1063,17 +1147,17 @@ public machine emit_byte_sequence_length(
         spec.has_active_view,
         spec.can_alias_length
     );
-    let outcome: BevVregResult = match !spec.has_result || !spec.result_is_u64 || route == |sv|::BYTE_LENGTH_ROUTE_INVALID {
+    let outcome: BevVregResult = match !spec.has_result || !spec.result_is_u64 || route == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_INVALID {
         true -> BevVregResult {
                 status: BEV_ERR_INVALID,
                 vreg: 0u32,
                 zero_offset_folded: false
             },
         false -> {
-            match route == |sv|::BYTE_LENGTH_ROUTE_BOUNDED_CONST {
+            match route == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_BOUNDED_CONST {
                 true -> emit_mat_i64(st, insts, spec.bounded_capacity),
                 false -> {
-                    match route == |sv|::BYTE_LENGTH_ROUTE_VIEW_ALIAS {
+                    match route == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_ALIAS {
                         true -> {
                             match st.pending_alias_count == 18446744073709551615u64 {
                                 true -> BevVregResult {
@@ -1092,7 +1176,7 @@ public machine emit_byte_sequence_length(
                             }
                         },
                         false -> {
-                            match route == |sv|::BYTE_LENGTH_ROUTE_VIEW_COPY {
+                            match route == |structural_views_literals_and_writes|::BYTE_LENGTH_ROUTE_VIEW_COPY {
                                 true -> emit_copy_i64(st, insts, spec.active_view.byte_length),
                                 false -> {
                                     let fp_st: u8 = push_fp(
@@ -1155,8 +1239,8 @@ public machine emit_byte_sequence_predicate(
             let fp_st: u8 = emit_root_spans_loop(st, fps, roots, 0u64, BFP_READ_MEASURED_SPAN, spec.span_offset, 0u64, 0u64);
             let current: BevVregResult = alloc_vreg(st);
             let byt: BevVregResult = alloc_vreg(st);
-            let out: BevVregResult = alloc_vreg(st);
-            match fp_st != BEV_OK || current.status != BEV_OK || byt.status != BEV_OK || out.status != BEV_OK {
+            let output: BevVregResult = alloc_vreg(st);
+            match fp_st != BEV_OK || current.status != BEV_OK || byt.status != BEV_OK || output.status != BEV_OK {
                 true -> BevVregResult {
                         status: BEV_ERR_CAPACITY,
                         vreg: 0u32,
@@ -1177,7 +1261,7 @@ public machine emit_byte_sequence_predicate(
                             op1: spec.count_vreg,
                             op2: current.vreg,
                             op3: byt.vreg,
-                            op4: out.vreg,
+                            op4: output.vreg,
                             op5: 0u32,
                             op6: 0u32,
                             op7: 0u32
@@ -1185,7 +1269,7 @@ public machine emit_byte_sequence_predicate(
                     );
                     match position != BEV_OK {
                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                        false -> out
+                        false -> output
                     }
                 }
             }
@@ -1229,8 +1313,8 @@ public machine emit_byte_sequence_equal(
             let current: BevVregResult = alloc_vreg(st);
             let lb: BevVregResult = alloc_vreg(st);
             let rb: BevVregResult = alloc_vreg(st);
-            let out: BevVregResult = alloc_vreg(st);
-            match fp_l != BEV_OK || fp_r != BEV_OK || current.status != BEV_OK || lb.status != BEV_OK || rb.status != BEV_OK || out.status != BEV_OK {
+            let output: BevVregResult = alloc_vreg(st);
+            match fp_l != BEV_OK || fp_r != BEV_OK || current.status != BEV_OK || lb.status != BEV_OK || rb.status != BEV_OK || output.status != BEV_OK {
                 true -> BevVregResult {
                         status: BEV_ERR_CAPACITY,
                         vreg: 0u32,
@@ -1254,12 +1338,12 @@ public machine emit_byte_sequence_equal(
                             op4: current.vreg,
                             op5: lb.vreg,
                             op6: rb.vreg,
-                            op7: out.vreg
+                            op7: output.vreg
                         }
                     );
                     match position != BEV_OK {
                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                        false -> out
+                        false -> output
                     }
                 }
             }
@@ -1292,15 +1376,15 @@ public data ElementViewReadSpec [copy] {
 }
 
 machine emit_normalize_load(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     input: u32,
     normalization: u8
 ) -> BevVregResult {
     let outcome: BevVregResult = match normalization == NORM_NONE {
         true -> BevVregResult { status: BEV_OK, vreg: input, zero_offset_folded: false },
         false -> {
-            let keys: BevConstraintKeys = st.keys;
+            let keys: BevConstraintKeys = emission_state.keys;
             let kind: u8 = match normalization == NORM_SIGN_EXTEND_I8 {
                 true -> BIK_SIGN_EXTEND_I8,
                 false ->
@@ -1309,14 +1393,18 @@ machine emit_normalize_load(
                         false -> BIK_SIGN_EXTEND_I32
                     }
             };
-            let out: BevVregResult = alloc_vreg(st);
-            match out.status != BEV_OK {
-                true -> out,
+            let output: BevVregResult = alloc_vreg(emission_state);
+            match output.status != BEV_OK {
+                true -> output,
                 false -> {
-                    let position: u8 = push_inst(st, insts, mk_inst2(kind, keys.extend_integer_word, 0u64, 0u32, 0u8, 2u8, input, out.vreg, 0u32));
+                    let position: u8 = push_inst(
+                        emission_state,
+                        instructions,
+                        mk_inst2(kind, keys.extend_integer_word, 0u64, 0u32, 0u8, 2u8, input, output.vreg, 0u32)
+                    );
                     match position != BEV_OK {
                         true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
-                        false -> out
+                        false -> output
                     }
                 }
             }
@@ -1381,7 +1469,7 @@ public machine resolve_element_view_read_location(
     is_wide: bool8,
     wide_bit_width: u64
 ) -> ElementViewReadLocationResult {
-    let err_out: ElementViewReadLocationResult = ElementViewReadLocationResult {
+    let error_output: ElementViewReadLocationResult = ElementViewReadLocationResult {
         status: BEV_ERR_INVALID,
         pointer: 0u32,
         addr_vreg: 0u32,
@@ -1397,7 +1485,7 @@ public machine resolve_element_view_read_location(
     };
     let width_status: u8 = validate_element_view_access_width(is_wide, wide_bit_width, spec.byte_count);
     let outcome: ElementViewReadLocationResult = match !spec.has_result || !spec.index_is_u64 || !spec.runtime_indices_match || stride == 0u32 {
-        true -> err_out,
+        true -> error_output,
         false ->
             match width_status != BEV_OK {
                 true ->
@@ -1415,11 +1503,11 @@ public machine resolve_element_view_read_location(
                         true -> spec.active_view.backing_pointer,
                         false -> spec.fallback_backing_vreg
                     };
-                    let addr: BevVregResult = resolve_addr(st, insts, spec, use_active, pointer, stride);
-                    match addr.status != BEV_OK {
+                    let address: BevVregResult = resolve_addr(st, insts, spec, use_active, pointer, stride);
+                    match address.status != BEV_OK {
                         true ->
                             ElementViewReadLocationResult {
-                                status: addr.status,
+                                status: address.status,
                                 pointer: pointer,
                                 addr_vreg: 0u32,
                                 stride: stride,
@@ -1431,11 +1519,11 @@ public machine resolve_element_view_read_location(
                             ElementViewReadLocationResult {
                                 status: BEV_OK,
                                 pointer: pointer,
-                                addr_vreg: addr.vreg,
+                                addr_vreg: address.vreg,
                                 stride: stride,
                                 byte_offset: spec.byte_offset,
                                 byte_count: spec.byte_count,
-                                zero_offset_folded: addr.zero_offset_folded
+                                zero_offset_folded: address.zero_offset_folded
                             }
                     }
                 }
@@ -1444,27 +1532,27 @@ public machine resolve_element_view_read_location(
     outcome
 
     machine resolve_addr(
-        st: @mutable BevEmitState,
-        insts: @mutable [BevEmittedInst],
+        emission_state: @mutable BevEmitState,
+        instructions: @mutable [BevEmittedInst],
         spec: ElementViewReadSpec,
         use_active: bool8,
         pointer: u32,
         stride: u32
     ) -> BevVregResult {
         let outcome: BevVregResult = match !use_active {
-            true -> emit_add_scaled_stride_bev(st, insts, pointer, spec.index_vreg, stride as u64),
+            true -> emit_add_scaled_stride_bev(emission_state, instructions, pointer, spec.index_vreg, stride as u64),
             false -> {
-                let sc: BevVregResult = emit_scale_by_stride(st, insts, spec.index_vreg, stride as u64);
+                let sc: BevVregResult = emit_scale_by_stride(emission_state, instructions, spec.index_vreg, stride as u64);
                 match sc.status != BEV_OK {
                     true -> sc,
                     false -> {
                         let phys: BevVregResult = match spec.active_view.has_byte_offset {
-                            true -> add_active_offset(st, insts, spec.active_view.byte_offset, sc.vreg),
+                            true -> add_active_offset(emission_state, instructions, spec.active_view.byte_offset, sc.vreg),
                             false -> sc
                         };
                         match phys.status != BEV_OK {
                             true -> phys,
-                            false -> emit_bva(st, insts, pointer, phys.vreg)
+                            false -> emit_bva(emission_state, instructions, pointer, phys.vreg)
                         }
                     }
                 }
@@ -1474,17 +1562,21 @@ public machine resolve_element_view_read_location(
     }
 
     machine add_active_offset(
-        st: @mutable BevEmitState,
-        insts: @mutable [BevEmittedInst],
+        emission_state: @mutable BevEmitState,
+        instructions: @mutable [BevEmittedInst],
         base_offset: u32,
-        scaled_vreg: u32
+        scaled_virtual_register: u32
     ) -> BevVregResult {
-        let keys: BevConstraintKeys = st.keys;
-        let sum: BevVregResult = alloc_vreg(st);
+        let keys: BevConstraintKeys = emission_state.keys;
+        let sum: BevVregResult = alloc_vreg(emission_state);
         let outcome: BevVregResult = match sum.status != BEV_OK {
             true -> sum,
             false -> {
-                let ap: u8 = push_inst(st, insts, mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, base_offset, scaled_vreg, sum.vreg));
+                let ap: u8 = push_inst(
+                    emission_state,
+                    instructions,
+                    mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, base_offset, scaled_virtual_register, sum.vreg)
+                );
                 match ap != BEV_OK {
                     true -> BevVregResult { status: ap, vreg: 0u32, zero_offset_folded: false },
                     false -> sum
@@ -1509,8 +1601,12 @@ public machine emit_element_view_read(
                 zero_offset_folded: false
             },
         false -> {
-            let direct_disp: bool8 = |vlw|::admits_memory_displacement(st.arch, location.byte_offset, location.byte_count);
-            let load_base: BevVregResult = match direct_disp {
+            let direct_displacement: bool8 = |views_literals_and_writes_lowering|::admits_memory_displacement(
+                st.arch,
+                location.byte_offset,
+                location.byte_count
+            );
+            let load_base: BevVregResult = match direct_displacement {
                 true -> BevVregResult {
                         status: BEV_OK,
                         vreg: location.addr_vreg,
@@ -1518,7 +1614,7 @@ public machine emit_element_view_read(
                     },
                 false -> emit_addr_off(st, insts, location.addr_vreg, location.byte_offset)
             };
-            let disp: u32 = match direct_disp {
+            let displacement: u32 = match direct_displacement {
                 true -> location.byte_offset,
                 false -> 0u32
             };
@@ -1544,7 +1640,7 @@ public machine emit_element_view_read(
                     match fp_st != BEV_OK {
                         true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
                         false -> {
-                            let ld: BevVregResult = emit_load_width(st, insts, load_base.vreg, disp, location.byte_count);
+                            let ld: BevVregResult = emit_load_width(st, insts, load_base.vreg, displacement, location.byte_count);
                             match ld.status != BEV_OK {
                                 true -> ld,
                                 false -> emit_normalize_load(st, insts, ld.vreg, spec.normalization)
@@ -1647,7 +1743,7 @@ public machine emit_element_backing_pointer(
     st: @mutable BevEmitState,
     insts: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
-    ptrs: @[|vlw|::ViewPlacePointer],
+    ptrs: @[|views_literals_and_writes_lowering|::ViewPlacePointer],
     place: u64,
     has_active_view: bool8,
     active_backing_vreg: u32
@@ -1659,8 +1755,8 @@ public machine emit_element_backing_pointer(
                 zero_offset_folded: false
             },
         false -> {
-            let desc: |vlw|::ViewVregResult = |vlw|::lookup_place_pointer(ptrs, st.ptr_len, place);
-            match desc.status != |vlw|::VLW_OK {
+            let desc: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(ptrs, st.ptr_len, place);
+            match desc.status != |views_literals_and_writes_lowering|::VLW_OK {
                 true -> BevVregResult {
                         status: BEV_ERR_INVALID,
                         vreg: 0u32,
@@ -1740,16 +1836,16 @@ public data BackingAndLength [copy] {
 }
 
 machine resolve_region_backing_and_length(
-    st: @mutable BevEmitState,
-    insts: @mutable [BevEmittedInst],
+    emission_state: @mutable BevEmitState,
+    instructions: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
     spec: EstablishElementViewSpec,
     has_base: bool8,
-    base_vreg: u32,
+    base_virtual_register: u32,
     backing_in: u32,
     has_indices: bool8
 ) -> BackingAndLength {
-    let keys: BevConstraintKeys = st.keys;
+    let keys: BevConstraintKeys = emission_state.keys;
     let outcome: BackingAndLength = match spec.region_kind == REGION_WHOLE_COLLECTION {
         true -> {
             match spec.has_accepted_fact || spec.extent_kind == EXTENT_PARAMETER_OR_APP {
@@ -1761,13 +1857,17 @@ machine resolve_region_backing_and_length(
                 false -> {
                     match spec.extent_kind == EXTENT_FIXED {
                         true -> {
-                            let len_r: BevVregResult = emit_mat_i64(st, insts, spec.fixed_length);
-                            match len_r.status != BEV_OK {
-                                true -> BackingAndLength { status: len_r.status, backing_vreg: 0u32, length_vreg: 0u32 },
+                            let length_r: BevVregResult = emit_mat_i64(emission_state, instructions, spec.fixed_length);
+                            match length_r.status != BEV_OK {
+                                true -> BackingAndLength {
+                                        status: length_r.status,
+                                        backing_vreg: 0u32,
+                                        length_vreg: 0u32
+                                    },
                                 false -> BackingAndLength {
                                         status: BEV_OK,
                                         backing_vreg: backing_in,
-                                        length_vreg: len_r.vreg
+                                        length_vreg: length_r.vreg
                                     }
                             }
                         },
@@ -1783,7 +1883,7 @@ machine resolve_region_backing_and_length(
                                         false -> {
                                             let header: u32 = spec.field_offset - spec.live_length_header;
                                             let fp_st: u8 = push_fp(
-                                                st,
+                                                emission_state,
                                                 fps,
                                                 BevEmittedFootprint {
                                                     role: BFP_READ_PLACE,
@@ -1798,7 +1898,7 @@ machine resolve_region_backing_and_length(
                                                     inst_index: 0u64
                                                 }
                                             );
-                                            let ld: BevVregResult = emit_load_width(st, insts, base_vreg, header, 8u32);
+                                            let ld: BevVregResult = emit_load_width(emission_state, instructions, base_virtual_register, header, 8u32);
                                             match fp_st != BEV_OK || ld.status != BEV_OK {
                                                 true -> BackingAndLength {
                                                         status: BEV_ERR_CAPACITY,
@@ -1830,14 +1930,14 @@ machine resolve_region_backing_and_length(
                                                         length_vreg: 0u32
                                                     },
                                                 false -> {
-                                                    let cnt_off: u32 = spec.field_offset + 8u32;
+                                                    let count_offset: u32 = spec.field_offset + 8u32;
                                                     let fp_st: u8 = push_fp(
-                                                        st,
+                                                        emission_state,
                                                         fps,
                                                         BevEmittedFootprint {
                                                             role: BFP_READ_PLACE,
                                                             place: spec.source_place,
-                                                            byte_offset: cnt_off,
+                                                            byte_offset: count_offset,
                                                             byte_count: 8u32,
                                                             dynamic_extent: has_indices,
                                                             index_value: 0u64,
@@ -1847,7 +1947,13 @@ machine resolve_region_backing_and_length(
                                                             inst_index: 0u64
                                                         }
                                                     );
-                                                    let ld: BevVregResult = emit_load_width(st, insts, base_vreg, cnt_off, 8u32);
+                                                    let ld: BevVregResult = emit_load_width(
+                                                        emission_state,
+                                                        instructions,
+                                                        base_virtual_register,
+                                                        count_offset,
+                                                        8u32
+                                                    );
                                                     match fp_st != BEV_OK || ld.status != BEV_OK {
                                                         true -> BackingAndLength {
                                                                 status: BEV_ERR_CAPACITY,
@@ -1881,13 +1987,17 @@ machine resolve_region_backing_and_length(
                                 length_vreg: 0u32
                             },
                         false -> {
-                            let len_r: BevVregResult = emit_scale_by_stride(st, insts, spec.source_length_vreg, spec.length_scale);
-                            match len_r.status != BEV_OK {
-                                true -> BackingAndLength { status: len_r.status, backing_vreg: 0u32, length_vreg: 0u32 },
+                            let length_r: BevVregResult = emit_scale_by_stride(emission_state, instructions, spec.source_length_vreg, spec.length_scale);
+                            match length_r.status != BEV_OK {
+                                true -> BackingAndLength {
+                                        status: length_r.status,
+                                        backing_vreg: 0u32,
+                                        length_vreg: 0u32
+                                    },
                                 false -> BackingAndLength {
                                         status: BEV_OK,
                                         backing_vreg: backing_in,
-                                        length_vreg: len_r.vreg
+                                        length_vreg: length_r.vreg
                                     }
                             }
                         }
@@ -1902,8 +2012,8 @@ machine resolve_region_backing_and_length(
                                 length_vreg: 0u32
                             },
                         false -> {
-                            let sel_backing: BevVregResult = emit_bva(st, insts, backing_in, spec.start_vreg);
-                            let bytes: BevVregResult = alloc_vreg(st);
+                            let sel_backing: BevVregResult = emit_bva(emission_state, instructions, backing_in, spec.start_vreg);
+                            let bytes: BevVregResult = alloc_vreg(emission_state);
                             match sel_backing.status != BEV_OK || bytes.status != BEV_OK {
                                 true -> BackingAndLength {
                                         status: BEV_ERR_CAPACITY,
@@ -1912,8 +2022,8 @@ machine resolve_region_backing_and_length(
                                     },
                                 false -> {
                                     let sub_st: u8 = push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         mk_inst2(BIK_EXACT_SUB_I64, keys.subtract_i64, 0u64, 0u32, 0u8, 3u8, spec.end_vreg, spec.start_vreg, bytes.vreg)
                                     );
                                     match sub_st != BEV_OK {
@@ -1929,13 +2039,17 @@ machine resolve_region_backing_and_length(
                                                     let sh: u8 = pow2_shift(spec.element_stride as u64);
                                                     match sh < 64u8 {
                                                         true -> {
-                                                            let len_r: BevVregResult = alloc_vreg(st);
-                                                            match len_r.status != BEV_OK {
-                                                                true -> BackingAndLength { status: len_r.status, backing_vreg: 0u32, length_vreg: 0u32 },
+                                                            let length_r: BevVregResult = alloc_vreg(emission_state);
+                                                            match length_r.status != BEV_OK {
+                                                                true -> BackingAndLength {
+                                                                        status: length_r.status,
+                                                                        backing_vreg: 0u32,
+                                                                        length_vreg: 0u32
+                                                                    },
                                                                 false -> {
                                                                     let sr_st: u8 = push_inst(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         mk_inst2(
                                                                             BIK_SHIFT_RIGHT_U64_IMM,
                                                                             keys.extend_integer_word,
@@ -1944,7 +2058,7 @@ machine resolve_region_backing_and_length(
                                                                             sh,
                                                                             2u8,
                                                                             bytes.vreg,
-                                                                            len_r.vreg,
+                                                                            length_r.vreg,
                                                                             0u32
                                                                         )
                                                                     );
@@ -1954,44 +2068,44 @@ machine resolve_region_backing_and_length(
                                                                             BackingAndLength {
                                                                                 status: BEV_OK,
                                                                                 backing_vreg: sel_backing.vreg,
-                                                                                length_vreg: len_r.vreg
+                                                                                length_vreg: length_r.vreg
                                                                             }
                                                                     }
                                                                 }
                                                             }
                                                         },
                                                         false -> {
-                                                            let str_r: BevVregResult = emit_mat_i64(st, insts, spec.element_stride as u64);
-                                                            let len_r: BevVregResult = alloc_vreg(st);
-                                                            let need_x86_hi: bool8 = st.arch == |vlw|::ARCH_X86_64;
+                                                            let str_r: BevVregResult = emit_mat_i64(emission_state, instructions, spec.element_stride as u64);
+                                                            let length_r: BevVregResult = alloc_vreg(emission_state);
+                                                            let need_x86_hi: bool8 = emission_state.arch == |views_literals_and_writes_lowering|::ARCH_X86_64;
                                                             let hi_r: BevVregResult = match need_x86_hi {
-                                                                true -> alloc_vreg(st),
+                                                                true -> alloc_vreg(emission_state),
                                                                 false -> BevVregResult { status: BEV_OK, vreg: 0u32, zero_offset_folded: false }
                                                             };
-                                                            match str_r.status != BEV_OK || len_r.status != BEV_OK || hi_r.status != BEV_OK {
+                                                            match str_r.status != BEV_OK || length_r.status != BEV_OK || hi_r.status != BEV_OK {
                                                                 true -> BackingAndLength {
                                                                         status: BEV_ERR_CAPACITY,
                                                                         backing_vreg: 0u32,
                                                                         length_vreg: 0u32
                                                                     },
                                                                 false -> {
-                                                                    let op_cnt: u8 = match need_x86_hi {
+                                                                    let operand_count: u8 = match need_x86_hi {
                                                                         true -> 4u8,
                                                                         false -> 3u8
                                                                     };
                                                                     let div_st: u8 = push_inst(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         BevEmittedInst {
                                                                             kind: BIK_EXACT_DIV_U64,
                                                                             constraint_key: keys.divide_u64,
                                                                             imm_u64: 0u64,
                                                                             imm_u32: 0u32,
                                                                             imm_u8: 0u8,
-                                                                            op_count: op_cnt,
+                                                                            op_count: operand_count,
                                                                             op0: bytes.vreg,
                                                                             op1: str_r.vreg,
-                                                                            op2: len_r.vreg,
+                                                                            op2: length_r.vreg,
                                                                             op3: hi_r.vreg,
                                                                             op4: 0u32,
                                                                             op5: 0u32,
@@ -2005,7 +2119,7 @@ machine resolve_region_backing_and_length(
                                                                             BackingAndLength {
                                                                                 status: BEV_OK,
                                                                                 backing_vreg: sel_backing.vreg,
-                                                                                length_vreg: len_r.vreg
+                                                                                length_vreg: length_r.vreg
                                                                             }
                                                                     }
                                                                 }
@@ -2031,11 +2145,11 @@ public machine emit_establish_element_view(
     st: @mutable BevEmitState,
     insts: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
-    slots: @mutable [|vlw|::ViewLocalSlot],
-    ptrs: @mutable [|vlw|::ViewPlacePointer],
+    slots: @mutable [|views_literals_and_writes_lowering|::ViewLocalSlot],
+    ptrs: @mutable [|views_literals_and_writes_lowering|::ViewPlacePointer],
     spec: EstablishElementViewSpec,
-    indices: @[|vlw|::RuntimeIndexRow],
-    pointer_slots: @[|vlw|::PointerSlotCrossRow]
+    indices: @[|views_literals_and_writes_lowering|::RuntimeIndexRow],
+    pointer_slots: @[|views_literals_and_writes_lowering|::PointerSlotCrossRow]
 ) -> u8 {
     let keys: BevConstraintKeys = st.keys;
     let plen: u64 = st.ptr_len;
@@ -2043,16 +2157,20 @@ public machine emit_establish_element_view(
     let outcome: u8 = match plen > ptrs.length || slen > slots.length {
         true -> BEV_ERR_CAPACITY,
         false -> {
-            let dup: |vlw|::ViewVregResult = |vlw|::lookup_place_pointer(ptrs, plen, spec.destination);
-            let mult_ok: bool8 = spec.result_multiplicity == |vlw|::MULT_UNRESTRICTED || spec.result_multiplicity == |vlw|::MULT_AFFINE;
-            let access_ok: bool8 = spec.source_access == |sv|::ACCESS_SHARED_BORROW || spec.source_access == |sv|::ACCESS_MUTABLE_BORROW;
+            let dup: |views_literals_and_writes_lowering|::ViewVregResult = |views_literals_and_writes_lowering|::lookup_place_pointer(
+                ptrs,
+                plen,
+                spec.destination
+            );
+            let mult_ok: bool8 = spec.result_multiplicity == |views_literals_and_writes_lowering|::MULT_UNRESTRICTED || spec.result_multiplicity == |views_literals_and_writes_lowering|::MULT_AFFINE;
+            let access_ok: bool8 = spec.source_access == |structural_views_literals_and_writes|::ACCESS_SHARED_BORROW || spec.source_access == |structural_views_literals_and_writes|::ACCESS_MUTABLE_BORROW;
             let fixed_zero_whole: bool8 = spec.extent_kind == EXTENT_FIXED && spec.fixed_length == 0u64 && (spec.region_kind == REGION_WHOLE_COLLECTION
                 || spec.region_kind == REGION_WHOLE_REPRESENTATION);
             let completed_bad: bool8 = !fixed_zero_whole && spec.has_completed_words && (spec.storage_kind != STORAGE_BORROWED || spec.field_offset != 0u32
                 || indices.length > 0u64);
             let valid: bool8 = !spec.has_scalar_result && spec.result_matches_destination && mult_ok && !spec.has_qualifications && spec.projected_quals_all_elements
-                && !spec.has_claims && access_ok && dup.status != |vlw|::VLW_OK && spec.place_matches_op_result && spec.shape_matches_element
-                && spec.runtime_indices_match && !completed_bad;
+                && !spec.has_claims && access_ok && dup.status != |views_literals_and_writes_lowering|::VLW_OK && spec.place_matches_op_result
+                && spec.shape_matches_element && spec.runtime_indices_match && !completed_bad;
             match !valid {
                 true -> BEV_ERR_INVALID,
                 false -> {
@@ -2072,14 +2190,14 @@ public machine emit_establish_element_view(
                             match base_r.status != BEV_OK {
                                 true -> base_r.status,
                                 false -> {
-                                    let desc_size: u32 = match spec.descriptor_kind == DESC_STORED_LENGTH {
+                                    let descriptor_size: u32 = match spec.descriptor_kind == DESC_STORED_LENGTH {
                                         true -> 16u32,
                                         false -> 8u32
                                     };
-                                    slots[slen] = |vlw|::ViewLocalSlot {
+                                    slots[slen] = |views_literals_and_writes_lowering|::ViewLocalSlot {
                                         operation: spec.operation,
                                         place: spec.destination,
-                                        byte_size: desc_size,
+                                        byte_size: descriptor_size,
                                         alignment: 8u32
                                     };
                                     st.slot_len = slen + 1u64;
@@ -2120,10 +2238,10 @@ public machine emit_establish_element_view(
                                                             match spec.field_offset == 0u32 {
                                                                 true -> base_r,
                                                                 false -> {
-                                                                    let off_r: BevVregResult = emit_mat_i64(st, insts, spec.field_offset as u64);
-                                                                    match off_r.status != BEV_OK {
-                                                                        true -> off_r,
-                                                                        false -> emit_bva(st, insts, base_r.vreg, off_r.vreg)
+                                                                    let offset_r: BevVregResult = emit_mat_i64(st, insts, spec.field_offset as u64);
+                                                                    match offset_r.status != BEV_OK {
+                                                                        true -> offset_r,
+                                                                        false -> emit_bva(st, insts, base_r.vreg, offset_r.vreg)
                                                                     }
                                                                 }
                                                             }
@@ -2146,9 +2264,9 @@ public machine emit_establish_element_view(
                                             match bl.status != BEV_OK {
                                                 true -> bl.status,
                                                 false -> {
-                                                    let desc_ptr: BevVregResult = alloc_vreg(st);
-                                                    match desc_ptr.status != BEV_OK {
-                                                        true -> desc_ptr.status,
+                                                    let descriptor_pointer: BevVregResult = alloc_vreg(st);
+                                                    match descriptor_pointer.status != BEV_OK {
+                                                        true -> descriptor_pointer.status,
                                                         false -> {
                                                             let fa_st: u8 = push_inst(
                                                                 st,
@@ -2160,20 +2278,23 @@ public machine emit_establish_element_view(
                                                                     0u32,
                                                                     0u8,
                                                                     1u8,
-                                                                    desc_ptr.vreg,
+                                                                    descriptor_pointer.vreg,
                                                                     0u32,
                                                                     0u32
                                                                 )
                                                             );
-                                                            let st0: u8 = emit_store_w(st, insts, desc_ptr.vreg, bl.backing_vreg, 0u32, 8u8);
+                                                            let st0: u8 = emit_store_w(st, insts, descriptor_pointer.vreg, bl.backing_vreg, 0u32, 8u8);
                                                             let st1: u8 = match spec.descriptor_kind == DESC_STORED_LENGTH {
-                                                                true -> emit_store_w(st, insts, desc_ptr.vreg, bl.length_vreg, 8u32, 8u8),
+                                                                true -> emit_store_w(st, insts, descriptor_pointer.vreg, bl.length_vreg, 8u32, 8u8),
                                                                 false -> BEV_OK
                                                             };
                                                             match fa_st != BEV_OK || st0 != BEV_OK || st1 != BEV_OK {
                                                                 true -> BEV_ERR_CAPACITY,
                                                                 false -> {
-                                                                    ptrs[plen] = |vlw|::ViewPlacePointer { place: spec.destination, vreg: desc_ptr.vreg };
+                                                                    ptrs[plen] = |views_literals_and_writes_lowering|::ViewPlacePointer {
+                                                                        place: spec.destination,
+                                                                        vreg: descriptor_pointer.vreg
+                                                                    };
                                                                     st.ptr_len = plen + 1u64;
                                                                     BEV_OK
                                                                 }

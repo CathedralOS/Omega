@@ -226,11 +226,11 @@ public machine test_planned_field_entries_grouping_and_range_lookup()
         @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(0u32, true, 99u64)
     );
-    let r_miss_pos: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+    let r_miss_position: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
         @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(99u32, false, 0u64)
     );
-    assert_ok(!r_miss_below.found && !r_miss_num.found && !r_miss_pos.found);
+    assert_ok(!r_miss_below.found && !r_miss_num.found && !r_miss_position.found);
     assert_ok(!|materialization|::mr_planned_entries_range_slice(@workspace.rows[0u64..0u64], |materialization|::mr_field_key(10u32, true, 2u64)).found);
 }
 
@@ -339,13 +339,13 @@ public machine test_materialization_records_unbounded_slices()
     append_fragment_duplicates(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);
 
     // 1. Slice API handles 44 supplied fields.
-    let idx_res: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let index_result: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..44u64],
         @mutable bufs.by_name_id[0u64..44u64],
         @mutable bufs.by_name_payload[0u64..44u64]
     );
-    assert_ok(idx_res.status == |materialization|::MR_OK && idx_res.len == 44u64);
+    assert_ok(index_result.status == |materialization|::MR_OK && index_result.len == 44u64);
     // 22 numbered keys (1000, 1002, ..., 1042) come before 22 positional keys (101, 103, ..., 143).
     assert_ok(bufs.by_key[0u64].key.is_numbered && bufs.by_key[0u64].key.number == 1000u64);
     assert_ok(bufs.by_key[21u64].key.is_numbered && bufs.by_key[21u64].key.number == 1042u64);
@@ -353,22 +353,22 @@ public machine test_materialization_records_unbounded_slices()
     assert_ok(!bufs.by_key[43u64].key.is_numbered && bufs.by_key[43u64].key.name_id == 143u32);
 
     // Undersized slice capacity fails closed with MR_ERR_OVERFLOW.
-    let idx_short: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let index_short: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..43u64],
         @mutable bufs.by_name_id[0u64..44u64],
         @mutable bufs.by_name_payload[0u64..44u64]
     );
-    assert_ok(idx_short.status == |materialization|::MR_ERR_OVERFLOW && idx_short.len == 43u64);
+    assert_ok(index_short.status == |materialization|::MR_ERR_OVERFLOW && index_short.len == 43u64);
 
     // Re-index cleanly for coverage check.
-    let idx_ok: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let index_ok: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..44u64],
         @mutable bufs.by_name_id[0u64..44u64],
         @mutable bufs.by_name_payload[0u64..44u64]
     );
-    assert_ok(idx_ok.status == |materialization|::MR_OK && idx_ok.len == 44u64);
+    assert_ok(index_ok.status == |materialization|::MR_OK && index_ok.len == 44u64);
 
     // 2. Coverage validation over 44 supplied / 52 fragmented layout entries with dirty buffer.
     dirty_covered(@mutable bufs.covered[..], 0u64);
@@ -411,11 +411,11 @@ public machine test_materialization_records_unbounded_slices()
     assert_ok(bufs.rows[r_num_dup.start].entry_index == 1u32 && bufs.rows[r_num_dup.start + 1u64].entry_index == 45u32);
 
     // Repeated positional fragment supplied[0] (name_id=143) appears at layout indices 0 and 44 (stable order, last key).
-    let r_pos_dup: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+    let r_position_duplicate: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
         @bufs.rows[0u64..52u64],
         |materialization|::mr_field_key(143u32, false, 0u64)
     );
-    assert_ok(r_pos_dup.found && r_pos_dup.start == 50u64 && r_pos_dup.end == 52u64);
+    assert_ok(r_position_duplicate.found && r_position_duplicate.start == 50u64 && r_position_duplicate.end == 52u64);
     assert_ok(bufs.rows[50u64].entry_index == 0u32 && bufs.rows[51u64].entry_index == 44u32);
 
     // First numbered key (1000) is a single entry from supplied[43] -> layout index 43.

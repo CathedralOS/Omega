@@ -97,7 +97,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
             hlt, hlt, accumulator)
     }));
                 let double_le = (expr |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hypothesis: TermHandle| kernel_term!(builder, {
-        let p2 = (call order_laws.int_le_subst_left, (call core.int_add, value_term, value_term),
+        let multi_argument_application_2 = (call order_laws.int_le_subst_left, (call core.int_add, value_term, value_term),
             (call core.int_double, value_term), (call core.int_add, right_term, right_term),
             (sym int_type, (call core.int_double, value_term), (call core.int_add, value_term, value_term),
                 (call order_laws.int_double_eq_add, value_term)),
@@ -106,7 +106,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
             (call core.int_add, right_term, right_term), (call core.int_double, right_term),
             (sym int_type, (call core.int_double, right_term), (call core.int_add, right_term, right_term),
                 (call order_laws.int_double_eq_add, right_term)),
-            p2)
+            multi_argument_application_2)
     }));
                 let odd_lt_double = (expr |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hlt: TermHandle| kernel_term!(builder, {
         let x1 = (call core.int_add, value_term, (decl core.int_one));
@@ -152,7 +152,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
     })));
                 (lam [x: bin_pos_type] {
                     let mx = (lam [x_: bin_pos_type] (expr x_prop(builder, kernel_term!(builder, (var x_)))));
-                    let c1 = (lam [y: bin_pos_type] {
+                    let lambda_term_1 = (lam [y: bin_pos_type] {
                         let my = (lam [y_: bin_pos_type]
                             (pi [acc: cm] {
                                 let right_term = (var y_);
@@ -190,13 +190,13 @@ pub(super) fn emit_pos_div_sqrt_ops(
                         let y_gt1 = (expr |builder: &Builder<'_>, odd: bool| kernel_term!(builder, {
         let ctor = (expr if odd { ops.pos_x1 } else { ops.pos_x0 });
         (lam [b_: bin_pos_type] {
-            let ih_ty = (pi [acc: cm] {
+            let induction_hypothesis_type = (pi [acc: cm] {
                 let right_term = (var b_);
                 let accumulator = (var acc);
                 (arrow (id cm, (call ops.pos_cmp_acc, (decl ops.pos_one), right_term, accumulator), (decl ops.cmp_lt)),
                     (expr cmp_lt_goal(builder, accumulator, kernel_term!(builder, (decl ops.pos_one)), right_term)))
             });
-            (lam [_ihy: ih_ty, acc: cm, _h: (id cm, (decl ops.cmp_lt), (decl ops.cmp_lt))] {
+            (lam [_ihy: induction_hypothesis_type, acc: cm, _h: (id cm, (decl ops.cmp_lt), (decl ops.cmp_lt))] {
                 let bv = (var b_);
                 let pb = (call bridge.pos_to_int, bv);
                 let h1_le_b = (call pos_to_int_pos, bv);
@@ -293,14 +293,14 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var b_))),
                                                                                 kernel_term!(builder, (var p_)),
                                                                             ))));
-                                                                    let blt2 = kernel_term!(builder, (lam [p_: (call core.int_lt, pa, pb)]
+                                                                    let lambda_term_2 = kernel_term!(builder, (lam [p_: (call core.int_lt, pa, pb)]
         (expr double_lt(
                                                                                 builder,
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var a))),
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var b_))),
                                                                                 kernel_term!(builder, (var p_)),
                                                                             ))));
-                                                                    kernel_term!(builder, (apply crec, ma, blt, blt2, blt2, accumulator, ih_res))
+                                                                    kernel_term!(builder, (apply crec, ma, blt, lambda_term_2, lambda_term_2, accumulator, ih_res))
                                                                 }
                                                                 (true, true) => {
                                                                     let ih_res = kernel_term!(builder, (apply (var ihx), bv, accumulator, (var h)));
@@ -328,14 +328,14 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var b_))),
                                                                                 kernel_term!(builder, (var p_)),
                                                                             ))));
-                                                                    let blt2 = kernel_term!(builder, (lam [p_: (call core.int_lt, pa, pb)]
+                                                                    let lambda_term_2 = kernel_term!(builder, (lam [p_: (call core.int_lt, pa, pb)]
         (expr odd_lt(
                                                                                 builder,
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var a))),
                                                                                 kernel_term!(builder, (call bridge.pos_to_int, (var b_))),
                                                                                 kernel_term!(builder, (var p_)),
                                                                             ))));
-                                                                    kernel_term!(builder, (apply crec, ma, blt, blt2, blt2, accumulator, ih_res))
+                                                                    kernel_term!(builder, (apply crec, ma, blt, lambda_term_2, lambda_term_2, accumulator, ih_res))
                                                                 }
                                                                 (false, true) => {
                                                                     let hle = kernel_term!(builder, (apply (var ihx), bv, (decl ops.cmp_lt), (var h)));
@@ -369,7 +369,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
             (apply prec, my, y1, (expr step_y(builder, false)), (expr step_y(builder, true)), (var y))
         })
     }));
-                    (apply prec, mx, c1, (expr step_x(builder, false)), (expr step_x(builder, true)), (var x))
+                    (apply prec, mx, lambda_term_1, (expr step_x(builder, false)), (expr step_x(builder, true)), (var x))
                 })
             }
         }?;
@@ -582,7 +582,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                     (trans bi, (call bridge.int_to_bin, nq), (call bridge.int_to_bin, pq), (call ops.bin_pos_ctor, (var q)),
                         (cong int_type, bi, (decl bridge.int_to_bin), nq, pq, (call pos_to_nat_eq_int, (var q))),
                         (call bridge.int_to_bin_bin_to_int, (call ops.bin_pos_ctor, (var q)))));
-                let s3 = (cong bi, bdr, (lam [_w: bi] (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (var _w))),
+                let congruence_proof_3 = (cong bi, bdr, (lam [_w: bi] (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (var _w))),
                     (call bridge.int_to_bin, nr), (call ops.bin_pos_ctor, (var rp)),
                     (trans bi, (call bridge.int_to_bin, nr), (call bridge.int_to_bin, pr), (call ops.bin_pos_ctor, (var rp)),
                         (cong int_type, bi, (decl bridge.int_to_bin), nr, pr, (call pos_to_nat_eq_int, (var rp))),
@@ -590,7 +590,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                 (trans_chain bdr, (call pos_div_rem, (var a), (var b_)),
                     [(call bin_div_rem_mk, (call bridge.int_to_bin, nq), (call bridge.int_to_bin, nr)), (cong nat_pair_type, bdr, (decl np_to_bdr), (call nat_div_rem, an, bn), (call np_mk, qn, rn), eq_np)],
                     [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (call bridge.int_to_bin, nr)), s2],
-                    [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (call ops.bin_pos_ctor, (var rp))), s3])
+                    [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (call ops.bin_pos_ctor, (var rp))), congruence_proof_3])
             });
             let rn_br = (lam [
                 rn: bin_pos_type,
@@ -686,7 +686,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                 let pa = (call bridge.pos_to_int, (var a));
                 let ps = (call bridge.pos_to_int, (var s));
                 let pr = (call bridge.pos_to_int, (var rp));
-                let s2_p = (call arith.pos_mul, (var s), (var s));
+                let positive_root_square = (call arith.pos_mul, (var s), (var s));
                 let e_sq = (cong int_type, int_type,
                     (lam [_w: int_type]
                         (call core.int_add, (call core.int_mul, (var _w), (var _w)), (shift nr, 0, 1))),
@@ -696,13 +696,13 @@ pub(super) fn emit_pos_div_sqrt_ops(
                         (call core.int_add, (call core.int_mul, (shift ps, 0, 1), (shift ps, 0, 1)), (var _w))),
                     nr, pr, (call pos_to_nat_eq_int, (var rp)));
                 let e_mul = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift pr, 0, 1))),
-                    (call core.int_mul, ps, ps), (call bridge.pos_to_int, s2_p),
-                    (sym int_type, (call bridge.pos_to_int, s2_p), (call core.int_mul, ps, ps),
+                    (call core.int_mul, ps, ps), (call bridge.pos_to_int, positive_root_square),
+                    (sym int_type, (call bridge.pos_to_int, positive_root_square), (call core.int_mul, ps, ps),
                         (call pos_to_int_mul, (var s), (var s))));
-                let e_add = (sym int_type, (call bridge.pos_to_int, (call arith.pos_add, s2_p, (var rp))),
-                    (call core.int_add, (call bridge.pos_to_int, s2_p), pr),
-                    (call pos_to_int_add, s2_p, (var rp)));
-                let e_heq = (cong bi, int_type, (decl bridge.bin_to_int), (call ops.bin_pos_ctor, (call arith.pos_add, s2_p, (var rp))),
+                let e_add = (sym int_type, (call bridge.pos_to_int, (call arith.pos_add, positive_root_square, (var rp))),
+                    (call core.int_add, (call bridge.pos_to_int, positive_root_square), pr),
+                    (call pos_to_int_add, positive_root_square, (var rp)));
+                let e_heq = (cong bi, int_type, (decl bridge.bin_to_int), (call ops.bin_pos_ctor, (call arith.pos_add, positive_root_square, (var rp))),
                     (call ops.bin_pos_ctor, (var a)), (var heq));
                 let le_1 = (call order_laws.int_le_subst_left, pr, nr, (call core.int_double, ps),
                     (sym int_type, nr, pr, (call pos_to_nat_eq_int, (var rp))),
@@ -715,8 +715,8 @@ pub(super) fn emit_pos_div_sqrt_ops(
                     (trans_chain int_type, (call core.int_add, (call core.int_mul, ns, ns), nr),
                         [(call core.int_add, (call core.int_mul, ps, ps), nr), e_sq],
                         [(call core.int_add, (call core.int_mul, ps, ps), pr), e_r],
-                        [(call core.int_add, (call bridge.pos_to_int, s2_p), pr), e_mul],
-                        [(call bridge.pos_to_int, (call arith.pos_add, s2_p, (var rp))), e_add], [pa, e_heq],
+                        [(call core.int_add, (call bridge.pos_to_int, positive_root_square), pr), e_mul],
+                        [(call bridge.pos_to_int, (call arith.pos_add, positive_root_square, (var rp))), e_add], [pa, e_heq],
                         [na, (sym int_type, na, pa, (call pos_to_nat_eq_int, (var a)))]),
                     le_nr);
                 let s2 = (cong bi, bdr, (lam [_w: bi] (call bin_div_rem_mk, (var _w), (call bridge.int_to_bin, (shift nr, 0, 1)))),
@@ -724,7 +724,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                     (trans bi, (call bridge.int_to_bin, ns), (call bridge.int_to_bin, ps), (call ops.bin_pos_ctor, (var s)),
                         (cong int_type, bi, (decl bridge.int_to_bin), ns, ps, (call pos_to_nat_eq_int, (var s))),
                         (call bridge.int_to_bin_bin_to_int, (call ops.bin_pos_ctor, (var s)))));
-                let s3 = (cong bi, bdr, (lam [_w: bi] (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (var _w))),
+                let congruence_proof_3 = (cong bi, bdr, (lam [_w: bi] (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (var _w))),
                     (call bridge.int_to_bin, nr), (call ops.bin_pos_ctor, (var rp)),
                     (trans bi, (call bridge.int_to_bin, nr), (call bridge.int_to_bin, pr), (call ops.bin_pos_ctor, (var rp)),
                         (cong int_type, bi, (decl bridge.int_to_bin), nr, pr, (call pos_to_nat_eq_int, (var rp))),
@@ -732,7 +732,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                 (trans_chain bdr, (call pos_isqrt_rem, (var a)),
                     [(call bin_div_rem_mk, (call bridge.int_to_bin, ns), (call bridge.int_to_bin, nr)), (cong nat_pair_type, bdr, (decl np_to_bdr), (call nat_isqrt_rem, an), (call np_mk, sn, rn), eq_np)],
                     [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (call bridge.int_to_bin, nr)), s2],
-                    [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (call ops.bin_pos_ctor, (var rp))), s3])
+                    [(call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (call ops.bin_pos_ctor, (var rp))), congruence_proof_3])
             });
             let rn_br = (lam [
                 rn: bin_pos_type,

@@ -182,13 +182,13 @@ machine find_source_body_bsearch(
             match (half <= span_m1 && half < bodies.length - low) {
                 false -> 18446744073709551615u64,
                 true -> {
-                    let mid: u64 = low + half;
-                    let mid_id: u32 = bodies[mid].machine_id;
+                    let midpoint: u64 = low + half;
+                    let mid_id: u32 = bodies[midpoint].machine_id;
                     match (mid_id == machine_id) {
-                        true -> mid,
+                        true -> midpoint,
                         false -> {
                             match (mid_id < machine_id) {
-                                true -> find_source_body_bsearch(bodies, machine_id, mid + 1u64, span_m1 - half),
+                                true -> find_source_body_bsearch(bodies, machine_id, midpoint + 1u64, span_m1 - half),
                                 false -> find_source_body_bsearch(bodies, machine_id, low, half)
                             }
                         }
@@ -224,7 +224,7 @@ machine find_scoped_helper_iter(
     helpers: @[CheckedHelperRecord],
     scope: RamExecutionScope,
     machine_id: u32,
-    op_id: u32,
+    operation_id: u32,
     index: u64
 ) -> u64
     requires index <= helpers.length
@@ -234,10 +234,10 @@ machine find_scoped_helper_iter(
         true -> 18446744073709551615u64,
         false -> {
             let handle: CheckedHelperRecord = helpers[index];
-            let matched: bool8 = helper_matches_scope(handle, scope) && handle.machine_id == machine_id && handle.operation_id == op_id;
+            let matched: bool8 = helper_matches_scope(handle, scope) && handle.machine_id == machine_id && handle.operation_id == operation_id;
             match (matched) {
                 true -> index,
-                false -> find_scoped_helper_iter(helpers, scope, machine_id, op_id, index + 1u64)
+                false -> find_scoped_helper_iter(helpers, scope, machine_id, operation_id, index + 1u64)
             }
         }
     };
@@ -277,22 +277,22 @@ machine find_call_by_owner_iter(
     owner_id: u32,
     offset: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> MatchCallOutcome
     requires start <= calls.length && byte_length <= calls.length - start && offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: MatchCallOutcome = match (offset >= byte_length) {
-        true -> MatchCallOutcome { found_count: found_count, first_idx: first_idx },
+        true -> MatchCallOutcome { found_count: found_count, first_idx: first_index },
         false -> {
             let count: PhysicalCallRecord = calls[start + offset];
             let matched: bool8 = count.owner_kind == owner_kind && count.owner_id == owner_id;
             match (!matched) {
-                true -> find_call_by_owner_iter(calls, start, byte_length, owner_kind, owner_id, offset + 1u64, found_count, first_idx),
+                true -> find_call_by_owner_iter(calls, start, byte_length, owner_kind, owner_id, offset + 1u64, found_count, first_index),
                 false -> {
                     match (found_count == 0u64) {
                         true -> find_call_by_owner_iter(calls, start, byte_length, owner_kind, owner_id, offset + 1u64, 1u64, start + offset),
-                        false -> MatchCallOutcome { found_count: 2u64, first_idx: first_idx }
+                        false -> MatchCallOutcome { found_count: 2u64, first_idx: first_index }
                     }
                 }
             }
@@ -306,8 +306,8 @@ machine check_obligations_iter(
     machine_id: u32,
     obligations: @[RamObligationRecord],
     ob_start: u64,
-    ob_len: u64,
-    ob_off: u64,
+    ob_length: u64,
+    ob_offset: u64,
     helpers: @[CheckedHelperRecord],
     calls: @[PhysicalCallRecord],
     c_start: u64,
@@ -315,16 +315,16 @@ machine check_obligations_iter(
     machines: @[u32]
 ) -> u32
     requires ob_start <= obligations.length
-        && ob_len <= obligations.length - ob_start
-        && ob_off <= ob_len
+        && ob_length <= obligations.length - ob_start
+        && ob_offset <= ob_length
         && c_start <= calls.length
         && c_len <= calls.length - c_start
-    terminates by ob_len - ob_off
+    terminates by ob_length - ob_offset
 {
-    let outcome: u32 = match (ob_off >= ob_len) {
+    let outcome: u32 = match (ob_offset >= ob_length) {
         true -> RAM_OK,
         false -> {
-            let ob: RamObligationRecord = obligations[ob_start + ob_off];
+            let ob: RamObligationRecord = obligations[ob_start + ob_offset];
             match (ob.source_kind == RAM_SOURCE_PLACED_BACKING) {
                 true -> RAM_ERR_PLACED_BACKING,
                 false -> {
@@ -342,8 +342,8 @@ machine check_obligations_iter(
                                                 machine_id,
                                                 obligations,
                                                 ob_start,
-                                                ob_len,
-                                                ob_off + 1u64,
+                                                ob_length,
+                                                ob_offset + 1u64,
                                                 helpers,
                                                 calls,
                                                 c_start,
@@ -379,8 +379,8 @@ machine check_obligations_iter(
                                                                 machine_id,
                                                                 obligations,
                                                                 ob_start,
-                                                                ob_len,
-                                                                ob_off + 1u64,
+                                                                ob_length,
+                                                                ob_offset + 1u64,
                                                                 helpers,
                                                                 calls,
                                                                 c_start,
@@ -425,8 +425,8 @@ machine check_obligations_iter(
                                                                 machine_id,
                                                                 obligations,
                                                                 ob_start,
-                                                                ob_len,
-                                                                ob_off + 1u64,
+                                                                ob_length,
+                                                                ob_offset + 1u64,
                                                                 helpers,
                                                                 calls,
                                                                 c_start,
@@ -455,18 +455,18 @@ machine check_selected_functions_iter(
     bodies_sorted: bool8,
     obligations: @[RamObligationRecord],
     helpers: @[CheckedHelperRecord],
-    selected_fns: @[SelectedFunctionCallsRecord],
+    selected_functions: @[SelectedFunctionCallsRecord],
     calls: @[PhysicalCallRecord],
     machines: @[u32],
     index: u64
 ) -> u32
-    requires index <= selected_fns.length
-    terminates by selected_fns.length - index
+    requires index <= selected_functions.length
+    terminates by selected_functions.length - index
 {
-    let outcome: u32 = match (index >= selected_fns.length) {
+    let outcome: u32 = match (index >= selected_functions.length) {
         true -> RAM_OK,
         false -> {
-            let sf: SelectedFunctionCallsRecord = selected_fns[index];
+            let sf: SelectedFunctionCallsRecord = selected_functions[index];
             let b_idx: u64 = match bodies_sorted {
                 true -> find_source_body_bsearch(source_bodies, sf.machine_id, 0u64, source_bodies.length),
                 false -> find_source_body_iter(source_bodies, sf.machine_id, 0u64)
@@ -476,16 +476,16 @@ machine check_selected_functions_iter(
                 false -> {
                     let body: SourceFunctionRamRecord = source_bodies[b_idx];
                     let ob_start: u64 = body.obligations_start;
-                    let ob_len: u64 = body.obligations_len;
+                    let ob_length: u64 = body.obligations_len;
                     let c_start: u64 = sf.calls_start;
                     let c_len: u64 = sf.calls_len;
                     match (ob_start > obligations.length || c_start > calls.length) {
                         true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                         false -> {
-                            match (ob_len > obligations.length - ob_start || c_len > calls.length - c_start) {
+                            match (ob_length > obligations.length - ob_start || c_len > calls.length - c_start) {
                                 true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                                 false -> {
-                                    match (ob_len == 0u64) {
+                                    match (ob_length == 0u64) {
                                         true ->
                                             check_selected_functions_iter(
                                                 scope,
@@ -493,7 +493,7 @@ machine check_selected_functions_iter(
                                                 bodies_sorted,
                                                 obligations,
                                                 helpers,
-                                                selected_fns,
+                                                selected_functions,
                                                 calls,
                                                 machines,
                                                 index + 1u64
@@ -504,7 +504,7 @@ machine check_selected_functions_iter(
                                                 body.machine_id,
                                                 obligations,
                                                 ob_start,
-                                                ob_len,
+                                                ob_length,
                                                 0u64,
                                                 helpers,
                                                 calls,
@@ -521,7 +521,7 @@ machine check_selected_functions_iter(
                                                         bodies_sorted,
                                                         obligations,
                                                         helpers,
-                                                        selected_fns,
+                                                        selected_functions,
                                                         calls,
                                                         machines,
                                                         index + 1u64
@@ -563,9 +563,9 @@ machine is_scoped_helpers_strictly_ascending(
     helpers: @[CheckedHelperRecord],
     scope: RamExecutionScope,
     helper_index: u64,
-    has_prev: bool8,
-    prev_machine: u32,
-    prev_op: u32
+    has_previous: bool8,
+    previous_machine: u32,
+    previous_operation: u32
 ) -> bool8
     requires helper_index <= helpers.length
     terminates by helpers.length - helper_index
@@ -574,9 +574,10 @@ machine is_scoped_helpers_strictly_ascending(
         true -> {
             let helper: CheckedHelperRecord = helpers[helper_index];
             match (!helper_matches_scope(helper, scope)) {
-                true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, has_prev, prev_machine, prev_op),
+                true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, has_previous, previous_machine, previous_operation),
                 false -> {
-                    let strictly_greater: bool8 = !has_prev || prev_machine < helper.machine_id || (prev_machine == helper.machine_id && prev_op < helper.operation_id);
+                    let strictly_greater: bool8 = !has_previous || previous_machine < helper.machine_id || (previous_machine == helper.machine_id
+                        && previous_operation < helper.operation_id);
                     match (strictly_greater) {
                         true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, true, helper.machine_id, helper.operation_id),
                         false -> false

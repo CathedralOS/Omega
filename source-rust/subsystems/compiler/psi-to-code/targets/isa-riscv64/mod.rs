@@ -428,8 +428,8 @@ mod tests {
     #[test]
     fn optimize_elides_fallthrough_jumps_and_returns_exact_instruction_count() {
         let machine = MachineId::new(7).unwrap();
-        let b1 = BlockId::new(1).unwrap();
-        let b2 = BlockId::new(2).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
+        let block_2 = BlockId::new(2).unwrap();
         let mut function = Function {
             machine,
             local_layouts: Vec::new(),
@@ -440,14 +440,14 @@ mod tests {
                     1,
                     vec![
                         simple(Operation::Constant(1)),
-                        simple(Operation::Jump(Label::Block(machine, b2))),
+                        simple(Operation::Jump(Label::Block(machine, block_2))),
                     ],
                 ),
                 empty_block(
                     2,
                     vec![
                         simple(Operation::Constant(2)),
-                        simple(Operation::Jump(Label::Block(machine, b1))),
+                        simple(Operation::Jump(Label::Block(machine, block_1))),
                     ],
                 ),
                 empty_block(3, vec![simple(Operation::Leave), simple(Operation::Return)]),

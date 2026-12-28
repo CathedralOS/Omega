@@ -8,7 +8,7 @@
 // staging validation, and OS virtual-memory admission & ledger-wired effect dispatch
 // (Linux mmap/munmap, Darwin mmap/munmap, Windows VirtualAlloc/Free).
 
-use allocation_ledger.omg as al;
+use allocation_ledger.omg;
 
 public const VM_OP_LINUX_MMAP: u8 = 0u8;
 public const VM_OP_DARWIN_MMAP: u8 = 1u8;
@@ -542,45 +542,45 @@ public data CellSearchResult [copy] {
 machine compare_segments_loop(
     segments: @[PathSegment],
     a_start: u64,
-    a_len: u64,
+    left_length: u64,
     b_start: u64,
-    b_len: u64,
+    right_length: u64,
     offset: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
     requires a_start <= segments.length
-    requires a_len <= segments.length - a_start
+    requires left_length <= segments.length - a_start
     requires b_start <= segments.length
-    requires b_len <= segments.length - b_start
-    requires min_len <= a_len && min_len <= b_len
-    requires offset <= min_len
-    terminates by min_len - offset
+    requires right_length <= segments.length - b_start
+    requires minimum_length <= left_length && minimum_length <= right_length
+    requires offset <= minimum_length
+    terminates by minimum_length - offset
 {
-    let outcome: i8 = match offset < min_len {
+    let outcome: i8 = match offset < minimum_length {
         false ->
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> CMP_LESS,
                 false ->
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> CMP_GREATER,
                         false -> CMP_EQUAL
                     }
             },
         true -> {
-            let sa: PathSegment = segments[a_start + offset];
-            let sb: PathSegment = segments[b_start + offset];
-            match sa.kind < sb.kind {
+            let left_segment: PathSegment = segments[a_start + offset];
+            let right_segment: PathSegment = segments[b_start + offset];
+            match left_segment.kind < right_segment.kind {
                 true -> CMP_LESS,
                 false ->
-                    match sa.kind > sb.kind {
+                    match left_segment.kind > right_segment.kind {
                         true -> CMP_GREATER,
                         false ->
-                            match sa.value < sb.value {
+                            match left_segment.value < right_segment.value {
                                 true -> CMP_LESS,
                                 false ->
-                                    match sa.value > sb.value {
+                                    match left_segment.value > right_segment.value {
                                         true -> CMP_GREATER,
-                                        false -> compare_segments_loop(segments, a_start, a_len, b_start, b_len, offset + 1u64, min_len)
+                                        false -> compare_segments_loop(segments, a_start, left_length, b_start, right_length, offset + 1u64, minimum_length)
                                     }
                             }
                     }
@@ -602,11 +602,11 @@ public machine compare_path_slices(
     let outcome: i8 = match valid_a && valid_b {
         false -> CMP_LESS,
         true -> {
-            let min_len: u64 = match a_len < b_len {
+            let minimum_length: u64 = match a_len < b_len {
                 true -> a_len,
                 false -> b_len
             };
-            compare_segments_loop(segments, a_start, a_len, b_start, b_len, 0u64, min_len)
+            compare_segments_loop(segments, a_start, a_len, b_start, b_len, 0u64, minimum_length)
         }
     };
     outcome
@@ -618,7 +618,7 @@ machine bsearch_sorted_cells_loop(
     low: u64,
     span: u64,
     target_start: u64,
-    target_len: u64
+    target_length: u64
 ) -> CellSearchResult
     requires low <= cells.length
     requires span <= cells.length - low
@@ -632,15 +632,19 @@ machine bsearch_sorted_cells_loop(
             match half <= span_minus_one && half < cells.length - low {
                 false -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: low },
                 true -> {
-                    let mid: u64 = low + half;
-                    let cell: SortedCellMeta = cells[mid];
-                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_len);
+                    let midpoint: u64 = low + half;
+                    let cell: SortedCellMeta = cells[midpoint];
+                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_length);
                     match ord == CMP_EQUAL {
-                        true -> CellSearchResult { found: true, cell_index: mid, next_cursor: mid + 1u64 },
+                        true -> CellSearchResult {
+                                found: true,
+                                cell_index: midpoint,
+                                next_cursor: midpoint + 1u64
+                            },
                         false ->
                             match ord == CMP_LESS {
-                                true -> bsearch_sorted_cells_loop(cells, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
-                                false -> bsearch_sorted_cells_loop(cells, segments, low, half, target_start, target_len)
+                                true -> bsearch_sorted_cells_loop(cells, segments, midpoint + 1u64, span_minus_one - half, target_start, target_length),
+                                false -> bsearch_sorted_cells_loop(cells, segments, low, half, target_start, target_length)
                             }
                     }
                 }
@@ -669,15 +673,15 @@ public machine find_sorted_cell_by_path(
                     match first_ord == CMP_GREATER || cell_count == 1u64 {
                         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
                         false -> {
-                            let last_idx: u64 = cell_count - 1u64;
-                            let last: SortedCellMeta = cells[last_idx];
+                            let last_index: u64 = cell_count - 1u64;
+                            let last: SortedCellMeta = cells[last_index];
                             let last_ord: i8 = compare_path_slices(segments, last.path_start, last.path_len, target_start, target_len);
                             match last_ord == CMP_EQUAL {
-                                true -> CellSearchResult { found: true, cell_index: last_idx, next_cursor: cell_count },
+                                true -> CellSearchResult { found: true, cell_index: last_index, next_cursor: cell_count },
                                 false ->
-                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                    match last_ord == CMP_LESS || last_index <= 1u64 {
                                         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
-                                        false -> bsearch_sorted_cells_loop(cells, segments, 1u64, last_idx - 1u64, target_start, target_len)
+                                        false -> bsearch_sorted_cells_loop(cells, segments, 1u64, last_index - 1u64, target_start, target_len)
                                     }
                             }
                         }
@@ -694,7 +698,7 @@ machine partition_cells_less_than_loop(
     low: u64,
     span: u64,
     target_start: u64,
-    target_len: u64
+    target_length: u64
 ) -> u64
     requires low <= cells.length
     requires span <= cells.length - low
@@ -708,12 +712,12 @@ machine partition_cells_less_than_loop(
             match half <= span_minus_one && half < cells.length - low {
                 false -> low,
                 true -> {
-                    let mid: u64 = low + half;
-                    let cell: SortedCellMeta = cells[mid];
-                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_len);
+                    let midpoint: u64 = low + half;
+                    let cell: SortedCellMeta = cells[midpoint];
+                    let ord: i8 = compare_path_slices(segments, cell.path_start, cell.path_len, target_start, target_length);
                     match ord == CMP_LESS {
-                        true -> partition_cells_less_than_loop(cells, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
-                        false -> partition_cells_less_than_loop(cells, segments, low, half, target_start, target_len)
+                        true -> partition_cells_less_than_loop(cells, segments, midpoint + 1u64, span_minus_one - half, target_start, target_length),
+                        false -> partition_cells_less_than_loop(cells, segments, low, half, target_start, target_length)
                     }
                 }
             }
@@ -746,23 +750,23 @@ public machine advance_sorted_cell_by_path(
                             match tail_start >= cell_count {
                                 true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
                                 false -> {
-                                    let last_idx: u64 = cell_count - 1u64;
-                                    let last: SortedCellMeta = cells[last_idx];
+                                    let last_index: u64 = cell_count - 1u64;
+                                    let last: SortedCellMeta = cells[last_index];
                                     let last_ord: i8 = compare_path_slices(segments, last.path_start, last.path_len, target_start, target_len);
                                     match last_ord == CMP_EQUAL {
-                                        true -> CellSearchResult { found: true, cell_index: last_idx, next_cursor: cell_count },
+                                        true -> CellSearchResult { found: true, cell_index: last_index, next_cursor: cell_count },
                                         false ->
                                             match last_ord == CMP_LESS {
                                                 true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
                                                 false ->
-                                                    match tail_start == last_idx {
+                                                    match tail_start == last_index {
                                                         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: tail_start },
                                                         false -> {
                                                             let position: u64 = partition_cells_less_than_loop(
                                                                 cells,
                                                                 segments,
                                                                 tail_start,
-                                                                last_idx - tail_start,
+                                                                last_index - tail_start,
                                                                 target_start,
                                                                 target_len
                                                             );
@@ -808,7 +812,7 @@ machine bsearch_sorted_paths_loop(
     low: u64,
     span: u64,
     target_start: u64,
-    target_len: u64
+    target_length: u64
 ) -> bool8
     requires low <= paths.length
     requires span <= paths.length - low
@@ -822,15 +826,15 @@ machine bsearch_sorted_paths_loop(
             match half <= span_minus_one && half < paths.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let path: PathSliceRef = paths[mid];
-                    let ord: i8 = compare_path_slices(segments, path.start, path.len, target_start, target_len);
+                    let midpoint: u64 = low + half;
+                    let path: PathSliceRef = paths[midpoint];
+                    let ord: i8 = compare_path_slices(segments, path.start, path.len, target_start, target_length);
                     match ord == CMP_EQUAL {
                         true -> true,
                         false ->
                             match ord == CMP_LESS {
-                                true -> bsearch_sorted_paths_loop(paths, segments, mid + 1u64, span_minus_one - half, target_start, target_len),
-                                false -> bsearch_sorted_paths_loop(paths, segments, low, half, target_start, target_len)
+                                true -> bsearch_sorted_paths_loop(paths, segments, midpoint + 1u64, span_minus_one - half, target_start, target_length),
+                                false -> bsearch_sorted_paths_loop(paths, segments, low, half, target_start, target_length)
                             }
                     }
                 }
@@ -859,15 +863,15 @@ public machine contains_sorted_path(
                     match first_ord == CMP_GREATER || path_count == 1u64 {
                         true -> false,
                         false -> {
-                            let last_idx: u64 = path_count - 1u64;
-                            let last: PathSliceRef = paths[last_idx];
+                            let last_index: u64 = path_count - 1u64;
+                            let last: PathSliceRef = paths[last_index];
                             let last_ord: i8 = compare_path_slices(segments, last.start, last.len, target_start, target_len);
                             match last_ord == CMP_EQUAL {
                                 true -> true,
                                 false ->
-                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                    match last_ord == CMP_LESS || last_index <= 1u64 {
                                         true -> false,
-                                        false -> bsearch_sorted_paths_loop(paths, segments, 1u64, last_idx - 1u64, target_start, target_len)
+                                        false -> bsearch_sorted_paths_loop(paths, segments, 1u64, last_index - 1u64, target_start, target_len)
                                     }
                             }
                         }
@@ -925,13 +929,13 @@ machine collect_cell_overlaps_loop(
     cell_count: u64,
     index: u64,
     pointer_bytes: u64,
-    out_overlap_ids: @mutable [u64],
+    output_overlap_ids: @mutable [u64],
     written: u64
 ) -> CollectCellOverlapsResult
     requires cell_count <= cells.length
     requires index <= cell_count
-    requires written <= out_overlap_ids.length
-    ensures result.count <= out_overlap_ids.length
+    requires written <= output_overlap_ids.length
+    ensures result.count <= output_overlap_ids.length
     terminates by cell_count - index
 {
     let outcome: CollectCellOverlapsResult = match index < cell_count {
@@ -939,13 +943,13 @@ machine collect_cell_overlaps_loop(
         true -> {
             let cell: SortedCellMeta = cells[index];
             match cell.byte_offset < pointer_bytes && cell.byte_size != 0u64 {
-                false -> collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, out_overlap_ids, written),
+                false -> collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, output_overlap_ids, written),
                 true ->
-                    match written < out_overlap_ids.length {
+                    match written < output_overlap_ids.length {
                         false -> CollectCellOverlapsResult { ok: false, count: written },
                         true -> {
-                            out_overlap_ids[written] = index;
-                            collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, out_overlap_ids, written + 1u64)
+                            output_overlap_ids[written] = index;
+                            collect_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, output_overlap_ids, written + 1u64)
                         }
                     }
             }
@@ -962,12 +966,12 @@ machine scan_opaque_regions_for_plan_loop(
     descriptor_bytes: u64,
     has_selected: bool8,
     selected_path_id: u64,
-    out_overlap_ids: @mutable [u64],
+    output_overlap_ids: @mutable [u64],
     written: u64
 ) -> PointerOutputPlanResult
     requires region_count <= regions.length
     requires index <= region_count
-    requires written <= out_overlap_ids.length
+    requires written <= output_overlap_ids.length
     terminates by region_count - index
 {
     let outcome: PointerOutputPlanResult = match index < region_count {
@@ -1010,7 +1014,7 @@ machine scan_opaque_regions_for_plan_loop(
                                         descriptor_bytes,
                                         true,
                                         register.path_id,
-                                        out_overlap_ids,
+                                        output_overlap_ids,
                                         written
                                     )
                             },
@@ -1025,18 +1029,18 @@ machine scan_opaque_regions_for_plan_loop(
                                         descriptor_bytes,
                                         has_selected,
                                         selected_path_id,
-                                        out_overlap_ids,
+                                        output_overlap_ids,
                                         written
                                     ),
                                 true ->
-                                    match written < out_overlap_ids.length {
+                                    match written < output_overlap_ids.length {
                                         false -> PointerOutputPlanResult {
                                                 status: PLAN_ERR_OVERLAP_CAPACITY,
                                                 selected_path_id: 0u64,
                                                 overlap_count: written
                                             },
                                         true -> {
-                                            out_overlap_ids[written] = register.path_id;
+                                            output_overlap_ids[written] = register.path_id;
                                             scan_opaque_regions_for_plan_loop(
                                                 regions,
                                                 region_count,
@@ -1045,7 +1049,7 @@ machine scan_opaque_regions_for_plan_loop(
                                                 descriptor_bytes,
                                                 has_selected,
                                                 selected_path_id,
-                                                out_overlap_ids,
+                                                output_overlap_ids,
                                                 written + 1u64
                                             )
                                         }
@@ -1570,7 +1574,7 @@ public data VirtualMemoryEffectOutcome [copy] {
     signed_result: i64;
     unsigned_result: u64;
     ledger_err: u8;
-    next_state: |al|::LedgerState;
+    next_state: |allocation_ledger|::LedgerState;
 }
 
 machine vm_bytes_eq_loop(
@@ -1628,7 +1632,7 @@ public machine select_virtual_memory_operation(
                     let kernel32: [u8; 12] = [
                         107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
                     ]; // "kernel32.dll"
-                    let v_alloc: [u8; 12] = [
+                    let v_allocation: [u8; 12] = [
                         86u8, 105u8, 114u8, 116u8, 117u8, 97u8, 108u8, 65u8, 108u8, 108u8, 111u8, 99u8
                     ]; // "VirtualAlloc"
                     let v_free: [u8; 11] = [
@@ -1637,7 +1641,7 @@ public machine select_virtual_memory_operation(
                     match locator_kind == VM_LOCATOR_PE_BY_NAME && vm_bytes_eq(library_or_install, @kernel32[..]) {
                         false -> VM_OP_NONE,
                         true ->
-                            match vm_bytes_eq(symbol_or_export, @v_alloc[..]) {
+                            match vm_bytes_eq(symbol_or_export, @v_allocation[..]) {
                                 true -> VM_OP_WINDOWS_VIRTUAL_ALLOC,
                                 false ->
                                     match vm_bytes_eq(symbol_or_export, @v_free[..]) {
@@ -1760,8 +1764,8 @@ public machine handle_virtual_memory_effect(
     flags_or_protect: i64,
     fd: i64,
     file_offset: i64,
-    ledger_state: |al|::LedgerState,
-    allocs: @mutable [|al|::AllocationEntry],
+    ledger_state: |allocation_ledger|::LedgerState,
+    allocs: @mutable [|allocation_ledger|::AllocationEntry],
     hosts: @[u64],
     boundary_id: u64
 ) -> VirtualMemoryEffectOutcome {
@@ -1769,7 +1773,7 @@ public machine handle_virtual_memory_effect(
         status: VM_EFF_ERR_INVALID_OPERANDS,
         signed_result: 0i64,
         unsigned_result: 0u64,
-        ledger_err: |al|::LEDGER_OK,
+        ledger_err: |allocation_ledger|::LEDGER_OK,
         next_state: ledger_state
     };
     let selected_outcome: VirtualMemoryEffectOutcome = match !result_matches_signature || byte_buffer_count != 0u64 || storage_buffer_count != 0u64
@@ -1787,7 +1791,7 @@ public machine handle_virtual_memory_effect(
                                         status: VM_EFF_OK_SIGNED,
                                         signed_result: -22i64,
                                         unsigned_result: 0u64,
-                                        ledger_err: |al|::LEDGER_OK,
+                                        ledger_err: |allocation_ledger|::LEDGER_OK,
                                         next_state: ledger_state
                                     },
                                 false -> {
@@ -1798,8 +1802,15 @@ public machine handle_virtual_memory_effect(
                                     match planned_address > 9223372036854775807u64 {
                                         true -> invalid_outcome,
                                         false -> {
-                                            let outcome: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
-                                            match outcome.err != |al|::LEDGER_OK {
+                                            let outcome: |allocation_ledger|::AllocateResult = |allocation_ledger|::allocate(
+                                                ledger_state,
+                                                allocs,
+                                                hosts,
+                                                len_or_size,
+                                                1u64,
+                                                boundary_id
+                                            );
+                                            match outcome.err != |allocation_ledger|::LEDGER_OK {
                                                 true ->
                                                     VirtualMemoryEffectOutcome {
                                                         status: VM_EFF_ERR_LEDGER,
@@ -1820,7 +1831,7 @@ public machine handle_virtual_memory_effect(
                                                                 status: VM_EFF_OK_SIGNED,
                                                                 signed_result: value,
                                                                 unsigned_result: 0u64,
-                                                                ledger_err: |al|::LEDGER_OK,
+                                                                ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                 next_state: outcome.state
                                                             }
                                                         }
@@ -1844,12 +1855,19 @@ public machine handle_virtual_memory_effect(
                                                 status: VM_EFF_OK_UNSIGNED,
                                                 signed_result: 0i64,
                                                 unsigned_result: U64_MAX_VALUE,
-                                                ledger_err: |al|::LEDGER_OK,
+                                                ledger_err: |allocation_ledger|::LEDGER_OK,
                                                 next_state: ledger_state
                                             },
                                         false -> {
-                                            let computed: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
-                                            match computed.err != |al|::LEDGER_OK {
+                                            let computed: |allocation_ledger|::AllocateResult = |allocation_ledger|::allocate(
+                                                ledger_state,
+                                                allocs,
+                                                hosts,
+                                                len_or_size,
+                                                1u64,
+                                                boundary_id
+                                            );
+                                            match computed.err != |allocation_ledger|::LEDGER_OK {
                                                 true ->
                                                     VirtualMemoryEffectOutcome {
                                                         status: VM_EFF_ERR_LEDGER,
@@ -1867,7 +1885,7 @@ public machine handle_virtual_memory_effect(
                                                         status: VM_EFF_OK_UNSIGNED,
                                                         signed_result: 0i64,
                                                         unsigned_result: item_value,
-                                                        ledger_err: |al|::LEDGER_OK,
+                                                        ledger_err: |allocation_ledger|::LEDGER_OK,
                                                         next_state: computed.state
                                                     }
                                                 }
@@ -1887,11 +1905,11 @@ public machine handle_virtual_memory_effect(
                                                         status: VM_EFF_OK_UNSIGNED,
                                                         signed_result: 0i64,
                                                         unsigned_result: 0u64,
-                                                        ledger_err: |al|::LEDGER_OK,
+                                                        ledger_err: |allocation_ledger|::LEDGER_OK,
                                                         next_state: ledger_state
                                                     },
                                                 false -> {
-                                                    let output: |al|::AllocateResult = |al|::allocate(
+                                                    let output: |allocation_ledger|::AllocateResult = |allocation_ledger|::allocate(
                                                         ledger_state,
                                                         allocs,
                                                         hosts,
@@ -1899,7 +1917,7 @@ public machine handle_virtual_memory_effect(
                                                         1u64,
                                                         boundary_id
                                                     );
-                                                    match output.err != |al|::LEDGER_OK {
+                                                    match output.err != |allocation_ledger|::LEDGER_OK {
                                                         true ->
                                                             VirtualMemoryEffectOutcome {
                                                                 status: VM_EFF_ERR_LEDGER,
@@ -1913,7 +1931,7 @@ public machine handle_virtual_memory_effect(
                                                                 status: VM_EFF_OK_UNSIGNED,
                                                                 signed_result: 0i64,
                                                                 unsigned_result: output.address,
-                                                                ledger_err: |al|::LEDGER_OK,
+                                                                ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                 next_state: output.state
                                                             }
                                                     }
@@ -1936,19 +1954,24 @@ public machine handle_virtual_memory_effect(
                                                                 status: VM_EFF_OK_SIGNED,
                                                                 signed_result: invalid_status,
                                                                 unsigned_result: 0u64,
-                                                                ledger_err: |al|::LEDGER_OK,
+                                                                ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                 next_state: ledger_state
                                                             }
                                                         },
                                                         false -> {
-                                                            let rel_err: u8 = |al|::release_mapping(allocs, ledger_state.alloc_count, addr, len_or_size);
-                                                            match rel_err != |al|::LEDGER_OK {
+                                                            let rel_error: u8 = |allocation_ledger|::release_mapping(
+                                                                allocs,
+                                                                ledger_state.alloc_count,
+                                                                addr,
+                                                                len_or_size
+                                                            );
+                                                            match rel_error != |allocation_ledger|::LEDGER_OK {
                                                                 true ->
                                                                     VirtualMemoryEffectOutcome {
                                                                         status: VM_EFF_ERR_LEDGER,
                                                                         signed_result: 0i64,
                                                                         unsigned_result: 0u64,
-                                                                        ledger_err: rel_err,
+                                                                        ledger_err: rel_error,
                                                                         next_state: ledger_state
                                                                     },
                                                                 false ->
@@ -1956,7 +1979,7 @@ public machine handle_virtual_memory_effect(
                                                                         status: VM_EFF_OK_SIGNED,
                                                                         signed_result: 0i64,
                                                                         unsigned_result: 0u64,
-                                                                        ledger_err: |al|::LEDGER_OK,
+                                                                        ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                         next_state: ledger_state
                                                                     }
                                                             }
@@ -1975,18 +1998,18 @@ public machine handle_virtual_memory_effect(
                                                                         status: VM_EFF_OK_SIGNED,
                                                                         signed_result: 0i64,
                                                                         unsigned_result: 0u64,
-                                                                        ledger_err: |al|::LEDGER_OK,
+                                                                        ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                         next_state: ledger_state
                                                                     },
                                                                 false -> {
-                                                                    let rel_err: u8 = |al|::release(allocs, ledger_state.alloc_count, addr);
-                                                                    match rel_err != |al|::LEDGER_OK {
+                                                                    let rel_error: u8 = |allocation_ledger|::release(allocs, ledger_state.alloc_count, addr);
+                                                                    match rel_error != |allocation_ledger|::LEDGER_OK {
                                                                         true ->
                                                                             VirtualMemoryEffectOutcome {
                                                                                 status: VM_EFF_ERR_LEDGER,
                                                                                 signed_result: 0i64,
                                                                                 unsigned_result: 0u64,
-                                                                                ledger_err: rel_err,
+                                                                                ledger_err: rel_error,
                                                                                 next_state: ledger_state
                                                                             },
                                                                         false ->
@@ -1994,7 +2017,7 @@ public machine handle_virtual_memory_effect(
                                                                                 status: VM_EFF_OK_SIGNED,
                                                                                 signed_result: 1i64,
                                                                                 unsigned_result: 0u64,
-                                                                                ledger_err: |al|::LEDGER_OK,
+                                                                                ledger_err: |allocation_ledger|::LEDGER_OK,
                                                                                 next_state: ledger_state
                                                                             }
                                                                     }
@@ -2030,19 +2053,19 @@ public machine flat_coord_spans_new(
 
 machine copy_segments_into_pool(
     destination: @mutable [PathSegment],
-    dst_start: u64,
+    destination_start: u64,
     source: @[PathSegment],
     index: u64
 )
-    requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
+    requires index <= source.length && destination_start <= destination.length && source.length <= destination.length - destination_start
     reaches none
     terminates by source.length - index
 {
     match index < source.length {
         false -> {},
         true -> {
-            destination[dst_start + index] = source[index];
-            copy_segments_into_pool(destination, dst_start, source, index + 1u64)
+            destination[destination_start + index] = source[index];
+            copy_segments_into_pool(destination, destination_start, source, index + 1u64)
         }
     };
 }
@@ -2060,19 +2083,19 @@ public machine flat_coord_spans_push(
     match !pool_state.ok {
         true -> {},
         false -> {
-            let seg_start: u64 = pool_state.segment_count;
-            let span_idx: u64 = pool_state.span_count;
-            let path_len: u64 = path.length;
-            match span_idx < out_spans.length && seg_start <= out_segments.length && path_len <= out_segments.length - seg_start {
+            let segment_start: u64 = pool_state.segment_count;
+            let span_index: u64 = pool_state.span_count;
+            let path_length: u64 = path.length;
+            match span_index < out_spans.length && segment_start <= out_segments.length && path_length <= out_segments.length - segment_start {
                 false -> {
                     pool_state.ok = false;
                 },
                 true -> {
-                    let next_seg_count: u64 = seg_start + path_len;
-                    copy_segments_into_pool(out_segments, seg_start, path, 0u64);
-                    out_spans[span_idx] = PathSliceRef { start: seg_start, len: path_len };
-                    pool_state.segment_count = next_seg_count;
-                    pool_state.span_count = span_idx + 1u64;
+                    let next_segment_count: u64 = segment_start + path_length;
+                    copy_segments_into_pool(out_segments, segment_start, path, 0u64);
+                    out_spans[span_index] = PathSliceRef { start: segment_start, len: path_length };
+                    pool_state.segment_count = next_segment_count;
+                    pool_state.span_count = span_index + 1u64;
                 }
             }
         }
@@ -2082,41 +2105,41 @@ public machine flat_coord_spans_push(
 machine compare_span_with_target_loop(
     segments: @[PathSegment],
     span_start: u64,
-    span_len: u64,
+    span_length: u64,
     target: @[PathSegment],
     offset: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
-    requires span_start <= segments.length && span_len <= segments.length - span_start
-    requires min_len <= span_len && min_len <= target.length && offset <= min_len
+    requires span_start <= segments.length && span_length <= segments.length - span_start
+    requires minimum_length <= span_length && minimum_length <= target.length && offset <= minimum_length
     reaches none
-    terminates by min_len - offset
+    terminates by minimum_length - offset
 {
-    let outcome: i8 = match offset < min_len {
+    let outcome: i8 = match offset < minimum_length {
         false ->
-            match span_len < target.length {
+            match span_length < target.length {
                 true -> CMP_LESS,
                 false ->
-                    match span_len > target.length {
+                    match span_length > target.length {
                         true -> CMP_GREATER,
                         false -> CMP_EQUAL
                     }
             },
         true -> {
-            let sa: PathSegment = segments[span_start + offset];
-            let sb: PathSegment = target [offset];
-            match sa.kind < sb.kind {
+            let left_segment: PathSegment = segments[span_start + offset];
+            let right_segment: PathSegment = target [offset];
+            match left_segment.kind < right_segment.kind {
                 true -> CMP_LESS,
                 false ->
-                    match sa.kind > sb.kind {
+                    match left_segment.kind > right_segment.kind {
                         true -> CMP_GREATER,
                         false ->
-                            match sa.value < sb.value {
+                            match left_segment.value < right_segment.value {
                                 true -> CMP_LESS,
                                 false ->
-                                    match sa.value > sb.value {
+                                    match left_segment.value > right_segment.value {
                                         true -> CMP_GREATER,
-                                        false -> compare_span_with_target_loop(segments, span_start, span_len, target, offset + 1u64, min_len)
+                                        false -> compare_span_with_target_loop(segments, span_start, span_length, target, offset + 1u64, minimum_length)
                                     }
                             }
                     }
@@ -2137,11 +2160,11 @@ public machine compare_span_with_target(
     let outcome: i8 = match span.start <= segments.length && span.len <= segments.length - span.start {
         false -> CMP_LESS,
         true -> {
-            let min_len: u64 = match span.len < target.length {
+            let minimum_length: u64 = match span.len < target.length {
                 true -> span.len,
                 false -> target.length
             };
-            compare_span_with_target_loop(segments, span.start, span.len, target, 0u64, min_len)
+            compare_span_with_target_loop(segments, span.start, span.len, target, 0u64, minimum_length)
         }
     };
     outcome
@@ -2174,7 +2197,7 @@ public machine flat_coord_spans_is_sorted(
     machine spans_in_bounds(
         spans: @[PathSliceRef],
         span_count: u64,
-        seg_len: u64,
+        segment_length: u64,
         index: u64
     ) -> bool8
         requires span_count <= spans.length && index <= span_count
@@ -2185,9 +2208,9 @@ public machine flat_coord_spans_is_sorted(
             false -> true,
             true -> {
                 let slice: PathSliceRef = spans[index];
-                match slice.start <= seg_len && slice.len <= seg_len - slice.start {
+                match slice.start <= segment_length && slice.len <= segment_length - slice.start {
                     false -> false,
-                    true -> spans_in_bounds(spans, span_count, seg_len, index + 1u64)
+                    true -> spans_in_bounds(spans, span_count, segment_length, index + 1u64)
                 }
             }
         };
@@ -2222,15 +2245,15 @@ public machine flat_coord_spans_is_sorted(
 machine flat_spans_sift_down(
     spans: @mutable [PathSliceRef],
     segments: @[PathSegment],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
-    requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
+    requires heap_length <= spans.length && root < heap_length && heap_length <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root
+    terminates by heap_length - root
 {
     let left: u64 = root * 2u64 + 1u64;
-    match left < heap_len {
+    match left < heap_length {
         false -> {},
         true -> {
             let root_span: PathSliceRef = spans[root];
@@ -2240,7 +2263,7 @@ machine flat_spans_sift_down(
                 false -> root
             };
             let right: u64 = left + 1u64;
-            let best: u64 = match right < heap_len {
+            let best: u64 = match right < heap_length {
                 false -> best1,
                 true -> {
                     let best1_span: PathSliceRef = spans[best1];
@@ -2251,13 +2274,13 @@ machine flat_spans_sift_down(
                     }
                 }
             };
-            match best != root && best < heap_len && heap_len - best < heap_len - root {
+            match best != root && best < heap_length && heap_length - best < heap_length - root {
                 false -> {},
                 true -> {
                     let temporary: PathSliceRef = spans[root];
                     spans[root] = spans[best];
                     spans[best] = temporary;
-                    flat_spans_sift_down(spans, segments, heap_len, best)
+                    flat_spans_sift_down(spans, segments, heap_length, best)
                 }
             }
         }
@@ -2290,10 +2313,10 @@ public machine flat_coord_spans_sort(
     machine build_heap(
         spans: @mutable [PathSliceRef],
         segments: @[PathSegment],
-        heap_len: u64,
+        heap_length: u64,
         remaining: u64
     )
-        requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
+        requires heap_length <= spans.length && heap_length <= 9223372036854775807u64 && remaining <= heap_length
         reaches none
         terminates by remaining
     {
@@ -2301,8 +2324,8 @@ public machine flat_coord_spans_sort(
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                flat_spans_sift_down(spans, segments, heap_len, root);
-                build_heap(spans, segments, heap_len, root)
+                flat_spans_sift_down(spans, segments, heap_length, root);
+                build_heap(spans, segments, heap_length, root)
             }
         };
     }
@@ -2310,16 +2333,16 @@ public machine flat_coord_spans_sort(
     machine drain_heap(
         spans: @mutable [PathSliceRef],
         segments: @[PathSegment],
-        end_idx: u64
+        end_index: u64
     )
-        requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
+        requires end_index <= spans.length && end_index <= 9223372036854775807u64
         reaches none
-        terminates by end_idx
+        terminates by end_index
     {
-        match end_idx <= 1u64 {
+        match end_index <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = end_idx - 1u64;
+                let last: u64 = end_index - 1u64;
                 let temporary: PathSliceRef = spans[0u64];
                 spans[0u64] = spans[last];
                 spans[last] = temporary;
@@ -2351,14 +2374,14 @@ public machine flat_coord_spans_contains_sorted(
                     match first_ord == CMP_GREATER || span_count == 1u64 {
                         true -> false,
                         false -> {
-                            let last_idx: u64 = span_count - 1u64;
-                            let last_ord: i8 = compare_span_with_target(segments, spans[last_idx], target);
+                            let last_index: u64 = span_count - 1u64;
+                            let last_ord: i8 = compare_span_with_target(segments, spans[last_index], target);
                             match last_ord == CMP_EQUAL {
                                 true -> true,
                                 false ->
-                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                    match last_ord == CMP_LESS || last_index <= 1u64 {
                                         true -> false,
-                                        false -> bsearch_interior(spans, segments, target, 1u64, last_idx - 1u64)
+                                        false -> bsearch_interior(spans, segments, target, 1u64, last_index - 1u64)
                                     }
                             }
                         }
@@ -2383,17 +2406,17 @@ public machine flat_coord_spans_contains_sorted(
             true -> false,
             false -> {
                 let half: u64 = span / 2u64;
-                let mid: u64 = low + half;
+                let midpoint: u64 = low + half;
                 let span_minus_one: u64 = span - 1u64;
-                match half <= span_minus_one && half < spans.length - low && mid < spans.length {
+                match half <= span_minus_one && half < spans.length - low && midpoint < spans.length {
                     false -> false,
                     true -> {
-                        let ord: i8 = compare_span_with_target(segments, spans[mid], target);
+                        let ord: i8 = compare_span_with_target(segments, spans[midpoint], target);
                         match ord == CMP_EQUAL {
                             true -> true,
                             false ->
                                 match ord == CMP_LESS {
-                                    true -> bsearch_interior(spans, segments, target, mid + 1u64, span_minus_one - half),
+                                    true -> bsearch_interior(spans, segments, target, midpoint + 1u64, span_minus_one - half),
                                     false -> bsearch_interior(spans, segments, target, low, half)
                                 }
                         }

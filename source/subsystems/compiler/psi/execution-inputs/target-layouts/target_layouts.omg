@@ -4,7 +4,7 @@
 // - `target_layouts.omg`: target layout binding, lifecycle checks, and O(log n) record lookup
 // - `target_context.omg`: target context identity comparison and metadata helpers
 
-use target_context.omg as tc;
+use target_context.omg;
 
 public const LIFECYCLE_NO_MATCH: u8 = 0u8;
 public const LIFECYCLE_MATCH: u8 = 1u8;
@@ -122,18 +122,18 @@ public machine layout_target_facts_validate(
 public machine bytes_span_eq(
     pool: @[u8],
     a_start: u64,
-    a_len: u64,
+    left_length: u64,
     b_start: u64,
-    b_len: u64
+    right_length: u64
 ) -> bool8
     requires a_start <= pool.length
-    requires a_len <= pool.length - a_start
+    requires left_length <= pool.length - a_start
     requires b_start <= pool.length
-    requires b_len <= pool.length - b_start
+    requires right_length <= pool.length - b_start
 {
-    transition a_len == b_len {
+    transition left_length == right_length {
         false -> false,
-        true -> loop_eq(pool, a_start, b_start, a_len, 0u64)
+        true -> loop_eq(pool, a_start, b_start, left_length, 0u64)
     }
 
     machine loop_eq(
@@ -258,14 +258,14 @@ public machine realization_matches_target(
 
 public machine admit_target_layouts_header(
     artifact_identity: [u8; 32],
-    selections: @|tc|::TerminalTargetContext,
+    selections: @|target_context|::TerminalTargetContext,
     target: @LayoutTargetFacts,
     pool: @[u8]
 ) -> u8
     requires target.profile_start <= pool.length
     requires target.profile_len <= pool.length - target.profile_start
 {
-    let outcome: u8 = match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
+    let outcome: u8 = match !|target_context|::identity_eq(artifact_identity, selections.terminal_psi) {
         true -> LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH,
         false ->
             match !layout_target_facts_validate(target) {
@@ -297,15 +297,15 @@ public machine find_realization_for_target(
         true -> OptU64 { found: false, value: 0u64 },
         false -> {
             let first_start: u64 = realizations[0u64].target_start;
-            let first_len: u64 = realizations[0u64].target_len;
-            match first_start <= pool.length && first_len <= pool.length - first_start {
+            let first_length: u64 = realizations[0u64].target_len;
+            match first_start <= pool.length && first_length <= pool.length - first_start {
                 false -> OptU64 { found: false, value: 0u64 },
                 true -> {
-                    let first_ord: u8 = bytes_span_cmp(pool, first_start, first_len, target_start, target_len);
-                    match first_ord == CMP_EQUAL {
+                    let first_comparison: u8 = bytes_span_cmp(pool, first_start, first_length, target_start, target_len);
+                    match first_comparison == CMP_EQUAL {
                         true -> OptU64 { found: true, value: 0u64 },
                         false ->
-                            match first_ord == CMP_GREATER {
+                            match first_comparison == CMP_GREATER {
                                 true -> OptU64 { found: false, value: 0u64 },
                                 false -> {
                                     let last_index: u64 = realizations.length - 1u64;
@@ -313,15 +313,15 @@ public machine find_realization_for_target(
                                         true -> OptU64 { found: false, value: 0u64 },
                                         false -> {
                                             let last_start: u64 = realizations[last_index].target_start;
-                                            let last_len: u64 = realizations[last_index].target_len;
-                                            match last_start <= pool.length && last_len <= pool.length - last_start {
+                                            let last_length: u64 = realizations[last_index].target_len;
+                                            match last_start <= pool.length && last_length <= pool.length - last_start {
                                                 false -> OptU64 { found: false, value: 0u64 },
                                                 true -> {
-                                                    let last_ord: u8 = bytes_span_cmp(pool, last_start, last_len, target_start, target_len);
-                                                    match last_ord == CMP_EQUAL {
+                                                    let last_comparison: u8 = bytes_span_cmp(pool, last_start, last_length, target_start, target_len);
+                                                    match last_comparison == CMP_EQUAL {
                                                         true -> OptU64 { found: true, value: last_index },
                                                         false ->
-                                                            match last_ord == CMP_LESS || last_index <= 1u64 {
+                                                            match last_comparison == CMP_LESS || last_index <= 1u64 {
                                                                 true -> OptU64 { found: false, value: 0u64 },
                                                                 false -> binary_search(realizations, target_start, target_len, pool, 1u64, last_index - 1u64)
                                                             }
@@ -351,14 +351,14 @@ public machine find_realization_for_target(
         let outcome: bool8 = match index == realizations.length {
             true -> true,
             false -> {
-                let prev_start: u64 = realizations[index - 1u64].target_start;
-                let prev_len: u64 = realizations[index - 1u64].target_len;
-                let cur_start: u64 = realizations[index].target_start;
-                let cur_len: u64 = realizations[index].target_len;
-                match prev_start <= pool.length && prev_len <= pool.length - prev_start && cur_start <= pool.length && cur_len <= pool.length - cur_start {
+                let previous_start: u64 = realizations[index - 1u64].target_start;
+                let previous_length: u64 = realizations[index - 1u64].target_len;
+                let current_start: u64 = realizations[index].target_start;
+                let current_length: u64 = realizations[index].target_len;
+                match previous_start <= pool.length && previous_length <= pool.length - previous_start && current_start <= pool.length && current_length <= pool.length - current_start {
                     false -> false,
                     true ->
-                        match bytes_span_cmp(pool, prev_start, prev_len, cur_start, cur_len) == CMP_LESS {
+                        match bytes_span_cmp(pool, previous_start, previous_length, current_start, current_length) == CMP_LESS {
                             false -> false,
                             true -> realizations_valid_and_sorted_step(realizations, pool, index + 1u64)
                         }
@@ -407,11 +407,11 @@ public machine find_realization_for_target(
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let row_start: u64 = realizations[middle_index].target_start;
-                        let row_len: u64 = realizations[middle_index].target_len;
-                        match row_start <= pool.length && row_len <= pool.length - row_start {
+                        let row_length: u64 = realizations[middle_index].target_len;
+                        match row_start <= pool.length && row_length <= pool.length - row_start {
                             false -> OptU64 { found: false, value: 0u64 },
                             true -> {
-                                let ord: u8 = bytes_span_cmp(pool, row_start, row_len, target_start, target_len);
+                                let ord: u8 = bytes_span_cmp(pool, row_start, row_length, target_start, target_len);
                                 match ord == CMP_EQUAL {
                                     true -> OptU64 { found: true, value: middle_index },
                                     false ->

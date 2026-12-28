@@ -635,14 +635,14 @@ mod tests {
     #[test]
     fn retiring_one_array_releases_both_empty_and_zeroed_siblings() {
         let mut initialization = ArrayInitialization::new_local(None);
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         let place = |opaque_identity, index| StructuralRuntimePlace {
             opaque_identity,
             path: vec![StructuralPathSegment::FixedIndex(index)],
         };
         for identity in [0, 7, 8, u64::MAX] {
             initialization
-                .establish_zeroed_elements(place(identity, 0), ty)
+                .establish_zeroed_elements(place(identity, 0), structural_type_id)
                 .unwrap();
         }
         initialization
@@ -650,7 +650,7 @@ mod tests {
             .insert(
                 place(7, 1),
                 ArrayInitializationState {
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                     initialized: true,
                     value: InitialValue::EmptyArray,
                 },

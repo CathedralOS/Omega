@@ -67,8 +67,8 @@ impl<'input> SideTableTyper<'input> {
         }
         let mut const_expressions = Vec::new();
         self.collect_type_ref_const_expressions(expansion, &mut const_expressions);
-        for expr_handle in const_expressions {
-            self.check_const_expression_in_type_alias(alias, alias_symbol, expr_handle);
+        for expression_handle in const_expressions {
+            self.check_const_expression_in_type_alias(alias, alias_symbol, expression_handle);
         }
     }
 
@@ -254,7 +254,7 @@ impl<'input> SideTableTyper<'input> {
         if !handle.is_valid() {
             return;
         }
-        let expr_span = self.ast.expressions.source_span(handle);
+        let expression_span = self.ast.expressions.source_span(handle);
         match self.ast.expressions.expression(handle) {
             ExpressionNode::Name { .. } => {
                 if alias.is_public
@@ -265,7 +265,7 @@ impl<'input> SideTableTyper<'input> {
                     let machine_name = machine.name.as_str(self.ast);
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
-                        expr_span,
+                        expression_span,
                         None,
                         None,
                         format!(
@@ -291,7 +291,7 @@ impl<'input> SideTableTyper<'input> {
                         let machine_name = machine.name.as_str(self.ast);
                         self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,
-                            expr_span,
+                            expression_span,
                             None,
                             None,
                             format!(
@@ -305,7 +305,7 @@ impl<'input> SideTableTyper<'input> {
                         let machine_name = machine.name.as_str(self.ast);
                         self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,
-                            expr_span,
+                            expression_span,
                             None,
                             None,
                             format!(
@@ -314,16 +314,16 @@ impl<'input> SideTableTyper<'input> {
                         );
                     }
                 }
-                let static_args = call.machine_arguments.clone();
-                for arg in static_args.iter() {
+                let static_arguments = call.machine_arguments.clone();
+                for argument in static_arguments.iter() {
                     if alias.is_public {
                         let arg_sym = self
                             .resolved
-                            .static_argument_symbol(self.dense_index, arg)
+                            .static_argument_symbol(self.dense_index, argument)
                             .or_else(|| {
-                                arg.type_reference.is_valid().then(|| {
+                                argument.type_reference.is_valid().then(|| {
                                     self.resolved
-                                        .type_symbol(self.dense_index, arg.type_reference)
+                                        .type_symbol(self.dense_index, argument.type_reference)
                                 })?
                             });
                         if let Some(sym) = arg_sym
@@ -333,7 +333,7 @@ impl<'input> SideTableTyper<'input> {
                             let machine_name = machine.name.as_str(self.ast);
                             self.record_diagnostic(
                                 TypeRefusalKind::ContractMismatch,
-                                expr_span,
+                                expression_span,
                                 None,
                                 None,
                                 format!(
@@ -342,20 +342,22 @@ impl<'input> SideTableTyper<'input> {
                             );
                         }
                     }
-                    if arg.type_reference.is_valid()
-                        && let TypeReferenceNode::ConstExpression(inner_expr) =
-                            *self.ast.type_references.type_reference(arg.type_reference)
+                    if argument.type_reference.is_valid()
+                        && let TypeReferenceNode::ConstExpression(inner_expr) = *self
+                            .ast
+                            .type_references
+                            .type_reference(argument.type_reference)
                     {
                         self.check_const_expression_in_type_alias(alias, alias_symbol, inner_expr);
                     }
                 }
-                let call_args: Vec<_> = self
+                let call_arguments: Vec<_> = self
                     .ast
                     .expressions
                     .expression_handles(call.arguments)
                     .to_vec();
-                for arg in call_args {
-                    self.check_const_expression_in_type_alias(alias, alias_symbol, arg);
+                for argument in call_arguments {
+                    self.check_const_expression_in_type_alias(alias, alias_symbol, argument);
                 }
             }
             ExpressionNode::Binary(binary) => {
@@ -423,8 +425,8 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             TypeKind::Array => {
-                let elem = TypeId::new(row.data_first)?;
-                self.type_multiplicity(elem, depth + 1)
+                let element = TypeId::new(row.data_first)?;
+                self.type_multiplicity(element, depth + 1)
             }
             TypeKind::Data | TypeKind::GenericInstance => {
                 let symbol_raw = row.data_first;
@@ -435,8 +437,8 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn is_erased_data_type(&self, ty: TypeId) -> bool {
-        let Some(row) = self.typed.type_pool.row(ty) else {
+    pub(super) fn is_erased_data_type(&self, type_id: TypeId) -> bool {
+        let Some(row) = self.typed.type_pool.row(type_id) else {
             return false;
         };
         match row.kind {
@@ -509,15 +511,15 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn resolve_applied_alias_type(
         &mut self,
         owner_symbol_id: u32,
-        lowered_args: &[u32],
+        lowered_arguments: &[u32],
         span: SourceSpan,
     ) -> Option<TypeId> {
         if let Some(Item::TypeAlias(alias)) =
             SymbolId::new(owner_symbol_id).and_then(|sym| self.root_declaration(sym))
         {
-            let params = self.ast.items.type_parameters(alias.type_parameters);
-            for (ordinal, &arg_raw) in lowered_args.iter().enumerate() {
-                if let Some(param) = params.get(ordinal)
+            let parameters = self.ast.items.type_parameters(alias.type_parameters);
+            for (ordinal, &arg_raw) in lowered_arguments.iter().enumerate() {
+                if let Some(param) = parameters.get(ordinal)
                     && param.bounds.multiplicity != language_core::Multiplicity::Affine
                     && let Some(argument_type) = TypeId::new(arg_raw)
                     && let Some(row) = self.typed.type_pool.row(argument_type)
@@ -554,8 +556,8 @@ impl<'input> SideTableTyper<'input> {
         // The alias can erase or reorder an implementation argument. Its own
         // bound still applies, including when a const forces fresh expansion.
         let bindings =
-            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
-        let bounds = self.implementation_bounds(owner_symbol_id, lowered_args);
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_arguments);
+        let bounds = self.implementation_bounds(owner_symbol_id, lowered_arguments);
         self.check_implementation_bounds(bounds, &bindings, span);
 
         let const_bindings: Vec<(SymbolId, u64)> = self
@@ -563,31 +565,31 @@ impl<'input> SideTableTyper<'input> {
             .for_owner(owner_symbol_id)
             .filter(|entry| entry.is_const)
             .filter_map(|entry| {
-                let arg_raw = *lowered_args.get(entry.param_index as usize)?;
+                let arg_raw = *lowered_arguments.get(entry.param_index as usize)?;
                 let arg_ty = TypeId::new(arg_raw)?;
                 let value = self.typed.type_pool.const_u64_value(arg_ty)?;
                 Some((entry.param_symbol?, value))
             })
             .collect();
         if !const_bindings.is_empty() {
-            let saved_const_params =
+            let saved_const_parameters =
                 std::mem::replace(&mut self.active_const_param_values, const_bindings);
             let expanded = self.lower_alias_expansion_uncached(owner_symbol_id, span);
-            self.active_const_param_values = saved_const_params;
+            self.active_const_param_values = saved_const_parameters;
             return expanded.map(|ty| self.substitute_alias_arguments(ty, &bindings, span));
         }
         let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
-        let has_symbolic_const_arg = self
+        let has_symbolic_const_argument = self
             .generic_params
             .iter()
             .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
             .any(|entry| {
-                lowered_args
+                lowered_arguments
                     .get(entry.param_index as usize)
                     .and_then(|&raw| TypeId::new(raw))
                     .is_some_and(|arg_ty| self.typed.type_pool.const_u64_value(arg_ty).is_none())
             });
-        if has_symbolic_const_arg
+        if has_symbolic_const_argument
             && self
                 .typed
                 .type_pool
@@ -601,7 +603,7 @@ impl<'input> SideTableTyper<'input> {
             return Some(
                 self.typed
                     .type_pool
-                    .intern_generic_instance(owner_symbol_id, lowered_args),
+                    .intern_generic_instance(owner_symbol_id, lowered_arguments),
             );
         }
         let substituted = self.substitute_alias_arguments(expanded, &bindings, span);
@@ -647,24 +649,24 @@ impl<'input> SideTableTyper<'input> {
             TypeKind::Reference | TypeKind::Slice | TypeKind::Array => TypeId::new(row.data_first)
                 .is_some_and(|inner| self.type_contains_unbound_generic_param(inner, depth + 1)),
             TypeKind::GenericInstance | TypeKind::Tuple => {
-                let args: Vec<u32> = self
+                let arguments: Vec<u32> = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
                     .to_vec();
-                args.into_iter().any(|arg| {
+                arguments.into_iter().any(|arg| {
                     TypeId::new(arg).is_some_and(|arg_type| {
                         self.type_contains_unbound_generic_param(arg_type, depth + 1)
                     })
                 })
             }
             TypeKind::Machine => {
-                let params: Vec<u32> = self
+                let parameters: Vec<u32> = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_first, row.data_second)
                     .to_vec();
-                let in_params = params.into_iter().any(|param_raw| {
+                let in_params = parameters.into_iter().any(|param_raw| {
                     TypeId::new(param_raw).is_some_and(|param_type| {
                         self.type_contains_unbound_generic_param(param_type, depth + 1)
                     })
@@ -757,7 +759,7 @@ impl<'input> SideTableTyper<'input> {
                 let start = row.data_second as usize;
                 let count = row.data_third as usize;
                 let mut changed = false;
-                let mut expanded_args: Option<Vec<u32>> = None;
+                let mut expanded_arguments: Option<Vec<u32>> = None;
                 for offset in 0..count {
                     let raw = self.typed.type_pool.arguments[start + offset];
                     let next_raw = if let Some(arg_ty) = TypeId::new(raw) {
@@ -769,7 +771,7 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         raw
                     };
-                    if let Some(args) = expanded_args.as_mut() {
+                    if let Some(args) = expanded_arguments.as_mut() {
                         args.push(next_raw);
                     } else if next_raw != raw {
                         let mut args = Vec::with_capacity(count);
@@ -777,11 +779,11 @@ impl<'input> SideTableTyper<'input> {
                             &self.typed.type_pool.arguments[start..start + offset],
                         );
                         args.push(next_raw);
-                        expanded_args = Some(args);
+                        expanded_arguments = Some(args);
                     }
                 }
                 if self.find_alias(owner).is_some() {
-                    if let Some(args) = expanded_args {
+                    if let Some(args) = expanded_arguments {
                         return self
                             .resolve_applied_alias_type(owner, &args, span)
                             .unwrap_or(type_id);
@@ -791,7 +793,7 @@ impl<'input> SideTableTyper<'input> {
                         .resolve_applied_alias_type(owner, &args, span)
                         .unwrap_or(type_id);
                 }
-                if changed && let Some(args) = expanded_args {
+                if changed && let Some(args) = expanded_arguments {
                     self.typed.type_pool.intern_generic_instance(owner, &args)
                 } else {
                     type_id

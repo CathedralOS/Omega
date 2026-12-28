@@ -5,9 +5,9 @@
 // - `record_establish.omg`: record establishment with erased fields and package owners.
 // - `structural_array_establish.omg`: structural-array establishment and case checks.
 
-use owned_value_staging.omg as ov;
-use record_establish.omg as rec;
-use structural_array_establish.omg as arr;
+use owned_value_staging.omg;
+use record_establish.omg;
+use structural_array_establish.omg;
 
 public machine validate_immutable_seq_header(
     has_quals_or_claims: bool8,
@@ -16,7 +16,13 @@ public machine validate_immutable_seq_header(
     elem_no_code_affine_cleanup: bool8,
     elem_descriptor_cleanup: bool8
 ) -> u64 {
-    |arr|::validate_immutable_seq_header(has_quals_or_claims, dest_in_use, elem_owns_linear_claim, elem_no_code_affine_cleanup, elem_descriptor_cleanup)
+    |structural_array_establish|::validate_immutable_seq_header(
+        has_quals_or_claims,
+        dest_in_use,
+        elem_owns_linear_claim,
+        elem_no_code_affine_cleanup,
+        elem_descriptor_cleanup
+    )
 }
 
 public machine check_stage_owned_value_slice(
@@ -25,20 +31,20 @@ public machine check_stage_owned_value_slice(
     multiplicity: u64,
     has_claims: bool8,
     source_place: u64,
-    frontier: @[|ov|::OwnedFrontierRow],
+    frontier: @[|owned_value_staging|::OwnedFrontierRow],
     frontier_len: u64
-) -> |ov|::StageOwnedOutcome {
-    |ov|::check_stage_owned_value_slice(source_access, has_live_loan, multiplicity, has_claims, source_place, frontier, frontier_len)
+) -> |owned_value_staging|::StageOwnedOutcome {
+    |owned_value_staging|::check_stage_owned_value_slice(source_access, has_live_loan, multiplicity, has_claims, source_place, frontier, frontier_len)
 }
 
 public machine validate_record_establishment_slices(
     dest_occupied: bool8,
-    decls: @[|rec|::RecordDeclField],
+    decls: @[|record_establish|::RecordDeclField],
     decl_count: u64,
-    inits: @[|rec|::RecordInitField],
+    inits: @[|record_establish|::RecordInitField],
     init_count: u64
-) -> |rec|::RecordEstablishResult {
-    |rec|::validate_record_establishment_slices(dest_occupied, decls, decl_count, inits, init_count)
+) -> |record_establish|::RecordEstablishResult {
+    |record_establish|::validate_record_establishment_slices(dest_occupied, decls, decl_count, inits, init_count)
 }
 
 public machine validate_structural_array_establishment_slice(
@@ -48,10 +54,10 @@ public machine validate_structural_array_establishment_slice(
     expected_element_type: u64,
     required_whole_mask: u64,
     required_proj_mask: u64,
-    elements: @[|arr|::ArrayElementInput],
+    elements: @[|structural_array_establish|::ArrayElementInput],
     element_count: u64
-) -> |arr|::ArrayEstablishOutcome {
-    |arr|::validate_structural_array_establishment_slice(
+) -> |structural_array_establish|::ArrayEstablishOutcome {
+    |structural_array_establish|::validate_structural_array_establishment_slice(
         shape_kind,
         declared_len,
         dest_place,

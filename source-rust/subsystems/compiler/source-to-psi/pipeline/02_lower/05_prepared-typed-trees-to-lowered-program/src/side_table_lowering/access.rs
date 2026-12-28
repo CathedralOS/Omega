@@ -229,8 +229,8 @@ pub(super) fn scalar_application(
     arguments
         .iter()
         .map(|&argument| {
-            let ty = typed_trees::side_table::TypeId::new(argument)?;
-            let name = context.typed.type_pool.scalar_name(ty)?;
+            let value_type = typed_trees::side_table::TypeId::new(argument)?;
+            let name = context.typed.type_pool.scalar_name(value_type)?;
             Some(compound(TypeForm::Named, [atom(Label::Name, &name)]))
         })
         .collect()
@@ -803,12 +803,12 @@ fn is_generic_type_or_value_domain(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
 ) -> bool {
-    let params = context
+    let parameters = context
         .syntax
         .items
         .type_parameters(definition.type_parameters);
-    !params.is_empty()
-        && params.iter().all(|param| {
+    !parameters.is_empty()
+        && parameters.iter().all(|param| {
             matches!(
                 param.kind,
                 syntax_trees::item::TypeParameterKind::Type
@@ -1153,7 +1153,7 @@ pub(super) fn instance_with_arguments(
     definition: &DomainDefinition,
     machine: MachineId,
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> Checked<DomainInstance> {
     let arg_pairs: Vec<(
         syntax_trees::types::TypeReferenceHandle,
@@ -1165,20 +1165,26 @@ pub(super) fn instance_with_arguments(
         .iter()
         .map(|&type_ref| (type_ref, None))
         .collect();
-    instance_with_argument_refs(context, definition, machine, &arg_pairs, spec_type_args)
+    instance_with_argument_refs(
+        context,
+        definition,
+        machine,
+        &arg_pairs,
+        spec_type_arguments,
+    )
 }
 
 pub(super) fn instance_with_argument_refs(
     context: &mut SideTableContext<'_>,
     definition: &DomainDefinition,
     machine: MachineId,
-    arg_handles: &[(
+    argument_handles: &[(
         syntax_trees::types::TypeReferenceHandle,
         Option<typed_trees::side_table::TypeId>,
     )],
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> Checked<DomainInstance> {
-    let params = context
+    let parameters = context
         .syntax
         .items
         .type_parameters(definition.type_parameters);
@@ -1190,7 +1196,7 @@ pub(super) fn instance_with_argument_refs(
         return Err(unsupported(machine));
     }
     let symbol = domain_symbol(context, definition).ok_or_else(|| unsupported(machine))?;
-    if generic_type_domain_matches(context, definition, arg_handles.len()) {
+    if generic_type_domain_matches(context, definition, argument_handles.len()) {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{ConstraintForm, Label, TypeForm};
         use typed_trees::side_table::{TypeId, TypeKind};
@@ -1198,29 +1204,30 @@ pub(super) fn instance_with_argument_refs(
             .syntax
             .type_references
             .type_reference_handles(definition.index_arguments);
-        let effective_params: Vec<&syntax_trees::item::TypeParameter> = if !index_refs.is_empty() {
-            index_refs
-                .iter()
-                .enumerate()
-                .map(|(ordinal, &index_ref)| {
-                    if let TypeReferenceNode::Named(name) =
-                        context.syntax.type_references.type_reference(index_ref)
-                        && let Some(found) = params.iter().find(|param| {
-                            param.name.as_str(context.syntax) == name.as_str(context.syntax)
-                        })
-                    {
-                        found
-                    } else {
-                        &params[ordinal]
-                    }
-                })
-                .collect()
-        } else {
-            params.iter().collect()
-        };
-        let mut canonical_args = Vec::with_capacity(arg_handles.len());
-        let mut labels = Vec::with_capacity(arg_handles.len());
-        let mut arg_identities = Vec::with_capacity(arg_handles.len());
+        let effective_parameters: Vec<&syntax_trees::item::TypeParameter> =
+            if !index_refs.is_empty() {
+                index_refs
+                    .iter()
+                    .enumerate()
+                    .map(|(ordinal, &index_ref)| {
+                        if let TypeReferenceNode::Named(name) =
+                            context.syntax.type_references.type_reference(index_ref)
+                            && let Some(found) = parameters.iter().find(|param| {
+                                param.name.as_str(context.syntax) == name.as_str(context.syntax)
+                            })
+                        {
+                            found
+                        } else {
+                            &parameters[ordinal]
+                        }
+                    })
+                    .collect()
+            } else {
+                parameters.iter().collect()
+            };
+        let mut canonical_arguments = Vec::with_capacity(argument_handles.len());
+        let mut labels = Vec::with_capacity(argument_handles.len());
+        let mut argument_identities = Vec::with_capacity(argument_handles.len());
         let tparams_span = context
             .active_type_parameters
             .filter(|span| !span.is_empty())
@@ -1231,20 +1238,22 @@ pub(super) fn instance_with_argument_refs(
                     .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl))
                     .filter(|span| !span.is_empty())
             });
-        for (&(arg_ref, explicit_ty), param) in arg_handles.iter().zip(effective_params.iter()) {
+        for (&(arg_ref, explicit_ty), param) in
+            argument_handles.iter().zip(effective_parameters.iter())
+        {
             if matches!(
                 param.kind,
                 syntax_trees::item::TypeParameterKind::Value { .. }
             ) {
-                canonical_args.push(super::context::CanonicalGenericArg::ValueIndex);
+                canonical_arguments.push(super::context::CanonicalGenericArg::ValueIndex);
                 labels.push(param.name.as_str(context.syntax).to_owned());
-                arg_identities.push(compound(
+                argument_identities.push(compound(
                     TypeForm::Named,
                     [atom(Label::Name, "value_index")],
                 ));
                 continue;
             }
-            let raw_ty = if let Some(ty) = explicit_ty {
+            let raw_type = if let Some(ty) = explicit_ty {
                 ty.raw()
             } else if let Some(arg_ty) = context.type_reference_type(arg_ref) {
                 arg_ty.raw()
@@ -1267,7 +1276,7 @@ pub(super) fn instance_with_argument_refs(
                             }) || named_str
                                 .is_some_and(|name| param.name.as_str(context.syntax) == name)
                         })
-                }) && let Some(&concrete) = spec_type_args.get(param_position)
+                }) && let Some(&concrete) = spec_type_arguments.get(param_position)
                 {
                     concrete
                 } else if let Some(sym) = sym {
@@ -1284,7 +1293,7 @@ pub(super) fn instance_with_argument_refs(
                     return Err(unsupported(machine));
                 }
             };
-            let (canonical, _) = context.canonicalize_generic_arg(raw_ty, spec_type_args, 0);
+            let (canonical, _) = context.canonicalize_generic_arg(raw_type, spec_type_arguments, 0);
             let scalar = match &canonical {
                 super::context::CanonicalGenericArg::Raw(raw) => {
                     TypeId::new(*raw).and_then(|ty| context.typed.type_pool.scalar_name(ty))
@@ -1463,9 +1472,9 @@ pub(super) fn instance_with_argument_refs(
                         .chain(qualifiers.into_iter().map(|(encoded, _)| encoded)),
                 );
             }
-            canonical_args.push(canonical);
+            canonical_arguments.push(canonical);
             labels.push(label);
-            arg_identities.push(identity);
+            argument_identities.push(identity);
         }
         let declaration = symbols::SymbolHandle::from_parts(symbol, 2);
         if let Some(position) =
@@ -1474,11 +1483,11 @@ pub(super) fn instance_with_argument_refs(
                 .iter()
                 .position(|(sym, args, _, ids)| {
                     *sym == symbol
-                        && args.as_ref() == canonical_args.as_slice()
-                        && ids.len() == arg_identities.len()
+                        && args.as_ref() == canonical_arguments.as_slice()
+                        && ids.len() == argument_identities.len()
                         && ids
                             .iter()
-                            .zip(arg_identities.iter())
+                            .zip(argument_identities.iter())
                             .all(|(lhs, rhs)| lhs.as_ref() == rhs.as_str())
                 })
         {
@@ -1491,9 +1500,9 @@ pub(super) fn instance_with_argument_refs(
             .map_err(|_| unsupported(machine))?;
         context.generic_access_domains.push((
             symbol,
-            std::sync::Arc::from(canonical_args),
+            std::sync::Arc::from(canonical_arguments),
             std::sync::Arc::from(format!("<{}>", labels.join(", "))),
-            arg_identities
+            argument_identities
                 .into_iter()
                 .map(std::sync::Arc::from)
                 .collect(),
@@ -2037,7 +2046,7 @@ pub(super) fn declared_domains_with_arguments(
     machine: MachineId,
     definition: &DomainDefinition,
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> Checked<crate::body::DomainSet> {
     let mut set = crate::body::DomainSet::EMPTY;
     if let Some(alias) = &definition.alias {
@@ -2080,7 +2089,7 @@ pub(super) fn declared_domains_with_arguments(
                 definition,
                 machine,
                 arguments,
-                spec_type_args,
+                spec_type_arguments,
             )?)
             .ok_or_else(|| unsupported(machine))?;
     }
@@ -2142,10 +2151,15 @@ pub(super) fn application_for_definition(
     carrier: Option<ValueType>,
     include_ancestors: bool,
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> Checked<crate::body::DomainSet> {
-    let mut set =
-        declared_domains_with_arguments(context, machine, definition, arguments, spec_type_args)?;
+    let mut set = declared_domains_with_arguments(
+        context,
+        machine,
+        definition,
+        arguments,
+        spec_type_arguments,
+    )?;
     // Removing a refinement removes only the named qualification. Adding it
     // also establishes each ancestor, including routed parent domains.
     if include_ancestors {
@@ -2272,18 +2286,18 @@ pub(super) fn qualify(
     context: &mut SideTableContext<'_>,
     machine: MachineId,
     reference: syntax_trees::types::TypeReferenceHandle,
-    ty: ValueType,
-    spec_type_args: &[u32],
+    value_type: ValueType,
+    spec_type_arguments: &[u32],
 ) -> Checked<ValueType> {
     if !reference.is_valid() {
-        return Ok(ty);
+        return Ok(value_type);
     }
     let TypeReferenceNode::Constrained { constraints, .. } =
         context.syntax.type_references.type_reference(reference)
     else {
-        return Ok(ty);
+        return Ok(value_type);
     };
-    let mut qualification = ty.qualification();
+    let mut qualification = value_type.qualification();
     for (ordinal, constraint) in context
         .syntax
         .type_references
@@ -2298,7 +2312,7 @@ pub(super) fn qualify(
             .unwrap_or(raw_name);
         let Some(definition) = context
             .constraint_definition(reference, ordinal)
-            .or_else(|| carrier_domain(context, ty, lookup_name))
+            .or_else(|| carrier_domain(context, value_type, lookup_name))
         else {
             continue;
         };
@@ -2312,10 +2326,10 @@ pub(super) fn qualify(
             context,
             machine,
             definition,
-            Some(ty),
+            Some(value_type),
             true,
             constraint.arguments,
-            spec_type_args,
+            spec_type_arguments,
         )?;
         for domain in set.members() {
             if !qualification.domains.contains(domain) {
@@ -2326,9 +2340,10 @@ pub(super) fn qualify(
             }
         }
     }
-    if qualification == ty.qualification() {
-        return Ok(ty);
+    if qualification == value_type.qualification() {
+        return Ok(value_type);
     }
-    ty.qualified(qualification)
+    value_type
+        .qualified(qualification)
         .ok_or_else(|| unsupported(machine))
 }

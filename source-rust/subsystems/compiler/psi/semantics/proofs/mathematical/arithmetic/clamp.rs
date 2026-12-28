@@ -165,23 +165,23 @@ pub(super) fn emit_clamp_laws(
         => (call core.int_lt, (call core.int_sub, (var m1), (var b1)), (call core.int_sub, (var m2), (var b2)))
         := {
             let one = (decl core.int_one);
-            let m1_1 = (call core.int_add, (var m1), one);
-            let le_sub = (call order_laws.int_sub_monotone_antitone, m1_1, (var m2), (var b1), (var b2),
+            let integer_sum_1 = (call core.int_add, (var m1), one);
+            let le_sub = (call order_laws.int_sub_monotone_antitone, integer_sum_1, (var m2), (var b1), (var b2),
                 (call order_laws.int_lt_to_add_one_le, (var m1), (var m2), (var h1)), (var h2));
-            let nb1 = (call core.int_neg, (var b1));
-            let lhs = (call core.int_sub, m1_1, (var b1));
-            let mid2 = (call core.int_add, (var m1), (call core.int_add, nb1, one));
+            let integer_negation_1 = (call core.int_neg, (var b1));
+            let lhs = (call core.int_sub, integer_sum_1, (var b1));
+            let mid2 = (call core.int_add, (var m1), (call core.int_add, integer_negation_1, one));
             let sub_m1_b1 = (call core.int_sub, (var m1), (var b1));
             let target = (call core.int_add, sub_m1_b1, one);
             let p2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var m1), (var _w))),
-                (call core.int_add, one, nb1), (call core.int_add, nb1, one),
-                (call order_laws.int_add_comm, one, nb1));
+                (call core.int_add, one, integer_negation_1), (call core.int_add, integer_negation_1, one),
+                (call order_laws.int_add_comm, one, integer_negation_1));
             let rhs = (call core.int_sub, (var m2), (var b2));
             let le_target = (call order_laws.int_le_subst_left, lhs, target, rhs,
                 (trans_chain int_type, lhs,
-                    [(call core.int_add, (var m1), (call core.int_add, one, nb1)), (call order_laws.int_add_assoc, (var m1), one, nb1)],
+                    [(call core.int_add, (var m1), (call core.int_add, one, integer_negation_1)), (call order_laws.int_add_assoc, (var m1), one, integer_negation_1)],
                     [mid2, p2],
-                    [target, (sym int_type, target, mid2, (call order_laws.int_add_assoc, (var m1), nb1, one))]),
+                    [target, (sym int_type, target, mid2, (call order_laws.int_add_assoc, (var m1), integer_negation_1, one))]),
                 le_sub);
             (call order_laws.int_add_one_le_to_lt, sub_m1_b1, rhs, le_target)
         }
@@ -294,10 +294,10 @@ pub(super) fn emit_clamp_laws(
             let ay = (call core.int_add, (var lo), cy_lo);
             let hy = (call core.int_sub, (var hi), ay);
             let hx = (call core.int_sub, (var hi), ax);
-            let h4 = (call order_laws.int_sub_monotone_antitone, (var hi), (var hi), ay, ax, hi_refl,
+            let multi_argument_application_4 = (call order_laws.int_sub_monotone_antitone, (var hi), (var hi), ay, ax, hi_refl,
                 (call order_laws.int_add_monotone_both, (var lo), (var lo), cx_lo, cy_lo, lo_refl, h2));
             (call order_laws.int_sub_monotone_antitone, (var hi), (var hi), (call int_clamp_nonneg, hx),
-                (call int_clamp_nonneg, hy), hi_refl, (call int_clamp_nonneg_mono, hy, hx, h4))
+                (call int_clamp_nonneg, hy), hi_refl, (call int_clamp_nonneg_mono, hy, hx, multi_argument_application_4))
         }
     }?;
 
@@ -352,7 +352,7 @@ pub(super) fn emit_clamp_laws(
             let neg_neg_x = (call core.int_neg, neg_x);
             let neg_hi_sub_x = (call core.int_neg, (call core.int_add, (var hi), neg_x));
             let neg_hi_plus_x = (call core.int_add, neg_hi, (var x));
-            let s2 = (call core.int_add, (var hi), neg_hi_plus_x);
+            let integer_sum_2 = (call core.int_add, (var hi), neg_hi_plus_x);
             let s3 = (call core.int_add, (call core.int_add, (var hi), neg_hi), (var x));
             let p1 = (cong int_type, int_type, (call core.int_add, (var hi)), neg_hi_sub_x, neg_hi_plus_x,
                 (trans int_type, neg_hi_sub_x, (call core.int_add, neg_hi, neg_neg_x), neg_hi_plus_x,
@@ -364,8 +364,8 @@ pub(super) fn emit_clamp_laws(
             (trans_chain int_type, (call int_clamp_range, (var lo), (var hi), (var x)),
                 [(call core.int_sub, (var hi), (call int_clamp_nonneg, (call core.int_sub, (var hi), lo_plus_cx))), (call int_clamp_range_def_eq, (var lo), (var hi), (var x))],
                 [(call core.int_sub, (var hi), c_hi_x), e_outer_1], [mid2, e_outer_2],
-                [(var x), (trans_chain int_type, mid2, [s2, p1],
-                        [s3, (sym int_type, s3, s2, (call order_laws.int_add_assoc, (var hi), neg_hi, (var x)))],
+                [(var x), (trans_chain int_type, mid2, [integer_sum_2, p1],
+                        [s3, (sym int_type, s3, integer_sum_2, (call order_laws.int_add_assoc, (var hi), neg_hi, (var x)))],
                         [(call core.int_add, zero, (var x)), p3],
                         [(var x), (call order_laws.int_add_zero_left, (var x))])])
         }

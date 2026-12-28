@@ -1,18 +1,18 @@
 use filesystem/platforms/linux/mapping_io.omg as linux_mapping_io;
-use filesystem/filesystem.omg as fs;
-use virtual_memory/virtual_memory.omg as vm;
+use filesystem/filesystem.omg;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use filesystem/mapping.omg;
 use filesystem/platforms/posix/filesystem_adapter.omg as posix;
 
 X86Provider satisfies |mapping|::NativeMapping {
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::X86Io::map(0, length, 1, 2, descriptor as i64, offset);
@@ -23,12 +23,12 @@ X86Provider satisfies |mapping|::NativeMapping {
     }
 
     machine install_shared(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::WritableX86Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
@@ -86,7 +86,7 @@ X86Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let status: i64 = blocks? |linux_mapping_io|::X86Io::unmap(base, length);
         status == 0
@@ -95,12 +95,12 @@ X86Provider satisfies |mapping|::NativeMapping {
 
 Arm64Provider satisfies |mapping|::NativeMapping {
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::Arm64Io::map(0, length, 1, 2, descriptor as i64, offset);
@@ -111,12 +111,12 @@ Arm64Provider satisfies |mapping|::NativeMapping {
     }
 
     machine install_shared(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::WritableArm64Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
@@ -174,7 +174,7 @@ Arm64Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let status: i64 = blocks? |linux_mapping_io|::Arm64Io::unmap(base, length);
         status == 0

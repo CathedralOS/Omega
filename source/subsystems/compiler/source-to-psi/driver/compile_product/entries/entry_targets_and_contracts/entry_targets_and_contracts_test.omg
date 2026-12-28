@@ -207,7 +207,7 @@ public machine test_entry_contract_custody_and_schema_selection()
             declaration_path_id: 500u64
         }
     ];
-    let dup_res: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
+    let duplicate_result: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
         profile,
         false,
         0u64,
@@ -215,7 +215,7 @@ public machine test_entry_contract_custody_and_schema_selection()
         files[0u64..1u64],
         traits_dup[0u64..2u64]
     );
-    require_true(dup_res.status == |contracts|::SCHEMA_SELECT_DECLARATION_NOT_UNIQUE);
+    require_true(duplicate_result.status == |contracts|::SCHEMA_SELECT_DECLARATION_NOT_UNIQUE);
 }
 
 public machine test_entry_slot_selection_and_refusals()
@@ -239,8 +239,12 @@ public machine test_entry_slot_selection_and_refusals()
             slot_name_id: 1000u64
         }
     ];
-    let ok_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(ok_bindings[0u64..2u64], target_list[0u64], target_list[0u64..2u64]);
-    require_true(ok_res.status == |contracts|::ENTRY_SLOT_SELECTED && ok_res.selected_ordinal == 1u64);
+    let valid_result: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+        ok_bindings[0u64..2u64],
+        target_list[0u64],
+        target_list[0u64..2u64]
+    );
+    require_true(valid_result.status == |contracts|::ENTRY_SLOT_SELECTED && valid_result.selected_ordinal == 1u64);
 
     // Mutually exclusive slots for same target
     let exclusive_bindings: [|contracts|::RootSlotBindingInput; 2] = [
@@ -255,21 +259,21 @@ public machine test_entry_slot_selection_and_refusals()
             slot_name_id: 1001u64
         }
     ];
-    let exclusive_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+    let exclusive_result: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
         exclusive_bindings[0u64..2u64],
         target_list[0u64],
         target_list[0u64..2u64]
     );
-    require_true(exclusive_res.status == |contracts|::ENTRY_SLOT_MUTUALLY_EXCLUSIVE);
+    require_true(exclusive_result.status == |contracts|::ENTRY_SLOT_MUTUALLY_EXCLUSIVE);
 
     // Duplicate identical slots for same target
     let duplicate_bindings: [|contracts|::RootSlotBindingInput; 2] = [ok_bindings[1u64], ok_bindings[1u64]];
-    let dup_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+    let duplicate_result: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
         duplicate_bindings[0u64..2u64],
         target_list[0u64],
         target_list[0u64..2u64]
     );
-    require_true(dup_res.status == |contracts|::ENTRY_SLOT_DUPLICATE_SAME);
+    require_true(duplicate_result.status == |contracts|::ENTRY_SLOT_DUPLICATE_SAME);
 
     // A matching slot name cannot stand in for a qualified owner.
     let unqualified: [|contracts|::RootSlotBindingInput; 1] = [|contracts|::RootSlotBindingInput { is_target_qualified: false, owner_id: 10, slot_name_id: 1000 }];
@@ -278,12 +282,12 @@ public machine test_entry_slot_selection_and_refusals()
 
     // Unknown owner refusal
     let unknown_bindings: [|contracts|::RootSlotBindingInput; 1] = [|contracts|::RootSlotBindingInput { is_target_qualified: true, owner_id: 99u64, slot_name_id: 1000u64 }];
-    let unknown_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+    let unknown_result: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
         unknown_bindings[0u64..1u64],
         target_list[0u64],
         target_list[0u64..2u64]
     );
-    require_true(unknown_res.status == |contracts|::ENTRY_SLOT_UNKNOWN_OWNER);
+    require_true(unknown_result.status == |contracts|::ENTRY_SLOT_UNKNOWN_OWNER);
 }
 
 public machine test_bound_entry_shape_projection_and_parameter_bounds()
@@ -340,7 +344,7 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
 
     // Physical Linux CLI slot projects visible parameters in declared ordinal order [1, 0] -> [701, 700]
     let cli_ordinals: [u64; 2] = [1u64, 0u64];
-    let cli_req_symbols: [u64; 2] = [700u64, 701u64];
+    let cli_requirement_symbols: [u64; 2] = [700u64, 701u64];
     let cli_out: |shapes|::ProjectedEntryShapeHeader = |shapes|::project_bound_entry_shape_into(
         |shapes|::BoundEntryShapeInput {
             is_target_qualified: true,
@@ -352,7 +356,7 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
         alt_slots,
         requirements[0u64..2u64],
         @cli_ordinals[..],
-        @cli_req_symbols[..],
+        @cli_requirement_symbols[..],
         @mutable out_ordinals[..],
         @mutable out_symbols[..]
     );
@@ -363,7 +367,7 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
 
     // Negative twin: missing parameter ordinal refuses
     let short_requirements: [|shapes|::ArrivalRequirementDescriptor; 1] = [|shapes|::ArrivalRequirementDescriptor { requirement_id: 200u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 400u64, requirement_symbol_id: 401u64, parameter_count: 1u64, parameter_symbol_ids: [700u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
-    let short_req_symbols: [u64; 1] = [700u64];
+    let short_requirement_symbols: [u64; 1] = [700u64];
     let bad_out: |shapes|::ProjectedEntryShapeHeader = |shapes|::project_bound_entry_shape_into(
         |shapes|::BoundEntryShapeInput {
             is_target_qualified: true,
@@ -375,7 +379,7 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
         alt_slots,
         short_requirements[0u64..1u64],
         @cli_ordinals[..],
-        @short_req_symbols[..],
+        @short_requirement_symbols[..],
         @mutable out_ordinals[..],
         @mutable out_symbols[..]
     );
@@ -389,16 +393,16 @@ public machine test_wired_all_entry_targets_and_contracts_entrypoints()
     let no_bindings: [|contracts|::RootSlotBindingInput; 0] = [];
     let no_targets: [|targets|::SourceTargetProfile; 0] = [];
     mutable profile: |targets|::SourceTargetProfile;
-    let sel: |contracts|::EntrySlotSelectionResult = |entry|::entry_targets_select_entry_slot(@no_bindings[..], profile, @no_targets[..]);
-    require_true(sel.status == |contracts|::ENTRY_SLOT_NONE);
+    let selection: |contracts|::EntrySlotSelectionResult = |entry|::entry_targets_select_entry_slot(@no_bindings[..], profile, @no_targets[..]);
+    require_true(selection.status == |contracts|::ENTRY_SLOT_NONE);
 
     mutable bind_in: |shapes|::BoundEntryShapeInput;
     let no_slots: [|targets|::SourceEntrySlotDescriptor; 0] = [];
     let no_reqs: [|shapes|::ArrivalRequirementDescriptor; 0] = [];
     let no_u64: [u64; 0] = [];
     mutable out_ord: [u64; 1];
-    mutable out_sym: [u64; 1];
-    let out: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
+    mutable output_symbol: [u64; 1];
+    let projected_entry_shape_header: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
         bind_in,
         profile,
         @no_slots[..],
@@ -406,9 +410,9 @@ public machine test_wired_all_entry_targets_and_contracts_entrypoints()
         @no_u64[..],
         @no_u64[..],
         @mutable out_ord[..],
-        @mutable out_sym[..]
+        @mutable output_symbol[..]
     );
-    require_true(out.status == |shapes|::SHAPE_SLOT_UNQUALIFIED);
+    require_true(projected_entry_shape_header.status == |shapes|::SHAPE_SLOT_UNQUALIFIED);
 
     require_true(|entry|::entry_targets_schema_uses_target_arrival(|targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION));
 }
@@ -493,7 +497,7 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
     let requirements: [|shapes|::ArrivalRequirementDescriptor; 1] = [|shapes|::ArrivalRequirementDescriptor { requirement_id: 206u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 406u64, requirement_symbol_id: 407u64, parameter_count: 10u64, parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
     // 10 visible parameters (beyond legacy MAX_VISIBLE_PARAMETERS = 8) in reversed ordinal order.
     let ordinals: [u64; 10] = [9u64, 8u64, 7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64];
-    let req_symbols: [u64; 10] = [
+    let requirement_symbols: [u64; 10] = [
         700u64, 701u64, 702u64, 703u64, 704u64, 705u64, 706u64, 707u64, 708u64, 709u64
     ];
     mutable out_ordinals: [u64; 10];
@@ -510,7 +514,7 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
         @make_alt[..],
         @requirements[..],
         @ordinals[..],
-        @req_symbols[..],
+        @requirement_symbols[..],
         @mutable out_ordinals[..],
         @mutable out_symbols[..]
     );
@@ -527,7 +531,7 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
         @make_alt[..],
         @requirements[..],
         @ordinals[..],
-        @req_symbols[..],
+        @requirement_symbols[..],
         @mutable out_ordinals[0u64..8u64],
         @mutable out_symbols[..]
     );
@@ -540,24 +544,29 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
         @make_alt[..],
         @requirements[..],
         @ordinals[..],
-        @req_symbols[0u64..9u64],
+        @requirement_symbols[0u64..9u64],
         @mutable out_ordinals[..],
         @mutable out_symbols[..]
     );
     require_true(oob.status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
 
     // Direct project_visible_parameters_into positive and fail-closed capacity / range twins through entrypoint facade.
-    require_true(|entry|::entry_targets_project_visible_parameters_into(@ordinals[..], @req_symbols[..], @mutable out_ordinals[..], @mutable out_symbols[..]) == |shapes|::SHAPE_OK);
+    require_true(|entry|::entry_targets_project_visible_parameters_into(
+        @ordinals[..],
+        @requirement_symbols[..],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
+    ) == |shapes|::SHAPE_OK);
     require_true(out_ordinals[0u64] == 9u64 && out_symbols[0u64] == 709u64 && out_symbols[9u64] == 700u64);
     require_true(|entry|::entry_targets_project_visible_parameters_into(
         @ordinals[..],
-        @req_symbols[..],
+        @requirement_symbols[..],
         @mutable out_ordinals[0u64..8u64],
         @mutable out_symbols[..]
     ) == |shapes|::SHAPE_OUTPUT_CAPACITY_EXCEEDED);
     require_true(|entry|::entry_targets_project_visible_parameters_into(
         @ordinals[..],
-        @req_symbols[0u64..9u64],
+        @requirement_symbols[0u64..9u64],
         @mutable out_ordinals[..],
         @mutable out_symbols[..]
     ) == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);

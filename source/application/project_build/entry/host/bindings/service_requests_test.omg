@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -19,7 +19,7 @@ public trait ServiceRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -27,7 +27,7 @@ public trait ServiceRequestTests {
 machine check(
     ok: bool8
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition ok {
@@ -57,7 +57,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ServiceRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -201,16 +201,16 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
 
 machine describe_issued_ticket(
     host: @mutable |tickets|::Activation,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
-    vm: @mutable |storage|::InterpreterState
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
+    interpreter: @mutable |storage|::InterpreterState
 ) -> u64
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    vm.next_root_id = 3;
-    vm.waiting.serial = 1;
-    vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
-    vm.waiting.call = |requests|::Pending {
+    interpreter.next_root_id = 3;
+    interpreter.waiting.serial = 1;
+    interpreter.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
+    interpreter.waiting.call = |requests|::Pending {
         available: true,
         serial: 1,
         receiver_root: 2,
@@ -220,32 +220,32 @@ machine describe_issued_ticket(
         result_type: 11,
         ..
     };
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::i64_val(0, false));
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(|adapter|::describe(host, act_bufs, 2, vm).identity == 0);
-    vm.waiting.summary.identity.program_fingerprint[31] = 1;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.summary.identity.program_fingerprint[31] = 0;
-    vm.waiting.call.serial = 2;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.call.serial = 1;
-    vm.waiting.call.receiver_root = 3;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.call.receiver_root = 2;
-    vm.waiting.call.site.operation_id = 4;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.call.site.operation_id = 5;
-    vm.waiting.call.structural_count = 1;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.call.structural_count = 0;
-    vm.waiting.call.result_place = 0;
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
-    vm.waiting.call.result_place = 11;
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::i64_val(0, false));
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(0));
+    check(|adapter|::describe(host, activation_buffers, 2, interpreter).identity == 0);
+    interpreter.waiting.summary.identity.program_fingerprint[31] = 1;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.summary.identity.program_fingerprint[31] = 0;
+    interpreter.waiting.call.serial = 2;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.call.serial = 1;
+    interpreter.waiting.call.receiver_root = 3;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.call.receiver_root = 2;
+    interpreter.waiting.call.site.operation_id = 4;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.call.site.operation_id = 5;
+    interpreter.waiting.call.structural_count = 1;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.call.structural_count = 0;
+    interpreter.waiting.call.result_place = 0;
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
+    interpreter.waiting.call.result_place = 11;
     check(host.service_count == 0 && host.consumed == 0);
-    let answer: |requests|::Reply = |adapter|::describe(host, act_bufs, 1, vm);
+    let answer: |requests|::Reply = |adapter|::describe(host, activation_buffers, 1, interpreter);
     check(answer.serial == 1 && answer.result_type == 11 && answer.identity != 0);
-    check(|adapter|::describe(host, act_bufs, 1, vm).identity == 0);
+    check(|adapter|::describe(host, activation_buffers, 1, interpreter).identity == 0);
     check(host.consumed == 1);
     answer.identity
 }
@@ -254,7 +254,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ServiceRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -364,19 +364,19 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
 
 machine extend_issued_service(
     host: @mutable |tickets|::Activation,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     marker: u64
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    vm.frame_depth = 1;
-    |fixtures|::set_frame_places(vm, 0, 0, 0);
-    vm.next_root_id = 3;
-    vm.cell_count = 0;
-    vm.waiting.serial = 2;
-    vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
-    vm.waiting.call = |requests|::Pending {
+    interpreter.frame_depth = 1;
+    |fixtures|::set_frame_places(interpreter, 0, 0, 0);
+    interpreter.next_root_id = 3;
+    interpreter.cell_count = 0;
+    interpreter.waiting.serial = 2;
+    interpreter.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
+    interpreter.waiting.call = |requests|::Pending {
         available: true,
         serial: 2,
         receiver_root: 2,
@@ -386,44 +386,54 @@ machine extend_issued_service(
         result_type: 17,
         ..
     };
-    |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 2, type_id: 8, access: |tags|::ACCESS_SHARED_BORROW,.. });
-    |fixtures|::set_tmp_place(vm, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 3, type_id: 17, access: |tags|::ACCESS_OWNED,.. });
+    |fixtures|::set_tmp_place(
+        interpreter,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            root_id: 2,
+            type_id: 8,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |fixtures|::set_tmp_place(interpreter, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 3, type_id: 17, access: |tags|::ACCESS_OWNED,.. });
     let selected: |source|::Call = call(6, |source|::Request::ExtendReach);
-    check(|storage|::bind_opaque_result(vm, 11, 11, marker));
-    |fixtures|::set_tmp_place(vm, 2, |storage|::frame_get_place(vm, 11).binding);
-    check(|adapter|::extend(host, call(5, |source|::Request::ExtendReach), vm).identity == 0);
-    check(|adapter|::extend(host, call(6, |source|::Request::RegisterPath), vm).identity == 0);
-    mutable wrong_root_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    check(|storage|::bind_opaque_result(interpreter, 11, 11, marker));
+    |fixtures|::set_tmp_place(interpreter, 2, |storage|::frame_get_place(interpreter, 11).binding);
+    check(|adapter|::extend(host, call(5, |source|::Request::ExtendReach), interpreter).identity == 0);
+    check(|adapter|::extend(host, call(6, |source|::Request::RegisterPath), interpreter).identity == 0);
+    mutable wrong_root_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     wrong_root_receiver.root_id = 3;
-    |fixtures|::set_tmp_place(vm, 0, wrong_root_receiver);
-    check(|adapter|::extend(host, selected, vm).identity == 0);
-    mutable restored_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, wrong_root_receiver);
+    check(|adapter|::extend(host, selected, interpreter).identity == 0);
+    mutable restored_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     restored_receiver.root_id = 2;
-    |fixtures|::set_tmp_place(vm, 0, restored_receiver);
-    mutable wrong_type_ticket: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    |fixtures|::set_tmp_place(interpreter, 0, restored_receiver);
+    mutable wrong_type_ticket: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 2);
     wrong_type_ticket.type_id = 14;
-    |fixtures|::set_tmp_place(vm, 2, wrong_type_ticket);
-    check(|adapter|::extend(host, selected, vm).identity == 0);
-    mutable restored_ticket: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    |fixtures|::set_tmp_place(interpreter, 2, wrong_type_ticket);
+    check(|adapter|::extend(host, selected, interpreter).identity == 0);
+    mutable restored_ticket: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 2);
     restored_ticket.type_id = 11;
-    |fixtures|::set_tmp_place(vm, 2, restored_ticket);
+    |fixtures|::set_tmp_place(interpreter, 2, restored_ticket);
     check(host.option_count == 0);
-    let first: |requests|::Reply = |adapter|::extend(host, selected, vm);
+    let first: |requests|::Reply = |adapter|::extend(host, selected, interpreter);
     check(first.serial == 2 && first.identity != 0 && first.result_type == 17);
     check(host.option_count == 1);
-    check(|storage|::bind_opaque_result(vm, 12, 17, first.identity));
-    |fixtures|::set_tmp_place(vm, 1, |storage|::frame_get_place(vm, 12).binding);
-    vm.waiting.serial = 3;
-    vm.waiting.call.serial = 3;
-    vm.waiting.call.result_place = 13;
-    let second: |requests|::Reply = |adapter|::extend(host, selected, vm);
+    check(|storage|::bind_opaque_result(interpreter, 12, 17, first.identity));
+    |fixtures|::set_tmp_place(interpreter, 1, |storage|::frame_get_place(interpreter, 12).binding);
+    interpreter.waiting.serial = 3;
+    interpreter.waiting.call.serial = 3;
+    interpreter.waiting.call.result_place = 13;
+    let second: |requests|::Reply = |adapter|::extend(host, selected, interpreter);
     check(second.serial == 3 && second.identity != 0 && second.identity != first.identity);
     check(host.option_count == 2 && host.options[1].prior == 0);
-    |fixtures|::set_tmp_place(vm, 1, |fixtures|::vm_tmp_place(vm, 2));
-    mutable option_as_receiver_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    |fixtures|::set_tmp_place(interpreter, 1, |fixtures|::vm_tmp_place(interpreter, 2));
+    mutable option_as_receiver_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 1);
     option_as_receiver_argument.type_id = 17;
-    |fixtures|::set_tmp_place(vm, 1, option_as_receiver_argument);
-    check(|adapter|::extend(host, selected, vm).identity == 0);
+    |fixtures|::set_tmp_place(interpreter, 1, option_as_receiver_argument);
+    check(|adapter|::extend(host, selected, interpreter).identity == 0);
     check(host.option_count == 2);
 }
 
@@ -431,7 +441,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ServiceRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {

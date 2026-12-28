@@ -1,4 +1,4 @@
-use stack_demand.omg as sd;
+use stack_demand.omg;
 
 public trait StackDemandTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_stack_demand_test<const Test: StackDemandTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,14 +30,14 @@ public machine test_local_stack_extent_derivation()
     satisfies StackDemandTests::run
     crashes? Trap
 {
-    let settlements: [|sd|::BoundarySettlementSummary; 2] = [
-        |sd|::BoundarySettlementSummary {
+    let settlements: [|stack_demand|::BoundarySettlementSummary; 2] = [
+        |stack_demand|::BoundarySettlementSummary {
             machine_id: 10u64,
             is_hosted_exit_process_i32: true,
             code_offset: 0u64,
             byte_count: 14u64
         },
-        |sd|::BoundarySettlementSummary {
+        |stack_demand|::BoundarySettlementSummary {
             machine_id: 20u64,
             is_hosted_exit_process_i32: true,
             code_offset: 4u64,
@@ -46,56 +46,56 @@ public machine test_local_stack_extent_derivation()
     ];
 
     // Unit + scalar both present -> conflicting.
-    let conf: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(true, 32u64, true, 16u64, 10u64, 14u64, @settlements[..]);
-    assert_true(conf.kind == |sd|::EXTENT_CONFLICTING);
+    let conf: |stack_demand|::LocalStackExtent = |stack_demand|::derive_local_stack_extent(true, 32u64, true, 16u64, 10u64, 14u64, @settlements[..]);
+    assert_true(conf.kind == |stack_demand|::EXTENT_CONFLICTING);
 
     // Unit only -> finite(32).
-    let unit: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(true, 32u64, false, 0u64, 10u64, 14u64, @settlements[..]);
-    assert_true(unit.kind == |sd|::EXTENT_FINITE && unit.peak_bytes == 32u64);
+    let unit: |stack_demand|::LocalStackExtent = |stack_demand|::derive_local_stack_extent(true, 32u64, false, 0u64, 10u64, 14u64, @settlements[..]);
+    assert_true(unit.kind == |stack_demand|::EXTENT_FINITE && unit.peak_bytes == 32u64);
 
     // Stackless HostedExitProcessI32 matching exact function span -> finite(0).
-    let exit_ok: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(false, 0u64, false, 0u64, 10u64, 14u64, @settlements[..]);
-    assert_true(exit_ok.kind == |sd|::EXTENT_FINITE && exit_ok.peak_bytes == 0u64);
+    let exit_ok: |stack_demand|::LocalStackExtent = |stack_demand|::derive_local_stack_extent(false, 0u64, false, 0u64, 10u64, 14u64, @settlements[..]);
+    assert_true(exit_ok.kind == |stack_demand|::EXTENT_FINITE && exit_ok.peak_bytes == 0u64);
 
     // Non-zero code_offset settlement -> unaccounted.
-    let exit_bad_off: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(false, 0u64, false, 0u64, 20u64, 14u64, @settlements[..]);
-    assert_true(exit_bad_off.kind == |sd|::EXTENT_UNACCOUNTED);
+    let exit_bad_offset: |stack_demand|::LocalStackExtent = |stack_demand|::derive_local_stack_extent(false, 0u64, false, 0u64, 20u64, 14u64, @settlements[..]);
+    assert_true(exit_bad_offset.kind == |stack_demand|::EXTENT_UNACCOUNTED);
 
     // Hosted CPU feature probe on AArch64 promotes Finite(688) -> HostedInstruction(688);
     // x86-64, non-probe, and Conflicting/Unaccounted remain unchanged.
-    let a64_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(
-        |sd|::LocalStackExtent { kind: |sd|::EXTENT_FINITE, peak_bytes: 688u64 },
+    let a64_probe: |stack_demand|::LocalStackExtent = |stack_demand|::promote_hosted_instruction_extent(
+        |stack_demand|::LocalStackExtent { kind: |stack_demand|::EXTENT_FINITE, peak_bytes: 688u64 },
         true,
         true
     );
-    assert_true(a64_probe.kind == |sd|::EXTENT_HOSTED_INSTRUCTION && a64_probe.peak_bytes == 688u64);
-    let x64_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(unit, false, true);
-    assert_true(x64_probe.kind == |sd|::EXTENT_FINITE && x64_probe.peak_bytes == 32u64);
-    let a64_no_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(unit, true, false);
-    assert_true(a64_no_probe.kind == |sd|::EXTENT_FINITE && a64_no_probe.peak_bytes == 32u64);
-    let conf_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(conf, true, true);
-    assert_true(conf_probe.kind == |sd|::EXTENT_CONFLICTING);
-    let unacc_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(exit_bad_off, true, true);
-    assert_true(unacc_probe.kind == |sd|::EXTENT_UNACCOUNTED);
+    assert_true(a64_probe.kind == |stack_demand|::EXTENT_HOSTED_INSTRUCTION && a64_probe.peak_bytes == 688u64);
+    let x64_probe: |stack_demand|::LocalStackExtent = |stack_demand|::promote_hosted_instruction_extent(unit, false, true);
+    assert_true(x64_probe.kind == |stack_demand|::EXTENT_FINITE && x64_probe.peak_bytes == 32u64);
+    let a64_no_probe: |stack_demand|::LocalStackExtent = |stack_demand|::promote_hosted_instruction_extent(unit, true, false);
+    assert_true(a64_no_probe.kind == |stack_demand|::EXTENT_FINITE && a64_no_probe.peak_bytes == 32u64);
+    let conf_probe: |stack_demand|::LocalStackExtent = |stack_demand|::promote_hosted_instruction_extent(conf, true, true);
+    assert_true(conf_probe.kind == |stack_demand|::EXTENT_CONFLICTING);
+    let unacc_probe: |stack_demand|::LocalStackExtent = |stack_demand|::promote_hosted_instruction_extent(exit_bad_offset, true, true);
+    assert_true(unacc_probe.kind == |stack_demand|::EXTENT_UNACCOUNTED);
 }
 
 public machine test_canonical_stack_program_check()
     satisfies StackDemandTests::run
     crashes? Trap
 {
-    let funcs_ok: [|sd|::StackFunctionRow; 2] = [
-        |sd|::StackFunctionRow {
+    let functions_ok: [|stack_demand|::StackFunctionRow; 2] = [
+        |stack_demand|::StackFunctionRow {
             machine_id: 1u64,
-            extent_kind: |sd|::EXTENT_FINITE,
+            extent_kind: |stack_demand|::EXTENT_FINITE,
             extent_peak_bytes: 32u64,
             calls_start: 0u64,
             calls_len: 2u64,
             foreign_start: 0u64,
             foreign_len: 1u64
         },
-        |sd|::StackFunctionRow {
+        |stack_demand|::StackFunctionRow {
             machine_id: 5u64,
-            extent_kind: |sd|::EXTENT_FINITE,
+            extent_kind: |stack_demand|::EXTENT_FINITE,
             extent_peak_bytes: 16u64,
             calls_start: 2u64,
             calls_len: 0u64,
@@ -103,23 +103,23 @@ public machine test_canonical_stack_program_check()
             foreign_len: 1u64
         }
     ];
-    let calls_ok: [|sd|::StackCallRow; 2] = [
-        |sd|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 16u64 },
-        |sd|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 32u64 }
+    let calls_ok: [|stack_demand|::StackCallRow; 2] = [
+        |stack_demand|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 16u64 },
+        |stack_demand|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 32u64 }
     ];
-    let foreign_ok: [|sd|::ForeignStackCallRow; 2] = [
-        |sd|::ForeignStackCallRow { owner_id: 2u64, caller_live_bytes: 16u64, extent_tag: 0u64 },
-        |sd|::ForeignStackCallRow { owner_id: 9u64, caller_live_bytes: 16u64, extent_tag: 1u64 }
+    let foreign_ok: [|stack_demand|::ForeignStackCallRow; 2] = [
+        |stack_demand|::ForeignStackCallRow { owner_id: 2u64, caller_live_bytes: 16u64, extent_tag: 0u64 },
+        |stack_demand|::ForeignStackCallRow { owner_id: 9u64, caller_live_bytes: 16u64, extent_tag: 1u64 }
     ];
-    assert_true(|sd|::is_canonical_stack_program(@funcs_ok[..], @calls_ok[..], @foreign_ok[..]));
+    assert_true(|stack_demand|::is_canonical_stack_program(@functions_ok[..], @calls_ok[..], @foreign_ok[..]));
 
     // Unsorted calls inside function 0 returns false (triggers clone+sort fallback in Rust).
-    let calls_unsorted: [|sd|::StackCallRow; 2] = [calls_ok[1], calls_ok[0]];
-    assert_true(!|sd|::is_canonical_stack_program(@funcs_ok[..], @calls_unsorted[..], @foreign_ok[..]));
+    let calls_unsorted: [|stack_demand|::StackCallRow; 2] = [calls_ok[1], calls_ok[0]];
+    assert_true(!|stack_demand|::is_canonical_stack_program(@functions_ok[..], @calls_unsorted[..], @foreign_ok[..]));
 
     // Unsorted functions returns false.
-    let funcs_unsorted: [|sd|::StackFunctionRow; 2] = [funcs_ok[1], funcs_ok[0]];
-    assert_true(!|sd|::is_canonical_stack_program(@funcs_unsorted[..], @calls_ok[..], @foreign_ok[..]));
+    let functions_unsorted: [|stack_demand|::StackFunctionRow; 2] = [functions_ok[1], functions_ok[0]];
+    assert_true(!|stack_demand|::is_canonical_stack_program(@functions_unsorted[..], @calls_ok[..], @foreign_ok[..]));
 }
 
 public machine test_stackless_exit_soa_sorted_and_unsorted()
@@ -131,23 +131,23 @@ public machine test_stackless_exit_soa_sorted_and_unsorted()
     let s_exit: [bool8; 5] = [true, true, true, true, false];
     let s_offsets: [u64; 5] = [0u64, 0u64, 0u64, 4u64, 0u64];
     let s_bytes: [u64; 5] = [14u64, 14u64, 14u64, 14u64, 14u64];
-    let sorted: bool8 = |sd|::settlement_machines_sorted(@s_machines[..]);
+    let sorted: bool8 = |stack_demand|::settlement_machines_sorted(@s_machines[..]);
     assert_true(sorted);
-    assert_true(|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 14u64, sorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 16u64, sorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 20u64, 14u64, sorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 30u64, 14u64, sorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 40u64, 14u64, sorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 99u64, 14u64, sorted));
+    assert_true(|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 14u64, sorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 10u64, 16u64, sorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 20u64, 14u64, sorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 30u64, 14u64, sorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 40u64, 14u64, sorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@s_machines[..], @s_exit[..], @s_offsets[..], @s_bytes[..], 99u64, 14u64, sorted));
 
     // Unsorted SoA table falls back to linear scan with exact uniqueness semantics.
     let u_machines: [u64; 4] = [30u64, 10u64, 20u64, 30u64];
     let u_exit: [bool8; 4] = [true, true, true, true];
     let u_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let u_bytes: [u64; 4] = [14u64, 14u64, 14u64, 14u64];
-    let unsorted: bool8 = |sd|::settlement_machines_sorted(@u_machines[..]);
+    let unsorted: bool8 = |stack_demand|::settlement_machines_sorted(@u_machines[..]);
     assert_true(!unsorted);
-    assert_true(|sd|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 10u64, 14u64, unsorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 30u64, 14u64, unsorted));
-    assert_true(!|sd|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 50u64, 14u64, unsorted));
+    assert_true(|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 10u64, 14u64, unsorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 30u64, 14u64, unsorted));
+    assert_true(!|stack_demand|::is_unique_stackless_exit_soa(@u_machines[..], @u_exit[..], @u_offsets[..], @u_bytes[..], 50u64, 14u64, unsorted));
 }

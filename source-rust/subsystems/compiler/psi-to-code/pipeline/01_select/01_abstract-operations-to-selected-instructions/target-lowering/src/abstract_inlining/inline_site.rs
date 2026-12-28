@@ -5,56 +5,56 @@ use super::*;
 
 pub(super) fn inline_call_site(
     caller: &mut AbstractFunction,
-    block_idx: usize,
+    block_index: usize,
     op_idx: usize,
     callee: &AbstractFunction,
     caller_roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
-    alloc: &mut IdAllocator,
+    allocator: &mut IdAllocator,
 ) -> Option<isize> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only Call and StructuralCall operations can be spliced as inlined calls"
     )]
-    let (scalar_args, structural_args, outcome) = match &caller.blocks[block_idx].operations[op_idx]
-    {
-        AbstractOperation::Call {
-            result,
-            scalar_type,
-            arguments,
-            ..
-        } => (
-            arguments.clone(),
-            Vec::new(),
-            CallOutcome::Scalar {
-                value: *result,
-                scalar_type: *scalar_type,
-            },
-        ),
-        AbstractOperation::CallStructural {
-            psi_operation,
-            arguments,
-            structural_arguments,
-            result,
-            ..
-        } => {
-            let outcome = match result {
-                AbstractStructuralCallResult::Unit => CallOutcome::Unit,
-                AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
-                    value: scalar_result.value,
-                    scalar_type: scalar_result.scalar_type,
+    let (scalar_args, structural_args, outcome) =
+        match &caller.blocks[block_index].operations[op_idx] {
+            AbstractOperation::Call {
+                result,
+                scalar_type,
+                arguments,
+                ..
+            } => (
+                arguments.clone(),
+                Vec::new(),
+                CallOutcome::Scalar {
+                    value: *result,
+                    scalar_type: *scalar_type,
                 },
-                AbstractStructuralCallResult::Structural { result, .. } => {
-                    CallOutcome::Structural {
-                        call_op: *psi_operation,
-                        result: result.clone(),
+            ),
+            AbstractOperation::CallStructural {
+                psi_operation,
+                arguments,
+                structural_arguments,
+                result,
+                ..
+            } => {
+                let outcome = match result {
+                    AbstractStructuralCallResult::Unit => CallOutcome::Unit,
+                    AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
+                        value: scalar_result.value,
+                        scalar_type: scalar_result.scalar_type,
+                    },
+                    AbstractStructuralCallResult::Structural { result, .. } => {
+                        CallOutcome::Structural {
+                            call_op: *psi_operation,
+                            result: result.clone(),
+                        }
                     }
-                }
-            };
-            (arguments.clone(), structural_arguments.clone(), outcome)
-        }
-        _ => return None,
-    };
+                };
+                (arguments.clone(), structural_arguments.clone(), outcome)
+            }
+            _ => return None,
+        };
 
     let scalar_result_pinned = matches!(
         &outcome,
@@ -101,8 +101,8 @@ pub(super) fn inline_call_site(
         None
     };
 
-    let call_site_op = caller.blocks[block_idx].operations[op_idx].psi_operation();
-    let materialized_params = if call_site_op.is_some() {
+    let call_site_op = caller.blocks[block_index].operations[op_idx].psi_operation();
+    let materialized_parameters = if call_site_op.is_some() {
         compatibility::collect_materializable_shared_borrow_params(
             callee,
             &structural_args,
@@ -136,7 +136,7 @@ pub(super) fn inline_call_site(
             })
     });
     for (param, arg) in callee.structural_parameters.iter().zip(&structural_args) {
-        if materialized_params.contains_key(&param.place) {
+        if materialized_parameters.contains_key(&param.place) {
             if let Some((_, existing_result, _)) =
                 pending_materialized_copies
                     .iter()
@@ -149,8 +149,8 @@ pub(super) fn inline_call_site(
                 place_map.insert(param.place, PlaceSubst::Fresh(existing_result.place));
                 continue;
             }
-            let copy_operation = alloc.alloc_op();
-            let copy_place = alloc.alloc_place();
+            let copy_operation = allocator.alloc_op();
+            let copy_place = allocator.alloc_place();
             if let Some((origin_machine, origin_operation)) = call_origin {
                 caller
                     .inlined_origins
@@ -203,12 +203,12 @@ pub(super) fn inline_call_site(
     let mut edge_map: DenseIdMap<EdgeId, EdgeId> = DenseIdMap::new();
     let mut block_map: DenseIdMap<BlockId, BlockId> = DenseIdMap::new();
 
-    let caller_block_id = caller.blocks[block_idx].block;
+    let caller_block_id = caller.blocks[block_index].block;
     if single_block_splice {
         block_map.insert(callee.blocks[0].block, caller_block_id);
     } else {
         for block in &callee.blocks {
-            let fresh_block = alloc.alloc_block();
+            let fresh_block = allocator.alloc_block();
             block_map.insert(block.block, fresh_block);
             let (origin_machine, origin_block) = callee
                 .inlined_origins
@@ -226,7 +226,7 @@ pub(super) fn inline_call_site(
         let mapped_block = *block_map.get(&block.block).expect("remapped block");
         for parameter in &block.parameters {
             if !value_map.contains_key(&parameter.value) {
-                let fresh_value = alloc.alloc_value();
+                let fresh_value = allocator.alloc_value();
                 let (origin_machine, origin_value) = callee
                     .inlined_origins
                     .resolve_value(callee.machine, parameter.value);
@@ -243,26 +243,26 @@ pub(super) fn inline_call_site(
                 Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                 Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                 None => {
-                    let fresh_place = alloc.alloc_place();
+                    let fresh_place = allocator.alloc_place();
                     place_map.insert(parameter.place, PlaceSubst::Fresh(fresh_place));
                     fresh_place
                 }
             };
-            let mut remapped_param = parameter.clone();
-            remapped_param.place = fresh;
+            let mut remapped_parameter = parameter.clone();
+            remapped_parameter.place = fresh;
             let root = if parameter.access == StructuralAccess::Owned {
                 StructuralWindowRoot::OwnedBlockParameter {
                     block: mapped_block,
-                    parameter: remapped_param,
+                    parameter: remapped_parameter,
                 }
             } else {
-                StructuralWindowRoot::Parameter(remapped_param)
+                StructuralWindowRoot::Parameter(remapped_parameter)
             };
             new_window_roots.insert(fresh, root);
         }
         for operation in &block.operations {
             if let Some(op_id) = operation.psi_operation() {
-                let fresh_op = alloc.alloc_op();
+                let fresh_op = allocator.alloc_op();
                 op_map.insert(op_id, fresh_op);
                 let (origin_machine, origin_operation) = callee
                     .inlined_origins
@@ -278,7 +278,7 @@ pub(super) fn inline_call_site(
             if let Some((value, _)) = optimization_unit::operation_definition(operation)
                 && !value_map.contains_key(&value)
             {
-                let fresh_value = alloc.alloc_value();
+                let fresh_value = allocator.alloc_value();
                 let (origin_machine, origin_value) =
                     callee.inlined_origins.resolve_value(callee.machine, value);
                 new_value_origins.push(InlinedValueOrigin {
@@ -293,7 +293,7 @@ pub(super) fn inline_call_site(
                     Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                     Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                     None => {
-                        let fresh_place = alloc.alloc_place();
+                        let fresh_place = allocator.alloc_place();
                         place_map.insert(scalar_result.place, PlaceSubst::Fresh(fresh_place));
                         fresh_place
                     }
@@ -316,7 +316,7 @@ pub(super) fn inline_call_site(
                 AbstractOperation::EstablishByteSequenceLiteral { place, .. }
                 | AbstractOperation::EstablishTrivialAffineLocal { place, .. } => {
                     if !place_map.contains_key(&place.id) {
-                        place_map.insert(place.id, PlaceSubst::Fresh(alloc.alloc_place()));
+                        place_map.insert(place.id, PlaceSubst::Fresh(allocator.alloc_place()));
                     }
                 }
                 AbstractOperation::ReturnStructural {
@@ -324,7 +324,7 @@ pub(super) fn inline_call_site(
                     trivial_affine_locals,
                     ..
                 } => {
-                    let fresh_edge = alloc.alloc_edge();
+                    let fresh_edge = allocator.alloc_edge();
                     edge_map.insert(*psi_edge, fresh_edge);
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
@@ -335,7 +335,7 @@ pub(super) fn inline_call_site(
                         origin_edge,
                     });
                     for (local_op, place, _) in trivial_affine_locals {
-                        let fresh_op = alloc.alloc_op();
+                        let fresh_op = allocator.alloc_op();
                         op_map.insert(*local_op, fresh_op);
                         let (origin_machine, origin_operation) = callee
                             .inlined_origins
@@ -348,7 +348,7 @@ pub(super) fn inline_call_site(
                                 origin_operation,
                             });
                         if !place_map.contains_key(&place.id) {
-                            place_map.insert(place.id, PlaceSubst::Fresh(alloc.alloc_place()));
+                            place_map.insert(place.id, PlaceSubst::Fresh(allocator.alloc_place()));
                         }
                     }
                 }
@@ -358,7 +358,7 @@ pub(super) fn inline_call_site(
                 | AbstractOperation::EliminateEmpty { psi_edge, .. }
                 | AbstractOperation::InvokeNoNormal { psi_edge, .. }
                 | AbstractOperation::Crash { psi_edge, .. } => {
-                    let fresh_edge = alloc.alloc_edge();
+                    let fresh_edge = allocator.alloc_edge();
                     edge_map.insert(*psi_edge, fresh_edge);
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
@@ -375,7 +375,7 @@ pub(super) fn inline_call_site(
                     ..
                 } => {
                     for edge in [when_true.psi_edge, when_false.psi_edge] {
-                        let fresh_edge = alloc.alloc_edge();
+                        let fresh_edge = allocator.alloc_edge();
                         edge_map.insert(edge, fresh_edge);
                         let (origin_machine, origin_edge) =
                             callee.inlined_origins.resolve_edge(callee.machine, edge);
@@ -388,7 +388,7 @@ pub(super) fn inline_call_site(
                 }
                 AbstractOperation::StructuralCase { cases, .. } => {
                     for case_edge in cases {
-                        let fresh_edge = alloc.alloc_edge();
+                        let fresh_edge = allocator.alloc_edge();
                         edge_map.insert(case_edge.psi_edge, fresh_edge);
                         let (origin_machine, origin_edge) = callee
                             .inlined_origins
@@ -455,7 +455,7 @@ pub(super) fn inline_call_site(
         new_window_roots,
         caller_obligation_origins: &caller_obligation_origins,
         current_op: Cell::new(None),
-        next_obligation: Cell::new(alloc.next_obligation),
+        next_obligation: Cell::new(allocator.next_obligation),
         emitted_obligation_origins: RefCell::new(Vec::new()),
     };
 
@@ -540,15 +540,15 @@ pub(super) fn inline_call_site(
         }
 
         let spliced_len = spliced_ops.len();
-        alloc.next_obligation = remapper.next_obligation.get();
+        allocator.next_obligation = remapper.next_obligation.get();
         caller
             .inlined_origins
             .extend_obligations(remapper.emitted_obligation_origins.into_inner());
-        caller.blocks[block_idx]
+        caller.blocks[block_index]
             .operations
             .splice(op_idx..=op_idx, spliced_ops);
 
-        for operation in &caller.blocks[block_idx].operations[op_idx..op_idx + spliced_len] {
+        for operation in &caller.blocks[block_index].operations[op_idx..op_idx + spliced_len] {
             if let Some((op_id, result)) = operation_structural_result(operation) {
                 caller_roots.insert(
                     result.place,
@@ -571,24 +571,24 @@ pub(super) fn inline_call_site(
         return Some(spliced_len as isize - 1);
     }
 
-    let cont_block_id = alloc.alloc_block();
-    let entry_jump_edge = alloc.alloc_edge();
+    let continuation_block_id = allocator.alloc_block();
+    let entry_jump_edge = allocator.alloc_edge();
     let callee_entry_block_id = remapper.map_block(callee.entry);
 
-    let mut cont_parameters: Vec<AbstractParameter> = Vec::new();
-    let mut cont_structural_parameters: Vec<StructuralParameterDeclaration> = Vec::new();
+    let mut continuation_parameters: Vec<AbstractParameter> = Vec::new();
+    let mut continuation_structural_parameters: Vec<StructuralParameterDeclaration> = Vec::new();
     let mut producer_subst: Option<(OperationId, StructuralWindowRoot)> = None;
 
     match &outcome {
         CallOutcome::Unit => {}
         CallOutcome::Scalar { value, scalar_type } => {
-            cont_parameters.push(AbstractParameter {
+            continuation_parameters.push(AbstractParameter {
                 value: *value,
                 scalar_type: *scalar_type,
             });
         }
         CallOutcome::Structural { call_op, result } => {
-            let cont_param = StructuralParameterDeclaration {
+            let continuation_parameter = StructuralParameterDeclaration {
                 place: result.place,
                 position: 0,
                 structural_type: result.structural_type,
@@ -601,17 +601,17 @@ pub(super) fn inline_call_site(
             producer_subst = Some((
                 *call_op,
                 StructuralWindowRoot::OwnedBlockParameter {
-                    block: cont_block_id,
-                    parameter: cont_param.clone(),
+                    block: continuation_block_id,
+                    parameter: continuation_parameter.clone(),
                 },
             ));
-            cont_structural_parameters.push(cont_param);
+            continuation_structural_parameters.push(continuation_parameter);
         }
     }
 
     let materialized_copy_count = materialized_copy_ops.len();
-    let mut tail_ops = caller.blocks[block_idx].operations.split_off(op_idx + 1);
-    caller.blocks[block_idx].operations.pop();
+    let mut tail_ops = caller.blocks[block_index].operations.split_off(op_idx + 1);
+    caller.blocks[block_index].operations.pop();
     for operation in &materialized_copy_ops {
         if let Some((copy_op_id, copy_result)) = operation_structural_result(operation) {
             caller_roots.insert(
@@ -623,10 +623,10 @@ pub(super) fn inline_call_site(
             );
         }
     }
-    caller.blocks[block_idx]
+    caller.blocks[block_index]
         .operations
         .extend(materialized_copy_ops);
-    caller.blocks[block_idx]
+    caller.blocks[block_index]
         .operations
         .push(AbstractOperation::Jump {
             psi_edge: entry_jump_edge,
@@ -642,9 +642,9 @@ pub(super) fn inline_call_site(
         let (origin_machine, origin_block) = caller
             .inlined_origins
             .resolve_block(caller.machine, caller_block_id);
-        *psi_block = cont_block_id;
+        *psi_block = continuation_block_id;
         caller.inlined_origins.push_block(InlinedBlockOrigin {
-            block: cont_block_id,
+            block: continuation_block_id,
             origin_machine,
             origin_block,
         });
@@ -653,7 +653,7 @@ pub(super) fn inline_call_site(
     let mut new_blocks: Vec<AbstractBlock> = Vec::with_capacity(callee.blocks.len() + 1);
     for callee_block in &callee.blocks {
         let mapped_block_id = remapper.map_block(callee_block.block);
-        let mapped_params: Vec<AbstractParameter> = callee_block
+        let mapped_parameters: Vec<AbstractParameter> = callee_block
             .parameters
             .iter()
             .map(|parameter| AbstractParameter {
@@ -661,7 +661,7 @@ pub(super) fn inline_call_site(
                 scalar_type: parameter.scalar_type,
             })
             .collect();
-        let mapped_structural_params: Vec<StructuralParameterDeclaration> = callee_block
+        let mapped_structural_parameters: Vec<StructuralParameterDeclaration> = callee_block
             .structural_parameters
             .iter()
             .map(|parameter| {
@@ -701,7 +701,7 @@ pub(super) fn inline_call_site(
                     };
                     mapped_ops.push(AbstractOperation::Jump {
                         psi_edge: remapper.map_edge(*psi_edge),
-                        target: cont_block_id,
+                        target: continuation_block_id,
                         bindings,
                         structural_bindings: Vec::new(),
                         cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
@@ -713,7 +713,7 @@ pub(super) fn inline_call_site(
                 } => {
                     mapped_ops.push(AbstractOperation::Jump {
                         psi_edge: remapper.map_edge(*psi_edge),
-                        target: cont_block_id,
+                        target: continuation_block_id,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
@@ -748,7 +748,7 @@ pub(super) fn inline_call_site(
                     };
                     mapped_ops.push(AbstractOperation::Jump {
                         psi_edge: remapper.map_edge(*psi_edge),
-                        target: cont_block_id,
+                        target: continuation_block_id,
                         bindings: Vec::new(),
                         structural_bindings,
                         cleanup_actions: remapper.map_cleanup_actions(cleanup_actions),
@@ -761,16 +761,16 @@ pub(super) fn inline_call_site(
         }
         new_blocks.push(AbstractBlock {
             block: mapped_block_id,
-            structural_parameters: mapped_structural_params,
-            parameters: mapped_params,
+            structural_parameters: mapped_structural_parameters,
+            parameters: mapped_parameters,
             operations: mapped_ops,
         });
     }
 
     new_blocks.push(AbstractBlock {
-        block: cont_block_id,
-        structural_parameters: cont_structural_parameters,
-        parameters: cont_parameters,
+        block: continuation_block_id,
+        structural_parameters: continuation_structural_parameters,
+        parameters: continuation_parameters,
         operations: tail_ops,
     });
 
@@ -804,7 +804,7 @@ pub(super) fn inline_call_site(
             }
         }
     }
-    alloc.next_obligation = remapper.next_obligation.get();
+    allocator.next_obligation = remapper.next_obligation.get();
     caller
         .inlined_origins
         .extend_obligations(remapper.emitted_obligation_origins.into_inner());
@@ -1134,8 +1134,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     source, parents, ..
                 } => {
                     sub_arg(source);
-                    for parent_arg in parents {
-                        sub_arg(parent_arg);
+                    for parent_argument in parents {
+                        sub_arg(parent_argument);
                     }
                 }
                 AbstractOperation::PackedIntegerBinary { left, right, .. }
@@ -1217,8 +1217,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     for argument in arguments {
                         sub(argument);
                     }
-                    for structural_arg in structural_arguments {
-                        sub_arg(structural_arg);
+                    for structural_argument in structural_arguments {
+                        sub_arg(structural_argument);
                     }
                 }
                 AbstractOperation::BoundaryCall {
@@ -1239,8 +1239,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     for argument in arguments {
                         sub(argument);
                     }
-                    for structural_arg in structural_arguments {
-                        sub_arg(structural_arg);
+                    for structural_argument in structural_arguments {
+                        sub_arg(structural_argument);
                     }
                 }
                 AbstractOperation::Call { arguments, .. } => {
@@ -1804,13 +1804,13 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
     }
     let mut removed = vec![false; block_count];
     let mut any_removed = false;
-    for pred_idx in 0..block_count {
-        if removed[pred_idx] {
+    for pred_index in 0..block_count {
+        if removed[pred_index] {
             continue;
         }
         loop {
-            let pred_block_id = function.blocks[pred_idx].block;
-            let succ_target = match function.blocks[pred_idx].operations.last() {
+            let pred_block_id = function.blocks[pred_index].block;
+            let succ_target = match function.blocks[pred_index].operations.last() {
                 Some(AbstractOperation::Jump {
                     target,
                     bindings,
@@ -1831,7 +1831,7 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
             let Some(&succ_idx) = block_pos.get(&succ_target) else {
                 break;
             };
-            if removed[succ_idx] || succ_idx == pred_idx {
+            if removed[succ_idx] || succ_idx == pred_index {
                 break;
             }
             let succ = &function.blocks[succ_idx];
@@ -1857,8 +1857,8 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                     origin_block,
                 });
             }
-            function.blocks[pred_idx].operations.pop();
-            function.blocks[pred_idx].operations.extend(succ_ops);
+            function.blocks[pred_index].operations.pop();
+            function.blocks[pred_index].operations.extend(succ_ops);
         }
     }
     if any_removed {

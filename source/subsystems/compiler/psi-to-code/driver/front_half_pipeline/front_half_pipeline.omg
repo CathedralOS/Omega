@@ -14,7 +14,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as stage02_rewrite;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
 use {select_native_pipeline}/hosted_storage.omg as select_storage;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const FRONT_HALF_STAGE_NONE: u8 = 0u8;
 public const FRONT_HALF_STAGE_ADMIT: u8 = 1u8;
@@ -56,7 +56,7 @@ public data FrontHalfBuffersOutcome {
 
 public machine alloc_front_half_buffers(
 ) -> FrontHalfBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FrontHalfBuffersOutcome = match |select_storage|::alloc_select_buffers() {
         |select_storage|::SelectBuffersOutcome::Failed -> FrontHalfBuffersOutcome::Failed,
@@ -78,7 +78,7 @@ public machine alloc_front_half_buffers(
 public machine release_front_half_buffers(
     bufs: FrontHalfBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let FrontHalfBuffers { select_bufs, rewrite_bufs } = move bufs;
     |stage02_rewrite|::release_rewrite_buffers(move rewrite_bufs);
@@ -187,7 +187,7 @@ public machine run_batch_with_buffers(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // Admit a contiguous range once. Hosted selection borrows one function
     // at a time from its frozen rows. Alpha consumes the entire range.
@@ -374,7 +374,7 @@ public machine run_batch_with_workspace(
     si_arg_param_bits: @mutable [u16],
     workspace: @mutable FrontHalfWorkspace
 ) -> FrontHalfPipelineResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -392,7 +392,7 @@ public machine run_batch_with_workspace(
                 ..
             },
         FrontHalfBuffersOutcome::Ok { buffers as raw_bufs } -> {
-            mutable bufs: FrontHalfBuffers = move raw_bufs;
+            mutable buffers: FrontHalfBuffers = move raw_bufs;
             let result: FrontHalfPipelineResult = run_batch_with_buffers(
                 carriers,
                 input,
@@ -427,9 +427,9 @@ public machine run_batch_with_workspace(
                 si_arg_vregs,
                 si_arg_param_bits,
                 workspace,
-                @mutable bufs
+                @mutable buffers
             );
-            release_front_half_buffers(move bufs);
+            release_front_half_buffers(move buffers);
             result
         }
     };
@@ -473,7 +473,7 @@ public machine run_front_half_pipeline(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     run_first_batch(
         carriers,
@@ -546,7 +546,7 @@ public machine run_first_batch(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable workspace: FrontHalfWorkspace;
     run_first_batch_with_workspace(
@@ -622,7 +622,7 @@ public machine run_first_batch_with_workspace(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     abstract_out.admitted = false;
     selected_out.admitted = false;
@@ -728,7 +728,7 @@ public machine select_batch(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable workspace: FrontHalfWorkspace;
     select_batch_with_workspace(
@@ -788,7 +788,7 @@ public machine select_batch_with_workspace(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let select_status: u32 = |stage01_select|::select_range_with_workspace(
         carriers,

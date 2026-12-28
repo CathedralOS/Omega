@@ -1,7 +1,7 @@
 // Stage 05 visits the component graph in callee-first order. Only cycles
 // need a worklist. Publish the complete table once every row is settled.
 use {stage05_lowering_components}/graph.omg;
-use signatures.omg as sig;
+use signatures.omg;
 
 public const CRASH_INFERRED: u8 = 0u8;
 public const CRASH_DECLARED_NONE: u8 = 1u8;
@@ -134,7 +134,7 @@ machine published_causes(
     reached_causes: u8
 ) -> u8 {
     let outcome: u8 = match spec.crash_mode {
-        2u8 -> |sig|::relax_crash_cause_mask(spec.authored_crash_mask, spec.relax_trap, spec.relax_abort, reached_causes),
+        2u8 -> |signatures|::relax_crash_cause_mask(spec.authored_crash_mask, spec.relax_trap, spec.relax_abort, reached_causes),
         1u8 -> 0u8,
         _ ->
             match spec.is_requirement {

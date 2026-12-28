@@ -3,7 +3,7 @@
     and inline alias-owner update fast paths (`declarations/trait_defaults.rs`).
 */
 
-use trait_defaults.omg as td;
+use trait_defaults.omg;
 
 public data TraitDefaultMeta [copy] {
     has_own_default: bool8;
@@ -43,7 +43,7 @@ machine clear_visited_step(
 
 machine push_matching_parents_step(
     nodes: @[TraitDefaultMeta],
-    edges: @[|td|::ParentEdge],
+    edges: @[|trait_defaults|::ParentEdge],
     edge_idx: u64,
     edge_end: u64,
     stack: @mutable [u64],
@@ -57,7 +57,7 @@ machine push_matching_parents_step(
     let outcome: u64 = match edge_idx >= edge_end {
         true -> sp,
         false -> {
-            let edge: |td|::ParentEdge = edges[edge_idx];
+            let edge: |trait_defaults|::ParentEdge = edges[edge_idx];
             let next_sp: u64 = match edge.parent_trait_idx < nodes.length && edge.parent_trait_idx < visited.length {
                 false -> sp,
                 true -> {
@@ -80,7 +80,7 @@ machine push_matching_parents_step(
 
 machine closure_has_defaults_dfs_step(
     nodes: @[TraitDefaultMeta],
-    edges: @[|td|::ParentEdge],
+    edges: @[|trait_defaults|::ParentEdge],
     stack: @mutable [u64],
     visited: @mutable [bool8],
     sp: u64,
@@ -92,20 +92,20 @@ machine closure_has_defaults_dfs_step(
     let outcome: bool8 = match budget == 0u64 || sp == 0u64 {
         true -> false,
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let node_idx: u64 = stack[top_idx];
-            match node_idx < nodes.length {
-                false -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_idx, budget - 1u64),
+            let top_index: u64 = sp - 1u64;
+            let node_index: u64 = stack[top_index];
+            match node_index < nodes.length {
+                false -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_index, budget - 1u64),
                 true -> {
-                    let node: TraitDefaultMeta = nodes[node_idx];
+                    let node: TraitDefaultMeta = nodes[node_index];
                     match node.has_own_default {
                         true -> true,
                         false -> {
                             let next_sp: u64 = match node.parent_start <= edges.length {
-                                false -> top_idx,
+                                false -> top_index,
                                 true ->
                                     match node.parent_count <= edges.length - node.parent_start {
-                                        false -> top_idx,
+                                        false -> top_index,
                                         true ->
                                             push_matching_parents_step(
                                                 nodes,
@@ -114,7 +114,7 @@ machine closure_has_defaults_dfs_step(
                                                 node.parent_start + node.parent_count,
                                                 stack,
                                                 visited,
-                                                top_idx
+                                                top_index
                                             )
                                     }
                             };
@@ -135,7 +135,7 @@ machine closure_has_defaults_dfs_step(
 */
 public machine trait_closure_has_defaults(
     nodes: @[TraitDefaultMeta],
-    edges: @[|td|::ParentEdge],
+    edges: @[|trait_defaults|::ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
     visited: @mutable [bool8]
@@ -163,12 +163,12 @@ public machine trait_closure_has_defaults(
 */
 public machine plan_conformance_synthesis(
     has_closure_defaults: bool8,
-    sealed_kind: |td|::SealedIntrinsicKind
+    sealed_kind: |trait_defaults|::SealedIntrinsicKind
 ) -> ConformanceSynthesisPlan {
     let is_sealed_equality: bool8 = match sealed_kind {
-        |td|::SealedIntrinsicKind::EqualityProtocol -> true,
-        |td|::SealedIntrinsicKind::EqualityEvidence -> true,
-        |td|::SealedIntrinsicKind::None -> false
+        |trait_defaults|::SealedIntrinsicKind::EqualityProtocol -> true,
+        |trait_defaults|::SealedIntrinsicKind::EqualityEvidence -> true,
+        |trait_defaults|::SealedIntrinsicKind::None -> false
     };
     let outcome: ConformanceSynthesisPlan = match is_sealed_equality {
         true -> ConformanceSynthesisPlan::CollectAllForSealedEquality,

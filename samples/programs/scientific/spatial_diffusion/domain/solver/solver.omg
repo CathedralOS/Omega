@@ -10,7 +10,8 @@ machine multiply(
     grid: @mutable |grid|::Grid,
     direction: bool8
 )
-    terminates? {
+    terminates?
+{
     transition {
         _ -> row(grid, direction, 0u64 as + |numeric_policy|::Saturating)
     }
@@ -20,7 +21,8 @@ machine multiply(
         direction: bool8,
         index: u64 in |numeric_policy|::Saturating
     )
-        terminates? {
+        terminates?
+    {
         transition index < grid.count {
             true -> begin(grid, direction, index),
             false -> done()
@@ -32,7 +34,8 @@ machine multiply(
         direction: bool8,
         index: u64 in |numeric_policy|::Saturating
     )
-        terminates? {
+        terminates?
+    {
         grid.image[(index % 144) as - |numeric_policy|::Saturating] = 0.0;
         transition {
             _ -> csr_entry(grid, direction, index, grid.offsets[(index % 145) as - |numeric_policy|::Saturating] as u64 + |numeric_policy|::Saturating)
@@ -45,7 +48,8 @@ machine multiply(
         index: u64 in |numeric_policy|::Saturating,
         position: u64 in |numeric_policy|::Saturating
     )
-        terminates? {
+        terminates?
+    {
         transition position < grid.offsets[((index + 1) % 145) as - |numeric_policy|::Saturating] && position < 720 {
             true -> value(grid, direction, index, position),
             false -> row(grid, direction, index + 1)
@@ -58,7 +62,8 @@ machine multiply(
         index: u64 in |numeric_policy|::Saturating,
         position: u64 in |numeric_policy|::Saturating
     )
-        terminates? {
+        terminates?
+    {
         let column: u64 = grid.columns[(position % 720) as - |numeric_policy|::Saturating];
         transition direction {
             true -> search(grid, index, position, column),
@@ -72,7 +77,8 @@ machine multiply(
         position: u64 in |numeric_policy|::Saturating,
         column: u64
     )
-        terminates? {
+        terminates?
+    {
         grid.image[(index % 144) as - |numeric_policy|::Saturating] = grid.image[(index % 144) as - |numeric_policy|::Saturating] + grid.values[(position % 720) as - |numeric_policy|::Saturating] * grid.direction[column % 144];
         transition {
             _ -> csr_entry(grid, true, index, position + 1)
@@ -85,7 +91,8 @@ machine multiply(
         position: u64 in |numeric_policy|::Saturating,
         column: u64
     )
-        terminates? {
+        terminates?
+    {
         grid.image[(index % 144) as - |numeric_policy|::Saturating] = grid.image[(index % 144) as - |numeric_policy|::Saturating] + grid.values[(position % 720) as - |numeric_policy|::Saturating] * grid.solution[column % 144];
         transition {
             _ -> csr_entry(grid, false, index, position + 1)
@@ -93,14 +100,16 @@ machine multiply(
     }
 
     machine done()
-        terminates? {
+        terminates?
+    {
     }
 }
 
 machine true_residual(
     grid: @mutable |grid|::Grid
 )
-    terminates? {
+    terminates?
+{
     multiply(grid, false);
     grid.norm = 0.0;
     grid.error = 0.0;
@@ -112,7 +121,8 @@ machine true_residual(
         grid: @mutable |grid|::Grid,
         index: u64 in |numeric_policy|::Saturating
     )
-        terminates? {
+        terminates?
+    {
         transition index < grid.count && grid.n > 0 {
             true -> measure(grid, index),
             false -> done()
@@ -124,7 +134,8 @@ machine true_residual(
         index: u64 in |numeric_policy|::Saturating
     )
         requires grid.n > 0
-        terminates? {
+        terminates?
+    {
         let difference: f64 = grid.right[(index % 144) as - |numeric_policy|::Saturating] - grid.image[(index % 144) as - |numeric_policy|::Saturating];
         let selected_branch: bool8 = |grid|::finite(difference);
         transition selected_branch {
@@ -136,7 +147,8 @@ machine true_residual(
     machine nonfinite(
         grid: @mutable |grid|::Grid
     )
-        terminates? {
+        terminates?
+    {
         let zero: f64 = 0.0;
         let one: f64 = 1.0;
         grid.norm = one / zero;
@@ -148,13 +160,14 @@ machine true_residual(
         difference: f64
     )
         requires grid.n > 0
-        terminates? {
-        let first_value: f64 = (|float_operations|::F64::from_u64((index % grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
-        let second_value: f64 = (|float_operations|::F64::from_u64((index / grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        terminates?
+    {
+        let cell_center_x: f64 = (|float_operations|::F64::from_u64((index % grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        let cell_center_y: f64 = (|float_operations|::F64::from_u64((index / grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
         grid.norm = |float_operations|::F64::maximum(grid.norm, |grid|::magnitude(difference));
         grid.error = |float_operations|::F64::maximum(
             grid.error,
-            |grid|::magnitude(grid.solution[(index % 144) as - |numeric_policy|::Saturating] - |grid|::exact(grid.linear, first_value, second_value))
+            |grid|::magnitude(grid.solution[(index % 144) as - |numeric_policy|::Saturating] - |grid|::exact(grid.linear, cell_center_x, cell_center_y))
         );
         transition {
             _ -> row(grid, index + 1)
@@ -162,14 +175,16 @@ machine true_residual(
     }
 
     machine done()
-        terminates? {
+        terminates?
+    {
     }
 }
 
 public machine solve(
     grid: @mutable |grid|::Grid
 ) -> i32
-    terminates? {
+    terminates?
+{
     let outcome: i32 = match |grid|::valid(grid) {
         true -> start(grid),
         false -> 4
@@ -179,7 +194,8 @@ public machine solve(
     machine start(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         |grid|::assemble(grid);
         grid.iterations = 0u64 as + |numeric_policy|::Saturating;
         grid.squares = 0.0;
@@ -193,7 +209,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         index: u64 in |numeric_policy|::Saturating
     ) -> i32
-        terminates? {
+        terminates?
+    {
         transition index < grid.count {
             true -> vector(grid, index),
             false -> threshold(grid)
@@ -204,7 +221,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         index: u64 in |numeric_policy|::Saturating
     ) -> i32
-        terminates? {
+        terminates?
+    {
         grid.solution[(index % 144) as - |numeric_policy|::Saturating] = 0.0;
         grid.residual[(index % 144) as - |numeric_policy|::Saturating] = grid.right[(index % 144) as - |numeric_policy|::Saturating];
         grid.direction[(index % 144) as - |numeric_policy|::Saturating] = grid.right[(index % 144) as - |numeric_policy|::Saturating];
@@ -218,7 +236,8 @@ public machine solve(
     machine threshold(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         grid.threshold = 0.000000001 + grid.tolerance * grid.norm;
         true_residual(grid);
         transition {
@@ -229,7 +248,8 @@ public machine solve(
     machine convergence(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = |grid|::finite(grid.norm) && grid.norm <= grid.threshold;
         transition selected_branch {
             true -> 0,
@@ -240,7 +260,8 @@ public machine solve(
     machine limit(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         transition grid.iterations >= grid.maximum {
             true -> 2,
             false -> image(grid)
@@ -250,7 +271,8 @@ public machine solve(
     machine image(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         multiply(grid, true);
         grid.curvature = 0.0;
         transition {
@@ -262,7 +284,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         index: u64 in |numeric_policy|::Saturating
     ) -> i32
-        terminates? {
+        terminates?
+    {
         transition index < grid.count {
             true -> term(grid, index),
             false -> positive(grid)
@@ -273,7 +296,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         index: u64 in |numeric_policy|::Saturating
     ) -> i32
-        terminates? {
+        terminates?
+    {
         grid.curvature = grid.curvature + grid.direction[(index % 144) as - |numeric_policy|::Saturating] * grid.image[(index % 144) as - |numeric_policy|::Saturating];
         transition {
             _ -> product(grid, index + 1)
@@ -283,7 +307,8 @@ public machine solve(
     machine positive(
         grid: @mutable |grid|::Grid
     ) -> i32
-        terminates? {
+        terminates?
+    {
         let ratio: f64 = grid.squares / grid.curvature;
         let selected_branch: bool8 = |grid|::finite(grid.curvature) && grid.curvature > 0.0 && |grid|::finite(grid.squares) && grid.squares > 0.0;
         transition selected_branch {
@@ -296,7 +321,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         value: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = |grid|::finite(value);
         transition selected_branch {
             true -> update(grid, 0u64 as + |numeric_policy|::Saturating, value, 0.0),
@@ -310,7 +336,8 @@ public machine solve(
         alpha: f64,
         squares: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         transition index < grid.count {
             true -> move (grid, index, alpha, squares),
             false -> recurrence(grid, squares)
@@ -323,7 +350,8 @@ public machine solve(
         alpha: f64,
         squares: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         let value: f64 = grid.solution[(index % 144) as - |numeric_policy|::Saturating] + alpha * grid.direction[(index % 144) as - |numeric_policy|::Saturating];
         let residual: f64 = grid.residual[(index % 144) as - |numeric_policy|::Saturating] - alpha * grid.image[(index % 144) as - |numeric_policy|::Saturating];
         let next: f64 = squares + residual * residual;
@@ -342,7 +370,8 @@ public machine solve(
         value: f64,
         residual: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         grid.solution[(index % 144) as - |numeric_policy|::Saturating] = value;
         grid.residual[(index % 144) as - |numeric_policy|::Saturating] = residual;
         transition {
@@ -354,7 +383,8 @@ public machine solve(
         grid: @mutable |grid|::Grid,
         squares: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         let beta: f64 = squares / grid.squares;
         grid.squares = squares;
         grid.iterations = grid.iterations + 1;
@@ -371,7 +401,8 @@ public machine solve(
         index: u64 in |numeric_policy|::Saturating,
         beta: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         transition index < grid.count {
             true -> combine(grid, index, beta),
             false -> convergence(grid)
@@ -383,7 +414,8 @@ public machine solve(
         index: u64 in |numeric_policy|::Saturating,
         beta: f64
     ) -> i32
-        terminates? {
+        terminates?
+    {
         grid.direction[(index % 144) as - |numeric_policy|::Saturating] = grid.residual[(index % 144) as - |numeric_policy|::Saturating] + beta * grid.direction[(index % 144) as - |numeric_policy|::Saturating];
         transition {
             _ -> direction(grid, index + 1, beta)

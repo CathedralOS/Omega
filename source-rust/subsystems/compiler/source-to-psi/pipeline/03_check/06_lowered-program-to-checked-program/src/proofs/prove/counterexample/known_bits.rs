@@ -669,16 +669,16 @@ fn constrain_term_bits(
 fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitConflict> {
     match goal {
         Proposition::Equal(left, right) => {
-            let lhs = eval_term_bits(left, table)?;
-            let rhs = eval_term_bits(right, table)?;
-            let differing = lhs.differing_bits(rhs);
-            if differing == 0 || lhs.width != rhs.width {
+            let left_operand = eval_term_bits(left, table)?;
+            let right_operand = eval_term_bits(right, table)?;
+            let differing = left_operand.differing_bits(right_operand);
+            if differing == 0 || left_operand.width != right_operand.width {
                 return None;
             }
             let index = differing.trailing_zeros();
             let literal = match (left.integer_value(), right.integer_value()) {
-                (Some(_), None) => Some(lhs),
-                (None, Some(_)) => Some(rhs),
+                (Some(_), None) => Some(left_operand),
+                (None, Some(_)) => Some(right_operand),
                 _ => None,
             };
             Some(BitConflict::Equality {
@@ -851,13 +851,13 @@ fn propagate_equalities(
         if let Some(lb) = lb {
             constrain_term_bits(right, lb, table)?;
         }
-        for (subject, expr) in [(left, right), (right, left)] {
+        for (subject, expression) in [(left, right), (right, left)] {
             if let ScalarTerm::Value {
                 id,
                 scalar_type: ScalarType::Boolean,
             } = subject
                 && let Some(ScalarTerm::Boolean(bool_value)) =
-                    known_scalar_literal_with(expr, |value_id| table.full_constant(value_id))
+                    known_scalar_literal_with(expression, |value_id| table.full_constant(value_id))
             {
                 table.merge_bool(*id, bool_value)?;
             }
@@ -1091,12 +1091,12 @@ fn boolean_input_equality(
     right: &ScalarTerm,
     values: known::ProofValues<'_>,
 ) -> Option<(ValueId, bool)> {
-    for (subject, lit) in [(left, right), (right, left)] {
+    for (subject, literal) in [(left, right), (right, left)] {
         if let ScalarTerm::Value {
             id,
             scalar_type: ScalarType::Boolean,
         } = subject
-            && let ScalarTerm::Boolean(bool_value) = lit
+            && let ScalarTerm::Boolean(bool_value) = literal
             && values.is_scalar_input(*id)
         {
             return Some((*id, *bool_value));

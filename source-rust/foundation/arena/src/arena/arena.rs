@@ -576,17 +576,17 @@ impl<T: Default> Arena<T> {
 
     #[cold]
     #[inline(never)]
-    fn extend_slot_metadata_cold(&mut self, new_len: usize) {
+    fn extend_slot_metadata_cold(&mut self, new_length: usize) {
         let generation = self.fresh_generation;
         let metadata = self.slot_metadata_mut();
-        metadata.generations.resize(new_len, generation);
-        metadata.occupied.resize(new_len, true);
+        metadata.generations.resize(new_length, generation);
+        metadata.occupied.resize(new_length, true);
     }
 
     #[inline]
-    fn extend_slot_metadata(&mut self, new_len: usize) {
+    fn extend_slot_metadata(&mut self, new_length: usize) {
         if !self.implicit_slot_metadata {
-            self.extend_slot_metadata_cold(new_len);
+            self.extend_slot_metadata_cold(new_length);
         }
     }
 
@@ -781,12 +781,12 @@ impl<T: Default> Arena<T> {
     #[inline]
     pub fn insert_many(&mut self, items: impl IntoIterator<Item = T>) -> HandleSpan<T> {
         self.bump_revision();
-        let start_len = self.items.len();
-        let start_index = next_arena_index(start_len);
-        let iter = items.into_iter();
-        self.items.reserve(iter.size_hint().0);
-        self.items.extend(iter);
-        let added = self.items.len() - start_len;
+        let start_length = self.items.len();
+        let start_index = next_arena_index(start_length);
+        let iterator = items.into_iter();
+        self.items.reserve(iterator.size_hint().0);
+        self.items.extend(iterator);
+        let added = self.items.len() - start_length;
 
         if added == 0 {
             HandleSpan::empty()
@@ -811,19 +811,19 @@ impl<T: Default> Arena<T> {
         insert_items: impl FnOnce(&mut ArenaSpanInserter<'_, T>) -> Result<(), E>,
     ) -> Result<HandleSpan<T>, E> {
         self.bump_revision();
-        let start_len = self.items.len();
+        let start_length = self.items.len();
         let start_active_count = self.active_count;
-        let start_index = next_arena_index(start_len);
+        let start_index = next_arena_index(start_length);
         let mut inserter = ArenaSpanInserter {
             arena: self,
             count: 0,
         };
 
         if let Err(error) = insert_items(&mut inserter) {
-            inserter.arena.items.truncate(start_len);
+            inserter.arena.items.truncate(start_length);
             if let Some(metadata) = inserter.arena.slot_metadata.as_mut() {
-                metadata.generations.truncate(start_len);
-                metadata.occupied.truncate(start_len);
+                metadata.generations.truncate(start_length);
+                metadata.occupied.truncate(start_length);
             }
             inserter.arena.active_count = start_active_count;
             return Err(error);
@@ -844,20 +844,20 @@ impl<T: Default> Arena<T> {
         items: impl IntoIterator<Item = Result<T, E>>,
     ) -> Result<HandleSpan<T>, E> {
         self.bump_revision();
-        let start_len = self.items.len();
-        let start_index = next_arena_index(start_len);
-        let iter = items.into_iter();
-        self.items.reserve(iter.size_hint().0);
+        let start_length = self.items.len();
+        let start_index = next_arena_index(start_length);
+        let iterator = items.into_iter();
+        self.items.reserve(iterator.size_hint().0);
         let mut count = 0u32;
 
-        for item in iter {
+        for item in iterator {
             match item {
                 Ok(item) => {
                     self.items.push(item);
                     count = count.checked_add(1).expect("arena span count overflow");
                 }
                 Err(error) => {
-                    self.items.truncate(start_len);
+                    self.items.truncate(start_length);
                     return Err(error);
                 }
             }
@@ -1000,8 +1000,8 @@ impl<T: Default> Arena<T> {
             return None;
         }
         let base = self.items.as_ptr().addr();
-        let addr = std::ptr::from_ref(item).addr();
-        let offset_bytes = addr.checked_sub(base)?;
+        let address = std::ptr::from_ref(item).addr();
+        let offset_bytes = address.checked_sub(base)?;
         let index = offset_bytes / size;
         let candidate = self.items.get(index)?;
         // Reject unaligned pointers that landed inside a slot's byte range.
@@ -1487,8 +1487,8 @@ fn invalid_index() -> usize {
 }
 
 #[inline]
-fn next_arena_index(storage_len: usize) -> u32 {
-    storage_len
+fn next_arena_index(storage_length: usize) -> u32 {
+    storage_length
         .checked_add(1)
         .and_then(|index| index.try_into().ok())
         .expect("arena index overflow")

@@ -103,19 +103,19 @@ machine witnesses_strictly_ascending(
 machine sift_down_u64(
     array: @mutable [u64],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length && root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= array.length && root < heap_length
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
+            let left: u64 = heap_length - rem_after_left;
             let largest: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (rem_after_left - 1u64);
                     match array[right] > array[left] {
                         true -> right,
                         false -> left
@@ -123,12 +123,12 @@ machine sift_down_u64(
                 },
                 false -> left
             };
-            match largest > root && heap_len - largest < heap_len - root && array[largest] > array[root] {
+            match largest > root && heap_length - largest < heap_length - root && array[largest] > array[root] {
                 true -> {
                     let temporary: u64 = array[root];
                     array[root] = array[largest];
                     array[largest] = temporary;
-                    sift_down_u64(array, largest, heap_len)
+                    sift_down_u64(array, largest, heap_length)
                 },
                 false -> {}
             }
@@ -252,9 +252,9 @@ machine lower_bound(
                 let half: u64 = span / 2u64;
                 match half <= span_m1 && half < count - lo {
                     true -> {
-                        let mid: u64 = lo + half;
-                        match array[mid] < target {
-                            true -> search(array, mid + 1u64, span_m1 - half, count, target),
+                        let midpoint: u64 = lo + half;
+                        match array[midpoint] < target {
+                            true -> search(array, midpoint + 1u64, span_m1 - half, count, target),
                             false -> search(array, lo, half, count, target)
                         }
                     },
@@ -324,26 +324,26 @@ public machine unique_structural_type(
     scan(decls, id, 0u64, false, 0u64)
 
     machine scan(
-        decls: @[StructuralTypeDeclaration],
+        declarations: @[StructuralTypeDeclaration],
         id: u64,
         entry_index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> UniqueIndexResult
-        requires entry_index <= decls.length
-        terminates by decls.length - entry_index
+        requires entry_index <= declarations.length
+        terminates by declarations.length - entry_index
     {
-        let outcome: UniqueIndexResult = match entry_index < decls.length {
+        let outcome: UniqueIndexResult = match entry_index < declarations.length {
             true ->
-                match decls[entry_index].id == id {
+                match declarations[entry_index].id == id {
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            false -> scan(decls, id, entry_index + 1u64, true, entry_index)
+                            false -> scan(declarations, id, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(decls, id, entry_index + 1u64, seen, found_idx)
+                    false -> scan(declarations, id, entry_index + 1u64, seen, found_index)
                 },
-            false -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_index }
         };
         outcome
     }
@@ -390,9 +390,9 @@ machine unique_access_input_slice(
         runtime_position: u32,
         entry_index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> UniqueIndexResult
-        requires entry_index <= rows.length && (!seen || found_idx < rows.length)
+        requires entry_index <= rows.length && (!seen || found_index < rows.length)
         ensures !result.found || result.index < rows.length
         terminates by rows.length - entry_index
     {
@@ -404,9 +404,9 @@ machine unique_access_input_slice(
                             true -> UniqueIndexResult { found: false, index: 0u64 },
                             false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, seen, found_idx)
+                    false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, seen, found_index)
                 },
-            false -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_index }
         };
         outcome
     }
@@ -425,9 +425,9 @@ machine unique_access_plan_slice(
         carrier_id: u64,
         entry_index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> UniqueIndexResult
-        requires entry_index <= rows.length && (!seen || found_idx < rows.length)
+        requires entry_index <= rows.length && (!seen || found_index < rows.length)
         ensures !result.found || result.index < rows.length
         terminates by rows.length - entry_index
     {
@@ -439,9 +439,9 @@ machine unique_access_plan_slice(
                             true -> UniqueIndexResult { found: false, index: 0u64 },
                             false -> scan(rows, carrier_id, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(rows, carrier_id, entry_index + 1u64, seen, found_idx)
+                    false -> scan(rows, carrier_id, entry_index + 1u64, seen, found_index)
                 },
-            false -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_index }
         };
         outcome
     }
@@ -461,34 +461,35 @@ public machine access_parameter_demand_slices(
             || access_views.length == 0u64 {
         true -> none,
         false -> {
-            let inp_res: UniqueIndexResult = unique_access_input_slice(access_view_inputs, machine_id, runtime_position);
-            match !inp_res.found {
+            let inp_result: UniqueIndexResult = unique_access_input_slice(access_view_inputs, machine_id, runtime_position);
+            match !inp_result.found {
                 true -> none,
                 false -> {
-                    let decl_res: UniqueIndexResult = unique_structural_type(declarations, parameter.structural_type);
-                    match !decl_res.found || decl_res.index >= declarations.length {
+                    let declaration_result: UniqueIndexResult = unique_structural_type(declarations, parameter.structural_type);
+                    match !declaration_result.found || declaration_result.index >= declarations.length {
                         true -> none,
                         false -> {
-                            let inp: TerminalAccessViewInput = access_view_inputs[inp_res.index];
-                            let carrier: StructuralTypeDeclaration = declarations[decl_res.index];
+                            let inp: TerminalAccessViewInput = access_view_inputs[inp_result.index];
+                            let carrier: StructuralTypeDeclaration = declarations[declaration_result.index];
                             match carrier.identity != inp.carrier_identity || parameter.access != inp.access {
                                 true -> none,
                                 false -> {
-                                    let plan_res: UniqueIndexResult = unique_access_plan_slice(access_views, carrier.id);
-                                    match !plan_res.found {
+                                    let plan_result: UniqueIndexResult = unique_access_plan_slice(access_views, carrier.id);
+                                    match !plan_result.found {
                                         true -> none,
                                         false -> {
-                                            let plan: TerminalAccessViewPlan = access_views[plan_res.index];
+                                            let plan: TerminalAccessViewPlan = access_views[plan_result.index];
                                             match plan.view_identity != inp.view_identity || plan.policy_identity != inp.policy_identity || plan.policy_plan_machine_identity != inp.policy_plan_machine_identity
                                                     || plan.schema_identity != inp.schema_identity || !digest32_eq(
                                                     @plan.placement_commitment,
                                                     @inp.placement_commitment
                                                 ) {
                                                 true -> none,
-                                                false -> AccessParameterDemandResult {
+                                                false ->
+                                                    AccessParameterDemandResult {
                                                         found: true,
-                                                        input_index: inp_res.index,
-                                                        plan_index: plan_res.index
+                                                        input_index: inp_result.index,
+                                                        plan_index: plan_result.index
                                                     }
                                             }
                                         }

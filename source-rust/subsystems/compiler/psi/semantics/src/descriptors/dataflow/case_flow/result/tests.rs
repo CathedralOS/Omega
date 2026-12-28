@@ -826,7 +826,7 @@ fn merge_sorted_by_path_covers_fast_paths_and_interleaved_order() {
 fn result_cases_join_keeps_interleaved_facts_and_zeroed_subtrees_sorted() {
     let sum_type = StructuralTypeId::new(1).unwrap();
     let array_type = StructuralTypeId::new(2).unwrap();
-    let sum_decl = crate::fixtures::structural_type(
+    let sum_declaration = crate::fixtures::structural_type(
         sum_type,
         TerminalIdentityIndex(1),
         StructuralTypeShape::Sum {
@@ -840,14 +840,14 @@ fn result_cases_join_keeps_interleaved_facts_and_zeroed_subtrees_sorted() {
                 .collect(),
         },
     );
-    let mut array_decl = sum_decl.clone();
-    array_decl.id = array_type;
-    array_decl.identity = TerminalIdentityIndex(2);
-    array_decl.shape = StructuralTypeShape::FixedArray {
+    let mut array_declaration = sum_declaration.clone();
+    array_declaration.id = array_type;
+    array_declaration.identity = TerminalIdentityIndex(2);
+    array_declaration.shape = StructuralTypeShape::FixedArray {
         element: sum_type,
         length: terminal_psi::ArrayExtent::Literal(8),
     };
-    let types = [sum_decl, array_decl];
+    let types = [sum_declaration, array_declaration];
 
     let seg = |i: u64| vec![DescriptorPathSegment::FixedIndex(i)];
     let case_set = |id: u64| CaseSet::singleton(StructuralCaseId::new(id).unwrap());

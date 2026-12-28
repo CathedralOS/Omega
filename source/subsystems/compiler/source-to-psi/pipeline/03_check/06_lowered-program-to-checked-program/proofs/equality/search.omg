@@ -1,11 +1,11 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 06 (`06_lowered-program-to-checked-program`) mathematical equality term ordering,
 // bounded congruence/transitivity search, ground completion, and licensed equality proofs,
 // mirroring Rust `src/proofs/equality/search.rs`.
 
 use abstraction.omg;
 use rearrangement.omg;
-use declarations.omg as ds;
+use declarations.omg;
 
 machine local_compare_term_order(
     nodes: @[|abstraction|::TermNode],
@@ -15,7 +15,7 @@ machine local_compare_term_order(
 ) -> u8
     requires node_count <= nodes.length
 {
-    mutable stack: [|ds|::OrderPair; 64];
+    mutable stack: [|declarations|::OrderPair; 64];
     compare_term_order_slice(nodes, node_count, left_term, right_term, @mutable stack[..])
 }
 
@@ -38,7 +38,13 @@ public machine occurs_proper_subterm(
             let term_node: |abstraction|::TermNode = nodes[term];
             match term_node.kind == |abstraction|::TERM_APPLY || term_node.kind == |abstraction|::TERM_LAMBDA {
                 false -> false,
-                true -> |ds|::local_mentions(nodes, node_count, needle, term_node.left) || |ds|::local_mentions(nodes, node_count, needle, term_node.right)
+                true ->
+                    |declarations|::local_mentions(nodes, node_count, needle, term_node.left) || |declarations|::local_mentions(
+                        nodes,
+                        node_count,
+                        needle,
+                        term_node.right
+                    )
             }
         }
     };
@@ -50,11 +56,11 @@ machine compare_u64_order(
     right_value: u64
 ) -> u8 {
     let outcome: u8 = match left_value < right_value {
-        true -> |ds|::ORDER_LESS,
+        true -> |declarations|::ORDER_LESS,
         false ->
             match left_value > right_value {
-                true -> |ds|::ORDER_GREATER,
-                false -> |ds|::ORDER_EQUAL
+                true -> |declarations|::ORDER_GREATER,
+                false -> |declarations|::ORDER_EQUAL
             }
     };
     outcome
@@ -71,7 +77,7 @@ machine push_compound_term_order_children(
     left_node: |abstraction|::TermNode,
     right_node: |abstraction|::TermNode,
     tree_depth: u64,
-    stack: @mutable [|ds|::OrderPair],
+    stack: @mutable [|declarations|::OrderPair],
     top_index: u64,
     old_weight: u64,
     remaining_potential: u64
@@ -83,10 +89,10 @@ machine push_compound_term_order_children(
     ensures result.potential_drop >= 1u64
     ensures result.potential_drop <= remaining_potential
 {
-    let outcome: TermOrderStepOutcome = match top_index + 1u64 < stack.length && tree_depth < |ds|::MAX_TREE_DEPTH {
+    let outcome: TermOrderStepOutcome = match top_index + 1u64 < stack.length && tree_depth < |declarations|::MAX_TREE_DEPTH {
         false -> TermOrderStepOutcome {
                 decided: true,
-                order: |ds|::ORDER_EQUAL,
+                order: |declarations|::ORDER_EQUAL,
                 next_stack_count: top_index,
                 potential_drop: old_weight
             },
@@ -96,25 +102,25 @@ machine push_compound_term_order_children(
             match combined_weight < old_weight {
                 false -> TermOrderStepOutcome {
                         decided: true,
-                        order: |ds|::ORDER_EQUAL,
+                        order: |declarations|::ORDER_EQUAL,
                         next_stack_count: top_index,
                         potential_drop: old_weight
                     },
                 true -> {
                     // Push right first so left is compared first.
-                    stack[top_index] = |ds|::OrderPair {
+                    stack[top_index] = |declarations|::OrderPair {
                         left_term: left_node.right,
                         right_term: right_node.right,
                         tree_depth: tree_depth + 1u64
                     };
-                    stack[top_index + 1u64] = |ds|::OrderPair {
+                    stack[top_index + 1u64] = |declarations|::OrderPair {
                         left_term: left_node.left,
                         right_term: right_node.left,
                         tree_depth: tree_depth + 1u64
                     };
                     TermOrderStepOutcome {
                         decided: false,
-                        order: |ds|::ORDER_EQUAL,
+                        order: |declarations|::ORDER_EQUAL,
                         next_stack_count: top_index + 2u64,
                         potential_drop: old_weight - combined_weight
                     }
@@ -129,7 +135,7 @@ machine compare_term_order_nodes(
     left_node: |abstraction|::TermNode,
     right_node: |abstraction|::TermNode,
     tree_depth: u64,
-    stack: @mutable [|ds|::OrderPair],
+    stack: @mutable [|declarations|::OrderPair],
     top_index: u64,
     old_weight: u64,
     remaining_potential: u64
@@ -144,7 +150,7 @@ machine compare_term_order_nodes(
     let outcome: TermOrderStepOutcome = match left_node.kind < right_node.kind {
         true -> TermOrderStepOutcome {
                 decided: true,
-                order: |ds|::ORDER_LESS,
+                order: |declarations|::ORDER_LESS,
                 next_stack_count: top_index,
                 potential_drop: old_weight
             },
@@ -152,15 +158,16 @@ machine compare_term_order_nodes(
             match left_node.kind > right_node.kind {
                 true -> TermOrderStepOutcome {
                         decided: true,
-                        order: |ds|::ORDER_GREATER,
+                        order: |declarations|::ORDER_GREATER,
                         next_stack_count: top_index,
                         potential_drop: old_weight
                     },
                 false ->
                     match left_node.kind == |abstraction|::TERM_TWO {
-                        true -> TermOrderStepOutcome {
+                        true ->
+                            TermOrderStepOutcome {
                                 decided: false,
-                                order: |ds|::ORDER_EQUAL,
+                                order: |declarations|::ORDER_EQUAL,
                                 next_stack_count: top_index,
                                 potential_drop: old_weight
                             },
@@ -169,7 +176,7 @@ machine compare_term_order_nodes(
                                 true -> {
                                     let payload_order: u8 = compare_u64_order(left_node.payload, right_node.payload);
                                     TermOrderStepOutcome {
-                                        decided: payload_order != |ds|::ORDER_EQUAL,
+                                        decided: payload_order != |declarations|::ORDER_EQUAL,
                                         order: payload_order,
                                         next_stack_count: top_index,
                                         potential_drop: old_weight
@@ -186,8 +193,8 @@ machine compare_term_order_nodes(
 machine compare_term_order_pair(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    pair: |ds|::OrderPair,
-    stack: @mutable [|ds|::OrderPair],
+    pair: |declarations|::OrderPair,
+    stack: @mutable [|declarations|::OrderPair],
     top_index: u64,
     old_weight: u64,
     remaining_potential: u64
@@ -203,7 +210,7 @@ machine compare_term_order_pair(
     let outcome: TermOrderStepOutcome = match pair.left_term == pair.right_term {
         true -> TermOrderStepOutcome {
                 decided: false,
-                order: |ds|::ORDER_EQUAL,
+                order: |declarations|::ORDER_EQUAL,
                 next_stack_count: top_index,
                 potential_drop: old_weight
             },
@@ -226,7 +233,7 @@ machine compare_term_order_pair(
 machine compare_term_order_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    stack: @mutable [|ds|::OrderPair],
+    stack: @mutable [|declarations|::OrderPair],
     stack_count: u64,
     remaining_potential: u64
 ) -> u8
@@ -235,16 +242,16 @@ machine compare_term_order_step(
     terminates by remaining_potential
 {
     let selected_outcome: u8 = match stack_count == 0u64 {
-        true -> |ds|::ORDER_EQUAL,
+        true -> |declarations|::ORDER_EQUAL,
         false -> {
             let top_index: u64 = stack_count - 1u64;
-            let pair: |ds|::OrderPair = stack[top_index];
-            match pair.tree_depth <= |ds|::MAX_TREE_DEPTH {
-                false -> |ds|::ORDER_EQUAL,
+            let pair: |declarations|::OrderPair = stack[top_index];
+            match pair.tree_depth <= |declarations|::MAX_TREE_DEPTH {
+                false -> |declarations|::ORDER_EQUAL,
                 true -> {
                     let old_weight: u64 = |abstraction|::preorder_weight(pair.tree_depth);
                     match old_weight <= remaining_potential {
-                        false -> |ds|::ORDER_EQUAL,
+                        false -> |declarations|::ORDER_EQUAL,
                         true -> {
                             let outcome: TermOrderStepOutcome = compare_term_order_pair(
                                 nodes,
@@ -274,14 +281,14 @@ public machine compare_term_order_slice(
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|ds|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair]
 ) -> u8
     requires node_count <= nodes.length
 {
     let outcome: u8 = match stack.length == 0u64 {
-        true -> |ds|::ORDER_EQUAL,
+        true -> |declarations|::ORDER_EQUAL,
         false -> {
-            stack[0u64] = |ds|::OrderPair {
+            stack[0u64] = |declarations|::OrderPair {
                 left_term: left_term,
                 right_term: right_term,
                 tree_depth: 0u64
@@ -298,18 +305,18 @@ public machine is_larger_term_slice(
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|ds|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair]
 ) -> bool8
     requires node_count <= nodes.length
 {
-    let left_size: u64 = |ds|::local_term_size(nodes, node_count, left_term);
-    let right_size: u64 = |ds|::local_term_size(nodes, node_count, right_term);
+    let left_size: u64 = |declarations|::local_term_size(nodes, node_count, left_term);
+    let right_size: u64 = |declarations|::local_term_size(nodes, node_count, right_term);
     let outcome: bool8 = match left_size > right_size {
         true -> true,
         false ->
             match left_size < right_size {
                 true -> false,
-                false -> compare_term_order_slice(nodes, node_count, left_term, right_term, stack) == |ds|::ORDER_GREATER
+                false -> compare_term_order_slice(nodes, node_count, left_term, right_term, stack) == |declarations|::ORDER_GREATER
             }
     };
     outcome
@@ -318,14 +325,14 @@ public machine is_larger_term_slice(
 machine plug_surrounding_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    path: @[|ds|::SurroundingFrame],
+    path: @[|declarations|::SurroundingFrame],
     frame_index: u64,
     current_value: u64,
     extra_binders: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires frame_index <= path.length
-    requires extra_binders <= |ds|::MAX_SAFE_U64
+    requires extra_binders <= |declarations|::MAX_SAFE_U64
     ensures result.next_len <= nodes.length
     terminates by frame_index
 {
@@ -333,8 +340,8 @@ machine plug_surrounding_step(
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: current_value, next_len: node_count },
         false -> {
             let previous_index: u64 = frame_index - 1u64;
-            let frame: |ds|::SurroundingFrame = path[previous_index];
-            match frame.parent < node_count && frame.depth < |ds|::MAX_SAFE_U64 {
+            let frame: |declarations|::SurroundingFrame = path[previous_index];
+            match frame.parent < node_count && frame.depth < |declarations|::MAX_SAFE_U64 {
                 false -> |abstraction|::ArenaWriteResult {
                         ok: false,
                         handle: |abstraction|::NO_TERM,
@@ -423,14 +430,14 @@ machine maybe_shift_sibling(
     extra_binders: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    requires cutoff <= |ds|::MAX_SAFE_U64
-    requires extra_binders <= |ds|::MAX_SAFE_U64
+    requires cutoff <= |declarations|::MAX_SAFE_U64
+    requires extra_binders <= |declarations|::MAX_SAFE_U64
     ensures result.next_len <= nodes.length
 {
     let outcome: |abstraction|::ArenaWriteResult = match extra_binders == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: sibling_term, next_len: node_count },
         false -> {
-            let shifted: |abstraction|::ArenaWriteResult = |ds|::local_shift_term(nodes, node_count, sibling_term, cutoff, extra_binders);
+            let shifted: |abstraction|::ArenaWriteResult = |declarations|::local_shift_term(nodes, node_count, sibling_term, cutoff, extra_binders);
             match shifted.ok && shifted.next_len <= nodes.length {
                 true -> shifted,
                 false -> |abstraction|::ArenaWriteResult {
@@ -448,14 +455,14 @@ machine maybe_shift_sibling(
 public machine plug_surrounding(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    path: @[|ds|::SurroundingFrame],
+    path: @[|declarations|::SurroundingFrame],
     path_length: u64,
     replacement: u64,
     extra_binders: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires path_length <= path.length
-    requires extra_binders <= |ds|::MAX_SAFE_U64
+    requires extra_binders <= |declarations|::MAX_SAFE_U64
     ensures result.next_len <= nodes.length
 {
     plug_surrounding_step(nodes, node_count, path, path_length, replacement, extra_binders)
@@ -464,7 +471,7 @@ public machine plug_surrounding(
 machine find_matching_rule_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
     rule_index: u64,
     focus_term: u64
@@ -475,9 +482,9 @@ machine find_matching_rule_step(
     terminates by rule_count - rule_index
 {
     let outcome: u64 = match rule_index < rule_count {
-        false -> |ds|::NO_INDEX,
+        false -> |declarations|::NO_INDEX,
         true ->
-            match |ds|::local_structurally_equal_shifted(nodes, node_count, rules[rule_index].from_term, focus_term, 0u64) {
+            match |declarations|::local_structurally_equal_shifted(nodes, node_count, rules[rule_index].from_term, focus_term, 0u64) {
                 true -> rule_index,
                 false -> find_matching_rule_step(nodes, node_count, rules, rule_count, rule_index + 1u64, focus_term)
             }
@@ -487,25 +494,29 @@ machine find_matching_rule_step(
 
 data RewriteStepOutcome [copy] {
     done: bool8;
-    found_match: |ds|::RewriteMatch;
+    found_match: |declarations|::RewriteMatch;
     next_stack_count: u64;
     next_slot_count: u64;
     potential_drop: u64;
 }
 
 machine no_rewrite_match(
-) -> |ds|::RewriteMatch {
-    |ds|::RewriteMatch { found: false, rule_index: |ds|::NO_INDEX, slot_count: 0u64 }
+) -> |declarations|::RewriteMatch {
+    |declarations|::RewriteMatch {
+        found: false,
+        rule_index: |declarations|::NO_INDEX,
+        slot_count: 0u64
+    }
 }
 
 machine step_rewrite_frame_state_0(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    frame: |ds|::RewriteWalkFrame,
+    frame: |declarations|::RewriteWalkFrame,
     current_node: |abstraction|::TermNode,
-    stack: @mutable [|ds|::RewriteWalkFrame],
+    stack: @mutable [|declarations|::RewriteWalkFrame],
     top_index: u64,
     slots_out: @mutable [u8],
     slot_count: u64,
@@ -528,7 +539,7 @@ machine step_rewrite_frame_state_0(
         true ->
             RewriteStepOutcome {
                 done: true,
-                found_match: |ds|::RewriteMatch {
+                found_match: |declarations|::RewriteMatch {
                     found: true,
                     rule_index: matched_rule,
                     slot_count: slot_count
@@ -539,7 +550,7 @@ machine step_rewrite_frame_state_0(
             },
         false ->
             match (current_node.kind == |abstraction|::TERM_APPLY || current_node.kind == |abstraction|::TERM_LAMBDA) && top_index + 1u64 < stack.length
-                    && slot_count < slots_out.length && frame.tree_depth < |ds|::MAX_TREE_DEPTH {
+                    && slot_count < slots_out.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
                 false ->
                     RewriteStepOutcome {
                         done: false,
@@ -564,8 +575,8 @@ machine step_rewrite_frame_state_0(
                             },
                         true -> {
                             slots_out[slot_count] = 0u8;
-                            stack[top_index] = |ds|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 1u8 };
-                            stack[top_index + 1u64] = |ds|::RewriteWalkFrame {
+                            stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 1u8 };
+                            stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
                                 node: current_node.left,
                                 tree_depth: frame.tree_depth + 1u64,
                                 state: 0u8
@@ -586,9 +597,9 @@ machine step_rewrite_frame_state_0(
 }
 
 machine step_rewrite_frame_state_1(
-    frame: |ds|::RewriteWalkFrame,
+    frame: |declarations|::RewriteWalkFrame,
     current_node: |abstraction|::TermNode,
-    stack: @mutable [|ds|::RewriteWalkFrame],
+    stack: @mutable [|declarations|::RewriteWalkFrame],
     top_index: u64,
     slots_out: @mutable [u8],
     slot_count: u64,
@@ -606,7 +617,7 @@ machine step_rewrite_frame_state_1(
 {
     // Do not descend into TERM_LAMBDA body (slot 1 is under a binder).
     let outcome: RewriteStepOutcome = match current_node.kind == |abstraction|::TERM_APPLY && slot_count > 0u64 && top_index + 1u64 < stack.length
-            && frame.tree_depth < |ds|::MAX_TREE_DEPTH {
+            && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
         false -> {
             let popped_slots: u64 = match slot_count > 0u64 {
                 true -> slot_count - 1u64,
@@ -633,8 +644,8 @@ machine step_rewrite_frame_state_1(
                     },
                 true -> {
                     slots_out[slot_count - 1u64] = 1u8;
-                    stack[top_index] = |ds|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 2u8 };
-                    stack[top_index + 1u64] = |ds|::RewriteWalkFrame {
+                    stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 2u8 };
+                    stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
                         node: current_node.right,
                         tree_depth: frame.tree_depth + 1u64,
                         state: 0u8
@@ -656,26 +667,26 @@ machine step_rewrite_frame_state_1(
 machine find_first_rewrite_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    stack: @mutable [|ds|::RewriteWalkFrame],
+    stack: @mutable [|declarations|::RewriteWalkFrame],
     stack_count: u64,
     slots_out: @mutable [u8],
     slot_count: u64,
     remaining_potential: u64
-) -> |ds|::RewriteMatch
+) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires stack_count <= stack.length
     requires slot_count <= slots_out.length
     terminates by remaining_potential
 {
-    let selected_outcome: |ds|::RewriteMatch = match stack_count == 0u64 {
+    let selected_outcome: |declarations|::RewriteMatch = match stack_count == 0u64 {
         true -> no_rewrite_match(),
         false -> {
             let top_index: u64 = stack_count - 1u64;
-            let frame: |ds|::RewriteWalkFrame = stack[top_index];
-            match frame.node < node_count && frame.tree_depth <= |ds|::MAX_TREE_DEPTH {
+            let frame: |declarations|::RewriteWalkFrame = stack[top_index];
+            match frame.node < node_count && frame.tree_depth <= |declarations|::MAX_TREE_DEPTH {
                 false -> no_rewrite_match(),
                 true -> {
                     let old_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, frame.state);
@@ -683,13 +694,24 @@ machine find_first_rewrite_step(
                         false -> no_rewrite_match(),
                         true -> {
                             let current_node: |abstraction|::TermNode = nodes[frame.node];
-                            let outcome: RewriteStepOutcome = match frame.state == 0u8 {
-                                true ->
-                                    step_rewrite_frame_state_0(
-                                        nodes,
-                                        node_count,
-                                        rules,
-                                        rule_count,
+                            let outcome: RewriteStepOutcome = match frame.
+                            state == 0u8 {
+                                true -> step_rewrite_frame_state_0(
+                                    nodes,
+                                    node_count,
+                                    rules,
+                                    rule_count,
+                                    frame,
+                                    current_node,
+                                    stack,
+                                    top_index,
+                                    slots_out,
+                                    slot_count,
+                                    old_weight,
+                                    remaining_potential
+                                ), false -> match frame.
+                                state == 1u8 {
+                                    true -> step_rewrite_frame_state_1(
                                         frame,
                                         current_node,
                                         stack,
@@ -698,35 +720,22 @@ machine find_first_rewrite_step(
                                         slot_count,
                                         old_weight,
                                         remaining_potential
-                                    ),
-                                false ->
-                                    match frame.state == 1u8 {
-                                        true ->
-                                            step_rewrite_frame_state_1(
-                                                frame,
-                                                current_node,
-                                                stack,
-                                                top_index,
-                                                slots_out,
-                                                slot_count,
-                                                old_weight,
-                                                remaining_potential
-                                            ),
-                                        false -> {
-                                            let popped_slots: u64 = match slot_count > 0u64 {
-                                                true -> slot_count - 1u64,
-                                                false -> 0u64
-                                            };
-                                            RewriteStepOutcome {
-                                                done: false,
-                                                found_match: no_rewrite_match(),
-                                                next_stack_count: top_index,
-                                                next_slot_count: popped_slots,
-                                                potential_drop: old_weight
-                                            }
+                                    ), false -> {
+                                        let popped_slots: u64 = match slot_count > 0u64 {
+                                            true -> slot_count - 1u64,
+                                            false -> 0u64
+                                        };
+                                        RewriteStepOutcome {
+                                            done: false,
+                                            found_match: no_rewrite_match(),
+                                            next_stack_count: top_index,
+                                            next_slot_count: popped_slots,
+                                            potential_drop: old_weight
                                         }
                                     }
-                            };
+                                }
+                            }
+                            ;
                             match outcome.done {
                                 true -> outcome.found_match,
                                 false ->
@@ -755,19 +764,23 @@ machine find_first_rewrite_step(
 public machine find_first_rewrite_slice(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
     root_term: u64,
     slots_out: @mutable [u8],
-    stack: @mutable [|ds|::RewriteWalkFrame]
-) -> |ds|::RewriteMatch
+    stack: @mutable [|declarations|::RewriteWalkFrame]
+) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
 {
-    let outcome: |ds|::RewriteMatch = match stack.length == 0u64 {
-        true -> |ds|::RewriteMatch { found: false, rule_index: |ds|::NO_INDEX, slot_count: 0u64 },
+    let outcome: |declarations|::RewriteMatch = match stack.length == 0u64 {
+        true -> |declarations|::RewriteMatch {
+                found: false,
+                rule_index: |declarations|::NO_INDEX,
+                slot_count: 0u64
+            },
         false -> {
-            stack[0u64] = |ds|::RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
+            stack[0u64] = |declarations|::RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
             find_first_rewrite_step(nodes, node_count, rules, rule_count, stack, 1u64, slots_out, 0u64, |abstraction|::postorder_weight(0u64, 0u8))
         }
     };
@@ -781,7 +794,7 @@ machine collect_slot_path_step(
     slots: @[u8],
     slot_count: u64,
     slot_index: u64,
-    path_out: @mutable [|ds|::SurroundingFrame]
+    path_out: @mutable [|declarations|::SurroundingFrame]
 ) -> bool8
     requires node_count <= nodes.length
     requires slot_count <= slots.length
@@ -800,7 +813,7 @@ machine collect_slot_path_step(
                         false -> false,
                         true -> {
                             let chosen_slot: u8 = slots[slot_index];
-                            path_out[slot_index] = |ds|::SurroundingFrame { parent: current_term, slot: chosen_slot, depth: 0u64 };
+                            path_out[slot_index] = |declarations|::SurroundingFrame { parent: current_term, slot: chosen_slot, depth: 0u64 };
                             let next_term: u64 = match chosen_slot == 0u8 {
                                 true -> current_node.left,
                                 false -> current_node.right
@@ -821,7 +834,7 @@ public machine apply_slot_rewrite_slice(
     slots: @[u8],
     slot_count: u64,
     replacement: u64,
-    path: @mutable [|ds|::SurroundingFrame]
+    path: @mutable [|declarations|::SurroundingFrame]
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
@@ -861,12 +874,12 @@ machine instantiate_second_argument_step(
     node_count: u64,
     partial_proof: u64,
     second_domain_type: u64,
-    subterms: @[|ds|::TypedSubterm],
+    subterms: @[|declarations|::TypedSubterm],
     subterm_count: u64,
     subterm_index: u64,
     instances_out: @mutable [u64],
     instance_count: u64
-) -> |ds|::InstantiationResult
+) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
     requires subterm_index <= subterm_count
@@ -875,11 +888,11 @@ machine instantiate_second_argument_step(
     ensures result.count <= instances_out.length
     terminates by subterm_count - subterm_index
 {
-    let outcome: |ds|::InstantiationResult = match subterm_index < subterm_count && instance_count < instances_out.length {
-        false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
+    let outcome: |declarations|::InstantiationResult = match subterm_index < subterm_count && instance_count < instances_out.length {
+        false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
-            let candidate: |ds|::TypedSubterm = subterms[subterm_index];
-            match |ds|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, second_domain_type, 0u64) {
+            let candidate: |declarations|::TypedSubterm = subterms[subterm_index];
+            match |declarations|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, second_domain_type, 0u64) {
                 false ->
                     instantiate_second_argument_step(
                         nodes,
@@ -893,9 +906,9 @@ machine instantiate_second_argument_step(
                         instance_count
                     ),
                 true -> {
-                    let applied: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, partial_proof, candidate.term);
+                    let applied: |abstraction|::ArenaWriteResult = |declarations|::insert_apply_node(nodes, node_count, partial_proof, candidate.term);
                     match applied.ok {
-                        false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
+                        false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
                         true -> {
                             instances_out[instance_count] = applied.handle;
                             instantiate_second_argument_step(
@@ -921,13 +934,13 @@ machine instantiate_second_argument_step(
 machine instantiate_single_citation_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    citation: |ds|::QuantifiedCitation,
-    subterms: @[|ds|::TypedSubterm],
+    citation: |declarations|::QuantifiedCitation,
+    subterms: @[|declarations|::TypedSubterm],
     subterm_count: u64,
     subterm_index: u64,
     instances_out: @mutable [u64],
     instance_count: u64
-) -> |ds|::InstantiationResult
+) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
     requires subterm_index <= subterm_count
@@ -936,21 +949,21 @@ machine instantiate_single_citation_step(
     ensures result.count <= instances_out.length
     terminates by subterm_count - subterm_index
 {
-    let outcome: |ds|::InstantiationResult = match subterm_index < subterm_count && instance_count < instances_out.length {
-        false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
+    let outcome: |declarations|::InstantiationResult = match subterm_index < subterm_count && instance_count < instances_out.length {
+        false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
-            let candidate: |ds|::TypedSubterm = subterms[subterm_index];
-            match |ds|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, citation.domain_type, 0u64) {
+            let candidate: |declarations|::TypedSubterm = subterms[subterm_index];
+            match |declarations|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, citation.domain_type, 0u64) {
                 false ->
                     instantiate_single_citation_step(nodes, node_count, citation, subterms, subterm_count, subterm_index + 1u64, instances_out, instance_count),
                 true -> {
-                    let applied: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, citation.proof_handle, candidate.term);
+                    let applied: |abstraction|::ArenaWriteResult = |declarations|::insert_apply_node(nodes, node_count, citation.proof_handle, candidate.term);
                     match applied.ok {
-                        false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
+                        false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
                         true ->
                             match citation.codomain_is_pi {
                                 true -> {
-                                    let chained: |ds|::InstantiationResult = instantiate_second_argument_step(
+                                    let chained: |declarations|::InstantiationResult = instantiate_second_argument_step(
                                         nodes,
                                         applied.next_len,
                                         applied.handle,
@@ -997,14 +1010,14 @@ machine instantiate_single_citation_step(
 machine instantiate_quantified_citations_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    subterms: @[|ds|::TypedSubterm],
+    subterms: @[|declarations|::TypedSubterm],
     subterm_count: u64,
-    quantified: @[|ds|::QuantifiedCitation],
+    quantified: @[|declarations|::QuantifiedCitation],
     quantified_count: u64,
     quantified_index: u64,
     instances_out: @mutable [u64],
     instance_count: u64
-) -> |ds|::InstantiationResult
+) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
     requires quantified_count <= quantified.length
@@ -1014,10 +1027,10 @@ machine instantiate_quantified_citations_step(
     ensures result.count <= instances_out.length
     terminates by quantified_count - quantified_index
 {
-    let outcome: |ds|::InstantiationResult = match quantified_index < quantified_count && instance_count < instances_out.length {
-        false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
+    let outcome: |declarations|::InstantiationResult = match quantified_index < quantified_count && instance_count < instances_out.length {
+        false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
-            let after_one: |ds|::InstantiationResult = instantiate_single_citation_step(
+            let after_one: |declarations|::InstantiationResult = instantiate_single_citation_step(
                 nodes,
                 node_count,
                 quantified[quantified_index],
@@ -1047,12 +1060,12 @@ machine instantiate_quantified_citations_step(
 public machine instantiate_quantified_citations(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    subterms: @[|ds|::TypedSubterm],
+    subterms: @[|declarations|::TypedSubterm],
     subterm_count: u64,
-    quantified: @[|ds|::QuantifiedCitation],
+    quantified: @[|declarations|::QuantifiedCitation],
     quantified_count: u64,
-    instances_out: @mutable |dyn|::DynamicBuffer<u64>
-) -> |ds|::InstantiationResult
+    instances_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
     requires quantified_count <= quantified.length
@@ -1060,8 +1073,8 @@ public machine instantiate_quantified_citations(
     ensures result.count <= instances_out.length
 {
     // Each result consumes at least one newly appended application node.
-    let outcome: |ds|::InstantiationResult = match |dyn|::ensure_len_zeroed_in_place::<u64>(instances_out, nodes.length - node_count) {
-        false -> |ds|::InstantiationResult { count: 0u64, next_node_count: node_count },
+    let outcome: |declarations|::InstantiationResult = match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(instances_out, nodes.length - node_count) {
+        false -> |declarations|::InstantiationResult { count: 0u64, next_node_count: node_count },
         true ->
             instantiate_quantified_citations_step(
                 nodes,
@@ -1071,7 +1084,7 @@ public machine instantiate_quantified_citations(
                 quantified,
                 quantified_count,
                 0u64,
-                |dyn|::as_mut_slice::<u64>(instances_out),
+                |dynamic_buffer|::as_mut_slice::<u64>(instances_out),
                 0u64
             )
     };
@@ -1085,7 +1098,7 @@ public machine instantiate_quantified_citations(
 machine canonicalize_term_under_licenses_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     license_index: u64,
     current_term: u64,
@@ -1100,14 +1113,14 @@ machine canonicalize_term_under_licenses_step(
     let outcome: |abstraction|::ArenaWriteResult = match license_index < license_count {
         false -> |abstraction|::ArenaWriteResult { ok: true, handle: current_term, next_len: node_count },
         true -> {
-            let license: |ds|::OperationLicense = licenses[license_index];
-            let matched: |abstraction|::BinaryOperands = |ds|::local_operands_of(@nodes[..], node_count, license.operation, current_term);
+            let license: |declarations|::OperationLicense = licenses[license_index];
+            let matched: |abstraction|::BinaryOperands = |declarations|::local_operands_of(@nodes[..], node_count, license.operation, current_term);
             match matched.found {
                 false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term, operands_buffer),
                 true ->
                     match license.has_associates {
                         true -> {
-                            let canonical: |rearrangement|::AcCanonicalResult = |ds|::local_canonicalize_ac_operands(
+                            let canonical: |rearrangement|::AcCanonicalResult = |declarations|::local_canonicalize_ac_operands(
                                 nodes,
                                 node_count,
                                 license.operation,
@@ -1139,9 +1152,9 @@ machine canonicalize_term_under_licenses_step(
                             }
                         },
                         false ->
-                            match license.has_commutes && local_compare_term_order(@nodes[..], node_count, matched.second, matched.first) == |ds|::ORDER_LESS {
+                            match license.has_commutes && local_compare_term_order(@nodes[..], node_count, matched.second, matched.first) == |declarations|::ORDER_LESS {
                                 true -> {
-                                    let swapped: |abstraction|::ArenaWriteResult = |ds|::insert_binary_apply_node(
+                                    let swapped: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
                                         nodes,
                                         node_count,
                                         license.operation,
@@ -1192,7 +1205,7 @@ machine canonicalize_term_under_licenses_step(
 machine canonicalize_term_under_licenses_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     term: u64,
     operands_buffer: @mutable [u64]
@@ -1210,7 +1223,7 @@ machine canonicalize_term_under_licenses_slice(
 machine canonicalize_term_under_licenses(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     term: u64
 ) -> |abstraction|::ArenaWriteResult
@@ -1229,10 +1242,10 @@ machine canonicalize_term_under_licenses(
 machine build_usable_rules_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
     citation_index: u64,
-    usable_out: @mutable [|ds|::EqualityRule],
+    usable_out: @mutable [|declarations|::EqualityRule],
     usable_count: u64
 ) -> u64
     requires node_count <= nodes.length
@@ -1245,8 +1258,8 @@ machine build_usable_rules_step(
     let outcome: u64 = match citation_index < citation_count {
         false -> usable_count,
         true -> {
-            let forward: |ds|::EqualityRule = citations[citation_index];
-            let backward: |ds|::EqualityRule = |ds|::EqualityRule {
+            let forward: |declarations|::EqualityRule = citations[citation_index];
+            let backward: |declarations|::EqualityRule = |declarations|::EqualityRule {
                 carrier: forward.carrier,
                 from_term: forward.to_term,
                 to_term: forward.from_term,
@@ -1263,15 +1276,15 @@ machine build_usable_rules_step(
 machine append_usable_rule_if_non_embedding(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rule: |ds|::EqualityRule,
-    usable_out: @mutable [|ds|::EqualityRule],
+    rule: |declarations|::EqualityRule,
+    usable_out: @mutable [|declarations|::EqualityRule],
     usable_count: u64
 ) -> u64
     requires node_count <= nodes.length
     requires usable_count <= usable_out.length
     ensures result <= usable_out.length
 {
-    let outcome: u64 = match |ds|::local_structurally_equal_shifted(nodes, node_count, rule.from_term, rule.to_term, 0u64) {
+    let outcome: u64 = match |declarations|::local_structurally_equal_shifted(nodes, node_count, rule.from_term, rule.to_term, 0u64) {
         true -> usable_count,
         false ->
             match occurs_proper_subterm(nodes, node_count, rule.from_term, rule.to_term) {
@@ -1299,7 +1312,7 @@ data LookupReachedResult [copy] {
 machine lookup_reached_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    reached: @[|ds|::ReachedEntry],
+    reached: @[|declarations|::ReachedEntry],
     reached_count: u64,
     reached_index: u64,
     candidate_term: u64,
@@ -1314,7 +1327,7 @@ machine lookup_reached_step(
     let outcome: LookupReachedResult = match reached_index < reached_count {
         false -> LookupReachedResult {
                 found: false,
-                matched_index: |ds|::NO_INDEX,
+                matched_index: |declarations|::NO_INDEX,
                 remaining_steps: remaining_steps,
                 budget_exhausted: false
             },
@@ -1322,12 +1335,12 @@ machine lookup_reached_step(
             match remaining_steps == 0u64 {
                 true -> LookupReachedResult {
                         found: false,
-                        matched_index: |ds|::NO_INDEX,
+                        matched_index: |declarations|::NO_INDEX,
                         remaining_steps: 0u64,
                         budget_exhausted: true
                     },
                 false ->
-                    match |ds|::local_structurally_equal_shifted(nodes, node_count, reached[reached_index].term, candidate_term, 0u64) {
+                    match |declarations|::local_structurally_equal_shifted(nodes, node_count, reached[reached_index].term, candidate_term, 0u64) {
                         true ->
                             LookupReachedResult {
                                 found: true,
@@ -1343,8 +1356,8 @@ machine lookup_reached_step(
 }
 
 machine waiting_entry_less(
-    left_entry: |ds|::WaitingEntry,
-    right_entry: |ds|::WaitingEntry
+    left_entry: |declarations|::WaitingEntry,
+    right_entry: |declarations|::WaitingEntry
 ) -> bool8 {
     let outcome: bool8 = match left_entry.term_size < right_entry.term_size {
         true -> true,
@@ -1366,7 +1379,7 @@ machine waiting_entry_less(
 }
 
 machine find_min_waiting_step(
-    waiting: @[|ds|::WaitingEntry],
+    waiting: @[|declarations|::WaitingEntry],
     waiting_count: u64,
     scan_index: u64,
     best_index: u64
@@ -1392,29 +1405,29 @@ machine find_min_waiting_step(
 machine try_single_rule_at_focus(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    rule: |ds|::EqualityRule,
-    licenses: @[|ds|::OperationLicense],
+    rule: |declarations|::EqualityRule,
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
     focus_term: u64,
-    path: @[|ds|::SurroundingFrame],
+    path: @[|declarations|::SurroundingFrame],
     path_length: u64,
     binder_depth: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     steps_after_charge: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     requires path_length <= path.length
-    requires binder_depth <= |ds|::MAX_SAFE_U64
+    requires binder_depth <= |declarations|::MAX_SAFE_U64
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -1424,7 +1437,13 @@ machine try_single_rule_at_focus(
     ensures result.waiting_count <= waiting.length
     ensures result.remaining_steps <= steps_after_charge
 {
-    let outcome: |ds|::FrontierExpandResult = match |ds|::local_structurally_equal_shifted(@nodes[..], node_count, rule.from_term, focus_term, binder_depth) {
+    let outcome: |declarations|::FrontierExpandResult = match |declarations|::local_structurally_equal_shifted(
+            @nodes[..],
+            node_count,
+            rule.from_term,
+            focus_term,
+            binder_depth
+        ) {
         false -> no_proof_frontier_result(node_count, left_reached_count, right_reached_count, waiting_count, steps_after_charge),
         true -> {
             let shifted_replacement: |abstraction|::ArenaWriteResult = maybe_shift_sibling(nodes, node_count, rule.to_term, 0u64, binder_depth);
@@ -1472,34 +1491,34 @@ machine try_single_rule_at_focus(
 machine try_rules_at_focus_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    usable_rules: @[|ds|::EqualityRule],
+    usable_rules: @[|declarations|::EqualityRule],
     usable_count: u64,
     rule_index: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
     focus_term: u64,
-    path: @[|ds|::SurroundingFrame],
+    path: @[|declarations|::SurroundingFrame],
     path_length: u64,
     binder_depth: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
     requires rule_index <= usable_count
     requires license_count <= licenses.length
     requires path_length <= path.length
-    requires binder_depth <= |ds|::MAX_SAFE_U64
+    requires binder_depth <= |declarations|::MAX_SAFE_U64
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -1511,14 +1530,14 @@ machine try_rules_at_focus_step(
     ensures result.remaining_steps <= max_remaining_steps
     terminates by usable_count - rule_index
 {
-    let outcome: |ds|::FrontierExpandResult = match rule_index < usable_count {
+    let outcome: |declarations|::FrontierExpandResult = match rule_index < usable_count {
         false -> no_proof_frontier_result(node_count, left_reached_count, right_reached_count, waiting_count, remaining_steps),
         true ->
             match remaining_steps == 0u64 {
                 true ->
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_BUDGET,
-                        budget_limit: |ds|::search_steps_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_BUDGET,
+                        budget_limit: |declarations|::search_steps_budget_limit(),
                         remaining_steps: 0u64,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1529,8 +1548,8 @@ machine try_rules_at_focus_step(
                     },
                 false -> {
                     let steps_after_charge: u64 = remaining_steps - 1u64;
-                    let rule: |ds|::EqualityRule = usable_rules[rule_index];
-                    let recorded: |ds|::FrontierExpandResult = try_single_rule_at_focus(
+                    let rule: |declarations|::EqualityRule = usable_rules[rule_index];
+                    let recorded: |declarations|::FrontierExpandResult = try_single_rule_at_focus(
                         nodes,
                         node_count,
                         rule,
@@ -1552,7 +1571,7 @@ machine try_rules_at_focus_step(
                         waiting_count,
                         steps_after_charge
                     );
-                    match recorded.status == |ds|::SEARCH_STATUS_PROVED || recorded.status == |ds|::SEARCH_STATUS_BUDGET {
+                    match recorded.status == |declarations|::SEARCH_STATUS_PROVED || recorded.status == |declarations|::SEARCH_STATUS_BUDGET {
                         true -> recorded,
                         false ->
                             try_rules_at_focus_step(
@@ -1593,14 +1612,14 @@ machine record_rewritten_opposite_or_enqueue(
     rewritten_term: u64,
     side: u8,
     next_depth: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
@@ -1626,11 +1645,11 @@ machine record_rewritten_opposite_or_enqueue(
         rewritten_term,
         remaining_steps
     );
-    let outcome: |ds|::FrontierExpandResult = match opposite_lookup.budget_exhausted {
+    let outcome: |declarations|::FrontierExpandResult = match opposite_lookup.budget_exhausted {
         true ->
-            |ds|::FrontierExpandResult {
-                status: |ds|::SEARCH_STATUS_BUDGET,
-                budget_limit: |ds|::search_steps_budget_limit(),
+            |declarations|::FrontierExpandResult {
+                status: |declarations|::SEARCH_STATUS_BUDGET,
+                budget_limit: |declarations|::search_steps_budget_limit(),
                 remaining_steps: 0u64,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -1650,13 +1669,13 @@ machine record_rewritten_opposite_or_enqueue(
                         right_reached_count,
                         opposite_lookup.matched_index
                     );
-                    let combined_steps: u64 = match next_depth <= |ds|::MAX_SAFE_U64 && opposite_depth <= |ds|::MAX_SAFE_U64 {
+                    let combined_steps: u64 = match next_depth <= |declarations|::MAX_SAFE_U64 && opposite_depth <= |declarations|::MAX_SAFE_U64 {
                         true -> next_depth + opposite_depth,
                         false -> next_depth
                     };
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_PROVED,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_PROVED,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: opposite_lookup.remaining_steps,
                         proof_steps_used: combined_steps,
                         next_node_count: node_count,
@@ -1690,20 +1709,20 @@ machine record_rewritten_term(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     rewritten_term: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     requires left_reached_count <= left_reached.length
@@ -1726,11 +1745,11 @@ machine record_rewritten_term(
         rewritten_term,
         remaining_steps
     );
-    let outcome: |ds|::FrontierExpandResult = match seen_lookup.budget_exhausted {
+    let outcome: |declarations|::FrontierExpandResult = match seen_lookup.budget_exhausted {
         true ->
-            |ds|::FrontierExpandResult {
-                status: |ds|::SEARCH_STATUS_BUDGET,
-                budget_limit: |ds|::search_steps_budget_limit(),
+            |declarations|::FrontierExpandResult {
+                status: |declarations|::SEARCH_STATUS_BUDGET,
+                budget_limit: |declarations|::search_steps_budget_limit(),
                 remaining_steps: 0u64,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -1742,9 +1761,9 @@ machine record_rewritten_term(
         false ->
             match seen_lookup.found {
                 true ->
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: seen_lookup.remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1754,16 +1773,22 @@ machine record_rewritten_term(
                         waiting_count: waiting_count
                     },
                 false -> {
-                    let next_depth: u64 = match base_depth < |ds|::MAX_SAFE_U64 {
+                    let next_depth: u64 = match base_depth < |declarations|::MAX_SAFE_U64 {
                         true -> base_depth + 1u64,
                         false -> base_depth
                     };
-                    let direct_close: bool8 = side == 0u8 && |ds|::local_structurally_equal_shifted(@nodes[..], node_count, rewritten_term, right_term, 0u64);
+                    let direct_close: bool8 = side == 0u8 && |declarations|::local_structurally_equal_shifted(
+                        @nodes[..],
+                        node_count,
+                        rewritten_term,
+                        right_term,
+                        0u64
+                    );
                     match direct_close {
                         true ->
-                            |ds|::FrontierExpandResult {
-                                status: |ds|::SEARCH_STATUS_PROVED,
-                                budget_limit: |ds|::no_budget_limit(),
+                            |declarations|::FrontierExpandResult {
+                                status: |declarations|::SEARCH_STATUS_PROVED,
+                                budget_limit: |declarations|::no_budget_limit(),
                                 remaining_steps: seen_lookup.remaining_steps,
                                 proof_steps_used: next_depth,
                                 next_node_count: node_count,
@@ -1781,22 +1806,22 @@ machine record_rewritten_term(
                                 license_count,
                                 rewritten_term
                             );
-                            let after_canon_len: u64 = canonical_check.next_len;
-                            let ac_closed: bool8 = side == 0u8 && license_count > 0u64 && canonical_check.ok && |ds|::local_structurally_equal_shifted(
+                            let after_canon_length: u64 = canonical_check.next_len;
+                            let ac_closed: bool8 = side == 0u8 && license_count > 0u64 && canonical_check.ok && |declarations|::local_structurally_equal_shifted(
                                 @nodes[..],
-                                after_canon_len,
+                                after_canon_length,
                                 canonical_check.handle,
                                 canonical_right,
                                 0u64
                             );
                             match ac_closed {
                                 true ->
-                                    |ds|::FrontierExpandResult {
-                                        status: |ds|::SEARCH_STATUS_PROVED,
-                                        budget_limit: |ds|::no_budget_limit(),
+                                    |declarations|::FrontierExpandResult {
+                                        status: |declarations|::SEARCH_STATUS_PROVED,
+                                        budget_limit: |declarations|::no_budget_limit(),
                                         remaining_steps: seen_lookup.remaining_steps,
                                         proof_steps_used: next_depth,
-                                        next_node_count: after_canon_len,
+                                        next_node_count: after_canon_length,
                                         met_term: canonical_check.handle,
                                         left_reached_count: left_reached_count,
                                         right_reached_count: right_reached_count,
@@ -1805,7 +1830,7 @@ machine record_rewritten_term(
                                 false ->
                                     record_rewritten_opposite_or_enqueue(
                                         @nodes[..],
-                                        after_canon_len,
+                                        after_canon_length,
                                         rewritten_term,
                                         side,
                                         next_depth,
@@ -1830,9 +1855,9 @@ machine lookup_side_reached(
     side: u8,
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    left_reached: @[|ds|::ReachedEntry],
+    left_reached: @[|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @[|ds|::ReachedEntry],
+    right_reached: @[|declarations|::ReachedEntry],
     right_reached_count: u64,
     candidate_term: u64,
     remaining_steps: u64
@@ -1852,7 +1877,7 @@ machine maybe_canonicalize_for_left(
     side: u8,
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     term: u64
 ) -> |abstraction|::ArenaWriteResult
@@ -1868,9 +1893,9 @@ machine maybe_canonicalize_for_left(
 
 machine read_opposite_depth(
     side: u8,
-    left_reached: @[|ds|::ReachedEntry],
+    left_reached: @[|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @[|ds|::ReachedEntry],
+    right_reached: @[|declarations|::ReachedEntry],
     right_reached_count: u64,
     matched_index: u64
 ) -> u64
@@ -1898,14 +1923,14 @@ machine enqueue_new_reached_term(
     rewritten_term: u64,
     side: u8,
     proof_depth: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
@@ -1916,14 +1941,14 @@ machine enqueue_new_reached_term(
     ensures result.waiting_count <= waiting.length
     ensures result.remaining_steps == remaining_steps
 {
-    let rewritten_size: u64 = |ds|::local_term_size(nodes, node_count, rewritten_term);
-    let outcome: |ds|::FrontierExpandResult = match side == 0u8 {
+    let rewritten_size: u64 = |declarations|::local_term_size(nodes, node_count, rewritten_term);
+    let outcome: |declarations|::FrontierExpandResult = match side == 0u8 {
         true ->
             match left_reached_count < left_reached.length && waiting_count < waiting.length {
                 false ->
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1933,15 +1958,15 @@ machine enqueue_new_reached_term(
                         waiting_count: waiting_count
                     },
                 true -> {
-                    left_reached[left_reached_count] = |ds|::ReachedEntry { term: rewritten_term, proof_depth: proof_depth };
-                    waiting[waiting_count] = |ds|::WaitingEntry {
+                    left_reached[left_reached_count] = |declarations|::ReachedEntry { term: rewritten_term, proof_depth: proof_depth };
+                    waiting[waiting_count] = |declarations|::WaitingEntry {
                         term_size: rewritten_size,
                         side: 0u8,
                         reached_index: left_reached_count
                     };
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1955,9 +1980,9 @@ machine enqueue_new_reached_term(
         false ->
             match right_reached_count < right_reached.length && waiting_count < waiting.length {
                 false ->
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1967,15 +1992,15 @@ machine enqueue_new_reached_term(
                         waiting_count: waiting_count
                     },
                 true -> {
-                    right_reached[right_reached_count] = |ds|::ReachedEntry { term: rewritten_term, proof_depth: proof_depth };
-                    waiting[waiting_count] = |ds|::WaitingEntry {
+                    right_reached[right_reached_count] = |declarations|::ReachedEntry { term: rewritten_term, proof_depth: proof_depth };
+                    waiting[waiting_count] = |declarations|::WaitingEntry {
                         term_size: rewritten_size,
                         side: 1u8,
                         reached_index: right_reached_count
                     };
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -1993,7 +2018,7 @@ machine enqueue_new_reached_term(
 data SubtermStepOutcome [copy] {
     done: bool8;
     status: u8;
-    budget_limit: |ds|::BudgetLimitInfo;
+    budget_limit: |declarations|::BudgetLimitInfo;
     proof_steps_used: u64;
     met_term: u64;
     next_node_count: u64;
@@ -2012,16 +2037,16 @@ machine no_proof_frontier_result(
     right_reached_count: u64,
     waiting_count: u64,
     remaining_steps: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     ensures result.next_node_count == node_count
     ensures result.left_reached_count == left_reached_count
     ensures result.right_reached_count == right_reached_count
     ensures result.waiting_count == waiting_count
     ensures result.remaining_steps == remaining_steps
 {
-    |ds|::FrontierExpandResult {
-        status: |ds|::SEARCH_STATUS_NO_PROOF,
-        budget_limit: |ds|::no_budget_limit(),
+    |declarations|::FrontierExpandResult {
+        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+        budget_limit: |declarations|::no_budget_limit(),
         remaining_steps: remaining_steps,
         proof_steps_used: 0u64,
         next_node_count: node_count,
@@ -2035,25 +2060,25 @@ machine no_proof_frontier_result(
 machine expand_subterm_state_0(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    usable_rules: @[|ds|::EqualityRule],
+    usable_rules: @[|declarations|::EqualityRule],
     usable_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
-    frame: |ds|::SubtermWalkFrame,
+    frame: |declarations|::SubtermWalkFrame,
     current_node: |abstraction|::TermNode,
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     top_index: u64,
-    path: @mutable [|ds|::SurroundingFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     path_length: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
@@ -2065,7 +2090,7 @@ machine expand_subterm_state_0(
     requires license_count <= licenses.length
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |ds|::MAX_SAFE_U64
+    requires frame.depth < |declarations|::MAX_SAFE_U64
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -2082,7 +2107,7 @@ machine expand_subterm_state_0(
     ensures result.potential_drop >= 1u64
     ensures result.potential_drop <= remaining_potential
 {
-    let tried: |ds|::FrontierExpandResult = try_rules_at_focus_step(
+    let tried: |declarations|::FrontierExpandResult = try_rules_at_focus_step(
         nodes,
         node_count,
         usable_rules,
@@ -2107,7 +2132,7 @@ machine expand_subterm_state_0(
         remaining_steps,
         max_remaining_steps
     );
-    let outcome: SubtermStepOutcome = match tried.status == |ds|::SEARCH_STATUS_PROVED || tried.status == |ds|::SEARCH_STATUS_BUDGET {
+    let outcome: SubtermStepOutcome = match tried.status == |declarations|::SEARCH_STATUS_PROVED || tried.status == |declarations|::SEARCH_STATUS_BUDGET {
         true ->
             SubtermStepOutcome {
                 done: true,
@@ -2126,7 +2151,7 @@ machine expand_subterm_state_0(
             },
         false ->
             match (current_node.kind == |abstraction|::TERM_APPLY || current_node.kind == |abstraction|::TERM_LAMBDA) && top_index + 1u64 < walk_stack.length
-                    && path_length < path.length && frame.tree_depth < |ds|::MAX_TREE_DEPTH {
+                    && path_length < path.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
                 false ->
                     SubtermStepOutcome {
                         done: false,
@@ -2166,14 +2191,14 @@ machine expand_subterm_state_0(
                                 potential_drop: old_weight
                             },
                         true -> {
-                            path[path_length] = |ds|::SurroundingFrame { parent: frame.node, slot: 0u8, depth: frame.depth };
-                            walk_stack[top_index] = |ds|::SubtermWalkFrame {
+                            path[path_length] = |declarations|::SurroundingFrame { parent: frame.node, slot: 0u8, depth: frame.depth };
+                            walk_stack[top_index] = |declarations|::SubtermWalkFrame {
                                 node: frame.node,
                                 depth: frame.depth,
                                 tree_depth: frame.tree_depth,
                                 state: 1u8
                             };
-                            walk_stack[top_index + 1u64] = |ds|::SubtermWalkFrame {
+                            walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
                                 node: current_node.left,
                                 depth: frame.depth,
                                 tree_depth: frame.tree_depth + 1u64,
@@ -2204,11 +2229,11 @@ machine expand_subterm_state_0(
 
 machine expand_subterm_state_1(
     node_count: u64,
-    frame: |ds|::SubtermWalkFrame,
+    frame: |declarations|::SubtermWalkFrame,
     current_node: |abstraction|::TermNode,
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     top_index: u64,
-    path: @mutable [|ds|::SurroundingFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     path_length: u64,
     left_reached_count: u64,
     right_reached_count: u64,
@@ -2219,7 +2244,7 @@ machine expand_subterm_state_1(
 ) -> SubtermStepOutcome
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |ds|::MAX_SAFE_U64
+    requires frame.depth < |declarations|::MAX_SAFE_U64
     requires old_weight >= 1u64
     requires old_weight <= remaining_potential
     ensures result.next_node_count == node_count
@@ -2232,7 +2257,7 @@ machine expand_subterm_state_1(
     ensures result.potential_drop >= 1u64
     ensures result.potential_drop <= remaining_potential
 {
-    let outcome: SubtermStepOutcome = match path_length > 0u64 && top_index + 1u64 < walk_stack.length && frame.tree_depth < |ds|::MAX_TREE_DEPTH {
+    let outcome: SubtermStepOutcome = match path_length > 0u64 && top_index + 1u64 < walk_stack.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
         false -> {
             let popped_path: u64 = match path_length > 0u64 {
                 true -> path_length - 1u64,
@@ -2240,8 +2265,8 @@ machine expand_subterm_state_1(
             };
             SubtermStepOutcome {
                 done: false,
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 proof_steps_used: 0u64,
                 met_term: |abstraction|::NO_TERM,
                 next_node_count: node_count,
@@ -2260,8 +2285,8 @@ machine expand_subterm_state_1(
                 false ->
                     SubtermStepOutcome {
                         done: true,
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         proof_steps_used: 0u64,
                         met_term: |abstraction|::NO_TERM,
                         next_node_count: node_count,
@@ -2278,14 +2303,14 @@ machine expand_subterm_state_1(
                         true -> frame.depth + 1u64,
                         false -> frame.depth
                     };
-                    path[path_length - 1u64] = |ds|::SurroundingFrame { parent: frame.node, slot: 1u8, depth: frame.depth };
-                    walk_stack[top_index] = |ds|::SubtermWalkFrame {
+                    path[path_length - 1u64] = |declarations|::SurroundingFrame { parent: frame.node, slot: 1u8, depth: frame.depth };
+                    walk_stack[top_index] = |declarations|::SubtermWalkFrame {
                         node: frame.node,
                         depth: frame.depth,
                         tree_depth: frame.tree_depth,
                         state: 2u8
                     };
-                    walk_stack[top_index + 1u64] = |ds|::SubtermWalkFrame {
+                    walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
                         node: current_node.right,
                         depth: right_depth,
                         tree_depth: frame.tree_depth + 1u64,
@@ -2293,8 +2318,8 @@ machine expand_subterm_state_1(
                     };
                     SubtermStepOutcome {
                         done: false,
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         proof_steps_used: 0u64,
                         met_term: |abstraction|::NO_TERM,
                         next_node_count: node_count,
@@ -2316,25 +2341,25 @@ machine expand_subterm_state_1(
 machine expand_subterm_step_dispatch(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    usable_rules: @[|ds|::EqualityRule],
+    usable_rules: @[|declarations|::EqualityRule],
     usable_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
-    frame: |ds|::SubtermWalkFrame,
+    frame: |declarations|::SubtermWalkFrame,
     current_node: |abstraction|::TermNode,
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     top_index: u64,
-    path: @mutable [|ds|::SurroundingFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     path_length: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
@@ -2346,7 +2371,7 @@ machine expand_subterm_step_dispatch(
     requires license_count <= licenses.length
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |ds|::MAX_SAFE_U64
+    requires frame.depth < |declarations|::MAX_SAFE_U64
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -2363,105 +2388,103 @@ machine expand_subterm_step_dispatch(
     ensures result.potential_drop >= 1u64
     ensures result.potential_drop <= remaining_potential
 {
-    let outcome: SubtermStepOutcome = match frame.state == 0u8 {
-        true ->
-            expand_subterm_state_0(
-                nodes,
+    let outcome: SubtermStepOutcome = match frame.
+    state == 0u8 {
+        true -> expand_subterm_state_0(
+            nodes,
+            node_count,
+            usable_rules,
+            usable_count,
+            licenses,
+            license_count,
+            canonical_right,
+            right_term,
+            side,
+            base_depth,
+            frame,
+            current_node,
+            walk_stack,
+            top_index,
+            path,
+            path_length,
+            left_reached,
+            left_reached_count,
+            right_reached,
+            right_reached_count,
+            waiting,
+            waiting_count,
+            remaining_steps,
+            max_remaining_steps,
+            old_weight,
+            remaining_potential
+        ), false -> match frame.
+        state == 1u8 {
+            true -> expand_subterm_state_1(
                 node_count,
-                usable_rules,
-                usable_count,
-                licenses,
-                license_count,
-                canonical_right,
-                right_term,
-                side,
-                base_depth,
                 frame,
                 current_node,
                 walk_stack,
                 top_index,
                 path,
                 path_length,
-                left_reached,
                 left_reached_count,
-                right_reached,
                 right_reached_count,
-                waiting,
                 waiting_count,
                 remaining_steps,
-                max_remaining_steps,
                 old_weight,
                 remaining_potential
-            ),
-        false ->
-            match frame.state == 1u8 {
-                true ->
-                    expand_subterm_state_1(
-                        node_count,
-                        frame,
-                        current_node,
-                        walk_stack,
-                        top_index,
-                        path,
-                        path_length,
-                        left_reached_count,
-                        right_reached_count,
-                        waiting_count,
-                        remaining_steps,
-                        old_weight,
-                        remaining_potential
-                    ),
-                false -> {
-                    let popped_path: u64 = match path_length > 0u64 {
-                        true -> path_length - 1u64,
-                        false -> 0u64
-                    };
-                    SubtermStepOutcome {
-                        done: false,
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
-                        proof_steps_used: 0u64,
-                        met_term: |abstraction|::NO_TERM,
-                        next_node_count: node_count,
-                        next_walk_count: top_index,
-                        next_path_length: popped_path,
-                        next_left_reached: left_reached_count,
-                        next_right_reached: right_reached_count,
-                        next_waiting: waiting_count,
-                        next_remaining_steps: remaining_steps,
-                        potential_drop: old_weight
-                    }
+            ), false -> {
+                let popped_path: u64 = match path_length > 0u64 {
+                    true -> path_length - 1u64,
+                    false -> 0u64
+                };
+                SubtermStepOutcome {
+                    done: false,
+                    status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                    budget_limit: |declarations|::no_budget_limit(),
+                    proof_steps_used: 0u64,
+                    met_term: |abstraction|::NO_TERM,
+                    next_node_count: node_count,
+                    next_walk_count: top_index,
+                    next_path_length: popped_path,
+                    next_left_reached: left_reached_count,
+                    next_right_reached: right_reached_count,
+                    next_waiting: waiting_count,
+                    next_remaining_steps: remaining_steps,
+                    potential_drop: old_weight
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
 machine expand_subterms_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    usable_rules: @[|ds|::EqualityRule],
+    usable_rules: @[|declarations|::EqualityRule],
     usable_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
     side: u8,
     base_depth: u64,
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     walk_count: u64,
-    path: @mutable [|ds|::SurroundingFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     path_length: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
     remaining_potential: u64
-) -> |ds|::FrontierExpandResult
+) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
     requires license_count <= licenses.length
@@ -2478,11 +2501,11 @@ machine expand_subterms_step(
     ensures result.remaining_steps <= max_remaining_steps
     terminates by remaining_potential
 {
-    let selected_outcome: |ds|::FrontierExpandResult = match walk_count == 0u64 {
+    let selected_outcome: |declarations|::FrontierExpandResult = match walk_count == 0u64 {
         true ->
-            |ds|::FrontierExpandResult {
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::FrontierExpandResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: remaining_steps,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -2493,12 +2516,12 @@ machine expand_subterms_step(
             },
         false -> {
             let top_index: u64 = walk_count - 1u64;
-            let frame: |ds|::SubtermWalkFrame = walk_stack[top_index];
-            match frame.node < node_count && frame.tree_depth <= |ds|::MAX_TREE_DEPTH && frame.depth < |ds|::MAX_SAFE_U64 {
+            let frame: |declarations|::SubtermWalkFrame = walk_stack[top_index];
+            match frame.node < node_count && frame.tree_depth <= |declarations|::MAX_TREE_DEPTH && frame.depth < |declarations|::MAX_SAFE_U64 {
                 false ->
-                    |ds|::FrontierExpandResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::FrontierExpandResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -2511,9 +2534,9 @@ machine expand_subterms_step(
                     let old_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, frame.state);
                     match old_weight <= remaining_potential {
                         false ->
-                            |ds|::FrontierExpandResult {
-                                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                budget_limit: |ds|::no_budget_limit(),
+                            |declarations|::FrontierExpandResult {
+                                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                budget_limit: |declarations|::no_budget_limit(),
                                 remaining_steps: remaining_steps,
                                 proof_steps_used: 0u64,
                                 next_node_count: node_count,
@@ -2554,7 +2577,7 @@ machine expand_subterms_step(
                             );
                             match outcome.done {
                                 true ->
-                                    |ds|::FrontierExpandResult {
+                                    |declarations|::FrontierExpandResult {
                                         status: outcome.status,
                                         budget_limit: outcome.budget_limit,
                                         remaining_steps: outcome.next_remaining_steps,
@@ -2604,23 +2627,23 @@ machine expand_subterms_step(
 machine search_frontier_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    usable_rules: @[|ds|::EqualityRule],
+    usable_rules: @[|declarations|::EqualityRule],
     usable_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     canonical_right: u64,
     right_term: u64,
-    left_reached: @mutable [|ds|::ReachedEntry],
+    left_reached: @mutable [|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @mutable [|ds|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
     right_reached_count: u64,
-    waiting: @mutable [|ds|::WaitingEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     remaining_steps: u64,
     remaining_frontier_pops: u64
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
     requires license_count <= licenses.length
@@ -2631,11 +2654,11 @@ machine search_frontier_step(
     ensures result.next_node_count <= nodes.length
     terminates by remaining_frontier_pops
 {
-    let outcome: |ds|::EqualitySearchResult = match waiting_count == 0u64 || remaining_frontier_pops == 0u64 {
+    let outcome: |declarations|::EqualitySearchResult = match waiting_count == 0u64 || remaining_frontier_pops == 0u64 {
         true ->
-            |ds|::EqualitySearchResult {
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: remaining_steps,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -2643,12 +2666,12 @@ machine search_frontier_step(
             },
         false -> {
             let best_index: u64 = find_min_waiting_step(@waiting[..], waiting_count, 1u64, 0u64);
-            let popped: |ds|::WaitingEntry = waiting[best_index];
+            let popped: |declarations|::WaitingEntry = waiting[best_index];
             let last_index: u64 = waiting_count - 1u64;
-            let last_entry: |ds|::WaitingEntry = waiting[last_index];
+            let last_entry: |declarations|::WaitingEntry = waiting[last_index];
             waiting[best_index] = last_entry;
             let next_waiting_count: u64 = last_index;
-            let selected_entry: |ds|::ReachedEntry = read_selected_reached(
+            let selected_entry: |declarations|::ReachedEntry = read_selected_reached(
                 popped.side,
                 @left_reached[..],
                 left_reached_count,
@@ -2656,13 +2679,13 @@ machine search_frontier_step(
                 right_reached_count,
                 popped.reached_index
             );
-            walk_stack[0u64] = |ds|::SubtermWalkFrame {
+            walk_stack[0u64] = |declarations|::SubtermWalkFrame {
                 node: selected_entry.term,
                 depth: 0u64,
                 tree_depth: 0u64,
                 state: 0u8
             };
-            let expanded: |ds|::FrontierExpandResult = expand_subterms_step(
+            let expanded: |declarations|::FrontierExpandResult = expand_subterms_step(
                 nodes,
                 node_count,
                 usable_rules,
@@ -2687,9 +2710,9 @@ machine search_frontier_step(
                 remaining_steps,
                 |abstraction|::postorder_weight(0u64, 0u8)
             );
-            match expanded.status == |ds|::SEARCH_STATUS_PROVED || expanded.status == |ds|::SEARCH_STATUS_BUDGET {
+            match expanded.status == |declarations|::SEARCH_STATUS_PROVED || expanded.status == |declarations|::SEARCH_STATUS_BUDGET {
                 true ->
-                    |ds|::EqualitySearchResult {
+                    |declarations|::EqualitySearchResult {
                         status: expanded.status,
                         budget_limit: expanded.budget_limit,
                         remaining_steps: expanded.remaining_steps,
@@ -2726,25 +2749,25 @@ machine search_frontier_step(
 
 machine read_selected_reached(
     side: u8,
-    left_reached: @[|ds|::ReachedEntry],
+    left_reached: @[|declarations|::ReachedEntry],
     left_reached_count: u64,
-    right_reached: @[|ds|::ReachedEntry],
+    right_reached: @[|declarations|::ReachedEntry],
     right_reached_count: u64,
     reached_index: u64
-) -> |ds|::ReachedEntry
+) -> |declarations|::ReachedEntry
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
 {
-    let outcome: |ds|::ReachedEntry = match side == 0u8 {
+    let outcome: |declarations|::ReachedEntry = match side == 0u8 {
         true ->
             match reached_index < left_reached_count {
                 true -> left_reached[reached_index],
-                false -> |ds|::ReachedEntry { term: |abstraction|::NO_TERM, proof_depth: 0u64 }
+                false -> |declarations|::ReachedEntry { term: |abstraction|::NO_TERM, proof_depth: 0u64 }
             },
         false ->
             match reached_index < right_reached_count {
                 true -> right_reached[reached_index],
-                false -> |ds|::ReachedEntry { term: |abstraction|::NO_TERM, proof_depth: 0u64 }
+                false -> |declarations|::ReachedEntry { term: |abstraction|::NO_TERM, proof_depth: 0u64 }
             }
     };
     outcome
@@ -2757,31 +2780,37 @@ public machine search_equality_bounded_slice(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64,
-    usable_rules: @mutable [|ds|::EqualityRule],
-    left_reached: @mutable [|ds|::ReachedEntry],
-    right_reached: @mutable [|ds|::ReachedEntry],
-    waiting: @mutable [|ds|::WaitingEntry],
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    usable_rules: @mutable [|declarations|::EqualityRule],
+    left_reached: @mutable [|declarations|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64],
     max_frontier_pops: u64
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
     let _unused_carrier: u64 = carrier;
-    let outcome: |ds|::EqualitySearchResult = match |ds|::local_structurally_equal_shifted(@nodes[..], node_count, left_term, right_term, 0u64) {
+    let outcome: |declarations|::EqualitySearchResult = match |declarations|::local_structurally_equal_shifted(
+            @nodes[..],
+            node_count,
+            left_term,
+            right_term,
+            0u64
+        ) {
         true ->
-            |ds|::EqualitySearchResult {
-                status: |ds|::SEARCH_STATUS_PROVED,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_PROVED,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: search_steps,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -2804,63 +2833,63 @@ public machine search_equality_bounded_slice(
                 left_term,
                 operands_buffer
             );
-            let after_canon_len: u64 = canon_left.next_len;
-            let closed_by_ac: bool8 = license_count > 0u64 && canon_right.ok && canon_left.ok && |ds|::local_structurally_equal_shifted(
+            let after_canon_length: u64 = canon_left.next_len;
+            let closed_by_ac: bool8 = license_count > 0u64 && canon_right.ok && canon_left.ok && |declarations|::local_structurally_equal_shifted(
                 @nodes[..],
-                after_canon_len,
+                after_canon_length,
                 canon_left.handle,
                 canon_right.handle,
                 0u64
             );
             match closed_by_ac {
                 true ->
-                    |ds|::EqualitySearchResult {
-                        status: |ds|::SEARCH_STATUS_PROVED,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::EqualitySearchResult {
+                        status: |declarations|::SEARCH_STATUS_PROVED,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: search_steps,
                         proof_steps_used: 1u64,
-                        next_node_count: after_canon_len,
+                        next_node_count: after_canon_length,
                         met_term: canon_left.handle
                     },
                 false ->
                     match left_reached.length == 0u64 || right_reached.length == 0u64 || waiting.length < 2u64 || walk_stack.length == 0u64 {
                         true ->
-                            |ds|::EqualitySearchResult {
-                                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                budget_limit: |ds|::no_budget_limit(),
+                            |declarations|::EqualitySearchResult {
+                                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                budget_limit: |declarations|::no_budget_limit(),
                                 remaining_steps: search_steps,
                                 proof_steps_used: 0u64,
-                                next_node_count: after_canon_len,
+                                next_node_count: after_canon_length,
                                 met_term: |abstraction|::NO_TERM
                             },
                         false -> {
-                            let usable_count: u64 = build_usable_rules_step(@nodes[..], after_canon_len, citations, citation_count, 0u64, usable_rules, 0u64);
+                            let usable_count: u64 = build_usable_rules_step(@nodes[..], after_canon_length, citations, citation_count, 0u64, usable_rules, 0u64);
                             match usable_count == 0u64 {
                                 true ->
-                                    |ds|::EqualitySearchResult {
-                                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                        budget_limit: |ds|::no_budget_limit(),
+                                    |declarations|::EqualitySearchResult {
+                                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                        budget_limit: |declarations|::no_budget_limit(),
                                         remaining_steps: search_steps,
                                         proof_steps_used: 0u64,
-                                        next_node_count: after_canon_len,
+                                        next_node_count: after_canon_length,
                                         met_term: |abstraction|::NO_TERM
                                     },
                                 false -> {
-                                    left_reached[0u64] = |ds|::ReachedEntry { term: left_term, proof_depth: 0u64 };
-                                    right_reached[0u64] = |ds|::ReachedEntry { term: right_term, proof_depth: 0u64 };
-                                    waiting[0u64] = |ds|::WaitingEntry {
-                                        term_size: |ds|::local_term_size(@nodes[..], after_canon_len, left_term),
+                                    left_reached[0u64] = |declarations|::ReachedEntry { term: left_term, proof_depth: 0u64 };
+                                    right_reached[0u64] = |declarations|::ReachedEntry { term: right_term, proof_depth: 0u64 };
+                                    waiting[0u64] = |declarations|::WaitingEntry {
+                                        term_size: |declarations|::local_term_size(@nodes[..], after_canon_length, left_term),
                                         side: 0u8,
                                         reached_index: 0u64
                                     };
-                                    waiting[1u64] = |ds|::WaitingEntry {
-                                        term_size: |ds|::local_term_size(@nodes[..], after_canon_len, right_term),
+                                    waiting[1u64] = |declarations|::WaitingEntry {
+                                        term_size: |declarations|::local_term_size(@nodes[..], after_canon_length, right_term),
                                         side: 1u8,
                                         reached_index: 0u64
                                     };
                                     search_frontier_step(
                                         nodes,
-                                        after_canon_len,
+                                        after_canon_length,
                                         @usable_rules[..],
                                         usable_count,
                                         licenses,
@@ -2895,23 +2924,23 @@ public machine run_search_equality_local(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
-    mutable usable_rules: [|ds|::EqualityRule; 64];
-    mutable left_reached: [|ds|::ReachedEntry; 64];
-    mutable right_reached: [|ds|::ReachedEntry; 64];
-    mutable waiting: [|ds|::WaitingEntry; 128];
-    mutable walk_stack: [|ds|::SubtermWalkFrame; 32];
-    mutable path: [|ds|::SurroundingFrame; 32];
+    mutable usable_rules: [|declarations|::EqualityRule; 64];
+    mutable left_reached: [|declarations|::ReachedEntry; 64];
+    mutable right_reached: [|declarations|::ReachedEntry; 64];
+    mutable waiting: [|declarations|::WaitingEntry; 128];
+    mutable walk_stack: [|declarations|::SubtermWalkFrame; 32];
+    mutable path: [|declarations|::SurroundingFrame; 32];
     mutable operands_buffer: [u64; 32];
     search_equality_bounded_slice(
         nodes,
@@ -2942,19 +2971,19 @@ public machine run_search_equality_local(
 machine settle_term_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     current_term: u64,
     steps_taken: u64,
     remaining_steps: u64,
     arena_ceiling: u64,
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires license_count <= licenses.length
@@ -2962,11 +2991,11 @@ machine settle_term_step(
     ensures result.remaining_steps <= remaining_steps
     terminates by remaining_steps
 {
-    let outcome: |ds|::EqualitySearchResult = match node_count > arena_ceiling {
+    let outcome: |declarations|::EqualitySearchResult = match node_count > arena_ceiling {
         true ->
-            |ds|::EqualitySearchResult {
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: remaining_steps,
                 proof_steps_used: steps_taken,
                 next_node_count: node_count,
@@ -2985,10 +3014,10 @@ machine settle_term_step(
                 true -> arranged.handle,
                 false -> current_term
             };
-            let arranged_len: u64 = arranged.next_len;
-            let rewrite_match: |ds|::RewriteMatch = find_first_rewrite_slice(
+            let arranged_length: u64 = arranged.next_len;
+            let rewrite_match: |declarations|::RewriteMatch = find_first_rewrite_slice(
                 @nodes[..],
-                arranged_len,
+                arranged_length,
                 rules,
                 rule_count,
                 arranged_term,
@@ -2997,40 +3026,40 @@ machine settle_term_step(
             );
             match !rewrite_match.found || !(rewrite_match.rule_index < rule_count) {
                 true ->
-                    |ds|::EqualitySearchResult {
-                        status: |ds|::SEARCH_STATUS_PROVED,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::EqualitySearchResult {
+                        status: |declarations|::SEARCH_STATUS_PROVED,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: steps_taken,
-                        next_node_count: arranged_len,
+                        next_node_count: arranged_length,
                         met_term: arranged_term
                     },
                 false ->
                     match remaining_steps == 0u64 {
                         true ->
-                            |ds|::EqualitySearchResult {
-                                status: |ds|::SEARCH_STATUS_BUDGET,
-                                budget_limit: |ds|::search_steps_budget_limit(),
+                            |declarations|::EqualitySearchResult {
+                                status: |declarations|::SEARCH_STATUS_BUDGET,
+                                budget_limit: |declarations|::search_steps_budget_limit(),
                                 remaining_steps: 0u64,
                                 proof_steps_used: steps_taken,
-                                next_node_count: arranged_len,
+                                next_node_count: arranged_length,
                                 met_term: arranged_term
                             },
                         false ->
                             match rewrite_match.slot_count <= slots_buffer.length {
                                 false ->
-                                    |ds|::EqualitySearchResult {
-                                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                        budget_limit: |ds|::no_budget_limit(),
+                                    |declarations|::EqualitySearchResult {
+                                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                        budget_limit: |declarations|::no_budget_limit(),
                                         remaining_steps: remaining_steps - 1u64,
                                         proof_steps_used: steps_taken,
-                                        next_node_count: arranged_len,
+                                        next_node_count: arranged_length,
                                         met_term: arranged_term
                                     },
                                 true -> {
                                     let rewritten: |abstraction|::ArenaWriteResult = apply_slot_rewrite_slice(
                                         nodes,
-                                        arranged_len,
+                                        arranged_length,
                                         arranged_term,
                                         @slots_buffer[..],
                                         rewrite_match.slot_count,
@@ -3039,16 +3068,16 @@ machine settle_term_step(
                                     );
                                     match rewritten.ok {
                                         false ->
-                                            |ds|::EqualitySearchResult {
-                                                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                                budget_limit: |ds|::no_budget_limit(),
+                                            |declarations|::EqualitySearchResult {
+                                                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                                budget_limit: |declarations|::no_budget_limit(),
                                                 remaining_steps: remaining_steps - 1u64,
                                                 proof_steps_used: steps_taken,
-                                                next_node_count: arranged_len,
+                                                next_node_count: arranged_length,
                                                 met_term: arranged_term
                                             },
                                         true -> {
-                                            let next_steps_taken: u64 = match steps_taken < |ds|::MAX_SAFE_U64 {
+                                            let next_steps_taken: u64 = match steps_taken < |declarations|::MAX_SAFE_U64 {
                                                 true -> steps_taken + 1u64,
                                                 false -> steps_taken
                                             };
@@ -3083,29 +3112,29 @@ machine settle_term_step(
 public machine settle_term_with_rules_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     start_term: u64,
     remaining_steps: u64,
     arena_ceiling: u64,
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
     ensures result.remaining_steps <= remaining_steps
 {
-    let outcome: |ds|::EqualitySearchResult = match slots_buffer.length == 0u64 || walk_stack.length == 0u64 {
+    let outcome: |declarations|::EqualitySearchResult = match slots_buffer.length == 0u64 || walk_stack.length == 0u64 {
         true ->
-            |ds|::EqualitySearchResult {
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: remaining_steps,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -3133,10 +3162,10 @@ public machine settle_term_with_rules_slice(
 }
 
 machine copy_stated_to_queue_step(
-    stated: @[|ds|::EqualityRule],
+    stated: @[|declarations|::EqualityRule],
     stated_count: u64,
     stated_index: u64,
-    queue: @mutable [|ds|::EqualityRule],
+    queue: @mutable [|declarations|::EqualityRule],
     queue_tail: u64
 ) -> u64
     requires stated_count <= stated.length
@@ -3163,12 +3192,12 @@ data PartitionRulesResult [copy] {
 machine partition_overlapping_rules_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    new_rule: |ds|::EqualityRule,
-    rules: @mutable [|ds|::EqualityRule],
+    new_rule: |declarations|::EqualityRule,
+    rules: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
     scan_index: u64,
     kept_count: u64,
-    queue: @mutable [|ds|::EqualityRule],
+    queue: @mutable [|declarations|::EqualityRule],
     queue_tail: u64
 ) -> PartitionRulesResult
     requires node_count <= nodes.length
@@ -3183,13 +3212,9 @@ machine partition_overlapping_rules_step(
     let outcome: PartitionRulesResult = match scan_index < rule_count {
         false -> PartitionRulesResult { kept_count: kept_count, queue_tail: queue_tail },
         true -> {
-            let known: |ds|::EqualityRule = rules[scan_index];
-            let overlaps: bool8 = |ds|::local_structurally_equal_shifted(nodes, node_count, known.from_term, new_rule.from_term, 0u64) || occurs_proper_subterm(
-                nodes,
-                node_count,
-                new_rule.from_term,
-                known.from_term
-            );
+            let known: |declarations|::EqualityRule = rules[scan_index];
+            let overlaps: bool8 = |declarations|::local_structurally_equal_shifted(nodes, node_count, known.from_term, new_rule.from_term, 0u64)
+                || occurs_proper_subterm(nodes, node_count, new_rule.from_term, known.from_term);
             match overlaps {
                 true ->
                     match queue_tail < queue.length {
@@ -3222,7 +3247,7 @@ machine partition_overlapping_rules_step(
 
 data SettledPairOutcome [copy] {
     failed: bool8;
-    early: |ds|::CompletionStepResult;
+    early: |declarations|::CompletionStepResult;
     next_node_count: u64;
     remaining_steps: u64;
     left_met: u64;
@@ -3232,18 +3257,18 @@ data SettledPairOutcome [copy] {
 machine settle_completion_equality(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    equality: |ds|::EqualityRule,
+    equality: |declarations|::EqualityRule,
     next_head: u64,
     queue_tail: u64,
     steps_after_pop: u64,
     arena_ceiling: u64,
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64]
 ) -> SettledPairOutcome
     requires node_count <= nodes.length
@@ -3255,7 +3280,7 @@ machine settle_completion_equality(
     ensures result.next_node_count <= nodes.length
     ensures result.remaining_steps <= steps_after_pop
 {
-    let settled_right: |ds|::EqualitySearchResult = settle_term_with_rules_slice(
+    let settled_right: |declarations|::EqualitySearchResult = settle_term_with_rules_slice(
         nodes,
         node_count,
         rules,
@@ -3270,11 +3295,11 @@ machine settle_completion_equality(
         path,
         operands_buffer
     );
-    let outcome: SettledPairOutcome = match settled_right.status != |ds|::SEARCH_STATUS_PROVED {
+    let outcome: SettledPairOutcome = match settled_right.status != |declarations|::SEARCH_STATUS_PROVED {
         true ->
             SettledPairOutcome {
                 failed: true,
-                early: |ds|::CompletionStepResult {
+                early: |declarations|::CompletionStepResult {
                     status: settled_right.status,
                     budget_limit: settled_right.budget_limit,
                     remaining_steps: settled_right.remaining_steps,
@@ -3289,7 +3314,7 @@ machine settle_completion_equality(
                 right_met: |abstraction|::NO_TERM
             },
         false -> {
-            let settled_left: |ds|::EqualitySearchResult = settle_term_with_rules_slice(
+            let settled_left: |declarations|::EqualitySearchResult = settle_term_with_rules_slice(
                 nodes,
                 settled_right.next_node_count,
                 rules,
@@ -3305,8 +3330,8 @@ machine settle_completion_equality(
                 operands_buffer
             );
             SettledPairOutcome {
-                failed: settled_left.status != |ds|::SEARCH_STATUS_PROVED,
-                early: |ds|::CompletionStepResult {
+                failed: settled_left.status != |declarations|::SEARCH_STATUS_PROVED,
+                early: |declarations|::CompletionStepResult {
                     status: settled_left.status,
                     budget_limit: settled_left.budget_limit,
                     remaining_steps: settled_left.remaining_steps,
@@ -3328,22 +3353,22 @@ machine settle_completion_equality(
 machine completion_loop_step(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    queue: @mutable [|ds|::EqualityRule],
+    queue: @mutable [|declarations|::EqualityRule],
     queue_head: u64,
     queue_tail: u64,
-    rules: @mutable [|ds|::EqualityRule],
+    rules: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
     arena_ceiling: u64,
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
-    order_stack: @mutable [|ds|::OrderPair],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
+    order_stack: @mutable [|declarations|::OrderPair],
     operands_buffer: @mutable [u64]
-) -> |ds|::CompletionStepResult
+) -> |declarations|::CompletionStepResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     requires queue_tail <= queue.length
@@ -3355,11 +3380,11 @@ machine completion_loop_step(
     ensures result.remaining_steps <= max_remaining_steps
     terminates by remaining_steps
 {
-    let outcome: |ds|::CompletionStepResult = match queue_head == queue_tail {
+    let outcome: |declarations|::CompletionStepResult = match queue_head == queue_tail {
         true ->
-            |ds|::CompletionStepResult {
-                status: |ds|::SEARCH_STATUS_PROVED,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::CompletionStepResult {
+                status: |declarations|::SEARCH_STATUS_PROVED,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: remaining_steps,
                 next_node_count: node_count,
                 queue_head: queue_head,
@@ -3369,9 +3394,9 @@ machine completion_loop_step(
         false ->
             match remaining_steps == 0u64 {
                 true ->
-                    |ds|::CompletionStepResult {
-                        status: |ds|::SEARCH_STATUS_BUDGET,
-                        budget_limit: |ds|::search_steps_budget_limit(),
+                    |declarations|::CompletionStepResult {
+                        status: |declarations|::SEARCH_STATUS_BUDGET,
+                        budget_limit: |declarations|::search_steps_budget_limit(),
                         remaining_steps: 0u64,
                         next_node_count: node_count,
                         queue_head: queue_head,
@@ -3379,7 +3404,7 @@ machine completion_loop_step(
                         rule_count: rule_count
                     },
                 false -> {
-                    let equality: |ds|::EqualityRule = queue[queue_head];
+                    let equality: |declarations|::EqualityRule = queue[queue_head];
                     let next_head: u64 = queue_head + 1u64;
                     let steps_after_pop: u64 = remaining_steps - 1u64;
                     let settled: SettledPairOutcome = settle_completion_equality(
@@ -3402,12 +3427,12 @@ machine completion_loop_step(
                     match settled.failed {
                         true -> settled.early,
                         false -> {
-                            let after_settle_len: u64 = settled.next_node_count;
-                            match |ds|::local_structurally_equal_shifted(@nodes[..], after_settle_len, settled.left_met, settled.right_met, 0u64) {
+                            let after_settle_length: u64 = settled.next_node_count;
+                            match |declarations|::local_structurally_equal_shifted(@nodes[..], after_settle_length, settled.left_met, settled.right_met, 0u64) {
                                 true ->
                                     completion_loop_step(
                                         nodes,
-                                        after_settle_len,
+                                        after_settle_length,
                                         licenses,
                                         license_count,
                                         queue,
@@ -3427,12 +3452,12 @@ machine completion_loop_step(
                                 false -> {
                                     let orient_reversed: bool8 = is_larger_term_slice(
                                         @nodes[..],
-                                        after_settle_len,
+                                        after_settle_length,
                                         settled.right_met,
                                         settled.left_met,
                                         order_stack
                                     );
-                                    let oriented_rule: |ds|::EqualityRule = orient_equality_rule(
+                                    let oriented_rule: |declarations|::EqualityRule = orient_equality_rule(
                                         equality.carrier,
                                         settled.left_met,
                                         settled.right_met,
@@ -3441,7 +3466,7 @@ machine completion_loop_step(
                                     );
                                     let partitioned: PartitionRulesResult = partition_overlapping_rules_step(
                                         @nodes[..],
-                                        after_settle_len,
+                                        after_settle_length,
                                         oriented_rule,
                                         rules,
                                         rule_count,
@@ -3453,11 +3478,11 @@ machine completion_loop_step(
                                     let next_rule_count: u64 = maybe_append_oriented_rule(rules, partitioned.kept_count, oriented_rule);
                                     match next_head <= partitioned.queue_tail {
                                         false ->
-                                            |ds|::CompletionStepResult {
-                                                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                                budget_limit: |ds|::no_budget_limit(),
+                                            |declarations|::CompletionStepResult {
+                                                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                                budget_limit: |declarations|::no_budget_limit(),
                                                 remaining_steps: settled.remaining_steps,
-                                                next_node_count: after_settle_len,
+                                                next_node_count: after_settle_length,
                                                 queue_head: next_head,
                                                 queue_tail: partitioned.queue_tail,
                                                 rule_count: next_rule_count
@@ -3465,7 +3490,7 @@ machine completion_loop_step(
                                         true ->
                                             completion_loop_step(
                                                 nodes,
-                                                after_settle_len,
+                                                after_settle_length,
                                                 licenses,
                                                 license_count,
                                                 queue,
@@ -3499,15 +3524,15 @@ machine orient_equality_rule(
     right_term: u64,
     proof_id: u64,
     reversed: bool8
-) -> |ds|::EqualityRule {
+) -> |declarations|::EqualityRule {
     transition reversed {
-        true -> |ds|::EqualityRule {
+        true -> |declarations|::EqualityRule {
                 carrier: carrier,
                 from_term: right_term,
                 to_term: left_term,
                 proof_id: proof_id
             },
-        false -> |ds|::EqualityRule {
+        false -> |declarations|::EqualityRule {
                 carrier: carrier,
                 from_term: left_term,
                 to_term: right_term,
@@ -3517,9 +3542,9 @@ machine orient_equality_rule(
 }
 
 machine maybe_append_oriented_rule(
-    rules: @mutable [|ds|::EqualityRule],
+    rules: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
-    new_rule: |ds|::EqualityRule
+    new_rule: |declarations|::EqualityRule
 ) -> u64
     requires rule_count <= rules.length
     ensures result <= rules.length
@@ -3541,30 +3566,31 @@ public machine complete_equality_bounded_slice(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    stated: @[|ds|::EqualityRule],
+    stated: @[|declarations|::EqualityRule],
     stated_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64,
-    queue: @mutable [|ds|::EqualityRule],
-    rules: @mutable [|ds|::EqualityRule],
+    queue: @mutable [|declarations|::EqualityRule],
+    rules: @mutable [|declarations|::EqualityRule],
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
-    order_stack: @mutable [|ds|::OrderPair],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
+    order_stack: @mutable [|declarations|::OrderPair],
     operands_buffer: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
     let _unused_carrier: u64 = carrier;
-    let outcome: |ds|::EqualitySearchResult = match stated_count > queue.length || slots_buffer.length == 0u64 || walk_stack.length == 0u64 || order_stack.length == 0u64 {
+    let outcome: |declarations|::EqualitySearchResult = match stated_count > queue.length || slots_buffer.length == 0u64 || walk_stack.length == 0u64
+            || order_stack.length == 0u64 {
         true ->
-            |ds|::EqualitySearchResult {
-                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                budget_limit: |ds|::no_budget_limit(),
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
                 remaining_steps: search_steps,
                 proof_steps_used: 0u64,
                 next_node_count: node_count,
@@ -3572,11 +3598,11 @@ public machine complete_equality_bounded_slice(
             },
         false -> {
             let initial_tail: u64 = copy_stated_to_queue_step(stated, stated_count, 0u64, queue, 0u64);
-            let arena_ceiling: u64 = match node_count <= |ds|::MAX_SAFE_U64 {
-                true -> node_count + |ds|::COMPLETION_TERM_CEILING,
+            let arena_ceiling: u64 = match node_count <= |declarations|::MAX_SAFE_U64 {
+                true -> node_count + |declarations|::COMPLETION_TERM_CEILING,
                 false -> nodes.length
             };
-            let built: |ds|::CompletionStepResult = completion_loop_step(
+            let built: |declarations|::CompletionStepResult = completion_loop_step(
                 nodes,
                 node_count,
                 licenses,
@@ -3595,9 +3621,9 @@ public machine complete_equality_bounded_slice(
                 order_stack,
                 operands_buffer
             );
-            match built.status != |ds|::SEARCH_STATUS_PROVED {
+            match built.status != |declarations|::SEARCH_STATUS_PROVED {
                 true ->
-                    |ds|::EqualitySearchResult {
+                    |declarations|::EqualitySearchResult {
                         status: built.status,
                         budget_limit: built.budget_limit,
                         remaining_steps: built.remaining_steps,
@@ -3606,7 +3632,7 @@ public machine complete_equality_bounded_slice(
                         met_term: |abstraction|::NO_TERM
                     },
                 false -> {
-                    let settled_left: |ds|::EqualitySearchResult = settle_term_with_rules_slice(
+                    let settled_left: |declarations|::EqualitySearchResult = settle_term_with_rules_slice(
                         nodes,
                         built.next_node_count,
                         @rules[..],
@@ -3621,10 +3647,10 @@ public machine complete_equality_bounded_slice(
                         path,
                         operands_buffer
                     );
-                    match settled_left.status != |ds|::SEARCH_STATUS_PROVED {
+                    match settled_left.status != |declarations|::SEARCH_STATUS_PROVED {
                         true -> settled_left,
                         false -> {
-                            let settled_right: |ds|::EqualitySearchResult = settle_term_with_rules_slice(
+                            let settled_right: |declarations|::EqualitySearchResult = settle_term_with_rules_slice(
                                 nodes,
                                 settled_left.next_node_count,
                                 @rules[..],
@@ -3639,10 +3665,10 @@ public machine complete_equality_bounded_slice(
                                 path,
                                 operands_buffer
                             );
-                            match settled_right.status != |ds|::SEARCH_STATUS_PROVED {
+                            match settled_right.status != |declarations|::SEARCH_STATUS_PROVED {
                                 true -> settled_right,
                                 false ->
-                                    match |ds|::local_structurally_equal_shifted(
+                                    match |declarations|::local_structurally_equal_shifted(
                                             @nodes[..],
                                             settled_right.next_node_count,
                                             settled_left.met_term,
@@ -3650,18 +3676,18 @@ public machine complete_equality_bounded_slice(
                                             0u64
                                         ) {
                                         true ->
-                                            |ds|::EqualitySearchResult {
-                                                status: |ds|::SEARCH_STATUS_PROVED,
-                                                budget_limit: |ds|::no_budget_limit(),
+                                            |declarations|::EqualitySearchResult {
+                                                status: |declarations|::SEARCH_STATUS_PROVED,
+                                                budget_limit: |declarations|::no_budget_limit(),
                                                 remaining_steps: settled_right.remaining_steps,
                                                 proof_steps_used: settled_left.proof_steps_used,
                                                 next_node_count: settled_right.next_node_count,
                                                 met_term: settled_left.met_term
                                             },
                                         false ->
-                                            |ds|::EqualitySearchResult {
-                                                status: |ds|::SEARCH_STATUS_NO_PROOF,
-                                                budget_limit: |ds|::no_budget_limit(),
+                                            |declarations|::EqualitySearchResult {
+                                                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                                budget_limit: |declarations|::no_budget_limit(),
                                                 remaining_steps: settled_right.remaining_steps,
                                                 proof_steps_used: 0u64,
                                                 next_node_count: settled_right.next_node_count,
@@ -3685,23 +3711,23 @@ machine run_complete_equality_local(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    stated: @[|ds|::EqualityRule],
+    stated: @[|declarations|::EqualityRule],
     stated_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
-    mutable queue: [|ds|::EqualityRule; 128];
-    mutable rules: [|ds|::EqualityRule; 64];
+    mutable queue: [|declarations|::EqualityRule; 128];
+    mutable rules: [|declarations|::EqualityRule; 64];
     mutable slots_buffer: [u8; 32];
-    mutable walk_stack: [|ds|::RewriteWalkFrame; 64];
-    mutable path: [|ds|::SurroundingFrame; 32];
-    mutable order_stack: [|ds|::OrderPair; 64];
+    mutable walk_stack: [|declarations|::RewriteWalkFrame; 64];
+    mutable path: [|declarations|::SurroundingFrame; 32];
+    mutable order_stack: [|declarations|::OrderPair; 64];
     mutable operands_buffer: [u64; 32];
     complete_equality_bounded_slice(
         nodes,
@@ -3738,7 +3764,7 @@ machine attempt_mentions_any_outer_step(
     entry_end: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64
 ) -> bool8
     requires node_count <= nodes.length
@@ -3769,7 +3795,7 @@ machine attempt_mentions_any_outer_step(
                     ),
                 true -> {
                     let outer_operator: u64 = distributions[law_index].outer_op;
-                    let mentioned_in_goal: bool8 = |ds|::local_mentions(nodes, node_count, outer_operator, left_term) || |ds|::local_mentions(
+                    let mentioned_in_goal: bool8 = |declarations|::local_mentions(nodes, node_count, outer_operator, left_term) || |declarations|::local_mentions(
                         nodes,
                         node_count,
                         outer_operator,
@@ -3803,7 +3829,7 @@ machine attempt_mentions_any_outer_step(
 machine citations_mention_operator_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
     citation_index: u64,
     operator_term: u64
@@ -3816,8 +3842,13 @@ machine citations_mention_operator_step(
     let outcome: bool8 = match citation_index < citation_count {
         false -> false,
         true -> {
-            let rule: |ds|::EqualityRule = citations[citation_index];
-            match |ds|::local_mentions(nodes, node_count, operator_term, rule.from_term) || |ds|::local_mentions(nodes, node_count, operator_term, rule.to_term) {
+            let rule: |declarations|::EqualityRule = citations[citation_index];
+            match |declarations|::local_mentions(nodes, node_count, operator_term, rule.from_term) || |declarations|::local_mentions(
+                    nodes,
+                    node_count,
+                    operator_term,
+                    rule.to_term
+                ) {
                 true -> true,
                 false -> citations_mention_operator_step(nodes, node_count, citations, citation_count, citation_index + 1u64, operator_term)
             }
@@ -3837,15 +3868,15 @@ machine check_attempt_expansion_budget_step(
     left_term: u64,
     right_term: u64,
     index_expansion_terms: u64
-) -> |ds|::BudgetLimitInfo
+) -> |declarations|::BudgetLimitInfo
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
     requires entry_end <= entries.length
     requires entry_index <= entry_end
     terminates by entry_end - entry_index
 {
-    let outcome: |ds|::BudgetLimitInfo = match entry_index < entry_end {
-        false -> |ds|::no_budget_limit(),
+    let outcome: |declarations|::BudgetLimitInfo = match entry_index < entry_end {
+        false -> |declarations|::no_budget_limit(),
         true -> {
             let law_index: u64 = entries[entry_index];
             match law_index < distribution_count && law_index < distributions.length {
@@ -3868,7 +3899,7 @@ machine check_attempt_expansion_budget_step(
                         true -> |rearrangement|::EXPAND_RIGHT,
                         false -> |rearrangement|::EXPAND_LEFT
                     };
-                    let left_count: |rearrangement|::SummandCountResult = |ds|::local_count_summands(
+                    let left_count: |rearrangement|::SummandCountResult = |declarations|::local_count_summands(
                         nodes,
                         node_count,
                         law.outer_op,
@@ -3878,14 +3909,14 @@ machine check_attempt_expansion_budget_step(
                     );
                     match |rearrangement|::summands_within_budget(left_count, index_expansion_terms) {
                         false ->
-                            |ds|::BudgetLimitInfo {
-                                kind: |ds|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
+                            |declarations|::BudgetLimitInfo {
+                                kind: |declarations|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
                                 expansion_limit: index_expansion_terms,
                                 summands_known: left_count.ok,
                                 summands_count: left_count.count
                             },
                         true -> {
-                            let right_count: |rearrangement|::SummandCountResult = |ds|::local_count_summands(
+                            let right_count: |rearrangement|::SummandCountResult = |declarations|::local_count_summands(
                                 nodes,
                                 node_count,
                                 law.outer_op,
@@ -3895,8 +3926,8 @@ machine check_attempt_expansion_budget_step(
                             );
                             match |rearrangement|::summands_within_budget(right_count, index_expansion_terms) {
                                 false ->
-                                    |ds|::BudgetLimitInfo {
-                                        kind: |ds|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
+                                    |declarations|::BudgetLimitInfo {
+                                        kind: |declarations|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
                                         expansion_limit: index_expansion_terms,
                                         summands_known: right_count.ok,
                                         summands_count: right_count.count
@@ -3934,7 +3965,7 @@ machine should_skip_expansion_attempt(
     entry_end: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64
 ) -> bool8
     requires node_count <= nodes.length
@@ -3972,12 +4003,12 @@ machine maybe_check_attempt_expansion_budget(
     left_term: u64,
     right_term: u64,
     index_expansion_terms: u64
-) -> |ds|::BudgetLimitInfo
+) -> |declarations|::BudgetLimitInfo
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
 {
     transition entry_start < entry_end && entry_end <= entries.length {
-        false -> |ds|::no_budget_limit(),
+        false -> |declarations|::no_budget_limit(),
         true ->
             check_attempt_expansion_budget_step(
                 nodes,
@@ -3996,11 +4027,11 @@ machine maybe_check_attempt_expansion_budget(
 
 data LicensedAttemptOutcome [copy] {
     proved: bool8;
-    result: |ds|::EqualitySearchResult;
+    result: |declarations|::EqualitySearchResult;
     next_node_count: u64;
     next_remaining_steps: u64;
     next_had_budget: bool8;
-    next_exhausted_limit: |ds|::BudgetLimitInfo;
+    next_exhausted_limit: |declarations|::BudgetLimitInfo;
 }
 
 machine run_licensed_attempt_body(
@@ -4009,14 +4040,14 @@ machine run_licensed_attempt_body(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     allowance: u64,
     remaining_steps: u64,
     had_budget_exhaustion: bool8,
-    exhausted_limit: |ds|::BudgetLimitInfo
+    exhausted_limit: |declarations|::BudgetLimitInfo
 ) -> LicensedAttemptOutcome
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -4026,7 +4057,7 @@ machine run_licensed_attempt_body(
 {
     let outcome: LicensedAttemptOutcome = match had_budget_exhaustion {
         true -> {
-            let completed_result: |ds|::EqualitySearchResult = run_complete_equality_local(
+            let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
                 nodes,
                 node_count,
                 carrier,
@@ -4039,7 +4070,7 @@ machine run_licensed_attempt_body(
                 allowance
             );
             LicensedAttemptOutcome {
-                proved: completed_result.status == |ds|::SEARCH_STATUS_PROVED,
+                proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
                 result: completed_result,
                 next_node_count: completed_result.next_node_count,
                 next_remaining_steps: remaining_steps,
@@ -4048,7 +4079,7 @@ machine run_licensed_attempt_body(
             }
         },
         false -> {
-            let searched: |ds|::EqualitySearchResult = run_search_equality_local(
+            let searched: |declarations|::EqualitySearchResult = run_search_equality_local(
                 nodes,
                 node_count,
                 carrier,
@@ -4060,7 +4091,7 @@ machine run_licensed_attempt_body(
                 license_count,
                 remaining_steps
             );
-            match searched.status == |ds|::SEARCH_STATUS_PROVED {
+            match searched.status == |declarations|::SEARCH_STATUS_PROVED {
                 true ->
                     LicensedAttemptOutcome {
                         proved: true,
@@ -4068,10 +4099,10 @@ machine run_licensed_attempt_body(
                         next_node_count: searched.next_node_count,
                         next_remaining_steps: searched.remaining_steps,
                         next_had_budget: false,
-                        next_exhausted_limit: |ds|::no_budget_limit()
+                        next_exhausted_limit: |declarations|::no_budget_limit()
                     },
                 false ->
-                    match searched.status == |ds|::SEARCH_STATUS_NO_PROOF {
+                    match searched.status == |declarations|::SEARCH_STATUS_NO_PROOF {
                         true ->
                             LicensedAttemptOutcome {
                                 proved: false,
@@ -4079,10 +4110,10 @@ machine run_licensed_attempt_body(
                                 next_node_count: searched.next_node_count,
                                 next_remaining_steps: searched.remaining_steps,
                                 next_had_budget: false,
-                                next_exhausted_limit: |ds|::no_budget_limit()
+                                next_exhausted_limit: |declarations|::no_budget_limit()
                             },
                         false -> {
-                            let completed_result: |ds|::EqualitySearchResult = run_complete_equality_local(
+                            let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
                                 nodes,
                                 searched.next_node_count,
                                 carrier,
@@ -4095,7 +4126,7 @@ machine run_licensed_attempt_body(
                                 allowance
                             );
                             LicensedAttemptOutcome {
-                                proved: completed_result.status == |ds|::SEARCH_STATUS_PROVED,
+                                proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
                                 result: completed_result,
                                 next_node_count: completed_result.next_node_count,
                                 next_remaining_steps: searched.remaining_steps,
@@ -4116,9 +4147,9 @@ machine prove_licensed_attempts_step(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     distributions: @[|rearrangement|::DistributionLaw],
     distribution_count: u64,
@@ -4130,8 +4161,8 @@ machine prove_licensed_attempts_step(
     allowance: u64,
     remaining_steps: u64,
     had_budget_exhaustion: bool8,
-    exhausted_limit: |ds|::BudgetLimitInfo
-) -> |ds|::EqualitySearchResult
+    exhausted_limit: |declarations|::BudgetLimitInfo
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
@@ -4141,12 +4172,12 @@ machine prove_licensed_attempts_step(
     ensures result.next_node_count <= nodes.length
     terminates by attempt_count - attempt_index
 {
-    let selected_outcome: |ds|::EqualitySearchResult = match attempt_index < attempt_count {
+    let selected_outcome: |declarations|::EqualitySearchResult = match attempt_index < attempt_count {
         false ->
             match had_budget_exhaustion {
                 true ->
-                    |ds|::EqualitySearchResult {
-                        status: |ds|::SEARCH_STATUS_BUDGET,
+                    |declarations|::EqualitySearchResult {
+                        status: |declarations|::SEARCH_STATUS_BUDGET,
                         budget_limit: exhausted_limit,
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
@@ -4154,9 +4185,9 @@ machine prove_licensed_attempts_step(
                         met_term: |abstraction|::NO_TERM
                     },
                 false ->
-                    |ds|::EqualitySearchResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::EqualitySearchResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: remaining_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -4204,7 +4235,7 @@ machine prove_licensed_attempts_step(
                         exhausted_limit
                     ),
                 false -> {
-                    let expansion_check: |ds|::BudgetLimitInfo = maybe_check_attempt_expansion_budget(
+                    let expansion_check: |declarations|::BudgetLimitInfo = maybe_check_attempt_expansion_budget(
                         @nodes[..],
                         node_count,
                         distributions,
@@ -4216,10 +4247,10 @@ machine prove_licensed_attempts_step(
                         right_term,
                         index_expansion_terms
                     );
-                    match expansion_check.kind != |ds|::BUDGET_LIMIT_NONE {
+                    match expansion_check.kind != |declarations|::BUDGET_LIMIT_NONE {
                         true ->
-                            |ds|::EqualitySearchResult {
-                                status: |ds|::SEARCH_STATUS_BUDGET,
+                            |declarations|::EqualitySearchResult {
+                                status: |declarations|::SEARCH_STATUS_BUDGET,
                                 budget_limit: expansion_check,
                                 remaining_steps: remaining_steps,
                                 proof_steps_used: 0u64,
@@ -4284,9 +4315,9 @@ public machine prove_equality_licensed_slice(
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     distributions: @[|rearrangement|::DistributionLaw],
     distribution_count: u64,
@@ -4296,16 +4327,16 @@ public machine prove_equality_licensed_slice(
     entries: @mutable [u64],
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     requires distribution_count <= distributions.length
     ensures result.next_node_count <= nodes.length
 {
-    let outcome: |ds|::EqualitySearchResult = match distribution_count == 0u64 {
+    let outcome: |declarations|::EqualitySearchResult = match distribution_count == 0u64 {
         true -> {
-            let direct: |ds|::EqualitySearchResult = run_search_equality_local(
+            let direct: |declarations|::EqualitySearchResult = run_search_equality_local(
                 nodes,
                 node_count,
                 carrier,
@@ -4317,9 +4348,9 @@ public machine prove_equality_licensed_slice(
                 license_count,
                 search_steps
             );
-            match direct.status == |ds|::SEARCH_STATUS_BUDGET {
+            match direct.status == |declarations|::SEARCH_STATUS_BUDGET {
                 true -> {
-                    let completed_result: |ds|::EqualitySearchResult = run_complete_equality_local(
+                    let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
                         nodes,
                         direct.next_node_count,
                         carrier,
@@ -4331,7 +4362,7 @@ public machine prove_equality_licensed_slice(
                         license_count,
                         search_steps
                     );
-                    match completed_result.status == |ds|::SEARCH_STATUS_PROVED {
+                    match completed_result.status == |declarations|::SEARCH_STATUS_PROVED {
                         true -> completed_result,
                         false -> direct
                     }
@@ -4342,9 +4373,9 @@ public machine prove_equality_licensed_slice(
         false ->
             match offsets.length < 2u64 {
                 true ->
-                    |ds|::EqualitySearchResult {
-                        status: |ds|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |ds|::no_budget_limit(),
+                    |declarations|::EqualitySearchResult {
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
                         remaining_steps: search_steps,
                         proof_steps_used: 0u64,
                         next_node_count: node_count,
@@ -4393,7 +4424,7 @@ public machine prove_equality_licensed_slice(
                                 search_steps,
                                 search_steps,
                                 false,
-                                |ds|::no_budget_limit()
+                                |declarations|::no_budget_limit()
                             )
                     }
                 }
@@ -4409,7 +4440,7 @@ public machine prove_equality_licensed_slice(
 machine rule_list_contains_step(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
     rule_index: u64,
     candidate_from: u64,
@@ -4423,8 +4454,8 @@ machine rule_list_contains_step(
     let outcome: bool8 = match rule_index < rule_count {
         false -> false,
         true -> {
-            let existing: |ds|::EqualityRule = rules[rule_index];
-            match |ds|::local_structurally_equal_shifted(nodes, node_count, existing.from_term, candidate_from, 0u64) && |ds|::local_structurally_equal_shifted(
+            let existing: |declarations|::EqualityRule = rules[rule_index];
+            match |declarations|::local_structurally_equal_shifted(nodes, node_count, existing.from_term, candidate_from, 0u64) && |declarations|::local_structurally_equal_shifted(
                     nodes,
                     node_count,
                     existing.to_term,
@@ -4442,9 +4473,9 @@ machine rule_list_contains_step(
 machine append_unique_equality_rule(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules_out: @mutable [|ds|::EqualityRule],
+    rules_out: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
-    new_rule: |ds|::EqualityRule
+    new_rule: |declarations|::EqualityRule
 ) -> u64
     requires node_count <= nodes.length
     requires rule_count <= rules_out.length
@@ -4468,9 +4499,9 @@ machine maybe_append_unique_equality_rule(
     should_append: bool8,
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules_out: @mutable [|ds|::EqualityRule],
+    rules_out: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
-    new_rule: |ds|::EqualityRule
+    new_rule: |declarations|::EqualityRule
 ) -> u64
     requires node_count <= nodes.length
     requires rule_count <= rules_out.length
@@ -4489,14 +4520,14 @@ machine collect_integer_bridges_step(
     integer_carrier: u64,
     equality_operator: u64,
     two_zero_term: u64,
-    comparisons: @[|ds|::IntegerComparisonSpec],
+    comparisons: @[|declarations|::IntegerComparisonSpec],
     comparison_count: u64,
     comparison_index: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    bridged_rules_out: @mutable [|ds|::EqualityRule],
+    bridged_rules_out: @mutable [|declarations|::EqualityRule],
     bridged_count: u64
-) -> |ds|::IntegerBridgeResult
+) -> |declarations|::IntegerBridgeResult
     requires node_count <= nodes.length
     requires comparison_count <= comparisons.length
     requires comparison_index <= comparison_count
@@ -4506,11 +4537,11 @@ machine collect_integer_bridges_step(
     ensures result.rule_count <= bridged_rules_out.length
     terminates by comparison_count - comparison_index
 {
-    let outcome: |ds|::IntegerBridgeResult = match comparison_index < comparison_count {
-        false -> |ds|::IntegerBridgeResult { rule_count: bridged_count, next_node_count: node_count },
+    let outcome: |declarations|::IntegerBridgeResult = match comparison_index < comparison_count {
+        false -> |declarations|::IntegerBridgeResult { rule_count: bridged_count, next_node_count: node_count },
         true -> {
-            let comparison: |ds|::IntegerComparisonSpec = comparisons[comparison_index];
-            match comparison.integer_type.kind == |ds|::SCALAR_KIND_INTEGER && !comparison.integer_type.is_address {
+            let comparison: |declarations|::IntegerComparisonSpec = comparisons[comparison_index];
+            match comparison.integer_type.kind == |declarations|::SCALAR_KIND_INTEGER && !comparison.integer_type.is_address {
                 false ->
                     collect_integer_bridges_step(
                         nodes,
@@ -4528,7 +4559,7 @@ machine collect_integer_bridges_step(
                         bridged_count
                     ),
                 true -> {
-                    let left_refl: |abstraction|::ArenaWriteResult = |ds|::insert_binary_apply_node(
+                    let left_refl: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
                         nodes,
                         node_count,
                         equality_operator,
@@ -4541,14 +4572,14 @@ machine collect_integer_bridges_step(
                         left_refl.next_len,
                         bridged_rules_out,
                         bridged_count,
-                        |ds|::EqualityRule {
+                        |declarations|::EqualityRule {
                             carrier: boolean_carrier,
                             from_term: left_refl.handle,
                             to_term: two_zero_term,
-                            proof_id: |ds|::BUILTIN_INTEGER_REFLEXIVITY
+                            proof_id: |declarations|::BUILTIN_INTEGER_REFLEXIVITY
                         }
                     );
-                    let right_refl: |abstraction|::ArenaWriteResult = |ds|::insert_binary_apply_node(
+                    let right_refl: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
                         nodes,
                         left_refl.next_len,
                         equality_operator,
@@ -4561,15 +4592,15 @@ machine collect_integer_bridges_step(
                         right_refl.next_len,
                         bridged_rules_out,
                         after_left_count,
-                        |ds|::EqualityRule {
+                        |declarations|::EqualityRule {
                             carrier: boolean_carrier,
                             from_term: right_refl.handle,
                             to_term: two_zero_term,
-                            proof_id: |ds|::BUILTIN_INTEGER_REFLEXIVITY
+                            proof_id: |declarations|::BUILTIN_INTEGER_REFLEXIVITY
                         }
                     );
-                    mutable empty_licenses: [|ds|::OperationLicense; 1];
-                    let proved_true: |ds|::EqualitySearchResult = run_search_equality_local(
+                    mutable empty_licenses: [|declarations|::OperationLicense; 1];
+                    let proved_true: |declarations|::EqualitySearchResult = run_search_equality_local(
                         nodes,
                         right_refl.next_len,
                         boolean_carrier,
@@ -4579,19 +4610,19 @@ machine collect_integer_bridges_step(
                         citation_count,
                         @empty_licenses[..],
                         0u64,
-                        |ds|::INTEGER_BRIDGE_SEARCH_STEPS
+                        |declarations|::INTEGER_BRIDGE_SEARCH_STEPS
                     );
                     let after_bridge_count: u64 = maybe_append_unique_equality_rule(
-                        proved_true.status == |ds|::SEARCH_STATUS_PROVED,
+                        proved_true.status == |declarations|::SEARCH_STATUS_PROVED,
                         @nodes[..],
                         proved_true.next_node_count,
                         bridged_rules_out,
                         after_right_count,
-                        |ds|::EqualityRule {
+                        |declarations|::EqualityRule {
                             carrier: integer_carrier,
                             from_term: comparison.left_term,
                             to_term: comparison.right_term,
-                            proof_id: |ds|::BUILTIN_INTEGER_IDENTITY
+                            proof_id: |declarations|::BUILTIN_INTEGER_IDENTITY
                         }
                     );
                     collect_integer_bridges_step(
@@ -4623,21 +4654,21 @@ public machine collect_integer_bridge_rules(
     boolean_carrier: u64,
     integer_carrier: u64,
     equality_operator: u64,
-    comparisons: @[|ds|::IntegerComparisonSpec],
+    comparisons: @[|declarations|::IntegerComparisonSpec],
     comparison_count: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    bridged_rules_out: @mutable [|ds|::EqualityRule]
-) -> |ds|::IntegerBridgeResult
+    bridged_rules_out: @mutable [|declarations|::EqualityRule]
+) -> |declarations|::IntegerBridgeResult
     requires node_count <= nodes.length
     requires comparison_count <= comparisons.length
     requires citation_count <= citations.length
     ensures result.next_node_count <= nodes.length
     ensures result.rule_count <= bridged_rules_out.length
 {
-    let two_zero: |abstraction|::ArenaWriteResult = |ds|::insert_const_node(nodes, node_count, |ds|::BUILTIN_TWO_ZERO);
+    let two_zero: |abstraction|::ArenaWriteResult = |declarations|::insert_const_node(nodes, node_count, |declarations|::BUILTIN_TWO_ZERO);
     transition two_zero.ok {
-        false -> |ds|::IntegerBridgeResult { rule_count: 0u64, next_node_count: node_count },
+        false -> |declarations|::IntegerBridgeResult { rule_count: 0u64, next_node_count: node_count },
         true ->
             collect_integer_bridges_step(
                 nodes,

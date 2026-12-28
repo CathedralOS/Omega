@@ -1,11 +1,11 @@
 use {build_entry}/activation/decode_storage.omg as decode;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg;
 // OS-page-backed storage for retained source syntax and analysis pages.
 // Keeping the four per-page tables out of `build_sources::Workspace` keeps
 // `Project` and command workspaces well under the 4 GiB single-struct native
 // layout ceiling. Project commands share the same allocation policy.
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use project_build/inputs/slab_views.omg as views;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
@@ -24,29 +24,29 @@ public machine slice_resolved<'pages>(
 }
 
 public machine borrow_bytes<'pages>(
-    buffer: @'pages mutable |db|::DynamicBuffer<u8>
+    buffer: @'pages mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> @'pages mutable [u8]
     reaches none
 {
-    |db|::as_mut_slice::<u8>(buffer)
+    |dynamic_buffer|::as_mut_slice::<u8>(buffer)
 }
 
 public machine slice_bytes<'pages>(
-    buffer: @'pages |db|::DynamicBuffer<u8>
+    buffer: @'pages |dynamic_buffer|::DynamicBuffer<u8>
 ) -> @'pages [u8]
     reaches none
 {
-    |db|::as_slice::<u8>(buffer)
+    |dynamic_buffer|::as_slice::<u8>(buffer)
 }
 
 public machine slice_bytes_prefix<'pages>(
-    buffer: @'pages |db|::DynamicBuffer<u8>,
+    buffer: @'pages |dynamic_buffer|::DynamicBuffer<u8>,
     end: u64
 ) -> @'pages [u8]
     reaches none
     requires end <= buffer.length
 {
-    let bytes: @'pages [u8] = |db|::as_slice::<u8>(buffer);
+    let bytes: @'pages [u8] = |dynamic_buffer|::as_slice::<u8>(buffer);
     @bytes[..end]
 }
 
@@ -56,10 +56,10 @@ public data PageStorage [linear] {
     typed_pages: |typing|::TypedBatch;
     prepared_pages: |preparation|::PreparedBatch;
     scratch: |views|::Scratch;
-    product_pool: |db|::DynamicBuffer<u8>;
-    successor_pool: |db|::DynamicBuffer<u8>;
-    original_pool: |db|::DynamicBuffer<u8>;
-    bound_pool: |db|::DynamicBuffer<u8>;
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    successor_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    original_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    bound_pool: |dynamic_buffer|::DynamicBuffer<u8>;
     dec_scratch: |decode|::Storage;
 }
 
@@ -83,7 +83,7 @@ public data ProjectAllocation {
 public machine release(
     slabs: PageStorage
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -114,7 +114,7 @@ public machine release(
 public machine release_project(
     slabs: ProjectStorage
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -129,10 +129,10 @@ data PageBuffers [linear] {
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
     typed_pages: |typing|::TypedBatch;
     prepared_pages: |preparation|::PreparedBatch;
-    product_pool: |db|::DynamicBuffer<u8>;
-    successor_pool: |db|::DynamicBuffer<u8>;
-    original_pool: |db|::DynamicBuffer<u8>;
-    bound_pool: |db|::DynamicBuffer<u8>;
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    successor_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    original_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    bound_pool: |dynamic_buffer|::DynamicBuffer<u8>;
     dec_scratch: |decode|::Storage;
 }
 
@@ -144,7 +144,7 @@ data PageBuffersOutcome {
 machine release_page_buffers(
     buffers: PageBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -170,7 +170,7 @@ machine release_page_buffers(
 
 public machine allocate_root(
 ) -> Allocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -225,7 +225,7 @@ public machine allocate_root(
 
 machine allocate_page_buffers(
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -239,7 +239,7 @@ machine allocate_page_buffers(
 machine allocate_buffers_typed(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -257,7 +257,7 @@ machine allocate_buffers_prepared(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -274,29 +274,29 @@ machine allocate_buffers_prepared(
 }
 
 data BytesAllocation {
-    case Ready(storage: |db|::DynamicBuffer<u8>);
+    case Ready(storage: |dynamic_buffer|::DynamicBuffer<u8>);
     case Failed;
 }
 
 machine release_bytes(
-    storage: |db|::DynamicBuffer<u8>
+    storage: |dynamic_buffer|::DynamicBuffer<u8>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    |db|::release::<u8>(move storage);
+    |dynamic_buffer|::release::<u8>(move storage);
 }
 
 machine allocate_bytes_pool(
 ) -> BytesAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let outcome: BytesAllocation = match |db|::allocate_zeroed::<u8>(0u64) {
-        |db|::CreateOutcome::Failed -> BytesAllocation::Failed,
-        |db|::CreateOutcome::Ok { buffer as storage } -> BytesAllocation::Ready { storage: move storage }
+    let outcome: BytesAllocation = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BytesAllocation::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> BytesAllocation::Ready { storage: move storage }
     };
     outcome
 }
@@ -306,7 +306,7 @@ machine allocate_buffers_product_pool(
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -327,9 +327,9 @@ machine allocate_buffers_successor_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |db|::DynamicBuffer<u8>
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -351,10 +351,10 @@ machine allocate_buffers_original_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |db|::DynamicBuffer<u8>,
-    successor_pool: |db|::DynamicBuffer<u8>
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    successor_pool: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -384,11 +384,11 @@ machine allocate_buffers_bound_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |db|::DynamicBuffer<u8>,
-    successor_pool: |db|::DynamicBuffer<u8>,
-    original_pool: |db|::DynamicBuffer<u8>
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    successor_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    original_pool: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -420,12 +420,12 @@ machine allocate_buffers_dec_scratch(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |db|::DynamicBuffer<u8>,
-    successor_pool: |db|::DynamicBuffer<u8>,
-    original_pool: |db|::DynamicBuffer<u8>,
-    bound_pool: |db|::DynamicBuffer<u8>
+    product_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    successor_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    original_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    bound_pool: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -459,7 +459,7 @@ machine allocate_buffers_dec_scratch(
 
 public machine allocate_project(
 ) -> ProjectAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -474,7 +474,7 @@ public machine allocate_project(
 public machine extend_root(
     root: PageStorage
 ) -> ProjectAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -519,7 +519,7 @@ public machine extend_root(
 machine release_parsed(
     storage: |packed|::Block
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |packed|::block_release(move storage);
 }
@@ -534,7 +534,7 @@ data ResolvedAllocation {
 machine release_resolved(
     storage: |pages|::PageBuffer<|resolver|::ResolvedPage>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -543,7 +543,7 @@ machine release_resolved(
 
 machine allocate_resolved(
 ) -> ResolvedAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -559,7 +559,7 @@ machine allocate_resolved(
 machine release_scratch(
     storage: |views|::Scratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |views|::release_scratch(move storage);
 }
@@ -577,7 +577,7 @@ public data CheckScratchAllocation {
 public machine release_check_scratch(
     storage: |frontend|::Stage06Scratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -586,7 +586,7 @@ public machine release_check_scratch(
 
 public machine allocate_check_scratch(
 ) -> CheckScratchAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -607,7 +607,7 @@ public data EmissionAllocation {
 public machine release_emission(
     storage: |pages|::PageBuffer<|executable|::Workspace>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -616,7 +616,7 @@ public machine release_emission(
 
 public machine allocate_emission(
 ) -> EmissionAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -637,14 +637,14 @@ public data InstalledPolicyAllocation {
 public machine release_installed_policy(
     storage: |entry_candidates|::InstalledProjection
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |entry_candidates|::installed_projection_release(move storage);
 }
 
 public machine allocate_installed_policy(
 ) -> InstalledPolicyAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: InstalledPolicyAllocation = match |entry_candidates|::installed_projection_create() {
         |entry_candidates|::InstalledProjectionCreateOutcome::Failed -> InstalledPolicyAllocation::Failed,

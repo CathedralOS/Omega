@@ -403,7 +403,7 @@ public machine find_case_field(
 public machine decode_structural_catalog(
     bytes: @[u8],
     offset: u64,
-    out: @mutable [StructuralRow],
+    output: @mutable [StructuralRow],
     scratch: @mutable [|paths|::CanonicalStructuralSegment],
     names: @mutable [|prefix|::IdentitySlot],
     type_ids: @mutable [u64]
@@ -412,7 +412,7 @@ public machine decode_structural_catalog(
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
     let outcome: CatalogResult = match {
         count.status != |codec|::CODEC_OK -> CatalogResult { status: count.status, type_count: 0, next: offset },
-        count.value > out.length || count.value > type_ids.length ->
+        count.value > output.length || count.value > type_ids.length ->
             CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 type_count: 0,
@@ -424,7 +424,7 @@ public machine decode_structural_catalog(
             // end so a payload cannot hide its enclosing case name.
             |prefix|::clear_slots(names, 0);
             clear_type_ids(@mutable type_ids[..count.value], 0);
-            let status: u8 = rows(@mutable reader, bytes, out, scratch, names, @mutable type_ids[..count.value], 0, count.value, 0);
+            let status: u8 = rows(@mutable reader, bytes, output, scratch, names, @mutable type_ids[..count.value], 0, count.value, 0);
             match status == |codec|::CODEC_OK {
                 true -> CatalogResult { status: status, type_count: count.value, next: reader.offset },
                 false -> CatalogResult { status: status, type_count: 0, next: offset }
@@ -496,7 +496,7 @@ machine clear_type_ids(
 machine rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable [StructuralRow],
+    output: @mutable [StructuralRow],
     scratch: @mutable [|paths|::CanonicalStructuralSegment],
     names: @mutable [|prefix|::IdentitySlot],
     type_ids: @mutable [u64],
@@ -504,19 +504,19 @@ machine rows(
     count: u64,
     previous_type: u64
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index == count {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = read_row(reader, bytes, @mutable out[index], scratch, names, type_ids);
-            let type_id: u64 = out[index].header.type_id;
+            let status: u8 = read_row(reader, bytes, @mutable output[index], scratch, names, type_ids);
+            let type_id: u64 = output[index].header.type_id;
             match {
                 status != |codec|::CODEC_OK -> status,
                 type_id <= previous_type -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 !remember_type(type_ids, type_id) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> rows(reader, bytes, out, scratch, names, type_ids, index + 1, count, type_id)
+                _ -> rows(reader, bytes, output, scratch, names, type_ids, index + 1, count, type_id)
             }
         }
     };

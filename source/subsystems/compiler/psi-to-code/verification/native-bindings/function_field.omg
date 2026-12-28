@@ -47,10 +47,10 @@ public machine resolve_function_field_candidate(
         req_read: bool8,
         index: u64,
         matches: u64,
-        matched_idx: u64
+        matched_index: u64
     ) -> FunctionFieldResult
         requires index <= cs.length
-        requires matched_idx <= cs.length
+        requires matched_index <= cs.length
         terminates by cs.length - index
     {
         let outcome: FunctionFieldResult = match index < cs.length {
@@ -61,12 +61,12 @@ public machine resolve_function_field_candidate(
                             true -> scan(cs, target, ptr_bytes, req_read, index + 1, 1, index),
                             false -> FunctionFieldResult { status: FF_MEMBER_NOT_UNIQUE, byte_offset: 0u32 }
                         },
-                    false -> scan(cs, target, ptr_bytes, req_read, index + 1, matches, matched_idx)
+                    false -> scan(cs, target, ptr_bytes, req_read, index + 1, matches, matched_index)
                 },
             false ->
-                match matches == 1 && matched_idx < cs.length {
+                match matches == 1 && matched_index < cs.length {
                     true -> {
-                        let field: FunctionFieldCandidate = cs[matched_idx];
+                        let field: FunctionFieldCandidate = cs[matched_index];
                         match !field.is_address || field.is_erased {
                             true -> FunctionFieldResult { status: FF_NOT_LIVE_ADDRESS, byte_offset: 0u32 },
                             false ->
@@ -234,16 +234,16 @@ public machine verify_wrapper_closure_ops(
     scan(ops, 0u64, false)
 
     machine scan(
-        ops: @[WrapperClosureOp],
+        operations: @[WrapperClosureOp],
         index: u64,
         invoked_view: bool8
     ) -> bool8
-        requires index <= ops.length
-        terminates by ops.length - index
+        requires index <= operations.length
+        terminates by operations.length - index
     {
-        let outcome: bool8 = match index < ops.length {
+        let outcome: bool8 = match index < operations.length {
             true -> {
-                let operation: WrapperClosureOp = ops[index];
+                let operation: WrapperClosureOp = operations[index];
                 match operation.is_indirect_call_or_borrow_at || operation.constructs_extent {
                     true -> false,
                     false ->
@@ -255,17 +255,17 @@ public machine verify_wrapper_closure_ops(
                                         match operation.boundary_returns_carrier {
                                             true ->
                                                 match operation.boundary_is_allowed_view {
-                                                    true -> scan(ops, index + 1u64, true),
+                                                    true -> scan(operations, index + 1u64, true),
                                                     false -> false
                                                 },
                                             false ->
                                                 match operation.boundary_is_allowed_view {
-                                                    true -> scan(ops, index + 1u64, true),
-                                                    false -> scan(ops, index + 1u64, invoked_view)
+                                                    true -> scan(operations, index + 1u64, true),
+                                                    false -> scan(operations, index + 1u64, invoked_view)
                                                 }
                                         }
                                 },
-                            false -> scan(ops, index + 1u64, invoked_view)
+                            false -> scan(operations, index + 1u64, invoked_view)
                         }
                 }
             },

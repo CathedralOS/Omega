@@ -498,9 +498,9 @@ impl<'a> Storage<'a> {
         )>,
     > {
         let block = self.block(at.0)?;
-        let start_idx = (at.1 as usize).saturating_add(1);
+        let start_index = (at.1 as usize).saturating_add(1);
         let mut length_positions = Vec::new();
-        for (offset, operation) in block.operations.iter().enumerate().skip(start_idx) {
+        for (offset, operation) in block.operations.iter().enumerate().skip(start_index) {
             match &operation.kind {
                 OperationKind::ElementViewLength { source }
                 | OperationKind::ByteSequenceLength { source }

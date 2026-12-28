@@ -43,7 +43,8 @@ machine sum(
     slice: @[i32 in |numeric_policy|::Wrapping],
     accumulator: i32 in |numeric_policy|::Wrapping
 ) -> i32
-    terminates by slice -> Slice::Length {
+    terminates by slice -> Slice::Length
+{
     transition slice.length > 0 {
         true -> sum(slice[1..], accumulator + slice[0]),
         false -> (accumulator as - |numeric_policy|::Wrapping)
@@ -55,7 +56,8 @@ machine count(
     slice: @[i32 in |numeric_policy|::Wrapping],
     accumulator: i32 in |numeric_policy|::Wrapping
 ) -> i32
-    terminates by slice -> Slice::Length {
+    terminates by slice -> Slice::Length
+{
     transition slice.length > 0 {
         true -> count(slice[1..], accumulator + 1),
         false -> (accumulator as - |numeric_policy|::Wrapping)
@@ -67,7 +69,8 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("recursive_sum: recursive slice sum + count via value-returning machines");
     // Initialize the array elements.
     main.arr[0] = 5 as + |numeric_policy|::Wrapping;
@@ -89,7 +92,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: recursive sum did not equal 50 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -100,10 +104,11 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         // Compute count via recursive value-returning call.
-        let s2: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
-        let item_count: i32 = count(s2, 0 as + |numeric_policy|::Wrapping);
+        let values_to_count: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
+        let item_count: i32 = count(values_to_count, 0 as + |numeric_policy|::Wrapping);
 
         // Check element count == 4.
         transition item_count == 4 {
@@ -116,7 +121,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: recursive count did not equal 4 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -127,7 +133,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: sum=50 and count=4 both verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -139,7 +146,8 @@ machine main(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

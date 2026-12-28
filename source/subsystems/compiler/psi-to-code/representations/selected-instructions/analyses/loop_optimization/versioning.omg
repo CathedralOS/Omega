@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/versioning.rs`
 // reusing `feature_availability.omg` policy and block-availability checks.
 
-use feature_availability.omg as fa;
+use feature_availability.omg;
 
 public data VersioningCostBreakdown [copy] {
     probe_quarter_cycles: u32;
@@ -22,7 +22,12 @@ public data VersioningRefusalReason [copy] {
 public data VersioningDispatchPlan [copy] {
     case StaticGuaranteed;
     case ReusedDominatingGuard;
-    case RuntimeVersioned(feature: |fa|::CpuFeatureRef, minimum_groups: u64, overhead_quarter_cycles: u32, savings_per_group_quarter_cycles: u32);
+    case RuntimeVersioned(
+        feature: |feature_availability|::CpuFeatureRef,
+        minimum_groups: u64,
+        overhead_quarter_cycles: u32,
+        savings_per_group_quarter_cycles: u32
+    );
     case Refused(reason: VersioningRefusalReason);
 }
 
@@ -57,9 +62,9 @@ machine div_ceil_u32(
     requires divisor > 0u32
     reaches none
 {
-    let rem: u32 = numerator % divisor;
+    let remainder: u32 = numerator % divisor;
     let quot: u32 = numerator / divisor;
-    transition rem == 0u32 || quot == 4294967295u32 {
+    transition remainder == 0u32 || quot == 4294967295u32 {
         true -> quot,
         false -> quot + 1u32
     }
@@ -117,11 +122,11 @@ public machine plan_allows_widening(
 }
 
 public machine plan_loop_versioning(
-    policies: |fa|::TargetCpuFeaturePolicies,
-    availability_entries: @[|fa|::BlockAvailabilityEntry],
+    policies: |feature_availability|::TargetCpuFeaturePolicies,
+    availability_entries: @[|feature_availability|::BlockAvailabilityEntry],
     entry_count: u64,
     loop_header_block: u32,
-    required_feature: |fa|::CpuFeatureRef,
+    required_feature: |feature_availability|::CpuFeatureRef,
     narrow_quarter_cycles_per_group: u32,
     wide_quarter_cycles_per_group: u32,
     wide_candidate_feasible: bool8,
@@ -132,11 +137,11 @@ public machine plan_loop_versioning(
     requires entry_count <= availability_entries.length
     reaches none
 {
-    let policy: |fa|::FeaturePolicy = |fa|::policy_of(policies, required_feature);
+    let policy: |feature_availability|::FeaturePolicy = |feature_availability|::policy_of(policies, required_feature);
     transition policy {
-        |fa|::FeaturePolicy::Disabled -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::FeatureDisabled },
-        |fa|::FeaturePolicy::Unknown -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::ForeignFeature },
-        |fa|::FeaturePolicy::Guaranteed ->
+        |feature_availability|::FeaturePolicy::Disabled -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::FeatureDisabled },
+        |feature_availability|::FeaturePolicy::Unknown -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::ForeignFeature },
+        |feature_availability|::FeaturePolicy::Guaranteed ->
             evaluate_with_policy(
                 true,
                 policies,
@@ -151,7 +156,7 @@ public machine plan_loop_versioning(
                 known_trip_groups,
                 overhead
             ),
-        |fa|::FeaturePolicy::Runtime ->
+        |feature_availability|::FeaturePolicy::Runtime ->
             evaluate_with_policy(
                 false,
                 policies,
@@ -170,11 +175,11 @@ public machine plan_loop_versioning(
 
     machine evaluate_with_policy(
         is_guaranteed: bool8,
-        policies: |fa|::TargetCpuFeaturePolicies,
-        availability_entries: @[|fa|::BlockAvailabilityEntry],
+        policies: |feature_availability|::TargetCpuFeaturePolicies,
+        availability_entries: @[|feature_availability|::BlockAvailabilityEntry],
         entry_count: u64,
         loop_header_block: u32,
-        required_feature: |fa|::CpuFeatureRef,
+        required_feature: |feature_availability|::CpuFeatureRef,
         narrow_q4: u32,
         wide_q4: u32,
         wide_feasible: bool8,
@@ -195,7 +200,13 @@ public machine plan_loop_versioning(
                         match is_guaranteed {
                             true -> VersioningDispatchPlan::StaticGuaranteed,
                             false ->
-                                match |fa|::is_feature_available_at_block(availability_entries, entry_count, policies, loop_header_block, required_feature) {
+                                match |feature_availability|::is_feature_available_at_block(
+                                        availability_entries,
+                                        entry_count,
+                                        policies,
+                                        loop_header_block,
+                                        required_feature
+                                    ) {
                                     true -> VersioningDispatchPlan::ReusedDominatingGuard,
                                     false -> runtime_version_plan(required_feature, savings_q4, has_known_groups, known_groups, overhead)
                                 }
@@ -207,7 +218,7 @@ public machine plan_loop_versioning(
     }
 
     machine runtime_version_plan(
-        required_feature: |fa|::CpuFeatureRef,
+        required_feature: |feature_availability|::CpuFeatureRef,
         savings_q4: u32,
         has_known_groups: bool8,
         known_groups: u64,

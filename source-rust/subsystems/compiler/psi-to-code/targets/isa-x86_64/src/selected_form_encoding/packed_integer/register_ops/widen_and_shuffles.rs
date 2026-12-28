@@ -362,7 +362,7 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, c_id)?,
                     resolve_xmm(physical, dst_id)?,
                 );
-                let prod_reg = if destination != third {
+                let prod_register = if destination != third {
                     destination
                 } else {
                     (0..4)
@@ -372,12 +372,12 @@ pub(super) fn try_spec(
                         .expect("four candidates minus at most three distinct inputs when d == c")
                 };
                 let combine = if is_sub {
-                    xmm3!(Vpsubw, destination, third, prod_reg)
+                    xmm3!(Vpsubw, destination, third, prod_register)
                 } else {
-                    xmm3!(Vpaddw, destination, third, prod_reg)
+                    xmm3!(Vpaddw, destination, third, prod_register)
                 };
                 let mut spec = pure_spec(
-                    vec![xmm3!(Vpmullw, prod_reg, first, second), combine],
+                    vec![xmm3!(Vpmullw, prod_register, first, second), combine],
                     operands,
                     3,
                 );

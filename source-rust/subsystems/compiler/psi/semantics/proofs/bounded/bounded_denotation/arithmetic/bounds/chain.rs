@@ -112,8 +112,8 @@ impl Denotation {
                 Proposition::Conjunction(parts) if parts.len() >= 2 => {
                     let mut rest = self.snd(root_ev);
                     let mut extras = Vec::with_capacity(parts.len() - 1);
-                    for (idx, part) in parts.iter().enumerate().skip(1) {
-                        if idx + 1 < parts.len() {
+                    for (part_index, part) in parts.iter().enumerate().skip(1) {
+                        if part_index + 1 < parts.len() {
                             extras.push((part, self.fst(rest)));
                             rest = self.snd(rest);
                         } else {
@@ -198,13 +198,13 @@ impl Denotation {
                             raw_t,
                         )?;
                         let wrap_t = self.wrap_range_term(lo_t, mod_t, exact_t)?;
-                        let sym_wrap = self.symmetry(int, wrap_t, exact_t, wrap_eq);
+                        let reversed_wrap_equality = self.symmetry(int, wrap_t, exact_t, wrap_eq);
                         let exact_eq_next = self.transitivity(
                             int,
                             exact_t,
                             wrap_t,
                             next_t,
-                            sym_wrap,
+                            reversed_wrap_equality,
                             step.eq_expr_next,
                         );
                         (raw_val, *is_sub, exact_eq_next)
@@ -279,18 +279,18 @@ impl Denotation {
                 };
                 let new_d_t = self.math_literal(new_disp.clone())?;
                 let r_plus_d = self.binary_terms(BinaryOp::Add, root_t, d_t)?;
-                let rhs_add = if is_sub { self.app(neg_fn, c_t) } else { c_t };
+                let right_add = if is_sub { self.app(neg_fn, c_t) } else { c_t };
                 let s0 = self.binary_terms(BinaryOp::Add, root_t, new_d_t)?;
-                let d_op_c = self.binary_terms(BinaryOp::Add, d_t, rhs_add)?;
+                let d_op_c = self.binary_terms(BinaryOp::Add, d_t, right_add)?;
                 let s1 = self.binary_terms(BinaryOp::Add, root_t, d_op_c)?;
-                let s2 = self.binary_terms(BinaryOp::Add, r_plus_d, rhs_add)?;
-                let s3 = self.binary_terms(BinaryOp::Add, cur_t, rhs_add)?;
+                let s2 = self.binary_terms(BinaryOp::Add, r_plus_d, right_add)?;
+                let s3 = self.binary_terms(BinaryOp::Add, cur_t, right_add)?;
                 let lit_eq = if is_sub {
                     self.rem_eval_sub_big(&disp, delta)?
                 } else {
                     self.rem_eval_add_big(&disp, delta)?
                 };
-                let sym_lit = self.symmetry(int, d_op_c, new_d_t, lit_eq);
+                let reversed_literal_equality = self.symmetry(int, d_op_c, new_d_t, lit_eq);
                 let e01 = {
                     let shifted_l = shift(&mut self.arena, s0, 0, 2);
                     let shifted_r = shift(&mut self.arena, root_t, 0, 2);
@@ -298,15 +298,15 @@ impl Denotation {
                     let r_v1 = self.arena.apply_binary(add_fn, shifted_r, v1);
                     let body = self.id(int, shifted_l, r_v1);
                     let base = self.refl(int, s0);
-                    self.id_elim(int, new_d_t, d_op_c, sym_lit, base, body)
+                    self.id_elim(int, new_d_t, d_op_c, reversed_literal_equality, base, body)
                 };
                 let assoc_app = self
                     .arena
-                    .apply_arguments(assoc_fn, &[root_t, d_t, rhs_add]);
+                    .apply_arguments(assoc_fn, &[root_t, d_t, right_add]);
                 let e12 = self.symmetry(int, s2, s1, assoc_app);
                 let e23 = {
                     let shifted_l = shift(&mut self.arena, s2, 0, 2);
-                    let shifted_rc = shift(&mut self.arena, rhs_add, 0, 2);
+                    let shifted_rc = shift(&mut self.arena, right_add, 0, 2);
                     let v1 = self.var(1);
                     let v1_rc = self.arena.apply_binary(add_fn, v1, shifted_rc);
                     let body = self.id(int, shifted_l, v1_rc);
@@ -373,8 +373,16 @@ impl Denotation {
                 let rd_1 = self.binary_terms(BinaryOp::Add, r_plus_disp, one)?;
                 let rz = self.binary_terms(BinaryOp::Add, root_t, zero)?;
                 let assoc_app = self.arena.apply_arguments(assoc_fn, &[root_t, d_t, one]);
-                let sym_assoc = self.symmetry(int, rd_1, r_d1, assoc_app);
-                let s1 = self.ord_subst(false, true, r_d1, rd_1, rz, sym_assoc, rd1_le_rz)?;
+                let reversed_associativity = self.symmetry(int, rd_1, r_d1, assoc_app);
+                let s1 = self.ord_subst(
+                    false,
+                    true,
+                    r_d1,
+                    rd_1,
+                    rz,
+                    reversed_associativity,
+                    rd1_le_rz,
+                )?;
                 let rz_eq_r = self.app(add_z_r, root_t);
                 let rd1_le_r = self.ord_subst(false, false, rz, root_t, rd_1, rz_eq_r, s1)?;
                 let rd_lt_r = self
@@ -545,8 +553,8 @@ impl Denotation {
                     let main_ev = self.fst(root_ev);
                     let mut rest = self.snd(root_ev);
                     let mut extras = Vec::with_capacity(parts.len() - 1);
-                    for (idx, part) in parts.iter().enumerate().skip(1) {
-                        if idx + 1 < parts.len() {
+                    for (part_index, part) in parts.iter().enumerate().skip(1) {
+                        if part_index + 1 < parts.len() {
                             extras.push((part, self.fst(rest)));
                             rest = self.snd(rest);
                         } else {
@@ -919,7 +927,8 @@ impl Denotation {
                             let lom_lit_t = self.math_literal(lom_val.clone())?;
                             let lom_expr_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
                             let lom_eq = self.rem_eval_add_big(&min_bound, &modulus)?;
-                            let sym_lom = self.symmetry(int, lom_expr_t, lom_lit_t, lom_eq);
+                            let reversed_lower_bound_plus_modulus =
+                                self.symmetry(int, lom_expr_t, lom_lit_t, lom_eq);
                             let Some(qhi_lt_lom_lit) = self.big_lt_numeral(&q_hi_val, &lom_val)?
                             else {
                                 return Ok(None);
@@ -930,7 +939,7 @@ impl Denotation {
                                 lom_lit_t,
                                 lom_expr_t,
                                 q_hi_t,
-                                sym_lom,
+                                reversed_lower_bound_plus_modulus,
                                 qhi_lt_lom_lit,
                             )?;
                             let q_lt_lom = self.ord_trans(
@@ -942,13 +951,14 @@ impl Denotation {
                                 &[lo_t, mod_t, quot_t, lo_le_q, q_lt_lom],
                             );
                             let wrap_t = self.wrap_range_term(lo_t, mod_t, quot_t)?;
-                            let sym_wrap = self.symmetry(int, wrap_t, quot_t, wrap_eq);
+                            let reversed_wrap_equality =
+                                self.symmetry(int, wrap_t, quot_t, wrap_eq);
                             let full_eq = self.transitivity(
                                 int,
                                 quot_t,
                                 wrap_t,
                                 next_t,
-                                sym_wrap,
+                                reversed_wrap_equality,
                                 step.eq_expr_next,
                             );
                             cur_ev = self.ord_subst(
@@ -1204,25 +1214,39 @@ impl Denotation {
                     } else {
                         let width = cur_val.bit_length().max(lit.bit_length());
                         let pow_big = one_big.shl_bits(width);
-                        let max_val = pow_big.sub(&one_big);
-                        let max_t = self.math_literal(max_val.clone())?;
+                        let maximum_value = pow_big.sub(&one_big);
+                        let max_t = self.math_literal(maximum_value.clone())?;
                         let pow_t = self.math_literal(pow_big.clone())?;
                         let (k_nat, pow_app, pow_eq) = self.rem_pow2_eq_big(width)?;
                         let nat_pow2_fn = self.constant(pow2.nat_pow2);
                         let pk_t = self.app(nat_pow2_fn, k_nat);
-                        let sym_pow = self.symmetry(int, pk_t, pow_app, pow_eq);
+                        let reversed_power_equality = self.symmetry(int, pk_t, pow_app, pow_eq);
                         let Some(v_lt_pow) = self.big_lt_numeral(&cur_val, &pow_big)? else {
                             return Ok(None);
                         };
                         let cur_lt_pow =
                             self.ord_trans(false, true, cur_t, cur_val_t, pow_t, cur_ev, v_lt_pow)?;
-                        let cur_lt_pk =
-                            self.ord_subst(true, false, pow_t, pk_t, cur_t, sym_pow, cur_lt_pow)?;
+                        let cur_lt_pk = self.ord_subst(
+                            true,
+                            false,
+                            pow_t,
+                            pk_t,
+                            cur_t,
+                            reversed_power_equality,
+                            cur_lt_pow,
+                        )?;
                         let Some(lit_lt_pow) = self.big_lt_numeral(&lit, &pow_big)? else {
                             return Ok(None);
                         };
-                        let lit_lt_pk =
-                            self.ord_subst(true, false, pow_t, pk_t, lit_t, sym_pow, lit_lt_pow)?;
+                        let lit_lt_pk = self.ord_subst(
+                            true,
+                            false,
+                            pow_t,
+                            pk_t,
+                            lit_t,
+                            reversed_power_equality,
+                            lit_lt_pow,
+                        )?;
                         let head = self.constant(bw_laws.int_or_lt_pow2_any_left);
                         let or_lt_pk = self.arena.apply_arguments(
                             head,
@@ -1235,7 +1259,8 @@ impl Denotation {
                             .arena
                             .apply_arguments(to_add1, &[or_t, pow_t, or_lt_pow]);
                         let or1 = self.binary_terms(BinaryOp::Add, or_t, one)?;
-                        let (max_app, _, succ_eq) = self.rem_succ_applied_big_inner(&max_val)?;
+                        let (max_app, _, succ_eq) =
+                            self.rem_succ_applied_big_inner(&maximum_value)?;
                         let max_p1 = self.binary_terms(BinaryOp::Add, max_app, one)?;
                         let pow_eq_mp1 = self.symmetry(int, max_p1, pow_app, succ_eq);
                         let or1_le_mp1 = self
@@ -1249,7 +1274,7 @@ impl Denotation {
                         let eq_or = self.arena.apply_binary(sub_cancel, or_t, one);
                         let ev =
                             self.ord_subst(false, true, or1_sub1, or_t, max_t, eq_or, or1_sub1_le)?;
-                        (max_val, max_t, ev)
+                        (maximum_value, max_t, ev)
                     };
                     cur_ev = self.ord_subst(
                         false,
@@ -1492,13 +1517,13 @@ impl Denotation {
                         let cur_op = self.binary_terms(op_kind, cur_t, raw_t)?;
                         let val_op = self.binary_terms(op_kind, cur_val_t, raw_t)?;
                         let wrap_t = self.wrap_range_term(lo_t, mod_t, cur_op)?;
-                        let sym_wrap = self.symmetry(int, wrap_t, cur_op, wrap_eq);
+                        let reversed_wrap_equality = self.symmetry(int, wrap_t, cur_op, wrap_eq);
                         let exact_eq_next = self.transitivity(
                             int,
                             cur_op,
                             wrap_t,
                             next_t,
-                            sym_wrap,
+                            reversed_wrap_equality,
                             step.eq_expr_next,
                         );
                         let ord_raw = if strict {
@@ -1626,9 +1651,17 @@ impl Denotation {
                             return Ok(None);
                         };
                         let lom_eq = self.rem_eval_add_big(&min_bound, &modulus)?;
-                        let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
-                        let hi_lt_lom =
-                            self.ord_subst(true, false, hi1_t, lom_t, hi_t, sym_lom, hi_lt_hi1)?;
+                        let reversed_lower_bound_plus_modulus =
+                            self.symmetry(int, lom_t, hi1_t, lom_eq);
+                        let hi_lt_lom = self.ord_subst(
+                            true,
+                            false,
+                            hi1_t,
+                            lom_t,
+                            hi_t,
+                            reversed_lower_bound_plus_modulus,
+                            hi_lt_hi1,
+                        )?;
 
                         let le_bool_fn = self.constant(cmp_ops.int_le_bool);
                         let true_to_le = self.constant(cmp_laws.int_le_bool_true_to_le);
@@ -1638,7 +1671,7 @@ impl Denotation {
                         let lt_to_le = self.constant(order.int_lt_to_le);
                         let wrap_id = self.constant(wrap_laws.int_wrap_range_id);
                         let rel_fn = self.constant(if strict { core.int_lt } else { core.int_le });
-                        let goal_ty = if cur_lower {
+                        let goal_type = if cur_lower {
                             self.arena.apply_binary(rel_fn, cur_val_t, next_plus_c)
                         } else {
                             self.arena.apply_binary(rel_fn, next_plus_c, cur_val_t)
@@ -1848,7 +1881,7 @@ impl Denotation {
                         };
 
                         let scrut_s1 = shift(&mut self.arena, scrut, 0, 1);
-                        let goal_s2 = shift(&mut self.arena, goal_ty, 0, 2);
+                        let goal_s2 = shift(&mut self.arena, goal_type, 0, 2);
                         let v0 = self.var(0);
                         let eq_scrut_v0 = self.id(self.two, scrut_s1, v0);
                         let motive_body = self.pi(eq_scrut_v0, goal_s2);
@@ -1935,16 +1968,16 @@ impl Denotation {
                     let s1 = self.ord_subst(
                         false, cur_lower, val_mul_d, next_val_t, cur_mul_d, val_eq, ord_raw,
                     )?;
-                    let sym_pow = self.symmetry(int, pow_t, d_t, pow_eq);
+                    let reversed_power_equality = self.symmetry(int, pow_t, d_t, pow_eq);
                     let mul_fn = self.constant(core.int_mul);
                     let eq_d_pow = {
                         let shifted_l = shift(&mut self.arena, cur_mul_d, 0, 2);
                         let shifted_c = shift(&mut self.arena, cur_t, 0, 2);
                         let v1 = self.var(1);
-                        let rhs = self.arena.apply_binary(mul_fn, shifted_c, v1);
-                        let body = self.id(int, shifted_l, rhs);
+                        let right_operand = self.arena.apply_binary(mul_fn, shifted_c, v1);
+                        let body = self.id(int, shifted_l, right_operand);
                         let base = self.refl(int, cur_mul_d);
-                        self.id_elim(int, d_t, pow_t, sym_pow, base, body)
+                        self.id_elim(int, d_t, pow_t, reversed_power_equality, base, body)
                     };
                     let full_eq = self.transitivity(
                         int,
@@ -1982,12 +2015,19 @@ impl Denotation {
                         let prod_t = self.math_literal(prod_val.clone())?;
                         let kd_t = self.binary_terms(BinaryOp::Mul, k_t, d_t)?;
                         let mul_eq = self.rem_eval_mul_big(&k_val, &d_val)?;
-                        let sym_mul = self.symmetry(int, kd_t, prod_t, mul_eq);
+                        let reversed_product_equality = self.symmetry(int, kd_t, prod_t, mul_eq);
                         let Some(prod_le_v) = self.big_le_numeral(&prod_val, &cur_val)? else {
                             return Ok(None);
                         };
-                        let kd_le_v = self
-                            .ord_subst(false, true, prod_t, kd_t, cur_val_t, sym_mul, prod_le_v)?;
+                        let kd_le_v = self.ord_subst(
+                            false,
+                            true,
+                            prod_t,
+                            kd_t,
+                            cur_val_t,
+                            reversed_product_equality,
+                            prod_le_v,
+                        )?;
                         let kd_le_cur =
                             self.ord_trans(false, false, kd_t, cur_val_t, cur_t, kd_le_v, cur_ev)?;
                         let head = self.constant(floor_div.int_floor_div_lower);
@@ -2007,14 +2047,14 @@ impl Denotation {
                         let cur_lt_prod = self
                             .ord_trans(false, true, cur_t, cur_val_t, prod_t, cur_ev, v_lt_prod)?;
                         let mul_eq = self.rem_eval_mul_big(&k1_val, &d_val)?;
-                        let sym_mul = self.symmetry(int, k1d_t, prod_t, mul_eq);
+                        let reversed_product_equality = self.symmetry(int, k1d_t, prod_t, mul_eq);
                         let cur_lt_k1d = self.ord_subst(
                             true,
                             false,
                             prod_t,
                             k1d_t,
                             cur_t,
-                            sym_mul,
+                            reversed_product_equality,
                             cur_lt_prod,
                         )?;
                         let add1_eq = self.rem_eval_add_big(&k_val, &one_big)?;
@@ -2024,8 +2064,8 @@ impl Denotation {
                             let shifted_l = shift(&mut self.arena, k1d_t, 0, 2);
                             let shifted_d = shift(&mut self.arena, d_t, 0, 2);
                             let v1 = self.var(1);
-                            let rhs = self.arena.apply_binary(mul_fn, v1, shifted_d);
-                            let body = self.id(int, shifted_l, rhs);
+                            let right_operand = self.arena.apply_binary(mul_fn, v1, shifted_d);
+                            let body = self.id(int, shifted_l, right_operand);
                             let base = self.refl(int, k1d_t);
                             self.id_elim(int, k1_t, k_add_1, sym_add1, base, body)
                         };
@@ -2035,15 +2075,15 @@ impl Denotation {
                         self.arena
                             .apply_arguments(head, &[cur_t, d_t, k_t, z_lt_d, cur_lt_kadd1_d])
                     };
-                    let sym_pow = self.symmetry(int, pow_t, d_t, pow_eq);
+                    let reversed_power_equality = self.symmetry(int, pow_t, d_t, pow_eq);
                     let eq_d_pow = {
                         let shifted_l = shift(&mut self.arena, fd_d, 0, 2);
                         let shifted_c = shift(&mut self.arena, cur_t, 0, 2);
                         let v1 = self.var(1);
-                        let rhs = self.arena.apply_binary(fd_fn, shifted_c, v1);
-                        let body = self.id(int, shifted_l, rhs);
+                        let right_operand = self.arena.apply_binary(fd_fn, shifted_c, v1);
+                        let body = self.id(int, shifted_l, right_operand);
                         let base = self.refl(int, fd_d);
-                        self.id_elim(int, d_t, pow_t, sym_pow, base, body)
+                        self.id_elim(int, d_t, pow_t, reversed_power_equality, base, body)
                     };
                     let full_eq =
                         self.transitivity(int, fd_d, fd_pow, next_t, eq_d_pow, step.eq_expr_next);

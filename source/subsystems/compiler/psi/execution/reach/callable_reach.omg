@@ -79,7 +79,7 @@ machine merge_u32_step(
     right_count: u64,
     left_index: u64,
     right_index: u64,
-    out: @mutable [u32],
+    output: @mutable [u32],
     out_count: u64,
     changed: bool8
 ) -> MergeSetResult
@@ -87,11 +87,11 @@ machine merge_u32_step(
     requires right_count <= right.length
     requires left_index <= left_count
     requires right_index <= right_count
-    requires out_count <= out.length
-    ensures result.count <= out.length
-    terminates by out.length - out_count
+    requires out_count <= output.length
+    ensures result.count <= output.length
+    terminates by output.length - out_count
 {
-    let outcome: MergeSetResult = match out_count == out.length {
+    let outcome: MergeSetResult = match out_count == output.length {
         true -> {
             match left_index < left_count || right_index < right_count {
                 true -> MergeSetResult { ok: false, count: 0u64, changed: false },
@@ -105,18 +105,28 @@ machine merge_u32_step(
                     let right_value: u32 = right[right_index];
                     match left_value < right_value {
                         true -> {
-                            out[out_count] = left_value;
-                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
+                            output[out_count] = left_value;
+                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, output, out_count + 1u64, changed)
                         },
                         false -> {
                             match right_value < left_value {
                                 true -> {
-                                    out[out_count] = right_value;
-                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
+                                    output[out_count] = right_value;
+                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, output, out_count + 1u64, true)
                                 },
                                 false -> {
-                                    out[out_count] = left_value;
-                                    merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64, changed)
+                                    output[out_count] = left_value;
+                                    merge_u32_step(
+                                        left,
+                                        left_count,
+                                        right,
+                                        right_count,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        output,
+                                        out_count + 1u64,
+                                        changed
+                                    )
                                 }
                             }
                         }
@@ -125,14 +135,14 @@ machine merge_u32_step(
                 false -> {
                     match left_index < left_count {
                         true -> {
-                            out[out_count] = left[left_index];
-                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
+                            output[out_count] = left[left_index];
+                            merge_u32_step(left, left_count, right, right_count, left_index + 1u64, right_index, output, out_count + 1u64, changed)
                         },
                         false -> {
                             match right_index < right_count {
                                 true -> {
-                                    out[out_count] = right[right_index];
-                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
+                                    output[out_count] = right[right_index];
+                                    merge_u32_step(left, left_count, right, right_count, left_index, right_index + 1u64, output, out_count + 1u64, true)
                                 },
                                 false -> MergeSetResult { ok: true, count: out_count, changed: changed }
                             }
@@ -153,7 +163,7 @@ machine merge_u64_step(
     right_count: u64,
     left_index: u64,
     right_index: u64,
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64,
     changed: bool8
 ) -> MergeSetResult
@@ -161,11 +171,11 @@ machine merge_u64_step(
     requires right_count <= right.length
     requires left_index <= left_count
     requires right_index <= right_count
-    requires out_count <= out.length
-    ensures result.count <= out.length
-    terminates by out.length - out_count
+    requires out_count <= output.length
+    ensures result.count <= output.length
+    terminates by output.length - out_count
 {
-    let outcome: MergeSetResult = match out_count == out.length {
+    let outcome: MergeSetResult = match out_count == output.length {
         true -> {
             match left_index < left_count || right_index < right_count {
                 true -> MergeSetResult { ok: false, count: 0u64, changed: false },
@@ -179,18 +189,28 @@ machine merge_u64_step(
                     let right_value: u64 = right[right_index];
                     match left_value < right_value {
                         true -> {
-                            out[out_count] = left_value;
-                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
+                            output[out_count] = left_value;
+                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, output, out_count + 1u64, changed)
                         },
                         false -> {
                             match right_value < left_value {
                                 true -> {
-                                    out[out_count] = right_value;
-                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
+                                    output[out_count] = right_value;
+                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, output, out_count + 1u64, true)
                                 },
                                 false -> {
-                                    out[out_count] = left_value;
-                                    merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, out, out_count + 1u64, changed)
+                                    output[out_count] = left_value;
+                                    merge_u64_step(
+                                        left,
+                                        left_count,
+                                        right,
+                                        right_count,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        output,
+                                        out_count + 1u64,
+                                        changed
+                                    )
                                 }
                             }
                         }
@@ -199,14 +219,14 @@ machine merge_u64_step(
                 false -> {
                     match left_index < left_count {
                         true -> {
-                            out[out_count] = left[left_index];
-                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, out, out_count + 1u64, changed)
+                            output[out_count] = left[left_index];
+                            merge_u64_step(left, left_count, right, right_count, left_index + 1u64, right_index, output, out_count + 1u64, changed)
                         },
                         false -> {
                             match right_index < right_count {
                                 true -> {
-                                    out[out_count] = right[right_index];
-                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, out, out_count + 1u64, true)
+                                    output[out_count] = right[right_index];
+                                    merge_u64_step(left, left_count, right, right_count, left_index, right_index + 1u64, output, out_count + 1u64, true)
                                 },
                                 false -> MergeSetResult { ok: true, count: out_count, changed: changed }
                             }
@@ -222,43 +242,43 @@ machine merge_u64_step(
 // Unbounded caller-slice join of two sorted possibility sets (descriptors, inputs, ceilings).
 public machine possibilities_join_into(
     left_descriptors: @[u32],
-    left_descriptors_len: u64,
+    left_descriptors_length: u64,
     right_descriptors: @[u32],
-    right_descriptors_len: u64,
+    right_descriptors_length: u64,
     left_inputs: @[u64],
-    left_inputs_len: u64,
+    left_inputs_length: u64,
     right_inputs: @[u64],
-    right_inputs_len: u64,
+    right_inputs_length: u64,
     left_ceilings: @[u32],
-    left_ceilings_len: u64,
+    left_ceilings_length: u64,
     right_ceilings: @[u32],
-    right_ceilings_len: u64,
+    right_ceilings_length: u64,
     out_descriptors: @mutable [u32],
     out_inputs: @mutable [u64],
     out_ceilings: @mutable [u32]
 ) -> PossibilitiesJoinIntoResult
-    requires left_descriptors_len <= left_descriptors.length
-    requires right_descriptors_len <= right_descriptors.length
-    requires left_inputs_len <= left_inputs.length
-    requires right_inputs_len <= right_inputs.length
-    requires left_ceilings_len <= left_ceilings.length
-    requires right_ceilings_len <= right_ceilings.length
+    requires left_descriptors_length <= left_descriptors.length
+    requires right_descriptors_length <= right_descriptors.length
+    requires left_inputs_length <= left_inputs.length
+    requires right_inputs_length <= right_inputs.length
+    requires left_ceilings_length <= left_ceilings.length
+    requires right_ceilings_length <= right_ceilings.length
     ensures result.descriptors_len <= out_descriptors.length
     ensures result.inputs_len <= out_inputs.length
     ensures result.ceilings_len <= out_ceilings.length
 {
-    let desc_res: MergeSetResult = merge_u32_step(
+    let desc_result: MergeSetResult = merge_u32_step(
         left_descriptors,
-        left_descriptors_len,
+        left_descriptors_length,
         right_descriptors,
-        right_descriptors_len,
+        right_descriptors_length,
         0u64,
         0u64,
         out_descriptors,
         0u64,
         false
     );
-    let outcome: PossibilitiesJoinIntoResult = match desc_res.ok {
+    let outcome: PossibilitiesJoinIntoResult = match desc_result.ok {
         false -> PossibilitiesJoinIntoResult {
                 descriptors_len: 0u64,
                 inputs_len: 0u64,
@@ -267,8 +287,18 @@ public machine possibilities_join_into(
                 changed: false
             },
         true -> {
-            let in_res: MergeSetResult = merge_u64_step(left_inputs, left_inputs_len, right_inputs, right_inputs_len, 0u64, 0u64, out_inputs, 0u64, false);
-            match in_res.ok {
+            let merge_set_result: MergeSetResult = merge_u64_step(
+                left_inputs,
+                left_inputs_length,
+                right_inputs,
+                right_inputs_length,
+                0u64,
+                0u64,
+                out_inputs,
+                0u64,
+                false
+            );
+            match merge_set_result.ok {
                 false -> PossibilitiesJoinIntoResult {
                         descriptors_len: 0u64,
                         inputs_len: 0u64,
@@ -277,18 +307,18 @@ public machine possibilities_join_into(
                         changed: false
                     },
                 true -> {
-                    let ceil_res: MergeSetResult = merge_u32_step(
+                    let ceil_result: MergeSetResult = merge_u32_step(
                         left_ceilings,
-                        left_ceilings_len,
+                        left_ceilings_length,
                         right_ceilings,
-                        right_ceilings_len,
+                        right_ceilings_length,
                         0u64,
                         0u64,
                         out_ceilings,
                         0u64,
                         false
                     );
-                    match ceil_res.ok {
+                    match ceil_result.ok {
                         false -> PossibilitiesJoinIntoResult {
                                 descriptors_len: 0u64,
                                 inputs_len: 0u64,
@@ -298,11 +328,11 @@ public machine possibilities_join_into(
                             },
                         true ->
                             PossibilitiesJoinIntoResult {
-                                descriptors_len: desc_res.count,
-                                inputs_len: in_res.count,
-                                ceilings_len: ceil_res.count,
+                                descriptors_len: desc_result.count,
+                                inputs_len: merge_set_result.count,
+                                ceilings_len: ceil_result.count,
                                 ok: true,
-                                changed: desc_res.changed || in_res.changed || ceil_res.changed
+                                changed: desc_result.changed || merge_set_result.changed || ceil_result.changed
                             }
                     }
                 }
@@ -401,18 +431,18 @@ public machine reachable_summary_site_lookup(
                     match caller == first_caller && site == first_site {
                         true -> LookupResult { status: LOOKUP_FOUND, index: 0u64 },
                         false -> {
-                            let last_pos: u64 = byte_length - 1u64;
-                            let last_caller: u32 = invocations[last_pos].caller;
-                            let last_site: u64 = invocations[last_pos].site;
+                            let last_position: u64 = byte_length - 1u64;
+                            let last_caller: u32 = invocations[last_position].caller;
+                            let last_site: u64 = invocations[last_position].site;
                             match caller > last_caller || (caller == last_caller && site > last_site) {
                                 true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
                                 false ->
                                     match caller == last_caller && site == last_site {
-                                        true -> LookupResult { status: LOOKUP_FOUND, index: last_pos },
+                                        true -> LookupResult { status: LOOKUP_FOUND, index: last_position },
                                         false ->
-                                            match last_pos <= 1u64 {
+                                            match last_position <= 1u64 {
                                                 true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                                                false -> summary_site_bsearch_step(invocations, 1u64, last_pos - 1u64, caller, site)
+                                                false -> summary_site_bsearch_step(invocations, 1u64, last_position - 1u64, caller, site)
                                             }
                                     }
                             }

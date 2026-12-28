@@ -11,21 +11,21 @@ mod project;
 use project::{build_and_run_command, omega, stage};
 use std::process::{Command, Stdio};
 
-fn build_omg(name: &str, enable_full_opts: bool) -> String {
+fn build_omg(name: &str, enable_full_optimizations: bool) -> String {
     let x86_features = if cfg!(target_arch = "x86_64") {
         "    builder.x86_deployment_features = X86DeploymentFeatures::AvxFma3;\n"
     } else {
         ""
     };
-    let opt_lines = if enable_full_opts {
-        let x86_opts = if cfg!(target_arch = "x86_64") {
+    let optimization_lines = if enable_full_optimizations {
+        let x86_optimizations = if cfg!(target_arch = "x86_64") {
             "    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ScaledIndexedLoad);\n\
              \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::X86RelaxConditionalBranchesToRel8);\n"
         } else {
             ""
         };
         format!(
-            "{x86_opts}    Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);\n\
+            "{x86_optimizations}    Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);\n\
              \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n\
              \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);\n"
         )
@@ -41,7 +41,7 @@ use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "{name}" }};
-{x86_features}{opt_lines}    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
+{x86_features}{optimization_lines}    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
     let system_reach: [BoundaryServiceReference; 2] = [
         Build::service::<|process_authority|::StandardOutput>(builder),
         Build::service::<|process_exit|::ProcessExit>(builder)
@@ -165,8 +165,8 @@ fn assert_stdout_lines_equal(
     let left_lines: Vec<&str> = left.lines().collect();
     let right_lines: Vec<&str> = right.lines().collect();
     let mut diffs = Vec::new();
-    let max_len = left_lines.len().max(right_lines.len());
-    for index in 0..max_len {
+    let maximum_length = left_lines.len().max(right_lines.len());
+    for index in 0..maximum_length {
         let left_line = left_lines.get(index).copied().unwrap_or("<missing>");
         let right_line = right_lines.get(index).copied().unwrap_or("<missing>");
         if left_line != right_line {
@@ -189,11 +189,11 @@ fn assert_stdout_lines_equal(
 fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)]) {
     let expected_stdout = expected_lines
         .iter()
-        .map(|(tag, val)| format!("{tag}={val}\n"))
+        .map(|(tag, value)| format!("{tag}={value}\n"))
         .collect::<String>();
 
     // 1. Run under Psi and native disable_all --every-validator.
-    let project_no_opt = stage(
+    let project_no_optimization = stage(
         &format!("{name}_no_opt"),
         &[
             ("build.omg", &build_omg(name, false)),
@@ -201,7 +201,7 @@ fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)])
         ],
     );
 
-    let psi = omega(project_no_opt.path(), &["run", "build.omg"]);
+    let psi = omega(project_no_optimization.path(), &["run", "build.omg"]);
     assert!(
         psi.status.success(),
         "[{name}] Psi execution failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
@@ -218,69 +218,77 @@ fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)])
         &expected_stdout,
     );
 
-    let mut no_opt_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    no_opt_cmd
+    let mut no_optimization_command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    no_optimization_command
         .args(["build", "--every-validator", "build.omg"])
-        .current_dir(project_no_opt.path())
+        .current_dir(project_no_optimization.path())
         .stdin(Stdio::null());
-    let built_no_opt = build_and_run_command(&mut no_opt_cmd);
+    let built_no_optimization = build_and_run_command(&mut no_optimization_command);
     assert!(
-        built_no_opt.compiler.status.success(),
+        built_no_optimization.compiler.status.success(),
         "[{name}] native disable_all --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&built_no_opt.compiler.stdout),
-        String::from_utf8_lossy(&built_no_opt.compiler.stderr),
+        String::from_utf8_lossy(&built_no_optimization.compiler.stdout),
+        String::from_utf8_lossy(&built_no_optimization.compiler.stderr),
     );
-    let native_no_opt = built_no_opt
+    let native_no_optimization = built_no_optimization
         .execution
         .expect("native disable_all executable must run");
     assert!(
-        native_no_opt.status.success(),
+        native_no_optimization.status.success(),
         "[{name}] native disable_all executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
-        native_no_opt.status.code(),
-        String::from_utf8_lossy(&native_no_opt.stdout),
-        String::from_utf8_lossy(&native_no_opt.stderr),
+        native_no_optimization.status.code(),
+        String::from_utf8_lossy(&native_no_optimization.stdout),
+        String::from_utf8_lossy(&native_no_optimization.stderr),
     );
-    let native_no_opt_stdout = String::from_utf8_lossy(&native_no_opt.stdout).into_owned();
+    let native_no_optimization_stdout =
+        String::from_utf8_lossy(&native_no_optimization.stdout).into_owned();
     assert_stdout_lines_equal(
         name,
         "native_no_opt",
-        &native_no_opt_stdout,
+        &native_no_optimization_stdout,
         "psi",
         &psi_stdout,
     );
 
     // 2. Run under native full optimizations + --every-validator.
-    let project_opt = stage(
+    let project_optimization = stage(
         &format!("{name}_full_opt"),
         &[
             ("build.omg", &build_omg(name, true)),
             ("main.omg", main_omg),
         ],
     );
-    let mut opt_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    opt_cmd
+    let mut optimization_command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    optimization_command
         .args(["build", "--every-validator", "build.omg"])
-        .current_dir(project_opt.path())
+        .current_dir(project_optimization.path())
         .stdin(Stdio::null());
-    let built_opt = build_and_run_command(&mut opt_cmd);
+    let built_optimization = build_and_run_command(&mut optimization_command);
     assert!(
-        built_opt.compiler.status.success(),
+        built_optimization.compiler.status.success(),
         "[{name}] native full-opt --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&built_opt.compiler.stdout),
-        String::from_utf8_lossy(&built_opt.compiler.stderr),
+        String::from_utf8_lossy(&built_optimization.compiler.stdout),
+        String::from_utf8_lossy(&built_optimization.compiler.stderr),
     );
-    let native_opt = built_opt
+    let native_optimization = built_optimization
         .execution
         .expect("native full-opt executable must run");
     assert!(
-        native_opt.status.success(),
+        native_optimization.status.success(),
         "[{name}] native full-opt executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
-        native_opt.status.code(),
-        String::from_utf8_lossy(&native_opt.stdout),
-        String::from_utf8_lossy(&native_opt.stderr),
+        native_optimization.status.code(),
+        String::from_utf8_lossy(&native_optimization.stdout),
+        String::from_utf8_lossy(&native_optimization.stderr),
     );
-    let native_opt_stdout = String::from_utf8_lossy(&native_opt.stdout).into_owned();
-    assert_stdout_lines_equal(name, "native_opt", &native_opt_stdout, "psi", &psi_stdout);
+    let native_optimization_stdout =
+        String::from_utf8_lossy(&native_optimization.stdout).into_owned();
+    assert_stdout_lines_equal(
+        name,
+        "native_opt",
+        &native_optimization_stdout,
+        "psi",
+        &psi_stdout,
+    );
 }
 
 #[test]

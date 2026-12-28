@@ -113,13 +113,13 @@ impl Expected {
         // keeping both selected and physical operands consistent with each other.
         let mut wrong = selected.clone();
         let mut replaced = bindings.to_vec();
-        let call_idx = calls[0];
-        let arg0 = selected.blocks[0].instructions[call_idx].operands[0].virtual_register;
-        let arg1 = selected.blocks[0].instructions[call_idx].operands[1].virtual_register;
-        wrong.blocks[0].instructions[call_idx].operands[0].virtual_register = arg1;
-        wrong.blocks[0].instructions[call_idx].operands[1].virtual_register = arg0;
-        replaced[call_idx].operands[0].virtual_register = arg1;
-        replaced[call_idx].operands[1].virtual_register = arg0;
+        let call_index = calls[0];
+        let arg0 = selected.blocks[0].instructions[call_index].operands[0].virtual_register;
+        let arg1 = selected.blocks[0].instructions[call_index].operands[1].virtual_register;
+        wrong.blocks[0].instructions[call_index].operands[0].virtual_register = arg1;
+        wrong.blocks[0].instructions[call_index].operands[1].virtual_register = arg0;
+        replaced[call_index].operands[0].virtual_register = arg1;
+        replaced[call_index].operands[1].virtual_register = arg0;
         let result = self.trace(entry, inlined_origins, target, program, &wrong, &replaced);
         assert!(matches!(result, Err("register contents" | "call inputs")));
 
@@ -160,9 +160,9 @@ impl Expected {
         );
         wrong[first] = rows[first].clone();
         let call = std::sync::Arc::make_mut(&mut wrong[first].call);
-        let mut args = call.arguments.to_vec();
-        args.swap(0, 1);
-        call.arguments = args.into();
+        let mut arguments = call.arguments.to_vec();
+        arguments.swap(0, 1);
+        call.arguments = arguments.into();
         assert_eq!(
             self.verify_object(entry, inlined_origins, selected, sites, &wrong),
             Err("local arguments")

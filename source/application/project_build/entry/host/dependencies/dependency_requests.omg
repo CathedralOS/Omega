@@ -1,13 +1,13 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use host/bindings/binding_arguments.omg as arguments;
 use host/bindings/binding_requests.omg as bindings;
 use host/native/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {build_evaluation_host_results}/dependency_buffers.omg as dep_buffers;
+use {build_evaluation_host_results}/dependency_buffers.omg;
 use {build_planning_product}/checked_product.omg as checked;
 use {build_host_requests}/registrations.omg;
 use {build_host_requests}/dependency_options.omg as sets;
@@ -85,14 +85,14 @@ public data Host {
 }
 
 public data HostBuffers [linear] {
-    artifacts: |db|::DynamicBuffer<|checked|::RequiredArtifactRow>;
-    validations: |db|::DynamicBuffer<Validation>;
-    sites: |db|::DynamicBuffer<Site>;
-    issued: |db|::DynamicBuffer<|registrations|::Registration>;
-    dependencies: |db|::DynamicBuffer<Dependency>;
-    service_ids: |db|::DynamicBuffer<u32>;
-    deferred: |db|::DynamicBuffer<|paths|::PathSpan>;
-    text: |db|::DynamicBuffer<u8>;
+    artifacts: |dynamic_buffer|::DynamicBuffer<|checked|::RequiredArtifactRow>;
+    validations: |dynamic_buffer|::DynamicBuffer<Validation>;
+    sites: |dynamic_buffer|::DynamicBuffer<Site>;
+    issued: |dynamic_buffer|::DynamicBuffer<|registrations|::Registration>;
+    dependencies: |dynamic_buffer|::DynamicBuffer<Dependency>;
+    service_ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    deferred: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
+    text: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data HostBuffersOutcome {
@@ -102,32 +102,32 @@ public data HostBuffersOutcome {
 
 public machine allocate_host_buffers(
 ) -> HostBuffersOutcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: HostBuffersOutcome = match |db|::allocate::<|checked|::RequiredArtifactRow>(0u64) {
-        |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Failed -> HostBuffersOutcome::Failed,
-        |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Ok { buffer as artifacts } ->
-            match |db|::allocate::<Validation>(0u64) {
-                |db|::CreateOutcome::<Validation>::Failed -> {
-                    |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+    let outcome: HostBuffersOutcome = match |dynamic_buffer|::allocate::<|checked|::RequiredArtifactRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|checked|::RequiredArtifactRow>::Failed -> HostBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|checked|::RequiredArtifactRow>::Ok { buffer as artifacts } ->
+            match |dynamic_buffer|::allocate::<Validation>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<Validation>::Failed -> {
+                    |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                     HostBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<Validation>::Ok { buffer as validations } ->
-                    match |db|::allocate::<Site>(0u64) {
-                        |db|::CreateOutcome::<Site>::Failed -> {
-                            |db|::release::<Validation>(move validations);
-                            |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+                |dynamic_buffer|::CreateOutcome::<Validation>::Ok { buffer as validations } ->
+                    match |dynamic_buffer|::allocate::<Site>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<Site>::Failed -> {
+                            |dynamic_buffer|::release::<Validation>(move validations);
+                            |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                             HostBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<Site>::Ok { buffer as sites } ->
-                            match |db|::allocate::<|registrations|::Registration>(0u64) {
-                                |db|::CreateOutcome::<|registrations|::Registration>::Failed -> {
-                                    |db|::release::<Site>(move sites);
-                                    |db|::release::<Validation>(move validations);
-                                    |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+                        |dynamic_buffer|::CreateOutcome::<Site>::Ok { buffer as sites } ->
+                            match |dynamic_buffer|::allocate::<|registrations|::Registration>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<|registrations|::Registration>::Failed -> {
+                                    |dynamic_buffer|::release::<Site>(move sites);
+                                    |dynamic_buffer|::release::<Validation>(move validations);
+                                    |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                                     HostBuffersOutcome::Failed
                                 },
-                                |db|::CreateOutcome::<|registrations|::Registration>::Ok { buffer as issued } ->
+                                |dynamic_buffer|::CreateOutcome::<|registrations|::Registration>::Ok { buffer as issued } ->
                                     allocate_host_buffers_tail(move artifacts, move validations, move sites, move issued)
                             }
                     }
@@ -137,55 +137,55 @@ public machine allocate_host_buffers(
 }
 
 machine allocate_host_buffers_tail(
-    artifacts: |db|::DynamicBuffer<|checked|::RequiredArtifactRow>,
-    validations: |db|::DynamicBuffer<Validation>,
-    sites: |db|::DynamicBuffer<Site>,
-    issued: |db|::DynamicBuffer<|registrations|::Registration>
+    artifacts: |dynamic_buffer|::DynamicBuffer<|checked|::RequiredArtifactRow>,
+    validations: |dynamic_buffer|::DynamicBuffer<Validation>,
+    sites: |dynamic_buffer|::DynamicBuffer<Site>,
+    issued: |dynamic_buffer|::DynamicBuffer<|registrations|::Registration>
 ) -> HostBuffersOutcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: HostBuffersOutcome = match |db|::allocate::<Dependency>(0u64) {
-        |db|::CreateOutcome::<Dependency>::Failed -> {
-            |db|::release::<|registrations|::Registration>(move issued);
-            |db|::release::<Site>(move sites);
-            |db|::release::<Validation>(move validations);
-            |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+    let outcome: HostBuffersOutcome = match |dynamic_buffer|::allocate::<Dependency>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<Dependency>::Failed -> {
+            |dynamic_buffer|::release::<|registrations|::Registration>(move issued);
+            |dynamic_buffer|::release::<Site>(move sites);
+            |dynamic_buffer|::release::<Validation>(move validations);
+            |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
             HostBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::<Dependency>::Ok { buffer as dependencies } ->
-            match |db|::allocate::<u32>(0u64) {
-                |db|::CreateOutcome::<u32>::Failed -> {
-                    |db|::release::<Dependency>(move dependencies);
-                    |db|::release::<|registrations|::Registration>(move issued);
-                    |db|::release::<Site>(move sites);
-                    |db|::release::<Validation>(move validations);
-                    |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+        |dynamic_buffer|::CreateOutcome::<Dependency>::Ok { buffer as dependencies } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<Dependency>(move dependencies);
+                    |dynamic_buffer|::release::<|registrations|::Registration>(move issued);
+                    |dynamic_buffer|::release::<Site>(move sites);
+                    |dynamic_buffer|::release::<Validation>(move validations);
+                    |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                     HostBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<u32>::Ok { buffer as service_ids } ->
-                    match |db|::allocate::<|paths|::PathSpan>(0u64) {
-                        |db|::CreateOutcome::<|paths|::PathSpan>::Failed -> {
-                            |db|::release::<u32>(move service_ids);
-                            |db|::release::<Dependency>(move dependencies);
-                            |db|::release::<|registrations|::Registration>(move issued);
-                            |db|::release::<Site>(move sites);
-                            |db|::release::<Validation>(move validations);
-                            |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as service_ids } ->
+                    match |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|paths|::PathSpan>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move service_ids);
+                            |dynamic_buffer|::release::<Dependency>(move dependencies);
+                            |dynamic_buffer|::release::<|registrations|::Registration>(move issued);
+                            |dynamic_buffer|::release::<Site>(move sites);
+                            |dynamic_buffer|::release::<Validation>(move validations);
+                            |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                             HostBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<|paths|::PathSpan>::Ok { buffer as deferred } ->
-                            match |db|::allocate::<u8>(0u64) {
-                                |db|::CreateOutcome::<u8>::Failed -> {
-                                    |db|::release::<|paths|::PathSpan>(move deferred);
-                                    |db|::release::<u32>(move service_ids);
-                                    |db|::release::<Dependency>(move dependencies);
-                                    |db|::release::<|registrations|::Registration>(move issued);
-                                    |db|::release::<Site>(move sites);
-                                    |db|::release::<Validation>(move validations);
-                                    |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+                        |dynamic_buffer|::CreateOutcome::<|paths|::PathSpan>::Ok { buffer as deferred } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                    |dynamic_buffer|::release::<|paths|::PathSpan>(move deferred);
+                                    |dynamic_buffer|::release::<u32>(move service_ids);
+                                    |dynamic_buffer|::release::<Dependency>(move dependencies);
+                                    |dynamic_buffer|::release::<|registrations|::Registration>(move issued);
+                                    |dynamic_buffer|::release::<Site>(move sites);
+                                    |dynamic_buffer|::release::<Validation>(move validations);
+                                    |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
                                     HostBuffersOutcome::Failed
                                 },
-                                |db|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as text } ->
                                     HostBuffersOutcome::Ok {
                                         buffers: HostBuffers {
                                             artifacts: move artifacts,
@@ -208,7 +208,7 @@ machine allocate_host_buffers_tail(
 public machine release_host_buffers(
     buffers: HostBuffers
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         artifacts,
@@ -220,121 +220,121 @@ public machine release_host_buffers(
         deferred,
         text
     } = move buffers;
-    |db|::release::<u8>(move text);
-    |db|::release::<|paths|::PathSpan>(move deferred);
-    |db|::release::<u32>(move service_ids);
-    |db|::release::<Dependency>(move dependencies);
-    |db|::release::<|registrations|::Registration>(move issued);
-    |db|::release::<Site>(move sites);
-    |db|::release::<Validation>(move validations);
-    |db|::release::<|checked|::RequiredArtifactRow>(move artifacts);
+    |dynamic_buffer|::release::<u8>(move text);
+    |dynamic_buffer|::release::<|paths|::PathSpan>(move deferred);
+    |dynamic_buffer|::release::<u32>(move service_ids);
+    |dynamic_buffer|::release::<Dependency>(move dependencies);
+    |dynamic_buffer|::release::<|registrations|::Registration>(move issued);
+    |dynamic_buffer|::release::<Site>(move sites);
+    |dynamic_buffer|::release::<Validation>(move validations);
+    |dynamic_buffer|::release::<|checked|::RequiredArtifactRow>(move artifacts);
 }
 
 public machine clear_host_buffers(
     buffers: @mutable HostBuffers
 ) {
-    |db|::clear::<|checked|::RequiredArtifactRow>(@mutable buffers.artifacts);
-    |db|::clear::<Validation>(@mutable buffers.validations);
-    |db|::clear::<Site>(@mutable buffers.sites);
-    |db|::clear::<|registrations|::Registration>(@mutable buffers.issued);
-    |db|::clear::<Dependency>(@mutable buffers.dependencies);
-    |db|::clear::<u32>(@mutable buffers.service_ids);
-    |db|::clear::<|paths|::PathSpan>(@mutable buffers.deferred);
-    |db|::clear::<u8>(@mutable buffers.text);
+    |dynamic_buffer|::clear::<|checked|::RequiredArtifactRow>(@mutable buffers.artifacts);
+    |dynamic_buffer|::clear::<Validation>(@mutable buffers.validations);
+    |dynamic_buffer|::clear::<Site>(@mutable buffers.sites);
+    |dynamic_buffer|::clear::<|registrations|::Registration>(@mutable buffers.issued);
+    |dynamic_buffer|::clear::<Dependency>(@mutable buffers.dependencies);
+    |dynamic_buffer|::clear::<u32>(@mutable buffers.service_ids);
+    |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.deferred);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.text);
 }
 
 public machine artifacts_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [|checked|::RequiredArtifactRow] {
-    |db|::as_slice::<|checked|::RequiredArtifactRow>(@buffers.artifacts)
+    |dynamic_buffer|::as_slice::<|checked|::RequiredArtifactRow>(@buffers.artifacts)
 }
 
 public machine validations_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [Validation] {
-    |db|::as_slice::<Validation>(@buffers.validations)
+    |dynamic_buffer|::as_slice::<Validation>(@buffers.validations)
 }
 
 public machine sites_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [Site] {
-    |db|::as_slice::<Site>(@buffers.sites)
+    |dynamic_buffer|::as_slice::<Site>(@buffers.sites)
 }
 
 public machine issued_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [|registrations|::Registration] {
-    |db|::as_slice::<|registrations|::Registration>(@buffers.issued)
+    |dynamic_buffer|::as_slice::<|registrations|::Registration>(@buffers.issued)
 }
 
 public machine issued_mut_slice<'view>(
     buffers: @'view mutable HostBuffers
 ) -> @'view mutable [|registrations|::Registration] {
-    |db|::as_mut_slice::<|registrations|::Registration>(@mutable buffers.issued)
+    |dynamic_buffer|::as_mut_slice::<|registrations|::Registration>(@mutable buffers.issued)
 }
 
 public machine dependencies_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [Dependency] {
-    |db|::as_slice::<Dependency>(@buffers.dependencies)
+    |dynamic_buffer|::as_slice::<Dependency>(@buffers.dependencies)
 }
 
 public machine dependencies_mut_slice<'view>(
     buffers: @'view mutable HostBuffers
 ) -> @'view mutable [Dependency] {
-    |db|::as_mut_slice::<Dependency>(@mutable buffers.dependencies)
+    |dynamic_buffer|::as_mut_slice::<Dependency>(@mutable buffers.dependencies)
 }
 
 public machine service_ids_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [u32] {
-    |db|::as_slice::<u32>(@buffers.service_ids)
+    |dynamic_buffer|::as_slice::<u32>(@buffers.service_ids)
 }
 
 public machine deferred_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [|paths|::PathSpan] {
-    |db|::as_slice::<|paths|::PathSpan>(@buffers.deferred)
+    |dynamic_buffer|::as_slice::<|paths|::PathSpan>(@buffers.deferred)
 }
 
 public machine text_slice<'view>(
     buffers: @'view HostBuffers
 ) -> @'view [u8] {
-    |db|::as_slice::<u8>(@buffers.text)
+    |dynamic_buffer|::as_slice::<u8>(@buffers.text)
 }
 
 public machine text_mut_slice<'view>(
     buffers: @'view mutable HostBuffers
 ) -> @'view mutable [u8] {
-    |db|::as_mut_slice::<u8>(@mutable buffers.text)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.text)
 }
 
 public machine push_site(
     buffers: @mutable HostBuffers,
     site: Site
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::push_in_place::<Site>(@mutable buffers.sites, site)
+    |dynamic_buffer|::push_in_place::<Site>(@mutable buffers.sites, site)
 }
 
 public machine restore_host_text(
     buffers: @mutable HostBuffers,
     bytes: @[u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::clear::<u8>(@mutable buffers.text);
-    |db|::extend_bytes_in_place(@mutable buffers.text, bytes)
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.text);
+    |dynamic_buffer|::extend_bytes_in_place(@mutable buffers.text, bytes)
 }
 
 public machine ensure_host_rows(
     buffers: @mutable HostBuffers,
     count: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.issued, count) && |db|::ensure_len_zeroed_in_place::<Dependency>(
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.issued, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<Dependency>(
         @mutable buffers.dependencies,
         count
     )
@@ -398,11 +398,11 @@ machine source_at(
 // Neither option handles nor delegated filesystems can be discarded as
 // empty defaults. Both are empty records until issued by the host.
 machine empty_record(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     place: |storage|::PlaceBinding,
     access: u8
 ) -> bool8 {
-    place.access == access && |storage|::vacant_home(vm, place)
+    place.access == access && |storage|::vacant_home(interpreter, place)
 }
 
 public machine retain(
@@ -426,53 +426,54 @@ public machine retain(
 // reset of registrations.count therefore cannot publish scratch writes.
 machine retain_reach(
     host: @mutable Host,
-    host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    vm: @|storage|::InterpreterState,
+    host_buffers: @mutable HostBuffers,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
+    interpreter: @|storage|::InterpreterState,
     value: |storage|::PlaceBinding,
     row: @mutable Dependency
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = host.registrations.count;
-    let marker: u64 = |storage|::opaque_identity(vm, value);
+    let marker: u64 = |storage|::opaque_identity(interpreter, value);
     let parents: u64 = host.roots.catalog.parent_count;
-    let deps_view: @[Dependency] = |db|::as_slice::<Dependency>(@host_bufs.dependencies);
+    let dependencies_view: @[Dependency] = |dynamic_buffer|::as_slice::<Dependency>(@host_buffers.dependencies);
     let outcome: bool8 = match {
-        count > deps_view.length || value.access != |tags|::ACCESS_OWNED -> false,
+        count > dependencies_view.length || value.access != |tags|::ACCESS_OWNED -> false,
         _ -> {
             let previous: Dependency = match count == 0 {
                 true -> Dependency { .. },
-                false -> deps_view[count - 1]
+                false -> dependencies_view[count - 1]
             };
             let start: u64 = previous.service_start +| previous.service_count;
             let deferred: u64 = previous.deferred_start +| previous.deferred_count;
             let prog_start: u64 = previous.program_start +| previous.program_count;
             let remap_start: u64 = previous.remap_start +| previous.remap_count;
             let used: u64 = host.roots.service_bytes;
-            let svc_needed: u64 = start +| host.roots.catalog.count;
+            let service_needed: u64 = start +| host.roots.catalog.count;
             let def_needed: u64 = deferred +| host.roots.deferred_count +| host.roots.option_count;
             row.service_start = start;
             row.deferred_start = deferred;
             row.program_start = prog_start;
             row.remap_start = remap_start;
             match {
-                prog_start > |dep_buffers|::programs_slice(@$dep_bufs).length || remap_start > |dep_buffers|::remaps_slice(@$dep_bufs).length -> false,
-                host.parent_grant_count > |dep_buffers|::parent_grants_slice(@$dep_bufs).length -> false,
-                marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
+                prog_start > |dependency_buffers|::programs_slice(@$dep_bufs).length || remap_start > |dependency_buffers|::remaps_slice(@$dep_bufs).length ->
+                    false,
+                host.parent_grant_count > |dependency_buffers|::parent_grants_slice(@$dep_bufs).length -> false,
+                marker == 0 -> empty_record(interpreter, value, |tags|::ACCESS_OWNED),
                 !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
-                host.roots.original.root != vm.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
-                !|closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
+                host.roots.original.root != interpreter.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
+                !|closed|::digest32_eq(@host.roots.owner.fingerprint, @interpreter.waiting.summary.identity.program_fingerprint) -> false,
                 parents > host.roots.catalog.parents.length || host.roots.catalog.count > host.roots.catalog.services.length -> false,
                 host.roots.option_count > host.roots.options.length || used > host.roots.service_paths.length -> false,
-                !|dep_buffers|::ensure_programs_len(dep_bufs, prog_start +| host.roots.option_count) -> false,
-                !|dep_buffers|::ensure_remaps_len(dep_bufs, remap_start +| host.roots.option_count) -> false,
-                !|db|::ensure_len_zeroed_in_place::<u32>(@mutable host_bufs.service_ids, svc_needed) -> false,
-                !|db|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable host_bufs.deferred, def_needed) -> false,
+                !|dependency_buffers|::ensure_programs_len(dep_bufs, prog_start +| host.roots.option_count) -> false,
+                !|dependency_buffers|::ensure_remaps_len(dep_bufs, remap_start +| host.roots.option_count) -> false,
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable host_buffers.service_ids, service_needed) -> false,
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable host_buffers.deferred, def_needed) -> false,
                 _ -> {
-                    let svc_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable host_bufs.service_ids);
-                    let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable host_bufs.deferred);
-                    match start > svc_mut.length || deferred > def_mut.length {
+                    let service_identifiers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable host_buffers.service_ids);
+                    let deferred_paths: @mutable [|paths|::PathSpan] = |dynamic_buffer|::as_mut_slice::<|paths|::PathSpan>(@mutable host_buffers.deferred);
+                    match start > service_identifiers.length || deferred > deferred_paths.length {
                         true -> false,
                         false -> {
                             let resolved: |sets|::ResolvedOptionsSummary = resolve_options(
@@ -482,8 +483,8 @@ machine retain_reach(
                                 parents,
                                 marker,
                                 value.type_id,
-                                @mutable svc_mut[start..],
-                                @mutable def_mut[deferred..],
+                                @mutable service_identifiers[start..],
+                                @mutable deferred_paths[deferred..],
                                 prog_start,
                                 remap_start
                             );
@@ -516,7 +517,7 @@ machine retain_reach(
 
     machine resolve_options(
         host: @Host,
-        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+        dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
         used: u64,
         parents: u64,
         marker: u64,
@@ -527,23 +528,23 @@ machine retain_reach(
         remap_start: u64
     ) -> |sets|::ResolvedOptionsSummary
         requires used <= host.roots.service_paths.length && parents <= host.roots.catalog.parents.length
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let failed: |sets|::ResolvedOptionsSummary = |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. };
         let count: u64 = host.roots.catalog.count;
-        let outcome: |sets|::ResolvedOptionsSummary = match |db|::allocate_zeroed::<u8>(count) {
-            |db|::CreateOutcome::Failed -> failed,
-            |db|::CreateOutcome::Ok { buffer as owned_visited } -> {
-                mutable visited: |db|::DynamicBuffer<u8> = move owned_visited;
-                match |db|::allocate_zeroed::<u64>(count) {
-                    |db|::CreateOutcome::Failed -> {
-                        |db|::release::<u8>(move visited);
+        let outcome: |sets|::ResolvedOptionsSummary = match |dynamic_buffer|::allocate_zeroed::<u8>(count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> failed,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_visited } -> {
+                mutable visited: |dynamic_buffer|::DynamicBuffer<u8> = move owned_visited;
+                match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u8>(move visited);
                         failed
                     },
-                    |db|::CreateOutcome::Ok { buffer as owned_work } -> {
-                        mutable work: |db|::DynamicBuffer<u64> = move owned_work;
-                        let resolved: |sets|::ResolvedOptionsSummary = |dep_buffers|::resolve_registration_options_into(
-                            dep_bufs,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_work } -> {
+                        mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move owned_work;
+                        let resolved: |sets|::ResolvedOptionsSummary = |dependency_buffers|::resolve_registration_options_into(
+                            dependency_buffers,
                             @host.roots.service_paths[..used],
                             @host.roots.catalog.services[..],
                             count,
@@ -552,15 +553,15 @@ machine retain_reach(
                             host.roots.option_count,
                             marker,
                             marker_type,
-                            |db|::as_mut_slice::<u8>(@mutable visited),
-                            |db|::as_mut_slice::<u64>(@mutable work),
+                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited),
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable work),
                             services,
                             deferred,
                             program_start,
                             remap_start
                         );
-                        |db|::release::<u64>(move work);
-                        |db|::release::<u8>(move visited);
+                        |dynamic_buffer|::release::<u64>(move work);
+                        |dynamic_buffer|::release::<u8>(move visited);
                         resolved
                     }
                 }
@@ -571,39 +572,39 @@ machine retain_reach(
 
     machine validate_request_programs(
         host: @mutable Host,
-        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+        dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
         prog_start: u64,
         remap_start: u64,
         used: u64,
         prog_count: u64,
         remap_count: u64
     ) -> bool8
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match prog_count == 0 {
             true -> true,
             false -> {
-                match !host.allow_program_launch || used > host.roots.service_paths.length || !|dep_buffers|::ensure_remapped_grants_len(
-                        dep_bufs,
+                match !host.allow_program_launch || used > host.roots.service_paths.length || !|dependency_buffers|::ensure_remapped_grants_len(
+                        dependency_buffers,
                         prog_start +| prog_count
                     ) {
                     true -> false,
                     false ->
-                        match |db|::allocate_zeroed::<u64>(prog_count) {
-                            |db|::CreateOutcome::<u64>::Failed -> false,
-                            |db|::CreateOutcome::<u64>::Ok { buffer as owned_timeouts } -> {
-                                mutable timeouts: |db|::DynamicBuffer<u64> = move owned_timeouts;
-                                let checked: |sets|::DelegatedProgramValidationResult = |dep_buffers|::validate_and_remap_programs_in(
-                                    dep_bufs,
+                        match |dynamic_buffer|::allocate_zeroed::<u64>(prog_count) {
+                            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_timeouts } -> {
+                                mutable timeouts: |dynamic_buffer|::DynamicBuffer<u64> = move owned_timeouts;
+                                let checked: |sets|::DelegatedProgramValidationResult = |dependency_buffers|::validate_and_remap_programs_in(
+                                    dependency_buffers,
                                     @host.roots.service_paths[..used],
                                     prog_start,
                                     prog_count,
                                     remap_start,
                                     remap_count,
                                     host.parent_grant_count,
-                                    |db|::as_slice::<u64>(@timeouts)
+                                    |dynamic_buffer|::as_slice::<u64>(@timeouts)
                                 );
-                                |db|::release::<u64>(move timeouts);
+                                |dynamic_buffer|::release::<u64>(move timeouts);
                                 match checked.status == |sets|::DELEG_OK {
                                     true -> {
                                         host.remapped_count = prog_start +| checked.count;
@@ -622,18 +623,18 @@ machine retain_reach(
 
 machine issue(
     host: @mutable Host,
-    host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    host_buffers: @mutable HostBuffers,
+    dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
     call: |requests|::Pending,
     semantic: @[u8],
-    vm: @|storage|::InterpreterState
+    interpreter: @|storage|::InterpreterState
 ) -> u64
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let receiver: u64 = call.receiver_root;
-    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 0).binding;
     let slot: u64 = host.registrations.count;
-    let sites_view: @[Site] = |db|::as_slice::<Site>(@host_bufs.sites);
+    let sites_view: @[Site] = |dynamic_buffer|::as_slice::<Site>(@host_buffers.sites);
     let source: Source = match host.site_count <= sites_view.length {
         false -> Source::Unknown,
         true ->
@@ -647,13 +648,13 @@ machine issue(
         true -> 5,
         false -> 3
     };
-    let alias: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
-    let locator: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
+    let alias: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 1).binding;
+    let locator: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 2).binding;
     let start: u64 = host.used;
     let next: u64 = start +| alias.len;
     let base_end: u64 = next +| locator.len;
     let extra_git: u64 = match git {
-        true -> |storage|::tmp_place_at(vm, 3).binding.len +| |storage|::tmp_place_at(vm, 4).binding.len,
+        true -> |storage|::tmp_place_at(interpreter, 3).binding.len +| |storage|::tmp_place_at(interpreter, 4).binding.len,
         false -> 0u64
     };
     let needed_text: u64 = base_end +| extra_git;
@@ -662,29 +663,46 @@ machine issue(
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
         !call.available || call.result_type == 0 || call.result_place == 0 || call.site.machine_id == 0 || call.site.operation_id == 0 || call.site.boundary_id == 0 ->
             0,
-        receiver == 0 || receiver > vm.next_root_id || plan.kind != |storage|::PLACE_HOME || plan.root_id != receiver || plan.path.len != 0 -> 0,
+        receiver == 0 || receiver > interpreter.next_root_id || plan.kind != |storage|::PLACE_HOME || plan.root_id != receiver || plan.path.len != 0 -> 0,
         host.receiver_type == 0 || plan.type_id != host.receiver_type || plan.access != |tags|::ACCESS_SHARED_BORROW -> 0,
-        source in Source::Unknown || !|arguments|::boolean(|storage|::tmp_scalar_at(vm, 0).val) -> 0,
-        git && (call.scalar_count != 2 || call.structural_count != 7 || !|arguments|::boolean(|storage|::tmp_scalar_at(vm, 1).val)) -> 0,
+        source in Source::Unknown || !|arguments|::boolean(|storage|::tmp_scalar_at(interpreter, 0).val) -> 0,
+        git && (call.scalar_count != 2 || call.structural_count != 7 || !|arguments|::boolean(|storage|::tmp_scalar_at(interpreter, 1).val)) -> 0,
         !git && (call.scalar_count != 1 || call.structural_count != 5) -> 0,
-        !empty_record(vm, |storage|::tmp_place_at(vm, options + 1).binding, |tags|::ACCESS_SHARED_BORROW) -> 0,
-        |storage|::tmp_scalar_at(vm, 0).val.lo == 0 && alias.len != 0 -> 0,
+        !empty_record(interpreter, |storage|::tmp_place_at(interpreter, options + 1).binding, |tags|::ACCESS_SHARED_BORROW) -> 0,
+        |storage|::tmp_scalar_at(interpreter, 0).val.lo == 0 && alias.len != 0 -> 0,
         needed_text < start || needed_rows <= slot -> 0,
-        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, needed_text) -> 0,
-        !|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, needed_rows) -> 0,
-        !|db|::ensure_len_zeroed_in_place::<Dependency>(@mutable host_bufs.dependencies, needed_rows) -> 0,
-        _ -> issue_into_buffers(host, host_bufs, dep_bufs, call, semantic, vm, slot, source, git, options, alias, locator, start, next, base_end)
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable host_buffers.text, needed_text) -> 0,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_buffers.issued, needed_rows) -> 0,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<Dependency>(@mutable host_buffers.dependencies, needed_rows) -> 0,
+        _ ->
+            issue_into_buffers(
+                host,
+                host_buffers,
+                dependency_buffers,
+                call,
+                semantic,
+                interpreter,
+                slot,
+                source,
+                git,
+                options,
+                alias,
+                locator,
+                start,
+                next,
+                base_end
+            )
     };
     outcome
 }
 
 machine issue_into_buffers(
     host: @mutable Host,
-    host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    host_buffers: @mutable HostBuffers,
+    dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
     call: |requests|::Pending,
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     slot: u64,
     source: Source,
     git: bool8,
@@ -695,10 +713,16 @@ machine issue_into_buffers(
     next: u64,
     base_end: u64
 ) -> u64
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let text_ok: bool8 = retain(semantic, vm, alias, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), start, |storage|::tmp_scalar_at(vm, 0).val.lo == 1)
-        && retain(semantic, vm, locator, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), next, source in Source::Bundled);
+    let text_ok: bool8 = retain(
+        semantic,
+        interpreter,
+        alias,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable host_buffers.text),
+        start,
+        |storage|::tmp_scalar_at(interpreter, 0).val.lo == 1
+    ) && retain(semantic, interpreter, locator, |dynamic_buffer|::as_mut_slice::<u8>(@mutable host_buffers.text), next, source in Source::Bundled);
     let outcome: u64 = match !text_ok {
         true -> 0,
         false -> {
@@ -709,21 +733,34 @@ machine issue_into_buffers(
                 ..
             };
             mutable end: u64 = base_end;
-            let git_ok: bool8 = !git || retain_git(semantic, vm, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), @mutable row, @mutable end);
-            match !git_ok || !retain_reach(host, host_bufs, dep_bufs, vm, |storage|::tmp_place_at(vm, options).binding, @mutable row) {
+            let git_ok: bool8 = !git || retain_git(
+                semantic,
+                interpreter,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable host_buffers.text),
+                @mutable row,
+                @mutable end
+            );
+            match !git_ok || !retain_reach(
+                    host,
+                    host_buffers,
+                    dependency_buffers,
+                    interpreter,
+                    |storage|::tmp_place_at(interpreter, options).binding,
+                    @mutable row
+                ) {
                 true -> 0,
                 false -> {
                     let marker: |handles|::MintedMarker = |registrations|::issue(
                         @mutable host.registrations,
-                        |db|::as_mut_slice::<|registrations|::Registration>(@mutable host_bufs.issued),
+                        |dynamic_buffer|::as_mut_slice::<|registrations|::Registration>(@mutable host_buffers.issued),
                         |registrations|::Purpose::Product,
                         call.result_type
                     );
-                    let deps_mut: @mutable [Dependency] = |db|::as_mut_slice::<Dependency>(@mutable host_bufs.dependencies);
-                    match marker.status != |handles|::HANDLE_OK || slot >= deps_mut.length {
+                    let mutable_dependencies: @mutable [Dependency] = |dynamic_buffer|::as_mut_slice::<Dependency>(@mutable host_buffers.dependencies);
+                    match marker.status != |handles|::HANDLE_OK || slot >= mutable_dependencies.length {
                         true -> 0,
                         false -> {
-                            deps_mut[slot] = row;
+                            mutable_dependencies[slot] = row;
                             host.used = end;
                             marker.opaque_identity
                         }
@@ -737,19 +774,19 @@ machine issue_into_buffers(
 
 machine retain_git(
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     output: @mutable [u8],
     row: @mutable Dependency,
     end: @mutable u64
 ) -> bool8 {
-    let revision: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 3).binding;
-    let package_name: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 4).binding;
-    let named: bool8 = |storage|::tmp_scalar_at(vm, 1).val.lo == 1;
+    let revision: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 3).binding;
+    let package_name: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 4).binding;
+    let named: bool8 = |storage|::tmp_scalar_at(interpreter, 1).val.lo == 1;
     let start: u64 = $end;
     let next: u64 = start +| revision.len;
     let outcome: bool8 = match {
         !named && package_name.len != 0 -> false,
-        !retain(semantic, vm, revision, output, start, false) || !retain(semantic, vm, package_name, output, next, named) -> false,
+        !retain(semantic, interpreter, revision, output, start, false) || !retain(semantic, interpreter, package_name, output, next, named) -> false,
         _ -> {
             row.revision = |views|::FieldSpan { offset: start, length: revision.len };
             row.package_name = |views|::FieldSpan { offset: next, length: package_name.len };
@@ -841,7 +878,7 @@ machine bytes_equal(
 }
 
 machine find_artifact_name(
-    obligations: @[|dep_buffers|::ArtifactObligation],
+    obligations: @[|dependency_buffers|::ArtifactObligation],
     count: u64,
     pool: @[u8],
     name: @[u8],
@@ -853,7 +890,7 @@ machine find_artifact_name(
     let outcome: u64 = match index == count {
         true -> count,
         false -> {
-            let entry: |dep_buffers|::ArtifactObligation = obligations[index];
+            let entry: |dependency_buffers|::ArtifactObligation = obligations[index];
             let valid: bool8 = entry.name_len == name.length && entry.name_start <= pool.length && entry.name_len <= pool.length - entry.name_start;
             match valid && bytes_equal(@pool[entry.name_start..entry.name_start + entry.name_len], name, 0u64) {
                 true -> index,
@@ -865,7 +902,7 @@ machine find_artifact_name(
 }
 
 machine find_artifact_marker(
-    obligations: @[|dep_buffers|::ArtifactObligation],
+    obligations: @[|dependency_buffers|::ArtifactObligation],
     count: u64,
     opaque_identity: u64,
     structural_type: u64,
@@ -883,16 +920,19 @@ machine find_artifact_marker(
 
 machine valid_filesystem_plan(
     host: @Host,
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     call: |requests|::Pending,
     structural_count: u64
 ) -> bool8 {
-    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
-    host.roots.active && call.available && call.serial != 0u64 && call.serial == vm.waiting.serial && !call.aggregate && !call.scoped_reference
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 0).binding;
+    host.roots.active && call.available && call.serial != 0u64 && call.serial == interpreter.waiting.serial && !call.aggregate && !call.scoped_reference
         && call.scalar_count == 0u64 && call.structural_count == structural_count && call.receiver_root != 0u64 && call.receiver_root == host.roots.original.root
-        && call.receiver_root <= vm.next_root_id && host.receiver_type != 0u64 && host.roots.original.record_type == host.receiver_type && host.roots.owner.invocation == host.registrations.owner.activation_id
-        && |closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) && plan.kind == |storage|::PLACE_HOME
-        && plan.access == |tags|::ACCESS_SHARED_BORROW && plan.path.len == 0u64 && plan.root_id == call.receiver_root && plan.type_id == host.receiver_type
+        && call.receiver_root <= interpreter.next_root_id && host.receiver_type != 0u64 && host.roots.original.record_type == host.receiver_type
+        && host.roots.owner.invocation == host.registrations.owner.activation_id && |closed|::digest32_eq(
+        @host.roots.owner.fingerprint,
+        @interpreter.waiting.summary.identity.program_fingerprint
+    ) && plan.kind == |storage|::PLACE_HOME && plan.access == |tags|::ACCESS_SHARED_BORROW && plan.path.len == 0u64 && plan.root_id == call.receiver_root
+        && plan.type_id == host.receiver_type
 }
 
 // Record `BuildFilesystemOperations::require(builder, name)`.
@@ -900,11 +940,11 @@ machine valid_filesystem_plan(
 public machine filesystem_require(
     host: @mutable Host,
     host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
     let denied: |requests|::Reply = |requests|::Reply {
@@ -921,36 +961,36 @@ public machine filesystem_require(
         !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
         name.len == 0u64 || end < start || end - start != name.len || next_slot <= slot -> denied,
-        !|db|::ensure_len_zeroed_in_place::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts, next_slot) -> denied,
-        !|dep_buffers|::ensure_artifact_obligations_len(dep_bufs, next_slot) -> denied,
-        !|dep_buffers|::ensure_artifact_names_len(dep_bufs, end) -> denied,
-        !|request_text|::retain(semantic, vm, name, |dep_buffers|::artifact_names_mut(dep_bufs), start) -> denied,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts, next_slot) -> denied,
+        !|dependency_buffers|::ensure_artifact_obligations_len(dep_bufs, next_slot) -> denied,
+        !|dependency_buffers|::ensure_artifact_names_len(dep_bufs, end) -> denied,
+        !|request_text|::retain(semantic, vm, name, |dependency_buffers|::artifact_names_mut(dep_bufs), start) -> denied,
         _ -> commit_artifact_obligation(host, host_bufs, dep_bufs, call, denied, slot, start, name.len)
     };
     outcome
 
     machine commit_artifact_obligation(
         host: @mutable Host,
-        host_bufs: @mutable HostBuffers,
-        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+        host_buffers: @mutable HostBuffers,
+        dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
         call: |requests|::Pending,
         denied: |requests|::Reply,
         slot: u64,
         start: u64,
-        name_len: u64
+        name_length: u64
     ) -> |requests|::Reply {
-        let names_view: @[u8] = |dep_buffers|::artifact_names_slice(dep_bufs);
-        let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
-        let outcome: |requests|::Reply = match start > names_view.length || name_len > names_view.length - start || slot >= oblig_view.length {
+        let names_view: @[u8] = |dependency_buffers|::artifact_names_slice(dependency_buffers);
+        let oblig_view: @[|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_slice(dependency_buffers);
+        let outcome: |requests|::Reply = match start > names_view.length || name_length > names_view.length - start || slot >= oblig_view.length {
             true -> denied,
             false -> {
-                let name_slice: @[u8] = @names_view[start..start + name_len];
+                let name_slice: @[u8] = @names_view[start..start + name_length];
                 let dup: u64 = find_artifact_name(@oblig_view[..slot], slot, @names_view[..start], name_slice, 0u64);
                 match dup < slot {
                     true -> denied,
                     false -> {
                         let status: u8 = |checked|::require_artifact_transition(
-                            |db|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts),
+                            |dynamic_buffer|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_buffers.artifacts),
                             @mutable host.artifact_count,
                             slot + 1u64
                         );
@@ -958,18 +998,18 @@ public machine filesystem_require(
                             true -> denied,
                             false -> {
                                 let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
-                                let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
-                                match slot >= oblig_mut.length {
+                                let mutable_oblig: @mutable [|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_mut(dependency_buffers);
+                                match slot >= mutable_oblig.length {
                                     true -> denied,
                                     false -> {
-                                        oblig_mut[slot] = |dep_buffers|::ArtifactObligation {
+                                        mutable_oblig[slot] = |dependency_buffers|::ArtifactObligation {
                                             opaque_identity: marker,
                                             structural_type: call.result_type,
                                             receipt_identity: 0u64,
                                             name_start: start,
-                                            name_len: name_len
+                                            name_len: name_length
                                         };
-                                        host.artifact_name_used = start + name_len;
+                                        host.artifact_name_used = start + name_length;
                                         |requests|::Reply {
                                             serial: call.serial,
                                             result_type: call.result_type,
@@ -992,7 +1032,7 @@ public machine filesystem_require(
 public machine filesystem_complete(
     host: @mutable Host,
     host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply {
     let call: |requests|::Pending = vm.waiting.call;
@@ -1006,24 +1046,24 @@ public machine filesystem_complete(
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let file_marker: u64 = |storage|::opaque_identity(vm, file);
     let count: u64 = host.artifact_count;
-    let artifacts_mut: @mutable [|checked|::RequiredArtifactRow] = |db|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
-    let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
+    let mutable_artifacts: @mutable [|checked|::RequiredArtifactRow] = |dynamic_buffer|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
+    let mutable_oblig: @mutable [|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_mut(dep_bufs);
     let outcome: |requests|::Reply = match {
         !valid_filesystem_plan(host, vm, call, 3u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
         obligation_marker == 0u64 || obligation.type_id == 0u64 || file_marker == 0u64 -> denied,
-        count > artifacts_mut.length || count > oblig_mut.length -> denied,
+        count > mutable_artifacts.length || count > mutable_oblig.length -> denied,
         _ -> {
-            let slot: u64 = find_artifact_marker(@oblig_mut[..count], count, obligation_marker, obligation.type_id, 0u64);
+            let slot: u64 = find_artifact_marker(@mutable_oblig[..count], count, obligation_marker, obligation.type_id, 0u64);
             match slot >= count {
                 true -> denied,
                 false -> {
-                    let status: u8 = |checked|::complete_artifact_transition(artifacts_mut, count, slot + 1u64, file_marker, 0u64);
+                    let status: u8 = |checked|::complete_artifact_transition(mutable_artifacts, count, slot + 1u64, file_marker, 0u64);
                     match status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
                         true -> denied,
                         false -> {
                             let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 2u64);
-                            oblig_mut[slot].receipt_identity = receipt;
+                            mutable_oblig[slot].receipt_identity = receipt;
                             |requests|::Reply {
                                 serial: call.serial,
                                 result_type: call.result_type,
@@ -1042,24 +1082,24 @@ public machine filesystem_complete(
 public machine filesystem_fail(
     host: @mutable Host,
     host_bufs: @mutable HostBuffers,
-    dep_bufs: @|dep_buffers|::DependencyHostBuffers,
+    dep_bufs: @|dependency_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
     let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let count: u64 = host.artifact_count;
-    let artifacts_mut: @mutable [|checked|::RequiredArtifactRow] = |db|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
-    let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
+    let mutable_artifacts: @mutable [|checked|::RequiredArtifactRow] = |dynamic_buffer|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
+    let oblig_view: @[|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_slice(dep_bufs);
     let outcome: bool8 = match {
         !valid_filesystem_plan(host, vm, call, 3u64) -> false,
         call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0u64 || call.result_scalar != 0u64 || call.result_place != 0u64 -> false,
-        obligation_marker == 0u64 || obligation.type_id == 0u64 || count > artifacts_mut.length || count > oblig_view.length -> false,
+        obligation_marker == 0u64 || obligation.type_id == 0u64 || count > mutable_artifacts.length || count > oblig_view.length -> false,
         _ -> {
             let slot: u64 = find_artifact_marker(@oblig_view[..count], count, obligation_marker, obligation.type_id, 0u64);
             match slot >= count {
                 true -> false,
-                false -> |checked|::fail_artifact_transition(artifacts_mut, count, slot + 1u64) == |checked|::ARTIFACT_OK
+                false -> |checked|::fail_artifact_transition(mutable_artifacts, count, slot + 1u64) == |checked|::ARTIFACT_OK
             }
         }
     };
@@ -1073,7 +1113,7 @@ public machine validate_dependency(
     host_bufs: @mutable HostBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
@@ -1094,7 +1134,7 @@ public machine validate_dependency(
         _ -> {
             let found: |registrations|::Lookup = |registrations|::lookup(
                 @host.registrations,
-                |db|::as_slice::<|registrations|::Registration>(@host_bufs.issued),
+                |dynamic_buffer|::as_slice::<|registrations|::Registration>(@host_bufs.issued),
                 marker,
                 operand.type_id
             );
@@ -1104,7 +1144,7 @@ public machine validate_dependency(
                         purpose: dependency.purpose,
                         ordinal: dependency.request_ordinal
                     };
-                    match |db|::push_in_place::<Validation>(@mutable host_bufs.validations, row) {
+                    match |dynamic_buffer|::push_in_place::<Validation>(@mutable host_bufs.validations, row) {
                         false -> false,
                         true -> {
                             host.validation_count = host.validation_count +| 1u64;
@@ -1124,11 +1164,11 @@ public machine validate_dependency(
 public machine answer(
     host: @mutable Host,
     host_bufs: @mutable HostBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
     let identity: u64 = match {
@@ -1150,21 +1190,24 @@ public machine answer(
 // installed source rows may authorize a request in either adapter.
 machine response(
     host: @mutable Host,
-    host_bufs: @mutable HostBuffers,
+    host_buffers: @mutable HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
-    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+    dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
     semantic: @[u8],
-    vm: @|storage|::InterpreterState
+    interpreter: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let call: |requests|::Pending = vm.waiting.call;
+    let call: |requests|::Pending = interpreter.waiting.call;
     let outcome: |requests|::Response = match {
-        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, host_bufs, dep_bufs, semantic, vm) },
-        !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL ->
+            |requests|::Response::Opaque {
+                reply: answer(host, host_buffers, dependency_buffers, semantic, interpreter)
+            },
+        !call.available || call.serial != interpreter.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;
-            |bindings|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
+            |bindings|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, interpreter)
         }
     };
     outcome

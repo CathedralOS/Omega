@@ -48,27 +48,27 @@ public data AssumptionKey [copy] {
 machine find_supplier_loop(
     suppliers: @[SupplierRow],
     package_key: u64,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     remaining: u64
 ) -> SupplierLookupResult
-    requires lo <= hi && hi <= suppliers.length
+    requires lower_bound <= upper_bound && upper_bound <= suppliers.length
     terminates by remaining
 {
-    let outcome: SupplierLookupResult = match remaining > 0u64 && lo < hi {
+    let outcome: SupplierLookupResult = match remaining > 0u64 && lower_bound < upper_bound {
         false -> SupplierLookupResult { found: false, component_id: 0u64 },
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound {
                 false -> SupplierLookupResult { found: false, component_id: 0u64 },
                 true -> {
-                    let row: SupplierRow = suppliers[mid];
+                    let row: SupplierRow = suppliers[midpoint];
                     match row.package_key == package_key {
                         true -> SupplierLookupResult { found: true, component_id: row.component_id },
                         false ->
                             match row.package_key < package_key {
-                                true -> find_supplier_loop(suppliers, package_key, mid + 1u64, hi, remaining - 1u64),
-                                false -> find_supplier_loop(suppliers, package_key, lo, mid, remaining - 1u64)
+                                true -> find_supplier_loop(suppliers, package_key, midpoint + 1u64, upper_bound, remaining - 1u64),
+                                false -> find_supplier_loop(suppliers, package_key, lower_bound, midpoint, remaining - 1u64)
                             }
                     }
                 }
@@ -107,11 +107,11 @@ machine populate_ordinals_loop(
     projections: @[FormalProjectionRow],
     formal_count: u64,
     present: @mutable [bool8],
-    native_out: @mutable [u32],
+    native_output: @mutable [u32],
     populated: u64,
     index: u64
 ) -> u8
-    requires index <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
+    requires index <= projections.length && formal_count <= present.length && formal_count <= native_output.length && populated <= formal_count
     terminates by (projections.length - index)
 {
     let outcome: u8 = match index < projections.length {
@@ -130,12 +130,12 @@ machine populate_ordinals_loop(
                         true -> {
                             let was_present: bool8 = present[row.formal_ordinal];
                             present[row.formal_ordinal] = true;
-                            native_out[row.formal_ordinal] = row.native_ordinal;
+                            native_output[row.formal_ordinal] = row.native_ordinal;
                             match was_present {
-                                true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated, index + 1u64),
+                                true -> populate_ordinals_loop(projections, formal_count, present, native_output, populated, index + 1u64),
                                 false ->
                                     match populated < formal_count {
-                                        true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated + 1u64, index + 1u64),
+                                        true -> populate_ordinals_loop(projections, formal_count, present, native_output, populated + 1u64, index + 1u64),
                                         false -> CS_ERR_ROSTER_MISMATCH
                                     }
                             }
@@ -167,23 +167,23 @@ public machine map_component_entry_ordinals(
 machine upper_bound_placement_loop(
     positions: @[PlacementBodyRow],
     placement: u32,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     remaining: u64
 ) -> u64
-    requires lo <= hi && hi <= positions.length
+    requires lower_bound <= upper_bound && upper_bound <= positions.length
     terminates by remaining
 {
-    let outcome: u64 = match remaining > 0u64 && lo < hi {
-        false -> lo,
+    let outcome: u64 = match remaining > 0u64 && lower_bound < upper_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
-                false -> lo,
+            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound {
+                false -> lower_bound,
                 true ->
-                    match positions[mid].placement_index <= placement {
-                        true -> upper_bound_placement_loop(positions, placement, mid + 1u64, hi, remaining - 1u64),
-                        false -> upper_bound_placement_loop(positions, placement, lo, mid, remaining - 1u64)
+                    match positions[midpoint].placement_index <= placement {
+                        true -> upper_bound_placement_loop(positions, placement, midpoint + 1u64, upper_bound, remaining - 1u64),
+                        false -> upper_bound_placement_loop(positions, placement, lower_bound, midpoint, remaining - 1u64)
                     }
             }
         }
@@ -229,23 +229,23 @@ machine lower_bound_assumption_loop(
     keys: @[AssumptionKey],
     count: u64,
     key: AssumptionKey,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     remaining: u64
 ) -> u64
-    requires lo <= hi && hi <= count && count <= keys.length
+    requires lower_bound <= upper_bound && upper_bound <= count && count <= keys.length
     terminates by remaining
 {
-    let outcome: u64 = match remaining > 0u64 && lo < hi {
-        false -> lo,
+    let outcome: u64 = match remaining > 0u64 && lower_bound < upper_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
-                false -> lo,
+            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound {
+                false -> lower_bound,
                 true ->
-                    match assumption_key_less(keys[mid], key) {
-                        true -> lower_bound_assumption_loop(keys, count, key, mid + 1u64, hi, remaining - 1u64),
-                        false -> lower_bound_assumption_loop(keys, count, key, lo, mid, remaining - 1u64)
+                    match assumption_key_less(keys[midpoint], key) {
+                        true -> lower_bound_assumption_loop(keys, count, key, midpoint + 1u64, upper_bound, remaining - 1u64),
+                        false -> lower_bound_assumption_loop(keys, count, key, lower_bound, midpoint, remaining - 1u64)
                     }
             }
         }
@@ -255,17 +255,17 @@ machine lower_bound_assumption_loop(
 
 machine shift_right_assumption_loop(
     keys: @mutable [AssumptionKey],
-    insert_pos: u64,
+    insert_position: u64,
     current: u64
 ) -> bool8
-    requires insert_pos <= current && current < keys.length
-    terminates by (current - insert_pos)
+    requires insert_position <= current && current < keys.length
+    terminates by (current - insert_position)
 {
-    let outcome: bool8 = match current > insert_pos {
+    let outcome: bool8 = match current > insert_position {
         false -> true,
         true -> {
             keys[current] = keys[current - 1u64];
-            shift_right_assumption_loop(keys, insert_pos, current - 1u64)
+            shift_right_assumption_loop(keys, insert_position, current - 1u64)
         }
     };
     outcome

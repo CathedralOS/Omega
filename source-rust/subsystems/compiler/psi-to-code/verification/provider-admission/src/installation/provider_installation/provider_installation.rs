@@ -296,13 +296,13 @@ mod tests {
         identities: &mut TerminalIdentityTableBuilder,
         boundary: u64,
         req: &str,
-        decl: &str,
+        declaration: &str,
         provider: &str,
         machine: &str,
         candidate_machine: u64,
     ) -> ProviderCandidateConformance {
         let req_id = identities.intern(req);
-        let decl_id = identities.intern(decl);
+        let decl_id = identities.intern(declaration);
         let prov_id = identities.intern(provider);
         let mach_id = identities.intern(machine);
         ProviderCandidateConformance {
@@ -325,12 +325,12 @@ mod tests {
 
     fn make_selected(
         req: &str,
-        decl: &str,
+        declaration: &str,
         provider: &str,
         machine: &str,
     ) -> SelectedProviderAdapter {
         SelectedProviderAdapter {
-            provider_declaration: decl.into(),
+            provider_declaration: declaration.into(),
             provider_plan_digest: ProviderPlanDigest::from_digest([0u8; 32]),
             selected_requirement_identity: req.into(),
             requirement_identity: req.into(),
@@ -351,7 +351,7 @@ mod tests {
         let sel_b = make_selected("req::b", "decl::b", "prov::b", "m::3");
 
         // Fast path: already sorted by boundary and requirement_identity.
-        let (s_sorted, inst_sorted) = select_provider_candidates(
+        let (s_sorted, instruction_sorted) = select_provider_candidates(
             &[c10_a.clone(), c10_b.clone(), c20.clone()],
             &identities,
             &[sel_a.clone(), sel_b.clone()],
@@ -362,17 +362,17 @@ mod tests {
         assert_eq!(s_sorted[0].candidate, MachineId::new(12).unwrap());
         assert_eq!(s_sorted[1].boundary, BoundaryMachineId::new(20).unwrap());
         assert_eq!(s_sorted[1].candidate, MachineId::new(21).unwrap());
-        assert_eq!(inst_sorted.len(), 2);
+        assert_eq!(instruction_sorted.len(), 2);
 
         // Unsorted fallback path produces identical results.
-        let (s_unsorted, inst_unsorted) = select_provider_candidates(
+        let (s_unsorted, instruction_unsorted) = select_provider_candidates(
             &[c20.clone(), c10_a.clone(), c10_b.clone()],
             &identities,
             &[sel_b.clone(), sel_a.clone()],
         )
         .unwrap();
         assert_eq!(s_unsorted, s_sorted);
-        assert_eq!(inst_unsorted, inst_sorted);
+        assert_eq!(instruction_unsorted, instruction_sorted);
 
         // Fail-closed twins: missing, mismatch, ambiguous.
         assert!(matches!(

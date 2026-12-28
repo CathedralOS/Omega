@@ -1,12 +1,12 @@
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {compiler_build_inputs_build_value}/optimization.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_host_requests}/activation_handles.omg as handles;
-use {build_host_requests}/registrations.omg as reg_mod;
+use {build_host_requests}/registrations.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {omega_interpreter}/engine.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
@@ -33,7 +33,7 @@ public trait InstalledRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -68,7 +68,7 @@ public machine test_a_query_cannot_bypass_registration_or_binding(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -94,7 +94,7 @@ public machine test_checked_sites_follow_the_publication_and_expire_between_buil
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -127,7 +127,7 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -171,7 +171,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -360,7 +360,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     machine reply(
         buffers: @mutable |fixtures|::Buffers
     ) -> |requests|::Response
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |selected|::response(
             @buffers.companion,
@@ -382,7 +382,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         buffers: @mutable |fixtures|::Buffers,
         expected: u64
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match reply(buffers) {
@@ -398,14 +398,14 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
     sites(@mutable buffers.companion);
     mutable query: |queries|::Query;
     query.occurrence = 1;
-    query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    query.operation = |build_operations|::BUILD_OP_FIELD_DESCRIPTION;
     query.result_type = 12;
     query.selecting_machine.source_id = 3;
     query.selecting_machine.span.start = 15;
@@ -453,7 +453,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         "",
         @buffers.identities[..0]
     ));
-    let calls_view: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.session_buffers.calls);
+    let calls_view: @[|requests|::Site] = |dynamic_buffer|::as_slice::<|requests|::Site>(@buffers.session_buffers.calls);
     |fixtures|::check(calls_view.length >= 3u64);
     buffers.vm.waiting.call.receiver_root = 3;
     |fixtures|::check(!|selected|::can_pause(
@@ -547,7 +547,7 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -562,7 +562,7 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
         root_id: 2,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: package, length: 4 },
-        optimization_slots: |build_opt|::initial_optimization_slots(),
+        optimization_slots: |optimization|::initial_optimization_slots(),
         tests_disabled: false,
         settings: |returned_settings|::defaults()
     };
@@ -590,7 +590,7 @@ public machine test_invalid_last_site_never_installs_a_prefix(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -632,7 +632,7 @@ public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -652,7 +652,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -728,7 +728,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -869,26 +869,26 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     );
     |fixtures|::check(!|dependencies|::validate_dependency(@mutable buffers.session.host, @mutable buffers.session_buffers.host_bufs, @buffers.vm));
     |fixtures|::check(buffers.session.host.validation_count == 0u64);
-    |fixtures|::check(|db|::ensure_len_zeroed_in_place::<|reg_mod|::Registration>(@mutable buffers.session_buffers.host_bufs.issued, 1u64));
-    let minted: |handles|::MintedMarker = |reg_mod|::issue(
+    |fixtures|::check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.session_buffers.host_bufs.issued, 1u64));
+    let minted: |handles|::MintedMarker = |registrations|::issue(
         @mutable buffers.session.host.registrations,
         |dependencies|::issued_mut_slice(@mutable buffers.session_buffers.host_bufs),
-        |reg_mod|::Purpose::Product,
+        |registrations|::Purpose::Product,
         16
     );
     |fixtures|::check(minted.status == |handles|::HANDLE_OK);
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 16, minted.opaque_identity));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 11).binding);
     |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @mutable buffers.session_buffers.host_bufs, @buffers.vm));
-    let val_slice: @[|dependencies|::Validation] = |dependencies|::validations_slice(@buffers.session_buffers.host_bufs);
-    |fixtures|::check(buffers.session.host.validation_count == 1u64 && val_slice.length >= 1u64 && val_slice[0].ordinal == 0u64);
+    let value_slice: @[|dependencies|::Validation] = |dependencies|::validations_slice(@buffers.session_buffers.host_bufs);
+    |fixtures|::check(buffers.session.host.validation_count == 1u64 && value_slice.length >= 1u64 && value_slice[0].ordinal == 0u64);
 }
 
 public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_completion(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -940,18 +940,18 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     );
 
     let semantic: @[u8] = "out.binfail.bin";
-    let fs_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
-    |fixtures|::check(fs_calls.length >= 3u64);
-    let fs_site0: |requests|::Site = fs_calls[0];
-    let fs_site1: |requests|::Site = fs_calls[1];
-    let fs_site2: |requests|::Site = fs_calls[2];
+    let filesystem_calls: @[|requests|::Site] = |installed|::calls_slice(@buffers.session_buffers);
+    |fixtures|::check(filesystem_calls.length >= 3u64);
+    let first_filesystem_site: |requests|::Site = filesystem_calls[0];
+    let second_filesystem_site: |requests|::Site = filesystem_calls[1];
+    let third_filesystem_site: |requests|::Site = filesystem_calls[2];
     // 1. Require "out.bin" succeeds; duplicate and empty fail closed.
     buffers.vm.waiting.serial = 1;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
         serial: 1,
         receiver_root: 2,
-        site: fs_site0,
+        site: first_filesystem_site,
         scalar_count: 0,
         structural_count: 2,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1024,7 +1024,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 4,
         receiver_root: 2,
-        site: fs_site1,
+        site: second_filesystem_site,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1074,7 +1074,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 6,
         receiver_root: 2,
-        site: fs_site2,
+        site: third_filesystem_site,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_UNIT,
@@ -1104,7 +1104,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 7,
         receiver_root: 2,
-        site: fs_site0,
+        site: first_filesystem_site,
         scalar_count: 0,
         structural_count: 2,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1138,7 +1138,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 8,
         receiver_root: 2,
-        site: fs_site2,
+        site: third_filesystem_site,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_UNIT,
@@ -1168,7 +1168,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         available: true,
         serial: 10,
         receiver_root: 2,
-        site: fs_site1,
+        site: second_filesystem_site,
         scalar_count: 0,
         structural_count: 3,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
@@ -1191,7 +1191,7 @@ public machine test_aud5_boundary_and_representation_pairing(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1199,7 +1199,7 @@ public machine test_aud5_boundary_and_representation_pairing(
     buffers.companion.entry_id = 2;
     buffers.companion.fingerprint[31] = 29;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    let empty_op: |published_types|::ProductOperands = |published_types|::ProductOperands { .. };
+    let empty_operation: |published_types|::ProductOperands = |published_types|::ProductOperands { .. };
 
     // Negative twin: unpaired PrepareRepresentation fails closed (reason 17).
     buffers.companion.count = 1;
@@ -1207,12 +1207,12 @@ public machine test_aud5_boundary_and_representation_pairing(
         machine_id: 1,
         operation_id: 1,
         boundary_id: 1,
-        request: |source|::Request::PrepareRepresentation { occurrence: 1u32, operand: empty_op }
+        request: |source|::Request::PrepareRepresentation { occurrence: 1u32, operand: empty_operation }
     };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Negative twin: unpaired PrepareBoundaryAcceptance fails closed (reason 17).
-    buffers.companion.calls[0].request = |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_op };
+    buffers.companion.calls[0].request = |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_operation };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Positive twin: balanced pairs install cleanly.
@@ -1221,33 +1221,33 @@ public machine test_aud5_boundary_and_representation_pairing(
         machine_id: 1,
         operation_id: 1,
         boundary_id: 1,
-        request: |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_op }
+        request: |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_operation }
     };
     buffers.companion.calls[1] = |source|::Call {
         machine_id: 1,
         operation_id: 2,
         boundary_id: 2,
-        request: |source|::Request::SelectBoundaryAcceptance { occurrence: 1u32, operand: empty_op }
+        request: |source|::Request::SelectBoundaryAcceptance { occurrence: 1u32, operand: empty_operation }
     };
     buffers.companion.calls[2] = |source|::Call {
         machine_id: 1,
         operation_id: 3,
         boundary_id: 3,
-        request: |source|::Request::PrepareRepresentation { occurrence: 2u32, operand: empty_op }
+        request: |source|::Request::PrepareRepresentation { occurrence: 2u32, operand: empty_operation }
     };
     buffers.companion.calls[3] = |source|::Call {
         machine_id: 1,
         operation_id: 4,
         boundary_id: 4,
-        request: |source|::Request::SelectRepresentation { occurrence: 2u32, operand: empty_op }
+        request: |source|::Request::SelectRepresentation { occurrence: 2u32, operand: empty_operation }
     };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
 
     // Negative twins: unpaired PrepareServiceAudit and PrepareServiceExclusion fail closed (reason 17).
     buffers.companion.count = 1;
-    buffers.companion.calls[0].request = |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_op };
+    buffers.companion.calls[0].request = |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_operation };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
-    buffers.companion.calls[0].request = |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_op };
+    buffers.companion.calls[0].request = |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_operation };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Positive twins: balanced audit and exclusion pairs are tracked cleanly.
@@ -1256,25 +1256,25 @@ public machine test_aud5_boundary_and_representation_pairing(
         machine_id: 1,
         operation_id: 1,
         boundary_id: 1,
-        request: |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_op }
+        request: |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_operation }
     };
     buffers.companion.calls[1] = |source|::Call {
         machine_id: 1,
         operation_id: 2,
         boundary_id: 2,
-        request: |source|::Request::SelectServiceAudit { occurrence: 3u32, operand: empty_op }
+        request: |source|::Request::SelectServiceAudit { occurrence: 3u32, operand: empty_operation }
     };
     buffers.companion.calls[2] = |source|::Call {
         machine_id: 1,
         operation_id: 3,
         boundary_id: 3,
-        request: |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_op }
+        request: |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_operation }
     };
     buffers.companion.calls[3] = |source|::Call {
         machine_id: 1,
         operation_id: 4,
         boundary_id: 4,
-        request: |source|::Request::SelectServiceExclusion { occurrence: 4u32, operand: empty_op }
+        request: |source|::Request::SelectServiceExclusion { occurrence: 4u32, operand: empty_operation }
     };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
 

@@ -2,23 +2,23 @@
 // subject. This is the same order in which a store names its destination.
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public machine retain(
-    program: @mutable |ir|::LoweredProgram,
-    bound: |ir|::FieldBound
+    program: @mutable |lowered_program|::LoweredProgram,
+    bound: |lowered_program|::FieldBound
 ) {
-    _ = |ir|::append_field_bound(program, bound);
+    _ = |lowered_program|::append_field_bound(program, bound);
 }
 
 public machine retain_param_field(
-    program: @mutable |ir|::LoweredProgram,
-    bound: |ir|::ParameterFieldBound
+    program: @mutable |lowered_program|::LoweredProgram,
+    bound: |lowered_program|::ParameterFieldBound
 ) {
-    _ = |ir|::append_param_field_bound(program, bound);
+    _ = |lowered_program|::append_param_field_bound(program, bound);
 }
 
 // If self has this exact case, the membership holds without evaluating
@@ -26,20 +26,21 @@ public machine retain_param_field(
 // arbitrary values, including subsequent stores.
 public machine retain_case(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     slot: u64,
     owner: u32,
     subject: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let outcome: bool8 = match {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             false,
-        !|tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) || |tside|::membership_domains_get(typed, slot) != 0 -> false,
+        !|typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) || |typed_syntax_side_table|::membership_domains_get(typed, slot) != 0 ->
+            false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            let variant: u32 = |rside|::expr_syms_get(resolved, slot);
+            let variant: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
             match node {
                 |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
                     (mem_slot as u64) < tables.expressions.membership_expressions.length && (|exprs|::expr_membership_expressions_get(
@@ -64,32 +65,34 @@ public machine retain_case(
 
 public machine case_symbol(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     slot: u64,
     owner: u32,
     subject: u32,
-    program: @|ir|::LoweredProgram
+    program: @|lowered_program|::LoweredProgram
 ) -> u32 {
     let outcome: u32 = match {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             0u32,
-        !|tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) || |tside|::membership_domains_get(typed, slot) != 0 -> 0u32,
+        !|typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) || |typed_syntax_side_table|::membership_domains_get(typed, slot) != 0 ->
+            0u32,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            let variant: u32 = |rside|::expr_syms_get(resolved, slot);
+            let variant: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
             match node {
                 |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
                     let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
-                    let id: u64 = expression.value.arena_index as u64;
+                    let value_index: u64 = expression.value.arena_index as u64;
                     match {
                         expression.domain_arguments.count != 0 || expression.value.generation != tables.text.sources[0].generation -> 0u32,
-                        id == 0 || id > slot || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
+                        value_index == 0 || value_index > slot || value_index > tables.expressions.count || value_index > resolved.expr_syms.length || value_index > typed.expr_types.length || value_index > tables.expressions.nodes.length ->
                             0u32,
-                        !(|exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Name) || subject == 0 || |rside|::expr_syms_get(resolved, id - 1) != subject ->
+                        !(|exprs|::expr_nodes_get(@tables.expressions, value_index - 1) in |exprs|::ExpressionNode::Name) || subject == 0 || |resolved_syntax_side_table|::expr_syms_get(resolved, value_index - 1) != subject ->
                             0u32,
-                        !|tside|::case_matches_subject(typed, variant, |tside|::expr_types_get(typed, id - 1)) -> 0u32,
-                        !(|ir|::payload_for(program, owner, variant) in |ir|::SourceRecord::Fields) -> 0u32,
+                        !|typed_syntax_side_table|::case_matches_subject(typed, variant, |typed_syntax_side_table|::expr_types_get(typed, value_index - 1)) ->
+                            0u32,
+                        !(|lowered_program|::payload_for(program, owner, variant) in |lowered_program|::SourceRecord::Fields) -> 0u32,
                         _ -> variant
                     }
                 },
@@ -104,25 +107,25 @@ public machine case_symbol(
 // inside another expression stores it on the expression instead.
 public machine retain_membership(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     test: |exprs|::TableMembershipExpression,
     variant: u32,
     owner: u32,
     subject: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let id: u64 = test.value.arena_index as u64;
+    let value_index: u64 = test.value.arena_index as u64;
     let outcome: bool8 = match {
         test.domain_arguments.count != 0 || test.value.generation != tables.text.sources[0].generation -> false,
-        id == 0 || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
+        value_index == 0 || value_index > tables.expressions.count || value_index > resolved.expr_syms.length || value_index > typed.expr_types.length || value_index > tables.expressions.nodes.length ->
             false,
-        !(|exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Name) || subject == 0 || |rside|::expr_syms_get(resolved, id - 1) != subject ->
+        !(|exprs|::expr_nodes_get(@tables.expressions, value_index - 1) in |exprs|::ExpressionNode::Name) || subject == 0 || |resolved_syntax_side_table|::expr_syms_get(resolved, value_index - 1) != subject ->
             false,
-        !|tside|::case_matches_subject(typed, variant, |tside|::expr_types_get(typed, id - 1)) -> false,
-        !(|ir|::payload_for(program, owner, variant) in |ir|::SourceRecord::Fields) -> false,
+        !|typed_syntax_side_table|::case_matches_subject(typed, variant, |typed_syntax_side_table|::expr_types_get(typed, value_index - 1)) -> false,
+        !(|lowered_program|::payload_for(program, owner, variant) in |lowered_program|::SourceRecord::Fields) -> false,
         _ -> {
-            retain(program, |ir|::FieldBound { owner: owner, sufficient_case: variant,.. });
+            retain(program, |lowered_program|::FieldBound { owner: owner, sufficient_case: variant,.. });
             true
         }
     };
@@ -131,12 +134,12 @@ public machine retain_membership(
 
 public machine projection(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     slot: u64,
     subject: u32,
-    bound: @mutable |ir|::FieldBound
+    bound: @mutable |lowered_program|::FieldBound
 ) -> bool8
     terminates by slot
 {
@@ -147,11 +150,17 @@ public machine projection(
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             match node {
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
+                    let symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
                     match {
                         symbol == subject -> subject != 0 && bound.depth > 0,
                         symbol == 0 || (symbol as u64) > resolved.symbol_parent.length -> false,
-                        _ -> |rside|::symbol_parent_get(resolved, (symbol - 1) as u64) == bound.owner && append(resolved, prepared, symbol, bound)
+                        _ ->
+                            |resolved_syntax_side_table|::symbol_parent_get(resolved, (symbol - 1) as u64) == bound.owner && append(
+                                resolved,
+                                prepared,
+                                symbol,
+                                bound
+                            )
                     }
                 },
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
@@ -160,7 +169,7 @@ public machine projection(
                     match receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
                             prepared,
-                            |tside|::member_fields_get(typed, slot),
+                            |typed_syntax_side_table|::member_fields_get(typed, slot),
                             bound
                         ) {
                         true -> projection(tables, resolved, typed, prepared, receiver - 1, subject, bound),
@@ -176,12 +185,12 @@ public machine projection(
 
 public machine result_projection(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     slot: u64,
     machine_sym: u32,
-    bound: @mutable |ir|::FieldBound
+    bound: @mutable |lowered_program|::FieldBound
 ) -> bool8
     terminates by slot
 {
@@ -191,14 +200,15 @@ public machine result_projection(
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             match node {
-                |exprs|::ExpressionNode::Name { .. } -> machine_sym != 0 && |rside|::result_owner_get(resolved, slot) == machine_sym && bound.depth > 0,
+                |exprs|::ExpressionNode::Name { .. } ->
+                    machine_sym != 0 && |resolved_syntax_side_table|::result_owner_get(resolved, slot) == machine_sym && bound.depth > 0,
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
                     match receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
                             prepared,
-                            |tside|::member_fields_get(typed, slot),
+                            |typed_syntax_side_table|::member_fields_get(typed, slot),
                             bound
                         ) {
                         true -> result_projection(tables, resolved, typed, prepared, receiver - 1, machine_sym, bound),
@@ -213,18 +223,18 @@ public machine result_projection(
 }
 
 machine append(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     field: u32,
-    bound: @mutable |ir|::FieldBound
+    bound: @mutable |lowered_program|::FieldBound
 ) -> bool8 {
     let depth: u64 = bound.depth;
     let outcome: bool8 = match {
         field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= bound.offsets.length ->
             false,
-        |rside|::symbol_kind_get(resolved, (field - 1) as u64) != |rside|::KIND_FIELD -> false,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, (field - 1) as u64) != |resolved_syntax_side_table|::KIND_FIELD -> false,
         _ -> {
-            bound.offsets[depth] = |pside|::get_sym_field_offset(prepared, field);
+            bound.offsets[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field);
             bound.depth = depth + 1;
             true
         }
@@ -234,13 +244,13 @@ machine append(
 
 public machine param_projection(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     slot: u64,
-    machine_row: |ir|::LoweredMachine,
-    program: @|ir|::LoweredProgram,
-    bound: @mutable |ir|::ParameterFieldBound
+    machine_row: |lowered_program|::LoweredMachine,
+    program: @|lowered_program|::LoweredProgram,
+    bound: @mutable |lowered_program|::ParameterFieldBound
 ) -> bool8
     terminates by slot
 {
@@ -251,11 +261,11 @@ public machine param_projection(
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             match node {
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    let sym: u32 = |rside|::expr_syms_get(resolved, slot);
+                    let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
                     let start: u64 = machine_row.param_start as u64;
                     let count: u64 = machine_row.param_count as u64;
                     let local_id: u32 = match start <= program.locals.length && count <= program.locals.length - start && start + count <= 4294967295u64 {
-                        true -> find_param_local(program, start, start + count, sym),
+                        true -> find_param_local(program, start, start + count, symbol_id),
                         false -> 0u32
                     };
                     match local_id != 0u32 && (bound.depth > 0u64 || bound.has_index) {
@@ -274,7 +284,7 @@ public machine param_projection(
                     match receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
                             resolved,
                             prepared,
-                            |tside|::member_fields_get(typed, slot),
+                            |typed_syntax_side_table|::member_fields_get(typed, slot),
                             bound
                         ) {
                         true -> param_projection(tables, resolved, typed, prepared, receiver - 1u64, machine_row, program, bound),
@@ -289,50 +299,50 @@ public machine param_projection(
 
     machine param_indexed_projection(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         slot: u64,
         expression: |exprs|::TableIndexedExpression,
-        machine_row: |ir|::LoweredMachine,
-        program: @|ir|::LoweredProgram,
-        bound: @mutable |ir|::ParameterFieldBound
+        machine_row: |lowered_program|::LoweredMachine,
+        program: @|lowered_program|::LoweredProgram,
+        bound: @mutable |lowered_program|::ParameterFieldBound
     ) -> bool8
         terminates by slot
     {
-        let col: u64 = expression.collection.arena_index as u64;
+        let collection: u64 = expression.collection.arena_index as u64;
         let entry_index: u64 = expression.index.arena_index as u64;
-        let outcome: bool8 = match !bound.has_index && bound.depth == 0u64 && col > 0u64 && col <= slot && entry_index > 0u64 && entry_index <= slot
+        let outcome: bool8 = match !bound.has_index && bound.depth == 0u64 && collection > 0u64 && collection <= slot && entry_index > 0u64 && entry_index <= slot
                 && expression.collection.generation == tables.text.sources[0].generation && expression.index.generation == tables.text.sources[0].generation {
             false -> false,
             true -> {
-                let idx_slot: u64 = entry_index - 1u64;
-                match idx_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, idx_slot).kind == |pside|::CONST_UINT {
+                let index_slot: u64 = entry_index - 1u64;
+                match index_slot < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(prepared, index_slot).kind == |prepared_syntax_side_table|::CONST_UINT {
                     true -> {
                         bound.has_index = true;
                         bound.index_param = 0u32;
-                        bound.index_const = |pside|::expr_const_get(prepared, idx_slot).u64_val;
-                        param_projection(tables, resolved, typed, prepared, col - 1u64, machine_row, program, bound)
+                        bound.index_const = |prepared_syntax_side_table|::expr_const_get(prepared, index_slot).u64_val;
+                        param_projection(tables, resolved, typed, prepared, collection - 1u64, machine_row, program, bound)
                     },
                     false ->
-                        match idx_slot < tables.expressions.nodes.length && idx_slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(
+                        match index_slot < tables.expressions.nodes.length && index_slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(
                                 @tables.expressions,
-                                idx_slot
+                                index_slot
                             ) in |exprs|::ExpressionNode::Name {
                             false -> false,
                             true -> {
                                 let start: u64 = machine_row.param_start as u64;
                                 let count: u64 = machine_row.param_count as u64;
-                                let idx_local: u32 = match start <= program.locals.length && count <= program.locals.length - start && start + count <= 4294967295u64 {
-                                    true -> find_param_local(program, start, start + count, |rside|::expr_syms_get(resolved, idx_slot)),
+                                let index_local: u32 = match start <= program.locals.length && count <= program.locals.length - start && start + count <= 4294967295u64 {
+                                    true -> find_param_local(program, start, start + count, |resolved_syntax_side_table|::expr_syms_get(resolved, index_slot)),
                                     false -> 0u32
                                 };
-                                match idx_local != 0u32 {
+                                match index_local != 0u32 {
                                     true -> {
                                         bound.has_index = true;
-                                        bound.index_param = idx_local;
+                                        bound.index_param = index_local;
                                         bound.index_const = 0u64;
-                                        param_projection(tables, resolved, typed, prepared, col - 1u64, machine_row, program, bound)
+                                        param_projection(tables, resolved, typed, prepared, collection - 1u64, machine_row, program, bound)
                                     },
                                     false -> false
                                 }
@@ -345,19 +355,19 @@ public machine param_projection(
     }
 
     machine append_param_offset(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         field: u32,
-        bound: @mutable |ir|::ParameterFieldBound
+        bound: @mutable |lowered_program|::ParameterFieldBound
     ) -> bool8 {
         let depth: u64 = bound.depth;
         let field_slot: u64 = (field as u64) -| 1u64;
         let outcome: bool8 = match {
             field == 0u32 || field > resolved.symbol_count || field_slot >= resolved.symbol_kind.length || field_slot >= prepared.sym_field_offset.length || depth >= bound.offsets.length ->
                 false,
-            |rside|::symbol_kind_get(resolved, field_slot) != |rside|::KIND_FIELD -> false,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, field_slot) != |resolved_syntax_side_table|::KIND_FIELD -> false,
             _ -> {
-                bound.offsets[depth] = |pside|::get_sym_field_offset(prepared, field);
+                bound.offsets[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field);
                 bound.depth = depth + 1u64;
                 true
             }
@@ -366,7 +376,7 @@ public machine param_projection(
     }
 
     machine find_param_local(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         index: u64,
         limit: u64,
         sym: u32
@@ -377,10 +387,10 @@ public machine param_projection(
         let outcome: u32 = match sym == 0u32 || index >= limit {
             true -> 0u32,
             false -> {
-                let id: u32 = (index + 1u64) as u32;
-                let locals: @[|ir|::LoweredLocal] = |ir|::locals_slice(program);
+                let entry_id: u32 = (index + 1u64) as u32;
+                let locals: @[|lowered_program|::LoweredLocal] = |lowered_program|::locals_slice(program);
                 match locals[index].is_param && locals[index].sym_id == sym {
-                    true -> id,
+                    true -> entry_id,
                     false -> find_param_local(program, index + 1u64, limit, sym)
                 }
             }

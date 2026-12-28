@@ -1,11 +1,11 @@
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 // Bound entry recipes carry the selected instructions and the context encoding must preserve.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/bound-framed-machine/entries.rs` 1:1.
 
-use {function_identity}/function_identity.omg as fi;
-use {physical_recipes}/bridges_and_entry.omg as pr_be;
-use {physical_recipes}/fixed_activation.omg as pr_fa;
-use issuer.omg as iss;
+use {function_identity}/function_identity.omg;
+use {physical_recipes}/bridges_and_entry.omg;
+use {physical_recipes}/fixed_activation.omg;
+use issuer.omg;
 
 // Summary of a `PhysicalImportProgram<Origin>`.
 public data PhysicalImportProgramSummary [copy] {
@@ -27,8 +27,8 @@ public data NativeEntryBridgePlanSummary [copy] {
     arch: u8;
     frame_bytes: u32;
     has_body_footprint: bool8;
-    body_footprint: |pr_be|::StateEffectsMask;
-    inbound_ceiling: |pr_be|::StateCeilingMask;
+    body_footprint: |bridges_and_entry|::StateEffectsMask;
+    inbound_ceiling: |bridges_and_entry|::StateCeilingMask;
     origin_valid: bool8;
 }
 
@@ -44,85 +44,85 @@ public data PhysicalEntryPartsSummary [copy] {
     context_tag: u32;
     cpu_requirement: u8;
     bridge: NativeEntryBridgePlanSummary;
-    stack_switch: |pr_be|::StackSwitchSummary;
+    stack_switch: |bridges_and_entry|::StackSwitchSummary;
     origin_valid: bool8;
 }
 
 // Summary of `FixedCallPlan<Origin>`.
 public data FixedCallPlanSummary [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     target_function_index: u32;
     origin_valid: bool8;
 }
 
 public data BoundForeignAdapter [copy] {
-    origin: |iss|::BindingOrigin;
+    origin: |issuer|::BindingOrigin;
     bridge: NativeForeignBridgePlanSummary;
     imports: PhysicalImportProgramSummary;
 }
 
 public data BoundHostedEntry [copy] {
-    origin: |iss|::BindingOrigin;
+    origin: |issuer|::BindingOrigin;
     parts: HostedProgramPartsSummary;
 }
 
 public data BoundPhysicalEntry [copy] {
-    origin: |iss|::BindingOrigin;
+    origin: |issuer|::BindingOrigin;
     parts: PhysicalEntryPartsSummary;
 }
 
 public data BoundCallableEntry [copy] {
-    origin: |iss|::BindingOrigin;
-    context: |pr_be|::CallableContext;
+    origin: |issuer|::BindingOrigin;
+    context: |bridges_and_entry|::CallableContext;
     has_bridge: bool8;
     bridge: NativeEntryBridgePlanSummary;
 }
 
 public data BoundPrivateEntry [copy] {
-    origin: |iss|::BindingOrigin;
-    identity: |fi|::MachineFunctionIdentity;
+    origin: |issuer|::BindingOrigin;
+    identity: |function_identity|::MachineFunctionIdentity;
     callable: BoundCallableEntry;
 }
 
 public data BoundFixedActivationCall [copy] {
-    origin: |iss|::BindingOrigin;
+    origin: |issuer|::BindingOrigin;
     plan: FixedCallPlanSummary;
 }
 
 public machine bound_foreign_adapter_from_binding(
-    issuer: |iss|::BindingIssuer,
+    issuer: |issuer|::BindingIssuer,
     bridge: NativeForeignBridgePlanSummary,
     imports: PhysicalImportProgramSummary
 ) -> BoundForeignAdapter {
     BoundForeignAdapter {
-        origin: |iss|::binding_origin(issuer),
+        origin: |issuer|::binding_origin(issuer),
         bridge: bridge,
         imports: imports
     }
 }
 
 public machine bound_hosted_entry_from_binding(
-    issuer: |iss|::BindingIssuer,
+    issuer: |issuer|::BindingIssuer,
     parts: HostedProgramPartsSummary
 ) -> BoundHostedEntry {
-    BoundHostedEntry { origin: |iss|::binding_origin(issuer), parts: parts }
+    BoundHostedEntry { origin: |issuer|::binding_origin(issuer), parts: parts }
 }
 
 public machine bound_physical_entry_from_binding(
-    issuer: |iss|::BindingIssuer,
+    issuer: |issuer|::BindingIssuer,
     parts: PhysicalEntryPartsSummary
 ) -> BoundPhysicalEntry {
-    BoundPhysicalEntry { origin: |iss|::binding_origin(issuer), parts: parts }
+    BoundPhysicalEntry { origin: |issuer|::binding_origin(issuer), parts: parts }
 }
 
 public machine bound_callable_entry_from_binding(
-    issuer: |iss|::BindingIssuer,
-    context: |pr_be|::CallableContext,
+    issuer: |issuer|::BindingIssuer,
+    context: |bridges_and_entry|::CallableContext,
     has_bridge: bool8,
     bridge: NativeEntryBridgePlanSummary
 ) -> BoundCallableEntry {
     BoundCallableEntry {
-        origin: |iss|::binding_origin(issuer),
+        origin: |issuer|::binding_origin(issuer),
         context: context,
         has_bridge: has_bridge,
         bridge: bridge
@@ -130,22 +130,22 @@ public machine bound_callable_entry_from_binding(
 }
 
 public machine bound_private_entry_from_binding(
-    issuer: |iss|::BindingIssuer,
-    identity: |fi|::MachineFunctionIdentity,
+    issuer: |issuer|::BindingIssuer,
+    identity: |function_identity|::MachineFunctionIdentity,
     callable: BoundCallableEntry
 ) -> BoundPrivateEntry {
     BoundPrivateEntry {
-        origin: |iss|::binding_origin(issuer),
+        origin: |issuer|::binding_origin(issuer),
         identity: identity,
         callable: callable
     }
 }
 
 public machine bound_fixed_activation_from_binding(
-    issuer: |iss|::BindingIssuer,
+    issuer: |issuer|::BindingIssuer,
     plan: FixedCallPlanSummary
 ) -> BoundFixedActivationCall {
-    BoundFixedActivationCall { origin: |iss|::binding_origin(issuer), plan: plan }
+    BoundFixedActivationCall { origin: |issuer|::binding_origin(issuer), plan: plan }
 }
 
 public machine bound_private_entry_is_valid(
@@ -155,19 +155,19 @@ public machine bound_private_entry_is_valid(
         true -> entry.callable.bridge.origin_valid,
         false -> true
     };
-    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && |pr_be|::valid_context(entry.callable.context)
-        && bridge_ok
+    |issuer|::origin_is_valid(entry.origin) && |issuer|::origin_is_valid(entry.callable.origin) && |function_identity|::identity_is_valid(entry.identity)
+        && |bridges_and_entry|::valid_context(entry.callable.context) && bridge_ok
 }
 
 public machine bound_physical_entry_is_valid(
     entry: BoundPhysicalEntry
 ) -> bool8 {
-    |iss|::origin_is_valid(entry.origin) && entry.parts.origin_valid && entry.parts.bridge.origin_valid && entry.parts.cpu_requirement <= |pr_be|::CPU_REQ_X86_LONG_MODE_CPL0_WITHOUT_CET
+    |issuer|::origin_is_valid(entry.origin) && entry.parts.origin_valid && entry.parts.bridge.origin_valid && entry.parts.cpu_requirement <= |bridges_and_entry|::CPU_REQ_X86_LONG_MODE_CPL0_WITHOUT_CET
         && entry.parts.stack_switch.outgoing_frame_bytes >= entry.parts.bridge.frame_bytes
 }
 
 public machine bound_fixed_activation_is_valid(
     call: BoundFixedActivationCall
 ) -> bool8 {
-    |iss|::origin_is_valid(call.origin) && call.plan.origin_valid && |pr_fa|::supports_fixed_activation(call.plan.target)
+    |issuer|::origin_is_valid(call.origin) && call.plan.origin_valid && |fixed_activation|::supports_fixed_activation(call.plan.target)
 }

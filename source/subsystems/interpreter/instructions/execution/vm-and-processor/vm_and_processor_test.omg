@@ -2,11 +2,11 @@
 // table, lazy structural retirement analysis, fast op/edge dispatch, and
 // processor state / descriptor table / TSS activation.
 
-use processor_state.omg as proc;
+use processor_state.omg;
 use vm_and_processor.omg as entry;
-use vm_control_validation.omg as vm_ctrl;
-use vm_dispatch.omg as vm;
-use vm_fast_array_table.omg as vm_arr;
+use vm_control_validation.omg;
+use vm_dispatch.omg as virtual_machine_dispatch;
+use vm_fast_array_table.omg;
 
 public trait VmAndProcessorTests {
     machine run()
@@ -31,24 +31,48 @@ public machine test_machine_table_and_retirement()
     crashes? Trap
 {
     mutable dense: [u64; 8];
-    |vm|::init_dense_machine_slice(@mutable dense[..]);
-    mutable overflow: [|vm|::OverflowMachineEntry; 8];
-    let t0: |vm|::MachineIndexState = |vm|::empty_machine_index_state();
-    let t1: |vm|::MachineIndexState = |vm|::register_machine_slices(t0, @mutable dense[..], @mutable overflow[..], 1u64, 0u64);
-    let t2: |vm|::MachineIndexState = |vm|::register_machine_slices(t1, @mutable dense[..], @mutable overflow[..], 70000u64, 1u64);
-    let t3: |vm|::MachineIndexState = |vm|::register_machine_slices(t2, @mutable dense[..], @mutable overflow[..], 50000u64, 2u64);
+    |virtual_machine_dispatch|::init_dense_machine_slice(@mutable dense[..]);
+    mutable overflow: [|virtual_machine_dispatch|::OverflowMachineEntry; 8];
+    let empty_machine_index: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::empty_machine_index_state();
+    let index_after_first_machine: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        empty_machine_index,
+        @mutable dense[..],
+        @mutable overflow[..],
+        1u64,
+        0u64
+    );
+    let index_after_second_machine: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        index_after_first_machine,
+        @mutable dense[..],
+        @mutable overflow[..],
+        70000u64,
+        1u64
+    );
+    let index_after_third_machine: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        index_after_second_machine,
+        @mutable dense[..],
+        @mutable overflow[..],
+        50000u64,
+        2u64
+    );
     // Ascending append fast path on overflow table + interior/endpoint/out-of-range lookups.
-    let t4: |vm|::MachineIndexState = |vm|::register_machine_slices(t3, @mutable dense[..], @mutable overflow[..], 90000u64, 3u64);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 1u64) == 0u64);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 40000u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 50000u64) == 2u64);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 60000u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 70000u64) == 1u64);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 90000u64) == 3u64);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 2u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 90001u64) == |vm|::MISSING_INDEX);
+    let index_after_fourth_machine: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        index_after_third_machine,
+        @mutable dense[..],
+        @mutable overflow[..],
+        90000u64,
+        3u64
+    );
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 1u64) == 0u64);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 40000u64) == |virtual_machine_dispatch|::MISSING_INDEX);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 50000u64) == 2u64);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 60000u64) == |virtual_machine_dispatch|::MISSING_INDEX);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 70000u64) == 1u64);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 90000u64) == 3u64);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 2u64) == |virtual_machine_dispatch|::MISSING_INDEX);
+    assert_true(|virtual_machine_dispatch|::lookup_machine_index_slices(index_after_fourth_machine, @dense[..], @overflow[..], 90001u64) == |virtual_machine_dispatch|::MISSING_INDEX);
 
-    let pure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
+    let pure_info: |virtual_machine_dispatch|::MachineEligibility = |virtual_machine_dispatch|::MachineEligibility {
         has_structural_params: false,
         has_entry_claims: false,
         has_content_claims: false,
@@ -56,7 +80,7 @@ public machine test_machine_table_and_retirement()
         result_is_scalar_or_unit: true,
         all_params_dense: true
     };
-    let impure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
+    let impure_info: |virtual_machine_dispatch|::MachineEligibility = |virtual_machine_dispatch|::MachineEligibility {
         has_structural_params: true,
         has_entry_claims: false,
         has_content_claims: false,
@@ -64,20 +88,20 @@ public machine test_machine_table_and_retirement()
         result_is_scalar_or_unit: true,
         all_params_dense: true
     };
-    assert_true(|vm|::is_pure_scalar_machine(pure_info));
-    assert_true(!|vm|::is_pure_scalar_machine(impure_info));
+    assert_true(|virtual_machine_dispatch|::is_pure_scalar_machine(pure_info));
+    assert_true(!|virtual_machine_dispatch|::is_pure_scalar_machine(impure_info));
 
     // Pure-scalar machine skips dominator matrix completely.
-    let element: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+    let element: |virtual_machine_dispatch|::BlockStructuralSummary = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 1u64,
         has_structural_params: false,
         has_structural_ops: false
     };
-    let empty_blocks: [|vm|::BlockStructuralSummary; 3] = [element, element, element];
+    let empty_blocks: [|virtual_machine_dispatch|::BlockStructuralSummary; 3] = [element, element, element];
     let zero_doms: [u64; 3] = [0u64, 0u64, 0u64];
     mutable scratch: [u64; 3];
     mutable pure_retires: [bool8; 3];
-    let pure_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+    let pure_plan: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |virtual_machine_dispatch|::compute_block_retires_structural_mask_slices(
         @empty_blocks[..],
         3u64,
         @zero_doms[..],
@@ -89,26 +113,26 @@ public machine test_machine_table_and_retirement()
 
     // Non-dominated structural block forces retirement in sibling block 2,
     // while block 1 (dominated by block 0) does not retire.
-    let b0: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+    let first_block_summary: |virtual_machine_dispatch|::BlockStructuralSummary = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 1u64,
         has_structural_params: true,
         has_structural_ops: false
     };
-    let b1: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+    let b1: |virtual_machine_dispatch|::BlockStructuralSummary = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 2u64,
         has_structural_params: false,
         has_structural_ops: false
     };
-    let b2: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+    let third_block_summary: |virtual_machine_dispatch|::BlockStructuralSummary = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 3u64,
         has_structural_params: false,
         has_structural_ops: false
     };
-    let blks: [|vm|::BlockStructuralSummary; 3] = [b0, b1, b2];
+    let blks: [|virtual_machine_dispatch|::BlockStructuralSummary; 3] = [first_block_summary, b1, third_block_summary];
     // block 0 dominates blocks 0 and 1 (bits 0 and 1 => mask 3), but not block 2.
     let doms: [u64; 3] = [3u64, 2u64, 4u64];
     mutable mixed_retires: [bool8; 3];
-    let mixed_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+    let mixed_plan: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |virtual_machine_dispatch|::compute_block_retires_structural_mask_slices(
         @blks[..],
         3u64,
         @doms[..],
@@ -120,7 +144,7 @@ public machine test_machine_table_and_retirement()
 
     // Single-block machine with structural parameters skips dominator computation.
     mutable single_retires: [bool8; 3];
-    let single_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+    let single_plan: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |virtual_machine_dispatch|::compute_block_retires_structural_mask_slices(
         @blks[..],
         1u64,
         @zero_doms[..],
@@ -137,79 +161,102 @@ public machine test_fast_ops_and_edge_swap()
 {
     mutable present: [bool8; 8] = [true, true, false, false, false, false, false, false];
     mutable values: [u64; 8] = [40u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let add_flow: u64 = |vm|::execute_fast_u64_binop_slice(@mutable present[..], @mutable values[..], |vm|::BINOP_EXACT_ADD, 2u64, 0u64, 1u64, true);
-    let cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable present[..], @mutable values[..], |vm|::CMP_EQ, 3u64, 2u64, 0u64);
-    let sub_flow: u64 = |vm|::execute_fast_u64_binop_slice(@mutable present[..], @mutable values[..], |vm|::BINOP_EXACT_SUB, 4u64, 1u64, 0u64, true);
+    let add_flow: u64 = |virtual_machine_dispatch|::execute_fast_u64_binop_slice(
+        @mutable present[..],
+        @mutable values[..],
+        |virtual_machine_dispatch|::BINOP_EXACT_ADD,
+        2u64,
+        0u64,
+        1u64,
+        true
+    );
+    let comparison_flow: u64 = |virtual_machine_dispatch|::execute_fast_u64_cmp_slice(
+        @mutable present[..],
+        @mutable values[..],
+        |virtual_machine_dispatch|::CMP_EQ,
+        3u64,
+        2u64,
+        0u64
+    );
+    let sub_flow: u64 = |virtual_machine_dispatch|::execute_fast_u64_binop_slice(
+        @mutable present[..],
+        @mutable values[..],
+        |virtual_machine_dispatch|::BINOP_EXACT_SUB,
+        4u64,
+        1u64,
+        0u64,
+        true
+    );
 
-    assert_true(add_flow == |vm|::FLOW_ADVANCE);
+    assert_true(add_flow == |virtual_machine_dispatch|::FLOW_ADVANCE);
     assert_true(values[2u64] == 42u64);
-    assert_true(cmp_flow == |vm|::FLOW_ADVANCE);
+    assert_true(comparison_flow == |virtual_machine_dispatch|::FLOW_ADVANCE);
     assert_true(values[3u64] == 0u64);
-    assert_true(sub_flow == |vm|::FLOW_OBLIGATION_VIOLATED);
+    assert_true(sub_flow == |virtual_machine_dispatch|::FLOW_OBLIGATION_VIOLATED);
 
-    let swap_args: [u64; 2] = [0u64, 1u64];
-    let swap_params: [u64; 2] = [1u64, 0u64];
-    let swap_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind_slice(@swap_args[..], @swap_params[..], 2u64);
+    let swap_arguments: [u64; 2] = [0u64, 1u64];
+    let swap_parameters: [u64; 2] = [1u64, 0u64];
+    let swap_self_rebind: bool8 = |virtual_machine_dispatch|::compute_edge_has_self_rebind_slice(@swap_arguments[..], @swap_parameters[..], 2u64);
     assert_true(swap_self_rebind);
     mutable staged: [u64; 2];
     mutable swap_present: [bool8; 8] = present;
     mutable swap_values: [u64; 8] = values;
-    let swapped_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+    let swapped_flow: u64 = |virtual_machine_dispatch|::execute_fast_edge_binding_slices(
         @mutable swap_present[..],
         @mutable swap_values[..],
-        @swap_args[..],
-        @swap_params[..],
+        @swap_arguments[..],
+        @swap_parameters[..],
         2u64,
         swap_self_rebind,
         false,
         @mutable staged[..]
     );
-    let blocked_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+    let blocked_flow: u64 = |virtual_machine_dispatch|::execute_fast_edge_binding_slices(
         @mutable swap_present[..],
         @mutable swap_values[..],
-        @swap_args[..],
-        @swap_params[..],
+        @swap_arguments[..],
+        @swap_parameters[..],
         2u64,
         swap_self_rebind,
         true,
         @mutable staged[..]
     );
-    assert_true(swapped_flow == |vm|::FLOW_ADVANCE);
+    assert_true(swapped_flow == |virtual_machine_dispatch|::FLOW_ADVANCE);
     assert_true(swap_values[0u64] == 2u64);
     assert_true(swap_values[1u64] == 40u64);
-    assert_true(blocked_flow == |vm|::FLOW_FALLBACK);
+    assert_true(blocked_flow == |virtual_machine_dispatch|::FLOW_FALLBACK);
 
     // Non-aliasing edge (slot 0 preserved via self-copy, slot 1 copied to slot 5) takes direct path.
-    let direct_args: [u64; 2] = [0u64, 1u64];
-    let direct_params: [u64; 2] = [0u64, 5u64];
-    let direct_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind_slice(@direct_args[..], @direct_params[..], 2u64);
+    let direct_arguments: [u64; 2] = [0u64, 1u64];
+    let direct_parameters: [u64; 2] = [0u64, 5u64];
+    let direct_self_rebind: bool8 = |virtual_machine_dispatch|::compute_edge_has_self_rebind_slice(@direct_arguments[..], @direct_parameters[..], 2u64);
     assert_true(!direct_self_rebind);
     mutable direct_present: [bool8; 8] = present;
     mutable direct_values: [u64; 8] = values;
-    let direct_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+    let direct_flow: u64 = |virtual_machine_dispatch|::execute_fast_edge_binding_slices(
         @mutable direct_present[..],
         @mutable direct_values[..],
-        @direct_args[..],
-        @direct_params[..],
+        @direct_arguments[..],
+        @direct_parameters[..],
         2u64,
         direct_self_rebind,
         false,
         @mutable staged[..]
     );
-    assert_true(direct_flow == |vm|::FLOW_ADVANCE);
+    assert_true(direct_flow == |virtual_machine_dispatch|::FLOW_ADVANCE);
     assert_true(direct_values[0u64] == 40u64);
     assert_true(direct_values[5u64] == 2u64);
 
     // FastArrayTableState reuses allocated slots across version turnover.
-    mutable descs: [|vm_arr|::FastArraySlotDescriptor; 4];
+    mutable descs: [|vm_fast_array_table|::FastArraySlotDescriptor; 4];
     mutable pres_pool: [bool8; 16];
-    mutable val_pool: [u64; 16];
-    let first_arg: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
-    let second_arg: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
-        first_arg,
+    mutable value_pool: [u64; 16];
+    let empty_array_table: |vm_fast_array_table|::FastArrayTableState = |vm_fast_array_table|::empty_fast_array_table_state();
+    let table_after_first_write: |vm_fast_array_table|::FastArrayTableState = |vm_fast_array_table|::fast_array_table_set_slices(
+        empty_array_table,
         @mutable descs[..],
         @mutable pres_pool[..],
-        @mutable val_pool[..],
+        @mutable value_pool[..],
         1u64,
         100u64,
         1u64,
@@ -217,11 +264,11 @@ public machine test_fast_ops_and_edge_swap()
         4u64,
         11u64
     );
-    let a2: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
-        second_arg,
+    let table_after_second_write: |vm_fast_array_table|::FastArrayTableState = |vm_fast_array_table|::fast_array_table_set_slices(
+        table_after_first_write,
         @mutable descs[..],
         @mutable pres_pool[..],
-        @mutable val_pool[..],
+        @mutable value_pool[..],
         1u64,
         100u64,
         2u64,
@@ -229,16 +276,34 @@ public machine test_fast_ops_and_edge_swap()
         4u64,
         22u64
     );
-    let hit_a: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 1u64, 0u64);
-    let hit_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 2u64, 2u64);
+    let hit_a: |vm_fast_array_table|::FastArrayLookup = |vm_fast_array_table|::fast_array_table_get_slices(
+        table_after_second_write,
+        @descs[..],
+        @pres_pool[..],
+        @value_pool[..],
+        1u64,
+        100u64,
+        1u64,
+        0u64
+    );
+    let hit_b: |vm_fast_array_table|::FastArrayLookup = |vm_fast_array_table|::fast_array_table_get_slices(
+        table_after_second_write,
+        @descs[..],
+        @pres_pool[..],
+        @value_pool[..],
+        1u64,
+        100u64,
+        2u64,
+        2u64
+    );
     assert_true(hit_a.found && hit_a.value == 11u64);
     assert_true(hit_b.found && hit_b.value == 22u64);
-    assert_true(a2.active_count == 2u64 && a2.allocated_count == 2u64);
-    let a3: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
-        a2,
+    assert_true(table_after_second_write.active_count == 2u64 && table_after_second_write.allocated_count == 2u64);
+    let table_after_third_write: |vm_fast_array_table|::FastArrayTableState = |vm_fast_array_table|::fast_array_table_set_slices(
+        table_after_second_write,
         @mutable descs[..],
         @mutable pres_pool[..],
-        @mutable val_pool[..],
+        @mutable value_pool[..],
         2u64,
         100u64,
         2u64,
@@ -246,10 +311,37 @@ public machine test_fast_ops_and_edge_swap()
         4u64,
         33u64
     );
-    assert_true(a3.active_count == 1u64 && a3.allocated_count == 2u64);
-    let stale_a: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 1u64, 0u64);
-    let stale_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 2u64);
-    let fresh_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 1u64);
+    assert_true(table_after_third_write.active_count == 1u64 && table_after_third_write.allocated_count == 2u64);
+    let stale_a: |vm_fast_array_table|::FastArrayLookup = |vm_fast_array_table|::fast_array_table_get_slices(
+        table_after_third_write,
+        @descs[..],
+        @pres_pool[..],
+        @value_pool[..],
+        2u64,
+        100u64,
+        1u64,
+        0u64
+    );
+    let stale_b: |vm_fast_array_table|::FastArrayLookup = |vm_fast_array_table|::fast_array_table_get_slices(
+        table_after_third_write,
+        @descs[..],
+        @pres_pool[..],
+        @value_pool[..],
+        2u64,
+        100u64,
+        2u64,
+        2u64
+    );
+    let fresh_b: |vm_fast_array_table|::FastArrayLookup = |vm_fast_array_table|::fast_array_table_get_slices(
+        table_after_third_write,
+        @descs[..],
+        @pres_pool[..],
+        @value_pool[..],
+        2u64,
+        100u64,
+        2u64,
+        1u64
+    );
     assert_true(!stale_a.found && !stale_b.found);
     assert_true(fresh_b.found && fresh_b.value == 33u64);
 }
@@ -258,11 +350,11 @@ public machine test_processor_state_and_descriptors()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {
-    let base_gdt_addr: u64 = 4096u64;
-    let tss_addr: u64 = 131072u64;
-    let base_tables: |proc|::DescriptorTables = |proc|::DescriptorTables {
+    let base_gdt_address: u64 = 4096u64;
+    let tss_address: u64 = 131072u64;
+    let base_tables: |processor_state|::DescriptorTables = |processor_state|::DescriptorTables {
         gdtr_limit: 39u64,
-        gdtr_base: base_gdt_addr,
+        gdtr_base: base_gdt_address,
         code_segment: 8u64,
         data_segment: 16u64,
         extra_segment: 16u64,
@@ -271,19 +363,19 @@ public machine test_processor_state_and_descriptors()
         gs_segment: 16u64,
         task_register: 0u64
     };
-    let gdtr_bytes: [u64; 10] = |proc|::gdtr_to_bytes(base_tables);
-    let reloaded_tables: |proc|::DescriptorTables = |proc|::load_gdtr_bytes(|proc|::default_descriptor_tables(), gdtr_bytes);
-    assert_true(reloaded_tables.gdtr_limit == 39u64 && reloaded_tables.gdtr_base == base_gdt_addr);
+    let gdtr_bytes: [u64; 10] = |processor_state|::gdtr_to_bytes(base_tables);
+    let reloaded_tables: |processor_state|::DescriptorTables = |processor_state|::load_gdtr_bytes(|processor_state|::default_descriptor_tables(), gdtr_bytes);
+    assert_true(reloaded_tables.gdtr_limit == 39u64 && reloaded_tables.gdtr_base == base_gdt_address);
 
-    let empty_msr: |proc|::MsrEntry = |proc|::MsrEntry { present: false, msr_index: 0u64, value: 0u64 };
-    let msr0: |proc|::MsrEntry = |proc|::MsrEntry { present: true, msr_index: 3221225600u64, value: 1281u64 };
-    let msrs: [|proc|::MsrEntry; 4] = [msr0, empty_msr, empty_msr, empty_msr];
+    let empty_msr: |processor_state|::MsrEntry = |processor_state|::MsrEntry { present: false, msr_index: 0u64, value: 0u64 };
+    let msr0: |processor_state|::MsrEntry = |processor_state|::MsrEntry { present: true, msr_index: 3221225600u64, value: 1281u64 };
+    let msrs: [|processor_state|::MsrEntry; 4] = [msr0, empty_msr, empty_msr, empty_msr];
 
-    let empty_port: |proc|::PortEntry = |proc|::PortEntry { present: false, port: 0u64, byte_value: 0u64 };
-    let port0: |proc|::PortEntry = |proc|::PortEntry { present: true, port: 1016u64, byte_value: 90u64 };
-    let ports: [|proc|::PortEntry; 4] = [port0, empty_port, empty_port, empty_port];
+    let empty_port: |processor_state|::PortEntry = |processor_state|::PortEntry { present: false, port: 0u64, byte_value: 0u64 };
+    let port0: |processor_state|::PortEntry = |processor_state|::PortEntry { present: true, port: 1016u64, byte_value: 90u64 };
+    let ports: [|processor_state|::PortEntry; 4] = [port0, empty_port, empty_port, empty_port];
 
-    let st0: |proc|::ProcessorCoreState = |proc|::ProcessorCoreState {
+    let st0: |processor_state|::ProcessorCoreState = |processor_state|::ProcessorCoreState {
         sysreg_present: [true, true, true, true],
         sysreg_values: [1u64, 8192u64, 32u64, 1281u64],
         supports_interrupt_control: true,
@@ -291,73 +383,73 @@ public machine test_processor_state_and_descriptors()
         has_descriptor_tables: true,
         tables: base_tables
     };
-    let msr_res: |proc|::ProcessorReadResult = |proc|::read_msr_slice(@msrs[..], 4u64, 3221225600u64);
-    let port_res: |proc|::ProcessorReadResult = |proc|::read_port_input_slice(@ports[..], 4u64, 1016u64);
-    let cr4_res: |proc|::ProcessorReadResult = |proc|::read_core_system_register(st0, |proc|::SYSREG_CR4);
-    assert_true(msr_res.status == |proc|::PROC_OK && msr_res.value == 1281u64);
-    assert_true(port_res.status == |proc|::PROC_OK && port_res.value == 90u64);
-    assert_true(cr4_res.status == |proc|::PROC_OK && cr4_res.value == 32u64);
+    let msr_res: |processor_state|::ProcessorReadResult = |processor_state|::read_msr_slice(@msrs[..], 4u64, 3221225600u64);
+    let port_res: |processor_state|::ProcessorReadResult = |processor_state|::read_port_input_slice(@ports[..], 4u64, 1016u64);
+    let cr4_res: |processor_state|::ProcessorReadResult = |processor_state|::read_core_system_register(st0, |processor_state|::SYSREG_CR4);
+    assert_true(msr_res.status == |processor_state|::PROC_OK && msr_res.value == 1281u64);
+    assert_true(port_res.status == |processor_state|::PROC_OK && port_res.value == 90u64);
+    assert_true(cr4_res.status == |processor_state|::PROC_OK && cr4_res.value == 32u64);
 
     let code_desc: u64 = (154u64 << 40u64) | (32u64 << 48u64);
     let data_desc: u64 = 146u64 << 40u64;
-    let tss_lo: u64 = 103u64 | ((tss_addr & 65535u64) << 16u64) | (((tss_addr >> 16u64) & 255u64) << 32u64) | (137u64 << 40u64) | (((tss_addr >> 24u64) & 255u64) << 56u64);
-    let tss_hi: u64 = (tss_addr >> 32u64) & 4294967295u64;
-    mutable gdt_entries: [u64; 5] = [0u64, code_desc, data_desc, tss_lo, tss_hi];
+    let tss_lo: u64 = 103u64 | ((tss_address & 65535u64) << 16u64) | (((tss_address >> 16u64) & 255u64) << 32u64) | (137u64 << 40u64) | (((tss_address >> 24u64) & 255u64) << 56u64);
+    let tss_high: u64 = (tss_address >> 32u64) & 4294967295u64;
+    mutable gdt_entries: [u64; 5] = [0u64, code_desc, data_desc, tss_lo, tss_high];
 
-    let code_reload: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+    let code_reload: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_reload_segment_descriptors_slice(
         st0,
         @gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        |proc|::RELOAD_CODE,
+        base_gdt_address,
+        |processor_state|::RELOAD_CODE,
         8u64
     );
-    let data_reload: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+    let data_reload: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_reload_segment_descriptors_slice(
         code_reload.state,
         @gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        |proc|::RELOAD_DATA,
+        base_gdt_address,
+        |processor_state|::RELOAD_DATA,
         16u64
     );
     // Out-of-u16-range task register selector (0x10018) fails closed instead of masking to 24.
-    let bad_tss_sel: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+    let bad_tss_selected: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_activate_task_register_slice(
         data_reload.state,
         @mutable gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        tss_addr,
+        base_gdt_address,
+        tss_address,
         65560u64
     );
-    assert_true(!bad_tss_sel.accepted);
+    assert_true(!bad_tss_selected.accepted);
 
-    let tss_res: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+    let tss_res: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_activate_task_register_slice(
         data_reload.state,
         @mutable gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        tss_addr,
+        base_gdt_address,
+        tss_address,
         24u64
     );
-    let tss_busy_reject: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+    let tss_busy_reject: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_activate_task_register_slice(
         tss_res.state,
         @mutable gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        tss_addr,
+        base_gdt_address,
+        tss_address,
         24u64
     );
-    let irq_on: |proc|::ProcessorSliceUpdateResult = |proc|::set_core_interrupt_flag(st0, true);
-    let irq_reject: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+    let irq_on: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::set_core_interrupt_flag(st0, true);
+    let irq_reject: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_reload_segment_descriptors_slice(
         irq_on.state,
         @gdt_entries[..],
         5u64,
-        base_gdt_addr,
-        |proc|::RELOAD_CODE,
+        base_gdt_address,
+        |processor_state|::RELOAD_CODE,
         8u64
     );
 
-    assert_true(code_reload.status == |proc|::PROC_OK && code_reload.accepted);
+    assert_true(code_reload.status == |processor_state|::PROC_OK && code_reload.accepted);
     assert_true(data_reload.accepted);
     assert_true(data_reload.state.tables.fs_segment == 0u64 && data_reload.state.tables.gs_segment == 0u64);
     assert_true(data_reload.state.tables.data_segment == 16u64);
@@ -367,73 +459,91 @@ public machine test_processor_state_and_descriptors()
     assert_true(irq_on.accepted && !irq_reject.accepted);
 
     // Unknown segment reload kind fails closed with PROC_MALFORMED instead of falling into RELOAD_DATA.
-    let bad_reload_kind: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+    let bad_reload_kind: |processor_state|::ProcessorSliceUpdateResult = |processor_state|::execute_reload_segment_descriptors_slice(
         st0,
         @gdt_entries[..],
         5u64,
-        base_gdt_addr,
+        base_gdt_address,
         99u64,
         16u64
     );
-    assert_true(bad_reload_kind.status == |proc|::PROC_MALFORMED && !bad_reload_kind.accepted);
+    assert_true(bad_reload_kind.status == |processor_state|::PROC_MALFORMED && !bad_reload_kind.accepted);
 
     // Overflow machine table deduplicates duplicate IDs and marks overflowed past capacity.
     mutable dup_dense: [u64; 4];
-    |vm|::init_dense_machine_slice(@mutable dup_dense[..]);
-    mutable dup_overflow: [|vm|::OverflowMachineEntry; 4];
-    let t_dup0: |vm|::MachineIndexState = |vm|::register_machine_slices(
-        |vm|::empty_machine_index_state(),
+    |virtual_machine_dispatch|::init_dense_machine_slice(@mutable dup_dense[..]);
+    mutable dup_overflow: [|virtual_machine_dispatch|::OverflowMachineEntry; 4];
+    let original_machine_index: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        |virtual_machine_dispatch|::empty_machine_index_state(),
         @mutable dup_dense[..],
         @mutable dup_overflow[..],
         50000u64,
         2u64
     );
-    let t_dup1: |vm|::MachineIndexState = |vm|::register_machine_slices(t_dup0, @mutable dup_dense[..], @mutable dup_overflow[..], 50000u64, 9u64);
-    assert_true(!t_dup1.overflowed && t_dup1.overflow_length == 1u64 && |vm|::lookup_machine_index_slices(t_dup1, @dup_dense[..], @dup_overflow[..], 50000u64) == 9u64);
+    let duplicate_machine_index: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::register_machine_slices(
+        original_machine_index,
+        @mutable dup_dense[..],
+        @mutable dup_overflow[..],
+        50000u64,
+        9u64
+    );
+    assert_true(!duplicate_machine_index.overflowed && duplicate_machine_index.overflow_length == 1u64 && |virtual_machine_dispatch|::lookup_machine_index_slices(
+        duplicate_machine_index,
+        @dup_dense[..],
+        @dup_overflow[..],
+        50000u64
+    ) == 9u64);
 
     // Unknown fast u64 comparison op and OOB edge param slot fall back instead of advancing.
     mutable f_present: [bool8; 4] = [true, true, false, false];
     mutable f_values: [u64; 4] = [1u64, 2u64, 0u64, 0u64];
-    let bad_cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable f_present[..], @mutable f_values[..], 99u64, 2u64, 0u64, 1u64);
-    assert_true(bad_cmp_flow == |vm|::FLOW_FALLBACK);
-
-    let oob_args: [u64; 1] = [0u64];
-    let oob_params: [u64; 1] = [99u64];
-    mutable oob_staged: [u64; 1];
-    assert_true(|vm|::execute_fast_edge_binding_slices(
+    let bad_comparison_flow: u64 = |virtual_machine_dispatch|::execute_fast_u64_cmp_slice(
         @mutable f_present[..],
         @mutable f_values[..],
-        @oob_args[..],
-        @oob_params[..],
+        99u64,
+        2u64,
+        0u64,
+        1u64
+    );
+    assert_true(bad_comparison_flow == |virtual_machine_dispatch|::FLOW_FALLBACK);
+
+    let oob_arguments: [u64; 1] = [0u64];
+    let oob_parameters: [u64; 1] = [99u64];
+    mutable oob_staged: [u64; 1];
+    assert_true(|virtual_machine_dispatch|::execute_fast_edge_binding_slices(
+        @mutable f_present[..],
+        @mutable f_values[..],
+        @oob_arguments[..],
+        @oob_parameters[..],
         1u64,
         false,
         false,
         @mutable oob_staged[..]
-    ) == |vm|::FLOW_FALLBACK);
+    ) == |virtual_machine_dispatch|::FLOW_FALLBACK);
 }
 
 public machine test_lazy_vm_control_validation()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {
-    let header_ok: |vm_ctrl|::VmControlMachineHeader = |vm_ctrl|::VmControlMachineHeader {
+    let header_ok: |vm_control_validation|::VmControlMachineHeader = |vm_control_validation|::VmControlMachineHeader {
         source_id: 10u64,
         source_entry_block_id: 1u64,
         code_id: 10u64,
         code_entry_block_id: 1u64,
         block_entry_claims_empty: true
     };
-    let callees: [|vm_ctrl|::VmControlCalleeSummary; 1] = [|vm_ctrl|::VmControlCalleeSummary { machine_id: 20u64, entry_claims_empty: true, content_entry_claims_empty: true, block_entry_claims_empty: true, struct_params_start: 0u64, struct_params_len: 1u64 }];
-    let struct_params: [|vm_ctrl|::VmControlStructParam; 1] = [|vm_ctrl|::VmControlStructParam { access: 1u8, structural_type: 500u64 }];
-    let struct_args: [|vm_ctrl|::VmControlStructArg; 1] = [|vm_ctrl|::VmControlStructArg { path_empty: true, access: 1u8, place: 7u64 }];
-    let fast_pairs: [|vm_ctrl|::VmControlFastStructPair; 1] = [|vm_ctrl|::VmControlFastStructPair { place: 7u64, structural_type: 500u64 }];
+    let callees: [|vm_control_validation|::VmControlCalleeSummary; 1] = [|vm_control_validation|::VmControlCalleeSummary { machine_id: 20u64, entry_claims_empty: true, content_entry_claims_empty: true, block_entry_claims_empty: true, struct_params_start: 0u64, struct_params_len: 1u64 }];
+    let structural_parameters: [|vm_control_validation|::VmControlStructParam; 1] = [|vm_control_validation|::VmControlStructParam { access: 1u8, structural_type: 500u64 }];
+    let structural_arguments: [|vm_control_validation|::VmControlStructArg; 1] = [|vm_control_validation|::VmControlStructArg { path_empty: true, access: 1u8, place: 7u64 }];
+    let fast_pairs: [|vm_control_validation|::VmControlFastStructPair; 1] = [|vm_control_validation|::VmControlFastStructPair { place: 7u64, structural_type: 500u64 }];
     let value_ids: [u64; 2] = [1u64, 2u64];
-    let arg_slots: [u64; 2] = [0u64, 1u64];
+    let argument_slots: [u64; 2] = [0u64, 1u64];
 
-    let src_ops: [|vm_ctrl|::VmControlSourceOp; 2] = [
-        |vm_ctrl|::VmControlSourceOp {
+    let source_operations: [|vm_control_validation|::VmControlSourceOp; 2] = [
+        |vm_control_validation|::VmControlSourceOp {
             op_id: 100u64,
-            kind: |vm_ctrl|::PSI_OP_CALL,
+            kind: |vm_control_validation|::PSI_OP_CALL,
             has_suspension_crossing: false,
             has_loan_completion: false,
             callee_id: 20u64,
@@ -446,9 +556,9 @@ public machine test_lazy_vm_control_validation()
             struct_args_start: 0u64,
             struct_args_len: 0u64
         },
-        |vm_ctrl|::VmControlSourceOp {
+        |vm_control_validation|::VmControlSourceOp {
             op_id: 101u64,
-            kind: |vm_ctrl|::PSI_OP_CALL_UNIT,
+            kind: |vm_control_validation|::PSI_OP_CALL_UNIT,
             has_suspension_crossing: false,
             has_loan_completion: false,
             callee_id: 20u64,
@@ -462,9 +572,9 @@ public machine test_lazy_vm_control_validation()
             struct_args_len: 1u64
         }
     ];
-    let fast_ops: [|vm_ctrl|::VmControlFastOp; 2] = [
-        |vm_ctrl|::VmControlFastOp {
-            kind: |vm_ctrl|::FAST_OP_PURE_SCALAR_CALL,
+    let fast_operations: [|vm_control_validation|::VmControlFastOp; 2] = [
+        |vm_control_validation|::VmControlFastOp {
+            kind: |vm_control_validation|::FAST_OP_PURE_SCALAR_CALL,
             callee_idx: 0u64,
             has_dst: true,
             dst_slot: 2u64,
@@ -474,8 +584,8 @@ public machine test_lazy_vm_control_validation()
             struct_pairs_start: 0u64,
             struct_pairs_len: 0u64
         },
-        |vm_ctrl|::VmControlFastOp {
-            kind: |vm_ctrl|::FAST_OP_BORROWED_UNIT_CALL,
+        |vm_control_validation|::VmControlFastOp {
+            kind: |vm_control_validation|::FAST_OP_BORROWED_UNIT_CALL,
             callee_idx: 0u64,
             has_dst: false,
             dst_slot: 0u64,
@@ -486,85 +596,85 @@ public machine test_lazy_vm_control_validation()
             struct_pairs_len: 1u64
         }
     ];
-    let empty_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
+    let empty_edge: |vm_control_validation|::VmControlEdgeRef = |vm_control_validation|::VmControlEdgeRef {
         edge_id: 0u64,
         target_block_id: 0u64,
         cleanup_actions_empty: true,
         args_start: 0u64,
         args_len: 0u64
     };
-    let empty_fast_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
+    let empty_fast_edge: |vm_control_validation|::VmControlFastEdgeRef = |vm_control_validation|::VmControlFastEdgeRef {
         edge_id: 0u64,
         target_block_id: 0u64,
         target_block_idx: 0u64,
         arg_slots_start: 0u64,
         arg_slots_len: 0u64
     };
-    let true_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
+    let true_edge: |vm_control_validation|::VmControlEdgeRef = |vm_control_validation|::VmControlEdgeRef {
         edge_id: 11u64,
         target_block_id: 2u64,
         cleanup_actions_empty: true,
         args_start: 0u64,
         args_len: 1u64
     };
-    let false_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
+    let false_edge: |vm_control_validation|::VmControlEdgeRef = |vm_control_validation|::VmControlEdgeRef {
         edge_id: 12u64,
         target_block_id: 2u64,
         cleanup_actions_empty: true,
         args_start: 1u64,
         args_len: 1u64
     };
-    let fast_true_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
+    let fast_true_edge: |vm_control_validation|::VmControlFastEdgeRef = |vm_control_validation|::VmControlFastEdgeRef {
         edge_id: 11u64,
         target_block_id: 2u64,
         target_block_idx: 1u64,
         arg_slots_start: 0u64,
         arg_slots_len: 1u64
     };
-    let fast_false_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
+    let fast_false_edge: |vm_control_validation|::VmControlFastEdgeRef = |vm_control_validation|::VmControlFastEdgeRef {
         edge_id: 12u64,
         target_block_id: 2u64,
         target_block_idx: 1u64,
         arg_slots_start: 1u64,
         arg_slots_len: 1u64
     };
-    let src_blocks: [|vm_ctrl|::VmControlSourceBlock; 2] = [
-        |vm_ctrl|::VmControlSourceBlock {
+    let source_blocks: [|vm_control_validation|::VmControlSourceBlock; 2] = [
+        |vm_control_validation|::VmControlSourceBlock {
             block_id: 1u64,
             has_assembly_exit: false,
             ops_start: 0u64,
             ops_len: 2u64,
-            term_kind: |vm_ctrl|::PSI_TERM_CONDITIONAL,
+            term_kind: |vm_control_validation|::PSI_TERM_CONDITIONAL,
             term_value_id: 3u64,
             term_cleanup_empty: true,
             true_edge: true_edge,
             false_edge: false_edge
         },
-        |vm_ctrl|::VmControlSourceBlock {
+        |vm_control_validation|::VmControlSourceBlock {
             block_id: 2u64,
             has_assembly_exit: false,
             ops_start: 2u64,
             ops_len: 0u64,
-            term_kind: |vm_ctrl|::PSI_TERM_RETURN_SCALAR,
+            term_kind: |vm_control_validation|::PSI_TERM_RETURN_SCALAR,
             term_value_id: 3u64,
             term_cleanup_empty: true,
             true_edge: empty_edge,
             false_edge: empty_edge
         }
     ];
-    let fast_blocks: [|vm_ctrl|::VmControlFastBlock; 2] = [
-        |vm_ctrl|::VmControlFastBlock {
+    let fast_blocks: [|vm_control_validation|::VmControlFastBlock; 2] = [
+        |vm_control_validation|::VmControlFastBlock {
             ops_start: 0u64,
             ops_len: 2u64,
-            term_kind: |vm_ctrl|::FAST_TERM_CONDITIONAL,
+            term_kind: |vm_control_validation|::FAST_TERM_CONDITIONAL,
             term_slot: 2u64,
             true_edge: fast_true_edge,
             false_edge: fast_false_edge
         },
-        |vm_ctrl|::VmControlFastBlock {
+        |vm_control_validation|::VmControlFastBlock {
             ops_start: 2u64,
             ops_len: 0u64,
-            term_kind: |vm_ctrl|::FAST_TERM_RETURN_SCALAR,
+            term_kind: |vm_control_validation|::FAST_TERM_RETURN_SCALAR,
             term_slot: 2u64,
             true_edge: empty_fast_edge,
             false_edge: empty_fast_edge
@@ -572,89 +682,89 @@ public machine test_lazy_vm_control_validation()
     ];
 
     // Valid lazy VM control translation passes.
-    assert_true(|vm_ctrl|::validate_compiled_machine_control(
+    assert_true(|vm_control_validation|::validate_compiled_machine_control(
         header_ok,
-        @src_blocks[..],
+        @source_blocks[..],
         @fast_blocks[..],
-        @src_ops[..],
-        @fast_ops[..],
+        @source_operations[..],
+        @fast_operations[..],
         @callees[..],
-        @struct_params[..],
+        @structural_parameters[..],
         @value_ids[..],
-        @arg_slots[..],
-        @struct_args[..],
+        @argument_slots[..],
+        @structural_arguments[..],
         @fast_pairs[..],
         8u64
     ));
 
     // Suspension crossing on a fast op is rejected.
-    mutable susp_ops: [|vm_ctrl|::VmControlSourceOp; 2] = src_ops;
-    susp_ops[0u64].has_suspension_crossing = true;
-    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
+    mutable susp_operations: [|vm_control_validation|::VmControlSourceOp; 2] = source_operations;
+    susp_operations[0u64].has_suspension_crossing = true;
+    assert_true(!|vm_control_validation|::validate_compiled_machine_control(
         header_ok,
-        @src_blocks[..],
+        @source_blocks[..],
         @fast_blocks[..],
-        @susp_ops[..],
-        @fast_ops[..],
+        @susp_operations[..],
+        @fast_operations[..],
         @callees[..],
-        @struct_params[..],
+        @structural_parameters[..],
         @value_ids[..],
-        @arg_slots[..],
-        @struct_args[..],
+        @argument_slots[..],
+        @structural_arguments[..],
         @fast_pairs[..],
         8u64
     ));
 
     // Assembly exit requires FAST_TERM_GENERIC (rejects FAST_TERM_RETURN_SCALAR).
-    mutable asm_blocks: [|vm_ctrl|::VmControlSourceBlock; 2] = src_blocks;
+    mutable asm_blocks: [|vm_control_validation|::VmControlSourceBlock; 2] = source_blocks;
     asm_blocks[1u64].has_assembly_exit = true;
-    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
+    assert_true(!|vm_control_validation|::validate_compiled_machine_control(
         header_ok,
         @asm_blocks[..],
         @fast_blocks[..],
-        @src_ops[..],
-        @fast_ops[..],
+        @source_operations[..],
+        @fast_operations[..],
         @callees[..],
-        @struct_params[..],
+        @structural_parameters[..],
         @value_ids[..],
-        @arg_slots[..],
-        @struct_args[..],
+        @argument_slots[..],
+        @structural_arguments[..],
         @fast_pairs[..],
         8u64
     ));
 
     // Corrupted false-arm edge target is rejected.
-    mutable bad_edge_blocks: [|vm_ctrl|::VmControlFastBlock; 2] = fast_blocks;
+    mutable bad_edge_blocks: [|vm_control_validation|::VmControlFastBlock; 2] = fast_blocks;
     bad_edge_blocks[0u64].false_edge.target_block_idx = 0u64;
-    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
+    assert_true(!|vm_control_validation|::validate_compiled_machine_control(
         header_ok,
-        @src_blocks[..],
+        @source_blocks[..],
         @bad_edge_blocks[..],
-        @src_ops[..],
-        @fast_ops[..],
+        @source_operations[..],
+        @fast_operations[..],
         @callees[..],
-        @struct_params[..],
+        @structural_parameters[..],
         @value_ids[..],
-        @arg_slots[..],
-        @struct_args[..],
+        @argument_slots[..],
+        @structural_arguments[..],
         @fast_pairs[..],
         8u64
     ));
 
     // Borrowed-unit call with non-empty structural path is rejected.
-    mutable bad_struct_args: [|vm_ctrl|::VmControlStructArg; 1] = struct_args;
-    bad_struct_args[0u64].path_empty = false;
-    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
+    mutable bad_struct_arguments: [|vm_control_validation|::VmControlStructArg; 1] = structural_arguments;
+    bad_struct_arguments[0u64].path_empty = false;
+    assert_true(!|vm_control_validation|::validate_compiled_machine_control(
         header_ok,
-        @src_blocks[..],
+        @source_blocks[..],
         @fast_blocks[..],
-        @src_ops[..],
-        @fast_ops[..],
+        @source_operations[..],
+        @fast_operations[..],
         @callees[..],
-        @struct_params[..],
+        @structural_parameters[..],
         @value_ids[..],
-        @arg_slots[..],
-        @bad_struct_args[..],
+        @argument_slots[..],
+        @bad_struct_arguments[..],
         @fast_pairs[..],
         8u64
     ));
@@ -665,39 +775,51 @@ public machine test_unified_vm_and_processor_entrypoints()
     crashes? Trap
 {
     // processor_state: system register write/read round-trip + fail-closed out-of-range reg.
-    let st0: |proc|::ProcessorCoreState = |entry|::empty_processor_core_state();
-    let st1: |proc|::ProcessorCoreState = |entry|::write_core_system_register(st0, |proc|::SYSREG_CR3, 0xdeadbeefu64);
-    let rd_ok: |proc|::ProcessorReadResult = |entry|::read_core_system_register(st1, |proc|::SYSREG_CR3);
-    let rd_bad: |proc|::ProcessorReadResult = |entry|::read_core_system_register(st1, |proc|::SYSREG_COUNT);
-    assert_true(rd_ok.status == |proc|::PROC_OK && rd_ok.value == 0xdeadbeefu64);
-    assert_true(rd_bad.status != |proc|::PROC_OK);
+    let st0: |processor_state|::ProcessorCoreState = |entry|::empty_processor_core_state();
+    let st1: |processor_state|::ProcessorCoreState = |entry|::write_core_system_register(st0, |processor_state|::SYSREG_CR3, 0xdeadbeefu64);
+    let rd_ok: |processor_state|::ProcessorReadResult = |entry|::read_core_system_register(st1, |processor_state|::SYSREG_CR3);
+    let rd_bad: |processor_state|::ProcessorReadResult = |entry|::read_core_system_register(st1, |processor_state|::SYSREG_COUNT);
+    assert_true(rd_ok.status == |processor_state|::PROC_OK && rd_ok.value == 0xdeadbeefu64);
+    assert_true(rd_bad.status != |processor_state|::PROC_OK);
 
     // vm_dispatch: machine registration lookup positive + fail-closed missing ID.
     mutable dense: [u64; 8];
     |entry|::init_dense_machine_slice(@mutable dense[..]);
-    mutable overflow: [|vm|::OverflowMachineEntry; 4];
-    let t0: |vm|::MachineIndexState = |entry|::empty_machine_index_state();
-    let t1: |vm|::MachineIndexState = |entry|::register_machine_slices(t0, @mutable dense[..], @mutable overflow[..], 3u64, 17u64);
-    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 3u64) == 17u64);
-    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 0u64) == |vm|::MISSING_INDEX);
-    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 4u64) == |vm|::MISSING_INDEX);
+    mutable overflow: [|virtual_machine_dispatch|::OverflowMachineEntry; 4];
+    let empty_machine_index: |virtual_machine_dispatch|::MachineIndexState = |entry|::empty_machine_index_state();
+    let index_after_first_machine: |virtual_machine_dispatch|::MachineIndexState = |entry|::register_machine_slices(
+        empty_machine_index,
+        @mutable dense[..],
+        @mutable overflow[..],
+        3u64,
+        17u64
+    );
+    assert_true(|entry|::lookup_machine_index_slices(index_after_first_machine, @dense[..], @overflow[..], 3u64) == 17u64);
+    assert_true(|entry|::lookup_machine_index_slices(index_after_first_machine, @dense[..], @overflow[..], 0u64) == |virtual_machine_dispatch|::MISSING_INDEX);
+    assert_true(|entry|::lookup_machine_index_slices(index_after_first_machine, @dense[..], @overflow[..], 4u64) == |virtual_machine_dispatch|::MISSING_INDEX);
 }
 
 machine register_dense_range(
-    state: |vm|::MachineIndexState,
+    state: |virtual_machine_dispatch|::MachineIndexState,
     dense: @mutable [u64],
-    overflow: @mutable [|vm|::OverflowMachineEntry],
+    overflow: @mutable [|virtual_machine_dispatch|::OverflowMachineEntry],
     offset: u64,
     total: u64
-) -> |vm|::MachineIndexState
+) -> |virtual_machine_dispatch|::MachineIndexState
     requires offset <= total
     requires total <= 64u64
     terminates by total - offset
 {
-    let outcome: |vm|::MachineIndexState = match offset < total {
+    let outcome: |virtual_machine_dispatch|::MachineIndexState = match offset < total {
         false -> state,
         true -> {
-            let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, 1u64 + offset, 100u64 + offset);
+            let next_state: |virtual_machine_dispatch|::MachineIndexState = |entry|::register_machine_slices(
+                state,
+                dense,
+                overflow,
+                1u64 + offset,
+                100u64 + offset
+            );
             register_dense_range(next_state, dense, overflow, offset + 1u64, total)
         }
     };
@@ -705,22 +827,28 @@ machine register_dense_range(
 }
 
 machine register_overflow_reverse_range(
-    state: |vm|::MachineIndexState,
+    state: |virtual_machine_dispatch|::MachineIndexState,
     dense: @mutable [u64],
-    overflow: @mutable [|vm|::OverflowMachineEntry],
+    overflow: @mutable [|virtual_machine_dispatch|::OverflowMachineEntry],
     offset: u64,
     total: u64
-) -> |vm|::MachineIndexState
+) -> |virtual_machine_dispatch|::MachineIndexState
     requires offset <= total
     requires total <= 64u64
     terminates by total - offset
 {
-    let outcome: |vm|::MachineIndexState = match offset < total {
+    let outcome: |virtual_machine_dispatch|::MachineIndexState = match offset < total {
         false -> state,
         true -> {
             let reverse_index: u64 = total - 1u64 - offset;
             let machine_id: u64 = 1000u64 + reverse_index * 10u64;
-            let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, machine_id, 500u64 + reverse_index);
+            let next_state: |virtual_machine_dispatch|::MachineIndexState = |entry|::register_machine_slices(
+                state,
+                dense,
+                overflow,
+                machine_id,
+                500u64 + reverse_index
+            );
             register_overflow_reverse_range(next_state, dense, overflow, offset + 1u64, total)
         }
     };
@@ -730,8 +858,8 @@ machine register_overflow_reverse_range(
 machine init_slots_and_cyclic_edge(
     present: @mutable [bool8],
     values: @mutable [u64],
-    arg_slots: @mutable [u64],
-    param_slots: @mutable [u64],
+    argument_slots: @mutable [u64],
+    parameter_slots: @mutable [u64],
     slot_index: u64,
     total_slots: u64
 )
@@ -739,8 +867,8 @@ machine init_slots_and_cyclic_edge(
     requires total_slots <= 64u64
     requires total_slots <= present.length
     requires total_slots <= values.length
-    requires total_slots <= arg_slots.length
-    requires total_slots <= param_slots.length
+    requires total_slots <= argument_slots.length
+    requires total_slots <= parameter_slots.length
     terminates by total_slots - slot_index
 {
     match slot_index < total_slots {
@@ -748,29 +876,29 @@ machine init_slots_and_cyclic_edge(
         true -> {
             present[slot_index] = true;
             values[slot_index] = 10u64 + slot_index;
-            arg_slots[slot_index] = slot_index;
-            param_slots[slot_index] = (slot_index + 1u64) % total_slots;
-            init_slots_and_cyclic_edge(present, values, arg_slots, param_slots, slot_index + 1u64, total_slots)
+            argument_slots[slot_index] = slot_index;
+            parameter_slots[slot_index] = (slot_index + 1u64) % total_slots;
+            init_slots_and_cyclic_edge(present, values, argument_slots, parameter_slots, slot_index + 1u64, total_slots)
         }
     };
 }
 
 machine populate_eight_fast_arrays(
-    state: |vm_arr|::FastArrayTableState,
-    descriptors: @mutable [|vm_arr|::FastArraySlotDescriptor],
+    state: |vm_fast_array_table|::FastArrayTableState,
+    descriptors: @mutable [|vm_fast_array_table|::FastArraySlotDescriptor],
     present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     field_index: u64,
     total_fields: u64
-) -> |vm_arr|::FastArrayTableState
+) -> |vm_fast_array_table|::FastArrayTableState
     requires field_index <= total_fields
     requires total_fields <= 16u64
     terminates by total_fields - field_index
 {
-    let outcome: |vm_arr|::FastArrayTableState = match field_index < total_fields {
+    let outcome: |vm_fast_array_table|::FastArrayTableState = match field_index < total_fields {
         false -> state,
         true -> {
-            let next_state: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+            let next_state: |vm_fast_array_table|::FastArrayTableState = |entry|::fast_array_table_set_slices(
                 state,
                 descriptors,
                 present_pool,
@@ -795,25 +923,37 @@ public machine test_vm_dispatch_unbounded_slices()
     // 1. Machine index table exceeding BOTH legacy dense (8) and overflow (8) caps:
     //    16 dense IDs (1..16) and 14 sparse overflow IDs inserted in reverse order.
     mutable dense_16: [u64; 16];
-    mutable overflow_14: [|vm|::OverflowMachineEntry; 14];
+    mutable overflow_14: [|virtual_machine_dispatch|::OverflowMachineEntry; 14];
     |entry|::init_dense_machine_slice(@mutable dense_16[..]);
-    assert_true(dense_16[0u64] == |vm|::MISSING_INDEX && dense_16[15u64] == |vm|::MISSING_INDEX);
-    let state_0: |vm|::MachineIndexState = |vm|::empty_machine_index_state();
-    let state_1: |vm|::MachineIndexState = register_dense_range(state_0, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 16u64);
-    let state_2: |vm|::MachineIndexState = register_overflow_reverse_range(state_1, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 14u64);
+    assert_true(dense_16[0u64] == |virtual_machine_dispatch|::MISSING_INDEX && dense_16[15u64] == |virtual_machine_dispatch|::MISSING_INDEX);
+    let state_0: |virtual_machine_dispatch|::MachineIndexState = |virtual_machine_dispatch|::empty_machine_index_state();
+    let state_1: |virtual_machine_dispatch|::MachineIndexState = register_dense_range(state_0, @mutable dense_16[..], @mutable overflow_14[..], 0u64, 16u64);
+    let state_2: |virtual_machine_dispatch|::MachineIndexState = register_overflow_reverse_range(
+        state_1,
+        @mutable dense_16[..],
+        @mutable overflow_14[..],
+        0u64,
+        14u64
+    );
     assert_true(!state_2.overflowed && state_2.dense_length == 16u64 && state_2.overflow_length == 14u64);
     assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 16u64) == 115u64);
     assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1000u64) == 500u64);
     assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1130u64) == 513u64);
-    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1055u64) == |vm|::MISSING_INDEX);
+    assert_true(|entry|::lookup_machine_index_slices(state_2, @dense_16[..], @overflow_14[..], 1055u64) == |virtual_machine_dispatch|::MISSING_INDEX);
     // Negative twin: 15th distinct overflow ID marks overflowed on 14-slot slice.
-    let state_overflow: |vm|::MachineIndexState = |entry|::register_machine_slices(state_2, @mutable dense_16[..], @mutable overflow_14[..], 9999u64, 1u64);
+    let state_overflow: |virtual_machine_dispatch|::MachineIndexState = |entry|::register_machine_slices(
+        state_2,
+        @mutable dense_16[..],
+        @mutable overflow_14[..],
+        9999u64,
+        1u64
+    );
     assert_true(state_overflow.overflowed && state_overflow.overflow_length == 14u64);
 
     // 2. Structural retirement analysis for 12 blocks (> legacy MAX_VM_BLOCKS = 8):
     //    Block 0 has structural params and dominates blocks 0..9, but NOT blocks 10 and 11.
-    mutable blocks_12: [|vm|::BlockStructuralSummary; 12];
-    blocks_12[0u64] = |vm|::BlockStructuralSummary {
+    mutable blocks_12: [|virtual_machine_dispatch|::BlockStructuralSummary; 12];
+    blocks_12[0u64] = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 1u64,
         has_structural_params: true,
         has_structural_ops: false
@@ -831,30 +971,30 @@ public machine test_vm_dispatch_unbounded_slices()
     dominates_144[9u64] = true;
     mutable scratch_12: [u64; 12];
     mutable retires_12: [bool8; 12];
-    let ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_slices(
+    let return_output: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_slices(
         @blocks_12[..],
         12u64,
         @dominates_144[..],
         @mutable scratch_12[..],
         @mutable retires_12[..]
     );
-    assert_true(ret_out.block_count == 12u64 && ret_out.computed_dominators);
+    assert_true(return_output.block_count == 12u64 && return_output.computed_dominators);
     assert_true(!retires_12[0u64] && !retires_12[9u64] && retires_12[10u64] && retires_12[11u64]);
 
     // Bitmask dominator variant via facade: bitmask 0x3ff (blocks 0..9) matches matrix; no-structural skips dominators.
     mutable dom_masks_12: [u64; 12];
     dom_masks_12[0u64] = 1023u64;
     mutable mask_retires_12: [bool8; 12];
-    let mask_ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
+    let mask_return_output: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
         @blocks_12[..],
         12u64,
         @dom_masks_12[..],
         @mutable scratch_12[..],
         @mutable mask_retires_12[..]
     );
-    assert_true(mask_ret_out.block_count == 12u64 && mask_ret_out.computed_dominators);
+    assert_true(mask_return_output.block_count == 12u64 && mask_return_output.computed_dominators);
     assert_true(!mask_retires_12[0u64] && !mask_retires_12[9u64] && mask_retires_12[10u64] && mask_retires_12[11u64]);
-    let no_struct_mask: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
+    let no_struct_mask: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
         @blocks_12[1u64..12u64],
         11u64,
         @dom_masks_12[..],
@@ -866,77 +1006,84 @@ public machine test_vm_dispatch_unbounded_slices()
     // 3. Fast scalar ops and 12-argument cyclic self-rebind edge over 20 frame slots (>8 slots & >8 edge args).
     mutable present_20: [bool8; 20];
     mutable values_20: [u64; 20];
-    mutable arg_slots_12: [u64; 12];
-    mutable param_slots_12: [u64; 12];
-    init_slots_and_cyclic_edge(@mutable present_20[..], @mutable values_20[..], @mutable arg_slots_12[..], @mutable param_slots_12[..], 0u64, 12u64);
-    assert_true(|entry|::compute_edge_has_self_rebind_slice(@arg_slots_12[..], @param_slots_12[..], 12u64));
+    mutable argument_slots_12: [u64; 12];
+    mutable parameter_slots_12: [u64; 12];
+    init_slots_and_cyclic_edge(@mutable present_20[..], @mutable values_20[..], @mutable argument_slots_12[..], @mutable parameter_slots_12[..], 0u64, 12u64);
+    assert_true(|entry|::compute_edge_has_self_rebind_slice(@argument_slots_12[..], @parameter_slots_12[..], 12u64));
     // Negative & fail-closed twins for self-rebind check: disjoint slots -> false; OOB arg_count -> fail-closed true.
-    let disjoint_args: [u64; 2] = [0u64, 1u64];
-    let disjoint_params: [u64; 2] = [2u64, 3u64];
-    assert_true(!|entry|::compute_edge_has_self_rebind_slice(@disjoint_args[..], @disjoint_params[..], 2u64));
-    assert_true(|entry|::compute_edge_has_self_rebind_slice(@disjoint_args[..], @disjoint_params[..], 3u64));
+    let disjoint_arguments: [u64; 2] = [0u64, 1u64];
+    let disjoint_parameters: [u64; 2] = [2u64, 3u64];
+    assert_true(!|entry|::compute_edge_has_self_rebind_slice(@disjoint_arguments[..], @disjoint_parameters[..], 2u64));
+    assert_true(|entry|::compute_edge_has_self_rebind_slice(@disjoint_arguments[..], @disjoint_parameters[..], 3u64));
 
     // Add slot 10 (20) + slot 11 (21) -> slot 19 (41) above legacy slot 8 cap.
     let binop_flow: u64 = |entry|::execute_fast_u64_binop_slice(
         @mutable present_20[..],
         @mutable values_20[..],
-        |vm|::BINOP_EXACT_ADD,
+        |virtual_machine_dispatch|::BINOP_EXACT_ADD,
         19u64,
         10u64,
         11u64,
         true
     );
-    assert_true(binop_flow == |vm|::FLOW_ADVANCE && present_20[19u64] && values_20[19u64] == 41u64);
-    let cmp_flow: u64 = |entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_LT, 18u64, 11u64, 19u64);
-    assert_true(cmp_flow == |vm|::FLOW_ADVANCE && present_20[18u64] && values_20[18u64] == 1u64);
+    assert_true(binop_flow == |virtual_machine_dispatch|::FLOW_ADVANCE && present_20[19u64] && values_20[19u64] == 41u64);
+    let comparison_flow: u64 = |entry|::execute_fast_u64_cmp_slice(
+        @mutable present_20[..],
+        @mutable values_20[..],
+        |virtual_machine_dispatch|::CMP_LT,
+        18u64,
+        11u64,
+        19u64
+    );
+    assert_true(comparison_flow == |virtual_machine_dispatch|::FLOW_ADVANCE && present_20[18u64] && values_20[18u64] == 1u64);
     // Negative twin: invalid comparison opcode or OOB destination slot falls back safely.
-    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], 99u64, 18u64, 11u64, 19u64) == |vm|::FLOW_FALLBACK);
-    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |vm|::CMP_EQ, 25u64, 11u64, 19u64) == |vm|::FLOW_FALLBACK);
+    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], 99u64, 18u64, 11u64, 19u64) == |virtual_machine_dispatch|::FLOW_FALLBACK);
+    assert_true(|entry|::execute_fast_u64_cmp_slice(@mutable present_20[..], @mutable values_20[..], |virtual_machine_dispatch|::CMP_EQ, 25u64, 11u64, 19u64) == |virtual_machine_dispatch|::FLOW_FALLBACK);
 
     // Negative twin: undersized staged_values (8 < 12) falls back safely without mutating frame slots.
     mutable staged_12: [u64; 12];
     let short_stage_flow: u64 = |entry|::execute_fast_edge_binding_slices(
         @mutable present_20[..],
         @mutable values_20[..],
-        @arg_slots_12[..],
-        @param_slots_12[..],
+        @argument_slots_12[..],
+        @parameter_slots_12[..],
         12u64,
         true,
         false,
         @mutable staged_12[0u64..8u64]
     );
-    assert_true(short_stage_flow == |vm|::FLOW_FALLBACK && values_20[0u64] == 10u64);
+    assert_true(short_stage_flow == |virtual_machine_dispatch|::FLOW_FALLBACK && values_20[0u64] == 10u64);
 
     // Full 12-way cyclic rotation: slot[k] receives old slot[(k + 11) % 12].
     let edge_flow: u64 = |entry|::execute_fast_edge_binding_slices(
         @mutable present_20[..],
         @mutable values_20[..],
-        @arg_slots_12[..],
-        @param_slots_12[..],
+        @argument_slots_12[..],
+        @parameter_slots_12[..],
         12u64,
         true,
         false,
         @mutable staged_12[..]
     );
-    assert_true(edge_flow == |vm|::FLOW_ADVANCE);
+    assert_true(edge_flow == |virtual_machine_dispatch|::FLOW_ADVANCE);
     assert_true(values_20[0u64] == 21u64 && values_20[1u64] == 10u64 && values_20[11u64] == 20u64);
 
     // 4. Fast array table with 8 arrays (> legacy 4) of length 10 (> legacy 4) and version turnover reuse.
-    mutable array_descs_8: [|vm_arr|::FastArraySlotDescriptor; 8];
+    mutable array_descs_8: [|vm_fast_array_table|::FastArraySlotDescriptor; 8];
     mutable array_present_80: [bool8; 80];
     mutable array_values_80: [u64; 80];
-    let arr_state_0: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
-    let arr_state_1: |vm_arr|::FastArrayTableState = populate_eight_fast_arrays(
-        arr_state_0,
+    let array_state_0: |vm_fast_array_table|::FastArrayTableState = |vm_fast_array_table|::empty_fast_array_table_state();
+    let array_state_1: |vm_fast_array_table|::FastArrayTableState = populate_eight_fast_arrays(
+        array_state_0,
         @mutable array_descs_8[..],
         @mutable array_present_80[..],
         @mutable array_values_80[..],
         0u64,
         8u64
     );
-    assert_true(arr_state_1.active_count == 8u64 && arr_state_1.allocated_count == 8u64 && arr_state_1.element_pool_used == 80u64);
-    let hit_7: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(
-        arr_state_1,
+    assert_true(array_state_1.active_count == 8u64 && array_state_1.allocated_count == 8u64 && array_state_1.element_pool_used == 80u64);
+    let hit_7: |vm_fast_array_table|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+        array_state_1,
         @array_descs_8[..],
         @array_present_80[..],
         @array_values_80[..],
@@ -947,8 +1094,8 @@ public machine test_vm_dispatch_unbounded_slices()
     );
     assert_true(hit_7.found && hit_7.value == 907u64);
     // Version turnover resets active_count & element_pool_used while retaining allocated_count watermark.
-    let arr_state_2: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
-        arr_state_1,
+    let array_state_2: |vm_fast_array_table|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+        array_state_1,
         @mutable array_descs_8[..],
         @mutable array_present_80[..],
         @mutable array_values_80[..],
@@ -959,10 +1106,19 @@ public machine test_vm_dispatch_unbounded_slices()
         10u64,
         1234u64
     );
-    assert_true(arr_state_2.active_count == 1u64 && arr_state_2.allocated_count == 8u64 && arr_state_2.element_pool_used == 10u64);
-    assert_true(!|entry|::fast_array_table_get_slices(arr_state_2, @array_descs_8[..], @array_present_80[..], @array_values_80[..], 2u64, 777u64, 107u64, 9u64).found);
-    let hit_v2: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(
-        arr_state_2,
+    assert_true(array_state_2.active_count == 1u64 && array_state_2.allocated_count == 8u64 && array_state_2.element_pool_used == 10u64);
+    assert_true(!|entry|::fast_array_table_get_slices(
+        array_state_2,
+        @array_descs_8[..],
+        @array_present_80[..],
+        @array_values_80[..],
+        2u64,
+        777u64,
+        107u64,
+        9u64
+    ).found);
+    let hit_v2: |vm_fast_array_table|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+        array_state_2,
         @array_descs_8[..],
         @array_present_80[..],
         @array_values_80[..],
@@ -975,7 +1131,7 @@ public machine test_vm_dispatch_unbounded_slices()
 }
 
 machine populate_msrs_range(
-    msrs: @mutable [|proc|::MsrEntry],
+    msrs: @mutable [|processor_state|::MsrEntry],
     entry_index: u64,
     total_entries: u64
 )
@@ -987,7 +1143,7 @@ machine populate_msrs_range(
     match entry_index < total_entries {
         false -> {},
         true -> {
-            msrs[entry_index] = |proc|::MsrEntry {
+            msrs[entry_index] = |processor_state|::MsrEntry {
                 present: true,
                 msr_index: 0xc0000080u64 + entry_index,
                 value: 0x1000u64 + entry_index
@@ -998,7 +1154,7 @@ machine populate_msrs_range(
 }
 
 machine populate_ports_range(
-    ports: @mutable [|proc|::PortEntry],
+    ports: @mutable [|processor_state|::PortEntry],
     entry_index: u64,
     total_entries: u64
 )
@@ -1010,7 +1166,7 @@ machine populate_ports_range(
     match entry_index < total_entries {
         false -> {},
         true -> {
-            ports[entry_index] = |proc|::PortEntry {
+            ports[entry_index] = |processor_state|::PortEntry {
                 present: true,
                 port: 0x3f0u64 + entry_index,
                 byte_value: 0x1a0u64 + entry_index
@@ -1025,24 +1181,24 @@ public machine test_processor_state_unbounded_slices()
     crashes? Trap
 {
     // 1. 12 modeled MSRs (> legacy MAX_MSRS = 4): read, write-update, and unmodeled fail-closed.
-    mutable msrs_12: [|proc|::MsrEntry; 12];
+    mutable msrs_12: [|processor_state|::MsrEntry; 12];
     populate_msrs_range(@mutable msrs_12[..], 0u64, 12u64);
-    let msr_read_11: |proc|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
-    assert_true(msr_read_11.status == |proc|::PROC_OK && msr_read_11.value == 0x100bu64);
-    let msr_write_11: |proc|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0xc000008bu64, 0xfacefeedcafeu64);
-    assert_true(msr_write_11.status == |proc|::PROC_OK && msr_write_11.updated);
-    let msr_reread_11: |proc|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
-    assert_true(msr_reread_11.status == |proc|::PROC_OK && msr_reread_11.value == 0xfacefeedcafeu64);
-    let msr_missing_write: |proc|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0x9999u64, 1u64);
-    assert_true(msr_missing_write.status == |proc|::PROC_UNSUPPORTED && !msr_missing_write.updated);
+    let msr_read_11: |processor_state|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
+    assert_true(msr_read_11.status == |processor_state|::PROC_OK && msr_read_11.value == 0x100bu64);
+    let msr_write_11: |processor_state|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0xc000008bu64, 0xfacefeedcafeu64);
+    assert_true(msr_write_11.status == |processor_state|::PROC_OK && msr_write_11.updated);
+    let msr_reread_11: |processor_state|::ProcessorReadResult = |entry|::read_msr_slice(@msrs_12[..], 12u64, 0xc000008bu64);
+    assert_true(msr_reread_11.status == |processor_state|::PROC_OK && msr_reread_11.value == 0xfacefeedcafeu64);
+    let msr_missing_write: |processor_state|::MsrWriteOutcome = |entry|::write_msr_slice(@mutable msrs_12[..], 12u64, 0x9999u64, 1u64);
+    assert_true(msr_missing_write.status == |processor_state|::PROC_UNSUPPORTED && !msr_missing_write.updated);
 
     // 2. 10 modeled I/O ports (> legacy MAX_PORTS = 4): read with 8-bit masking + unmodeled fail-closed.
-    mutable ports_10: [|proc|::PortEntry; 10];
+    mutable ports_10: [|processor_state|::PortEntry; 10];
     populate_ports_range(@mutable ports_10[..], 0u64, 10u64);
-    let port_read_9: |proc|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x3f9u64);
-    assert_true(port_read_9.status == |proc|::PROC_OK && port_read_9.value == 0xa9u64);
-    let port_missing: |proc|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x400u64);
-    assert_true(port_missing.status == |proc|::PROC_UNSUPPORTED);
+    let port_read_9: |processor_state|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x3f9u64);
+    assert_true(port_read_9.status == |processor_state|::PROC_OK && port_read_9.value == 0xa9u64);
+    let port_missing: |processor_state|::ProcessorReadResult = |entry|::read_port_input_slice(@ports_10[..], 10u64, 0x400u64);
+    assert_true(port_missing.status == |processor_state|::PROC_UNSUPPORTED);
 
     // 3. 16-entry GDT (> legacy MAX_GDT_ENTRIES = 8, 128 bytes): code reload at slot 10, data reload at slot 11,
     //    and 64-bit TSS activation across slots 13..14.
@@ -1059,9 +1215,9 @@ public machine test_processor_state_unbounded_slices()
     gdt_16[13u64] = tss_low;
     gdt_16[14u64] = tss_high;
 
-    let base_core: |proc|::ProcessorCoreState = |entry|::empty_processor_core_state();
-    let cr4_core: |proc|::ProcessorCoreState = |proc|::write_core_system_register(base_core, |proc|::SYSREG_CR4, 0u64);
-    let initial_tables: |proc|::DescriptorTables = |proc|::DescriptorTables {
+    let base_core: |processor_state|::ProcessorCoreState = |entry|::empty_processor_core_state();
+    let cr4_core: |processor_state|::ProcessorCoreState = |processor_state|::write_core_system_register(base_core, |processor_state|::SYSREG_CR4, 0u64);
+    let initial_tables: |processor_state|::DescriptorTables = |processor_state|::DescriptorTables {
         gdtr_limit: 127u64,
         gdtr_base: gdt_base,
         code_segment: 0x08u64,
@@ -1072,7 +1228,7 @@ public machine test_processor_state_unbounded_slices()
         gs_segment: 0x28u64,
         task_register: 0u64
     };
-    let ready_core: |proc|::ProcessorCoreState = |proc|::ProcessorCoreState {
+    let ready_core: |processor_state|::ProcessorCoreState = |processor_state|::ProcessorCoreState {
         sysreg_present: cr4_core.sysreg_present,
         sysreg_values: cr4_core.sysreg_values,
         supports_interrupt_control: true,
@@ -1081,33 +1237,33 @@ public machine test_processor_state_unbounded_slices()
         tables: initial_tables
     };
 
-    let code_reload: |proc|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
+    let code_reload: |processor_state|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
         ready_core,
         @gdt_16[..],
         16u64,
         gdt_base,
-        |proc|::RELOAD_CODE,
+        |processor_state|::RELOAD_CODE,
         0x50u64
     );
-    assert_true(code_reload.status == |proc|::PROC_OK && code_reload.accepted);
+    assert_true(code_reload.status == |processor_state|::PROC_OK && code_reload.accepted);
     assert_true(code_reload.state.tables.code_segment == 0x50u64);
     assert_true(code_reload.scratch[0u64] == 127u64 && code_reload.scratch[1u64] == 0u64);
 
-    let data_reload: |proc|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
+    let data_reload: |processor_state|::ProcessorSliceUpdateResult = |entry|::execute_reload_segment_descriptors_slice(
         code_reload.state,
         @gdt_16[..],
         16u64,
         gdt_base,
-        |proc|::RELOAD_DATA,
+        |processor_state|::RELOAD_DATA,
         0x58u64
     );
-    assert_true(data_reload.status == |proc|::PROC_OK && data_reload.accepted);
+    assert_true(data_reload.status == |processor_state|::PROC_OK && data_reload.accepted);
     assert_true(data_reload.state.tables.data_segment == 0x58u64);
     assert_true(data_reload.state.tables.extra_segment == 0x58u64);
     assert_true(data_reload.state.tables.stack_segment == 0x58u64);
     assert_true(data_reload.state.tables.fs_segment == 0u64 && data_reload.state.tables.gs_segment == 0u64);
 
-    let tss_activate: |proc|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
+    let tss_activate: |processor_state|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
         data_reload.state,
         @mutable gdt_16[..],
         16u64,
@@ -1115,12 +1271,12 @@ public machine test_processor_state_unbounded_slices()
         tss_base,
         0x68u64
     );
-    assert_true(tss_activate.status == |proc|::PROC_OK && tss_activate.accepted);
+    assert_true(tss_activate.status == |processor_state|::PROC_OK && tss_activate.accepted);
     assert_true(tss_activate.state.tables.task_register == 0x68u64);
     assert_true((gdt_16[13u64] & (2u64 << 40u64)) != 0u64);
 
     // Negative twin: re-activating an already-busy TSS descriptor is rejected without corrupting state.
-    let tss_retry: |proc|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
+    let tss_retry: |processor_state|::ProcessorSliceUpdateResult = |entry|::execute_activate_task_register_slice(
         tss_activate.state,
         @mutable gdt_16[..],
         16u64,
@@ -1128,7 +1284,7 @@ public machine test_processor_state_unbounded_slices()
         tss_base,
         0x68u64
     );
-    assert_true(tss_retry.status == |proc|::PROC_OK && !tss_retry.accepted);
+    assert_true(tss_retry.status == |processor_state|::PROC_OK && !tss_retry.accepted);
 }
 
 public machine test_vm_and_processor_hardening_invariants()
@@ -1136,18 +1292,18 @@ public machine test_vm_and_processor_hardening_invariants()
     crashes? Trap
 {
     // 1. Oversized msr_count / port_count fail closed with PROC_MALFORMED instead of silently clamping.
-    mutable msrs_2: [|proc|::MsrEntry; 2];
-    msrs_2[0u64] = |proc|::MsrEntry { present: true, msr_index: 0xc0000080u64, value: 42u64 };
-    assert_true(|entry|::read_msr_slice(@msrs_2[..], 3u64, 0xc0000080u64).status == |proc|::PROC_MALFORMED);
-    assert_true(|entry|::write_msr_slice(@mutable msrs_2[..], 3u64, 0xc0000080u64, 99u64).status == |proc|::PROC_MALFORMED);
+    mutable msrs_2: [|processor_state|::MsrEntry; 2];
+    msrs_2[0u64] = |processor_state|::MsrEntry { present: true, msr_index: 0xc0000080u64, value: 42u64 };
+    assert_true(|entry|::read_msr_slice(@msrs_2[..], 3u64, 0xc0000080u64).status == |processor_state|::PROC_MALFORMED);
+    assert_true(|entry|::write_msr_slice(@mutable msrs_2[..], 3u64, 0xc0000080u64, 99u64).status == |processor_state|::PROC_MALFORMED);
     assert_true(msrs_2[0u64].value == 42u64);
-    mutable ports_2: [|proc|::PortEntry; 2];
-    ports_2[0u64] = |proc|::PortEntry { present: true, port: 0x3f8u64, byte_value: 7u64 };
-    assert_true(|entry|::read_port_input_slice(@ports_2[..], 3u64, 0x3f8u64).status == |proc|::PROC_MALFORMED);
+    mutable ports_2: [|processor_state|::PortEntry; 2];
+    ports_2[0u64] = |processor_state|::PortEntry { present: true, port: 0x3f8u64, byte_value: 7u64 };
+    assert_true(|entry|::read_port_input_slice(@ports_2[..], 3u64, 0x3f8u64).status == |processor_state|::PROC_MALFORMED);
 
     // 2. Undersized dom_masks slice fails closed (conservatively retires non-self structural blocks).
-    mutable blocks_3: [|vm|::BlockStructuralSummary; 3];
-    blocks_3[2u64] = |vm|::BlockStructuralSummary {
+    mutable blocks_3: [|virtual_machine_dispatch|::BlockStructuralSummary; 3];
+    blocks_3[2u64] = |virtual_machine_dispatch|::BlockStructuralSummary {
         block_id: 3u64,
         has_structural_params: true,
         has_structural_ops: false
@@ -1155,55 +1311,55 @@ public machine test_vm_and_processor_hardening_invariants()
     let short_dom_masks: [u64; 1] = [7u64];
     mutable scratch_3: [u64; 3];
     mutable retires_3: [bool8; 3];
-    let ret_short: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
+    let return_short: |virtual_machine_dispatch|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
         @blocks_3[..],
         3u64,
         @short_dom_masks[..],
         @mutable scratch_3[..],
         @mutable retires_3[..]
     );
-    assert_true(ret_short.block_count == 3u64 && ret_short.computed_dominators);
+    assert_true(return_short.block_count == 3u64 && return_short.computed_dominators);
     assert_true(retires_3[0u64] && retires_3[1u64] && !retires_3[2u64]);
 
     // 3. Edge binding detects aliasing self-rebind even if caller passes stale `has_self_rebind = false`.
     mutable present_2: [bool8; 2] = [true, true];
     mutable values_2: [u64; 2] = [100u64, 200u64];
-    let swap_args: [u64; 2] = [0u64, 1u64];
-    let swap_params: [u64; 2] = [1u64, 0u64];
+    let swap_arguments: [u64; 2] = [0u64, 1u64];
+    let swap_parameters: [u64; 2] = [1u64, 0u64];
     mutable staged_2: [u64; 2];
     let swap_flow: u64 = |entry|::execute_fast_edge_binding_slices(
         @mutable present_2[..],
         @mutable values_2[..],
-        @swap_args[..],
-        @swap_params[..],
+        @swap_arguments[..],
+        @swap_parameters[..],
         2u64,
         false,
         false,
         @mutable staged_2[..]
     );
-    assert_true(swap_flow == |vm|::FLOW_ADVANCE && values_2[0u64] == 200u64 && values_2[1u64] == 100u64);
+    assert_true(swap_flow == |virtual_machine_dispatch|::FLOW_ADVANCE && values_2[0u64] == 200u64 && values_2[1u64] == 100u64);
     // And with undersized staged buffer, falls back without clobbering slots.
     let short_swap_flow: u64 = |entry|::execute_fast_edge_binding_slices(
         @mutable present_2[..],
         @mutable values_2[..],
-        @swap_args[..],
-        @swap_params[..],
+        @swap_arguments[..],
+        @swap_parameters[..],
         2u64,
         false,
         false,
         @mutable staged_2[0u64..1u64]
     );
-    assert_true(short_swap_flow == |vm|::FLOW_FALLBACK && values_2[0u64] == 200u64 && values_2[1u64] == 100u64);
+    assert_true(short_swap_flow == |virtual_machine_dispatch|::FLOW_FALLBACK && values_2[0u64] == 200u64 && values_2[1u64] == 100u64);
 
     // 4. Fast array table miss returns zeroed value (no stale payload leakage) and resets element_pool_used on empty-descriptor version turnover.
-    mutable descs_1: [|vm_arr|::FastArraySlotDescriptor; 1];
+    mutable descs_1: [|vm_fast_array_table|::FastArraySlotDescriptor; 1];
     mutable pres_4: [bool8; 4];
-    mutable vals_4: [u64; 4] = [0xdeadbeefu64, 0xfeedfaceu64, 0x1111u64, 0x2222u64];
-    let st_v1: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
-        |vm_arr|::empty_fast_array_table_state(),
+    mutable values_4: [u64; 4] = [0xdeadbeefu64, 0xfeedfaceu64, 0x1111u64, 0x2222u64];
+    let st_v1: |vm_fast_array_table|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+        |vm_fast_array_table|::empty_fast_array_table_state(),
         @mutable descs_1[..],
         @mutable pres_4[..],
-        @mutable vals_4[..],
+        @mutable values_4[..],
         1u64,
         55u64,
         7u64,
@@ -1211,13 +1367,22 @@ public machine test_vm_and_processor_hardening_invariants()
         4u64,
         123u64
     );
-    let miss_slice: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(st_v1, @descs_1[..], @pres_4[..], @vals_4[..], 1u64, 55u64, 7u64, 1u64);
+    let miss_slice: |vm_fast_array_table|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+        st_v1,
+        @descs_1[..],
+        @pres_4[..],
+        @values_4[..],
+        1u64,
+        55u64,
+        7u64,
+        1u64
+    );
     assert_true(!miss_slice.found && miss_slice.value == 0u64);
-    let st_v2_empty: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+    let st_v2_empty: |vm_fast_array_table|::FastArrayTableState = |entry|::fast_array_table_set_slices(
         st_v1,
         @mutable descs_1[0u64..0u64],
         @mutable pres_4[..],
-        @mutable vals_4[..],
+        @mutable values_4[..],
         2u64,
         55u64,
         7u64,

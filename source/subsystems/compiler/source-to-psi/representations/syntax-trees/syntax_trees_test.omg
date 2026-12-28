@@ -2,9 +2,9 @@
 
 use expressions/values.omg;
 use statements/control_flow.omg;
-use names/identifiers.omg as id;
-use names/import_qualifiers.omg as iq;
-use storage/relocation.omg as rel;
+use names/identifiers.omg;
+use names/import_qualifiers.omg;
+use storage/relocation.omg;
 use declarations.omg;
 use mathematics.omg as math;
 use syntax_trees.omg as trees;
@@ -12,28 +12,28 @@ use expressions/values/display.omg;
 use storage/cold_spans.omg as cold;
 use storage/side_table.omg as side;
 use types/type_preparation_index.omg as prep_idx;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data SyntaxTreesTestBufs {
-    arena: |id|::IdentifierTextArena;
+    arena: |identifiers|::IdentifierTextArena;
 }
 
 public trait SyntaxTreesTests {
     machine run(
         bufs: @mutable SyntaxTreesTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: SyntaxTreesTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: SyntaxTreesTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -58,7 +58,7 @@ machine require_true(
 
 machine require_transition_capture(
     capture: |values|::MatchSubjectCapture,
-    subject: |rel|::PageHandle
+    subject: |relocation|::PageHandle
 )
     crashes? Trap
 {
@@ -70,11 +70,11 @@ public machine test_dispatch_arm_proof_selector_span(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let selectors: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
-        start: |rel|::PageHandle { arena_index: 7u32, generation: 11u32 },
+    let selectors: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 7u32, generation: 11u32 },
         count: 2u32
     };
     let patterns: [|control_flow|::DispatchPattern; 3] = [
@@ -87,17 +87,17 @@ public machine test_dispatch_arm_proof_selector_span(
         },
         |control_flow|::DispatchPattern {
             pattern: |values|::MatchPattern::Value {
-                value: |rel|::PageHandle { arena_index: 4u32, generation: 3u32 }
+                value: |relocation|::PageHandle { arena_index: 4u32, generation: 3u32 }
             },
             ..
         }
     ];
     mutable arm: |control_flow|::DispatchArm;
-    arm.patterns = |rel|::PageHandleSpan {
-        start: |rel|::PageHandle { arena_index: 2u32, generation: 3u32 },
+    arm.patterns = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 },
         count: 1u32
     };
-    let selected: |rel|::PageHandleSpan = |control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32);
+    let selected: |relocation|::PageHandleSpan = |control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32);
     require_true(selected.start.arena_index == 7 && selected.start.generation == 11 && selected.count == 2);
     require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 4u32));
     require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..1], 3u32));
@@ -108,11 +108,11 @@ public machine test_dispatch_arm_proof_selector_span(
     require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
     arm.patterns.start.arena_index = 3u32;
     require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
-    arm.patterns = |rel|::PageHandleSpan { .. };
+    arm.patterns = |relocation|::PageHandleSpan { .. };
     require_empty(|control_flow|::dispatch_arm_proof_selectors(arm, @patterns[..], 3u32));
 
     machine require_empty(
-        span: |rel|::PageHandleSpan
+        span: |relocation|::PageHandleSpan
     )
         crashes? Trap
     {
@@ -124,7 +124,7 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |values|::expression_table_create() {
@@ -133,17 +133,17 @@ public machine test_captured_operand_belongs_to_the_live_generation(
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |values|::ExpressionTable = move table_init;
-            let operand: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 7 };
-            let capture: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
+            let operand: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2, generation: 7 };
+            let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 7 };
             |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture { purpose: |values|::SubjectCapturePurpose::Match, subject: operand });
             table.subject_count = 1;
             table.count = 2;
             require_true(|values|::expression_slot(@table, capture, 7) == 0);
             require_true(|values|::expression_slot(@table, operand, 7) == 1);
             require_true(|values|::expression_slot(@table, operand, 8) == table.nodes.length);
-            require_true(|values|::expression_slot(@table, |rel|::PageHandle { generation: 7,.. }, 7) == table.nodes.length);
-            require_true(|values|::expression_slot(@table, |rel|::PageHandle { arena_index: 1,.. }, 0) == table.nodes.length);
-            let read: |rel|::PageHandle = |values|::captured_subject(@table, capture, 7);
+            require_true(|values|::expression_slot(@table, |relocation|::PageHandle { generation: 7,.. }, 7) == table.nodes.length);
+            require_true(|values|::expression_slot(@table, |relocation|::PageHandle { arena_index: 1,.. }, 0) == table.nodes.length);
+            let read: |relocation|::PageHandle = |values|::captured_subject(@table, capture, 7);
             require_true(read.arena_index == 2 && read.generation == 7);
             require_true(|values|::captured_subject(@table, capture, 8).arena_index == 0);
             |values|::expr_subjects_set(
@@ -151,7 +151,7 @@ public machine test_captured_operand_belongs_to_the_live_generation(
                 0,
                 |values|::MatchSubjectCapture {
                     purpose: |values|::SubjectCapturePurpose::Match,
-                    subject: |rel|::PageHandle { arena_index: 2, generation: 8 }
+                    subject: |relocation|::PageHandle { arena_index: 2, generation: 8 }
                 }
             );
             require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
@@ -171,20 +171,20 @@ public machine test_transition_subject_capture_span(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable captures: [|values|::MatchSubjectCapture; 6];
-    let subjects: [|rel|::PageHandle; 5] = [
-        |rel|::PageHandle { arena_index: 4u32, generation: 2u32 },
-        |rel|::PageHandle { arena_index: 9u32, generation: 3u32 },
-        |rel|::PageHandle { arena_index: 2u32, generation: 2u32 },
-        |rel|::PageHandle { arena_index: 9u32, generation: 7u32 },
-        |rel|::PageHandle { arena_index: 1u32, generation: 2u32 }
+    let subjects: [|relocation|::PageHandle; 5] = [
+        |relocation|::PageHandle { arena_index: 4u32, generation: 2u32 },
+        |relocation|::PageHandle { arena_index: 9u32, generation: 3u32 },
+        |relocation|::PageHandle { arena_index: 2u32, generation: 2u32 },
+        |relocation|::PageHandle { arena_index: 9u32, generation: 7u32 },
+        |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 }
     ];
-    let first: |rel|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 0u32, 8u32, @subjects[4u64..]);
+    let first: |relocation|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 0u32, 8u32, @subjects[4u64..]);
     require_true(first.start.arena_index == 1u32 && first.count == 1u32);
-    let tuple: |rel|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 1u32, 8u32, @subjects[..]);
+    let tuple: |relocation|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 1u32, 8u32, @subjects[..]);
     require_true(tuple.start.arena_index == 2u32 && tuple.start.generation == 8u32 && tuple.count == 5u32);
     require_transition_capture(captures[0u64], subjects[4u64]);
     require_transition_capture(captures[1u64], subjects[0u64]);
@@ -192,7 +192,7 @@ public machine test_transition_subject_capture_span(
     require_transition_capture(captures[3u64], subjects[2u64]);
     require_transition_capture(captures[4u64], subjects[3u64]);
     require_transition_capture(captures[5u64], subjects[4u64]);
-    let empty: |rel|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 6u32, 8u32, @subjects[0u64..0u64]);
+    let empty: |relocation|::PageHandleSpan = |values|::insert_transition_subjects(@mutable captures[..], 6u32, 8u32, @subjects[0u64..0u64]);
     require_true(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
 }
 
@@ -200,7 +200,7 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |control_flow|::statement_table_create() {
@@ -209,9 +209,9 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
         },
         |control_flow|::StatementTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |control_flow|::StatementTable = move table_init;
-            let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
+            let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 1 };
             mutable block: |values|::TableBlockExpression = |values|::TableBlockExpression {
-                statements: |rel|::PageHandleSpan { start: first, count: 2 },
+                statements: |relocation|::PageHandleSpan { start: first, count: 2 },
                 ..
             };
             mutable exit: |control_flow|::TableTransition = |control_flow|::TableTransition {
@@ -228,7 +228,7 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
             require_true(|control_flow|::ends_in_crash(@table, block));
             block.tail = first;
             require_true(!|control_flow|::ends_in_crash(@table, block));
-            block.tail = |rel|::PageHandle { .. };
+            block.tail = |relocation|::PageHandle { .. };
             table.count = 0;
             require_true(!|control_flow|::ends_in_crash(@table, block));
             table.count = 1;
@@ -246,34 +246,34 @@ public machine test_relocation_and_identifier_paths(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let relocation: |rel|::PageRelocation = |rel|::PageRelocation {
+    let relocation: |relocation|::PageRelocation = |relocation|::PageRelocation {
         from_generation: 7u32,
         generation: 42u32,
         from_source: 1u64,
         source: 9u64
     };
-    let local_handle: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 7u32 }, relocation);
-    let other_page: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 8u32 }, relocation);
+    let local_handle: |relocation|::PageHandle = |relocation|::relocate_handle(|relocation|::PageHandle { arena_index: 5u32, generation: 7u32 }, relocation);
+    let other_page: |relocation|::PageHandle = |relocation|::relocate_handle(|relocation|::PageHandle { arena_index: 5u32, generation: 8u32 }, relocation);
     require_true(local_handle.arena_index == 5u32 && local_handle.generation == 42u32);
     require_true(other_page.arena_index == 5u32 && other_page.generation == 8u32);
 
-    let missing: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { .. }, relocation);
+    let missing: |relocation|::PageHandle = |relocation|::relocate_handle(|relocation|::PageHandle { .. }, relocation);
     require_true(missing.arena_index == 0 && missing.generation == 0);
 
-    let local_span: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
-        |rel|::PageHandleSpan {
-            start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
+    let local_span: |relocation|::PageHandleSpan = |relocation|::relocate_handle_span(
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 2u32, generation: 7u32 },
             count: 3u32
         },
         relocation
     );
     require_true(local_span.start.arena_index == 2 && local_span.start.generation == 42u32 && local_span.count == 3u32);
-    let empty_span: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
-        |rel|::PageHandleSpan {
-            start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
+    let empty_span: |relocation|::PageHandleSpan = |relocation|::relocate_handle_span(
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 2u32, generation: 7u32 },
             count: 0u32
         },
         relocation
@@ -281,20 +281,20 @@ public machine test_relocation_and_identifier_paths(
     require_true(empty_span.count == 0u32 && empty_span.start.arena_index == 0 && empty_span.start.generation == 0u32);
 
     // Exact paths retain the source generation and consume no owned bytes.
-    |id|::ident_text_arena_init(@mutable buffers.arena);
+    |identifiers|::ident_text_arena_init(@mutable buffers.arena);
     let authored: @[u8] = "catalog::Batch::encode";
-    let catalog: |id|::Identifier = source_member(0u64, 7u64);
-    let batch: |id|::Identifier = source_member(9u64, 14u64);
-    let encode: |id|::Identifier = source_member(16u64, 22u64);
-    let single: [|id|::Identifier; 1] = [catalog];
-    let name: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @single[..]);
-    require_true(name.kind == |id|::IDENT_KIND_SOURCE_BACKED);
+    let catalog: |identifiers|::Identifier = source_member(0u64, 7u64);
+    let batch: |identifiers|::Identifier = source_member(9u64, 14u64);
+    let encode: |identifiers|::Identifier = source_member(16u64, 22u64);
+    let single: [|identifiers|::Identifier; 1] = [catalog];
+    let name: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable buffers.arena, @single[..]);
+    require_true(name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED);
     require_true(buffers.arena.owned_len == 0u64);
-    require_true(|id|::ident_is_source_backed(name));
+    require_true(|identifiers|::ident_is_source_backed(name));
 
-    let members: [|id|::Identifier; 3] = [catalog, batch, encode];
-    let path: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @members[..]);
-    require_true(path.kind == |id|::IDENT_KIND_SOURCE_BACKED && path.source_gen == catalog.source_gen);
+    let members: [|identifiers|::Identifier; 3] = [catalog, batch, encode];
+    let path: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable buffers.arena, @members[..]);
+    require_true(path.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && path.source_gen == catalog.source_gen);
     require_true(path.source_span.span.start == 0u64 && path.source_span.span.end == 22u64);
     require_true(buffers.arena.owned_len == 0u64);
     let first_byte: u64 = path.source_span.span.start as u64;
@@ -304,13 +304,13 @@ public machine test_relocation_and_identifier_paths(
         false -> require_true(false)
     };
 
-    let tail: |rel|::SyntaxSourceSpan = |id|::ident_trailing_span(path, 6u64);
+    let tail: |relocation|::SyntaxSourceSpan = |identifiers|::ident_trailing_span(path, 6u64);
     require_true(tail.span.start == 16u64 && tail.span.end == 22u64);
     // Make the page generation coincide with the retained text generation.
-    mutable page: |rel|::PageRelocation = relocation;
+    mutable page: |relocation|::PageRelocation = relocation;
     page.from_generation = path.source_gen;
-    let moved: |id|::Identifier = |id|::ident_relocate(path, page);
-    require_true(moved.kind == |id|::IDENT_KIND_SOURCE_BACKED && moved.source_gen == catalog.source_gen);
+    let moved: |identifiers|::Identifier = |identifiers|::ident_relocate(path, page);
+    require_true(moved.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && moved.source_gen == catalog.source_gen);
     require_true(moved.source_span.source_id == 9u64 && moved.source_span.span.start == 0 && moved.source_span.span.end == 22);
 }
 
@@ -318,18 +318,18 @@ public machine test_owned_identifier_reserves_its_complete_suffix(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let authored: |rel|::SyntaxSourceSpan = source_member(14, 21).source_span;
-    let start: u64 = |id|::IDENT_TEXT_CAP - 10;
+    let authored: |relocation|::SyntaxSourceSpan = source_member(14, 21).source_span;
+    let start: u64 = |identifiers|::IDENT_TEXT_CAP - 10;
     buffers.arena.owned_len = start;
-    let refused: |id|::Identifier = |id|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#100", authored);
-    require_true(refused.kind == |id|::IDENT_KIND_MISSING && buffers.arena.owned_len == start);
+    let refused: |identifiers|::Identifier = |identifiers|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#100", authored);
+    require_true(refused.kind == |identifiers|::IDENT_KIND_MISSING && buffers.arena.owned_len == start);
     require_true(buffers.arena.owned_bytes[start] == 0);
-    let name: |id|::Identifier = |id|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#10", authored);
-    require_true(name.kind == |id|::IDENT_KIND_OWNED && name.owned_start == start && name.owned_len == 10);
-    require_true(buffers.arena.owned_len == |id|::IDENT_TEXT_CAP && |rel|::same_source_span(name.source_span, authored));
+    let name: |identifiers|::Identifier = |identifiers|::ident_new_owned_with_suffix(@mutable buffers.arena, "Compare", "#10", authored);
+    require_true(name.kind == |identifiers|::IDENT_KIND_OWNED && name.owned_start == start && name.owned_len == 10);
+    require_true(buffers.arena.owned_len == |identifiers|::IDENT_TEXT_CAP && |relocation|::same_source_span(name.source_span, authored));
     require_true(text_matches(@buffers.arena.owned_bytes[start..], "Compare#10", 0));
 }
 
@@ -337,39 +337,39 @@ public machine test_trailing_span_stays_within_the_authored_identifier(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable buffers.arena);
-    let authored: |rel|::SyntaxSourceSpan = source_member(14, 18).source_span;
+    |identifiers|::ident_text_arena_init(@mutable buffers.arena);
+    let authored: |relocation|::SyntaxSourceSpan = source_member(14, 18).source_span;
     let spelling: @[u8] = "Completed";
-    let replacement: |id|::Identifier = |id|::ident_new_owned(@mutable buffers.arena, spelling, authored);
-    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, spelling.length), authored));
-    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 4), authored));
-    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 2), source_member(16, 18).source_span));
-    require_true(|rel|::same_source_span(|id|::ident_trailing_span(replacement, 0), source_member(18, 18).source_span));
+    let replacement: |identifiers|::Identifier = |identifiers|::ident_new_owned(@mutable buffers.arena, spelling, authored);
+    require_true(|relocation|::same_source_span(|identifiers|::ident_trailing_span(replacement, spelling.length), authored));
+    require_true(|relocation|::same_source_span(|identifiers|::ident_trailing_span(replacement, 4), authored));
+    require_true(|relocation|::same_source_span(|identifiers|::ident_trailing_span(replacement, 2), source_member(16, 18).source_span));
+    require_true(|relocation|::same_source_span(|identifiers|::ident_trailing_span(replacement, 0), source_member(18, 18).source_span));
 
-    let insertion: |rel|::SyntaxSourceSpan = source_member(14, 14).source_span;
-    let inserted: |id|::Identifier = |id|::ident_new_owned(@mutable buffers.arena, "Done", insertion);
-    require_true(|rel|::same_source_span(|id|::ident_trailing_span(inserted, 4), insertion));
+    let insertion: |relocation|::SyntaxSourceSpan = source_member(14, 14).source_span;
+    let inserted: |identifiers|::Identifier = |identifiers|::ident_new_owned(@mutable buffers.arena, "Done", insertion);
+    require_true(|relocation|::same_source_span(|identifiers|::ident_trailing_span(inserted, 4), insertion));
 }
 
 public machine test_static_paths_borrow_exact_spelling_and_keep_normalized_ranges(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable buffers.arena);
+    |identifiers|::ident_text_arena_init(@mutable buffers.arena);
     let authored: @[u8] = "Map<catalog::Entry, catalog :: Entry>";
-    let exact: [|id|::Identifier; 2] = [source_member(4, 11), source_member(13, 18)];
-    let name: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @exact[..]);
-    require_true(name.kind == |id|::IDENT_KIND_SOURCE_BACKED && buffers.arena.owned_len == 0);
+    let exact: [|identifiers|::Identifier; 2] = [source_member(4, 11), source_member(13, 18)];
+    let name: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable buffers.arena, @exact[..]);
+    require_true(name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && buffers.arena.owned_len == 0);
     require_true(name.source_span.span.start == 4 && name.source_span.span.end == 18);
-    let spaced: [|id|::Identifier; 2] = [source_member(20, 27), source_member(31, 36)];
-    let normalized: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @spaced[..]);
-    require_true(normalized.kind == |id|::IDENT_KIND_OWNED && buffers.arena.owned_len == 14);
+    let spaced: [|identifiers|::Identifier; 2] = [source_member(20, 27), source_member(31, 36)];
+    let normalized: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable buffers.arena, @spaced[..]);
+    require_true(normalized.kind == |identifiers|::IDENT_KIND_OWNED && buffers.arena.owned_len == 14);
     require_true(text_matches(@buffers.arena.owned_bytes[0..14], "catalog::Entry", 0));
     require_true(normalized.source_span.span.start == 20 && normalized.source_span.span.end == 36);
 }
@@ -378,48 +378,55 @@ public machine test_only_exact_paths_reuse_source(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable bufs.arena);
+    |identifiers|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "root::one..two";
-    let members: [|id|::Identifier; 3] = [
+    let members: [|identifiers|::Identifier; 3] = [
         source_member(0, 4),
         source_member(6, 9),
         source_member(11, 14)
     ];
-    let normalized: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
-    require_true(normalized.kind == |id|::IDENT_KIND_OWNED && normalized.owned_len == 14);
+    let normalized: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
+    require_true(normalized.kind == |identifiers|::IDENT_KIND_OWNED && normalized.owned_len == 14);
     require_true(text_matches(@bufs.arena.owned_bytes[0..14], "root::one::two", 0));
 
-    let different: [|id|::Identifier; 2] = [
+    let different: [|identifiers|::Identifier; 2] = [
         members[0],
-        |id|::ident_source_backed(2u32, members[1].source_span)
+        |identifiers|::ident_source_backed(2u32, members[1].source_span)
     ];
-    let mixed: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @different[..]);
-    require_true(mixed.kind == |id|::IDENT_KIND_OWNED && mixed.owned_len == 9);
+    let mixed: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @different[..]);
+    require_true(mixed.kind == |identifiers|::IDENT_KIND_OWNED && mixed.owned_len == 9);
 
-    let replacement: |id|::Identifier = |id|::ident_new_owned(@mutable bufs.arena, "two", members[1].source_span);
-    let renamed: [|id|::Identifier; 2] = [members[0], replacement];
-    let joined: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @renamed[..]);
-    require_true(joined.kind == |id|::IDENT_KIND_OWNED && joined.owned_len == 9);
+    let replacement: |identifiers|::Identifier = |identifiers|::ident_new_owned(@mutable bufs.arena, "two", members[1].source_span);
+    let renamed: [|identifiers|::Identifier; 2] = [members[0], replacement];
+    let joined: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @renamed[..]);
+    require_true(joined.kind == |identifiers|::IDENT_KIND_OWNED && joined.owned_len == 9);
     let start: u64 = joined.owned_start as u64;
-    require_true(start <= |id|::IDENT_TEXT_CAP - 9 && text_matches(@bufs.arena.owned_bytes[start..start + 9], "root::two", 0));
+    require_true(start <= |identifiers|::IDENT_TEXT_CAP - 9 && text_matches(@bufs.arena.owned_bytes[start..start + 9], "root::two", 0));
 
-    bufs.arena.owned_len = |id|::IDENT_TEXT_CAP;
-    let exact: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[0..2]);
-    require_true(exact.kind == |id|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 1u32);
+    bufs.arena.owned_len = |identifiers|::IDENT_TEXT_CAP;
+    let exact: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @members[0..2]);
+    require_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 1u32);
     require_true(exact.source_span.span.start == 0 && exact.source_span.span.end == 9);
-    require_true(bufs.arena.owned_len == |id|::IDENT_TEXT_CAP);
+    require_true(bufs.arena.owned_len == |identifiers|::IDENT_TEXT_CAP);
 }
 
 machine source_member(
     start: u64,
     end: u64
-) -> |id|::Identifier {
+) -> |identifiers|::Identifier {
     transition start <= 4294967295u64 && end <= 4294967295u64 {
-        true -> |id|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 1u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
-        false -> |id|::ident_missing()
+        true ->
+            |identifiers|::ident_source_backed(
+                1u32,
+                |relocation|::SyntaxSourceSpan {
+                    source_id: 1u32,
+                    span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
+                }
+            ),
+        false -> |identifiers|::ident_missing()
     }
 }
 
@@ -443,35 +450,35 @@ public machine test_selected_path_across_arguments(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable bufs.arena);
+    |identifiers|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "Envelope::<u32>::Body::<bool8>::Value";
-    let members: [|id|::Identifier; 3] = [
+    let members: [|identifiers|::Identifier; 3] = [
         source_member(0u64, 8u64),
         source_member(17u64, 21u64),
         source_member(32u64, 37u64)
     ];
-    let selected: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
-    require_true(selected.kind == |id|::IDENT_KIND_OWNED && selected.owned_len == 21u64);
+    let selected: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
+    require_true(selected.kind == |identifiers|::IDENT_KIND_OWNED && selected.owned_len == 21u64);
     require_true(selected.source_span.span.start == 0u64 && selected.source_span.span.end == 37u64);
     require_true(text_matches(@bufs.arena.owned_bytes[0u64..21u64], "Envelope::Body::Value", 0u64));
 
-    let mixed: [|id|::Identifier; 2] = [selected, members[2]];
-    let dotted: |id|::Identifier = |id|::ident_join_path_with(authored, @mutable bufs.arena, @mixed[..], ".");
+    let mixed: [|identifiers|::Identifier; 2] = [selected, members[2]];
+    let dotted: |identifiers|::Identifier = |identifiers|::ident_join_path_with(authored, @mutable bufs.arena, @mixed[..], ".");
     require_true(dotted.owned_start == 21u64 && dotted.owned_len == 27u64);
     require_true(text_matches(@bufs.arena.owned_bytes[21u64..48u64], "Envelope::Body::Value.Value", 0u64));
 
-    let unpublished: |id|::Identifier = |id|::Identifier {
-        kind: |id|::IDENT_KIND_OWNED,
+    let unpublished: |identifiers|::Identifier = |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_OWNED,
         owned_start: 48u16,
         owned_len: 1u16,
         ..
     };
-    let invalid: [|id|::Identifier; 2] = [selected, unpublished];
-    let rejected: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
-    require_true(rejected.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 48u64);
+    let invalid: [|identifiers|::Identifier; 2] = [selected, unpublished];
+    let rejected: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
+    require_true(rejected.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 48u64);
     require_true(text_matches(@bufs.arena.owned_bytes[0u64..21u64], "Envelope::Body::Value", 0u64));
 }
 
@@ -479,26 +486,26 @@ public machine test_join_rejects_partial_names(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable bufs.arena);
+    |identifiers|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "a";
-    let invalid: [|id|::Identifier; 2] = [source_member(0u64, 1u64), source_member(1u64, 2u64)];
-    let missing: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
-    require_true(missing.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
+    let invalid: [|identifiers|::Identifier; 2] = [source_member(0u64, 1u64), source_member(1u64, 2u64)];
+    let missing: |identifiers|::Identifier = |identifiers|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
+    require_true(missing.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
 
     mutable full: [u8; 1024];
     full[1023] = 122u8;
-    let suffix: |id|::Identifier = source_member(1022u64, 1024u64);
-    let no_separator_room: [|id|::Identifier; 2] = [source_member(0u64, 1023u64), source_member(1023u64, 1024u64)];
-    let truncated: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @no_separator_room[..]);
-    require_true(truncated.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
-    let oversized: [|id|::Identifier; 2] = [source_member(0u64, 1021u64), suffix];
-    let rejected: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @oversized[..]);
-    require_true(rejected.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
-    let exact: [|id|::Identifier; 2] = [source_member(0u64, 1020u64), suffix];
-    let accepted: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @exact[..]);
+    let suffix: |identifiers|::Identifier = source_member(1022u64, 1024u64);
+    let no_separator_room: [|identifiers|::Identifier; 2] = [source_member(0u64, 1023u64), source_member(1023u64, 1024u64)];
+    let truncated: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @no_separator_room[..]);
+    require_true(truncated.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
+    let oversized: [|identifiers|::Identifier; 2] = [source_member(0u64, 1021u64), suffix];
+    let rejected: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @oversized[..]);
+    require_true(rejected.kind == |identifiers|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
+    let exact: [|identifiers|::Identifier; 2] = [source_member(0u64, 1020u64), suffix];
+    let accepted: |identifiers|::Identifier = |identifiers|::ident_from_path(@full[..], @mutable bufs.arena, @exact[..]);
     require_true(accepted.owned_len == 1024u64 && bufs.arena.owned_len == 1024u64);
     require_true(bufs.arena.owned_bytes[1020] == 58u8 && bufs.arena.owned_bytes[1023] == 122u8);
 }
@@ -507,7 +514,7 @@ public machine test_expression_page_keeps_last_node_and_span_together(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |values|::expression_table_create() {
@@ -519,15 +526,18 @@ public machine test_expression_page_keeps_last_node_and_span_together(
             require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
             table.count = table.nodes.length -| 1;
             let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
-            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 7, span: |rel|::SyntaxSpan { start: 11, end: 15 } };
+            let location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+                source_id: 7,
+                span: |relocation|::SyntaxSpan { start: 11, end: 15 }
+            };
             let node: |values|::ExpressionNode = |values|::ExpressionNode::Boolean { value: true };
-            let last: |rel|::PageHandle = |values|::insert(@mutable table, 3, location, node);
+            let last: |relocation|::PageHandle = |values|::insert(@mutable table, 3, location, node);
             require_true(last.generation == 3 && (last.arena_index as u64) == table.nodes.length);
-            let extra: |rel|::PageHandle = |values|::insert(
+            let extra: |relocation|::PageHandle = |values|::insert(
                 @mutable table,
                 3,
-                |rel|::SyntaxSourceSpan { .. },
-                |values|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } }
+                |relocation|::SyntaxSourceSpan { .. },
+                |values|::ExpressionNode::ArrayLiteral { elements: |relocation|::PageHandleSpan { .. } }
             );
             require_true(extra.arena_index == last.arena_index +| 1u32 && table.count == (extra.arena_index as u64));
             require_true(table.count <= table.nodes.length && table.count <= table.spans.length);
@@ -536,7 +546,7 @@ public machine test_expression_page_keeps_last_node_and_span_together(
             require_true(|values|::expr_nodes_get(@table, before.count) in |values|::ExpressionNode::Boolean);
             require_true(|values|::expr_spans_get(@table, before.count).span.start == 11);
             |values|::rewind(@mutable table, before);
-            let again: |rel|::PageHandle = |values|::insert(@mutable table, 3, |rel|::SyntaxSourceSpan { .. }, node);
+            let again: |relocation|::PageHandle = |values|::insert(@mutable table, 3, |relocation|::SyntaxSourceSpan { .. }, node);
             require_true(again.arena_index == last.arena_index && |values|::expr_spans_get(@table, before.count).span.start == 0);
             |values|::expression_table_release(move table);
         }
@@ -547,21 +557,21 @@ public machine test_path_offsets_beyond_the_owned_text_capacity(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |id|::ident_text_arena_init(@mutable bufs.arena);
+    |identifiers|::ident_text_arena_init(@mutable bufs.arena);
     mutable source: [u8; 2052];
     source[2048] = 65u8;
     source[2049] = 58u8;
     source[2050] = 58u8;
     source[2051] = 66u8;
-    let members: [|id|::Identifier; 2] = [source_member(2048, 2049), source_member(2051, 2052)];
-    let exact: |id|::Identifier = |id|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
-    require_true(exact.kind == |id|::IDENT_KIND_SOURCE_BACKED && bufs.arena.owned_len == 0);
+    let members: [|identifiers|::Identifier; 2] = [source_member(2048, 2049), source_member(2051, 2052)];
+    let exact: |identifiers|::Identifier = |identifiers|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
+    require_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && bufs.arena.owned_len == 0);
     source[2049] = 32u8;
-    let normalized: |id|::Identifier = |id|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
-    require_true(normalized.kind == |id|::IDENT_KIND_OWNED && bufs.arena.owned_len == 4);
+    let normalized: |identifiers|::Identifier = |identifiers|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
+    require_true(normalized.kind == |identifiers|::IDENT_KIND_OWNED && bufs.arena.owned_len == 4);
     require_true(text_matches(@bufs.arena.owned_bytes[0..4], "A::B", 0));
 }
 
@@ -569,7 +579,7 @@ public machine test_syntax_trees_entrypoints_wiring(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let _arena_ok: bool8 = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
@@ -582,35 +592,37 @@ public machine test_syntax_trees_entrypoints_wiring(
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
-            let cp: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(@tables);
-            let inserted: |rel|::PageHandle = |values|::insert(
+            let operand_checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(@tables);
+            let inserted: |relocation|::PageHandle = |values|::insert(
                 @mutable tables.expressions,
                 1u32,
-                |rel|::SyntaxSourceSpan { .. },
+                |relocation|::SyntaxSourceSpan { .. },
                 |values|::ExpressionNode::Boolean { value: true }
             );
             require_true(inserted.arena_index == 1u32 && tables.expressions.count == 1u64);
-            |trees|::rewind_operand(@mutable tables, cp);
+            |trees|::rewind_operand(@mutable tables, operand_checkpoint);
             require_true(tables.expressions.count == 0u64);
 
             // Fail-closed: empty tables return missing pattern and empty subject handle.
             let missing_pat: |trees|::PatternEntry = |trees|::pattern_at(@tables, false, 0u64);
-            let missing_subj: |rel|::PageHandle = |trees|::subject_at(@tables, true, 0u64);
+            let missing_subj: |relocation|::PageHandle = |trees|::subject_at(@tables, true, 0u64);
             require_true(!missing_pat.found && missing_subj.arena_index == 0u32);
 
             // declarations & mathematics root wrappers preserve spans and handles.
-            let pkg: |declarations|::PackageDeclaration = |declarations|::PackageDeclaration { path: |rel|::PageHandleSpan { start: inserted, count: 2u32 } };
-            let ty: |math|::TypeNode = |math|::TypeNode::Ordinary { reference: inserted };
-            require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (ty in |math|::TypeNode::Ordinary));
+            let pkg: |declarations|::PackageDeclaration = |declarations|::PackageDeclaration {
+                path: |relocation|::PageHandleSpan { start: inserted, count: 2u32 }
+            };
+            let type_node: |math|::TypeNode = |math|::TypeNode::Ordinary { reference: inserted };
+            require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (type_node in |math|::TypeNode::Ordinary));
 
             // display, cold_spans, side_table, type_preparation, type_preparation_index wrappers.
-            let disp: |id|::Identifier = |display|::display_identifier(
+            let disp: |identifiers|::Identifier = |display|::display_identifier(
                 "",
                 @tables.expressions,
-                |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
+                |relocation|::PageHandle { arena_index: 0u32, generation: 0u32 },
                 @mutable bufs.arena
             );
-            require_true(disp.kind == |id|::IDENT_KIND_MISSING);
+            require_true(disp.kind == |identifiers|::IDENT_KIND_MISSING);
 
             require_true(|cold|::cold_span_end_byte(|cold|::cold_span_from_offsets(4u64, 19u64)) == 19u64);
             require_true(|side|::dense_handle_index_is_empty(|side|::dense_handle_index_empty()));
@@ -621,15 +633,15 @@ public machine test_syntax_trees_entrypoints_wiring(
             require_true(|prep_idx|::empty_target_count_entry().target_handle == 0u32);
 
             // names/import_qualifiers.omg through facade (positive + fail-closed empty/Product/Description)
-            let empty_quals: [|iq|::FileQualifier; 0] = [];
-            require_true(!|iq|::used_in_build(false, @empty_quals[..]));
-            let prod_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Product,.. }];
-            require_true(!|iq|::used_in_build(true, @prod_qual[..]));
-            let desc_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Description,.. }];
-            require_true(!|iq|::used_in_build(false, @desc_qual[..]));
-            require_true(|iq|::used_in_build(true, @desc_qual[..]));
-            let code_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Code,.. }];
-            require_true(|iq|::used_in_build(false, @code_qual[..]));
+            let empty_quals: [|import_qualifiers|::FileQualifier; 0] = [];
+            require_true(!|import_qualifiers|::used_in_build(false, @empty_quals[..]));
+            let prod_qual: [|import_qualifiers|::FileQualifier; 1] = [|import_qualifiers|::FileQualifier { role: |import_qualifiers|::FileQualifierRole::Product,.. }];
+            require_true(!|import_qualifiers|::used_in_build(true, @prod_qual[..]));
+            let desc_qual: [|import_qualifiers|::FileQualifier; 1] = [|import_qualifiers|::FileQualifier { role: |import_qualifiers|::FileQualifierRole::Description,.. }];
+            require_true(!|import_qualifiers|::used_in_build(false, @desc_qual[..]));
+            require_true(|import_qualifiers|::used_in_build(true, @desc_qual[..]));
+            let code_qual: [|import_qualifiers|::FileQualifier; 1] = [|import_qualifiers|::FileQualifier { role: |import_qualifiers|::FileQualifierRole::Code,.. }];
+            require_true(|import_qualifiers|::used_in_build(false, @code_qual[..]));
             |trees|::syntax_tree_tables_release(move tables);
         }
     };
@@ -639,7 +651,7 @@ public machine test_requirement_binding_and_undetermined_nan_twins(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |values|::expression_table_create() {
@@ -648,33 +660,33 @@ public machine test_requirement_binding_and_undetermined_nan_twins(
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |values|::ExpressionTable = move table_init;
-            let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+            let span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                 source_id: 1u32,
-                span: |rel|::SyntaxSpan { start: 2u32, end: 8u32 }
+                span: |relocation|::SyntaxSpan { start: 2u32, end: 8u32 }
             };
             let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
 
-            let nan_f32: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 0u8);
-            let nan_f64: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 1u8);
+            let nan_f32: |relocation|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 0u8);
+            let nan_f64: |relocation|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 1u8);
             require_true(nan_f32.arena_index == 1u32 && nan_f64.arena_index == 2u32);
             require_true(|values|::expr_nodes_get(@table, 0u64) in |values|::ExpressionNode::UndeterminedNaN);
             require_true(|values|::expr_nodes_get(@table, 1u64) in |values|::ExpressionNode::UndeterminedNaN);
 
             // Negative: invalid float format fails closed without inserting.
-            let bad_nan: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 9u8);
+            let bad_nan: |relocation|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 9u8);
             require_true(bad_nan.arena_index == 0u32 && table.count == 2u64);
 
             // Positive: insert and read back TableRequirementBinding.
-            let trait_id: |id|::Identifier = source_member(3u64, 8u64);
-            let req_id: |id|::Identifier = source_member(10u64, 13u64);
+            let trait_id: |identifiers|::Identifier = source_member(3u64, 8u64);
+            let requirement_id: |identifiers|::Identifier = source_member(10u64, 13u64);
             let binding: |values|::TableRequirementBinding = |values|::TableRequirementBinding {
                 machine_expr: nan_f32,
                 trait_name: trait_id,
-                trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
-                trait_arguments: |rel|::PageHandleSpan { count: 2u32, .. },
-                requirement: req_id
+                trait_lifetime_arguments: |relocation|::PageHandleSpan { .. },
+                trait_arguments: |relocation|::PageHandleSpan { count: 2u32, .. },
+                requirement: requirement_id
             };
-            let bound_handle: |rel|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
+            let bound_handle: |relocation|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
             require_true(bound_handle.arena_index == 3u32 && table.requirement_binding_count == 1u32);
             require_true(|values|::expr_nodes_get(@table, 2u64) in |values|::ExpressionNode::RequirementBinding);
             let loaded: |values|::TableRequirementBinding = |values|::requirement_binding_at(@table, 0u32);
@@ -688,12 +700,12 @@ public machine test_requirement_binding_and_undetermined_nan_twins(
             // handle still fails without publishing a node.
             let next_slot: u64 = table.requirement_bindings.length;
             table.requirement_binding_count = table.requirement_bindings.length as u32;
-            let grown: |rel|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
+            let grown: |relocation|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
             require_true(grown.arena_index == 1 && |values|::expr_payload(@table, 0) == (next_slot as u32));
             require_true(|values|::requirement_binding_at(@table, next_slot as u32).machine_expr.arena_index == 1);
             |values|::rewind(@mutable table, before);
             table.requirement_binding_count = 4294967294u32;
-            let full_handle: |rel|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
+            let full_handle: |relocation|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
             require_true(full_handle.arena_index == 0u32 && table.count == 0u64);
             |values|::expression_table_release(move table);
         }
@@ -704,7 +716,7 @@ public machine test_dispatch_survives_slab_growth_rewind_and_bulk_replacement(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |values|::expression_table_create() {
@@ -713,24 +725,27 @@ public machine test_dispatch_survives_slab_growth_rewind_and_bulk_replacement(
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as initial } -> {
             mutable table: |values|::ExpressionTable = move initial;
-            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 4, span: |rel|::SyntaxSpan { start: 19, end: 23 } };
-            let flag: |rel|::PageHandle = |values|::insert(@mutable table, 7, location, |values|::ExpressionNode::Boolean { value: true });
+            let location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+                source_id: 4,
+                span: |relocation|::SyntaxSpan { start: 19, end: 23 }
+            };
+            let flag: |relocation|::PageHandle = |values|::insert(@mutable table, 7, location, |values|::ExpressionNode::Boolean { value: true });
             require_true(flag.arena_index == 1 && table.dispatch.covered == 1);
             require_true(|values|::expr_kind(@table, 0) == |values|::EXPR_TRUE && |values|::expr_payload(@table, 0) == 0);
             let initial_slots: u64 = table.call_expressions.length;
             require_true(initial_slots == 32);
             table.call_count = (initial_slots -| 1) as u32;
             let call: |values|::TableCallExpression = |values|::TableCallExpression { callee: flag, .. };
-            let last: |rel|::PageHandle = |values|::insert_call(@mutable table, 7, location, call);
+            let last: |relocation|::PageHandle = |values|::insert_call(@mutable table, 7, location, call);
             let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
-            let next: |rel|::PageHandle = |values|::insert_call(@mutable table, 7, location, |values|::TableCallExpression { callee: last,.. });
+            let next: |relocation|::PageHandle = |values|::insert_call(@mutable table, 7, location, |values|::TableCallExpression { callee: last,.. });
             require_true(last.arena_index == 2 && next.arena_index == 3 && table.dispatch.covered == 3);
             require_true(table.call_expressions.length == initial_slots +| 32);
             require_true(|values|::expr_kind(@table, 2) == |values|::EXPR_CALL && |values|::expr_payload(@table, 2) == (initial_slots as u32));
             require_true(|values|::call_at(@table, |values|::expr_payload(@table, 1)).callee.arena_index == 1);
             require_true(|values|::call_at(@table, |values|::expr_payload(@table, 2)).callee.arena_index == 2);
             |values|::rewind(@mutable table, saved);
-            let replacement: |rel|::PageHandle = |values|::insert(@mutable table, 7, location, |values|::ExpressionNode::Boolean { value: false });
+            let replacement: |relocation|::PageHandle = |values|::insert(@mutable table, 7, location, |values|::ExpressionNode::Boolean { value: false });
             require_true(replacement.arena_index == 3 && (table.call_count as u64) == initial_slots);
             require_true(|values|::expr_kind(@table, 2) == |values|::EXPR_FALSE);
             require_true(|values|::expr_spans_get(@table, 2).span.end == 23);

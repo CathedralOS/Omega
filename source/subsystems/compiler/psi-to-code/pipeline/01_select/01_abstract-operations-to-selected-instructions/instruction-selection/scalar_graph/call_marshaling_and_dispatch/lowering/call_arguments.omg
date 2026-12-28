@@ -359,16 +359,16 @@ machine operands_sorted_below_limit_loop(
 machine copy_operand_registers_loop(
     operands: @[|dispatch|::ArgRegPair],
     operand_index: u64,
-    out_registers: @mutable [u64]
+    output_registers: @mutable [u64]
 )
-    requires operand_index <= operands.length && operands.length <= out_registers.length
+    requires operand_index <= operands.length && operands.length <= output_registers.length
     terminates by operands.length - operand_index
 {
     match operand_index >= operands.length {
         true -> {},
         false -> {
-            out_registers[operand_index] = operands[operand_index].vreg;
-            copy_operand_registers_loop(operands, operand_index + 1u64, out_registers)
+            output_registers[operand_index] = operands[operand_index].vreg;
+            copy_operand_registers_loop(operands, operand_index + 1u64, output_registers)
         }
     };
 }

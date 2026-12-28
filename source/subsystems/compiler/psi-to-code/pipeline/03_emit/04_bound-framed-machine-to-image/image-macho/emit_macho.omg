@@ -4,12 +4,12 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // `.data`, `__LINKEDIT`, and live SHA-256 ad-hoc `CodeDirectory` superblob).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/emit_macho.rs` 1:1.
 
-use {omega}/language/core/cryptography/sha256.omg as sha;
-use {backend_target}/target_profile.omg as tp;
+use {omega}/language/core/cryptography/sha256.omg;
+use {backend_target}/target_profile.omg;
 use isa.omg as misa;
-use code_signature.omg as cs;
+use code_signature.omg;
 use plan.omg as mplan;
-use dyld_linking/load_commands.omg as mlc;
+use dyld_linking/load_commands.omg;
 use dyld_linking/rebases.omg as mreb;
 use dyld_linking/imports.omg as mimp;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -41,28 +41,28 @@ public data MachoEmitResult [copy] {
 }
 
 machine write_le_u32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
 ) -> u64
-    requires out.length >= 4u64 && position <= out.length - 4u64
+    requires output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64
     ensures result == position + 4u64
     reaches none
 {
-    |byte_obs|::store_u32_le(out, position, value);
+    |byte_obs|::store_u32_le(output_bytes, position, value);
     position + 4u64
 }
 
 machine write_le_u64(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u64
 ) -> u64
-    requires out.length >= 8u64 && position <= out.length - 8u64
+    requires output_bytes.length >= 8u64 && position <= output_bytes.length - 8u64
     ensures result == position + 8u64
     reaches none
 {
-    |byte_obs|::store_u64_le(out, position, value);
+    |byte_obs|::store_u64_le(output_bytes, position, value);
     position + 8u64
 }
 
@@ -81,23 +81,23 @@ machine copy_slice_at(
     machine loop(
         source: @[u8],
         destination: @mutable [u8],
-        dst_pos: u64,
+        destination_position: u64,
         index: u64
     )
-        requires index <= source.length && dst_pos <= destination.length
+        requires index <= source.length && destination_position <= destination.length
         reaches none
         terminates by source.length - index
     {
-        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && destination_position <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
-                loop (source, destination, dst_pos + 8u64, index + 8u64)
+                |byte_obs|::store_u64_le(destination, destination_position, |byte_obs|::load_u64_le(source, index));
+                loop (source, destination, destination_position + 8u64, index + 8u64)
             },
             false ->
-                match index < source.length && dst_pos < destination.length {
+                match index < source.length && destination_position < destination.length {
                     true -> {
-                        destination[dst_pos] = source[index];
-                        loop (source, destination, dst_pos + 1u64, index + 1u64)
+                        destination[destination_position] = source[index];
+                        loop (source, destination, destination_position + 1u64, index + 1u64)
                     },
                     false -> {}
                 }
@@ -189,21 +189,21 @@ machine strtab_nul_framed(
 // Hashes `out[0..prefix_len]` (while the 16-byte `LC_UUID` payload is zeroed),
 // marks RFC 4122 version 5 and variant 1 bits, and writes the UUID before signing.
 machine patch_derived_macho_uuid(
-    sha_state: @mutable |sha|::Sha256,
-    out: @mutable [u8],
-    prefix_len: u64,
+    sha_state: @mutable |sha256|::Sha256,
+    output_bytes: @mutable [u8],
+    prefix_length: u64,
     uuid_bytes_offset: u64
 ) -> bool8 {
-    let outcome: bool8 = match prefix_len > out.length || out.length < 16u64 || uuid_bytes_offset > out.length - 16u64 {
+    let outcome: bool8 = match prefix_length > output_bytes.length || output_bytes.length < 16u64 || uuid_bytes_offset > output_bytes.length - 16u64 {
         true -> false,
         false -> {
-            let digest: [u8; 32] = |cs|::sha256_bytes(sha_state, @out[0..prefix_len]);
+            let digest: [u8; 32] = |code_signature|::sha256_bytes(sha_state, @output_bytes[0..prefix_length]);
             match sha_state.bad {
                 true -> false,
                 false -> {
-                    _ = copy_slice_at(@digest[0..16], out, uuid_bytes_offset);
-                    out[uuid_bytes_offset + 6u64] = (digest[6] & 0x0fu8) | 0x50u8;
-                    out[uuid_bytes_offset + 8u64] = (digest[8] & 0x3fu8) | 0x80u8;
+                    _ = copy_slice_at(@digest[0..16], output_bytes, uuid_bytes_offset);
+                    output_bytes[uuid_bytes_offset + 6u64] = (digest[6] & 0x0fu8) | 0x50u8;
+                    output_bytes[uuid_bytes_offset + 8u64] = (digest[8] & 0x3fu8) | 0x80u8;
                     true
                 }
             }
@@ -335,16 +335,16 @@ public machine build_macho_symtab(
                                     nsyms: 0u64
                                 },
                             false -> {
-                                let n_sect: u8 = match state.section {
-                                    1u8 -> 1u8,
-                                    2u8 -> 2u8,
-                                    _ -> bss_sect
-                                };
-                                let base: u64 = match state.section {
-                                    1u8 -> text_addr,
-                                    2u8 -> data_addr,
-                                    _ -> bss_addr
-                                };
+                                let n_sect: u8 = match
+                                state.section {
+                                    1u8 -> 1u8, 2u8 -> 2u8, _ -> bss_sect
+                                }
+                                ;
+                                let base: u64 = match
+                                state.section {
+                                    1u8 -> text_addr, 2u8 -> data_addr, _ -> bss_addr
+                                }
+                                ;
                                 match state.offset > 18446744073709551615u64 - base || state.name.len > pool.length || state.name.start > pool.length - state.name.len
                                         || state.name.len > 4096u64 {
                                     true -> SymtabBuildResult {
@@ -384,12 +384,12 @@ public machine build_macho_symtab(
                                                                 },
                                                             false -> {
                                                                 let strx: u32 = spos as u32;
-                                                                let n1: u64 = write_le_u32(nlists, npos, strx);
-                                                                nlists[n1] = 0x0eu8;
-                                                                nlists[n1 + 1u64] = n_sect;
-                                                                nlists[n1 + 2u64] = 0u8;
-                                                                nlists[n1 + 3u64] = 0u8;
-                                                                let n2: u64 = write_le_u64(nlists, n1 + 4u64, n_value);
+                                                                let position_after_strx: u64 = write_le_u32(nlists, npos, strx);
+                                                                nlists[position_after_strx] = 0x0eu8;
+                                                                nlists[position_after_strx + 1u64] = n_sect;
+                                                                nlists[position_after_strx + 2u64] = 0u8;
+                                                                nlists[position_after_strx + 3u64] = 0u8;
+                                                                let position_after_n_value: u64 = write_le_u64(nlists, position_after_strx + 4u64, n_value);
                                                                 loop (
                                                                     pool,
                                                                     symbols,
@@ -400,7 +400,7 @@ public machine build_macho_symtab(
                                                                     nlists,
                                                                     strtab,
                                                                     index + 1u64,
-                                                                    n2,
+                                                                    position_after_n_value,
                                                                     next,
                                                                     nsyms + 1u64
                                                                 )
@@ -458,7 +458,7 @@ machine append_name(
 // the completed prefix with live SHA-256 `CodeDirectory` via `sig_scratch`.
 public machine emit_macho_executable_image(
     runtime: |runtime_imports|::DarwinRuntime,
-    sha_state: @mutable |sha|::Sha256,
+    sha_state: @mutable |sha256|::Sha256,
     sig_scratch: @mutable [u8],
     text_bytes: @[u8],
     data_bytes: @[u8],
@@ -478,19 +478,19 @@ public machine emit_macho_executable_image(
     isa: u8,
     out: @mutable [u8]
 ) -> MachoEmitResult
-    requires text_bytes.length <= |cs|::CODE_LIMIT_U32
-        && data_bytes.length <= |cs|::CODE_LIMIT_U32
-        && bss_size <= |cs|::CODE_LIMIT_U32
+    requires text_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && data_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && bss_size <= |code_signature|::CODE_LIMIT_U32
         && bss_alignment >= 1u64
         && bss_alignment <= 65536u64
-        && rebase_bytes.length <= |cs|::CODE_LIMIT_U32
-        && bind_bytes.length <= |cs|::CODE_LIMIT_U32
-        && symtab_bytes.length <= |cs|::CODE_LIMIT_U32
-        && strtab_bytes.length <= |cs|::CODE_LIMIT_U32
+        && rebase_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && bind_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && symtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && strtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
-        && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
+        && code_sig_identifier.length <= |code_signature|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length
 {
     emit_macho_executable_image_for_platform(
@@ -513,7 +513,7 @@ public machine emit_macho_executable_image(
         nsyms,
         code_sig_identifier,
         isa,
-        |tp|::MACHO_PLATFORM_MACOS,
+        |target_profile|::MACHO_PLATFORM_MACOS,
         out
     )
 }
@@ -522,7 +522,7 @@ public machine emit_macho_executable_image(
 // (`macos`, `ios`, or `ios_simulator`), failing closed on unsupported ISA/platform pairs.
 public machine emit_macho_executable_image_for_platform(
     runtime: |runtime_imports|::DarwinRuntime,
-    sha_state: @mutable |sha|::Sha256,
+    sha_state: @mutable |sha256|::Sha256,
     sig_scratch: @mutable [u8],
     text_bytes: @[u8],
     data_bytes: @[u8],
@@ -543,19 +543,19 @@ public machine emit_macho_executable_image_for_platform(
     macho_platform: u8,
     out: @mutable [u8]
 ) -> MachoEmitResult
-    requires text_bytes.length <= |cs|::CODE_LIMIT_U32
-        && data_bytes.length <= |cs|::CODE_LIMIT_U32
-        && bss_size <= |cs|::CODE_LIMIT_U32
+    requires text_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && data_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && bss_size <= |code_signature|::CODE_LIMIT_U32
         && bss_alignment >= 1u64
         && bss_alignment <= 65536u64
-        && rebase_bytes.length <= |cs|::CODE_LIMIT_U32
-        && bind_bytes.length <= |cs|::CODE_LIMIT_U32
-        && symtab_bytes.length <= |cs|::CODE_LIMIT_U32
-        && strtab_bytes.length <= |cs|::CODE_LIMIT_U32
+        && rebase_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && bind_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && symtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
+        && strtab_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
-        && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
+        && code_sig_identifier.length <= |code_signature|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length
 {
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
@@ -603,9 +603,9 @@ public machine emit_macho_executable_image_for_platform(
                 false -> {
                     let file_size: u64 = position.code_signature_offset + position.code_signature_size;
                     zero_range(out, 0u64, file_size);
-                    let h0: u64 = |mlc|::write_macho_executable_header(out, 0u64, position.command_count as u32, position.sizeofcmds as u32, isa);
-                    let h1: u64 = |mlc|::write_macho_pagezero_segment(out, h0);
-                    let h2: u64 = |mlc|::write_macho_executable_text_segment(
+                    let h0: u64 = |load_commands|::write_macho_executable_header(out, 0u64, position.command_count as u32, position.sizeofcmds as u32, isa);
+                    let h1: u64 = |load_commands|::write_macho_pagezero_segment(out, h0);
+                    let h2: u64 = |load_commands|::write_macho_executable_text_segment(
                         out,
                         h1,
                         position.text_offset,
@@ -615,7 +615,7 @@ public machine emit_macho_executable_image_for_platform(
                     );
                     let h3: u64 = match position.has_data_segment {
                         true ->
-                            |mlc|::write_macho_executable_data_segment(
+                            |load_commands|::write_macho_executable_data_segment(
                                 out,
                                 h2,
                                 position.data_offset,
@@ -627,11 +627,11 @@ public machine emit_macho_executable_image_for_platform(
                             ),
                         false -> h2
                     };
-                    let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3, runtime);
+                    let h4: u64 = |load_commands|::write_macho_load_dylinker_command(out, h3, runtime);
                     let uuid_bytes_offset: u64 = h4 + 8u64;
-                    let h5: u64 = |mlc|::write_macho_uuid_command_zeroed(out, h4);
-                    let h6: u64 = |mlc|::write_macho_executable_build_version_command_for_platform(out, h5, macho_platform);
-                    let h7: u64 = |mlc|::write_macho_main_command(out, h6, position.text_offset + entry_symbol_offset, stack_size);
+                    let h5: u64 = |load_commands|::write_macho_uuid_command_zeroed(out, h4);
+                    let h6: u64 = |load_commands|::write_macho_executable_build_version_command_for_platform(out, h5, macho_platform);
+                    let h7: u64 = |load_commands|::write_macho_main_command(out, h6, position.text_offset + entry_symbol_offset, stack_size);
                     let h8: u64 = write_dylibs(runtime, out, h7, dylib_pool, dylibs, 0u64);
                     match out.length >= 256u64 && h8 <= out.length - 256u64 {
                         false -> MachoEmitResult {
@@ -642,7 +642,7 @@ public machine emit_macho_executable_image_for_platform(
                         true -> {
                             let h9: u64 = match position.has_dyld_info {
                                 true ->
-                                    |mlc|::write_macho_dyld_info_command(
+                                    |load_commands|::write_macho_dyld_info_command(
                                         out,
                                         h8,
                                         position.rebase_offset as u32,
@@ -652,7 +652,7 @@ public machine emit_macho_executable_image_for_platform(
                                     ),
                                 false -> h8
                             };
-                            let h10: u64 = |mlc|::write_macho_linkedit_segment(
+                            let h10: u64 = |load_commands|::write_macho_linkedit_segment(
                                 out,
                                 h9,
                                 position.linkedit_vmaddr,
@@ -660,7 +660,7 @@ public machine emit_macho_executable_image_for_platform(
                                 position.linkedit_filesize,
                                 position.linkedit_vmsize
                             );
-                            let h11: u64 = |mlc|::write_macho_symtab_command(
+                            let h11: u64 = |load_commands|::write_macho_symtab_command(
                                 out,
                                 h10,
                                 position.symtab_offset as u32,
@@ -668,8 +668,8 @@ public machine emit_macho_executable_image_for_platform(
                                 position.strtab_offset as u32,
                                 strtab_bytes.length as u32
                             );
-                            let h12: u64 = |mlc|::write_macho_dysymtab_command(out, h11, nsyms as u32);
-                            let h13: u64 = |mlc|::write_macho_code_signature_command(
+                            let h12: u64 = |load_commands|::write_macho_dysymtab_command(out, h11, nsyms as u32);
+                            let h13: u64 = |load_commands|::write_macho_code_signature_command(
                                 out,
                                 h12,
                                 position.code_signature_offset as u32,
@@ -709,7 +709,7 @@ public machine emit_macho_executable_image_for_platform(
                                                 plan: position
                                             },
                                         true -> {
-                                            let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
+                                            let sig_written: u64 = |code_signature|::write_ad_hoc_code_signature(
                                                 sha_state,
                                                 @out[0..position.code_signature_offset],
                                                 position.text_file_size,
@@ -804,14 +804,14 @@ public machine emit_macho_executable_image_for_platform(
 
     machine write_dylibs(
         runtime: |runtime_imports|::DarwinRuntime,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         pool: @[u8],
         dylibs: @[|mimp|::TextSpan],
         index: u64
     ) -> u64
-        requires position <= out.length && index <= dylibs.length
-        ensures result <= out.length
+        requires position <= output_bytes.length && index <= dylibs.length
+        ensures result <= output_bytes.length
         reaches none
         terminates by dylibs.length - index
     {
@@ -820,12 +820,12 @@ public machine emit_macho_executable_image_for_platform(
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
                 match sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
-                    false -> out.length,
+                    false -> output_bytes.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];
-                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(runtime, path);
-                        let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, position, path, meta);
-                        write_dylibs(runtime, out, next_pos, pool, dylibs, index + 1u64)
+                        let meta: |load_commands|::MachoDylibMeta = |load_commands|::macho_dylib_meta_for_install_name(runtime, path);
+                        let next_position: u64 = |load_commands|::write_macho_load_dylib_command(output_bytes, position, path, meta);
+                        write_dylibs(runtime, output_bytes, next_position, pool, dylibs, index + 1u64)
                     }
                 }
             }

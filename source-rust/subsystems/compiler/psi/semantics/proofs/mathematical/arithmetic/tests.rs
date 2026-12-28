@@ -227,13 +227,13 @@ fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
         .expect("emit full integer theory");
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature(&mut arena, &declarations, &mut budget).expect("valid theory");
-    let ctx = Context::empty().with_signature(signature);
+    let context = Context::empty().with_signature(signature);
 
     // Negative twin 1: reversed multiply order `a * c <= a * b` from `0 <= a` and `b <= c`
-    let (bad_mul_term, bad_mul_ty) = {
+    let (bad_mul_term, bad_mul_type) = {
         let b = Builder::new(&mut arena);
         let i = b.c0(c.int);
-        let ty = b.pi("a", i, |b| {
+        let type_term = b.pi("a", i, |b| {
             b.pi("x", i, |b| {
                 b.pi("y", i, |b| {
                     let a = b.var("a");
@@ -251,15 +251,24 @@ fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
             })
         });
         let term = b.c0(m.int_mul_le_mono_left);
-        (term, ty)
+        (term, type_term)
     };
-    assert!(check_type(&mut arena, &ctx, bad_mul_term, bad_mul_ty, &mut budget).is_err());
+    assert!(
+        check_type(
+            &mut arena,
+            &context,
+            bad_mul_term,
+            bad_mul_type,
+            &mut budget
+        )
+        .is_err()
+    );
 
     // Negative twin 2: reversed pow2 order `pow2 y <= pow2 x` from `0 <= x` and `x <= y`
     let (bad_pow2_term, bad_pow2_ty) = {
         let b = Builder::new(&mut arena);
         let i = b.c0(c.int);
-        let ty = b.pi("x", i, |b| {
+        let type_term = b.pi("x", i, |b| {
             b.pi("y", i, |b| {
                 let x = b.var("x");
                 let y = b.var("y");
@@ -274,9 +283,18 @@ fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
             })
         });
         let term = b.c0(p.int_pow2_mono);
-        (term, ty)
+        (term, type_term)
     };
-    assert!(check_type(&mut arena, &ctx, bad_pow2_term, bad_pow2_ty, &mut budget).is_err());
+    assert!(
+        check_type(
+            &mut arena,
+            &context,
+            bad_pow2_term,
+            bad_pow2_ty,
+            &mut budget
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -292,9 +310,9 @@ fn ieee_order_laws_check_without_assumptions() {
         "IeeeOrderLaws must introduce zero kernel assumptions"
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let sig = check_signature(&mut arena, &decls, &mut budget)
+    let signature = check_signature(&mut arena, &decls, &mut budget)
         .expect("IeeeOrderLaws signature checks cleanly");
-    for decl in [
+    for declaration in [
         ieee.ieee_eq_sym_eq,
         ieee.ieee_eq_sym,
         ieee.ieee_eq_trans,
@@ -306,7 +324,7 @@ fn ieee_order_laws_check_without_assumptions() {
         ieee.ieee_le_lt_trans,
         ieee.ieee_eq_nonzero_finite_to_id,
     ] {
-        assert!(sig.get(decl).is_some());
+        assert!(signature.get(declaration).is_some());
     }
 }
 
@@ -329,7 +347,7 @@ fn binary_ops_order_and_arith_check_without_assumptions_and_compute_53bit_within
         "Binary theory must introduce zero kernel assumptions"
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+    let signature = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
         panic!(
             "Binary theory decl {} (pos_ne_zero={} neg_ne_zero={} pos_succ={} pos_add_pair={} pos_sub_pair={} pos_sub_add_cancel={} int_to_bin={} int_to_bin_double={} int_to_bin_odd={} int_to_bin_neg={} int_to_bin_bin_to_int={}) failed: {:?}\ndecl: {:?}",
             e.declaration,
@@ -355,7 +373,7 @@ fn binary_ops_order_and_arith_check_without_assumptions_and_compute_53bit_within
         "sig_steps={sig_steps}"
     );
 
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
     let check_eq =
         |arena: &mut TermArena, ty_decl: u32, lhs: TermHandle, rhs: TermHandle, label: &str| {
             let ty = arena.insert(Term::Constant {
@@ -369,7 +387,7 @@ fn binary_ops_order_and_arith_check_without_assumptions_and_compute_53bit_within
             });
             let proof = arena.insert(Term::Refl { ty, value: rhs });
             let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
-            check_type(arena, &ctx, proof, eq_ty, &mut b)
+            check_type(arena, &context, proof, eq_ty, &mut b)
                 .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
             let used = DEFAULT_CONVERSION_STEPS - b.remaining();
             eprintln!("{label}: {used} steps");
@@ -524,7 +542,7 @@ fn ieee_basic_ops_and_narrow_widen_32_check_without_assumptions() {
         "IeeeBasicOps + IeeeNarrowWidenLaw must introduce zero kernel assumptions"
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+    let signature = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
         panic!(
             "IeeeBasicOps decl {} (total={}, widen={}, narrow={}, narrow_widen={}) failed: {:?}\ndecl: {:?}",
             e.declaration,
@@ -541,9 +559,9 @@ fn ieee_basic_ops_and_narrow_widen_32_check_without_assumptions() {
         "IeeeBasicOps+Law decls={} sig_steps={sig_steps}",
         decls.len()
     );
-    assert!(sig.get(law.ieee_narrow_widen_32).is_some());
+    assert!(signature.get(law.ieee_narrow_widen_32).is_some());
 
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
     let check_eq = |arena: &mut TermArena, lhs: TermHandle, rhs: TermHandle, label: &str| {
         let ty = arena.insert(Term::Constant {
             declaration: ieee.ieee_meaning,
@@ -556,7 +574,7 @@ fn ieee_basic_ops_and_narrow_widen_32_check_without_assumptions() {
         });
         let proof = arena.insert(Term::Refl { ty, value: rhs });
         let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
-        check_type(arena, &ctx, proof, eq_ty, &mut b)
+        check_type(arena, &context, proof, eq_ty, &mut b)
             .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
         let used = DEFAULT_CONVERSION_STEPS - b.remaining();
         eprintln!("{label}: {used} steps");
@@ -668,7 +686,7 @@ fn ieee_arith_ops_check_without_assumptions_and_match_ieee754() {
         "IeeeArithOps must introduce zero kernel assumptions"
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+    let signature = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
         panic!(
             "IeeeArithOps decl {} (total={}, round={}, add={}, sub={}, mul={}, fma={}, from_int={}) failed: {:?}\ndecl: {:?}",
             e.declaration,
@@ -690,7 +708,7 @@ fn ieee_arith_ops_check_without_assumptions_and_match_ieee754() {
         "sig_steps={sig_steps}"
     );
 
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
     let c = |arena: &mut TermArena, decl: u32| {
         arena.insert(Term::Constant {
             declaration: decl,
@@ -709,7 +727,7 @@ fn ieee_arith_ops_check_without_assumptions_and_match_ieee754() {
         });
         let proof = arena.insert(Term::Refl { ty, value: rhs });
         let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
-        check_type(arena, &ctx, proof, eq_ty, &mut b)
+        check_type(arena, &context, proof, eq_ty, &mut b)
             .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
         let used = DEFAULT_CONVERSION_STEPS - b.remaining();
         eprintln!("{label}: {used} steps");
@@ -916,7 +934,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
         "IeeeDivSqrtOps must introduce zero kernel assumptions"
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+    let signature = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
         let extra = if let crate::typing::CoreError::ArgumentTypeMismatch { expected, actual }
         | crate::typing::CoreError::TypeMismatch { expected, actual } = e.error
         {
@@ -951,7 +969,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
         "sig_steps={sig_steps}"
     );
 
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
     let c = |arena: &mut TermArena, decl: u32| {
         arena.insert(Term::Constant {
             declaration: decl,
@@ -973,7 +991,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
             right: rhs,
         });
         let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
-        check_type(arena, &ctx, proof, eq_ty, &mut b)
+        check_type(arena, &context, proof, eq_ty, &mut b)
             .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
         let used = DEFAULT_CONVERSION_STEPS - b.remaining();
         eprintln!("{label}: {used} steps");
@@ -989,7 +1007,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
     let m_ty = c(&mut arena, ieee.ieee_meaning);
     let bi_ty = c(&mut arena, bin.bin_int);
     let p_ty = c(&mut arena, bin.bin_pos);
-    let two_ty = arena.insert(Term::Two);
+    let two_type = arena.insert(Term::Two);
     let t0 = arena.insert(Term::TwoZero);
     let t1 = arena.insert(Term::TwoOne);
 
@@ -1067,7 +1085,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     b.app2(bds.bin_div_rem_mk, bpos_q, r_t),
                 ],
             );
-            let step1 = b.apps(
+            let multi_argument_application_1 = b.apps(
                 b.c0(ids.ieee_div_fin_eq),
                 &[
                     f64_c,
@@ -1084,17 +1102,24 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     neg_t,
                     b.refl(bi_ty, bpos_m1),
                     b.refl(bi_ty, bpos_m2),
-                    b.refl(two_ty, neg_t),
+                    b.refl(two_type, neg_t),
                     b.refl(p_ty, num_t),
                     b.refl(p_ty, sig2_t),
                     b.refl(bi_ty, exp_q_t),
                     b.refl(bi_ty, bpos_num),
-                    b.refl(two_ty, t1),
-                    b.refl(two_ty, t1),
+                    b.refl(two_type, t1),
+                    b.refl(two_type, t1),
                 ],
             );
             let lhs = b.apps(div_c, &[f64_c, dir_c, ta, tb]);
-            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            let proof = b.trans(
+                m_ty,
+                lhs,
+                mid,
+                te,
+                multi_argument_application_1,
+                b.refl(m_ty, te),
+            );
             (lhs, proof)
         };
         check_proof(&mut arena, lhs, te, proof, label);
@@ -1119,13 +1144,13 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
 
     // 3. Witness-verified finite positive sqrt (f64 & f32!)
     let mut prove_sqrt_f64 = |dir_c: TermHandle, a: f64, expected: f64, label: &str| {
-        let (_neg, mag, sig, exp) = decode_f64_fin(a);
-        let bl = bit_len_u128(sig);
+        let (_neg, mag, signature, exp) = decode_f64_fin(a);
+        let bl = bit_len_u128(signature);
         let mut sh = 108 - bl;
         if (sh as i64 & 1) != (exp & 1) {
             sh += 1;
         }
-        let rad = sig << sh;
+        let rad = signature << sh;
         let half_exp = (exp - sh as i64) / 2;
         let (s, r) = isqrt_u128(rad);
 
@@ -1156,7 +1181,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     b.app2(bds.bin_div_rem_mk, bpos_s, r_t),
                 ],
             );
-            let step1 = b.apps(
+            let multi_argument_application_1 = b.apps(
                 b.c0(ids.ieee_sqrt_fin_eq),
                 &[
                     f64_c,
@@ -1169,12 +1194,19 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     b.refl(p_ty, rad_t),
                     b.refl(bi_ty, he_t),
                     b.refl(bi_ty, bpos_rad),
-                    b.refl(two_ty, t1),
-                    b.refl(two_ty, t1),
+                    b.refl(two_type, t1),
+                    b.refl(two_type, t1),
                 ],
             );
             let lhs = b.apps(sqrt_c, &[f64_c, dir_c, ta]);
-            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            let proof = b.trans(
+                m_ty,
+                lhs,
+                mid,
+                te,
+                multi_argument_application_1,
+                b.refl(m_ty, te),
+            );
             (lhs, proof)
         };
         check_proof(&mut arena, lhs, te, proof, label);
@@ -1199,13 +1231,13 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
     {
         let a = 2.0f32;
         let expected = a.sqrt();
-        let (_neg, mag, sig, exp) = decode_f32_fin(a);
-        let bl = bit_len_u128(sig);
+        let (_neg, mag, signature, exp) = decode_f32_fin(a);
+        let bl = bit_len_u128(signature);
         let mut sh = 50 - bl;
         if (sh as i64 & 1) != (exp & 1) {
             sh += 1;
         }
-        let rad = sig << sh;
+        let rad = signature << sh;
         let half_exp = (exp - sh as i64) / 2;
         let (s, r) = isqrt_u128(rad);
         let ta = f32_to_ieee_term(&mut arena, bin, ieee, a);
@@ -1234,7 +1266,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     b.app2(bds.bin_div_rem_mk, bpos_s, r_t),
                 ],
             );
-            let step1 = b.apps(
+            let multi_argument_application_1 = b.apps(
                 b.c0(ids.ieee_sqrt_fin_eq),
                 &[
                     f32_c,
@@ -1247,12 +1279,19 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
                     b.refl(p_ty, rad_t),
                     b.refl(bi_ty, he_t),
                     b.refl(bi_ty, bpos_rad),
-                    b.refl(two_ty, t1),
-                    b.refl(two_ty, t1),
+                    b.refl(two_type, t1),
+                    b.refl(two_type, t1),
                 ],
             );
             let lhs = b.apps(sqrt_c, &[f32_c, rne, ta]);
-            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            let proof = b.trans(
+                m_ty,
+                lhs,
+                mid,
+                te,
+                multi_argument_application_1,
+                b.refl(m_ty, te),
+            );
             (lhs, proof)
         };
         check_proof(&mut arena, lhs, te, proof, "f32 sqrt RNE(2.0)");
@@ -1431,7 +1470,7 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
     let core = theory.core().expect("core emitted");
     let order = theory.order.expect("order emitted");
 
-    let int_ty = arena.insert(Term::Constant {
+    let integer_type = arena.insert(Term::Constant {
         declaration: core.int,
         levels: Vec::new(),
     });
@@ -1472,7 +1511,7 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
 
     // Tail assumption referenced through a tail definition must be counted exactly.
     let x_pos = u32::try_from(decls.len()).unwrap();
-    decls.push(Declaration::assumption(0, int_ty));
+    decls.push(Declaration::assumption(0, integer_type));
     let x_ref = arena.insert(Term::Constant {
         declaration: x_pos,
         levels: Vec::new(),
@@ -1503,7 +1542,7 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
     // Negative: replacing a prefix declaration with an assumption must fall back
     // and count the prefix assumption instead of trusting the prefix shortcut.
     let mut tampered = zero_evidence.clone();
-    tampered.signature[core.int_zero as usize] = Declaration::assumption(0, int_ty);
+    tampered.signature[core.int_zero as usize] = Declaration::assumption(0, integer_type);
     assert_eq!(
         prefix.proof_evidence_assumption_closure_count(&arena, &tampered),
         1
@@ -1533,7 +1572,7 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     let (core, order) = theory
         .ensure_order_laws(&mut arena, &mut decls)
         .expect("standard prefix includes order laws");
-    let int_ty = arena.insert(Term::Constant {
+    let integer_type = arena.insert(Term::Constant {
         declaration: core.int,
         levels: Vec::new(),
     });
@@ -1559,7 +1598,7 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
             argument: cur,
         });
         let pos = u32::try_from(decls.len()).unwrap();
-        decls.push(Declaration::definition(0, int_ty, body));
+        decls.push(Declaration::definition(0, integer_type, body));
         cur = arena.insert(Term::Constant {
             declaration: pos,
             levels: Vec::new(),
@@ -1585,7 +1624,7 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     // Negative twin 1: ill-typed delta definition body must be refused.
     let mut bad_def_decls = decls.clone();
     let two_zero = arena.insert(Term::TwoZero);
-    bad_def_decls.push(Declaration::definition(0, int_ty, two_zero));
+    bad_def_decls.push(Declaration::definition(0, integer_type, two_zero));
     let bad_def_evidence = crate::MathematicalProofEvidence::with_signature(
         bad_def_decls,
         Vec::new(),
@@ -1632,7 +1671,7 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
         domain: tz,
         codomain: tz,
     });
-    let unchecked_sig = crate::Signature::from_declarations(vec![
+    let unchecked_signature = crate::Signature::from_declarations(vec![
         Declaration::assumption(0, bogus_pi),
         Declaration::assumption(0, tz),
     ]);
@@ -1649,16 +1688,16 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
         argument: x,
     });
     let two = raw_arena.insert(Term::Two);
-    let err = crate::signature::extend_signature(
+    let error = crate::signature::extend_signature(
         &mut raw_arena,
-        &unchecked_sig,
+        &unchecked_signature,
         &[Declaration::definition(0, two, app)],
         &mut Budget::default(),
     )
     .expect_err("unchecked Signature::from_declarations must still check domain sort");
     assert!(
-        matches!(err.error, crate::CoreError::NotASort { .. }),
+        matches!(error.error, crate::CoreError::NotASort { .. }),
         "expected NotASort on bogus Pi domain, got {:?}",
-        err.error
+        error.error
     );
 }

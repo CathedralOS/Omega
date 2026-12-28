@@ -488,11 +488,11 @@ impl<'input> ResolvedTraits<'input> {
 pub(super) fn validate_call_static_binder_contracts(
     traits: ResolvedTraits<'_>,
     prepared: &PreparedSideTable,
-    caller_type_params: &[TypeParameter],
-    active_spec_args: &[u32],
+    caller_type_parameters: &[TypeParameter],
+    active_spec_arguments: &[u32],
     callee_machine: &Machine,
     callee_symbol: u32,
-    static_args: &[StaticMachineArgument],
+    static_arguments: &[StaticMachineArgument],
 ) -> Option<PrepareRefusalKind> {
     let syntax = traits.syntax;
     let parameters = syntax.items.type_parameters(callee_machine.type_parameters);
@@ -535,7 +535,7 @@ pub(super) fn validate_call_static_binder_contracts(
                     syntax.items.state_signature(signature).name.as_str(syntax) == member
                 })
     };
-    for (parameter, argument) in parameters.iter().zip(static_args) {
+    for (parameter, argument) in parameters.iter().zip(static_arguments) {
         if let Some((owner, member)) = traits.requirement(parameter)
             && argument.type_reference.is_valid()
             && let TypeReferenceNode::ConstExpression(expr) = syntax
@@ -560,14 +560,14 @@ pub(super) fn validate_call_static_binder_contracts(
             }
             continue;
         };
-        let forwarded_pos = caller_type_params.iter().position(|candidate| {
+        let forwarded_pos = caller_type_parameters.iter().position(|candidate| {
             traits
                 .resolved
                 .parameter_symbol(candidate.name.source_span())
                 == Some(selected)
         });
         let forwarded =
-            forwarded_pos.and_then(|param_position| caller_type_params.get(param_position));
+            forwarded_pos.and_then(|param_position| caller_type_parameters.get(param_position));
         if let Some((owner, member)) = traits.requirement(parameter) {
             let valid = if let Some(binder) = forwarded {
                 traits
@@ -576,7 +576,9 @@ pub(super) fn validate_call_static_binder_contracts(
                         method == member && traits.satisfies(contract, owner)
                     })
                     || forwarded_pos
-                        .and_then(|param_position| active_spec_args.get(param_position).copied())
+                        .and_then(|param_position| {
+                            active_spec_arguments.get(param_position).copied()
+                        })
                         .is_some_and(|raw| encoded_binding_satisfies(raw, owner, member))
             } else if let Some(const_binding_expr) =
                 traits.declarations.requirement_binding(syntax, selected)
@@ -649,7 +651,7 @@ pub(super) fn validate_call_static_binder_contracts(
             return Some(PrepareRefusalKind::ConformanceMismatch);
         }
     }
-    validate_reflection_visitor_field_contracts(traits, callee_symbol, static_args)
+    validate_reflection_visitor_field_contracts(traits, callee_symbol, static_arguments)
 }
 
 /// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
@@ -660,7 +662,7 @@ pub(super) fn seed_reflection_visitor_specializations(
     callee_symbol: u32,
     expression_slot: u32,
     subject_type: Option<u32>,
-    explicit_static_args: &[StaticMachineArgument],
+    explicit_static_arguments: &[StaticMachineArgument],
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
     visitors: &mut Vec<SpecId>,
@@ -685,7 +687,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         resolved,
         declarations: index,
     };
-    let Some(subject_data) = explicit_static_args
+    let Some(subject_data) = explicit_static_arguments
         .first()
         .and_then(|argument| traits.subject_data(argument))
     else {
@@ -764,7 +766,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         let Some(field_ty) = typed.type_reference_type(field_slot) else {
             return false;
         };
-        let visitor_args = match visitor_template.generic_param_count {
+        let visitor_arguments = match visitor_template.generic_param_count {
             0 => None,
             1 => Some(substitute_type_id(field_ty, typed, subject_arguments)),
             _ => return false,
@@ -774,7 +776,7 @@ pub(super) fn seed_reflection_visitor_specializations(
             visitor_template.symbol_id,
             visitor_template.declaration_index,
             visitor_template.is_nested,
-            visitor_args.as_slice(),
+            visitor_arguments.as_slice(),
             0,
             0,
         ) {
@@ -799,7 +801,7 @@ pub(super) fn seed_reflection_visitor_specializations(
 pub(super) fn validate_reflection_visitor_field_contracts(
     traits: ResolvedTraits<'_>,
     callee_symbol: u32,
-    static_args: &[StaticMachineArgument],
+    static_arguments: &[StaticMachineArgument],
 ) -> Option<PrepareRefusalKind> {
     let syntax = traits.syntax;
     use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
@@ -808,10 +810,10 @@ pub(super) fn validate_reflection_visitor_field_contracts(
         Some(Intrinsic::VisitRuntimeFields | Intrinsic::VisitRuntimeFieldsMut) => false,
         _ => return None,
     };
-    let subject_data = traits.subject_data(static_args.first()?)?;
+    let subject_data = traits.subject_data(static_arguments.first()?)?;
     let selected = traits
         .resolved
-        .static_argument_symbol(traits.dense_index, static_args.get(1)?)?;
+        .static_argument_symbol(traits.dense_index, static_arguments.get(1)?)?;
     let machine = traits
         .resolved
         .selected_machine(selected)
@@ -888,7 +890,7 @@ pub(super) fn written_type_head_name(
 pub(super) fn eval_type_param_requires_expr(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    param_name: &str,
+    parameter_name: &str,
     actual_type_name: &str,
     depth: usize,
 ) -> Option<bool> {
@@ -901,14 +903,14 @@ pub(super) fn eval_type_param_requires_expr(
                 let left = eval_type_param_requires_expr(
                     syntax,
                     binary.left,
-                    param_name,
+                    parameter_name,
                     actual_type_name,
                     depth + 1,
                 );
                 let right = eval_type_param_requires_expr(
                     syntax,
                     binary.right,
-                    param_name,
+                    parameter_name,
                     actual_type_name,
                     depth + 1,
                 );
@@ -922,14 +924,14 @@ pub(super) fn eval_type_param_requires_expr(
                 let left = eval_type_param_requires_expr(
                     syntax,
                     binary.left,
-                    param_name,
+                    parameter_name,
                     actual_type_name,
                     depth + 1,
                 );
                 let right = eval_type_param_requires_expr(
                     syntax,
                     binary.right,
-                    param_name,
+                    parameter_name,
                     actual_type_name,
                     depth + 1,
                 );
@@ -940,12 +942,12 @@ pub(super) fn eval_type_param_requires_expr(
                 }
             }
             BinaryOperator::Equal | BinaryOperator::NotEqual => {
-                let lhs = simple_expr_name(syntax, binary.left)?;
-                let rhs = simple_expr_name(syntax, binary.right)?;
-                let eq = if lhs == param_name {
-                    actual_type_name == rhs
-                } else if rhs == param_name {
-                    actual_type_name == lhs
+                let left_operand = simple_expr_name(syntax, binary.left)?;
+                let right_operand = simple_expr_name(syntax, binary.right)?;
+                let eq = if left_operand == parameter_name {
+                    actual_type_name == right_operand
+                } else if right_operand == parameter_name {
+                    actual_type_name == left_operand
                 } else {
                     return None;
                 };
@@ -974,7 +976,7 @@ pub(super) fn eval_type_param_requires_expr(
             eval_type_param_requires_expr(
                 syntax,
                 unary.operand,
-                param_name,
+                parameter_name,
                 actual_type_name,
                 depth + 1,
             )

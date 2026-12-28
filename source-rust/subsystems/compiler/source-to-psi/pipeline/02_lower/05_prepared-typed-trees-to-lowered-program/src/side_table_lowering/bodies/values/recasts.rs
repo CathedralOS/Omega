@@ -278,13 +278,13 @@ impl BodyLowerer<'_, '_> {
             else {
                 unreachable!("matched CollectionView above");
             };
-            let start_expr = start
+            let start_expression = start
                 .map(std::sync::Arc::unwrap_or_clone)
                 .unwrap_or_else(|| literal(0));
-            let end_expr = end
+            let end_expression = end
                 .map(std::sync::Arc::unwrap_or_clone)
                 .unwrap_or_else(|| literal(length));
-            let borrow_window = match (&start_expr.kind, &end_expr.kind) {
+            let borrow_window = match (&start_expression.kind, &end_expression.kind) {
                 (
                     ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(first)),
                     ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(last)),
@@ -328,8 +328,8 @@ impl BodyLowerer<'_, '_> {
                         ));
                     }
                     crate::body::BorrowWindow::Runtime {
-                        start: std::sync::Arc::new(start_expr),
-                        end: std::sync::Arc::new(end_expr),
+                        start: std::sync::Arc::new(start_expression),
+                        end: std::sync::Arc::new(end_expression),
                     }
                 }
             };

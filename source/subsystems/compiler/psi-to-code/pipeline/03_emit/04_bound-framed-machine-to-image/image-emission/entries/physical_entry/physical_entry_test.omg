@@ -14,11 +14,11 @@ public machine run_physical_entry_test<const Test: PhysicalEntryTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -125,13 +125,13 @@ public machine test_installed_cpu_scope_coverage()
             owner_and_protocol_valid: true
         }
     ];
-    let ok_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_ok[..]);
-    assert_true(ok_res.status == |pe|::STATUS_OK && ok_res.requirement == |pe|::CPU_X86_LONG_MODE_CPL0_WITHOUT_CET);
+    let success_result: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_ok[..]);
+    assert_true(success_result.status == |pe|::STATUS_OK && success_result.requirement == |pe|::CPU_X86_LONG_MODE_CPL0_WITHOUT_CET);
 
     // Empty scopes require no CPU requirement even on non-x86_64.
     let empty_scopes: [|pe|::ScopePair; 0] = [];
-    let empty_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(false, @empty_scopes[..], @entries_ok[..]);
-    assert_true(empty_res.status == |pe|::STATUS_OK && empty_res.requirement == |pe|::CPU_NONE);
+    let empty_result: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(false, @empty_scopes[..], @entries_ok[..]);
+    assert_true(empty_result.status == |pe|::STATUS_OK && empty_result.requirement == |pe|::CPU_NONE);
 
     // Non-x86_64 with non-empty scopes rejects.
     let non_x86: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(false, @scopes[..], @entries_ok[..]);
@@ -152,8 +152,8 @@ public machine test_installed_cpu_scope_coverage()
             owner_and_protocol_valid: true
         }
     ];
-    let miss_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_missing[..]);
-    assert_true(miss_res.status == |pe|::ERR_MISSING_TRANSITION);
+    let miss_result: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_missing[..]);
+    assert_true(miss_result.status == |pe|::ERR_MISSING_TRANSITION);
 
     // Invalid protocol on a matched scope rejects even if another entry matched earlier.
     let entries_bad_proto: [|pe|::InstalledInterruptEntry; 2] = [
@@ -170,8 +170,8 @@ public machine test_installed_cpu_scope_coverage()
             owner_and_protocol_valid: false
         }
     ];
-    let proto_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_bad_proto[..]);
-    assert_true(proto_res.status == |pe|::ERR_INVALID_TRANSITION_PROTOCOL);
+    let proto_result: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_bad_proto[..]);
+    assert_true(proto_result.status == |pe|::ERR_INVALID_TRANSITION_PROTOCOL);
 
     // Unsorted or duplicate scopes fail closed with ERR_INVALID_SCOPES.
     let unsorted_scopes: [|pe|::ScopePair; 2] = [
@@ -188,6 +188,6 @@ public machine test_installed_cpu_scope_coverage()
 
     // More than 64 scopes fail closed upfront with ERR_OVERFLOW.
     mutable too_many_scopes: [|pe|::ScopePair; 65];
-    let overflow_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @too_many_scopes[..], @entries_ok[..]);
-    assert_true(overflow_res.status == |pe|::ERR_OVERFLOW);
+    let overflow_result: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @too_many_scopes[..], @entries_ok[..]);
+    assert_true(overflow_result.status == |pe|::ERR_OVERFLOW);
 }

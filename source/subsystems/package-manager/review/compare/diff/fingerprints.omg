@@ -2,8 +2,8 @@
 // occurrence contexts, source replacements, and issuer provenance.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/fingerprints.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use diff/merge.omg as mrg;
+use {wire}/hashes/digest_encoder.omg;
+use diff/merge.omg;
 
 public const SITE_ROOT: u8 = 0u8;
 public const SITE_DEPENDENCY: u8 = 1u8;
@@ -20,14 +20,14 @@ public const SOURCE_REPLACEMENT_VERSION: u16 = 1u16;
 
 machine write_range(
     text_pool: @[u8],
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     start: u64,
     length: u64
 ) -> bool8 {
     let outcome: bool8 = match start <= text_pool.length && length <= text_pool.length - start {
         false -> false,
         true -> {
-            |dde|::dde_bytes(enc, @text_pool[start..start + length]);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, @text_pool[start..start + length]);
             true
         }
     };
@@ -36,20 +36,20 @@ machine write_range(
 
 machine write_checked_context(
     text_pool: @[u8],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    context: @|mrg|::CheckedContextSummary
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    context: @|merge|::CheckedContextSummary
 ) -> bool8 {
-    |dde|::dde_bool(enc, context.present);
+    |digest_encoder|::dde_bool(domain_digest_encoder, context.present);
     let outcome: bool8 = match context.present {
         false -> true,
         true -> {
-            |dde|::dde_bool(enc, context.purpose != |mrg|::PURPOSE_PRODUCT);
-            match write_range(text_pool, enc, context.target_start, context.target_len) {
+            |digest_encoder|::dde_bool(domain_digest_encoder, context.purpose != |merge|::PURPOSE_PRODUCT);
+            match write_range(text_pool, domain_digest_encoder, context.target_start, context.target_len) {
                 false -> false,
                 true -> {
-                    |dde|::dde_bool(enc, context.has_build_profile);
+                    |digest_encoder|::dde_bool(domain_digest_encoder, context.has_build_profile);
                     match context.has_build_profile {
-                        true -> write_range(text_pool, enc, context.build_profile_start, context.build_profile_len),
+                        true -> write_range(text_pool, domain_digest_encoder, context.build_profile_start, context.build_profile_len),
                         false -> true
                     }
                 }
@@ -61,45 +61,45 @@ machine write_checked_context(
 
 machine write_acceptance_row(
     text_pool: @[u8],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    row: @|mrg|::AcceptanceRowRecord
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    row: @|merge|::AcceptanceRowRecord
 ) -> bool8 {
-    |dde|::dde_byte(enc, row.kind_tag);
-    let key_ok: bool8 = write_range(text_pool, enc, row.key_start, row.key_len);
-    let bytes_ok: bool8 = write_range(text_pool, enc, row.canonical_bytes_start, row.canonical_bytes_len);
-    let text_ok: bool8 = write_range(text_pool, enc, row.canonical_text_start, row.canonical_text_len);
-    |dde|::dde_bool(enc, row.initial_requires_decision);
-    |dde|::dde_bool(enc, row.update_requires_decision);
-    |dde|::dde_bool(enc, row.audit_recommended_when_present);
-    |dde|::dde_bool(enc, row.audit_recommended_on_change);
+    |digest_encoder|::dde_byte(domain_digest_encoder, row.kind_tag);
+    let key_ok: bool8 = write_range(text_pool, domain_digest_encoder, row.key_start, row.key_len);
+    let bytes_ok: bool8 = write_range(text_pool, domain_digest_encoder, row.canonical_bytes_start, row.canonical_bytes_len);
+    let text_ok: bool8 = write_range(text_pool, domain_digest_encoder, row.canonical_text_start, row.canonical_text_len);
+    |digest_encoder|::dde_bool(domain_digest_encoder, row.initial_requires_decision);
+    |digest_encoder|::dde_bool(domain_digest_encoder, row.update_requires_decision);
+    |digest_encoder|::dde_bool(domain_digest_encoder, row.audit_recommended_when_present);
+    |digest_encoder|::dde_bool(domain_digest_encoder, row.audit_recommended_on_change);
     key_ok && bytes_ok && text_ok
 }
 
 // Mirrors `fingerprints.rs::context`: initializes the comparison context hasher
 // with domain tag, version, row schema version, optional baseline bytes, and candidate bytes.
 public machine init_comparison_context(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     policy_row_version: u16,
     has_accepted: bool8,
     accepted_source_bytes: @[u8],
     candidate_source_bytes: @[u8]
 ) {
     mutable empty_domain: [u8; 0];
-    |dde|::dde_init(enc, @empty_domain[..]);
-    |dde|::dde_bytes(enc, @DOMAIN_COMPARISON_CONTEXT[..]);
-    |dde|::dde_u16(enc, COMPARISON_CONTEXT_VERSION);
-    |dde|::dde_u16(enc, policy_row_version);
-    |dde|::dde_bool(enc, has_accepted);
+    |digest_encoder|::dde_init(domain_digest_encoder, @empty_domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @DOMAIN_COMPARISON_CONTEXT[..]);
+    |digest_encoder|::dde_u16(domain_digest_encoder, COMPARISON_CONTEXT_VERSION);
+    |digest_encoder|::dde_u16(domain_digest_encoder, policy_row_version);
+    |digest_encoder|::dde_bool(domain_digest_encoder, has_accepted);
     match has_accepted {
-        true -> |dde|::dde_bytes(enc, accepted_source_bytes),
+        true -> |digest_encoder|::dde_bytes(domain_digest_encoder, accepted_source_bytes),
         _ -> {}
     };
-    |dde|::dde_bytes(enc, candidate_source_bytes);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, candidate_source_bytes);
 }
 
 // Mirrors `fingerprints.rs::source_replacement`.
 public machine source_replacement_fingerprint(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     context_fp: @[u8; 32],
     site_kind: u8,
     requester_digest: @[u8; 32],
@@ -109,30 +109,30 @@ public machine source_replacement_fingerprint(
     candidate_digest: @[u8; 32]
 ) -> [u8; 32] {
     mutable empty_domain: [u8; 0];
-    |dde|::dde_init(enc, @empty_domain[..]);
-    |dde|::dde_bytes(enc, @DOMAIN_SOURCE_REPLACEMENT[..]);
-    |dde|::dde_u16(enc, SOURCE_REPLACEMENT_VERSION);
-    |dde|::dde_bytes(enc, @context_fp[..]);
+    |digest_encoder|::dde_init(domain_digest_encoder, @empty_domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @DOMAIN_SOURCE_REPLACEMENT[..]);
+    |digest_encoder|::dde_u16(domain_digest_encoder, SOURCE_REPLACEMENT_VERSION);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @context_fp[..]);
     match site_kind == SITE_ROOT {
-        true -> |dde|::dde_byte(enc, 0u8),
+        true -> |digest_encoder|::dde_byte(domain_digest_encoder, 0u8),
         _ -> {
-            |dde|::dde_byte(enc, 1u8);
-            |dde|::dde_bytes(enc, @requester_digest[..]);
-            |dde|::dde_bool(enc, purpose != |mrg|::PURPOSE_PRODUCT);
-            |dde|::dde_bytes(enc, alias);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, @requester_digest[..]);
+            |digest_encoder|::dde_bool(domain_digest_encoder, purpose != |merge|::PURPOSE_PRODUCT);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, alias);
         }
     };
-    |dde|::dde_bytes(enc, @baseline_digest[..]);
-    |dde|::dde_bytes(enc, @candidate_digest[..]);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @baseline_digest[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @candidate_digest[..]);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 // Mirrors `fingerprints.rs::finish_package` row-change fingerprint loop.
 public machine stamp_row_change_fingerprints(
     text_pool: @[u8],
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     package_fp: @[u8; 32],
-    rows: @mutable [|mrg|::PolicyRowChangeRecord],
+    rows: @mutable [|merge|::PolicyRowChangeRecord],
     count: u64
 ) -> bool8
     requires count <= rows.length
@@ -141,9 +141,9 @@ public machine stamp_row_change_fingerprints(
 
     machine stamp_loop(
         text_pool: @[u8],
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         package_fp: @[u8; 32],
-        rows: @mutable [|mrg|::PolicyRowChangeRecord],
+        rows: @mutable [|merge|::PolicyRowChangeRecord],
         count: u64,
         index: u64
     ) -> bool8
@@ -153,22 +153,22 @@ public machine stamp_row_change_fingerprints(
         let outcome: bool8 = match index < count {
             true -> {
                 mutable empty_domain: [u8; 0];
-                |dde|::dde_init(enc, @empty_domain[..]);
-                |dde|::dde_bytes(enc, @DOMAIN_ROW_CHANGE[..]);
-                |dde|::dde_u16(enc, ROW_CHANGE_VERSION);
-                |dde|::dde_bytes(enc, @package_fp[..]);
-                let delta: |mrg|::PolicyRowChangeRecord = rows[index];
+                |digest_encoder|::dde_init(enc, @empty_domain[..]);
+                |digest_encoder|::dde_bytes(enc, @DOMAIN_ROW_CHANGE[..]);
+                |digest_encoder|::dde_u16(enc, ROW_CHANGE_VERSION);
+                |digest_encoder|::dde_bytes(enc, @package_fp[..]);
+                let delta: |merge|::PolicyRowChangeRecord = rows[index];
                 let old_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.baseline_context);
                 let new_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.candidate_context);
-                |dde|::dde_byte(enc, delta.change_kind);
-                |dde|::dde_bool(enc, delta.requires_decision);
-                |dde|::dde_bool(enc, delta.audit_recommended);
-                |dde|::dde_bool(enc, delta.has_baseline);
+                |digest_encoder|::dde_byte(enc, delta.change_kind);
+                |digest_encoder|::dde_bool(enc, delta.requires_decision);
+                |digest_encoder|::dde_bool(enc, delta.audit_recommended);
+                |digest_encoder|::dde_bool(enc, delta.has_baseline);
                 let baseline_ok: bool8 = match delta.has_baseline {
                     true -> write_acceptance_row(text_pool, enc, @delta.baseline),
                     false -> true
                 };
-                |dde|::dde_bool(enc, delta.has_candidate);
+                |digest_encoder|::dde_bool(enc, delta.has_candidate);
                 let candidate_ok: bool8 = match delta.has_candidate {
                     true -> write_acceptance_row(text_pool, enc, @delta.candidate),
                     false -> true
@@ -176,7 +176,7 @@ public machine stamp_row_change_fingerprints(
                 match old_context_ok && new_context_ok && baseline_ok && candidate_ok {
                     false -> false,
                     true -> {
-                        rows[index].fingerprint = |dde|::dde_finish(enc);
+                        rows[index].fingerprint = |digest_encoder|::dde_finish(enc);
                         stamp_loop(text_pool, enc, package_fp, rows, count, index + 1u64)
                     }
                 }
@@ -188,7 +188,7 @@ public machine stamp_row_change_fingerprints(
 }
 
 public machine package_change_fingerprint(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     context_fp: @[u8; 32],
     package_digest: @[u8; 32],
     source_changed: bool8,
@@ -196,13 +196,13 @@ public machine package_change_fingerprint(
     audit_recommended: bool8
 ) -> [u8; 32] {
     mutable empty_domain: [u8; 0];
-    |dde|::dde_init(enc, @empty_domain[..]);
-    |dde|::dde_bytes(enc, @DOMAIN_PACKAGE_CHANGE[..]);
-    |dde|::dde_u16(enc, PACKAGE_CHANGE_VERSION);
-    |dde|::dde_bytes(enc, @context_fp[..]);
-    |dde|::dde_bytes(enc, @package_digest[..]);
-    |dde|::dde_bool(enc, source_changed);
-    |dde|::dde_bool(enc, source_association_changed);
-    |dde|::dde_bool(enc, audit_recommended);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @empty_domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @DOMAIN_PACKAGE_CHANGE[..]);
+    |digest_encoder|::dde_u16(domain_digest_encoder, PACKAGE_CHANGE_VERSION);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @context_fp[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @package_digest[..]);
+    |digest_encoder|::dde_bool(domain_digest_encoder, source_changed);
+    |digest_encoder|::dde_bool(domain_digest_encoder, source_association_changed);
+    |digest_encoder|::dde_bool(domain_digest_encoder, audit_recommended);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }

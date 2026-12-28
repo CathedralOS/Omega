@@ -2,11 +2,11 @@
 // affine-frontier cloning, nominal component path rehoming, and borrowed
 // scalar loan alias & deduplicating address-map insertion.
 
-use arguments/call_arguments_and_references.omg as car;
-use call_frames.omg as cf;
-use arguments/component_contents.omg as cc;
-use arguments/component_scalar_args.omg as csa;
-use owned_cleanup_and_opened_contracts.omg as oc;
+use arguments/call_arguments_and_references.omg;
+use call_frames.omg;
+use arguments/component_contents.omg;
+use arguments/component_scalar_args.omg;
+use owned_cleanup_and_opened_contracts.omg;
 
 public trait InterpreterCallFramesTests {
     machine run()
@@ -30,73 +30,85 @@ public machine test_call_frame_transfer_and_contract()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
-    let empty_b: |cf|::CallArgBinding = |cf|::CallArgBinding {
+    let empty_b: |call_frames|::CallArgBinding = |call_frames|::CallArgBinding {
         source_place: 0u64,
-        arg_access: |cf|::ACCESS_SHARED,
+        arg_access: |call_frames|::ACCESS_SHARED,
         path_empty: true,
-        param_multiplicity: |cf|::MULT_UNRESTRICTED,
+        param_multiplicity: |call_frames|::MULT_UNRESTRICTED,
         source_live: true
     };
-    let borrowed: |cf|::CallArgBinding = |cf|::CallArgBinding {
+    let borrowed: |call_frames|::CallArgBinding = |call_frames|::CallArgBinding {
         source_place: 1u64,
-        arg_access: |cf|::ACCESS_MUTABLE,
+        arg_access: |call_frames|::ACCESS_MUTABLE,
         path_empty: true,
-        param_multiplicity: |cf|::MULT_AFFINE,
+        param_multiplicity: |call_frames|::MULT_AFFINE,
         source_live: true
     };
-    let linear_owned: |cf|::CallArgBinding = |cf|::CallArgBinding {
+    let linear_owned: |call_frames|::CallArgBinding = |call_frames|::CallArgBinding {
         source_place: 2u64,
-        arg_access: |cf|::ACCESS_OWNED,
+        arg_access: |call_frames|::ACCESS_OWNED,
         path_empty: true,
-        param_multiplicity: |cf|::MULT_LINEAR,
+        param_multiplicity: |call_frames|::MULT_LINEAR,
         source_live: true
     };
-    let affine_owned: |cf|::CallArgBinding = |cf|::CallArgBinding {
+    let affine_owned: |call_frames|::CallArgBinding = |call_frames|::CallArgBinding {
         source_place: 3u64,
-        arg_access: |cf|::ACCESS_OWNED,
+        arg_access: |call_frames|::ACCESS_OWNED,
         path_empty: true,
-        param_multiplicity: |cf|::MULT_AFFINE,
+        param_multiplicity: |call_frames|::MULT_AFFINE,
         source_live: true
     };
 
     // Borrowed + Linear owned skips caller affine-frontier cloning, retires place 2.
-    let no_clone_args: [|cf|::CallArgBinding; 2] = [borrowed, linear_owned];
-    mutable retired_buf: [u64; 4];
-    let no_clone: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@no_clone_args[..], 2u64, @mutable retired_buf[..]);
-    assert_true(no_clone.status == |cf|::FRAME_OK && !no_clone.needs_frontier_clone);
-    assert_true(no_clone.retired_count == 1u64 && retired_buf[0u64] == 2u64);
+    let no_clone_arguments: [|call_frames|::CallArgBinding; 2] = [borrowed, linear_owned];
+    mutable retired_buffer: [u64; 4];
+    let no_clone: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @no_clone_arguments[..],
+        2u64,
+        @mutable retired_buffer[..]
+    );
+    assert_true(no_clone.status == |call_frames|::FRAME_OK && !no_clone.needs_frontier_clone);
+    assert_true(no_clone.retired_count == 1u64 && retired_buffer[0u64] == 2u64);
 
     // Affine owned triggers frontier clone and deduplicates duplicate place IDs.
-    let aff_args: [|cf|::CallArgBinding; 2] = [affine_owned, affine_owned];
-    let with_aff: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@aff_args[..], 2u64, @mutable retired_buf[..]);
-    assert_true(with_aff.status == |cf|::FRAME_OK && with_aff.needs_frontier_clone && with_aff.retired_count == 1u64);
+    let aff_arguments: [|call_frames|::CallArgBinding; 2] = [affine_owned, affine_owned];
+    let with_aff: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @aff_arguments[..],
+        2u64,
+        @mutable retired_buffer[..]
+    );
+    assert_true(with_aff.status == |call_frames|::FRAME_OK && with_aff.needs_frontier_clone && with_aff.retired_count == 1u64);
 
-    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_OK);
-    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, true, false) == |cf|::FRAME_DEST_OCCUPIED);
-    assert_true(|cf|::validate_structural_result_call(10u64, 11u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
-    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, 99u64, 99u64, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
+    assert_true(|call_frames|::validate_structural_result_call(10u64, 10u64, |call_frames|::MULT_LINEAR, |call_frames|::MULT_LINEAR, true, true, false, false) == |call_frames|::FRAME_OK);
+    assert_true(|call_frames|::validate_structural_result_call(10u64, 10u64, |call_frames|::MULT_LINEAR, |call_frames|::MULT_LINEAR, true, true, true, false) == |call_frames|::FRAME_DEST_OCCUPIED);
+    assert_true(|call_frames|::validate_structural_result_call(10u64, 11u64, |call_frames|::MULT_LINEAR, |call_frames|::MULT_LINEAR, true, true, false, false) == |call_frames|::FRAME_CONTRACT_MISMATCH);
+    assert_true(|call_frames|::validate_structural_result_call(10u64, 10u64, 99u64, 99u64, true, true, false, false) == |call_frames|::FRAME_CONTRACT_MISMATCH);
 
     // Over-capacity count and unknown access/multiplicity tags fail closed.
-    let one_empty: [|cf|::CallArgBinding; 1] = [empty_b];
-    let too_many: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@one_empty[..], 2u64, @mutable retired_buf[..]);
-    assert_true(too_many.status == |cf|::FRAME_INVALID_INPUT);
-    let bad_access: |cf|::CallArgBinding = |cf|::CallArgBinding {
+    let one_empty: [|call_frames|::CallArgBinding; 1] = [empty_b];
+    let too_many: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @one_empty[..],
+        2u64,
+        @mutable retired_buffer[..]
+    );
+    assert_true(too_many.status == |call_frames|::FRAME_INVALID_INPUT);
+    let bad_access: |call_frames|::CallArgBinding = |call_frames|::CallArgBinding {
         source_place: 4u64,
         arg_access: 9u64,
         path_empty: true,
-        param_multiplicity: |cf|::MULT_LINEAR,
+        param_multiplicity: |call_frames|::MULT_LINEAR,
         source_live: true
     };
-    let bad_args: [|cf|::CallArgBinding; 1] = [bad_access];
-    assert_true(|cf|::plan_transferred_call_sources_slices(@bad_args[..], 1u64, @mutable retired_buf[..]).status == |cf|::FRAME_INVALID_INPUT);
+    let bad_arguments: [|call_frames|::CallArgBinding; 1] = [bad_access];
+    assert_true(|call_frames|::plan_transferred_call_sources_slices(@bad_arguments[..], 1u64, @mutable retired_buffer[..]).status == |call_frames|::FRAME_INVALID_INPUT);
 }
 
 public machine test_component_contents_rehoming()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
-    let s_case: |cc|::PathStepSpec = |cc|::PathStepSpec {
-        kind: |cc|::SEG_CASE,
+    let s_case: |component_contents|::PathStepSpec = |component_contents|::PathStepSpec {
+        kind: |component_contents|::SEG_CASE,
         source_owner: 7u64,
         dest_owner: 7u64,
         identity_absent: false,
@@ -106,8 +118,8 @@ public machine test_component_contents_rehoming()
         source_array_len: 0u64,
         dest_array_len: 0u64
     };
-    let s_field: |cc|::PathStepSpec = |cc|::PathStepSpec {
-        kind: |cc|::SEG_FIELD,
+    let s_field: |component_contents|::PathStepSpec = |component_contents|::PathStepSpec {
+        kind: |component_contents|::SEG_FIELD,
         source_owner: 7u64,
         dest_owner: 7u64,
         identity_absent: false,
@@ -117,8 +129,8 @@ public machine test_component_contents_rehoming()
         source_array_len: 0u64,
         dest_array_len: 0u64
     };
-    let s_idx: |cc|::PathStepSpec = |cc|::PathStepSpec {
-        kind: |cc|::SEG_FIXED_INDEX,
+    let s_index: |component_contents|::PathStepSpec = |component_contents|::PathStepSpec {
+        kind: |component_contents|::SEG_FIXED_INDEX,
         source_owner: 7u64,
         dest_owner: 7u64,
         identity_absent: false,
@@ -128,8 +140,8 @@ public machine test_component_contents_rehoming()
         source_array_len: 4u64,
         dest_array_len: 4u64
     };
-    let s_ref: |cc|::PathStepSpec = |cc|::PathStepSpec {
-        kind: |cc|::SEG_REFERENT,
+    let s_ref: |component_contents|::PathStepSpec = |component_contents|::PathStepSpec {
+        kind: |component_contents|::SEG_REFERENT,
         source_owner: 7u64,
         dest_owner: 7u64,
         identity_absent: false,
@@ -141,83 +153,131 @@ public machine test_component_contents_rehoming()
     };
 
     // Case -> Field -> FixedIndex rehomes cleanly.
-    let ok_steps: [|cc|::PathStepSpec; 3] = [s_case, s_field, s_idx];
+    let ok_steps: [|component_contents|::PathStepSpec; 3] = [s_case, s_field, s_index];
     mutable mapped_ids: [u64; 4];
-    let ok: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@ok_steps[..], 3u64, @mutable mapped_ids[..]);
-    assert_true(ok.status == |cc|::REHOME_OK && ok.out_len == 3u64);
+    let ok: |component_contents|::RehomeSliceOutcome = |component_contents|::rehome_component_path_slices(@ok_steps[..], 3u64, @mutable mapped_ids[..]);
+    assert_true(ok.status == |component_contents|::REHOME_OK && ok.out_len == 3u64);
     assert_true(mapped_ids[0u64] == 101u64 && mapped_ids[1u64] == 202u64 && mapped_ids[2u64] == 2u64);
 
     // Dangling trailing Case fails malformed; Referent crossing fails explicitly.
-    let dangling_steps: [|cc|::PathStepSpec; 1] = [s_case];
-    let dangling: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@dangling_steps[..], 1u64, @mutable mapped_ids[..]);
-    assert_true(dangling.status == |cc|::REHOME_MALFORMED);
-    let crossed_steps: [|cc|::PathStepSpec; 1] = [s_ref];
-    let crossed: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@crossed_steps[..], 1u64, @mutable mapped_ids[..]);
-    assert_true(crossed.status == |cc|::REHOME_REFERENT_CROSSING);
+    let dangling_steps: [|component_contents|::PathStepSpec; 1] = [s_case];
+    let dangling: |component_contents|::RehomeSliceOutcome = |component_contents|::rehome_component_path_slices(
+        @dangling_steps[..],
+        1u64,
+        @mutable mapped_ids[..]
+    );
+    assert_true(dangling.status == |component_contents|::REHOME_MALFORMED);
+    let crossed_steps: [|component_contents|::PathStepSpec; 1] = [s_ref];
+    let crossed: |component_contents|::RehomeSliceOutcome = |component_contents|::rehome_component_path_slices(
+        @crossed_steps[..],
+        1u64,
+        @mutable mapped_ids[..]
+    );
+    assert_true(crossed.status == |component_contents|::REHOME_REFERENT_CROSSING);
 }
 
 public machine test_component_scalar_loans_and_addresses()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
-    assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, false, |csa|::BORROW_SHARED, false));
-    assert_true(!|csa|::loans_may_alias(|csa|::BORROW_MUTABLE, false, |csa|::BORROW_SHARED, false));
-    assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, true, |csa|::BORROW_MUTABLE, true));
-    assert_true(|csa|::loan_is_writable(|csa|::BORROW_SHARED, true));
-    assert_true(!|csa|::loan_is_writable(|csa|::BORROW_SHARED, false));
+    assert_true(|component_scalar_args|::loans_may_alias(|component_scalar_args|::BORROW_SHARED, false, |component_scalar_args|::BORROW_SHARED, false));
+    assert_true(!|component_scalar_args|::loans_may_alias(|component_scalar_args|::BORROW_MUTABLE, false, |component_scalar_args|::BORROW_SHARED, false));
+    assert_true(|component_scalar_args|::loans_may_alias(|component_scalar_args|::BORROW_SHARED, true, |component_scalar_args|::BORROW_MUTABLE, true));
+    assert_true(|component_scalar_args|::loan_is_writable(|component_scalar_args|::BORROW_SHARED, true));
+    assert_true(!|component_scalar_args|::loan_is_writable(|component_scalar_args|::BORROW_SHARED, false));
 
-    mutable addr_entries: [|csa|::BorrowedAddrEntry; 4];
-    let i1: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], 0u64, 10u64, 4096u64);
-    assert_true(i1.status == |csa|::ADDR_OK && i1.cloned_address && i1.entry_count == 1u64);
+    mutable address_entries: [|component_scalar_args|::BorrowedAddrEntry; 4];
+    let i1: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        0u64,
+        10u64,
+        4096u64
+    );
+    assert_true(i1.status == |component_scalar_args|::ADDR_OK && i1.cloned_address && i1.entry_count == 1u64);
 
     // Re-inserting same key+address succeeds with zero clone.
-    let i2: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i1.entry_count, 10u64, 4096u64);
-    assert_true(i2.status == |csa|::ADDR_OK && !i2.cloned_address && i2.entry_count == 1u64);
+    let i2: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        i1.entry_count,
+        10u64,
+        4096u64
+    );
+    assert_true(i2.status == |component_scalar_args|::ADDR_OK && !i2.cloned_address && i2.entry_count == 1u64);
 
     // Conflicting address for existing key fails cleanly.
-    let bad: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i2.entry_count, 10u64, 8192u64);
-    assert_true(bad.status == |csa|::ADDR_CONFLICT);
+    let bad: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        i2.entry_count,
+        10u64,
+        8192u64
+    );
+    assert_true(bad.status == |component_scalar_args|::ADDR_CONFLICT);
 
     // Aligned destination-leaf lookup hits in O(1); reordered falls back to binary search.
     let sorted_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let hit_fast: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 2u64, 30u64);
+    let hit_fast: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 2u64, 30u64);
     assert_true(hit_fast.matched && hit_fast.slot == 2u64 && hit_fast.aligned_fast_hit);
 
-    let hit_bsearch: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 40u64);
+    let hit_bsearch: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(
+        @sorted_keys[..],
+        4u64,
+        0u64,
+        40u64
+    );
     assert_true(hit_bsearch.matched && hit_bsearch.slot == 3u64 && !hit_bsearch.aligned_fast_hit);
 
-    let miss: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 1u64, 25u64);
+    let miss: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 1u64, 25u64);
     assert_true(!miss.matched);
 
     // Edge cases: empty, 1-element, 2-element gap, endpoints, interior hit, and tail hit/conflict.
     let empty_keys: [u64; 0] = [];
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@empty_keys[..], 0u64, 0u64, 10u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@empty_keys[..], 0u64, 0u64, 10u64).matched);
 
     let one_key: [u64; 1] = [20u64];
-    let one_hit: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 1u64, 20u64);
+    let one_hit: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 1u64, 20u64);
     assert_true(one_hit.matched && one_hit.slot == 0u64 && !one_hit.aligned_fast_hit);
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 10u64).matched);
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 30u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 10u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 30u64).matched);
 
     let two_keys: [u64; 2] = [10u64, 40u64];
-    let two_first: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 1u64, 10u64);
-    let two_last: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 40u64);
+    let two_first: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 1u64, 10u64);
+    let two_last: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 40u64);
     assert_true(two_first.matched && two_first.slot == 0u64 && !two_first.aligned_fast_hit);
     assert_true(two_last.matched && two_last.slot == 1u64 && !two_last.aligned_fast_hit);
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 25u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 25u64).matched);
 
-    let hit_interior: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 20u64);
+    let hit_interior: |component_scalar_args|::LeafDestinationLookup = |component_scalar_args|::lookup_sorted_destination_leaf(
+        @sorted_keys[..],
+        4u64,
+        0u64,
+        20u64
+    );
     assert_true(hit_interior.matched && hit_interior.slot == 1u64 && !hit_interior.aligned_fast_hit);
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 5u64).matched);
-    assert_true(!|csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 50u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 5u64).matched);
+    assert_true(!|component_scalar_args|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 50u64).matched);
 
     // Multi-entry tail hit and conflict fast paths.
-    let i3: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i2.entry_count, 20u64, 8192u64);
-    assert_true(i3.status == |csa|::ADDR_OK && i3.cloned_address && i3.entry_count == 2u64);
-    let i4: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i3.entry_count, 20u64, 8192u64);
-    assert_true(i4.status == |csa|::ADDR_OK && !i4.cloned_address && i4.entry_count == 2u64);
-    let tail_bad: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i4.entry_count, 20u64, 12288u64);
-    assert_true(tail_bad.status == |csa|::ADDR_CONFLICT);
+    let i3: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        i2.entry_count,
+        20u64,
+        8192u64
+    );
+    assert_true(i3.status == |component_scalar_args|::ADDR_OK && i3.cloned_address && i3.entry_count == 2u64);
+    let i4: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        i3.entry_count,
+        20u64,
+        8192u64
+    );
+    assert_true(i4.status == |component_scalar_args|::ADDR_OK && !i4.cloned_address && i4.entry_count == 2u64);
+    let tail_bad: |component_scalar_args|::AddrInsertSliceOutcome = |component_scalar_args|::insert_borrowed_address_slice(
+        @mutable address_entries[..],
+        i4.entry_count,
+        20u64,
+        12288u64
+    );
+    assert_true(tail_bad.status == |component_scalar_args|::ADDR_CONFLICT);
 }
 
 public machine test_call_arguments_element_views_and_component_references()
@@ -225,27 +285,27 @@ public machine test_call_arguments_element_views_and_component_references()
     crashes? Trap
 {
     // 1. Carrier partition validation.
-    let valid_partition: [|car|::CarrierPartitionEntry; 2] = [
-        |car|::CarrierPartitionEntry {
+    let valid_partition: [|call_arguments_and_references|::CarrierPartitionEntry; 2] = [
+        |call_arguments_and_references|::CarrierPartitionEntry {
             in_opaque_values: true,
             in_scalar_arrays: false,
             descriptor_matches_parameter: true
         },
-        |car|::CarrierPartitionEntry {
+        |call_arguments_and_references|::CarrierPartitionEntry {
             in_opaque_values: false,
             in_scalar_arrays: true,
             descriptor_matches_parameter: false
         }
     ];
-    assert_true(|car|::validate_carrier_partition(@valid_partition[..], 2u64, 1u64, 1u64, 1u64) == |car|::CALL_ARG_OK);
+    assert_true(|call_arguments_and_references|::validate_carrier_partition(@valid_partition[..], 2u64, 1u64, 1u64, 1u64) == |call_arguments_and_references|::CALL_ARG_OK);
 
-    let overlap_partition: [|car|::CarrierPartitionEntry; 1] = [|car|::CarrierPartitionEntry { in_opaque_values: true, in_scalar_arrays: true, descriptor_matches_parameter: true }];
-    assert_true(|car|::validate_carrier_partition(@overlap_partition[..], 1u64, 1u64, 0u64, 1u64) == |car|::CALL_ARG_ERR_MALFORMED);
+    let overlap_partition: [|call_arguments_and_references|::CarrierPartitionEntry; 1] = [|call_arguments_and_references|::CarrierPartitionEntry { in_opaque_values: true, in_scalar_arrays: true, descriptor_matches_parameter: true }];
+    assert_true(|call_arguments_and_references|::validate_carrier_partition(@overlap_partition[..], 1u64, 1u64, 0u64, 1u64) == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
 
     // 2. Owned literal scalar-array routing vs opened-owner descriptor routing.
-    let scalar_arr_route: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
-        |car|::ARG_ACCESS_OWNED,
-        |car|::ARG_ACCESS_OWNED,
+    let scalar_array_route: |call_arguments_and_references|::CallArgumentRouteOutcome = |call_arguments_and_references|::classify_structural_call_argument(
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
         true,
         false,
         true,
@@ -253,11 +313,11 @@ public machine test_call_arguments_element_views_and_component_references()
         false,
         false
     );
-    assert_true(scalar_arr_route.status == |car|::CALL_ARG_OK && scalar_arr_route.carrier_kind == |car|::CARRIER_SCALAR_ARRAY);
+    assert_true(scalar_array_route.status == |call_arguments_and_references|::CALL_ARG_OK && scalar_array_route.carrier_kind == |call_arguments_and_references|::CARRIER_SCALAR_ARRAY);
 
-    let borrowed_arr_route: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
-        |car|::ARG_ACCESS_SHARED_BORROW,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+    let borrowed_array_route: |call_arguments_and_references|::CallArgumentRouteOutcome = |call_arguments_and_references|::classify_structural_call_argument(
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         true,
         false,
         true,
@@ -265,11 +325,11 @@ public machine test_call_arguments_element_views_and_component_references()
         false,
         false
     );
-    assert_true(borrowed_arr_route.status == |car|::CALL_ARG_OK && borrowed_arr_route.carrier_kind == |car|::CARRIER_OPAQUE_DESCRIPTOR);
+    assert_true(borrowed_array_route.status == |call_arguments_and_references|::CALL_ARG_OK && borrowed_array_route.carrier_kind == |call_arguments_and_references|::CARRIER_OPAQUE_DESCRIPTOR);
 
-    let opened_owned_projected: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
-        |car|::ARG_ACCESS_OWNED,
-        |car|::ARG_ACCESS_OWNED,
+    let opened_owned_projected: |call_arguments_and_references|::CallArgumentRouteOutcome = |call_arguments_and_references|::classify_structural_call_argument(
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
         false,
         false,
         false,
@@ -277,73 +337,85 @@ public machine test_call_arguments_element_views_and_component_references()
         true,
         true
     );
-    assert_true(opened_owned_projected.status == |car|::CALL_ARG_ERR_MALFORMED);
+    assert_true(opened_owned_projected.status == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
 
     // 3. Direct borrowed rebinding & single-pass element-view access selection.
-    assert_true(|car|::validate_direct_borrowed_rebinding(true, true, |car|::ARG_ACCESS_SHARED_BORROW, |car|::ARG_ACCESS_SHARED_BORROW, true, true, true));
-    assert_true(!|car|::validate_direct_borrowed_rebinding(
+    assert_true(|call_arguments_and_references|::validate_direct_borrowed_rebinding(
         true,
         true,
-        |car|::ARG_ACCESS_WRITE_ONLY_BORROW,
-        |car|::ARG_ACCESS_WRITE_ONLY_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|call_arguments_and_references|::validate_direct_borrowed_rebinding(
+        true,
+        true,
+        |call_arguments_and_references|::ARG_ACCESS_WRITE_ONLY_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_WRITE_ONLY_BORROW,
         true,
         true,
         true
     ));
 
-    let skip_borrowed: |car|::ElementViewAccessOutcome = |car|::resolve_element_view_argument_access(
+    let skip_borrowed: |call_arguments_and_references|::ElementViewAccessOutcome = |call_arguments_and_references|::resolve_element_view_argument_access(
         true,
         false,
-        |car|::ARG_ACCESS_SHARED_BORROW,
-        |car|::ARG_ACCESS_SHARED_BORROW,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         true,
         false,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         false
     );
-    assert_true(skip_borrowed.status == |car|::CALL_ARG_OK && skip_borrowed.skip_binding);
+    assert_true(skip_borrowed.status == |call_arguments_and_references|::CALL_ARG_OK && skip_borrowed.skip_binding);
 
-    let ceiling_borrowed: |car|::ElementViewAccessOutcome = |car|::resolve_element_view_argument_access(
+    let ceiling_borrowed: |call_arguments_and_references|::ElementViewAccessOutcome = |call_arguments_and_references|::resolve_element_view_argument_access(
         true,
         true,
-        |car|::ARG_ACCESS_MUTABLE_BORROW,
-        |car|::ARG_ACCESS_MUTABLE_BORROW,
-        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW,
         true,
         false,
-        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW,
         false
     );
-    assert_true(ceiling_borrowed.status == |car|::CALL_ARG_OK && !ceiling_borrowed.skip_binding && ceiling_borrowed.effective_access == |car|::ARG_ACCESS_MUTABLE_BORROW);
+    assert_true(ceiling_borrowed.status == |call_arguments_and_references|::CALL_ARG_OK && !ceiling_borrowed.skip_binding && ceiling_borrowed.effective_access == |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW);
 
     // 4. Component reference return header, actual view check, and source candidate selection.
-    let valid_ref_header: |car|::ComponentReferenceHeaderCheck = |car|::ComponentReferenceHeaderCheck {
+    let valid_ref_header: |call_arguments_and_references|::ComponentReferenceHeaderCheck = |call_arguments_and_references|::ComponentReferenceHeaderCheck {
         has_reference_sources: true,
         result_claims_empty: true,
         result_projected_qualifications_empty: true,
         shape_is_reference: true,
         zeroed_leaves_empty: false
     };
-    assert_true(|car|::validate_component_reference_return_header(valid_ref_header) == |car|::CALL_ARG_OK);
-    assert_true(|car|::validate_component_reference_actual_view(false, false, false, false, false) == |car|::CALL_ARG_OK);
-    assert_true(|car|::validate_component_reference_actual_view(false, false, true, false, false) == |car|::CALL_ARG_ERR_UNSUPPORTED_VARIANT);
+    assert_true(|call_arguments_and_references|::validate_component_reference_return_header(valid_ref_header) == |call_arguments_and_references|::CALL_ARG_OK);
+    assert_true(|call_arguments_and_references|::validate_component_reference_actual_view(false, false, false, false, false) == |call_arguments_and_references|::CALL_ARG_OK);
+    assert_true(|call_arguments_and_references|::validate_component_reference_actual_view(false, false, true, false, false) == |call_arguments_and_references|::CALL_ARG_ERR_UNSUPPORTED_VARIANT);
 
-    let candidates: [|car|::ComponentReferenceCandidate; 2] = [
-        |car|::ComponentReferenceCandidate {
+    let candidates: [|call_arguments_and_references|::ComponentReferenceCandidate; 2] = [
+        |call_arguments_and_references|::ComponentReferenceCandidate {
             is_parameter_source: true,
-            argument_access: |car|::ARG_ACCESS_OWNED,
+            argument_access: |call_arguments_and_references|::ARG_ACCESS_OWNED,
             identity_matches: true,
             path_prefix_matches: true
         },
-        |car|::ComponentReferenceCandidate {
+        |call_arguments_and_references|::ComponentReferenceCandidate {
             is_parameter_source: true,
-            argument_access: |car|::ARG_ACCESS_MUTABLE_BORROW,
+            argument_access: |call_arguments_and_references|::ARG_ACCESS_MUTABLE_BORROW,
             identity_matches: true,
             path_prefix_matches: true
         }
     ];
-    let selected: |car|::ComponentReferenceSourceMatch = |car|::select_component_reference_source(@candidates[..], 2u64, |car|::ARG_ACCESS_SHARED_BORROW);
+    let selected: |call_arguments_and_references|::ComponentReferenceSourceMatch = |call_arguments_and_references|::select_component_reference_source(
+        @candidates[..],
+        2u64,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW
+    );
     assert_true(selected.found && selected.selected_candidate_index == 1u64);
 }
 
@@ -352,90 +424,90 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
     crashes? Trap
 {
     // 1. Owned nominal cleanup target validation.
-    let valid_cleanup: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+    let valid_cleanup: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck = |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: true,
         selection_cleanup_machine_id: 77u64,
         invocation_cleanup_machine_id: 77u64,
         selection_declaration_identity: 501u64,
         declaration_identity: 501u64,
-        subject_access: |oc|::ACCESS_OWNED,
+        subject_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
         declaration_type_id: 12u64,
-        declaration_multiplicity: |oc|::MULT_AFFINE,
+        declaration_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE,
         target_result_is_unit: true,
         target_scalar_parameter_count: 0u64,
         target_structural_parameter_count: 1u64,
         target_parameter_position: 0u64,
         target_parameter_type_id: 12u64,
-        target_parameter_access: |oc|::ACCESS_OWNED,
-        target_parameter_multiplicity: |oc|::MULT_AFFINE
+        target_parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        target_parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE
     };
-    assert_true(|oc|::validate_owned_cleanup_target(valid_cleanup) == |oc|::CLEANUP_OK);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_owned_cleanup_target(valid_cleanup) == |owned_cleanup_and_opened_contracts|::CLEANUP_OK);
 
-    let no_selection: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+    let no_selection: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck = |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: false,
         selection_cleanup_machine_id: 77u64,
         invocation_cleanup_machine_id: 77u64,
         selection_declaration_identity: 501u64,
         declaration_identity: 501u64,
-        subject_access: |oc|::ACCESS_OWNED,
+        subject_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
         declaration_type_id: 12u64,
-        declaration_multiplicity: |oc|::MULT_AFFINE,
+        declaration_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE,
         target_result_is_unit: true,
         target_scalar_parameter_count: 0u64,
         target_structural_parameter_count: 1u64,
         target_parameter_position: 0u64,
         target_parameter_type_id: 12u64,
-        target_parameter_access: |oc|::ACCESS_OWNED,
-        target_parameter_multiplicity: |oc|::MULT_AFFINE
+        target_parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        target_parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE
     };
-    assert_true(|oc|::validate_owned_cleanup_target(no_selection) == |oc|::CLEANUP_NO_SELECTION);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_owned_cleanup_target(no_selection) == |owned_cleanup_and_opened_contracts|::CLEANUP_NO_SELECTION);
 
-    let borrowed_subject: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+    let borrowed_subject: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck = |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: true,
         selection_cleanup_machine_id: 77u64,
         invocation_cleanup_machine_id: 77u64,
         selection_declaration_identity: 501u64,
         declaration_identity: 501u64,
-        subject_access: |oc|::ACCESS_MUTABLE_BORROW,
+        subject_access: |owned_cleanup_and_opened_contracts|::ACCESS_MUTABLE_BORROW,
         declaration_type_id: 12u64,
-        declaration_multiplicity: |oc|::MULT_AFFINE,
+        declaration_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE,
         target_result_is_unit: true,
         target_scalar_parameter_count: 0u64,
         target_structural_parameter_count: 1u64,
         target_parameter_position: 0u64,
         target_parameter_type_id: 12u64,
-        target_parameter_access: |oc|::ACCESS_OWNED,
-        target_parameter_multiplicity: |oc|::MULT_AFFINE
+        target_parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        target_parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE
     };
-    assert_true(|oc|::validate_owned_cleanup_target(borrowed_subject) == |oc|::CLEANUP_SELECTION_MISMATCH);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_owned_cleanup_target(borrowed_subject) == |owned_cleanup_and_opened_contracts|::CLEANUP_SELECTION_MISMATCH);
 
-    let bad_multiplicity: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+    let bad_multiplicity: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck = |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: true,
         selection_cleanup_machine_id: 77u64,
         invocation_cleanup_machine_id: 77u64,
         selection_declaration_identity: 501u64,
         declaration_identity: 501u64,
-        subject_access: |oc|::ACCESS_OWNED,
+        subject_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
         declaration_type_id: 12u64,
-        declaration_multiplicity: |oc|::MULT_AFFINE,
+        declaration_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_AFFINE,
         target_result_is_unit: true,
         target_scalar_parameter_count: 0u64,
         target_structural_parameter_count: 1u64,
         target_parameter_position: 0u64,
         target_parameter_type_id: 12u64,
-        target_parameter_access: |oc|::ACCESS_OWNED,
-        target_parameter_multiplicity: |oc|::MULT_LINEAR
+        target_parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        target_parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR
     };
-    assert_true(|oc|::validate_owned_cleanup_target(bad_multiplicity) == |oc|::CLEANUP_BAD_TARGET_SIGNATURE);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_owned_cleanup_target(bad_multiplicity) == |owned_cleanup_and_opened_contracts|::CLEANUP_BAD_TARGET_SIGNATURE);
 
     // 2. Opened callable contract public-to-concrete structural result remap.
-    let remap_apply: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+    let remap_apply: |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck = |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck {
         has_opened_contract: true,
         public_type_id: 10u64,
         concrete_type_id: 11u64,
         result_type_id: 10u64,
-        result_multiplicity: |oc|::MULT_LINEAR,
-        public_multiplicity: |oc|::MULT_LINEAR,
+        result_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
+        public_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
         qualifications_match_public: true,
         projected_qualifications_match_public: true,
         qualification_establishments_empty: true,
@@ -444,15 +516,15 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         concrete_declaration_identity: 900u64,
         public_shape_is_record: true
     };
-    assert_true(|oc|::validate_opened_contract_result_remap(remap_apply) == |oc|::OPENED_REMAP_APPLY);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_opened_contract_result_remap(remap_apply) == |owned_cleanup_and_opened_contracts|::OPENED_REMAP_APPLY);
 
-    let remap_same_type: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+    let remap_same_type: |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck = |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck {
         has_opened_contract: true,
         public_type_id: 10u64,
         concrete_type_id: 10u64,
         result_type_id: 10u64,
-        result_multiplicity: |oc|::MULT_LINEAR,
-        public_multiplicity: |oc|::MULT_LINEAR,
+        result_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
+        public_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
         qualifications_match_public: true,
         projected_qualifications_match_public: true,
         qualification_establishments_empty: true,
@@ -461,15 +533,15 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         concrete_declaration_identity: 900u64,
         public_shape_is_record: true
     };
-    assert_true(|oc|::validate_opened_contract_result_remap(remap_same_type) == |oc|::OPENED_REMAP_SKIP);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_opened_contract_result_remap(remap_same_type) == |owned_cleanup_and_opened_contracts|::OPENED_REMAP_SKIP);
 
-    let remap_identity_mismatch: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+    let remap_identity_mismatch: |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck = |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck {
         has_opened_contract: true,
         public_type_id: 10u64,
         concrete_type_id: 11u64,
         result_type_id: 10u64,
-        result_multiplicity: |oc|::MULT_LINEAR,
-        public_multiplicity: |oc|::MULT_LINEAR,
+        result_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
+        public_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_LINEAR,
         qualifications_match_public: true,
         projected_qualifications_match_public: true,
         qualification_establishments_empty: true,
@@ -478,10 +550,10 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         concrete_declaration_identity: 901u64,
         public_shape_is_record: true
     };
-    assert_true(|oc|::validate_opened_contract_result_remap(remap_identity_mismatch) == |oc|::OPENED_REMAP_MALFORMED);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_opened_contract_result_remap(remap_identity_mismatch) == |owned_cleanup_and_opened_contracts|::OPENED_REMAP_MALFORMED);
 
     // 3. Byte-sequence argument binding routes.
-    let skip_borrowed_storage: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+    let skip_borrowed_storage: |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck = |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck {
         is_byte_sequence_shape: true,
         is_borrowed_storage_parameter: true,
         has_stored_reference_access: true,
@@ -489,9 +561,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         has_owned_descriptor_binding: false,
         has_borrowed_descriptor_binding: false,
         is_bounded_owned_carrier: false,
-        parameter_access: |oc|::ACCESS_SHARED_BORROW,
-        argument_access: |oc|::ACCESS_SHARED_BORROW,
-        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_SHARED_BORROW,
+        argument_access: |owned_cleanup_and_opened_contracts|::ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_UNRESTRICTED,
         type_ids_match: true,
         projected_qualifications_empty: true,
         argument_path_empty: true,
@@ -499,9 +571,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         carrier_capacity: 0u64,
         qualifications_hold: true
     };
-    assert_true(|oc|::classify_byte_sequence_argument_route(skip_borrowed_storage) == |oc|::BYTE_ARG_ROUTE_SKIP);
+    assert_true(|owned_cleanup_and_opened_contracts|::classify_byte_sequence_argument_route(skip_borrowed_storage) == |owned_cleanup_and_opened_contracts|::BYTE_ARG_ROUTE_SKIP);
 
-    let bounded_ok: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+    let bounded_ok: |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck = |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck {
         is_byte_sequence_shape: true,
         is_borrowed_storage_parameter: false,
         has_stored_reference_access: false,
@@ -509,9 +581,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         has_owned_descriptor_binding: false,
         has_borrowed_descriptor_binding: false,
         is_bounded_owned_carrier: true,
-        parameter_access: |oc|::ACCESS_OWNED,
-        argument_access: |oc|::ACCESS_OWNED,
-        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        argument_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_UNRESTRICTED,
         type_ids_match: true,
         projected_qualifications_empty: true,
         argument_path_empty: true,
@@ -519,9 +591,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         carrier_capacity: 16u64,
         qualifications_hold: true
     };
-    assert_true(|oc|::classify_byte_sequence_argument_route(bounded_ok) == |oc|::BYTE_ARG_ROUTE_BOUNDED_OWNED);
+    assert_true(|owned_cleanup_and_opened_contracts|::classify_byte_sequence_argument_route(bounded_ok) == |owned_cleanup_and_opened_contracts|::BYTE_ARG_ROUTE_BOUNDED_OWNED);
 
-    let bounded_over_capacity: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+    let bounded_over_capacity: |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck = |owned_cleanup_and_opened_contracts|::ByteSequenceArgumentRouteCheck {
         is_byte_sequence_shape: true,
         is_borrowed_storage_parameter: false,
         has_stored_reference_access: false,
@@ -529,9 +601,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         has_owned_descriptor_binding: false,
         has_borrowed_descriptor_binding: false,
         is_bounded_owned_carrier: true,
-        parameter_access: |oc|::ACCESS_OWNED,
-        argument_access: |oc|::ACCESS_OWNED,
-        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        argument_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
+        parameter_multiplicity: |owned_cleanup_and_opened_contracts|::MULT_UNRESTRICTED,
         type_ids_match: true,
         projected_qualifications_empty: true,
         argument_path_empty: true,
@@ -539,12 +611,12 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         carrier_capacity: 16u64,
         qualifications_hold: true
     };
-    assert_true(|oc|::classify_byte_sequence_argument_route(bounded_over_capacity) == |oc|::BYTE_ARG_ROUTE_MALFORMED);
+    assert_true(|owned_cleanup_and_opened_contracts|::classify_byte_sequence_argument_route(bounded_over_capacity) == |owned_cleanup_and_opened_contracts|::BYTE_ARG_ROUTE_MALFORMED);
 }
 
 machine fill_scalar_addresses_loop(
-    state: @mutable |csa|::ScalarAddressTableState,
-    entries: @mutable [|csa|::ScalarAddressEntry],
+    state: @mutable |component_scalar_args|::ScalarAddressTableState,
+    entries: @mutable [|component_scalar_args|::ScalarAddressEntry],
     slots: @mutable [u64],
     step: u64,
     limit: u64
@@ -558,17 +630,17 @@ machine fill_scalar_addresses_loop(
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
             let address: u64 = key_id * 8u64;
-            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |csa|::ADDR_OK);
-            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |csa|::ADDR_OK);
-            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address + 1u64) == |csa|::ADDR_CONFLICT);
+            assert_true(|component_scalar_args|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |component_scalar_args|::ADDR_OK);
+            assert_true(|component_scalar_args|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |component_scalar_args|::ADDR_OK);
+            assert_true(|component_scalar_args|::scalar_address_table_insert_slices(state, entries, slots, key_id, address + 1u64) == |component_scalar_args|::ADDR_CONFLICT);
             fill_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
     };
 }
 
 machine verify_scalar_addresses_loop(
-    state: |csa|::ScalarAddressTableState,
-    entries: @[|csa|::ScalarAddressEntry],
+    state: |component_scalar_args|::ScalarAddressTableState,
+    entries: @[|component_scalar_args|::ScalarAddressEntry],
     slots: @[u64],
     step: u64,
     limit: u64
@@ -581,7 +653,7 @@ machine verify_scalar_addresses_loop(
         true -> {},
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
-            let hit: |csa|::ScalarAddressLookup = |csa|::scalar_address_table_get_slices(state, entries, slots, key_id);
+            let hit: |component_scalar_args|::ScalarAddressLookup = |component_scalar_args|::scalar_address_table_get_slices(state, entries, slots, key_id);
             assert_true(hit.found && hit.address == key_id * 8u64);
             verify_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
@@ -592,13 +664,13 @@ public machine test_scalar_address_table_rehash_and_conflict()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
 {
-    mutable state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
-    mutable entries: [|csa|::ScalarAddressEntry; 64];
+    mutable state: |component_scalar_args|::ScalarAddressTableState = |component_scalar_args|::scalar_address_table_state_empty();
+    mutable entries: [|component_scalar_args|::ScalarAddressEntry; 64];
     mutable slots: [u64; 128];
     fill_scalar_addresses_loop(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 30u64);
     assert_true(state.use_slots && state.entry_count == 30u64);
     verify_scalar_addresses_loop(state, @entries[..], @slots[..], 0u64, 30u64);
-    assert_true(!|csa|::scalar_address_table_get_slices(state, @entries[..], @slots[..], 999999u64).found);
+    assert_true(!|component_scalar_args|::scalar_address_table_get_slices(state, @entries[..], @slots[..], 999999u64).found);
 }
 
 public machine test_wired_all_call_frames_entrypoints()
@@ -606,59 +678,77 @@ public machine test_wired_all_call_frames_entrypoints()
     crashes? Trap
 {
     // 1. call_arguments_and_references
-    assert_true(|cf|::cf_call_access_covers(|car|::ARG_ACCESS_OWNED, |car|::ARG_ACCESS_OWNED));
-    assert_true(!|cf|::cf_call_access_covers(99u32, |car|::ARG_ACCESS_OWNED));
+    assert_true(|call_frames|::cf_call_access_covers(|call_arguments_and_references|::ARG_ACCESS_OWNED, |call_arguments_and_references|::ARG_ACCESS_OWNED));
+    assert_true(!|call_frames|::cf_call_access_covers(99u32, |call_arguments_and_references|::ARG_ACCESS_OWNED));
 
     // 2. call_frames
-    assert_true(|cf|::validate_structural_result_call(1u64, 1u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) == 0u64);
-    assert_true(|cf|::validate_structural_result_call(1u64, 2u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) != 0u64);
+    assert_true(|call_frames|::validate_structural_result_call(
+        1u64,
+        1u64,
+        |call_frames|::MULT_UNRESTRICTED,
+        |call_frames|::MULT_UNRESTRICTED,
+        true,
+        true,
+        false,
+        false
+    ) == 0u64);
+    assert_true(|call_frames|::validate_structural_result_call(
+        1u64,
+        2u64,
+        |call_frames|::MULT_UNRESTRICTED,
+        |call_frames|::MULT_UNRESTRICTED,
+        true,
+        true,
+        false,
+        false
+    ) != 0u64);
 
     // 3. component_contents
-    assert_true(|cf|::cf_check_nominal_owner(7u64, 7u64));
-    assert_true(!|cf|::cf_check_nominal_owner(7u64, 8u64));
+    assert_true(|call_frames|::cf_check_nominal_owner(7u64, 7u64));
+    assert_true(!|call_frames|::cf_check_nominal_owner(7u64, 8u64));
 
     // 4. component_scalar_args
-    assert_true(|cf|::cf_loan_is_writable(|csa|::BORROW_MUTABLE, false));
-    assert_true(!|cf|::cf_loan_is_writable(|csa|::BORROW_SHARED, false));
+    assert_true(|call_frames|::cf_loan_is_writable(|component_scalar_args|::BORROW_MUTABLE, false));
+    assert_true(!|call_frames|::cf_loan_is_writable(|component_scalar_args|::BORROW_SHARED, false));
 
     // 5. owned_cleanup_and_opened_contracts
-    mutable chk: |oc|::OwnedCleanupTargetCheck;
+    mutable chk: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck;
     chk.has_nominal_cleanup_selection = false;
-    chk.subject_access = |oc|::ACCESS_OWNED;
-    chk.declaration_multiplicity = |oc|::MULT_AFFINE;
-    assert_true(|cf|::cf_validate_owned_cleanup_target(chk) == |oc|::CLEANUP_NO_SELECTION);
+    chk.subject_access = |owned_cleanup_and_opened_contracts|::ACCESS_OWNED;
+    chk.declaration_multiplicity = |owned_cleanup_and_opened_contracts|::MULT_AFFINE;
+    assert_true(|call_frames|::cf_validate_owned_cleanup_target(chk) == |owned_cleanup_and_opened_contracts|::CLEANUP_NO_SELECTION);
 }
 
 machine populate_call_args_12(
-    args: @mutable [|cf|::CallArgBinding],
-    arg_index: u64,
-    arg_count: u64
+    arguments: @mutable [|call_frames|::CallArgBinding],
+    argument_index: u64,
+    argument_count: u64
 )
-    requires arg_index <= arg_count
-    requires arg_count == 12u64
-    requires args.length >= 12u64
-    terminates by arg_count - arg_index
+    requires argument_index <= argument_count
+    requires argument_count == 12u64
+    requires arguments.length >= 12u64
+    terminates by argument_count - argument_index
 {
-    match arg_index < arg_count {
+    match argument_index < argument_count {
         false -> {},
         true -> {
-            args[arg_index] = |cf|::CallArgBinding {
-                source_place: 100u64 + (arg_index % 10u64),
-                arg_access: |cf|::ACCESS_OWNED,
-                param_multiplicity: match arg_index == 11u64 {
-                    true -> |cf|::MULT_AFFINE,
-                    false -> |cf|::MULT_LINEAR
+            arguments[argument_index] = |call_frames|::CallArgBinding {
+                source_place: 100u64 + (argument_index % 10u64),
+                arg_access: |call_frames|::ACCESS_OWNED,
+                param_multiplicity: match argument_index == 11u64 {
+                    true -> |call_frames|::MULT_AFFINE,
+                    false -> |call_frames|::MULT_LINEAR
                 },
                 path_empty: true,
                 source_live: true
             };
-            populate_call_args_12(args, arg_index + 1u64, arg_count)
+            populate_call_args_12(arguments, argument_index + 1u64, argument_count)
         }
     };
 }
 
 machine populate_path_steps_12(
-    steps: @mutable [|cc|::PathStepSpec],
+    steps: @mutable [|component_contents|::PathStepSpec],
     step_index: u64,
     step_count: u64
 )
@@ -671,10 +761,10 @@ machine populate_path_steps_12(
         false -> {},
         true -> {
             let is_case: bool8 = (step_index % 2u64) == 0u64;
-            steps[step_index] = |cc|::PathStepSpec {
+            steps[step_index] = |component_contents|::PathStepSpec {
                 kind: match is_case {
-                    true -> |cc|::SEG_CASE,
-                    false -> |cc|::SEG_FIELD
+                    true -> |component_contents|::SEG_CASE,
+                    false -> |component_contents|::SEG_FIELD
                 },
                 source_owner: 7u64,
                 dest_owner: 7u64,
@@ -691,8 +781,8 @@ machine populate_path_steps_12(
 }
 
 machine fill_scalar_slice_table_loop(
-    state: @mutable |csa|::ScalarAddressTableState,
-    entries: @mutable [|csa|::ScalarAddressEntry],
+    state: @mutable |component_scalar_args|::ScalarAddressTableState,
+    entries: @mutable [|component_scalar_args|::ScalarAddressEntry],
     slots: @mutable [u64],
     step_index: u64,
     total_count: u64
@@ -706,15 +796,15 @@ machine fill_scalar_slice_table_loop(
         false -> {},
         true -> {
             let key_id: u64 = 1000u64 + step_index * 7u64;
-            let status: u64 = |cf|::cf_scalar_address_table_insert_slices(state, entries, slots, key_id, key_id * 16u64);
-            assert_true(status == |csa|::ADDR_OK);
+            let status: u64 = |call_frames|::cf_scalar_address_table_insert_slices(state, entries, slots, key_id, key_id * 16u64);
+            assert_true(status == |component_scalar_args|::ADDR_OK);
             fill_scalar_slice_table_loop(state, entries, slots, step_index + 1u64, total_count)
         }
     };
 }
 
 machine fill_borrowed_addrs_12(
-    entries: @mutable [|csa|::BorrowedAddrEntry],
+    entries: @mutable [|component_scalar_args|::BorrowedAddrEntry],
     entry_count: u64,
     step_index: u64,
     total_count: u64
@@ -727,14 +817,14 @@ machine fill_borrowed_addrs_12(
     let outcome: u64 = match step_index < total_count {
         false -> entry_count,
         true -> {
-            let out: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(
+            let output: |component_scalar_args|::AddrInsertSliceOutcome = |call_frames|::cf_insert_borrowed_address_slice(
                 entries,
                 entry_count,
                 50u64 + step_index,
                 4096u64 + step_index * 8u64
             );
-            assert_true(out.status == |csa|::ADDR_OK && out.cloned_address);
-            fill_borrowed_addrs_12(entries, out.entry_count, step_index + 1u64, total_count)
+            assert_true(output.status == |component_scalar_args|::ADDR_OK && output.cloned_address);
+            fill_borrowed_addrs_12(entries, output.entry_count, step_index + 1u64, total_count)
         }
     };
     outcome
@@ -745,47 +835,70 @@ public machine test_call_frames_unbounded_slices()
     crashes? Trap
 {
     // 1. Transferred call sources over 12 arguments (10 distinct places > legacy MAX_FRAME_ARGS = 8).
-    mutable args_12: [|cf|::CallArgBinding; 12];
-    populate_call_args_12(@mutable args_12[..], 0u64, 12u64);
+    mutable arguments_12: [|call_frames|::CallArgBinding; 12];
+    populate_call_args_12(@mutable arguments_12[..], 0u64, 12u64);
     mutable retired_12: [u64; 12];
-    let plan_ok: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[..]);
-    assert_true(plan_ok.status == |cf|::FRAME_OK && plan_ok.retired_count == 10u64 && plan_ok.needs_frontier_clone);
+    let plan_ok: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @arguments_12[..],
+        12u64,
+        @mutable retired_12[..]
+    );
+    assert_true(plan_ok.status == |call_frames|::FRAME_OK && plan_ok.retired_count == 10u64 && plan_ok.needs_frontier_clone);
     assert_true(retired_12[0u64] == 100u64 && retired_12[9u64] == 109u64);
     // Negative twin: undersized output slice (8 < 10 distinct places) fails closed.
-    let plan_short: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[0u64..8u64]);
-    assert_true(plan_short.status == |cf|::FRAME_INVALID_INPUT);
+    let plan_short: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @arguments_12[..],
+        12u64,
+        @mutable retired_12[0u64..8u64]
+    );
+    assert_true(plan_short.status == |call_frames|::FRAME_INVALID_INPUT);
 
     // 2. Component path rehoming over 12 segments (> legacy MAX_PATH_SEGS = 8).
-    mutable steps_12: [|cc|::PathStepSpec; 12];
+    mutable steps_12: [|component_contents|::PathStepSpec; 12];
     populate_path_steps_12(@mutable steps_12[..], 0u64, 12u64);
     mutable mapped_12: [u64; 12];
-    let rehome_ok: |cc|::RehomeSliceOutcome = |cf|::cf_rehome_component_path_slices(@steps_12[..], 12u64, @mutable mapped_12[..]);
-    assert_true(rehome_ok.status == |cc|::REHOME_OK && rehome_ok.out_len == 12u64 && mapped_12[11u64] == 311u64);
+    let rehome_ok: |component_contents|::RehomeSliceOutcome = |call_frames|::cf_rehome_component_path_slices(@steps_12[..], 12u64, @mutable mapped_12[..]);
+    assert_true(rehome_ok.status == |component_contents|::REHOME_OK && rehome_ok.out_len == 12u64 && mapped_12[11u64] == 311u64);
     // Negative twin: trailing dangling Case (11 steps) fails closed.
-    let rehome_dangling: |cc|::RehomeSliceOutcome = |cf|::cf_rehome_component_path_slices(@steps_12[..], 11u64, @mutable mapped_12[..]);
-    assert_true(rehome_dangling.status == |cc|::REHOME_MALFORMED);
+    let rehome_dangling: |component_contents|::RehomeSliceOutcome = |call_frames|::cf_rehome_component_path_slices(@steps_12[..], 11u64, @mutable mapped_12[..]);
+    assert_true(rehome_dangling.status == |component_contents|::REHOME_MALFORMED);
 
     // 3. Borrowed address slice over 12 entries (> legacy MAX_ADDR_ENTRIES = 8) + conflict detection.
-    mutable borrowed_12: [|csa|::BorrowedAddrEntry; 12];
+    mutable borrowed_12: [|component_scalar_args|::BorrowedAddrEntry; 12];
     let count_12: u64 = fill_borrowed_addrs_12(@mutable borrowed_12[..], 0u64, 0u64, 12u64);
     assert_true(count_12 == 12u64);
-    let dedup_hit: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 4096u64 + 88u64);
-    assert_true(dedup_hit.status == |csa|::ADDR_OK && !dedup_hit.cloned_address && dedup_hit.entry_count == 12u64);
-    let conflict_hit: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 99999u64);
-    assert_true(conflict_hit.status == |csa|::ADDR_CONFLICT);
+    let dedup_hit: |component_scalar_args|::AddrInsertSliceOutcome = |call_frames|::cf_insert_borrowed_address_slice(
+        @mutable borrowed_12[..],
+        count_12,
+        61u64,
+        4096u64 + 88u64
+    );
+    assert_true(dedup_hit.status == |component_scalar_args|::ADDR_OK && !dedup_hit.cloned_address && dedup_hit.entry_count == 12u64);
+    let conflict_hit: |component_scalar_args|::AddrInsertSliceOutcome = |call_frames|::cf_insert_borrowed_address_slice(
+        @mutable borrowed_12[..],
+        count_12,
+        61u64,
+        99999u64
+    );
+    assert_true(conflict_hit.status == |component_scalar_args|::ADDR_CONFLICT);
 
     // 4. Open-addressed scalar address table over 80 entries (> legacy 64) with 256 hash slots (> legacy 128).
-    mutable table_state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
-    mutable entries_80: [|csa|::ScalarAddressEntry; 80];
+    mutable table_state: |component_scalar_args|::ScalarAddressTableState = |component_scalar_args|::scalar_address_table_state_empty();
+    mutable entries_80: [|component_scalar_args|::ScalarAddressEntry; 80];
     mutable slots_256: [u64; 256];
     fill_scalar_slice_table_loop(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 0u64, 80u64);
     assert_true(table_state.use_slots && table_state.entry_count == 80u64);
-    let hit_79: |csa|::ScalarAddressLookup = |cf|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 1553u64);
+    let hit_79: |component_scalar_args|::ScalarAddressLookup = |call_frames|::cf_scalar_address_table_get_slices(
+        table_state,
+        @entries_80[..],
+        @slots_256[..],
+        1553u64
+    );
     assert_true(hit_79.found && hit_79.address == 1553u64 * 16u64);
-    assert_true(!|cf|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 999999u64).found);
+    assert_true(!|call_frames|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 999999u64).found);
     // Negative twin: 81st distinct key returns ADDR_FULL; conflicting address for existing key returns ADDR_CONFLICT.
-    assert_true(|cf|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 1553u64, 1u64) == |csa|::ADDR_CONFLICT);
-    assert_true(|cf|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 777777u64, 1u64) == |csa|::ADDR_FULL);
+    assert_true(|call_frames|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 1553u64, 1u64) == |component_scalar_args|::ADDR_CONFLICT);
+    assert_true(|call_frames|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 777777u64, 1u64) == |component_scalar_args|::ADDR_FULL);
 }
 
 machine fill_dirty_u64_slots_loop(
@@ -809,35 +922,39 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
     crashes? Trap
 {
     // 1. call_frames: plan_transferred_call_sources_slices is atomic on failure.
-    let transfer_args: [|cf|::CallArgBinding; 2] = [
-        |cf|::CallArgBinding {
+    let transfer_arguments: [|call_frames|::CallArgBinding; 2] = [
+        |call_frames|::CallArgBinding {
             source_place: 10u64,
-            arg_access: |cf|::ACCESS_OWNED,
-            param_multiplicity: |cf|::MULT_LINEAR,
+            arg_access: |call_frames|::ACCESS_OWNED,
+            param_multiplicity: |call_frames|::MULT_LINEAR,
             path_empty: true,
             source_live: true
         },
-        |cf|::CallArgBinding {
+        |call_frames|::CallArgBinding {
             source_place: 20u64,
-            arg_access: |cf|::ACCESS_OWNED,
-            param_multiplicity: |cf|::MULT_LINEAR,
+            arg_access: |call_frames|::ACCESS_OWNED,
+            param_multiplicity: |call_frames|::MULT_LINEAR,
             path_empty: true,
             source_live: false
         }
     ];
     mutable retired_sentinel: [u64; 2] = [777u64, 888u64];
-    let missing_plan: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@transfer_args[..], 2u64, @mutable retired_sentinel[..]);
-    assert_true(missing_plan.status == |cf|::FRAME_MISSING_SOURCE && missing_plan.retired_count == 0u64);
+    let missing_plan: |call_frames|::TransferPlanSliceOutcome = |call_frames|::plan_transferred_call_sources_slices(
+        @transfer_arguments[..],
+        2u64,
+        @mutable retired_sentinel[..]
+    );
+    assert_true(missing_plan.status == |call_frames|::FRAME_MISSING_SOURCE && missing_plan.retired_count == 0u64);
     assert_true(retired_sentinel[0u64] == 777u64 && retired_sentinel[1u64] == 888u64);
 
     // 2. owned_cleanup_and_opened_contracts: reject unknown multiplicity tags.
-    let bad_cleanup_mult: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+    let bad_cleanup_mult: |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck = |owned_cleanup_and_opened_contracts|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: true,
         selection_cleanup_machine_id: 77u64,
         invocation_cleanup_machine_id: 77u64,
         selection_declaration_identity: 501u64,
         declaration_identity: 501u64,
-        subject_access: |oc|::ACCESS_OWNED,
+        subject_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
         declaration_type_id: 12u64,
         declaration_multiplicity: 99u8,
         target_result_is_unit: true,
@@ -845,12 +962,12 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
         target_structural_parameter_count: 1u64,
         target_parameter_position: 0u64,
         target_parameter_type_id: 12u64,
-        target_parameter_access: |oc|::ACCESS_OWNED,
+        target_parameter_access: |owned_cleanup_and_opened_contracts|::ACCESS_OWNED,
         target_parameter_multiplicity: 99u8
     };
-    assert_true(|oc|::validate_owned_cleanup_target(bad_cleanup_mult) == |oc|::CLEANUP_BAD_TARGET_SIGNATURE);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_owned_cleanup_target(bad_cleanup_mult) == |owned_cleanup_and_opened_contracts|::CLEANUP_BAD_TARGET_SIGNATURE);
 
-    let bad_remap_mult: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+    let bad_remap_mult: |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck = |owned_cleanup_and_opened_contracts|::OpenedContractResultCheck {
         has_opened_contract: true,
         public_type_id: 10u64,
         concrete_type_id: 11u64,
@@ -865,49 +982,49 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
         concrete_declaration_identity: 900u64,
         public_shape_is_record: true
     };
-    assert_true(|oc|::validate_opened_contract_result_remap(bad_remap_mult) == |oc|::OPENED_REMAP_MALFORMED);
+    assert_true(|owned_cleanup_and_opened_contracts|::validate_opened_contract_result_remap(bad_remap_mult) == |owned_cleanup_and_opened_contracts|::OPENED_REMAP_MALFORMED);
 
     // 3. call_arguments_and_references: reject unknown access tags everywhere.
-    assert_true(!|car|::call_access_covers(99u32, 99u32));
-    assert_true(|car|::classify_structural_call_argument(99u32, 99u32, true, false, false, false, false, false).status == |car|::CALL_ARG_ERR_MALFORMED);
-    assert_true(|car|::resolve_element_view_argument_access(
+    assert_true(!|call_arguments_and_references|::call_access_covers(99u32, 99u32));
+    assert_true(|call_arguments_and_references|::classify_structural_call_argument(99u32, 99u32, true, false, false, false, false, false).status == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
+    assert_true(|call_arguments_and_references|::resolve_element_view_argument_access(
         false,
         false,
-        |car|::ARG_ACCESS_SHARED_BORROW,
-        |car|::ARG_ACCESS_OWNED,
-        |car|::ARG_ACCESS_OWNED,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
+        |call_arguments_and_references|::ARG_ACCESS_OWNED,
         true,
         true,
         99u32,
         false
-    ).status == |car|::CALL_ARG_ERR_MALFORMED);
-    assert_true(|car|::resolve_element_view_argument_access(
+    ).status == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
+    assert_true(|call_arguments_and_references|::resolve_element_view_argument_access(
         true,
         true,
         99u32,
-        |car|::ARG_ACCESS_SHARED_BORROW,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         true,
         false,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         false
-    ).status == |car|::CALL_ARG_ERR_MALFORMED);
-    assert_true(|car|::resolve_element_view_argument_access(
+    ).status == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
+    assert_true(|call_arguments_and_references|::resolve_element_view_argument_access(
         false,
         false,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         99u32,
         99u32,
         true,
         true,
-        |car|::ARG_ACCESS_SHARED_BORROW,
+        |call_arguments_and_references|::ARG_ACCESS_SHARED_BORROW,
         true
-    ).status == |car|::CALL_ARG_ERR_MALFORMED);
+    ).status == |call_arguments_and_references|::CALL_ARG_ERR_MALFORMED);
 
     // 4. component_contents: rehome_component_path_slices is atomic on trailing dangling Case or Referent crossing.
-    let bad_steps: [|cc|::PathStepSpec; 2] = [
-        |cc|::PathStepSpec {
-            kind: |cc|::SEG_FIELD,
+    let bad_steps: [|component_contents|::PathStepSpec; 2] = [
+        |component_contents|::PathStepSpec {
+            kind: |component_contents|::SEG_FIELD,
             source_owner: 7u64,
             dest_owner: 7u64,
             mapped_id: 123u64,
@@ -917,8 +1034,8 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
             identity_absent: false,
             is_erased: false
         },
-        |cc|::PathStepSpec {
-            kind: |cc|::SEG_REFERENT,
+        |component_contents|::PathStepSpec {
+            kind: |component_contents|::SEG_REFERENT,
             source_owner: 7u64,
             dest_owner: 7u64,
             mapped_id: 0u64,
@@ -930,30 +1047,34 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
         }
     ];
     mutable mapped_sentinel: [u64; 2] = [555u64, 666u64];
-    let ref_err: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@bad_steps[..], 2u64, @mutable mapped_sentinel[..]);
-    assert_true(ref_err.status == |cc|::REHOME_REFERENT_CROSSING && ref_err.out_len == 0u64);
+    let ref_error: |component_contents|::RehomeSliceOutcome = |component_contents|::rehome_component_path_slices(
+        @bad_steps[..],
+        2u64,
+        @mutable mapped_sentinel[..]
+    );
+    assert_true(ref_error.status == |component_contents|::REHOME_REFERENT_CROSSING && ref_error.out_len == 0u64);
     assert_true(mapped_sentinel[0u64] == 555u64 && mapped_sentinel[1u64] == 666u64);
 
     // 5. component_scalar_args: probe_find bounds entry_index < entry_count & promotion clears stale slots.
-    mutable stale_state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
-    mutable stale_entries: [|csa|::ScalarAddressEntry; 64];
+    mutable stale_state: |component_scalar_args|::ScalarAddressTableState = |component_scalar_args|::scalar_address_table_state_empty();
+    mutable stale_entries: [|component_scalar_args|::ScalarAddressEntry; 64];
     mutable stale_slots: [u64; 128];
-    stale_entries[5u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
+    stale_entries[5u64] = |component_scalar_args|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
     stale_state.entry_count = 1u64;
     stale_state.use_slots = true;
     // Point every slot at entry_index >= entry_count 1 -> lookup must ignore stale entry.
     stale_slots[0u64] = 6u64;
     fill_dirty_u64_slots_loop(@mutable stale_slots[..], 0u64);
-    stale_entries[63u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
-    assert_true(!|csa|::scalar_address_table_get_slices(stale_state, @stale_entries[..], @stale_slots[..], 42u64).found);
+    stale_entries[63u64] = |component_scalar_args|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
+    assert_true(!|component_scalar_args|::scalar_address_table_get_slices(stale_state, @stale_entries[..], @stale_slots[..], 42u64).found);
 
     // Reused table with dirty slots[] promotes cleanly past SCALAR_ADDR_INLINE_LIMIT after clearing stale slots.
-    mutable dirty_state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
-    mutable dirty_entries: [|csa|::ScalarAddressEntry; 64];
+    mutable dirty_state: |component_scalar_args|::ScalarAddressTableState = |component_scalar_args|::scalar_address_table_state_empty();
+    mutable dirty_entries: [|component_scalar_args|::ScalarAddressEntry; 64];
     mutable dirty_slots: [u64; 128];
     fill_dirty_u64_slots_loop(@mutable dirty_slots[..], 0u64);
     fill_scalar_addresses_loop(@mutable dirty_state, @mutable dirty_entries[..], @mutable dirty_slots[..], 0u64, 20u64);
     assert_true(dirty_state.use_slots && dirty_state.entry_count == 20u64);
     verify_scalar_addresses_loop(dirty_state, @dirty_entries[..], @dirty_slots[..], 0u64, 20u64);
-    assert_true(!|csa|::scalar_address_table_get_slices(dirty_state, @dirty_entries[..], @dirty_slots[..], 999999u64).found);
+    assert_true(!|component_scalar_args|::scalar_address_table_get_slices(dirty_state, @dirty_entries[..], @dirty_slots[..], 999999u64).found);
 }

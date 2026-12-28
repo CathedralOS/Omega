@@ -4,11 +4,11 @@
 // `source-rust/subsystems/compiler/foundation/worker-budget/` while keeping
 // `source/subsystems/compiler/foundation/worker-budget/` pure and boundary-free.
 
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as sys_topo;
-use {system}/thread/thread.omg as sys_thread;
-use {system}/wait_wake/wait_wake.omg as sys_wait;
+use {system}/thread/thread.omg as system_thread;
+use {system}/wait_wake/wait_wake.omg as system_wait_wake;
 use {system}/worker_pool/worker_pool.omg as sys_pool;
 use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
 
@@ -187,7 +187,7 @@ public machine probe_logical_concurrency(
 
 public machine probe_physical_concurrency(
 ) -> u64
-    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     crashes? Trap
     crashes? Abort
 {
@@ -196,7 +196,7 @@ public machine probe_physical_concurrency(
 
 public machine probe_performance_concurrency(
 ) -> u64
-    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     crashes? Trap
     crashes? Abort
 {
@@ -205,7 +205,7 @@ public machine probe_performance_concurrency(
 
 public machine probe_host_topology(
 ) -> HostTopologyProfile
-    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     crashes? Trap
     crashes? Abort
 {
@@ -229,13 +229,13 @@ public machine hint_current_worker_high_priority(
     crashes? Trap
     crashes? Abort
 {
-    |sys_thread|::set_current_thread_high_priority()
+    |system_thread|::set_current_thread_high_priority()
 }
 
 public machine select_host_worker_budget(
     config: @WorkerHostConfig
 ) -> u64
-    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     crashes? Trap
     crashes? Abort
 {
@@ -309,7 +309,7 @@ public machine start_worker_pool(
 {
     match high_priority_hint {
         true -> {
-            let _hinted: bool8 = |sys_thread|::set_current_thread_high_priority();
+            let _hinted: bool8 = |system_thread|::set_current_thread_high_priority();
         },
         false -> {}
     };
@@ -336,7 +336,7 @@ public machine start_task_worker_pool(
 {
     match high_priority_hint {
         true -> {
-            let _hinted: bool8 = |sys_thread|::set_current_thread_high_priority();
+            let _hinted: bool8 = |system_thread|::set_current_thread_high_priority();
         },
         false -> {}
     };
@@ -354,7 +354,7 @@ public machine start_task_worker_pool(
 
     machine spawn_task_workers(
         target_pool: @|sys_pool_state|::WorkerPoolState,
-        out_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
+        output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
         worker_index: u64,
         remaining_workers: u64
     ) -> u64
@@ -367,12 +367,12 @@ public machine start_task_worker_pool(
     {
         transition remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS {
             false -> worker_index,
-            true -> spawn_task_workers_advance(target_pool, out_handles, worker_index, remaining_workers)
+            true -> spawn_task_workers_advance(target_pool, output_handles, worker_index, remaining_workers)
         }
 
         machine spawn_task_workers_advance(
             target_pool: @|sys_pool_state|::WorkerPoolState,
-            out_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
+            output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
             worker_index: u64,
             remaining_workers: u64
         ) -> u64
@@ -384,15 +384,15 @@ public machine start_task_worker_pool(
             crashes? Abort
             requires remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS
         {
-            let os_handle: u64 = |sys_thread|::TaskThreadHost::spawn_task_worker(target_pool);
+            let os_handle: u64 = |system_thread|::TaskThreadHost::spawn_task_worker(target_pool);
             transition os_handle == 0u64 {
                 true -> worker_index,
-                false -> spawn_task_workers_step_2(target_pool, out_handles, worker_index, remaining_workers, os_handle)
+                false -> spawn_task_workers_step_2(target_pool, output_handles, worker_index, remaining_workers, os_handle)
             }
 
             machine spawn_task_workers_step_2(
                 target_pool: @|sys_pool_state|::WorkerPoolState,
-                out_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
+                output_handles: @mutable |sys_pool_state|::WorkerPoolHandles,
                 worker_index: u64,
                 remaining_workers: u64,
                 os_handle: u64
@@ -406,8 +406,8 @@ public machine start_task_worker_pool(
                 requires remaining_workers > 0u64 && worker_index < HARD_MAX_WORKERS
                 requires os_handle > 0u64
             {
-                out_handles.handles[worker_index] = os_handle;
-                spawn_task_workers(target_pool, out_handles, worker_index + 1u64, remaining_workers - 1u64)
+                output_handles.handles[worker_index] = os_handle;
+                spawn_task_workers(target_pool, output_handles, worker_index + 1u64, remaining_workers - 1u64)
             }
         }
     }
@@ -440,7 +440,7 @@ public machine start_task_worker_pool(
             crashes? Abort
             requires observed < expected_workers
         {
-            let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@target_pool.started_workers, observed);
+            let _outcome: |core_wait|::WaitOutcome = blocks? |system_wait_wake|::AtomicWaitWake::wait(@target_pool.started_workers, observed);
             blocks? wait_for_started_workers(target_pool, expected_workers)
         }
     }
@@ -506,10 +506,10 @@ public machine run_inline_fetch_add_batch(
             reaches none
             requires remaining_tickets > 0u64
         {
-            let _prev_sum: u64 = target_pool.shared_accumulator.fetch_add(step_delta, ReceivePublish);
+            let _previous_sum: u64 = target_pool.shared_accumulator.fetch_add(step_delta, ReceivePublish);
             let slot: @|sys_pool_state|::WorkerSlot = @target_pool.slots[0u64];
-            let _prev_done: u64 = slot.completed.fetch_add(1u64, NoOrdering);
-            let _prev_acc: u64 = slot.accumulator.fetch_add(step_delta, NoOrdering);
+            let _previous_done: u64 = slot.completed.fetch_add(1u64, NoOrdering);
+            let _previous_accumulator: u64 = slot.accumulator.fetch_add(step_delta, NoOrdering);
             inline_loop(target_pool, remaining_tickets - 1u64, step_delta, processed_count +% 1u64)
         }
     }

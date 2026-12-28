@@ -101,25 +101,25 @@ machine validate_steps_loop(
             }
         },
         false -> {
-            let st: BoundStep = steps[index];
-            match st.kind == STEP_MISSING {
+            let bound_step: BoundStep = steps[index];
+            match bound_step.kind == STEP_MISSING {
                 true -> ERR_MISSING_STEP,
                 false -> {
-                    match st.kind == STEP_BOUNDS {
+                    match bound_step.kind == STEP_BOUNDS {
                         true -> {
-                            match st.low > st.high {
+                            match bound_step.low > bound_step.high {
                                 true -> ERR_INVERTED_CAPTURED,
                                 false -> validate_steps_loop(steps, index + 1u64, count, depth + 1u64)
                             }
                         },
                         false -> {
-                            match st.kind == STEP_OBSERVATION_MISSING {
+                            match bound_step.kind == STEP_OBSERVATION_MISSING {
                                 true -> ERR_MISSING_OBS,
                                 false -> {
-                                    match st.kind == STEP_OBSERVATION_VALID {
+                                    match bound_step.kind == STEP_OBSERVATION_VALID {
                                         true -> validate_steps_loop(steps, index + 1u64, count, depth + 1u64),
                                         false -> {
-                                            match st.kind == STEP_BINARY_OP {
+                                            match bound_step.kind == STEP_BINARY_OP {
                                                 false -> ERR_MISSING_STEP,
                                                 true -> {
                                                     match depth < 2u64 {
@@ -142,13 +142,13 @@ machine validate_steps_loop(
 }
 
 public machine validate_range_condition_steps(
-    req: RangeReq,
+    range_requirement: RangeReq,
     steps: @[BoundStep],
     count: u64
 ) -> u8
     requires count <= steps.length
 {
-    transition (req.kind != REQ_FIXED && req.kind != REQ_ADDRESS_MODEL) || (req.kind == REQ_FIXED && req.minimum > req.maximum) {
+    transition (range_requirement.kind != REQ_FIXED && range_requirement.kind != REQ_ADDRESS_MODEL) || (range_requirement.kind == REQ_FIXED && range_requirement.minimum > range_requirement.maximum) {
         true -> ERR_INVERTED_REQ,
         false -> validate_steps_loop(steps, 0u64, count, 0u64)
     }
@@ -245,7 +245,7 @@ machine validate_pred_loop(
     nodes: @[PredNode],
     index: u64,
     count: u64,
-    root_idx: u64,
+    root_index: u64,
     kinds: @mutable [u8]
 ) -> u8
     requires count <= nodes.length
@@ -255,10 +255,10 @@ machine validate_pred_loop(
 {
     let outcome: u8 = match index >= count {
         true -> {
-            match root_idx >= count {
+            match root_index >= count {
                 true -> PRED_ERR_LOST_ROOT,
                 false -> {
-                    match kinds[root_idx] == VK_BOOL {
+                    match kinds[root_index] == VK_BOOL {
                         true -> PRED_OK,
                         false -> PRED_ERR_ROOT_NOT_BOOL
                     }
@@ -271,7 +271,7 @@ machine validate_pred_loop(
                 true -> chk.err,
                 false -> {
                     kinds[index] = chk.kind;
-                    validate_pred_loop(nodes, index + 1u64, count, root_idx, kinds)
+                    validate_pred_loop(nodes, index + 1u64, count, root_index, kinds)
                 }
             }
         }
@@ -282,13 +282,13 @@ machine validate_pred_loop(
 public machine validate_predicate_nodes(
     nodes: @[PredNode],
     count: u64,
-    root_idx: u64,
+    root_index: u64,
     kinds_scratch: @mutable [u8]
 ) -> u8
     requires count <= nodes.length
     requires count <= kinds_scratch.length
 {
-    validate_pred_loop(nodes, 0u64, count, root_idx, kinds_scratch)
+    validate_pred_loop(nodes, 0u64, count, root_index, kinds_scratch)
 }
 
 machine eval_unknown(
@@ -389,7 +389,7 @@ machine eval_binary(
 machine eval_one_node(
     node: PredNode,
     index: u64,
-    obs_int_val: @[i64],
+    observation_integer_value: @[i64],
     obs_valid: @[u8],
     obs_is_int: @[u8],
     evals: @[EvalOutcome]
@@ -415,12 +415,13 @@ machine eval_one_node(
                     match node.kind == PN_LEAF_APP {
                         true -> {
                             let aid: u64 = node.app_id;
-                            match aid < obs_valid.length && aid < obs_is_int.length && aid < obs_int_val.length && obs_valid[aid] != 0u8 && obs_is_int[aid] != 0u8 {
+                            match aid < obs_valid.length && aid < obs_is_int.length && aid < observation_integer_value.length && obs_valid[aid] != 0u8
+                                    && obs_is_int[aid] != 0u8 {
                                 true -> EvalOutcome {
                                         valid: true,
                                         is_bool: false,
                                         bool_val: false,
-                                        int_val: obs_int_val[aid]
+                                        int_val: observation_integer_value[aid]
                                     },
                                 false -> eval_unknown()
                             }
@@ -459,8 +460,8 @@ machine eval_pred_loop(
     nodes: @[PredNode],
     index: u64,
     count: u64,
-    root_idx: u64,
-    obs_int_val: @[i64],
+    root_index: u64,
+    observation_integer_value: @[i64],
     obs_valid: @[u8],
     obs_is_int: @[u8],
     evals: @mutable [EvalOutcome]
@@ -472,15 +473,15 @@ machine eval_pred_loop(
 {
     let outcome: EvalOutcome = match index >= count {
         true -> {
-            match root_idx < count {
-                true -> evals[root_idx],
+            match root_index < count {
+                true -> evals[root_index],
                 false -> eval_unknown()
             }
         },
         false -> {
-            let value: EvalOutcome = eval_one_node(nodes[index], index, obs_int_val, obs_valid, obs_is_int, evals);
+            let value: EvalOutcome = eval_one_node(nodes[index], index, observation_integer_value, obs_valid, obs_is_int, evals);
             evals[index] = value;
-            eval_pred_loop(nodes, index + 1u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals)
+            eval_pred_loop(nodes, index + 1u64, count, root_index, observation_integer_value, obs_valid, obs_is_int, evals)
         }
     };
     outcome
@@ -489,8 +490,8 @@ machine eval_pred_loop(
 public machine evaluate_predicate_nodes(
     nodes: @[PredNode],
     count: u64,
-    root_idx: u64,
-    obs_int_val: @[i64],
+    root_index: u64,
+    observation_int_value: @[i64],
     obs_valid: @[u8],
     obs_is_int: @[u8],
     evals_scratch: @mutable [EvalOutcome]
@@ -498,5 +499,5 @@ public machine evaluate_predicate_nodes(
     requires count <= nodes.length
     requires count <= evals_scratch.length
 {
-    eval_pred_loop(nodes, 0u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals_scratch)
+    eval_pred_loop(nodes, 0u64, count, root_index, observation_int_value, obs_valid, obs_is_int, evals_scratch)
 }

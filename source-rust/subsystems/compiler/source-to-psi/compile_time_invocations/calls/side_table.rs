@@ -164,12 +164,12 @@ impl CompiledSideTableInvocation {
         let Some(entry_machine) = module.machine(entry_id) else {
             return Ok(());
         };
-        let root_decl = module
+        let root_declaration = module
             .scalars
             .scalar_applications
             .proof_scope
             .callable_declaration(entry_target);
-        if let Some(root) = root_decl {
+        if let Some(root) = root_declaration {
             terminal_semantics::evaluation_crashes::require_crash_free_evaluation(module, root)
                 .map_err(|reason| {
                     vec![
@@ -599,12 +599,12 @@ pub(crate) fn evaluate_provider_constant_fields(
         )));
     }
     let module = program.module();
-    let decl = module
+    let declaration = module
         .structural_type(result_structural_type)
         .ok_or_else(|| {
             invocation_err("provider constant result lost its structural type".into())
         })?;
-    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err(invocation_err(
             "provider constant result is not a record of operations".into(),
         ));

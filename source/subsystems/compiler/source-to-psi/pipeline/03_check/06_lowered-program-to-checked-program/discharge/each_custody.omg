@@ -1475,18 +1475,18 @@ machine coalesce_scratch_step(
             match pair.found && pair.left_slot < active_count && pair.right_slot < active_count && pair.left_slot != pair.right_slot {
                 false -> active_count,
                 true -> {
-                    let last_idx: u64 = active_count - 1u64;
+                    let last_index: u64 = active_count - 1u64;
                     scratch[pair.left_slot].end = scratch[pair.right_slot].end;
-                    let next_left: u64 = match pair.right_slot == last_idx {
+                    let next_left: u64 = match pair.right_slot == last_index {
                         true -> pair.left_slot,
                         false ->
-                            match pair.left_slot == last_idx {
+                            match pair.left_slot == last_index {
                                 true -> {
                                     scratch[pair.right_slot] = scratch[pair.left_slot];
                                     pair.right_slot
                                 },
                                 false -> {
-                                    scratch[pair.right_slot] = scratch[last_idx];
+                                    scratch[pair.right_slot] = scratch[last_index];
                                     match pair.right_slot < pair.left_slot {
                                         true -> pair.right_slot,
                                         false -> pair.left_slot
@@ -1494,7 +1494,7 @@ machine coalesce_scratch_step(
                                 }
                             }
                     };
-                    coalesce_scratch_step(scratch, last_idx, next_left, facts)
+                    coalesce_scratch_step(scratch, last_index, next_left, facts)
                 }
             }
         }
@@ -2190,11 +2190,11 @@ machine install_sparse_split_remainder(
             match !input.has_dest || !input.has_rest_field {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> {
-                    let rest_key_res: SparseKeyResolution = key_with_field(key_root(input.dest_place_id), input.rest_field_identity);
-                    match rest_key_res.resolved {
+                    let rest_key_result: SparseKeyResolution = key_with_field(key_root(input.dest_place_id), input.rest_field_identity);
+                    match rest_key_result.resolved {
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRESOLVED_OPERAND, counts: counts },
                         true -> {
-                            let next_domains: u64 = set_domain_slice(domains, counts.domain_count, rest_key_res.key, start_offset, end_cursor - start_offset);
+                            let next_domains: u64 = set_domain_slice(domains, counts.domain_count, rest_key_result.key, start_offset, end_cursor - start_offset);
                             match next_domains <= domains.length {
                                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
                                 true ->
@@ -2842,7 +2842,7 @@ public machine join_custody_states(
     ensures result.counts.alias_count <= out_aliases.length
     ensures result.counts.loan_count <= out_loans.length
 {
-    let dom_res: CustodyCheckOutcome = intersect_domains_step(
+    let domain_result: CustodyCheckOutcome = intersect_domains_step(
         left_domains,
         left_domain_count,
         left_intervals,
@@ -2855,35 +2855,35 @@ public machine join_custody_states(
         0u64,
         0u64
     );
-    let outcome: CustodyCheckOutcome = match dom_res.status != CUSTODY_OK {
-        true -> dom_res,
+    let outcome: CustodyCheckOutcome = match domain_result.status != CUSTODY_OK {
+        true -> domain_result,
         false -> {
             let next_aliases: u64 = intersect_aliases_step(left_aliases, left_alias_count, right_aliases, right_alias_count, out_aliases, 0u64, 0u64);
             match next_aliases <= out_aliases.length {
                 false -> CustodyCheckOutcome {
                         status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
-                        counts: dom_res.counts
+                        counts: domain_result.counts
                     },
                 true -> {
                     let after_left_loans: u64 = union_loans_step(left_loans, left_loan_count, is_loop_header, out_loans, 0u64, 0u64);
                     match after_left_loans <= out_loans.length {
                         false -> CustodyCheckOutcome {
                                 status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
-                                counts: dom_res.counts
+                                counts: domain_result.counts
                             },
                         true -> {
                             let after_right_loans: u64 = union_loans_step(right_loans, right_loan_count, is_loop_header, out_loans, 0u64, after_left_loans);
                             match after_right_loans <= out_loans.length {
                                 false -> CustodyCheckOutcome {
                                         status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
-                                        counts: dom_res.counts
+                                        counts: domain_result.counts
                                     },
                                 true ->
                                     CustodyCheckOutcome {
                                         status: CUSTODY_OK,
                                         counts: CustodyStateCounts {
-                                            domain_count: dom_res.counts.domain_count,
-                                            interval_count: dom_res.counts.interval_count,
+                                            domain_count: domain_result.counts.domain_count,
+                                            interval_count: domain_result.counts.interval_count,
                                             alias_count: next_aliases,
                                             loan_count: after_right_loans
                                         }
@@ -2934,13 +2934,13 @@ machine apply_edge_bindings_loop(
         false -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         true -> {
             let binding: EdgeBindingInput = bindings[binding_index];
-            let dest_key: SparseKey = key_root(binding.parameter_place_id);
+            let destination_key: SparseKey = key_root(binding.parameter_place_id);
             match binding.access_mode == ARG_ACCESS_OWNED {
                 true -> {
                     let move_status: u8 = match binding.source_resolved {
-                        true -> move_domain_subtree(domains, counts.domain_count, binding.source_key, dest_key),
+                        true -> move_domain_subtree(domains, counts.domain_count, binding.source_key, destination_key),
                         false -> {
-                            remove_domain_subtree(domains, counts.domain_count, dest_key);
+                            remove_domain_subtree(domains, counts.domain_count, destination_key);
                             CUSTODY_OK
                         }
                     };
@@ -2950,7 +2950,7 @@ machine apply_edge_bindings_loop(
                     }
                 },
                 false -> {
-                    remove_domain_subtree(domains, counts.domain_count, dest_key);
+                    remove_domain_subtree(domains, counts.domain_count, destination_key);
                     match !binding.source_resolved {
                         true -> apply_edge_bindings_loop(bindings, domains, aliases, counts, binding_index + 1u64),
                         false -> {

@@ -8,9 +8,9 @@ fn pack(
 ) -> (Vec<VirtualLiveRange>, Vec<LiveRangeFragment>) {
     let mut rows = Vec::with_capacity(items.len());
     let mut slab = Vec::new();
-    for (id, frags) in items {
+    for (id, fragments) in items {
         let start = slab.len();
-        slab.extend(frags);
+        slab.extend(fragments);
         rows.push(VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),
             class: register_model::RegisterClassId(0),
@@ -135,21 +135,21 @@ fn bitset_domains_match_every_row_pair() {
         let items = (0..num_rows)
             .map(|row| {
                 let mut fragments = Vec::new();
-                for d in &domains {
+                for domain in &domains {
                     let kind = next(4);
                     if kind == 0 {
                         fragments.push(LiveRangeFragment {
-                            block: d.block,
-                            start: d.start,
-                            end: d.end,
+                            block: domain.block,
+                            start: domain.start,
+                            end: domain.end,
                         });
                     } else if kind == 1 {
                         let off = next(30);
                         let len = next(15);
                         fragments.push(LiveRangeFragment {
-                            block: d.block,
-                            start: LiveRangePoint(d.start.0 + off),
-                            end: LiveRangePoint((d.start.0 + off + len).min(d.end.0)),
+                            block: domain.block,
+                            start: LiveRangePoint(domain.start.0 + off),
+                            end: LiveRangePoint((domain.start.0 + off + len).min(domain.end.0)),
                         });
                     }
                 }

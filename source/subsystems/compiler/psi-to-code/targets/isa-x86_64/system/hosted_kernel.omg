@@ -26,8 +26,8 @@ public machine encode_linux_write_line_literal(
     // payload_len = literal.length + 1; skip_rel = payload_len + 2 <= i32::MAX => literal.length <= 2147483644.
     let outcome: WriteLineEncoded = match literal.length <= 2147483644u64 && out.length >= LINUX_WRITE_LINE_HEADER_BYTES + literal.length + 1u64 {
         true -> {
-            let payload_len: u32 = (literal.length + 1u64) as u32;
-            let skip_rel: u32 = payload_len + 2u32;
+            let payload_length: u32 = (literal.length + 1u64) as u32;
+            let skip_rel: u32 = payload_length + 2u32;
             let hdr: [u8; 52] = [
                 191u8,
                 1u8,
@@ -42,10 +42,10 @@ public machine encode_linux_write_line_literal(
                 0u8,
                 0u8,
                 186u8,
-                (payload_len & 255u32) as u8,
-                ((payload_len >> 8u32) & 255u32) as u8,
-                ((payload_len >> 16u32) & 255u32) as u8,
-                ((payload_len >> 24u32) & 255u32) as u8,
+                (payload_length & 255u32) as u8,
+                ((payload_length >> 8u32) & 255u32) as u8,
+                ((payload_length >> 16u32) & 255u32) as u8,
+                ((payload_length >> 24u32) & 255u32) as u8,
                 184u8,
                 1u8,
                 0u8,
@@ -99,20 +99,20 @@ public machine encode_linux_write_line_literal(
 
     machine copy_slice(
         destination: @mutable [u8],
-        dst_base: u64,
+        destination_base: u64,
         source: @[u8],
         index: u64
     ) -> u64
-        requires index <= source.length && dst_base <= destination.length && source.length <= destination.length - dst_base
+        requires index <= source.length && destination_base <= destination.length && source.length <= destination.length - destination_base
         terminates by source.length - index
     {
         let outcome: u64 = match index < source.length {
             true -> {
-                destination[dst_base + index] = source[index];
-                copy_slice(destination, dst_base, source, index + 1u64)
+                destination[destination_base + index] = source[index];
+                copy_slice(destination, destination_base, source, index + 1u64)
             },
             _ -> {
-                dst_base + index
+                destination_base + index
             }
         };
         outcome

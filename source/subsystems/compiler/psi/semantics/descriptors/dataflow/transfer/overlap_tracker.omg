@@ -96,9 +96,9 @@ public data KeyedUpdateSpanRow [copy] {
 
 machine loc_span_valid(
     loc: LocationSpan,
-    segs_len: u64
+    segments_length: u64
 ) -> bool8 {
-    loc.root != 0u64 && loc.seg_start <= segs_len && loc.seg_len <= segs_len - loc.seg_start
+    loc.root != 0u64 && loc.seg_start <= segments_length && loc.seg_len <= segments_length - loc.seg_start
 }
 
 machine loc_span_contains(
@@ -139,12 +139,12 @@ machine compare_slice_path(
     left_slice: @[u64],
     bytes: @[u64],
     index: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> LocationOrder
-    requires min_len <= left_slice.length && min_len <= bytes.length && index <= min_len
-    terminates by min_len - index
+    requires minimum_length <= left_slice.length && minimum_length <= bytes.length && index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: LocationOrder = match index == min_len {
+    let outcome: LocationOrder = match index == minimum_length {
         true -> {
             match {
                 left_slice.length < bytes.length -> LocationOrder::Before,
@@ -156,7 +156,7 @@ machine compare_slice_path(
             match {
                 left_slice[index] < bytes[index] -> LocationOrder::Before,
                 left_slice[index] > bytes[index] -> LocationOrder::After,
-                _ -> compare_slice_path(left_slice, bytes, index + 1u64, min_len)
+                _ -> compare_slice_path(left_slice, bytes, index + 1u64, minimum_length)
             }
         }
     };
@@ -176,11 +176,11 @@ machine location_span_order(
         _ -> {
             let l_end: u64 = left.seg_start + left.seg_len;
             let r_end: u64 = right.seg_start + right.seg_len;
-            let min_len: u64 = match left.seg_len < right.seg_len {
+            let minimum_length: u64 = match left.seg_len < right.seg_len {
                 true -> left.seg_len,
                 false -> right.seg_len
             };
-            compare_slice_path(@segs[left.seg_start..l_end], @segs[right.seg_start..r_end], 0u64, min_len)
+            compare_slice_path(@segs[left.seg_start..l_end], @segs[right.seg_start..r_end], 0u64, minimum_length)
         }
     };
     outcome
@@ -201,7 +201,7 @@ machine writes_conflict_spans(
 machine span_entries_valid_and_sorted(
     entries: @[WriteDestinationSpan],
     count: u64,
-    segs_len: u64,
+    segments_length: u64,
     index: u64
 ) -> bool8
     requires count <= entries.length && index <= count
@@ -212,9 +212,9 @@ machine span_entries_valid_and_sorted(
         false -> {
             let loc: LocationSpan = entries[index].location;
             match {
-                !loc_span_valid(loc, segs_len) -> false,
+                !loc_span_valid(loc, segments_length) -> false,
                 index > 0u64 && entries[index - 1u64].location.root > loc.root -> false,
-                _ -> span_entries_valid_and_sorted(entries, count, segs_len, index + 1u64)
+                _ -> span_entries_valid_and_sorted(entries, count, segments_length, index + 1u64)
             }
         }
     };

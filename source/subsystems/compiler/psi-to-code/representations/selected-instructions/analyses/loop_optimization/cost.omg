@@ -4,8 +4,8 @@
 // and the pairing/frontend extensions of `simd_cost/profiles.rs` using flat
 // caller-owned slices and zero fixed-capacity data arrays.
 
-use simd_cost.omg as sc;
-use simd_cost/port_model.omg as pm;
+use simd_cost.omg;
+use simd_cost/port_model.omg;
 
 // Microarchitecture identifiers aligned with `simd_cost/profiles.rs`.
 public const PROFILE_APPLE_M4: u8 = 0u8;
@@ -39,14 +39,14 @@ public data FrontendBudget [copy] {
 
 public data LoopSimdProfile [copy] {
     profile_id: u8;
-    base: |sc|::SimdProfile;
+    base: |simd_cost|::SimdProfile;
     frontend: FrontendBudget;
-    shuffle_in_lane: |sc|::OpCost;
-    permute_cross_lane: |sc|::OpCost;
-    lane_insert_reg: |sc|::OpCost;
-    lane_insert_mem: |sc|::OpCost;
-    lane_extract_reg: |sc|::OpCost;
-    lane_extract_mem: |sc|::OpCost;
+    shuffle_in_lane: |simd_cost|::OpCost;
+    permute_cross_lane: |simd_cost|::OpCost;
+    lane_insert_reg: |simd_cost|::OpCost;
+    lane_insert_mem: |simd_cost|::OpCost;
+    lane_extract_reg: |simd_cost|::OpCost;
+    lane_extract_mem: |simd_cost|::OpCost;
     shuffle_ports: u32;
 }
 
@@ -82,7 +82,7 @@ public data LoopDemand [copy] {
     arithmetic: u32;
     arithmetic_quarter_cycles: u32;
     has_reduction: bool8;
-    reduction: |sc|::OpCost;
+    reduction: |simd_cost|::OpCost;
     invariant_vectors: u16;
     peak_vectors: u16;
     live_gprs: u16;
@@ -260,11 +260,11 @@ public machine frontend_penalty_quarter_cycles(
 ) -> u32
     reaches none
 {
-    let excess_ops: u32 = sat_sub_u32(decoded_ops, budget.hot_loop_op_limit);
-    let op_penalty: u32 = sat_mul_u32(excess_ops, budget.excess_op_penalty_quarter_cycles);
+    let excess_operations: u32 = sat_sub_u32(decoded_ops, budget.hot_loop_op_limit);
+    let operation_penalty: u32 = sat_mul_u32(excess_operations, budget.excess_op_penalty_quarter_cycles);
     let excess_bytes: u32 = sat_sub_u32(encoded_bytes, budget.hot_loop_byte_limit);
     let byte_penalty: u32 = div_ceil_u32(excess_bytes, 16u32);
-    sat_add_u32(op_penalty, byte_penalty)
+    sat_add_u32(operation_penalty, byte_penalty)
 }
 
 public machine loop_simd_profile_apple_m4(
@@ -273,19 +273,19 @@ public machine loop_simd_profile_apple_m4(
 {
     LoopSimdProfile {
         profile_id: PROFILE_APPLE_M4,
-        base: |sc|::simd_profile_apple_m4(),
+        base: |simd_cost|::simd_profile_apple_m4(),
         frontend: FrontendBudget {
             issue_width: 10u32,
             hot_loop_op_limit: 192u32,
             hot_loop_byte_limit: 768u32,
             excess_op_penalty_quarter_cycles: 1u32
         },
-        shuffle_in_lane: |sc|::op_cost(2u32, 1u16),
-        permute_cross_lane: |sc|::op_cost(2u32, 2u16),
-        lane_insert_reg: |sc|::op_cost(2u32, 1u16),
-        lane_insert_mem: |sc|::op_cost(4u32, 2u16),
-        lane_extract_reg: |sc|::op_cost(2u32, 1u16),
-        lane_extract_mem: |sc|::op_cost(2u32, 2u16),
+        shuffle_in_lane: |simd_cost|::op_cost(2u32, 1u16),
+        permute_cross_lane: |simd_cost|::op_cost(2u32, 2u16),
+        lane_insert_reg: |simd_cost|::op_cost(2u32, 1u16),
+        lane_insert_mem: |simd_cost|::op_cost(4u32, 2u16),
+        lane_extract_reg: |simd_cost|::op_cost(2u32, 1u16),
+        lane_extract_mem: |simd_cost|::op_cost(2u32, 2u16),
         shuffle_ports: 4u32
     }
 }
@@ -296,19 +296,19 @@ public machine loop_simd_profile_arm64_neoverse_v2(
 {
     LoopSimdProfile {
         profile_id: PROFILE_ARM64_NEOVERSE_V2,
-        base: |sc|::simd_profile_arm64_neoverse_v2(),
+        base: |simd_cost|::simd_profile_arm64_neoverse_v2(),
         frontend: FrontendBudget {
             issue_width: 8u32,
             hot_loop_op_limit: 128u32,
             hot_loop_byte_limit: 512u32,
             excess_op_penalty_quarter_cycles: 1u32
         },
-        shuffle_in_lane: |sc|::op_cost(2u32, 2u16),
-        permute_cross_lane: |sc|::op_cost(2u32, 2u16),
-        lane_insert_reg: |sc|::op_cost(2u32, 2u16),
-        lane_insert_mem: |sc|::op_cost(5u32, 2u16),
-        lane_extract_reg: |sc|::op_cost(2u32, 2u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 2u16),
+        shuffle_in_lane: |simd_cost|::op_cost(2u32, 2u16),
+        permute_cross_lane: |simd_cost|::op_cost(2u32, 2u16),
+        lane_insert_reg: |simd_cost|::op_cost(2u32, 2u16),
+        lane_insert_mem: |simd_cost|::op_cost(5u32, 2u16),
+        lane_extract_reg: |simd_cost|::op_cost(2u32, 2u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 2u16),
         shuffle_ports: 2u32
     }
 }
@@ -319,19 +319,19 @@ public machine loop_simd_profile_arm64_neoverse_n2(
 {
     LoopSimdProfile {
         profile_id: PROFILE_ARM64_NEOVERSE_N2,
-        base: |sc|::simd_profile_arm64_neoverse_n2(),
+        base: |simd_cost|::simd_profile_arm64_neoverse_n2(),
         frontend: FrontendBudget {
             issue_width: 5u32,
             hot_loop_op_limit: 96u32,
             hot_loop_byte_limit: 384u32,
             excess_op_penalty_quarter_cycles: 2u32
         },
-        shuffle_in_lane: |sc|::op_cost(2u32, 4u16),
-        permute_cross_lane: |sc|::op_cost(2u32, 4u16),
-        lane_insert_reg: |sc|::op_cost(2u32, 4u16),
-        lane_insert_mem: |sc|::op_cost(5u32, 4u16),
-        lane_extract_reg: |sc|::op_cost(2u32, 4u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 4u16),
+        shuffle_in_lane: |simd_cost|::op_cost(2u32, 4u16),
+        permute_cross_lane: |simd_cost|::op_cost(2u32, 4u16),
+        lane_insert_reg: |simd_cost|::op_cost(2u32, 4u16),
+        lane_insert_mem: |simd_cost|::op_cost(5u32, 4u16),
+        lane_extract_reg: |simd_cost|::op_cost(2u32, 4u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 4u16),
         shuffle_ports: 1u32
     }
 }
@@ -340,10 +340,10 @@ public machine loop_simd_profile_x86_64_zen4(
 ) -> LoopSimdProfile
     reaches none
 {
-    let raw: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
+    let raw: |simd_cost|::SimdProfile = |simd_cost|::simd_profile_x86_64_zen4();
     // Zen 4 uses vector_spill_cycles = 6 (+1 for YMM), loads = 3, stores = 2, dispatch = 6.
-    let aligned_base: |sc|::SimdProfile = |sc|::SimdProfile {
-        registers: |sc|::RegisterBudget {
+    let aligned_base: |simd_cost|::SimdProfile = |simd_cost|::SimdProfile {
+        registers: |simd_cost|::RegisterBudget {
             gpr: 12u16,
             vector: 14u16,
             gpr_spill_cycles: 6u32,
@@ -385,12 +385,12 @@ public machine loop_simd_profile_x86_64_zen4(
             hot_loop_byte_limit: 512u32,
             excess_op_penalty_quarter_cycles: 2u32
         },
-        shuffle_in_lane: |sc|::op_cost(1u32, 2u16),
-        permute_cross_lane: |sc|::op_cost(3u32, 2u16),
-        lane_insert_reg: |sc|::op_cost(3u32, 2u16),
-        lane_insert_mem: |sc|::op_cost(7u32, 2u16),
-        lane_extract_reg: |sc|::op_cost(3u32, 2u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 4u16),
+        shuffle_in_lane: |simd_cost|::op_cost(1u32, 2u16),
+        permute_cross_lane: |simd_cost|::op_cost(3u32, 2u16),
+        lane_insert_reg: |simd_cost|::op_cost(3u32, 2u16),
+        lane_insert_mem: |simd_cost|::op_cost(7u32, 2u16),
+        lane_extract_reg: |simd_cost|::op_cost(3u32, 2u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 4u16),
         shuffle_ports: 2u32
     }
 }
@@ -401,19 +401,19 @@ public machine loop_simd_profile_x86_64_skylake(
 {
     LoopSimdProfile {
         profile_id: PROFILE_X86_64_SKYLAKE,
-        base: |sc|::simd_profile_x86_64_skylake(),
+        base: |simd_cost|::simd_profile_x86_64_skylake(),
         frontend: FrontendBudget {
             issue_width: 4u32,
             hot_loop_op_limit: 64u32,
             hot_loop_byte_limit: 384u32,
             excess_op_penalty_quarter_cycles: 2u32
         },
-        shuffle_in_lane: |sc|::op_cost(1u32, 4u16),
-        permute_cross_lane: |sc|::op_cost(3u32, 4u16),
-        lane_insert_reg: |sc|::op_cost(3u32, 4u16),
-        lane_insert_mem: |sc|::op_cost(7u32, 4u16),
-        lane_extract_reg: |sc|::op_cost(3u32, 4u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 4u16),
+        shuffle_in_lane: |simd_cost|::op_cost(1u32, 4u16),
+        permute_cross_lane: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_mem: |simd_cost|::op_cost(7u32, 4u16),
+        lane_extract_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 4u16),
         shuffle_ports: 1u32
     }
 }
@@ -424,19 +424,19 @@ public machine loop_simd_profile_x86_64_alder_lake_p(
 {
     LoopSimdProfile {
         profile_id: PROFILE_X86_64_ALDER_LAKE_P,
-        base: |sc|::simd_profile_x86_64_alder_lake_p(),
+        base: |simd_cost|::simd_profile_x86_64_alder_lake_p(),
         frontend: FrontendBudget {
             issue_width: 6u32,
             hot_loop_op_limit: 80u32,
             hot_loop_byte_limit: 448u32,
             excess_op_penalty_quarter_cycles: 2u32
         },
-        shuffle_in_lane: |sc|::op_cost(1u32, 4u16),
-        permute_cross_lane: |sc|::op_cost(3u32, 4u16),
-        lane_insert_reg: |sc|::op_cost(3u32, 4u16),
-        lane_insert_mem: |sc|::op_cost(7u32, 4u16),
-        lane_extract_reg: |sc|::op_cost(3u32, 4u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 2u16),
+        shuffle_in_lane: |simd_cost|::op_cost(1u32, 4u16),
+        permute_cross_lane: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_mem: |simd_cost|::op_cost(7u32, 4u16),
+        lane_extract_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 2u16),
         shuffle_ports: 1u32
     }
 }
@@ -447,19 +447,19 @@ public machine loop_simd_profile_generic(
 {
     LoopSimdProfile {
         profile_id: PROFILE_GENERIC,
-        base: |sc|::simd_profile_generic(),
+        base: |simd_cost|::simd_profile_generic(),
         frontend: FrontendBudget {
             issue_width: 4u32,
             hot_loop_op_limit: 64u32,
             hot_loop_byte_limit: 256u32,
             excess_op_penalty_quarter_cycles: 2u32
         },
-        shuffle_in_lane: |sc|::op_cost(2u32, 4u16),
-        permute_cross_lane: |sc|::op_cost(3u32, 4u16),
-        lane_insert_reg: |sc|::op_cost(3u32, 4u16),
-        lane_insert_mem: |sc|::op_cost(6u32, 4u16),
-        lane_extract_reg: |sc|::op_cost(3u32, 4u16),
-        lane_extract_mem: |sc|::op_cost(3u32, 4u16),
+        shuffle_in_lane: |simd_cost|::op_cost(2u32, 4u16),
+        permute_cross_lane: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_insert_mem: |simd_cost|::op_cost(6u32, 4u16),
+        lane_extract_reg: |simd_cost|::op_cost(3u32, 4u16),
+        lane_extract_mem: |simd_cost|::op_cost(3u32, 4u16),
         shuffle_ports: 1u32
     }
 }
@@ -470,18 +470,18 @@ public machine loop_simd_profile_for_target(
 ) -> LoopSimdProfile
     reaches none
 {
-    let outcome: LoopSimdProfile = match architecture == |sc|::ARCH_AARCH64 {
+    let outcome: LoopSimdProfile = match architecture == |simd_cost|::ARCH_AARCH64 {
         true ->
-            match object_format == |sc|::FMT_MACHO {
+            match object_format == |simd_cost|::FMT_MACHO {
                 true -> loop_simd_profile_apple_m4(),
                 false ->
-                    match object_format == |sc|::FMT_ELF || object_format == |sc|::FMT_COFF {
+                    match object_format == |simd_cost|::FMT_ELF || object_format == |simd_cost|::FMT_COFF {
                         true -> loop_simd_profile_arm64_neoverse_v2(),
                         false -> loop_simd_profile_generic()
                     }
             },
         false ->
-            match architecture == |sc|::ARCH_X86_64 {
+            match architecture == |simd_cost|::ARCH_X86_64 {
                 true -> loop_simd_profile_x86_64_zen4(),
                 false -> loop_simd_profile_generic()
             }
@@ -492,10 +492,10 @@ public machine loop_simd_profile_for_target(
 machine mask2(
     first: u8,
     second: u8
-) -> |pm|::ExecutionPortMask
+) -> |port_model|::ExecutionPortMask
     reaches none
 {
-    |pm|::port_mask_union(|pm|::port_mask_single(first), |pm|::port_mask_single(second))
+    |port_model|::port_mask_union(|port_model|::port_mask_single(first), |port_model|::port_mask_single(second))
 }
 
 machine mask4(
@@ -503,21 +503,21 @@ machine mask4(
     second: u8,
     third: u8,
     fourth: u8
-) -> |pm|::ExecutionPortMask
+) -> |port_model|::ExecutionPortMask
     reaches none
 {
-    let low: |pm|::ExecutionPortMask = mask2(first, second);
-    let high: |pm|::ExecutionPortMask = mask2(third, fourth);
-    |pm|::port_mask_union(low, high)
+    let low: |port_model|::ExecutionPortMask = mask2(first, second);
+    let high: |port_model|::ExecutionPortMask = mask2(third, fourth);
+    |port_model|::port_mask_union(low, high)
 }
 
 public machine profile_shuffle_schedule_entry(
     profile_id: u8,
     sched_class: u8
-) -> |pm|::ScheduleEntry
+) -> |port_model|::ScheduleEntry
     reaches none
 {
-    let outcome: |pm|::ScheduleEntry = match profile_id == PROFILE_X86_64_ZEN4 {
+    let outcome: |port_model|::ScheduleEntry = match profile_id == PROFILE_X86_64_ZEN4 {
         true -> zen4_shuffle_entry(sched_class),
         false ->
             match profile_id == PROFILE_X86_64_SKYLAKE {
@@ -533,26 +533,26 @@ public machine profile_shuffle_schedule_entry(
 
     machine zen4_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let fp12: |pm|::ExecutionPortMask = mask2(1u8, 2u8);
-        let agu_store: |pm|::ExecutionPortMask = mask2(4u8, 5u8);
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
-            true -> |pm|::schedule_entry_new(1u16, 2u16, 1u8, fp12),
+        let fp12: |port_model|::ExecutionPortMask = mask2(1u8, 2u8);
+        let agu_store: |port_model|::ExecutionPortMask = mask2(4u8, 5u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+            true -> |port_model|::schedule_entry_new(1u16, 2u16, 1u8, fp12),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE {
-                    true -> |pm|::schedule_entry_new(3u16, 2u16, 1u8, fp12),
+                    true -> |port_model|::schedule_entry_new(3u16, 2u16, 1u8, fp12),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
-                            true -> |pm|::schedule_entry_new(3u16, 2u16, 1u8, fp12),
+                            true -> |port_model|::schedule_entry_new(3u16, 2u16, 1u8, fp12),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                                    true -> |pm|::schedule_entry_new(7u16, 2u16, 2u8, fp12),
+                                    true -> |port_model|::schedule_entry_new(7u16, 2u16, 2u8, fp12),
                                     false ->
                                         match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                            true -> |pm|::schedule_entry_new(3u16, 4u16, 2u8, agu_store),
-                                            false -> |pm|::schedule_entry_zero()
+                                            true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, agu_store),
+                                            false -> |port_model|::schedule_entry_zero()
                                         }
                                 }
                         }
@@ -563,23 +563,23 @@ public machine profile_shuffle_schedule_entry(
 
     machine skylake_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let p5: |pm|::ExecutionPortMask = |pm|::port_mask_single(2u8);
-        let p4: |pm|::ExecutionPortMask = |pm|::port_mask_single(6u8);
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
-            true -> |pm|::schedule_entry_new(1u16, 4u16, 1u8, p5),
+        let p5: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(2u8);
+        let p4: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(6u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+            true -> |port_model|::schedule_entry_new(1u16, 4u16, 1u8, p5),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
-                    true -> |pm|::schedule_entry_new(3u16, 4u16, 1u8, p5),
+                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 1u8, p5),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |pm|::schedule_entry_new(7u16, 4u16, 2u8, p5),
+                            true -> |port_model|::schedule_entry_new(7u16, 4u16, 2u8, p5),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |pm|::schedule_entry_new(3u16, 4u16, 2u8, p4),
-                                    false -> |pm|::schedule_entry_zero()
+                                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, p4),
+                                    false -> |port_model|::schedule_entry_zero()
                                 }
                         }
                 }
@@ -589,11 +589,11 @@ public machine profile_shuffle_schedule_entry(
 
     machine adl_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-            true -> |pm|::schedule_entry_new(3u16, 2u16, 2u8, mask2(8u8, 9u8)),
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
+            true -> |port_model|::schedule_entry_new(3u16, 2u16, 2u8, mask2(8u8, 9u8)),
             false -> skylake_shuffle_entry(sched_class)
         };
         outcome
@@ -602,10 +602,10 @@ public machine profile_shuffle_schedule_entry(
     machine arm_or_generic_shuffle_entry(
         profile_id: u8,
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let outcome: |pm|::ScheduleEntry = match profile_id == PROFILE_APPLE_M4 {
+        let outcome: |port_model|::ScheduleEntry = match profile_id == PROFILE_APPLE_M4 {
             true -> m4_shuffle_entry(sched_class),
             false ->
                 match profile_id == PROFILE_ARM64_NEOVERSE_V2 {
@@ -618,24 +618,25 @@ public machine profile_shuffle_schedule_entry(
 
     machine m4_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let v_all: |pm|::ExecutionPortMask = mask4(0u8, 1u8, 2u8, 3u8);
-        let v01: |pm|::ExecutionPortMask = mask2(0u8, 1u8);
-        let st_all: |pm|::ExecutionPortMask = mask2(7u8, 8u8);
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
-            true -> |pm|::schedule_entry_new(2u16, 1u16, 1u8, v_all),
+        let v_all: |port_model|::ExecutionPortMask = mask4(0u8, 1u8, 2u8, 3u8);
+        let v01: |port_model|::ExecutionPortMask = mask2(0u8, 1u8);
+        let st_all: |port_model|::ExecutionPortMask = mask2(7u8, 8u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG
+                || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
+            true -> |port_model|::schedule_entry_new(2u16, 1u16, 1u8, v_all),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE {
-                    true -> |pm|::schedule_entry_new(2u16, 2u16, 1u8, v01),
+                    true -> |port_model|::schedule_entry_new(2u16, 2u16, 1u8, v01),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |pm|::schedule_entry_new(4u16, 2u16, 2u8, v01),
+                            true -> |port_model|::schedule_entry_new(4u16, 2u16, 2u8, v01),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |pm|::schedule_entry_new(2u16, 2u16, 2u8, st_all),
-                                    false -> |pm|::schedule_entry_zero()
+                                    true -> |port_model|::schedule_entry_new(2u16, 2u16, 2u8, st_all),
+                                    false -> |port_model|::schedule_entry_zero()
                                 }
                         }
                 }
@@ -645,21 +646,21 @@ public machine profile_shuffle_schedule_entry(
 
     machine v2_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let v01: |pm|::ExecutionPortMask = mask2(0u8, 1u8);
-        let ls_store: |pm|::ExecutionPortMask = mask2(4u8, 5u8);
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG
-                || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
-            true -> |pm|::schedule_entry_new(2u16, 2u16, 1u8, v01),
+        let v01: |port_model|::ExecutionPortMask = mask2(0u8, 1u8);
+        let ls_store: |port_model|::ExecutionPortMask = mask2(4u8, 5u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_PERMUTE_CROSS_LANE
+                || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
+            true -> |port_model|::schedule_entry_new(2u16, 2u16, 1u8, v01),
             false ->
                 match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                    true -> |pm|::schedule_entry_new(5u16, 2u16, 2u8, v01),
+                    true -> |port_model|::schedule_entry_new(5u16, 2u16, 2u8, v01),
                     false ->
                         match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                            true -> |pm|::schedule_entry_new(3u16, 2u16, 2u8, ls_store),
-                            false -> |pm|::schedule_entry_zero()
+                            true -> |port_model|::schedule_entry_new(3u16, 2u16, 2u8, ls_store),
+                            false -> |port_model|::schedule_entry_zero()
                         }
                 }
         };
@@ -668,22 +669,22 @@ public machine profile_shuffle_schedule_entry(
 
     machine generic_shuffle_entry(
         sched_class: u8
-    ) -> |pm|::ScheduleEntry
+    ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let p0: |pm|::ExecutionPortMask = |pm|::port_mask_single(0u8);
-        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
-            true -> |pm|::schedule_entry_new(2u16, 4u16, 1u8, p0),
+        let p0: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(0u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+            true -> |port_model|::schedule_entry_new(2u16, 4u16, 1u8, p0),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
-                    true -> |pm|::schedule_entry_new(3u16, 4u16, 1u8, p0),
+                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 1u8, p0),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |pm|::schedule_entry_new(6u16, 4u16, 2u8, p0),
+                            true -> |port_model|::schedule_entry_new(6u16, 4u16, 2u8, p0),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |pm|::schedule_entry_new(3u16, 4u16, 2u8, p0),
-                                    false -> |pm|::schedule_entry_zero()
+                                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, p0),
+                                    false -> |port_model|::schedule_entry_zero()
                                 }
                         }
                 }
@@ -694,11 +695,11 @@ public machine profile_shuffle_schedule_entry(
 
 public machine profile_port_issue_quarter_cycles(
     profile: @LoopSimdProfile,
-    pressure: @|pm|::PortPressure
+    pressure: @|port_model|::PortPressure
 ) -> u32
     reaches none
 {
-    |pm|::port_pressure_bottleneck_issue_quarter_cycles(pressure, profile.frontend.issue_width)
+    |port_model|::port_pressure_bottleneck_issue_quarter_cycles(pressure, profile.frontend.issue_width)
 }
 
 public machine loop_shape_unroll(
@@ -809,7 +810,7 @@ public machine evaluate_loop_shape(
     reaches none
 {
     let wide_flag: bool8 = demand.wide || shape.iterations_per_vector > 1u32;
-    let budget: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(@demand.profile.base, wide_flag);
+    let budget: |simd_cost|::RegisterBudget = |simd_cost|::simd_profile_loop_registers(@demand.profile.base, wide_flag);
     evaluate_loop_shape_with_execution(demand, shape, ZmmExecution::Split256, 0u32, budget)
 }
 
@@ -818,7 +819,7 @@ public machine evaluate_loop_shape_with_execution(
     shape: LoopShape,
     execution: ZmmExecution,
     address_ops: u32,
-    budget: |sc|::RegisterBudget
+    budget: |simd_cost|::RegisterBudget
 ) -> LoopCandidateEvaluation
     reaches none
 {
@@ -844,7 +845,7 @@ public machine evaluate_loop_shape_with_execution(
     );
     let widen_issue: u32 = demand.profile.base.widen.recip_throughput_q4 as u32;
     let arith_pressure_q4: u32 = sat_sub_u32(sat_mul_u32(demand.arithmetic_quarter_cycles, width), sat_mul_u32(saved_extensions, widen_issue));
-    let issue_q4: u32 = |sc|::simd_profile_loop_issue_q4(@demand.profile.base, sat_mul_u32(loads, parts), sat_mul_u32(total_stores, parts), instructions);
+    let issue_q4: u32 = |simd_cost|::simd_profile_loop_issue_q4(@demand.profile.base, sat_mul_u32(loads, parts), sat_mul_u32(total_stores, parts), instructions);
     let pressure_q4: u32 = max_u32(issue_q4, sat_mul_u32(arith_pressure_q4, parts));
     let unroll_gpr_extra: u16 = match width > 1u32 {
         true -> sat_add_u16(bool_u16(!demand.x86), bool_u16(demand.register_cutoff)),
@@ -869,7 +870,7 @@ public machine evaluate_loop_shape_with_execution(
         }
     };
     let spill_count: u32 = sat_add_u32(sat_sub_u16(gpr_pressure, budget.gpr) as u32, sat_sub_u16(vector_pressure, budget.vector) as u32);
-    let quarter_cycles: u32 = |sc|::register_budget_bottleneck_q4(@budget, recurrence_q4, pressure_q4, gpr_pressure, vector_pressure);
+    let quarter_cycles: u32 = |simd_cost|::register_budget_bottleneck_q4(@budget, recurrence_q4, pressure_q4, gpr_pressure, vector_pressure);
     LoopCandidateEvaluation {
         shape: shape,
         gpr_pressure: gpr_pressure,
@@ -980,10 +981,10 @@ public machine is_better_candidate(
                     match candidate.spill_count != incumbent.spill_count {
                         true -> candidate.spill_count < incumbent.spill_count,
                         false -> {
-                            let candidate_insts: u64 = sat_mul_u64(candidate.score.instructions as u64, incumbent_iters);
-                            let incumbent_insts: u64 = sat_mul_u64(incumbent.score.instructions as u64, candidate_iters);
-                            match candidate_insts != incumbent_insts {
-                                true -> candidate_insts < incumbent_insts,
+                            let candidate_instructions: u64 = sat_mul_u64(candidate.score.instructions as u64, incumbent_iters);
+                            let incumbent_instructions: u64 = sat_mul_u64(incumbent.score.instructions as u64, candidate_iters);
+                            match candidate_instructions != incumbent_instructions {
+                                true -> candidate_instructions < incumbent_instructions,
                                 false -> candidate_iters < incumbent_iters
                             }
                         }
@@ -1018,13 +1019,13 @@ public machine select_best_candidate(
         candidates: @[LoopShape],
         candidate_count: u64,
         max_iterations: u64,
-        out_evaluations: @mutable [LoopCandidateEvaluation],
+        output_evaluations: @mutable [LoopCandidateEvaluation],
         index: u64,
         written: u64,
         has_best: bool8,
         best: LoopCandidateEvaluation
     ) -> BestCandidateResult
-        requires candidate_count <= candidates.length && candidate_count <= out_evaluations.length && index <= candidate_count && written <= index
+        requires candidate_count <= candidates.length && candidate_count <= output_evaluations.length && index <= candidate_count && written <= index
         ensures result.evaluation_count <= candidate_count
         reaches none
         terminates by candidate_count - index
@@ -1036,16 +1037,16 @@ public machine select_best_candidate(
                 let iterations: u64 = loop_shape_iterations_per_group(shape) as u64;
                 let width_ok: bool8 = shape.iterations_per_vector == 1u32 || shape.iterations_per_vector == 2u32;
                 match width_ok && iterations > 0u64 && iterations <= max_iterations {
-                    false -> scan(demand, candidates, candidate_count, max_iterations, out_evaluations, index + 1u64, written, has_best, best),
+                    false -> scan(demand, candidates, candidate_count, max_iterations, output_evaluations, index + 1u64, written, has_best, best),
                     true -> {
                         let evaluation: LoopCandidateEvaluation = evaluate_loop_shape(demand, shape);
                         let choose_new: bool8 = !has_best || is_better_candidate(evaluation, best);
-                        out_evaluations[written] = evaluation;
+                        output_evaluations[written] = evaluation;
                         let next_best: LoopCandidateEvaluation = match choose_new {
                             true -> evaluation,
                             false -> best
                         };
-                        scan(demand, candidates, candidate_count, max_iterations, out_evaluations, index + 1u64, written + 1u64, true, next_best)
+                        scan(demand, candidates, candidate_count, max_iterations, output_evaluations, index + 1u64, written + 1u64, true, next_best)
                     }
                 }
             }

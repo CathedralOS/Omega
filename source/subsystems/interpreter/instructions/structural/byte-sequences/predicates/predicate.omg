@@ -1,4 +1,4 @@
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // Byte-sequence predicate evaluation (`ValidUtf8`, `NoNul`, `AsciiOnly`, `NonEmpty`),
 // predicate mask implication, and subslice preservation.
 // Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/predicate.rs`
@@ -31,8 +31,8 @@ machine validate_utf8_loop(
     byte_length: u64,
     cursor: u64,
     remaining_continuations: u8,
-    next_min: u8,
-    next_max: u8
+    next_minimum: u8,
+    next_maximum: u8
 ) -> bool8
     requires cursor <= byte_length
     requires byte_length <= bytes.length
@@ -44,14 +44,14 @@ machine validate_utf8_loop(
             let current_byte: u8 = bytes[cursor];
             match remaining_continuations > 0u8 {
                 true ->
-                    match current_byte < next_min || current_byte > next_max {
+                    match current_byte < next_minimum || current_byte > next_maximum {
                         true -> false,
                         false -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, remaining_continuations - 1u8, 128u8, 191u8)
                     },
                 false ->
                     match current_byte < 128u8 {
                         true ->
-                            match byte_length >= 8u64 && cursor <= byte_length - 8u64 && (|byte_obs|::load_u64_le(bytes, cursor) & 0x8080808080808080u64) == 0u64 {
+                            match byte_length >= 8u64 && cursor <= byte_length - 8u64 && (|byte_observation|::load_u64_le(bytes, cursor) & 0x8080808080808080u64) == 0u64 {
                                 true -> validate_utf8_loop(bytes, byte_length, cursor + 8u64, 0u8, 0u8, 0u8),
                                 false -> validate_utf8_loop(bytes, byte_length, cursor + 1u64, 0u8, 0u8, 0u8)
                             },
@@ -103,10 +103,10 @@ machine ascii32_utf8_prefix(
 {
     let outcome: bool8 = match byte_length >= 32u64 && cursor <= byte_length - 32u64 {
         true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(bytes, cursor);
-            let word1: u64 = |byte_obs|::load_u64_le(bytes, cursor + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(bytes, cursor + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(bytes, cursor + 24u64);
+            let word0: u64 = |byte_observation|::load_u64_le(bytes, cursor);
+            let word1: u64 = |byte_observation|::load_u64_le(bytes, cursor + 8u64);
+            let word2: u64 = |byte_observation|::load_u64_le(bytes, cursor + 16u64);
+            let word3: u64 = |byte_observation|::load_u64_le(bytes, cursor + 24u64);
             match (((word0 | word1) | (word2 | word3)) & high_mask) == 0u64 {
                 true -> ascii32_utf8_prefix(bytes, byte_length, cursor + 32u64, high_mask),
                 false -> validate_utf8_loop(bytes, byte_length, cursor, 0u8, 0u8, 0u8)
@@ -138,10 +138,10 @@ machine bytes_have_no_nul_loop(
 {
     let outcome: bool8 = match byte_length >= 32u64 && cursor <= byte_length - 32u64 {
         true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(bytes, cursor);
-            let word1: u64 = |byte_obs|::load_u64_le(bytes, cursor + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(bytes, cursor + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(bytes, cursor + 24u64);
+            let word0: u64 = |byte_observation|::load_u64_le(bytes, cursor);
+            let word1: u64 = |byte_observation|::load_u64_le(bytes, cursor + 8u64);
+            let word2: u64 = |byte_observation|::load_u64_le(bytes, cursor + 16u64);
+            let word3: u64 = |byte_observation|::load_u64_le(bytes, cursor + 24u64);
             let ones: u64 = 0x0101010101010101u64;
             let highs: u64 = 0x8080808080808080u64;
             let zero0: u64 = (word0 -% ones) & (word0 ^ 0xffffffffffffffffu64) & highs;
@@ -168,7 +168,7 @@ machine bytes_have_no_nul_loop(
     {
         let outcome: bool8 = match byte_length >= 8u64 && cursor <= byte_length - 8u64 {
             true -> {
-                let word: u64 = |byte_obs|::load_u64_le(bytes, cursor);
+                let word: u64 = |byte_observation|::load_u64_le(bytes, cursor);
                 let has_zero: bool8 = ((word -% 0x0101010101010101u64) & (word ^ 0xffffffffffffffffu64) & 0x8080808080808080u64) != 0u64;
                 match has_zero {
                     true -> false,
@@ -210,10 +210,10 @@ machine bytes_are_ascii_only_loop(
 {
     let outcome: bool8 = match byte_length >= 32u64 && cursor <= byte_length - 32u64 {
         true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(bytes, cursor);
-            let word1: u64 = |byte_obs|::load_u64_le(bytes, cursor + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(bytes, cursor + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(bytes, cursor + 24u64);
+            let word0: u64 = |byte_observation|::load_u64_le(bytes, cursor);
+            let word1: u64 = |byte_observation|::load_u64_le(bytes, cursor + 8u64);
+            let word2: u64 = |byte_observation|::load_u64_le(bytes, cursor + 16u64);
+            let word3: u64 = |byte_observation|::load_u64_le(bytes, cursor + 24u64);
             match (((word0 | word1) | (word2 | word3)) & 0x8080808080808080u64) != 0u64 {
                 true -> false,
                 false -> bytes_are_ascii_only_loop(bytes, byte_length, cursor + 32u64)
@@ -234,7 +234,7 @@ machine bytes_are_ascii_only_loop(
     {
         let outcome: bool8 = match byte_length >= 8u64 && cursor <= byte_length - 8u64 {
             true ->
-                match (|byte_obs|::load_u64_le(bytes, cursor) & 0x8080808080808080u64) != 0u64 {
+                match (|byte_observation|::load_u64_le(bytes, cursor) & 0x8080808080808080u64) != 0u64 {
                     true -> false,
                     false -> scan_tail(bytes, byte_length, cursor + 8u64)
                 },

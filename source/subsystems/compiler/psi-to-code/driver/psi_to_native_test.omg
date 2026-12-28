@@ -1,5 +1,5 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use driver/psi_to_native.omg as ptn;
+use {system}/virtual_memory/virtual_memory.omg;
+use driver/psi_to_native.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -19,12 +19,12 @@ public trait PsiToNativeTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
-    ensures cond
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -42,13 +42,13 @@ public data SavedPsiDriverTestBuffers {
     image_output: [u8; 131072];
 }
 
-public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
+public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
     crashes? Trap
 {
-    mutable bufs: SavedPsiDriverTestBuffers;
-    Test(@mutable bufs);
+    mutable buffers: SavedPsiDriverTestBuffers;
+    Test(@mutable buffers);
 }
 
 public trait PsiToNativeSavedPsiTests {
@@ -105,10 +105,10 @@ public machine test_published_executable_matches_canonical_result(
     require_true(published.ok && published.written > 0);
     // Reusing a workspace must not leak imports from a prior Windows build.
     mutable imports: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
-    mutable no_params: [u8; 8];
-    mutable boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 0, param_count: 0, param_kinds: no_params };
+    mutable no_parameters: [u8; 8];
+    mutable boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 0, param_count: 0, param_kinds: no_parameters };
     require_true(!|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
-    boundary = |psiart_bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: no_params };
+    boundary = |psiart_bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: no_parameters };
     require_true(|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
 
     // A refused symbol must leave room for a subsequent exact-fit pair.
@@ -122,7 +122,7 @@ public machine test_published_executable_matches_canonical_result(
             crash Trap;
         },
         true -> {
-            let windows: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+            let windows: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
                 @bufs.artifact[..published.written],
                 |closed_module|::default_load_limits(),
                 |target_profile_mod|::PROFILE_WINDOWS_X64,
@@ -133,7 +133,7 @@ public machine test_published_executable_matches_canonical_result(
                 @mutable bufs.inspection
             );
             require_true(windows.admitted && windows.image_byte_length > 0);
-            mutable emission: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+            mutable emission: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
                 @bufs.artifact[..published.written],
                 |closed_module|::default_load_limits(),
                 |target_profile_mod|::PROFILE_LINUX_X64,
@@ -187,12 +187,12 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     crashes? Trap
 {
     // Positive + negative twins for canonical native ABI profile dispatch via parent facade.
-    require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64) != 0u8);
-    require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64) != 0u8);
-    require_true(|ptn|::canonical_native_abi_for_profile(99u8) == 0u8);
+    require_true(|psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64) != 0u8);
+    require_true(|psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64) != 0u8);
+    require_true(|psi_to_native|::canonical_native_abi_for_profile(99u8) == 0u8);
 
     let truncated: [u8; 4] = [80u8, 83u8, 73u8, 65u8];
-    let bad_profile: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+    let bad_profile: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
         @truncated[..],
         |closed_module|::default_load_limits(),
         99u8,
@@ -206,7 +206,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(bad_profile.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_true(bad_profile.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
 
-    let bad_bytes: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+    let bad_bytes: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
         @truncated[..],
         |closed_module|::default_load_limits(),
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -221,7 +221,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 }
 
-public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
+public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
     crashes? Trap
@@ -234,7 +234,7 @@ public trait PsiToNativeTargetAbiTests {
     machine run(
         workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -242,24 +242,24 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
 )
     satisfies PsiToNativeTargetAbiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
-    let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);
+    let matrix: |target_abi|::SixTargetMatrixReport = |psi_to_native|::verify_six_hosted_target_abi_matrix(workspace);
     require_true(matrix.ok && matrix.verified_count == 6u64 && matrix.refusal == |target_abi_refusals|::ABI_DRIVER_OK);
 
     // Negative 1: unknown target profile fails closed (`ABI_DRIVER_ERR_UNKNOWN_TARGET`).
     mutable unknown_req: |target_abi|::TargetAbiDriverRequest = |target_abi|::default_driver_request_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     unknown_req.profile = 99u8;
-    let bad_target: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, unknown_req);
+    let bad_target: |target_abi|::TargetAbiDriverReport = |psi_to_native|::plan_and_verify_native_target_abi(workspace, unknown_req);
     require_true(!bad_target.ok && bad_target.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_UNKNOWN_TARGET);
 
     // Negative 2: mismatched calling-policy override fails closed (`ABI_DRIVER_ERR_ARCH_ABI_MISMATCH`).
     mutable bad_policy_req: |target_abi|::TargetAbiDriverRequest = |target_abi|::default_driver_request_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     bad_policy_req.enforce_policy_override = true;
     bad_policy_req.policy_override = 255u8;
-    let bad_policy: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, bad_policy_req);
+    let bad_policy: |target_abi|::TargetAbiDriverReport = |psi_to_native|::plan_and_verify_native_target_abi(workspace, bad_policy_req);
     require_true(!bad_policy.ok && bad_policy.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
 }
 
@@ -267,13 +267,13 @@ public machine test_native_abi_follows_the_platform_calling_convention()
     satisfies PsiToNativeTests::run
     crashes? Trap
 {
-    let sysv: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
-    let microsoft: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    let sysv: u8 = |psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
+    let microsoft: u8 = |psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_true(sysv != 0 && microsoft != 0 && sysv != microsoft);
-    require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_X64) == sysv);
+    require_true(|psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_X64) == sysv);
 
-    let aapcs: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);
-    let darwin: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64);
+    let aapcs: u8 = |psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);
+    let darwin: u8 = |psi_to_native|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64);
     require_true(aapcs != 0 && darwin != 0 && aapcs != darwin);
 }
 
@@ -282,14 +282,14 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     crashes? Trap
 {
     // Target ABI driver hosted profile check: positive hosted profile, negative unknown profile.
-    require_true(|ptn|::is_hosted_native_profile(|target_profile_mod|::PROFILE_LINUX_X64));
-    require_true(!|ptn|::is_hosted_native_profile(99u8));
+    require_true(|psi_to_native|::is_hosted_native_profile(|target_profile_mod|::PROFILE_LINUX_X64));
+    require_true(!|psi_to_native|::is_hosted_native_profile(99u8));
 
     // Wasm target worker coroutine layout (wires `backend_wasm` + `backend_wasm_lower_function_and_coroutine`).
-    let valid_struct_args: [u64; 1] = [16u64];
-    let ok_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+    let valid_struct_arguments: [u64; 1] = [16u64];
+    let ok_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |psi_to_native|::compute_wasm_worker_coroutine_layout(
         2u64,
-        @valid_struct_args[..],
+        @valid_struct_arguments[..],
         |wasm_act|::CORO_RESULT_SCALAR,
         0u64,
         64u64,
@@ -299,10 +299,10 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     require_true(ok_layout.ok && ok_layout.total_retained_bytes >= |wasm_act|::CORO_HEADER_BYTES);
 
     // Large arguments are valid when the complete aligned activation fits.
-    let large_struct_args: [u64; 1] = [100000u64];
-    let large_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+    let large_struct_arguments: [u64; 1] = [100000u64];
+    let large_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |psi_to_native|::compute_wasm_worker_coroutine_layout(
         0u64,
-        @large_struct_args[..],
+        @large_struct_arguments[..],
         |wasm_act|::CORO_RESULT_UNIT,
         0u64,
         0u64,
@@ -312,10 +312,10 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     require_true(large_layout.ok && large_layout.total_retained_bytes == |wasm_act|::CORO_HEADER_BYTES + 100016u64);
     // Each argument fits separately, but their sum leaves no space for the header.
     let half: u64 = |wasm_act|::MAX_CORO_RETAINED_BYTES / 2u64;
-    let oversized_struct_args: [u64; 2] = [half, half];
-    let bad_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+    let oversized_struct_arguments: [u64; 2] = [half, half];
+    let bad_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |psi_to_native|::compute_wasm_worker_coroutine_layout(
         0u64,
-        @oversized_struct_args[..],
+        @oversized_struct_arguments[..],
         |wasm_act|::CORO_RESULT_UNIT,
         0u64,
         0u64,
@@ -326,20 +326,20 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
 
     // Wasm core binary validator accepts a valid 8-byte header and fails closed on empty input.
     let valid_wasm_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
-    let ok_scan: |wasm_val|::SectionScanResult = |ptn|::validate_wasm_core_binary(@valid_wasm_header[..], 8u64);
+    let ok_scan: |wasm_val|::SectionScanResult = |psi_to_native|::validate_wasm_core_binary(@valid_wasm_header[..], 8u64);
     require_true(ok_scan.status == |wasm_val|::VALIDATE_OK);
     let empty_wasm: [u8; 0] = [];
-    let empty_scan: |wasm_val|::SectionScanResult = |ptn|::validate_wasm_core_binary(@empty_wasm[..], 0u64);
+    let empty_scan: |wasm_val|::SectionScanResult = |psi_to_native|::validate_wasm_core_binary(@empty_wasm[..], 0u64);
     require_true(empty_scan.status == |wasm_val|::VALIDATE_ERR_SHORT_HEADER);
 
     // Stage 00 calling-policy custody, execution realization, and native-binding target checks.
-    require_true(|ptn|::validate_stage00_calling_policy_custody(0u64, false, false) == 0u64);
-    require_true(|ptn|::validate_stage00_calling_policy_custody(1u64, false, true) != 0u64);
-    require_true(|ptn|::validate_stage00_execution_realization(true, 42u64, true, 42u64) == 0u64);
-    require_true(|ptn|::validate_stage00_execution_realization(true, 42u64, true, 99u64) != 0u64);
-    require_true(|ptn|::stage00_binding_target_supports_linux_syscall(1u8));
-    require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(5u8));
-    require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(255u8));
+    require_true(|psi_to_native|::validate_stage00_calling_policy_custody(0u64, false, false) == 0u64);
+    require_true(|psi_to_native|::validate_stage00_calling_policy_custody(1u64, false, true) != 0u64);
+    require_true(|psi_to_native|::validate_stage00_execution_realization(true, 42u64, true, 42u64) == 0u64);
+    require_true(|psi_to_native|::validate_stage00_execution_realization(true, 42u64, true, 99u64) != 0u64);
+    require_true(|psi_to_native|::stage00_binding_target_supports_linux_syscall(1u8));
+    require_true(!|psi_to_native|::stage00_binding_target_supports_linux_syscall(5u8));
+    require_true(!|psi_to_native|::stage00_binding_target_supports_linux_syscall(255u8));
 }
 
 machine copy_prefix(

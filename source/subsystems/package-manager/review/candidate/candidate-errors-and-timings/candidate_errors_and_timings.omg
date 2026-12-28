@@ -110,13 +110,13 @@ public machine has_non_empty_accounting(
 }
 
 public machine package_name_display_span(
-    name_byte_len: u64
+    name_byte_length: u64
 ) -> NameDisplaySpan {
-    transition name_byte_len <= MAXIMUM_PACKAGE_NAME_BYTES {
-        true -> NameDisplaySpan { shown_bytes: name_byte_len, omitted_bytes: 0u64 },
+    transition name_byte_length <= MAXIMUM_PACKAGE_NAME_BYTES {
+        true -> NameDisplaySpan { shown_bytes: name_byte_length, omitted_bytes: 0u64 },
         false -> NameDisplaySpan {
                 shown_bytes: MAXIMUM_PACKAGE_NAME_BYTES,
-                omitted_bytes: name_byte_len - MAXIMUM_PACKAGE_NAME_BYTES
+                omitted_bytes: name_byte_length - MAXIMUM_PACKAGE_NAME_BYTES
             }
     }
 }

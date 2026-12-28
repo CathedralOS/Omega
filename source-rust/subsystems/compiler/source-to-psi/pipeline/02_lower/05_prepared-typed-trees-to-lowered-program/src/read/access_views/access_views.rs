@@ -99,13 +99,13 @@ pub(crate) fn register_accessor_boundary(
             ReferenceAccess::Mutable
         }
     };
-    let has_value_arg = matches!(
+    let has_value_argument = matches!(
         kind,
         TerminalAccessorKind::Write | TerminalAccessorKind::Swap
     );
-    let mut parameters = Vec::with_capacity(if has_value_arg { 2 } else { 1 });
+    let mut parameters = Vec::with_capacity(if has_value_argument { 2 } else { 1 });
     parameters.push(ValueType::record(accessor_leaf));
-    if has_value_arg {
+    if has_value_argument {
         parameters.push(leaf_value);
     }
     let result = (kind != TerminalAccessorKind::Write).then_some(leaf_value);

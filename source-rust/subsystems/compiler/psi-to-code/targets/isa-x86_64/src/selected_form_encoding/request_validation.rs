@@ -159,16 +159,16 @@ pub(super) fn byte_loop_registers<const N: usize>(
     if operands.len() != N {
         return Err(Error::OperandCountMismatch);
     }
-    let mut regs = [0u8; N];
-    for (slot, &id) in regs.iter_mut().zip(operands) {
+    let mut registers = [0u8; N];
+    for (slot, &id) in registers.iter_mut().zip(operands) {
         *slot = resolve_gpr64_code(physical, id)?;
     }
     for position in preserved..N {
-        if regs[..position].contains(&regs[position]) {
+        if registers[..position].contains(&registers[position]) {
             return Err(Error::EncodedFormMismatch);
         }
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 pub(crate) fn validate_request(
@@ -353,12 +353,13 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
     })
 }
 
-pub(crate) fn validate_return_home(kind: Kind, regs: &[u8]) -> Result<(), Error> {
-    if matches!(kind, Kind::ReturnScalar) && regs != [0] {
+pub(crate) fn validate_return_home(kind: Kind, registers: &[u8]) -> Result<(), Error> {
+    if matches!(kind, Kind::ReturnScalar) && registers != [0] {
         return Err(Error::EncodedFormMismatch);
     }
     if let Kind::ReturnAggregate { fragment_count } = kind
-        && (!(1..=2).contains(&fragment_count) || regs != &[0, 2][..usize::from(fragment_count)])
+        && (!(1..=2).contains(&fragment_count)
+            || registers != &[0, 2][..usize::from(fragment_count)])
     {
         return Err(Error::EncodedFormMismatch);
     }
@@ -488,7 +489,7 @@ pub(crate) fn resolve_exact_gpr64_codes<const N: usize>(
 pub(crate) fn validate_alias_partition(
     kind: Kind,
     alternative: MachineAlternativeKey,
-    regs: &[u8],
+    registers: &[u8],
 ) -> Result<(), Error> {
     if !matches!(
         kind,
@@ -499,7 +500,7 @@ pub(crate) fn validate_alias_partition(
     ) {
         return Ok(());
     }
-    let &[l, r, dst] = regs else {
+    let &[l, r, dst] = registers else {
         return Err(Error::OperandCountMismatch);
     };
     let expected = match (dst == l, dst == r) {

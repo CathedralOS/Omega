@@ -16,7 +16,7 @@ use codec_test.omg as fixtures330;
 
 use {psi_artifact_wire}/verification/proof_system.omg;
 use {wire}/codec_bytes.omg as bytes;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -31,13 +31,13 @@ use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as bo
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_publication_records}/published_entry.omg as publication;
-use {psi_publication_records}/machine_provenance.omg as mp;
+use {psi_publication_records}/machine_provenance.omg;
 use {omega_record_storage}/limits.omg as rlim;
-use {omega_record_storage}/writer.omg as rw;
-use {omega_source_text}/source_text.omg as st;
-use publication/closed_module.omg as cm;
+use {omega_record_storage}/writer.omg;
+use {omega_source_text}/source_text.omg;
+use publication/closed_module.omg;
 use envelope.omg as env;
-use inspection/module_inspection.omg as mi;
+use inspection/module_inspection.omg;
 use inspection/module_psi_report.omg as report;
 
 data ReportCatalogSlices {
@@ -52,14 +52,14 @@ data ReportCatalogSlices {
 
 machine rep_read_test(
     bytes: @[u8],
-    limits: |cm|::PsiLoadLimits,
+    limits: |closed_module|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable ReportCatalogSlices
-) -> |mi|::ModuleInspection {
-    |mi|::read(
+) -> |module_inspection|::ModuleInspection {
+    |module_inspection|::read(
         bytes,
         limits,
         identities,
@@ -87,7 +87,7 @@ public data ModuleReportTestBufs {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     slices: ReportCatalogSlices;
-    enc: |de|::DomainDigestEncoder;
+    enc: |digest_encoder|::DomainDigestEncoder;
     report: [u8; 8192];
 }
 
@@ -294,8 +294,8 @@ machine put_minimal_machine_contract(
             put_u32(writer, target, 0u32);
             put_u32(writer, target, 1u32);
             put_u32(writer, target, 0u32);
-            let decl_digest: [u8; 32] = fill_digest(0x33u8);
-            put_bytes(writer, target, @decl_digest[..]);
+            let declaration_digest: [u8; 32] = fill_digest(0x33u8);
+            put_bytes(writer, target, @declaration_digest[..]);
             put_bool(writer, target, false);
             put_bool(writer, target, false);
             put_u8(writer, target, 0u8);
@@ -793,29 +793,29 @@ machine build_report_semantic(
 }
 
 machine build_publication_metadata(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 ) -> u64
     ensures result <= 1024u64
     crashes? Trap
 {
-    |publication|::pub_init(@mutable bufs.metadata, false);
-    let zero_span: |st|::SourceSpan = |st|::SourceSpan {
-        source_id: |st|::source_id_new(0u64),
-        span: |st|::span_new(0u64, 0u64)
+    |publication|::pub_init(@mutable buffers.metadata, false);
+    let zero_span: |source_text|::SourceSpan = |source_text|::SourceSpan {
+        source_id: |source_text|::source_id_new(0u64),
+        span: |source_text|::span_new(0u64, 0u64)
     };
-    require_ok(|mp|::prov_name(@mutable bufs.metadata.provenance, 1u64, "main", false, zero_span));
-    require_ok(|mp|::prov_name(@mutable bufs.metadata.provenance, 2u64, "helper", false, zero_span));
+    require_ok(|machine_provenance|::prov_name(@mutable buffers.metadata.provenance, 1u64, "main", false, zero_span));
+    require_ok(|machine_provenance|::prov_name(@mutable buffers.metadata.provenance, 2u64, "helper", false, zero_span));
     let row: |publication|::DeclarationOwnerRow = |publication|::DeclarationOwnerRow {
         declaration: 5u32,
         is_ok: true,
         custody: |publication|::custody_simple(|publication|::CUSTODY_TOOLCHAIN),
-        err_msg: |mp|::text_span_empty()
+        err_msg: |machine_provenance|::text_span_empty()
     };
-    require_ok(|publication|::pub_push_entry_custody(@mutable bufs.metadata, row));
-    |publication|::pub_canonicalize(@mutable bufs.metadata);
-    mutable writer: |rw|::RecordWriter;
-    |rw|::rw_init(@mutable writer, |rlim|::record_limits_default());
-    let status: |rlim|::RecordStatus = |publication|::pub_write(@bufs.metadata, @mutable writer, @mutable bufs.pub_meta_buf[..]);
+    require_ok(|publication|::pub_push_entry_custody(@mutable buffers.metadata, row));
+    |publication|::pub_canonicalize(@mutable buffers.metadata);
+    mutable writer: |writer|::RecordWriter;
+    |writer|::rw_init(@mutable writer, |rlim|::record_limits_default());
+    let status: |rlim|::RecordStatus = |publication|::pub_write(@buffers.metadata, @mutable writer, @mutable buffers.pub_meta_buf[..]);
     transition status.code == |rlim|::REC_OK && writer.pos <= 1024u64 {
         true -> writer.pos,
         false -> {
@@ -825,32 +825,32 @@ machine build_publication_metadata(
 }
 
 machine build_evidence_section(
-    bufs: @mutable ModuleReportTestBufs,
+    buffers: @mutable ModuleReportTestBufs,
     fp: [u8; 32],
     with_seal: bool8
 ) -> u64
     ensures result <= 512u64
     crashes? Trap
 {
-    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
-    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
+    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
+    require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 12u64, @fp[..]).ok);
     let outcome: u64 = match with_seal {
         false -> {
-            require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, 0u32).ok);
+            require_ok(|bytes|::write_u32(@mutable buffers.evidence_buf[..], 44u64, 0u32).ok);
             48u64
         },
         true -> {
-            require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, 1u32).ok);
-            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 48u64, 1u64).ok);
-            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 56u64, 101u64).ok);
-            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
-            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 77u64, 3u64).ok);
-            require_ok(|bytes|::write_u16(@mutable bufs.evidence_buf[..], 85u64, |proof_system|::CURRENT).ok);
-            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 87u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
-            |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
-            |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48u64..98u64]);
-            let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);
-            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 98u64, @digest[..]).ok);
+            require_ok(|bytes|::write_u32(@mutable buffers.evidence_buf[..], 44u64, 1u32).ok);
+            require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], 48u64, 1u64).ok);
+            require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], 56u64, 101u64).ok);
+            require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 64u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
+            require_ok(|bytes|::write_u64(@mutable buffers.evidence_buf[..], 77u64, 3u64).ok);
+            require_ok(|bytes|::write_u16(@mutable buffers.evidence_buf[..], 85u64, |proof_system|::CURRENT).ok);
+            require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 87u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+            |digest_encoder|::dde_init(@mutable buffers.enc, "psi-obligation-evidence-fingerprint\0");
+            |digest_encoder|::dde_bytes(@mutable buffers.enc, @buffers.evidence_buf[48u64..98u64]);
+            let digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+            require_ok(|bytes|::write_bytes(@mutable buffers.evidence_buf[..], 98u64, @digest[..]).ok);
             130u64
         }
     };
@@ -858,52 +858,52 @@ machine build_evidence_section(
 }
 
 machine wrap_v4_artifact(
-    bufs: @mutable ModuleReportTestBufs,
-    sem_len: u64,
+    buffers: @mutable ModuleReportTestBufs,
+    semantic_byte_length: u64,
     with_seal: bool8
 ) -> u64
-    requires sem_len <= 4096u64
+    requires semantic_byte_length <= 4096u64
     ensures result <= 8192u64
     crashes? Trap
 {
-    |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
-    |de|::dde_bytes(@mutable bufs.enc, @bufs.semantic[0u64..sem_len]);
-    let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    |digest_encoder|::dde_init(@mutable buffers.enc, "psi-terminal-semantic-fingerprint\0");
+    |digest_encoder|::dde_bytes(@mutable buffers.enc, @buffers.semantic[0u64..semantic_byte_length]);
+    let fp: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
     let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
     mutable opt: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
     opt.input_semantic = identity;
     opt.output_semantic = identity;
     let encoded_opt: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
 
-    let meta_len: u64 = build_publication_metadata(bufs);
-    let rows_end: u64 = build_evidence_section(bufs, fp, with_seal);
-    let ev_len: u64 = |fixtures330|::pack_seals(@mutable bufs.evidence_buf[..], rows_end);
+    let metadata_length: u64 = build_publication_metadata(buffers);
+    let rows_end: u64 = build_evidence_section(buffers, fp, with_seal);
+    let ev_len: u64 = |fixtures330|::pack_seals(@mutable buffers.evidence_buf[..], rows_end);
     let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(
-        @bufs.pub_meta_buf[0u64..meta_len],
+        @buffers.pub_meta_buf[0u64..metadata_length],
         true,
-        @bufs.evidence_buf[0u64..ev_len],
-        @mutable bufs.pub_sec_buf[..]
+        @buffers.evidence_buf[0u64..ev_len],
+        @mutable buffers.pub_sec_buf[..]
     );
-    let pub_len: u64 = match pub_enc.status == |env|::ENV_OK && pub_enc.written <= 2048u64 {
+    let pub_length: u64 = match pub_enc.status == |env|::ENV_OK && pub_enc.written <= 2048u64 {
         true -> pub_enc.written,
         false -> {
             crash Trap;
         }
     };
     let empty_dbg: [u8; 1] = "\0";
-    let outcome: u64 = match encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
+    let outcome: u64 = match encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_length <= 2048u64 {
         false -> {
             crash Trap;
         },
         true -> {
             let art: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
-                @bufs.semantic[0u64..sem_len],
+                @buffers.semantic[0u64..semantic_byte_length],
                 @encoded_opt.bytes[0u64..encoded_opt.len],
                 false,
                 @empty_dbg[0u64..0u64],
                 true,
-                @bufs.pub_sec_buf[0u64..pub_len],
-                @mutable bufs.artifact[..]
+                @buffers.pub_sec_buf[0u64..pub_length],
+                @mutable buffers.artifact[..]
             );
             match art.status == |env|::ENV_OK && art.written <= 8192u64 {
                 true -> art.written,
@@ -1081,8 +1081,8 @@ machine verify_populated_report_with_header(
     };
     expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
-    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
-    require_ok(enc.ok && enc.out_len == 64u64);
+    let hex_encode_result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(hex_encode_result.ok && hex_encode_result.out_len == 64u64);
     expect_segment(actual, @mutable position, @hex[..]);
     expect_segment(actual, @mutable position, "\n");
     require_ok(position == actual.length);
@@ -1173,25 +1173,30 @@ machine malformed_report(
 }
 
 machine check_operation_report(
-    bufs: @mutable ModuleReportTestBufs,
+    buffers: @mutable ModuleReportTestBufs,
     fixture: ReportFixture,
     valid: bool8
 )
     crashes? Trap
 {
-    let sem_len: u64 = match valid {
-        true -> build_report_semantic(@mutable bufs.semantic[..], fixture),
+    let semantic_byte_length: u64 = match valid {
+        true -> build_report_semantic(@mutable buffers.semantic[..], fixture),
         false ->
             match fixture {
                 ReportFixture::Membership { variant } -> {
                     require_ok(variant == 0);
-                    malformed_report(@mutable bufs.semantic[..], ReportFixture::Membership { variant: 5 }, ReportFixture::Membership { variant: 6 }, 0)
+                    malformed_report(@mutable buffers.semantic[..], ReportFixture::Membership { variant: 5 }, ReportFixture::Membership { variant: 6 }, 0)
                 },
                 ReportFixture::Trapping { primitive } ->
-                    malformed_report(@mutable bufs.semantic[..], ReportFixture::Trapping { primitive: 6 }, ReportFixture::Trapping { primitive: 7 }, primitive),
+                    malformed_report(
+                        @mutable buffers.semantic[..],
+                        ReportFixture::Trapping { primitive: 6 },
+                        ReportFixture::Trapping { primitive: 7 },
+                        primitive
+                    ),
                 ReportFixture::Crash { cause } ->
                     malformed_report(
-                        @mutable bufs.semantic[..],
+                        @mutable buffers.semantic[..],
                         ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP },
                         ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT },
                         cause
@@ -1201,26 +1206,26 @@ machine check_operation_report(
                 }
             }
     };
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
-    let artifact: @[u8] = @bufs.artifact[0..art_len];
-    let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
-    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
+    let artifact: @[u8] = @buffers.artifact[0..artifact_byte_length];
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable buffers.report[..]);
     let count: u64 = result.written;
     match {
         !valid -> require_ok(!result.ok && count == 0),
-        result.ok && count <= bufs.report.length -> {
+        result.ok && count <= buffers.report.length -> {
             match rep_read_test(
                     artifact,
                     limits,
-                    @mutable bufs.identities[..],
-                    @mutable bufs.declaration_scratch[..],
-                    @mutable bufs.metadata,
-                    @mutable bufs.tables,
-                    @mutable bufs.slices
+                    @mutable buffers.identities[..],
+                    @mutable buffers.declaration_scratch[..],
+                    @mutable buffers.metadata,
+                    @mutable buffers.tables,
+                    @mutable buffers.slices
                 ) {
-                |mi|::ModuleInspection::Module { summary } -> {
+                |module_inspection|::ModuleInspection::Module { summary } -> {
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
-                    verify_populated_report_with_header(@bufs.report[0..count], @fp, true, fixture);
+                    verify_populated_report_with_header(@buffers.report[0..count], @fp, true, fixture);
                 },
                 _ -> {
                     crash Trap;
@@ -1234,52 +1239,52 @@ machine check_operation_report(
 }
 
 public machine test_module_report_structural_case_membership(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_operation_report(bufs, ReportFixture::Membership { variant: 5 }, true);
-    check_operation_report(bufs, ReportFixture::Membership { variant: 0 }, false);
+    check_operation_report(buffers, ReportFixture::Membership { variant: 5 }, true);
+    check_operation_report(buffers, ReportFixture::Membership { variant: 0 }, false);
 }
 
 public machine test_module_report_trapping_arithmetic(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 1u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 2u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 3u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 4u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 5u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 1u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 2u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 3u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 4u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 5u8 }, true);
 }
 
 public machine test_module_report_trapping_shifts_and_conversion(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 6u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 7u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 8u8 }, true);
-    check_operation_report(bufs, ReportFixture::Trapping { primitive: 9u8 }, false);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 6u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 7u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 8u8 }, true);
+    check_operation_report(buffers, ReportFixture::Trapping { primitive: 9u8 }, false);
 }
 
 // A call on the second edge suppresses the entire branch, including the
 // first edge. Both encodings must work in an exact-fit output buffer.
 public machine test_control_conditional_cleanup(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
     mutable branch: [u8; 18];
     mutable unknown: [u8; 8];
-    check_branch(bufs, false, @mutable branch[..], "/1,l,l,q:11:2:12:3");
-    check_branch(bufs, true, @mutable unknown[..], "/1,l,l,?");
+    check_branch(buffers, false, @mutable branch[..], "/1,l,l,q:11:2:12:3");
+    check_branch(buffers, true, @mutable unknown[..], "/1,l,l,?");
 
     machine check_branch(
         right: @mutable ModuleReportTestBufs,
@@ -1300,293 +1305,302 @@ public machine test_control_conditional_cleanup(
 }
 
 public machine test_module_report_crash_terminators(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP }, true);
-    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT }, true);
-    check_operation_report(bufs, ReportFixture::Crash { cause: 0u8 }, false);
+    check_operation_report(buffers, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP }, true);
+    check_operation_report(buffers, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT }, true);
+    check_operation_report(buffers, ReportFixture::Crash { cause: 0u8 }, false);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Machines);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
-    let artifact: @[u8] = @bufs.artifact[0..art_len];
-    let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::Machines);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
+    let artifact: @[u8] = @buffers.artifact[0..artifact_byte_length];
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     // The catalog can read these contracts even though the scalar checker
     // cannot discharge them. A signature-only report would hide that failure.
     match rep_read_test(
             artifact,
             limits,
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> require_ok(summary.counts.machine_count == 2 && summary.counts.declaration_contract_count == 1),
+        |module_inspection|::ModuleInspection::Module { summary } ->
+            require_ok(summary.counts.machine_count == 2 && summary.counts.declaration_contract_count == 1),
         _ -> {
             crash Trap;
         }
     };
-    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
+    let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable buffers.report[..]);
     require_ok(!result.ok && result.written == 0);
 }
 
 public machine test_module_report_populated_and_fail_closed(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Populated);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
-    let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::Populated);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
+    let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @buffers.artifact[0..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[..]
+    );
     let count: u64 = inspected.written;
-    require_ok(inspected.ok && count > 0 && count <= bufs.report.length);
+    require_ok(inspected.ok && count > 0 && count <= buffers.report.length);
     mutable offset: u64 = 0;
-    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=machine:1\n");
+    expect_segment(@buffers.report[0..count], @mutable offset, "psi selected_machine=artifact entry=machine:1\n");
     let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-        @bufs.artifact[0..art_len],
-        |cm|::default_load_limits(),
-        @mutable bufs.report[0..count - 1]
+        @buffers.artifact[0..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[0..count - 1]
     );
     require_ok(!short.ok && short.written == 0);
-    let invalid: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..1], |cm|::default_load_limits(), @mutable bufs.report[..]);
+    let invalid: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @buffers.artifact[0..1],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[..]
+    );
     require_ok(!invalid.ok && invalid.written == 0);
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length && s_len <= 4096u64 {
+            match s_len <= buffers.tables.expanded.bytes.length && s_len <= 4096u64 {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     require_ok(!|report|::synchronization_free(
-                        @bufs.artifact[..0u64],
+                        @buffers.artifact[..0u64],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     // All three effects render as tag 121. Only MayBlock is reviewed.
-                    bufs.slices.machines[0].contract.published_may_block = true;
+                    buffers.slices.machines[0].contract.published_may_block = true;
                     require_ok(!|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     require_ok(|report|::matches_sync_obligation_count(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
                         0
                     ));
-                    bufs.slices.machines[0].contract.declared_must_block = true;
+                    buffers.slices.machines[0].contract.declared_must_block = true;
                     require_ok(!|report|::matches_sync_obligation_count(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
                         0
                     ));
-                    bufs.slices.machines[0].contract.declared_must_block = false;
-                    bufs.slices.machines[0].contract.published_may_suspend = true;
+                    buffers.slices.machines[0].contract.declared_must_block = false;
+                    buffers.slices.machines[0].contract.published_may_suspend = true;
                     require_ok(!|report|::matches_sync_obligation_count(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
                         0
                     ));
-                    bufs.slices.machines[0].contract.published_may_suspend = false;
-                    bufs.slices.machines[0].contract.published_may_block = false;
-                    mutable suspended: |mi|::ModuleSummary = summary;
+                    buffers.slices.machines[0].contract.published_may_suspend = false;
+                    buffers.slices.machines[0].contract.published_may_block = false;
+                    mutable suspended: |module_inspection|::ModuleSummary = summary;
                     suspended.counts.suspension_call_plan_count = 1u64;
                     require_ok(!|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @suspended,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable interrupted: |mi|::ModuleSummary = summary;
+                    mutable interrupted: |module_inspection|::ModuleSummary = summary;
                     interrupted.counts.installed_interrupt_count = 1u64;
                     require_ok(!|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @interrupted,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     // Mirrors Rust `#19776`: declaration-only zero-machine inventory admits
                     // entryless modules with zero global obligations while keeping
                     // `synchronization_free` and every global obligation fail-closed.
-                    mutable decl_only: |mi|::ModuleSummary = summary;
-                    decl_only.entry = |prefix|::CallableEntry::None;
-                    decl_only.counts.machine_count = 0u64;
+                    mutable declaration_only: |module_inspection|::ModuleSummary = summary;
+                    declaration_only.entry = |prefix|::CallableEntry::None;
+                    declaration_only.counts.machine_count = 0u64;
                     require_ok(|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_only,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_only,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     require_ok(!|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_only,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_only,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.artifact[..0u64],
-                        @decl_only,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.artifact[..0u64],
+                        @declaration_only,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_with_entry: |mi|::ModuleSummary = decl_only;
-                    decl_with_entry.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+                    mutable declaration_with_entry: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_with_entry.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_with_entry,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_with_entry,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_with_susp: |mi|::ModuleSummary = decl_only;
-                    decl_with_susp.counts.suspension_call_plan_count = 1u64;
+                    mutable declaration_with_susp: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_with_susp.counts.suspension_call_plan_count = 1u64;
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_with_susp,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_with_susp,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_with_task: |mi|::ModuleSummary = decl_only;
-                    decl_with_task.counts.task_activation_demand_count = 1u64;
+                    mutable declaration_with_task: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_with_task.counts.task_activation_demand_count = 1u64;
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_with_task,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_with_task,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_with_cb: |mi|::ModuleSummary = decl_only;
-                    decl_with_cb.counts.callback_application_count = 1u64;
+                    mutable declaration_with_cb: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_with_cb.counts.callback_application_count = 1u64;
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_with_cb,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_with_cb,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_with_intr: |mi|::ModuleSummary = decl_only;
-                    decl_with_intr.counts.installed_interrupt_count = 1u64;
+                    mutable declaration_with_intr: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_with_intr.counts.installed_interrupt_count = 1u64;
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_with_intr,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_with_intr,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
-                    mutable decl_unsealed: |mi|::ModuleSummary = decl_only;
-                    decl_unsealed.seal_count = 1u64;
-                    decl_unsealed.matched_seal_count = 0u64;
+                    mutable declaration_unsealed: |module_inspection|::ModuleSummary = declaration_only;
+                    declaration_unsealed.seal_count = 1u64;
+                    declaration_unsealed.matched_seal_count = 0u64;
                     require_ok(!|report|::review_declaration_only_inventory(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @decl_unsealed,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @declaration_unsealed,
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     // Positive twin: full populated v4 report matches every line byte-for-byte.
                     let full: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 4096u64 {
                         true -> {
                             let fp: [u8; 32] = summary.identity.program_fingerprint;
-                            verify_populated_report(@bufs.report[0u64..written], @fp);
+                            verify_populated_report(@buffers.report[0u64..written], @fp);
 
                             // Positive boundary: exact-sized output buffer succeeds.
                             let exact: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..written]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..written]
                             );
                             require_ok(exact.ok && exact.written == written);
 
                             // Negative twins: fail-closed on undersized output buffers.
                             let trunc0: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..0u64]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..0u64]
                             );
                             require_ok(!trunc0.ok && trunc0.written == 0u64);
 
                             let trunc32: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..32u64]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..32u64]
                             );
                             require_ok(!trunc32.ok && trunc32.written == 0u64);
 
-                            let short_len: u64 = written - 1u64;
+                            let short_length: u64 = written - 1u64;
                             let trunc_edge: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..short_len]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..short_length]
                             );
                             require_ok(!trunc_edge.ok && trunc_edge.written == 0u64);
                         },
@@ -1596,65 +1610,65 @@ public machine test_module_report_populated_and_fail_closed(
                     };
 
                     // Negative twin: mutated referenced IdentitySlot with `end > semantic.length`.
-                    let saved2: |prefix|::IdentitySlot = bufs.identities[2u64];
-                    bufs.identities[2u64] = |prefix|::IdentitySlot { start: saved2.start, end: s_len + 1u64 };
+                    let saved2: |prefix|::IdentitySlot = buffers.identities[2u64];
+                    buffers.identities[2u64] = |prefix|::IdentitySlot { start: saved2.start, end: s_len + 1u64 };
                     let bad_ref: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     require_ok(!bad_ref.ok && bad_ref.written == 0u64);
 
                     // Negative twin: inverted IdentitySlot (`start > end`).
-                    bufs.identities[2u64] = |prefix|::IdentitySlot { start: 20u64, end: 10u64 };
+                    buffers.identities[2u64] = |prefix|::IdentitySlot { start: 20u64, end: 10u64 };
                     let bad_inv: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     require_ok(!bad_inv.ok && bad_inv.written == 0u64);
-                    bufs.identities[2u64] = saved2;
+                    buffers.identities[2u64] = saved2;
 
                     // Negative twin: mutated unreferenced live IdentitySlot with `end > semantic.length`.
-                    let saved1: |prefix|::IdentitySlot = bufs.identities[1u64];
-                    bufs.identities[1u64] = |prefix|::IdentitySlot { start: saved1.start, end: s_len + 1u64 };
+                    let saved1: |prefix|::IdentitySlot = buffers.identities[1u64];
+                    buffers.identities[1u64] = |prefix|::IdentitySlot { start: saved1.start, end: s_len + 1u64 };
                     let bad_live: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     require_ok(!bad_live.ok && bad_live.written == 0u64);
-                    bufs.identities[1u64] = saved1;
+                    buffers.identities[1u64] = saved1;
 
                     // Negative twin: `identities` slice shorter than `summary.identity_count`.
                     let short_ids: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[0u64..2u64],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[0u64..2u64],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     require_ok(!short_ids.ok && short_ids.written == 0u64);
                 },
@@ -1668,43 +1682,43 @@ public machine test_module_report_populated_and_fail_closed(
 }
 
 public machine test_module_report_proof_sealed(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Sealed);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::Sealed);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, true);
     // Positive twin: intact proof-sealed artifact is admitted by `inspect_non_scalar`.
     let admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-        @bufs.artifact[0u64..art_len],
-        |cm|::default_load_limits(),
-        @mutable bufs.report[..]
+        @buffers.artifact[0u64..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[..]
     );
-    let admitted_len: u64 = admitted.written;
-    require_ok(admitted.ok && admitted_len > 64u64 && admitted_len <= 4096u64);
+    let admitted_length: u64 = admitted.written;
+    require_ok(admitted.ok && admitted_length > 64u64 && admitted_length <= 4096u64);
 
     // Negative twin: undersized output buffer fails closed on proof-sealed `inspect_non_scalar`.
     let short_admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-        @bufs.artifact[0u64..art_len],
-        |cm|::default_load_limits(),
-        @mutable bufs.report[0u64..admitted_len - 1u64]
+        @buffers.artifact[0u64..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[0u64..admitted_length - 1u64]
     );
     require_ok(!short_admitted.ok && short_admitted.written == 0u64);
 
     // Negative twin: tampering the PSIOEVD seal digest at the tail of the artifact fails closed.
-    match art_len > 0u64 && art_len <= 8192u64 {
+    match artifact_byte_length > 0u64 && artifact_byte_length <= 8192u64 {
         true -> {
-            let tail_idx: u64 = art_len - 1u64;
-            let saved_tail: u8 = bufs.artifact[tail_idx];
-            bufs.artifact[tail_idx] = saved_tail ^ 1u8;
+            let tail_index: u64 = artifact_byte_length - 1u64;
+            let saved_tail: u8 = buffers.artifact[tail_index];
+            buffers.artifact[tail_index] = saved_tail ^ 1u8;
             let tampered: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                @bufs.artifact[0u64..art_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.report[..]
+                @buffers.artifact[0u64..artifact_byte_length],
+                |closed_module|::default_load_limits(),
+                @mutable buffers.report[..]
             );
             require_ok(!tampered.ok && tampered.written == 0u64);
-            bufs.artifact[tail_idx] = saved_tail;
+            buffers.artifact[tail_index] = saved_tail;
         },
         false -> {
             crash Trap;
@@ -1712,26 +1726,26 @@ public machine test_module_report_proof_sealed(
     };
 
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             require_ok(summary.seal_count == 1u64 && summary.matched_seal_count == 1u64);
             let fp: [u8; 32] = summary.identity.program_fingerprint;
             // Re-run `inspect_non_scalar` and verify its exact byte-for-byte output.
             let again: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                @bufs.artifact[0u64..art_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.report[..]
+                @buffers.artifact[0u64..artifact_byte_length],
+                |closed_module|::default_load_limits(),
+                @mutable buffers.report[..]
             );
-            let again_len: u64 = again.written;
-            match again.ok && again_len == admitted_len && again_len <= 4096u64 {
-                true -> verify_populated_report_with_header(@bufs.report[0u64..again_len], @fp, true, ReportFixture::Sealed),
+            let again_length: u64 = again.written;
+            match again.ok && again_length == admitted_length && again_length <= 4096u64 {
+                true -> verify_populated_report_with_header(@buffers.report[0u64..again_length], @fp, true, ReportFixture::Sealed),
                 false -> {
                     crash Trap;
                 }
@@ -1739,36 +1753,36 @@ public machine test_module_report_proof_sealed(
 
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length {
+            match s_len <= buffers.tables.expanded.bytes.length {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     let outcome: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     let written: u64 = outcome.written;
                     match outcome.ok && written > 64u64 && written <= 4096u64 {
                         true -> {
-                            verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, ReportFixture::Sealed);
+                            verify_populated_report_with_header(@buffers.report[0u64..written], @fp, false, ReportFixture::Sealed);
 
-                            let short_len: u64 = written - 1u64;
+                            let short_length: u64 = written - 1u64;
                             let trunc: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..short_len]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..short_length]
                             );
                             require_ok(!trunc.ok && trunc.written == 0u64);
                         },
@@ -1844,8 +1858,8 @@ machine put_rich_machine_contract(
             put_u32(writer, target, 0u32);
             put_u32(writer, target, 1u32);
             put_u32(writer, target, 0u32);
-            let decl_digest: [u8; 32] = fill_digest(0x33u8);
-            put_bytes(writer, target, @decl_digest[..]);
+            let declaration_digest: [u8; 32] = fill_digest(0x33u8);
+            put_bytes(writer, target, @declaration_digest[..]);
             put_bool(writer, target, false);
             put_bool(writer, target, false);
             put_u8(writer, target, 0u8);
@@ -1992,81 +2006,81 @@ machine verify_boundary_and_contract_report(
     expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
-    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
-    require_ok(enc.ok && enc.out_len == 64u64);
+    let hex_encode_result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(hex_encode_result.ok && hex_encode_result.out_len == 64u64);
     expect_segment(actual, @mutable position, @hex[..]);
     expect_segment(actual, @mutable position, "\n");
     require_ok(position == actual.length);
 }
 
 public machine test_module_report_boundary_and_contract_details(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Boundary);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::Boundary);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length && s_len <= 4096u64 {
+            match s_len <= buffers.tables.expanded.bytes.length && s_len <= 4096u64 {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     // Positive twin: exact byte-for-byte verification of boundary services/requirements
                     // and machine services/signature/parameter/claim lines.
                     let full: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 4096u64 {
                         true -> {
                             let fp: [u8; 32] = summary.identity.program_fingerprint;
-                            verify_boundary_and_contract_report(@bufs.report[0u64..written], @fp);
+                            verify_boundary_and_contract_report(@buffers.report[0u64..written], @fp);
 
                             // Positive boundary: exact-sized output buffer succeeds.
                             let exact: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..written]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..written]
                             );
                             require_ok(exact.ok && exact.written == written);
 
                             // Negative twin: fail-closed on truncated output buffer (`written - 1`).
-                            let short_len: u64 = written - 1u64;
+                            let short_length: u64 = written - 1u64;
                             let trunc_out: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..short_len]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..short_length]
                             );
                             require_ok(!trunc_out.ok && trunc_out.written == 0u64);
                         },
@@ -2076,42 +2090,42 @@ public machine test_module_report_boundary_and_contract_details(
                     };
 
                     // Negative twin: truncated `row.contract` span fails closed.
-                    let saved_c_start: u64 = bufs.slices.machines[0u64].contract.start;
-                    let saved_c_end: u64 = bufs.slices.machines[0u64].contract.end;
+                    let saved_c_start: u64 = buffers.slices.machines[0u64].contract.start;
+                    let saved_c_end: u64 = buffers.slices.machines[0u64].contract.end;
                     match saved_c_start < saved_c_end && saved_c_end <= s_len && 9u64 <= saved_c_end - saved_c_start && s_start + saved_c_start + 8u64 < 8192u64 {
                         true -> {
-                            bufs.slices.machines[0u64].contract.end = saved_c_end - 1u64;
+                            buffers.slices.machines[0u64].contract.end = saved_c_end - 1u64;
                             let trunc_contract: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!trunc_contract.ok && trunc_contract.written == 0u64);
-                            bufs.slices.machines[0u64].contract.end = saved_c_end;
+                            buffers.slices.machines[0u64].contract.end = saved_c_end;
 
                             // Negative twin: corrupted `has_declaration` boolean inside `row.contract` fails closed.
-                            let c_corrupt_idx: u64 = s_start + saved_c_start + 8u64;
-                            let saved_c_byte: u8 = bufs.tables.expanded.bytes[c_corrupt_idx];
-                            bufs.tables.expanded.bytes[c_corrupt_idx] = 255u8;
+                            let c_corrupt_index: u64 = s_start + saved_c_start + 8u64;
+                            let saved_c_byte: u8 = buffers.tables.expanded.bytes[c_corrupt_index];
+                            buffers.tables.expanded.bytes[c_corrupt_index] = 255u8;
                             let corrupt_contract: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!corrupt_contract.ok && corrupt_contract.written == 0u64);
-                            bufs.tables.expanded.bytes[c_corrupt_idx] = saved_c_byte;
+                            buffers.tables.expanded.bytes[c_corrupt_index] = saved_c_byte;
                         },
                         false -> {
                             crash Trap;
@@ -2119,41 +2133,41 @@ public machine test_module_report_boundary_and_contract_details(
                     };
 
                     // Negative twin: truncated and corrupted `boundary_machines[0]` row fails closed.
-                    let saved_bm_start: u64 = bufs.slices.boundary_machines[0u64].start;
-                    let saved_bm_end: u64 = bufs.slices.boundary_machines[0u64].end;
+                    let saved_bm_start: u64 = buffers.slices.boundary_machines[0u64].start;
+                    let saved_bm_end: u64 = buffers.slices.boundary_machines[0u64].end;
                     match saved_bm_start < saved_bm_end && saved_bm_end <= s_len && 9u64 <= saved_bm_end - saved_bm_start && s_start + saved_bm_start + 8u64 < 8192u64 {
                         true -> {
-                            bufs.slices.boundary_machines[0u64].end = saved_bm_end - 1u64;
+                            buffers.slices.boundary_machines[0u64].end = saved_bm_end - 1u64;
                             let trunc_bm: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!trunc_bm.ok && trunc_bm.written == 0u64);
-                            bufs.slices.boundary_machines[0u64].end = saved_bm_end;
+                            buffers.slices.boundary_machines[0u64].end = saved_bm_end;
 
-                            let bm_corrupt_idx: u64 = s_start + saved_bm_start + 8u64;
-                            let saved_bm_byte: u8 = bufs.tables.expanded.bytes[bm_corrupt_idx];
-                            bufs.tables.expanded.bytes[bm_corrupt_idx] = 255u8;
+                            let bm_corrupt_index: u64 = s_start + saved_bm_start + 8u64;
+                            let saved_bm_byte: u8 = buffers.tables.expanded.bytes[bm_corrupt_index];
+                            buffers.tables.expanded.bytes[bm_corrupt_index] = 255u8;
                             let corrupt_bm: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!corrupt_bm.ok && corrupt_bm.written == 0u64);
-                            bufs.tables.expanded.bytes[bm_corrupt_idx] = saved_bm_byte;
+                            buffers.tables.expanded.bytes[bm_corrupt_index] = saved_bm_byte;
                         },
                         false -> {
                             crash Trap;
@@ -2167,7 +2181,7 @@ public machine test_module_report_boundary_and_contract_details(
         },
         _ -> require_ok(false)
     };
-    verify_export_report(bufs);
+    verify_export_report(buffers);
 }
 
 // The formatter consumes the already verified catalog. Its live export
@@ -2177,7 +2191,7 @@ machine verify_export_report(
 )
     crashes? Trap
 {
-    mutable summary: |mi|::ModuleSummary;
+    mutable summary: |module_inspection|::ModuleSummary;
     summary.entry = |prefix|::CallableEntry::None;
     summary.identity_count = 5;
     summary.counts.provider_candidate_count = 3;
@@ -2242,7 +2256,7 @@ machine verify_export_report(
 
     machine check(
         bufs: @mutable ModuleReportTestBufs,
-        summary: @|mi|::ModuleSummary,
+        summary: @|module_inspection|::ModuleSummary,
         exported: bool8
     )
         crashes? Trap
@@ -2273,7 +2287,7 @@ machine verify_export_report(
 
     machine render(
         bufs: @mutable ModuleReportTestBufs,
-        summary: @|mi|::ModuleSummary,
+        summary: @|module_inspection|::ModuleSummary,
         size: u64
     ) -> |report|::ReportWriteResult
         crashes? Trap
@@ -2353,60 +2367,60 @@ machine verify_content_projection_and_sync_report(
     expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,c:2,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
-    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
-    require_ok(enc.ok && enc.out_len == 64u64);
+    let hex_encode_result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(hex_encode_result.ok && hex_encode_result.out_len == 64u64);
     expect_segment(actual, @mutable position, @hex[..]);
     expect_segment(actual, @mutable position, "\n");
     require_ok(position == actual.length);
 }
 
 public machine test_module_report_content_projection_and_sync_layout(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::ContentAndCalls);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::ContentAndCalls);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
 
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let fp: [u8; 32] = summary.identity.program_fingerprint;
 
             // Positive twin: `inspect_non_scalar` renders full `StructuralContentProjection`
             // (`IntervalSet` matching `floor` `domain:2` and `Quantity` with string
             // escaping) plus `psisync-v6.1` with direct call callee `1:0:2,2:3`.
             let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                @bufs.artifact[0u64..art_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.report[..]
+                @buffers.artifact[0u64..artifact_byte_length],
+                |closed_module|::default_load_limits(),
+                @mutable buffers.report[..]
             );
             let written: u64 = inspected.written;
             match inspected.ok && written > 64u64 && written <= 4096u64 {
                 true -> {
-                    verify_content_projection_and_sync_report(@bufs.report[0u64..written], @fp);
+                    verify_content_projection_and_sync_report(@buffers.report[0u64..written], @fp);
 
                     // Positive boundary: exact-fit output buffer succeeds.
                     let exact: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                        @bufs.artifact[0u64..art_len],
-                        |cm|::default_load_limits(),
-                        @mutable bufs.report[0u64..written]
+                        @buffers.artifact[0u64..artifact_byte_length],
+                        |closed_module|::default_load_limits(),
+                        @mutable buffers.report[0u64..written]
                     );
                     require_ok(exact.ok && exact.written == written);
 
                     // Negative twin: undersized output buffer (`written - 1`) fails closed.
                     let short_out: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                        @bufs.artifact[0u64..art_len],
-                        |cm|::default_load_limits(),
-                        @mutable bufs.report[0u64..written - 1u64]
+                        @buffers.artifact[0u64..artifact_byte_length],
+                        |closed_module|::default_load_limits(),
+                        @mutable buffers.report[0u64..written - 1u64]
                     );
                     require_ok(!short_out.ok && short_out.written == 0u64);
                 },
@@ -2418,24 +2432,24 @@ public machine test_module_report_content_projection_and_sync_layout(
             // Negative twin: truncated domain row span fails closed during `content_projection` decode.
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length {
+            match s_len <= buffers.tables.expanded.bytes.length {
                 true -> {
                     let s_end: u64 = s_start + s_len;
-                    let saved_dom_end: u64 = bufs.tables.structural_domains[0u64].end;
-                    bufs.tables.structural_domains[0u64].end = bufs.tables.structural_domains[0u64].start;
+                    let saved_dom_end: u64 = buffers.tables.structural_domains[0u64].end;
+                    buffers.tables.structural_domains[0u64].end = buffers.tables.structural_domains[0u64].start;
                     let bad_dom: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     require_ok(!bad_dom.ok && bad_dom.written == 0u64);
-                    bufs.tables.structural_domains[0u64].end = saved_dom_end;
+                    buffers.tables.structural_domains[0u64].end = saved_dom_end;
                 },
                 false -> {
                     crash Trap;
@@ -3003,50 +3017,50 @@ machine verify_machine_bodies_report(
     expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
     expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
-    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
-    require_ok(enc.ok && enc.out_len == 64u64);
+    let hex_encode_result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(hex_encode_result.ok && hex_encode_result.out_len == 64u64);
     expect_segment(actual, @mutable position, @hex[..]);
     expect_segment(actual, @mutable position, "\n");
     require_ok(position == actual.length);
 }
 
 public machine test_module_report_machine_bodies_and_control_cycle(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::MachineBodies);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::MachineBodies);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
 
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length {
+            match s_len <= buffers.tables.expanded.bytes.length {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(!|report|::synchronization_free(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
                         @summary,
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..]
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..]
                     ));
                     // The entry, roster and digest are authentic. An effectful
                     // image can be inspected but cannot acquire local custody.
-                    let expected: |cm|::TerminalPsiIdentity = |cm|::TerminalPsiIdentity {
+                    let expected: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
                         vocabulary_marker: summary.identity.vocabulary_marker,
                         program_fingerprint: summary.identity.program_fingerprint
                     };
-                    match |report|::admit_local_publication(@bufs.artifact[..art_len], @expected, 1, summary.counts.machine_count) {
+                    match |report|::admit_local_publication(@buffers.artifact[..artifact_byte_length], @expected, 1, summary.counts.machine_count) {
                         |report|::LocalPublication::Refused -> {},
                         |report|::LocalPublication::Admitted { module as _ } -> require_ok(false)
                     };
@@ -3057,46 +3071,46 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                     // `BoundaryCall`, `PortWrite`, structural ops, `ReturnUnit`, `ReturnStructural`,
                     // and `StructuralCase`.
                     let full: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 8192u64 {
                         true -> {
-                            verify_machine_bodies_report(@bufs.report[0u64..written], @fp);
+                            verify_machine_bodies_report(@buffers.report[0u64..written], @fp);
 
                             // Positive boundary: exact-sized output buffer succeeds.
                             let exact: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..written]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..written]
                             );
                             require_ok(exact.ok && exact.written == written);
 
                             // Negative twin: undersized output buffer (`written - 1`) fails closed.
                             let short_out: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[0u64..written - 1u64]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[0u64..written - 1u64]
                             );
                             require_ok(!short_out.ok && short_out.written == 0u64);
                         },
@@ -3106,42 +3120,42 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                     };
 
                     // Negative twins: malformed (255) and unsupported (99) op tag fail closed.
-                    let m1_start: u64 = bufs.slices.machines[0u64].body.start;
-                    let m1_end: u64 = bufs.slices.machines[0u64].body.blocks_end;
+                    let m1_start: u64 = buffers.slices.machines[0u64].body.start;
+                    let m1_end: u64 = buffers.slices.machines[0u64].body.blocks_end;
                     match m1_start <= m1_end && m1_end <= s_len && 162u64 <= m1_end - m1_start && s_start + m1_start + 161u64 < 8192u64 {
                         true -> {
-                            let tag_idx: u64 = s_start + m1_start + 161u64;
-                            require_ok(bufs.tables.expanded.bytes[tag_idx] == 94u8);
+                            let tag_index: u64 = s_start + m1_start + 161u64;
+                            require_ok(buffers.tables.expanded.bytes[tag_index] == 94u8);
 
-                            bufs.tables.expanded.bytes[tag_idx] = 255u8;
+                            buffers.tables.expanded.bytes[tag_index] = 255u8;
                             let bad_tag: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!bad_tag.ok && bad_tag.written == 0u64);
 
-                            bufs.tables.expanded.bytes[tag_idx] = 99u8;
+                            buffers.tables.expanded.bytes[tag_index] = 99u8;
                             let unsup_tag: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!unsup_tag.ok && unsup_tag.written == 0u64);
 
-                            bufs.tables.expanded.bytes[tag_idx] = 94u8;
+                            buffers.tables.expanded.bytes[tag_index] = 94u8;
                         },
                         false -> {
                             crash Trap;
@@ -3160,12 +3174,12 @@ public machine test_module_report_machine_bodies_and_control_cycle(
 // A standalone process may call an ordinary provider and pass its
 // result to an exit provider. Neither can discharge a third obligation.
 public machine test_atomic_rows_are_local_only_for_execution(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    mutable summary: |mi|::ModuleSummary;
+    mutable summary: |module_inspection|::ModuleSummary;
     summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
     summary.counts.machine_count = 1;
     mutable sync: |body|::MachineSyncSummary;
@@ -3173,19 +3187,19 @@ public machine test_atomic_rows_are_local_only_for_execution(
     |body|::record_sync_op_tag(@mutable sync, 131u8, false);
     |body|::record_sync_op_tag(@mutable sync, 119u8, false);
     |body|::record_sync_term_tag(@mutable sync, 1u8);
-    bufs.slices.machines[0].body.machine_id = 1;
-    bufs.slices.machines[0].body.sync = sync;
+    buffers.slices.machines[0].body.machine_id = 1;
+    buffers.slices.machines[0].body.sync = sync;
     require_ok(sync.obligations == 3 && sync.atomic_rows == 3 && !sync.has_slots);
-    require_ok(!|report|::synchronization_free("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..]));
-    require_ok(!|report|::matches_sync_obligation_count("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0));
-    require_ok(|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0));
+    require_ok(!|report|::synchronization_free("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..]));
+    require_ok(!|report|::matches_sync_obligation_count("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 0));
+    require_ok(|report|::matches_execution_calls("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 0));
     |body|::record_sync_op_tag(@mutable sync, 35u8, false);
-    bufs.slices.machines[0].body.sync = sync;
-    require_ok(|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
+    buffers.slices.machines[0].body.sync = sync;
+    require_ok(|report|::matches_execution_calls("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 1));
     |body|::record_sync_op_tag(@mutable sync, 93u8, true);
-    bufs.slices.machines[0].body.sync = sync;
+    buffers.slices.machines[0].body.sync = sync;
     require_ok(sync.obligations == 6 && sync.atomic_rows == 4);
-    require_ok(!|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
+    require_ok(!|report|::matches_execution_calls("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 1));
 }
 
 public machine test_only_native_review_discharges_plain_pause(
@@ -3194,7 +3208,7 @@ public machine test_only_native_review_discharges_plain_pause(
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    mutable summary: |mi|::ModuleSummary;
+    mutable summary: |module_inspection|::ModuleSummary;
     summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
     summary.counts.machine_count = 1;
     mutable sync: |body|::MachineSyncSummary;
@@ -3215,72 +3229,79 @@ public machine test_only_native_review_discharges_plain_pause(
 }
 
 public machine test_execution_with_providers_and_exit(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    mutable summary: |mi|::ModuleSummary;
+    mutable summary: |module_inspection|::ModuleSummary;
     summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
     summary.counts.machine_count = 1;
     mutable sync: |body|::MachineSyncSummary;
     |body|::record_sync_op_tag(@mutable sync, 35u8, false);
     |body|::record_sync_term_tag(@mutable sync, 17u8);
-    bufs.slices.machines[0].body.machine_id = 1;
-    bufs.slices.machines[0].body.sync = sync;
+    buffers.slices.machines[0].body.machine_id = 1;
+    buffers.slices.machines[0].body.sync = sync;
     let standalone: |report|::ExecutionReview = |report|::execution_review(
         "",
         @summary,
-        @bufs.slices.callable_descriptors[..],
-        @bufs.slices.machines[..],
+        @buffers.slices.callable_descriptors[..],
+        @buffers.slices.machines[..],
         0,
         true
     );
     require_ok(standalone.can_exit && standalone.dispatch in |report|::ExecutionCalls::NeedsProviders);
-    require_ok(|report|::execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0) in |report|::ExecutionCalls::Refused);
+    require_ok(|report|::execution_calls("", @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 0) in |report|::ExecutionCalls::Refused);
     |body|::record_sync_term_tag(@mutable sync, 21u8);
-    bufs.slices.machines[0].body.sync = sync;
-    let extra: |report|::ExecutionReview = |report|::execution_review("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0, true);
+    buffers.slices.machines[0].body.sync = sync;
+    let extra: |report|::ExecutionReview = |report|::execution_review(
+        "",
+        @summary,
+        @buffers.slices.callable_descriptors[..],
+        @buffers.slices.machines[..],
+        0,
+        true
+    );
     require_ok(extra.dispatch in |report|::ExecutionCalls::Refused);
 }
 
 // Exercise the execution scan directly. Each of the two bodies contributes
 // one obligation. Only the second body needs a provider slot.
 public machine test_local_descriptor_and_boundary_calls(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    put_call(@mutable writer, @mutable bufs.semantic[..], 1, true);
+    put_call(@mutable writer, @mutable buffers.semantic[..], 1, true);
     let split: u64 = writer.offset;
-    put_call(@mutable writer, @mutable bufs.semantic[..], 2, false);
+    put_call(@mutable writer, @mutable buffers.semantic[..], 2, false);
     let end: u64 = writer.offset;
-    require_ok(end <= bufs.semantic.length);
-    match end <= bufs.semantic.length {
+    require_ok(end <= buffers.semantic.length);
+    match end <= buffers.semantic.length {
         false -> {},
         true -> {
-            mutable summary: |mi|::ModuleSummary;
+            mutable summary: |module_inspection|::ModuleSummary;
             summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
             summary.counts.machine_count = 2;
             summary.counts.callable_descriptor_count = 1;
             summary.expanded_length = end;
-            bufs.slices.machines[0].body.machine_id = 1;
-            bufs.slices.machines[0].body.start = 0;
-            bufs.slices.machines[0].body.blocks_end = split;
-            bufs.slices.machines[1].body.machine_id = 2;
-            bufs.slices.machines[1].body.start = split;
-            bufs.slices.machines[1].body.blocks_end = end;
-            bufs.slices.callable_descriptors[0].machine_id = 1;
-            let bytes: @[u8] = @bufs.semantic[..end];
-            require_ok(|report|::execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0) in |report|::ExecutionCalls::NeedsProviders);
-            require_ok(|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
-            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 2));
-            require_ok(!|report|::matches_sync_obligation_count(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
-            bufs.slices.callable_descriptors[0].machine_id = 3;
-            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
-            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 2));
+            buffers.slices.machines[0].body.machine_id = 1;
+            buffers.slices.machines[0].body.start = 0;
+            buffers.slices.machines[0].body.blocks_end = split;
+            buffers.slices.machines[1].body.machine_id = 2;
+            buffers.slices.machines[1].body.start = split;
+            buffers.slices.machines[1].body.blocks_end = end;
+            buffers.slices.callable_descriptors[0].machine_id = 1;
+            let bytes: @[u8] = @buffers.semantic[..end];
+            require_ok(|report|::execution_calls(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 0) in |report|::ExecutionCalls::NeedsProviders);
+            require_ok(|report|::matches_execution_calls(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 1));
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 2));
+            require_ok(!|report|::matches_sync_obligation_count(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 1));
+            buffers.slices.callable_descriptors[0].machine_id = 3;
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 1));
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @buffers.slices.callable_descriptors[..], @buffers.slices.machines[..], 2));
         }
     };
 
@@ -3370,45 +3391,45 @@ machine put_sync_retry_m1(
 }
 
 public machine test_module_report_sync_retry_skips_control_cycle_and_fails_closed(
-    bufs: @mutable ModuleReportTestBufs
+    buffers: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::SyncRetry);
-    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let semantic_byte_length: u64 = build_report_semantic(@mutable buffers.semantic[..], ReportFixture::SyncRetry);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
 
     match rep_read_test(
-            @bufs.artifact[0u64..art_len],
-            |cm|::default_load_limits(),
-            @mutable bufs.identities[..],
-            @mutable bufs.declaration_scratch[..],
-            @mutable bufs.metadata,
-            @mutable bufs.tables,
-            @mutable bufs.slices
+            @buffers.artifact[0u64..artifact_byte_length],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.identities[..],
+            @mutable buffers.declaration_scratch[..],
+            @mutable buffers.metadata,
+            @mutable buffers.tables,
+            @mutable buffers.slices
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let s_start: u64 = 0;
             let s_len: u64 = summary.expanded_length;
-            match s_len <= bufs.tables.expanded.bytes.length {
+            match s_len <= buffers.tables.expanded.bytes.length {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     let outcome: |report|::ReportWriteResult = |report|::format_module_summary(
-                        @bufs.tables.expanded.bytes[s_start..s_end],
-                        @bufs.identities[..],
+                        @buffers.tables.expanded.bytes[s_start..s_end],
+                        @buffers.identities[..],
                         @summary,
-                        @bufs.tables,
-                        @bufs.slices.structural_types[..],
-                        @bufs.slices.boundary_machines[..],
-                        @bufs.slices.callable_descriptors[..],
-                        @bufs.slices.machines[..],
-                        @mutable bufs.report[..]
+                        @buffers.tables,
+                        @buffers.slices.structural_types[..],
+                        @buffers.slices.boundary_machines[..],
+                        @buffers.slices.callable_descriptors[..],
+                        @buffers.slices.machines[..],
+                        @mutable buffers.report[..]
                     );
                     let written: u64 = outcome.written;
                     match outcome.ok && written > 64u64 && written <= 8192u64 {
                         true -> {
                             // Positive twin: tag-4 SynchronizationRetry skips cleanly and emits no control_cycle line.
-                            let actual: @[u8] = @bufs.report[0u64..written];
+                            let actual: @[u8] = @buffers.report[0u64..written];
                             mutable position: u64 = 0u64;
                             expect_segment(actual, @mutable position, "psi selected_machine=None entry=machine:1\n");
                             expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
@@ -3435,26 +3456,26 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
                     };
 
                     // Negative twin: invalid synchronization retry edge kind (4) fails closed.
-                    let m1_start: u64 = bufs.slices.machines[0u64].body.start;
-                    let m1_end: u64 = bufs.slices.machines[0u64].body.blocks_end;
+                    let m1_start: u64 = buffers.slices.machines[0u64].body.start;
+                    let m1_end: u64 = buffers.slices.machines[0u64].body.blocks_end;
                     match m1_start <= m1_end && m1_end <= s_len && 81u64 <= m1_end - m1_start && s_start + m1_start + 80u64 < 8192u64 {
                         true -> {
-                            let kind_idx: u64 = s_start + m1_start + 80u64;
-                            require_ok(bufs.tables.expanded.bytes[kind_idx] == 3u8);
-                            bufs.tables.expanded.bytes[kind_idx] = 4u8;
+                            let kind_index: u64 = s_start + m1_start + 80u64;
+                            require_ok(buffers.tables.expanded.bytes[kind_index] == 3u8);
+                            buffers.tables.expanded.bytes[kind_index] = 4u8;
                             let bad: |report|::ReportWriteResult = |report|::format_module_summary(
-                                @bufs.tables.expanded.bytes[s_start..s_end],
-                                @bufs.identities[..],
+                                @buffers.tables.expanded.bytes[s_start..s_end],
+                                @buffers.identities[..],
                                 @summary,
-                                @bufs.tables,
-                                @bufs.slices.structural_types[..],
-                                @bufs.slices.boundary_machines[..],
-                                @bufs.slices.callable_descriptors[..],
-                                @bufs.slices.machines[..],
-                                @mutable bufs.report[..]
+                                @buffers.tables,
+                                @buffers.slices.structural_types[..],
+                                @buffers.slices.boundary_machines[..],
+                                @buffers.slices.callable_descriptors[..],
+                                @buffers.slices.machines[..],
+                                @mutable buffers.report[..]
                             );
                             require_ok(!bad.ok && bad.written == 0u64);
-                            bufs.tables.expanded.bytes[kind_idx] = 3u8;
+                            buffers.tables.expanded.bytes[kind_index] = 3u8;
                         },
                         false -> {
                             crash Trap;

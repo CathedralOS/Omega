@@ -101,13 +101,13 @@ fn check_entry(directory: &Path, entry: &str) -> Outcome {
 }
 
 fn check_entry_with_inputs(directory: &Path, entry: &str, inputs: &[&str]) -> Outcome {
-    let mut args = vec!["--check", "--offline", "--target", "linux_x86_64"];
+    let mut arguments = vec!["--check", "--offline", "--target", "linux_x86_64"];
     for input in inputs {
-        args.push("--build-input");
-        args.push(input);
+        arguments.push("--build-input");
+        arguments.push(input);
     }
-    args.push(entry);
-    let output = project::omega(directory, &args);
+    arguments.push(entry);
+    let output = project::omega(directory, &arguments);
     Outcome {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -295,17 +295,18 @@ fn an_unused_subject_helper_that_reaches_the_invalid_dependency_body_fails() {
 /// `read` are refused at `codes` under both the package root and the consumer.
 #[test]
 fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer() {
-    let helper = |visibility: &str, ensures: &str| {
+    let make_helper_source = |visibility: &str, ensures: &str| {
         format!(
             "{VENDOR_MAIN}{visibility}machine read(value: u32) -> u64 reaches none{ensures} {{ ((value as u64) & 4294967295u64) }}\n\
              public machine codes(value: u32) -> u64 reaches none {{ let count: u64 = read(value) + 4u64; count }}\n"
         )
     };
-    let app_main = format!("{APP_MAIN}public machine coded() -> u64 {{ |vendor|::codes(7u32) }}\n");
+    let application_main =
+        format!("{APP_MAIN}public machine coded() -> u64 {{ |vendor|::codes(7u32) }}\n");
     let vendor_inputs = ["build.omg", "api.omg"];
     let private_explicit = Project {
-        app_main: app_main.clone(),
-        vendor_main: helper("", " ensures result <= 4294967295u64"),
+        app_main: application_main.clone(),
+        vendor_main: make_helper_source("", " ensures result <= 4294967295u64"),
         ..Project::valid()
     };
     let root = private_explicit.write("dependency_private_helper_contract");
@@ -313,8 +314,8 @@ fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer()
     assert_accepted(&root);
 
     let private_unwritten = Project {
-        app_main: app_main.clone(),
-        vendor_main: helper("", ""),
+        app_main: application_main.clone(),
+        vendor_main: make_helper_source("", ""),
         ..Project::valid()
     };
     let root = private_unwritten.write("dependency_private_helper_summary");
@@ -322,8 +323,8 @@ fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer()
     assert_refused_in(&root, "codes");
 
     let public_unwritten = Project {
-        app_main,
-        vendor_main: helper("public ", ""),
+        app_main: application_main,
+        vendor_main: make_helper_source("public ", ""),
         ..Project::valid()
     };
     let root = public_unwritten.write("dependency_public_helper_contract");
@@ -755,9 +756,9 @@ machine build(builder: @mutable BuildPlan) {
             "--dangerously-accept-all",
         ],
     );
-    let (ok, stderr) = project::status(&refused);
+    let (command_succeeded, stderr) = project::status(&refused);
     assert!(
-        !ok,
+        !command_succeeded,
         "package update must reject an unused invalid dependency declaration"
     );
     assert!(
@@ -776,17 +777,17 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn a_package_caller_needs_the_published_count_guarantee_for_subtraction() {
     let samples = super::support::repository_root().join("samples/spec");
-    let app = Path::new("language/checked_dependency_reuse");
+    let application_path = Path::new("language/checked_dependency_reuse");
     let dependency = Path::new("support/checked_dependency_reuse");
     let scratch = project::stage("checked-count-contract", &[]);
-    for directory in [app, dependency] {
+    for directory in [application_path, dependency] {
         let staged = scratch.path().join(directory);
         std::fs::create_dir_all(&staged).unwrap();
         for file in ["build.omg", "main.omg"] {
             std::fs::copy(samples.join(directory).join(file), staged.join(file)).unwrap();
         }
     }
-    let root = scratch.path().join(app);
+    let root = scratch.path().join(application_path);
     assert_accepted(&root);
 
     let provider = scratch.path().join(dependency).join("main.omg");

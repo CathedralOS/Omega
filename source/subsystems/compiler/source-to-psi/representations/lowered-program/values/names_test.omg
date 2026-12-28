@@ -1,4 +1,4 @@
-use values/names.omg as nm;
+use values/names.omg;
 
 public trait NamesTests {
     machine run()
@@ -24,31 +24,31 @@ public machine test_slab_lookups_formal_projection_and_authored_rendering()
     crashes? Trap
 {
     mutable text: [u8; 32];
-    mutable formals: [|nm|::NameSpan; 2];
-    let empty: |nm|::InternTextOutcome = |nm|::intern_text(@mutable text[..], 0, "");
+    mutable formals: [|names|::NameSpan; 2];
+    let empty: |names|::InternTextOutcome = |names|::intern_text(@mutable text[..], 0, "");
     require_true(empty.ok && empty.span.start == 0 && empty.span.len == 0 && empty.next_text_len == 0);
-    let first: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], 0, @mutable formals[..], 0, "count");
-    let second: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], first.next_text_len, @mutable formals[..], first.next_count, "limit");
+    let first: |names|::PushTextEntryOutcome = |names|::push_name(@mutable text[..], 0, @mutable formals[..], 0, "count");
+    let second: |names|::PushTextEntryOutcome = |names|::push_name(@mutable text[..], first.next_text_len, @mutable formals[..], first.next_count, "limit");
     require_true(first.ok && second.ok && second.next_text_len == 10);
     mutable sources: [u32; 1];
-    let direct: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 2, @sources[..], 0, 0);
+    let direct: |names|::LookupNameResult = |names|::formal_name(@formals[..], 2, @sources[..], 0, 0);
     require_true(direct.found && direct.span.start == 0 && direct.span.len == 5);
-    require_true(!|nm|::formal_name(@formals[..], 2, @sources[..], 0, 2).found);
-    require_true(|nm|::push_formal_source(@mutable sources[..], 0, 1).ok);
-    let projected: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 2, @sources[..], 1, 0);
+    require_true(!|names|::formal_name(@formals[..], 2, @sources[..], 0, 2).found);
+    require_true(|names|::push_formal_source(@mutable sources[..], 0, 1).ok);
+    let projected: |names|::LookupNameResult = |names|::formal_name(@formals[..], 2, @sources[..], 1, 0);
     require_true(projected.found && projected.span.start == 5);
-    require_true(!|nm|::formal_name(@formals[..], 2, @sources[..], 1, 1).found);
+    require_true(!|names|::formal_name(@formals[..], 2, @sources[..], 1, 1).found);
 
     // An authored clause uses the unprojected spelling and substitutes
     // a question mark when the authored position is absent.
-    mutable pieces: [|nm|::ClausePiece; 3];
-    require_true(|nm|::clause_push_formal(@mutable pieces[..], 0, 0).ok);
-    let left: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text[..], 10, @mutable pieces[..], 1, " >");
-    let right: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text[..], left.next_text_len, @mutable pieces[..], left.next_count, " ");
+    mutable pieces: [|names|::ClausePiece; 3];
+    require_true(|names|::clause_push_formal(@mutable pieces[..], 0, 0).ok);
+    let left: |names|::PushTextEntryOutcome = |names|::clause_push_text(@mutable text[..], 10, @mutable pieces[..], 1, " >");
+    let right: |names|::PushTextEntryOutcome = |names|::clause_push_text(@mutable text[..], left.next_text_len, @mutable pieces[..], left.next_count, " ");
     require_true(left.ok && right.ok && right.next_count == 2);
-    require_true(|nm|::clause_push_formal(@mutable pieces[..], 2, 99).ok);
+    require_true(|names|::clause_push_formal(@mutable pieces[..], 2, 99).ok);
     mutable rendered: [u8; 9];
-    let result: |nm|::RenderClauseOutcome = |nm|::render_authored(@text[..], right.next_text_len, @formals[..], 2, @pieces[..], 3, @mutable rendered[..]);
+    let result: |names|::RenderClauseOutcome = |names|::render_authored(@text[..], right.next_text_len, @formals[..], 2, @pieces[..], 3, @mutable rendered[..]);
     require_true(result.ok && result.len == 9 && rendered[0] == 99 && rendered[4] == 116 && rendered[5] == 32 && rendered[6] == 62 && rendered[7] == 32
         && rendered[8] == 63);
 }
@@ -57,38 +57,44 @@ public machine test_sites_and_call_argument_ranges()
     satisfies NamesTests::run
     crashes? Trap
 {
-    let left: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1, start: 10, end: 20 };
-    let right: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 10, end: 20 };
-    let count: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 11, end: 20 };
-    mutable bindings: [|nm|::BindingEntry; 1];
-    require_true(|nm|::push_binding(@mutable bindings[..], 0, right, |nm|::BinderRef::ReturnValue).ok);
-    require_true(|nm|::lookup_binder(@bindings[..], 1, right) in |nm|::BinderRef::ReturnValue);
-    require_true(|nm|::lookup_binder(@bindings[..], 1, left) in |nm|::BinderRef::Missing);
-    mutable exits: [|nm|::ExitEntry; 1];
-    require_true(|nm|::push_exit(@mutable exits[..], 0, left, 3).ok);
-    let explicit: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_AUTHORED, left);
-    let implicit: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_IMPLICIT_RETURN, right);
+    let left: |names|::SourceSpanKey = |names|::SourceSpanKey { source_id: 1, start: 10, end: 20 };
+    let right: |names|::SourceSpanKey = |names|::SourceSpanKey { source_id: 2, start: 10, end: 20 };
+    let count: |names|::SourceSpanKey = |names|::SourceSpanKey { source_id: 2, start: 11, end: 20 };
+    mutable bindings: [|names|::BindingEntry; 1];
+    require_true(|names|::push_binding(@mutable bindings[..], 0, right, |names|::BinderRef::ReturnValue).ok);
+    require_true(|names|::lookup_binder(@bindings[..], 1, right) in |names|::BinderRef::ReturnValue);
+    require_true(|names|::lookup_binder(@bindings[..], 1, left) in |names|::BinderRef::Missing);
+    mutable exits: [|names|::ExitEntry; 1];
+    require_true(|names|::push_exit(@mutable exits[..], 0, left, 3).ok);
+    let explicit: |names|::LookupU32Result = |names|::exit_statement(@exits[..], 1, 5, |names|::EXIT_ORIGIN_AUTHORED, left);
+    let implicit: |names|::LookupU32Result = |names|::exit_statement(@exits[..], 1, 5, |names|::EXIT_ORIGIN_IMPLICIT_RETURN, right);
     require_true(explicit.found && explicit.value == 3 && implicit.found && implicit.value == 5);
-    require_true(!|nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_OTHER_UNPOSITIONED, left).found);
+    require_true(!|names|::exit_statement(@exits[..], 1, 5, |names|::EXIT_ORIGIN_OTHER_UNPOSITIONED, left).found);
 
     mutable text: [u8; 9];
-    mutable args: [|nm|::NameSpan; 2];
-    mutable calls: [|nm|::CallEntry; 3];
-    let first_arg: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], 0, @mutable args[..], 0, "count");
-    let arg: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], first_arg.next_text_len, @mutable args[..], first_arg.next_count, "item");
-    require_true(first_arg.ok && arg.ok && arg.next_text_len == 9);
-    require_true(|nm|::push_call(@mutable calls[..], 0, left, @args[..1]).ok);
-    require_true(|nm|::push_call(@mutable calls[..], 1, right, @args[..1]).ok);
-    require_true(!|nm|::push_call(@mutable calls[..], 2, count, @args[..0]).ok);
-    require_true(!|nm|::lookup_call(@calls[..2], @args[..], count).found);
-    require_true(|nm|::push_call(@mutable calls[..], 2, count, @args[..]).ok);
-    let empty: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], right);
-    let last: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], count);
+    mutable arguments: [|names|::NameSpan; 2];
+    mutable calls: [|names|::CallEntry; 3];
+    let first_push_text_entry_outcome: |names|::PushTextEntryOutcome = |names|::push_name(@mutable text[..], 0, @mutable arguments[..], 0, "count");
+    let argument_value: |names|::PushTextEntryOutcome = |names|::push_name(
+        @mutable text[..],
+        first_push_text_entry_outcome.next_text_len,
+        @mutable arguments[..],
+        first_push_text_entry_outcome.next_count,
+        "item"
+    );
+    require_true(first_push_text_entry_outcome.ok && argument_value.ok && argument_value.next_text_len == 9);
+    require_true(|names|::push_call(@mutable calls[..], 0, left, @arguments[..1]).ok);
+    require_true(|names|::push_call(@mutable calls[..], 1, right, @arguments[..1]).ok);
+    require_true(!|names|::push_call(@mutable calls[..], 2, count, @arguments[..0]).ok);
+    require_true(!|names|::lookup_call(@calls[..2], @arguments[..], count).found);
+    require_true(|names|::push_call(@mutable calls[..], 2, count, @arguments[..]).ok);
+    let empty: |names|::LookupCallResult = |names|::lookup_call(@calls[..], @arguments[..], right);
+    let last: |names|::LookupCallResult = |names|::lookup_call(@calls[..], @arguments[..], count);
     require_true(empty.found && empty.arg_start == 1 && empty.arg_len == 0);
-    require_true(last.found && last.arg_start == 1 && last.arg_len == 1 && args[1].start == 5 && args[1].len == 4);
-    require_true(!|nm|::lookup_call(@calls[..], @args[..1], count).found);
-    require_true(!|nm|::push_call(@mutable calls[..], 3, left, @args[..]).ok);
-    let original: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], left);
+    require_true(last.found && last.arg_start == 1 && last.arg_len == 1 && arguments[1].start == 5 && arguments[1].len == 4);
+    require_true(!|names|::lookup_call(@calls[..], @arguments[..1], count).found);
+    require_true(!|names|::push_call(@mutable calls[..], 3, left, @arguments[..]).ok);
+    let original: |names|::LookupCallResult = |names|::lookup_call(@calls[..], @arguments[..], left);
     require_true(original.found && original.arg_start == 0 && original.arg_len == 1);
 }
 
@@ -97,13 +103,13 @@ public machine test_large_tables_and_short_output()
     crashes? Trap
 {
     mutable text_slab: [u8; 1024];
-    mutable formals: [|nm|::NameSpan; 48];
+    mutable formals: [|names|::NameSpan; 48];
     mutable formal_sources: [u32; 48];
-    mutable bindings: [|nm|::BindingEntry; 48];
-    mutable callees: [|nm|::SpanNameEntry; 48];
-    mutable loans: [|nm|::LoanEntry; 48];
-    mutable exits: [|nm|::ExitEntry; 48];
-    mutable pieces: [|nm|::ClausePiece; 24];
+    mutable bindings: [|names|::BindingEntry; 48];
+    mutable callees: [|names|::SpanNameEntry; 48];
+    mutable loans: [|names|::LoanEntry; 48];
+    mutable exits: [|names|::ExitEntry; 48];
+    mutable pieces: [|names|::ClausePiece; 24];
     mutable rendered: [u8; 256];
 
     // Push 48 formals of 12 bytes each = 576 bytes (> 512 legacy text cap and > 32 legacy entry cap).
@@ -111,19 +117,19 @@ public machine test_large_tables_and_short_output()
     require_true(after_formals_text == 576u64);
 
     // Check projected formal 0 -> authored 47, and projected formal 47 -> authored 0.
-    let f0: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 0u64);
-    let f47: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 47u64);
-    require_true(f0.found && f0.span.start == 564u32 && f0.span.len == 12u32);
-    require_true(f47.found && f47.span.start == 0u32 && f47.span.len == 12u32);
+    let first_lookup_name_result: |names|::LookupNameResult = |names|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 0u64);
+    let second_lookup_name_result: |names|::LookupNameResult = |names|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 47u64);
+    require_true(first_lookup_name_result.found && first_lookup_name_result.span.start == 564u32 && first_lookup_name_result.span.len == 12u32);
+    require_true(second_lookup_name_result.found && second_lookup_name_result.span.start == 0u32 && second_lookup_name_result.span.len == 12u32);
 
-    mutable calls: [|nm|::CallEntry; 1];
-    let call: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1, start: 2, end: 3 };
-    require_true(|nm|::push_call(@mutable calls[..], 0, call, @formals[..]).ok);
-    let range: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @formals[..], call);
+    mutable calls: [|names|::CallEntry; 1];
+    let call: |names|::SourceSpanKey = |names|::SourceSpanKey { source_id: 1, start: 2, end: 3 };
+    require_true(|names|::push_call(@mutable calls[..], 0, call, @formals[..]).ok);
+    let range: |names|::LookupCallResult = |names|::lookup_call(@calls[..], @formals[..], call);
     require_true(range.found && range.arg_len == 48);
 
     // Negative twin: 49th formal fails closed without mutating text_len.
-    let f_overflow: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text_slab[..], after_formals_text, @mutable formals[..], 48u64, "extra_formal");
+    let f_overflow: |names|::PushTextEntryOutcome = |names|::push_name(@mutable text_slab[..], after_formals_text, @mutable formals[..], 48u64, "extra_formal");
     require_true(!f_overflow.ok && f_overflow.next_text_len == after_formals_text && f_overflow.next_count == 48u64);
 
     // Push 48 bindings, callees, loans, and exits (> 32 legacy entry cap) and verify lookups.
@@ -137,33 +143,33 @@ public machine test_large_tables_and_short_output()
         0u64
     );
     require_true(after_tables_text == 576u64 + 48u64 * 6u64);
-    let site_47: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2u32, start: 470u32, end: 475u32 };
-    let b47: |nm|::BinderRef = |nm|::lookup_binder(@bindings[..], 48u64, site_47);
-    let c47: |nm|::LookupNameResult = |nm|::lookup_span_name(@callees[..], 48u64, site_47);
-    let l47: |nm|::LookupNameResult = |nm|::lookup_lender(@loans[..], 48u64, site_47, 47u32);
-    let e47: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 48u64, 99u32, |nm|::EXIT_ORIGIN_AUTHORED, site_47);
-    let local: bool8 = match b47 {
-        |nm|::BinderRef::Local { name } -> name.len == 12,
+    let site_47: |names|::SourceSpanKey = |names|::SourceSpanKey { source_id: 2u32, start: 470u32, end: 475u32 };
+    let binder_reference: |names|::BinderRef = |names|::lookup_binder(@bindings[..], 48u64, site_47);
+    let third_lookup_name_result: |names|::LookupNameResult = |names|::lookup_span_name(@callees[..], 48u64, site_47);
+    let fourth_lookup_name_result: |names|::LookupNameResult = |names|::lookup_lender(@loans[..], 48u64, site_47, 47u32);
+    let lookup_u32_result: |names|::LookupU32Result = |names|::exit_statement(@exits[..], 48u64, 99u32, |names|::EXIT_ORIGIN_AUTHORED, site_47);
+    let local: bool8 = match binder_reference {
+        |names|::BinderRef::Local { name } -> name.len == 12,
         _ -> false
     };
     require_true(local);
-    require_true(c47.found && c47.span.len == 3u32);
-    require_true(l47.found && l47.span.len == 3u32);
-    require_true(e47.found && e47.value == 147u32);
+    require_true(third_lookup_name_result.found && third_lookup_name_result.span.len == 3u32);
+    require_true(fourth_lookup_name_result.found && fourth_lookup_name_result.span.len == 3u32);
+    require_true(lookup_u32_result.found && lookup_u32_result.value == 147u32);
 
     // Build a 24-piece clause (> 16 legacy cap) alternating 12 formals (12 bytes each = 144) and 12 text separators (" + " = 36) -> 180 bytes (> 128 legacy render cap).
     let clause_text_end: u64 = fill_clause(@mutable text_slab[..], after_tables_text, @mutable pieces[..], 0u64);
     require_true(clause_text_end == 576u64 + 48u64 * 6u64 + 36u64);
 
     // Coalescing adjacent text still succeeds at piece_count == 24 without allocating a 25th piece.
-    let piece_overflow: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text_slab[..], clause_text_end, @mutable pieces[..], 24u64, "!");
+    let piece_overflow: |names|::PushTextEntryOutcome = |names|::clause_push_text(@mutable text_slab[..], clause_text_end, @mutable pieces[..], 24u64, "!");
     require_true(piece_overflow.ok && piece_overflow.next_count == 24u64);
     // Negative twin: pushing a 25th formal fails closed!
-    let formal_piece_overflow: |nm|::PushCountOutcome = |nm|::clause_push_formal(@mutable pieces[..], 24u64, 0u32);
+    let formal_piece_overflow: |names|::PushCountOutcome = |names|::clause_push_formal(@mutable pieces[..], 24u64, 0u32);
     require_true(!formal_piece_overflow.ok && formal_piece_overflow.next_count == 24u64);
 
     // Render all 24 pieces (181 bytes > 128 legacy render cap) into 256-byte caller slice.
-    let render_ok: |nm|::RenderClauseOutcome = |nm|::render_authored(
+    let render_ok: |names|::RenderClauseOutcome = |names|::render_authored(
         @text_slab[..],
         piece_overflow.next_text_len,
         @formals[..],
@@ -176,7 +182,7 @@ public machine test_large_tables_and_short_output()
     require_true(rendered[0u64] == 112u8 && rendered[180u64] == 33u8);
 
     // Negative twin: rendering 181 bytes into a 128-byte buffer reports ok = false and caps len at 128.
-    let render_short: |nm|::RenderClauseOutcome = |nm|::render_authored(
+    let render_short: |names|::RenderClauseOutcome = |names|::render_authored(
         @text_slab[..],
         piece_overflow.next_text_len,
         @formals[..],
@@ -190,7 +196,7 @@ public machine test_large_tables_and_short_output()
     machine fill_formals(
         text: @mutable [u8],
         text_len: u64,
-        formals: @mutable [|nm|::NameSpan],
+        formals: @mutable [|names|::NameSpan],
         sources: @mutable [u32],
         index: u64
     ) -> u64
@@ -201,9 +207,9 @@ public machine test_large_tables_and_short_output()
         let selected_outcome: u64 = match index < 48u64 {
             false -> text_len,
             true -> {
-                let outcome: |nm|::PushTextEntryOutcome = |nm|::push_name(text, text_len, formals, index, "param_formal");
+                let outcome: |names|::PushTextEntryOutcome = |names|::push_name(text, text_len, formals, index, "param_formal");
                 require_true(outcome.ok && outcome.next_count == index + 1u64);
-                let sres: |nm|::PushCountOutcome = |nm|::push_formal_source(sources, index, (47u64 - index) as u32);
+                let sres: |names|::PushCountOutcome = |names|::push_formal_source(sources, index, (47u64 - index) as u32);
                 require_true(sres.ok && sres.next_count == index + 1u64);
                 fill_formals(text, outcome.next_text_len, formals, sources, index + 1u64)
             }
@@ -214,10 +220,10 @@ public machine test_large_tables_and_short_output()
     machine fill_tables(
         text: @mutable [u8],
         text_len: u64,
-        bindings: @mutable [|nm|::BindingEntry],
-        callees: @mutable [|nm|::SpanNameEntry],
-        loans: @mutable [|nm|::LoanEntry],
-        exits: @mutable [|nm|::ExitEntry],
+        bindings: @mutable [|names|::BindingEntry],
+        callees: @mutable [|names|::SpanNameEntry],
+        loans: @mutable [|names|::LoanEntry],
+        exits: @mutable [|names|::ExitEntry],
         index: u64
     ) -> u64
         crashes? Trap
@@ -227,24 +233,24 @@ public machine test_large_tables_and_short_output()
         let outcome: u64 = match index < 48u64 {
             false -> text_len,
             true -> {
-                let idx_u32: u32 = index as u32;
-                let site: |nm|::SourceSpanKey = |nm|::SourceSpanKey {
+                let index_u32: u32 = index as u32;
+                let site: |names|::SourceSpanKey = |names|::SourceSpanKey {
                     source_id: 2u32,
-                    start: idx_u32 * 10u32,
-                    end: idx_u32 * 10u32 + 5u32
+                    start: index_u32 * 10u32,
+                    end: index_u32 * 10u32 + 5u32
                 };
-                let bres: |nm|::PushCountOutcome = |nm|::push_binding(
+                let bres: |names|::PushCountOutcome = |names|::push_binding(
                     bindings,
                     index,
                     site,
-                    |nm|::BinderRef::Local { name: |nm|::NameSpan { start: 0u32, len: 12u32 } }
+                    |names|::BinderRef::Local { name: |names|::NameSpan { start: 0u32, len: 12u32 } }
                 );
                 require_true(bres.ok && bres.next_count == index + 1u64);
-                let cres: |nm|::PushTextEntryOutcome = |nm|::push_span_name(text, text_len, callees, index, site, "cal");
+                let cres: |names|::PushTextEntryOutcome = |names|::push_span_name(text, text_len, callees, index, site, "cal");
                 require_true(cres.ok && cres.next_count == index + 1u64);
-                let lres: |nm|::PushTextEntryOutcome = |nm|::push_loan(text, cres.next_text_len, loans, index, site, idx_u32, "buf");
+                let lres: |names|::PushTextEntryOutcome = |names|::push_loan(text, cres.next_text_len, loans, index, site, index_u32, "buf");
                 require_true(lres.ok && lres.next_count == index + 1u64);
-                let eres: |nm|::PushCountOutcome = |nm|::push_exit(exits, index, site, 100u32 + idx_u32);
+                let eres: |names|::PushCountOutcome = |names|::push_exit(exits, index, site, 100u32 + index_u32);
                 require_true(eres.ok && eres.next_count == index + 1u64);
                 fill_tables(text, lres.next_text_len, bindings, callees, loans, exits, index + 1u64)
             }
@@ -255,7 +261,7 @@ public machine test_large_tables_and_short_output()
     machine fill_clause(
         text: @mutable [u8],
         text_len: u64,
-        pieces: @mutable [|nm|::ClausePiece],
+        pieces: @mutable [|names|::ClausePiece],
         pair_idx: u64
     ) -> u64
         crashes? Trap
@@ -266,11 +272,17 @@ public machine test_large_tables_and_short_output()
             false -> text_len,
             true -> {
                 let piece_count: u64 = pair_idx * 2u64;
-                let pf: |nm|::PushCountOutcome = |nm|::clause_push_formal(pieces, piece_count, pair_idx as u32);
-                require_true(pf.ok && pf.next_count == piece_count + 1u64);
-                let pt: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(text, text_len, pieces, pf.next_count, " + ");
-                require_true(pt.ok && pt.next_count == piece_count + 2u64);
-                fill_clause(text, pt.next_text_len, pieces, pair_idx + 1u64)
+                let push_count_outcome: |names|::PushCountOutcome = |names|::clause_push_formal(pieces, piece_count, pair_idx as u32);
+                require_true(push_count_outcome.ok && push_count_outcome.next_count == piece_count + 1u64);
+                let second_push_text_entry_outcome: |names|::PushTextEntryOutcome = |names|::clause_push_text(
+                    text,
+                    text_len,
+                    pieces,
+                    push_count_outcome.next_count,
+                    " + "
+                );
+                require_true(second_push_text_entry_outcome.ok && second_push_text_entry_outcome.next_count == piece_count + 2u64);
+                fill_clause(text, second_push_text_entry_outcome.next_text_len, pieces, pair_idx + 1u64)
             }
         };
         outcome

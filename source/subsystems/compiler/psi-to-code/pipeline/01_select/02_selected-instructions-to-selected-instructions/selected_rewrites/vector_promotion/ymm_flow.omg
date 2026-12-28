@@ -4,8 +4,8 @@
 // With those constraints settled, dirty paths can only reach a demanded
 // mixed join through an explicit transfer block.
 use cfg.omg;
-use instruction.omg as inst;
-use ymm_module.omg as ym;
+use instruction.omg;
+use ymm_module.omg;
 use vzeroupper.omg as zero;
 
 public data Body [copy] {
@@ -49,9 +49,9 @@ const NONE: u64 = 18446744073709551615u64;
 
 machine analyze(
     entry: u64,
-    policy: |ym|::Policy,
-    policies: @[|ym|::Policy],
-    input: @[|inst|::BlockInstructionItem],
+    policy: |ymm_module|::Policy,
+    policies: @[|ymm_module|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
     bodies: @[Body],
     graph: @[|cfg|::Block],
     targets: @[u64],
@@ -87,9 +87,9 @@ machine analyze(
 }
 
 machine prepare(
-    policy: |ym|::Policy,
-    policies: @[|ym|::Policy],
-    input: @[|inst|::BlockInstructionItem],
+    policy: |ymm_module|::Policy,
+    policies: @[|ymm_module|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
     bodies: @[Body],
     graph: @[|cfg|::Block],
     states: @mutable [State],
@@ -130,8 +130,8 @@ machine prepare(
 }
 
 machine summarize(
-    input: @[|inst|::BlockInstructionItem],
-    policies: @[|ym|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
+    policies: @[|ymm_module|::Policy],
     index: u64,
     end: u64,
     row: @mutable State
@@ -402,7 +402,7 @@ machine blocked(
 // source and all bindings. Only its destination changes to block_index.
 public data Route [copy] {
     case Direct(target: u64);
-    case Transfer(block_index: u64, psi_edge: u64, source_target: u64, clear: |inst|::BlockInstructionItem, jump_id: u32, continuation: u64);
+    case Transfer(block_index: u64, psi_edge: u64, source_target: u64, clear: |instruction|::BlockInstructionItem, jump_id: u32, continuation: u64);
 }
 
 public data Layout [copy] {
@@ -420,17 +420,17 @@ public data Result [copy] {
 
 public machine rewrite(
     entry: u64,
-    policy: |ym|::Policy,
-    policies: @[|ym|::Policy],
+    policy: |ymm_module|::Policy,
+    policies: @[|ymm_module|::Policy],
     next_id: u32,
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     bodies: @[Body],
     graph: @[|cfg|::Block],
     targets: @[u64],
     incoming: @[u64],
     edges: @[Successor],
     states: @mutable [State],
-    output: @mutable [|inst|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     positions: @mutable [|zero|::Position],
     layouts: @mutable [Layout],
     routes: @mutable [Route]
@@ -460,12 +460,12 @@ public machine rewrite(
 }
 
 machine emit_blocks(
-    policies: @[|ym|::Policy],
-    input: @[|inst|::BlockInstructionItem],
+    policies: @[|ymm_module|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
     bodies: @[Body],
     graph: @[|cfg|::Block],
     states: @[State],
-    output: @mutable [|inst|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     positions: @mutable [|zero|::Position],
     layouts: @mutable [Layout],
     index: u64,
@@ -522,8 +522,8 @@ machine emit_blocks(
 }
 
 machine copy_unreachable(
-    input: @[|inst|::BlockInstructionItem],
-    output: @mutable [|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     positions: @mutable [|zero|::Position],
     entry_index: u64,
     id: u32
@@ -590,7 +590,11 @@ machine route_edges(
                                 block_index: result.block_count,
                                 psi_edge: edge.psi_edge,
                                 source_target: edge.source_target,
-                                clear: |inst|::BlockInstructionItem { kind_tag: |inst|::INST_VZEROUPPER, instruction_id: id, .. },
+                                clear: |instruction|::BlockInstructionItem {
+                                    kind_tag: |instruction|::INST_VZEROUPPER,
+                                    instruction_id: id,
+                                    ..
+                                },
                                 jump_id: id + 1u32,
                                 continuation: destination
                             };

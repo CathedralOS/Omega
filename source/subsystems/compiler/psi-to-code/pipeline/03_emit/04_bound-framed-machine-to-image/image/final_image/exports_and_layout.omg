@@ -10,9 +10,9 @@ final_image_exports_and_layout.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use {wire}/hashes/digest_encoder.omg as de;
-use imports_and_thunks.omg as it;
-use final_image/symbol_digest_and_builder.omg as sdb;
+use {wire}/hashes/digest_encoder.omg;
+use imports_and_thunks.omg;
+use final_image/symbol_digest_and_builder.omg;
 
 public const EXPORT_VALID: u64 = 0u64;
 public const EXPORT_ERR_EMPTY_ROSTER: u64 = 1u64;
@@ -44,7 +44,7 @@ public data SectionAddressLookup [copy] {
 }
 
 public data SharedLibraryExportRow [copy] {
-    symbol_handle: |it|::ImportSymbolHandle;
+    symbol_handle: |imports_and_thunks|::ImportSymbolHandle;
     name_start: u64;
     name_length: u64;
     has_ordinal: bool8;
@@ -62,13 +62,13 @@ public machine layout_section_address(
 ) -> SectionAddressLookup
     reaches none
 {
-    let outcome: SectionAddressLookup = match section_kind == |sdb|::BUILD_SEC_TEXT {
+    let outcome: SectionAddressLookup = match section_kind == |symbol_digest_and_builder|::BUILD_SEC_TEXT {
         true -> SectionAddressLookup { has_address: true, address: image_layout.text_address },
         false ->
-            match section_kind == |sdb|::BUILD_SEC_DATA {
+            match section_kind == |symbol_digest_and_builder|::BUILD_SEC_DATA {
                 true -> SectionAddressLookup { has_address: true, address: image_layout.data_address },
                 false ->
-                    match section_kind == |sdb|::BUILD_SEC_BSS {
+                    match section_kind == |symbol_digest_and_builder|::BUILD_SEC_BSS {
                         true -> SectionAddressLookup { has_address: true, address: image_layout.bss_address },
                         false -> SectionAddressLookup { has_address: false, address: 0u64 }
                     }
@@ -78,15 +78,15 @@ public machine layout_section_address(
 }
 
 machine matches_handle(
-    stored: |it|::ImportSymbolHandle,
-    requested: |it|::ImportSymbolHandle
+    stored: |imports_and_thunks|::ImportSymbolHandle,
+    requested: |imports_and_thunks|::ImportSymbolHandle
 ) -> bool8 {
     requested.valid && stored.valid && stored.slot == requested.slot && stored.generation == requested.generation
 }
 
 public machine final_image_symbol_address(
-    symbols: @[|sdb|::DigestSymbolRow],
-    handle: |it|::ImportSymbolHandle,
+    symbols: @[|symbol_digest_and_builder|::DigestSymbolRow],
+    handle: |imports_and_thunks|::ImportSymbolHandle,
     layout: FinalImageLayoutRecord
 ) -> SectionAddressLookup {
     let missing: SectionAddressLookup = SectionAddressLookup { has_address: false, address: 0u64 };
@@ -94,7 +94,7 @@ public machine final_image_symbol_address(
     let outcome: SectionAddressLookup = match slot < symbols.length && matches_handle(symbols[slot].handle, handle) {
         false -> missing,
         true -> {
-            let symbol: |sdb|::DigestSymbolRow = symbols[slot];
+            let symbol: |symbol_digest_and_builder|::DigestSymbolRow = symbols[slot];
             let base: SectionAddressLookup = layout_section_address(layout, symbol.section);
             match base.has_address && symbol.offset <= 18446744073709551615u64 - base.address {
                 false -> missing,
@@ -106,7 +106,7 @@ public machine final_image_symbol_address(
 }
 
 public machine validate_shared_library_exports(
-    symbols: @[|sdb|::DigestSymbolRow],
+    symbols: @[|symbol_digest_and_builder|::DigestSymbolRow],
     text_byte_length: u64,
     data_byte_length: u64,
     exports: @[SharedLibraryExportRow],
@@ -195,16 +195,16 @@ public machine validate_shared_library_exports(
     }
 
     machine symbol_span_valid(
-        symbol_row: |sdb|::DigestSymbolRow,
+        symbol_row: |symbol_digest_and_builder|::DigestSymbolRow,
         text_length: u64,
         data_length: u64
     ) -> bool8
         reaches none
     {
-        let outcome: bool8 = match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
+        let outcome: bool8 = match symbol_row.kind == |symbol_digest_and_builder|::BUILD_SYM_FUNCTION && symbol_row.section == |symbol_digest_and_builder|::BUILD_SEC_TEXT {
             true -> symbol_row.size > 0u64 && symbol_row.size <= text_length && symbol_row.offset <= text_length - symbol_row.size,
             false ->
-                match symbol_row.kind == |sdb|::BUILD_SYM_OBJECT && symbol_row.section == |sdb|::BUILD_SEC_DATA {
+                match symbol_row.kind == |symbol_digest_and_builder|::BUILD_SYM_OBJECT && symbol_row.section == |symbol_digest_and_builder|::BUILD_SEC_DATA {
                     true -> symbol_row.size > 0u64 && symbol_row.size <= data_length && symbol_row.offset <= data_length - symbol_row.size,
                     false -> false
                 }
@@ -268,7 +268,7 @@ public machine validate_shared_library_exports(
     }
 
     machine check_entries(
-        symbol_rows: @[|sdb|::DigestSymbolRow],
+        symbol_rows: @[|symbol_digest_and_builder|::DigestSymbolRow],
         text_length: u64,
         data_length: u64,
         export_rows: @[SharedLibraryExportRow],
@@ -453,7 +453,7 @@ public machine validate_shared_library_exports(
 
 // Byte-for-byte mirror of `state_footprint_evidence_digest` in `final_image/executable_regions.rs`.
 public machine state_footprint_evidence_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     registers: @[RegisterWireEntry],
     machine_state_bits: u32,
     out_digest: @mutable [u8]
@@ -462,15 +462,15 @@ public machine state_footprint_evidence_digest(
     reaches none
 {
     let domain: [u8; 41] = "omega.state-footprint-evidence.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_u64(encoder, registers.length);
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_u64(encoder, registers.length);
     feed_registers(encoder, registers, 0u64);
-    |de|::dde_u32(encoder, machine_state_bits);
-    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    |digest_encoder|::dde_u32(encoder, machine_state_bits);
+    let finished: [u8; 32] = |digest_encoder|::dde_finish(encoder);
     copy_digest_bytes(@finished[..], out_digest, 0u64);
 
     machine feed_registers(
-        enc: @mutable |de|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         registers: @[RegisterWireEntry],
         register_index: u64
     )
@@ -483,8 +483,8 @@ public machine state_footprint_evidence_digest(
         match register_index < registers.length {
             false -> {},
             true -> {
-                |de|::dde_byte(enc, registers[register_index].register_class);
-                |de|::dde_byte(enc, registers[register_index].register_index);
+                |digest_encoder|::dde_byte(enc, registers[register_index].register_class);
+                |digest_encoder|::dde_byte(enc, registers[register_index].register_index);
                 feed_registers(enc, registers, register_index + 1u64)
             }
         };
@@ -511,7 +511,7 @@ public machine state_footprint_evidence_digest(
 
 // Byte-for-byte mirror of `state_effects_evidence_digest` in `final_image/executable_regions.rs`.
 public machine state_effects_evidence_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     footprint_digest: @[u8],
     registers_read: @[RegisterWireEntry],
     clobbered_state_bits: u32,
@@ -522,16 +522,16 @@ public machine state_effects_evidence_digest(
     reaches none
 {
     let domain: [u8; 36] = "omega.entry-state-effects.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_raw(encoder, footprint_digest);
-    |de|::dde_u64(encoder, registers_read.length);
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_raw(encoder, footprint_digest);
+    |digest_encoder|::dde_u64(encoder, registers_read.length);
     feed_read_registers(encoder, registers_read, 0u64);
-    |de|::dde_u32(encoder, clobbered_state_bits);
-    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    |digest_encoder|::dde_u32(encoder, clobbered_state_bits);
+    let finished: [u8; 32] = |digest_encoder|::dde_finish(encoder);
     copy_digest_bytes(@finished[..], out_digest, 0u64);
 
     machine feed_read_registers(
-        enc: @mutable |de|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         registers: @[RegisterWireEntry],
         register_index: u64
     )
@@ -544,8 +544,8 @@ public machine state_effects_evidence_digest(
         match register_index < registers.length {
             false -> {},
             true -> {
-                |de|::dde_byte(enc, registers[register_index].register_class);
-                |de|::dde_byte(enc, registers[register_index].register_index);
+                |digest_encoder|::dde_byte(enc, registers[register_index].register_class);
+                |digest_encoder|::dde_byte(enc, registers[register_index].register_index);
                 feed_read_registers(enc, registers, register_index + 1u64)
             }
         };

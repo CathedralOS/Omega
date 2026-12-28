@@ -10,7 +10,7 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
             .unwrap();
     let keys = env.selected_keys();
     let packed = PackedRegKeys::from_keys(&keys, &env).unwrap();
-    let mut insts: Vec<_> = ops
+    let mut instructions: Vec<_> = ops
         .iter()
         .enumerate()
         .map(|(i, (kind, regs))| {
@@ -37,7 +37,7 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
         .collect();
     let store_key = keys.packed_store_128.unwrap();
     let store = env.constraint(store_key).unwrap();
-    insts.push(SelectedInstruction {
+    instructions.push(SelectedInstruction {
         id: SelectedInstructionId(3),
         kind: K::PackedStore128 { byte_offset: 0 },
         constraint: store_key,
@@ -78,7 +78,7 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
     let mut function = base_function(
         vec![],
         regs,
-        insts,
+        instructions,
         SelectedInstructionId(4),
         keys.return_unit,
     );
@@ -99,8 +99,8 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
             "one bitwise operation and one store"
         );
     }
-    let insts = &function.blocks[0].instructions;
-    insts[insts.len() - 2].clone()
+    let instructions = &function.blocks[0].instructions;
+    instructions[instructions.len() - 2].clone()
 }
 
 #[test]

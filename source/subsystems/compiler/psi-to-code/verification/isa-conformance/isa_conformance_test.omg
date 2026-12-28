@@ -52,10 +52,10 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
     require_true(f64_cases.case_count == 16u64);
 
     // Case 0: [MAX, MAX, +Inf] -> saturates to +MAX on Saturating, traps on Trapping
-    let sat_overflow_pos: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[0u64]);
-    require_true(!sat_overflow_pos.traps && sat_overflow_pos.payload == |float_policy|::F64_MAX_BITS);
-    let trap_overflow_pos: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[0u64]);
-    require_true(trap_overflow_pos.traps);
+    let sat_overflow_position: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[0u64]);
+    require_true(!sat_overflow_position.traps && sat_overflow_position.payload == |float_policy|::F64_MAX_BITS);
+    let trap_overflow_position: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(trap_f64, f64_cases.cases[0u64]);
+    require_true(trap_overflow_position.traps);
 
     // Case 1: [-1.0, MAX, -Inf] -> saturates to -MAX (sign bit preserved!)
     let sat_overflow_neg: |float_policy|::FloatPolicyExpected = |float_policy|::expected_result(sat_f64, f64_cases.cases[1u64]);
@@ -148,7 +148,7 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
     let arm64_o2: [u32; 3] = [0u32, 2u32, 8190u32];
     let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8]; // [0x22, 0x00, 0x40, 0x39]
     let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8]; // [0x22, 0x00, 0x40, 0x79]
-    let arm64_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+    let arm64_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 2u16,
         expected_width1: |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
@@ -170,7 +170,7 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
         2u16,
         @arm64_o1[..],
         @arm64_o2[..],
-        arm64_hdr,
+        arm64_header,
         @arm64_invalid_views[..],
         @arm64_invalid_offsets[..]
     );
@@ -182,7 +182,7 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
     let x64_o2: [u32; 3] = [0u32, 2u32, 512u32];
     let x64_pinned_w1: [u8; 3] = [15u8, 182u8, 1u8]; // [0x0f, 0xb6, 0x01] movzx eax, byte ptr [rcx]
     let x64_pinned_w2: [u8; 3] = [15u8, 183u8, 1u8]; // [0x0f, 0xb7, 0x01] movzx eax, word ptr [rcx]
-    let x64_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+    let x64_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 0u16,
         expected_width1: |harness|::byte_stream_from_slice(x64_pinned_w1[0u64..3u64]),
@@ -203,7 +203,7 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
         0u16,
         @x64_o1[..],
         @x64_o2[..],
-        x64_hdr,
+        x64_header,
         @x64_invalid_views[..],
         @x64_invalid_offsets[..]
     );
@@ -362,7 +362,7 @@ public machine test_narrow_load_unbounded_slices()
     ];
     let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8];
     let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8];
-    let exact_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+    let exact_header: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 2u16,
         expected_width1: |entry|::isa_conformance_byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
@@ -393,7 +393,7 @@ public machine test_narrow_load_unbounded_slices()
         2u16,
         @offsets_w1[..],
         @offsets_w2[..],
-        exact_hdr,
+        exact_header,
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -408,7 +408,7 @@ public machine test_narrow_load_unbounded_slices()
         2u16,
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
-        exact_hdr,
+        exact_header,
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -417,17 +417,17 @@ public machine test_narrow_load_unbounded_slices()
 
     // Fail-closed negative twin 2: valid offset placed at index 9 (> legacy cap 8) caught.
     invalid_offsets[9u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 0u32 };
-    let bad_off: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
+    let bad_offset: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         |harness|::ARCH_AARCH64,
         @bases[0u64..1u64],
         2u16,
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
-        exact_hdr,
+        exact_header,
         @invalid_views[..],
         @invalid_offsets[..]
     );
-    require_true(!bad_off.passed && bad_off.failure_code == |narrow|::NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED && bad_off.failing_case_index == 9u64);
+    require_true(!bad_offset.passed && bad_offset.failure_code == |narrow|::NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED && bad_offset.failing_case_index == 9u64);
     invalid_offsets[9u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 65536u32 };
 
     // Fail-closed negative twin 3: invalid base (sp = 31) at index 11 (> legacy cap 8) caught.
@@ -438,7 +438,7 @@ public machine test_narrow_load_unbounded_slices()
         2u16,
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
-        exact_hdr,
+        exact_header,
         @invalid_views[..],
         @invalid_offsets[..]
     );
@@ -451,7 +451,7 @@ public machine test_narrow_load_unbounded_slices()
         2u16,
         @offsets_w1[0u64..1u64],
         @offsets_w2[0u64..1u64],
-        exact_hdr,
+        exact_header,
         @invalid_views[..],
         @invalid_offsets[..]
     );

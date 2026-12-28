@@ -162,10 +162,10 @@ machine element_byte_offset_checked(
     element: u64,
     stride: u64
 ) -> CheckedU64 {
-    let prod: CheckedU64 = checked_mul_u64(element, stride);
-    transition prod.ok {
+    let product: CheckedU64 = checked_mul_u64(element, stride);
+    transition product.ok {
         false -> CheckedU64 { ok: false, val: 0u64 },
-        true -> checked_add_u64(start_byte, prod.val)
+        true -> checked_add_u64(start_byte, product.val)
     }
 }
 
@@ -266,15 +266,15 @@ public machine provider_byte_window(
                     match !rel_start.ok || !rel_end.ok || rel_end.val > view.storage_length || rel_end.val < rel_start.val {
                         true -> ProviderWindowOutcome { status: EVR_ERR_MALFORMED, .. },
                         false -> {
-                            let abs_start: CheckedU64 = checked_add_u64(view.storage_offset, rel_start.val);
-                            let abs_end: CheckedU64 = checked_add_u64(view.storage_offset, rel_end.val);
-                            match !abs_start.ok || !abs_end.ok {
+                            let absolute_start: CheckedU64 = checked_add_u64(view.storage_offset, rel_start.val);
+                            let absolute_end: CheckedU64 = checked_add_u64(view.storage_offset, rel_end.val);
+                            match !absolute_start.ok || !absolute_end.ok {
                                 true -> ProviderWindowOutcome { status: EVR_ERR_MALFORMED, .. },
                                 false ->
                                     ProviderWindowOutcome {
                                         status: EVR_OK,
                                         allocation_id: view.allocation_id,
-                                        abs_byte_offset: abs_start.val,
+                                        abs_byte_offset: absolute_start.val,
                                         byte_length: rel_end.val - rel_start.val
                                     }
                             }
@@ -300,22 +300,22 @@ public machine resolve_leaf_byte_position(
     let outcome: LeafLookupOutcome = match index >= win_len {
         true -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
         false -> {
-            let elem: CheckedU64 = checked_add_u64(win_start, index);
+            let element: CheckedU64 = checked_add_u64(win_start, index);
             let width: u64 = scalar_byte_width(leaf.closed);
             let leaf_end: CheckedU64 = checked_add_u64(leaf.byte_offset, width);
-            match !elem.ok || elem.val >= view.element_length || width == 0u64 || !leaf_end.ok || leaf_end.val > view.layout_size {
+            match !element.ok || element.val >= view.element_length || width == 0u64 || !leaf_end.ok || leaf_end.val > view.layout_size {
                 true -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
                 false -> {
-                    let base: CheckedU64 = element_byte_offset_checked(view.start_byte, elem.val, view.layout_size);
+                    let base: CheckedU64 = element_byte_offset_checked(view.start_byte, element.val, view.layout_size);
                     match !base.ok {
                         true -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
                         false -> {
                             let position: CheckedU64 = checked_add_u64(base.val, leaf.byte_offset);
-                            let end_pos: CheckedU64 = match position.ok {
+                            let end_position: CheckedU64 = match position.ok {
                                 true -> checked_add_u64(position.val, width),
                                 false -> CheckedU64 { ok: false, val: 0u64 }
                             };
-                            match position.ok && end_pos.ok {
+                            match position.ok && end_position.ok {
                                 true -> LeafLookupOutcome { status: EVR_OK, byte_position: position.val, .. },
                                 false -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. }
                             }
@@ -333,7 +333,7 @@ machine find_scalar_position_step(
     leaves: @[RepScalarLeafRow],
     entry_index: u64,
     win_start: u64,
-    win_len: u64,
+    win_length: u64,
     index: u64,
     expected_type: u32,
     expected_steps_tag: u64
@@ -347,14 +347,14 @@ machine find_scalar_position_step(
             let leaf: RepScalarLeafRow = leaves[entry_index];
             match leaf.scalar_type_id == expected_type && leaf.steps_tag == expected_steps_tag {
                 true -> {
-                    let range_value: LeafLookupOutcome = resolve_leaf_byte_position(view, win_start, win_len, index, leaf);
+                    let range_value: LeafLookupOutcome = resolve_leaf_byte_position(view, win_start, win_length, index, leaf);
                     LeafLookupOutcome {
                         status: range_value.status,
                         leaf_index: entry_index,
                         byte_position: range_value.byte_position
                     }
                 },
-                false -> find_scalar_position_step(view, leaves, entry_index + 1u64, win_start, win_len, index, expected_type, expected_steps_tag)
+                false -> find_scalar_position_step(view, leaves, entry_index + 1u64, win_start, win_length, index, expected_type, expected_steps_tag)
             }
         }
     };
@@ -435,9 +435,9 @@ public machine whole_representation_view_length(
                 true -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 },
                 false -> {
                     let ratio: u64 = source_layout_size / target_layout_size;
-                    let prod: CheckedU64 = checked_mul_u64(source_len, ratio);
-                    match prod.ok {
-                        true -> RepLengthOutcome { status: EVR_OK, element_length: prod.val },
+                    let product: CheckedU64 = checked_mul_u64(source_len, ratio);
+                    match product.ok {
+                        true -> RepLengthOutcome { status: EVR_OK, element_length: product.val },
                         false -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 }
                     }
                 }
@@ -555,15 +555,15 @@ machine find_unique_typed_target_leaf(
     expected_type: u32,
     steps_tag: u64,
     count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> TypedMatchHit
     requires entry_index <= target_leaves.length
-    requires count == 0u64 || found_idx < target_leaves.length
+    requires count == 0u64 || found_index < target_leaves.length
     ensures result.count != 1u64 || result.index < target_leaves.length
     terminates by target_leaves.length - entry_index
 {
     let outcome: TypedMatchHit = match entry_index < target_leaves.length {
-        false -> TypedMatchHit { count: count, index: found_idx },
+        false -> TypedMatchHit { count: count, index: found_index },
         true -> {
             let type_entry: TypedLeafSpec = target_leaves[entry_index];
             match type_entry.scalar_type_id == expected_type && type_entry.steps_tag == steps_tag {
@@ -572,7 +572,7 @@ machine find_unique_typed_target_leaf(
                         true -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, 1u64, entry_index),
                         false -> TypedMatchHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, count, found_idx)
+                false -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, count, found_index)
             }
         }
     };

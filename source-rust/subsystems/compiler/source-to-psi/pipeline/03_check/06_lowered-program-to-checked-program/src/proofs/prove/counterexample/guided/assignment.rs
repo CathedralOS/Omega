@@ -25,8 +25,8 @@ impl Prover<'_> {
             if prep.is_defined.get(id) == Some(&true) {
                 return None;
             }
-            let ty = self.values.scalar_type(id)?;
-            match ty {
+            let value_type = self.values.scalar_type(id)?;
+            match value_type {
                 ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
                 ScalarType::Integer(integer) if integer.bits().is_some() => {
                     let direction = if upper {
@@ -772,13 +772,13 @@ impl Prover<'_> {
                         }
                     }
                 }
-                for (lhs, rhs) in [(left, right), (right, left)] {
-                    let ScalarTerm::Value { id, .. } = lhs else {
+                for (left_operand, right_operand) in [(left, right), (right, left)] {
+                    let ScalarTerm::Value { id, .. } = left_operand else {
                         continue;
                     };
                     if let Some(ScalarTerm::Boolean(truth)) = lookup(*id, values)
                         && let Some(assigned_read) = self.assign_structural_read_comparison(
-                            rhs,
+                            right_operand,
                             truth,
                             values,
                             read_values,
@@ -787,8 +787,10 @@ impl Prover<'_> {
                     {
                         return assigned_read;
                     }
-                    let calculated = match rhs {
-                        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => Some(rhs.clone()),
+                    let calculated = match right_operand {
+                        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => {
+                            Some(right_operand.clone())
+                        }
                         ScalarTerm::Value { id: rhs_id, .. } => lookup(*rhs_id, values),
                         ScalarTerm::DeclarationApplication { .. }
                         | ScalarTerm::Application { .. }
@@ -831,7 +833,7 @@ impl Prover<'_> {
                         | ScalarTerm::ByteSequencePredicate { .. }
                         | ScalarTerm::WideInteger { .. }
                         | ScalarTerm::IeeeFloatBits { .. } => {
-                            eval_scalar_fast(rhs, &|value_id| lookup(value_id, values))
+                            eval_scalar_fast(right_operand, &|value_id| lookup(value_id, values))
                         }
                     };
                     if let Some(calculated) = calculated {

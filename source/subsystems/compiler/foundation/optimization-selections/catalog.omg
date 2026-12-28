@@ -1,7 +1,7 @@
 // Authoritative 77-rule optimization catalog, phases, bitmasks, and name pool.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const OPT_COUNT: u64 = 77u64;
 public const OPT_ALL_MASK: u128 = 302231454903657293676542u128;
@@ -333,7 +333,7 @@ public machine opt_from_build_case_name(
 }
 
 public machine opt_feed_name_to_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8
 )
     requires tag >= 1u8 && tag <= 77u8
@@ -341,7 +341,7 @@ public machine opt_feed_name_to_digest(
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let length: u64 = OPT_NAME_LEN[tag as u64] as u64;
     transition start <= OPT_NAME_POOL_LEN && length <= OPT_NAME_POOL_LEN && start + length <= OPT_NAME_POOL_LEN {
-        true -> |dde|::dde_bytes(enc, @OPT_NAME_POOL[start..(start + length)]),
+        true -> |digest_encoder|::dde_bytes(domain_digest_encoder, @OPT_NAME_POOL[start..(start + length)]),
         false -> {}
     }
 }

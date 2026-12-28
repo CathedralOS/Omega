@@ -7,7 +7,7 @@
 //   and initialization congruence checks.
 // - `authorization.omg`: field authorization and atomic ordering validation.
 
-use authorization.omg as auth;
+use authorization.omg;
 
 public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
@@ -228,7 +228,7 @@ public machine check_initialization_compatibility(
     congruence_modulus: u64,
     congruence_residue: u64
 ) -> u8 {
-    let outcome: u8 = match (loan.polarity != |auth|::BORROW_EXCLUSIVE) {
+    let outcome: u8 = match (loan.polarity != |authorization|::BORROW_EXCLUSIVE) {
         true -> SA_ERR_INIT_REQUIRES_EXCLUSIVE,
         false -> {
             let restricted: RestrictResult = restrict_to_loan(authority, loan);
@@ -254,5 +254,5 @@ public machine check_initialization_compatibility(
 public machine ordering_valid_for_load(
     ordering: u8
 ) -> bool8 {
-    |auth|::ordering_valid_for_load(ordering)
+    |authorization|::ordering_valid_for_load(ordering)
 }

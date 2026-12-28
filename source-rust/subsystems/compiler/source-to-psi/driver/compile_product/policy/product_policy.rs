@@ -536,15 +536,15 @@ mod side_table_product_policy_tests {
     #[test]
     fn side_table_capture_package_native_bindings_validates_and_fails_closed() {
         let mut files = crate::source_inputs::SourceMap::default();
-        let pkg = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
-        let src = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
+        let package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
+        let source = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
 public machine main() -> u64 { 0u64 }";
         let sid = files
             .add_checked_instance(
                 Path::new("pkg/main.omg").to_path_buf(),
-                src,
+                source,
                 "pkg".into(),
-                Some(pkg),
+                Some(package),
                 source_admission::SourceOrigin::User,
                 source_admission::SourceResolutionStratum::Base,
                 source_provenance::DependencyScope::Product,
@@ -559,17 +559,17 @@ public machine main() -> u64 { 0u64 }";
         assert!(resolved.is_ok());
 
         // Positive: empty formations + executed bindings succeeds cleanly.
-        let (decls, intents) = capture_package_native_bindings_from_side_tables(
+        let (declarations, intents) = capture_package_native_bindings_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
             &files,
-            pkg,
+            package,
             &[],
             &[],
         )
         .expect("empty native bindings capture succeeds");
-        assert!(decls.is_empty() && intents.is_empty());
+        assert!(declarations.is_empty() && intents.is_empty());
 
         // Negative twin (fail closed): formation missing its exact requirement operand is refused.
         let occ = SourceSpan::new(sid, Span::new(0, 6));
@@ -580,23 +580,23 @@ public machine main() -> u64 { 0u64 }";
                 operands: Vec::new().into(),
                 source_span: occ,
             }),
-            author_package: Some(pkg),
+            author_package: Some(package),
             root_scope: true,
             declaration_path: Box::from("Clock::now"),
             callable_identity: Box::from("Clock::now"),
             source_occurrence_digest: [0u8; 32],
             resolution_stratum: source_admission::SourceResolutionStratum::Base,
         };
-        let err = capture_package_native_bindings_from_side_tables(
+        let error = capture_package_native_bindings_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
             &files,
-            pkg,
+            package,
             &[malformed_formation],
             &[],
         )
         .expect_err("formation with missing operand must be refused");
-        assert!(err[0].message.contains("exact requirement operand"));
+        assert!(error[0].message.contains("exact requirement operand"));
     }
 }

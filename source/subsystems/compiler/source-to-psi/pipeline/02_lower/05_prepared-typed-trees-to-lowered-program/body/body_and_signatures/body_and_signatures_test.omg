@@ -1,5 +1,5 @@
-use body.omg as b;
-use signatures.omg as s;
+use body.omg;
+use signatures.omg;
 use body_and_signatures.omg as entry;
 
 public trait Stage05BodyAndSignaturesTests {
@@ -24,69 +24,75 @@ public machine test_domain_set_sorted_insert_remove_and_subsets()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
 {
-    let km: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 7u64 };
-    let positive: |b|::DomainKey = |b|::DomainKey { index: 3u64, generation: 0u64, identity: 3u64 };
-    let other_app: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 71u64 };
+    let domain_key: |body|::DomainKey = |body|::DomainKey { index: 7u64, generation: 0u64, identity: 7u64 };
+    let positive: |body|::DomainKey = |body|::DomainKey { index: 3u64, generation: 0u64, identity: 3u64 };
+    let other_app: |body|::DomainKey = |body|::DomainKey { index: 7u64, generation: 0u64, identity: 71u64 };
 
     // Insert in both orders -> identical sorted canonical DomainSet.
-    let f1: |b|::DomainSetUpdate = |b|::domain_set_with(|b|::domain_set_empty(), km);
-    assert_true(f1.ok);
-    let fwd: |b|::DomainSetUpdate = |b|::domain_set_with(f1.set, positive);
-    assert_true(fwd.ok);
+    let first_domain_set_update: |body|::DomainSetUpdate = |body|::domain_set_with(|body|::domain_set_empty(), domain_key);
+    assert_true(first_domain_set_update.ok);
+    let forward: |body|::DomainSetUpdate = |body|::domain_set_with(first_domain_set_update.set, positive);
+    assert_true(forward.ok);
 
-    let b1: |b|::DomainSetUpdate = |b|::domain_set_with(|b|::domain_set_empty(), positive);
-    assert_true(b1.ok);
-    let bwd: |b|::DomainSetUpdate = |b|::domain_set_with(b1.set, km);
+    let third_domain_set_update: |body|::DomainSetUpdate = |body|::domain_set_with(|body|::domain_set_empty(), positive);
+    assert_true(third_domain_set_update.ok);
+    let bwd: |body|::DomainSetUpdate = |body|::domain_set_with(third_domain_set_update.set, domain_key);
     assert_true(bwd.ok);
 
-    assert_true(|b|::domain_set_eq(fwd.set, bwd.set));
-    assert_true(|b|::domain_set_get(fwd.set, 0u64).index == 3u64);
-    assert_true(|b|::domain_set_get(fwd.set, 1u64).index == 7u64);
+    assert_true(|body|::domain_set_eq(forward.set, bwd.set));
+    assert_true(|body|::domain_set_get(forward.set, 0u64).index == 3u64);
+    assert_true(|body|::domain_set_get(forward.set, 1u64).index == 7u64);
 
     // Duplicate refused; subset checks; different application identity kept distinct.
-    assert_true(!|b|::domain_set_with(fwd.set, km).ok);
-    assert_true(|b|::domain_set_is_subset_of(f1.set, fwd.set));
-    assert_true(!|b|::domain_set_is_subset_of(fwd.set, f1.set));
-    assert_true(!|b|::domain_set_contains(f1.set, other_app));
-    let app2: |b|::DomainSetUpdate = |b|::domain_set_with(f1.set, other_app);
-    assert_true(app2.ok && (app2.set.len == 2u64));
+    assert_true(!|body|::domain_set_with(forward.set, domain_key).ok);
+    assert_true(|body|::domain_set_is_subset_of(first_domain_set_update.set, forward.set));
+    assert_true(!|body|::domain_set_is_subset_of(forward.set, first_domain_set_update.set));
+    assert_true(!|body|::domain_set_contains(first_domain_set_update.set, other_app));
+    let fourth_domain_set_update: |body|::DomainSetUpdate = |body|::domain_set_with(first_domain_set_update.set, other_app);
+    assert_true(fourth_domain_set_update.ok && (fourth_domain_set_update.set.len == 2u64));
 
     // Capacity 4 limit + without removal.
-    let c3: |b|::DomainSetUpdate = |b|::domain_set_with(fwd.set, |b|::DomainKey { index: 20u64, generation: 0u64, identity: 20u64 });
-    let c4: |b|::DomainSetUpdate = |b|::domain_set_with(c3.set, |b|::DomainKey { index: 21u64, generation: 0u64, identity: 21u64 });
-    assert_true(c4.ok && (c4.set.len == 4u64));
-    assert_true(!|b|::domain_set_with(c4.set, |b|::DomainKey { index: 22u64, generation: 0u64, identity: 22u64 }).ok);
+    let fifth_domain_set_update: |body|::DomainSetUpdate = |body|::domain_set_with(
+        forward.set,
+        |body|::DomainKey { index: 20u64, generation: 0u64, identity: 20u64 }
+    );
+    let sixth_domain_set_update: |body|::DomainSetUpdate = |body|::domain_set_with(
+        fifth_domain_set_update.set,
+        |body|::DomainKey { index: 21u64, generation: 0u64, identity: 21u64 }
+    );
+    assert_true(sixth_domain_set_update.ok && (sixth_domain_set_update.set.len == 4u64));
+    assert_true(!|body|::domain_set_with(sixth_domain_set_update.set, |body|::DomainKey { index: 22u64, generation: 0u64, identity: 22u64 }).ok);
 
-    let removed: |b|::DomainSetUpdate = |b|::domain_set_without(fwd.set, positive);
-    assert_true(removed.ok && (removed.set.len == 1u64) && |b|::domain_set_eq(removed.set, f1.set));
-    assert_true(!|b|::domain_set_without(removed.set, positive).ok);
+    let removed: |body|::DomainSetUpdate = |body|::domain_set_without(forward.set, positive);
+    assert_true(removed.ok && (removed.set.len == 1u64) && |body|::domain_set_eq(removed.set, first_domain_set_update.set));
+    assert_true(!|body|::domain_set_without(removed.set, positive).ok);
 }
 
 public machine test_value_type_qualification_and_storage_length_ops()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
 {
-    let q_none: |b|::Qualification = |b|::qualification_none();
-    assert_true(|b|::qualification_is_none(q_none));
-    let q_wrap: |b|::Qualification = |b|::qualification_of_policy(|b|::policy_wrapping());
-    assert_true(!|b|::qualification_is_none(q_wrap));
+    let q_none: |body|::Qualification = |body|::qualification_none();
+    assert_true(|body|::qualification_is_none(q_none));
+    let q_wrap: |body|::Qualification = |body|::qualification_of_policy(|body|::policy_wrapping());
+    assert_true(!|body|::qualification_is_none(q_wrap));
 
     // Record regions erased on value_type_erased; rigid refuses qualification.
-    let record: |b|::ValueType = |b|::value_type_record(42u64, 9u64);
-    let er: |b|::ValueType = |b|::value_type_erased(record);
-    assert_true((er.regions == 0u64) && (er.carrier_id == 42u64));
+    let record: |body|::ValueType = |body|::value_type_record(42u64, 9u64);
+    let value_type: |body|::ValueType = |body|::value_type_erased(record);
+    assert_true((value_type.regions == 0u64) && (value_type.carrier_id == 42u64));
 
-    let rig: |b|::ValueType = |b|::value_type_rigid(7u64);
-    assert_true(!|b|::value_type_qualified(rig, q_wrap).ok);
-    let scal: |b|::ValueType = |b|::value_type_plain(1u64);
-    let q_scal: |b|::QualifiedResult = |b|::value_type_qualified(scal, q_wrap);
-    assert_true(q_scal.ok && (q_scal.vt.qualification.policy == |b|::policy_wrapping()));
+    let rig: |body|::ValueType = |body|::value_type_rigid(7u64);
+    assert_true(!|body|::value_type_qualified(rig, q_wrap).ok);
+    let scal: |body|::ValueType = |body|::value_type_plain(1u64);
+    let q_scal: |body|::QualifiedResult = |body|::value_type_qualified(scal, q_wrap);
+    assert_true(q_scal.ok && (q_scal.vt.qualification.policy == |body|::policy_wrapping()));
 
     // StorageShape length operations.
-    assert_true(|b|::shape_length_op(|b|::shape_fixed_array(), |b|::access_write_only()) == |b|::len_op_fixed_array());
-    assert_true(|b|::shape_length_op(|b|::shape_byte_borrowed_view(), |b|::access_none_or_readable()) == |b|::len_op_byte_sequence());
-    assert_true(|b|::shape_length_op(|b|::shape_element_view(), |b|::access_none_or_readable()) == |b|::len_op_element_view());
-    assert_true(|b|::shape_length_op(|b|::shape_element_view(), |b|::access_write_only()) == |b|::len_op_none());
+    assert_true(|body|::shape_length_op(|body|::shape_fixed_array(), |body|::access_write_only()) == |body|::len_op_fixed_array());
+    assert_true(|body|::shape_length_op(|body|::shape_byte_borrowed_view(), |body|::access_none_or_readable()) == |body|::len_op_byte_sequence());
+    assert_true(|body|::shape_length_op(|body|::shape_element_view(), |body|::access_none_or_readable()) == |body|::len_op_element_view());
+    assert_true(|body|::shape_length_op(|body|::shape_element_view(), |body|::access_write_only()) == |body|::len_op_none());
 }
 
 public machine test_signature_erased_borrowed_and_parameter_positions()
@@ -95,36 +101,36 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
 {
     mutable erased: [u64; 8];
     // Fast path: 0 erased formals.
-    let first_value: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
-    assert_true(first_value.found && (first_value.position == 2u64));
-    let s0: |s|::PositionResult = |s|::sig_source_parameter_position(4u64, @erased[..], 0u64, 3u64);
-    assert_true(s0.found && (s0.position == 3u64));
+    let first_position_result: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
+    assert_true(first_position_result.found && (first_position_result.position == 2u64));
+    let second_position_result: |signatures|::PositionResult = |signatures|::sig_source_parameter_position(4u64, @erased[..], 0u64, 3u64);
+    assert_true(second_position_result.found && (second_position_result.position == 3u64));
 
     // Erased formals at [1, 3] out of 5 params:
     // Source 0 -> runtime 0; Source 1 -> none; Source 2 -> runtime 1; Source 3 -> none; Source 4 -> runtime 2.
     erased[0u64] = 1u64;
     erased[1u64] = 3u64;
-    assert_true(|s|::sig_is_erased(@erased[..], 2u64, 1u64));
-    assert_true(!|s|::sig_is_erased(@erased[..], 2u64, 2u64));
+    assert_true(|signatures|::sig_is_erased(@erased[..], 2u64, 1u64));
+    assert_true(!|signatures|::sig_is_erased(@erased[..], 2u64, 2u64));
 
-    let rt2: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 2u64);
-    assert_true(rt2.found && (rt2.position == 1u64));
-    let rt3: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 3u64);
-    assert_true(!rt3.found);
-    let rt4: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 4u64);
-    assert_true(rt4.found && (rt4.position == 2u64));
+    let third_position_result: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 2u64);
+    assert_true(third_position_result.found && (third_position_result.position == 1u64));
+    let fourth_position_result: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 3u64);
+    assert_true(!fourth_position_result.found);
+    let fifth_position_result: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 4u64);
+    assert_true(fifth_position_result.found && (fifth_position_result.position == 2u64));
 
-    let src2: |s|::PositionResult = |s|::sig_source_parameter_position(5u64, @erased[..], 2u64, 2u64);
-    assert_true(src2.found && (src2.position == 4u64));
+    let sixth_position_result: |signatures|::PositionResult = |signatures|::sig_source_parameter_position(5u64, @erased[..], 2u64, 2u64);
+    assert_true(sixth_position_result.found && (sixth_position_result.position == 4u64));
 
     // An invalid live prefix cannot become an identity mapping.
-    assert_true(!|s|::sig_runtime_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
-    assert_true(!|s|::sig_source_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
-    assert_true(!|s|::sig_runtime_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
-    assert_true(!|s|::sig_source_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
+    assert_true(!|signatures|::sig_runtime_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
+    assert_true(!|signatures|::sig_source_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
+    assert_true(!|signatures|::sig_runtime_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
+    assert_true(!|signatures|::sig_source_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
 
     // Operational ceilings publication.
-    let ceil: |s|::OperationalCeilings = |s|::OperationalCeilings {
+    let ceil: |signatures|::OperationalCeilings = |signatures|::OperationalCeilings {
         has_suspension: true,
         suspension: false,
         has_blocking: false,
@@ -133,8 +139,8 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
         must_block: false,
         must_crash: false
     };
-    let pub_op: |s|::OperationalPair = |s|::operational_published(ceil, true, true);
-    assert_true(!pub_op.suspends && pub_op.blocks);
+    let pub_operation: |signatures|::OperationalPair = |signatures|::operational_published(ceil, true, true);
+    assert_true(!pub_operation.suspends && pub_operation.blocks);
 }
 
 public machine test_formal_positions_result_place_and_crash_relaxation()
@@ -155,11 +161,11 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     erased[0u64] = 1u64;
     erased[1u64] = 2u64;
 
-    mutable borrowed: [|s|::BorrowedSlot; 8];
-    borrowed[0u64] = |s|::BorrowedSlot { position: 2u64, proof_field_count: 3u64 };
+    mutable borrowed: [|signatures|::BorrowedSlot; 8];
+    borrowed[0u64] = |signatures|::BorrowedSlot { position: 2u64, proof_field_count: 3u64 };
 
-    mutable spans: [|s|::FormalSpan; 16];
-    let total: u64 = |s|::compute_formal_positions(@is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64, @mutable spans[..]);
+    mutable spans: [|signatures|::FormalSpan; 16];
+    let total: u64 = |signatures|::compute_formal_positions(@is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64, @mutable spans[..]);
     assert_true(total == 5u64);
     assert_true((spans[0u64].start == 0u64) && (spans[0u64].end == 1u64));
     assert_true((spans[1u64].start == 1u64) && (spans[1u64].end == 1u64));
@@ -167,23 +173,23 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     assert_true((spans[3u64].start == 4u64) && (spans[3u64].end == 5u64));
 
     // Only param 3 is a structural place (param 1 & 2 are erased) -> record result gets PlaceId 2.
-    let res_p: |s|::PositionResult = |s|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64);
+    let res_p: |signatures|::PositionResult = |signatures|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64);
     assert_true(res_p.found && (res_p.position == 2u64));
-    assert_true(!|s|::sig_structural_result_place(true, @is_rec[0u64..3u64], 4u64, @erased[..], 2u64, @borrowed[..], 1u64).found);
-    assert_true(!|s|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[0u64..0u64], 1u64).found);
+    assert_true(!|signatures|::sig_structural_result_place(true, @is_rec[0u64..3u64], 4u64, @erased[..], 2u64, @borrowed[..], 1u64).found);
+    assert_true(!|signatures|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[0u64..0u64], 1u64).found);
 
     // Crash route relaxation fast paths & filtering.
     mutable causes: [u64; 8];
-    causes[0u64] = |s|::cause_trap();
-    causes[1u64] = |s|::cause_abort();
+    causes[0u64] = |signatures|::cause_trap();
+    causes[1u64] = |signatures|::cause_abort();
 
-    let r_empty: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 0u64, true, true, true, false, false);
+    let r_empty: |signatures|::CrashRelaxResult = |signatures|::relax_crash_routes(@causes[..], 0u64, true, true, true, false, false);
     assert_true((r_empty.kept_count == 0u64) && r_empty.fast_path);
 
-    let r_noop: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 2u64, true, false, false, false, false);
+    let r_noop: |signatures|::CrashRelaxResult = |signatures|::relax_crash_routes(@causes[..], 2u64, true, false, false, false, false);
     assert_true((r_noop.kept_count == 2u64) && r_noop.fast_path);
 
-    let r_filt: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 2u64, true, true, false, false, false);
+    let r_filt: |signatures|::CrashRelaxResult = |signatures|::relax_crash_routes(@causes[..], 2u64, true, true, false, false, false);
     assert_true((r_filt.kept_count == 1u64) && !r_filt.fast_path);
 }
 
@@ -191,9 +197,9 @@ public machine test_body_and_signatures_entrypoints_wiring()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap
 {
-    let empty_set: |b|::DomainSet = |entry|::domain_set_empty();
-    let key: |b|::DomainKey = |b|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
-    let upd: |b|::DomainSetUpdate = |entry|::domain_set_with(empty_set, key);
+    let empty_set: |body|::DomainSet = |entry|::domain_set_empty();
+    let key: |body|::DomainKey = |body|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
+    let upd: |body|::DomainSetUpdate = |entry|::domain_set_with(empty_set, key);
     assert_true(upd.ok && |entry|::domain_set_contains(upd.set, key));
 
     assert_true(|entry|::formal_is_place(true, false, false));
@@ -217,7 +223,7 @@ machine fill_even_erased_32(
 }
 
 machine fill_16_domains_desc(
-    keys: @mutable [|b|::DomainKey],
+    keys: @mutable [|body|::DomainKey],
     byte_length: u64,
     entry_index: u64
 ) -> u64
@@ -227,12 +233,12 @@ machine fill_16_domains_desc(
     let outcome: u64 = match entry_index < 16u64 {
         false -> byte_length,
         true -> {
-            let key: |b|::DomainKey = |b|::DomainKey {
+            let key: |body|::DomainKey = |body|::DomainKey {
                 index: 16u64 - entry_index,
                 generation: 1u64,
                 identity: 100u64 + entry_index
             };
-            let upd: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_with(keys, byte_length, key);
+            let upd: |body|::DomainSetSliceUpdate = |entry|::domain_set_slice_with(keys, byte_length, key);
             match upd.ok {
                 true -> fill_16_domains_desc(keys, upd.next_len, entry_index + 1u64),
                 false -> byte_length
@@ -247,15 +253,15 @@ public machine test_consecutive_erased_positions_round_trip()
     crashes? Trap
 {
     let erased: [u64; 4] = [0u64, 2u64, 3u64, 5u64];
-    let first: |s|::PositionResult = |s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 0u64);
-    let second: |s|::PositionResult = |s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 1u64);
+    let first: |signatures|::PositionResult = |signatures|::sig_source_parameter_position(6u64, @erased[..], 4u64, 0u64);
+    let second: |signatures|::PositionResult = |signatures|::sig_source_parameter_position(6u64, @erased[..], 4u64, 1u64);
     assert_true(first.found && first.position == 1u64);
     assert_true(second.found && second.position == 4u64);
-    let first_runtime: |s|::PositionResult = |s|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, first.position);
-    let second_runtime: |s|::PositionResult = |s|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, second.position);
+    let first_runtime: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, first.position);
+    let second_runtime: |signatures|::PositionResult = |signatures|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, second.position);
     assert_true(first_runtime.found && first_runtime.position == 0u64);
     assert_true(second_runtime.found && second_runtime.position == 1u64);
-    assert_true(!|s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 2u64).found);
+    assert_true(!|signatures|::sig_source_parameter_position(6u64, @erased[..], 4u64, 2u64).found);
 }
 
 public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
@@ -266,26 +272,26 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     // Runtime parameter k maps to source position 2*k + 1 in O(log E).
     mutable erased: [u64; 32];
     fill_even_erased_32(@mutable erased[..], 0u64);
-    let first_param: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 0u64);
-    assert_true(first_param.found && first_param.position == 1u64);
-    let p25: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 25u64);
-    assert_true(p25.found && p25.position == 51u64);
-    let p31: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 31u64);
-    assert_true(p31.found && p31.position == 63u64);
+    let first_parameter: |signatures|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 0u64);
+    assert_true(first_parameter.found && first_parameter.position == 1u64);
+    let second_position_result: |signatures|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 25u64);
+    assert_true(second_position_result.found && second_position_result.position == 51u64);
+    let third_position_result: |signatures|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 31u64);
+    assert_true(third_position_result.found && third_position_result.position == 63u64);
     // Negative twin: runtime 32 is out of range (only 32 runtime params exist).
     assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 32u64).found);
     // Negative twin: erased_len > erased.length fails closed.
     assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 40u64, 0u64).found);
-    assert_true(!|s|::sig_runtime_parameter_position(64u64, @erased[..], 40u64, 1u64).found);
+    assert_true(!|signatures|::sig_runtime_parameter_position(64u64, @erased[..], 40u64, 1u64).found);
 
     // 2. Formal positions with borrowed proof_field_count > 100 and total columns > 1000 (lifts 100/1000 clamps!).
     let is_rec: [bool8; 3] = [true, true, false];
     let no_erased: [u64; 0] = [];
-    let big_borrowed: [|s|::BorrowedSlot; 2] = [
-        |s|::BorrowedSlot { position: 0u64, proof_field_count: 600u64 },
-        |s|::BorrowedSlot { position: 1u64, proof_field_count: 700u64 }
+    let big_borrowed: [|signatures|::BorrowedSlot; 2] = [
+        |signatures|::BorrowedSlot { position: 0u64, proof_field_count: 600u64 },
+        |signatures|::BorrowedSlot { position: 1u64, proof_field_count: 700u64 }
     ];
-    mutable spans: [|s|::FormalSpan; 3];
+    mutable spans: [|signatures|::FormalSpan; 3];
     let total_cols: u64 = |entry|::compute_formal_positions(@is_rec[..], 3u64, @no_erased[..], 0u64, @big_borrowed[..], 2u64, @mutable spans[..]);
     assert_true(total_cols == 1301u64);
     assert_true(spans[0u64].start == 0u64 && spans[0u64].end == 600u64);
@@ -293,17 +299,17 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     assert_true(spans[2u64].start == 1300u64 && spans[2u64].end == 1301u64);
 
     // 3. Unbounded sorted-slice DomainSet: 16 domains (> 4 cap), O(log N) contains, O(N+M) subset, remove, capacity refusal.
-    mutable dkeys: [|b|::DomainKey; 16];
+    mutable dkeys: [|body|::DomainKey; 16];
     let dlen: u64 = fill_16_domains_desc(@mutable dkeys[..], 0u64, 0u64);
     assert_true(dlen == 16u64);
-    let k_mid: |b|::DomainKey = |b|::DomainKey { index: 9u64, generation: 1u64, identity: 107u64 };
+    let k_mid: |body|::DomainKey = |body|::DomainKey { index: 9u64, generation: 1u64, identity: 107u64 };
     assert_true(|entry|::domain_set_slice_contains(@dkeys[..], dlen, k_mid));
-    assert_true(!|entry|::domain_set_slice_with(@mutable dkeys[..], dlen, |b|::DomainKey { index: 99u64, generation: 1u64, identity: 999u64 }).ok);
+    assert_true(!|entry|::domain_set_slice_with(@mutable dkeys[..], dlen, |body|::DomainKey { index: 99u64, generation: 1u64, identity: 999u64 }).ok);
 
-    let rem_key: |b|::DomainKey = dkeys[2u64];
-    let sub_ok: [|b|::DomainKey; 2] = [rem_key, dkeys[14u64]];
+    let rem_key: |body|::DomainKey = dkeys[2u64];
+    let sub_ok: [|body|::DomainKey; 2] = [rem_key, dkeys[14u64]];
     assert_true(|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], dlen));
-    let remaining: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_without(@mutable dkeys[..], dlen, rem_key);
+    let remaining: |body|::DomainSetSliceUpdate = |entry|::domain_set_slice_without(@mutable dkeys[..], dlen, rem_key);
     assert_true(remaining.ok && remaining.next_len == 15u64);
     assert_true(!|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], remaining.next_len));
 }

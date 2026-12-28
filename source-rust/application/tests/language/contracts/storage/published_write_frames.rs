@@ -7,9 +7,10 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -17,12 +18,12 @@ fn omega_cmd(dir: &Path) -> Command {
                 .join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 fn emit_psi_for_source(source: &str, name: &str) -> terminal_psi::TerminalModule {
-    let dir = TemporaryDirectory::create(name, false).unwrap();
-    let psi_path = dir.path().join("out.psi");
+    let directory = TemporaryDirectory::create(name, false).unwrap();
+    let psi_path = directory.path().join("out.psi");
     let (output, report) = program::invoke(source, &["--emit-psi", psi_path.to_str().unwrap()]);
     assert!(output.status.success(), "{report}");
     let bytes = std::fs::read(&psi_path).unwrap();
@@ -30,10 +31,19 @@ fn emit_psi_for_source(source: &str, name: &str) -> terminal_psi::TerminalModule
     artifact.semantic_module().clone()
 }
 
-fn emit_psi_for_build(dir: &Path, build_arg: &str, psi_name: &str) -> terminal_psi::TerminalModule {
-    let psi_path = dir.join(psi_name);
-    let output = omega_cmd(dir)
-        .args(["build", "--emit-psi", psi_path.to_str().unwrap(), build_arg])
+fn emit_psi_for_build(
+    directory: &Path,
+    build_argument: &str,
+    psi_name: &str,
+) -> terminal_psi::TerminalModule {
+    let psi_path = directory.join(psi_name);
+    let output = omega_command(directory)
+        .args([
+            "build",
+            "--emit-psi",
+            psi_path.to_str().unwrap(),
+            build_argument,
+        ])
         .output()
         .unwrap();
     assert!(
@@ -55,12 +65,15 @@ fn find_machine<'a>(
         .machines
         .iter()
         .filter(|machine| {
-            machine.declaration.as_ref().is_some_and(|decl| {
-                module
-                    .identities
-                    .text(decl.callable)
-                    .is_some_and(|text| text.contains(name_fragment))
-            })
+            machine
+                .declaration
+                .as_ref()
+                .is_some_and(|machine_declaration| {
+                    module
+                        .identities
+                        .text(machine_declaration.callable)
+                        .is_some_and(|text| text.contains(name_fragment))
+                })
         })
         .collect();
     assert_eq!(
@@ -114,12 +127,12 @@ fn field_names(
 ///   header unchanged, and the dependent that relied on `e.owner` fails against the new frame.
 #[test]
 fn cross_package_published_write_frame_and_body_edit_changes_interface_identity() {
-    let lib_build = r#"
+    let library_build = r#"
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "entry_lib" };
 }
 "#;
-    let lib_narrow = r#"
+    let library_narrow = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public machine set_time(entry: @mutable Entry, time: u64)
 reaches none
@@ -127,7 +140,7 @@ reaches none
     entry.at = time;
 }
 "#;
-    let lib_widened = r#"
+    let library_widened = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public machine set_time(entry: @mutable Entry, time: u64)
 reaches none
@@ -136,7 +149,7 @@ reaches none
     entry.owner = time;
 }
 "#;
-    let app_build = r#"
+    let application_build = r#"
 use main.omg as app;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
@@ -152,7 +165,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-    let app_relying_on_owner = r#"
+    let application_relying_on_owner = r#"
 use {entry_lib}/main.omg as entry_lib;
 
 machine verify_owner(e: |entry_lib|::Entry) -> u64
@@ -172,7 +185,7 @@ machine main() crashes? Trap {
     machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
-    let app_unconstrained = r#"
+    let application_unconstrained = r#"
 use {entry_lib}/main.omg as entry_lib;
 
 machine main() {
@@ -182,17 +195,17 @@ machine main() {
 "#;
 
     // 1. Positive cross-package execution in BOTH Psi and native, plus Psi inspection.
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "published-write-frame-cross-pkg",
         &[
-            ("lib/build.omg", lib_build),
-            ("lib/main.omg", lib_narrow),
-            ("app/build.omg", app_build),
-            ("app/main.omg", app_relying_on_owner),
+            ("lib/build.omg", library_build),
+            ("lib/main.omg", library_narrow),
+            ("app/build.omg", application_build),
+            ("app/main.omg", application_relying_on_owner),
         ],
     );
-    let app_dir = dir.path().join("app");
-    let psi_run = omega_cmd(&app_dir)
+    let application_directory = directory.path().join("app");
+    let psi_run = omega_command(&application_directory)
         .args(["run", "build.omg"])
         .output()
         .unwrap();
@@ -201,13 +214,14 @@ machine main() {
         "Psi run failed:\n{}",
         String::from_utf8_lossy(&psi_run.stderr)
     );
-    let native =
-        program::project::build_and_run_command(omega_cmd(&app_dir).args(["build", "build.omg"]));
+    let native = program::project::build_and_run_command(
+        omega_command(&application_directory).args(["build", "build.omg"]),
+    );
     assert!(native.compiler.status.success(), "{:?}", native.compiler);
     let guest = native.execution.unwrap();
     assert!(guest.status.success(), "{guest:?}");
 
-    let narrow_module = emit_psi_for_build(&app_dir, "build.omg", "narrow.psi");
+    let narrow_module = emit_psi_for_build(&application_directory, "build.omg", "narrow.psi");
     let narrow_set_time = find_machine(&narrow_module, "set_time");
     assert_eq!(
         field_names(&portable_paths(&narrow_module, narrow_set_time)),
@@ -217,8 +231,8 @@ machine main() {
 
     // 2. Edit `set_time`'s body to also write `entry.owner` (header unchanged):
     //    - dependent `app` relying on `e.owner` MUST fail verification.
-    std::fs::write(dir.path().join("lib/main.omg"), lib_widened).unwrap();
-    let widened_check = omega_cmd(&app_dir)
+    std::fs::write(directory.path().join("lib/main.omg"), library_widened).unwrap();
+    let widened_check = omega_command(&application_directory)
         .args(["build", "--check", "build.omg"])
         .output()
         .unwrap();
@@ -229,8 +243,12 @@ machine main() {
 
     //    - compiling an unconstrained caller emits the widened published frame AND
     //      a DIFFERENT `declaration.contract` (interface identity) with unchanged header.
-    std::fs::write(app_dir.join("main.omg"), app_unconstrained).unwrap();
-    let widened_module = emit_psi_for_build(&app_dir, "build.omg", "widened.psi");
+    std::fs::write(
+        application_directory.join("main.omg"),
+        application_unconstrained,
+    )
+    .unwrap();
+    let widened_module = emit_psi_for_build(&application_directory, "build.omg", "widened.psi");
     let widened_set_time = find_machine(&widened_module, "set_time");
     assert_eq!(
         field_names(&portable_paths(&widened_module, widened_set_time)),
@@ -415,16 +433,16 @@ machine main() crashes? Trap {{
         .find(|machine| machine.id == forward_set_time.id)
         .unwrap();
     let owner_contract = owner.contract.clone();
-    let app = owner.closed_reach_application.as_mut().unwrap();
-    app.write_frame_dependency = Some(terminal_psi::ContractDependency::default());
-    app.template_commitment = terminal_psi::closed_reach_template_commitment(
-        app.template_base_commitment,
-        app.parameters(),
-        &app.suspension_dependency,
-        &app.blocking_dependency,
-        &app.crash_dependencies,
-        &app.termination_dependency,
-        &app.write_frame_dependency,
+    let reach_application = owner.closed_reach_application.as_mut().unwrap();
+    reach_application.write_frame_dependency = Some(terminal_psi::ContractDependency::default());
+    reach_application.template_commitment = terminal_psi::closed_reach_template_commitment(
+        reach_application.template_base_commitment,
+        reach_application.parameters(),
+        &reach_application.suspension_dependency,
+        &reach_application.blocking_dependency,
+        &reach_application.crash_dependencies,
+        &reach_application.termination_dependency,
+        &reach_application.write_frame_dependency,
         |_| None,
         |formal, fields| {
             terminal_semantics::borrowed_storage::portable_write_path(
@@ -639,19 +657,19 @@ machine main() {
     let _owner: u64 = call_boundary(e);
 }
 "#;
-    let neg_dir = program::project::stage(
+    let negative_directory = program::project::stage(
         "boundary-write-frame-neg",
         &[
             ("build.omg", boundary_build),
             ("main.omg", boundary_without_ensures),
         ],
     );
-    let neg_out = omega_cmd(neg_dir.path())
+    let negative_output = omega_command(negative_directory.path())
         .args(["build", "--check", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !neg_out.status.success(),
+        !negative_output.status.success(),
         "boundary operation without ensures must use ceiling even when provider only writes entry.at"
     );
 
@@ -686,14 +704,14 @@ machine main() crashes? Trap {
     machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
-    let pos_dir = program::project::stage(
+    let positive_directory = program::project::stage(
         "boundary-write-frame-pos",
         &[
             ("build.omg", boundary_build),
             ("main.omg", boundary_with_ensures),
         ],
     );
-    let psi_run = omega_cmd(pos_dir.path())
+    let psi_run = omega_command(positive_directory.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
@@ -703,7 +721,7 @@ machine main() crashes? Trap {
         String::from_utf8_lossy(&psi_run.stderr)
     );
     let native = program::project::build_and_run_command(
-        omega_cmd(pos_dir.path()).args(["build", "build.omg"]),
+        omega_command(positive_directory.path()).args(["build", "build.omg"]),
     );
     assert!(native.compiler.status.success(), "{:?}", native.compiler);
     assert!(native.execution.unwrap().status.success());

@@ -29,37 +29,37 @@ fn unrelated_forest_cannot_resolve_a_name_page() {
 fn interleaved_and_overlapping_merges_preserve_sorted_order_and_move_ownership() {
     let mut left = SyntaxTextOwner::default();
     let mut right = SyntaxTextOwner::default();
-    let a = SlabStr::from("alpha");
-    let b = SlabStr::from("beta");
-    let c = SlabStr::from("gamma");
-    let d = SlabStr::from("delta");
+    let alpha_text = SlabStr::from("alpha");
+    let beta_text = SlabStr::from("beta");
+    let gamma_text = SlabStr::from("gamma");
+    let delta_text = SlabStr::from("delta");
 
     // Interleave generation acquisition between left and right
-    let h_a = left.retain(a.clone());
-    let h_b = right.retain(b.clone());
-    let h_c = left.retain(c.clone());
-    let h_d = right.retain(d.clone());
+    let alpha_handle = left.retain(alpha_text.clone());
+    let beta_handle = right.retain(beta_text.clone());
+    let gamma_handle = left.retain(gamma_text.clone());
+    let delta_handle = right.retain(delta_text.clone());
 
     // Retain a shared copy first so overlapping generations are deduplicated cleanly
     let mut cloned = left.clone();
     cloned.retain_from(&right);
     cloned.retain_from(&left);
-    assert_eq!(cloned.source_text(h_a), "alpha");
-    assert_eq!(cloned.source_text(h_b), "beta");
-    assert_eq!(cloned.source_text(h_c), "gamma");
-    assert_eq!(cloned.source_text(h_d), "delta");
+    assert_eq!(cloned.source_text(alpha_handle), "alpha");
+    assert_eq!(cloned.source_text(beta_handle), "beta");
+    assert_eq!(cloned.source_text(gamma_handle), "gamma");
+    assert_eq!(cloned.source_text(delta_handle), "delta");
     drop(cloned);
 
     // Adopt moves ownership without keeping extra Arc clones alive
     left.adopt(right);
-    assert_eq!(a.strong_count(), 2);
-    assert_eq!(b.strong_count(), 2);
-    assert_eq!(c.strong_count(), 2);
-    assert_eq!(d.strong_count(), 2);
-    assert_eq!(left.source_text(h_a), "alpha");
-    assert_eq!(left.source_text(h_b), "beta");
-    assert_eq!(left.source_text(h_c), "gamma");
-    assert_eq!(left.source_text(h_d), "delta");
+    assert_eq!(alpha_text.strong_count(), 2);
+    assert_eq!(beta_text.strong_count(), 2);
+    assert_eq!(gamma_text.strong_count(), 2);
+    assert_eq!(delta_text.strong_count(), 2);
+    assert_eq!(left.source_text(alpha_handle), "alpha");
+    assert_eq!(left.source_text(beta_handle), "beta");
+    assert_eq!(left.source_text(gamma_handle), "gamma");
+    assert_eq!(left.source_text(delta_handle), "delta");
 }
 
 #[test]

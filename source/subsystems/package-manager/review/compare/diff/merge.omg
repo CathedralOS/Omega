@@ -1,7 +1,7 @@
 // Two-pointer sorted acceptance-row diff and merge with pre-charged budget.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/merge.rs` 1:1.
 
-use diff/limits.omg as lim;
+use diff/limits.omg;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
 public const PURPOSE_BUILD: u8 = 1u8;
@@ -67,13 +67,13 @@ public const BYTES_CMP_INVALID: i8 = 2i8;
 
 public machine bytes_cmp_bounded(
     left_slice: @[u8],
-    a_len: u64,
+    left_length: u64,
     bytes: @[u8],
-    b_len: u64
+    right_length: u64
 ) -> i8 {
-    transition a_len > left_slice.length || b_len > bytes.length {
+    transition left_length > left_slice.length || right_length > bytes.length {
         true -> BYTES_CMP_INVALID,
-        _ -> scan(left_slice, bytes, a_len, b_len, 0u64)
+        _ -> scan(left_slice, bytes, left_length, right_length, 0u64)
     }
 
     machine scan(
@@ -113,13 +113,13 @@ public machine bytes_cmp_bounded(
 public machine text_compare(
     left: @[u8],
     left_start: u64,
-    left_len: u64,
+    left_length: u64,
     right: @[u8],
     right_start: u64,
-    right_len: u64
+    right_length: u64
 ) -> i8 {
-    transition left_start <= left.length && left_len <= left.length - left_start && right_start <= right.length && right_len <= right.length - right_start {
-        true -> bytes_cmp_bounded(@left[left_start..left_start + left_len], left_len, @right[right_start..right_start + right_len], right_len),
+    transition left_start <= left.length && left_length <= left.length - left_start && right_start <= right.length && right_length <= right.length - right_start {
+        true -> bytes_cmp_bounded(@left[left_start..left_start + left_length], left_length, @right[right_start..right_start + right_length], right_length),
         false -> BYTES_CMP_INVALID
     }
 }
@@ -260,35 +260,35 @@ public machine append_rows(
     existing_package: bool8,
     baseline_context: CheckedContextSummary,
     candidate_context: CheckedContextSummary,
-    budget: @mutable |lim|::Budget,
-    out: @mutable [PolicyRowChangeRecord],
+    budget: @mutable |limits|::Budget,
+    output: @mutable [PolicyRowChangeRecord],
     out_offset: u64
 ) -> MergeRowsResult
-    requires out_offset <= out.length
-    ensures result.written <= out.length
+    requires out_offset <= output.length
+    ensures result.written <= output.length
 {
     let inputs_ok: bool8 = context_valid(text_pool, @baseline_context) && context_valid(text_pool, @candidate_context) && rows_valid(text_pool, baseline, 0u64)
         && rows_valid(text_pool, candidate, 0u64);
     let occurrence_changed: bool8 = !checked_context_eq(text_pool, @baseline_context, @candidate_context);
     let outcome: MergeRowsResult = match !inputs_ok {
-        true -> MergeRowsResult { status: |lim|::CMP_ERR_INVALID_INPUT, written: 0u64 },
+        true -> MergeRowsResult { status: |limits|::CMP_ERR_INVALID_INPUT, written: 0u64 },
         _ ->
-            match baseline.length <= |lim|::U64_MAX - candidate.length {
-                false -> MergeRowsResult { status: |lim|::CMP_ERR_ALLOC_OVERFLOW, written: 0u64 },
+            match baseline.length <= |limits|::U64_MAX - candidate.length {
+                false -> MergeRowsResult { status: |limits|::CMP_ERR_ALLOC_OVERFLOW, written: 0u64 },
                 _ -> {
                     let measured: CountCharge = count_walk(text_pool, baseline, candidate, occurrence_changed, 0u64, 0u64, 0u64, 0u64);
-                    match measured.status != |lim|::CMP_OK {
+                    match measured.status != |limits|::CMP_OK {
                         true -> MergeRowsResult { status: measured.status, written: 0u64 },
                         _ -> {
-                            let charge_status: u8 = |lim|::budget_charge_changed(budget, measured.count, measured.bytes);
-                            match charge_status != |lim|::CMP_OK {
+                            let charge_status: u8 = |limits|::budget_charge_changed(budget, measured.count, measured.bytes);
+                            match charge_status != |limits|::CMP_OK {
                                 true -> MergeRowsResult { status: charge_status, written: 0u64 },
                                 _ ->
-                                    match measured.count > out.length - out_offset {
-                                        true -> MergeRowsResult { status: |lim|::CMP_ERR_CAPACITY, written: 0u64 },
+                                    match measured.count > output.length - out_offset {
+                                        true -> MergeRowsResult { status: |limits|::CMP_ERR_CAPACITY, written: 0u64 },
                                         _ -> {
-                                            let out_len: u64 = out.length;
-                                            let destination: @mutable [PolicyRowChangeRecord] = @mutable out[out_offset..out_len];
+                                            let output_length: u64 = output.length;
+                                            let destination: @mutable [PolicyRowChangeRecord] = @mutable output[out_offset..output_length];
                                             let emitted: u64 = emit_walk(
                                                 text_pool,
                                                 baseline,
@@ -302,7 +302,7 @@ public machine append_rows(
                                                 0u64,
                                                 0u64
                                             );
-                                            MergeRowsResult { status: |lim|::CMP_OK, written: emitted }
+                                            MergeRowsResult { status: |limits|::CMP_OK, written: emitted }
                                         }
                                     }
                             }
@@ -323,7 +323,7 @@ public machine append_rows(
         count: u64,
         bytes: u64
     ) -> CountCharge
-        requires baseline.length <= |lim|::U64_MAX - candidate.length
+        requires baseline.length <= |limits|::U64_MAX - candidate.length
         requires li <= baseline.length && ri <= candidate.length
         terminates by baseline.length - li + candidate.length - ri
     {
@@ -335,10 +335,10 @@ public machine append_rows(
                         match cmp < 0i8 {
                             true -> {
                                 let rb: u64 = row_byte_charge(@baseline[li]);
-                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                match count < |limits|::U64_MAX && rb <= |limits|::U64_MAX - bytes {
                                     true -> count_walk(text_pool, baseline, candidate, occurrence_changed, li + 1u64, ri, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
-                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            status: |limits|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
                                             bytes: 0u64
                                         }
@@ -348,10 +348,10 @@ public machine append_rows(
                                 match cmp > 0i8 {
                                     true -> {
                                         let rb: u64 = row_byte_charge(@candidate[ri]);
-                                        match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                        match count < |limits|::U64_MAX && rb <= |limits|::U64_MAX - bytes {
                                             true -> count_walk(text_pool, baseline, candidate, occurrence_changed, li, ri + 1u64, count + 1u64, bytes + rb),
                                             _ -> CountCharge {
-                                                    status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                                    status: |limits|::CMP_ERR_ALLOC_OVERFLOW,
                                                     count: 0u64,
                                                     bytes: 0u64
                                                 }
@@ -362,7 +362,7 @@ public machine append_rows(
                                             true -> count_walk(text_pool, baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, count, bytes),
                                             _ -> {
                                                 let rb: u64 = row_byte_charge(@baseline[li]) + row_byte_charge(@candidate[ri]);
-                                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                                match count < |limits|::U64_MAX && rb <= |limits|::U64_MAX - bytes {
                                                     true ->
                                                         count_walk(
                                                             text_pool,
@@ -375,7 +375,7 @@ public machine append_rows(
                                                             bytes + rb
                                                         ),
                                                     _ -> CountCharge {
-                                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                                            status: |limits|::CMP_ERR_ALLOC_OVERFLOW,
                                                             count: 0u64,
                                                             bytes: 0u64
                                                         }
@@ -389,10 +389,10 @@ public machine append_rows(
                         match li < baseline.length {
                             true -> {
                                 let rb: u64 = row_byte_charge(@baseline[li]);
-                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                match count < |limits|::U64_MAX && rb <= |limits|::U64_MAX - bytes {
                                     true -> count_walk(text_pool, baseline, candidate, occurrence_changed, li + 1u64, ri, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
-                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            status: |limits|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
                                             bytes: 0u64
                                         }
@@ -400,10 +400,10 @@ public machine append_rows(
                             },
                             _ -> {
                                 let rb: u64 = row_byte_charge(@candidate[ri]);
-                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                match count < |limits|::U64_MAX && rb <= |limits|::U64_MAX - bytes {
                                     true -> count_walk(text_pool, baseline, candidate, occurrence_changed, li, ri + 1u64, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
-                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            status: |limits|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
                                             bytes: 0u64
                                         }
@@ -411,7 +411,7 @@ public machine append_rows(
                             }
                         }
                 },
-            _ -> CountCharge { status: |lim|::CMP_OK, count: count, bytes: bytes }
+            _ -> CountCharge { status: |limits|::CMP_OK, count: count, bytes: bytes }
         };
         outcome
     }
@@ -429,7 +429,7 @@ public machine append_rows(
         ri: u64,
         written: u64
     ) -> u64
-        requires baseline.length <= |lim|::U64_MAX - candidate.length
+        requires baseline.length <= |limits|::U64_MAX - candidate.length
         requires written <= destination.length && li <= baseline.length && ri <= candidate.length
         ensures result <= destination.length
         terminates by baseline.length - li + candidate.length - ri

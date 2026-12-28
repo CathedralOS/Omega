@@ -1,31 +1,31 @@
 // One interpretation of written primitive operations for bodies and contracts.
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {stage05_requirement_applications_and_policy}/policy.omg as s5_policy;
 
 public machine opcode(
     operator: |exprs|::BinaryOperator
 ) -> u8 {
     transition operator {
-        |exprs|::BinaryOperator::Add -> |lpir|::OP_ADD,
-        |exprs|::BinaryOperator::Subtract -> |lpir|::OP_SUB,
-        |exprs|::BinaryOperator::Multiply -> |lpir|::OP_MUL,
-        |exprs|::BinaryOperator::Divide -> |lpir|::OP_DIV,
-        |exprs|::BinaryOperator::Modulo -> |lpir|::OP_MOD,
-        |exprs|::BinaryOperator::BitwiseAnd -> |lpir|::OP_BIT_AND,
-        |exprs|::BinaryOperator::BitwiseOr -> |lpir|::OP_BIT_OR,
-        |exprs|::BinaryOperator::BitwiseXor -> |lpir|::OP_BIT_XOR,
-        |exprs|::BinaryOperator::ShiftLeft -> |lpir|::OP_SHL,
-        |exprs|::BinaryOperator::ShiftRight -> |lpir|::OP_SHR,
-        |exprs|::BinaryOperator::Equal -> |lpir|::OP_EQ,
-        |exprs|::BinaryOperator::NotEqual -> |lpir|::OP_NE,
-        |exprs|::BinaryOperator::Less -> |lpir|::OP_LT,
-        |exprs|::BinaryOperator::LessOrEqual -> |lpir|::OP_LE,
-        |exprs|::BinaryOperator::Greater -> |lpir|::OP_GT,
-        |exprs|::BinaryOperator::GreaterOrEqual -> |lpir|::OP_GE,
-        |exprs|::BinaryOperator::And -> |lpir|::OP_LOG_AND,
-        |exprs|::BinaryOperator::Or -> |lpir|::OP_LOG_OR
+        |exprs|::BinaryOperator::Add -> |lowered_program|::OP_ADD,
+        |exprs|::BinaryOperator::Subtract -> |lowered_program|::OP_SUB,
+        |exprs|::BinaryOperator::Multiply -> |lowered_program|::OP_MUL,
+        |exprs|::BinaryOperator::Divide -> |lowered_program|::OP_DIV,
+        |exprs|::BinaryOperator::Modulo -> |lowered_program|::OP_MOD,
+        |exprs|::BinaryOperator::BitwiseAnd -> |lowered_program|::OP_BIT_AND,
+        |exprs|::BinaryOperator::BitwiseOr -> |lowered_program|::OP_BIT_OR,
+        |exprs|::BinaryOperator::BitwiseXor -> |lowered_program|::OP_BIT_XOR,
+        |exprs|::BinaryOperator::ShiftLeft -> |lowered_program|::OP_SHL,
+        |exprs|::BinaryOperator::ShiftRight -> |lowered_program|::OP_SHR,
+        |exprs|::BinaryOperator::Equal -> |lowered_program|::OP_EQ,
+        |exprs|::BinaryOperator::NotEqual -> |lowered_program|::OP_NE,
+        |exprs|::BinaryOperator::Less -> |lowered_program|::OP_LT,
+        |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::OP_LE,
+        |exprs|::BinaryOperator::Greater -> |lowered_program|::OP_GT,
+        |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::OP_GE,
+        |exprs|::BinaryOperator::And -> |lowered_program|::OP_LOG_AND,
+        |exprs|::BinaryOperator::Or -> |lowered_program|::OP_LOG_OR
     }
 }
 

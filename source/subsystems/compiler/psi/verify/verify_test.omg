@@ -554,11 +554,11 @@ public machine test_positive_psiart_v4_modules(
 {
     // 1. Arithmetic scalar return module: verify under Host and Contained modes with pinned manifest.
     let arith_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19u64, 23u64, true);
-    let arith_len: u64 = arith_pub.written;
-    require_true(arith_pub.ok && arith_len > 64u64 && arith_len <= 16384u64);
+    let arith_length: u64 = arith_pub.written;
+    require_true(arith_pub.ok && arith_length > 64u64 && arith_length <= 16384u64);
 
     let arith_manifest: |loading|::TerminalArtifactManifest = match |verify|::inspect_artifact_manifest(
-            @buffers.artifact_bytes[0u64..arith_len],
+            @buffers.artifact_bytes[0u64..arith_length],
             |closed_module|::default_load_limits(),
             @mutable buffers.workspace
         ) {
@@ -593,7 +593,7 @@ public machine test_positive_psiart_v4_modules(
     mutable host_rl_domains: [|retained|::DomainRow; 64];
     mutable host_rl_clauses: [|conditions|::Comparison; 64];
     let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_machines(
-        @buffers.artifact_bytes[0u64..arith_len],
+        @buffers.artifact_bytes[0u64..arith_length],
         @host_policy,
         @mutable host_ids[..],
         @mutable host_machines[..],
@@ -642,7 +642,7 @@ public machine test_positive_psiart_v4_modules(
     mutable catalog_decl_scratch: [u8; 4096];
     mutable catalog_goals: [|evidence|::GoalLink; 64];
     let catalog: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
-        @buffers.artifact_bytes[..arith_len],
+        @buffers.artifact_bytes[..arith_length],
         @catalog_policy,
         @mutable catalog_ids[..],
         @mutable catalog_decl_scratch[..],
@@ -664,7 +664,7 @@ public machine test_positive_psiart_v4_modules(
     stale.publication[31] = stale.publication[31] ^ 1u8;
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: stale };
     let stale_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[..arith_len],
+        @buffers.artifact_bytes[..arith_length],
         @host_policy,
         @mutable buffers.workspace
     );
@@ -672,7 +672,7 @@ public machine test_positive_psiart_v4_modules(
 
     host_policy.manifest = |verify|::ManifestRequirement::Identity { digest: arith_manifest.identity };
     let trusted: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[..arith_len],
+        @buffers.artifact_bytes[..arith_length],
         @host_policy,
         @mutable buffers.workspace
     );
@@ -681,14 +681,14 @@ public machine test_positive_psiart_v4_modules(
     // The same verified bytes have a callable root but no target contract.
     host_policy.entry = |verify|::target_entry("linux_x86_64");
     let missing_contract: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[..arith_len],
+        @buffers.artifact_bytes[..arith_length],
         @host_policy,
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
     catalog_policy.entry = |verify|::target_entry("linux_x86_64");
     let catalog_missing_contract: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[..arith_len],
+        @buffers.artifact_bytes[..arith_length],
         @catalog_policy,
         @mutable buffers.workspace
     );
@@ -698,7 +698,7 @@ public machine test_positive_psiart_v4_modules(
     require_true(contained_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     contained_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
     let contained_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..arith_len],
+        @buffers.artifact_bytes[0u64..arith_length],
         @contained_policy,
         @mutable buffers.workspace
     );
@@ -711,11 +711,11 @@ public machine test_positive_psiart_v4_modules(
 
     // 2. Multi-block diamond CFG with block parameters.
     let diamond_pub: |canonical_publish|::CanonicalPublishResult = publish_diamond_cfg_module(buffers);
-    let diamond_len: u64 = diamond_pub.written;
-    require_true(diamond_pub.ok && diamond_len > 64u64 && diamond_len <= 16384u64);
+    let diamond_length: u64 = diamond_pub.written;
+    require_true(diamond_pub.ok && diamond_length > 64u64 && diamond_length <= 16384u64);
     let plain_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let diamond_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..diamond_len],
+        @buffers.artifact_bytes[0u64..diamond_length],
         @plain_policy,
         @mutable buffers.workspace
     );
@@ -729,10 +729,10 @@ public machine test_positive_psiart_v4_modules(
 
     // 3. Multi-machine direct call module (`caller` -> `helper`).
     let call_pub: |canonical_publish|::CanonicalPublishResult = publish_direct_call_module(buffers);
-    let call_len: u64 = call_pub.written;
-    require_true(call_pub.ok && call_len > 64u64 && call_len <= 16384u64);
+    let call_length: u64 = call_pub.written;
+    require_true(call_pub.ok && call_length > 64u64 && call_length <= 16384u64);
     let call_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..call_len],
+        @buffers.artifact_bytes[0u64..call_length],
         @plain_policy,
         @mutable buffers.workspace
     );
@@ -766,10 +766,10 @@ public machine test_negative_psiart_v4_refusals(
     crashes? Trap
 {
     let published: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 7u64, 35u64, true);
-    let artifact_len: u64 = published.written;
-    require_true(published.ok && artifact_len > 64u64 && artifact_len < 16380u64);
+    let artifact_length: u64 = published.written;
+    require_true(published.ok && artifact_length > 64u64 && artifact_length < 16380u64);
     let valid_manifest: |loading|::TerminalArtifactManifest = match |verify|::inspect_artifact_manifest(
-            @buffers.artifact_bytes[0u64..artifact_len],
+            @buffers.artifact_bytes[0u64..artifact_length],
             |closed_module|::default_load_limits(),
             @mutable buffers.workspace
         ) {
@@ -782,27 +782,27 @@ public machine test_negative_psiart_v4_refusals(
 
     // 1. Truncated envelope fails closed.
     let truncated_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..artifact_len - 1u64],
+        @buffers.artifact_bytes[0u64..artifact_length - 1u64],
         @base_policy,
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(truncated_outcome) == |refusals|::REFUSAL_ENVELOPE_MALFORMED);
 
     // 2. Corrupt magic header fails closed.
-    copy_bytes_slice(@buffers.artifact_bytes[0u64..artifact_len], @mutable buffers.tampered_bytes[0u64..artifact_len], 0u64, artifact_len);
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..artifact_length], @mutable buffers.tampered_bytes[0u64..artifact_length], 0u64, artifact_length);
     buffers.tampered_bytes[0u64] = 88u8;
     let magic_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.tampered_bytes[0u64..artifact_len],
+        @buffers.tampered_bytes[0u64..artifact_length],
         @base_policy,
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(magic_outcome) == |refusals|::REFUSAL_ENVELOPE_MALFORMED);
 
     // 3. Trailing byte appended fails closed.
-    copy_bytes_slice(@buffers.artifact_bytes[0u64..artifact_len], @mutable buffers.tampered_bytes[0u64..artifact_len], 0u64, artifact_len);
-    buffers.tampered_bytes[artifact_len] = 170u8;
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..artifact_length], @mutable buffers.tampered_bytes[0u64..artifact_length], 0u64, artifact_length);
+    buffers.tampered_bytes[artifact_length] = 170u8;
     let trailing_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.tampered_bytes[0u64..artifact_len + 1u64],
+        @buffers.tampered_bytes[0u64..artifact_length + 1u64],
         @base_policy,
         @mutable buffers.workspace
     );
@@ -812,11 +812,11 @@ public machine test_negative_psiart_v4_refusals(
     mutable tight_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     tight_policy.limits = |closed_module|::PsiLoadLimits {
         has_max_input_bytes: true,
-        max_input_bytes: artifact_len - 1u64,
+        max_input_bytes: artifact_length - 1u64,
         work_units: |closed_module|::DEFAULT_LOAD_WORK_UNITS
     };
     let limit_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..artifact_len],
+        @buffers.artifact_bytes[0u64..artifact_length],
         @tight_policy,
         @mutable buffers.workspace
     );
@@ -824,12 +824,12 @@ public machine test_negative_psiart_v4_refusals(
 
     // 5. Broken custody manifest (different constant payload vs pinned manifest) fails closed.
     let modified_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 7u64, 36u64, true);
-    let modified_len: u64 = modified_pub.written;
-    require_true(modified_pub.ok && modified_len > 64u64 && modified_len <= 16384u64);
+    let modified_length: u64 = modified_pub.written;
+    require_true(modified_pub.ok && modified_length > 64u64 && modified_length <= 16384u64);
     mutable pinned_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     pinned_policy.manifest = |verify|::ManifestRequirement::Exact { expected: valid_manifest };
     let custody_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..modified_len],
+        @buffers.artifact_bytes[0u64..modified_length],
         @pinned_policy,
         @mutable buffers.workspace
     );
@@ -838,17 +838,17 @@ public machine test_negative_psiart_v4_refusals(
     pinned_policy.manifest = |verify|::ManifestRequirement::Identity { digest: valid_manifest.identity };
     pinned_policy.entry = |verify|::target_entry("linux_x86_64");
     let wrong_digest: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[..modified_len],
+        @buffers.artifact_bytes[..modified_length],
         @pinned_policy,
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(wrong_digest) == |refusals|::REFUSAL_MANIFEST_CUSTODY);
 
     // 6. Tampered raw byte inside semantic payload fails closed.
-    copy_bytes_slice(@buffers.artifact_bytes[0u64..modified_len], @mutable buffers.tampered_bytes[0u64..modified_len], 0u64, modified_len);
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..modified_length], @mutable buffers.tampered_bytes[0u64..modified_length], 0u64, modified_length);
     buffers.tampered_bytes[42u64] = buffers.tampered_bytes[42u64] ^ 255u8;
     let tamper_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.tampered_bytes[0u64..modified_len],
+        @buffers.tampered_bytes[0u64..modified_length],
         @base_policy,
         @mutable buffers.workspace
     );
@@ -858,7 +858,7 @@ public machine test_negative_psiart_v4_refusals(
     mutable scoped_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     scoped_policy.invocation_scope = |closed_module|::InvocationCodeScope { has_scope: true, owner_token: 99u64 };
     let scope_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..modified_len],
+        @buffers.artifact_bytes[0u64..modified_length],
         @scoped_policy,
         @mutable buffers.workspace
     );
@@ -866,10 +866,10 @@ public machine test_negative_psiart_v4_refusals(
 
     // 8. Missing entry root refused when entry machine required.
     let no_entry_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 1u64, 2u64, false);
-    let no_entry_len: u64 = no_entry_pub.written;
-    require_true(no_entry_pub.ok && no_entry_len > 64u64 && no_entry_len <= 16384u64);
+    let no_entry_length: u64 = no_entry_pub.written;
+    require_true(no_entry_pub.ok && no_entry_length > 64u64 && no_entry_length <= 16384u64);
     let entry_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
-        @buffers.artifact_bytes[0u64..no_entry_len],
+        @buffers.artifact_bytes[0u64..no_entry_length],
         @base_policy,
         @mutable buffers.workspace
     );
@@ -924,7 +924,7 @@ public machine test_identity_execution_and_interface_twins(
 {
     let portable_name: [u8; 10] = "pkg::entry";
     let local_name: [u8; 10] = "inv::local";
-    let valid_decl: |execution_roots|::CheckedMachineDeclaration = |execution_roots|::CheckedMachineDeclaration {
+    let valid_declaration: |execution_roots|::CheckedMachineDeclaration = |execution_roots|::CheckedMachineDeclaration {
         machine_id_hash: 101u64,
         machine_local: false,
         state_local: false,
@@ -935,10 +935,10 @@ public machine test_identity_execution_and_interface_twins(
         template_semantic_decl_local: false,
         full_identity_hash: 202u64
     };
-    let machines: [|execution_roots|::ModuleMachineEntry; 1] = [|execution_roots|::ModuleMachineEntry { machine_id: 1u32, has_declaration: true, declaration: valid_decl }];
+    let machines: [|execution_roots|::ModuleMachineEntry; 1] = [|execution_roots|::ModuleMachineEntry { machine_id: 1u32, has_declaration: true, declaration: valid_declaration }];
     let root_request: |execution_roots|::TerminalRootRequest = |execution_roots|::TerminalRootRequest {
         decl_kind: |execution_roots|::ROOT_DECL_AVAILABLE,
-        declaration: valid_decl
+        declaration: valid_declaration
     };
     let resolved_possibilities: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
         descriptors_start: 0u32,
@@ -1002,11 +1002,11 @@ public machine test_identity_execution_and_interface_twins(
     )) == |refusals|::REFUSAL_IDENTITY_TABLE);
 
     // Negative twin 3: non-portable machine owner on retained root fails closed.
-    mutable local_owner_decl: |execution_roots|::CheckedMachineDeclaration = valid_decl;
-    local_owner_decl.machine_local = true;
+    mutable local_owner_declaration: |execution_roots|::CheckedMachineDeclaration = valid_declaration;
+    local_owner_declaration.machine_local = true;
     let non_portable_root: |execution_roots|::TerminalRootRequest = |execution_roots|::TerminalRootRequest {
         decl_kind: |execution_roots|::ROOT_DECL_AVAILABLE,
-        declaration: local_owner_decl
+        declaration: local_owner_declaration
     };
     require_true(aspect_refusal_code(|aspects|::verify_identity_and_execution_surface(
         @portable_name[..],
@@ -1106,7 +1106,7 @@ public machine test_layout_type_and_scalar_twins(
         |layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 },
         |layout_overlays|::FieldValueEntry { field_id: 2u32, known: true, value: 1u64 }
     ];
-    let domain_decl: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
+    let domain_declaration: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
         id: 1u64,
         semantic_domain: 1u64,
         carrier: 1u64,
@@ -1126,9 +1126,9 @@ public machine test_layout_type_and_scalar_twins(
         access_policy_has_operation_rules: false
     };
     let routes: [|type_qualifications|::StructuralEstablishmentRoute; 1] = [|type_qualifications|::StructuralEstablishmentRoute { kind: |type_qualifications|::ROUTE_BOUNDARY_REQUIREMENT, declaration_owner: 10u32, declaration_item: 20u32, target_identity: 30u32 }];
-    let params: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
+    let parameters: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
     let folded_deps: [|folded_constants|::FoldedDep; 1] = [|folded_constants|::FoldedDep { target_id: 7u64, requirement_id: 1u64, plan_lo: 111u64, plan_hi: 222u64, has_candidate: true, boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64 }];
-    let req_non_empty: [u8; 2] = [0u8, 1u8];
+    let requirement_non_empty: [u8; 2] = [0u8, 1u8];
     let candidates: [|folded_constants|::ProviderCandidate; 1] = [|folded_constants|::ProviderCandidate { boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64, requirement_id: 1u64 }];
     let plan_lo: [u64; 1] = [111u64];
     let plan_hi: [u64; 1] = [222u64];
@@ -1142,17 +1142,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo[..],
         @plan_hi[..],
@@ -1168,17 +1168,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo[..],
         @plan_hi[..],
@@ -1193,17 +1193,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @conflicting_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo[..],
         @plan_hi[..],
@@ -1218,17 +1218,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         99u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo[..],
         @plan_hi[..],
@@ -1243,17 +1243,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         99u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo[..],
         @plan_hi[..],
@@ -1269,17 +1269,17 @@ public machine test_layout_type_and_scalar_twins(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @folded_deps[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @bad_plan_lo[..],
         @plan_hi[..],
@@ -1303,7 +1303,7 @@ public machine test_machine_access_semantics_and_proof_twins(
     let block_ranks: [|cycle_ranking|::TerminalBlockNaturalRank; 1] = [|cycle_ranking|::TerminalBlockNaturalRank { block: 1u32, values: |cycle_ranking|::RankSpan { start: 0u64, len: 1u64 } }];
     let valid_rank_span: |cycle_ranking|::RankSpan = |cycle_ranking|::RankSpan { start: 1u64, len: 1u64 };
     let bad_rank_span: |cycle_ranking|::RankSpan = |cycle_ranking|::RankSpan { start: 0u64, len: 2u64 };
-    let effect_params: [u32; 2] = [0u32, 2u32];
+    let effect_parameters: [u32; 2] = [0u32, 2u32];
     let valid_atomic: |atomic_primitives|::AtomicAccessEvent = |atomic_primitives|::AtomicAccessEvent {
         kind: |atomic_primitives|::ATOMIC_LOAD,
         rmw_op: 0u8,
@@ -1342,7 +1342,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1374,7 +1374,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         bad_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1406,7 +1406,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         2u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1438,7 +1438,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         illegal_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1470,7 +1470,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_MUTABLE_BORROW,
@@ -1502,7 +1502,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1534,7 +1534,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1566,7 +1566,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         @block_ranks[..],
         valid_rank_span,
         false,
-        @effect_params[..],
+        @effect_parameters[..],
         4u64,
         valid_atomic,
         |access_capabilities|::ACCESS_SHARED_BORROW,
@@ -1603,7 +1603,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         proof_system_marker: 10u16,
         root_node: 1u64
     };
-    let type_params: [u32; 2] = [1u32, 3u32];
+    let type_parameters: [u32; 2] = [1u32, 3u32];
     let leaf_node: |proof_evidence|::ProofNode = |proof_evidence|::make_leaf_node(42u64, |proof_evidence|::RULE_PRIMITIVE, 0u64);
     let root_node_a: |proof_evidence|::ProofNode = |proof_evidence|::make_unary_node(43u64, |proof_evidence|::RULE_EQ_SYMMETRY, 0u64, 0u64);
     let root_node_b: |proof_evidence|::ProofNode = |proof_evidence|::make_unary_node(43u64, |proof_evidence|::RULE_EQ_SYMMETRY, 0u64, 0u64);
@@ -1618,7 +1618,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4u64,
         1u32,
         2u64,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3u32,
         @proof_nodes[..],
@@ -1641,7 +1641,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4,
         1,
         2,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3,
         @sparse[..],
@@ -1654,7 +1654,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4,
         1,
         2,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3,
         @sparse[..],
@@ -1669,7 +1669,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4u64,
         1u32,
         2u64,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3u32,
         @proof_nodes[..],
@@ -1684,7 +1684,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4u64,
         0u32,
         2u64,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3u32,
         @proof_nodes[..],
@@ -1699,7 +1699,7 @@ public machine test_machine_access_semantics_and_proof_twins(
         4u64,
         1u32,
         2u64,
-        @type_params[..],
+        @type_parameters[..],
         |proof_declarations|::PRED_BODY_TYPE_PARAM,
         3u32,
         @proof_nodes[..],
@@ -1984,8 +1984,8 @@ public machine test_minimal_graph_and_missing_verification_inputs(
 
     let host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let empty_artifact: [u8; 0] = [];
-    let empty_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
-    let empty_refused: bool8 = match empty_res {
+    let empty_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
+    let empty_refused: bool8 = match empty_result {
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
         |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
     };
@@ -1993,16 +1993,16 @@ public machine test_minimal_graph_and_missing_verification_inputs(
 
     // Empty proof evidence cannot support a declaration.
     let bad_env: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope { .. };
-    let empty_type_params: [u32; 0] = [];
+    let empty_type_parameters: [u32; 0] = [];
     let empty_nodes: [|proof_evidence|::ProofNode; 0] = [];
     let empty_children: [u64; 0] = [];
     mutable proof_links: [u64; 0];
-    let aspect_res: |refusals|::AspectVerifyOutcome = |aspects|::verify_proof_evidence_bundle(
+    let aspect_result: |refusals|::AspectVerifyOutcome = |aspects|::verify_proof_evidence_bundle(
         bad_env,
         0u64,
         1u32,
         0u64,
-        @empty_type_params[..],
+        @empty_type_parameters[..],
         0u8,
         0u32,
         @empty_nodes[..],
@@ -2010,7 +2010,7 @@ public machine test_minimal_graph_and_missing_verification_inputs(
         0u64,
         @mutable proof_links[..]
     );
-    require_true(aspect_refusal_code(aspect_res) != 0u8);
+    require_true(aspect_refusal_code(aspect_result) != 0u8);
 }
 
 public machine test_large_graph_and_folded_scalar_closure(
@@ -2088,7 +2088,7 @@ public machine test_large_graph_and_folded_scalar_closure(
     field_a.bit_len = 2u64;
     let overlay_fields: [|layout_overlays|::OverlayFieldSpec; 1] = [field_a];
     let agreeing_values: [|layout_overlays|::FieldValueEntry; 1] = [|layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 }];
-    let domain_decl: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
+    let domain_declaration: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
         id: 1u64,
         semantic_domain: 1u64,
         carrier: 1u64,
@@ -2108,8 +2108,8 @@ public machine test_large_graph_and_folded_scalar_closure(
         access_policy_has_operation_rules: false
     };
     let routes: [|type_qualifications|::StructuralEstablishmentRoute; 1] = [|type_qualifications|::StructuralEstablishmentRoute { kind: |type_qualifications|::ROUTE_BOUNDARY_REQUIREMENT, declaration_owner: 10u32, declaration_item: 20u32, target_identity: 30u32 }];
-    let params: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
-    let req_non_empty: [u8; 2] = [0u8, 1u8];
+    let parameters: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
+    let requirement_non_empty: [u8; 2] = [0u8, 1u8];
     let candidates: [|folded_constants|::ProviderCandidate; 1] = [|folded_constants|::ProviderCandidate { boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64, requirement_id: 1u64 }];
 
     mutable deps_40: [|folded_constants|::FoldedDep; 40];
@@ -2125,17 +2125,17 @@ public machine test_large_graph_and_folded_scalar_closure(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @deps_40[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo_40[..],
         @plan_hi_40[..],
@@ -2152,17 +2152,17 @@ public machine test_large_graph_and_folded_scalar_closure(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @deps_40[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo_40[..],
         @plan_hi_40[..],
@@ -2178,17 +2178,17 @@ public machine test_large_graph_and_folded_scalar_closure(
         7u64,
         @overlay_fields[..],
         @agreeing_values[..],
-        domain_decl,
+        domain_declaration,
         @routes[..],
         30u32,
         10u32,
         20u32,
-        @params[..],
+        @parameters[..],
         5u64,
         true,
         7u64,
         @deps_40[..],
-        @req_non_empty[..],
+        @requirement_non_empty[..],
         @candidates[..],
         @plan_lo_40[..],
         @plan_hi_40[..],
@@ -2231,20 +2231,20 @@ public machine test_large_graph_and_folded_scalar_closure(
         match index < 40u64 {
             false -> {},
             true -> {
-                let lo_val: u64 = 1000u64 + index;
-                let hi_val: u64 = 2000u64 + index;
+                let low_value: u64 = 1000u64 + index;
+                let high_value: u64 = 2000u64 + index;
                 deps_out[index] = |folded_constants|::FoldedDep {
                     target_id: 7u64,
                     requirement_id: 1u64,
-                    plan_lo: lo_val,
-                    plan_hi: hi_val,
+                    plan_lo: low_value,
+                    plan_hi: high_value,
                     has_candidate: true,
                     boundary_id: 3u64,
                     machine_id: 4u64,
                     decl_id: 5u64
                 };
-                lo_out[index] = lo_val;
-                hi_out[index] = hi_val;
+                lo_out[index] = low_value;
+                hi_out[index] = high_value;
                 fill_folded_40(deps_out, lo_out, hi_out, index + 1u64)
             }
         };

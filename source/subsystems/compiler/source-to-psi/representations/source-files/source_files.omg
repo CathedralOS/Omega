@@ -10,8 +10,8 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs` 1:1
 // using growable `DynamicBuffer` arenas for records, paths, and source text.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const DEPENDENCY_SCOPE_PRODUCT: u8 = 0u8;
 public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
@@ -42,9 +42,9 @@ public data HandleSpan [copy] {
 
 public data LoadedSources [linear] {
     batch: HandleSpan;
-    items: |dyn|::DynamicBuffer<LoadedSourceRecord>;
-    path_bytes: |dyn|::DynamicBuffer<u8>;
-    text_bytes: |dyn|::DynamicBuffer<u8>;
+    items: |dynamic_buffer|::DynamicBuffer<LoadedSourceRecord>;
+    path_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data LoadedSourcesCreateOutcome {
@@ -80,24 +80,24 @@ public machine loaded_source_default(
 
 public machine loaded_sources_create(
 ) -> LoadedSourcesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LoadedSourcesCreateOutcome = match |dyn|::allocate::<LoadedSourceRecord>(0u64) {
-        |dyn|::CreateOutcome::Failed -> LoadedSourcesCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as items } -> {
-            match |dyn|::allocate::<u8>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<LoadedSourceRecord>(move items);
+    let outcome: LoadedSourcesCreateOutcome = match |dynamic_buffer|::allocate::<LoadedSourceRecord>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> LoadedSourcesCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } -> {
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
                     LoadedSourcesCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as path_bytes } -> {
-                    match |dyn|::allocate::<u8>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move path_bytes);
-                            |dyn|::release::<LoadedSourceRecord>(move items);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as path_bytes } -> {
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move path_bytes);
+                            |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
                             LoadedSourcesCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as text_bytes } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
                             LoadedSourcesCreateOutcome::Ok {
                                 sources: LoadedSources {
                                     batch: HandleSpan { start: 0u64, len: 0u64 },
@@ -117,12 +117,12 @@ public machine loaded_sources_create(
 public machine loaded_sources_release(
     sources: LoadedSources
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { batch as _, items, path_bytes, text_bytes } = move sources;
-    |dyn|::release::<u8>(move text_bytes);
-    |dyn|::release::<u8>(move path_bytes);
-    |dyn|::release::<LoadedSourceRecord>(move items);
+    |dynamic_buffer|::release::<u8>(move text_bytes);
+    |dynamic_buffer|::release::<u8>(move path_bytes);
+    |dynamic_buffer|::release::<LoadedSourceRecord>(move items);
 }
 
 public machine loaded_sources_clear(
@@ -130,9 +130,9 @@ public machine loaded_sources_clear(
 )
     reaches none
 {
-    |dyn|::clear::<LoadedSourceRecord>(@mutable sources.items);
-    |dyn|::clear::<u8>(@mutable sources.path_bytes);
-    |dyn|::clear::<u8>(@mutable sources.text_bytes);
+    |dynamic_buffer|::clear::<LoadedSourceRecord>(@mutable sources.items);
+    |dynamic_buffer|::clear::<u8>(@mutable sources.path_bytes);
+    |dynamic_buffer|::clear::<u8>(@mutable sources.text_bytes);
     sources.batch = HandleSpan { start: 0u64, len: 0u64 };
 }
 
@@ -141,7 +141,7 @@ public machine loaded_sources_len(
 ) -> u64
     reaches none
 {
-    |dyn|::len::<LoadedSourceRecord>(@sources.items)
+    |dynamic_buffer|::len::<LoadedSourceRecord>(@sources.items)
 }
 
 public machine loaded_sources_items(
@@ -149,7 +149,7 @@ public machine loaded_sources_items(
 ) -> @[LoadedSourceRecord]
     reaches none
 {
-    |dyn|::as_slice::<LoadedSourceRecord>(@sources.items)
+    |dynamic_buffer|::as_slice::<LoadedSourceRecord>(@sources.items)
 }
 
 public machine loaded_sources_path_bytes(
@@ -157,7 +157,7 @@ public machine loaded_sources_path_bytes(
 ) -> @[u8]
     reaches none
 {
-    |dyn|::as_slice::<u8>(@sources.path_bytes)
+    |dynamic_buffer|::as_slice::<u8>(@sources.path_bytes)
 }
 
 public machine loaded_sources_text_bytes(
@@ -165,7 +165,7 @@ public machine loaded_sources_text_bytes(
 ) -> @[u8]
     reaches none
 {
-    |dyn|::as_slice::<u8>(@sources.text_bytes)
+    |dynamic_buffer|::as_slice::<u8>(@sources.text_bytes)
 }
 
 public machine loaded_sources_push(
@@ -176,13 +176,13 @@ public machine loaded_sources_push(
     origin: u8,
     scope: u8
 ) -> LoadedSourcesPushOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { batch as saved_batch, items, path_bytes, text_bytes } = move sources;
-    let path_offset: u64 = |dyn|::len::<u8>(@path_bytes);
-    let text_offset: u64 = |dyn|::len::<u8>(@text_bytes);
-    let outcome: LoadedSourcesPushOutcome = match |dyn|::extend_bytes(move path_bytes, path) {
-        |dyn|::GrowOutcome::Failed { buffer as unchanged_paths } ->
+    let path_offset: u64 = |dynamic_buffer|::len::<u8>(@path_bytes);
+    let text_offset: u64 = |dynamic_buffer|::len::<u8>(@text_bytes);
+    let outcome: LoadedSourcesPushOutcome = match |dynamic_buffer|::extend_bytes(move path_bytes, path) {
+        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_paths } ->
             LoadedSourcesPushOutcome::Failed {
                 sources: LoadedSources {
                     batch: saved_batch,
@@ -191,11 +191,11 @@ public machine loaded_sources_push(
                     text_bytes: move text_bytes
                 }
             },
-        |dyn|::GrowOutcome::Ok { buffer as next_paths } -> {
-            match |dyn|::extend_bytes(move text_bytes, text) {
-                |dyn|::GrowOutcome::Failed { buffer as unchanged_texts } -> {
-                    mutable rolled_paths: |dyn|::DynamicBuffer<u8> = move next_paths;
-                    |dyn|::truncate::<u8>(@mutable rolled_paths, path_offset);
+        |dynamic_buffer|::GrowOutcome::Ok { buffer as next_paths } -> {
+            match |dynamic_buffer|::extend_bytes(move text_bytes, text) {
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_texts } -> {
+                    mutable rolled_paths: |dynamic_buffer|::DynamicBuffer<u8> = move next_paths;
+                    |dynamic_buffer|::truncate::<u8>(@mutable rolled_paths, path_offset);
                     LoadedSourcesPushOutcome::Failed {
                         sources: LoadedSources {
                             batch: saved_batch,
@@ -205,7 +205,7 @@ public machine loaded_sources_push(
                         }
                     }
                 },
-                |dyn|::GrowOutcome::Ok { buffer as next_texts } -> {
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as next_texts } -> {
                     let record: LoadedSourceRecord = LoadedSourceRecord {
                         source_id: source_id,
                         path: ByteSliceRange { offset: path_offset, len: path.length },
@@ -213,12 +213,12 @@ public machine loaded_sources_push(
                         origin: origin,
                         scope: scope
                     };
-                    match |dyn|::push::<LoadedSourceRecord>(move items, record) {
-                        |dyn|::GrowOutcome::Failed { buffer as unchanged_items } -> {
-                            mutable rolled_paths: |dyn|::DynamicBuffer<u8> = move next_paths;
-                            mutable rolled_texts: |dyn|::DynamicBuffer<u8> = move next_texts;
-                            |dyn|::truncate::<u8>(@mutable rolled_paths, path_offset);
-                            |dyn|::truncate::<u8>(@mutable rolled_texts, text_offset);
+                    match |dynamic_buffer|::push::<LoadedSourceRecord>(move items, record) {
+                        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_items } -> {
+                            mutable rolled_paths: |dynamic_buffer|::DynamicBuffer<u8> = move next_paths;
+                            mutable rolled_texts: |dynamic_buffer|::DynamicBuffer<u8> = move next_texts;
+                            |dynamic_buffer|::truncate::<u8>(@mutable rolled_paths, path_offset);
+                            |dynamic_buffer|::truncate::<u8>(@mutable rolled_texts, text_offset);
                             LoadedSourcesPushOutcome::Failed {
                                 sources: LoadedSources {
                                     batch: saved_batch,
@@ -228,8 +228,8 @@ public machine loaded_sources_push(
                                 }
                             }
                         },
-                        |dyn|::GrowOutcome::Ok { buffer as next_items } -> {
-                            let next_count: u64 = |dyn|::len::<LoadedSourceRecord>(@next_items);
+                        |dynamic_buffer|::GrowOutcome::Ok { buffer as next_items } -> {
+                            let next_count: u64 = |dynamic_buffer|::len::<LoadedSourceRecord>(@next_items);
                             LoadedSourcesPushOutcome::Ok {
                                 sources: LoadedSources {
                                     batch: HandleSpan { start: 0u64, len: next_count },
@@ -285,12 +285,12 @@ public machine loaded_sources_text_matches(
     reaches none
 {
     let items: @[LoadedSourceRecord] = loaded_sources_items(sources);
-    let text_buf: @[u8] = loaded_sources_text_bytes(sources);
+    let text_buffer: @[u8] = loaded_sources_text_bytes(sources);
     let outcome: bool8 = match index < items.length {
         true -> {
             let range: ByteSliceRange = items[index].text;
-            match range.len == expected.length && range.offset <= text_buf.length && range.len <= text_buf.length - range.offset {
-                true -> eq_bytes(text_buf, range.offset, expected, 0u64),
+            match range.len == expected.length && range.offset <= text_buffer.length && range.len <= text_buffer.length - range.offset {
+                true -> eq_bytes(text_buffer, range.offset, expected, 0u64),
                 _ -> false
             }
         },

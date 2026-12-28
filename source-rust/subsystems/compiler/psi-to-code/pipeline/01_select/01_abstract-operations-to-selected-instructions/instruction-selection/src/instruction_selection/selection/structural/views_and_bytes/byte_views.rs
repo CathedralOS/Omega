@@ -800,7 +800,7 @@ mod tests {
             ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let mut names = TerminalIdentityTableBuilder::default();
         let bytes_name = names.intern("Bytes");
-        let bytes_decl = StructuralTypeDeclaration {
+        let bytes_declaration = StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
             id: structural_type,
@@ -830,7 +830,8 @@ mod tests {
         );
 
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-            let geometry = NativeGeometry::new(std::slice::from_ref(&bytes_decl), target).unwrap();
+            let geometry =
+                NativeGeometry::new(std::slice::from_ref(&bytes_declaration), target).unwrap();
             let ptr_shape = ValueShape::integer(8, 8);
             let call_plan = evaluate_call_plan(
                 CallingPolicy::native_for_target(target),
@@ -848,7 +849,7 @@ mod tests {
                 parameters: Vec::new(),
                 structural: Some(LegalizedStructuralContract {
                     result: None,
-                    structural_types: vec![bytes_decl.clone()].into(),
+                    structural_types: vec![bytes_declaration.clone()].into(),
                     parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                         semantic: terminal_psi::StructuralParameterDeclaration {
                             place,
@@ -895,7 +896,7 @@ mod tests {
                 (32u16, SelectedInstructionKind::Load32 { byte_offset: 0 }),
                 (64u16, SelectedInstructionKind::Load64 { byte_offset: 0 }),
             ] {
-                let out_ty = ClosedScalarType::Integer(
+                let out_type = ClosedScalarType::Integer(
                     ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
                 );
                 let row = LegalizedScalarInstruction {
@@ -906,7 +907,7 @@ mod tests {
                             block: BlockId::new(1).unwrap(),
                             node: 0,
                         },
-                        scalar_type: out_ty,
+                        scalar_type: out_type,
                     }),
                     kind: LegalizedScalarInstructionKind::ByteSequenceRead {
                         source: StructuralArgument {
@@ -929,23 +930,23 @@ mod tests {
                 };
 
                 with_builder(target, |builder, _| {
-                    let ptr_reg = builder
+                    let pointer_register = builder
                         .register(
                             ValueId::new(10).unwrap(),
                             ValueDefinitionSite::FunctionParameter(0),
                             u64_ty,
                         )
                         .unwrap();
-                    let idx_reg = builder
+                    let index_register = builder
                         .register(index_val, ValueDefinitionSite::FunctionParameter(1), u64_ty)
                         .unwrap();
                     builder.definitions.push((
                         index_val,
-                        idx_reg,
+                        index_register,
                         ValueDefinitionSite::FunctionParameter(1),
                         u64_ty,
                     ));
-                    builder.transport.pointers.push((place, ptr_reg));
+                    builder.transport.pointers.push((place, pointer_register));
 
                     byte_observation(&source, builder, &row, &immediate_constants).unwrap();
 

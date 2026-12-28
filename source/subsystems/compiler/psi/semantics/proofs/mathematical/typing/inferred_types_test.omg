@@ -1,11 +1,11 @@
 use typing/inferred_types.omg as types;
-use typing/typing_and_conversion.omg as tc;
+use typing/typing_and_conversion.omg;
 use typing/delta_congruence.omg as delta;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq_eq;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
 use {psi_mathematical_term_arena}/core/syntax.omg;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public trait InferredTypesTests {
     machine run()
@@ -71,16 +71,16 @@ public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
     crashes? Trap
 {
     mutable slots: [|types|::Slot; 8];
-    mutable terms: [|tw|::TermNode; 32];
-    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    terms[3] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 2, .. };
-    terms[4] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 1, .. };
-    terms[5] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 4, c2: 4, .. };
-    let direct: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..0]);
-    let shared: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
-    assert_check(direct.status == |tc|::TYPE_OK && shared.status == |tc|::TYPE_OK);
+    mutable terms: [|term_reduction|::TermNode; 32];
+    terms[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+    terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0, .. };
+    terms[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0, c1: 2, .. };
+    terms[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 3, c1: 1, .. };
+    terms[5] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_ID, c0: 0, c1: 4, c2: 4, .. };
+    let direct: |typing_and_conversion|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..0]);
+    let shared: |typing_and_conversion|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
+    assert_check(direct.status == |typing_and_conversion|::TYPE_OK && shared.status == |typing_and_conversion|::TYPE_OK);
     assert_check(shared.budget.remaining_steps > direct.budget.remaining_steps);
     let size: u64 = shared.next_term_len as u64;
     match size <= 32 {
@@ -88,44 +88,44 @@ public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
             crash Trap;
         },
         true -> {
-            let exact: |tc|::JudgmentResult = infer(@mutable terms[..size], @mutable slots[..]);
-            assert_check(exact.status == |tc|::TYPE_OK);
-            terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-            let wrong: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
-            assert_check(wrong.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+            let exact: |typing_and_conversion|::JudgmentResult = infer(@mutable terms[..size], @mutable slots[..]);
+            assert_check(exact.status == |typing_and_conversion|::TYPE_OK);
+            terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+            let wrong: |typing_and_conversion|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
+            assert_check(wrong.status == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH);
         }
     };
 }
 
 machine infer(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     slots: @mutable [|types|::Slot]
-) -> |tc|::JudgmentResult {
+) -> |typing_and_conversion|::JudgmentResult {
     mutable intern_slots: [|syntax|::Slot; 8];
-    mutable levels: [|lv|::LevelNode; 8];
-    let decls: [|tw|::SignatureEntry; 0] = [];
+    mutable levels: [|levels|::LevelNode; 8];
+    let declarations: [|term_reduction|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
     mutable context: [u32; 8];
-    mutable frames: [|tc|::JudgmentFrame; 16];
+    mutable frames: [|typing_and_conversion|::JudgmentFrame; 16];
     mutable applications: [|delta|::Application; 8];
-    mutable visits: [|seq_eq|::PairVisit; 8];
-    mutable memo: [|rm|::RemapSlot; 8];
-    mutable work: [|tw|::RemapFrame; 8];
+    mutable visits: [|structural_equality|::PairVisit; 8];
+    mutable memo: [|remapping_cache|::RemapSlot; 8];
+    mutable work: [|term_reduction|::RemapFrame; 8];
     mutable args: [u32; 8];
-    mutable level_visits: [|lv|::LevelVisit; 8];
-    mutable params: [|lv|::NormalParameter; 8];
-    |tc|::drive_judgment(
-        @|tw|::NO_SUMMARIES[..],
+    mutable level_visits: [|levels|::LevelVisit; 8];
+    mutable params: [|levels|::NormalParameter; 8];
+    |typing_and_conversion|::drive_judgment(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         terms,
         6,
         @mutable levels[..],
         0,
-        @decls[..],
+        @declarations[..],
         @empty[..],
         0,
-        |tc|::Judgment::Infer { term: 5 },
-        |tw|::budget_default(),
+        |typing_and_conversion|::Judgment::Infer { term: 5 },
+        |term_reduction|::budget_default(),
         @mutable context[..],
         slots,
         @mutable frames[..],

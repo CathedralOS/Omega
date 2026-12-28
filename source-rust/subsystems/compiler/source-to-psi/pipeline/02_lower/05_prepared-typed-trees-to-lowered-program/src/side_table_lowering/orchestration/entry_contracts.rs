@@ -564,12 +564,12 @@ pub fn populate_side_table_proof_scope(
 }
 
 pub(in crate::side_table_lowering) fn arrival_integer(
-    ty: typed_trees::side_table::TypeId,
+    type_id: typed_trees::side_table::TypeId,
     address: IntegerType,
 ) -> Option<IntegerType> {
     use semantic_vocabulary::IntegerSign;
     use typed_trees::side_table::TypeId;
-    match ty {
+    match type_id {
         TypeId::ADDRESS => Some(address),
         TypeId::I32 => IntegerType::new(IntegerSign::Signed, 32).ok(),
         TypeId::I64 => IntegerType::new(IntegerSign::Signed, 64).ok(),
@@ -1295,11 +1295,13 @@ pub fn build_side_table_entry_arrival_witnesses(
         let edge_id = EdgeId::new(1).expect("nonzero edge id");
         let mut caller_tables = MachineTables::default();
         let mut formal_decls = Vec::with_capacity(callee_machine.contract.parameters.len());
-        let mut arg_values = Vec::with_capacity(callee_machine.contract.parameters.len());
+        let mut argument_values = Vec::with_capacity(callee_machine.contract.parameters.len());
         let mut actuals = Vec::with_capacity(callee_machine.contract.parameters.len());
-        for (position, param_decl) in callee_machine.contract.parameters.iter().enumerate() {
+        for (position, parameter_declaration) in
+            callee_machine.contract.parameters.iter().enumerate()
+        {
             let formal_value = caller_tables.values.push(ValueRow {
-                scalar_type: param_decl.scalar_type,
+                scalar_type: parameter_declaration.scalar_type,
                 origin: ValueOrigin::MachineParameter {
                     position: position as u32,
                 },
@@ -1307,10 +1309,10 @@ pub fn build_side_table_entry_arrival_witnesses(
             });
             formal_decls.push(terminal_psi::ValueDeclaration {
                 id: formal_value,
-                scalar_type: param_decl.scalar_type,
-                qualifications: param_decl.qualifications,
+                scalar_type: parameter_declaration.scalar_type,
+                qualifications: parameter_declaration.qualifications,
             });
-            arg_values.push(formal_value);
+            argument_values.push(formal_value);
             actuals.push(Actual::Value(formal_value));
         }
 
@@ -1358,7 +1360,7 @@ pub fn build_side_table_entry_arrival_witnesses(
                     }),
                     terminal_psi::OperationKind::Call {
                         callee: *callee_id,
-                        arguments: arg_values,
+                        arguments: argument_values,
                         erased_arguments: Vec::new(),
                         erased_proof_arguments: Vec::new(),
                         requirement_obligations: req_obligations,
@@ -1371,7 +1373,7 @@ pub fn build_side_table_entry_arrival_witnesses(
                 terminal_psi::OperationResult::Unit,
                 terminal_psi::OperationKind::CallUnit {
                     callee: *callee_id,
-                    arguments: arg_values,
+                    arguments: argument_values,
                     erased_arguments: Vec::new(),
                     erased_proof_arguments: Vec::new(),
                     structural_arguments: Vec::new(),

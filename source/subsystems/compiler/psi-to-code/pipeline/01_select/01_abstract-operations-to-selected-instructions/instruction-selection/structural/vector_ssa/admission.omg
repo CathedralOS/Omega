@@ -369,7 +369,7 @@ public machine packed_op_admits_vector_input(
 
     machine wide_input_ok(
         is_f32x8: bool8,
-        op_class: PackedOpClass,
+        operation_class: PackedOpClass,
         projects_whole_zero: bool8,
         spec: VectorSsaSpec,
         x86_features: u32,
@@ -380,15 +380,15 @@ public machine packed_op_admits_vector_input(
         let outcome: bool8 = match projects_whole_zero {
             false -> false,
             true ->
-                match packed_op_uses_zmm(op_class, x86_features) {
+                match packed_op_uses_zmm(operation_class, x86_features) {
                     true -> spec.chunk_bytes == 64u32,
                     false ->
                         match caps.has_packed_load_256 {
                             true -> {
-                                let expected: u32 = avx2_packed_input_chunk_bytes(op_class, caps.has_movemask_u8x32_reg);
+                                let expected: u32 = avx2_packed_input_chunk_bytes(operation_class, caps.has_movemask_u8x32_reg);
                                 expected != 0u32 && expected == spec.chunk_bytes
                             },
-                            false -> no_load256_ok(is_f32x8, op_class, spec, caps)
+                            false -> no_load256_ok(is_f32x8, operation_class, spec, caps)
                         }
                 }
         };
@@ -397,7 +397,7 @@ public machine packed_op_admits_vector_input(
 
     machine no_load256_ok(
         is_f32x8: bool8,
-        op_class: PackedOpClass,
+        operation_class: PackedOpClass,
         spec: VectorSsaSpec,
         caps: @VectorConstraintCaps
     ) -> bool8
@@ -408,7 +408,7 @@ public machine packed_op_admits_vector_input(
             true ->
                 match is_f32x8 {
                     true ->
-                        match op_class {
+                        match operation_class {
                             PackedOpClass::SplatF32x8 -> false,
                             PackedOpClass::HsumF32x8 -> false,
                             PackedOpClass::F32x16OrFma -> true,
@@ -428,19 +428,19 @@ public machine packed_op_admits_vector_input(
                             PackedOpClass::MovemaskU8x32 -> true,
                             PackedOpClass::NotPacked -> true
                         },
-                    false -> int256_no_load256_ok(op_class, caps)
+                    false -> int256_no_load256_ok(operation_class, caps)
                 }
         };
         outcome
     }
 
     machine int256_no_load256_ok(
-        op_class: PackedOpClass,
+        operation_class: PackedOpClass,
         caps: @VectorConstraintCaps
     ) -> bool8
         reaches none
     {
-        transition op_class {
+        transition operation_class {
             PackedOpClass::WidenU8x8ToI32x8 -> false,
             PackedOpClass::PermuteVarI32x8 -> false,
             PackedOpClass::BroadcastPairI16x4ToI16x16 -> false,
@@ -488,10 +488,10 @@ public machine scalar_lane_read_admitted(
     let outcome: AdmissionDecision = match !query.is_scalar_field_or_prim_read || spec.chunk_bytes == 0u32 || bad_codec || !has_store {
         true -> admit_err(VectorMemoryReason::UnsupportedScalarLaneRead),
         false -> {
-            let chunk_idx: u64 = (query.byte_offset / spec.chunk_bytes) as u64;
-            let off_in_chunk: u32 = query.byte_offset % spec.chunk_bytes;
-            let end_in_chunk: u64 = (off_in_chunk as u64) + (query.codec_byte_size as u64);
-            let ok: bool8 = query.read_place == place && query.pointer_slots_empty && query.indices_empty && chunk_idx < spec_chunk_count(spec)
+            let chunk_index: u64 = (query.byte_offset / spec.chunk_bytes) as u64;
+            let offset_in_chunk: u32 = query.byte_offset % spec.chunk_bytes;
+            let end_in_chunk: u64 = (offset_in_chunk as u64) + (query.codec_byte_size as u64);
+            let ok: bool8 = query.read_place == place && query.pointer_slots_empty && query.indices_empty && chunk_index < spec_chunk_count(spec)
                 && end_in_chunk <= (spec.chunk_bytes as u64) && query.has_load_transfer_key;
             match ok {
                 true -> admit_ok(),
@@ -640,18 +640,18 @@ public machine establish_record_admits_vector_field(
 
     machine check_multi_fields(
         items: @[EstablishRecordFieldInit],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
+        requires index <= items.length
         reaches none
-        terminates by items.length - idx
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> true,
             false -> {
-                let item: EstablishRecordFieldInit = items[idx];
+                let item: EstablishRecordFieldInit = items[index];
                 match item.is_structural && item.is_owned && item.path_empty {
-                    true -> check_multi_fields(items, idx + 1u64),
+                    true -> check_multi_fields(items, index + 1u64),
                     false -> false
                 }
             }
@@ -663,18 +663,18 @@ public machine establish_record_admits_vector_field(
         kind: CandidateKind,
         count: u64,
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= count
+        requires index <= count
         reaches none
-        terminates by count - idx
+        terminates by count - index
     {
-        let outcome: bool8 = match idx >= count {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false ->
-                match multi_field_source_at(kind, idx) == target {
+                match multi_field_source_at(kind, index) == target {
                     true -> true,
-                    false -> multi_contains(kind, count, target, idx + 1u64)
+                    false -> multi_contains(kind, count, target, index + 1u64)
                 }
         };
         outcome
@@ -744,27 +744,27 @@ public machine establish_record_admits_vector_field(
         spec: VectorSsaSpec,
         fields: @[EstablishRecordFieldInit],
         shapes: @[EstablishRecordFieldShape],
-        idx: u64,
+        index: u64,
         saw_place: bool8
     ) -> AdmissionDecision
-        requires fields.length == shapes.length && idx <= fields.length
+        requires fields.length == shapes.length && index <= fields.length
         reaches none
-        terminates by fields.length - idx
+        terminates by fields.length - index
     {
-        let outcome: AdmissionDecision = match idx >= fields.length {
+        let outcome: AdmissionDecision = match index >= fields.length {
             true ->
                 match saw_place {
                     true -> admit_ok(),
                     false -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
                 },
             false -> {
-                let item: EstablishRecordFieldInit = fields[idx];
-                let shape: EstablishRecordFieldShape = shapes[idx];
+                let item: EstablishRecordFieldInit = fields[index];
+                let shape: EstablishRecordFieldShape = shapes[index];
                 match item.is_structural && item.place == place {
-                    false -> scan_mem_fields(place, spec, fields, shapes, idx + 1u64, saw_place),
+                    false -> scan_mem_fields(place, spec, fields, shapes, index + 1u64, saw_place),
                     true ->
                         match item.is_owned && item.path_empty && shape.byte_size == spec.total_bytes {
-                            true -> scan_mem_fields(place, spec, fields, shapes, idx + 1u64, true),
+                            true -> scan_mem_fields(place, spec, fields, shapes, index + 1u64, true),
                             false -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
                         }
                 }

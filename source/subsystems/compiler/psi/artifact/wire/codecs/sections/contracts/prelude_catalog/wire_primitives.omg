@@ -715,10 +715,10 @@ public machine decode_machine_declaration_stream(
             match {
                 param_count.status != |codec|::CODEC_OK -> param_count.status,
                 _ -> {
-                    let params_status: u8 = read_param_types(reader, bytes, identity_count, param_types_scratch, 0u64, param_count.value);
-                    let callable_ident: |wire|::ReadU32Result = match params_status == |codec|::CODEC_OK {
+                    let parameters_status: u8 = read_param_types(reader, bytes, identity_count, param_types_scratch, 0u64, param_count.value);
+                    let callable_ident: |wire|::ReadU32Result = match parameters_status == |codec|::CODEC_OK {
                         true -> read_checked_identity_index(reader, bytes, identity_count, false),
-                        false -> |wire|::ReadU32Result { status: params_status, value: 0u32 }
+                        false -> |wire|::ReadU32Result { status: parameters_status, value: 0u32 }
                     };
                     let result_ident: |wire|::ReadU32Result = match {
                         callable_ident.status != |codec|::CODEC_OK -> callable_ident,
@@ -792,13 +792,13 @@ public machine decode_machine_declaration_stream(
         let outcome: u8 = match parameter_index == parameter_count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let param_ident: |wire|::ReadU32Result = read_checked_identity_index(reader, bytes, identity_count, false);
-                match param_ident.status != |codec|::CODEC_OK {
-                    true -> param_ident.status,
+                let parameter_identifier: |wire|::ReadU32Result = read_checked_identity_index(reader, bytes, identity_count, false);
+                match parameter_identifier.status != |codec|::CODEC_OK {
+                    true -> parameter_identifier.status,
                     false -> {
                         match parameter_index < param_types_scratch.length {
                             true -> {
-                                param_types_scratch[parameter_index] = param_ident.value;
+                                param_types_scratch[parameter_index] = parameter_identifier.value;
                             },
                             false -> {}
                         };
@@ -1147,10 +1147,10 @@ public machine decode_mathematical_proof_evidence_slice(
                     },
                     tag.value == 12u8 || tag.value == 21u8 -> |codec|::CODEC_OK,
                     tag.value == 20u8 -> {
-                        let declaration_idx: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                        let level_count: |wire|::ReadU64Result = match declaration_idx.status == |codec|::CODEC_OK {
+                        let declaration_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                        let level_count: |wire|::ReadU64Result = match declaration_index.status == |codec|::CODEC_OK {
                             true -> |wire|::read_bounded_count(reader, bytes, 1u64),
-                            false -> |wire|::ReadU64Result { status: declaration_idx.status, value: 0u64 }
+                            false -> |wire|::ReadU64Result { status: declaration_index.status, value: 0u64 }
                         };
                         match level_count.status != |codec|::CODEC_OK {
                             true -> level_count.status,
@@ -1184,10 +1184,10 @@ public machine decode_mathematical_proof_evidence_slice(
         let outcome: u8 = match remaining_declarations == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_level_arity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                let type_root: |wire|::ReadU32Result = match decl_level_arity.status == |codec|::CODEC_OK {
+                let declaration_level_arity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                let type_root: |wire|::ReadU32Result = match declaration_level_arity.status == |codec|::CODEC_OK {
                     true -> read_checked_root(reader, bytes, node_count),
-                    false -> |wire|::ReadU32Result { status: decl_level_arity.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: declaration_level_arity.status, value: 0u32 }
                 };
                 let has_body: |wire|::ReadBoolResult = match type_root.status == |codec|::CODEC_OK {
                     true -> |wire|::read_bool(reader, bytes),

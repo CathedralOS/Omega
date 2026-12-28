@@ -1085,7 +1085,7 @@ fn two_case_sum() -> StructuralTypeDeclaration {
         byte_size: 1,
         byte_alignment: 1,
     };
-    let ty = identity(1);
+    let value_type = identity(1);
     let layout = ConventionalSumGeometry {
         storage: StorageGeometry {
             byte_size: 2,
@@ -1108,7 +1108,7 @@ fn two_case_sum() -> StructuralTypeDeclaration {
         })
         .collect::<Vec<_>>();
     crate::fixtures::structural_type(
-        ty,
+        value_type,
         TerminalIdentityIndex(1),
         StructuralTypeShape::TargetSum {
             fields: vec![],

@@ -49,7 +49,7 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, f_id)?,
                     resolve_xmm(physical, dst_id)?,
                 );
-                let insns = if when_true == when_false {
+                let instructions = if when_true == when_false {
                     vec![xmm2!(VmovapsReg, destination, when_false)]
                 } else if mask != 0 && when_false != 0 {
                     vec![
@@ -71,7 +71,7 @@ pub(super) fn try_spec(
                         xmm3!(Vpor, destination, mask, when_false),
                     ]
                 };
-                let mut spec = pure_spec(insns, operands, 3);
+                let mut spec = pure_spec(instructions, operands, 3);
                 spec.clobbers = XMM01;
                 Ok(spec)
             }
@@ -125,7 +125,7 @@ pub(super) fn try_spec(
                         }
                     }
                 };
-                let insns = if destination == third {
+                let instructions = if destination == third {
                     vec![fma231(destination, first, second)]
                 } else if destination == first {
                     vec![fma132(destination, third, second)]
@@ -137,7 +137,7 @@ pub(super) fn try_spec(
                         fma231(destination, first, second),
                     ]
                 };
-                Ok(pure_spec(insns, operands, 3))
+                Ok(pure_spec(instructions, operands, 3))
             }
             Kind::PackedShuffleI16x8Reg { lanes } => {
                 let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
@@ -145,13 +145,13 @@ pub(super) fn try_spec(
                 let &[lhs_id, rhs_id, dst_id] = operands else {
                     return Err(Error::OperandCountMismatch);
                 };
-                let insns = fast_shuffle_reg(
+                let instructions = fast_shuffle_reg(
                     pattern,
                     resolve_xmm(physical, dst_id)?,
                     resolve_xmm(physical, lhs_id)?,
                     resolve_xmm(physical, rhs_id)?,
                 );
-                Ok(pure_spec(insns, operands, 2))
+                Ok(pure_spec(instructions, operands, 2))
             }
             Kind::PackedAbsI16x8Reg
             | Kind::PackedAbsI8x16Reg
@@ -191,12 +191,12 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, src_id)?,
                     resolve_xmm(physical, dst_id)?,
                 );
-                let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
+                let mut instructions = Vec::with_capacity(if source != 0 { 7 } else { 6 });
                 if source != 0 {
-                    insns.push(xmm2!(VmovapsReg, 0, source));
+                    instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
-                insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
-                let mut spec = pure_spec(insns, operands, 1);
+                instructions.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
+                let mut spec = pure_spec(instructions, operands, 1);
                 spec.clobbers = XMM0_TO_3;
                 Ok(spec)
             }
@@ -223,25 +223,25 @@ pub(super) fn try_spec(
                 } else {
                     8
                 };
-                let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
+                let mut instructions = Vec::with_capacity(usize::from(source != 0) + body_len);
                 if source != 0 {
-                    insns.push(xmm2!(VmovapsReg, 0, source));
+                    instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
                 if count == 0 {
-                    insns.push(xmm3!(Vpackuswb, destination, 0, 0));
+                    instructions.push(xmm3!(Vpackuswb, destination, 0, 0));
                 } else {
-                    insns.push(xmm3!(Vpxor, 1, 1, 1));
-                    insns.push(xmm3!(Vpmaxsw, 0, 0, 1));
-                    insns.push(xmm3!(Vpcmpeqw, 2, 2, 2));
-                    insns.push(xmm2!(VpsrlwImm, 2, 2, count = 15));
+                    instructions.push(xmm3!(Vpxor, 1, 1, 1));
+                    instructions.push(xmm3!(Vpmaxsw, 0, 0, 1));
+                    instructions.push(xmm3!(Vpcmpeqw, 2, 2, 2));
+                    instructions.push(xmm2!(VpsrlwImm, 2, 2, count = 15));
                     if count > 1 {
-                        insns.push(xmm2!(VpsllwImm, 2, 2, count = count - 1));
+                        instructions.push(xmm2!(VpsllwImm, 2, 2, count = count - 1));
                     }
-                    insns.push(xmm3!(Vpaddw, 0, 0, 2));
-                    insns.push(xmm2!(VpsrlwImm, 0, 0, count = count));
-                    insns.push(xmm3!(Vpackuswb, destination, 0, 0));
+                    instructions.push(xmm3!(Vpaddw, 0, 0, 2));
+                    instructions.push(xmm2!(VpsrlwImm, 0, 0, count = count));
+                    instructions.push(xmm3!(Vpackuswb, destination, 0, 0));
                 }
-                let mut spec = pure_spec(insns, operands, 1);
+                let mut spec = pure_spec(instructions, operands, 1);
                 spec.clobbers = XMM0_TO_3;
                 Ok(spec)
             }

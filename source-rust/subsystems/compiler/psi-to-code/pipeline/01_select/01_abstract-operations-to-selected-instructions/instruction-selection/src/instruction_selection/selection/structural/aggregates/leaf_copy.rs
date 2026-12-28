@@ -366,7 +366,7 @@ pub(crate) fn copy(
         (input, pointer_slots)
     };
     let Some(input) = input else {
-        let dest = CopyEnd {
+        let destination = CopyEnd {
             place: result.place,
             pointer,
             byte_offset: 0,
@@ -379,7 +379,7 @@ pub(crate) fn copy(
                 crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
                 store_provenance,
                 *source,
-                &dest,
+                &destination,
                 shape.byte_size,
             )? {
                 builder.transport.pointers.push((result.place, pointer));

@@ -32,10 +32,10 @@ fn scalar(bits: u8) -> Result<ScalarType, &'static str> {
 
 fn fields(
     declarations: &[StructuralTypeDeclaration],
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
 ) -> Result<&[terminal_psi::StructuralFieldDeclaration], &'static str> {
     let Some(StructuralTypeShape::Record { fields, .. }) =
-        terminal_psi::find_structural_type(declarations, ty).map(|row| &row.shape)
+        terminal_psi::find_structural_type(declarations, type_id).map(|row| &row.shape)
     else {
         return Err(failure("sealed installation row is not a record"));
     };
@@ -49,9 +49,9 @@ fn fields(
 
 fn element(
     declarations: &[StructuralTypeDeclaration],
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
 ) -> Result<StructuralTypeId, &'static str> {
-    match terminal_psi::find_structural_type(declarations, ty).map(|row| &row.shape) {
+    match terminal_psi::find_structural_type(declarations, type_id).map(|row| &row.shape) {
         Some(StructuralTypeShape::ElementView { element, .. }) => Ok(*element),
         _ => Err(failure(
             "installation collection lost its element descriptor",

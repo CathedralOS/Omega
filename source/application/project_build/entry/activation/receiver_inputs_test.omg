@@ -1,8 +1,8 @@
 use activation/schema_publication_test.omg as fixture;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
-use activation/returned_optimizations.omg as opts;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {compiler_build_inputs_build_value}/optimization.omg;
+use activation/returned_optimizations.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
 use host/bindings/installed_requests.omg as installed;
@@ -23,7 +23,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/record_views.omg as views;
 
@@ -90,7 +90,7 @@ public machine vm_cell(
 ) -> |storage|::LeafCell
     crashes? Trap
 {
-    let slice: @[|storage|::LeafCell] = |dyn|::as_slice::<|storage|::LeafCell>(@vm.cells);
+    let slice: @[|storage|::LeafCell] = |dynamic_buffer|::as_slice::<|storage|::LeafCell>(@vm.cells);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -105,7 +105,7 @@ public machine vm_byte_field(
 ) -> |storage|::ByteFieldCell
     crashes? Trap
 {
-    let slice: @[|storage|::ByteFieldCell] = |dyn|::as_slice::<|storage|::ByteFieldCell>(@vm.byte_fields);
+    let slice: @[|storage|::ByteFieldCell] = |dynamic_buffer|::as_slice::<|storage|::ByteFieldCell>(@vm.byte_fields);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -120,7 +120,7 @@ public machine vm_byte(
 ) -> u8
     crashes? Trap
 {
-    let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+    let slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@vm.byte_arena);
     transition index < slice.length {
         true -> slice[index],
         false -> {
@@ -247,8 +247,8 @@ public machine set_byte(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, index + 1u64));
-            let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, index + 1u64));
+            let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vm.byte_arena);
             match index < slice.length {
                 true -> {
                     slice[index] = value;
@@ -274,8 +274,8 @@ public machine set_cell(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
-            let slice: @mutable [|storage|::LeafCell] = |dyn|::as_mut_slice::<|storage|::LeafCell>(@mutable vm.cells);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
+            let slice: @mutable [|storage|::LeafCell] = |dynamic_buffer|::as_mut_slice::<|storage|::LeafCell>(@mutable vm.cells);
             match index < slice.length {
                 true -> {
                     slice[index] = value;
@@ -302,8 +302,8 @@ public machine set_frame_places(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
-            let slice: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable vm.frames);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
+            let slice: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable vm.frames);
             match index < slice.length {
                 true -> {
                     slice[index].place_base = place_base;
@@ -379,7 +379,7 @@ public trait ReceiverInputTests {
     machine run(
         buffers: @mutable Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -571,7 +571,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -620,7 +620,7 @@ public machine test_disabled_flag_follows_the_executed_store(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -719,7 +719,7 @@ machine finish_without_product(
         returned,
         path,
         selection,
-        |opts|::Selection::Absent,
+        |returned_optimizations|::Selection::Absent,
         |returned_settings|::absent(),
         "",
         @buffers.identities[..0],
@@ -732,7 +732,7 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -762,7 +762,7 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -795,7 +795,7 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -828,35 +828,35 @@ public machine test_returned_optimizations_keep_sparse_overrides_and_report(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
     let home: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2);
     let selected: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 3);
     let report: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 4);
-    let shape: |opts|::Selection = |opts|::Selection::Declared { report: report, selected: selected };
-    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
+    let shape: |returned_optimizations|::Selection = |returned_optimizations|::Selection::Declared { report: report, selected: selected };
+    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
     let first: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, 0);
     let last: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, slots.selected.length - 1);
     buffers.vm.cell_count = 0;
-    check(!|opts|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
     check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(1)));
     check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(2)));
     check(|storage|::cell_set(@mutable buffers.vm, 3, last, |values|::u8_val(1)));
     check(|storage|::cell_set(@mutable buffers.vm, 4, first, |values|::u8_val(1)));
-    check(|opts|::read(@buffers.vm, 3, shape, @mutable slots));
-    check(slots.human_report == 1 && slots.selected[0] == |build_opt|::OPT_DISABLE);
-    check(slots.selected[1] == |build_opt|::OPT_USE_DEFAULT && slots.selected[slots.selected.length - 1] == |build_opt|::OPT_ENABLE);
+    check(|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(slots.human_report == 1 && slots.selected[0] == |optimization|::OPT_DISABLE);
+    check(slots.selected[1] == |optimization|::OPT_USE_DEFAULT && slots.selected[slots.selected.length - 1] == |optimization|::OPT_ENABLE);
     check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u64_val(1)));
-    check(!|opts|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
 }
 
 public machine test_published_optimization_slots_require_the_catalog_extent(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -904,7 +904,7 @@ public machine test_published_optimization_slots_require_the_catalog_extent(
     let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
     match invoke (buffers, initial, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { optimization_slots,.. } ->
-            check(optimization_slots.human_report == 0 && optimization_slots.selected[0] == |build_opt|::OPT_USE_DEFAULT),
+            check(optimization_slots.human_report == 0 && optimization_slots.selected[0] == |optimization|::OPT_USE_DEFAULT),
         _ -> {
             crash Trap;
         }

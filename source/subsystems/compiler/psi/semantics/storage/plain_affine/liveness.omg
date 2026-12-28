@@ -15,14 +15,14 @@ public machine bit_u64(
 public machine borrowed_address_is_live(
     block_end: u32,
     has_last_use: bool8,
-    last_use_pos: u32,
-    query_pos: u32
+    last_use_position: u32,
+    query_position: u32
 ) -> u32 {
     // Returns 0 = out-of-range (None), 1 = dead (Some(false)), 2 = live (Some(true)).
-    let outcome: u32 = match query_pos > block_end {
+    let outcome: u32 = match query_position > block_end {
         true -> 0u32,
         false ->
-            match has_last_use && query_pos <= last_use_pos {
+            match has_last_use && query_position <= last_use_position {
                 true -> 2u32,
                 false -> 1u32
             }
@@ -135,11 +135,11 @@ public machine compute_live_entries_csr(
             false -> accumulator,
             true -> {
                 let target: u64 = succ_targets[cursor];
-                let next_acc: u64 = match target < block_count {
+                let next_accumulator: u64 = match target < block_count {
                     true -> accumulator | live_out[target],
                     false -> accumulator
                 };
-                union_succs_csr(block_count, succ_targets, live_out, cursor + 1u64, end_pos, next_acc)
+                union_succs_csr(block_count, succ_targets, live_out, cursor + 1u64, end_pos, next_accumulator)
             }
         };
         outcome

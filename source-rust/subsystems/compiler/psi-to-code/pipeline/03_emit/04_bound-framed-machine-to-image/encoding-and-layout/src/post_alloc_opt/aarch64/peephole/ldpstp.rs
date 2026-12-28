@@ -92,8 +92,8 @@ fn pair_post_index_vectors(words: &mut [Option<u32>]) -> bool {
 
 fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
     let mut changed = false;
-    let len = words.len();
-    for first_index in 0..len {
+    let word_count = words.len();
+    for first_index in 0..word_count {
         let Some(w1) = words[first_index] else {
             continue;
         };
@@ -121,7 +121,7 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
             simd_reg(op1.rt)
         };
 
-        let limit = (first_index + 1 + PAIR_WINDOW).min(len);
+        let limit = (first_index + 1 + PAIR_WINDOW).min(word_count);
         // Summarize intervening instructions `(i+1)..j` incrementally so candidate
         // legality checks never re-decode the window.
         let mut between_reads: RegMask = 0;

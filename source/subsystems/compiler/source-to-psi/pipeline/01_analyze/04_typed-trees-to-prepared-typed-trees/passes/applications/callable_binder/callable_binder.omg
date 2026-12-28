@@ -433,10 +433,10 @@ machine lookup_substitution_loop(
                     match target_symbol < substitution_count && substitutions[target_symbol].left_symbol == target_symbol {
                         true -> substitutions[target_symbol].right_symbol,
                         false -> {
-                            let first_sym: u64 = substitutions[0u64].left_symbol;
-                            match target_symbol >= first_sym {
+                            let first_symbol: u64 = substitutions[0u64].left_symbol;
+                            match target_symbol >= first_symbol {
                                 true -> {
-                                    let delta: u64 = target_symbol - first_sym;
+                                    let delta: u64 = target_symbol - first_symbol;
                                     match delta < substitution_count && substitutions[delta].left_symbol == target_symbol {
                                         true -> substitutions[delta].right_symbol,
                                         false -> scan(substitutions, substitution_count, 0u64, target_symbol)
@@ -486,19 +486,19 @@ machine lookup_correspondence_tag_loop(
     let outcome: u64 = match correspondence_index == 0u64 && correspondence_count > 0u64 {
         true -> {
             let first_pair: SymbolPair = corresponding_parameters[0u64];
-            let first_sym: u64 = match is_required_side {
+            let first_symbol: u64 = match is_required_side {
                 true -> first_pair.left_symbol,
                 false -> first_pair.right_symbol
             };
-            match target_symbol >= first_sym {
+            match target_symbol >= first_symbol {
                 true -> {
-                    let delta: u64 = target_symbol - first_sym;
+                    let delta: u64 = target_symbol - first_symbol;
                     match delta < correspondence_count && delta < 1000000u64 {
                         true -> {
-                            let cand_pair: SymbolPair = corresponding_parameters[delta];
+                            let candidate_pair: SymbolPair = corresponding_parameters[delta];
                             let cand_sym: u64 = match is_required_side {
-                                true -> cand_pair.left_symbol,
-                                false -> cand_pair.right_symbol
+                                true -> candidate_pair.left_symbol,
+                                false -> candidate_pair.right_symbol
                             };
                             match cand_sym == target_symbol {
                                 true -> 1000000u64 + delta,
@@ -649,18 +649,18 @@ machine compare_static_parameters_loop(
                 checked_count: parameter_count
             },
         true -> {
-            let required_param: StaticParameterSpec = required_parameters[parameter_index];
-            let supplied_param: StaticParameterSpec = supplied_parameters[parameter_index];
+            let required_parameter: StaticParameterSpec = required_parameters[parameter_index];
+            let supplied_parameter: StaticParameterSpec = supplied_parameters[parameter_index];
             match {
-                supplied_param.kind == PARAM_KIND_TYPE && required_param.kind == PARAM_KIND_TYPE -> {
-                    let ok: bool8 = type_parameter_properties_match(
-                        required_param.multiplicity_bound,
-                        supplied_param.multiplicity_bound,
+                supplied_parameter.kind == PARAM_KIND_TYPE && required_parameter.kind == PARAM_KIND_TYPE -> {
+                    let check_passed: bool8 = type_parameter_properties_match(
+                        required_parameter.multiplicity_bound,
+                        supplied_parameter.multiplicity_bound,
                         use_finite_applications,
                         application_multiplicities,
                         application_count
                     );
-                    match ok {
+                    match check_passed {
                         false ->
                             StaticParameterCheckOutcome {
                                 verdict: VERDICT_REJECT_STATIC_PARAMETERS,
@@ -684,8 +684,8 @@ machine compare_static_parameters_loop(
                             )
                     }
                 },
-                (supplied_param.kind == PARAM_KIND_CONST && required_param.kind == PARAM_KIND_CONST) || (supplied_param.kind == PARAM_KIND_VALUE && required_param.kind == PARAM_KIND_VALUE) ->
-                    match supplied_param.multiplicity_bound != required_param.multiplicity_bound {
+                (supplied_parameter.kind == PARAM_KIND_CONST && required_parameter.kind == PARAM_KIND_CONST) || (supplied_parameter.kind == PARAM_KIND_VALUE && required_parameter.kind == PARAM_KIND_VALUE) ->
+                    match supplied_parameter.multiplicity_bound != required_parameter.multiplicity_bound {
                         true ->
                             StaticParameterCheckOutcome {
                                 verdict: VERDICT_REJECT_STATIC_PARAMETERS,
@@ -693,7 +693,7 @@ machine compare_static_parameters_loop(
                                 checked_count: parameter_index
                             },
                         false ->
-                            match !required_param.carrier_valid || !supplied_param.carrier_valid {
+                            match !required_parameter.carrier_valid || !supplied_parameter.carrier_valid {
                                 true ->
                                     StaticParameterCheckOutcome {
                                         verdict: VERDICT_UNSERVED_CARRIER_TYPE,
@@ -702,7 +702,7 @@ machine compare_static_parameters_loop(
                                     },
                                 false -> {
                                     let required_identity: u64 = resolve_carrier_identity(
-                                        required_param.carrier_type_id,
+                                        required_parameter.carrier_type_id,
                                         true,
                                         substitutions,
                                         substitution_count,
@@ -710,7 +710,7 @@ machine compare_static_parameters_loop(
                                         correspondence_count
                                     );
                                     let supplied_identity: u64 = resolve_carrier_identity(
-                                        supplied_param.carrier_type_id,
+                                        supplied_parameter.carrier_type_id,
                                         false,
                                         substitutions,
                                         substitution_count,

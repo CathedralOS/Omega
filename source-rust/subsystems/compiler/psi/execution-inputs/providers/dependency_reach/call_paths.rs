@@ -218,26 +218,37 @@ mod tests {
 
     #[test]
     fn dense_predecessors_reconstruct_cross_table_paths_and_reuse_after_clear() {
-        let m1 = Callable::Machine(MachineId::new(1).unwrap());
-        let m2 = Callable::Machine(MachineId::new(2).unwrap());
-        let b1 = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
-        let m3 = Callable::Machine(MachineId::new(3).unwrap());
+        let first_machine = Callable::Machine(MachineId::new(1).unwrap());
+        let second_machine = Callable::Machine(MachineId::new(2).unwrap());
+        let boundary_machine = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
+        let third_machine = Callable::Machine(MachineId::new(3).unwrap());
 
         let mut roots = Predecessors::new();
         assert!(roots.is_empty());
-        roots.upsert(m1, Via::Import(None));
-        assert!(roots.insert_if_vacant(m2, Via::Call(m1)));
-        assert!(!roots.insert_if_vacant(m2, Via::Import(None)));
+        roots.upsert(first_machine, Via::Import(None));
+        assert!(roots.insert_if_vacant(second_machine, Via::Call(first_machine)));
+        assert!(!roots.insert_if_vacant(second_machine, Via::Import(None)));
         assert!(!roots.is_empty());
 
         let mut paths = Predecessors::new();
-        assert!(paths.insert_if_vacant(b1, Via::Import(Some(m2))));
-        assert!(paths.insert_if_vacant(m3, Via::Call(b1)));
-        assert_eq!(call_path(&paths, &roots, m3), vec![m1, m2, b1, m3]);
+        assert!(paths.insert_if_vacant(boundary_machine, Via::Import(Some(second_machine))));
+        assert!(paths.insert_if_vacant(third_machine, Via::Call(boundary_machine)));
+        assert_eq!(
+            call_path(&paths, &roots, third_machine),
+            vec![
+                first_machine,
+                second_machine,
+                boundary_machine,
+                third_machine
+            ]
+        );
 
         paths.clear();
         assert!(paths.is_empty());
-        assert!(paths.insert_if_vacant(b1, Via::Import(None)));
-        assert_eq!(call_path(&paths, &roots, b1), vec![b1]);
+        assert!(paths.insert_if_vacant(boundary_machine, Via::Import(None)));
+        assert_eq!(
+            call_path(&paths, &roots, boundary_machine),
+            vec![boundary_machine]
+        );
     }
 }

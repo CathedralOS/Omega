@@ -218,8 +218,8 @@ impl ClauseIdentity {
             _ => None,
         };
         let (ty, left) = scalar(self.left)?;
-        let (right_ty, right) = scalar(self.right)?;
-        (ty == right_ty && !ty.is_address() && self.is_portable()).then_some((ty, left, right))
+        let (right_type, right) = scalar(self.right)?;
+        (ty == right_type && !ty.is_address() && self.is_portable()).then_some((ty, left, right))
     }
 
     /// The true builtin comparison that a checked same-type identity can

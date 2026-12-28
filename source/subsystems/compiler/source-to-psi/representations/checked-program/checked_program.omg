@@ -465,7 +465,7 @@ public machine validate_elaboration_for_publication(
 ) -> ValidationResult
     reaches none
 {
-    let empty_res: ValidationResult = ValidationResult {
+    let empty_result: ValidationResult = ValidationResult {
         status: PUB_OK,
         static_value_machine_count: 0u64,
         has_first_static: false,
@@ -525,7 +525,7 @@ public machine validate_elaboration_for_publication(
                             },
                         false ->
                             match facts.activation_storage_valid {
-                                true -> empty_res,
+                                true -> empty_result,
                                 false ->
                                     ValidationResult {
                                         status: PUB_ERR_SEMANTIC,

@@ -196,10 +196,10 @@ public machine matches_c_integer_word_locator(
     library_name: @[u8],
     symbol_name: @[u8]
 ) -> u8 {
-    let sym_abs: [u8; 3] = [97u8, 98u8, 115u8];
-    let sym_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
-    let sym_abs_macho: [u8; 4] = [95u8, 97u8, 98u8, 115u8];
-    let sym_toupper_macho: [u8; 8] = [95u8, 116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let symbol_absolute: [u8; 3] = [97u8, 98u8, 115u8];
+    let symbol_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let symbol_absolute_macho: [u8; 4] = [95u8, 97u8, 98u8, 115u8];
+    let symbol_toupper_macho: [u8; 8] = [95u8, 116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
     let lib_system_full: [u8; 26] = [
         47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8,
         108u8, 105u8, 98u8
@@ -213,10 +213,10 @@ public machine matches_c_integer_word_locator(
 
     let outcome: u8 = match locator_kind == PLATFORM_LOCATOR_ELF_LIBC {
         true ->
-            match bytes_match(symbol_name, @sym_abs[..]) {
+            match bytes_match(symbol_name, @symbol_absolute[..]) {
                 true -> C_INT_FUNC_ABS,
                 false ->
-                    match bytes_match(symbol_name, @sym_toupper[..]) {
+                    match bytes_match(symbol_name, @symbol_toupper[..]) {
                         true -> C_INT_FUNC_TOUPPER,
                         false -> C_INT_FUNC_NONE
                     }
@@ -228,10 +228,10 @@ public machine matches_c_integer_word_locator(
                     match !lib_ok {
                         true -> C_INT_FUNC_NONE,
                         false ->
-                            match bytes_match(symbol_name, @sym_abs_macho[..]) || bytes_match(symbol_name, @sym_abs[..]) {
+                            match bytes_match(symbol_name, @symbol_absolute_macho[..]) || bytes_match(symbol_name, @symbol_absolute[..]) {
                                 true -> C_INT_FUNC_ABS,
                                 false ->
-                                    match bytes_match(symbol_name, @sym_toupper_macho[..]) || bytes_match(symbol_name, @sym_toupper[..]) {
+                                    match bytes_match(symbol_name, @symbol_toupper_macho[..]) || bytes_match(symbol_name, @symbol_toupper[..]) {
                                         true -> C_INT_FUNC_TOUPPER,
                                         false -> C_INT_FUNC_NONE
                                     }
@@ -244,10 +244,10 @@ public machine matches_c_integer_word_locator(
                             match !bytes_match_ascii_case_insensitive(library_name, @lib_msvcrt[..]) {
                                 true -> C_INT_FUNC_NONE,
                                 false ->
-                                    match bytes_match(symbol_name, @sym_abs[..]) {
+                                    match bytes_match(symbol_name, @symbol_absolute[..]) {
                                         true -> C_INT_FUNC_ABS,
                                         false ->
-                                            match bytes_match(symbol_name, @sym_toupper[..]) {
+                                            match bytes_match(symbol_name, @symbol_toupper[..]) {
                                                 true -> C_INT_FUNC_TOUPPER,
                                                 false -> C_INT_FUNC_NONE
                                             }

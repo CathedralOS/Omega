@@ -558,11 +558,11 @@ pub fn derive<'bounds>(
         .iter()
         .enumerate()
         .all(|(index, id)| id.get() == (index as u64) + 1);
-    let mut has_params = vec![false; machines.len()];
+    let mut has_parameters = vec![false; machines.len()];
     let mut projections = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         let owner_idx = position(&machines, dense_machines, parameter.owner)?;
-        has_params[owner_idx] = true;
+        has_parameters[owner_idx] = true;
         let requirement =
             &module.machines[position(&machines, dense_machines, parameter.requirement)?];
         if !requirement.blocks.is_empty() || requirement.declaration.is_some() {
@@ -607,7 +607,7 @@ pub fn derive<'bounds>(
                     concrete: reach.to_vec(),
                     parameters: Vec::new(),
                 }),
-                None if machine.blocks.is_empty() && has_params[machine_idx] => {
+                None if machine.blocks.is_empty() && has_parameters[machine_idx] => {
                     Some(StaticReachTerm::default())
                 }
                 None => None,
@@ -665,7 +665,7 @@ pub fn derive<'bounds>(
         declared_bounds.push(if machine.blocks.is_empty() {
             [None; 5]
         } else {
-            declared_boolean_bounds(module, machine, has_params[machine_idx])
+            declared_boolean_bounds(module, machine, has_parameters[machine_idx])
         });
         rows.push(term);
         operational_rows.push(operational);

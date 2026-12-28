@@ -11,32 +11,33 @@
 // - `native_proposal.omg` — authority permission ordering and proposal records
 // - `proposal_test.omg` — package tests
 
-use boundary_application_settlement.omg as bas;
-use callback_settlement.omg as cb;
-use comparison_settlement.omg as cmp;
-use component_inputs.omg as ci;
-use native_proposal.omg as np;
+use boundary_application_settlement.omg;
+use callback_settlement.omg;
+use comparison_settlement.omg;
+use component_inputs.omg;
+use native_proposal.omg;
 
 public machine prop_settle_boundary_applications(
     demands_terminal_psi: u64,
     artifact_semantic_psi: u64,
-    demands: @[|bas|::BoundaryDemandRow],
+    demands: @[|boundary_application_settlement|::BoundaryDemandRow],
     demand_count: u64,
-    bindings: @[|bas|::NativeBindingCandidate],
+    bindings: @[|boundary_application_settlement|::NativeBindingCandidate],
     binding_count: u64,
-    calling: @[|bas|::OpaqueCallingRow],
+    calling: @[|boundary_application_settlement|::OpaqueCallingRow],
     calling_count: u64,
     has_profile: bool8,
     profile_target_id: u32,
     out_native_ops: @mutable [u64],
     out_provider_ops: @mutable [u64]
-) -> |bas|::BoundarySettlementOutcome
+) -> |boundary_application_settlement|::BoundarySettlementOutcome
     requires demand_count <= demands.length
         && demand_count <= out_provider_ops.length
         && binding_count <= bindings.length
         && binding_count <= 1000000u64
-        && calling_count <= calling.length {
-    |bas|::settle_boundary_applications(
+        && calling_count <= calling.length
+{
+    |boundary_application_settlement|::settle_boundary_applications(
         demands_terminal_psi,
         artifact_semantic_psi,
         demands,
@@ -53,27 +54,28 @@ public machine prop_settle_boundary_applications(
 }
 
 public machine prop_callback_key_eq(
-    left: |cb|::CallbackOpKey,
-    right: |cb|::CallbackOpKey
+    left: |callback_settlement|::CallbackOpKey,
+    right: |callback_settlement|::CallbackOpKey
 ) -> bool8 {
-    |cb|::key_eq(left, right)
+    |callback_settlement|::key_eq(left, right)
 }
 
 public machine prop_settle_native_callback_placements_with_scratch(
-    apps: @[|cb|::CallbackApplicationSummary],
+    apps: @[|callback_settlement|::CallbackApplicationSummary],
     app_count: u64,
-    ops: @[|cb|::TerminalOpEntry],
+    ops: @[|callback_settlement|::TerminalOpEntry],
     op_count: u64,
-    selections: @[|cb|::RegistrarSelectionInfo],
+    selections: @[|callback_settlement|::RegistrarSelectionInfo],
     sel_count: u64,
-    calling: @[|cb|::CallingAppSummary],
+    calling: @[|callback_settlement|::CallingAppSummary],
     calling_count: u64,
-    keys_scratch: @mutable [|cb|::CallbackOpKey],
-    table_scratch: @mutable [|cb|::RequestedCallbackOp],
-    out: @mutable [|cb|::NativeCallbackPlacement]
-) -> |cb|::CallbackPlacementOutcome
-    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length {
-    |cb|::settle_native_callback_placements_with_scratch(
+    keys_scratch: @mutable [|callback_settlement|::CallbackOpKey],
+    table_scratch: @mutable [|callback_settlement|::RequestedCallbackOp],
+    out: @mutable [|callback_settlement|::NativeCallbackPlacement]
+) -> |callback_settlement|::CallbackPlacementOutcome
+    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
+{
+    |callback_settlement|::settle_native_callback_placements_with_scratch(
         apps,
         app_count,
         ops,
@@ -89,28 +91,29 @@ public machine prop_settle_native_callback_placements_with_scratch(
 }
 
 public machine prop_settle_callback_registrar_imports_with_scratch(
-    placements: @[|cb|::NativeCallbackPlacement],
+    placements: @[|callback_settlement|::NativeCallbackPlacement],
     placement_count: u64,
-    occs: @[|cb|::CallbackRegistrarOccurrence],
+    occs: @[|callback_settlement|::CallbackRegistrarOccurrence],
     occ_count: u64,
-    ops: @[|cb|::TerminalOpEntry],
+    ops: @[|callback_settlement|::TerminalOpEntry],
     op_count: u64,
-    selections: @[|cb|::RegistrarSelectionInfo],
+    selections: @[|callback_settlement|::RegistrarSelectionInfo],
     sel_count: u64,
-    calling: @[|cb|::CallingAppSummary],
+    calling: @[|callback_settlement|::CallingAppSummary],
     calling_count: u64,
-    keys_scratch: @mutable [|cb|::CallbackOpKey],
-    table_scratch: @mutable [|cb|::RequestedCallbackOp],
+    keys_scratch: @mutable [|callback_settlement|::CallbackOpKey],
+    table_scratch: @mutable [|callback_settlement|::RequestedCallbackOp],
     row_count: u64,
-    rows: @mutable [|cb|::ExternalImportRow]
+    rows: @mutable [|callback_settlement|::ExternalImportRow]
 ) -> u32
     requires placement_count <= placements.length
         && occ_count <= occs.length
         && op_count <= ops.length
         && sel_count <= selections.length
         && calling_count <= calling.length
-        && row_count <= rows.length {
-    |cb|::settle_callback_registrar_imports_with_scratch(
+        && row_count <= rows.length
+{
+    |callback_settlement|::settle_callback_registrar_imports_with_scratch(
         placements,
         placement_count,
         occs,
@@ -134,29 +137,31 @@ public machine prop_validate_comparison_scope(
     scope_machines: @[u64],
     scope_len: u64
 ) -> bool8
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
-    |cmp|::validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
+{
+    |comparison_settlement|::validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
 
 public machine prop_component_import_matches(
-    imp: |ci|::ComponentImportHeader,
+    imp: |component_inputs|::ComponentImportHeader,
     receiver_psi: u64,
     plan_digest: u64
 ) -> bool8 {
-    |ci|::component_import_matches(imp, receiver_psi, plan_digest)
+    |component_inputs|::component_import_matches(imp, receiver_psi, plan_digest)
 }
 
 public machine prop_sort_authority_permissions(
-    rows: @mutable [|np|::AuthorityPermissionRow],
+    rows: @mutable [|native_proposal|::AuthorityPermissionRow],
     byte_length: u64
 )
-    requires byte_length <= rows.length {
-    |np|::sort_authority_permissions(rows, byte_length);
+    requires byte_length <= rows.length
+{
+    |native_proposal|::sort_authority_permissions(rows, byte_length);
 }
 
 public machine prop_permission_less(
-    left: |np|::AuthorityPermissionRow,
-    right: |np|::AuthorityPermissionRow
+    left: |native_proposal|::AuthorityPermissionRow,
+    right: |native_proposal|::AuthorityPermissionRow
 ) -> bool8 {
-    |np|::permission_less(left, right)
+    |native_proposal|::permission_less(left, right)
 }

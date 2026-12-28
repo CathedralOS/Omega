@@ -1721,45 +1721,47 @@ fn prune_unreachable_deferred_build_declarations(
         edges.push((target, previous));
     };
     let mut resolved_call_callees = vec![false; program.dense_index.expressions.len()];
-    for dense_idx in 0..program.dense_index.expressions.len() {
-        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
+    for dense_index in 0..program.dense_index.expressions.len() {
+        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_index) else {
             continue;
         };
-        let expr_slot = dense_idx as u32;
-        if let Some(target_sym) = program.typed.call_target_for_expression(expr_slot) {
-            let expr_node = program.ast.expressions.expression(expr_handle);
-            let expr_span = program.ast.expressions.source_span(expr_handle);
-            if let ExpressionNode::Call(call) = expr_node
+        let expression_slot = dense_index as u32;
+        if let Some(target_sym) = program.typed.call_target_for_expression(expression_slot) {
+            let expression_node = program.ast.expressions.expression(expr_handle);
+            let expression_span = program.ast.expressions.source_span(expr_handle);
+            if let ExpressionNode::Call(call) = expression_node
                 && let Some(callee_slot) = program.dense_index.expression_slot(call.callee)
             {
                 resolved_call_callees[callee_slot as usize] = true;
             }
-            if let (Some(owner), Some(target)) = (owner_of(expr_span), lookup_root(target_sym)) {
+            if let (Some(owner), Some(target)) =
+                (owner_of(expression_span), lookup_root(target_sym))
+            {
                 link(owner, target);
             }
         }
     }
-    for (dense_idx, resolved_callee) in resolved_call_callees.into_iter().enumerate() {
+    for (dense_index, resolved_callee) in resolved_call_callees.into_iter().enumerate() {
         if resolved_callee {
             continue;
         }
-        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
+        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_index) else {
             continue;
         };
         if let Some(target_sym) = program
             .resolved
             .expression_symbol(&program.dense_index, expr_handle)
         {
-            let expr_span = program.ast.expressions.source_span(expr_handle);
+            let expression_span = program.ast.expressions.source_span(expr_handle);
             if let (Some(owner), Some(target)) =
-                (owner_of(expr_span), lookup_root(target_sym.raw()))
+                (owner_of(expression_span), lookup_root(target_sym.raw()))
             {
                 link(owner, target);
             }
         }
     }
-    for dense_idx in 0..program.dense_index.type_references.len() {
-        let Some(ty_handle) = program.dense_index.type_references.handle_at(dense_idx) else {
+    for dense_index in 0..program.dense_index.type_references.len() {
+        let Some(ty_handle) = program.dense_index.type_references.handle_at(dense_index) else {
             continue;
         };
         if let Some(target_sym) = program

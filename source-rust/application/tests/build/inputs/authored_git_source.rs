@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-fn git(repo: &Path, args: &[&str]) -> String {
+fn git(repository: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
         .args([
             "-c",
@@ -17,8 +17,8 @@ fn git(repo: &Path, args: &[&str]) -> String {
             "-c",
             "user.email=test@example.invalid",
         ])
-        .args(args)
-        .current_dir(repo)
+        .args(arguments)
+        .current_dir(repository)
         .output()
         .unwrap();
     assert!(
@@ -82,9 +82,9 @@ fn an_authored_git_pin_rebuilds_offline_without_the_tracking_ref_or_a_lock() {
     let Some(target) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let dir = project::stage("authored-git-pin", &[]);
-    let remote = dir.path().join("remote");
-    let app = dir.path().join("app");
+    let directory = project::stage("authored-git-pin", &[]);
+    let remote = directory.path().join("remote");
+    let application_directory = directory.path().join("app");
     let pin = publish_answer(&remote);
     let build_file = format!(
         r#"use main.omg as app;
@@ -98,14 +98,19 @@ machine build(build: @mutable BuildPlan) {{
 }}"#,
         target.target_name()
     );
-    project::write(&app, &[("build.omg", &build_file), ("main.omg", APP)]);
+    project::write(
+        &application_directory,
+        &[("build.omg", &build_file), ("main.omg", APP)],
+    );
 
     for offline in [false, true] {
         if offline {
-            fs::rename(&remote, dir.path().join("disconnected")).unwrap();
+            fs::rename(&remote, directory.path().join("disconnected")).unwrap();
         }
-        let destination = dir.path().join(if offline { "rebuilt" } else { "first" });
-        let output = build(&app, &remote, &destination, offline);
+        let destination = directory
+            .path()
+            .join(if offline { "rebuilt" } else { "first" });
+        let output = build(&application_directory, &remote, &destination, offline);
         let report = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -113,7 +118,10 @@ machine build(build: @mutable BuildPlan) {{
         );
         assert!(output.status.success(), "{report}");
         let executable = destination.join("pinned");
-        let status = Command::new(executable).current_dir(&app).status().unwrap();
+        let status = Command::new(executable)
+            .current_dir(&application_directory)
+            .status()
+            .unwrap();
         assert!(status.success(), "{status}");
     }
 }
@@ -123,9 +131,9 @@ fn a_borrowed_git_registration_finishes_within_every_input_lifetime() {
     let Some(target) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let dir = project::stage("git-registration-lifetimes", &[]);
-    let remote = dir.path().join("remote");
-    let app = dir.path().join("app");
+    let directory = project::stage("git-registration-lifetimes", &[]);
+    let remote = directory.path().join("remote");
+    let application_directory = directory.path().join("app");
     let pin = publish_answer(&remote);
     let build_file = format!(
         r#"use main.omg as app;
@@ -144,9 +152,12 @@ machine build(plan: @mutable BuildPlan) suspends? {{
 }}"#,
         target.target_name()
     );
-    project::write(&app, &[("build.omg", &build_file), ("main.omg", APP)]);
-    let destination = dir.path().join("borrowed");
-    let result = build(&app, &remote, &destination, false);
+    project::write(
+        &application_directory,
+        &[("build.omg", &build_file), ("main.omg", APP)],
+    );
+    let destination = directory.path().join("borrowed");
+    let result = build(&application_directory, &remote, &destination, false);
     assert!(
         result.status.success(),
         "{}",
@@ -164,8 +175,13 @@ machine build(plan: @mutable BuildPlan) suspends? {{
     suspends? Build::finish_borrowed(plan, reg);",
         "_ = Build::dependency(plan, dep);",
     );
-    fs::write(app.join("build.omg"), retained).unwrap();
-    let result = build(&app, &remote, &dir.path().join("retained"), false);
+    fs::write(application_directory.join("build.omg"), retained).unwrap();
+    let result = build(
+        &application_directory,
+        &remote,
+        &directory.path().join("retained"),
+        false,
+    );
     let diagnostics = String::from_utf8_lossy(&result.stderr);
     assert_eq!(result.status.code(), Some(1), "{diagnostics}");
     let reason = diagnostics

@@ -4,7 +4,7 @@
 // `epsilon_input_view_observations`, and `epsilon_syntax_controls`).
 
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public const GAMMA_CASE_COUNT: u64 = 37u64;
 public const INVALID_GAMMA_COUNT: u64 = 32u64;
@@ -20,7 +20,8 @@ public machine append_u8(
     offset: u64,
     byte_value: u8
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match offset < destination.length {
         false -> offset,
         true -> {
@@ -36,7 +37,8 @@ public machine append_slice(
     offset: u64,
     source: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     walk(destination, offset, source, 0u64)
 
     machine walk(
@@ -47,20 +49,27 @@ public machine append_slice(
     ) -> u64
         requires index <= source.length
         reaches none
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index == source.length {
             true -> offset,
             false -> walk_advance(destination, offset, source, index)
         }
 
-        machine walk_advance(destination: @mutable [u8], offset: u64, source: @[u8], index: u64) -> u64
-        requires index <= source.length
-        reaches none
-        terminates by source.length - index
-            requires index != source.length {
-                let next_offset: u64 = append_u8(destination, offset, source[index]);
-                walk(destination, next_offset, source, index + 1u64)
-            }
+        machine walk_advance(
+            destination: @mutable [u8],
+            offset: u64,
+            source: @[u8],
+            index: u64
+        ) -> u64
+            requires index <= source.length
+            reaches none
+            terminates by source.length - index
+            requires index != source.length
+        {
+            let next_offset: u64 = append_u8(destination, offset, source[index]);
+            walk(destination, next_offset, source, index + 1u64)
+        }
     }
 }
 
@@ -69,11 +78,12 @@ public machine append_u32_le(
     offset: u64,
     value: u32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match destination.length >= 4u64 && offset <= destination.length - 4u64 {
         false -> offset,
         true -> {
-            |byte_obs|::store_u32_le(destination, offset, value);
+            |byte_observation|::store_u32_le(destination, offset, value);
             offset +% 4u64
         }
     };
@@ -85,7 +95,8 @@ public machine append_i32_le(
     offset: u64,
     value: i32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let bits: u32 = match value >= 0 {
         true -> value as u32,
         false -> ((value + 2147483647 + 1) as u32) | 0x80000000u32
@@ -100,29 +111,36 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition index == left.length {
         true -> true,
         false -> bytes_eq_loop_advance(left, right, index)
     }
 
-    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
-    requires left.length == right.length, index <= left.length
-    reaches none
-    terminates by left.length - index
-        requires index != left.length {
-            transition left[index] == right[index] {
-                true -> bytes_eq_loop(left, right, index + 1u64),
-                false -> false
-            }
+    machine bytes_eq_loop_advance(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+        requires index != left.length
+    {
+        transition left[index] == right[index] {
+            true -> bytes_eq_loop(left, right, index + 1u64),
+            false -> false
         }
+    }
 }
 
 public machine bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         false -> false,
         true -> bytes_eq_loop(left, right, 0u64)
@@ -134,7 +152,8 @@ public machine find_subslice(
     needle: @[u8],
     start: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match needle.length == 0u64 {
         true -> {
             match start <= haystack.length {
@@ -158,36 +177,48 @@ public machine find_subslice(
     ) -> u64
         requires needle.length > 0u64, offset <= haystack.length
         reaches none
-        terminates by haystack.length - offset {
+        terminates by haystack.length - offset
+    {
         transition offset < haystack.length && needle.length <= haystack.length - offset {
             false -> haystack.length,
             true -> walk_advance(haystack, needle, offset)
         }
 
-        machine walk_advance(haystack: @[u8], needle: @[u8], offset: u64) -> u64
-        requires needle.length > 0u64, offset <= haystack.length
-        reaches none
-        terminates by haystack.length - offset
-            requires offset < haystack.length && needle.length <= haystack.length - offset {
-                let end_offset: u64 = offset +% needle.length;
-                transition offset <= end_offset && end_offset <= haystack.length {
-                    false -> haystack.length,
-                    true -> walk_step_2(haystack, needle, offset, end_offset)
-                }
-
-                machine walk_step_2(haystack: @[u8], needle: @[u8], offset: u64, end_offset: u64) -> u64
-        requires needle.length > 0u64, offset <= haystack.length
-        reaches none
-        terminates by haystack.length - offset
+        machine walk_advance(
+            haystack: @[u8],
+            needle: @[u8],
+            offset: u64
+        ) -> u64
+            requires needle.length > 0u64, offset <= haystack.length
+            reaches none
+            terminates by haystack.length - offset
             requires offset < haystack.length && needle.length <= haystack.length - offset
-                    requires offset <= end_offset && end_offset <= haystack.length {
-                        let selected_branch: bool8 = bytes_eq(@haystack[offset..end_offset], needle);
-                        transition selected_branch {
-                            true -> offset,
-                            false -> walk(haystack, needle, offset + 1u64)
-                        }
-                    }
+        {
+            let end_offset: u64 = offset +% needle.length;
+            transition offset <= end_offset && end_offset <= haystack.length {
+                false -> haystack.length,
+                true -> walk_step_2(haystack, needle, offset, end_offset)
             }
+
+            machine walk_step_2(
+                haystack: @[u8],
+                needle: @[u8],
+                offset: u64,
+                end_offset: u64
+            ) -> u64
+                requires needle.length > 0u64, offset <= haystack.length
+                reaches none
+                terminates by haystack.length - offset
+                requires offset < haystack.length && needle.length <= haystack.length - offset
+                requires offset <= end_offset && end_offset <= haystack.length
+            {
+                let selected_branch: bool8 = bytes_eq(@haystack[offset..end_offset], needle);
+                transition selected_branch {
+                    true -> offset,
+                    false -> walk(haystack, needle, offset + 1u64)
+                }
+            }
+        }
     }
 }
 
@@ -197,7 +228,8 @@ public machine replace_first(
     replacement: @[u8],
     destination: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let match_index: u64 = find_subslice(haystack, needle, 0u64);
     let outcome: u64 = match match_index >= haystack.length || match_index +% needle.length > haystack.length {
         true -> 0u64,
@@ -216,13 +248,14 @@ public machine compute_sha256(
 ) -> bool8 {
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, data);
-    let outcome: bool8 = match state.bad {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match
+    state.bad {
+        true -> false, false -> {
             let copied: u64 = append_slice(@mutable out_digest[..], 0u64, @state.out32[..]);
             copied == 32u64
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -231,7 +264,8 @@ public machine frame_gamma_request(
     stdin_bytes: @[u8],
     destination: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match source.length > 0xFFFFFFFFu64 {
         true -> 0u64,
         false -> {
@@ -249,7 +283,8 @@ public machine frame_eereq(
     stdin_bytes: @[u8],
     destination: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match source.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
         true -> 0u64,
         false -> {
@@ -272,7 +307,8 @@ public machine gamma_case(
     name_buf: @mutable [u8],
     name_len_out: @mutable [u64; 1]
 ) -> CaseMeta
-    reaches none {
+    reaches none
+{
     transition index {
         0u64 -> set_gamma("constant", "(def main () Int 42)", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
         1u64 -> set_gamma("wrap", "(def main () Int (+ 18446744073709551615 43))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
@@ -507,7 +543,8 @@ public machine gamma_case(
         name_buf: @mutable [u8],
         name_len_out: @mutable [u64; 1]
     ) -> CaseMeta
-        reaches none {
+        reaches none
+    {
         name_len_out[0] = append_slice(name_buf, 0u64, name);
         let plen: u64 = frame_gamma_request(source, stdin_bytes, payload_buf);
         let olen: u64 = append_slice(expected_out, 0u64, exp_out);
@@ -522,7 +559,8 @@ public machine gamma_case(
 public machine invalid_gamma_source(
     index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition index {
         0u64 -> "(def main () Int 42",
         1u64 -> "(def main () Int 42)\x00",
@@ -564,7 +602,8 @@ public machine epsilon_console_prefix(
     receiver: @[u8],
     destination: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let header_end: u64 = append_slice(
         destination,
         0u64,

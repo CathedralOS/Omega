@@ -55,12 +55,12 @@ public machine saturating_sub_u64(
 
 public machine resolve_user_storage_base(
     has_override: bool8,
-    override_len: u64,
+    override_length: u64,
     override_absolute: bool8,
     has_fallback: bool8,
     fallback_absolute: bool8
 ) -> StorageBaseOutcome {
-    let outcome: StorageBaseOutcome = match (has_override && override_len > 0u64) {
+    let outcome: StorageBaseOutcome = match (has_override && override_length > 0u64) {
         true -> {
             match (override_absolute) {
                 true -> StorageBaseOutcome { kind: STORAGE_BASE_USE_OVERRIDE },

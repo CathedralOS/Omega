@@ -1532,7 +1532,7 @@ pub(crate) fn select_function(
                 source.structural.clone()
             },
             structural_block_parameters: {
-                let has_promoted_params = builder.transport.vector_ssa.has_block_parameters();
+                let has_promoted_parameters = builder.transport.vector_ssa.has_block_parameters();
                 let mut rows: Vec<_> = source
                     .blocks
                     .iter()
@@ -1540,7 +1540,7 @@ pub(crate) fn select_function(
                         if block.structural_parameters.is_empty() {
                             return None;
                         }
-                        if !has_promoted_params {
+                        if !has_promoted_parameters {
                             return Some((
                                 block.id,
                                 std::sync::Arc::clone(&block.structural_parameters),
@@ -3031,28 +3031,28 @@ fn merge_selected_provenance(
         destination.set_inlined_call_chain(source.inlined_call_chain().to_vec());
     }
     destination.extend_inlined_obligations(source.inlined_obligations().iter().copied());
-    let src_data = source.into_data();
-    for operation in src_data.operations {
+    let source_data = source.into_data();
+    for operation in source_data.operations {
         if !destination.operations.contains(&operation) {
             destination.operations.push(operation);
         }
     }
-    for value in src_data.values {
+    for value in source_data.values {
         if !destination.values.contains(&value) {
             destination.values.push(value);
         }
     }
-    for edge in src_data.edges {
+    for edge in source_data.edges {
         if !destination.edges.contains(&edge) {
             destination.edges.push(edge);
         }
     }
-    for obl in src_data.obligations {
+    for obl in source_data.obligations {
         if !destination.obligations.contains(&obl) {
             destination.obligations.push(obl);
         }
     }
-    for settlement in src_data.work {
+    for settlement in source_data.work {
         if let Some(existing) = destination
             .work
             .iter_mut()

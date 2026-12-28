@@ -52,7 +52,7 @@ fn qualified_conformance_calls_keep_the_selected_member() {
     ]);
     let wrong_argument = conflicting.replace("second(3u8)", "second(true)");
     let missing = provider.replace("second", "other");
-    for (main, imported, expected) in [
+    for (main_source, imported, expected) in [
         (wrong_argument.as_str(), provider, "TypeMismatch"),
         (
             conflicting.as_str(),
@@ -61,7 +61,7 @@ fn qualified_conformance_calls_keep_the_selected_member() {
         ),
     ] {
         let (result, report) = program::invoke_files(
-            &[("main.omg", main), ("provider.omg", imported)],
+            &[("main.omg", main_source), ("provider.omg", imported)],
             &["--check"],
         );
         assert!(

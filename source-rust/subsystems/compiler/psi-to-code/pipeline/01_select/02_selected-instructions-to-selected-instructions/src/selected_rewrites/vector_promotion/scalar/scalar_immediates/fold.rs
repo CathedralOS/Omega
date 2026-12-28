@@ -19,9 +19,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
     let cmp0_row = environment.constraint(keys.compare_i64_zero);
     let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
-    let arch = environment.physical().model().architecture;
-    let is_x86_64 = arch == target::Architecture::X86_64;
-    let is_aarch64 = arch == target::Architecture::Aarch64;
+    let architecture = environment.physical().model().architecture;
+    let is_x86_64 = architecture == target::Architecture::X86_64;
+    let is_aarch64 = architecture == target::Architecture::Aarch64;
     let can_encode_logical_imm = |mask: u64| -> bool {
         (is_x86_64 && i32::try_from(mask as i64).is_ok())
             || (is_aarch64
@@ -274,9 +274,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
-                        let src_bits = clean_bits.get(&source).copied();
-                        let src_lin = linear_offset.get(&source).copied();
+                        let source_const = get_const(source, &consts);
+                        let source_bits = clean_bits.get(&source).copied();
+                        let source_lin = linear_offset.get(&source).copied();
                         let src_mod64 = masked_mod64.get(&source).copied();
                         clear_dst_facts(
                             destination,
@@ -286,13 +286,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut linear_offset,
                         );
                         if !multi_def_vregs.contains(&destination) {
-                            if let Some(constant) = src_const {
+                            if let Some(constant) = source_const {
                                 consts.insert(destination, constant);
                             }
-                            if let Some(bits) = src_bits {
+                            if let Some(bits) = source_bits {
                                 clean_bits.insert(destination, bits);
                             }
-                            if let Some(lin) = src_lin {
+                            if let Some(lin) = source_lin {
                                 linear_offset.insert(destination, lin);
                             }
                             if let Some(raw) = src_mod64 {
@@ -306,8 +306,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
-                        let src_lin = linear_offset.get(&source).copied();
+                        let source_const = get_const(source, &consts);
+                        let source_lin = linear_offset.get(&source).copied();
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -315,7 +315,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let Some(constant) = src_const
+                        if let Some(constant) = source_const
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
                         {
@@ -342,7 +342,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if !multi_def_vregs.contains(&destination)
                             && !multi_def_vregs.contains(&source)
                         {
-                            let (root, base_off) = src_lin.unwrap_or((source, 0));
+                            let (root, base_off) = source_lin.unwrap_or((source, 0));
                             if let Some(total) = base_off.checked_add(u64::from(byte_offset)) {
                                 linear_offset.insert(destination, (root, total));
                             }
@@ -354,8 +354,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
-                        let src_lin = linear_offset.get(&source).copied();
+                        let source_const = get_const(source, &consts);
+                        let source_lin = linear_offset.get(&source).copied();
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -364,7 +364,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut linear_offset,
                         );
                         if let (Some(constant), Some(imm), Some(row)) =
-                            (src_const, integer_value_to_u64(immediate), mat_row)
+                            (source_const, integer_value_to_u64(immediate), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_add(imm);
@@ -391,7 +391,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             && !multi_def_vregs.contains(&source)
                             && let Some(imm) = integer_value_to_u64(immediate)
                         {
-                            let (root, base_off) = src_lin.unwrap_or((source, 0));
+                            let (root, base_off) = source_lin.unwrap_or((source, 0));
                             if let Some(total) = base_off.checked_add(imm) {
                                 linear_offset.insert(destination, (root, total));
                             }
@@ -403,7 +403,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -412,7 +412,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut linear_offset,
                         );
                         if let (Some(constant), Some(imm), Some(row)) =
-                            (src_const, integer_value_to_u64(immediate), mat_row)
+                            (source_const, integer_value_to_u64(immediate), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_sub(imm);
@@ -441,7 +441,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -449,7 +449,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_shl(u32::from(shift));
@@ -478,8 +478,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
-                        let src_bits = clean_bits.get(&source).copied();
+                        let source_const = get_const(source, &consts);
+                        let source_bits = clean_bits.get(&source).copied();
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -487,7 +487,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_shr(u32::from(shift));
@@ -510,7 +510,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                         } else if !multi_def_vregs.contains(&destination) {
                             let remaining_bits = 64u8.saturating_sub(shift);
-                            let out_bits = src_bits
+                            let out_bits = source_bits
                                 .unwrap_or(64)
                                 .saturating_sub(shift)
                                 .min(remaining_bits);
@@ -523,7 +523,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -531,7 +531,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value =
@@ -561,7 +561,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -569,7 +569,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.rotate_right(u32::from(shift));
@@ -598,7 +598,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -606,7 +606,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value =
@@ -638,7 +638,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -646,7 +646,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_add(i64::from(offset) as u64);
@@ -675,7 +675,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -683,7 +683,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant & mask;
@@ -719,7 +719,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         );
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -727,7 +727,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = if is_or {
@@ -763,7 +763,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let src_const = get_const(source, &consts);
+                        let source_const = get_const(source, &consts);
                         clear_dst_facts(
                             destination,
                             &mut consts,
@@ -771,7 +771,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(constant), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (source_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let shifted = constant >> shift;
@@ -1152,12 +1152,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         continue;
                     }
                     SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let (Some(left_const), Some(right_const), Some(row)) =
-                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(left_const), Some(right_const), Some(row)) = (
+                            get_const(left_register, &consts),
+                            get_const(right_register, &consts),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let folded_value = left_const & right_const;
                             rewrite(
@@ -1186,7 +1188,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        if lhs == rhs
+                        if left_register == right_register
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1195,7 +1197,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, destination],
+                                &[left_register, destination],
                             );
                             clear_dst_facts(
                                 destination,
@@ -1206,9 +1208,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             );
                             continue;
                         }
-                        let pair = get_const(rhs, &consts)
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        let pair = get_const(right_register, &consts)
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                get_const(left_register, &consts)
+                                    .map(|constant| (right_register, constant))
+                            });
                         let mut new_mask6_base = None;
                         if let Some((base, constant)) = pair
                             && let Some(row) = copy_row
@@ -1337,10 +1342,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         continue;
                     }
                     SelectedInstructionKind::BitwiseXorI64 if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if lhs == rhs
+                        if left_register == right_register
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
                         {
@@ -1365,9 +1370,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        if let (Some(left_const), Some(right_const), Some(row)) =
-                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(left_const), Some(right_const), Some(row)) = (
+                            get_const(left_register, &consts),
+                            get_const(right_register, &consts),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let folded_value = left_const ^ right_const;
                             rewrite(
@@ -1396,9 +1403,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        let pair = get_const(rhs, &consts)
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        let pair = get_const(right_register, &consts)
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                get_const(left_register, &consts)
+                                    .map(|constant| (right_register, constant))
+                            });
                         if let Some((base, constant)) = pair {
                             if constant == 0
                                 && let Some(row) = copy_row
@@ -1436,10 +1446,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         continue;
                     }
                     SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if lhs == rhs
+                        if left_register == right_register
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1448,7 +1458,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, destination],
+                                &[left_register, destination],
                             );
                             clear_dst_facts(
                                 destination,
@@ -1459,9 +1469,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             );
                             continue;
                         }
-                        if let (Some(left_const), Some(right_const), Some(row)) =
-                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(left_const), Some(right_const), Some(row)) = (
+                            get_const(left_register, &consts),
+                            get_const(right_register, &consts),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let folded_value = left_const | right_const;
                             rewrite(
@@ -1490,9 +1502,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        let pair = get_const(rhs, &consts)
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        let pair = get_const(right_register, &consts)
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                get_const(left_register, &consts)
+                                    .map(|constant| (right_register, constant))
+                            });
                         if let Some((base, constant)) = pair {
                             if constant == 0
                                 && let Some(row) = copy_row
@@ -1558,12 +1573,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     | SelectedInstructionKind::ExactMultiplyI64 { .. }
                         if inst.operands.len() == 3 =>
                     {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let (Some(&left_const), Some(&right_const), Some(row)) =
-                            (consts.get(&lhs), consts.get(&rhs), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(&left_const), Some(&right_const), Some(row)) = (
+                            consts.get(&left_register),
+                            consts.get(&right_register),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let prod = left_const.wrapping_mul(right_const);
                             rewrite(
@@ -1593,10 +1610,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             continue;
                         }
                         let pair = consts
-                            .get(&rhs)
+                            .get(&right_register)
                             .copied()
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| consts.get(&lhs).copied().map(|constant| (rhs, constant)));
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                consts
+                                    .get(&left_register)
+                                    .copied()
+                                    .map(|constant| (right_register, constant))
+                            });
                         if let Some((base, constant)) = pair
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
@@ -1646,10 +1668,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     | SelectedInstructionKind::ExactShiftLeftI64 { .. }
                         if inst.operands.len() == 3 =>
                     {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(rhs, &consts)
+                        if let Some(constant) = get_const(right_register, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1659,7 +1681,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1680,7 +1702,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1697,10 +1719,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     | SelectedInstructionKind::ExactShiftRightU64 { .. }
                         if inst.operands.len() == 3 =>
                     {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(rhs, &consts)
+                        if let Some(constant) = get_const(right_register, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1710,7 +1732,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1731,7 +1753,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1752,10 +1774,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     | SelectedInstructionKind::ExactShiftRightI64 { .. }
                         if inst.operands.len() == 3 =>
                     {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(rhs, &consts)
+                        if let Some(constant) = get_const(right_register, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1765,7 +1787,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1786,7 +1808,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1800,10 +1822,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         }
                     }
                     SelectedInstructionKind::WrappingSubtractI64 if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if lhs == rhs
+                        if left_register == right_register
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
                         {
@@ -1828,9 +1850,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        if let (Some(left_const), Some(right_const), Some(row)) =
-                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(left_const), Some(right_const), Some(row)) = (
+                            get_const(left_register, &consts),
+                            get_const(right_register, &consts),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let diff = left_const.wrapping_sub(right_const);
                             rewrite(
@@ -1859,7 +1883,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        if let Some(constant) = get_const(rhs, &consts) {
+                        if let Some(constant) = get_const(right_register, &consts) {
                             if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
@@ -1869,7 +1893,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1890,7 +1914,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.subtract_i64_immediate,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1910,7 +1934,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::WrappingAddI64Immediate { offset },
                                     keys.add_i64_immediate,
                                     row,
-                                    &[lhs, destination],
+                                    &[left_register, destination],
                                 );
                                 clear_dst_facts(
                                     destination,
@@ -1927,12 +1951,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     | SelectedInstructionKind::ByteViewAddress
                         if inst.operands.len() == 3 =>
                     {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let (Some(&left_const), Some(&right_const), Some(row)) =
-                            (consts.get(&lhs), consts.get(&rhs), mat_row)
-                            && can_rewrite(row, 1, inst)
+                        if let (Some(&left_const), Some(&right_const), Some(row)) = (
+                            consts.get(&left_register),
+                            consts.get(&right_register),
+                            mat_row,
+                        ) && can_rewrite(row, 1, inst)
                         {
                             let sum = left_const.wrapping_add(right_const);
                             rewrite(
@@ -1961,10 +1987,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             continue;
                         }
-                        let imm_pair = get_const(rhs, &consts)
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
-                        if let Some((base, constant)) = imm_pair {
+                        let immediate_pair = get_const(right_register, &consts)
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                get_const(left_register, &consts)
+                                    .map(|constant| (right_register, constant))
+                            });
+                        if let Some((base, constant)) = immediate_pair {
                             if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
@@ -1984,7 +2013,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if arch == target::Architecture::Aarch64
+                            } else if architecture == target::Architecture::Aarch64
                                 && constant > 4095
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
                                 && environment.admits_scalar_unsigned_immediate(constant)
@@ -2068,13 +2097,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             // Reassociate `ByteViewAddress(base, idx + C)` into
                             // `AddressOffset(ByteViewAddress(base, idx), C)` when
                             // `ByteViewAddress(base, idx)` is already computed in this block.
-                            let reassoc = [(lhs, rhs), (rhs, lhs)].into_iter().find_map(
-                                |(ptr_op, idx_op)| {
-                                    let &(root_idx, linear_off) = linear_offset.get(&idx_op)?;
-                                    let &base_ptr = indexed_bva.get(&(ptr_op, root_idx))?;
-                                    Some((base_ptr, linear_off))
-                                },
-                            );
+                            let reassoc = [
+                                (left_register, right_register),
+                                (right_register, left_register),
+                            ]
+                            .into_iter()
+                            .find_map(|(ptr_op, idx_op)| {
+                                let &(root_idx, linear_off) = linear_offset.get(&idx_op)?;
+                                let &base_ptr = indexed_bva.get(&(ptr_op, root_idx))?;
+                                Some((base_ptr, linear_off))
+                            });
                             if let Some((base_ptr, reassoc_offset)) = reassoc
                                 && is_pure_scalar_provenance(&inst.provenance)
                             {
@@ -2122,9 +2154,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     continue;
                                 }
                             }
-                            if !multi_def_vregs.contains(&lhs) && !multi_def_vregs.contains(&rhs) {
-                                indexed_bva.insert_first((lhs, rhs), destination);
-                                indexed_bva.insert_first((rhs, lhs), destination);
+                            if !multi_def_vregs.contains(&left_register)
+                                && !multi_def_vregs.contains(&right_register)
+                            {
+                                indexed_bva
+                                    .insert_first((left_register, right_register), destination);
+                                indexed_bva
+                                    .insert_first((right_register, left_register), destination);
                             }
                         }
                     }
@@ -2132,13 +2168,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         obligation,
                         accepted_fact,
                     } if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        let imm_pair = get_const(rhs, &consts)
-                            .map(|constant| (lhs, constant))
-                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
-                        if let Some((base, constant)) = imm_pair
+                        let immediate_pair = get_const(right_register, &consts)
+                            .map(|constant| (left_register, constant))
+                            .or_else(|| {
+                                get_const(left_register, &consts)
+                                    .map(|constant| (right_register, constant))
+                            });
+                        if let Some((base, constant)) = immediate_pair
                             && environment.admits_scalar_unsigned_immediate(constant)
                             && let Some(row) = add_imm_row
                             && can_rewrite(row, 2, inst)
@@ -2177,10 +2216,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         obligation,
                         accepted_fact,
                     } if inst.operands.len() == 3 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(rhs, &consts)
+                        if let Some(constant) = get_const(right_register, &consts)
                             && environment.admits_scalar_unsigned_immediate(constant)
                             && let Some(row) = sub_imm_row
                             && can_rewrite(row, 2, inst)
@@ -2194,7 +2233,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.subtract_i64_immediate,
                                 row,
-                                &[lhs, destination],
+                                &[left_register, destination],
                             );
                             clear_dst_facts(
                                 destination,
@@ -2207,9 +2246,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         }
                     }
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
-                        if let Some(constant) = get_const(rhs, &consts) {
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
+                        if let Some(constant) = get_const(right_register, &consts) {
                             if constant == 0
                                 && let Some(row) = cmp0_row
                                 && can_rewrite(row, 1, inst)
@@ -2219,7 +2258,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CompareI64Zero,
                                     keys.compare_i64_zero,
                                     row,
-                                    &[lhs],
+                                    &[left_register],
                                 );
                                 continue;
                             } else if environment.admits_scalar_unsigned_immediate(constant)
@@ -2233,7 +2272,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.compare_i64_immediate,
                                     row,
-                                    &[lhs],
+                                    &[left_register],
                                 );
                                 continue;
                             } else if is_x86_64
@@ -2251,12 +2290,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CompareI64Immediate { immediate },
                                     keys.compare_i64_immediate,
                                     row,
-                                    &[lhs],
+                                    &[left_register],
                                 );
                                 continue;
                             }
-                        } else if lhs != rhs
-                            && let Some(constant) = get_const(lhs, &consts)
+                        } else if left_register != right_register
+                            && let Some(constant) = get_const(left_register, &consts)
                         {
                             if constant == 0
                                 && let Some(row) = cmp0_row
@@ -2264,8 +2303,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             {
                                 pending_commuted_compare = Some((
                                     i_idx,
-                                    lhs,
-                                    rhs,
+                                    left_register,
+                                    right_register,
                                     SelectedInstructionKind::CompareI64Zero,
                                     keys.compare_i64_zero,
                                     row,
@@ -2276,8 +2315,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             {
                                 pending_commuted_compare = Some((
                                     i_idx,
-                                    lhs,
-                                    rhs,
+                                    left_register,
+                                    right_register,
                                     SelectedInstructionKind::CompareI64Immediate {
                                         immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     },
@@ -2296,8 +2335,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 };
                                 pending_commuted_compare = Some((
                                     i_idx,
-                                    lhs,
-                                    rhs,
+                                    left_register,
+                                    right_register,
                                     SelectedInstructionKind::CompareI64Immediate { immediate },
                                     keys.compare_i64_immediate,
                                     row,
@@ -2308,10 +2347,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     _ => {}
                 }
             } else if is_fixed_count_shift {
-                let lhs = inst.operands[0].virtual_register;
-                let rhs = inst.operands[1].virtual_register;
+                let left_register = inst.operands[0].virtual_register;
+                let right_register = inst.operands[1].virtual_register;
                 let destination = inst.operands[2].virtual_register;
-                if let Some(constant) = get_const(rhs, &consts) {
+                if let Some(constant) = get_const(right_register, &consts) {
                     if constant == 0 {
                         if let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
@@ -2321,7 +2360,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, destination],
+                                &[left_register, destination],
                             );
                             clear_dst_facts(
                                 destination,
@@ -2340,7 +2379,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             clippy::wildcard_enum_match_arm,
                             reason = "guarded by is_fixed_count_shift matching only the six 64-bit shift kinds"
                         )]
-                        let imm_kind = match inst.kind {
+                        let immediate_kind = match inst.kind {
                             SelectedInstructionKind::WrappingShiftLeftI64
                             | SelectedInstructionKind::ExactShiftLeftI64 { .. } => {
                                 Some(SelectedInstructionKind::ShiftLeftI64Immediate {
@@ -2361,7 +2400,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                             _ => None,
                         };
-                        if let Some(new_kind) = imm_kind {
+                        if let Some(new_kind) = immediate_kind {
                             let is_shr_u = matches!(
                                 new_kind,
                                 SelectedInstructionKind::ShiftRightU64Immediate { .. }
@@ -2371,7 +2410,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 new_kind,
                                 keys.extend_integer_word,
                                 erow,
-                                &[lhs, destination],
+                                &[left_register, destination],
                             );
                             clear_dst_facts(
                                 destination,
@@ -2408,18 +2447,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     .iter()
                     .any(|operand| operand.tied_to == Some(1))
             {
-                let rhs = inst.operands[1].virtual_register;
+                let right_register = inst.operands[1].virtual_register;
                 if let Some(&raw_cnt) = masked_mod64
-                    .get(&rhs)
-                    .or_else(|| global_masked_mod64.get(&rhs))
+                    .get(&right_register)
+                    .or_else(|| global_masked_mod64.get(&right_register))
                     && !multi_def_vregs.contains(&raw_cnt)
                 {
                     inst.operands[1].virtual_register = raw_cnt;
                     changed = true;
-                    if let Some(&(mask_b, _)) = mask6_defs.get(&rhs)
+                    if let Some(&(mask_b, _)) = mask6_defs.get(&right_register)
                         && mask_b == b_idx
                     {
-                        folded_mask6_into.insert_first(rhs, (b_idx, i_idx));
+                        folded_mask6_into.insert_first(right_register, (b_idx, i_idx));
                     }
                 }
             }
@@ -2435,23 +2474,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 }
             }
         }
-        if let Some((cmp_idx, lhs_const, rhs, new_kind, new_key, new_row)) =
+        if let Some((cmp_idx, lhs_const, right_register, new_kind, new_key, new_row)) =
             pending_commuted_compare
             && commute_branch_for_swapped_compare(
                 &mut block.terminator,
                 &block.instructions[cmp_idx].implicit_defs,
             )
         {
-            let cmp_inst = &mut block.instructions[cmp_idx];
+            let comparison_instruction = &mut block.instructions[cmp_idx];
             if const_defs.contains_key(&lhs_const) {
                 folded_into.insert_first(lhs_const, (b_idx, cmp_idx));
             }
-            cmp_inst.kind = new_kind;
-            cmp_inst.constraint = new_key;
-            cmp_inst.operands = make_operands(new_row, &[rhs]).into();
-            cmp_inst.implicit_uses = (new_row.implicit_uses).as_slice().into();
-            cmp_inst.implicit_defs = (new_row.implicit_defs).as_slice().into();
-            cmp_inst.clobbers = (new_row.clobbers).as_slice().into();
+            comparison_instruction.kind = new_kind;
+            comparison_instruction.constraint = new_key;
+            comparison_instruction.operands = make_operands(new_row, &[right_register]).into();
+            comparison_instruction.implicit_uses = (new_row.implicit_uses).as_slice().into();
+            comparison_instruction.implicit_defs = (new_row.implicit_defs).as_slice().into();
+            comparison_instruction.clobbers = (new_row.clobbers).as_slice().into();
             changed = true;
         }
     }
@@ -2473,11 +2512,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             }
             let block_id = blocks[cons_b].id;
             let block_insts = &blocks[cons_b].instructions;
-            let src_prov = &block_insts[src_i].provenance;
-            if !src_prov.edges.is_empty() || src_prov.has_any_obligations() {
+            let source_prov = &block_insts[src_i].provenance;
+            if !source_prov.edges.is_empty() || source_prov.has_any_obligations() {
                 return;
             }
-            if !src_prov.work.is_empty() {
+            if !source_prov.work.is_empty() {
                 if ((src_i + 1)..=cons_i)
                     .any(|between_index| is_work_motion_barrier(&block_insts[between_index]))
                     || settlements.iter().any(|&(blk, settlement_index)| {
@@ -2487,7 +2526,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     return;
                 }
                 let mut candidate = block_insts[cons_i].provenance.clone();
-                merge_provenance_into(&mut candidate, src_prov.clone());
+                merge_provenance_into(&mut candidate, source_prov.clone());
                 if !candidate.work_settles_only_claimed_sites() {
                     return;
                 }

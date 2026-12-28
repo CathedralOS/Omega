@@ -2,9 +2,9 @@
 // validation, and hex formatting.
 // 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/riscv64.rs`.
 
-use {backend_target}/target_profile.omg as tp;
-use {wire}/hashes/digest_encoder.omg as de;
-use publication/publication_and_identities.omg as pi;
+use {backend_target}/target_profile.omg;
+use {wire}/hashes/digest_encoder.omg;
+use publication/publication_and_identities.omg;
 
 public const RISCV64_OK: u8 = 0u8;
 public const RISCV64_ERR_ADMISSION: u8 = 1u8;
@@ -53,7 +53,7 @@ public machine riscv64_entry_instruction_valid(
 // Mirrors `executable_identity` in `native_artifact/riscv64.rs`.
 // Domain: "omega.linux-riscv64-static-elf.blake3.v1\0" (42 bytes).
 public machine riscv64_executable_identity(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     psi_manifest_identity: [u8; 32],
     entry_id: u64,
     provider_closure_digest: [u8; 32],
@@ -70,12 +70,12 @@ public machine riscv64_executable_identity(
         ((entry_id >> 48u64) & 255u64) as u8,
         ((entry_id >> 56u64) & 255u64) as u8
     ];
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_raw(encoder, @psi_manifest_identity[..]);
-    |de|::dde_raw(encoder, @entry_le[..]);
-    |de|::dde_raw(encoder, @provider_closure_digest[..]);
-    |de|::dde_bytes(encoder, elf_bytes);
-    |de|::dde_finish(encoder)
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_raw(encoder, @psi_manifest_identity[..]);
+    |digest_encoder|::dde_raw(encoder, @entry_le[..]);
+    |digest_encoder|::dde_raw(encoder, @provider_closure_digest[..]);
+    |digest_encoder|::dde_bytes(encoder, elf_bytes);
+    |digest_encoder|::dde_finish(encoder)
 }
 
 machine zero_digest(
@@ -91,7 +91,7 @@ machine zero_digest(
 // identity, zero linked component products, matching runtime provisions (when
 // present), and a complete 32-bit non-compressed entry instruction.
 public machine admit_riscv64_executable(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     is_linux_riscv64_profile: bool8,
     provider_psi_identity: [u8; 32],
     artifact_psi_identity: [u8; 32],
@@ -105,7 +105,10 @@ public machine admit_riscv64_executable(
     elf_bytes: @[u8]
 ) -> Riscv64AdmissionResult {
     let runtime_ok: bool8 = !has_runtime_provisions || (component_product_count == 0u64 && runtime_matches_image);
-    let outcome: Riscv64AdmissionResult = match !is_linux_riscv64_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) || !runtime_ok {
+    let outcome: Riscv64AdmissionResult = match !is_linux_riscv64_profile || !|publication_and_identities|::bytes32_eq(
+            provider_psi_identity,
+            artifact_psi_identity
+        ) || !runtime_ok {
         true -> Riscv64AdmissionResult {
                 status: RISCV64_ERR_ADMISSION,
                 identity: zero_digest(),
@@ -133,11 +136,12 @@ public machine admit_riscv64_executable(
 // RISC-V64 (EM_RISCV), entry point equals text address, and recomputed identity
 // matches the admitted digest.
 public machine validate_riscv64_executable(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     input: Riscv64ValidationInput,
     elf_bytes: @[u8]
 ) -> u8 {
-    let outcome: u8 = match !input.verified_ok || input.verified_arch != |tp|::ARCH_RISCV64 || input.verified_machine != ELF_MACHINE_RISCV || input.verified_entry_point != input.expected_text_address {
+    let outcome: u8 = match !input.verified_ok || input.verified_arch != |target_profile|::ARCH_RISCV64 || input.verified_machine != ELF_MACHINE_RISCV
+            || input.verified_entry_point != input.expected_text_address {
         true -> RISCV64_ERR_INVALID_IMAGE,
         false -> {
             let recomputed: [u8; 32] = riscv64_executable_identity(
@@ -147,7 +151,7 @@ public machine validate_riscv64_executable(
                 input.provider_closure_digest,
                 elf_bytes
             );
-            match |pi|::bytes32_eq(recomputed, input.expected_identity) {
+            match |publication_and_identities|::bytes32_eq(recomputed, input.expected_identity) {
                 true -> RISCV64_OK,
                 false -> RISCV64_ERR_IDENTITY_MISMATCH
             }
@@ -174,12 +178,12 @@ machine hex_nibble(
 public machine format_riscv64_identity_hex(
     identity: [u8; 32],
     out: @mutable [u8]
-) -> |pi|::EncodeResult {
-    let outcome: |pi|::EncodeResult = match out.length < 64u64 {
-        true -> |pi|::EncodeResult { ok: false, len: 0u64 },
+) -> |publication_and_identities|::EncodeResult {
+    let outcome: |publication_and_identities|::EncodeResult = match out.length < 64u64 {
+        true -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             encode_loop(identity, out, 0u64);
-            |pi|::EncodeResult { ok: true, len: 64u64 }
+            |publication_and_identities|::EncodeResult { ok: true, len: 64u64 }
         }
     };
     outcome

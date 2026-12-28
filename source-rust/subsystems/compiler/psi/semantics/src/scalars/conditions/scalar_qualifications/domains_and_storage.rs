@@ -175,10 +175,10 @@ pub fn field_qualifications(
 /// The whole-value scalar qualification set retained on an addressable primitive.
 pub fn primitive_qualifications(
     module: &TerminalModule,
-    ty: semantic_vocabulary::StructuralTypeId,
+    type_id: semantic_vocabulary::StructuralTypeId,
 ) -> ScalarQualificationSetId {
     let primitives = &module.types.scalar_qualifications.primitives;
-    sorted_index_by_u64_id(primitives, ty.get(), |row| row.structural_type.get())
+    sorted_index_by_u64_id(primitives, type_id.get(), |row| row.structural_type.get())
         .map(|index| &primitives[index])
         .map_or(ScalarQualificationSetId::ZERO, |row| {
             row.value_type.qualifications

@@ -267,11 +267,11 @@ machine slices_equal_loop(
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
     terminates by (argument_storages.length - argument_index)
 {
-    let src: u64 = pool_start + argument_index;
+    let source_index: u64 = pool_start + argument_index;
     let outcome: bool8 = match argument_storages.length >= 4u64 && argument_index <= argument_storages.length - 4u64 && storage_pool.length >= 4u64
-            && src <= storage_pool.length - 4u64 {
+            && source_index <= storage_pool.length - 4u64 {
         true ->
-            match equal_four(storage_pool, src, argument_storages, argument_index) {
+            match equal_four(storage_pool, source_index, argument_storages, argument_index) {
                 false -> false,
                 true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 4u64)
             },
@@ -279,7 +279,7 @@ machine slices_equal_loop(
             match argument_index < argument_storages.length {
                 false -> true,
                 true ->
-                    match storage_pool[src] == argument_storages[argument_index] {
+                    match storage_pool[source_index] == argument_storages[argument_index] {
                         false -> false,
                         true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
                     }
@@ -403,18 +403,18 @@ machine copy_arguments_to_pool_loop(
     ensures result <= storage_pool.length
     terminates by (argument_storages.length - argument_index)
 {
-    let dst: u64 = pool_start + argument_index;
+    let destination_index: u64 = pool_start + argument_index;
     let outcome: u64 = match argument_storages.length >= 4u64 && argument_index <= argument_storages.length - 4u64 && storage_pool.length >= 4u64
-            && dst <= storage_pool.length - 4u64 {
+            && destination_index <= storage_pool.length - 4u64 {
         true -> {
-            copy_four(storage_pool, dst, argument_storages, argument_index);
+            copy_four(storage_pool, destination_index, argument_storages, argument_index);
             copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 4u64)
         },
         false -> {
             match argument_index < argument_storages.length {
                 false -> (pool_start + argument_storages.length),
                 true -> {
-                    storage_pool[dst] = argument_storages[argument_index];
+                    storage_pool[destination_index] = argument_storages[argument_index];
                     copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
                 }
             }

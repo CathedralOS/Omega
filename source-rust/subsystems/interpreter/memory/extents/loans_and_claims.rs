@@ -483,16 +483,16 @@ pub(crate) mod activation_claims {
             lower_id: ActivationClaimId,
             upper_id: ActivationClaimId,
         ) -> Result<ActivationClaimId, ExtentDiagnostic> {
-            let len = self.live.len();
-            let (lower_position, upper_position) = if len >= 2
-                && self.live[len - 2].id == lower_id
-                && self.live[len - 1].id == upper_id
+            let live_count = self.live.len();
+            let (lower_position, upper_position) = if live_count >= 2
+                && self.live[live_count - 2].id == lower_id
+                && self.live[live_count - 1].id == upper_id
             {
-                (len - 2, len - 1)
+                (live_count - 2, live_count - 1)
             } else {
                 let lower_position = self.live_position(lower_id)?;
                 let upper_position = self.live_position(upper_id)?;
-                if lower_position + 2 != len || upper_position + 1 != len {
+                if lower_position + 2 != live_count || upper_position + 1 != live_count {
                     return Err(ExtentDiagnostic(
                         "claim children merge only as the two newest live claims".into(),
                     ));

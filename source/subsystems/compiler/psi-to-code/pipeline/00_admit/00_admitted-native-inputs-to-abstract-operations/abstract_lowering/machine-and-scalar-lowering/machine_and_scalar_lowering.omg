@@ -433,11 +433,11 @@ public machine classify_scalar_representation_view(
     source: ScalarCarrierDesc,
     target: ScalarCarrierDesc
 ) -> u8 {
-    let valid_float_bits_src: bool8 = source.bits == 32u32 || source.bits == 64u32;
-    let valid_float_bits_dst: bool8 = target.bits == 32u32 || target.bits == 64u32;
+    let valid_float_bits_source: bool8 = source.bits == 32u32 || source.bits == 64u32;
+    let valid_float_bits_destination: bool8 = target.bits == 32u32 || target.bits == 64u32;
     let outcome: u8 = match source.kind == SCALAR_CARRIER_IEEE_FLOAT && target.kind == SCALAR_CARRIER_INTEGER {
         true -> {
-            match !target.is_address && valid_float_bits_src && target.bits == source.bits {
+            match !target.is_address && valid_float_bits_source && target.bits == source.bits {
                 true -> VIEW_PAIR_FLOAT_BITS,
                 false -> VIEW_PAIR_INVALID
             }
@@ -445,7 +445,7 @@ public machine classify_scalar_representation_view(
         false -> {
             match source.kind == SCALAR_CARRIER_INTEGER && target.kind == SCALAR_CARRIER_IEEE_FLOAT {
                 true -> {
-                    match !source.is_address && valid_float_bits_dst && source.bits == target.bits {
+                    match !source.is_address && valid_float_bits_destination && source.bits == target.bits {
                         true -> VIEW_PAIR_BITS_FLOAT,
                         false -> VIEW_PAIR_INVALID
                     }

@@ -493,23 +493,23 @@ machine run_lpt_step(
                     let s_idx: u64 = find_outcome_spec_step(specs, job.machine_id, 0u64);
                     match s_idx < specs.length {
                         true -> {
-                            let sp: JobOutcomeSpec = specs[s_idx];
-                            let status: u64 = match sp.will_refuse {
+                            let job_outcome_specification: JobOutcomeSpec = specs[s_idx];
+                            let status: u64 = match job_outcome_specification.will_refuse {
                                 true -> STATUS_REFUSED,
                                 false -> STATUS_OK
                             };
-                            let next_first: u64 = match sp.will_refuse && job.machine_id < first_failure_id {
+                            let next_first: u64 = match job_outcome_specification.will_refuse && job.machine_id < first_failure_id {
                                 true -> job.machine_id,
                                 false -> first_failure_id
                             };
                             out_verdicts[index] = BatchVerdictRow {
                                 machine_id: job.machine_id,
                                 status: status,
-                                refusal_code: match sp.will_refuse {
-                                    true -> sp.refusal_code,
+                                refusal_code: match job_outcome_specification.will_refuse {
+                                    true -> job_outcome_specification.refusal_code,
                                     false -> REFUSAL_NONE
                                 },
-                                search_steps: sp.search_steps
+                                search_steps: job_outcome_specification.search_steps
                             };
                             run_lpt_step(scheduled, byte_length, index + 1u64, specs, next_first, out_verdicts, sat_add_u64(executed, 1u64), skipped)
                         },
@@ -739,10 +739,10 @@ machine attach_carried_step(
         false -> visits,
         true -> {
             let offer: CarriedOfferRow = carried[index];
-            let mid: u64 = offer.specialization_machine_id;
-            match mid > 0u64 && mid - 1u64 < machine_count && mid - 1u64 < out_inputs.length {
+            let machine_id: u64 = offer.specialization_machine_id;
+            match machine_id > 0u64 && machine_id - 1u64 < machine_count && machine_id - 1u64 < out_inputs.length {
                 true -> {
-                    let position: u64 = mid - 1u64;
+                    let position: u64 = machine_id - 1u64;
                     match !out_inputs[position].has_carried {
                         true -> {
                             out_inputs[position].has_carried = true;
@@ -766,11 +766,11 @@ public machine prepare_machine_inputs(
     carried: @[CarriedOfferRow],
     out_inputs: @mutable [MachineInputRow]
 ) -> PreparedInputsSummary {
-    let init_len: u64 = init_machine_inputs_step(out_inputs, machine_count, 0u64);
-    let second_value: u64 = attach_sources_step(sources, 0u64, out_inputs, init_len, init_len);
-    let third_value: u64 = attach_requirements_step(requirements, 0u64, out_inputs, init_len, second_value);
-    let v3: u64 = attach_carried_step(carried, 0u64, out_inputs, init_len, third_value);
-    PreparedInputsSummary { machines_len: init_len, association_visits: v3 }
+    let initializer_length: u64 = init_machine_inputs_step(out_inputs, machine_count, 0u64);
+    let second_value: u64 = attach_sources_step(sources, 0u64, out_inputs, initializer_length, initializer_length);
+    let third_value: u64 = attach_requirements_step(requirements, 0u64, out_inputs, initializer_length, second_value);
+    let v3: u64 = attach_carried_step(carried, 0u64, out_inputs, initializer_length, third_value);
+    PreparedInputsSummary { machines_len: initializer_length, association_visits: v3 }
 }
 
 public machine lookup_machine_input(

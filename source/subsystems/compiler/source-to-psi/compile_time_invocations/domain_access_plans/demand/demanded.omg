@@ -585,10 +585,10 @@ public machine is_access_vocabulary_call(
             match meta_index >= symbol_metas.length {
                 true -> false,
                 false -> {
-                    let meta: SymbolMeta = symbol_metas[meta_index];
-                    let vocab_match: bool8 = meta.core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
-                        || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || meta.core_vocabulary == |reflection|::CORE_VOCAB_RUN;
-                    let intrinsic_match: bool8 = meta.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || meta.sealed_intrinsic == SEALED_INTRINSIC_COMPILER_PRIMITIVE;
+                    let metadata: SymbolMeta = symbol_metas[meta_index];
+                    let vocab_match: bool8 = metadata.core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY || metadata.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
+                        || metadata.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || metadata.core_vocabulary == |reflection|::CORE_VOCAB_RUN;
+                    let intrinsic_match: bool8 = metadata.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || metadata.sealed_intrinsic == SEALED_INTRINSIC_COMPILER_PRIMITIVE;
                     vocab_match || intrinsic_match
                 }
             }
@@ -867,7 +867,7 @@ public machine demanded_policy_domains(
     |demand_storage|::zero_bool_slice_loop(visited_dep_rows, 0u64);
     mutable epoch_counter: u32 = 0u32;
     mutable zero_epoch_counter: u32 = 0u32;
-    mutable seen_expr_epoch_counter: u32 = 0u32;
+    mutable seen_expression_epoch_counter: u32 = 0u32;
     let admission: |live_candidates|::CandidateAdmission = |live_candidates|::admit_live_candidates_loop(
         symbol_metas,
         type_nodes,
@@ -889,7 +889,7 @@ public machine demanded_policy_domains(
         false -> {
             |live_candidates|::sort_candidate_index_heapsort(candidate_index, candidate_count);
             mutable pending_count: u64 = 0u64;
-            let meta_stack_len: u64 = |boundary_bindings|::push_symbol_slice_to_stack_loop(
+            let metadata_stack_length: u64 = |boundary_bindings|::push_symbol_slice_to_stack_loop(
                 declaration_metadata,
                 0u64,
                 declaration_metadata.length,
@@ -909,7 +909,7 @@ public machine demanded_policy_domains(
                 live_root_domain_handles,
                 domain_relation_symbols,
                 scratch_metadata_stack,
-                meta_stack_len,
+                metadata_stack_length,
                 scratch_metadata_seen,
                 0u64,
                 candidates,
@@ -1054,7 +1054,7 @@ public machine demanded_policy_domains(
                                         @mutable seen_unindexed_count,
                                         scratch_locals,
                                         seen_expr_epochs,
-                                        @mutable seen_expr_epoch_counter,
+                                        @mutable seen_expression_epoch_counter,
                                         scratch_worklist,
                                         candidates,
                                         candidate_index,

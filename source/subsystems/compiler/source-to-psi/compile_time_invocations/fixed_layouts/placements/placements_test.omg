@@ -1,4 +1,4 @@
-use placements.omg as pl;
+use placements.omg;
 
 public trait CompileTimeFixedLayoutsPlacementsTests {
     machine run()
@@ -23,22 +23,22 @@ public machine test_executed_sites_matching_and_refusals()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
     crashes? Trap
 {
-    let emitted: [|pl|::EmittedCallRow; 3] = [
-        |pl|::EmittedCallRow {
+    let emitted: [|placements|::EmittedCallRow; 3] = [
+        |placements|::EmittedCallRow {
             caller: 2u64,
             site: 10u64,
             callee: 50u64,
             callee_symbol: 900u64,
             is_private_callback: true
         },
-        |pl|::EmittedCallRow {
+        |placements|::EmittedCallRow {
             caller: 1u64,
             site: 3u64,
             callee: 99u64,
             callee_symbol: 123u64,
             is_private_callback: false
         },
-        |pl|::EmittedCallRow {
+        |placements|::EmittedCallRow {
             caller: 1u64,
             site: 5u64,
             callee: 50u64,
@@ -46,15 +46,15 @@ public machine test_executed_sites_matching_and_refusals()
             is_private_callback: true
         }
     ];
-    let src_ok: [|pl|::SourceCallRow; 2] = [
-        |pl|::SourceCallRow {
+    let source_valid: [|placements|::SourceCallRow; 2] = [
+        |placements|::SourceCallRow {
             caller: 2u64,
             site: 10u64,
             target_parent_symbol: 900u64,
             is_sealed_private_decl: true,
             slot_symbol: 77u64
         },
-        |pl|::SourceCallRow {
+        |placements|::SourceCallRow {
             caller: 1u64,
             site: 5u64,
             target_parent_symbol: 900u64,
@@ -62,33 +62,53 @@ public machine test_executed_sites_matching_and_refusals()
             slot_symbol: 78u64
         }
     ];
-    mutable sites: [|pl|::MatchedSiteRow; 4];
-    mutable filtered: [|pl|::EmittedCallRow; 3];
-    let mo: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[..], @mutable filtered[..], @mutable sites[..]);
-    require_true(mo.error == |pl|::CALLBACK_OK && mo.site_count == 2u64);
+    mutable sites: [|placements|::MatchedSiteRow; 4];
+    mutable filtered: [|placements|::EmittedCallRow; 3];
+    let match_sites_outcome: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
+        @emitted[..],
+        @source_valid[..],
+        @mutable filtered[..],
+        @mutable sites[..]
+    );
+    require_true(match_sites_outcome.error == |placements|::CALLBACK_OK && match_sites_outcome.site_count == 2u64);
     require_true(sites[0u64].caller == 1u64 && sites[0u64].site == 5u64 && sites[0u64].slot_symbol == 78u64);
     require_true(sites[1u64].caller == 2u64 && sites[1u64].site == 10u64 && sites[1u64].slot_symbol == 77u64);
 
     // Missing source declaration for an emitted private placement is refused.
-    let mo_miss: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[0u64..1u64], @mutable filtered[..], @mutable sites[..]);
-    require_true(mo_miss.error == |pl|::CALLBACK_ERR_MISSING_SLOT_DECL);
+    let mo_miss: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
+        @emitted[..],
+        @source_valid[0u64..1u64],
+        @mutable filtered[..],
+        @mutable sites[..]
+    );
+    require_true(mo_miss.error == |placements|::CALLBACK_ERR_MISSING_SLOT_DECL);
 
     // Duplicate site in source calls is refused.
-    let src_dup: [|pl|::SourceCallRow; 2] = [src_ok[0u64], src_ok[0u64]];
-    let mo_dup: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_dup[..], @mutable filtered[..], @mutable sites[..]);
-    require_true(mo_dup.error == |pl|::CALLBACK_ERR_DUPLICATE_SITE);
+    let source_duplicate: [|placements|::SourceCallRow; 2] = [source_valid[0u64], source_valid[0u64]];
+    let mo_dup: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
+        @emitted[..],
+        @source_duplicate[..],
+        @mutable filtered[..],
+        @mutable sites[..]
+    );
+    require_true(mo_dup.error == |placements|::CALLBACK_ERR_DUPLICATE_SITE);
 
     // Wrong callee symbol is refused.
-    let src_wrong: [|pl|::SourceCallRow; 1] = [|pl|::SourceCallRow { caller: 2u64, site: 10u64, target_parent_symbol: 901u64, is_sealed_private_decl: true, slot_symbol: 77u64 }];
-    let mo_wrong: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_wrong[..], @mutable filtered[..], @mutable sites[..]);
-    require_true(mo_wrong.error == |pl|::CALLBACK_ERR_WRONG_CALLEE);
+    let source_wrong: [|placements|::SourceCallRow; 1] = [|placements|::SourceCallRow { caller: 2u64, site: 10u64, target_parent_symbol: 901u64, is_sealed_private_decl: true, slot_symbol: 77u64 }];
+    let mo_wrong: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
+        @emitted[..],
+        @source_wrong[..],
+        @mutable filtered[..],
+        @mutable sites[..]
+    );
+    require_true(mo_wrong.error == |placements|::CALLBACK_ERR_WRONG_CALLEE);
 }
 
 public machine test_decode_close_and_bit_span_validation()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
     crashes? Trap
 {
-    let at_raw: |pl|::RawFieldPlanInput = |pl|::RawFieldPlanInput {
+    let at_raw: |placements|::RawFieldPlanInput = |placements|::RawFieldPlanInput {
         is_int_offset: true,
         variant_kind: 0u8,
         payload_len: 0u64,
@@ -98,12 +118,12 @@ public machine test_decode_close_and_bit_span_validation()
         v3: 0i64,
         v4: 0i64
     };
-    let d_at: |pl|::DecodePlanOutcome = |pl|::decode_field_plan(at_raw);
-    require_true(d_at.error == |pl|::CALLBACK_OK && d_at.plan.kind == |pl|::PLAN_KIND_AT && d_at.plan.offset_or_container == 16u64);
+    let d_at: |placements|::DecodePlanOutcome = |placements|::decode_field_plan(at_raw);
+    require_true(d_at.error == |placements|::CALLBACK_OK && d_at.plan.kind == |placements|::PLAN_KIND_AT && d_at.plan.offset_or_container == 16u64);
 
-    let bits_raw: |pl|::RawFieldPlanInput = |pl|::RawFieldPlanInput {
+    let bits_raw: |placements|::RawFieldPlanInput = |placements|::RawFieldPlanInput {
         is_int_offset: false,
-        variant_kind: |pl|::PLAN_KIND_BITS,
+        variant_kind: |placements|::PLAN_KIND_BITS,
         payload_len: 5u64,
         v0: 8i64,
         v1: 32i64,
@@ -111,12 +131,12 @@ public machine test_decode_close_and_bit_span_validation()
         v3: 0i64,
         v4: 8i64
     };
-    let d_bits: |pl|::DecodePlanOutcome = |pl|::decode_field_plan(bits_raw);
-    require_true(d_bits.error == |pl|::CALLBACK_OK && d_bits.plan.kind == |pl|::PLAN_KIND_BITS && d_bits.plan.width == 8u64);
+    let d_bits: |placements|::DecodePlanOutcome = |placements|::decode_field_plan(bits_raw);
+    require_true(d_bits.error == |placements|::CALLBACK_OK && d_bits.plan.kind == |placements|::PLAN_KIND_BITS && d_bits.plan.width == 8u64);
 
-    let bad_raw: |pl|::RawFieldPlanInput = |pl|::RawFieldPlanInput {
+    let bad_raw: |placements|::RawFieldPlanInput = |placements|::RawFieldPlanInput {
         is_int_offset: false,
-        variant_kind: |pl|::PLAN_KIND_BITS,
+        variant_kind: |placements|::PLAN_KIND_BITS,
         payload_len: 3u64,
         v0: 0i64,
         v1: 0i64,
@@ -124,19 +144,19 @@ public machine test_decode_close_and_bit_span_validation()
         v3: 0i64,
         v4: 0i64
     };
-    require_true(|pl|::decode_field_plan(bad_raw).error == |pl|::CALLBACK_ERR_BAD_FIELD_PLAN);
+    require_true(|placements|::decode_field_plan(bad_raw).error == |placements|::CALLBACK_ERR_BAD_FIELD_PLAN);
 
     // Receipt grouping sorts by slot symbol and sorts each slot's plans canonically.
-    let p_at24: |pl|::FieldLayoutPlan = |pl|::FieldLayoutPlan {
-        kind: |pl|::PLAN_KIND_AT,
+    let p_at24: |placements|::FieldLayoutPlan = |placements|::FieldLayoutPlan {
+        kind: |placements|::PLAN_KIND_AT,
         offset_or_container: 24u64,
         container_width: 0u64,
         destination_lsb: 0u64,
         source_lsb: 0u64,
         width: 0u64
     };
-    let receipts: [|pl|::ReceiptRow; 3] = [
-        |pl|::ReceiptRow {
+    let receipts: [|placements|::ReceiptRow; 3] = [
+        |placements|::ReceiptRow {
             slot_symbol: 20u64,
             slot_generation: 1u64,
             layout_identity: 100u64,
@@ -144,7 +164,7 @@ public machine test_decode_close_and_bit_span_validation()
             has_closed_override: false,
             plan: p_at24
         },
-        |pl|::ReceiptRow {
+        |placements|::ReceiptRow {
             slot_symbol: 10u64,
             slot_generation: 1u64,
             layout_identity: 100u64,
@@ -152,7 +172,7 @@ public machine test_decode_close_and_bit_span_validation()
             has_closed_override: false,
             plan: d_bits.plan
         },
-        |pl|::ReceiptRow {
+        |placements|::ReceiptRow {
             slot_symbol: 20u64,
             slot_generation: 1u64,
             layout_identity: 100u64,
@@ -161,10 +181,10 @@ public machine test_decode_close_and_bit_span_validation()
             plan: d_at.plan
         }
     ];
-    mutable groups: [|pl|::ClosedSlotGroup; 4];
-    mutable plans: [|pl|::FieldLayoutPlan; 4];
-    mutable sorted: [|pl|::ReceiptRow; 3];
-    let cl: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
+    mutable groups: [|placements|::ClosedSlotGroup; 4];
+    mutable plans: [|placements|::FieldLayoutPlan; 4];
+    mutable sorted: [|placements|::ReceiptRow; 3];
+    let close_receipts_outcome: |placements|::CloseReceiptsOutcome = |placements|::group_and_close_receipts(
         @receipts[..],
         100u64,
         200u64,
@@ -172,23 +192,23 @@ public machine test_decode_close_and_bit_span_validation()
         @mutable groups[..],
         @mutable plans[..]
     );
-    require_true(cl.error == |pl|::CALLBACK_OK && cl.group_count == 2u64 && cl.plan_count == 3u64);
+    require_true(close_receipts_outcome.error == |placements|::CALLBACK_OK && close_receipts_outcome.group_count == 2u64 && close_receipts_outcome.plan_count == 3u64);
     require_true(groups[0u64].slot_symbol == 10u64 && groups[0u64].plan_len == 1u64);
     require_true(groups[1u64].slot_symbol == 20u64 && groups[1u64].plan_len == 2u64);
     require_true(plans[1u64].offset_or_container == 16u64 && plans[2u64].offset_or_container == 24u64);
 
     // Container bounds & disjointness check.
-    require_true(|pl|::validate_bit_fragment_container(8u64, 32u64, 8u64, 16u64) == |pl|::CALLBACK_OK);
-    require_true(|pl|::validate_bit_fragment_container(14u64, 32u64, 8u64, 16u64) == |pl|::CALLBACK_ERR_BAD_CONTAINER);
+    require_true(|placements|::validate_bit_fragment_container(8u64, 32u64, 8u64, 16u64) == |placements|::CALLBACK_OK);
+    require_true(|placements|::validate_bit_fragment_container(14u64, 32u64, 8u64, 16u64) == |placements|::CALLBACK_ERR_BAD_CONTAINER);
 
-    mutable spans: [|pl|::BitSpanRow; 3] = [
-        |pl|::BitSpanRow { start_bit: 64u64, end_bit: 96u64 },
-        |pl|::BitSpanRow { start_bit: 0u64, end_bit: 32u64 },
-        |pl|::BitSpanRow { start_bit: 32u64, end_bit: 64u64 }
+    mutable spans: [|placements|::BitSpanRow; 3] = [
+        |placements|::BitSpanRow { start_bit: 64u64, end_bit: 96u64 },
+        |placements|::BitSpanRow { start_bit: 0u64, end_bit: 32u64 },
+        |placements|::BitSpanRow { start_bit: 32u64, end_bit: 64u64 }
     ];
-    require_true(|pl|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |pl|::CALLBACK_OK);
-    spans[1u64] = |pl|::BitSpanRow { start_bit: 31u64, end_bit: 64u64 };
-    require_true(|pl|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |pl|::CALLBACK_ERR_COLLISION);
+    require_true(|placements|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |placements|::CALLBACK_OK);
+    spans[1u64] = |placements|::BitSpanRow { start_bit: 31u64, end_bit: 64u64 };
+    require_true(|placements|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |placements|::CALLBACK_ERR_COLLISION);
 }
 
 public machine test_reverse_order_sites_and_receipts_with_short_scratch()
@@ -196,39 +216,39 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
     crashes? Trap
 {
     // 80 emitted private placement callbacks in reverse order.
-    mutable emitted: [|pl|::EmittedCallRow; 80];
-    mutable source_calls: [|pl|::SourceCallRow; 80];
+    mutable emitted: [|placements|::EmittedCallRow; 80];
+    mutable source_calls: [|placements|::SourceCallRow; 80];
     fill_80_callback_sites(0u64, @mutable emitted[..], @mutable source_calls[..]);
 
-    mutable filtered_scratch: [|pl|::EmittedCallRow; 80];
-    mutable matched_sites: [|pl|::MatchedSiteRow; 80];
-    let matched: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(
+    mutable filtered_scratch: [|placements|::EmittedCallRow; 80];
+    mutable matched_sites: [|placements|::MatchedSiteRow; 80];
+    let matched: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
         @emitted[..],
         @source_calls[..],
         @mutable filtered_scratch[..],
         @mutable matched_sites[..]
     );
-    require_true(matched.error == |pl|::CALLBACK_OK && matched.site_count == 80u64);
+    require_true(matched.error == |placements|::CALLBACK_OK && matched.site_count == 80u64);
     require_true(matched_sites[0u64].caller == 1u64 && matched_sites[0u64].site == 10u64 && matched_sites[0u64].slot_symbol == 500u64);
     require_true(matched_sites[79u64].caller == 80u64 && matched_sites[79u64].site == 89u64 && matched_sites[79u64].slot_symbol == 579u64);
 
     // Negative twin: undersized filtered scratch slice fails closed with CALLBACK_ERR_CAPACITY.
-    let small_filtered: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(
+    let small_filtered: |placements|::MatchSitesOutcome = |placements|::match_executed_sites(
         @emitted[..],
         @source_calls[..],
         @mutable filtered_scratch[0u64..64u64],
         @mutable matched_sites[..]
     );
-    require_true(small_filtered.error == |pl|::CALLBACK_ERR_CAPACITY && small_filtered.site_count == 0u64);
+    require_true(small_filtered.error == |placements|::CALLBACK_ERR_CAPACITY && small_filtered.site_count == 0u64);
 
     // 80 placement receipts across 40 slots (2 plans per slot, reverse order).
-    mutable receipts: [|pl|::ReceiptRow; 80];
+    mutable receipts: [|placements|::ReceiptRow; 80];
     fill_80_receipts(0u64, @mutable receipts[..]);
 
-    mutable sorted_scratch: [|pl|::ReceiptRow; 80];
-    mutable closed_groups: [|pl|::ClosedSlotGroup; 40];
-    mutable closed_plans: [|pl|::FieldLayoutPlan; 80];
-    let closed: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
+    mutable sorted_scratch: [|placements|::ReceiptRow; 80];
+    mutable closed_groups: [|placements|::ClosedSlotGroup; 40];
+    mutable closed_plans: [|placements|::FieldLayoutPlan; 80];
+    let closed: |placements|::CloseReceiptsOutcome = |placements|::group_and_close_receipts(
         @receipts[..],
         100u64,
         200u64,
@@ -236,14 +256,14 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
         @mutable closed_groups[..],
         @mutable closed_plans[..]
     );
-    require_true(closed.error == |pl|::CALLBACK_OK && closed.group_count == 40u64 && closed.plan_count == 80u64);
+    require_true(closed.error == |placements|::CALLBACK_OK && closed.group_count == 40u64 && closed.plan_count == 80u64);
     require_true(closed_groups[0u64].slot_symbol == 1000u64 && closed_groups[0u64].plan_start == 0u64 && closed_groups[0u64].plan_len == 2u64);
     require_true(closed_groups[39u64].slot_symbol == 1039u64 && closed_groups[39u64].plan_start == 78u64 && closed_groups[39u64].plan_len == 2u64);
     require_true(closed_plans[0u64].offset_or_container == 0u64 && closed_plans[1u64].offset_or_container == 4u64);
     require_true(closed_plans[78u64].offset_or_container == 312u64 && closed_plans[79u64].offset_or_container == 316u64);
 
     // Negative twin: undersized receipt sort scratch slice fails closed with CALLBACK_ERR_CAPACITY.
-    let small_sorted: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
+    let small_sorted: |placements|::CloseReceiptsOutcome = |placements|::group_and_close_receipts(
         @receipts[..],
         100u64,
         200u64,
@@ -251,12 +271,12 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
         @mutable closed_groups[..],
         @mutable closed_plans[..]
     );
-    require_true(small_sorted.error == |pl|::CALLBACK_ERR_CAPACITY && small_sorted.group_count == 0u64 && small_sorted.plan_count == 0u64);
+    require_true(small_sorted.error == |placements|::CALLBACK_ERR_CAPACITY && small_sorted.group_count == 0u64 && small_sorted.plan_count == 0u64);
 
     machine fill_80_callback_sites(
         site_index: u64,
-        dest_emitted: @mutable [|pl|::EmittedCallRow],
-        dest_sources: @mutable [|pl|::SourceCallRow]
+        dest_emitted: @mutable [|placements|::EmittedCallRow],
+        dest_sources: @mutable [|placements|::SourceCallRow]
     )
         reaches none
         requires dest_emitted.length == 80u64
@@ -268,14 +288,14 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
             false -> {},
             true -> {
                 let reverse_rank: u64 = 79u64 - site_index;
-                dest_emitted[site_index] = |pl|::EmittedCallRow {
+                dest_emitted[site_index] = |placements|::EmittedCallRow {
                     caller: 1u64 + reverse_rank,
                     site: 10u64 + reverse_rank,
                     callee: 50u64,
                     callee_symbol: 900u64,
                     is_private_callback: true
                 };
-                dest_sources[site_index] = |pl|::SourceCallRow {
+                dest_sources[site_index] = |placements|::SourceCallRow {
                     caller: 1u64 + reverse_rank,
                     site: 10u64 + reverse_rank,
                     target_parent_symbol: 900u64,
@@ -289,7 +309,7 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
 
     machine fill_80_receipts(
         slot_index: u64,
-        dest_receipts: @mutable [|pl|::ReceiptRow]
+        dest_receipts: @mutable [|placements|::ReceiptRow]
     )
         reaches none
         requires dest_receipts.length == 80u64
@@ -303,14 +323,14 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
                 let pair_base: u64 = slot_index * 2u64;
                 let higher_offset: u64 = reverse_slot * 8u64 + 4u64;
                 let lower_offset: u64 = reverse_slot * 8u64;
-                dest_receipts[pair_base] = |pl|::ReceiptRow {
+                dest_receipts[pair_base] = |placements|::ReceiptRow {
                     slot_symbol: 1000u64 + reverse_slot,
                     slot_generation: 1u64,
                     layout_identity: 100u64,
                     semantic_identity: 200u64,
                     has_closed_override: false,
-                    plan: |pl|::FieldLayoutPlan {
-                        kind: |pl|::PLAN_KIND_AT,
+                    plan: |placements|::FieldLayoutPlan {
+                        kind: |placements|::PLAN_KIND_AT,
                         offset_or_container: higher_offset,
                         container_width: 0u64,
                         destination_lsb: 0u64,
@@ -318,14 +338,14 @@ public machine test_reverse_order_sites_and_receipts_with_short_scratch()
                         width: 0u64
                     }
                 };
-                dest_receipts[pair_base + 1u64] = |pl|::ReceiptRow {
+                dest_receipts[pair_base + 1u64] = |placements|::ReceiptRow {
                     slot_symbol: 1000u64 + reverse_slot,
                     slot_generation: 1u64,
                     layout_identity: 100u64,
                     semantic_identity: 200u64,
                     has_closed_override: false,
-                    plan: |pl|::FieldLayoutPlan {
-                        kind: |pl|::PLAN_KIND_AT,
+                    plan: |placements|::FieldLayoutPlan {
+                        kind: |placements|::PLAN_KIND_AT,
                         offset_or_container: lower_offset,
                         container_width: 0u64,
                         destination_lsb: 0u64,

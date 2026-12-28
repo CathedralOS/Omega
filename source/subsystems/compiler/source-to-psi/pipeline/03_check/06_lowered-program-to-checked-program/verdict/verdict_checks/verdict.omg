@@ -217,21 +217,27 @@ machine filter_restated_summary_step(
                 first_machine: first_machine
             },
         true -> {
-            let cand: UnprovedObligation = unproved[index];
-            let drop_it: bool8 = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
+            let candidate: UnprovedObligation = unproved[index];
+            let drop_it: bool8 = candidate.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(
+                unproved,
+                count,
+                candidate.machine,
+                candidate.source_obligation,
+                0u64
+            );
             match drop_it {
                 true -> filter_restated_summary_step(unproved, count, index + 1u64, out, total_kept, written, all_inc, has_first, first_machine),
                 false -> {
                     let next_written: u64 = match written < out.length {
                         true -> {
-                            out[written] = cand;
+                            out[written] = candidate;
                             written + 1u64
                         },
                         false -> written
                     };
                     let next_first_machine: u64 = match has_first {
                         true -> first_machine,
-                        false -> cand.machine
+                        false -> candidate.machine
                     };
                     filter_restated_summary_step(
                         unproved,
@@ -240,7 +246,7 @@ machine filter_restated_summary_step(
                         out,
                         total_kept + 1u64,
                         next_written,
-                        all_inc && cand.is_incomplete,
+                        all_inc && candidate.is_incomplete,
                         true,
                         next_first_machine
                     )
@@ -275,19 +281,19 @@ machine copy_unproved_summary_step(
                 first_machine: first_machine
             },
         true -> {
-            let cand: UnprovedObligation = unproved[index];
+            let candidate: UnprovedObligation = unproved[index];
             let next_written: u64 = match written < out.length {
                 true -> {
-                    out[written] = cand;
+                    out[written] = candidate;
                     written + 1u64
                 },
                 false -> written
             };
             let next_first_machine: u64 = match has_first {
                 true -> first_machine,
-                false -> cand.machine
+                false -> candidate.machine
             };
-            copy_unproved_summary_step(unproved, count, index + 1u64, out, next_written, all_inc && cand.is_incomplete, true, next_first_machine)
+            copy_unproved_summary_step(unproved, count, index + 1u64, out, next_written, all_inc && candidate.is_incomplete, true, next_first_machine)
         }
     };
     outcome

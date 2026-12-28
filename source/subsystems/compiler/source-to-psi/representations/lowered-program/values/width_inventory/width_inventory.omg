@@ -85,20 +85,20 @@ public machine lookup_width_type(
                 match half < byte_length && half <= haystack.length - lo {
                     false -> haystack.length,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let value: u64 = haystack[mid];
+                        let midpoint: u64 = lo + half;
+                        let value: u64 = haystack[midpoint];
                         match value == needle {
-                            true -> mid,
+                            true -> midpoint,
                             false ->
                                 match value < needle {
                                     true ->
                                         match remaining >= 1u64 {
                                             false -> haystack.length,
                                             true -> {
-                                                let right_lo: u64 = mid + 1u64;
-                                                let right_len: u64 = remaining - 1u64;
-                                                match right_lo <= haystack.length && right_len <= haystack.length - right_lo {
-                                                    true -> binary_search_u64(haystack, needle, right_lo, right_len),
+                                                let right_lo: u64 = midpoint + 1u64;
+                                                let right_length: u64 = remaining - 1u64;
+                                                match right_lo <= haystack.length && right_length <= haystack.length - right_lo {
+                                                    true -> binary_search_u64(haystack, needle, right_lo, right_length),
                                                     false -> haystack.length
                                                 }
                                             }
@@ -124,9 +124,9 @@ public machine lookup_width_type(
         let outcome: CatalogLookup = match position < cat.length {
             true -> CatalogLookup { kind: LOOKUP_CATALOG, index: position },
             false -> {
-                let ref_pos: u64 = binary_search_u64(refs, id, 0u64, refs.length);
-                match ref_pos < refs.length {
-                    true -> CatalogLookup { kind: LOOKUP_REFERENT, index: ref_pos },
+                let reference_position: u64 = binary_search_u64(refs, id, 0u64, refs.length);
+                match reference_position < refs.length {
+                    true -> CatalogLookup { kind: LOOKUP_REFERENT, index: reference_position },
                     false -> CatalogLookup { kind: LOOKUP_MISSING, index: 0u64 }
                 }
             }

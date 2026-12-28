@@ -503,11 +503,11 @@ machine str_eq(
 
 machine copy_lit(
     lit: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match |slice_ops|::copy_bytes_range(lit, out, 0u64, 0u64, lit.length) {
+    let outcome: u64 = match |slice_ops|::copy_bytes_range(lit, output_bytes, 0u64, 0u64, lit.length) {
         true -> lit.length,
         false -> 0u64
     };
@@ -551,12 +551,12 @@ public machine atom_is_builtin_type_spelling(
         requires name.length > 0u64
         reaches none
     {
-        let b0: u8 = name[0];
-        let is_int_fam: bool8 = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
+        let name_byte_0: u8 = name[0];
+        let is_int_fam: bool8 = (name_byte_0 == 105u8 || name_byte_0 == 117u8) && all_ascii_digits(name, 1u64);
         let outcome: bool8 = match is_int_fam {
             true -> true,
             false ->
-                match b0 {
+                match name_byte_0 {
                     97u8 -> str_eq(name, "address"),
                     98u8 -> name.length >= 4u64 && str_eq(@name[..4u64], "bool") && all_ascii_digits(name, 4u64),
                     102u8 -> str_eq(name, "f32") || str_eq(name, "f64"),
@@ -588,37 +588,37 @@ public machine atom_is_builtin_type_spelling(
 
 public machine atom_identity(
     atom: BuiltinTypeAtom,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
     reaches none
 {
     let outcome: u64 = match atom.tag {
-        0u8 -> copy_lit("bool", out),
-        1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
-        2u8 -> copy_lit("address", out),
-        3u8 -> copy_lit("f32", out),
-        4u8 -> copy_lit("f64", out),
-        5u8 -> copy_lit("slice", out),
-        6u8 -> copy_lit("syscall-result", out),
-        7u8 -> copy_lit("terminal", out),
-        8u8 -> copy_lit("uint", out),
-        9u8 -> copy_lit("int", out),
-        10u8 -> copy_lit("atomic-bool", out),
-        11u8 -> copy_lit("atomic-i8", out),
-        12u8 -> copy_lit("atomic-i16", out),
-        13u8 -> copy_lit("atomic-i32", out),
-        14u8 -> copy_lit("atomic-i64", out),
-        15u8 -> copy_lit("atomic-u8", out),
-        16u8 -> copy_lit("atomic-u16", out),
-        17u8 -> copy_lit("atomic-u32", out),
-        18u8 -> copy_lit("atomic-u64", out),
-        19u8 -> copy_lit("atomic", out),
+        0u8 -> copy_lit("bool", output_bytes),
+        1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, output_bytes),
+        2u8 -> copy_lit("address", output_bytes),
+        3u8 -> copy_lit("f32", output_bytes),
+        4u8 -> copy_lit("f64", output_bytes),
+        5u8 -> copy_lit("slice", output_bytes),
+        6u8 -> copy_lit("syscall-result", output_bytes),
+        7u8 -> copy_lit("terminal", output_bytes),
+        8u8 -> copy_lit("uint", output_bytes),
+        9u8 -> copy_lit("int", output_bytes),
+        10u8 -> copy_lit("atomic-bool", output_bytes),
+        11u8 -> copy_lit("atomic-i8", output_bytes),
+        12u8 -> copy_lit("atomic-i16", output_bytes),
+        13u8 -> copy_lit("atomic-i32", output_bytes),
+        14u8 -> copy_lit("atomic-i64", output_bytes),
+        15u8 -> copy_lit("atomic-u8", output_bytes),
+        16u8 -> copy_lit("atomic-u16", output_bytes),
+        17u8 -> copy_lit("atomic-u32", output_bytes),
+        18u8 -> copy_lit("atomic-u64", output_bytes),
+        19u8 -> copy_lit("atomic", output_bytes),
         20u8 ->
             match atom.int_signed {
-                true -> copy_lit("i", out),
-                false -> copy_lit("u", out)
+                true -> copy_lit("i", output_bytes),
+                false -> copy_lit("u", output_bytes)
             },
-        21u8 -> copy_lit("atomic-u128", out),
+        21u8 -> copy_lit("atomic-u128", output_bytes),
         _ -> 0u64
     };
     outcome
@@ -626,37 +626,37 @@ public machine atom_identity(
 
 public machine atom_symbol_name(
     atom: BuiltinTypeAtom,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
     reaches none
 {
     let outcome: u64 = match atom.tag {
-        0u8 -> copy_lit("bool", out),
-        1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
-        2u8 -> copy_lit("address", out),
-        3u8 -> copy_lit("f32", out),
-        4u8 -> copy_lit("f64", out),
-        5u8 -> copy_lit("Slice", out),
-        6u8 -> copy_lit("SyscallResult", out),
-        7u8 -> copy_lit("Terminal", out),
-        8u8 -> copy_lit("UInt", out),
-        9u8 -> copy_lit("Int", out),
-        10u8 -> copy_lit("AtomicBool", out),
-        11u8 -> copy_lit("AtomicI8", out),
-        12u8 -> copy_lit("AtomicI16", out),
-        13u8 -> copy_lit("AtomicI32", out),
-        14u8 -> copy_lit("AtomicI64", out),
-        15u8 -> copy_lit("AtomicU8", out),
-        16u8 -> copy_lit("AtomicU16", out),
-        17u8 -> copy_lit("AtomicU32", out),
-        18u8 -> copy_lit("AtomicU64", out),
-        19u8 -> copy_lit("Atomic", out),
+        0u8 -> copy_lit("bool", output_bytes),
+        1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, output_bytes),
+        2u8 -> copy_lit("address", output_bytes),
+        3u8 -> copy_lit("f32", output_bytes),
+        4u8 -> copy_lit("f64", output_bytes),
+        5u8 -> copy_lit("Slice", output_bytes),
+        6u8 -> copy_lit("SyscallResult", output_bytes),
+        7u8 -> copy_lit("Terminal", output_bytes),
+        8u8 -> copy_lit("UInt", output_bytes),
+        9u8 -> copy_lit("Int", output_bytes),
+        10u8 -> copy_lit("AtomicBool", output_bytes),
+        11u8 -> copy_lit("AtomicI8", output_bytes),
+        12u8 -> copy_lit("AtomicI16", output_bytes),
+        13u8 -> copy_lit("AtomicI32", output_bytes),
+        14u8 -> copy_lit("AtomicI64", output_bytes),
+        15u8 -> copy_lit("AtomicU8", output_bytes),
+        16u8 -> copy_lit("AtomicU16", output_bytes),
+        17u8 -> copy_lit("AtomicU32", output_bytes),
+        18u8 -> copy_lit("AtomicU64", output_bytes),
+        19u8 -> copy_lit("Atomic", output_bytes),
         20u8 ->
             match atom.int_signed {
-                true -> copy_lit("i", out),
-                false -> copy_lit("u", out)
+                true -> copy_lit("i", output_bytes),
+                false -> copy_lit("u", output_bytes)
             },
-        21u8 -> copy_lit("AtomicU128", out),
+        21u8 -> copy_lit("AtomicU128", output_bytes),
         _ -> 0u64
     };
     outcome
@@ -725,11 +725,11 @@ public const CORE_IDENTITY: u8 = 4u8;
 public const CORE_BOX: u8 = 5u8;
 
 public machine core_decl_identity(
-    decl: u8
+    declaration: u8
 ) -> @[u8]
     reaches none
 {
-    transition decl {
+    transition declaration {
         0u8 -> "proof-level",
         1u8 -> "proof-type",
         2u8 -> "proof-strict",
@@ -741,11 +741,11 @@ public machine core_decl_identity(
 }
 
 public machine core_decl_name(
-    decl: u8
+    declaration: u8
 ) -> @[u8]
     reaches none
 {
-    transition decl {
+    transition declaration {
         0u8 -> "core::Level",
         1u8 -> "core::Type",
         2u8 -> "core::Strict",

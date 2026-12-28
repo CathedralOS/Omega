@@ -10,8 +10,8 @@
 //   64..    : payload bytes + zero padding to 8-byte natural alignment.
 
 use {omega_arena}/flat_slab.omg as slab;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_SECTION_STREAM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 69u8, 67u8, 84u8, 0u8];
 public const PSI_SECTION_STREAM_FORMAT: u16 = 1u16;
@@ -79,7 +79,7 @@ machine digest_eq(
     left: @[u8; 32],
     right: @[u8; 32]
 ) -> bool8 {
-    let w0: bool8 = |cb|::u64_from_le_bytes(left[0u64], left[1u64], left[2u64], left[3u64], left[4u64], left[5u64], left[6u64], left[7u64]) == |cb|::u64_from_le_bytes(
+    let packed_word_0: bool8 = |codec_bytes|::u64_from_le_bytes(left[0u64], left[1u64], left[2u64], left[3u64], left[4u64], left[5u64], left[6u64], left[7u64]) == |codec_bytes|::u64_from_le_bytes(
         right[0u64],
         right[1u64],
         right[2u64],
@@ -89,58 +89,58 @@ machine digest_eq(
         right[6u64],
         right[7u64]
     );
-    let w1: bool8 = |cb|::u64_from_le_bytes(left[8u64], left[9u64], left[10u64], left[11u64], left[12u64], left[13u64], left[14u64], left[15u64]) == |cb|::u64_from_le_bytes(
-        right[8u64],
-        right[9u64],
-        right[10u64],
-        right[11u64],
-        right[12u64],
-        right[13u64],
-        right[14u64],
-        right[15u64]
-    );
-    let w2: bool8 = |cb|::u64_from_le_bytes(left[16u64], left[17u64], left[18u64], left[19u64], left[20u64], left[21u64], left[22u64], left[23u64]) == |cb|::u64_from_le_bytes(
-        right[16u64],
-        right[17u64],
-        right[18u64],
-        right[19u64],
-        right[20u64],
-        right[21u64],
-        right[22u64],
-        right[23u64]
-    );
-    let w3: bool8 = |cb|::u64_from_le_bytes(left[24u64], left[25u64], left[26u64], left[27u64], left[28u64], left[29u64], left[30u64], left[31u64]) == |cb|::u64_from_le_bytes(
-        right[24u64],
-        right[25u64],
-        right[26u64],
-        right[27u64],
-        right[28u64],
-        right[29u64],
-        right[30u64],
-        right[31u64]
-    );
-    w0 && w1 && w2 && w3
+    let packed_word_1: bool8 = |codec_bytes|::u64_from_le_bytes(
+        left[8u64],
+        left[9u64],
+        left[10u64],
+        left[11u64],
+        left[12u64],
+        left[13u64],
+        left[14u64],
+        left[15u64]
+    ) == |codec_bytes|::u64_from_le_bytes(right[8u64], right[9u64], right[10u64], right[11u64], right[12u64], right[13u64], right[14u64], right[15u64]);
+    let packed_word_2: bool8 = |codec_bytes|::u64_from_le_bytes(
+        left[16u64],
+        left[17u64],
+        left[18u64],
+        left[19u64],
+        left[20u64],
+        left[21u64],
+        left[22u64],
+        left[23u64]
+    ) == |codec_bytes|::u64_from_le_bytes(right[16u64], right[17u64], right[18u64], right[19u64], right[20u64], right[21u64], right[22u64], right[23u64]);
+    let packed_word_3: bool8 = |codec_bytes|::u64_from_le_bytes(
+        left[24u64],
+        left[25u64],
+        left[26u64],
+        left[27u64],
+        left[28u64],
+        left[29u64],
+        left[30u64],
+        left[31u64]
+    ) == |codec_bytes|::u64_from_le_bytes(right[24u64], right[25u64], right[26u64], right[27u64], right[28u64], right[29u64], right[30u64], right[31u64]);
+    packed_word_0 && packed_word_1 && packed_word_2 && packed_word_3
 }
 
 public machine compute_section_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     section_id: u32,
     vocabulary_marker: u16,
     stream_offset: u64,
     payload: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_init(enc, @PSI_SECTION_DIGEST_DOMAIN[..]);
-    |de|::dde_u32(enc, section_id);
-    |de|::dde_u16(enc, vocabulary_marker);
-    |de|::dde_u64(enc, stream_offset);
-    |de|::dde_bytes(enc, payload);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @PSI_SECTION_DIGEST_DOMAIN[..]);
+    |digest_encoder|::dde_u32(domain_digest_encoder, section_id);
+    |digest_encoder|::dde_u16(domain_digest_encoder, vocabulary_marker);
+    |digest_encoder|::dde_u64(domain_digest_encoder, stream_offset);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, payload);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 public machine section_aligned_padding(
-    payload_len: u64
+    payload_length: u64
 ) -> u64 {
-    let remaining: u64 = payload_len & 7u64;
+    let remaining: u64 = payload_length & 7u64;
     transition remaining == 0u64 {
         true -> 0u64,
         false -> 8u64 - remaining
@@ -148,13 +148,13 @@ public machine section_aligned_padding(
 }
 
 public machine section_frame_len(
-    payload_len: u64
+    payload_length: u64
 ) -> u64 {
-    let pad: u64 = section_aligned_padding(payload_len);
+    let pad: u64 = section_aligned_padding(payload_length);
     let max_u64: u64 = 18446744073709551615u64;
-    transition payload_len > max_u64 - PSI_SECTION_FRAME_HEADER_BYTES || payload_len + PSI_SECTION_FRAME_HEADER_BYTES > max_u64 - pad {
+    transition payload_length > max_u64 - PSI_SECTION_FRAME_HEADER_BYTES || payload_length + PSI_SECTION_FRAME_HEADER_BYTES > max_u64 - pad {
         true -> 0u64,
-        false -> PSI_SECTION_FRAME_HEADER_BYTES + payload_len + pad
+        false -> PSI_SECTION_FRAME_HEADER_BYTES + payload_length + pad
     }
 }
 
@@ -199,49 +199,49 @@ machine padding_is_zero(
 }
 
 machine stream_encode_section_body(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     section_id: u32,
     vocabulary_marker: u16,
     stream_offset: u64,
     payload: @[u8],
     out_frame: @mutable [u8],
-    total_len: u64
+    total_length: u64
 ) -> StreamWriteResult {
-    let digest: [u8; 32] = compute_section_digest(enc, section_id, vocabulary_marker, stream_offset, payload);
-    mutable writer: |slab|::FlatSlabWriter = |slab|::slab_writer_new(total_len);
+    let digest: [u8; 32] = compute_section_digest(domain_digest_encoder, section_id, vocabulary_marker, stream_offset, payload);
+    mutable writer: |slab|::FlatSlabWriter = |slab|::slab_writer_new(total_length);
     let header: |slab|::SlabHeader = |slab|::SlabHeader {
         magic: PSI_SECTION_STREAM_MAGIC,
         format_marker: PSI_SECTION_STREAM_FORMAT,
         vocabulary_marker: vocabulary_marker,
         row_count: section_id
     };
-    let s0: |slab|::SlabStatus = |slab|::slab_write_header(@mutable writer, out_frame, header);
-    let s1: |slab|::SlabStatus = match s0.code == |slab|::SLAB_OK {
+    let header_write_status: |slab|::SlabStatus = |slab|::slab_write_header(@mutable writer, out_frame, header);
+    let length_write_status: |slab|::SlabStatus = match header_write_status.code == |slab|::SLAB_OK {
         true -> |slab|::slab_write_u64(@mutable writer, out_frame, payload.length),
-        false -> s0
+        false -> header_write_status
     };
-    let s2: |slab|::SlabStatus = match s1.code == |slab|::SLAB_OK {
+    let stream_offset_write_status: |slab|::SlabStatus = match length_write_status.code == |slab|::SLAB_OK {
         true -> |slab|::slab_write_u64(@mutable writer, out_frame, stream_offset),
-        false -> s1
+        false -> length_write_status
     };
-    let s3: |slab|::SlabStatus = match s2.code == |slab|::SLAB_OK {
+    let digest_write_status: |slab|::SlabStatus = match stream_offset_write_status.code == |slab|::SLAB_OK {
         true -> |slab|::slab_write_bytes(@mutable writer, out_frame, @digest[..]),
-        false -> s2
+        false -> stream_offset_write_status
     };
-    let s4: |slab|::SlabStatus = match s3.code == |slab|::SLAB_OK {
+    let payload_write_status: |slab|::SlabStatus = match digest_write_status.code == |slab|::SLAB_OK {
         true -> |slab|::slab_write_bytes(@mutable writer, out_frame, payload),
-        false -> s3
+        false -> digest_write_status
     };
     let pad: u64 = section_aligned_padding(payload.length);
-    let s5: |slab|::SlabStatus = match s4.code == |slab|::SLAB_OK {
+    let pad_write_status: |slab|::SlabStatus = match payload_write_status.code == |slab|::SLAB_OK {
         true -> write_zero_pad(@mutable writer, out_frame, pad),
-        false -> s4
+        false -> payload_write_status
     };
-    let s6: |slab|::SlabStatus = match s5.code == |slab|::SLAB_OK {
+    let slab_status: |slab|::SlabStatus = match pad_write_status.code == |slab|::SLAB_OK {
         true -> |slab|::slab_writer_finish(@writer),
-        false -> s5
+        false -> pad_write_status
     };
-    let outcome: StreamWriteResult = match s6.code != |slab|::SLAB_OK {
+    let outcome: StreamWriteResult = match slab_status.code != |slab|::SLAB_OK {
         true -> StreamWriteResult {
                 status: STREAM_ERR_BUFFER_SMALL,
                 frame_len: 0u64,
@@ -250,14 +250,14 @@ machine stream_encode_section_body(
         false ->
             StreamWriteResult {
                 status: STREAM_OK,
-                frame_len: total_len,
+                frame_len: total_length,
                 entry: SectionDirectoryEntry {
                     section_id: section_id,
                     vocabulary_marker: vocabulary_marker,
                     reserved: 0u16,
                     stream_offset: stream_offset,
                     payload_len: payload.length,
-                    frame_len: total_len,
+                    frame_len: total_length,
                     digest: digest
                 }
             }
@@ -268,7 +268,7 @@ machine stream_encode_section_body(
 // Encodes one section frame independently into `out_frame` without concatenating
 // any sibling sections in memory.
 public machine stream_encode_section(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     section_id: u32,
     vocabulary_marker: u16,
     stream_offset: u64,
@@ -282,8 +282,8 @@ public machine stream_encode_section(
                 entry: empty_entry()
             },
         false -> {
-            let total_len: u64 = section_frame_len(payload.length);
-            match total_len == 0u64 {
+            let total_length: u64 = section_frame_len(payload.length);
+            match total_length == 0u64 {
                 true -> StreamWriteResult {
                         status: STREAM_ERR_OVERFLOW,
                         frame_len: 0u64,
@@ -297,13 +297,22 @@ public machine stream_encode_section(
                                 entry: empty_entry()
                             },
                         false -> {
-                            match |slab|::slab_writer_open(total_len, out_frame.length).code != |slab|::SLAB_OK {
+                            match |slab|::slab_writer_open(total_length, out_frame.length).code != |slab|::SLAB_OK {
                                 true -> StreamWriteResult {
                                         status: STREAM_ERR_BUFFER_SMALL,
                                         frame_len: 0u64,
                                         entry: empty_entry()
                                     },
-                                false -> stream_encode_section_body(enc, section_id, vocabulary_marker, stream_offset, payload, out_frame, total_len)
+                                false ->
+                                    stream_encode_section_body(
+                                        domain_digest_encoder,
+                                        section_id,
+                                        vocabulary_marker,
+                                        stream_offset,
+                                        payload,
+                                        out_frame,
+                                        total_length
+                                    )
                             }
                         }
                     }
@@ -326,7 +335,7 @@ machine stream_read_error(
 }
 
 machine stream_verify_section_payload(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     frame: @[u8],
     section_id: u32,
     vocabulary_marker: u16,
@@ -344,7 +353,7 @@ machine stream_verify_section_payload(
                 false -> {
                     let expected_digest: [u8; 32] = read_section_digest32(frame, digest_start);
                     let computed: [u8; 32] = compute_section_digest(
-                        enc,
+                        domain_digest_encoder,
                         section_id,
                         vocabulary_marker,
                         stream_offset,
@@ -376,24 +385,24 @@ machine stream_verify_section_payload(
 }
 
 machine stream_decode_section_payload(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     frame: @[u8],
     cursor: @mutable |slab|::AlignedSlabCursor,
     section_id: u32,
     vocabulary_marker: u16
 ) -> StreamReadResult {
-    let len_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(cursor, frame);
+    let length_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(cursor, frame);
     let off_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(cursor, frame);
     let dig_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(cursor, 32u64);
-    let outcome: StreamReadResult = match len_read.status.code != |slab|::SLAB_OK || off_read.status.code != |slab|::SLAB_OK || dig_span.status.code != |slab|::SLAB_OK {
+    let outcome: StreamReadResult = match length_read.status.code != |slab|::SLAB_OK || off_read.status.code != |slab|::SLAB_OK || dig_span.status.code != |slab|::SLAB_OK {
         true -> stream_read_error(STREAM_ERR_TRUNCATED),
         false -> {
             match off_read.value != expected_stream_offset || (expected_stream_offset & 7u64) != 0u64 {
                 true -> stream_read_error(STREAM_ERR_OFFSET_MISMATCH),
                 false -> {
-                    let payload_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(cursor, len_read.value);
-                    let pad: u64 = section_aligned_padding(len_read.value);
+                    let payload_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(cursor, length_read.value);
+                    let pad: u64 = section_aligned_padding(length_read.value);
                     let pad_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(cursor, pad);
                     match payload_span.status.code != |slab|::SLAB_OK || pad_span.status.code != |slab|::SLAB_OK {
                         true -> stream_read_error(STREAM_ERR_TRUNCATED),
@@ -402,12 +411,12 @@ machine stream_decode_section_payload(
                                 true -> stream_read_error(STREAM_ERR_TRAILING_BYTES),
                                 false ->
                                     stream_verify_section_payload(
-                                        enc,
+                                        domain_digest_encoder,
                                         frame,
                                         section_id,
                                         vocabulary_marker,
                                         off_read.value,
-                                        len_read.value,
+                                        length_read.value,
                                         dig_span.start,
                                         payload_span,
                                         pad_span
@@ -426,34 +435,34 @@ machine stream_decode_section_payload(
 // `AlignedSlabCursor`. Rejects wrong magic/format/vocabulary, truncation,
 // trailing bytes, non-zero padding, offset mismatch, and BLAKE3 mismatch.
 public machine stream_decode_and_verify_section(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     expected_stream_offset: u64,
     frame: @[u8]
 ) -> StreamReadResult {
     mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(frame.length);
-    let hdr_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, frame, @PSI_SECTION_STREAM_MAGIC);
-    let outcome: StreamReadResult = match hdr_read.status.code != |slab|::SLAB_OK {
+    let header_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, frame, @PSI_SECTION_STREAM_MAGIC);
+    let outcome: StreamReadResult = match header_read.status.code != |slab|::SLAB_OK {
         true -> {
-            let code: u8 = match hdr_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
+            let code: u8 = match header_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
                 true -> STREAM_ERR_BAD_MAGIC,
                 false -> STREAM_ERR_TRUNCATED
             };
             stream_read_error(code)
         },
         false -> {
-            match hdr_read.header.format_marker != PSI_SECTION_STREAM_FORMAT {
+            match header_read.header.format_marker != PSI_SECTION_STREAM_FORMAT {
                 true -> stream_read_error(STREAM_ERR_BAD_FORMAT),
                 false -> {
-                    match hdr_read.header.vocabulary_marker == 0u16 {
+                    match header_read.header.vocabulary_marker == 0u16 {
                         true -> stream_read_error(STREAM_ERR_BAD_VOCABULARY),
                         false ->
                             stream_decode_section_payload(
-                                enc,
+                                domain_digest_encoder,
                                 expected_stream_offset,
                                 frame,
                                 @mutable cursor,
-                                hdr_read.header.row_count,
-                                hdr_read.header.vocabulary_marker
+                                header_read.header.row_count,
+                                header_read.header.vocabulary_marker
                             )
                     }
                 }

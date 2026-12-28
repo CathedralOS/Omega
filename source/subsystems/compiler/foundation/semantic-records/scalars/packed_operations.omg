@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/scalars/packed_operations.rs`
 // and `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 // Validation and wire-decoding status codes.
 public const PACKED_OP_OK: u8 = 0u8;
@@ -647,46 +647,46 @@ public machine validate_packed_float_unary(
 
 // Wire codecs matching `wire_fields.rs` 1:1.
 machine write_shuffle_lanes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     lanes: @[u8],
     lane_index: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length && lane_index <= lanes.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length && lane_index <= lanes.length
     terminates by lanes.length - lane_index
 {
-    let outcome: |cb|::WriteResult = match lane_index < lanes.length {
+    let outcome: |codec_bytes|::WriteResult = match lane_index < lanes.length {
         true -> {
-            let written: |cb|::WriteResult = |cb|::write_byte(out, offset, lanes[lane_index]);
-            match written.ok && written.next_pos <= out.length {
-                true -> write_shuffle_lanes(out, written.next_pos, lanes, lane_index + 1u64),
-                false -> |cb|::WriteResult { ok: false, next_pos: offset }
+            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, lanes[lane_index]);
+            match written.ok && written.next_pos <= output_bytes.length {
+                true -> write_shuffle_lanes(output_bytes, written.next_pos, lanes, lane_index + 1u64),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         },
-        false -> |cb|::WriteResult { ok: true, next_pos: offset }
+        false -> |codec_bytes|::WriteResult { ok: true, next_pos: offset }
     };
     outcome
 }
 
 public machine encode_packed_int_binary(
     operation: PackedIntegerBinaryOp,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match validate_packed_int_binary(operation) == PACKED_OP_OK {
-        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+    let outcome: |codec_bytes|::WriteResult = match validate_packed_int_binary(operation) == PACKED_OP_OK {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
-            match tag_write.ok && tag_write.next_pos <= out.length {
-                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+            let tag_write: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= output_bytes.length {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let payload_bytes: u64 = packed_int_binary_payload_bytes(operation.tag);
                     match payload_bytes {
                         0u64 -> tag_write,
-                        1u64 -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate),
-                        _ -> write_shuffle_lanes(out, tag_write.next_pos, @operation.shuffle_lanes[..], 0u64)
+                        1u64 -> |codec_bytes|::write_byte(output_bytes, tag_write.next_pos, operation.immediate),
+                        _ -> write_shuffle_lanes(output_bytes, tag_write.next_pos, @operation.shuffle_lanes[..], 0u64)
                     }
                 }
             }
@@ -814,21 +814,21 @@ public machine decode_packed_int_binary(
 
 public machine encode_packed_int_unary(
     operation: PackedIntegerUnaryOp,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match validate_packed_int_unary(operation) == PACKED_OP_OK {
-        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+    let outcome: |codec_bytes|::WriteResult = match validate_packed_int_unary(operation) == PACKED_OP_OK {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
-            match tag_write.ok && tag_write.next_pos <= out.length {
-                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+            let tag_write: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= output_bytes.length {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true ->
                     match packed_int_unary_immediate_limit(operation.tag) == 0u16 {
                         true -> tag_write,
-                        false -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate)
+                        false -> |codec_bytes|::write_byte(output_bytes, tag_write.next_pos, operation.immediate)
                     }
             }
         }
@@ -894,20 +894,20 @@ public machine decode_packed_int_unary(
 
 public machine encode_packed_float_unary(
     operation: PackedFloatUnaryOp,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match validate_packed_float_unary(operation) == PACKED_OP_OK {
-        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+    let outcome: |codec_bytes|::WriteResult = match validate_packed_float_unary(operation) == PACKED_OP_OK {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
-            match tag_write.ok && tag_write.next_pos <= out.length {
-                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+            let tag_write: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= output_bytes.length {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true ->
                     match operation.tag == PACKED_FLOAT_UNARY_SHUFFLE_F32X4 {
-                        true -> |cb|::write_byte(out, tag_write.next_pos, operation.control),
+                        true -> |codec_bytes|::write_byte(output_bytes, tag_write.next_pos, operation.control),
                         false -> tag_write
                     }
             }
@@ -968,14 +968,14 @@ public machine decode_packed_float_unary(
 
 public machine encode_scalar_bit_op(
     tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match scalar_bit_op_tag_is_valid(tag) {
-        true -> |cb|::write_byte(out, offset, tag),
-        false -> |cb|::WriteResult { ok: false, next_pos: offset }
+    let outcome: |codec_bytes|::WriteResult = match scalar_bit_op_tag_is_valid(tag) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, tag),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
     outcome
 }
@@ -1009,14 +1009,14 @@ public machine decode_scalar_bit_op(
 
 public machine encode_packed_int_ternary(
     tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match packed_int_ternary_tag_is_valid(tag) {
-        true -> |cb|::write_byte(out, offset, tag),
-        false -> |cb|::WriteResult { ok: false, next_pos: offset }
+    let outcome: |codec_bytes|::WriteResult = match packed_int_ternary_tag_is_valid(tag) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, tag),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
     outcome
 }
@@ -1050,14 +1050,14 @@ public machine decode_packed_int_ternary(
 
 public machine encode_packed_float_binary(
     tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match packed_float_binary_tag_is_valid(tag) {
-        true -> |cb|::write_byte(out, offset, tag),
-        false -> |cb|::WriteResult { ok: false, next_pos: offset }
+    let outcome: |codec_bytes|::WriteResult = match packed_float_binary_tag_is_valid(tag) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, tag),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
     outcome
 }
@@ -1091,14 +1091,14 @@ public machine decode_packed_float_binary(
 
 public machine encode_packed_float_ternary(
     tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64
-) -> |cb|::WriteResult
-    requires offset <= out.length
+) -> |codec_bytes|::WriteResult
+    requires offset <= output_bytes.length
 {
-    let outcome: |cb|::WriteResult = match packed_float_ternary_tag_is_valid(tag) {
-        true -> |cb|::write_byte(out, offset, tag),
-        false -> |cb|::WriteResult { ok: false, next_pos: offset }
+    let outcome: |codec_bytes|::WriteResult = match packed_float_ternary_tag_is_valid(tag) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, tag),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
     outcome
 }

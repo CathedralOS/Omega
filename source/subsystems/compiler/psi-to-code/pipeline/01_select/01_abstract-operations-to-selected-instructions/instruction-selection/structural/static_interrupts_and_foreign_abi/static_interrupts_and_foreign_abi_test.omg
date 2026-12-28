@@ -1,5 +1,5 @@
 use static_interrupts_and_foreign_abi.omg as sifa;
-use static_interrupts_and_installation_lowering.omg as sil;
+use static_interrupts_and_installation_lowering.omg;
 
 public trait StaticInterruptsAndForeignAbiTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_static_interrupts_and_foreign_abi_test<const Test: StaticInte
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -57,7 +57,7 @@ public machine test_static_interrupts_and_installation_calls()
     );
     assert_true(fin.valid && fin.word_checks == 3u64 && fin.clears_debt_and_frame);
 
-    let inst_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+    let instruction_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::Install,
         true,
         false,
@@ -68,7 +68,7 @@ public machine test_static_interrupts_and_installation_calls()
         0u64,
         0u64
     );
-    assert_true(!inst_rej.valid);
+    assert_true(!instruction_rej.valid);
 
     let arm_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::BeginCompletion,
@@ -150,8 +150,8 @@ public machine test_normalized_foreign_abi_and_argument_order()
 }
 
 machine test_si_keys(
-) -> |sil|::SiConstraintKeys {
-    |sil|::SiConstraintKeys {
+) -> |static_interrupts_and_installation_lowering|::SiConstraintKeys {
+    |static_interrupts_and_installation_lowering|::SiConstraintKeys {
         materialize_i64: 1u32,
         has_load64: true,
         load64: 2u32,
@@ -174,22 +174,22 @@ public machine test_interrupt_gate_address_preparation()
     crashes? Trap
 {
     // Vector 32 => gate byte offset 512: [512..514] bits 0..16, [518..520] bits 16..32, [520..524] bits 32..64.
-    let valid_frags: [|sil|::GateBitFragment; 3] = [
-        |sil|::GateBitFragment {
+    let valid_fragments: [|static_interrupts_and_installation_lowering|::GateBitFragment; 3] = [
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 512u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 0u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 518u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 16u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 520u64,
             container_width_bits: 32u64,
             destination_lsb: 0u64,
@@ -197,43 +197,63 @@ public machine test_interrupt_gate_address_preparation()
             width_bits: 32u64
         }
     ];
-    let ok: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 3u64, 4096u32);
-    assert_true(|sil|::si_status_is_ok(ok.status) && ok.gate_byte_offset == 512u32 && ok.envelope_offset == 512u32);
+    let ok: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+        @valid_fragments[..],
+        0u64,
+        3u64,
+        4096u32
+    );
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(ok.status) && ok.gate_byte_offset == 512u32 && ok.envelope_offset == 512u32);
 
     // Negative twin 1: incomplete coverage (only first 2 fragments = 32 bits) fails closed.
-    let inc: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 2u64, 4096u32);
+    let inc: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+        @valid_fragments[..],
+        0u64,
+        2u64,
+        4096u32
+    );
     assert_true(
         match inc.status {
-            |sil|::SiStatus::Custody -> true,
+            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
             _ -> false
         }
     );
 
     // Negative twin 2: table too small to hold the full 16-byte gate (512 + 16 > 524).
-    let small_tbl: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 3u64, 524u32);
+    let small_tbl: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+        @valid_fragments[..],
+        0u64,
+        3u64,
+        524u32
+    );
     assert_true(
         match small_tbl.status {
-            |sil|::SiStatus::Custody -> true,
+            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
             _ -> false
         }
     );
 
     // Negative twin 3: misaligned fragment offset (513 instead of 512).
-    let bad_align: [|sil|::GateBitFragment; 3] = [
-        |sil|::GateBitFragment {
+    let bad_align: [|static_interrupts_and_installation_lowering|::GateBitFragment; 3] = [
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 513u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 0u64,
             width_bits: 16u64
         },
-        valid_frags[1u64],
-        valid_frags[2u64]
+        valid_fragments[1u64],
+        valid_fragments[2u64]
     ];
-    let bad_res: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@bad_align[..], 0u64, 3u64, 4096u32);
+    let invalid_result: |static_interrupts_and_installation_lowering|::GateAddressResult = |static_interrupts_and_installation_lowering|::prepare_interrupt_gate_address(
+        @bad_align[..],
+        0u64,
+        3u64,
+        4096u32
+    );
     assert_true(
-        match bad_res.status {
-            |sil|::SiStatus::Custody -> true,
+        match invalid_result.status {
+            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
             _ -> false
         }
     );
@@ -243,22 +263,28 @@ public machine test_static_interrupt_operations_lowering()
     satisfies StaticInterruptsAndForeignAbiTests::run
     crashes? Trap
 {
-    mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 10u32, 0u32, 1u32, 2u32);
-    mutable insts: [|sil|::SiInst; 128];
-    mutable blocks: [|sil|::SiBlock; 64];
-    mutable footprints: [|sil|::SiFootprint; 64];
-    mutable slots: [|sil|::SiLocalSlot; 16];
-    mutable pointers: [|sil|::SiPlacePointer; 16];
+    mutable lowering_state: |static_interrupts_and_installation_lowering|::SiState = |static_interrupts_and_installation_lowering|::new_si_state(
+        test_si_keys(),
+        10u32,
+        0u32,
+        1u32,
+        2u32
+    );
+    mutable instructions: [|static_interrupts_and_installation_lowering|::SiInst; 128];
+    mutable blocks: [|static_interrupts_and_installation_lowering|::SiBlock; 64];
+    mutable footprints: [|static_interrupts_and_installation_lowering|::SiFootprint; 64];
+    mutable slots: [|static_interrupts_and_installation_lowering|::SiLocalSlot; 16];
+    mutable pointers: [|static_interrupts_and_installation_lowering|::SiPlacePointer; 16];
 
     // 1) Context: checks 5 words, loads ROOT_CONTEXT, stores to result slot, records pointer.
-    let s_ctx: |sil|::SiStatus = |sil|::emit_static_interrupt(
-        @mutable st,
-        @mutable insts[..],
+    let s_ctx: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |sil|::StaticInterruptSpec {
+        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
             operation_id: 20u32,
             op_kind: |sifa|::StaticInterruptOpKind::Context,
             is_x86_64: true,
@@ -280,19 +306,19 @@ public machine test_static_interrupt_operations_lowering()
             result_element_is_u64: false
         }
     );
-    assert_true(|sil|::si_status_is_ok(s_ctx));
-    assert_true(st.slot_len == 1u64 && st.pointer_len == 1u64 && pointers[0u64].place == 2u32);
-    assert_true(st.block_len == 8u64);
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_ctx));
+    assert_true(lowering_state.slot_len == 1u64 && lowering_state.pointer_len == 1u64 && pointers[0u64].place == 2u32);
+    assert_true(lowering_state.block_len == 8u64);
 
     // 2) ArrivalFrame: requires &[u64; 21], rejects &[u64; 20].
-    let s_af_bad: |sil|::SiStatus = |sil|::emit_static_interrupt(
-        @mutable st,
-        @mutable insts[..],
+    let s_af_bad: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |sil|::StaticInterruptSpec {
+        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
             operation_id: 21u32,
             op_kind: |sifa|::StaticInterruptOpKind::ArrivalFrame,
             is_x86_64: true,
@@ -316,20 +342,20 @@ public machine test_static_interrupt_operations_lowering()
     );
     assert_true(
         match s_af_bad {
-            |sil|::SiStatus::Custody -> true,
+            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
             _ -> false
         }
     );
 
     // 3) BeginCompletion: writes 24B permit (ROOT, INVOCATION, DEBT).
-    let s_bc: |sil|::SiStatus = |sil|::emit_static_interrupt(
-        @mutable st,
-        @mutable insts[..],
+    let s_bc: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |sil|::StaticInterruptSpec {
+        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
             operation_id: 22u32,
             op_kind: |sifa|::StaticInterruptOpKind::BeginCompletion,
             is_x86_64: true,
@@ -351,17 +377,17 @@ public machine test_static_interrupt_operations_lowering()
             result_element_is_u64: false
         }
     );
-    assert_true(|sil|::si_status_is_ok(s_bc) && st.slot_len == 2u64 && st.pointer_len == 2u64);
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_bc) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
 
     // 4) FinishCompletion: clears ROOT_DEBT and ROOT_ARRIVAL_FRAME with WriteBacking, no new slot.
-    let s_fc: |sil|::SiStatus = |sil|::emit_static_interrupt(
-        @mutable st,
-        @mutable insts[..],
+    let s_fc: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_static_interrupt(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
         @mutable pointers[..],
-        |sil|::StaticInterruptSpec {
+        |static_interrupts_and_installation_lowering|::StaticInterruptSpec {
             operation_id: 23u32,
             op_kind: |sifa|::StaticInterruptOpKind::FinishCompletion,
             is_x86_64: true,
@@ -383,58 +409,64 @@ public machine test_static_interrupt_operations_lowering()
             result_element_is_u64: false
         }
     );
-    assert_true(|sil|::si_status_is_ok(s_fc) && st.slot_len == 2u64 && st.pointer_len == 2u64);
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(s_fc) && lowering_state.slot_len == 2u64 && lowering_state.pointer_len == 2u64);
 }
 
 public machine test_interrupt_installation_prelude_calls_and_publish()
     satisfies StaticInterruptsAndForeignAbiTests::run
     crashes? Trap
 {
-    mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 20u32, 0u32, 1u32, 2u32);
-    mutable insts: [|sil|::SiInst; 64];
-    mutable blocks: [|sil|::SiBlock; 16];
-    mutable footprints: [|sil|::SiFootprint; 32];
-    mutable slots: [|sil|::SiLocalSlot; 8];
-    mutable admitted: [|sil|::AdmittedGuardEntry; 4];
+    mutable lowering_state: |static_interrupts_and_installation_lowering|::SiState = |static_interrupts_and_installation_lowering|::new_si_state(
+        test_si_keys(),
+        20u32,
+        0u32,
+        1u32,
+        2u32
+    );
+    mutable instructions: [|static_interrupts_and_installation_lowering|::SiInst; 64];
+    mutable blocks: [|static_interrupts_and_installation_lowering|::SiBlock; 16];
+    mutable footprints: [|static_interrupts_and_installation_lowering|::SiFootprint; 32];
+    mutable slots: [|static_interrupts_and_installation_lowering|::SiLocalSlot; 8];
+    mutable admitted: [|static_interrupts_and_installation_lowering|::AdmittedGuardEntry; 4];
 
     // Two entries: vector 32 (ack anchor, gate=512) and vector 14 (fatal, gate=224).
-    let frags: [|sil|::GateBitFragment; 6] = [
-        |sil|::GateBitFragment {
+    let fragments: [|static_interrupts_and_installation_lowering|::GateBitFragment; 6] = [
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 512u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 0u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 518u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 16u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 520u64,
             container_width_bits: 32u64,
             destination_lsb: 0u64,
             source_lsb: 32u64,
             width_bits: 32u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 224u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 0u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 230u64,
             container_width_bits: 16u64,
             destination_lsb: 0u64,
             source_lsb: 16u64,
             width_bits: 16u64
         },
-        |sil|::GateBitFragment {
+        |static_interrupts_and_installation_lowering|::GateBitFragment {
             container_byte_offset: 232u64,
             container_width_bits: 32u64,
             destination_lsb: 0u64,
@@ -442,8 +474,8 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             width_bits: 32u64
         }
     ];
-    let entries: [|sil|::InstallEntrySpec; 2] = [
-        |sil|::InstallEntrySpec {
+    let entries: [|static_interrupts_and_installation_lowering|::InstallEntrySpec; 2] = [
+        |static_interrupts_and_installation_lowering|::InstallEntrySpec {
             application: 100u32,
             placement_index: 0u64,
             callback_function: 300u32,
@@ -455,7 +487,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             entry_plan_matches_expected: true,
             anchor_matches_if_anchor: true
         },
-        |sil|::InstallEntrySpec {
+        |static_interrupts_and_installation_lowering|::InstallEntrySpec {
             application: 101u32,
             placement_index: 1u64,
             callback_function: 301u32,
@@ -469,13 +501,13 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
         }
     ];
 
-    let prelude: |sil|::InstallPreludeResult = |sil|::emit_interrupt_installation_prelude(
-        @mutable st,
-        @mutable insts[..],
+    let prelude: |static_interrupts_and_installation_lowering|::InstallPreludeResult = |static_interrupts_and_installation_lowering|::emit_interrupt_installation_prelude(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
         @mutable slots[..],
-        |sil|::InstallPreludeSpec {
+        |static_interrupts_and_installation_lowering|::InstallPreludeSpec {
             operation_id: 50u32,
             installations_psi: 7u32,
             arguments_match_scope: true,
@@ -490,7 +522,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             table_byte_size: 4096u32,
             table_place: 1u32,
             table_reg: 10u32,
-            validate_call: |sil|::InstallationCallSpec {
+            validate_call: |static_interrupts_and_installation_lowering|::InstallationCallSpec {
                 operation_id: 50u32,
                 role: |sifa|::InstallationCallRoleKind::Validate,
                 target_id: 400u32,
@@ -505,29 +537,29 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
         },
         @entries[..],
         2u64,
-        @frags[..],
+        @fragments[..],
         @mutable admitted[..]
     );
-    assert_true(|sil|::si_status_is_ok(prelude.status));
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(prelude.status));
     assert_true(prelude.admitted_count == 2u64);
     assert_true(admitted[0u64].gate_byte_offset == 512u32 && admitted[1u64].gate_byte_offset == 224u32);
     assert_true(prelude.ack_address_reg == admitted[0u64].address_reg);
-    assert_true(st.slot_len == 1u64 && slots[0u64].is_boundary && slots[0u64].byte_size == 144u32);
-    assert_true(st.block_len == 1u64);
+    assert_true(lowering_state.slot_len == 1u64 && slots[0u64].is_boundary && slots[0u64].byte_size == 144u32);
+    assert_true(lowering_state.block_len == 1u64);
     assert_true(
         match blocks[0u64].terminator {
-            |sil|::SiTerminatorKind::ConditionalBranch -> blocks[0u64].when_zero_block == prelude.refusal_block_id,
+            |static_interrupts_and_installation_lowering|::SiTerminatorKind::ConditionalBranch -> blocks[0u64].when_zero_block == prelude.refusal_block_id,
             _ -> false
         }
     );
 
     // Publish root control block + task commit + table publication + InvokeNoNormal work call.
-    let pub_s: |sil|::SiStatus = |sil|::emit_interrupt_installation_publish(
-        @mutable st,
-        @mutable insts[..],
+    let pub_s: |static_interrupts_and_installation_lowering|::SiStatus = |static_interrupts_and_installation_lowering|::emit_interrupt_installation_publish(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
         @mutable footprints[..],
-        |sil|::InstallPublishSpec {
+        |static_interrupts_and_installation_lowering|::InstallPublishSpec {
             operation_id: 50u32,
             anchor_place: 1u32,
             gdt_place: 2u32,
@@ -545,7 +577,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             table_bytes: 4096u32,
             gdt_bytes: 64u32,
             refusal_block_id: prelude.refusal_block_id,
-            work_call: |sil|::InstallationCallSpec {
+            work_call: |static_interrupts_and_installation_lowering|::InstallationCallSpec {
                 operation_id: 50u32,
                 role: |sifa|::InstallationCallRoleKind::Work,
                 target_id: 401u32,
@@ -559,22 +591,22 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             }
         }
     );
-    assert_true(|sil|::si_status_is_ok(pub_s));
-    assert_true(st.block_len == 2u64);
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(pub_s));
+    assert_true(lowering_state.block_len == 2u64);
     assert_true(
         match blocks[1u64].terminator {
-            |sil|::SiTerminatorKind::NoNormalExit -> true,
+            |static_interrupts_and_installation_lowering|::SiTerminatorKind::NoNormalExit -> true,
             _ -> false
         }
     );
-    assert_true(st.open_block_id == prelude.refusal_block_id);
+    assert_true(lowering_state.open_block_id == prelude.refusal_block_id);
 
     // Negative twin: Work call without valid_no_normal_shape fails closed.
-    let bad_wk: |sil|::SiRegResult = |sil|::emit_installation_call(
-        @mutable st,
-        @mutable insts[..],
+    let bad_wk: |static_interrupts_and_installation_lowering|::SiRegResult = |static_interrupts_and_installation_lowering|::emit_installation_call(
+        @mutable lowering_state,
+        @mutable instructions[..],
         @mutable blocks[..],
-        |sil|::InstallationCallSpec {
+        |static_interrupts_and_installation_lowering|::InstallationCallSpec {
             operation_id: 51u32,
             role: |sifa|::InstallationCallRoleKind::Work,
             target_id: 401u32,
@@ -589,7 +621,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
     );
     assert_true(
         match bad_wk.status {
-            |sil|::SiStatus::Custody -> true,
+            |static_interrupts_and_installation_lowering|::SiStatus::Custody -> true,
             _ -> false
         }
     );
@@ -601,8 +633,8 @@ public machine test_wired_static_interrupts_and_foreign_abi_entrypoints()
 {
     assert_true(|sifa|::is_shared_arrival_frame_reference(true, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
     assert_true(!|sifa|::is_shared_arrival_frame_reference(false, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
-    assert_true(|sil|::si_status_is_ok(|sil|::SiStatus::Ok));
-    assert_true(!|sil|::si_status_is_ok(|sil|::SiStatus::Custody));
+    assert_true(|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::SiStatus::Ok));
+    assert_true(!|static_interrupts_and_installation_lowering|::si_status_is_ok(|static_interrupts_and_installation_lowering|::SiStatus::Custody));
 
     let plan: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::FinishCompletion,

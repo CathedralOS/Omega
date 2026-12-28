@@ -7,9 +7,9 @@ use crate::wasm::validate::{ValidationContract, validate_wasm_binary};
 struct Locals(Vec<ValType>);
 
 impl SimdScratchAlloc for Locals {
-    fn alloc_local(&mut self, ty: ValType) -> u32 {
+    fn alloc_local(&mut self, value_type: ValType) -> u32 {
         let local = self.0.len() as u32;
-        self.0.push(ty);
+        self.0.push(value_type);
         local
     }
 

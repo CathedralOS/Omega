@@ -15,18 +15,18 @@ fn operand(offset: usize, kind: Kind, target: Target) -> ImportOperand {
 
 const fn words_bytes<const W: usize, const B: usize>(words: [u32; W]) -> [u8; B] {
     assert!(W * 4 == B);
-    let mut out = [0u8; B];
+    let mut output_bytes = [0u8; B];
     let mut index = 0;
     while index < W {
         let bytes = words[index].to_le_bytes();
         let base = index * 4;
-        out[base] = bytes[0];
-        out[base + 1] = bytes[1];
-        out[base + 2] = bytes[2];
-        out[base + 3] = bytes[3];
+        output_bytes[base] = bytes[0];
+        output_bytes[base + 1] = bytes[1];
+        output_bytes[base + 2] = bytes[2];
+        output_bytes[base + 3] = bytes[3];
         index += 1;
     }
-    out
+    output_bytes
 }
 
 const AARCH64_INDIRECT_BYTES: [u8; 12] = words_bytes([0x9000_0010, 0xf940_0210, 0xd61f_0200]);

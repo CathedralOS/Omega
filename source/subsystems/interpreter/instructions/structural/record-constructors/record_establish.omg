@@ -32,22 +32,22 @@ public data RecordEstablishResult [copy] {
 }
 
 machine count_live_decls_slice(
-    decls: @[RecordDeclField],
-    decl_index: u64,
-    decl_count: u64,
+    declarations: @[RecordDeclField],
+    declaration_index: u64,
+    declaration_count: u64,
     live_count: u64
 ) -> u64
-    requires decl_count <= decls.length
-    requires decl_index <= decl_count
-    requires live_count <= decl_index
-    terminates by decl_count - decl_index
+    requires declaration_count <= declarations.length
+    requires declaration_index <= declaration_count
+    requires live_count <= declaration_index
+    terminates by declaration_count - declaration_index
 {
-    let outcome: u64 = match (decl_index >= decl_count) {
+    let outcome: u64 = match (declaration_index >= declaration_count) {
         true -> live_count,
         false -> {
-            match (decls[decl_index].is_erased) {
-                true -> count_live_decls_slice(decls, decl_index + 1u64, decl_count, live_count),
-                false -> count_live_decls_slice(decls, decl_index + 1u64, decl_count, live_count + 1u64)
+            match (declarations[declaration_index].is_erased) {
+                true -> count_live_decls_slice(declarations, declaration_index + 1u64, declaration_count, live_count),
+                false -> count_live_decls_slice(declarations, declaration_index + 1u64, declaration_count, live_count + 1u64)
             }
         }
     };
@@ -55,28 +55,28 @@ machine count_live_decls_slice(
 }
 
 machine match_fields_slice_loop(
-    decls: @[RecordDeclField],
-    decl_index: u64,
-    decl_count: u64,
+    declarations: @[RecordDeclField],
+    declaration_index: u64,
+    declaration_count: u64,
     inits: @[RecordInitField],
-    init_index: u64,
-    init_count: u64,
+    initial_index: u64,
+    initial_count: u64,
     staged_scalars: u64,
     staged_structurals: u64,
     recorded_owners: u64
 ) -> RecordEstablishResult
-    requires decl_count <= decls.length
-    requires init_count <= inits.length
-    requires decl_index <= decl_count
-    requires init_index <= init_count
-    requires staged_scalars <= decl_index
-    requires staged_structurals <= decl_index
-    requires recorded_owners <= decl_index
-    terminates by decl_count - decl_index
+    requires declaration_count <= declarations.length
+    requires initial_count <= inits.length
+    requires declaration_index <= declaration_count
+    requires initial_index <= initial_count
+    requires staged_scalars <= declaration_index
+    requires staged_structurals <= declaration_index
+    requires recorded_owners <= declaration_index
+    terminates by declaration_count - declaration_index
 {
-    let outcome: RecordEstablishResult = match (decl_index >= decl_count) {
+    let outcome: RecordEstablishResult = match (declaration_index >= declaration_count) {
         true -> {
-            match (init_index == init_count) {
+            match (initial_index == initial_count) {
                 true ->
                     RecordEstablishResult {
                         status: REC_OK,
@@ -93,22 +93,22 @@ machine match_fields_slice_loop(
             }
         },
         false -> {
-            let decl_field: RecordDeclField = decls[decl_index];
-            match (decl_field.is_erased) {
+            let declaration_field: RecordDeclField = declarations[declaration_index];
+            match (declaration_field.is_erased) {
                 true ->
                     match_fields_slice_loop(
-                        decls,
-                        decl_index + 1u64,
-                        decl_count,
+                        declarations,
+                        declaration_index + 1u64,
+                        declaration_count,
                         inits,
-                        init_index,
-                        init_count,
+                        initial_index,
+                        initial_count,
                         staged_scalars,
                         staged_structurals,
                         recorded_owners
                     ),
                 false -> {
-                    match (init_index >= init_count) {
+                    match (initial_index >= initial_count) {
                         true -> RecordEstablishResult {
                                 status: REC_MALFORMED,
                                 staged_scalars: 0u64,
@@ -116,8 +116,8 @@ machine match_fields_slice_loop(
                                 recorded_owners: 0u64
                             },
                         false -> {
-                            let init_field: RecordInitField = inits[init_index];
-                            match (init_field.field_id != decl_field.field_id) {
+                            let initial_field: RecordInitField = inits[initial_index];
+                            match (initial_field.field_id != declaration_field.field_id) {
                                 true -> RecordEstablishResult {
                                         status: REC_MALFORMED,
                                         staged_scalars: 0u64,
@@ -125,23 +125,23 @@ machine match_fields_slice_loop(
                                         recorded_owners: 0u64
                                     },
                                 false -> {
-                                    match (init_field.kind == INIT_UNINIT) {
+                                    match (initial_field.kind == INIT_UNINIT) {
                                         true ->
                                             match_fields_slice_loop(
-                                                decls,
-                                                decl_index + 1u64,
-                                                decl_count,
+                                                declarations,
+                                                declaration_index + 1u64,
+                                                declaration_count,
                                                 inits,
-                                                init_index + 1u64,
-                                                init_count,
+                                                initial_index + 1u64,
+                                                initial_count,
                                                 staged_scalars,
                                                 staged_structurals,
                                                 recorded_owners
                                             ),
                                         false -> {
-                                            match (init_field.kind == INIT_SCALAR) {
+                                            match (initial_field.kind == INIT_SCALAR) {
                                                 true -> {
-                                                    match (init_field.actual_type != decl_field.expected_type) {
+                                                    match (initial_field.actual_type != declaration_field.expected_type) {
                                                         true ->
                                                             RecordEstablishResult {
                                                                 status: REC_MALFORMED,
@@ -151,12 +151,12 @@ machine match_fields_slice_loop(
                                                             },
                                                         false ->
                                                             match_fields_slice_loop(
-                                                                decls,
-                                                                decl_index + 1u64,
-                                                                decl_count,
+                                                                declarations,
+                                                                declaration_index + 1u64,
+                                                                declaration_count,
                                                                 inits,
-                                                                init_index + 1u64,
-                                                                init_count,
+                                                                initial_index + 1u64,
+                                                                initial_count,
                                                                 staged_scalars + 1u64,
                                                                 staged_structurals,
                                                                 recorded_owners
@@ -164,7 +164,7 @@ machine match_fields_slice_loop(
                                                     }
                                                 },
                                                 false -> {
-                                                    match (init_field.kind != INIT_STRUCTURAL || !init_field.is_owned || init_field.actual_type != decl_field.expected_type) {
+                                                    match (initial_field.kind != INIT_STRUCTURAL || !initial_field.is_owned || initial_field.actual_type != declaration_field.expected_type) {
                                                         true ->
                                                             RecordEstablishResult {
                                                                 status: REC_MALFORMED,
@@ -173,17 +173,17 @@ machine match_fields_slice_loop(
                                                                 recorded_owners: 0u64
                                                             },
                                                         false -> {
-                                                            let next_owners: u64 = match init_field.replaces_public_owner {
+                                                            let next_owners: u64 = match initial_field.replaces_public_owner {
                                                                 true -> recorded_owners + 1u64,
                                                                 false -> recorded_owners
                                                             };
                                                             match_fields_slice_loop(
-                                                                decls,
-                                                                decl_index + 1u64,
-                                                                decl_count,
+                                                                declarations,
+                                                                declaration_index + 1u64,
+                                                                declaration_count,
                                                                 inits,
-                                                                init_index + 1u64,
-                                                                init_count,
+                                                                initial_index + 1u64,
+                                                                initial_count,
                                                                 staged_scalars,
                                                                 staged_structurals + 1u64,
                                                                 next_owners

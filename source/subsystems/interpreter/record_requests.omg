@@ -1,6 +1,6 @@
 // An embedding can inspect a request only at a call selected by the source
 // compiler. Nothing in the portable artifact supplies or authorizes a host.
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use boundaries.omg as bounds;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -127,7 +127,7 @@ public data Waiting {
     process_stream: bool8;
     serial: u64;
     call: Pending;
-    summary: |mi|::ModuleSummary;
+    summary: |module_inspection|::ModuleSummary;
     binding: [u8; 32];
     depth: u64;
     offset: u64;
@@ -256,21 +256,21 @@ public machine selected_fast(
     machine bsearch(
         calls: @[Site],
         site: Site,
-        lo: u64,
-        hi: u64
+        lower_bound: u64,
+        upper_bound: u64
     ) -> bool8
-        requires lo <= hi && hi <= calls.length
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= calls.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: bool8 = match lo >= hi {
+        let outcome: bool8 = match lower_bound >= upper_bound {
             true -> false,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let row: Site = calls[mid];
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let row: Site = calls[midpoint];
                 match {
                     row.machine_id == site.machine_id && row.operation_id == site.operation_id -> row.boundary_id == site.boundary_id,
-                    site_key_less(row, site) -> bsearch(calls, site, mid + 1u64, hi),
-                    _ -> bsearch(calls, site, lo, mid)
+                    site_key_less(row, site) -> bsearch(calls, site, midpoint + 1u64, upper_bound),
+                    _ -> bsearch(calls, site, lower_bound, midpoint)
                 }
             }
         };
@@ -319,9 +319,9 @@ machine zero_count(
 }
 
 machine is_unsigned_word(
-    ty: |places|::ScalarTypeWire
+    scalar_type: |places|::ScalarTypeWire
 ) -> bool8 {
-    ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == 64 && ty.contract_id == 0
+    scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED && scalar_type.width_bits == 64 && scalar_type.contract_id == 0
 }
 
 // Match the service declaration to the operation before exposing arguments.
@@ -369,12 +369,10 @@ machine result_matches(
                         && reader.offset <= row.end
                 },
                 result_tag == |tags|::CALL_RESULT_STRUCTURAL -> {
-                    let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+                    let type_id_read: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
                     let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-                    ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK && mult.value == multiplicity && zero_count(
-                        @mutable reader,
-                        semantic
-                    ) && zero_count(@mutable reader, semantic) && reader.offset <= row.end
+                    type_id_read.status == |codec|::CODEC_OK && type_id_read.value == type_id && mult.status == |codec|::CODEC_OK && mult.value == multiplicity
+                        && zero_count(@mutable reader, semantic) && zero_count(@mutable reader, semantic) && reader.offset <= row.end
                 },
                 _ -> false
             }

@@ -370,11 +370,11 @@ impl FinishedPreludeKey {
             .data_type_requires_origins
             .iter()
             .filter(|(ty, _)| referenced_type_ids.binary_search(ty).is_ok());
-        for (stored_ty, stored_origins) in self.data_type_requires_origins.iter() {
+        for (stored_type, stored_origins) in self.data_type_requires_origins.iter() {
             let Some((live_ty, live_origins)) = origin_iter.next() else {
                 return false;
             };
-            if stored_ty != live_ty || stored_origins.as_ref() != live_origins.as_slice() {
+            if stored_type != live_ty || stored_origins.as_ref() != live_origins.as_slice() {
                 return false;
             }
         }

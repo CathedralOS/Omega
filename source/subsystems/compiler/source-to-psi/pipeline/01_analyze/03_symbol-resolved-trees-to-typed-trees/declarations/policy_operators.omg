@@ -4,7 +4,7 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/types/types.omg;
@@ -52,15 +52,15 @@ public machine retain(
         !declaration.is_public || declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
         (!single_carrier || declaration.generics.type_parameters.count != 1) && (!shift || declaration.generics.type_parameters.count != 2) -> {},
         _ -> {
-            let lhs: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first - 1);
-            let rhs: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first);
-            let left: u32 = qualification(source, references, lhs.type_reference, resolved);
-            let right: u32 = qualification(source, references, rhs.type_reference, resolved);
+            let left_operand: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first - 1);
+            let second_state_parameter_node: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first);
+            let left: u32 = qualification(source, references, left_operand.type_reference, resolved);
+            let right: u32 = qualification(source, references, second_state_parameter_node.type_reference, resolved);
             let result: u32 = qualification(source, references, declaration.return_type, resolved);
             let signature: u32 = |side|::sym_types_get(typed, index - 1);
             match {
                 |symbols|::symbol_parent_get(resolved, index - 1) != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
-                lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
+                left_operand.is_const || left_operand.is_mutable || left_operand.is_erased || second_state_parameter_node.is_const || second_state_parameter_node.is_mutable || second_state_parameter_node.is_erased -> {},
                 shift -> {
                     // Generic shifts <T, U> allow distinct policy domains on left and right,
                     // returning T with the left operand's policy qualification.
@@ -187,23 +187,23 @@ machine qualification(
                         true -> {
                             let entry: |types|::DomainConstraint = |types|::tref_constraints_get(references, first - 1);
                             let name: u64 = entry.name.path.start.arena_index as u64;
-                            match entry.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && entry.arguments.count == 0 && entry.name.path.count == 1
+                            match entry.name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && entry.arguments.count == 0 && entry.name.path.count == 1
                                     && name != 0 && name <= references.names.length {
                                 false -> INVALID,
                                 true -> {
-                                    let leaf: |ids|::Identifier = |types|::tref_names_get(references, name - 1);
+                                    let leaf: |identifiers|::Identifier = |types|::tref_names_get(references, name - 1);
                                     let span: |spans|::SyntaxSpan = leaf.source_span.span;
-                                    match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
+                                    match leaf.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                                         false -> INVALID,
                                         true -> {
-                                            let id: u32 = |symbols|::lookup_name_id(
+                                            let name_id: u32 = |symbols|::lookup_name_id(
                                                 @resolved.names,
                                                 |spelling_pool|::spelling(source, span.start as u64, span.end as u64)
                                             );
                                             let domain: u32 = |symbols|::find_child_by_name_and_kind(
                                                 resolved,
                                                 resolved.active_module,
-                                                id,
+                                                name_id,
                                                 |symbols|::KIND_DOMAIN
                                             );
                                             match domain == 0 {
@@ -380,14 +380,14 @@ public machine select(
         false -> {
             let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
             let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
-            let lhs: bool8 = left_type.domain != 0;
-            let rhs: bool8 = right_type.domain != 0;
+            let left_operand: bool8 = left_type.domain != 0;
+            let right_operand: bool8 = right_type.domain != 0;
             let operation: u8 = |exprs|::binary_spelling(expression.operator);
             let shift: bool8 = is_shift(operation);
             match {
-                (!lhs && !rhs) || operation == 255 -> 0,
-                shift -> select_shift_policy_operator(left, left_type, right_type, lhs, rhs, operation, slot, typed),
-                _ -> select_binary_policy_operator(left, right, left_type, right_type, lhs, rhs, operation, slot, typed)
+                (!left_operand && !right_operand) || operation == 255 -> 0,
+                shift -> select_shift_policy_operator(left, left_type, right_type, left_operand, right_operand, operation, slot, typed),
+                _ -> select_binary_policy_operator(left, right, left_type, right_type, left_operand, right_operand, operation, slot, typed)
             }
         }
     };

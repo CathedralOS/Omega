@@ -3,8 +3,8 @@
 // Mirrors `patch_bytes.rs`, `relocations.rs`, and `relocation_envelope.rs`
 // in the self-host Omega subset with zero heap allocations.
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_target}/target_profile.omg as tp;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
 
 public const REL_OK: u8 = 0u8;
 public const REL_ERR_OOB: u8 = 1u8;
@@ -61,11 +61,11 @@ public machine relocation_kind_arch_ok(
     arch: u8
 ) -> bool8 {
     transition kind {
-        0u8 -> arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64,
-        1u8 -> arch == |tp|::ARCH_X86_64,
-        2u8 -> arch == |tp|::ARCH_AARCH64,
-        3u8 -> arch == |tp|::ARCH_AARCH64,
-        4u8 -> arch == |tp|::ARCH_AARCH64,
+        0u8 -> arch == |target_profile|::ARCH_X86_64 || arch == |target_profile|::ARCH_AARCH64,
+        1u8 -> arch == |target_profile|::ARCH_X86_64,
+        2u8 -> arch == |target_profile|::ARCH_AARCH64,
+        3u8 -> arch == |target_profile|::ARCH_AARCH64,
+        4u8 -> arch == |target_profile|::ARCH_AARCH64,
         _ -> false
     }
 }
@@ -73,16 +73,16 @@ public machine relocation_kind_arch_ok(
 machine read_u32_le(
     bytes: @[u8],
     offset: u64
-) -> |cb|::OptU32 {
-    let outcome: |cb|::OptU32 = match offset <= bytes.length && bytes.length - offset >= 4u64 {
+) -> |codec_bytes|::OptU32 {
+    let outcome: |codec_bytes|::OptU32 = match offset <= bytes.length && bytes.length - offset >= 4u64 {
         true -> {
             let slice: @[u8] = @bytes[offset..offset + 4u64];
-            |cb|::OptU32 {
+            |codec_bytes|::OptU32 {
                 some: true,
-                value: |cb|::u32_from_le_bytes(slice[0u64], slice[1u64], slice[2u64], slice[3u64])
+                value: |codec_bytes|::u32_from_le_bytes(slice[0u64], slice[1u64], slice[2u64], slice[3u64])
             }
         },
-        false -> |cb|::OptU32 { some: false, value: 0u32 }
+        false -> |codec_bytes|::OptU32 { some: false, value: 0u32 }
     };
     outcome
 }
@@ -92,8 +92,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 ) -> u8 {
-    let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, offset, @enc[..]);
+    let encoded_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    let wr: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(bytes, offset, @encoded_bytes[..]);
     transition wr.ok {
         true -> REL_OK,
         false -> REL_ERR_OOB
@@ -105,8 +105,8 @@ public machine patch_absolute64(
     offset: u64,
     target_addr: u64
 ) -> u8 {
-    let enc: [u8; 8] = |cb|::u64_to_le_bytes(target_addr);
-    let wr: |cb|::WriteResult = |cb|::write_bytes(section, offset, @enc[..]);
+    let encoded_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target_addr);
+    let wr: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(section, offset, @encoded_bytes[..]);
     transition wr.ok {
         true -> REL_OK,
         false -> REL_ERR_OOB
@@ -157,27 +157,27 @@ public machine patch_aarch64_adrp_at(
     let outcome: u8 = match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         false -> {
-            let inst_page: u64 = instruction_addr >> 12u64;
-            let sym_page: u64 = symbol_addr >> 12u64;
-            let in_range: bool8 = match sym_page >= inst_page {
-                true -> sym_page - inst_page < 1048576u64,
-                false -> inst_page - sym_page <= 1048576u64
+            let instruction_page: u64 = instruction_addr >> 12u64;
+            let symbol_page: u64 = symbol_addr >> 12u64;
+            let in_range: bool8 = match symbol_page >= instruction_page {
+                true -> symbol_page - instruction_page < 1048576u64,
+                false -> instruction_page - symbol_page <= 1048576u64
             };
             match !in_range {
                 true -> REL_ERR_RANGE,
                 false -> {
-                    let imm21: u32 = match sym_page >= inst_page {
-                        true -> (sym_page - inst_page) as u32,
-                        false -> (2097152u64 - (inst_page - sym_page)) as u32
+                    let imm21: u32 = match symbol_page >= instruction_page {
+                        true -> (symbol_page - instruction_page) as u32,
+                        false -> (2097152u64 - (instruction_page - symbol_page)) as u32
                     };
-                    let imm_lo: u32 = imm21 & 3u32;
-                    let imm_hi: u32 = (imm21 >> 2u32) & 524287u32;
-                    let current: |cb|::OptU32 = read_u32_le(text, offset);
+                    let immediate_lo: u32 = imm21 & 3u32;
+                    let immediate_hi: u32 = (imm21 >> 2u32) & 524287u32;
+                    let current: |codec_bytes|::OptU32 = read_u32_le(text, offset);
                     match !current.some {
                         true -> REL_ERR_OOB,
                         false -> {
                             let mask: u32 = 1627389920u32;
-                            let patched: u32 = (current.value & (mask ^ 4294967295u32)) | (imm_lo << 29u32) | (imm_hi << 5u32);
+                            let patched: u32 = (current.value & (mask ^ 4294967295u32)) | (immediate_lo << 29u32) | (immediate_hi << 5u32);
                             write_u32_le(text, offset, patched)
                         }
                     }
@@ -206,13 +206,13 @@ public machine patch_aarch64_add_page_offset_at(
     let outcome: u8 = match (section_offset & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         false -> {
-            let page_off: u32 = (symbol_addr & 4095u64) as u32;
-            let current: |cb|::OptU32 = read_u32_le(text, offset);
+            let page_offset: u32 = (symbol_addr & 4095u64) as u32;
+            let current: |codec_bytes|::OptU32 = read_u32_le(text, offset);
             match !current.some {
                 true -> REL_ERR_OOB,
                 false -> {
                     let mask: u32 = 4193280u32;
-                    let patched: u32 = (current.value & (mask ^ 4294967295u32)) | (page_off << 10u32);
+                    let patched: u32 = (current.value & (mask ^ 4294967295u32)) | (page_offset << 10u32);
                     write_u32_le(text, offset, patched)
                 }
             }
@@ -254,7 +254,7 @@ public machine patch_aarch64_branch26_at(
                         true -> ((symbol_addr - instruction_addr) >> 2u64) as u32,
                         false -> (67108864u64 - ((instruction_addr - symbol_addr) >> 2u64)) as u32
                     };
-                    let current: |cb|::OptU32 = read_u32_le(text, offset);
+                    let current: |codec_bytes|::OptU32 = read_u32_le(text, offset);
                     match !current.some {
                         true -> REL_ERR_OOB,
                         false -> {
@@ -286,7 +286,7 @@ public machine validate_relative_relocation_target(
     section_addr: u64,
     expected_target: u64
 ) -> u8 {
-    let current: |cb|::OptU32 = read_u32_le(section_bytes, field_offset);
+    let current: |codec_bytes|::OptU32 = read_u32_le(section_bytes, field_offset);
     let outcome: u8 = match !current.some {
         true -> REL_ERR_OOB,
         false ->
@@ -325,10 +325,10 @@ public machine validate_relative_relocation_target(
                                     let imm26: u32 = current.value & 67108863u32;
                                     match imm26 < 33554432u32 {
                                         true -> {
-                                            let disp: u64 = (imm26 as u64) << 2u64;
+                                            let displacement: u64 = (imm26 as u64) << 2u64;
                                             match expected_target >= origin {
                                                 true ->
-                                                    match expected_target - origin == disp {
+                                                    match expected_target - origin == displacement {
                                                         true -> REL_OK,
                                                         false -> REL_ERR_TARGET_MISMATCH
                                                     },
@@ -554,7 +554,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
     outcome
 
     machine collect_data(
-        sec_len: u64,
+        sec_length: u64,
         relocs: @[RelocationRecord],
         index: u64,
         spans: @mutable [SpanEntry],
@@ -567,7 +567,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
             true -> {
                 let range_value: RelocationRecord = relocs[index];
                 match range_value.section != SEC_DATA {
-                    true -> collect_data(sec_len, relocs, index + 1u64, spans, count),
+                    true -> collect_data(sec_length, relocs, index + 1u64, spans, count),
                     false ->
                         match range_value.kind != REL_KIND_ABSOLUTE64 || range_value.byte_width != 8u64 {
                             true -> CollectRes { status: REL_ERR_WIDTH, count: count },
@@ -575,7 +575,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
                                 match (range_value.offset & 7u64) != 0u64 {
                                     true -> CollectRes { status: REL_ERR_ALIGNMENT, count: count },
                                     false ->
-                                        match range_value.offset <= sec_len && sec_len - range_value.offset >= 8u64 {
+                                        match range_value.offset <= sec_length && sec_length - range_value.offset >= 8u64 {
                                             false -> CollectRes { status: REL_ERR_OOB, count: count },
                                             true ->
                                                 match count < spans.length {
@@ -586,7 +586,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
                                                             end: range_value.offset + 8u64,
                                                             mask: 18446744073709551615u64
                                                         };
-                                                        collect_data(sec_len, relocs, index + 1u64, spans, count + 1u64)
+                                                        collect_data(sec_length, relocs, index + 1u64, spans, count + 1u64)
                                                     }
                                                 }
                                         }
@@ -665,7 +665,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
     outcome
 
     machine collect_text(
-        sec_len: u64,
+        sec_length: u64,
         relocs: @[RelocationRecord],
         index: u64,
         spans: @mutable [SpanEntry],
@@ -678,7 +678,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
             true -> {
                 let range_value: RelocationRecord = relocs[index];
                 match range_value.section != SEC_TEXT {
-                    true -> collect_text(sec_len, relocs, index + 1u64, spans, count),
+                    true -> collect_text(sec_length, relocs, index + 1u64, spans, count),
                     false -> {
                         let geom: RelocationFieldGeometry = relocation_field_geometry(range_value.kind);
                         match geom.byte_width == 0u64 {
@@ -687,7 +687,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                                 match range_value.byte_width != geom.byte_width {
                                     true -> CollectRes { status: REL_ERR_WIDTH, count: count },
                                     false ->
-                                        match range_value.offset <= sec_len && sec_len - range_value.offset >= geom.byte_width {
+                                        match range_value.offset <= sec_length && sec_length - range_value.offset >= geom.byte_width {
                                             false -> CollectRes { status: REL_ERR_OOB, count: count },
                                             true ->
                                                 match count < spans.length {
@@ -698,7 +698,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                                                             end: range_value.offset + geom.byte_width,
                                                             mask: geom.mask
                                                         };
-                                                        collect_text(sec_len, relocs, index + 1u64, spans, count + 1u64)
+                                                        collect_text(sec_length, relocs, index + 1u64, spans, count + 1u64)
                                                     }
                                                 }
                                         }
@@ -758,7 +758,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                                 match !bytes_range_eq(encoded, final_prefix, cursor, sp.offset) {
                                     true -> REL_ERR_OUTSIDE_ENVELOPE,
                                     false -> {
-                                        let mask_bytes: [u8; 8] = |cb|::u64_to_le_bytes(sp.mask);
+                                        let mask_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(sp.mask);
                                         let width: u64 = sp.end - sp.offset;
                                         match !check_masked_field(@encoded[sp.offset..sp.end], @final_prefix[sp.offset..sp.end], @mask_bytes[..], 0u64, width) {
                                             true -> REL_ERR_OUTSIDE_ENVELOPE,
@@ -851,19 +851,19 @@ machine flush_relocation_window(
     window: @[u8],
     state: @mutable SlidingWindowState
 ) -> u8 {
-    let outcome: u8 = match !state.dirty || state.length == 0u64 {
-        true -> REL_OK,
-        false ->
-            match state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
-                false -> REL_ERR_OOB,
-                true -> {
-                    copy_exact_bytes(@window[0u64..state.length], @mutable backing[state.base..state.base + state.length]);
-                    state.dirty = false;
-                    state.window_flushes = sat_inc_u64(state.window_flushes);
-                    REL_OK
-                }
+    let outcome: u8 = match !
+    state.dirty || state.length == 0u64 {
+        true -> REL_OK, false -> match
+        state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
+            false -> REL_ERR_OOB, true -> {
+                copy_exact_bytes(@window[0u64..state.length], @mutable backing[state.base..state.base + state.length]);
+                state.dirty = false;
+                state.window_flushes = sat_inc_u64(state.window_flushes);
+                REL_OK
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -896,10 +896,10 @@ machine cover_relocation_window(
                                     REL_OK
                                 },
                                 false -> {
-                                    let load_len: u64 = window.length;
-                                    copy_exact_bytes(@backing[site_offset..site_offset + load_len], @mutable window[0u64..load_len]);
+                                    let load_length: u64 = window.length;
+                                    copy_exact_bytes(@backing[site_offset..site_offset + load_length], @mutable window[0u64..load_length]);
                                     state.base = site_offset;
-                                    state.length = load_len;
+                                    state.length = load_length;
                                     state.dirty = false;
                                     state.window_loads = sat_inc_u64(state.window_loads);
                                     REL_OK
@@ -973,7 +973,7 @@ public machine patch_relocations_sliding_window(
     machine walk_sites(
         backing: @mutable [u8],
         window: @mutable [u8],
-        section_addr: u64,
+        section_address: u64,
         arch: u8,
         sites: @[RelocationPatchSite],
         site_index: u64,
@@ -1014,7 +1014,7 @@ public machine patch_relocations_sliding_window(
                                     window_flushes: state.window_flushes
                                 },
                             false ->
-                                match site.offset >= state.base && state.length <= window.length && section_addr <= 18446744073709551615u64 - state.base {
+                                match site.offset >= state.base && state.length <= window.length && section_address <= 18446744073709551615u64 - state.base {
                                     false ->
                                         SlidingWindowResult {
                                             status: REL_ERR_RANGE,
@@ -1024,7 +1024,7 @@ public machine patch_relocations_sliding_window(
                                         },
                                     true -> {
                                         let local_offset: u64 = site.offset - state.base;
-                                        let window_vaddr: u64 = section_addr + state.base;
+                                        let window_vaddr: u64 = section_address + state.base;
                                         let patch_status: u8 = apply_relocation_in_window(window, state.length, window_vaddr, local_offset, site);
                                         match patch_status != REL_OK {
                                             true ->
@@ -1036,7 +1036,7 @@ public machine patch_relocations_sliding_window(
                                                 },
                                             false -> {
                                                 state.dirty = true;
-                                                walk_sites(backing, window, section_addr, arch, sites, site_index + 1u64, state)
+                                                walk_sites(backing, window, section_address, arch, sites, site_index + 1u64, state)
                                             }
                                         }
                                     }

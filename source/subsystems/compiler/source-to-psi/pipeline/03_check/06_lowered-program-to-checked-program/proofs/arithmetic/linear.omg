@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 06 linear arithmetic prover: expression normalization, canonical affine
 // combinations, exact checked integer arithmetic, unimodular Euclidean Gaussian
 // elimination, order-premise implication and chaining, contradiction detection,
@@ -717,18 +717,18 @@ data TermRead [copy] {
 }
 
 machine form_valid(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm
 ) -> bool8 {
     form.tail_start <= term_store.length && (form.term_count -| 1u64) <= term_store.length -| form.tail_start
 }
 
 machine read_term(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     index: u64
 ) -> TermRead {
-    let terms: @[LinearTerm] = |dyn|::as_slice::<LinearTerm>(term_store);
+    let terms: @[LinearTerm] = |dynamic_buffer|::as_slice::<LinearTerm>(term_store);
     let slot: u64 = form.tail_start +| (index -| 1u64);
     let outcome: TermRead = match index < form.term_count {
         false -> TermRead { present: false, term: form.first },
@@ -808,7 +808,7 @@ public machine linear_form_is_constant(
 }
 
 machine linear_form_equals_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     term_index: u64
@@ -832,7 +832,7 @@ machine linear_form_equals_step(
 }
 
 public machine linear_form_equals(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
@@ -845,7 +845,7 @@ public machine linear_form_equals(
 }
 
 machine linear_form_bsearch_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     low: u64,
@@ -860,14 +860,14 @@ machine linear_form_bsearch_step(
     let outcome: AtomSearchResult = match low < high {
         false -> AtomSearchResult { found: false, slot_index: low },
         true -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let mid_atom: u64 = read_term(term_store, form, mid).term.atom_id;
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            let mid_atom: u64 = read_term(term_store, form, midpoint).term.atom_id;
             match mid_atom == target_atom {
-                true -> AtomSearchResult { found: true, slot_index: mid },
+                true -> AtomSearchResult { found: true, slot_index: midpoint },
                 false ->
                     match mid_atom < target_atom {
-                        true -> linear_form_bsearch_step(term_store, form, target_atom, mid + 1u64, high, active_count),
-                        false -> linear_form_bsearch_step(term_store, form, target_atom, low, mid, active_count)
+                        true -> linear_form_bsearch_step(term_store, form, target_atom, midpoint + 1u64, high, active_count),
+                        false -> linear_form_bsearch_step(term_store, form, target_atom, low, midpoint, active_count)
                     }
             }
         }
@@ -876,7 +876,7 @@ machine linear_form_bsearch_step(
 }
 
 machine linear_form_find_slot_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     active_count: u64,
@@ -890,7 +890,7 @@ machine linear_form_find_slot_step(
 }
 
 public machine linear_form_get_coefficient(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64
 ) -> OptionalI64 {
@@ -909,7 +909,7 @@ public machine linear_form_get_coefficient(
 }
 
 public machine linear_form_add_atom(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     coefficient: i64
@@ -919,7 +919,7 @@ public machine linear_form_add_atom(
 }
 
 public machine linear_form_scale(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     factor: i64
 ) -> LinearFormResult {
@@ -928,7 +928,7 @@ public machine linear_form_scale(
 }
 
 machine append_term(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     output_form: @mutable LinearForm,
     term: LinearTerm
 ) -> bool8 {
@@ -942,7 +942,7 @@ machine append_term(
                     true
                 },
                 false ->
-                    match output_form.term_count < INVALID_INDEX && |dyn|::push_in_place::<LinearTerm>(term_store, term) {
+                    match output_form.term_count < INVALID_INDEX && |dynamic_buffer|::push_in_place::<LinearTerm>(term_store, term) {
                         false -> false,
                         true -> {
                             output_form.term_count = output_form.term_count + 1u64;
@@ -956,7 +956,7 @@ machine append_term(
 
 // Consume each distinct atom exactly once. Do not borrow a term across growth.
 machine linear_form_merge_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     factor: i64,
@@ -1022,7 +1022,7 @@ machine linear_form_zero_into(
 }
 
 public machine linear_form_add_scaled_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     target_form: @LinearForm,
     other_form: @LinearForm,
     factor: i64,
@@ -1066,7 +1066,7 @@ public machine linear_form_add_scaled_into(
 }
 
 public machine linear_form_subtract_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     out_form: @mutable LinearForm
@@ -1075,7 +1075,7 @@ public machine linear_form_subtract_into(
 }
 
 public machine linear_form_add_scaled(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     target_form: @LinearForm,
     other_form: @LinearForm,
     factor: i64
@@ -1089,7 +1089,7 @@ public machine linear_form_add_scaled(
 }
 
 public machine linear_form_add(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult {
@@ -1097,7 +1097,7 @@ public machine linear_form_add(
 }
 
 public machine linear_form_subtract(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult {
@@ -1105,7 +1105,7 @@ public machine linear_form_subtract(
 }
 
 public machine linear_form_negate(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm
 ) -> LinearFormResult {
     linear_form_scale(term_store, form, -1i64)
@@ -1161,7 +1161,7 @@ machine expr_kind_is_binary(
 }
 
 machine expr_combine_linear_binary(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     node_kind: u8,
     left_form: @LinearForm,
     right_form: @LinearForm
@@ -1233,7 +1233,7 @@ machine expr_make_leaf_atom(
 }
 
 machine normalize_expr_workstack_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     atoms: @mutable [AtomDescriptor],
@@ -1868,7 +1868,7 @@ machine normalize_expr_workstack_step(
 }
 
 public machine linear_form_from_expr_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -1909,7 +1909,7 @@ machine expr_lookup_existing_atom_form(
 }
 
 machine normalize_existing_expr_workstack_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     atoms: @[AtomDescriptor],
@@ -2543,7 +2543,7 @@ machine normalize_existing_expr_workstack_step(
 }
 
 public machine linear_form_from_existing_expr_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -2580,7 +2580,7 @@ public machine linear_form_from_existing_expr_slice(
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
 // scratch atom and workstack slices.
 public machine is_linear_scalar_expr_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -2635,7 +2635,7 @@ machine atom_is_known_nonnegative(
 }
 
 machine diff_is_nonnegative_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     left_count: u64,
     right_form: @LinearForm,
@@ -2801,7 +2801,7 @@ machine diff_is_nonnegative_step(
 
 // Every surviving coefficient must be positive.
 public machine diff_is_nonnegative(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
@@ -2838,7 +2838,7 @@ public machine diff_is_nonnegative(
 // Full sound nonnegative-difference check: requires every surviving nonzero atom
 // in `left_form - right_form` to be marked `known_nonnegative` in `atoms`.
 public machine diff_is_nonnegative_with_atoms(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     atoms: @[AtomDescriptor],
@@ -2875,7 +2875,7 @@ public machine diff_is_nonnegative_with_atoms(
 }
 
 public machine form_is_nonnegative_with_atoms(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     atoms: @[AtomDescriptor],
     atom_count: u64
@@ -2999,7 +2999,7 @@ machine subtract_scaled_i64_slices_step(
 }
 
 machine row_reduce_with_slice_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     current_form: @mutable LinearForm,
     current_uses: @mutable [i64],
     previous_form: @mutable LinearForm,
@@ -3101,7 +3101,7 @@ machine row_reduce_with_slice_step(
 }
 
 machine reduce_row_against_basis_slice_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     working_form: @mutable LinearForm,
     working_uses: @mutable [i64],
     basis: @mutable [LinearBasisRow],
@@ -3172,7 +3172,7 @@ machine basis_build_slice_failed(
 }
 
 machine build_linear_basis_slice_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     equation_forms: @[LinearForm],
     equation_count: u64,
     equation_index: u64,
@@ -3299,7 +3299,7 @@ machine build_linear_basis_slice_step(
 // the caller-provided dimensions, dirty-scratch safe across `basis_uses`, `working_uses`,
 // and `contradiction_uses`.
 public machine build_linear_basis_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     equation_forms: @[LinearForm],
     equation_count: u64,
     basis: @mutable [LinearBasisRow],
@@ -3384,7 +3384,7 @@ machine divide_uses_exact_slice_step(
 }
 
 machine reduce_target_against_basis_slice_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3507,7 +3507,7 @@ machine reduce_target_against_basis_slice_step(
 // using caller-provided storage, writing exact coefficients into
 // `exact_coefficients[0..equation_count]`. Dirty-scratch safe.
 public machine reduce_linear_target_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3574,7 +3574,7 @@ public machine reduce_linear_target_slice(
 }
 
 public machine solve_linear_constant_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3612,7 +3612,7 @@ public machine solve_linear_constant_slice(
 }
 
 public machine solve_linear_equality_from_basis_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3648,7 +3648,7 @@ public machine solve_linear_equality_from_basis_slice(
 }
 
 public machine solve_linear_order_from_basis_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3689,7 +3689,7 @@ public machine solve_linear_order_from_basis_slice(
 }
 
 public machine check_linear_equality_contradiction_slice(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3740,7 +3740,7 @@ machine empty_order_premise(
 }
 
 public machine normalize_order_premise(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8,
@@ -3767,7 +3767,7 @@ public machine normalize_order_premise(
 // Mirrors `linear.rs` lines 1983-2007: normalizes `left_form <= minuend_form - subtrahend_form`
 // (or `<`) into `left_form + subtrahend_form <= minuend_form` without losing exactness.
 public machine normalize_subtract_order_premise(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     minuend_form: @LinearForm,
     subtrahend_form: @LinearForm,
@@ -3801,7 +3801,7 @@ public machine normalize_subtract_order_premise(
 // Canonical integer nonnegativity form of an order relation `left <= right` (or `<`):
 // `right - left - (1 if strict_order else 0) >= 0`.
 machine order_slack_form_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8,
@@ -3831,7 +3831,7 @@ machine order_slack_form_into(
 }
 
 machine order_slack_form(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8
@@ -3871,7 +3871,7 @@ machine order_implication_proved_into(
 }
 
 machine prove_order_from_premise_step_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     premises: @[OrderPremise],
     premise_count: u64,
     premise_index: u64,
@@ -3965,7 +3965,7 @@ machine prove_order_from_premise_step_into(
 // when both `prem_left - goal_left` and `goal_right - prem_right` are nonnegative linear
 // combinations of nonnegative atoms.
 public machine prove_linear_order_from_premise(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     premises: @[OrderPremise],
     premise_count: u64,
     atoms: @[AtomDescriptor],
@@ -3981,8 +3981,8 @@ public machine prove_linear_order_from_premise(
     match form_valid(term_store, goal_left) && form_valid(term_store, goal_right) {
         false -> order_implication_failed_into(@mutable out_result),
         true -> {
-            mutable left_bridge_buf: LinearForm;
-            mutable right_bridge_buf: LinearForm;
+            mutable left_bridge_buffer: LinearForm;
+            mutable right_bridge_buffer: LinearForm;
             match prove_order_from_premise_step_into(
                     term_store,
                     premises,
@@ -3993,8 +3993,8 @@ public machine prove_linear_order_from_premise(
                     goal_left,
                     goal_right,
                     goal_strict,
-                    @mutable left_bridge_buf,
-                    @mutable right_bridge_buf,
+                    @mutable left_bridge_buffer,
+                    @mutable right_bridge_buffer,
                     @mutable out_result
                 ) {
                 true -> {},
@@ -4008,7 +4008,7 @@ public machine prove_linear_order_from_premise(
 // Checks whether `candidate_form >= 0` holds either directly from nonnegative atoms
 // or modulo the equality basis (with exact integer residual >= 0).
 machine form_proved_nonnegative(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4046,7 +4046,7 @@ machine form_proved_nonnegative(
 }
 
 machine prove_order_single_premise_slack_step_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4167,7 +4167,7 @@ machine prove_order_single_premise_slack_step_into(
 }
 
 machine prove_order_pair_inner_step_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4292,7 +4292,7 @@ machine prove_order_pair_inner_step_into(
 }
 
 machine prove_order_pair_outer_step_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4447,7 +4447,7 @@ machine prove_order_pair_outer_step_into(
 // Unified linear inequality implication prover writing directly into `out_result`
 // (zero `OrderPremise` copies, zero `LinearFormResult` / `OrderImplicationResult` return copies!).
 public machine prove_linear_order_implication_into(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4467,16 +4467,16 @@ public machine prove_linear_order_implication_into(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length
 {
-    mutable goal_slack_buf: LinearForm;
-    let outcome: bool8 = match order_slack_form_into(term_store, goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
+    mutable goal_slack_buffer: LinearForm;
+    let outcome: bool8 = match order_slack_form_into(term_store, goal_left, goal_right, goal_strict, @mutable goal_slack_buffer) {
         false -> {
             order_implication_failed_into(out_result);
             false
         },
         true ->
-            match form_is_nonnegative_with_atoms(term_store, @goal_slack_buf, atoms, atom_count) {
+            match form_is_nonnegative_with_atoms(term_store, @goal_slack_buffer, atoms, atom_count) {
                 true -> {
-                    order_implication_proved_into(out_result, false, INVALID_INDEX, INVALID_INDEX, @goal_slack_buf);
+                    order_implication_proved_into(out_result, false, INVALID_INDEX, INVALID_INDEX, @goal_slack_buffer);
                     true
                 },
                 false ->
@@ -4488,12 +4488,12 @@ public machine prove_linear_order_implication_into(
                             equation_count,
                             atoms,
                             atom_count,
-                            @goal_slack_buf,
+                            @goal_slack_buffer,
                             working_uses,
                             exact_coefficients
                         ) {
                         true -> {
-                            order_implication_proved_into(out_result, true, INVALID_INDEX, INVALID_INDEX, @goal_slack_buf);
+                            order_implication_proved_into(out_result, true, INVALID_INDEX, INVALID_INDEX, @goal_slack_buffer);
                             true
                         },
                         false -> {
@@ -4527,7 +4527,7 @@ public machine prove_linear_order_implication_into(
                                             0u64,
                                             atoms,
                                             atom_count,
-                                            @goal_slack_buf,
+                                            @goal_slack_buffer,
                                             working_uses,
                                             exact_coefficients,
                                             @mutable scratch_a,
@@ -4549,7 +4549,7 @@ public machine prove_linear_order_implication_into(
                                                     0u64,
                                                     atoms,
                                                     atom_count,
-                                                    @goal_slack_buf,
+                                                    @goal_slack_buffer,
                                                     working_uses,
                                                     exact_coefficients,
                                                     @mutable scratch_a,
@@ -4575,7 +4575,7 @@ public machine prove_linear_order_implication_into(
 }
 
 public machine prove_linear_order_implication(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4618,7 +4618,7 @@ public machine prove_linear_order_implication(
 // Contradiction check: a slack form `S >= 0` is contradictory iff `-S - 1 >= 0`
 // (equivalently `S <= -1`) is provable from nonnegative atoms and/or the equality basis.
 machine slack_is_contradictory(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4660,7 +4660,7 @@ machine slack_is_contradictory(
 }
 
 machine detect_single_contradiction_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4746,7 +4746,7 @@ machine detect_single_contradiction_step(
 }
 
 machine detect_pair_contradiction_inner_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4847,7 +4847,7 @@ machine detect_pair_contradiction_inner_step(
 }
 
 machine detect_pair_contradiction_outer_step(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4958,7 +4958,7 @@ machine detect_pair_contradiction_outer_step(
 }
 
 public machine detect_order_contradiction(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5011,7 +5011,7 @@ public machine detect_order_contradiction(
 // Exact unsigned subtraction underflow prevention (`subtrahend <= minuend`).
 // Directly discharges loops like `codegen_heavy` (`remaining > 0 -> remaining - 1 >= 0`).
 public machine prove_unsigned_subtraction_no_underflow(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5053,7 +5053,7 @@ public machine prove_unsigned_subtraction_no_underflow(
 // Directly discharges `codegen_heavy` (`remaining <= 8 -> remaining - 1 < 8`,
 // `remaining <= 40 -> remaining - 1 < 40`, and `index <= length - offset -> index + offset <= length`).
 public machine prove_unsigned_subtraction_upper_bound(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5102,7 +5102,7 @@ public machine prove_unsigned_subtraction_upper_bound(
 // Full exact unsigned subtraction safety check (`0 <= minuend - subtrahend <= minuend <= U_MAX`):
 // proves both `subtrahend <= minuend` (no underflow) and `0 <= subtrahend` (no overflow above `minuend`).
 public machine prove_exact_unsigned_subtraction_safe(
-    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5672,11 +5672,11 @@ public machine compare_linear_expr_nodes(
         left_root >= node_count || right_root >= node_count -> LINEAR_CMP_INVALID,
         left_root == right_root -> LINEAR_CMP_EQUAL,
         _ -> {
-            match |dyn|::allocate_zeroed::<ComparisonFrame>(node_count +| 1u64) {
-                |dyn|::CreateOutcome::Failed -> LINEAR_CMP_INVALID,
-                |dyn|::CreateOutcome::Ok { buffer } -> {
-                    mutable storage: |dyn|::DynamicBuffer<ComparisonFrame> = move buffer;
-                    let stack: @mutable [ComparisonFrame] = |dyn|::as_mut_slice::<ComparisonFrame>(@mutable storage);
+            match |dynamic_buffer|::allocate_zeroed::<ComparisonFrame>(node_count +| 1u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> LINEAR_CMP_INVALID,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable storage: |dynamic_buffer|::DynamicBuffer<ComparisonFrame> = move buffer;
+                    let stack: @mutable [ComparisonFrame] = |dynamic_buffer|::as_mut_slice::<ComparisonFrame>(@mutable storage);
                     let order: i8 = match stack.length > 0u64 {
                         false -> LINEAR_CMP_INVALID,
                         true -> {
@@ -5684,7 +5684,7 @@ public machine compare_linear_expr_nodes(
                             compare_step(nodes, node_count, stack, 1u64, stack.length *| stack.length)
                         }
                     };
-                    |dyn|::release::<ComparisonFrame>(move storage);
+                    |dynamic_buffer|::release::<ComparisonFrame>(move storage);
                     order
                 }
             }
@@ -5708,17 +5708,17 @@ public machine compare_linear_expr_nodes(
             remaining_steps == 0u64 -> LINEAR_CMP_INVALID,
             _ -> {
                 let top_slot: u64 = stack_len - 1u64;
-                let left_idx: u64 = stack[top_slot].left;
-                let right_idx: u64 = stack[top_slot].right;
+                let left_index: u64 = stack[top_slot].left;
+                let right_index: u64 = stack[top_slot].right;
                 match {
-                    left_idx >= node_count || right_idx >= node_count -> LINEAR_CMP_INVALID,
-                    left_idx == right_idx -> compare_step(nodes, node_count, stack, top_slot, remaining_steps - 1u64),
+                    left_index >= node_count || right_index >= node_count -> LINEAR_CMP_INVALID,
+                    left_index == right_index -> compare_step(nodes, node_count, stack, top_slot, remaining_steps - 1u64),
                     _ -> {
-                        let left_node: LinearExprNode = nodes[left_idx];
-                        let right_node: LinearExprNode = nodes[right_idx];
-                        let hdr_cmp: i8 = linear_node_header_cmp(left_node, right_node);
+                        let left_node: LinearExprNode = nodes[left_index];
+                        let right_node: LinearExprNode = nodes[right_index];
+                        let header_comparison: i8 = linear_node_header_cmp(left_node, right_node);
                         match {
-                            hdr_cmp != LINEAR_CMP_EQUAL -> hdr_cmp,
+                            header_comparison != LINEAR_CMP_EQUAL -> header_comparison,
                             linear_expr_has_right_child(left_node.kind) ->
                                 match top_slot + 1u64 < stack.length {
                                     false -> LINEAR_CMP_INVALID,

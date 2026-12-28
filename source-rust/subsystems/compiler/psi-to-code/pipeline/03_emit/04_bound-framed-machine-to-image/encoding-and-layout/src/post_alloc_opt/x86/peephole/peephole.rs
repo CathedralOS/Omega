@@ -320,13 +320,13 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
                         &mut liveness_valid,
                     )
                 {
-                    let rhs = if and_src == destination {
+                    let right_operand = if and_src == destination {
                         source
                     } else {
                         and_src
                     };
                     region[index].bytes.clear();
-                    encode_test64_reg(rhs, source, &mut region[next_index].bytes);
+                    encode_test64_reg(right_operand, source, &mut region[next_index].bytes);
                     changed = true;
                     pass_changed = true;
                     index = next_index + 1;

@@ -82,11 +82,11 @@ public machine validate_control_graph(
 ) -> u32
     requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length
 {
-    let dup: bool8 = match count < 2u64 {
+    let duplicate: bool8 = match count < 2u64 {
         true -> false,
         false -> has_duplicate(sorted_block_ids, count, 1u64)
     };
-    let outcome: u32 = match dup {
+    let outcome: u32 = match duplicate {
         true -> ERR_DUPLICATE_BLOCK,
         false -> {
             let entry_index: u64 = find_sorted_block_id(sorted_block_ids, entry_id, 0u64, count);
@@ -652,7 +652,7 @@ public machine csr_validate_control_graph(
 
 machine csr_offsets_valid(
     offsets: @[u64],
-    edge_len: u64,
+    edge_length: u64,
     count: u64,
     index: u64
 ) -> bool8
@@ -660,11 +660,11 @@ machine csr_offsets_valid(
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
-        false -> offsets[count] <= edge_len,
+        false -> offsets[count] <= edge_length,
         true ->
-            match offsets[index] > offsets[index + 1u64] || offsets[index + 1u64] > edge_len {
+            match offsets[index] > offsets[index + 1u64] || offsets[index + 1u64] > edge_length {
                 true -> false,
-                false -> csr_offsets_valid(offsets, edge_len, count, index + 1u64)
+                false -> csr_offsets_valid(offsets, edge_length, count, index + 1u64)
             }
     };
     outcome
@@ -673,18 +673,18 @@ machine csr_offsets_valid(
 machine has_oob_target(
     slots: @[u64],
     count: u64,
-    edge_idx: u64,
+    edge_index: u64,
     edge_end: u64
 ) -> bool8
-    requires edge_idx <= edge_end && edge_end <= slots.length
-    terminates by edge_end - edge_idx
+    requires edge_index <= edge_end && edge_end <= slots.length
+    terminates by edge_end - edge_index
 {
-    let outcome: bool8 = match edge_idx < edge_end {
+    let outcome: bool8 = match edge_index < edge_end {
         false -> false,
         true ->
-            match slots[edge_idx] >= count {
+            match slots[edge_index] >= count {
                 true -> true,
-                false -> has_oob_target(slots, count, edge_idx + 1u64, edge_end)
+                false -> has_oob_target(slots, count, edge_index + 1u64, edge_end)
             }
     };
     outcome
@@ -1046,11 +1046,11 @@ public machine block_index_pool_register(
         let tail_count: u64 = heap_len - root;
         match tail_count > root + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
-                let best: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - remaining_after_left;
+                let best: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_len - (remaining_after_left - 1u64);
                         match entry_less(array[left], array[right]) {
                             true -> right,
                             false -> left
@@ -1129,11 +1129,11 @@ public machine block_index_pool_register(
 public machine block_index_pool_lookup(
     ranges: @[MachineBlockIndexRange],
     entries: @[MachineBlockIndexEntry],
-    pool_len: u64,
+    pool_length: u64,
     machine_slot: u64,
     target_block_id: u64
 ) -> BlockIndexLookupOutcome
-    requires pool_len <= entries.length
+    requires pool_length <= entries.length
 {
     let outcome: BlockIndexLookupOutcome = match machine_slot < ranges.length {
         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
@@ -1144,7 +1144,7 @@ public machine block_index_pool_lookup(
                 false -> {
                     let lo: u64 = range_value.start as u64;
                     let hi: u64 = range_value.end as u64;
-                    match lo <= hi && hi <= pool_len {
+                    match lo <= hi && hi <= pool_length {
                         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
                         true -> bsearch(entries, lo, hi, target_block_id)
                     }

@@ -44,19 +44,23 @@ impl TermArena {
     /// Reads the raw generation-1 [`BindingSummary`] for a non-zero `idx` when
     /// `self.all_valid_and_interned` holds. Returns `None` if `idx` is out of range.
     #[inline]
-    fn gen1_summary_raw(&self, idx: u32, local_len: usize) -> Option<BindingSummary> {
+    fn gen1_summary_raw(
+        &self,
+        binding_requirement_index: u32,
+        local_len: usize,
+    ) -> Option<BindingSummary> {
         let base_len = self.base_len;
-        if idx <= base_len {
+        if binding_requirement_index <= base_len {
             let base = self.base.as_ref()?;
-            return Some(base.binding_requirements[idx as usize]);
+            return Some(base.binding_requirements[binding_requirement_index as usize]);
         }
-        let local_idx = (idx - base_len) as usize;
-        if local_idx > local_len {
+        let local_index = (binding_requirement_index - base_len) as usize;
+        if local_index > local_len {
             return None;
         }
         Some(
             self.binding_requirements
-                .get(local_idx)
+                .get(local_index)
                 .copied()
                 .unwrap_or(BindingSummary::NONE),
         )
@@ -97,49 +101,56 @@ impl TermArena {
         second: TermHandle,
         second_binders: u32,
     ) -> TermHandle {
-        let first_idx = first.arena_index();
-        let second_idx = second.arena_index();
+        let first_index = first.arena_index();
+        let second_index = second.arena_index();
         if self.all_valid_and_interned
-            && first_idx != 0
-            && second_idx != 0
+            && first_index != 0
+            && second_index != 0
             && first.generation() == 1
             && second.generation() == 1
         {
-            let hash = hash_binary_key(kind, first_idx, second_idx);
+            let hash = hash_binary_key(kind, first_index, second_index);
             let base_len = self.base_len;
-            if first_idx <= base_len
-                && second_idx <= base_len
+            if first_index <= base_len
+                && second_index <= base_len
                 && let Some(base) = &self.base
-                && let Some(existing) = base
-                    .binary_intern
-                    .find_with_hash(hash, kind, first_idx, second_idx)
+                && let Some(existing) =
+                    base.binary_intern
+                        .find_with_hash(hash, kind, first_index, second_index)
             {
                 return existing;
             }
-            let empty_slot = match self
-                .binary_intern
-                .find_or_slot_with_hash(hash, kind, first_idx, second_idx)
-            {
+            let empty_slot = match self.binary_intern.find_or_slot_with_hash(
+                hash,
+                kind,
+                first_index,
+                second_index,
+            ) {
                 Ok(existing) => return existing,
                 Err(slot) => slot,
             };
             let local_len = self.terms.storage_slice().len();
             if let (Some(first_summary), Some(second_summary)) = (
-                self.gen1_summary_raw(first_idx, local_len),
-                self.gen1_summary_raw(second_idx, local_len),
+                self.gen1_summary_raw(first_index, local_len),
+                self.gen1_summary_raw(second_index, local_len),
             ) {
                 let term = Self::build_binary_term(kind, first, second);
                 let handle = self.push_term(term);
-                let result_idx = handle.arena_index();
-                if result_idx <= BINARY_RESULT_MASK {
+                let result_index = handle.arena_index();
+                if result_index <= BINARY_RESULT_MASK {
                     self.binary_intern.insert_at_or_grow_with_hash(
-                        hash, kind, first_idx, second_idx, result_idx, empty_slot,
+                        hash,
+                        kind,
+                        first_index,
+                        second_index,
+                        result_index,
+                        empty_slot,
                     );
                 } else {
                     let local_terms = self.terms.storage_slice();
-                    let full_hash = local_terms[(result_idx - base_len - 1) as usize].fast_hash();
+                    let full_hash = local_terms[(result_index - base_len - 1) as usize].fast_hash();
                     self.intern
-                        .insert_unique(full_hash, result_idx, |entry_index| {
+                        .insert_unique(full_hash, result_index, |entry_index| {
                             local_terms[(entry_index - base_len - 1) as usize].fast_hash()
                         });
                 }
@@ -181,8 +192,8 @@ impl TermArena {
     }
 
     #[inline]
-    pub fn insert_refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
-        self.insert_interned_binary_kind(BINARY_KIND_REFL, ty, value, 0)
+    pub fn insert_refl(&mut self, type_term: TermHandle, value: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_REFL, type_term, value, 0)
     }
 
     #[inline]
@@ -580,14 +591,14 @@ impl TermArena {
             let base = self.base.as_ref().ok_or(())?;
             return Ok(base.binding_requirements[entry_index as usize].for_gen1());
         }
-        let local_idx = (entry_index - base_len) as usize;
+        let local_index = (entry_index - base_len) as usize;
         if self.all_valid_and_interned {
-            if child.generation() != 1 || local_idx > self.terms.storage_slice().len() {
+            if child.generation() != 1 || local_index > self.terms.storage_slice().len() {
                 return Err(());
             }
             let entry = self
                 .binding_requirements
-                .get(local_idx)
+                .get(local_index)
                 .copied()
                 .unwrap_or(BindingSummary::NONE);
             return Ok(entry.for_gen1());
@@ -725,12 +736,12 @@ impl TermArena {
     /// own type. None when empty.
     pub fn product_type(&mut self, components: &[TermHandle]) -> Option<TermHandle> {
         let (&last, before) = components.split_last()?;
-        let mut ty = last;
+        let mut type_term = last;
         for &domain in before.iter().rev() {
-            let codomain = crate::substitution::shift(self, ty, 0, 1);
-            ty = self.insert_sigma(domain, codomain);
+            let codomain = crate::substitution::shift(self, type_term, 0, 1);
+            type_term = self.insert_sigma(domain, codomain);
         }
-        Some(ty)
+        Some(type_term)
     }
 
     /// A tuple of `components` in the shape [`Self::product_type`] gives

@@ -82,20 +82,20 @@ machine rows_sorted_step(
 machine sift_down_rows(
     rows: @mutable [ServiceSchemaRow],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length && root < heap_len
+    requires heap_length <= rows.length && root < heap_length
     reaches none
-    terminates by heap_len - root
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
-            let largest: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_length - remaining_after_left;
+            let largest: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (remaining_after_left - 1u64);
                     match row_key_lt(rows[left], rows[right]) {
                         true -> right,
                         false -> left
@@ -103,12 +103,12 @@ machine sift_down_rows(
                 },
                 false -> left
             };
-            match largest > root && heap_len - largest < heap_len - root && row_key_lt(rows[root], rows[largest]) {
+            match largest > root && heap_length - largest < heap_length - root && row_key_lt(rows[root], rows[largest]) {
                 true -> {
                     let temporary: ServiceSchemaRow = rows[root];
                     rows[root] = rows[largest];
                     rows[largest] = temporary;
-                    sift_down_rows(rows, largest, heap_len)
+                    sift_down_rows(rows, largest, heap_length)
                 },
                 false -> {}
             }
@@ -138,16 +138,16 @@ machine heapify_rows(
 
 machine drain_heap_rows(
     rows: @mutable [ServiceSchemaRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length
+    requires heap_length <= rows.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let max_elem: ServiceSchemaRow = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = max_elem;
@@ -241,16 +241,16 @@ machine coalesce_groups_step(
     start: u64,
     total: u64,
     output: @mutable [ServiceSchemaRow],
-    output_len: u64
+    output_length: u64
 ) -> JoinSchemasSliceResult
     requires start <= total
     requires total <= sorted.length
-    requires output_len <= output.length
+    requires output_length <= output.length
     reaches none
     terminates by total - start
 {
     let outcome: JoinSchemasSliceResult = match start == total {
-        true -> JoinSchemasSliceResult { ok: true, len: output_len },
+        true -> JoinSchemasSliceResult { ok: true, len: output_length },
         false -> {
             let head: ServiceSchemaRow = sorted[start];
             let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
@@ -258,10 +258,10 @@ machine coalesce_groups_step(
                 head.declaration == ABSENT_ID || head.application == ABSENT_ID -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 !(end <= total && start < end && total - end < total - start) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 !validate_group_step(sorted, start, start, end, 0u64) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                output_len >= output.length -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+                output_length >= output.length -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 _ -> {
-                    output[output_len] = head;
-                    coalesce_groups_step(sorted, end, total, output, output_len + 1u64)
+                    output[output_length] = head;
+                    coalesce_groups_step(sorted, end, total, output, output_length + 1u64)
                 }
             }
         }
@@ -273,25 +273,25 @@ machine coalesce_groups_step(
 // and O(N log N) in-place heapsort fallback (removes the legacy 16/16/32 fixed caps).
 public machine join_service_schemas_slice(
     existing: @[ServiceSchemaRow],
-    existing_len: u64,
+    existing_length: u64,
     incoming: @[ServiceSchemaRow],
-    incoming_len: u64,
+    incoming_length: u64,
     sorted_scratch: @mutable [ServiceSchemaRow],
     output: @mutable [ServiceSchemaRow]
 ) -> JoinSchemasSliceResult
-    requires existing_len <= existing.length
-    requires incoming_len <= incoming.length
+    requires existing_length <= existing.length
+    requires incoming_length <= incoming.length
     reaches none
 {
-    let outcome: JoinSchemasSliceResult = match existing_len <= sorted_scratch.length && incoming_len <= sorted_scratch.length - existing_len {
+    let outcome: JoinSchemasSliceResult = match existing_length <= sorted_scratch.length && incoming_length <= sorted_scratch.length - existing_length {
         false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
         true -> {
-            let total: u64 = existing_len + incoming_len;
+            let total: u64 = existing_length + incoming_length;
             match total == 0u64 {
                 true -> JoinSchemasSliceResult { ok: true, len: 0u64 },
                 false -> {
-                    copy_rows_step(existing, 0u64, existing_len, sorted_scratch, 0u64, true);
-                    copy_rows_step(incoming, 0u64, incoming_len, sorted_scratch, existing_len, false);
+                    copy_rows_step(existing, 0u64, existing_length, sorted_scratch, 0u64, true);
+                    copy_rows_step(incoming, 0u64, incoming_length, sorted_scratch, existing_length, false);
                     heapsort_rows(sorted_scratch, total);
                     coalesce_groups_step(@sorted_scratch[..], 0u64, total, output, 0u64)
                 }

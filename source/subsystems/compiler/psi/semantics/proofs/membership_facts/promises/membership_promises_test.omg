@@ -1,4 +1,4 @@
-use membership_promises.omg as mp;
+use membership_promises.omg;
 
 public trait MembershipPromisesTests {
     machine run()
@@ -29,10 +29,10 @@ public machine test_promise_filtering_conservation_and_dedup()
     satisfies MembershipPromisesTests::run
     crashes? Trap
 {
-    let domains: [|mp|::DomainDecl; 5] = [
+    let domains: [|membership_promises|::DomainDecl; 5] = [
         // 1: pure scalar predicate
-        |mp|::DomainDecl {
-            kind: |mp|::DOM_SCALAR,
+        |membership_promises|::DomainDecl {
+            kind: |membership_promises|::DOM_SCALAR,
             id: 1u64,
             has_establishment_routes: false,
             has_required_memberships: false,
@@ -45,8 +45,8 @@ public machine test_promise_filtering_conservation_and_dedup()
             authorizes_boundary_id: 0u64
         },
         // 2: exact-issuer structural domain (Truth, complete theory, route -> machine 7)
-        |mp|::DomainDecl {
-            kind: |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DomainDecl {
+            kind: |membership_promises|::DOM_STRUCTURAL,
             id: 2u64,
             has_establishment_routes: true,
             has_required_memberships: false,
@@ -59,8 +59,8 @@ public machine test_promise_filtering_conservation_and_dedup()
             authorizes_boundary_id: 0u64
         },
         // 3: content-projected structural domain (proj 99)
-        |mp|::DomainDecl {
-            kind: |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DomainDecl {
+            kind: |membership_promises|::DOM_STRUCTURAL,
             id: 3u64,
             has_establishment_routes: true,
             has_required_memberships: false,
@@ -73,8 +73,8 @@ public machine test_promise_filtering_conservation_and_dedup()
             authorizes_boundary_id: 0u64
         },
         // 4: boundary-authorized structural domain (boundary 55)
-        |mp|::DomainDecl {
-            kind: |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DomainDecl {
+            kind: |membership_promises|::DOM_STRUCTURAL,
             id: 4u64,
             has_establishment_routes: true,
             has_required_memberships: false,
@@ -87,8 +87,8 @@ public machine test_promise_filtering_conservation_and_dedup()
             authorizes_boundary_id: 55u64
         },
         // 5: non-pure structural domain (requires issuer obligation)
-        |mp|::DomainDecl {
-            kind: |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DomainDecl {
+            kind: |membership_promises|::DOM_STRUCTURAL,
             id: 5u64,
             has_establishment_routes: true,
             has_required_memberships: false,
@@ -102,150 +102,153 @@ public machine test_promise_filtering_conservation_and_dedup()
         }
     ];
 
-    let result_spec: |mp|::MachineResultSpec = |mp|::MachineResultSpec { kind: |mp|::RESULT_STRUCTURAL, id: 10u64 };
-    let params: [|mp|::StructuralParamSpec; 2] = [
-        |mp|::StructuralParamSpec {
+    let result_spec: |membership_promises|::MachineResultSpec = |membership_promises|::MachineResultSpec {
+        kind: |membership_promises|::RESULT_STRUCTURAL,
+        id: 10u64
+    };
+    let parameters: [|membership_promises|::StructuralParamSpec; 2] = [
+        |membership_promises|::StructuralParamSpec {
             place_id: 20u64,
-            access: |mp|::ACCESS_OWNED,
+            access: |membership_promises|::ACCESS_OWNED,
             qual_domain_id: 3u64
         },
-        |mp|::StructuralParamSpec {
+        |membership_promises|::StructuralParamSpec {
             place_id: 21u64,
-            access: |mp|::ACCESS_OWNED,
+            access: |membership_promises|::ACCESS_OWNED,
             qual_domain_id: 3u64
         }
     ];
     // Law: proj(Current, 10) == proj(Entry, 20) + proj(Entry, 21)
-    let terms: [|mp|::ConservationSideTerm; 3] = [
-        |mp|::ConservationSideTerm {
+    let terms: [|membership_promises|::ConservationSideTerm; 3] = [
+        |membership_promises|::ConservationSideTerm {
             projection_id: 99u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             root_place: 10u64,
             has_segments: false
         },
-        |mp|::ConservationSideTerm {
+        |membership_promises|::ConservationSideTerm {
             projection_id: 99u64,
-            version: |mp|::VER_ENTRY,
+            version: |membership_promises|::VER_ENTRY,
             root_place: 20u64,
             has_segments: false
         },
-        |mp|::ConservationSideTerm {
+        |membership_promises|::ConservationSideTerm {
             projection_id: 99u64,
-            version: |mp|::VER_ENTRY,
+            version: |membership_promises|::VER_ENTRY,
             root_place: 21u64,
             has_segments: false
         }
     ];
-    let laws: [|mp|::ConservationLaw; 1] = [|mp|::ConservationLaw { left_start: 0u64, left_len: 1u64, right_start: 1u64, right_len: 2u64 }];
+    let laws: [|membership_promises|::ConservationLaw; 1] = [|membership_promises|::ConservationLaw { left_start: 0u64, left_len: 1u64, right_start: 1u64, right_len: 2u64 }];
 
-    let candidates: [|mp|::CandidatePromiseRow; 8] = [
+    let candidates: [|membership_promises|::CandidatePromiseRow; 8] = [
         // 0: pure predicate without projection evidence -> SKIPPED
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_VALUE,
+            subject_kind: |membership_promises|::SUBJ_VALUE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_SCALAR,
+            domain_kind: |membership_promises|::DOM_SCALAR,
             domain_id: 1u64,
             from_boundary_id: 0u64
         },
         // 1: pure predicate WITH projection evidence -> KEPT
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: false,
             needs_projection_evidence: true,
-            domain_kind: |mp|::DOM_SCALAR,
+            domain_kind: |membership_promises|::DOM_SCALAR,
             domain_id: 1u64,
             from_boundary_id: 0u64
         },
         // 2: exact issuer establishes whole result -> SKIPPED
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 2u64,
             from_boundary_id: 0u64
         },
         // 3: conserved into result by law -> SKIPPED
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 3u64,
             from_boundary_id: 0u64
         },
         // 4: boundary-established row -> SKIPPED
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 4u64,
             from_boundary_id: 55u64
         },
         // 5: non-pure structural result -> KEPT
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 5u64,
             from_boundary_id: 0u64
         },
         // 6: duplicate of row 5 (from header) -> DEDUPED
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 10u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 5u64,
             from_boundary_id: 0u64
         },
         // 7: input promise (not result) -> KEPT as PROMISE_INPUT
-        |mp|::CandidatePromiseRow {
+        |membership_promises|::CandidatePromiseRow {
             machine_id: 7u64,
             is_result: false,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 20u64,
-            version: |mp|::VER_CURRENT,
+            version: |membership_promises|::VER_CURRENT,
             is_whole_location: true,
             needs_projection_evidence: false,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 5u64,
             from_boundary_id: 0u64
         }
     ];
 
-    let empty_promise: |mp|::ReturnPromise = |mp|::ReturnPromise {
+    let empty_promise: |membership_promises|::ReturnPromise = |membership_promises|::ReturnPromise {
         machine_id: 0u64,
         promise_kind: 0u8,
         subject_kind: 0u8,
@@ -253,7 +256,7 @@ public machine test_promise_filtering_conservation_and_dedup()
         domain_kind: 0u8,
         domain_id: 0u64
     };
-    mutable out: [|mp|::ReturnPromise; 8] = [
+    mutable output: [|membership_promises|::ReturnPromise; 8] = [
         empty_promise,
         empty_promise,
         empty_promise,
@@ -264,116 +267,118 @@ public machine test_promise_filtering_conservation_and_dedup()
         empty_promise
     ];
 
-    let collected: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+    let collected: |membership_promises|::PromiseCollectResult = |membership_promises|::collect_and_dedup_promises_into(
         @domains[..],
         result_spec,
-        @params[..],
+        @parameters[..],
         @laws[..],
         @terms[..],
         @candidates[..],
-        @mutable out[..]
+        @mutable output[..]
     );
     require_true(collected.ok && collected.count == 3u64);
     // Sorted order: (7, RESULT, STORAGE, 10, SCALAR, 1), (7, RESULT, STORAGE, 10, STRUCTURAL, 5), (7, INPUT, STORAGE, 20, STRUCTURAL, 5)
-    require_true(out[0u64].promise_kind == |mp|::PROMISE_RESULT && out[0u64].domain_kind == |mp|::DOM_SCALAR && out[0u64].domain_id == 1u64);
-    require_true(out[1u64].promise_kind == |mp|::PROMISE_RESULT && out[1u64].domain_kind == |mp|::DOM_STRUCTURAL && out[1u64].domain_id == 5u64);
-    require_true(out[2u64].promise_kind == |mp|::PROMISE_INPUT && out[2u64].subject_id == 20u64 && out[2u64].domain_id == 5u64);
+    require_true(output[0u64].promise_kind == |membership_promises|::PROMISE_RESULT && output[0u64].domain_kind == |membership_promises|::DOM_SCALAR
+        && output[0u64].domain_id == 1u64);
+    require_true(output[1u64].promise_kind == |membership_promises|::PROMISE_RESULT && output[1u64].domain_kind == |membership_promises|::DOM_STRUCTURAL
+        && output[1u64].domain_id == 5u64);
+    require_true(output[2u64].promise_kind == |membership_promises|::PROMISE_INPUT && output[2u64].subject_id == 20u64 && output[2u64].domain_id == 5u64);
 }
 
 public machine test_return_fact_binding_and_normal_refinement()
     satisfies MembershipPromisesTests::run
     crashes? Trap
 {
-    mutable path_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable path_buffer: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let formal_path: [u64; 2] = [3u64, 4u64];
     let actual_prefix: [u64; 1] = [9u64];
-    let struct_bind: |mp|::ReturnBinding = |mp|::ReturnBinding {
-        kind: |mp|::RESULT_STRUCTURAL,
+    let struct_bind: |membership_promises|::ReturnBinding = |membership_promises|::ReturnBinding {
+        kind: |membership_promises|::RESULT_STRUCTURAL,
         formal_id: 1u64,
         actual_id: 12u64
     };
-    let bound: |mp|::TransportResult = |mp|::bind_return_fact(
+    let bound: |membership_promises|::TransportResult = |membership_promises|::bind_return_fact(
         struct_bind,
-        |mp|::SUBJ_STORAGE,
-        |mp|::VER_CURRENT,
+        |membership_promises|::SUBJ_STORAGE,
+        |membership_promises|::VER_CURRENT,
         1u64,
         @formal_path[..],
         @actual_prefix[..],
-        |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DOM_STRUCTURAL,
         7u64,
-        @mutable path_buf[..]
+        @mutable path_buffer[..]
     );
     require_true(bound.ok);
     require_true(bound.subject_id == 12u64 && bound.path_len == 3u64);
-    require_true(path_buf[0u64] == 9u64 && path_buf[1u64] == 3u64 && path_buf[2u64] == 4u64);
+    require_true(path_buffer[0u64] == 9u64 && path_buffer[1u64] == 3u64 && path_buffer[2u64] == 4u64);
 
     // Mismatched formal rejected
-    let bad: |mp|::TransportResult = |mp|::bind_return_fact(
+    let bad: |membership_promises|::TransportResult = |membership_promises|::bind_return_fact(
         struct_bind,
-        |mp|::SUBJ_STORAGE,
-        |mp|::VER_CURRENT,
+        |membership_promises|::SUBJ_STORAGE,
+        |membership_promises|::VER_CURRENT,
         2u64,
         @formal_path[..],
         @actual_prefix[..],
-        |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DOM_STRUCTURAL,
         7u64,
-        @mutable path_buf[..]
+        @mutable path_buffer[..]
     );
     require_true(!bad.ok);
 
     // Refinement: domain 10 supplies domain 11 -> 12
-    let edges: [|mp|::DomainEdge; 2] = [
-        |mp|::DomainEdge {
-            domain_kind: |mp|::DOM_STRUCTURAL,
+    let edges: [|membership_promises|::DomainEdge; 2] = [
+        |membership_promises|::DomainEdge {
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             from_id: 10u64,
             req_id: 11u64
         },
-        |mp|::DomainEdge {
-            domain_kind: |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DomainEdge {
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             from_id: 11u64,
             req_id: 12u64
         }
     ];
-    let selected_explicit: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 20u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 10u64, has_case_projection: false }];
-    let selected_declared: [|mp|::RefinementFact; 2] = [
-        |mp|::RefinementFact {
+    let selected_explicit: [|membership_promises|::RefinementFact; 1] = [|membership_promises|::RefinementFact { is_result: false, subject_kind: |membership_promises|::SUBJ_STORAGE, subject_id: 20u64, domain_kind: |membership_promises|::DOM_STRUCTURAL, domain_id: 10u64, has_case_projection: false }];
+    let selected_declared: [|membership_promises|::RefinementFact; 2] = [
+        |membership_promises|::RefinementFact {
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 1u64,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 10u64,
             has_case_projection: false
         },
-        |mp|::RefinementFact {
+        |membership_promises|::RefinementFact {
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 2u64,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 10u64,
             has_case_projection: true
         }
     ];
-    let req_ok: [|mp|::RefinementFact; 2] = [
-        |mp|::RefinementFact {
+    let required_facts: [|membership_promises|::RefinementFact; 2] = [
+        |membership_promises|::RefinementFact {
             is_result: false,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 20u64,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 12u64,
             has_case_projection: false
         },
-        |mp|::RefinementFact {
+        |membership_promises|::RefinementFact {
             is_result: true,
-            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_kind: |membership_promises|::SUBJ_STORAGE,
             subject_id: 1u64,
-            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_kind: |membership_promises|::DOM_STRUCTURAL,
             domain_id: 12u64,
             has_case_projection: false
         }
     ];
     mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
-    let ok_ref: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
-        @req_ok[..],
+    let ok_ref: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+        @required_facts[..],
         @selected_explicit[..],
         @selected_declared[..],
         @edges[..],
@@ -382,9 +387,9 @@ public machine test_return_fact_binding_and_normal_refinement()
     require_true(ok_ref.ok && ok_ref.holds);
 
     // Case-projected declaration cannot establish a required result promise
-    let req_case_fail: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: true, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 2u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 12u64, has_case_projection: false }];
-    let case_ref: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
-        @req_case_fail[..],
+    let mismatched_required_facts: [|membership_promises|::RefinementFact; 1] = [|membership_promises|::RefinementFact { is_result: true, subject_kind: |membership_promises|::SUBJ_STORAGE, subject_id: 2u64, domain_kind: |membership_promises|::DOM_STRUCTURAL, domain_id: 12u64, has_case_projection: false }];
+    let case_ref: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+        @mismatched_required_facts[..],
         @selected_explicit[..],
         @selected_declared[..],
         @edges[..],
@@ -398,57 +403,78 @@ public machine test_membership_promises_unbounded_slices()
     crashes? Trap
 {
     // 1. Transitive domain_supplies_into & check_normal_membership_refinement_into over a 40-hop chain (> 16 legacy cap):
-    mutable edges: [|mp|::DomainEdge; 40] = zero_value::<[|mp|::DomainEdge; 40]>();
+    mutable edges: [|membership_promises|::DomainEdge; 40] = zero_value::<[|membership_promises|::DomainEdge; 40]>();
     init_40_edges(@mutable edges[..], 0u64);
 
     mutable visited: [u64; 48] = zero_value::<[u64; 48]>();
-    let sup_ok: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64, @mutable visited[..]);
+    let sup_ok: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+        @edges[..],
+        |membership_promises|::DOM_STRUCTURAL,
+        100u64,
+        140u64,
+        @mutable visited[..]
+    );
     require_true(sup_ok.ok && sup_ok.supplies);
 
-    let sup_miss: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 999u64, @mutable visited[..]);
+    let sup_miss: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+        @edges[..],
+        |membership_promises|::DOM_STRUCTURAL,
+        100u64,
+        999u64,
+        @mutable visited[..]
+    );
     require_true(sup_miss.ok && !sup_miss.supplies);
 
     // Undersized visited slice (16 < 40) fails closed (!ok) instead of silently dropping prerequisites.
     mutable tiny_vis: [u64; 16] = zero_value::<[u64; 16]>();
-    let sup_oom: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64, @mutable tiny_vis[..]);
+    let sup_oom: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+        @edges[..],
+        |membership_promises|::DOM_STRUCTURAL,
+        100u64,
+        140u64,
+        @mutable tiny_vis[..]
+    );
     require_true(!sup_oom.ok && !sup_oom.supplies);
 
-    let sel_exp: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 100u64, has_case_projection: false }];
-    let sel_decl: [|mp|::RefinementFact; 0] = [];
-    let req_deep: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 140u64, has_case_projection: false }];
+    let sel_exp: [|membership_promises|::RefinementFact; 1] = [|membership_promises|::RefinementFact { is_result: false, subject_kind: |membership_promises|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |membership_promises|::DOM_STRUCTURAL, domain_id: 100u64, has_case_projection: false }];
+    let selected_declaration: [|membership_promises|::RefinementFact; 0] = [];
+    let deep_required_facts: [|membership_promises|::RefinementFact; 1] = [|membership_promises|::RefinementFact { is_result: false, subject_kind: |membership_promises|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |membership_promises|::DOM_STRUCTURAL, domain_id: 140u64, has_case_projection: false }];
 
-    let ref_ok: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
-        @req_deep[..],
+    let ref_ok: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+        @deep_required_facts[..],
         @sel_exp[..],
-        @sel_decl[..],
+        @selected_declaration[..],
         @edges[..],
         @mutable visited[..]
     );
     require_true(ref_ok.ok && ref_ok.holds);
-    let ref_oom: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
-        @req_deep[..],
+    let ref_oom: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+        @deep_required_facts[..],
         @sel_exp[..],
-        @sel_decl[..],
+        @selected_declaration[..],
         @edges[..],
         @mutable tiny_vis[..]
     );
     require_true(!ref_oom.ok && !ref_oom.holds);
 
     // 2. collect_and_dedup_promises_into over 96 unsorted candidates with duplicates (> 64 MAX_PROMISES):
-    let domains: [|mp|::DomainDecl; 1] = [|mp|::DomainDecl { kind: |mp|::DOM_STRUCTURAL, id: 5u64, has_establishment_routes: true, has_required_memberships: false, complete_predicate_theory: false, predicate_is_truth: false, has_byte_predicate: false, has_content_projection: false, content_projection_id: 0u64, exact_issuer_machine_id: 999u64, authorizes_boundary_id: 0u64 }];
-    let result_spec: |mp|::MachineResultSpec = |mp|::MachineResultSpec { kind: |mp|::RESULT_STRUCTURAL, id: 1u64 };
-    let empty_params: [|mp|::StructuralParamSpec; 0] = [];
-    let empty_laws: [|mp|::ConservationLaw; 0] = [];
-    let empty_terms: [|mp|::ConservationSideTerm; 0] = [];
+    let domains: [|membership_promises|::DomainDecl; 1] = [|membership_promises|::DomainDecl { kind: |membership_promises|::DOM_STRUCTURAL, id: 5u64, has_establishment_routes: true, has_required_memberships: false, complete_predicate_theory: false, predicate_is_truth: false, has_byte_predicate: false, has_content_projection: false, content_projection_id: 0u64, exact_issuer_machine_id: 999u64, authorizes_boundary_id: 0u64 }];
+    let result_spec: |membership_promises|::MachineResultSpec = |membership_promises|::MachineResultSpec {
+        kind: |membership_promises|::RESULT_STRUCTURAL,
+        id: 1u64
+    };
+    let empty_parameters: [|membership_promises|::StructuralParamSpec; 0] = [];
+    let empty_laws: [|membership_promises|::ConservationLaw; 0] = [];
+    let empty_terms: [|membership_promises|::ConservationSideTerm; 0] = [];
 
-    mutable cands: [|mp|::CandidatePromiseRow; 96] = zero_value::<[|mp|::CandidatePromiseRow; 96]>();
+    mutable cands: [|membership_promises|::CandidatePromiseRow; 96] = zero_value::<[|membership_promises|::CandidatePromiseRow; 96]>();
     init_96_candidates(@mutable cands[..], 0u64);
 
-    mutable out: [|mp|::ReturnPromise; 96] = zero_value::<[|mp|::ReturnPromise; 96]>();
-    let col_ok: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+    mutable out: [|membership_promises|::ReturnPromise; 96] = zero_value::<[|membership_promises|::ReturnPromise; 96]>();
+    let col_ok: |membership_promises|::PromiseCollectResult = |membership_promises|::collect_and_dedup_promises_into(
         @domains[..],
         result_spec,
-        @empty_params[..],
+        @empty_parameters[..],
         @empty_laws[..],
         @empty_terms[..],
         @cands[..],
@@ -459,11 +485,11 @@ public machine test_membership_promises_unbounded_slices()
     verify_80_sorted(@out[..], 0u64);
 
     // Undersized output buffer (32 < 96) fails closed (!ok) instead of silently dropping promises.
-    mutable tiny_out: [|mp|::ReturnPromise; 32] = zero_value::<[|mp|::ReturnPromise; 32]>();
-    let col_oom: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+    mutable tiny_out: [|membership_promises|::ReturnPromise; 32] = zero_value::<[|membership_promises|::ReturnPromise; 32]>();
+    let col_oom: |membership_promises|::PromiseCollectResult = |membership_promises|::collect_and_dedup_promises_into(
         @domains[..],
         result_spec,
-        @empty_params[..],
+        @empty_parameters[..],
         @empty_laws[..],
         @empty_terms[..],
         @cands[..],
@@ -477,39 +503,39 @@ public machine test_membership_promises_unbounded_slices()
         11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64
     ];
     mutable path20: [u64; 20] = zero_value::<[u64; 20]>();
-    let bind_spec: |mp|::ReturnBinding = |mp|::ReturnBinding {
-        kind: |mp|::RESULT_STRUCTURAL,
+    let bind_spec: |membership_promises|::ReturnBinding = |membership_promises|::ReturnBinding {
+        kind: |membership_promises|::RESULT_STRUCTURAL,
         formal_id: 1u64,
         actual_id: 99u64
     };
-    let b_ok: |mp|::TransportResult = |mp|::bind_return_fact(
+    let b_ok: |membership_promises|::TransportResult = |membership_promises|::bind_return_fact(
         bind_spec,
-        |mp|::SUBJ_STORAGE,
-        |mp|::VER_CURRENT,
+        |membership_promises|::SUBJ_STORAGE,
+        |membership_promises|::VER_CURRENT,
         1u64,
         @formal10[..],
         @prefix10[..],
-        |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DOM_STRUCTURAL,
         5u64,
         @mutable path20[..]
     );
     require_true(b_ok.ok && b_ok.path_len == 20u64 && path20[0u64] == 1u64 && path20[19u64] == 20u64);
     mutable path16: [u64; 16] = zero_value::<[u64; 16]>();
-    let b_oom: |mp|::TransportResult = |mp|::bind_return_fact(
+    let b_oom: |membership_promises|::TransportResult = |membership_promises|::bind_return_fact(
         bind_spec,
-        |mp|::SUBJ_STORAGE,
-        |mp|::VER_CURRENT,
+        |membership_promises|::SUBJ_STORAGE,
+        |membership_promises|::VER_CURRENT,
         1u64,
         @formal10[..],
         @prefix10[..],
-        |mp|::DOM_STRUCTURAL,
+        |membership_promises|::DOM_STRUCTURAL,
         5u64,
         @mutable path16[..]
     );
     require_true(!b_oom.ok);
 
     machine init_40_edges(
-        edges: @mutable [|mp|::DomainEdge],
+        edges: @mutable [|membership_promises|::DomainEdge],
         index: u64
     )
         requires edges.length == 40u64 && index <= 40u64
@@ -517,8 +543,8 @@ public machine test_membership_promises_unbounded_slices()
     {
         match index < 40u64 {
             true -> {
-                edges[index] = |mp|::DomainEdge {
-                    domain_kind: |mp|::DOM_STRUCTURAL,
+                edges[index] = |membership_promises|::DomainEdge {
+                    domain_kind: |membership_promises|::DOM_STRUCTURAL,
                     from_id: 100u64 + index,
                     req_id: 101u64 + index
                 };
@@ -529,7 +555,7 @@ public machine test_membership_promises_unbounded_slices()
     }
 
     machine init_96_candidates(
-        cands: @mutable [|mp|::CandidatePromiseRow],
+        cands: @mutable [|membership_promises|::CandidatePromiseRow],
         index: u64
     )
         requires cands.length == 96u64 && index <= 96u64
@@ -542,15 +568,15 @@ public machine test_membership_promises_unbounded_slices()
                     true -> 79u64 - index,
                     _ -> index - 80u64
                 };
-                cands[index] = |mp|::CandidatePromiseRow {
+                cands[index] = |membership_promises|::CandidatePromiseRow {
                     machine_id: 7u64,
                     is_result: false,
-                    subject_kind: |mp|::SUBJ_STORAGE,
+                    subject_kind: |membership_promises|::SUBJ_STORAGE,
                     subject_id: sid,
-                    version: |mp|::VER_CURRENT,
+                    version: |membership_promises|::VER_CURRENT,
                     is_whole_location: true,
                     needs_projection_evidence: false,
-                    domain_kind: |mp|::DOM_STRUCTURAL,
+                    domain_kind: |membership_promises|::DOM_STRUCTURAL,
                     domain_id: 5u64,
                     from_boundary_id: 0u64
                 };
@@ -561,7 +587,7 @@ public machine test_membership_promises_unbounded_slices()
     }
 
     machine verify_80_sorted(
-        out: @[|mp|::ReturnPromise],
+        out: @[|membership_promises|::ReturnPromise],
         index: u64
     )
         requires out.length >= 80u64 && index <= 80u64

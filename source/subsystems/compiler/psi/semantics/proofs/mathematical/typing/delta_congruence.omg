@@ -102,18 +102,18 @@ data ValueBody [copy] {
 
 machine value_body(
     arena: @[|terms|::TermNode],
-    decls: @[|terms|::SignatureEntry],
+    declarations: @[|terms|::SignatureEntry],
     node: |terms|::TermNode
 ) -> ValueBody {
     let none: ValueBody = ValueBody { available: false, .. };
     let index: u64 = node.payload as u64;
     let outcome: ValueBody = match {
-        node.tag != |terms|::TERM_CONSTANT || index >= decls.length -> none,
+        node.tag != |terms|::TERM_CONSTANT || index >= declarations.length -> none,
         // This fast path only follows bodies verbatim. Applications with
         // universes need the instantiating reduction in weak_head_normalize.
-        node.c1 != 0 || decls[index].level_arity != 0 -> none,
+        node.c1 != 0 || declarations[index].level_arity != 0 -> none,
         _ ->
-            match decls[index].rule {
+            match declarations[index].rule {
                 |terms|::Rule::Definition { value } -> {
                     let body: u64 = value as u64;
                     match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {
@@ -129,13 +129,13 @@ machine value_body(
 
 machine unfold(
     arena: @[|terms|::TermNode],
-    decls: @[|terms|::SignatureEntry],
+    declarations: @[|terms|::SignatureEntry],
     current: Work,
     left: |terms|::TermNode,
     right: |terms|::TermNode
 ) -> Next {
-    let length: ValueBody = value_body(arena, decls, left);
-    let range_value: ValueBody = value_body(arena, decls, right);
+    let length: ValueBody = value_body(arena, declarations, left);
+    let range_value: ValueBody = value_body(arena, declarations, right);
     let has_l: bool8 = length.available;
     let has_r: bool8 = range_value.available;
     let advance_left: bool8 = has_l && (!has_r || left.payload >= right.payload);

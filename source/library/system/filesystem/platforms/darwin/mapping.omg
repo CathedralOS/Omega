@@ -1,6 +1,6 @@
 use filesystem/platforms/darwin/mapping_io.omg as darwin_mapping_io;
-use filesystem/filesystem.omg as fs;
-use virtual_memory/virtual_memory.omg as vm;
+use filesystem/filesystem.omg;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use filesystem/mapping.omg;
 use filesystem/platforms/posix/filesystem_adapter.omg as posix;
@@ -10,12 +10,12 @@ use filesystem/platforms/posix/filesystem_adapter.omg as posix;
 
 Provider satisfies |mapping|::NativeMapping {
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: u64 = match offset <= 9223372036854775807u64 {
@@ -29,12 +29,12 @@ Provider satisfies |mapping|::NativeMapping {
     }
 
     machine install_shared(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: u64 = match offset <= 9223372036854775807u64 {
@@ -107,7 +107,7 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let status: i32 = blocks? |darwin_mapping_io|::Views::unmap(base, length);
         status == 0

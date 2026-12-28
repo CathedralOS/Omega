@@ -287,38 +287,38 @@ public machine plan_capability_open(
                                 false -> POSIX_O_RDONLY
                             }
                     };
-                    let f0: u32 = access_flag | POSIX_O_CLOEXEC | options.custom_flags;
-                    let f1: u32 = match options.append {
-                        true -> f0 | POSIX_O_APPEND,
-                        false -> f0
+                    let base_flags: u32 = access_flag | POSIX_O_CLOEXEC | options.custom_flags;
+                    let flags_after_append: u32 = match options.append {
+                        true -> base_flags | POSIX_O_APPEND,
+                        false -> base_flags
                     };
-                    let f2: u32 = match options.truncate {
-                        true -> f1 | POSIX_O_TRUNC,
-                        false -> f1
+                    let flags_after_truncate: u32 = match options.truncate {
+                        true -> flags_after_append | POSIX_O_TRUNC,
+                        false -> flags_after_append
                     };
-                    let f3: u32 = match options.create_new {
-                        true -> f2 | POSIX_O_CREAT | POSIX_O_EXCL,
+                    let flags_after_creation: u32 = match options.create_new {
+                        true -> flags_after_truncate | POSIX_O_CREAT | POSIX_O_EXCL,
                         false ->
                             match options.create {
-                                true -> f2 | POSIX_O_CREAT,
-                                false -> f2
+                                true -> flags_after_truncate | POSIX_O_CREAT,
+                                false -> flags_after_truncate
                             }
                     };
-                    let f4: u32 = match !options.follow_symlinks {
-                        true -> f3 | POSIX_O_NOFOLLOW,
-                        false -> f3
+                    let flags_after_symlink_policy: u32 = match !options.follow_symlinks {
+                        true -> flags_after_creation | POSIX_O_NOFOLLOW,
+                        false -> flags_after_creation
                     };
-                    let f5: u32 = match options.nonblock {
-                        true -> f4 | POSIX_O_NONBLOCK,
-                        false -> f4
+                    let flags_after_nonblocking: u32 = match options.nonblock {
+                        true -> flags_after_symlink_policy | POSIX_O_NONBLOCK,
+                        false -> flags_after_symlink_policy
                     };
-                    let f6: u32 = match options.sync_writes {
-                        true -> f5 | POSIX_O_SYNC,
-                        false -> f5
+                    let flags_after_write_sync: u32 = match options.sync_writes {
+                        true -> flags_after_nonblocking | POSIX_O_SYNC,
+                        false -> flags_after_nonblocking
                     };
                     OpenPlanResult {
                         status: OPEN_OK,
-                        posix_flags: f6,
+                        posix_flags: flags_after_write_sync,
                         clones_root_directory: false
                     }
                 }
@@ -342,16 +342,17 @@ public machine canonicalize_init(
 public machine canonicalize_step_parent(
     state: @mutable CanonicalizeStepState
 ) -> bool8 {
-    let outcome: bool8 = match state.resolved_depth == 0u64 {
+    let outcome: bool8 = match
+    state.resolved_depth == 0u64 {
         true -> {
             state.status = CANON_ERR_ESCAPES_ROOT;
             false
-        },
-        false -> {
+        }, false -> {
             state.resolved_depth = state.resolved_depth - 1u64;
             true
         }
-    };
+    }
+    ;
     outcome
 }
 

@@ -12,7 +12,7 @@
 // - `analysis/`: advisory layout, access, and allocation analyses (`analysis.omg`)
 
 use {omega_source_text}/source_text.omg as text_helpers;
-use {source_lexer_literals}/keywords.omg as kw;
+use {source_lexer_literals}/keywords.omg;
 use {source_lexer_literals}/tokens.omg as lex;
 use {source_lexer_literals}/lexer.omg as bounded;
 use {source_lexer_literals}/utf8.omg;
@@ -186,8 +186,8 @@ machine format_at(
 
     let cursor_after_column: u64 = write_position(file_path, line, column, output);
     let cursor_after_sep: u64 = append_bytes(output, cursor_after_column, @colon_space[..]);
-    let cursor_after_msg: u64 = append_bytes(output, cursor_after_sep, message);
-    let cursor_after_bytes: u64 = append_bytes(output, cursor_after_msg, @bytes_prefix[..]);
+    let cursor_after_message: u64 = append_bytes(output, cursor_after_sep, message);
+    let cursor_after_bytes: u64 = append_bytes(output, cursor_after_message, @bytes_prefix[..]);
     let cursor_after_start: u64 = append_u64_decimal(output, cursor_after_bytes, start);
     let cursor_after_dots: u64 = append_bytes(output, cursor_after_start, @range_dots[..]);
     let cursor_after_end: u64 = append_u64_decimal(output, cursor_after_dots, end);
@@ -466,31 +466,31 @@ public machine check_complexity_header_lengths(
 public machine cache_complexity_summary(
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
     context: |complexity_summaries|::SummaryContext,
-    args: @[|complexity_summaries|::SummaryArg],
-    arg_count: u64,
+    arguments: @[|complexity_summaries|::SummaryArg],
+    argument_count: u64,
     lengths: @[|complexity_summaries|::SummaryLength],
     length_count: u64,
     channels: |complexity_work|::WorkChannels,
     traversed: bool8
 ) -> bool8
-    requires arg_count <= args.length
+    requires argument_count <= arguments.length
     requires length_count <= lengths.length
 {
-    |complexity_summaries|::summary_remember(summary_table, context, args, arg_count, lengths, length_count, channels, traversed)
+    |complexity_summaries|::summary_remember(summary_table, context, arguments, argument_count, lengths, length_count, channels, traversed)
 }
 
 public machine lookup_complexity_summary(
     summary_table: @[|complexity_summaries|::SummaryRecord],
     context: |complexity_summaries|::SummaryContext,
-    args: @[|complexity_summaries|::SummaryArg],
-    arg_count: u64,
+    arguments: @[|complexity_summaries|::SummaryArg],
+    argument_count: u64,
     lengths: @[|complexity_summaries|::SummaryLength],
     length_count: u64
 ) -> |complexity_summaries|::SummaryLookup
-    requires arg_count <= args.length
+    requires argument_count <= arguments.length
     requires length_count <= lengths.length
 {
-    |complexity_summaries|::summary_get(summary_table, context, args, arg_count, lengths, length_count)
+    |complexity_summaries|::summary_get(summary_table, context, arguments, argument_count, lengths, length_count)
 }
 
 public machine extract_complexity_maximum(
@@ -505,52 +505,52 @@ public machine extract_complexity_maximum(
 }
 
 public machine recognize_complexity_traversal(
-    params: @[|complexity_estimate|::HeaderParam],
-    param_count: u64,
+    parameters: @[|complexity_estimate|::HeaderParam],
+    parameter_count: u64,
     operations: @[|complexity_estimate|::BlockOp],
     operation_count: u64,
     condition_id: u64,
     facts: @[|complexity_estimate|::NumberFact],
     serial: u64
 ) -> |complexity_estimate|::TraversalSpec
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
     requires operation_count <= operations.length
 {
-    |complexity_estimate|::recognize_traversal(params, param_count, operations, operation_count, condition_id, facts, serial)
+    |complexity_estimate|::recognize_traversal(parameters, parameter_count, operations, operation_count, condition_id, facts, serial)
 }
 
 public machine verify_complexity_transfer(
     traversal: |complexity_estimate|::TraversalSpec,
-    params: @[|complexity_estimate|::HeaderParam],
-    param_count: u64,
+    parameters: @[|complexity_estimate|::HeaderParam],
+    parameter_count: u64,
     facts: @[|complexity_estimate|::NumberFact]
 ) -> u8
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
 {
-    |complexity_estimate|::check_traversal_transfer(traversal, params, param_count, facts)
+    |complexity_estimate|::check_traversal_transfer(traversal, parameters, parameter_count, facts)
 }
 
 public machine estimate_complexity_nested_triangular(
     jump_operations: @[|complexity_estimate|::BlockOp],
     jump_operation_count: u64,
-    jump_args: @[u64],
-    destination_params: @[u64],
-    param_count: u64,
+    jump_arguments: @[u64],
+    destination_parameters: @[u64],
+    parameter_count: u64,
     guard_operations: @[|complexity_estimate|::BlockOp],
     guard_operation_count: u64,
     fuel: |complexity_work|::FuelState
 ) -> |complexity_estimate|::NestedEstimateOutcome
     requires jump_operation_count <= jump_operations.length
-    requires param_count <= jump_args.length
-    requires param_count <= destination_params.length
+    requires parameter_count <= jump_arguments.length
+    requires parameter_count <= destination_parameters.length
     requires guard_operation_count <= guard_operations.length
 {
     |complexity_estimate|::estimate_nested_triangular(
         jump_operations,
         jump_operation_count,
-        jump_args,
-        destination_params,
-        param_count,
+        jump_arguments,
+        destination_parameters,
+        parameter_count,
         guard_operations,
         guard_operation_count,
         fuel
@@ -562,17 +562,17 @@ public machine analyze_complexity_paths(
     machines: @[|complexity_paths|::PathMachine],
     machine_count: u64,
     blocks: @[|complexity_paths|::PathBlock],
-    header_params: @[|complexity_estimate|::HeaderParam],
-    structural_params: @[|complexity_paths|::StructuralParam],
+    header_parameters: @[|complexity_estimate|::HeaderParam],
+    structural_parameters: @[|complexity_paths|::StructuralParam],
     operations: @[|complexity_paths|::PathOperation],
     edges: @[|complexity_paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|complexity_paths|::StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[|complexity_paths|::StructuralViewArg],
     cleanup_actions: @[|complexity_paths|::CleanupAction],
     cycle_blocks: @[u64],
     entry_machine_id: u64,
-    initial_args: @[|complexity_summaries|::SummaryArg],
-    initial_arg_count: u64,
+    initial_arguments: @[|complexity_summaries|::SummaryArg],
+    initial_argument_count: u64,
     initial_lengths: @[|complexity_summaries|::SummaryLength],
     initial_length_count: u64,
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
@@ -583,8 +583,8 @@ public machine analyze_complexity_paths(
     active_loops: @mutable [|complexity_paths|::LoopEntry]
 ) -> |complexity_paths|::WalkOutcome
     requires machine_count <= machines.length
-    requires initial_arg_count <= initial_args.length
-    requires initial_arg_count <= 8u64
+    requires initial_argument_count <= initial_arguments.length
+    requires initial_argument_count <= 8u64
     requires initial_length_count <= initial_lengths.length
     requires initial_length_count <= 8u64
 {
@@ -602,17 +602,17 @@ public machine analyze_complexity_paths(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
                 edges,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 cleanup_actions,
                 cycle_blocks,
                 entry_machine_id,
-                initial_args,
-                initial_arg_count,
+                initial_arguments,
+                initial_argument_count,
                 initial_lengths,
                 initial_length_count,
                 summary_table,
@@ -681,12 +681,12 @@ public machine analyze_complexity_report(
     machines: @[|complexity_paths|::PathMachine],
     machine_count: u64,
     blocks: @[|complexity_paths|::PathBlock],
-    header_params: @[|complexity_estimate|::HeaderParam],
-    structural_params: @[|complexity_paths|::StructuralParam],
+    header_parameters: @[|complexity_estimate|::HeaderParam],
+    structural_parameters: @[|complexity_paths|::StructuralParam],
     operations: @[|complexity_paths|::PathOperation],
     edges: @[|complexity_paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|complexity_paths|::StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[|complexity_paths|::StructuralViewArg],
     cleanup_actions: @[|complexity_paths|::CleanupAction],
     cycle_blocks: @[u64],
     has_entry: bool8,
@@ -709,12 +709,12 @@ public machine analyze_complexity_report(
         machines,
         machine_count,
         blocks,
-        header_params,
-        structural_params,
+        header_parameters,
+        structural_parameters,
         operations,
         edges,
-        scalar_args,
-        view_args,
+        scalar_arguments,
+        view_arguments,
         cleanup_actions,
         cycle_blocks,
         has_entry,
@@ -746,20 +746,20 @@ public machine render_complexity_report_text(
     name_starts: @[u64],
     name_lengths: @[u64],
     partial_helpers: @[|complexity_report|::PartialHelperEntry],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |complexity_report|::RenderedReport
-    ensures result.written_length <= out.length
+    ensures result.written_length <= output_bytes.length
 {
-    |complexity_report|::render_complexity_report(report, name_bytes, name_starts, name_lengths, partial_helpers, out)
+    |complexity_report|::render_complexity_report(report, name_bytes, name_starts, name_lengths, partial_helpers, output_bytes)
 }
 
 public machine render_complexity_review_line(
     review_code: u8,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |complexity_report|::RenderOutcome
-    ensures result.written_length <= out.length
+    ensures result.written_length <= output_bytes.length
 {
-    |complexity_report|::render_complexity_review_line(review_code, out)
+    |complexity_report|::render_complexity_review_line(review_code, output_bytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -860,8 +860,8 @@ public machine collect_module_sparse_findings(
     segments: @[|analysis_access|::PathSegment],
     scalar_operations: @[|analysis_induction|::CycleScalarOp],
     scalar_operation_count: u64,
-    param_forwards: @[|analysis_induction|::CycleParamForward],
-    param_forward_count: u64,
+    parameter_forwards: @[|analysis_induction|::CycleParamForward],
+    parameter_forward_count: u64,
     sorted_cycle_block_ids: @[u64],
     cycle_id_count: u64,
     declarations: @[|analysis_layout|::RecordDeclSpec],
@@ -884,7 +884,7 @@ public machine collect_module_sparse_findings(
 ) -> |analysis_access|::SparseCollectOutcome
     requires cycle_block_count <= cycle_blocks.length
     requires scalar_operation_count <= scalar_operations.length
-    requires param_forward_count <= param_forwards.length
+    requires parameter_forward_count <= parameter_forwards.length
     requires cycle_id_count <= sorted_cycle_block_ids.length
     requires declaration_count <= declarations.length
     requires record_count <= records.length
@@ -899,8 +899,8 @@ public machine collect_module_sparse_findings(
         segments,
         scalar_operations,
         scalar_operation_count,
-        param_forwards,
-        param_forward_count,
+        parameter_forwards,
+        parameter_forward_count,
         sorted_cycle_block_ids,
         cycle_id_count,
         declarations,
@@ -938,7 +938,7 @@ public machine collect_module_allocation_findings(
     lifetime_block_count: u64,
     lifetime_operations: @[|analysis_lifetime|::LifetimeOp],
     lifetime_edges: @[|analysis_lifetime|::LifetimeEdge],
-    lifetime_edge_args: @[|analysis_lifetime|::LifetimeEdgeArg],
+    lifetime_edge_arguments: @[|analysis_lifetime|::LifetimeEdgeArg],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
     claims: @[|analysis_allocation|::ActivationClaim],
@@ -970,7 +970,7 @@ public machine collect_module_allocation_findings(
         lifetime_block_count,
         lifetime_operations,
         lifetime_edges,
-        lifetime_edge_args,
+        lifetime_edge_arguments,
         sorted_cycle_blocks,
         cycle_count,
         claims,
@@ -1167,21 +1167,21 @@ public machine preflight_complexity_request(
 public machine extract_requires_upper_bound_with_scratch(
     clauses: @[|source_requires|::RequiresProposition],
     root_start: u64,
-    root_len: u64,
+    root_length: u64,
     subject_id: u64,
     step_budget: u64,
     max_visit_groups: u64,
     pending_groups: @mutable [|source_requires|::ClauseSpan]
 ) -> |source_requires|::UpperBoundOutcome {
-    |source_requires|::literal_scalar_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
+    |source_requires|::literal_scalar_upper_bound_with_scratch(clauses, root_start, root_length, subject_id, step_budget, max_visit_groups, pending_groups)
 }
 
 public machine source_is_identifier(
-    src_bytes: @[u8],
+    source_bytes: @[u8],
     start: u64,
     length: u64
 ) -> bool8 {
-    |kw|::is_identifier(src_bytes, start, length)
+    |keywords|::is_identifier(source_bytes, start, length)
 }
 
 public machine source_is_word_token(
@@ -1191,17 +1191,17 @@ public machine source_is_word_token(
 }
 
 public machine source_lex_slice(
-    src_bytes: @[u8],
+    source_bytes: @[u8],
     ts: @mutable |bounded|::TokenStream
 ) -> bool8 {
-    |bounded|::lex_slice(src_bytes, ts)
+    |bounded|::lex_slice(source_bytes, ts)
 }
 
 public machine source_lex_into(
-    src_bytes: @[u8],
+    source_bytes: @[u8],
     tokens: @mutable [|lex|::Token]
 ) -> |bounded|::ScanResult {
-    |bounded|::lex_into(src_bytes, tokens)
+    |bounded|::lex_into(source_bytes, tokens)
 }
 
 public machine source_requires_prop_other(

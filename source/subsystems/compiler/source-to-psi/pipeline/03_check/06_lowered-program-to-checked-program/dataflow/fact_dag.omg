@@ -90,12 +90,12 @@ machine hash_fact_node(
     node: FactNode
 ) -> u64 {
     let basis: u64 = 14695981039346656037u64;
-    let h0: u64 = fnv_mix_u32(basis, node.kind);
-    let h1: u64 = fnv_mix_u32(h0, node.lhs);
-    let h2: u64 = fnv_mix_u32(h1, node.rhs);
-    let h3: u64 = fnv_mix_u32(h2, node.aux);
-    let h4: u64 = fnv_mix_u32(h3, node.parent_a);
-    fnv_mix_u32(h4, node.parent_b)
+    let first_hash_state: u64 = fnv_mix_u32(basis, node.kind);
+    let second_hash_state: u64 = fnv_mix_u32(first_hash_state, node.lhs);
+    let third_hash_state: u64 = fnv_mix_u32(second_hash_state, node.rhs);
+    let fourth_hash_state: u64 = fnv_mix_u32(third_hash_state, node.aux);
+    let fifth_hash_state: u64 = fnv_mix_u32(fourth_hash_state, node.parent_a);
+    fnv_mix_u32(fifth_hash_state, node.parent_b)
 }
 
 machine find_node_linear(
@@ -125,11 +125,11 @@ public machine fact_dag_init(
     active_marks: @mutable [u32]
 ) -> FactDagState {
     let probe_hdr: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(probe_slots, probe_slot_count);
-    let active_len: u64 = match nodes_capacity <= active_marks.length {
+    let active_length: u64 = match nodes_capacity <= active_marks.length {
         true -> nodes_capacity,
         false -> active_marks.length
     };
-    let active_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(active_marks, active_len);
+    let active_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(active_marks, active_length);
     FactDagState {
         node_count: 0u32,
         trail_len: 0u32,
@@ -204,9 +204,9 @@ public machine fact_dag_intern(
         count: u32
     ) -> FactInternResult {
         let count_u64: u64 = count as u64;
-        let outcome: FactInternResult = match count == 4294967295u32 || count_u64 >= nodes.length || count_u64 >= state.active_header.active_len {
-            true -> FactInternResult { status: FACT_ERR_NODE_CAPACITY, prop_id: 0u32, is_new: false },
-            false -> {
+        let outcome: FactInternResult = match count == 4294967295u32 || count_u64 >= nodes.length || count_u64 >=
+        state.active_header.active_len {
+            true -> FactInternResult { status: FACT_ERR_NODE_CAPACITY, prop_id: 0u32, is_new: false }, false -> {
                 let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
                     @mutable state.probe_header,
                     probe_slots,
@@ -227,7 +227,8 @@ public machine fact_dag_intern(
                     }
                 }
             }
-        };
+        }
+        ;
         outcome
     }
 }
@@ -298,9 +299,9 @@ public machine fact_dag_assume(
     trail: @mutable [u32],
     prop_id: u32
 ) -> u8 {
-    let selected_outcome: u8 = match prop_id >= state.node_count {
-        true -> FACT_ERR_INVALID_PROP_ID,
-        false -> {
+    let selected_outcome: u8 = match prop_id >=
+    state.node_count {
+        true -> FACT_ERR_INVALID_PROP_ID, false -> {
             match |marks|::epoch_marks_is_marked(@state.active_header, @active_marks[..], prop_id) {
                 true -> FACT_OK,
                 false -> {
@@ -322,7 +323,8 @@ public machine fact_dag_assume(
                 }
             }
         }
-    };
+    }
+    ;
     selected_outcome
 }
 
@@ -334,14 +336,15 @@ public machine fact_dag_rewind(
     trail: @[u32],
     mark: u32
 ) -> u8 {
-    let outcome: u8 = match mark > state.trail_len || (state.trail_len as u64) > trail.length {
-        true -> FACT_ERR_INVALID_MARK,
-        false -> {
+    let outcome: u8 = match mark >
+    state.trail_len || (state.trail_len as u64) > trail.length {
+        true -> FACT_ERR_INVALID_MARK, false -> {
             clear_trail_range(active_marks, trail, mark as u64, state.trail_len as u64);
             state.trail_len = mark;
             FACT_OK
         }
-    };
+    }
+    ;
     outcome
 
     machine clear_trail_range(
@@ -383,9 +386,10 @@ public machine fact_dag_get(
     prop_id: u32
 ) -> FactNodeRead {
     let index: u64 = prop_id as u64;
-    let outcome: FactNodeRead = match prop_id < state.node_count && index < nodes.length {
-        true -> FactNodeRead { found: true, node: nodes[index] },
-        false -> FactNodeRead { found: false, node: empty_fact_node() }
-    };
+    let outcome: FactNodeRead = match prop_id <
+    state.node_count && index < nodes.length {
+        true -> FactNodeRead { found: true, node: nodes[index] }, false -> FactNodeRead { found: false, node: empty_fact_node() }
+    }
+    ;
     outcome
 }

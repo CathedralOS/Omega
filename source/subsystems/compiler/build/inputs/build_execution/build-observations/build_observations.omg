@@ -5,7 +5,7 @@
 // - `observations.omg`        — build execution observations
 // - `restricted_requests.omg` — restricted execution request tracking
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use completed_outputs.omg;
 use observations.omg;
 use restricted_requests.omg;
@@ -21,7 +21,7 @@ public machine encode_completed_outputs_manifest(
 }
 
 public machine compute_build_observation_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     header: |observations|::BuildObservationHeader,
     bytes_pool: @[u8],
     generated_sources: @[|observations|::GeneratedSourceRow],
@@ -34,7 +34,7 @@ public machine compute_build_observation_identity(
     grant_refusals: @[|observations|::GrantRefusalRow]
 ) -> |observations|::ObservationIdentityResult {
     |observations|::compute_build_observation_identity(
-        enc,
+        domain_digest_encoder,
         header,
         bytes_pool,
         generated_sources,

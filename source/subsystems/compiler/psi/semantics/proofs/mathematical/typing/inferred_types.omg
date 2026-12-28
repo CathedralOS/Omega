@@ -95,7 +95,7 @@ public machine complete(
     slots: @mutable [Slot],
     state: @mutable State,
     key: Key,
-    ty: u32
+    term_type: u32
 ) {
     let count: u64 = state.results;
     match slots.length > 0 && key.scope > 0 && count <= slots.length {
@@ -114,7 +114,7 @@ public machine complete(
                 false -> {},
                 true -> {
                     slots[index].result = key;
-                    slots[index].ty = ty;
+                    slots[index].ty = term_type;
                     slots[bucket].result_index = index;
                     state.results = match index == count {
                         true -> index + 1,

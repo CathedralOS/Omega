@@ -1,15 +1,15 @@
 // Lowering for `PackedFloatUnaryOperation`, `PackedFloatBinaryOperation`, and `PackedFloatTernaryOperation`.
 
-use super::helpers::*;
+use super::sequence_emitters::*;
 use super::*;
 
 /// Emits Wasm `0xFD` instructions for `PackedFloatUnaryOperation`.
 pub fn emit_packed_float_unary(
     alloc: &mut impl SimdScratchAlloc,
     operation: PackedFloatUnaryOperation,
-    src_ptr: u32,
-    dst_ptr: u32,
-    out: &mut Vec<Instruction>,
+    source_pointer: u32,
+    destination_pointer: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match operation {
         PackedFloatUnaryOperation::ConvertF16x4ToF32x4
@@ -20,14 +20,14 @@ pub fn emit_packed_float_unary(
         }
         PackedFloatUnaryOperation::SplatF32x8 => {
             let vector_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(source_pointer),
                 v128_load32_splat(0),
                 Instruction::LocalSet(vector_local),
-                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(vector_local),
                 v128_store(0),
-                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(vector_local),
                 v128_store(16),
             ]);
@@ -35,10 +35,10 @@ pub fn emit_packed_float_unary(
         PackedFloatUnaryOperation::HsumF32x8 => {
             let vector_local = alloc.alloc_local(ValType::V128);
             let scratch_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
-                Instruction::LocalGet(src_ptr),
+                Instruction::LocalGet(source_pointer),
                 v128_load(16),
                 simd_op(SUBOP_F32X4_ADD),
                 Instruction::LocalTee(vector_local),
@@ -47,14 +47,14 @@ pub fn emit_packed_float_unary(
                 i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 4, 5, 6, 7, 12, 13, 14, 15]),
                 Instruction::LocalSet(scratch_local),
             ]);
-            out.extend([
+            output_instructions.extend([
                 Instruction::LocalGet(vector_local),
                 Instruction::LocalGet(vector_local),
                 i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11]),
                 Instruction::LocalGet(scratch_local),
                 simd_op(SUBOP_F32X4_ADD),
                 Instruction::LocalSet(scratch_local), // lane0 = v0+v1, lane1 = v2+v3
-                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(scratch_local),
                 Instruction::LocalGet(scratch_local),
                 Instruction::LocalGet(scratch_local),
@@ -64,36 +64,36 @@ pub fn emit_packed_float_unary(
             ]);
         }
         PackedFloatUnaryOperation::SqrtF32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F32X4_SQRT),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::SqrtF64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F64X2_SQRT),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F32X4_CONVERT_I32X4_S),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_TRUNC_SAT_F32X4_S),
                 v128_store(0),
@@ -101,9 +101,9 @@ pub fn emit_packed_float_unary(
         }
         PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     simd_op(SUBOP_F32X4_CONVERT_I32X4_S),
                     v128_store(byte_offset),
@@ -112,9 +112,9 @@ pub fn emit_packed_float_unary(
         }
         PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     simd_op(SUBOP_I32X4_TRUNC_SAT_F32X4_S),
                     v128_store(byte_offset),
@@ -122,9 +122,9 @@ pub fn emit_packed_float_unary(
             }
         }
         PackedFloatUnaryOperation::NegF32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F32X4_NEG),
                 v128_store(0),
@@ -132,9 +132,9 @@ pub fn emit_packed_float_unary(
         }
         PackedFloatUnaryOperation::NegF32x8 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     simd_op(SUBOP_F32X4_NEG),
                     v128_store(byte_offset),
@@ -142,43 +142,50 @@ pub fn emit_packed_float_unary(
             }
         }
         PackedFloatUnaryOperation::LowHalfF32x8 | PackedFloatUnaryOperation::HighHalfF32x8 => {
-            let src_off = if matches!(operation, PackedFloatUnaryOperation::LowHalfF32x8) {
+            let source_half_offset = if matches!(operation, PackedFloatUnaryOperation::LowHalfF32x8)
+            {
                 0u64
             } else {
                 16u64
             };
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
-                v128_load(src_off),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
+                v128_load(source_half_offset),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
-            emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
+            emit_shuffle_4x32(
+                alloc,
+                control,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedFloatUnaryOperation::AbsF32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F32X4_ABS),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::AbsF64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F64X2_ABS),
                 v128_store(0),
             ]);
         }
         PackedFloatUnaryOperation::NegF64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_F64X2_NEG),
                 v128_store(0),
@@ -188,9 +195,9 @@ pub fn emit_packed_float_unary(
         | PackedFloatUnaryOperation::StoreLeF32x4
         | PackedFloatUnaryOperation::LoadLeF64x2
         | PackedFloatUnaryOperation::StoreLeF64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 v128_store(0),
             ]);
@@ -201,7 +208,13 @@ pub fn emit_packed_float_unary(
         | PackedFloatUnaryOperation::HsumF64x2
         | PackedFloatUnaryOperation::HminF64x2
         | PackedFloatUnaryOperation::HmaxF64x2 => {
-            emit_reduce_float_wasm(alloc, operation, src_ptr, dst_ptr, out);
+            emit_reduce_float_wasm(
+                alloc,
+                operation,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
     }
 }
@@ -210,23 +223,47 @@ pub fn emit_packed_float_unary(
 pub fn emit_packed_float_binary(
     alloc: &mut impl SimdScratchAlloc,
     operation: PackedFloatBinaryOperation,
-    left_ptr: u32,
-    right_ptr: u32,
-    dst_ptr: u32,
-    out: &mut Vec<Instruction>,
+    left_pointer: u32,
+    right_pointer: u32,
+    destination_pointer: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match operation {
         PackedFloatBinaryOperation::AddF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_ADD, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_ADD,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::SubF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_SUB, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_SUB,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::MulF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_MUL, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_MUL,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::DivF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_DIV, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_DIV,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::AddF32x16 | PackedFloatBinaryOperation::MulF32x16 => {
             let opcode = if matches!(operation, PackedFloatBinaryOperation::AddF32x16) {
@@ -234,16 +271,41 @@ pub fn emit_packed_float_binary(
             } else {
                 SUBOP_F32X4_MUL
             };
-            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, opcode, 64, out);
+            emit_chunked_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                opcode,
+                64,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::AddF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_ADD, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_ADD,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::SubF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_SUB, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_SUB,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::MulF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_MUL, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_MUL,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::MinF32x8 | PackedFloatBinaryOperation::MaxF32x8 => {
             let minmax_subop = if matches!(operation, PackedFloatBinaryOperation::MinF32x8) {
@@ -258,14 +320,14 @@ pub fn emit_packed_float_binary(
             // with `-0.0 < +0.0`):
             // `bitselect(bitselect(min_or_max(a, b), a, b == b), b, a == a)`.
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(left_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(left_pointer),
                     v128_load(byte_offset),
                     Instruction::LocalSet(left_local),
-                    Instruction::LocalGet(right_ptr),
+                    Instruction::LocalGet(right_pointer),
                     v128_load(byte_offset),
                     Instruction::LocalSet(right_local),
-                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(destination_pointer),
                     Instruction::LocalGet(left_local),
                     Instruction::LocalGet(right_local),
                     simd_op(minmax_subop),
@@ -284,55 +346,133 @@ pub fn emit_packed_float_binary(
             }
         }
         PackedFloatBinaryOperation::AddF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_ADD, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_ADD,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::SubF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_SUB, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_SUB,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::MulF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_MUL, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_MUL,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::DivF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_DIV, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_DIV,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpEqF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_EQ, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_EQ,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLtF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LT, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_LT,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLeF32x4 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LE, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_LE,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpEqF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_EQ, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_EQ,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLtF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LT, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_LT,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLeF32x8 => {
-            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LE, out);
+            emit_256_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F32X4_LE,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(left_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(left_pointer),
                 v128_load(0),
                 v128_store(0),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(right_ptr),
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(right_pointer),
                 v128_load(0),
                 v128_store(16),
             ]);
         }
         PackedFloatBinaryOperation::CmpEqF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_EQ, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_EQ,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLtF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_LT, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_LT,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::CmpLeF64x2 => {
-            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_LE, out);
+            emit_simple_binop(
+                left_pointer,
+                right_pointer,
+                destination_pointer,
+                SUBOP_F64X2_LE,
+                output_instructions,
+            );
         }
         PackedFloatBinaryOperation::MinF32x4
         | PackedFloatBinaryOperation::MaxF32x4
@@ -372,14 +512,14 @@ pub fn emit_packed_float_binary(
             let left_local = alloc.alloc_local(ValType::V128);
             let right_local = alloc.alloc_local(ValType::V128);
             // :WasmMinNum
-            out.extend([
-                Instruction::LocalGet(left_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(left_pointer),
                 v128_load(0),
                 Instruction::LocalSet(left_local),
-                Instruction::LocalGet(right_ptr),
+                Instruction::LocalGet(right_pointer),
                 v128_load(0),
                 Instruction::LocalSet(right_local),
-                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(left_local),
                 Instruction::LocalGet(right_local),
                 simd_op(minmax_subop),
@@ -406,14 +546,14 @@ pub fn emit_packed_float_ternary(
     a_ptr: u32,
     b_ptr: u32,
     c_ptr: u32,
-    dst_ptr: u32,
-    out: &mut Vec<Instruction>,
+    destination_pointer: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match operation {
         PackedFloatTernaryOperation::FmaF32x4 => {
             // a * b + c
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(a_ptr),
                 v128_load(0),
                 Instruction::LocalGet(b_ptr),
@@ -434,8 +574,8 @@ pub fn emit_packed_float_ternary(
                 32
             };
             for byte_offset in (0..byte_count).step_by(16) {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
                     Instruction::LocalGet(b_ptr),
                     v128_load(byte_offset),
                     Instruction::LocalGet(c_ptr),
@@ -450,8 +590,8 @@ pub fn emit_packed_float_ternary(
         }
         PackedFloatTernaryOperation::FmaF64x2 => {
             // a * b + c
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(a_ptr),
                 v128_load(0),
                 Instruction::LocalGet(b_ptr),
@@ -465,8 +605,8 @@ pub fn emit_packed_float_ternary(
         }
         PackedFloatTernaryOperation::BitSelectF32x4 => {
             // v128.bitselect(when_true=b, when_false=c, mask=a)
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(b_ptr),
                 v128_load(0),
                 Instruction::LocalGet(c_ptr),
@@ -479,8 +619,8 @@ pub fn emit_packed_float_ternary(
         }
         PackedFloatTernaryOperation::BitSelectF32x8 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
                     Instruction::LocalGet(b_ptr),
                     v128_load(byte_offset),
                     Instruction::LocalGet(c_ptr),

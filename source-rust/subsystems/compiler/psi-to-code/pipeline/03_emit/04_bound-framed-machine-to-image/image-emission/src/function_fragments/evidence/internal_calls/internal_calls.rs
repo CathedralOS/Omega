@@ -510,29 +510,29 @@ mod site_lookup_tests {
 
     #[test]
     fn attribution_site_lookup_matches_hint_wrap_and_duplicates_over_large_tables() {
-        let op =
+        let operation_site =
             |raw: u64| machine_code::SemanticCodeSite::Operation(OperationId::new(raw).unwrap());
         let edge = |raw: u64| machine_code::SemanticCodeSite::Edge(EdgeId::new(raw).unwrap());
         let mut rows = Vec::new();
         for idx in 1u64..=12u64 {
-            rows.push(make_row(op(idx * 10), (idx as usize) * 4));
+            rows.push(make_row(operation_site(idx * 10), (idx as usize) * 4));
         }
         // Duplicate site op(30) at index 12 and an edge at index 13.
-        rows.push(make_row(op(30), 100));
+        rows.push(make_row(operation_site(30), 100));
         rows.push(make_row(edge(7), 104));
 
         let mut lookup = AttributionSiteLookup::new(&rows);
         // Fast sequential hit at hint 0 -> 1.
-        assert_eq!(lookup.find(op(10)).unwrap().code_offset, 4);
-        assert_eq!(lookup.find(op(20)).unwrap().code_offset, 8);
+        assert_eq!(lookup.find(operation_site(10)).unwrap().code_offset, 4);
+        assert_eq!(lookup.find(operation_site(20)).unwrap().code_offset, 8);
         assert!(lookup.by_site.is_none());
 
         // Out-of-order jump builds sorted index, picks >= hint (row 12 for op(30) after row 8).
-        assert_eq!(lookup.find(op(90)).unwrap().code_offset, 36);
+        assert_eq!(lookup.find(operation_site(90)).unwrap().code_offset, 36);
         assert!(lookup.by_site.is_some());
-        assert_eq!(lookup.find(op(30)).unwrap().code_offset, 100);
+        assert_eq!(lookup.find(operation_site(30)).unwrap().code_offset, 100);
         // Hint is now 12; searching op(20) wraps to row 1.
-        assert_eq!(lookup.find(op(20)).unwrap().code_offset, 8);
+        assert_eq!(lookup.find(operation_site(20)).unwrap().code_offset, 8);
         // Missing site returns None.
         assert!(lookup.find(edge(99)).is_none());
         assert_eq!(lookup.find(edge(7)).unwrap().code_offset, 104);

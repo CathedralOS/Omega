@@ -230,9 +230,9 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
     let mut source = source();
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
     let u32_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
-    let array_ty = semantic_vocabulary::StructuralTypeId::new(2).unwrap();
-    let ref_ty = semantic_vocabulary::StructuralTypeId::new(3).unwrap();
-    let scalar_decl = terminal_psi::StructuralTypeDeclaration {
+    let array_type = semantic_vocabulary::StructuralTypeId::new(2).unwrap();
+    let reference_type = semantic_vocabulary::StructuralTypeId::new(3).unwrap();
+    let scalar_declaration = terminal_psi::StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
         id: u32_ty,
@@ -250,10 +250,10 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
         scalar_restriction: None,
         requires: Vec::new(),
     };
-    let array_decl = terminal_psi::StructuralTypeDeclaration {
+    let array_declaration = terminal_psi::StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
-        id: array_ty,
+        id: array_type,
         identity: names.intern("[u32; 2]"),
         owns_linear_claim: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -273,10 +273,10 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
     } else {
         StructuralAccess::SharedBorrow
     };
-    let ref_decl = terminal_psi::StructuralTypeDeclaration {
+    let ref_declaration = terminal_psi::StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
-        id: ref_ty,
+        id: reference_type,
         identity: names.intern("@[u32; 2]"),
         owns_linear_claim: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -285,14 +285,14 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
         has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Reference {
-            referent: array_ty,
+            referent: array_type,
             access,
         },
         scalar_restriction: None,
         requires: Vec::new(),
     };
     source.identities = names.build();
-    source.structural_types = vec![scalar_decl, array_decl, ref_decl].into();
+    source.structural_types = vec![scalar_declaration, array_declaration, ref_declaration].into();
     let u32_scalar = semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
             .unwrap(),
@@ -321,7 +321,7 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
             psi_operation: arr_op,
             result: terminal_psi::StructuralOperationResult {
                 place: arr_place,
-                structural_type: array_ty,
+                structural_type: array_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -335,7 +335,7 @@ fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
             psi_operation: OperationId::new(5).unwrap(),
             result: terminal_psi::StructuralOperationResult {
                 place: ref_place,
-                structural_type: ref_ty,
+                structural_type: reference_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -403,10 +403,10 @@ fn address_observed_constant_scalar_array_stays_off_literal_pool() {
         source: ref_place,
         path: Vec::new(),
     };
-    let ops = &mut plan.functions[0].blocks[0].operations;
-    let ret = ops.pop().unwrap();
-    ops.push(address_op);
-    ops.push(ret);
+    let operations = &mut plan.functions[0].blocks[0].operations;
+    let ret = operations.pop().unwrap();
+    operations.push(address_op);
+    operations.push(ret);
     let facts = capture_source_publication(&plan).unwrap();
     verify_source_publication(&plan, &facts).unwrap();
     assert!(facts.functions()[0].byte_literal(operation).is_none());
@@ -418,14 +418,14 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
     let arr_place = PlaceId::new(1).unwrap();
     let view_place = PlaceId::new(3).unwrap();
     let u32_ty = StructuralTypeId::new(1).unwrap();
-    let view_ty = StructuralTypeId::new(4).unwrap();
+    let view_type = StructuralTypeId::new(4).unwrap();
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
     let view_ident = names.intern("@[u32]");
     let mut types = plan.structural_types.as_slice().to_vec();
     types.push(terminal_psi::StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
-        id: view_ty,
+        id: view_type,
         identity: view_ident,
         owns_linear_claim: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -505,13 +505,13 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
         place_facts: Default::default(),
         inlined_origins: Default::default(),
     });
-    let ops = &mut plan.functions[0].blocks[0].operations;
-    let ret = ops.pop().unwrap();
-    ops.push(Operation::EstablishElementView {
+    let operations = &mut plan.functions[0].blocks[0].operations;
+    let ret = operations.pop().unwrap();
+    operations.push(Operation::EstablishElementView {
         psi_operation: OperationId::new(6).unwrap(),
         result: terminal_psi::StructuralOperationResult {
             place: view_place,
-            structural_type: view_ty,
+            structural_type: view_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
@@ -524,7 +524,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
         element: u32_ty,
         region: terminal_psi::ElementViewRegion::WholeCollection,
     });
-    ops.push(Operation::CallStructural {
+    operations.push(Operation::CallStructural {
         psi_operation: OperationId::new(7).unwrap(),
         suspension_crossing: None,
         callee: target_vocabulary::NativeCallTarget::Machine(helper),
@@ -539,15 +539,15 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
         requirement_obligations: Vec::new(),
         crash_continuations: Vec::new(),
     });
-    ops.push(ret);
+    operations.push(ret);
     let facts = capture_source_publication(&plan).unwrap();
     verify_source_publication(&plan, &facts).unwrap();
     assert!(facts.functions()[0].byte_literal(operation).is_some());
 
     // Passing the same view to an escaping callee must stay off the literal pool.
-    let call_idx = plan.functions[0].blocks[0].operations.len() - 2;
+    let call_index = plan.functions[0].blocks[0].operations.len() - 2;
     if let Operation::CallStructural { callee, .. } =
-        &mut plan.functions[0].blocks[0].operations[call_idx]
+        &mut plan.functions[0].blocks[0].operations[call_index]
     {
         *callee = target_vocabulary::NativeCallTarget::Machine(unrelated);
     }
@@ -560,19 +560,19 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
 fn constant_scalar_array_returned_by_value_joins_literal_pool() {
     let (mut plan, operation) = scalar_array_plan(false);
     let arr_place = PlaceId::new(1).unwrap();
-    let array_ty = StructuralTypeId::new(2).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
     plan.functions[0].result =
         AbstractFunctionResult::Structural(terminal_psi::StructuralResultDeclaration {
             place: PlaceId::new(9).unwrap(),
-            structural_type: array_ty,
+            structural_type: array_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
             reference_sources: Vec::new(),
         });
-    let ops = &mut plan.functions[0].blocks[0].operations;
-    ops.pop();
-    ops.push(Operation::ReturnStructural {
+    let operations = &mut plan.functions[0].blocks[0].operations;
+    operations.pop();
+    operations.push(Operation::ReturnStructural {
         psi_edge: EdgeId::new(1).unwrap(),
         source: arr_place,
         returned_claims: Vec::new(),
@@ -590,9 +590,9 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
         let (mut plan, arr_op) = scalar_array_plan(false);
         let arr_place = PlaceId::new(1).unwrap();
         let u32_ty = StructuralTypeId::new(1).unwrap();
-        let array_ty = StructuralTypeId::new(2).unwrap();
-        let record_ty = StructuralTypeId::new(4).unwrap();
-        let rec_ref_ty = StructuralTypeId::new(5).unwrap();
+        let array_type = StructuralTypeId::new(2).unwrap();
+        let record_type = StructuralTypeId::new(4).unwrap();
+        let rec_ref_type = StructuralTypeId::new(5).unwrap();
         let u32_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
                 .unwrap(),
@@ -613,7 +613,7 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
         types.push(terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: record_ty,
+            id: record_type,
             identity: rec_ident,
             owns_linear_claim: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -628,7 +628,7 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
                         id: field_arr,
                         identity: f_arr_ident,
                         relevance: language_core::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::Structural(array_ty),
+                        field_type: terminal_psi::StructuralFieldType::Structural(array_type),
                         inline_carrier: None,
                         storage: None,
                     },
@@ -650,7 +650,7 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
         types.push(terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: rec_ref_ty,
+            id: rec_ref_type,
             identity: rec_ref_ident,
             owns_linear_claim: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -659,7 +659,7 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::Reference {
-                referent: record_ty,
+                referent: record_type,
                 access: if mutable_record {
                     StructuralAccess::MutableBorrow
                 } else {
@@ -676,20 +676,20 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
         let rec_place = PlaceId::new(3).unwrap();
         let rec_ref_place = PlaceId::new(4).unwrap();
         let rec_op = OperationId::new(7).unwrap();
-        let ops = &mut plan.functions[0].blocks[0].operations;
-        let ret = ops.pop().unwrap();
-        ops.push(Operation::IntegerConstant {
+        let operations = &mut plan.functions[0].blocks[0].operations;
+        let ret = operations.pop().unwrap();
+        operations.push(Operation::IntegerConstant {
             psi_operation: OperationId::new(6).unwrap(),
             observed: None,
             result: v_tag,
             scalar_type: u32_scalar,
             value: IntegerValue::Unsigned(0x99aa_bbcc),
         });
-        ops.push(Operation::EstablishRecord {
+        operations.push(Operation::EstablishRecord {
             psi_operation: rec_op,
             result: terminal_psi::StructuralOperationResult {
                 place: rec_place,
-                structural_type: record_ty,
+                structural_type: record_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -714,11 +714,11 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
                 },
             ],
         });
-        ops.push(Operation::EstablishReference {
+        operations.push(Operation::EstablishReference {
             psi_operation: OperationId::new(8).unwrap(),
             result: terminal_psi::StructuralOperationResult {
                 place: rec_ref_place,
-                structural_type: rec_ref_ty,
+                structural_type: rec_ref_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -736,7 +736,7 @@ fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
             ),
             storage: None,
         });
-        ops.push(ret);
+        operations.push(ret);
         (plan, arr_op, rec_op)
     };
 
@@ -778,9 +778,9 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
         IntegerValue::Unsigned(100),
     )
     .unwrap();
-    let record_ty = StructuralTypeId::new(4).unwrap();
-    let array_ty = StructuralTypeId::new(5).unwrap();
-    let array_ref_ty = StructuralTypeId::new(6).unwrap();
+    let record_type = StructuralTypeId::new(4).unwrap();
+    let array_type = StructuralTypeId::new(5).unwrap();
+    let array_ref_type = StructuralTypeId::new(6).unwrap();
     let field_a = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
     let field_b = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
 
@@ -801,7 +801,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
         types.push(terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: record_ty,
+            id: record_type,
             identity: rec_ident,
             owns_linear_claim: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -840,7 +840,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
         types.push(terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: array_ty,
+            id: array_type,
             identity: arr_ident,
             owns_linear_claim: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -849,7 +849,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::FixedArray {
-                element: record_ty,
+                element: record_type,
                 length: terminal_psi::ArrayExtent::Literal(2),
             },
             scalar_restriction: None,
@@ -858,7 +858,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
         types.push(terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: array_ref_ty,
+            id: array_ref_type,
             identity: arr_ref_ident,
             owns_linear_claim: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -867,7 +867,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::Reference {
-                referent: array_ty,
+                referent: array_type,
                 access: if mutable_array {
                     StructuralAccess::MutableBorrow
                 } else {
@@ -889,13 +889,13 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
         let rec_op = OperationId::new(21).unwrap();
         let table_op = OperationId::new(22).unwrap();
 
-        let ops = &mut plan.functions[0].blocks[0].operations;
-        let ret = ops.pop().unwrap();
-        ops.push(Operation::EstablishZeroedStructural {
+        let operations = &mut plan.functions[0].blocks[0].operations;
+        let ret = operations.pop().unwrap();
+        operations.push(Operation::EstablishZeroedStructural {
             psi_operation: zero_op,
             result: terminal_psi::StructuralOperationResult {
                 place: zero_place,
-                structural_type: record_ty,
+                structural_type: record_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -904,25 +904,25 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
                 claims: Vec::new(),
             },
         });
-        ops.push(Operation::IntegerConstant {
+        operations.push(Operation::IntegerConstant {
             psi_operation: OperationId::new(23).unwrap(),
             observed: None,
             result: v_a,
             scalar_type: u8_scalar,
             value: IntegerValue::Unsigned(42),
         });
-        ops.push(Operation::IntegerConstant {
+        operations.push(Operation::IntegerConstant {
             psi_operation: OperationId::new(24).unwrap(),
             observed: None,
             result: v_b,
             scalar_type: u8_scalar,
             value: IntegerValue::Unsigned(7),
         });
-        ops.push(Operation::EstablishRecord {
+        operations.push(Operation::EstablishRecord {
             psi_operation: rec_op,
             result: terminal_psi::StructuralOperationResult {
                 place: rec_place,
-                structural_type: record_ty,
+                structural_type: record_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -948,11 +948,11 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
                 },
             ],
         });
-        ops.push(Operation::EstablishStructuralArray {
+        operations.push(Operation::EstablishStructuralArray {
             psi_operation: table_op,
             result: terminal_psi::StructuralOperationResult {
                 place: table_place,
-                structural_type: array_ty,
+                structural_type: array_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -965,11 +965,11 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
                 terminal_psi::StructuralArgument::whole(rec_place, StructuralAccess::Owned),
             ],
         });
-        ops.push(Operation::EstablishReference {
+        operations.push(Operation::EstablishReference {
             psi_operation: OperationId::new(25).unwrap(),
             result: terminal_psi::StructuralOperationResult {
                 place: table_ref_place,
-                structural_type: array_ref_ty,
+                structural_type: array_ref_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -987,7 +987,7 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
             ),
             storage: None,
         });
-        ops.push(ret);
+        operations.push(ret);
         (plan, zero_op, table_op)
     };
 

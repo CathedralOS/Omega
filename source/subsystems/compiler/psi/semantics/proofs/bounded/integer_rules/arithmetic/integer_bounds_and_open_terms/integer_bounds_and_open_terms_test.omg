@@ -1,6 +1,6 @@
-use affine_truth_bounds.omg as atb;
-use modular_normal_form.omg as mnf;
-use polynomial_normal_form.omg as pnf;
+use affine_truth_bounds.omg;
+use modular_normal_form.omg;
+use polynomial_normal_form.omg;
 use integer_bounds_and_open_terms.omg as entry;
 
 public trait IntegerBoundsAndOpenTermsTests {
@@ -27,57 +27,63 @@ public machine test_affine_truth_bounds_steps_and_guards()
     crashes? Trap
 {
     // u8 carrier [0, 255]: (x & 15) + 10 -> [10, 25]
-    let mask_then_add: [|atb|::AffineStep; 2] = [
-        |atb|::AffineStep { kind: |atb|::AffineStepKind::BitwiseAndMask, operand: 15i64 },
-        |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 10i64 }
+    let mask_then_add: [|affine_truth_bounds|::AffineStep; 2] = [
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::BitwiseAndMask,
+            operand: 15i64
+        },
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::Add,
+            operand: 10i64
+        }
     ];
-    let r_mask: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 2u64);
+    let r_mask: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 2u64);
     let ok_mask: bool8 = match r_mask.status {
-        |atb|::TruthBoundsStatus::Valid -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
     require_true(ok_mask && r_mask.minimum == 10i64 && r_mask.maximum == 25i64);
 
     // Signed i8 [-128, 127]: SaturatingAdd(+100) clamps to [-28, 127]
-    let sat_step: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::SaturatingAdd, operand: 100i64 }];
-    let r_sat: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @sat_step[..], 1u64);
+    let sat_step: [|affine_truth_bounds|::AffineStep; 1] = [|affine_truth_bounds|::AffineStep { kind: |affine_truth_bounds|::AffineStepKind::SaturatingAdd, operand: 100i64 }];
+    let r_sat: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(true, -128i64, 127i64, @sat_step[..], 1u64);
     let ok_sat: bool8 = match r_sat.status {
-        |atb|::TruthBoundsStatus::Valid -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
     require_true(ok_sat && r_sat.minimum == -28i64 && r_sat.maximum == 127i64);
 
     // Signed divide by -1 is non-total (INT_MIN / -1 overflows)
-    let div_neg1: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Divide, operand: -1i64 }];
-    let r_div: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @div_neg1[..], 1u64);
+    let div_neg1: [|affine_truth_bounds|::AffineStep; 1] = [|affine_truth_bounds|::AffineStep { kind: |affine_truth_bounds|::AffineStepKind::Divide, operand: -1i64 }];
+    let r_div: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(true, -128i64, 127i64, @div_neg1[..], 1u64);
     let is_nontotal_div: bool8 = match r_div.status {
-        |atb|::TruthBoundsStatus::NonTotalDivisionImage -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::NonTotalDivisionImage -> true,
         _ -> false
     };
     require_true(is_nontotal_div);
 
     // Pure Add without a total image step fails with TruthRootWithoutTotalImage
-    let add_only: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 1i64 }];
-    let r_add: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @add_only[..], 1u64);
+    let add_only: [|affine_truth_bounds|::AffineStep; 1] = [|affine_truth_bounds|::AffineStep { kind: |affine_truth_bounds|::AffineStepKind::Add, operand: 1i64 }];
+    let r_add: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(false, 0i64, 255i64, @add_only[..], 1u64);
     let no_total: bool8 = match r_add.status {
-        |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
         _ -> false
     };
     require_true(no_total);
 
     // Signed remainder by 5 -> [-4, 4]
-    let rem5: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Remainder, operand: 5i64 }];
-    let r_rem: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @rem5[..], 1u64);
-    let ok_rem: bool8 = match r_rem.status {
-        |atb|::TruthBoundsStatus::Valid -> true,
+    let rem5: [|affine_truth_bounds|::AffineStep; 1] = [|affine_truth_bounds|::AffineStep { kind: |affine_truth_bounds|::AffineStepKind::Remainder, operand: 5i64 }];
+    let remainder_bounds: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(true, -128i64, 127i64, @rem5[..], 1u64);
+    let remainder_bounds_ok: bool8 = match remainder_bounds.status {
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
-    require_true(ok_rem && r_rem.minimum == -4i64 && r_rem.maximum == 4i64);
+    require_true(remainder_bounds_ok && remainder_bounds.minimum == -4i64 && remainder_bounds.maximum == 4i64);
 
     // Count exceeding steps.length must fail closed instead of silently dropping trailing steps.
-    let r_oob_count: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 3u64);
+    let r_oob_count: |affine_truth_bounds|::TruthBoundsResult = |affine_truth_bounds|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 3u64);
     let oob_failed: bool8 = match r_oob_count.status {
-        |atb|::TruthBoundsStatus::Valid -> false,
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> false,
         _ -> true
     };
     require_true(oob_failed);
@@ -88,51 +94,51 @@ public machine test_modular_normal_form_and_cast_intervals()
     crashes? Trap
 {
     // In-range fast path, negative residue wrap, and moduli > 2^30
-    require_true(|mnf|::normalize_coeff_mod(42i64, 256i64) == 42i64);
-    require_true(|mnf|::normalize_coeff_mod(-1i64, 256i64) == 255i64);
-    require_true(|mnf|::normalize_coeff_mod(257i64, 256i64) == 1i64);
-    require_true(|mnf|::normalize_coeff_mod(4294967297i64, 4294967296i64) == 1i64);
-    require_true(|mnf|::normalize_coeff_mod(-1i64, 4294967296i64) == 4294967295i64);
+    require_true(|modular_normal_form|::normalize_coeff_mod(42i64, 256i64) == 42i64);
+    require_true(|modular_normal_form|::normalize_coeff_mod(-1i64, 256i64) == 255i64);
+    require_true(|modular_normal_form|::normalize_coeff_mod(257i64, 256i64) == 1i64);
+    require_true(|modular_normal_form|::normalize_coeff_mod(4294967297i64, 4294967296i64) == 1i64);
+    require_true(|modular_normal_form|::normalize_coeff_mod(-1i64, 4294967296i64) == 4294967295i64);
 
     // Mod 256: (3 + 1*x) == (259 + 257*x)
-    let lhs: [|mnf|::MonomialTerm; 2] = [
-        |mnf|::MonomialTerm { var_id: 0u32, coeff: 3i64 },
-        |mnf|::MonomialTerm { var_id: 1u32, coeff: 1i64 }
+    let left_hand_side: [|modular_normal_form|::MonomialTerm; 2] = [
+        |modular_normal_form|::MonomialTerm { var_id: 0u32, coeff: 3i64 },
+        |modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 1i64 }
     ];
-    let rhs: [|mnf|::MonomialTerm; 2] = [
-        |mnf|::MonomialTerm { var_id: 0u32, coeff: 259i64 },
-        |mnf|::MonomialTerm { var_id: 1u32, coeff: 257i64 }
+    let right_hand_side: [|modular_normal_form|::MonomialTerm; 2] = [
+        |modular_normal_form|::MonomialTerm { var_id: 0u32, coeff: 259i64 },
+        |modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 257i64 }
     ];
-    mutable scratch: [|mnf|::MonomialTerm; 8] = zero_value::<[|mnf|::MonomialTerm; 8]>();
-    require_true(|mnf|::forms_equal_modulo(@lhs[..], 2u64, @rhs[..], 2u64, 256i64, false, @mutable scratch[..]));
+    mutable scratch: [|modular_normal_form|::MonomialTerm; 8] = zero_value::<[|modular_normal_form|::MonomialTerm; 8]>();
+    require_true(|modular_normal_form|::forms_equal_modulo(@left_hand_side[..], 2u64, @right_hand_side[..], 2u64, 256i64, false, @mutable scratch[..]));
 
     // Negated difference mod 256: (x - y) vs (y - x) -> false without allow_negated, true with allow_negated
-    let diff_a: [|mnf|::MonomialTerm; 2] = [
-        |mnf|::MonomialTerm { var_id: 1u32, coeff: 1i64 },
-        |mnf|::MonomialTerm { var_id: 2u32, coeff: -1i64 }
+    let diff_a: [|modular_normal_form|::MonomialTerm; 2] = [
+        |modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 1i64 },
+        |modular_normal_form|::MonomialTerm { var_id: 2u32, coeff: -1i64 }
     ];
-    let diff_b: [|mnf|::MonomialTerm; 2] = [
-        |mnf|::MonomialTerm { var_id: 1u32, coeff: -1i64 },
-        |mnf|::MonomialTerm { var_id: 2u32, coeff: 1i64 }
+    let diff_b: [|modular_normal_form|::MonomialTerm; 2] = [
+        |modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: -1i64 },
+        |modular_normal_form|::MonomialTerm { var_id: 2u32, coeff: 1i64 }
     ];
-    require_true(!|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable scratch[..]));
-    require_true(|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, true, @mutable scratch[..]));
+    require_true(!|modular_normal_form|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable scratch[..]));
+    require_true(|modular_normal_form|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, true, @mutable scratch[..]));
 
     // Large coefficients (> 2^30), true i64 overflow, undersized scratch, and OOB lengths must NEVER prove unequal forms equal.
-    let big_a: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 2000000000i64 }];
-    let big_b: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 3000000000i64 }];
-    require_true(!|mnf|::forms_equal_modulo(@big_a[..], 1u64, @big_b[..], 1u64, 0i64, true, @mutable scratch[..]));
-    let ovf_a: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 9223372036854775807i64 }];
-    let ovf_b: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: -1i64 }];
-    require_true(!|mnf|::forms_equal_modulo(@ovf_a[..], 1u64, @ovf_b[..], 1u64, 0i64, false, @mutable scratch[..]));
-    mutable empty_scratch: [|mnf|::MonomialTerm; 0] = [];
-    require_true(!|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable empty_scratch[..]));
-    require_true(!|mnf|::forms_equal_modulo(@lhs[..], 3u64, @rhs[..], 2u64, 256i64, false, @mutable scratch[..]));
+    let big_a: [|modular_normal_form|::MonomialTerm; 1] = [|modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 2000000000i64 }];
+    let big_b: [|modular_normal_form|::MonomialTerm; 1] = [|modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 3000000000i64 }];
+    require_true(!|modular_normal_form|::forms_equal_modulo(@big_a[..], 1u64, @big_b[..], 1u64, 0i64, true, @mutable scratch[..]));
+    let ovf_a: [|modular_normal_form|::MonomialTerm; 1] = [|modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: 9223372036854775807i64 }];
+    let ovf_b: [|modular_normal_form|::MonomialTerm; 1] = [|modular_normal_form|::MonomialTerm { var_id: 1u32, coeff: -1i64 }];
+    require_true(!|modular_normal_form|::forms_equal_modulo(@ovf_a[..], 1u64, @ovf_b[..], 1u64, 0i64, false, @mutable scratch[..]));
+    mutable empty_scratch: [|modular_normal_form|::MonomialTerm; 0] = [];
+    require_true(!|modular_normal_form|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable empty_scratch[..]));
+    require_true(!|modular_normal_form|::forms_equal_modulo(@left_hand_side[..], 3u64, @right_hand_side[..], 2u64, 256i64, false, @mutable scratch[..]));
 
     // Cast interval intersection: i8 [-128, 127] ∩ u8 [0, 255] = [0, 127]
-    let inter: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-128i64, 127i64, 0i64, 255i64);
+    let inter: |modular_normal_form|::IntervalResult = |modular_normal_form|::cast_interval_intersect(-128i64, 127i64, 0i64, 255i64);
     require_true(inter.non_empty && inter.lo == 0i64 && inter.hi == 127i64);
-    let disjoint: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-10i64, -1i64, 0i64, 10i64);
+    let disjoint: |modular_normal_form|::IntervalResult = |modular_normal_form|::cast_interval_intersect(-10i64, -1i64, 0i64, 10i64);
     require_true(!disjoint.non_empty);
 }
 
@@ -141,48 +147,52 @@ public machine test_polynomial_normal_form_product_merge_and_offset()
     crashes? Trap
 {
     // Difference of squares: (x + y) * (x - y) == x^2 - y^2 (cross terms cancel!).
-    let first_value: |pnf|::PolyNormalForm = |pnf|::poly_atom(1u32, 0i64);
-    let second_value: |pnf|::PolyNormalForm = |pnf|::poly_atom(2u32, 0i64);
-    let x_plus_y: |pnf|::PolyResult = |pnf|::poly_merge(first_value, second_value, false, 0i64);
-    let x_minus_y: |pnf|::PolyResult = |pnf|::poly_merge(first_value, second_value, true, 0i64);
-    require_true(x_plus_y.status == |pnf|::POLY_OK && x_minus_y.status == |pnf|::POLY_OK);
+    let polynomial_atom_result: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_atom(1u32, 0i64);
+    let polynomial_atom_result_2: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_atom(2u32, 0i64);
+    let x_plus_y: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result_2, false, 0i64);
+    let x_minus_y: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result_2, true, 0i64);
+    require_true(x_plus_y.status == |polynomial_normal_form|::POLY_OK && x_minus_y.status == |polynomial_normal_form|::POLY_OK);
 
-    let prod: |pnf|::PolyResult = |pnf|::poly_product(x_plus_y.form, x_minus_y.form, 0i64);
-    require_true(prod.status == |pnf|::POLY_OK && prod.form.len == 2u64);
+    let prod: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(x_plus_y.form, x_minus_y.form, 0i64);
+    require_true(prod.status == |polynomial_normal_form|::POLY_OK && prod.form.len == 2u64);
 
-    let x2: |pnf|::PolyResult = |pnf|::poly_product(first_value, first_value, 0i64);
-    let y2: |pnf|::PolyResult = |pnf|::poly_product(second_value, second_value, 0i64);
-    let x2_minus_y2: |pnf|::PolyResult = |pnf|::poly_merge(x2.form, y2.form, true, 0i64);
-    let cd_zero: |pnf|::ConstDiffResult = |pnf|::poly_constant_difference(prod.form, x2_minus_y2.form);
+    let polynomial_result: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(polynomial_atom_result, polynomial_atom_result, 0i64);
+    let polynomial_result_2: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(
+        polynomial_atom_result_2,
+        polynomial_atom_result_2,
+        0i64
+    );
+    let x2_minus_y2: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_result.form, polynomial_result_2.form, true, 0i64);
+    let cd_zero: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference(prod.form, x2_minus_y2.form);
     require_true(cd_zero.is_constant && cd_zero.diff == 0i64);
 
     // Subject offset positive twin: ((x + 3) + y) - y == x + 3 -> (var=1, offset=+3)
-    let c3: |pnf|::PolyNormalForm = |pnf|::poly_constant(3i64, 0i64);
-    let x_p3: |pnf|::PolyResult = |pnf|::poly_merge(first_value, c3, false, 0i64);
-    let x_p3_py: |pnf|::PolyResult = |pnf|::poly_merge(x_p3.form, second_value, false, 0i64);
-    let cancelled: |pnf|::PolyResult = |pnf|::poly_merge(x_p3_py.form, second_value, true, 0i64);
-    let off_ok: |pnf|::SubjectOffsetResult = |pnf|::poly_subject_offset(cancelled.form);
+    let poly_normal_form: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(3i64, 0i64);
+    let x_p3: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, poly_normal_form, false, 0i64);
+    let x_p3_py: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(x_p3.form, polynomial_atom_result_2, false, 0i64);
+    let cancelled: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(x_p3_py.form, polynomial_atom_result_2, true, 0i64);
+    let off_ok: |polynomial_normal_form|::SubjectOffsetResult = |polynomial_normal_form|::poly_subject_offset(cancelled.form);
     require_true(off_ok.found && off_ok.var_id == 1u32 && off_ok.offset == 3i64);
 
     // Constant difference positive twin: (x + 3) - x == +3
-    let cd_3: |pnf|::ConstDiffResult = |pnf|::poly_constant_difference(cancelled.form, first_value);
+    let cd_3: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference(cancelled.form, polynomial_atom_result);
     require_true(cd_3.is_constant && cd_3.diff == 3i64);
 
     // Negative twins for subject_offset and constant_difference:
     // 1. x^2 + 3 is quadratic -> subject_offset returns false.
-    let x2_p3: |pnf|::PolyResult = |pnf|::poly_merge(x2.form, c3, false, 0i64);
-    require_true(!|pnf|::poly_subject_offset(x2_p3.form).found);
+    let x2_p3: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_result.form, poly_normal_form, false, 0i64);
+    require_true(!|polynomial_normal_form|::poly_subject_offset(x2_p3.form).found);
     // 2. 2*x has coefficient 2 != 1 -> subject_offset returns false.
-    let two_x: |pnf|::PolyResult = |pnf|::poly_merge(first_value, first_value, false, 0i64);
-    require_true(!|pnf|::poly_subject_offset(two_x.form).found);
+    let two_x: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result, false, 0i64);
+    require_true(!|polynomial_normal_form|::poly_subject_offset(two_x.form).found);
     // 3. x + y vs x differs by non-constant y -> constant_difference returns is_constant=false.
-    require_true(!|pnf|::poly_constant_difference(x_plus_y.form, first_value).is_constant);
+    require_true(!|polynomial_normal_form|::poly_constant_difference(x_plus_y.form, polynomial_atom_result).is_constant);
 
     // Modular product mod 256: (x + 16) * (x + 16) == x^2 + 32x (256 vanishes mod 256!).
-    let c16: |pnf|::PolyNormalForm = |pnf|::poly_constant(16i64, 256i64);
-    let x_p16: |pnf|::PolyResult = |pnf|::poly_merge(first_value, c16, false, 256i64);
-    let sq_mod: |pnf|::PolyResult = |pnf|::poly_product(x_p16.form, x_p16.form, 256i64);
-    require_true(sq_mod.status == |pnf|::POLY_OK && sq_mod.form.len == 2u64);
+    let polynomial_normal_form_2: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(16i64, 256i64);
+    let x_p16: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_normal_form_2, false, 256i64);
+    let sq_mod: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(x_p16.form, x_p16.form, 256i64);
+    require_true(sq_mod.status == |polynomial_normal_form|::POLY_OK && sq_mod.form.len == 2u64);
     require_true(sq_mod.form.terms[0u64].coeff == 32i64 && sq_mod.form.terms[1u64].coeff == 1i64);
 }
 
@@ -190,49 +200,49 @@ public machine exact_polynomial_coefficients()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {
-    let zero: |pnf|::PolyNormalForm = |pnf|::poly_empty();
-    let one: |pnf|::PolyNormalForm = |pnf|::poly_constant(1i64, 0i64);
-    let two: |pnf|::PolyNormalForm = |pnf|::poly_constant(2i64, 0i64);
-    let extent: |pnf|::PolyNormalForm = |pnf|::poly_constant(65536i64, 0i64);
-    let scaled: |pnf|::PolyResult = |pnf|::poly_product(two, extent, 0i64);
-    require_true(scaled.status == |pnf|::POLY_OK && scaled.form.len == 1 && scaled.form.terms[0].coeff == 131072i64);
-    let upper: |pnf|::PolyNormalForm = |pnf|::poly_constant(9223372036854775807i64, 0i64);
-    let lower: |pnf|::PolyNormalForm = |pnf|::poly_constant(-9223372036854775808i64, 0i64);
-    let negative: |pnf|::PolyNormalForm = |pnf|::poly_constant(-1i64, 0i64);
-    require_true(|pnf|::poly_merge(upper, one, false, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|pnf|::poly_merge(lower, one, true, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|pnf|::poly_merge(zero, lower, true, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|pnf|::poly_merge(lower, lower, true, 0i64).status == |pnf|::POLY_OK);
-    require_true(!|pnf|::poly_constant_difference(upper, lower).is_constant);
-    require_true(|pnf|::poly_product(two, upper, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|pnf|::poly_product(lower, negative, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|pnf|::poly_product(negative, lower, 0i64).status == |pnf|::POLY_ERR_LIMIT);
-    let identity: |pnf|::PolyResult = |pnf|::poly_product(upper, one, 0i64);
-    require_true(identity.status == |pnf|::POLY_OK && identity.form.len == 1 && identity.form.terms[0].coeff == 9223372036854775807i64);
+    let zero: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_empty();
+    let one: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(1i64, 0i64);
+    let two: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(2i64, 0i64);
+    let extent: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(65536i64, 0i64);
+    let scaled: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(two, extent, 0i64);
+    require_true(scaled.status == |polynomial_normal_form|::POLY_OK && scaled.form.len == 1 && scaled.form.terms[0].coeff == 131072i64);
+    let upper: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(9223372036854775807i64, 0i64);
+    let lower: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(-9223372036854775808i64, 0i64);
+    let negative: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(-1i64, 0i64);
+    require_true(|polynomial_normal_form|::poly_merge(upper, one, false, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge(lower, one, true, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge(zero, lower, true, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge(lower, lower, true, 0i64).status == |polynomial_normal_form|::POLY_OK);
+    require_true(!|polynomial_normal_form|::poly_constant_difference(upper, lower).is_constant);
+    require_true(|polynomial_normal_form|::poly_product(two, upper, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_product(lower, negative, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_product(negative, lower, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    let identity: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(upper, one, 0i64);
+    require_true(identity.status == |polynomial_normal_form|::POLY_OK && identity.form.len == 1 && identity.form.terms[0].coeff == 9223372036854775807i64);
 }
 
 public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {
-    let no_steps: [|atb|::AffineStep; 0] = [];
-    let tb: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(false, 0i64, 255i64, @no_steps[..], 1u64);
+    let no_steps: [|affine_truth_bounds|::AffineStep; 0] = [];
+    let tb: |affine_truth_bounds|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(false, 0i64, 255i64, @no_steps[..], 1u64);
     let oob_refused: bool8 = match tb.status {
-        |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
         _ -> false
     };
     require_true(oob_refused);
 
     require_true(|entry|::integer_bounds_normalize_coeff_mod(-1i64, 7i64) == 6i64);
 
-    let poly: |pnf|::PolyNormalForm = |entry|::integer_bounds_poly_constant(5i64, 0i64);
+    let poly: |polynomial_normal_form|::PolyNormalForm = |entry|::integer_bounds_poly_constant(5i64, 0i64);
     require_true(poly.len == 1u64 && poly.terms[0u64].coeff == 5i64);
 }
 
 machine fill_poly_terms_24(
-    factors: @mutable [|pnf|::Factor],
-    terms: @mutable [|pnf|::PolyTermSpan],
-    coeff_val: i64,
+    factors: @mutable [|polynomial_normal_form|::Factor],
+    terms: @mutable [|polynomial_normal_form|::PolyTermSpan],
+    coeff_value: i64,
     index: u64
 )
     requires factors.length == 24u64
@@ -243,12 +253,12 @@ machine fill_poly_terms_24(
     match index == 24u64 {
         true -> {},
         false -> {
-            factors[index] = |pnf|::Factor { var_id: (index + 1u64) as u32, exp: 1u32 };
-            terms[index] = |pnf|::PolyTermSpan {
-                monomial: |pnf|::MonomialSpan { start: index, len: 1u64 },
-                coeff: coeff_val
+            factors[index] = |polynomial_normal_form|::Factor { var_id: (index + 1u64) as u32, exp: 1u32 };
+            terms[index] = |polynomial_normal_form|::PolyTermSpan {
+                monomial: |polynomial_normal_form|::MonomialSpan { start: index, len: 1u64 },
+                coeff: coeff_value
             };
-            fill_poly_terms_24(factors, terms, coeff_val, index + 1u64)
+            fill_poly_terms_24(factors, terms, coeff_value, index + 1u64)
         }
     };
 }
@@ -261,45 +271,60 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
     // Signed i64 [-4_000_000_000_000, 4_000_000_000_000]:
     // Divide by 2_000_000_000 -> [-2000, 2000], Multiply by 100_000 -> [-200_000_000, 200_000_000],
     // Add 3_000_000_000 -> [2_800_000_000, 3_200_000_000]
-    let wide_steps: [|atb|::AffineStep; 3] = [
-        |atb|::AffineStep { kind: |atb|::AffineStepKind::Divide, operand: 2000000000i64 },
-        |atb|::AffineStep { kind: |atb|::AffineStepKind::Multiply, operand: 100000i64 },
-        |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 3000000000i64 }
+    let wide_steps: [|affine_truth_bounds|::AffineStep; 3] = [
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::Divide,
+            operand: 2000000000i64
+        },
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::Multiply,
+            operand: 100000i64
+        },
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::Add,
+            operand: 3000000000i64
+        }
     ];
-    let r_wide: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(true, -4000000000000i64, 4000000000000i64, @wide_steps[..], 3u64);
+    let r_wide: |affine_truth_bounds|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
+        true,
+        -4000000000000i64,
+        4000000000000i64,
+        @wide_steps[..],
+        3u64
+    );
     let wide_ok: bool8 = match r_wide.status {
-        |atb|::TruthBoundsStatus::Valid -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
     require_true(wide_ok && r_wide.minimum == 2800000000i64 && r_wide.maximum == 3200000000i64);
 
     // Remainder by I64_MIN on full signed i64 -> [-I64_MAX, I64_MAX] without negation overflow
-    let rem_min: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Remainder, operand: -9223372036854775808i64 }];
-    let r_rem_min: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
+    let minimum_divisor_remainder_steps: [|affine_truth_bounds|::AffineStep; 1] = [|affine_truth_bounds|::AffineStep { kind: |affine_truth_bounds|::AffineStepKind::Remainder, operand: -9223372036854775808i64 }];
+    let minimum_remainder_bounds: |affine_truth_bounds|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
         true,
         -9223372036854775808i64,
         9223372036854775807i64,
-        @rem_min[..],
+        @minimum_divisor_remainder_steps[..],
         1u64
     );
-    let rem_min_ok: bool8 = match r_rem_min.status {
-        |atb|::TruthBoundsStatus::Valid -> true,
+    let minimum_remainder_bounds_ok: bool8 = match minimum_remainder_bounds.status {
+        |affine_truth_bounds|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
-    require_true(rem_min_ok && r_rem_min.minimum == -9223372036854775807i64 && r_rem_min.maximum == 9223372036854775807i64);
+    require_true(minimum_remainder_bounds_ok && minimum_remainder_bounds.minimum == -9223372036854775807i64 && minimum_remainder_bounds.maximum == 9223372036854775807i64);
 
     // Negative twin: true i64 multiplication overflow returns MappedBoundOverflow
-    let ovf_steps: [|atb|::AffineStep; 2] = [
-        |atb|::AffineStep {
-            kind: |atb|::AffineStepKind::BitwiseAndMask,
+    let ovf_steps: [|affine_truth_bounds|::AffineStep; 2] = [
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::BitwiseAndMask,
             operand: 4000000000i64
         },
-        |atb|::AffineStep {
-            kind: |atb|::AffineStepKind::Multiply,
+        |affine_truth_bounds|::AffineStep {
+            kind: |affine_truth_bounds|::AffineStepKind::Multiply,
             operand: 4000000000i64
         }
     ];
-    let r_ovf: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
+    let r_ovf: |affine_truth_bounds|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
         true,
         -9223372036854775808i64,
         9223372036854775807i64,
@@ -307,49 +332,49 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
         2u64
     );
     let is_ovf: bool8 = match r_ovf.status {
-        |atb|::TruthBoundsStatus::MappedBoundOverflow -> true,
+        |affine_truth_bounds|::TruthBoundsStatus::MappedBoundOverflow -> true,
         _ -> false
     };
     require_true(is_ovf);
 
     // 2. Unbounded monomial multiplication scaling past 4-factor & 10^6-exponent caps
-    let mf_l: [|pnf|::Factor; 6] = [
-        |pnf|::Factor { var_id: 1u32, exp: 2000000u32 },
-        |pnf|::Factor { var_id: 3u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 5u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 7u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 9u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 11u32, exp: 1u32 }
+    let mf_l: [|polynomial_normal_form|::Factor; 6] = [
+        |polynomial_normal_form|::Factor { var_id: 1u32, exp: 2000000u32 },
+        |polynomial_normal_form|::Factor { var_id: 3u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 5u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 7u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 9u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 11u32, exp: 1u32 }
     ];
-    let mf_r: [|pnf|::Factor; 5] = [
-        |pnf|::Factor { var_id: 1u32, exp: 3000000u32 },
-        |pnf|::Factor { var_id: 2u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 4u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 6u32, exp: 1u32 },
-        |pnf|::Factor { var_id: 8u32, exp: 1u32 }
+    let mf_r: [|polynomial_normal_form|::Factor; 5] = [
+        |polynomial_normal_form|::Factor { var_id: 1u32, exp: 3000000u32 },
+        |polynomial_normal_form|::Factor { var_id: 2u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 4u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 6u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 8u32, exp: 1u32 }
     ];
-    mutable mf_out: [|pnf|::Factor; 12];
-    let mr_ok: |pnf|::MonomialSliceResult = |entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[..]);
-    require_true(mr_ok.status == |pnf|::POLY_OK && mr_ok.len == 10u64 && mf_out[0u64].var_id == 1u32 && mf_out[0u64].exp == 5000000u32);
+    mutable mf_out: [|polynomial_normal_form|::Factor; 12];
+    let mr_ok: |polynomial_normal_form|::MonomialSliceResult = |entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[..]);
+    require_true(mr_ok.status == |polynomial_normal_form|::POLY_OK && mr_ok.len == 10u64 && mf_out[0u64].var_id == 1u32 && mf_out[0u64].exp == 5000000u32);
     require_true(|entry|::integer_bounds_monomial_cmp_slices(@mf_l[..], @mf_r[..]) < 0i8);
 
     // Negative twins: true u32 exponent overflow and undersized output slice fail closed
-    let mf_huge_a: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 1u32, exp: 4000000000u32 }];
-    let mf_huge_b: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 1u32, exp: 1000000000u32 }];
-    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_huge_a[..], @mf_huge_b[..], @mutable mf_out[..]).status == |pnf|::POLY_ERR_LIMIT);
-    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[0u64..4u64]).status == |pnf|::POLY_ERR_LIMIT);
+    let mf_huge_a: [|polynomial_normal_form|::Factor; 1] = [|polynomial_normal_form|::Factor { var_id: 1u32, exp: 4000000000u32 }];
+    let mf_huge_b: [|polynomial_normal_form|::Factor; 1] = [|polynomial_normal_form|::Factor { var_id: 1u32, exp: 1000000000u32 }];
+    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_huge_a[..], @mf_huge_b[..], @mutable mf_out[..]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[0u64..4u64]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
 
     // 3. 24-term CSR polynomial merge and constant-difference (past legacy 16-term cap)
-    mutable lf: [|pnf|::Factor; 24];
-    mutable lt: [|pnf|::PolyTermSpan; 24];
-    mutable rf: [|pnf|::Factor; 24];
-    mutable rt: [|pnf|::PolyTermSpan; 24];
+    mutable lf: [|polynomial_normal_form|::Factor; 24];
+    mutable lt: [|polynomial_normal_form|::PolyTermSpan; 24];
+    mutable rf: [|polynomial_normal_form|::Factor; 24];
+    mutable rt: [|polynomial_normal_form|::PolyTermSpan; 24];
     fill_poly_terms_24(@mutable lf[..], @mutable lt[..], 3i64, 0u64);
     fill_poly_terms_24(@mutable rf[..], @mutable rt[..], 2i64, 0u64);
-    mutable out_f: [|pnf|::Factor; 48];
-    mutable out_t: [|pnf|::PolyTermSpan; 48];
+    mutable out_f: [|polynomial_normal_form|::Factor; 48];
+    mutable out_t: [|polynomial_normal_form|::PolyTermSpan; 48];
 
-    let sum_24: |pnf|::PolySliceResult = |entry|::integer_bounds_poly_merge_csr(
+    let sum_24: |polynomial_normal_form|::PolySliceResult = |entry|::integer_bounds_poly_merge_csr(
         @lf[..],
         @lt[..],
         @rf[..],
@@ -359,10 +384,10 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
         @mutable out_f[..],
         @mutable out_t[..]
     );
-    require_true(sum_24.status == |pnf|::POLY_OK && sum_24.term_len == 24u64 && sum_24.factor_len == 24u64 && out_t[23u64].coeff == 5i64);
+    require_true(sum_24.status == |polynomial_normal_form|::POLY_OK && sum_24.term_len == 24u64 && sum_24.factor_len == 24u64 && out_t[23u64].coeff == 5i64);
 
     // Constant difference of identical 24-term polynomials is constant 0
-    let cd_same: |pnf|::ConstDiffResult = |entry|::integer_bounds_poly_constant_difference_csr(
+    let cd_same: |polynomial_normal_form|::ConstDiffResult = |entry|::integer_bounds_poly_constant_difference_csr(
         @lf[..],
         @lt[..],
         @lf[..],
@@ -373,22 +398,22 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
     require_true(cd_same.is_constant && cd_same.diff == 0i64);
 
     // Subject offset on CSR terms: 7 + 1*x_42 -> found, var=42, offset=7
-    let off_f: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 42u32, exp: 1u32 }];
-    let off_t: [|pnf|::PolyTermSpan; 2] = [
-        |pnf|::PolyTermSpan {
-            monomial: |pnf|::MonomialSpan { start: 0u64, len: 0u64 },
+    let off_f: [|polynomial_normal_form|::Factor; 1] = [|polynomial_normal_form|::Factor { var_id: 42u32, exp: 1u32 }];
+    let off_t: [|polynomial_normal_form|::PolyTermSpan; 2] = [
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 0u64, len: 0u64 },
             coeff: 7i64
         },
-        |pnf|::PolyTermSpan {
-            monomial: |pnf|::MonomialSpan { start: 0u64, len: 1u64 },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 0u64, len: 1u64 },
             coeff: 1i64
         }
     ];
-    let so_ok: |pnf|::SubjectOffsetResult = |entry|::integer_bounds_poly_subject_offset_csr(@off_f[..], @off_t[..]);
+    let so_ok: |polynomial_normal_form|::SubjectOffsetResult = |entry|::integer_bounds_poly_subject_offset_csr(@off_f[..], @off_t[..]);
     require_true(so_ok.found && so_ok.var_id == 42u32 && so_ok.offset == 7i64);
 
     // Negative twin: undersized out_terms or out-of-bounds factor span fails closed
-    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[0u64..16u64]).status == |pnf|::POLY_ERR_LIMIT);
+    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[0u64..16u64]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
     lt[0u64].monomial.start = 30u64;
-    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[..]).status == |pnf|::POLY_ERR_LIMIT);
+    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[..]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
 }

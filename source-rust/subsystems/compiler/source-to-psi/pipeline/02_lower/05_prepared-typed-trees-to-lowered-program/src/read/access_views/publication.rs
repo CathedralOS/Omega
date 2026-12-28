@@ -192,7 +192,7 @@ pub(crate) fn publish_access_view_inputs(
                 continue;
             }
             // Map runtime structural parameter position back to source formal position.
-            let sig_borrowed: Vec<_> = signatures
+            let signature_borrowed: Vec<_> = signatures
                 .get(machine.id)
                 .map(|sig| {
                     sig.parameters
@@ -228,8 +228,8 @@ pub(crate) fn publish_access_view_inputs(
                     parameter.structural_type,
                 )
                 .ok_or_else(|| malformed("access view input carrier is missing"))?;
-                let carrier_decl = &module.types.structural_types[carrier_index];
-                let source_pos = sig_borrowed
+                let carrier_declaration = &module.types.structural_types[carrier_index];
+                let source_pos = signature_borrowed
                     .get(runtime_position)
                     .copied()
                     .unwrap_or(runtime_position);
@@ -243,7 +243,7 @@ pub(crate) fn publish_access_view_inputs(
                         .map_err(|_| malformed("access view input position overflow"))?,
                     runtime_position: u32::try_from(runtime_position)
                         .map_err(|_| malformed("access view runtime position overflow"))?,
-                    carrier_identity: carrier_decl.identity,
+                    carrier_identity: carrier_declaration.identity,
                     source_machine_identity: declaration.machine.identity(),
                     source_state_identity: declaration.state.identity(),
                     source_parameter_identity,

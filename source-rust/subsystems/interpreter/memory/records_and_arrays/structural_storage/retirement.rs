@@ -489,8 +489,14 @@ impl StorageLifetimes {
 
     fn transfer_fields(&mut self, id: u64, mut loans: StorageLoans) {
         // Internal views name the same allocation. They transfer no ownership.
-        loans.regions.retain(|r| r.opaque_identity() != id);
-        if self.allocations.get(&id).is_some_and(|a| a.fields == loans) {
+        loans
+            .regions
+            .retain(|borrowed_region| borrowed_region.opaque_identity() != id);
+        if self
+            .allocations
+            .get(&id)
+            .is_some_and(|allocation| allocation.fields == loans)
+        {
             return;
         }
         if loans.regions.is_empty()
@@ -655,9 +661,9 @@ impl TerminalExecution<'_> {
         [from, to].into_iter().all(|id| {
             self.local_structural_identities.owns_allocated(id)
                 && match life.allocations.get(&id) {
-                    Some(a) => {
-                        a.owners == 1
-                            && a.borrowed.is_empty()
+                    Some(allocation) => {
+                        allocation.owners == 1
+                            && allocation.borrowed.is_empty()
                             && active
                                 .is_some_and(|loans| loans.regions.contains(&Region::Whole(id)))
                     }

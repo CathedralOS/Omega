@@ -5,7 +5,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/{crash_and_callables,reference_outputs,structural_data,preparation,projection}.rs` 1:1.
 
 use bindings/preparation_and_structural.omg as prep;
-use calling/reference_outputs_and_requirements.omg as ref_out;
+use calling/reference_outputs_and_requirements.omg;
 
 // Target context & role tags (`crash_and_callables.rs::boundary_callable`).
 public const TARGET_CONTEXT_INDEPENDENT: u8 = 0u8;
@@ -153,12 +153,12 @@ public machine nominal_static_shared_byte_view_groups_match(
     has_valid_parameter_order: bool8,
     parameter_spelling_count: u64,
     parameter_order_count: u64,
-    lifetime_param_count: u64,
+    lifetime_parameter_count: u64,
     groups: @[DeclaredResultLifetimeRow],
-    structural_params: @[StructuralParamSummary],
+    structural_parameters: @[StructuralParamSummary],
     output_leaves: @[BorrowedResultLeafRow]
 ) -> bool8 {
-    let header_ok: bool8 = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_param_count >= groups.length
+    let header_ok: bool8 = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_parameter_count >= groups.length
         && output_leaves.length > 0u64;
     let outcome: bool8 = match !header_ok {
         true -> false,
@@ -166,7 +166,7 @@ public machine nominal_static_shared_byte_view_groups_match(
             match !all_groups_input_free_with_results(groups, 0u64) {
                 true -> false,
                 false ->
-                    match !all_params_owned_without_borrows(structural_params, 0u64) {
+                    match !all_params_owned_without_borrows(structural_parameters, 0u64) {
                         true -> false,
                         false -> all_leaves_shared_byte_views(output_leaves, 0u64)
                     }
@@ -347,7 +347,7 @@ public machine verify_boundary_output_dependencies(
             false -> true,
             true -> {
                 let row: OutputDependencyRow = dependencies[dependency_index];
-                match !contains_region_id(admitted, row.source_region_id, 0u64) || |ref_out|::structural_access_from_reference_access(row.reference_access) == |ref_out|::STRUCTURAL_ACCESS_INVALID {
+                match !contains_region_id(admitted, row.source_region_id, 0u64) || |reference_outputs_and_requirements|::structural_access_from_reference_access(row.reference_access) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID {
                     true -> false,
                     false -> precheck_step(admitted, dependencies, dependency_index + 1u64)
                 }
@@ -373,8 +373,8 @@ public machine verify_boundary_output_dependencies(
                 match !contains_region_id(admitted, row.source_region_id, 0u64) {
                     true -> false,
                     false -> {
-                        let mapped: u8 = |ref_out|::structural_access_from_reference_access(row.reference_access);
-                        match mapped == |ref_out|::STRUCTURAL_ACCESS_INVALID {
+                        let mapped: u8 = |reference_outputs_and_requirements|::structural_access_from_reference_access(row.reference_access);
+                        match mapped == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID {
                             true -> false,
                             false -> {
                                 accesses_out[dependency_index] = mapped;
@@ -546,24 +546,24 @@ public machine resolve_indexed_installation_reach(
                 upper_bound_reach_id: 0u64
             },
         true -> {
-            let exact_pos: u64 = find_exact(sorted_index, requirement_id, target_context_id, 0u64, sorted_index.length);
-            match exact_pos < sorted_index.length {
+            let exact_position: u64 = find_exact(sorted_index, requirement_id, target_context_id, 0u64, sorted_index.length);
+            match exact_position < sorted_index.length {
                 true ->
                     IndexedReachLookupResult {
                         found: true,
                         used_target_independent_fallback: false,
-                        upper_bound_reach_id: sorted_index[exact_pos].upper_bound_reach_id
+                        upper_bound_reach_id: sorted_index[exact_position].upper_bound_reach_id
                     },
                 false ->
                     match target_context_id != 0u64 {
                         true -> {
-                            let fallback_pos: u64 = find_exact(sorted_index, requirement_id, 0u64, 0u64, sorted_index.length);
-                            match fallback_pos < sorted_index.length {
+                            let fallback_position: u64 = find_exact(sorted_index, requirement_id, 0u64, 0u64, sorted_index.length);
+                            match fallback_position < sorted_index.length {
                                 true ->
                                     IndexedReachLookupResult {
                                         found: true,
                                         used_target_independent_fallback: true,
-                                        upper_bound_reach_id: sorted_index[fallback_pos].upper_bound_reach_id
+                                        upper_bound_reach_id: sorted_index[fallback_position].upper_bound_reach_id
                                     },
                                 false -> IndexedReachLookupResult {
                                         found: false,

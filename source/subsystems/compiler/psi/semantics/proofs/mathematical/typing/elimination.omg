@@ -1,10 +1,10 @@
 use {psi_mathematical_term_arena}/core/syntax.omg;
 // Dependent elimination has a motive telescope and branch judgments.
 // The driver checks each premise before returning the instantiated result.
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/core/builder.omg as b;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/core/builder.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public data Premise [copy] {
     term: u32;
@@ -25,33 +25,33 @@ public data Derivation [copy] {
     status: u8;
     valid: bool8;
     next_len: u32;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
     rule: Rule;
 }
 
 public machine derive(
-    term_info: @[|tw|::TermSummary],
+    term_info: @[|term_reduction|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
-    levels: @mutable [|lv|::LevelNode],
+    levels: @mutable [|levels|::LevelNode],
     level_len: @mutable u32,
-    visits: @mutable [|lv|::LevelVisit],
-    decls: @[|tw|::SignatureEntry],
-    node: |tw|::TermNode,
+    visits: @mutable [|levels|::LevelVisit],
+    decls: @[|term_reduction|::SignatureEntry],
+    node: |term_reduction|::TermNode,
     domain: u32,
     fixed: u32,
     ty: u32,
-    budget: |tw|::Budget,
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    budget: |term_reduction|::Budget,
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     args: @mutable [u32],
     steps: u64
 ) -> Derivation {
     let binders: u8 = match {
-        node.tag == |tw|::TERM_ID_ELIM -> 2,
-        node.tag == |tw|::TERM_SQUASH_ELIM -> 0,
+        node.tag == |term_reduction|::TERM_ID_ELIM -> 2,
+        node.tag == |term_reduction|::TERM_SQUASH_ELIM -> 0,
         _ -> 1
     };
     inspect(
@@ -77,29 +77,29 @@ public machine derive(
     )
 
     machine inspect(
-        term_info: @[|tw|::TermSummary],
+        term_info: @[|term_reduction|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
-        levels: @mutable [|lv|::LevelNode],
+        levels: @mutable [|levels|::LevelNode],
         level_len: @mutable u32,
-        visits: @mutable [|lv|::LevelVisit],
-        decls: @[|tw|::SignatureEntry],
-        node: |tw|::TermNode,
+        visits: @mutable [|levels|::LevelVisit],
+        decls: @[|term_reduction|::SignatureEntry],
+        node: |term_reduction|::TermNode,
         domain: u32,
         fixed: u32,
         ty: u32,
         binders: u8,
-        budget: |tw|::Budget,
-        slots: @mutable [|rm|::RemapSlot],
-        work: @mutable [|tw|::RemapFrame],
+        budget: |term_reduction|::Budget,
+        slots: @mutable [|remapping_cache|::RemapSlot],
+        work: @mutable [|term_reduction|::RemapFrame],
         args: @mutable [u32],
         steps: u64
     ) -> Derivation
         terminates by binders
     {
-        let head: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        let head: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
             term_info,
             intern_slots,
             intern_count,
@@ -124,16 +124,16 @@ public machine derive(
             ..
         };
         let outcome: Derivation = match {
-            head.status != |tw|::KERNEL_OK -> failed,
+            head.status != |term_reduction|::KERNEL_OK -> failed,
             at >= terms.length || head.handle >= head.next_len ->
                 Derivation {
-                    status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                    status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
                     next_len: head.next_len,
                     budget: head.budget,
                     ..
                 },
             binders > 0 ->
-                match terms[at].tag == |tw|::TERM_PI {
+                match terms[at].tag == |term_reduction|::TERM_PI {
                     false -> failed,
                     true -> {
                         let body: u32 = terms[at].c1;
@@ -160,24 +160,24 @@ public machine derive(
                         )
                     }
                 },
-            terms[at].tag != |tw|::TERM_SORT || !valid_sort(node.tag, terms[at].payload) -> failed,
+            terms[at].tag != |term_reduction|::TERM_SORT || !valid_sort(node.tag, terms[at].payload) -> failed,
             _ -> {
-                mutable arena: |b|::State = |b|::State { term_count: head.next_len as u64, .. };
+                mutable arena: |builder|::State = |builder|::State { term_count: head.next_len as u64, .. };
                 let rule: Rule = match {
-                    node.tag == |tw|::TERM_CASE_TWO -> case_two(@mutable arena, terms, node, domain, head.handle),
-                    node.tag == |tw|::TERM_ID_ELIM -> identity(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps),
+                    node.tag == |term_reduction|::TERM_CASE_TWO -> case_two(@mutable arena, terms, node, domain, head.handle),
+                    node.tag == |term_reduction|::TERM_ID_ELIM -> identity(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps),
                     _ -> layer(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps)
                 };
                 let count: u64 = arena.term_count;
                 match {
-                    arena.status != |tw|::KERNEL_OK -> Derivation {
+                    arena.status != |term_reduction|::KERNEL_OK -> Derivation {
                             status: arena.status,
                             next_len: head.next_len,
                             budget: head.budget,
                             ..
                         },
                     count > 4294967295u64 -> Derivation {
-                            status: |tw|::KERNEL_ERR_ARENA_FULL,
+                            status: |term_reduction|::KERNEL_ERR_ARENA_FULL,
                             next_len: head.next_len,
                             budget: head.budget,
                             ..
@@ -201,9 +201,9 @@ machine valid_sort(
     sort: u32
 ) -> bool8 {
     transition {
-        tag == |tw|::TERM_SQUASH_ELIM -> sort == (|lv|::SORT_STRICT as u32),
-        tag == |tw|::TERM_BOX_ELIM -> sort == (|lv|::SORT_TYPE as u32) || sort == (|lv|::SORT_STRICT as u32),
-        _ -> sort == (|lv|::SORT_TYPE as u32)
+        tag == |term_reduction|::TERM_SQUASH_ELIM -> sort == (|levels|::SORT_STRICT as u32),
+        tag == |term_reduction|::TERM_BOX_ELIM -> sort == (|levels|::SORT_TYPE as u32) || sort == (|levels|::SORT_STRICT as u32),
+        _ -> sort == (|levels|::SORT_TYPE as u32)
     }
 }
 
@@ -213,28 +213,28 @@ public data Cases [copy] {
 }
 
 public machine cases(
-    arena: @mutable |b|::State,
-    terms: @mutable [|tw|::TermNode],
+    arena: @mutable |builder|::State,
+    terms: @mutable [|term_reduction|::TermNode],
     motive: u32
 ) -> Cases {
-    let zero: u32 = |b|::two_zero(arena, terms);
-    let one: u32 = |b|::two_one(arena, terms);
-    let left: u32 = |b|::apply(arena, terms, motive, zero);
-    let right: u32 = |b|::apply(arena, terms, motive, one);
+    let zero: u32 = |builder|::two_zero(arena, terms);
+    let one: u32 = |builder|::two_one(arena, terms);
+    let left: u32 = |builder|::apply(arena, terms, motive, zero);
+    let right: u32 = |builder|::apply(arena, terms, motive, one);
     Cases { zero: left, one: right }
 }
 
 // The scrutinee has already been checked at Two.
 machine case_two(
-    arena: @mutable |b|::State,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode,
+    arena: @mutable |builder|::State,
+    terms: @mutable [|term_reduction|::TermNode],
+    node: |term_reduction|::TermNode,
     domain: u32,
     universe: u32
 ) -> Rule {
-    let motive: u32 = |b|::pi(arena, terms, domain, universe);
+    let motive: u32 = |builder|::pi(arena, terms, domain, universe);
     let types: Cases = cases(arena, terms, node.c0);
-    let result_ty: u32 = |b|::apply(arena, terms, node.c0, node.c3);
+    let result_ty: u32 = |builder|::apply(arena, terms, node.c0, node.c3);
     Rule {
         motive_type: motive,
         first: Premise { term: node.c1, expected: types.zero },
@@ -247,27 +247,27 @@ machine case_two(
 // For p : Id A x y, the motive binds z : A and then q : Id A x z.
 // A and x are in the original context, one binder outside q's domain.
 machine identity(
-    arena: @mutable |b|::State,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode,
+    arena: @mutable |builder|::State,
+    terms: @mutable [|term_reduction|::TermNode],
+    node: |term_reduction|::TermNode,
     domain: u32,
     fixed: u32,
     universe: u32,
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64
 ) -> Rule {
     let lifted: u32 = lift(arena, terms, domain, slots, work, steps);
     let origin: u32 = lift(arena, terms, fixed, slots, work, steps);
-    let bound: u32 = |b|::variable(arena, terms, 0);
-    let path: u32 = |b|::identity(arena, terms, lifted, origin, bound);
-    let inner: u32 = |b|::pi(arena, terms, path, universe);
-    let motive: u32 = |b|::pi(arena, terms, domain, inner);
-    let refl: u32 = |b|::reflexivity(arena, terms, domain, fixed);
-    let start: u32 = |b|::apply(arena, terms, node.c0, fixed);
-    let base: u32 = |b|::apply(arena, terms, start, refl);
-    let end: u32 = |b|::apply(arena, terms, node.c0, node.c2);
-    let result_ty: u32 = |b|::apply(arena, terms, end, node.c3);
+    let bound: u32 = |builder|::variable(arena, terms, 0);
+    let path: u32 = |builder|::identity(arena, terms, lifted, origin, bound);
+    let inner: u32 = |builder|::pi(arena, terms, path, universe);
+    let motive: u32 = |builder|::pi(arena, terms, domain, inner);
+    let refl: u32 = |builder|::reflexivity(arena, terms, domain, fixed);
+    let start: u32 = |builder|::apply(arena, terms, node.c0, fixed);
+    let base: u32 = |builder|::apply(arena, terms, start, refl);
+    let end: u32 = |builder|::apply(arena, terms, node.c0, node.c2);
+    let result_ty: u32 = |builder|::apply(arena, terms, end, node.c3);
     Rule {
         motive_type: motive,
         first: Premise { term: node.c1, expected: base },
@@ -279,20 +279,20 @@ machine identity(
 // The body of a box elimination is checked under a fresh payload.
 // A squash instead requires a fixed strict target, independent of its witness.
 machine layer(
-    arena: @mutable |b|::State,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode,
+    arena: @mutable |builder|::State,
+    terms: @mutable [|term_reduction|::TermNode],
+    node: |term_reduction|::TermNode,
     domain: u32,
     payload: u32,
     universe: u32,
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64
 ) -> Rule {
     let target: u32 = lift(arena, terms, node.c0, slots, work, steps);
-    let outcome: Rule = match node.tag == |tw|::TERM_SQUASH_ELIM {
+    let outcome: Rule = match node.tag == |term_reduction|::TERM_SQUASH_ELIM {
         true -> {
-            let fn_ty: u32 = |b|::pi(arena, terms, payload, target);
+            let fn_ty: u32 = |builder|::pi(arena, terms, payload, target);
             Rule {
                 motive_type: universe,
                 first: Premise { term: node.c1, expected: fn_ty },
@@ -301,13 +301,22 @@ machine layer(
             }
         },
         false -> {
-            let ty: u32 = lift(arena, terms, payload, slots, work, steps);
-            let bound: u32 = |b|::variable(arena, terms, 0);
-            let boxed: u32 = |b|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX_INTRO, c0: ty, c1: bound,.. });
-            let codomain: u32 = |b|::apply(arena, terms, target, boxed);
-            let body: u32 = |b|::pi(arena, terms, payload, codomain);
-            let motive: u32 = |b|::pi(arena, terms, domain, universe);
-            let result_ty: u32 = |b|::apply(arena, terms, node.c0, node.c2);
+            let term_type: u32 = lift(arena, terms, payload, slots, work, steps);
+            let bound: u32 = |builder|::variable(arena, terms, 0);
+            let boxed: u32 = |builder|::push_term(
+                arena,
+                terms,
+                |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_BOX_INTRO,
+                    c0: term_type,
+                    c1: bound,
+                    ..
+                }
+            );
+            let codomain: u32 = |builder|::apply(arena, terms, target, boxed);
+            let body: u32 = |builder|::pi(arena, terms, payload, codomain);
+            let motive: u32 = |builder|::pi(arena, terms, domain, universe);
+            let result_ty: u32 = |builder|::apply(arena, terms, node.c0, node.c2);
             Rule {
                 motive_type: motive,
                 first: Premise { term: node.c1, expected: body },
@@ -320,22 +329,32 @@ machine layer(
 }
 
 machine lift(
-    arena: @mutable |b|::State,
-    terms: @mutable [|tw|::TermNode],
+    arena: @mutable |builder|::State,
+    terms: @mutable [|term_reduction|::TermNode],
     term: u32,
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64
 ) -> u32 {
     let length: u64 = arena.term_count;
     let outcome: u32 = match {
-        arena.status != |tw|::KERNEL_OK -> 0,
+        arena.status != |term_reduction|::KERNEL_OK -> 0,
         length > 4294967295u64 -> {
-            arena.status = |tw|::KERNEL_ERR_ARENA_FULL;
+            arena.status = |term_reduction|::KERNEL_ERR_ARENA_FULL;
             0
         },
         _ -> {
-            let lifted: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], terms, length as u32, term, 0, 1, slots, work, steps);
+            let lifted: |term_reduction|::TermOpResult = |term_reduction|::shift(
+                @|term_reduction|::NO_SUMMARIES[..],
+                terms,
+                length as u32,
+                term,
+                0,
+                1,
+                slots,
+                work,
+                steps
+            );
             arena.status = lifted.status;
             arena.term_count = lifted.next_len as u64;
             lifted.handle

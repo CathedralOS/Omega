@@ -532,11 +532,11 @@ pub fn encode_into(
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
-                let addr_scratch = req.scratch.expect("store carries address scratch");
+                let address_scratch = req.scratch.expect("store carries address scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
                 let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
-                    addr_scratch,
+                    address_scratch,
                     offset,
                     alignment_bytes,
                     req.member_offset,
@@ -547,7 +547,7 @@ pub fn encode_into(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
-                        addr_scratch,
+                        address_scratch,
                         0,
                         width,
                         false,
@@ -583,11 +583,11 @@ pub fn encode_into(
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
-                let addr_scratch = req.scratch.expect("packed frame access carries scratch");
+                let address_scratch = req.scratch.expect("packed frame access carries scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
                 let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
-                    addr_scratch,
+                    address_scratch,
                     offset,
                     alignment_bytes,
                     req.member_offset,
@@ -598,7 +598,7 @@ pub fn encode_into(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
-                        addr_scratch,
+                        address_scratch,
                         0,
                         width,
                         is_load,

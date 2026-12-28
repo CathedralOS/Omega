@@ -97,13 +97,13 @@ machine enqueue(
     marks: @mutable [u8],
     queue: @mutable [u64],
     index: u64,
-    end_pos: u64,
+    end_position: u64,
     component: Component
 ) -> Component
-    requires count <= marks.length && count <= queue.length && index <= end_pos && end_pos <= incoming.length
-    terminates by end_pos - index
+    requires count <= marks.length && count <= queue.length && index <= end_position && end_position <= incoming.length
+    terminates by end_position - index
 {
-    let outcome: Component = match index < end_pos {
+    let outcome: Component = match index < end_position {
         false -> component,
         true -> {
             let pred: u64 = incoming[index];
@@ -117,14 +117,14 @@ machine enqueue(
                         marks,
                         queue,
                         index + 1,
-                        end_pos,
+                        end_position,
                         Component {
                             size: component.size,
                             minimum: component.minimum,
                             self_loop: true
                         }
                     ),
-                marks[pred] != 2 -> enqueue(incoming, count, block, marks, queue, index + 1, end_pos, component),
+                marks[pred] != 2 -> enqueue(incoming, count, block, marks, queue, index + 1, end_position, component),
                 component.size >= count -> Component { size: 0, .. },
                 _ -> {
                     marks[pred] = 3;
@@ -140,7 +140,7 @@ machine enqueue(
                         marks,
                         queue,
                         index + 1,
-                        end_pos,
+                        end_position,
                         Component {
                             size: component.size + 1,
                             minimum: minimum,
@@ -174,11 +174,11 @@ machine collect(
                 false -> Component { size: 0, .. },
                 true -> {
                     let start: u64 = offsets[block];
-                    let end_pos: u64 = offsets[block + 1];
-                    match start <= end_pos && end_pos <= incoming.length {
+                    let end_position: u64 = offsets[block + 1];
+                    match start <= end_position && end_position <= incoming.length {
                         false -> Component { size: 0, .. },
                         true -> {
-                            let next: Component = enqueue(incoming, count, block, marks, queue, start, end_pos, component);
+                            let next: Component = enqueue(incoming, count, block, marks, queue, start, end_position, component);
                             collect(offsets, incoming, count, marks, queue, cursor + 1, next)
                         }
                     }

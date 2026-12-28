@@ -1,11 +1,11 @@
-use {wire}/hashes/digest_encoder.omg as dde;
-use {omega_source_text}/source_text.omg as st;
-use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
-use {compiler_foundation}/declaration-identity/symbol.omg as sym;
-use custody.omg as cu;
+use {wire}/hashes/digest_encoder.omg;
+use {omega_source_text}/source_text.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
+use {compiler_foundation}/declaration-identity/symbol.omg;
+use custody.omg;
 
 public data CustodyTestBufs {
-    enc: |dde|::DomainDigestEncoder;
+    enc: |digest_encoder|::DomainDigestEncoder;
     scratch_entry: [u8; 2048];
     scratch_starts: [u64; 32];
     scratch_lens: [u64; 32];
@@ -24,8 +24,8 @@ public data CustodyTestFn = machine(bufs: @mutable CustodyTestBufs) crashes? Tra
 public machine with_custody_bufs<const Test: CustodyTestFn>()
     crashes? Trap
 {
-    mutable bufs: CustodyTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: CustodyTestBufs;
+    Test(@mutable buffers);
 }
 
 machine assert_true(
@@ -101,15 +101,15 @@ machine append_bytes(
     buffer: @mutable [u8],
     position: u64,
     source: @[u8]
-) -> |cu|::TextSpan
+) -> |custody|::TextSpan
     requires position <= buffer.length
 {
-    let outcome: |cu|::TextSpan = match buffer.length - position >= source.length {
+    let outcome: |custody|::TextSpan = match buffer.length - position >= source.length {
         true -> {
             copy_loop(buffer, position, source, 0u64);
-            |cu|::TextSpan { start: position, len: source.length }
+            |custody|::TextSpan { start: position, len: source.length }
         },
-        _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+        _ -> |custody|::TextSpan { start: 0u64, len: 0u64 }
     };
     outcome
 
@@ -139,27 +139,27 @@ public machine test_source_commitments_preserve_published_framing(
     satisfies SourceAdmissionTests::run
     crashes? Trap
 {
-    let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
-    let root_lit: [u8; 14] = "/compiler/core";
-    let src_lit: [u8; 28] = "public machine fixture() {}\n";
+    let path_literal: [u8; 35] = "/compiler/core/identity/fixture.omg";
+    let root_literal: [u8; 14] = "/compiler/core";
+    let source_literal: [u8; 28] = "public machine fixture() {}\n";
 
-    let path_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @path_lit[..]);
-    let root_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 35u64, @root_lit[..]);
-    let src_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 49u64, @src_lit[..]);
+    let path_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @path_literal[..]);
+    let root_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 35u64, @root_literal[..]);
+    let source_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 49u64, @source_literal[..]);
 
-    let file: |cu|::SourceFile = |cu|::SourceFile {
-        source_id: |st|::source_id_new(0u64),
+    let file: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0u64),
         path: path_span,
         package_root: root_span,
         has_package_identity: false,
-        package_identity: |sp|::package_key_zero(),
-        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
-        origin: |cu|::SOURCE_ORIGIN_TOOLCHAIN,
-        resolution_stratum: |cu|::STRATUM_BASE,
-        source: src_span
+        package_identity: |source_provenance|::package_key_zero(),
+        dependency_scope: |source_provenance|::DEP_SCOPE_PRODUCT,
+        origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        source: source_span
     };
 
-    let got: |cu|::DigestResult = |cu|::toolchain_source_identity_digest(
+    let got: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
         @mutable bufs.enc,
         file,
         @bufs.arena[..],
@@ -167,7 +167,7 @@ public machine test_source_commitments_preserve_published_framing(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(got.status == |cu|::CUSTODY_OK);
+    assert_true(got.status == |custody|::CUSTODY_OK);
 
     let expected_toolchain: [u8; 32] = [
         239u8, 4u8, 175u8, 175u8, 243u8, 158u8, 101u8, 6u8, 239u8, 119u8, 121u8, 13u8, 139u8, 251u8, 255u8, 171u8, 229u8, 51u8, 149u8, 252u8, 251u8, 47u8, 34u8,
@@ -176,25 +176,25 @@ public machine test_source_commitments_preserve_published_framing(
     assert_true(digest_eq(got.digest, expected_toolchain));
 
     // Cross-check against `source_provenance::toolchain_owned_identity_digest`.
-    let ns_lit: [u8; 4] = "core";
-    let pool_lit: [u8; 19] = "identityfixture.omg";
+    let ns_literal: [u8; 4] = "core";
+    let pool_literal: [u8; 19] = "identityfixture.omg";
     let c_starts: [u64; 2] = [0u64, 8u64];
     let c_lens: [u64; 2] = [8u64, 11u64];
-    let direct: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(
+    let direct: |source_provenance|::DigestResult = |source_provenance|::toolchain_owned_identity_digest(
         @mutable bufs.enc,
-        @ns_lit[..],
-        @pool_lit[..],
+        @ns_literal[..],
+        @pool_literal[..],
         @c_starts[..],
         @c_lens[..],
-        @src_lit[..]
+        @source_literal[..]
     );
     assert_true(direct.ok);
     assert_true(digest_eq(direct.digest, got.digest));
 
     // Cross-check `entry_contract_digest` against the exact BLAKE3 golden bytes.
-    let manifest_lit: [u8; 10] = "pkg::entry";
-    let rel_lit: [u8; 9] = "entry.omg";
-    let entry_got: [u8; 32] = |sp|::entry_contract_digest(@mutable bufs.enc, @manifest_lit[..], @rel_lit[..], @src_lit[..]);
+    let manifest_literal: [u8; 10] = "pkg::entry";
+    let relation_literal: [u8; 9] = "entry.omg";
+    let entry_got: [u8; 32] = |source_provenance|::entry_contract_digest(@mutable bufs.enc, @manifest_literal[..], @relation_literal[..], @source_literal[..]);
     let expected_entry: [u8; 32] = [
         254u8, 0u8, 63u8, 7u8, 51u8, 248u8, 235u8, 83u8, 5u8, 43u8, 134u8, 118u8, 164u8, 195u8, 245u8, 139u8, 94u8, 177u8, 49u8, 37u8, 192u8, 210u8, 195u8,
         166u8, 150u8, 247u8, 175u8, 172u8, 208u8, 145u8, 255u8, 39u8
@@ -211,48 +211,53 @@ public machine test_generated_and_authored_directory_namespaces(
 {
     let root: [u8; 17] = "workspace/package";
     let gen_path: [u8; 51] = "workspace/package/.omega/generated/audio/tables.omg";
-    let audio_lit: [u8; 5] = "audio";
+    let audio_literal: [u8; 5] = "audio";
 
-    let r_cur: |cu|::ComponentListResult = |cu|::stratum_directory_namespace(
-        |cu|::STRATUM_CURRENT_ACTIVATION_EXT,
+    let r_cur: |custody|::ComponentListResult = |custody|::stratum_directory_namespace(
+        |custody|::STRATUM_CURRENT_ACTIVATION_EXT,
         @gen_path[..],
         @root[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(r_cur.status == |cu|::CUSTODY_OK && r_cur.count == 1u64);
+    assert_true(r_cur.status == |custody|::CUSTODY_OK && r_cur.count == 1u64);
     let s0: u64 = bufs.scratch_starts[0u64];
     let l0: u64 = bufs.scratch_lens[0u64];
     assert_true(s0 <= 51u64 && l0 <= 51u64 && s0 + l0 <= 51u64);
     let e0: u64 = s0 + l0;
-    assert_true(bytes_eq(@gen_path[s0..e0], @audio_lit[..]));
+    assert_true(bytes_eq(@gen_path[s0..e0], @audio_literal[..]));
 
-    let r_dep: |cu|::ComponentListResult = |cu|::stratum_directory_namespace(
-        |cu|::STRATUM_DEP_ACTIVATION_EXT,
+    let r_dep: |custody|::ComponentListResult = |custody|::stratum_directory_namespace(
+        |custody|::STRATUM_DEP_ACTIVATION_EXT,
         @gen_path[..],
         @root[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(r_dep.status == |cu|::CUSTODY_OK && r_dep.count == 1u64);
+    assert_true(r_dep.status == |custody|::CUSTODY_OK && r_dep.count == 1u64);
 
     // Base stratum rejects `.omega` (contains dot).
-    let r_base: |cu|::ComponentListResult = |cu|::stratum_directory_namespace(
-        |cu|::STRATUM_BASE,
+    let r_base: |custody|::ComponentListResult = |custody|::stratum_directory_namespace(
+        |custody|::STRATUM_BASE,
         @gen_path[..],
         @root[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(r_base.status != |cu|::CUSTODY_OK);
+    assert_true(r_base.status != |custody|::CUSTODY_OK);
 
     // Authored directory namespaces.
     let root2: [u8; 22] = "/signed/first-checkout";
     let p_combat: [u8; 46] = "/signed/first-checkout/combat/ai/targeting.omg";
-    let combat_lit: [u8; 6] = "combat";
-    let ai_lit: [u8; 2] = "ai";
-    let r_c: |cu|::ComponentListResult = |cu|::directory_namespace(@p_combat[..], @root2[..], @mutable bufs.scratch_starts[..], @mutable bufs.scratch_lens[..]);
-    assert_true(r_c.status == |cu|::CUSTODY_OK && r_c.count == 2u64);
+    let combat_literal: [u8; 6] = "combat";
+    let ai_literal: [u8; 2] = "ai";
+    let r_c: |custody|::ComponentListResult = |custody|::directory_namespace(
+        @p_combat[..],
+        @root2[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(r_c.status == |custody|::CUSTODY_OK && r_c.count == 2u64);
     let cs0: u64 = bufs.scratch_starts[0u64];
     let cl0: u64 = bufs.scratch_lens[0u64];
     let cs1: u64 = bufs.scratch_starts[1u64];
@@ -261,28 +266,38 @@ public machine test_generated_and_authored_directory_namespaces(
     assert_true(cs1 <= 46u64 && cl1 <= 46u64 && cs1 + cl1 <= 46u64);
     let ce0: u64 = cs0 + cl0;
     let ce1: u64 = cs1 + cl1;
-    assert_true(bytes_eq(@p_combat[cs0..ce0], @combat_lit[..]));
-    assert_true(bytes_eq(@p_combat[cs1..ce1], @ai_lit[..]));
+    assert_true(bytes_eq(@p_combat[cs0..ce0], @combat_literal[..]));
+    assert_true(bytes_eq(@p_combat[cs1..ce1], @ai_literal[..]));
 
     // File directly under root has empty namespace.
     let p_root_file: [u8; 34] = "/signed/first-checkout/program.omg";
-    let r_empty: |cu|::ComponentListResult = |cu|::directory_namespace(
+    let r_empty: |custody|::ComponentListResult = |custody|::directory_namespace(
         @p_root_file[..],
         @root2[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(r_empty.status == |cu|::CUSTODY_OK && r_empty.count == 0u64);
+    assert_true(r_empty.status == |custody|::CUSTODY_OK && r_empty.count == 0u64);
 
     // Hyphenated / keyword directories are allowed.
     let p_kw: [u8; 52] = "/signed/first-checkout/bad-name/self/u32/program.omg";
-    let r_kw: |cu|::ComponentListResult = |cu|::directory_namespace(@p_kw[..], @root2[..], @mutable bufs.scratch_starts[..], @mutable bufs.scratch_lens[..]);
-    assert_true(r_kw.status == |cu|::CUSTODY_OK && r_kw.count == 3u64);
+    let r_kw: |custody|::ComponentListResult = |custody|::directory_namespace(
+        @p_kw[..],
+        @root2[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(r_kw.status == |custody|::CUSTODY_OK && r_kw.count == 3u64);
 
     // Path outside root fails closed.
     let p_out: [u8; 22] = "/elsewhere/program.omg";
-    let r_out: |cu|::ComponentListResult = |cu|::directory_namespace(@p_out[..], @root2[..], @mutable bufs.scratch_starts[..], @mutable bufs.scratch_lens[..]);
-    assert_true(r_out.status == |cu|::CUSTODY_ERR_OUTSIDE_ROOT);
+    let r_out: |custody|::ComponentListResult = |custody|::directory_namespace(
+        @p_out[..],
+        @root2[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(r_out.status == |custody|::CUSTODY_ERR_OUTSIDE_ROOT);
 }
 
 // Tests prelude paths, virtual toolchain paths, `continues_capture_of`, `logical_filename`,
@@ -300,56 +315,56 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
     let virt_default: [u8; 15] = "<default-build>";
     let not_virt: [u8; 12] = "foo/<bar>.rs";
 
-    assert_true(|cu|::is_build_prelude_path(@pre_root[..]));
-    assert_true(|cu|::is_build_prelude_path(@pre_ok[..]));
-    assert_true(!|cu|::is_build_prelude_path(@pre_bad_name[..]));
-    assert_true(!|cu|::is_build_prelude_path(@pre_bad_file[..]));
-    assert_true(|cu|::is_virtual_toolchain_path(@pre_ok[..]));
-    assert_true(|cu|::is_virtual_toolchain_path(@virt_default[..]));
-    assert_true(!|cu|::is_virtual_toolchain_path(@not_virt[..]));
+    assert_true(|custody|::is_build_prelude_path(@pre_root[..]));
+    assert_true(|custody|::is_build_prelude_path(@pre_ok[..]));
+    assert_true(!|custody|::is_build_prelude_path(@pre_bad_name[..]));
+    assert_true(!|custody|::is_build_prelude_path(@pre_bad_file[..]));
+    assert_true(|custody|::is_virtual_toolchain_path(@pre_ok[..]));
+    assert_true(|custody|::is_virtual_toolchain_path(@virt_default[..]));
+    assert_true(!|custody|::is_virtual_toolchain_path(@not_virt[..]));
 
     let p_lit: [u8; 17] = "/pkg/src/main.omg";
     let r_lit: [u8; 4] = "/pkg";
     let s_lit: [u8; 17] = "machine main() {}";
-    let p_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @p_lit[..]);
-    let r_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 17u64, @r_lit[..]);
-    let s_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 21u64, @s_lit[..]);
+    let p_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @p_lit[..]);
+    let r_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 17u64, @r_lit[..]);
+    let s_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 21u64, @s_lit[..]);
 
-    let earlier: |cu|::SourceFile = |cu|::SourceFile {
-        source_id: |st|::source_id_new(3u64),
+    let earlier: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(3u64),
         path: p_span,
         package_root: r_span,
         has_package_identity: false,
-        package_identity: |sp|::package_key_zero(),
-        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
-        origin: |cu|::SOURCE_ORIGIN_USER,
-        resolution_stratum: |cu|::STRATUM_BASE,
+        package_identity: |source_provenance|::package_key_zero(),
+        dependency_scope: |source_provenance|::DEP_SCOPE_PRODUCT,
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |custody|::STRATUM_BASE,
         source: s_span
     };
 
-    let pkg_key: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity {
+    let pkg_key: |source_provenance|::PackageKeyIdentity = |source_provenance|::PackageKeyIdentity {
         digest: [
             7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
             7u8, 7u8, 7u8
         ]
     };
-    let later: |cu|::SourceFile = |cu|::SourceFile {
-        source_id: |st|::source_id_new(3u64),
+    let later: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(3u64),
         path: p_span,
         package_root: r_span,
         has_package_identity: true,
         package_identity: pkg_key,
-        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
-        origin: |cu|::SOURCE_ORIGIN_USER,
-        resolution_stratum: |cu|::STRATUM_BASE,
+        dependency_scope: |source_provenance|::DEP_SCOPE_PRODUCT,
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |custody|::STRATUM_BASE,
         source: s_span
     };
 
-    assert_true(|cu|::source_file_continues_capture_of(later, @bufs.arena[..], earlier, @bufs.arena[..]));
-    assert_true(!|cu|::source_file_continues_capture_of(earlier, @bufs.arena[..], later, @bufs.arena[..]));
+    assert_true(|custody|::source_file_continues_capture_of(later, @bufs.arena[..], earlier, @bufs.arena[..]));
+    assert_true(!|custody|::source_file_continues_capture_of(earlier, @bufs.arena[..], later, @bufs.arena[..]));
 
     // logical_filename
-    let lf: |cu|::LogicalFilenameResult = |cu|::logical_filename(
+    let logical_filename_result: |custody|::LogicalFilenameResult = |custody|::logical_filename(
         later,
         @bufs.arena[..],
         @mutable bufs.scratch_entry[..],
@@ -357,21 +372,29 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
         @mutable bufs.scratch_lens[..]
     );
     let expected_lf: [u8; 12] = "src/main.omg";
-    assert_true(lf.status == |cu|::CUSTODY_OK && lf.written == 12u64);
+    assert_true(logical_filename_result.status == |custody|::CUSTODY_OK && logical_filename_result.written == 12u64);
     assert_true(bytes_eq(@bufs.scratch_entry[0u64..12u64], @expected_lf[..]));
 
     // retained_declaration_from_retained_parts
-    let rd_ok: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(later, |st|::span_new(0u64, 7u64), |sym|::SYM_MACHINE);
-    assert_true(rd_ok.status == |cu|::CUSTODY_OK);
+    let rd_ok: |custody|::RetainedDeclarationResult = |custody|::retained_declaration_from_retained_parts(
+        later,
+        |source_text|::span_new(0u64, 7u64),
+        |symbol|::SYM_MACHINE
+    );
+    assert_true(rd_ok.status == |custody|::CUSTODY_OK);
     assert_true(rd_ok.decl.source.source_id.index == 0u64);
-    assert_true(rd_ok.decl.kind == |sym|::SYM_MACHINE);
+    assert_true(rd_ok.decl.kind == |symbol|::SYM_MACHINE);
 
     // Empty span fails closed.
-    let rd_bad: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(later, |st|::span_new(5u64, 5u64), |sym|::SYM_MACHINE);
-    assert_true(rd_bad.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
+    let rd_bad: |custody|::RetainedDeclarationResult = |custody|::retained_declaration_from_retained_parts(
+        later,
+        |source_text|::span_new(5u64, 5u64),
+        |symbol|::SYM_MACHINE
+    );
+    assert_true(rd_bad.status == |custody|::CUSTODY_ERR_INVALID_SPAN);
 
     // Non-toolchain source fails closed for toolchain_source_identity_digest.
-    let bad_tc: |cu|::DigestResult = |cu|::toolchain_source_identity_digest(
+    let bad_tc: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
         @mutable bufs.enc,
         later,
         @bufs.arena[..],
@@ -379,7 +402,7 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(bad_tc.status == |cu|::CUSTODY_ERR_NOT_TOOLCHAIN);
+    assert_true(bad_tc.status == |custody|::CUSTODY_ERR_NOT_TOOLCHAIN);
 }
 
 // Verifies Rust #19457 parity: reusing a precomputed admitted content digest produces
@@ -391,30 +414,30 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
     satisfies SourceAdmissionTests::run
     crashes? Trap
 {
-    let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
-    let root_lit: [u8; 14] = "/compiler/core";
-    let src_lit: [u8; 28] = "public machine fixture() {}\n";
+    let path_literal: [u8; 35] = "/compiler/core/identity/fixture.omg";
+    let root_literal: [u8; 14] = "/compiler/core";
+    let source_literal: [u8; 28] = "public machine fixture() {}\n";
 
-    let path_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @path_lit[..]);
-    let root_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 35u64, @root_lit[..]);
-    let src_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 49u64, @src_lit[..]);
+    let path_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @path_literal[..]);
+    let root_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 35u64, @root_literal[..]);
+    let source_span: |custody|::TextSpan = append_bytes(@mutable bufs.arena[..], 49u64, @source_literal[..]);
 
-    let tc_file: |cu|::SourceFile = |cu|::SourceFile {
-        source_id: |st|::source_id_new(0u64),
+    let tc_file: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0u64),
         path: path_span,
         package_root: root_span,
         has_package_identity: false,
-        package_identity: |sp|::package_key_zero(),
-        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
-        origin: |cu|::SOURCE_ORIGIN_TOOLCHAIN,
-        resolution_stratum: |cu|::STRATUM_BASE,
-        source: src_span
+        package_identity: |source_provenance|::package_key_zero(),
+        dependency_scope: |source_provenance|::DEP_SCOPE_PRODUCT,
+        origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        source: source_span
     };
 
-    let admitted_digest: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src_lit[..]);
+    let admitted_digest: [u8; 32] = |source_provenance|::source_content_digest(@mutable bufs.enc, @source_literal[..]);
 
     // Positive: canonical_source_entry_with_digest matches canonical_source_entry byte-for-byte.
-    let e_fresh: |cu|::EncodeEntryResult = |cu|::canonical_source_entry(
+    let e_fresh: |custody|::EncodeEntryResult = |custody|::canonical_source_entry(
         @mutable bufs.enc,
         tc_file,
         @bufs.arena[..],
@@ -423,7 +446,7 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    let e_reused: |cu|::EncodeEntryResult = |cu|::canonical_source_entry_with_digest(
+    let e_reused: |custody|::EncodeEntryResult = |custody|::canonical_source_entry_with_digest(
         tc_file,
         @bufs.arena[..],
         false,
@@ -432,12 +455,12 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(e_fresh.status == |cu|::CUSTODY_OK && e_reused.status == |cu|::CUSTODY_OK);
+    assert_true(e_fresh.status == |custody|::CUSTODY_OK && e_reused.status == |custody|::CUSTODY_OK);
     assert_true(e_fresh.written == e_reused.written && e_fresh.written <= 1024u64);
     assert_true(bytes_eq(@bufs.scratch_entry[0u64..e_fresh.written], @bufs.scratch_entry[1024u64..(1024u64 + e_reused.written)]));
 
     // Positive: toolchain_source_identity_digest_with_digest matches fresh digest identically.
-    let d_fresh: |cu|::DigestResult = |cu|::toolchain_source_identity_digest(
+    let d_fresh: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
         @mutable bufs.enc,
         tc_file,
         @bufs.arena[..],
@@ -445,7 +468,7 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    let d_reused: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+    let d_reused: |custody|::DigestResult = |custody|::toolchain_source_identity_digest_with_digest(
         @mutable bufs.enc,
         tc_file,
         @bufs.arena[..],
@@ -454,13 +477,13 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(d_fresh.status == |cu|::CUSTODY_OK && d_reused.status == |cu|::CUSTODY_OK);
+    assert_true(d_fresh.status == |custody|::CUSTODY_OK && d_reused.status == |custody|::CUSTODY_OK);
     assert_true(digest_eq(d_fresh.digest, d_reused.digest));
 
     // Negative twin 1: altering the precomputed digest changes the toolchain revision digest.
     mutable altered_digest: [u8; 32] = admitted_digest;
     altered_digest[0u64] = altered_digest[0u64] ^ 1u8;
-    let d_altered: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+    let d_altered: |custody|::DigestResult = |custody|::toolchain_source_identity_digest_with_digest(
         @mutable bufs.enc,
         tc_file,
         @bufs.arena[..],
@@ -469,12 +492,12 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(d_altered.status == |cu|::CUSTODY_OK && !digest_eq(d_fresh.digest, d_altered.digest));
+    assert_true(d_altered.status == |custody|::CUSTODY_OK && !digest_eq(d_fresh.digest, d_altered.digest));
 
     // Negative twin 2: non-toolchain source fails closed with CUSTODY_ERR_NOT_TOOLCHAIN.
-    mutable user_file: |cu|::SourceFile = tc_file;
-    user_file.origin = |cu|::SOURCE_ORIGIN_USER;
-    let bad_origin: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+    mutable user_file: |custody|::SourceFile = tc_file;
+    user_file.origin = |custody|::SOURCE_ORIGIN_USER;
+    let bad_origin: |custody|::DigestResult = |custody|::toolchain_source_identity_digest_with_digest(
         @mutable bufs.enc,
         user_file,
         @bufs.arena[..],
@@ -483,12 +506,12 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(bad_origin.status == |cu|::CUSTODY_ERR_NOT_TOOLCHAIN);
+    assert_true(bad_origin.status == |custody|::CUSTODY_ERR_NOT_TOOLCHAIN);
 
     // Negative twin 3: out-of-bounds source span fails closed with CUSTODY_ERR_INVALID_SPAN.
-    mutable bad_span_file: |cu|::SourceFile = tc_file;
-    bad_span_file.source = |cu|::TextSpan { start: 250u64, len: 32u64 };
-    let bad_span: |cu|::EncodeEntryResult = |cu|::canonical_source_entry_with_digest(
+    mutable bad_span_file: |custody|::SourceFile = tc_file;
+    bad_span_file.source = |custody|::TextSpan { start: 250u64, len: 32u64 };
+    let bad_span: |custody|::EncodeEntryResult = |custody|::canonical_source_entry_with_digest(
         bad_span_file,
         @bufs.arena[..],
         false,
@@ -497,7 +520,7 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(bad_span.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
+    assert_true(bad_span.status == |custody|::CUSTODY_ERR_INVALID_SPAN);
 }
 
 public machine test_custody_offsets_follow_the_borrowed_slice(
@@ -506,30 +529,30 @@ public machine test_custody_offsets_follow_the_borrowed_slice(
     satisfies SourceAdmissionTests::run
     crashes? Trap
 {
-    let parts: |cu|::ComponentListResult = |cu|::canonical_path_components(
+    let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
         "dir/main.omg",
         134217729u64,
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(parts.status == |cu|::CUSTODY_OK && parts.count == 2 && bufs.scratch_starts[1] == 134217733u64);
-    mutable file: |cu|::SourceFile;
-    file.path = |cu|::TextSpan { start: 1, len: 8 };
-    let valid: |cu|::LogicalFilenameResult = |cu|::logical_filename(
+    assert_true(parts.status == |custody|::CUSTODY_OK && parts.count == 2 && bufs.scratch_starts[1] == 134217733u64);
+    mutable file: |custody|::SourceFile;
+    file.path = |custody|::TextSpan { start: 1, len: 8 };
+    let valid: |custody|::LogicalFilenameResult = |custody|::logical_filename(
         file,
         "/main.omg",
         @mutable bufs.arena[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(valid.status == |cu|::CUSTODY_OK && valid.written == 8);
+    assert_true(valid.status == |custody|::CUSTODY_OK && valid.written == 8);
     file.path.len = 18446744073709551615u64;
-    let overflow: |cu|::LogicalFilenameResult = |cu|::logical_filename(
+    let overflow: |custody|::LogicalFilenameResult = |custody|::logical_filename(
         file,
         "/main.omg",
         @mutable bufs.arena[..],
         @mutable bufs.scratch_starts[..],
         @mutable bufs.scratch_lens[..]
     );
-    assert_true(overflow.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
+    assert_true(overflow.status == |custody|::CUSTODY_ERR_INVALID_SPAN);
 }

@@ -28,8 +28,8 @@ fn location_bucket_slot(hash: u64, mask: usize) -> usize {
 }
 
 #[inline]
-fn occ_key(pos_idx: u32, loc_idx: u32) -> u64 {
-    ((loc_idx as u64) << 32) | (pos_idx as u64)
+fn occ_key(position_index: u32, location_index: u32) -> u64 {
+    ((location_index as u64) << 32) | (position_index as u64)
 }
 
 #[inline]
@@ -381,11 +381,11 @@ impl LivePositionsScratch {
         }
     }
 
-    fn mark_live(&mut self, pos_idx: u32) {
-        let slot = &mut self.pos_slots[pos_idx as usize].live_stamp;
+    fn mark_live(&mut self, position_index: u32) {
+        let slot = &mut self.pos_slots[position_index as usize].live_stamp;
         if *slot != self.stamp {
             *slot = self.stamp;
-            self.touched_live_pos.push(pos_idx);
+            self.touched_live_pos.push(position_index);
         }
     }
 }
@@ -708,28 +708,29 @@ fn run_live_positions_with_scratch(
 
     while let Some(occ_id) = scratch.pending.pop() {
         let occ = scratch.occurrences[occ_id as usize];
-        let pos_idx = occ.pos;
+        let position_index = occ.pos;
         let loc_idx = occ.loc;
-        let position = index.positions[pos_idx as usize];
-        let step = index.steps[pos_idx as usize];
-        let masks = index.root_masks[pos_idx as usize];
+        let position = index.positions[position_index as usize];
+        let step = index.steps[position_index as usize];
+        let masks = index.root_masks[position_index as usize];
         let rbit = scratch.locs[loc_idx as usize].root_bit;
         {
             let name = &scratch.locs[loc_idx as usize].location;
-            if (masks.observed & rbit) != 0 && index.step_observes_location(pos_idx as usize, name)
+            if (masks.observed & rbit) != 0
+                && index.step_observes_location(position_index as usize, name)
             {
                 scratch.observations.push(occ_id);
                 if step.may_escape
                     && !(borrowed_authority && step.invocation_addresses.contains(name))
                 {
-                    scratch.escaped.push(pos_idx);
+                    scratch.escaped.push(position_index);
                 }
             } else if needs_contents(position, name) {
                 scratch.observations.push(occ_id);
             }
             scratch.outputs.clear();
             if (masks.definitions & rbit) == 0
-                || !index.step_any_def_contains(pos_idx as usize, name)
+                || !index.step_any_def_contains(position_index as usize, name)
             {
                 scratch.outputs.push(loc_idx);
             }
@@ -739,7 +740,7 @@ fn run_live_positions_with_scratch(
             {
                 let name = &scratch.locs[loc_idx as usize].location;
                 let derived = &mut scratch.derived;
-                index.step_for_each_deriv_from(pos_idx as usize, name, |source, result| {
+                index.step_for_each_deriv_from(position_index as usize, name, |source, result| {
                     if let Some(loc) = name.transported(source, result) {
                         derived.push(loc);
                     }
@@ -752,7 +753,7 @@ fn run_live_positions_with_scratch(
             }
             scratch.derived = derived;
         }
-        let targets = index.edge_targets_for(pos_idx as usize);
+        let targets = index.edge_targets_for(position_index as usize);
         let out_count = scratch.outputs.len();
         for (edge, &target_idx) in step.successors.iter().zip(targets) {
             if target_idx == u32::MAX {
@@ -768,10 +769,10 @@ fn run_live_positions_with_scratch(
                         continue;
                     }
                     let next_occ = scratch.intern_occ(target_idx, out_loc);
-                    let edge_idx = scratch.pred_edges.len() as u32;
+                    let edge_index = scratch.pred_edges.len() as u32;
                     let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
                     scratch.pred_edges.push((occ_id, *next_head));
-                    *next_head = edge_idx;
+                    *next_head = edge_index;
                 }
                 continue;
             }
@@ -801,10 +802,10 @@ fn run_live_positions_with_scratch(
                 for destination in destinations {
                     let dest_loc = scratch.intern_loc(destination);
                     let next_occ = scratch.intern_occ(target_idx, dest_loc);
-                    let edge_idx = scratch.pred_edges.len() as u32;
+                    let edge_index = scratch.pred_edges.len() as u32;
                     let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
                     scratch.pred_edges.push((occ_id, *next_head));
-                    *next_head = edge_idx;
+                    *next_head = edge_index;
                 }
             }
         }
@@ -816,25 +817,25 @@ fn run_live_positions_with_scratch(
             continue;
         }
         occ.observed = true;
-        let pos_idx = occ.pos;
-        let mut edge_idx = occ.pred_head;
-        scratch.mark_live(pos_idx);
-        while edge_idx != u32::MAX {
-            let (source_occurrence, next_edge) = scratch.pred_edges[edge_idx as usize];
+        let position_index = occ.pos;
+        let mut edge_index = occ.pred_head;
+        scratch.mark_live(position_index);
+        while edge_index != u32::MAX {
+            let (source_occurrence, next_edge) = scratch.pred_edges[edge_index as usize];
             if !scratch.occurrences[source_occurrence as usize].observed {
                 scratch.observations.push(source_occurrence);
             }
-            edge_idx = next_edge;
+            edge_index = next_edge;
         }
     }
     let has_escape = !scratch.escaped.is_empty();
-    while let Some(pos_idx) = scratch.escaped.pop() {
-        if scratch.pos_slots[pos_idx as usize].escaped_stamp == stamp {
+    while let Some(position_index) = scratch.escaped.pop() {
+        if scratch.pos_slots[position_index as usize].escaped_stamp == stamp {
             continue;
         }
-        scratch.pos_slots[pos_idx as usize].escaped_stamp = stamp;
-        scratch.mark_live(pos_idx);
-        for &target_idx in index.edge_targets_for(pos_idx as usize) {
+        scratch.pos_slots[position_index as usize].escaped_stamp = stamp;
+        scratch.mark_live(position_index);
+        for &target_idx in index.edge_targets_for(position_index as usize) {
             if target_idx != u32::MAX
                 && scratch.pos_slots[target_idx as usize].escaped_stamp != stamp
             {

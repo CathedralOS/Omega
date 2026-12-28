@@ -87,8 +87,8 @@ machine step_refinement_chain(
     let outcome: u64 = match (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
         true -> out_count,
         false -> {
-            let row_idx: u64 = find_refinement_row(rows, current_symbol, 0u64);
-            match row_idx == rows.length {
+            let row_index: u64 = find_refinement_row(rows, current_symbol, 0u64);
+            match row_index == rows.length {
                 true -> out_count,
                 false -> {
                     match symbol_already_in_chain(@out_chain[..], out_count, current_symbol, 0u64) {
@@ -96,7 +96,7 @@ machine step_refinement_chain(
                         false -> {
                             out_chain[out_count] = current_symbol;
                             let next_count: u64 = out_count + 1u64;
-                            let row: RefinementParentRow = rows[row_idx];
+                            let row: RefinementParentRow = rows[row_index];
                             match row.has_parent {
                                 false -> next_count,
                                 true -> step_refinement_chain(rows, row.parent_symbol, out_chain, next_count)
@@ -153,9 +153,9 @@ machine scan_qualified_domains(
         true -> false,
         false -> {
             let entry: QualifiedDomainEntry = available[cursor];
-            let sym_eq: bool8 = entry.symbol == symbol;
-            let fast_ok: bool8 = sym_eq && is_parameterless && entry.is_parameterless;
-            let exact_ok: bool8 = sym_eq && (entry.instance_identity == expected_identity);
+            let symbol_equal: bool8 = entry.symbol == symbol;
+            let fast_ok: bool8 = symbol_equal && is_parameterless && entry.is_parameterless;
+            let exact_ok: bool8 = symbol_equal && (entry.instance_identity == expected_identity);
             match fast_ok || exact_ok {
                 true -> true,
                 false -> scan_qualified_domains(available, symbol, expected_identity, is_parameterless, cursor + 1u64)
@@ -191,19 +191,19 @@ machine compact_possible_candidates(
     let outcome: u64 = match read_cursor == candidates.length {
         true -> write_cursor,
         false -> {
-            let cand: CandidateQualRequirement = candidates[read_cursor];
-            let keep: bool8 = match cand.canonical_indices_valid {
+            let candidate: CandidateQualRequirement = candidates[read_cursor];
+            let keep: bool8 = match candidate.canonical_indices_valid {
                 false -> false,
                 true -> {
-                    match cand.target_is_constrained {
+                    match candidate.target_is_constrained {
                         false -> true,
                         true -> {
-                            let pol_ok: bool8 = (cand.requires_policy == 0u8) || policy_slice_contains(available_policies, cand.requires_policy, 0u64);
-                            let dom_ok: bool8 = (cand.required_domain_symbol == QUAL_ABSENT) || check_qualification_contains_domain(
+                            let pol_ok: bool8 = (candidate.requires_policy == 0u8) || policy_slice_contains(available_policies, candidate.requires_policy, 0u64);
+                            let dom_ok: bool8 = (candidate.required_domain_symbol == QUAL_ABSENT) || check_qualification_contains_domain(
                                 available_domains,
-                                cand.required_domain_symbol,
-                                cand.required_instance_identity,
-                                cand.required_domain_is_parameterless
+                                candidate.required_domain_symbol,
+                                candidate.required_instance_identity,
+                                candidate.required_domain_is_parameterless
                             );
                             pol_ok && dom_ok
                         }
@@ -212,7 +212,7 @@ machine compact_possible_candidates(
             };
             match keep {
                 true -> {
-                    candidates[write_cursor] = cand;
+                    candidates[write_cursor] = candidate;
                     compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor + 1u64)
                 },
                 false -> compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor)

@@ -199,7 +199,7 @@ pub(crate) fn check_exits(
         .unwrap_or_default();
 
     let (frame_functions, protocol_functions) = if let Some((frame, protocol)) = frame_inputs {
-        let frame_idx = if matches_positional_unique(
+        let frame_index = if matches_positional_unique(
             source.functions.iter(),
             frame.functions.iter(),
             |function| function.machine,
@@ -218,7 +218,7 @@ pub(crate) fn check_exits(
             }
             Some(index)
         };
-        let protocol_idx = if matches_positional_unique(
+        let protocol_index = if matches_positional_unique(
             source.functions.iter(),
             protocol.functions.iter(),
             |function| function.machine,
@@ -237,7 +237,7 @@ pub(crate) fn check_exits(
             }
             Some(index)
         };
-        (frame_idx, protocol_idx)
+        (frame_index, protocol_index)
     } else {
         (None, None)
     };

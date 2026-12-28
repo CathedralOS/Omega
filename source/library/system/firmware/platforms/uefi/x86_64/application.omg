@@ -93,11 +93,11 @@ public machine validate_uefi_application_grants(
     }
 
     machine check_image_bounds(
-        image_base_addr: address,
+        image_base_address: address,
         image_base: u64,
         image_size: u64,
         suffix_start: u64,
-        storage_base_addr: address,
+        storage_base_address: address,
         storage_base: u64,
         storage_pages: u64,
         requested_pages: u64,
@@ -109,11 +109,11 @@ public machine validate_uefi_application_grants(
         transition image_base != 0u64 && image_size > 0u64 && image_size - 1u64 <= image_room {
             true ->
                 check_suffix(
-                    image_base_addr,
+                    image_base_address,
                     image_base,
                     image_base + (image_size - 1u64),
                     suffix_start,
-                    storage_base_addr,
+                    storage_base_address,
                     storage_base,
                     storage_pages,
                     requested_pages,
@@ -126,11 +126,11 @@ public machine validate_uefi_application_grants(
     }
 
     machine check_suffix(
-        image_base_addr: address,
+        image_base_address: address,
         image_base: u64,
         image_last: u64,
         suffix_start: u64,
-        storage_base_addr: address,
+        storage_base_address: address,
         storage_base: u64,
         storage_pages: u64,
         requested_pages: u64,
@@ -141,12 +141,12 @@ public machine validate_uefi_application_grants(
         transition image_base < suffix_start && suffix_start <= image_last {
             true ->
                 check_storage_pages(
-                    image_base_addr,
+                    image_base_address,
                     image_base,
                     image_last,
                     suffix_start - 1u64,
                     suffix_start - image_base,
-                    storage_base_addr,
+                    storage_base_address,
                     storage_base,
                     storage_pages,
                     requested_pages,
@@ -159,12 +159,12 @@ public machine validate_uefi_application_grants(
     }
 
     machine check_storage_pages(
-        image_base_addr: address,
+        image_base_address: address,
         image_base: u64,
         image_last: u64,
         usable_image_last: u64,
         usable_image_length: u64,
-        storage_base_addr: address,
+        storage_base_address: address,
         storage_base: u64,
         storage_pages: u64,
         requested_pages: u64,
@@ -175,12 +175,12 @@ public machine validate_uefi_application_grants(
         transition requested_pages > 0u64 && storage_pages == requested_pages && storage_pages <= UEFI_MAX_STORAGE_PAGES && storage_base != 0u64 {
             true ->
                 check_storage_and_table_bounds(
-                    image_base_addr,
+                    image_base_address,
                     image_base,
                     image_last,
                     usable_image_last,
                     usable_image_length,
-                    storage_base_addr,
+                    storage_base_address,
                     storage_base,
                     storage_pages * |boot|::EFI_PAGE_BYTES,
                     live_stack,
@@ -192,12 +192,12 @@ public machine validate_uefi_application_grants(
     }
 
     machine check_storage_and_table_bounds(
-        image_base_addr: address,
+        image_base_address: address,
         image_base: u64,
         image_last: u64,
         usable_image_last: u64,
         usable_image_length: u64,
-        storage_base_addr: address,
+        storage_base_address: address,
         storage_base: u64,
         storage_length: u64,
         live_stack: u64,
@@ -209,12 +209,12 @@ public machine validate_uefi_application_grants(
         transition storage_length > 0u64 && storage_length - 1u64 <= storage_room && table_base != 0u64 && table_size > 0u64 && table_size - 1u64 <= table_room {
             true ->
                 check_disjoint_and_exclusions(
-                    image_base_addr,
+                    image_base_address,
                     image_base,
                     image_last,
                     usable_image_last,
                     usable_image_length,
-                    storage_base_addr,
+                    storage_base_address,
                     storage_base,
                     storage_base + (storage_length - 1u64),
                     storage_length,
@@ -227,12 +227,12 @@ public machine validate_uefi_application_grants(
     }
 
     machine check_disjoint_and_exclusions(
-        image_base_addr: address,
+        image_base_address: address,
         image_base: u64,
         image_last: u64,
         usable_image_last: u64,
         usable_image_length: u64,
-        storage_base_addr: address,
+        storage_base_address: address,
         storage_base: u64,
         storage_last: u64,
         storage_length: u64,
@@ -248,9 +248,9 @@ public machine validate_uefi_application_grants(
         transition live_stack != 0u64 && image_storage_disjoint && stack_outside_image && stack_outside_storage && table_outside_image && table_outside_storage {
             true ->
                 (ValidatedUefiApplicationGrants::Valid {
-                    image_base: image_base_addr,
+                    image_base: image_base_address,
                     usable_image_length: usable_image_length,
-                    storage_base: storage_base_addr,
+                    storage_base: storage_base_address,
                     storage_length: storage_length
                 }),
             false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
@@ -367,9 +367,9 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
                 system_table,
                 UEFI_INITIAL_STORAGE_PAGES
             );
-            let alloc_status: u64 = allocation.status;
-            let alloc_base: address = allocation.base;
-            let alloc_pages: u64 = allocation.pages;
+            let allocation_status: u64 = allocation.status;
+            let allocation_base: address = allocation.base;
+            let allocation_pages: u64 = allocation.pages;
             let checked: ValidatedUefiApplicationGrants = validate_uefi_application_grants(
                 mapping,
                 retained_suffix,
@@ -381,8 +381,8 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             );
             transition checked {
                 ValidatedUefiApplicationGrants::Valid { image_base, usable_image_length, storage_base, storage_length } ->
-                    forward(system_table, image_base, usable_image_length, storage_base, storage_length, alloc_pages),
-                ValidatedUefiApplicationGrants::Invalid { status } -> cleanup_failed(system_table, alloc_status, alloc_base, alloc_pages, status)
+                    forward(system_table, image_base, usable_image_length, storage_base, storage_length, allocation_pages),
+                ValidatedUefiApplicationGrants::Invalid { status } -> cleanup_failed(system_table, allocation_status, allocation_base, allocation_pages, status)
             }
         }
 
@@ -466,14 +466,14 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
 
         machine cleanup_failed(
             system_table: @|firmware|::EfiSystemTable,
-            alloc_status: u64,
-            alloc_base: address,
-            alloc_pages: u64,
+            allocation_status: u64,
+            allocation_base: address,
+            allocation_pages: u64,
             status: u64
         ) -> |firmware|::EfiStatus {
-            let alloc_base_u64: u64 = address_to_u64(alloc_base);
-            transition alloc_status == |boot|::EFI_SUCCESS && alloc_base_u64 != 0u64 && alloc_pages > 0u64 {
-                true -> release_and_reject(system_table, alloc_base, alloc_pages, status),
+            let allocation_base_u64: u64 = address_to_u64(allocation_base);
+            transition allocation_status == |boot|::EFI_SUCCESS && allocation_base_u64 != 0u64 && allocation_pages > 0u64 {
+                true -> release_and_reject(system_table, allocation_base, allocation_pages, status),
                 false -> (|firmware|::EfiStatus { code: status })
             }
         }

@@ -442,20 +442,20 @@ machine find_unique_op_result(
     let outcome: DefinedResult = match index >= count {
         true -> DefinedResult { has_def: found_any, val_id: found_val },
         false -> {
-            let val_id: u64 = row_values[index];
-            let matches_op: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+            let value_id: u64 = row_values[index];
+            let matches_operation: bool8 = match value_id > 0u64 && value_id - 1u64 < value_origins.length {
                 true -> {
-                    let info: ValueOriginInfo = value_origins[val_id - 1u64];
+                    let info: ValueOriginInfo = value_origins[value_id - 1u64];
                     info.is_operation && info.op_id == op_id
                 },
                 false -> false
             };
-            match matches_op {
+            match matches_operation {
                 true -> {
                     match found_any {
-                        false -> find_unique_op_result(index + 1u64, count, op_id, true, val_id, row_values, value_origins),
+                        false -> find_unique_op_result(index + 1u64, count, op_id, true, value_id, row_values, value_origins),
                         true -> {
-                            match found_val == val_id {
+                            match found_val == value_id {
                                 true -> find_unique_op_result(index + 1u64, count, op_id, true, found_val, row_values, value_origins),
                                 false -> DefinedResult { has_def: false, val_id: 0u64 }
                             }
@@ -531,11 +531,11 @@ machine strict_dom_step(
                             match parent < block_count && parent < strict_dom_block_count.length && parent < strict_dom_edge_count.length && parent < block_row_offsets.length
                                     && next_p < block_row_offsets.length && parent < edge_target_offsets.length && next_p < edge_target_offsets.length {
                                 true -> {
-                                    let b_start: u64 = block_row_offsets[parent];
-                                    let b_end: u64 = block_row_offsets[next_p];
-                                    let b_len: u64 = match b_end >= b_start {
+                                    let block_start: u64 = block_row_offsets[parent];
+                                    let block_end: u64 = block_row_offsets[next_p];
+                                    let b_len: u64 = match block_end >= block_start {
                                         true -> {
-                                            b_end - b_start
+                                            block_end - block_start
                                         },
                                         false -> 0u64
                                     };
@@ -628,10 +628,10 @@ public machine build_cone_of_influence(
 
     // 1. Build CSR `val_def_offsets` / `val_def_rows` mapping dense value -> definition rows.
     count_val_defs(0u64, row_count, val_count, row_def_dense, val_def_offsets);
-    let total_defs: u64 = prefix_sum_offsets(0u64, val_count, 0u64, val_def_offsets, val_def_cursor);
-    let outcome: u64 = match total_defs <= val_def_rows.length {
+    let total_definitions: u64 = prefix_sum_offsets(0u64, val_count, 0u64, val_def_offsets, val_def_cursor);
+    let outcome: u64 = match total_definitions <= val_def_rows.length {
         true -> {
-            match total_defs > 0u64 {
+            match total_definitions > 0u64 {
                 true -> {
                     zero_u8(val_constrained, 0u64, val_count);
                     scatter_val_defs(0u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows);
@@ -822,11 +822,11 @@ machine prefix_sum_offsets(
     let outcome: u64 = match slot >= count {
         true -> running,
         false -> {
-            let deg: u64 = offsets[slot + 1u64];
+            let degree: u64 = offsets[slot + 1u64];
             cursor[slot] = running;
-            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+            let next_running: u64 = match running <= 18446744073709551615u64 - degree {
                 true -> {
-                    running + deg
+                    running + degree
                 },
                 false -> 18446744073709551615u64
             };
@@ -1123,14 +1123,14 @@ machine filter_cone_values(
         false -> {
             let start: u64 = val_row_offsets[dense];
             let end: u64 = val_row_offsets[dense + 1u64];
-            let next_len: u64 = match start <= end && end <= val_rows.length {
+            let next_length: u64 = match start <= end && end <= val_rows.length {
                 true -> filter_one_val_cone(start, end, out_len, dense as u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows),
                 false -> out_len
             };
-            cone_val_row_offsets[dense + 1u64] = next_len;
+            cone_val_row_offsets[dense + 1u64] = next_length;
             filter_cone_values(
                 dense + 1u64,
-                next_len,
+                next_length,
                 val_count,
                 row_count,
                 row_def_dense,
@@ -1174,14 +1174,14 @@ machine filter_one_val_cone(
                 },
                 false -> false
             };
-            let next_len: u64 = match keep && out_len < cone_val_rows.length {
+            let next_length: u64 = match keep && out_len < cone_val_rows.length {
                 true -> {
                     cone_val_rows[out_len] = entry;
                     out_len + 1u64
                 },
                 false -> out_len
             };
-            filter_one_val_cone(index + 1u64, end, next_len, dense_u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows)
+            filter_one_val_cone(index + 1u64, end, next_length, dense_u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows)
         }
     };
     outcome
@@ -1202,15 +1202,15 @@ machine partition_val_rows(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 true -> {
-                    let entry: ValueRowRef = entries[mid];
-                    let le: bool8 = entry.traversal_start < used_start || (entry.traversal_start == used_start && entry.pos <= used_pos);
-                    match le {
+                    let entry: ValueRowRef = entries[midpoint];
+                    let less_or_equal: bool8 = entry.traversal_start < used_start || (entry.traversal_start == used_start && entry.pos <= used_pos);
+                    match less_or_equal {
                         true -> partition_val_rows(entries, next_lo, hi, used_start, used_pos),
-                        false -> partition_val_rows(entries, lo, mid, used_start, used_pos)
+                        false -> partition_val_rows(entries, lo, midpoint, used_start, used_pos)
                     }
                 },
                 false -> lo
@@ -1233,13 +1233,13 @@ machine partition_block_rows(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 true -> {
-                    match rows[mid].pos <= used_pos {
+                    match rows[midpoint].pos <= used_pos {
                         true -> partition_block_rows(rows, next_lo, hi, used_pos),
-                        false -> partition_block_rows(rows, lo, mid, used_pos)
+                        false -> partition_block_rows(rows, lo, midpoint, used_pos)
                     }
                 },
                 false -> lo
@@ -1262,13 +1262,13 @@ machine partition_exact_edges(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 true -> {
-                    match rows[mid].edge_id < used_edge {
+                    match rows[midpoint].edge_id < used_edge {
                         true -> partition_exact_edges(rows, next_lo, hi, used_edge),
-                        false -> partition_exact_edges(rows, lo, mid, used_edge)
+                        false -> partition_exact_edges(rows, lo, midpoint, used_edge)
                     }
                 },
                 false -> lo
@@ -1374,14 +1374,14 @@ public machine count_dominating_rows(
     requires exact_edge_count <= exact_edge_rows.length
     requires cleanup_count <= cleanup_rows.length
 {
-    let b_start: u64 = block_row_offsets[used_block];
-    let b_end: u64 = block_row_offsets[used_block + 1u64];
-    let in_block: u64 = match b_start <= b_end && b_end <= block_rows.length {
+    let block_start: u64 = block_row_offsets[used_block];
+    let block_end: u64 = block_row_offsets[used_block + 1u64];
+    let in_block: u64 = match block_start <= block_end && block_end <= block_rows.length {
         true -> {
-            let cut: u64 = partition_block_rows(block_rows, b_start, b_end, used_pos);
-            match cut >= b_start {
+            let cut: u64 = partition_block_rows(block_rows, block_start, block_end, used_pos);
+            match cut >= block_start {
                 true -> {
-                    cut - b_start
+                    cut - block_start
                 },
                 false -> 0u64
             }
@@ -1423,9 +1423,9 @@ public machine count_dominating_rows(
                     let with_chain: u64 = saturating_add_u64(base_total, chain_edges);
                     match query_kind == QUERY_EDGE_POINT {
                         true -> {
-                            let start_idx: u64 = partition_exact_edges(exact_edge_rows, 0u64, exact_edge_count, used_edge);
-                            let extra: u64 = match start_idx <= exact_edge_count {
-                                true -> count_exact_edge_extra(start_idx, exact_edge_count, 0u64, used_edge, used_block, doms, row_locations, exact_edge_rows),
+                            let start_index: u64 = partition_exact_edges(exact_edge_rows, 0u64, exact_edge_count, used_edge);
+                            let extra: u64 = match start_index <= exact_edge_count {
+                                true -> count_exact_edge_extra(start_index, exact_edge_count, 0u64, used_edge, used_block, doms, row_locations, exact_edge_rows),
                                 false -> 0u64
                             };
                             saturating_add_u64(with_chain, extra)
@@ -1606,9 +1606,9 @@ machine count_exact_edge_extra(
                     let r_idx: u64 = row.row_idx as u64;
                     let already_counted: bool8 = match r_idx < row_locations.length {
                         true -> {
-                            let loc: RowLocation = row_locations[r_idx];
-                            match loc.kind == LOC_EDGE_DOMINATED && loc.block_slot < doms.length {
-                                true -> interval_dominates(doms[loc.block_slot], doms[used_block]),
+                            let local_slot: RowLocation = row_locations[r_idx];
+                            match local_slot.kind == LOC_EDGE_DOMINATED && local_slot.block_slot < doms.length {
+                                true -> interval_dominates(doms[local_slot.block_slot], doms[used_block]),
                                 false -> false
                             }
                         },

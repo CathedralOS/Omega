@@ -1,6 +1,6 @@
 // Exhaustive round-trip tests for `aarch64_logical_immediate.omg`.
 
-use {native_machine_forms}/aarch64_logical_immediate.omg as a64;
+use {native_machine_forms}/aarch64_logical_immediate.omg;
 
 public data Aarch64ImmTestBufs {
     dummy: u8;
@@ -18,8 +18,8 @@ public data Aarch64ImmTestFn = machine(bufs: @mutable Aarch64ImmTestBufs) crashe
 public machine with_aarch64_imm_bufs<const Test: Aarch64ImmTestFn>()
     crashes? Trap
 {
-    mutable bufs: Aarch64ImmTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: Aarch64ImmTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -58,12 +58,12 @@ machine sweep_imm13(
 {
     let outcome: SweepCounts = match imm13 < 8192u32 {
         true -> {
-            let dec: |a64|::OptionalU64 = |a64|::aarch64_decode_logical_immediate(imm13);
+            let dec: |aarch64_logical_immediate|::OptionalU64 = |aarch64_logical_immediate|::aarch64_decode_logical_immediate(imm13);
             match dec.present {
                 true -> {
-                    let enc: |a64|::OptionalU32 = |a64|::aarch64_logical_immediate_encoding(dec.value);
+                    let enc: |aarch64_logical_immediate|::OptionalU32 = |aarch64_logical_immediate|::aarch64_logical_immediate_encoding(dec.value);
                     require_true(enc.present);
-                    let rt: |a64|::OptionalU64 = |a64|::aarch64_decode_logical_immediate(enc.value);
+                    let rt: |aarch64_logical_immediate|::OptionalU64 = |aarch64_logical_immediate|::aarch64_decode_logical_immediate(enc.value);
                     require_true(rt.present && rt.value == dec.value);
                     let next_total: u32 = match total_valid < 8192u32 {
                         true -> total_valid + 1u32,
@@ -97,11 +97,11 @@ public machine test_aarch64_logical_immediate_round_trips_all_valid_encodings(
     require_true(counts.canonical_unique == 5334u32);
 
     // Invalid masks must not encode
-    require_true(!|a64|::aarch64_logical_immediate_encoding(0u64).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(|a64|::U64_ALL_ONES).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(165u64).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(90u64).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(257u64).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(72623859790382856u64).present);
-    require_true(!|a64|::aarch64_logical_immediate_encoding(9223372036854775810u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(0u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(|aarch64_logical_immediate|::U64_ALL_ONES).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(165u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(90u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(257u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(72623859790382856u64).present);
+    require_true(!|aarch64_logical_immediate|::aarch64_logical_immediate_encoding(9223372036854775810u64).present);
 }

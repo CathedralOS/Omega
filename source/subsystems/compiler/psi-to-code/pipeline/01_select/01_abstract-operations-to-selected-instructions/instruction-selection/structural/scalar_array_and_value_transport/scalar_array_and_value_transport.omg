@@ -47,15 +47,15 @@ machine bit_mask_u64(
 
 machine valid_offsets(
     offsets: @[u32],
-    arg_count: u64
+    argument_count: u64
 ) -> bool8 {
     let outcome: bool8 = match offsets.length > 0u64 {
         false -> false,
         true -> {
-            let last_idx: u64 = offsets.length - 1u64;
-            match offsets[0u64] == 0u32 && (offsets[last_idx] as u64) == arg_count {
+            let last_index: u64 = offsets.length - 1u64;
+            match offsets[0u64] == 0u32 && (offsets[last_index] as u64) == argument_count {
                 false -> false,
-                true -> scan_offsets(offsets, 0u64, last_idx)
+                true -> scan_offsets(offsets, 0u64, last_index)
             }
         }
     };
@@ -64,18 +64,18 @@ machine valid_offsets(
     machine scan_offsets(
         offsets: @[u32],
         index: u64,
-        last_idx: u64
+        last_index: u64
     ) -> bool8
-        requires last_idx < offsets.length
-        requires index <= last_idx
-        terminates by last_idx - index
+        requires last_index < offsets.length
+        requires index <= last_index
+        terminates by last_index - index
     {
-        let outcome: bool8 = match index < last_idx {
+        let outcome: bool8 = match index < last_index {
             false -> true,
             true ->
                 match offsets[index] <= offsets[index + 1u64] {
                     false -> false,
-                    true -> scan_offsets(offsets, index + 1u64, last_idx)
+                    true -> scan_offsets(offsets, index + 1u64, last_index)
                 }
         };
         outcome
@@ -129,24 +129,24 @@ public machine propagate_immutable_byte_sequences_csr(
     machine seed_initial_immutable(
         is_immutable_sequence: @[bool8],
         worklist: @mutable [u32],
-        place_idx: u64,
+        place_index: u64,
         tail: u64
     ) -> u64
         requires is_immutable_sequence.length <= 4294967296u64
         requires is_immutable_sequence.length <= worklist.length
-        requires place_idx <= is_immutable_sequence.length
-        requires tail <= place_idx
+        requires place_index <= is_immutable_sequence.length
+        requires tail <= place_index
         ensures result <= is_immutable_sequence.length
-        terminates by is_immutable_sequence.length - place_idx
+        terminates by is_immutable_sequence.length - place_index
     {
-        let outcome: u64 = match place_idx < is_immutable_sequence.length {
+        let outcome: u64 = match place_index < is_immutable_sequence.length {
             false -> tail,
             true ->
-                match is_immutable_sequence[place_idx] {
-                    false -> seed_initial_immutable(is_immutable_sequence, worklist, place_idx + 1u64, tail),
+                match is_immutable_sequence[place_index] {
+                    false -> seed_initial_immutable(is_immutable_sequence, worklist, place_index + 1u64, tail),
                     true -> {
-                        worklist[tail] = place_idx as u32;
-                        seed_initial_immutable(is_immutable_sequence, worklist, place_idx + 1u64, tail + 1u64)
+                        worklist[tail] = place_index as u32;
+                        seed_initial_immutable(is_immutable_sequence, worklist, place_index + 1u64, tail + 1u64)
                     }
                 }
         };
@@ -157,34 +157,34 @@ public machine propagate_immutable_byte_sequences_csr(
         csr_destinations: @[u32],
         is_immutable_sequence: @mutable [bool8],
         worklist: @mutable [u32],
-        edge_idx: u64,
+        edge_index: u64,
         edge_end: u64,
         tail: u64
     ) -> u64
-        requires edge_idx <= edge_end
+        requires edge_index <= edge_end
         requires edge_end <= csr_destinations.length
         requires is_immutable_sequence.length <= worklist.length
         requires tail <= is_immutable_sequence.length
         ensures result <= is_immutable_sequence.length
-        terminates by edge_end - edge_idx
+        terminates by edge_end - edge_index
     {
-        let outcome: u64 = match edge_idx < edge_end {
+        let outcome: u64 = match edge_index < edge_end {
             false -> tail,
             true -> {
-                let dst_id: u32 = csr_destinations[edge_idx];
-                let dst_pos: u64 = dst_id as u64;
-                match dst_pos < is_immutable_sequence.length {
-                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                let destination_id: u32 = csr_destinations[edge_index];
+                let destination_position: u64 = destination_id as u64;
+                match destination_position < is_immutable_sequence.length {
+                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_index + 1u64, edge_end, tail),
                     true ->
-                        match is_immutable_sequence[dst_pos] {
-                            true -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                        match is_immutable_sequence[destination_position] {
+                            true -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_index + 1u64, edge_end, tail),
                             false -> {
-                                is_immutable_sequence[dst_pos] = true;
+                                is_immutable_sequence[destination_position] = true;
                                 match tail < is_immutable_sequence.length {
-                                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail),
+                                    false -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_index + 1u64, edge_end, tail),
                                     true -> {
-                                        worklist[tail] = dst_id;
-                                        visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_idx + 1u64, edge_end, tail + 1u64)
+                                        worklist[tail] = destination_id;
+                                        visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, edge_index + 1u64, edge_end, tail + 1u64)
                                     }
                                 }
                             }
@@ -214,12 +214,12 @@ public machine propagate_immutable_byte_sequences_csr(
         let outcome: u64 = match head < tail {
             false -> tail,
             true -> {
-                let src_pos: u64 = worklist[head] as u64;
-                match src_pos < is_immutable_sequence.length {
+                let source_position: u64 = worklist[head] as u64;
+                match source_position < is_immutable_sequence.length {
                     false -> bfs_drain_csr(csr_offsets, csr_destinations, is_immutable_sequence, worklist, head + 1u64, tail),
                     true -> {
-                        let start: u64 = csr_offsets[src_pos] as u64;
-                        let end: u64 = csr_offsets[src_pos + 1u64] as u64;
+                        let start: u64 = csr_offsets[source_position] as u64;
+                        let end: u64 = csr_offsets[source_position + 1u64] as u64;
                         let next_tail: u64 = match start <= end && end <= csr_destinations.length {
                             false -> tail,
                             true -> visit_outgoing_csr(csr_destinations, is_immutable_sequence, worklist, start, end, tail)
@@ -467,10 +467,10 @@ public machine match_consecutive_byte_reads(
     machine fill_sorted_ops_loop(
         element_values: @[u32],
         sorted_block_reads: @[BlockByteRead],
-        matched_read_operations_out: @mutable [u32],
+        matched_read_operations_output: @mutable [u32],
         ordinal: u64
     )
-        requires matched_read_operations_out.length >= element_values.length
+        requires matched_read_operations_output.length >= element_values.length
         requires ordinal <= element_values.length
         terminates by element_values.length - ordinal
     {
@@ -478,8 +478,8 @@ public machine match_consecutive_byte_reads(
             false -> {},
             true -> {
                 let lookup: ReadLookup = binary_search_block_read(sorted_block_reads, element_values[ordinal], 0u64, sorted_block_reads.length);
-                matched_read_operations_out[ordinal] = lookup.operation_id;
-                fill_sorted_ops_loop(element_values, sorted_block_reads, matched_read_operations_out, ordinal + 1u64)
+                matched_read_operations_output[ordinal] = lookup.operation_id;
+                fill_sorted_ops_loop(element_values, sorted_block_reads, matched_read_operations_output, ordinal + 1u64)
             }
         };
     }

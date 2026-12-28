@@ -203,8 +203,8 @@ machine resolve_visible_candidates(
             true -> matched_count,
             false -> {
                 let row: MachineBindingCandidate = candidates[candidate_index];
-                let hit: bool8 = row.is_selected && row.in_scope && row.display_path_id == scope_path_id;
-                let next_count: u64 = match hit && matched_count < candidates.length {
+                let row_matches: bool8 = row.is_selected && row.in_scope && row.display_path_id == scope_path_id;
+                let next_count: u64 = match row_matches && matched_count < candidates.length {
                     true -> matched_count + 1u64,
                     false -> matched_count
                 };

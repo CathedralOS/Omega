@@ -97,19 +97,19 @@ machine clear_dense_visited(
 
 machine scratch_push_slice(
     pending: @mutable [u64],
-    st: @mutable NonObsCounters,
+    non_observation_counters: @mutable NonObsCounters,
     id: u64
 )
     reaches none
 {
-    let count: u64 = st.pending_len;
+    let count: u64 = non_observation_counters.pending_len;
     match count < pending.length {
         true -> {
             pending[count] = id;
-            st.pending_len = count + 1u64;
+            non_observation_counters.pending_len = count + 1u64;
         },
         false -> {
-            st.overflowed = true;
+            non_observation_counters.overflowed = true;
         }
     };
 }
@@ -167,7 +167,7 @@ machine sparse_shift_up(
 machine mark_visited_slice(
     visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64],
-    st: @mutable NonObsCounters,
+    non_observation_counters: @mutable NonObsCounters,
     id: u64
 ) -> bool8
     reaches none
@@ -182,24 +182,24 @@ machine mark_visited_slice(
                 }
             },
         false -> {
-            let count: u64 = st.visited_sparse_len;
+            let count: u64 = non_observation_counters.visited_sparse_len;
             match count == 0u64 {
                 true ->
                     match visited_sparse.length > 0u64 {
                         true -> {
                             visited_sparse[0u64] = id;
-                            st.visited_sparse_len = 1u64;
+                            non_observation_counters.visited_sparse_len = 1u64;
                             true
                         },
                         false -> {
-                            st.overflowed = true;
+                            non_observation_counters.overflowed = true;
                             false
                         }
                     },
                 false ->
                     match count <= visited_sparse.length {
                         false -> {
-                            st.overflowed = true;
+                            non_observation_counters.overflowed = true;
                             false
                         },
                         true -> {
@@ -213,11 +213,11 @@ machine mark_visited_slice(
                                             match count < visited_sparse.length {
                                                 true -> {
                                                     visited_sparse[count] = id;
-                                                    st.visited_sparse_len = count + 1u64;
+                                                    non_observation_counters.visited_sparse_len = count + 1u64;
                                                     true
                                                 },
                                                 false -> {
-                                                    st.overflowed = true;
+                                                    non_observation_counters.overflowed = true;
                                                     false
                                                 }
                                             },
@@ -232,11 +232,11 @@ machine mark_visited_slice(
                                                                 true -> {
                                                                     sparse_shift_up(visited_sparse, 0u64, count);
                                                                     visited_sparse[0u64] = id;
-                                                                    st.visited_sparse_len = count + 1u64;
+                                                                    non_observation_counters.visited_sparse_len = count + 1u64;
                                                                     true
                                                                 },
                                                                 false -> {
-                                                                    st.overflowed = true;
+                                                                    non_observation_counters.overflowed = true;
                                                                     false
                                                                 }
                                                             },
@@ -252,11 +252,11 @@ machine mark_visited_slice(
                                                                         true -> {
                                                                             sparse_shift_up(visited_sparse, slot, count);
                                                                             visited_sparse[slot] = id;
-                                                                            st.visited_sparse_len = count + 1u64;
+                                                                            non_observation_counters.visited_sparse_len = count + 1u64;
                                                                             true
                                                                         },
                                                                         false -> {
-                                                                            st.overflowed = true;
+                                                                            non_observation_counters.overflowed = true;
                                                                             false
                                                                         }
                                                                     }
@@ -312,7 +312,7 @@ machine fields_require_slice_step(
     index: u64,
     end: u64,
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     requires index <= end
     requires end <= fields.length
@@ -320,11 +320,11 @@ machine fields_require_slice_step(
     terminates by end - index
 {
     let outcome: bool8 = match index == end {
-        true -> st.overflowed,
+        true -> non_observation_counters.overflowed,
         false -> {
             let field: FieldSummary = fields[index];
             match field.erased {
-                true -> fields_require_slice_step(fields, index + 1u64, end, pending, st),
+                true -> fields_require_slice_step(fields, index + 1u64, end, pending, non_observation_counters),
                 false -> {
                     let invalid_field_tag: bool8 = field.byte_carrier_kind > CARRIER_BOUNDED_OWNED || (field.byte_carrier_has_access && field.byte_carrier_access > ACCESS_WRITE_ONLY);
                     match invalid_field_tag || write_only_bytes(field.byte_carrier_kind, field.byte_carrier_has_access, field.byte_carrier_access) {
@@ -332,13 +332,13 @@ machine fields_require_slice_step(
                         false -> {
                             match field.is_structural {
                                 true -> {
-                                    scratch_push_slice(pending, st, field.child_type);
-                                    match st.overflowed {
+                                    scratch_push_slice(pending, non_observation_counters, field.child_type);
+                                    match non_observation_counters.overflowed {
                                         true -> true,
-                                        false -> fields_require_slice_step(fields, index + 1u64, end, pending, st)
+                                        false -> fields_require_slice_step(fields, index + 1u64, end, pending, non_observation_counters)
                                     }
                                 },
-                                false -> fields_require_slice_step(fields, index + 1u64, end, pending, st)
+                                false -> fields_require_slice_step(fields, index + 1u64, end, pending, non_observation_counters)
                             }
                         }
                     }
@@ -354,7 +354,7 @@ machine fields_require_slice_range(
     start: u64,
     byte_length: u64,
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     reaches none
 {
@@ -363,7 +363,7 @@ machine fields_require_slice_range(
         true -> {
             match byte_length <= fields.length - start {
                 false -> true,
-                true -> fields_require_slice_step(fields, start, start + byte_length, pending, st)
+                true -> fields_require_slice_step(fields, start, start + byte_length, pending, non_observation_counters)
             }
         }
     };
@@ -376,7 +376,7 @@ machine cases_require_slice_step(
     index: u64,
     end: u64,
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     requires index <= end
     requires end <= cases.length
@@ -384,12 +384,12 @@ machine cases_require_slice_step(
     terminates by end - index
 {
     let outcome: bool8 = match index == end {
-        true -> st.overflowed,
+        true -> non_observation_counters.overflowed,
         false -> {
             let count: CaseSummary = cases[index];
-            match fields_require_slice_range(fields, count.fields_start, count.fields_len, pending, st) {
+            match fields_require_slice_range(fields, count.fields_start, count.fields_len, pending, non_observation_counters) {
                 true -> true,
-                false -> cases_require_slice_step(cases, fields, index + 1u64, end, pending, st)
+                false -> cases_require_slice_step(cases, fields, index + 1u64, end, pending, non_observation_counters)
             }
         }
     };
@@ -402,7 +402,7 @@ machine cases_require_slice_range(
     start: u64,
     byte_length: u64,
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     reaches none
 {
@@ -411,7 +411,7 @@ machine cases_require_slice_range(
         true -> {
             match byte_length <= cases.length - start {
                 false -> true,
-                true -> cases_require_slice_step(cases, fields, start, start + byte_length, pending, st)
+                true -> cases_require_slice_step(cases, fields, start, start + byte_length, pending, non_observation_counters)
             }
         }
     };
@@ -423,7 +423,7 @@ machine step_type_slice(
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     reaches none
 {
@@ -436,8 +436,8 @@ machine step_type_slice(
                     match depth.access >= ACCESS_WRITE_ONLY {
                         true -> true,
                         false -> {
-                            scratch_push_slice(pending, st, depth.child_type);
-                            st.overflowed
+                            scratch_push_slice(pending, non_observation_counters, depth.child_type);
+                            non_observation_counters.overflowed
                         }
                     }
                 },
@@ -447,8 +447,8 @@ machine step_type_slice(
                             match depth.has_access && depth.access >= ACCESS_WRITE_ONLY {
                                 true -> true,
                                 false -> {
-                                    scratch_push_slice(pending, st, depth.child_type);
-                                    st.overflowed
+                                    scratch_push_slice(pending, non_observation_counters, depth.child_type);
+                                    non_observation_counters.overflowed
                                 }
                             }
                         },
@@ -459,17 +459,38 @@ machine step_type_slice(
                                         || write_only_bytes(depth.byte_carrier_kind, depth.has_access, depth.access),
                                 false -> {
                                     match sh == SHAPE_RECORD {
-                                        true -> fields_require_slice_range(fields, depth.fields_start, depth.fields_len, pending, st),
+                                        true -> fields_require_slice_range(fields, depth.fields_start, depth.fields_len, pending, non_observation_counters),
                                         false -> {
                                             match sh == SHAPE_SUM {
-                                                true -> cases_require_slice_range(cases, fields, depth.cases_start, depth.cases_len, pending, st),
+                                                true ->
+                                                    cases_require_slice_range(
+                                                        cases,
+                                                        fields,
+                                                        depth.cases_start,
+                                                        depth.cases_len,
+                                                        pending,
+                                                        non_observation_counters
+                                                    ),
                                                 false -> {
                                                     match sh == SHAPE_MIXED || sh == SHAPE_TARGET_SUM {
                                                         true -> {
-                                                            match fields_require_slice_range(fields, depth.fields_start, depth.fields_len, pending, st) {
+                                                            match fields_require_slice_range(
+                                                                    fields,
+                                                                    depth.fields_start,
+                                                                    depth.fields_len,
+                                                                    pending,
+                                                                    non_observation_counters
+                                                                ) {
                                                                 true -> true,
                                                                 false ->
-                                                                    cases_require_slice_range(cases, fields, depth.cases_start, depth.cases_len, pending, st)
+                                                                    cases_require_slice_range(
+                                                                        cases,
+                                                                        fields,
+                                                                        depth.cases_start,
+                                                                        depth.cases_len,
+                                                                        pending,
+                                                                        non_observation_counters
+                                                                    )
                                                             }
                                                         },
                                                         false -> {
@@ -478,8 +499,8 @@ machine step_type_slice(
                                                                 true -> {
                                                                     match !depth.fixed_array_is_zero {
                                                                         true -> {
-                                                                            scratch_push_slice(pending, st, depth.child_type);
-                                                                            st.overflowed
+                                                                            scratch_push_slice(pending, non_observation_counters, depth.child_type);
+                                                                            non_observation_counters.overflowed
                                                                         },
                                                                         false -> false
                                                                     }
@@ -503,28 +524,28 @@ machine step_type_slice(
 }
 
 machine seed_params_slice_step(
-    params: @[BoundaryParam],
+    parameters: @[BoundaryParam],
     index: u64,
     byte_length: u64,
     pending: @mutable [u64],
-    st: @mutable NonObsCounters
+    non_observation_counters: @mutable NonObsCounters
 ) -> bool8
     requires index <= byte_length
-    requires byte_length <= params.length
+    requires byte_length <= parameters.length
     reaches none
     terminates by byte_length - index
 {
     let outcome: bool8 = match index == byte_length {
-        true -> st.overflowed,
+        true -> non_observation_counters.overflowed,
         false -> {
-            let parameter: BoundaryParam = params[index];
+            let parameter: BoundaryParam = parameters[index];
             match parameter.access >= ACCESS_WRITE_ONLY {
                 true -> true,
                 false -> {
-                    scratch_push_slice(pending, st, parameter.structural_type);
-                    match st.overflowed {
+                    scratch_push_slice(pending, non_observation_counters, parameter.structural_type);
+                    match non_observation_counters.overflowed {
                         true -> true,
-                        false -> seed_params_slice_step(params, index + 1u64, byte_length, pending, st)
+                        false -> seed_params_slice_step(parameters, index + 1u64, byte_length, pending, non_observation_counters)
                     }
                 }
             }
@@ -535,26 +556,26 @@ machine seed_params_slice_step(
 
 machine walk_non_obs_slice(
     types: @[TypeSummary],
-    types_len: u64,
+    types_length: u64,
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     pending: @mutable [u64],
     visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64],
     pending_stride: u64,
-    st: @mutable NonObsCounters,
-    rem_unvisited: u64,
+    non_observation_counters: @mutable NonObsCounters,
+    remaining_unvisited: u64,
     sp: u64
 ) -> bool8
-    requires types_len <= types.length
+    requires types_length <= types.length
     requires pending.length <= MAX_NON_OBS_PENDING
     requires pending_stride == pending.length + 1u64
-    requires rem_unvisited <= MAX_NON_OBS_VISITED
+    requires remaining_unvisited <= MAX_NON_OBS_VISITED
     requires sp <= pending.length
     reaches none
-    terminates by pending_stride * rem_unvisited + sp
+    terminates by pending_stride * remaining_unvisited + sp
 {
-    let outcome: bool8 = match st.overflowed {
+    let outcome: bool8 = match non_observation_counters.overflowed {
         true -> true,
         false -> {
             match sp == 0u64 {
@@ -562,69 +583,70 @@ machine walk_non_obs_slice(
                 false -> {
                     let top: u64 = sp - 1u64;
                     let current: u64 = pending[top];
-                    st.pending_len = top;
-                    let newly_visited: bool8 = mark_visited_slice(visited_dense, visited_sparse, st, current);
-                    match st.overflowed {
+                    non_observation_counters.pending_len = top;
+                    let newly_visited: bool8 = mark_visited_slice(visited_dense, visited_sparse, non_observation_counters, current);
+                    match non_observation_counters.overflowed {
                         true -> true,
                         false -> {
                             match !newly_visited {
                                 true ->
                                     walk_non_obs_slice(
                                         types,
-                                        types_len,
+                                        types_length,
                                         cases,
                                         fields,
                                         pending,
                                         visited_dense,
                                         visited_sparse,
                                         pending_stride,
-                                        st,
-                                        rem_unvisited,
+                                        non_observation_counters,
+                                        remaining_unvisited,
                                         top
                                     ),
                                 false -> {
-                                    let lookup: TypeLookup = find_type_step(types, 0u64, types_len, current, false, 0u64);
+                                    let lookup: TypeLookup = find_type_step(types, 0u64, types_length, current, false, 0u64);
                                     match lookup.duplicate {
                                         true -> true,
                                         false -> {
                                             match lookup.found {
                                                 false -> {
-                                                    match rem_unvisited > 0u64 && pending_stride * (rem_unvisited - 1u64) + top < pending_stride * rem_unvisited + sp {
+                                                    match remaining_unvisited > 0u64 && pending_stride * (remaining_unvisited - 1u64) + top < pending_stride * remaining_unvisited + sp {
                                                         true ->
                                                             walk_non_obs_slice(
                                                                 types,
-                                                                types_len,
+                                                                types_length,
                                                                 cases,
                                                                 fields,
                                                                 pending,
                                                                 visited_dense,
                                                                 visited_sparse,
                                                                 pending_stride,
-                                                                st,
-                                                                rem_unvisited - 1u64,
+                                                                non_observation_counters,
+                                                                remaining_unvisited - 1u64,
                                                                 top
                                                             ),
                                                         false -> true
                                                     }
                                                 },
                                                 true -> {
-                                                    match step_type_slice(types[lookup.index], cases, fields, pending, st) {
+                                                    match step_type_slice(types[lookup.index], cases, fields, pending, non_observation_counters) {
                                                         true -> true,
                                                         false -> {
-                                                            let next_sp: u64 = st.pending_len;
-                                                            match !st.overflowed && rem_unvisited > 0u64 && next_sp <= pending.length && pending_stride * (rem_unvisited - 1u64) + next_sp < pending_stride * rem_unvisited + sp {
+                                                            let next_sp: u64 = non_observation_counters.pending_len;
+                                                            match !non_observation_counters.overflowed && remaining_unvisited > 0u64 && next_sp <= pending.length
+                                                                    && pending_stride * (remaining_unvisited - 1u64) + next_sp < pending_stride * remaining_unvisited + sp {
                                                                 true ->
                                                                     walk_non_obs_slice(
                                                                         types,
-                                                                        types_len,
+                                                                        types_length,
                                                                         cases,
                                                                         fields,
                                                                         pending,
                                                                         visited_dense,
                                                                         visited_sparse,
                                                                         pending_stride,
-                                                                        st,
-                                                                        rem_unvisited - 1u64,
+                                                                        non_observation_counters,
+                                                                        remaining_unvisited - 1u64,
                                                                         next_sp
                                                                     ),
                                                                 false -> true
@@ -650,51 +672,51 @@ machine walk_non_obs_slice(
 // the legacy 64-entry pending / dense-visited / sparse-visited caps.
 // Fails closed (`true`) when any scratch slice overflows or exceeds `MAX_NON_OBS_*`.
 public machine requires_checked_non_observation_slice(
-    params: @[BoundaryParam],
-    params_len: u64,
+    parameters: @[BoundaryParam],
+    parameters_length: u64,
     types: @[TypeSummary],
-    types_len: u64,
+    types_length: u64,
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     pending: @mutable [u64],
     visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64]
 ) -> bool8
-    requires params_len <= params.length
-    requires types_len <= types.length
+    requires parameters_length <= parameters.length
+    requires types_length <= types.length
     reaches none
 {
-    let outcome: bool8 = match params_len == 0u64 {
+    let outcome: bool8 = match parameters_length == 0u64 {
         true -> false,
         false -> {
-            let dense_len: u64 = visited_dense.length;
-            let sparse_len: u64 = visited_sparse.length;
-            match pending.length == 0u64 || pending.length > MAX_NON_OBS_PENDING || dense_len > MAX_NON_OBS_VISITED || sparse_len > MAX_NON_OBS_VISITED - dense_len {
+            let dense_length: u64 = visited_dense.length;
+            let sparse_length: u64 = visited_sparse.length;
+            match pending.length == 0u64 || pending.length > MAX_NON_OBS_PENDING || dense_length > MAX_NON_OBS_VISITED || sparse_length > MAX_NON_OBS_VISITED - dense_length {
                 true -> true,
                 false -> {
                     clear_dense_visited(visited_dense, 0u64);
-                    mutable st: NonObsCounters = NonObsCounters {
+                    mutable non_observation_counters: NonObsCounters = NonObsCounters {
                         pending_len: 0u64,
                         visited_sparse_len: 0u64,
                         overflowed: false
                     };
-                    match seed_params_slice_step(params, 0u64, params_len, pending, @mutable st) {
+                    match seed_params_slice_step(parameters, 0u64, parameters_length, pending, @mutable non_observation_counters) {
                         true -> true,
                         false -> {
-                            let init_sp: u64 = st.pending_len;
-                            let visit_budget: u64 = dense_len + sparse_len;
-                            match !st.overflowed && init_sp <= pending.length {
+                            let init_sp: u64 = non_observation_counters.pending_len;
+                            let visit_budget: u64 = dense_length + sparse_length;
+                            match !non_observation_counters.overflowed && init_sp <= pending.length {
                                 true ->
                                     walk_non_obs_slice(
                                         types,
-                                        types_len,
+                                        types_length,
                                         cases,
                                         fields,
                                         pending,
                                         visited_dense,
                                         visited_sparse,
                                         pending.length + 1u64,
-                                        @mutable st,
+                                        @mutable non_observation_counters,
                                         visit_budget,
                                         init_sp
                                     ),

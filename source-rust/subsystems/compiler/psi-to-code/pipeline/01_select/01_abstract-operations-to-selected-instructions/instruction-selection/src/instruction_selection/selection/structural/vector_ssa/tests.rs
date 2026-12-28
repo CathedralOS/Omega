@@ -233,7 +233,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
     let unused_vector_place = PlaceId::new(4).unwrap();
     let mut names = TerminalIdentityTableBuilder::default();
     let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-    let array_decl = StructuralTypeDeclaration {
+    let array_declaration = StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
         id: array_type,
@@ -267,7 +267,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             scalar_restriction: None,
             requires: Vec::new(),
         },
-        array_decl.clone(),
+        array_declaration.clone(),
     ];
     let make_inst =
         |operation_raw: u64, kind: LegalizedScalarInstructionKind| LegalizedScalarInstruction {
@@ -281,7 +281,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             },
             ownership: Vec::new().into(),
         };
-    let literal_decl = StructuralPlaceDeclaration {
+    let literal_declaration = StructuralPlaceDeclaration {
         id: literal_place,
         kind: semantic_vocabulary::StructuralPlaceKind::Result,
     };
@@ -295,7 +295,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
         additional_input_qualifications: Vec::new(),
         qualification_establishments: Vec::new(),
     };
-    let input_arg = StructuralArgument {
+    let input_argument = StructuralArgument {
         place: input_place,
         access: StructuralAccess::SharedBorrow,
         path: Vec::new(),
@@ -332,8 +332,8 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
                 make_inst(
                     1,
                     LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
-                        destination: literal_decl,
-                        structural_type: array_decl,
+                        destination: literal_declaration,
+                        structural_type: array_declaration,
                         bytes: vec![0u8; 16].into(),
                     },
                 ),
@@ -342,8 +342,8 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
                     LegalizedScalarInstructionKind::PackedIntegerBinary {
                         result: simd_result,
                         operation: IntBinary::WrappingAddU8x16,
-                        left: input_arg.clone(),
-                        right: input_arg,
+                        left: input_argument.clone(),
+                        right: input_argument,
                     },
                 ),
             ],
@@ -361,8 +361,8 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
     };
     let geometries =
         NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target).unwrap();
-    let (decl, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let (declaration, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
     let place_facts = vec![
         PlaceFact {
             place: literal_place,
@@ -510,7 +510,7 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
         };
-        let input_arg = StructuralArgument {
+        let input_argument = StructuralArgument {
             place: input_place,
             access: StructuralAccess::SharedBorrow,
             path: Vec::new(),
@@ -521,8 +521,8 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             kind: LegalizedScalarInstructionKind::PackedIntegerBinary {
                 result: simd_result,
                 operation: IntBinary::WrappingAddU8x16,
-                left: input_arg.clone(),
-                right: input_arg,
+                left: input_argument.clone(),
+                right: input_argument,
             },
             work: Vec::new().into(),
             effect: EffectLink {
@@ -609,8 +609,8 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
         let geometries =
             NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
                 .unwrap();
-        let (decl, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        let (declaration, inputs) = function.native_layout_inputs();
+        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
         let place_facts = vec![PlaceFact {
             place: simd_place,
             structural_type: array_type,

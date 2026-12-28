@@ -5,9 +5,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/validator.rs`
 // 1:1 with zero heap allocation and proved totality.
 
-use lowering/atomics_and_memory64.omg as am;
-use binary/leb128.omg as leb;
-use binary/module_codec.omg as mc;
+use lowering/atomics_and_memory64.omg;
+use binary/leb128.omg;
+use binary/module_codec.omg;
 
 public const VALIDATE_OK: u8 = 0u8;
 public const VALIDATE_ERR_SHORT_HEADER: u8 = 1u8;
@@ -126,11 +126,12 @@ public machine validate_wasm_header(
     let outcome: u8 = match bytes.length < 8u64 {
         true -> VALIDATE_ERR_SHORT_HEADER,
         false ->
-            match (bytes[0u64] == |mc|::WASM_MAGIC_0) && (bytes[1u64] == |mc|::WASM_MAGIC_1) && (bytes[2u64] == |mc|::WASM_MAGIC_2) && (bytes[3u64] == |mc|::WASM_MAGIC_3) {
+            match (bytes[0u64] == |module_codec|::WASM_MAGIC_0) && (bytes[1u64] == |module_codec|::WASM_MAGIC_1) && (bytes[2u64] == |module_codec|::WASM_MAGIC_2)
+                    && (bytes[3u64] == |module_codec|::WASM_MAGIC_3) {
                 false -> VALIDATE_ERR_BAD_MAGIC,
                 true ->
-                    match (bytes[4u64] == |mc|::WASM_VERSION_0) && (bytes[5u64] == |mc|::WASM_VERSION_1) && (bytes[6u64] == |mc|::WASM_VERSION_2)
-                            && (bytes[7u64] == |mc|::WASM_VERSION_3) {
+                    match (bytes[4u64] == |module_codec|::WASM_VERSION_0) && (bytes[5u64] == |module_codec|::WASM_VERSION_1) && (bytes[6u64] == |module_codec|::WASM_VERSION_2)
+                            && (bytes[7u64] == |module_codec|::WASM_VERSION_3) {
                         false -> VALIDATE_ERR_BAD_VERSION,
                         true -> VALIDATE_OK
                     }
@@ -199,8 +200,8 @@ public machine scan_wasm_sections(
         last_order: u8,
         seen_mask: u16,
         section_count: u64,
-        type_off: u64,
-        code_off: u64
+        type_offset: u64,
+        code_offset: u64
     ) -> SectionScanResult
         requires end_limit == buffer.length
         terminates by budget
@@ -214,8 +215,8 @@ public machine scan_wasm_sections(
                             error_offset: 0u64,
                             section_count: section_count,
                             seen_mask: seen_mask,
-                            type_section_offset: type_off,
-                            code_section_offset: code_off
+                            type_section_offset: type_offset,
+                            code_section_offset: code_offset
                         },
                     false ->
                         SectionScanResult {
@@ -223,8 +224,8 @@ public machine scan_wasm_sections(
                             error_offset: cursor,
                             section_count: section_count,
                             seen_mask: seen_mask,
-                            type_section_offset: type_off,
-                            code_section_offset: code_off
+                            type_section_offset: type_offset,
+                            code_section_offset: code_offset
                         }
                 },
             false -> {
@@ -236,61 +237,64 @@ public machine scan_wasm_sections(
                             error_offset: cursor,
                             section_count: section_count,
                             seen_mask: seen_mask,
-                            type_section_offset: type_off,
-                            code_section_offset: code_off
+                            type_section_offset: type_offset,
+                            code_section_offset: code_offset
                         },
                     false -> {
-                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer, cursor + 1u64);
-                        match len_dec.status != |leb|::CODEC_OK {
+                        let length_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(buffer, cursor + 1u64);
+                        match length_dec.status != |leb128|::CODEC_OK {
                             true ->
                                 SectionScanResult {
                                     status: VALIDATE_ERR_BAD_LEB128,
                                     error_offset: cursor,
                                     section_count: section_count,
                                     seen_mask: seen_mask,
-                                    type_section_offset: type_off,
-                                    code_section_offset: code_off
+                                    type_section_offset: type_offset,
+                                    code_section_offset: code_offset
                                 },
                             false -> {
-                                let payload_start: u64 = len_dec.next_cursor;
-                                let payload_len: u64 = len_dec.value as u64;
-                                match (payload_start > end_limit) || (payload_len > end_limit - payload_start) {
+                                let payload_start: u64 = length_dec.next_cursor;
+                                let payload_length: u64 = length_dec.value as u64;
+                                match (payload_start > end_limit) || (payload_length > end_limit - payload_start) {
                                     true ->
                                         SectionScanResult {
                                             status: VALIDATE_ERR_SECTION_TRUNCATED,
                                             error_offset: cursor,
                                             section_count: section_count,
                                             seen_mask: seen_mask,
-                                            type_section_offset: type_off,
-                                            code_section_offset: code_off
+                                            type_section_offset: type_offset,
+                                            code_section_offset: code_offset
                                         },
                                     false -> {
-                                        let slack: u64 = (end_limit - payload_start) - payload_len;
+                                        let slack: u64 = (end_limit - payload_start) - payload_length;
                                         let next_cursor: u64 = end_limit - slack;
                                         let next_section_count: u64 = match section_count < 0xFFFFFFFFFFFFFFFFu64 {
                                             true -> section_count + 1u64,
                                             false -> section_count
                                         };
-                                        let next_type_off: u64 = match sec_id == |mc|::SECTION_ID_TYPE {
+                                        let next_type_offset: u64 = match sec_id == |module_codec|::SECTION_ID_TYPE {
                                             true -> cursor,
-                                            false -> type_off
+                                            false -> type_offset
                                         };
-                                        let next_code_off: u64 = match sec_id == |mc|::SECTION_ID_CODE {
+                                        let next_code_offset: u64 = match sec_id == |module_codec|::SECTION_ID_CODE {
                                             true -> cursor,
-                                            false -> code_off
+                                            false -> code_offset
                                         };
-                                        match sec_id == |mc|::SECTION_ID_CUSTOM {
+                                        match sec_id == |module_codec|::SECTION_ID_CUSTOM {
                                             true -> {
-                                                let name_dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buffer[0u64..next_cursor], payload_start);
-                                                match name_dec.status != |leb|::CODEC_OK {
+                                                let name_dec: |leb128|::DecodeNameSpanResult = |leb128|::decode_name_span(
+                                                    @buffer[0u64..next_cursor],
+                                                    payload_start
+                                                );
+                                                match name_dec.status != |leb128|::CODEC_OK {
                                                     true ->
                                                         SectionScanResult {
                                                             status: VALIDATE_ERR_BAD_CUSTOM_NAME,
                                                             error_offset: payload_start,
                                                             section_count: section_count,
                                                             seen_mask: seen_mask,
-                                                            type_section_offset: type_off,
-                                                            code_section_offset: code_off
+                                                            type_section_offset: type_offset,
+                                                            code_section_offset: code_offset
                                                         },
                                                     false ->
                                                         step(
@@ -301,8 +305,8 @@ public machine scan_wasm_sections(
                                                             last_order,
                                                             seen_mask,
                                                             next_section_count,
-                                                            next_type_off,
-                                                            next_code_off
+                                                            next_type_offset,
+                                                            next_code_offset
                                                         )
                                                 }
                                             },
@@ -316,8 +320,8 @@ public machine scan_wasm_sections(
                                                             error_offset: cursor,
                                                             section_count: section_count,
                                                             seen_mask: seen_mask,
-                                                            type_section_offset: type_off,
-                                                            code_section_offset: code_off
+                                                            type_section_offset: type_offset,
+                                                            code_section_offset: code_offset
                                                         },
                                                     false ->
                                                         match rank <= last_order {
@@ -327,8 +331,8 @@ public machine scan_wasm_sections(
                                                                     error_offset: cursor,
                                                                     section_count: section_count,
                                                                     seen_mask: seen_mask,
-                                                                    type_section_offset: type_off,
-                                                                    code_section_offset: code_off
+                                                                    type_section_offset: type_offset,
+                                                                    code_section_offset: code_offset
                                                                 },
                                                             false ->
                                                                 step(
@@ -339,8 +343,8 @@ public machine scan_wasm_sections(
                                                                     rank,
                                                                     seen_mask | bit,
                                                                     next_section_count,
-                                                                    next_type_off,
-                                                                    next_code_off
+                                                                    next_type_offset,
+                                                                    next_code_offset
                                                                 )
                                                         }
                                                 }
@@ -390,25 +394,25 @@ public machine stack_push_val(
     state: StackCheckerState,
     val_type: u8
 ) -> StackCheckerState {
-    let outcome: StackCheckerState = match state.status != VALIDATE_OK {
-        true -> state,
-        false ->
-            match state.val_depth < val_stack.length {
-                true -> {
-                    val_stack[state.val_depth] = val_type;
-                    StackCheckerState {
-                        status: VALIDATE_OK,
-                        val_depth: state.val_depth + 1u64,
-                        ctrl_depth: state.ctrl_depth
-                    }
-                },
-                false -> StackCheckerState {
-                        status: VALIDATE_ERR_STACK_OVERFLOW,
-                        val_depth: state.val_depth,
-                        ctrl_depth: state.ctrl_depth
-                    }
+    let outcome: StackCheckerState = match
+    state.status != VALIDATE_OK {
+        true ->
+        state, false -> match state.val_depth < val_stack.length {
+            true -> {
+                val_stack[state.val_depth] = val_type;
+                StackCheckerState {
+                    status: VALIDATE_OK,
+                    val_depth: state.val_depth + 1u64,
+                    ctrl_depth: state.ctrl_depth
+                }
+            }, false -> StackCheckerState {
+                status: VALIDATE_ERR_STACK_OVERFLOW,
+                val_depth: state.val_depth,
+                ctrl_depth: state.ctrl_depth
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -417,75 +421,75 @@ public machine stack_pop_val(
     ctrl_stack: @[ControlFrame],
     state: StackCheckerState
 ) -> PopValResult {
-    let outcome: PopValResult = match state.status != VALIDATE_OK {
+    let outcome: PopValResult = match
+    state.status != VALIDATE_OK {
         true -> PopValResult {
-                status: state.status,
-                val_type: STACK_VAL_UNKNOWN,
-                next_state: state
-            },
-        false ->
-            match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
-                true ->
-                    PopValResult {
+            status: state.status,
+            val_type: STACK_VAL_UNKNOWN,
+            next_state: state
+        }, false -> match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
+            true ->
+                PopValResult {
+                    status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
+                    val_type: STACK_VAL_UNKNOWN,
+                    next_state: StackCheckerState {
                         status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
-                        val_type: STACK_VAL_UNKNOWN,
-                        next_state: StackCheckerState {
-                            status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
-                            val_depth: state.val_depth,
-                            ctrl_depth: state.ctrl_depth
-                        }
-                    },
-                false -> {
-                    let top_frame: ControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
-                    match state.val_depth <= top_frame.height {
-                        true ->
-                            match top_frame.is_unreachable {
-                                true -> PopValResult {
-                                        status: VALIDATE_OK,
-                                        val_type: STACK_VAL_UNKNOWN,
-                                        next_state: state
-                                    },
-                                false ->
-                                    PopValResult {
-                                        status: VALIDATE_ERR_STACK_UNDERFLOW,
-                                        val_type: STACK_VAL_UNKNOWN,
-                                        next_state: StackCheckerState {
-                                            status: VALIDATE_ERR_STACK_UNDERFLOW,
-                                            val_depth: state.val_depth,
-                                            ctrl_depth: state.ctrl_depth
-                                        }
-                                    }
-                            },
-                        false ->
-                            match (state.val_depth > 0u64) && (state.val_depth <= val_stack.length) {
-                                true -> {
-                                    let popped_index: u64 = state.val_depth - 1u64;
-                                    let popped_val: u8 = val_stack[popped_index];
-                                    PopValResult {
-                                        status: VALIDATE_OK,
-                                        val_type: popped_val,
-                                        next_state: StackCheckerState {
-                                            status: VALIDATE_OK,
-                                            val_depth: popped_index,
-                                            ctrl_depth: state.ctrl_depth
-                                        }
-                                    }
-                                },
-                                false ->
-                                    PopValResult {
-                                        status: VALIDATE_ERR_STACK_UNDERFLOW,
-                                        val_type: STACK_VAL_UNKNOWN,
-                                        next_state: StackCheckerState {
-                                            status: VALIDATE_ERR_STACK_UNDERFLOW,
-                                            val_depth: state.val_depth,
-                                            ctrl_depth: state.ctrl_depth
-                                        }
-                                    }
-                            }
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth
                     }
+                },
+            false -> {
+                let top_frame: ControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
+                match state.val_depth <= top_frame.height {
+                    true ->
+                        match top_frame.is_unreachable {
+                            true -> PopValResult {
+                                    status: VALIDATE_OK,
+                                    val_type: STACK_VAL_UNKNOWN,
+                                    next_state: state
+                                },
+                            false ->
+                                PopValResult {
+                                    status: VALIDATE_ERR_STACK_UNDERFLOW,
+                                    val_type: STACK_VAL_UNKNOWN,
+                                    next_state: StackCheckerState {
+                                        status: VALIDATE_ERR_STACK_UNDERFLOW,
+                                        val_depth: state.val_depth,
+                                        ctrl_depth: state.ctrl_depth
+                                    }
+                                }
+                        },
+                    false ->
+                        match (state.val_depth > 0u64) && (state.val_depth <= val_stack.length) {
+                            true -> {
+                                let popped_index: u64 = state.val_depth - 1u64;
+                                let popped_value: u8 = val_stack[popped_index];
+                                PopValResult {
+                                    status: VALIDATE_OK,
+                                    val_type: popped_value,
+                                    next_state: StackCheckerState {
+                                        status: VALIDATE_OK,
+                                        val_depth: popped_index,
+                                        ctrl_depth: state.ctrl_depth
+                                    }
+                                }
+                            },
+                            false ->
+                                PopValResult {
+                                    status: VALIDATE_ERR_STACK_UNDERFLOW,
+                                    val_type: STACK_VAL_UNKNOWN,
+                                    next_state: StackCheckerState {
+                                        status: VALIDATE_ERR_STACK_UNDERFLOW,
+                                        val_depth: state.val_depth,
+                                        ctrl_depth: state.ctrl_depth
+                                    }
+                                }
+                        }
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -495,17 +499,17 @@ public machine stack_pop_expect(
     state: StackCheckerState,
     expected_type: u8
 ) -> StackCheckerState {
-    let pop_res: PopValResult = stack_pop_val(val_stack, ctrl_stack, state);
-    let outcome: StackCheckerState = match pop_res.status != VALIDATE_OK {
-        true -> pop_res.next_state,
+    let pop_result: PopValResult = stack_pop_val(val_stack, ctrl_stack, state);
+    let outcome: StackCheckerState = match pop_result.status != VALIDATE_OK {
+        true -> pop_result.next_state,
         false ->
-            match (pop_res.val_type == STACK_VAL_UNKNOWN) || (pop_res.val_type == expected_type) {
-                true -> pop_res.next_state,
+            match (pop_result.val_type == STACK_VAL_UNKNOWN) || (pop_result.val_type == expected_type) {
+                true -> pop_result.next_state,
                 false ->
                     StackCheckerState {
                         status: VALIDATE_ERR_TYPE_MISMATCH,
-                        val_depth: pop_res.next_state.val_depth,
-                        ctrl_depth: pop_res.next_state.ctrl_depth
+                        val_depth: pop_result.next_state.val_depth,
+                        ctrl_depth: pop_result.next_state.ctrl_depth
                     }
             }
     };
@@ -516,35 +520,35 @@ public machine stack_mark_unreachable(
     ctrl_stack: @mutable [ControlFrame],
     state: StackCheckerState
 ) -> StackCheckerState {
-    let outcome: StackCheckerState = match state.status != VALIDATE_OK {
-        true -> state,
-        false ->
-            match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
-                true -> StackCheckerState {
-                        status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
-                        val_depth: state.val_depth,
-                        ctrl_depth: state.ctrl_depth
-                    },
-                false -> {
-                    let top_index: u64 = state.ctrl_depth - 1u64;
-                    let top_frame: ControlFrame = ctrl_stack[top_index];
-                    ctrl_stack[top_index] = ControlFrame {
-                        kind: top_frame.kind,
-                        has_start_val: top_frame.has_start_val,
-                        start_val: top_frame.start_val,
-                        has_end_val: top_frame.has_end_val,
-                        end_val: top_frame.end_val,
-                        height: top_frame.height,
-                        is_unreachable: true
-                    };
-                    StackCheckerState {
-                        status: VALIDATE_OK,
-                        val_depth: top_frame.height,
-                        ctrl_depth: state.ctrl_depth
-                    }
+    let outcome: StackCheckerState = match
+    state.status != VALIDATE_OK {
+        true ->
+        state, false -> match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
+            true -> StackCheckerState {
+                status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
+                val_depth: state.val_depth,
+                ctrl_depth: state.ctrl_depth
+            }, false -> {
+                let top_index: u64 = state.ctrl_depth - 1u64;
+                let top_frame: ControlFrame = ctrl_stack[top_index];
+                ctrl_stack[top_index] = ControlFrame {
+                    kind: top_frame.kind,
+                    has_start_val: top_frame.has_start_val,
+                    start_val: top_frame.start_val,
+                    has_end_val: top_frame.has_end_val,
+                    end_val: top_frame.end_val,
+                    height: top_frame.height,
+                    is_unreachable: true
+                };
+                StackCheckerState {
+                    status: VALIDATE_OK,
+                    val_depth: top_frame.height,
+                    ctrl_depth: state.ctrl_depth
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -558,45 +562,44 @@ public machine stack_push_frame(
     has_end_val: bool8,
     end_val: u8
 ) -> StackCheckerState {
-    let outcome: StackCheckerState = match state.status != VALIDATE_OK {
-        true -> state,
-        false ->
-            match kind > CTRL_KIND_ELSE {
-                true -> StackCheckerState {
-                        status: VALIDATE_ERR_INVALID_CONTROL_KIND,
+    let outcome: StackCheckerState = match
+    state.status != VALIDATE_OK {
+        true ->
+        state, false -> match kind > CTRL_KIND_ELSE {
+            true -> StackCheckerState {
+                status: VALIDATE_ERR_INVALID_CONTROL_KIND,
+                val_depth: state.val_depth,
+                ctrl_depth: state.ctrl_depth
+            }, false -> match
+            state.ctrl_depth < ctrl_stack.length {
+                false -> StackCheckerState {
+                    status: VALIDATE_ERR_STACK_OVERFLOW,
+                    val_depth: state.val_depth,
+                    ctrl_depth: state.ctrl_depth
+                }, true -> {
+                    ctrl_stack[state.ctrl_depth] = ControlFrame {
+                        kind: kind,
+                        has_start_val: has_start_val,
+                        start_val: start_val,
+                        has_end_val: has_end_val,
+                        end_val: end_val,
+                        height: state.val_depth,
+                        is_unreachable: false
+                    };
+                    let pushed_state: StackCheckerState = StackCheckerState {
+                        status: VALIDATE_OK,
                         val_depth: state.val_depth,
-                        ctrl_depth: state.ctrl_depth
-                    },
-                false ->
-                    match state.ctrl_depth < ctrl_stack.length {
-                        false -> StackCheckerState {
-                                status: VALIDATE_ERR_STACK_OVERFLOW,
-                                val_depth: state.val_depth,
-                                ctrl_depth: state.ctrl_depth
-                            },
-                        true -> {
-                            ctrl_stack[state.ctrl_depth] = ControlFrame {
-                                kind: kind,
-                                has_start_val: has_start_val,
-                                start_val: start_val,
-                                has_end_val: has_end_val,
-                                end_val: end_val,
-                                height: state.val_depth,
-                                is_unreachable: false
-                            };
-                            let pushed_state: StackCheckerState = StackCheckerState {
-                                status: VALIDATE_OK,
-                                val_depth: state.val_depth,
-                                ctrl_depth: state.ctrl_depth + 1u64
-                            };
-                            match has_start_val {
-                                true -> stack_push_val(val_stack, pushed_state, start_val),
-                                false -> pushed_state
-                            }
-                        }
+                        ctrl_depth: state.ctrl_depth + 1u64
+                    };
+                    match has_start_val {
+                        true -> stack_push_val(val_stack, pushed_state, start_val),
+                        false -> pushed_state
                     }
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -614,59 +617,59 @@ public machine stack_pop_frame(
         height: 0u64,
         is_unreachable: false
     };
-    let outcome: PopFrameResult = match state.status != VALIDATE_OK {
-        true -> PopFrameResult { status: state.status, frame: empty_frame, next_state: state },
-        false ->
-            match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
-                true ->
-                    PopFrameResult {
+    let outcome: PopFrameResult = match
+    state.status != VALIDATE_OK {
+        true -> PopFrameResult { status: state.status, frame: empty_frame, next_state: state }, false -> match (state.ctrl_depth == 0u64) || (state.ctrl_depth > ctrl_stack.length) {
+            true ->
+                PopFrameResult {
+                    status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
+                    frame: empty_frame,
+                    next_state: StackCheckerState {
                         status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
-                        frame: empty_frame,
-                        next_state: StackCheckerState {
-                            status: VALIDATE_ERR_EMPTY_CONTROL_STACK,
-                            val_depth: state.val_depth,
-                            ctrl_depth: state.ctrl_depth
-                        }
-                    },
-                false -> {
-                    let top_frame: ControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
-                    let after_end: StackCheckerState = match top_frame.has_end_val {
-                        true -> stack_pop_expect(val_stack, ctrl_stack, state, top_frame.end_val),
-                        false -> state
-                    };
-                    match after_end.status != VALIDATE_OK {
-                        true -> PopFrameResult {
-                                status: after_end.status,
-                                frame: top_frame,
-                                next_state: after_end
-                            },
-                        false ->
-                            match after_end.val_depth != top_frame.height {
-                                true ->
-                                    PopFrameResult {
-                                        status: VALIDATE_ERR_STACK_HEIGHT_MISMATCH,
-                                        frame: top_frame,
-                                        next_state: StackCheckerState {
-                                            status: VALIDATE_ERR_STACK_HEIGHT_MISMATCH,
-                                            val_depth: after_end.val_depth,
-                                            ctrl_depth: after_end.ctrl_depth
-                                        }
-                                    },
-                                false ->
-                                    PopFrameResult {
-                                        status: VALIDATE_OK,
-                                        frame: top_frame,
-                                        next_state: StackCheckerState {
-                                            status: VALIDATE_OK,
-                                            val_depth: after_end.val_depth,
-                                            ctrl_depth: state.ctrl_depth - 1u64
-                                        }
-                                    }
-                            }
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth
                     }
+                },
+            false -> {
+                let top_frame: ControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
+                let after_end: StackCheckerState = match top_frame.has_end_val {
+                    true -> stack_pop_expect(val_stack, ctrl_stack, state, top_frame.end_val),
+                    false -> state
+                };
+                match after_end.status != VALIDATE_OK {
+                    true -> PopFrameResult {
+                            status: after_end.status,
+                            frame: top_frame,
+                            next_state: after_end
+                        },
+                    false ->
+                        match after_end.val_depth != top_frame.height {
+                            true ->
+                                PopFrameResult {
+                                    status: VALIDATE_ERR_STACK_HEIGHT_MISMATCH,
+                                    frame: top_frame,
+                                    next_state: StackCheckerState {
+                                        status: VALIDATE_ERR_STACK_HEIGHT_MISMATCH,
+                                        val_depth: after_end.val_depth,
+                                        ctrl_depth: after_end.ctrl_depth
+                                    }
+                                },
+                            false ->
+                                PopFrameResult {
+                                    status: VALIDATE_OK,
+                                    frame: top_frame,
+                                    next_state: StackCheckerState {
+                                        status: VALIDATE_OK,
+                                        val_depth: after_end.val_depth,
+                                        ctrl_depth: state.ctrl_depth - 1u64
+                                    }
+                                }
+                        }
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -675,27 +678,27 @@ public machine stack_step_else(
     ctrl_stack: @mutable [ControlFrame],
     state: StackCheckerState
 ) -> StackCheckerState {
-    let pop_res: PopFrameResult = stack_pop_frame(@val_stack[..], @ctrl_stack[..], state);
-    let outcome: StackCheckerState = match pop_res.status != VALIDATE_OK {
-        true -> pop_res.next_state,
+    let pop_result: PopFrameResult = stack_pop_frame(@val_stack[..], @ctrl_stack[..], state);
+    let outcome: StackCheckerState = match pop_result.status != VALIDATE_OK {
+        true -> pop_result.next_state,
         false ->
-            match pop_res.frame.kind != CTRL_KIND_IF {
+            match pop_result.frame.kind != CTRL_KIND_IF {
                 true ->
                     StackCheckerState {
                         status: VALIDATE_ERR_UNEXPECTED_ELSE,
-                        val_depth: pop_res.next_state.val_depth,
-                        ctrl_depth: pop_res.next_state.ctrl_depth
+                        val_depth: pop_result.next_state.val_depth,
+                        ctrl_depth: pop_result.next_state.ctrl_depth
                     },
                 false ->
                     stack_push_frame(
                         val_stack,
                         ctrl_stack,
-                        pop_res.next_state,
+                        pop_result.next_state,
                         CTRL_KIND_ELSE,
-                        pop_res.frame.has_start_val,
-                        pop_res.frame.start_val,
-                        pop_res.frame.has_end_val,
-                        pop_res.frame.end_val
+                        pop_result.frame.has_start_val,
+                        pop_result.frame.start_val,
+                        pop_result.frame.has_end_val,
+                        pop_result.frame.end_val
                     )
             }
     };
@@ -707,22 +710,22 @@ public machine stack_step_end(
     ctrl_stack: @[ControlFrame],
     state: StackCheckerState
 ) -> StackCheckerState {
-    let pop_res: PopFrameResult = stack_pop_frame(@val_stack[..], ctrl_stack, state);
-    let outcome: StackCheckerState = match pop_res.status != VALIDATE_OK {
-        true -> pop_res.next_state,
+    let pop_result: PopFrameResult = stack_pop_frame(@val_stack[..], ctrl_stack, state);
+    let outcome: StackCheckerState = match pop_result.status != VALIDATE_OK {
+        true -> pop_result.next_state,
         false -> {
-            let types_equal: bool8 = (pop_res.frame.has_start_val == pop_res.frame.has_end_val) && (!pop_res.frame.has_start_val || (pop_res.frame.start_val == pop_res.frame.end_val));
-            match (pop_res.frame.kind == CTRL_KIND_IF) && !types_equal {
+            let types_equal: bool8 = (pop_result.frame.has_start_val == pop_result.frame.has_end_val) && (!pop_result.frame.has_start_val || (pop_result.frame.start_val == pop_result.frame.end_val));
+            match (pop_result.frame.kind == CTRL_KIND_IF) && !types_equal {
                 true ->
                     StackCheckerState {
                         status: VALIDATE_ERR_IF_WITHOUT_ELSE,
-                        val_depth: pop_res.next_state.val_depth,
-                        ctrl_depth: pop_res.next_state.ctrl_depth
+                        val_depth: pop_result.next_state.val_depth,
+                        ctrl_depth: pop_result.next_state.ctrl_depth
                     },
                 false ->
-                    match pop_res.frame.has_end_val {
-                        true -> stack_push_val(val_stack, pop_res.next_state, pop_res.frame.end_val),
-                        false -> pop_res.next_state
+                    match pop_result.frame.has_end_val {
+                        true -> stack_push_val(val_stack, pop_result.next_state, pop_result.frame.end_val),
+                        false -> pop_result.next_state
                     }
             }
         }
@@ -738,7 +741,7 @@ public machine stack_step_branch_table(
     state: StackCheckerState,
     count: u32
 ) -> StackCheckerState {
-    let popped: StackCheckerState = stack_pop_expect(@values[..], @frames[..], state, |am|::VALTYPE_I32);
+    let popped: StackCheckerState = stack_pop_expect(@values[..], @frames[..], state, |atomics_and_memory64|::VALTYPE_I32);
     let depth: u64 = popped.ctrl_depth;
     let length: u64 = count as u64;
     let outcome: StackCheckerState = match {
@@ -800,42 +803,43 @@ public machine stack_step_branch(
     depth: u32,
     is_conditional: bool8
 ) -> StackCheckerState {
-    let after_cond: StackCheckerState = match is_conditional {
-        true -> stack_pop_expect(@val_stack[..], @ctrl_stack[..], state, |am|::VALTYPE_I32),
+    let after_condition: StackCheckerState = match is_conditional {
+        true -> stack_pop_expect(@val_stack[..], @ctrl_stack[..], state, |atomics_and_memory64|::VALTYPE_I32),
         false -> state
     };
-    let outcome: StackCheckerState = match after_cond.status != VALIDATE_OK {
-        true -> after_cond,
+    let outcome: StackCheckerState = match after_condition.status != VALIDATE_OK {
+        true -> after_condition,
         false -> {
             let depth_u64: u64 = depth as u64;
-            match (depth_u64 >= after_cond.ctrl_depth) || (after_cond.ctrl_depth > ctrl_stack.length) {
-                true -> StackCheckerState {
+            match (depth_u64 >= after_condition.ctrl_depth) || (after_condition.ctrl_depth > ctrl_stack.length) {
+                true ->
+                    StackCheckerState {
                         status: VALIDATE_ERR_BAD_BRANCH_DEPTH,
-                        val_depth: after_cond.val_depth,
-                        ctrl_depth: after_cond.ctrl_depth
+                        val_depth: after_condition.val_depth,
+                        ctrl_depth: after_condition.ctrl_depth
                     },
                 false -> {
-                    let target_index: u64 = (after_cond.ctrl_depth - 1u64) - depth_u64;
+                    let target_index: u64 = (after_condition.ctrl_depth - 1u64) - depth_u64;
                     let target_frame: ControlFrame = ctrl_stack[target_index];
-                    let has_label_val: bool8 = match target_frame.kind == CTRL_KIND_LOOP {
+                    let has_label_value: bool8 = match target_frame.kind == CTRL_KIND_LOOP {
                         true -> target_frame.has_start_val,
                         false -> target_frame.has_end_val
                     };
-                    let label_val: u8 = match target_frame.kind == CTRL_KIND_LOOP {
+                    let label_value: u8 = match target_frame.kind == CTRL_KIND_LOOP {
                         true -> target_frame.start_val,
                         false -> target_frame.end_val
                     };
-                    let after_label: StackCheckerState = match has_label_val {
-                        true -> stack_pop_expect(@val_stack[..], @ctrl_stack[..], after_cond, label_val),
-                        false -> after_cond
+                    let after_label: StackCheckerState = match has_label_value {
+                        true -> stack_pop_expect(@val_stack[..], @ctrl_stack[..], after_condition, label_value),
+                        false -> after_condition
                     };
                     match after_label.status != VALIDATE_OK {
                         true -> after_label,
                         false ->
                             match is_conditional {
                                 true ->
-                                    match has_label_val {
-                                        true -> stack_push_val(val_stack, after_label, label_val),
+                                    match has_label_value {
+                                        true -> stack_push_val(val_stack, after_label, label_value),
                                         false -> after_label
                                     },
                                 false -> stack_mark_unreachable(ctrl_stack, after_label)

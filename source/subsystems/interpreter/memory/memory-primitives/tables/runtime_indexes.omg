@@ -501,20 +501,20 @@ public machine select_runtime_projection_slices(
 
 machine copy_operands_slice_loop(
     source_operands: @[OperationOperand],
-    out_operands: @mutable [OperationOperand],
+    output_operands: @mutable [OperationOperand],
     operand_count: u64,
     operand_index: u64
 )
     requires operand_count <= source_operands.length
-    requires operand_count <= out_operands.length
+    requires operand_count <= output_operands.length
     requires operand_index <= operand_count
     terminates by operand_count - operand_index
 {
     match operand_index == operand_count {
         true -> {},
         false -> {
-            out_operands[operand_index] = source_operands[operand_index];
-            copy_operands_slice_loop(source_operands, out_operands, operand_count, operand_index + 1u64)
+            output_operands[operand_index] = source_operands[operand_index];
+            copy_operands_slice_loop(source_operands, output_operands, operand_count, operand_index + 1u64)
         }
     };
 }
@@ -527,7 +527,7 @@ machine select_operation_operands_slice_loop(
     active_cases: @[RuntimeActiveCaseRow],
     active_case_count: u64,
     source_operands: @[OperationOperand],
-    out_operands: @mutable [OperationOperand],
+    output_operands: @mutable [OperationOperand],
     operand_count: u64,
     operand_index: u64,
     any_owned: bool8,
@@ -537,7 +537,7 @@ machine select_operation_operands_slice_loop(
     requires shape_count <= shapes.length
     requires active_case_count <= active_cases.length
     requires operand_count <= source_operands.length
-    requires operand_count <= out_operands.length
+    requires operand_count <= output_operands.length
     requires operand_index <= operand_count
     terminates by operand_count - operand_index
 {
@@ -574,7 +574,7 @@ machine select_operation_operands_slice_loop(
                         operand_count: operand_index
                     },
                 false -> {
-                    out_operands[operand_index] = operand_outcome.operand;
+                    output_operands[operand_index] = operand_outcome.operand;
                     select_operation_operands_slice_loop(
                         scalars,
                         scalar_count,
@@ -583,7 +583,7 @@ machine select_operation_operands_slice_loop(
                         active_cases,
                         active_case_count,
                         source_operands,
-                        out_operands,
+                        output_operands,
                         operand_count,
                         operand_index + 1u64,
                         any_owned || operand_outcome.was_owned,

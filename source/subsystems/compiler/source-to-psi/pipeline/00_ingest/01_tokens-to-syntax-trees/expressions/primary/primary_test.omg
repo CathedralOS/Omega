@@ -14,7 +14,8 @@ public trait Stage01PrimaryExpressionsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine assert_true(
 
 public machine test_fixed_array_and_lifetime_reference_lookahead()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // `[u8; 4]` -> fixed array type
     let simple_array_type: [u8; 5] = [
         |delimiters|::LEFT_BRACKET,
@@ -97,26 +99,27 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
     ];
     assert_true(!|primary|::starts_fixed_array_type(@closed[..], 0u64));
 
-    let lifetime_ref: [u8; 4] = [
+    let lifetime_reference: [u8; 4] = [
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AT),
         |tokens|::KIND_WHITESPACE,
         |tokens|::KIND_COMMENT_BLOCK,
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_APOSTROPHE)
     ];
-    let plain_ref: [u8; 2] = [
+    let plain_reference: [u8; 2] = [
         |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AT),
         |tokens|::KIND_IDENTIFIER
     ];
-    assert_true(|primary|::starts_lifetime_reference_type(@lifetime_ref[..], 0u64));
-    assert_true(!|primary|::starts_lifetime_reference_type(@lifetime_ref[..3u64], 0u64));
-    assert_true(!|primary|::starts_lifetime_reference_type(@plain_ref[..], 0u64));
-    assert_true(|primary|::classify_primary_head(@lifetime_ref[..], true, false) == |primary|::PRIMARY_DISPATCH_LIFETIME_REF_TYPE);
-    assert_true(|primary|::classify_primary_head(@lifetime_ref[..], false, false) == |primary|::PRIMARY_DISPATCH_ERR);
+    assert_true(|primary|::starts_lifetime_reference_type(@lifetime_reference[..], 0u64));
+    assert_true(!|primary|::starts_lifetime_reference_type(@lifetime_reference[..3u64], 0u64));
+    assert_true(!|primary|::starts_lifetime_reference_type(@plain_reference[..], 0u64));
+    assert_true(|primary|::classify_primary_head(@lifetime_reference[..], true, false) == |primary|::PRIMARY_DISPATCH_LIFETIME_REF_TYPE);
+    assert_true(|primary|::classify_primary_head(@lifetime_reference[..], false, false) == |primary|::PRIMARY_DISPATCH_ERR);
 }
 
 public machine test_generic_type_operand_and_proof_fact_acceptance()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|primary|::should_probe_path_application(true, true, false));
     assert_true(|primary|::should_probe_path_application(true, false, true));
     assert_true(!|primary|::should_probe_path_application(false, true, true));
@@ -138,7 +141,8 @@ public machine test_generic_type_operand_and_proof_fact_acceptance()
 
 public machine test_generic_type_operand_delimiters()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_punctuation(|punctuation|::PUNCT_ARROW, true);
     check_punctuation(|punctuation|::PUNCT_EQUAL_EQUAL, true);
     check_punctuation(|punctuation|::PUNCT_EXCLAMATION_EQUAL, true);
@@ -171,7 +175,8 @@ public machine test_generic_type_operand_delimiters()
         kind: u8,
         expected: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let remaining: [u8; 2] = [
             |tokens|::KIND_WHITESPACE,
             |tokens|::compact_encode_punctuation(kind)
@@ -182,7 +187,8 @@ public machine test_generic_type_operand_delimiters()
 
 public machine test_single_dispatch_primary()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let path: [u8; 3] = [
         |tokens|::KIND_IDENTIFIER,
         |tokens|::KIND_COMMENT_BLOCK,
@@ -211,7 +217,8 @@ public machine test_single_dispatch_primary()
         code: u8,
         expected: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let kinds: [u8; 1] = [code];
         assert_true(|primary|::classify_primary_head(@kinds[..], false, false) == expected);
     }

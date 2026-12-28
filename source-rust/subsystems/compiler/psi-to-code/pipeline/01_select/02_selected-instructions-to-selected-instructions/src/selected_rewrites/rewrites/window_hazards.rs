@@ -64,10 +64,10 @@ mod tests {
     #[test]
     fn unrostered_reach_matches_canonical_slot_and_effect_tables() {
         let op1 = OperationId::new(1).unwrap();
-        let p1 = PlaceId::new(1).unwrap();
+        let place_1 = PlaceId::new(1).unwrap();
         let place_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
             operation: op1,
-            place: p1,
+            place: place_1,
         });
         let spill_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
             register: VirtualRegisterId(0),
@@ -87,7 +87,7 @@ mod tests {
             SelectedInstructionKind::ImageAddress {
                 reference: SelectedImageAddressReference::ByteLiteral {
                     operation: op1,
-                    place: p1,
+                    place: place_1,
                 },
             },
             SelectedInstructionKind::WrappingShiftLeftI64,

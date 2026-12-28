@@ -51,13 +51,13 @@ machine partition_point_loop(
                     match half <= limit - lo {
                         false -> lo,
                         true -> {
-                            let mid: u64 = lo + half;
+                            let midpoint: u64 = lo + half;
                             let remaining: u64 = size - half;
                             match remaining >= 1u64 {
                                 false -> lo,
                                 true ->
-                                    match symbol_key_lt(rows[mid], target) {
-                                        true -> partition_point_loop(rows, mid + 1u64, remaining - 1u64, limit, target),
+                                    match symbol_key_lt(rows[midpoint], target) {
+                                        true -> partition_point_loop(rows, midpoint + 1u64, remaining - 1u64, limit, target),
                                         false -> partition_point_loop(rows, lo, half, limit, target)
                                     }
                             }

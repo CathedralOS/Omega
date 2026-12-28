@@ -3,8 +3,8 @@
 // poll_oneoff codecs, and WasmHostState handle tables.
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/{fs,mod,wasi_p1}.rs`.
 
-use wasm/wasi_preview2_codecs.omg as wp2;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use wasm/wasi_preview2_codecs.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 // WASI Preview 1 error numbers (`wasi_p1.rs`).
 public const WASI_P1_ESUCCESS: i32 = 0i32;
@@ -139,8 +139,8 @@ machine saturating_seconds_plus_nanos(
 ) -> u64
     reaches none
 {
-    let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
-    let outcome: u64 = match seconds > max_seconds_without_overflow {
+    let maximum_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
+    let outcome: u64 = match seconds > maximum_seconds_without_overflow {
         true -> U64_MAXIMUM,
         false -> {
             let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;
@@ -529,11 +529,11 @@ public machine pack_wasi_readdir_entry(
             false -> {
                 match {
                     copy_limit - byte_index >= 8u64 -> {
-                        |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                        |byte_observation|::store_u64_le(destination, byte_index, |byte_observation|::load_u64_le(source, byte_index));
                         copy_bytes(source, destination, byte_index + 8u64, copy_limit)
                     },
                     copy_limit - byte_index >= 4u64 -> {
-                        |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+                        |byte_observation|::store_u32_le(destination, byte_index, |byte_observation|::load_u32_le(source, byte_index));
                         copy_bytes(source, destination, byte_index + 4u64, copy_limit)
                     },
                     _ -> {
@@ -760,14 +760,16 @@ public machine classify_wasm_import_synchronization(
                     }
             },
         false ->
-            match operation == |wp2|::WASI_P2_OP_POLLABLE_BLOCK {
+            match operation == |wasi_preview2_codecs|::WASI_P2_OP_POLLABLE_BLOCK {
                 true -> WASM_SYNC_TIMER,
                 false -> {
-                    let is_p2_local: bool8 = operation == |wp2|::WASI_P2_OP_CABI_READ_U32 || operation == |wp2|::WASI_P2_OP_CABI_COPY_BYTES || operation == |wp2|::WASI_P2_OP_CLI_GET_STDOUT
-                        || operation == |wp2|::WASI_P2_OP_CLI_GET_STDERR || operation == |wp2|::WASI_P2_OP_CLI_GET_STDIN || operation == |wp2|::WASI_P2_OP_CLI_GET_ARGUMENTS
-                        || operation == |wp2|::WASI_P2_OP_STREAM_DROP_OUTPUT || operation == |wp2|::WASI_P2_OP_STREAM_DROP_INPUT || operation == |wp2|::WASI_P2_OP_ERROR_DROP
-                        || operation == |wp2|::WASI_P2_OP_MONOTONIC_NOW || operation == |wp2|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION || operation == |wp2|::WASI_P2_OP_WALL_NOW
-                        || operation == |wp2|::WASI_P2_OP_POLLABLE_DROP;
+                    let is_p2_local: bool8 = operation == |wasi_preview2_codecs|::WASI_P2_OP_CABI_READ_U32 || operation == |wasi_preview2_codecs|::WASI_P2_OP_CABI_COPY_BYTES
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_CLI_GET_STDOUT || operation == |wasi_preview2_codecs|::WASI_P2_OP_CLI_GET_STDERR
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_CLI_GET_STDIN || operation == |wasi_preview2_codecs|::WASI_P2_OP_CLI_GET_ARGUMENTS
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_STREAM_DROP_OUTPUT || operation == |wasi_preview2_codecs|::WASI_P2_OP_STREAM_DROP_INPUT
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_ERROR_DROP || operation == |wasi_preview2_codecs|::WASI_P2_OP_MONOTONIC_NOW
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION || operation == |wasi_preview2_codecs|::WASI_P2_OP_WALL_NOW
+                        || operation == |wasi_preview2_codecs|::WASI_P2_OP_POLLABLE_DROP;
                     match is_p2_local {
                         true -> WASM_SYNC_LOCAL,
                         false -> WASM_SYNC_DESCRIPTOR
@@ -794,8 +796,8 @@ public machine admit_wasm_import_locator(
         false -> {
             match (p1_bytes_equal(module_name, "wasi_snapshot_preview1")) {
                 true -> {
-                    let p1_op: u8 = select_wasi_preview1_operation(symbol_name);
-                    match p1_op == WASI_P1_OP_NONE {
+                    let p1_operation: u8 = select_wasi_preview1_operation(symbol_name);
+                    match p1_operation == WASI_P1_OP_NONE {
                         true -> WasmImportAdmitResult {
                                 import_kind: WASM_IMPORT_KIND_NONE,
                                 synchronization: WASM_SYNC_LOCAL,
@@ -805,14 +807,14 @@ public machine admit_wasm_import_locator(
                             WasmImportAdmitResult {
                                 matched: true,
                                 import_kind: WASM_IMPORT_KIND_WASI_P1,
-                                op: p1_op,
-                                synchronization: classify_wasm_import_synchronization(WASM_IMPORT_KIND_WASI_P1, p1_op)
+                                op: p1_operation,
+                                synchronization: classify_wasm_import_synchronization(WASM_IMPORT_KIND_WASI_P1, p1_operation)
                             }
                     }
                 },
                 false -> {
-                    let p2_op: u8 = |wp2|::select_wasi_preview2_operation(module_name, symbol_name);
-                    match p2_op == |wp2|::WASI_P2_OP_NONE {
+                    let p2_operation: u8 = |wasi_preview2_codecs|::select_wasi_preview2_operation(module_name, symbol_name);
+                    match p2_operation == |wasi_preview2_codecs|::WASI_P2_OP_NONE {
                         true -> WasmImportAdmitResult {
                                 import_kind: WASM_IMPORT_KIND_NONE,
                                 synchronization: WASM_SYNC_LOCAL,
@@ -822,8 +824,8 @@ public machine admit_wasm_import_locator(
                             WasmImportAdmitResult {
                                 matched: true,
                                 import_kind: WASM_IMPORT_KIND_WASI_P2,
-                                op: p2_op,
-                                synchronization: classify_wasm_import_synchronization(WASM_IMPORT_KIND_WASI_P2, p2_op)
+                                op: p2_operation,
+                                synchronization: classify_wasm_import_synchronization(WASM_IMPORT_KIND_WASI_P2, p2_operation)
                             }
                     }
                 }
@@ -1028,25 +1030,25 @@ data CollectSegmentsResult [copy] {
 
 machine commit_rel_path_segment(
     raw: @[u8],
-    seg_start: u64,
-    seg_end: u64,
+    segment_start: u64,
+    segment_end: u64,
     has_colon: bool8,
     segments: @mutable [PathSegmentSpan],
     count: u64
 ) -> CollectSegmentsResult
-    requires seg_start <= seg_end && seg_end <= raw.length
+    requires segment_start <= segment_end && segment_end <= raw.length
     requires count <= segments.length
 {
-    let seg_len: u64 = seg_end - seg_start;
-    let outcome: CollectSegmentsResult = match seg_len == 0u64 {
+    let segment_length: u64 = segment_end - segment_start;
+    let outcome: CollectSegmentsResult = match segment_length == 0u64 {
         true -> CollectSegmentsResult { errno: WASI_P1_ESUCCESS, count: count },
         false -> {
-            let is_dot: bool8 = match seg_len == 1u64 && seg_start < raw.length {
-                true -> raw[seg_start] == 46u8,
+            let is_dot: bool8 = match segment_length == 1u64 && segment_start < raw.length {
+                true -> raw[segment_start] == 46u8,
                 false -> false
             };
-            let is_dotdot: bool8 = match seg_len == 2u64 && seg_start < raw.length && 1u64 < raw.length - seg_start {
-                true -> raw[seg_start] == 46u8 && raw[seg_start + 1u64] == 46u8,
+            let is_dotdot: bool8 = match segment_length == 2u64 && segment_start < raw.length && 1u64 < raw.length - segment_start {
+                true -> raw[segment_start] == 46u8 && raw[segment_start + 1u64] == 46u8,
                 false -> false
             };
             match is_dot {
@@ -1065,7 +1067,7 @@ machine commit_rel_path_segment(
                                     match count >= segments.length {
                                         true -> CollectSegmentsResult { errno: WASI_P1_EINVAL, count: 0u64 },
                                         false -> {
-                                            segments[count] = PathSegmentSpan { start: seg_start, len: seg_len };
+                                            segments[count] = PathSegmentSpan { start: segment_start, len: segment_length };
                                             CollectSegmentsResult { errno: WASI_P1_ESUCCESS, count: count + 1u64 }
                                         }
                                     }
@@ -1080,31 +1082,31 @@ machine commit_rel_path_segment(
 machine collect_rel_path_segments_loop(
     raw: @[u8],
     cursor: u64,
-    in_seg: bool8,
-    seg_start: u64,
+    in_segment: bool8,
+    segment_start: u64,
     has_colon: bool8,
     segments: @mutable [PathSegmentSpan],
     count: u64
 ) -> CollectSegmentsResult
     requires cursor <= raw.length
-    requires seg_start <= cursor
+    requires segment_start <= cursor
     requires count <= segments.length
     terminates by raw.length - cursor
 {
     let outcome: CollectSegmentsResult = match (cursor >= raw.length) {
         true ->
-            match in_seg {
-                true -> commit_rel_path_segment(raw, seg_start, cursor, has_colon, segments, count),
+            match in_segment {
+                true -> commit_rel_path_segment(raw, segment_start, cursor, has_colon, segments, count),
                 false -> CollectSegmentsResult { errno: WASI_P1_ESUCCESS, count: count }
             },
         false -> {
             let byte: u8 = raw[cursor];
             match (byte == 47u8) {
                 true -> {
-                    match (in_seg) {
+                    match (in_segment) {
                         false -> collect_rel_path_segments_loop(raw, cursor + 1u64, false, cursor + 1u64, false, segments, count),
                         true -> {
-                            let committed: CollectSegmentsResult = commit_rel_path_segment(raw, seg_start, cursor, has_colon, segments, count);
+                            let committed: CollectSegmentsResult = commit_rel_path_segment(raw, segment_start, cursor, has_colon, segments, count);
                             match (committed.errno != WASI_P1_ESUCCESS) {
                                 true -> committed,
                                 false ->
@@ -1118,11 +1120,11 @@ machine collect_rel_path_segments_loop(
                 },
                 false -> {
                     let is_colon: bool8 = byte == 58u8;
-                    let next_start: u64 = match in_seg {
-                        true -> seg_start,
+                    let next_start: u64 = match in_segment {
+                        true -> segment_start,
                         false -> cursor
                     };
-                    let next_colon: bool8 = match in_seg {
+                    let next_colon: bool8 = match in_segment {
                         true -> has_colon || is_colon,
                         false -> is_colon
                     };
@@ -1136,22 +1138,22 @@ machine collect_rel_path_segments_loop(
 
 machine copy_segment_bytes_loop(
     source: @[u8],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [u8],
-    dst_start: u64,
+    destination_start: u64,
     byte_length: u64,
     index: u64
 )
     requires index <= byte_length
-    requires src_start <= source.length && byte_length <= source.length - src_start
-    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires source_start <= source.length && byte_length <= source.length - source_start
+    requires destination_start <= destination.length && byte_length <= destination.length - destination_start
     terminates by byte_length - index
 {
     match (index >= byte_length) {
         true -> {},
         false -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_segment_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_segment_bytes_loop(source, source_start, destination, destination_start, byte_length, index + 1u64)
         }
     };
 }
@@ -1161,30 +1163,30 @@ machine emit_normalized_segments_loop(
     segments: @[PathSegmentSpan],
     count: u64,
     index: u64,
-    out_buf: @mutable [u8],
-    out_pos: u64
+    output_buffer: @mutable [u8],
+    output_position: u64
 ) -> WasiPathNormalizeResult
     requires count <= segments.length
     requires index <= count
-    requires out_pos <= out_buf.length
+    requires output_position <= output_buffer.length
     terminates by count - index
 {
     let outcome: WasiPathNormalizeResult = match (index >= count) {
-        true -> WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: out_pos },
+        true -> WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: output_position },
         false -> {
-            let seg: PathSegmentSpan = segments[index];
-            let seg_start: u64 = seg.start;
-            let seg_len: u64 = seg.len;
-            match (out_pos >= out_buf.length || seg_start > raw.length || seg_len > raw.length - seg_start) {
+            let segment: PathSegmentSpan = segments[index];
+            let segment_start: u64 = segment.start;
+            let segment_length: u64 = segment.len;
+            match (output_position >= output_buffer.length || segment_start > raw.length || segment_length > raw.length - segment_start) {
                 true -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
                 false -> {
-                    out_buf[out_pos] = 47u8;
-                    let after_slash: u64 = out_pos + 1u64;
-                    match seg_len <= U64_MAXIMUM - after_slash && seg_len <= out_buf.length - after_slash {
+                    output_buffer[output_position] = 47u8;
+                    let after_slash: u64 = output_position + 1u64;
+                    match segment_length <= U64_MAXIMUM - after_slash && segment_length <= output_buffer.length - after_slash {
                         false -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
                         true -> {
-                            copy_segment_bytes_loop(raw, seg_start, out_buf, after_slash, seg_len, 0u64);
-                            emit_normalized_segments_loop(raw, segments, count, index + 1u64, out_buf, after_slash + seg_len)
+                            copy_segment_bytes_loop(raw, segment_start, output_buffer, after_slash, segment_length, 0u64);
+                            emit_normalized_segments_loop(raw, segments, count, index + 1u64, output_buffer, after_slash + segment_length)
                         }
                     }
                 }

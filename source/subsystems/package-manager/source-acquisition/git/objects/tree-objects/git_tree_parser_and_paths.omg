@@ -65,23 +65,23 @@ machine is_forbidden_win_char(
 }
 
 machine is_dot_git_slice(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match (seg.length == 4u64) {
-        true -> seg[0u64] == 46u8 && to_upper(seg[1u64]) == 71u8 && to_upper(seg[2u64]) == 73u8 && to_upper(seg[3u64]) == 84u8,
+    let outcome: bool8 = match (segment.length == 4u64) {
+        true -> segment[0u64] == 46u8 && to_upper(segment[1u64]) == 71u8 && to_upper(segment[2u64]) == 73u8 && to_upper(segment[3u64]) == 84u8,
         false -> false
     };
     outcome
 }
 
 public machine is_dot_gitmodules_slice(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match (seg.length == 11u64) {
+    let outcome: bool8 = match (segment.length == 11u64) {
         true ->
-            seg[0u64] == 46u8 && to_upper(seg[1u64]) == 71u8 && to_upper(seg[2u64]) == 73u8 && to_upper(seg[3u64]) == 84u8 && to_upper(seg[4u64]) == 77u8
-                && to_upper(seg[5u64]) == 79u8 && to_upper(seg[6u64]) == 68u8 && to_upper(seg[7u64]) == 85u8 && to_upper(seg[8u64]) == 76u8 && to_upper(seg[9u64]) == 69u8
-                && to_upper(seg[10u64]) == 83u8,
+            segment[0u64] == 46u8 && to_upper(segment[1u64]) == 71u8 && to_upper(segment[2u64]) == 73u8 && to_upper(segment[3u64]) == 84u8 && to_upper(segment[4u64]) == 77u8
+                && to_upper(segment[5u64]) == 79u8 && to_upper(segment[6u64]) == 68u8 && to_upper(segment[7u64]) == 85u8 && to_upper(segment[8u64]) == 76u8
+                && to_upper(segment[9u64]) == 69u8 && to_upper(segment[10u64]) == 83u8,
         false -> false
     };
     outcome
@@ -102,9 +102,9 @@ machine has_dot_gitmodules_component_loop(
             match (is_dot_gitmodules_slice(seg)) {
                 true -> true,
                 false -> {
-                    let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
-                    match (source.length - next_cur < source.length - cursor) {
-                        true -> has_dot_gitmodules_component_loop(source, next_cur),
+                    let next_current: u64 = advance_cursor_slice(seg_end, source.length);
+                    match (source.length - next_current < source.length - cursor) {
+                        true -> has_dot_gitmodules_component_loop(source, next_current),
                         false -> false
                     }
                 }
@@ -388,9 +388,9 @@ machine validate_git_path_slice_loop(
                                             match (components == 18446744073709551615u64) {
                                                 true -> ERR_TOO_DEEP,
                                                 false -> {
-                                                    let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
-                                                    match (source.length - next_cur < source.length - cursor) {
-                                                        true -> validate_git_path_slice_loop(source, next_cur, components + 1u64, max_depth),
+                                                    let next_current: u64 = advance_cursor_slice(seg_end, source.length);
+                                                    match (source.length - next_current < source.length - cursor) {
+                                                        true -> validate_git_path_slice_loop(source, next_current, components + 1u64, max_depth),
                                                         false -> ERR_TRAVERSAL_COMPONENT
                                                     }
                                                 }
@@ -464,18 +464,18 @@ machine validate_symlink_slice_loop(
         false -> {
             let seg_end: u64 = find_slash_slice_loop(source, cursor);
             let seg: @[u8] = @source[cursor..seg_end];
-            let next_cur: u64 = advance_cursor_slice(seg_end, source.length);
-            match (source.length - next_cur < source.length - cursor) {
+            let next_current: u64 = advance_cursor_slice(seg_end, source.length);
+            match (source.length - next_current < source.length - cursor) {
                 false -> GIT_OK,
                 true -> {
                     match (seg.length == 0u64 || (seg.length == 1u64 && seg[0u64] == 46u8)) {
-                        true -> validate_symlink_slice_loop(source, next_cur, depth),
+                        true -> validate_symlink_slice_loop(source, next_current, depth),
                         false -> {
                             match (seg.length == 2u64 && seg[0u64] == 46u8 && seg[1u64] == 46u8) {
                                 true -> {
                                     match (depth == 0u64) {
                                         true -> ERR_SYMLINK_ESCAPE,
-                                        false -> validate_symlink_slice_loop(source, next_cur, depth - 1u64)
+                                        false -> validate_symlink_slice_loop(source, next_current, depth - 1u64)
                                     }
                                 },
                                 false -> {
@@ -488,7 +488,7 @@ machine validate_symlink_slice_loop(
                                                 false -> {
                                                     match (depth == 18446744073709551615u64) {
                                                         true -> ERR_TOO_DEEP,
-                                                        false -> validate_symlink_slice_loop(source, next_cur, depth + 1u64)
+                                                        false -> validate_symlink_slice_loop(source, next_current, depth + 1u64)
                                                     }
                                                 }
                                             }
@@ -717,11 +717,11 @@ machine unique_path_slice_probe_contains(
         true -> false,
         false -> {
             let remaining: u64 = slots.length - start_slot;
-            let slot_pos: u64 = match probe < remaining {
+            let slot_position: u64 = match probe < remaining {
                 true -> start_slot + probe,
                 false -> probe - remaining
             };
-            let encoded: u64 = slots[slot_pos];
+            let encoded: u64 = slots[slot_position];
             match encoded == 0u64 {
                 true -> false,
                 false -> {
@@ -784,13 +784,13 @@ machine unique_path_slice_place_slot(
         true -> false,
         false -> {
             let remaining: u64 = slots.length - start_slot;
-            let slot_pos: u64 = match probe < remaining {
+            let slot_position: u64 = match probe < remaining {
                 true -> start_slot + probe,
                 false -> probe - remaining
             };
-            match slots[slot_pos] == 0u64 {
+            match slots[slot_position] == 0u64 {
                 true -> {
-                    slots[slot_pos] = entry_index + 1u64;
+                    slots[slot_position] = entry_index + 1u64;
                     true
                 },
                 false -> unique_path_slice_place_slot(slots, entry_index, start_slot, probe + 1u64)
@@ -900,7 +900,7 @@ machine check_next_span_sorted(
     rows: @[GitEntrySpanRow],
     index: u64,
     sorted: bool8,
-    cur_path: @[u8]
+    current_path: @[u8]
 ) -> bool8
     requires index < rows.length
 {
@@ -910,11 +910,11 @@ machine check_next_span_sorted(
             match (!sorted) {
                 true -> false,
                 false -> {
-                    let prev: GitEntrySpanRow = rows[index - 1u64];
-                    let po: u64 = prev.path_offset;
-                    let pl: u64 = prev.path_len;
+                    let previous_git_entry_span_row: GitEntrySpanRow = rows[index - 1u64];
+                    let po: u64 = previous_git_entry_span_row.path_offset;
+                    let pl: u64 = previous_git_entry_span_row.path_len;
                     match (po <= path_pool.length && pl <= path_pool.length - po && po <= 18446744073709551615u64 - pl) {
-                        true -> cmp_git_path_slice(@path_pool[po..po + pl], cur_path) == 0u64,
+                        true -> cmp_git_path_slice(@path_pool[po..po + pl], current_path) == 0u64,
                         false -> false
                     }
                 }
@@ -992,8 +992,8 @@ machine ingest_entries_span_loop(
                                         empty_arc_allocs: 0u64
                                     },
                                 true -> {
-                                    let cur_path: @[u8] = @path_pool[ro..ro + rl];
-                                    let perr: u64 = validate_git_path_slice(cur_path, max_depth);
+                                    let current_path: @[u8] = @path_pool[ro..ro + rl];
+                                    let perr: u64 = validate_git_path_slice(current_path, max_depth);
                                     match (perr != GIT_OK) {
                                         true ->
                                             TreeIngestResult {
@@ -1006,7 +1006,7 @@ machine ingest_entries_span_loop(
                                                 empty_arc_allocs: 0u64
                                             },
                                         false -> {
-                                            match (whole_tree && has_dot_gitmodules_component_slice(cur_path)) {
+                                            match (whole_tree && has_dot_gitmodules_component_slice(current_path)) {
                                                 true ->
                                                     TreeIngestResult {
                                                         err: ERR_SUBMODULE_UNSUPPORTED,
@@ -1023,7 +1023,7 @@ machine ingest_entries_span_loop(
                                                         @unique_entries[..],
                                                         @unique_slots[..],
                                                         path_pool,
-                                                        cur_path
+                                                        current_path
                                                     );
                                                     match (is_dup) {
                                                         true ->
@@ -1087,7 +1087,7 @@ machine ingest_entries_span_loop(
                                                                                         rows,
                                                                                         index,
                                                                                         sorted,
-                                                                                        cur_path
+                                                                                        current_path
                                                                                     );
                                                                                     ingest_entries_span_loop(
                                                                                         path_pool,

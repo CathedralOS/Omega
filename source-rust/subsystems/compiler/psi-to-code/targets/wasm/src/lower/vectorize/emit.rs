@@ -212,7 +212,7 @@ impl CountedLoop {
         mut self,
         schedule: Schedule,
         context: &mut impl SimdScratchAlloc,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let elem_index = context.alloc_local(ValType::I32);
         let elem_limit = context.alloc_local(ValType::I32);
@@ -223,21 +223,21 @@ impl CountedLoop {
         let packed = narrow.then(|| context.alloc_local(ValType::V128));
         // Check the full unsigned range before wrapping any i64 to an index.
         // An inverted range must not underflow into a large vector trip count.
-        out.push(Block(BlockType::Empty));
+        output_instructions.push(Block(BlockType::Empty));
         if matches!(self.bound, Uniform::Local(..)) {
-            self.bound.push_u64(out);
-            out.extend([I64Const(schedule.capacity as i64), I64GtU, BrIf(0)]);
+            self.bound.push_u64(output_instructions);
+            output_instructions.extend([I64Const(schedule.capacity as i64), I64GtU, BrIf(0)]);
         }
         let induction = Uniform::Local(self.index, self.index_type);
-        induction.push_u64(out);
-        self.bound.push_u64(out);
-        out.extend([I64GeU, BrIf(0)]);
+        induction.push_u64(output_instructions);
+        self.bound.push_u64(output_instructions);
+        output_instructions.extend([I64GeU, BrIf(0)]);
         // Every admitted array fits the wasm32 address space. Track the shared
         // element index and derive scaled byte offsets once per vector group.
-        induction.push_i32(out);
-        out.push(LocalSet(elem_index));
-        self.bound.push_i32(out);
-        out.extend([
+        induction.push_i32(output_instructions);
+        output_instructions.push(LocalSet(elem_index));
+        self.bound.push_i32(output_instructions);
+        output_instructions.extend([
             LocalTee(elem_limit),
             LocalGet(elem_index),
             I32Sub,
@@ -249,7 +249,7 @@ impl CountedLoop {
         // A foreign caller can supply raw wasm32 pointers. Never replace
         // partial scalar effects before a fault or reorder aliased accesses.
         let memory_bytes = context.alloc_local(ValType::I64);
-        out.extend([
+        output_instructions.extend([
             MemorySize(0),
             I64ExtendI32U,
             I64Const(16),
@@ -257,34 +257,35 @@ impl CountedLoop {
             LocalSet(memory_bytes),
         ]);
         if let LoopTarget::Map { output } = self.target {
-            output.guard_memory(memory_bytes, out);
+            output.guard_memory(memory_bytes, output_instructions);
         }
         for node in &mut self.expression.nodes {
             if let Node::Load { array, offset, .. } = node {
-                array.guard_memory(memory_bytes, out);
+                array.guard_memory(memory_bytes, output_instructions);
                 if let LoopTarget::Map { output } = self.target
                     && array.base != output.base
                 {
-                    array.address64(array.end(), out);
-                    output.address64(output.offset, out);
-                    out.push(I64GtU);
-                    output.address64(output.end(), out);
-                    array.address64(array.offset, out);
-                    out.extend([I64GtU, I32And, BrIf(0)]);
+                    array.address64(array.end(), output_instructions);
+                    output.address64(output.offset, output_instructions);
+                    output_instructions.push(I64GtU);
+                    output.address64(output.end(), output_instructions);
+                    array.address64(array.offset, output_instructions);
+                    output_instructions.extend([I64GtU, I32And, BrIf(0)]);
                 }
                 if let Some(offset) = *offset {
                     // Compare against count - end before reducing an offset
                     // to wasm32. The capacity guard already proved end <= count.
-                    offset.push_u64(out);
-                    out.push(I64Const(array.count as i64));
-                    self.bound.push_u64(out);
-                    out.extend([I64Sub, I64GtU, BrIf(0), LocalGet(array.base)]);
-                    offset.push_i32(out);
+                    offset.push_u64(output_instructions);
+                    output_instructions.push(I64Const(array.count as i64));
+                    self.bound.push_u64(output_instructions);
+                    output_instructions.extend([I64Sub, I64GtU, BrIf(0), LocalGet(array.base)]);
+                    offset.push_i32(output_instructions);
                     array.base = context.alloc_local(ValType::I32);
                     if array.stride > 1 {
-                        out.extend([I32Const(array.stride.trailing_zeros() as i32), I32Shl]);
+                        output_instructions
+                            .extend([I32Const(array.stride.trailing_zeros() as i32), I32Shl]);
                     }
-                    out.extend([I32Add, LocalSet(array.base)]);
+                    output_instructions.extend([I32Add, LocalSet(array.base)]);
                 }
             }
         }
@@ -301,13 +302,13 @@ impl CountedLoop {
         };
         for source in &schedule.broadcasts {
             if self.expression.is_float {
-                source.push_f32(out);
+                source.push_f32(output_instructions);
             } else {
-                source.push_i32(out);
+                source.push_i32(output_instructions);
             }
             let local = context.alloc_local(ValType::V128);
             splat_locals.push(local);
-            out.extend([simd_op(splat), LocalSet(local)]);
+            output_instructions.extend([simd_op(splat), LocalSet(local)]);
         }
 
         let pair_locals: Vec<Option<u32>> = if schedule.width > 1 && schedule.has_widening_load {
@@ -344,7 +345,7 @@ impl CountedLoop {
             let mut vecs = Vec::with_capacity(schedule.width as usize);
             for _ in 0..schedule.width {
                 let local = context.alloc_local(ValType::V128);
-                out.extend([v128_const([0; 16]), LocalSet(local)]);
+                output_instructions.extend([v128_const([0; 16]), LocalSet(local)]);
                 vecs.push(local);
             }
             vecs
@@ -376,17 +377,17 @@ impl CountedLoop {
             acc_vecs,
         };
         if group.schedule.width > 1 {
-            group.emit(group.schedule.width, out);
+            group.emit(group.schedule.width, output_instructions);
             if matches!(self.target, LoopTarget::Reduction { .. }) {
-                group.fold_accumulators(out);
+                group.fold_accumulators(output_instructions);
             }
         }
-        group.emit(1, out);
+        group.emit(1, output_instructions);
 
         if let LoopTarget::Reduction { acc_local } = self.target {
             let acc_v = group.acc_vecs[0];
             // Horizontal sum of four i32 lanes into the scalar accumulator.
-            out.extend([
+            output_instructions.extend([
                 LocalGet(acc_v),
                 LocalGet(acc_v),
                 LocalGet(acc_v),
@@ -403,61 +404,61 @@ impl CountedLoop {
             ]);
         }
 
-        out.push(LocalGet(elem_index));
+        output_instructions.push(LocalGet(elem_index));
         if self.index_type == ValType::I64 {
-            out.push(I64ExtendI32U);
+            output_instructions.push(I64ExtendI32U);
         }
-        out.extend([LocalSet(self.index), End]);
+        output_instructions.extend([LocalSet(self.index), End]);
     }
 }
 
 impl Uniform {
-    fn push_u64(self, out: &mut Vec<Instruction>) {
+    fn push_u64(self, output_instructions: &mut Vec<Instruction>) {
         match self {
-            Self::Constant(value) => out.push(I64Const(i64::from(value as u32))),
+            Self::Constant(value) => output_instructions.push(I64Const(i64::from(value as u32))),
             Self::Local(local, ty) => {
-                out.push(LocalGet(local));
+                output_instructions.push(LocalGet(local));
                 if ty == ValType::I32 {
-                    out.push(I64ExtendI32U);
+                    output_instructions.push(I64ExtendI32U);
                 }
             }
             Self::F32Constant(_) => unreachable!("f32 constant used as u64 bound"),
         }
     }
 
-    fn push_i32(self, out: &mut Vec<Instruction>) {
+    fn push_i32(self, output_instructions: &mut Vec<Instruction>) {
         match self {
-            Self::Constant(value) => out.push(I32Const(value)),
+            Self::Constant(value) => output_instructions.push(I32Const(value)),
             Self::Local(local, ty) => {
-                out.push(LocalGet(local));
+                output_instructions.push(LocalGet(local));
                 if ty == ValType::I64 {
-                    out.push(I32WrapI64);
+                    output_instructions.push(I32WrapI64);
                 }
             }
             Self::F32Constant(_) => unreachable!("f32 constant used as i32"),
         }
     }
 
-    fn push_f32(self, out: &mut Vec<Instruction>) {
+    fn push_f32(self, output_instructions: &mut Vec<Instruction>) {
         match self {
-            Self::F32Constant(bits) => out.push(F32Const(bits)),
-            Self::Local(local, ValType::F32) => out.push(LocalGet(local)),
+            Self::F32Constant(bits) => output_instructions.push(F32Const(bits)),
+            Self::Local(local, ValType::F32) => output_instructions.push(LocalGet(local)),
             Self::Constant(_) | Self::Local(..) => unreachable!("integer uniform used as f32"),
         }
     }
 }
 
 impl Array {
-    fn address64(self, offset: u64, out: &mut Vec<Instruction>) {
-        out.extend([LocalGet(self.base), I64ExtendI32U]);
+    fn address64(self, offset: u64, output_instructions: &mut Vec<Instruction>) {
+        output_instructions.extend([LocalGet(self.base), I64ExtendI32U]);
         if offset != 0 {
-            out.extend([I64Const(offset as i64), I64Add]);
+            output_instructions.extend([I64Const(offset as i64), I64Add]);
         }
     }
 
-    fn guard_memory(self, memory_bytes: u32, out: &mut Vec<Instruction>) {
-        self.address64(self.end(), out);
-        out.extend([LocalGet(memory_bytes), I64GtU, BrIf(0)]);
+    fn guard_memory(self, memory_bytes: u32, output_instructions: &mut Vec<Instruction>) {
+        self.address64(self.end(), output_instructions);
+        output_instructions.extend([LocalGet(memory_bytes), I64GtU, BrIf(0)]);
     }
 }
 
@@ -477,20 +478,20 @@ struct Group<'a> {
 }
 
 impl Group<'_> {
-    fn push_byte_offset(&self, stride: u64, out: &mut Vec<Instruction>) {
+    fn push_byte_offset(&self, stride: u64, output_instructions: &mut Vec<Instruction>) {
         let local = match stride {
             1 => self.elem_index,
             2 => self.off_s2.expect("stride-2 offset local"),
             4 => self.off_s4.expect("stride-4 offset local"),
             _ => unreachable!("unsupported stride {stride}"),
         };
-        out.push(LocalGet(local));
+        output_instructions.push(LocalGet(local));
     }
 
-    fn fold_accumulators(&self, out: &mut Vec<Instruction>) {
+    fn fold_accumulators(&self, output_instructions: &mut Vec<Instruction>) {
         match self.acc_vecs.as_slice() {
             [v0, v1] => {
-                out.extend([
+                output_instructions.extend([
                     LocalGet(*v0),
                     LocalGet(*v1),
                     simd_op(SUBOP_I32X4_ADD),
@@ -498,7 +499,7 @@ impl Group<'_> {
                 ]);
             }
             [v0, v1, v2, v3] => {
-                out.extend([
+                output_instructions.extend([
                     LocalGet(*v0),
                     LocalGet(*v1),
                     simd_op(SUBOP_I32X4_ADD),
@@ -515,30 +516,30 @@ impl Group<'_> {
 
     fn emit_load(
         &self,
-        node_idx: usize,
+        node_index: usize,
         array: Array,
         widening: Widening,
         copy: u64,
         width: u32,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let lanes = u64::from(self.schedule.lanes);
         match widening {
             Widening::None => {
                 let offset = array.offset + copy * lanes * array.stride;
-                out.push(LocalGet(array.base));
-                self.push_byte_offset(array.stride, out);
-                out.extend([I32Add, v128_load(offset)]);
+                output_instructions.push(LocalGet(array.base));
+                self.push_byte_offset(array.stride, output_instructions);
+                output_instructions.extend([I32Add, v128_load(offset)]);
             }
             Widening::I16ToI32 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
+                    && let Some(pair_local) = self.pair_locals.get(node_index).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 16;
-                        out.push(LocalGet(array.base));
-                        self.push_byte_offset(2, out);
-                        out.extend([
+                        output_instructions.push(LocalGet(array.base));
+                        self.push_byte_offset(2, output_instructions);
+                        output_instructions.extend([
                             I32Add,
                             v128_load(offset),
                             LocalTee(pair_local),
@@ -549,7 +550,7 @@ impl Group<'_> {
                             }),
                         ]);
                     } else {
-                        out.extend([
+                        output_instructions.extend([
                             LocalGet(pair_local),
                             simd_op(if signed {
                                 SUBOP_I32X4_EXTEND_HIGH_I16X8_S
@@ -560,9 +561,9 @@ impl Group<'_> {
                     }
                 } else {
                     let offset = array.offset + copy * 8;
-                    out.push(LocalGet(array.base));
-                    self.push_byte_offset(2, out);
-                    out.extend([
+                    output_instructions.push(LocalGet(array.base));
+                    self.push_byte_offset(2, output_instructions);
+                    output_instructions.extend([
                         I32Add,
                         if signed {
                             v128_load16x4_s(offset)
@@ -574,13 +575,13 @@ impl Group<'_> {
             }
             Widening::I8ToI16 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
+                    && let Some(pair_local) = self.pair_locals.get(node_index).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 16;
-                        out.push(LocalGet(array.base));
-                        self.push_byte_offset(1, out);
-                        out.extend([
+                        output_instructions.push(LocalGet(array.base));
+                        self.push_byte_offset(1, output_instructions);
+                        output_instructions.extend([
                             I32Add,
                             v128_load(offset),
                             LocalTee(pair_local),
@@ -591,7 +592,7 @@ impl Group<'_> {
                             }),
                         ]);
                     } else {
-                        out.extend([
+                        output_instructions.extend([
                             LocalGet(pair_local),
                             simd_op(if signed {
                                 SUBOP_I16X8_EXTEND_HIGH_I8X16_S
@@ -602,9 +603,9 @@ impl Group<'_> {
                     }
                 } else {
                     let offset = array.offset + copy * 8;
-                    out.push(LocalGet(array.base));
-                    self.push_byte_offset(1, out);
-                    out.extend([
+                    output_instructions.push(LocalGet(array.base));
+                    self.push_byte_offset(1, output_instructions);
+                    output_instructions.extend([
                         I32Add,
                         if signed {
                             v128_load8x8_s(offset)
@@ -616,13 +617,13 @@ impl Group<'_> {
             }
             Widening::I8ToI32 { signed } => {
                 if width > 1
-                    && let Some(pair_local) = self.pair_locals.get(node_idx).copied().flatten()
+                    && let Some(pair_local) = self.pair_locals.get(node_index).copied().flatten()
                 {
                     if copy.is_multiple_of(2) {
                         let offset = array.offset + (copy / 2) * 8;
-                        out.push(LocalGet(array.base));
-                        self.push_byte_offset(1, out);
-                        out.extend([
+                        output_instructions.push(LocalGet(array.base));
+                        self.push_byte_offset(1, output_instructions);
+                        output_instructions.extend([
                             I32Add,
                             if signed {
                                 v128_load8x8_s(offset)
@@ -637,7 +638,7 @@ impl Group<'_> {
                             }),
                         ]);
                     } else {
-                        out.extend([
+                        output_instructions.extend([
                             LocalGet(pair_local),
                             simd_op(if signed {
                                 SUBOP_I32X4_EXTEND_HIGH_I16X8_S
@@ -648,9 +649,9 @@ impl Group<'_> {
                     }
                 } else {
                     let offset = array.offset + copy * 4;
-                    out.push(LocalGet(array.base));
-                    self.push_byte_offset(1, out);
-                    out.extend([
+                    output_instructions.push(LocalGet(array.base));
+                    self.push_byte_offset(1, output_instructions);
+                    output_instructions.extend([
                         I32Add,
                         v128_load32_zero(offset),
                         simd_op(if signed {
@@ -669,32 +670,32 @@ impl Group<'_> {
         }
     }
 
-    fn emit_expression(&self, copy: u64, width: u32, out: &mut Vec<Instruction>) {
+    fn emit_expression(&self, copy: u64, width: u32, output_instructions: &mut Vec<Instruction>) {
         for step in &self.schedule.order {
             let index = match *step {
                 Step::Compute(index) => index,
                 Step::Reuse(index) => {
-                    out.push(LocalGet(self.saved[index].expect("cached vector")));
+                    output_instructions.push(LocalGet(self.saved[index].expect("cached vector")));
                     continue;
                 }
                 Step::Broadcast(slot) => {
-                    out.push(LocalGet(self.splat_locals[slot]));
+                    output_instructions.push(LocalGet(self.splat_locals[slot]));
                     continue;
                 }
             };
             match self.candidate.expression.nodes[index] {
                 Node::Load {
                     array, widening, ..
-                } => self.emit_load(index, array, widening, copy, width, out),
+                } => self.emit_load(index, array, widening, copy, width, output_instructions),
                 Node::Broadcast(_) => {
                     unreachable!("broadcasts are emitted directly as Step::Broadcast")
                 }
-                Node::Binary(opcode, ..) => out.push(simd_op(opcode)),
+                Node::Binary(opcode, ..) => output_instructions.push(simd_op(opcode)),
                 Node::Shift(opcode, _, count) => {
-                    count.push_i32(out);
-                    out.push(simd_op(opcode));
+                    count.push_i32(output_instructions);
+                    output_instructions.push(simd_op(opcode));
                 }
-                Node::SignExtendHalf(_) => out.extend([
+                Node::SignExtendHalf(_) => output_instructions.extend([
                     I32Const(16),
                     simd_op(SUBOP_I32X4_SHL),
                     I32Const(16),
@@ -706,7 +707,7 @@ impl Group<'_> {
                         2 => SUBOP_I16X8_ABS,
                         _ => SUBOP_I32X4_ABS,
                     };
-                    out.push(simd_op(opcode));
+                    output_instructions.push(simd_op(opcode));
                 }
                 Node::AbsDiff(lane_bytes, sign, ..) => {
                     let (left_tmp, right_tmp) = self.abs_scratch.expect("abs scratch locals");
@@ -730,7 +731,7 @@ impl Group<'_> {
                             (SUBOP_I32X4_MAX_S, SUBOP_I32X4_MIN_S, SUBOP_I32X4_SUB)
                         }
                     };
-                    out.extend([
+                    output_instructions.extend([
                         LocalSet(right_tmp),
                         LocalTee(left_tmp),
                         LocalGet(right_tmp),
@@ -742,31 +743,31 @@ impl Group<'_> {
                     ]);
                 }
                 Node::PairwiseSum(kind, _) => match kind {
-                    PairwiseKind::U8ToI32 => out.extend([
+                    PairwiseKind::U8ToI32 => output_instructions.extend([
                         simd_op(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U),
                         simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U),
                     ]),
-                    PairwiseKind::I8ToI32 => out.extend([
+                    PairwiseKind::I8ToI32 => output_instructions.extend([
                         simd_op(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_S),
                         simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S),
                     ]),
                     PairwiseKind::U16ToI32 => {
-                        out.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U));
+                        output_instructions.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U));
                     }
                     PairwiseKind::I16ToI32 => {
-                        out.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S));
+                        output_instructions.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S));
                     }
                 },
             }
             if let Some(local) = self.saved.get(index).copied().flatten() {
-                out.push(LocalTee(local));
+                output_instructions.push(LocalTee(local));
             }
         }
     }
 
-    fn emit(&self, width: u32, out: &mut Vec<Instruction>) {
+    fn emit(&self, width: u32, output_instructions: &mut Vec<Instruction>) {
         let step_elems = (width * self.schedule.lanes) as i32;
-        out.extend([
+        output_instructions.extend([
             Block(BlockType::Empty),
             Loop(BlockType::Empty),
             LocalGet(self.elem_limit),
@@ -777,7 +778,7 @@ impl Group<'_> {
             BrIf(1),
         ]);
         if let Some(off_s4) = self.off_s4 {
-            out.extend([
+            output_instructions.extend([
                 LocalGet(self.elem_index),
                 I32Const(2),
                 I32Shl,
@@ -785,7 +786,7 @@ impl Group<'_> {
             ]);
         }
         if let Some(off_s2) = self.off_s2 {
-            out.extend([
+            output_instructions.extend([
                 LocalGet(self.elem_index),
                 I32Const(1),
                 I32Shl,
@@ -795,32 +796,32 @@ impl Group<'_> {
         for copy in 0..u64::from(width) {
             match self.candidate.target {
                 LoopTarget::Map { output } => {
-                    out.push(LocalGet(output.base));
-                    self.push_byte_offset(output.stride, out);
-                    out.push(I32Add);
-                    self.emit_expression(copy, width, out);
+                    output_instructions.push(LocalGet(output.base));
+                    self.push_byte_offset(output.stride, output_instructions);
+                    output_instructions.push(I32Add);
+                    self.emit_expression(copy, width, output_instructions);
                     if let Some(packed) = self.packed {
                         // Saturating narrow changes out-of-range values. Shuffle
                         // out the low bytes only after the five-bit word shift.
-                        out.extend([
+                        output_instructions.extend([
                             LocalTee(packed),
                             LocalGet(packed),
                             i8x16_shuffle([0, 1, 4, 5, 8, 9, 12, 13, 0, 1, 4, 5, 8, 9, 12, 13]),
                             v128_store64_lane(output.offset + copy * 8, 0),
                         ]);
                     } else {
-                        out.push(v128_store(output.offset + copy * 16));
+                        output_instructions.push(v128_store(output.offset + copy * 16));
                     }
                 }
                 LoopTarget::Reduction { .. } => {
                     let acc_v = self.acc_vecs[copy as usize];
-                    out.push(LocalGet(acc_v));
-                    self.emit_expression(copy, width, out);
-                    out.extend([simd_op(SUBOP_I32X4_ADD), LocalSet(acc_v)]);
+                    output_instructions.push(LocalGet(acc_v));
+                    self.emit_expression(copy, width, output_instructions);
+                    output_instructions.extend([simd_op(SUBOP_I32X4_ADD), LocalSet(acc_v)]);
                 }
             }
         }
-        out.extend([
+        output_instructions.extend([
             LocalGet(self.elem_index),
             I32Const(step_elems),
             I32Add,

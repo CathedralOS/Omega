@@ -338,8 +338,8 @@ impl<T> HandleSet<T> {
     }
 
     #[cold]
-    fn grow_buckets_to(items: &[Handle<T>], buckets: &mut Vec<u32>, min_items: usize) {
-        let needed_bucket_count = min_items
+    fn grow_buckets_to(items: &[Handle<T>], buckets: &mut Vec<u32>, minimum_items: usize) {
+        let needed_bucket_count = minimum_items
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
             .expect("handle set bucket capacity overflow");
@@ -460,9 +460,9 @@ impl<T> ExactSizeIterator for HandleSetIntoIter<T> {
 impl<T> std::iter::FusedIterator for HandleSetIntoIter<T> {}
 
 impl<T> Extend<Handle<T>> for HandleSet<T> {
-    fn extend<I: IntoIterator<Item = Handle<T>>>(&mut self, iter: I) {
-        let iter = iter.into_iter();
-        let additional = iter.size_hint().0;
+    fn extend<I: IntoIterator<Item = Handle<T>>>(&mut self, handles: I) {
+        let handles = handles.into_iter();
+        let additional = handles.size_hint().0;
         if additional > 0 {
             match &mut self.storage {
                 Storage::Inline { len, .. } => {
@@ -480,17 +480,17 @@ impl<T> Extend<Handle<T>> for HandleSet<T> {
                 }
             }
         }
-        for handle in iter {
+        for handle in handles {
             self.insert(handle);
         }
     }
 }
 
 impl<T> FromIterator<Handle<T>> for HandleSet<T> {
-    fn from_iter<I: IntoIterator<Item = Handle<T>>>(iter: I) -> Self {
-        let iter = iter.into_iter();
-        let mut set = Self::with_capacity(iter.size_hint().0);
-        set.extend(iter);
+    fn from_iter<I: IntoIterator<Item = Handle<T>>>(handles: I) -> Self {
+        let handles = handles.into_iter();
+        let mut set = Self::with_capacity(handles.size_hint().0);
+        set.extend(handles);
         set
     }
 }
@@ -641,11 +641,11 @@ mod tests {
         let mut other = HandleSet::<Marker>::new();
         other.insert(invalid);
         other.insert(Handle::from_arena_index(5));
-        let diff: HandleSet<Marker> = set.difference(&other).copied().collect();
-        assert_eq!(diff.len(), 34);
-        assert!(!diff.contains(&invalid));
-        assert!(diff.contains(&malformed));
-        assert!(diff.contains(&stale));
+        let difference: HandleSet<Marker> = set.difference(&other).copied().collect();
+        assert_eq!(difference.len(), 34);
+        assert!(!difference.contains(&invalid));
+        assert!(difference.contains(&malformed));
+        assert!(difference.contains(&stale));
 
         let mut retained = set.clone();
         retained.retain(|handle| handle.arena_index() <= 5);
@@ -768,12 +768,12 @@ mod tests {
             ]
         );
 
-        let mut iter = inline_small.into_iter();
-        assert_eq!(iter.nth(1), Some(Handle::from_arena_index(4)));
-        assert_eq!(iter.nth_back(1), Some(Handle::from_arena_index(2)));
-        assert_eq!(iter.next(), Some(Handle::from_arena_index(7)));
-        assert_eq!(iter.next(), None);
-        assert_eq!(iter.next_back(), None);
+        let mut handles = inline_small.into_iter();
+        assert_eq!(handles.nth(1), Some(Handle::from_arena_index(4)));
+        assert_eq!(handles.nth_back(1), Some(Handle::from_arena_index(2)));
+        assert_eq!(handles.next(), Some(Handle::from_arena_index(7)));
+        assert_eq!(handles.next(), None);
+        assert_eq!(handles.next_back(), None);
     }
 
     #[test]

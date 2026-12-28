@@ -609,10 +609,10 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         .fixture_module_mut();
     let mut identities = module.identities.clone().into_builder();
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let elem_ty = StructuralTypeId::new(1).unwrap();
-    let array_ty = StructuralTypeId::new(2).unwrap();
-    let sum_ty = StructuralTypeId::new(3).unwrap();
-    let root_ty = StructuralTypeId::new(4).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let sum_type = StructuralTypeId::new(3).unwrap();
+    let root_type = StructuralTypeId::new(4).unwrap();
     let active_case = StructuralCaseId::new(1).unwrap();
     let payload_field_id = StructuralFieldId::new(1).unwrap();
     let count_field_id = StructuralFieldId::new(1).unwrap();
@@ -638,7 +638,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         id: items_field_id,
         identity: items_name,
         relevance: terminal_psi::BindingRelevance::Relevant,
-        field_type: StructuralFieldType::Structural(array_ty),
+        field_type: StructuralFieldType::Structural(array_type),
         storage: None,
     };
     let state_field = StructuralFieldDeclaration {
@@ -647,7 +647,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         id: state_field_id,
         identity: state_name,
         relevance: terminal_psi::BindingRelevance::Relevant,
-        field_type: StructuralFieldType::Structural(sum_ty),
+        field_type: StructuralFieldType::Structural(sum_type),
         storage: None,
     };
     let payload_field = StructuralFieldDeclaration {
@@ -662,10 +662,10 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     let root_fields = vec![count_field.clone(), items_field, state_field];
     let payload_fields = vec![payload_field.clone()];
 
-    for decl in [
+    for declaration in [
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
-            id: elem_ty,
+            id: element_type,
             identity: identities.intern("elem_u64"),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -680,7 +680,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         },
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
-            id: array_ty,
+            id: array_type,
             identity: identities.intern("elem_array"),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -690,7 +690,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::FixedArray {
-                element: elem_ty,
+                element: element_type,
                 length: terminal_psi::ArrayExtent::Literal(3),
             },
             scalar_restriction: None,
@@ -698,7 +698,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         },
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
-            id: sum_ty,
+            id: sum_type,
             identity: identities.intern("sum_state"),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -720,7 +720,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         },
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
-            id: root_ty,
+            id: root_type,
             identity: identities.intern("root_record"),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -737,7 +737,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
             requires: Vec::new(),
         },
     ] {
-        module.types.structural_types.push(decl);
+        module.types.structural_types.push(declaration);
     }
     module.identities = identities.build();
     let place = PlaceId::new(1).unwrap();
@@ -746,7 +746,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     machine.structural_parameters = vec![StructuralParameterDeclaration {
         place,
         position: 0,
-        structural_type: root_ty,
+        structural_type: root_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
         qualifications: Vec::new(),
@@ -755,7 +755,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     }];
     machine.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place,
-        structural_type: root_ty,
+        structural_type: root_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         qualifications: Vec::new(),
         projected_qualifications: Vec::new(),
@@ -773,7 +773,7 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         program.program.clone(),
         &[],
         crate::TerminalStructuralInputs {
-            arguments: &[TerminalStructuralValue::minted(7, root_ty, Vec::new())],
+            arguments: &[TerminalStructuralValue::minted(7, root_type, Vec::new())],
             zero_initialized_arguments: &[0],
             ..Default::default()
         },
@@ -789,8 +789,10 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     let cursor = instance
         .observation_cursor(TerminalObservationRoot::Result)
         .unwrap();
-    assert!(cursor.direct_walker(elem_ty).is_none());
-    let mut walker = cursor.direct_walker(root_ty).expect("eligible root walker");
+    assert!(cursor.direct_walker(element_type).is_none());
+    let mut walker = cursor
+        .direct_walker(root_type)
+        .expect("eligible root walker");
 
     assert_eq!(
         TerminalStorageObservationValue::Storage(
@@ -802,8 +804,8 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     );
 
     walker.push_field(state_name);
-    assert_eq!(walker.observe_sum_case(sum_ty).unwrap(), active_case);
-    assert!(walker.observe_sum_case(root_ty).is_err());
+    assert_eq!(walker.observe_sum_case(sum_type).unwrap(), active_case);
+    assert!(walker.observe_sum_case(root_type).is_err());
     assert_eq!(
         TerminalStorageObservationValue::Storage(
             walker
@@ -820,14 +822,14 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
     );
     walker.pop();
 
-    let elem_decl = instance.program().structural_type(elem_ty).unwrap();
+    let element_declaration = instance.program().structural_type(element_type).unwrap();
     walker.push_field(items_name);
     for idx in 0..3 {
         walker.push_index(idx);
         assert_eq!(
             TerminalStorageObservationValue::Storage(
                 walker
-                    .observe_primitive_scalar(elem_decl, u64_scalar)
+                    .observe_primitive_scalar(element_declaration, u64_scalar)
                     .unwrap()
                     .unwrap()
             ),

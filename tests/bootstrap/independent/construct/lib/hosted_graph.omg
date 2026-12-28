@@ -1,6 +1,6 @@
 use literal_parser.omg;
 use wire_v2.omg;
-use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/buffer.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -12,10 +12,10 @@ public const GRAPH_PKG_ROW_BYTES: u64 = 20u64; // (name_start, name_end, root_st
 public const GRAPH_EDGE_ROW_BYTES: u64 = 16u64; // (owner, target, alias_start, alias_end)
 
 public data HostedGraph [linear] {
-    strings_arena: |buffer_lib|::ByteBuffer;
-    package_rows: |buffer_lib|::ByteBuffer;
-    product_edges: |buffer_lib|::ByteBuffer;
-    build_edges: |buffer_lib|::ByteBuffer;
+    strings_arena: |buffer|::ByteBuffer;
+    package_rows: |buffer|::ByteBuffer;
+    product_edges: |buffer|::ByteBuffer;
+    build_edges: |buffer|::ByteBuffer;
 }
 
 public data HostedGraphBuildOutcome {
@@ -33,32 +33,36 @@ public machine hosted_graph_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
-    |buffer_lib|::buffer_close(move strings_arena);
-    |buffer_lib|::buffer_close(move package_rows);
-    |buffer_lib|::buffer_close(move product_edges);
-    |buffer_lib|::buffer_close(move build_edges);
+    |buffer|::buffer_close(move strings_arena);
+    |buffer|::buffer_close(move package_rows);
+    |buffer|::buffer_close(move product_edges);
+    |buffer|::buffer_close(move build_edges);
 }
 
 public machine hosted_graph_package_count(
     graph: @HostedGraph
 ) -> u64
-    reaches none {
+    reaches none
+{
     graph.package_rows.length / GRAPH_PKG_ROW_BYTES
 }
 
 public machine hosted_graph_product_edge_count(
     graph: @HostedGraph
 ) -> u64
-    reaches none {
+    reaches none
+{
     graph.product_edges.length / GRAPH_EDGE_ROW_BYTES
 }
 
 public machine hosted_graph_build_edge_count(
     graph: @HostedGraph
 ) -> u64
-    reaches none {
+    reaches none
+{
     graph.build_edges.length / GRAPH_EDGE_ROW_BYTES
 }
 
@@ -66,14 +70,15 @@ public machine hosted_graph_package_role(
     graph: @HostedGraph,
     package_index: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let graph_arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
     let graph_arena_capacity: u64 = graph_arena_storage.length;
     let graph_arena_length: u64 = graph.package_rows.length;
     let offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
     transition graph_arena_length <= graph_arena_capacity && graph_arena_length >= 20u64 && offset <= graph_arena_length - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
         false -> 0xFFFFFFFFu32,
-        true -> |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], offset + 16u64)
+        true -> |buffer|::read_u32_le(@graph_arena_storage[0..graph_arena_length], offset + 16u64)
     }
 }
 
@@ -81,7 +86,8 @@ public machine hosted_graph_find_package(
     graph: @HostedGraph,
     target_name: @[u8]
 ) -> i64
-    reaches none {
+    reaches none
+{
     let count: u64 = hosted_graph_package_count(graph);
     let pkg_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
     let arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.strings_arena.run);
@@ -103,74 +109,103 @@ public machine hosted_graph_find_package(
     ) -> i64
         requires index <= count
         reaches none
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index == count {
             true -> -1i64,
             false -> search_step_advance(pkg_rows, arena, target_name, count, index)
         }
 
-        machine search_step_advance(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64) -> i64
-        requires index <= count
-        reaches none
-        terminates by count - index
-            requires index != count {
-                let offset: u64 = index *| GRAPH_PKG_ROW_BYTES;
-                let pkg_len: u64 = pkg_rows.length;
-                let arena_len: u64 = arena.length;
-                transition pkg_len >= 20u64 && offset <= pkg_len - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
+        machine search_step_advance(
+            pkg_rows: @[u8],
+            arena: @[u8],
+            target_name: @[u8],
+            count: u64,
+            index: u64
+        ) -> i64
+            requires index <= count
+            reaches none
+            terminates by count - index
+            requires index != count
+        {
+            let offset: u64 = index *| GRAPH_PKG_ROW_BYTES;
+            let pkg_len: u64 = pkg_rows.length;
+            let arena_len: u64 = arena.length;
+            transition pkg_len >= 20u64 && offset <= pkg_len - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
+                false -> -1i64,
+                true -> search_step_2(pkg_rows, arena, target_name, count, index, arena_len, offset)
+            }
+
+            machine search_step_2(
+                pkg_rows: @[u8],
+                arena: @[u8],
+                target_name: @[u8],
+                count: u64,
+                index: u64,
+                arena_len: u64,
+                offset: u64
+            ) -> i64
+                requires index <= count
+                reaches none
+                terminates by count - index
+                requires index != count
+                requires pkg_rows.length >= 20u64 && offset <= pkg_rows.length - 20u64 && arena_len == arena.length
+            {
+                let name_start: u64 = |buffer|::read_u32_le(pkg_rows, offset) as u64;
+                let name_end: u64 = |buffer|::read_u32_le(pkg_rows, offset + 4u64) as u64;
+                transition name_start <= name_end && name_end <= arena_len && index <= 0x7FFFFFFFFFFFFFFFu64 {
                     false -> -1i64,
-                    true -> search_step_2(pkg_rows, arena, target_name, count, index, arena_len, offset)
+                    true -> search_step_3(pkg_rows, arena, target_name, count, index, arena_len, name_end, name_start)
                 }
 
-                machine search_step_2(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64, arena_len: u64, offset: u64) -> i64
-        requires index <= count
-        reaches none
-        terminates by count - index
-            requires index != count
-            requires pkg_rows.length >= 20u64 && offset <= pkg_rows.length - 20u64 && arena_len == arena.length {
-                        let name_start: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset) as u64;
-                        let name_end: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset + 4u64) as u64;
-                        transition name_start <= name_end && name_end <= arena_len && index <= 0x7FFFFFFFFFFFFFFFu64 {
-                            false -> -1i64,
-                            true ->
-                                search_step_3(pkg_rows, arena, target_name, count, index, arena_len, name_end, name_start)
-                        }
-
-                        machine search_step_3(pkg_rows: @[u8], arena: @[u8], target_name: @[u8], count: u64, index: u64, arena_len: u64, name_end: u64, name_start: u64) -> i64
-        requires index <= count
-        reaches none
-        terminates by count - index
-            requires index != count
-                            requires name_start <= name_end && name_end <= arena_len && arena_len == arena.length && index <= 0x7FFFFFFFFFFFFFFFu64 {
-                            let selected_branch: bool8 = |buffer_lib|::bytes_equal(@arena[name_start..name_end], target_name);
-                            transition selected_branch {
-                                    true -> index as i64,
-                                    false -> search_step(pkg_rows, arena, target_name, count, index + 1u64)
-                                } }
+                machine search_step_3(
+                    pkg_rows: @[u8],
+                    arena: @[u8],
+                    target_name: @[u8],
+                    count: u64,
+                    index: u64,
+                    arena_len: u64,
+                    name_end: u64,
+                    name_start: u64
+                ) -> i64
+                    requires index <= count
+                    reaches none
+                    terminates by count - index
+                    requires index != count
+                    requires name_start <= name_end && name_end <= arena_len && arena_len == arena.length && index <= 0x7FFFFFFFFFFFFFFFu64
+                {
+                    let selected_branch: bool8 = |buffer|::bytes_equal(@arena[name_start..name_end], target_name);
+                    transition selected_branch {
+                        true -> index as i64,
+                        false -> search_step(pkg_rows, arena, target_name, count, index + 1u64)
                     }
+                }
             }
+        }
     }
 }
 
 public machine hosted_graph_copy_package_name(
     graph: @HostedGraph,
     package_index: u64,
-    destination: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    destination: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     copy_package_arena_span(graph, package_index, 0u64, move destination)
 }
 
 public machine hosted_graph_copy_package_root(
     graph: @HostedGraph,
     package_index: u64,
-    destination: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    destination: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     copy_package_arena_span(graph, package_index, 8u64, move destination)
 }
 
@@ -178,12 +213,13 @@ machine copy_package_arena_span(
     graph: @HostedGraph,
     package_index: u64,
     span_field_offset: u64,
-    destination: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    destination: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     requires span_field_offset <= 8u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let graph_arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.package_rows.run);
     let arena_storage: @[u8] = |pages|::as_slice::<u8>(@graph.strings_arena.run);
     let graph_arena_capacity: u64 = graph_arena_storage.length;
@@ -193,15 +229,16 @@ machine copy_package_arena_span(
     let row_offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
     let field_offset: u64 = row_offset +| span_field_offset;
     let end_field_offset: u64 = field_offset +| 4u64;
-    let outcome: |buffer_lib|::BufferGrowOutcome = match graph_arena_length <= graph_arena_capacity && arena_len <= arena_cap && graph_arena_length >= 20u64 && row_offset <= graph_arena_length - 20u64
-            && end_field_offset <= graph_arena_length - 4u64 && field_offset <= graph_arena_length - 4u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
-        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
+    let outcome: |buffer|::BufferGrowOutcome = match graph_arena_length <= graph_arena_capacity && arena_len <= arena_cap && graph_arena_length >= 20u64
+            && row_offset <= graph_arena_length - 20u64 && end_field_offset <= graph_arena_length - 4u64 && field_offset <= graph_arena_length - 4u64
+            && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+        false -> |buffer|::BufferGrowOutcome::Failed { buffer: move destination },
         true -> {
-            let span_start: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], field_offset) as u64;
-            let span_end: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], end_field_offset) as u64;
+            let span_start: u64 = |buffer|::read_u32_le(@graph_arena_storage[0..graph_arena_length], field_offset) as u64;
+            let span_end: u64 = |buffer|::read_u32_le(@graph_arena_storage[0..graph_arena_length], end_field_offset) as u64;
             match span_start <= span_end && span_end <= arena_len {
-                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
-                true -> |buffer_lib|::buffer_push_slice(move destination, @arena_storage[span_start..span_end])
+                false -> |buffer|::BufferGrowOutcome::Failed { buffer: move destination },
+                true -> |buffer|::buffer_push_slice(move destination, @arena_storage[span_start..span_end])
             }
         }
     };
@@ -214,11 +251,12 @@ public machine hosted_graph_edge_info(
     edge_index: u64,
     owner_out: @mutable [u32; 1],
     target_out: @mutable [u32; 1],
-    alias_destination: |buffer_lib|::ByteBuffer
-) -> |buffer_lib|::BufferGrowOutcome
+    alias_destination: |buffer|::ByteBuffer
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let edges_storage: @[u8] = match is_build {
         false -> |pages|::as_slice::<u8>(@graph.product_edges.run),
         true -> |pages|::as_slice::<u8>(@graph.build_edges.run)
@@ -232,17 +270,18 @@ public machine hosted_graph_edge_info(
     let edges_cap: u64 = edges_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let row_offset: u64 = edge_index *| GRAPH_EDGE_ROW_BYTES;
-    let outcome: |buffer_lib|::BufferGrowOutcome = match edges_len <= edges_cap && arena_len <= arena_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
-        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
+    let outcome: |buffer|::BufferGrowOutcome = match edges_len <= edges_cap && arena_len <= arena_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64
+            && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+        false -> |buffer|::BufferGrowOutcome::Failed { buffer: move alias_destination },
         true -> {
             let edges_slice: @[u8] = @edges_storage[0..edges_len];
-            owner_out[0] = |buffer_lib|::read_u32_le(edges_slice, row_offset);
-            target_out[0] = |buffer_lib|::read_u32_le(edges_slice, row_offset + 4u64);
-            let alias_start: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 8u64) as u64;
-            let alias_end: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 12u64) as u64;
+            owner_out[0] = |buffer|::read_u32_le(edges_slice, row_offset);
+            target_out[0] = |buffer|::read_u32_le(edges_slice, row_offset + 4u64);
+            let alias_start: u64 = |buffer|::read_u32_le(edges_slice, row_offset + 8u64) as u64;
+            let alias_end: u64 = |buffer|::read_u32_le(edges_slice, row_offset + 12u64) as u64;
             match alias_start <= alias_end && alias_end <= arena_len {
-                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
-                true -> |buffer_lib|::buffer_push_slice(move alias_destination, @arena_storage[alias_start..alias_end])
+                false -> |buffer|::BufferGrowOutcome::Failed { buffer: move alias_destination },
+                true -> |buffer|::buffer_push_slice(move alias_destination, @arena_storage[alias_start..alias_end])
             }
         }
     };
@@ -255,11 +294,12 @@ public machine hosted_graph_from_construct_py(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: HostedGraphBuildOutcome = match |literal_parser|::parse_historical_construct_graph(construct_py_bytes) {
         |literal_parser|::ParsedGraphOutcome::Failed { packages_tsv, dependencies_tsv } -> {
-            |buffer_lib|::buffer_close(move packages_tsv);
-            |buffer_lib|::buffer_close(move dependencies_tsv);
+            |buffer|::buffer_close(move packages_tsv);
+            |buffer|::buffer_close(move dependencies_tsv);
             HostedGraphBuildOutcome::Failed
         },
         |literal_parser|::ParsedGraphOutcome::Ok { packages_tsv, dependencies_tsv } -> {
@@ -271,14 +311,14 @@ public machine hosted_graph_from_construct_py(
             let deps_len: u64 = dependencies_tsv.length;
             match pkgs_len <= pkgs_cap && deps_len <= deps_cap {
                 false -> {
-                    |buffer_lib|::buffer_close(move packages_tsv);
-                    |buffer_lib|::buffer_close(move dependencies_tsv);
+                    |buffer|::buffer_close(move packages_tsv);
+                    |buffer|::buffer_close(move dependencies_tsv);
                     HostedGraphBuildOutcome::Failed
                 },
                 true -> {
                     let built: HostedGraphBuildOutcome = hosted_graph_from_tsv(@pkgs_storage[0..pkgs_len], @deps_storage[0..deps_len]);
-                    |buffer_lib|::buffer_close(move packages_tsv);
-                    |buffer_lib|::buffer_close(move dependencies_tsv);
+                    |buffer|::buffer_close(move packages_tsv);
+                    |buffer|::buffer_close(move dependencies_tsv);
                     move built
                 }
             }
@@ -294,31 +334,32 @@ public machine hosted_graph_from_tsv(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(16384u64) {
-        |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
-        |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
-            match |buffer_lib|::buffer_open(8192u64) {
-                |buffer_lib|::BufferOpenOutcome::Failed -> {
-                    |buffer_lib|::buffer_close(move arena_init);
+    crashes? Abort
+{
+    let outcome: HostedGraphBuildOutcome = match |buffer|::buffer_open(16384u64) {
+        |buffer|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+        |buffer|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+            match |buffer|::buffer_open(8192u64) {
+                |buffer|::BufferOpenOutcome::Failed -> {
+                    |buffer|::buffer_close(move arena_init);
                     HostedGraphBuildOutcome::Failed
                 },
-                |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkg_rows_init } ->
-                    match |buffer_lib|::buffer_open(16384u64) {
-                        |buffer_lib|::BufferOpenOutcome::Failed -> {
-                            |buffer_lib|::buffer_close(move arena_init);
-                            |buffer_lib|::buffer_close(move pkg_rows_init);
+                |buffer|::BufferOpenOutcome::Ok { buffer as pkg_rows_init } ->
+                    match |buffer|::buffer_open(16384u64) {
+                        |buffer|::BufferOpenOutcome::Failed -> {
+                            |buffer|::buffer_close(move arena_init);
+                            |buffer|::buffer_close(move pkg_rows_init);
                             HostedGraphBuildOutcome::Failed
                         },
-                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as prod_edges_init } ->
-                            match |buffer_lib|::buffer_open(4096u64) {
-                                |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                    |buffer_lib|::buffer_close(move arena_init);
-                                    |buffer_lib|::buffer_close(move pkg_rows_init);
-                                    |buffer_lib|::buffer_close(move prod_edges_init);
+                        |buffer|::BufferOpenOutcome::Ok { buffer as prod_edges_init } ->
+                            match |buffer|::buffer_open(4096u64) {
+                                |buffer|::BufferOpenOutcome::Failed -> {
+                                    |buffer|::buffer_close(move arena_init);
+                                    |buffer|::buffer_close(move pkg_rows_init);
+                                    |buffer|::buffer_close(move prod_edges_init);
                                     HostedGraphBuildOutcome::Failed
                                 },
-                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_edges_init } -> {
+                                |buffer|::BufferOpenOutcome::Ok { buffer as build_edges_init } -> {
                                     let start_graph: HostedGraph = HostedGraph {
                                         strings_arena: move arena_init,
                                         package_rows: move pkg_rows_init,
@@ -350,50 +391,52 @@ public machine hosted_graph_from_tsv(
     outcome
 
     machine push_arena(
-        arena: |buffer_lib|::ByteBuffer,
+        arena: |buffer|::ByteBuffer,
         bytes: @[u8],
         start_out: @mutable [u32; 1],
         end_out: @mutable [u32; 1]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let start: u64 = arena.length;
         let end: u64 = start +| bytes.length;
-        let outcome: |buffer_lib|::BufferGrowOutcome = match start <= |wire_v2|::MAX_WIRE_WORD && end <= |wire_v2|::MAX_WIRE_WORD && end >= start {
-            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move arena },
+        let outcome: |buffer|::BufferGrowOutcome = match start <= |wire_v2|::MAX_WIRE_WORD && end <= |wire_v2|::MAX_WIRE_WORD && end >= start {
+            false -> |buffer|::BufferGrowOutcome::Failed { buffer: move arena },
             true -> {
                 start_out[0] = start as u32;
                 end_out[0] = end as u32;
-                |buffer_lib|::buffer_push_slice(move arena, bytes)
+                |buffer|::buffer_push_slice(move arena, bytes)
             }
         };
         outcome
     }
 
     machine append_five_words(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         word_zero: u32,
         word_one: u32,
         word_two: u32,
         word_three: u32,
         word_four: u32
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
-                match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
-                        match |buffer_lib|::buffer_push_u32_le(move step_two, word_two) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
-                                match |buffer_lib|::buffer_push_u32_le(move step_three, word_three) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> |buffer_lib|::buffer_push_u32_le(move step_four, word_four)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_u32_le(move target, word_zero) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer|::buffer_push_u32_le(move step_one, word_one) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer|::buffer_push_u32_le(move step_two, word_two) {
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer|::buffer_push_u32_le(move step_three, word_three) {
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as step_four } -> |buffer|::buffer_push_u32_le(move step_four, word_four)
                                 }
                         }
                 }
@@ -402,24 +445,25 @@ public machine hosted_graph_from_tsv(
     }
 
     machine append_four_words(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         word_zero: u32,
         word_one: u32,
         word_two: u32,
         word_three: u32
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
-                match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
-                        match |buffer_lib|::buffer_push_u32_le(move step_two, word_two) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer_lib|::buffer_push_u32_le(move step_three, word_three)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_u32_le(move target, word_zero) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer|::buffer_push_u32_le(move step_one, word_one) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer|::buffer_push_u32_le(move step_two, word_two) {
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer|::buffer_push_u32_le(move step_three, word_three)
                         }
                 }
         };
@@ -434,22 +478,29 @@ public machine hosted_graph_from_tsv(
         requires start <= bytes.length
         ensures result >= start && result <= bytes.length
         reaches none
-        terminates by bytes.length - start {
+        terminates by bytes.length - start
+    {
         transition start == bytes.length {
             true -> start,
-            false ->
-                find_delim_advance(bytes, start, delim)
+            false -> find_delim_advance(bytes, start, delim)
         }
 
-        machine find_delim_advance(bytes: @[u8], start: u64, delim: u8) -> u64
-        requires start <= bytes.length
-        ensures result >= start && result <= bytes.length
-        reaches none
-        terminates by bytes.length - start
-            requires start != bytes.length { transition bytes[start] == delim {
-                    true -> start,
-                    false -> find_delim(bytes, start + 1u64, delim)
-                } }
+        machine find_delim_advance(
+            bytes: @[u8],
+            start: u64,
+            delim: u8
+        ) -> u64
+            requires start <= bytes.length
+            ensures result >= start && result <= bytes.length
+            reaches none
+            terminates by bytes.length - start
+            requires start != bytes.length
+        {
+            transition bytes[start] == delim {
+                true -> start,
+                false -> find_delim(bytes, start + 1u64, delim)
+            }
+        }
     }
 
     machine load_packages(
@@ -461,7 +512,8 @@ public machine hosted_graph_from_tsv(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let has_packages: bool8 = cursor == tsv.length && hosted_graph_package_count(@graph) >= 1u64;
         transition cursor == tsv.length {
             true -> GraphStepOutcome { ok: has_packages, graph: move graph },
@@ -478,7 +530,8 @@ public machine hosted_graph_from_tsv(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let line_end: u64 = find_delim(tsv, cursor, 10u8);
         let next_cursor: u64 = match line_end < tsv.length {
             true -> line_end + 1u64,
@@ -508,9 +561,9 @@ public machine hosted_graph_from_tsv(
                                             false -> GraphStepOutcome { ok: false, graph: move graph },
                                             true -> {
                                                 let role_slice: @[u8] = @line[after_tab2..line.length];
-                                                match |buffer_lib|::parse_u64(role_slice) {
-                                                    |buffer_lib|::ParseU64Outcome::Invalid -> GraphStepOutcome { ok: false, graph: move graph },
-                                                    |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
+                                                match |buffer|::parse_u64(role_slice) {
+                                                    |buffer|::ParseU64Outcome::Invalid -> GraphStepOutcome { ok: false, graph: move graph },
+                                                    |buffer|::ParseU64Outcome::Ok { value as role_u64 } -> {
                                                         let existing_index: i64 = hosted_graph_find_package(@graph, name);
                                                         match role_u64 <= 3u64 && existing_index < 0i64 {
                                                             false -> GraphStepOutcome { ok: false, graph: move graph },
@@ -548,14 +601,15 @@ public machine hosted_graph_from_tsv(
     ) -> GraphStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
         mutable name_start: [u32; 1] = [0u32];
         mutable name_end: [u32; 1] = [0u32];
         mutable root_start: [u32; 1] = [0u32];
         mutable root_end: [u32; 1] = [0u32];
         let outcome: GraphStepOutcome = match push_arena(move strings_arena, name, @mutable name_start, @mutable name_end) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
                 GraphStepOutcome {
                     ok: false,
                     graph: HostedGraph {
@@ -565,9 +619,9 @@ public machine hosted_graph_from_tsv(
                         build_edges: move build_edges
                     }
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as arena_after_name } ->
+            |buffer|::BufferGrowOutcome::Ok { buffer as arena_after_name } ->
                 match push_arena(move arena_after_name, root, @mutable root_start, @mutable root_end) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
                         GraphStepOutcome {
                             ok: false,
                             graph: HostedGraph {
@@ -577,9 +631,9 @@ public machine hosted_graph_from_tsv(
                                 build_edges: move build_edges
                             }
                         },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_arena } ->
                         match append_five_words(move package_rows, name_start[0], name_end[0], root_start[0], root_end[0], role) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } ->
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_pkgs } ->
                                 GraphStepOutcome {
                                     ok: false,
                                     graph: HostedGraph {
@@ -589,7 +643,7 @@ public machine hosted_graph_from_tsv(
                                         build_edges: move build_edges
                                     }
                                 },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_pkgs } ->
+                            |buffer|::BufferGrowOutcome::Ok { buffer as next_pkgs } ->
                                 GraphStepOutcome {
                                     ok: true,
                                     graph: HostedGraph {
@@ -614,7 +668,8 @@ public machine hosted_graph_from_tsv(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor == tsv.length {
             true -> GraphStepOutcome { ok: true, graph: move graph },
             false -> load_edges_step(tsv, cursor, move graph)
@@ -630,7 +685,8 @@ public machine hosted_graph_from_tsv(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let line_end: u64 = find_delim(tsv, cursor, 10u8);
         let next_cursor: u64 = match line_end < tsv.length {
             true -> line_end + 1u64,
@@ -660,8 +716,8 @@ public machine hosted_graph_from_tsv(
                                             false -> GraphStepOutcome { ok: false, graph: move graph },
                                             true -> {
                                                 let alias: @[u8] = @line[after_tab2..line.length];
-                                                let is_product: bool8 = |buffer_lib|::bytes_equal(scope, "product");
-                                                let is_build: bool8 = |buffer_lib|::bytes_equal(scope, "build");
+                                                let is_product: bool8 = |buffer|::bytes_equal(scope, "product");
+                                                let is_build: bool8 = |buffer|::bytes_equal(scope, "build");
                                                 let owner_index: i64 = hosted_graph_find_package(@graph, owner_name);
                                                 let target_index: i64 = hosted_graph_find_package(@graph, alias);
                                                 let max_u32_i64: i64 = |wire_v2|::MAX_WIRE_WORD as i64;
@@ -707,12 +763,13 @@ public machine hosted_graph_from_tsv(
     ) -> GraphStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
         mutable alias_start: [u32; 1] = [0u32];
         mutable alias_end: [u32; 1] = [0u32];
         let outcome: GraphStepOutcome = match push_arena(move strings_arena, alias, @mutable alias_start, @mutable alias_end) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
                 GraphStepOutcome {
                     ok: false,
                     graph: HostedGraph {
@@ -722,11 +779,11 @@ public machine hosted_graph_from_tsv(
                         build_edges: move build_edges
                     }
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
+            |buffer|::BufferGrowOutcome::Ok { buffer as next_arena } ->
                 match is_build {
                     false ->
                         match append_four_words(move product_edges, owner_index, target_index, alias_start[0], alias_end[0]) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
                                 GraphStepOutcome {
                                     ok: false,
                                     graph: HostedGraph {
@@ -736,7 +793,7 @@ public machine hosted_graph_from_tsv(
                                         build_edges: move build_edges
                                     }
                                 },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                            |buffer|::BufferGrowOutcome::Ok { buffer as next_edges } ->
                                 GraphStepOutcome {
                                     ok: true,
                                     graph: HostedGraph {
@@ -749,7 +806,7 @@ public machine hosted_graph_from_tsv(
                         },
                     true ->
                         match append_four_words(move build_edges, owner_index, target_index, alias_start[0], alias_end[0]) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
                                 GraphStepOutcome {
                                     ok: false,
                                     graph: HostedGraph {
@@ -759,7 +816,7 @@ public machine hosted_graph_from_tsv(
                                         build_edges: move kept_edges
                                     }
                                 },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                            |buffer|::BufferGrowOutcome::Ok { buffer as next_edges } ->
                                 GraphStepOutcome {
                                     ok: true,
                                     graph: HostedGraph {
@@ -781,10 +838,10 @@ data InputsParseState [linear] {
     core_seen: bool8;
     system_seen: bool8;
     core_role: u32;
-    core_name: |buffer_lib|::ByteBuffer;
-    core_root: |buffer_lib|::ByteBuffer;
-    system_name: |buffer_lib|::ByteBuffer;
-    build_edges: |buffer_lib|::ByteBuffer;
+    core_name: |buffer|::ByteBuffer;
+    core_root: |buffer|::ByteBuffer;
+    system_name: |buffer|::ByteBuffer;
+    build_edges: |buffer|::ByteBuffer;
 }
 
 data ObservedBuildState [linear] {
@@ -792,13 +849,13 @@ data ObservedBuildState [linear] {
     seen_application: bool8;
     seen_app_package: bool8;
     seen_system_package: bool8;
-    app_name: |buffer_lib|::ByteBuffer;
-    app_package_row: |buffer_lib|::ByteBuffer;
-    other_packages_tsv: |buffer_lib|::ByteBuffer;
-    observed_names_tsv: |buffer_lib|::ByteBuffer;
-    observed_roots_tsv: |buffer_lib|::ByteBuffer;
-    product_edges_tsv: |buffer_lib|::ByteBuffer;
-    previous_row: |buffer_lib|::ByteBuffer;
+    app_name: |buffer|::ByteBuffer;
+    app_package_row: |buffer|::ByteBuffer;
+    other_packages_tsv: |buffer|::ByteBuffer;
+    observed_names_tsv: |buffer|::ByteBuffer;
+    observed_roots_tsv: |buffer|::ByteBuffer;
+    product_edges_tsv: |buffer|::ByteBuffer;
+    previous_row: |buffer|::ByteBuffer;
 }
 
 public machine hosted_graph_from_observed_product(
@@ -808,7 +865,8 @@ public machine hosted_graph_from_observed_product(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition product_rows.length == 0u64 {
         true -> HostedGraphBuildOutcome::Failed,
         false -> extract_inputs_and_build(product_rows, inputs_tsv)
@@ -821,22 +879,28 @@ public machine hosted_graph_from_observed_product(
         requires cursor <= bytes.length
         ensures result >= cursor && result <= bytes.length
         reaches none
-        terminates by bytes.length - cursor {
+        terminates by bytes.length - cursor
+    {
         transition cursor == bytes.length {
             true -> cursor,
-            false ->
-                find_line_break_advance(bytes, cursor)
+            false -> find_line_break_advance(bytes, cursor)
         }
 
-        machine find_line_break_advance(bytes: @[u8], cursor: u64) -> u64
-        requires cursor <= bytes.length
-        ensures result >= cursor && result <= bytes.length
-        reaches none
-        terminates by bytes.length - cursor
-            requires cursor != bytes.length { transition bytes[cursor] == 10u8 {
-                    true -> cursor,
-                    false -> find_line_break(bytes, cursor + 1u64)
-                } }
+        machine find_line_break_advance(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            ensures result >= cursor && result <= bytes.length
+            reaches none
+            terminates by bytes.length - cursor
+            requires cursor != bytes.length
+        {
+            transition bytes[cursor] == 10u8 {
+                true -> cursor,
+                false -> find_line_break(bytes, cursor + 1u64)
+            }
+        }
     }
 
     machine find_tab_byte(
@@ -846,28 +910,35 @@ public machine hosted_graph_from_observed_product(
         requires cursor <= bytes.length
         ensures result >= cursor && result <= bytes.length
         reaches none
-        terminates by bytes.length - cursor {
+        terminates by bytes.length - cursor
+    {
         transition cursor == bytes.length {
             true -> cursor,
-            false ->
-                find_tab_byte_advance(bytes, cursor)
+            false -> find_tab_byte_advance(bytes, cursor)
         }
 
-        machine find_tab_byte_advance(bytes: @[u8], cursor: u64) -> u64
-        requires cursor <= bytes.length
-        ensures result >= cursor && result <= bytes.length
-        reaches none
-        terminates by bytes.length - cursor
-            requires cursor != bytes.length { transition bytes[cursor] == 9u8 {
-                    true -> cursor,
-                    false -> find_tab_byte(bytes, cursor + 1u64)
-                } }
+        machine find_tab_byte_advance(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            ensures result >= cursor && result <= bytes.length
+            reaches none
+            terminates by bytes.length - cursor
+            requires cursor != bytes.length
+        {
+            transition bytes[cursor] == 9u8 {
+                true -> cursor,
+                false -> find_tab_byte(bytes, cursor + 1u64)
+            }
+        }
     }
 
     machine is_ascii_ident(
         name: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match name.length == 0u64 {
             true -> false,
             false -> {
@@ -884,32 +955,38 @@ public machine hosted_graph_from_observed_product(
         ) -> bool8
             requires position <= name.length
             reaches none
-            terminates by name.length - position {
+            terminates by name.length - position
+        {
             transition position == name.length {
                 true -> true,
                 false -> check_ident_tail_advance(name, position)
             }
 
-            machine check_ident_tail_advance(name: @[u8], position: u64) -> bool8
-            requires position <= name.length
-            reaches none
-            terminates by name.length - position
-                requires position != name.length {
-                    let octet: u8 = name[position];
-                    let valid_char: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
-                        || octet == 95u8;
-                    transition valid_char {
-                        false -> false,
-                        true -> check_ident_tail(name, position + 1u64)
-                    }
+            machine check_ident_tail_advance(
+                name: @[u8],
+                position: u64
+            ) -> bool8
+                requires position <= name.length
+                reaches none
+                terminates by name.length - position
+                requires position != name.length
+            {
+                let octet: u8 = name[position];
+                let valid_char: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
+                    || octet == 95u8;
+                transition valid_char {
+                    false -> false,
+                    true -> check_ident_tail(name, position + 1u64)
                 }
+            }
         }
     }
 
     machine is_canonical_posix_path(
         path: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition path.length == 0u64 {
             true -> false,
             false -> check_segment(path, 0u64)
@@ -921,7 +998,8 @@ public machine hosted_graph_from_observed_product(
         ) -> bool8
             requires cursor <= path.length
             reaches none
-            terminates by path.length - cursor {
+            terminates by path.length - cursor
+        {
             transition cursor == path.length {
                 true -> false,
                 false -> scan_segment_bytes(path, cursor, cursor)
@@ -935,46 +1013,64 @@ public machine hosted_graph_from_observed_product(
         ) -> bool8
             requires segment_start <= cursor && cursor <= path.length
             reaches none
-            terminates by path.length - cursor {
+            terminates by path.length - cursor
+        {
             transition cursor == path.length || path[cursor] == 47u8 {
                 true -> scan_segment_bytes_finish(path, segment_start, cursor),
                 false -> scan_segment_bytes_advance(path, segment_start, cursor)
             }
 
-            machine scan_segment_bytes_finish(path: @[u8], segment_start: u64, cursor: u64) -> bool8
-            requires segment_start <= cursor && cursor <= path.length
-            reaches none
-            terminates by path.length - cursor {
-                    let segment: @[u8] = @path[segment_start..cursor];
-                    let segment_ok: bool8 = segment.length > 0u64 && !|buffer_lib|::bytes_equal(segment, ".") && !|buffer_lib|::bytes_equal(segment, "..");
-                    transition segment_ok {
-                        false -> false,
-                        true ->
-                            scan_segment_bytes_step_2(path, segment_start, cursor, segment_ok)
-                    }
-
-                    machine scan_segment_bytes_step_2(path: @[u8], segment_start: u64, cursor: u64, segment_ok: bool8) -> bool8
-            requires segment_start <= cursor && cursor <= path.length
-            reaches none
-            terminates by path.length - cursor
-                        requires segment_ok { transition cursor == path.length {
-                                true -> true,
-                                false -> check_segment(path, cursor + 1u64)
-                            } }
+            machine scan_segment_bytes_finish(
+                path: @[u8],
+                segment_start: u64,
+                cursor: u64
+            ) -> bool8
+                requires segment_start <= cursor && cursor <= path.length
+                reaches none
+                terminates by path.length - cursor
+            {
+                let segment: @[u8] = @path[segment_start..cursor];
+                let segment_ok: bool8 = segment.length > 0u64 && !|buffer|::bytes_equal(segment, ".") && !|buffer|::bytes_equal(segment, "..");
+                transition segment_ok {
+                    false -> false,
+                    true -> scan_segment_bytes_step_2(path, segment_start, cursor, segment_ok)
                 }
 
-            machine scan_segment_bytes_advance(path: @[u8], segment_start: u64, cursor: u64) -> bool8
-            requires segment_start <= cursor && cursor < path.length
-            reaches none
-            terminates by path.length - cursor {
-                    let octet: u8 = path[cursor];
-                    let byte_ok: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
-                        || octet == 95u8 || octet == 46u8 || octet == 45u8;
-                    transition byte_ok {
-                        false -> false,
-                        true -> scan_segment_bytes(path, segment_start, cursor + 1u64)
+                machine scan_segment_bytes_step_2(
+                    path: @[u8],
+                    segment_start: u64,
+                    cursor: u64,
+                    segment_ok: bool8
+                ) -> bool8
+                    requires segment_start <= cursor && cursor <= path.length
+                    reaches none
+                    terminates by path.length - cursor
+                    requires segment_ok
+                {
+                    transition cursor == path.length {
+                        true -> true,
+                        false -> check_segment(path, cursor + 1u64)
                     }
                 }
+            }
+
+            machine scan_segment_bytes_advance(
+                path: @[u8],
+                segment_start: u64,
+                cursor: u64
+            ) -> bool8
+                requires segment_start <= cursor && cursor < path.length
+                reaches none
+                terminates by path.length - cursor
+            {
+                let octet: u8 = path[cursor];
+                let byte_ok: bool8 = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
+                    || octet == 95u8 || octet == 46u8 || octet == 45u8;
+                transition byte_ok {
+                    false -> false,
+                    true -> scan_segment_bytes(path, segment_start, cursor + 1u64)
+                }
+            }
         }
     }
 
@@ -985,69 +1081,76 @@ public machine hosted_graph_from_observed_product(
     ) -> bool8
         requires cursor <= haystack.length
         reaches none
-        terminates by haystack.length - cursor {
+        terminates by haystack.length - cursor
+    {
         transition cursor == haystack.length {
             true -> false,
             false -> tsv_contains_line_advance(haystack, needle, cursor)
         }
 
-        machine tsv_contains_line_advance(haystack: @[u8], needle: @[u8], cursor: u64) -> bool8
-        requires cursor <= haystack.length
-        reaches none
-        terminates by haystack.length - cursor
-            requires cursor != haystack.length {
-                let line_finish: u64 = find_line_break(haystack, cursor);
-                let next_cursor: u64 = match line_finish < haystack.length {
-                    true -> line_finish + 1u64,
-                    false -> line_finish
-                };
-                let selected_branch: bool8 = |buffer_lib|::bytes_equal(@haystack[cursor..line_finish], needle);
-                transition selected_branch {
-                    true -> true,
-                    false -> tsv_contains_line(haystack, needle, next_cursor)
-                }
+        machine tsv_contains_line_advance(
+            haystack: @[u8],
+            needle: @[u8],
+            cursor: u64
+        ) -> bool8
+            requires cursor <= haystack.length
+            reaches none
+            terminates by haystack.length - cursor
+            requires cursor != haystack.length
+        {
+            let line_finish: u64 = find_line_break(haystack, cursor);
+            let next_cursor: u64 = match line_finish < haystack.length {
+                true -> line_finish + 1u64,
+                false -> line_finish
+            };
+            let selected_branch: bool8 = |buffer|::bytes_equal(@haystack[cursor..line_finish], needle);
+            transition selected_branch {
+                true -> true,
+                false -> tsv_contains_line(haystack, needle, next_cursor)
             }
+        }
     }
 
     machine append_line_entry(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         entry: @[u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, entry) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_entry } -> |buffer_lib|::buffer_push_byte(move with_entry, 10u8)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move target, entry) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as with_entry } -> |buffer|::buffer_push_byte(move with_entry, 10u8)
         };
         outcome
     }
 
     machine append_package_tsv_line(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         package_name: @[u8],
         package_root: @[u8],
         package_role: u32
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, package_name) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
-                match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
-                        match |buffer_lib|::buffer_push_slice(move step_two, package_root) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
-                                match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
-                                        match |buffer_lib|::buffer_push_u64_decimal(move step_four, package_role as u64) {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move target, package_name) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer|::buffer_push_byte(move step_one, 9u8) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer|::buffer_push_slice(move step_two, package_root) {
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer|::buffer_push_byte(move step_three, 9u8) {
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                        match |buffer|::buffer_push_u64_decimal(move step_four, package_role as u64) {
+                                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer|::buffer_push_byte(move step_five, 10u8)
                                         }
                                 }
                         }
@@ -1057,30 +1160,30 @@ public machine hosted_graph_from_observed_product(
     }
 
     machine append_edge_tsv_line(
-        target: |buffer_lib|::ByteBuffer,
+        target: |buffer|::ByteBuffer,
         owner: @[u8],
         scope: @[u8],
         supplier: @[u8]
-    ) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, owner) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
-                match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
-                        match |buffer_lib|::buffer_push_slice(move step_two, scope) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
-                                match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
-                                        match |buffer_lib|::buffer_push_slice(move step_four, supplier) {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+        crashes? Abort
+    {
+        let outcome: |buffer|::BufferGrowOutcome = match |buffer|::buffer_push_slice(move target, owner) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer|::buffer_push_byte(move step_one, 9u8) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer|::buffer_push_slice(move step_two, scope) {
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer|::buffer_push_byte(move step_three, 9u8) {
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                        match |buffer|::buffer_push_slice(move step_four, supplier) {
+                                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer|::buffer_push_byte(move step_five, 10u8)
                                         }
                                 }
                         }
@@ -1094,7 +1197,8 @@ public machine hosted_graph_from_observed_product(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ObservedBuildState {
             ok as _,
             seen_application as _,
@@ -1108,19 +1212,20 @@ public machine hosted_graph_from_observed_product(
             product_edges_tsv,
             previous_row
         } = move state;
-        |buffer_lib|::buffer_close(move app_name);
-        |buffer_lib|::buffer_close(move app_package_row);
-        |buffer_lib|::buffer_close(move other_packages_tsv);
-        |buffer_lib|::buffer_close(move observed_names_tsv);
-        |buffer_lib|::buffer_close(move observed_roots_tsv);
-        |buffer_lib|::buffer_close(move product_edges_tsv);
-        |buffer_lib|::buffer_close(move previous_row);
+        |buffer|::buffer_close(move app_name);
+        |buffer|::buffer_close(move app_package_row);
+        |buffer|::buffer_close(move other_packages_tsv);
+        |buffer|::buffer_close(move observed_names_tsv);
+        |buffer|::buffer_close(move observed_roots_tsv);
+        |buffer|::buffer_close(move product_edges_tsv);
+        |buffer|::buffer_close(move previous_row);
     }
 
     machine fail_state(
         state: ObservedBuildState
     ) -> ObservedBuildState
-        reaches none {
+        reaches none
+    {
         let ObservedBuildState {
             ok as _,
             seen_application,
@@ -1156,32 +1261,33 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let size_hint: u64 = product_rows.length +| inputs_tsv.length +| 256u64;
-        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(128u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as core_name_init } ->
-                match |buffer_lib|::buffer_open(256u64) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        |buffer_lib|::buffer_close(move core_name_init);
+        let outcome: HostedGraphBuildOutcome = match |buffer|::buffer_open(128u64) {
+            |buffer|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer|::BufferOpenOutcome::Ok { buffer as core_name_init } ->
+                match |buffer|::buffer_open(256u64) {
+                    |buffer|::BufferOpenOutcome::Failed -> {
+                        |buffer|::buffer_close(move core_name_init);
                         HostedGraphBuildOutcome::Failed
                     },
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as core_root_init } ->
-                        match |buffer_lib|::buffer_open(128u64) {
-                            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                |buffer_lib|::buffer_close(move core_root_init);
-                                |buffer_lib|::buffer_close(move core_name_init);
+                    |buffer|::BufferOpenOutcome::Ok { buffer as core_root_init } ->
+                        match |buffer|::buffer_open(128u64) {
+                            |buffer|::BufferOpenOutcome::Failed -> {
+                                |buffer|::buffer_close(move core_root_init);
+                                |buffer|::buffer_close(move core_name_init);
                                 HostedGraphBuildOutcome::Failed
                             },
-                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as sys_name_init } ->
-                                match |buffer_lib|::buffer_open(inputs_tsv.length +| 64u64) {
-                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                        |buffer_lib|::buffer_close(move sys_name_init);
-                                        |buffer_lib|::buffer_close(move core_root_init);
-                                        |buffer_lib|::buffer_close(move core_name_init);
+                            |buffer|::BufferOpenOutcome::Ok { buffer as sys_name_init } ->
+                                match |buffer|::buffer_open(inputs_tsv.length +| 64u64) {
+                                    |buffer|::BufferOpenOutcome::Failed -> {
+                                        |buffer|::buffer_close(move sys_name_init);
+                                        |buffer|::buffer_close(move core_root_init);
+                                        |buffer|::buffer_close(move core_name_init);
                                         HostedGraphBuildOutcome::Failed
                                     },
-                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_edges_init } ->
+                                    |buffer|::BufferOpenOutcome::Ok { buffer as build_edges_init } ->
                                         parse_inputs_tsv_and_run(
                                             product_rows,
                                             inputs_tsv,
@@ -1203,7 +1309,8 @@ public machine hosted_graph_from_observed_product(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let InputsParseState {
             ok as _,
             core_seen as _,
@@ -1214,16 +1321,17 @@ public machine hosted_graph_from_observed_product(
             system_name,
             build_edges
         } = move state;
-        |buffer_lib|::buffer_close(move core_name);
-        |buffer_lib|::buffer_close(move core_root);
-        |buffer_lib|::buffer_close(move system_name);
-        |buffer_lib|::buffer_close(move build_edges);
+        |buffer|::buffer_close(move core_name);
+        |buffer|::buffer_close(move core_root);
+        |buffer|::buffer_close(move system_name);
+        |buffer|::buffer_close(move build_edges);
     }
 
     machine fail_inputs_state(
         state: InputsParseState
     ) -> InputsParseState
-        reaches none {
+        reaches none
+    {
         let InputsParseState {
             ok as _,
             core_seen,
@@ -1250,15 +1358,16 @@ public machine hosted_graph_from_observed_product(
         product_rows: @[u8],
         inputs_tsv: @[u8],
         size_hint: u64,
-        core_name_buffer: |buffer_lib|::ByteBuffer,
-        core_root_buffer: |buffer_lib|::ByteBuffer,
-        system_name_buffer: |buffer_lib|::ByteBuffer,
-        build_edges_buffer: |buffer_lib|::ByteBuffer
+        core_name_buffer: |buffer|::ByteBuffer,
+        core_root_buffer: |buffer|::ByteBuffer,
+        system_name_buffer: |buffer|::ByteBuffer,
+        build_edges_buffer: |buffer|::ByteBuffer
     ) -> HostedGraphBuildOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let init_state: InputsParseState = InputsParseState {
             ok: true,
             core_seen: false,
@@ -1307,7 +1416,8 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor == inputs_tsv.length {
             true -> move state,
             false -> scan_inputs_step(inputs_tsv, cursor, move state)
@@ -1323,7 +1433,8 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let line_finish: u64 = find_line_break(inputs_tsv, cursor);
         let line: @[u8] = @inputs_tsv[cursor..line_finish];
         let next_cursor: u64 = match line_finish < inputs_tsv.length {
@@ -1363,8 +1474,9 @@ public machine hosted_graph_from_observed_product(
     ) -> InputsParseState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: InputsParseState = match |buffer_lib|::bytes_equal(kind, "core") {
+        crashes? Abort
+    {
+        let outcome: InputsParseState = match |buffer|::bytes_equal(kind, "core") {
             true ->
                 match state.core_seen {
                     true -> fail_inputs_state(move state),
@@ -1381,9 +1493,9 @@ public machine hosted_graph_from_observed_product(
                                     true -> {
                                         let root_slice: @[u8] = @rest[after_name..tab_two];
                                         let role_slice: @[u8] = @rest[tab_two + 1u64..rest.length];
-                                        match |buffer_lib|::parse_u64(role_slice) {
-                                            |buffer_lib|::ParseU64Outcome::Invalid -> fail_inputs_state(move state),
-                                            |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
+                                        match |buffer|::parse_u64(role_slice) {
+                                            |buffer|::ParseU64Outcome::Invalid -> fail_inputs_state(move state),
+                                            |buffer|::ParseU64Outcome::Ok { value as role_u64 } -> {
                                                 match role_u64 <= 3u64 && is_ascii_ident(name_slice) && is_canonical_posix_path(root_slice) {
                                                     false -> fail_inputs_state(move state),
                                                     true -> store_core_input(move state, name_slice, root_slice, role_u64 as u32)
@@ -1397,7 +1509,7 @@ public machine hosted_graph_from_observed_product(
                     }
                 },
             false ->
-                match |buffer_lib|::bytes_equal(kind, "system") {
+                match |buffer|::bytes_equal(kind, "system") {
                     true ->
                         match state.system_seen {
                             true -> fail_inputs_state(move state),
@@ -1408,7 +1520,7 @@ public machine hosted_graph_from_observed_product(
                                     true -> {
                                         let scope: @[u8] = @rest[0..tab_one];
                                         let sys_name: @[u8] = @rest[tab_one + 1u64..rest.length];
-                                        match |buffer_lib|::bytes_equal(scope, "system") && sys_name.length > 0u64 {
+                                        match |buffer|::bytes_equal(scope, "system") && sys_name.length > 0u64 {
                                             false -> fail_inputs_state(move state),
                                             true -> store_system_input(move state, sys_name)
                                         }
@@ -1417,7 +1529,7 @@ public machine hosted_graph_from_observed_product(
                             }
                         },
                     false ->
-                        match |buffer_lib|::bytes_equal(kind, "build") {
+                        match |buffer|::bytes_equal(kind, "build") {
                             false -> fail_inputs_state(move state),
                             true -> {
                                 let tab_one: u64 = find_tab_byte(rest, 0u64);
@@ -1432,7 +1544,7 @@ public machine hosted_graph_from_observed_product(
                                             true -> {
                                                 let scope: @[u8] = @rest[after_owner..tab_two];
                                                 let supplier: @[u8] = @rest[tab_two + 1u64..rest.length];
-                                                match |buffer_lib|::bytes_equal(scope, "build") && owner.length > 0u64 && supplier.length > 0u64 {
+                                                match |buffer|::bytes_equal(scope, "build") && owner.length > 0u64 && supplier.length > 0u64 {
                                                     false -> fail_inputs_state(move state),
                                                     true -> store_build_input(move state, owner, supplier)
                                                 }
@@ -1455,7 +1567,8 @@ public machine hosted_graph_from_observed_product(
     ) -> InputsParseState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let InputsParseState {
             ok as _,
             core_seen as _,
@@ -1466,8 +1579,8 @@ public machine hosted_graph_from_observed_product(
             system_name,
             build_edges
         } = move state;
-        let outcome: InputsParseState = match |buffer_lib|::buffer_push_slice(move core_name, name_slice) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_name } ->
+        let outcome: InputsParseState = match |buffer|::buffer_push_slice(move core_name, name_slice) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_name } ->
                 InputsParseState {
                     ok: false,
                     core_seen: true,
@@ -1478,9 +1591,9 @@ public machine hosted_graph_from_observed_product(
                     system_name: move system_name,
                     build_edges: move build_edges
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_name } ->
-                match |buffer_lib|::buffer_push_slice(move core_root, root_slice) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_root } ->
+            |buffer|::BufferGrowOutcome::Ok { buffer as next_name } ->
+                match |buffer|::buffer_push_slice(move core_root, root_slice) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_root } ->
                         InputsParseState {
                             ok: false,
                             core_seen: true,
@@ -1491,7 +1604,7 @@ public machine hosted_graph_from_observed_product(
                             system_name: move system_name,
                             build_edges: move build_edges
                         },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_root } ->
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_root } ->
                         InputsParseState {
                             ok: true,
                             core_seen: true,
@@ -1513,7 +1626,8 @@ public machine hosted_graph_from_observed_product(
     ) -> InputsParseState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let InputsParseState {
             ok as _,
             core_seen,
@@ -1524,8 +1638,8 @@ public machine hosted_graph_from_observed_product(
             system_name,
             build_edges
         } = move state;
-        let outcome: InputsParseState = match |buffer_lib|::buffer_push_slice(move system_name, sys_name) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_sys } ->
+        let outcome: InputsParseState = match |buffer|::buffer_push_slice(move system_name, sys_name) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_sys } ->
                 InputsParseState {
                     ok: false,
                     core_seen: core_seen,
@@ -1536,7 +1650,7 @@ public machine hosted_graph_from_observed_product(
                     system_name: move kept_sys,
                     build_edges: move build_edges
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_sys } ->
+            |buffer|::BufferGrowOutcome::Ok { buffer as next_sys } ->
                 InputsParseState {
                     ok: true,
                     core_seen: core_seen,
@@ -1558,7 +1672,8 @@ public machine hosted_graph_from_observed_product(
     ) -> InputsParseState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let InputsParseState {
             ok as _,
             core_seen,
@@ -1571,7 +1686,7 @@ public machine hosted_graph_from_observed_product(
         } = move state;
         let current_len: u64 = build_edges.length;
         let outcome: InputsParseState = match append_edge_tsv_line(move build_edges, owner, "build", supplier) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                 InputsParseState {
                     ok: false,
                     core_seen: core_seen,
@@ -1582,7 +1697,7 @@ public machine hosted_graph_from_observed_product(
                     system_name: move system_name,
                     build_edges: move kept
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as appended } -> {
+            |buffer|::BufferGrowOutcome::Ok { buffer as appended } -> {
                 let app_storage: @[u8] = |pages|::as_slice::<u8>(@appended.run);
                 let new_len: u64 = appended.length;
                 let duplicate: bool8 = match current_len < new_len && new_len <= app_storage.length && new_len - 1u64 >= current_len {
@@ -1616,31 +1731,32 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(128u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as app_name } ->
-                match |buffer_lib|::buffer_open(256u64) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        |buffer_lib|::buffer_close(move app_name);
+        crashes? Abort
+    {
+        let outcome: HostedGraphBuildOutcome = match |buffer|::buffer_open(128u64) {
+            |buffer|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer|::BufferOpenOutcome::Ok { buffer as app_name } ->
+                match |buffer|::buffer_open(256u64) {
+                    |buffer|::BufferOpenOutcome::Failed -> {
+                        |buffer|::buffer_close(move app_name);
                         HostedGraphBuildOutcome::Failed
                     },
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as app_pkg_row } ->
-                        match |buffer_lib|::buffer_open(size_hint) {
-                            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                |buffer_lib|::buffer_close(move app_pkg_row);
-                                |buffer_lib|::buffer_close(move app_name);
+                    |buffer|::BufferOpenOutcome::Ok { buffer as app_pkg_row } ->
+                        match |buffer|::buffer_open(size_hint) {
+                            |buffer|::BufferOpenOutcome::Failed -> {
+                                |buffer|::buffer_close(move app_pkg_row);
+                                |buffer|::buffer_close(move app_name);
                                 HostedGraphBuildOutcome::Failed
                             },
-                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as other_pkgs } ->
-                                match |buffer_lib|::buffer_open(size_hint) {
-                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                        |buffer_lib|::buffer_close(move other_pkgs);
-                                        |buffer_lib|::buffer_close(move app_pkg_row);
-                                        |buffer_lib|::buffer_close(move app_name);
+                            |buffer|::BufferOpenOutcome::Ok { buffer as other_pkgs } ->
+                                match |buffer|::buffer_open(size_hint) {
+                                    |buffer|::BufferOpenOutcome::Failed -> {
+                                        |buffer|::buffer_close(move other_pkgs);
+                                        |buffer|::buffer_close(move app_pkg_row);
+                                        |buffer|::buffer_close(move app_name);
                                         HostedGraphBuildOutcome::Failed
                                     },
-                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as obs_names } ->
+                                    |buffer|::BufferOpenOutcome::Ok { buffer as obs_names } ->
                                         open_remaining_and_scan(
                                             product_rows,
                                             size_hint,
@@ -1669,45 +1785,46 @@ public machine hosted_graph_from_observed_product(
         core_role: u32,
         system_name: @[u8],
         build_edges_tsv: @[u8],
-        app_name: |buffer_lib|::ByteBuffer,
-        app_pkg_row: |buffer_lib|::ByteBuffer,
-        other_pkgs: |buffer_lib|::ByteBuffer,
-        obs_names: |buffer_lib|::ByteBuffer
+        app_name: |buffer|::ByteBuffer,
+        app_pkg_row: |buffer|::ByteBuffer,
+        other_pkgs: |buffer|::ByteBuffer,
+        obs_names: |buffer|::ByteBuffer
     ) -> HostedGraphBuildOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(size_hint) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                |buffer_lib|::buffer_close(move obs_names);
-                |buffer_lib|::buffer_close(move other_pkgs);
-                |buffer_lib|::buffer_close(move app_pkg_row);
-                |buffer_lib|::buffer_close(move app_name);
+        crashes? Abort
+    {
+        let outcome: HostedGraphBuildOutcome = match |buffer|::buffer_open(size_hint) {
+            |buffer|::BufferOpenOutcome::Failed -> {
+                |buffer|::buffer_close(move obs_names);
+                |buffer|::buffer_close(move other_pkgs);
+                |buffer|::buffer_close(move app_pkg_row);
+                |buffer|::buffer_close(move app_name);
                 HostedGraphBuildOutcome::Failed
             },
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as obs_roots } ->
-                match |buffer_lib|::buffer_open(size_hint) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        |buffer_lib|::buffer_close(move obs_roots);
-                        |buffer_lib|::buffer_close(move obs_names);
-                        |buffer_lib|::buffer_close(move other_pkgs);
-                        |buffer_lib|::buffer_close(move app_pkg_row);
-                        |buffer_lib|::buffer_close(move app_name);
+            |buffer|::BufferOpenOutcome::Ok { buffer as obs_roots } ->
+                match |buffer|::buffer_open(size_hint) {
+                    |buffer|::BufferOpenOutcome::Failed -> {
+                        |buffer|::buffer_close(move obs_roots);
+                        |buffer|::buffer_close(move obs_names);
+                        |buffer|::buffer_close(move other_pkgs);
+                        |buffer|::buffer_close(move app_pkg_row);
+                        |buffer|::buffer_close(move app_name);
                         HostedGraphBuildOutcome::Failed
                     },
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as prod_edges } ->
-                        match |buffer_lib|::buffer_open(256u64) {
-                            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                |buffer_lib|::buffer_close(move prod_edges);
-                                |buffer_lib|::buffer_close(move obs_roots);
-                                |buffer_lib|::buffer_close(move obs_names);
-                                |buffer_lib|::buffer_close(move other_pkgs);
-                                |buffer_lib|::buffer_close(move app_pkg_row);
-                                |buffer_lib|::buffer_close(move app_name);
+                    |buffer|::BufferOpenOutcome::Ok { buffer as prod_edges } ->
+                        match |buffer|::buffer_open(256u64) {
+                            |buffer|::BufferOpenOutcome::Failed -> {
+                                |buffer|::buffer_close(move prod_edges);
+                                |buffer|::buffer_close(move obs_roots);
+                                |buffer|::buffer_close(move obs_names);
+                                |buffer|::buffer_close(move other_pkgs);
+                                |buffer|::buffer_close(move app_pkg_row);
+                                |buffer|::buffer_close(move app_name);
                                 HostedGraphBuildOutcome::Failed
                             },
-                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as prev_row } -> {
+                            |buffer|::BufferOpenOutcome::Ok { buffer as prev_row } -> {
                                 let start_state: ObservedBuildState = ObservedBuildState {
                                     ok: true,
                                     seen_application: false,
@@ -1742,48 +1859,68 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor == product_rows.length {
             true -> move state,
             false -> scan_product_rows_advance(product_rows, cursor, core_name, core_root, system_name, move state)
         }
 
-        machine scan_product_rows_advance(product_rows: @[u8], cursor: u64, core_name: @[u8], core_root: @[u8], system_name: @[u8], state: ObservedBuildState) -> ObservedBuildState
-        requires cursor <= product_rows.length
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires cursor != product_rows.length {
-                let line_finish: u64 = find_line_break(product_rows, cursor);
-                let row: @[u8] = @product_rows[cursor..line_finish];
-                let next_cursor: u64 = match line_finish < product_rows.length {
-                    true -> line_finish + 1u64,
-                    false -> line_finish
-                };
-                let prev_storage: @[u8] = |pages|::as_slice::<u8>(@state.previous_row.run);
-                let prev_length: u64 = state.previous_row.length;
-                let strictly_greater: bool8 = prev_length <= prev_storage.length && |buffer_lib|::bytes_compare(row, @prev_storage[0..prev_length]) > 0i32;
-                transition strictly_greater {
-                    false -> fail_state(move state),
-                    true -> scan_product_rows_step_2(product_rows, cursor, core_name, core_root, system_name, move state, strictly_greater, next_cursor, row)
-                }
-
-                machine scan_product_rows_step_2(product_rows: @[u8], cursor: u64, core_name: @[u8], core_root: @[u8], system_name: @[u8], state: ObservedBuildState, strictly_greater: bool8, next_cursor: u64, row: @[u8]) -> ObservedBuildState
-        requires cursor <= product_rows.length
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
+        machine scan_product_rows_advance(
+            product_rows: @[u8],
+            cursor: u64,
+            core_name: @[u8],
+            core_root: @[u8],
+            system_name: @[u8],
+            state: ObservedBuildState
+        ) -> ObservedBuildState
+            requires cursor <= product_rows.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
             requires cursor != product_rows.length
-                    requires strictly_greater && next_cursor <= product_rows.length {
-                        let next_state: ObservedBuildState = process_product_row(row, core_name, core_root, system_name, move state);
-                        transition next_state.ok {
-                            false -> move next_state,
-                            true -> scan_product_rows(product_rows, next_cursor, core_name, core_root, system_name, move next_state)
-                        }
-                    }
+        {
+            let line_finish: u64 = find_line_break(product_rows, cursor);
+            let row: @[u8] = @product_rows[cursor..line_finish];
+            let next_cursor: u64 = match line_finish < product_rows.length {
+                true -> line_finish + 1u64,
+                false -> line_finish
+            };
+            let prev_storage: @[u8] = |pages|::as_slice::<u8>(@state.previous_row.run);
+            let prev_length: u64 = state.previous_row.length;
+            let strictly_greater: bool8 = prev_length <= prev_storage.length && |buffer|::bytes_compare(row, @prev_storage[0..prev_length]) > 0i32;
+            transition strictly_greater {
+                false -> fail_state(move state),
+                true -> scan_product_rows_step_2(product_rows, cursor, core_name, core_root, system_name, move state, strictly_greater, next_cursor, row)
             }
+
+            machine scan_product_rows_step_2(
+                product_rows: @[u8],
+                cursor: u64,
+                core_name: @[u8],
+                core_root: @[u8],
+                system_name: @[u8],
+                state: ObservedBuildState,
+                strictly_greater: bool8,
+                next_cursor: u64,
+                row: @[u8]
+            ) -> ObservedBuildState
+                requires cursor <= product_rows.length
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires cursor != product_rows.length
+                requires strictly_greater && next_cursor <= product_rows.length
+            {
+                let next_state: ObservedBuildState = process_product_row(row, core_name, core_root, system_name, move state);
+                transition next_state.ok {
+                    false -> move next_state,
+                    true -> scan_product_rows(product_rows, next_cursor, core_name, core_root, system_name, move next_state)
+                }
+            }
+        }
     }
 
     machine process_product_row(
@@ -1795,7 +1932,8 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ObservedBuildState {
             ok as _,
             seen_application,
@@ -1809,11 +1947,11 @@ public machine hosted_graph_from_observed_product(
             product_edges_tsv,
             previous_row
         } = move state;
-        mutable prev_work: |buffer_lib|::ByteBuffer = move previous_row;
-        |buffer_lib|::buffer_clear(@mutable prev_work);
-        let prev_saved: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move prev_work, row);
+        mutable prev_work: |buffer|::ByteBuffer = move previous_row;
+        |buffer|::buffer_clear(@mutable prev_work);
+        let prev_saved: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move prev_work, row);
         let outcome: ObservedBuildState = match move prev_saved {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_prev } ->
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_prev } ->
                 ObservedBuildState {
                     ok: false,
                     seen_application: seen_application,
@@ -1827,7 +1965,7 @@ public machine hosted_graph_from_observed_product(
                     product_edges_tsv: move product_edges_tsv,
                     previous_row: move kept_prev
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_prev } -> {
+            |buffer|::BufferGrowOutcome::Ok { buffer as updated_prev } -> {
                 let rebuilt: ObservedBuildState = ObservedBuildState {
                     ok: true,
                     seen_application: seen_application,
@@ -1856,20 +1994,21 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let tab_one: u64 = find_tab_byte(row, 0u64);
         let outcome: ObservedBuildState = match tab_one < row.length {
             false -> fail_state(move state),
             true -> {
                 let kind: @[u8] = @row[0..tab_one];
                 let after_kind: u64 = tab_one + 1u64;
-                match |buffer_lib|::bytes_equal(kind, "application") {
+                match |buffer|::bytes_equal(kind, "application") {
                     true -> handle_application_row(@row[after_kind..row.length], move state),
                     false ->
-                        match |buffer_lib|::bytes_equal(kind, "package") {
+                        match |buffer|::bytes_equal(kind, "package") {
                             true -> handle_package_row(@row[after_kind..row.length], core_name, core_root, system_name, move state),
                             false ->
-                                match |buffer_lib|::bytes_equal(kind, "edge") {
+                                match |buffer|::bytes_equal(kind, "edge") {
                                     true -> handle_edge_row(@row[after_kind..row.length], move state),
                                     false -> fail_state(move state)
                                 }
@@ -1886,11 +2025,12 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let has_extra_tab: bool8 = find_tab_byte(rest, 0u64) < rest.length;
-        let outcome: ObservedBuildState = match state.seen_application || has_extra_tab || rest.length == 0u64 {
-            true -> fail_state(move state),
-            false -> {
+        let outcome: ObservedBuildState = match
+        state.seen_application || has_extra_tab || rest.length == 0u64 {
+            true -> fail_state(move state), false -> {
                 let ObservedBuildState {
                     ok as _,
                     seen_application as _,
@@ -1904,8 +2044,8 @@ public machine hosted_graph_from_observed_product(
                     product_edges_tsv,
                     previous_row
                 } = move state;
-                match |buffer_lib|::buffer_push_slice(move app_name, rest) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_app } ->
+                match |buffer|::buffer_push_slice(move app_name, rest) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_app } ->
                         ObservedBuildState {
                             ok: false,
                             seen_application: true,
@@ -1919,7 +2059,7 @@ public machine hosted_graph_from_observed_product(
                             product_edges_tsv: move product_edges_tsv,
                             previous_row: move previous_row
                         },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_app } ->
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_app } ->
                         ObservedBuildState {
                             ok: true,
                             seen_application: true,
@@ -1935,7 +2075,8 @@ public machine hosted_graph_from_observed_product(
                         }
                 }
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -1948,7 +2089,8 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let tab_sep: u64 = find_tab_byte(rest, 0u64);
         let outcome: ObservedBuildState = match tab_sep < rest.length {
             false -> fail_state(move state),
@@ -1981,37 +2123,38 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let is_installed_prefix: bool8 = |buffer_lib|::bytes_starts_with(path_slice, "installed/");
-        let matches_installed_name: bool8 = is_installed_prefix && path_slice.length >= 10u64 && |buffer_lib|::bytes_equal(
+        crashes? Abort
+    {
+        let is_installed_prefix: bool8 = |buffer|::bytes_starts_with(path_slice, "installed/");
+        let matches_installed_name: bool8 = is_installed_prefix && path_slice.length >= 10u64 && |buffer|::bytes_equal(
             @path_slice[10..path_slice.length],
             pkg_name
         );
-        let is_source_root: bool8 = |buffer_lib|::bytes_starts_with(path_slice, "source/") && !|buffer_lib|::bytes_starts_with(path_slice, "source/library/");
+        let is_source_root: bool8 = |buffer|::bytes_starts_with(path_slice, "source/") && !|buffer|::bytes_starts_with(path_slice, "source/library/");
         let outcome: ObservedBuildState = match matches_installed_name || is_source_root {
             false -> fail_state(move state),
             true -> {
                 let role_value: u32 = match matches_installed_name {
                     false -> 0u32,
                     true ->
-                        match |buffer_lib|::bytes_equal(pkg_name, system_name) {
+                        match |buffer|::bytes_equal(pkg_name, system_name) {
                             true -> 2u32,
                             false -> 3u32
                         }
                 };
-                match |buffer_lib|::buffer_open(128u64 +| pkg_name.length +| path_slice.length) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> fail_state(move state),
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as resolved_init } -> {
-                        let built_root: |buffer_lib|::BufferGrowOutcome = match matches_installed_name {
-                            false -> |buffer_lib|::buffer_push_slice(move resolved_init, path_slice),
-                            true -> |buffer_lib|::buffer_push_two(move resolved_init, "source/library/", pkg_name)
+                match |buffer|::buffer_open(128u64 +| pkg_name.length +| path_slice.length) {
+                    |buffer|::BufferOpenOutcome::Failed -> fail_state(move state),
+                    |buffer|::BufferOpenOutcome::Ok { buffer as resolved_init } -> {
+                        let built_root: |buffer|::BufferGrowOutcome = match matches_installed_name {
+                            false -> |buffer|::buffer_push_slice(move resolved_init, path_slice),
+                            true -> |buffer|::buffer_push_two(move resolved_init, "source/library/", pkg_name)
                         };
                         match built_root {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |buffer_lib|::buffer_close(move kept);
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer|::buffer_close(move kept);
                                 fail_state(move state)
                             },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as resolved_root_buffer } -> {
+                            |buffer|::BufferGrowOutcome::Ok { buffer as resolved_root_buffer } -> {
                                 let outcome_state: ObservedBuildState = commit_package_observation(
                                     pkg_name,
                                     @resolved_root_buffer,
@@ -2020,7 +2163,7 @@ public machine hosted_graph_from_observed_product(
                                     core_root,
                                     move state
                                 );
-                                |buffer_lib|::buffer_close(move resolved_root_buffer);
+                                |buffer|::buffer_close(move resolved_root_buffer);
                                 move outcome_state
                             }
                         }
@@ -2033,7 +2176,7 @@ public machine hosted_graph_from_observed_product(
 
     machine commit_package_observation(
         pkg_name: @[u8],
-        resolved_root_buffer: @|buffer_lib|::ByteBuffer,
+        resolved_root_buffer: @|buffer|::ByteBuffer,
         role_value: u32,
         core_name: @[u8],
         core_root: @[u8],
@@ -2041,7 +2184,8 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let root_storage: @[u8] = |pages|::as_slice::<u8>(@resolved_root_buffer.run);
         let root_length: u64 = resolved_root_buffer.length;
         let outcome: ObservedBuildState = match root_length <= root_storage.length {
@@ -2053,13 +2197,13 @@ public machine hosted_graph_from_observed_product(
                 let app_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_name.run);
                 let valid_slices: bool8 = state.observed_names_tsv.length <= names_storage.length && state.observed_roots_tsv.length <= roots_storage.length
                     && state.app_name.length <= app_storage.length;
-                let dup_or_core: bool8 = !valid_slices || |buffer_lib|::bytes_equal(pkg_name, core_name) || |buffer_lib|::bytes_equal(resolved_root, core_root)
+                let dup_or_core: bool8 = !valid_slices || |buffer|::bytes_equal(pkg_name, core_name) || |buffer|::bytes_equal(resolved_root, core_root)
                     || tsv_contains_line(@names_storage[0..state.observed_names_tsv.length], pkg_name, 0u64) || tsv_contains_line(
                     @roots_storage[0..state.observed_roots_tsv.length],
                     resolved_root,
                     0u64
                 );
-                let is_app_pkg: bool8 = valid_slices && state.seen_application && |buffer_lib|::bytes_equal(pkg_name, @app_storage[0..state.app_name.length]);
+                let is_app_pkg: bool8 = valid_slices && state.seen_application && |buffer|::bytes_equal(pkg_name, @app_storage[0..state.app_name.length]);
                 match dup_or_core || (is_app_pkg && role_value != 0u32) {
                     true -> fail_state(move state),
                     false -> record_checked_package(pkg_name, resolved_root, role_value, is_app_pkg, move state)
@@ -2078,7 +2222,8 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ObservedBuildState {
             ok as _,
             seen_application,
@@ -2094,7 +2239,7 @@ public machine hosted_graph_from_observed_product(
         } = move state;
         let next_system: bool8 = seen_system_package || role_value == 2u32;
         let outcome: ObservedBuildState = match append_line_entry(move observed_names_tsv, pkg_name) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_names } ->
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept_names } ->
                 ObservedBuildState {
                     ok: false,
                     seen_application: seen_application,
@@ -2108,9 +2253,9 @@ public machine hosted_graph_from_observed_product(
                     product_edges_tsv: move product_edges_tsv,
                     previous_row: move previous_row
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_names } ->
+            |buffer|::BufferGrowOutcome::Ok { buffer as next_names } ->
                 match append_line_entry(move observed_roots_tsv, resolved_root) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_roots } ->
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_roots } ->
                         ObservedBuildState {
                             ok: false,
                             seen_application: seen_application,
@@ -2124,11 +2269,11 @@ public machine hosted_graph_from_observed_product(
                             product_edges_tsv: move product_edges_tsv,
                             previous_row: move previous_row
                         },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_roots } ->
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_roots } ->
                         match is_app_pkg {
                             true ->
                                 match append_package_tsv_line(move app_package_row, pkg_name, resolved_root, role_value) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_app_row } ->
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_app_row } ->
                                         ObservedBuildState {
                                             ok: false,
                                             seen_application: seen_application,
@@ -2142,7 +2287,7 @@ public machine hosted_graph_from_observed_product(
                                             product_edges_tsv: move product_edges_tsv,
                                             previous_row: move previous_row
                                         },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_app_row } ->
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as next_app_row } ->
                                         ObservedBuildState {
                                             ok: true,
                                             seen_application: seen_application,
@@ -2159,7 +2304,7 @@ public machine hosted_graph_from_observed_product(
                                 },
                             false ->
                                 match append_package_tsv_line(move other_packages_tsv, pkg_name, resolved_root, role_value) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_others } ->
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_others } ->
                                         ObservedBuildState {
                                             ok: false,
                                             seen_application: seen_application,
@@ -2173,7 +2318,7 @@ public machine hosted_graph_from_observed_product(
                                             product_edges_tsv: move product_edges_tsv,
                                             previous_row: move previous_row
                                         },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_others } ->
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as next_others } ->
                                         ObservedBuildState {
                                             ok: true,
                                             seen_application: seen_application,
@@ -2200,7 +2345,8 @@ public machine hosted_graph_from_observed_product(
     ) -> ObservedBuildState
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let tab_one: u64 = find_tab_byte(rest, 0u64);
         let outcome: ObservedBuildState = match tab_one < rest.length {
             false -> fail_state(move state),
@@ -2218,7 +2364,7 @@ public machine hosted_graph_from_observed_product(
                             false -> fail_state(move state),
                             true -> {
                                 let supplier: @[u8] = @rest[after_alias..rest.length];
-                                match owner.length > 0u64 && supplier.length > 0u64 && |buffer_lib|::bytes_equal(alias, supplier) {
+                                match owner.length > 0u64 && supplier.length > 0u64 && |buffer|::bytes_equal(alias, supplier) {
                                     false -> fail_state(move state),
                                     true -> {
                                         let ObservedBuildState {
@@ -2235,7 +2381,7 @@ public machine hosted_graph_from_observed_product(
                                             previous_row
                                         } = move state;
                                         match append_edge_tsv_line(move product_edges_tsv, owner, "product", supplier) {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
                                                 ObservedBuildState {
                                                     ok: false,
                                                     seen_application: seen_application,
@@ -2249,7 +2395,7 @@ public machine hosted_graph_from_observed_product(
                                                     product_edges_tsv: move kept_edges,
                                                     previous_row: move previous_row
                                                 },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                                            |buffer|::BufferGrowOutcome::Ok { buffer as next_edges } ->
                                                 ObservedBuildState {
                                                     ok: true,
                                                     seen_application: seen_application,
@@ -2282,7 +2428,8 @@ public machine hosted_graph_from_observed_product(
     ) -> bool8
         requires cursor <= edges_tsv.length
         reaches none
-        terminates by edges_tsv.length - cursor {
+        terminates by edges_tsv.length - cursor
+    {
         transition cursor == edges_tsv.length {
             true -> true,
             false -> check_edge_and_advance(edges_tsv, observed_names, cursor)
@@ -2295,7 +2442,8 @@ public machine hosted_graph_from_observed_product(
         ) -> bool8
             requires cursor < edges_tsv.length
             reaches none
-            terminates by edges_tsv.length - cursor {
+            terminates by edges_tsv.length - cursor
+        {
             let line_finish: u64 = find_line_break(edges_tsv, cursor);
             let line: @[u8] = @edges_tsv[cursor..line_finish];
             let next_cursor: u64 = match line_finish < edges_tsv.length {
@@ -2346,7 +2494,8 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_row_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_package_row.run);
         let others_storage: @[u8] = |pages|::as_slice::<u8>(@state.other_packages_tsv.run);
         let names_storage: @[u8] = |pages|::as_slice::<u8>(@state.observed_names_tsv.run);
@@ -2388,16 +2537,17 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_row_storage: @[u8] = |pages|::as_slice::<u8>(@state.app_package_row.run);
         let others_storage: @[u8] = |pages|::as_slice::<u8>(@state.other_packages_tsv.run);
         let prod_edges_storage: @[u8] = |pages|::as_slice::<u8>(@state.product_edges_tsv.run);
-        let outcome: HostedGraphBuildOutcome = match state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
+        let outcome: HostedGraphBuildOutcome = match
+        state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
             false -> {
                 state_close(move state);
                 HostedGraphBuildOutcome::Failed
-            },
-            true -> {
+            }, true -> {
                 let built: HostedGraphBuildOutcome = assemble_open_and_build(
                     @app_row_storage[0..state.app_package_row.length],
                     @others_storage[0..state.other_packages_tsv.length],
@@ -2410,7 +2560,8 @@ public machine hosted_graph_from_observed_product(
                 state_close(move state);
                 move built
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -2426,39 +2577,40 @@ public machine hosted_graph_from_observed_product(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let total_pkgs_size: u64 = app_row_slice.length +| others_slice.length +| core_name.length +| core_root.length +| 32u64;
         let total_deps_size: u64 = prod_edges_slice.length +| build_edges_tsv.length +| 32u64;
-        let outcome: HostedGraphBuildOutcome = match |buffer_lib|::buffer_open(total_pkgs_size) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkgs_init } ->
-                match |buffer_lib|::buffer_open(total_deps_size) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        |buffer_lib|::buffer_close(move pkgs_init);
+        let outcome: HostedGraphBuildOutcome = match |buffer|::buffer_open(total_pkgs_size) {
+            |buffer|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer|::BufferOpenOutcome::Ok { buffer as pkgs_init } ->
+                match |buffer|::buffer_open(total_deps_size) {
+                    |buffer|::BufferOpenOutcome::Failed -> {
+                        |buffer|::buffer_close(move pkgs_init);
                         HostedGraphBuildOutcome::Failed
                     },
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as deps_init } ->
-                        match |buffer_lib|::buffer_push_two(move deps_init, prod_edges_slice, build_edges_tsv) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_deps } -> {
-                                |buffer_lib|::buffer_close(move kept_deps);
-                                |buffer_lib|::buffer_close(move pkgs_init);
+                    |buffer|::BufferOpenOutcome::Ok { buffer as deps_init } ->
+                        match |buffer|::buffer_push_two(move deps_init, prod_edges_slice, build_edges_tsv) {
+                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_deps } -> {
+                                |buffer|::buffer_close(move kept_deps);
+                                |buffer|::buffer_close(move pkgs_init);
                                 HostedGraphBuildOutcome::Failed
                             },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as deps_buffer } ->
-                                match |buffer_lib|::buffer_push_two(move pkgs_init, app_row_slice, others_slice) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
-                                        |buffer_lib|::buffer_close(move kept_pkgs);
-                                        |buffer_lib|::buffer_close(move deps_buffer);
+                            |buffer|::BufferGrowOutcome::Ok { buffer as deps_buffer } ->
+                                match |buffer|::buffer_push_two(move pkgs_init, app_row_slice, others_slice) {
+                                    |buffer|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
+                                        |buffer|::buffer_close(move kept_pkgs);
+                                        |buffer|::buffer_close(move deps_buffer);
                                         HostedGraphBuildOutcome::Failed
                                     },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_obs } ->
+                                    |buffer|::BufferGrowOutcome::Ok { buffer as with_obs } ->
                                         match append_package_tsv_line(move with_obs, core_name, core_root, core_role) {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
-                                                |buffer_lib|::buffer_close(move kept_pkgs);
-                                                |buffer_lib|::buffer_close(move deps_buffer);
+                                            |buffer|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
+                                                |buffer|::buffer_close(move kept_pkgs);
+                                                |buffer|::buffer_close(move deps_buffer);
                                                 HostedGraphBuildOutcome::Failed
                                             },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as pkgs_buffer } ->
+                                            |buffer|::BufferGrowOutcome::Ok { buffer as pkgs_buffer } ->
                                                 build_from_combined_tsv(move pkgs_buffer, move deps_buffer)
                                         }
                                 }
@@ -2469,27 +2621,28 @@ public machine hosted_graph_from_observed_product(
     }
 
     machine build_from_combined_tsv(
-        pkgs_buffer: |buffer_lib|::ByteBuffer,
-        deps_buffer: |buffer_lib|::ByteBuffer
+        pkgs_buffer: |buffer|::ByteBuffer,
+        deps_buffer: |buffer|::ByteBuffer
     ) -> HostedGraphBuildOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let p_storage: @[u8] = |pages|::as_slice::<u8>(@pkgs_buffer.run);
         let d_storage: @[u8] = |pages|::as_slice::<u8>(@deps_buffer.run);
         let p_len: u64 = pkgs_buffer.length;
         let d_len: u64 = deps_buffer.length;
         let selected_outcome: HostedGraphBuildOutcome = match p_len <= p_storage.length && d_len <= d_storage.length {
             false -> {
-                |buffer_lib|::buffer_close(move pkgs_buffer);
-                |buffer_lib|::buffer_close(move deps_buffer);
+                |buffer|::buffer_close(move pkgs_buffer);
+                |buffer|::buffer_close(move deps_buffer);
                 HostedGraphBuildOutcome::Failed
             },
             true -> {
                 let outcome: HostedGraphBuildOutcome = hosted_graph_from_tsv(@p_storage[0..p_len], @d_storage[0..d_len]);
-                |buffer_lib|::buffer_close(move pkgs_buffer);
-                |buffer_lib|::buffer_close(move deps_buffer);
+                |buffer|::buffer_close(move pkgs_buffer);
+                |buffer|::buffer_close(move deps_buffer);
                 move outcome
             }
         };

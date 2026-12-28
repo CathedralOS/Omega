@@ -64,9 +64,9 @@ public machine timings_slice_record_phase(
     microseconds: u64,
     measurements: u64
 ) -> bool8 {
-    let outcome: bool8 = match !state.enabled || measurements == 0u64 || !|ms|::stage_is_valid(stage_id) {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match !
+    state.enabled || measurements == 0u64 || !|ms|::stage_is_valid(stage_id) {
+        true -> false, false -> {
             let count: u64 = state.phase_count;
             match count <= phases.length && state.label_len <= label_pool.length {
                 false -> false,
@@ -109,7 +109,8 @@ public machine timings_slice_record_phase(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 
     machine find_existing(
@@ -219,13 +220,14 @@ public machine boundary_counts_none(
 machine slices_eq(
     left_slice: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     bytes: @[u8],
     b_off: u64,
-    b_len: u64
+    right_length: u64
 ) -> bool8 {
-    transition a_len == b_len && a_off <= left_slice.length && a_len <= left_slice.length - a_off && b_off <= bytes.length && b_len <= bytes.length - b_off {
-        true -> |slice_ops|::bytes_equal(@left_slice[a_off..a_off + a_len], @bytes[b_off..b_off + b_len]),
+    transition left_length == right_length && a_off <= left_slice.length && left_length <= left_slice.length - a_off && b_off <= bytes.length
+            && right_length <= bytes.length - b_off {
+        true -> |slice_ops|::bytes_equal(@left_slice[a_off..a_off + left_length], @bytes[b_off..b_off + right_length]),
         false -> false
     }
 }
@@ -236,12 +238,13 @@ machine copy_into_kind_pool(
     k_off: u64,
     k_len: u64
 ) -> u64 {
-    let dst_off: u64 = table.kind_len;
-    let outcome: u64 = match dst_off <= TIMINGS_KIND_POOL_CAP && k_len <= TIMINGS_KIND_POOL_CAP - dst_off && k_off <= kind.length && k_len <= kind.length - k_off {
+    let destination_offset: u64 = table.kind_len;
+    let outcome: u64 = match destination_offset <= TIMINGS_KIND_POOL_CAP && k_len <= TIMINGS_KIND_POOL_CAP - destination_offset && k_off <= kind.length
+            && k_len <= kind.length - k_off {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(kind, @mutable table.kind_pool[..], k_off, dst_off, k_len);
-            table.kind_len = dst_off + k_len;
-            dst_off
+            _ = |slice_ops|::copy_bytes_range(kind, @mutable table.kind_pool[..], k_off, destination_offset, k_len);
+            table.kind_len = destination_offset + k_len;
+            destination_offset
         },
         false -> TIMINGS_KIND_POOL_CAP + 1u64
     };
@@ -254,12 +257,13 @@ machine copy_into_label_pool(
     l_off: u64,
     l_len: u64
 ) -> u64 {
-    let dst_off: u64 = table.label_len;
-    let outcome: u64 = match dst_off <= TIMINGS_LABEL_POOL_CAP && l_len <= TIMINGS_LABEL_POOL_CAP - dst_off && l_off <= label.length && l_len <= label.length - l_off {
+    let destination_offset: u64 = table.label_len;
+    let outcome: u64 = match destination_offset <= TIMINGS_LABEL_POOL_CAP && l_len <= TIMINGS_LABEL_POOL_CAP - destination_offset && l_off <= label.length
+            && l_len <= label.length - l_off {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(label, @mutable table.label_pool[..], l_off, dst_off, l_len);
-            table.label_len = dst_off + l_len;
-            dst_off
+            _ = |slice_ops|::copy_bytes_range(label, @mutable table.label_pool[..], l_off, destination_offset, l_len);
+            table.label_len = destination_offset + l_len;
+            destination_offset
         },
         false -> TIMINGS_LABEL_POOL_CAP + 1u64
     };
@@ -471,7 +475,7 @@ machine update_existing_phase(
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
-    out_len: u64
+    output_length: u64
 )
     requires phase_index < TIMINGS_MAX_PHASES
 {
@@ -482,7 +486,7 @@ machine update_existing_phase(
         false -> {}
     };
     transition has_output {
-        true -> merge_phase_output(table, phase_index, out_units, out_kind, out_off, out_len),
+        true -> merge_phase_output(table, phase_index, out_units, out_kind, out_off, output_length),
         false -> {}
     }
 }
@@ -503,7 +507,7 @@ machine insert_new_phase(
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
-    out_len: u64
+    output_length: u64
 ) -> bool8 {
     let phase_index: u64 = table.phase_count;
     let outcome: bool8 = match phase_index < TIMINGS_MAX_PHASES {
@@ -529,7 +533,7 @@ machine insert_new_phase(
                 false -> {}
             };
             match has_output {
-                true -> merge_phase_output(table, phase_index, out_units, out_kind, out_off, out_len),
+                true -> merge_phase_output(table, phase_index, out_units, out_kind, out_off, output_length),
                 false -> {}
             };
             true
@@ -591,7 +595,7 @@ public machine timings_add_stage_measurements(
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
-    out_len: u64
+    output_length: u64
 ) {
     match table.enabled && measurements > 0u64 && |ms|::stage_is_valid(stage_id) {
         true -> {
@@ -618,7 +622,7 @@ public machine timings_add_stage_measurements(
                         out_units,
                         out_kind,
                         out_off,
-                        out_len
+                        output_length
                     )
                 },
                 false ->
@@ -645,7 +649,7 @@ public machine timings_add_stage_measurements(
                                         out_units,
                                         out_kind,
                                         out_off,
-                                        out_len
+                                        output_length
                                     );
                                 },
                                 false -> {}
@@ -675,7 +679,7 @@ public machine timings_add_phase_slice(
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
-    out_len: u64
+    output_length: u64
 ) {
     match table.enabled && measurements > 0u64 {
         true -> {
@@ -696,7 +700,7 @@ public machine timings_add_phase_slice(
                         out_units,
                         out_kind,
                         out_off,
-                        out_len
+                        output_length
                     ),
                 false ->
                     match table.phase_count < TIMINGS_MAX_PHASES {
@@ -720,7 +724,7 @@ public machine timings_add_phase_slice(
                                         out_units,
                                         out_kind,
                                         out_off,
-                                        out_len
+                                        output_length
                                     );
                                 },
                                 false -> {}
@@ -817,9 +821,9 @@ public machine timings_extend(
                         false ->
                             match destination.phase_count < TIMINGS_MAX_PHASES {
                                 true -> {
-                                    let label_len: u64 = position.phase_len as u64;
-                                    let offset: u64 = copy_into_label_pool(destination, @shared.label_pool[..], position.phase_off as u64, label_len);
-                                    match offset <= TIMINGS_LABEL_POOL_CAP && label_len <= TIMINGS_LABEL_POOL_CAP {
+                                    let label_length: u64 = position.phase_len as u64;
+                                    let offset: u64 = copy_into_label_pool(destination, @shared.label_pool[..], position.phase_off as u64, label_length);
+                                    match offset <= TIMINGS_LABEL_POOL_CAP && label_length <= TIMINGS_LABEL_POOL_CAP {
                                         true -> {
                                             _ = insert_new_phase(
                                                 destination,

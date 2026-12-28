@@ -43,18 +43,20 @@ machine seed_roots_loop(
         true -> q_tail,
         false -> {
             let state: u64 = roots[index];
-            let can_enqueue: bool8 = match state < subject_count && state < is_literal_subject.length && state < visited_subjects.length {
-                true -> !is_literal_subject[state] && !visited_subjects[state] && q_tail < queue.length,
-                false -> false
-            };
-            let next_tail: u64 = match can_enqueue && state < subject_count && state < visited_subjects.length && q_tail < queue.length {
+            let can_enqueue: bool8 = match
+            state < subject_count && state < is_literal_subject.length && state < visited_subjects.length {
+                true -> !is_literal_subject[state] && !visited_subjects[state] && q_tail < queue.length, false -> false
+            }
+            ;
+            let next_tail: u64 = match can_enqueue &&
+            state < subject_count && state < visited_subjects.length && q_tail < queue.length {
                 true -> {
                     visited_subjects[state] = true;
                     queue[q_tail] = state;
                     q_tail + 1u64
-                },
-                false -> q_tail
-            };
+                }, false -> q_tail
+            }
+            ;
             seed_roots_loop(index + 1u64, root_count, subject_count, next_tail, roots, is_literal_subject, visited_subjects, queue)
         }
     };
@@ -82,18 +84,20 @@ machine enqueue_eq_subjects(
         true -> q_tail,
         false -> {
             let state: u64 = eq_subjects[position];
-            let can_enqueue: bool8 = match state < subject_count && state < is_literal_subject.length && state < visited_subjects.length {
-                true -> !is_literal_subject[state] && !visited_subjects[state] && q_tail < queue.length,
-                false -> false
-            };
-            let next_tail: u64 = match can_enqueue && state < subject_count && state < visited_subjects.length && q_tail < queue.length {
+            let can_enqueue: bool8 = match
+            state < subject_count && state < is_literal_subject.length && state < visited_subjects.length {
+                true -> !is_literal_subject[state] && !visited_subjects[state] && q_tail < queue.length, false -> false
+            }
+            ;
+            let next_tail: u64 = match can_enqueue &&
+            state < subject_count && state < visited_subjects.length && q_tail < queue.length {
                 true -> {
                     visited_subjects[state] = true;
                     queue[q_tail] = state;
                     q_tail + 1u64
-                },
-                false -> q_tail
-            };
+                }, false -> q_tail
+            }
+            ;
             enqueue_eq_subjects(position + 1u64, end_pos, subject_count, next_tail, eq_subjects, is_literal_subject, visited_subjects, queue)
         }
     };
@@ -126,18 +130,18 @@ machine expand_subject_eqs(
     let outcome: u64 = match position >= end_pos {
         true -> q_tail,
         false -> {
-            let eq_idx: u64 = subj_eqs[position];
-            let should_expand: bool8 = match eq_idx < eq_count && eq_idx < selected_eqs.length {
-                true -> !selected_eqs[eq_idx],
+            let equal_index: u64 = subj_eqs[position];
+            let should_expand: bool8 = match equal_index < eq_count && equal_index < selected_eqs.length {
+                true -> !selected_eqs[equal_index],
                 false -> false
             };
-            let next_tail: u64 = match should_expand && eq_idx < eq_count && eq_idx < selected_eqs.length {
+            let next_tail: u64 = match should_expand && equal_index < eq_count && equal_index < selected_eqs.length {
                 true -> {
-                    selected_eqs[eq_idx] = true;
-                    match eq_idx + 1u64 < eq_subj_offsets.length {
+                    selected_eqs[equal_index] = true;
+                    match equal_index + 1u64 < eq_subj_offsets.length {
                         true -> {
-                            let s_start: u64 = eq_subj_offsets[eq_idx];
-                            let s_end: u64 = eq_subj_offsets[eq_idx + 1u64];
+                            let s_start: u64 = eq_subj_offsets[equal_index];
+                            let s_end: u64 = eq_subj_offsets[equal_index + 1u64];
                             match s_start <= s_end && s_end <= eq_subjects.length {
                                 true -> enqueue_eq_subjects(s_start, s_end, subject_count, q_tail, eq_subjects, is_literal_subject, visited_subjects, queue),
                                 false -> q_tail
@@ -198,7 +202,8 @@ machine bfs_meaning_loop(
         true -> {},
         false -> {
             let state: u64 = queue[q_head];
-            let next_tail: u64 = match state < subject_count {
+            let next_tail: u64 = match
+            state < subject_count {
                 true -> {
                     let e_start: u64 = subj_eq_offsets[state];
                     let e_end: u64 = subj_eq_offsets[state + 1u64];
@@ -220,9 +225,9 @@ machine bfs_meaning_loop(
                             ),
                         false -> q_tail
                     }
-                },
-                false -> q_tail
-            };
+                }, false -> q_tail
+            }
+            ;
             match q_head + 1u64 <= next_tail && next_tail <= queue.length {
                 true ->
                     bfs_meaning_loop(
@@ -402,11 +407,11 @@ machine prefix_sum_offsets(
     let outcome: u64 = match slot_index >= count {
         true -> offsets[count],
         false -> {
-            let prev: u64 = offsets[slot_index];
-            let deg: u64 = offsets[slot_index + 1u64];
-            match prev <= 1048576u64 && deg <= 1048576u64 {
+            let previous: u64 = offsets[slot_index];
+            let degree: u64 = offsets[slot_index + 1u64];
+            match previous <= 1048576u64 && degree <= 1048576u64 {
                 true -> {
-                    offsets[slot_index + 1u64] = prev + deg;
+                    offsets[slot_index + 1u64] = previous + degree;
                 },
                 false -> {}
             };
@@ -462,28 +467,27 @@ machine scatter_incidence_edges(
         false -> {
             let state: u64 = pairs[pair_index].subject_index;
             let entry: u64 = pairs[pair_index].equation_index;
-            let next_written: u64 = match state < subject_count && state < is_literal_subject.length && state < subj_cursors.length && entry < eq_count
-                    && entry < eq_cursors.length {
-                true ->
-                    match !is_literal_subject[state] {
-                        true -> {
-                            let s_pos: u64 = subj_cursors[state];
-                            let e_pos: u64 = eq_cursors[entry];
-                            match s_pos < subj_eqs.length && e_pos < eq_subjects.length && s_pos < 1048576u64 && e_pos < 1048576u64 && written < 1048576u64 {
-                                true -> {
-                                    subj_eqs[s_pos] = entry;
-                                    subj_cursors[state] = s_pos + 1u64;
-                                    eq_subjects[e_pos] = state;
-                                    eq_cursors[entry] = e_pos + 1u64;
-                                    written + 1u64
-                                },
-                                false -> written
-                            }
-                        },
-                        false -> written
+            let next_written: u64 = match
+            state < subject_count && state < is_literal_subject.length && state < subj_cursors.length && entry < eq_count && entry < eq_cursors.length {
+                true -> match !is_literal_subject[state] {
+                    true -> {
+                        let s_pos: u64 = subj_cursors[state];
+                        let e_pos: u64 = eq_cursors[entry];
+                        match s_pos < subj_eqs.length && e_pos < eq_subjects.length && s_pos < 1048576u64 && e_pos < 1048576u64 && written < 1048576u64 {
+                            true -> {
+                                subj_eqs[s_pos] = entry;
+                                subj_cursors[state] = s_pos + 1u64;
+                                eq_subjects[e_pos] = state;
+                                eq_cursors[entry] = e_pos + 1u64;
+                                written + 1u64
+                            },
+                            false -> written
+                        }
                     },
-                false -> written
-            };
+                    false -> written
+                }, false -> written
+            }
+            ;
             scatter_incidence_edges(
                 pair_index + 1u64,
                 pair_count,

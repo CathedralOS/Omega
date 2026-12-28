@@ -438,7 +438,7 @@ machine emit_u64_hex(label: @[u8], value: u64)
 #[test]
 fn packed_unaligned_scalar_float_nested_array_torture() {
     let build = host_build_with_console("packed_unaligned_torture");
-    let main = format!(
+    let main_source = format!(
         r#"{PACKED_POLICY_AND_HEX_HELPERS}
 
 // 1. Packed scalar record (size = 1 + 2 + 4 + 8 = 15, align = 1).
@@ -705,13 +705,13 @@ public machine main()
 "#
     );
 
-    assert_psi_and_native_agree("packed-unaligned-torture", &build, &main);
+    assert_psi_and_native_agree("packed-unaligned-torture", &build, &main_source);
 }
 
 #[test]
 fn zero_init_nested_and_padding_torture() {
     let build = host_build_with_console("zero_init_padding_torture");
-    let main = format!(
+    let main_source = format!(
         r#"{PACKED_POLICY_AND_HEX_HELPERS}
 
 data Status [copy] {{
@@ -974,13 +974,13 @@ public machine main()
 "#
     );
 
-    assert_psi_and_native_agree("zero-init-padding-torture", &build, &main);
+    assert_psi_and_native_agree("zero-init-padding-torture", &build, &main_source);
 }
 
 #[test]
 fn endian_byte_view_codec_roundtrip_torture() {
     let build = host_build_with_console("endian_byte_view_torture");
-    let main = format!(
+    let main_source = format!(
         r#"{PACKED_POLICY_AND_HEX_HELPERS}
 use {{omega}}/language/core/collections/byte_observation.omg as byte_obs;
 
@@ -1301,7 +1301,7 @@ public machine main()
 "#
     );
 
-    assert_psi_and_native_agree("endian-byte-view-torture", &build, &main);
+    assert_psi_and_native_agree("endian-byte-view-torture", &build, &main_source);
 }
 
 #[test]
@@ -1378,13 +1378,13 @@ public machine main() {
     assert_refused_without_ice("neg-bad-alignment", &build, bad_alignment);
 
     // 5. Out-of-bounds load_u64_le must be refused at check time.
-    let oob_load = r#"use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+    let out_of_bounds_load = r#"use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public machine main() {
     mutable buffer: [u8; 10];
     let _bad: u64 = |byte_obs|::load_u64_le(@buffer[..], 5u64);
 }
 "#;
-    assert_refused_without_ice("neg-oob-load-u64-le", &build, oob_load);
+    assert_refused_without_ice("neg-oob-load-u64-le", &build, out_of_bounds_load);
 
     // 6. Viewing a padded CLayout record as raw bytes @[u8; 32] must be refused fail-closed.
     let padded_byte_recast = r#"use {omega}/language/core/memory/c_layout.omg;

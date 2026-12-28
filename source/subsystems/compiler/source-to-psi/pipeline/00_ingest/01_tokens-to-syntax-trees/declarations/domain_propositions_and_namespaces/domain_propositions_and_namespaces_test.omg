@@ -1,8 +1,8 @@
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/names/identifiers.omg;
-use domain_propositions_and_namespaces.omg as d;
-use namespaces.omg as ns;
+use domain_propositions_and_namespaces.omg;
+use namespaces.omg;
 
 public data Trap {}
 
@@ -14,7 +14,8 @@ public trait Stage01DomainPropositionsAndNamespacesTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -25,40 +26,43 @@ machine assert_true(
 
 public machine test_domain_naming_classification()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Fixed carrier includes target label; generic type-parameter carrier omits it and reuses single segment.
-    assert_true(|d|::should_include_domain_target_label(0u64, false, false));
-    assert_true(|d|::should_include_domain_target_label(1u64, true, true));
-    assert_true(|d|::should_include_domain_target_label(1u64, false, false));
-    assert_true(!|d|::should_include_domain_target_label(1u64, false, true));
+    assert_true(|domain_propositions_and_namespaces|::should_include_domain_target_label(0u64, false, false));
+    assert_true(|domain_propositions_and_namespaces|::should_include_domain_target_label(1u64, true, true));
+    assert_true(|domain_propositions_and_namespaces|::should_include_domain_target_label(1u64, false, false));
+    assert_true(!|domain_propositions_and_namespaces|::should_include_domain_target_label(1u64, false, true));
 
-    assert_true(|d|::can_reuse_single_domain_segment_identifier(false, 0u64));
-    assert_true(!|d|::can_reuse_single_domain_segment_identifier(true, 0u64));
-    assert_true(!|d|::can_reuse_single_domain_segment_identifier(false, 1u64));
+    assert_true(|domain_propositions_and_namespaces|::can_reuse_single_domain_segment_identifier(false, 0u64));
+    assert_true(!|domain_propositions_and_namespaces|::can_reuse_single_domain_segment_identifier(true, 0u64));
+    assert_true(!|domain_propositions_and_namespaces|::can_reuse_single_domain_segment_identifier(false, 1u64));
 
     // Compiler-owned classification word `ProgressProfile`.
     let progress_profile: [u8; 15] = [
         80u8, 114u8, 111u8, 103u8, 114u8, 101u8, 115u8, 115u8, 80u8, 114u8, 111u8, 102u8, 105u8, 108u8, 101u8
     ];
     let unknown_word: [u8; 4] = [84u8, 101u8, 115u8, 116u8];
-    assert_true(|d|::classify_domain_classification_word(@progress_profile[..]) == |d|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE);
-    assert_true(|d|::classify_domain_classification_word(@unknown_word[..]) == |d|::DOMAIN_CLASSIFICATION_UNKNOWN);
+    assert_true(|domain_propositions_and_namespaces|::classify_domain_classification_word(@progress_profile[..]) == |domain_propositions_and_namespaces|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE);
+    assert_true(|domain_propositions_and_namespaces|::classify_domain_classification_word(@unknown_word[..]) == |domain_propositions_and_namespaces|::DOMAIN_CLASSIFICATION_UNKNOWN);
 }
 
 public machine test_trait_header()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Trait header requires gate.
-    assert_true(|d|::allows_trait_header_requires(false, true));
-    assert_true(|d|::allows_trait_header_requires(true, false));
-    assert_true(!|d|::allows_trait_header_requires(true, true));
+    assert_true(|domain_propositions_and_namespaces|::allows_trait_header_requires(false, true));
+    assert_true(|domain_propositions_and_namespaces|::allows_trait_header_requires(true, false));
+    assert_true(!|domain_propositions_and_namespaces|::allows_trait_header_requires(true, true));
 }
 
 public machine test_wired_all_domain_propositions_and_namespaces_entrypoints()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
-    crashes? Trap {
-    assert_true(|d|::allows_trait_header_requires(false, true));
-    assert_true(!|d|::allows_trait_header_requires(true, true));
+    crashes? Trap
+{
+    assert_true(|domain_propositions_and_namespaces|::allows_trait_header_requires(false, true));
+    assert_true(!|domain_propositions_and_namespaces|::allows_trait_header_requires(true, true));
 
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -66,11 +70,11 @@ public machine test_wired_all_domain_propositions_and_namespaces_entrypoints()
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    stream.finished = true;
-    mutable members: [|identifiers|::Identifier; 2];
-    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let outcome: |ns|::PackageResult = |ns|::parse_package_declaration(@stream, cursor, 1u32, @mutable members[..], 0u32, 1u32);
-    assert_true(outcome in |ns|::PackageResult::Refused);
+            stream.finished = true;
+            mutable members: [|identifiers|::Identifier; 2];
+            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            let outcome: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, cursor, 1u32, @mutable members[..], 0u32, 1u32);
+            assert_true(outcome in |namespaces|::PackageResult::Refused);
             |tokens|::compact_token_stream_release(move stream);
         }
     };

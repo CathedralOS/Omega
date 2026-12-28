@@ -913,10 +913,10 @@ fn skip_trivia_and_comments(bytes: &[u8], start: usize) -> Option<usize> {
 #[inline]
 fn find_byte_from(haystack: &[u8], needle: u8, start: usize) -> Option<usize> {
     let bytes = &haystack[start..];
-    let len = bytes.len();
+    let byte_count = bytes.len();
     let mut offset = 0usize;
     let broadcast = u64::from_ne_bytes([needle; 8]);
-    while offset + 8 <= len {
+    while offset + 8 <= byte_count {
         let word = u64::from_ne_bytes([
             bytes[offset],
             bytes[offset + 1],
@@ -939,7 +939,7 @@ fn find_byte_from(haystack: &[u8], needle: u8, start: usize) -> Option<usize> {
         }
         offset += 8;
     }
-    while offset < len {
+    while offset < byte_count {
         if bytes[offset] == needle {
             return Some(start + offset);
         }

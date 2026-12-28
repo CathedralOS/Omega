@@ -107,20 +107,20 @@ machine validate_elements_slice_loop(
 
 machine copy_elements_slice_loop(
     values: @[StructuralValueSummary],
-    out_elements: @mutable [StructuralValueSummary],
+    output_elements: @mutable [StructuralValueSummary],
     element_count: u64,
     element_index: u64
 )
     requires element_count <= values.length
-    requires element_count <= out_elements.length
+    requires element_count <= output_elements.length
     requires element_index <= element_count
     terminates by element_count - element_index
 {
     match (element_index == element_count) {
         true -> {},
         false -> {
-            out_elements[element_index] = values[element_index];
-            copy_elements_slice_loop(values, out_elements, element_count, element_index + 1u64)
+            output_elements[element_index] = values[element_index];
+            copy_elements_slice_loop(values, output_elements, element_count, element_index + 1u64)
         }
     };
 }

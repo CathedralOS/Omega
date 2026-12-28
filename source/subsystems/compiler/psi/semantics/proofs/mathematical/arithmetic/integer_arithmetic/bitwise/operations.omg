@@ -1,376 +1,547 @@
 // Bit operations over unary naturals and signed integers.
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
-use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use integer_core_and_order.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public machine emit(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: @mutable |ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    integer_bitwise_operations: @mutable |integer_core_and_order|::IntegerBitwiseOps
 ) {
-    ops.nat_lsb = define_nat_lsb(arena, terms, memo, work, decls, core);
-    ops.nat_half = define_nat_half(arena, terms, memo, work, decls, core, ops);
-    ops.nat_bit_cons = define_nat_bit_cons(arena, terms, memo, work, decls, core);
-    ops.nat_bit_op = define_nat_bit_op(arena, terms, memo, work, decls, core, ops);
-    ops.bool_and = define_bool_and(arena, terms, memo, work, decls);
-    ops.bool_or = define_bool_or(arena, terms, memo, work, decls);
-    ops.bool_and_not = define_bool_and_not(arena, terms, memo, work, decls);
-    ops.nat_and = define_nat_and(arena, terms, memo, work, decls, core, ops);
-    ops.nat_or = define_nat_or(arena, terms, memo, work, decls, core, ops);
-    ops.nat_and_not = define_nat_and_not(arena, terms, memo, work, decls, core, ops);
-    ops.int_and = define_int_and(arena, terms, memo, work, decls, core, ops);
-    ops.int_or = define_int_or(arena, terms, memo, work, decls, core, ops);
+    integer_bitwise_operations.nat_lsb = define_nat_lsb(arena, terms, memo, work, declarations, core);
+    integer_bitwise_operations.nat_half = define_nat_half(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.nat_bit_cons = define_nat_bit_cons(arena, terms, memo, work, declarations, core);
+    integer_bitwise_operations.nat_bit_op = define_nat_bit_op(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.bool_and = define_bool_and(arena, terms, memo, work, declarations);
+    integer_bitwise_operations.bool_or = define_bool_or(arena, terms, memo, work, declarations);
+    integer_bitwise_operations.bool_and_not = define_bool_and_not(arena, terms, memo, work, declarations);
+    integer_bitwise_operations.nat_and = define_nat_and(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.nat_or = define_nat_or(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.nat_and_not = define_nat_and_not(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.int_and = define_int_and(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
+    integer_bitwise_operations.int_or = define_int_or(arena, terms, memo, work, declarations, core, integer_bitwise_operations);
 }
 
 // nat_lsb : Nat -> Two
 machine define_nat_lsb(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, two_type);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, two_type);
 
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let motive: u32 = |ico|::term_lambda(arena, terms, natural, two_type);
-    let third_value: u32 = |ico|::term_two_zero(arena, terms);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, two_type);
-    let two_one: u32 = |ico|::term_two_one(arena, terms);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, two_one, third_value, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, case_two);
-    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, two_type);
+    let third_value: u32 = |integer_core_and_order|::term_two_zero(arena, terms);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let two_lambda_for_two: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_type);
+    let two_one: u32 = |integer_core_and_order|::term_two_one(arena, terms);
+    let two_case_analysis_on_innermost: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_two,
+        two_one,
+        third_value,
+        innermost_variable
+    );
+    let two_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_case_analysis_on_innermost);
+    let state: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, two_lambda);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        motive,
+        third_value,
+        state,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // nat_half : Nat -> Nat
 machine define_nat_half(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
 
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let motive: u32 = |ico|::term_lambda(arena, terms, natural, natural);
-    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, natural);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.nat_lsb, bound_1);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, apply1, apply1_2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, case_two);
-    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_type);
+    let natural_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat_zero);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let two_lambda_for_natural: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, natural_type);
+    let natural_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_succ, innermost_variable);
+    let natural_low_bit_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_lsb, variable_at_depth_1);
+    let two_case_analysis_on_natural_low_bit: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_natural,
+        innermost_variable,
+        natural_successor_at_depth_0,
+        natural_low_bit_at_depth_1
+    );
+    let natural_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, two_case_analysis_on_natural_low_bit);
+    let state: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        motive,
+        natural_zero,
+        state,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // nat_bit_cons : Two -> Nat -> Nat
 machine define_nat_bit_cons(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore
 ) -> u32 {
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let nn: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, nn);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let natural_function_to_natural: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, natural_function_to_natural);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let dq: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, natural);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, dq);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, dq, apply1, bound_1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, case_two);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, two_type, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let doubled_natural_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_double, innermost_variable);
+    let two_lambda_for_natural: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, natural_type);
+    let natural_successor_of_doubled_natural: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_succ, doubled_natural_at_depth_0);
+    let two_case_analysis_on_depth_1: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_natural,
+        doubled_natural_at_depth_0,
+        natural_successor_of_doubled_natural,
+        variable_at_depth_1
+    );
+    let natural_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, two_case_analysis_on_depth_1);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, natural_lambda);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 // nat_bit_op : (Two -> Two -> Two) -> Nat -> Nat -> Nat -> Nat
 machine define_nat_bit_op(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, two_type);
-    let op_ty: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, arrow);
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let nn: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
-    let nnn: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, nn);
-    let nnnn: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, nnn);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, op_ty, nnnn);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let two_function_to_two: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_type);
+    let two_function_to_two_function_to_two: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_function_to_two);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let natural_function_to_natural: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
+    let natural_function: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_function_to_natural);
+    let natural_function_2: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_function);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_function_to_two_function_to_two, natural_function_2);
 
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let motive: u32 = |ico|::term_lambda(arena, terms, natural, nnn);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, constant_zero);
-    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
-    let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.nat_lsb, bound_1);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.nat_lsb, bound_0);
-    let applied: u32 = |ico|::term_apply(arena, terms, bound_5, apply1);
-    let bit: u32 = |ico|::term_apply(arena, terms, applied, apply1_2);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.nat_half, bound_1);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, prior.nat_half, bound_0);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, bound_2, apply1_3);
-    let hi: u32 = |ico|::term_apply(arena, terms, applied_2, apply1_4);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, prior.nat_bit_cons, bit, hi);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply2);
-    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
-    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, nnn, abstraction_3);
-    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
-    let abstraction_5: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, op_ty, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Value)
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_function);
+    let natural_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat_zero);
+    let natural_lambda_for_natural_zero: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_zero);
+    let natural_lambda_for_natural: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda_for_natural_zero);
+    let variable_at_depth_5: u32 = |integer_core_and_order|::term_variable(arena, terms, 5);
+    let variable_at_depth_2: u32 = |integer_core_and_order|::term_variable(arena, terms, 2);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let natural_low_bit_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_lsb, variable_at_depth_1);
+    let natural_low_bit_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_lsb, innermost_variable);
+    let depth_5_application_to_natural_low_bit: u32 = |integer_core_and_order|::term_apply(arena, terms, variable_at_depth_5, natural_low_bit_at_depth_1);
+    let depth_5_application_to_natural_low_bit_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        depth_5_application_to_natural_low_bit,
+        natural_low_bit_at_depth_0
+    );
+    let natural_half_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_half, variable_at_depth_1);
+    let natural_half_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_half, innermost_variable);
+    let depth_2_application_to_natural_half: u32 = |integer_core_and_order|::term_apply(arena, terms, variable_at_depth_2, natural_half_at_depth_1);
+    let depth_2_application_to_natural_half_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        depth_2_application_to_natural_half,
+        natural_half_at_depth_0
+    );
+    let natural_bit_cons_of_depth_5: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        prior.nat_bit_cons,
+        depth_5_application_to_natural_low_bit_2,
+        depth_2_application_to_natural_half_2
+    );
+    let natural_lambda_for_natural_bit_cons: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_bit_cons_of_depth_5);
+    let natural_lambda_for_natural_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda_for_natural_bit_cons);
+    let natural_function_lambda_for_natural: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_function, natural_lambda_for_natural_2);
+    let state: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_function_lambda_for_natural);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        motive,
+        natural_lambda_for_natural,
+        state,
+        innermost_variable
+    );
+    let natural_lambda_for_natural_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_function_to_two_function_to_two, natural_lambda_for_natural_recursor);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 4, |shape|::Conclusion::Value)
 }
 
 machine define_bool_and(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration]
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration]
 ) -> u32 {
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, two_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, arrow);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let two_function_to_two: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_function_to_two);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, two_type);
-    let two_zero: u32 = |ico|::term_two_zero(arena, terms);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, two_zero, bound_0, bound_1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, case_two);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, two_type, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let two_lambda_for_two: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_type);
+    let two_zero: u32 = |integer_core_and_order|::term_two_zero(arena, terms);
+    let two_case_analysis_on_depth_1: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_two,
+        two_zero,
+        innermost_variable,
+        variable_at_depth_1
+    );
+    let two_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_case_analysis_on_depth_1);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_lambda);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 machine define_bool_or(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration]
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration]
 ) -> u32 {
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, two_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, arrow);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let two_function_to_two: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_function_to_two);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, two_type);
-    let two_one: u32 = |ico|::term_two_one(arena, terms);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, two_one, bound_1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, case_two);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, two_type, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let two_lambda_for_two: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_type);
+    let two_one: u32 = |integer_core_and_order|::term_two_one(arena, terms);
+    let two_case_analysis_on_depth_1: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_two,
+        innermost_variable,
+        two_one,
+        variable_at_depth_1
+    );
+    let two_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_case_analysis_on_depth_1);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_lambda);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 machine define_bool_and_not(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration]
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration]
 ) -> u32 {
-    let two_type: u32 = |ico|::term_two(arena, terms);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, two_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, arrow);
+    let two_type: u32 = |integer_core_and_order|::term_two(arena, terms);
+    let two_function_to_two: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, two_type, two_function_to_two);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, two_type);
-    let two_zero: u32 = |ico|::term_two_zero(arena, terms);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_1, two_zero, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, case_two);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, two_type, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let two_lambda_for_two: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_type);
+    let two_zero: u32 = |integer_core_and_order|::term_two_zero(arena, terms);
+    let two_case_analysis_on_innermost: u32 = |integer_core_and_order|::term_case_two(
+        arena,
+        terms,
+        two_lambda_for_two,
+        variable_at_depth_1,
+        two_zero,
+        innermost_variable
+    );
+    let two_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_case_analysis_on_innermost);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_lambda);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 machine define_nat_and(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, arrow);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let natural_function_to_natural: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_function_to_natural);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, prior.nat_bit_op);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, prior.bool_and);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.nat_add, bound_1, bound_0);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, apply2, bound_1, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let natural_bit_operation_function: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.nat_bit_op);
+    let boolean_and: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.bool_and);
+    let natural_sum_at_depths_1_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.nat_add, variable_at_depth_1, innermost_variable);
+    let natural_bit_operation_at_depths_1_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_bit_operation_function,
+        boolean_and,
+        natural_sum_at_depths_1_0,
+        variable_at_depth_1,
+        innermost_variable
+    );
+    let natural_lambda_for_natural_bit_operation: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_bit_operation_at_depths_1_0);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda_for_natural_bit_operation);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 machine define_nat_or(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, arrow);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let natural_function_to_natural: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_function_to_natural);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, prior.nat_bit_op);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, prior.bool_or);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.nat_add, bound_1, bound_0);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, apply2, bound_1, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let natural_bit_operation_function: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.nat_bit_op);
+    let boolean_or: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.bool_or);
+    let natural_sum_at_depths_1_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.nat_add, variable_at_depth_1, innermost_variable);
+    let natural_bit_operation_at_depths_1_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_bit_operation_function,
+        boolean_or,
+        natural_sum_at_depths_1_0,
+        variable_at_depth_1,
+        innermost_variable
+    );
+    let natural_lambda_for_natural_bit_operation: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_bit_operation_at_depths_1_0);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda_for_natural_bit_operation);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 machine define_nat_and_not(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, natural);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, natural, arrow);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let natural_function_to_natural: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, natural_function_to_natural);
 
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, prior.nat_bit_op);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, prior.bool_and_not);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.nat_add, bound_1, bound_0);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, apply2, bound_1, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let natural_bit_operation_function: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.nat_bit_op);
+    let boolean_and_not: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, prior.bool_and_not);
+    let natural_sum_at_depths_1_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.nat_add, variable_at_depth_1, innermost_variable);
+    let natural_bit_operation_at_depths_1_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_bit_operation_function,
+        boolean_and_not,
+        natural_sum_at_depths_1_0,
+        variable_at_depth_1,
+        innermost_variable
+    );
+    let natural_lambda_for_natural_bit_operation: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_bit_operation_at_depths_1_0);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_lambda_for_natural_bit_operation);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 // int_and : Int -> Int -> Int (two's-complement bitwise AND, agreeing with all fixed widths)
 machine define_int_and(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, integer);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, arrow);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let integer_function_to_integer: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, integer_type, integer_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, integer_type, integer_function_to_integer);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let ma: u32 = |ico|::term_lambda(arena, terms, integer, integer);
-    let y1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_0, 0, 1);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, prior.nat_and, y1, bound_0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply2);
-    let b_nn: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, prior.nat_and_not, y1, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply2_2);
-    let b_ns: u32 = |ico|::term_lambda(arena, terms, natural, apply1_2);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, ma, b_nn, b_ns, y1);
-    let a_nn: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, prior.nat_and_not, bound_0, y1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply2_3);
-    let b_nn_2: u32 = |ico|::term_lambda(arena, terms, natural, apply1_3);
-    let apply2_4: u32 = |ico|::term_apply2(arena, terms, prior.nat_or, y1, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, apply2_4);
-    let b_ns_2: u32 = |ico|::term_lambda(arena, terms, natural, apply1_4);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, ma, b_nn_2, b_ns_2, y1);
-    let a_ns: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
-    let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, ma, a_nn, a_ns, bound_1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let integer_lambda_for_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_type);
+    let innermost_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, innermost_variable, 0, 1);
+    let natural_and_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_and, innermost_lifted_by_1, innermost_variable);
+    let nonnegative_integer_of_natural_and: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_and_at_depth_0);
+    let natural_lambda_for_nonnegative_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, nonnegative_integer_of_natural_and);
+    let natural_and_not_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_and_not, innermost_lifted_by_1, innermost_variable);
+    let nonnegative_integer_of_natural_and_not: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_and_not_at_depth_0);
+    let natural_lambda_for_nonnegative_integer_2: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        natural_type,
+        nonnegative_integer_of_natural_and_not
+    );
+    let integer_recursor_of_integer: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        natural_lambda_for_nonnegative_integer,
+        natural_lambda_for_nonnegative_integer_2,
+        innermost_lifted_by_1
+    );
+    let natural_lambda_for_integer_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_recursor_of_integer);
+    let natural_and_not_at_depth_0_step_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        prior.nat_and_not,
+        innermost_variable,
+        innermost_lifted_by_1
+    );
+    let nonnegative_integer_of_natural_and_not_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_and_not_at_depth_0_step_2);
+    let b_nn_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, nonnegative_integer_of_natural_and_not_2);
+    let natural_or_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_or, innermost_lifted_by_1, innermost_variable);
+    let negative_successor_of_natural_or: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, natural_or_at_depth_0);
+    let b_ns_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, negative_successor_of_natural_or);
+    let integer_recursor_of_integer_2: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        b_nn_2,
+        b_ns_2,
+        innermost_lifted_by_1
+    );
+    let natural_lambda_for_integer_recursor_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_recursor_of_integer_2);
+    let integer_recursor_at_depth_1: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        natural_lambda_for_integer_recursor,
+        natural_lambda_for_integer_recursor_2,
+        variable_at_depth_1
+    );
+    let integer_lambda_for_integer_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_1);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_lambda_for_integer_recursor);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 // int_or : Int -> Int -> Int (two's-complement bitwise OR, agreeing with all fixed widths)
 machine define_int_or(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    prior: @|ico|::IntegerBitwiseOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    prior: @|integer_core_and_order|::IntegerBitwiseOps
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, integer);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, integer, arrow);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let integer_function_to_integer: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, integer_type, integer_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, integer_type, integer_function_to_integer);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let ma: u32 = |ico|::term_lambda(arena, terms, integer, integer);
-    let y1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_0, 0, 1);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, prior.nat_or, y1, bound_0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply2);
-    let b_nn: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, prior.nat_and_not, bound_0, y1);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, apply2_2);
-    let b_ns: u32 = |ico|::term_lambda(arena, terms, natural, apply1_2);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, ma, b_nn, b_ns, y1);
-    let a_nn: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, prior.nat_and_not, y1, bound_0);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, apply2_3);
-    let b_nn_2: u32 = |ico|::term_lambda(arena, terms, natural, apply1_3);
-    let apply2_4: u32 = |ico|::term_apply2(arena, terms, prior.nat_and, y1, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, apply2_4);
-    let b_ns_2: u32 = |ico|::term_lambda(arena, terms, natural, apply1_4);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, ma, b_nn_2, b_ns_2, y1);
-    let a_ns: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
-    let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, ma, a_nn, a_ns, bound_1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let integer_lambda_for_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_type);
+    let innermost_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, innermost_variable, 0, 1);
+    let natural_or_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_or, innermost_lifted_by_1, innermost_variable);
+    let nonnegative_integer_of_natural_or: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_or_at_depth_0);
+    let natural_lambda_for_nonnegative_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, nonnegative_integer_of_natural_or);
+    let natural_and_not_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_and_not, innermost_variable, innermost_lifted_by_1);
+    let negative_successor_of_natural_and_not: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, natural_and_not_at_depth_0);
+    let natural_lambda_for_negative_successor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, negative_successor_of_natural_and_not);
+    let integer_recursor_of_integer: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        natural_lambda_for_nonnegative_integer,
+        natural_lambda_for_negative_successor,
+        innermost_lifted_by_1
+    );
+    let natural_lambda_for_integer_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_recursor_of_integer);
+    let natural_and_not_at_depth_0_step_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        prior.nat_and_not,
+        innermost_lifted_by_1,
+        innermost_variable
+    );
+    let negative_successor_of_natural_and_not_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, natural_and_not_at_depth_0_step_2);
+    let b_nn_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, negative_successor_of_natural_and_not_2);
+    let natural_and_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, prior.nat_and, innermost_lifted_by_1, innermost_variable);
+    let negative_successor_of_natural_and: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, natural_and_at_depth_0);
+    let b_ns_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, negative_successor_of_natural_and);
+    let integer_recursor_of_integer_2: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        b_nn_2,
+        b_ns_2,
+        innermost_lifted_by_1
+    );
+    let natural_lambda_for_integer_recursor_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_recursor_of_integer_2);
+    let integer_recursor_at_depth_1: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_integer,
+        natural_lambda_for_integer_recursor,
+        natural_lambda_for_integer_recursor_2,
+        variable_at_depth_1
+    );
+    let integer_lambda_for_integer_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_1);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_lambda_for_integer_recursor);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Value)
 }

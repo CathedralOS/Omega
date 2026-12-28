@@ -5,7 +5,7 @@
 // Selected execution target agreement, folded entry preconditions, checked
 // adapter boundary-binding collection, and closed logical-body validation.
 
-use lowering/folded_entry.omg as fe;
+use lowering/folded_entry.omg;
 use {omega}/language/core/math/nat.omg;
 
 public const EXEC_OK: u64 = 0u64;
@@ -68,7 +68,7 @@ public machine validate_bind_folded_entry_preconditions(
 // and deduplicates the resulting `(boundary_id, machine_id)` pairs.
 public machine collect_checked_adapter_bindings(
     rows: @[ProviderAdapterRow],
-    out: @mutable [|fe|::BodyBindingPair]
+    out: @mutable [|folded_entry|::BodyBindingPair]
 ) -> u64
     requires rows.length <= out.length
     ensures result <= rows.length
@@ -77,11 +77,11 @@ public machine collect_checked_adapter_bindings(
 
     machine collect(
         rows: @[ProviderAdapterRow],
-        out: @mutable [|fe|::BodyBindingPair],
+        output: @mutable [|folded_entry|::BodyBindingPair],
         index: u64,
         count: u64
     ) -> u64
-        requires index <= rows.length && rows.length <= out.length && count <= index
+        requires index <= rows.length && rows.length <= output.length && count <= index
         ensures result <= rows.length
         terminates by rows.length - index
     {
@@ -90,10 +90,11 @@ public machine collect_checked_adapter_bindings(
             false -> {
                 let row: ProviderAdapterRow = rows[index];
                 let next: u64 = match !row.is_independent && row.is_checked_adapter {
-                    true -> |fe|::insert_body(out, count, |fe|::BodyBindingPair { boundary_id: row.boundary_id, machine_id: row.machine_id }),
+                    true ->
+                        |folded_entry|::insert_body(output, count, |folded_entry|::BodyBindingPair { boundary_id: row.boundary_id, machine_id: row.machine_id }),
                     false -> count
                 };
-                collect(rows, out, index + 1, next)
+                collect(rows, output, index + 1, next)
             }
         };
         outcome
@@ -106,7 +107,7 @@ public data BodyAgreementSummary [copy] {
 }
 
 machine has_later_boundary(
-    selected_bodies: @[|fe|::BodyBindingPair],
+    selected_bodies: @[|folded_entry|::BodyBindingPair],
     target_boundary: u64,
     scan_index: u64
 ) -> bool8
@@ -132,8 +133,8 @@ machine has_later_boundary(
 }
 
 machine verify_body_agreement_loop(
-    selected_bodies: @[|fe|::BodyBindingPair],
-    logical_bodies: @[|fe|::BodyBindingPair],
+    selected_bodies: @[|folded_entry|::BodyBindingPair],
+    logical_bodies: @[|folded_entry|::BodyBindingPair],
     body_index: u64
 ) -> BodyAgreementSummary
     requires body_index <= selected_bodies.length
@@ -154,7 +155,7 @@ machine verify_body_agreement_loop(
             }
         },
         false -> {
-            let current_selected: |fe|::BodyBindingPair = selected_bodies[body_index];
+            let current_selected: |folded_entry|::BodyBindingPair = selected_bodies[body_index];
             match has_later_boundary(selected_bodies, current_selected.boundary_id, body_index + 1u64) {
                 true -> {
                     BodyAgreementSummary {
@@ -183,8 +184,8 @@ machine verify_body_agreement_loop(
 }
 
 public machine verify_selected_logical_body_agreement(
-    selected_bodies: @[|fe|::BodyBindingPair],
-    logical_bodies: @[|fe|::BodyBindingPair]
+    selected_bodies: @[|folded_entry|::BodyBindingPair],
+    logical_bodies: @[|folded_entry|::BodyBindingPair]
 ) -> BodyAgreementSummary {
     verify_body_agreement_loop(selected_bodies, logical_bodies, 0u64)
 }

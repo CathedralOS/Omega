@@ -3,9 +3,9 @@
 // Both ordinary typing and installed calling policies verify the carrier.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use driver/source_batch/entry/entry_calling.omg as calling;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -17,13 +17,13 @@ use {psi_tokens}/keywords.omg;
 public machine predicate(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    declaration: |decl|::DomainDefinition
+    declaration: |declarations|::DomainDefinition
 ) -> u8 {
     let generation: u32 = declaration.target_type.generation;
-    let facts: |rel|::PageHandleSpan = declaration.requires_facts;
+    let facts: |relocation|::PageHandleSpan = declaration.requires_facts;
     let start: u64 = facts.start.arena_index as u64;
     let outcome: u8 = match {
-        !(declaration.classification in |decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> 0,
+        !(declaration.classification in |declarations|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> 0,
         declaration.index_arguments.count != 0 || declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> 0,
         generation == 0 || facts.count != 1 || facts.start.generation != generation || start == 0 || start > roots.clauses.fact_count as u64 || start > roots.clauses.facts.length ->
             0,
@@ -54,7 +54,7 @@ public machine predicate(
 // A missing node never matches a call, name or loan on this path.
 machine node(
     page: @|values|::ExpressionTable,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     generation: u32
 ) -> |values|::ExpressionNode {
     let index: u64 = handle.arena_index as u64;
@@ -96,7 +96,7 @@ machine observation(
 machine whole_subject(
     source: @[u8],
     page: @|values|::ExpressionTable,
-    argument: |rel|::PageHandle,
+    argument: |relocation|::PageHandle,
     generation: u32
 ) -> bool8 {
     let outcome: bool8 = match node(page, argument, generation) {

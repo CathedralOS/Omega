@@ -1,11 +1,11 @@
 // Bind the selected program entry to its measured stack and physical operations.
 use {native_stack_demand}/model/linux_stack.omg;
 use {native_stack_demand}/stack_demand.omg as demand;
-use {backend_target}/target_profile.omg as tp;
-use {function_identity}/function_identity.omg as fi;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use {physical_recipes}/frame_and_imports.omg as physical;
-use {entry_planning_hosted}/hosted_entry.omg as he;
+use {entry_planning_hosted}/hosted_entry.omg;
 
 public data EntryFunction [copy] {
     machine_id: u64;
@@ -23,18 +23,18 @@ public data EntrySelection [copy] {
 }
 
 public data HostedProgramEntryRequest [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
+    terminal: |function_identity|::TerminalPsiIdentity;
     profile: u8;
     primary: u64;
     selection: EntrySelection;
-    demand_terminal: |fi|::TerminalPsiIdentity;
+    demand_terminal: |function_identity|::TerminalPsiIdentity;
     measured: |demand|::StackDemandResult;
 }
 
 public data HostedProgram [copy] {
     profile: u8;
     measured: |demand|::StackDemandResult;
-    entry: |he|::HostedEntryPlanResult;
+    entry: |hosted_entry|::HostedEntryPlanResult;
     backing: |recipe|::HostedStackBacking;
 }
 
@@ -62,8 +62,10 @@ machine matches_selection(
             match request.selection {
                 EntrySelection::Primary { function } -> primary == request.primary && primary == function.machine_id,
                 EntrySelection::Receiver { receipt } ->
-                    primary == request.primary && primary == receipt.entry_machine && |fi|::terminal_identity_equals(request.terminal, receipt.terminal)
-                        && |tp|::profile_recognizes_entry_slot(request.profile, receipt.source_slot) && |tp|::entry_slot_eq(
+                    primary == request.primary && primary == receipt.entry_machine && |function_identity|::terminal_identity_equals(
+                        request.terminal,
+                        receipt.terminal
+                    ) && |target_profile|::profile_recognizes_entry_slot(request.profile, receipt.source_slot) && |target_profile|::entry_slot_eq(
                         receipt.source_slot,
                         receipt.physical_slot
                     ),
@@ -88,7 +90,7 @@ data Extent [copy] {
 }
 
 machine place_ram(
-    storage: @[|he|::ReceiverStorageSpec],
+    storage: @[|hosted_entry|::ReceiverStorageSpec],
     cursor: u64,
     offset: u64
 ) -> Extent
@@ -114,7 +116,7 @@ machine place_ram(
 
 machine publish(
     request: HostedProgramEntryRequest,
-    entry: |he|::HostedEntryPlanResult,
+    entry: |hosted_entry|::HostedEntryPlanResult,
     backing: |recipe|::HostedStackBacking
 ) -> Plan {
     Plan::Planned {
@@ -129,8 +131,8 @@ machine publish(
 
 machine plan_owned(
     request: HostedProgramEntryRequest,
-    entry: |he|::HostedEntryPlanResult,
-    storage: @[|he|::ReceiverStorageSpec]
+    entry: |hosted_entry|::HostedEntryPlanResult,
+    storage: @[|hosted_entry|::ReceiverStorageSpec]
 ) -> Plan {
     let peak: u64 = request.measured.known_stack_bytes;
     let frame: u64 = match peak < 16 {
@@ -162,17 +164,17 @@ machine plan_owned(
 
 machine plan_loader(
     request: HostedProgramEntryRequest,
-    entry: |he|::HostedEntryPlanResult
+    entry: |hosted_entry|::HostedEntryPlanResult
 ) -> Plan {
-    let target: |tp|::NativeTarget = |tp|::profile_native_target(request.profile, |tp|::target_linux_x64());
+    let target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(request.profile, |target_profile|::target_linux_x64());
     let needed: u64 = request.measured.known_stack_bytes +% entry.call_overhead;
-    let supply: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(target, needed);
-    let reserve: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
-        true -> |tp|::macho_stack_size_for_platform(target, needed, |tp|::profile_macho_platform(request.profile)),
+    let supply: |target_profile|::OptU64 = |target_profile|::loader_stack_supply_bytes(target, needed);
+    let reserve: |target_profile|::OptU64 = match target.object_format == |target_profile|::FMT_MACHO {
+        true -> |target_profile|::macho_stack_size_for_platform(target, needed, |target_profile|::profile_macho_platform(request.profile)),
         false -> supply
     };
     transition {
-        needed < request.measured.known_stack_bytes || !supply.some || supply.value < |tp|::LOADER_STACK_HEADROOM_BYTES || needed > supply.value - |tp|::LOADER_STACK_HEADROOM_BYTES || !reserve.some ->
+        needed < request.measured.known_stack_bytes || !supply.some || supply.value < |target_profile|::LOADER_STACK_HEADROOM_BYTES || needed > supply.value - |target_profile|::LOADER_STACK_HEADROOM_BYTES || !reserve.some ->
             Plan::StackOverflow,
         _ -> publish(request, entry, |recipe|::HostedStackBacking::Loader { reserve: reserve.value })
     }
@@ -180,7 +182,7 @@ machine plan_loader(
 
 public machine plan_hosted_program_entry(
     request: HostedProgramEntryRequest,
-    storage: @[|he|::ReceiverStorageSpec],
+    storage: @[|hosted_entry|::ReceiverStorageSpec],
     operations: @mutable [|recipe|::HostedEntryOperation]
 ) -> Plan {
     let profile: u8 = request.profile;
@@ -191,28 +193,29 @@ public machine plan_hosted_program_entry(
         EntrySelection::Receiver { receipt } -> true
     };
     let outcome: Plan = match {
-        measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || !|fi|::terminal_identity_equals(request.terminal, request.demand_terminal) || !|he|::supports_unit_entry(profile) || !matches_selection(request) ->
+        measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || !|function_identity|::terminal_identity_equals(request.terminal, request.demand_terminal) || !|hosted_entry|::supports_unit_entry(profile) || !matches_selection(request) ->
             Plan::CustodyMismatch,
         !free -> Plan::NeedsFreeUnitEntry,
         _ -> {
-            let linux: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64;
+            let linux: bool8 = profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_LINUX_ARM64;
             let host: bool8 = |demand|::stack_demand_requires_host_stack(measured);
             let arguments: bool8 = match request.selection {
-                EntrySelection::Receiver { receipt } -> receipt.source_slot.schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP,
+                EntrySelection::Receiver { receipt } -> receipt.source_slot.schema == |target_profile|::ENTRY_SCHEMA_LINUX_CLI_APP,
                 _ -> false
             };
             let loader: bool8 = match request.selection {
                 EntrySelection::Receiver { receipt } -> arguments,
-                _ -> linux || host || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64 || |tp|::profile_is_ios(profile)
+                _ ->
+                    linux || host || profile == |target_profile|::PROFILE_MACOS_ARM64 || profile == |target_profile|::PROFILE_MACOS_X64 || |target_profile|::profile_is_ios(profile)
             };
             let stack: |linux_stack|::LinuxStack = match linux && loader {
                 true ->
                     |linux_stack|::plan(
                         measured.known_stack_bytes,
-                        |he|::loader_call_overhead(profile, arguments),
+                        |hosted_entry|::loader_call_overhead(profile, arguments),
                         host,
-                        |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
-                        |tp|::LOADER_STACK_HEADROOM_BYTES
+                        |target_profile|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                        |target_profile|::LOADER_STACK_HEADROOM_BYTES
                     ),
                 false -> |linux_stack|::LinuxStack { ok: true, mapping_bytes: 0 }
             };
@@ -228,9 +231,9 @@ public machine plan_hosted_program_entry(
                                 _ -> |recipe|::HostedEntryMode::OwnedStack
                             }
                     };
-                    let entry: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(profile, mode, storage, operations);
+                    let entry: |hosted_entry|::HostedEntryPlanResult = |hosted_entry|::plan_hosted_entry(profile, mode, storage, operations);
                     match {
-                        entry.status != |he|::STATUS_OK -> Plan::EntryError { status: entry.status },
+                        entry.status != |hosted_entry|::STATUS_OK -> Plan::EntryError { status: entry.status },
                         !loader -> plan_owned(request, entry, storage),
                         !linux -> plan_loader(request, entry),
                         _ -> {

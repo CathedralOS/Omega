@@ -2,7 +2,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use structural_place_wire.omg as spw;
+use structural_place_wire.omg;
 
 public trait StructuralCleanupWireTests {
     machine run()
@@ -29,30 +29,54 @@ public machine test_cleanup_actions_and_retired_borrowed_tags()
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    mutable action: |spw|::AffineCleanupAction;
-    mutable transfers: [|spw|::ClaimTransfer; 1];
+    mutable action: |structural_place_wire|::AffineCleanupAction;
+    mutable transfers: [|structural_place_wire|::ClaimTransfer; 1];
     mutable obligations: [u64; 1];
 
-    action.tag = |spw|::TAG_CLEANUP_DISCARD_ROOT;
+    action.tag = |structural_place_wire|::TAG_CLEANUP_DISCARD_ROOT;
     action.subject.place = 5;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
-    action.tag = |spw|::TAG_CLEANUP_RETIRE_HOME;
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    action.tag = |structural_place_wire|::TAG_CLEANUP_RETIRE_HOME;
     action.subject.place = 8;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
     assert_true(writer.offset == 18 && bytes[0] == 1 && bytes[9] == 4);
 
     action.tag = 3;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
     action.tag = 5;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 9 && action.tag == 1 && action.subject.place == 5);
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 18 && action.tag == 4 && action.subject.place == 8);
     bytes[18] = 3;
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..19], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..19],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_ERR_INVALID_TAG);
     bytes[18] = 5;
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..19], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..19],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_ERR_INVALID_TAG);
     assert_true(reader.offset == 18 && action.tag == 4);
 }
 
@@ -63,26 +87,32 @@ public machine test_residual_discard_and_bounded_arg_counts()
     mutable bytes: [u8; 48];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    mutable action: |spw|::AffineCleanupAction;
-    mutable transfers: [|spw|::ClaimTransfer; 1];
+    mutable action: |structural_place_wire|::AffineCleanupAction;
+    mutable transfers: [|structural_place_wire|::ClaimTransfer; 1];
     mutable obligations: [u64; 1];
-    action.tag = |spw|::TAG_CLEANUP_DISCARD_RESIDUAL;
+    action.tag = |structural_place_wire|::TAG_CLEANUP_DISCARD_RESIDUAL;
     action.subject.place = 4;
     action.structural_type = 9;
     action.subject.path.len = 1;
     action.subject.path.segments[0].tag = |places|::SEG_FIELD;
     action.subject.path.segments[0].field_index = 14;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
     assert_true(writer.offset == 26 && bytes[9] == 1 && bytes[13] == 1 && bytes[14] == 14 && bytes[18] == 9);
-    mutable decoded: |spw|::AffineCleanupAction;
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..], @mutable decoded, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    mutable decoded: |structural_place_wire|::AffineCleanupAction;
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..],
+        @mutable decoded,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 26 && decoded.subject.place == 4 && decoded.structural_type == 9);
     assert_true(decoded.subject.path.len == 1 && decoded.subject.path.segments[0].field_index == 14);
     bytes[26] = 1;
-    assert_true(|spw|::decode_structural_arguments_count(@mutable reader, @bytes[..43]).value == 1);
+    assert_true(|structural_place_wire|::decode_structural_arguments_count(@mutable reader, @bytes[..43]).value == 1);
     reader.offset = 26;
     bytes[26] = 2;
-    assert_true(|spw|::decode_structural_arguments_count(@mutable reader, @bytes[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    assert_true(|structural_place_wire|::decode_structural_arguments_count(@mutable reader, @bytes[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
 }
 
 public machine test_owned_obligation_advances_past_identity()
@@ -92,10 +122,10 @@ public machine test_owned_obligation_advances_past_identity()
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    mutable action: |spw|::AffineCleanupAction;
-    mutable transfers: [|spw|::ClaimTransfer; 1];
+    mutable action: |structural_place_wire|::AffineCleanupAction;
+    mutable transfers: [|structural_place_wire|::ClaimTransfer; 1];
     mutable obligations: [u64; 1];
-    action.tag = |spw|::TAG_CLEANUP_INVOKE_OWNED;
+    action.tag = |structural_place_wire|::TAG_CLEANUP_INVOKE_OWNED;
     action.subject.place = 1;
     action.subject.access = |tags|::ACCESS_OWNED;
     action.structural_type = 2;
@@ -104,12 +134,24 @@ public machine test_owned_obligation_advances_past_identity()
     obligations[0] = 6;
     writer.offset = 16;
     reader.offset = 16;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
     assert_true(writer.offset == 62 && bytes[16] == 6 && bytes[54] == 6);
     obligations[0] = 0;
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..54], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..54],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_ERR_UNEXPECTED_END);
     assert_true(reader.offset == 16);
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 62 && action.obligation_count == 1 && obligations[0] == 6);
 }
 
@@ -148,16 +190,22 @@ public machine test_owned_path_transfer_and_proof_bytes()
     mutable output: [u8; 112];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    mutable action: |spw|::AffineCleanupAction;
-    mutable transfers: [|spw|::ClaimTransfer; 2];
+    mutable action: |structural_place_wire|::AffineCleanupAction;
+    mutable transfers: [|structural_place_wire|::ClaimTransfer; 2];
     mutable obligations: [u64; 2];
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @bytes[..], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @bytes[..],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 85 && action.tag == 6 && action.subject.place == 1 && action.subject.access == |tags|::ACCESS_OWNED);
     assert_true(action.subject.path.len == 2 && action.subject.path.segments[0].field_index == 14 && action.subject.path.segments[1].u64_a == 1);
     assert_true(action.structural_type == 2 && action.cleanup_machine == 3 && action.claim_transfer_count == 1 && action.obligation_count == 1);
     assert_true(transfers[0].claim == 4 && transfers[0].argument_index == 0 && transfers[0].path.len == 1 && transfers[0].path.segments[0].u64_a == 2
         && obligations[0] == 6);
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable output[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable output[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
     assert_true(writer.offset == 85 && same_bytes(@bytes[..], @output[..85], 85));
 
     // A second claim and proof follow their peers, including the full u32 index.
@@ -168,11 +216,17 @@ public machine test_owned_path_transfer_and_proof_bytes()
     transfers[1].claim = 5;
     transfers[1].argument_index = 65537;
     obligations[1] = 7;
-    assert_true(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable output[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable output[..], @action, @transfers[..], @obligations[..]) == |codec|::CODEC_OK);
     assert_true(writer.offset == 109 && output[73] == 5 && output[81] == 1 && output[83] == 1 && output[89] == 2 && output[93] == 6 && output[101] == 7);
     transfers[1].argument_index = 0;
     obligations[1] = 0;
-    assert_true(|spw|::decode_affine_cleanup_action(@mutable reader, @output[..], @mutable action, @mutable transfers[..], @mutable obligations[..]) == |codec|::CODEC_OK);
+    assert_true(|structural_place_wire|::decode_affine_cleanup_action(
+        @mutable reader,
+        @output[..],
+        @mutable action,
+        @mutable transfers[..],
+        @mutable obligations[..]
+    ) == |codec|::CODEC_OK);
     assert_true(reader.offset == 109 && transfers[1].argument_index == 65537 && obligations[1] == 7);
 
     machine same_bytes(
@@ -229,10 +283,10 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
         requires proofs <= 1
     {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
-        mutable action: |spw|::AffineCleanupAction;
-        mutable transfers: [|spw|::ClaimTransfer; 1];
+        mutable action: |structural_place_wire|::AffineCleanupAction;
+        mutable transfers: [|structural_place_wire|::ClaimTransfer; 1];
         mutable obligations: [u64; 1];
-        let status: u8 = |spw|::decode_affine_cleanup_action(
+        let status: u8 = |structural_place_wire|::decode_affine_cleanup_action(
             @mutable reader,
             input,
             @mutable action,
@@ -262,10 +316,10 @@ public machine test_cleanup_writer_refuses_missing_or_invalid_payloads()
     satisfies StructuralCleanupWireTests::run
     crashes? Trap
 {
-    mutable action: |spw|::AffineCleanupAction;
-    mutable transfers: [|spw|::ClaimTransfer; 1];
+    mutable action: |structural_place_wire|::AffineCleanupAction;
+    mutable transfers: [|structural_place_wire|::ClaimTransfer; 1];
     mutable obligations: [u64; 1];
-    action.tag = |spw|::TAG_CLEANUP_INVOKE_OWNED;
+    action.tag = |structural_place_wire|::TAG_CLEANUP_INVOKE_OWNED;
     action.subject.place = 1;
     action.subject.access = |tags|::ACCESS_OWNED;
     action.structural_type = 2;
@@ -284,16 +338,16 @@ public machine test_cleanup_writer_refuses_missing_or_invalid_payloads()
     assert_true(write(@action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     action.subject.access = 5;
     assert_true(write(@action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    action.tag = |spw|::TAG_CLEANUP_DISCARD_ROOT;
+    action.tag = |structural_place_wire|::TAG_CLEANUP_DISCARD_ROOT;
     assert_true(write(@action, @transfers[..], @obligations[..]) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     machine write(
-        action: @|spw|::AffineCleanupAction,
-        transfers: @[|spw|::ClaimTransfer],
+        action: @|structural_place_wire|::AffineCleanupAction,
+        transfers: @[|structural_place_wire|::ClaimTransfer],
         obligations: @[u64]
     ) -> u8 {
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
         mutable bytes: [u8; 128];
-        |spw|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], action, transfers, obligations)
+        |structural_place_wire|::encode_affine_cleanup_action(@mutable writer, @mutable bytes[..], action, transfers, obligations)
     }
 }

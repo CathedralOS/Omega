@@ -50,8 +50,8 @@ pub(super) enum Step {
     End,
 }
 
-fn seg_code(reg: SegmentRegister) -> u8 {
-    match reg {
+fn seg_code(segment_register: SegmentRegister) -> u8 {
+    match segment_register {
         SegmentRegister::Extra => 0,
         SegmentRegister::Code => 1,
         SegmentRegister::Stack => 2,
@@ -291,16 +291,16 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
                     (None, Bin(0x09, 2, saved)),
                 ]);
             }
-            for reg in [
+            for register in [
                 SegmentRegister::Data,
                 SegmentRegister::Extra,
                 SegmentRegister::Stack,
             ] {
-                stream.push((None, LoadSeg(reg, 8)));
+                stream.push((None, LoadSeg(register, 8)));
             }
             stream.extend([(None, Nop), (None, Imm(0, 0))]);
-            for reg in [SegmentRegister::Fs, SegmentRegister::Gs] {
-                stream.push((None, LoadSeg(reg, 0)));
+            for register in [SegmentRegister::Fs, SegmentRegister::Gs] {
+                stream.push((None, LoadSeg(register, 0)));
             }
             for (msr, saved) in [(0xc000_0100, 10), (0xc000_0101, 11)] {
                 stream.extend([
@@ -496,8 +496,8 @@ pub(super) fn emit(bytes: &mut Vec<u8>, step: Step, patches: &mut Vec<(usize, La
     }
 }
 
-pub(super) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
-    match (operation, regs) {
+pub(super) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, Error> {
+    match (operation, registers) {
         (Operation::SegmentReload(kind), [7, 2, 1, 8, 0]) => {
             assemble_labeled_stream(&reload(kind), emit)
         }

@@ -2,7 +2,7 @@
 
 use literal_rows.omg;
 use ordering_proofs.omg;
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const ORDERING_NIBBLES_CASE_COUNT: u64 = 4;
 
@@ -22,9 +22,9 @@ public machine build_ordering_nibbles_case(
     index: u64,
     definitions: @[u8],
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
     mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
     |literal_rows|::reset_literal_rows(@mutable rows);
@@ -111,22 +111,29 @@ public machine build_ordering_nibbles_case(
         last_result: @mutable u32
     )
         requires pair_idx <= 256
-        terminates by 256 - pair_idx {
+        terminates by 256 - pair_idx
+    {
         transition pair_idx < 256 {
             false -> {},
             true -> populate_pairs_advance(rows, pair_idx, last_call, last_result)
         }
 
-        machine populate_pairs_advance(rows: @mutable |literal_rows|::LiteralRows, pair_idx: u64, last_call: @mutable u32, last_result: @mutable u32)
-        requires pair_idx <= 256
-        terminates by 256 - pair_idx
-            requires pair_idx < 256 {
-                let left: u64 = pair_idx / 16;
-                let right: u64 = pair_idx % 16;
-                let nibble_result: |ordering_proofs|::NibbleResult = |ordering_proofs|::append_nibble_rows(rows, left, right);
-                $last_call = nibble_result.call_term;
-                $last_result = nibble_result.result_term;
-                populate_pairs(rows, pair_idx + 1, last_call, last_result)
-            }
+        machine populate_pairs_advance(
+            rows: @mutable |literal_rows|::LiteralRows,
+            pair_idx: u64,
+            last_call: @mutable u32,
+            last_result: @mutable u32
+        )
+            requires pair_idx <= 256
+            terminates by 256 - pair_idx
+            requires pair_idx < 256
+        {
+            let left: u64 = pair_idx / 16;
+            let right: u64 = pair_idx % 16;
+            let nibble_result: |ordering_proofs|::NibbleResult = |ordering_proofs|::append_nibble_rows(rows, left, right);
+            $last_call = nibble_result.call_term;
+            $last_result = nibble_result.result_term;
+            populate_pairs(rows, pair_idx + 1, last_call, last_result)
+        }
     }
 }

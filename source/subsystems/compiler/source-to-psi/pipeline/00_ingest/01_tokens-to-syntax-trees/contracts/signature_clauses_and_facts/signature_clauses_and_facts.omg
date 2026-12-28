@@ -392,14 +392,16 @@ machine finish_signature_summary(
     token_index: u64,
     state: SignatureClauseState
 ) -> SignatureClausesSummary {
-    let reaches_axis: u32 = match state.has_reaches_clause {
-        true -> REACH_AXIS_CLOSED,
-        false -> REACH_AXIS_OPEN
-    };
-    let crashes_axis: u32 = match state.has_crash_routes {
-        true -> CRASH_AXIS_CLOSED_ROUTES,
-        false -> CRASH_AXIS_CLOSED_NONE
-    };
+    let reaches_axis: u32 = match
+    state.has_reaches_clause {
+        true -> REACH_AXIS_CLOSED, false -> REACH_AXIS_OPEN
+    }
+    ;
+    let crashes_axis: u32 = match
+    state.has_crash_routes {
+        true -> CRASH_AXIS_CLOSED_ROUTES, false -> CRASH_AXIS_CLOSED_NONE
+    }
+    ;
     SignatureClausesSummary {
         status: SIGNATURE_STATUS_OK,
         end_index: token_index,
@@ -493,9 +495,9 @@ machine parse_reaches_bound_step(
     requires after_keyword < tokens.length
     requires state.service_reach_count <= after_keyword
 {
-    let outcome: SignatureClauseStep = match state.service_reach_is_installation_bound || state.service_reach_count != 0u64 {
-        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
-        false -> {
+    let outcome: SignatureClauseStep = match
+    state.service_reach_is_installation_bound || state.service_reach_count != 0u64 {
+        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state), false -> {
             let bound_start: u64 = after_keyword + 1u64;
             match is_signature_clause_boundary(tokens, bound_start) {
                 true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, bound_start, state),
@@ -514,7 +516,8 @@ machine parse_reaches_bound_step(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -527,9 +530,9 @@ machine parse_reaches_members_step(
     requires after_keyword < tokens.length
     requires state.service_reach_count <= after_keyword
 {
-    let outcome: SignatureClauseStep = match state.service_reach_is_installation_bound {
-        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
-        false -> {
+    let outcome: SignatureClauseStep = match
+    state.service_reach_is_installation_bound {
+        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state), false -> {
             match next_kind == TOKEN_WORD_NONE {
                 true -> {
                     let after_none: u64 = after_keyword + 1u64;
@@ -563,7 +566,8 @@ machine parse_reaches_members_step(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -982,8 +986,8 @@ machine begins_domain_membership_loop(
                 false -> false,
                 true -> {
                     let after_path: u64 = skip_qualified_path_tail_loop(tokens, token_index + 1u64);
-                    let arg_start: u64 = domain_argument_start_index(tokens, after_path);
-                    let skipped: AngleSkipResult = skip_optional_domain_angles(tokens, arg_start);
+                    let argument_start: u64 = domain_argument_start_index(tokens, after_path);
+                    let skipped: AngleSkipResult = skip_optional_domain_angles(tokens, argument_start);
                     match skipped.closed {
                         // EOF or unclosed `<` defers to the domain argument parser for diagnostics.
                         false -> true,
@@ -1316,13 +1320,13 @@ machine validate_satisfies_after_args(
             match tokens[sep_index].kind == TOKEN_COLON_COLON {
                 false -> satisfies_error(SATISFIES_STATUS_ERR_BARE_SATISFIES, sep_index),
                 true -> {
-                    let req_index: u64 = sep_index + 1u64;
-                    match req_index < token_count {
-                        false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, req_index),
+                    let requirement_index: u64 = sep_index + 1u64;
+                    match requirement_index < token_count {
+                        false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, requirement_index),
                         true -> {
-                            match tokens[req_index].kind == TOKEN_IDENTIFIER {
-                                false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, req_index),
-                                true -> validate_satisfies_after_req(tokens, req_index + 1u64, args)
+                            match tokens[requirement_index].kind == TOKEN_IDENTIFIER {
+                                false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, requirement_index),
+                                true -> validate_satisfies_after_req(tokens, requirement_index + 1u64, args)
                             }
                         }
                     }
@@ -1354,10 +1358,10 @@ public machine validate_satisfies_clause(
                             match tokens[trait_index].kind == TOKEN_IDENTIFIER {
                                 false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_TRAIT, trait_index),
                                 true -> {
-                                    let args: ConformanceArgsResult = parse_optional_conformance_args(tokens, trait_index + 1u64);
-                                    match args.status != SATISFIES_STATUS_OK {
-                                        true -> satisfies_error(args.status, args.next_index),
-                                        false -> validate_satisfies_after_args(tokens, args)
+                                    let arguments: ConformanceArgsResult = parse_optional_conformance_args(tokens, trait_index + 1u64);
+                                    match arguments.status != SATISFIES_STATUS_OK {
+                                        true -> satisfies_error(arguments.status, arguments.next_index),
+                                        false -> validate_satisfies_after_args(tokens, arguments)
                                     }
                                 }
                             }

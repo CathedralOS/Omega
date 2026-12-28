@@ -9,24 +9,24 @@ public const CLAUSE_PROPOSITION: u8 = 1u8;
 public const CLAUSE_TYPE_PROJECTION: u8 = 2u8;
 
 machine type_params_strictly_ascending_step(
-    params: @[u32],
-    param_index: u64,
+    parameters: @[u32],
+    parameter_index: u64,
     byte_length: u64
 ) -> bool8
-    requires param_index <= byte_length
-    requires byte_length <= params.length
-    terminates by byte_length - param_index
+    requires parameter_index <= byte_length
+    requires byte_length <= parameters.length
+    terminates by byte_length - parameter_index
 {
-    let outcome: bool8 = match param_index == byte_length {
+    let outcome: bool8 = match parameter_index == byte_length {
         true -> true,
         false -> {
-            let next: u64 = param_index + 1u64;
+            let next: u64 = parameter_index + 1u64;
             match next == byte_length {
                 true -> true,
                 false -> {
-                    match params[param_index] < params[next] {
+                    match parameters[parameter_index] < parameters[next] {
                         false -> false,
-                        true -> type_params_strictly_ascending_step(params, next, byte_length)
+                        true -> type_params_strictly_ascending_step(parameters, next, byte_length)
                     }
                 }
             }
@@ -36,25 +36,25 @@ machine type_params_strictly_ascending_step(
 }
 
 machine contains_u32_sorted_step(
-    params: @[u32],
+    parameters: @[u32],
     low_index: u64,
     remaining_span: u64,
     target: u32
 ) -> bool8
-    requires low_index <= params.length
-    requires remaining_span <= params.length - low_index
+    requires low_index <= parameters.length
+    requires remaining_span <= parameters.length - low_index
     terminates by remaining_span
 {
     let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            match half_span < remaining_span && half_span <= params.length - low_index {
+            match half_span < remaining_span && half_span <= parameters.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    match mid_index < params.length {
+                    match mid_index < parameters.length {
                         true -> {
-                            let value: u32 = params[mid_index];
+                            let value: u32 = parameters[mid_index];
                             match value == target {
                                 true -> true,
                                 false -> {
@@ -63,9 +63,9 @@ machine contains_u32_sorted_step(
                                             let next_low: u64 = mid_index + 1u64;
                                             let consumed_span: u64 = half_span + 1u64;
                                             let right_span: u64 = remaining_span - consumed_span;
-                                            contains_u32_sorted_step(params, next_low, right_span, target)
+                                            contains_u32_sorted_step(parameters, next_low, right_span, target)
                                         },
-                                        false -> contains_u32_sorted_step(params, low_index, half_span, target)
+                                        false -> contains_u32_sorted_step(parameters, low_index, half_span, target)
                                     }
                                 }
                             }
@@ -81,27 +81,27 @@ machine contains_u32_sorted_step(
 }
 
 machine contains_u32_sorted(
-    params: @[u32],
+    parameters: @[u32],
     count: u64,
     target: u32
 ) -> bool8
-    requires count <= params.length
+    requires count <= parameters.length
 {
     let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
-            let first: u32 = params[0u64];
+            let first: u32 = parameters[0u64];
             match target <= first {
                 true -> target == first,
                 false -> {
                     let last_index: u64 = count - 1u64;
-                    let last: u32 = params[last_index];
+                    let last: u32 = parameters[last_index];
                     match target >= last {
                         true -> target == last,
                         false ->
                             match last_index <= 1u64 {
                                 true -> false,
-                                false -> contains_u32_sorted_step(params, 1u64, last_index - 1u64, target)
+                                false -> contains_u32_sorted_step(parameters, 1u64, last_index - 1u64, target)
                             }
                     }
                 }
@@ -113,23 +113,23 @@ machine contains_u32_sorted(
 
 // Mirrors `ScalarPredicateDefinition::clause_body`.
 public machine validate_scalar_predicate_clause_body(
-    scalar_param_count: u64,
-    type_params: @[u32],
-    type_param_count: u64,
+    scalar_parameter_count: u64,
+    type_parameters: @[u32],
+    type_parameter_count: u64,
     body_kind: u8,
     body_type_slot: u32
 ) -> u8
-    requires type_param_count <= type_params.length
-    requires scalar_param_count <= 1000000u64
-    requires type_param_count <= 1000000u64
+    requires type_parameter_count <= type_parameters.length
+    requires scalar_parameter_count <= 1000000u64
+    requires type_parameter_count <= 1000000u64
 {
-    let arity: u64 = scalar_param_count + type_param_count;
-    let outcome: u8 = match !type_params_strictly_ascending_step(type_params, 0u64, type_param_count) {
+    let arity: u64 = scalar_parameter_count + type_parameter_count;
+    let outcome: u8 = match !type_params_strictly_ascending_step(type_parameters, 0u64, type_parameter_count) {
         true -> CLAUSE_ERR,
         false -> {
-            let last_ok: bool8 = match type_param_count == 0u64 {
+            let last_ok: bool8 = match type_parameter_count == 0u64 {
                 true -> true,
-                false -> (type_params[type_param_count - 1u64] as u64) < arity
+                false -> (type_parameters[type_parameter_count - 1u64] as u64) < arity
             };
             match !last_ok {
                 true -> CLAUSE_ERR,
@@ -137,7 +137,7 @@ public machine validate_scalar_predicate_clause_body(
                     match body_kind == PRED_BODY_PROPOSITION {
                         true -> CLAUSE_PROPOSITION,
                         false -> {
-                            match contains_u32_sorted(type_params, type_param_count, body_type_slot) {
+                            match contains_u32_sorted(type_parameters, type_parameter_count, body_type_slot) {
                                 true -> CLAUSE_TYPE_PROJECTION,
                                 false -> CLAUSE_ERR
                             }
@@ -172,13 +172,13 @@ public const NO_SLOT: u64 = 18446744073709551615u64;
 
 public machine proof_declaration_slot(
     raw_id: u32,
-    decl_len: u64
+    declaration_length: u64
 ) -> u64 {
     let outcome: u64 = match raw_id == 0u32 {
         true -> NO_SLOT,
         false -> {
             let slot: u64 = (raw_id - 1u32) as u64;
-            match slot < decl_len {
+            match slot < declaration_length {
                 true -> slot,
                 false -> NO_SLOT
             }

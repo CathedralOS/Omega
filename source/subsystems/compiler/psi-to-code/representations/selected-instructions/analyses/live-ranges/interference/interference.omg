@@ -1,7 +1,7 @@
 // Pairwise virtual-register interference derivation from half-open per-block fragments.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/interference.rs` 1:1.
 
-use ranges/fragments.omg as fr;
+use ranges/fragments.omg;
 
 public const INTERFERENCE_OVERFLOW: u64 = 18446744073709551615u64;
 
@@ -17,8 +17,8 @@ public data InterferencePair [copy] {
 }
 
 machine fragments_overlap_with(
-    left: |fr|::LiveRangeFragment,
-    frags: @[|fr|::LiveRangeFragment],
+    left: |fragments|::LiveRangeFragment,
+    fragments: @[|fragments|::LiveRangeFragment],
     b_start: u64,
     b_len: u64,
     b_off: u64
@@ -29,14 +29,14 @@ machine fragments_overlap_with(
     let outcome: bool8 = match (b_off >= b_len) {
         true -> false,
         false -> {
-            match (b_start > frags.length || b_off >= frags.length - b_start) {
+            match (b_start > fragments.length || b_off >= fragments.length - b_start) {
                 true -> true,
                 false -> {
-                    let right: |fr|::LiveRangeFragment = frags[b_start + b_off];
+                    let right: |fragments|::LiveRangeFragment = fragments[b_start + b_off];
                     let ov: bool8 = left.start < left.end && right.start < right.end && left.block == right.block && left.start < right.end && right.start < left.end;
                     match (ov) {
                         true -> true,
-                        false -> fragments_overlap_with(left, frags, b_start, b_len, b_off + 1u64)
+                        false -> fragments_overlap_with(left, fragments, b_start, b_len, b_off + 1u64)
                     }
                 }
             }
@@ -46,7 +46,7 @@ machine fragments_overlap_with(
 }
 
 public machine ranges_overlap(
-    frags: @[|fr|::LiveRangeFragment],
+    frags: @[|fragments|::LiveRangeFragment],
     a_start: u64,
     a_len: u64,
     a_off: u64,
@@ -66,7 +66,7 @@ public machine ranges_overlap(
     outcome
 
     machine ranges_overlap_loop(
-        frags: @[|fr|::LiveRangeFragment],
+        fragments: @[|fragments|::LiveRangeFragment],
         a_start: u64,
         a_len: u64,
         a_off: u64,
@@ -79,12 +79,12 @@ public machine ranges_overlap(
         let outcome: bool8 = match (a_off >= a_len) {
             true -> false,
             false -> {
-                match (a_start > frags.length || a_off >= frags.length - a_start) {
+                match (a_start > fragments.length || a_off >= fragments.length - a_start) {
                     true -> true,
                     false -> {
-                        match (fragments_overlap_with(frags[a_start + a_off], frags, b_start, b_len, 0u64)) {
+                        match (fragments_overlap_with(fragments[a_start + a_off], fragments, b_start, b_len, 0u64)) {
                             true -> true,
-                            false -> ranges_overlap_loop(frags, a_start, a_len, a_off + 1u64, b_start, b_len)
+                            false -> ranges_overlap_loop(fragments, a_start, a_len, a_off + 1u64, b_start, b_len)
                         }
                     }
                 }
@@ -131,19 +131,19 @@ machine pairs_non_decreasing(
 machine pair_heap_sift_down(
     pairs: @mutable [InterferencePair],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= pairs.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= pairs.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match pair_less(pairs[left_child], pairs[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -151,12 +151,12 @@ machine pair_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && pair_less(pairs[root_index], pairs[best_child]) {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && pair_less(pairs[root_index], pairs[best_child]) {
                 true -> {
                     let temporary: InterferencePair = pairs[root_index];
                     pairs[root_index] = pairs[best_child];
                     pairs[best_child] = temporary;
-                    pair_heap_sift_down(pairs, best_child, heap_len)
+                    pair_heap_sift_down(pairs, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -185,15 +185,15 @@ machine pair_heap_build(
 
 machine pair_heap_extract(
     pairs: @mutable [InterferencePair],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= pairs.length
-    terminates by heap_len
+    requires heap_length <= pairs.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_pair: InterferencePair = pairs[0u64];
             pairs[0u64] = pairs[last_index];
             pairs[last_index] = max_pair;
@@ -234,19 +234,19 @@ machine make_ordered_pair(
 
 machine has_duplicate_vreg_inner(
     rows: @[VregRangeHeader],
-    row_len: u64,
-    vreg: u32,
+    row_length: u64,
+    virtual_register: u32,
     inner_index: u64
 ) -> bool8
-    requires row_len <= rows.length && inner_index <= row_len
-    terminates by row_len - inner_index
+    requires row_length <= rows.length && inner_index <= row_length
+    terminates by row_length - inner_index
 {
-    let outcome: bool8 = match (inner_index >= row_len) {
+    let outcome: bool8 = match (inner_index >= row_length) {
         true -> false,
         false -> {
-            match (rows[inner_index].virtual_register == vreg) {
+            match (rows[inner_index].virtual_register == virtual_register) {
                 true -> true,
-                false -> has_duplicate_vreg_inner(rows, row_len, vreg, inner_index + 1u64)
+                false -> has_duplicate_vreg_inner(rows, row_length, virtual_register, inner_index + 1u64)
             }
         }
     };
@@ -255,25 +255,25 @@ machine has_duplicate_vreg_inner(
 
 machine headers_valid_loop(
     rows: @[VregRangeHeader],
-    row_len: u64,
-    frags_len: u64,
+    row_length: u64,
+    fragments_length: u64,
     index: u64
 ) -> bool8
-    requires row_len <= rows.length && index <= row_len
-    terminates by row_len - index
+    requires row_length <= rows.length && index <= row_length
+    terminates by row_length - index
 {
-    let outcome: bool8 = match (index >= row_len) {
+    let outcome: bool8 = match (index >= row_length) {
         true -> true,
         false -> {
             let handle: VregRangeHeader = rows[index];
-            match (handle.frags_start > frags_len || handle.frags_len > frags_len - handle.frags_start || has_duplicate_vreg_inner(
+            match (handle.frags_start > fragments_length || handle.frags_len > fragments_length - handle.frags_start || has_duplicate_vreg_inner(
                     rows,
-                    row_len,
+                    row_length,
                     handle.virtual_register,
                     index + 1u64
                 )) {
                 true -> false,
-                false -> headers_valid_loop(rows, row_len, frags_len, index + 1u64)
+                false -> headers_valid_loop(rows, row_length, fragments_length, index + 1u64)
             }
         }
     };
@@ -282,23 +282,23 @@ machine headers_valid_loop(
 
 machine inner_interference_loop(
     rows: @[VregRangeHeader],
-    row_len: u64,
-    frags: @[|fr|::LiveRangeFragment],
+    row_length: u64,
+    fragments: @[|fragments|::LiveRangeFragment],
     index: u64,
     inner_index: u64,
-    out: @mutable [InterferencePair],
-    out_len: u64
+    output: @mutable [InterferencePair],
+    output_length: u64
 ) -> u64
     requires inner_index <= rows.length
     terminates by rows.length - inner_index
 {
-    let outcome: u64 = match (inner_index >= row_len || inner_index >= rows.length || index >= rows.length) {
-        true -> out_len,
+    let outcome: u64 = match (inner_index >= row_length || inner_index >= rows.length || index >= rows.length) {
+        true -> output_length,
         false -> {
             let left: VregRangeHeader = rows[index];
             let right: VregRangeHeader = rows[inner_index];
             let hit: bool8 = left.virtual_register != right.virtual_register && ranges_overlap(
-                frags,
+                fragments,
                 left.frags_start,
                 left.frags_len,
                 0u64,
@@ -306,13 +306,13 @@ machine inner_interference_loop(
                 right.frags_len
             );
             match (!hit) {
-                true -> inner_interference_loop(rows, row_len, frags, index, inner_index + 1u64, out, out_len),
+                true -> inner_interference_loop(rows, row_length, fragments, index, inner_index + 1u64, output, output_length),
                 false -> {
-                    match (out_len < out.length) {
+                    match (output_length < output.length) {
                         false -> INTERFERENCE_OVERFLOW,
                         true -> {
-                            out[out_len] = make_ordered_pair(left.virtual_register, right.virtual_register);
-                            inner_interference_loop(rows, row_len, frags, index, inner_index + 1u64, out, out_len + 1u64)
+                            output[output_length] = make_ordered_pair(left.virtual_register, right.virtual_register);
+                            inner_interference_loop(rows, row_length, fragments, index, inner_index + 1u64, output, output_length + 1u64)
                         }
                     }
                 }
@@ -324,22 +324,22 @@ machine inner_interference_loop(
 
 machine outer_interference_loop(
     rows: @[VregRangeHeader],
-    row_len: u64,
-    frags: @[|fr|::LiveRangeFragment],
+    row_length: u64,
+    fragments: @[|fragments|::LiveRangeFragment],
     index: u64,
-    out: @mutable [InterferencePair],
-    out_len: u64
+    output: @mutable [InterferencePair],
+    output_length: u64
 ) -> u64
     requires index <= rows.length
     terminates by rows.length - index
 {
-    let outcome: u64 = match (index >= row_len || index >= rows.length) {
-        true -> out_len,
+    let outcome: u64 = match (index >= row_length || index >= rows.length) {
+        true -> output_length,
         false -> {
-            let next_len: u64 = inner_interference_loop(rows, row_len, frags, index, index + 1u64, out, out_len);
-            match (next_len == INTERFERENCE_OVERFLOW) {
+            let next_length: u64 = inner_interference_loop(rows, row_length, fragments, index, index + 1u64, output, output_length);
+            match (next_length == INTERFERENCE_OVERFLOW) {
                 true -> INTERFERENCE_OVERFLOW,
-                false -> outer_interference_loop(rows, row_len, frags, index + 1u64, out, next_len)
+                false -> outer_interference_loop(rows, row_length, fragments, index + 1u64, output, next_length)
             }
         }
     };
@@ -349,7 +349,7 @@ machine outer_interference_loop(
 public machine compute_interference(
     rows: @[VregRangeHeader],
     row_len: u64,
-    frags: @[|fr|::LiveRangeFragment],
+    frags: @[|fragments|::LiveRangeFragment],
     out: @mutable [InterferencePair]
 ) -> u64 {
     let outcome: u64 = match (row_len > rows.length) {

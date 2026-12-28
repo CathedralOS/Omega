@@ -2,7 +2,7 @@
 // `match_base_plus_index`, loop-body DAG construction & backedge validation,
 // and 4-block SIMD loop transform planning.
 
-use auto_vectorize.omg as av;
+use auto_vectorize.omg;
 
 public const BASE_KIND_NONE: u8 = 0u8;
 public const BASE_KIND_DESCRIPTOR: u8 = 1u8;
@@ -144,9 +144,9 @@ public machine base_equal(
 
 machine flag_at(
     flags: @[bool8],
-    vreg: u32
+    virtual_register: u32
 ) -> bool8 {
-    let slot: u64 = vreg as u64;
+    let slot: u64 = virtual_register as u64;
     transition slot < flags.length {
         true -> flags[slot],
         false -> false
@@ -162,18 +162,18 @@ public machine resolve_memory_place_indexed(
     inst_id: u32,
     base: BasePointerSource
 ) -> OptionalPlace {
-    let inst_slot: u64 = inst_id as u64;
-    let direct_hit: bool8 = inst_slot < place_by_inst.length && place_by_inst[inst_slot].is_some;
+    let instruction_slot: u64 = inst_id as u64;
+    let direct_hit: bool8 = instruction_slot < place_by_inst.length && place_by_inst[instruction_slot].is_some;
     transition direct_hit {
-        true -> place_by_inst[inst_slot],
+        true -> place_by_inst[instruction_slot],
         false -> hop(place_by_inst, vreg_origin_place, copy_or_load0_def, base.root_vreg, 8u64)
     }
 
     machine hop(
-        place_by_inst: @[OptionalPlace],
-        vreg_origin_place: @[OptionalPlace],
-        copy_or_load0_def: @[CopyOrLoad0Def],
-        cur_vreg: u32,
+        place_by_instruction: @[OptionalPlace],
+        virtual_register_origin_place: @[OptionalPlace],
+        copy_or_load0_definition: @[CopyOrLoad0Def],
+        current_virtual_register: u32,
         hops_left: u64
     ) -> OptionalPlace
         terminates by hops_left
@@ -181,24 +181,31 @@ public machine resolve_memory_place_indexed(
         let outcome: OptionalPlace = match (hops_left == 0u64) {
             true -> place_none(),
             false -> {
-                let cur_slot: u64 = cur_vreg as u64;
-                let has_orig: bool8 = cur_slot < vreg_origin_place.length && vreg_origin_place[cur_slot].is_some;
-                match has_orig {
-                    true -> vreg_origin_place[cur_slot],
+                let current_slot: u64 = current_virtual_register as u64;
+                let has_original: bool8 = current_slot < virtual_register_origin_place.length && virtual_register_origin_place[current_slot].is_some;
+                match has_original {
+                    true -> virtual_register_origin_place[current_slot],
                     false -> {
-                        let has_def: bool8 = cur_slot < copy_or_load0_def.length && copy_or_load0_def[cur_slot].is_some;
-                        match has_def {
+                        let has_definition: bool8 = current_slot < copy_or_load0_definition.length && copy_or_load0_definition[current_slot].is_some;
+                        match has_definition {
                             false -> place_none(),
                             true -> {
-                                let def_entry: CopyOrLoad0Def = copy_or_load0_def[cur_slot];
-                                let def_inst_slot: u64 = def_entry.inst_id as u64;
-                                let def_has_place: bool8 = def_inst_slot < place_by_inst.length && place_by_inst[def_inst_slot].is_some;
-                                match def_has_place {
-                                    true -> place_by_inst[def_inst_slot],
+                                let definition_entry: CopyOrLoad0Def = copy_or_load0_definition[current_slot];
+                                let definition_instruction_slot: u64 = definition_entry.inst_id as u64;
+                                let definition_has_place: bool8 = definition_instruction_slot < place_by_instruction.length && place_by_instruction[definition_instruction_slot].is_some;
+                                match definition_has_place {
+                                    true -> place_by_instruction[definition_instruction_slot],
                                     false ->
-                                        match def_entry.src_vreg == cur_vreg {
+                                        match definition_entry.src_vreg == current_virtual_register {
                                             true -> place_none(),
-                                            false -> hop(place_by_inst, vreg_origin_place, copy_or_load0_def, def_entry.src_vreg, hops_left - 1u64)
+                                            false ->
+                                                hop(
+                                                    place_by_instruction,
+                                                    virtual_register_origin_place,
+                                                    copy_or_load0_definition,
+                                                    definition_entry.src_vreg,
+                                                    hops_left - 1u64
+                                                )
                                         }
                                 }
                             }
@@ -212,19 +219,19 @@ public machine resolve_memory_place_indexed(
 }
 
 machine resolve_base_vreg(
-    vreg: u32,
-    desc_loads: @[DescLoadEntry],
-    loop_defs: @[bool8],
-    iv_vreg: u32
+    virtual_register: u32,
+    descriptor_loads: @[DescLoadEntry],
+    loop_definitions: @[bool8],
+    iv_virtual_register: u32
 ) -> DescLoadEntry {
-    let slot: u64 = vreg as u64;
-    let outcome: DescLoadEntry = match slot < desc_loads.length && desc_loads[slot].is_some {
-        true -> desc_loads[slot],
+    let slot: u64 = virtual_register as u64;
+    let outcome: DescLoadEntry = match slot < descriptor_loads.length && descriptor_loads[slot].is_some {
+        true -> descriptor_loads[slot],
         false ->
-            match !flag_at(loop_defs, vreg) && vreg != iv_vreg {
+            match !flag_at(loop_definitions, virtual_register) && virtual_register != iv_virtual_register {
                 true -> DescLoadEntry {
                         is_some: true,
-                        base: BasePointerSource { kind: BASE_KIND_DIRECT, root_vreg: vreg },
+                        base: BasePointerSource { kind: BASE_KIND_DIRECT, root_vreg: virtual_register },
                         place: place_none()
                     },
                 false -> DescLoadEntry { is_some: false, base: base_none(), place: place_none() }
@@ -250,17 +257,17 @@ public machine match_base_plus_index(
     }
 
     machine try_pair(
-        base_reg: u32,
-        idx_reg: u32,
+        base_register: u32,
+        index_register: u32,
         iv_aliases: @[bool8],
         scaled_iv: @[ScaledIvEntry],
-        desc_loads: @[DescLoadEntry],
-        loop_defs: @[bool8],
-        iv_vreg: u32
+        descriptor_loads: @[DescLoadEntry],
+        loop_definitions: @[bool8],
+        iv_virtual_register: u32
     ) -> IndexedAddrEntry {
-        let idx_slot: u64 = idx_reg as u64;
-        let is_iv: bool8 = flag_at(iv_aliases, idx_reg);
-        let has_scaled: bool8 = !is_iv && idx_slot < scaled_iv.length && scaled_iv[idx_slot].is_some;
+        let index_slot: u64 = index_register as u64;
+        let is_iv: bool8 = flag_at(iv_aliases, index_register);
+        let has_scaled: bool8 = !is_iv && index_slot < scaled_iv.length && scaled_iv[index_slot].is_some;
         let outcome: IndexedAddrEntry = match is_iv || has_scaled {
             false -> IndexedAddrEntry {
                     is_some: false,
@@ -269,11 +276,11 @@ public machine match_base_plus_index(
                     shift: 0u8
                 },
             true -> {
-                let shift_val: u8 = match is_iv {
+                let shift_value: u8 = match is_iv {
                     true -> 0u8,
-                    false -> scaled_iv[idx_slot].shift
+                    false -> scaled_iv[index_slot].shift
                 };
-                let resolved: DescLoadEntry = resolve_base_vreg(base_reg, desc_loads, loop_defs, iv_vreg);
+                let resolved: DescLoadEntry = resolve_base_vreg(base_register, descriptor_loads, loop_definitions, iv_virtual_register);
                 match resolved.is_some {
                     false -> IndexedAddrEntry {
                             is_some: false,
@@ -285,7 +292,7 @@ public machine match_base_plus_index(
                             is_some: true,
                             base: resolved.base,
                             place: resolved.place,
-                            shift: shift_val
+                            shift: shift_value
                         }
                 }
             }
@@ -295,15 +302,15 @@ public machine match_base_plus_index(
 }
 
 machine shift_for_elem_size(
-    elem_size: u8
+    element_size: u8
 ) -> u8 {
-    let outcome: u8 = match elem_size == 1u8 {
+    let outcome: u8 = match element_size == 1u8 {
         true -> 0u8,
         false ->
-            match elem_size == 2u8 {
+            match element_size == 2u8 {
                 true -> 1u8,
                 false ->
-                    match elem_size == 4u8 {
+                    match element_size == 4u8 {
                         true -> 2u8,
                         false -> 255u8
                     }
@@ -325,9 +332,9 @@ public machine validate_backedge_bindings(
     machine scan(
         bindings: @[BackedgeBinding],
         index: u64,
-        iv_vreg: u32,
+        iv_virtual_register: u32,
         has_iv_inc: bool8,
-        iv_inc_vreg: u32,
+        iv_inc_virtual_register: u32,
         updated: bool8
     ) -> bool8
         requires index <= bindings.length
@@ -337,16 +344,16 @@ public machine validate_backedge_bindings(
             false -> updated,
             true -> {
                 let right: BackedgeBinding = bindings[index];
-                match right.parameter_vreg == iv_vreg {
+                match right.parameter_vreg == iv_virtual_register {
                     true ->
-                        match has_iv_inc && right.argument_vreg == iv_inc_vreg && !updated {
-                            true -> scan(bindings, index + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, true),
+                        match has_iv_inc && right.argument_vreg == iv_inc_virtual_register && !updated {
+                            true -> scan(bindings, index + 1u64, iv_virtual_register, has_iv_inc, iv_inc_virtual_register, true),
                             false -> false
                         },
                     false ->
                         match right.parameter_vreg != right.argument_vreg {
                             true -> false,
-                            false -> scan(bindings, index + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, updated)
+                            false -> scan(bindings, index + 1u64, iv_virtual_register, has_iv_inc, iv_inc_virtual_register, updated)
                         }
                 }
             }
@@ -366,7 +373,7 @@ data BaseCollectState [copy] {
 // deduplication, and SIMD body instruction-count planning (lines 1599-1965).
 public machine plan_vector_loop_transform(
     initial_block_count: u64,
-    domain: |av|::ElementDomainInfo,
+    domain: |auto_vectorize|::ElementDomainInfo,
     dag: @[VecDagNode],
     dag_len: u64,
     dst_base: BasePointerSource,
@@ -375,15 +382,15 @@ public machine plan_vector_loop_transform(
     requires dag_len <= dag.length
     requires initial_block_count <= 18446744073709551600u64
 {
-    let load_and_op_counts: BaseCollectState = collect_dag_bases(dag, dag_len, 0u64, distinct_bases_scratch, 0u64, 0u64, 0u64, 0u64);
-    let final_base_count: u64 = append_unique_base(distinct_bases_scratch, load_and_op_counts.base_count, dst_base);
-    let extra_desc_load: u64 = match final_base_count > load_and_op_counts.base_count && dst_base.kind == BASE_KIND_DESCRIPTOR {
+    let load_and_operation_counts: BaseCollectState = collect_dag_bases(dag, dag_len, 0u64, distinct_bases_scratch, 0u64, 0u64, 0u64, 0u64);
+    let final_base_count: u64 = append_unique_base(distinct_bases_scratch, load_and_operation_counts.base_count, dst_base);
+    let extra_descriptor_load: u64 = match final_base_count > load_and_operation_counts.base_count && dst_base.kind == BASE_KIND_DESCRIPTOR {
         true -> 1u64,
         false -> 0u64
     };
-    let total_desc_loads: u64 = match load_and_op_counts.desc_loads < 18446744073709551615u64 {
-        true -> load_and_op_counts.desc_loads + extra_desc_load,
-        false -> load_and_op_counts.desc_loads
+    let total_descriptor_loads: u64 = match load_and_operation_counts.desc_loads < 18446744073709551615u64 {
+        true -> load_and_operation_counts.desc_loads + extra_descriptor_load,
+        false -> load_and_operation_counts.desc_loads
     };
     VectorLoopTransformPlan {
         scalar_header_block: initial_block_count,
@@ -393,9 +400,9 @@ public machine plan_vector_loop_transform(
         vector_lanes: domain.vector_lanes,
         index_shift: domain.index_shift,
         distinct_base_count: final_base_count,
-        preheader_descriptor_loads: total_desc_loads,
-        body_load128_count: load_and_op_counts.load_count,
-        body_binary_op_count: load_and_op_counts.binary_count
+        preheader_descriptor_loads: total_descriptor_loads,
+        body_load128_count: load_and_operation_counts.load_count,
+        body_binary_op_count: load_and_operation_counts.binary_count
     }
 
     machine base_list_contains(
@@ -442,23 +449,23 @@ public machine plan_vector_loop_transform(
 
     machine collect_dag_bases(
         dag: @[VecDagNode],
-        dag_len: u64,
+        dag_length: u64,
         node_index: u64,
         bases: @mutable [BasePointerSource],
         base_count: u64,
-        desc_loads: u64,
+        descriptor_loads: u64,
         load_count: u64,
         binary_count: u64
     ) -> BaseCollectState
-        requires dag_len <= dag.length && node_index <= dag_len
+        requires dag_length <= dag.length && node_index <= dag_length
         requires base_count <= bases.length
         ensures result.base_count <= bases.length
-        terminates by dag_len - node_index
+        terminates by dag_length - node_index
     {
-        let outcome: BaseCollectState = match (node_index < dag_len) {
+        let outcome: BaseCollectState = match (node_index < dag_length) {
             false -> BaseCollectState {
                     base_count: base_count,
-                    desc_loads: desc_loads,
+                    desc_loads: descriptor_loads,
                     load_count: load_count,
                     binary_count: binary_count
                 },
@@ -467,26 +474,26 @@ public machine plan_vector_loop_transform(
                 match node.kind == DAG_NODE_LOAD {
                     true -> {
                         let next_bases: u64 = append_unique_base(bases, base_count, node.base);
-                        let added_desc: u64 = match next_bases > base_count && node.base.kind == BASE_KIND_DESCRIPTOR {
+                        let added_descriptor: u64 = match next_bases > base_count && node.base.kind == BASE_KIND_DESCRIPTOR {
                             true -> 1u64,
                             false -> 0u64
                         };
-                        let next_desc: u64 = match desc_loads < 18446744073709551615u64 {
-                            true -> desc_loads + added_desc,
-                            false -> desc_loads
+                        let next_descriptor: u64 = match descriptor_loads < 18446744073709551615u64 {
+                            true -> descriptor_loads + added_descriptor,
+                            false -> descriptor_loads
                         };
                         let next_loads: u64 = match load_count < 18446744073709551615u64 {
                             true -> load_count + 1u64,
                             false -> load_count
                         };
-                        collect_dag_bases(dag, dag_len, node_index + 1u64, bases, next_bases, next_desc, next_loads, binary_count)
+                        collect_dag_bases(dag, dag_length, node_index + 1u64, bases, next_bases, next_descriptor, next_loads, binary_count)
                     },
                     false -> {
                         let next_bins: u64 = match binary_count < 18446744073709551615u64 {
                             true -> binary_count + 1u64,
                             false -> binary_count
                         };
-                        collect_dag_bases(dag, dag_len, node_index + 1u64, bases, base_count, desc_loads, load_count, next_bins)
+                        collect_dag_bases(dag, dag_length, node_index + 1u64, bases, base_count, descriptor_loads, load_count, next_bins)
                     }
                 }
             }

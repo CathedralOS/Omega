@@ -1022,7 +1022,7 @@ fn branch_preparation_shares_derived_disjunction_and_requeues_slab_users() {
 fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling_is_overridden() {
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
     let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let int_ty = ScalarType::Integer(integer);
+    let integer_type = ScalarType::Integer(integer);
     let kept_id = ValueId::new(1).unwrap();
     let alias_id = ValueId::new(2).unwrap();
     let flag_id = ValueId::new(3).unwrap();
@@ -1031,7 +1031,7 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
         (
             kept_id,
             ValueRow {
-                scalar_type: int_ty,
+                scalar_type: integer_type,
                 origin: ValueOrigin::MachineParameter { position: 0 },
                 rigid: None,
             },
@@ -1039,7 +1039,7 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
         (
             alias_id,
             ValueRow {
-                scalar_type: int_ty,
+                scalar_type: integer_type,
                 origin: ValueOrigin::MachineParameter { position: 1 },
                 rigid: None,
             },
@@ -1063,14 +1063,14 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
     ])
     .unwrap();
     let context = PropositionContext::from_value_types([
-        (kept_id, int_ty),
-        (alias_id, int_ty),
+        (kept_id, integer_type),
+        (alias_id, integer_type),
         (flag_id, ScalarType::Boolean),
         (flag_copy_id, ScalarType::Boolean),
     ])
     .unwrap();
-    let kept = ScalarTerm::value(kept_id, int_ty);
-    let alias = ScalarTerm::value(alias_id, int_ty);
+    let kept = ScalarTerm::value(kept_id, integer_type);
+    let alias = ScalarTerm::value(alias_id, integer_type);
     let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
     let flag_copy = ScalarTerm::value(flag_copy_id, ScalarType::Boolean);
     let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();

@@ -52,16 +52,16 @@ public machine test_entered_machine_and_applied_site_classification()
             parent_symbol: 0u64
         }
     ];
-    let invalid_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, false);
-    assert_true(!invalid_res.found);
-    let root_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 0u64, true);
-    assert_true(!root_res.found);
-    let machine_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, true);
-    assert_true(machine_res.found && machine_res.machine_symbol == 1u64 && !machine_res.entered_via_state);
-    let state_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 2u64, true);
-    assert_true(state_res.found && state_res.machine_symbol == 1u64 && state_res.entered_via_state);
-    let dead_res: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 3u64, true);
-    assert_true(!dead_res.found);
+    let invalid_result: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, false);
+    assert_true(!invalid_result.found);
+    let root_result: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 0u64, true);
+    assert_true(!root_result.found);
+    let machine_result: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 1u64, true);
+    assert_true(machine_result.found && machine_result.machine_symbol == 1u64 && !machine_result.entered_via_state);
+    let state_result: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 2u64, true);
+    assert_true(state_result.found && state_result.machine_symbol == 1u64 && state_result.entered_via_state);
+    let dead_result: |sites|::EnteredMachineResult = |sites|::entered_machine(@symbols[..], 3u64, true);
+    assert_true(!dead_result.found);
 
     let dispatched_elsewhere: |sites|::AppliedSiteInfo = |sites|::classify_applied_site(|sites|::CallNodeRow {
         site_kind: |sites|::SITE_KIND_EXPRESSION,
@@ -254,7 +254,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
             parameter_count: 1u64
         }
     ];
-    let param_kinds: [u8; 3] = [
+    let parameter_kinds: [u8; 3] = [
         |sites|::PARAM_KIND_TYPE,
         |sites|::PARAM_KIND_CONST_PRIMITIVE,
         |sites|::PARAM_KIND_OTHER
@@ -265,7 +265,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         @symbols[..],
         @machines[..],
         2u64,
-        @param_kinds[..],
+        @parameter_kinds[..],
         @mutable sites_out[..],
         after_body
     );
@@ -276,7 +276,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         @symbols[..],
         @machines[..],
         2u64,
-        @param_kinds[..],
+        @parameter_kinds[..],
         @mutable sites_out[..2],
         after_body
     );

@@ -1,6 +1,6 @@
-use {machine_code_core}/encoding/encoding_records.omg as mc;
+use {machine_code_core}/encoding/encoding_records.omg;
 use {physical_recipes}/hosted_entry.omg as hosted;
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 // Hosted loader entry verification and hosted program entry placement/fixup rules.
 // 1:1 port of image-emission/src/entries/hosted/{hosted_loader,hosted_program}.rs.
 
@@ -49,13 +49,13 @@ machine u32_at(
             match offset + 4u64 <= bytes.length {
                 false -> U32Result { ok: false, value: 0u32 },
                 true -> {
-                    let b0: u32 = bytes[offset] as u32;
-                    let b1: u32 = bytes[offset + 1u64] as u32;
-                    let b2: u32 = bytes[offset + 2u64] as u32;
-                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    let input_byte_0: u32 = bytes[offset] as u32;
+                    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+                    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+                    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
                     U32Result {
                         ok: true,
-                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                        value: input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
                     }
                 }
             }
@@ -129,22 +129,22 @@ machine words_equal_at_loop(
 
 machine check_aarch64_bl_target(
     start: u64,
-    opening_len: u64,
+    opening_length: u64,
     branch_word: u32,
     entry: u64
 ) -> bool8 {
     let outcome: bool8 = match (branch_word >> 26u32) == 0x25u32 {
         false -> false,
         true -> {
-            let pc: U64Result = checked_add_u64(start, opening_len);
+            let pc: U64Result = checked_add_u64(start, opening_length);
             match !pc.ok {
                 true -> false,
                 false -> {
                     let imm26: u32 = branch_word & 0x03ffffffu32;
                     match (imm26 & 0x02000000u32) == 0u32 {
                         true -> {
-                            let disp: u64 = (imm26 as u64) << 2u64;
-                            let target: U64Result = checked_add_u64(pc.value, disp);
+                            let displacement: u64 = (imm26 as u64) << 2u64;
+                            let target: U64Result = checked_add_u64(pc.value, displacement);
                             target.ok && target.value == entry
                         },
                         false -> {
@@ -165,19 +165,19 @@ machine check_aarch64_bl_target(
 
 machine check_x86_call_target(
     start: u64,
-    prefix_len: u64,
+    prefix_length: u64,
     bytes: @[u8],
     entry: u64
 ) -> bool8 {
-    let outcome: bool8 = match prefix_len < bytes.length && bytes[prefix_len] == 0xe8u8 {
+    let outcome: bool8 = match prefix_length < bytes.length && bytes[prefix_length] == 0xe8u8 {
         false -> false,
         true -> {
-            let disp_off: U64Result = checked_add_u64(prefix_len, 1u64);
-            match !disp_off.ok {
+            let displacement_offset: U64Result = checked_add_u64(prefix_length, 1u64);
+            match !displacement_offset.ok {
                 true -> false,
                 false -> {
-                    let raw: U32Result = u32_at(bytes, disp_off.value);
-                    let call_end: U64Result = checked_add_u64(prefix_len, 5u64);
+                    let raw: U32Result = u32_at(bytes, displacement_offset.value);
+                    let call_end: U64Result = checked_add_u64(prefix_length, 5u64);
                     match !raw.ok || !call_end.ok {
                         true -> false,
                         false -> {
@@ -214,7 +214,7 @@ public machine matches_hosted_loader_entry(
     entry: u64,
     bytes: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match target == |tp|::PROFILE_WINDOWS_ARM64 {
+    let outcome: bool8 = match target == |target_profile|::PROFILE_WINDOWS_ARM64 {
         true -> {
             let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
             let suffix: [u32; 2] = [0x52800000u32, 0x94000000u32];
@@ -232,7 +232,7 @@ public machine matches_hosted_loader_entry(
             }
         },
         false ->
-            match target == |tp|::PROFILE_MACOS_ARM64 {
+            match target == |target_profile|::PROFILE_MACOS_ARM64 {
                 true -> {
                     let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
                     let suffix: [u32; 3] = [0xa8c17bfdu32, 0x52800000u32, 0xd65f03c0u32];
@@ -246,7 +246,7 @@ public machine matches_hosted_loader_entry(
                     }
                 },
                 false ->
-                    match target == |tp|::PROFILE_LINUX_ARM64 {
+                    match target == |target_profile|::PROFILE_LINUX_ARM64 {
                         true -> {
                             let suffix: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
                             match (start & 3u64) == 0u64 && bytes.length == 20u64 {
@@ -263,7 +263,7 @@ public machine matches_hosted_loader_entry(
                             }
                         },
                         false ->
-                            match target == |tp|::PROFILE_LINUX_X64 {
+                            match target == |target_profile|::PROFILE_LINUX_X64 {
                                 true -> {
                                     let suffix: [u8; 11] = [
                                         0x31u8, 0xffu8, 0xb8u8, 231u8, 0u8, 0u8, 0u8, 0x0fu8, 5u8, 0x0fu8, 0x0bu8
@@ -271,7 +271,7 @@ public machine matches_hosted_loader_entry(
                                     bytes.length == 16u64 && bytes_equal_at(bytes, 5u64, @suffix[..]) && check_x86_call_target(start, 0u64, bytes, entry)
                                 },
                                 false ->
-                                    match target == |tp|::PROFILE_WINDOWS_X64 {
+                                    match target == |target_profile|::PROFILE_WINDOWS_X64 {
                                         true -> {
                                             let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 40u8];
                                             let suffix: [u8; 7] = [0x31u8, 0xc9u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
@@ -279,7 +279,7 @@ public machine matches_hosted_loader_entry(
                                                 && check_x86_call_target(start, 4u64, bytes, entry)
                                         },
                                         false ->
-                                            match target == |tp|::PROFILE_MACOS_X64 {
+                                            match target == |target_profile|::PROFILE_MACOS_X64 {
                                                 true -> {
                                                     let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 8u8];
                                                     let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 8u8, 0x31u8, 0xc0u8, 0xc3u8];
@@ -300,38 +300,39 @@ public machine matches_hosted_loader_entry(
 }
 
 public machine is_internal_body_fixup(
-    fixup: |mc|::EntryFixup,
+    fixup: |encoding_records|::EntryFixup,
     mode: |hosted|::HostedEntryMode,
     profile: u8
 ) -> bool8 {
-    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    let target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64());
     (fixup.destination in |hosted|::EntrySymbol::Body) && select_entry_surface(mode, profile).ok && match fixup.kind {
-        |mc|::EntryFixupKind::X86Relative32 -> target.architecture == |tp|::ARCH_X86_64 && !(mode in |hosted|::HostedEntryMode::Receiver),
-        |mc|::EntryFixupKind::Aarch64Branch26 -> target.architecture == |tp|::ARCH_AARCH64,
-        |mc|::EntryFixupKind::Aarch64Page21 -> false,
-        |mc|::EntryFixupKind::Aarch64PageOffset12 -> false
+        |encoding_records|::EntryFixupKind::X86Relative32 ->
+            target.architecture == |target_profile|::ARCH_X86_64 && !(mode in |hosted|::HostedEntryMode::Receiver),
+        |encoding_records|::EntryFixupKind::Aarch64Branch26 -> target.architecture == |target_profile|::ARCH_AARCH64,
+        |encoding_records|::EntryFixupKind::Aarch64Page21 -> false,
+        |encoding_records|::EntryFixupKind::Aarch64PageOffset12 -> false
     }
 }
 
 public machine unit_entry_surface(
     target: u8
 ) -> U64Result {
-    let outcome: U64Result = match target == |tp|::PROFILE_MACOS_ARM64 {
+    let outcome: U64Result = match target == |target_profile|::PROFILE_MACOS_ARM64 {
         true -> U64Result { ok: true, value: SURFACE_DARWIN_UNIT },
         false ->
-            match target == |tp|::PROFILE_MACOS_X64 {
+            match target == |target_profile|::PROFILE_MACOS_X64 {
                 true -> U64Result { ok: true, value: SURFACE_DARWIN_X86_64_UNIT },
                 false ->
-                    match target == |tp|::PROFILE_WINDOWS_X64 {
+                    match target == |target_profile|::PROFILE_WINDOWS_X64 {
                         true -> U64Result { ok: true, value: SURFACE_WINDOWS_UNIT },
                         false ->
-                            match target == |tp|::PROFILE_WINDOWS_ARM64 {
+                            match target == |target_profile|::PROFILE_WINDOWS_ARM64 {
                                 true -> U64Result { ok: true, value: SURFACE_WINDOWS_ARM64_UNIT },
                                 false ->
-                                    match target == |tp|::PROFILE_LINUX_X64 {
+                                    match target == |target_profile|::PROFILE_LINUX_X64 {
                                         true -> U64Result { ok: true, value: SURFACE_LINUX_UNIT },
                                         false ->
-                                            match target == |tp|::PROFILE_LINUX_ARM64 {
+                                            match target == |target_profile|::PROFILE_LINUX_ARM64 {
                                                 true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_UNIT },
                                                 false -> U64Result { ok: false, value: SURFACE_NONE }
                                             }
@@ -348,7 +349,7 @@ public machine select_entry_surface(
     target: u8
 ) -> U64Result {
     let unit: U64Result = unit_entry_surface(target);
-    let linux: bool8 = target == |tp|::PROFILE_LINUX_X64 || target == |tp|::PROFILE_LINUX_ARM64;
+    let linux: bool8 = target == |target_profile|::PROFILE_LINUX_X64 || target == |target_profile|::PROFILE_LINUX_ARM64;
     let invalid: U64Result = U64Result { ok: false, value: SURFACE_NONE };
     let outcome: U64Result = match mode {
         |hosted|::HostedEntryMode::LinuxArguments { mapping_bytes } ->
@@ -375,10 +376,11 @@ machine installed_surface(
     let invalid: U64Result = U64Result { ok: false, value: SURFACE_NONE };
     let outcome: U64Result = match {
         !unit.ok -> invalid,
-        receiver && |tp|::profile_imports_through_pe(target) -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
-        receiver && target == |tp|::PROFILE_LINUX_X64 -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
-        target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64 -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
-        target == |tp|::PROFILE_LINUX_ARM64 -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
+        receiver && |target_profile|::profile_imports_through_pe(target) -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
+        receiver && target == |target_profile|::PROFILE_LINUX_X64 -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
+        target == |target_profile|::PROFILE_MACOS_ARM64 || target == |target_profile|::PROFILE_MACOS_X64 ->
+            U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
+        target == |target_profile|::PROFILE_LINUX_ARM64 -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
         _ -> unit
     };
     outcome
@@ -440,8 +442,8 @@ public machine encode_aarch64_bl26_fixup(
                     match (delta & 3u64) == 0u64 && delta < 134217728u64 {
                         false -> U32Result { ok: false, value: 0u32 },
                         true -> {
-                            let imm: u32 = ((delta >> 2u64) & 0x03ffffffu64) as u32;
-                            U32Result { ok: true, value: 0x94000000u32 | imm }
+                            let immediate_value: u32 = ((delta >> 2u64) & 0x03ffffffu64) as u32;
+                            U32Result { ok: true, value: 0x94000000u32 | immediate_value }
                         }
                     }
                 },
@@ -451,8 +453,8 @@ public machine encode_aarch64_bl26_fixup(
                         false -> U32Result { ok: false, value: 0u32 },
                         true -> {
                             let words: u64 = (mag >> 2u64) & 0x03ffffffu64;
-                            let imm_u64: u64 = (0x04000000u64 - words) & 0x03ffffffu64;
-                            U32Result { ok: true, value: 0x94000000u32 | (imm_u64 as u32) }
+                            let immediate_u64: u64 = (0x04000000u64 - words) & 0x03ffffffu64;
+                            U32Result { ok: true, value: 0x94000000u32 | (immediate_u64 as u32) }
                         }
                     }
                 }

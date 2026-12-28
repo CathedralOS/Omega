@@ -56,7 +56,7 @@ public data ExtractDispatchResult [copy] {
 
 // Mirrors `framing/reader.rs::Reader::new`.
 public machine policy_reader_init(
-    input_len: u64,
+    input_length: u64,
     limits: PolicyRecoveryLimits
 ) -> ReaderInitResult
     reaches none
@@ -69,14 +69,14 @@ public machine policy_reader_init(
         depth: 0u64,
         limits: limits
     };
-    transition input_len > limits.maximum_bytes {
+    transition input_length > limits.maximum_bytes {
         true -> ReaderInitResult { status: REC_ERR_INPUT_TOO_LARGE, reader: empty },
         false ->
             ReaderInitResult {
                 status: REC_OK,
                 reader: PolicyReader {
                     pos: 0u64,
-                    len: input_len,
+                    len: input_length,
                     remaining_elements: limits.maximum_sequence_elements,
                     remaining_owned_bytes: limits.maximum_owned_bytes,
                     depth: 0u64,
@@ -126,16 +126,16 @@ machine checked_mul_u64(
                 match odd && first_value > 18446744073709551615u64 - accumulator {
                     true -> MulU64 { ok: false, value: 0u64 },
                     false -> {
-                        let next_acc: u64 = match odd {
+                        let next_accumulator: u64 = match odd {
                             true -> accumulator + first_value,
                             false -> accumulator
                         };
                         match next_y == 0u64 {
-                            true -> MulU64 { ok: true, value: next_acc },
+                            true -> MulU64 { ok: true, value: next_accumulator },
                             false ->
                                 match first_value > 18446744073709551615u64 - first_value {
                                     true -> MulU64 { ok: false, value: 0u64 },
-                                    false -> step(first_value + first_value, next_y, next_acc, rem_bits - 1u64)
+                                    false -> step(first_value + first_value, next_y, next_accumulator, rem_bits - 1u64)
                                 }
                         }
                     }
@@ -159,11 +159,11 @@ public machine policy_reader_charge_sequence(
     let outcome: u8 = match count > reader.remaining_elements {
         true -> REC_ERR_ELEMENT_LIMIT,
         false -> {
-            let rem_bytes: u64 = match reader.pos <= reader.len {
+            let remaining_bytes: u64 = match reader.pos <= reader.len {
                 true -> reader.len - reader.pos,
                 false -> 0u64
             };
-            match min_encoded_bytes == 0u64 || count > rem_bytes / min_encoded_bytes {
+            match min_encoded_bytes == 0u64 || count > remaining_bytes / min_encoded_bytes {
                 true -> REC_ERR_UNEXPECTED_END,
                 false -> {
                     let mul: MulU64 = checked_mul_u64(count, elem_owned_bytes);
@@ -406,11 +406,11 @@ public machine scan_quoted_field(
 // Mirrors `framing/text.rs::decoded`: unescapes a validated quoted payload into `out`.
 public machine decode_quoted_field(
     encoded: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
     reaches none
 {
-    decode_loop(encoded, out, 0u64, 0u64)
+    decode_loop(encoded, output_bytes, 0u64, 0u64)
 
     machine decode_loop(
         source: @[u8],
@@ -571,10 +571,10 @@ machine match_escaped_bytes(
                         match position < exp.length && exp[position] == 92u8 {
                             false -> MatchPos { ok: false, pos: position },
                             true -> {
-                                let second_param: u64 = position + 1u64;
-                                match second_param < exp.length && exp[second_param] == byte {
+                                let second_parameter: u64 = position + 1u64;
+                                match second_parameter < exp.length && exp[second_parameter] == byte {
                                     false -> MatchPos { ok: false, pos: position },
-                                    true -> step(exp, second_param + 1u64, list, index + 1u64)
+                                    true -> step(exp, second_parameter + 1u64, list, index + 1u64)
                                 }
                             }
                         },
@@ -625,11 +625,11 @@ machine match_double_escaped_bytes(
                         match position < exp.length && exp[position] == 92u8 {
                             false -> MatchPos { ok: false, pos: position },
                             true -> {
-                                let second_param: u64 = position + 1u64;
-                                match second_param < exp.length && exp[second_param] == 92u8 {
+                                let second_parameter: u64 = position + 1u64;
+                                match second_parameter < exp.length && exp[second_parameter] == 92u8 {
                                     false -> MatchPos { ok: false, pos: position },
                                     true -> {
-                                        let p2: u64 = second_param + 1u64;
+                                        let p2: u64 = second_parameter + 1u64;
                                         match p2 < exp.length && exp[p2] == 92u8 {
                                             false -> MatchPos { ok: false, pos: position },
                                             true -> {
@@ -681,15 +681,15 @@ machine match_digest_hex(
             false -> MatchPos { ok: true, pos: position },
             true -> {
                 let byte: u8 = depth[index];
-                let hi: u64 = (byte >> 4u8) as u64;
-                let lo: u64 = (byte & 15u8) as u64;
-                match hi < 16u64 && lo < 16u64 && position < exp.length && exp[position] == HEX_CHARS[hi] {
+                let high_nibble: u64 = (byte >> 4u8) as u64;
+                let low_nibble: u64 = (byte & 15u8) as u64;
+                match high_nibble < 16u64 && low_nibble < 16u64 && position < exp.length && exp[position] == HEX_CHARS[high_nibble] {
                     false -> MatchPos { ok: false, pos: position },
                     true -> {
-                        let second_param: u64 = position + 1u64;
-                        match second_param < exp.length && exp[second_param] == HEX_CHARS[lo] {
+                        let second_parameter: u64 = position + 1u64;
+                        match second_parameter < exp.length && exp[second_parameter] == HEX_CHARS[low_nibble] {
                             false -> MatchPos { ok: false, pos: position },
-                            true -> step(exp, second_param + 1u64, depth, index + 1u64)
+                            true -> step(exp, second_parameter + 1u64, depth, index + 1u64)
                         }
                     }
                 }
@@ -705,73 +705,94 @@ machine match_named_callable_prefix(
     owner_kind: u8,
     owner_digest: @[u8],
     path: @[u8],
-    params: @[u8]
+    parameters: @[u8]
 ) -> MatchPos
     reaches none
 {
-    let first_param: MatchPos = match_raw_bytes(expected, 0u64, @LIT_NAMED_CALLABLE[..]);
-    let outcome: MatchPos = match first_param.ok {
-        false -> first_param,
+    let match_raw_bytes_result: MatchPos = match_raw_bytes(expected, 0u64, @LIT_NAMED_CALLABLE[..]);
+    let outcome: MatchPos = match match_raw_bytes_result.ok {
+        false -> match_raw_bytes_result,
         true -> {
-            let second_param: MatchPos = match_raw_bytes(expected, first_param.pos, @LIT_PATH_OPEN[..]);
-            match second_param.ok {
-                false -> second_param,
+            let match_raw_bytes_result_2: MatchPos = match_raw_bytes(expected, match_raw_bytes_result.pos, @LIT_PATH_OPEN[..]);
+            match match_raw_bytes_result_2.ok {
+                false -> match_raw_bytes_result_2,
                 true -> {
-                    let p2: MatchPos = match_escaped_bytes(expected, second_param.pos, @LIT_NOMINAL_OPEN[..]);
-                    match p2.ok {
-                        false -> p2,
+                    let match_position: MatchPos = match_escaped_bytes(expected, match_raw_bytes_result_2.pos, @LIT_NOMINAL_OPEN[..]);
+                    match match_position.ok {
+                        false -> match_position,
                         true -> {
-                            let p3: MatchPos = match owner_kind == OWNER_PACKAGE {
+                            let match_position_2: MatchPos = match owner_kind == OWNER_PACKAGE {
                                 true -> {
-                                    let q0: MatchPos = match_escaped_bytes(expected, p2.pos, @LIT_PKG_OWNER_OPEN[..]);
+                                    let q0: MatchPos = match_escaped_bytes(expected, match_position.pos, @LIT_PKG_OWNER_OPEN[..]);
                                     match q0.ok {
                                         false -> q0,
                                         true -> {
-                                            let q1: MatchPos = match_digest_hex(expected, q0.pos, owner_digest);
-                                            match q1.ok {
-                                                false -> q1,
-                                                true -> match_escaped_bytes(expected, q1.pos, @LIT_CLOSE_PAREN[..])
+                                            let match_position_3: MatchPos = match_digest_hex(expected, q0.pos, owner_digest);
+                                            match match_position_3.ok {
+                                                false -> match_position_3,
+                                                true -> match_escaped_bytes(expected, match_position_3.pos, @LIT_CLOSE_PAREN[..])
                                             }
                                         }
                                     }
                                 },
                                 false ->
                                     match owner_kind == OWNER_TOOLCHAIN {
-                                        true -> match_escaped_bytes(expected, p2.pos, @LIT_TOOLCHAIN_OWNER[..]),
-                                        false -> match_escaped_bytes(expected, p2.pos, @LIT_UNRESOLVED_OWNER[..])
+                                        true -> match_escaped_bytes(expected, match_position.pos, @LIT_TOOLCHAIN_OWNER[..]),
+                                        false -> match_escaped_bytes(expected, match_position.pos, @LIT_UNRESOLVED_OWNER[..])
                                     }
                             };
-                            match p3.ok {
-                                false -> p3,
+                            match match_position_2.ok {
+                                false -> match_position_2,
                                 true -> {
-                                    let p4: MatchPos = match_escaped_bytes(expected, p3.pos, @LIT_COMMA_PATH_OPEN[..]);
-                                    match p4.ok {
-                                        false -> p4,
+                                    let match_position_4: MatchPos = match_escaped_bytes(expected, match_position_2.pos, @LIT_COMMA_PATH_OPEN[..]);
+                                    match match_position_4.ok {
+                                        false -> match_position_4,
                                         true -> {
-                                            let p5: MatchPos = match_double_escaped_bytes(expected, p4.pos, path);
-                                            match p5.ok {
-                                                false -> p5,
+                                            let match_position_5: MatchPos = match_double_escaped_bytes(expected, match_position_4.pos, path);
+                                            match match_position_5.ok {
+                                                false -> match_position_5,
                                                 true -> {
-                                                    let p6: MatchPos = match_escaped_bytes(expected, p5.pos, @LIT_DOUBLE_CLOSE_PAREN[..]);
-                                                    match p6.ok {
-                                                        false -> p6,
+                                                    let match_position_6: MatchPos = match_escaped_bytes(
+                                                        expected,
+                                                        match_position_5.pos,
+                                                        @LIT_DOUBLE_CLOSE_PAREN[..]
+                                                    );
+                                                    match match_position_6.ok {
+                                                        false -> match_position_6,
                                                         true -> {
-                                                            let p7: MatchPos = match_raw_byte(expected, p6.pos, 41u8);
-                                                            match p7.ok {
-                                                                false -> p7,
+                                                            let match_position_7: MatchPos = match_raw_byte(expected, match_position_6.pos, 41u8);
+                                                            match match_position_7.ok {
+                                                                false -> match_position_7,
                                                                 true -> {
-                                                                    let p8: MatchPos = match_raw_bytes(expected, p7.pos, @LIT_PARAMS_OPEN[..]);
-                                                                    match p8.ok {
-                                                                        false -> p8,
+                                                                    let match_position_8: MatchPos = match_raw_bytes(
+                                                                        expected,
+                                                                        match_position_7.pos,
+                                                                        @LIT_PARAMS_OPEN[..]
+                                                                    );
+                                                                    match match_position_8.ok {
+                                                                        false -> match_position_8,
                                                                         true -> {
-                                                                            let p9: MatchPos = match_escaped_bytes(expected, p8.pos, params);
-                                                                            match p9.ok {
-                                                                                false -> p9,
+                                                                            let match_position_9: MatchPos = match_escaped_bytes(
+                                                                                expected,
+                                                                                match_position_8.pos,
+                                                                                parameters
+                                                                            );
+                                                                            match match_position_9.ok {
+                                                                                false -> match_position_9,
                                                                                 true -> {
-                                                                                    let p10: MatchPos = match_raw_byte(expected, p9.pos, 41u8);
-                                                                                    match p10.ok {
-                                                                                        false -> p10,
-                                                                                        true -> match_raw_bytes(expected, p10.pos, @LIT_RES_DISPATCH_OPEN[..])
+                                                                                    let match_position_10: MatchPos = match_raw_byte(
+                                                                                        expected,
+                                                                                        match_position_9.pos,
+                                                                                        41u8
+                                                                                    );
+                                                                                    match match_position_10.ok {
+                                                                                        false -> match_position_10,
+                                                                                        true ->
+                                                                                            match_raw_bytes(
+                                                                                                expected,
+                                                                                                match_position_10.pos,
+                                                                                                @LIT_RES_DISPATCH_OPEN[..]
+                                                                                            )
                                                                                     }
                                                                                 }
                                                                             }
@@ -803,21 +824,21 @@ public machine match_named_callable_coordinate(
     owner_kind: u8,
     owner_digest: @[u8],
     path: @[u8],
-    params: @[u8],
+    parameters: @[u8],
     result_dispatch: @[u8]
 ) -> bool8
     reaches none
 {
-    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
+    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, parameters);
     let outcome: bool8 = match pref.ok {
         false -> false,
         true -> {
-            let second_param: MatchPos = match_escaped_bytes(expected, pref.pos, result_dispatch);
-            match second_param.ok {
+            let match_escaped_bytes_result: MatchPos = match_escaped_bytes(expected, pref.pos, result_dispatch);
+            match match_escaped_bytes_result.ok {
                 false -> false,
                 true -> {
-                    let p2: MatchPos = match_raw_bytes(expected, second_param.pos, @LIT_DOUBLE_CLOSE_PAREN[..]);
-                    p2.ok && p2.pos == expected.length
+                    let match_position: MatchPos = match_raw_bytes(expected, match_escaped_bytes_result.pos, @LIT_DOUBLE_CLOSE_PAREN[..]);
+                    match_position.ok && match_position.pos == expected.length
                 }
             }
         }
@@ -832,15 +853,15 @@ public machine extract_named_callable_result_dispatch(
     owner_kind: u8,
     owner_digest: @[u8],
     path: @[u8],
-    params: @[u8],
-    out: @mutable [u8]
+    parameters: @[u8],
+    output_bytes: @mutable [u8]
 ) -> ExtractDispatchResult
     reaches none
 {
-    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
+    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, parameters);
     transition pref.ok && pref.pos <= expected.length {
         false -> ExtractDispatchResult { ok: false, len: 0u64 },
-        true -> read_atom(expected, pref.pos, out, 0u64)
+        true -> read_atom(expected, pref.pos, output_bytes, 0u64)
     }
 
     machine read_atom(

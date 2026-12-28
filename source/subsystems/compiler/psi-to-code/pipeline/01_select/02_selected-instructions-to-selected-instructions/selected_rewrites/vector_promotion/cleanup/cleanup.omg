@@ -92,7 +92,7 @@ public machine match_vec_lanes(
     machine check(
         slice: @[SymByte],
         byte_length: u64,
-        vreg: u32,
+        virtual_register: u32,
         start_u64: u64,
         index: u64
     ) -> bool8
@@ -103,8 +103,8 @@ public machine match_vec_lanes(
             true -> {
                 let sb: SymByte = slice[index];
                 let expected: u64 = start_u64 + index;
-                match sb.kind == SYM_VEC_LANE && sb.vreg == vreg && (sb.byte_or_lane as u64) == expected {
-                    true -> check(slice, byte_length, vreg, start_u64, index + 1u64),
+                match sb.kind == SYM_VEC_LANE && sb.vreg == virtual_register && (sb.byte_or_lane as u64) == expected {
+                    true -> check(slice, byte_length, virtual_register, start_u64, index + 1u64),
                     _ -> false
                 }
             },
@@ -143,7 +143,7 @@ public machine match_gpr_bytes(
     machine check(
         slice: @[SymByte],
         byte_length: u64,
-        vreg: u32,
+        virtual_register: u32,
         index: u64
     ) -> bool8
         requires byte_length <= slice.length && index <= byte_length && byte_length <= 8u64
@@ -152,8 +152,8 @@ public machine match_gpr_bytes(
         let outcome: bool8 = match index < byte_length {
             true -> {
                 let sb: SymByte = slice[index];
-                match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == index {
-                    true -> check(slice, byte_length, vreg, index + 1u64),
+                match sb.kind == SYM_GPR_BYTE && sb.vreg == virtual_register && (sb.byte_or_lane as u64) == index {
+                    true -> check(slice, byte_length, virtual_register, index + 1u64),
                     _ -> false
                 }
             },
@@ -801,18 +801,18 @@ public machine count_vreg_uses_with_spills_into(
     }
 
     machine tally_slice(
-        vregs: @[u32],
+        virtual_registers: @[u32],
         buffer: @mutable [u32],
         index: u64,
         all_in_bounds: bool8
     ) -> bool8
-        requires index <= vregs.length
-        terminates by vregs.length - index
+        requires index <= virtual_registers.length
+        terminates by virtual_registers.length - index
     {
-        let outcome: bool8 = match index < vregs.length {
+        let outcome: bool8 = match index < virtual_registers.length {
             false -> all_in_bounds,
             true -> {
-                let value: u64 = vregs[index] as u64;
+                let value: u64 = virtual_registers[index] as u64;
                 match value < buffer.length {
                     true -> {
                         let current: u32 = buffer[value];
@@ -822,9 +822,9 @@ public machine count_vreg_uses_with_spills_into(
                             },
                             false -> {}
                         };
-                        tally_slice(vregs, buffer, index + 1u64, all_in_bounds)
+                        tally_slice(virtual_registers, buffer, index + 1u64, all_in_bounds)
                     },
-                    false -> tally_slice(vregs, buffer, index + 1u64, false)
+                    false -> tally_slice(virtual_registers, buffer, index + 1u64, false)
                 }
             }
         };
@@ -940,14 +940,14 @@ machine sorted_u64_contains(
         let outcome: bool8 = match low < high {
             false -> false,
             true -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let probe: u64 = values[mid];
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let probe: u64 = values[midpoint];
                 match probe == needle {
                     true -> true,
                     false ->
                         match probe < needle {
-                            true -> step(values, mid + 1u64, high, needle),
-                            false -> step(values, low, mid, needle)
+                            true -> step(values, midpoint + 1u64, high, needle),
+                            false -> step(values, low, midpoint, needle)
                         }
                 }
             }
@@ -979,14 +979,14 @@ machine sorted_u32_contains(
         let outcome: bool8 = match low < high {
             false -> false,
             true -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let probe: u32 = values[mid];
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let probe: u32 = values[midpoint];
                 match probe == needle {
                     true -> true,
                     false ->
                         match probe < needle {
-                            true -> step(values, mid + 1u64, high, needle),
-                            false -> step(values, low, mid, needle)
+                            true -> step(values, midpoint + 1u64, high, needle),
+                            false -> step(values, low, midpoint, needle)
                         }
                 }
             }
@@ -1011,22 +1011,22 @@ public machine has_protected_foreign_op(
     }
 
     machine scan_ops(
-        inst_operations: @[u64],
-        op_count: u64,
-        protected_foreign_ops: @[u64],
+        instruction_operations: @[u64],
+        operation_count: u64,
+        protected_foreign_operations: @[u64],
         protected_count: u64,
         index: u64
     ) -> bool8
-        requires op_count <= inst_operations.length && protected_count <= protected_foreign_ops.length && index <= op_count
+        requires operation_count <= instruction_operations.length && protected_count <= protected_foreign_operations.length && index <= operation_count
         reaches none
-        terminates by op_count - index
+        terminates by operation_count - index
     {
-        let outcome: bool8 = match index < op_count {
+        let outcome: bool8 = match index < operation_count {
             false -> false,
             true ->
-                match sorted_u64_contains(protected_foreign_ops, protected_count, inst_operations[index]) {
+                match sorted_u64_contains(protected_foreign_operations, protected_count, instruction_operations[index]) {
                     true -> true,
-                    false -> scan_ops(inst_operations, op_count, protected_foreign_ops, protected_count, index + 1u64)
+                    false -> scan_ops(instruction_operations, operation_count, protected_foreign_operations, protected_count, index + 1u64)
                 }
         };
         outcome

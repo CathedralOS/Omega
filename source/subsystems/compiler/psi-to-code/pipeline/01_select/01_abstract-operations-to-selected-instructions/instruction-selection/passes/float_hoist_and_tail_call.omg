@@ -141,18 +141,18 @@ machine same_hoist_key(
 
 machine hoisted_key_exists(
     hoisted: @[HoistCandidate],
-    hoisted_len: u64,
-    cand: HoistCandidate,
+    hoisted_length: u64,
+    candidate: HoistCandidate,
     scan: u64
 ) -> bool8
-    requires hoisted_len <= hoisted.length && scan <= hoisted_len
-    terminates by hoisted_len - scan
+    requires hoisted_length <= hoisted.length && scan <= hoisted_length
+    terminates by hoisted_length - scan
 {
-    let outcome: bool8 = match scan < hoisted_len {
+    let outcome: bool8 = match scan < hoisted_length {
         true -> {
-            match same_hoist_key(hoisted[scan], cand) {
+            match same_hoist_key(hoisted[scan], candidate) {
                 true -> true,
-                _ -> hoisted_key_exists(hoisted, hoisted_len, cand, scan + 1u64)
+                _ -> hoisted_key_exists(hoisted, hoisted_length, candidate, scan + 1u64)
             }
         },
         _ -> false
@@ -174,13 +174,13 @@ machine select_hoist_loop(
 {
     let outcome: HoistSelectionResult = match index < byte_length {
         true -> {
-            let cand: HoistCandidate = cands[index];
-            match hoisted_key_exists(hoisted, distinct, cand, 0u64) {
+            let candidate: HoistCandidate = cands[index];
+            match hoisted_key_exists(hoisted, distinct, candidate, 0u64) {
                 true -> select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct, actions + 1u64),
                 _ -> {
                     match distinct < budget && distinct < hoisted.length {
                         true -> {
-                            hoisted[distinct] = cand;
+                            hoisted[distinct] = candidate;
                             select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct + 1u64, actions + 1u64)
                         },
                         _ -> select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct, actions)
@@ -237,9 +237,9 @@ public data TailCallMatch [copy] {
 
 machine vreg_use_count(
     use_counts: @[u32],
-    vreg: u32
+    virtual_register: u32
 ) -> u32 {
-    let index: u64 = vreg as u64;
+    let index: u64 = virtual_register as u64;
     transition index < use_counts.length {
         true -> use_counts[index],
         _ -> 2u32
@@ -248,7 +248,7 @@ machine vreg_use_count(
 
 machine settlement_at_or_after(
     settlement_indices: @[u64],
-    call_idx: u64,
+    call_index: u64,
     index: u64
 ) -> bool8
     requires index <= settlement_indices.length
@@ -256,9 +256,9 @@ machine settlement_at_or_after(
 {
     let outcome: bool8 = match index < settlement_indices.length {
         true -> {
-            match settlement_indices[index] >= call_idx {
+            match settlement_indices[index] >= call_index {
                 true -> true,
-                _ -> settlement_at_or_after(settlement_indices, call_idx, index + 1u64)
+                _ -> settlement_at_or_after(settlement_indices, call_index, index + 1u64)
             }
         },
         _ -> false
@@ -267,28 +267,28 @@ machine settlement_at_or_after(
 }
 
 machine walk_scalar_copies_back(
-    insts: @[TailInstRow],
+    instructions: @[TailInstRow],
     use_counts: @[u32],
     cursor: u64,
-    cur_reg: u32
+    current_register: u32
 ) -> TailCallMatch
-    requires cursor <= insts.length
+    requires cursor <= instructions.length
     terminates by cursor
 {
     let outcome: TailCallMatch = match cursor > 0u64 {
         true -> {
-            let prev_idx: u64 = cursor - 1u64;
-            let prev: TailInstRow = insts[prev_idx];
-            match prev.kind == INST_IDENTITY_COPY && prev.dst_vreg == cur_reg && !prev.has_mem_access {
+            let previous_index: u64 = cursor - 1u64;
+            let previous: TailInstRow = instructions[previous_index];
+            match previous.kind == INST_IDENTITY_COPY && previous.dst_vreg == current_register && !previous.has_mem_access {
                 true -> {
-                    match vreg_use_count(use_counts, cur_reg) == 1u32 {
-                        true -> walk_scalar_copies_back(insts, use_counts, prev_idx, prev.src_vreg),
+                    match vreg_use_count(use_counts, current_register) == 1u32 {
+                        true -> walk_scalar_copies_back(instructions, use_counts, previous_index, previous.src_vreg),
                         _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
                     }
                 },
                 _ -> {
-                    match prev.kind == INST_CALL_SCALAR && prev.dst_vreg == cur_reg && vreg_use_count(use_counts, cur_reg) == 1u32 {
-                        true -> TailCallMatch { found: true, call_idx: prev_idx, is_scalar: true },
+                    match previous.kind == INST_CALL_SCALAR && previous.dst_vreg == current_register && vreg_use_count(use_counts, current_register) == 1u32 {
+                        true -> TailCallMatch { found: true, call_idx: previous_index, is_scalar: true },
                         _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
                     }
                 }
@@ -313,18 +313,18 @@ public machine find_tail_call_candidate(
     let outcome: TailCallMatch = match ret_has_mem_access || insts.length == 0u64 {
         true -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar },
         _ -> {
-            let cand: TailCallMatch = match ret_is_scalar {
+            let candidate: TailCallMatch = match ret_is_scalar {
                 false -> {
-                    let last_idx: u64 = insts.length - 1u64;
-                    match insts[last_idx].kind == INST_CALL_UNIT {
-                        true -> TailCallMatch { found: true, call_idx: last_idx, is_scalar: false },
+                    let last_index: u64 = insts.length - 1u64;
+                    match insts[last_index].kind == INST_CALL_UNIT {
+                        true -> TailCallMatch { found: true, call_idx: last_index, is_scalar: false },
                         _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: false }
                     }
                 },
                 _ -> walk_scalar_copies_back(insts, use_counts, insts.length, ret_vreg)
             };
-            match cand.found && !settlement_at_or_after(settlement_indices, cand.call_idx, 0u64) {
-                true -> cand,
+            match candidate.found && !settlement_at_or_after(settlement_indices, candidate.call_idx, 0u64) {
+                true -> candidate,
                 _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar }
             }
         }

@@ -3,8 +3,8 @@
 // All arithmetic uses explicit wrapping limb helpers so every operation is
 // total, zero-heap, and zero-`crashes?`.
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
-use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
+use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {interpreter_numeric_imports}/numeric_imports.omg;
 use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -55,9 +55,9 @@ public machine with_qualifications(
     value: ScalarVal,
     qualifications: u64
 ) -> ScalarVal {
-    mutable out: ScalarVal = value;
-    out.qualifications = qualifications;
-    out
+    mutable output: ScalarVal = value;
+    output.qualifications = qualifications;
+    output
 }
 
 public machine bool_val(
@@ -98,7 +98,7 @@ public machine i64_val(
     count: u64,
     neg: bool8
 ) -> ScalarVal {
-    let hi: u64 = match neg {
+    let high: u64 = match neg {
         true -> 18446744073709551615u64,
         false -> 0u64
     };
@@ -107,7 +107,7 @@ public machine i64_val(
         sign: |places|::INT_WIRE_SIGNED,
         width_bits: 64u16,
         lo: count,
-        hi: hi,
+        hi: high,
         qualifications: 0u64
     }
 }
@@ -216,8 +216,8 @@ public machine scalar_matches_type(
 ) -> bool8 {
     let outcome: bool8 = match {
         ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_BOOLEAN_BITS -> {
-            let bw: u16 = |places|::boolean_width(ty);
-            value.tag == VAL_BOOL && bw != 0u16 && value.width_bits == bw
+            let bit_width: u16 = |places|::boolean_width(ty);
+            value.tag == VAL_BOOL && bit_width != 0u16 && value.width_bits == bit_width
         },
         ty.tag == |places|::SCALAR_INTEGER ->
             value.tag == VAL_INT && is_supported_int_carrier(ty.sub_tag, ty.width_bits) && value.sign == ty.sub_tag && value.width_bits == effective_width(
@@ -308,101 +308,107 @@ data U128Pair [copy] {
 }
 
 machine u128_add(
-    a_lo: u64,
-    a_hi: u64,
-    b_lo: u64,
-    b_hi: u64
+    left_low_word: u64,
+    left_high_word: u64,
+    right_low_word: u64,
+    right_high_word: u64
 ) -> U128Pair {
-    let lo: u64 = wadd64(a_lo, b_lo);
-    let carry: u64 = match lo < a_lo {
+    let low_word: u64 = wadd64(left_low_word, right_low_word);
+    let carry: u64 = match low_word < left_low_word {
         true -> 1u64,
         false -> 0u64
     };
-    let hi: u64 = wadd64(wadd64(a_hi, b_hi), carry);
-    U128Pair { lo: lo, hi: hi }
+    let high_word: u64 = wadd64(wadd64(left_high_word, right_high_word), carry);
+    U128Pair { lo: low_word, hi: high_word }
 }
 
 machine u128_sub(
-    a_lo: u64,
-    a_hi: u64,
-    b_lo: u64,
-    b_hi: u64
+    left_low_word: u64,
+    left_high_word: u64,
+    right_low_word: u64,
+    right_high_word: u64
 ) -> U128Pair {
-    let lo: u64 = wsub64(a_lo, b_lo);
-    let borrow: u64 = match a_lo < b_lo {
+    let low_word: u64 = wsub64(left_low_word, right_low_word);
+    let borrow: u64 = match left_low_word < right_low_word {
         true -> 1u64,
         false -> 0u64
     };
-    let hi: u64 = wsub64(wsub64(a_hi, b_hi), borrow);
-    U128Pair { lo: lo, hi: hi }
+    let high_word: u64 = wsub64(wsub64(left_high_word, right_high_word), borrow);
+    U128Pair { lo: low_word, hi: high_word }
 }
 
 machine u128_neg(
-    lo: u64,
-    hi: u64
+    low_word: u64,
+    high_word: u64
 ) -> U128Pair {
-    let nlo: u64 = wadd64(~lo, 1u64);
+    let nlo: u64 = wadd64(~low_word, 1u64);
     let carry: u64 = match nlo == 0u64 {
         true -> 1u64,
         false -> 0u64
     };
-    U128Pair { lo: nlo, hi: wadd64(~hi, carry) }
+    U128Pair { lo: nlo, hi: wadd64(~high_word, carry) }
 }
 
 machine u128_shl(
-    lo: u64,
-    hi: u64,
+    low_word: u64,
+    high_word: u64,
     shift: u16
 ) -> U128Pair {
     let outcome: U128Pair = match {
-        shift == 0u16 -> U128Pair { lo: lo, hi: hi },
+        shift == 0u16 -> U128Pair { lo: low_word, hi: high_word },
         shift >= 128u16 -> U128Pair { lo: 0u64, hi: 0u64 },
         shift >= 64u16 -> {
             let slice: u8 = (shift - 64u16) as u8;
-            U128Pair { lo: 0u64, hi: wshl64(lo, slice) }
+            U128Pair { lo: 0u64, hi: wshl64(low_word, slice) }
         },
         _ -> {
             let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
-            U128Pair { lo: wshl64(lo, size), hi: wshl64(hi, size) | wshr64(lo, inv) }
+            U128Pair {
+                lo: wshl64(low_word, size),
+                hi: wshl64(high_word, size) | wshr64(low_word, inv)
+            }
         }
     };
     outcome
 }
 
 machine u128_shr_logical(
-    lo: u64,
-    hi: u64,
+    low_word: u64,
+    high_word: u64,
     shift: u16
 ) -> U128Pair {
     let outcome: U128Pair = match {
-        shift == 0u16 -> U128Pair { lo: lo, hi: hi },
+        shift == 0u16 -> U128Pair { lo: low_word, hi: high_word },
         shift >= 128u16 -> U128Pair { lo: 0u64, hi: 0u64 },
         shift >= 64u16 -> {
             let slice: u8 = (shift - 64u16) as u8;
-            U128Pair { lo: wshr64(hi, slice), hi: 0u64 }
+            U128Pair { lo: wshr64(high_word, slice), hi: 0u64 }
         },
         _ -> {
             let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
-            U128Pair { lo: wshr64(lo, size) | wshl64(hi, inv), hi: wshr64(hi, size) }
+            U128Pair {
+                lo: wshr64(low_word, size) | wshl64(high_word, inv),
+                hi: wshr64(high_word, size)
+            }
         }
     };
     outcome
 }
 
 machine u128_shr_arith(
-    lo: u64,
-    hi: u64,
+    low_word: u64,
+    high_word: u64,
     shift: u16
 ) -> U128Pair {
-    let neg: bool8 = (hi >> 63u8) != 0u64;
+    let neg: bool8 = (high_word >> 63u8) != 0u64;
     let fill: u64 = match neg {
         true -> 18446744073709551615u64,
         false -> 0u64
     };
     let outcome: U128Pair = match {
-        shift == 0u16 -> U128Pair { lo: lo, hi: hi },
+        shift == 0u16 -> U128Pair { lo: low_word, hi: high_word },
         shift >= 128u16 -> U128Pair { lo: fill, hi: fill },
         shift >= 64u16 -> {
             let slice: u8 = (shift - 64u16) as u8;
@@ -410,15 +416,15 @@ machine u128_shr_arith(
                 false -> 0u64,
                 true -> wshl64(fill, 64u8 - slice)
             };
-            U128Pair { lo: wshr64(hi, slice) | top_fill, hi: fill }
+            U128Pair { lo: wshr64(high_word, slice) | top_fill, hi: fill }
         },
         _ -> {
             let size: u8 = shift as u8;
             let inv: u8 = (64u16 - shift) as u8;
             let top_fill: u64 = wshl64(fill, inv);
             U128Pair {
-                lo: wshr64(lo, size) | wshl64(hi, inv),
-                hi: wshr64(hi, size) | top_fill
+                lo: wshr64(low_word, size) | wshl64(high_word, inv),
+                hi: wshr64(high_word, size) | top_fill
             }
         }
     };
@@ -431,46 +437,54 @@ machine mul_u64_wide(
     right: u64
 ) -> U128Pair {
     let mask32: u64 = 4294967295u64;
-    let first_arg: u64 = left & mask32;
-    let second_arg: u64 = left >> 32u8;
-    let b0: u64 = right & mask32;
-    let b1: u64 = right >> 32u8;
-    let p00: u64 = wmul64(first_arg, b0);
-    let p01: u64 = wmul64(first_arg, b1);
-    let p10: u64 = wmul64(second_arg, b0);
-    let p11: u64 = wmul64(second_arg, b1);
-    let mid1: U128Pair = u128_add(p00, 0u64, wshl64(p01, 32u8), p01 >> 32u8);
-    let mid2: U128Pair = u128_add(mid1.lo, mid1.hi, wshl64(p10, 32u8), p10 >> 32u8);
-    U128Pair { lo: mid2.lo, hi: wadd64(mid2.hi, p11) }
+    let left_low_half: u64 = left & mask32;
+    let left_high_half: u64 = left >> 32u8;
+    let right_low_half: u64 = right & mask32;
+    let right_high_half: u64 = right >> 32u8;
+    let low_low_product: u64 = wmul64(left_low_half, right_low_half);
+    let low_high_product: u64 = wmul64(left_low_half, right_high_half);
+    let high_low_product: u64 = wmul64(left_high_half, right_low_half);
+    let high_high_product: u64 = wmul64(left_high_half, right_high_half);
+    let with_first_cross_product: U128Pair = u128_add(low_low_product, 0u64, wshl64(low_high_product, 32u8), low_high_product >> 32u8);
+    let with_both_cross_products: U128Pair = u128_add(
+        with_first_cross_product.lo,
+        with_first_cross_product.hi,
+        wshl64(high_low_product, 32u8),
+        high_low_product >> 32u8
+    );
+    U128Pair {
+        lo: with_both_cross_products.lo,
+        hi: wadd64(with_both_cross_products.hi, high_high_product)
+    }
 }
 
 machine u128_mul(
-    a_lo: u64,
-    a_hi: u64,
-    b_lo: u64,
-    b_hi: u64
+    left_low_word: u64,
+    left_high_word: u64,
+    right_low_word: u64,
+    right_high_word: u64
 ) -> U128Pair {
-    let base: U128Pair = mul_u64_wide(a_lo, b_lo);
-    let cross: u64 = wadd64(wmul64(a_lo, b_hi), wmul64(a_hi, b_lo));
+    let base: U128Pair = mul_u64_wide(left_low_word, right_low_word);
+    let cross: u64 = wadd64(wmul64(left_low_word, right_high_word), wmul64(left_high_word, right_low_word));
     U128Pair { lo: base.lo, hi: wadd64(base.hi, cross) }
 }
 
 machine u128_lt(
-    a_lo: u64,
-    a_hi: u64,
-    b_lo: u64,
-    b_hi: u64
+    left_low_word: u64,
+    left_high_word: u64,
+    right_low_word: u64,
+    right_high_word: u64
 ) -> bool8 {
-    a_hi < b_hi || (a_hi == b_hi && a_lo < b_lo)
+    left_high_word < right_high_word || (left_high_word == right_high_word && left_low_word < right_low_word)
 }
 
 machine u128_le(
-    a_lo: u64,
-    a_hi: u64,
-    b_lo: u64,
-    b_hi: u64
+    left_low_word: u64,
+    left_high_word: u64,
+    right_low_word: u64,
+    right_high_word: u64
 ) -> bool8 {
-    a_hi < b_hi || (a_hi == b_hi && a_lo <= b_lo)
+    left_high_word < right_high_word || (left_high_word == right_high_word && left_low_word <= right_low_word)
 }
 
 data U128DivMod [copy] {
@@ -481,37 +495,63 @@ data U128DivMod [copy] {
 }
 
 machine u128_divmod_loop(
-    n_lo: u64,
-    n_hi: u64,
-    d_lo: u64,
-    d_hi: u64,
-    q_lo: u64,
-    q_hi: u64,
-    r_lo: u64,
-    r_hi: u64,
+    dividend_low_word: u64,
+    dividend_high_word: u64,
+    divisor_low_word: u64,
+    divisor_high_word: u64,
+    quotient_low_word: u64,
+    quotient_high_word: u64,
+    remainder_low_word: u64,
+    remainder_high_word: u64,
     bit: u16
 ) -> U128DivMod
     requires bit <= 128u16
     terminates by bit
 {
     let outcome: U128DivMod = match bit == 0u16 {
-        true -> U128DivMod { q_lo: q_lo, q_hi: q_hi, r_lo: r_lo, r_hi: r_hi },
+        true -> U128DivMod {
+                q_lo: quotient_low_word,
+                q_hi: quotient_high_word,
+                r_lo: remainder_low_word,
+                r_hi: remainder_high_word
+            },
         false -> {
             let index: u16 = bit - 1u16;
             let nbit: u64 = match index >= 64u16 {
-                true -> wshr64(n_hi, (index - 64u16) as u8) & 1u64,
-                false -> wshr64(n_lo, index as u8) & 1u64
+                true -> wshr64(dividend_high_word, (index - 64u16) as u8) & 1u64,
+                false -> wshr64(dividend_low_word, index as u8) & 1u64
             };
-            let shifted: U128Pair = u128_shl(r_lo, r_hi, 1u16);
-            let nr_lo: u64 = shifted.lo | nbit;
-            let nr_hi: u64 = shifted.hi;
-            match u128_le(d_lo, d_hi, nr_lo, nr_hi) {
+            let shifted: U128Pair = u128_shl(remainder_low_word, remainder_high_word, 1u16);
+            let nr_low: u64 = shifted.lo | nbit;
+            let nr_high: u64 = shifted.hi;
+            match u128_le(divisor_low_word, divisor_high_word, nr_low, nr_high) {
                 true -> {
-                    let sub: U128Pair = u128_sub(nr_lo, nr_hi, d_lo, d_hi);
+                    let sub: U128Pair = u128_sub(nr_low, nr_high, divisor_low_word, divisor_high_word);
                     let qbit: U128Pair = u128_shl(1u64, 0u64, index);
-                    u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo | qbit.lo, q_hi | qbit.hi, sub.lo, sub.hi, index)
+                    u128_divmod_loop(
+                        dividend_low_word,
+                        dividend_high_word,
+                        divisor_low_word,
+                        divisor_high_word,
+                        quotient_low_word | qbit.lo,
+                        quotient_high_word | qbit.hi,
+                        sub.lo,
+                        sub.hi,
+                        index
+                    )
                 },
-                false -> u128_divmod_loop(n_lo, n_hi, d_lo, d_hi, q_lo, q_hi, nr_lo, nr_hi, index)
+                false ->
+                    u128_divmod_loop(
+                        dividend_low_word,
+                        dividend_high_word,
+                        divisor_low_word,
+                        divisor_high_word,
+                        quotient_low_word,
+                        quotient_high_word,
+                        nr_low,
+                        nr_high,
+                        index
+                    )
             }
         }
     };
@@ -646,25 +686,25 @@ public machine int_fits_in(
         false -> false,
         true -> {
             let width: u16 = effective_width(target_sign, target_width);
-            let lo_bound: U128Pair = min_val_for(target_sign, width);
-            let hi_bound: U128Pair = max_val_for(target_sign, width);
-            let min_v: ScalarVal = ScalarVal {
+            let low_bound: U128Pair = min_val_for(target_sign, width);
+            let high_bound: U128Pair = max_val_for(target_sign, width);
+            let minimum_v: ScalarVal = ScalarVal {
                 tag: VAL_INT,
                 sign: target_sign,
                 width_bits: width,
-                lo: lo_bound.lo,
-                hi: lo_bound.hi,
+                lo: low_bound.lo,
+                hi: low_bound.hi,
                 qualifications: 0u64
             };
-            let max_v: ScalarVal = ScalarVal {
+            let maximum_v: ScalarVal = ScalarVal {
                 tag: VAL_INT,
                 sign: target_sign,
                 width_bits: width,
-                lo: hi_bound.lo,
-                hi: hi_bound.hi,
+                lo: high_bound.lo,
+                hi: high_bound.hi,
                 qualifications: 0u64
             };
-            int_le(min_v, value) && int_le(value, max_v)
+            int_le(minimum_v, value) && int_le(value, maximum_v)
         }
     };
     outcome
@@ -876,12 +916,12 @@ public machine int_mul(
         ) {
         true -> ArithResult { status: ARITH_UNAVAILABLE, val: zero_val() },
         false -> {
-            let prod: U128Pair = u128_mul(left.lo, left.hi, right.lo, right.hi);
-            let norm: ScalarVal = normalize_int(sign, width, prod.lo, prod.hi);
+            let product: U128Pair = u128_mul(left.lo, left.hi, right.lo, right.hi);
+            let norm: ScalarVal = normalize_int(sign, width, product.lo, product.hi);
             match mode == 0u8 {
                 true -> ArithResult { status: ARITH_OK, val: norm },
                 false -> {
-                    let ovf: bool8 = mul_overflows(left, right, prod, sign, width);
+                    let ovf: bool8 = mul_overflows(left, right, product, sign, width);
                     match !ovf {
                         true -> ArithResult { status: ARITH_OK, val: norm },
                         false ->
@@ -926,9 +966,10 @@ public machine int_divrem(
                 true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
                 false -> {
                     let signed: bool8 = is_signed_int(sign);
-                    let min_b: U128Pair = min_val_for(sign, width);
-                    let is_min_div_neg1: bool8 = signed && left.lo == min_b.lo && left.hi == min_b.hi && right.lo == 18446744073709551615u64 && right.hi == 18446744073709551615u64;
-                    match is_min_div_neg1 {
+                    let minimum_b: U128Pair = min_val_for(sign, width);
+                    let is_minimum_div_neg1: bool8 = signed && left.lo == minimum_b.lo && left.hi == minimum_b.hi && right.lo == 18446744073709551615u64
+                        && right.hi == 18446744073709551615u64;
+                    match is_minimum_div_neg1 {
                         true ->
                             match is_rem {
                                 true ->
@@ -943,13 +984,13 @@ public machine int_divrem(
                                     match mode {
                                         0u8 -> ArithResult {
                                                 status: ARITH_OK,
-                                                val: normalize_int(sign, width, min_b.lo, min_b.hi)
+                                                val: normalize_int(sign, width, minimum_b.lo, minimum_b.hi)
                                             },
                                         1u8 -> {
-                                            let max_b: U128Pair = max_val_for(sign, width);
+                                            let maximum_b: U128Pair = max_val_for(sign, width);
                                             ArithResult {
                                                 status: ARITH_OK,
-                                                val: normalize_int(sign, width, max_b.lo, max_b.hi)
+                                                val: normalize_int(sign, width, maximum_b.lo, maximum_b.hi)
                                             }
                                         },
                                         _ -> ArithResult { status: ARITH_TRAP, val: zero_val() }
@@ -1085,77 +1126,77 @@ public machine int_bitwise(
     operation: u8
 ) -> ScalarVal {
     // op: 0=and, 1=or, 2=xor, 3=not
-    let lo: u64 = match operation {
+    let low: u64 = match operation {
         0u8 -> left.lo & right.lo,
         1u8 -> left.lo | right.lo,
         2u8 -> left.lo ^ right.lo,
         _ -> ~left.lo
     };
-    let hi: u64 = match operation {
+    let high: u64 = match operation {
         0u8 -> left.hi & right.hi,
         1u8 -> left.hi | right.hi,
         2u8 -> left.hi ^ right.hi,
         _ -> ~left.hi
     };
-    normalize_int(sign, width, lo, hi)
+    normalize_int(sign, width, low, high)
 }
 
 machine ctz64(
-    first_value: u64
+    input_bits: u64
 ) -> u64
     ensures result <= 64u64
 {
-    let outcome: u64 = match first_value == 0u64 {
+    let outcome: u64 = match input_bits == 0u64 {
         true -> 64u64,
         false -> {
-            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
-                true -> first_value >> 32u64,
-                false -> first_value
+            let low_32_bits_zero: bool8 = (input_bits & 0xffffffffu64) == 0u64;
+            let remaining_bits_after_32_bit_check: u64 = match low_32_bits_zero {
+                true -> input_bits >> 32u64,
+                false -> input_bits
             };
-            let b1: u64 = match z32 {
+            let bit_count_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> 32u64,
                 false -> 0u64
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (remaining_bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let remaining_bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> remaining_bits_after_32_bit_check >> 16u64,
+                false -> remaining_bits_after_32_bit_check
             };
-            let b2: u64 = match z16 {
-                true -> b1 + 16u64,
-                false -> b1
+            let bit_count_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bit_count_after_32_bit_check + 16u64,
+                false -> bit_count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (remaining_bits_after_16_bit_check & 0xffu64) == 0u64;
+            let remaining_bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> remaining_bits_after_16_bit_check >> 8u64,
+                false -> remaining_bits_after_16_bit_check
             };
-            let b3: u64 = match z8 {
-                true -> b2 + 8u64,
-                false -> b2
+            let bit_count_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bit_count_after_16_bit_check + 8u64,
+                false -> bit_count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (remaining_bits_after_8_bit_check & 0xfu64) == 0u64;
+            let remaining_bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> remaining_bits_after_8_bit_check >> 4u64,
+                false -> remaining_bits_after_8_bit_check
             };
-            let b4: u64 = match z4 {
-                true -> b3 + 4u64,
-                false -> b3
+            let bit_count_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bit_count_after_8_bit_check + 4u64,
+                false -> bit_count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (remaining_bits_after_4_bit_check & 0x3u64) == 0u64;
+            let remaining_bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> remaining_bits_after_4_bit_check >> 2u64,
+                false -> remaining_bits_after_4_bit_check
             };
-            let b5: u64 = match z2 {
-                true -> b4 + 2u64,
-                false -> b4
+            let bit_count_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bit_count_after_4_bit_check + 2u64,
+                false -> bit_count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u64,
-                false -> b5
+            match (remaining_bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> bit_count_after_2_bit_check + 1u64,
+                false -> bit_count_after_2_bit_check
             }
         }
     };
@@ -1163,61 +1204,61 @@ machine ctz64(
 }
 
 machine msb64(
-    first_value: u64
+    input_bits: u64
 ) -> u64
     ensures result <= 63u64
 {
-    let outcome: u64 = match first_value == 0u64 {
+    let outcome: u64 = match input_bits == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool8 = (first_value & 0xffffffff00000000u64) != 0u64;
-            let m1: u64 = match hi32 {
-                true -> first_value >> 32u64,
-                false -> first_value
+            let upper_32_bits_present: bool8 = (input_bits & 0xffffffff00000000u64) != 0u64;
+            let remaining_bits_after_32_bit_check: u64 = match upper_32_bits_present {
+                true -> input_bits >> 32u64,
+                false -> input_bits
             };
-            let b1: u64 = match hi32 {
+            let bit_count_after_32_bit_check: u64 = match upper_32_bits_present {
                 true -> 32u64,
                 false -> 0u64
             };
-            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
-            let m2: u64 = match hi16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let upper_16_bits_present: bool8 = (remaining_bits_after_32_bit_check & 0xffff0000u64) != 0u64;
+            let remaining_bits_after_16_bit_check: u64 = match upper_16_bits_present {
+                true -> remaining_bits_after_32_bit_check >> 16u64,
+                false -> remaining_bits_after_32_bit_check
             };
-            let b2: u64 = match hi16 {
-                true -> b1 + 16u64,
-                false -> b1
+            let bit_count_after_16_bit_check: u64 = match upper_16_bits_present {
+                true -> bit_count_after_32_bit_check + 16u64,
+                false -> bit_count_after_32_bit_check
             };
-            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
-            let m3: u64 = match hi8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let upper_8_bits_present: bool8 = (remaining_bits_after_16_bit_check & 0xff00u64) != 0u64;
+            let remaining_bits_after_8_bit_check: u64 = match upper_8_bits_present {
+                true -> remaining_bits_after_16_bit_check >> 8u64,
+                false -> remaining_bits_after_16_bit_check
             };
-            let b3: u64 = match hi8 {
-                true -> b2 + 8u64,
-                false -> b2
+            let bit_count_after_8_bit_check: u64 = match upper_8_bits_present {
+                true -> bit_count_after_16_bit_check + 8u64,
+                false -> bit_count_after_16_bit_check
             };
-            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
-            let m4: u64 = match hi4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let upper_4_bits_present: bool8 = (remaining_bits_after_8_bit_check & 0xf0u64) != 0u64;
+            let remaining_bits_after_4_bit_check: u64 = match upper_4_bits_present {
+                true -> remaining_bits_after_8_bit_check >> 4u64,
+                false -> remaining_bits_after_8_bit_check
             };
-            let b4: u64 = match hi4 {
-                true -> b3 + 4u64,
-                false -> b3
+            let bit_count_after_4_bit_check: u64 = match upper_4_bits_present {
+                true -> bit_count_after_8_bit_check + 4u64,
+                false -> bit_count_after_8_bit_check
             };
-            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
-            let m5: u64 = match hi2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let upper_2_bits_present: bool8 = (remaining_bits_after_4_bit_check & 0xcu64) != 0u64;
+            let remaining_bits_after_2_bit_check: u64 = match upper_2_bits_present {
+                true -> remaining_bits_after_4_bit_check >> 2u64,
+                false -> remaining_bits_after_4_bit_check
             };
-            let b5: u64 = match hi2 {
-                true -> b4 + 2u64,
-                false -> b4
+            let bit_count_after_2_bit_check: u64 = match upper_2_bits_present {
+                true -> bit_count_after_4_bit_check + 2u64,
+                false -> bit_count_after_4_bit_check
             };
-            match (m5 & 0x2u64) != 0u64 {
-                true -> b5 + 1u64,
-                false -> b5
+            match (remaining_bits_after_2_bit_check & 0x2u64) != 0u64 {
+                true -> bit_count_after_2_bit_check + 1u64,
+                false -> bit_count_after_2_bit_check
             }
         }
     };
@@ -1225,8 +1266,8 @@ machine msb64(
 }
 
 machine ctz128(
-    v_lo: u64,
-    v_hi: u64,
+    value_low_word: u64,
+    value_high_word: u64,
     limit: u16
 ) -> u64
     requires limit <= 128u16
@@ -1235,20 +1276,20 @@ machine ctz128(
     let upper_limit: u64 = limit as u64;
     let outcome: u64 = match upper_limit <= 64u64 {
         true -> {
-            let tz: u64 = ctz64(v_lo);
+            let tz: u64 = ctz64(value_low_word);
             match tz < upper_limit {
                 true -> tz,
                 false -> upper_limit
             }
         },
         false ->
-            match v_lo != 0u64 {
-                true -> ctz64(v_lo),
+            match value_low_word != 0u64 {
+                true -> ctz64(value_low_word),
                 false -> {
-                    let hi_lim: u64 = upper_limit - 64u64;
-                    let tz_hi: u64 = ctz64(v_hi);
-                    match tz_hi < hi_lim {
-                        true -> 64u64 + tz_hi,
+                    let high_limit: u64 = upper_limit - 64u64;
+                    let tz_high: u64 = ctz64(value_high_word);
+                    match tz_high < high_limit {
+                        true -> 64u64 + tz_high,
                         false -> upper_limit
                     }
                 }
@@ -1258,8 +1299,8 @@ machine ctz128(
 }
 
 machine clz128(
-    v_lo: u64,
-    v_hi: u64,
+    value_low_word: u64,
+    value_high_word: u64,
     width: u16
 ) -> u64
     requires width <= 128u16
@@ -1271,11 +1312,11 @@ machine clz128(
         true ->
             match w64 <= 64u64 {
                 true -> {
-                    let lo_m: u64 = v_lo & (18446744073709551615u64 >>(64u64 - w64));
-                    match lo_m == 0u64 {
+                    let low_m: u64 = value_low_word & (18446744073709551615u64 >>(64u64 - w64));
+                    match low_m == 0u64 {
                         true -> w64,
                         false -> {
-                            let top: u64 = msb64(lo_m);
+                            let top: u64 = msb64(low_m);
                             match top < w64 {
                                 true -> (w64 - 1u64) - top,
                                 false -> 0u64
@@ -1284,19 +1325,19 @@ machine clz128(
                     }
                 },
                 false -> {
-                    let hi_w: u64 = w64 - 64u64;
-                    let hi_m: u64 = v_hi & (18446744073709551615u64 >>(64u64 - hi_w));
-                    match hi_m != 0u64 {
+                    let high_w: u64 = w64 - 64u64;
+                    let high_m: u64 = value_high_word & (18446744073709551615u64 >>(64u64 - high_w));
+                    match high_m != 0u64 {
                         true -> {
-                            let top_hi: u64 = msb64(hi_m);
-                            match top_hi < hi_w {
-                                true -> (hi_w - 1u64) - top_hi,
+                            let top_high: u64 = msb64(high_m);
+                            match top_high < high_w {
+                                true -> (high_w - 1u64) - top_high,
                                 false -> 0u64
                             }
                         },
                         false ->
-                            match v_lo != 0u64 {
-                                true -> hi_w + (63u64 - msb64(v_lo)),
+                            match value_low_word != 0u64 {
+                                true -> high_w + (63u64 - msb64(value_low_word)),
                                 false -> w64
                             }
                     }
@@ -1307,43 +1348,43 @@ machine clz128(
 }
 
 machine bswap_bytes(
-    v_lo: u64,
-    v_hi: u64,
+    v_low: u64,
+    v_high: u64,
     byte_count: u16,
     index: u16,
-    acc_lo: u64,
-    acc_hi: u64
+    acc_low: u64,
+    acc_high: u64
 ) -> U128Pair
     requires index <= byte_count, byte_count <= 16u16
     terminates by byte_count - index
 {
     let outcome: U128Pair = match index >= byte_count {
-        true -> U128Pair { lo: acc_lo, hi: acc_hi },
+        true -> U128Pair { lo: acc_low, hi: acc_high },
         false -> {
-            let src_bit: u16 = index * 8u16;
-            let byte: u64 = match src_bit >= 64u16 {
-                true -> wshr64(v_hi, (src_bit - 64u16) as u8) & 255u64,
-                false -> wshr64(v_lo, src_bit as u8) & 255u64
+            let source_bit: u16 = index * 8u16;
+            let byte: u64 = match source_bit >= 64u16 {
+                true -> wshr64(v_high, (source_bit - 64u16) as u8) & 255u64,
+                false -> wshr64(v_low, source_bit as u8) & 255u64
             };
-            let dst_byte: u16 = (byte_count - 1u16) - index;
-            let dst_bit: u16 = dst_byte * 8u16;
-            let next_lo: u64 = match dst_bit < 64u16 {
-                true -> acc_lo | wshl64(byte, dst_bit as u8),
-                false -> acc_lo
+            let destination_byte: u16 = (byte_count - 1u16) - index;
+            let destination_bit: u16 = destination_byte * 8u16;
+            let next_low: u64 = match destination_bit < 64u16 {
+                true -> acc_low | wshl64(byte, destination_bit as u8),
+                false -> acc_low
             };
-            let next_hi: u64 = match dst_bit >= 64u16 {
-                true -> acc_hi | wshl64(byte, (dst_bit - 64u16) as u8),
-                false -> acc_hi
+            let next_high: u64 = match destination_bit >= 64u16 {
+                true -> acc_high | wshl64(byte, (destination_bit - 64u16) as u8),
+                false -> acc_high
             };
-            bswap_bytes(v_lo, v_hi, byte_count, index + 1u16, next_lo, next_hi)
+            bswap_bytes(v_low, v_high, byte_count, index + 1u16, next_low, next_high)
         }
     };
     outcome
 }
 
 machine popcount128(
-    v_lo: u64,
-    v_hi: u64,
+    value_low_word: u64,
+    value_high_word: u64,
     width: u16
 ) -> u64
     requires width <= 128u16
@@ -1355,13 +1396,13 @@ machine popcount128(
         false ->
             match w64 <= 64u64 {
                 true -> {
-                    let lo_m: u64 = v_lo & (18446744073709551615u64 >>(64u64 - w64));
-                    |integer|::count_ones_u64(lo_m)
+                    let low_m: u64 = value_low_word & (18446744073709551615u64 >>(64u64 - w64));
+                    |integer|::count_ones_u64(low_m)
                 },
                 false -> {
-                    let hi_w: u64 = w64 - 64u64;
-                    let hi_m: u64 = v_hi & (18446744073709551615u64 >>(64u64 - hi_w));
-                    |integer|::count_ones_u64(v_lo) + |integer|::count_ones_u64(hi_m)
+                    let high_w: u64 = w64 - 64u64;
+                    let high_m: u64 = value_high_word & (18446744073709551615u64 >>(64u64 - high_w));
+                    |integer|::count_ones_u64(value_low_word) + |integer|::count_ones_u64(high_m)
                 }
             }
     };
@@ -1515,10 +1556,10 @@ public machine numeric_int_carrier(
     let outcome: u8 = match is_signed_int(sign) {
         true ->
             match width_bits {
-                8u16 -> |num_imp|::INT_CARRIER_I8,
-                16u16 -> |num_imp|::INT_CARRIER_I16,
-                32u16 -> |num_imp|::INT_CARRIER_I32,
-                64u16 -> |num_imp|::INT_CARRIER_I64,
+                8u16 -> |numeric_imports|::INT_CARRIER_I8,
+                16u16 -> |numeric_imports|::INT_CARRIER_I16,
+                32u16 -> |numeric_imports|::INT_CARRIER_I32,
+                64u16 -> |numeric_imports|::INT_CARRIER_I64,
                 _ -> 255u8
             },
         false ->
@@ -1526,10 +1567,10 @@ public machine numeric_int_carrier(
                 false -> 255u8,
                 true ->
                     match width_bits {
-                        8u16 -> |num_imp|::INT_CARRIER_U8,
-                        16u16 -> |num_imp|::INT_CARRIER_U16,
-                        32u16 -> |num_imp|::INT_CARRIER_U32,
-                        64u16 -> |num_imp|::INT_CARRIER_U64,
+                        8u16 -> |numeric_imports|::INT_CARRIER_U8,
+                        16u16 -> |numeric_imports|::INT_CARRIER_U16,
+                        32u16 -> |numeric_imports|::INT_CARRIER_U32,
+                        64u16 -> |numeric_imports|::INT_CARRIER_U64,
                         _ -> 255u8
                     }
             }
@@ -1540,39 +1581,39 @@ public machine numeric_int_carrier(
 // Convert interpreter `ScalarVal` into canonical `numeric_imports::NumericScalar`.
 public machine scalar_to_numeric_scalar(
     scalar_value: ScalarVal
-) -> |num_imp|::NumericScalar {
-    let outcome: |num_imp|::NumericScalar = match scalar_value.tag {
-        0u8 -> |num_imp|::scalar_rejected(),
-        1u8 -> |num_imp|::scalar_bool(scalar_value.lo != 0u64),
-        3u8 -> |num_imp|::scalar_f32((scalar_value.lo & 4294967295u64) as u32),
-        4u8 -> |num_imp|::scalar_f64(scalar_value.lo),
-        5u8 -> |num_imp|::scalar_callable(scalar_value.lo, scalar_value.hi),
+) -> |numeric_imports|::NumericScalar {
+    let outcome: |numeric_imports|::NumericScalar = match scalar_value.tag {
+        0u8 -> |numeric_imports|::scalar_rejected(),
+        1u8 -> |numeric_imports|::scalar_bool(scalar_value.lo != 0u64),
+        3u8 -> |numeric_imports|::scalar_f32((scalar_value.lo & 4294967295u64) as u32),
+        4u8 -> |numeric_imports|::scalar_f64(scalar_value.lo),
+        5u8 -> |numeric_imports|::scalar_callable(scalar_value.lo, scalar_value.hi),
         2u8 ->
             match scalar_value.sign {
-                3u8 -> |num_imp|::scalar_host_address(numeric_int_carrier(|places|::INT_WIRE_UNSIGNED, scalar_value.width_bits), scalar_value.lo),
+                3u8 -> |numeric_imports|::scalar_host_address(numeric_int_carrier(|places|::INT_WIRE_UNSIGNED, scalar_value.width_bits), scalar_value.lo),
                 1u8 -> {
                     let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
-                    let expected_hi: u64 = match (scalar_value.lo >> 63u64) != 0u64 {
+                    let expected_high: u64 = match (scalar_value.lo >> 63u64) != 0u64 {
                         true -> 18446744073709551615u64,
                         false -> 0u64
                     };
-                    match scalar_value.hi == expected_hi {
-                        true -> |num_imp|::scalar_signed(carrier, scalar_to_i64(scalar_value)),
-                        false -> |num_imp|::scalar_wide_int(carrier, true, scalar_value.lo, scalar_value.hi)
+                    match scalar_value.hi == expected_high {
+                        true -> |numeric_imports|::scalar_signed(carrier, scalar_to_i64(scalar_value)),
+                        false -> |numeric_imports|::scalar_wide_int(carrier, true, scalar_value.lo, scalar_value.hi)
                     }
                 },
                 2u8 -> {
                     let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
                     match scalar_value.hi == 0u64 {
-                        true -> |num_imp|::scalar_unsigned(carrier, scalar_value.lo),
-                        false -> |num_imp|::scalar_wide_int(carrier, false, scalar_value.lo, scalar_value.hi)
+                        true -> |numeric_imports|::scalar_unsigned(carrier, scalar_value.lo),
+                        false -> |numeric_imports|::scalar_wide_int(carrier, false, scalar_value.lo, scalar_value.hi)
                     }
                 },
-                4u8 -> |num_imp|::scalar_wide_int(255u8, true, scalar_value.lo, scalar_value.hi),
-                5u8 -> |num_imp|::scalar_wide_int(255u8, false, scalar_value.lo, scalar_value.hi),
-                _ -> |num_imp|::scalar_rejected()
+                4u8 -> |numeric_imports|::scalar_wide_int(255u8, true, scalar_value.lo, scalar_value.hi),
+                5u8 -> |numeric_imports|::scalar_wide_int(255u8, false, scalar_value.lo, scalar_value.hi),
+                _ -> |numeric_imports|::scalar_rejected()
             },
-        _ -> |num_imp|::scalar_rejected()
+        _ -> |numeric_imports|::scalar_rejected()
     };
     outcome
 }
@@ -1580,14 +1621,14 @@ public machine scalar_to_numeric_scalar(
 // Convert canonical `numeric_imports::NumericImportResult` back into `ArithResult`
 // checked against the expected destination `ScalarTypeWire`.
 public machine scalar_from_numeric_result(
-    import_result: |num_imp|::NumericImportResult,
+    import_result: |numeric_imports|::NumericImportResult,
     target_type: |places|::ScalarTypeWire
 ) -> ArithResult {
     let outcome: ArithResult = match {
-        import_result.status == |num_imp|::EFFECT_CRASH_TRAP -> ArithResult { status: ARITH_TRAP, val: zero_val() },
-        import_result.status != |num_imp|::EFFECT_OK_SCALAR -> ArithResult { status: ARITH_ERR, val: zero_val() },
+        import_result.status == |numeric_imports|::EFFECT_CRASH_TRAP -> ArithResult { status: ARITH_TRAP, val: zero_val() },
+        import_result.status != |numeric_imports|::EFFECT_OK_SCALAR -> ArithResult { status: ARITH_ERR, val: zero_val() },
         _ -> {
-            let produced: |num_imp|::NumericScalar = import_result.scalar;
+            let produced: |numeric_imports|::NumericScalar = import_result.scalar;
             match produced.kind {
                 0u8 ->
                     match target_type.tag == 1u8 {
@@ -1639,11 +1680,11 @@ public machine float_result_policy_apply(
     let outcome: ArithResult = match is_f32 || is_f64 {
         false -> ArithResult { status: ARITH_ERR, val: zero_val() },
         true -> {
-            let classification: |num_imp|::FloatClassification = match is_f32 {
-                true -> |num_imp|::classify_f32_bits((raw_value.lo & 4294967295u64) as u32),
-                false -> |num_imp|::classify_f64_bits(raw_value.lo)
+            let classification: |numeric_imports|::FloatClassification = match is_f32 {
+                true -> |numeric_imports|::classify_f32_bits((raw_value.lo & 4294967295u64) as u32),
+                false -> |numeric_imports|::classify_f64_bits(raw_value.lo)
             };
-            let is_non_finite: bool8 = classification.class_ordinal == |num_imp|::FLOAT_CLASS_NAN || classification.class_ordinal == |num_imp|::FLOAT_CLASS_INFINITY;
+            let is_non_finite: bool8 = classification.class_ordinal == |numeric_imports|::FLOAT_CLASS_NAN || classification.class_ordinal == |numeric_imports|::FLOAT_CLASS_INFINITY;
             match policy_tag {
                 1u8 ->
                     match is_non_finite {
@@ -1651,7 +1692,7 @@ public machine float_result_policy_apply(
                         false -> ArithResult { status: ARITH_OK, val: raw_value }
                     },
                 4u8 ->
-                    match eligible && classification.class_ordinal == |num_imp|::FLOAT_CLASS_INFINITY {
+                    match eligible && classification.class_ordinal == |numeric_imports|::FLOAT_CLASS_INFINITY {
                         false -> ArithResult { status: ARITH_OK, val: raw_value },
                         true ->
                             match is_f32 {
@@ -1686,8 +1727,8 @@ public machine float_format_from_wire(
         false -> 255u8,
         true ->
             match scalar_type.sub_tag {
-                1u8 -> |ni|::FLOAT_FORMAT_F32,
-                2u8 -> |ni|::FLOAT_FORMAT_F64,
+                1u8 -> |numeric_intrinsics|::FLOAT_FORMAT_F32,
+                2u8 -> |numeric_intrinsics|::FLOAT_FORMAT_F64,
                 _ -> 255u8
             }
     };

@@ -298,7 +298,7 @@ impl<'input> SideTableTyper<'input> {
             if exp_peeled_row.kind == TypeKind::Array && act_peeled_row.kind == TypeKind::Array {
                 let exp_extent = self.typed.type_pool.array_extent(exp_peeled);
                 let act_extent = self.typed.type_pool.array_extent(act_peeled);
-                let distinct_active_const_params = matches!(
+                let distinct_active_const_parameters = matches!(
                     (exp_extent, act_extent),
                     (
                         FixedArrayExtent::ConstParameter { symbol_slot: exp_sym },
@@ -313,7 +313,7 @@ impl<'input> SideTableTyper<'input> {
                                 && param.param_symbol.map(SymbolId::raw) == Some(act_sym)
                         })
                 );
-                if !distinct_active_const_params
+                if !distinct_active_const_parameters
                     && (matches!(
                         exp_extent,
                         FixedArrayExtent::ConstParameter { .. }
@@ -347,49 +347,55 @@ impl<'input> SideTableTyper<'input> {
                     if exp_peeled_row.data_third != act_peeled_row.data_third {
                         false
                     } else {
-                        let exp_args = self
+                        let exp_arguments = self
                             .typed
                             .type_pool
                             .arguments_slice(exp_peeled_row.data_second, exp_peeled_row.data_third);
-                        let act_args = self
+                        let act_arguments = self
                             .typed
                             .type_pool
                             .arguments_slice(act_peeled_row.data_second, act_peeled_row.data_third);
                         let owner_sym = exp_peeled_row.data_first;
-                        exp_args.iter().zip(act_args.iter()).enumerate().all(
-                            |(arg_index, (&e_raw, &a_raw))| match (
-                                TypeId::new(e_raw),
-                                TypeId::new(a_raw),
-                            ) {
-                                (Some(expected_arg), Some(actual_arg)) => {
-                                    let is_const_param = self
-                                        .generic_params
-                                        .is_const_param(owner_sym, arg_index as u32);
-                                    if is_const_param {
-                                        return self
-                                            .const_arguments_compatible(expected_arg, actual_arg);
+                        exp_arguments
+                            .iter()
+                            .zip(act_arguments.iter())
+                            .enumerate()
+                            .all(|(arg_index, (&e_raw, &a_raw))| {
+                                match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                                    (Some(expected_arg), Some(actual_arg)) => {
+                                        let is_const_parameter = self
+                                            .generic_params
+                                            .is_const_param(owner_sym, arg_index as u32);
+                                        if is_const_parameter {
+                                            return self.const_arguments_compatible(
+                                                expected_arg,
+                                                actual_arg,
+                                            );
+                                        }
+                                        let const_int_compat = matches!(
+                                            (
+                                                self.typed.type_pool.kind(expected_arg),
+                                                self.typed.type_pool.kind(actual_arg),
+                                            ),
+                                            (Some(TypeKind::ConstInteger), Some(TypeKind::Int))
+                                                | (
+                                                    Some(TypeKind::Int),
+                                                    Some(TypeKind::ConstInteger)
+                                                )
+                                        );
+                                        expected_arg == actual_arg
+                                            || const_int_compat
+                                            || self.is_generic_parameter_type(expected_arg)
+                                            || self.is_generic_parameter_type(actual_arg)
+                                            || self.types_compatible_for_conformance(
+                                                expected_arg,
+                                                actual_arg,
+                                                0,
+                                            )
                                     }
-                                    let const_int_compat = matches!(
-                                        (
-                                            self.typed.type_pool.kind(expected_arg),
-                                            self.typed.type_pool.kind(actual_arg),
-                                        ),
-                                        (Some(TypeKind::ConstInteger), Some(TypeKind::Int))
-                                            | (Some(TypeKind::Int), Some(TypeKind::ConstInteger))
-                                    );
-                                    expected_arg == actual_arg
-                                        || const_int_compat
-                                        || self.is_generic_parameter_type(expected_arg)
-                                        || self.is_generic_parameter_type(actual_arg)
-                                        || self.types_compatible_for_conformance(
-                                            expected_arg,
-                                            actual_arg,
-                                            0,
-                                        )
+                                    (None, _) | (_, None) => false,
                                 }
-                                (None, _) | (_, None) => false,
-                            },
-                        )
+                            })
                     }
                 } else {
                     // Sum variant without explicit type args (e.g. `Choice::Empty`) against `Choice<T>`.
@@ -478,43 +484,42 @@ impl<'input> SideTableTyper<'input> {
             && let Some(carrier_ty) = TypeId::new(carrier_raw)
             && self.overload_argument_compatible(carrier_ty, actual, 0)
         {
-            let const_args_match =
-                if let (Some(cr), Some(ar)) = (
-                    self.typed.type_pool.row(carrier_ty),
-                    self.typed.type_pool.row(actual),
-                ) && cr.kind == TypeKind::GenericInstance
-                    && ar.kind == TypeKind::GenericInstance
-                    && cr.data_first == ar.data_first
-                    && cr.data_third == ar.data_third
-                {
-                    let owner_sym = cr.data_first;
-                    let exp_args = self
-                        .typed
-                        .type_pool
-                        .arguments_slice(cr.data_second, cr.data_third);
-                    let act_args = self
-                        .typed
-                        .type_pool
-                        .arguments_slice(ar.data_second, ar.data_third);
-                    exp_args.iter().zip(act_args).enumerate().all(
-                        |(arg_index, (&e_raw, &a_raw))| {
-                            let is_const_param = self
-                                .generic_params
-                                .is_const_param(owner_sym, arg_index as u32);
-                            if !is_const_param {
-                                return true;
+            let const_args_match = if let (Some(cr), Some(ar)) = (
+                self.typed.type_pool.row(carrier_ty),
+                self.typed.type_pool.row(actual),
+            ) && cr.kind == TypeKind::GenericInstance
+                && ar.kind == TypeKind::GenericInstance
+                && cr.data_first == ar.data_first
+                && cr.data_third == ar.data_third
+            {
+                let owner_sym = cr.data_first;
+                let exp_arguments = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(cr.data_second, cr.data_third);
+                let act_arguments = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(ar.data_second, ar.data_third);
+                exp_arguments.iter().zip(act_arguments).enumerate().all(
+                    |(arg_index, (&e_raw, &a_raw))| {
+                        let is_const_parameter = self
+                            .generic_params
+                            .is_const_param(owner_sym, arg_index as u32);
+                        if !is_const_parameter {
+                            return true;
+                        }
+                        match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                            (Some(expected_arg), Some(actual_arg)) => {
+                                self.const_arguments_compatible(expected_arg, actual_arg)
                             }
-                            match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                                (Some(expected_arg), Some(actual_arg)) => {
-                                    self.const_arguments_compatible(expected_arg, actual_arg)
-                                }
-                                (None, _) | (_, None) => false,
-                            }
-                        },
-                    )
-                } else {
-                    true
-                };
+                            (None, _) | (_, None) => false,
+                        }
+                    },
+                )
+            } else {
+                true
+            };
             if const_args_match {
                 return Some(expected);
             }
@@ -534,15 +539,15 @@ impl<'input> SideTableTyper<'input> {
             )
             && self.overload_argument_compatible(exp_ret, act_ret, 0)
         {
-            let exp_params = self
+            let exp_parameters = self
                 .typed
                 .type_pool
                 .arguments_slice(exp_row.data_first, exp_row.data_second);
-            let act_params = self
+            let act_parameters = self
                 .typed
                 .type_pool
                 .arguments_slice(act_row.data_first, act_row.data_second);
-            let params_match = exp_params.iter().zip(act_params.iter()).all(|(&expected_raw, &actual_raw)| {
+            let params_match = exp_parameters.iter().zip(act_parameters.iter()).all(|(&expected_raw, &actual_raw)| {
                 matches!(
                     (TypeId::new(expected_raw), TypeId::new(actual_raw)),
                     (Some(et), Some(at)) if self.callable_access_matches(et, at) && self.overload_argument_compatible(et, at, 0)
@@ -766,12 +771,12 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn record_binding(
         &mut self,
         expression: ExpressionHandle,
-        ty: TypeId,
+        type_id: TypeId,
         declared: TypeReferenceHandle,
     ) {
         let pool = &self.typed.type_pool;
         if declared.is_valid()
-            && (pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericInstance)
+            && (pool.kind(pool.peel_references(type_id)) == Some(TypeKind::GenericInstance)
                 || self
                     .binding_domain(self.unwrap_transparent_alias_ref(declared))
                     .is_some())

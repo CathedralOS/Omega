@@ -64,24 +64,24 @@ machine slice_contains_u64(
 
 machine validate_updates_slice_loop(
     accepted_pkgs: @[u64],
-    accepted_len: u64,
+    accepted_length: u64,
     updates: @[u64],
-    update_len: u64,
+    update_length: u64,
     index: u64
 ) -> u64
-    requires accepted_len <= accepted_pkgs.length && update_len <= updates.length && index <= update_len
-    terminates by update_len - index
+    requires accepted_length <= accepted_pkgs.length && update_length <= updates.length && index <= update_length
+    terminates by update_length - index
 {
-    let outcome: u64 = match index < update_len {
+    let outcome: u64 = match index < update_length {
         false -> UPD_OK,
         true -> {
             let pkg: u64 = updates[index];
-            match !slice_contains_u64(accepted_pkgs, accepted_len, pkg, 0u64) {
+            match !slice_contains_u64(accepted_pkgs, accepted_length, pkg, 0u64) {
                 true -> UPD_ERR_UNKNOWN_PACKAGE,
                 false -> {
                     match slice_contains_u64(updates, index, pkg, 0u64) {
                         true -> UPD_ERR_DUPLICATE_PACKAGE,
-                        false -> validate_updates_slice_loop(accepted_pkgs, accepted_len, updates, update_len, index + 1u64)
+                        false -> validate_updates_slice_loop(accepted_pkgs, accepted_length, updates, update_length, index + 1u64)
                     }
                 }
             }
@@ -92,13 +92,13 @@ machine validate_updates_slice_loop(
 
 public machine validate_git_pin_updates_in_slice(
     accepted_pkgs: @[u64],
-    accepted_len: u64,
+    accepted_length: u64,
     updates: @[u64],
-    update_len: u64
+    update_length: u64
 ) -> u64 {
-    transition accepted_len > accepted_pkgs.length || update_len > updates.length {
+    transition accepted_length > accepted_pkgs.length || update_length > updates.length {
         true -> UPD_ERR_CAPACITY,
-        false -> validate_updates_slice_loop(accepted_pkgs, accepted_len, updates, update_len, 0u64)
+        false -> validate_updates_slice_loop(accepted_pkgs, accepted_length, updates, update_length, 0u64)
     }
 }
 
@@ -135,9 +135,9 @@ machine bsearch_sorted_u64(
                             match value < target {
                                 true -> {
                                     let next_lo: u64 = mid + 1u64;
-                                    let rem_plus_one: u64 = span - half;
-                                    match rem_plus_one >= 1u64 && next_lo <= byte_length && rem_plus_one - 1u64 <= byte_length - next_lo {
-                                        true -> bsearch_sorted_u64(sorted, byte_length, target, next_lo, rem_plus_one - 1u64),
+                                    let remaining_plus_one: u64 = span - half;
+                                    match remaining_plus_one >= 1u64 && next_lo <= byte_length && remaining_plus_one - 1u64 <= byte_length - next_lo {
+                                        true -> bsearch_sorted_u64(sorted, byte_length, target, next_lo, remaining_plus_one - 1u64),
                                         false -> SeenSearch { found: false, index: lo }
                                     }
                                 },
@@ -161,9 +161,9 @@ machine shift_u64_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            buffer[cursor] = buffer[prev];
-            shift_u64_right(buffer, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            buffer[cursor] = buffer[previous_index];
+            shift_u64_right(buffer, insert_at, previous_index)
         },
         false -> {}
     };
@@ -240,12 +240,12 @@ public machine first_duplicate_update_slice(
                 match index == 0u64 {
                     true -> scan(updates, seen_scratch, 1u64, true, false, 0u64),
                     false -> {
-                        let prev: u64 = updates[index - 1u64];
+                        let previous_update: u64 = updates[index - 1u64];
                         let current: u64 = updates[index];
-                        match strictly_ascending && prev < current {
+                        match strictly_ascending && previous_update < current {
                             true -> scan(updates, seen_scratch, index + 1u64, true, false, 0u64),
                             false -> {
-                                match prev == current {
+                                match previous_update == current {
                                     true -> index,
                                     false -> {
                                         match updates.length > 16u64 {
@@ -256,7 +256,7 @@ public machine first_duplicate_update_slice(
                                                 }
                                             },
                                             true -> {
-                                                let cur_len: u64 = match seen_ready {
+                                                let current_length: u64 = match seen_ready {
                                                     true -> seen_len,
                                                     false -> {
                                                         // Since `strictly_ascending` held for 0..index, the prefix is already sorted.
@@ -264,15 +264,15 @@ public machine first_duplicate_update_slice(
                                                         index
                                                     }
                                                 };
-                                                let sr: SeenSearch = bsearch_sorted_u64(seen_scratch, cur_len, current, 0u64, cur_len);
+                                                let sr: SeenSearch = bsearch_sorted_u64(seen_scratch, current_length, current, 0u64, current_length);
                                                 match sr.found {
                                                     true -> index,
                                                     false -> {
-                                                        match cur_len < seen_scratch.length && sr.index <= cur_len {
+                                                        match current_length < seen_scratch.length && sr.index <= current_length {
                                                             true -> {
-                                                                shift_u64_right(seen_scratch, sr.index, cur_len);
+                                                                shift_u64_right(seen_scratch, sr.index, current_length);
                                                                 seen_scratch[sr.index] = current;
-                                                                scan(updates, seen_scratch, index + 1u64, false, true, cur_len + 1u64)
+                                                                scan(updates, seen_scratch, index + 1u64, false, true, current_length + 1u64)
                                                             },
                                                             false -> index
                                                         }
@@ -302,27 +302,28 @@ data Consensus [copy] {
 
 machine scan_accepted_git_slice_loop(
     entries: @[AcceptedGitEntry],
-    entry_len: u64,
-    req_locator: u64,
-    req_revision: u64,
+    entry_length: u64,
+    request_locator: u64,
+    request_revision: u64,
     index: u64,
     accumulator: Consensus
 ) -> Consensus
-    requires entry_len <= entries.length && index <= entry_len
-    terminates by entry_len - index
+    requires entry_length <= entries.length && index <= entry_length
+    terminates by entry_length - index
 {
-    let outcome: Consensus = match index < entry_len {
+    let outcome: Consensus = match index < entry_length {
         false -> accumulator,
         true -> {
             let entry: AcceptedGitEntry = entries[index];
-            let matches: bool8 = entry.is_git_request && entry.locator_id == req_locator && entry.revision_id == req_revision;
+            let matches: bool8 = entry.is_git_request && entry.locator_id == request_locator && entry.revision_id == request_revision;
             match !matches {
-                true -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, accumulator),
+                true -> scan_accepted_git_slice_loop(entries, entry_length, request_locator, request_revision, index + 1u64, accumulator),
                 false -> {
                     match accumulator.found {
                         true -> {
-                            let same_res: bool8 = accumulator.is_git == entry.resolution_is_git && accumulator.commit_id == entry.commit_id && accumulator.tree_id == entry.tree_id;
-                            match !same_res {
+                            let same_resolution: bool8 = accumulator.is_git == entry.resolution_is_git && accumulator.commit_id == entry.commit_id
+                                && accumulator.tree_id == entry.tree_id;
+                            match !same_resolution {
                                 true ->
                                     Consensus {
                                         disagreed: true,
@@ -331,18 +332,18 @@ machine scan_accepted_git_slice_loop(
                                         commit_id: accumulator.commit_id,
                                         tree_id: accumulator.tree_id
                                     },
-                                false -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, accumulator)
+                                false -> scan_accepted_git_slice_loop(entries, entry_length, request_locator, request_revision, index + 1u64, accumulator)
                             }
                         },
                         false -> {
-                            let next_acc: Consensus = Consensus {
+                            let next_accumulator: Consensus = Consensus {
                                 disagreed: false,
                                 found: true,
                                 is_git: entry.resolution_is_git,
                                 commit_id: entry.commit_id,
                                 tree_id: entry.tree_id
                             };
-                            scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, next_acc)
+                            scan_accepted_git_slice_loop(entries, entry_length, request_locator, request_revision, index + 1u64, next_accumulator)
                         }
                     }
                 }
@@ -367,16 +368,16 @@ public machine resolve_git_exact_revision_in_slice(
     offline: bool8,
     pin_policy_acq: u64,
     update_lineages: @[u64],
-    update_lineage_len: u64,
+    update_lineage_length: u64,
     accepted_entries: @[AcceptedGitEntry],
-    accepted_entry_len: u64,
-    req_lineage: u64,
-    req_locator: u64,
-    req_revision: u64,
-    req_is_full_hex_commit: bool8,
-    req_hex_commit_id: u64
+    accepted_entry_length: u64,
+    request_lineage: u64,
+    request_locator: u64,
+    request_revision: u64,
+    request_is_full_hex_commit: bool8,
+    request_hex_commit_id: u64
 ) -> GitPinOutcome {
-    let outcome: GitPinOutcome = match update_lineage_len > update_lineages.length || accepted_entry_len > accepted_entries.length || pin_policy_acq > ACQ_PIN_DEFAULT {
+    let outcome: GitPinOutcome = match update_lineage_length > update_lineages.length || accepted_entry_length > accepted_entries.length || pin_policy_acq > ACQ_PIN_DEFAULT {
         true -> GitPinOutcome {
                 status: PIN_RES_ERR_INVALID_INPUT,
                 commit_id: 0u64,
@@ -387,7 +388,7 @@ public machine resolve_git_exact_revision_in_slice(
         false -> {
             match has_pins {
                 true -> {
-                    let refreshed: bool8 = slice_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64);
+                    let refreshed: bool8 = slice_contains_u64(update_lineages, update_lineage_length, request_lineage, 0u64);
                     match refreshed {
                         true -> {
                             match offline {
@@ -417,7 +418,14 @@ public machine resolve_git_exact_revision_in_slice(
                                 commit_id: 0u64,
                                 tree_id: 0u64
                             };
-                            let count: Consensus = scan_accepted_git_slice_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c);
+                            let count: Consensus = scan_accepted_git_slice_loop(
+                                accepted_entries,
+                                accepted_entry_length,
+                                request_locator,
+                                request_revision,
+                                0u64,
+                                init_c
+                            );
                             match count.disagreed {
                                 true ->
                                     GitPinOutcome {
@@ -476,11 +484,11 @@ public machine resolve_git_exact_revision_in_slice(
                     }
                 },
                 false -> {
-                    match req_is_full_hex_commit {
+                    match request_is_full_hex_commit {
                         true ->
                             GitPinOutcome {
                                 status: PIN_RES_EXACT_UNPINNED_HEX,
-                                commit_id: req_hex_commit_id,
+                                commit_id: request_hex_commit_id,
                                 has_tree: false,
                                 tree_id: 0u64,
                                 acquisition: select_acq(offline, ACQ_ALLOW_FETCH)

@@ -28,15 +28,15 @@ public machine validate(
 ) -> bool8 {
     let used: u64 = plan.normalized_pool_len;
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
-    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let outcome: bool8 = match {
         !|profiles|::profile_is_valid(target) || !|profiles|::profile_is_valid(profile) || plan.selected_target_profile != target -> false,
         !|paths|::canonical_host_root(root) || !|declarations|::project_name_is_valid(name) -> false,
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         plan.dependency_count != 1 || plan.bundled_dependency_count != 1 || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
-        used > plan_text.length || plan_deps.length < 1u64 || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,
+        used > plan_text.length || plan_dependencies.length < 1u64 || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,
         _ -> {
-            let row: |planner|::ResolvedDependencyPlan = plan_deps[0];
+            let row: |planner|::ResolvedDependencyPlan = plan_dependencies[0];
             let alias: |planner|::ManifestTextSpan = row.alias;
             let locator: |planner|::ManifestTextSpan = row.normalized_locator;
             let pool: @[u8] = @plan_text[..used];
@@ -47,13 +47,13 @@ public machine validate(
                     false,
                 _ -> {
                     let alias_start: u64 = alias.offset;
-                    let alias_len: u64 = alias.length;
-                    let alias_end: u64 = alias_start +| alias_len;
+                    let alias_length: u64 = alias.length;
+                    let alias_end: u64 = alias_start +| alias_length;
                     let loc_start: u64 = locator.offset;
-                    let loc_len: u64 = locator.length;
-                    let loc_end: u64 = loc_start +| loc_len;
-                    match alias_start <= alias_end && alias_end <= pool.length && alias_end - alias_start == alias_len && loc_start <= loc_end
-                            && loc_end <= pool.length && loc_end - loc_start == loc_len {
+                    let locator_length: u64 = locator.length;
+                    let loc_end: u64 = loc_start +| locator_length;
+                    match alias_start <= alias_end && alias_end <= pool.length && alias_end - alias_start == alias_length && loc_start <= loc_end
+                            && loc_end <= pool.length && loc_end - loc_start == locator_length {
                         false -> false,
                         true -> {
                             let binding: @[u8] = @pool[alias_start..alias_end];
@@ -75,7 +75,7 @@ public machine validate(
                                         target: child,
                                         purpose: |graph|::PURPOSE_BUILD,
                                         alias_offset: alias_start,
-                                        alias_len: alias_len
+                                        alias_len: alias_length
                                     };
                                     order != 0i8 && singleton(app, |graph|::DECL_APPLICATION) && sources(name, binding, source, @packages[..], edge, incoming)
                                         && handoff(@packages[..], edge, incoming, target, profile)

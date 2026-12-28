@@ -551,7 +551,7 @@ impl<'function> SpillReloadVerifier<'function> {
             // strictly preceding instructions in reverse order.
             let mut found_reload = term.id == reload_id;
             let mut safe_in_block = false;
-            let start_body_idx = if found_reload {
+            let start_body_index = if found_reload {
                 block.instructions.len()
             } else if let Some(instruction_position) = function
                 .blocks
@@ -564,17 +564,21 @@ impl<'function> SpillReloadVerifier<'function> {
             };
 
             if found_reload {
-                for inst in block.instructions[..start_body_idx].iter().rev() {
-                    if self.boundaries.contains(inst.id.0) {
+                for instruction in block.instructions[..start_body_index].iter().rev() {
+                    if self.boundaries.contains(instruction.id.0) {
                         safe_in_block = true;
                         break;
                     }
-                    if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
+                    if instruction_writes_frame_slot(
+                        instruction,
+                        target_frame,
+                        slot_address_registers,
+                    ) {
                         return Err(PostAllocationInvariantError::ClobberedSpillReload {
                             machine,
                             slot,
                             reload_instruction: reload_id,
-                            clobbering_store: inst.id,
+                            clobbering_store: instruction.id,
                         });
                     }
                 }
@@ -592,8 +596,8 @@ impl<'function> SpillReloadVerifier<'function> {
             // walk CFG predecessors (visiting each block at most once) via flat CSR.
             let (pred_offsets, pred_edges) = self.predecessors.get_or_insert_with(|| {
                 let mut offsets = vec![0u32; block_count + 1];
-                for src_block in function.blocks.iter() {
-                    for succ in terminator_successors(&src_block.terminator) {
+                for source_block in function.blocks.iter() {
+                    for succ in terminator_successors(&source_block.terminator) {
                         if let Some(dst_idx) = function.block_index(succ.block) {
                             offsets[dst_idx + 1] += 1;
                         }
@@ -605,11 +609,11 @@ impl<'function> SpillReloadVerifier<'function> {
                 let total_edges = offsets[block_count] as usize;
                 let mut cursors = offsets[..block_count].to_vec();
                 let mut edges = vec![0u32; total_edges];
-                for (src_idx, src_block) in function.blocks.iter().enumerate() {
-                    for succ in terminator_successors(&src_block.terminator) {
+                for (source_index, source_block) in function.blocks.iter().enumerate() {
+                    for succ in terminator_successors(&source_block.terminator) {
                         if let Some(dst_idx) = function.block_index(succ.block) {
                             let slot = cursors[dst_idx] as usize;
-                            edges[slot] = src_idx as u32;
+                            edges[slot] = source_index as u32;
                             cursors[dst_idx] += 1;
                         }
                     }
@@ -630,17 +634,23 @@ impl<'function> SpillReloadVerifier<'function> {
                 let pred_block = &function.blocks[pred_idx];
                 let pred_term = terminator_instruction(&pred_block.terminator);
                 let mut hit_boundary = false;
-                for inst in std::iter::once(pred_term).chain(pred_block.instructions.iter().rev()) {
-                    if self.boundaries.contains(inst.id.0) {
+                for instruction in
+                    std::iter::once(pred_term).chain(pred_block.instructions.iter().rev())
+                {
+                    if self.boundaries.contains(instruction.id.0) {
                         hit_boundary = true;
                         break;
                     }
-                    if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
+                    if instruction_writes_frame_slot(
+                        instruction,
+                        target_frame,
+                        slot_address_registers,
+                    ) {
                         return Err(PostAllocationInvariantError::ClobberedSpillReload {
                             machine,
                             slot,
                             reload_instruction: reload_id,
-                            clobbering_store: inst.id,
+                            clobbering_store: instruction.id,
                         });
                     }
                 }
@@ -662,19 +672,19 @@ impl<'function> SpillReloadVerifier<'function> {
 }
 
 fn instruction_writes_frame_slot(
-    inst: &selected_instructions::SelectedInstruction,
+    instruction: &selected_instructions::SelectedInstruction,
     target_frame: FrameStorageSlotId,
     slot_address_registers: Option<&StampSet>,
 ) -> bool {
-    if inst.kind.writes_frame_slot() == Some(target_frame) {
+    if instruction.kind.writes_frame_slot() == Some(target_frame) {
         return true;
     }
     let Some(slot_address_registers) = slot_address_registers else {
         return false;
     };
-    inst.kind.may_write_memory()
-        && inst.kind.writes_frame_slot().is_none()
-        && inst.operands.iter().any(|operand| {
+    instruction.kind.may_write_memory()
+        && instruction.kind.writes_frame_slot().is_none()
+        && instruction.operands.iter().any(|operand| {
             operand.access != register_model::RegisterOperandAccess::Def
                 && slot_address_registers.contains(operand.virtual_register.0)
         })
@@ -920,7 +930,7 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let return_inst = SelectedInstruction {
+        let return_instruction = SelectedInstruction {
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: test_constraint(),
@@ -969,7 +979,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).expect("nonzero block")),
                 instructions: vec![inst0, inst1, inst2],
                 terminator: SelectedTerminator::Return {
-                    instruction: return_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(1).expect("nonzero edge"),
                 },
             }]),

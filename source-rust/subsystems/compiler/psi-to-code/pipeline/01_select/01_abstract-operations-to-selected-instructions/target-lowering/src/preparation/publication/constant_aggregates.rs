@@ -3,8 +3,8 @@
 
 use super::*;
 
-pub(super) fn has_poolable_aggregate_candidates(ops: FunctionOperations<'_>) -> bool {
-    ops.iter().any(|operation| {
+pub(super) fn has_poolable_aggregate_candidates(operations: FunctionOperations<'_>) -> bool {
+    operations.iter().any(|operation| {
         matches!(
             operation,
             Operation::EstablishScalarArray { .. }
@@ -15,10 +15,10 @@ pub(super) fn has_poolable_aggregate_candidates(ops: FunctionOperations<'_>) -> 
 }
 
 pub(super) fn scalar_constant_definitions(
-    ops: FunctionOperations<'_>,
+    operations: FunctionOperations<'_>,
 ) -> Option<DenseIdMap<ValueId, &Operation>> {
     let mut definitions = DenseIdMap::new();
-    for operation in ops.iter() {
+    for operation in operations.iter() {
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 100+ variant operation catalog"
@@ -215,7 +215,7 @@ fn checked_align_up_u32(offset: u32, alignment: u32) -> Option<u32> {
 pub(super) fn constant_aggregate_literals(
     plan: &AbstractOperationPlan,
     function: &AbstractFunction,
-    ops: FunctionOperations<'_>,
+    operations: FunctionOperations<'_>,
     layouts: Option<&StructuralLayouts<'_>>,
     constants: Option<&DenseIdMap<ValueId, &Operation>>,
     escape_facts: &SharedBorrowEscapeFacts,
@@ -224,7 +224,7 @@ pub(super) fn constant_aggregate_literals(
     let (Some(layouts), Some(constants)) = (layouts, constants) else {
         return literals;
     };
-    let candidates: Vec<(OperationId, &Operation)> = ops
+    let candidates: Vec<(OperationId, &Operation)> = operations
         .iter()
         .filter_map(|operation| {
             let psi_operation = operation.psi_operation()?;
@@ -422,8 +422,9 @@ pub(super) fn constant_aggregate_literals(
         let Some((place, alignment, bytes)) = encoded else {
             continue;
         };
-        let index = read_only_index
-            .get_or_insert_with(|| ReadOnlyAliasIndex::new(plan, function, ops, escape_facts));
+        let index = read_only_index.get_or_insert_with(|| {
+            ReadOnlyAliasIndex::new(plan, function, operations, escape_facts)
+        });
         if !index.is_read_only(psi_operation, place) {
             continue;
         }
@@ -661,11 +662,11 @@ fn encode_constant_structural_array(
     let byte_size = usize::try_from(shape.byte_size).ok()?;
     let elem_size = usize::try_from(element_shape.byte_size).ok()?;
     let mut bytes = vec![0u8; byte_size];
-    for (ordinal, arg) in elements.iter().enumerate() {
-        if !arg.path.is_empty() || arg.access == StructuralAccess::MutableBorrow {
+    for (ordinal, argument) in elements.iter().enumerate() {
+        if !argument.path.is_empty() || argument.access == StructuralAccess::MutableBorrow {
             return None;
         }
-        let nested = constant_places.get(&arg.place)?;
+        let nested = constant_places.get(&argument.place)?;
         if nested.len() != elem_size {
             return None;
         }

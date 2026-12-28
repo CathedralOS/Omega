@@ -237,21 +237,21 @@ machine find_next_masked_edge(
     reachable: @[bool8],
     block_count: u64,
     from_node: u64,
-    edge_idx: u64
+    edge_index: u64
 ) -> u64
-    requires edge_idx <= edges.length
-    ensures edge_idx <= result && result <= edges.length
-    terminates by edges.length - edge_idx
+    requires edge_index <= edges.length
+    ensures edge_index <= result && result <= edges.length
+    terminates by edges.length - edge_index
 {
-    let outcome: u64 = match edge_idx < edges.length {
+    let outcome: u64 = match edge_index < edges.length {
         false -> edges.length,
         true -> {
-            let edge: MaskedCfgEdgeRow = edges[edge_idx];
+            let edge: MaskedCfgEdgeRow = edges[edge_index];
             let active: bool8 = edge.from_block == from_node && edge.from_block < block_count && edge.to_block < block_count && edge.from_block < reachable.length
                 && edge.to_block < reachable.length && !edge.must_unmask && !edge.consumed_wake_edge && reachable[edge.from_block] && reachable[edge.to_block];
             match active {
-                true -> edge_idx,
-                false -> find_next_masked_edge(edges, reachable, block_count, from_node, edge_idx + 1u64)
+                true -> edge_index,
+                false -> find_next_masked_edge(edges, reachable, block_count, from_node, edge_index + 1u64)
             }
         }
     };
@@ -265,24 +265,24 @@ machine masked_dfs_loop(
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
-    stack_len: u64,
+    stack_length: u64,
     white_count: u64,
-    stack_rem: u64
+    stack_remaining: u64
 ) -> bool8
     requires stack_node.length == stack_edge.length
-        && stack_len <= stack_node.length
+        && stack_length <= stack_node.length
         && edges.length <= 1000000u64
         && white_count <= 1000000u64
-        && stack_rem <= 1000000000000u64
-    terminates by 1000001u64 * white_count + stack_rem
+        && stack_remaining <= 1000000000000u64
+    terminates by 1000001u64 * white_count + stack_remaining
 {
-    let outcome: bool8 = match stack_len == 0u64 {
+    let outcome: bool8 = match stack_length == 0u64 {
         true -> true,
         false ->
-            match stack_rem == 0u64 {
+            match stack_remaining == 0u64 {
                 true -> false,
                 false -> {
-                    let top: u64 = stack_len - 1u64;
+                    let top: u64 = stack_length - 1u64;
                     let unit_value: u64 = stack_node[top];
                     let scan_from: u64 = stack_edge[top];
                     match scan_from <= edges.length {
@@ -295,7 +295,17 @@ machine masked_dfs_loop(
                                         false -> false,
                                         true -> {
                                             color[unit_value] = 2u64;
-                                            masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, top, white_count, stack_rem - 1u64)
+                                            masked_dfs_loop(
+                                                block_count,
+                                                reachable,
+                                                edges,
+                                                color,
+                                                stack_node,
+                                                stack_edge,
+                                                top,
+                                                white_count,
+                                                stack_remaining - 1u64
+                                            )
                                         }
                                     },
                                 true -> {
@@ -317,22 +327,22 @@ machine masked_dfs_loop(
                                                                 color,
                                                                 stack_node,
                                                                 stack_edge,
-                                                                stack_len,
+                                                                stack_length,
                                                                 white_count,
-                                                                stack_rem - 1u64
+                                                                stack_remaining - 1u64
                                                             ),
                                                         true ->
-                                                            match stack_len < stack_node.length && white_count > 0u64 && stack_rem + edges.length <= 1000000000000u64 {
+                                                            match stack_length < stack_node.length && white_count > 0u64 && stack_remaining + edges.length <= 1000000000000u64 {
                                                                 false -> false,
                                                                 true -> {
                                                                     let next_w: u64 = white_count - 1u64;
-                                                                    let next_s: u64 = stack_rem + edges.length;
-                                                                    match 1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_rem {
+                                                                    let next_s: u64 = stack_remaining + edges.length;
+                                                                    match 1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_remaining {
                                                                         false -> false,
                                                                         true -> {
                                                                             color[value] = 1u64;
-                                                                            stack_node[stack_len] = value;
-                                                                            stack_edge[stack_len] = 0u64;
+                                                                            stack_node[stack_length] = value;
+                                                                            stack_edge[stack_length] = 0u64;
                                                                             masked_dfs_loop(
                                                                                 block_count,
                                                                                 reachable,
@@ -340,7 +350,7 @@ machine masked_dfs_loop(
                                                                                 color,
                                                                                 stack_node,
                                                                                 stack_edge,
-                                                                                stack_len + 1u64,
+                                                                                stack_length + 1u64,
                                                                                 next_w,
                                                                                 next_s
                                                                             )
@@ -999,18 +1009,23 @@ machine released_balance(
 }
 
 machine signal_ready(
-    st: ProtocolStepRow,
+    protocol_step_row: ProtocolStepRow,
     enabled: @[bool8],
     alt: @[u64]
 ) -> bool8 {
-    let outcome: bool8 = match st.kind == STEP_WAIT_SIGNAL {
-        true -> st.target_id < enabled.length && enabled[st.target_id],
+    let outcome: bool8 = match protocol_step_row.kind == STEP_WAIT_SIGNAL {
+        true -> protocol_step_row.target_id < enabled.length && enabled[protocol_step_row.target_id],
         false ->
-            match st.kind == STEP_WAIT_MASK {
-                true -> mask_ready(st.target_id, enabled, 0u64),
+            match protocol_step_row.kind == STEP_WAIT_MASK {
+                true -> mask_ready(protocol_step_row.target_id, enabled, 0u64),
                 false ->
-                    st.kind == STEP_WAIT_ALTERNATIVE && st.alt_signal_start <= alt.length && st.alt_signal_len <= alt.length - st.alt_signal_start
-                        && any_alt_signal_enabled(alt, enabled, st.alt_signal_start, st.alt_signal_start + st.alt_signal_len)
+                    protocol_step_row.kind == STEP_WAIT_ALTERNATIVE && protocol_step_row.alt_signal_start <= alt.length && protocol_step_row.alt_signal_len <= alt.length - protocol_step_row.alt_signal_start
+                        && any_alt_signal_enabled(
+                        alt,
+                        enabled,
+                        protocol_step_row.alt_signal_start,
+                        protocol_step_row.alt_signal_start + protocol_step_row.alt_signal_len
+                    )
             }
     };
     outcome
@@ -1481,20 +1496,20 @@ machine lock_csr_dfs_loop(
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64],
-    stack_len: u64,
+    stack_length: u64,
     remaining_steps: u64
 ) -> SyncFailure
-    requires node_count < target_offsets.length && stack_node.length == stack_cursor.length && stack_len <= stack_node.length
+    requires node_count < target_offsets.length && stack_node.length == stack_cursor.length && stack_length <= stack_node.length
     terminates by remaining_steps
 {
-    let outcome: SyncFailure = match remaining_steps == 0u64 || stack_len == 0u64 {
+    let outcome: SyncFailure = match remaining_steps == 0u64 || stack_length == 0u64 {
         true ->
-            match stack_len == 0u64 {
+            match stack_length == 0u64 {
                 true -> failure_ok(),
                 false -> unproved()
             },
         false -> {
-            let top_slot: u64 = stack_len - 1u64;
+            let top_slot: u64 = stack_length - 1u64;
             let current_node: u64 = stack_node[top_slot];
             let edge_cursor: u64 = stack_cursor[top_slot];
             match current_node < node_count {
@@ -1537,12 +1552,12 @@ machine lock_csr_dfs_loop(
                                         false ->
                                             match next_color == 0u64 {
                                                 true ->
-                                                    match stack_len < stack_node.length {
+                                                    match stack_length < stack_node.length {
                                                         false -> unproved(),
                                                         true -> {
                                                             color[next_node] = 1u64;
-                                                            stack_node[stack_len] = next_node;
-                                                            stack_cursor[stack_len] = target_offsets[next_node];
+                                                            stack_node[stack_length] = next_node;
+                                                            stack_cursor[stack_length] = target_offsets[next_node];
                                                             lock_csr_dfs_loop(
                                                                 node_count,
                                                                 target_offsets,
@@ -1550,7 +1565,7 @@ machine lock_csr_dfs_loop(
                                                                 color,
                                                                 stack_node,
                                                                 stack_cursor,
-                                                                stack_len + 1u64,
+                                                                stack_length + 1u64,
                                                                 remaining_steps - 1u64
                                                             )
                                                         }
@@ -1563,7 +1578,7 @@ machine lock_csr_dfs_loop(
                                                         color,
                                                         stack_node,
                                                         stack_cursor,
-                                                        stack_len,
+                                                        stack_length,
                                                         remaining_steps - 1u64
                                                     )
                                             }

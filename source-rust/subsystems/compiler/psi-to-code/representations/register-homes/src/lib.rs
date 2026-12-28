@@ -426,17 +426,17 @@ mod tests {
     #[test]
     fn register_home_plan_function_lookup_handles_dense_sparse_and_missing() {
         let selected = placeholder_plan(1);
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m9 = MachineId::new(9).unwrap();
-        let m99 = MachineId::new(99).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_9 = MachineId::new(9).unwrap();
+        let machine_99 = MachineId::new(99).unwrap();
         let plan = RegisterHomePlan {
             selected: Arc::clone(&selected),
             register_environment: TargetRegisterEnvironmentIdentity::from_bytes([1; 32]),
             allocator_availability: AllocatorAvailabilityIdentity::from_bytes([2; 32]),
             functions: vec![
                 FunctionRegisterHomes {
-                    machine: m1,
+                    machine: machine_1,
                     assignments: vec![VirtualRegisterHome {
                         virtual_register: VirtualRegisterId(0),
                         class: RegisterClassId(0),
@@ -444,7 +444,7 @@ mod tests {
                     }],
                 },
                 FunctionRegisterHomes {
-                    machine: m2,
+                    machine: machine_2,
                     assignments: vec![VirtualRegisterHome {
                         virtual_register: VirtualRegisterId(1),
                         class: RegisterClassId(0),
@@ -452,7 +452,7 @@ mod tests {
                     }],
                 },
                 FunctionRegisterHomes {
-                    machine: m9,
+                    machine: machine_9,
                     assignments: vec![VirtualRegisterHome {
                         virtual_register: VirtualRegisterId(2),
                         class: RegisterClassId(0),
@@ -463,18 +463,18 @@ mod tests {
         };
 
         assert_eq!(
-            plan.function(m1).unwrap().assignments[0].view,
+            plan.function(machine_1).unwrap().assignments[0].view,
             RegisterViewId(1)
         );
         assert_eq!(
-            plan.function(m2).unwrap().assignments[0].view,
+            plan.function(machine_2).unwrap().assignments[0].view,
             RegisterViewId(2)
         );
         assert_eq!(
-            plan.function(m9).unwrap().assignments[0].view,
+            plan.function(machine_9).unwrap().assignments[0].view,
             RegisterViewId(3)
         );
-        assert!(plan.function(m99).is_none());
+        assert!(plan.function(machine_99).is_none());
 
         // Out-of-order machine IDs still resolve cleanly via fallback scan.
         let reversed = RegisterHomePlan {
@@ -484,14 +484,14 @@ mod tests {
             functions: vec![plan.functions[2].clone(), plan.functions[0].clone()],
         };
         assert_eq!(
-            reversed.function(m1).unwrap().assignments[0].view,
+            reversed.function(machine_1).unwrap().assignments[0].view,
             RegisterViewId(1)
         );
         assert_eq!(
-            reversed.function(m9).unwrap().assignments[0].view,
+            reversed.function(machine_9).unwrap().assignments[0].view,
             RegisterViewId(3)
         );
-        assert!(reversed.function(m2).is_none());
+        assert!(reversed.function(machine_2).is_none());
     }
 
     #[test]

@@ -2,8 +2,8 @@
 // single-buffer lexical path canonicalization.
 // Mirrors `private_filesystem/{private_filesystem.rs, metadata.rs, paths.rs}` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/codec_bytes.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 // Linux errno constants.
 public const EPERM: i64 = 1i64;
@@ -110,64 +110,64 @@ public machine darwin_at_fd(
 public machine darwin_open_flags(
     flags: i32
 ) -> i64 {
-    mutable out: i64 = (flags as i64) & O_ACCMODE;
+    mutable output: i64 = (flags as i64) & O_ACCMODE;
     match (flags & 8i32) != 0i32 {
         true -> {
-            out = out | O_APPEND;
+            output = output | O_APPEND;
         },
         false -> {}
     };
     match (flags & 512i32) != 0i32 {
         true -> {
-            out = out | O_CREAT;
+            output = output | O_CREAT;
         },
         false -> {}
     };
     match (flags & 1024i32) != 0i32 {
         true -> {
-            out = out | O_TRUNC;
+            output = output | O_TRUNC;
         },
         false -> {}
     };
     match (flags & 2048i32) != 0i32 {
         true -> {
-            out = out | O_EXCL;
+            output = output | O_EXCL;
         },
         false -> {}
     };
     match (flags & 256i32) != 0i32 {
         true -> {
-            out = out | O_NOFOLLOW_X64;
+            output = output | O_NOFOLLOW_X64;
         },
         false -> {}
     };
     match (flags & 1048576i32) != 0i32 {
         true -> {
-            out = out | O_DIRECTORY_X64;
+            output = output | O_DIRECTORY_X64;
         },
         false -> {}
     };
-    out
+    output
 }
 
 // Mirrors `PrivateLinuxFilesystem::darwin_at_flags`.
 public machine darwin_at_flags(
     flags: i32
 ) -> i64 {
-    mutable out: i64 = 0i64;
+    mutable output: i64 = 0i64;
     match (flags & 32i32) != 0i32 {
         true -> {
-            out = out | AT_SYMLINK_NOFOLLOW;
+            output = output | AT_SYMLINK_NOFOLLOW;
         },
         false -> {}
     };
     match (flags & 128i32) != 0i32 {
         true -> {
-            out = out | AT_REMOVEDIR;
+            output = output | AT_REMOVEDIR;
         },
         false -> {}
     };
-    out
+    output
 }
 
 // Mirrors `PrivateLinuxFilesystem::metadata_extent`.
@@ -193,11 +193,11 @@ machine zero_bytes(
     match {
         index >= count || index >= buffer.length -> {},
         count - index >= 8u64 && buffer.length - index >= 8u64 -> {
-            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            |byte_observation|::store_u64_le(buffer, index, 0u64);
             zero_bytes(buffer, count, index + 8u64)
         },
         count - index >= 4u64 && buffer.length - index >= 4u64 -> {
-            |byte_obs|::store_u32_le(buffer, index, 0u32);
+            |byte_observation|::store_u32_le(buffer, index, 0u32);
             zero_bytes(buffer, count, index + 4u64)
         },
         _ -> {
@@ -218,11 +218,11 @@ machine copy_bytes_loop(
     match {
         index >= source.length || index >= destination.length -> {},
         source.length - index >= 8u64 && destination.length - index >= 8u64 -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_observation|::store_u64_le(destination, index, |byte_observation|::load_u64_le(source, index));
             copy_bytes_loop(destination, source, index + 8u64)
         },
         source.length - index >= 4u64 && destination.length - index >= 4u64 -> {
-            |byte_obs|::store_u32_le(destination, index, |byte_obs|::load_u32_le(source, index));
+            |byte_observation|::store_u32_le(destination, index, |byte_observation|::load_u32_le(source, index));
             copy_bytes_loop(destination, source, index + 4u64)
         },
         _ -> {
@@ -254,7 +254,7 @@ machine put_u16(
     offset: u64,
     value: u16
 ) {
-    let bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    let bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(value);
     put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
@@ -263,7 +263,7 @@ machine put_u32(
     offset: u64,
     value: u32
 ) {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
     put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
@@ -272,7 +272,7 @@ machine put_u64(
     offset: u64,
     value: u64
 ) {
-    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    let bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
     put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
@@ -281,7 +281,7 @@ machine put_i64(
     offset: u64,
     value: i64
 ) {
-    let bytes: [u8; 8] = |cb|::i64_to_le_bytes(value);
+    let bytes: [u8; 8] = |codec_bytes|::i64_to_le_bytes(value);
     put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
@@ -398,17 +398,17 @@ public machine encode_linux_dirent64(
             match name.length > NAME_MAX {
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
-                    let rec_len: u64 = align_up_8(20u64 + name.length);
-                    match rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
+                    let record_length: u64 = align_up_8(20u64 + name.length);
+                    match record_length < 24u64 || record_length > 512u64 || record_length > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
-                            zero_bytes(buffer, rec_len, 0u64);
+                            zero_bytes(buffer, record_length, 0u64);
                             put_u64(buffer, 0u64, inode);
                             put_i64(buffer, 8u64, next_offset);
-                            put_u16(buffer, 16u64, rec_len as u16);
+                            put_u16(buffer, 16u64, record_length as u16);
                             buffer[18u64] = kind;
                             put_slice_at(buffer, 19u64, name, 0u64);
-                            DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                            DirentWriteResult { errno: 0i64, bytes_written: record_length }
                         }
                     }
                 }
@@ -433,18 +433,18 @@ public machine encode_darwin_dirent64(
             match name.length > NAME_MAX {
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
-                    let rec_len: u64 = align_up_8(22u64 + name.length);
-                    match rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
+                    let record_length: u64 = align_up_8(22u64 + name.length);
+                    match record_length < 24u64 || record_length > 512u64 || record_length > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
-                            zero_bytes(buffer, rec_len, 0u64);
+                            zero_bytes(buffer, record_length, 0u64);
                             put_u64(buffer, 0u64, inode);
                             put_u64(buffer, 8u64, next_offset);
-                            put_u16(buffer, 16u64, rec_len as u16);
+                            put_u16(buffer, 16u64, record_length as u16);
                             put_u16(buffer, 18u64, name.length as u16);
                             buffer[20u64] = kind;
                             put_slice_at(buffer, 21u64, name, 0u64);
-                            DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                            DirentWriteResult { errno: 0i64, bytes_written: record_length }
                         }
                     }
                 }
@@ -503,29 +503,29 @@ machine append_norm_component(
     start: u64,
     end: u64,
     clen: u64,
-    out: @mutable [u8],
-    out_len: u64,
+    output_buffer: @mutable [u8],
+    output_length: u64,
     comp_starts: @mutable [u64],
     depth: u64
 ) -> AppendStepResult {
     let outcome: AppendStepResult = match clen <= 255u64 {
         false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
         true -> {
-            match out_len < 4096u64 {
+            match output_length < 4096u64 {
                 false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                 true -> {
                     match depth < 4096u64 {
                         false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                         true -> {
                             let need: u64 = clen + 1u64;
-                            let next_len: u64 = out_len + need;
-                            match next_len < 4096u64 && next_len <= out.length && depth < comp_starts.length && start <= end && end <= input.length {
+                            let next_length: u64 = output_length + need;
+                            match next_length < 4096u64 && next_length <= output_buffer.length && depth < comp_starts.length && start <= end && end <= input.length {
                                 false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                                 true -> {
-                                    comp_starts[depth] = out_len;
-                                    out[out_len] = 47u8;
-                                    put_slice_at(out, out_len + 1u64, @input[start..end], 0u64);
-                                    AppendStepResult { ok: true, next_len: next_len, next_depth: depth + 1u64 }
+                                    comp_starts[depth] = output_length;
+                                    output_buffer[output_length] = 47u8;
+                                    put_slice_at(output_buffer, output_length + 1u64, @input[start..end], 0u64);
+                                    AppendStepResult { ok: true, next_len: next_length, next_depth: depth + 1u64 }
                                 }
                             }
                         }
@@ -540,8 +540,8 @@ machine append_norm_component(
 machine norm_loop(
     input: @[u8],
     index: u64,
-    out: @mutable [u8],
-    out_len: u64,
+    output_buffer: @mutable [u8],
+    output_length: u64,
     comp_starts: @mutable [u64],
     depth: u64
 ) -> PathNormResult
@@ -551,17 +551,17 @@ machine norm_loop(
     let start: u64 = skip_slashes(input, index);
     let outcome: PathNormResult = match start >= input.length {
         true -> {
-            match out_len == 0u64 {
+            match output_length == 0u64 {
                 true -> {
-                    match out.length == 0u64 {
+                    match output_buffer.length == 0u64 {
                         true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                         false -> {
-                            out[0u64] = 47u8;
+                            output_buffer[0u64] = 47u8;
                             PathNormResult { errno: 0i64, out_len: 1u64 }
                         }
                     }
                 },
-                false -> PathNormResult { errno: 0i64, out_len: out_len }
+                false -> PathNormResult { errno: 0i64, out_len: output_length }
             }
         },
         false -> {
@@ -575,28 +575,37 @@ machine norm_loop(
                         true -> {
                             let is_dot: bool8 = clen == 1u64 && input[start] == 46u8;
                             match is_dot {
-                                true -> norm_loop(input, end, out, out_len, comp_starts, depth),
+                                true -> norm_loop(input, end, output_buffer, output_length, comp_starts, depth),
                                 false -> {
                                     let is_dotdot: bool8 = clen == 2u64 && start + 1u64 < input.length && input[start] == 46u8 && input[start + 1u64] == 46u8;
                                     match is_dotdot {
                                         true -> {
                                             match depth == 0u64 {
-                                                true -> norm_loop(input, end, out, out_len, comp_starts, 0u64),
+                                                true -> norm_loop(input, end, output_buffer, output_length, comp_starts, 0u64),
                                                 false -> {
-                                                    let prev_depth: u64 = depth - 1u64;
-                                                    let prev_len: u64 = match prev_depth < comp_starts.length {
-                                                        true -> comp_starts[prev_depth],
+                                                    let previous_depth: u64 = depth - 1u64;
+                                                    let previous_length: u64 = match previous_depth < comp_starts.length {
+                                                        true -> comp_starts[previous_depth],
                                                         false -> 0u64
                                                     };
-                                                    norm_loop(input, end, out, prev_len, comp_starts, prev_depth)
+                                                    norm_loop(input, end, output_buffer, previous_length, comp_starts, previous_depth)
                                                 }
                                             }
                                         },
                                         false -> {
-                                            let appended: AppendStepResult = append_norm_component(input, start, end, clen, out, out_len, comp_starts, depth);
+                                            let appended: AppendStepResult = append_norm_component(
+                                                input,
+                                                start,
+                                                end,
+                                                clen,
+                                                output_buffer,
+                                                output_length,
+                                                comp_starts,
+                                                depth
+                                            );
                                             match appended.ok {
                                                 false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
-                                                true -> norm_loop(input, end, out, appended.next_len, comp_starts, appended.next_depth)
+                                                true -> norm_loop(input, end, output_buffer, appended.next_len, comp_starts, appended.next_depth)
                                             }
                                         }
                                     }

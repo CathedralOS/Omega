@@ -2347,7 +2347,7 @@ mod tests {
     #[test]
     fn block_refinements_include_valid_guarded_branch_and_exclude_duplicated_or_altered_blocks() {
         let machine = MachineId::new(1).unwrap();
-        let param_value = ValueId::new(10).unwrap();
+        let parameter_value = ValueId::new(10).unwrap();
         let limit_value = ValueId::new(11).unwrap();
         let cond_value = ValueId::new(12).unwrap();
         let entry_block = BlockId::new(1).unwrap();
@@ -2375,7 +2375,7 @@ mod tests {
             provenance: TerminalPsiProvenance::default(),
             call_plan,
             parameters: vec![legalized_operations::LegalizedScalarParameter {
-                value: param_value,
+                value: parameter_value,
                 scalar_type: closed_u64_type(),
                 definition_site: ValueDefinitionSite::FunctionParameter(0),
                 placement: parameter_placement,
@@ -2422,7 +2422,7 @@ mod tests {
                                 predicate: LegalizedScalarComparison::LessThan,
                                 operand_type: closed_u64_type(),
                                 right_operand_type: closed_u64_type(),
-                                left: param_value,
+                                left: parameter_value,
                                 right: limit_value,
                             },
                             work: Vec::new().into(),
@@ -2497,19 +2497,19 @@ mod tests {
         let proved = ProvedValueRanges::from_entries(vec![(
             machine,
             MachineValueRanges {
-                parameters: vec![(param_value, base_range)],
+                parameters: vec![(parameter_value, base_range)],
                 return_range: None,
             },
         )]);
         let scoped = ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
         assert!(scoped.has_block_refinements());
 
-        let param_register = VirtualRegister {
+        let parameter_register = VirtualRegister {
             id: VirtualRegisterId(0),
             scalar_type: wide_u64_type(),
             class: RegisterClassId(0),
             origin: VirtualRegisterOrigin::EntryParameter {
-                source_value: param_value,
+                source_value: parameter_value,
                 parameter_index: 0,
             },
             definition_site: None,
@@ -2529,7 +2529,7 @@ mod tests {
         // Positive case: genuine guarded branch `entry -> (true_edge -> then_block, false_edge -> else_block)`.
         let valid_selected = build_selected_function(
             machine,
-            vec![param_register.clone()],
+            vec![parameter_register.clone()],
             vec![
                 SelectedBlock {
                     id: SelectedBlockId(0),

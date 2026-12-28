@@ -4,7 +4,7 @@
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/record_limits.omg as limits;
 use engine/check_workspace.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 
@@ -36,14 +36,16 @@ data ConstU64 [copy] {
 }
 
 machine count_subject(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     id: u32
 ) -> CountSubject {
-    let idx: u64 = id as u64;
-    let outcome: CountSubject = match idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length && |ir|::insts_at(program, idx - 1u64).op == |ir|::OP_COLLECTION_LENGTH {
-        true -> CountSubject {
-                local: |bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, idx - 1u64).arg_a),
+    let entry_index: u64 = id as u64;
+    let outcome: CountSubject = match entry_index > 0u64 && entry_index <= (program.inst_count as u64) && entry_index <= program.insts.length
+            && |lowered_program|::insts_at(program, entry_index - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH {
+        true ->
+            CountSubject {
+                local: |bounds|::stable_collection_local(program, facts, |lowered_program|::insts_at(program, entry_index - 1u64).arg_a),
                 is_length: true
             },
         false -> CountSubject { local: |bounds|::stable_local(program, id), is_length: false }
@@ -52,16 +54,16 @@ machine count_subject(
 }
 
 machine linear_rhs_constant_upper(
-    program: @|ir|::LoweredProgram,
-    owner_machine: |ir|::LoweredMachine,
-    right: |ir|::GuardSubject,
+    program: @|lowered_program|::LoweredProgram,
+    owner_machine: |lowered_program|::LoweredMachine,
+    right: |lowered_program|::GuardSubject,
     right_const: u64
 ) -> LinearSumUpper {
     let outcome: LinearSumUpper = match {
         right.local == 0u32 && !right.is_length && right.field == 0u32 -> LinearSumUpper { known: true, maximum: right_const },
-        !right.is_length && right.field == 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length && !|ir|::locals_at(program, (right.local as u64) - 1u64).is_mutable ->
-            match |ir|::local_entry_range_at(program, (right.local as u64) - 1u64) {
-                |ir|::EntryRange::Bounded { minimum, maximum } ->
+        !right.is_length && right.field == 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length && !|lowered_program|::locals_at(program, (right.local as u64) - 1u64).is_mutable ->
+            match |lowered_program|::local_entry_range_at(program, (right.local as u64) - 1u64) {
+                |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
                     match minimum <= maximum && minimum >= 0i128 && maximum >= 0i128 && maximum <= ((18446744073709551615u64 - right_const) as i128) {
                         true -> LinearSumUpper { known: true, maximum: (maximum as u64) + right_const },
                         false -> LinearSumUpper { .. }
@@ -76,13 +78,13 @@ machine linear_rhs_constant_upper(
 // Only a plain field load and a stable cursor qualify. In particular,
 // an affine operand's local alone would discard an offset such as +1.
 machine terms(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    field: |ir|::LoweredInst,
+    field: |lowered_program|::LoweredInst,
     cursor_id: u32
 ) -> Terms {
     let outcome: Terms = match {
-        field.op != |ir|::OP_FIELD_READ || field.imm_u64 != 0 || field.arg_b >= 4294967295u32 -> Terms { .. },
+        field.op != |lowered_program|::OP_FIELD_READ || field.imm_u64 != 0 || field.arg_b >= 4294967295u32 -> Terms { .. },
         _ -> Terms {
                 root: |limits|::stable_record(program, facts, field.arg_a),
                 start: field.arg_b + 1,
@@ -93,45 +95,43 @@ machine terms(
 }
 
 machine parameter(
-    program: @|ir|::LoweredProgram,
-    owner: |ir|::LoweredMachine,
+    program: @|lowered_program|::LoweredProgram,
+    owner: |lowered_program|::LoweredMachine,
     local: u32
 ) -> bool8 {
-    let id: u64 = local as u64;
+    let local_id: u64 = local as u64;
     let start: u64 = owner.param_start as u64;
-    id > 0 && id > start && id <= (program.local_count as u64) && id <= program.locals.length && id - start <= (owner.param_count as u64) && |ir|::locals_at(
-        program,
-        id - 1
-    ).is_param
+    local_id > 0 && local_id > start && local_id <= (program.local_count as u64) && local_id <= program.locals.length && local_id - start <= (owner.param_count as u64)
+        && |lowered_program|::locals_at(program, local_id - 1).is_param
 }
 
 machine measured_slice(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    owner: |ir|::LoweredMachine,
-    upper: |ir|::GuardSubject,
+    owner: |lowered_program|::LoweredMachine,
+    upper: |lowered_program|::GuardSubject,
     purpose: Use
 ) -> bool8 {
-    let id: u64 = upper.local as u64;
+    let local_id: u64 = upper.local as u64;
     let matches: bool8 = match purpose {
         Use::Addition -> true,
         Use::Index { receiver } -> upper.local == receiver,
         Use::FixedIndex { .. } -> false
     };
-    let outcome: bool8 = match matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && id > 0 && id <= program.locals.length {
+    let outcome: bool8 = match matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && local_id > 0 && local_id <= program.locals.length {
         false -> false,
         true -> {
-            let ty: u32 = |ir|::locals_at(program, id - 1).type_id as u32;
-            let access: u32 = |types|::type_data_b(@facts.pool, ty);
-            |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
-                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE
+            let type_id: u32 = |lowered_program|::locals_at(program, local_id - 1).type_id as u32;
+            let access: u32 = |types|::type_data_b(@facts.pool, type_id);
+            |types|::type_kind(@facts.pool, type_id) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
+                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, type_id)) == |types|::TY_KIND_SLICE
         }
     };
     outcome
 }
 
 machine const_u64_value(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     value_id: u32
 ) -> ConstU64 {
@@ -140,8 +140,8 @@ machine const_u64_value(
     let outcome: ConstU64 = match slot > 0u64 && slot <= (program.inst_count as u64) && slot <= program.insts.length {
         false -> ConstU64 { .. },
         true -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, slot - 1u64);
-            match row.op == |ir|::OP_CONST_UINT && |bounds|::unwrap_integer_carrier(facts, row.type_id as u32) == |types|::TYPE_U64 {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot - 1u64);
+            match row.op == |lowered_program|::OP_CONST_UINT && |bounds|::unwrap_integer_carrier(facts, row.type_id as u32) == |types|::TYPE_U64 {
                 true -> ConstU64 { known: true, value: row.imm_u64 },
                 false -> ConstU64 { .. }
             }
@@ -151,20 +151,18 @@ machine const_u64_value(
 }
 
 machine immutable_u64_param(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    owner: |ir|::LoweredMachine,
+    owner: |lowered_program|::LoweredMachine,
     local: u32
 ) -> bool8 {
     let slot: u64 = local as u64;
-    parameter(program, owner, local) && slot > 0u64 && slot <= program.locals.length && !|ir|::locals_at(program, slot - 1u64).is_mutable && |bounds|::unwrap_integer_carrier(
-        facts,
-        |ir|::locals_at(program, slot - 1u64).type_id as u32
-    ) == |types|::TYPE_U64
+    parameter(program, owner, local) && slot > 0u64 && slot <= program.locals.length && !|lowered_program|::locals_at(program, slot - 1u64).is_mutable
+        && |bounds|::unwrap_integer_carrier(facts, |lowered_program|::locals_at(program, slot - 1u64).type_id as u32) == |types|::TYPE_U64
 }
 
 machine u64_param_lower_bound(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     local: u32,
@@ -179,8 +177,8 @@ machine u64_param_lower_bound(
                 maximum: 18446744073709551615i128
             },
         true ->
-            match |ir|::local_entry_range_at(program, slot - 1u64) {
-                |ir|::EntryRange::Bounded { minimum, maximum } -> {
+            match |lowered_program|::local_entry_range_at(program, slot - 1u64) {
+                |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
                     let clamped_min: i128 = match minimum < 0i128 {
                         true -> 0i128,
                         false -> minimum
@@ -212,7 +210,7 @@ machine u64_param_lower_bound(
     scan_dominating_branches(program, facts, verdict, slot, branches, dominators, 0u64, branch_limit, entry_interval)
 
     machine scan_dominating_branches(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         local_slot: u64,
@@ -246,7 +244,7 @@ machine u64_param_lower_bound(
 }
 
 machine partner_at_least(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     partner_local: u32,
@@ -259,11 +257,11 @@ machine partner_at_least(
 }
 
 machine linear_upper_ok(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    owner_machine: |ir|::LoweredMachine,
+    owner_machine: |lowered_program|::LoweredMachine,
     machine_idx: u32,
-    right: |ir|::GuardSubject,
+    right: |lowered_program|::GuardSubject,
     right_const: u64,
     purpose: Use,
     branches: @[|bounds|::Branch],
@@ -271,7 +269,7 @@ machine linear_upper_ok(
 ) -> bool8 {
     let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
     let rhs_imm_u64_param: bool8 = !right.is_length && right.local != 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length
-        && !|ir|::locals_at(program, (right.local as u64) - 1u64).is_mutable && |ir|::locals_at(program, (right.local as u64) - 1u64).type_id == |types|::TYPE_U64;
+        && !|lowered_program|::locals_at(program, (right.local as u64) - 1u64).is_mutable && |lowered_program|::locals_at(program, (right.local as u64) - 1u64).type_id == |types|::TYPE_U64;
     let outcome: bool8 = match purpose {
         Use::Addition -> rhs_hi.known || (right_const == 0u64 && (measured_slice(program, facts, owner_machine, right, purpose) || rhs_imm_u64_param)),
         Use::Index { receiver } ->
@@ -279,7 +277,7 @@ machine linear_upper_ok(
                 program,
                 facts,
                 owner_machine,
-                |ir|::GuardSubject { local: receiver, field: 0u32, is_length: true },
+                |lowered_program|::GuardSubject { local: receiver, field: 0u32, is_length: true },
                 purpose
             ) && scalar_cursor_bounded(program, machine_idx, CountSubject { local: right.local, is_length: false }, receiver, true, false, branches, dominators))),
         Use::FixedIndex { length } -> rhs_hi.known && rhs_hi.maximum <= length
@@ -288,11 +286,11 @@ machine linear_upper_ok(
 }
 
 machine bounded_sum(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
-    sum: |ir|::LoweredInst,
+    sum: |lowered_program|::LoweredInst,
     purpose: Use,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
@@ -301,25 +299,25 @@ machine bounded_sum(
     let a: u64 = sum.arg_a as u64;
     let b: u64 = sum.arg_b as u64;
     let outcome: bool8 = match {
-        sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0 -> false,
+        sum.op != |lowered_program|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0 -> false,
         machine_idx == 0 || machine_idx > program.machine_count || owner > program.machines.length -> false,
         program.guard_count == 0 || program.guard_count > program.guards.length -> false,
         a == 0 || b == 0 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length -> false,
         _ -> {
-            let left: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
-            let right: |ir|::LoweredInst = |ir|::insts_at(program, b - 1);
-            let pair: Terms = match left.op == |ir|::OP_FIELD_READ {
+            let left: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, a - 1);
+            let right: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, b - 1);
+            let pair: Terms = match left.op == |lowered_program|::OP_FIELD_READ {
                 true -> terms(program, facts, left, sum.arg_b),
                 false -> terms(program, facts, right, sum.arg_a)
             };
-            let indexed: bool8 = |ir|::guard_index_ready(program);
+            let indexed: bool8 = |lowered_program|::guard_index_ready(program);
             let first: u64 = match indexed {
-                true -> |ir|::first_guard_for_machine(program, machine_idx),
+                true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
                 false -> program.guard_count
             };
             let by_record: bool8 = left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && pair.cursor != 0 && parameter(
                 program,
-                |ir|::machines_at(program, owner - 1),
+                |lowered_program|::machines_at(program, owner - 1),
                 pair.root
             ) && |limits|::u64_field(program, facts, pair.root, pair.start) && scan(
                 program,
@@ -387,7 +385,7 @@ machine bounded_sum(
 // a constant step `addend_const` fits whenever the complementary parameter is
 // proved `>= addend_const` (for `Use::Addition`) or `> addend_const` (for indexing).
 machine scan_linear_const_sum(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
@@ -407,15 +405,15 @@ machine scan_linear_const_sum(
         remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length || owner == 0u64 || owner > program.machines.length ->
             false,
         _ -> {
-            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
-            let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1u64);
+            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
+            let owner_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1u64);
             let strict: bool8 = !(purpose in Use::Addition);
             let needed_minimum: i128 = match strict {
                 true -> (addend_const as i128) +% 1i128,
                 false -> addend_const as i128
             };
             let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
                     let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && !left_a.is_length && !left_b.is_length && left_a.field == 0u32
                         && left_b.field == 0u32 && right.field == 0u32 && immutable_u64_param(program, facts, owner_machine, left_a.local) && immutable_u64_param(
                         program,
@@ -443,7 +441,7 @@ machine scan_linear_const_sum(
                 _ -> false
             };
             let next: u64 = match indexed {
-                true -> |ir|::next_guard_for_machine(program, slot),
+                true -> |lowered_program|::next_guard_for_machine(program, slot),
                 false -> slot - 1u64
             };
             match found {
@@ -474,7 +472,7 @@ machine scan_linear_const_sum(
 // `delta >= 0`) fits inside `right` whenever the complementary parameter is
 // proved `>= delta + width` along dominating branches or entry bounds.
 public machine linear_relation_fits_index(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
@@ -494,9 +492,9 @@ public machine linear_relation_fits_index(
         program.guard_count == 0u64 || program.guard_count > program.guards.length -> false,
         _ -> {
             let needed_minimum: i128 = index_op.delta +% (width as i128);
-            let indexed: bool8 = |ir|::guard_index_ready(program);
+            let indexed: bool8 = |lowered_program|::guard_index_ready(program);
             let first: u64 = match indexed {
-                true -> |ir|::first_guard_for_machine(program, machine_idx),
+                true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
                 false -> program.guard_count
             };
             scan_linear_index_guard(
@@ -518,7 +516,7 @@ public machine linear_relation_fits_index(
     outcome
 
     machine scan_linear_index_guard(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         machine_idx: u32,
@@ -538,10 +536,10 @@ public machine linear_relation_fits_index(
             remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length || owner == 0u64 || owner > program.machines.length ->
                 false,
             _ -> {
-                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
-                let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1u64);
+                let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
+                let owner_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1u64);
                 let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                    |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                    |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
                         let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && !left_a.is_length && !left_b.is_length && left_a.field == 0u32
                             && left_b.field == 0u32 && right.field == 0u32 && immutable_u64_param(program, facts, owner_machine, left_a.local)
                             && immutable_u64_param(program, facts, owner_machine, left_b.local);
@@ -565,7 +563,7 @@ public machine linear_relation_fits_index(
                     _ -> false
                 };
                 let next: u64 = match indexed {
-                    true -> |ir|::next_guard_for_machine(program, slot),
+                    true -> |lowered_program|::next_guard_for_machine(program, slot),
                     false -> slot - 1u64
                 };
                 match found {
@@ -593,10 +591,10 @@ public machine linear_relation_fits_index(
 }
 
 public machine linear_sum_upper_bound(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
-    sum: |ir|::LoweredInst,
+    sum: |lowered_program|::LoweredInst,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> LinearSumUpper {
@@ -604,22 +602,22 @@ public machine linear_sum_upper_bound(
     let a: u64 = sum.arg_a as u64;
     let b: u64 = sum.arg_b as u64;
     let outcome: LinearSumUpper = match {
-        sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0u64 -> LinearSumUpper { .. },
+        sum.op != |lowered_program|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0u64 -> LinearSumUpper { .. },
         machine_idx == 0u32 || machine_idx > program.machine_count || owner > program.machines.length -> LinearSumUpper { .. },
         program.guard_count == 0u64 || program.guard_count > program.guards.length -> LinearSumUpper { .. },
         a == 0u64 || b == 0u64 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length ->
             LinearSumUpper { .. },
         _ -> {
-            let left: |ir|::LoweredInst = |ir|::insts_at(program, a - 1u64);
-            let right: |ir|::LoweredInst = |ir|::insts_at(program, b - 1u64);
+            let left: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, a - 1u64);
+            let right: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, b - 1u64);
             let a_subj: CountSubject = count_subject(program, facts, sum.arg_a);
             let b_subj: CountSubject = count_subject(program, facts, sum.arg_b);
             match left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && a_subj.local != 0u32 && b_subj.local != 0u32 {
                 false -> LinearSumUpper { .. },
                 true -> {
-                    let indexed: bool8 = |ir|::guard_index_ready(program);
+                    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
                     let first: u64 = match indexed {
-                        true -> |ir|::first_guard_for_machine(program, machine_idx),
+                        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
                         false -> program.guard_count
                     };
                     scan_linear_upper(program, machine_idx, a_subj, b_subj, branches, dominators, indexed, first, program.guard_count, LinearSumUpper { .. })
@@ -630,7 +628,7 @@ public machine linear_sum_upper_bound(
     outcome
 
     machine scan_linear_upper(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         machine_idx: u32,
         a_subj: CountSubject,
         b_subj: CountSubject,
@@ -648,15 +646,15 @@ public machine linear_sum_upper_bound(
             remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length || owner == 0u64 || owner > program.machines.length ->
                 best,
             _ -> {
-                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
-                let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1u64);
+                let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
+                let owner_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1u64);
                 let candidate: LinearSumUpper = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
                     false -> LinearSumUpper { .. },
                     true ->
                         match guard.predicate {
-                            |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
-                                let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
-                                let subjects_ok: bool8 = rhs_hi.known && left_a.local != 0u32 && left_b.local != 0u32 && left_a.field == 0u32
+                            |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                                let right_operand_upper: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
+                                let subjects_ok: bool8 = right_operand_upper.known && left_a.local != 0u32 && left_b.local != 0u32 && left_a.field == 0u32
                                     && left_b.field == 0u32 && parameter(program, owner_machine, left_a.local) && parameter(
                                     program,
                                     owner_machine,
@@ -665,7 +663,7 @@ public machine linear_sum_upper_bound(
                                 match subjects_ok {
                                     false -> LinearSumUpper { .. },
                                     true -> {
-                                        let strict_ok: bool8 = rhs_hi.maximum > 0u64 && (linear_matches_order(
+                                        let strict_ok: bool8 = right_operand_upper.maximum > 0u64 && (linear_matches_order(
                                             program,
                                             machine_idx,
                                             a_subj,
@@ -688,8 +686,8 @@ public machine linear_sum_upper_bound(
                                             dominators
                                         ) || linear_matches_order(program, machine_idx, a_subj, b_subj, left_a, left_b, false, branches, dominators));
                                         match {
-                                            strict_ok -> LinearSumUpper { known: true, maximum: rhs_hi.maximum - 1u64 },
-                                            weak_ok -> rhs_hi,
+                                            strict_ok -> LinearSumUpper { known: true, maximum: right_operand_upper.maximum - 1u64 },
+                                            weak_ok -> right_operand_upper,
                                             _ -> LinearSumUpper { .. }
                                         }
                                     }
@@ -703,7 +701,7 @@ public machine linear_sum_upper_bound(
                     false -> best
                 };
                 let next: u64 = match indexed {
-                    true -> |ir|::next_guard_for_machine(program, slot),
+                    true -> |lowered_program|::next_guard_for_machine(program, slot),
                     false -> slot - 1u64
                 };
                 scan_linear_upper(program, machine_idx, a_subj, b_subj, branches, dominators, indexed, next, remaining - 1u64, next_best)
@@ -714,7 +712,7 @@ public machine linear_sum_upper_bound(
 }
 
 machine scan(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
     pair: Terms,
@@ -731,14 +729,14 @@ machine scan(
     let outcome: bool8 = match {
         remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length || owner == 0 || owner > program.machines.length -> false,
         _ -> {
-            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1);
+            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1);
             let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                     !lower.is_length && lower.local == pair.root && lower.field == pair.start && !value.is_length && value.local == pair.root
                         && value.field != 0 && value.field != pair.start && measured_slice(
                         program,
                         facts,
-                        |ir|::machines_at(program, owner - 1),
+                        |lowered_program|::machines_at(program, owner - 1),
                         upper,
                         purpose
                     ) && |limits|::bounded_cursor(
@@ -747,7 +745,7 @@ machine scan(
                         pair.cursor,
                         |limits|::CursorLimit::Field {
                             record: pair.root,
-                            path: |ir|::FieldPath { field: value.field, .. },
+                            path: |lowered_program|::FieldPath { field: value.field, .. },
                             strict: purpose in Use::Index
                         },
                         branches,
@@ -757,7 +755,7 @@ machine scan(
                 _ -> false
             };
             let next: u64 = match indexed {
-                true -> |ir|::next_guard_for_machine(program, slot),
+                true -> |lowered_program|::next_guard_for_machine(program, slot),
                 false -> slot - 1
             };
             match found {
@@ -770,7 +768,7 @@ machine scan(
 }
 
 machine scalar_cursor_bounded(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     machine_idx: u32,
     cursor: CountSubject,
     limit_param: u32,
@@ -779,35 +777,35 @@ machine scalar_cursor_bounded(
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    let rel: |bounds|::Order = |bounds|::relative(
+    let relation: |bounds|::Order = |bounds|::relative(
         branches,
         @dominators.positive,
         @dominators.negative,
         |bounds|::Operand { local: cursor.local, .. },
         |bounds|::Operand { local: limit_param, .. }
     );
-    let by_branch: bool8 = !rel.greater && (rel.less || (!strict && rel.equal)) && (!strict || !rel.equal);
+    let by_branch: bool8 = !relation.greater && (relation.less || (!strict && relation.equal)) && (!strict || !relation.equal);
     let outcome: bool8 = match {
         !strict && cursor.is_length == limit_is_length && cursor.local == limit_param -> true,
         by_branch -> true,
         machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
-        |ir|::comparison_index_ready(program) ->
+        |lowered_program|::comparison_index_ready(program) ->
             scan_cmp_chain(
                 program,
                 cursor,
                 limit_param,
                 limit_is_length,
                 strict,
-                !rel.equal,
-                |ir|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
+                !relation.equal,
+                |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
                 program.comparisons.length
             ),
-        _ -> scan_cmp_linear(program, (machine_idx - 1u32) as u64, cursor, limit_param, limit_is_length, strict, !rel.equal, program.comparison_count)
+        _ -> scan_cmp_linear(program, (machine_idx - 1u32) as u64, cursor, limit_param, limit_is_length, strict, !relation.equal, program.comparison_count)
     };
     outcome
 
     machine cmp_matches(
-        pair: |ir|::ParameterComparison,
+        pair: |lowered_program|::ParameterComparison,
         cursor: CountSubject,
         limit_param: u32,
         limit_is_length: bool8,
@@ -815,12 +813,12 @@ machine scalar_cursor_bounded(
         neq_branch: bool8
     ) -> bool8 {
         pair.carrier == |types|::TYPE_U64 && pair.left_length == cursor.is_length && pair.right_length == limit_is_length && pair.left == cursor.local
-            && pair.right == limit_param && (pair.relation in |ir|::ParameterRelation::Less || ((!strict || neq_branch) && pair.relation in |ir|::ParameterRelation::LessOrEqual)
-            || (!strict && pair.relation in |ir|::ParameterRelation::Equal))
+            && pair.right == limit_param && (pair.relation in |lowered_program|::ParameterRelation::Less || ((!strict || neq_branch) && pair.relation in |lowered_program|::ParameterRelation::LessOrEqual)
+            || (!strict && pair.relation in |lowered_program|::ParameterRelation::Equal))
     }
 
     machine scan_cmp_chain(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         cursor: CountSubject,
         limit_param: u32,
         limit_is_length: bool8,
@@ -834,7 +832,7 @@ machine scalar_cursor_bounded(
         let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
             false -> {
-                match cmp_matches(|ir|::comparisons_at(program, slot_one_based - 1u64), cursor, limit_param, limit_is_length, strict, neq_branch) {
+                match cmp_matches(|lowered_program|::comparisons_at(program, slot_one_based - 1u64), cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
                     false ->
                         scan_cmp_chain(
@@ -844,7 +842,7 @@ machine scalar_cursor_bounded(
                             limit_is_length,
                             strict,
                             neq_branch,
-                            |ir|::next_comparison_for_owner(program, slot_one_based),
+                            |lowered_program|::next_comparison_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
                 }
@@ -854,7 +852,7 @@ machine scalar_cursor_bounded(
     }
 
     machine scan_cmp_linear(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         owner: u64,
         cursor: CountSubject,
         limit_param: u32,
@@ -869,7 +867,7 @@ machine scalar_cursor_bounded(
         let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                let pair: |ir|::ParameterComparison = |ir|::comparisons_at(program, remaining - 1u64);
+                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
                 match pair.owner == owner && cmp_matches(pair, cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
                     false -> scan_cmp_linear(program, owner, cursor, limit_param, limit_is_length, strict, neq_branch, remaining - 1u64)
@@ -881,12 +879,12 @@ machine scalar_cursor_bounded(
 }
 
 machine linear_matches_order(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     machine_idx: u32,
     a_subj: CountSubject,
     b_subj: CountSubject,
-    fixed: |ir|::GuardSubject,
-    limit: |ir|::GuardSubject,
+    fixed: |lowered_program|::GuardSubject,
+    limit: |lowered_program|::GuardSubject,
     strict: bool8,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
@@ -900,15 +898,15 @@ machine linear_matches_order(
 }
 
 machine linear_relation_bounds_sum(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    owner_machine: |ir|::LoweredMachine,
+    owner_machine: |lowered_program|::LoweredMachine,
     machine_idx: u32,
     a_subj: CountSubject,
     b_subj: CountSubject,
-    left_a: |ir|::GuardSubject,
-    left_b: |ir|::GuardSubject,
-    right: |ir|::GuardSubject,
+    left_a: |lowered_program|::GuardSubject,
+    left_b: |lowered_program|::GuardSubject,
+    right: |lowered_program|::GuardSubject,
     right_const: u64,
     purpose: Use,
     branches: @[|bounds|::Branch],
@@ -924,7 +922,7 @@ machine linear_relation_bounds_sum(
 }
 
 machine scan_scalar(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
     a_subj: CountSubject,
@@ -942,10 +940,10 @@ machine scan_scalar(
     let outcome: bool8 = match {
         remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length || owner == 0 || owner > program.machines.length -> false,
         _ -> {
-            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1);
-            let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1);
+            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1);
+            let owner_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1);
             let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                     let upper_ok: bool8 = match purpose {
                         Use::Addition -> upper.field == 0u32 && upper.local != 0u32,
                         Use::Index { .. } -> measured_slice(program, facts, owner_machine, upper, purpose),
@@ -971,7 +969,7 @@ machine scan_scalar(
                         dominators
                     )
                 },
-                |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
                     linear_relation_bounds_sum(
                         program,
                         facts,
@@ -990,7 +988,7 @@ machine scan_scalar(
                 _ -> false
             };
             let next: u64 = match indexed {
-                true -> |ir|::next_guard_for_machine(program, slot),
+                true -> |lowered_program|::next_guard_for_machine(program, slot),
                 false -> slot - 1
             };
             match found {

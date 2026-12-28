@@ -221,54 +221,54 @@ machine trailing_zeros_clamped63(
     let outcome: u64 = match (value & 0x7fffffffffffffffu64) == 0u64 {
         true -> 63u64,
         false -> {
-            let z32: bool8 = (value & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
+            let low_32_bits_zero: bool8 = (value & 0xffffffffu64) == 0u64;
+            let bits_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> value >> 32u64,
                 false -> value
             };
-            let b1: u64 = match z32 {
+            let count_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> 32u64,
                 false -> 0u64
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u64 = match z16 {
-                true -> b1 + 16u64,
-                false -> b1
+            let count_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> count_after_32_bit_check + 16u64,
+                false -> count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (bits_after_16_bit_check & 0xffu64) == 0u64;
+            let bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u64 = match z8 {
-                true -> b2 + 8u64,
-                false -> b2
+            let count_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> count_after_16_bit_check + 8u64,
+                false -> count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (bits_after_8_bit_check & 0xfu64) == 0u64;
+            let bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u64 = match z4 {
-                true -> b3 + 4u64,
-                false -> b3
+            let count_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> count_after_8_bit_check + 4u64,
+                false -> count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (bits_after_4_bit_check & 0x3u64) == 0u64;
+            let bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u64 = match z2 {
-                true -> b4 + 2u64,
-                false -> b4
+            let count_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> count_after_4_bit_check + 2u64,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u64,
-                false -> b5
+            match (bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> count_after_2_bit_check + 1u64,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -375,7 +375,7 @@ machine expr_binary_inner_slice(
         _ -> {
             let left_node: ExprNode = nodes[left_id];
             let right_node: ExprNode = nodes[right_id];
-            let zero_identity_op: bool8 = operation == BIN_ADD || operation == BIN_OR || operation == BIN_XOR;
+            let zero_identity_operation: bool8 = operation == BIN_ADD || operation == BIN_OR || operation == BIN_XOR;
             match {
                 // 1. Constant folding.
                 left_node.kind == WORD_CONSTANT && right_node.kind == WORD_CONSTANT -> {
@@ -386,8 +386,8 @@ machine expr_binary_inner_slice(
                     }
                 },
                 // 2. Identity elimination (zero throwaway allocations).
-                zero_identity_op && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: left_id },
-                zero_identity_op && left_node.kind == WORD_CONSTANT && left_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: right_id },
+                zero_identity_operation && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: left_id },
+                zero_identity_operation && left_node.kind == WORD_CONSTANT && left_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: right_id },
                 operation == BIN_MUL && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 1 -> ExprRef { status: EXPR_OK, node_id: left_id },
                 operation == BIN_AND && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == U64_MAX_VAL -> ExprRef { status: EXPR_OK, node_id: left_id },
                 // 3. Multiply by power-of-two -> left shift.
@@ -428,16 +428,16 @@ public machine expr_binary_slice(
         left_id >= node_count || right_id >= node_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
         _ -> {
             let swap: bool8 = operation == BIN_ADD && nodes[left_id].kind == WORD_CONSTANT && nodes[right_id].kind != WORD_CONSTANT;
-            let result_ref: ExprRef = match swap {
+            let result_reference: ExprRef = match swap {
                 true -> expr_binary_inner_slice(nodes, count, operation, right_id, left_id),
                 false -> expr_binary_inner_slice(nodes, count, operation, left_id, right_id)
             };
-            match result_ref.status != EXPR_OK {
+            match result_reference.status != EXPR_OK {
                 true -> {
                     $count = node_count;
-                    result_ref
+                    result_reference
                 },
-                false -> result_ref
+                false -> result_reference
             }
         }
     };
@@ -448,20 +448,20 @@ machine push_add_constant_with_rollback(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
     saved_count: u64,
-    lhs_id: u64,
+    left_operand_id: u64,
     addend: u64
 ) -> ExprRef {
-    let const_ref: ExprRef = expr_constant_slice(nodes, count, addend);
-    let outcome: ExprRef = match const_ref.status != EXPR_OK {
-        true -> const_ref,
+    let const_reference: ExprRef = expr_constant_slice(nodes, count, addend);
+    let outcome: ExprRef = match const_reference.status != EXPR_OK {
+        true -> const_reference,
         false -> {
-            let sum_ref: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, lhs_id, const_ref.node_id);
-            match sum_ref.status != EXPR_OK {
+            let sum_reference: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, left_operand_id, const_reference.node_id);
+            match sum_reference.status != EXPR_OK {
                 true -> {
                     $count = saved_count;
-                    sum_ref
+                    sum_reference
                 },
-                false -> sum_ref
+                false -> sum_reference
             }
         }
     };
@@ -596,7 +596,7 @@ machine find_unique_operand_loop(
     count: u64,
     target_index: u64,
     index: u64,
-    found_reg: u64,
+    found_register: u64,
     matches: u64
 ) -> OperandLookup
     requires count <= operands.length && index <= count && matches <= index
@@ -610,11 +610,11 @@ machine find_unique_operand_loop(
                         true -> find_unique_operand_loop(operands, count, target_index, index + 1, operands[index].virtual_register, 1),
                         false -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
                     },
-                false -> find_unique_operand_loop(operands, count, target_index, index + 1, found_reg, matches)
+                false -> find_unique_operand_loop(operands, count, target_index, index + 1, found_register, matches)
             },
         false ->
             match matches == 1 {
-                true -> OperandLookup { status: EXPR_OK, virtual_register: found_reg },
+                true -> OperandLookup { status: EXPR_OK, virtual_register: found_register },
                 false -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
             }
     };

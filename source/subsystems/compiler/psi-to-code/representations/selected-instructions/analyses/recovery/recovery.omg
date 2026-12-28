@@ -8,39 +8,39 @@
 // - `spill_choice.omg`: interference and spill candidate choice helpers.
 // - `recovery_test.omg`: Psi + native verification suite.
 
-use allocation_recovery_catalog.omg as cat;
-use recovery_classification.omg as rc;
-use rewriting.omg as rw;
-use spill_choice.omg as sc;
+use allocation_recovery_catalog.omg;
+use recovery_classification.omg;
+use rewriting.omg;
+use spill_choice.omg;
 
 // 1. allocation_recovery_catalog.omg
 public machine rec_select_allocation_recovery_entry(
     phase: u8,
     selections: @[u16],
     sel_len: u64
-) -> |cat|::CatalogLookupResult {
-    |cat|::select_allocation_recovery_entry(phase, selections, sel_len)
+) -> |allocation_recovery_catalog|::CatalogLookupResult {
+    |allocation_recovery_catalog|::select_allocation_recovery_entry(phase, selections, sel_len)
 }
 
 // 2. recovery_classification.omg
 public machine rec_is_fixed_unsigned_u64(
-    scalar: |rc|::ScalarTypeSpec
+    scalar: |recovery_classification|::ScalarTypeSpec
 ) -> bool8 {
-    |rc|::is_fixed_unsigned_u64(scalar)
+    |recovery_classification|::is_fixed_unsigned_u64(scalar)
 }
 
 // 3. rewriting.omg
 public machine rec_policy_empty(
-) -> |rw|::PreAllocationPolicy {
-    |rw|::policy_empty()
+) -> |rewriting|::PreAllocationPolicy {
+    |rewriting|::policy_empty()
 }
 
 // 4. spill_choice.omg
 public machine rec_registers_interfere(
     left: u32,
     right: u32,
-    pairs: @[|sc|::InterferencePair],
+    pairs: @[|spill_choice|::InterferencePair],
     pair_len: u64
 ) -> bool8 {
-    |sc|::registers_interfere(left, right, pairs, pair_len)
+    |spill_choice|::registers_interfere(left, right, pairs, pair_len)
 }

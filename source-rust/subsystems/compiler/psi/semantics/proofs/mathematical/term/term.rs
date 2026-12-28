@@ -445,7 +445,7 @@ impl BindingSummary {
     const fn new(
         generation: u32,
         required_bindings: u32,
-        has_level_params: bool,
+        has_level_parameters: bool,
         has_constants: bool,
     ) -> Self {
         if generation == 0 || (generation & Self::FLAGS_MASK) != 0 {
@@ -454,7 +454,7 @@ impl BindingSummary {
             Self {
                 required_bindings,
                 meta: generation
-                    | if has_level_params {
+                    | if has_level_parameters {
                         Self::HAS_LEVEL_PARAMS_BIT
                     } else {
                         0

@@ -1,9 +1,9 @@
 // Unit tests for `vector_metadata.omg`, `evex.omg`, and `scheduling_class.omg`.
 
 use instructions/evex.omg;
-use instructions/instruction_introspection.omg as ii;
-use instructions/scheduling_class.omg as sc;
-use instructions/vector_metadata.omg as vm;
+use instructions/instruction_introspection.omg;
+use instructions/scheduling_class.omg;
+use instructions/vector_metadata.omg;
 
 public data VectorMetadataTestBufs {
     sentinel: u8;
@@ -19,16 +19,18 @@ public trait VectorMetadataTests {
 public data VectorMetadataTestFn = machine(bufs: @mutable VectorMetadataTestBufs) crashes? Trap;
 
 public machine with_vector_metadata_bufs<const Test: VectorMetadataTestFn>()
-    crashes? Trap {
-    mutable bufs: VectorMetadataTestBufs;
-    Test(@mutable bufs);
+    crashes? Trap
+{
+    mutable buffers: VectorMetadataTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -38,12 +40,12 @@ machine require_true(
 
 machine mk_op(
     tag: u16
-) -> |vm|::VectorOpDesc {
-    |vm|::VectorOpDesc {
+) -> |vector_metadata|::VectorOpDesc {
+    |vector_metadata|::VectorOpDesc {
         op_tag: tag,
         half_width: false,
         linear_pack: false,
-        vnni_encoding: |vm|::VNNI_ENC_NONE,
+        vnni_encoding: |vector_metadata|::VNNI_ENC_NONE,
         bin512_requires_avx512dq: false
     }
 }
@@ -52,78 +54,97 @@ public machine test_vector_metadata_widths_roles_and_avx512_flags(
     bufs: @mutable VectorMetadataTestBufs
 )
     satisfies VectorMetadataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused: u8 = bufs.sentinel;
-    require_true(!|vm|::vector_metadata(mk_op(|vm|::VOP_SCALAR_OR_BULK)).some);
-    require_true(!|vm|::vector_metadata(mk_op(9999u16)).some);
+    require_true(!|vector_metadata|::vector_metadata(mk_op(|vector_metadata|::VOP_SCALAR_OR_BULK)).some);
+    require_true(!|vector_metadata|::vector_metadata(mk_op(9999u16)).some);
 
-    let bcast_half: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_BROADCAST_GPR, half_width: true, .. };
-    let bcast_full: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_BROADCAST_GPR, half_width: false, .. };
-    let m_half: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(bcast_half);
-    let m_full: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(bcast_full);
-    require_true(m_half.some && m_half.metadata.width_bits == |vm|::VEC_WIDTH_64 && !m_half.metadata.requires_avx512);
-    require_true(m_full.some && m_full.metadata.width_bits == |vm|::VEC_WIDTH_128 && !m_full.metadata.requires_avx512);
-
-    let sdot_vex: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
-        op_tag: |vm|::VOP_SDOT_I8X32_REG,
-        vnni_encoding: |vm|::VNNI_ENC_VEX,
+    let bcast_half: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_BROADCAST_GPR,
+        half_width: true,
         ..
     };
-    let sdot_evex: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
-        op_tag: |vm|::VOP_SDOT_I8X32_REG,
-        vnni_encoding: |vm|::VNNI_ENC_EVEX,
+    let bcast_full: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_BROADCAST_GPR,
+        half_width: false,
         ..
     };
-    let vnni_none: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
-        op_tag: |vm|::VOP_AVX_VNNI_DOT_U8I8X32_REG,
-        vnni_encoding: |vm|::VNNI_ENC_NONE,
+    let m_half: |vector_metadata|::OptionalVectorOpMetadata = |vector_metadata|::vector_metadata(bcast_half);
+    let m_full: |vector_metadata|::OptionalVectorOpMetadata = |vector_metadata|::vector_metadata(bcast_full);
+    require_true(m_half.some && m_half.metadata.width_bits == |vector_metadata|::VEC_WIDTH_64 && !m_half.metadata.requires_avx512);
+    require_true(m_full.some && m_full.metadata.width_bits == |vector_metadata|::VEC_WIDTH_128 && !m_full.metadata.requires_avx512);
+
+    let sdot_vex: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_SDOT_I8X32_REG,
+        vnni_encoding: |vector_metadata|::VNNI_ENC_VEX,
         ..
     };
-    require_true(|vm|::vector_metadata(sdot_vex).some && !|vm|::vector_metadata(sdot_vex).metadata.requires_avx512);
-    require_true(|vm|::vector_metadata(sdot_evex).some && |vm|::vector_metadata(sdot_evex).metadata.requires_avx512);
-    require_true(!|vm|::vector_metadata(vnni_none).some);
+    let sdot_evex: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_SDOT_I8X32_REG,
+        vnni_encoding: |vector_metadata|::VNNI_ENC_EVEX,
+        ..
+    };
+    let vnni_none: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_AVX_VNNI_DOT_U8I8X32_REG,
+        vnni_encoding: |vector_metadata|::VNNI_ENC_NONE,
+        ..
+    };
+    require_true(|vector_metadata|::vector_metadata(sdot_vex).some && !|vector_metadata|::vector_metadata(sdot_vex).metadata.requires_avx512);
+    require_true(|vector_metadata|::vector_metadata(sdot_evex).some && |vector_metadata|::vector_metadata(sdot_evex).metadata.requires_avx512);
+    require_true(!|vector_metadata|::vector_metadata(vnni_none).some);
 
-    let l128: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC128_FRAME_LOAD_VL));
-    let s256: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC256_FRAME_STORE_VL));
-    let s512: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC512_STORE));
-    require_true(l128.some && l128.metadata.width_bits == |vm|::VEC_WIDTH_128 && l128.metadata.memory_role == |vm|::VEC_MEM_FRAME_LOAD);
-    require_true(s256.some && s256.metadata.width_bits == |vm|::VEC_WIDTH_256 && s256.metadata.memory_role == |vm|::VEC_MEM_FRAME_STORE);
-    require_true(s512.some && s512.metadata.width_bits == |vm|::VEC_WIDTH_512 && s512.metadata.memory_role == |vm|::VEC_MEM_STORE && s512.metadata.requires_avx512);
+    let l128: |vector_metadata|::OptionalVectorOpMetadata = |vector_metadata|::vector_metadata(mk_op(|vector_metadata|::VOP_VEC128_FRAME_LOAD_VL));
+    let s256: |vector_metadata|::OptionalVectorOpMetadata = |vector_metadata|::vector_metadata(mk_op(|vector_metadata|::VOP_VEC256_FRAME_STORE_VL));
+    let s512: |vector_metadata|::OptionalVectorOpMetadata = |vector_metadata|::vector_metadata(mk_op(|vector_metadata|::VOP_VEC512_STORE));
+    require_true(l128.some && l128.metadata.width_bits == |vector_metadata|::VEC_WIDTH_128 && l128.metadata.memory_role == |vector_metadata|::VEC_MEM_FRAME_LOAD);
+    require_true(s256.some && s256.metadata.width_bits == |vector_metadata|::VEC_WIDTH_256 && s256.metadata.memory_role == |vector_metadata|::VEC_MEM_FRAME_STORE);
+    require_true(s512.some && s512.metadata.width_bits == |vector_metadata|::VEC_WIDTH_512 && s512.metadata.memory_role == |vector_metadata|::VEC_MEM_STORE
+        && s512.metadata.requires_avx512);
 
-    let dq_yes: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
-        op_tag: |vm|::VOP_VEC512_INTEGER_BINARY,
+    let dq_yes: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_VEC512_INTEGER_BINARY,
         bin512_requires_avx512dq: true,
         ..
     };
-    let dq_no: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
-        op_tag: |vm|::VOP_VEC512_INTEGER_UNARY,
+    let dq_no: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_VEC512_INTEGER_UNARY,
         bin512_requires_avx512dq: true,
         ..
     };
-    require_true(|vm|::requires_avx512dq(dq_yes));
-    require_true(!|vm|::requires_avx512dq(dq_no));
+    require_true(|vector_metadata|::requires_avx512dq(dq_yes));
+    require_true(!|vector_metadata|::requires_avx512dq(dq_no));
 }
 
 public machine test_evex_vl_and_bw_requirements(
     bufs: @mutable VectorMetadataTestBufs
 )
     satisfies VectorMetadataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused: u8 = bufs.sentinel;
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VPTERNLOGD_128)) == |evex|::EVEX_REQ_AVX512VL);
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC256_COPY_REG)) == |evex|::EVEX_REQ_AVX512VL);
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_MAT_ZERO)) == |evex|::EVEX_REQ_AVX512VL);
-    let ext_non_linear: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_VEC512_EXTRACT_256, linear_pack: false, .. };
-    let ext_linear: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_VEC512_EXTRACT_256, linear_pack: true, .. };
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VPTERNLOGD_128)) == |evex|::EVEX_REQ_AVX512VL);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC256_COPY_REG)) == |evex|::EVEX_REQ_AVX512VL);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC128_MAT_ZERO)) == |evex|::EVEX_REQ_AVX512VL);
+    let ext_non_linear: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_VEC512_EXTRACT_256,
+        linear_pack: false,
+        ..
+    };
+    let ext_linear: |vector_metadata|::VectorOpDesc = |vector_metadata|::VectorOpDesc {
+        op_tag: |vector_metadata|::VOP_VEC512_EXTRACT_256,
+        linear_pack: true,
+        ..
+    };
     require_true(|evex|::evex_vl_requirement(ext_non_linear) == |evex|::EVEX_REQ_AVX512VL);
     require_true(|evex|::evex_vl_requirement(ext_linear) == |evex|::EVEX_REQ_NONE);
 
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32)) == |evex|::EVEX_REQ_AVX512BW);
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC256_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC512_WIDEN_U8X32_TO_I16X32)) == |evex|::EVEX_REQ_AVX512BW);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC128_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC256_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
 
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_PURE_BASE)) == |evex|::EVEX_REQ_NONE);
-    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC512_STORE)) == |evex|::EVEX_REQ_NONE);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC128_PURE_BASE)) == |evex|::EVEX_REQ_NONE);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vector_metadata|::VOP_VEC512_STORE)) == |evex|::EVEX_REQ_NONE);
     require_true(|evex|::evex_vl_requirement(mk_op(9999u16)) == |evex|::EVEX_REQ_NONE);
 }
 
@@ -131,39 +152,43 @@ public machine test_scheduling_classes_dense_and_fail_closed(
     bufs: @mutable VectorMetadataTestBufs
 )
     satisfies VectorMetadataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused: u8 = bufs.sentinel;
-    require_true(|sc|::scheduling_class_is_valid(|sc|::SCHED_ZERO_IDIOM));
-    require_true(|sc|::scheduling_class_is_valid(|sc|::SCHED_CALL_OR_BARRIER));
-    require_true(!|sc|::scheduling_class_is_valid(|sc|::SCHED_CLASS_COUNT));
-    require_true(!|sc|::scheduling_class_is_valid(|sc|::SCHED_CLASS_INVALID));
+    require_true(|scheduling_class|::scheduling_class_is_valid(|scheduling_class|::SCHED_ZERO_IDIOM));
+    require_true(|scheduling_class|::scheduling_class_is_valid(|scheduling_class|::SCHED_CALL_OR_BARRIER));
+    require_true(!|scheduling_class|::scheduling_class_is_valid(|scheduling_class|::SCHED_CLASS_COUNT));
+    require_true(!|scheduling_class|::scheduling_class_is_valid(|scheduling_class|::SCHED_CLASS_INVALID));
 
-    require_true(|sc|::classify_ieee_float_operation(|sc|::FP_SCHED_FMA) == |sc|::SCHED_SCALAR_FP_FMA);
-    require_true(|sc|::classify_ieee_float_operation(250u8) == |sc|::SCHED_CLASS_INVALID);
-    require_true(|sc|::classify_integer_binary_512(|sc|::BIN512_SCHED_NARROW) == |sc|::SCHED_VEC_NARROW);
-    require_true(|sc|::classify_integer_binary_512(250u8) == |sc|::SCHED_CLASS_INVALID);
-    require_true(|sc|::classify_integer_unary_512(|sc|::UN512_SCHED_SHIFT) == |sc|::SCHED_VEC_SHIFT);
-    require_true(|sc|::classify_integer_unary_512(250u8) == |sc|::SCHED_CLASS_INVALID);
-    require_true(|sc|::classify_sse_integer_op(|sc|::SSE_BIN_SCHED_F32_MUL) == |sc|::SCHED_VEC_F32_MUL);
-    require_true(|sc|::classify_sse_integer_op(250u8) == |sc|::SCHED_CLASS_INVALID);
-    require_true(|sc|::classify_sse_unary_op(|sc|::SSE_UN_SCHED_WIDEN) == |sc|::SCHED_VEC_WIDEN);
-    require_true(|sc|::classify_sse_unary_op(250u8) == |sc|::SCHED_CLASS_INVALID);
-    require_true(|sc|::classify_packed_pure_op(|sc|::PACKED_PURE_TERNLOG) == |sc|::SCHED_VEC_TERNLOG);
-    require_true(|sc|::classify_packed_pure_op(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_ieee_float_operation(|scheduling_class|::FP_SCHED_FMA) == |scheduling_class|::SCHED_SCALAR_FP_FMA);
+    require_true(|scheduling_class|::classify_ieee_float_operation(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_integer_binary_512(|scheduling_class|::BIN512_SCHED_NARROW) == |scheduling_class|::SCHED_VEC_NARROW);
+    require_true(|scheduling_class|::classify_integer_binary_512(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_integer_unary_512(|scheduling_class|::UN512_SCHED_SHIFT) == |scheduling_class|::SCHED_VEC_SHIFT);
+    require_true(|scheduling_class|::classify_integer_unary_512(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_sse_integer_op(|scheduling_class|::SSE_BIN_SCHED_F32_MUL) == |scheduling_class|::SCHED_VEC_F32_MUL);
+    require_true(|scheduling_class|::classify_sse_integer_op(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_sse_unary_op(|scheduling_class|::SSE_UN_SCHED_WIDEN) == |scheduling_class|::SCHED_VEC_WIDEN);
+    require_true(|scheduling_class|::classify_sse_unary_op(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::classify_packed_pure_op(|scheduling_class|::PACKED_PURE_TERNLOG) == |scheduling_class|::SCHED_VEC_TERNLOG);
+    require_true(|scheduling_class|::classify_packed_pure_op(250u8) == |scheduling_class|::SCHED_CLASS_INVALID);
 
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_COPY_I64, 0u8) == |sc|::SCHED_SCALAR_MOVE);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_ADDRESS_OFFSET, 0u8) == |sc|::SCHED_SCALAR_LEA);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_LOAD8, 0u8) == |sc|::SCHED_SCALAR_LOAD);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_STORE, 0u8) == |sc|::SCHED_SCALAR_STORE);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_JUMP, 0u8) == |sc|::SCHED_BRANCH);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_VZEROUPPER, 0u8) == |sc|::SCHED_CALL_OR_BARRIER);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_PACKED_PURE_REG, |sc|::PACKED_PURE_CRYPTO) == |sc|::SCHED_VEC_CRYPTO);
-    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC, |sc|::FP_SCHED_DIV_OR_SQRT) == |sc|::SCHED_SCALAR_FP_DIV);
-    require_true(|sc|::instruction_scheduling_class(9999u16, 0u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_COPY_I64, 0u8) == |scheduling_class|::SCHED_SCALAR_MOVE);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_ADDRESS_OFFSET, 0u8) == |scheduling_class|::SCHED_SCALAR_LEA);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_LOAD8, 0u8) == |scheduling_class|::SCHED_SCALAR_LOAD);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_STORE, 0u8) == |scheduling_class|::SCHED_SCALAR_STORE);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_JUMP, 0u8) == |scheduling_class|::SCHED_BRANCH);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_VZEROUPPER, 0u8) == |scheduling_class|::SCHED_CALL_OR_BARRIER);
+    require_true(|scheduling_class|::instruction_scheduling_class(|instruction_introspection|::SIK_PACKED_PURE_REG, |scheduling_class|::PACKED_PURE_CRYPTO) == |scheduling_class|::SCHED_VEC_CRYPTO);
+    require_true(|scheduling_class|::instruction_scheduling_class(
+        |instruction_introspection|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC,
+        |scheduling_class|::FP_SCHED_DIV_OR_SQRT
+    ) == |scheduling_class|::SCHED_SCALAR_FP_DIV);
+    require_true(|scheduling_class|::instruction_scheduling_class(9999u16, 0u8) == |scheduling_class|::SCHED_CLASS_INVALID);
 
-    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VPTERNLOGD_256), 0u8) == |sc|::SCHED_VEC_TERNLOG);
-    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC512_INTEGER_BINARY), |sc|::BIN512_SCHED_MLA_I16) == |sc|::SCHED_VEC_MLA_I16);
-    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC512_STORE), 0u8) == |sc|::SCHED_VEC_STORE);
-    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC256_LOAD_VL), 0u8) == |sc|::SCHED_VEC_LOAD);
-    require_true(|sc|::vector_op_scheduling_class(mk_op(9999u16), 0u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|scheduling_class|::vector_op_scheduling_class(mk_op(|vector_metadata|::VOP_VPTERNLOGD_256), 0u8) == |scheduling_class|::SCHED_VEC_TERNLOG);
+    require_true(|scheduling_class|::vector_op_scheduling_class(mk_op(|vector_metadata|::VOP_VEC512_INTEGER_BINARY), |scheduling_class|::BIN512_SCHED_MLA_I16) == |scheduling_class|::SCHED_VEC_MLA_I16);
+    require_true(|scheduling_class|::vector_op_scheduling_class(mk_op(|vector_metadata|::VOP_VEC512_STORE), 0u8) == |scheduling_class|::SCHED_VEC_STORE);
+    require_true(|scheduling_class|::vector_op_scheduling_class(mk_op(|vector_metadata|::VOP_VEC256_LOAD_VL), 0u8) == |scheduling_class|::SCHED_VEC_LOAD);
+    require_true(|scheduling_class|::vector_op_scheduling_class(mk_op(9999u16), 0u8) == |scheduling_class|::SCHED_CLASS_INVALID);
 }

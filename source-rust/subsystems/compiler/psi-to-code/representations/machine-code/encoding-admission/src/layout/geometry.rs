@@ -1197,19 +1197,19 @@ mod tests {
             },
         };
 
-        let r10 = encoded_row(10, 4);
-        let r11 = encoded_row(11, 4);
-        let r20 = encoded_row(20, 4);
-        let r21 = jump_row(21);
-        let r30 = encoded_row(30, 0); // elided self-copy
-        let r31 = jump_row(31);
+        let encoded_row_10 = encoded_row(10, 4);
+        let encoded_row_11 = encoded_row(11, 4);
+        let encoded_row_20 = encoded_row(20, 4);
+        let jump_row_21 = jump_row(21);
+        let encoded_row_30 = encoded_row(30, 0); // elided self-copy
+        let jump_row_31 = jump_row(31);
         let pre_rows = InstructionRows::new([
-            (SelectedInstructionId(10), &r10),
-            (SelectedInstructionId(11), &r11),
-            (SelectedInstructionId(20), &r20),
-            (SelectedInstructionId(21), &r21),
-            (SelectedInstructionId(30), &r30),
-            (SelectedInstructionId(31), &r31),
+            (SelectedInstructionId(10), &encoded_row_10),
+            (SelectedInstructionId(11), &encoded_row_11),
+            (SelectedInstructionId(20), &encoded_row_20),
+            (SelectedInstructionId(21), &jump_row_21),
+            (SelectedInstructionId(30), &encoded_row_30),
+            (SelectedInstructionId(31), &jump_row_31),
         ])
         .unwrap();
 
@@ -1250,17 +1250,17 @@ mod tests {
                 },
             },
         };
-        let r40 = encoded_row(40, 4);
-        let r41 = encoded_row(41, 4);
+        let encoded_row_40 = encoded_row(40, 4);
+        let encoded_row_41 = encoded_row(41, 4);
         let pre_rows_sep = InstructionRows::new([
-            (SelectedInstructionId(10), &r10),
-            (SelectedInstructionId(11), &r11),
-            (SelectedInstructionId(20), &r20),
-            (SelectedInstructionId(21), &r21),
-            (SelectedInstructionId(30), &r30),
-            (SelectedInstructionId(31), &r31),
-            (SelectedInstructionId(40), &r40),
-            (SelectedInstructionId(41), &r41),
+            (SelectedInstructionId(10), &encoded_row_10),
+            (SelectedInstructionId(11), &encoded_row_11),
+            (SelectedInstructionId(20), &encoded_row_20),
+            (SelectedInstructionId(21), &jump_row_21),
+            (SelectedInstructionId(30), &encoded_row_30),
+            (SelectedInstructionId(31), &jump_row_31),
+            (SelectedInstructionId(40), &encoded_row_40),
+            (SelectedInstructionId(41), &encoded_row_41),
         ])
         .unwrap();
         let separated = resolve_baseline_branches(

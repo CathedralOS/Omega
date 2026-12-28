@@ -197,14 +197,14 @@ machine find_requested_key_bsearch(
         true -> byte_length,
         false -> {
             let half: u64 = span / 2u64;
-            let mid: u64 = low + half;
-            let mid_key: CallbackOpKey = entries[mid].key;
+            let midpoint: u64 = low + half;
+            let mid_key: CallbackOpKey = entries[midpoint].key;
             match (key_eq(mid_key, key)) {
-                true -> mid,
+                true -> midpoint,
                 false -> {
                     match (key_less(mid_key, key)) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let step: u64 = half + 1u64;
                             let next_span: u64 = span - step;
                             match (next_low <= byte_length && next_span <= byte_length - next_low) {
@@ -246,12 +246,12 @@ machine insert_key_step(
     match (position == 0u64) {
         true -> {},
         false -> {
-            let prev: RequestedCallbackOp = entries[position - 1u64];
+            let previous: RequestedCallbackOp = entries[position - 1u64];
             let current: RequestedCallbackOp = entries[position];
-            match (key_less(current.key, prev.key)) {
+            match (key_less(current.key, previous.key)) {
                 true -> {
                     entries[position - 1u64] = current;
-                    entries[position] = prev;
+                    entries[position] = previous;
                     insert_key_step(entries, position - 1u64)
                 },
                 false -> {}
@@ -264,31 +264,31 @@ machine build_requested_keys_loop(
     keys: @[CallbackOpKey],
     key_count: u64,
     index: u64,
-    cur_len: u64,
+    current_length: u64,
     entries: @mutable [RequestedCallbackOp]
 ) -> u64
-    requires key_count <= keys.length && index <= key_count && cur_len <= entries.length
+    requires key_count <= keys.length && index <= key_count && current_length <= entries.length
     terminates by key_count - index
 {
     let outcome: u64 = match (index >= key_count) {
-        true -> cur_len,
+        true -> current_length,
         false -> {
             let key: CallbackOpKey = keys[index];
-            let existing: u64 = find_requested_key(@entries[..], cur_len, key);
-            match (existing < cur_len) {
-                true -> build_requested_keys_loop(keys, key_count, index + 1u64, cur_len, entries),
+            let existing: u64 = find_requested_key(@entries[..], current_length, key);
+            match (existing < current_length) {
+                true -> build_requested_keys_loop(keys, key_count, index + 1u64, current_length, entries),
                 false -> {
-                    match (cur_len >= entries.length) {
+                    match (current_length >= entries.length) {
                         true -> CALLBACK_TABLE_OVERFLOW,
                         false -> {
-                            entries[cur_len] = RequestedCallbackOp {
+                            entries[current_length] = RequestedCallbackOp {
                                 key: key,
                                 has_first: false,
                                 first_index: 0u64,
                                 match_count: 0u64
                             };
-                            insert_key_step(entries, cur_len);
-                            build_requested_keys_loop(keys, key_count, index + 1u64, cur_len + 1u64, entries)
+                            insert_key_step(entries, current_length);
+                            build_requested_keys_loop(keys, key_count, index + 1u64, current_length + 1u64, entries)
                         }
                     }
                 }
@@ -300,27 +300,27 @@ machine build_requested_keys_loop(
 
 machine record_op_match(
     entries: @mutable [RequestedCallbackOp],
-    table_len: u64,
+    table_length: u64,
     position: u64,
-    op_index: u64
+    operation_index: u64
 )
-    requires table_len <= entries.length
+    requires table_length <= entries.length
 {
-    match (position < table_len) {
+    match (position < table_length) {
         true -> {
-            let prev: RequestedCallbackOp = entries[position];
-            let first_idx: u64 = match prev.has_first {
-                true -> prev.first_index,
-                false -> op_index
+            let previous: RequestedCallbackOp = entries[position];
+            let first_index: u64 = match previous.has_first {
+                true -> previous.first_index,
+                false -> operation_index
             };
-            let next_count: u64 = match prev.match_count < CALLBACK_TABLE_OVERFLOW {
-                true -> prev.match_count + 1u64,
-                false -> prev.match_count
+            let next_count: u64 = match previous.match_count < CALLBACK_TABLE_OVERFLOW {
+                true -> previous.match_count + 1u64,
+                false -> previous.match_count
             };
             entries[position] = RequestedCallbackOp {
-                key: prev.key,
+                key: previous.key,
                 has_first: true,
-                first_index: first_idx,
+                first_index: first_index,
                 match_count: next_count
             };
         },
@@ -329,26 +329,26 @@ machine record_op_match(
 }
 
 machine scan_terminal_ops_loop(
-    ops: @[TerminalOpEntry],
-    op_count: u64,
+    operations: @[TerminalOpEntry],
+    operation_count: u64,
     index: u64,
-    table_len: u64,
+    table_length: u64,
     entries: @mutable [RequestedCallbackOp]
 )
-    requires op_count <= ops.length && index <= op_count && table_len <= entries.length
-    terminates by op_count - index
+    requires operation_count <= operations.length && index <= operation_count && table_length <= entries.length
+    terminates by operation_count - index
 {
-    match (index >= op_count) {
+    match (index >= operation_count) {
         true -> {},
         false -> {
-            let operation: TerminalOpEntry = ops[index];
+            let operation: TerminalOpEntry = operations[index];
             let key: CallbackOpKey = CallbackOpKey {
                 machine_id: operation.machine_id,
                 operation_id: operation.operation_id
             };
-            let position: u64 = find_requested_key(@entries[..], table_len, key);
-            record_op_match(entries, table_len, position, index);
-            scan_terminal_ops_loop(ops, op_count, index + 1u64, table_len, entries)
+            let position: u64 = find_requested_key(@entries[..], table_length, key);
+            record_op_match(entries, table_length, position, index);
+            scan_terminal_ops_loop(operations, operation_count, index + 1u64, table_length, entries)
         }
     };
 }
@@ -473,23 +473,23 @@ machine requested_keys_extract_loop(
 machine dedup_sorted_requested_keys_loop(
     entries: @mutable [RequestedCallbackOp],
     count: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires count <= entries.length && read_idx <= count && write_idx <= read_idx && write_idx > 0u64
+    requires count <= entries.length && read_index <= count && write_index <= read_index && write_index > 0u64
     ensures result <= count
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
-        false -> write_idx,
+    let outcome: u64 = match read_index < count {
+        false -> write_index,
         true -> {
-            let current: RequestedCallbackOp = entries[read_idx];
-            let prev: RequestedCallbackOp = entries[write_idx - 1u64];
-            match prev.key.machine_id == current.key.machine_id && prev.key.operation_id == current.key.operation_id {
-                true -> dedup_sorted_requested_keys_loop(entries, count, read_idx + 1u64, write_idx),
+            let current: RequestedCallbackOp = entries[read_index];
+            let previous: RequestedCallbackOp = entries[write_index - 1u64];
+            match previous.key.machine_id == current.key.machine_id && previous.key.operation_id == current.key.operation_id {
+                true -> dedup_sorted_requested_keys_loop(entries, count, read_index + 1u64, write_index),
                 false -> {
-                    entries[write_idx] = current;
-                    dedup_sorted_requested_keys_loop(entries, count, read_idx + 1u64, write_idx + 1u64)
+                    entries[write_index] = current;
+                    dedup_sorted_requested_keys_loop(entries, count, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -557,18 +557,18 @@ public machine build_callback_terminal_operations(
 
 machine requested_keys_strictly_sorted(
     entries: @[RequestedCallbackOp],
-    table_len: u64,
+    table_length: u64,
     index: u64
 ) -> bool8
-    requires table_len <= entries.length && index >= 1u64 && index <= table_len
-    terminates by table_len - index
+    requires table_length <= entries.length && index >= 1u64 && index <= table_length
+    terminates by table_length - index
 {
-    let outcome: bool8 = match (index >= table_len) {
+    let outcome: bool8 = match (index >= table_length) {
         true -> true,
         false -> {
             match (key_less(entries[index - 1u64].key, entries[index].key)) {
                 false -> false,
-                true -> requested_keys_strictly_sorted(entries, table_len, index + 1u64)
+                true -> requested_keys_strictly_sorted(entries, table_length, index + 1u64)
             }
         }
     };
@@ -634,21 +634,21 @@ machine selections_sorted_by_boundary_loop(
 
 machine selections_lower_bound_loop(
     selections: @[RegistrarSelectionInfo],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     boundary_id: u64
 ) -> u64
-    requires lo <= hi && hi <= selections.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= selections.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo >= hi {
-        true -> lo,
+    let outcome: u64 = match lower_bound >= upper_bound {
+        true -> lower_bound,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match selections[mid].boundary_id < boundary_id {
-                true -> selections_lower_bound_loop(selections, mid + 1u64, hi, boundary_id),
-                false -> selections_lower_bound_loop(selections, lo, mid, boundary_id)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match selections[midpoint].boundary_id < boundary_id {
+                true -> selections_lower_bound_loop(selections, midpoint + 1u64, upper_bound, boundary_id),
+                false -> selections_lower_bound_loop(selections, lower_bound, midpoint, boundary_id)
             }
         }
     };
@@ -661,22 +661,22 @@ machine find_selection_for_boundary_loop(
     boundary_id: u64,
     index: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> u64
-    requires sel_count <= selections.length && index <= sel_count && found_count <= index && found_idx <= sel_count
+    requires sel_count <= selections.length && index <= sel_count && found_count <= index && found_index <= sel_count
     terminates by sel_count - index
 {
     let outcome: u64 = match (index >= sel_count) {
         true -> {
             match (found_count == 1u64) {
-                true -> found_idx,
+                true -> found_index,
                 false -> sel_count
             }
         },
         false -> {
             match (selections[index].boundary_id == boundary_id) {
                 true -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, index + 1u64, found_count + 1u64, index),
-                false -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, index + 1u64, found_count, found_idx)
+                false -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, index + 1u64, found_count, found_index)
             }
         }
     };
@@ -736,21 +736,21 @@ machine calling_sorted_by_abi_loop(
 
 machine calling_lower_bound_loop(
     calling: @[CallingAppSummary],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     abi_hash: u64
 ) -> u64
-    requires lo <= hi && hi <= calling.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= calling.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo >= hi {
-        true -> lo,
+    let outcome: u64 = match lower_bound >= upper_bound {
+        true -> lower_bound,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match calling[mid].abi_hash < abi_hash {
-                true -> calling_lower_bound_loop(calling, mid + 1u64, hi, abi_hash),
-                false -> calling_lower_bound_loop(calling, lo, mid, abi_hash)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match calling[midpoint].abi_hash < abi_hash {
+                true -> calling_lower_bound_loop(calling, midpoint + 1u64, upper_bound, abi_hash),
+                false -> calling_lower_bound_loop(calling, lower_bound, midpoint, abi_hash)
             }
         }
     };
@@ -759,21 +759,21 @@ machine calling_lower_bound_loop(
 
 machine calling_upper_bound_loop(
     calling: @[CallingAppSummary],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     abi_hash: u64
 ) -> u64
-    requires lo <= hi && hi <= calling.length
-    ensures lo <= result && result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= calling.length
+    ensures lower_bound <= result && result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo >= hi {
-        true -> lo,
+    let outcome: u64 = match lower_bound >= upper_bound {
+        true -> lower_bound,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match calling[mid].abi_hash <= abi_hash {
-                true -> calling_upper_bound_loop(calling, mid + 1u64, hi, abi_hash),
-                false -> calling_upper_bound_loop(calling, lo, mid, abi_hash)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match calling[midpoint].abi_hash <= abi_hash {
+                true -> calling_upper_bound_loop(calling, midpoint + 1u64, upper_bound, abi_hash),
+                false -> calling_upper_bound_loop(calling, lower_bound, midpoint, abi_hash)
             }
         }
     };
@@ -811,23 +811,23 @@ machine find_unique_calling_app_loop(
     expected_fingerprint: u64,
     index: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> u64
-    requires calling_count <= calling.length && index <= calling_count && found_idx <= calling_count
+    requires calling_count <= calling.length && index <= calling_count && found_index <= calling_count
     terminates by calling_count - index
 {
     let outcome: u64 = match (index >= calling_count) {
         true -> {
-            match (found_count == 1u64 && found_idx < calling_count) {
+            match (found_count == 1u64 && found_index < calling_count) {
                 true -> {
                     match (check_expected) {
                         true -> {
-                            match (calling[found_idx].report_fingerprint == expected_fingerprint) {
-                                true -> found_idx,
+                            match (calling[found_index].report_fingerprint == expected_fingerprint) {
+                                true -> found_index,
                                 false -> calling_count
                             }
                         },
-                        false -> found_idx
+                        false -> found_index
                     }
                 },
                 false -> calling_count
@@ -867,7 +867,7 @@ machine find_unique_calling_app_loop(
                         expected_fingerprint,
                         index + 1u64,
                         found_count,
-                        found_idx
+                        found_index
                     )
             }
         }
@@ -1007,22 +1007,22 @@ machine collect_app_keys_loop(
 
 machine settle_one_native_callback(
     app: CallbackApplicationSummary,
-    sel: RegistrarSelectionInfo,
+    selection: RegistrarSelectionInfo,
     calling: @[CallingAppSummary],
     calling_count: u64,
     calling_sorted: bool8,
-    out_len: u64,
-    out: @mutable [NativeCallbackPlacement]
+    output_length: u64,
+    output: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
-    requires calling_count <= calling.length && out_len <= out.length
+    requires calling_count <= calling.length && output_length <= output.length
 {
     let outcome: CallbackPlacementOutcome = match (!app.entry_admitted) {
-        true -> CallbackPlacementOutcome { status: CB_ERR_ENTRY_NOT_ADMITTED, len: out_len },
+        true -> CallbackPlacementOutcome { status: CB_ERR_ENTRY_NOT_ADMITTED, len: output_length },
         false -> {
             match (!app.has_inbound_boundary) {
-                true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
+                true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: output_length },
                 false -> {
-                    let inbound_idx: u64 = find_unique_calling_app(
+                    let inbound_index: u64 = find_unique_calling_app(
                         calling,
                         calling_count,
                         calling_sorted,
@@ -1033,47 +1033,47 @@ machine settle_one_native_callback(
                         0u64,
                         0u64
                     );
-                    match (inbound_idx >= calling_count) {
-                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                    match (inbound_index >= calling_count) {
+                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: output_length },
                         false -> {
-                            match (calling[inbound_idx].dispatch_only_formal) {
-                                true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: out_len },
+                            match (calling[inbound_index].dispatch_only_formal) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: output_length },
                                 false -> {
-                                    let reg_idx: u64 = find_unique_calling_app(
+                                    let register_index: u64 = find_unique_calling_app(
                                         calling,
                                         calling_count,
                                         calling_sorted,
-                                        sel.registrar_abi_hash,
+                                        selection.registrar_abi_hash,
                                         false,
                                         0u64,
                                         true,
-                                        sel.expected_commitment,
-                                        sel.expected_report_fingerprint
+                                        selection.expected_commitment,
+                                        selection.expected_report_fingerprint
                                     );
-                                    match (reg_idx >= calling_count) {
-                                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                                    match (register_index >= calling_count) {
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: output_length },
                                         false -> {
-                                            let register: CallingAppSummary = calling[reg_idx];
+                                            let register: CallingAppSummary = calling[register_index];
                                             let mat_status: u32 = validate_private_materialization(app, register);
                                             match (mat_status != CB_OK) {
-                                                true -> CallbackPlacementOutcome { status: mat_status, len: out_len },
+                                                true -> CallbackPlacementOutcome { status: mat_status, len: output_length },
                                                 false -> {
-                                                    match (out_len >= out.length) {
-                                                        true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: out_len },
+                                                    match (output_length >= output.length) {
+                                                        true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: output_length },
                                                         false -> {
-                                                            out[out_len] = NativeCallbackPlacement {
+                                                            output[output_length] = NativeCallbackPlacement {
                                                                 application_index: app.application_index,
                                                                 static_machine_ordinal: app.static_machine_ordinal,
                                                                 requirement_hash: app.requirement_hash,
                                                                 contract_commitment: app.contract_commitment,
-                                                                inbound_calling_index: inbound_idx,
+                                                                inbound_calling_index: inbound_index,
                                                                 has_private_materialization: register.callback_context_closed,
                                                                 destination_kind: register.destination_kind,
-                                                                registrar_calling_index: reg_idx,
+                                                                registrar_calling_index: register_index,
                                                                 registrar_abi_hash: register.abi_hash,
                                                                 registrar_commitment: register.commitment
                                                             };
-                                                            CallbackPlacementOutcome { status: CB_OK, len: out_len + 1u64 }
+                                                            CallbackPlacementOutcome { status: CB_OK, len: output_length + 1u64 }
                                                         }
                                                     }
                                                 }
@@ -1094,10 +1094,10 @@ machine settle_one_native_callback(
 machine settle_native_callbacks_loop(
     apps: @[CallbackApplicationSummary],
     app_count: u64,
-    ops: @[TerminalOpEntry],
-    op_count: u64,
+    operations: @[TerminalOpEntry],
+    operation_count: u64,
     table: @[RequestedCallbackOp],
-    table_len: u64,
+    table_length: u64,
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
     selections_sorted: bool8,
@@ -1105,49 +1105,49 @@ machine settle_native_callbacks_loop(
     calling_count: u64,
     calling_sorted: bool8,
     index: u64,
-    out_len: u64,
-    out: @mutable [NativeCallbackPlacement]
+    output_length: u64,
+    output: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
     requires app_count <= apps.length
-        && op_count <= ops.length
-        && table_len <= table.length
+        && operation_count <= operations.length
+        && table_length <= table.length
         && sel_count <= selections.length
         && calling_count <= calling.length
         && index <= app_count
-        && out_len <= out.length
+        && output_length <= output.length
     terminates by app_count - index
 {
     let outcome: CallbackPlacementOutcome = match (index >= app_count) {
-        true -> CallbackPlacementOutcome { status: CB_OK, len: out_len },
+        true -> CallbackPlacementOutcome { status: CB_OK, len: output_length },
         false -> {
             let app: CallbackApplicationSummary = apps[index];
-            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_len, app.registrar_machine, app.registrar_op);
-            match (!lookup.found || lookup.op_index >= op_count) {
-                true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_OP_MULTIPLICITY, len: out_len },
+            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_length, app.registrar_machine, app.registrar_op);
+            match (!lookup.found || lookup.op_index >= operation_count) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_OP_MULTIPLICITY, len: output_length },
                 false -> {
-                    let operation: TerminalOpEntry = ops[lookup.op_index];
+                    let operation: TerminalOpEntry = operations[lookup.op_index];
                     match (operation.kind != CB_OP_BOUNDARY_CALL) {
-                        true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_NOT_BOUNDARY, len: out_len },
+                        true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_NOT_BOUNDARY, len: output_length },
                         false -> {
-                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, operation.boundary_id, selections_sorted);
-                            match (sel_idx >= sel_count) {
-                                true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
+                            let sel_index: u64 = find_selection_for_boundary(selections, sel_count, operation.boundary_id, selections_sorted);
+                            match (sel_index >= sel_count) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: output_length },
                                 false -> {
-                                    let sel: RegistrarSelectionInfo = selections[sel_idx];
-                                    match (sel.binding_kind > CB_BINDING_INTRINSIC) {
-                                        true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
+                                    let selection: RegistrarSelectionInfo = selections[sel_index];
+                                    match (selection.binding_kind > CB_BINDING_INTRINSIC) {
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: output_length },
                                         false -> {
-                                            let skip_checked: bool8 = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
-                                            let skip_unselected: bool8 = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
+                                            let skip_checked: bool8 = selection.binding_kind == CB_BINDING_CHECKED_ADAPTER;
+                                            let skip_unselected: bool8 = selection.binding_kind == CB_BINDING_NONE && !selection.has_native_binding;
                                             match (skip_checked || skip_unselected) {
                                                 true ->
                                                     settle_native_callbacks_loop(
                                                         apps,
                                                         app_count,
-                                                        ops,
-                                                        op_count,
+                                                        operations,
+                                                        operation_count,
                                                         table,
-                                                        table_len,
+                                                        table_length,
                                                         selections,
                                                         sel_count,
                                                         selections_sorted,
@@ -1155,29 +1155,29 @@ machine settle_native_callbacks_loop(
                                                         calling_count,
                                                         calling_sorted,
                                                         index + 1u64,
-                                                        out_len,
-                                                        out
+                                                        output_length,
+                                                        output
                                                     ),
                                                 false -> {
                                                     let step: CallbackPlacementOutcome = settle_one_native_callback(
                                                         app,
-                                                        sel,
+                                                        selection,
                                                         calling,
                                                         calling_count,
                                                         calling_sorted,
-                                                        out_len,
-                                                        out
+                                                        output_length,
+                                                        output
                                                     );
-                                                    match (step.status != CB_OK || step.len > out.length) {
+                                                    match (step.status != CB_OK || step.len > output.length) {
                                                         true -> step,
                                                         false ->
                                                             settle_native_callbacks_loop(
                                                                 apps,
                                                                 app_count,
-                                                                ops,
-                                                                op_count,
+                                                                operations,
+                                                                operation_count,
                                                                 table,
-                                                                table_len,
+                                                                table_length,
                                                                 selections,
                                                                 sel_count,
                                                                 selections_sorted,
@@ -1186,7 +1186,7 @@ machine settle_native_callbacks_loop(
                                                                 calling_sorted,
                                                                 index + 1u64,
                                                                 step.len,
-                                                                out
+                                                                output
                                                             )
                                                     }
                                                 }
@@ -1229,8 +1229,8 @@ public machine settle_native_callback_placements_with_scratch(
                 true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
                 false -> {
                     collect_app_keys_loop(apps, app_count, 0u64, keys_scratch);
-                    let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], app_count, ops, op_count, table_scratch);
-                    match (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
+                    let table_length: u64 = build_callback_terminal_operations(@keys_scratch[..], app_count, ops, op_count, table_scratch);
+                    match (table_length == CALLBACK_TABLE_OVERFLOW || table_length > table_scratch.length) {
                         true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
                         false -> {
                             let selections_sorted: bool8 = selections_sorted_by_boundary_loop(selections, sel_count, 0u64);
@@ -1241,7 +1241,7 @@ public machine settle_native_callback_placements_with_scratch(
                                 ops,
                                 op_count,
                                 @table_scratch[..],
-                                table_len,
+                                table_length,
                                 selections,
                                 sel_count,
                                 selections_sorted,
@@ -1264,7 +1264,7 @@ public machine settle_native_callback_placements_with_scratch(
 machine settle_installed_reg_callbacks_loop(
     register: InstalledInterruptRegistration,
     target_id: u32,
-    reg_idx: u64,
+    register_index: u64,
     apps: @[CallbackApplicationSummary],
     app_count: u64,
     calling: @[CallingAppSummary],
@@ -1272,34 +1272,40 @@ machine settle_installed_reg_callbacks_loop(
     calling_sorted: bool8,
     cb_offset: u64,
     timer_count: u64,
-    out_len: u64,
-    out: @mutable [NativeCallbackPlacement]
+    output_length: u64,
+    output: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
     requires app_count <= apps.length
         && calling_count <= calling.length
-        && reg_idx < calling_count
+        && register_index < calling_count
         && register.first_callback <= app_count
         && register.callback_count <= app_count - register.first_callback
         && cb_offset <= register.callback_count
-        && out_len <= out.length
+        && output_length <= output.length
     terminates by register.callback_count - cb_offset
 {
     let outcome: CallbackPlacementOutcome = match (cb_offset >= register.callback_count) {
         true -> {
             match (timer_count != 1u64) {
-                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TIMER_SLOT_COUNT, len: out_len },
-                false -> CallbackPlacementOutcome { status: CB_OK, len: out_len }
+                true -> CallbackPlacementOutcome {
+                        status: CB_ERR_INSTALLED_TIMER_SLOT_COUNT,
+                        len: output_length
+                    },
+                false -> CallbackPlacementOutcome { status: CB_OK, len: output_length }
             }
         },
         false -> {
             let app: CallbackApplicationSummary = apps[register.first_callback + cb_offset];
             match (app.registrar_machine != register.machine_id || app.registrar_op != register.operation_id || !app.entry_admitted) {
-                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_OCCURRENCE_DRIFT, len: out_len },
+                true -> CallbackPlacementOutcome {
+                        status: CB_ERR_INSTALLED_OCCURRENCE_DRIFT,
+                        len: output_length
+                    },
                 false -> {
                     match (!app.has_inbound_boundary) {
-                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
+                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: output_length },
                         false -> {
-                            let inbound_idx: u64 = find_unique_calling_app(
+                            let inbound_index: u64 = find_unique_calling_app(
                                 calling,
                                 calling_count,
                                 calling_sorted,
@@ -1310,42 +1316,49 @@ machine settle_installed_reg_callbacks_loop(
                                 0u64,
                                 0u64
                             );
-                            match (inbound_idx >= calling_count) {
-                                true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                            match (inbound_index >= calling_count) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: output_length },
                                 false -> {
-                                    let inbound: CallingAppSummary = calling[inbound_idx];
-                                    let registrar: CallingAppSummary = calling[reg_idx];
+                                    let inbound: CallingAppSummary = calling[inbound_index];
+                                    let registrar: CallingAppSummary = calling[register_index];
                                     match (inbound.dispatch_only_formal) {
-                                        true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: out_len },
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: output_length },
                                         false -> {
                                             match (inbound.target_id != target_id) {
-                                                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: out_len },
+                                                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: output_length },
                                                 false -> {
                                                     let mat_status: u32 = validate_private_materialization(app, registrar);
                                                     match (mat_status != CB_OK) {
-                                                        true -> CallbackPlacementOutcome { status: mat_status, len: out_len },
+                                                        true -> CallbackPlacementOutcome { status: mat_status, len: output_length },
                                                         false -> {
                                                             match (!registrar.callback_context_closed) {
-                                                                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_NO_MATERIALIZATION, len: out_len },
+                                                                true ->
+                                                                    CallbackPlacementOutcome {
+                                                                        status: CB_ERR_INSTALLED_NO_MATERIALIZATION,
+                                                                        len: output_length
+                                                                    },
                                                                 false -> {
                                                                     let is_timer: bool8 = registrar.destination_kind == CB_DEST_FIELD && registrar.timer_slot_commitment == register.slot_commitment;
                                                                     let bad_encoding: bool8 = is_timer && registrar.timer_slot_encoding != register.slot_encoding;
                                                                     match (bad_encoding) {
                                                                         true ->
-                                                                            CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TIMER_ENCODING, len: out_len },
+                                                                            CallbackPlacementOutcome {
+                                                                                status: CB_ERR_INSTALLED_TIMER_ENCODING,
+                                                                                len: output_length
+                                                                            },
                                                                         false -> {
-                                                                            match (out_len >= out.length) {
-                                                                                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: out_len },
+                                                                            match (output_length >= output.length) {
+                                                                                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: output_length },
                                                                                 false -> {
-                                                                                    out[out_len] = NativeCallbackPlacement {
+                                                                                    output[output_length] = NativeCallbackPlacement {
                                                                                         application_index: app.application_index,
                                                                                         static_machine_ordinal: app.static_machine_ordinal,
                                                                                         requirement_hash: app.requirement_hash,
                                                                                         contract_commitment: app.contract_commitment,
-                                                                                        inbound_calling_index: inbound_idx,
+                                                                                        inbound_calling_index: inbound_index,
                                                                                         has_private_materialization: true,
                                                                                         destination_kind: registrar.destination_kind,
-                                                                                        registrar_calling_index: reg_idx,
+                                                                                        registrar_calling_index: register_index,
                                                                                         registrar_abi_hash: registrar.abi_hash,
                                                                                         registrar_commitment: registrar.commitment
                                                                                     };
@@ -1356,7 +1369,7 @@ machine settle_installed_reg_callbacks_loop(
                                                                                     settle_installed_reg_callbacks_loop(
                                                                                         register,
                                                                                         target_id,
-                                                                                        reg_idx,
+                                                                                        register_index,
                                                                                         apps,
                                                                                         app_count,
                                                                                         calling,
@@ -1364,8 +1377,8 @@ machine settle_installed_reg_callbacks_loop(
                                                                                         calling_sorted,
                                                                                         cb_offset + 1u64,
                                                                                         next_timer,
-                                                                                        out_len + 1u64,
-                                                                                        out
+                                                                                        output_length + 1u64,
+                                                                                        output
                                                                                     )
                                                                                 }
                                                                             }
@@ -1405,7 +1418,7 @@ public machine settle_installed_callback_placements(
         && register.callback_count <= app_count - register.first_callback
 {
     let calling_sorted: bool8 = calling_sorted_by_abi_loop(calling, calling_count, 0u64);
-    let reg_idx: u64 = find_unique_calling_app(
+    let register_index: u64 = find_unique_calling_app(
         calling,
         calling_count,
         calling_sorted,
@@ -1416,16 +1429,16 @@ public machine settle_installed_callback_placements(
         0u64,
         0u64
     );
-    let outcome: CallbackPlacementOutcome = match (reg_idx >= calling_count) {
+    let outcome: CallbackPlacementOutcome = match (register_index >= calling_count) {
         true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: 0u64 },
         false -> {
-            match (calling[reg_idx].target_id != target_id) {
+            match (calling[register_index].target_id != target_id) {
                 true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: 0u64 },
                 false ->
                     settle_installed_reg_callbacks_loop(
                         register,
                         target_id,
-                        reg_idx,
+                        register_index,
                         apps,
                         app_count,
                         calling,
@@ -1515,21 +1528,21 @@ machine import_rows_sorted_by_req_loop(
 
 machine import_rows_lower_bound_loop(
     rows: @[ExternalImportRow],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     req_hash: u64
 ) -> u64
-    requires lo <= hi && hi <= rows.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo >= hi {
-        true -> lo,
+    let outcome: u64 = match lower_bound >= upper_bound {
+        true -> lower_bound,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match rows[mid].requirement_hash < req_hash {
-                true -> import_rows_lower_bound_loop(rows, mid + 1u64, hi, req_hash),
-                false -> import_rows_lower_bound_loop(rows, lo, mid, req_hash)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match rows[midpoint].requirement_hash < req_hash {
+                true -> import_rows_lower_bound_loop(rows, midpoint + 1u64, upper_bound, req_hash),
+                false -> import_rows_lower_bound_loop(rows, lower_bound, midpoint, req_hash)
             }
         }
     };
@@ -1538,21 +1551,21 @@ machine import_rows_lower_bound_loop(
 
 machine import_rows_upper_bound_loop(
     rows: @[ExternalImportRow],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     req_hash: u64
 ) -> u64
-    requires lo <= hi && hi <= rows.length
-    ensures lo <= result && result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
+    ensures lower_bound <= result && result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo >= hi {
-        true -> lo,
+    let outcome: u64 = match lower_bound >= upper_bound {
+        true -> lower_bound,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match rows[mid].requirement_hash <= req_hash {
-                true -> import_rows_upper_bound_loop(rows, mid + 1u64, hi, req_hash),
-                false -> import_rows_upper_bound_loop(rows, lo, mid, req_hash)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match rows[midpoint].requirement_hash <= req_hash {
+                true -> import_rows_upper_bound_loop(rows, midpoint + 1u64, upper_bound, req_hash),
+                false -> import_rows_upper_bound_loop(rows, lower_bound, midpoint, req_hash)
             }
         }
     };
@@ -1565,15 +1578,15 @@ machine find_matching_import_row_loop(
     selected_req_hash: u64,
     index: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> CallbackOpLookupResult
-    requires row_count <= rows.length && index <= row_count && found_count <= index && found_idx <= row_count
+    requires row_count <= rows.length && index <= row_count && found_count <= index && found_index <= row_count
     terminates by row_count - index
 {
     let outcome: CallbackOpLookupResult = match (index >= row_count) {
         true -> CallbackOpLookupResult {
                 found: found_count == 1u64,
-                op_index: found_idx,
+                op_index: found_index,
                 match_count: found_count
             },
         false -> {
@@ -1581,7 +1594,7 @@ machine find_matching_import_row_loop(
             let matched: bool8 = row.is_import && row.requirement_hash == selected_req_hash;
             match (matched) {
                 true -> find_matching_import_row_loop(rows, row_count, selected_req_hash, index + 1u64, found_count + 1u64, index),
-                false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, index + 1u64, found_count, found_idx)
+                false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, index + 1u64, found_count, found_index)
             }
         }
     };
@@ -1641,10 +1654,10 @@ machine settle_registrar_imports_loop(
     placement_count: u64,
     occs: @[CallbackRegistrarOccurrence],
     occ_count: u64,
-    ops: @[TerminalOpEntry],
-    op_count: u64,
+    operations: @[TerminalOpEntry],
+    operation_count: u64,
     table: @[RequestedCallbackOp],
-    table_len: u64,
+    table_length: u64,
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
     selections_sorted: bool8,
@@ -1658,8 +1671,8 @@ machine settle_registrar_imports_loop(
 ) -> u32
     requires placement_count <= placements.length
         && occ_count <= occs.length
-        && op_count <= ops.length
-        && table_len <= table.length
+        && operation_count <= operations.length
+        && table_length <= table.length
         && sel_count <= selections.length
         && calling_count <= calling.length
         && index <= occ_count
@@ -1677,24 +1690,24 @@ machine settle_registrar_imports_loop(
                     match (!placement.has_private_materialization) {
                         true -> CB_ERR_INSTALLED_NO_MATERIALIZATION,
                         false -> {
-                            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_len, occ.registrar_machine, occ.terminal_operation);
-                            match (!lookup.found || lookup.op_index >= op_count) {
+                            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_length, occ.registrar_machine, occ.terminal_operation);
+                            match (!lookup.found || lookup.op_index >= operation_count) {
                                 true -> CB_ERR_REGISTRAR_OP_MULTIPLICITY,
                                 false -> {
-                                    let operation: TerminalOpEntry = ops[lookup.op_index];
+                                    let operation: TerminalOpEntry = operations[lookup.op_index];
                                     match (operation.kind != CB_OP_BOUNDARY_CALL) {
                                         true -> CB_ERR_REGISTRAR_NOT_BOUNDARY,
                                         false -> {
-                                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, operation.boundary_id, selections_sorted);
-                                            match (sel_idx >= sel_count) {
+                                            let sel_index: u64 = find_selection_for_boundary(selections, sel_count, operation.boundary_id, selections_sorted);
+                                            match (sel_index >= sel_count) {
                                                 true -> CB_ERR_MISSING_BOUNDARY_DECL,
                                                 false -> {
-                                                    let sel: RegistrarSelectionInfo = selections[sel_idx];
+                                                    let selection: RegistrarSelectionInfo = selections[sel_index];
                                                     let real_count: u64 = count_closed_realizations(
                                                         calling,
                                                         calling_count,
                                                         calling_sorted,
-                                                        sel.registrar_abi_hash,
+                                                        selection.registrar_abi_hash,
                                                         placement.registrar_commitment
                                                     );
                                                     match (real_count != 1u64) {
@@ -1704,7 +1717,7 @@ machine settle_registrar_imports_loop(
                                                                 @rows[..],
                                                                 row_count,
                                                                 rows_sorted,
-                                                                sel.selected_requirement_hash
+                                                                selection.selected_requirement_hash
                                                             );
                                                             match (row_match.match_count == 0u64) {
                                                                 true ->
@@ -1713,10 +1726,10 @@ machine settle_registrar_imports_loop(
                                                                         placement_count,
                                                                         occs,
                                                                         occ_count,
-                                                                        ops,
-                                                                        op_count,
+                                                                        operations,
+                                                                        operation_count,
                                                                         table,
-                                                                        table_len,
+                                                                        table_length,
                                                                         selections,
                                                                         sel_count,
                                                                         selections_sorted,
@@ -1733,7 +1746,7 @@ machine settle_registrar_imports_loop(
                                                                         true -> CB_ERR_IMPORT_ROW_COUNT,
                                                                         false -> {
                                                                             let current: ExternalImportRow = rows[row_match.op_index];
-                                                                            match (current.abi_hash != sel.registrar_abi_hash || current.abi_match_count != 1u32) {
+                                                                            match (current.abi_hash != selection.registrar_abi_hash || current.abi_match_count != 1u32) {
                                                                                 true -> CB_ERR_IMPORT_ABI_COUNT,
                                                                                 false -> {
                                                                                     rows[row_match.op_index] = ExternalImportRow {
@@ -1748,10 +1761,10 @@ machine settle_registrar_imports_loop(
                                                                                         placement_count,
                                                                                         occs,
                                                                                         occ_count,
-                                                                                        ops,
-                                                                                        op_count,
+                                                                                        operations,
+                                                                                        operation_count,
                                                                                         table,
-                                                                                        table_len,
+                                                                                        table_length,
                                                                                         selections,
                                                                                         sel_count,
                                                                                         selections_sorted,
@@ -1819,8 +1832,8 @@ public machine settle_callback_registrar_imports_with_scratch(
                 true -> CB_ERR_CAPACITY,
                 false -> {
                     collect_occ_keys_loop(occs, occ_count, 0u64, keys_scratch);
-                    let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], occ_count, ops, op_count, table_scratch);
-                    match (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
+                    let table_length: u64 = build_callback_terminal_operations(@keys_scratch[..], occ_count, ops, op_count, table_scratch);
+                    match (table_length == CALLBACK_TABLE_OVERFLOW || table_length > table_scratch.length) {
                         true -> CB_ERR_CAPACITY,
                         false -> {
                             let selections_sorted: bool8 = selections_sorted_by_boundary_loop(selections, sel_count, 0u64);
@@ -1834,7 +1847,7 @@ public machine settle_callback_registrar_imports_with_scratch(
                                 ops,
                                 op_count,
                                 @table_scratch[..],
-                                table_len,
+                                table_length,
                                 selections,
                                 sel_count,
                                 selections_sorted,

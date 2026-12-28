@@ -8,8 +8,8 @@
 // while `overflow` is a growable `DynamicBuffer<RetainedSourceEntry>` holding
 // all `0..count` entries with no arbitrary fixed-capacity limit.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const RETAINED_SOURCE_ARENA_INDEX: u32 = 1u32;
 const INITIAL_RETAINED_SOURCES: u64 = 32u64;
@@ -29,7 +29,7 @@ public data RetainedSourceEntry [copy] {
 public data SyntaxTextOwner [linear] {
     count: u64;
     sources: [RetainedSourceEntry; 1];
-    overflow: |dyn|::DynamicBuffer<RetainedSourceEntry>;
+    overflow: |dynamic_buffer|::DynamicBuffer<RetainedSourceEntry>;
 }
 
 public data SyntaxTextOwnerCreateOutcome {
@@ -39,11 +39,11 @@ public data SyntaxTextOwnerCreateOutcome {
 
 public machine owner_create(
 ) -> SyntaxTextOwnerCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SyntaxTextOwnerCreateOutcome = match |dyn|::allocate::<RetainedSourceEntry>(INITIAL_RETAINED_SOURCES) {
-        |dyn|::CreateOutcome::Failed -> SyntaxTextOwnerCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
+    let outcome: SyntaxTextOwnerCreateOutcome = match |dynamic_buffer|::allocate::<RetainedSourceEntry>(INITIAL_RETAINED_SOURCES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SyntaxTextOwnerCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
             SyntaxTextOwnerCreateOutcome::Ok {
                 owner: SyntaxTextOwner {
                     count: 0u64,
@@ -58,10 +58,10 @@ public machine owner_create(
 public machine owner_release(
     owner: SyntaxTextOwner
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { count as _, sources as _, overflow } = move owner;
-    |dyn|::release::<RetainedSourceEntry>(move overflow);
+    |dynamic_buffer|::release::<RetainedSourceEntry>(move overflow);
 }
 
 public machine owner_init(
@@ -72,7 +72,7 @@ public machine owner_init(
 {
     owner.count = 0u64;
     owner.sources[0u64] = RetainedSourceEntry { .. };
-    |dyn|::clear::<RetainedSourceEntry>(@mutable owner.overflow);
+    |dynamic_buffer|::clear::<RetainedSourceEntry>(@mutable owner.overflow);
 }
 
 public machine owner_entry_at(
@@ -85,7 +85,7 @@ public machine owner_entry_at(
         index >= owner.count -> RetainedSourceEntry { .. },
         index == 0u64 -> owner.sources[0u64],
         _ -> {
-            let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
             match index < entries.length {
                 true -> entries[index],
                 false -> RetainedSourceEntry { .. }
@@ -104,10 +104,10 @@ public machine owner_retain(
     text_offset: u32,
     text_len: u32
 ) -> RetainedSourceHandle
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = owner.count;
-    let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+    let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
     let outcome: RetainedSourceHandle = match {
         generation == 0u32 || count > entries.length || count >= MAX_RETAINED_SEARCH_SPAN -> RetainedSourceHandle { .. },
         count > 0u64 && entries[count - 1u64].generation >= generation -> RetainedSourceHandle { .. },
@@ -118,10 +118,10 @@ public machine owner_retain(
                 text_len: text_len
             };
             let next_count: u64 = count + 1u64;
-            match |dyn|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable owner.overflow, next_count) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable owner.overflow, next_count) {
                 false -> RetainedSourceHandle { .. },
                 true -> {
-                    let writable: @mutable [RetainedSourceEntry] = |dyn|::as_mut_slice::<RetainedSourceEntry>(@mutable owner.overflow);
+                    let writable: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable owner.overflow);
                     writable[count] = entry;
                     match count == 0u64 {
                         true -> {
@@ -196,7 +196,7 @@ public machine owner_lookup(
                 false -> RetainedSourceEntry { .. }
             },
         _ -> {
-            let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
             match {
                 count > entries.length -> RetainedSourceEntry { .. },
                 entries[count - 1u64].generation == handle.generation -> entries[count - 1u64],
@@ -345,12 +345,12 @@ public machine owner_merge_into(
     right: @SyntaxTextOwner,
     out: @mutable SyntaxTextOwner
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let left_count: u64 = left.count;
     let right_count: u64 = right.count;
-    let left_all: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@left.overflow);
-    let right_all: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@right.overflow);
+    let left_all: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@left.overflow);
+    let right_all: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@right.overflow);
     let outcome: bool8 = match {
         left_count > left_all.length || right_count > right_all.length -> false,
         left_count > MAX_RETAINED_SEARCH_SPAN || right_count > MAX_RETAINED_SEARCH_SPAN -> false,
@@ -363,10 +363,10 @@ public machine owner_merge_into(
                         true -> false,
                         false -> {
                             let total: u64 = left_count + right_count;
-                            match |dyn|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, total) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, total) {
                                 false -> false,
                                 true -> {
-                                    let destination: @mutable [RetainedSourceEntry] = |dyn|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
+                                    let destination: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
                                     copy_entries(first, @mutable destination[..left_count], 0u64);
                                     copy_entries(second, @mutable destination[left_count..total], 0u64);
                                     out.sources[0u64] = match total > 0u64 {
@@ -385,10 +385,10 @@ public machine owner_merge_into(
                     match needed > MAX_RETAINED_SEARCH_SPAN {
                         true -> false,
                         false -> {
-                            match |dyn|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, needed) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, needed) {
                                 false -> false,
                                 true -> {
-                                    let destination: @mutable [RetainedSourceEntry] = |dyn|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
+                                    let destination: @mutable [RetainedSourceEntry] = |dynamic_buffer|::as_mut_slice::<RetainedSourceEntry>(@mutable out.overflow);
                                     let written: u64 = write_merged_entries(first, second, @mutable destination[..needed], 0u64, 0u64, 0u64);
                                     out.sources[0u64] = match written > 0u64 && needed > 0u64 {
                                         true -> destination[0u64],

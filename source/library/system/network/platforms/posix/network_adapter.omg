@@ -5,7 +5,7 @@
 
 use filesystem/filesystem_host.omg as paths;
 use network/local.omg as streams;
-use network/network.omg as net;
+use network/network.omg;
 use network/platforms/posix/network_host.omg as raw_net;
 use network/platforms/shared_network_common.omg as common;
 use network/readiness.omg as poll;
@@ -14,15 +14,15 @@ use {omega}/language/core/authority/network_authority.omg as authority;
 
 machine fd_to_handle(
     descriptor: i32
-) -> |net|::SocketHandle
+) -> |network|::SocketHandle
     requires descriptor >= 0
     reaches none
 {
-    |net|::socket_handle_open((descriptor as u64) + 1)
+    |network|::socket_handle_open((descriptor as u64) + 1)
 }
 
 machine decode_fd(
-    handle: @|net|::SocketHandle
+    handle: @|network|::SocketHandle
 ) -> i32
     reaches none
 {
@@ -34,17 +34,17 @@ machine decode_fd(
 
 public machine errno_from_i64(
     count: i64
-) -> |net|::NetworkErrorKind
+) -> |network|::NetworkErrorKind
     reaches none
 {
     transition count >= -4095 && count < 0 {
         true -> |raw_net|::PosixNetworkTarget::error_kind(count as i32),
-        false -> |net|::NetworkErrorKind::Other
+        false -> |network|::NetworkErrorKind::Other
     }
 }
 
 machine encode_posix_sockaddr(
-    address: @|net|::EndpointAddress,
+    address: @|network|::EndpointAddress,
     output: @mutable |common|::SockAddrBuffer
 ) -> bool8
     reaches none
@@ -73,7 +73,7 @@ machine encode_posix_sockaddr(
 
 machine decode_posix_sockaddr(
     raw: @[u8; 28]
-) -> |net|::EndpointAddress
+) -> |network|::EndpointAddress
     reaches none
 {
     let family: i32 = match |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte() {
@@ -84,7 +84,7 @@ machine decode_posix_sockaddr(
 }
 
 machine posix_family_domain(
-    family: |net|::AddressFamily
+    family: |network|::AddressFamily
 ) -> i32
     reaches none
 {
@@ -93,51 +93,51 @@ machine posix_family_domain(
 
 machine resolved_bound_address(
     descriptor: i32,
-    fallback: |net|::EndpointAddress
-) -> |net|::EndpointAddress
+    fallback: |network|::EndpointAddress
+) -> |network|::EndpointAddress
     requires descriptor >= 0
     reaches none
 {
     mutable bound_raw: [u8; 28];
     let status: i32 = |raw_net|::PosixNetworkHost::getsockname_raw(descriptor, @mutable bound_raw[..]);
-    let decoded: |net|::EndpointAddress = decode_posix_sockaddr(@bound_raw);
-    let actual: |net|::EndpointAddress = match status == 0 && |net|::endpoint_is_specified(@decoded) {
+    let decoded: |network|::EndpointAddress = decode_posix_sockaddr(@bound_raw);
+    let actual: |network|::EndpointAddress = match status == 0 && |network|::endpoint_is_specified(@decoded) {
         true -> decoded,
         false -> fallback
     };
     actual
 }
 
-public NetworkPosixProvider satisfies |net|::NetworkService {
+public NetworkPosixProvider satisfies |network|::NetworkService {
     machine resolve_name(
         hostname: @[u8],
         port: u16,
-        family: |net|::AddressFamily
-    ) -> |net|::ResolveOutcome
+        family: |network|::AddressFamily
+    ) -> |network|::ResolveOutcome
         blocks?
         reaches |authority|::NetworkResolveName
     {
         let local_result: |common|::LocalResolveResult = |common|::resolve_local_literal(hostname, port, family);
-        let outcome: |net|::ResolveOutcome = match local_result.resolved {
+        let outcome: |network|::ResolveOutcome = match local_result.resolved {
             true -> local_result.outcome,
             false -> {
                 mutable output_address: [u8; 28];
                 let domain: i32 = match family {
-                    |net|::AddressFamily::Ipv4 -> |raw_net|::PosixNetworkTarget::af_inet(),
-                    |net|::AddressFamily::Ipv6 -> |raw_net|::PosixNetworkTarget::af_inet6(),
-                    |net|::AddressFamily::Unspecified -> 0
+                    |network|::AddressFamily::Ipv4 -> |raw_net|::PosixNetworkTarget::af_inet(),
+                    |network|::AddressFamily::Ipv6 -> |raw_net|::PosixNetworkTarget::af_inet6(),
+                    |network|::AddressFamily::Unspecified -> 0
                 };
                 let status: i32 = blocks? |raw_net|::PosixNetworkHost::getaddrinfo_raw(hostname, "", domain, @mutable output_address[..]);
                 match status == 0 {
                     true -> {
-                        mutable endpoint: |net|::EndpointAddress = decode_posix_sockaddr(@output_address);
+                        mutable endpoint: |network|::EndpointAddress = decode_posix_sockaddr(@output_address);
                         endpoint.port = port;
-                        match |net|::endpoint_is_specified(@endpoint) {
-                            true -> |net|::ResolveOutcome::Ok { address: endpoint },
-                            false -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::NameResolutionFailed }
+                        match |network|::endpoint_is_specified(@endpoint) {
+                            true -> |network|::ResolveOutcome::Ok { address: endpoint },
+                            false -> |network|::ResolveOutcome::Error { kind: |network|::NetworkErrorKind::NameResolutionFailed }
                         }
                     },
-                    false -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::NameResolutionFailed }
+                    false -> |network|::ResolveOutcome::Error { kind: |network|::NetworkErrorKind::NameResolutionFailed }
                 }
             }
         };
@@ -145,116 +145,117 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
     }
 
     machine connect_flow(
-        peer: |net|::EndpointAddress
-    ) -> |net|::FlowOutcome
+        peer: |network|::EndpointAddress
+    ) -> |network|::FlowOutcome
         blocks?
         reaches |authority|::NetworkInitiateContact
     {
         mutable address_buffer: |common|::SockAddrBuffer;
         let domain: i32 = posix_family_domain(peer.family);
-        let outcome: |net|::FlowOutcome = match domain >= 0 && encode_posix_sockaddr(@peer, @mutable address_buffer) && address_buffer.length <= 28 {
+        let outcome: |network|::FlowOutcome = match domain >= 0 && encode_posix_sockaddr(@peer, @mutable address_buffer) && address_buffer.length <= 28 {
             true -> blocks? open_and_connect(domain, @address_buffer.bytes[0..address_buffer.length], peer),
-            false -> |net|::FlowOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::FlowOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         };
         outcome
     }
 
     machine bind_listener(
-        local: |net|::EndpointAddress,
+        local: |network|::EndpointAddress,
         backlog: u32
-    ) -> |net|::ListenerOutcome
+    ) -> |network|::ListenerOutcome
         blocks?
         reaches |authority|::NetworkServe
     {
         mutable address_buffer: |common|::SockAddrBuffer;
         let domain: i32 = posix_family_domain(local.family);
-        let outcome: |net|::ListenerOutcome = match domain >= 0 && encode_posix_sockaddr(@local, @mutable address_buffer) && address_buffer.length <= 28 {
+        let outcome: |network|::ListenerOutcome = match domain >= 0 && encode_posix_sockaddr(@local, @mutable address_buffer) && address_buffer.length <= 28 {
             true -> open_and_bind(domain, @address_buffer.bytes[0..address_buffer.length], local, backlog),
-            false -> |net|::ListenerOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::ListenerOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         };
         outcome
     }
 
     machine accept_flow(
-        listener: @|net|::ListenerSocket
-    ) -> |net|::FlowOutcome
+        listener: @|network|::ListenerSocket
+    ) -> |network|::FlowOutcome
         blocks?
         reaches |authority|::NetworkServe
     {
         let listener_fd: i32 = decode_fd(@listener.socket);
-        let outcome: |net|::FlowOutcome = match listener_fd >= 0 {
+        let outcome: |network|::FlowOutcome = match listener_fd >= 0 {
             true -> {
                 mutable peer_raw: [u8; 28];
                 let client_fd: i32 = blocks? |raw_net|::PosixNetworkHost::accept_raw(listener_fd, @mutable peer_raw[..]);
                 match client_fd >= 0 {
-                    true -> |net|::FlowOutcome::Ok {
-                            flow: |net|::ConnectedFlow {
+                    true ->
+                        |network|::FlowOutcome::Ok {
+                            flow: |network|::ConnectedFlow {
                                 socket: fd_to_handle(client_fd),
                                 peer: decode_posix_sockaddr(@peer_raw)
                             }
                         },
-                    false -> |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(client_fd) }
+                    false -> |network|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(client_fd) }
                 }
             },
-            false -> |net|::FlowOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+            false -> |network|::FlowOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
         };
         outcome
     }
 
     machine send_flow(
-        flow: @|net|::ConnectedFlow,
+        flow: @|network|::ConnectedFlow,
         bytes: @[u8]
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::NetworkSend
     {
         let descriptor: i32 = decode_fd(@flow.socket);
-        let outcome: |net|::TransferOutcome = match descriptor >= 0 {
+        let outcome: |network|::TransferOutcome = match descriptor >= 0 {
             true -> {
                 let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
                 let sent_count: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(descriptor, bytes, flags);
                 match sent_count >= 0 {
-                    true -> |net|::TransferOutcome::Ok { count: sent_count as u64 },
-                    false -> |net|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
+                    true -> |network|::TransferOutcome::Ok { count: sent_count as u64 },
+                    false -> |network|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
                 }
             },
-            false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+            false -> |network|::TransferOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
         };
         outcome
     }
 
     machine receive_flow(
-        flow: @|net|::ConnectedFlow,
+        flow: @|network|::ConnectedFlow,
         buffer: @mutable [u8],
         count: u64
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::NetworkReceive
     {
         let descriptor: i32 = decode_fd(@flow.socket);
-        let outcome: |net|::TransferOutcome = match descriptor >= 0 {
+        let outcome: |network|::TransferOutcome = match descriptor >= 0 {
             true -> {
                 let requested: u64 = |common|::clamp_u64(count, buffer.length);
                 let received_count: i64 = blocks? |raw_net|::PosixNetworkHost::recv_raw(descriptor, @mutable buffer[0..requested], requested, 0);
                 match received_count >= 0 {
-                    true -> |net|::TransferOutcome::Ok { count: received_count as u64 },
-                    false -> |net|::TransferOutcome::Error { kind: errno_from_i64(received_count) }
+                    true -> |network|::TransferOutcome::Ok { count: received_count as u64 },
+                    false -> |network|::TransferOutcome::Error { kind: errno_from_i64(received_count) }
                 }
             },
-            false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+            false -> |network|::TransferOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
         };
         outcome
     }
 
     machine bind_datagram(
-        local: |net|::EndpointAddress
-    ) -> |net|::DatagramSocketOutcome
+        local: |network|::EndpointAddress
+    ) -> |network|::DatagramSocketOutcome
         blocks?
         reaches |authority|::Network
     {
         mutable address_buffer: |common|::SockAddrBuffer;
         let domain: i32 = posix_family_domain(local.family);
-        let outcome: |net|::DatagramSocketOutcome = match domain >= 0 && encode_posix_sockaddr(@local, @mutable address_buffer) && address_buffer.length <= 28 {
+        let outcome: |network|::DatagramSocketOutcome = match domain >= 0 && encode_posix_sockaddr(@local, @mutable address_buffer) && address_buffer.length <= 28 {
             true -> {
                 let socket_type: i32 = |raw_net|::PosixNetworkTarget::sock_dgram() | |raw_net|::PosixNetworkTarget::sock_cloexec();
                 let descriptor: i32 = |raw_net|::PosixNetworkHost::socket_open(domain, socket_type, 0);
@@ -263,9 +264,9 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                         let bind_status: i32 = |raw_net|::PosixNetworkHost::bind_raw(descriptor, @address_buffer.bytes[0..address_buffer.length]);
                         match bind_status == 0 {
                             true -> {
-                                mutable empty_peer: |net|::EndpointAddress;
-                                |net|::DatagramSocketOutcome::Ok {
-                                    socket: |net|::DatagramSocket {
+                                mutable empty_peer: |network|::EndpointAddress;
+                                |network|::DatagramSocketOutcome::Ok {
+                                    socket: |network|::DatagramSocket {
                                         socket: fd_to_handle(descriptor),
                                         local: resolved_bound_address(descriptor, local),
                                         connected: false,
@@ -275,35 +276,35 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                             },
                             false -> {
                                 _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                                |net|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(bind_status) }
+                                |network|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(bind_status) }
                             }
                         }
                     },
-                    false -> |net|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
+                    false -> |network|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
                 }
             },
-            false -> |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::DatagramSocketOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         };
         outcome
     }
 
     machine connect_datagram(
-        socket: |net|::DatagramSocket,
-        peer: |net|::EndpointAddress
-    ) -> |net|::DatagramSocketOutcome
+        socket: |network|::DatagramSocket,
+        peer: |network|::EndpointAddress
+    ) -> |network|::DatagramSocketOutcome
         blocks?
         reaches |authority|::NetworkInitiateContact
     {
         mutable address_buffer: |common|::SockAddrBuffer;
         let descriptor: i32 = decode_fd(@socket.socket);
         let encoded: bool8 = encode_posix_sockaddr(@peer, @mutable address_buffer);
-        let outcome: |net|::DatagramSocketOutcome = match descriptor >= 0 && encoded && address_buffer.length <= 28 {
+        let outcome: |network|::DatagramSocketOutcome = match descriptor >= 0 && encoded && address_buffer.length <= 28 {
             true -> {
                 let connect_status: i32 = blocks? |raw_net|::PosixNetworkHost::connect_raw(descriptor, @address_buffer.bytes[0..address_buffer.length]);
                 match connect_status == 0 {
                     true ->
-                        |net|::DatagramSocketOutcome::Ok {
-                            socket: |net|::DatagramSocket {
+                        |network|::DatagramSocketOutcome::Ok {
+                            socket: |network|::DatagramSocket {
                                 socket: socket.socket,
                                 local: socket.local,
                                 connected: true,
@@ -312,7 +313,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                         },
                     false -> {
                         _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                        |net|::DatagramSocketOutcome::Error {
+                        |network|::DatagramSocketOutcome::Error {
                             kind: |raw_net|::PosixNetworkTarget::error_kind(connect_status)
                         }
                     }
@@ -322,36 +323,36 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 match descriptor >= 0 {
                     true -> {
                         _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                        |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+                        |network|::DatagramSocketOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
                     },
-                    false -> |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+                    false -> |network|::DatagramSocketOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
                 }
         };
         outcome
     }
 
     machine send_datagram(
-        socket: @|net|::DatagramSocket,
+        socket: @|network|::DatagramSocket,
         bytes: @[u8]
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::NetworkSend
     {
         let descriptor: i32 = decode_fd(@socket.socket);
-        let outcome: |net|::TransferOutcome = match descriptor >= 0 && socket.connected {
+        let outcome: |network|::TransferOutcome = match descriptor >= 0 && socket.connected {
             true -> {
                 let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
                 let sent_count: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(descriptor, bytes, flags);
                 match sent_count >= 0 && (sent_count as u64) == bytes.length {
-                    true -> |net|::TransferOutcome::Ok { count: sent_count as u64 },
-                    false -> |net|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
+                    true -> |network|::TransferOutcome::Ok { count: sent_count as u64 },
+                    false -> |network|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
                 }
             },
             false ->
-                |net|::TransferOutcome::Error {
+                |network|::TransferOutcome::Error {
                     kind: match descriptor < 0 {
-                        true -> |net|::NetworkErrorKind::Closed,
-                        false -> |net|::NetworkErrorKind::InvalidInput
+                        true -> |network|::NetworkErrorKind::Closed,
+                        false -> |network|::NetworkErrorKind::InvalidInput
                     }
                 }
         };
@@ -359,39 +360,39 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
     }
 
     machine send_datagram_to(
-        socket: @|net|::DatagramSocket,
-        peer: |net|::EndpointAddress,
+        socket: @|network|::DatagramSocket,
+        peer: |network|::EndpointAddress,
         bytes: @[u8]
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
     {
         mutable address_buffer: |common|::SockAddrBuffer;
         let descriptor: i32 = decode_fd(@socket.socket);
-        let outcome: |net|::TransferOutcome = match descriptor >= 0 && encode_posix_sockaddr(@peer, @mutable address_buffer) && address_buffer.length <= 28 {
+        let outcome: |network|::TransferOutcome = match descriptor >= 0 && encode_posix_sockaddr(@peer, @mutable address_buffer) && address_buffer.length <= 28 {
             true -> {
                 let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
                 let sent_count: i64 = blocks? |raw_net|::PosixNetworkHost::sendto_raw(descriptor, bytes, flags, @address_buffer.bytes[0..address_buffer.length]);
                 match sent_count >= 0 {
-                    true -> |net|::TransferOutcome::Ok { count: sent_count as u64 },
-                    false -> |net|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
+                    true -> |network|::TransferOutcome::Ok { count: sent_count as u64 },
+                    false -> |network|::TransferOutcome::Error { kind: errno_from_i64(sent_count) }
                 }
             },
-            false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::TransferOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         };
         outcome
     }
 
     machine receive_datagram(
-        socket: @|net|::DatagramSocket,
+        socket: @|network|::DatagramSocket,
         buffer: @mutable [u8],
         count: u64
-    ) -> |net|::DatagramReceiveOutcome
+    ) -> |network|::DatagramReceiveOutcome
         blocks?
         reaches |authority|::NetworkReceive
     {
         let descriptor: i32 = decode_fd(@socket.socket);
-        let outcome: |net|::DatagramReceiveOutcome = match descriptor >= 0 {
+        let outcome: |network|::DatagramReceiveOutcome = match descriptor >= 0 {
             true -> {
                 let requested: u64 = |common|::clamp_u64(count, buffer.length);
                 mutable source_raw: [u8; 28];
@@ -403,21 +404,21 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                     @mutable source_raw[..]
                 );
                 match received_count >= 0 {
-                    true -> |net|::DatagramReceiveOutcome::Ok {
+                    true -> |network|::DatagramReceiveOutcome::Ok {
                             count: received_count as u64,
                             peer: decode_posix_sockaddr(@source_raw)
                         },
-                    false -> |net|::DatagramReceiveOutcome::Error { kind: errno_from_i64(received_count) }
+                    false -> |network|::DatagramReceiveOutcome::Error { kind: errno_from_i64(received_count) }
                 }
             },
-            false -> |net|::DatagramReceiveOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+            false -> |network|::DatagramReceiveOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
         };
         outcome
     }
 
     machine close_flow(
-        flow: |net|::ConnectedFlow
-    ) -> |net|::NetworkUnitOutcome
+        flow: |network|::ConnectedFlow
+    ) -> |network|::NetworkUnitOutcome
         reaches none
         blocks?
     {
@@ -425,8 +426,8 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
     }
 
     machine close_listener(
-        listener: |net|::ListenerSocket
-    ) -> |net|::NetworkUnitOutcome
+        listener: |network|::ListenerSocket
+    ) -> |network|::NetworkUnitOutcome
         reaches none
         blocks?
     {
@@ -434,8 +435,8 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
     }
 
     machine close_datagram(
-        socket: |net|::DatagramSocket
-    ) -> |net|::NetworkUnitOutcome
+        socket: |network|::DatagramSocket
+    ) -> |network|::NetworkUnitOutcome
         reaches none
         blocks?
     {
@@ -444,20 +445,20 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
 }
 
 machine close_socket_handle(
-    handle: @|net|::SocketHandle
-) -> |net|::NetworkUnitOutcome
+    handle: @|network|::SocketHandle
+) -> |network|::NetworkUnitOutcome
     reaches none
 {
     let descriptor: i32 = decode_fd(handle);
-    let outcome: |net|::NetworkUnitOutcome = match descriptor >= 0 {
+    let outcome: |network|::NetworkUnitOutcome = match descriptor >= 0 {
         true -> {
             let status: i32 = |raw_net|::PosixNetworkHost::close_raw(descriptor);
             match status == 0 {
-                true -> |net|::NetworkUnitOutcome::Ok,
-                false -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(status) }
+                true -> |network|::NetworkUnitOutcome::Ok,
+                false -> |network|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(status) }
             }
         },
-        false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+        false -> |network|::NetworkUnitOutcome::Error { kind: |network|::NetworkErrorKind::Closed }
     };
     outcome
 }
@@ -465,27 +466,27 @@ machine close_socket_handle(
 machine open_and_connect(
     domain: i32,
     address_bytes: @[u8],
-    peer: |net|::EndpointAddress
-) -> |net|::FlowOutcome
+    peer: |network|::EndpointAddress
+) -> |network|::FlowOutcome
     blocks?
     reaches |authority|::NetworkInitiateContact
 {
     let socket_type: i32 = |raw_net|::PosixNetworkTarget::sock_stream() | |raw_net|::PosixNetworkTarget::sock_cloexec();
     let descriptor: i32 = |raw_net|::PosixNetworkHost::socket_open(domain, socket_type, 0);
-    let outcome: |net|::FlowOutcome = match descriptor >= 0 {
+    let outcome: |network|::FlowOutcome = match descriptor >= 0 {
         true -> {
             let status: i32 = blocks? |raw_net|::PosixNetworkHost::connect_raw(descriptor, address_bytes);
             match status == 0 {
-                true -> |net|::FlowOutcome::Ok {
-                        flow: |net|::ConnectedFlow { socket: fd_to_handle(descriptor), peer: peer }
+                true -> |network|::FlowOutcome::Ok {
+                        flow: |network|::ConnectedFlow { socket: fd_to_handle(descriptor), peer: peer }
                     },
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                    |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(status) }
+                    |network|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(status) }
                 }
             }
         },
-        false -> |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
+        false -> |network|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
     };
     outcome
 }
@@ -493,16 +494,16 @@ machine open_and_connect(
 machine open_and_bind(
     domain: i32,
     address_bytes: @[u8],
-    local: |net|::EndpointAddress,
+    local: |network|::EndpointAddress,
     backlog: u32
-) -> |net|::ListenerOutcome
+) -> |network|::ListenerOutcome
     reaches |authority|::NetworkServe
 {
     let socket_type: i32 = |raw_net|::PosixNetworkTarget::sock_stream() | |raw_net|::PosixNetworkTarget::sock_cloexec();
     let descriptor: i32 = |raw_net|::PosixNetworkHost::socket_open(domain, socket_type, 0);
-    let outcome: |net|::ListenerOutcome = match descriptor >= 0 {
+    let outcome: |network|::ListenerOutcome = match descriptor >= 0 {
         true -> {
-            match |net|::endpoint_is_specified(@local) {
+            match |network|::endpoint_is_specified(@local) {
                 true -> {
                     _ = |raw_net|::PosixNetworkHost::setsockopt_reuseaddr(descriptor);
                 },
@@ -514,15 +515,15 @@ machine open_and_bind(
                     let listen_status: i32 = |raw_net|::PosixNetworkHost::listen_raw(descriptor, |common|::effective_backlog(backlog, 65535));
                     match listen_status == 0 {
                         true ->
-                            |net|::ListenerOutcome::Ok {
-                                listener: |net|::ListenerSocket {
+                            |network|::ListenerOutcome::Ok {
+                                listener: |network|::ListenerSocket {
                                     socket: fd_to_handle(descriptor),
                                     local: resolved_bound_address(descriptor, local)
                                 }
                             },
                         false -> {
                             _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                            |net|::ListenerOutcome::Error {
+                            |network|::ListenerOutcome::Error {
                                 kind: |raw_net|::PosixNetworkTarget::error_kind(listen_status)
                             }
                         }
@@ -530,11 +531,11 @@ machine open_and_bind(
                 },
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(descriptor);
-                    |net|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(bind_status) }
+                    |network|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(bind_status) }
                 }
             }
         },
-        false -> |net|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
+        false -> |network|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
     };
     outcome
 }
@@ -542,39 +543,39 @@ machine open_and_bind(
 LocalProvider satisfies |streams|::LocalStreams {
     machine connect(
         path: @[u8] in |paths|::Path
-    ) -> |net|::FlowOutcome
+    ) -> |network|::FlowOutcome
         blocks?
         reaches |authority|::NetworkInitiateContact + |files|::FilesystemMetadataQuery
     {
         mutable address_bytes: [u8; 110];
         let byte_count: u64 = |streams|::encode(path as - |paths|::Path, |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte(), @mutable address_bytes);
-        mutable endpoint: |net|::EndpointAddress;
+        mutable endpoint: |network|::EndpointAddress;
         transition byte_count > 0 && byte_count <= 110 {
             true -> blocks? open_and_connect(1, @address_bytes[0..byte_count], endpoint),
-            false -> |net|::FlowOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::FlowOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         }
     }
 
     machine listen(
         path: @[u8] in |paths|::Path,
         backlog: u32
-    ) -> |net|::ListenerOutcome
+    ) -> |network|::ListenerOutcome
         blocks?
         reaches |authority|::NetworkServe + |files|::FilesystemNamespaceMutation
     {
         mutable address_bytes: [u8; 110];
         let byte_count: u64 = |streams|::encode(path as - |paths|::Path, |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte(), @mutable address_bytes);
-        mutable endpoint: |net|::EndpointAddress;
+        mutable endpoint: |network|::EndpointAddress;
         transition byte_count > 0 && byte_count <= 110 {
             true -> open_and_bind(1, @address_bytes[0..byte_count], endpoint, backlog),
-            false -> |net|::ListenerOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |network|::ListenerOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         }
     }
 }
 
 public TcpProvider satisfies |poll|::Tcp {
     machine start(
-        peer: |net|::EndpointAddress
+        peer: |network|::EndpointAddress
     ) -> |poll|::Connect
         blocks?
         reaches |authority|::NetworkInitiateContact + |authority|::Network
@@ -587,12 +588,14 @@ public TcpProvider satisfies |poll|::Tcp {
                 let descriptor: i32 = |raw_net|::PosixNetworkHost::socket_open(domain, socket_type, 0);
                 match descriptor >= 0 {
                     true -> {
-                        mutable socket: |net|::SocketHandle = fd_to_handle(descriptor);
+                        mutable socket: |network|::SocketHandle = fd_to_handle(descriptor);
                         match |poll|::Readiness::set_nonblocking(@mutable socket, true) {
                             true -> {
                                 let status: i32 = blocks? |raw_net|::PosixNetworkHost::connect_raw(descriptor, @address_buffer.bytes[0..address_buffer.length]);
                                 match status == 0 {
-                                    true -> |poll|::Connect::Connected { flow: |net|::ConnectedFlow { socket: socket, peer: peer } },
+                                    true -> |poll|::Connect::Connected {
+                                            flow: |network|::ConnectedFlow { socket: socket, peer: peer }
+                                        },
                                     false ->
                                         match |poll|::PollHost::in_progress(status) {
                                             true -> |poll|::Connect::PendingConnection { attempt: |poll|::Pending { socket: socket, peer: peer } },
@@ -605,21 +608,21 @@ public TcpProvider satisfies |poll|::Tcp {
                             },
                             false -> {
                                 _ = close_socket_handle(@socket);
-                                |poll|::Connect::Error { kind: |net|::NetworkErrorKind::Other }
+                                |poll|::Connect::Error { kind: |network|::NetworkErrorKind::Other }
                             }
                         }
                     },
                     false -> |poll|::Connect::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(descriptor) }
                 }
             },
-            false -> |poll|::Connect::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+            false -> |poll|::Connect::Error { kind: |network|::NetworkErrorKind::InvalidInput }
         };
         outcome
     }
 
     machine cancel(
         attempt: |poll|::Pending
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         blocks?
         reaches none
     {

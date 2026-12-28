@@ -36,9 +36,9 @@ impl MachineKnowledge {
         if body.is_empty() {
             self.body = Some(empty_knowledge_body());
         } else {
-            let len = body.len();
+            let body_row_count = body.len();
             let cap = body.capacity();
-            if cap >= 16 && cap > len + len / 8 {
+            if cap >= 16 && cap > body_row_count + body_row_count / 8 {
                 body.shrink_to_fit();
             }
             self.body = Some(Arc::new(body));

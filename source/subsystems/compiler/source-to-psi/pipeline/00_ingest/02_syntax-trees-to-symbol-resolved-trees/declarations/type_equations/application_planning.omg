@@ -163,14 +163,14 @@ machine check_carrier_step(
             match kind == RAW_PARAM_CONST {
                 false -> check_carrier_step(param_kinds, args, limit, index + 1u64),
                 true -> {
-                    let arg: BinderCarrierArg = args[index];
-                    match arg.is_binder {
+                    let argument_value: BinderCarrierArg = args[index];
+                    match argument_value.is_binder {
                         false -> check_carrier_step(param_kinds, args, limit, index + 1u64),
                         true ->
-                            match arg.binder_is_type || arg.binder_carrier_id == NO_CARRIER_ID {
+                            match argument_value.binder_is_type || argument_value.binder_carrier_id == NO_CARRIER_ID {
                                 true -> CARRIER_KIND_MIX,
                                 false ->
-                                    match arg.selected_carrier_id == NO_CARRIER_ID || arg.selected_carrier_id != arg.binder_carrier_id {
+                                    match argument_value.selected_carrier_id == NO_CARRIER_ID || argument_value.selected_carrier_id != argument_value.binder_carrier_id {
                                         true -> CARRIER_MISMATCH,
                                         false -> check_carrier_step(param_kinds, args, limit, index + 1u64)
                                     }

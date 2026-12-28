@@ -34,17 +34,17 @@ impl ConstState {
     }
 
     #[inline]
-    fn set(&mut self, reg: usize, value: u64) {
-        if reg < 31 {
-            self.known_mask |= 1u32 << reg;
-            self.values[reg] = value;
+    fn set(&mut self, register: usize, value: u64) {
+        if register < 31 {
+            self.known_mask |= 1u32 << register;
+            self.values[register] = value;
         }
     }
 
     #[inline]
-    fn get(&self, reg: usize) -> Option<u64> {
-        if reg < 31 && (self.known_mask & (1u32 << reg)) != 0 {
-            Some(self.values[reg])
+    fn get(&self, register: usize) -> Option<u64> {
+        if register < 31 && (self.known_mask & (1u32 << register)) != 0 {
+            Some(self.values[register])
         } else {
             None
         }

@@ -9,8 +9,8 @@
 // authored-layout identities, and target record storage validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/layout/src/lib.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/plans/callback_materializations.omg;
 
 public const LAYOUT_OK: u8 = 0u8;
 public const LAYOUT_ERR_NO_LAYOUT_FACTS: u8 = 1u8;
@@ -26,7 +26,7 @@ public data TypeLayout [copy] {
 public data LayoutTarget [copy] {
     ok: bool8;
     error: u8;
-    native: |tp|::NativeTarget;
+    native: |target_profile|::NativeTarget;
     has_profile: bool8;
     profile: u8;
 }
@@ -57,7 +57,7 @@ public machine type_layout_default(
 }
 
 public machine pointer_layout(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> TypeLayout {
     TypeLayout {
         size: target.pointer_size,
@@ -66,7 +66,7 @@ public machine pointer_layout(
 }
 
 public machine fat_descriptor_layout(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> TypeLayout {
     let pointer: u64 = target.pointer_size;
     let byte_size: u64 = match pointer <= 9223372036854775807u64 {
@@ -79,7 +79,7 @@ public machine fat_descriptor_layout(
 }
 
 public machine layout_target_from_native(
-    native: |tp|::NativeTarget
+    native: |target_profile|::NativeTarget
 ) -> LayoutTarget {
     LayoutTarget {
         ok: true,
@@ -93,7 +93,7 @@ public machine layout_target_from_native(
 public machine profile_has_layout_facts(
     profile: u8
 ) -> bool8 {
-    |tp|::profile_layout_target_facts(profile).valid
+    |target_profile|::profile_layout_target_facts(profile).valid
 }
 
 public machine layout_target_for_profile(
@@ -101,19 +101,20 @@ public machine layout_target_for_profile(
 ) -> LayoutTarget {
     let outcome: LayoutTarget = match profile_has_layout_facts(profile) {
         true -> {
-            match |tp|::profile_has_native_realization(profile) {
+            match |target_profile|::profile_has_native_realization(profile) {
                 true ->
                     LayoutTarget {
                         ok: true,
                         error: LAYOUT_OK,
-                        native: |tp|::profile_native_target(profile, |tp|::target_linux_x64()),
+                        native: |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64()),
                         has_profile: true,
                         profile: profile
                     },
-                false -> LayoutTarget {
+                false ->
+                    LayoutTarget {
                         ok: false,
                         error: LAYOUT_ERR_NO_NATIVE_REALIZATION,
-                        native: |tp|::target_linux_x64(),
+                        native: |target_profile|::target_linux_x64(),
                         has_profile: false,
                         profile: 0u8
                     }
@@ -122,7 +123,7 @@ public machine layout_target_for_profile(
         false -> LayoutTarget {
                 ok: false,
                 error: LAYOUT_ERR_NO_LAYOUT_FACTS,
-                native: |tp|::target_linux_x64(),
+                native: |target_profile|::target_linux_x64(),
                 has_profile: false,
                 profile: 0u8
             }
@@ -137,9 +138,9 @@ public machine validate_target_realization_facts(
 ) -> u8 {
     let outcome: u8 = match profile_has_layout_facts(profile) {
         true -> {
-            let geometry: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
-            let expected_name: @[u8] = |tp|::profile_target_name(profile);
-            let name_ok: bool8 = |tp|::bytes_eq(realization_target, expected_name);
+            let geometry: |target_profile|::NativeTarget = |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64());
+            let expected_name: @[u8] = |target_profile|::profile_target_name(profile);
+            let name_ok: bool8 = |target_profile|::bytes_eq(realization_target, expected_name);
             match name_ok && realization.pointer_size == geometry.pointer_size && realization.pointer_alignment == geometry.pointer_alignment
                     && realization.little_endian {
                 true -> LAYOUT_OK,
@@ -170,21 +171,28 @@ public machine compute_terminal_layout_ids(
         false -> {
             match profile_has_layout_facts(profile) {
                 true -> {
-                    let check_err: u8 = match has_realization_facts {
+                    let check_error: u8 = match has_realization_facts {
                         true -> validate_target_realization_facts(profile, realization_target, realization),
                         false -> LAYOUT_OK
                     };
-                    match check_err == LAYOUT_OK {
+                    match check_error == LAYOUT_OK {
                         true -> {
-                            let geometry: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
-                            let data_layout: u64 = |cm|::callback_plan_laid_layout_id(
+                            let geometry: |target_profile|::NativeTarget = |target_profile|::profile_native_target(
+                                profile,
+                                |target_profile|::target_linux_x64()
+                            );
+                            let data_layout: u64 = |callback_materializations|::callback_plan_laid_layout_id(
                                 report_fingerprint,
                                 data_identity,
                                 policy_identity,
                                 geometry.pointer_size,
                                 geometry.pointer_alignment
                             );
-                            let slot_layout: u64 = |cm|::callback_layout_plan_id(report_fingerprint, geometry.pointer_size, geometry.pointer_alignment);
+                            let slot_layout: u64 = |callback_materializations|::callback_layout_plan_id(
+                                report_fingerprint,
+                                geometry.pointer_size,
+                                geometry.pointer_alignment
+                            );
                             TerminalLayoutIds {
                                 ok: true,
                                 error: LAYOUT_OK,
@@ -194,7 +202,7 @@ public machine compute_terminal_layout_ids(
                         },
                         false -> TerminalLayoutIds {
                                 ok: false,
-                                error: check_err,
+                                error: check_error,
                                 data_layout: 0u64,
                                 slot_layout: 0u64
                             }

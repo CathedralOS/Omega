@@ -3,7 +3,7 @@ use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {backend_isa_aarch64}/encoding/selected_form_encoding.omg as arm64_sfe;
 use {backend_isa_aarch64}/memory/byte_loops_and_ieee_float.omg as arm64_bytes;
-use {native_image}/imports_and_thunks.omg as thk;
+use {native_image}/imports_and_thunks.omg;
 use {native_machine_forms}/entry.omg as publication;
 use emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
@@ -23,18 +23,18 @@ machine encode_aarch64_instruction(
     trapping_table: @|bound_ir|::BoundTrappingTable,
     bf_trapping: @[|bound_ir|::TrappingInteger],
     text_store: @mutable [u8],
-    inst: @|bound_ir|::BoundInstructionEntry,
+    instruction: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
-    let operation: u8 = inst.opcode;
-    let destination: u8 = inst.destination_preg;
-    let lhs: u8 = inst.source_left_preg;
-    let rhs: u8 = inst.source_right_preg;
+    let operation: u8 = instruction.opcode;
+    let destination: u8 = instruction.destination_preg;
+    let left_operand: u8 = instruction.source_left_preg;
+    let right_operand: u8 = instruction.source_right_preg;
     let outcome: |text|::EncodeCursor = match {
         operation == |machine_forms|::OP_MOV_IMM64 -> {
             match destination > 30u8 {
@@ -45,8 +45,8 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let next_len: u64 = |arm64_integer|::encode_aarch64_mov_imm64(destination, inst.immediate_value, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let next_length: u64 = |arm64_integer|::encode_aarch64_mov_imm64(destination, instruction.immediate_value, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -58,7 +58,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -66,7 +66,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_ZERO -> {
-            match lhs > 30u8 {
+            match left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -74,9 +74,9 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((lhs as u32) << 5u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((left_operand as u32) << 5u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -88,7 +88,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -96,7 +96,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RI -> {
-            match lhs > 30u8 {
+            match left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -104,33 +104,33 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let next_len: u64 = match imm_val <= 4095u64 {
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let next_length: u64 = match immediate_value <= 4095u64 {
                         true -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((immediate_value as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         false -> {
-                            let neg_imm: u64 = 0u64 -% imm_val;
+                            let neg_immediate: u64 = 0u64 -% immediate_value;
                             match {
-                                (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64 -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                (immediate_value & 4095u64) == 0u64 && (immediate_value >> 12u64) <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((immediate_value >> 12u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32);
                                     |text|::append_u32_le_text(word, cursor.text_len, text_store)
                                 },
-                                neg_imm > 0u64 && neg_imm <= 4095u64 -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | ((neg_imm as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                neg_immediate > 0u64 && neg_immediate <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | ((neg_immediate as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32);
                                     |text|::append_u32_le_text(word, cursor.text_len, text_store)
                                 },
-                                neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64 -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((neg_imm >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                neg_immediate > 0u64 && (neg_immediate & 4095u64) == 0u64 && (neg_immediate >> 12u64) <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((neg_immediate >> 12u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32);
                                     |text|::append_u32_le_text(word, cursor.text_len, text_store)
                                 },
                                 _ -> {
-                                    let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
+                                    let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, immediate_value, cursor.text_len, text_store);
                                     match after_mov > |text|::REL32_SPAN {
                                         true -> after_mov,
                                         false -> {
-                                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_REG | (16u32 << 16u32) | ((lhs as u32) << 5u32);
+                                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_REG | (16u32 << 16u32) | ((left_operand as u32) << 5u32);
                                             |text|::append_u32_le_text(word, after_mov, text_store)
                                         }
                                     }
@@ -138,7 +138,7 @@ machine encode_aarch64_instruction(
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -150,7 +150,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -158,7 +158,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI || operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI -> {
-            match destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -166,29 +166,29 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let neg_imm: u64 = 0u64 -% imm_val;
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let neg_immediate: u64 = 0u64 -% immediate_value;
                     let is_add_sub: bool8 = operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI;
-                    let is_and_op: bool8 = operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK;
-                    let is_zero_identity: bool8 = (imm_val == 0u64 && (is_add_sub || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI))
-                        || (is_and_op && imm_val == 18446744073709551615u64);
-                    let is_and_zero: bool8 = is_and_op && imm_val == 0u64;
-                    let is_or_all_ones: bool8 = operation == |machine_forms|::OP_OR_RI && imm_val == 18446744073709551615u64;
-                    let is_bitwise_not: bool8 = operation == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
-                    let can_imm12: bool8 = is_add_sub && imm_val <= 4095u64;
-                    let can_imm12_sh: bool8 = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
-                    let can_neg_imm12: bool8 = is_add_sub && neg_imm > 0u64 && neg_imm <= 4095u64;
-                    let can_neg_imm12_sh: bool8 = is_add_sub && neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
-                    let can_split24: bool8 = is_add_sub && imm_val <= 16777215u64;
-                    let can_neg_split24: bool8 = is_add_sub && neg_imm > 0u64 && neg_imm <= 16777215u64;
+                    let is_and_operation: bool8 = operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK;
+                    let is_zero_identity: bool8 = (immediate_value == 0u64 && (is_add_sub || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI))
+                        || (is_and_operation && immediate_value == 18446744073709551615u64);
+                    let is_and_zero: bool8 = is_and_operation && immediate_value == 0u64;
+                    let is_or_all_ones: bool8 = operation == |machine_forms|::OP_OR_RI && immediate_value == 18446744073709551615u64;
+                    let is_bitwise_not: bool8 = operation == |machine_forms|::OP_XOR_RI && immediate_value == 18446744073709551615u64;
+                    let can_imm12: bool8 = is_add_sub && immediate_value <= 4095u64;
+                    let can_imm12_sh: bool8 = is_add_sub && (immediate_value & 4095u64) == 0u64 && (immediate_value >> 12u64) <= 4095u64;
+                    let can_neg_imm12: bool8 = is_add_sub && neg_immediate > 0u64 && neg_immediate <= 4095u64;
+                    let can_neg_imm12_sh: bool8 = is_add_sub && neg_immediate > 0u64 && (neg_immediate & 4095u64) == 0u64 && (neg_immediate >> 12u64) <= 4095u64;
+                    let can_split24: bool8 = is_add_sub && immediate_value <= 16777215u64;
+                    let can_neg_split24: bool8 = is_add_sub && neg_immediate > 0u64 && neg_immediate <= 16777215u64;
                     let log_enc: |a64_imm|::OptionalU32 = match !is_add_sub && !is_bitwise_not && !is_zero_identity && !is_and_zero && !is_or_all_ones {
-                        true -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val),
+                        true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate_value),
                         false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                     };
-                    let next_len: u64 = match {
-                        is_zero_identity && destination == lhs -> cursor.text_len,
+                    let next_length: u64 = match {
+                        is_zero_identity && destination == left_operand -> cursor.text_len,
                         is_zero_identity -> {
-                            let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                            let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(mov_word, cursor.text_len, text_store)
                         },
                         is_and_zero -> {
@@ -202,69 +202,69 @@ machine encode_aarch64_instruction(
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         is_bitwise_not -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_ORN_X_ZR | ((lhs as u32) <<% 16u32) | (destination as u32);
+                            let word: u32 = |opcodes|::ARM64_OPC_ORN_X_ZR | ((left_operand as u32) <<% 16u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         can_imm12 -> {
-                            let base_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let base_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_ADD_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_SUB_X_IMM
                             };
-                            let word: u32 = base_opc | (((imm_val & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let word: u32 = base_opcode | (((immediate_value & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         can_imm12_sh -> {
-                            let base_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let base_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_ADD_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_SUB_X_IMM
                             };
-                            let word: u32 = base_opc | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((imm_val >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let word: u32 = base_opcode | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((immediate_value >> 12u64) & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         can_neg_imm12 -> {
-                            let flipped_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let flipped_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_SUB_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_ADD_X_IMM
                             };
-                            let word: u32 = flipped_opc | (((neg_imm & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let word: u32 = flipped_opcode | (((neg_immediate & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         can_neg_imm12_sh -> {
-                            let flipped_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let flipped_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_SUB_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_ADD_X_IMM
                             };
-                            let word: u32 = flipped_opc | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((neg_imm >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let word: u32 = flipped_opcode | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((neg_immediate >> 12u64) & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         can_split24 -> {
                             // 2-instruction 24-bit split `ADD/SUB Xd, Xn, #hi12, LSL #12; ADD/SUB Xd, Xd, #lo12` (8B vs 12B, preserves X16).
-                            let base_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let base_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_ADD_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_SUB_X_IMM
                             };
-                            let hi_word: u32 = base_opc | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((imm_val >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let hi_word: u32 = base_opcode | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((immediate_value >> 12u64) & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             let after_hi: u64 = |text|::append_u32_le_text(hi_word, cursor.text_len, text_store);
                             match after_hi > |text|::REL32_SPAN {
                                 true -> after_hi,
                                 false -> {
-                                    let lo_word: u32 = base_opc | (((imm_val & 4095u64) as u32) <<% 10u32) | ((destination as u32) <<% 5u32) | (destination as u32);
+                                    let lo_word: u32 = base_opcode | (((immediate_value & 4095u64) as u32) <<% 10u32) | ((destination as u32) <<% 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(lo_word, after_hi, text_store)
                                 }
                             }
                         },
                         can_neg_split24 -> {
                             // 2-instruction negated 24-bit split `SUB/ADD Xd, Xn, #hi12, LSL #12; SUB/ADD Xd, Xd, #lo12` (8B vs 12B, preserves X16).
-                            let flipped_opc: u32 = match operation == |machine_forms|::OP_ADD_RI {
+                            let flipped_opcode: u32 = match operation == |machine_forms|::OP_ADD_RI {
                                 true -> |opcodes|::ARM64_OPC_SUB_X_IMM,
                                 false -> |opcodes|::ARM64_OPC_ADD_X_IMM
                             };
-                            let hi_word: u32 = flipped_opc | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((neg_imm >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let hi_word: u32 = flipped_opcode | |opcodes|::ARM64_IMM12_SHIFT_12 | ((((neg_immediate >> 12u64) & 4095u64) as u32) <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             let after_hi: u64 = |text|::append_u32_le_text(hi_word, cursor.text_len, text_store);
                             match after_hi > |text|::REL32_SPAN {
                                 true -> after_hi,
                                 false -> {
-                                    let lo_word: u32 = flipped_opc | (((neg_imm & 4095u64) as u32) <<% 10u32) | ((destination as u32) <<% 5u32) | (destination as u32);
+                                    let lo_word: u32 = flipped_opcode | (((neg_immediate & 4095u64) as u32) <<% 10u32) | ((destination as u32) <<% 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(lo_word, after_hi, text_store)
                                 }
                             }
@@ -276,11 +276,11 @@ machine encode_aarch64_instruction(
                                 |machine_forms|::OP_OR_RI -> |opcodes|::ARM64_OPC_ORR_X_IMM,
                                 _ -> |opcodes|::ARM64_OPC_EOR_X_IMM
                             };
-                            let word: u32 = log_base | (log_enc.value <<% 10u32) | ((lhs as u32) <<% 5u32) | (destination as u32);
+                            let word: u32 = log_base | (log_enc.value <<% 10u32) | ((left_operand as u32) <<% 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
+                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, immediate_value, cursor.text_len, text_store);
                             match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
                                 false -> {
@@ -292,13 +292,13 @@ machine encode_aarch64_instruction(
                                         |machine_forms|::OP_OR_RI -> |opcodes|::ARM64_OPC_ORR_X,
                                         _ -> |opcodes|::ARM64_OPC_EOR_X
                                     };
-                                    let word: u32 = rr_base | (16u32 << 16u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                                    let word: u32 = rr_base | (16u32 << 16u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(word, after_mov, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -310,7 +310,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -318,7 +318,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR || operation == |machine_forms|::OP_MNEG || operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR -> {
-            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -327,7 +327,7 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let is_arith: bool8 = operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR;
-                    match is_arith && inst.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
+                    match is_arith && instruction.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -336,12 +336,14 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let is_self_zero: bool8 = lhs == rhs && !inst.writes_flags && (operation == |machine_forms|::OP_XOR_RR || operation == |machine_forms|::OP_SUB_RR);
-                            let is_self_copy: bool8 = lhs == rhs && !inst.writes_flags && (operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR);
-                            let next_len: u64 = match {
-                                is_self_copy && destination == lhs -> cursor.text_len,
+                            let is_self_zero: bool8 = left_operand == right_operand && !instruction.writes_flags && (operation == |machine_forms|::OP_XOR_RR
+                                || operation == |machine_forms|::OP_SUB_RR);
+                            let is_self_copy: bool8 = left_operand == right_operand && !instruction.writes_flags && (operation == |machine_forms|::OP_AND_RR
+                                || operation == |machine_forms|::OP_OR_RR);
+                            let next_length: u64 = match {
+                                is_self_copy && destination == left_operand -> cursor.text_len,
                                 is_self_copy -> {
-                                    let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                                    let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(mov_word, cursor.text_len, text_store)
                                 },
                                 is_self_zero -> {
@@ -350,7 +352,7 @@ machine encode_aarch64_instruction(
                                     |text|::append_u32_le_text(zero_word, cursor.text_len, text_store)
                                 },
                                 _ -> {
-                                    let base_opc: u32 = match operation {
+                                    let base_opcode: u32 = match operation {
                                         |machine_forms|::OP_ADD_RR -> |opcodes|::ARM64_OPC_ADD_X,
                                         |machine_forms|::OP_SUB_RR -> |opcodes|::ARM64_OPC_SUB_X,
                                         |machine_forms|::OP_MUL_RR -> |opcodes|::ARM64_OPC_MUL_X,
@@ -359,11 +361,11 @@ machine encode_aarch64_instruction(
                                         |machine_forms|::OP_OR_RR -> |opcodes|::ARM64_OPC_ORR_X,
                                         _ -> |opcodes|::ARM64_OPC_EOR_X
                                     };
-                                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                                    let word: u32 = base_opcode | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(word, cursor.text_len, text_store)
                                 }
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -375,7 +377,7 @@ machine encode_aarch64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -384,9 +386,9 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        operation == |machine_forms|::OP_COPY_I64 && destination == lhs && destination <= 30u8 -> cursor,
+        operation == |machine_forms|::OP_COPY_I64 && destination == left_operand && destination <= 30u8 -> cursor,
         operation == |machine_forms|::OP_COPY_I64 -> {
-            match destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -395,9 +397,9 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     // ORR Xd, XZR(31), Xm
-                    let word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -409,7 +411,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -417,12 +419,12 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_TRAPPING_INTEGER || operation == |machine_forms|::OP_SATURATING_INTEGER ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, bf_trapping, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, bf_trapping, instruction, site, cursor, workspace),
         operation == |machine_forms|::OP_CPU_PAUSE ->
             |text|::finish_instruction(|text|::append_u32_le_text(0xd503203fu32, cursor.text_len, text_store), cursor, site),
         operation == |machine_forms|::OP_NOP -> {
-            let next_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_NOP, cursor.text_len, text_store);
-            match next_len > |text|::REL32_SPAN {
+            let next_length: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_NOP, cursor.text_len, text_store);
+            match next_length > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -432,13 +434,13 @@ machine encode_aarch64_instruction(
                 false -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_OK,
                         site: 0u64,
-                        text_len: next_len,
+                        text_len: next_length,
                         encoded_count: cursor.encoded_count +% 1u64
                     }
             }
         },
         operation == |machine_forms|::OP_MUL_RI -> {
-            match destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -446,17 +448,17 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let pow2_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(imm_val);
-                    let add_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(imm_val -% 1u64);
-                    let sub_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(1u64 -% imm_val);
-                    let next_len: u64 = match {
-                        imm_val == 0u64 -> |arm64_integer|::encode_aarch64_mov_imm64(destination, 0u64, cursor.text_len, text_store),
-                        imm_val == 1u64 ->
-                            match destination == lhs {
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let pow2_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(immediate_value);
+                    let add_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(immediate_value -% 1u64);
+                    let sub_shift: u8 = |arm64_integer|::aarch64_power_of_two_shift(1u64 -% immediate_value);
+                    let next_length: u64 = match {
+                        immediate_value == 0u64 -> |arm64_integer|::encode_aarch64_mov_imm64(destination, 0u64, cursor.text_len, text_store),
+                        immediate_value == 1u64 ->
+                            match destination == left_operand {
                                 true -> cursor.text_len,
                                 false -> {
-                                    let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                                    let mov_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(mov_word, cursor.text_len, text_store)
                                 }
                             },
@@ -464,31 +466,31 @@ machine encode_aarch64_instruction(
                             // `LSL Xd, Xlhs, #pow2_shift` = `UBFM Xd, Xlhs, #(64 - k), #(63 - k)` (1 instruction, 4 bytes).
                             let immr: u32 = (64u8 - pow2_shift) as u32;
                             let imms: u32 = (63u8 - pow2_shift) as u32;
-                            let lsl_word: u32 = |opcodes|::ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                            let lsl_word: u32 = |opcodes|::ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(lsl_word, cursor.text_len, text_store)
                         },
                         add_shift >= 1u8 && add_shift <= 63u8 -> {
                             // `ADD Xd, Xlhs, Xlhs, LSL #add_shift` for `imm = 2^k + 1` (3, 5, 9, 17, ...) (1 instruction, 4 bytes).
-                            let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X | ((lhs as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                            let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X | ((left_operand as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(add_word, cursor.text_len, text_store)
                         },
                         sub_shift >= 1u8 && sub_shift <= 63u8 -> {
                             // `SUB Xd, Xlhs, Xlhs, LSL #sub_shift` for `imm = 1 - 2^k` (-1, -3, -7, -15, ...) (1 instruction, 4 bytes).
-                            let sub_word: u32 = |opcodes|::ARM64_OPC_SUB_X | ((lhs as u32) << 16u32) | ((sub_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                            let sub_word: u32 = |opcodes|::ARM64_OPC_SUB_X | ((left_operand as u32) << 16u32) | ((sub_shift as u32) << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(sub_word, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
+                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, immediate_value, cursor.text_len, text_store);
                             match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
                                 false -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_MUL_X | (16u32 << 16u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                                    let word: u32 = |opcodes|::ARM64_OPC_MUL_X | (16u32 << 16u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(word, after_mov, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -500,7 +502,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -508,7 +510,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_NEG -> {
-            match destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -517,9 +519,9 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     // `NEG Xd, Xm` = `SUB Xd, XZR, Xm` (1 instruction, 4 bytes).
-                    let word: u32 = |opcodes|::ARM64_OPC_SUB_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = |opcodes|::ARM64_OPC_SUB_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -531,7 +533,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -539,9 +541,9 @@ machine encode_aarch64_instruction(
             }
         },
         |machine_forms|::is_extension(operation) -> {
-            let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, inst.word_extension);
+            let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, instruction.word_extension);
             match {
-                destination > 30 || lhs > 30 ->
+                destination > 30 || left_operand > 30 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -556,15 +558,15 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    let next_len: u64 = |arm64_integer|::append_aarch64_integer_input(
+                    let next_length: u64 = |arm64_integer|::append_aarch64_integer_input(
                         text_store,
-                        lhs,
+                        left_operand,
                         destination,
                         form.bits as u16,
                         form.signed,
                         cursor.text_len
                     );
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -576,7 +578,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -584,13 +586,13 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RI || operation == |machine_forms|::OP_SHR_U_RI || operation == |machine_forms|::OP_ROR_RI -> {
-            let is_ror32: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind == |machine_forms|::ROR_WIDTH_32;
-            let invalid_ror_aux: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind != 0u8 && inst.auxiliary_kind != |machine_forms|::ROR_WIDTH_32;
+            let is_ror32: bool8 = operation == |machine_forms|::OP_ROR_RI && instruction.auxiliary_kind == |machine_forms|::ROR_WIDTH_32;
+            let invalid_ror_aux: bool8 = operation == |machine_forms|::OP_ROR_RI && instruction.auxiliary_kind != 0u8 && instruction.auxiliary_kind != |machine_forms|::ROR_WIDTH_32;
             let max_shift: u8 = match is_ror32 {
                 true -> 32u8,
                 false -> 64u8
             };
-            match destination > 30u8 || lhs > 30u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
+            match destination > 30u8 || left_operand > 30u8 || invalid_ror_aux || instruction.shift_amount >= max_shift {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -598,27 +600,27 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let sh: u32 = inst.shift_amount as u32;
-                    let next_len: u64 = match !is_ror32 && sh == 0u32 && destination == lhs {
+                    let sh: u32 = instruction.shift_amount as u32;
+                    let next_length: u64 = match !is_ror32 && sh == 0u32 && destination == left_operand {
                         true -> cursor.text_len,
                         false -> {
                             let word: u32 = match {
                                 is_ror32 ->
-                                    |opcodes|::ARM64_OPC_EXTR_W | ((lhs as u32) << 16u32) | (sh << 10u32) | ((lhs as u32) << 5u32) | (destination as u32),
-                                sh == 0u32 -> |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32),
+                                    |opcodes|::ARM64_OPC_EXTR_W | ((left_operand as u32) << 16u32) | (sh << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32),
+                                sh == 0u32 -> |opcodes|::ARM64_OPC_ORR_X | ((left_operand as u32) << 16u32) | (31u32 << 5u32) | (destination as u32),
                                 operation == |machine_forms|::OP_SHL_RI -> {
                                     let immr: u32 = (64u32 - sh) & 63u32;
                                     let imms: u32 = (63u32 - sh) & 63u32;
-                                    |opcodes|::ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (destination as u32)
+                                    |opcodes|::ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32)
                                 },
                                 operation == |machine_forms|::OP_ROR_RI ->
-                                    |opcodes|::ARM64_OPC_EXTR_X | ((lhs as u32) << 16u32) | (sh << 10u32) | ((lhs as u32) << 5u32) | (destination as u32),
-                                _ -> |opcodes|::ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (destination as u32)
+                                    |opcodes|::ARM64_OPC_EXTR_X | ((left_operand as u32) << 16u32) | (sh << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32),
+                                _ -> |opcodes|::ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32)
                             };
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -630,7 +632,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -638,9 +640,9 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_UBFX || operation == |machine_forms|::OP_SBFX -> {
-            let lsb: u8 = inst.shift_amount;
-            let width: u64 = inst.immediate_value;
-            match destination > 30u8 || lhs > 30u8 || lsb < 1u8 || lsb > 63u8 || width < 1u64 || width >(64u64 -% (lsb as u64)) {
+            let lsb: u8 = instruction.shift_amount;
+            let width: u64 = instruction.immediate_value;
+            match destination > 30u8 || left_operand > 30u8 || lsb < 1u8 || lsb > 63u8 || width < 1u64 || width >(64u64 -% (lsb as u64)) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -651,13 +653,13 @@ machine encode_aarch64_instruction(
                     // `UBFX/SBFX Xd, Xn, #lsb, #width` = `UBFM/SBFM Xd, Xn, #lsb, #(lsb + width - 1)` (4B, 1 cycle).
                     let immr: u32 = lsb as u32;
                     let imms: u32 = ((lsb as u32) +% ((width & 63u64) as u32) -% 1u32) & 63u32;
-                    let base_opc: u32 = match operation == |machine_forms|::OP_UBFX {
+                    let base_opcode: u32 = match operation == |machine_forms|::OP_UBFX {
                         true -> |opcodes|::ARM64_OPC_UBFM_X,
                         false -> |opcodes|::ARM64_OPC_SBFM_X
                     };
-                    let word: u32 = base_opc | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = base_opcode | (immr << 16u32) | (imms << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -669,7 +671,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -678,14 +680,14 @@ machine encode_aarch64_instruction(
         },
         operation == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
             match {
-                destination > 30u8 || lhs > 30u8 || rhs > 30u8 || lhs == 14u8 || lhs == 15u8 || lhs == 16u8 || rhs == 14u8 || rhs == 15u8 || rhs == 16u8 ->
+                destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 || left_operand == 14u8 || left_operand == 15u8 || left_operand == 16u8 || right_operand == 14u8 || right_operand == 15u8 || right_operand == 16u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                inst.auxiliary_kind > 3u8 ->
+                instruction.auxiliary_kind > 3u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -694,19 +696,19 @@ machine encode_aarch64_instruction(
                     },
                 _ -> {
                     mutable scan_steps: [|arm64_sfe|::PlanStep; 192];
-                    mutable scan_buf: [u8; 1024];
+                    mutable scan_buffer: [u8; 1024];
                     let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_scan_byte_sequence_a64(
-                        inst.auxiliary_kind,
-                        lhs,
-                        rhs,
+                        instruction.auxiliary_kind,
+                        left_operand,
+                        right_operand,
                         14u8,
                         15u8,
                         16u8,
                         @mutable scan_steps[..],
-                        @mutable scan_buf[..]
+                        @mutable scan_buffer[..]
                     );
-                    let after_scan: u64 = match encoded.ok && encoded.next_len <= scan_buf.length {
-                        true -> |text|::append_text_slice(@scan_buf[..], encoded.next_len, cursor.text_len, text_store),
+                    let after_scan: u64 = match encoded.ok && encoded.next_len <= scan_buffer.length {
+                        true -> |text|::append_text_slice(@scan_buffer[..], encoded.next_len, cursor.text_len, text_store),
                         false -> |text|::REL32_SPAN + 1u64
                     };
                     let copy_word: u32 = |opcodes|::ARM64_OPC_ORR_X | (16u32 << 16u32) | (31u32 << 5u32) | (destination as u32);
@@ -733,20 +735,20 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_BIT_OP -> {
-            let aux: u8 = inst.auxiliary_kind;
-            let width: u8 = inst.shift_amount;
+            let aux: u8 = instruction.auxiliary_kind;
+            let width: u8 = instruction.shift_amount;
             let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES
                 || aux == |machine_forms|::BIT_OP_COUNT_ONES;
             let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
             match {
-                destination > 30u8 || lhs > 30u8 ->
+                destination > 30u8 || left_operand > 30u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                !valid_aux || !valid_width || inst.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
+                !valid_aux || !valid_width || instruction.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -754,110 +756,155 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    let dst_u: u32 = destination as u32;
-                    let lhs_u: u32 = lhs as u32;
-                    let next_len: u64 = match aux {
+                    let destination_u: u32 = destination as u32;
+                    let left_operand_u: u32 = left_operand as u32;
+                    let next_length: u64 = match aux {
                         |machine_forms|::BIT_OP_LEADING_ZEROS ->
                             match width {
-                                64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
-                                32u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                64u8 ->
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_CLZ_X | (left_operand_u << 5u32) | destination_u,
+                                        cursor.text_len,
+                                        text_store
+                                    ),
+                                32u8 ->
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_CLZ_W | (left_operand_u << 5u32) | destination_u,
+                                        cursor.text_len,
+                                        text_store
+                                    ),
                                 16u8 -> {
                                     let second_param: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u,
+                                        |opcodes|::ARM64_OPC_UXTH_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    let p2: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, second_param, text_store);
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_SUB_W_16 | (dst_u << 5u32) | dst_u, p2, text_store)
+                                    let p2: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_CLZ_W | (destination_u << 5u32) | destination_u,
+                                        second_param,
+                                        text_store
+                                    );
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_SUB_W_16 | (destination_u << 5u32) | destination_u, p2, text_store)
                                 },
                                 _ -> {
                                     let second_point: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u,
+                                        |opcodes|::ARM64_OPC_UXTB_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    let p2: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, second_point, text_store);
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_SUB_W_24 | (dst_u << 5u32) | dst_u, p2, text_store)
+                                    let p2: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_CLZ_W | (destination_u << 5u32) | destination_u,
+                                        second_point,
+                                        text_store
+                                    );
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_SUB_W_24 | (destination_u << 5u32) | destination_u, p2, text_store)
                                 }
                             },
                         |machine_forms|::BIT_OP_TRAILING_ZEROS ->
                             match width {
                                 64u8 -> {
                                     let second_value: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_RBIT_X | (lhs_u << 5u32) | dst_u,
+                                        |opcodes|::ARM64_OPC_RBIT_X | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_X | (dst_u << 5u32) | dst_u, second_value, text_store)
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_X | (destination_u << 5u32) | destination_u, second_value, text_store)
                                 },
                                 32u8 -> {
                                     let second_param_2: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_RBIT_W | (lhs_u << 5u32) | dst_u,
+                                        |opcodes|::ARM64_OPC_RBIT_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, second_param_2, text_store)
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (destination_u << 5u32) | destination_u, second_param_2, text_store)
                                 },
                                 16u8 -> {
-                                    let second_param_3: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_ORR_W_BIT16 | (lhs_u << 5u32) | dst_u,
+                                    let write_position_3: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_ORR_W_BIT16 | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    let p2: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_RBIT_W | (dst_u << 5u32) | dst_u, second_param_3, text_store);
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p2, text_store)
+                                    let p2: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_RBIT_W | (destination_u << 5u32) | destination_u,
+                                        write_position_3,
+                                        text_store
+                                    );
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (destination_u << 5u32) | destination_u, p2, text_store)
                                 },
                                 _ -> {
-                                    let second_param_4: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_ORR_W_BIT8 | (lhs_u << 5u32) | dst_u,
+                                    let write_position_4: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_ORR_W_BIT8 | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    let p2: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_RBIT_W | (dst_u << 5u32) | dst_u, second_param_4, text_store);
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p2, text_store)
+                                    let p2: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_RBIT_W | (destination_u << 5u32) | destination_u,
+                                        write_position_4,
+                                        text_store
+                                    );
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (destination_u << 5u32) | destination_u, p2, text_store)
                                 }
                             },
                         |machine_forms|::BIT_OP_COUNT_ONES -> {
                             let p_fmov: u64 = match width {
-                                64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_D31_X | (lhs_u << 5u32), cursor.text_len, text_store),
-                                32u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (lhs_u << 5u32), cursor.text_len, text_store),
+                                64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_D31_X | (left_operand_u << 5u32), cursor.text_len, text_store),
+                                32u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (left_operand_u << 5u32), cursor.text_len, text_store),
                                 16u8 -> {
-                                    let first_param: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u,
+                                    let write_position_0: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_UXTH_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (dst_u << 5u32), first_param, text_store)
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (destination_u << 5u32), write_position_0, text_store)
                                 },
                                 _ -> {
                                     let first_point: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u,
+                                        |opcodes|::ARM64_OPC_UXTB_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (dst_u << 5u32), first_point, text_store)
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (destination_u << 5u32), first_point, text_store)
                                 }
                             };
                             let p_cnt: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CNT_V31_8B, p_fmov, text_store);
                             let p_addv: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ADDV_B31_8B, p_cnt, text_store);
-                            |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UMOV_W_V31_B0 | dst_u, p_addv, text_store)
+                            |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UMOV_W_V31_B0 | destination_u, p_addv, text_store)
                         },
                         _ ->
                             match width {
-                                64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_REV_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
-                                32u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_REV_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),
+                                64u8 ->
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_REV_X | (left_operand_u << 5u32) | destination_u,
+                                        cursor.text_len,
+                                        text_store
+                                    ),
+                                32u8 ->
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_REV_W | (left_operand_u << 5u32) | destination_u,
+                                        cursor.text_len,
+                                        text_store
+                                    ),
                                 16u8 -> {
-                                    let second_param_5: u64 = |text|::append_u32_le_text(
-                                        |opcodes|::ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u,
+                                    let write_position_5: u64 = |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_UXTH_W | (left_operand_u << 5u32) | destination_u,
                                         cursor.text_len,
                                         text_store
                                     );
-                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_REV16_W | (dst_u << 5u32) | dst_u, second_param_5, text_store)
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_REV16_W | (destination_u << 5u32) | destination_u,
+                                        write_position_5,
+                                        text_store
+                                    )
                                 },
-                                _ -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store)
+                                _ ->
+                                    |text|::append_u32_le_text(
+                                        |opcodes|::ARM64_OPC_UXTB_W | (left_operand_u << 5u32) | destination_u,
+                                        cursor.text_len,
+                                        text_store
+                                    )
                             }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -869,7 +916,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -877,7 +924,8 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CSEL -> {
-            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |machine_forms|::CSEL_ALL_ONES {
+            match destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 || instruction.auxiliary_kind < 2u8 || instruction.auxiliary_kind > 11u8
+                    || instruction.shift_amount > |machine_forms|::CSEL_ALL_ONES {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -885,8 +933,8 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let cond_bits: u32 = |conditions|::arm64_bcond_code(inst.auxiliary_kind as u64) as u32;
-                    let base_opc: u32 = match inst.shift_amount {
+                    let condition_bits: u32 = |conditions|::arm64_bcond_code(instruction.auxiliary_kind as u64) as u32;
+                    let base_opcode: u32 = match instruction.shift_amount {
                         |machine_forms|::CSEL_INC -> |opcodes|::ARM64_OPC_CSINC_X,
                         |machine_forms|::CSEL_ONE -> |opcodes|::ARM64_OPC_CSINC_X,
                         |machine_forms|::CSEL_INV -> |opcodes|::ARM64_OPC_CSINV_X,
@@ -894,13 +942,13 @@ machine encode_aarch64_instruction(
                         |machine_forms|::CSEL_NEG -> |opcodes|::ARM64_OPC_CSNEG_X,
                         _ -> |opcodes|::ARM64_OPC_CSEL_X
                     };
-                    let rm_bits: u32 = match inst.shift_amount >= |machine_forms|::CSEL_ZERO {
+                    let rm_bits: u32 = match instruction.shift_amount >= |machine_forms|::CSEL_ZERO {
                         true -> 31u32,
-                        false -> rhs as u32
+                        false -> right_operand as u32
                     };
-                    let word: u32 = base_opc | (rm_bits << 16u32) | (cond_bits << 12u32) | ((lhs as u32) << 5u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = base_opcode | (rm_bits << 16u32) | (condition_bits << 12u32) | ((left_operand as u32) << 5u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -912,16 +960,16 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
                 }
             }
         },
-        operation == |machine_forms|::OP_TEST_RR -> |arm64_integer|::encode_aarch64_test_rr(text_store, inst, site, cursor, workspace),
+        operation == |machine_forms|::OP_TEST_RR -> |arm64_integer|::encode_aarch64_test_rr(text_store, instruction, site, cursor, workspace),
         operation == |machine_forms|::OP_TEST_RI -> {
-            match lhs > 30u8 {
+            match left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -929,26 +977,26 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let log_enc: |a64_imm|::OptionalU32 = |a64_imm|::aarch64_logical_immediate_encoding(imm_val);
-                    let next_len: u64 = match log_enc.present {
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let log_enc: |a64_imm|::OptionalU32 = |a64_imm|::aarch64_logical_immediate_encoding(immediate_value);
+                    let next_length: u64 = match log_enc.present {
                         true -> {
                             // `TST Xn, #imm` = `ANDS XZR, Xn, #imm` (1 instruction, 4 bytes).
-                            let word: u32 = |opcodes|::ARM64_OPC_ANDS_X_IMM | (log_enc.value <<% 10u32) | ((lhs as u32) <<% 5u32) | 31u32;
+                            let word: u32 = |opcodes|::ARM64_OPC_ANDS_X_IMM | (log_enc.value <<% 10u32) | ((left_operand as u32) <<% 5u32) | 31u32;
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
                         false -> {
-                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
+                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, immediate_value, cursor.text_len, text_store);
                             match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
                                 false -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_ANDS_X | (16u32 << 16u32) | ((lhs as u32) << 5u32) | 31u32;
+                                    let word: u32 = |opcodes|::ARM64_OPC_ANDS_X | (16u32 << 16u32) | ((left_operand as u32) << 5u32) | 31u32;
                                     |text|::append_u32_le_text(word, after_mov, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -960,7 +1008,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -968,7 +1016,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RR -> {
-            match lhs > 30u8 || rhs > 30u8 {
+            match left_operand > 30u8 || right_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -976,7 +1024,12 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let word: u32 = |arm64_integer|::encode_aarch64_cmp_rr_word(lhs, rhs, inst.auxiliary_kind, inst.shift_amount);
+                    let word: u32 = |arm64_integer|::encode_aarch64_cmp_rr_word(
+                        left_operand,
+                        right_operand,
+                        instruction.auxiliary_kind,
+                        instruction.shift_amount
+                    );
                     match word == 0u32 {
                         true ->
                             |text|::EncodeCursor {
@@ -986,8 +1039,8 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                            match next_len > |text|::REL32_SPAN {
+                            let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -999,7 +1052,7 @@ machine encode_aarch64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -1009,7 +1062,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHR_S_RI -> {
-            match destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1017,15 +1070,15 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let sh: u32 = (inst.shift_amount & 63u8) as u32;
-                    let next_len: u64 = match sh == 0u32 && destination == lhs {
+                    let sh: u32 = (instruction.shift_amount & 63u8) as u32;
+                    let next_length: u64 = match sh == 0u32 && destination == left_operand {
                         true -> cursor.text_len,
                         false -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_SBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                            let word: u32 = |opcodes|::ARM64_OPC_SBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1037,7 +1090,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1045,7 +1098,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RR || operation == |machine_forms|::OP_SHR_U_RR || operation == |machine_forms|::OP_SHR_S_RR -> {
-            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1053,14 +1106,14 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let base_opc: u32 = match operation {
+                    let base_opcode: u32 = match operation {
                         |machine_forms|::OP_SHL_RR -> |opcodes|::ARM64_OPC_LSLV_X,
                         |machine_forms|::OP_SHR_U_RR -> |opcodes|::ARM64_OPC_LSRV_X,
                         _ -> |opcodes|::ARM64_OPC_ASRV_X
                     };
-                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let word: u32 = base_opcode | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 5u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1072,7 +1125,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1080,7 +1133,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHIFTED_ALU_RR -> {
-            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1088,11 +1141,11 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let is_ext_add_sub: bool8 = inst.auxiliary_kind == 9u8 || inst.auxiliary_kind == 10u8;
-                    let ext_opt: u8 = (inst.shift_amount >> 3u8) & 7u8;
-                    let ext_imm3: u8 = inst.shift_amount & 7u8;
-                    let ext_invalid: bool8 = is_ext_add_sub && (inst.shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
-                    let alu_base: u32 = match inst.auxiliary_kind {
+                    let is_ext_add_sub: bool8 = instruction.auxiliary_kind == 9u8 || instruction.auxiliary_kind == 10u8;
+                    let ext_opt: u8 = (instruction.shift_amount >> 3u8) & 7u8;
+                    let ext_imm3: u8 = instruction.shift_amount & 7u8;
+                    let ext_invalid: bool8 = is_ext_add_sub && (instruction.shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
+                    let alu_base: u32 = match instruction.auxiliary_kind {
                         1u8 -> |opcodes|::ARM64_OPC_ADD_X,
                         2u8 -> |opcodes|::ARM64_OPC_SUB_X,
                         3u8 -> |opcodes|::ARM64_OPC_AND_X,
@@ -1105,8 +1158,8 @@ machine encode_aarch64_instruction(
                         10u8 -> |opcodes|::ARM64_OPC_SUB_X_EXT,
                         _ -> 0u32
                     };
-                    let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
-                    match alu_base == 0u32 || ext_invalid || (!is_ext_add_sub && shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
+                    let shift_kind: u32 = ((instruction.shift_amount >> 6u8) & 3u8) as u32;
+                    match alu_base == 0u32 || ext_invalid || (!is_ext_add_sub && shift_kind > 2u32 && instruction.auxiliary_kind < 3u8) {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -1117,14 +1170,15 @@ machine encode_aarch64_instruction(
                         false -> {
                             // For shifted ALU (aux 1..=8), bits [7:6] = shift kind, [5:0] = amount.
                             // For extended ADD/SUB (aux 9..=10), bits [5:3] = option, [2:0] = imm3 (placed at [15:10]).
-                            let sh_amt: u32 = (inst.shift_amount & 63u8) as u32;
+                            let sh_amt: u32 = (instruction.shift_amount & 63u8) as u32;
                             let word: u32 = match is_ext_add_sub {
-                                true -> alu_base | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (destination as u32),
+                                true ->
+                                    alu_base | ((right_operand as u32) << 16u32) | (sh_amt << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32),
                                 false ->
-                                    alu_base | (shift_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (destination as u32)
+                                    alu_base | (shift_kind << 22u32) | ((right_operand as u32) << 16u32) | (sh_amt << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32)
                             };
-                            let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                            match next_len > |text|::REL32_SPAN {
+                            let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1136,7 +1190,7 @@ machine encode_aarch64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -1154,7 +1208,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let cond: u32 = match inst.auxiliary_kind {
+                    let condition_code: u32 = match instruction.auxiliary_kind {
                         0u8 -> 0u32, // EQ
                         1u8 -> 11u32, // LT (signed)
                         2u8 -> 3u32, // LO (unsigned)
@@ -1166,10 +1220,10 @@ machine encode_aarch64_instruction(
                         9u8 -> 8u32, // HI (unsigned)
                         _ -> 1u32 // NE (5)
                     };
-                    let inv_cond: u32 = (cond ^ 1u32) & 15u32;
-                    let word: u32 = |opcodes|::ARM64_OPC_CSINC_X_ZERO | (inv_cond << 12u32) | (destination as u32);
-                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let inv_condition: u32 = (condition_code ^ 1u32) & 15u32;
+                    let word: u32 = |opcodes|::ARM64_OPC_CSINC_X_ZERO | (inv_condition << 12u32) | (destination as u32);
+                    let next_length: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1181,7 +1235,7 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1189,7 +1243,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_DIV_RR || operation == |machine_forms|::OP_REM_RR -> {
-            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || left_operand > 30u8 || right_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1197,7 +1251,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false ->
-                    match inst.auxiliary_kind > |machine_forms|::DIV_WRAPPING_SIGNED {
+                    match instruction.auxiliary_kind > |machine_forms|::DIV_WRAPPING_SIGNED {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -1206,29 +1260,29 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let div_opc: u32 = match inst.auxiliary_kind != |machine_forms|::DIV_UNSIGNED {
+                            let div_opcode: u32 = match instruction.auxiliary_kind != |machine_forms|::DIV_UNSIGNED {
                                 true -> |opcodes|::ARM64_OPC_SDIV_X,
                                 false -> |opcodes|::ARM64_OPC_UDIV_X
                             };
-                            let next_len: u64 = match operation == |machine_forms|::OP_DIV_RR {
+                            let next_length: u64 = match operation == |machine_forms|::OP_DIV_RR {
                                 true -> {
-                                    let word: u32 = div_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                                    let word: u32 = div_opcode | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                                     |text|::append_u32_le_text(word, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     // UDIV/SDIV x16, lhs, rhs; MSUB dst, x16, rhs, lhs (= lhs - (lhs / rhs) * rhs)
-                                    let div_word: u32 = div_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 16u32;
+                                    let div_word: u32 = div_opcode | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 5u32) | 16u32;
                                     let after_div: u64 = |text|::append_u32_le_text(div_word, cursor.text_len, text_store);
                                     match after_div > |text|::REL32_SPAN {
                                         true -> after_div,
                                         false -> {
-                                            let msub_word: u32 = |opcodes|::ARM64_OPC_MSUB_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 10u32) | (16u32 << 5u32) | (destination as u32);
+                                            let msub_word: u32 = |opcodes|::ARM64_OPC_MSUB_X | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 10u32) | (16u32 << 5u32) | (destination as u32);
                                             |text|::append_u32_le_text(msub_word, after_div, text_store)
                                         }
                                     }
                                 }
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1240,7 +1294,7 @@ machine encode_aarch64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -1249,19 +1303,19 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CALL_DIRECT || operation == |machine_forms|::OP_CALL_EXTERNAL -> {
-            let patch_off: u64 = cursor.text_len;
+            let patch_offset: u64 = cursor.text_len;
             let external: bool8 = operation == |machine_forms|::OP_CALL_EXTERNAL;
             let after_call: u64 = match external {
-                true -> emit_external_call(slot_calls, imports, text_store, inst, patch_off, workspace),
-                false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_off, text_store)
+                true -> emit_external_call(slot_calls, imports, text_store, instruction, patch_offset, workspace),
+                false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_offset, text_store)
             };
             let recorded: bool8 = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
                 calls,
-                patch_off,
-                inst.call_target_id,
-                inst.outgoing_bytes as u64
+                patch_offset,
+                instruction.call_target_id,
+                instruction.outgoing_bytes as u64
             ));
             match !recorded {
                 true -> |text|::EncodeCursor {
@@ -1271,20 +1325,20 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, inst.outgoing_bytes as u64, after_call);
-                    let next_len: u64 = match {
+                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, instruction.outgoing_bytes as u64, after_call);
+                    let next_length: u64 = match {
                         // AAPCS64 does not return the hidden pointer in X0. Re-form the
                         // address of the result slot after restoring this frame's SP.
-                        inst.result_storage_bytes != 0 && destination <= 30 ->
+                        instruction.result_storage_bytes != 0 && destination <= 30 ->
                             |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ADD_X_IMM | (31u32 << 5) | (destination as u32), restored, text_store),
-                        inst.result_storage_bytes != 0 -> |text|::INVALID_OFFSET,
+                        instruction.result_storage_bytes != 0 -> |text|::INVALID_OFFSET,
                         destination <= 30u8 && destination != 0u8 -> {
                             let mv_word: u32 = |opcodes|::ARM64_OPC_ORR_X | (31u32 << 5u32) | (destination as u32);
                             |text|::append_u32_le_text(mv_word, restored, text_store)
                         },
                         _ -> restored
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1296,22 +1350,22 @@ machine encode_aarch64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
                 }
             }
         },
-        |machine_forms|::packed_memory(operation, inst.memory_width_bytes) ->
-            |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_AARCH64, inst, cursor, site),
+        |machine_forms|::packed_memory(operation, instruction.memory_width_bytes) ->
+            |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_AARCH64, instruction, cursor, site),
         operation == |machine_forms|::OP_LOAD_MEM || operation == |machine_forms|::OP_STORE_MEM -> {
             let is_load: bool8 = operation == |machine_forms|::OP_LOAD_MEM;
-            let val_reg: u8 = match is_load {
+            let value_register: u8 = match is_load {
                 true -> destination,
-                false -> rhs
+                false -> right_operand
             };
-            match val_reg > 30u8 || lhs > 30u8 {
+            match value_register > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1319,12 +1373,20 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let width: u8 = match inst.memory_width_bytes == 0u8 {
+                    let width: u8 = match instruction.memory_width_bytes == 0u8 {
                         true -> 8u8,
-                        false -> inst.memory_width_bytes
+                        false -> instruction.memory_width_bytes
                     };
-                    let next_len: u64 = |frames|::arm64_memory(text_store, is_load, width, inst.memory_offset, lhs, val_reg, cursor.text_len);
-                    match next_len > |text|::REL32_SPAN {
+                    let next_length: u64 = |frames|::arm64_memory(
+                        text_store,
+                        is_load,
+                        width,
+                        instruction.memory_offset,
+                        left_operand,
+                        value_register,
+                        cursor.text_len
+                    );
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1335,7 +1397,7 @@ machine encode_aarch64_instruction(
                         false -> |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1
                             }
                     }
@@ -1343,9 +1405,9 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_MUL_ADD_SHIFTED -> {
-            let add_shift: u8 = inst.auxiliary_kind;
-            let final_shift: u8 = inst.shift_amount;
-            match destination > 30u8 || lhs > 30u8 {
+            let add_shift: u8 = instruction.auxiliary_kind;
+            let final_shift: u8 = instruction.shift_amount;
+            match destination > 30u8 || left_operand > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1366,9 +1428,9 @@ machine encode_aarch64_instruction(
                             },
                         false -> {
                             // `ADD Xd, Xlhs, Xlhs, LSL #add_shift`
-                            let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X | ((lhs as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (destination as u32);
+                            let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X | ((left_operand as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((left_operand as u32) << 5u32) | (destination as u32);
                             let after_add: u64 = |text|::append_u32_le_text(add_word, cursor.text_len, text_store);
-                            let next_len: u64 = match final_shift == 0u8 || after_add > |text|::REL32_SPAN {
+                            let next_length: u64 = match final_shift == 0u8 || after_add > |text|::REL32_SPAN {
                                 true -> after_add,
                                 false -> {
                                     // `LSL Xd, Xd, #final_shift` = `UBFM Xd, Xd, #(64 - b), #(63 - b)`
@@ -1378,7 +1440,7 @@ machine encode_aarch64_instruction(
                                     |text|::append_u32_le_text(lsl_word, after_add, text_store)
                                 }
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1390,7 +1452,7 @@ machine encode_aarch64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -1409,9 +1471,9 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_const_vector_copy_bytes_a64(
-                        lhs,
-                        rhs,
-                        inst.immediate_value,
+                        left_operand,
+                        right_operand,
+                        instruction.immediate_value,
                         destination,
                         @mutable text_store[cursor.text_len..]
                     );
@@ -1439,7 +1501,7 @@ machine encode_aarch64_instruction(
                 false -> {
                     let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_const_zero_bytes_a64(
                         destination,
-                        inst.immediate_value,
+                        instruction.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
                     match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
@@ -1455,7 +1517,8 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        operation == |machine_forms|::OP_SCALAR_FLOAT -> encode_aarch64_scalar_float(text_store, lhs, rhs, destination, inst.auxiliary_kind, site, cursor),
+        operation == |machine_forms|::OP_SCALAR_FLOAT ->
+            encode_aarch64_scalar_float(text_store, left_operand, right_operand, destination, instruction.auxiliary_kind, site, cursor),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -1468,24 +1531,25 @@ machine encode_aarch64_instruction(
 
 machine encode_aarch64_scalar_float(
     text_store: @mutable [u8],
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
     destination: u8,
-    sub_op: u8,
+    sub_operation: u8,
     site: u64,
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
-    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
-    let regs_valid: bool8 = destination <= 30u8 && lhs <= 30u8 && ((binary && rhs <= 30u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
+    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_operation);
+    let registers_valid: bool8 = destination <= 30u8 && left_operand <= 30u8 && ((binary && right_operand <= 30u8) || (!binary && right_operand == |bound_ir|::PHYS_REG_NONE));
     let outcome: |text|::EncodeCursor = match {
-        sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
+        sub_operation >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                 site: site,
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             },
-        !regs_valid -> |text|::EncodeCursor {
+        !registers_valid ->
+            |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
                 text_len: 0u64,
@@ -1499,49 +1563,53 @@ machine encode_aarch64_scalar_float(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let effective_rhs: u8 = match binary {
-                true -> rhs,
+            let effective_right_operand: u8 = match binary {
+                true -> right_operand,
                 false -> 0u8
             };
             let is_double: bool8 = match {
-                sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> true,
-                sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> false,
-                _ -> (sub_op & 1u8) != 0u8
+                sub_operation == |machine_forms|::FLOAT_OP_F32_TO_F64 -> true,
+                sub_operation == |machine_forms|::FLOAT_OP_F64_TO_F32 -> false,
+                _ -> (sub_operation & 1u8) != 0u8
             };
-            let ieee_op: u8 = match {
-                sub_op <= |machine_forms|::FLOAT_OP_ADD_F64 -> |arm64_bytes|::IEEE_ADD,
-                sub_op <= |machine_forms|::FLOAT_OP_SUB_F64 -> |arm64_bytes|::IEEE_SUB,
-                sub_op <= |machine_forms|::FLOAT_OP_MUL_F64 -> |arm64_bytes|::IEEE_MUL,
-                sub_op <= |machine_forms|::FLOAT_OP_DIV_F64 -> |arm64_bytes|::IEEE_DIV,
-                sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_bytes|::IEEE_COMPARE,
-                sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_bytes|::IEEE_FROM_INT,
-                sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_bytes|::IEEE_TRUNC_SATURATING,
+            let ieee_operation: u8 = match {
+                sub_operation <= |machine_forms|::FLOAT_OP_ADD_F64 -> |arm64_bytes|::IEEE_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_SUB_F64 -> |arm64_bytes|::IEEE_SUB,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_F64 -> |arm64_bytes|::IEEE_MUL,
+                sub_operation <= |machine_forms|::FLOAT_OP_DIV_F64 -> |arm64_bytes|::IEEE_DIV,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_bytes|::IEEE_COMPARE,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_bytes|::IEEE_FROM_INT,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_bytes|::IEEE_TRUNC_SATURATING,
                 _ -> |arm64_bytes|::IEEE_CONVERT_FORMAT
             };
             let cmp_rel: u8 = match {
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |arm64_scalar|::FLOAT_REL_EQ,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |arm64_scalar|::FLOAT_REL_NE,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |arm64_scalar|::FLOAT_REL_LT,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |arm64_scalar|::FLOAT_REL_LE,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |arm64_scalar|::FLOAT_REL_GT,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_scalar|::FLOAT_REL_GE,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |arm64_scalar|::FLOAT_REL_EQ,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |arm64_scalar|::FLOAT_REL_NE,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |arm64_scalar|::FLOAT_REL_LT,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |arm64_scalar|::FLOAT_REL_LE,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |arm64_scalar|::FLOAT_REL_GT,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_scalar|::FLOAT_REL_GE,
                 _ -> |arm64_scalar|::FLOAT_REL_EQ
             };
-            let int_carrier: u8 = match {
-                sub_op >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |arm64_scalar|::CARRIER_I32,
-                sub_op >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_scalar|::CARRIER_I64,
-                sub_op >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |arm64_scalar|::CARRIER_I32,
-                sub_op >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_scalar|::CARRIER_I64,
+            let integer_carrier: u8 = match {
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I32_F64 ->
+                    |arm64_scalar|::CARRIER_I32,
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 ->
+                    |arm64_scalar|::CARRIER_I64,
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 ->
+                    |arm64_scalar|::CARRIER_I32,
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 ->
+                    |arm64_scalar|::CARRIER_I64,
                 _ -> |arm64_scalar|::CARRIER_I32
             };
             let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_ieee_float_arithmetic(
-                ieee_op,
+                ieee_operation,
                 is_double,
                 0u8,
                 cmp_rel,
-                int_carrier,
-                lhs,
-                effective_rhs,
+                integer_carrier,
+                left_operand,
+                effective_right_operand,
                 0u8,
                 destination,
                 @mutable text_store[cursor.text_len..]
@@ -1562,23 +1630,23 @@ machine encode_aarch64_scalar_float(
 }
 
 machine emit_external_call(
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
-    inst: @|bound_ir|::BoundInstructionEntry,
+    instruction: @|bound_ir|::BoundInstructionEntry,
     offset: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let index: u64 = inst.call_target_id;
+    let index: u64 = instruction.call_target_id;
     let slot: u64 = workspace.slot_call_count;
     let outcome: u64 = match {
-        index >= imports.count || index >= imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || (inst.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
+        index >= imports.count || index >= imports.entries.length || instruction.result_storage_bytes != 0 || instruction.high_result.present || instruction.outgoing_bytes != 0 || (instruction.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
         _ -> {
             let entry: |publication|::ExternalImportEntry = imports.entries[index];
             match {
-                entry.is_process_exit && (inst.call_arg_count as u64) != 1 -> |text|::INVALID_OFFSET,
-                entry.is_linux_syscall && (inst.call_arg_count as u64) > 6 -> |text|::INVALID_OFFSET,
+                entry.is_process_exit && (instruction.call_arg_count as u64) != 1 -> |text|::INVALID_OFFSET,
+                entry.is_linux_syscall && (instruction.call_arg_count as u64) > 6 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall -> {
                     // AAPCS64 already placed the flattened arguments in X0..X5.
                     let encoded: |arm64_offset|::AppendBytesResult = match entry.is_process_exit {
@@ -1592,12 +1660,12 @@ machine emit_external_call(
                 },
                 slot >= slot_calls.length -> |text|::INVALID_OFFSET,
                 _ -> {
-                    let sequence: [u8; 12] = |thk|::arm64_slot_call();
+                    let sequence: [u8; 12] = |imports_and_thunks|::arm64_slot_call();
                     let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
                     match end <= |text|::REL32_SPAN && offset <= 4294967295u64 && index <= 4294967295u64 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset as u32, import_index: index as u32 };
+                            slot_calls[slot] = |imports_and_thunks|::SlotCallSite { text_offset: offset as u32, import_index: index as u32 };
                             workspace.slot_call_count = slot + 1;
                             end
                         }
@@ -1625,8 +1693,8 @@ machine append_a64_stage_input(
         false ->
             match register >= 10u8 && register <= 13u8 {
                 true -> {
-                    let save_idx: u32 = 4u32 + ((register - 10u8) as u32);
-                    let ldr_word: u32 = 0xf94003e0u32 | (save_idx << 10u32) | 14u32;
+                    let save_index: u32 = 4u32 + ((register - 10u8) as u32);
+                    let ldr_word: u32 = 0xf94003e0u32 | (save_index << 10u32) | 14u32;
                     let str_word: u32 = 0xf90003e0u32 | (sp_offset_qwords << 10u32) | 14u32;
                     let after_ldr: u64 = |text|::append_u32_le_text(ldr_word, start, text_store);
                     match after_ldr > |text|::REL32_SPAN {
@@ -1645,28 +1713,30 @@ machine append_a64_stage_input(
 
 machine encode_aarch64_byte_sequence_equal(
     text_store: @mutable [u8],
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
     destination: u8,
-    left_count_arg: |bound_ir|::CallArgument,
-    right_count_arg: |bound_ir|::CallArgument,
+    left_count_argument: |bound_ir|::CallArgument,
+    right_count_argument: |bound_ir|::CallArgument,
     spill_slot_count: u64,
     site: u64,
     cursor: |text|::EncodeCursor,
-    ws: @mutable |pipeline|::EmitScratch
+    scratch: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let lc_spilled: bool8 = left_count_arg.preg == |bound_ir|::PHYS_REG_NONE && left_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (left_count_arg.spill_slot as u64) <= spill_slot_count;
-    let rc_spilled: bool8 = right_count_arg.preg == |bound_ir|::PHYS_REG_NONE && right_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (right_count_arg.spill_slot as u64) <= spill_slot_count;
-    let lc_reg: u8 = match lc_spilled {
+    let lc_spilled: bool8 = left_count_argument.preg == |bound_ir|::PHYS_REG_NONE && left_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+        && (left_count_argument.spill_slot as u64) <= spill_slot_count;
+    let rc_spilled: bool8 = right_count_argument.preg == |bound_ir|::PHYS_REG_NONE && right_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+        && (right_count_argument.spill_slot as u64) <= spill_slot_count;
+    let lc_register: u8 = match lc_spilled {
         true -> 16u8,
-        false -> left_count_arg.preg
+        false -> left_count_argument.preg
     };
-    let rc_reg: u8 = match rc_spilled {
+    let rc_register: u8 = match rc_spilled {
         true -> 17u8,
-        false -> right_count_arg.preg
+        false -> right_count_argument.preg
     };
     let outcome: |text|::EncodeCursor = match {
-        lhs > 30u8 || rhs > 30u8 || destination > 30u8 || lc_reg > 30u8 || rc_reg > 30u8 ->
+        left_operand > 30u8 || right_operand > 30u8 || destination > 30u8 || lc_register > 30u8 || rc_register > 30u8 ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -1675,14 +1745,15 @@ machine encode_aarch64_byte_sequence_equal(
             },
         _ -> {
             let first_param: u64 = match lc_spilled {
-                true -> |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 16u8, left_count_arg.spill_slot, cursor.text_len, ws),
+                true -> |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 16u8, left_count_argument.spill_slot, cursor.text_len, scratch),
                 false -> cursor.text_len
             };
             let second_param: u64 = match first_param > |text|::REL32_SPAN {
                 true -> first_param,
                 false ->
                     match rc_spilled {
-                        true -> |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 17u8, right_count_arg.spill_slot, first_param, ws),
+                        true ->
+                            |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, 17u8, right_count_argument.spill_slot, first_param, scratch),
                         false -> first_param
                     }
             };
@@ -1699,10 +1770,10 @@ machine encode_aarch64_byte_sequence_equal(
                 true -> pro1,
                 false -> |text|::append_u32_le_text(0xa90337ecu32, pro1, text_store)
             };
-            let s0: u64 = append_a64_stage_input(text_store, lhs, 0u32, pro2);
-            let s1: u64 = append_a64_stage_input(text_store, lc_reg, 1u32, s0);
-            let s2: u64 = append_a64_stage_input(text_store, rhs, 2u32, s1);
-            let s3: u64 = append_a64_stage_input(text_store, rc_reg, 3u32, s2);
+            let s0: u64 = append_a64_stage_input(text_store, left_operand, 0u32, pro2);
+            let s1: u64 = append_a64_stage_input(text_store, lc_register, 1u32, s0);
+            let s2: u64 = append_a64_stage_input(text_store, right_operand, 2u32, s1);
+            let s3: u64 = append_a64_stage_input(text_store, rc_register, 3u32, s2);
             // ldp x10, x11, [sp, #0]; ldp x12, x13, [sp, #16]
             let ld0: u64 = match s3 > |text|::REL32_SPAN {
                 true -> s3,
@@ -1712,8 +1783,8 @@ machine encode_aarch64_byte_sequence_equal(
                 true -> ld0,
                 false -> |text|::append_u32_le_text(0xa94137ecu32, ld0, text_store)
             };
-            mutable cmp_buf: [u8; 128];
-            let cmp_res: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_compare_byte_sequences_a64(
+            mutable comparison_buffer: [u8; 128];
+            let cmp_result: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_compare_byte_sequences_a64(
                 10u8,
                 11u8,
                 12u8,
@@ -1722,31 +1793,31 @@ machine encode_aarch64_byte_sequence_equal(
                 15u8,
                 16u8,
                 17u8,
-                @mutable cmp_buf[..]
+                @mutable comparison_buffer[..]
             );
-            let after_cmp: u64 = match cmp_res.ok && ld1 <= |text|::REL32_SPAN && cmp_res.next_len <= cmp_buf.length {
-                true -> |text|::append_text_slice(@cmp_buf[..], cmp_res.next_len, ld1, text_store),
+            let after_cmp: u64 = match cmp_result.ok && ld1 <= |text|::REL32_SPAN && cmp_result.next_len <= comparison_buffer.length {
+                true -> |text|::append_text_slice(@comparison_buffer[..], cmp_result.next_len, ld1, text_store),
                 false -> |text|::INVALID_OFFSET
             };
-            let after_dst: u64 = match after_cmp > |text|::REL32_SPAN {
+            let after_destination: u64 = match after_cmp > |text|::REL32_SPAN {
                 true -> after_cmp,
                 false ->
                     match destination >= 10u8 && destination <= 13u8 {
                         true -> {
-                            let save_idx: u32 = 4u32 + ((destination - 10u8) as u32);
-                            let str_dst: u32 = 0xf90003e0u32 | (save_idx << 10u32) | 17u32;
-                            |text|::append_u32_le_text(str_dst, after_cmp, text_store)
+                            let save_index: u32 = 4u32 + ((destination - 10u8) as u32);
+                            let str_destination: u32 = 0xf90003e0u32 | (save_index << 10u32) | 17u32;
+                            |text|::append_u32_le_text(str_destination, after_cmp, text_store)
                         },
                         false -> {
-                            let mov_dst: u32 = |opcodes|::ARM64_OPC_ORR_X | (17u32 << 16u32) | (31u32 << 5u32) | (destination as u32);
-                            |text|::append_u32_le_text(mov_dst, after_cmp, text_store)
+                            let mov_destination: u32 = |opcodes|::ARM64_OPC_ORR_X | (17u32 << 16u32) | (31u32 << 5u32) | (destination as u32);
+                            |text|::append_u32_le_text(mov_destination, after_cmp, text_store)
                         }
                     }
             };
             // ldp x10, x11, [sp, #32]; ldp x12, x13, [sp, #48]; add sp, sp, #64
-            let ep0: u64 = match after_dst > |text|::REL32_SPAN {
-                true -> after_dst,
-                false -> |text|::append_u32_le_text(0xa9422feau32, after_dst, text_store)
+            let ep0: u64 = match after_destination > |text|::REL32_SPAN {
+                true -> after_destination,
+                false -> |text|::append_u32_le_text(0xa9422feau32, after_destination, text_store)
             };
             let ep1: u64 = match ep0 > |text|::REL32_SPAN {
                 true -> ep0,

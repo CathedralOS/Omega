@@ -509,31 +509,40 @@ machine remap_qualifications_loop(
     source_start: u64,
     source_count: u64,
     argument_index: u64,
-    qual_offset: u64,
-    out_qualifications: @mutable [u64],
-    out_start: u64,
-    out_count: u64
+    qualification_offset: u64,
+    output_qualifications: @mutable [u64],
+    output_start: u64,
+    output_count: u64
 ) -> RemapOutcome
     requires membership_map_count <= membership_maps.length
     requires source_start <= source_qualifications.length
     requires source_count <= source_qualifications.length - source_start
-    requires qual_offset <= source_count
-    requires out_start <= out_qualifications.length
-    requires out_count <= out_qualifications.length - out_start
-    terminates by source_count - qual_offset
+    requires qualification_offset <= source_count
+    requires output_start <= output_qualifications.length
+    requires output_count <= output_qualifications.length - output_start
+    terminates by source_count - qualification_offset
 {
-    let outcome: RemapOutcome = match qual_offset < source_count {
-        false -> RemapOutcome { status: ARG_PREP_OK, count: out_count },
+    let outcome: RemapOutcome = match qualification_offset < source_count {
+        false -> RemapOutcome { status: ARG_PREP_OK, count: output_count },
         true -> {
-            let source_domain: u64 = source_qualifications[source_start + qual_offset];
+            let source_domain: u64 = source_qualifications[source_start + qualification_offset];
             let map_slot: u64 = find_membership_destination(membership_maps, membership_map_count, argument_index, source_domain, 0u64);
             match map_slot >= membership_maps.length {
-                true -> RemapOutcome { status: ARG_PREP_UNADMITTED_QUALIFICATION, count: out_count },
+                true -> RemapOutcome {
+                        status: ARG_PREP_UNADMITTED_QUALIFICATION,
+                        count: output_count
+                    },
                 false -> {
                     let destination_domain: u64 = membership_maps[map_slot].destination_domain;
-                    let inserted: SortedInsertOutcome = insert_sorted_unique_u64_loop(out_qualifications, out_start, out_count, destination_domain, 0u64);
-                    match !inserted.ok || inserted.count > out_qualifications.length - out_start {
-                        true -> RemapOutcome { status: ARG_PREP_CAPACITY_EXCEEDED, count: out_count },
+                    let inserted: SortedInsertOutcome = insert_sorted_unique_u64_loop(
+                        output_qualifications,
+                        output_start,
+                        output_count,
+                        destination_domain,
+                        0u64
+                    );
+                    match !inserted.ok || inserted.count > output_qualifications.length - output_start {
+                        true -> RemapOutcome { status: ARG_PREP_CAPACITY_EXCEEDED, count: output_count },
                         false ->
                             remap_qualifications_loop(
                                 membership_maps,
@@ -542,9 +551,9 @@ machine remap_qualifications_loop(
                                 source_start,
                                 source_count,
                                 argument_index,
-                                qual_offset + 1u64,
-                                out_qualifications,
-                                out_start,
+                                qualification_offset + 1u64,
+                                output_qualifications,
+                                output_start,
                                 inserted.count
                             )
                     }
@@ -558,19 +567,19 @@ machine remap_qualifications_loop(
 machine copy_affine_frontier_loop(
     source_places: @[u64],
     source_count: u64,
-    out_places: @mutable [u64],
+    output_places: @mutable [u64],
     scan_index: u64
 )
     requires scan_index <= source_count
     requires source_count <= source_places.length
-    requires source_count <= out_places.length
+    requires source_count <= output_places.length
     terminates by source_count - scan_index
 {
     match scan_index < source_count {
         false -> {},
         true -> {
-            out_places[scan_index] = source_places[scan_index];
-            copy_affine_frontier_loop(source_places, source_count, out_places, scan_index + 1u64)
+            output_places[scan_index] = source_places[scan_index];
+            copy_affine_frontier_loop(source_places, source_count, output_places, scan_index + 1u64)
         }
     };
 }
@@ -813,15 +822,15 @@ machine prepare_component_arguments_loop(
     completion_receipts: @[CompletionReceiptRecord],
     live_claims: @[LiveClaimRecord],
     membership_maps: @[QualificationMembershipMap],
-    out_prepared: @mutable [PreparedComponentArgument],
-    out_qualifications: @mutable [u64],
-    out_byte_inputs: @mutable [ComponentByteInputRecord],
-    out_opaque_indices: @mutable [u64],
-    out_scalar_indices: @mutable [u64],
-    out_empty_indices: @mutable [u64],
-    out_content_indices: @mutable [u64],
-    out_borrowed_mutation_places: @mutable [u64],
-    out_remaining_affine_places: @mutable [u64],
+    output_prepared: @mutable [PreparedComponentArgument],
+    output_qualifications: @mutable [u64],
+    output_byte_inputs: @mutable [ComponentByteInputRecord],
+    output_opaque_indices: @mutable [u64],
+    output_scalar_indices: @mutable [u64],
+    output_empty_indices: @mutable [u64],
+    output_content_indices: @mutable [u64],
+    output_borrowed_mutation_places: @mutable [u64],
+    output_remaining_affine_places: @mutable [u64],
     summary: @mutable PreparedComponentArguments,
     argument_index: u64
 )
@@ -829,7 +838,7 @@ machine prepare_component_arguments_loop(
     requires arguments.length <= receiver_parameters.length
     requires arguments.length <= supplied_parameters.length
     requires arguments.length <= entry_parameters.length
-    requires arguments.length <= out_prepared.length
+    requires arguments.length <= output_prepared.length
     terminates by arguments.length - argument_index
 {
     match summary.status != ARG_PREP_OK || argument_index >= arguments.length {
@@ -841,7 +850,7 @@ machine prepare_component_arguments_loop(
             let formal: ComponentParameterSpec = entry_parameters[argument_index];
             let contract: u8 = argument_contract_status(@argument, @required, @supplied, @formal);
             let claim: ArgumentClaim = match contract == ARG_PREP_OK {
-                true -> argument_claim(@argument, @formal, argument_index, entry_claims, completion_receipts, live_claims, @out_prepared[..argument_index]),
+                true -> argument_claim(@argument, @formal, argument_index, entry_claims, completion_receipts, live_claims, @output_prepared[..argument_index]),
                 false -> ArgumentClaim { status: contract, id: 0 }
             };
             let borrowed: bool8 = access_is_reading_borrow(argument.access);
@@ -860,7 +869,7 @@ machine prepare_component_arguments_loop(
                 status != ARG_PREP_OK -> RemapOutcome { status: status, count: 0 },
                 argument.qualification_start > source_qualifications.length || argument.qualification_count > source_qualifications.length - argument.qualification_start ->
                     RemapOutcome { status: ARG_PREP_UNADMITTED_QUALIFICATION, count: 0 },
-                start > out_qualifications.length -> RemapOutcome { status: ARG_PREP_CAPACITY_EXCEEDED, count: 0 },
+                start > output_qualifications.length -> RemapOutcome { status: ARG_PREP_CAPACITY_EXCEEDED, count: 0 },
                 _ ->
                     remap_qualifications_loop(
                         membership_maps,
@@ -870,7 +879,7 @@ machine prepare_component_arguments_loop(
                         argument.qualification_count,
                         argument_index,
                         0u64,
-                        out_qualifications,
+                        output_qualifications,
                         start,
                         0u64
                     )
@@ -882,21 +891,21 @@ machine prepare_component_arguments_loop(
                     summary.status = mapped.status;
                     summary.failing_argument_index = argument_index;
                 },
-                start > out_qualifications.length || mapped.count > out_qualifications.length - start -> {
+                start > output_qualifications.length || mapped.count > output_qualifications.length - start -> {
                     summary.status = ARG_PREP_CAPACITY_EXCEEDED;
                     summary.failing_argument_index = argument_index;
                 },
                 _ -> {
                     let linear: bool8 = required.multiplicity == MULTIPLICITY_LINEAR;
                     let routed: bool8 = match {
-                        mutates && summary.borrowed_mutation_count >= out_borrowed_mutation_places.length -> false,
-                        kind == ARG_KIND_BYTE_VIEW && summary.byte_input_count < out_byte_inputs.length -> {
+                        mutates && summary.borrowed_mutation_count >= output_borrowed_mutation_places.length -> false,
+                        kind == ARG_KIND_BYTE_VIEW && summary.byte_input_count < output_byte_inputs.length -> {
                             let slot: u64 = summary.byte_input_count;
                             let byte_kind: u8 = match mutates {
                                 true -> BYTE_INPUT_MUTABLE,
                                 false -> BYTE_INPUT_SHARED
                             };
-                            out_byte_inputs[slot] = ComponentByteInputRecord {
+                            output_byte_inputs[slot] = ComponentByteInputRecord {
                                 argument_index: argument_index,
                                 input_kind: byte_kind,
                                 has_address: argument.byte_view_has_address,
@@ -909,28 +918,28 @@ machine prepare_component_arguments_loop(
                             summary.needs_scalar_scope = summary.needs_scalar_scope || mutates;
                             true
                         },
-                        kind == ARG_KIND_SCALAR_LENT && summary.scalar_argument_count < out_scalar_indices.length -> {
+                        kind == ARG_KIND_SCALAR_LENT && summary.scalar_argument_count < output_scalar_indices.length -> {
                             let slot: u64 = summary.scalar_argument_count;
-                            out_scalar_indices[slot] = argument_index;
+                            output_scalar_indices[slot] = argument_index;
                             summary.scalar_argument_count = slot + 1;
                             summary.needs_scalar_scope = true;
                             true
                         },
-                        kind == ARG_KIND_SHARED_EMPTY && summary.empty_argument_count < out_empty_indices.length -> {
+                        kind == ARG_KIND_SHARED_EMPTY && summary.empty_argument_count < output_empty_indices.length -> {
                             let slot: u64 = summary.empty_argument_count;
-                            out_empty_indices[slot] = argument_index;
+                            output_empty_indices[slot] = argument_index;
                             summary.empty_argument_count = slot + 1;
                             true
                         },
-                        kind == ARG_KIND_OWNED_CONTENTS && summary.content_argument_count < out_content_indices.length -> {
+                        kind == ARG_KIND_OWNED_CONTENTS && summary.content_argument_count < output_content_indices.length -> {
                             let slot: u64 = summary.content_argument_count;
-                            out_content_indices[slot] = argument_index;
+                            output_content_indices[slot] = argument_index;
                             summary.content_argument_count = slot + 1;
                             true
                         },
-                        kind == ARG_KIND_OPAQUE_LENT && summary.opaque_argument_count < out_opaque_indices.length -> {
+                        kind == ARG_KIND_OPAQUE_LENT && summary.opaque_argument_count < output_opaque_indices.length -> {
                             let slot: u64 = summary.opaque_argument_count;
-                            out_opaque_indices[slot] = argument_index;
+                            output_opaque_indices[slot] = argument_index;
                             summary.opaque_argument_count = slot + 1;
                             true
                         },
@@ -942,10 +951,10 @@ machine prepare_component_arguments_loop(
                             summary.failing_argument_index = argument_index;
                         },
                         true -> {
-                            match mutates && summary.borrowed_mutation_count < out_borrowed_mutation_places.length {
+                            match mutates && summary.borrowed_mutation_count < output_borrowed_mutation_places.length {
                                 true -> {
                                     let slot: u64 = summary.borrowed_mutation_count;
-                                    out_borrowed_mutation_places[slot] = argument.place_id;
+                                    output_borrowed_mutation_places[slot] = argument.place_id;
                                     summary.borrowed_mutation_count = slot + 1;
                                 },
                                 false -> {}
@@ -956,10 +965,10 @@ machine prepare_component_arguments_loop(
                                 },
                                 false -> {}
                             };
-                            match !linear && !borrowed && summary.remaining_affine_count <= out_remaining_affine_places.length {
+                            match !linear && !borrowed && summary.remaining_affine_count <= output_remaining_affine_places.length {
                                 true -> {
                                     summary.remaining_affine_count = remove_affine_place_loop(
-                                        out_remaining_affine_places,
+                                        output_remaining_affine_places,
                                         summary.remaining_affine_count,
                                         argument.place_id,
                                         0,
@@ -968,7 +977,7 @@ machine prepare_component_arguments_loop(
                                 },
                                 false -> {}
                             };
-                            out_prepared[argument_index] = PreparedComponentArgument {
+                            output_prepared[argument_index] = PreparedComponentArgument {
                                 argument_index: argument_index,
                                 routed_kind: kind,
                                 target_structural_type_id: supplied.structural_type_id,
@@ -991,15 +1000,15 @@ machine prepare_component_arguments_loop(
                                 completion_receipts,
                                 live_claims,
                                 membership_maps,
-                                out_prepared,
-                                out_qualifications,
-                                out_byte_inputs,
-                                out_opaque_indices,
-                                out_scalar_indices,
-                                out_empty_indices,
-                                out_content_indices,
-                                out_borrowed_mutation_places,
-                                out_remaining_affine_places,
+                                output_prepared,
+                                output_qualifications,
+                                output_byte_inputs,
+                                output_opaque_indices,
+                                output_scalar_indices,
+                                output_empty_indices,
+                                output_content_indices,
+                                output_borrowed_mutation_places,
+                                output_remaining_affine_places,
                                 summary,
                                 argument_index + 1u64
                             )

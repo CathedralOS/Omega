@@ -188,8 +188,8 @@ mod tests {
     #[test]
     fn gate_attributes_accept_dpl0_and_dpl3_interrupt_gates_and_reject_all_other_bytes() {
         let mut emitted = Vec::new();
-        let mut condition_reg = None;
-        let mut attr_reg = None;
+        let mut condition_register = None;
+        let mut attr_register = None;
         with_builder(NativeTarget::linux_x64(), |builder, row| {
             let source_block = BlockId::new(1).unwrap();
             let anchor = PlaceId::new(1).unwrap();
@@ -246,31 +246,31 @@ mod tests {
                 .split_last()
                 .expect("checking block must end with CompareI64Zero");
             assert_eq!(last.kind, SelectedInstructionKind::CompareI64Zero);
-            condition_reg = Some(last.operands[0].virtual_register);
+            condition_register = Some(last.operands[0].virtual_register);
             emitted = body.to_vec();
-            attr_reg = Some(attributes);
+            attr_register = Some(attributes);
         });
 
-        let attr_reg = attr_reg.expect("attribute register");
-        let condition_reg = condition_reg.expect("branch condition register");
-        let max_reg = emitted
+        let attr_register = attr_register.expect("attribute register");
+        let condition_register = condition_register.expect("branch condition register");
+        let max_register = emitted
             .iter()
             .flat_map(|ins| {
                 ins.operands
                     .iter()
                     .map(|operand| operand.virtual_register.0 as usize)
             })
-            .chain([attr_reg.0 as usize, condition_reg.0 as usize])
+            .chain([attr_register.0 as usize, condition_register.0 as usize])
             .max()
             .unwrap_or(0)
             + 1;
-        let mut regs = vec![0u64; max_reg];
+        let mut registers = vec![0u64; max_register];
 
         // Evaluate the emitted selected instructions on every possible byte value.
         for byte in 0u8..=u8::MAX {
-            regs.fill(0);
+            registers.fill(0);
             let mut last_compare = None;
-            regs[attr_reg.0 as usize] = u64::from(byte);
+            registers[attr_register.0 as usize] = u64::from(byte);
             for ins in &emitted {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
@@ -280,26 +280,27 @@ mod tests {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(value),
                     } => {
-                        regs[ins.operands[0].virtual_register.0 as usize] = value as u64;
+                        registers[ins.operands[0].virtual_register.0 as usize] = value as u64;
                     }
                     SelectedInstructionKind::CompareI64 => {
-                        let lhs = regs[ins.operands[0].virtual_register.0 as usize];
-                        let rhs = regs[ins.operands[1].virtual_register.0 as usize];
+                        let lhs = registers[ins.operands[0].virtual_register.0 as usize];
+                        let rhs = registers[ins.operands[1].virtual_register.0 as usize];
                         last_compare = Some((lhs, rhs));
                     }
                     SelectedInstructionKind::MaterializeBooleanEqual => {
                         let (lhs, rhs) = last_compare.expect("CompareI64 must precede materialize");
-                        regs[ins.operands[0].virtual_register.0 as usize] = u64::from(lhs == rhs);
+                        registers[ins.operands[0].virtual_register.0 as usize] =
+                            u64::from(lhs == rhs);
                     }
                     SelectedInstructionKind::BitwiseOrI64 => {
-                        let lhs = regs[ins.operands[0].virtual_register.0 as usize];
-                        let rhs = regs[ins.operands[1].virtual_register.0 as usize];
-                        regs[ins.operands[2].virtual_register.0 as usize] = lhs | rhs;
+                        let lhs = registers[ins.operands[0].virtual_register.0 as usize];
+                        let rhs = registers[ins.operands[1].virtual_register.0 as usize];
+                        registers[ins.operands[2].virtual_register.0 as usize] = lhs | rhs;
                     }
                     other => panic!("unexpected instruction in gate attribute guard: {other:?}"),
                 }
             }
-            let accepted = regs[condition_reg.0 as usize] != 0;
+            let accepted = registers[condition_register.0 as usize] != 0;
             let expected = matches!(byte, 0x8e | 0xee);
             assert_eq!(
                 accepted, expected,

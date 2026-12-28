@@ -3,9 +3,9 @@
 // `seeded_continuation`, and `traits_providers_and_escapes`.
 
 use cohort_dispatch_and_const_lookup.omg as cdcl;
-use progress_and_ranking.omg as pr;
-use seeded_continuation.omg as sc;
-use traits_providers_and_escapes.omg as tpe;
+use progress_and_ranking.omg;
+use seeded_continuation.omg;
+use traits_providers_and_escapes.omg;
 
 // 1. cohort_dispatch_and_const_lookup.omg
 public machine s03l_lookup_typed_const_by_ordinal(
@@ -21,7 +21,8 @@ public machine s03l_plan_cohort_machine_dispatch(
     machine_frontier: u64,
     completed_count: u64
 ) -> |cdcl|::CohortMachineDispatchPlan
-    requires machine_frontier <= total_machines {
+    requires machine_frontier <= total_machines
+{
     |cdcl|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count)
 }
 
@@ -58,24 +59,25 @@ public machine s03l_join_constant_expression_types(
 
 // 2. progress_and_ranking.omg
 public machine s03l_lookup_sorted_update(
-    updates: @[|pr|::SymbolUpdateRow],
+    updates: @[|progress_and_ranking|::SymbolUpdateRow],
     symbol: u32
 ) -> u64
-    ensures result <= updates.length {
-    |pr|::lookup_sorted_update(updates, symbol)
+    ensures result <= updates.length
+{
+    |progress_and_ranking|::lookup_sorted_update(updates, symbol)
 }
 
 // 3. seeded_continuation.omg
 public machine s03l_validate_unique_selected_machines(
-    selected: @[|sc|::SymbolHandleKey]
+    selected: @[|seeded_continuation|::SymbolHandleKey]
 ) -> bool8 {
-    |sc|::validate_unique_selected_machines(selected)
+    |seeded_continuation|::validate_unique_selected_machines(selected)
 }
 
 // 4. traits_providers_and_escapes.omg
 public machine s03l_finalize_provider_selections_in_place(
     occurrences: @[u32],
     selections: @mutable [u8]
-) -> |tpe|::ProviderFinalizeResult {
-    |tpe|::finalize_provider_selections_in_place(occurrences, selections)
+) -> |traits_providers_and_escapes|::ProviderFinalizeResult {
+    |traits_providers_and_escapes|::finalize_provider_selections_in_place(occurrences, selections)
 }

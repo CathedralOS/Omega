@@ -146,13 +146,13 @@ machine plan_tail_chunks(
     tail_base: u64,
     tail_bytes: u64,
     byte_position: u64,
-    out_chunks: @mutable [WideTailChunk],
+    output_chunks: @mutable [WideTailChunk],
     chunk_count: u64
 ) -> u64
     requires byte_position <= tail_bytes
     requires tail_bytes < 8u64
     requires tail_base <= 512u64
-    requires chunk_count <= out_chunks.length
+    requires chunk_count <= output_chunks.length
     terminates by tail_bytes - byte_position
 {
     let outcome: u64 = match byte_position >= tail_bytes {
@@ -167,15 +167,15 @@ machine plan_tail_chunks(
                         false -> 1u64
                     }
             };
-            match chunk_count < out_chunks.length {
+            match chunk_count < output_chunks.length {
                 false -> 0u64,
                 true -> {
-                    out_chunks[chunk_count] = WideTailChunk {
+                    output_chunks[chunk_count] = WideTailChunk {
                         byte_offset: tail_base + byte_position,
                         shift_bits: byte_position * 8u64,
                         width_bytes: chunk_bytes
                     };
-                    plan_tail_chunks(tail_base, tail_bytes, byte_position + chunk_bytes, out_chunks, chunk_count + 1u64)
+                    plan_tail_chunks(tail_base, tail_bytes, byte_position + chunk_bytes, output_chunks, chunk_count + 1u64)
                 }
             }
         }
@@ -229,20 +229,20 @@ public machine plan_wide_memory_transfer(
 
 machine has_wide_slot_entry(
     slots: @[WideSlotRecord],
-    slot_len: u64,
+    slot_length: u64,
     slot_index: u64,
     value_id: u64
 ) -> bool8
-    requires slot_len <= slots.length
-    requires slot_index <= slot_len
-    terminates by slot_len - slot_index
+    requires slot_length <= slots.length
+    requires slot_index <= slot_length
+    terminates by slot_length - slot_index
 {
-    let outcome: bool8 = match slot_index >= slot_len {
+    let outcome: bool8 = match slot_index >= slot_length {
         true -> false,
         false ->
             match slots[slot_index].value_id == value_id {
                 true -> true,
-                false -> has_wide_slot_entry(slots, slot_len, slot_index + 1u64, value_id)
+                false -> has_wide_slot_entry(slots, slot_length, slot_index + 1u64, value_id)
             }
     };
     outcome
@@ -292,7 +292,7 @@ machine scan_split_locations(
     expected_bytes: u64,
     location_index: u64,
     covered_bytes: u64,
-    reg_count: u64,
+    register_count: u64,
     stack_count: u64,
     min_stack: u64,
     max_end: u64,
@@ -300,7 +300,7 @@ machine scan_split_locations(
 ) -> SplitScanResult
     requires location_index <= locations.length
     requires covered_bytes <= expected_bytes
-    requires reg_count <= location_index
+    requires register_count <= location_index
     requires stack_count <= location_index
     terminates by locations.length - location_index
 {
@@ -316,7 +316,7 @@ machine scan_split_locations(
         true ->
             SplitScanResult {
                 valid: covered_bytes == expected_bytes,
-                reg_count: reg_count,
+                reg_count: register_count,
                 stack_count: stack_count,
                 min_stack: min_stack,
                 max_end: max_end,
@@ -336,7 +336,7 @@ machine scan_split_locations(
                                 expected_bytes,
                                 location_index + 1u64,
                                 next_covered,
-                                reg_count + 1u64,
+                                register_count + 1u64,
                                 stack_count,
                                 min_stack,
                                 max_end,
@@ -367,7 +367,7 @@ machine scan_split_locations(
                                                 expected_bytes,
                                                 location_index + 1u64,
                                                 next_covered,
-                                                reg_count,
+                                                register_count,
                                                 stack_count + 1u64,
                                                 next_min_stack,
                                                 next_max_end,
@@ -670,16 +670,16 @@ public machine plan_wide_call_result(
                     match locations.length == 0u64 || locations.length > 1073741823u64 || !are_all_register_locations(locations, 0u64) {
                         true -> invalid,
                         false -> {
-                            let result_reg_count: u64 = locations.length;
+                            let result_register_count: u64 = locations.length;
                             let total: u64 = match has_selector {
-                                true -> arg_operand_count + result_reg_count + 1u64,
-                                false -> arg_operand_count + result_reg_count
+                                true -> arg_operand_count + result_register_count + 1u64,
+                                false -> arg_operand_count + result_register_count
                             };
                             WideCallResultPlan {
                                 valid: true,
                                 is_indirect: false,
                                 total_operands: total,
-                                result_reg_count: result_reg_count,
+                                result_reg_count: result_register_count,
                                 selector_insert_index: arg_operand_count,
                                 needs_post_call_stores: true
                             }

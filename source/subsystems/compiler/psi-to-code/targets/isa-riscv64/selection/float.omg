@@ -4,8 +4,8 @@
 // float result policies, jump-free min/max, nearest/directed arithmetic,
 // and exact/saturating/trapping float-to-integer truncation.
 
-use encoding.omg as enc;
-use binding.omg as bnd;
+use encoding.omg;
+use binding.omg;
 use program.omg as prog;
 use selection/call.omg as csel;
 
@@ -59,35 +59,35 @@ public data RvFloatRangeBounds [copy] {
 
 machine fixed_int_reg(
     register: u8
-) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec {
+) -> |binding|::RvRegSpec {
+    |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: register
     }
 }
 
 machine fixed_float_reg(
     register: u8
-) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec {
+) -> |binding|::RvRegSpec {
+    |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_FLOAT,
+        kind: |binding|::REG_FIXED_FLOAT,
         reg_num: register
     }
 }
 
 machine push_selected(
-    out: @mutable [|bnd|::RvSelectedInst],
+    output: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    inst: |bnd|::RvSelectedInst
+    instruction: |binding|::RvSelectedInst
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match count < out.length {
+    let outcome: u64 = match count < output.length {
         true -> {
-            out[count] = inst;
+            output[count] = instruction;
             count + 1u64
         },
         _ -> count
@@ -115,16 +115,16 @@ public machine rv_float_from_int_convert_op(
     precision: u8,
     is_signed: bool8
 ) -> u8 {
-    let outcome: u8 = match precision == |enc|::FP_SINGLE {
+    let outcome: u8 = match precision == |encoding|::FP_SINGLE {
         true ->
             match is_signed {
-                true -> |enc|::FP_CVT_S_L,
-                false -> |enc|::FP_CVT_S_LU
+                true -> |encoding|::FP_CVT_S_L,
+                false -> |encoding|::FP_CVT_S_LU
             },
         false ->
             match is_signed {
-                true -> |enc|::FP_CVT_D_L,
-                false -> |enc|::FP_CVT_D_LU
+                true -> |encoding|::FP_CVT_D_L,
+                false -> |encoding|::FP_CVT_D_LU
             }
     };
     outcome
@@ -135,16 +135,16 @@ public machine rv_float_to_int_convert_op(
     precision: u8,
     is_signed: bool8
 ) -> u8 {
-    let outcome: u8 = match precision == |enc|::FP_SINGLE {
+    let outcome: u8 = match precision == |encoding|::FP_SINGLE {
         true ->
             match is_signed {
-                true -> |enc|::FP_CVT_L_S,
-                false -> |enc|::FP_CVT_LU_S
+                true -> |encoding|::FP_CVT_L_S,
+                false -> |encoding|::FP_CVT_LU_S
             },
         false ->
             match is_signed {
-                true -> |enc|::FP_CVT_L_D,
-                false -> |enc|::FP_CVT_LU_D
+                true -> |encoding|::FP_CVT_L_D,
+                false -> |encoding|::FP_CVT_LU_D
             }
     };
     outcome
@@ -162,7 +162,7 @@ public machine rv_trapping_float_to_int_bounds(
         lower_bits: 0i64,
         upper_bits: 0i64
     };
-    let outcome: RvFloatRangeBounds = match precision == |enc|::FP_SINGLE {
+    let outcome: RvFloatRangeBounds = match precision == |encoding|::FP_SINGLE {
         true ->
             match is_signed {
                 false ->
@@ -288,10 +288,10 @@ public machine rv_trapping_float_to_int_bounds(
 // 1:1 port of branchless `selection/float.rs` predicate lowering:
 // `fclass t0, src; andi t0, t0, mask; sub t0, zero, t0; srli dest, t0, 63`.
 public machine rv_select_float_predicate_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
-    source: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
+    source: |binding|::RvRegSpec,
     precision: u8,
     pred_op: u8
 ) -> u64
@@ -302,66 +302,66 @@ public machine rv_select_float_predicate_into(
     let outcome: u64 = match mask == 0i64 {
         true -> count,
         _ -> {
-            let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-            let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-            let c1: u64 = push_selected(
+            let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+            let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let count_after_float_classify: u64 = push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: source,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CLASSIFY,
                     aux0: precision,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c2: u64 = push_selected(
+            let count_after_and_immediate: u64 = push_selected(
                 out,
-                c1,
-                |bnd|::RvSelectedInst {
+                count_after_float_classify,
+                |binding|::RvSelectedInst {
                     imm: mask,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: temporary_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_AND_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c3: u64 = push_selected(
+            let count_after_binary_alu: u64 = push_selected(
                 out,
-                c2,
-                |bnd|::RvSelectedInst {
+                count_after_and_immediate,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: zero_reg,
-                    right: temp_reg,
-                    third: zero_reg,
+                    dest: temporary_register,
+                    left: zero_register,
+                    right: temporary_register,
+                    third: zero_register,
                     op: OP_BINARY_ALU,
-                    aux0: |enc|::ALU_SUB,
+                    aux0: |encoding|::ALU_SUB,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
             push_selected(
                 out,
-                c3,
-                |bnd|::RvSelectedInst {
+                count_after_binary_alu,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: |prog|::OP_SHIFT_RIGHT,
                     aux0: 63u8,
                     aux1: 0u8,
@@ -374,58 +374,58 @@ public machine rv_select_float_predicate_into(
 }
 
 machine emit_mask_bool_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    output: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
-    src_mask: |bnd|::RvRegSpec,
+    destination: |binding|::RvRegSpec,
+    source_mask: |binding|::RvRegSpec,
     bitmask: i64
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let c1: u64 = push_selected(
-        out,
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let count_after_and_immediate: u64 = push_selected(
+        output,
         count,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: bitmask,
             slot_index: 0u64,
-            dest: dest,
-            left: src_mask,
-            right: zero_reg,
-            third: zero_reg,
+            dest: destination,
+            left: source_mask,
+            right: zero_register,
+            third: zero_register,
             op: OP_AND_IMM,
             aux0: 0u8,
             aux1: 0u8,
             aux2: 0u8
         }
     );
-    let c2: u64 = push_selected(
-        out,
-        c1,
-        |bnd|::RvSelectedInst {
+    let count_after_binary_alu: u64 = push_selected(
+        output,
+        count_after_and_immediate,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: dest,
-            left: zero_reg,
-            right: dest,
-            third: zero_reg,
+            dest: destination,
+            left: zero_register,
+            right: destination,
+            third: zero_register,
             op: OP_BINARY_ALU,
-            aux0: |enc|::ALU_SUB,
+            aux0: |encoding|::ALU_SUB,
             aux1: 0u8,
             aux2: 0u8
         }
     );
     push_selected(
-        out,
-        c2,
-        |bnd|::RvSelectedInst {
+        output,
+        count_after_binary_alu,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: dest,
-            left: dest,
-            right: zero_reg,
-            third: zero_reg,
+            dest: destination,
+            left: destination,
+            right: zero_register,
+            third: zero_register,
             op: |prog|::OP_SHIFT_RIGHT,
             aux0: 63u8,
             aux1: 0u8,
@@ -436,29 +436,29 @@ machine emit_mask_bool_into(
 
 // 1:1 port of branchless `selection/float.rs::Selector::emit_float_classify_word`.
 public machine rv_select_float_classify_word_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
     precision: u8,
-    source: |bnd|::RvRegSpec,
-    dest: |bnd|::RvRegSpec
+    source: |binding|::RvRegSpec,
+    dest: |binding|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-    let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    let third_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
-    let c1: u64 = push_selected(
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second_register: |binding|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let third_register: |binding|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+    let count_after_float_classify: u64 = push_selected(
         out,
         count,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: temp_reg,
+            dest: temporary_register,
             left: source,
-            right: zero_reg,
-            third: zero_reg,
+            right: zero_register,
+            third: zero_register,
             op: OP_FLOAT_CLASSIFY,
             aux0: precision,
             aux1: 0u8,
@@ -466,87 +466,87 @@ public machine rv_select_float_classify_word_into(
         }
     );
     // Ordinal bit 2 (Zero: 0x018 = 24).
-    let c2: u64 = emit_mask_bool_into(out, c1, second_reg, temp_reg, 24i64);
+    let c2: u64 = emit_mask_bool_into(out, count_after_float_classify, second_register, temporary_register, 24i64);
     // Ordinal bit 1 (Normal | Subnormal: 0x066 = 102).
-    let c3: u64 = emit_mask_bool_into(out, c2, third_reg, temp_reg, 102i64);
-    let c4: u64 = push_selected(
+    let c3: u64 = emit_mask_bool_into(out, c2, third_register, temporary_register, 102i64);
+    let count_after_shift_left: u64 = push_selected(
         out,
         c3,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: second_reg,
-            left: second_reg,
-            right: zero_reg,
-            third: zero_reg,
+            dest: second_register,
+            left: second_register,
+            right: zero_register,
+            third: zero_register,
             op: |prog|::OP_SHIFT_LEFT,
             aux0: 1u8,
             aux1: 0u8,
             aux2: 0u8
         }
     );
-    let c5: u64 = push_selected(
+    let count_after_binary_alu: u64 = push_selected(
         out,
-        c4,
-        |bnd|::RvSelectedInst {
+        count_after_shift_left,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: second_reg,
-            left: second_reg,
-            right: third_reg,
-            third: zero_reg,
+            dest: second_register,
+            left: second_register,
+            right: third_register,
+            third: zero_register,
             op: OP_BINARY_ALU,
-            aux0: |enc|::ALU_OR,
+            aux0: |encoding|::ALU_OR,
             aux1: 0u8,
             aux2: 0u8
         }
     );
     // Ordinal bit 0 (Infinite | Subnormal: 0x0a5 = 165).
-    let c6: u64 = emit_mask_bool_into(out, c5, third_reg, temp_reg, 165i64);
-    let c7: u64 = push_selected(
+    let c6: u64 = emit_mask_bool_into(out, count_after_binary_alu, third_register, temporary_register, 165i64);
+    let count_after_shift_left_2: u64 = push_selected(
         out,
         c6,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: second_reg,
-            left: second_reg,
-            right: zero_reg,
-            third: zero_reg,
+            dest: second_register,
+            left: second_register,
+            right: zero_register,
+            third: zero_register,
             op: |prog|::OP_SHIFT_LEFT,
             aux0: 1u8,
             aux1: 0u8,
             aux2: 0u8
         }
     );
-    let c8: u64 = push_selected(
+    let count_after_binary_alu_2: u64 = push_selected(
         out,
-        c7,
-        |bnd|::RvSelectedInst {
+        count_after_shift_left_2,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: second_reg,
-            left: second_reg,
-            right: third_reg,
-            third: zero_reg,
+            dest: second_register,
+            left: second_register,
+            right: third_register,
+            third: zero_register,
             op: OP_BINARY_ALU,
-            aux0: |enc|::ALU_OR,
+            aux0: |encoding|::ALU_OR,
             aux1: 0u8,
             aux2: 0u8
         }
     );
     // Sign bit into bit 32 (Negative: 0x00f = 15).
-    let c9: u64 = emit_mask_bool_into(out, c8, third_reg, temp_reg, 15i64);
-    let c10: u64 = push_selected(
+    let c9: u64 = emit_mask_bool_into(out, count_after_binary_alu_2, third_register, temporary_register, 15i64);
+    let count_after_shift_left_3: u64 = push_selected(
         out,
         c9,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: third_reg,
-            left: third_reg,
-            right: zero_reg,
-            third: zero_reg,
+            dest: third_register,
+            left: third_register,
+            right: zero_register,
+            third: zero_register,
             op: |prog|::OP_SHIFT_LEFT,
             aux0: 32u8,
             aux1: 0u8,
@@ -555,16 +555,16 @@ public machine rv_select_float_classify_word_into(
     );
     push_selected(
         out,
-        c10,
-        |bnd|::RvSelectedInst {
+        count_after_shift_left_3,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
             dest: dest,
-            left: second_reg,
-            right: third_reg,
-            third: zero_reg,
+            left: second_register,
+            right: third_register,
+            third: zero_register,
             op: OP_BINARY_ALU,
-            aux0: |enc|::ALU_OR,
+            aux0: |encoding|::ALU_OR,
             aux1: 0u8,
             aux2: 0u8
         }
@@ -573,33 +573,33 @@ public machine rv_select_float_classify_word_into(
 
 // 1:1 port of `selection/float.rs::Selector::float_result_policy`.
 public machine rv_select_float_result_policy_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
     precision: u8,
     policy_kind: u8,
-    raw: |bnd|::RvRegSpec,
-    eligible: |bnd|::RvRegSpec,
-    dest: |bnd|::RvRegSpec,
+    raw: |binding|::RvRegSpec,
+    eligible: |binding|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
     label_id: u64
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-    let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let ftemp: |binding|::RvRegSpec = fixed_float_reg(|encoding|::RV_FT0);
     let outcome: u64 = match policy_kind == FPOLICY_TRAPPING {
         true -> {
             let c1: u64 = push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: raw,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CLASSIFY,
                     aux0: precision,
                     aux1: 0u8,
@@ -609,13 +609,13 @@ public machine rv_select_float_result_policy_into(
             let c2: u64 = push_selected(
                 out,
                 c1,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 126i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: temporary_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_AND_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
@@ -625,15 +625,15 @@ public machine rv_select_float_result_policy_into(
             let c3: u64 = push_selected(
                 out,
                 c2,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: label_id,
-                    dest: zero_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_NE,
+                    aux0: |encoding|::COND_NE,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
@@ -641,13 +641,13 @@ public machine rv_select_float_result_policy_into(
             let c4: u64 = push_selected(
                 out,
                 c3,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: |csel|::OP_TRAP,
                     aux0: 0u8,
                     aux1: 0u8,
@@ -657,13 +657,13 @@ public machine rv_select_float_result_policy_into(
             let c5: u64 = push_selected(
                 out,
                 c4,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_LABEL,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
@@ -673,27 +673,27 @@ public machine rv_select_float_result_policy_into(
             |prog|::rv_select_float_copy_into(out, c5, dest, raw)
         },
         _ -> {
-            let to_int: u8 = match precision == |enc|::FP_SINGLE {
-                true -> |enc|::FP_MV_X_W,
-                false -> |enc|::FP_MV_X_D
+            let to_integer: u8 = match precision == |encoding|::FP_SINGLE {
+                true -> |encoding|::FP_MV_X_W,
+                false -> |encoding|::FP_MV_X_D
             };
-            let from_int: u8 = match precision == |enc|::FP_SINGLE {
-                true -> |enc|::FP_MV_W_X,
-                false -> |enc|::FP_MV_D_X
+            let from_integer: u8 = match precision == |encoding|::FP_SINGLE {
+                true -> |encoding|::FP_MV_W_X,
+                false -> |encoding|::FP_MV_D_X
             };
             let c1: u64 = |prog|::rv_select_float_copy_into(out, count, ftemp, raw);
             let c2: u64 = push_selected(
                 out,
                 c1,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: label_id,
-                    dest: zero_reg,
+                    dest: zero_register,
                     left: eligible,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_EQ,
+                    aux0: |encoding|::COND_EQ,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
@@ -701,13 +701,13 @@ public machine rv_select_float_result_policy_into(
             let c3: u64 = push_selected(
                 out,
                 c2,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: raw,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CLASSIFY,
                     aux0: precision,
                     aux1: 0u8,
@@ -717,13 +717,13 @@ public machine rv_select_float_result_policy_into(
             let c4: u64 = push_selected(
                 out,
                 c3,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 129i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: temporary_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_AND_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
@@ -733,84 +733,84 @@ public machine rv_select_float_result_policy_into(
             let c5: u64 = push_selected(
                 out,
                 c4,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: label_id,
-                    dest: zero_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_EQ,
+                    aux0: |encoding|::COND_EQ,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
             );
-            let c6: u64 = push_selected(
+            let count_after_float_move: u64 = push_selected(
                 out,
                 c5,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: raw,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: |prog|::OP_FLOAT_MOVE,
-                    aux0: to_int,
+                    aux0: to_integer,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c7: u64 = push_selected(
+            let count_after_add_immediate: u64 = push_selected(
                 out,
-                c6,
-                |bnd|::RvSelectedInst {
+                count_after_float_move,
+                |binding|::RvSelectedInst {
                     imm: -1i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_ADD_IMM,
+                    dest: temporary_register,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_ADD_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c8: u64 = push_selected(
+            let count_after_float_move_2: u64 = push_selected(
                 out,
-                c7,
-                |bnd|::RvSelectedInst {
+                count_after_add_immediate,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: ftemp,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: |prog|::OP_FLOAT_MOVE,
-                    aux0: from_int,
+                    aux0: from_integer,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c9: u64 = push_selected(
+            let count_after_label: u64 = push_selected(
                 out,
-                c8,
-                |bnd|::RvSelectedInst {
+                count_after_float_move_2,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_LABEL,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            |prog|::rv_select_float_copy_into(out, c9, dest, ftemp)
+            |prog|::rv_select_float_copy_into(out, count_after_label, dest, ftemp)
         }
     };
     outcome
@@ -818,238 +818,238 @@ public machine rv_select_float_result_policy_into(
 
 // 1:1 port of jump-free `selection/float.rs` Minimum / Maximum lowering.
 public machine rv_select_float_minmax_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
     is_min: bool8,
     precision: u8,
-    dest: |bnd|::RvRegSpec,
-    left: |bnd|::RvRegSpec,
-    right: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
+    left: |binding|::RvRegSpec,
+    right: |binding|::RvRegSpec,
     done_label_id: u64
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-    let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
-    let cmp_left: |bnd|::RvRegSpec = match is_min {
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let ftemp: |binding|::RvRegSpec = fixed_float_reg(|encoding|::RV_FT0);
+    let cmp_left: |binding|::RvRegSpec = match is_min {
         true -> left,
         false -> right
     };
-    let cmp_right: |bnd|::RvRegSpec = match is_min {
+    let cmp_right: |binding|::RvRegSpec = match is_min {
         true -> right,
         false -> left
     };
-    let c1: u64 = push_selected(
+    let count_after_float_compare: u64 = push_selected(
         out,
         count,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
-            dest: temp_reg,
+            dest: temporary_register,
             left: cmp_left,
             right: cmp_right,
-            third: zero_reg,
+            third: zero_register,
             op: |prog|::OP_FLOAT_COMPARE,
             aux0: precision,
-            aux1: |enc|::FP_CMP_LT,
+            aux1: |encoding|::FP_CMP_LT,
             aux2: 0u8
         }
     );
-    let c2: u64 = |prog|::rv_select_float_copy_into(out, c1, ftemp, right);
-    let c3: u64 = push_selected(
+    let c2: u64 = |prog|::rv_select_float_copy_into(out, count_after_float_compare, ftemp, right);
+    let count_after_branch: u64 = push_selected(
         out,
         c2,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: done_label_id,
-            dest: zero_reg,
-            left: temp_reg,
-            right: zero_reg,
-            third: zero_reg,
+            dest: zero_register,
+            left: temporary_register,
+            right: zero_register,
+            third: zero_register,
             op: OP_BRANCH,
-            aux0: |enc|::COND_EQ,
+            aux0: |encoding|::COND_EQ,
             aux1: |prog|::LABEL_LOCAL,
             aux2: 0u8
         }
     );
-    let c4: u64 = |prog|::rv_select_float_copy_into(out, c3, ftemp, left);
-    let c5: u64 = push_selected(
+    let c4: u64 = |prog|::rv_select_float_copy_into(out, count_after_branch, ftemp, left);
+    let count_after_label: u64 = push_selected(
         out,
         c4,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: done_label_id,
-            dest: zero_reg,
-            left: zero_reg,
-            right: zero_reg,
-            third: zero_reg,
+            dest: zero_register,
+            left: zero_register,
+            right: zero_register,
+            third: zero_register,
             op: OP_LABEL,
             aux0: |prog|::LABEL_LOCAL,
             aux1: 0u8,
             aux2: 0u8
         }
     );
-    |prog|::rv_select_float_copy_into(out, c5, dest, ftemp)
+    |prog|::rv_select_float_copy_into(out, count_after_label, dest, ftemp)
 }
 
 machine emit_saturating_narrow_clamp_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    output: @mutable [|binding|::RvSelectedInst],
     count: u64,
     is_signed: bool8,
-    min_val: i64,
-    max_val: i64,
+    min_value: i64,
+    max_value: i64,
     done_label_id: u64,
     check_max_label_id: u64,
     in_range_label_id: u64
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-    let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second_register: |binding|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
     let outcome: u64 = match is_signed {
         true -> {
-            let c1: u64 = push_selected(
-                out,
+            let count_after_constant: u64 = push_selected(
+                output,
                 count,
-                |bnd|::RvSelectedInst {
-                    imm: min_val,
+                |binding|::RvSelectedInst {
+                    imm: min_value,
                     slot_index: 0u64,
-                    dest: second_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_CONSTANT,
+                    dest: second_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_CONSTANT,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c2: u64 = push_selected(
-                out,
-                c1,
-                |bnd|::RvSelectedInst {
+            let count_after_branch: u64 = push_selected(
+                output,
+                count_after_constant,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: check_max_label_id,
-                    dest: zero_reg,
-                    left: temp_reg,
-                    right: second_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: temporary_register,
+                    right: second_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_GE,
+                    aux0: |encoding|::COND_GE,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
             );
-            let c3: u64 = push_selected(
-                out,
-                c2,
-                |bnd|::RvSelectedInst {
+            let count_after_add_immediate: u64 = push_selected(
+                output,
+                count_after_branch,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: second_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_ADD_IMM,
+                    dest: temporary_register,
+                    left: second_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_ADD_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c4: u64 = push_selected(
-                out,
-                c3,
-                |bnd|::RvSelectedInst {
+            let count_after_jump: u64 = push_selected(
+                output,
+                count_after_add_immediate,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: done_label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: |prog|::OP_JUMP,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c5: u64 = push_selected(
-                out,
-                c4,
-                |bnd|::RvSelectedInst {
+            let count_after_label: u64 = push_selected(
+                output,
+                count_after_jump,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: check_max_label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_LABEL,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c6: u64 = push_selected(
-                out,
-                c5,
-                |bnd|::RvSelectedInst {
-                    imm: max_val,
+            let count_after_constant_2: u64 = push_selected(
+                output,
+                count_after_label,
+                |binding|::RvSelectedInst {
+                    imm: max_value,
                     slot_index: 0u64,
-                    dest: second_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_CONSTANT,
+                    dest: second_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_CONSTANT,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c7: u64 = push_selected(
-                out,
-                c6,
-                |bnd|::RvSelectedInst {
+            let count_after_branch_2: u64 = push_selected(
+                output,
+                count_after_constant_2,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: in_range_label_id,
-                    dest: zero_reg,
-                    left: second_reg,
-                    right: temp_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: second_register,
+                    right: temporary_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_GE,
+                    aux0: |encoding|::COND_GE,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
             );
-            let c8: u64 = push_selected(
-                out,
-                c7,
-                |bnd|::RvSelectedInst {
+            let count_after_add_immediate_2: u64 = push_selected(
+                output,
+                count_after_branch_2,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: second_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_ADD_IMM,
+                    dest: temporary_register,
+                    left: second_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_ADD_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
             push_selected(
-                out,
-                c8,
-                |bnd|::RvSelectedInst {
+                output,
+                count_after_add_immediate_2,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: in_range_label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_LABEL,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
@@ -1058,64 +1058,64 @@ machine emit_saturating_narrow_clamp_into(
             )
         },
         _ -> {
-            let c1: u64 = push_selected(
-                out,
+            let count_after_constant: u64 = push_selected(
+                output,
                 count,
-                |bnd|::RvSelectedInst {
-                    imm: max_val,
+                |binding|::RvSelectedInst {
+                    imm: max_value,
                     slot_index: 0u64,
-                    dest: second_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_CONSTANT,
+                    dest: second_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_CONSTANT,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
-            let c2: u64 = push_selected(
-                out,
-                c1,
-                |bnd|::RvSelectedInst {
+            let count_after_branch: u64 = push_selected(
+                output,
+                count_after_constant,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: in_range_label_id,
-                    dest: zero_reg,
-                    left: second_reg,
-                    right: temp_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: second_register,
+                    right: temporary_register,
+                    third: zero_register,
                     op: OP_BRANCH,
-                    aux0: |enc|::COND_GEU,
+                    aux0: |encoding|::COND_GEU,
                     aux1: |prog|::LABEL_LOCAL,
                     aux2: 0u8
                 }
             );
-            let c3: u64 = push_selected(
-                out,
-                c2,
-                |bnd|::RvSelectedInst {
+            let count_after_add_immediate: u64 = push_selected(
+                output,
+                count_after_branch,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
-                    left: second_reg,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_ADD_IMM,
+                    dest: temporary_register,
+                    left: second_register,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_ADD_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
                 }
             );
             push_selected(
-                out,
-                c3,
-                |bnd|::RvSelectedInst {
+                output,
+                count_after_add_immediate,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: in_range_label_id,
-                    dest: zero_reg,
-                    left: zero_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    dest: zero_register,
+                    left: zero_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_LABEL,
                     aux0: |prog|::LABEL_LOCAL,
                     aux1: 0u8,
@@ -1130,13 +1130,13 @@ machine emit_saturating_narrow_clamp_into(
 // 1:1 port of `selection/float.rs::Selector::truncate_float_to_integer`
 // covering Exact, NaN-fallthrough Saturating, and single-trap Trapping domains.
 public machine rv_select_truncate_float_to_integer_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
     precision: u8,
     carrier: u8,
     domain: u8,
-    source: |bnd|::RvRegSpec,
+    source: |binding|::RvRegSpec,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
@@ -1146,61 +1146,61 @@ public machine rv_select_truncate_float_to_integer_into(
     let outcome: u64 = match !bounds.valid {
         true -> count,
         _ -> {
-            let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-            let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-            let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-            let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
+            let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+            let temporary_register: |binding|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second_register: |binding|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let ftemp: |binding|::RvRegSpec = fixed_float_reg(|encoding|::RV_FT0);
             let cvt: u8 = rv_float_to_int_convert_op(precision, bounds.is_signed);
             match domain {
                 0u8 -> {
                     let c1: u64 = push_selected(
                         out,
                         count,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: 0u64,
-                            dest: temp_reg,
+                            dest: temporary_register,
                             left: source,
-                            right: zero_reg,
-                            third: zero_reg,
+                            right: zero_register,
+                            third: zero_register,
                             op: OP_FLOAT_CONVERT,
                             aux0: cvt,
-                            aux1: |enc|::RM_TOWARD_ZERO,
+                            aux1: |encoding|::RM_TOWARD_ZERO,
                             aux2: 0u8
                         }
                     );
-                    |prog|::rv_select_normalize_into(out, c1, dest, temp_reg, bounds.bits, bounds.is_signed)
+                    |prog|::rv_select_normalize_into(out, c1, dest, temporary_register, bounds.bits, bounds.is_signed)
                 },
                 1u8 -> {
                     let done_label: u64 = label_base;
                     let c1: u64 = push_selected(
                         out,
                         count,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: 0u64,
-                            dest: temp_reg,
+                            dest: temporary_register,
                             left: source,
                             right: source,
-                            third: zero_reg,
+                            third: zero_register,
                             op: |prog|::OP_FLOAT_COMPARE,
                             aux0: precision,
-                            aux1: |enc|::FP_CMP_EQ,
+                            aux1: |encoding|::FP_CMP_EQ,
                             aux2: 0u8
                         }
                     );
                     let c2: u64 = push_selected(
                         out,
                         c1,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: done_label,
-                            dest: zero_reg,
-                            left: temp_reg,
-                            right: zero_reg,
-                            third: zero_reg,
+                            dest: zero_register,
+                            left: temporary_register,
+                            right: zero_register,
+                            third: zero_register,
                             op: OP_BRANCH,
-                            aux0: |enc|::COND_EQ,
+                            aux0: |encoding|::COND_EQ,
                             aux1: |prog|::LABEL_LOCAL,
                             aux2: 0u8
                         }
@@ -1208,16 +1208,16 @@ public machine rv_select_truncate_float_to_integer_into(
                     let c3: u64 = push_selected(
                         out,
                         c2,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: 0u64,
-                            dest: temp_reg,
+                            dest: temporary_register,
                             left: source,
-                            right: zero_reg,
-                            third: zero_reg,
+                            right: zero_register,
+                            third: zero_register,
                             op: OP_FLOAT_CONVERT,
                             aux0: cvt,
-                            aux1: |enc|::RM_TOWARD_ZERO,
+                            aux1: |encoding|::RM_TOWARD_ZERO,
                             aux2: 0u8
                         }
                     );
@@ -1238,13 +1238,13 @@ public machine rv_select_truncate_float_to_integer_into(
                     let c5: u64 = push_selected(
                         out,
                         c4,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: done_label,
-                            dest: zero_reg,
-                            left: zero_reg,
-                            right: zero_reg,
-                            third: zero_reg,
+                            dest: zero_register,
+                            left: zero_register,
+                            right: zero_register,
+                            third: zero_register,
                             op: OP_LABEL,
                             aux0: |prog|::LABEL_LOCAL,
                             aux1: 0u8,
@@ -1254,14 +1254,14 @@ public machine rv_select_truncate_float_to_integer_into(
                     push_selected(
                         out,
                         c5,
-                        |bnd|::RvSelectedInst {
+                        |binding|::RvSelectedInst {
                             imm: 0i64,
                             slot_index: 0u64,
                             dest: dest,
-                            left: temp_reg,
-                            right: zero_reg,
-                            third: zero_reg,
-                            op: |bnd|::OP_ADD_IMM,
+                            left: temporary_register,
+                            right: zero_register,
+                            third: zero_register,
+                            op: |binding|::OP_ADD_IMM,
                             aux0: 0u8,
                             aux1: 0u8,
                             aux2: 0u8
@@ -1274,20 +1274,20 @@ public machine rv_select_truncate_float_to_integer_into(
                         true -> count,
                         _ -> {
                             let lower_cmp: u8 = match fbounds.lower_strict {
-                                true -> |enc|::FP_CMP_LT,
-                                false -> |enc|::FP_CMP_LE
+                                true -> |encoding|::FP_CMP_LT,
+                                false -> |encoding|::FP_CMP_LE
                             };
                             let c1: u64 = |prog|::rv_select_float_constant_into(out, count, ftemp, precision, fbounds.lower_bits);
                             let c2: u64 = push_selected(
                                 out,
                                 c1,
-                                |bnd|::RvSelectedInst {
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: 0u64,
-                                    dest: second_reg,
+                                    dest: second_register,
                                     left: ftemp,
                                     right: source,
-                                    third: zero_reg,
+                                    third: zero_register,
                                     op: |prog|::OP_FLOAT_COMPARE,
                                     aux0: precision,
                                     aux1: lower_cmp,
@@ -1298,77 +1298,77 @@ public machine rv_select_truncate_float_to_integer_into(
                             let c4: u64 = push_selected(
                                 out,
                                 c3,
-                                |bnd|::RvSelectedInst {
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: 0u64,
-                                    dest: temp_reg,
+                                    dest: temporary_register,
                                     left: source,
                                     right: ftemp,
-                                    third: zero_reg,
+                                    third: zero_register,
                                     op: |prog|::OP_FLOAT_COMPARE,
                                     aux0: precision,
-                                    aux1: |enc|::FP_CMP_LT,
+                                    aux1: |encoding|::FP_CMP_LT,
                                     aux2: 0u8
                                 }
                             );
                             let c5: u64 = push_selected(
                                 out,
                                 c4,
-                                |bnd|::RvSelectedInst {
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: 0u64,
-                                    dest: temp_reg,
-                                    left: temp_reg,
-                                    right: second_reg,
-                                    third: zero_reg,
+                                    dest: temporary_register,
+                                    left: temporary_register,
+                                    right: second_register,
+                                    third: zero_register,
                                     op: OP_BINARY_ALU,
-                                    aux0: |enc|::ALU_AND,
+                                    aux0: |encoding|::ALU_AND,
                                     aux1: 0u8,
                                     aux2: 0u8
                                 }
                             );
-                            let c6: u64 = push_selected(
+                            let count_after_branch: u64 = push_selected(
                                 out,
                                 c5,
-                                |bnd|::RvSelectedInst {
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: label_base,
-                                    dest: zero_reg,
-                                    left: temp_reg,
-                                    right: zero_reg,
-                                    third: zero_reg,
+                                    dest: zero_register,
+                                    left: temporary_register,
+                                    right: zero_register,
+                                    third: zero_register,
                                     op: OP_BRANCH,
-                                    aux0: |enc|::COND_NE,
+                                    aux0: |encoding|::COND_NE,
                                     aux1: |prog|::LABEL_LOCAL,
                                     aux2: 0u8
                                 }
                             );
-                            let c7: u64 = push_selected(
+                            let count_after_trap: u64 = push_selected(
                                 out,
-                                c6,
-                                |bnd|::RvSelectedInst {
+                                count_after_branch,
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: 0u64,
-                                    dest: zero_reg,
-                                    left: zero_reg,
-                                    right: zero_reg,
-                                    third: zero_reg,
+                                    dest: zero_register,
+                                    left: zero_register,
+                                    right: zero_register,
+                                    third: zero_register,
                                     op: |csel|::OP_TRAP,
                                     aux0: 0u8,
                                     aux1: 0u8,
                                     aux2: 0u8
                                 }
                             );
-                            let c8: u64 = push_selected(
+                            let count_after_label: u64 = push_selected(
                                 out,
-                                c7,
-                                |bnd|::RvSelectedInst {
+                                count_after_trap,
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: label_base,
-                                    dest: zero_reg,
-                                    left: zero_reg,
-                                    right: zero_reg,
-                                    third: zero_reg,
+                                    dest: zero_register,
+                                    left: zero_register,
+                                    right: zero_register,
+                                    third: zero_register,
                                     op: OP_LABEL,
                                     aux0: |prog|::LABEL_LOCAL,
                                     aux1: 0u8,
@@ -1377,17 +1377,17 @@ public machine rv_select_truncate_float_to_integer_into(
                             );
                             push_selected(
                                 out,
-                                c8,
-                                |bnd|::RvSelectedInst {
+                                count_after_label,
+                                |binding|::RvSelectedInst {
                                     imm: 0i64,
                                     slot_index: 0u64,
                                     dest: dest,
                                     left: source,
-                                    right: zero_reg,
-                                    third: zero_reg,
+                                    right: zero_register,
+                                    third: zero_register,
                                     op: OP_FLOAT_CONVERT,
                                     aux0: cvt,
-                                    aux1: |enc|::RM_TOWARD_ZERO,
+                                    aux1: |encoding|::RM_TOWARD_ZERO,
                                     aux2: 0u8
                                 }
                             )
@@ -1403,36 +1403,36 @@ public machine rv_select_truncate_float_to_integer_into(
 
 // 1:1 port of `selection/float.rs::nearest_float_arithmetic` straight-line emitters.
 public machine rv_select_float_nearest_op_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
     arith_op: u8,
     precision: u8,
     rounding: u8,
-    dest: |bnd|::RvRegSpec,
-    arg0: |bnd|::RvRegSpec,
-    arg1: |bnd|::RvRegSpec,
-    arg2: |bnd|::RvRegSpec
+    dest: |binding|::RvRegSpec,
+    arg0: |binding|::RvRegSpec,
+    arg1: |binding|::RvRegSpec,
+    arg2: |binding|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let ftemp: |binding|::RvRegSpec = fixed_float_reg(|encoding|::RV_FT0);
     let outcome: u64 = match arith_op {
         0u8 ->
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
                     right: arg1,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_ADD,
+                    aux1: |encoding|::FP_BIN_ADD,
                     aux2: rounding
                 }
             ),
@@ -1440,16 +1440,16 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
                     right: arg1,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_SUB,
+                    aux1: |encoding|::FP_BIN_SUB,
                     aux2: rounding
                 }
             ),
@@ -1457,16 +1457,16 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
                     right: arg1,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_MUL,
+                    aux1: |encoding|::FP_BIN_MUL,
                     aux2: rounding
                 }
             ),
@@ -1474,16 +1474,16 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
                     right: arg1,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_DIV,
+                    aux1: |encoding|::FP_BIN_DIV,
                     aux2: rounding
                 }
             ),
@@ -1491,13 +1491,13 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_SQRT,
                     aux0: precision,
                     aux1: rounding,
@@ -1508,50 +1508,50 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
                     right: arg0,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_SGNJN,
-                    aux2: |enc|::RM_NEAREST_EVEN
+                    aux1: |encoding|::FP_BIN_SGNJN,
+                    aux2: |encoding|::RM_NEAREST_EVEN
                 }
             ),
         6u8 -> {
-            let c1: u64 = push_selected(
+            let count_after_float_binary: u64 = push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: ftemp,
                     left: arg0,
                     right: arg1,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_MUL,
-                    aux2: |enc|::RM_NEAREST_EVEN
+                    aux1: |encoding|::FP_BIN_MUL,
+                    aux2: |encoding|::RM_NEAREST_EVEN
                 }
             );
             push_selected(
                 out,
-                c1,
-                |bnd|::RvSelectedInst {
+                count_after_float_binary,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: ftemp,
                     right: arg2,
-                    third: zero_reg,
-                    op: |bnd|::OP_FLOAT_BINARY,
+                    third: zero_register,
+                    op: |binding|::OP_FLOAT_BINARY,
                     aux0: precision,
-                    aux1: |enc|::FP_BIN_ADD,
-                    aux2: |enc|::RM_NEAREST_EVEN
+                    aux1: |encoding|::FP_BIN_ADD,
+                    aux2: |encoding|::RM_NEAREST_EVEN
                 }
             )
         },
@@ -1559,7 +1559,7 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
@@ -1573,23 +1573,23 @@ public machine rv_select_float_nearest_op_into(
                 }
             ),
         8u8 -> {
-            let cvt: u8 = match precision == |enc|::FP_SINGLE {
-                true -> |enc|::FP_CVT_S_D,
-                false -> |enc|::FP_CVT_D_S
+            let cvt: u8 = match precision == |encoding|::FP_SINGLE {
+                true -> |encoding|::FP_CVT_S_D,
+                false -> |encoding|::FP_CVT_D_S
             };
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CONVERT,
                     aux0: cvt,
-                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux1: |encoding|::RM_NEAREST_EVEN,
                     aux2: 0u8
                 }
             )
@@ -1598,16 +1598,16 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CONVERT,
                     aux0: rv_float_from_int_convert_op(precision, true),
-                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux1: |encoding|::RM_NEAREST_EVEN,
                     aux2: 0u8
                 }
             ),
@@ -1615,16 +1615,16 @@ public machine rv_select_float_nearest_op_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: arg0,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_FLOAT_CONVERT,
                     aux0: rv_float_from_int_convert_op(precision, false),
-                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux1: |encoding|::RM_NEAREST_EVEN,
                     aux2: 0u8
                 }
             ),

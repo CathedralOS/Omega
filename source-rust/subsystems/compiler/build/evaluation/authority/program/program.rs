@@ -187,15 +187,15 @@ fn no_start() -> RunOutput {
 /// The stock CLI calls this before creating compiler worker threads. An
 /// embedding host can designate a worker executable with the same entry.
 pub fn run_worker_if_requested() {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new(WORKER)) {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().as_deref() != Some(std::ffi::OsStr::new(WORKER)) {
         return;
     }
     #[cfg(target_os = "linux")]
     {
-        let dir = args.next();
+        let dir = arguments.next();
         if let Some(dir) = dir
-            && args.next().is_none()
+            && arguments.next().is_none()
         {
             match linux::supervise(Path::new(&dir)) {
                 Ok(()) => std::process::exit(0),

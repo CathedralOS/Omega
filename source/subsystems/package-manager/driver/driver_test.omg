@@ -17,18 +17,18 @@ use driver/planning/source_policy.omg;
 use driver/staged_entry.omg as staged;
 use driver/transactions/transaction_driver.omg as tx_driver;
 use driver/review/upgrade_compare.omg;
-use package_manager.omg as pm_ep;
+use package_manager.omg;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
-use {pm_lockfile_compilation_text}/compilation_text.omg as ct_dt;
-use {pm_lockfile_compilation_text}/compilation_wire.omg as cw_dt;
-use {pm_lockfile_decisions}/historical_decisions.omg as hd_dt;
-use {pm_lockfile_decisions}/text_codec.omg as dtc_dt;
-use {package_manager_lockfile_primitives}/lockfile.omg as lf_dt;
-use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw_dt;
-use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab_dt;
-use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
-use {package_manager_subject_text_framing}/source_closure_wire.omg as scw_dt;
+use {pm_lockfile_compilation_text}/compilation_text.omg;
+use {pm_lockfile_compilation_text}/compilation_wire.omg;
+use {pm_lockfile_decisions}/historical_decisions.omg;
+use {pm_lockfile_decisions}/text_codec.omg;
+use {package_manager_lockfile_primitives}/lockfile.omg;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg;
+use {package_manager_subject_text_framing}/source_closure_wire.omg;
 use {package_manager_lockfile_primitives}/roster/occurrence_roster.omg;
 use {package_manager_lockfile_primitives}/roster/policy_membership.omg;
 use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
@@ -481,13 +481,13 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
     require_condition(dangling_refused);
 
     // Negative twin 3: policy baseline referencing an absent package fails closed.
-    mutable missing_pkg_baselines: [|policy_membership|::PolicyBaselineRow; 1] = [|policy_membership|::PolicyBaselineRow { package_id: 20u64, context_id: 1u32, referenced_pkg: 999u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+    mutable missing_package_baselines: [|policy_membership|::PolicyBaselineRow; 1] = [|policy_membership|::PolicyBaselineRow { package_id: 20u64, context_id: 1u32, referenced_pkg: 999u64, has_boundary_owner: false, owner_pkg: 0u64 }];
     let membership_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
         @acyclic_custodies[..],
         0u64,
         @acyclic_edges[..],
         limits,
-        @mutable missing_pkg_baselines[..],
+        @mutable missing_package_baselines[..],
         1u64,
         @mutable accepted_nodes[..],
         @mutable resolved_edges[..],
@@ -558,14 +558,14 @@ public machine test_source_audit_and_review_decisions()
     digest_bytes[0u64] = 171u8;
     digest_bytes[31u64] = 205u8;
     mutable report_buffer: [u8; 171];
-    let report_len: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[..]);
-    require_condition(report_len == report_buffer.length);
+    let report_length: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[..]);
+    require_condition(report_length == report_buffer.length);
     require_condition(|review_render|::bytes_eq(
-        @report_buffer[0u64..report_len],
+        @report_buffer[0u64..report_length],
         "package source inspection\nsource kind: local-path\nlocator: demo/pkg\ncontent identity: ab000000000000000000000000000000000000000000000000000000000000cd\nfiles: 3\nbytes: 512\n"
     ));
-    let short_report_len: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[0u64..170u64]);
-    require_condition(short_report_len == 0u64);
+    let short_report_length: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[0u64..170u64]);
+    require_condition(short_report_length == 0u64);
 
     // Review decision document verification positive + negative twins.
     let root_subject: |review_decision|::PackagePolicyDecisionSubject = |review_decision|::zero_subject();
@@ -581,7 +581,7 @@ public machine test_source_audit_and_review_decisions()
     mutable sorted_subjs: [|review_decision|::PackagePolicyChangeSubjectSpec; 1];
     mutable out_decs: [|review_decision|::PackagePolicyDecision; 1];
 
-    let accepted_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+    let accepted_result: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
@@ -592,13 +592,13 @@ public machine test_source_audit_and_review_decisions()
         @mutable sorted_subjs[..],
         @mutable out_decs[..]
     );
-    let was_accepted: bool8 = match accepted_res.status {
+    let was_accepted: bool8 = match accepted_result.status {
         |pm_driver|::ReviewVerificationStatus::Accepted -> true,
         _ -> false
     };
-    require_condition(was_accepted && accepted_res.decision_count == 1u64);
+    require_condition(was_accepted && accepted_result.decision_count == 1u64);
 
-    let rejected_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+    let rejected_result: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
@@ -609,13 +609,13 @@ public machine test_source_audit_and_review_decisions()
         @mutable sorted_subjs[..],
         @mutable out_decs[..]
     );
-    let was_rejected: bool8 = match rejected_res.status {
+    let was_rejected: bool8 = match rejected_result.status {
         |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> true,
         _ -> false
     };
     require_condition(was_rejected);
 
-    let pending_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+    let pending_result: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
@@ -626,13 +626,13 @@ public machine test_source_audit_and_review_decisions()
         @mutable sorted_subjs[..],
         @mutable out_decs[..]
     );
-    let was_unresolved: bool8 = match pending_res.status {
+    let was_unresolved: bool8 = match pending_result.status {
         |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> true,
         _ -> false
     };
     require_condition(was_unresolved);
 
-    let tampered_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+    let tampered_result: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
@@ -643,13 +643,13 @@ public machine test_source_audit_and_review_decisions()
         @mutable sorted_subjs[..],
         @mutable out_decs[..]
     );
-    let was_tampered: bool8 = match tampered_res.status {
+    let was_tampered: bool8 = match tampered_result.status {
         |pm_driver|::ReviewVerificationStatus::ChangedFindings -> true,
         _ -> false
     };
     require_condition(was_tampered);
 
-    let wrong_comp_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+    let wrong_comp_result: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
@@ -660,7 +660,7 @@ public machine test_source_audit_and_review_decisions()
         @mutable sorted_subjs[..],
         @mutable out_decs[..]
     );
-    let was_wrong_comp: bool8 = match wrong_comp_res.status {
+    let was_wrong_comp: bool8 = match wrong_comp_result.status {
         |pm_driver|::ReviewVerificationStatus::WrongComparison -> true,
         _ -> false
     };
@@ -1417,7 +1417,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     let ordered_targets: [u64; 2] = [4u64, 15u64];
     let unordered_targets: [u64; 2] = [15u64, 4u64];
     let requested_updates: [u64; 1] = [20u64];
-    let accepted_pkg_keys: [u64; 2] = [10u64, 20u64];
+    let accepted_package_keys: [u64; 2] = [10u64, 20u64];
     mutable accepted_review_rows: [|txn_state|::TargetReviewRow; 8];
     accepted_review_rows[0u64] = |txn_state|::TargetReviewRow {
         rendered_bytes: 128u64,
@@ -1447,7 +1447,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         @requested_updates[..],
         true,
-        @accepted_pkg_keys[..],
+        @accepted_package_keys[..],
         @accepted_review_rows[..],
         1u64,
         true,
@@ -1472,7 +1472,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         @requested_updates[..],
         true,
-        @accepted_pkg_keys[..],
+        @accepted_package_keys[..],
         @accepted_review_rows[..],
         1u64,
         true,
@@ -1492,7 +1492,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         @requested_updates[..],
         true,
-        @accepted_pkg_keys[..],
+        @accepted_package_keys[..],
         @blocked_review_rows[..],
         1u64,
         true,
@@ -1512,7 +1512,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         @requested_updates[..],
         true,
-        @accepted_pkg_keys[..],
+        @accepted_package_keys[..],
         @accepted_review_rows[..],
         1u64,
         true,
@@ -1532,7 +1532,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         @requested_updates[..],
         true,
-        @accepted_pkg_keys[..],
+        @accepted_package_keys[..],
         @accepted_review_rows[..],
         1u64,
         true,
@@ -1906,9 +1906,9 @@ machine build_selected_resume_proposal(
         step4.next_pos,
         "\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n"
     );
-    let end_pos: u64 = step5.next_pos;
-    transition step5.ok && end_pos <= 1024u64 {
-        true -> end_pos,
+    let end_position: u64 = step5.next_pos;
+    transition step5.ok && end_position <= 1024u64 {
+        true -> end_position,
         false -> {
             crash Trap;
         }
@@ -2003,19 +2003,19 @@ public machine test_accepted_graph_update_selection_and_resume_keys()
     format_digest_hex_loop(@lock_hash.bytes, @mutable lock_hex_buf, 0u64);
 
     mutable proposal_buf: [u8; 1024];
-    let matching_len: u64 = build_selected_resume_proposal(
+    let matching_length: u64 = build_selected_resume_proposal(
         @lock_hex_buf,
         "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2",
         @mutable proposal_buf
     );
-    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..matching_len]) in |admission|::ReviewState::ProposalReady);
+    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..matching_length]) in |admission|::ReviewState::ProposalReady);
 
-    let mismatched_len: u64 = build_selected_resume_proposal(
+    let mismatched_length: u64 = build_selected_resume_proposal(
         @lock_hex_buf,
         "0707070707070707070707070707070707070707070707070707070707070707",
         @mutable proposal_buf
     );
-    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..mismatched_len]) in |admission|::ReviewState::ProposalRefreshSelectionDiffers);
+    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..mismatched_length]) in |admission|::ReviewState::ProposalRefreshSelectionDiffers);
 }
 
 public machine test_review_state_distinguishes_new_and_pending_commands()
@@ -2247,7 +2247,7 @@ machine verify_build_edit_addition_cases()
     mutable proposal_buf: [u8; 512];
 
     // 1. Automatic path addition without alias (no dependency import inserted).
-    let req_bytes: @[u8] = "../kitkit";
+    let request_bytes: @[u8] = "../kitkit";
     let path_no_alias: |edit|::DependencyRequest = |edit|::DependencyRequest {
         source_kind: |edit_render|::SRC_PATH,
         has_alias: false,
@@ -2266,7 +2266,7 @@ machine verify_build_edit_addition_cases()
         @empty_aliases[..0],
         @"" [..],
         |edit|::LayoutDiscovery::Found { layout: layout },
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         @mutable statement_buf[..],
         @mutable inserted_buf[..],
@@ -2295,7 +2295,7 @@ machine verify_build_edit_addition_cases()
         @"" [..],
         @empty_rows[..],
         0u64,
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         after_pool,
         @after_rows[..],
@@ -2305,7 +2305,7 @@ machine verify_build_edit_addition_cases()
         @"" [..],
         @empty_rows[..],
         0u64,
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         after_pool,
         @after_rows[..],
@@ -2316,7 +2316,7 @@ machine verify_build_edit_addition_cases()
         @"" [..],
         @empty_rows[..],
         0u64,
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         after_pool,
         @after_rows[..],
@@ -2325,7 +2325,7 @@ machine verify_build_edit_addition_cases()
 
     // 2. Unchanged when identical request is already projected.
     after_rows[0].primary_span = |edit_proj|::TextSpan { start: 0u64, len: 6u64 };
-    let unchanged_res: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+    let unchanged_result: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
         base_source,
         after_pool,
         @after_rows[..],
@@ -2334,14 +2334,14 @@ machine verify_build_edit_addition_cases()
         @empty_aliases[..0],
         @"" [..],
         |edit|::LayoutDiscovery::Found { layout: layout },
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         @mutable statement_buf[..],
         @mutable inserted_buf[..],
         @mutable replacement_buf[..],
         @mutable proposal_buf[..]
     );
-    require_condition(unchanged_res.status in |edit|::EditPlanStatus::Unchanged);
+    require_condition(unchanged_result.status in |edit|::EditPlanStatus::Unchanged);
 
     // 3. Automatic path addition WITH alias and colliding `dependency` import -> picks `dependency_2` and inserts import.
     let path_with_alias: |edit|::DependencyRequest = |edit|::DependencyRequest {
@@ -2363,7 +2363,7 @@ machine verify_build_edit_addition_cases()
         @empty_aliases[..1],
         "dependency",
         |edit|::LayoutDiscovery::Found { layout: layout },
-        req_bytes,
+        request_bytes,
         @path_with_alias,
         @mutable statement_buf[..],
         @mutable inserted_buf[..],
@@ -2384,7 +2384,7 @@ machine verify_build_edit_addition_cases()
         @empty_aliases[..0],
         @"" [..],
         |edit|::LayoutDiscovery::NonCanonicalSignature,
-        req_bytes,
+        request_bytes,
         @path_with_alias,
         @mutable statement_buf[..],
         @mutable inserted_buf[..],
@@ -2400,12 +2400,12 @@ machine verify_build_edit_addition_cases()
     let expected_proposal: @[u8] = "Add at file scope\nuse {omega}/build/dependency.omg;\n\nAdd inside the Build machine\nmutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../kit\" });\n|dependency|::with_alias(@mutable kit_dependency, \"kit\");\nlet kit_registration: DependencyRegistration = Build::dependency(plan, kit_dependency);";
     require_prefix_bytes_eq(@proposal_buf[..], manual_sig.manual_proposal_length, expected_proposal);
     mutable diag_buf: [u8; 1024];
-    let diag: |edit_render|::WriteResult = |edit|::format_manual_patch_diagnostic(
+    let diagnostic_buffer_write_result: |edit_render|::WriteResult = |edit|::format_manual_patch_diagnostic(
         |edit|::ManualReason::NonCanonicalBuildSignature,
         expected_proposal,
         @mutable diag_buf[..]
     );
-    require_condition(diag.ok && diag.len > 100u64);
+    require_condition(diagnostic_buffer_write_result.ok && diagnostic_buffer_write_result.len > 100u64);
 
     // 5. Manual(NonCanonicalBuildBodyLayout) on inline closing brace.
     let inline_source: @[u8] = "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"app\" }; }\n";
@@ -2425,7 +2425,7 @@ machine verify_build_edit_addition_cases()
         @empty_aliases[..0],
         @"" [..],
         |edit|::LayoutDiscovery::Found { layout: inline_layout },
-        req_bytes,
+        request_bytes,
         @path_no_alias,
         @mutable statement_buf[..],
         @mutable inserted_buf[..],
@@ -2665,15 +2665,15 @@ machine verify_extract_root_git_edges_cases()
     mutable edges_out: [|accepted_graph|::RootGitEdge; 4];
 
     // 1. Root-authored Git dependency `lib` extracts both root edges sharing `github "example" "pkg"`.
-    let lib_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+    let library_result: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
         lock_text,
         |views|::FieldSpan { offset: 0u64, length: 3u64 },
         "lib",
         @mutable decoded_pool[..],
         @mutable edges_out[..]
     );
-    require_condition(lib_res.status in |accepted_graph|::UpdateSelectionStatus::Selected);
-    require_condition(lib_res.edge_count == 2u64 && !lib_res.capacity_exceeded);
+    require_condition(library_result.status in |accepted_graph|::UpdateSelectionStatus::Selected);
+    require_condition(library_result.edge_count == 2u64 && !library_result.capacity_exceeded);
     let lib_edge0: |accepted_graph|::RootGitEdge = edges_out[0];
     require_condition(lib_edge0.purpose_is_product && !lib_edge0.selection_named && !lib_edge0.has_alias);
     require_condition(|views|::view_bytes_equal(@decoded_pool[..], lib_edge0.repository, "https://github.com/example/pkg"));
@@ -2683,15 +2683,15 @@ machine verify_extract_root_git_edges_cases()
     require_condition(|views|::view_bytes_equal(@decoded_pool[..], lib_edge1.alias, "dual_alias"));
 
     // 2. Root-authored Git dependency `dup_a` extracts both product and build-scope edges in lockstep.
-    let dup_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+    let duplicate_result: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
         lock_text,
         |views|::FieldSpan { offset: 0u64, length: 5u64 },
         "dup_a",
         @mutable decoded_pool[..],
         @mutable edges_out[..]
     );
-    require_condition(dup_res.status in |accepted_graph|::UpdateSelectionStatus::Selected);
-    require_condition(dup_res.edge_count == 2u64 && !dup_res.capacity_exceeded);
+    require_condition(duplicate_result.status in |accepted_graph|::UpdateSelectionStatus::Selected);
+    require_condition(duplicate_result.edge_count == 2u64 && !duplicate_result.capacity_exceeded);
     let dup_edge0: |accepted_graph|::RootGitEdge = edges_out[0];
     require_condition(dup_edge0.purpose_is_product && dup_edge0.has_alias);
     require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge0.repository, "https://github.com/org_a/shared"));
@@ -2702,34 +2702,34 @@ machine verify_extract_root_git_edges_cases()
     require_condition(|views|::view_bytes_equal(@decoded_pool[..], dup_edge1.alias, "dual_alias"));
 
     // 3. Local dependency refuses with RevisionNeedsRootGitDependency.
-    let local_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+    let local_result: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
         lock_text,
         |views|::FieldSpan { offset: 0u64, length: 9u64 },
         "local_dep",
         @mutable decoded_pool[..],
         @mutable edges_out[..]
     );
-    require_condition(local_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
+    require_condition(local_result.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
 
     // 4. Transitive Git dependency refuses with RevisionNeedsRootGitDependency.
-    let trans_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+    let trans_result: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
         lock_text,
         |views|::FieldSpan { offset: 0u64, length: 9u64 },
         "trans_git",
         @mutable decoded_pool[..],
         @mutable edges_out[..]
     );
-    require_condition(trans_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
+    require_condition(trans_result.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency);
 
     // 5. Multi-target alias refuses with RevisionNeedsOneSelection.
-    let multi_res: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+    let multi_result: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
         lock_text,
         |views|::FieldSpan { offset: 0u64, length: 10u64 },
         "dual_alias",
         @mutable decoded_pool[..],
         @mutable edges_out[..]
     );
-    require_condition(multi_res.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection);
+    require_condition(multi_result.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection);
 }
 
 public machine test_build_edit_planning_and_root_git_edges()
@@ -2862,12 +2862,12 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     //    and falls back to host target when both are empty.
     let linux_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
     let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
-    let req_win: [u64; 1] = [windows_id];
+    let requested_windows_targets: [u64; 1] = [windows_id];
     mutable accepted_scratch: [u64; 32];
     mutable sorted_req_scratch: [u64; 32];
     mutable resolved_targets: [u64; 32];
     let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
-        @req_win[..],
+        @requested_windows_targets[..],
         true,
         valid_single_target_lock_text(),
         true,
@@ -2879,9 +2879,9 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_condition(merged.ok && merged.count == 2u64);
     require_condition(resolved_targets[0u64] == linux_id && resolved_targets[1u64] == windows_id);
 
-    let empty_req: [u64; 1] = [0u64];
+    let empty_request: [u64; 1] = [0u64];
     let fallback: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
-        @empty_req[0u64..0u64],
+        @empty_request[0u64..0u64],
         false,
         "",
         true,
@@ -2951,9 +2951,12 @@ public machine test_transaction_driver_end_to_end_and_refusals()
 
     // CRLF preservation twin (matches Rust packages.rs::tests::accept_pending_decisions_preserves_review_line_endings).
     let crlf_doc: @[u8] = "omega-policy-decisions 2\r\ndecision root-role pending\r\nend\r\n";
-    let crlf_acc: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(crlf_doc, @mutable accepted_doc_buf[..]);
-    require_condition(crlf_acc.ok && crlf_acc.accepted_count == 1u64);
-    require_condition(|review_render|::bytes_eq(@accepted_doc_buf[0u64..crlf_acc.written], "omega-policy-decisions 2\r\ndecision root-role accept\r\nend\r\n"));
+    let crlf_acceptance_result: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(crlf_doc, @mutable accepted_doc_buf[..]);
+    require_condition(crlf_acceptance_result.ok && crlf_acceptance_result.accepted_count == 1u64);
+    require_condition(|review_render|::bytes_eq(
+        @accepted_doc_buf[0u64..crlf_acceptance_result.written],
+        "omega-policy-decisions 2\r\ndecision root-role accept\r\nend\r\n"
+    ));
 
     require_invalid_root_review("not a review doc\n");
 
@@ -3168,7 +3171,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         has_storage_fallback: true,
         fallback_absolute: true
     };
-    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy("source-v2-abcd", @cache_input, 10000u64);
+    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |package_manager|::pm_evaluate_cache_custody_policy("source-v2-abcd", @cache_input, 10000u64);
     require_condition(cache_ok.status == |cache_policy|::CACHE_POLICY_OK);
 
     // 2. evaluate_host_and_build_audit_policy_with_scratch handles 20 product packages and 10 build sections
@@ -3183,7 +3186,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     mutable prod_scratch: [u64; 20];
     mutable roles_scratch: [u64; 20];
     mutable dep_masks_scratch: [u64; 10];
-    let audit_ok: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_ep|::pm_evaluate_host_and_build_audit_policy_with_scratch(
+    let audit_ok: |cache_policy|::HostAndBuildAuditPolicySummary = |package_manager|::pm_evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -3210,7 +3213,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     require_condition(audit_ok.build_grants_selected && audit_ok.build_request_admitted);
 
     // Undersized deployment mask slice fails closed on build grant selection.
-    let audit_short_dep: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_ep|::pm_evaluate_host_and_build_audit_policy_with_scratch(
+    let audit_short_dep: |cache_policy|::HostAndBuildAuditPolicySummary = |package_manager|::pm_evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -3250,7 +3253,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         recovered_matches_expected: true
     };
     mutable matched_scratch: [u64; 20];
-    let wide_plan: |publication_lifecycle|::PublicationPlanSummary = |pm_ep|::pm_plan_publication_transaction_with_scratch(
+    let wide_plan: |publication_lifecycle|::PublicationPlanSummary = |package_manager|::pm_plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
@@ -3275,7 +3278,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     require_condition(wide_plan.review_document_bytes == 1536u64);
 
     // Undersized matched_keys_scratch fails closed with PUBLICATION_PLAN_RESUME_MISMATCH.
-    let short_plan: |publication_lifecycle|::PublicationPlanSummary = |pm_ep|::pm_plan_publication_transaction_with_scratch(
+    let short_plan: |publication_lifecycle|::PublicationPlanSummary = |package_manager|::pm_plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
@@ -3394,7 +3397,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
     mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 20];
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 40];
 
-    let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
+    let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |package_manager|::pm_evaluate_upgrade_review_diff_with_scratch(
         @fixture[..],
         true,
         1u8,
@@ -3425,7 +3428,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
     require_condition(wide_diff.replacement_count == 20u64 && wide_diff.changed_row_count == 40u64);
 
     // Undersized aligned_pairs_scratch fails closed with COMPARISON_STATUS_CAPACITY_EXCEEDED.
-    let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
+    let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |package_manager|::pm_evaluate_upgrade_review_diff_with_scratch(
         @fixture[..],
         true,
         1u8,
@@ -3489,7 +3492,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     mutable accepted_scratch: [u64; 16];
     mutable sorted_req_scratch: [u64; 16];
     mutable resolved_targets: [u64; 16];
-    let merged: |tx_driver|::TargetListOutcome = |pm_ep|::pm_resolve_transaction_targets_with_scratch(
+    let merged: |tx_driver|::TargetListOutcome = |package_manager|::pm_resolve_transaction_targets_with_scratch(
         @requested[..],
         true,
         valid_single_target_lock_text(),
@@ -3509,10 +3512,10 @@ public machine test_transaction_driver_unbounded_with_slices()
     let before_build: @[u8] = "machine build(builder: @mutable BuildPlan) {}\n";
     let after_build: @[u8] = "machine build(builder: @mutable BuildPlan) { /* updated */ }\n";
     mutable pool_scratch: [u8; 32768];
-    mutable targets_scratch: [|lfw|::LockTargetWireRecord; 12];
-    mutable occs_scratch: [|lfw|::LockOccurrenceWireRecord; 12];
+    mutable targets_scratch: [|lockfile_wire|::LockTargetWireRecord; 12];
+    mutable occs_scratch: [|lockfile_wire|::LockOccurrenceWireRecord; 12];
     mutable lock_out: [u8; 32768];
-    let lock_ok: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
+    let lock_ok: |tx_driver|::LockEncodeOutcome = |package_manager|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3525,7 +3528,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     require_condition(lock_ok.ok && lock_ok.written > 0u64);
 
     // Fail-closed: undersized targets_scratch or pool_scratch refuses cleanly.
-    let lock_short_targets: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
+    let lock_short_targets: |tx_driver|::LockEncodeOutcome = |package_manager|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3537,7 +3540,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(!lock_short_targets.ok && lock_short_targets.written == 0u64);
 
-    let lock_short_pool: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
+    let lock_short_pool: |tx_driver|::LockEncodeOutcome = |package_manager|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3571,7 +3574,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     mutable matched_keys_scratch: [u64; 12];
     mutable receipts_scratch: [|tx_life|::CompletionReviewReceipt; 12];
     mutable journal_out: [u8; 65536];
-    let journal_ok: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
+    let journal_ok: |tx_driver|::JournalPrepareOutcome = |package_manager|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3595,7 +3598,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     require_condition(journal_ok.plan_status == |tx_driver|::PLAN_READY && journal_ok.error_code == |tx_driver|::TX_ERR_NONE && journal_ok.journal_written > 0u64);
 
     // Direct journal facade positive + undersized receipts fail-closed check over populated review_rows_scratch:
-    let direct_journal_ok: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_journal_with_slices(
+    let direct_journal_ok: |tx_driver|::JournalPrepareOutcome = |package_manager|::pm_plan_and_encode_publication_journal_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @review_rows_scratch[..],
@@ -3614,7 +3617,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         @mutable journal_out[..]
     );
     require_condition(direct_journal_ok.plan_status == |tx_driver|::PLAN_READY && direct_journal_ok.error_code == |tx_driver|::TX_ERR_NONE && direct_journal_ok.journal_written > 0u64);
-    let direct_journal_short: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_journal_with_slices(
+    let direct_journal_short: |tx_driver|::JournalPrepareOutcome = |package_manager|::pm_plan_and_encode_publication_journal_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @review_rows_scratch[..],
@@ -3635,7 +3638,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     require_condition(direct_journal_short.error_code != |tx_driver|::TX_ERR_NONE && direct_journal_short.journal_written == 0u64);
 
     // Fail-closed: undersized review_rows_scratch or receipts_scratch refuses cleanly.
-    let short_rows: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
+    let short_rows: |tx_driver|::JournalPrepareOutcome = |package_manager|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3658,7 +3661,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(short_rows.error_code == |tx_driver|::TX_ERR_REVIEW_CORRUPT && short_rows.journal_written == 0u64);
 
-    let short_receipts: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
+    let short_receipts: |tx_driver|::JournalPrepareOutcome = |package_manager|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3685,12 +3688,12 @@ public machine test_transaction_driver_unbounded_with_slices()
 machine fill_24_pin_and_locked_tables_loop(
     accepted_pkgs: @mutable [u64],
     git_entries: @mutable [|git_pins|::AcceptedGitEntry],
-    pkg_entries: @mutable [|workspace_acceptance|::PackageEntry],
+    package_entries: @mutable [|workspace_acceptance|::PackageEntry],
     locked_pkgs: @mutable [|accepted_admission|::LockedPackageRow],
     locked_edges: @mutable [|accepted_admission|::LockedEdgeRow],
     index: u64
 )
-    requires accepted_pkgs.length == 24u64 && git_entries.length == 24u64 && pkg_entries.length == 24u64
+    requires accepted_pkgs.length == 24u64 && git_entries.length == 24u64 && package_entries.length == 24u64
     requires locked_pkgs.length == 24u64 && locked_edges.length == 48u64 && index <= 24u64
     terminates by 24u64 - index
 {
@@ -3707,7 +3710,7 @@ machine fill_24_pin_and_locked_tables_loop(
                 commit_id: 777u64,
                 tree_id: 888u64
             };
-            pkg_entries[index] = |workspace_acceptance|::PackageEntry {
+            package_entries[index] = |workspace_acceptance|::PackageEntry {
                 key: key,
                 resolution: 1000u64 + index,
                 dep_projection: 2000u64 + index,
@@ -3734,7 +3737,7 @@ machine fill_24_pin_and_locked_tables_loop(
                 ordinal: 1u64,
                 request_hash: 9500u64 + index
             };
-            fill_24_pin_and_locked_tables_loop(accepted_pkgs, git_entries, pkg_entries, locked_pkgs, locked_edges, index + 1u64)
+            fill_24_pin_and_locked_tables_loop(accepted_pkgs, git_entries, package_entries, locked_pkgs, locked_edges, index + 1u64)
         }
     };
 }
@@ -3794,14 +3797,14 @@ public machine test_unbounded_slice_source_policy_24()
     );
 
     let long_rev: @[u8] = "releases/2026/cathedral/omega-package-manager-unbounded-slice-verification-v1.2.3";
-    let req_upd: [u64; 1] = [123u64];
+    let request_upd: [u64; 1] = [123u64];
     let empty_u64: [u64; 1] = [0u64];
-    let wide_pin: |source_policy|::GitRevisionAndPinSummary = |pm_ep|::pm_validate_git_revision_and_pin_policy_slice(
+    let wide_pin: |source_policy|::GitRevisionAndPinSummary = |package_manager|::pm_validate_git_revision_and_pin_policy_slice(
         long_rev,
         128u64,
         @accepted_pkgs[..],
         24u64,
-        @req_upd[..],
+        @request_upd[..],
         1u64,
         true,
         true,
@@ -3826,7 +3829,7 @@ public machine test_unbounded_slice_source_policy_24()
     fill_24_capture_paths_loop(@mutable cap_pool[..], @mutable cap_spans[..], 0u64);
     mutable entries_scratch: [|acq_selection|::CaptureEntry; 24];
     mutable segs_scratch: [|workspace_acceptance|::PathSegment; 16];
-    let wide_paths: |source_policy|::CapturePathsValidationSummary = |pm_ep|::pm_validate_capture_and_workspace_member_paths_slice(
+    let wide_paths: |source_policy|::CapturePathsValidationSummary = |package_manager|::pm_validate_capture_and_workspace_member_paths_slice(
         @cap_pool[..],
         @cap_spans[..],
         true,
@@ -3838,7 +3841,7 @@ public machine test_unbounded_slice_source_policy_24()
     require_condition(wide_paths.valid && wide_paths.registered_count == 24u64 && wide_paths.member_segment_count == 11u64);
 
     // 4. 24 current/accepted packages + 24 locked packages + 48 sorted locked edges (>4/16/32 legacy caps).
-    let wide_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_ep|::pm_verify_locked_source_and_acceptance_slice(
+    let wide_locked: |source_policy|::LockedSourceAdmissionSummary = |package_manager|::pm_verify_locked_source_and_acceptance_slice(
         true,
         true,
         true,
@@ -3897,98 +3900,98 @@ public machine test_publish_and_recover_verified_lock_v4()
     compiler_id[0u64] = 0x42u8;
     mutable drifted_compiler_id: [u8; 32] = compiler_id;
     drifted_compiler_id[31u64] = 0x99u8;
-    mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
-    pkg_id[0u64] = 0x17u8;
-    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
-    src_subject[0u64] = 0x29u8;
+    mutable package_id: [u8; 32] = zero_value::<[u8; 32]>();
+    package_id[0u64] = 0x17u8;
+    mutable source_subject: [u8; 32] = zero_value::<[u8; 32]>();
+    source_subject[0u64] = 0x29u8;
     mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
     cmp_digest[0u64] = 0x35u8;
     mutable wrong_cmp: [u8; 32] = cmp_digest;
     wrong_cmp[1u64] = 0x01u8;
 
     // 1. Encode canonical source closure v8, acceptance, compilation, and decisions sections.
-    let src_text_pool: @[u8] = "app";
-    let app_span: |scw_dt|::WireSpan = |scw_dt|::WireSpan { offset: 0u64, length: 3u64 };
-    let empty_span: |scw_dt|::WireSpan = |scw_dt|::empty_span();
-    let ws_lineage: |scw_dt|::WireLineage = |scw_dt|::WireLineage {
-        kind: |scw_dt|::LINEAGE_WORKSPACE,
-        digest: src_subject,
+    let source_text_pool: @[u8] = "app";
+    let app_span: |source_closure_wire|::WireSpan = |source_closure_wire|::WireSpan { offset: 0u64, length: 3u64 };
+    let empty_span: |source_closure_wire|::WireSpan = |source_closure_wire|::empty_span();
+    let ws_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+        kind: |source_closure_wire|::LINEAGE_WORKSPACE,
+        digest: source_subject,
         field_a: empty_span,
         field_b: empty_span,
         field_c: empty_span,
         has_port: false,
         port: 0u16
     };
-    let ws_res: |scw_dt|::WireResolution = |scw_dt|::WireResolution {
-        kind: |scw_dt|::RES_WORKSPACE,
+    let wire_resolution: |source_closure_wire|::WireResolution = |source_closure_wire|::WireResolution {
+        kind: |source_closure_wire|::RES_WORKSPACE,
         commit_hex: empty_span,
         tree_hex: empty_span,
-        content: pkg_id
+        content: package_id
     };
-    let app_src: |scw_dt|::WireResolvedSource = |scw_dt|::WireResolvedSource {
-        key: |scw_dt|::WirePackageKey { name: app_span, lineage: ws_lineage },
-        resolution: ws_res
+    let application_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey { name: app_span, lineage: ws_lineage },
+        resolution: wire_resolution
     };
-    let scw_pkgs: [|scw_dt|::WirePackageEntry; 1] = [|scw_dt|::WirePackageEntry { source: app_src, nav_kind: |scw_dt|::NAV_ROOT, nav_member: empty_span, product_offset: 0u64, product_count: 0u64, build_offset: 0u64, build_count: 0u64 }];
-    let scw_auth: [|scw_dt|::WireAuthoredUse; 0] = [];
-    let scw_svcs: [|scw_dt|::WireSpan; 0] = [];
-    let scw_edges: [|scw_dt|::WireEdgeEntry; 0] = [];
-    let scw_root: |scw_dt|::WireRootSelection = |scw_dt|::WireRootSelection {
-        role: |scw_dt|::ROLE_APPLICATION,
-        request_kind: |scw_dt|::ROOT_REQ_WORKSPACE_MEMBER,
+    let scw_pkgs: [|source_closure_wire|::WirePackageEntry; 1] = [|source_closure_wire|::WirePackageEntry { source: application_source, nav_kind: |source_closure_wire|::NAV_ROOT, nav_member: empty_span, product_offset: 0u64, product_count: 0u64, build_offset: 0u64, build_count: 0u64 }];
+    let scw_auth: [|source_closure_wire|::WireAuthoredUse; 0] = [];
+    let scw_svcs: [|source_closure_wire|::WireSpan; 0] = [];
+    let scw_edges: [|source_closure_wire|::WireEdgeEntry; 0] = [];
+    let scw_root: |source_closure_wire|::WireRootSelection = |source_closure_wire|::WireRootSelection {
+        role: |source_closure_wire|::ROLE_APPLICATION,
+        request_kind: |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER,
         field_a: empty_span,
         field_b: empty_span,
-        selection_kind: |scw_dt|::SEL_ROOT,
+        selection_kind: |source_closure_wire|::SEL_ROOT,
         selection_name: empty_span,
         workspace_lineage: ws_lineage,
         source_context: cmp_digest,
-        selected: app_src
+        selected: application_source
     };
-    let scw_hdr: |scw_dt|::WireSubjectHeader = |scw_dt|::WireSubjectHeader {
-        target_id: |scw_dt|::TARGET_LINUX_X86_64,
+    let scw_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
+        target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
         root: scw_root,
         package_count: 1u64,
         authored_count: 0u64,
         service_count: 0u64,
         edge_count: 0u64
     };
-    mutable src_buf: [u8; 2048] = zero_value::<[u8; 2048]>();
-    let src_enc: |scw_dt|::SourceClosureEncodeResult = |lf_dt|::lockfile_encode_source_closure_v8(
-        @scw_hdr,
+    mutable source_buffer: [u8; 2048] = zero_value::<[u8; 2048]>();
+    let source_encoding: |source_closure_wire|::SourceClosureEncodeResult = |lockfile|::lockfile_encode_source_closure_v8(
+        @scw_header,
         @scw_pkgs[..],
         @scw_auth[..],
         @scw_svcs[..],
         @scw_edges[..],
-        src_text_pool,
+        source_text_pool,
         2048u64,
-        @mutable src_buf[..]
+        @mutable source_buffer[..]
     );
-    require_condition(src_enc.status == |scw_dt|::SCW_OK && src_enc.written > 0u64 && src_enc.written <= 2048u64);
+    require_condition(source_encoding.status == |source_closure_wire|::SCW_OK && source_encoding.written > 0u64 && source_encoding.written <= 2048u64);
 
-    mutable acc_rows_in: [|aw_dt|::CanonicalAcceptanceRow; 1] = zero_value::<[|aw_dt|::CanonicalAcceptanceRow; 1]>();
-    acc_rows_in[0u64] = |aw_dt|::CanonicalAcceptanceRow {
-        kind: |aw_dt|::ROW_KIND_TERMINAL_PERMISSION,
+    mutable input_acceptance_rows: [|acceptance_wire|::CanonicalAcceptanceRow; 1] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 1]>();
+    input_acceptance_rows[0u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+        kind: |acceptance_wire|::ROW_KIND_TERMINAL_PERMISSION,
         key: zero_digest,
         meaning_offset: 0u64,
         meaning_length: 2u64
     };
-    mutable acc_buf: [u8; 512] = zero_value::<[u8; 512]>();
-    let acc_enc: |aw_dt|::AcceptanceEncodeResult = |lf_dt|::lockfile_encode_acceptance_section(
-        @acc_rows_in[..],
+    mutable acceptance_buffer: [u8; 512] = zero_value::<[u8; 512]>();
+    let acceptance_encoding: |acceptance_wire|::AcceptanceEncodeResult = |lockfile|::lockfile_encode_acceptance_section(
+        @input_acceptance_rows[..],
         1u64,
         "x\n",
-        |aw_dt|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
-        @mutable acc_buf[..]
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable acceptance_buffer[..]
     );
-    require_condition(acc_enc.status == |lab_dt|::TEXT_OK && acc_enc.written > 0u64 && acc_enc.written <= 512u64);
+    require_condition(acceptance_encoding.status == |lock_acceptance_and_budget|::TEXT_OK && acceptance_encoding.written > 0u64 && acceptance_encoding.written <= 512u64);
 
-    mutable comp_bindings_in: [|cw_dt|::CanonicalBindingRecord; 1] = zero_value::<[|cw_dt|::CanonicalBindingRecord; 1]>();
-    mutable comp_perms_in: [|cw_dt|::CanonicalPermissionRecord; 1] = zero_value::<[|cw_dt|::CanonicalPermissionRecord; 1]>();
+    mutable comp_bindings_in: [|compilation_wire|::CanonicalBindingRecord; 1] = zero_value::<[|compilation_wire|::CanonicalBindingRecord; 1]>();
+    mutable comp_perms_in: [|compilation_wire|::CanonicalPermissionRecord; 1] = zero_value::<[|compilation_wire|::CanonicalPermissionRecord; 1]>();
     let empty_native: [u8; 0] = [];
-    mutable comp_buf: [u8; 512] = zero_value::<[u8; 512]>();
-    let comp_enc: |cw_dt|::CompilationEncodeResult = |lf_dt|::lockfile_encode_compilation_section(
+    mutable compilation_buffer: [u8; 512] = zero_value::<[u8; 512]>();
+    let comp_enc: |compilation_wire|::CompilationEncodeResult = |lockfile|::lockfile_encode_compilation_section(
         @compiler_id,
-        @pkg_id,
+        @package_id,
         "product",
         "omega.target-profile.v1:linux_x86_64",
         "none",
@@ -3997,49 +4000,49 @@ public machine test_publish_and_recover_verified_lock_v4()
         @comp_perms_in[..],
         "",
         @empty_native[..],
-        |cw_dt|::MAXIMUM_POLICY_TEXT_BYTES,
-        @mutable comp_buf[..]
+        |compilation_wire|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable compilation_buffer[..]
     );
-    require_condition(comp_enc.status == |ct_dt|::COMP_OK && comp_enc.written > 0u64 && comp_enc.written <= 512u64);
+    require_condition(comp_enc.status == |compilation_text|::COMP_OK && comp_enc.written > 0u64 && comp_enc.written <= 512u64);
 
-    mutable dec_rows_in: [|dtc_dt|::CanonicalDecisionRecord; 1] = zero_value::<[|dtc_dt|::CanonicalDecisionRecord; 1]>();
-    dec_rows_in[0u64] = |dtc_dt|::CanonicalDecisionRecord {
-        subject_kind: |hd_dt|::SUBJ_ROOT_ROLE,
+    mutable dec_rows_in: [|text_codec|::CanonicalDecisionRecord; 1] = zero_value::<[|text_codec|::CanonicalDecisionRecord; 1]>();
+    dec_rows_in[0u64] = |text_codec|::CanonicalDecisionRecord {
+        subject_kind: |historical_decisions|::SUBJ_ROOT_ROLE,
         digest: zero_digest,
-        disposition: |hd_dt|::DISP_ACCEPT
+        disposition: |historical_decisions|::DISP_ACCEPT
     };
-    let dec_limits: |hd_dt|::PolicyLimits = |hd_dt|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
-    mutable dec_buf: [u8; 512] = zero_value::<[u8; 512]>();
-    let dec_enc: |dtc_dt|::DecisionsEncodeResult = |lf_dt|::lockfile_encode_policy_decisions(
-        @src_subject,
-        @src_subject,
+    let dec_limits: |historical_decisions|::PolicyLimits = |historical_decisions|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+    mutable decision_buffer: [u8; 512] = zero_value::<[u8; 512]>();
+    let dec_enc: |text_codec|::DecisionsEncodeResult = |lockfile|::lockfile_encode_policy_decisions(
+        @source_subject,
+        @source_subject,
         false,
         @zero_digest,
         @cmp_digest,
         @dec_rows_in[..],
         1u64,
         dec_limits,
-        @mutable dec_buf[..]
+        @mutable decision_buffer[..]
     );
-    require_condition(dec_enc.status == |hd_dt|::DEC_OK && dec_enc.written > 0u64 && dec_enc.written <= 512u64);
+    require_condition(dec_enc.status == |historical_decisions|::DEC_OK && dec_enc.written > 0u64 && dec_enc.written <= 512u64);
 
     mutable payload_pool: [u8; 4096] = zero_value::<[u8; 4096]>();
     let src_off: u64 = 0u64;
-    let acc_off: u64 = src_enc.written;
-    let comp_off: u64 = acc_off + acc_enc.written;
+    let acceptance_offset: u64 = source_encoding.written;
+    let comp_off: u64 = acceptance_offset + acceptance_encoding.written;
     let dec_off: u64 = comp_off + comp_enc.written;
     require_condition(dec_off + dec_enc.written <= payload_pool.length);
-    copy_bytes_into_pool_dt(@mutable payload_pool[..], src_off, @src_buf[0u64..src_enc.written], 0u64);
-    copy_bytes_into_pool_dt(@mutable payload_pool[..], acc_off, @acc_buf[0u64..acc_enc.written], 0u64);
-    copy_bytes_into_pool_dt(@mutable payload_pool[..], comp_off, @comp_buf[0u64..comp_enc.written], 0u64);
-    copy_bytes_into_pool_dt(@mutable payload_pool[..], dec_off, @dec_buf[0u64..dec_enc.written], 0u64);
+    copy_bytes_into_pool_dt(@mutable payload_pool[..], src_off, @source_buffer[0u64..source_encoding.written], 0u64);
+    copy_bytes_into_pool_dt(@mutable payload_pool[..], acceptance_offset, @acceptance_buffer[0u64..acceptance_encoding.written], 0u64);
+    copy_bytes_into_pool_dt(@mutable payload_pool[..], comp_off, @compilation_buffer[0u64..comp_enc.written], 0u64);
+    copy_bytes_into_pool_dt(@mutable payload_pool[..], dec_off, @decision_buffer[0u64..dec_enc.written], 0u64);
 
-    let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+    let wire_limits: |lockfile_wire|::LockWireLimits = |lockfile_wire|::LockWireLimits {
         maximum_bytes: 8192u64,
         maximum_targets: 4u64,
         maximum_occurrences_per_target: 8u64
     };
-    let source_limits: |scw_dt|::WireLimits = |scw_dt|::WireLimits {
+    let source_limits: |source_closure_wire|::WireLimits = |source_closure_wire|::WireLimits {
         maximum_record_bytes: 4096u64,
         maximum_packages: 8u64,
         maximum_dependency_requests: 8u64,
@@ -4049,21 +4052,21 @@ public machine test_publish_and_recover_verified_lock_v4()
 
     mutable inputs: [|tx_driver|::VerifiedLockTargetInput; 1] = zero_value::<[|tx_driver|::VerifiedLockTargetInput; 1]>();
     inputs[0u64] = |tx_driver|::VerifiedLockTargetInput {
-        target_id: |lfw|::TARGET_LINUX_X86_64,
+        target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
         package_index: 0u64,
-        purpose: |lfw|::PURPOSE_PRODUCT,
-        execution_target_id: |lfw|::TARGET_NONE,
-        checked_target_id: |lfw|::TARGET_LINUX_X86_64,
+        purpose: |lockfile_wire|::PURPOSE_PRODUCT,
+        execution_target_id: |lockfile_wire|::TARGET_NONE,
+        checked_target_id: |lockfile_wire|::TARGET_LINUX_X86_64,
         source_offset: src_off,
-        source_length: src_enc.written,
-        acceptance_offset: acc_off,
-        acceptance_length: acc_enc.written,
+        source_length: source_encoding.written,
+        acceptance_offset: acceptance_offset,
+        acceptance_length: acceptance_encoding.written,
         compilation_offset: comp_off,
         compilation_length: comp_enc.written,
         decisions_offset: dec_off,
         decisions_length: dec_enc.written,
-        expected_source_subject: src_subject,
-        expected_package: pkg_id,
+        expected_source_subject: source_subject,
+        expected_package: package_id,
         expected_compiler_identity: compiler_id,
         expected_comparison: cmp_digest,
         compiler_identity_before: compiler_id,
@@ -4071,25 +4074,25 @@ public machine test_publish_and_recover_verified_lock_v4()
         all_required_changes_accepted: true
     };
 
-    mutable targets_scratch: [|lfw|::LockTargetWireRecord; 4] = zero_value::<[|lfw|::LockTargetWireRecord; 4]>();
-    mutable occs_scratch: [|lfw|::LockOccurrenceWireRecord; 4] = zero_value::<[|lfw|::LockOccurrenceWireRecord; 4]>();
+    mutable targets_scratch: [|lockfile_wire|::LockTargetWireRecord; 4] = zero_value::<[|lockfile_wire|::LockTargetWireRecord; 4]>();
+    mutable occs_scratch: [|lockfile_wire|::LockOccurrenceWireRecord; 4] = zero_value::<[|lockfile_wire|::LockOccurrenceWireRecord; 4]>();
     mutable exps_scratch: [|tx_driver|::VerifiedLockExpectation; 4] = zero_value::<[|tx_driver|::VerifiedLockExpectation; 4]>();
-    mutable packages_out: [|scw_dt|::WirePackageEntry; 8] = zero_value::<[|scw_dt|::WirePackageEntry; 8]>();
-    mutable authored_out: [|scw_dt|::WireAuthoredUse; 8] = zero_value::<[|scw_dt|::WireAuthoredUse; 8]>();
-    mutable services_out: [|scw_dt|::WireSpan; 8] = zero_value::<[|scw_dt|::WireSpan; 8]>();
-    mutable edges_out: [|scw_dt|::WireEdgeEntry; 8] = zero_value::<[|scw_dt|::WireEdgeEntry; 8]>();
-    mutable catalogs_out: [|scw_dt|::WireCatalogDependency; 4] = zero_value::<[|scw_dt|::WireCatalogDependency; 4]>();
+    mutable packages_out: [|source_closure_wire|::WirePackageEntry; 8] = zero_value::<[|source_closure_wire|::WirePackageEntry; 8]>();
+    mutable authored_out: [|source_closure_wire|::WireAuthoredUse; 8] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 8]>();
+    mutable services_out: [|source_closure_wire|::WireSpan; 8] = zero_value::<[|source_closure_wire|::WireSpan; 8]>();
+    mutable edges_out: [|source_closure_wire|::WireEdgeEntry; 8] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 8]>();
+    mutable catalogs_out: [|source_closure_wire|::WireCatalogDependency; 4] = zero_value::<[|source_closure_wire|::WireCatalogDependency; 4]>();
     mutable pool_out: [u8; 4096] = zero_value::<[u8; 4096]>();
-    mutable comp_budget: |ct_dt|::CompBudget = |ct_dt|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
-    mutable acc_rows_out: [|aw_dt|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw_dt|::CanonicalAcceptanceRow; 4]>();
-    mutable comp_bindings_out: [|cw_dt|::CanonicalBindingRecord; 4] = zero_value::<[|cw_dt|::CanonicalBindingRecord; 4]>();
-    mutable comp_perms_out: [|cw_dt|::CanonicalPermissionRecord; 4] = zero_value::<[|cw_dt|::CanonicalPermissionRecord; 4]>();
+    mutable comp_budget: |compilation_text|::CompBudget = |compilation_text|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    mutable output_acceptance_rows: [|acceptance_wire|::CanonicalAcceptanceRow; 4] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 4]>();
+    mutable comp_bindings_out: [|compilation_wire|::CanonicalBindingRecord; 4] = zero_value::<[|compilation_wire|::CanonicalBindingRecord; 4]>();
+    mutable comp_perms_out: [|compilation_wire|::CanonicalPermissionRecord; 4] = zero_value::<[|compilation_wire|::CanonicalPermissionRecord; 4]>();
     mutable comp_native_out: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable dec_rows_out: [|dtc_dt|::CanonicalDecisionRecord; 4] = zero_value::<[|dtc_dt|::CanonicalDecisionRecord; 4]>();
+    mutable dec_rows_out: [|text_codec|::CanonicalDecisionRecord; 4] = zero_value::<[|text_codec|::CanonicalDecisionRecord; 4]>();
     mutable out_lock: [u8; 8192] = zero_value::<[u8; 8192]>();
 
     // Positive: publish and round-trip verify real `omega_lock 4`.
-    let pub_ok: |tx_driver|::VerifiedLockOutcome = |pm_ep|::pm_publish_verified_lock_v4_with_scratch(
+    let pub_ok: |tx_driver|::VerifiedLockOutcome = |package_manager|::pm_publish_verified_lock_v4_with_scratch(
         @inputs[..],
         @payload_pool[..],
         wire_limits,
@@ -4108,7 +4111,7 @@ public machine test_publish_and_recover_verified_lock_v4()
         @mutable comp_budget,
         dec_limits,
         4096u64,
-        @mutable acc_rows_out[..],
+        @mutable output_acceptance_rows[..],
         @mutable comp_bindings_out[..],
         @mutable comp_perms_out[..],
         @mutable comp_native_out[..],
@@ -4119,10 +4122,10 @@ public machine test_publish_and_recover_verified_lock_v4()
     require_condition(pub_ok.target_count == 1u64 && pub_ok.occurrence_count == 1u64);
 
     // Negative twin 1: drifted compiler identity fails closed.
-    require_condition(|pm_ep|::pm_verify_compiler_identity_pair(@compiler_id, @compiler_id, @drifted_compiler_id) == |tx_driver|::LOCK_VERIFY_ERR_COMPILER_IDENTITY);
-    require_condition(|pm_ep|::pm_verify_compiler_identity_pair(@zero_digest, @zero_digest, @zero_digest) == |tx_driver|::LOCK_VERIFY_ERR_COMPILER_IDENTITY);
+    require_condition(|package_manager|::pm_verify_compiler_identity_pair(@compiler_id, @compiler_id, @drifted_compiler_id) == |tx_driver|::LOCK_VERIFY_ERR_COMPILER_IDENTITY);
+    require_condition(|package_manager|::pm_verify_compiler_identity_pair(@zero_digest, @zero_digest, @zero_digest) == |tx_driver|::LOCK_VERIFY_ERR_COMPILER_IDENTITY);
     inputs[0u64].compiler_identity_after = drifted_compiler_id;
-    let pub_drift: |tx_driver|::VerifiedLockOutcome = |pm_ep|::pm_publish_verified_lock_v4_with_scratch(
+    let pub_drift: |tx_driver|::VerifiedLockOutcome = |package_manager|::pm_publish_verified_lock_v4_with_scratch(
         @inputs[..],
         @payload_pool[..],
         wire_limits,
@@ -4141,7 +4144,7 @@ public machine test_publish_and_recover_verified_lock_v4()
         @mutable comp_budget,
         dec_limits,
         4096u64,
-        @mutable acc_rows_out[..],
+        @mutable output_acceptance_rows[..],
         @mutable comp_bindings_out[..],
         @mutable comp_perms_out[..],
         @mutable comp_native_out[..],
@@ -4153,7 +4156,7 @@ public machine test_publish_and_recover_verified_lock_v4()
     // Negative twin 2: rejected required changes fail closed.
     inputs[0u64].compiler_identity_after = compiler_id;
     inputs[0u64].all_required_changes_accepted = false;
-    let pub_rej: |tx_driver|::VerifiedLockOutcome = |pm_ep|::pm_publish_verified_lock_v4_with_scratch(
+    let pub_rej: |tx_driver|::VerifiedLockOutcome = |package_manager|::pm_publish_verified_lock_v4_with_scratch(
         @inputs[..],
         @payload_pool[..],
         wire_limits,
@@ -4172,7 +4175,7 @@ public machine test_publish_and_recover_verified_lock_v4()
         @mutable comp_budget,
         dec_limits,
         4096u64,
-        @mutable acc_rows_out[..],
+        @mutable output_acceptance_rows[..],
         @mutable comp_bindings_out[..],
         @mutable comp_perms_out[..],
         @mutable comp_native_out[..],
@@ -4182,9 +4185,9 @@ public machine test_publish_and_recover_verified_lock_v4()
     require_condition(!pub_rej.ok && pub_rej.status == |tx_driver|::LOCK_VERIFY_ERR_REJECTED_CHANGES);
 
     // Negative twin 3: recovering with wrong expected comparison digest fails closed.
-    comp_budget = |ct_dt|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    comp_budget = |compilation_text|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
     exps_scratch[0u64].expected_comparison = wrong_cmp;
-    let rec_bad_cmp: |tx_driver|::VerifiedLockOutcome = |pm_ep|::pm_recover_and_verify_lock_v4_with_scratch(
+    let rec_bad_cmp: |tx_driver|::VerifiedLockOutcome = |package_manager|::pm_recover_and_verify_lock_v4_with_scratch(
         @out_lock[0u64..pub_ok.written],
         @exps_scratch[0u64..1u64],
         wire_limits,
@@ -4202,7 +4205,7 @@ public machine test_publish_and_recover_verified_lock_v4()
         @mutable comp_budget,
         dec_limits,
         4096u64,
-        @mutable acc_rows_out[..],
+        @mutable output_acceptance_rows[..],
         @mutable comp_bindings_out[..],
         @mutable comp_perms_out[..],
         @mutable comp_native_out[..],

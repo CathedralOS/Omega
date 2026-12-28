@@ -54,14 +54,14 @@ fn conditional_writes_do_not_rank_a_retry() {
                 ("application/build.omg", &read("application/build.omg")),
             ],
         );
-        let app = scratch.path().join("application");
-        reject_unranked_wait(&app, &application);
+        let application_directory = scratch.path().join("application");
+        reject_unranked_wait(&application_directory, &application);
         if name == "keep prior input" {
             let source = application
                 .replace("work(input: u32)", "work(input: u32, selector: u32)")
                 .replace("normalize(@signal, input)", "normalize(@signal, selector)")
                 .replace("work(1)", "work(1, 0)");
-            reject_unranked_wait(&app, &source);
+            reject_unranked_wait(&application_directory, &source);
         }
     }
 }

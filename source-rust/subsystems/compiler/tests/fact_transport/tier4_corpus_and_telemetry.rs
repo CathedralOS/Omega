@@ -395,12 +395,12 @@ fn tier4_native_fact_transport_view_extent() {
     let fill = module
         .machines
         .iter()
-        .find(|m| machine_has_name(module, m, "fill"))
+        .find(|machine| machine_has_name(module, machine, "fill"))
         .expect("fill");
     let function = changed
         .scalar_functions
         .iter_mut()
-        .find(|f| f.machine == fill.id)
+        .find(|candidate_function| candidate_function.machine == fill.id)
         .unwrap();
     let structural = function.structural.as_mut().unwrap();
     let mut parameters = structural.parameters.to_vec();
@@ -424,7 +424,7 @@ fn tier4_native_fact_transport_distinct_views() {
         module
             .machines
             .iter()
-            .find(|m| machine_has_name(module, m, name))
+            .find(|candidate_machine| machine_has_name(module, candidate_machine, name))
             .unwrap_or_else(|| panic!("missing {name}"))
             .id
     };
@@ -448,13 +448,16 @@ fn tier4_native_fact_transport_distinct_views() {
         let remaining = selected
             .functions
             .iter_mut()
-            .find(|f| f.machine == machine("remaining"))
+            .find(|function| function.machine == machine("remaining"))
             .unwrap();
         let mut differences = remaining
             .blocks
             .iter_mut()
-            .flat_map(|b| &mut b.instructions)
-            .filter(|i| !i.provenance.obligations.is_empty() && i.vreg_uses().count() == 2);
+            .flat_map(|block| &mut block.instructions)
+            .filter(|instruction| {
+                !instruction.provenance.obligations.is_empty()
+                    && instruction.vreg_uses().count() == 2
+            });
         let first = differences.next().expect("first subtraction");
         let second = differences.next().expect("second subtraction");
         assert!(differences.next().is_none());
@@ -465,7 +468,7 @@ fn tier4_native_fact_transport_distinct_views() {
         second
             .operands
             .iter_mut()
-            .find(|op| op.access.reads())
+            .find(|operand| operand.access.reads())
             .unwrap()
             .virtual_register = prefix;
     }
@@ -572,7 +575,7 @@ fn check_byte_comparisons(
         module
             .machines
             .iter()
-            .find(|m| machine_has_name(module, m, name))
+            .find(|candidate_machine| machine_has_name(module, candidate_machine, name))
             .unwrap_or_else(|| panic!("missing {name}"))
             .id
     };
@@ -675,7 +678,7 @@ fn tier4_native_fact_transport_hoisted_lengths() {
             .unwrap();
         load.operands
             .iter_mut()
-            .find(|op| op.access.reads())
+            .find(|operand| operand.access.reads())
             .unwrap()
             .virtual_register = *other;
         changed += 1;
@@ -733,7 +736,7 @@ fn tier4_native_fact_transport_widened_sum() {
         let function = selected
             .functions
             .iter_mut()
-            .find(|f| f.machine == sum)
+            .find(|function| function.machine == sum)
             .unwrap();
         let spare = function
             .virtual_registers

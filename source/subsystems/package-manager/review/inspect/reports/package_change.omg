@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/package-manager/review/package_change/package_change.rs`
 // and `source-rust/subsystems/package-manager/review/restricted_build_grants.rs` 1:1.
 
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const CHANGE_OK: u8 = 0u8;
 public const CHANGE_ERR_TARGET_MISMATCH: u8 = 1u8;
@@ -23,7 +23,7 @@ public machine digest32_eq(
 ) -> bool8
     requires left_slice.length == 32u64 && bytes.length == 32u64
 {
-    |ren|::bytes_eq(left_slice, bytes)
+    |rendering|::bytes_eq(left_slice, bytes)
 }
 
 // Mirrors `package_change.rs::verify_compiler_identity`.
@@ -86,11 +86,11 @@ machine cmp_bytes(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match left_slice.length <= bytes.length {
+    let minimum_length: u64 = match left_slice.length <= bytes.length {
         true -> left_slice.length,
         _ -> bytes.length
     };
-    scan(left_slice, bytes, min_len, 0u64)
+    scan(left_slice, bytes, minimum_length, 0u64)
 
     machine scan(
         left_slice: @[u8],
@@ -127,7 +127,7 @@ machine cmp_bytes(
 
 machine sorted_rows_contain(
     pool: @[u8],
-    rows: @[|ren|::TextSpan],
+    rows: @[|rendering|::TextSpan],
     target: @[u8],
     lo: u64,
     span: u64
@@ -146,11 +146,11 @@ machine sorted_rows_contain(
                     match mid < rows.length {
                         false -> false,
                         true -> {
-                            let sp: |ren|::TextSpan = rows[mid];
-                            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+                            let text_span: |rendering|::TextSpan = rows[mid];
+                            match text_span.start <= pool.length && text_span.len <= pool.length - text_span.start {
                                 false -> false,
                                 true -> {
-                                    let count: i8 = cmp_bytes(@pool[sp.start..sp.start + sp.len], target);
+                                    let count: i8 = cmp_bytes(@pool[text_span.start..text_span.start + text_span.len], target);
                                     match count == 0i8 {
                                         true -> true,
                                         _ ->
@@ -176,13 +176,13 @@ machine sorted_rows_contain(
 
 machine sorted_rows_contains_range(
     pool: @[u8],
-    rows: @[|ren|::TextSpan],
+    rows: @[|rendering|::TextSpan],
     target: @[u8]
 ) -> bool8 {
     let outcome: bool8 = match rows.length == 0u64 {
         true -> false,
         _ -> {
-            let first_span: |ren|::TextSpan = rows[0u64];
+            let first_span: |rendering|::TextSpan = rows[0u64];
             match first_span.start <= pool.length && first_span.len <= pool.length - first_span.start {
                 false -> false,
                 _ -> {
@@ -197,7 +197,7 @@ machine sorted_rows_contains_range(
                                     match last_index == 0u64 {
                                         true -> false,
                                         _ -> {
-                                            let last_span: |ren|::TextSpan = rows[last_index];
+                                            let last_span: |rendering|::TextSpan = rows[last_index];
                                             match last_span.start <= pool.length && last_span.len <= pool.length - last_span.start {
                                                 false -> false,
                                                 _ -> {
@@ -232,9 +232,9 @@ public machine occurrence_build_grants_admits(
     phase_admits: bool8,
     deployments: @[DeploymentGrantSlice],
     accepted_pool: @[u8],
-    accepted_rows: @[|ren|::TextSpan],
+    accepted_rows: @[|rendering|::TextSpan],
     request_pool: @[u8],
-    projected_requests: @[|ren|::TextSpan]
+    projected_requests: @[|rendering|::TextSpan]
 ) -> bool8 {
     let outcome: bool8 = match phase_admits {
         true -> true,
@@ -249,9 +249,9 @@ public machine occurrence_build_grants_admits(
     machine check_all(
         deps: @[DeploymentGrantSlice],
         acc_pool: @[u8],
-        acc_rows: @[|ren|::TextSpan],
+        acc_rows: @[|rendering|::TextSpan],
         req_pool: @[u8],
-        reqs: @[|ren|::TextSpan],
+        reqs: @[|rendering|::TextSpan],
         index: u64
     ) -> bool8
         requires deps.length == reqs.length && index <= deps.length
@@ -260,15 +260,15 @@ public machine occurrence_build_grants_admits(
         let outcome: bool8 = match index < deps.length {
             true -> {
                 let depth: DeploymentGrantSlice = deps[index];
-                let req: |ren|::TextSpan = reqs[index];
-                match depth.row_start <= acc_rows.length && depth.row_count <= acc_rows.length - depth.row_start && req.start <= req_pool.length
-                        && req.len <= req_pool.length - req.start {
+                let text_span: |rendering|::TextSpan = reqs[index];
+                match depth.row_start <= acc_rows.length && depth.row_count <= acc_rows.length - depth.row_start && text_span.start <= req_pool.length
+                        && text_span.len <= req_pool.length - text_span.start {
                     false -> false,
                     _ ->
                         match sorted_rows_contains_range(
                                 acc_pool,
                                 @acc_rows[depth.row_start..depth.row_start + depth.row_count],
-                                @req_pool[req.start..req.start + req.len]
+                                @req_pool[text_span.start..text_span.start + text_span.len]
                             ) {
                             true -> check_all(deps, acc_pool, acc_rows, req_pool, reqs, index + 1u64),
                             _ -> false

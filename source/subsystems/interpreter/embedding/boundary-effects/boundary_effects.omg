@@ -8,23 +8,23 @@
 // - `original_storage.omg`: original storage residence checks across boundaries.
 // - `processor_state_and_supplies.omg`: processor state and provider supply transitions.
 
-use boundary_predicates.omg as bp;
-use boundary_results.omg as br;
-use byte_buffers.omg as bb;
-use crash_and_loans.omg as cal;
+use boundary_predicates.omg;
+use boundary_results.omg;
+use byte_buffers.omg;
+use crash_and_loans.omg;
 use original_storage.omg as os;
-use processor_state_and_supplies.omg as pss;
+use processor_state_and_supplies.omg;
 
 public machine be_scalar_value_has_literal(
-    argument: |bp|::ScalarArgumentSummary
+    argument: |boundary_predicates|::ScalarArgumentSummary
 ) -> u8 {
-    |bp|::scalar_value_has_literal(argument)
+    |boundary_predicates|::scalar_value_has_literal(argument)
 }
 
 public machine be_validate_boundary_crash_admission(
-    request: |br|::BoundaryCrashAdmissionRequest
+    request: |boundary_results|::BoundaryCrashAdmissionRequest
 ) -> u32 {
-    |br|::validate_boundary_crash_admission(request)
+    |boundary_results|::validate_boundary_crash_admission(request)
 }
 
 public machine be_effective_parameter_access(
@@ -32,7 +32,7 @@ public machine be_effective_parameter_access(
     has_borrowed_storage_ceiling: bool8,
     borrowed_storage_ceiling: u8
 ) -> u8 {
-    |bb|::effective_parameter_access(parameter_access, has_borrowed_storage_ceiling, borrowed_storage_ceiling)
+    |byte_buffers|::effective_parameter_access(parameter_access, has_borrowed_storage_ceiling, borrowed_storage_ceiling)
 }
 
 public machine be_validate_byte_buffer_replace_request(
@@ -40,7 +40,7 @@ public machine be_validate_byte_buffer_replace_request(
     capacity: u64,
     replacement_length: u64
 ) -> u8 {
-    |cal|::validate_byte_buffer_replace_request(write_scope, capacity, replacement_length)
+    |crash_and_loans|::validate_byte_buffer_replace_request(write_scope, capacity, replacement_length)
 }
 
 public machine be_root_allocation(
@@ -51,22 +51,31 @@ public machine be_root_allocation(
 
 public machine be_admit_x86_flags_environment(
     rflags: u64
-) -> |pss|::X86FlagsAdmitResult {
-    |pss|::admit_x86_flags_environment(rflags)
+) -> |processor_state_and_supplies|::X86FlagsAdmitResult {
+    |processor_state_and_supplies|::admit_x86_flags_environment(rflags)
 }
 
 public machine be_evaluate_closed_proposition_with_scratch(
-    nodes: @[|bp|::PropositionNode],
+    nodes: @[|boundary_predicates|::PropositionNode],
     node_index: u64,
     remaining_depth: u64,
     truth_table: @mutable [u8],
-    bound_entries: @[|bp|::BoundScalarEntry],
+    bound_entries: @[|boundary_predicates|::BoundScalarEntry],
     bound_count: u64,
-    returned_aggregate: |bp|::ReturnedAggregateObservation
+    returned_aggregate: |boundary_predicates|::ReturnedAggregateObservation
 ) -> u8
     requires node_index < nodes.length
-    requires bound_count <= bound_entries.length {
-    |bp|::evaluate_closed_proposition_with_scratch(nodes, node_index, remaining_depth, truth_table, bound_entries, bound_count, returned_aggregate)
+    requires bound_count <= bound_entries.length
+{
+    |boundary_predicates|::evaluate_closed_proposition_with_scratch(
+        nodes,
+        node_index,
+        remaining_depth,
+        truth_table,
+        bound_entries,
+        bound_count,
+        returned_aggregate
+    )
 }
 
 public machine be_validate_input_requirements_with_scratch(
@@ -75,16 +84,17 @@ public machine be_validate_input_requirements_with_scratch(
     within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
-    arguments: @[|bp|::ScalarArgumentSummary],
+    arguments: @[|boundary_predicates|::ScalarArgumentSummary],
     argument_count: u64,
-    bound_scratch: @mutable [|bp|::BoundScalarEntry],
+    bound_scratch: @mutable [|boundary_predicates|::BoundScalarEntry],
     truth_scratch: @mutable [u8],
-    nodes: @[|bp|::PropositionNode]
+    nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
-    |bp|::validate_input_requirements_with_scratch(
+    requires argument_count <= arguments.length
+{
+    |boundary_predicates|::validate_input_requirements_with_scratch(
         requirement_roots,
         requirement_count,
         within_resource_limit,
@@ -99,22 +109,22 @@ public machine be_validate_input_requirements_with_scratch(
 }
 
 public machine be_processor_state_header_with_system_register_slice(
-    hdr: @mutable |pss|::ProcessorStateHeader,
-    system_registers: @mutable [|pss|::SortedRegisterEntry],
+    hdr: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    system_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
     register_key: u32,
     register_target: u8,
     is_rflags: bool8,
     value: u64
 ) -> u8 {
-    |pss|::processor_state_header_with_system_register_slice(hdr, system_registers, register_key, register_target, is_rflags, value)
+    |processor_state_and_supplies|::processor_state_header_with_system_register_slice(hdr, system_registers, register_key, register_target, is_rflags, value)
 }
 
 public machine be_processor_state_header_system_register_slice(
-    hdr: @|pss|::ProcessorStateHeader,
-    system_registers: @[|pss|::SortedRegisterEntry],
+    hdr: @|processor_state_and_supplies|::ProcessorStateHeader,
+    system_registers: @[|processor_state_and_supplies|::SortedRegisterEntry],
     register_key: u32
-) -> |pss|::SortedRegisterLookup {
-    |pss|::processor_state_header_system_register_slice(hdr, system_registers, register_key)
+) -> |processor_state_and_supplies|::SortedRegisterLookup {
+    |processor_state_and_supplies|::processor_state_header_system_register_slice(hdr, system_registers, register_key)
 }
 
 public machine be_validate_output_guarantees_with_scratch(
@@ -123,21 +133,22 @@ public machine be_validate_output_guarantees_with_scratch(
     within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
-    arguments: @[|bp|::ScalarArgumentSummary],
+    arguments: @[|boundary_predicates|::ScalarArgumentSummary],
     argument_count: u64,
     has_scalar_result_contract: bool8,
     scalar_result_type_tag: u64,
     returned_kind: u8,
-    returned_scalar: |bp|::ScalarArgumentSummary,
-    returned_aggregate: |bp|::ReturnedAggregateObservation,
-    bound_scratch: @mutable [|bp|::BoundScalarEntry],
+    returned_scalar: |boundary_predicates|::ScalarArgumentSummary,
+    returned_aggregate: |boundary_predicates|::ReturnedAggregateObservation,
+    bound_scratch: @mutable [|boundary_predicates|::BoundScalarEntry],
     truth_scratch: @mutable [u8],
-    nodes: @[|bp|::PropositionNode]
+    nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
-    |bp|::validate_output_guarantees_with_scratch(
+    requires argument_count <= arguments.length
+{
+    |boundary_predicates|::validate_output_guarantees_with_scratch(
         guarantee_roots,
         guarantee_count,
         within_resource_limit,
@@ -167,20 +178,22 @@ public machine be_compare_path_slices(
     requires first_start <= first_pool.length
     requires first_len <= first_pool.length - first_start
     requires second_start <= second_pool.length
-    requires second_len <= second_pool.length - second_start {
+    requires second_len <= second_pool.length - second_start
+{
     |os|::compare_path_slices(first_pool, first_start, first_len, second_pool, second_start, second_len)
 }
 
 public machine be_processor_state_header_write_system_register_slice(
-    hdr: @mutable |pss|::ProcessorStateHeader,
-    system_registers: @mutable [|pss|::SortedRegisterEntry],
+    hdr: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    system_registers: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
     register_key: u32,
     has_write_intrinsic: bool8,
     invalidates_cpu_features_cr0_or_cr4: bool8,
     value: u64
 ) -> bool8
-    reaches none {
-    |pss|::processor_state_header_write_system_register_slice(
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_write_system_register_slice(
         hdr,
         system_registers,
         register_key,
@@ -191,49 +204,54 @@ public machine be_processor_state_header_write_system_register_slice(
 }
 
 public machine be_processor_state_header_with_msr_slice(
-    hdr: @mutable |pss|::ProcessorStateHeader,
-    msrs: @mutable [|pss|::SortedRegisterEntry],
+    hdr: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    msrs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
     index: u32,
     value: u64
 ) -> u8
-    reaches none {
-    |pss|::processor_state_header_with_msr_slice(hdr, msrs, index, value)
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_with_msr_slice(hdr, msrs, index, value)
 }
 
 public machine be_processor_state_header_msr_slice(
-    hdr: @|pss|::ProcessorStateHeader,
-    msrs: @[|pss|::SortedRegisterEntry],
+    hdr: @|processor_state_and_supplies|::ProcessorStateHeader,
+    msrs: @[|processor_state_and_supplies|::SortedRegisterEntry],
     index: u32
-) -> |pss|::SortedRegisterLookup
-    reaches none {
-    |pss|::processor_state_header_msr_slice(hdr, msrs, index)
+) -> |processor_state_and_supplies|::SortedRegisterLookup
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_msr_slice(hdr, msrs, index)
 }
 
 public machine be_processor_state_header_write_msr_slice(
-    hdr: @mutable |pss|::ProcessorStateHeader,
-    msrs: @mutable [|pss|::SortedRegisterEntry],
+    hdr: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    msrs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
     index: u32,
     value: u64
 ) -> bool8
-    reaches none {
-    |pss|::processor_state_header_write_msr_slice(hdr, msrs, index, value)
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_write_msr_slice(hdr, msrs, index, value)
 }
 
 public machine be_processor_state_header_with_port_input_slice(
-    hdr: @mutable |pss|::ProcessorStateHeader,
-    port_inputs: @mutable [|pss|::SortedRegisterEntry],
+    hdr: @mutable |processor_state_and_supplies|::ProcessorStateHeader,
+    port_inputs: @mutable [|processor_state_and_supplies|::SortedRegisterEntry],
     port: u16,
     value: u8
 ) -> u8
-    reaches none {
-    |pss|::processor_state_header_with_port_input_slice(hdr, port_inputs, port, value)
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_with_port_input_slice(hdr, port_inputs, port, value)
 }
 
 public machine be_processor_state_header_read_port_input_slice(
-    hdr: @|pss|::ProcessorStateHeader,
-    port_inputs: @[|pss|::SortedRegisterEntry],
+    hdr: @|processor_state_and_supplies|::ProcessorStateHeader,
+    port_inputs: @[|processor_state_and_supplies|::SortedRegisterEntry],
     port: u16
-) -> |pss|::PortInputLookup
-    reaches none {
-    |pss|::processor_state_header_read_port_input_slice(hdr, port_inputs, port)
+) -> |processor_state_and_supplies|::PortInputLookup
+    reaches none
+{
+    |processor_state_and_supplies|::processor_state_header_read_port_input_slice(hdr, port_inputs, port)
 }

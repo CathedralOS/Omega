@@ -16,13 +16,13 @@ public data WriteFormalResult [copy] {
 
 machine check_scalar_formal(
     scalar_types: @[u8],
-    scalar_idx: u64
+    scalar_index: u64
 ) -> WriteFormalResult
-    requires scalar_idx < scalar_types.length
+    requires scalar_index < scalar_types.length
 {
-    let st: u8 = scalar_types[scalar_idx];
+    let st: u8 = scalar_types[scalar_index];
     transition st == SCALAR_TYPE_INTEGER {
-        true -> WriteFormalResult { valid: true, kind: PARAM_KIND_SCALAR, index: scalar_idx },
+        true -> WriteFormalResult { valid: true, kind: PARAM_KIND_SCALAR, index: scalar_index },
         false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 }
     }
 }
@@ -30,20 +30,20 @@ machine check_scalar_formal(
 // Mirrors `MachineContract::write_formal`: structural parameters occupy 0..structural_len,
 // followed by integer scalar parameters at structural_len..structural_len + scalar_len.
 public machine resolve_write_formal(
-    structural_len: u64,
+    structural_length: u64,
     scalar_types: @[u8],
-    scalar_len: u64,
+    scalar_length: u64,
     ordinal: u64
 ) -> WriteFormalResult
-    requires scalar_len <= scalar_types.length
+    requires scalar_length <= scalar_types.length
 {
-    let outcome: WriteFormalResult = match ordinal < structural_len {
+    let outcome: WriteFormalResult = match ordinal < structural_length {
         true -> WriteFormalResult { valid: true, kind: PARAM_KIND_STRUCTURAL, index: ordinal },
         false -> {
-            let scalar_idx: u64 = ordinal - structural_len;
-            match scalar_idx < scalar_len {
+            let scalar_index: u64 = ordinal - structural_length;
+            match scalar_index < scalar_length {
                 false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 },
-                true -> check_scalar_formal(scalar_types, scalar_idx)
+                true -> check_scalar_formal(scalar_types, scalar_index)
             }
         }
     };
@@ -60,42 +60,42 @@ machine collect_runtime_formals_step(
     order: @[u8],
     param_index: u64,
     total: u64,
-    scalar_len: u64,
-    scalar_cur: u64,
-    struct_cur: u64,
-    out: @mutable [u32]
+    scalar_length: u64,
+    scalar_current: u64,
+    struct_current: u64,
+    output: @mutable [u32]
 ) -> bool8
     requires param_index <= total
     requires total <= 32u64
     requires total <= order.length
-    requires total <= out.length
-    requires scalar_len <= total
-    requires scalar_cur <= scalar_len
-    requires struct_cur <= total
+    requires total <= output.length
+    requires scalar_length <= total
+    requires scalar_current <= scalar_length
+    requires struct_current <= total
     terminates by total - param_index
 {
     let outcome: bool8 = match param_index == total {
         true -> {
-            scalar_cur == scalar_len && struct_cur == total
+            scalar_current == scalar_length && struct_current == total
         },
         false -> {
             let kind: u8 = order[param_index];
             match kind == PARAM_KIND_SCALAR {
                 true -> {
-                    match scalar_cur < scalar_len {
+                    match scalar_current < scalar_length {
                         false -> false,
                         true -> {
-                            out[scalar_cur] = param_index as u32;
-                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_len, scalar_cur + 1u64, struct_cur, out)
+                            output[scalar_current] = param_index as u32;
+                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_length, scalar_current + 1u64, struct_current, output)
                         }
                     }
                 },
                 false -> {
-                    match struct_cur < total {
+                    match struct_current < total {
                         false -> false,
                         true -> {
-                            out[struct_cur] = param_index as u32;
-                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_len, scalar_cur, struct_cur + 1u64, out)
+                            output[struct_current] = param_index as u32;
+                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_length, scalar_current, struct_current + 1u64, output)
                         }
                     }
                 }
@@ -109,25 +109,25 @@ machine collect_runtime_formals_step(
 // and emits scalar positions followed by structural positions in one pass.
 public machine compute_runtime_parameter_formals(
     order: @[u8],
-    order_len: u64,
-    scalar_len: u64,
-    structural_len: u64
+    order_length: u64,
+    scalar_length: u64,
+    structural_length: u64
 ) -> RuntimeFormalsResult
-    requires order_len <= order.length
-    requires order_len <= 32u64
+    requires order_length <= order.length
+    requires order_length <= 32u64
 {
     mutable formals: [u32; 32];
-    let outcome: RuntimeFormalsResult = match scalar_len <= order_len {
+    let outcome: RuntimeFormalsResult = match scalar_length <= order_length {
         false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },
         true -> {
-            match structural_len == order_len - scalar_len {
+            match structural_length == order_length - scalar_length {
                 false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },
                 true -> {
-                    let ok: bool8 = collect_runtime_formals_step(order, 0u64, order_len, scalar_len, 0u64, scalar_len, @mutable formals[..]);
+                    let ok: bool8 = collect_runtime_formals_step(order, 0u64, order_length, scalar_length, 0u64, scalar_length, @mutable formals[..]);
                     RuntimeFormalsResult {
                         ok: ok,
                         len: match ok {
-                            true -> order_len,
+                            true -> order_length,
                             false -> 0u64
                         },
                         formals: formals

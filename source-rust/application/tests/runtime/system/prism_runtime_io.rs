@@ -16,7 +16,7 @@ fn library_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library")
 }
 
-fn omega_bin() -> PathBuf {
+fn omega_executable() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_omega"))
 }
 
@@ -59,10 +59,10 @@ fn show(output: &Output) -> String {
     )
 }
 
-fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
-    let report_path = out_dir.with_extension("report");
-    let output = Command::new(omega_bin())
-        .current_dir(project_dir)
+fn build_target(project_directory: &Path, target: &str, output_directory: &Path) -> PathBuf {
+    let report_path = output_directory.with_extension("report");
+    let output = Command::new(omega_executable())
+        .current_dir(project_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .env_remove("OMEGA_HOST_PACKAGE_LOCK")
         .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
@@ -72,7 +72,7 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
             "--target",
             target,
             "--build-dir",
-            out_dir.to_str().unwrap(),
+            output_directory.to_str().unwrap(),
             "--report-file",
             report_path.to_str().unwrap(),
             "build.omg",
@@ -85,14 +85,18 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
         show(&output)
     );
     let publication = std::fs::read_to_string(report_path).unwrap();
-    let exe = PathBuf::from(
+    let executable_path = PathBuf::from(
         publication
             .lines()
             .find_map(|line| line.strip_prefix("published native output to "))
             .expect("published executable"),
     );
-    assert!(exe.is_file(), "missing native executable {}", exe.display());
-    exe
+    assert!(
+        executable_path.is_file(),
+        "missing native executable {}",
+        executable_path.display()
+    );
+    executable_path
 }
 
 fn check_linux_desktop(executable: &Path, wayland: bool, x11: bool) {
@@ -320,7 +324,7 @@ machine entry_start()
     .unwrap();
     let saved = project.join("run-field.psi");
     let emit = || {
-        Command::new(omega_bin())
+        Command::new(omega_executable())
             .current_dir(project)
             .env("OMEGA_LIBRARY_ROOT", library_root())
             .stdin(Stdio::null())
@@ -333,7 +337,7 @@ machine entry_start()
     let emitted = emit();
     assert!(emitted.status.success(), "{}", show(&emitted));
     let inspect = || {
-        Command::new(omega_bin())
+        Command::new(omega_executable())
             .args(["psi", "inspect", "--artifact"])
             .arg(&saved)
             .stdin(Stdio::null())
@@ -345,7 +349,7 @@ machine entry_start()
 
     // Publication alone used to pass while the serial admission guard
     // treated all four interpreter-owned run operations as unbound.
-    let execution = Command::new(omega_bin())
+    let execution = Command::new(omega_executable())
         .current_dir(project)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
@@ -354,14 +358,14 @@ machine entry_start()
         .unwrap();
     assert!(execution.status.success(), "{}", show(&execution));
 
-    let main = project.join("main.omg");
-    let original = fs::read_to_string(&main).unwrap();
+    let main_path = project.join("main.omg");
+    let original = fs::read_to_string(&main_path).unwrap();
     let store = original.replace(
         "let copied:",
         "larger.count = 1u64;\n            let copied:",
     );
     assert_ne!(store, original);
-    fs::write(&main, &store).unwrap();
+    fs::write(&main_path, &store).unwrap();
     fs::remove_file(&saved).unwrap();
     let emitted = emit();
     assert!(emitted.status.success(), "{}", show(&emitted));
@@ -371,11 +375,11 @@ machine entry_start()
     // A sibling store must not make the same allocation available
     // through both a mutable slice and a shared owner.
     fs::write(
-        &main,
+        &main_path,
         store.replace("storage), @buffer);", "storage), @larger);"),
     )
     .unwrap();
-    let conflict = Command::new(omega_bin())
+    let conflict = Command::new(omega_executable())
         .current_dir(project)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
@@ -420,10 +424,10 @@ machine entry_start()
 #[test]
 fn vm_run_slice_retire_positive_and_negative_twins() {
     let scratch = TemporaryDirectory::create("omega_prism_vm_run", false).unwrap();
-    let app_dir = scratch.path().join("pos");
-    fs::create_dir(&app_dir).unwrap();
+    let application_directory = scratch.path().join("pos");
+    fs::create_dir(&application_directory).unwrap();
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         r#"use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/region.omg as region;
@@ -580,7 +584,7 @@ crashes? Trap {
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -606,15 +610,18 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
 
     for target in all_targets() {
-        let out_dir = scratch.path().join(format!("out_{target}"));
-        let exe = build_target(&app_dir, target, &out_dir);
+        let output_directory = scratch.path().join(format!("out_{target}"));
+        let executable_path = build_target(&application_directory, target, &output_directory);
         if target == host_target() {
-            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            let native = Command::new(&executable_path)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
             assert!(native.status.success(), "native failed: {}", show(&native));
             assert_eq!(native.stdout, b"VM_RUN_OK\n");
 
-            let psi = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let psi = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .stdin(Stdio::null())
                 .args(["run", "--target", target, "build.omg"])
@@ -624,8 +631,8 @@ machine build(plan: @mutable BuildPlan) {
             assert_eq!(psi.stdout, native.stdout);
 
             let saved = scratch.path().join("vm-run.psi");
-            let emitted = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let emitted = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .stdin(Stdio::null())
                 .args(["build", "--target", target, "--emit-psi"])
@@ -635,7 +642,7 @@ machine build(plan: @mutable BuildPlan) {
                 .unwrap();
             assert!(emitted.status.success(), "{}", show(&emitted));
 
-            let reopened = Command::new(omega_bin())
+            let reopened = Command::new(omega_executable())
                 .args(["psi", "inspect", "--artifact"])
                 .arg(saved)
                 .stdin(Stdio::null())
@@ -648,8 +655,8 @@ machine build(plan: @mutable BuildPlan) {
     // The call result has an owned PageBuffer and a borrowed byte field.
     // Reading the PageBuffer directly needs its projected origin. Releasing
     // the borrowed sibling must leave the custody claim intact for retire.
-    let main = app_dir.join("main.omg");
-    let wrapped = fs::read_to_string(&main)
+    let main_path = application_directory.join("main.omg");
+    let wrapped = fs::read_to_string(&main_path)
         .unwrap()
         .replace(
             "// Marker for wrapped test transformation below.",
@@ -680,9 +687,9 @@ machine wrap<'a>(
             "into_backing_plain::<u8>(move wrapped.payload)",
         );
     assert!(wrapped.contains("as_slice(@wrapped.payload)"));
-    fs::write(main, wrapped).unwrap();
-    let psi = Command::new(omega_bin())
-        .current_dir(&app_dir)
+    fs::write(main_path, wrapped).unwrap();
+    let psi = Command::new(omega_executable())
+        .current_dir(&application_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
         .args(["run", "--target", host_target(), "build.omg"])
@@ -690,17 +697,24 @@ machine wrap<'a>(
         .unwrap();
     assert!(psi.status.success(), "{}", show(&psi));
     assert_eq!(psi.stdout, b"VM_RUN_OK\n");
-    let exe = build_target(&app_dir, host_target(), &scratch.path().join("wrapped"));
-    let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+    let executable_path = build_target(
+        &application_directory,
+        host_target(),
+        &scratch.path().join("wrapped"),
+    );
+    let native = Command::new(&executable_path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(native.status.success(), "{}", show(&native));
     assert_eq!(native.stdout, b"VM_RUN_OK\n");
     assert_eq!(psi.stderr, native.stderr);
 
     // Negative twin 1: non-u8 element type rejected for allocate_bytes.
-    let neg_non_u8 = scratch.path().join("neg_non_u8");
-    fs::create_dir(&neg_non_u8).unwrap();
+    let negative_non_u8 = scratch.path().join("neg_non_u8");
+    fs::create_dir(&negative_non_u8).unwrap();
     fs::write(
-        neg_non_u8.join("main.omg"),
+        negative_non_u8.join("main.omg"),
         r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -718,7 +732,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     )
     .unwrap();
     fs::write(
-        neg_non_u8.join("build.omg"),
+        negative_non_u8.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -737,8 +751,8 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let neg1 = Command::new(omega_bin())
-        .current_dir(&neg_non_u8)
+    let neg1 = Command::new(omega_executable())
+        .current_dir(&negative_non_u8)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
         .args(["--check", "--target", host_target(), "build.omg"])
@@ -750,10 +764,10 @@ machine build(plan: @mutable BuildPlan) {
     );
 
     // Negative twin 2: dropping / not deallocating retired AcquiredRegion must be refused cleanly.
-    let neg_leak = scratch.path().join("neg_leak");
-    fs::create_dir(&neg_leak).unwrap();
+    let negative_leak = scratch.path().join("neg_leak");
+    fs::create_dir(&negative_leak).unwrap();
     fs::write(
-        neg_leak.join("main.omg"),
+        negative_leak.join("main.omg"),
         r#"use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/region.omg as region;
 use {system}/virtual_memory/pages.omg as pages;
@@ -772,7 +786,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     )
     .unwrap();
     fs::write(
-        neg_leak.join("build.omg"),
+        negative_leak.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -788,8 +802,8 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let neg2 = Command::new(omega_bin())
-        .current_dir(&neg_leak)
+    let neg2 = Command::new(omega_executable())
+        .current_dir(&negative_leak)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
         .args(["--check", "--target", host_target(), "build.omg"])
@@ -801,10 +815,10 @@ machine build(plan: @mutable BuildPlan) {
     );
 
     // Negative twin 3: writing through shared @[u8] from pages::as_slice must be refused.
-    let neg_ro_write = scratch.path().join("neg_ro_write");
-    fs::create_dir(&neg_ro_write).unwrap();
+    let negative_read_only_write = scratch.path().join("neg_ro_write");
+    fs::create_dir(&negative_read_only_write).unwrap();
     fs::write(
-        neg_ro_write.join("main.omg"),
+        negative_read_only_write.join("main.omg"),
         r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -822,7 +836,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     )
     .unwrap();
     fs::write(
-        neg_ro_write.join("build.omg"),
+        negative_read_only_write.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -841,8 +855,8 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let neg3 = Command::new(omega_bin())
-        .current_dir(&neg_ro_write)
+    let neg3 = Command::new(omega_executable())
+        .current_dir(&negative_read_only_write)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
         .args(["--check", "--target", host_target(), "build.omg"])
@@ -857,10 +871,10 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn command_line_slice_supports_long_and_bounded_args_across_all_targets() {
     let scratch = TemporaryDirectory::create("omega_prism_cmdline_slice", false).unwrap();
-    let app_dir = scratch.path().join("app");
-    fs::create_dir(&app_dir).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir(&application_directory).unwrap();
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         r#"use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
@@ -896,7 +910,7 @@ terminates? {
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -922,25 +936,25 @@ machine build(plan: @mutable BuildPlan) {
 
     let long_payload = "A".repeat(5200);
     for target in all_targets() {
-        let out_dir = scratch.path().join(format!("out_{target}"));
-        let exe = build_target(&app_dir, target, &out_dir);
+        let output_directory = scratch.path().join(format!("out_{target}"));
+        let executable_path = build_target(&application_directory, target, &output_directory);
         if target == host_target() {
-            let native = Command::new(&exe)
+            let native = Command::new(&executable_path)
                 .stdin(Stdio::null())
                 .args(["--flag", &long_payload, "--tail"])
                 .output()
                 .unwrap();
             assert!(native.status.success(), "native failed: {}", show(&native));
-            let stdout_str = String::from_utf8_lossy(&native.stdout);
+            let stdout_text = String::from_utf8_lossy(&native.stdout);
             assert!(
-                stdout_str.contains(&long_payload) && stdout_str.ends_with("--tail\0")
-                    || stdout_str.contains("--tail"),
+                stdout_text.contains(&long_payload) && stdout_text.ends_with("--tail\0")
+                    || stdout_text.contains("--tail"),
                 "missing long payload in native stdout (len={})",
                 native.stdout.len()
             );
 
-            let psi = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let psi = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .stdin(Stdio::null())
                 .args([
@@ -956,9 +970,9 @@ machine build(plan: @mutable BuildPlan) {
                 .output()
                 .unwrap();
             assert!(psi.status.success(), "Psi failed: {}", show(&psi));
-            let psi_str = String::from_utf8_lossy(&psi.stdout);
+            let psi_text = String::from_utf8_lossy(&psi.stdout);
             assert!(
-                psi_str.contains(&long_payload) && psi_str.contains("--tail"),
+                psi_text.contains(&long_payload) && psi_text.contains("--tail"),
                 "missing long payload in Psi stdout (len={})",
                 psi.stdout.len()
             );
@@ -992,16 +1006,16 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
     let build_launcher = project
         .with_file_name("launcher_round_trip")
         .join("build_launcher");
-    let tools_dir = scratch.path().join("tools");
-    fs::create_dir(&tools_dir).unwrap();
+    let tools_directory = scratch.path().join("tools");
+    fs::create_dir(&tools_directory).unwrap();
     let reader_name = if cfg!(windows) {
         "reader.exe"
     } else {
         "reader"
     };
-    fs::copy(&executable, tools_dir.join(reader_name)).unwrap();
-    let dir_map = format!("{}::/tools", tools_dir.display());
-    let output = Command::new(omega_bin())
+    fs::copy(&executable, tools_directory.join(reader_name)).unwrap();
+    let directory_map = format!("{}::/tools", tools_directory.display());
+    let output = Command::new(omega_executable())
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .current_dir(build_launcher)
         .args([
@@ -1009,7 +1023,7 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
             "--allow",
             "ProgramLaunch",
             "--build-directories-readonly",
-            &dir_map,
+            &directory_map,
         ])
         .arg("--build-dir")
         .arg(scratch.path().join("launch"))
@@ -1035,7 +1049,7 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
         "wide-unit controls native: {}",
         show(&output)
     );
-    let raw_psi = Command::new(omega_bin())
+    let raw_psi = Command::new(omega_executable())
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .current_dir(&raw)
         .args(["run", "--target", host_target(), "build.omg"])
@@ -1051,7 +1065,7 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
     for target in ["windows_x86_64", "windows_arm64"] {
         let native = build_target(&product, target, &scratch.path().join(target));
-        let psi = Command::new(omega_bin())
+        let psi = Command::new(omega_executable())
             .env("OMEGA_LIBRARY_ROOT", library_root())
             .current_dir(&product)
             .args(["run", "--target", target, "build.omg", "--"])
@@ -1068,11 +1082,14 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
             );
             // Exercise Windows's quoted program-name rule through GetCommandLineW
             // by launching the native PE from a directory whose path contains a space.
-            let spaced_dir = scratch.path().join("program space");
-            fs::create_dir(&spaced_dir).unwrap();
-            let spaced_exe = spaced_dir.join("omega-program.exe");
-            fs::copy(&native, &spaced_exe).unwrap();
-            let spaced = Command::new(&spaced_exe).args(arguments).output().unwrap();
+            let spaced_directory = scratch.path().join("program space");
+            fs::create_dir(&spaced_directory).unwrap();
+            let spaced_executable = spaced_directory.join("omega-program.exe");
+            fs::copy(&native, &spaced_executable).unwrap();
+            let spaced = Command::new(&spaced_executable)
+                .args(arguments)
+                .output()
+                .unwrap();
             assert!(
                 spaced.status.success(),
                 "{target} native (spaced program path): {}",
@@ -1175,7 +1192,7 @@ fn indexed_posix_product(root: &Path) -> PathBuf {
 fn linux_x64_psi_reads_indexed_arguments_from_the_installed_provider() {
     let scratch = TemporaryDirectory::create("omega_linux_indexed_arguments", false).unwrap();
     let product = indexed_posix_product(scratch.path());
-    let psi = Command::new(omega_bin())
+    let psi = Command::new(omega_executable())
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .current_dir(&product)
         .args(["run", "--target", "linux_x86_64", "build.omg", "--"])
@@ -1196,7 +1213,7 @@ fn macos_indexed_arguments_agree_between_psi_and_native() {
     let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
     for target in ["macos_arm64", "macos_x86_64"] {
         let native = build_target(&product, target, &scratch.path().join(target));
-        let psi = Command::new(omega_bin())
+        let psi = Command::new(omega_executable())
             .env("OMEGA_LIBRARY_ROOT", library_root())
             .current_dir(&product)
             .args(["run", "--target", target, "build.omg", "--"])
@@ -1218,10 +1235,10 @@ fn macos_indexed_arguments_agree_between_psi_and_native() {
 #[test]
 fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();
-    let app_dir = scratch.path().join("app");
-    fs::create_dir(&app_dir).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir(&application_directory).unwrap();
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         r#"use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
@@ -1281,7 +1298,7 @@ blocks? terminates? {
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -1313,10 +1330,10 @@ machine build(plan: @mutable BuildPlan) {
     }
 
     for target in all_targets() {
-        let out_dir = scratch.path().join(format!("out_{target}"));
-        let exe = build_target(&app_dir, target, &out_dir);
+        let output_directory = scratch.path().join(format!("out_{target}"));
+        let executable_path = build_target(&application_directory, target, &output_directory);
         if target == host_target() {
-            let mut child = Command::new(&exe)
+            let mut child = Command::new(&executable_path)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1328,8 +1345,8 @@ machine build(plan: @mutable BuildPlan) {
             assert_eq!(native.stdout, payload);
             assert_eq!(native.stderr, b"STDERR_OK");
 
-            let mut psi_child = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let mut psi_child = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .args(["run", "--target", target, "build.omg"])
                 .stdin(Stdio::piped())
@@ -1349,10 +1366,10 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn worker_pool_scoped_parallel_for_ranges_threads_1_and_4() {
     let scratch = TemporaryDirectory::create("omega_prism_worker_pool_ranges", false).unwrap();
-    let app_dir = scratch.path().join("app");
-    fs::create_dir(&app_dir).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir(&application_directory).unwrap();
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         r#"use {system}/worker_pool/worker_pool.omg as pool;
 use {system}/worker_pool/worker_pool_state.omg as pool_state;
 use {system}/console/console.omg;
@@ -1448,7 +1465,7 @@ crashes? Trap crashes? Abort {
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1481,20 +1498,23 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
 
     for target in all_targets() {
-        let out_dir = scratch.path().join(format!("out_{target}"));
-        let exe = build_target(&app_dir, target, &out_dir);
+        let output_directory = scratch.path().join(format!("out_{target}"));
+        let executable_path = build_target(&application_directory, target, &output_directory);
         if target == host_target() {
-            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            let native = Command::new(&executable_path)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
             assert!(native.status.success(), "native failed: {}", show(&native));
             assert_eq!(native.stdout, b"POOL_OK\n");
         }
     }
 
     // Verify `--threads 1` inline scoped_parallel_for_ranges runs identically on native and Psi.
-    let inline_dir = scratch.path().join("inline_psi");
-    fs::create_dir(&inline_dir).unwrap();
+    let inline_directory = scratch.path().join("inline_psi");
+    fs::create_dir(&inline_directory).unwrap();
     fs::write(
-        inline_dir.join("main.omg"),
+        inline_directory.join("main.omg"),
         r#"use {system}/worker_pool/worker_pool.omg as pool;
 use {system}/worker_pool/worker_pool_state.omg as pool_state;
 use {system}/console/console.omg;
@@ -1550,7 +1570,7 @@ terminates? {
     )
     .unwrap();
     fs::write(
-        inline_dir.join("build.omg"),
+        inline_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1581,9 +1601,9 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let inline_out = scratch.path().join("inline_out");
-    let inline_exe = build_target(&inline_dir, host_target(), &inline_out);
-    let inline_native = Command::new(&inline_exe)
+    let inline_output = scratch.path().join("inline_out");
+    let inline_executable = build_target(&inline_directory, host_target(), &inline_output);
+    let inline_native = Command::new(&inline_executable)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1594,8 +1614,8 @@ machine build(plan: @mutable BuildPlan) {
     );
     assert_eq!(inline_native.stdout, b"INLINE_POOL_OK\n");
 
-    let inline_psi = Command::new(omega_bin())
-        .current_dir(&inline_dir)
+    let inline_psi = Command::new(omega_executable())
+        .current_dir(&inline_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null())
         .args(["run", "--target", host_target(), "build.omg"])
@@ -1612,12 +1632,12 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn bulk_stdio_with_worker_pool_and_filesystem_builds_across_targets_and_runs_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio_worker_pool", false).unwrap();
-    let app_dir = scratch.path().join("app");
-    fs::create_dir(&app_dir).unwrap();
-    let out_file = scratch.path().join("written.txt");
-    let out_file_lit = out_file.to_str().unwrap().replace('\\', "\\\\");
+    let application_directory = scratch.path().join("app");
+    fs::create_dir(&application_directory).unwrap();
+    let output_file = scratch.path().join("written.txt");
+    let output_file_literal = output_file.to_str().unwrap().replace('\\', "\\\\");
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         format!(
             r#"use {{system}}/console/console.omg;
 use {{system}}/console/stderr.omg;
@@ -1679,7 +1699,7 @@ blocks? terminates? {{
         |fsauth|::FilesystemContentRead, |fsauth|::FilesystemContentWrite,
         |fsauth|::FilesystemMetadataMutation, |fsauth|::FilesystemNamespaceMutation
     blocks? terminates? {{
-        let p: @[u8] in |paths|::Path = "{out_file_lit}" as + |paths|::Path;
+        let p: @[u8] in |paths|::Path = "{output_file_literal}" as + |paths|::Path;
         let _fw: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(p, @buf[0..n]);
         let _ow: |fs|::IoResult = |console|::Console::write_stdout_bytes(@buf[0..n]);
         let _ew: |fs|::IoResult = |stderr|::ErrorConsole::write_stderr_bytes("STDERR_POOL_OK");
@@ -1694,7 +1714,7 @@ blocks? terminates? {{
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -1735,10 +1755,10 @@ machine build(plan: @mutable BuildPlan) {
 
     let payload = b"bulk stdio + worker_pool ok!\n";
     for target in all_targets() {
-        let out_dir = scratch.path().join(format!("out_{target}"));
-        let exe = build_target(&app_dir, target, &out_dir);
+        let output_directory = scratch.path().join(format!("out_{target}"));
+        let executable_path = build_target(&application_directory, target, &output_directory);
         if target == host_target() {
-            let mut child = Command::new(&exe)
+            let mut child = Command::new(&executable_path)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1749,10 +1769,10 @@ machine build(plan: @mutable BuildPlan) {
             assert!(native.status.success(), "native failed: {}", show(&native));
             assert_eq!(native.stdout, payload);
             assert_eq!(native.stderr, b"STDERR_POOL_OK");
-            assert_eq!(fs::read(&out_file).unwrap(), payload);
+            assert_eq!(fs::read(&output_file).unwrap(), payload);
 
-            let mut psi_child = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let mut psi_child = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .args(["run", "--target", target, "build.omg"])
                 .stdin(Stdio::piped())
@@ -1776,7 +1796,7 @@ fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
     let scratch = TemporaryDirectory::create("linux-cli-entry", false).unwrap();
     let saved = scratch.path().join("cli.psi");
     let command = || {
-        let mut command = Command::new(omega_bin());
+        let mut command = Command::new(omega_executable());
         command
             .current_dir(&fixture)
             .env("OMEGA_LIBRARY_ROOT", library_root())
@@ -1843,10 +1863,10 @@ fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
 #[test]
 fn zeroed_run_in_place_initialization_and_plain_retirement_agree_across_psi_and_native() {
     let scratch = TemporaryDirectory::create("omega_zeroed_run_in_place", false).unwrap();
-    let app_dir = scratch.path().join("pos");
-    fs::create_dir(&app_dir).unwrap();
+    let application_directory = scratch.path().join("pos");
+    fs::create_dir(&application_directory).unwrap();
     fs::write(
-        app_dir.join("main.omg"),
+        application_directory.join("main.omg"),
         r#"use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/region.omg as region;
@@ -1982,7 +2002,7 @@ crashes? Trap crashes? Abort {
     )
     .unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -2007,41 +2027,55 @@ machine build(plan: @mutable BuildPlan) {
     )
     .unwrap();
 
-    let out_dir = scratch.path().join("out_all");
-    let mut build_cmd = Command::new(omega_bin());
-    build_cmd
-        .current_dir(&app_dir)
+    let output_directory = scratch.path().join("out_all");
+    let mut build_command = Command::new(omega_executable());
+    build_command
+        .current_dir(&application_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .env_remove("OMEGA_HOST_PACKAGE_LOCK")
         .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
         .stdin(Stdio::null())
         .arg("build");
     for target in all_targets() {
-        build_cmd.args(["--target", target]);
+        build_command.args(["--target", target]);
     }
-    let build_out = build_cmd
-        .args(["--build-dir", out_dir.to_str().unwrap(), "build.omg"])
+    let build_output = build_command
+        .args([
+            "--build-dir",
+            output_directory.to_str().unwrap(),
+            "build.omg",
+        ])
         .output()
         .unwrap();
     assert!(
-        build_out.status.success(),
+        build_output.status.success(),
         "6-target build failed:\n{}",
-        show(&build_out)
+        show(&build_output)
     );
     for target in all_targets() {
-        let exe = out_dir.join(target).join(if target.starts_with("windows") {
-            "zeroed_run_pos.exe"
-        } else {
-            "zeroed_run_pos"
-        });
-        assert!(exe.is_file(), "missing native executable {}", exe.display());
+        let executable_path =
+            output_directory
+                .join(target)
+                .join(if target.starts_with("windows") {
+                    "zeroed_run_pos.exe"
+                } else {
+                    "zeroed_run_pos"
+                });
+        assert!(
+            executable_path.is_file(),
+            "missing native executable {}",
+            executable_path.display()
+        );
         if target == host_target() {
-            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            let native = Command::new(&executable_path)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
             assert!(native.status.success(), "native failed: {}", show(&native));
             assert_eq!(native.stdout, b"ZEROED_RUN_OK\n");
 
-            let psi = Command::new(omega_bin())
-                .current_dir(&app_dir)
+            let psi = Command::new(omega_executable())
+                .current_dir(&application_directory)
                 .env("OMEGA_LIBRARY_ROOT", library_root())
                 .stdin(Stdio::null())
                 .args(["run", "--target", target, "build.omg"])
@@ -2057,10 +2091,10 @@ machine build(plan: @mutable BuildPlan) {
 fn zeroed_run_checks_element_multiplicity_before_publication() {
     let scratch = TemporaryDirectory::create("omega_zeroed_run_elements", false).unwrap();
     // Negative twin: linear element type must be refused by pages::allocate_zeroed / adopt_zeroed.
-    let neg_lin = scratch.path().join("neg_linear");
-    fs::create_dir(&neg_lin).unwrap();
+    let negative_linear_directory = scratch.path().join("neg_linear");
+    fs::create_dir(&negative_linear_directory).unwrap();
     fs::write(
-        neg_lin.join("main.omg"),
+        negative_linear_directory.join("main.omg"),
         r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -2078,7 +2112,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
     )
     .unwrap();
     fs::write(
-        neg_lin.join("build.omg"),
+        negative_linear_directory.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -2098,7 +2132,7 @@ machine build(plan: @mutable BuildPlan) {
     )
     .unwrap();
     let check = |directory: &Path| {
-        Command::new(omega_bin())
+        Command::new(omega_executable())
             .current_dir(directory)
             .env("OMEGA_LIBRARY_ROOT", library_root())
             .stdin(Stdio::null())
@@ -2106,22 +2140,26 @@ machine build(plan: @mutable BuildPlan) {
             .output()
             .unwrap()
     };
-    let neg = check(&neg_lin);
+    let negative_case_output = check(&negative_linear_directory);
     assert!(
-        !neg.status.success(),
+        !negative_case_output.status.success(),
         "linear element type must be refused by adopt_zeroed / retire_plain"
     );
     assert!(
-        show(&neg)
+        show(&negative_case_output)
             .contains("core memory zero-initialization requires a plain zero-valid Value type"),
         "{}",
-        show(&neg)
+        show(&negative_case_output)
     );
 
     let plain = scratch.path().join("plain");
     fs::create_dir(&plain).unwrap();
-    fs::copy(neg_lin.join("build.omg"), plain.join("build.omg")).unwrap();
-    let source = fs::read_to_string(neg_lin.join("main.omg")).unwrap();
+    fs::copy(
+        negative_linear_directory.join("build.omg"),
+        plain.join("build.omg"),
+    )
+    .unwrap();
+    let source = fs::read_to_string(negative_linear_directory.join("main.omg")).unwrap();
     fs::write(
         plain.join("main.omg"),
         source.replace("Ticket [linear]", "Ticket"),

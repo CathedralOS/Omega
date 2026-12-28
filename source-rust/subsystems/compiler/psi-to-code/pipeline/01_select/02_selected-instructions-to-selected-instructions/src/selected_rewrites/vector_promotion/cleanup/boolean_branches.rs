@@ -108,9 +108,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
         }
     }
     let has_unpinned_operands = |inst: &SelectedInstruction| {
-        inst.operands
-            .iter()
-            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+        inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
     };
     let mut flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
 
@@ -133,9 +133,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
             block.terminator,
             SelectedTerminator::OperationInvokeNoNormal { .. }
                 | SelectedTerminator::OperationTrap { .. }
-        ) && !terminator_successors(&block.terminator)
-            .iter()
-            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+        ) && !terminator_successors(&block.terminator).iter().any(
+            |successor| {
+                matches!(
+                    successor.role,
+                    SelectedSuccessorRole::OperationContinuation { .. }
+                )
+            },
+        );
         let term_inst = terminator_instruction(&block.terminator);
         let term_work_claim_ok = term_inst.provenance.work_settles_only_claimed_sites();
         let mut work_barrier_after = term_inst.provenance.has_any_obligations()
@@ -144,12 +149,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
         let term_reads_flags = term_inst
             .implicit_uses
             .iter()
-            .any(|u| flag_units.contains(u));
+            .any(|register_unit| flag_units.contains(register_unit));
         let term_writes_flags = term_inst
             .implicit_defs
             .iter()
-            .any(|u| flag_units.contains(u))
-            || term_inst.clobbers.iter().any(|u| flag_units.contains(u));
+            .any(|register_unit| flag_units.contains(register_unit))
+            || term_inst
+                .clobbers
+                .iter()
+                .any(|register_unit| flag_units.contains(register_unit));
         let mut nzcv_live = flag_units.is_empty()
             || term_reads_flags
             || (!term_writes_flags
@@ -161,10 +169,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
             let work_movable = inst.provenance.work.is_empty()
                 || (can_transfer_to_term && term_work_claim_ok && !work_barrier_after);
             if is_materialize_boolean(&inst.kind) && inst.operands.len() == 1 {
-                let dst = inst.operands[0].virtual_register;
-                if use_counts.get(dst.0).copied().unwrap_or(0) == 0
-                    && !is_multi_def(dst)
-                    && !origin_index.has_other(inst.id, dst)
+                let destination_register = inst.operands[0].virtual_register;
+                if use_counts.get(destination_register.0).copied().unwrap_or(0) == 0
+                    && !is_multi_def(destination_register)
+                    && !origin_index.has_other(inst.id, destination_register)
                     && not_mem
                     && has_unpinned_operands(inst)
                     && inst.implicit_defs.is_empty()
@@ -182,7 +190,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                     && !origin_index.has_any(inst.id)
                     && not_mem
                     && has_unpinned_operands(inst)
-                    && inst.implicit_defs.iter().all(|u| flag_units.contains(u))
+                    && inst
+                        .implicit_defs
+                        .iter()
+                        .all(|register_unit| flag_units.contains(register_unit))
                     && inst.provenance.edges.is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
@@ -192,10 +203,20 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                     continue;
                 }
                 nzcv_live = false;
-            } else if inst.implicit_uses.iter().any(|u| flag_units.contains(u)) {
+            } else if inst
+                .implicit_uses
+                .iter()
+                .any(|register_unit| flag_units.contains(register_unit))
+            {
                 nzcv_live = true;
-            } else if inst.implicit_defs.iter().any(|u| flag_units.contains(u))
-                || inst.clobbers.iter().any(|u| flag_units.contains(u))
+            } else if inst
+                .implicit_defs
+                .iter()
+                .any(|register_unit| flag_units.contains(register_unit))
+                || inst
+                    .clobbers
+                    .iter()
+                    .any(|register_unit| flag_units.contains(register_unit))
             {
                 nzcv_live = false;
             }
@@ -345,7 +366,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
             block.terminator,
             SelectedTerminator::ConditionalBranch { .. }
         ) {
-            let n = block.instructions.len();
+            let instruction_count = block.instructions.len();
             let (mut true_is_when_zero, mut cur_vreg, mut cursor, from_branch_if_zero) =
                 match &block.terminator {
                     SelectedTerminator::ConditionalBranch { instruction, .. }
@@ -356,16 +377,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                             && instruction.operands[0].tied_to.is_none()
                             && !instruction.operands[0].early_clobber
                             && cond_branch_row.is_some()
-                            && n >= 2 =>
+                            && instruction_count >= 2 =>
                     {
-                        (false, instruction.operands[0].virtual_register, n, true)
+                        (
+                            false,
+                            instruction.operands[0].virtual_register,
+                            instruction_count,
+                            true,
+                        )
                     }
                     SelectedTerminator::ConditionalBranch { instruction, .. }
                         if instruction.kind
                             == SelectedInstructionKind::ConditionalBranchNonZero
-                            && n >= 3 =>
+                            && instruction_count >= 3 =>
                     {
-                        let cmp_final = &block.instructions[n - 1];
+                        let cmp_final = &block.instructions[instruction_count - 1];
                         #[allow(clippy::wildcard_enum_match_arm)]
                         // Targeted boolean-compare peephole; non-compare instructions abort the fold.
                         let tiwz = match cmp_final.kind {
@@ -394,7 +420,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                         {
                             break;
                         }
-                        (tiwz, cmp_final.operands[0].virtual_register, n - 1, false)
+                        (
+                            tiwz,
+                            cmp_final.operands[0].virtual_register,
+                            instruction_count - 1,
+                            false,
+                        )
                     }
                     SelectedTerminator::ConditionalBranch { .. }
                     | SelectedTerminator::ConditionalBranchZero { .. }

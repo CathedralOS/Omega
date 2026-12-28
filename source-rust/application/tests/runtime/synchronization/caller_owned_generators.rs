@@ -1448,7 +1448,7 @@ fn mutable_loans_and_nested_reborrows_stay_valid_across_park_in_psi_and_native()
         .join("../../../../../source/library/system")
         .canonicalize()
         .unwrap();
-    let system_str = project::omega_path_literal(&system_path);
+    let system_text = project::omega_path_literal(&system_path);
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
@@ -1456,7 +1456,7 @@ use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "mutable_loans_park" }};
-    let standard: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{system_str}" }});
+    let standard: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{system_text}" }});
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(plan)];
     _ = |dependency|::add(plan, standard, @allowed[..]);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);

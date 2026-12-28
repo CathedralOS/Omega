@@ -2,7 +2,7 @@
 // domains, trait requirements, and operational crash/reach guards.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{package/callable_policy/validation.rs,public_policy/validation/{declarations.rs,data.rs,behavior.rs}}` 1:1.
 
-use validation/baseline_validation.omg as bv;
+use validation/baseline_validation.omg;
 
 // Crash interface & inferred crash tags (`PackageReviewCrashInterface`, `PackagePolicyInferredCrash`).
 public const CRASH_IFACE_INTERNAL_INFERRED: u8 = 0u8;
@@ -366,24 +366,26 @@ public machine validate_callable_policy(
     machine validate_callable_role_and_limits(
         callable_row: CallablePolicyRow
     ) -> u8 {
-        let boundary_supply: bool8 = callable_row.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || callable_row.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
-            || callable_row.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
-        let known_role: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC || callable_row.role == |bv|::CALLABLE_ROLE_BUILD || callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY
-            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED;
-        let known_supply: bool8 = callable_row.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || callable_row.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
-            || callable_row.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || callable_row.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM
-            || callable_row.supply == |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || callable_row.supply == |bv|::CALLABLE_SUPPLY_REQUIREMENT;
-        let bad_role_supply: bool8 = !known_role || !known_supply || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION && callable_row.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM)
-            || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && callable_row.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
-            || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY
-            && !boundary_supply) || (callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
-        let is_exported: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC || callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
-            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+        let boundary_supply: bool8 = callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_BOUNDARY || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
+            || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
+        let known_role: bool8 = callable_row.role == |baseline_validation|::CALLABLE_ROLE_PUBLIC || callable_row.role == |baseline_validation|::CALLABLE_ROLE_BUILD
+            || callable_row.role == |baseline_validation|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+            || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_EXTERNAL || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_CHECKED;
+        let known_supply: bool8 = callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_BOUNDARY
+            || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_ADMISSION_CLAIM
+            || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_REQUIREMENT;
+        let bad_role_supply: bool8 = !known_role || !known_supply || (callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+            && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_ADMISSION_CLAIM) || (callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_EXTERNAL
+            && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION) || (callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_CHECKED
+            && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.role == |baseline_validation|::CALLABLE_ROLE_BOUNDARY
+            && !boundary_supply) || (callable_row.role == |baseline_validation|::CALLABLE_ROLE_PUBLIC && boundary_supply);
+        let is_exported: bool8 = callable_row.role == |baseline_validation|::CALLABLE_ROLE_PUBLIC || callable_row.role == |baseline_validation|::CALLABLE_ROLE_BOUNDARY
+            || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
         let has_published_reach: bool8 = callable_row.has_declared_reach || callable_row.has_checked_body_reach;
         let missing_authority_limit: bool8 = is_exported && (!has_published_reach || !callable_row.has_declared_sync_invocations || !callable_row.has_declared_may_suspend
             || !callable_row.has_declared_may_block);
-        let needs_termination: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
-            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+        let needs_termination: bool8 = callable_row.role == |baseline_validation|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+            || callable_row.role == |baseline_validation|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
         let outcome: u8 = match bad_role_supply {
             true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
             false ->
@@ -404,9 +406,9 @@ public machine validate_callable_policy(
     ) -> u8 {
         let behavior_exceeds_limit: bool8 = (callable_row.has_declared_may_suspend && !callable_row.declared_may_suspend && callable_row.checked_may_suspend)
             || (callable_row.has_declared_may_block && !callable_row.declared_may_block && callable_row.checked_may_block);
-        let bad_checked_reach: bool8 = (!callable_row.has_checked_body_reach && callable_row.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.has_checked_body_reach
-            && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY && callable_row.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
-        let outcome: u8 = match callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && callable_row.unresolved_install_reach_len > 0u64 {
+        let bad_checked_reach: bool8 = (!callable_row.has_checked_body_reach && callable_row.supply == |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY)
+            || (callable_row.has_checked_body_reach && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_BOUNDARY);
+        let outcome: u8 = match callable_row.role == |baseline_validation|::CALLABLE_ROLE_PUBLIC && callable_row.unresolved_install_reach_len > 0u64 {
             true -> PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH,
             false ->
                 match behavior_exceeds_limit {
@@ -415,7 +417,7 @@ public machine validate_callable_policy(
                         match bad_checked_reach {
                             true -> PUB_ERR_CHECKED_REACH_SUPPLY,
                             false ->
-                                match callable_row.req_realization_len > 0u64 && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY {
+                                match callable_row.req_realization_len > 0u64 && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY {
                                     true -> PUB_ERR_REQ_REALIZATION_SUPPLY,
                                     false -> PUB_OK
                                 }
@@ -468,9 +470,10 @@ public machine validate_callable_policy(
                     true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
                     false -> {
                         let bad_internal_crash: bool8 = callable_row.crash_interface == CRASH_IFACE_INTERNAL_INFERRED && (callable_row.crash_route_len > 0u64
-                            || callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY || (callable_row.role != |bv|::CALLABLE_ROLE_BUILD && callable_row.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
-                        let bad_inferred_complete: bool8 = callable_row.crash_inferred_kind == CRASH_INFERRED_COMPLETE && ((callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
-                            && callable_row.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT) || callable_row.crash_route_len > 0u64);
+                            || callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY || (callable_row.role != |baseline_validation|::CALLABLE_ROLE_BUILD
+                            && callable_row.role != |baseline_validation|::CALLABLE_ROLE_PRIVATE_CHECKED));
+                        let bad_inferred_complete: bool8 = callable_row.crash_inferred_kind == CRASH_INFERRED_COMPLETE && ((callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_CHECKED_BODY
+                            && callable_row.supply != |baseline_validation|::CALLABLE_SUPPLY_REQUIREMENT) || callable_row.crash_route_len > 0u64);
                         match bad_internal_crash || bad_inferred_complete {
                             true -> PUB_ERR_CRASH_INTERFACE_OWNER,
                             false -> validate_crash_routes(crash_routes, callable_row.crash_route_start, callable_row.crash_route_len, crash_guards)
@@ -490,7 +493,7 @@ public machine validate_callable_policy(
         crash_routes: @[CrashRouteSummary],
         crash_guards: @[CrashGuardSummary]
     ) -> u8 {
-        let outcome: u8 = match callable_row.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || callable_row.identity_owner_pkg != package_id {
+        let outcome: u8 = match callable_row.identity_owner_kind != |baseline_validation|::OWNER_KIND_PACKAGE || callable_row.identity_owner_pkg != package_id {
             true -> PUB_ERR_FOREIGN_CALLABLE,
             false -> {
                 let role_error: u8 = validate_callable_role_and_limits(callable_row);
@@ -520,7 +523,7 @@ public machine validate_callable_policy(
             false -> PUB_OK,
             true -> {
                 let callable_row: CallablePolicyRow = callables[callable_index];
-                let next_builds: u64 = match callable_row.role == |bv|::CALLABLE_ROLE_BUILD && build_count < 2u64 {
+                let next_builds: u64 = match callable_row.role == |baseline_validation|::CALLABLE_ROLE_BUILD && build_count < 2u64 {
                     true -> build_count + 1u64,
                     false -> build_count
                 };
@@ -773,7 +776,7 @@ public machine validate_public_data(
                 match name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let reuses_retired: bool8 = current_field.has_identity && |bv|::binary_search_u64_slice(
+                        let reuses_retired: bool8 = current_field.has_identity && |baseline_validation|::binary_search_u64_slice(
                             retired_pool,
                             retired_start,
                             retired_len,
@@ -945,7 +948,7 @@ public machine validate_public_data(
                 match name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let reuses_retired: bool8 = current_member.has_identity && |bv|::binary_search_u64_slice(
+                        let reuses_retired: bool8 = current_member.has_identity && |baseline_validation|::binary_search_u64_slice(
                             retired_identities,
                             0u64,
                             retired_identities.length,
@@ -1063,8 +1066,8 @@ public machine validate_trait_requirement_surface(
             false -> true,
             true -> {
                 let position: u32 = positions[start + index];
-                let ord_ok: bool8 = index == 0u64 || positions[start + index - 1u64] < position;
-                match !ord_ok || (position as u64) >= param_count {
+                let positions_in_order: bool8 = index == 0u64 || positions[start + index - 1u64] < position;
+                match !positions_in_order || (position as u64) >= param_count {
                     true -> false,
                     false -> check_struct_positions(positions, start, byte_length, param_count, index + 1u64)
                 }
@@ -1265,17 +1268,24 @@ public machine validate_trait_requirement_surface(
                                     false -> {
                                         // If a root parameter borrow is already present, record the root sentinel (0u64)
                                         // once so any projected root path collides cleanly.
-                                        let base_len: u64 = match next_root && !has_root_borrow && path_len < scratch.length {
+                                        let base_length: u64 = match next_root && !has_root_borrow && path_len < scratch.length {
                                             true -> {
                                                 scratch[path_len] = 0u64;
                                                 path_len + 1u64
                                             },
                                             false -> path_len
                                         };
-                                        let next_len: u64 = append_paths(hashes, offset.result_path_start, offset.result_path_len, scratch, base_len, 0u64);
-                                        match next_len > scratch.length {
+                                        let next_length: u64 = append_paths(
+                                            hashes,
+                                            offset.result_path_start,
+                                            offset.result_path_len,
+                                            scratch,
+                                            base_length,
+                                            0u64
+                                        );
+                                        match next_length > scratch.length {
                                             true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
-                                            false -> check_borrows(req, origins, hashes, scratch, index + 1u64, next_len, next_root)
+                                            false -> check_borrows(req, origins, hashes, scratch, index + 1u64, next_length, next_root)
                                         }
                                     }
                                 }

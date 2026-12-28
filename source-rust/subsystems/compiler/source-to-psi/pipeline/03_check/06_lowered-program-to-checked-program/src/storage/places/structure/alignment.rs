@@ -109,9 +109,9 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         actual: &Lineage,
         path: &[Projection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        self.alignment_term(tables, actual, path, ty)
+        self.alignment_term(tables, actual, path, value_type)
             .map_err(crate::Unbound::Refused)?
             .ok_or(crate::Unbound::Unproved(
                 "the observed alignment has no stable correspondence to this storage",
@@ -127,7 +127,7 @@ impl<'a> Storage<'a> {
         actual: &Lineage,
         formal: &terminal_psi::StructuralParameterDeclaration,
         path: &[Projection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         if formal.access == StructuralAccess::Owned {
             return Err(crate::Unbound::Unproved(
@@ -155,7 +155,7 @@ impl<'a> Storage<'a> {
             ));
         }
         let observed = self
-            .alignment_path(tables, actual, path, ty)
+            .alignment_path(tables, actual, path, value_type)
             .map_err(crate::Unbound::Refused)?
             .ok_or(crate::Unbound::Unproved(
                 "the observed alignment has no stable correspondence to this storage",
@@ -189,14 +189,15 @@ impl<'a> Storage<'a> {
                 ));
             }
         }
-        let term = ScalarTerm::structural_read(actual.root, observed, ty).map_err(|_| {
-            crate::Unbound::Unproved(
-                "the observed alignment has no stable correspondence to this storage",
-            )
-        })?;
+        let term =
+            ScalarTerm::structural_read(actual.root, observed, value_type).map_err(|_| {
+                crate::Unbound::Unproved(
+                    "the observed alignment has no stable correspondence to this storage",
+                )
+            })?;
         Ok(actual_path
             .as_deref()
-            .and_then(|path| self.known_alignment_term(actual.root, path, ty))
+            .and_then(|path| self.known_alignment_term(actual.root, path, value_type))
             .unwrap_or(term))
     }
 
@@ -220,12 +221,12 @@ impl<'a> Storage<'a> {
         &self,
         place: PlaceId,
         path: &[StructuralPathSegment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Option<ScalarTerm> {
         let alignment =
             terminal_semantics::known_storage_alignment(self.types, self.lowered, place, path)?;
         Some(ScalarTerm::Integer {
-            scalar_type: ty.as_integer()?,
+            scalar_type: value_type.as_integer()?,
             value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(alignment)),
         })
     }
@@ -237,12 +238,12 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         actual: &Lineage,
         path: &[Projection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Checked<Option<ScalarTerm>> {
-        let Some(observed) = self.alignment_path(tables, actual, path, ty)? else {
+        let Some(observed) = self.alignment_path(tables, actual, path, value_type)? else {
             return Ok(None);
         };
-        Ok(ScalarTerm::structural_read(actual.root, observed, ty).ok())
+        Ok(ScalarTerm::structural_read(actual.root, observed, value_type).ok())
     }
 
     fn alignment_path(
@@ -250,7 +251,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         actual: &Lineage,
         path: &[Projection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Checked<Option<Vec<Projection>>> {
         let concerns = Construct::Machine;
         let kind = self.root_kind(actual.root, concerns)?;
@@ -318,7 +319,7 @@ impl<'a> Storage<'a> {
             },
             |position, access| references.push((position, access)),
         );
-        if scalar_type != Some(ty) {
+        if scalar_type != Some(value_type) {
             return Ok(None);
         }
         let crossings = view_elements.len() + references.len();
@@ -386,7 +387,7 @@ impl AtCall<'_, '_> {
         actual: &Lineage,
         formal: &terminal_psi::StructuralParameterDeclaration,
         location: &[Projection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         // Lending a shared view captures its descriptor. Indexing that copy
         // still measures the backing of the original descriptor.
@@ -413,13 +414,13 @@ impl AtCall<'_, '_> {
                 },
                 formal,
                 location,
-                ty,
+                value_type,
             );
             if !matches!(term, Err(crate::Unbound::Unproved(_))) {
                 return term;
             }
         }
         self.storage
-            .alignment_at_call(self.tables, actual, formal, location, ty)
+            .alignment_at_call(self.tables, actual, formal, location, value_type)
     }
 }

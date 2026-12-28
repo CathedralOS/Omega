@@ -17,47 +17,50 @@ machine main(
     crashes? Trap
     blocks?
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let value_0: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_1: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_2: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_3: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_4: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_5: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_6: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_7: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_8: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_9: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_10: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_11: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_12: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_13: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let value_14: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
+    let first_segment_low: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let first_segment_high: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let first_coefficient_a: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let first_coefficient_b: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let first_coefficient_c: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let second_segment_low: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let second_segment_high: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let second_coefficient_a: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let second_coefficient_b: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let second_coefficient_c: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let measured_voltage: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let cold_junction_temperature: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let reference_temperature: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let lower_limit: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let upper_limit: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let finished: bool8 = blocks? |input|::ended(@mutable application.reader);
-    transition value_0.valid && value_1.valid && value_2.valid && value_3.valid && value_4.valid && value_5.valid && value_6.valid && value_7.valid
-            && value_8.valid && value_9.valid && value_10.valid && value_11.valid && value_12.valid && value_13.valid && value_14.valid && finished {
+    transition first_segment_low.valid && first_segment_high.valid && first_coefficient_a.valid && first_coefficient_b.valid && first_coefficient_c.valid
+            && second_segment_low.valid && second_segment_high.valid && second_coefficient_a.valid && second_coefficient_b.valid && second_coefficient_c.valid
+            && measured_voltage.valid && cold_junction_temperature.valid && reference_temperature.valid && lower_limit.valid && upper_limit.valid
+            && finished {
         true ->
             calibrate(
                 application,
                 |model|::Segment {
-                    low: value_0.value,
-                    high: value_1.value,
-                    a: value_2.value,
-                    b: value_3.value,
-                    c: value_4.value
+                    low: first_segment_low.value,
+                    high: first_segment_high.value,
+                    a: first_coefficient_a.value,
+                    b: first_coefficient_b.value,
+                    c: first_coefficient_c.value
                 },
                 |model|::Segment {
-                    low: value_5.value,
-                    high: value_6.value,
-                    a: value_7.value,
-                    b: value_8.value,
-                    c: value_9.value
+                    low: second_segment_low.value,
+                    high: second_segment_high.value,
+                    a: second_coefficient_a.value,
+                    b: second_coefficient_b.value,
+                    c: second_coefficient_c.value
                 },
-                value_10.value,
-                value_11.value,
-                value_12.value,
-                value_13.value,
-                value_14.value
+                measured_voltage.value,
+                cold_junction_temperature.value,
+                reference_temperature.value,
+                lower_limit.value,
+                upper_limit.value
             ),
         _ -> malformed(application)
     }
@@ -83,7 +86,8 @@ machine main(
         low: f64,
         high: f64
     )
-        terminates? {
+        terminates?
+    {
         match |model|::valid(first) && |model|::valid(second) && first.high == second.low && |model|::magnitude(|model|::voltage(first, first.high) - |model|::voltage(
                 second,
                 second.low
@@ -110,7 +114,8 @@ machine main(
         low: f64,
         high: f64
     )
-        terminates? {
+        terminates?
+    {
         match |model|::inside(first, cold) {
             true -> compensate(application, first, second, measured + |model|::voltage(first, cold), reference, low, high),
             _ -> cold_second(application, first, second, measured, cold, reference, low, high)
@@ -127,7 +132,8 @@ machine main(
         low: f64,
         high: f64
     )
-        terminates? {
+        terminates?
+    {
         match |model|::inside(second, cold) {
             true -> compensate(application, first, second, measured + |model|::voltage(second, cold), reference, low, high),
             _ -> cold_error(application)
@@ -150,7 +156,8 @@ machine main(
         low: f64,
         high: f64
     )
-        terminates? {
+        terminates?
+    {
         transition low < high && low >= first.low && high <= second.high {
             true -> invert(application, first, second, compensated, reference, low, high),
             _ -> bracket_error(application)
@@ -173,7 +180,8 @@ machine main(
         low: f64,
         high: f64
     )
-        terminates? {
+        terminates?
+    {
         let estimate: |model|::Estimate = |model|::enumerate(first, second, compensated, low, high);
         |report|::field(@mutable application.reader, "brackets=", |float_operations|::F64::from_i32(estimate.count));
         transition estimate.count == 1 {
@@ -212,7 +220,8 @@ machine main(
         reference: f64,
         estimate: |model|::Estimate
     )
-        terminates? {
+        terminates?
+    {
         |report|::field(@mutable application.reader, "temperature_mC=", estimate.temperature * 1000.0);
         |report|::field(@mutable application.reader, "error_mC=", (estimate.temperature - reference) * 1000.0);
         |report|::field(@mutable application.reader, "compensated_nV=", compensated * 1000000.0);
@@ -227,7 +236,8 @@ machine entry_start()
     crashes? Trap
     blocks?
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

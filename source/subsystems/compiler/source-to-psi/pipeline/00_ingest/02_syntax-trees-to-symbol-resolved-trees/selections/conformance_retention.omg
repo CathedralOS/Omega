@@ -9,20 +9,20 @@ sets (zero `HashSet`s, zero fixed machine cap) and short-circuits when no
 synthesized default candidates exist.
 */
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use sorted_handles.omg as seh;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use sorted_handles.omg;
 
 const CR_INITIAL_CAPACITY: u64 = 16u64;
 public const ORDINAL_DISCARDED: u32 = 4294967295u32;
 
 public data MachineOwnerRow [copy] {
-    symbol: |seh|::ExprHandleKey;
-    lexical_root: |seh|::ExprHandleKey;
+    symbol: |sorted_handles|::ExprHandleKey;
+    lexical_root: |sorted_handles|::ExprHandleKey;
 }
 
 public data RetentionPlan [linear] {
-    ordinals: |dyn|::DynamicBuffer<u32>;
+    ordinals: |dynamic_buffer|::DynamicBuffer<u32>;
     machine_count: u64;
     retained_count: u32;
     discarded_count: u32;
@@ -35,11 +35,11 @@ public data CrCreateOutcome {
 
 public machine cr_create(
 ) -> CrCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CrCreateOutcome = match |dyn|::allocate_zeroed::<u32>(CR_INITIAL_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> CrCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
+    let outcome: CrCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(CR_INITIAL_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CrCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
             CrCreateOutcome::Ok {
                 plan: RetentionPlan {
                     ordinals: move buffer,
@@ -55,7 +55,7 @@ public machine cr_create(
 public machine cr_release(
     plan: RetentionPlan
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let RetentionPlan {
         ordinals,
@@ -63,7 +63,7 @@ public machine cr_release(
         retained_count as _,
         discarded_count as _
     } = move plan;
-    |dyn|::release::<u32>(move ordinals);
+    |dynamic_buffer|::release::<u32>(move ordinals);
 }
 
 public machine cr_ordinal_at(
@@ -72,7 +72,7 @@ public machine cr_ordinal_at(
 ) -> u32
     reaches none
 {
-    let ordinals: @[u32] = |dyn|::as_slice::<u32>(@plan.ordinals);
+    let ordinals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@plan.ordinals);
     transition index < ordinals.length {
         true -> ordinals[index],
         false -> ORDINAL_DISCARDED
@@ -98,22 +98,22 @@ machine cr_fill_identity(
 }
 
 machine cr_collect_discarded_roots(
-    candidates: @[|seh|::ExprHandleKey],
+    candidates: @[|sorted_handles|::ExprHandleKey],
     index: u64,
-    selected: @|seh|::SortedExpressionHandles,
-    discarded_roots: @mutable |seh|::SortedExpressionHandles
+    selected: @|sorted_handles|::SortedExpressionHandles,
+    discarded_roots: @mutable |sorted_handles|::SortedExpressionHandles
 ) -> bool8
     requires index <= candidates.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by candidates.length - index
 {
     let outcome: bool8 = match index < candidates.length {
         false -> true,
         true -> {
-            let sym: |seh|::ExprHandleKey = candidates[index];
-            match !|seh|::seh_contains(selected, sym) {
+            let symbol_id: |sorted_handles|::ExprHandleKey = candidates[index];
+            match !|sorted_handles|::seh_contains(selected, symbol_id) {
                 true ->
-                    match |seh|::seh_push_raw(discarded_roots, sym) {
+                    match |sorted_handles|::seh_push_raw(discarded_roots, symbol_id) {
                         true -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots),
                         false -> false
                     },
@@ -128,7 +128,7 @@ machine cr_assign_ordinals(
     machines: @[MachineOwnerRow],
     index: u64,
     count: u64,
-    discarded_roots: @|seh|::SortedExpressionHandles,
+    discarded_roots: @|sorted_handles|::SortedExpressionHandles,
     ordinals: @mutable [u32],
     retained: u32,
     discarded: u32
@@ -144,8 +144,8 @@ machine cr_assign_ordinals(
 {
     let outcome: [u32; 2] = match index < count {
         true -> {
-            let root: |seh|::ExprHandleKey = machines[index].lexical_root;
-            match |seh|::seh_contains(discarded_roots, root) {
+            let root: |sorted_handles|::ExprHandleKey = machines[index].lexical_root;
+            match |sorted_handles|::seh_contains(discarded_roots, root) {
                 true -> {
                     ordinals[index] = ORDINAL_DISCARDED;
                     cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, ordinals, retained, discarded + 1u32)
@@ -165,18 +165,18 @@ machine cr_assign_ordinals(
 // conformance default realizations and all machines lexically nested under them.
 public machine cr_plan_retention(
     machines: @[MachineOwnerRow],
-    selected_realizations: @|seh|::SortedExpressionHandles,
-    synthesized_candidates: @[|seh|::ExprHandleKey],
-    discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
+    selected_realizations: @|sorted_handles|::SortedExpressionHandles,
+    synthesized_candidates: @[|sorted_handles|::ExprHandleKey],
+    discarded_roots_scratch: @mutable |sorted_handles|::SortedExpressionHandles,
     plan: @mutable RetentionPlan
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = machines.length;
-    let outcome: bool8 = match count <= 4294967294u64 && |dyn|::resize_zeroed_in_place::<u32>(@mutable plan.ordinals, count) {
+    let outcome: bool8 = match count <= 4294967294u64 && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable plan.ordinals, count) {
         false -> false,
         true -> {
-            let ordinals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable plan.ordinals);
+            let ordinals: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable plan.ordinals);
             match count <= ordinals.length {
                 false -> false,
                 true ->
@@ -189,11 +189,11 @@ public machine cr_plan_retention(
                             true
                         },
                         false -> {
-                            |seh|::seh_reset(discarded_roots_scratch);
+                            |sorted_handles|::seh_reset(discarded_roots_scratch);
                             match cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch) {
                                 false -> false,
                                 true -> {
-                                    |seh|::seh_finalize(discarded_roots_scratch);
+                                    |sorted_handles|::seh_finalize(discarded_roots_scratch);
                                     match discarded_roots_scratch.len == 0u64 {
                                         true -> {
                                             cr_fill_identity(ordinals, 0u64, count);

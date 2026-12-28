@@ -1,6 +1,6 @@
 // Scalar rewrite decisions consumed by rewrite_pipeline. The selected
 // instruction and its reaching definitions stay in that stage.
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 public const BIT_OP_NONE: u8 = 0u8;
 public const BIT_OP_COPY_I64: u8 = 1u8;
@@ -76,10 +76,10 @@ public machine admits_unsigned_imm12(
     arch: u8,
     value: u64
 ) -> bool8 {
-    let outcome: bool8 = match arch == |tp|::ARCH_AARCH64 {
+    let outcome: bool8 = match arch == |target_profile|::ARCH_AARCH64 {
         true -> value <= 4095u64,
         _ ->
-            match arch == |tp|::ARCH_X86_64 {
+            match arch == |target_profile|::ARCH_X86_64 {
                 true -> value <= 2147483647u64,
                 _ -> false
             }
@@ -480,22 +480,22 @@ machine try_reassociate_order(
     index_operand: u32,
     arch: u8
 ) -> RewriteDecision {
-    let off_pos: u64 = find_linear_offset(offsets, index_operand, 0u64);
-    let outcome: RewriteDecision = match off_pos < offsets.length {
+    let offset_position: u64 = find_linear_offset(offsets, index_operand, 0u64);
+    let outcome: RewriteDecision = match offset_position < offsets.length {
         false -> no_rewrite_decision(),
         true -> {
-            let off_entry: LinearOffsetEntry = offsets[off_pos];
-            let bva_pos: u64 = find_indexed_bva(indexed_bva, pointer_operand, off_entry.root_register, 0u64);
-            match bva_pos < indexed_bva.length {
+            let offset_entry: LinearOffsetEntry = offsets[offset_position];
+            let bva_position: u64 = find_indexed_bva(indexed_bva, pointer_operand, offset_entry.root_register, 0u64);
+            match bva_position < indexed_bva.length {
                 false -> no_rewrite_decision(),
                 true -> {
-                    let base_ptr: u32 = indexed_bva[bva_pos].destination_register;
-                    match off_entry.offset_bytes == 0u64 {
+                    let base_pointer: u32 = indexed_bva[bva_position].destination_register;
+                    match offset_entry.offset_bytes == 0u64 {
                         true ->
                             RewriteDecision {
                                 rewritten: true,
                                 target_op: BIT_OP_COPY_I64,
-                                source_register: base_ptr,
+                                source_register: base_pointer,
                                 immediate_u64: 0u64,
                                 shift_or_width: 0u8,
                                 has_constant_result: false,
@@ -504,13 +504,13 @@ machine try_reassociate_order(
                                 result_clean_bits: 64u8
                             },
                         false -> {
-                            match admits_unsigned_imm12(arch, off_entry.offset_bytes) {
+                            match admits_unsigned_imm12(arch, offset_entry.offset_bytes) {
                                 true ->
                                     RewriteDecision {
                                         rewritten: true,
                                         target_op: BIT_OP_ADDR_OFFSET,
-                                        source_register: base_ptr,
-                                        immediate_u64: off_entry.offset_bytes,
+                                        source_register: base_pointer,
+                                        immediate_u64: offset_entry.offset_bytes,
                                         shift_or_width: 0u8,
                                         has_constant_result: false,
                                         constant_result: 0u64,

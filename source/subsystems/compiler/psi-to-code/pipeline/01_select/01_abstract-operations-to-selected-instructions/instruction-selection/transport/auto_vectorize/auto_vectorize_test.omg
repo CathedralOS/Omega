@@ -1,5 +1,5 @@
-use auto_vectorize.omg as av;
-use body_dag_and_transform.omg as dag;
+use auto_vectorize.omg;
+use body_dag_and_transform.omg;
 
 public trait AutoVectorizeTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_auto_vectorize_test<const Test: AutoVectorizeTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -38,30 +38,30 @@ public machine test_domains_ops_and_header_matching()
     satisfies AutoVectorizeTests::run
     crashes? Trap
 {
-    let d_u8: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 1u8);
+    let d_u8: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(|auto_vectorize|::DOMAIN_INT, 1u8);
     require_true(d_u8.valid && d_u8.vector_lanes == 16u64 && d_u8.index_shift == 0u8);
-    let d_i16: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 2u8);
+    let d_i16: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(|auto_vectorize|::DOMAIN_INT, 2u8);
     require_true(d_i16.valid && d_i16.vector_lanes == 8u64 && d_i16.index_shift == 1u8);
-    let d_f32: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 4u8);
+    let d_f32: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(|auto_vectorize|::DOMAIN_FLOAT32, 4u8);
     require_true(d_f32.valid && d_f32.vector_lanes == 4u64 && d_f32.index_shift == 2u8);
-    let d_bad: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 2u8);
+    let d_bad: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(|auto_vectorize|::DOMAIN_FLOAT32, 2u8);
     require_true(!d_bad.valid);
-    let d_unknown: |av|::ElementDomainInfo = |av|::element_domain_info(9u8, 4u8);
+    let d_unknown: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(9u8, 4u8);
     require_true(!d_unknown.valid);
 
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_MUL, 1u8) == |av|::VEC_OP_NONE);
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_MUL, 2u8) == |av|::VEC_OP_MUL_I16X8);
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_F32_MUL, 4u8) == |av|::VEC_OP_MUL_F32X4);
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_ADD, 1u8) == |auto_vectorize|::VEC_OP_ADD_U8X16);
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_MUL, 1u8) == |auto_vectorize|::VEC_OP_NONE);
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_MUL, 2u8) == |auto_vectorize|::VEC_OP_MUL_I16X8);
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_F32_MUL, 4u8) == |auto_vectorize|::VEC_OP_MUL_F32X4);
 
     // U64LessThan: lhs=iv, rhs=limit, body=taken, exit=fallthrough.
-    let m_lt: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 10u32, 20u32, |av|::TERM_BRANCH_U64_LT, 2u64, 3u64);
+    let m_lt: |auto_vectorize|::HeaderBranchMatch = |auto_vectorize|::match_header_branch(true, 10u32, 20u32, |auto_vectorize|::TERM_BRANCH_U64_LT, 2u64, 3u64);
     require_true(m_lt.matched && m_lt.iv_register == 10u32 && m_lt.limit_register == 20u32 && m_lt.body_block == 2u64 && m_lt.exit_block == 3u64);
     // U64GreaterOrEqual: taken=exit, fallthrough=body.
-    let m_ge: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 10u32, 20u32, |av|::TERM_BRANCH_U64_GE, 3u64, 2u64);
+    let m_ge: |auto_vectorize|::HeaderBranchMatch = |auto_vectorize|::match_header_branch(true, 10u32, 20u32, |auto_vectorize|::TERM_BRANCH_U64_GE, 3u64, 2u64);
     require_true(m_ge.matched && m_ge.body_block == 2u64 && m_ge.exit_block == 3u64);
     // U64GreaterThan: limit > iv => iv=rhs, limit=lhs.
-    let m_gt: |av|::HeaderBranchMatch = |av|::match_header_branch(true, 20u32, 10u32, |av|::TERM_BRANCH_U64_GT, 2u64, 3u64);
+    let m_gt: |auto_vectorize|::HeaderBranchMatch = |auto_vectorize|::match_header_branch(true, 20u32, 10u32, |auto_vectorize|::TERM_BRANCH_U64_GT, 2u64, 3u64);
     require_true(m_gt.matched && m_gt.iv_register == 10u32 && m_gt.limit_register == 20u32 && m_gt.body_block == 2u64);
 }
 
@@ -70,49 +70,65 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
     crashes? Trap
 {
     // CFG: B0 (entry -> B1), B1 (header: lt -> B2, exit -> B4), B2 (body1 -> B3), B3 (body2 -> B1), B4 (exit).
-    let cfg: [|av|::CfgBlockSummary; 5] = [
-        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 },
-        |av|::CfgBlockSummary {
-            term_kind: |av|::TERM_BRANCH_U64_LT,
+    let cfg: [|auto_vectorize|::CfgBlockSummary; 5] = [
+        |auto_vectorize|::CfgBlockSummary {
+            term_kind: |auto_vectorize|::TERM_JUMP,
+            succ0: 1u64,
+            succ1: 0u64
+        },
+        |auto_vectorize|::CfgBlockSummary {
+            term_kind: |auto_vectorize|::TERM_BRANCH_U64_LT,
             succ0: 2u64,
             succ1: 4u64
         },
-        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 3u64, succ1: 0u64 },
-        |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 },
-        |av|::CfgBlockSummary { term_kind: |av|::TERM_OTHER, succ0: 0u64, succ1: 0u64 }
+        |auto_vectorize|::CfgBlockSummary {
+            term_kind: |auto_vectorize|::TERM_JUMP,
+            succ0: 3u64,
+            succ1: 0u64
+        },
+        |auto_vectorize|::CfgBlockSummary {
+            term_kind: |auto_vectorize|::TERM_JUMP,
+            succ0: 1u64,
+            succ1: 0u64
+        },
+        |auto_vectorize|::CfgBlockSummary {
+            term_kind: |auto_vectorize|::TERM_OTHER,
+            succ0: 0u64,
+            succ1: 0u64
+        }
     ];
-    mutable preds: [|av|::BlockPredEntry; 5];
-    |av|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
-    require_true(preds[1u64].state == |av|::PRED_MULTIPLE);
-    require_true(preds[2u64].state == |av|::PRED_SINGLE && preds[2u64].pred_block == 1u64);
-    require_true(preds[3u64].state == |av|::PRED_SINGLE && preds[3u64].pred_block == 2u64);
+    mutable preds: [|auto_vectorize|::BlockPredEntry; 5];
+    |auto_vectorize|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
+    require_true(preds[1u64].state == |auto_vectorize|::PRED_MULTIPLE);
+    require_true(preds[2u64].state == |auto_vectorize|::PRED_SINGLE && preds[2u64].pred_block == 1u64);
+    require_true(preds[3u64].state == |auto_vectorize|::PRED_SINGLE && preds[3u64].pred_block == 2u64);
 
     mutable chain: [u64; 8];
-    let chain_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable chain[..]);
-    require_true(chain_res.ok && chain_res.block_count == 2u64 && chain[0u64] == 2u64 && chain[1u64] == 3u64);
+    let chain_result: |auto_vectorize|::LoopChainResult = |auto_vectorize|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable chain[..]);
+    require_true(chain_result.ok && chain_result.block_count == 2u64 && chain[0u64] == 2u64 && chain[1u64] == 3u64);
 
     // Stage-03 disjointness & policy admission.
-    let params: [|av|::StructuralParamDesc; 3] = [
-        |av|::StructuralParamDesc {
+    let parameters: [|auto_vectorize|::StructuralParamDesc; 3] = [
+        |auto_vectorize|::StructuralParamDesc {
             place_id: 1u32,
-            access: |av|::ACCESS_MUTABLE_BORROW,
-            view_access_kind: |av|::VIEW_NONE
+            access: |auto_vectorize|::ACCESS_MUTABLE_BORROW,
+            view_access_kind: |auto_vectorize|::VIEW_NONE
         },
-        |av|::StructuralParamDesc {
+        |auto_vectorize|::StructuralParamDesc {
             place_id: 2u32,
-            access: |av|::ACCESS_SHARED_BORROW,
-            view_access_kind: |av|::VIEW_NONE
+            access: |auto_vectorize|::ACCESS_SHARED_BORROW,
+            view_access_kind: |auto_vectorize|::VIEW_NONE
         },
-        |av|::StructuralParamDesc {
+        |auto_vectorize|::StructuralParamDesc {
             place_id: 3u32,
-            access: |av|::ACCESS_SHARED_BORROW,
-            view_access_kind: |av|::VIEW_MUTABLE_OR_WRITE_ONLY
+            access: |auto_vectorize|::ACCESS_SHARED_BORROW,
+            view_access_kind: |auto_vectorize|::VIEW_MUTABLE_OR_WRITE_ONLY
         }
     ];
     let locals: [u32; 1] = [10u32];
-    let load_regs: [u32; 2] = [100u32, 101u32];
+    let load_registers: [u32; 2] = [100u32, 101u32];
     let load_places: [u32; 2] = [2u32, 10u32];
-    let good_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+    let good_policy: |auto_vectorize|::AutoVecPolicyInput = |auto_vectorize|::AutoVecPolicyInput {
         elem_size: 4u8,
         saw_int_op: false,
         saw_float_op: true,
@@ -122,29 +138,36 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         dst_base_register: 102u32,
         dst_place_id: 1u32
     };
-    let ok_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(good_policy, true, @params[..], @locals[..], @load_regs[..], @load_places[..]);
-    require_true(ok_res.admitted && ok_res.domain.domain_kind == |av|::DOMAIN_FLOAT32 && ok_res.domain.vector_lanes == 4u64);
+    let success_result: |auto_vectorize|::AutoVecPolicyResult = |auto_vectorize|::admit_vectorizable_loop_policy(
+        good_policy,
+        true,
+        @parameters[..],
+        @locals[..],
+        @load_registers[..],
+        @load_places[..]
+    );
+    require_true(success_result.admitted && success_result.domain.domain_kind == |auto_vectorize|::DOMAIN_FLOAT32 && success_result.domain.vector_lanes == 4u64);
 
     // Duplicate dst_place parameter or unknown access/view tags MUST be rejected.
-    let dup_params: [|av|::StructuralParamDesc; 3] = [
-        params[0u64],
-        params[1u64],
-        |av|::StructuralParamDesc {
+    let dup_parameters: [|auto_vectorize|::StructuralParamDesc; 3] = [
+        parameters[0u64],
+        parameters[1u64],
+        |auto_vectorize|::StructuralParamDesc {
             place_id: 1u32,
-            access: |av|::ACCESS_SHARED_BORROW,
-            view_access_kind: |av|::VIEW_NONE
+            access: |auto_vectorize|::ACCESS_SHARED_BORROW,
+            view_access_kind: |auto_vectorize|::VIEW_NONE
         }
     ];
-    require_true(!|av|::proves_stage03_disjointness(true, @dup_params[..], @locals[..], 1u32, @load_places[..]));
-    let bad_tag_param: |av|::StructuralParamDesc = |av|::StructuralParamDesc {
+    require_true(!|auto_vectorize|::proves_stage03_disjointness(true, @dup_parameters[..], @locals[..], 1u32, @load_places[..]));
+    let bad_tag_parameter: |auto_vectorize|::StructuralParamDesc = |auto_vectorize|::StructuralParamDesc {
         place_id: 1u32,
         access: 9u8,
-        view_access_kind: |av|::VIEW_MUTABLE_OR_WRITE_ONLY
+        view_access_kind: |auto_vectorize|::VIEW_MUTABLE_OR_WRITE_ONLY
     };
-    require_true(!|av|::structural_param_is_exclusive(bad_tag_param));
+    require_true(!|auto_vectorize|::structural_param_is_exclusive(bad_tag_parameter));
 
     // Shared-borrow mutable-view parameter (place 3) is also exclusively writable!
-    let view_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+    let view_policy: |auto_vectorize|::AutoVecPolicyInput = |auto_vectorize|::AutoVecPolicyInput {
         elem_size: 4u8,
         saw_int_op: true,
         saw_float_op: false,
@@ -154,18 +177,18 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         dst_base_register: 102u32,
         dst_place_id: 3u32
     };
-    let view_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+    let view_result: |auto_vectorize|::AutoVecPolicyResult = |auto_vectorize|::admit_vectorizable_loop_policy(
         view_policy,
         true,
-        @params[..],
+        @parameters[..],
         @locals[..],
-        @load_regs[..],
+        @load_registers[..],
         @load_places[..]
     );
-    require_true(view_res.admitted && view_res.domain.domain_kind == |av|::DOMAIN_INT);
+    require_true(view_result.admitted && view_result.domain.domain_kind == |auto_vectorize|::DOMAIN_INT);
 
     // Aliasing base register (100u32 == load_regs[0]) MUST be rejected.
-    let alias_policy: |av|::AutoVecPolicyInput = |av|::AutoVecPolicyInput {
+    let alias_policy: |auto_vectorize|::AutoVecPolicyInput = |auto_vectorize|::AutoVecPolicyInput {
         elem_size: 4u8,
         saw_int_op: true,
         saw_float_op: false,
@@ -175,34 +198,34 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         dst_base_register: 100u32,
         dst_place_id: 1u32
     };
-    let alias_res: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+    let alias_result: |auto_vectorize|::AutoVecPolicyResult = |auto_vectorize|::admit_vectorizable_loop_policy(
         alias_policy,
         true,
-        @params[..],
+        @parameters[..],
         @locals[..],
-        @load_regs[..],
+        @load_registers[..],
         @load_places[..]
     );
-    require_true(!alias_res.admitted);
+    require_true(!alias_result.admitted);
 
     // Missing structural contract MUST be rejected.
-    let no_contract: |av|::AutoVecPolicyResult = |av|::admit_vectorizable_loop_policy(
+    let no_contract: |auto_vectorize|::AutoVecPolicyResult = |auto_vectorize|::admit_vectorizable_loop_policy(
         good_policy,
         false,
-        @params[..],
+        @parameters[..],
         @locals[..],
-        @load_regs[..],
+        @load_registers[..],
         @load_places[..]
     );
     require_true(!no_contract.admitted);
 
     // Exclusive-parameter function precheck and zero-alloc body precheck planning.
-    require_true(|av|::has_exclusive_structural_parameter(true, @params[..]));
-    require_true(!|av|::has_exclusive_structural_parameter(false, @params[..]));
-    let shared_only: [|av|::StructuralParamDesc; 1] = [|av|::StructuralParamDesc { place_id: 2u32, access: |av|::ACCESS_SHARED_BORROW, view_access_kind: |av|::VIEW_NONE }];
-    require_true(!|av|::has_exclusive_structural_parameter(true, @shared_only[..]));
+    require_true(|auto_vectorize|::has_exclusive_structural_parameter(true, @parameters[..]));
+    require_true(!|auto_vectorize|::has_exclusive_structural_parameter(false, @parameters[..]));
+    let shared_only: [|auto_vectorize|::StructuralParamDesc; 1] = [|auto_vectorize|::StructuralParamDesc { place_id: 2u32, access: |auto_vectorize|::ACCESS_SHARED_BORROW, view_access_kind: |auto_vectorize|::VIEW_NONE }];
+    require_true(!|auto_vectorize|::has_exclusive_structural_parameter(true, @shared_only[..]));
 
-    let missing_load: |av|::BodyPrecheckSummary = |av|::BodyPrecheckSummary {
+    let missing_load: |auto_vectorize|::BodyPrecheckSummary = |auto_vectorize|::BodyPrecheckSummary {
         has_unit_stride_store: true,
         has_unit_stride_load: false,
         has_const_mat: true,
@@ -210,10 +233,10 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         has_scaled_iv: false,
         has_local_slot_op: false
     };
-    let rejected_plan: |av|::BodyPrecheckPlan = |av|::plan_auto_vectorize_body_precheck(missing_load, 64u64);
+    let rejected_plan: |auto_vectorize|::BodyPrecheckPlan = |auto_vectorize|::plan_auto_vectorize_body_precheck(missing_load, 64u64);
     require_true(!rejected_plan.proceed && rejected_plan.const_vals_len == 0u64 && rejected_plan.desc_loads_len == 0u64);
 
-    let minimal_loop: |av|::BodyPrecheckSummary = |av|::BodyPrecheckSummary {
+    let minimal_loop: |auto_vectorize|::BodyPrecheckSummary = |auto_vectorize|::BodyPrecheckSummary {
         has_unit_stride_store: true,
         has_unit_stride_load: true,
         has_const_mat: false,
@@ -221,7 +244,7 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         has_scaled_iv: false,
         has_local_slot_op: false
     };
-    let minimal_plan: |av|::BodyPrecheckPlan = |av|::plan_auto_vectorize_body_precheck(minimal_loop, 64u64);
+    let minimal_plan: |auto_vectorize|::BodyPrecheckPlan = |auto_vectorize|::plan_auto_vectorize_body_precheck(minimal_loop, 64u64);
     require_true(minimal_plan.proceed && minimal_plan.const_vals_len == 0u64 && minimal_plan.desc_loads_len == 64u64 && minimal_plan.scaled_iv_len == 0u64
         && minimal_plan.slot_ptr_len == 0u64);
 }
@@ -230,57 +253,85 @@ public machine test_memory_place_resolution_and_base_index_matching()
     satisfies AutoVectorizeTests::run
     crashes? Trap
 {
-    let none_p: |dag|::OptionalPlace = |dag|::place_none();
-    let none_def: |dag|::CopyOrLoad0Def = |dag|::CopyOrLoad0Def { is_some: false, inst_id: 0u32, src_vreg: 0u32 };
+    let none_p: |body_dag_and_transform|::OptionalPlace = |body_dag_and_transform|::place_none();
+    let none_definition: |body_dag_and_transform|::CopyOrLoad0Def = |body_dag_and_transform|::CopyOrLoad0Def { is_some: false, inst_id: 0u32, src_vreg: 0u32 };
 
     // Chain: inst 5 has no direct access; v3 <- CopyI64(inst 4, v2) <- Load64(inst 2, v1) where inst 2 reads place 42!
-    mutable place_by_inst: [|dag|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
-    place_by_inst[2u64] = |dag|::OptionalPlace { is_some: true, place_id: 42u32 };
-    mutable vreg_orig: [|dag|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
-    vreg_orig[0u64] = |dag|::OptionalPlace { is_some: true, place_id: 7u32 };
-    mutable defs: [|dag|::CopyOrLoad0Def; 6] = [none_def, none_def, none_def, none_def, none_def, none_def];
-    defs[3u64] = |dag|::CopyOrLoad0Def { is_some: true, inst_id: 4u32, src_vreg: 2u32 };
-    defs[2u64] = |dag|::CopyOrLoad0Def { is_some: true, inst_id: 2u32, src_vreg: 1u32 };
+    mutable place_by_instruction: [|body_dag_and_transform|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
+    place_by_instruction[2u64] = |body_dag_and_transform|::OptionalPlace { is_some: true, place_id: 42u32 };
+    mutable virtual_register_original: [|body_dag_and_transform|::OptionalPlace; 6] = [none_p, none_p, none_p, none_p, none_p, none_p];
+    virtual_register_original[0u64] = |body_dag_and_transform|::OptionalPlace { is_some: true, place_id: 7u32 };
+    mutable definitions: [|body_dag_and_transform|::CopyOrLoad0Def; 6] = [
+        none_definition,
+        none_definition,
+        none_definition,
+        none_definition,
+        none_definition,
+        none_definition
+    ];
+    definitions[3u64] = |body_dag_and_transform|::CopyOrLoad0Def { is_some: true, inst_id: 4u32, src_vreg: 2u32 };
+    definitions[2u64] = |body_dag_and_transform|::CopyOrLoad0Def { is_some: true, inst_id: 2u32, src_vreg: 1u32 };
 
-    let resolved: |dag|::OptionalPlace = |dag|::resolve_memory_place_indexed(
-        @place_by_inst[..],
-        @vreg_orig[..],
-        @defs[..],
+    let resolved: |body_dag_and_transform|::OptionalPlace = |body_dag_and_transform|::resolve_memory_place_indexed(
+        @place_by_instruction[..],
+        @virtual_register_original[..],
+        @definitions[..],
         5u32,
-        |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 3u32 }
+        |body_dag_and_transform|::BasePointerSource {
+            kind: |body_dag_and_transform|::BASE_KIND_DIRECT,
+            root_vreg: 3u32
+        }
     );
     require_true(resolved.is_some && resolved.place_id == 42u32);
 
     // Origin place directly on v0 resolves immediately.
-    let from_orig: |dag|::OptionalPlace = |dag|::resolve_memory_place_indexed(
-        @place_by_inst[..],
-        @vreg_orig[..],
-        @defs[..],
+    let from_original: |body_dag_and_transform|::OptionalPlace = |body_dag_and_transform|::resolve_memory_place_indexed(
+        @place_by_instruction[..],
+        @virtual_register_original[..],
+        @definitions[..],
         5u32,
-        |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 0u32 }
+        |body_dag_and_transform|::BasePointerSource {
+            kind: |body_dag_and_transform|::BASE_KIND_DESCRIPTOR,
+            root_vreg: 0u32
+        }
     );
-    require_true(from_orig.is_some && from_orig.place_id == 7u32);
+    require_true(from_original.is_some && from_original.place_id == 7u32);
 
     // Commutative `match_base_plus_index`: scaled_iv[4] = shift 2, desc_loads[2] = Descriptor(v0, place 7).
     let iv_aliases: [bool8; 6] = [false, true, false, false, false, false];
-    let loop_defs: [bool8; 6] = [false, false, true, false, true, false];
-    let blank_sc: |dag|::ScaledIvEntry = |dag|::ScaledIvEntry { is_some: false, shift: 0u8 };
-    mutable scaled_iv: [|dag|::ScaledIvEntry; 6] = [blank_sc, blank_sc, blank_sc, blank_sc, blank_sc, blank_sc];
-    scaled_iv[4u64] = |dag|::ScaledIvEntry { is_some: true, shift: 2u8 };
-    let blank_dl: |dag|::DescLoadEntry = |dag|::DescLoadEntry { is_some: false, base: |dag|::base_none(), place: none_p };
-    mutable desc_loads: [|dag|::DescLoadEntry; 6] = [blank_dl, blank_dl, blank_dl, blank_dl, blank_dl, blank_dl];
-    desc_loads[2u64] = |dag|::DescLoadEntry {
+    let loop_definitions: [bool8; 6] = [false, false, true, false, true, false];
+    let blank_sc: |body_dag_and_transform|::ScaledIvEntry = |body_dag_and_transform|::ScaledIvEntry { is_some: false, shift: 0u8 };
+    mutable scaled_iv: [|body_dag_and_transform|::ScaledIvEntry; 6] = [blank_sc, blank_sc, blank_sc, blank_sc, blank_sc, blank_sc];
+    scaled_iv[4u64] = |body_dag_and_transform|::ScaledIvEntry { is_some: true, shift: 2u8 };
+    let blank_dl: |body_dag_and_transform|::DescLoadEntry = |body_dag_and_transform|::DescLoadEntry {
+        is_some: false,
+        base: |body_dag_and_transform|::base_none(),
+        place: none_p
+    };
+    mutable descriptor_loads: [|body_dag_and_transform|::DescLoadEntry; 6] = [blank_dl, blank_dl, blank_dl, blank_dl, blank_dl, blank_dl];
+    descriptor_loads[2u64] = |body_dag_and_transform|::DescLoadEntry {
         is_some: true,
-        base: |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 0u32 },
-        place: |dag|::OptionalPlace { is_some: true, place_id: 7u32 }
+        base: |body_dag_and_transform|::BasePointerSource {
+            kind: |body_dag_and_transform|::BASE_KIND_DESCRIPTOR,
+            root_vreg: 0u32
+        },
+        place: |body_dag_and_transform|::OptionalPlace { is_some: true, place_id: 7u32 }
     };
 
     // Reversed order: (scaled_iv=v4, base=v2) -> Descriptor(v0), place 7, shift 2!
-    let matched: |dag|::IndexedAddrEntry = |dag|::match_base_plus_index(4u32, 2u32, @iv_aliases[..], @scaled_iv[..], @desc_loads[..], @loop_defs[..], 1u32);
-    require_true(matched.is_some && matched.base.kind == |dag|::BASE_KIND_DESCRIPTOR && matched.base.root_vreg == 0u32);
+    let matched: |body_dag_and_transform|::IndexedAddrEntry = |body_dag_and_transform|::match_base_plus_index(
+        4u32,
+        2u32,
+        @iv_aliases[..],
+        @scaled_iv[..],
+        @descriptor_loads[..],
+        @loop_definitions[..],
+        1u32
+    );
+    require_true(matched.is_some && matched.base.kind == |body_dag_and_transform|::BASE_KIND_DESCRIPTOR && matched.base.root_vreg == 0u32);
     require_true(matched.place.is_some && matched.place.place_id == 7u32 && matched.shift == 2u8);
-    require_true(|dag|::elem_size_matches_shift(4u8, matched.shift));
-    require_true(!|dag|::elem_size_matches_shift(2u8, matched.shift));
+    require_true(|body_dag_and_transform|::elem_size_matches_shift(4u8, matched.shift));
+    require_true(!|body_dag_and_transform|::elem_size_matches_shift(2u8, matched.shift));
 }
 
 public machine test_backedge_validation_and_transform_plan()
@@ -288,67 +339,76 @@ public machine test_backedge_validation_and_transform_plan()
     crashes? Trap
 {
     // Backedge binding updates iv (v1 <- v9) while keeping loop-invariant param v5 == v5.
-    let ok_bindings: [|dag|::BackedgeBinding; 2] = [
-        |dag|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 5u32 },
-        |dag|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
+    let ok_bindings: [|body_dag_and_transform|::BackedgeBinding; 2] = [
+        |body_dag_and_transform|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 5u32 },
+        |body_dag_and_transform|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
     ];
-    require_true(|dag|::validate_backedge_bindings(@ok_bindings[..], 1u32, true, 9u32, false));
+    require_true(|body_dag_and_transform|::validate_backedge_bindings(@ok_bindings[..], 1u32, true, 9u32, false));
 
     // Extra mutated loop-carried parameter v5 <- v6 MUST be rejected.
-    let bad_bindings: [|dag|::BackedgeBinding; 2] = [
-        |dag|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 6u32 },
-        |dag|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
+    let bad_bindings: [|body_dag_and_transform|::BackedgeBinding; 2] = [
+        |body_dag_and_transform|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 6u32 },
+        |body_dag_and_transform|::BackedgeBinding { parameter_vreg: 1u32, argument_vreg: 9u32 }
     ];
-    require_true(!|dag|::validate_backedge_bindings(@bad_bindings[..], 1u32, true, 9u32, false));
+    require_true(!|body_dag_and_transform|::validate_backedge_bindings(@bad_bindings[..], 1u32, true, 9u32, false));
 
     // Transform plan for `dst[i] = a[i] * a[i] + b[i]` (3 loads, 2 distinct src descriptor bases, 1 direct dst base, 2 ops).
-    let base_a: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 10u32 };
-    let base_b: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DESCRIPTOR, root_vreg: 11u32 };
-    let base_dst: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 12u32 };
-    let dag_nodes: [|dag|::VecDagNode; 5] = [
-        |dag|::VecDagNode {
-            kind: |dag|::DAG_NODE_LOAD,
+    let base_a: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::BasePointerSource {
+        kind: |body_dag_and_transform|::BASE_KIND_DESCRIPTOR,
+        root_vreg: 10u32
+    };
+    let base_b: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::BasePointerSource {
+        kind: |body_dag_and_transform|::BASE_KIND_DESCRIPTOR,
+        root_vreg: 11u32
+    };
+    let base_destination: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::BasePointerSource {
+        kind: |body_dag_and_transform|::BASE_KIND_DIRECT,
+        root_vreg: 12u32
+    };
+    let dag_nodes: [|body_dag_and_transform|::VecDagNode; 5] = [
+        |body_dag_and_transform|::VecDagNode {
+            kind: |body_dag_and_transform|::DAG_NODE_LOAD,
             base: base_a,
             place_id: 1u32,
             vector_op: 0u8,
             lhs_node: 0u64,
             rhs_node: 0u64
         },
-        |dag|::VecDagNode {
-            kind: |dag|::DAG_NODE_LOAD,
+        |body_dag_and_transform|::VecDagNode {
+            kind: |body_dag_and_transform|::DAG_NODE_LOAD,
             base: base_a,
             place_id: 1u32,
             vector_op: 0u8,
             lhs_node: 0u64,
             rhs_node: 0u64
         },
-        |dag|::VecDagNode {
-            kind: |dag|::DAG_NODE_BINARY,
-            base: |dag|::base_none(),
+        |body_dag_and_transform|::VecDagNode {
+            kind: |body_dag_and_transform|::DAG_NODE_BINARY,
+            base: |body_dag_and_transform|::base_none(),
             place_id: 0u32,
-            vector_op: |av|::VEC_OP_MUL_F32X4,
+            vector_op: |auto_vectorize|::VEC_OP_MUL_F32X4,
             lhs_node: 0u64,
             rhs_node: 1u64
         },
-        |dag|::VecDagNode {
-            kind: |dag|::DAG_NODE_LOAD,
+        |body_dag_and_transform|::VecDagNode {
+            kind: |body_dag_and_transform|::DAG_NODE_LOAD,
             base: base_b,
             place_id: 2u32,
             vector_op: 0u8,
             lhs_node: 0u64,
             rhs_node: 0u64
         },
-        |dag|::VecDagNode {
-            kind: |dag|::DAG_NODE_BINARY,
-            base: |dag|::base_none(),
+        |body_dag_and_transform|::VecDagNode {
+            kind: |body_dag_and_transform|::DAG_NODE_BINARY,
+            base: |body_dag_and_transform|::base_none(),
             place_id: 0u32,
-            vector_op: |av|::VEC_OP_ADD_F32X4,
+            vector_op: |auto_vectorize|::VEC_OP_ADD_F32X4,
             lhs_node: 2u64,
             rhs_node: 3u64
         }
     ];
-    let blank_b: |dag|::BasePointerSource = |dag|::base_none();
-    mutable base_scratch: [|dag|::BasePointerSource; 8] = [
+    let blank_b: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::base_none();
+    mutable base_scratch: [|body_dag_and_transform|::BasePointerSource; 8] = [
         blank_b,
         blank_b,
         blank_b,
@@ -358,8 +418,15 @@ public machine test_backedge_validation_and_transform_plan()
         blank_b,
         blank_b
     ];
-    let domain: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_FLOAT32, 4u8);
-    let plan: |dag|::VectorLoopTransformPlan = |dag|::plan_vector_loop_transform(5u64, domain, @dag_nodes[..], 5u64, base_dst, @mutable base_scratch[..]);
+    let domain: |auto_vectorize|::ElementDomainInfo = |auto_vectorize|::element_domain_info(|auto_vectorize|::DOMAIN_FLOAT32, 4u8);
+    let plan: |body_dag_and_transform|::VectorLoopTransformPlan = |body_dag_and_transform|::plan_vector_loop_transform(
+        5u64,
+        domain,
+        @dag_nodes[..],
+        5u64,
+        base_destination,
+        @mutable base_scratch[..]
+    );
     require_true(plan.scalar_header_block == 5u64 && plan.vec_guard_block == 6u64);
     require_true(plan.vec_preheader_block == 7u64 && plan.vec_body_block == 8u64);
     require_true(plan.vector_lanes == 4u64 && plan.index_shift == 2u8);
@@ -367,46 +434,46 @@ public machine test_backedge_validation_and_transform_plan()
     require_true(plan.body_load128_count == 3u64 && plan.body_binary_op_count == 2u64);
 
     // Sorted SmallMap insert/update/get + sorted outside-loop slot binary search (mirrors auto_vectorize.rs).
-    mutable sm: [|av|::SmallMapEntry; 4] = [
-        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
-        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
-        |av|::SmallMapEntry { key: 0u64, value: 0u64 },
-        |av|::SmallMapEntry { key: 0u64, value: 0u64 }
+    mutable sm: [|auto_vectorize|::SmallMapEntry; 4] = [
+        |auto_vectorize|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |auto_vectorize|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |auto_vectorize|::SmallMapEntry { key: 0u64, value: 0u64 },
+        |auto_vectorize|::SmallMapEntry { key: 0u64, value: 0u64 }
     ];
-    let n1: u64 = |av|::small_map_insert_sorted(@mutable sm[..], 0u64, 30u64, 300u64);
-    let n2: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n1, 10u64, 100u64);
-    let n3: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n2, 20u64, 200u64);
-    let n4: u64 = |av|::small_map_insert_sorted(@mutable sm[..], n3, 20u64, 250u64);
+    let n1: u64 = |auto_vectorize|::small_map_insert_sorted(@mutable sm[..], 0u64, 30u64, 300u64);
+    let n2: u64 = |auto_vectorize|::small_map_insert_sorted(@mutable sm[..], n1, 10u64, 100u64);
+    let n3: u64 = |auto_vectorize|::small_map_insert_sorted(@mutable sm[..], n2, 20u64, 200u64);
+    let n4: u64 = |auto_vectorize|::small_map_insert_sorted(@mutable sm[..], n3, 20u64, 250u64);
     require_true(n4 == 3u64);
-    let g10: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 10u64);
-    let g20: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 20u64);
-    let g30: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 30u64);
-    let g99: |av|::SmallMapLookup = |av|::small_map_get_sorted(@sm[..], n4, 99u64);
+    let g10: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_map_get_sorted(@sm[..], n4, 10u64);
+    let g20: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_map_get_sorted(@sm[..], n4, 20u64);
+    let g30: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_map_get_sorted(@sm[..], n4, 30u64);
+    let g99: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_map_get_sorted(@sm[..], n4, 99u64);
     require_true(g10.found && g10.value == 100u64);
     require_true(g20.found && g20.value == 250u64);
     require_true(g30.found && g30.value == 300u64);
     require_true(!g99.found);
 
     // Unsorted SmallMap fails closed on get and leaves entries untouched on insert.
-    mutable sm_unsorted: [|av|::SmallMapEntry; 3] = [
-        |av|::SmallMapEntry { key: 30u64, value: 300u64 },
-        |av|::SmallMapEntry { key: 10u64, value: 100u64 },
-        |av|::SmallMapEntry { key: 0u64, value: 0u64 }
+    mutable sm_unsorted: [|auto_vectorize|::SmallMapEntry; 3] = [
+        |auto_vectorize|::SmallMapEntry { key: 30u64, value: 300u64 },
+        |auto_vectorize|::SmallMapEntry { key: 10u64, value: 100u64 },
+        |auto_vectorize|::SmallMapEntry { key: 0u64, value: 0u64 }
     ];
-    require_true(!|av|::small_map_get_sorted(@sm_unsorted[..], 2u64, 30u64).found);
-    require_true(|av|::small_map_insert_sorted(@mutable sm_unsorted[..], 2u64, 20u64, 200u64) == 2u64);
+    require_true(!|auto_vectorize|::small_map_get_sorted(@sm_unsorted[..], 2u64, 30u64).found);
+    require_true(|auto_vectorize|::small_map_insert_sorted(@mutable sm_unsorted[..], 2u64, 20u64, 200u64) == 2u64);
 
     let outside_slots: [u64; 3] = [3u64, 8u64, 15u64];
     let unsorted_outside: [u64; 3] = [15u64, 3u64, 8u64];
-    require_true(|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 8u64));
-    require_true(!|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 9u64));
+    require_true(|auto_vectorize|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 8u64));
+    require_true(!|auto_vectorize|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 9u64));
     // Unsorted outside_slots conservatively reports slot as used outside loop.
-    require_true(|av|::slot_in_sorted_outside_slots(@unsorted_outside[..], 3u64, 99u64));
+    require_true(|auto_vectorize|::slot_in_sorted_outside_slots(@unsorted_outside[..], 3u64, 99u64));
 }
 
 machine fill_small_open_map_loop(
-    header: @mutable |av|::SmallOpenMapHeader,
-    entries: @mutable [|av|::SmallMapEntry],
+    header: @mutable |auto_vectorize|::SmallOpenMapHeader,
+    entries: @mutable [|auto_vectorize|::SmallMapEntry],
     slots: @mutable [u64],
     step: u64,
     limit: u64
@@ -419,16 +486,16 @@ machine fill_small_open_map_loop(
         true -> {},
         false -> {
             let key: u64 = (48u64 - step) * 13u64;
-            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step));
-            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step + 100u64));
+            require_true(|auto_vectorize|::small_open_map_insert_slices(header, entries, slots, key, step));
+            require_true(|auto_vectorize|::small_open_map_insert_slices(header, entries, slots, key, step + 100u64));
             fill_small_open_map_loop(header, entries, slots, step + 1u64, limit)
         }
     };
 }
 
 machine verify_small_open_map_loop(
-    header: |av|::SmallOpenMapHeader,
-    entries: @[|av|::SmallMapEntry],
+    header: |auto_vectorize|::SmallOpenMapHeader,
+    entries: @[|auto_vectorize|::SmallMapEntry],
     slots: @[u64],
     step: u64,
     limit: u64
@@ -441,7 +508,7 @@ machine verify_small_open_map_loop(
         true -> {},
         false -> {
             let key: u64 = (48u64 - step) * 13u64;
-            let hit: |av|::SmallMapLookup = |av|::small_open_map_get_slices(header, entries, slots, key);
+            let hit: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_open_map_get_slices(header, entries, slots, key);
             require_true(hit.found && hit.value == step + 100u64);
             verify_small_open_map_loop(header, entries, slots, step + 1u64, limit)
         }
@@ -452,34 +519,37 @@ public machine test_small_open_map_rehash_and_overwrite()
     satisfies AutoVectorizeTests::run
     crashes? Trap
 {
-    mutable header: |av|::SmallOpenMapHeader = |av|::small_open_map_header_empty();
-    mutable entries: [|av|::SmallMapEntry; 48];
+    mutable header: |auto_vectorize|::SmallOpenMapHeader = |auto_vectorize|::small_open_map_header_empty();
+    mutable entries: [|auto_vectorize|::SmallMapEntry; 48];
     mutable slots: [u64; 128];
     fill_small_open_map_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 30u64);
     require_true(header.use_slots && header.entry_count == 30u64);
     verify_small_open_map_loop(header, @entries[..], @slots[..], 0u64, 30u64);
-    require_true(!|av|::small_open_map_get_slices(header, @entries[..], @slots[..], 9999u64).found);
+    require_true(!|auto_vectorize|::small_open_map_get_slices(header, @entries[..], @slots[..], 9999u64).found);
 
     // Corrupt slot pointing past entry_count must fail closed.
     header.entry_count = 1u64;
     let stale_key: u64 = (48u64 - 20u64) * 13u64;
-    require_true(!|av|::small_open_map_get_slices(header, @entries[..], @slots[..], stale_key).found);
+    require_true(!|auto_vectorize|::small_open_map_get_slices(header, @entries[..], @slots[..], stale_key).found);
 }
 
 public machine test_wired_auto_vectorize_entrypoints()
     satisfies AutoVectorizeTests::run
     crashes? Trap
 {
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
-    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 7u8) == |av|::VEC_OP_NONE);
-    let b0: |dag|::BasePointerSource = |dag|::base_none();
-    let b1: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 5u32 };
-    require_true(|dag|::base_equal(b0, b0));
-    require_true(!|dag|::base_equal(b0, b1));
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_ADD, 1u8) == |auto_vectorize|::VEC_OP_ADD_U8X16);
+    require_true(|auto_vectorize|::classify_vector_binary_op(|auto_vectorize|::SCALAR_OP_ADD, 7u8) == |auto_vectorize|::VEC_OP_NONE);
+    let b0: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::base_none();
+    let b1: |body_dag_and_transform|::BasePointerSource = |body_dag_and_transform|::BasePointerSource {
+        kind: |body_dag_and_transform|::BASE_KIND_DIRECT,
+        root_vreg: 5u32
+    };
+    require_true(|body_dag_and_transform|::base_equal(b0, b0));
+    require_true(!|body_dag_and_transform|::base_equal(b0, b1));
 }
 
 machine init_long_chain_cfg_loop(
-    cfg: @mutable [|av|::CfgBlockSummary],
+    cfg: @mutable [|auto_vectorize|::CfgBlockSummary],
     index: u64
 )
     requires cfg.length == 17u64 && index <= 14u64
@@ -493,7 +563,11 @@ machine init_long_chain_cfg_loop(
                 true -> 1u64,
                 false -> block_id + 1u64
             };
-            cfg[block_id] = |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: next_block, succ1: 0u64 };
+            cfg[block_id] = |auto_vectorize|::CfgBlockSummary {
+                term_kind: |auto_vectorize|::TERM_JUMP,
+                succ0: next_block,
+                succ1: 0u64
+            };
             init_long_chain_cfg_loop(cfg, index + 1u64)
         }
     };
@@ -533,14 +607,14 @@ machine poison_u64_slice_loop(
 }
 
 machine fill_small_open_map_slices_loop(
-    header: @mutable |av|::SmallOpenMapHeader,
-    entries: @mutable [|av|::SmallMapEntry],
+    header: @mutable |auto_vectorize|::SmallOpenMapHeader,
+    entries: @mutable [|auto_vectorize|::SmallMapEntry],
     slots: @mutable [u64],
     step: u64,
     limit: u64,
-    val_offset: u64
+    value_offset: u64
 )
-    requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
+    requires step <= limit && limit <= 100u64 && value_offset <= 10000u64
     crashes? Trap
     terminates by limit - step
 {
@@ -548,22 +622,22 @@ machine fill_small_open_map_slices_loop(
         true -> {},
         false -> {
             let key: u64 = (100u64 - step) * 19u64 + 7u64;
-            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step));
-            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step + val_offset));
-            fill_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
+            require_true(|auto_vectorize|::small_open_map_insert_slices(header, entries, slots, key, step));
+            require_true(|auto_vectorize|::small_open_map_insert_slices(header, entries, slots, key, step + value_offset));
+            fill_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, value_offset)
         }
     };
 }
 
 machine verify_small_open_map_slices_loop(
-    header: |av|::SmallOpenMapHeader,
-    entries: @[|av|::SmallMapEntry],
+    header: |auto_vectorize|::SmallOpenMapHeader,
+    entries: @[|auto_vectorize|::SmallMapEntry],
     slots: @[u64],
     step: u64,
     limit: u64,
-    val_offset: u64
+    value_offset: u64
 )
-    requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
+    requires step <= limit && limit <= 100u64 && value_offset <= 10000u64
     crashes? Trap
     terminates by limit - step
 {
@@ -571,9 +645,9 @@ machine verify_small_open_map_slices_loop(
         true -> {},
         false -> {
             let key: u64 = (100u64 - step) * 19u64 + 7u64;
-            let hit: |av|::SmallMapLookup = |av|::small_open_map_get_slices(header, entries, slots, key);
-            require_true(hit.found && hit.value == step + val_offset);
-            verify_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
+            let hit: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_open_map_get_slices(header, entries, slots, key);
+            require_true(hit.found && hit.value == step + value_offset);
+            verify_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, value_offset)
         }
     };
 }
@@ -584,73 +658,99 @@ public machine test_auto_vectorize_slices_beyond_legacy_caps()
 {
     // 1. 14-block linear loop body chain (> MAX_CHAIN_BLOCKS = 8).
     // B0 (entry -> B1), B1 (header: lt -> B2, exit -> B16), B2..B15 (14 body blocks -> B1), B16 (exit).
-    mutable cfg: [|av|::CfgBlockSummary; 17];
-    cfg[0u64] = |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 };
-    cfg[1u64] = |av|::CfgBlockSummary {
-        term_kind: |av|::TERM_BRANCH_U64_LT,
+    mutable cfg: [|auto_vectorize|::CfgBlockSummary; 17];
+    cfg[0u64] = |auto_vectorize|::CfgBlockSummary {
+        term_kind: |auto_vectorize|::TERM_JUMP,
+        succ0: 1u64,
+        succ1: 0u64
+    };
+    cfg[1u64] = |auto_vectorize|::CfgBlockSummary {
+        term_kind: |auto_vectorize|::TERM_BRANCH_U64_LT,
         succ0: 2u64,
         succ1: 16u64
     };
     init_long_chain_cfg_loop(@mutable cfg[..], 0u64);
-    cfg[16u64] = |av|::CfgBlockSummary { term_kind: |av|::TERM_OTHER, succ0: 0u64, succ1: 0u64 };
+    cfg[16u64] = |auto_vectorize|::CfgBlockSummary {
+        term_kind: |auto_vectorize|::TERM_OTHER,
+        succ0: 0u64,
+        succ1: 0u64
+    };
 
-    mutable preds: [|av|::BlockPredEntry; 17];
-    |av|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
+    mutable preds: [|auto_vectorize|::BlockPredEntry; 17];
+    |auto_vectorize|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
 
     mutable wide_chain: [u64; 16];
-    let wide_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
-    require_true(wide_res.ok && wide_res.block_count == 14u64);
+    let wide_result: |auto_vectorize|::LoopChainResult = |auto_vectorize|::trace_linear_loop_chain_slice(
+        @cfg[..],
+        @preds[..],
+        1u64,
+        2u64,
+        @mutable wide_chain[..]
+    );
+    require_true(wide_result.ok && wide_result.block_count == 14u64);
     verify_long_chain_loop(@wide_chain[..], 0u64);
 
     // Negative twins: undersized 13-slot slice and empty slice fail closed.
-    let short_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..13u64]);
-    require_true(!short_res.ok && short_res.block_count == 0u64);
-    let empty_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..0u64]);
-    require_true(!empty_res.ok && empty_res.block_count == 0u64);
+    let short_result: |auto_vectorize|::LoopChainResult = |auto_vectorize|::trace_linear_loop_chain_slice(
+        @cfg[..],
+        @preds[..],
+        1u64,
+        2u64,
+        @mutable wide_chain[0u64..13u64]
+    );
+    require_true(!short_result.ok && short_result.block_count == 0u64);
+    let empty_result: |auto_vectorize|::LoopChainResult = |auto_vectorize|::trace_linear_loop_chain_slice(
+        @cfg[..],
+        @preds[..],
+        1u64,
+        2u64,
+        @mutable wide_chain[0u64..0u64]
+    );
+    require_true(!empty_result.ok && empty_result.block_count == 0u64);
 
     // 2. SmallOpenMapHeader with 80 entries (> SMALL_OPEN_MAP_MAX_ENTRIES = 64) and
     // prime 131-slot table (> SMALL_OPEN_MAP_SLOT_COUNT = 128) on dirty caller scratch.
-    mutable header: |av|::SmallOpenMapHeader = |av|::small_open_map_header_empty();
-    mutable entries: [|av|::SmallMapEntry; 80];
+    mutable header: |auto_vectorize|::SmallOpenMapHeader = |auto_vectorize|::small_open_map_header_empty();
+    mutable entries: [|auto_vectorize|::SmallMapEntry; 80];
     mutable slots: [u64; 131];
     poison_u64_slice_loop(@mutable slots[..], 0u64);
 
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 80u64, 500u64);
     require_true(header.use_slots && header.entry_count == 80u64);
     verify_small_open_map_slices_loop(header, @entries[..], @slots[..], 0u64, 80u64, 500u64);
-    require_true(!|av|::small_open_map_get_slices(header, @entries[..], @slots[..], 999999u64).found);
+    require_true(!|auto_vectorize|::small_open_map_get_slices(header, @entries[..], @slots[..], 999999u64).found);
 
     // Capacity full: new key fails closed, overwriting existing key still succeeds.
-    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], 888888u64, 1u64));
+    require_true(!|auto_vectorize|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], 888888u64, 1u64));
     let first_key: u64 = 100u64 * 19u64 + 7u64;
-    require_true(|av|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], first_key, 4242u64));
-    let updated: |av|::SmallMapLookup = |av|::small_open_map_get_slices(header, @entries[..], @slots[..], first_key);
+    require_true(|auto_vectorize|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], first_key, 4242u64));
+    let updated: |auto_vectorize|::SmallMapLookup = |auto_vectorize|::small_open_map_get_slices(header, @entries[..], @slots[..], first_key);
     require_true(updated.found && updated.value == 4242u64 && header.entry_count == 80u64);
 
     // 3. O(1) header reset + dirty-scratch reuse into a 100%-loaded prime 23-slot table.
-    |av|::small_open_map_header_reset(@mutable header);
+    |auto_vectorize|::small_open_map_header_reset(@mutable header);
     require_true(!header.use_slots && header.entry_count == 0u64);
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..23u64], @mutable slots[0u64..23u64], 0u64, 23u64, 900u64);
     require_true(header.use_slots && header.entry_count == 23u64);
     verify_small_open_map_slices_loop(header, @entries[0u64..23u64], @slots[0u64..23u64], 0u64, 23u64, 900u64);
     // Prime 23-slot table at 100% load: absent lookup terminates cleanly, new insert fails closed.
-    require_true(!|av|::small_open_map_get_slices(header, @entries[0u64..23u64], @slots[0u64..23u64], 123456u64).found);
-    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..30u64], @mutable slots[0u64..23u64], 123456u64, 1u64));
+    require_true(!|auto_vectorize|::small_open_map_get_slices(header, @entries[0u64..23u64], @slots[0u64..23u64], 123456u64).found);
+    require_true(!|auto_vectorize|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..30u64], @mutable slots[0u64..23u64], 123456u64, 1u64));
 
     // 4. Negative twins: promotion with undersized slot slice (< 17) fails closed atomically;
     // corrupted header.entry_count > entries.length and empty slot slice with use_slots fail closed.
-    |av|::small_open_map_header_reset(@mutable header);
+    |auto_vectorize|::small_open_map_header_reset(@mutable header);
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 0u64, 16u64, 10u64);
     require_true(!header.use_slots && header.entry_count == 16u64);
-    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 77777u64, 1u64));
+    require_true(!|auto_vectorize|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 77777u64, 1u64));
     require_true(!header.use_slots && header.entry_count == 16u64);
 
-    let corrupt_header: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 99u64, use_slots: true };
-    require_true(!|av|::small_open_map_get_slices(corrupt_header, @entries[..], @slots[..], first_key).found);
-    mutable corrupt_mut: |av|::SmallOpenMapHeader = corrupt_header;
-    require_true(!|av|::small_open_map_insert_slices(@mutable corrupt_mut, @mutable entries[..], @mutable slots[..], first_key, 1u64));
+    let corrupt_header: |auto_vectorize|::SmallOpenMapHeader = |auto_vectorize|::SmallOpenMapHeader { entry_count: 99u64, use_slots: true };
+    require_true(!|auto_vectorize|::small_open_map_get_slices(corrupt_header, @entries[..], @slots[..], first_key).found);
+    mutable corrupt_mut: |auto_vectorize|::SmallOpenMapHeader = corrupt_header;
+    require_true(!|auto_vectorize|::small_open_map_insert_slices(@mutable corrupt_mut, @mutable entries[..], @mutable slots[..], first_key, 1u64));
 
-    mutable empty_slots_hdr: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 1u64, use_slots: true };
-    require_true(!|av|::small_open_map_get_slices(empty_slots_hdr, @entries[..], @slots[0u64..0u64], first_key).found);
-    require_true(!|av|::small_open_map_insert_slices(@mutable empty_slots_hdr, @mutable entries[..], @mutable slots[0u64..0u64], first_key, 1u64));
+    mutable empty_slots_header: |auto_vectorize|::SmallOpenMapHeader = |auto_vectorize|::SmallOpenMapHeader { entry_count: 1u64, use_slots: true };
+    require_true(!|auto_vectorize|::small_open_map_get_slices(empty_slots_header, @entries[..], @slots[0u64..0u64], first_key).found);
+    require_true(!|auto_vectorize|::small_open_map_insert_slices(@mutable empty_slots_header, @mutable entries[..], @mutable slots[0u64..0u64], first_key, 1u64));
 }

@@ -3,14 +3,15 @@
 // page-backed storage so large derivations and request envelopes run cleanly
 // without stack overflow.
 
-use {system}/virtual_memory/pages.omg as pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine storage_slice<'view>(
     storage: @'view |pages|::PageBuffer<u8>
 ) -> @'view [u8]
     reaches none
-    ensures result.length == storage.count {
+    ensures result.length == storage.count
+{
     |pages|::as_slice::<u8>(storage)
 }
 
@@ -18,7 +19,8 @@ public machine storage_slice_mut<'view>(
     storage: @'view mutable |pages|::PageBuffer<u8>
 ) -> @'view mutable [u8]
     reaches none
-    ensures result.length == storage.count {
+    ensures result.length == storage.count
+{
     |pages|::as_mut_slice::<u8>(storage)
 }
 
@@ -35,10 +37,11 @@ public data ByteArenaOutcome {
 public machine allocate_byte_arena(
     requested_bytes: u64
 ) -> ByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let aligned: u64 = |vm|::page_round_up_4k(requested_bytes);
+    crashes? Abort
+{
+    let aligned: u64 = |virtual_memory|::page_round_up_4k(requested_bytes);
     let outcome: ByteArenaOutcome = match aligned > 0 && aligned >= requested_bytes {
         false -> ByteArenaOutcome::Failed,
         true -> {
@@ -57,9 +60,10 @@ public machine allocate_byte_arena(
 public machine release_byte_arena(
     arena: ByteArena
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let ByteArena { storage as live_storage, capacity as _ } = move arena;
     |pages|::release_plain::<u8>(move live_storage);
 }
@@ -77,10 +81,11 @@ public data SecondaryByteArenaOutcome {
 public machine allocate_secondary_byte_arena(
     requested_bytes: u64
 ) -> SecondaryByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let aligned: u64 = |vm|::page_round_up_4k(requested_bytes);
+    crashes? Abort
+{
+    let aligned: u64 = |virtual_memory|::page_round_up_4k(requested_bytes);
     let outcome: SecondaryByteArenaOutcome = match aligned > 0 && aligned >= requested_bytes {
         false -> SecondaryByteArenaOutcome::Failed,
         true -> {
@@ -101,9 +106,10 @@ public machine allocate_secondary_byte_arena(
 public machine release_secondary_byte_arena(
     arena: SecondaryByteArena
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let SecondaryByteArena { storage as live_storage, capacity as _ } = move arena;
     |pages|::release_plain::<u8>(move live_storage);
 }
@@ -121,10 +127,11 @@ public data TertiaryByteArenaOutcome {
 public machine allocate_tertiary_byte_arena(
     requested_bytes: u64
 ) -> TertiaryByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let aligned: u64 = |vm|::page_round_up_4k(requested_bytes);
+    crashes? Abort
+{
+    let aligned: u64 = |virtual_memory|::page_round_up_4k(requested_bytes);
     let outcome: TertiaryByteArenaOutcome = match aligned > 0 && aligned >= requested_bytes {
         false -> TertiaryByteArenaOutcome::Failed,
         true -> {
@@ -145,9 +152,10 @@ public machine allocate_tertiary_byte_arena(
 public machine release_tertiary_byte_arena(
     arena: TertiaryByteArena
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let TertiaryByteArena { storage as live_storage, capacity as _ } = move arena;
     |pages|::release_plain::<u8>(move live_storage);
 }
@@ -165,9 +173,10 @@ public data DynamicBufferOutcome {
 public machine release_dynamic_buffer(
     buffer: DynamicBuffer
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let DynamicBuffer { arena, length as _ } = move buffer;
     release_byte_arena(move arena);
 }
@@ -177,9 +186,10 @@ public machine grow_byte_arena(
     used_bytes: u64,
     required_bytes: u64
 ) -> ByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ByteArenaOutcome = match used_bytes > old_arena.capacity {
         true -> {
             release_byte_arena(move old_arena);
@@ -224,32 +234,39 @@ public machine grow_byte_arena(
         offset: u64
     ) -> bool8
         requires offset <= total_bytes
-        terminates by total_bytes - offset {
+        terminates by total_bytes - offset
+    {
         transition offset == total_bytes {
             true -> true,
             false -> copy_arena_chunks_advance(source_arena, destination_arena, total_bytes, offset)
         }
 
-        machine copy_arena_chunks_advance(source_arena: @ByteArena, destination_arena: @mutable ByteArena, total_bytes: u64, offset: u64) -> bool8
-        requires offset <= total_bytes
-        terminates by total_bytes - offset
-            requires offset != total_bytes {
-                let remaining: u64 = total_bytes - offset;
-                let chunk_len: u64 = match remaining > 4096u64 {
-                    true -> 4096u64,
-                    false -> remaining
-                };
-                mutable chunk: [u8; 4096];
-                let read_ok: bool8 = read_chunk_from_arena(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool8 = match read_ok {
-                    true -> write_chunk_to_arena(destination_arena, offset, @chunk[0..chunk_len]),
-                    false -> false
-                };
-                transition write_ok {
-                    false -> false,
-                    true -> copy_arena_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
-                }
+        machine copy_arena_chunks_advance(
+            source_arena: @ByteArena,
+            destination_arena: @mutable ByteArena,
+            total_bytes: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total_bytes
+            terminates by total_bytes - offset
+            requires offset != total_bytes
+        {
+            let remaining: u64 = total_bytes - offset;
+            let chunk_len: u64 = match remaining > 4096u64 {
+                true -> 4096u64,
+                false -> remaining
+            };
+            mutable chunk: [u8; 4096];
+            let read_ok: bool8 = read_chunk_from_arena(source_arena, offset, chunk_len, @mutable chunk[..]);
+            let write_ok: bool8 = match read_ok {
+                true -> write_chunk_to_arena(destination_arena, offset, @chunk[0..chunk_len]),
+                false -> false
+            };
+            transition write_ok {
+                false -> false,
+                true -> copy_arena_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
             }
+        }
     }
 
     machine read_chunk_from_arena(
@@ -258,7 +275,8 @@ public machine grow_byte_arena(
         chunk_len: u64,
         out_chunk: @mutable [u8]
     ) -> bool8
-        requires chunk_len <= out_chunk.length {
+        requires chunk_len <= out_chunk.length
+    {
         let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         let outcome: bool8 = match offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
@@ -293,19 +311,26 @@ public machine grow_byte_arena(
         index: u64
     )
         requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> copy_into_offset_advance(source, destination, offset, index),
             false -> {}
         }
 
-        machine copy_into_offset_advance(source: @[u8], destination: @mutable [u8], offset: u64, index: u64)
-        requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index
-            requires index < source.length {
-                destination[offset + index] = source[index];
-                copy_into_offset(source, destination, offset, index + 1)
-            }
+        machine copy_into_offset_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            offset: u64,
+            index: u64
+        )
+            requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
+            terminates by source.length - index
+            requires index < source.length
+        {
+            destination[offset + index] = source[index];
+            copy_into_offset(source, destination, offset, index + 1)
+        }
     }
 
     machine copy_slice_bytes(
@@ -315,19 +340,26 @@ public machine grow_byte_arena(
         index: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> copy_slice_bytes_advance(source, destination, count, index),
             false -> {}
         }
 
-        machine copy_slice_bytes_advance(source: @[u8], destination: @mutable [u8], count: u64, index: u64)
-        requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index
-            requires index < count {
-                destination[index] = source[index];
-                copy_slice_bytes(source, destination, count, index + 1)
-            }
+        machine copy_slice_bytes_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            count: u64,
+            index: u64
+        )
+            requires count <= source.length && count <= destination.length && index <= count
+            terminates by count - index
+            requires index < count
+        {
+            destination[index] = source[index];
+            copy_slice_bytes(source, destination, count, index + 1)
+        }
     }
 }
 
@@ -336,9 +368,10 @@ public machine grow_secondary_byte_arena(
     used_bytes: u64,
     required_bytes: u64
 ) -> SecondaryByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SecondaryByteArenaOutcome = match used_bytes > old_arena.capacity {
         true -> {
             release_secondary_byte_arena(move old_arena);
@@ -383,32 +416,39 @@ public machine grow_secondary_byte_arena(
         offset: u64
     ) -> bool8
         requires offset <= total_bytes
-        terminates by total_bytes - offset {
+        terminates by total_bytes - offset
+    {
         transition offset == total_bytes {
             true -> true,
             false -> copy_secondary_chunks_advance(source_arena, destination_arena, total_bytes, offset)
         }
 
-        machine copy_secondary_chunks_advance(source_arena: @SecondaryByteArena, destination_arena: @mutable SecondaryByteArena, total_bytes: u64, offset: u64) -> bool8
-        requires offset <= total_bytes
-        terminates by total_bytes - offset
-            requires offset != total_bytes {
-                let remaining: u64 = total_bytes - offset;
-                let chunk_len: u64 = match remaining > 4096u64 {
-                    true -> 4096u64,
-                    false -> remaining
-                };
-                mutable chunk: [u8; 4096];
-                let read_ok: bool8 = read_chunk_from_secondary(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool8 = match read_ok {
-                    true -> write_chunk_to_secondary(destination_arena, offset, @chunk[0..chunk_len]),
-                    false -> false
-                };
-                transition write_ok {
-                    false -> false,
-                    true -> copy_secondary_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
-                }
+        machine copy_secondary_chunks_advance(
+            source_arena: @SecondaryByteArena,
+            destination_arena: @mutable SecondaryByteArena,
+            total_bytes: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total_bytes
+            terminates by total_bytes - offset
+            requires offset != total_bytes
+        {
+            let remaining: u64 = total_bytes - offset;
+            let chunk_len: u64 = match remaining > 4096u64 {
+                true -> 4096u64,
+                false -> remaining
+            };
+            mutable chunk: [u8; 4096];
+            let read_ok: bool8 = read_chunk_from_secondary(source_arena, offset, chunk_len, @mutable chunk[..]);
+            let write_ok: bool8 = match read_ok {
+                true -> write_chunk_to_secondary(destination_arena, offset, @chunk[0..chunk_len]),
+                false -> false
+            };
+            transition write_ok {
+                false -> false,
+                true -> copy_secondary_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
             }
+        }
     }
 
     machine read_chunk_from_secondary(
@@ -417,7 +457,8 @@ public machine grow_secondary_byte_arena(
         chunk_len: u64,
         out_chunk: @mutable [u8]
     ) -> bool8
-        requires chunk_len <= out_chunk.length {
+        requires chunk_len <= out_chunk.length
+    {
         let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         let outcome: bool8 = match offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
@@ -452,19 +493,26 @@ public machine grow_secondary_byte_arena(
         index: u64
     )
         requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> copy_secondary_into_offset_advance(source, destination, offset, index),
             false -> {}
         }
 
-        machine copy_secondary_into_offset_advance(source: @[u8], destination: @mutable [u8], offset: u64, index: u64)
-        requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index
-            requires index < source.length {
-                destination[offset + index] = source[index];
-                copy_secondary_into_offset(source, destination, offset, index + 1)
-            }
+        machine copy_secondary_into_offset_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            offset: u64,
+            index: u64
+        )
+            requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
+            terminates by source.length - index
+            requires index < source.length
+        {
+            destination[offset + index] = source[index];
+            copy_secondary_into_offset(source, destination, offset, index + 1)
+        }
     }
 
     machine copy_secondary_bytes(
@@ -474,19 +522,26 @@ public machine grow_secondary_byte_arena(
         index: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> copy_secondary_bytes_advance(source, destination, count, index),
             false -> {}
         }
 
-        machine copy_secondary_bytes_advance(source: @[u8], destination: @mutable [u8], count: u64, index: u64)
-        requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index
-            requires index < count {
-                destination[index] = source[index];
-                copy_secondary_bytes(source, destination, count, index + 1)
-            }
+        machine copy_secondary_bytes_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            count: u64,
+            index: u64
+        )
+            requires count <= source.length && count <= destination.length && index <= count
+            terminates by count - index
+            requires index < count
+        {
+            destination[index] = source[index];
+            copy_secondary_bytes(source, destination, count, index + 1)
+        }
     }
 }
 
@@ -495,9 +550,10 @@ public machine grow_tertiary_byte_arena(
     used_bytes: u64,
     required_bytes: u64
 ) -> TertiaryByteArenaOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TertiaryByteArenaOutcome = match used_bytes > old_arena.capacity {
         true -> {
             release_tertiary_byte_arena(move old_arena);
@@ -542,32 +598,39 @@ public machine grow_tertiary_byte_arena(
         offset: u64
     ) -> bool8
         requires offset <= total_bytes
-        terminates by total_bytes - offset {
+        terminates by total_bytes - offset
+    {
         transition offset == total_bytes {
             true -> true,
             false -> copy_tertiary_chunks_advance(source_arena, destination_arena, total_bytes, offset)
         }
 
-        machine copy_tertiary_chunks_advance(source_arena: @TertiaryByteArena, destination_arena: @mutable TertiaryByteArena, total_bytes: u64, offset: u64) -> bool8
-        requires offset <= total_bytes
-        terminates by total_bytes - offset
-            requires offset != total_bytes {
-                let remaining: u64 = total_bytes - offset;
-                let chunk_len: u64 = match remaining > 4096u64 {
-                    true -> 4096u64,
-                    false -> remaining
-                };
-                mutable chunk: [u8; 4096];
-                let read_ok: bool8 = read_chunk_from_tertiary(source_arena, offset, chunk_len, @mutable chunk[..]);
-                let write_ok: bool8 = match read_ok {
-                    true -> write_chunk_to_tertiary(destination_arena, offset, @chunk[0..chunk_len]),
-                    false -> false
-                };
-                transition write_ok {
-                    false -> false,
-                    true -> copy_tertiary_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
-                }
+        machine copy_tertiary_chunks_advance(
+            source_arena: @TertiaryByteArena,
+            destination_arena: @mutable TertiaryByteArena,
+            total_bytes: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total_bytes
+            terminates by total_bytes - offset
+            requires offset != total_bytes
+        {
+            let remaining: u64 = total_bytes - offset;
+            let chunk_len: u64 = match remaining > 4096u64 {
+                true -> 4096u64,
+                false -> remaining
+            };
+            mutable chunk: [u8; 4096];
+            let read_ok: bool8 = read_chunk_from_tertiary(source_arena, offset, chunk_len, @mutable chunk[..]);
+            let write_ok: bool8 = match read_ok {
+                true -> write_chunk_to_tertiary(destination_arena, offset, @chunk[0..chunk_len]),
+                false -> false
+            };
+            transition write_ok {
+                false -> false,
+                true -> copy_tertiary_chunks(source_arena, destination_arena, total_bytes, offset + chunk_len)
             }
+        }
     }
 
     machine read_chunk_from_tertiary(
@@ -576,7 +639,8 @@ public machine grow_tertiary_byte_arena(
         chunk_len: u64,
         out_chunk: @mutable [u8]
     ) -> bool8
-        requires chunk_len <= out_chunk.length {
+        requires chunk_len <= out_chunk.length
+    {
         let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_arena.storage);
         let outcome: bool8 = match offset <= source_slice.length && chunk_len <= source_slice.length - offset {
             false -> false,
@@ -611,19 +675,26 @@ public machine grow_tertiary_byte_arena(
         index: u64
     )
         requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> copy_tertiary_into_offset_advance(source, destination, offset, index),
             false -> {}
         }
 
-        machine copy_tertiary_into_offset_advance(source: @[u8], destination: @mutable [u8], offset: u64, index: u64)
-        requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
-        terminates by source.length - index
-            requires index < source.length {
-                destination[offset + index] = source[index];
-                copy_tertiary_into_offset(source, destination, offset, index + 1)
-            }
+        machine copy_tertiary_into_offset_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            offset: u64,
+            index: u64
+        )
+            requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
+            terminates by source.length - index
+            requires index < source.length
+        {
+            destination[offset + index] = source[index];
+            copy_tertiary_into_offset(source, destination, offset, index + 1)
+        }
     }
 
     machine copy_tertiary_bytes(
@@ -633,34 +704,42 @@ public machine grow_tertiary_byte_arena(
         index: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> copy_tertiary_bytes_advance(source, destination, count, index),
             false -> {}
         }
 
-        machine copy_tertiary_bytes_advance(source: @[u8], destination: @mutable [u8], count: u64, index: u64)
-        requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index
-            requires index < count {
-                destination[index] = source[index];
-                copy_tertiary_bytes(source, destination, count, index + 1)
-            }
+        machine copy_tertiary_bytes_advance(
+            source: @[u8],
+            destination: @mutable [u8],
+            count: u64,
+            index: u64
+        )
+            requires count <= source.length && count <= destination.length && index <= count
+            terminates by count - index
+            requires index < count
+        {
+            destination[index] = source[index];
+            copy_tertiary_bytes(source, destination, count, index + 1)
+        }
     }
 }
 
 public trait ArenaTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort;
 }
 
 public machine test_byte_arena_roundtrip()
     satisfies ArenaTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match allocate_byte_arena(8192) {
         ByteArenaOutcome::Failed -> {
             crash Trap;

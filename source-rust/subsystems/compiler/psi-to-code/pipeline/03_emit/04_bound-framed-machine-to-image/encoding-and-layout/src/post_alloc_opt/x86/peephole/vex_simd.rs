@@ -125,9 +125,9 @@ pub(in crate::post_alloc_opt) fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Opti
 pub(super) fn is_vec_dead_from(
     region: &[FunctionFragmentInstructionSpan],
     start: usize,
-    vec_reg: u8,
+    vec_register: u8,
 ) -> bool {
-    let bit = 1u32 << vec_reg;
+    let bit = 1u32 << vec_register;
     for row in &region[start..] {
         if row.bytes.is_empty() {
             continue;
@@ -157,18 +157,18 @@ pub(super) fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u32, u32)> {
     let vex = VexPrefix::parse(bytes)?;
     let modrm = *bytes.get(vex.modrm_idx)?;
     let is_reg = (modrm >> 6) == 3;
-    let reg = ((modrm >> 3) & 7) | (vex.r << 3);
+    let register = ((modrm >> 3) & 7) | (vex.r << 3);
     let rm_reg = if is_reg { vex.rm_register(modrm) } else { 0 };
     // `vpshufd`/`vpshuflw`/`vpshufhw` (`map 1`, `0x70`, imm8): reads `rm`, writes `reg`.
     if vex.map == 1 && vex.opcode == 0x70 && vex.vvvv == 0 {
         if is_reg {
             if vex.modrm_idx + 2 == bytes.len() {
-                return Some((1u32 << rm_reg, 1u32 << reg));
+                return Some((1u32 << rm_reg, 1u32 << register));
             }
         } else if let Some((_, _, end)) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)
             && end + 1 == bytes.len()
         {
-            return Some((0, 1u32 << reg));
+            return Some((0, 1u32 << register));
         }
         return None;
     }
@@ -195,63 +195,63 @@ pub(super) fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u32, u32)> {
     }
     match (vex.map, vex.opcode) {
         _ if vex.packed_fma() => {
-            let reads = (1u32 << reg) | (1u32 << vex.vvvv);
+            let reads = (1u32 << register) | (1u32 << vex.vvvv);
             Some((
                 if is_reg {
                     reads | (1u32 << rm_reg)
                 } else {
                     reads
                 },
-                1u32 << reg,
+                1u32 << register,
             ))
         }
         // Pure stores to memory: read `reg`, write nothing.
-        (1, 0x11 | 0x13 | 0x17 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u32 << reg, 0)),
-        (1, 0xe7) if !is_reg && vex.pp == 1 => Some((1u32 << reg, 0)),
+        (1, 0x11 | 0x13 | 0x17 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u32 << register, 0)),
+        (1, 0xe7) if !is_reg && vex.pp == 1 => Some((1u32 << register, 0)),
         // `vmovd`/`vmovq` store (`map 1, pp=1, 0x7e`) or `vextracti128`/`vextractf128` (`map 3, 0x19|0x39`):
-        (1, 0x7e) if vex.pp == 1 => Some((1u32 << reg, 0)),
+        (1, 0x7e) if vex.pp == 1 => Some((1u32 << register, 0)),
         (3, 0x19 | 0x39) => {
             if is_reg {
-                Some((1u32 << reg, 1u32 << rm_reg))
+                Some((1u32 << register, 1u32 << rm_reg))
             } else {
-                Some((1u32 << reg, 0))
+                Some((1u32 << register, 0))
             }
         }
         // `vmovd`/`vmovq` load (`map 1, pp=1, 0x6e`, `map 1, pp=2, 0x7e`): writes `reg`, reads no vec (or `rm_reg` if reg-reg `vmovq`).
-        (1, 0x6e) if vex.pp == 1 && vex.vvvv == 0 => Some((0, 1u32 << reg)),
+        (1, 0x6e) if vex.pp == 1 && vex.vvvv == 0 => Some((0, 1u32 << register)),
         (1, 0x7e) if vex.pp == 2 && vex.vvvv == 0 => {
-            Some((if is_reg { 1u32 << rm_reg } else { 0 }, 1u32 << reg))
+            Some((if is_reg { 1u32 << rm_reg } else { 0 }, 1u32 << register))
         }
         // Pure loads from memory (full XMM/YMM overwrite, zero-extending upper lane if 128-bit):
-        (1, 0x10 | 0x28 | 0x6f) if !is_reg && vex.vvvv == 0 => Some((0, 1u32 << reg)),
+        (1, 0x10 | 0x28 | 0x6f) if !is_reg && vex.vvvv == 0 => Some((0, 1u32 << register)),
         // Reg-reg scalar merge moves (`vmovss`/`vmovsd`, `pp = 2 | 3`): read both `vvvv` and source.
         (1, 0x10) if is_reg && matches!(vex.pp, 2 | 3) => {
-            Some(((1u32 << vex.vvvv) | (1u32 << rm_reg), 1u32 << reg))
+            Some(((1u32 << vex.vvvv) | (1u32 << rm_reg), 1u32 << register))
         }
         (1, 0x11) if is_reg && matches!(vex.pp, 2 | 3) => {
-            Some(((1u32 << vex.vvvv) | (1u32 << reg), 1u32 << rm_reg))
+            Some(((1u32 << vex.vvvv) | (1u32 << register), 1u32 << rm_reg))
         }
         // Reg-reg full vector moves (`vmovups`/`vmovupd`/`vmovaps`/`vmovapd`/`vmovdqa`/`vmovdqu`):
         (1, 0x10 | 0x28) if is_reg && matches!(vex.pp, 0 | 1) && vex.vvvv == 0 => {
-            Some((1u32 << rm_reg, 1u32 << reg))
+            Some((1u32 << rm_reg, 1u32 << register))
         }
         (1, 0x6f) if is_reg && matches!(vex.pp, 1 | 2) && vex.vvvv == 0 => {
-            Some((1u32 << rm_reg, 1u32 << reg))
+            Some((1u32 << rm_reg, 1u32 << register))
         }
         (1, 0x11 | 0x29) if is_reg && matches!(vex.pp, 0 | 1) && vex.vvvv == 0 => {
-            Some((1u32 << reg, 1u32 << rm_reg))
+            Some((1u32 << register, 1u32 << rm_reg))
         }
         (1, 0x7f) if is_reg && matches!(vex.pp, 1 | 2) && vex.vvvv == 0 => {
-            Some((1u32 << reg, 1u32 << rm_reg))
+            Some((1u32 << register, 1u32 << rm_reg))
         }
         // `vpxor reg, reg, reg` zero-idiom: reads nothing, writes `reg`.
-        (1, 0xef) if is_reg && vex.pp == 1 && vex.vvvv == rm_reg => Some((0, 1u32 << reg)),
+        (1, 0xef) if is_reg && vex.pp == 1 && vex.vvvv == rm_reg => Some((0, 1u32 << register)),
         // 2-operand unary VEX ops (`vpabsb/w/d`, `vpmovsxbw/wd/dq`, `vpmovzxbw/wd/dq`, `vpbroadcastb/w/d/q`, `vpermq`):
         (2, 0x1c..=0x1e | 0x20..=0x25 | 0x30..=0x35 | 0x58 | 0x59 | 0x78 | 0x79)
         | (3, 0x00 | 0x01)
             if vex.vvvv == 0 =>
         {
-            Some((if is_reg { 1u32 << rm_reg } else { 0 }, 1u32 << reg))
+            Some((if is_reg { 1u32 << rm_reg } else { 0 }, 1u32 << register))
         }
         // 3-operand VEX ALU / pack / unpack / blend / align / permute / insert128:
         // reads `vvvv` and `rm_reg` (if reg), writes `reg`.
@@ -275,7 +275,7 @@ pub(super) fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u32, u32)> {
             if is_reg {
                 reads |= 1u32 << rm_reg;
             }
-            Some((reads, 1u32 << reg))
+            Some((reads, 1u32 << register))
         }
         _ => None,
     }

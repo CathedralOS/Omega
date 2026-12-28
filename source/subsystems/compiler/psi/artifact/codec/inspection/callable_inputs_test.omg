@@ -70,21 +70,21 @@ public machine forwarded_input()
     machines[2].body.operation_count = 1;
     machines[2].first_parameter = 2;
     machines[2].body.parameter_count = 1;
-    let ty: |scalar|::ScalarType = |scalar|::callable_type(4);
-    params[1] = |scalar|::ScalarValue { id: 29, scalar_type: ty };
-    params[2] = |scalar|::ScalarValue { id: 37, scalar_type: ty };
+    let scalar_type_2: |scalar|::ScalarType = |scalar|::callable_type(4);
+    params[1] = |scalar|::ScalarValue { id: 29, scalar_type: scalar_type_2 };
+    params[2] = |scalar|::ScalarValue { id: 37, scalar_type: scalar_type_2 };
     descriptors[0] = |callables|::MachineDescriptorRow { descriptor_id: 1, contract_id: 4, machine_id: 23, .. };
     descriptors[1] = |callables|::MachineDescriptorRow { descriptor_id: 2, contract_id: 4, machine_id: 31, .. };
     ops[0] = |scalar|::ScalarOperation {
         kind: |scalar|::SELECT_MACHINE,
         callee: 1,
-        result: |scalar|::ScalarValue { id: 13, scalar_type: ty },
+        result: |scalar|::ScalarValue { id: 13, scalar_type: scalar_type_2 },
         ..
     };
     ops[1] = |scalar|::ScalarOperation {
         kind: |scalar|::SELECT_MACHINE,
         callee: 2,
-        result: |scalar|::ScalarValue { id: 14, scalar_type: ty },
+        result: |scalar|::ScalarValue { id: 14, scalar_type: scalar_type_2 },
         ..
     };
     ops[2] = |scalar|::ScalarOperation { kind: |scalar|::UNIT_CALL, callee: 11, argument_count: 2, .. };

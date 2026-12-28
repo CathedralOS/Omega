@@ -2571,13 +2571,13 @@ machine Main::check_conformance_target(@mutable self, source: @[u8]) {
 machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
-    let op: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
-    assert op.parameter_count == 1;
-    assert op.callback_count == 2;
+    let callback_signature: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
+    assert callback_signature.parameter_count == 1;
+    assert callback_signature.callback_count == 2;
     assert self.parser.native_callback_count == 2;
-    self.check_span(source, self.parser.machine_parameters[op.first_parameter].name, "value");
-    let head: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback];
-    let tail: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback + 1];
+    self.check_span(source, self.parser.machine_parameters[callback_signature.first_parameter].name, "value");
+    let head: OmegaNativeCallbackSyntax = self.parser.native_callbacks[callback_signature.first_callback];
+    let tail: OmegaNativeCallbackSyntax = self.parser.native_callbacks[callback_signature.first_callback + 1];
     self.check_span(source, self.parser.members[head.name_member], "head");
     self.check_span(source, self.parser.members[tail.name_member], "tail");
     self.check_span(source, head.binder, "Chosen");

@@ -29,7 +29,7 @@ pub(crate) fn validate(
         else {
             return malformed("proof scope callable association is absent");
         };
-        let scope_decl = scope.declaration(*declaration);
+        let scope_declaration = scope.declaration(*declaration);
         let emitted = match callable {
             TargetMachineCallable::Machine(body) => module
                 .machine(*body)
@@ -47,13 +47,13 @@ pub(crate) fn validate(
                 if boundary.declaration.is_none()
                     && boundary.kind == terminal_psi::BoundaryRequirementKind::Operator
                 {
-                    validate_operator_association(module, boundary, scope_decl)?;
+                    validate_operator_association(module, boundary, scope_declaration)?;
                 }
                 boundary.declaration.as_ref().map(|row| &row.source)
             }
         };
         if let Some(emitted) = emitted
-            && !matches!(scope_decl, Some(terminal_psi::ProofScopeDeclaration::Callable(retained)) if retained == emitted)
+            && !matches!(scope_declaration, Some(terminal_psi::ProofScopeDeclaration::Callable(retained)) if retained == emitted)
         {
             return malformed("proof scope callable differs from its emitted declaration");
         }

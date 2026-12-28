@@ -264,10 +264,10 @@ machine fixed_array(
         requires depth < lengths.length
     {
         let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
-        let elem: ParamResult = non_array_parameter(file, element_type, generation, qualified, tables, product, typed, elem_ty, output, writer);
+        let element: ParamResult = non_array_parameter(file, element_type, generation, qualified, tables, product, typed, elem_ty, output, writer);
         close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
-        transition elem.span.len == 0 || !writer.ok {
-            true -> ParamResult { span: empty, err: elem.err },
+        transition element.span.len == 0 || !writer.ok {
+            true -> ParamResult { span: empty, err: element.err },
             false -> ParamResult {
                     span: |records|::ByteSpan { start: start, len: writer.length -| start },
                     err: 0u8
@@ -302,13 +302,13 @@ machine fixed_array(
             _ ->
                 match |types|::tref_nodes_get(@tables.type_references, index) {
                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
-                        let literal_len: u64 = match length {
+                        let literal_length: u64 = match length {
                             |types|::FixedArrayLength::Literal { value } -> value,
                             _ -> 0u64
                         };
                         let is_literal: bool8 = length in |types|::FixedArrayLength::Literal;
                         let matches_length: bool8 = match |typing|::array_length(@typed.pool, expected) {
-                            |typing|::FixedArrayLength::Literal { value as actual } -> is_literal && actual == literal_len,
+                            |typing|::FixedArrayLength::Literal { value as actual } -> is_literal && actual == literal_length,
                             _ -> false
                         };
                         match {
@@ -316,7 +316,7 @@ machine fixed_array(
                             !matches_length -> ParamResult { span: empty, err: 4u8 },
                             _ -> {
                                 let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
-                                lengths[depth] = literal_len;
+                                lengths[depth] = literal_length;
                                 |encoding|::append(output, writer, "array(");
                                 match |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
                                     true ->

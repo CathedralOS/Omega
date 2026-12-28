@@ -472,23 +472,23 @@ machine find_bound_slot(
     bounds: @[ContractBoundSlot],
     bound_count: u64,
     value_id: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> u64
-    requires bound_count <= bounds.length && lo <= hi && hi <= bound_count
+    requires bound_count <= bounds.length && lower_bound <= upper_bound && upper_bound <= bound_count
     ensures result <= bound_count
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         false -> bound_count,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match bounds[mid].value_id == value_id {
-                true -> mid,
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match bounds[midpoint].value_id == value_id {
+                true -> midpoint,
                 false ->
-                    match bounds[mid].value_id < value_id {
-                        true -> find_bound_slot(bounds, bound_count, value_id, mid + 1u64, hi),
-                        false -> find_bound_slot(bounds, bound_count, value_id, lo, mid)
+                    match bounds[midpoint].value_id < value_id {
+                        true -> find_bound_slot(bounds, bound_count, value_id, midpoint + 1u64, upper_bound),
+                        false -> find_bound_slot(bounds, bound_count, value_id, lower_bound, midpoint)
                     }
             }
         }
@@ -509,48 +509,48 @@ machine insert_bound_slots_sorted(
     count + 1u64
 
     machine shift_right(
-        buf: @mutable [ContractBoundSlot],
-        pos: u64,
+        buffer: @mutable [ContractBoundSlot],
+        position: u64,
         vid: u64,
         rng: ContractRange128
     )
-        requires pos < buf.length
-        terminates by pos
+        requires position < buffer.length
+        terminates by position
     {
-        match pos == 0u64 || buf[pos - 1u64].value_id <= vid {
+        match position == 0u64 || buffer[position - 1u64].value_id <= vid {
             true -> {
-                buf[pos] = ContractBoundSlot { value_id: vid, present: true, range: rng };
+                buffer[position] = ContractBoundSlot { value_id: vid, present: true, range: rng };
             },
             false -> {
-                let prev: ContractBoundSlot = buf[pos - 1u64];
-                buf[pos] = prev;
-                shift_right(buf, pos - 1u64, vid, rng)
+                let previous: ContractBoundSlot = buffer[position - 1u64];
+                buffer[position] = previous;
+                shift_right(buffer, position - 1u64, vid, rng)
             }
         };
     }
 }
 
 machine populate_parameter_bounds(
-    params: @[ContractParameterDecl],
+    parameters: @[ContractParameterDecl],
     index: u64,
     slots: @mutable [ContractBoundSlot],
     written: u64
 ) -> u64
-    requires index <= params.length && written <= slots.length
+    requires index <= parameters.length && written <= slots.length
     ensures result <= slots.length
-    terminates by params.length - index
+    terminates by parameters.length - index
 {
-    let outcome: u64 = match index >= params.length {
+    let outcome: u64 = match index >= parameters.length {
         true -> written,
         false -> {
-            let param: ContractParameterDecl = params[index];
-            let carrier: OptionalRange = carrier_range_from_scalar(param.scalar_class, param.is_signed, param.bit_width);
+            let parameter: ContractParameterDecl = parameters[index];
+            let carrier: OptionalRange = carrier_range_from_scalar(parameter.scalar_class, parameter.is_signed, parameter.bit_width);
             match carrier.present && written < slots.length {
                 true -> {
-                    let next_w: u64 = insert_bound_slots_sorted(slots, written, param.value_id, carrier.range);
-                    populate_parameter_bounds(params, index + 1u64, slots, next_w)
+                    let next_w: u64 = insert_bound_slots_sorted(slots, written, parameter.value_id, carrier.range);
+                    populate_parameter_bounds(parameters, index + 1u64, slots, next_w)
                 },
-                false -> populate_parameter_bounds(params, index + 1u64, slots, written)
+                false -> populate_parameter_bounds(parameters, index + 1u64, slots, written)
             }
         }
     };
@@ -563,11 +563,11 @@ machine apply_comparison(
     order: u8,
     bounds: @mutable [ContractBoundSlot],
     bound_count: u64,
-    orders_out: @mutable [ExpectedParameterOrder],
+    orders_output: @mutable [ExpectedParameterOrder],
     order_count: u64
 ) -> u64
-    requires bound_count <= bounds.length && order_count <= orders_out.length
-    ensures result <= orders_out.length
+    requires bound_count <= bounds.length && order_count <= orders_output.length
+    ensures result <= orders_output.length
 {
     let outcome: u64 = match {
         left.kind == OPERAND_VALUE && right.kind == OPERAND_VALUE -> {
@@ -575,7 +575,7 @@ machine apply_comparison(
             let right_id: u64 = right.value_id;
             let has_left: bool8 = find_bound_slot(@bounds[..], bound_count, left_id, 0u64, bound_count) < bound_count;
             let has_right: bool8 = find_bound_slot(@bounds[..], bound_count, right_id, 0u64, bound_count) < bound_count;
-            match left_id != right_id && has_left && has_right && order_count < orders_out.length {
+            match left_id != right_id && has_left && has_right && order_count < orders_output.length {
                 true -> {
                     let first_id: u64 = match left_id <= right_id {
                         true -> left_id,
@@ -589,7 +589,7 @@ machine apply_comparison(
                         true -> order & ORDER_ALL,
                         false -> order_reversed(order)
                     };
-                    orders_out[order_count] = ExpectedParameterOrder {
+                    orders_output[order_count] = ExpectedParameterOrder {
                         first_value_id: first_id,
                         second_value_id: second_id,
                         order: canonical_order
@@ -659,12 +659,12 @@ machine apply_comparison(
         match narrowed.present {
             false -> {},
             true -> {
-                let pos: u64 = find_bound_slot(@slots[..], slot_count, target_id, 0u64, slot_count);
-                match pos < slot_count && slots[pos].present {
+                let position: u64 = find_bound_slot(@slots[..], slot_count, target_id, 0u64, slot_count);
+                match position < slot_count && slots[position].present {
                     true -> {
-                        let intersected: OptionalRange = contract_range_intersect(slots[pos].range, narrowed.range);
-                        slots[pos].present = intersected.present;
-                        slots[pos].range = intersected.range;
+                        let intersected: OptionalRange = contract_range_intersect(slots[position].range, narrowed.range);
+                        slots[position].present = intersected.present;
+                        slots[position].range = intersected.range;
                     },
                     false -> {}
                 }
@@ -680,11 +680,11 @@ machine ingest_boolean_scalar(
     fuel: u64,
     bounds: @mutable [ContractBoundSlot],
     bound_count: u64,
-    orders_out: @mutable [ExpectedParameterOrder],
+    orders_output: @mutable [ExpectedParameterOrder],
     order_count: u64
 ) -> u64
-    requires bound_count <= bounds.length && order_count <= orders_out.length
-    ensures result <= orders_out.length
+    requires bound_count <= bounds.length && order_count <= orders_output.length
+    ensures result <= orders_output.length
     terminates by fuel
 {
     let outcome: u64 = match fuel == 0u64 || term_index >= terms.length {
@@ -693,7 +693,7 @@ machine ingest_boolean_scalar(
             let node: ContractTermNode = terms[term_index];
             match {
                 node.kind == TERM_SCALAR_BOOLEAN_NOT ->
-                    ingest_boolean_scalar(terms, node.left_index, !expected_flag, fuel - 1u64, bounds, bound_count, orders_out, order_count),
+                    ingest_boolean_scalar(terms, node.left_index, !expected_flag, fuel - 1u64, bounds, bound_count, orders_output, order_count),
                 node.kind == TERM_SCALAR_INT_LESS_THAN || node.kind == TERM_SCALAR_INT_LESS_OR_EQUAL || node.kind == TERM_SCALAR_INT_EQUAL -> {
                     let base_order: u8 = match {
                         node.kind == TERM_SCALAR_INT_LESS_THAN -> ORDER_LESS,
@@ -706,7 +706,7 @@ machine ingest_boolean_scalar(
                     };
                     let left: ContractOperand = resolve_scalar_operand(terms, node.left_index, fuel - 1u64);
                     let right: ContractOperand = resolve_scalar_operand(terms, node.right_index, fuel - 1u64);
-                    apply_comparison(left, right, effective_order, bounds, bound_count, orders_out, order_count)
+                    apply_comparison(left, right, effective_order, bounds, bound_count, orders_output, order_count)
                 },
                 _ -> order_count
             }
@@ -745,11 +745,11 @@ machine ingest_proposition_worklist(
     fuel: u64,
     bounds: @mutable [ContractBoundSlot],
     bound_count: u64,
-    orders_out: @mutable [ExpectedParameterOrder],
+    orders_output: @mutable [ExpectedParameterOrder],
     order_count: u64
 ) -> u64
-    requires stack_top <= stack.length && bound_count <= bounds.length && order_count <= orders_out.length
-    ensures result <= orders_out.length
+    requires stack_top <= stack.length && bound_count <= bounds.length && order_count <= orders_output.length
+    ensures result <= orders_output.length
     terminates by fuel
 {
     let outcome: u64 = match fuel == 0u64 || stack_top == 0u64 {
@@ -768,7 +768,7 @@ machine ingest_proposition_worklist(
                         fuel - 1u64,
                         bounds,
                         bound_count,
-                        orders_out,
+                        orders_output,
                         order_count
                     ),
                 false -> {
@@ -789,15 +789,23 @@ machine ingest_proposition_worklist(
                                 fuel - 1u64,
                                 bounds,
                                 bound_count,
-                                orders_out,
+                                orders_output,
                                 order_count
                             )
                         },
                         prop.kind == PROP_EQUAL -> {
-                            let after_bool: u64 = ingest_equal_booleans(terms, prop.left_index, prop.right_index, bounds, bound_count, orders_out, order_count);
+                            let after_bool: u64 = ingest_equal_booleans(
+                                terms,
+                                prop.left_index,
+                                prop.right_index,
+                                bounds,
+                                bound_count,
+                                orders_output,
+                                order_count
+                            );
                             let left: ContractOperand = resolve_scalar_operand(terms, prop.left_index, terms.length);
                             let right: ContractOperand = resolve_scalar_operand(terms, prop.right_index, terms.length);
-                            let next_orders: u64 = apply_comparison(left, right, ORDER_EQUAL, bounds, bound_count, orders_out, after_bool);
+                            let next_orders: u64 = apply_comparison(left, right, ORDER_EQUAL, bounds, bound_count, orders_output, after_bool);
                             ingest_proposition_worklist(
                                 propositions,
                                 conjunction_children,
@@ -807,7 +815,7 @@ machine ingest_proposition_worklist(
                                 fuel - 1u64,
                                 bounds,
                                 bound_count,
-                                orders_out,
+                                orders_output,
                                 next_orders
                             )
                         },
@@ -818,7 +826,7 @@ machine ingest_proposition_worklist(
                             };
                             let left: ContractOperand = resolve_scalar_operand(terms, prop.left_index, terms.length);
                             let right: ContractOperand = resolve_scalar_operand(terms, prop.right_index, terms.length);
-                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_out, order_count);
+                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_output, order_count);
                             ingest_proposition_worklist(
                                 propositions,
                                 conjunction_children,
@@ -828,7 +836,7 @@ machine ingest_proposition_worklist(
                                 fuel - 1u64,
                                 bounds,
                                 bound_count,
-                                orders_out,
+                                orders_output,
                                 next_orders
                             )
                         },
@@ -840,7 +848,7 @@ machine ingest_proposition_worklist(
                             };
                             let left: ContractOperand = resolve_math_operand(terms, prop.left_index, terms.length);
                             let right: ContractOperand = resolve_math_operand(terms, prop.right_index, terms.length);
-                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_out, order_count);
+                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_output, order_count);
                             ingest_proposition_worklist(
                                 propositions,
                                 conjunction_children,
@@ -850,7 +858,7 @@ machine ingest_proposition_worklist(
                                 fuel - 1u64,
                                 bounds,
                                 bound_count,
-                                orders_out,
+                                orders_output,
                                 next_orders
                             )
                         },
@@ -864,7 +872,7 @@ machine ingest_proposition_worklist(
                                 fuel - 1u64,
                                 bounds,
                                 bound_count,
-                                orders_out,
+                                orders_output,
                                 order_count
                             )
                     }
@@ -880,18 +888,18 @@ machine ingest_proposition_worklist(
         right_index: u64,
         slots: @mutable [ContractBoundSlot],
         slot_count: u64,
-        out_orders: @mutable [ExpectedParameterOrder],
-        cur_orders: u64
+        output_orders: @mutable [ExpectedParameterOrder],
+        current_orders: u64
     ) -> u64
-        requires slot_count <= slots.length && cur_orders <= out_orders.length
-        ensures result <= out_orders.length
+        requires slot_count <= slots.length && current_orders <= output_orders.length
+        ensures result <= output_orders.length
     {
         transition {
             left_index < ts.length && ts[left_index].kind == TERM_SCALAR_BOOLEAN ->
-                ingest_boolean_scalar(ts, right_index, ts[left_index].bool_flag, ts.length, slots, slot_count, out_orders, cur_orders),
+                ingest_boolean_scalar(ts, right_index, ts[left_index].bool_flag, ts.length, slots, slot_count, output_orders, current_orders),
             right_index < ts.length && ts[right_index].kind == TERM_SCALAR_BOOLEAN ->
-                ingest_boolean_scalar(ts, left_index, ts[right_index].bool_flag, ts.length, slots, slot_count, out_orders, cur_orders),
-            _ -> cur_orders
+                ingest_boolean_scalar(ts, left_index, ts[right_index].bool_flag, ts.length, slots, slot_count, output_orders, current_orders),
+            _ -> current_orders
         }
     }
 }
@@ -920,66 +928,66 @@ machine sort_and_dedup_orders(
     outcome
 
     machine sort_prefix(
-        buf: @mutable [ExpectedParameterOrder],
+        buffer: @mutable [ExpectedParameterOrder],
         total: u64,
         index: u64
     )
-        requires total <= buf.length && index <= total
+        requires total <= buffer.length && index <= total
         terminates by total - index
     {
         match index >= total {
             true -> {},
             false -> {
-                let key: ExpectedParameterOrder = buf[index];
-                insert_one(buf, index, key);
-                sort_prefix(buf, total, index + 1u64)
+                let key: ExpectedParameterOrder = buffer[index];
+                insert_one(buffer, index, key);
+                sort_prefix(buffer, total, index + 1u64)
             }
         };
     }
 
     machine insert_one(
-        buf: @mutable [ExpectedParameterOrder],
-        pos: u64,
+        buffer: @mutable [ExpectedParameterOrder],
+        position: u64,
         key: ExpectedParameterOrder
     )
-        requires pos < buf.length
-        terminates by pos
+        requires position < buffer.length
+        terminates by position
     {
-        match pos == 0u64 || !order_pair_less(key, buf[pos - 1u64]) {
+        match position == 0u64 || !order_pair_less(key, buffer[position - 1u64]) {
             true -> {
-                buf[pos] = key;
+                buffer[position] = key;
             },
             false -> {
-                let prev: ExpectedParameterOrder = buf[pos - 1u64];
-                buf[pos] = prev;
-                insert_one(buf, pos - 1u64, key)
+                let previous: ExpectedParameterOrder = buffer[position - 1u64];
+                buffer[position] = previous;
+                insert_one(buffer, position - 1u64, key)
             }
         };
     }
 
     machine dedup_sorted(
-        buf: @mutable [ExpectedParameterOrder],
+        buffer: @mutable [ExpectedParameterOrder],
         total: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
-        requires total <= buf.length && write_index >= 1u64 && write_index <= read_index && read_index <= total
+        requires total <= buffer.length && write_index >= 1u64 && write_index <= read_index && read_index <= total
         ensures result <= total
         terminates by total - read_index
     {
         let outcome: u64 = match read_index >= total {
             true -> write_index,
             false -> {
-                let cur: ExpectedParameterOrder = buf[read_index];
-                let prev: ExpectedParameterOrder = buf[write_index - 1u64];
-                match cur.first_value_id == prev.first_value_id && cur.second_value_id == prev.second_value_id {
+                let cur: ExpectedParameterOrder = buffer[read_index];
+                let previous: ExpectedParameterOrder = buffer[write_index - 1u64];
+                match cur.first_value_id == previous.first_value_id && cur.second_value_id == previous.second_value_id {
                     true -> {
-                        buf[write_index - 1u64].order = order_intersect(prev.order, cur.order);
-                        dedup_sorted(buf, total, read_index + 1u64, write_index)
+                        buffer[write_index - 1u64].order = order_intersect(previous.order, cur.order);
+                        dedup_sorted(buffer, total, read_index + 1u64, write_index)
                     },
                     false -> {
-                        buf[write_index] = cur;
-                        dedup_sorted(buf, total, read_index + 1u64, write_index + 1u64)
+                        buffer[write_index] = cur;
+                        dedup_sorted(buffer, total, read_index + 1u64, write_index + 1u64)
                     }
                 }
             }
@@ -1040,7 +1048,7 @@ public machine independent_extract_machine_facts(
                 false -> 0u64
             };
             let final_orders: u64 = sort_and_dedup_orders(param_orders_out, raw_orders);
-            let param_count: u64 = emit_present_ranges(@bound_slots_scratch[..], slot_count, 0u64, param_ranges_out, 0u64);
+            let parameter_count: u64 = emit_present_ranges(@bound_slots_scratch[..], slot_count, 0u64, param_ranges_out, 0u64);
 
             let result_carrier: OptionalRange = match has_result {
                 true -> carrier_range_from_scalar(result_decl.scalar_class, result_decl.is_signed, result_decl.bit_width),
@@ -1078,7 +1086,7 @@ public machine independent_extract_machine_facts(
 
             ExpectedMachineFactsResult {
                 ok: true,
-                parameter_count: param_count,
+                parameter_count: parameter_count,
                 order_count: final_orders,
                 has_return_range: final_return.present,
                 return_range: final_return.range
@@ -1091,22 +1099,22 @@ public machine independent_extract_machine_facts(
         slots: @[ContractBoundSlot],
         slot_count: u64,
         cursor: u64,
-        out_ranges: @mutable [ExpectedParameterRange],
+        output_ranges: @mutable [ExpectedParameterRange],
         written: u64
     ) -> u64
-        requires slot_count <= slots.length && written <= out_ranges.length && cursor <= slot_count
-        ensures result <= out_ranges.length
+        requires slot_count <= slots.length && written <= output_ranges.length && cursor <= slot_count
+        ensures result <= output_ranges.length
         terminates by slot_count - cursor
     {
         let outcome: u64 = match cursor >= slot_count {
             true -> written,
             false ->
-                match slots[cursor].present && written < out_ranges.length {
+                match slots[cursor].present && written < output_ranges.length {
                     true -> {
-                        out_ranges[written] = ExpectedParameterRange { value_id: slots[cursor].value_id, range: slots[cursor].range };
-                        emit_present_ranges(slots, slot_count, cursor + 1u64, out_ranges, written + 1u64)
+                        output_ranges[written] = ExpectedParameterRange { value_id: slots[cursor].value_id, range: slots[cursor].range };
+                        emit_present_ranges(slots, slot_count, cursor + 1u64, output_ranges, written + 1u64)
                     },
-                    false -> emit_present_ranges(slots, slot_count, cursor + 1u64, out_ranges, written)
+                    false -> emit_present_ranges(slots, slot_count, cursor + 1u64, output_ranges, written)
                 }
         };
         outcome

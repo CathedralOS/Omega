@@ -10,10 +10,10 @@ fn resolve_container_field(
     case: Option<StructuralCaseId>,
     matches: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
 ) -> Result<layout::ResolvedField, String> {
-    let decl = resolver
+    let declaration = resolver
         .declaration(ty)
         .map_err(|error| format!("unknown Alpha container type {ty:?}: {error:?}"))?;
-    if decl.shape.sum_members().is_some() {
+    if declaration.shape.sum_members().is_some() {
         resolve_sum_field(resolver, ty, case, matches)
     } else if case.is_some() {
         Err("Alpha case-qualified field on non-sum container".into())
@@ -634,16 +634,22 @@ impl Selector<'_> {
 
     pub(super) fn copy_projected_into_local(
         &mut self,
-        dst_place: PlaceId,
-        dst_offset: u32,
-        src_place: PlaceId,
-        src_path: &[StructuralPathSegment],
+        destination_place: PlaceId,
+        destination_offset: u32,
+        source_place: PlaceId,
+        source_path: &[StructuralPathSegment],
         byte_size: u32,
     ) -> Result<(), String> {
-        if src_path.is_empty() {
-            return self.copy_local_bytes(dst_place, dst_offset, src_place, 0, byte_size);
+        if source_path.is_empty() {
+            return self.copy_local_bytes(
+                destination_place,
+                destination_offset,
+                source_place,
+                0,
+                byte_size,
+            );
         }
-        let projected = self.resolve_local_path(src_place, src_path, &[])?;
+        let projected = self.resolve_local_path(source_place, source_path, &[])?;
         if projected.leaf_byte_size != byte_size {
             return Err(format!(
                 "Alpha projected structural initializer width mismatch: expected {byte_size}, got {}",
@@ -651,9 +657,9 @@ impl Selector<'_> {
             ));
         }
         self.code.push(Instruction::Mov(TEMP2, SCRATCH));
-        self.local_address(dst_place)?;
-        if dst_offset != 0 {
-            push_scratch_offset(&mut self.code, dst_offset);
+        self.local_address(destination_place)?;
+        if destination_offset != 0 {
+            push_scratch_offset(&mut self.code, destination_offset);
         }
         self.code.push(Instruction::Mov(TEMP1, SCRATCH));
         self.emit_copy_ptr_bytes(byte_size);
@@ -1067,14 +1073,15 @@ impl Selector<'_> {
             _ => (path, case),
         };
         let container = self.resolve_local_path(place, prefix, indices)?;
-        let ty = container
+        let value_type = container
             .leaf_type
             .ok_or("Alpha projected field requires a structural container")?;
         let resolver = self
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha projected field")?;
-        let resolved = resolve_container_field(resolver, ty, case, |member| member.id == field)?;
+        let resolved =
+            resolve_container_field(resolver, value_type, case, |member| member.id == field)?;
         let static_offset = container
             .static_offset
             .map(|base| {

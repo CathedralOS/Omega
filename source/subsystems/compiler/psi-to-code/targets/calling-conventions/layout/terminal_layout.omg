@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/terminal_layout.rs` 1:1.
 
 use {psi_layouts_geometry}/geometry.omg as geom;
-use vocabulary.omg as voc;
-use layout/aggregate_layout.omg as agg;
+use vocabulary.omg;
+use layout/aggregate_layout.omg;
 
 // TerminalLayoutError codes (0 = Ok).
 public const LAYOUT_OK: u8 = 0u8;
@@ -117,7 +117,7 @@ public data OptU64Result [copy] {
 
 public data ShapeResult [copy] {
     error_type_id: u64;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     error: u8;
 }
 
@@ -126,13 +126,13 @@ public data OwnedSequenceLayoutResult [copy] {
     capacity: u64;
     elements_offset: u32;
     stride: u32;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     error: u8;
 }
 
 public data NativeFieldPlacementResult [copy] {
     error: u8;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     byte_offset: u32;
     has_element_stride: bool8;
     element_stride: u32;
@@ -143,7 +143,7 @@ public data ScalarArrayStorage [copy] {
     count: u64;
     element_bytes: u32;
     stride: u32;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     element: ScalarSpec;
     valid: bool8;
 }
@@ -225,7 +225,7 @@ public machine scalar_spec_none(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: false,
-        kind: |voc|::SCALAR_FIXED_INTEGER,
+        kind: |vocabulary|::SCALAR_FIXED_INTEGER,
         bits: 0u16,
         is_signed: false
     }
@@ -237,7 +237,7 @@ public machine scalar_spec_int(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
-        kind: |voc|::SCALAR_FIXED_INTEGER,
+        kind: |vocabulary|::SCALAR_FIXED_INTEGER,
         bits: bits,
         is_signed: is_signed
     }
@@ -248,7 +248,7 @@ public machine scalar_spec_addr(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
-        kind: |voc|::SCALAR_ADDRESS_INTEGER,
+        kind: |vocabulary|::SCALAR_ADDRESS_INTEGER,
         bits: 64u16,
         is_signed: is_signed
     }
@@ -259,7 +259,7 @@ public machine scalar_spec_float(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
-        kind: |voc|::SCALAR_IEEE_FLOAT,
+        kind: |vocabulary|::SCALAR_IEEE_FLOAT,
         bits: bits,
         is_signed: false
     }
@@ -269,7 +269,7 @@ public machine scalar_spec_bool(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
-        kind: |voc|::SCALAR_BOOLEAN,
+        kind: |vocabulary|::SCALAR_BOOLEAN,
         bits: 1u16,
         is_signed: false
     }
@@ -279,7 +279,7 @@ public machine scalar_spec_callable(
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
-        kind: |voc|::SCALAR_CALLABLE,
+        kind: |vocabulary|::SCALAR_CALLABLE,
         bits: 64u16,
         is_signed: false
     }
@@ -343,7 +343,7 @@ public machine empty_field(
 }
 
 machine shape_ok(
-    state: |voc|::ValueShape
+    state: |vocabulary|::ValueShape
 ) -> ShapeResult {
     ShapeResult { error: LAYOUT_OK, error_type_id: 0u64, shape: state }
 }
@@ -355,7 +355,7 @@ machine shape_err(
     ShapeResult {
         error: failure,
         error_type_id: tid,
-        shape: |voc|::shape_integer(0u32, 0u16)
+        shape: |vocabulary|::shape_integer(0u32, 0u16)
     }
 }
 
@@ -387,19 +387,19 @@ public machine is_power_of_two_u32(
 machine checked_mul_u32_limit(
     left: u64,
     right: u64
-) -> |voc|::OptU32 {
-    let outcome: |voc|::OptU32 = match left == 0u64 || right == 0u64 {
-        true -> |voc|::OptU32 { some: true, value: 0u32 },
+) -> |vocabulary|::OptU32 {
+    let outcome: |vocabulary|::OptU32 = match left == 0u64 || right == 0u64 {
+        true -> |vocabulary|::OptU32 { some: true, value: 0u32 },
         _ -> {
             match left <= 4294967295u64 && right <= 4294967295u64 {
                 true -> {
                     let prod: u64 = left * right;
                     match prod <= 4294967295u64 {
-                        true -> |voc|::OptU32 { some: true, value: prod as u32 },
-                        _ -> |voc|::OptU32 { some: false, value: 0u32 }
+                        true -> |vocabulary|::OptU32 { some: true, value: prod as u32 },
+                        _ -> |vocabulary|::OptU32 { some: false, value: 0u32 }
                     }
                 },
-                _ -> |voc|::OptU32 { some: false, value: 0u32 }
+                _ -> |vocabulary|::OptU32 { some: false, value: 0u32 }
             }
         }
     };
@@ -410,27 +410,27 @@ machine checked_mul_u32_limit(
 public machine checked_align_up_u32(
     value: u32,
     alignment: u32
-) -> |voc|::OptU32 {
-    let outcome: |voc|::OptU32 = match alignment == 0u32 {
-        true -> |voc|::OptU32 { some: false, value: 0u32 },
+) -> |vocabulary|::OptU32 {
+    let outcome: |vocabulary|::OptU32 = match alignment == 0u32 {
+        true -> |vocabulary|::OptU32 { some: false, value: 0u32 },
         _ -> {
             match is_power_of_two_u32(alignment) {
                 true -> {
                     let mask: u32 = alignment - 1u32;
                     match value <= 4294967295u32 - mask {
-                        true -> |voc|::OptU32 { some: true, value: (value + mask) & (4294967295u32 - mask) },
-                        _ -> |voc|::OptU32 { some: false, value: 0u32 }
+                        true -> |vocabulary|::OptU32 { some: true, value: (value + mask) & (4294967295u32 - mask) },
+                        _ -> |vocabulary|::OptU32 { some: false, value: 0u32 }
                     }
                 },
                 _ -> {
                     let remaining: u32 = value % alignment;
                     match remaining == 0u32 {
-                        true -> |voc|::OptU32 { some: true, value: value },
+                        true -> |vocabulary|::OptU32 { some: true, value: value },
                         _ -> {
                             let pad: u32 = alignment - remaining;
                             match value <= 4294967295u32 - pad {
-                                true -> |voc|::OptU32 { some: true, value: value + pad },
-                                _ -> |voc|::OptU32 { some: false, value: 0u32 }
+                                true -> |vocabulary|::OptU32 { some: true, value: value + pad },
+                                _ -> |vocabulary|::OptU32 { some: false, value: 0u32 }
                             }
                         }
                     }
@@ -448,13 +448,13 @@ public machine scalar_shape(
         true -> shape_err(LAYOUT_ERR_UNCLOSED_SCALAR, 0u64),
         _ -> {
             match {
-                spec.kind == |voc|::SCALAR_CALLABLE -> shape_ok(|voc|::shape_integer(8u32, 8u16)),
-                spec.kind == |voc|::SCALAR_BOOLEAN -> shape_ok(|voc|::shape_integer(1u32, 1u16)),
-                spec.kind == |voc|::SCALAR_IEEE_FLOAT && spec.bits == 32u16 -> shape_ok(|voc|::shape_float(4u16)),
-                spec.kind == |voc|::SCALAR_IEEE_FLOAT && spec.bits == 64u16 -> shape_ok(|voc|::shape_float(8u16)),
-                spec.kind == |voc|::SCALAR_ADDRESS_INTEGER -> shape_ok(|voc|::shape_integer(8u32, 8u16)),
-                spec.kind == |voc|::SCALAR_FIXED_INTEGER -> {
-                    let state: |voc|::OptValueShape = |voc|::shape_standalone_integer(spec.bits);
+                spec.kind == |vocabulary|::SCALAR_CALLABLE -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
+                spec.kind == |vocabulary|::SCALAR_BOOLEAN -> shape_ok(|vocabulary|::shape_integer(1u32, 1u16)),
+                spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && spec.bits == 32u16 -> shape_ok(|vocabulary|::shape_float(4u16)),
+                spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && spec.bits == 64u16 -> shape_ok(|vocabulary|::shape_float(8u16)),
+                spec.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
+                spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
+                    let state: |vocabulary|::OptValueShape = |vocabulary|::shape_standalone_integer(spec.bits);
                     match state.some {
                         true -> shape_ok(state.shape),
                         _ -> shape_err(LAYOUT_ERR_UNCLOSED_SCALAR, 0u64)
@@ -469,11 +469,11 @@ public machine scalar_shape(
 
 public machine register_storage_shape(
     spec: ScalarSpec
-) -> |voc|::OptValueShape {
+) -> |vocabulary|::OptValueShape {
     let range_value: ShapeResult = scalar_shape(spec);
-    let outcome: |voc|::OptValueShape = match range_value.error == LAYOUT_OK && range_value.shape.byte_size <= 8u32 {
-        true -> |voc|::OptValueShape { some: true, shape: range_value.shape },
-        _ -> |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) }
+    let outcome: |vocabulary|::OptValueShape = match range_value.error == LAYOUT_OK && range_value.shape.byte_size <= 8u32 {
+        true -> |vocabulary|::OptValueShape { some: true, shape: range_value.shape },
+        _ -> |vocabulary|::OptValueShape { some: false, shape: |vocabulary|::shape_integer(0u32, 0u16) }
     };
     outcome
 }
@@ -484,13 +484,13 @@ public machine byte_sequence_shape(
     type_id: u64
 ) -> ShapeResult {
     let outcome: ShapeResult = match {
-        carrier_kind == BYTE_SEQ_BORROWED_VIEW -> shape_ok(|voc|::shape_integer(16u32, 8u16)),
-        carrier_kind == BYTE_SEQ_BOUNDED_VIEW -> shape_ok(|voc|::shape_integer(8u32, 8u16)),
+        carrier_kind == BYTE_SEQ_BORROWED_VIEW -> shape_ok(|vocabulary|::shape_integer(16u32, 8u16)),
+        carrier_kind == BYTE_SEQ_BOUNDED_VIEW -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
         carrier_kind == BYTE_SEQ_BOUNDED_OWNED -> {
             match capacity <= 4294967287u64 {
                 true -> {
                     let bytes: u32 = (capacity + 8u64) as u32;
-                    shape_ok(|voc|::shape_integer(bytes, 8u16))
+                    shape_ok(|vocabulary|::shape_integer(bytes, 8u16))
                 },
                 _ -> shape_err(LAYOUT_ERR_TOO_LARGE, type_id)
             }
@@ -506,20 +506,20 @@ public machine scalar_field_shape(
 ) -> ShapeResult {
     let outcome: ShapeResult = match {
         field.kind == FIELD_KIND_ATOMIC && !field.atomic_valid -> shape_err(LAYOUT_ERR_UNKNOWN, owner_id),
-        field.kind == FIELD_KIND_ATOMIC && field.scalar.kind == |voc|::SCALAR_CALLABLE -> shape_err(LAYOUT_ERR_UNKNOWN, owner_id),
+        field.kind == FIELD_KIND_ATOMIC && field.scalar.kind == |vocabulary|::SCALAR_CALLABLE -> shape_err(LAYOUT_ERR_UNKNOWN, owner_id),
         field.kind == FIELD_KIND_BYTE_SEQ -> byte_sequence_shape(field.byte_seq_kind, field.byte_seq_cap, owner_id),
         field.kind == FIELD_KIND_SCALAR || field.kind == FIELD_KIND_ATOMIC -> {
             match !field.scalar.closed {
                 true -> shape_err(LAYOUT_ERR_UNCLOSED_SCALAR, owner_id),
                 _ -> {
                     match {
-                        field.scalar.kind == |voc|::SCALAR_CALLABLE -> shape_ok(|voc|::shape_integer(8u32, 8u16)),
-                        field.scalar.kind == |voc|::SCALAR_BOOLEAN -> shape_ok(|voc|::shape_integer(1u32, 1u16)),
-                        field.scalar.kind == |voc|::SCALAR_IEEE_FLOAT && field.scalar.bits == 32u16 -> shape_ok(|voc|::shape_float(4u16)),
-                        field.scalar.kind == |voc|::SCALAR_IEEE_FLOAT && field.scalar.bits == 64u16 -> shape_ok(|voc|::shape_float(8u16)),
-                        field.scalar.kind == |voc|::SCALAR_ADDRESS_INTEGER -> shape_ok(|voc|::shape_integer(8u32, 8u16)),
-                        field.scalar.kind == |voc|::SCALAR_FIXED_INTEGER -> {
-                            let state: |voc|::OptValueShape = |voc|::shape_field_integer(field.scalar.bits);
+                        field.scalar.kind == |vocabulary|::SCALAR_CALLABLE -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
+                        field.scalar.kind == |vocabulary|::SCALAR_BOOLEAN -> shape_ok(|vocabulary|::shape_integer(1u32, 1u16)),
+                        field.scalar.kind == |vocabulary|::SCALAR_IEEE_FLOAT && field.scalar.bits == 32u16 -> shape_ok(|vocabulary|::shape_float(4u16)),
+                        field.scalar.kind == |vocabulary|::SCALAR_IEEE_FLOAT && field.scalar.bits == 64u16 -> shape_ok(|vocabulary|::shape_float(8u16)),
+                        field.scalar.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> shape_ok(|vocabulary|::shape_integer(8u32, 8u16)),
+                        field.scalar.kind == |vocabulary|::SCALAR_FIXED_INTEGER -> {
+                            let state: |vocabulary|::OptValueShape = |vocabulary|::shape_field_integer(field.scalar.bits);
                             match state.some {
                                 true -> shape_ok(state.shape),
                                 _ -> shape_err(LAYOUT_ERR_UNCLOSED_SCALAR, owner_id)
@@ -545,43 +545,43 @@ public machine sequence_capacity(
     machine bsearch(
         bs: @[OwnedSeqBound],
         target: u64,
-        lo: u64,
-        hi: u64
+        lower_bound: u64,
+        upper_bound: u64
     ) -> OptU64Result
-        requires lo <= hi && hi <= bs.length
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= bs.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: OptU64Result = match lo < hi {
+        let outcome: OptU64Result = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_id: u64 = bs[mid].type_id;
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let mid_id: u64 = bs[midpoint].type_id;
                 match mid_id == target {
                     true -> {
-                        let dup_prev: bool8 = match mid > 0u64 {
-                            true -> bs[mid - 1u64].type_id == target,
+                        let dup_previous: bool8 = match midpoint > 0u64 {
+                            true -> bs[midpoint - 1u64].type_id == target,
                             _ -> false
                         };
-                        let dup_next: bool8 = match mid + 1u64 < bs.length {
-                            true -> bs[mid + 1u64].type_id == target,
+                        let dup_next: bool8 = match midpoint + 1u64 < bs.length {
+                            true -> bs[midpoint + 1u64].type_id == target,
                             _ -> false
                         };
-                        match dup_prev || dup_next {
+                        match dup_previous || dup_next {
                             true -> OptU64Result { error: LAYOUT_ERR_INVALID_GEOMETRY, value: 0u64 },
-                            _ -> OptU64Result { error: LAYOUT_OK, value: bs[mid].capacity }
+                            _ -> OptU64Result { error: LAYOUT_OK, value: bs[midpoint].capacity }
                         }
                     },
                     _ -> {
                         match mid_id < target {
                             true -> {
-                                let next_lo: u64 = mid + 1u64;
-                                match next_lo <= hi && hi - next_lo < hi - lo {
-                                    true -> bsearch(bs, target, next_lo, hi),
+                                let next_lo: u64 = midpoint + 1u64;
+                                match next_lo <= upper_bound && upper_bound - next_lo < upper_bound - lower_bound {
+                                    true -> bsearch(bs, target, next_lo, upper_bound),
                                     _ -> OptU64Result { error: LAYOUT_ERR_UNCLOSED_OWNED_SEQ, value: 0u64 }
                                 }
                             },
                             _ -> {
-                                match lo <= mid && mid - lo < hi - lo {
-                                    true -> bsearch(bs, target, lo, mid),
+                                match lower_bound <= midpoint && midpoint - lower_bound < upper_bound - lower_bound {
+                                    true -> bsearch(bs, target, lower_bound, midpoint),
                                     _ -> OptU64Result { error: LAYOUT_ERR_UNCLOSED_OWNED_SEQ, value: 0u64 }
                                 }
                             }
@@ -597,7 +597,7 @@ public machine sequence_capacity(
 
 public machine owned_sequence_layout(
     owner_id: u64,
-    element: |voc|::ValueShape,
+    element: |vocabulary|::ValueShape,
     capacity: u64
 ) -> OwnedSequenceLayoutResult {
     let fail: OwnedSequenceLayoutResult = OwnedSequenceLayoutResult {
@@ -606,20 +606,20 @@ public machine owned_sequence_layout(
         capacity: 0u64,
         elements_offset: 0u32,
         stride: 0u32,
-        shape: |voc|::shape_integer(0u32, 0u16)
+        shape: |vocabulary|::shape_integer(0u32, 0u16)
     };
     let align: u16 = match element.alignment > 8u16 {
         true -> element.alignment,
         _ -> 8u16
     };
-    let eo: |voc|::OptU32 = checked_align_up_u32(8u32, element.alignment as u32);
-    let st: |voc|::OptU32 = checked_align_up_u32(element.byte_size, element.alignment as u32);
+    let eo: |vocabulary|::OptU32 = checked_align_up_u32(8u32, element.alignment as u32);
+    let st: |vocabulary|::OptU32 = checked_align_up_u32(element.byte_size, element.alignment as u32);
     let outcome: OwnedSequenceLayoutResult = match eo.some && st.some {
         true -> {
-            let prod: |voc|::OptU32 = checked_mul_u32_limit(st.value as u64, capacity);
+            let prod: |vocabulary|::OptU32 = checked_mul_u32_limit(st.value as u64, capacity);
             match prod.some && prod.value <= 4294967295u32 - eo.value {
                 true -> {
-                    let aligned: |voc|::OptU32 = checked_align_up_u32(eo.value + prod.value, align as u32);
+                    let aligned: |vocabulary|::OptU32 = checked_align_up_u32(eo.value + prod.value, align as u32);
                     match aligned.some {
                         true ->
                             OwnedSequenceLayoutResult {
@@ -628,7 +628,7 @@ public machine owned_sequence_layout(
                                 capacity: capacity,
                                 elements_offset: eo.value,
                                 stride: st.value,
-                                shape: |voc|::shape_integer(aligned.value, align)
+                                shape: |vocabulary|::shape_integer(aligned.value, align)
                             },
                         _ -> fail
                     }
@@ -644,10 +644,10 @@ public machine owned_sequence_layout(
 public machine opaque_borrow_transport(
     shape_kind: u8,
     access: u8
-) -> |voc|::OptValueShape {
-    let outcome: |voc|::OptValueShape = match access != ACCESS_OWNED && (shape_kind == SHAPE_OPAQUE || shape_kind == SHAPE_BORROWING_OPAQUE) {
-        true -> |voc|::OptValueShape { some: true, shape: |voc|::shape_integer(8u32, 8u16) },
-        _ -> |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) }
+) -> |vocabulary|::OptValueShape {
+    let outcome: |vocabulary|::OptValueShape = match access != ACCESS_OWNED && (shape_kind == SHAPE_OPAQUE || shape_kind == SHAPE_BORROWING_OPAQUE) {
+        true -> |vocabulary|::OptValueShape { some: true, shape: |vocabulary|::shape_integer(8u32, 8u16) },
+        _ -> |vocabulary|::OptValueShape { some: false, shape: |vocabulary|::shape_integer(0u32, 0u16) }
     };
     outcome
 }
@@ -666,22 +666,22 @@ public machine element_view_length_at(
     decl: StructuralDecl,
     has_formal_access: bool8,
     formal_access: u8
-) -> |voc|::OptU32 {
+) -> |vocabulary|::OptU32 {
     let borrowed: bool8 = match has_formal_access {
         true -> borrowed_slice_element(decl, formal_access).some,
         _ -> false
     };
     transition {
-        borrowed -> |voc|::OptU32 { some: true, value: 8u32 },
-        decl.shape_kind == SHAPE_ELEMENT_VIEW && !decl.view_has_access -> |voc|::OptU32 { some: true, value: 0u32 },
-        decl.shape_kind == SHAPE_ELEMENT_VIEW && decl.view_has_access -> |voc|::OptU32 { some: true, value: 8u32 },
-        _ -> |voc|::OptU32 { some: false, value: 0u32 }
+        borrowed -> |vocabulary|::OptU32 { some: true, value: 8u32 },
+        decl.shape_kind == SHAPE_ELEMENT_VIEW && !decl.view_has_access -> |vocabulary|::OptU32 { some: true, value: 0u32 },
+        decl.shape_kind == SHAPE_ELEMENT_VIEW && decl.view_has_access -> |vocabulary|::OptU32 { some: true, value: 8u32 },
+        _ -> |vocabulary|::OptU32 { some: false, value: 0u32 }
     }
 }
 
 public machine element_view_length_offset(
     decl: StructuralDecl
-) -> |voc|::OptU32 {
+) -> |vocabulary|::OptU32 {
     element_view_length_at(decl, false, ACCESS_OWNED)
 }
 
@@ -704,7 +704,7 @@ public machine is_native_view_descriptor_at(
 }
 
 public machine borrowed_element_index(
-    elem_shape: |voc|::ValueShape,
+    elem_shape: |vocabulary|::ValueShape,
     seg_kind: u8,
     fixed_index: u64,
     runtime_value_id: u64,
@@ -718,12 +718,12 @@ public machine borrowed_element_index(
         selector_obligation_id: 0u64,
         selector_stride: 0u32
     };
-    let st: |voc|::OptU32 = checked_align_up_u32(elem_shape.byte_size, elem_shape.alignment as u32);
+    let st: |vocabulary|::OptU32 = checked_align_up_u32(elem_shape.byte_size, elem_shape.alignment as u32);
     let outcome: BorrowedElementResult = match st.some {
         true -> {
             match {
                 seg_kind == PATH_SEG_FIXED_INDEX -> {
-                    let prod: |voc|::OptU32 = checked_mul_u32_limit(fixed_index, st.value as u64);
+                    let prod: |vocabulary|::OptU32 = checked_mul_u32_limit(fixed_index, st.value as u64);
                     match prod.some {
                         true ->
                             BorrowedElementResult {
@@ -757,21 +757,21 @@ public machine borrowed_element_index(
 public machine supports_internal_vector128(
     policy: u8
 ) -> bool8 {
-    |voc|::policy_is_aapcs64(policy) || policy == |voc|::POLICY_SYSTEM_V_AMD64
+    |vocabulary|::policy_is_aapcs64(policy) || policy == |vocabulary|::POLICY_SYSTEM_V_AMD64
 }
 
 public machine internal_owned_value_shape(
     policy: u8,
-    referent: |voc|::ValueShape,
+    referent: |vocabulary|::ValueShape,
     is_vector128: bool8,
     disable_x86_64_internal_vector128: bool8
-) -> |voc|::ValueShape {
-    let policy_allows: bool8 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 {
+) -> |vocabulary|::ValueShape {
+    let policy_allows: bool8 = match policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 {
         true -> !disable_x86_64_internal_vector128,
         _ -> supports_internal_vector128(policy)
     };
     transition is_vector128 && policy_allows && referent.byte_size == 16u32 {
-        true -> |voc|::shape_vector128(referent.alignment),
+        true -> |vocabulary|::shape_vector128(referent.alignment),
         _ -> referent
     }
 }
@@ -784,11 +784,11 @@ public machine scalar_storage_codec_ok(
         true -> false,
         _ -> {
             match {
-                spec.kind == |voc|::SCALAR_BOOLEAN -> true,
-                spec.kind == |voc|::SCALAR_CALLABLE -> true,
-                spec.kind == |voc|::SCALAR_ADDRESS_INTEGER -> true,
-                spec.kind == |voc|::SCALAR_IEEE_FLOAT && (spec.bits == 32u16 || spec.bits == 64u16) -> true,
-                spec.kind == |voc|::SCALAR_FIXED_INTEGER && spec.bits >= 1u16 && spec.bits <= 64u16 -> true,
+                spec.kind == |vocabulary|::SCALAR_BOOLEAN -> true,
+                spec.kind == |vocabulary|::SCALAR_CALLABLE -> true,
+                spec.kind == |vocabulary|::SCALAR_ADDRESS_INTEGER -> true,
+                spec.kind == |vocabulary|::SCALAR_IEEE_FLOAT && (spec.bits == 32u16 || spec.bits == 64u16) -> true,
+                spec.kind == |vocabulary|::SCALAR_FIXED_INTEGER && spec.bits >= 1u16 && spec.bits <= 64u16 -> true,
                 _ -> false
             }
         }
@@ -804,7 +804,7 @@ public machine reference_shape(
         true -> SCALAR_REFERENCE_BYTE_SIZE,
         false -> 8
     };
-    shape_ok(|voc|::shape_integer(size, 8))
+    shape_ok(|vocabulary|::shape_integer(size, 8))
 }
 
 public machine scalar_storage_type(
@@ -836,10 +836,10 @@ public machine is_packed_vector128_array(
             match !declaration.has_nominal_cleanup && !declaration.owns_linear_claim && declaration.shape_kind == SHAPE_FIXED_ARRAY && declaration.array_extent_kind == EXTENT_LITERAL
                     && declaration.array_len >= 2u64 && declaration.array_len <= 16u64 && declaration.referent_idx < decls.length {
                 true -> {
-                    let elem: StructuralDecl = decls[declaration.referent_idx];
-                    match elem.shape_kind == SHAPE_PRIMITIVE_SCALAR {
+                    let element: StructuralDecl = decls[declaration.referent_idx];
+                    match element.shape_kind == SHAPE_PRIMITIVE_SCALAR {
                         true -> {
-                            let es: ShapeResult = scalar_shape(elem.scalar);
+                            let es: ShapeResult = scalar_shape(element.scalar);
                             let eb: u32 = es.shape.byte_size;
                             let valid_lane: bool8 = es.error == LAYOUT_OK && (eb == 1u32 || eb == 2u32 || eb == 4u32 || eb == 8u32);
                             let stride_ok: bool8 = !has_authored_stride || authored_stride == eb;
@@ -865,9 +865,9 @@ public machine is_internal_vector128_type(
     decls: @[StructuralDecl],
     fields: @[StructuralFieldDecl],
     root: u64,
-    referent: |voc|::ValueShape
+    referent: |vocabulary|::ValueShape
 ) -> bool8 {
-    let outcome: bool8 = match referent.byte_size == 16u32 && referent.class_kind == |voc|::VAL_CLASS_INTEGER && root < decls.length {
+    let outcome: bool8 = match referent.byte_size == 16u32 && referent.class_kind == |vocabulary|::VAL_CLASS_INTEGER && root < decls.length {
         true -> {
             let declaration: StructuralDecl = decls[root];
             match !declaration.has_nominal_cleanup && !declaration.owns_linear_claim {
@@ -898,16 +898,16 @@ public machine is_internal_vector128_type(
         index: u64,
         end: u64,
         found: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> bool8
-        requires index <= end && end <= fs.length && (!found || found_idx < fs.length)
+        requires index <= end && end <= fs.length && (!found || found_index < fs.length)
         terminates by end - index
     {
         let outcome: bool8 = match index < end {
             true -> {
                 let field: StructuralFieldDecl = fs[index];
                 match field.erased || field.kind == FIELD_KIND_ERASED {
-                    true -> check_single_field(ds, fs, index + 1u64, end, found, found_idx),
+                    true -> check_single_field(ds, fs, index + 1u64, end, found, found_index),
                     _ -> {
                         match found {
                             true -> false,
@@ -919,7 +919,7 @@ public machine is_internal_vector128_type(
             _ -> {
                 match found {
                     true -> {
-                        let field_entry: StructuralFieldDecl = fs[found_idx];
+                        let field_entry: StructuralFieldDecl = fs[found_index];
                         match field_entry.kind == FIELD_KIND_STRUCTURAL {
                             true -> {
                                 match {
@@ -950,17 +950,17 @@ public machine fixed_array_shape(
     length: u64,
     type_id: u64
 ) -> ShapeResult {
-    let stride: |voc|::OptU32 = checked_align_up_u32(element_size, element_alignment as u32);
+    let stride: |vocabulary|::OptU32 = checked_align_up_u32(element_size, element_alignment as u32);
     let outcome: ShapeResult = match !stride.some {
         true -> shape_err(LAYOUT_ERR_TOO_LARGE, type_id),
         false -> {
-            let bytes: |voc|::OptU32 = checked_mul_u32_limit(stride.value as u64, length);
+            let bytes: |vocabulary|::OptU32 = checked_mul_u32_limit(stride.value as u64, length);
             let alignment: u16 = match length == 0 {
                 true -> 1,
                 false -> element_alignment
             };
             match bytes.some {
-                true -> shape_ok(|voc|::shape_integer(bytes.value, alignment)),
+                true -> shape_ok(|vocabulary|::shape_integer(bytes.value, alignment)),
                 false -> shape_err(LAYOUT_ERR_TOO_LARGE, type_id)
             }
         }
@@ -1048,15 +1048,15 @@ public machine resolve_all_structural_shapes(
     pkg_witnesses: @[u64],
     out_states: @mutable [u8],
     out_shapes: @mutable [ShapeResult],
-    common_shapes_scratch: @mutable [|voc|::ValueShape],
-    case_shapes_scratch: @mutable [|voc|::ValueShape],
+    common_shapes_scratch: @mutable [|vocabulary|::ValueShape],
+    case_shapes_scratch: @mutable [|vocabulary|::ValueShape],
     case_ranges_scratch: @mutable [|geom|::U64SliceRange],
     sc_common_scratch: @mutable [|geom|::StorageGeometry],
     sc_case_scratch: @mutable [|geom|::StorageGeometry],
     off_common_scratch: @mutable [u64],
     off_case_scratch: @mutable [u64],
-    out_cf_scratch: @mutable [|agg|::PackedFieldLayout],
-    out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_cf_scratch: @mutable [|aggregate_layout|::PackedFieldLayout],
+    out_pf_scratch: @mutable [|aggregate_layout|::PackedFieldLayout],
     out_cr_scratch: @mutable [|geom|::U64SliceRange]
 )
     requires decls.length <= out_states.length && decls.length <= out_shapes.length
@@ -1127,7 +1127,7 @@ public machine resolve_all_structural_shapes(
                                 && declaration.owns_linear_claim && declaration.multiplicity == MULT_LINEAR {
                             true -> {
                                 st[handle.type_idx] = STATE_RESOLVED;
-                                sh[handle.type_idx] = shape_ok(|voc|::shape_integer(handle.bytes, handle.alignment));
+                                sh[handle.type_idx] = shape_ok(|vocabulary|::shape_integer(handle.bytes, handle.alignment));
                                 seed_exec_owners(ds, owners, st, sh, index + 1u64)
                             },
                             _ -> seed_exec_owners(ds, owners, st, sh, index + 1u64)
@@ -1148,15 +1148,15 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
-        common_shapes_s: @mutable [|voc|::ValueShape],
-        case_shapes_s: @mutable [|voc|::ValueShape],
+        common_shapes_s: @mutable [|vocabulary|::ValueShape],
+        case_shapes_s: @mutable [|vocabulary|::ValueShape],
         case_ranges_s: @mutable [|geom|::U64SliceRange],
         sc_common_s: @mutable [|geom|::StorageGeometry],
         sc_case_s: @mutable [|geom|::StorageGeometry],
-        off_common_s: @mutable [u64],
-        off_case_s: @mutable [u64],
-        out_cf_s: @mutable [|agg|::PackedFieldLayout],
-        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        common_field_offsets: @mutable [u64],
+        case_field_offsets: @mutable [u64],
+        packed_common_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
+        packed_case_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         rounds_left: u64
     )
@@ -1178,10 +1178,10 @@ public machine resolve_all_structural_shapes(
                     case_ranges_s,
                     sc_common_s,
                     sc_case_s,
-                    off_common_s,
-                    off_case_s,
-                    out_cf_s,
-                    out_pf_s,
+                    common_field_offsets,
+                    case_field_offsets,
+                    packed_common_fields,
+                    packed_case_fields,
                     out_cr_s,
                     0u64,
                     false
@@ -1201,10 +1201,10 @@ public machine resolve_all_structural_shapes(
                             case_ranges_s,
                             sc_common_s,
                             sc_case_s,
-                            off_common_s,
-                            off_case_s,
-                            out_cf_s,
-                            out_pf_s,
+                            common_field_offsets,
+                            case_field_offsets,
+                            packed_common_fields,
+                            packed_case_fields,
                             out_cr_s,
                             rounds_left - 1u64
                         ),
@@ -1223,15 +1223,15 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
-        common_shapes_s: @mutable [|voc|::ValueShape],
-        case_shapes_s: @mutable [|voc|::ValueShape],
+        common_shapes_s: @mutable [|vocabulary|::ValueShape],
+        case_shapes_s: @mutable [|vocabulary|::ValueShape],
         case_ranges_s: @mutable [|geom|::U64SliceRange],
         sc_common_s: @mutable [|geom|::StorageGeometry],
         sc_case_s: @mutable [|geom|::StorageGeometry],
-        off_common_s: @mutable [u64],
-        off_case_s: @mutable [u64],
-        out_cf_s: @mutable [|agg|::PackedFieldLayout],
-        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        common_field_offsets: @mutable [u64],
+        case_field_offsets: @mutable [u64],
+        packed_common_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
+        packed_case_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         index: u64,
         progressed: bool8
@@ -1256,10 +1256,10 @@ public machine resolve_all_structural_shapes(
                             case_ranges_s,
                             sc_common_s,
                             sc_case_s,
-                            off_common_s,
-                            off_case_s,
-                            out_cf_s,
-                            out_pf_s,
+                            common_field_offsets,
+                            case_field_offsets,
+                            packed_common_fields,
+                            packed_case_fields,
                             out_cr_s,
                             index
                         );
@@ -1276,10 +1276,10 @@ public machine resolve_all_structural_shapes(
                             case_ranges_s,
                             sc_common_s,
                             sc_case_s,
-                            off_common_s,
-                            off_case_s,
-                            out_cf_s,
-                            out_pf_s,
+                            common_field_offsets,
+                            case_field_offsets,
+                            packed_common_fields,
+                            packed_case_fields,
                             out_cr_s,
                             index + 1u64,
                             progressed || step_done
@@ -1299,10 +1299,10 @@ public machine resolve_all_structural_shapes(
                             case_ranges_s,
                             sc_common_s,
                             sc_case_s,
-                            off_common_s,
-                            off_case_s,
-                            out_cf_s,
-                            out_pf_s,
+                            common_field_offsets,
+                            case_field_offsets,
+                            packed_common_fields,
+                            packed_case_fields,
                             out_cr_s,
                             index + 1u64,
                             progressed
@@ -1322,15 +1322,15 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
-        common_shapes_s: @mutable [|voc|::ValueShape],
-        case_shapes_s: @mutable [|voc|::ValueShape],
+        common_shapes_s: @mutable [|vocabulary|::ValueShape],
+        case_shapes_s: @mutable [|vocabulary|::ValueShape],
         case_ranges_s: @mutable [|geom|::U64SliceRange],
         sc_common_s: @mutable [|geom|::StorageGeometry],
         sc_case_s: @mutable [|geom|::StorageGeometry],
-        off_common_s: @mutable [u64],
-        off_case_s: @mutable [u64],
-        out_cf_s: @mutable [|agg|::PackedFieldLayout],
-        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        common_field_offsets: @mutable [u64],
+        case_field_offsets: @mutable [u64],
+        packed_common_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
+        packed_case_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         index: u64
     ) -> bool8
@@ -1377,7 +1377,7 @@ public machine resolve_all_structural_shapes(
                 match declaration.atomic_cmpxchg_only {
                     true -> {
                         st[index] = STATE_RESOLVED;
-                        sh[index] = shape_ok(|voc|::shape_integer(16u32, 16u16));
+                        sh[index] = shape_ok(|vocabulary|::shape_integer(16u32, 16u16));
                         true
                     },
                     _ -> {
@@ -1404,7 +1404,7 @@ public machine resolve_all_structural_shapes(
                 match declaration.referent_idx < ds.length {
                     true -> {
                         st[index] = STATE_RESOLVED;
-                        sh[index] = shape_ok(|voc|::shape_integer(16u32, 8u16));
+                        sh[index] = shape_ok(|vocabulary|::shape_integer(16u32, 8u16));
                         true
                     },
                     _ -> {
@@ -1475,10 +1475,10 @@ public machine resolve_all_structural_shapes(
                     case_ranges_s,
                     sc_common_s,
                     sc_case_s,
-                    off_common_s,
-                    off_case_s,
-                    out_cf_s,
-                    out_pf_s,
+                    common_field_offsets,
+                    case_field_offsets,
+                    packed_common_fields,
+                    packed_case_fields,
                     out_cr_s,
                     index,
                     declaration
@@ -1511,7 +1511,7 @@ public machine resolve_all_structural_shapes(
                 match empty_primitive_array(ds, index) {
                     true -> {
                         st[index] = STATE_RESOLVED;
-                        sh[index] = shape_ok(|voc|::shape_integer(0u32, 1u16));
+                        sh[index] = shape_ok(|vocabulary|::shape_integer(0u32, 1u16));
                         true
                     },
                     _ -> {
@@ -1526,7 +1526,7 @@ public machine resolve_all_structural_shapes(
                                         true
                                     },
                                     _ -> {
-                                        let element: |voc|::ValueShape = sh[declaration.referent_idx].shape;
+                                        let element: |vocabulary|::ValueShape = sh[declaration.referent_idx].shape;
                                         let result: ShapeResult = fixed_array_shape(
                                             element.byte_size,
                                             element.alignment,
@@ -1582,7 +1582,7 @@ public machine resolve_all_structural_shapes(
                         match declaration.authored_byte_size <= 4294967295u64 && declaration.authored_alignment <= 65535u64 {
                             true -> {
                                 st[index] = STATE_RESOLVED;
-                                sh[index] = shape_ok(|voc|::shape_integer(declaration.authored_byte_size as u32, declaration.authored_alignment as u16));
+                                sh[index] = shape_ok(|vocabulary|::shape_integer(declaration.authored_byte_size as u32, declaration.authored_alignment as u16));
                                 true
                             },
                             _ -> {
@@ -1644,7 +1644,7 @@ public machine resolve_all_structural_shapes(
                                                 true
                                             },
                                             _ -> {
-                                                let child_sh: |voc|::ValueShape = sh[field.nested_type_idx].shape;
+                                                let child_sh: |vocabulary|::ValueShape = sh[field.nested_type_idx].shape;
                                                 advance_rec(ds, fs, st, sh, index, owner_id, fi, fend, byte_size, align, child_sh)
                                             }
                                         }
@@ -1672,11 +1672,11 @@ public machine resolve_all_structural_shapes(
                 }
             },
             _ -> {
-                let fin: |voc|::OptU32 = checked_align_up_u32(byte_size, align as u32);
+                let fin: |vocabulary|::OptU32 = checked_align_up_u32(byte_size, align as u32);
                 match fin.some {
                     true -> {
                         st[index] = STATE_RESOLVED;
-                        sh[index] = shape_ok(|voc|::shape_integer(fin.value, align));
+                        sh[index] = shape_ok(|vocabulary|::shape_integer(fin.value, align));
                         true
                     },
                     _ -> {
@@ -1701,7 +1701,7 @@ public machine resolve_all_structural_shapes(
         fend: u64,
         byte_size: u32,
         align: u16,
-        fshape: |voc|::ValueShape
+        fshape: |vocabulary|::ValueShape
     ) -> bool8
         requires index < ds.length && ds.length <= st.length && ds.length <= sh.length && fi < fend && fend <= fs.length
     {
@@ -1709,7 +1709,7 @@ public machine resolve_all_structural_shapes(
             true -> fshape.alignment,
             _ -> align
         };
-        let aligned: |voc|::OptU32 = checked_align_up_u32(byte_size, fshape.alignment as u32);
+        let aligned: |vocabulary|::OptU32 = checked_align_up_u32(byte_size, fshape.alignment as u32);
         let outcome: bool8 = match aligned.some && aligned.value <= 4294967295u32 - fshape.byte_size {
             true -> walk_rec_fields(ds, fs, st, sh, index, owner_id, fi + 1u64, fend, aligned.value + fshape.byte_size, next_align),
             _ -> {
@@ -1729,19 +1729,19 @@ public machine resolve_all_structural_shapes(
         owner_id: u64,
         fi: u64,
         fend: u64,
-        out_buf: @mutable [|voc|::ValueShape],
-        out_pos: u64
+        output_buffer: @mutable [|vocabulary|::ValueShape],
+        output_position: u64
     ) -> CollectStatus
-        requires ds.length <= st.length && ds.length <= sh.length && fi <= fend && fend <= fs.length && out_pos <= out_buf.length
+        requires ds.length <= st.length && ds.length <= sh.length && fi <= fend && fend <= fs.length && output_position <= output_buffer.length
         terminates by fend - fi
     {
         let outcome: CollectStatus = match fi < fend {
             true -> {
                 let field: StructuralFieldDecl = fs[fi];
                 match field.erased {
-                    true -> collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, out_buf, out_pos),
+                    true -> collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, output_buffer, output_position),
                     _ -> {
-                        match out_pos < out_buf.length {
+                        match output_position < output_buffer.length {
                             true -> {
                                 match field.kind == FIELD_KIND_STRUCTURAL {
                                     true -> {
@@ -1749,17 +1749,26 @@ public machine resolve_all_structural_shapes(
                                             true -> {
                                                 let cst: u8 = st[field.nested_type_idx];
                                                 match {
-                                                    cst == STATE_PENDING -> CollectStatus { status: 1u8, count: out_pos, err: shape_err(LAYOUT_OK, 0u64) },
-                                                    cst == STATE_ERROR -> CollectStatus { status: 2u8, count: out_pos, err: sh[field.nested_type_idx] },
+                                                    cst == STATE_PENDING ->
+                                                        CollectStatus {
+                                                            status: 1u8,
+                                                            count: output_position,
+                                                            err: shape_err(LAYOUT_OK, 0u64)
+                                                        },
+                                                    cst == STATE_ERROR -> CollectStatus {
+                                                            status: 2u8,
+                                                            count: output_position,
+                                                            err: sh[field.nested_type_idx]
+                                                        },
                                                     _ -> {
-                                                        out_buf[out_pos] = sh[field.nested_type_idx].shape;
-                                                        collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, out_buf, out_pos + 1u64)
+                                                        output_buffer[output_position] = sh[field.nested_type_idx].shape;
+                                                        collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, output_buffer, output_position + 1u64)
                                                     }
                                                 }
                                             },
                                             _ -> CollectStatus {
                                                     status: 2u8,
-                                                    count: out_pos,
+                                                    count: output_position,
                                                     err: shape_err(LAYOUT_ERR_UNKNOWN, owner_id)
                                                 }
                                         }
@@ -1767,10 +1776,10 @@ public machine resolve_all_structural_shapes(
                                     _ -> {
                                         let fr: ShapeResult = scalar_field_shape(field, owner_id);
                                         match fr.error != LAYOUT_OK {
-                                            true -> CollectStatus { status: 2u8, count: out_pos, err: fr },
+                                            true -> CollectStatus { status: 2u8, count: output_position, err: fr },
                                             _ -> {
-                                                out_buf[out_pos] = fr.shape;
-                                                collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, out_buf, out_pos + 1u64)
+                                                output_buffer[output_position] = fr.shape;
+                                                collect_field_shapes(ds, fs, st, sh, owner_id, fi + 1u64, fend, output_buffer, output_position + 1u64)
                                             }
                                         }
                                     }
@@ -1778,14 +1787,18 @@ public machine resolve_all_structural_shapes(
                             },
                             _ -> CollectStatus {
                                     status: 2u8,
-                                    count: out_pos,
+                                    count: output_position,
                                     err: shape_err(LAYOUT_ERR_UNSUPPORTED_SUM, owner_id)
                                 }
                         }
                     }
                 }
             },
-            _ -> CollectStatus { status: 0u8, count: out_pos, err: shape_err(LAYOUT_OK, 0u64) }
+            _ -> CollectStatus {
+                    status: 0u8,
+                    count: output_position,
+                    err: shape_err(LAYOUT_OK, 0u64)
+                }
         };
         outcome
     }
@@ -1799,35 +1812,48 @@ public machine resolve_all_structural_shapes(
         owner_id: u64,
         ci: u64,
         cend: u64,
-        case_out_idx: u64,
-        out_case_fields: @mutable [|voc|::ValueShape],
-        cf_pos: u64,
+        case_output_index: u64,
+        output_case_fields: @mutable [|vocabulary|::ValueShape],
+        cf_position: u64,
         out_case_ranges: @mutable [|geom|::U64SliceRange]
     ) -> CollectStatus
         requires ds.length <= st.length
             && ds.length <= sh.length
             && ci <= cend
             && cend <= cs.length
-            && cf_pos <= out_case_fields.length
-            && case_out_idx <= out_case_ranges.length
+            && cf_position <= output_case_fields.length
+            && case_output_index <= out_case_ranges.length
         terminates by cend - ci
     {
         let selected_outcome: CollectStatus = match ci < cend {
             true -> {
-                match case_out_idx < out_case_ranges.length {
+                match case_output_index < out_case_ranges.length {
                     true -> {
                         let third: StructuralCaseDecl = cs[ci];
                         let fstart: u64 = third.field_start;
                         let flen: u64 = third.field_len;
                         match fstart <= fs.length && flen <= fs.length - fstart {
                             true -> {
-                                let outcome: CollectStatus = collect_field_shapes(ds, fs, st, sh, owner_id, fstart, fstart + flen, out_case_fields, cf_pos);
+                                let outcome: CollectStatus = collect_field_shapes(
+                                    ds,
+                                    fs,
+                                    st,
+                                    sh,
+                                    owner_id,
+                                    fstart,
+                                    fstart + flen,
+                                    output_case_fields,
+                                    cf_position
+                                );
                                 match outcome.status != 0u8 {
                                     true -> outcome,
                                     _ -> {
-                                        match outcome.count >= cf_pos && outcome.count <= out_case_fields.length {
+                                        match outcome.count >= cf_position && outcome.count <= output_case_fields.length {
                                             true -> {
-                                                out_case_ranges[case_out_idx] = |geom|::U64SliceRange { start: cf_pos, len: outcome.count - cf_pos };
+                                                out_case_ranges[case_output_index] = |geom|::U64SliceRange {
+                                                    start: cf_position,
+                                                    len: outcome.count - cf_position
+                                                };
                                                 collect_cases(
                                                     ds,
                                                     fs,
@@ -1837,15 +1863,15 @@ public machine resolve_all_structural_shapes(
                                                     owner_id,
                                                     ci + 1u64,
                                                     cend,
-                                                    case_out_idx + 1u64,
-                                                    out_case_fields,
+                                                    case_output_index + 1u64,
+                                                    output_case_fields,
                                                     outcome.count,
                                                     out_case_ranges
                                                 )
                                             },
                                             _ -> CollectStatus {
                                                     status: 2u8,
-                                                    count: cf_pos,
+                                                    count: cf_position,
                                                     err: shape_err(LAYOUT_ERR_UNSUPPORTED_SUM, owner_id)
                                                 }
                                         }
@@ -1854,19 +1880,23 @@ public machine resolve_all_structural_shapes(
                             },
                             _ -> CollectStatus {
                                     status: 2u8,
-                                    count: cf_pos,
+                                    count: cf_position,
                                     err: shape_err(LAYOUT_ERR_INVALID_GEOMETRY, owner_id)
                                 }
                         }
                     },
                     _ -> CollectStatus {
                             status: 2u8,
-                            count: cf_pos,
+                            count: cf_position,
                             err: shape_err(LAYOUT_ERR_UNSUPPORTED_SUM, owner_id)
                         }
                 }
             },
-            _ -> CollectStatus { status: 0u8, count: cf_pos, err: shape_err(LAYOUT_OK, 0u64) }
+            _ -> CollectStatus {
+                    status: 0u8,
+                    count: cf_position,
+                    err: shape_err(LAYOUT_OK, 0u64)
+                }
         };
         selected_outcome
     }
@@ -1877,15 +1907,15 @@ public machine resolve_all_structural_shapes(
         cs: @[StructuralCaseDecl],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
-        common_shapes_s: @mutable [|voc|::ValueShape],
-        case_shapes_s: @mutable [|voc|::ValueShape],
+        common_shapes_s: @mutable [|vocabulary|::ValueShape],
+        case_shapes_s: @mutable [|vocabulary|::ValueShape],
         case_ranges_s: @mutable [|geom|::U64SliceRange],
         sc_common_s: @mutable [|geom|::StorageGeometry],
         sc_case_s: @mutable [|geom|::StorageGeometry],
-        off_common_s: @mutable [u64],
-        off_case_s: @mutable [u64],
-        out_cf_s: @mutable [|agg|::PackedFieldLayout],
-        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        common_field_offsets: @mutable [u64],
+        case_field_offsets: @mutable [u64],
+        packed_common_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
+        packed_case_fields: @mutable [|aggregate_layout|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         index: u64,
         declaration: StructuralDecl
@@ -1955,7 +1985,10 @@ public machine resolve_all_structural_shapes(
                                                 match declaration.target_sum_resolved && declaration.target_alignment > 0u16 {
                                                     true -> {
                                                         st[index] = STATE_RESOLVED;
-                                                        sh[index] = shape_ok(|voc|::shape_integer(declaration.target_byte_size, declaration.target_alignment));
+                                                        sh[index] = shape_ok(|vocabulary|::shape_integer(
+                                                            declaration.target_byte_size,
+                                                            declaration.target_alignment
+                                                        ));
                                                         true
                                                     },
                                                     _ -> {
@@ -1976,20 +2009,20 @@ public machine resolve_all_structural_shapes(
                                                 };
                                                 match use_zs && c1_start < case_shapes_s.length {
                                                     true -> {
-                                                        let payload: |voc|::ValueShape = case_shapes_s[c1_start];
+                                                        let payload: |vocabulary|::ValueShape = case_shapes_s[c1_start];
                                                         mutable zs_cr: [|geom|::U64SliceRange; 2];
                                                         mutable zs_co: [u64; 1];
-                                                        mutable zs_cf: [|agg|::PackedFieldLayout; 1];
-                                                        let hdr: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_zero_sentinel_sum_layout(
+                                                        mutable zs_cf: [|aggregate_layout|::PackedFieldLayout; 1];
+                                                        let header: |aggregate_layout|::ConventionalSumLayoutHeader = |aggregate_layout|::evaluate_zero_sentinel_sum_layout(
                                                             payload,
                                                             @mutable zs_cr[..],
                                                             @mutable zs_co[..],
                                                             @mutable zs_cf[..]
                                                         );
-                                                        match hdr.error == |agg|::AGG_LAYOUT_OK {
+                                                        match header.error == |aggregate_layout|::AGG_LAYOUT_OK {
                                                             true -> {
                                                                 st[index] = STATE_RESOLVED;
-                                                                sh[index] = shape_ok(hdr.shape);
+                                                                sh[index] = shape_ok(header.shape);
                                                                 true
                                                             },
                                                             _ -> {
@@ -2000,26 +2033,26 @@ public machine resolve_all_structural_shapes(
                                                         }
                                                     },
                                                     _ -> {
-                                                        match cr.count <= common_shapes_s.length && cr.count <= sc_common_s.length && cr.count <= off_common_s.length
-                                                                && cr.count <= out_cf_s.length && pr.count <= case_shapes_s.length && pr.count <= sc_case_s.length
-                                                                && pr.count <= off_case_s.length && pr.count <= out_pf_s.length {
+                                                        match cr.count <= common_shapes_s.length && cr.count <= sc_common_s.length && cr.count <= common_field_offsets.length
+                                                                && cr.count <= packed_common_fields.length && pr.count <= case_shapes_s.length
+                                                                && pr.count <= sc_case_s.length && pr.count <= case_field_offsets.length && pr.count <= packed_case_fields.length {
                                                             true -> {
-                                                                let hdr: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+                                                                let header: |aggregate_layout|::ConventionalSumLayoutHeader = |aggregate_layout|::evaluate_conventional_sum_layout(
                                                                     @common_shapes_s[0u64..cr.count],
                                                                     @case_ranges_s[0u64..clen],
                                                                     @case_shapes_s[0u64..pr.count],
                                                                     sc_common_s,
                                                                     sc_case_s,
-                                                                    off_common_s,
+                                                                    common_field_offsets,
                                                                     out_cr_s,
-                                                                    off_case_s,
-                                                                    out_cf_s,
-                                                                    out_pf_s
+                                                                    case_field_offsets,
+                                                                    packed_common_fields,
+                                                                    packed_case_fields
                                                                 );
-                                                                match hdr.error == |agg|::AGG_LAYOUT_OK {
+                                                                match header.error == |aggregate_layout|::AGG_LAYOUT_OK {
                                                                     true -> {
                                                                         st[index] = STATE_RESOLVED;
-                                                                        sh[index] = shape_ok(hdr.shape);
+                                                                        sh[index] = shape_ok(header.shape);
                                                                         true
                                                                     },
                                                                     _ -> {
@@ -2112,7 +2145,7 @@ public machine field_storage_shape(
             let sr: ShapeResult = scalar_shape(field.stored_scalar);
             match sr.error == LAYOUT_OK {
                 true ->
-                    shape_ok(|voc|::ValueShape {
+                    shape_ok(|vocabulary|::ValueShape {
                         class_kind: sr.shape.class_kind,
                         aux_a: sr.shape.aux_a,
                         aux_b: sr.shape.aux_b,
@@ -2126,24 +2159,24 @@ public machine field_storage_shape(
             match field.element_stride <= 4294967295u64 && field.kind == FIELD_KIND_STRUCTURAL && field.nested_type_idx < decls.length {
                 true -> {
                     let array: StructuralDecl = decls[field.nested_type_idx];
-                    let elem_idx: u64 = array.referent_idx;
-                    match array.shape_kind == SHAPE_FIXED_ARRAY && array.array_extent_kind == EXTENT_LITERAL && elem_idx < decls.length {
+                    let element_index: u64 = array.referent_idx;
+                    match array.shape_kind == SHAPE_FIXED_ARRAY && array.array_extent_kind == EXTENT_LITERAL && element_index < decls.length {
                         true -> {
-                            let er: ShapeResult = resolved[elem_idx];
+                            let er: ShapeResult = resolved[element_index];
                             match er.error == LAYOUT_OK {
                                 true -> {
                                     let stride: u32 = field.element_stride as u32;
                                     let ea: u32 = er.shape.alignment as u32;
                                     match ea > 0u32 && stride >= er.shape.byte_size && (stride % ea) == 0u32 {
                                         true -> {
-                                            let bytes: |voc|::OptU32 = checked_mul_u32_limit(stride as u64, array.array_len);
+                                            let bytes: |vocabulary|::OptU32 = checked_mul_u32_limit(stride as u64, array.array_len);
                                             match bytes.some {
                                                 true -> {
                                                     let align: u16 = match array.array_len == 0u64 {
                                                         true -> 1u16,
                                                         _ -> er.shape.alignment
                                                     };
-                                                    shape_ok(|voc|::shape_integer(bytes.value, align))
+                                                    shape_ok(|vocabulary|::shape_integer(bytes.value, align))
                                                 },
                                                 _ -> shape_err(LAYOUT_ERR_INVALID_GEOMETRY, owner_id)
                                             }
@@ -2176,7 +2209,7 @@ public machine field_placement(
 {
     let fail: NativeFieldPlacementResult = NativeFieldPlacementResult {
         error: LAYOUT_ERR_INVALID_GEOMETRY,
-        shape: |voc|::shape_integer(0u32, 0u16),
+        shape: |vocabulary|::shape_integer(0u32, 0u16),
         byte_offset: 0u32,
         has_element_stride: false,
         element_stride: 0u32
@@ -2184,12 +2217,12 @@ public machine field_placement(
     let outcome: NativeFieldPlacementResult = match owner_idx < decls.length {
         true -> {
             let owner_id: u64 = decls[owner_idx].type_id;
-            let owner_res: ShapeResult = resolved[owner_idx];
-            match owner_res.error != LAYOUT_OK {
+            let owner_result: ShapeResult = resolved[owner_idx];
+            match owner_result.error != LAYOUT_OK {
                 true ->
                     NativeFieldPlacementResult {
-                        error: owner_res.error,
-                        shape: |voc|::shape_integer(0u32, 0u16),
+                        error: owner_result.error,
+                        shape: |vocabulary|::shape_integer(0u32, 0u16),
                         byte_offset: 0u32,
                         has_element_stride: false,
                         element_stride: 0u32
@@ -2203,14 +2236,14 @@ public machine field_placement(
                                 true ->
                                     NativeFieldPlacementResult {
                                         error: fr.error,
-                                        shape: |voc|::shape_integer(0u32, 0u16),
+                                        shape: |vocabulary|::shape_integer(0u32, 0u16),
                                         byte_offset: 0u32,
                                         has_element_stride: false,
                                         element_stride: 0u32
                                     },
                                 _ -> {
-                                    let offset: |voc|::OptU32 = checked_align_up_u32(conventional_offset, fr.shape.alignment as u32);
-                                    match offset.some && offset.value <= 4294967295u32 - fr.shape.byte_size && offset.value + fr.shape.byte_size <= owner_res.shape.byte_size {
+                                    let offset: |vocabulary|::OptU32 = checked_align_up_u32(conventional_offset, fr.shape.alignment as u32);
+                                    match offset.some && offset.value <= 4294967295u32 - fr.shape.byte_size && offset.value + fr.shape.byte_size <= owner_result.shape.byte_size {
                                         true ->
                                             NativeFieldPlacementResult {
                                                 error: LAYOUT_OK,
@@ -2235,7 +2268,7 @@ public machine field_placement(
                                                 true ->
                                                     NativeFieldPlacementResult {
                                                         error: fr.error,
-                                                        shape: |voc|::shape_integer(0u32, 0u16),
+                                                        shape: |vocabulary|::shape_integer(0u32, 0u16),
                                                         byte_offset: 0u32,
                                                         has_element_stride: false,
                                                         element_stride: 0u32
@@ -2246,7 +2279,7 @@ public machine field_placement(
                                                         true -> field.element_stride as u32,
                                                         _ -> 0u32
                                                     };
-                                                    match boff <= 4294967295u32 - fr.shape.byte_size && boff + fr.shape.byte_size <= owner_res.shape.byte_size {
+                                                    match boff <= 4294967295u32 - fr.shape.byte_size && boff + fr.shape.byte_size <= owner_result.shape.byte_size {
                                                         true ->
                                                             NativeFieldPlacementResult {
                                                                 error: LAYOUT_OK,
@@ -2273,7 +2306,7 @@ public machine field_placement(
         _ ->
             NativeFieldPlacementResult {
                 error: LAYOUT_ERR_UNKNOWN,
-                shape: |voc|::shape_integer(0u32, 0u16),
+                shape: |vocabulary|::shape_integer(0u32, 0u16),
                 byte_offset: 0u32,
                 has_element_stride: false,
                 element_stride: 0u32
@@ -2300,14 +2333,14 @@ public machine scalar_array_storage(
             element_bytes: 0u32,
             stride: 0u32,
             count: 0u64,
-            shape: |voc|::shape_integer(0u32, 0u16)
+            shape: |vocabulary|::shape_integer(0u32, 0u16)
         }
     }
 
     machine walk(
         ds: @[StructuralDecl],
         outcome: @[ShapeResult],
-        root_idx: u64,
+        root_index: u64,
         current: u64,
         count_ok: bool8,
         count: u64,
@@ -2317,49 +2350,49 @@ public machine scalar_array_storage(
         requires ds.length <= outcome.length && depth <= ds.length
         terminates by ds.length - depth
     {
-        let selected_outcome: ScalarArrayStorage = match depth < ds.length && current < ds.length && root_idx < ds.length {
+        let selected_outcome: ScalarArrayStorage = match depth < ds.length && current < ds.length && root_index < ds.length {
             true -> {
                 let declaration: StructuralDecl = ds[current];
                 match {
                     declaration.shape_kind == SHAPE_FIXED_ARRAY && declaration.array_extent_kind == EXTENT_LITERAL -> {
                         let next_empty: bool8 = empty || declaration.array_len == 0u64;
-                        let prod: |voc|::OptU32 = checked_mul_u32_limit(count, declaration.array_len);
+                        let prod: |vocabulary|::OptU32 = checked_mul_u32_limit(count, declaration.array_len);
                         let next_ok: bool8 = count_ok && prod.some;
                         let next_count: u64 = match next_ok {
                             true -> prod.value as u64,
                             _ -> 0u64
                         };
-                        walk(ds, outcome, root_idx, declaration.referent_idx, next_ok, next_count, next_empty, depth + 1u64)
+                        walk(ds, outcome, root_index, declaration.referent_idx, next_ok, next_count, next_empty, depth + 1u64)
                     },
-                    declaration.shape_kind == SHAPE_PRIMITIVE_SCALAR && current != root_idx && declaration.scalar.closed -> {
+                    declaration.shape_kind == SHAPE_PRIMITIVE_SCALAR && current != root_index && declaration.scalar.closed -> {
                         let leaf_r: ShapeResult = outcome[current];
-                        let root_r: ShapeResult = outcome[root_idx];
+                        let root_r: ShapeResult = outcome[root_index];
                         match leaf_r.error == LAYOUT_OK && root_r.error == LAYOUT_OK {
                             true -> {
-                                let max_eb: u32 = match declaration.scalar.kind == |voc|::SCALAR_FIXED_INTEGER {
+                                let max_eb: u32 = match declaration.scalar.kind == |vocabulary|::SCALAR_FIXED_INTEGER {
                                     true -> {
                                         ((declaration.scalar.bits as u32) + 7u32) / 8u32
                                     },
                                     _ -> 8u32
                                 };
                                 let eb: u32 = leaf_r.shape.byte_size;
-                                let stride_opt: |voc|::OptU32 = checked_align_up_u32(eb, leaf_r.shape.alignment as u32);
+                                let stride_opt: |vocabulary|::OptU32 = checked_align_up_u32(eb, leaf_r.shape.alignment as u32);
                                 match eb >= 1u32 && eb <= max_eb && stride_opt.some && (empty || count_ok) {
                                     true -> {
-                                        let final_cnt: u64 = match empty {
+                                        let final_count: u64 = match empty {
                                             true -> 0u64,
                                             _ -> count
                                         };
-                                        let total_bytes: |voc|::OptU32 = checked_mul_u32_limit(final_cnt, stride_opt.value as u64);
+                                        let total_bytes: |vocabulary|::OptU32 = checked_mul_u32_limit(final_count, stride_opt.value as u64);
                                         match total_bytes.some && total_bytes.value == root_r.shape.byte_size {
                                             true ->
                                                 ScalarArrayStorage {
                                                     valid: true,
-                                                    structural_type_id: ds[root_idx].type_id,
+                                                    structural_type_id: ds[root_index].type_id,
                                                     element: declaration.scalar,
                                                     element_bytes: eb,
                                                     stride: stride_opt.value,
-                                                    count: final_cnt,
+                                                    count: final_count,
                                                     shape: root_r.shape
                                                 },
                                             _ -> invalid()
@@ -2391,15 +2424,15 @@ public machine formal_storage_shape(
     let outcome: ShapeResult = match root < decls.length {
         true -> {
             let declaration: StructuralDecl = decls[root];
-            let pointer: |voc|::OptValueShape = opaque_borrow_transport(declaration.shape_kind, access);
+            let pointer: |vocabulary|::OptValueShape = opaque_borrow_transport(declaration.shape_kind, access);
             match pointer.some {
                 true -> shape_ok(pointer.shape),
                 _ -> {
-                    let elem: OptU64Idx = borrowed_slice_element(declaration, access);
-                    match elem.some {
+                    let element: OptU64Idx = borrowed_slice_element(declaration, access);
+                    match element.some {
                         true -> {
-                            match elem.value < decls.length {
-                                true -> shape_ok(|voc|::shape_integer(16u32, 8u16)),
+                            match element.value < decls.length {
+                                true -> shape_ok(|vocabulary|::shape_integer(16u32, 8u16)),
                                 _ -> shape_err(LAYOUT_ERR_UNKNOWN, declaration.type_id)
                             }
                         },
@@ -2417,27 +2450,30 @@ public machine internal_borrow_shape(
     decls: @[StructuralDecl],
     resolved: @[ShapeResult],
     root: u64
-) -> |voc|::OptValueShape
+) -> |vocabulary|::OptValueShape
     requires decls.length <= resolved.length
 {
-    let none: |voc|::OptValueShape = |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) };
-    let outcome: |voc|::OptValueShape = match root < decls.length {
+    let none: |vocabulary|::OptValueShape = |vocabulary|::OptValueShape { some: false, shape: |vocabulary|::shape_integer(0u32, 0u16) };
+    let outcome: |vocabulary|::OptValueShape = match root < decls.length {
         true -> {
             let declaration: StructuralDecl = decls[root];
             match {
                 declaration.shape_kind == SHAPE_ELEMENT_VIEW && !declaration.view_has_access ->
-                    |voc|::OptValueShape {
+                    |vocabulary|::OptValueShape {
                         some: true,
-                        shape: |voc|::shape_borrowed_reference(16u32, 8u16)
+                        shape: |vocabulary|::shape_borrowed_reference(16u32, 8u16)
                     },
-                scalar_storage_type(decls, root).some -> |voc|::OptValueShape { some: true, shape: |voc|::shape_borrowed_scalar_reference() },
+                scalar_storage_type(decls, root).some -> |vocabulary|::OptValueShape {
+                        some: true,
+                        shape: |vocabulary|::shape_borrowed_scalar_reference()
+                    },
                 _ -> {
                     let range_value: ShapeResult = resolved[root];
                     match range_value.error == LAYOUT_OK {
                         true ->
-                            |voc|::OptValueShape {
+                            |vocabulary|::OptValueShape {
                                 some: true,
-                                shape: |voc|::shape_borrowed_reference(range_value.shape.byte_size, range_value.shape.alignment)
+                                shape: |vocabulary|::shape_borrowed_reference(range_value.shape.byte_size, range_value.shape.alignment)
                             },
                         _ -> none
                     }
@@ -2455,17 +2491,17 @@ public machine structural_parameter_shape(
     root: u64,
     access: u8,
     multiplicity: u8
-) -> |voc|::OptValueShape
+) -> |vocabulary|::OptValueShape
     requires decls.length <= resolved.length
 {
-    let none: |voc|::OptValueShape = |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) };
-    let outcome: |voc|::OptValueShape = match root < decls.length {
+    let none: |vocabulary|::OptValueShape = |vocabulary|::OptValueShape { some: false, shape: |vocabulary|::shape_integer(0u32, 0u16) };
+    let outcome: |vocabulary|::OptValueShape = match root < decls.length {
         true -> {
             match access == ACCESS_OWNED {
                 true -> {
                     let range_value: ShapeResult = resolved[root];
                     match range_value.error == LAYOUT_OK {
-                        true -> |voc|::OptValueShape { some: true, shape: range_value.shape },
+                        true -> |vocabulary|::OptValueShape { some: true, shape: range_value.shape },
                         _ -> none
                     }
                 },
@@ -2474,7 +2510,7 @@ public machine structural_parameter_shape(
                     let is_nonlinear: bool8 = multiplicity == MULT_AFFINE || multiplicity == MULT_COPY;
                     match is_borrow && is_nonlinear {
                         true -> {
-                            let opq: |voc|::OptValueShape = opaque_borrow_transport(decls[root].shape_kind, access);
+                            let opq: |vocabulary|::OptValueShape = opaque_borrow_transport(decls[root].shape_kind, access);
                             match opq.some {
                                 true -> opq,
                                 _ -> internal_borrow_shape(decls, resolved, root)

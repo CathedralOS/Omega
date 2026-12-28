@@ -1,17 +1,18 @@
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_facade}/source/build_edit.omg as editor;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait EditTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -24,8 +25,9 @@ machine check_build_body_and_receiver(
     source: @[u8],
     page: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let parsed_ok: bool8 = |syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete;
     let imports_ok: bool8 = |editor|::dependency_import(source, page, 0) && !|editor|::dependency_import(source, page, 1);
     let non_canon_ok: bool8 = |editor|::discover(source, page, "other") in |editor|::Discovery::NonCanonicalSignature;
@@ -39,8 +41,9 @@ machine check_build_body_and_receiver(
 
 public machine build_body_and_receiver()
     satisfies EditTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let source: @[u8] = "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -59,8 +62,9 @@ machine check_literal_ranges(
     source: @[u8],
     page: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let parsed_ok: bool8 = |syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete;
     let count: u64 = |editor|::literal_extent(page);
     let bytes: @[u8] = |editor|::literal(page, 0, count);
@@ -73,8 +77,9 @@ machine check_literal_ranges(
 
 public machine literal_ranges()
     satisfies EditTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let source: @[u8] = "machine message() -> @[u8] { \"abc\" }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {

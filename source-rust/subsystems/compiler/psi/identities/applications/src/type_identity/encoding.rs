@@ -64,13 +64,13 @@ impl Spelled for CoordinateTag {
 /// A declaration's name and selected signature identify one overload.
 /// Source producers and receiving checks must frame both the same way.
 pub fn callable_declaration_path(path: &str, callable: &str) -> String {
-    let decl_tag = CoordinateTag::Declaration.spelling();
+    let declaration_tag = CoordinateTag::Declaration.spelling();
     let path_tag = CoordinateTag::Path.spelling();
     let path_escaped_len = escaped_len(path);
     let mut output = String::with_capacity(
-        decl_tag.len() + path_tag.len() + path_escaped_len + callable.len() + 5,
+        declaration_tag.len() + path_tag.len() + path_escaped_len + callable.len() + 5,
     );
-    output.push_str(decl_tag);
+    output.push_str(declaration_tag);
     output.push('(');
     push_framed_atom_with_len(&mut output, path_tag, path, path_escaped_len);
     output.push(',');

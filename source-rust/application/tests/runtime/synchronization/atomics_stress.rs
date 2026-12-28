@@ -55,10 +55,10 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn omega_command(working_dir: &Path) -> Command {
+fn omega_command(working_directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command
-        .current_dir(working_dir)
+        .current_dir(working_directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             workspace_root().join("source/library"),
@@ -132,13 +132,13 @@ fn verify_psi_native_validators_and_cross_targets(
     cross_targets: &[&str],
 ) {
     let scratch = ScratchDir::new(label);
-    let app_dir = scratch.path().join("app");
-    fs::create_dir_all(&app_dir).unwrap();
-    fs::write(app_dir.join("build.omg"), build_source).unwrap();
-    fs::write(app_dir.join("main.omg"), main_source).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir_all(&application_directory).unwrap();
+    fs::write(application_directory.join("build.omg"), build_source).unwrap();
+    fs::write(application_directory.join("main.omg"), main_source).unwrap();
 
     // 1. Psi execution
-    let psi_output = omega_command(&app_dir)
+    let psi_output = omega_command(&application_directory)
         .args(["run", "build.omg"])
         .output()
         .expect("run omega Psi interpreter");
@@ -152,9 +152,9 @@ fn verify_psi_native_validators_and_cross_targets(
 
     // 2. Host native build with --every-validator
     let host_target = host_target_name();
-    let host_build_dir = scratch.path().join("host_out");
+    let host_build_directory = scratch.path().join("host_out");
     let host_report_path = scratch.path().join("host_report.txt");
-    let host_build = omega_command(&app_dir)
+    let host_build = omega_command(&application_directory)
         .args([
             "build",
             "--every-validator",
@@ -162,7 +162,7 @@ fn verify_psi_native_validators_and_cross_targets(
             host_target,
             "--build-dir",
         ])
-        .arg(&host_build_dir)
+        .arg(&host_build_directory)
         .arg("--report-file")
         .arg(&host_report_path)
         .arg("build.omg")
@@ -227,16 +227,16 @@ fn verify_psi_native_validators_and_cross_targets(
     );
 
     // Clean host build dir promptly to conserve disk space.
-    let _ = fs::remove_dir_all(&host_build_dir);
+    let _ = fs::remove_dir_all(&host_build_directory);
 
     // 4. Cross-target builds with --every-validator
     for &target in cross_targets {
         if target == host_target {
             continue;
         }
-        let cross_build_dir = scratch.path().join(format!("cross_{target}"));
+        let cross_build_directory = scratch.path().join(format!("cross_{target}"));
         let cross_report_path = scratch.path().join(format!("cross_{target}_report.txt"));
-        let cross_build = omega_command(&app_dir)
+        let cross_build = omega_command(&application_directory)
             .args([
                 "build",
                 "--every-validator",
@@ -244,7 +244,7 @@ fn verify_psi_native_validators_and_cross_targets(
                 target,
                 "--build-dir",
             ])
-            .arg(&cross_build_dir)
+            .arg(&cross_build_directory)
             .arg("--report-file")
             .arg(&cross_report_path)
             .arg("build.omg")
@@ -270,7 +270,7 @@ fn verify_psi_native_validators_and_cross_targets(
             )),
             "{label}: FixedFrameCorrespondence did not pass for {target}:\n{cross_report}"
         );
-        let _ = fs::remove_dir_all(&cross_build_dir);
+        let _ = fs::remove_dir_all(&cross_build_directory);
     }
 }
 
@@ -1024,14 +1024,14 @@ public machine main() crashes? Trap {
 "#;
 
     let scratch = ScratchDir::new("portable-fences");
-    let app_dir = scratch.path().join("app");
-    fs::create_dir_all(&app_dir).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir_all(&application_directory).unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         hosted_build_plan("portable_fences_stress"),
     )
     .unwrap();
-    fs::write(app_dir.join("main.omg"), main_source).unwrap();
+    fs::write(application_directory.join("main.omg"), main_source).unwrap();
 
     // Native output and in-memory Psi both execute the checked fences.
     verify_psi_native_validators_and_cross_targets(
@@ -1043,7 +1043,7 @@ public machine main() crashes? Trap {
 
     // The portable artifact must still refuse the fence opcode.
     let artifact = scratch.path().join("fences.psi");
-    let build = omega_command(&app_dir)
+    let build = omega_command(&application_directory)
         .arg("--emit-psi")
         .arg(&artifact)
         .arg("build.omg")
@@ -1089,10 +1089,10 @@ fn boolean_atomic_updates_require_integer_storage() {
 #[test]
 fn negative_refusal_twins_fail_closed_without_ice() {
     let scratch = ScratchDir::new("negative-twins");
-    let app_dir = scratch.path().join("app");
-    fs::create_dir_all(&app_dir).unwrap();
+    let application_directory = scratch.path().join("app");
+    fs::create_dir_all(&application_directory).unwrap();
     fs::write(
-        app_dir.join("build.omg"),
+        application_directory.join("build.omg"),
         hosted_build_plan("atomic_negative_twins"),
     )
     .unwrap();
@@ -1282,8 +1282,8 @@ public machine main() blocks? reaches none {
     ];
 
     for (label, source) in cases {
-        fs::write(app_dir.join("main.omg"), source).unwrap();
-        let output = omega_command(&app_dir)
+        fs::write(application_directory.join("main.omg"), source).unwrap();
+        let output = omega_command(&application_directory)
             .args(["--check", "build.omg"])
             .output()
             .expect("run omega build --check");

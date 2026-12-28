@@ -142,12 +142,12 @@ impl Inventory<'_> {
             super::contracts::clauses(self.declarations, self.files, machine, state, header)?;
         if !inherited_requires.is_empty() || !derived_ensures.is_empty() {
             contracts.extend(inherited_requires);
-            for expr in derived_ensures {
+            for expression in derived_ensures {
                 contracts.push(PackageReviewCallableContract {
                     kind: PackageReviewContractKind::Ensures,
                     result_case: None,
                     binding: None,
-                    fact: PackageReviewContractFact::Expression(expr),
+                    fact: PackageReviewContractFact::Expression(expression),
                 });
             }
             contracts.sort();
@@ -424,12 +424,12 @@ impl Inventory<'_> {
             names: &sig.lifetime_parameters,
             count: sig.lifetime_parameters.len(),
         };
-        let sig_type_params = ast.items.type_parameters(sig.type_parameters);
+        let signature_type_parameters = ast.items.type_parameters(sig.type_parameters);
         let type_ctx = super::traits::TraitMemberTypeContext {
             declarations: self.declarations,
             files: self.files,
             owner_parameters,
-            signature_parameters: sig_type_params,
+            signature_parameters: signature_type_parameters,
             owner_path,
         };
         let parameters = ast
@@ -479,7 +479,7 @@ impl Inventory<'_> {
                     self.declarations,
                     self.files,
                     owner_parameters,
-                    sig_type_params,
+                    signature_type_parameters,
                     reach_ref,
                     owner_path,
                     true,
@@ -977,9 +977,11 @@ fn collect_traits_in_expression(
             for &arg in ast.expressions.expression_handles(call.arguments) {
                 collect_traits_in_expression(declarations, arg, visited, out_traits);
             }
-            for expr in [call.callee, call.receiver] {
-                if expr.is_valid()
-                    && let Some(sym) = syntax.resolved.expression_symbol(&syntax.dense_index, expr)
+            for expression in [call.callee, call.receiver] {
+                if expression.is_valid()
+                    && let Some(sym) = syntax
+                        .resolved
+                        .expression_symbol(&syntax.dense_index, expression)
                 {
                     record_boundary_trait_for_symbol(declarations, sym.raw(), visited, out_traits);
                 }
@@ -1170,7 +1172,7 @@ fn project_synthesized_proposition(
             premise,
             conclusion,
         } => {
-            let premise_expr = project_synthesized_proposition(
+            let premise_expression = project_synthesized_proposition(
                 declarations,
                 files,
                 module,
@@ -1181,12 +1183,12 @@ fn project_synthesized_proposition(
             )?;
             let negated = PackageReviewContractExpression::Unary {
                 operator: PackageReviewContractUnaryOperator::LogicalNot,
-                operand: Box::new(premise_expr),
+                operand: Box::new(premise_expression),
             };
             if matches!(conclusion.as_ref(), Proposition::Falsehood) {
                 return Some(negated);
             }
-            let conclusion_expr = project_synthesized_proposition(
+            let conclusion_expression = project_synthesized_proposition(
                 declarations,
                 files,
                 module,
@@ -1199,7 +1201,7 @@ fn project_synthesized_proposition(
                 meaning: PackageReviewContractOperatorMeaning::Builtin,
                 operator: PackageReviewContractBinaryOperator::Or,
                 left: Box::new(negated),
-                right: Box::new(conclusion_expr),
+                right: Box::new(conclusion_expression),
             })
         }
         Proposition::Equal(left, right)
@@ -1234,7 +1236,7 @@ fn project_synthesized_proposition(
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => unreachable!(),
             };
-            let left_expr = project_synthesized_scalar(
+            let left_expression = project_synthesized_scalar(
                 declarations,
                 files,
                 module,
@@ -1243,7 +1245,7 @@ fn project_synthesized_proposition(
                 left,
                 depth + 1,
             )?;
-            let right_expr = project_synthesized_scalar(
+            let right_expression = project_synthesized_scalar(
                 declarations,
                 files,
                 module,
@@ -1255,8 +1257,8 @@ fn project_synthesized_proposition(
             Some(PackageReviewContractExpression::Binary {
                 meaning: PackageReviewContractOperatorMeaning::Builtin,
                 operator,
-                left: Box::new(left_expr),
-                right: Box::new(right_expr),
+                left: Box::new(left_expression),
+                right: Box::new(right_expression),
             })
         }
         Proposition::StructuralCaseMembership { subject, case } => {
@@ -1269,8 +1271,8 @@ fn project_synthesized_proposition(
                 subject.root(),
                 subject.path(),
             )?;
-            let decl = module.structural_type(st_id)?;
-            let cases = match &decl.shape {
+            let declaration = module.structural_type(st_id)?;
+            let cases = match &declaration.shape {
                 terminal_psi::StructuralTypeShape::Sum { cases }
                 | terminal_psi::StructuralTypeShape::Mixed { cases, .. }
                 | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
@@ -1285,8 +1287,8 @@ fn project_synthesized_proposition(
                 | terminal_psi::StructuralTypeShape::AtomicCell(_)
                 | terminal_psi::StructuralTypeShape::TypeParameter => return None,
             };
-            let case_decl = cases.iter().find(|candidate| candidate.id == *case)?;
-            let case_name = module.identities.text(case_decl.identity)?;
+            let case_declaration = cases.iter().find(|candidate| candidate.id == *case)?;
+            let case_name = module.identities.text(case_declaration.identity)?;
             let (data, _) = resolve_synthesized_data(declarations, ast_ref)?;
             let ast = &declarations.syntax.ast;
             let data_file = files
@@ -1581,7 +1583,7 @@ fn resolve_synthesized_data(
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => {}
         }
-        let type_args = match ast.type_references.type_reference(reference) {
+        let type_arguments = match ast.type_references.type_reference(reference) {
             TypeReferenceNode::Generic { arguments, .. } => ast
                 .type_references
                 .type_reference_handles(*arguments)
@@ -1613,7 +1615,7 @@ fn resolve_synthesized_data(
                 reference = alias.expansion;
                 continue;
             }
-            syntax_trees::item::Item::Data(data) => return Some((data, type_args)),
+            syntax_trees::item::Item::Data(data) => return Some((data, type_arguments)),
             syntax_trees::item::Item::Capability(_)
             | syntax_trees::item::Item::Conformance(_)
             | syntax_trees::item::Item::Const(_)
@@ -1666,11 +1668,11 @@ fn project_synthesized_place(
                 if seen_structural == struct_index {
                     let source_index =
                         runtime_to_source_parameter_index(ast, state, runtime_ordinal)?;
-                    let param_handle = *ast
+                    let parameter_handle = *ast
                         .items
                         .state_parameters(state.parameters)
                         .get(source_index as usize)?;
-                    let param = ast.items.state_parameter(param_handle);
+                    let param = ast.items.state_parameter(parameter_handle);
                     found = Some((
                         PackageReviewContractExpression::Parameter(source_index),
                         header.structural_parameters[struct_index].structural_type,
@@ -1710,9 +1712,10 @@ fn project_synthesized_place(
                     | terminal_psi::StructuralTypeShape::AtomicCell(_)
                     | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                 };
-                let case_decl = cases.iter().find(|candidate| candidate.id == *case_id)?;
-                let case_name = module.identities.text(case_decl.identity)?;
-                let (data, type_args) = resolve_synthesized_data(declarations, current_ast_ref)?;
+                let case_declaration = cases.iter().find(|candidate| candidate.id == *case_id)?;
+                let case_name = module.identities.text(case_declaration.identity)?;
+                let (data, type_arguments) =
+                    resolve_synthesized_data(declarations, current_ast_ref)?;
                 let data_file = files
                     .file_at(data.name.source_span())
                     .filter(|file| files.source_is_selected(file.source_id))?;
@@ -1745,15 +1748,21 @@ fn project_synthesized_place(
                     .items
                     .type_parameters(data.type_parameters)
                     .iter()
-                    .zip(type_args.iter())
+                    .zip(type_arguments.iter())
                     .map(|(tp, &arg)| (tp.name.as_str(ast).to_owned(), arg))
                     .collect();
-                pending_case = Some((case_identity, case_decl.fields.as_slice(), variant, subst));
+                pending_case = Some((
+                    case_identity,
+                    case_declaration.fields.as_slice(),
+                    variant,
+                    subst,
+                ));
             }
             CanonicalStructuralPathSegment::Field(field_id) => {
                 if let Some((case_identity, case_fields, variant, subst)) = pending_case.take() {
-                    let field_decl = case_fields.iter().find(|field| field.id == *field_id)?;
-                    let field_name = module.identities.text(field_decl.identity)?;
+                    let field_declaration =
+                        case_fields.iter().find(|field| field.id == *field_id)?;
+                    let field_name = module.identities.text(field_declaration.identity)?;
                     let ast_field = ast
                         .items
                         .data_payload_fields(variant.payload)
@@ -1768,7 +1777,7 @@ fn project_synthesized_place(
                         case_variant: Some(case_identity),
                     };
                     if let terminal_psi::StructuralFieldType::Structural(next_st) =
-                        field_decl.field_type
+                        field_declaration.field_type
                     {
                         current_st_id = next_st;
                     }
@@ -1800,9 +1809,9 @@ fn project_synthesized_place(
                         | terminal_psi::StructuralTypeShape::AtomicCell(_)
                         | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                     };
-                    let field_decl = fields.iter().find(|field| field.id == *field_id)?;
-                    let field_name = module.identities.text(field_decl.identity)?;
-                    let (data, type_args) =
+                    let field_declaration = fields.iter().find(|field| field.id == *field_id)?;
+                    let field_name = module.identities.text(field_declaration.identity)?;
+                    let (data, type_arguments) =
                         resolve_synthesized_data(declarations, current_ast_ref)?;
                     let data_file = files
                         .file_at(data.name.source_span())
@@ -1834,7 +1843,7 @@ fn project_synthesized_place(
                         case_variant: None,
                     };
                     if let terminal_psi::StructuralFieldType::Structural(next_st) =
-                        field_decl.field_type
+                        field_declaration.field_type
                     {
                         current_st_id = next_st;
                     }
@@ -1846,7 +1855,7 @@ fn project_synthesized_place(
                             .items
                             .type_parameters(data.type_parameters)
                             .iter()
-                            .zip(type_args.iter())
+                            .zip(type_arguments.iter())
                         {
                             if tp.name.as_str(ast) == ident.as_str(ast) {
                                 next_ref = arg;

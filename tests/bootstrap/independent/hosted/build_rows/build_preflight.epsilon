@@ -107,34 +107,34 @@ machine Main::bindings(@mutable self, source: @[u8], expected: i32) {
 // nor leave the old bucket linked to the new owner. Start another graph
 // with the same file count but a different Product path assignment.
 machine Main::build_index(@mutable self, source: @[u8]) {
-    let a: OmegaRelativeSpan = self.compiler.parser.sources.units[0].path;
-    let d: OmegaRelativeSpan = self.compiler.parser.sources.units[3].path;
-    self.compiler.parser.sources.units[3].path = a;
+    let original_path: OmegaRelativeSpan = self.compiler.parser.sources.units[0].path;
+    let displaced_path: OmegaRelativeSpan = self.compiler.parser.sources.units[3].path;
+    self.compiler.parser.sources.units[3].path = original_path;
     self.compiler.reset_demand(source);
-    assert self.compiler.package_file(source, 0, a) == -2;
-    assert self.compiler.package_file(source, 0, d) == -1;
+    assert self.compiler.package_file(source, 0, original_path) == -2;
+    assert self.compiler.package_file(source, 0, displaced_path) == -1;
     assert self.compiler.parser.sources.unit_included(2) == 0;
     self.compiler.enqueue_demanded_unit(1, 3);
     self.compiler.parser.sources.package_count = 2;
     self.compiler.parser.sources.units[3].package = 1;
     self.compiler.reset_demand(source);
     assert self.compiler.parser.sources.unit_included(1) == 0;
-    assert self.compiler.package_file(source, 0, a) == 0;
-    assert self.compiler.package_file(source, 1, a) == 3;
-    self.compiler.parser.sources.units[3].path = d;
+    assert self.compiler.package_file(source, 0, original_path) == 0;
+    assert self.compiler.package_file(source, 1, original_path) == 3;
+    self.compiler.parser.sources.units[3].path = displaced_path;
     self.compiler.reset_demand(source);
-    assert self.compiler.package_file(source, 1, a) == -1;
-    assert self.compiler.package_file(source, 1, d) == 3;
+    assert self.compiler.package_file(source, 1, original_path) == -1;
+    assert self.compiler.package_file(source, 1, displaced_path) == 3;
     self.compiler.parser.sources.units[3].package = 0;
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.unit_count = 3;
-    self.compiler.parser.sources.units[0].path = d;
+    self.compiler.parser.sources.units[0].path = displaced_path;
     self.compiler.begin_build_preflight();
     self.compiler.parser.sources.unit_count = 4;
     self.compiler.reset_demand(source);
-    assert self.compiler.package_file(source, 0, d) == -2;
-    assert self.compiler.package_file(source, 0, a) == -1;
-    self.compiler.parser.sources.units[0].path = a;
+    assert self.compiler.package_file(source, 0, displaced_path) == -2;
+    assert self.compiler.package_file(source, 0, original_path) == -1;
+    self.compiler.parser.sources.units[0].path = original_path;
 }
 
 machine Main::tag(@mutable self, index: i32, group: i32, expected: @[u8]) {

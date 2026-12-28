@@ -134,19 +134,19 @@ machine expected_leaves_valid_and_sorted_slice_loop(
 
 machine advance_leaf_below_loop(
     leaves: @[ExpectedLeaf],
-    leaf_idx: u64,
+    leaf_index: u64,
     target: u64
 ) -> u64
-    requires leaf_idx <= leaves.length
-    ensures result >= leaf_idx && result <= leaves.length
-    terminates by leaves.length - leaf_idx
+    requires leaf_index <= leaves.length
+    ensures result >= leaf_index && result <= leaves.length
+    terminates by leaves.length - leaf_index
 {
-    let outcome: u64 = match (leaf_idx >= leaves.length) {
+    let outcome: u64 = match (leaf_index >= leaves.length) {
         true -> leaves.length,
         false -> {
-            match (leaves[leaf_idx].path_id < target) {
-                true -> advance_leaf_below_loop(leaves, leaf_idx + 1u64, target),
-                false -> leaf_idx
+            match (leaves[leaf_index].path_id < target) {
+                true -> advance_leaf_below_loop(leaves, leaf_index + 1u64, target),
+                false -> leaf_index
             }
         }
     };
@@ -156,20 +156,20 @@ machine advance_leaf_below_loop(
 machine expected_dirs_and_leaves_disjoint_loop(
     dirs: @[u64],
     leaves: @[ExpectedLeaf],
-    dir_idx: u64,
-    leaf_idx: u64
+    directory_index: u64,
+    leaf_index: u64
 ) -> bool8
-    requires dir_idx <= dirs.length && leaf_idx <= leaves.length
-    terminates by dirs.length - dir_idx
+    requires directory_index <= dirs.length && leaf_index <= leaves.length
+    terminates by dirs.length - directory_index
 {
-    let outcome: bool8 = match (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
+    let outcome: bool8 = match (directory_index >= dirs.length || leaf_index >= leaves.length) {
         true -> true,
         false -> {
-            let depth: u64 = dirs[dir_idx];
-            let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_idx, depth);
+            let depth: u64 = dirs[directory_index];
+            let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_index, depth);
             match (next_leaf < leaves.length && leaves[next_leaf].path_id == depth) {
                 true -> false,
-                false -> expected_dirs_and_leaves_disjoint_loop(dirs, leaves, dir_idx + 1u64, next_leaf)
+                false -> expected_dirs_and_leaves_disjoint_loop(dirs, leaves, directory_index + 1u64, next_leaf)
             }
         }
     };
@@ -573,11 +573,17 @@ public machine verify_captured_snapshot_shape_in_slice(
     seen_dirs: @mutable [bool8],
     seen_leaves: @mutable [bool8]
 ) -> ShapeVerifyOutcome {
-    let out: CursorShapeOutcome = verify_captured_snapshot_shape_with_cursor_in_slice(expected_dirs, expected_leaves, captured, seen_dirs, seen_leaves);
+    let output_cursor_shape_outcome: CursorShapeOutcome = verify_captured_snapshot_shape_with_cursor_in_slice(
+        expected_dirs,
+        expected_leaves,
+        captured,
+        seen_dirs,
+        seen_leaves
+    );
     ShapeVerifyOutcome {
-        status: out.status,
-        matched_dirs: out.matched_dirs,
-        matched_leaves: out.matched_leaves
+        status: output_cursor_shape_outcome.status,
+        matched_dirs: output_cursor_shape_outcome.matched_dirs,
+        matched_leaves: output_cursor_shape_outcome.matched_leaves
     }
 }
 

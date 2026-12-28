@@ -546,18 +546,18 @@ fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
 
     let mut zero_ordinal = valid_thunk.clone();
     zero_ordinal.dylib_ordinal = 0;
-    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[zero_ordinal], 2).unwrap_err();
-    assert!(err.message.contains("dylib ordinal 0"));
+    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[zero_ordinal], 2).unwrap_err();
+    assert!(error.message.contains("dylib ordinal 0"));
 
     let mut empty_sym = valid_thunk.clone();
     empty_sym.bind_symbol.clear();
-    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[empty_sym], 2).unwrap_err();
-    assert!(err.message.contains("bind symbol"));
+    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[empty_sym], 2).unwrap_err();
+    assert!(error.message.contains("bind symbol"));
 
     let mut nul_sym = valid_thunk;
     nul_sym.bind_symbol = b"_wr\0ite".to_vec();
-    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[nul_sym], 2).unwrap_err();
-    assert!(err.message.contains("bind symbol"));
+    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[nul_sym], 2).unwrap_err();
+    assert!(error.message.contains("bind symbol"));
 }
 
 #[test]
@@ -591,14 +591,14 @@ fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
         "initialized-data",
     )
     .expect("place data extent");
-    let err = super::validate_macho_import_binding_pairing(
+    let error = super::validate_macho_import_binding_pairing(
         &text,
         &exec_overflow,
         &data_regions,
         NativeTarget::macos_x64(),
     )
     .unwrap_err();
-    assert!(err.message.contains("overflows"));
+    assert!(error.message.contains("overflows"));
 
     let mut exec_empty = image::place_executable_extent(
         &text,
@@ -627,12 +627,12 @@ fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
     )
     .expect("place data extent");
     data_empty.regions[0].symbol = "".into();
-    let err = super::validate_macho_import_binding_pairing(
+    let error = super::validate_macho_import_binding_pairing(
         &text,
         &exec_empty,
         &data_empty,
         NativeTarget::macos_x64(),
     )
     .unwrap_err();
-    assert!(err.message.contains("found 0"));
+    assert!(error.message.contains("found 0"));
 }

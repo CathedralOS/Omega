@@ -17,20 +17,20 @@ machine record_branch_patch(
     patch_text_offsets: @mutable [u64],
     patch_target_blocks: @mutable [u64],
     patch_kinds: @mutable [u8],
-    patch_cond_codes: @mutable [u8],
+    patch_condition_codes: @mutable [u8],
     text_offset: u64,
     target_block: u64,
     patch_kind: u8,
-    cond_code: u8
+    condition_code: u8
 ) -> bool8 {
     let slot: u64 = workspace.patch_count;
-    let outcome: bool8 = match slot < patch_text_offsets.length && slot < patch_target_blocks.length && slot < patch_kinds.length && slot < patch_cond_codes.length {
+    let outcome: bool8 = match slot < patch_text_offsets.length && slot < patch_target_blocks.length && slot < patch_kinds.length && slot < patch_condition_codes.length {
         false -> false,
         true -> {
             patch_text_offsets[slot] = text_offset;
             patch_target_blocks[slot] = target_block;
             patch_kinds[slot] = patch_kind;
-            patch_cond_codes[slot] = cond_code;
+            patch_condition_codes[slot] = condition_code;
             workspace.patch_count = slot + 1u64;
             true
         }
@@ -121,13 +121,13 @@ machine apply_branch_patches(
     patch_text_offsets: @[u64],
     patch_target_blocks: @[u64],
     patch_kinds: @[u8],
-    patch_cond_codes: @[u8],
+    patch_condition_codes: @[u8],
     block_count: u64
 ) -> bool8
     requires block_count <= block_ids.length && block_count <= block_offsets.length
 {
     let pcount: u64 = workspace.patch_count;
-    transition pcount > patch_text_offsets.length || pcount > patch_target_blocks.length || pcount > patch_kinds.length || pcount > patch_cond_codes.length {
+    transition pcount > patch_text_offsets.length || pcount > patch_target_blocks.length || pcount > patch_kinds.length || pcount > patch_condition_codes.length {
         true -> false,
         false ->
             patch_loop(
@@ -138,7 +138,7 @@ machine apply_branch_patches(
                 patch_text_offsets,
                 patch_target_blocks,
                 patch_kinds,
-                patch_cond_codes,
+                patch_condition_codes,
                 0u64,
                 pcount,
                 block_count
@@ -147,7 +147,7 @@ machine apply_branch_patches(
 
     machine patch_loop(
         text_store: @mutable [u8],
-        ws: @mutable |pipeline|::EmitScratch,
+        scratch: @mutable |pipeline|::EmitScratch,
         bids: @[u64],
         boffs: @[u64],
         ptoffs: @[u64],
@@ -170,72 +170,69 @@ machine apply_branch_patches(
         let outcome: bool8 = match index < limit {
             false -> true,
             true -> {
-                let patch_off: u64 = ptoffs[index];
-                let target_blk: u64 = ptblks[index];
+                let patch_offset: u64 = ptoffs[index];
+                let target_block: u64 = ptblks[index];
                 let kind: u8 = pkinds[index];
-                let cond_code: u8 = pconds[index];
-                let target_off: u64 = find_block_text_offset(ws, bids, boffs, bcount, target_blk);
-                let text_len: u64 = text_store.length;
-                match target_off >= text_len || text_len < 4u64 || patch_off > text_len - 4u64 || patch_off > 18446744073709551611u64 || !branch_fits(
-                        kind,
-                        patch_off,
-                        target_off
-                    ) {
+                let condition_code: u8 = pconds[index];
+                let target_offset: u64 = find_block_text_offset(scratch, bids, boffs, bcount, target_block);
+                let text_length: u64 = text_store.length;
+                match target_offset >= text_length || text_length < 4u64 || patch_offset > text_length - 4u64 || patch_offset > 18446744073709551611u64
+                        || !branch_fits(kind, patch_offset, target_offset) {
                     true -> false,
                     false -> {
                         let word: u32 = match {
                             kind == PATCH_X86_REL32 -> {
-                                let next_ip: u64 = patch_off + 4u64;
-                                ((target_off -% next_ip) & 4294967295u64) as u32
+                                let next_ip: u64 = patch_offset + 4u64;
+                                ((target_offset -% next_ip) & 4294967295u64) as u32
                             },
                             kind == PATCH_ARM64_B26 -> {
-                                let delta_words: u32 = match target_off >= patch_off {
-                                    true -> (((target_off - patch_off) >> 2u64) & 67108863u64) as u32,
-                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 67108863u64) as u32)) & 67108863u32
+                                let delta_words: u32 = match target_offset >= patch_offset {
+                                    true -> (((target_offset - patch_offset) >> 2u64) & 67108863u64) as u32,
+                                    false -> (0u32 -% ((((patch_offset - target_offset) >> 2u64) & 67108863u64) as u32)) & 67108863u32
                                 };
                                 |opcodes|::ARM64_OPC_B | delta_words
                             },
                             kind == PATCH_ARM64_CBZ19 || kind == PATCH_ARM64_CBNZ19 -> {
-                                let delta_words: u32 = match target_off >= patch_off {
-                                    true -> (((target_off - patch_off) >> 2u64) & 524287u64) as u32,
-                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 524287u64) as u32)) & 524287u32
+                                let delta_words: u32 = match target_offset >= patch_offset {
+                                    true -> (((target_offset - patch_offset) >> 2u64) & 524287u64) as u32,
+                                    false -> (0u32 -% ((((patch_offset - target_offset) >> 2u64) & 524287u64) as u32)) & 524287u32
                                 };
                                 let cb_base: u32 = match kind == PATCH_ARM64_CBZ19 {
                                     true -> |opcodes|::ARM64_OPC_CBZ_X,
                                     false -> |opcodes|::ARM64_OPC_CBNZ_X
                                 };
-                                cb_base | (delta_words <<% 5u32) | ((cond_code & 31u8) as u32)
+                                cb_base | (delta_words <<% 5u32) | ((condition_code & 31u8) as u32)
                             },
                             kind == PATCH_ARM64_TB14 -> {
-                                let delta_words: u32 = match target_off >= patch_off {
-                                    true -> (((target_off - patch_off) >> 2u64) & 16383u64) as u32,
-                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 16383u64) as u32)) & 16383u32
+                                let delta_words: u32 = match target_offset >= patch_offset {
+                                    true -> (((target_offset - patch_offset) >> 2u64) & 16383u64) as u32,
+                                    false -> (0u32 -% ((((patch_offset - target_offset) >> 2u64) & 16383u64) as u32)) & 16383u32
                                 };
-                                let orig_word: u32 = match patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length
-                                        && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
+                                let original_word: u32 = match patch_offset <= 18446744073709551611u64 && patch_offset < text_store.length && patch_offset + 1u64 < text_store.length
+                                        && patch_offset + 2u64 < text_store.length && patch_offset + 3u64 < text_store.length {
                                     true ->
-                                        (text_store[patch_off] as u32) | ((text_store[patch_off + 1u64] as u32) <<% 8u32) | ((text_store[patch_off + 2u64] as u32) <<% 16u32) | ((text_store[patch_off + 3u64] as u32) <<% 24u32),
+                                        (text_store[patch_offset] as u32) | ((text_store[patch_offset + 1u64] as u32) <<% 8u32) | ((text_store[patch_offset + 2u64] as u32) <<% 16u32) | ((text_store[patch_offset + 3u64] as u32) <<% 24u32),
                                     false -> 0u32
                                 };
-                                orig_word | (delta_words <<% 5u32)
+                                original_word | (delta_words <<% 5u32)
                             },
                             _ -> {
-                                let delta_words: u32 = match target_off >= patch_off {
-                                    true -> (((target_off - patch_off) >> 2u64) & 524287u64) as u32,
-                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 524287u64) as u32)) & 524287u32
+                                let delta_words: u32 = match target_offset >= patch_offset {
+                                    true -> (((target_offset - patch_offset) >> 2u64) & 524287u64) as u32,
+                                    false -> (0u32 -% ((((patch_offset - target_offset) >> 2u64) & 524287u64) as u32)) & 524287u32
                                 };
-                                |opcodes|::ARM64_OPC_BCOND | (delta_words << 5u32) | ((cond_code & 15u8) as u32)
+                                |opcodes|::ARM64_OPC_BCOND | (delta_words << 5u32) | ((condition_code & 15u8) as u32)
                             }
                         };
-                        match patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length && patch_off + 2u64 < text_store.length
-                                && patch_off + 3u64 < text_store.length {
+                        match patch_offset <= 18446744073709551611u64 && patch_offset < text_store.length && patch_offset + 1u64 < text_store.length
+                                && patch_offset + 2u64 < text_store.length && patch_offset + 3u64 < text_store.length {
                             false -> false,
                             true -> {
-                                text_store[patch_off] = (word & 255u32) as u8;
-                                text_store[patch_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
-                                text_store[patch_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
-                                text_store[patch_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
-                                patch_loop(text_store, ws, bids, boffs, ptoffs, ptblks, pkinds, pconds, index + 1u64, limit, bcount)
+                                text_store[patch_offset] = (word & 255u32) as u8;
+                                text_store[patch_offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
+                                text_store[patch_offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
+                                text_store[patch_offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+                                patch_loop(text_store, scratch, bids, boffs, ptoffs, ptblks, pkinds, pconds, index + 1u64, limit, bcount)
                             }
                         }
                     }

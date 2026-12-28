@@ -217,14 +217,14 @@ pub(super) fn populate_machine_places<'a>(
         *sorted_buf = machine_place_types(machine);
         return MachineCarrierLookup::Sorted(sorted_buf.as_slice());
     }
-    let needs_params = machine.structural_places.iter().any(|place| {
+    let needs_parameters = machine.structural_places.iter().any(|place| {
         matches!(
             place.kind,
             StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. }
         )
     });
     let mut parameters = Vec::new();
-    if needs_params {
+    if needs_parameters {
         parameters.reserve(machine.structural_parameters.len());
         for parameter in &machine.structural_parameters {
             parameters.push((

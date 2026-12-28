@@ -128,11 +128,14 @@ machine inherit_declared_loop(
             let old: u64 = parent_declaration(child_meta, parent_meta, position);
             match old < parent_facts.length {
                 true -> {
-                    let pf: FactSlot = parent_facts[old];
-                    let cf: FactSlot = child_facts[position];
-                    match pf.prop_id == cf.prop_id {
+                    let first_fact_slot: FactSlot = parent_facts[old];
+                    let second_fact_slot: FactSlot = child_facts[position];
+                    match first_fact_slot.prop_id == second_fact_slot.prop_id {
                         true -> {
-                            child_facts[position] = FactSlot { prop_id: cf.prop_id, cache_id: pf.cache_id };
+                            child_facts[position] = FactSlot {
+                                prop_id: second_fact_slot.prop_id,
+                                cache_id: first_fact_slot.cache_id
+                            };
                         },
                         false -> {}
                     };
@@ -185,17 +188,17 @@ machine verify_selected_equations(
         false -> MatchEqResult { matched: true, all_shared: all_shared },
         true -> {
             let old_eq: u64 = parent_eq_facts[eq_start + position];
-            let sel_idx: u64 = selected[position];
-            match sel_idx < equations.length {
+            let selection_index: u64 = selected[position];
+            match selection_index < equations.length {
                 false -> MatchEqResult { matched: false, all_shared: false },
                 true -> {
-                    let current: u64 = equations[sel_idx];
+                    let current: u64 = equations[selection_index];
                     match current < child_facts.length && old_eq < parent_facts.length {
                         false -> MatchEqResult { matched: false, all_shared: false },
                         true -> {
-                            let matches_decl: bool8 = parent_declaration(child_meta, parent_meta, current) == old_eq;
+                            let matches_declaration: bool8 = parent_declaration(child_meta, parent_meta, current) == old_eq;
                             let same_prop: bool8 = parent_facts[old_eq].prop_id == child_facts[current].prop_id;
-                            match matches_decl || same_prop {
+                            match matches_declaration || same_prop {
                                 false -> MatchEqResult { matched: false, all_shared: false },
                                 true -> {
                                     let shared_here: bool8 = child_facts[current].cache_id == parent_facts[old_eq].cache_id;
@@ -254,8 +257,8 @@ public machine check_inherited(
                         can_share_parent: false
                     },
                 true -> {
-                    let prev_len: u64 = row.eq_end - row.eq_start;
-                    match prev_len != selected_len {
+                    let previous_length: u64 = row.eq_end - row.eq_start;
+                    match previous_length != selected_len {
                         true -> InheritedOutcome {
                                 kind: INHERITED_NONE,
                                 parent_result_fact: 0u64,
@@ -263,7 +266,7 @@ public machine check_inherited(
                             },
                         false -> {
                             let root_shared: bool8 = child_facts[index].cache_id == parent_facts[old].cache_id;
-                            let eq_res: MatchEqResult = verify_selected_equations(
+                            let equal_result: MatchEqResult = verify_selected_equations(
                                 child_meta,
                                 parent_meta,
                                 parent_facts,
@@ -276,7 +279,7 @@ public machine check_inherited(
                                 selected_len,
                                 root_shared
                             );
-                            match eq_res.matched {
+                            match equal_result.matched {
                                 false -> InheritedOutcome {
                                         kind: INHERITED_NONE,
                                         parent_result_fact: 0u64,
@@ -284,16 +287,17 @@ public machine check_inherited(
                                     },
                                 true ->
                                     match row.result_fact == old {
-                                        true -> InheritedOutcome {
+                                        true ->
+                                            InheritedOutcome {
                                                 kind: INHERITED_UNCHANGED,
                                                 parent_result_fact: old,
-                                                can_share_parent: eq_res.all_shared
+                                                can_share_parent: equal_result.all_shared
                                             },
                                         false ->
                                             InheritedOutcome {
                                                 kind: INHERITED_DERIVED,
                                                 parent_result_fact: row.result_fact,
-                                                can_share_parent: eq_res.all_shared
+                                                can_share_parent: equal_result.all_shared
                                             }
                                     }
                             }
@@ -328,11 +332,11 @@ machine append_eq_facts(
     let outcome: AppendEqResult = match position < byte_length {
         false -> AppendEqResult { ok: true, written: written },
         true -> {
-            let sel_idx: u64 = selected[position];
-            match sel_idx < equations.length && written < eq_facts.length {
+            let selection_index: u64 = selected[position];
+            match selection_index < equations.length && written < eq_facts.length {
                 false -> AppendEqResult { ok: false, written: written },
                 true -> {
-                    eq_facts[written] = equations[sel_idx];
+                    eq_facts[written] = equations[selection_index];
                     append_eq_facts(equations, selected, position + 1u64, byte_length, eq_facts, written + 1u64)
                 }
             }

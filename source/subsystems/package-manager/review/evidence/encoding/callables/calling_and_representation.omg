@@ -3,7 +3,7 @@
 // interval disjointness, and representation policy association checks.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{representation/{target/validation.rs,policy/validation.rs},calling/application/validation{,.rs,/shapes.rs}}` 1:1.
 
-use validation/baseline_validation.omg as bv;
+use validation/baseline_validation.omg;
 
 // Representation target profiles (`PackageReviewRepresentationTargetProfile`).
 public const REPR_PROFILE_CROSS_PLATFORM_CLI: u8 = 0u8;
@@ -375,7 +375,7 @@ machine sort_spans_heapsort(
 public machine validate_shape_graph_into(
     shapes: @[BoundaryShape],
     fields: @[BoundaryShapeField],
-    param_roots: @[u16],
+    parameter_roots: @[u16],
     has_result: bool8,
     result_root: u16,
     colors: @mutable [u8],
@@ -393,7 +393,7 @@ public machine validate_shape_graph_into(
             match v_err != CALL_OK {
                 true -> v_err,
                 false -> {
-                    let r_err: u8 = check_param_roots(param_roots, shapes.length, 0u64);
+                    let r_err: u8 = check_param_roots(parameter_roots, shapes.length, 0u64);
                     match r_err != CALL_OK {
                         true -> r_err,
                         false ->
@@ -532,11 +532,11 @@ public machine validate_shape_graph_into(
         let slice: BoundaryShape = shapes[node];
         let outcome: u8 = match slice.class {
             3u8 -> {
-                let elem_idx: u64 = slice.child_or_first_field as u64;
-                match elem_idx >= shapes.length {
+                let element_index: u64 = slice.child_or_first_field as u64;
+                match element_index >= shapes.length {
                     true -> CALL_ERR_SHAPE_OOB,
                     false -> {
-                        let child: BoundaryShape = shapes[elem_idx];
+                        let child: BoundaryShape = shapes[element_index];
                         let expected: u32 = (child.byte_size as u32) * (slice.length_or_field_count as u32);
                         match expected != (slice.byte_size as u32) || child.alignment != slice.alignment {
                             true -> CALL_ERR_ARRAY_GEOMETRY,
@@ -784,14 +784,14 @@ public machine verify_opaque_shape_path(
                     true -> CALL_ERR_OPAQUE_PATH_INVALID,
                     false -> {
                         let slice: BoundaryShape = shapes[ri];
-                        let st: OpaquePathStep = steps[index];
-                        match st.kind == OPAQUE_PATH_ARRAY_ELEM && slice.class == SHAPE_FIXED_ARRAY {
+                        let opaque_path_step: OpaquePathStep = steps[index];
+                        match opaque_path_step.kind == OPAQUE_PATH_ARRAY_ELEM && slice.class == SHAPE_FIXED_ARRAY {
                             true -> walk(shapes, fields, slice.child_or_first_field, steps, expected, index + 1u64),
                             false ->
-                                match st.kind == OPAQUE_PATH_RECORD_FIELD && slice.class == SHAPE_RECORD && st.field_ordinal < slice.length_or_field_count {
+                                match opaque_path_step.kind == OPAQUE_PATH_RECORD_FIELD && slice.class == SHAPE_RECORD && opaque_path_step.field_ordinal < slice.length_or_field_count {
                                     false -> CALL_ERR_OPAQUE_PATH_INVALID,
                                     true -> {
-                                        let fi: u64 = (slice.child_or_first_field as u64) + (st.field_ordinal as u64);
+                                        let fi: u64 = (slice.child_or_first_field as u64) + (opaque_path_step.field_ordinal as u64);
                                         match fi >= fields.length {
                                             true -> CALL_ERR_OPAQUE_PATH_INVALID,
                                             false -> walk(shapes, fields, fields[fi].shape, steps, expected, index + 1u64)
@@ -870,20 +870,20 @@ public machine validate_calling_native_formal_correspondence_into(
         let outcome: u8 = match index < native_params.length {
             false -> CALL_OK,
             true -> {
-                let param_count: NativeParamSummary = native_params[index];
-                match param_count.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL {
+                let parameter_count: NativeParamSummary = native_params[index];
+                match parameter_count.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL {
                     true -> {
-                        let fo: u64 = param_count.formal_or_binder_index as u64;
+                        let fo: u64 = parameter_count.formal_or_binder_index as u64;
                         match fo >= semantic_formals.length {
                             true -> CALL_ERR_TELESCOPE_MISMATCH,
                             false -> {
                                 let sf: SemanticFormalSummary = semantic_formals[fo];
-                                let sr: u64 = param_count.shape_root as u64;
-                                match sf.shape_root != param_count.shape_root || sf.name_hash != param_count.name_hash || sr >= shapes.length {
+                                let sr: u64 = parameter_count.shape_root as u64;
+                                match sf.shape_root != parameter_count.shape_root || sf.name_hash != parameter_count.name_hash || sr >= shapes.length {
                                     true -> CALL_ERR_TELESCOPE_MISMATCH,
                                     false -> {
                                         let sh: BoundaryShape = shapes[sr];
-                                        match param_count.physical_byte_size != (sh.byte_size as u32) || param_count.physical_alignment != sh.alignment {
+                                        match parameter_count.physical_byte_size != (sh.byte_size as u32) || parameter_count.physical_alignment != sh.alignment {
                                             true -> CALL_ERR_NATIVE_PLACEMENT,
                                             false -> {
                                                 match counts[fo] < 65535u16 {
@@ -909,9 +909,9 @@ public machine validate_calling_native_formal_correspondence_into(
                         }
                     },
                     false -> {
-                        let bi: u64 = param_count.formal_or_binder_index as u64;
-                        let ok: bool8 = bi < callback_binder_count && param_count.byte_size == target.pointer_size && param_count.alignment == target.pointer_alignment
-                            && param_count.physical_byte_size == (param_count.byte_size as u32) && param_count.physical_alignment == param_count.alignment;
+                        let bi: u64 = parameter_count.formal_or_binder_index as u64;
+                        let ok: bool8 = bi < callback_binder_count && parameter_count.byte_size == target.pointer_size && parameter_count.alignment == target.pointer_alignment
+                            && parameter_count.physical_byte_size == (parameter_count.byte_size as u32) && parameter_count.physical_alignment == parameter_count.alignment;
                         match !ok {
                             true -> CALL_ERR_NATIVE_PLACEMENT,
                             false -> scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, counts, index + 1u64)
@@ -1169,10 +1169,10 @@ public machine validate_representation_policy(
     ) -> u8
         reaches none
     {
-        let outcome: u8 = match owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == package_id {
+        let outcome: u8 = match owner_kind == |baseline_validation|::OWNER_KIND_PACKAGE && owner_pkg == package_id {
             false -> CALL_OK,
             true ->
-                match |bv|::binary_search_u64_slice(declarations, 0u64, declarations.length, opaque_id) {
+                match |baseline_validation|::binary_search_u64_slice(declarations, 0u64, declarations.length, opaque_id) {
                     true -> CALL_OK,
                     false -> CALL_ERR_REPR_MISSING_OPAQUE
                 }
@@ -1333,7 +1333,7 @@ public machine validate_representation_policy(
                     match o_err != CALL_OK {
                         true -> o_err,
                         false ->
-                            match position.conformance_owner_kind != |bv|::OWNER_KIND_PACKAGE || position.conformance_owner_pkg != package_id
+                            match position.conformance_owner_kind != |baseline_validation|::OWNER_KIND_PACKAGE || position.conformance_owner_pkg != package_id
                                     || position.arg_count != 2u32 || position.lifetime_arg_count != 0u32 || position.req_count != 0u32 {
                                 true -> CALL_ERR_REPR_PRODUCER_SURFACE,
                                 false -> check_p(package_id, declarations, producers, index + 1u64)
@@ -1398,8 +1398,9 @@ public machine validate_representation_policy(
                     match o_err != CALL_OK {
                         true -> o_err,
                         false ->
-                            match slice.selection_owner_kind != |bv|::OWNER_KIND_PACKAGE || slice.selection_owner_pkg != package_id || slice.lifetime_arg_count != 0u32
-                                    || slice.trait_lifetime_arg_count != 0u32 || slice.trait_arg_count != 2u32 || slice.row_count != 0u32 {
+                            match slice.selection_owner_kind != |baseline_validation|::OWNER_KIND_PACKAGE || slice.selection_owner_pkg != package_id
+                                    || slice.lifetime_arg_count != 0u32 || slice.trait_lifetime_arg_count != 0u32 || slice.trait_arg_count != 2u32
+                                    || slice.row_count != 0u32 {
                                 true -> CALL_ERR_REPR_OWNER,
                                 false -> {
                                     let pi: u64 = find_producer(producers, slice.decl_id);

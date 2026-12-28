@@ -63,7 +63,7 @@ public machine is_fixed_native_bits(
 machine steps_strictly_ascending(
     steps: @[ShiftStepWitness],
     index: u64,
-    prev_axiom: u64
+    previous_axiom: u64
 ) -> bool8
     requires index <= steps.length
     terminates by steps.length - index
@@ -72,7 +72,7 @@ machine steps_strictly_ascending(
         true -> true,
         false -> {
             let current: u64 = steps[index].definition_axiom;
-            match current <= prev_axiom {
+            match current <= previous_axiom {
                 true -> false,
                 false -> steps_strictly_ascending(steps, index + 1u64, current)
             }
@@ -175,13 +175,13 @@ machine check_shift_steps(
     value_bits: u16,
     target_id: u64,
     seen: @mutable [u64],
-    seen_len: u64,
+    seen_length: u64,
     current_id: u64,
     step_index: u64,
     total_left: u64,
     total_right: u64
 ) -> ShiftChainResult
-    requires step_index <= steps.length && seen_len <= seen.length
+    requires step_index <= steps.length && seen_length <= seen.length
     terminates by steps.length - step_index
 {
     let outcome: ShiftChainResult = match step_index == steps.length {
@@ -204,8 +204,8 @@ machine check_shift_steps(
             },
         false -> {
             let step: ShiftStepWitness = steps[step_index];
-            let def_idx: u64 = step.definition_axiom;
-            match def_idx >= axioms.length {
+            let definition_index: u64 = step.definition_axiom;
+            match definition_index >= axioms.length {
                 true -> ShiftChainResult {
                         ok: false,
                         err_code: 4u8,
@@ -214,7 +214,7 @@ machine check_shift_steps(
                         total_right: total_right
                     },
                 false -> {
-                    let ax: ShiftAxiom = axioms[def_idx];
+                    let ax: ShiftAxiom = axioms[definition_index];
                     let is_left: bool8 = match ax.kind {
                         ShiftAxiomKind::ExactShiftLeft -> true,
                         _ -> false
@@ -269,7 +269,7 @@ machine check_shift_steps(
                                                                 value_bits,
                                                                 target_id,
                                                                 seen,
-                                                                seen_len,
+                                                                seen_length,
                                                                 ax.target_id,
                                                                 is_left,
                                                                 ax.inline_count,
@@ -289,7 +289,7 @@ machine check_shift_steps(
                                                                 total_right: total_right
                                                             },
                                                         false ->
-                                                            match step.count_axiom >= def_idx || step.count_axiom >= axioms.length {
+                                                            match step.count_axiom >= definition_index || step.count_axiom >= axioms.length {
                                                                 true ->
                                                                     ShiftChainResult {
                                                                         ok: false,
@@ -321,7 +321,7 @@ machine check_shift_steps(
                                                                                 value_bits,
                                                                                 target_id,
                                                                                 seen,
-                                                                                seen_len,
+                                                                                seen_length,
                                                                                 ax.target_id,
                                                                                 is_left,
                                                                                 cax.inline_count,
@@ -350,7 +350,7 @@ machine finish_shift_step(
     value_bits: u16,
     target_id: u64,
     seen: @mutable [u64],
-    seen_len: u64,
+    seen_length: u64,
     next_id: u64,
     is_left: bool8,
     count_val: i64,
@@ -358,7 +358,7 @@ machine finish_shift_step(
     total_left: u64,
     total_right: u64
 ) -> ShiftChainResult
-    requires step_index < steps.length && seen_len <= seen.length
+    requires step_index < steps.length && seen_length <= seen.length
     terminates by steps.length - step_index
 {
     let outcome: ShiftChainResult = match count_val < 0i64 {
@@ -381,8 +381,8 @@ machine finish_shift_step(
                     },
                 false -> {
                     let count_u64: u64 = count_val as u64;
-                    let slot: u64 = seen_lower_bound(seen, seen_len, next_id);
-                    match slot < seen_len && seen[slot] == next_id {
+                    let slot: u64 = seen_lower_bound(seen, seen_length, next_id);
+                    match slot < seen_length && seen[slot] == next_id {
                         true -> ShiftChainResult {
                                 ok: false,
                                 err_code: 13u8,
@@ -391,7 +391,7 @@ machine finish_shift_step(
                                 total_right: total_right
                             },
                         false ->
-                            match seen_len >= seen.length {
+                            match seen_length >= seen.length {
                                 true -> ShiftChainResult {
                                         ok: false,
                                         err_code: 15u8,
@@ -400,7 +400,7 @@ machine finish_shift_step(
                                         total_right: total_right
                                     },
                                 false -> {
-                                    seen_shift_right(seen, slot, seen_len);
+                                    seen_shift_right(seen, slot, seen_length);
                                     seen[slot] = next_id;
                                     let next_left: u64 = match is_left && total_left <= 1000000u64 {
                                         true -> total_left + count_u64,
@@ -416,7 +416,7 @@ machine finish_shift_step(
                                         value_bits,
                                         target_id,
                                         seen,
-                                        seen_len + 1u64,
+                                        seen_length + 1u64,
                                         next_id,
                                         step_index + 1u64,
                                         next_left,

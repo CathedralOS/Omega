@@ -1083,22 +1083,26 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         {
             return None;
         }
-        let after_decl = self.advanced_range(self.start + 5, self.end);
-        let next_code = after_decl.first_compact_kind().map(|kind| kind.0);
+        let after_declaration = self.advanced_range(self.start + 5, self.end);
+        let next_code = after_declaration.first_compact_kind().map(|kind| kind.0);
         if next_code == Some(COLON_COLON)
             || (allows_struct_literal && next_code == Some(LEFT_BRACE))
             || (allows_type_expression
                 && (next_code == Some(LESS)
                     || (next_code == Some(CompactTokenKind::IDENTIFIER)
-                        && after_decl.first_spelling_bytes() == Some(b"in"))))
+                        && after_declaration.first_spelling_bytes() == Some(b"in"))))
         {
             return None;
         }
         let (alias_start, alias_end) = self.token_byte_range(start + 1);
-        let (decl_start, decl_end) = self.token_byte_range(start + 4);
+        let (declaration_start, declaration_end) = self.token_byte_range(start + 4);
         let alias = Span::new(alias_start, alias_end);
-        let name = self.file_qualified_name_until(after_decl, alias, decl_end - decl_start);
-        Some((name, after_decl))
+        let name = self.file_qualified_name_until(
+            after_declaration,
+            alias,
+            declaration_end - declaration_start,
+        );
+        Some((name, after_declaration))
     }
 
     /// Return the alias and declaration cursors for a file selector.

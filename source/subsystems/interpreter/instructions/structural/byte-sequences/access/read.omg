@@ -3,8 +3,8 @@
 // Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/read.rs`
 // and `source-rust/subsystems/interpreter/memory/component_byte_loans.rs`.
 
-use access/storage.omg as st;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use access/storage.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public data ScalarByteCell [copy] {
     is_unsigned_u8: bool8;
@@ -64,7 +64,7 @@ public machine contiguous_bytes_equal_loop(
     let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            match (left_start > |st|::U64_MAX_VALUE - index || right_start > |st|::U64_MAX_VALUE - index) {
+            match (left_start > |storage|::U64_MAX_VALUE - index || right_start > |storage|::U64_MAX_VALUE - index) {
                 true -> false,
                 false -> {
                     let lp: u64 = left_start + index;
@@ -74,12 +74,12 @@ public machine contiguous_bytes_equal_loop(
                         false -> {
                             match {
                                 byte_length - index >= 8u64 && left.length - lp >= 8u64 && right.length - rp >= 8u64 ->
-                                    match |byte_obs|::load_u64_le(left, lp) == |byte_obs|::load_u64_le(right, rp) {
+                                    match |byte_observation|::load_u64_le(left, lp) == |byte_observation|::load_u64_le(right, rp) {
                                         true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, byte_length, index + 8u64),
                                         false -> false
                                     },
                                 byte_length - index >= 4u64 && left.length - lp >= 4u64 && right.length - rp >= 4u64 ->
-                                    match |byte_obs|::load_u32_le(left, lp) == |byte_obs|::load_u32_le(right, rp) {
+                                    match |byte_observation|::load_u32_le(left, lp) == |byte_observation|::load_u32_le(right, rp) {
                                         true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, byte_length, index + 4u64),
                                         false -> false
                                     },
@@ -110,7 +110,7 @@ public machine contiguous_equals_cells_loop(
     let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            match (bytes_start > |st|::U64_MAX_VALUE - index || cells_start > |st|::U64_MAX_VALUE - index) {
+            match (bytes_start > |storage|::U64_MAX_VALUE - index || cells_start > |storage|::U64_MAX_VALUE - index) {
                 true -> false,
                 false -> {
                     let bp: u64 = bytes_start + index;
@@ -144,18 +144,18 @@ machine copy_cells_loop(
     terminates by byte_length - index
 {
     let outcome: u8 = match (index >= byte_length) {
-        true -> |st|::BS_OK,
+        true -> |storage|::BS_OK,
         false -> {
-            match (start > |st|::U64_MAX_VALUE - index) {
-                true -> |st|::BS_ERR_BOUNDS,
+            match (start > |storage|::U64_MAX_VALUE - index) {
+                true -> |storage|::BS_ERR_BOUNDS,
                 false -> {
                     let cp: u64 = start + index;
                     match (cp >= cells.length || index >= destination.length) {
-                        true -> |st|::BS_ERR_BOUNDS,
+                        true -> |storage|::BS_ERR_BOUNDS,
                         false -> {
                             let cell: ScalarByteCell = cells[cp];
                             match (!cell.is_unsigned_u8 || cell.value > 255u64) {
-                                true -> |st|::BS_ERR_MALFORMED,
+                                true -> |storage|::BS_ERR_MALFORMED,
                                 false -> {
                                     destination[index] = (cell.value % 256u64) as u8;
                                     copy_cells_loop(cells, start, destination, byte_length, index + 1u64)
@@ -176,11 +176,11 @@ public machine copy_cells_to(
     byte_length: u64,
     destination: @mutable [u8]
 ) -> u8 {
-    let outcome: u8 = match (destination.length != byte_length || start > |st|::U64_MAX_VALUE - byte_length || start + byte_length > cells.length) {
-        true -> |st|::BS_ERR_MALFORMED,
+    let outcome: u8 = match (destination.length != byte_length || start > |storage|::U64_MAX_VALUE - byte_length || start + byte_length > cells.length) {
+        true -> |storage|::BS_ERR_MALFORMED,
         false -> {
             match (!validate_cells_window(cells, start, start + byte_length)) {
-                true -> |st|::BS_ERR_MALFORMED,
+                true -> |storage|::BS_ERR_MALFORMED,
                 false -> copy_cells_loop(cells, start, destination, byte_length, 0u64)
             }
         }
@@ -195,11 +195,11 @@ public machine validate_component_loan_window(
     offset: u64,
     length: u64
 ) -> bool8 {
-    let outcome: bool8 = match (base > |st|::U64_MAX_VALUE - offset) {
+    let outcome: bool8 = match (base > |storage|::U64_MAX_VALUE - offset) {
         true -> false,
         false -> {
             let start: u64 = base + offset;
-            start <= |st|::U64_MAX_VALUE - length && start + length <= backing_len
+            start <= |storage|::U64_MAX_VALUE - length && start + length <= backing_len
         }
     };
     outcome
@@ -237,15 +237,15 @@ machine zeroed_fill_loop(
     terminates by byte_length - byte_index
 {
     let outcome: u8 = match byte_index == byte_length {
-        true -> |st|::BS_OK,
+        true -> |storage|::BS_OK,
         false -> {
             match {
                 byte_length - byte_index >= 8u64 -> {
-                    |byte_obs|::store_u64_le(destination, byte_index, 0u64);
+                    |byte_observation|::store_u64_le(destination, byte_index, 0u64);
                     zeroed_fill_loop(destination, byte_index + 8u64, byte_length)
                 },
                 byte_length - byte_index >= 4u64 -> {
-                    |byte_obs|::store_u32_le(destination, byte_index, 0u32);
+                    |byte_observation|::store_u32_le(destination, byte_index, 0u32);
                     zeroed_fill_loop(destination, byte_index + 4u64, byte_length)
                 },
                 _ -> {
@@ -263,7 +263,7 @@ public machine zeroed_copy_to(
     destination: @mutable [u8]
 ) -> u8 {
     transition (destination.length != view.length) {
-        true -> |st|::BS_ERR_MALFORMED,
+        true -> |storage|::BS_ERR_MALFORMED,
         false -> zeroed_fill_loop(destination, 0u64, view.length)
     }
 }
@@ -287,7 +287,7 @@ machine all_contiguous_bytes_zero_loop(
     let outcome: bool8 = match (offset >= byte_length) {
         true -> true,
         false -> {
-            match (start > |st|::U64_MAX_VALUE - offset) {
+            match (start > |storage|::U64_MAX_VALUE - offset) {
                 true -> false,
                 false -> {
                     let position: u64 = start + offset;
@@ -296,12 +296,12 @@ machine all_contiguous_bytes_zero_loop(
                         false -> {
                             match {
                                 byte_length - offset >= 8u64 && bytes.length - position >= 8u64 ->
-                                    match |byte_obs|::load_u64_le(bytes, position) == 0u64 {
+                                    match |byte_observation|::load_u64_le(bytes, position) == 0u64 {
                                         true -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 8u64),
                                         false -> false
                                     },
                                 byte_length - offset >= 4u64 && bytes.length - position >= 4u64 ->
-                                    match |byte_obs|::load_u32_le(bytes, position) == 0u32 {
+                                    match |byte_observation|::load_u32_le(bytes, position) == 0u32 {
                                         true -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 4u64),
                                         false -> false
                                     },
@@ -323,7 +323,7 @@ public machine zeroed_equals_contiguous(
     start: u64,
     byte_length: u64
 ) -> bool8 {
-    transition (view.length != byte_length || start > |st|::U64_MAX_VALUE - byte_length || start + byte_length > bytes.length) {
+    transition (view.length != byte_length || start > |storage|::U64_MAX_VALUE - byte_length || start + byte_length > bytes.length) {
         true -> false,
         false -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, 0u64)
     }
@@ -341,7 +341,7 @@ machine all_cells_zero_loop(
     let outcome: bool8 = match (offset >= cell_length) {
         true -> true,
         false -> {
-            match (start > |st|::U64_MAX_VALUE - offset) {
+            match (start > |storage|::U64_MAX_VALUE - offset) {
                 true -> false,
                 false -> {
                     let position: u64 = start + offset;
@@ -368,7 +368,7 @@ public machine zeroed_equals_cells(
     start: u64,
     cell_length: u64
 ) -> bool8 {
-    transition (view.length != cell_length || start > |st|::U64_MAX_VALUE - cell_length || start + cell_length > cells.length) {
+    transition (view.length != cell_length || start > |storage|::U64_MAX_VALUE - cell_length || start + cell_length > cells.length) {
         true -> false,
         false -> all_cells_zero_loop(cells, start, cell_length, 0u64)
     }

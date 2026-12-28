@@ -213,11 +213,11 @@ public machine edge_is_ordinary(
 public machine edge_positive_start(
     edge: OrderEdge
 ) -> u64 {
-    let req: OptI64 = edge_required(edge);
+    let required_weight: OptI64 = edge_required(edge);
     transition {
-        !req.present -> INVALID_INDEX,
-        req.value > 0i64 -> edge.left.subject,
-        req.value < 0i64 && edge.relation == REL_EQUAL -> edge.right.subject,
+        !required_weight.present -> INVALID_INDEX,
+        required_weight.value > 0i64 -> edge.left.subject,
+        required_weight.value < 0i64 && edge.relation == REL_EQUAL -> edge.right.subject,
         _ -> INVALID_INDEX
     }
 }
@@ -325,11 +325,11 @@ machine count_csr_degrees(
         false -> pos_start_count,
         true -> {
             let edge: OrderEdge = edges[position];
-            let req: OptI64 = edge_required(edge);
+            let required_weight: OptI64 = edge_required(edge);
             let left_subj: u64 = edge.left.subject;
             let right_subj: u64 = edge.right.subject;
             mutable next_ps: u64 = pos_start_count;
-            match req.present && left_subj < node_count && right_subj < node_count {
+            match required_weight.present && left_subj < node_count && right_subj < node_count {
                 false -> {},
                 true -> {
                     let edge_cap: u64 = edge_count + edge_count;
@@ -342,8 +342,8 @@ machine count_csr_degrees(
                         },
                         false -> {}
                     };
-                    let neg: OptI64 = checked_neg_i64(req.value);
-                    match edge.relation == REL_EQUAL && neg.present {
+                    let negative: OptI64 = checked_neg_i64(required_weight.value);
+                    match edge.relation == REL_EQUAL && negative.present {
                         true -> {
                             record_csr_degree_pair(right_subj, left_subj, edge_cap, out_counts, in_counts);
                         },
@@ -409,33 +409,33 @@ machine scatter_csr_dir_pair(
     requires src_subject < out_write.length
     requires dst_subject < in_write.length
 {
-    let out_idx: u64 = out_write[src_subject];
-    match out_idx < out_edges.length {
+    let output_index: u64 = out_write[src_subject];
+    match output_index < out_edges.length {
         true -> {
-            out_edges[out_idx] = DirEdge {
+            out_edges[output_index] = DirEdge {
                 neighbor: dst_subject,
                 weight: weight,
                 fact_index: fact_index,
                 reverse: reverse,
                 ordinary: ordinary
             };
-            out_write[src_subject] = out_idx + 1u64;
+            out_write[src_subject] = output_index + 1u64;
         },
         false -> {}
     };
     match dst_subject != SUBJECT_ZERO {
         true -> {
-            let in_idx: u64 = in_write[dst_subject];
-            match in_idx < in_edges.length {
+            let in_index: u64 = in_write[dst_subject];
+            match in_index < in_edges.length {
                 true -> {
-                    in_edges[in_idx] = DirEdge {
+                    in_edges[in_index] = DirEdge {
                         neighbor: src_subject,
                         weight: weight,
                         fact_index: fact_index,
                         reverse: reverse,
                         ordinary: ordinary
                     };
-                    in_write[dst_subject] = in_idx + 1u64;
+                    in_write[dst_subject] = in_index + 1u64;
                 },
                 false -> {}
             };
@@ -464,18 +464,40 @@ machine scatter_csr_edges(
         false -> {},
         true -> {
             let edge: OrderEdge = edges[position];
-            let req: OptI64 = edge_required(edge);
+            let required_weight: OptI64 = edge_required(edge);
             let left_subj: u64 = edge.left.subject;
             let right_subj: u64 = edge.right.subject;
-            match req.present && left_subj < node_count && right_subj < node_count {
+            match required_weight.present && left_subj < node_count && right_subj < node_count {
                 false -> {},
                 true -> {
                     let ordinary: bool8 = edge_is_ordinary(edge);
-                    scatter_csr_dir_pair(left_subj, right_subj, req.value, edge.fact_index, false, ordinary, out_write, out_edges, in_write, in_edges);
-                    let neg: OptI64 = checked_neg_i64(req.value);
-                    match edge.relation == REL_EQUAL && neg.present {
+                    scatter_csr_dir_pair(
+                        left_subj,
+                        right_subj,
+                        required_weight.value,
+                        edge.fact_index,
+                        false,
+                        ordinary,
+                        out_write,
+                        out_edges,
+                        in_write,
+                        in_edges
+                    );
+                    let negative: OptI64 = checked_neg_i64(required_weight.value);
+                    match edge.relation == REL_EQUAL && negative.present {
                         true -> {
-                            scatter_csr_dir_pair(right_subj, left_subj, neg.value, edge.fact_index, true, ordinary, out_write, out_edges, in_write, in_edges);
+                            scatter_csr_dir_pair(
+                                right_subj,
+                                left_subj,
+                                negative.value,
+                                edge.fact_index,
+                                true,
+                                ordinary,
+                                out_write,
+                                out_edges,
+                                in_write,
+                                in_edges
+                            );
                         },
                         false -> {}
                     };
@@ -685,26 +707,26 @@ machine find_cycle_slice(
     requires position <= count
     terminates by count - position
 {
-    let subj: u64 = match position < count {
+    let subject: u64 = match position < count {
         true -> out_steps[position].from,
         false -> end_subject
     };
-    let outcome: u64 = match subj < node_count {
+    let outcome: u64 = match subject < node_count {
         false -> INVALID_INDEX,
         true -> {
-            let prev: u64 = first_pos[subj];
-            match prev != INVALID_INDEX {
+            let previous: u64 = first_pos[subject];
+            match previous != INVALID_INDEX {
                 true ->
-                    match prev < position {
+                    match previous < position {
                         true -> {
-                            let cycle_len: u64 = position - prev;
-                            shift_steps_down(out_steps, prev, 0u64, cycle_len);
-                            cycle_len
+                            let cycle_length: u64 = position - previous;
+                            shift_steps_down(out_steps, previous, 0u64, cycle_length);
+                            cycle_length
                         },
                         false -> INVALID_INDEX
                     },
                 false -> {
-                    first_pos[subj] = position;
+                    first_pos[subject] = position;
                     match position < count {
                         true -> find_cycle_slice(out_steps, count, end_subject, first_pos, node_count, position + 1u64),
                         false -> INVALID_INDEX
@@ -913,22 +935,22 @@ machine relax_single_forward_edge(
                     };
                     has_best[neighbor] = true;
                     best_dist[neighbor] = dist;
-                    let step_idx: u64 = st.step_count;
-                    steps[step_idx] = Step {
+                    let step_index: u64 = st.step_count;
+                    steps[step_index] = Step {
                         premise_kind: PREMISE_FACT,
                         fact_or_subject: edge.fact_index,
                         reverse: edge.reverse,
                         from: at,
                         parent: at_parent
                     };
-                    let next_step_count: u64 = step_idx + 1u64;
+                    let next_step_count: u64 = step_index + 1u64;
                     let hit: bool8 = has_target && neighbor == target_subject && dist >= target_min;
                     let is_cycle: bool8 = !ordinary_only && depth >= new_reached;
                     match {
                         hit ->
                             RelaxState {
                                 status: SEARCH_PATH,
-                                hit_or_cycle_index: step_idx,
+                                hit_or_cycle_index: step_index,
                                 hit_or_cycle_end: neighbor,
                                 hit_distance: dist,
                                 reached: new_reached,
@@ -949,12 +971,12 @@ machine relax_single_forward_edge(
                                 next_len: st.next_len,
                                 zero_present: true,
                                 zero_distance: dist,
-                                zero_index: step_idx
+                                zero_index: step_index
                             },
                         is_cycle ->
                             RelaxState {
                                 status: SEARCH_CYCLE,
-                                hit_or_cycle_index: step_idx,
+                                hit_or_cycle_index: step_index,
                                 hit_or_cycle_end: neighbor,
                                 hit_distance: dist,
                                 reached: new_reached,
@@ -965,8 +987,8 @@ machine relax_single_forward_edge(
                                 zero_index: st.zero_index
                             },
                         _ -> {
-                            let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_idx);
-                            let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
+                            let next_length: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_index);
+                            let overflowed: bool8 = next_length == INVALID_INDEX || next_length > next_frontier.length;
                             RelaxState {
                                 status: match overflowed {
                                     true -> SEARCH_OVERFLOW,
@@ -979,7 +1001,7 @@ machine relax_single_forward_edge(
                                 step_count: next_step_count,
                                 next_len: match overflowed {
                                     true -> st.next_len,
-                                    false -> next_len
+                                    false -> next_length
                                 },
                                 zero_present: st.zero_present,
                                 zero_distance: st.zero_distance,
@@ -1091,9 +1113,9 @@ machine relax_forward_carrier_to_zero(
     requires node_count <= has_best.length
     requires node_count <= best_dist.length
 {
-    let cw: OptI64 = carrier_upper_weight(carriers[at]);
-    let csum: OptI64 = match cw.present {
-        true -> checked_add_i64(entry.distance, cw.value),
+    let upper_weight: OptI64 = carrier_upper_weight(carriers[at]);
+    let csum: OptI64 = match upper_weight.present {
+        true -> checked_add_i64(entry.distance, upper_weight.value),
         false -> OptI64 { present: false, value: 0i64 }
     };
     let z_prior: bool8 = has_best[SUBJECT_ZERO];
@@ -1131,8 +1153,8 @@ machine relax_forward_carrier_to_zero(
             };
             has_best[SUBJECT_ZERO] = true;
             best_dist[SUBJECT_ZERO] = csum.value;
-            let zero_idx: u64 = st.step_count;
-            steps[zero_idx] = Step {
+            let zero_index: u64 = st.step_count;
+            steps[zero_index] = Step {
                 premise_kind: PREMISE_CARRIER_UPPER,
                 fact_or_subject: at,
                 reverse: false,
@@ -1145,15 +1167,15 @@ machine relax_forward_carrier_to_zero(
                     true -> SEARCH_PATH,
                     false -> SEARCH_UNREACHABLE
                 },
-                hit_or_cycle_index: zero_idx,
+                hit_or_cycle_index: zero_index,
                 hit_or_cycle_end: SUBJECT_ZERO,
                 hit_distance: csum.value,
                 reached: next_reached,
-                step_count: zero_idx + 1u64,
+                step_count: zero_index + 1u64,
                 next_len: st.next_len,
                 zero_present: true,
                 zero_distance: csum.value,
-                zero_index: zero_idx
+                zero_index: zero_index
             }
         }
     };
@@ -1196,20 +1218,20 @@ machine expand_forward_frontier(
         false -> st,
         true -> {
             let entry: FrontierEntry = frontier[frontier_pos];
-            let at: u64 = entry.subject;
-            let active: bool8 = at != SUBJECT_ZERO && at < node_count;
-            let st1: RelaxState = match active {
+            let entry_position: u64 = entry.subject;
+            let active: bool8 = entry_position != SUBJECT_ZERO && entry_position < node_count;
+            let first_relax_state: RelaxState = match active {
                 false -> st,
                 true -> {
-                    let e_start: u64 = out_offsets[at];
-                    let e_end: u64 = out_offsets[at + 1u64];
+                    let e_start: u64 = out_offsets[entry_position];
+                    let e_end: u64 = out_offsets[entry_position + 1u64];
                     match e_start <= e_end && e_end <= out_edges.length {
                         true ->
                             relax_forward_edges(
                                 out_edges,
                                 e_start,
                                 e_end,
-                                at,
+                                entry_position,
                                 entry.distance,
                                 entry.parent,
                                 has_target,
@@ -1229,12 +1251,25 @@ machine expand_forward_frontier(
                     }
                 }
             };
-            let st2: RelaxState = match active && st1.status == SEARCH_UNREACHABLE && with_carriers {
-                false -> st1,
-                true -> relax_forward_carrier_to_zero(at, entry, carriers, has_target, target_subject, target_min, node_count, has_best, best_dist, steps, st1)
+            let second_relax_state: RelaxState = match active && first_relax_state.status == SEARCH_UNREACHABLE && with_carriers {
+                false -> first_relax_state,
+                true ->
+                    relax_forward_carrier_to_zero(
+                        entry_position,
+                        entry,
+                        carriers,
+                        has_target,
+                        target_subject,
+                        target_min,
+                        node_count,
+                        has_best,
+                        best_dist,
+                        steps,
+                        first_relax_state
+                    )
             };
-            match st2.status == SEARCH_UNREACHABLE && st2.step_count <= steps.length && st2.next_len <= next_frontier.length {
-                false -> st2,
+            match second_relax_state.status == SEARCH_UNREACHABLE && second_relax_state.step_count <= steps.length && second_relax_state.next_len <= next_frontier.length {
+                false -> second_relax_state,
                 true ->
                     expand_forward_frontier(
                         out_offsets,
@@ -1255,7 +1290,7 @@ machine expand_forward_frontier(
                         steps,
                         next_frontier,
                         next_slot,
-                        st2
+                        second_relax_state
                     )
             }
         }
@@ -1469,7 +1504,7 @@ public machine forward_search(
             has_best[start] = true;
             best_dist[start] = 0i64;
             frontier[0u64] = FrontierEntry { subject: start, distance: 0i64, parent: INVALID_INDEX };
-            let init: RelaxState = RelaxState {
+            let relax_state: RelaxState = RelaxState {
                 status: SEARCH_UNREACHABLE,
                 hit_or_cycle_index: INVALID_INDEX,
                 hit_or_cycle_end: INVALID_INDEX,
@@ -1503,17 +1538,17 @@ public machine forward_search(
                 has_best,
                 best_dist,
                 steps,
-                init,
+                relax_state,
                 max_rounds
             );
             match {
                 outcome.step_count > steps.length -> empty_search_result(SEARCH_OVERFLOW),
                 outcome.status == SEARCH_PATH -> {
-                    let path_len: u64 = extract_forward_path(steps, outcome.step_count, outcome.hit_or_cycle_index, out_steps);
-                    extracted_result(SEARCH_PATH, path_len, outcome.hit_distance, out_steps.length)
+                    let path_length: u64 = extract_forward_path(steps, outcome.step_count, outcome.hit_or_cycle_index, out_steps);
+                    extracted_result(SEARCH_PATH, path_length, outcome.hit_distance, out_steps.length)
                 },
                 outcome.status == SEARCH_CYCLE -> {
-                    let cycle_len: u64 = extract_cycle(
+                    let cycle_length: u64 = extract_cycle(
                         steps,
                         outcome.step_count,
                         outcome.hit_or_cycle_index,
@@ -1523,12 +1558,12 @@ public machine forward_search(
                         cycle_scratch,
                         node_count
                     );
-                    extracted_result(SEARCH_CYCLE, cycle_len, outcome.hit_distance, out_steps.length)
+                    extracted_result(SEARCH_CYCLE, cycle_length, outcome.hit_distance, out_steps.length)
                 },
                 outcome.status == SEARCH_NEEDS_OFFSETS -> empty_search_result(SEARCH_NEEDS_OFFSETS),
                 outcome.zero_present -> {
-                    let zero_len: u64 = extract_forward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
-                    extracted_zero_result(outcome.status, outcome.zero_distance, zero_len, out_steps.length)
+                    let zero_length: u64 = extract_forward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
+                    extracted_zero_result(outcome.status, outcome.zero_distance, zero_length, out_steps.length)
                 },
                 _ -> empty_search_result(outcome.status)
             }
@@ -1606,15 +1641,15 @@ machine relax_single_backward_edge(
                     };
                     has_best[neighbor] = true;
                     best_dist[neighbor] = dist;
-                    let step_idx: u64 = st.step_count;
-                    steps[step_idx] = Step {
+                    let step_index: u64 = st.step_count;
+                    steps[step_index] = Step {
                         premise_kind: PREMISE_FACT,
                         fact_or_subject: edge.fact_index,
                         reverse: edge.reverse,
                         from: neighbor,
                         parent: at_parent
                     };
-                    let next_step_count: u64 = step_idx + 1u64;
+                    let next_step_count: u64 = step_index + 1u64;
                     match {
                         neighbor == SUBJECT_ZERO ->
                             RelaxState {
@@ -1627,12 +1662,12 @@ machine relax_single_backward_edge(
                                 next_len: st.next_len,
                                 zero_present: true,
                                 zero_distance: dist,
-                                zero_index: step_idx
+                                zero_index: step_index
                             },
                         depth >= next_reached ->
                             RelaxState {
                                 status: SEARCH_CYCLE,
-                                hit_or_cycle_index: step_idx,
+                                hit_or_cycle_index: step_index,
                                 hit_or_cycle_end: neighbor,
                                 hit_distance: dist,
                                 reached: next_reached,
@@ -1643,8 +1678,8 @@ machine relax_single_backward_edge(
                                 zero_index: st.zero_index
                             },
                         _ -> {
-                            let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_idx);
-                            let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
+                            let next_length: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_index);
+                            let overflowed: bool8 = next_length == INVALID_INDEX || next_length > next_frontier.length;
                             RelaxState {
                                 status: match overflowed {
                                     true -> SEARCH_OVERFLOW,
@@ -1657,7 +1692,7 @@ machine relax_single_backward_edge(
                                 step_count: next_step_count,
                                 next_len: match overflowed {
                                     true -> st.next_len,
-                                    false -> next_len
+                                    false -> next_length
                                 },
                                 zero_present: st.zero_present,
                                 zero_distance: st.zero_distance,
@@ -1751,9 +1786,9 @@ machine relax_backward_carrier_to_zero(
     requires node_count <= has_best.length
     requires node_count <= best_dist.length
 {
-    let cw: OptI64 = carrier_lower_weight(carriers[at]);
-    let csum: OptI64 = match cw.present {
-        true -> checked_add_i64(entry.distance, cw.value),
+    let lower_weight: OptI64 = carrier_lower_weight(carriers[at]);
+    let csum: OptI64 = match lower_weight.present {
+        true -> checked_add_i64(entry.distance, lower_weight.value),
         false -> OptI64 { present: false, value: 0i64 }
     };
     let z_prior: bool8 = has_best[SUBJECT_ZERO];
@@ -1791,8 +1826,8 @@ machine relax_backward_carrier_to_zero(
             };
             has_best[SUBJECT_ZERO] = true;
             best_dist[SUBJECT_ZERO] = csum.value;
-            let zero_idx: u64 = st.step_count;
-            steps[zero_idx] = Step {
+            let zero_index: u64 = st.step_count;
+            steps[zero_index] = Step {
                 premise_kind: PREMISE_CARRIER_LOWER,
                 fact_or_subject: at,
                 reverse: false,
@@ -1805,11 +1840,11 @@ machine relax_backward_carrier_to_zero(
                 hit_or_cycle_end: INVALID_INDEX,
                 hit_distance: 0i64,
                 reached: next_reached,
-                step_count: zero_idx + 1u64,
+                step_count: zero_index + 1u64,
                 next_len: st.next_len,
                 zero_present: true,
                 zero_distance: csum.value,
-                zero_index: zero_idx
+                zero_index: zero_index
             }
         }
     };
@@ -1848,13 +1883,13 @@ machine expand_backward_frontier(
         false -> st,
         true -> {
             let entry: FrontierEntry = frontier[frontier_pos];
-            let at: u64 = entry.subject;
-            let active: bool8 = at != SUBJECT_ZERO && at < node_count;
-            let st1: RelaxState = match active {
+            let entry_position: u64 = entry.subject;
+            let active: bool8 = entry_position != SUBJECT_ZERO && entry_position < node_count;
+            let first_relax_state: RelaxState = match active {
                 false -> st,
                 true -> {
-                    let e_start: u64 = in_offsets[at];
-                    let e_end: u64 = in_offsets[at + 1u64];
+                    let e_start: u64 = in_offsets[entry_position];
+                    let e_end: u64 = in_offsets[entry_position + 1u64];
                     match e_start <= e_end && e_end <= in_edges.length {
                         true ->
                             relax_backward_edges(
@@ -1876,12 +1911,12 @@ machine expand_backward_frontier(
                     }
                 }
             };
-            let st2: RelaxState = match active && st1.status == SEARCH_UNREACHABLE && with_carriers {
-                false -> st1,
-                true -> relax_backward_carrier_to_zero(at, entry, carriers, node_count, has_best, best_dist, steps, st1)
+            let second_relax_state: RelaxState = match active && first_relax_state.status == SEARCH_UNREACHABLE && with_carriers {
+                false -> first_relax_state,
+                true -> relax_backward_carrier_to_zero(entry_position, entry, carriers, node_count, has_best, best_dist, steps, first_relax_state)
             };
-            match st2.status == SEARCH_UNREACHABLE && st2.step_count <= steps.length && st2.next_len <= next_frontier.length {
-                false -> st2,
+            match second_relax_state.status == SEARCH_UNREACHABLE && second_relax_state.step_count <= steps.length && second_relax_state.next_len <= next_frontier.length {
+                false -> second_relax_state,
                 true ->
                     expand_backward_frontier(
                         in_offsets,
@@ -1898,7 +1933,7 @@ machine expand_backward_frontier(
                         steps,
                         next_frontier,
                         next_slot,
-                        st2
+                        second_relax_state
                     )
             }
         }
@@ -2069,7 +2104,7 @@ public machine backward_search(
                     has_best[target] = true;
                     best_dist[target] = 0i64;
                     frontier[0u64] = FrontierEntry { subject: target, distance: 0i64, parent: INVALID_INDEX };
-                    let init: RelaxState = RelaxState {
+                    let relax_state: RelaxState = RelaxState {
                         status: SEARCH_UNREACHABLE,
                         hit_or_cycle_index: INVALID_INDEX,
                         hit_or_cycle_end: INVALID_INDEX,
@@ -2099,7 +2134,7 @@ public machine backward_search(
                         has_best,
                         best_dist,
                         steps,
-                        init,
+                        relax_state,
                         max_rounds
                     );
                     match outcome.step_count <= steps.length {
@@ -2285,12 +2320,12 @@ public machine meet_at_zero_search(
     requires frontier.length == next_frontier.length
     requires frontier.length >= 1u64
 {
-    let req: OptI64 = edge_required(goal);
+    let required_weight: OptI64 = edge_required(goal);
     let from: u64 = goal.left.subject;
     let to: u64 = goal.right.subject;
-    let required: i64 = req.value;
+    let required: i64 = required_weight.value;
     let outcome: SearchResult = match {
-        !req.present -> empty_search_result(SEARCH_OVERFLOW),
+        !required_weight.present -> empty_search_result(SEARCH_OVERFLOW),
         from == SUBJECT_ZERO && to == SUBJECT_ZERO -> empty_search_result(SEARCH_UNREACHABLE),
         from == SUBJECT_ZERO -> {
             let bwd: SearchResult = backward_search(
@@ -2315,7 +2350,7 @@ public machine meet_at_zero_search(
             }
         },
         to == SUBJECT_ZERO -> {
-            let fwd: SearchResult = forward_search(
+            let forward: SearchResult = forward_search(
                 out_offsets,
                 out_edges,
                 carriers,
@@ -2335,9 +2370,9 @@ public machine meet_at_zero_search(
                 out_steps,
                 cycle_scratch
             );
-            match fwd.kind == SEARCH_PATH || fwd.kind == SEARCH_CYCLE {
-                true -> fwd,
-                false -> zero_path_or_unreachable(fwd, required)
+            match forward.kind == SEARCH_PATH || forward.kind == SEARCH_CYCLE {
+                true -> forward,
+                false -> zero_path_or_unreachable(forward, required)
             }
         },
         _ -> {
@@ -2365,7 +2400,7 @@ public machine meet_at_zero_search(
                 out_steps,
                 cycle_scratch
             );
-            let fwd: SearchResult = match fwd_initial.kind == SEARCH_NEEDS_OFFSETS {
+            let forward: SearchResult = match fwd_initial.kind == SEARCH_NEEDS_OFFSETS {
                 true ->
                     forward_search(
                         out_offsets,
@@ -2390,9 +2425,9 @@ public machine meet_at_zero_search(
                 false -> fwd_initial
             };
             match {
-                fwd.kind == SEARCH_PATH || fwd.kind == SEARCH_CYCLE -> fwd,
-                !fwd.zero_present && fwd.kind == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
-                !fwd.zero_present -> empty_search_result(SEARCH_UNREACHABLE),
+                forward.kind == SEARCH_PATH || forward.kind == SEARCH_CYCLE -> forward,
+                !forward.zero_present && forward.kind == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
+                !forward.zero_present -> empty_search_result(SEARCH_UNREACHABLE),
                 _ -> {
                     let bwd: SearchResult = backward_search(
                         in_offsets,
@@ -2410,7 +2445,7 @@ public machine meet_at_zero_search(
                         back_steps,
                         cycle_scratch
                     );
-                    combine_meet_at_zero_paths(fwd, bwd, required, out_steps, @back_steps[..])
+                    combine_meet_at_zero_paths(forward, bwd, required, out_steps, @back_steps[..])
                 }
             }
         }
@@ -2443,7 +2478,7 @@ machine seed_positive_starts(
             match needs_seed && frontier_len >= frontier.length {
                 true -> INVALID_INDEX,
                 false -> {
-                    let next_len: u64 = match needs_seed {
+                    let next_length: u64 = match needs_seed {
                         false -> frontier_len,
                         true -> {
                             has_best[state] = true;
@@ -2452,7 +2487,7 @@ machine seed_positive_starts(
                             frontier_len + 1u64
                         }
                     };
-                    seed_positive_starts(pos_starts, pos_start_count, position + 1u64, node_count, has_best, best_dist, frontier, next_len)
+                    seed_positive_starts(pos_starts, pos_start_count, position + 1u64, node_count, has_best, best_dist, frontier, next_length)
                 }
             }
         }
@@ -2511,14 +2546,14 @@ machine try_relax_contradiction_target(
             };
             has_best[target_node] = true;
             best_dist[target_node] = dist;
-            let step_idx: u64 = st.step_count;
-            steps[step_idx] = step_entry;
-            let next_step_count: u64 = step_idx + 1u64;
+            let step_index: u64 = st.step_count;
+            steps[step_index] = step_entry;
+            let next_step_count: u64 = step_index + 1u64;
             match depth >= next_reached {
                 true ->
                     RelaxState {
                         status: SEARCH_CYCLE,
-                        hit_or_cycle_index: step_idx,
+                        hit_or_cycle_index: step_index,
                         hit_or_cycle_end: target_node,
                         hit_distance: dist,
                         reached: next_reached,
@@ -2529,8 +2564,8 @@ machine try_relax_contradiction_target(
                         zero_index: INVALID_INDEX
                     },
                 false -> {
-                    let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, target_node, dist, step_idx);
-                    let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
+                    let next_length: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, target_node, dist, step_index);
+                    let overflowed: bool8 = next_length == INVALID_INDEX || next_length > next_frontier.length;
                     RelaxState {
                         status: match overflowed {
                             true -> SEARCH_OVERFLOW,
@@ -2543,7 +2578,7 @@ machine try_relax_contradiction_target(
                         step_count: next_step_count,
                         next_len: match overflowed {
                             true -> st.next_len,
-                            false -> next_len
+                            false -> next_length
                         },
                         zero_present: false,
                         zero_distance: 0i64,
@@ -2663,24 +2698,24 @@ machine relax_zero_carriers(
     let outcome: RelaxState = match position < active_count {
         false -> st,
         true -> {
-            let subj: u64 = active_subjects[position];
-            let cw: OptI64 = match subj < node_count {
-                true -> carrier_lower_weight(carriers[subj]),
+            let subject: u64 = active_subjects[position];
+            let lower_weight: OptI64 = match subject < node_count {
+                true -> carrier_lower_weight(carriers[subject]),
                 false -> OptI64 { present: false, value: 0i64 }
             };
-            let sum: OptI64 = match cw.present {
-                true -> checked_add_i64(at_dist, cw.value),
+            let sum: OptI64 = match lower_weight.present {
+                true -> checked_add_i64(at_dist, lower_weight.value),
                 false -> OptI64 { present: false, value: 0i64 }
             };
-            let next_st: RelaxState = match subj < node_count && sum.present {
+            let next_st: RelaxState = match subject < node_count && sum.present {
                 false -> st,
                 true ->
                     try_relax_contradiction_target(
-                        subj,
+                        subject,
                         sum.value,
                         Step {
                             premise_kind: PREMISE_CARRIER_LOWER,
-                            fact_or_subject: subj,
+                            fact_or_subject: subject,
                             reverse: false,
                             from: SUBJECT_ZERO,
                             parent: at_parent
@@ -2739,9 +2774,9 @@ machine relax_contradiction_upper_carrier(
     requires node_count <= best_dist.length
     requires node_count <= next_slot.length
 {
-    let cw: OptI64 = carrier_upper_weight(carriers[at]);
-    let sum: OptI64 = match cw.present {
-        true -> checked_add_i64(entry.distance, cw.value),
+    let opt_i64: OptI64 = carrier_upper_weight(carriers[at]);
+    let sum: OptI64 = match opt_i64.present {
+        true -> checked_add_i64(entry.distance, opt_i64.value),
         false -> OptI64 { present: false, value: 0i64 }
     };
     let z_prior: bool8 = has_best[SUBJECT_ZERO];
@@ -2779,20 +2814,20 @@ machine relax_contradiction_upper_carrier(
             };
             has_best[SUBJECT_ZERO] = true;
             best_dist[SUBJECT_ZERO] = sum.value;
-            let zero_idx: u64 = st.step_count;
-            steps[zero_idx] = Step {
+            let zero_index: u64 = st.step_count;
+            steps[zero_index] = Step {
                 premise_kind: PREMISE_CARRIER_UPPER,
                 fact_or_subject: at,
                 reverse: false,
                 from: at,
                 parent: entry.parent
             };
-            let next_step_count: u64 = zero_idx + 1u64;
+            let next_step_count: u64 = zero_index + 1u64;
             match depth >= next_reached {
                 true ->
                     RelaxState {
                         status: SEARCH_CYCLE,
-                        hit_or_cycle_index: zero_idx,
+                        hit_or_cycle_index: zero_index,
                         hit_or_cycle_end: SUBJECT_ZERO,
                         hit_distance: sum.value,
                         reached: next_reached,
@@ -2803,8 +2838,8 @@ machine relax_contradiction_upper_carrier(
                         zero_index: INVALID_INDEX
                     },
                 false -> {
-                    let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, SUBJECT_ZERO, sum.value, zero_idx);
-                    let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
+                    let next_length: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, SUBJECT_ZERO, sum.value, zero_index);
+                    let overflowed: bool8 = next_length == INVALID_INDEX || next_length > next_frontier.length;
                     RelaxState {
                         status: match overflowed {
                             true -> SEARCH_OVERFLOW,
@@ -2817,7 +2852,7 @@ machine relax_contradiction_upper_carrier(
                         step_count: next_step_count,
                         next_len: match overflowed {
                             true -> st.next_len,
-                            false -> next_len
+                            false -> next_length
                         },
                         zero_present: false,
                         zero_distance: 0i64,
@@ -2864,19 +2899,19 @@ machine expand_contradiction_frontier(
         false -> st,
         true -> {
             let entry: FrontierEntry = frontier[frontier_pos];
-            let at: u64 = entry.subject;
-            let st1: RelaxState = match at < node_count {
+            let entry_position: u64 = entry.subject;
+            let first_relax_state: RelaxState = match entry_position < node_count {
                 false -> st,
                 true -> {
-                    let e_start: u64 = out_offsets[at];
-                    let e_end: u64 = out_offsets[at + 1u64];
+                    let e_start: u64 = out_offsets[entry_position];
+                    let e_end: u64 = out_offsets[entry_position + 1u64];
                     match e_start <= e_end && e_end <= out_edges.length {
                         true ->
                             relax_contradiction_edges(
                                 out_edges,
                                 e_start,
                                 e_end,
-                                at,
+                                entry_position,
                                 entry.distance,
                                 entry.parent,
                                 depth,
@@ -2892,9 +2927,9 @@ machine expand_contradiction_frontier(
                     }
                 }
             };
-            let st2: RelaxState = match {
-                at >= node_count || st1.status != SEARCH_UNREACHABLE -> st1,
-                at == SUBJECT_ZERO && st1.step_count <= steps.length && st1.next_len <= next_frontier.length ->
+            let second_relax_state: RelaxState = match {
+                entry_position >= node_count || first_relax_state.status != SEARCH_UNREACHABLE -> first_relax_state,
+                entry_position == SUBJECT_ZERO && first_relax_state.step_count <= steps.length && first_relax_state.next_len <= next_frontier.length ->
                     relax_zero_carriers(
                         active_subjects,
                         active_count,
@@ -2909,13 +2944,26 @@ machine expand_contradiction_frontier(
                         steps,
                         next_frontier,
                         next_slot,
-                        st1
+                        first_relax_state
                     ),
-                at == SUBJECT_ZERO -> st1,
-                _ -> relax_contradiction_upper_carrier(at, entry, carriers, depth, node_count, has_best, best_dist, steps, next_frontier, next_slot, st1)
+                entry_position == SUBJECT_ZERO -> first_relax_state,
+                _ ->
+                    relax_contradiction_upper_carrier(
+                        entry_position,
+                        entry,
+                        carriers,
+                        depth,
+                        node_count,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        first_relax_state
+                    )
             };
-            match st2.status == SEARCH_UNREACHABLE && st2.step_count <= steps.length && st2.next_len <= next_frontier.length {
-                false -> st2,
+            match second_relax_state.status == SEARCH_UNREACHABLE && second_relax_state.step_count <= steps.length && second_relax_state.next_len <= next_frontier.length {
+                false -> second_relax_state,
                 true ->
                     expand_contradiction_frontier(
                         out_offsets,
@@ -2933,7 +2981,7 @@ machine expand_contradiction_frontier(
                         steps,
                         next_frontier,
                         next_slot,
-                        st2
+                        second_relax_state
                     )
             }
         }
@@ -3093,7 +3141,7 @@ public machine contradiction_search(
             zero_bool_slice(has_best, 0u64, node_count);
             fill_u64_slice(next_slot, 0u64, node_count, INVALID_INDEX);
             let seeded: u64 = seed_positive_starts(pos_starts, pos_start_count, 0u64, node_count, has_best, best_dist, frontier, 0u64);
-            let init: RelaxState = RelaxState {
+            let relax_state: RelaxState = RelaxState {
                 status: SEARCH_UNREACHABLE,
                 hit_or_cycle_index: INVALID_INDEX,
                 hit_or_cycle_end: INVALID_INDEX,
@@ -3127,7 +3175,7 @@ public machine contradiction_search(
                         has_best,
                         best_dist,
                         steps,
-                        init,
+                        relax_state,
                         max_rounds
                     );
                     match {
@@ -3353,25 +3401,25 @@ machine merge_overflow_edges_pass(
     requires width > 0u64 && width <= byte_length && position <= byte_length
     terminates by byte_length - position
 {
-    let remaining_after_pos: u64 = byte_length - position;
-    match remaining_after_pos <= width {
+    let remaining_after_position: u64 = byte_length - position;
+    match remaining_after_position <= width {
         true -> copy_overflow_edges_range(source, destination, position, byte_length),
         false -> {
-            let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = byte_length - tail_after_mid;
+            let tail_after_mid: u64 = remaining_after_position - width;
+            let midpoint: u64 = byte_length - tail_after_mid;
             match tail_after_mid <= width {
                 true -> {
-                    match position <= mid && mid <= byte_length {
-                        true -> merge_overflow_edges_run(source, destination, mid, byte_length, position, mid, position),
+                    match position <= midpoint && midpoint <= byte_length {
+                        true -> merge_overflow_edges_run(source, destination, midpoint, byte_length, position, midpoint, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= midpoint && midpoint <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            merge_overflow_edges_run(source, destination, mid, right, position, mid, position);
+                            merge_overflow_edges_run(source, destination, midpoint, right, position, midpoint, position);
                             merge_overflow_edges_pass(source, destination, byte_length, width, right)
                         },
                         false -> {}

@@ -180,26 +180,26 @@ public machine join_stores(
     index: u64,
     operation: @mutable |scalar|::ScalarOperation
 ) {
-    let cur_domain: Obligation = get_domain(domains, @domain_rows[..], operation.domain_slot);
+    let current_domain: Obligation = get_domain(domains, @domain_rows[..], operation.domain_slot);
     match {
-        start >= index || index > rows.length || operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !pending(@cur_domain) -> {},
+        start >= index || index > rows.length || operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !pending(@current_domain) -> {},
         _ -> {
             let at: u64 = previous(locals, domains, @domain_rows[..], @rows[start..index], operation.left, index - start);
             let slot: u64 = start +| at;
-            let prev_domain: Obligation = match slot < index && slot < rows.length {
+            let previous_domain: Obligation = match slot < index && slot < rows.length {
                 true -> get_domain(domains, @domain_rows[..], rows[slot].domain_slot),
                 false -> Obligation { .. }
             };
-            match slot < index && slot < rows.length && prev_domain.selected == cur_domain.selected {
+            match slot < index && slot < rows.length && previous_domain.selected == current_domain.selected {
                 true -> {
                     let merged: Obligation = Obligation {
-                        nested: cur_domain.nested,
-                        preceding_ops: prev_domain.preceding_ops +| (index - slot),
-                        selected: cur_domain.selected,
-                        offset: cur_domain.offset,
-                        clauses: cur_domain.clauses,
-                        first: cur_domain.first,
-                        count: cur_domain.count
+                        nested: current_domain.nested,
+                        preceding_ops: previous_domain.preceding_ops +| (index - slot),
+                        selected: current_domain.selected,
+                        offset: current_domain.offset,
+                        clauses: current_domain.clauses,
+                        first: current_domain.first,
+                        count: current_domain.count
                     };
                     let _ok: bool8 = set_domain(domains, domain_rows, @mutable operation.domain_slot, merged);
                     rows[slot].domain_slot = 0u16;
@@ -267,13 +267,13 @@ public machine proves(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     domain_rows: @[Obligation],
     arguments: @[u64],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     operation: |scalar|::ScalarOperation
 ) -> bool8 {
@@ -285,13 +285,13 @@ public machine proves(
         body,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         domain_rows,
         arguments,
-        params,
+        parameters,
         prior,
         prior,
         operation

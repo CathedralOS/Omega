@@ -48,8 +48,8 @@ pub(super) fn visit_multi_def_vregs_with_scratch(
                 }
             });
         }
-        for inst in block_instructions(block) {
-            for op in &inst.operands {
+        for instruction in block_instructions(block) {
+            for op in &instruction.operands {
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -101,11 +101,11 @@ pub(super) struct SlotAnalysis {
 fn lookup_block_pos(
     blocks: &selected_instructions::SelectedBlocks,
     blocks_sorted: bool,
-    block_id_to_idx: &StampMap<usize>,
+    block_id_to_index: &StampMap<usize>,
     target: SelectedBlockId,
 ) -> Option<usize> {
     if !blocks_sorted {
-        return block_id_to_idx.get(target.0).copied();
+        return block_id_to_index.get(target.0).copied();
     }
     let direct = target.0 as usize;
     if blocks.get(direct).is_some_and(|block| block.id == target) {
@@ -157,11 +157,11 @@ impl SlotScratch {
         let escaped_buf = self.escaped_buf.reset();
         let structural_edge_read_slots = &mut self.result.structural_edge_read_slots;
         let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
-        let block_id_to_idx = &mut self.block_id_to_idx;
-        block_id_to_idx.clear();
+        let block_id_to_index = &mut self.block_id_to_idx;
+        block_id_to_index.clear();
         if !blocks_sorted {
             for (block_index, block) in function.blocks.iter().enumerate() {
-                block_id_to_idx.insert(block.id.0, block_index);
+                block_id_to_index.insert(block.id.0, block_index);
             }
         }
 
@@ -268,8 +268,12 @@ impl SlotScratch {
                 if succ.structural_bindings.is_empty() {
                     continue;
                 }
-                let target_idx =
-                    lookup_block_pos(&function.blocks, blocks_sorted, block_id_to_idx, succ.block);
+                let target_index = lookup_block_pos(
+                    &function.blocks,
+                    blocks_sorted,
+                    block_id_to_index,
+                    succ.block,
+                );
                 for sb in &succ.structural_bindings {
                     match sb.transport {
                         selected_instructions::SelectedStructuralTransport::Address {
@@ -290,7 +294,7 @@ impl SlotScratch {
                                 .entry(block_idx)
                                 .or_default()
                                 .insert(s);
-                            if target_idx.is_none() {
+                            if target_index.is_none() {
                                 escaped_buf.push(destination);
                             }
                         }
@@ -306,7 +310,7 @@ impl SlotScratch {
                             destination,
                             ..
                         } => {
-                            if target_idx.is_none() {
+                            if target_index.is_none() {
                                 escaped_buf.push(destination);
                             }
                         }
@@ -338,11 +342,11 @@ impl SlotScratch {
                     && inst.operands.len() == 1
                     && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
                 {
-                    let dst = inst.operands[0].virtual_register;
-                    if ptr_to_slot_global.get(&dst).is_none() {
-                        ptr_roots.push(dst);
+                    let destination_register = inst.operands[0].virtual_register;
+                    if ptr_to_slot_global.get(&destination_register).is_none() {
+                        ptr_roots.push(destination_register);
                     }
-                    ptr_to_slot_global.insert(dst, (block_idx, *s, *byte_offset));
+                    ptr_to_slot_global.insert(destination_register, (block_idx, *s, *byte_offset));
                 } else if let SelectedInstructionKind::CopyI64 = &inst.kind
                     && inst.operands.len() == 2
                 {
@@ -386,14 +390,15 @@ impl SlotScratch {
                 for block in &function.blocks {
                     for inst in &block.instructions {
                         if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                            && let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
-                            && !multi_def_vregs.contains(&dst)
+                            && let Some(destination_register) =
+                                inst.operands.first().map(|o| o.virtual_register)
+                            && !multi_def_vregs.contains(&destination_register)
                             && let Some(c) = match value {
                                 IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
                                 IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
                             }
                         {
-                            const_vregs.insert(dst.0, c);
+                            const_vregs.insert(destination_register.0, c);
                         }
                     }
                 }
@@ -524,13 +529,13 @@ impl SlotScratch {
 pub(super) fn clear_dead_edge_transfer_structural_bindings(
     function: &mut SelectedFunction,
     non_escaping_slots: &FlatSet<LocalStorageSlotId>,
-    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
+    frame_slot_pointer: &StampMap<(FrameStorageSlotId, u32)>,
 ) -> bool {
     let mut accessed_slots_buf = Vec::new();
     clear_dead_edge_transfer_structural_bindings_with_scratch(
         function,
         non_escaping_slots,
-        frame_slot_ptr,
+        frame_slot_pointer,
         &mut accessed_slots_buf,
     )
     .0
@@ -540,7 +545,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
 pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
     function: &mut SelectedFunction,
     non_escaping_slots: &FlatSet<LocalStorageSlotId>,
-    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
+    frame_slot_pointer: &StampMap<(FrameStorageSlotId, u32)>,
     accessed_slots_buf: &mut Vec<LocalStorageSlotId>,
 ) -> (bool, bool) {
     let is_prunable_slot = |dest: LocalStorageSlotId| {
@@ -648,7 +653,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                     },
                 )) => {
                     if (inst.operands.len() != 1
-                        || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0))
+                        || !frame_slot_pointer.contains_key(inst.operands[0].virtual_register.0))
                         && mark_seen(s)
                     {
                         return (false, true);
@@ -684,17 +689,17 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                     ) {
                         if inst.operands.len() == 2
                             && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                                frame_slot_ptr.get(inst.operands[0].virtual_register.0)
-                            && !frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0)
+                                frame_slot_pointer.get(inst.operands[0].virtual_register.0)
+                            && !frame_slot_pointer.contains_key(inst.operands[1].virtual_register.0)
                             && mark_seen(s)
                         {
                             return (false, true);
                         }
                     } else {
-                        for op in &inst.operands {
-                            if !matches!(op.access, RegisterOperandAccess::Def)
+                        for operand in &inst.operands {
+                            if !matches!(operand.access, RegisterOperandAccess::Def)
                                 && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                                    frame_slot_ptr.get(op.virtual_register.0)
+                                    frame_slot_pointer.get(operand.virtual_register.0)
                                 && mark_seen(s)
                             {
                                 return (false, true);
@@ -710,9 +715,9 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
         {
             return (false, true);
         }
-        for op in &term.operands {
+        for operand in &term.operands {
             if let Some(&(FrameStorageSlotId::Local(s), _)) =
-                frame_slot_ptr.get(op.virtual_register.0)
+                frame_slot_pointer.get(operand.virtual_register.0)
                 && mark_seen(s)
             {
                 return (false, true);
@@ -728,7 +733,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
                 let accessed = matches!(role, EdgeRegister::Argument | EdgeRegister::Case)
                     || (matches!(role, EdgeRegister::Structural) && !is_et_cont);
                 if accessed
-                    && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(reg.0)
+                    && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_pointer.get(reg.0)
                 {
                     all_seen = mark_seen(s);
                 }
@@ -825,8 +830,8 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
 
 pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
     let mut max_id = 0u64;
-    for r in &function.virtual_registers {
-        match r.origin {
+    for virtual_register in &function.virtual_registers {
+        match virtual_register.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. }
             | VirtualRegisterOrigin::BlockParameter { source_value, .. }
             | VirtualRegisterOrigin::InstructionResult { source_value, .. }
@@ -857,8 +862,8 @@ pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
                     .max(b.semantic.parameter.get());
             }
             if let Some(case) = &succ.structural_case {
-                for p in &case.payloads {
-                    max_id = max_id.max(p.semantic.parameter.value.get());
+                for payload in &case.payloads {
+                    max_id = max_id.max(payload.semantic.parameter.value.get());
                 }
             }
         }
@@ -882,14 +887,14 @@ fn propagate_local_ptr_edges_worklist(
     }
     let mut head_index = 0usize;
     while head_index < worklist.len() {
-        let src_vreg = worklist[head_index];
+        let source_vreg = worklist[head_index];
         head_index += 1;
-        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&src_vreg) else {
+        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&source_vreg) else {
             continue;
         };
-        let start_edge = ptr_edges.partition_point(|edge| edge.1.0 < src_vreg.0);
+        let start_edge = ptr_edges.partition_point(|edge| edge.1.0 < source_vreg.0);
         for &(block_idx, edge_src, dst_vreg, byte_offset) in &ptr_edges[start_edge..] {
-            if edge_src != src_vreg {
+            if edge_src != source_vreg {
                 break;
             }
             if byte_offset == 0 {
@@ -1016,12 +1021,12 @@ mod ptr_escape_worklist_tests {
     }
 
     fn test_def_operand(
-        vreg: VirtualRegisterId,
+        virtual_register: VirtualRegisterId,
         class: register_model::RegisterClassId,
     ) -> selected_instructions::SelectedOperand {
         selected_instructions::SelectedOperand {
             operand: 0,
-            virtual_register: vreg,
+            virtual_register,
             access: RegisterOperandAccess::Def,
             class,
             fixed_view: None,
@@ -1052,7 +1057,7 @@ mod ptr_escape_worklist_tests {
             operation: semantic_vocabulary::OperationId::new(3).unwrap(),
             place: semantic_vocabulary::PlaceId::new(3).unwrap(),
         };
-        let slot_direct_addr = LocalStorageSlotId::Structural {
+        let slot_direct_address = LocalStorageSlotId::Structural {
             operation: semantic_vocabulary::OperationId::new(4).unwrap(),
             place: semantic_vocabulary::PlaceId::new(4).unwrap(),
         };
@@ -1067,7 +1072,7 @@ mod ptr_escape_worklist_tests {
 
         let ptr_case_payload = VirtualRegisterId(0);
         let ptr_case_borrowed = VirtualRegisterId(1);
-        let case_param = VirtualRegisterId(2);
+        let case_parameter = VirtualRegisterId(2);
         let clean_val = VirtualRegisterId(3);
         let target_b = semantic_vocabulary::BlockId::new(2).unwrap();
 
@@ -1124,7 +1129,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     3,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_direct_addr),
+                        slot: FrameStorageSlotId::Local(slot_direct_address),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1157,7 +1162,11 @@ mod ptr_escape_worklist_tests {
                         },
                         case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
                         case_tag: 0,
-                        payloads: vec![test_case_payload(target_b, ptr_case_payload, case_param)],
+                        payloads: vec![test_case_payload(
+                            target_b,
+                            ptr_case_payload,
+                            case_parameter,
+                        )],
                         cleanup_actions: vec![],
                     }),
                     work: vec![],
@@ -1214,7 +1223,7 @@ mod ptr_escape_worklist_tests {
                         },
                         transport: selected_instructions::SelectedStructuralTransport::Address {
                             base: selected_instructions::SelectedAddressBase::Local(
-                                slot_direct_addr,
+                                slot_direct_address,
                             ),
                             byte_offset: 0,
                             byte_count: 16,
@@ -1248,15 +1257,15 @@ mod ptr_escape_worklist_tests {
             slot_case_payload,
             slot_case_borrowed,
             slot_direct_case_local,
-            slot_direct_addr,
+            slot_direct_address,
             slot_addr_dest,
             slot_clean,
         ];
         let mut slot_sizes = SlotMap::new();
-        for s in all_slots {
-            slot_sizes.insert(s, 16);
+        for storage_slot in all_slots {
+            slot_sizes.insert(storage_slot, 16);
         }
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
                 structural_block_parameters: vec![],
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
@@ -1286,8 +1295,8 @@ mod ptr_escape_worklist_tests {
             blocks: vec![b0, b1, b2, b3].into(),
         };
 
-        let multi_def = collect_multi_def_vregs(&func);
-        let analysis = analyze_non_escaping_slots(&func, &slot_sizes, &multi_def);
+        let multi_def = collect_multi_def_vregs(&function);
+        let analysis = analyze_non_escaping_slots(&function, &slot_sizes, &multi_def);
 
         assert!(
             !analysis.non_escaping_slots.contains(&slot_case_payload),
@@ -1304,7 +1313,7 @@ mod ptr_escape_worklist_tests {
             "slot read by direct structural_case Local dispatch must escape"
         );
         assert!(
-            !analysis.non_escaping_slots.contains(&slot_direct_addr),
+            !analysis.non_escaping_slots.contains(&slot_direct_address),
             "slot whose address is published by direct Address binding must escape"
         );
         assert!(
@@ -1332,7 +1341,7 @@ mod ptr_escape_worklist_tests {
             place: semantic_vocabulary::PlaceId::new(2).unwrap(),
         };
         let ptr_keep = VirtualRegisterId(0);
-        let case_param = VirtualRegisterId(1);
+        let case_parameter = VirtualRegisterId(1);
         let target_b = semantic_vocabulary::BlockId::new(2).unwrap();
 
         let mk_inst =
@@ -1441,7 +1450,7 @@ mod ptr_escape_worklist_tests {
                                     case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
                                     case_tag: 0,
                                     payloads: vec![test_case_payload(
-                                        target_b, ptr_keep, case_param,
+                                        target_b, ptr_keep, case_parameter,
                                     )],
                                     cleanup_actions: vec![],
                                 },
@@ -1468,12 +1477,15 @@ mod ptr_escape_worklist_tests {
             .into(),
         };
 
-        let mut frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-        frame_slot_ptr.insert(ptr_keep.0, (FrameStorageSlotId::Local(slot_keep), 0));
+        let mut frame_slot_pointer: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+        frame_slot_pointer.insert(ptr_keep.0, (FrameStorageSlotId::Local(slot_keep), 0));
         let non_escaping = FlatSet::new();
 
-        let changed =
-            clear_dead_edge_transfer_structural_bindings(&mut func, &non_escaping, &frame_slot_ptr);
+        let changed = clear_dead_edge_transfer_structural_bindings(
+            &mut func,
+            &non_escaping,
+            &frame_slot_pointer,
+        );
         assert!(changed);
         let SelectedTerminator::Jump { successor, .. } = &func.blocks[0].terminator else {
             panic!("expected Jump terminator");

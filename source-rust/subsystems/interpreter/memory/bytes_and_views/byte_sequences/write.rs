@@ -530,13 +530,13 @@ mod tests {
 
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         module
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: ty,
+                id: structural_type_id,
                 identity: Default::default(),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -560,19 +560,23 @@ mod tests {
             .push(StructuralParameterDeclaration {
                 place: destination,
                 position: 0,
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
                 additional_input_qualifications: Vec::new(),
             });
-        let args = [TerminalStructuralValue::minted(1, ty, Vec::new())];
+        let arguments = [TerminalStructuralValue::minted(
+            1,
+            structural_type_id,
+            Vec::new(),
+        )];
         let mut execution = TerminalExecution::start_with_program(
             program,
             &[],
             TerminalStructuralInputs {
-                arguments: &args,
+                arguments: &arguments,
                 ..Default::default()
             },
             None,
@@ -585,7 +589,7 @@ mod tests {
                 destination,
                 ByteSequenceBinding::Immutable(
                     ByteSequenceView::new(ByteSequenceStorage::copy(b"abcd", None).unwrap())
-                        .with_descriptor_home(args[0].clone()),
+                        .with_descriptor_home(arguments[0].clone()),
                 ),
             )
             .unwrap();
@@ -624,7 +628,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let op = Operation::unsuspended(
+        let operation = Operation::unsuspended(
             OperationId::new(1).unwrap(),
             OperationResult::Unit,
             OperationKind::ByteSequenceWrite {
@@ -638,7 +642,7 @@ mod tests {
                 obligation: ObligationId::new(1).unwrap(),
             },
         );
-        assert!(execution.execute_byte_sequence_write(&op).is_err());
+        assert!(execution.execute_byte_sequence_write(&operation).is_err());
         assert_eq!(
             execution
                 .byte_sequence_values
@@ -669,7 +673,7 @@ mod tests {
             .insert(dest_home.clone(), ())
             .unwrap();
         assert!(matches!(
-            execution.execute_byte_sequence_write(&op),
+            execution.execute_byte_sequence_write(&operation),
             Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
         ));
         assert_eq!(
@@ -683,7 +687,7 @@ mod tests {
             b"abcd"
         );
         execution.component_lent_host_atoms.remove(&dest_home);
-        execution.execute_byte_sequence_write(&op).unwrap();
+        execution.execute_byte_sequence_write(&operation).unwrap();
         assert_eq!(
             execution
                 .byte_sequence_values

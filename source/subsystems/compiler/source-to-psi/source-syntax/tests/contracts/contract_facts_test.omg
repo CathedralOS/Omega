@@ -1,14 +1,14 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
 
@@ -44,14 +44,23 @@ public machine test_ensures_selectors_are_local_to_one_machine()
             let source: @[u8] = "machine f() requires x ensures ok: true ensures second: x > 0 {} machine g() ensures ok: false;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 4);
-            check(!|ids|::ident_is_source_backed(|decl|::clause_items_get(@file.roots.clauses, 0).binding));
-            let selector: |ids|::Identifier = |decl|::clause_items_get(@file.roots.clauses, 1).binding;
+            check(!|identifiers|::ident_is_source_backed(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).binding));
+            let selector: |identifiers|::Identifier = |machine_declarations|::clause_items_get(@file.roots.clauses, 1).binding;
             check(selector.source_gen == 1 && selector.source_span.span.start == 31 && selector.source_span.span.end == 33);
-            check(|decl|::clause_items_get(@file.roots.clauses, 1).facts.count == 1 && |decl|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 2);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 35 && |decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.end == 39);
-            check(|decl|::clause_items_get(@file.roots.clauses, 2).binding.source_span.span.start == 48 && |decl|::clause_items_get(@file.roots.clauses, 3).binding.source_span.span.start == 85);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 1).facts.count == 1 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                1
+            ).facts.start.arena_index == 2);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 35 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                1
+            ).span.end == 39);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 2).binding.source_span.span.start == 48 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                3
+            ).binding.source_span.span.start == 85);
             check(|syntax|::parse_text("machine f() ensures foo::bar(x) ensures p /*gap*/ : check(x, y) {}", @mutable file) in |syntax|::ParseResult::Complete);
-            check(!|ids|::ident_is_source_backed(|decl|::clause_items_get(@file.roots.clauses, 0).binding) && |ids|::ident_is_source_backed(|decl|::clause_items_get(
+            check(!|identifiers|::ident_is_source_backed(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).binding) && |identifiers|::ident_is_source_backed(|machine_declarations|::clause_items_get(
                 @file.roots.clauses,
                 1
             ).binding));
@@ -76,10 +85,16 @@ public machine test_postfix_proof_predicates_keep_their_receiver()
             let source: @[u8] = "machine check(a: i32, b: i32) requires a /* note */ positive, b > 0 ensures b ready {}";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.clauses.used == 2 && file.roots.clauses.fact_count == 3);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).facts.count == 2 && |decl|::clause_items_get(@file.roots.clauses, 1).facts.count == 1);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 39 && |decl|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 60);
-            match |decl|::clause_facts_get(@file.roots.clauses, 0) {
-                |decl|::ProofFact::Expression { value } -> {
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.count == 2 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                1
+            ).facts.count == 1);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 39 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                0
+            ).span.end == 60);
+            match |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) {
+                |machine_declarations|::ProofFact::Expression { value } -> {
                     check(value.arena_index == 2 && value.generation == 1);
                 },
                 _ -> {
@@ -181,14 +196,23 @@ public machine test_contract_lists_keep_order_and_source()
             let source: @[u8] = "machine f() requires x, y > 2 ensures ok crashes? Trap flag { x }";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 4);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).kind in |decl|::ClauseKind::Requires);
-            check(|decl|::clause_items_get(@file.roots.clauses, 1).kind in |decl|::ClauseKind::Ensures);
-            check(|decl|::clause_items_get(@file.roots.clauses, 2).kind in |decl|::ClauseKind::Crashes);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).facts.start.arena_index == 1 && |decl|::clause_items_get(@file.roots.clauses, 0).facts.count == 2);
-            check(|decl|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 3 && |decl|::clause_items_get(@file.roots.clauses, 2).facts.start.arena_index == 4);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 24 && |decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.end == 29);
-            match |decl|::clause_facts_get(@file.roots.clauses, 1) {
-                |decl|::ProofFact::Expression { value } -> {
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).kind in |machine_declarations|::ClauseKind::Requires);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 1).kind in |machine_declarations|::ClauseKind::Ensures);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 2).kind in |machine_declarations|::ClauseKind::Crashes);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.start.arena_index == 1 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                0
+            ).facts.count == 2);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 3 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                2
+            ).facts.start.arena_index == 4);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 24 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                1
+            ).span.end == 29);
+            match |machine_declarations|::clause_facts_get(@file.roots.clauses, 1) {
+                |machine_declarations|::ProofFact::Expression { value } -> {
                     check(value.generation == 1 && value.arena_index == 4);
                     check(|values|::expr_nodes_get(@file.roots.tables.expressions, 3) in |values|::ExpressionNode::Binary);
                 },
@@ -214,8 +238,14 @@ public machine test_clause_words_as_operands_and_conditional_routes()
             let source: @[u8] = "machine f() crashes? Trap blocks == false blocks? requires x, {} machine g() crashes? Trap;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.count == 2 && file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 2);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).facts.count == 1 && |decl|::clause_items_get(@file.roots.clauses, 1).facts.count == 0);
-            check(|decl|::clause_items_get(@file.roots.clauses, 2).facts.count == 1 && |decl|::clause_items_get(@file.roots.clauses, 3).facts.count == 0);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.count == 1 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                1
+            ).facts.count == 0);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 2).facts.count == 1 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                3
+            ).facts.count == 0);
             let route: @[u8] = "machine f() crashes? Trap |cpu|::enabled(|cpu|::Feature::Avx) {} use cpu.omg;";
             check(|syntax|::parse_text(route, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.clauses.fact_count == 1 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2);
@@ -237,7 +267,10 @@ public machine test_fact_commas_and_machine_terminators()
             let source: @[u8] = "machine f() requires foo(a, b) && ready, x ensures true; machine g() requires z {}";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.count == 2 && file.roots.clauses.fact_count == 4);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).facts.count == 2 && |decl|::clause_items_get(@file.roots.clauses, 2).facts.start.arena_index == 4);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.count == 2 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                2
+            ).facts.start.arena_index == 4);
             check(|syntax|::parse_text("machine f() requires x, y ensures {}", @mutable file) in |syntax|::ParseResult::Parse);
             check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0);
             check(file.roots.tables.expressions.count == 0);
@@ -262,9 +295,15 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             check(|syntax|::parse_text("machine f() requires x in A & B, ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
-            check(file.roots.clauses.fact_count == 3 && |decl|::clause_items_get(@file.roots.clauses, 0).facts.count == 3);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 21 && |decl|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 31);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 21 && |decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.end == 31);
+            check(file.roots.clauses.fact_count == 3 && |machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.count == 3);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 21 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                0
+            ).span.end == 31);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 21 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                1
+            ).span.end == 31);
             check(file.roots.tables.expressions.count == 3);
             check(|syntax|::parse_text("machine f() requires x in A<T> & B::<T> { x }", @mutable file) in |syntax|::ParseResult::Complete);
             match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
@@ -275,8 +314,8 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
                     crash Trap;
                 }
             };
-            match |decl|::clause_facts_get(@file.roots.clauses, 0) {
-                |decl|::ProofFact::Membership { test } -> {
+            match |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) {
+                |machine_declarations|::ProofFact::Membership { test } -> {
                     check(test.value.arena_index == 1 && test.domain.count == 1);
                     check(test.domain_arguments.start.arena_index == 1 && test.domain_arguments.count == 1);
                 },
@@ -284,8 +323,8 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
                     crash Trap;
                 }
             };
-            match |decl|::clause_facts_get(@file.roots.clauses, 1) {
-                |decl|::ProofFact::Membership { test } -> {
+            match |machine_declarations|::clause_facts_get(@file.roots.clauses, 1) {
+                |machine_declarations|::ProofFact::Membership { test } -> {
                     check(test.value.arena_index == 1 && test.domain.count == 1);
                     check(test.domain_arguments.start.arena_index == 2 && test.domain_arguments.count == 1);
                 },
@@ -311,7 +350,7 @@ public machine test_alternatives_preserve_domain_order_and_logical_facts()
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             check(|syntax|::parse_text("machine f() requires x in A | B & C { x }", @mutable file) in |syntax|::ParseResult::Complete);
-            check(file.roots.clauses.fact_count == 1 && |decl|::clause_facts_get(@file.roots.clauses, 0) in |decl|::ProofFact::Expression);
+            check(file.roots.clauses.fact_count == 1 && |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) in |machine_declarations|::ProofFact::Expression);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
                 |values|::ExpressionNode::Binary { expression } -> {
                     check(expression.operator in |values|::BinaryOperator::Or);
@@ -335,7 +374,7 @@ public machine test_alternatives_preserve_domain_order_and_logical_facts()
             check(|syntax|::parse_text("machine f() requires x in A | |m|::T::D { x }", @mutable file) in |syntax|::ParseResult::Complete);
             check(|syntax|::parse_text("machine f() requires x in lo || ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
             check(|syntax|::parse_text("machine f() requires x in A & B & C & D & E<T> | F::<U> & G { x }", @mutable file) in |syntax|::ParseResult::Complete);
-            check(file.roots.clauses.fact_count == 1 && |decl|::clause_facts_get(@file.roots.clauses, 0) in |decl|::ProofFact::Expression);
+            check(file.roots.clauses.fact_count == 1 && |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) in |machine_declarations|::ProofFact::Expression);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -372,8 +411,8 @@ public machine test_range_fact_compares_a_single_call_against_both_bounds()
                     crash Trap;
                 }
             };
-            match |decl|::clause_facts_get(@file.roots.clauses, 0) {
-                |decl|::ProofFact::Expression { value } -> {
+            match |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) {
+                |machine_declarations|::ProofFact::Expression { value } -> {
                     check(value.arena_index == 7);
                 },
                 _ -> {
@@ -433,7 +472,10 @@ public machine test_default_domains_share_facts_without_claiming_machine_clauses
             let source: @[u8] = "machine f() requires true; data D requires self in A & B; self.x > 0 requires self.ready { x: T; } machine g() requires false;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.count == 3 && file.roots.clauses.used == 2 && file.roots.clauses.fact_count == 6);
-            check(|decl|::clause_items_get(@file.roots.clauses, 0).facts.start.arena_index == 1 && |decl|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 6);
+            check(|machine_declarations|::clause_items_get(@file.roots.clauses, 0).facts.start.arena_index == 1 && |machine_declarations|::clause_items_get(
+                @file.roots.clauses,
+                1
+            ).facts.start.arena_index == 6);
             match |parser|::root_items_get(@file.roots, 1) {
                 |parser|::Root::Data { item } -> {
                     match item {
@@ -450,11 +492,17 @@ public machine test_default_domains_share_facts_without_claiming_machine_clauses
                     crash Trap;
                 }
             };
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 43 && |decl|::clause_fact_spans_get(@file.roots.clauses, 2).span.end == 56);
-            check(|decl|::clause_fact_spans_get(@file.roots.clauses, 3).span.start == 58 && |decl|::clause_fact_spans_get(@file.roots.clauses, 4).span.start == 78);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 43 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                2
+            ).span.end == 56);
+            check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, 3).span.start == 58 && |machine_declarations|::clause_fact_spans_get(
+                @file.roots.clauses,
+                4
+            ).span.start == 78);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
-                    let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
+                    let name: |identifiers|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
                     check(name.source_span.span.start == 43 && name.source_span.span.end == 47);
                     check(members.count == 1 && members.start.arena_index == 1);
                 },
@@ -462,7 +510,10 @@ public machine test_default_domains_share_facts_without_claiming_machine_clauses
                     crash Trap;
                 }
             };
-            check(|decl|::clause_facts_get(@file.roots.clauses, 1) in |decl|::ProofFact::Membership && |decl|::clause_facts_get(@file.roots.clauses, 2) in |decl|::ProofFact::Membership);
+            check(|machine_declarations|::clause_facts_get(@file.roots.clauses, 1) in |machine_declarations|::ProofFact::Membership && |machine_declarations|::clause_facts_get(
+                @file.roots.clauses,
+                2
+            ) in |machine_declarations|::ProofFact::Membership);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -487,7 +538,7 @@ public machine test_default_domain_logical_subject_is_local_and_failures_rewind(
             check(file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.path_count == 0);
             check(|syntax|::parse_text("data D requires", @mutable file) in |syntax|::ParseResult::Parse);
             check(|syntax|::parse_text("data D requires self.x in 0..=5 { x: u64; }", @mutable file) in |syntax|::ParseResult::Complete);
-            check(file.roots.clauses.fact_count == 1 && |decl|::clause_facts_get(@file.roots.clauses, 0) in |decl|::ProofFact::Expression);
+            check(file.roots.clauses.fact_count == 1 && |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) in |machine_declarations|::ProofFact::Expression);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -508,7 +559,7 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
             let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
             check(scan.status == |lexer|::OK);
             let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-            mutable item: |decl|::Machine = |decl|::Machine { .. };
+            mutable item: |machine_declarations|::Machine = |machine_declarations|::Machine { .. };
             item.path.start.generation = 1u32;
 
             // A file of machines with one precondition each must fit. Start the
@@ -519,12 +570,12 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
             let fact: u64 = file.roots.clauses.facts.length - 1;
             file.roots.clauses.used = last as u32;
             file.roots.clauses.fact_count = fact as u32;
-            match |refs|::stack_create() {
-                |refs|::StackCreateOutcome::Failed -> {
+            match |references|::stack_create() {
+                |references|::StackCreateOutcome::Failed -> {
                     crash Trap;
                 },
-                |refs|::StackCreateOutcome::Ok { stack as created } -> {
-                    mutable reference_stack: |refs|::Stack = move created;
+                |references|::StackCreateOutcome::Ok { stack as created } -> {
+                    mutable reference_stack: |references|::Stack = move created;
                     check(|clauses|::parse_machine_clauses(
                         source,
                         @file.tokens,
@@ -537,10 +588,13 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
                     ) in |clauses|::Result::Parsed);
                     check((file.roots.clauses.used as u64) == capacity);
                     check((file.roots.clauses.fact_count as u64) == file.roots.clauses.facts.length);
-                    check(|decl|::clause_items_get(@file.roots.clauses, last).facts.start.arena_index == file.roots.clauses.fact_count);
-                    check(|decl|::clause_items_get(@file.roots.clauses, last).facts.count == 1);
-                    check(|decl|::clause_facts_get(@file.roots.clauses, fact) in |decl|::ProofFact::Expression);
-                    check(|decl|::clause_fact_spans_get(@file.roots.clauses, fact).span.start == 9 && |decl|::clause_fact_spans_get(@file.roots.clauses, fact).span.end == 13);
+                    check(|machine_declarations|::clause_items_get(@file.roots.clauses, last).facts.start.arena_index == file.roots.clauses.fact_count);
+                    check(|machine_declarations|::clause_items_get(@file.roots.clauses, last).facts.count == 1);
+                    check(|machine_declarations|::clause_facts_get(@file.roots.clauses, fact) in |machine_declarations|::ProofFact::Expression);
+                    check(|machine_declarations|::clause_fact_spans_get(@file.roots.clauses, fact).span.start == 9 && |machine_declarations|::clause_fact_spans_get(
+                        @file.roots.clauses,
+                        fact
+                    ).span.end == 13);
 
                     // A free clause slot cannot accommodate a missing fact slot.
                     check(|clauses|::parse_machine_clauses(
@@ -564,7 +618,7 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
                         @mutable file.roots.tables,
                         @mutable reference_stack
                     ) in |clauses|::Result::Incomplete);
-                    |refs|::stack_release(move reference_stack);
+                    |references|::stack_release(move reference_stack);
                 }
             };
             check(|syntax|::parse_text("machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);

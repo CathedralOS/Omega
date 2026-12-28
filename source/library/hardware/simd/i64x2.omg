@@ -35,11 +35,11 @@ machine cmp_gt_baseline(
     let eq_mask: |mask|::Mask<u32, 4> = |i32x4|::cmp_eq(@left_signed, @right_signed);
     let gt_lanes: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: gt_mask.lanes };
     let eq_lanes: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: eq_mask.lanes };
-    let gt_hi: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@gt_lanes);
-    let eq_hi: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@eq_lanes);
-    let gt_lo: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<160u64>(@gt_lanes);
-    let tie_gt: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@eq_hi, @gt_lo);
-    let combined: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@gt_hi, @tie_gt);
+    let gt_high: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@gt_lanes);
+    let eq_high: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@eq_lanes);
+    let gt_low: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<160u64>(@gt_lanes);
+    let tie_gt: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@eq_high, @gt_low);
+    let combined: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@gt_high, @tie_gt);
     let combined_bytes: |simd|::Lanes<u8, 16> = |u32x4|::to_le_bytes(@combined);
     mutable result_values: [u64; 2];
     |raw_ops|::vcast_u8x16_to_u64x2(@write result_values, @combined_bytes.values);
@@ -180,9 +180,9 @@ public machine wrapping_abs(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
 {
     let zero: |simd|::Lanes<i64, 2> = splat(0i64);
-    let neg: |simd|::Lanes<i64, 2> = wrapping_sub(@zero, input);
+    let negated_input: |simd|::Lanes<i64, 2> = wrapping_sub(@zero, input);
     let is_neg: |mask|::Mask<u64, 2> = cmp_lt(input, @zero);
-    |mask|::select_i64x2(@is_neg, @neg, input)
+    |mask|::select_i64x2(@is_neg, @negated_input, input)
 }
 
 public machine bit_and(
@@ -242,8 +242,8 @@ public machine cmp_ne(
 ) -> |mask|::Mask<u64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
-    |mask|::not_u64x2(@eq)
+    let equal_mask: |mask|::Mask<u64, 2> = cmp_eq(left, right);
+    |mask|::not_u64x2(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -285,8 +285,8 @@ public machine cmp_ge(
 ) -> |mask|::Mask<u64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
 {
-    let lt: |mask|::Mask<u64, 2> = cmp_gt(right, left);
-    |mask|::not_u64x2(@lt)
+    let less_than_mask: |mask|::Mask<u64, 2> = cmp_gt(right, left);
+    |mask|::not_u64x2(@less_than_mask)
 }
 
 public machine cmp_le(
@@ -295,8 +295,8 @@ public machine cmp_le(
 ) -> |mask|::Mask<u64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
 {
-    let gt: |mask|::Mask<u64, 2> = cmp_gt(left, right);
-    |mask|::not_u64x2(@gt)
+    let greater_than_mask: |mask|::Mask<u64, 2> = cmp_gt(left, right);
+    |mask|::not_u64x2(@greater_than_mask)
 }
 
 public machine select(
@@ -328,8 +328,8 @@ public machine clamp(
     lo: @|simd|::Lanes<i64, 2>,
     hi: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let bounded_lo: |simd|::Lanes<i64, 2> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<i64, 2> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine shift_elements_left(
@@ -380,10 +380,10 @@ public machine reduce_min(
 ) -> i64 {
     let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
     let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
-    mutable hi_u64: [u64; 2];
-    |raw_ops|::vcast_u8x16_to_u64x2(@write hi_u64, @shifted.values);
-    let hi_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: hi_u64 };
-    let high_half: |simd|::Lanes<i64, 2> = from_u64x2(@hi_lanes);
+    mutable high_u64: [u64; 2];
+    |raw_ops|::vcast_u8x16_to_u64x2(@write high_u64, @shifted.values);
+    let high_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: high_u64 };
+    let high_half: |simd|::Lanes<i64, 2> = from_u64x2(@high_lanes);
     let reduced: |simd|::Lanes<i64, 2> = min(input, @high_half);
     reduced.values[0]
 }
@@ -393,10 +393,10 @@ public machine reduce_max(
 ) -> i64 {
     let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
     let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
-    mutable hi_u64: [u64; 2];
-    |raw_ops|::vcast_u8x16_to_u64x2(@write hi_u64, @shifted.values);
-    let hi_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: hi_u64 };
-    let high_half: |simd|::Lanes<i64, 2> = from_u64x2(@hi_lanes);
+    mutable high_u64: [u64; 2];
+    |raw_ops|::vcast_u8x16_to_u64x2(@write high_u64, @shifted.values);
+    let high_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: high_u64 };
+    let high_half: |simd|::Lanes<i64, 2> = from_u64x2(@high_lanes);
     let reduced: |simd|::Lanes<i64, 2> = max(input, @high_half);
     reduced.values[0]
 }

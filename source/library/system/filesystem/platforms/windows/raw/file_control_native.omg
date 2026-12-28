@@ -1,4 +1,4 @@
-use filesystem/platforms/windows/raw/metadata_native.omg as metadata_io;
+use filesystem/platforms/windows/raw/metadata_native.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Exact metadata updates and cursor-independent file-length changes. Class
@@ -25,7 +25,7 @@ boundary trait WindowsFilesystemFileControlIo {
     machine basic(
         handle: i64,
         information_class: u32,
-        input: @|metadata_io|::WindowsNativeFileBasicInfo,
+        input: @|metadata_native|::WindowsNativeFileBasicInfo,
         size: u32
     ) -> i32
         requires information_class == 0 && size == 40

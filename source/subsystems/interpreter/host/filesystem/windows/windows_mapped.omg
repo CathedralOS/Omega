@@ -12,7 +12,7 @@
 // admission, directory staging byte extents, WideCharToMultiByte bounds,
 // LockFileEx zeroed OVERLAPPED checking, and lockstep sorted UTF-16 extraction.
 
-use model.omg as fs_core;
+use model.omg as filesystem_model;
 use windows/windows_contracts.omg as win_contracts;
 
 public const HANDLE_SLOT_EMPTY: u8 = 0u8;
@@ -537,9 +537,9 @@ public machine translate_open_relative_attributes_buffer(
                     let guest_bits: u64 = read_le_u64(@attributes_bytes[..], 8u64);
                     let guest_handle: i64 = u64_to_i64_bits(guest_bits);
                     let attr_flags: u32 = read_le_u32(@attributes_bytes[..], 24u64);
-                    let security_addr: u64 = read_le_u64(@attributes_bytes[..], 32u64);
-                    let qos_addr: u64 = read_le_u64(@attributes_bytes[..], 40u64);
-                    match !validate_open_relative_attributes(record_length, guest_handle, attr_flags, security_addr, qos_addr) {
+                    let security_address: u64 = read_le_u64(@attributes_bytes[..], 32u64);
+                    let qos_address: u64 = read_le_u64(@attributes_bytes[..], 40u64);
+                    match !validate_open_relative_attributes(record_length, guest_handle, attr_flags, security_address, qos_address) {
                         true -> false,
                         false -> {
                             let translated: WindowsHandleTranslateResult = translate_windows_guest_handle(slots, active_length, guest_handle);
@@ -569,7 +569,7 @@ public machine translate_windows_call_arguments(
 ) -> WindowsCallArgumentResult
     requires active_length <= slots.length
 {
-    let outcome: WindowsCallArgumentResult = match namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
+    let outcome: WindowsCallArgumentResult = match namespace_status != |filesystem_model|::NAMESPACE_STATUS_OK {
         true ->
             WindowsCallArgumentResult {
                 status: WIN_CALL_ERR_NAMESPACE,
@@ -777,7 +777,7 @@ public machine translate_windows_output_scalar(
 
 // Mirrors `windows/mapped.rs::WindowsFilesystemImport::admit`.
 public machine admit_windows_mapped_import(
-    policy: |fs_core|::FilesystemContextPolicy,
+    policy: |filesystem_model|::FilesystemContextPolicy,
     target_profile: u8,
     host_profile: u8,
     contract: |win_contracts|::WindowsContractMatch,
@@ -790,7 +790,7 @@ public machine admit_windows_mapped_import(
         symbol_id: |win_contracts|::WIN_SYM_NONE,
         effect: |win_contracts|::WIN_EFFECT_NONE,
         requires_original_storage: false,
-        confined: |fs_core|::is_context_confined(policy)
+        confined: |filesystem_model|::is_context_confined(policy)
     };
     let outcome: WindowsMappedAdmissionResult = match !policy.mapped || !|win_contracts|::matching_windows_host(target_profile, host_profile)
             || contract.status != |win_contracts|::WIN_CONTRACT_OK {
@@ -803,17 +803,17 @@ public machine admit_windows_mapped_import(
                         symbol_id: contract.symbol_id,
                         effect: contract.effect,
                         requires_original_storage: false,
-                        confined: |fs_core|::is_context_confined(policy)
+                        confined: |filesystem_model|::is_context_confined(policy)
                     },
                 false ->
-                    match service_admission_status != |fs_core|::NAMESPACE_STATUS_OK {
+                    match service_admission_status != |filesystem_model|::NAMESPACE_STATUS_OK {
                         true ->
                             WindowsMappedAdmissionResult {
                                 status: WIN_MAPPED_ADMIT_ERR_SERVICES,
                                 symbol_id: contract.symbol_id,
                                 effect: contract.effect,
                                 requires_original_storage: false,
-                                confined: |fs_core|::is_context_confined(policy)
+                                confined: |filesystem_model|::is_context_confined(policy)
                             },
                         false ->
                             match !aggregate_layouts_present {
@@ -823,7 +823,7 @@ public machine admit_windows_mapped_import(
                                         symbol_id: contract.symbol_id,
                                         effect: contract.effect,
                                         requires_original_storage: false,
-                                        confined: |fs_core|::is_context_confined(policy)
+                                        confined: |filesystem_model|::is_context_confined(policy)
                                     },
                                 false -> {
                                     let is_open_relative: bool8 = contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
@@ -834,7 +834,7 @@ public machine admit_windows_mapped_import(
                                                 symbol_id: contract.symbol_id,
                                                 effect: contract.effect,
                                                 requires_original_storage: true,
-                                                confined: |fs_core|::is_context_confined(policy)
+                                                confined: |filesystem_model|::is_context_confined(policy)
                                             },
                                         false ->
                                             WindowsMappedAdmissionResult {
@@ -842,7 +842,7 @@ public machine admit_windows_mapped_import(
                                                 symbol_id: contract.symbol_id,
                                                 effect: contract.effect,
                                                 requires_original_storage: is_open_relative,
-                                                confined: |fs_core|::is_context_confined(policy)
+                                                confined: |filesystem_model|::is_context_confined(policy)
                                             }
                                     }
                                 }

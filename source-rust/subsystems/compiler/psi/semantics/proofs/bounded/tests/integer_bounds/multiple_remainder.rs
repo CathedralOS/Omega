@@ -218,20 +218,20 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
     ])
     .unwrap();
 
-    let mul_expr =
+    let mul_expression =
         ScalarTerm::exact_integer_multiply(u64_ty, value(COUNT, u64_ty), literal(u64_ty, 2))
             .unwrap();
-    let add_expr =
+    let add_expression =
         ScalarTerm::exact_integer_add(u64_ty, value(PRODUCT, u64_ty), literal(u64_ty, 0)).unwrap();
-    let cast_expr = ScalarTerm::IntegerExactCast {
+    let cast_expression = ScalarTerm::IntegerExactCast {
         source_type: u64_ty,
         target_type: u16_ty,
         operand: Box::new(value(SUM, u64_ty)),
     };
     let axioms = [
-        Proposition::Equal(value(PRODUCT, u64_ty), mul_expr),
-        Proposition::Equal(value(SUM, u64_ty), add_expr),
-        Proposition::Equal(value(NARROWED, u16_ty), cast_expr),
+        Proposition::Equal(value(PRODUCT, u64_ty), mul_expression),
+        Proposition::Equal(value(SUM, u64_ty), add_expression),
+        Proposition::Equal(value(NARROWED, u16_ty), cast_expression),
     ];
     let remainder =
         ScalarTerm::exact_integer_remainder(u16_ty, value(NARROWED, u16_ty), literal(u16_ty, 2))
@@ -450,23 +450,26 @@ fn near_misses_wrapping_saturating_and_unused_axioms_are_refused() {
 
 #[test]
 fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
-    let ty = carrier(IntegerSign::Unsigned, 32);
+    let value_type = carrier(IntegerSign::Unsigned, 32);
     let context = PropositionContext::from_value_types(
-        [COUNT, PRODUCT, SUM].map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(ty))),
+        [COUNT, PRODUCT, SUM]
+            .map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(value_type))),
     )
     .unwrap();
-    let left = value(COUNT, ty);
-    let right = value(PRODUCT, ty);
-    let sum = value(SUM, ty);
+    let left = value(COUNT, value_type);
+    let right = value(PRODUCT, value_type);
+    let sum = value(SUM, value_type);
     let remainder = |term, divisor| {
-        ScalarTerm::exact_integer_remainder(ty, term, literal(ty, divisor)).unwrap()
+        ScalarTerm::exact_integer_remainder(value_type, term, literal(value_type, divisor)).unwrap()
     };
-    let aligned = |term, divisor| Proposition::Equal(remainder(term, divisor), literal(ty, 0));
+    let aligned =
+        |term, divisor| Proposition::Equal(remainder(term, divisor), literal(value_type, 0));
     let sum_definition = |rhs| Proposition::Equal(sum.clone(), rhs);
-    let exact =
-        sum_definition(ScalarTerm::exact_integer_add(ty, left.clone(), right.clone()).unwrap());
+    let exact = sum_definition(
+        ScalarTerm::exact_integer_add(value_type, left.clone(), right.clone()).unwrap(),
+    );
     let target = remainder(sum.clone(), 8);
-    let goal = Proposition::LessOrEqual(target.clone(), literal(ty, 0));
+    let goal = Proposition::LessOrEqual(target.clone(), literal(value_type, 0));
     let premises = [aligned(left.clone(), 8), aligned(right.clone(), 8)];
     let proof_evidence = |parts: &[Proposition]| ProofNode {
         conclusion: goal.clone(),
@@ -518,7 +521,8 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
     assert!(
         accept_proof_evidence(&context, &goal, &wrong, &[exact], &proof_evidence(&wrong)).is_err()
     );
-    let wrapping = sum_definition(ScalarTerm::wrapping_integer_add(ty, left, right).unwrap());
+    let wrapping =
+        sum_definition(ScalarTerm::wrapping_integer_add(value_type, left, right).unwrap());
     assert!(
         accept_proof_evidence(
             &context,
@@ -533,22 +537,26 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
 
 #[test]
 fn a_product_can_use_either_divisible_factor() {
-    let ty = carrier(IntegerSign::Unsigned, 16);
+    let value_type = carrier(IntegerSign::Unsigned, 16);
     let context = PropositionContext::from_value_types(
-        [COUNT, SUM, PRODUCT].map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(ty))),
+        [COUNT, SUM, PRODUCT]
+            .map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(value_type))),
     )
     .unwrap();
-    let left = value(COUNT, ty);
-    let right = value(SUM, ty);
-    let product = value(PRODUCT, ty);
+    let left = value(COUNT, value_type);
+    let right = value(SUM, value_type);
+    let product = value(PRODUCT, value_type);
     let definitions = [Proposition::Equal(
         product.clone(),
-        ScalarTerm::exact_integer_multiply(ty, left.clone(), right.clone()).unwrap(),
+        ScalarTerm::exact_integer_multiply(value_type, left.clone(), right.clone()).unwrap(),
     )];
-    let remainder = |term| ScalarTerm::exact_integer_remainder(ty, term, literal(ty, 8)).unwrap();
-    let factors = [left, right].map(|term| Proposition::Equal(remainder(term), literal(ty, 0)));
+    let remainder = |term| {
+        ScalarTerm::exact_integer_remainder(value_type, term, literal(value_type, 8)).unwrap()
+    };
+    let factors =
+        [left, right].map(|term| Proposition::Equal(remainder(term), literal(value_type, 0)));
     let target = remainder(product);
-    let goal = Proposition::LessOrEqual(target.clone(), literal(ty, 0));
+    let goal = Proposition::LessOrEqual(target.clone(), literal(value_type, 0));
     let witness = IntegerAffineWitness {
         root: target.clone(),
         target,

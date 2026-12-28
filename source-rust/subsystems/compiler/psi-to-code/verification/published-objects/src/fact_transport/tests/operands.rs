@@ -256,9 +256,9 @@ fn a_shifted_sum_requires_the_original_factor_and_multiplicand() {
     use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
     let value = |n| ValueId::new(n).unwrap();
     let machine = MachineId::new(1).unwrap();
-    let op = OperationId::new(2).unwrap();
+    let operation_id = OperationId::new(2).unwrap();
     let product = ExactDefinition {
-        operation: op,
+        operation: operation_id,
         value: value(5),
         scalar_type: ClosedScalarType::Integer(
             ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
@@ -290,11 +290,11 @@ fn a_shifted_sum_requires_the_original_factor_and_multiplicand() {
             shift,
         )
     };
-    assert_eq!(check(3, value(1), 1, op), Some(value(5)));
-    assert_eq!(check(5, value(1), 2, op), Some(value(5)));
-    assert_eq!(check(3, value(1), 2, op), None);
-    assert_eq!(check(3, value(1), 64, op), None);
-    assert_eq!(check(3, value(2), 1, op), None);
+    assert_eq!(check(3, value(1), 1, operation_id), Some(value(5)));
+    assert_eq!(check(5, value(1), 2, operation_id), Some(value(5)));
+    assert_eq!(check(3, value(1), 2, operation_id), None);
+    assert_eq!(check(3, value(1), 64, operation_id), None);
+    assert_eq!(check(3, value(2), 1, operation_id), None);
     assert_eq!(check(3, value(1), 1, OperationId::new(3).unwrap()), None);
 }
 

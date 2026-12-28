@@ -1,7 +1,7 @@
 // Opaque representation application schema version and BLAKE3 selected-application commitments.
 // Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/opaque_representations.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const OPAQUE_REP_SCHEMA_VERSION: u16 = 1u16;
 
@@ -24,7 +24,7 @@ public data OpaqueCommitmentResult [copy] {
 
 // Exact BLAKE3 commitment matching `opaque_representations::selected_application_commitment` bit-for-bit.
 public machine selected_application_commitment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     conformance_commitment: [u8; 32],
     lifecycle: u8,
     copy_disposition: u8,
@@ -38,13 +38,16 @@ public machine selected_application_commitment(
             OpaqueCommitmentResult { ok: false, commitment: zero }
         },
         true -> {
-            |dde|::dde_init(enc, @DOMAIN_OPAQUE_REP_APP[..]);
-            |dde|::dde_u16(enc, OPAQUE_REP_SCHEMA_VERSION);
-            |dde|::dde_byte(enc, origin);
-            |dde|::dde_byte(enc, lifecycle);
-            |dde|::dde_byte(enc, copy_disposition);
-            |dde|::dde_raw(enc, @conformance_commitment[..]);
-            OpaqueCommitmentResult { ok: true, commitment: |dde|::dde_finish(enc) }
+            |digest_encoder|::dde_init(domain_digest_encoder, @DOMAIN_OPAQUE_REP_APP[..]);
+            |digest_encoder|::dde_u16(domain_digest_encoder, OPAQUE_REP_SCHEMA_VERSION);
+            |digest_encoder|::dde_byte(domain_digest_encoder, origin);
+            |digest_encoder|::dde_byte(domain_digest_encoder, lifecycle);
+            |digest_encoder|::dde_byte(domain_digest_encoder, copy_disposition);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @conformance_commitment[..]);
+            OpaqueCommitmentResult {
+                ok: true,
+                commitment: |digest_encoder|::dde_finish(domain_digest_encoder)
+            }
         }
     };
     outcome

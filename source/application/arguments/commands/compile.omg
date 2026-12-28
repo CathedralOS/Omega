@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use arguments/directory_inputs.omg as directories;
 use {compiler_build_settings}/optimization_requests.omg as rollback;
 use arguments/cursor.omg;
@@ -8,7 +8,7 @@ use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use project_build/planning/staged_entry.omg as staged;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {cli_options}/compile.omg;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -24,7 +24,7 @@ public machine parse_build(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -38,7 +38,7 @@ machine finish_build(
     inputs: @|capture|::Inventory,
     options: @mutable |compile|::BuildOptions
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -75,14 +75,14 @@ machine finish_build(
 }
 
 machine parse_list_profiles(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates?
 {
-    let value_index: u64 = args.index;
-    let outcome: |request|::Invocation = match |cursor|::next_value(args, output) {
+    let value_index: u64 = arguments.index;
+    let outcome: |request|::Invocation = match |cursor|::next_value(arguments, output) {
         |argv|::ArgumentRead::End -> |request|::Invocation::ListProfilesUsage,
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= output.length {
@@ -91,7 +91,7 @@ machine parse_list_profiles(
                     match |policies|::take_value_admissible(@output[..length]) {
                         false -> |request|::Invocation::ListProfilesUsage,
                         true ->
-                            match |cursor|::next_argument(args, output, false) {
+                            match |cursor|::next_argument(arguments, output, false) {
                                 |argv|::ArgumentRead::End -> |request|::Invocation::ListProfiles { root_arg_index: value_index },
                                 |argv|::ArgumentRead::Ok { length as _ } -> |request|::Invocation::ListProfilesUsage,
                                 _ -> |request|::Invocation::ReadError
@@ -105,33 +105,33 @@ machine parse_list_profiles(
 }
 
 machine build_arguments(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory,
     options: @mutable |compile|::BuildOptions,
     first_token: bool8
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
-        |argv|::ArgumentRead::End -> blocks? finish_build(args.verbose, output, inputs, options),
+    let outcome: |request|::Invocation = match |cursor|::next_argument(arguments, output, false) {
+        |argv|::ArgumentRead::End -> blocks? finish_build(arguments.verbose, output, inputs, options),
         |argv|::ArgumentRead::Ok { length } -> {
-            match length <= output.length && args.index > 0 {
+            match length <= output.length && arguments.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     match first_token && |tokens|::bytes_equal(@output[..length], "--list-profiles") {
-                        true -> parse_list_profiles(args, output),
+                        true -> parse_list_profiles(arguments, output),
                         false -> {
-                            let step: BuildStep = build_option(@output[..length], args.index - 1, options);
+                            let step: BuildStep = build_option(@output[..length], arguments.index - 1, options);
                             match step {
-                                BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                BuildStep::Next -> blocks? build_arguments(arguments, output, names, inputs, options, false),
                                 BuildStep::Stop { command } -> command,
                                 BuildStep::TestSelector { kind } -> {
-                                    match |cursor|::take_test_selector(args, output, kind, @mutable inputs.test_selection) {
-                                        |filters|::Result::Accepted -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                    match |cursor|::take_test_selector(arguments, output, kind, @mutable inputs.test_selection) {
+                                        |filters|::Result::Accepted -> blocks? build_arguments(arguments, output, names, inputs, options, false),
                                         |filters|::Result::InvalidName ->
                                             |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingTestSelector },
                                         |filters|::Result::Capacity -> |request|::Invocation::ReadError
@@ -143,11 +143,11 @@ machine build_arguments(
                                                 issue: |section|::Issue::BeforeRoot { short: short },
                                                 run: false
                                             },
-                                        false -> blocks? finish_build_section(args, output, inputs, options)
+                                        false -> blocks? finish_build_section(arguments, output, inputs, options)
                                     },
                                 BuildStep::Value { kind } ->
-                                    match take_build_value(kind, args, output, names, inputs, options) {
-                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                    match take_build_value(kind, arguments, output, names, inputs, options) {
+                                        BuildStep::Next -> blocks? build_arguments(arguments, output, names, inputs, options, false),
                                         BuildStep::Stop { command } -> command,
                                         _ -> |request|::Invocation::ReadError
                                     }
@@ -163,40 +163,40 @@ machine build_arguments(
 }
 
 machine finish_build_section(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     inputs: @mutable |capture|::Inventory,
     options: @mutable |compile|::BuildOptions
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
-    let outcome: |request|::Invocation = match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
+    let outcome: |request|::Invocation = match |cursor|::take_section(arguments, output, @mutable inputs.arguments, false) {
         |cursor|::SectionRead::Failed { command } -> command,
-        |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(args.verbose, output, inputs, options)
+        |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(arguments.verbose, output, inputs, options)
     };
     outcome
 }
 
 machine take_build_value(
     kind: BuildValue,
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory,
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep
-    reaches |process|::ProcessArguments + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
     terminates?
 {
-    let value_index: u64 = args.index;
-    let outcome: BuildStep = match |cursor|::next_value(args, output) {
+    let value_index: u64 = arguments.index;
+    let outcome: BuildStep = match |cursor|::next_value(arguments, output) {
         |argv|::ArgumentRead::End -> BuildStep::Stop { command: missing_build_value(kind, false) },
         |argv|::ArgumentRead::Ok { length as count } ->
             match count <= output.length {
                 false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
-                true -> accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable args.build_directories)
+                true -> accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable arguments.build_directories)
             },
         _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
     };
@@ -315,7 +315,7 @@ machine accept_build_value(
     inputs: @mutable |capture|::Inventory,
     mounts: @mutable |directories|::Scope
 ) -> BuildStep
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let valid: bool8 = match kind {
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),

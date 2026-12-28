@@ -35,12 +35,15 @@ pub mod field_identities {
         }
     }
 
-    fn cmp_entry_keys(lhs: &LayoutFieldEntryReport, rhs: &LayoutFieldEntryReport) -> Ordering {
-        match (lhs.member_identity, rhs.member_identity) {
+    fn cmp_entry_keys(
+        left_operand: &LayoutFieldEntryReport,
+        right_operand: &LayoutFieldEntryReport,
+    ) -> Ordering {
+        match (left_operand.member_identity, right_operand.member_identity) {
             (Some(left), Some(right)) => left.cmp(&right),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
-            (None, None) => lhs.field.cmp(&rhs.field),
+            (None, None) => left_operand.field.cmp(&right_operand.field),
         }
     }
 
@@ -75,8 +78,8 @@ pub mod field_identities {
             let last_index = self.entries.len() - 1;
             let last = self.entries[last_index];
             if cmp_field_key_parts(key, &last.field, last.member_identity) == Ordering::Greater {
-                let len = self.entries.len();
-                return len..len;
+                let entry_count = self.entries.len();
+                return entry_count..entry_count;
             }
             let start = if last_index == 1 {
                 1
@@ -310,10 +313,10 @@ pub mod field_identities {
         // allocation and locating the first uncovered field via `trailing_zeros()`.
         if supplied_count <= 64 {
             let mut covered_mask = 0u64;
-            for (entry_idx, entry) in layout.entries.iter().enumerate() {
+            for (entry_index, entry) in layout.entries.iter().enumerate() {
                 let Some(field_index) = find_supplied_field_index(
                     &supplied.by_key,
-                    entry_idx,
+                    entry_index,
                     &entry.field,
                     entry.member_identity,
                 ) else {
@@ -349,10 +352,10 @@ pub mod field_identities {
             return Ok(());
         }
         let mut covered = vec![false; supplied_count];
-        for (entry_idx, entry) in layout.entries.iter().enumerate() {
+        for (entry_index, entry) in layout.entries.iter().enumerate() {
             let Some(field_index) = find_supplied_field_index(
                 &supplied.by_key,
-                entry_idx,
+                entry_index,
                 &entry.field,
                 entry.member_identity,
             ) else {
@@ -958,9 +961,9 @@ mod tests {
         validate_materialization_field_identities(&full).unwrap();
 
         let missing_supplied = report(vec![entry("a", Some(1)), entry("b", Some(2))]);
-        let err = validate_supplied_field_coverage(&missing_supplied, &indexed, "value", "extra")
+        let error = validate_supplied_field_coverage(&missing_supplied, &indexed, "value", "extra")
             .unwrap_err();
-        assert!(err.0.contains("pos"));
+        assert!(error.0.contains("pos"));
 
         let missing_layout = report(vec![
             entry("a", Some(1)),
@@ -968,9 +971,9 @@ mod tests {
             entry("pos", None),
             entry("z", Some(9)),
         ]);
-        let err = validate_supplied_field_coverage(&missing_layout, &indexed, "value", "extra")
+        let error = validate_supplied_field_coverage(&missing_layout, &indexed, "value", "extra")
             .unwrap_err();
-        assert!(err.0.contains("z"));
+        assert!(error.0.contains("z"));
 
         let renamed = report(vec![entry("a", Some(1)), entry("a_alt", Some(1))]);
         assert!(validate_materialization_field_identities(&renamed).is_err());

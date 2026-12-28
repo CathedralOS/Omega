@@ -92,15 +92,15 @@ impl UnitSet {
         if low_count == 0 && self.high.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(low_count + self.high.len());
+        let mut output_register_unit_ids = Vec::with_capacity(low_count + self.high.len());
         let mut bits = self.low;
         while bits != 0 {
             let bit = bits.trailing_zeros() as u16;
             bits &= bits - 1;
-            out.push(RegisterUnitId(bit));
+            output_register_unit_ids.push(RegisterUnitId(bit));
         }
-        out.extend_from_slice(&self.high);
-        out
+        output_register_unit_ids.extend_from_slice(&self.high);
+        output_register_unit_ids
     }
 
     pub(super) fn eq_sorted_slice(&self, expected: &[RegisterUnitId]) -> bool {
@@ -132,9 +132,9 @@ pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
             entries.sort_by_key(|entry| entry.0);
         }
         let mut write = 0usize;
-        let len = entries.len();
-        for read in 0..len {
-            if read + 1 < len && entries[read].0 == entries[read + 1].0 {
+        let entry_count = entries.len();
+        for read in 0..entry_count {
+            if read + 1 < entry_count && entries[read].0 == entries[read + 1].0 {
                 continue;
             }
             if write != read {

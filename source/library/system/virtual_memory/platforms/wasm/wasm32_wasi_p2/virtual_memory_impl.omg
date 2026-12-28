@@ -1,61 +1,66 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
-use {omega}/language/core/wasm_primitives.omg as wasm_prim;
+use {omega}/language/core/wasm_primitives.omg;
 
 // `wasm32_wasi` virtual-memory provider backed by WebAssembly `memory.grow 0`
 // synced with `$__heap_cursor` (zero host imports).
-public Wasm32WasiP2VirtualMemory satisfies |vm|::VirtualMemoryHost {
+public Wasm32WasiP2VirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
-    ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory {
+    ) -> |virtual_memory|::VirtualMemoryResult
+        reaches |virtual_memory|::OsPageMemory
+    {
         let aligned: u64 = round_up_64k(byte_count);
         transition aligned == 0u64 || aligned > 4294901760u64 {
-            true -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 }),
+            true -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }),
             false -> grow_checked(aligned)
         }
 
         machine grow_checked(
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires aligned >= 65536u64, aligned <= 4294901760u64
-            reaches |vm|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let pages: u64 = aligned / 65536u64;
-            let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
+            let old_pages: i64 = |wasm_primitives|::WasmMemory::grow_pages(pages);
             transition old_pages > 0i64 {
                 true -> finish_ok(old_pages as u64, aligned),
-                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+                false -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 })
             }
         }
 
         machine finish_ok(
             old_pages: u64,
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires old_pages >= 1u64, aligned >= 65536u64
-            reaches |vm|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
                 true -> build_extent(old_pages * 65536u64, aligned),
-                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+                false -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 })
             }
         }
 
         machine build_extent(
             base_u64: u64,
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
-            reaches |vm|::OsPageMemory {
-            |vm|::grant_zeroed_mapping(base_u64 as address, aligned)
+            reaches |virtual_memory|::OsPageMemory
+        {
+            |virtual_memory|::grant_zeroed_mapping(base_u64 as address, aligned)
         }
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
-        reaches |vm|::OsPageMemory {
-        let _raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(move storage);
     }
 }
 
@@ -63,7 +68,8 @@ machine round_up_64k(
     byte_count: u64
 ) -> u64
     reaches none
-    ensures result == 0u64 || (result >= byte_count && result >= 65536u64) {
+    ensures result == 0u64 || (result >= byte_count && result >= 65536u64)
+{
     transition byte_count > 18446744073709486080u64 {
         true -> 0u64,
         false -> align_nonzero(byte_count)
@@ -73,7 +79,8 @@ machine round_up_64k(
         count: u64
     ) -> u64
         requires count <= 18446744073709486080u64
-        ensures result >= count, result >= 65536u64 {
+        ensures result >= count, result >= 65536u64
+    {
         transition count <= 65536u64 {
             true -> 65536u64,
             false -> align_rem(count)
@@ -83,7 +90,8 @@ machine round_up_64k(
             count: u64
         ) -> u64
             requires count > 65536u64, count <= 18446744073709486080u64
-            ensures result >= count, result >= 65536u64 {
+            ensures result >= count, result >= 65536u64
+        {
             let remaining: u64 = count & 65535u64;
             transition remaining == 0u64 {
                 true -> count,
@@ -95,7 +103,8 @@ machine round_up_64k(
                 remaining: u64
             ) -> u64
                 requires count > 65536u64, count <= 18446744073709486080u64
-                ensures result >= count, result >= 65536u64 {
+                ensures result >= count, result >= 65536u64
+            {
                 transition remaining > 0u64 && remaining < 65536u64 {
                     true -> plus_bump(count, remaining),
                     false -> count
@@ -107,7 +116,8 @@ machine round_up_64k(
                 remaining: u64
             ) -> u64
                 requires count > 65536u64, count <= 18446744073709486080u64, remaining > 0u64, remaining < 65536u64
-                ensures result >= count, result >= 65536u64 {
+                ensures result >= count, result >= 65536u64
+            {
                 let bump: u64 = 65536u64 - remaining;
                 count + bump
             }

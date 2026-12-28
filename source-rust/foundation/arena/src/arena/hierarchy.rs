@@ -230,16 +230,16 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
                 }
             }
         }
-        let storage_len = nodes.storage_len();
-        if is_strictly_top_down || storage_len == 0 || nodes.is_empty() {
+        let storage_length = nodes.storage_len();
+        if is_strictly_top_down || storage_length == 0 || nodes.is_empty() {
             return Ok(Self {
                 nodes,
                 marker: PhantomData,
             });
         }
-        input.allocate(storage_len)?;
+        input.allocate(storage_length)?;
         // 0 = unvisited, 1 = visiting (on active chain), 2 = completed (acyclic).
-        let mut state = vec![0u8; storage_len];
+        let mut state = vec![0u8; storage_length];
         // Allocated lazily: top-down hierarchies resolve every node in O(1)
         // via root or already-completed parent checks without touching `chain`.
         let mut chain: Vec<usize> = Vec::new();
@@ -263,7 +263,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
             }
             chain.clear();
             state[start_position] = 1;
-            push_chain_slot(input, &mut chain, storage_len, start_position)?;
+            push_chain_slot(input, &mut chain, storage_length, start_position)?;
             let mut current = parent;
             while current.is_valid() {
                 let position = current.arena_index() as usize - 1;
@@ -273,7 +273,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
                     _ => {}
                 }
                 state[position] = 1;
-                push_chain_slot(input, &mut chain, storage_len, position)?;
+                push_chain_slot(input, &mut chain, storage_length, position)?;
                 current = nodes.get(current).parent();
             }
             for &position in &chain {
@@ -290,15 +290,15 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
 fn push_chain_slot<Context>(
     input: &mut record_storage::RecordReader<'_, Context>,
     chain: &mut Vec<usize>,
-    storage_len: usize,
+    storage_length: usize,
     position: usize,
 ) -> Result<(), record_storage::RecordError> {
     if chain.len() == chain.capacity() {
         let old_capacity = chain.capacity();
         let target_capacity = if old_capacity == 0 {
-            16.min(storage_len)
+            16.min(storage_length)
         } else {
-            old_capacity.saturating_mul(2).min(storage_len)
+            old_capacity.saturating_mul(2).min(storage_length)
         };
         let growth = target_capacity.saturating_sub(old_capacity);
         let growth_bytes = growth

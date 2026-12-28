@@ -8,7 +8,7 @@ proof-checked Omega (0 `Unsafe`), converting exact `|vr|::ValueRange` bounds fro
 `i16->i32` widen, `i32x4` add/sub/mul/mla/sra, and `i32x4->i16x8` saturating pack.
 */
 
-use {operation_evidence}/value_ranges.omg as vr;
+use {operation_evidence}/value_ranges.omg;
 
 public const I16_MIN_I64: i64 = -32768i64;
 public const I16_MAX_I64: i64 = 32767i64;
@@ -65,7 +65,7 @@ public machine ae_range_fits_i32(
 }
 
 machine i128_to_opt_i64(
-    first_value: |vr|::I128
+    first_value: |value_ranges|::I128
 ) -> AeRange {
     let outcome: AeRange = match {
         first_value.hi == 0i64 && first_value.lo <= 9223372036854775807u64 -> AeRange {
@@ -89,7 +89,7 @@ machine i128_to_opt_i64(
 
 // Convert a `|vr|::OptValueRange` (exact 128-bit signed) to `AeRange` when it fits in `i64`.
 public machine ae_range_from_vr(
-    opt: |vr|::OptValueRange
+    opt: |value_ranges|::OptValueRange
 ) -> AeRange {
     let outcome: AeRange = match opt.some {
         true -> {
@@ -111,15 +111,15 @@ public machine ae_range_union(
 ) -> AeRange {
     let outcome: AeRange = match left.valid && right.valid {
         true -> {
-            let lo: i64 = match left.min < right.min {
+            let lower_bound: i64 = match left.min < right.min {
                 true -> left.min,
                 _ -> right.min
             };
-            let hi: i64 = match left.max > right.max {
+            let upper_bound: i64 = match left.max > right.max {
                 true -> left.max,
                 _ -> right.max
             };
-            ae_range_new(lo, hi)
+            ae_range_new(lower_bound, upper_bound)
         },
         _ -> ae_range_none()
     };
@@ -132,15 +132,15 @@ public machine ae_range_intersect(
 ) -> AeRange {
     let outcome: AeRange = match left.valid && right.valid {
         true -> {
-            let lo: i64 = match left.min > right.min {
+            let lower_bound: i64 = match left.min > right.min {
                 true -> left.min,
                 _ -> right.min
             };
-            let hi: i64 = match left.max < right.max {
+            let upper_bound: i64 = match left.max < right.max {
                 true -> left.max,
                 _ -> right.max
             };
-            ae_range_new(lo, hi)
+            ae_range_new(lower_bound, upper_bound)
         },
         _ -> ae_range_none()
     };
@@ -149,12 +149,12 @@ public machine ae_range_intersect(
 
 machine clamp_i64(
     value: i64,
-    lo: i64,
-    hi: i64
+    lower_bound: i64,
+    upper_bound: i64
 ) -> i64 {
     transition {
-        value < lo -> lo,
-        value > hi -> hi,
+        value < lower_bound -> lower_bound,
+        value > upper_bound -> upper_bound,
         _ -> value
     }
 }
@@ -238,10 +238,10 @@ public machine ae_range_add_i32(
     let outcome: AeRange = match left.valid && right.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64
             && bmin >= I32_MIN_I64 && bmin <= I32_MAX_I64 && bmax >= I32_MIN_I64 && bmax <= I32_MAX_I64 {
         true -> {
-            let lo: i64 = amin + bmin;
-            let hi: i64 = amax + bmax;
-            match lo >= I32_MIN_I64 && hi <= I32_MAX_I64 {
-                true -> ae_range_new(lo, hi),
+            let lower_bound: i64 = amin + bmin;
+            let upper_bound: i64 = amax + bmax;
+            match lower_bound >= I32_MIN_I64 && upper_bound <= I32_MAX_I64 {
+                true -> ae_range_new(lower_bound, upper_bound),
                 _ -> ae_range_none()
             }
         },
@@ -261,10 +261,10 @@ public machine ae_range_sub_i32(
     let outcome: AeRange = match left.valid && right.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64
             && bmin >= I32_MIN_I64 && bmin <= I32_MAX_I64 && bmax >= I32_MIN_I64 && bmax <= I32_MAX_I64 {
         true -> {
-            let lo: i64 = amin - bmax;
-            let hi: i64 = amax - bmin;
-            match lo >= I32_MIN_I64 && hi <= I32_MAX_I64 {
-                true -> ae_range_new(lo, hi),
+            let lower_bound: i64 = amin - bmax;
+            let upper_bound: i64 = amax - bmin;
+            match lower_bound >= I32_MIN_I64 && upper_bound <= I32_MAX_I64 {
+                true -> ae_range_new(lower_bound, upper_bound),
                 _ -> ae_range_none()
             }
         },
@@ -289,10 +289,10 @@ public machine ae_range_mul_i32(
             let p2: i64 = amin * bmax;
             let p3: i64 = amax * bmin;
             let p4: i64 = amax * bmax;
-            let lo: i64 = min4_i64(second_param, p2, p3, p4);
-            let hi: i64 = max4_i64(second_param, p2, p3, p4);
-            match lo >= I32_MIN_I64 && hi <= I32_MAX_I64 {
-                true -> ae_range_new(lo, hi),
+            let lower_bound: i64 = min4_i64(second_param, p2, p3, p4);
+            let upper_bound: i64 = max4_i64(second_param, p2, p3, p4);
+            match lower_bound >= I32_MIN_I64 && upper_bound <= I32_MAX_I64 {
+                true -> ae_range_new(lower_bound, upper_bound),
                 _ -> ae_range_none()
             }
         },
@@ -358,29 +358,29 @@ public machine ae_range_sub_fits_i16(
 
 // Total linear lookup over `MachineValueRanges.params[0..param_count]` (<= 32 entries).
 public machine ae_lookup_vr_param(
-    ranges: @|vr|::MachineValueRanges,
+    ranges: @|value_ranges|::MachineValueRanges,
     target: u64
 ) -> AeRange {
-    let count: u64 = match ranges.param_count <= |vr|::VR_MAX_PARAMS {
+    let count: u64 = match ranges.param_count <= |value_ranges|::VR_MAX_PARAMS {
         true -> ranges.param_count,
-        _ -> |vr|::VR_MAX_PARAMS
+        _ -> |value_ranges|::VR_MAX_PARAMS
     };
     scan_p(ranges, target, 0u64, count)
 
     machine scan_p(
-        ranges: @|vr|::MachineValueRanges,
+        ranges: @|value_ranges|::MachineValueRanges,
         target: u64,
         index: u64,
         count: u64
     ) -> AeRange
-        requires index <= |vr|::VR_MAX_PARAMS, count <= |vr|::VR_MAX_PARAMS
-        terminates by (|vr|::VR_MAX_PARAMS - index)
+        requires index <= |value_ranges|::VR_MAX_PARAMS, count <= |value_ranges|::VR_MAX_PARAMS
+        terminates by (|value_ranges|::VR_MAX_PARAMS - index)
     {
-        let outcome: AeRange = match index < count && index < |vr|::VR_MAX_PARAMS {
+        let outcome: AeRange = match index < count && index < |value_ranges|::VR_MAX_PARAMS {
             true -> {
-                let row: |vr|::ParamRangeEntry = ranges.params[index];
+                let row: |value_ranges|::ParamRangeEntry = ranges.params[index];
                 match row.value_id == target && row.has_range {
-                    true -> ae_range_from_vr(|vr|::OptValueRange { some: true, value: row.range }),
+                    true -> ae_range_from_vr(|value_ranges|::OptValueRange { some: true, value: row.range }),
                     _ -> scan_p(ranges, target, index + 1u64, count)
                 }
             },

@@ -147,10 +147,10 @@ machine split_lf_lines_slice_loop(
     index: u64,
     start: u64,
     count: u64,
-    out: @mutable [LineSpan]
+    output: @mutable [LineSpan]
 ) -> SplitLinesResult
-    requires index <= buffer.length, start <= index, count <= out.length
-    ensures result.count <= out.length
+    requires index <= buffer.length, start <= index, count <= output.length
+    ensures result.count <= output.length
     terminates by buffer.length - index
 {
     let outcome: SplitLinesResult = match index < buffer.length {
@@ -158,15 +158,15 @@ machine split_lf_lines_slice_loop(
         true -> {
             match buffer[index] == 10u8 {
                 true -> {
-                    match count < out.length {
+                    match count < output.length {
                         true -> {
-                            out[count] = LineSpan { start: start, len: index - start };
-                            split_lf_lines_slice_loop(buffer, index + 1u64, index + 1u64, count + 1u64, out)
+                            output[count] = LineSpan { start: start, len: index - start };
+                            split_lf_lines_slice_loop(buffer, index + 1u64, index + 1u64, count + 1u64, output)
                         },
                         false -> SplitLinesResult { ok: false, count: count }
                     }
                 },
-                false -> split_lf_lines_slice_loop(buffer, index + 1u64, start, count, out)
+                false -> split_lf_lines_slice_loop(buffer, index + 1u64, start, count, output)
             }
         }
     };
@@ -194,13 +194,13 @@ machine recover_lines_slice_loop(
     edit_lines: @[LineSpan],
     edit_count: u64,
     index: u64,
-    dec_idx: u64,
+    decision_index: u64,
     dec_count: u64,
     has_unresolved: bool8,
     first_unresolved: u64,
     dispositions_out: @mutable [u8]
 ) -> RecoveryResult
-    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, index <= tmpl_count, dec_idx <= index, dec_count <= dispositions_out.length
+    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, index <= tmpl_count, decision_index <= index, dec_count <= dispositions_out.length
     ensures result.decision_count <= dispositions_out.length
     terminates by tmpl_count - index
 {
@@ -277,7 +277,7 @@ machine recover_lines_slice_loop(
                                                         edit_lines,
                                                         edit_count,
                                                         index + 1u64,
-                                                        dec_idx,
+                                                        decision_index,
                                                         dec_count,
                                                         has_unresolved,
                                                         first_unresolved,
@@ -301,10 +301,10 @@ machine recover_lines_slice_loop(
                                                                 first_unresolved_idx: 0
                                                             },
                                                         true -> {
-                                                            let rem_len: u64 = elen - plen;
-                                                            let rem_start: u64 = e_end - rem_len;
-                                                            let next_dec_idx: u64 = dec_idx + 1u64;
-                                                            match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "accept", 0u64, 6u64) {
+                                                            let remaining_length: u64 = elen - plen;
+                                                            let remaining_start: u64 = e_end - remaining_length;
+                                                            let next_decision_index: u64 = decision_index + 1u64;
+                                                            match remaining_length == 6u64 && eq_prefix_checked(edited, remaining_start, "accept", 0u64, 6u64) {
                                                                 true -> {
                                                                     match dec_count < dispositions_out.length {
                                                                         true -> {
@@ -317,7 +317,7 @@ machine recover_lines_slice_loop(
                                                                                 edit_lines,
                                                                                 edit_count,
                                                                                 index + 1u64,
-                                                                                next_dec_idx,
+                                                                                next_decision_index,
                                                                                 dec_count + 1u64,
                                                                                 has_unresolved,
                                                                                 first_unresolved,
@@ -333,7 +333,13 @@ machine recover_lines_slice_loop(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "reject", 0u64, 6u64) {
+                                                                    match remaining_length == 6u64 && eq_prefix_checked(
+                                                                            edited,
+                                                                            remaining_start,
+                                                                            "reject",
+                                                                            0u64,
+                                                                            6u64
+                                                                        ) {
                                                                         true -> {
                                                                             match dec_count < dispositions_out.length {
                                                                                 true -> {
@@ -346,7 +352,7 @@ machine recover_lines_slice_loop(
                                                                                         edit_lines,
                                                                                         edit_count,
                                                                                         index + 1u64,
-                                                                                        next_dec_idx,
+                                                                                        next_decision_index,
                                                                                         dec_count + 1u64,
                                                                                         has_unresolved,
                                                                                         first_unresolved,
@@ -362,11 +368,17 @@ machine recover_lines_slice_loop(
                                                                             }
                                                                         },
                                                                         false -> {
-                                                                            match rem_len == 7u64 && eq_prefix_checked(edited, rem_start, "pending", 0u64, 7u64) {
+                                                                            match remaining_length == 7u64 && eq_prefix_checked(
+                                                                                    edited,
+                                                                                    remaining_start,
+                                                                                    "pending",
+                                                                                    0u64,
+                                                                                    7u64
+                                                                                ) {
                                                                                 true -> {
                                                                                     let nu: u64 = match has_unresolved {
                                                                                         true -> first_unresolved,
-                                                                                        false -> dec_idx
+                                                                                        false -> decision_index
                                                                                     };
                                                                                     recover_lines_slice_loop(
                                                                                         tmpl,
@@ -376,7 +388,7 @@ machine recover_lines_slice_loop(
                                                                                         edit_lines,
                                                                                         edit_count,
                                                                                         index + 1u64,
-                                                                                        next_dec_idx,
+                                                                                        next_decision_index,
                                                                                         dec_count,
                                                                                         true,
                                                                                         nu,

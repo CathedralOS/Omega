@@ -12,8 +12,10 @@ pub(super) enum Subject {
 }
 
 impl Subject {
-    fn new(id: ValueId, ty: IntegerType) -> Option<Self> {
-        ty.is_computational().then_some(Self::Value(id, ty))
+    fn new(id: ValueId, value_type: IntegerType) -> Option<Self> {
+        value_type
+            .is_computational()
+            .then_some(Self::Value(id, value_type))
     }
 
     pub fn shifted(&self, offset: &BigInt) -> Term {
@@ -68,8 +70,8 @@ impl Endpoint {
                 offset: BigInt::zero(),
             }),
             semantic_vocabulary::scalar_integer_literal!() => {
-                let (ty, offset) = term.integer_big()?;
-                ty.is_computational().then_some(Self {
+                let (value_type, offset) = term.integer_big()?;
+                value_type.is_computational().then_some(Self {
                     subject: Subject::Zero,
                     offset,
                 })

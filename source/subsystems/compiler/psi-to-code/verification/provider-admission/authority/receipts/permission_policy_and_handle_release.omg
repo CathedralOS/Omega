@@ -2,7 +2,7 @@
 // release lattice/refinement/CFG verifier mirroring `terminal_authority_permission_policy.rs`
 // and `terminal_authority_policy/file_handle_release.rs`.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use receipts/mechanisms.omg as mech;
 
 public const PERM_OK: u8 = 0u8;
@@ -105,10 +105,10 @@ machine binary_search_perm_row(
     rows: @[PermissionRow],
     schema_id: u64,
     req_id: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= rows.length && span <= rows.length - lo
+    requires lower_bound <= rows.length && span <= rows.length - lower_bound
     ensures result <= rows.length
     terminates by span
 {
@@ -116,18 +116,18 @@ machine binary_search_perm_row(
         true -> rows.length,
         false -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= rows.length - lo {
+            match half < span && half <= rows.length - lower_bound {
                 false -> rows.length,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let row: PermissionRow = rows[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let row: PermissionRow = rows[midpoint];
                     let cmp: i8 = compare_perm_coord(row.schema_id, row.req_id, schema_id, req_id);
                     match cmp == 0i8 {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match cmp < 0i8 {
                                 true -> {
-                                    let next_lo: u64 = mid + 1u64;
+                                    let next_lo: u64 = midpoint + 1u64;
                                     let step: u64 = half + 1u64;
                                     let rem_span: u64 = span - step;
                                     match next_lo <= rows.length && rem_span <= rows.length - next_lo {
@@ -135,7 +135,7 @@ machine binary_search_perm_row(
                                         false -> rows.length
                                     }
                                 },
-                                false -> binary_search_perm_row(rows, schema_id, req_id, lo, half)
+                                false -> binary_search_perm_row(rows, schema_id, req_id, lower_bound, half)
                             }
                     }
                 }
@@ -328,11 +328,11 @@ machine check_retained_against_sorted_accepted_nodup(
         false -> PERM_OK,
         true -> {
             let current: PermissionRow = retained[index];
-            let acc_idx: u64 = binary_search_perm_row(accepted, current.schema_id, current.req_id, 0u64, accepted.length);
-            match acc_idx < accepted.length {
+            let acc_index: u64 = binary_search_perm_row(accepted, current.schema_id, current.req_id, 0u64, accepted.length);
+            match acc_index < accepted.length {
                 false -> PERM_MISSING_ACCEPTED,
                 true ->
-                    match accepted[acc_idx].disp_mask == current.disp_mask {
+                    match accepted[acc_index].disp_mask == current.disp_mask {
                         false -> PERM_ALTERED_DISP,
                         true -> check_retained_against_sorted_accepted_nodup(retained, accepted, index + 1u64)
                     }
@@ -343,10 +343,10 @@ machine check_retained_against_sorted_accepted_nodup(
 }
 
 machine check_coverage_cardinality(
-    retained_len: u64,
-    accepted_len: u64
+    retained_length: u64,
+    accepted_length: u64
 ) -> u8 {
-    transition retained_len == accepted_len {
+    transition retained_length == accepted_length {
         true -> PERM_OK,
         false -> PERM_UNRETAINED_ACCEPTED
     }
@@ -904,10 +904,10 @@ public machine darwin_abi(
     target_profile: u8
 ) -> u8 {
     transition target_profile {
-        |tp|::PROFILE_MACOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
-        |tp|::PROFILE_IOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
-        |tp|::PROFILE_IOS_ARM64_SIMULATOR -> HANDLE_ABI_DARWIN_AAPCS64,
-        |tp|::PROFILE_MACOS_X64 -> HANDLE_ABI_SYSTEMV_AMD64,
+        |target_profile|::PROFILE_MACOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
+        |target_profile|::PROFILE_IOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
+        |target_profile|::PROFILE_IOS_ARM64_SIMULATOR -> HANDLE_ABI_DARWIN_AAPCS64,
+        |target_profile|::PROFILE_MACOS_X64 -> HANDLE_ABI_SYSTEMV_AMD64,
         _ -> HANDLE_ABI_NONE
     }
 }
@@ -916,8 +916,8 @@ public machine windows_abi(
     target_profile: u8
 ) -> u8 {
     transition target_profile {
-        |tp|::PROFILE_WINDOWS_X64 -> HANDLE_ABI_MICROSOFT_X64,
-        |tp|::PROFILE_WINDOWS_ARM64 -> HANDLE_ABI_AAPCS64,
+        |target_profile|::PROFILE_WINDOWS_X64 -> HANDLE_ABI_MICROSOFT_X64,
+        |target_profile|::PROFILE_WINDOWS_ARM64 -> HANDLE_ABI_AAPCS64,
         _ -> HANDLE_ABI_NONE
     }
 }
@@ -925,7 +925,7 @@ public machine windows_abi(
 machine is_linux_handle_target(
     target_profile: u8
 ) -> bool8 {
-    target_profile == |tp|::PROFILE_LINUX_X64 || target_profile == |tp|::PROFILE_LINUX_ARM64
+    target_profile == |target_profile|::PROFILE_LINUX_X64 || target_profile == |target_profile|::PROFILE_LINUX_ARM64
 }
 
 machine is_linux_close_syscall(
@@ -933,8 +933,8 @@ machine is_linux_close_syscall(
     number: u32
 ) -> bool8 {
     transition target_profile {
-        |tp|::PROFILE_LINUX_X64 -> number == 3u32,
-        |tp|::PROFILE_LINUX_ARM64 -> number == 57u32,
+        |target_profile|::PROFILE_LINUX_X64 -> number == 3u32,
+        |target_profile|::PROFILE_LINUX_ARM64 -> number == 57u32,
         _ -> false
     }
 }
@@ -944,8 +944,8 @@ machine is_linux_openat_syscall(
     number: u32
 ) -> bool8 {
     transition target_profile {
-        |tp|::PROFILE_LINUX_X64 -> number == 257u32,
-        |tp|::PROFILE_LINUX_ARM64 -> number == 56u32,
+        |target_profile|::PROFILE_LINUX_X64 -> number == 257u32,
+        |target_profile|::PROFILE_LINUX_ARM64 -> number == 56u32,
         _ -> false
     }
 }
@@ -957,10 +957,10 @@ public machine is_linux_preserving_syscall(
     number: u32
 ) -> bool8 {
     transition target_profile {
-        |tp|::PROFILE_LINUX_X64 ->
+        |target_profile|::PROFILE_LINUX_X64 ->
             number == 0u32 || number == 1u32 || number == 5u32 || number == 8u32 || number == 17u32 || number == 18u32 || number == 73u32 || number == 74u32
                 || number == 75u32 || number == 77u32 || number == 91u32 || number == 93u32 || number == 217u32,
-        |tp|::PROFILE_LINUX_ARM64 ->
+        |target_profile|::PROFILE_LINUX_ARM64 ->
             number == 63u32 || number == 64u32 || number == 32u32 || number == 46u32 || number == 52u32 || number == 55u32 || number == 61u32
                 || number == 62u32 || number == 67u32 || number == 68u32 || number == 80u32 || number == 82u32 || number == 83u32,
         _ -> false
@@ -1194,13 +1194,13 @@ public machine lookup_target_mechanism(
                 match half < span_length && half <= entries.length - low_index {
                     false -> entries.length,
                     true -> {
-                        let mid: u64 = low_index + half;
-                        match entries[mid].boundary_id == target_id {
-                            true -> mid,
+                        let midpoint: u64 = low_index + half;
+                        match entries[midpoint].boundary_id == target_id {
+                            true -> midpoint,
                             false -> {
-                                match entries[mid].boundary_id < target_id {
+                                match entries[midpoint].boundary_id < target_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let step: u64 = half + 1u64;
                                         let rem_span: u64 = span_length - step;
                                         match next_low <= entries.length && rem_span <= entries.length - next_low {
@@ -1234,13 +1234,13 @@ public machine collect_target_mechanisms_into(
         profile: u8,
         input_rows: @[MechanismAdmissionRow],
         row_index: u64,
-        acq_out: @mutable [TargetMechanismEntry],
+        acq_output: @mutable [TargetMechanismEntry],
         acq_count: u64,
-        pres_out: @mutable [TargetMechanismEntry],
+        preserving_mechanisms: @mutable [TargetMechanismEntry],
         pres_count: u64
     ) -> MechanismCollectResult
-        requires row_index <= input_rows.length && acq_count <= acq_out.length && pres_count <= pres_out.length
-        ensures result.acquisition_count <= acq_out.length && result.preserving_count <= pres_out.length
+        requires row_index <= input_rows.length && acq_count <= acq_output.length && pres_count <= preserving_mechanisms.length
+        ensures result.acquisition_count <= acq_output.length && result.preserving_count <= preserving_mechanisms.length
         terminates by input_rows.length - row_index
     {
         let outcome: MechanismCollectResult = match row_index < input_rows.length {
@@ -1254,8 +1254,8 @@ public machine collect_target_mechanisms_into(
                 let decl: HandleBoundaryDecl = row.declaration;
                 let mask: |mech|::TerminalMechanismHeader = row.mechanism;
                 let is_linux: bool8 = is_linux_handle_target(profile);
-                let is_darwin: bool8 = profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64;
-                let is_windows: bool8 = profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+                let is_darwin: bool8 = profile == |target_profile|::PROFILE_MACOS_ARM64 || profile == |target_profile|::PROFILE_MACOS_X64;
+                let is_windows: bool8 = profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64;
                 match {
                     is_linux && mask.kind == |mech|::MECH_KIND_SYSCALL && mask.target_profile == profile && !|mech|::digest32_is_zero(@mask.contract_digest) -> {
                         match is_linux_openat_syscall(profile, mask.number_or_offset) && decl.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
@@ -1273,9 +1273,18 @@ public machine collect_target_mechanisms_into(
                                     flags_scalar_index: 0u64,
                                     row_index: row_index
                                 };
-                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
-                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
-                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_output, acq_count, entry);
+                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_output.length {
+                                    true ->
+                                        walk_rows(
+                                            profile,
+                                            input_rows,
+                                            row_index + 1u64,
+                                            acq_output,
+                                            inserted.acquisition_count,
+                                            preserving_mechanisms,
+                                            pres_count
+                                        ),
                                     false ->
                                         MechanismCollectResult {
                                             status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1294,9 +1303,18 @@ public machine collect_target_mechanisms_into(
                                             flags_scalar_index: 0u64,
                                             row_index: row_index
                                         };
-                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
-                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
-                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(preserving_mechanisms, pres_count, entry);
+                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= preserving_mechanisms.length {
+                                            true ->
+                                                walk_rows(
+                                                    profile,
+                                                    input_rows,
+                                                    row_index + 1u64,
+                                                    acq_output,
+                                                    acq_count,
+                                                    preserving_mechanisms,
+                                                    inserted.acquisition_count
+                                                ),
                                             false ->
                                                 MechanismCollectResult {
                                                     status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1305,7 +1323,7 @@ public machine collect_target_mechanisms_into(
                                                 }
                                         }
                                     },
-                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_output, acq_count, preserving_mechanisms, pres_count)
                                 }
                             }
                         }
@@ -1326,9 +1344,18 @@ public machine collect_target_mechanisms_into(
                                     flags_scalar_index: 0u64,
                                     row_index: row_index
                                 };
-                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
-                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
-                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_output, acq_count, entry);
+                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_output.length {
+                                    true ->
+                                        walk_rows(
+                                            profile,
+                                            input_rows,
+                                            row_index + 1u64,
+                                            acq_output,
+                                            inserted.acquisition_count,
+                                            preserving_mechanisms,
+                                            pres_count
+                                        ),
                                     false ->
                                         MechanismCollectResult {
                                             status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1347,9 +1374,18 @@ public machine collect_target_mechanisms_into(
                                             flags_scalar_index: 0u64,
                                             row_index: row_index
                                         };
-                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
-                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
-                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(preserving_mechanisms, pres_count, entry);
+                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= preserving_mechanisms.length {
+                                            true ->
+                                                walk_rows(
+                                                    profile,
+                                                    input_rows,
+                                                    row_index + 1u64,
+                                                    acq_output,
+                                                    acq_count,
+                                                    preserving_mechanisms,
+                                                    inserted.acquisition_count
+                                                ),
                                             false ->
                                                 MechanismCollectResult {
                                                     status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1358,7 +1394,7 @@ public machine collect_target_mechanisms_into(
                                                 }
                                         }
                                     },
-                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_output, acq_count, preserving_mechanisms, pres_count)
                                 }
                             }
                         }
@@ -1385,9 +1421,18 @@ public machine collect_target_mechanisms_into(
                                     flags_scalar_index: decl.flags_scalar_index,
                                     row_index: row_index
                                 };
-                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
-                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
-                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_output, acq_count, entry);
+                                match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_output.length {
+                                    true ->
+                                        walk_rows(
+                                            profile,
+                                            input_rows,
+                                            row_index + 1u64,
+                                            acq_output,
+                                            inserted.acquisition_count,
+                                            preserving_mechanisms,
+                                            pres_count
+                                        ),
                                     false ->
                                         MechanismCollectResult {
                                             status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1406,9 +1451,18 @@ public machine collect_target_mechanisms_into(
                                             flags_scalar_index: 0u64,
                                             row_index: row_index
                                         };
-                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
-                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
-                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(preserving_mechanisms, pres_count, entry);
+                                        match inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= preserving_mechanisms.length {
+                                            true ->
+                                                walk_rows(
+                                                    profile,
+                                                    input_rows,
+                                                    row_index + 1u64,
+                                                    acq_output,
+                                                    acq_count,
+                                                    preserving_mechanisms,
+                                                    inserted.acquisition_count
+                                                ),
                                             false ->
                                                 MechanismCollectResult {
                                                     status: MECH_COLLECT_BUFFER_TOO_SMALL,
@@ -1417,12 +1471,12 @@ public machine collect_target_mechanisms_into(
                                                 }
                                         }
                                     },
-                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_output, acq_count, preserving_mechanisms, pres_count)
                                 }
                             }
                         }
                     },
-                    _ -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                    _ -> walk_rows(profile, input_rows, row_index + 1u64, acq_output, acq_count, preserving_mechanisms, pres_count)
                 }
             }
         };
@@ -1437,9 +1491,9 @@ public machine refine_handle_equality_typed(
     is_minus_one: bool8,
     is_equal: bool8
 ) -> HandleState {
-    let outcome: HandleState = match state.tag > HANDLE_INVALID {
-        true -> handle_invalid(),
-        false -> {
+    let outcome: HandleState = match
+    state.tag > HANDLE_INVALID {
+        true -> handle_invalid(), false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1456,7 +1510,8 @@ public machine refine_handle_equality_typed(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1467,9 +1522,9 @@ public machine refine_handle_lt(
     const_value: i64,
     is_lt: bool8
 ) -> HandleState {
-    let outcome: HandleState = match state.tag > HANDLE_INVALID {
-        true -> handle_invalid(),
-        false -> {
+    let outcome: HandleState = match
+    state.tag > HANDLE_INVALID {
+        true -> handle_invalid(), false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1489,7 +1544,8 @@ public machine refine_handle_lt(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1500,9 +1556,9 @@ public machine refine_handle_le(
     const_value: i64,
     is_le: bool8
 ) -> HandleState {
-    let outcome: HandleState = match state.tag > HANDLE_INVALID {
-        true -> handle_invalid(),
-        false -> {
+    let outcome: HandleState = match
+    state.tag > HANDLE_INVALID {
+        true -> handle_invalid(), false -> {
             match state.tag != HANDLE_PENDING {
                 true -> state,
                 false -> {
@@ -1525,7 +1581,8 @@ public machine refine_handle_le(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1546,51 +1603,53 @@ machine is_handle_released_or_done(
 }
 
 machine is_op_zero_const(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     value_id: u64
 ) -> bool8 {
-    let def_index: u64 = find_value_def(ops, value_id, 0u64);
-    let outcome: bool8 = match def_index < ops.length {
+    let definition_index: u64 = find_value_def(operations, value_id, 0u64);
+    let outcome: bool8 = match definition_index < operations.length {
         false -> false,
         true -> {
-            let def_op: CfgHandleOp = ops[def_index];
-            def_op.kind == CFG_OP_CONST_INT && ((!def_op.const_is_signed && def_op.const_u64 == 0u64) || (def_op.const_is_signed && def_op.const_i64 == 0i64))
+            let definition_operation: CfgHandleOp = operations[definition_index];
+            definition_operation.kind == CFG_OP_CONST_INT && ((!definition_operation.const_is_signed && definition_operation.const_u64 == 0u64)
+                || (definition_operation.const_is_signed && definition_operation.const_i64 == 0i64))
         }
     };
     outcome
 }
 
 machine is_op_minus_one_const(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     value_id: u64
 ) -> bool8 {
-    let def_index: u64 = find_value_def(ops, value_id, 0u64);
-    let outcome: bool8 = match def_index < ops.length {
+    let definition_index: u64 = find_value_def(operations, value_id, 0u64);
+    let outcome: bool8 = match definition_index < operations.length {
         false -> false,
         true -> {
-            let def_op: CfgHandleOp = ops[def_index];
-            def_op.kind == CFG_OP_CONST_INT && ((def_op.const_is_signed && def_op.const_i64 == -1i64) || (!def_op.const_is_signed && ((def_op.result_bits == 64u16
-                && def_op.const_u64 == 18446744073709551615u64) || (def_op.result_bits == 32u16 && def_op.const_u64 == 4294967295u64))))
+            let definition_operation: CfgHandleOp = operations[definition_index];
+            definition_operation.kind == CFG_OP_CONST_INT && ((definition_operation.const_is_signed && definition_operation.const_i64 == -1i64)
+                || (!definition_operation.const_is_signed && ((definition_operation.result_bits == 64u16 && definition_operation.const_u64 == 18446744073709551615u64)
+                || (definition_operation.result_bits == 32u16 && definition_operation.const_u64 == 4294967295u64))))
         }
     };
     outcome
 }
 
 machine find_value_def(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     value_id: u64,
     index: u64
 ) -> u64
-    requires index <= ops.length
-    ensures result <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    ensures result <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: u64 = match value_id == CFG_NO_VALUE || index >= ops.length {
-        true -> ops.length,
+    let outcome: u64 = match value_id == CFG_NO_VALUE || index >= operations.length {
+        true -> operations.length,
         false -> {
-            match ops[index].result_id == value_id {
+            match operations[index].result_id == value_id {
                 true -> index,
-                false -> find_value_def(ops, value_id, index + 1u64)
+                false -> find_value_def(operations, value_id, index + 1u64)
             }
         }
     };
@@ -1598,20 +1657,20 @@ machine find_value_def(
 }
 
 machine proves_bit_clear_step(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     bits_clear: @[u64],
     bit_mask: u64,
-    stack_val: @mutable [u64],
+    stack_value: @mutable [u64],
     stack_depth: @mutable [u8],
     stack_is_or: @mutable [bool8],
     sp: u64,
     value_id: u64,
     depth: u8,
     returning: bool8,
-    ret_val: bool8,
+    ret_value: bool8,
     remaining: u64
 ) -> bool8
-    requires stack_val.length == 10u64 && stack_depth.length == 10u64 && stack_is_or.length == 10u64 && sp <= 10u64 && depth <= 9u8
+    requires stack_value.length == 10u64 && stack_depth.length == 10u64 && stack_is_or.length == 10u64 && sp <= 10u64 && depth <= 9u8
     terminates by remaining
 {
     let outcome: bool8 = match remaining == 0u64 {
@@ -1620,19 +1679,19 @@ machine proves_bit_clear_step(
             match returning {
                 true -> {
                     match sp == 0u64 {
-                        true -> ret_val,
+                        true -> ret_value,
                         false -> {
                             let top: u64 = sp - 1u64;
-                            let next_val: u64 = stack_val[top];
+                            let next_value: u64 = stack_value[top];
                             let next_depth: u8 = stack_depth[top];
                             let is_or: bool8 = stack_is_or[top];
                             match {
-                                is_or && ret_val ->
+                                is_or && ret_value ->
                                     proves_bit_clear_step(
-                                        ops,
+                                        operations,
                                         bits_clear,
                                         bit_mask,
-                                        stack_val,
+                                        stack_value,
                                         stack_depth,
                                         stack_is_or,
                                         top,
@@ -1642,12 +1701,12 @@ machine proves_bit_clear_step(
                                         true,
                                         remaining - 1u64
                                     ),
-                                !is_or && !ret_val ->
+                                !is_or && !ret_value ->
                                     proves_bit_clear_step(
-                                        ops,
+                                        operations,
                                         bits_clear,
                                         bit_mask,
-                                        stack_val,
+                                        stack_value,
                                         stack_depth,
                                         stack_is_or,
                                         top,
@@ -1659,14 +1718,14 @@ machine proves_bit_clear_step(
                                     ),
                                 next_depth <= 9u8 ->
                                     proves_bit_clear_step(
-                                        ops,
+                                        operations,
                                         bits_clear,
                                         bit_mask,
-                                        stack_val,
+                                        stack_value,
                                         stack_depth,
                                         stack_is_or,
                                         top,
-                                        next_val,
+                                        next_value,
                                         next_depth,
                                         false,
                                         false,
@@ -1674,10 +1733,10 @@ machine proves_bit_clear_step(
                                     ),
                                 _ ->
                                     proves_bit_clear_step(
-                                        ops,
+                                        operations,
                                         bits_clear,
                                         bit_mask,
-                                        stack_val,
+                                        stack_value,
                                         stack_depth,
                                         stack_is_or,
                                         top,
@@ -1694,15 +1753,28 @@ machine proves_bit_clear_step(
                 false -> {
                     match depth > 8u8 || value_id >= MAX_HANDLE_VALUE_SLOTS || value_id >= bits_clear.length {
                         true ->
-                            proves_bit_clear_step(ops, bits_clear, bit_mask, stack_val, stack_depth, stack_is_or, sp, 0u64, 0u8, true, false, remaining - 1u64),
+                            proves_bit_clear_step(
+                                operations,
+                                bits_clear,
+                                bit_mask,
+                                stack_value,
+                                stack_depth,
+                                stack_is_or,
+                                sp,
+                                0u64,
+                                0u8,
+                                true,
+                                false,
+                                remaining - 1u64
+                            ),
                         false -> {
                             match (bits_clear[value_id] & bit_mask) == bit_mask {
                                 true ->
                                     proves_bit_clear_step(
-                                        ops,
+                                        operations,
                                         bits_clear,
                                         bit_mask,
-                                        stack_val,
+                                        stack_value,
                                         stack_depth,
                                         stack_is_or,
                                         sp,
@@ -1713,14 +1785,14 @@ machine proves_bit_clear_step(
                                         remaining - 1u64
                                     ),
                                 false -> {
-                                    let def_index: u64 = find_value_def(ops, value_id, 0u64);
-                                    match def_index < ops.length {
+                                    let definition_index: u64 = find_value_def(operations, value_id, 0u64);
+                                    match definition_index < operations.length {
                                         false ->
                                             proves_bit_clear_step(
-                                                ops,
+                                                operations,
                                                 bits_clear,
                                                 bit_mask,
-                                                stack_val,
+                                                stack_value,
                                                 stack_depth,
                                                 stack_is_or,
                                                 sp,
@@ -1731,22 +1803,22 @@ machine proves_bit_clear_step(
                                                 remaining - 1u64
                                             ),
                                         true -> {
-                                            let def_op: CfgHandleOp = ops[def_index];
+                                            let definition_operation: CfgHandleOp = operations[definition_index];
                                             match {
-                                                def_op.kind == CFG_OP_CONST_INT -> {
-                                                    let const_ok: bool8 = match def_op.const_is_signed {
+                                                definition_operation.kind == CFG_OP_CONST_INT -> {
+                                                    let const_ok: bool8 = match definition_operation.const_is_signed {
                                                         true ->
-                                                            match def_op.const_i64 >= 0i64 {
-                                                                true -> ((def_op.const_i64 as u64) & bit_mask) == 0u64,
+                                                            match definition_operation.const_i64 >= 0i64 {
+                                                                true -> ((definition_operation.const_i64 as u64) & bit_mask) == 0u64,
                                                                 false -> false
                                                             },
-                                                        false -> (def_op.const_u64 & bit_mask) == 0u64
+                                                        false -> (definition_operation.const_u64 & bit_mask) == 0u64
                                                     };
                                                     proves_bit_clear_step(
-                                                        ops,
+                                                        operations,
                                                         bits_clear,
                                                         bit_mask,
-                                                        stack_val,
+                                                        stack_value,
                                                         stack_depth,
                                                         stack_is_or,
                                                         sp,
@@ -1757,22 +1829,22 @@ machine proves_bit_clear_step(
                                                         remaining - 1u64
                                                     )
                                                 },
-                                                def_op.kind == CFG_OP_BIT_AND -> {
+                                                definition_operation.kind == CFG_OP_BIT_AND -> {
                                                     match sp < 10u64 {
                                                         false -> false,
                                                         true -> {
-                                                            stack_val[sp] = def_op.right_id;
+                                                            stack_value[sp] = definition_operation.right_id;
                                                             stack_depth[sp] = depth + 1u8;
                                                             stack_is_or[sp] = true;
                                                             proves_bit_clear_step(
-                                                                ops,
+                                                                operations,
                                                                 bits_clear,
                                                                 bit_mask,
-                                                                stack_val,
+                                                                stack_value,
                                                                 stack_depth,
                                                                 stack_is_or,
                                                                 sp + 1u64,
-                                                                def_op.left_id,
+                                                                definition_operation.left_id,
                                                                 depth + 1u8,
                                                                 false,
                                                                 false,
@@ -1781,22 +1853,22 @@ machine proves_bit_clear_step(
                                                         }
                                                     }
                                                 },
-                                                def_op.kind == CFG_OP_BIT_OR -> {
+                                                definition_operation.kind == CFG_OP_BIT_OR -> {
                                                     match sp < 10u64 {
                                                         false -> false,
                                                         true -> {
-                                                            stack_val[sp] = def_op.right_id;
+                                                            stack_value[sp] = definition_operation.right_id;
                                                             stack_depth[sp] = depth + 1u8;
                                                             stack_is_or[sp] = false;
                                                             proves_bit_clear_step(
-                                                                ops,
+                                                                operations,
                                                                 bits_clear,
                                                                 bit_mask,
-                                                                stack_val,
+                                                                stack_value,
                                                                 stack_depth,
                                                                 stack_is_or,
                                                                 sp + 1u64,
-                                                                def_op.left_id,
+                                                                definition_operation.left_id,
                                                                 depth + 1u8,
                                                                 false,
                                                                 false,
@@ -1805,16 +1877,16 @@ machine proves_bit_clear_step(
                                                         }
                                                     }
                                                 },
-                                                def_op.kind == CFG_OP_VIEW ->
+                                                definition_operation.kind == CFG_OP_VIEW ->
                                                     proves_bit_clear_step(
-                                                        ops,
+                                                        operations,
                                                         bits_clear,
                                                         bit_mask,
-                                                        stack_val,
+                                                        stack_value,
                                                         stack_depth,
                                                         stack_is_or,
                                                         sp,
-                                                        def_op.left_id,
+                                                        definition_operation.left_id,
                                                         depth + 1u8,
                                                         false,
                                                         false,
@@ -1822,10 +1894,10 @@ machine proves_bit_clear_step(
                                                     ),
                                                 _ ->
                                                     proves_bit_clear_step(
-                                                        ops,
+                                                        operations,
                                                         bits_clear,
                                                         bit_mask,
-                                                        stack_val,
+                                                        stack_value,
                                                         stack_depth,
                                                         stack_is_or,
                                                         sp,
@@ -1850,7 +1922,7 @@ machine proves_bit_clear_step(
 }
 
 machine proves_bit_clear_in_ops(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     bits_clear: @[u64],
     value_id: u64,
     bit_mask: u64,
@@ -1858,14 +1930,14 @@ machine proves_bit_clear_in_ops(
 ) -> bool8
     requires depth <= 9u8
 {
-    mutable stack_val: [u64; 10];
+    mutable stack_value: [u64; 10];
     mutable stack_depth: [u8; 10];
     mutable stack_is_or: [bool8; 10];
     proves_bit_clear_step(
-        ops,
+        operations,
         bits_clear,
         bit_mask,
-        @mutable stack_val[..],
+        @mutable stack_value[..],
         @mutable stack_depth[..],
         @mutable stack_is_or[..],
         0u64,
@@ -1878,32 +1950,32 @@ machine proves_bit_clear_in_ops(
 }
 
 machine record_and_zero_fact_into(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     bits_clear: @mutable [u64],
     value_id: u64
 ) {
-    let def_index: u64 = find_value_def(ops, value_id, 0u64);
-    match def_index < ops.length {
+    let definition_index: u64 = find_value_def(operations, value_id, 0u64);
+    match definition_index < operations.length {
         false -> {},
         true -> {
-            let def_op: CfgHandleOp = ops[def_index];
-            match def_op.kind == CFG_OP_BIT_AND {
+            let definition_operation: CfgHandleOp = operations[definition_index];
+            match definition_operation.kind == CFG_OP_BIT_AND {
                 false -> {},
                 true -> {
-                    let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
-                    let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
-                    let right_is_u64_const: bool8 = right_def < ops.length && ops[right_def].kind == CFG_OP_CONST_INT && !ops[right_def].const_is_signed
-                        && def_op.left_id < bits_clear.length && def_op.left_id < MAX_HANDLE_VALUE_SLOTS;
+                    let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
+                    let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
+                    let right_is_u64_const: bool8 = right_definition < operations.length && operations[right_definition].kind == CFG_OP_CONST_INT
+                        && !operations[right_definition].const_is_signed && definition_operation.left_id < bits_clear.length && definition_operation.left_id < MAX_HANDLE_VALUE_SLOTS;
                     match right_is_u64_const {
                         true -> {
-                            bits_clear[def_op.left_id] = bits_clear[def_op.left_id] | ops[right_def].const_u64;
+                            bits_clear[definition_operation.left_id] = bits_clear[definition_operation.left_id] | operations[right_definition].const_u64;
                         },
                         false -> {
-                            let left_is_u64_const: bool8 = left_def < ops.length && ops[left_def].kind == CFG_OP_CONST_INT && !ops[left_def].const_is_signed
-                                && def_op.right_id < bits_clear.length && def_op.right_id < MAX_HANDLE_VALUE_SLOTS;
+                            let left_is_u64_const: bool8 = left_definition < operations.length && operations[left_definition].kind == CFG_OP_CONST_INT
+                                && !operations[left_definition].const_is_signed && definition_operation.right_id < bits_clear.length && definition_operation.right_id < MAX_HANDLE_VALUE_SLOTS;
                             match left_is_u64_const {
                                 true -> {
-                                    bits_clear[def_op.right_id] = bits_clear[def_op.right_id] | ops[left_def].const_u64;
+                                    bits_clear[definition_operation.right_id] = bits_clear[definition_operation.right_id] | operations[left_definition].const_u64;
                                 },
                                 false -> {}
                             }
@@ -1916,8 +1988,8 @@ machine record_and_zero_fact_into(
 }
 
 machine refine_condition_into(
-    ops: @[CfgHandleOp],
-    acq_meta: @[AcquireSiteInfo],
+    operations: @[CfgHandleOp],
+    acq_metadata: @[AcquireSiteInfo],
     acq_count: u64,
     handles: @mutable [HandleState],
     bits_clear: @mutable [u64],
@@ -1925,48 +1997,48 @@ machine refine_condition_into(
     truth: bool8,
     depth: u8
 )
-    requires acq_count <= acq_meta.length && acq_count <= handles.length && depth <= 9u8
+    requires acq_count <= acq_metadata.length && acq_count <= handles.length && depth <= 9u8
     terminates by 9u8 - depth
 {
     match depth > 8u8 {
         true -> {},
         false -> {
-            let def_index: u64 = find_value_def(ops, condition_id, 0u64);
-            match def_index < ops.length {
+            let definition_index: u64 = find_value_def(operations, condition_id, 0u64);
+            match definition_index < operations.length {
                 false -> {},
                 true -> {
-                    let def_op: CfgHandleOp = ops[def_index];
+                    let definition_operation: CfgHandleOp = operations[definition_index];
                     match {
-                        def_op.kind == CFG_OP_BOOL_NOT ->
-                            refine_condition_into(ops, acq_meta, acq_count, handles, bits_clear, def_op.left_id, !truth, depth + 1u8),
-                        def_op.kind == CFG_OP_BOOL_EQ -> {
-                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
-                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
-                            let left_is_bool_const: bool8 = left_def < ops.length && ops[left_def].kind == CFG_OP_CONST_BOOL;
+                        definition_operation.kind == CFG_OP_BOOL_NOT ->
+                            refine_condition_into(operations, acq_metadata, acq_count, handles, bits_clear, definition_operation.left_id, !truth, depth + 1u8),
+                        definition_operation.kind == CFG_OP_BOOL_EQ -> {
+                            let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
+                            let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
+                            let left_is_bool_const: bool8 = left_definition < operations.length && operations[left_definition].kind == CFG_OP_CONST_BOOL;
                             match left_is_bool_const {
                                 true ->
                                     refine_condition_into(
-                                        ops,
-                                        acq_meta,
+                                        operations,
+                                        acq_metadata,
                                         acq_count,
                                         handles,
                                         bits_clear,
-                                        def_op.right_id,
-                                        truth == ops[left_def].const_bool,
+                                        definition_operation.right_id,
+                                        truth == operations[left_definition].const_bool,
                                         depth + 1u8
                                     ),
                                 false -> {
-                                    let right_is_bool_const: bool8 = right_def < ops.length && ops[right_def].kind == CFG_OP_CONST_BOOL;
+                                    let right_is_bool_const: bool8 = right_definition < operations.length && operations[right_definition].kind == CFG_OP_CONST_BOOL;
                                     match right_is_bool_const {
                                         true ->
                                             refine_condition_into(
-                                                ops,
-                                                acq_meta,
+                                                operations,
+                                                acq_metadata,
                                                 acq_count,
                                                 handles,
                                                 bits_clear,
-                                                def_op.left_id,
-                                                truth == ops[right_def].const_bool,
+                                                definition_operation.left_id,
+                                                truth == operations[right_definition].const_bool,
                                                 depth + 1u8
                                             ),
                                         false -> {}
@@ -1974,29 +2046,37 @@ machine refine_condition_into(
                                 }
                             }
                         },
-                        def_op.kind == CFG_OP_INT_EQ -> {
-                            let left_zero: bool8 = is_op_zero_const(ops, def_op.left_id);
-                            let right_zero: bool8 = is_op_zero_const(ops, def_op.right_id);
-                            let left_neg1: bool8 = is_op_minus_one_const(ops, def_op.left_id);
-                            let right_neg1: bool8 = is_op_minus_one_const(ops, def_op.right_id);
-                            maybe_record_and_zero(ops, bits_clear, truth, left_zero, right_zero, def_op.left_id, def_op.right_id);
-                            refine_eq_all(acq_meta, acq_count, handles, def_op.left_id, right_zero, right_neg1, truth, 0u64);
-                            refine_eq_all(acq_meta, acq_count, handles, def_op.right_id, left_zero, left_neg1, truth, 0u64);
+                        definition_operation.kind == CFG_OP_INT_EQ -> {
+                            let left_zero: bool8 = is_op_zero_const(operations, definition_operation.left_id);
+                            let right_zero: bool8 = is_op_zero_const(operations, definition_operation.right_id);
+                            let left_neg1: bool8 = is_op_minus_one_const(operations, definition_operation.left_id);
+                            let right_neg1: bool8 = is_op_minus_one_const(operations, definition_operation.right_id);
+                            maybe_record_and_zero(
+                                operations,
+                                bits_clear,
+                                truth,
+                                left_zero,
+                                right_zero,
+                                definition_operation.left_id,
+                                definition_operation.right_id
+                            );
+                            refine_eq_all(acq_metadata, acq_count, handles, definition_operation.left_id, right_zero, right_neg1, truth, 0u64);
+                            refine_eq_all(acq_metadata, acq_count, handles, definition_operation.right_id, left_zero, left_neg1, truth, 0u64);
                         },
-                        def_op.kind == CFG_OP_INT_LT -> {
-                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
-                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
-                            maybe_refine_lt(ops, acq_meta, acq_count, handles, right_def, def_op.left_id, false, truth);
-                            maybe_refine_lt(ops, acq_meta, acq_count, handles, left_def, def_op.right_id, true, truth);
+                        definition_operation.kind == CFG_OP_INT_LT -> {
+                            let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
+                            let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
+                            maybe_refine_lt(operations, acq_metadata, acq_count, handles, right_definition, definition_operation.left_id, false, truth);
+                            maybe_refine_lt(operations, acq_metadata, acq_count, handles, left_definition, definition_operation.right_id, true, truth);
                         },
-                        def_op.kind == CFG_OP_INT_LE -> {
-                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
-                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
-                            maybe_refine_le(ops, acq_meta, acq_count, handles, left_def, def_op.right_id, true, truth);
-                            maybe_refine_le(ops, acq_meta, acq_count, handles, right_def, def_op.left_id, false, truth);
+                        definition_operation.kind == CFG_OP_INT_LE -> {
+                            let left_definition: u64 = find_value_def(operations, definition_operation.left_id, 0u64);
+                            let right_definition: u64 = find_value_def(operations, definition_operation.right_id, 0u64);
+                            maybe_refine_le(operations, acq_metadata, acq_count, handles, left_definition, definition_operation.right_id, true, truth);
+                            maybe_refine_le(operations, acq_metadata, acq_count, handles, right_definition, definition_operation.left_id, false, truth);
                         },
-                        def_op.kind <= CFG_OP_OTHER_USE -> {},
-                        def_op.kind > CFG_OP_OTHER_USE -> {}
+                        definition_operation.kind <= CFG_OP_OTHER_USE -> {},
+                        definition_operation.kind > CFG_OP_OTHER_USE -> {}
                     }
                 }
             }
@@ -2004,8 +2084,8 @@ machine refine_condition_into(
     };
 
     machine maybe_record_and_zero(
-        all_ops: @[CfgHandleOp],
-        clear_out: @mutable [u64],
+        all_operations: @[CfgHandleOp],
+        clear_output: @mutable [u64],
         truth: bool8,
         left_zero: bool8,
         right_zero: bool8,
@@ -2013,10 +2093,10 @@ machine refine_condition_into(
         right_id: u64
     ) {
         match truth && right_zero {
-            true -> record_and_zero_fact_into(all_ops, clear_out, left_id),
+            true -> record_and_zero_fact_into(all_operations, clear_output, left_id),
             false -> {
                 match truth && left_zero {
-                    true -> record_and_zero_fact_into(all_ops, clear_out, right_id),
+                    true -> record_and_zero_fact_into(all_operations, clear_output, right_id),
                     false -> {}
                 }
             }
@@ -2024,37 +2104,37 @@ machine refine_condition_into(
     }
 
     machine maybe_refine_lt(
-        all_ops: @[CfgHandleOp],
+        all_operations: @[CfgHandleOp],
         meta: @[AcquireSiteInfo],
         count: u64,
         st_handles: @mutable [HandleState],
-        const_def: u64,
+        const_definition: u64,
         candidate_id: u64,
         const_on_left: bool8,
         is_lt: bool8
     )
         requires count <= meta.length && count <= st_handles.length
     {
-        transition const_def < all_ops.length && all_ops[const_def].kind == CFG_OP_CONST_INT && all_ops[const_def].const_is_signed {
-            true -> refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, all_ops[const_def].const_i64, is_lt, 0u64),
+        transition const_definition < all_operations.length && all_operations[const_definition].kind == CFG_OP_CONST_INT && all_operations[const_definition].const_is_signed {
+            true -> refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, all_operations[const_definition].const_i64, is_lt, 0u64),
             false -> {}
         }
     }
 
     machine maybe_refine_le(
-        all_ops: @[CfgHandleOp],
+        all_operations: @[CfgHandleOp],
         meta: @[AcquireSiteInfo],
         count: u64,
         st_handles: @mutable [HandleState],
-        const_def: u64,
+        const_definition: u64,
         candidate_id: u64,
         const_on_left: bool8,
         is_le: bool8
     )
         requires count <= meta.length && count <= st_handles.length
     {
-        transition const_def < all_ops.length && all_ops[const_def].kind == CFG_OP_CONST_INT && all_ops[const_def].const_is_signed {
-            true -> refine_le_all(meta, count, st_handles, candidate_id, const_on_left, all_ops[const_def].const_i64, is_le, 0u64),
+        transition const_definition < all_operations.length && all_operations[const_definition].kind == CFG_OP_CONST_INT && all_operations[const_definition].const_is_signed {
+            true -> refine_le_all(meta, count, st_handles, candidate_id, const_on_left, all_operations[const_definition].const_i64, is_le, 0u64),
             false -> {}
         }
     }
@@ -2091,7 +2171,7 @@ machine refine_condition_into(
         st_handles: @mutable [HandleState],
         candidate_id: u64,
         const_on_left: bool8,
-        const_val: i64,
+        const_value: i64,
         is_lt: bool8,
         index: u64
     )
@@ -2103,10 +2183,10 @@ machine refine_condition_into(
             true -> {
                 let current: HandleState = st_handles[index];
                 st_handles[index] = match handle_state_contains(current, candidate_id) {
-                    true -> refine_handle_lt(current, meta[index].handle_kind, const_on_left, const_val, is_lt),
+                    true -> refine_handle_lt(current, meta[index].handle_kind, const_on_left, const_value, is_lt),
                     false -> current
                 };
-                refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, const_val, is_lt, index + 1u64)
+                refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, const_value, is_lt, index + 1u64)
             }
         };
     }
@@ -2117,7 +2197,7 @@ machine refine_condition_into(
         st_handles: @mutable [HandleState],
         candidate_id: u64,
         const_on_left: bool8,
-        const_val: i64,
+        const_value: i64,
         is_le: bool8,
         index: u64
     )
@@ -2129,10 +2209,10 @@ machine refine_condition_into(
             true -> {
                 let current: HandleState = st_handles[index];
                 st_handles[index] = match handle_state_contains(current, candidate_id) {
-                    true -> refine_handle_le(current, meta[index].handle_kind, const_on_left, const_val, is_le),
+                    true -> refine_handle_le(current, meta[index].handle_kind, const_on_left, const_value, is_le),
                     false -> current
                 };
-                refine_le_all(meta, count, st_handles, candidate_id, const_on_left, const_val, is_le, index + 1u64)
+                refine_le_all(meta, count, st_handles, candidate_id, const_on_left, const_value, is_le, index + 1u64)
             }
         };
     }
@@ -2142,30 +2222,30 @@ machine verify_cfg_file_handle_releases_error(
     status: u8,
     acq_count: u64,
     block_id: u64,
-    op_id: u64
+    operation_id: u64
 ) -> CfgVerifyResult {
     CfgVerifyResult {
         status: status,
         verified_release_count: 0u64,
         acquisition_count: acq_count,
         failed_block: block_id,
-        failed_op: op_id
+        failed_op: operation_id
     }
 }
 
 machine count_acquire_and_release_ops(
-    ops: @[CfgHandleOp],
+    operations: @[CfgHandleOp],
     target_release_boundary: u64,
-    acq_meta: @mutable [AcquireSiteInfo],
+    acq_metadata: @mutable [AcquireSiteInfo],
     acq_count: u64,
     rel_count: u64,
-    op_index: u64,
+    operation_index: u64,
     blocks: @[CfgHandleBlock],
     block_index: u64
 ) -> MechanismCollectResult
-    requires op_index <= ops.length && block_index <=
-    blocks.length && acq_count <= acq_meta.length
-    ensures result.acquisition_count <= acq_meta.length
+    requires operation_index <= operations.length && block_index <=
+    blocks.length && acq_count <= acq_metadata.length
+    ensures result.acquisition_count <= acq_metadata.length
     terminates by
     blocks.length - block_index
 {
@@ -2177,36 +2257,36 @@ machine count_acquire_and_release_ops(
             },
         true -> {
             let block: CfgHandleBlock = blocks[block_index];
-            match block.op_start <= ops.length && block.op_count <= ops.length - block.op_start {
+            match block.op_start <= operations.length && block.op_count <= operations.length - block.op_start {
                 false -> MechanismCollectResult {
                         status: MECH_COLLECT_BUFFER_TOO_SMALL,
                         acquisition_count: acq_count,
                         preserving_count: rel_count
                     },
                 true -> {
-                    let block_res: MechanismCollectResult = scan_block_ops(
-                        ops,
+                    let block_result: MechanismCollectResult = scan_block_ops(
+                        operations,
                         target_release_boundary,
-                        acq_meta,
+                        acq_metadata,
                         block_index,
                         block.op_start,
                         block.op_start + block.op_count,
                         acq_count,
                         rel_count
                     );
-                    match block_res.status == MECH_COLLECT_OK && block_res.acquisition_count <= acq_meta.length {
+                    match block_result.status == MECH_COLLECT_OK && block_result.acquisition_count <= acq_metadata.length {
                         true ->
                             count_acquire_and_release_ops(
-                                ops,
+                                operations,
                                 target_release_boundary,
-                                acq_meta,
-                                block_res.acquisition_count,
-                                block_res.preserving_count,
-                                op_index,
+                                acq_metadata,
+                                block_result.acquisition_count,
+                                block_result.preserving_count,
+                                operation_index,
                                 blocks,
                                 block_index + 1u64
                             ),
-                        false -> block_res
+                        false -> block_result
                     }
                 }
             }
@@ -2215,51 +2295,61 @@ machine count_acquire_and_release_ops(
     outcome
 
     machine scan_block_ops(
-        all_ops: @[CfgHandleOp],
+        all_operations: @[CfgHandleOp],
         target_boundary: u64,
-        meta_out: @mutable [AcquireSiteInfo],
+        metadata_output: @mutable [AcquireSiteInfo],
         owner_block: u64,
-        cur_index: u64,
+        current_index: u64,
         end_index: u64,
         acqs: u64,
         rels: u64
     ) -> MechanismCollectResult
-        requires cur_index <= end_index && end_index <= all_ops.length && acqs <= meta_out.length
-        ensures result.acquisition_count <= meta_out.length
-        terminates by end_index - cur_index
+        requires current_index <= end_index && end_index <= all_operations.length && acqs <= metadata_output.length
+        ensures result.acquisition_count <= metadata_output.length
+        terminates by end_index - current_index
     {
-        let outcome: MechanismCollectResult = match cur_index < end_index {
+        let outcome: MechanismCollectResult = match current_index < end_index {
             false -> MechanismCollectResult {
                     status: MECH_COLLECT_OK,
                     acquisition_count: acqs,
                     preserving_count: rels
                 },
             true -> {
-                let current_op: CfgHandleOp = all_ops[cur_index];
-                match current_op.kind == CFG_OP_ACQUIRE {
+                let current_operation: CfgHandleOp = all_operations[current_index];
+                match current_operation.kind == CFG_OP_ACQUIRE {
                     true -> {
-                        match acqs < meta_out.length {
+                        match acqs < metadata_output.length {
                             false -> MechanismCollectResult {
                                     status: MECH_COLLECT_BUFFER_TOO_SMALL,
                                     acquisition_count: acqs,
                                     preserving_count: rels
                                 },
                             true -> {
-                                meta_out[acqs] = AcquireSiteInfo {
+                                metadata_output[acqs] = AcquireSiteInfo {
                                     block_index: owner_block,
-                                    op_index: cur_index,
-                                    handle_kind: current_op.handle_kind
+                                    op_index: current_index,
+                                    handle_kind: current_operation.handle_kind
                                 };
-                                scan_block_ops(all_ops, target_boundary, meta_out, owner_block, cur_index + 1u64, end_index, acqs + 1u64, rels)
+                                scan_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    metadata_output,
+                                    owner_block,
+                                    current_index + 1u64,
+                                    end_index,
+                                    acqs + 1u64,
+                                    rels
+                                )
                             }
                         }
                     },
                     false -> {
-                        let next_rels: u64 = match current_op.kind == CFG_OP_RELEASE && current_op.boundary_id == target_boundary && rels < 18446744073709551615u64 {
+                        let next_rels: u64 = match current_operation.kind == CFG_OP_RELEASE && current_operation.boundary_id == target_boundary
+                                && rels < 18446744073709551615u64 {
                             true -> rels + 1u64,
                             false -> rels
                         };
-                        scan_block_ops(all_ops, target_boundary, meta_out, owner_block, cur_index + 1u64, end_index, acqs, next_rels)
+                        scan_block_ops(all_operations, target_boundary, metadata_output, owner_block, current_index + 1u64, end_index, acqs, next_rels)
                     }
                 }
             }
@@ -2269,23 +2359,23 @@ machine count_acquire_and_release_ops(
 }
 
 machine find_acquire_slot(
-    acq_meta: @[AcquireSiteInfo],
+    acq_metadata: @[AcquireSiteInfo],
     acq_count: u64,
     block_index: u64,
-    op_index: u64,
+    operation_index: u64,
     scan: u64
 ) -> u64
-    requires acq_count <= acq_meta.length && scan <= acq_count
+    requires acq_count <= acq_metadata.length && scan <= acq_count
     ensures result <= acq_count
     terminates by acq_count - scan
 {
     let outcome: u64 = match scan < acq_count {
         false -> acq_count,
         true -> {
-            let info: AcquireSiteInfo = acq_meta[scan];
-            match info.block_index == block_index && info.op_index == op_index {
+            let info: AcquireSiteInfo = acq_metadata[scan];
+            match info.block_index == block_index && info.op_index == operation_index {
                 true -> scan,
-                false -> find_acquire_slot(acq_meta, acq_count, block_index, op_index, scan + 1u64)
+                false -> find_acquire_slot(acq_metadata, acq_count, block_index, operation_index, scan + 1u64)
             }
         }
     };
@@ -2358,9 +2448,9 @@ public machine verify_cfg_file_handle_releases(
                                             },
                                         false -> {
                                             let handles_fit: bool8 = acq_count == 0u64 || (blocks.length > 0u64 && acq_count <= block_handles.length / blocks.length);
-                                            let vals_fit: bool8 = value_count == 0u64 || (blocks.length > 0u64 && value_count <= block_bits.length / blocks.length
+                                            let values_fit: bool8 = value_count == 0u64 || (blocks.length > 0u64 && value_count <= block_bits.length / blocks.length
                                                 && value_count <= block_bools.length / blocks.length);
-                                            match handles_fit && vals_fit && blocks.length <= 65536u64 && acq_count <= acq_meta.length && blocks.length <= block_visited.length
+                                            match handles_fit && values_fit && blocks.length <= 65536u64 && acq_count <= acq_meta.length && blocks.length <= block_visited.length
                                                     && ops.length <= release_seen.length && acq_count <= cur_handles.length && acq_count <= edge_handles.length
                                                     && value_count <= cur_bits.length && value_count <= edge_bits.length && value_count <= cur_bools.length
                                                     && value_count <= edge_bools.length {
@@ -2587,15 +2677,15 @@ public machine verify_cfg_file_handle_releases(
         slab: @[HandleState],
         block_index: u64,
         acq_count: u64,
-        dest: @mutable [HandleState],
+        destination: @mutable [HandleState],
         index: u64
     )
-        requires index < dest.length
+        requires index < destination.length
     {
         let base: u64 = slab_offset_checked(block_index, acq_count, slab.length);
         match base < slab.length && index < slab.length - base {
             true -> {
-                dest[index] = slab[base + index];
+                destination[index] = slab[base + index];
             },
             false -> {}
         };
@@ -2605,17 +2695,17 @@ public machine verify_cfg_file_handle_releases(
         block_handles_slab: @[HandleState],
         block_index: u64,
         acq_count: u64,
-        dest: @mutable [HandleState],
+        destination: @mutable [HandleState],
         index: u64
     )
-        requires acq_count <= dest.length && index <= acq_count
+        requires acq_count <= destination.length && index <= acq_count
         terminates by acq_count - index
     {
         match index < acq_count {
             false -> {},
             true -> {
-                copy_handle_slot(block_handles_slab, block_index, acq_count, dest, index);
-                load_block_handles(block_handles_slab, block_index, acq_count, dest, index + 1u64)
+                copy_handle_slot(block_handles_slab, block_index, acq_count, destination, index);
+                load_block_handles(block_handles_slab, block_index, acq_count, destination, index + 1u64)
             }
         };
     }
@@ -2624,15 +2714,15 @@ public machine verify_cfg_file_handle_releases(
         slab: @[u64],
         block_index: u64,
         val_count: u64,
-        dest: @mutable [u64],
+        destination: @mutable [u64],
         index: u64
     )
-        requires index < dest.length
+        requires index < destination.length
     {
         let base: u64 = slab_offset_checked(block_index, val_count, slab.length);
         match base < slab.length && index < slab.length - base {
             true -> {
-                dest[index] = slab[base + index];
+                destination[index] = slab[base + index];
             },
             false -> {}
         };
@@ -2642,17 +2732,17 @@ public machine verify_cfg_file_handle_releases(
         slab: @[u64],
         block_index: u64,
         val_count: u64,
-        dest: @mutable [u64],
+        destination: @mutable [u64],
         index: u64
     )
-        requires val_count <= dest.length && index <= val_count
+        requires val_count <= destination.length && index <= val_count
         terminates by val_count - index
     {
         match index < val_count {
             false -> {},
             true -> {
-                copy_u64_slot(slab, block_index, val_count, dest, index);
-                load_block_u64s(slab, block_index, val_count, dest, index + 1u64)
+                copy_u64_slot(slab, block_index, val_count, destination, index);
+                load_block_u64s(slab, block_index, val_count, destination, index + 1u64)
             }
         };
     }
@@ -2661,15 +2751,15 @@ public machine verify_cfg_file_handle_releases(
         slab: @[u8],
         block_index: u64,
         val_count: u64,
-        dest: @mutable [u8],
+        destination: @mutable [u8],
         index: u64
     )
-        requires index < dest.length
+        requires index < destination.length
     {
         let base: u64 = slab_offset_checked(block_index, val_count, slab.length);
         match base < slab.length && index < slab.length - base {
             true -> {
-                dest[index] = slab[base + index];
+                destination[index] = slab[base + index];
             },
             false -> {}
         };
@@ -2679,71 +2769,71 @@ public machine verify_cfg_file_handle_releases(
         slab: @[u8],
         block_index: u64,
         val_count: u64,
-        dest: @mutable [u8],
+        destination: @mutable [u8],
         index: u64
     )
-        requires val_count <= dest.length && index <= val_count
+        requires val_count <= destination.length && index <= val_count
         terminates by val_count - index
     {
         match index < val_count {
             false -> {},
             true -> {
-                copy_u8_slot(slab, block_index, val_count, dest, index);
-                load_block_u8s(slab, block_index, val_count, dest, index + 1u64)
+                copy_u8_slot(slab, block_index, val_count, destination, index);
+                load_block_u8s(slab, block_index, val_count, destination, index + 1u64)
             }
         };
     }
 
     machine copy_handles(
-        src: @[HandleState],
-        dest: @mutable [HandleState],
+        source: @[HandleState],
+        destination: @mutable [HandleState],
         count: u64,
         index: u64
     )
-        requires count <= src.length && count <= dest.length && index <= count
+        requires count <= source.length && count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dest[index] = src[index];
-                copy_handles(src, dest, count, index + 1u64)
+                destination[index] = source[index];
+                copy_handles(source, destination, count, index + 1u64)
             }
         };
     }
 
     machine copy_u64s(
-        src: @[u64],
-        dest: @mutable [u64],
+        source: @[u64],
+        destination: @mutable [u64],
         count: u64,
         index: u64
     )
-        requires count <= src.length && count <= dest.length && index <= count
+        requires count <= source.length && count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dest[index] = src[index];
-                copy_u64s(src, dest, count, index + 1u64)
+                destination[index] = source[index];
+                copy_u64s(source, destination, count, index + 1u64)
             }
         };
     }
 
     machine copy_u8s(
-        src: @[u8],
-        dest: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         count: u64,
         index: u64
     )
-        requires count <= src.length && count <= dest.length && index <= count
+        requires count <= source.length && count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dest[index] = src[index];
-                copy_u8s(src, dest, count, index + 1u64)
+                destination[index] = source[index];
+                copy_u8s(source, destination, count, index + 1u64)
             }
         };
     }
@@ -2752,38 +2842,38 @@ public machine verify_cfg_file_handle_releases(
         handles: @mutable [HandleState],
         acq_count: u64,
         bits_clear: @mutable [u64],
-        arg_id: u64,
-        param_id: u64,
+        argument_id: u64,
+        parameter_id: u64,
         index: u64
     )
         requires acq_count <= handles.length && index <= acq_count
         terminates by acq_count - index
     {
-        match arg_id == CFG_NO_VALUE || param_id == CFG_NO_VALUE || arg_id >= MAX_HANDLE_VALUE_SLOTS || param_id >= MAX_HANDLE_VALUE_SLOTS {
+        match argument_id == CFG_NO_VALUE || parameter_id == CFG_NO_VALUE || argument_id >= MAX_HANDLE_VALUE_SLOTS || parameter_id >= MAX_HANDLE_VALUE_SLOTS {
             true -> {},
             false -> {
                 match index < acq_count {
                     false -> {
-                        match arg_id < bits_clear.length && param_id < bits_clear.length {
+                        match argument_id < bits_clear.length && parameter_id < bits_clear.length {
                             true -> {
-                                bits_clear[param_id] = bits_clear[param_id] | bits_clear[arg_id];
+                                bits_clear[parameter_id] = bits_clear[parameter_id] | bits_clear[argument_id];
                             },
                             false -> {}
                         }
                     },
                     true -> {
                         let current: HandleState = handles[index];
-                        handles[index] = match handle_state_contains(current, arg_id) {
+                        handles[index] = match handle_state_contains(current, argument_id) {
                             true ->
                                 HandleState {
                                     tag: current.tag,
-                                    alias_mask: current.alias_mask | (1u64 << param_id),
+                                    alias_mask: current.alias_mask | (1u64 << parameter_id),
                                     not_zero: current.not_zero,
                                     not_minus_one: current.not_minus_one
                                 },
                             false -> current
                         };
-                        add_param_alias(handles, acq_count, bits_clear, arg_id, param_id, index + 1u64)
+                        add_param_alias(handles, acq_count, bits_clear, argument_id, parameter_id, index + 1u64)
                     }
                 }
             }
@@ -2825,15 +2915,15 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [HandleState],
             blk: u64,
             count: u64,
-            src: @[HandleState],
+            source: @[HandleState],
             index: u64
         )
-            requires index < src.length
+            requires index < source.length
         {
             let base: u64 = slab_offset_checked(blk, count, slab.length);
             match base < slab.length && index < slab.length - base {
                 true -> {
-                    slab[base + index] = src[index];
+                    slab[base + index] = source[index];
                 },
                 false -> {}
             };
@@ -2843,17 +2933,17 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [HandleState],
             blk: u64,
             count: u64,
-            src: @[HandleState],
+            source: @[HandleState],
             index: u64
         )
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             match index < count {
                 false -> {},
                 true -> {
-                    store_handle_slot(slab, blk, count, src, index);
-                    store_handles(slab, blk, count, src, index + 1u64)
+                    store_handle_slot(slab, blk, count, source, index);
+                    store_handles(slab, blk, count, source, index + 1u64)
                 }
             };
         }
@@ -2862,15 +2952,15 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u64],
             blk: u64,
             count: u64,
-            src: @[u64],
+            source: @[u64],
             index: u64
         )
-            requires index < src.length
+            requires index < source.length
         {
             let base: u64 = slab_offset_checked(blk, count, slab.length);
             match base < slab.length && index < slab.length - base {
                 true -> {
-                    slab[base + index] = src[index];
+                    slab[base + index] = source[index];
                 },
                 false -> {}
             };
@@ -2880,17 +2970,17 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u64],
             blk: u64,
             count: u64,
-            src: @[u64],
+            source: @[u64],
             index: u64
         )
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             match index < count {
                 false -> {},
                 true -> {
-                    store_u64_slot(slab, blk, count, src, index);
-                    store_u64s(slab, blk, count, src, index + 1u64)
+                    store_u64_slot(slab, blk, count, source, index);
+                    store_u64s(slab, blk, count, source, index + 1u64)
                 }
             };
         }
@@ -2899,15 +2989,15 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u8],
             blk: u64,
             count: u64,
-            src: @[u8],
+            source: @[u8],
             index: u64
         )
-            requires index < src.length
+            requires index < source.length
         {
             let base: u64 = slab_offset_checked(blk, count, slab.length);
             match base < slab.length && index < slab.length - base {
                 true -> {
-                    slab[base + index] = src[index];
+                    slab[base + index] = source[index];
                 },
                 false -> {}
             };
@@ -2917,17 +3007,17 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u8],
             blk: u64,
             count: u64,
-            src: @[u8],
+            source: @[u8],
             index: u64
         )
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             match index < count {
                 false -> {},
                 true -> {
-                    store_u8_slot(slab, blk, count, src, index);
-                    store_u8s(slab, blk, count, src, index + 1u64)
+                    store_u8_slot(slab, blk, count, source, index);
+                    store_u8s(slab, blk, count, source, index + 1u64)
                 }
             };
         }
@@ -2936,11 +3026,11 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [HandleState],
             blk: u64,
             count: u64,
-            src: @[HandleState],
+            source: @[HandleState],
             index: u64,
             changed: bool8
         ) -> bool8
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             let outcome: bool8 = match index < count {
@@ -2951,7 +3041,7 @@ public machine verify_cfg_file_handle_releases(
                         false -> changed,
                         true -> {
                             let existing: HandleState = slab[base + index];
-                            let joined: HandleState = handle_state_join(existing, src[index]);
+                            let joined: HandleState = handle_state_join(existing, source[index]);
                             match !handle_state_eq(existing, joined) {
                                 true -> {
                                     slab[base + index] = joined;
@@ -2961,7 +3051,7 @@ public machine verify_cfg_file_handle_releases(
                             }
                         }
                     };
-                    join_handles(slab, blk, count, src, index + 1u64, next_changed)
+                    join_handles(slab, blk, count, source, index + 1u64, next_changed)
                 }
             };
             outcome
@@ -2971,11 +3061,11 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u64],
             blk: u64,
             count: u64,
-            src: @[u64],
+            source: @[u64],
             index: u64,
             changed: bool8
         ) -> bool8
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             let outcome: bool8 = match index < count {
@@ -2986,7 +3076,7 @@ public machine verify_cfg_file_handle_releases(
                         false -> changed,
                         true -> {
                             let existing: u64 = slab[base + index];
-                            let joined: u64 = existing & src[index];
+                            let joined: u64 = existing & source[index];
                             match joined != existing {
                                 true -> {
                                     slab[base + index] = joined;
@@ -2996,7 +3086,7 @@ public machine verify_cfg_file_handle_releases(
                             }
                         }
                     };
-                    join_bits(slab, blk, count, src, index + 1u64, next_changed)
+                    join_bits(slab, blk, count, source, index + 1u64, next_changed)
                 }
             };
             outcome
@@ -3006,11 +3096,11 @@ public machine verify_cfg_file_handle_releases(
             slab: @mutable [u8],
             blk: u64,
             count: u64,
-            src: @[u8],
+            source: @[u8],
             index: u64,
             changed: bool8
         ) -> bool8
-            requires count <= src.length && index <= count
+            requires count <= source.length && index <= count
             terminates by count - index
         {
             let outcome: bool8 = match index < count {
@@ -3021,7 +3111,7 @@ public machine verify_cfg_file_handle_releases(
                         false -> changed,
                         true -> {
                             let existing: u8 = slab[base + index];
-                            let joined: u8 = match existing == src[index] {
+                            let joined: u8 = match existing == source[index] {
                                 true -> existing,
                                 false -> BOOL_FACT_UNKNOWN
                             };
@@ -3034,7 +3124,7 @@ public machine verify_cfg_file_handle_releases(
                             }
                         }
                     };
-                    join_bools(slab, blk, count, src, index + 1u64, next_changed)
+                    join_bools(slab, blk, count, source, index + 1u64, next_changed)
                 }
             };
             outcome
@@ -3057,7 +3147,7 @@ public machine verify_cfg_file_handle_releases(
     machine push_edge(
         all_blocks: @[CfgHandleBlock],
         target_block: u64,
-        arg_id: u64,
+        argument_id: u64,
         acq_count: u64,
         val_count: u64,
         visited: @mutable [bool8],
@@ -3076,8 +3166,8 @@ public machine verify_cfg_file_handle_releases(
         let outcome: u64 = match target_block < all_blocks.length && target_block < visited.length {
             false -> tail,
             true -> {
-                let param_id: u64 = all_blocks[target_block].param_id;
-                add_param_alias(in_handles, acq_count, in_bits, arg_id, param_id, 0u64);
+                let parameter_id: u64 = all_blocks[target_block].param_id;
+                add_param_alias(in_handles, acq_count, in_bits, argument_id, parameter_id, 0u64);
                 let changed: bool8 = merge_into_block(
                     target_block,
                     acq_count,
@@ -3334,25 +3424,25 @@ public machine verify_cfg_file_handle_releases(
     }
 
     machine step_block_ops(
-        all_ops: @[CfgHandleOp],
+        all_operations: @[CfgHandleOp],
         target_boundary: u64,
         meta: @[AcquireSiteInfo],
         acq_count: u64,
         block_index: u64,
-        op_index: u64,
+        operation_index: u64,
         end_index: u64,
         handles: @mutable [HandleState],
         bits: @[u64],
         rel_seen: @mutable [bool8]
     ) -> CfgVerifyResult
-        requires op_index <= end_index
-            && end_index <= all_ops.length
+        requires operation_index <= end_index
+            && end_index <= all_operations.length
             && acq_count <= meta.length
             && acq_count <= handles.length
-            && all_ops.length <= rel_seen.length
-        terminates by end_index - op_index
+            && all_operations.length <= rel_seen.length
+        terminates by end_index - operation_index
     {
-        let outcome: CfgVerifyResult = match op_index < end_index {
+        let outcome: CfgVerifyResult = match operation_index < end_index {
             false -> CfgVerifyResult {
                     status: HVER_OK,
                     verified_release_count: 0u64,
@@ -3361,56 +3451,107 @@ public machine verify_cfg_file_handle_releases(
                     failed_op: 0u64
                 },
             true -> {
-                let current_op: CfgHandleOp = all_ops[op_index];
+                let current_operation: CfgHandleOp = all_operations[operation_index];
                 match {
-                    current_op.kind == CFG_OP_NOOP ->
-                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                    current_op.kind == CFG_OP_CONST_INT ->
-                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                    current_op.kind == CFG_OP_CONST_BOOL ->
-                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                    current_op.kind == CFG_OP_RELEASE -> {
-                        match current_op.boundary_id == target_boundary {
+                    current_operation.kind == CFG_OP_NOOP ->
+                        step_block_ops(
+                            all_operations,
+                            target_boundary,
+                            meta,
+                            acq_count,
+                            block_index,
+                            operation_index + 1u64,
+                            end_index,
+                            handles,
+                            bits,
+                            rel_seen
+                        ),
+                    current_operation.kind == CFG_OP_CONST_INT ->
+                        step_block_ops(
+                            all_operations,
+                            target_boundary,
+                            meta,
+                            acq_count,
+                            block_index,
+                            operation_index + 1u64,
+                            end_index,
+                            handles,
+                            bits,
+                            rel_seen
+                        ),
+                    current_operation.kind == CFG_OP_CONST_BOOL ->
+                        step_block_ops(
+                            all_operations,
+                            target_boundary,
+                            meta,
+                            acq_count,
+                            block_index,
+                            operation_index + 1u64,
+                            end_index,
+                            handles,
+                            bits,
+                            rel_seen
+                        ),
+                    current_operation.kind == CFG_OP_RELEASE -> {
+                        match current_operation.boundary_id == target_boundary {
                             false -> {
-                                let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                                let status: u8 = check_op_other_use(
+                                    handles,
+                                    acq_count,
+                                    current_operation.left_id,
+                                    current_operation.right_id,
+                                    current_operation.extra_arg_id,
+                                    0u64
+                                );
                                 match status == HVER_OK {
                                     true ->
                                         step_block_ops(
-                                            all_ops,
+                                            all_operations,
                                             target_boundary,
                                             meta,
                                             acq_count,
                                             block_index,
-                                            op_index + 1u64,
+                                            operation_index + 1u64,
                                             end_index,
                                             handles,
                                             bits,
                                             rel_seen
                                         ),
-                                    false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                                    false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                                 }
                             },
                             true -> {
-                                match current_op.structural_arg_count != 0u64 || current_op.scalar_arg_count != 1u64 {
-                                    true -> verify_cfg_file_handle_releases_error(HVER_ERR_UNEXPECTED_RELEASE_ARGS, acq_count, block_index, current_op.op_id),
+                                match current_operation.structural_arg_count != 0u64 || current_operation.scalar_arg_count != 1u64 {
+                                    true ->
+                                        verify_cfg_file_handle_releases_error(HVER_ERR_UNEXPECTED_RELEASE_ARGS, acq_count, block_index, current_operation.op_id),
                                     false -> {
-                                        let slot: u64 = find_unique_matching_handle(@handles[..], acq_count, current_op.left_id, 0u64, 0u64, 0u64);
+                                        let slot: u64 = find_unique_matching_handle(@handles[..], acq_count, current_operation.left_id, 0u64, 0u64, 0u64);
                                         match {
                                             slot > acq_count ->
-                                                verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_AMBIGUOUS, acq_count, block_index, current_op.op_id),
+                                                verify_cfg_file_handle_releases_error(
+                                                    HVER_ERR_RELEASE_AMBIGUOUS,
+                                                    acq_count,
+                                                    block_index,
+                                                    current_operation.op_id
+                                                ),
                                             slot == acq_count ->
-                                                verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_NOT_LIVE, acq_count, block_index, current_op.op_id),
+                                                verify_cfg_file_handle_releases_error(
+                                                    HVER_ERR_RELEASE_NOT_LIVE,
+                                                    acq_count,
+                                                    block_index,
+                                                    current_operation.op_id
+                                                ),
                                             handles[slot].tag == HANDLE_LIVE -> {
                                                 let aliases: u64 = handles[slot].alias_mask;
                                                 handles[slot] = handle_with_tag(HANDLE_RELEASED, aliases);
-                                                rel_seen[op_index] = true;
+                                                rel_seen[operation_index] = true;
                                                 step_block_ops(
-                                                    all_ops,
+                                                    all_operations,
                                                     target_boundary,
                                                     meta,
                                                     acq_count,
                                                     block_index,
-                                                    op_index + 1u64,
+                                                    operation_index + 1u64,
                                                     end_index,
                                                     handles,
                                                     bits,
@@ -3418,43 +3559,61 @@ public machine verify_cfg_file_handle_releases(
                                                 )
                                             },
                                             is_handle_released_or_done(handles[slot].tag) ->
-                                                verify_cfg_file_handle_releases_error(HVER_ERR_USE_AFTER_RELEASE, acq_count, block_index, current_op.op_id),
-                                            _ -> verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_NOT_LIVE, acq_count, block_index, current_op.op_id)
+                                                verify_cfg_file_handle_releases_error(
+                                                    HVER_ERR_USE_AFTER_RELEASE,
+                                                    acq_count,
+                                                    block_index,
+                                                    current_operation.op_id
+                                                ),
+                                            _ ->
+                                                verify_cfg_file_handle_releases_error(
+                                                    HVER_ERR_RELEASE_NOT_LIVE,
+                                                    acq_count,
+                                                    block_index,
+                                                    current_operation.op_id
+                                                )
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                    current_op.kind == CFG_OP_ACQUIRE -> {
-                        match current_op.result_id >= MAX_HANDLE_VALUE_SLOTS {
-                            true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, acq_count, block_index, current_op.op_id),
+                    current_operation.kind == CFG_OP_ACQUIRE -> {
+                        match current_operation.result_id >= MAX_HANDLE_VALUE_SLOTS {
+                            true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, acq_count, block_index, current_operation.op_id),
                             false -> {
-                                match current_op.has_flags_value && !proves_bit_clear_in_ops(
-                                        all_ops,
+                                match current_operation.has_flags_value && !proves_bit_clear_in_ops(
+                                        all_operations,
                                         bits,
-                                        current_op.flags_value_id,
+                                        current_operation.flags_value_id,
                                         FILE_FLAG_DELETE_ON_CLOSE,
                                         0u8
                                     ) {
-                                    true -> verify_cfg_file_handle_releases_error(HVER_ERR_DELETE_ON_CLOSE_UNPROVED, acq_count, block_index, current_op.op_id),
+                                    true ->
+                                        verify_cfg_file_handle_releases_error(
+                                            HVER_ERR_DELETE_ON_CLOSE_UNPROVED,
+                                            acq_count,
+                                            block_index,
+                                            current_operation.op_id
+                                        ),
                                     false -> {
-                                        let slot: u64 = find_acquire_slot(meta, acq_count, block_index, op_index, 0u64);
+                                        let slot: u64 = find_acquire_slot(meta, acq_count, block_index, operation_index, 0u64);
                                         match slot < acq_count {
-                                            false -> verify_cfg_file_handle_releases_error(HVER_ERR_HANDLE_INVALID, acq_count, block_index, current_op.op_id),
+                                            false ->
+                                                verify_cfg_file_handle_releases_error(HVER_ERR_HANDLE_INVALID, acq_count, block_index, current_operation.op_id),
                                             true -> {
                                                 let existing: HandleState = handles[slot];
                                                 handles[slot] = match existing.tag == HANDLE_LIVE || existing.tag == HANDLE_PENDING {
                                                     true -> handle_invalid(),
-                                                    false -> handle_pending(1u64 << current_op.result_id, false, false)
+                                                    false -> handle_pending(1u64 << current_operation.result_id, false, false)
                                                 };
                                                 step_block_ops(
-                                                    all_ops,
+                                                    all_operations,
                                                     target_boundary,
                                                     meta,
                                                     acq_count,
                                                     block_index,
-                                                    op_index + 1u64,
+                                                    operation_index + 1u64,
                                                     end_index,
                                                     handles,
                                                     bits,
@@ -3467,85 +3626,240 @@ public machine verify_cfg_file_handle_releases(
                             }
                         }
                     },
-                    current_op.kind == CFG_OP_VIEW -> {
+                    current_operation.kind == CFG_OP_VIEW -> {
                         let status: u8 = check_op_view(
                             handles,
                             acq_count,
-                            current_op.left_id,
-                            current_op.left_bits,
-                            current_op.result_id,
-                            current_op.result_bits,
+                            current_operation.left_id,
+                            current_operation.left_bits,
+                            current_operation.result_id,
+                            current_operation.result_bits,
                             0u64
                         );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_INT_EQ -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                    current_operation.kind == CFG_OP_INT_EQ -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_INT_LT -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                    current_operation.kind == CFG_OP_INT_LT -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_INT_LE -> {
-                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                    current_operation.kind == CFG_OP_INT_LE -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_operation.left_id, current_operation.right_id, 0u64);
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_PRESERVE -> {
-                        let status: u8 = check_op_preserve(handles, acq_count, current_op.left_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_PRESERVE -> {
+                        let status: u8 = check_op_preserve(handles, acq_count, current_operation.left_id, current_operation.extra_arg_id, 0u64);
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_BIT_AND -> {
-                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_BIT_AND -> {
+                        let status: u8 = check_op_other_use(
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_BIT_OR -> {
-                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_BIT_OR -> {
+                        let status: u8 = check_op_other_use(
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_BOOL_NOT -> {
-                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_BOOL_NOT -> {
+                        let status: u8 = check_op_other_use(
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_BOOL_EQ -> {
-                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_BOOL_EQ -> {
+                        let status: u8 = check_op_other_use(
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    current_op.kind == CFG_OP_OTHER_USE -> {
-                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                    current_operation.kind == CFG_OP_OTHER_USE -> {
+                        let status: u8 = check_op_other_use(
+                            handles,
+                            acq_count,
+                            current_operation.left_id,
+                            current_operation.right_id,
+                            current_operation.extra_arg_id,
+                            0u64
+                        );
                         match status == HVER_OK {
-                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
-                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                            true ->
+                                step_block_ops(
+                                    all_operations,
+                                    target_boundary,
+                                    meta,
+                                    acq_count,
+                                    block_index,
+                                    operation_index + 1u64,
+                                    end_index,
+                                    handles,
+                                    bits,
+                                    rel_seen
+                                ),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_operation.op_id)
                         }
                     },
-                    _ -> verify_cfg_file_handle_releases_error(HVER_ERR_UNKNOWN_OP, acq_count, block_index, current_op.op_id)
+                    _ -> verify_cfg_file_handle_releases_error(HVER_ERR_UNKNOWN_OP, acq_count, block_index, current_operation.op_id)
                 }
             }
         };
@@ -3554,7 +3868,7 @@ public machine verify_cfg_file_handle_releases(
 
     machine run_worklist(
         all_blocks: @[CfgHandleBlock],
-        all_ops: @[CfgHandleOp],
+        all_operations: @[CfgHandleOp],
         val_count: u64,
         target_boundary: u64,
         meta: @[AcquireSiteInfo],
@@ -3587,7 +3901,7 @@ public machine verify_cfg_file_handle_releases(
             && val_count <= eb.length
             && val_count <= cf.length
             && val_count <= ef.length
-            && all_ops.length <= rel_seen.length
+            && all_operations.length <= rel_seen.length
         terminates by max_steps - steps
     {
         let outcome: CfgVerifyResult = match head < tail {
@@ -3610,33 +3924,33 @@ public machine verify_cfg_file_handle_releases(
                                     false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_TARGET, acq_count, block_index, 0u64),
                                     true -> {
                                         let block: CfgHandleBlock = all_blocks[block_index];
-                                        let op_start: u64 = block.op_start;
-                                        let op_count: u64 = block.op_count;
-                                        match op_start <= all_ops.length {
+                                        let operation_start: u64 = block.op_start;
+                                        let operation_count: u64 = block.op_count;
+                                        match operation_start <= all_operations.length {
                                             false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_BLOCK_RANGE, acq_count, block_index, 0u64),
                                             true -> {
-                                                let remaining_ops: u64 = all_ops.length - op_start;
-                                                match op_count <= remaining_ops {
+                                                let remaining_operations: u64 = all_operations.length - operation_start;
+                                                match operation_count <= remaining_operations {
                                                     false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_BLOCK_RANGE, acq_count, block_index, 0u64),
                                                     true -> {
-                                                        let op_end: u64 = op_start + op_count;
+                                                        let operation_end: u64 = operation_start + operation_count;
                                                         load_block_handles(@handles_slab[..], block_index, acq_count, ch, 0u64);
                                                         load_block_u64s(@bits_slab[..], block_index, val_count, cb, 0u64);
                                                         load_block_u8s(@bools_slab[..], block_index, val_count, cf, 0u64);
-                                                        let op_res: CfgVerifyResult = step_block_ops(
-                                                            all_ops,
+                                                        let operation_result: CfgVerifyResult = step_block_ops(
+                                                            all_operations,
                                                             target_boundary,
                                                             meta,
                                                             acq_count,
                                                             block_index,
-                                                            op_start,
-                                                            op_end,
+                                                            operation_start,
+                                                            operation_end,
                                                             ch,
                                                             @cb[..],
                                                             rel_seen
                                                         );
-                                                        match op_res.status != HVER_OK {
-                                                            true -> op_res,
+                                                        match operation_result.status != HVER_OK {
+                                                            true -> operation_result,
                                                             false -> {
                                                                 match {
                                                                     block.term_kind == CFG_TERM_RETURN -> {
@@ -3651,7 +3965,7 @@ public machine verify_cfg_file_handle_releases(
                                                                             true ->
                                                                                 run_worklist(
                                                                                     all_blocks,
-                                                                                    all_ops,
+                                                                                    all_operations,
                                                                                     val_count,
                                                                                     target_boundary,
                                                                                     meta,
@@ -3683,7 +3997,7 @@ public machine verify_cfg_file_handle_releases(
                                                                             true ->
                                                                                 run_worklist(
                                                                                     all_blocks,
-                                                                                    all_ops,
+                                                                                    all_operations,
                                                                                     val_count,
                                                                                     target_boundary,
                                                                                     meta,
@@ -3712,7 +4026,7 @@ public machine verify_cfg_file_handle_releases(
                                                                     block.term_kind == CFG_TERM_CRASH ->
                                                                         run_worklist(
                                                                             all_blocks,
-                                                                            all_ops,
+                                                                            all_operations,
                                                                             val_count,
                                                                             target_boundary,
                                                                             meta,
@@ -3746,7 +4060,7 @@ public machine verify_cfg_file_handle_releases(
                                                                             true ->
                                                                                 run_worklist(
                                                                                     all_blocks,
-                                                                                    all_ops,
+                                                                                    all_operations,
                                                                                     val_count,
                                                                                     target_boundary,
                                                                                     meta,
@@ -3794,7 +4108,7 @@ public machine verify_cfg_file_handle_releases(
                                                                         );
                                                                         run_worklist(
                                                                             all_blocks,
-                                                                            all_ops,
+                                                                            all_operations,
                                                                             val_count,
                                                                             target_boundary,
                                                                             meta,
@@ -3823,7 +4137,7 @@ public machine verify_cfg_file_handle_releases(
                                                                         copy_u8s(@cf[..], ef, val_count, 0u64);
                                                                         set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_TRUE);
                                                                         refine_condition_into(
-                                                                            all_ops,
+                                                                            all_operations,
                                                                             meta,
                                                                             acq_count,
                                                                             eh,
@@ -3853,7 +4167,7 @@ public machine verify_cfg_file_handle_releases(
                                                                         copy_u8s(@cf[..], ef, val_count, 0u64);
                                                                         set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_FALSE);
                                                                         refine_condition_into(
-                                                                            all_ops,
+                                                                            all_operations,
                                                                             meta,
                                                                             acq_count,
                                                                             eh,
@@ -3880,7 +4194,7 @@ public machine verify_cfg_file_handle_releases(
                                                                         );
                                                                         run_worklist(
                                                                             all_blocks,
-                                                                            all_ops,
+                                                                            all_operations,
                                                                             val_count,
                                                                             target_boundary,
                                                                             meta,
@@ -3954,7 +4268,7 @@ public machine verify_cfg_file_handle_releases(
                                                                             true ->
                                                                                 run_worklist(
                                                                                     all_blocks,
-                                                                                    all_ops,
+                                                                                    all_operations,
                                                                                     val_count,
                                                                                     target_boundary,
                                                                                     meta,

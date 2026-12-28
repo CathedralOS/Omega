@@ -50,7 +50,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
     let shared_slot = LocalStorageSlotId::Spill {
         register: VirtualRegisterId(99),
     };
-    let semantic_arg = ValueId::new(7).unwrap();
+    let semantic_argument = ValueId::new(7).unwrap();
     let victim = VirtualRegisterId(3);
     let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
         SelectedInstruction {
@@ -120,21 +120,21 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
                     2,
                     VirtualRegisterOrigin::InstructionResult {
                         instruction: SelectedInstructionId(2),
-                        source_value: semantic_arg,
+                        source_value: semantic_argument,
                     },
                 ),
                 mk_vreg(
                     1,
                     VirtualRegisterOrigin::InstructionResult {
                         instruction: SelectedInstructionId(1),
-                        source_value: semantic_arg,
+                        source_value: semantic_argument,
                     },
                 ),
                 mk_vreg(
                     0,
                     VirtualRegisterOrigin::InstructionResult {
                         instruction: SelectedInstructionId(0),
-                        source_value: semantic_arg,
+                        source_value: semantic_argument,
                     },
                 ),
                 mk_vreg(
@@ -188,7 +188,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
                         3,
                         vec![SelectedValueBinding {
                             semantic: ValueBinding {
-                                argument: semantic_arg,
+                                argument: semantic_argument,
                                 parameter: ValueId::new(8).unwrap(),
                                 scalar_type: i64_ty,
                             },
@@ -218,7 +218,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
                         4,
                         vec![SelectedValueBinding {
                             semantic: ValueBinding {
-                                argument: semantic_arg,
+                                argument: semantic_argument,
                                 parameter: ValueId::new(8).unwrap(),
                                 scalar_type: i64_ty,
                             },
@@ -255,7 +255,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         function: &function,
         dominance: &dominance,
         target_block_index: 1,
-        semantic_argument: semantic_arg,
+        semantic_argument,
         scalar_type: i64_ty,
         class: gpr,
         excluded_regs: &[VirtualRegisterId(1)],
@@ -269,7 +269,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         function: &function,
         dominance: &dominance,
         target_block_index: 1,
-        semantic_argument: semantic_arg,
+        semantic_argument,
         scalar_type: i64_ty,
         class: gpr,
         excluded_regs: &[VirtualRegisterId(1)],
@@ -425,7 +425,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
 
     let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
     let gpr = register_model::RegisterClassId(0);
-    let semantic_arg = ValueId::new(99).unwrap();
+    let semantic_argument = ValueId::new(99).unwrap();
     let mk_inst = |id: u32, kind: SelectedInstructionKind| SelectedInstruction {
         id: SelectedInstructionId(id),
         kind,
@@ -448,12 +448,12 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
     };
 
     // Block 0 is unreachable; block 1 is `entry_block` -> block 2 (target).
-    let entry_param = VirtualRegister {
+    let entry_parameter = VirtualRegister {
         id: VirtualRegisterId(0),
         scalar_type: i64_ty,
         class: gpr,
         origin: VirtualRegisterOrigin::EntryParameter {
-            source_value: semantic_arg,
+            source_value: semantic_argument,
             parameter_index: 0,
         },
         definition_site: None,
@@ -465,7 +465,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
         class: gpr,
         origin: VirtualRegisterOrigin::InstructionResult {
             instruction: SelectedInstructionId(20),
-            source_value: semantic_arg,
+            source_value: semantic_argument,
         },
         definition_site: None,
         entry_fixed_view: None,
@@ -483,7 +483,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
             normalized_foreign_calls: Vec::new(),
             memory_accesses: Vec::new(),
             boundary_settlements: Vec::new(),
-            virtual_registers: vec![entry_param, same_block_term_result],
+            virtual_registers: vec![entry_parameter, same_block_term_result],
         }),
         entry_block: SelectedBlockId(1),
         blocks: selected_instructions::SelectedBlocks::from(vec![
@@ -524,7 +524,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
         function: &function,
         dominance: &dominance,
         target_block_index: 2,
-        semantic_argument: semantic_arg,
+        semantic_argument,
         scalar_type: i64_ty,
         class: gpr,
         excluded_regs: &[VirtualRegisterId(1)],
@@ -538,7 +538,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
         function: &function,
         dominance: &dominance,
         target_block_index: 2,
-        semantic_argument: semantic_arg,
+        semantic_argument,
         scalar_type: i64_ty,
         class: gpr,
         excluded_regs: &[VirtualRegisterId(0)],

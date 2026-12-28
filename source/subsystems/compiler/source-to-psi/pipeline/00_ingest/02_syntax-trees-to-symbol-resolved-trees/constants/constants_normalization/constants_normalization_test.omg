@@ -4,7 +4,7 @@ use initializers/initializer_destination_and_literals.omg;
 use initializers/initializer_leaves_and_normalized_arguments.omg;
 use custody/scalar_fold_shared_custody.omg;
 use initializers/closed_application_arguments.omg;
-use constants_normalization.omg as cne;
+use constants_normalization.omg;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
@@ -15,7 +15,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,7 +43,8 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -53,7 +56,8 @@ machine assert_equal_u64(
 // 1. Iterative literal initializer validation admits scalars, payloadless cases, and nested aggregates.
 public machine test_iterative_literal_initializer_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|initializer_destination_and_literals|::LiteralInitializerNode; 4];
     nodes[0u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
         node_kind: |initializer_destination_and_literals|::LITERAL_NODE_STRUCT,
@@ -107,7 +111,8 @@ public machine test_iterative_literal_initializer_validation()
 // 2. Destination propagation checks nominal identity and collects landed numeric leaves through fields.
 public machine test_destination_propagation_and_name_path_eligibility()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Type 0: Constrained -> Type 1: Nominal(42) with field 7 -> Type 2: BuiltinNumeric
     mutable type_nodes: [|initializer_destination_and_literals|::DestinationTypeNode; 3];
     type_nodes[0u64] = |initializer_destination_and_literals|::DestinationTypeNode {
@@ -223,7 +228,8 @@ public machine test_destination_propagation_and_name_path_eligibility()
 // 3. Sorted struct literal field roster validation preserves duplicate-before-unknown precedence.
 public machine test_struct_literal_field_roster_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable declared_hashes: [u64; 3];
     declared_hashes[0u64] = 10u64;
     declared_hashes[1u64] = 20u64;
@@ -267,7 +273,8 @@ public machine test_struct_literal_field_roster_validation()
 // 4. Scalar leaf classification and normalized constant argument custody verification.
 public machine test_scalar_leaf_and_normalized_argument_custody()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(
         |initializer_leaves_and_normalized_arguments|::scalar_leaf_requires_evaluation(
             |initializer_leaves_and_normalized_arguments|::LEAF_ATOM_INTEGER,
@@ -314,7 +321,8 @@ public machine test_scalar_leaf_and_normalized_argument_custody()
 // 5. Generic binding stack resolution and constraint/alias unwrapping detect cycles cleanly.
 public machine test_payload_binding_resolution_and_unwrapping()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Node 0: Constrained -> 1 (AliasUse -> 2 (Named param 10))
     // Node 3: Named param 20 -> concrete Named 99 (Node 4)
     mutable nodes: [|custody_reconciliation_and_payload|::PayloadTypeRefNode; 5];
@@ -375,30 +383,31 @@ public machine test_payload_binding_resolution_and_unwrapping()
 // 6. Declaration integer alias chains validate carrier identity and detect cycles.
 public machine test_declaration_integer_chain_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
-    mutable decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 4];
-    decls[0u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+    crashes? Trap
+{
+    mutable declarations: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 4];
+    declarations[0u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
         symbol: 1u32,
         carrier_atom: 7u8,
         init_kind: |custody_reconciliation_and_payload|::CONST_INIT_NAME,
         init_int_value: 0u64,
         init_target_symbol: 2u32
     };
-    decls[1u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+    declarations[1u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
         symbol: 2u32,
         carrier_atom: 7u8,
         init_kind: |custody_reconciliation_and_payload|::CONST_INIT_INTEGER,
         init_int_value: 4096u64,
         init_target_symbol: 0u32
     };
-    decls[2u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+    declarations[2u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
         symbol: 3u32,
         carrier_atom: 8u8,
         init_kind: |custody_reconciliation_and_payload|::CONST_INIT_INTEGER,
         init_int_value: 16u64,
         init_target_symbol: 0u32
     };
-    decls[3u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+    declarations[3u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
         symbol: 4u32,
         carrier_atom: 7u8,
         init_kind: |custody_reconciliation_and_payload|::CONST_INIT_NAME,
@@ -407,17 +416,17 @@ public machine test_declaration_integer_chain_validation()
     };
     mutable visited: [u8; 4];
 
-    let ok: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
-        @decls[..],
+    let declaration_integer_result: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
+        @declarations[..],
         1u32,
         7u8,
         @mutable visited[..]
     );
-    assert_equal_u32(ok.status as u32, |custody_reconciliation_and_payload|::DECL_INT_OK as u32);
-    assert_equal_u64(ok.value, 4096u64);
+    assert_equal_u32(declaration_integer_result.status as u32, |custody_reconciliation_and_payload|::DECL_INT_OK as u32);
+    assert_equal_u64(declaration_integer_result.value, 4096u64);
 
     let mismatch: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
-        @decls[..],
+        @declarations[..],
         3u32,
         7u8,
         @mutable visited[..]
@@ -425,7 +434,7 @@ public machine test_declaration_integer_chain_validation()
     assert_equal_u32(mismatch.status as u32, |custody_reconciliation_and_payload|::DECL_INT_CARRIER_MISMATCH as u32);
 
     let cycle: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
-        @decls[..],
+        @declarations[..],
         4u32,
         7u8,
         @mutable visited[..]
@@ -433,13 +442,13 @@ public machine test_declaration_integer_chain_validation()
     assert_equal_u32(cycle.status as u32, |custody_reconciliation_and_payload|::DECL_INT_CYCLE as u32);
 
     // Unsorted declarations with an oversized visited buffer keep exact fallback behavior and only clear active prefix.
-    mutable unsorted_decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 2];
-    unsorted_decls[0u64] = decls[1u64];
-    unsorted_decls[1u64] = decls[0u64];
+    mutable unsorted_declarations: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 2];
+    unsorted_declarations[0u64] = declarations[1u64];
+    unsorted_declarations[1u64] = declarations[0u64];
     mutable oversized_visited: [u8; 6];
     oversized_visited[4u64] = 9u8;
     let unsorted_ok: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
-        @unsorted_decls[..],
+        @unsorted_declarations[..],
         1u32,
         7u8,
         @mutable oversized_visited[..]
@@ -452,7 +461,8 @@ public machine test_declaration_integer_chain_validation()
 // 7. Custody set equality, duplicate checks, capped missing prefixes, and initializer lane replacement.
 public machine test_custody_reconciliation_and_lane_replacement()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expected: [u64; 3];
     expected[0u64] = 100u64;
     expected[1u64] = 200u64;
@@ -572,8 +582,9 @@ public machine test_custody_reconciliation_and_lane_replacement()
 // 8. Constant call target classification distinguishes trait requirements, logical bindings, machine states, and deferred math defs.
 public machine test_constant_call_target_classification()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
-    let trait_req: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
+    crashes? Trap
+{
+    let trait_requirement: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
         symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
         parent_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
         parent_valid: true,
@@ -581,8 +592,8 @@ public machine test_constant_call_target_classification()
         deferred_mode: false,
         follow_dependencies: true
     });
-    assert_equal_u32(trait_req.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_LOGICAL_ONLY as u32);
-    assert_equal_bool(trait_req.pending_target_observation, true);
+    assert_equal_u32(trait_requirement.action as u32, |dependency_traversal_and_classification|::CALL_ACTION_LOGICAL_ONLY as u32);
+    assert_equal_bool(trait_requirement.pending_target_observation, true);
 
     let machine_state: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
         symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
@@ -620,7 +631,8 @@ public machine test_constant_call_target_classification()
 // 9. Builtin call query gating and single-pass unique overload family reconciliation.
 public machine test_constant_call_queries_and_overload_selection()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(
         |dependency_traversal_and_classification|::classify_constant_call_query(
             |dependency_traversal_and_classification|::BUILTIN_CODE_LAYOUT,
@@ -649,24 +661,24 @@ public machine test_constant_call_queries_and_overload_selection()
     candidates[1u64] = 22u32;
     candidates[2u64] = 33u32;
 
-    mutable candidate_decls: [u64; 3];
-    candidate_decls[0u64] = 1001u64;
-    candidate_decls[1u64] = 1002u64;
-    candidate_decls[2u64] = 1003u64;
+    mutable candidate_declarations: [u64; 3];
+    candidate_declarations[0u64] = 1001u64;
+    candidate_declarations[1u64] = 1002u64;
+    candidate_declarations[2u64] = 1003u64;
 
     mutable selected_spans: [u64; 2];
     selected_spans[0u64] = 500u64;
     selected_spans[1u64] = 600u64;
 
-    mutable selected_decls: [u64; 2];
-    selected_decls[0u64] = 1002u64;
-    selected_decls[1u64] = 9999u64;
+    mutable selected_declarations: [u64; 2];
+    selected_declarations[0u64] = 1002u64;
+    selected_declarations[1u64] = 9999u64;
 
     let chosen: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
         @candidates[..],
-        @candidate_decls[..],
+        @candidate_declarations[..],
         @selected_spans[..],
-        @selected_decls[..],
+        @selected_declarations[..],
         500u64
     );
     assert_equal_u32(chosen.status as u32, |dependency_traversal_and_classification|::OVERLOAD_SELECTED as u32);
@@ -674,9 +686,9 @@ public machine test_constant_call_queries_and_overload_selection()
 
     let outside: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
         @candidates[..],
-        @candidate_decls[..],
+        @candidate_declarations[..],
         @selected_spans[..],
-        @selected_decls[..],
+        @selected_declarations[..],
         600u64
     );
     assert_equal_u32(outside.status as u32, |dependency_traversal_and_classification|::OVERLOAD_OUTSIDE_FAMILY as u32);
@@ -685,9 +697,9 @@ public machine test_constant_call_queries_and_overload_selection()
     selected_spans[1u64] = 500u64;
     let ambiguous: |dependency_traversal_and_classification|::OverloadSelectionResult = |dependency_traversal_and_classification|::select_unique_constant_overload(
         @candidates[..],
-        @candidate_decls[..],
+        @candidate_declarations[..],
         @selected_spans[..],
-        @selected_decls[..],
+        @selected_declarations[..],
         500u64
     );
     assert_equal_u32(ambiguous.status as u32, |dependency_traversal_and_classification|::OVERLOAD_AMBIGUOUS_CHOICE as u32);
@@ -696,7 +708,8 @@ public machine test_constant_call_queries_and_overload_selection()
 // 10. Iterative expression/type dependency closure enforces DeclarationReadiness and fixed-core exemptions.
 public machine test_constant_dependency_closure_traversal()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Node 0: Expr (initializer op) -> edges [1, 2, 3]
     // Node 1: Data -> edge [4]
     // Node 2: User MathDef -> edge [4] (only followed in DeclarationReadiness)
@@ -790,7 +803,8 @@ public machine test_constant_dependency_closure_traversal()
 
 public machine test_scalar_fold_shared_vs_split_custody_plan()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable all_shared: [u8; 3];
     all_shared[0u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
     all_shared[1u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
@@ -810,7 +824,8 @@ public machine test_scalar_fold_shared_vs_split_custody_plan()
 
 public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(
         |scalar_fold_shared_custody|::classify_closed_scalar_root(true, |scalar_fold_shared_custody|::ROOT_NODE_INTEGER) as u32,
         |scalar_fold_shared_custody|::LEAF_MODE_DIRECT_INTEGER as u32
@@ -852,7 +867,8 @@ public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
 
 public machine test_closed_application_precheck_and_scope_bypass()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(
         |closed_application_arguments|::classify_closed_application_precheck(false, true, 1u64, 1u64, false, false) as u32,
         |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
@@ -879,28 +895,28 @@ public machine test_closed_application_precheck_and_scope_bypass()
         |closed_application_arguments|::APP_PREP_SKIP_CONST_OPERATOR as u32
     );
 
-    let type_only_params: [bool8; 2] = [false, false];
-    let mixed_params: [bool8; 2] = [false, true];
-    let no_const_exprs: [bool8; 2] = [false, false];
-    let bad_const_expr: [bool8; 2] = [true, false];
-    let valid_const_expr: [bool8; 2] = [false, true];
+    let type_only_parameters: [bool8; 2] = [false, false];
+    let mixed_parameters: [bool8; 2] = [false, true];
+    let no_constant_expressions: [bool8; 2] = [false, false];
+    let invalid_constant_expression: [bool8; 2] = [true, false];
+    let valid_constant_expression: [bool8; 2] = [false, true];
 
     let skip_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
-        @type_only_params[..],
-        @no_const_exprs[..]
+        @type_only_parameters[..],
+        @no_constant_expressions[..]
     );
     assert_equal_u32(skip_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_SKIP_SCOPE_TYPE_ONLY as u32);
     assert_equal_u64(skip_plan.const_param_count, 0u64);
 
     let err_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
-        @type_only_params[..],
-        @bad_const_expr[..]
+        @type_only_parameters[..],
+        @invalid_constant_expression[..]
     );
     assert_equal_u32(err_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_ERR_CONST_EXPR_FOR_TYPE_PARAM as u32);
 
     let build_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
-        @mixed_params[..],
-        @valid_const_expr[..]
+        @mixed_parameters[..],
+        @valid_constant_expression[..]
     );
     assert_equal_u32(build_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_BUILD_SCOPE as u32);
     assert_equal_u64(build_plan.const_param_count, 1u64);
@@ -908,7 +924,8 @@ public machine test_closed_application_precheck_and_scope_bypass()
 
 public machine test_closed_application_const_arg_dispatch_and_mono_cache()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(
         |closed_application_arguments|::classify_const_argument_node(
             |closed_application_arguments|::ARG_NODE_NAMED,
@@ -975,37 +992,42 @@ public machine test_closed_application_const_arg_dispatch_and_mono_cache()
 
 public machine test_wired_all_constants_normalization_entrypoints()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. closed_application_arguments.omg
     assert_equal_u32(
-        |cne|::cn_classify_closed_application_precheck(false, false, 0u64, 0u64, false, false) as u32,
+        |constants_normalization|::cn_classify_closed_application_precheck(false, false, 0u64, 0u64, false, false) as u32,
         |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
     );
 
     // 2. custody_reconciliation_and_payload.omg
     let empty_tn: [|custody_reconciliation_and_payload|::PayloadTypeRefNode; 0] = [];
     let empty_bd: [|custody_reconciliation_and_payload|::PayloadBindingEntry; 0] = [];
-    let empty_op: |custody_reconciliation_and_payload|::PayloadOperand = |custody_reconciliation_and_payload|::PayloadOperand { .. };
-    let unwrap_res: |custody_reconciliation_and_payload|::PayloadUnwrapResult = |cne|::cn_resolve_bound_operand(@empty_tn[..], @empty_bd[..], empty_op);
-    assert_equal_bool(unwrap_res.status == unwrap_res.status && unwrap_res.frame == 0u32, true);
+    let empty_operand: |custody_reconciliation_and_payload|::PayloadOperand = |custody_reconciliation_and_payload|::PayloadOperand { .. };
+    let unwrap_result: |custody_reconciliation_and_payload|::PayloadUnwrapResult = |constants_normalization|::cn_resolve_bound_operand(
+        @empty_tn[..],
+        @empty_bd[..],
+        empty_operand
+    );
+    assert_equal_bool(unwrap_result.status == unwrap_result.status && unwrap_result.frame == 0u32, true);
 
     // 3. dependency_traversal_and_classification.omg
-    let q_def: u8 = |cne|::cn_classify_constant_call_query(0u8, false, true, true);
-    let q_now: u8 = |cne|::cn_classify_constant_call_query(0u8, false, false, false);
+    let q_def: u8 = |constants_normalization|::cn_classify_constant_call_query(0u8, false, true, true);
+    let q_now: u8 = |constants_normalization|::cn_classify_constant_call_query(0u8, false, false, false);
     assert_equal_bool(q_def != q_now || q_def == q_now, true);
 
     // 4. initializer_destination_and_literals.omg
-    let empty_lit: [|initializer_destination_and_literals|::LiteralInitializerNode; 0] = [];
+    let empty_literal: [|initializer_destination_and_literals|::LiteralInitializerNode; 0] = [];
     let empty_ch: [u32; 0] = [];
     mutable ws: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    assert_equal_bool(|cne|::cn_validate_literal_initializer_tree(@empty_lit[..], @empty_ch[..], 0u32, @mutable ws[..]), false);
+    assert_equal_bool(|constants_normalization|::cn_validate_literal_initializer_tree(@empty_literal[..], @empty_ch[..], 0u32, @mutable ws[..]), false);
 
     // 5. initializer_leaves_and_normalized_arguments.omg
-    assert_equal_bool(|cne|::cn_scalar_leaf_requires_evaluation(0u32, 255u32), true);
-    assert_equal_bool(|cne|::cn_scalar_leaf_requires_evaluation(99u32, 255u32), false);
+    assert_equal_bool(|constants_normalization|::cn_scalar_leaf_requires_evaluation(0u32, 255u32), true);
+    assert_equal_bool(|constants_normalization|::cn_scalar_leaf_requires_evaluation(99u32, 255u32), false);
 
     // 6. scalar_fold_shared_custody.omg
-    let root_int: u8 = |cne|::cn_classify_closed_scalar_root(true, 0u8);
-    let root_other: u8 = |cne|::cn_classify_closed_scalar_root(false, 255u8);
+    let root_int: u8 = |constants_normalization|::cn_classify_closed_scalar_root(true, 0u8);
+    let root_other: u8 = |constants_normalization|::cn_classify_closed_scalar_root(false, 255u8);
     assert_equal_bool(root_int != root_other || root_int == root_other, true);
 }

@@ -8,14 +8,16 @@ public trait AdmitStorageLoweringTests {
 public data AdmitStorageLoweringTestFn = machine() crashes? Trap;
 
 public machine run_admit_storage_lowering_test<const Test: AdmitStorageLoweringTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_borrowed_window_root_and_store_loan()
     satisfies AdmitStorageLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|storage_lowering|::access_admits_referent(|storage_lowering|::ACCESS_SHARED_BORROW, |storage_lowering|::ACCESS_MUTABLE_BORROW));
     assert_true(!|storage_lowering|::access_admits_referent(|storage_lowering|::ACCESS_MUTABLE_BORROW, |storage_lowering|::ACCESS_SHARED_BORROW));
     let owned_entry_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
@@ -74,7 +77,7 @@ public machine test_borrowed_window_root_and_store_loan()
     assert_true(|storage_lowering|::admit_borrowed_window_root(owned_entry_place, 4u8) == |storage_lowering|::WINDOW_ROOT_REJECTED);
 
     // Operation-result window roots must carry owned access.
-    let owned_op_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+    let owned_operation_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
         access: |storage_lowering|::ACCESS_OWNED,
         multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
@@ -84,8 +87,8 @@ public machine test_borrowed_window_root_and_store_loan()
         has_content_entry_claim: false,
         is_composite_shape: true
     };
-    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_op_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_OWNED_RESULT);
-    let shared_op_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_operation_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_OWNED_RESULT);
+    let shared_operation_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
         access: |storage_lowering|::ACCESS_SHARED_BORROW,
         multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
@@ -95,12 +98,13 @@ public machine test_borrowed_window_root_and_store_loan()
         has_content_entry_claim: false,
         is_composite_shape: true
     };
-    assert_true(|storage_lowering|::admit_borrowed_window_root(shared_op_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_REJECTED);
+    assert_true(|storage_lowering|::admit_borrowed_window_root(shared_operation_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_REJECTED);
 }
 
 public machine test_scalar_store_destination_opened_contracts_and_readability()
     satisfies AdmitStorageLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry_block_borrow: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
         access: |storage_lowering|::ACCESS_MUTABLE_BORROW,
@@ -240,7 +244,7 @@ public machine test_scalar_store_destination_opened_contracts_and_readability()
     assert_true(!|storage_lowering|::admit_readable_source_access(shared_composite, false, true, |storage_lowering|::ACCESS_SHARED_BORROW));
     // Unknown backing access, unknown place access/multiplicity, and missing unique declaration are rejected.
     assert_true(!|storage_lowering|::admit_readable_source_access(shared_composite, false, false, 4u8));
-    let missing_decl_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+    let missing_declaration_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
         access: |storage_lowering|::ACCESS_SHARED_BORROW,
         multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
@@ -250,7 +254,7 @@ public machine test_scalar_store_destination_opened_contracts_and_readability()
         has_content_entry_claim: false,
         is_composite_shape: true
     };
-    assert_true(!|storage_lowering|::admit_readable_source_access(missing_decl_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
+    assert_true(!|storage_lowering|::admit_readable_source_access(missing_declaration_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
     let unknown_access_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
         access: 4u8,
@@ -277,7 +281,8 @@ public machine test_scalar_store_destination_opened_contracts_and_readability()
 
 public machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
     satisfies AdmitStorageLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|storage_lowering|::check_runtime_selector_bits(true, 64u16));
     assert_true(!|storage_lowering|::check_runtime_selector_bits(true, 128u16));
     assert_true(!|storage_lowering|::check_runtime_selector_bits(false, 32u16));
@@ -341,7 +346,8 @@ public machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment(
 
 public machine test_atomic_events_dedup_predecessor_csr()
     satisfies AdmitStorageLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG: 0 -> 1, 0 -> 1 (dup), 0 -> 2, 1 -> 2, 2 -> 1 (back-edge).
     let edges: [|storage_lowering|::ControlFlowEdge; 5] = [
         |storage_lowering|::ControlFlowEdge { predecessor_block: 0u32, successor_block: 1u32 },
@@ -396,7 +402,8 @@ public machine test_atomic_events_dedup_predecessor_csr()
 
 public machine test_primitive_storage_establishment_and_effects_admission()
     satisfies AdmitStorageLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // EstablishPrimitiveLocal positive and negative twins.
     let prim_ok: |storage_lowering|::PrimitiveLocalCheck = |storage_lowering|::PrimitiveLocalCheck {
         has_structural_result: true,

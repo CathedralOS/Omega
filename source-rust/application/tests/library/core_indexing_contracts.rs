@@ -19,14 +19,14 @@ machine build(builder: @mutable BuildPlan) {
 }
 ";
 
-fn stage(name: &str, main: &str) -> TemporaryDirectory {
-    project::stage(name, &[("build.omg", BUILD), ("main.omg", main)])
+fn stage(name: &str, main_source: &str) -> TemporaryDirectory {
+    project::stage(name, &[("build.omg", BUILD), ("main.omg", main_source)])
 }
 
 /// Slice indexing, ranging, and `core/slice.omg` helpers agree on Psi and native.
 #[test]
 fn core_slice_indexing_primitives_and_helpers_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
+    let main_source = r#"use {omega}/language/core/collections/indexing.omg as indexing;
 use {omega}/language/core/collections/slice.omg as slice;
 
 machine exercise_slice_ops(items: @mutable [u64], idx: u64) -> u64
@@ -54,13 +54,16 @@ public machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    observations::assert_silent_return(|| stage("core-indexing-slice", main), &["build.omg"]);
+    observations::assert_silent_return(
+        || stage("core-indexing-slice", main_source),
+        &["build.omg"],
+    );
 }
 
 /// Slice borrow / borrow_mut primitives agree on Psi and native.
 #[test]
 fn core_slice_borrow_primitives_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
+    let main_source = r#"use {omega}/language/core/collections/indexing.omg as indexing;
 
 machine take_ref(r: @u64) -> u64 { $r }
 machine set_ref(r: @mutable u64, v: u64) { $r = v; }
@@ -85,7 +88,7 @@ public machine main() crashes? Trap {
 }
 "#;
     observations::assert_silent_return(
-        || stage("core-indexing-slice-borrow", main),
+        || stage("core-indexing-slice-borrow", main_source),
         &["build.omg"],
     );
 }
@@ -93,7 +96,7 @@ public machine main() crashes? Trap {
 /// Array indexing, views, and borrows agree on Psi and native.
 #[test]
 fn core_array_indexing_primitives_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
+    let main_source = r#"use {omega}/language/core/collections/indexing.omg as indexing;
 
 machine exercise_array_ops(arr: @mutable [u64; 4], idx: u64) -> u64
 requires idx < 2
@@ -123,7 +126,10 @@ public machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    observations::assert_silent_return(|| stage("core-indexing-array", main), &["build.omg"]);
+    observations::assert_silent_return(
+        || stage("core-indexing-array", main_source),
+        &["build.omg"],
+    );
 }
 
 /// Out-of-bounds bracket and named indexing and invalid ranges are refused at
@@ -181,8 +187,8 @@ public machine main() {
         ),
     ];
 
-    for (name, main, expected_fragment) in cases {
-        let scratch = stage(name, main);
+    for (name, main_source, expected_fragment) in cases {
+        let scratch = stage(name, main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(
             !output.status.success(),

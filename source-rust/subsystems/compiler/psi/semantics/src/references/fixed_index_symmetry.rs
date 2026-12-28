@@ -950,9 +950,9 @@ mod tests {
         let mut step = DescriptorFlowStep::default();
         for k in 0..32u64 {
             let src = loc(1, vec![field(1), idx(k), field(2)]);
-            let dst = loc(2, vec![field(1), idx(k), field(2)]);
-            step.definitions.push(dst.clone());
-            step.derivations.push((src, dst));
+            let destination = loc(2, vec![field(1), idx(k), field(2)]);
+            step.definitions.push(destination.clone());
+            step.derivations.push((src, destination));
         }
         flow.insert((BlockId::new(1).unwrap(), 0), step);
 

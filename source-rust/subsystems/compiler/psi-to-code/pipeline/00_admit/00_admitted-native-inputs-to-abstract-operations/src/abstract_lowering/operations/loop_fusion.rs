@@ -438,14 +438,14 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
     let place_decls = collect_structural_param_decls(function);
     let length_sources = collect_length_sources(function);
 
-    for l1 in loops_by_header.values() {
+    for first_loop in loops_by_header.values() {
         // Case A: direct adjacency H1.when_false -> H2
-        if let Some(l2) = loops_by_header.get(&l1.exit)
-            && l2.preheader == l1.header
+        if let Some(second_loop) = loops_by_header.get(&first_loop.exit)
+            && second_loop.preheader == first_loop.header
             && let Some(plan) = check_legality_and_plan(
                 function,
-                l1,
-                l2,
+                first_loop,
+                second_loop,
                 None,
                 &preds,
                 &consts,
@@ -458,23 +458,23 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
         }
 
         // Case B: single-block pure bridge H1.when_false -> E1 -> H2
-        if let Some(bridge_block) = function.block(l1.exit)
+        if let Some(bridge_block) = function.block(first_loop.exit)
             && bridge_block.block != function.entry
             && preds
                 .get(&bridge_block.block)
-                .is_some_and(|predecessors| predecessors == [l1.header])
+                .is_some_and(|predecessors| predecessors == [first_loop.header])
             && let Some(AbstractOperation::Jump {
                 target,
                 cleanup_actions,
                 ..
             }) = bridge_block.operations.last()
             && cleanup_actions.is_empty()
-            && let Some(l2) = loops_by_header.get(target)
-            && l2.preheader == bridge_block.block
+            && let Some(second_loop) = loops_by_header.get(target)
+            && second_loop.preheader == bridge_block.block
             && let Some(plan) = check_legality_and_plan(
                 function,
-                l1,
-                l2,
+                first_loop,
+                second_loop,
                 Some(bridge_block.block),
                 &preds,
                 &consts,

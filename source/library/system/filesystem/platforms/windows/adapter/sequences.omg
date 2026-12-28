@@ -2,7 +2,7 @@ use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/errors.omg;
 use filesystem/platforms/windows/adapter/handles.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
@@ -128,7 +128,7 @@ machine windows_filesystem_write_complete(
         blocks?
     {
         let window: @[u8] = @bytes[position..end];
-        let count: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_file(file.handle, window);
+        let count: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::write_file(file.handle, window);
         transition count > 0 {
             true -> clamp_written(count, end - position),
             false -> (WindowsWriteChunk { ok: false, written: 0, error_code: count })
@@ -137,12 +137,12 @@ machine windows_filesystem_write_complete(
 
     machine clamp_written(
         count: i64,
-        max_len: u64
+        maximum_length: u64
     ) -> WindowsWriteChunk
         requires count > 0
     {
         let written: u64 = |numeric|::narrow_i64_to_u64_exact(count);
-        transition written <= max_len {
+        transition written <= maximum_length {
             true -> (WindowsWriteChunk { ok: true, written: written, error_code: 0 }),
             false -> (WindowsWriteChunk { ok: true, written: 0, error_code: 0 })
         }

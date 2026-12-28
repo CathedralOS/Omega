@@ -3,7 +3,7 @@
 // Mirrors `aegraph/byte_site_replay/bindings/shifts.rs` (`#15760`) and
 // `aegraph/byte_site_replay/bindings.rs::call_literal` (`#15766`) 1:1.
 
-use analysis/flow_dominance.omg as fd;
+use analysis/flow_dominance.omg;
 
 public const SHIFT_ACTION_OTHER: u8 = 0u8;
 public const SHIFT_ACTION_INPUT: u8 = 1u8;
@@ -110,7 +110,7 @@ public machine is_typed_scalar_single_def(
 
 machine any_row_writes_reg_loop(
     rows: @[ShiftRegionRow],
-    target_reg: u64,
+    target_register: u64,
     row_index: u64
 ) -> bool8
     requires row_index <= rows.length
@@ -119,9 +119,9 @@ machine any_row_writes_reg_loop(
     let outcome: bool8 = match row_index < rows.length {
         true -> {
             let row: ShiftRegionRow = rows[row_index];
-            match row.write_count >= 1u8 && row.write0 == target_reg {
+            match row.write_count >= 1u8 && row.write0 == target_register {
                 true -> true,
-                _ -> any_row_writes_reg_loop(rows, target_reg, row_index + 1u64)
+                _ -> any_row_writes_reg_loop(rows, target_register, row_index + 1u64)
             }
         },
         _ -> false
@@ -132,7 +132,7 @@ machine any_row_writes_reg_loop(
 machine find_last_single_writer_loop(
     rows: @[ShiftRegionRow],
     limit: u64,
-    target_reg: u64,
+    target_register: u64,
     remaining: u64
 ) -> u64
     requires limit <= rows.length && remaining <= limit
@@ -143,9 +143,9 @@ machine find_last_single_writer_loop(
         true -> {
             let index: u64 = remaining - 1u64;
             let row: ShiftRegionRow = rows[index];
-            match row.write_count == 1u8 && row.write0 == target_reg {
+            match row.write_count == 1u8 && row.write0 == target_register {
                 true -> index,
-                _ -> find_last_single_writer_loop(rows, limit, target_reg, remaining - 1u64)
+                _ -> find_last_single_writer_loop(rows, limit, target_register, remaining - 1u64)
             }
         },
         _ -> limit
@@ -262,14 +262,15 @@ machine scan_class_inputs_loop(
     alen: u64,
     class_index: u64,
     leaves: @[u64],
-    source_reg: u64,
+    source_register: u64,
     offset: u64,
     state: InputClassScan
 ) -> InputClassScan
     requires offset <= alen
     terminates by alen - offset
 {
-    let outcome: InputClassScan = match offset < alen && state.ok {
+    let outcome: InputClassScan = match offset < alen &&
+    state.ok {
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
             match position < actions.length {
@@ -290,7 +291,7 @@ machine scan_class_inputs_loop(
                             },
                         _ ->
                             match act.action_kind == SHIFT_ACTION_INPUT {
-                                false -> scan_class_inputs_loop(actions, astart, alen, class_index, leaves, source_reg, offset + 1u64, state),
+                                false -> scan_class_inputs_loop(actions, astart, alen, class_index, leaves, source_register, offset + 1u64, state),
                                 true ->
                                     match state.leaf_cursor < leaves.length {
                                         false -> InputClassScan {
@@ -300,9 +301,9 @@ machine scan_class_inputs_loop(
                                                 leaf_cursor: 0u64
                                             },
                                         true -> {
-                                            let leaf_reg: u64 = leaves[state.leaf_cursor];
+                                            let leaf_register: u64 = leaves[state.leaf_cursor];
                                             let next_cursor: u64 = state.leaf_cursor + 1u64;
-                                            match leaf_reg == source_reg {
+                                            match leaf_register == source_register {
                                                 false ->
                                                     scan_class_inputs_loop(
                                                         actions,
@@ -310,7 +311,7 @@ machine scan_class_inputs_loop(
                                                         alen,
                                                         class_index,
                                                         leaves,
-                                                        source_reg,
+                                                        source_register,
                                                         offset + 1u64,
                                                         InputClassScan {
                                                             ok: true,
@@ -334,7 +335,7 @@ machine scan_class_inputs_loop(
                                                                 alen,
                                                                 class_index,
                                                                 leaves,
-                                                                source_reg,
+                                                                source_register,
                                                                 offset + 1u64,
                                                                 InputClassScan {
                                                                     ok: true,
@@ -351,9 +352,9 @@ machine scan_class_inputs_loop(
                     }
                 }
             }
-        },
-        _ -> state
-    };
+        }, _ -> state
+    }
+    ;
     outcome
 }
 
@@ -362,14 +363,15 @@ machine find_input_class_loop(
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
     leaves: @[u64],
-    source_reg: u64,
+    source_register: u64,
     class_index: u64,
     state: InputClassScan
 ) -> InputClassScan
     requires class_count <= classes.length && class_index <= class_count
     terminates by class_count - class_index
 {
-    let outcome: InputClassScan = match class_index < class_count && state.ok {
+    let outcome: InputClassScan = match class_index < class_count &&
+    state.ok {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
             let next_state: InputClassScan = scan_class_inputs_loop(
@@ -378,14 +380,14 @@ machine find_input_class_loop(
                 span.actions_len as u64,
                 class_index,
                 leaves,
-                source_reg,
+                source_register,
                 0u64,
                 state
             );
-            find_input_class_loop(class_count, classes, actions, leaves, source_reg, class_index + 1u64, next_state)
-        },
-        _ -> state
-    };
+            find_input_class_loop(class_count, classes, actions, leaves, source_register, class_index + 1u64, next_state)
+        }, _ -> state
+    }
+    ;
     outcome
 }
 
@@ -409,7 +411,7 @@ machine clear_shift_reachable_loop(
 machine seed_shift_roots_loop(
     roots: @[u64],
     stack: @mutable [u64],
-    stack_len: @mutable u64,
+    stack_length: @mutable u64,
     root_index: u64
 ) -> bool8
     requires root_index <= roots.length
@@ -418,13 +420,13 @@ machine seed_shift_roots_loop(
     let outcome: bool8 = match root_index < roots.length {
         false -> true,
         true -> {
-            let sp: u64 = $stack_len;
+            let sp: u64 = $stack_length;
             match sp < stack.length {
                 false -> false,
                 true -> {
                     stack[sp] = roots[root_index];
-                    $stack_len = sp + 1u64;
-                    seed_shift_roots_loop(roots, stack, stack_len, root_index + 1u64)
+                    $stack_length = sp + 1u64;
+                    seed_shift_roots_loop(roots, stack, stack_length, root_index + 1u64)
                 }
             }
         }
@@ -437,7 +439,7 @@ machine push_class_children_loop(
     astart: u64,
     alen: u64,
     stack: @mutable [u64],
-    stack_len: @mutable u64,
+    stack_length: @mutable u64,
     offset: u64
 ) -> bool8
     requires offset <= alen
@@ -448,18 +450,18 @@ machine push_class_children_loop(
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
             match position < actions.length {
-                false -> push_class_children_loop(actions, astart, alen, stack, stack_len, offset + 1u64),
+                false -> push_class_children_loop(actions, astart, alen, stack, stack_length, offset + 1u64),
                 true -> {
                     let act: ShiftGraphAction = actions[position];
                     let ok0: bool8 = match act.child_count >= 1u8 {
                         false -> true,
                         true -> {
-                            let sp0: u64 = $stack_len;
+                            let sp0: u64 = $stack_length;
                             match sp0 < stack.length {
                                 false -> false,
                                 true -> {
                                     stack[sp0] = act.child0;
-                                    $stack_len = sp0 + 1u64;
+                                    $stack_length = sp0 + 1u64;
                                     true
                                 }
                             }
@@ -471,12 +473,12 @@ machine push_class_children_loop(
                             let ok1: bool8 = match act.child_count >= 2u8 {
                                 false -> true,
                                 true -> {
-                                    let sp1: u64 = $stack_len;
+                                    let sp1: u64 = $stack_length;
                                     match sp1 < stack.length {
                                         false -> false,
                                         true -> {
                                             stack[sp1] = act.child1;
-                                            $stack_len = sp1 + 1u64;
+                                            $stack_length = sp1 + 1u64;
                                             true
                                         }
                                     }
@@ -484,7 +486,7 @@ machine push_class_children_loop(
                             };
                             match !ok1 {
                                 true -> false,
-                                false -> push_class_children_loop(actions, astart, alen, stack, stack_len, offset + 1u64)
+                                false -> push_class_children_loop(actions, astart, alen, stack, stack_length, offset + 1u64)
                             }
                         }
                     }
@@ -501,22 +503,22 @@ machine mark_reachable_dfs_loop(
     actions: @[ShiftGraphAction],
     reachable: @mutable [bool8],
     stack: @mutable [u64],
-    stack_len: @mutable u64,
+    stack_length: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires class_count <= classes.length && class_count <= reachable.length
     terminates by steps_left
 {
-    let cur_len: u64 = $stack_len;
-    let outcome: bool8 = match cur_len == 0u64 {
+    let current_length: u64 = $stack_length;
+    let outcome: bool8 = match current_length == 0u64 {
         true -> true,
         false ->
-            match steps_left == 0u64 || cur_len > stack.length {
+            match steps_left == 0u64 || current_length > stack.length {
                 true -> false,
                 false -> {
-                    let top_idx: u64 = cur_len - 1u64;
-                    $stack_len = top_idx;
-                    let cls: u64 = stack[top_idx];
+                    let top_index: u64 = current_length - 1u64;
+                    $stack_length = top_index;
+                    let cls: u64 = stack[top_index];
                     match cls < class_count {
                         false -> false,
                         true -> {
@@ -524,13 +526,13 @@ machine mark_reachable_dfs_loop(
                                 true -> {
                                     reachable[cls] = true;
                                     let span: ShiftGraphClassSpan = classes[cls];
-                                    push_class_children_loop(actions, span.actions_start as u64, span.actions_len as u64, stack, stack_len, 0u64)
+                                    push_class_children_loop(actions, span.actions_start as u64, span.actions_len as u64, stack, stack_length, 0u64)
                                 },
                                 false -> true
                             };
                             match !push_ok {
                                 true -> false,
-                                false -> mark_reachable_dfs_loop(class_count, classes, actions, reachable, stack, stack_len, steps_left - 1u64)
+                                false -> mark_reachable_dfs_loop(class_count, classes, actions, reachable, stack, stack_length, steps_left - 1u64)
                             }
                         }
                     }
@@ -720,8 +722,8 @@ machine verify_shift_pair_core(
         true -> SHIFT_VERDICT_SKIP,
         _ -> {
             clear_shift_reachable_loop(reachable, class_count, 0u64);
-            mutable stack_len: u64 = 0u64;
-            let seeded: bool8 = seed_shift_roots_loop(roots, stack, @mutable stack_len, 0u64);
+            mutable stack_length: u64 = 0u64;
+            let seeded: bool8 = seed_shift_roots_loop(roots, stack, @mutable stack_length, 0u64);
             let edge_budget: u64 = match actions.length <= 4611686018427387903u64 {
                 true -> actions.length * 2u64,
                 false -> 9223372036854775806u64
@@ -730,7 +732,7 @@ machine verify_shift_pair_core(
                 true -> edge_budget + roots.length,
                 false -> 18446744073709551615u64
             };
-            match !seeded || !mark_reachable_dfs_loop(class_count, classes, actions, reachable, stack, @mutable stack_len, step_budget) {
+            match !seeded || !mark_reachable_dfs_loop(class_count, classes, actions, reachable, stack, @mutable stack_length, step_budget) {
                 true -> SHIFT_VERDICT_SKIP,
                 _ -> {
                     let shift_u64: u64 = shift_amount as u64;
@@ -958,12 +960,12 @@ machine find_block_containing_row_loop(
     block_count: u64,
     block_starts: @[u64],
     row_pos: u64,
-    blk_index: u64
+    block_index: u64
 ) -> u64
-    requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && blk_index <= block_count
+    requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && block_index <= block_count
     ensures result <= block_count
 {
-    let outcome: u64 = match blk_index == 0u64 && block_count > 0u64 {
+    let outcome: u64 = match block_index == 0u64 && block_count > 0u64 {
         true -> {
             let hit: u64 = bsearch(block_count, block_starts, row_pos, 0u64, block_count);
             match hit < block_count {
@@ -971,19 +973,19 @@ machine find_block_containing_row_loop(
                 false -> scan(block_count, block_starts, row_pos, 0u64)
             }
         },
-        false -> scan(block_count, block_starts, row_pos, blk_index)
+        false -> scan(block_count, block_starts, row_pos, block_index)
     };
     outcome
 
     machine bsearch(
         block_count: u64,
         block_starts: @[u64],
-        row_pos: u64,
-        lo: u64,
+        row_position: u64,
+        lower_bound: u64,
         span: u64
     ) -> u64
         requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64
-        requires lo <= block_count && span <= block_count - lo
+        requires lower_bound <= block_count && span <= block_count - lower_bound
         ensures result <= block_count
         terminates by span
     {
@@ -992,17 +994,17 @@ machine find_block_containing_row_loop(
             false -> {
                 let last: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= last && half < block_count - lo {
+                match half <= last && half < block_count - lower_bound {
                     false -> block_count,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match mid + 1u64 < block_starts.length {
+                        let midpoint: u64 = lower_bound + half;
+                        match midpoint + 1u64 < block_starts.length {
                             false -> block_count,
                             true -> {
                                 match {
-                                    row_pos < block_starts[mid] -> bsearch(block_count, block_starts, row_pos, lo, half),
-                                    row_pos < block_starts[mid + 1u64] -> mid,
-                                    _ -> bsearch(block_count, block_starts, row_pos, mid + 1u64, last - half)
+                                    row_position < block_starts[midpoint] -> bsearch(block_count, block_starts, row_position, lower_bound, half),
+                                    row_position < block_starts[midpoint + 1u64] -> midpoint,
+                                    _ -> bsearch(block_count, block_starts, row_position, midpoint + 1u64, last - half)
                                 }
                             }
                         }
@@ -1016,7 +1018,7 @@ machine find_block_containing_row_loop(
     machine scan(
         block_count: u64,
         block_starts: @[u64],
-        row_pos: u64,
+        row_position: u64,
         cursor: u64
     ) -> u64
         requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && cursor <= block_count
@@ -1025,9 +1027,9 @@ machine find_block_containing_row_loop(
     {
         let outcome: u64 = match cursor < block_count {
             true ->
-                match row_pos >= block_starts[cursor] && row_pos < block_starts[cursor + 1u64] {
+                match row_position >= block_starts[cursor] && row_position < block_starts[cursor + 1u64] {
                     true -> cursor,
-                    _ -> scan(block_count, block_starts, row_pos, cursor + 1u64)
+                    _ -> scan(block_count, block_starts, row_position, cursor + 1u64)
                 },
             _ -> block_count
         };
@@ -1038,7 +1040,7 @@ machine find_block_containing_row_loop(
 machine call_literal_walk_loop(
     entry_block: u64,
     block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
+    blocks: @[|flow_dominance|::FlowBlockSpec],
     block_starts: @[u64],
     registers: @[ShiftRegisterInfo],
     rows: @[ShiftRegionRow],
@@ -1080,7 +1082,7 @@ machine call_literal_walk_loop(
                                                 true -> writer < before_row,
                                                 _ -> {
                                                     let blk_end: u64 = block_starts[defining_blk + 1u64];
-                                                    writer < 18446744073709551615u64 && writer + 1u64 < blk_end && |fd|::flow_dominates(
+                                                    writer < 18446744073709551615u64 && writer + 1u64 < blk_end && |flow_dominance|::flow_dominates(
                                                         entry_block,
                                                         block_count,
                                                         blocks,
@@ -1139,7 +1141,7 @@ machine call_literal_walk_loop(
 public machine call_resolve_dominating_literal(
     entry_block: u64,
     block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
+    blocks: @[|flow_dominance|::FlowBlockSpec],
     block_starts: @[u64],
     registers: @[ShiftRegisterInfo],
     rows: @[ShiftRegionRow],

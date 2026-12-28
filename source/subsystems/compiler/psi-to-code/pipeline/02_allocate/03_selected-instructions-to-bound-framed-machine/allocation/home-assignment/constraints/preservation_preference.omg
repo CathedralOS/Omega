@@ -42,54 +42,54 @@ public machine lowest_set_bit(
     let outcome: u16 = match mask == 0u64 {
         true -> VIEW_INVALID,
         false -> {
-            let z32: bool8 = (mask & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
+            let low_32_bits_zero: bool8 = (mask & 0xffffffffu64) == 0u64;
+            let bits_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> mask >> 32u64,
                 false -> mask
             };
-            let b1: u16 = match z32 {
+            let count_after_32_bit_check: u16 = match low_32_bits_zero {
                 true -> 32u16,
                 false -> 0u16
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u16 = match z16 {
-                true -> b1 + 16u16,
-                false -> b1
+            let count_after_16_bit_check: u16 = match low_16_bits_zero {
+                true -> count_after_32_bit_check + 16u16,
+                false -> count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (bits_after_16_bit_check & 0xffu64) == 0u64;
+            let bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u16 = match z8 {
-                true -> b2 + 8u16,
-                false -> b2
+            let count_after_8_bit_check: u16 = match low_8_bits_zero {
+                true -> count_after_16_bit_check + 8u16,
+                false -> count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (bits_after_8_bit_check & 0xfu64) == 0u64;
+            let bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u16 = match z4 {
-                true -> b3 + 4u16,
-                false -> b3
+            let count_after_4_bit_check: u16 = match low_4_bits_zero {
+                true -> count_after_8_bit_check + 4u16,
+                false -> count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (bits_after_4_bit_check & 0x3u64) == 0u64;
+            let bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u16 = match z2 {
-                true -> b4 + 2u16,
-                false -> b4
+            let count_after_2_bit_check: u16 = match low_2_bits_zero {
+                true -> count_after_4_bit_check + 2u16,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u16,
-                false -> b5
+            match (bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> count_after_2_bit_check + 1u16,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -103,53 +103,53 @@ public machine highest_set_bit(
         true -> VIEW_INVALID,
         false -> {
             let hi32: bool8 = (mask & 0xffffffff00000000u64) != 0u64;
-            let m1: u64 = match hi32 {
+            let bits_after_32_bit_check: u64 = match hi32 {
                 true -> mask >> 32u64,
                 false -> mask
             };
-            let b1: u16 = match hi32 {
+            let count_after_32_bit_check: u16 = match hi32 {
                 true -> 32u16,
                 false -> 0u16
             };
-            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
-            let m2: u64 = match hi16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let hi16: bool8 = (bits_after_32_bit_check & 0xffff0000u64) != 0u64;
+            let bits_after_16_bit_check: u64 = match hi16 {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u16 = match hi16 {
-                true -> b1 + 16u16,
-                false -> b1
+            let count_after_16_bit_check: u16 = match hi16 {
+                true -> count_after_32_bit_check + 16u16,
+                false -> count_after_32_bit_check
             };
-            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
-            let m3: u64 = match hi8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let hi8: bool8 = (bits_after_16_bit_check & 0xff00u64) != 0u64;
+            let bits_after_8_bit_check: u64 = match hi8 {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u16 = match hi8 {
-                true -> b2 + 8u16,
-                false -> b2
+            let count_after_8_bit_check: u16 = match hi8 {
+                true -> count_after_16_bit_check + 8u16,
+                false -> count_after_16_bit_check
             };
-            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
-            let m4: u64 = match hi4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let hi4: bool8 = (bits_after_8_bit_check & 0xf0u64) != 0u64;
+            let bits_after_4_bit_check: u64 = match hi4 {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u16 = match hi4 {
-                true -> b3 + 4u16,
-                false -> b3
+            let count_after_4_bit_check: u16 = match hi4 {
+                true -> count_after_8_bit_check + 4u16,
+                false -> count_after_8_bit_check
             };
-            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
-            let m5: u64 = match hi2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let hi2: bool8 = (bits_after_4_bit_check & 0xcu64) != 0u64;
+            let bits_after_2_bit_check: u64 = match hi2 {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u16 = match hi2 {
-                true -> b4 + 2u16,
-                false -> b4
+            let count_after_2_bit_check: u16 = match hi2 {
+                true -> count_after_4_bit_check + 2u16,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x2u64) != 0u64 {
-                true -> b5 + 1u16,
-                false -> b5
+            match (bits_after_2_bit_check & 0x2u64) != 0u64 {
+                true -> count_after_2_bit_check + 1u16,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -257,9 +257,9 @@ machine fill_preserved_aliases_loop(
     preserved_somewhere_mask: u64,
     view_count: u64,
     index: u64,
-    out_aliases: @mutable [u64]
+    output_aliases: @mutable [u64]
 )
-    requires index <= view_count && view_count <= view_unit_masks.length && view_count <= out_aliases.length && view_count <= 64u64
+    requires index <= view_count && view_count <= view_unit_masks.length && view_count <= output_aliases.length && view_count <= 64u64
     terminates by view_count - index
 {
     match index < view_count {
@@ -268,8 +268,8 @@ machine fill_preserved_aliases_loop(
                 true -> 0u64,
                 false -> compute_aliases_for_view_loop(view_unit_masks[index], view_unit_masks, preserved_somewhere_mask, view_count, 0u64, 0u64)
             };
-            out_aliases[index] = aliases;
-            fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, index + 1u64, out_aliases)
+            output_aliases[index] = aliases;
+            fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, index + 1u64, output_aliases)
         },
         false -> {}
     };

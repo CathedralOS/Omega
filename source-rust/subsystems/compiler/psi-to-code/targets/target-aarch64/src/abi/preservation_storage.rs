@@ -153,9 +153,9 @@ mod tests {
             aarch64_preservation_storage_catalog(model, NativeTarget::linux_arm64()).unwrap();
         for group in &catalog.catalog().groups[11..] {
             let index = group.name.trim_start_matches('d');
-            let q = model.model().view_named(&format!("q{index}")).unwrap();
-            assert_eq!(group.preserved_units, vec![q.units[0]]);
-            assert!(!group.preserved_units.contains(&q.units[1]));
+            let vector_register = model.model().view_named(&format!("q{index}")).unwrap();
+            assert_eq!(group.preserved_units, vec![vector_register.units[0]]);
+            assert!(!group.preserved_units.contains(&vector_register.units[1]));
         }
         let convention = model
             .model()

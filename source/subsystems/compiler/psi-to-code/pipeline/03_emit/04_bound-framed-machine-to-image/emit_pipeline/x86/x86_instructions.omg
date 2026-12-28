@@ -18,7 +18,7 @@ use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/float/ieee_float_arithmetic_and_calls.omg as x86_ieee;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
 use {backend_isa_x86_64}/memory/memory_and_byte_loops.omg as x86_blf;
-use {native_image}/imports_and_thunks.omg as thk;
+use {native_image}/imports_and_thunks.omg;
 use {backend_target}/target_profile.omg as targets;
 
 // The caller stages SysV integer arguments. Linux takes argument four in
@@ -62,27 +62,27 @@ machine encode_x86_64_instruction(
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool8,
-    inst: @|bound_ir|::BoundInstructionEntry,
+    instruction: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
-    let operation: u8 = inst.opcode;
-    let destination: u8 = inst.destination_preg;
-    let lhs: u8 = inst.source_left_preg;
-    let rhs: u8 = inst.source_right_preg;
+    let operation: u8 = instruction.opcode;
+    let destination: u8 = instruction.destination_preg;
+    let left_operand: u8 = instruction.source_left_preg;
+    let right_operand: u8 = instruction.source_right_preg;
     let outcome: |text|::EncodeCursor = match {
-        |machine_forms|::packed_memory(operation, inst.memory_width_bytes) ->
+        |machine_forms|::packed_memory(operation, instruction.memory_width_bytes) ->
             match flags_dead {
-                true -> |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_X86_64, inst, cursor, site),
+                true -> |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_X86_64, instruction, cursor, site),
                 // Shifts and ORs in the x86 loop overwrite arithmetic flags.
                 false -> |text|::finish_instruction(|text|::INVALID_OFFSET, cursor, site)
             },
         operation == |machine_forms|::OP_STORE_MEM -> {
-            match lhs >= 16u8 || rhs >= 16u8 {
+            match left_operand >= 16u8 || right_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -90,22 +90,22 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let width: u8 = match inst.memory_width_bytes == 0u8 {
+                    let width: u8 = match instruction.memory_width_bytes == 0u8 {
                         true -> 8u8,
-                        false -> inst.memory_width_bytes
+                        false -> instruction.memory_width_bytes
                     };
                     let rex_rb: u8 = 64u8 | (
-                        match rhs >= 8u8 {
+                        match right_operand >= 8u8 {
                             true -> 4u8,
                             false -> 0u8
                         }
                     ) | (
-                        match lhs >= 8u8 {
+                        match left_operand >= 8u8 {
                             true -> 1u8,
                             false -> 0u8
                         }
                     );
-                    let after_opc: u64 = match width {
+                    let after_opcode: u64 = match width {
                         8u8 -> {
                             let pre: [u8; 2] = [rex_rb | 8u8, 137u8];
                             |text|::append_text_slice(@pre[..], 2u64, cursor.text_len, text_store)
@@ -133,7 +133,7 @@ machine encode_x86_64_instruction(
                                 }
                             },
                         1u8 ->
-                            match rhs < 4u8 && lhs < 8u8 {
+                            match right_operand < 4u8 && left_operand < 8u8 {
                                 true -> {
                                     let pre1: [u8; 1] = [136u8];
                                     |text|::append_text_slice(@pre1[..], 1u64, cursor.text_len, text_store)
@@ -145,11 +145,19 @@ machine encode_x86_64_instruction(
                             },
                         _ -> |text|::INVALID_OFFSET
                     };
-                    let next_len: u64 = match after_opc > |text|::REL32_SPAN {
-                        true -> after_opc,
-                        false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, rhs, lhs, inst.memory_offset, after_opc, workspace)
+                    let next_length: u64 = match after_opcode > |text|::REL32_SPAN {
+                        true -> after_opcode,
+                        false ->
+                            |x86_bytes|::append_x86_mem_modrm_disp32(
+                                text_store,
+                                right_operand,
+                                left_operand,
+                                instruction.memory_offset,
+                                after_opcode,
+                                workspace
+                            )
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -161,7 +169,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -169,20 +177,20 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_TRAPPING_INTEGER || operation == |machine_forms|::OP_SATURATING_INTEGER || |machine_forms|::word_division(operation) ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, bf_trapping, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, bf_trapping, instruction, site, cursor, workspace),
         operation == |machine_forms|::OP_CPU_PAUSE -> {
             let pause: [u8; 2] = [0xf3u8, 0x90u8];
             |text|::finish_instruction(|text|::append_text_slice(@pause[..], 2, cursor.text_len, text_store), cursor, site)
         },
         operation == |machine_forms|::OP_NOP -> {
-            let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
+            let next_length: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
                 true -> {
                     text_store[cursor.text_len] = 144u8; // 0x90 nop
                     cursor.text_len + 1u64
                 },
                 false -> |text|::INVALID_OFFSET
             };
-            match next_len > |text|::REL32_SPAN {
+            match next_length > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -192,7 +200,7 @@ machine encode_x86_64_instruction(
                 false -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_OK,
                         site: 0u64,
-                        text_len: next_len,
+                        text_len: next_length,
                         encoded_count: cursor.encoded_count +% 1u64
                     }
             }
@@ -210,13 +218,13 @@ machine encode_x86_64_instruction(
                         workspace.selections,
                         |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
                     ) == true;
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
+                    let append_result: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                         destination,
-                        inst.immediate_value,
-                        flags_dead && allow_xor_zero && inst.immediate_value == 0u64,
+                        instruction.immediate_value,
+                        flags_dead && allow_xor_zero && instruction.immediate_value == 0u64,
                         @mutable workspace.instruction_scratch[..]
                     );
-                    match !enc.ok || enc.next_len > 64u64 {
+                    match !append_result.ok || append_result.next_len > 64u64 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -225,8 +233,13 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let next_len: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, cursor.text_len, text_store);
-                            match next_len > |text|::REL32_SPAN {
+                            let next_length: u64 = |text|::append_text_slice(
+                                @workspace.instruction_scratch[..],
+                                append_result.next_len,
+                                cursor.text_len,
+                                text_store
+                            );
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -238,7 +251,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -247,9 +260,9 @@ machine encode_x86_64_instruction(
                 }
             }
         },
-        operation == |machine_forms|::OP_COPY_I64 && destination == lhs && destination < 16u8 -> cursor,
+        operation == |machine_forms|::OP_COPY_I64 && destination == left_operand && destination < 16u8 -> cursor,
         operation == |machine_forms|::OP_COPY_I64 -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -257,8 +270,12 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(lhs, destination, @mutable workspace.instruction_scratch[..]);
-                    match !enc.ok || enc.next_len > 64u64 {
+                    let append_result: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(
+                        left_operand,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
+                    match !append_result.ok || append_result.next_len > 64u64 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -267,8 +284,13 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let next_len: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, cursor.text_len, text_store);
-                            match next_len > |text|::REL32_SPAN {
+                            let next_length: u64 = |text|::append_text_slice(
+                                @workspace.instruction_scratch[..],
+                                append_result.next_len,
+                                cursor.text_len,
+                                text_store
+                            );
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -280,7 +302,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -290,7 +312,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR || operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR -> {
-            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -299,7 +321,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let is_arith: bool8 = operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR;
-                    match is_arith && inst.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
+                    match is_arith && instruction.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -308,12 +330,21 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let is_self_zero: bool8 = lhs == rhs && !inst.writes_flags && (operation == |machine_forms|::OP_XOR_RR || operation == |machine_forms|::OP_SUB_RR);
-                            let is_self_copy: bool8 = lhs == rhs && !inst.writes_flags && (operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR);
+                            let is_self_zero: bool8 = left_operand == right_operand && !instruction.writes_flags && (operation == |machine_forms|::OP_XOR_RR
+                                || operation == |machine_forms|::OP_SUB_RR);
+                            let is_self_copy: bool8 = left_operand == right_operand && !instruction.writes_flags && (operation == |machine_forms|::OP_AND_RR
+                                || operation == |machine_forms|::OP_OR_RR);
                             match {
                                 is_self_zero -> {
-                                    let next_len: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, destination, 0u64, cursor.text_len, workspace);
-                                    match next_len > |text|::REL32_SPAN {
+                                    let next_length: u64 = |x86_bytes|::append_x86_mov_imm64(
+                                        text_store,
+                                        flags_dead,
+                                        destination,
+                                        0u64,
+                                        cursor.text_len,
+                                        workspace
+                                    );
+                                    match next_length > |text|::REL32_SPAN {
                                         true ->
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -325,14 +356,14 @@ machine encode_x86_64_instruction(
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_OK,
                                                 site: 0u64,
-                                                text_len: next_len,
+                                                text_len: next_length,
                                                 encoded_count: cursor.encoded_count +% 1u64
                                             }
                                     }
                                 },
                                 is_self_copy -> {
-                                    let next_len: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
-                                    match next_len > |text|::REL32_SPAN {
+                                    let next_length: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
+                                    match next_length > |text|::REL32_SPAN {
                                         true ->
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -344,19 +375,19 @@ machine encode_x86_64_instruction(
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_OK,
                                                 site: 0u64,
-                                                text_len: next_len,
+                                                text_len: next_length,
                                                 encoded_count: cursor.encoded_count +% 1u64
                                             }
                                     }
                                 },
-                                operation == |machine_forms|::OP_ADD_RR && (destination == lhs || destination == rhs) -> {
+                                operation == |machine_forms|::OP_ADD_RR && (destination == left_operand || destination == right_operand) -> {
                                     // Compact 3-byte `ADD dst, other` (`REX.W 0x01 /r`) instead of 4-5 byte `LEA`.
-                                    let other_reg: u8 = match destination == lhs {
-                                        true -> rhs,
-                                        false -> lhs
+                                    let other_register: u8 = match destination == left_operand {
+                                        true -> right_operand,
+                                        false -> left_operand
                                     };
                                     let rex: u8 = 72u8 | (
-                                        match other_reg >= 8u8 {
+                                        match other_register >= 8u8 {
                                             true -> 4u8,
                                             false -> 0u8
                                         }
@@ -366,10 +397,10 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     );
-                                    let modrm: u8 = 192u8 | ((other_reg & 7u8) << 3u8) | (destination & 7u8);
-                                    let seq: [u8; 3] = [rex, 1u8, modrm];
-                                    let next_len: u64 = |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store);
-                                    match next_len > |text|::REL32_SPAN {
+                                    let modrm: u8 = 192u8 | ((other_register & 7u8) << 3u8) | (destination & 7u8);
+                                    let instruction_bytes: [u8; 3] = [rex, 1u8, modrm];
+                                    let next_length: u64 = |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store);
+                                    match next_length > |text|::REL32_SPAN {
                                         true ->
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -381,57 +412,57 @@ machine encode_x86_64_instruction(
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_OK,
                                                 site: 0u64,
-                                                text_len: next_len,
+                                                text_len: next_length,
                                                 encoded_count: cursor.encoded_count +% 1u64
                                             }
                                     }
                                 },
                                 _ -> {
-                                    let enc: |x86_selected|::AppendResult = match operation {
+                                    let append_result: |x86_selected|::AppendResult = match operation {
                                         |machine_forms|::OP_ADD_RR ->
-                                            |x86_scalar|::encode_lea_reg(lhs, rhs, destination, @mutable workspace.instruction_scratch[..]),
+                                            |x86_scalar|::encode_lea_reg(left_operand, right_operand, destination, @mutable workspace.instruction_scratch[..]),
                                         |machine_forms|::OP_SUB_RR ->
                                             |x86_scalar|::encode_subtract_i64(
-                                                |x86_integer|::select_x86_sub_variant(lhs, rhs, destination),
-                                                lhs,
-                                                rhs,
+                                                |x86_integer|::select_x86_sub_variant(left_operand, right_operand, destination),
+                                                left_operand,
+                                                right_operand,
                                                 destination,
                                                 @mutable workspace.instruction_scratch[..]
                                             ),
                                         |machine_forms|::OP_MUL_RR ->
                                             |x86_scalar|::encode_multiply_i64(
-                                                |x86_integer|::select_x86_mul_variant(lhs, rhs, destination),
-                                                lhs,
-                                                rhs,
+                                                |x86_integer|::select_x86_mul_variant(left_operand, right_operand, destination),
+                                                left_operand,
+                                                right_operand,
                                                 destination,
                                                 @mutable workspace.instruction_scratch[..]
                                             ),
                                         |machine_forms|::OP_AND_RR ->
                                             |x86_scalar|::encode_bitwise_reg(
                                                 |x86_scalar|::BIT_AND,
-                                                lhs,
-                                                rhs,
+                                                left_operand,
+                                                right_operand,
                                                 destination,
                                                 @mutable workspace.instruction_scratch[..]
                                             ),
                                         |machine_forms|::OP_OR_RR ->
                                             |x86_scalar|::encode_bitwise_reg(
                                                 |x86_scalar|::BIT_OR,
-                                                lhs,
-                                                rhs,
+                                                left_operand,
+                                                right_operand,
                                                 destination,
                                                 @mutable workspace.instruction_scratch[..]
                                             ),
                                         _ ->
                                             |x86_scalar|::encode_bitwise_reg(
                                                 |x86_scalar|::BIT_XOR,
-                                                lhs,
-                                                rhs,
+                                                left_operand,
+                                                right_operand,
                                                 destination,
                                                 @mutable workspace.instruction_scratch[..]
                                             )
                                     };
-                                    match !enc.ok || enc.next_len > 64u64 {
+                                    match !append_result.ok || append_result.next_len > 64u64 {
                                         true ->
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -440,13 +471,13 @@ machine encode_x86_64_instruction(
                                                 encoded_count: cursor.encoded_count
                                             },
                                         false -> {
-                                            let next_len: u64 = |text|::append_text_slice(
+                                            let next_length: u64 = |text|::append_text_slice(
                                                 @workspace.instruction_scratch[..],
-                                                enc.next_len,
+                                                append_result.next_len,
                                                 cursor.text_len,
                                                 text_store
                                             );
-                                            match next_len > |text|::REL32_SPAN {
+                                            match next_length > |text|::REL32_SPAN {
                                                 true ->
                                                     |text|::EncodeCursor {
                                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -458,7 +489,7 @@ machine encode_x86_64_instruction(
                                                     |text|::EncodeCursor {
                                                         status: |pipeline|::EMIT_OK,
                                                         site: 0u64,
-                                                        text_len: next_len,
+                                                        text_len: next_length,
                                                         encoded_count: cursor.encoded_count +% 1u64
                                                     }
                                             }
@@ -472,7 +503,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_MUL_RI -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -480,27 +511,29 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let is_lea_mul: bool8 = !inst.writes_flags && lhs != 4u8 && (imm_val == 2u64 || imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
-                    let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                    let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let is_lea_mul: bool8 = !instruction.writes_flags && left_operand != 4u8 && (immediate_value == 2u64 || immediate_value == 3u64
+                        || immediate_value == 5u64 || immediate_value == 9u64);
+                    let fits_imm8: bool8 = immediate_value <= 127u64 || immediate_value >= 18446744073709551488u64;
+                    let fits_imm32: bool8 = immediate_value <= 2147483647u64 || immediate_value >= 18446744071562067968u64;
                     let rex: u8 = 72u8 | (
                         match destination >= 8u8 {
                             true -> 4u8,
                             false -> 0u8
                         }
                     ) | (
-                        match lhs >= 8u8 {
+                        match left_operand >= 8u8 {
                             true -> 1u8,
                             false -> 0u8
                         }
                     );
-                    let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (lhs & 7u8);
-                    let next_len: u64 = match {
-                        !inst.writes_flags && imm_val == 0u64 ->
+                    let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (left_operand & 7u8);
+                    let next_length: u64 = match {
+                        !instruction.writes_flags && immediate_value == 0u64 ->
                             |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, destination, 0u64, cursor.text_len, workspace),
-                        !inst.writes_flags && imm_val == 1u64 -> |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace),
-                        !inst.writes_flags && imm_val == 2u64 && destination == lhs -> {
+                        !instruction.writes_flags && immediate_value == 1u64 ->
+                            |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace),
+                        !instruction.writes_flags && immediate_value == 2u64 && destination == left_operand -> {
                             // 1-cycle 3-byte `ADD dst, dst` (REX.W 0x01 /r).
                             let add_rex: u8 = 72u8 | (
                                 match destination >= 8u8 {
@@ -510,12 +543,12 @@ machine encode_x86_64_instruction(
                             );
                             let low: u8 = destination & 7u8;
                             let add_modrm: u8 = 192u8 | (low << 3u8) | low;
-                            let seq: [u8; 3] = [add_rex, 1u8, add_modrm];
-                            |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 3] = [add_rex, 1u8, add_modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                         },
                         is_lea_mul -> {
                             // 1-cycle 3-operand `LEA dst, [lhs + lhs * scale]` for imm in {2, 3, 5, 9} (scale in {1, 2, 4, 8}).
-                            let lea_scale: u8 = match imm_val {
+                            let lea_scale: u8 = match immediate_value {
                                 2u64 -> 0u8,
                                 3u64 -> 1u8,
                                 5u64 -> 2u8,
@@ -527,35 +560,35 @@ machine encode_x86_64_instruction(
                                     false -> 0u8
                                 }
                             ) | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 3u8,
                                     false -> 0u8
                                 }
                             );
-                            let lea_sib: u8 = (lea_scale << 6u8) | ((lhs & 7u8) << 3u8) | (lhs & 7u8);
-                            match (lhs & 7u8) == 5u8 {
+                            let lea_sib: u8 = (lea_scale << 6u8) | ((left_operand & 7u8) << 3u8) | (left_operand & 7u8);
+                            match (left_operand & 7u8) == 5u8 {
                                 true -> {
                                     // RBP/R13 base requires mod=01 + disp8=0 with SIB.
                                     let lea_modrm: u8 = 64u8 | ((destination & 7u8) << 3u8) | 4u8;
-                                    let seq: [u8; 5] = [lea_rex, 141u8, lea_modrm, lea_sib, 0u8];
-                                    |text|::append_text_slice(@seq[..], 5u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 5] = [lea_rex, 141u8, lea_modrm, lea_sib, 0u8];
+                                    |text|::append_text_slice(@instruction_bytes[..], 5u64, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     let lea_modrm: u8 = ((destination & 7u8) << 3u8) | 4u8;
-                                    let seq: [u8; 4] = [lea_rex, 141u8, lea_modrm, lea_sib];
-                                    |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 4] = [lea_rex, 141u8, lea_modrm, lea_sib];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                                 }
                             }
                         },
                         fits_imm8 -> {
                             // `IMUL dst, lhs, imm8` (4 bytes: REX.W 0x6B /r imm8)
-                            let seq: [u8; 4] = [rex, 107u8, modrm, (imm_val & 255u64) as u8];
-                            |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 4] = [rex, 107u8, modrm, (immediate_value & 255u64) as u8];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                         },
                         fits_imm32 -> {
                             // `IMUL dst, lhs, imm32` (7 bytes: REX.W 0x69 /r imm32)
-                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                            let seq: [u8; 7] = [
+                            let imm32: u32 = (immediate_value & 4294967295u64) as u32;
+                            let instruction_bytes: [u8; 7] = [
                                 rex,
                                 105u8,
                                 modrm,
@@ -564,13 +597,13 @@ machine encode_x86_64_instruction(
                                 ((imm32 >> 16u32) & 255u32) as u8,
                                 ((imm32 >> 24u32) & 255u32) as u8
                             ];
-                            |text|::append_text_slice(@seq[..], 7u64, cursor.text_len, text_store)
+                            |text|::append_text_slice(@instruction_bytes[..], 7u64, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, immediate_value, cursor.text_len, workspace);
                             let after_copy: u64 = match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
-                                false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, after_mov, workspace)
+                                false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, after_mov, workspace)
                             };
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
@@ -583,13 +616,13 @@ machine encode_x86_64_instruction(
                                         }
                                     );
                                     let modrm_rr: u8 = 192u8 | ((destination & 7u8) << 3u8) | 3u8;
-                                    let seq: [u8; 4] = [rex_rr, 15u8, 175u8, modrm_rr];
-                                    |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                    let instruction_bytes: [u8; 4] = [rex_rr, 15u8, 175u8, modrm_rr];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -601,7 +634,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -609,7 +642,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_NEG -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -617,8 +650,8 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
-                    let next_len: u64 = match after_copy > |text|::REL32_SPAN {
+                    let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
+                    let next_length: u64 = match after_copy > |text|::REL32_SPAN {
                         true -> after_copy,
                         false -> {
                             // `NEG dst` (3 bytes: REX.W 0xF7 /3)
@@ -629,11 +662,11 @@ machine encode_x86_64_instruction(
                                 }
                             );
                             let modrm: u8 = 216u8 | (destination & 7u8);
-                            let seq: [u8; 3] = [rex, 247u8, modrm];
-                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                            let instruction_bytes: [u8; 3] = [rex, 247u8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -645,7 +678,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -654,14 +687,14 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
             match {
-                destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || destination == 4u8 || lhs == 10u8 || lhs == 11u8 || rhs == 10u8 || rhs == 11u8 || destination == 10u8 || destination == 11u8 ->
+                destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || destination == 4u8 || left_operand == 10u8 || left_operand == 11u8 || right_operand == 10u8 || right_operand == 11u8 || destination == 10u8 || destination == 11u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                inst.auxiliary_kind > 3u8 ->
+                instruction.auxiliary_kind > 3u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -669,33 +702,33 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    let aliased: bool8 = destination == lhs || destination == rhs;
+                    let aliased: bool8 = destination == left_operand || destination == right_operand;
                     let temporary: u8 = match {
                         !aliased -> destination,
-                        lhs != 12u8 && rhs != 12u8 && destination != 12u8 -> 12u8,
-                        lhs != 13u8 && rhs != 13u8 && destination != 13u8 -> 13u8,
-                        lhs != 14u8 && rhs != 14u8 && destination != 14u8 -> 14u8,
+                        left_operand != 12u8 && right_operand != 12u8 && destination != 12u8 -> 12u8,
+                        left_operand != 13u8 && right_operand != 13u8 && destination != 13u8 -> 13u8,
+                        left_operand != 14u8 && right_operand != 14u8 && destination != 14u8 -> 14u8,
                         _ -> 15u8
                     };
                     let start: u64 = match aliased {
                         true -> {
-                            let push_seq: [u8; 2] = [65u8, 84u8 + (temporary - 12u8)];
-                            |text|::append_text_slice(@push_seq[..], 2u64, cursor.text_len, text_store)
+                            let push_sequence: [u8; 2] = [65u8, 84u8 + (temporary - 12u8)];
+                            |text|::append_text_slice(@push_sequence[..], 2u64, cursor.text_len, text_store)
                         },
                         false -> cursor.text_len
                     };
-                    mutable scan_buf: [u8; 1024];
+                    mutable scan_buffer: [u8; 1024];
                     let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_scan_byte_sequence(
-                        inst.auxiliary_kind,
-                        lhs,
-                        rhs,
+                        instruction.auxiliary_kind,
+                        left_operand,
+                        right_operand,
                         10u8,
                         11u8,
                         temporary,
-                        @mutable scan_buf[..]
+                        @mutable scan_buffer[..]
                     );
-                    let after_scan: u64 = match encoded.ok && start <= |text|::REL32_SPAN && encoded.next_len <= scan_buf.length {
-                        true -> |text|::append_text_slice(@scan_buf[..], encoded.next_len, start, text_store),
+                    let after_scan: u64 = match encoded.ok && start <= |text|::REL32_SPAN && encoded.next_len <= scan_buffer.length {
+                        true -> |text|::append_text_slice(@scan_buffer[..], encoded.next_len, start, text_store),
                         false -> |text|::REL32_SPAN + 1u64
                     };
                     let end: u64 = match {
@@ -706,8 +739,8 @@ machine encode_x86_64_instruction(
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false -> {
-                                    let pop_seq: [u8; 2] = [65u8, 92u8 + (temporary - 12u8)];
-                                    |text|::append_text_slice(@pop_seq[..], 2u64, after_copy, text_store)
+                                    let pop_sequence: [u8; 2] = [65u8, 92u8 + (temporary - 12u8)];
+                                    |text|::append_text_slice(@pop_sequence[..], 2u64, after_copy, text_store)
                                 }
                             }
                         }
@@ -731,18 +764,18 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_BIT_OP -> {
-            let valid_aux: bool8 = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
-                || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES;
-            let valid_width: bool8 = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
+            let valid_aux: bool8 = instruction.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || instruction.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
+                || instruction.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES || instruction.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES;
+            let valid_width: bool8 = instruction.shift_amount == 8u8 || instruction.shift_amount == 16u8 || instruction.shift_amount == 32u8 || instruction.shift_amount == 64u8;
             match {
-                destination >= 16u8 || lhs >= 16u8 ->
+                destination >= 16u8 || left_operand >= 16u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                !valid_aux || !valid_width || inst.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
+                !valid_aux || !valid_width || instruction.source_right_preg != |bound_ir|::PHYS_REG_NONE ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -750,16 +783,16 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    let next_len: u64 = |x86_integer|::append_x86_scalar_bit_op(
+                    let next_length: u64 = |x86_integer|::append_x86_scalar_bit_op(
                         text_store,
-                        inst.auxiliary_kind,
-                        inst.shift_amount,
-                        lhs,
+                        instruction.auxiliary_kind,
+                        instruction.shift_amount,
+                        left_operand,
                         destination,
                         cursor.text_len,
                         workspace
                     );
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -771,7 +804,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -779,7 +812,7 @@ machine encode_x86_64_instruction(
             }
         },
         |machine_forms|::is_extension(operation) -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -787,7 +820,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, inst.word_extension);
+                    let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, instruction.word_extension);
                     match form.bits == 0u8 || form.bits >= 64u8 {
                         true ->
                             |text|::EncodeCursor {
@@ -797,16 +830,16 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let next_len: u64 = |x86_integer|::append_x86_integer_input(
+                            let next_length: u64 = |x86_integer|::append_x86_integer_input(
                                 text_store,
-                                lhs,
+                                left_operand,
                                 destination,
                                 form.bits as u16,
                                 form.signed,
                                 cursor.text_len,
                                 workspace
                             );
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -818,7 +851,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -828,13 +861,13 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RI || operation == |machine_forms|::OP_SHR_U_RI || operation == |machine_forms|::OP_ROR_RI -> {
-            let is_ror32: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind == |machine_forms|::ROR_WIDTH_32;
-            let invalid_ror_aux: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind != 0u8 && inst.auxiliary_kind != |machine_forms|::ROR_WIDTH_32;
+            let is_ror32: bool8 = operation == |machine_forms|::OP_ROR_RI && instruction.auxiliary_kind == |machine_forms|::ROR_WIDTH_32;
+            let invalid_ror_aux: bool8 = operation == |machine_forms|::OP_ROR_RI && instruction.auxiliary_kind != 0u8 && instruction.auxiliary_kind != |machine_forms|::ROR_WIDTH_32;
             let max_shift: u8 = match is_ror32 {
                 true -> 32u8,
                 false -> 64u8
             };
-            match destination >= 16u8 || lhs >= 16u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
+            match destination >= 16u8 || left_operand >= 16u8 || invalid_ror_aux || instruction.shift_amount >= max_shift {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -842,15 +875,15 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let use_lea_double: bool8 = operation == |machine_forms|::OP_SHL_RI && inst.shift_amount == 1u8 && destination != lhs && (lhs & 7u8) != 4u8
-                        && (lhs & 7u8) != 5u8;
-                    let next_len: u64 = match {
-                        is_ror32 && inst.shift_amount == 0u8 -> {
-                            let modrm32: u8 = 192u8 | ((lhs & 7u8) << 3u8) | (destination & 7u8);
-                            match lhs >= 8u8 || destination >= 8u8 {
+                    let use_lea_double: bool8 = operation == |machine_forms|::OP_SHL_RI && instruction.shift_amount == 1u8 && destination != left_operand
+                        && (left_operand & 7u8) != 4u8 && (left_operand & 7u8) != 5u8;
+                    let next_length: u64 = match {
+                        is_ror32 && instruction.shift_amount == 0u8 -> {
+                            let modrm32: u8 = 192u8 | ((left_operand & 7u8) << 3u8) | (destination & 7u8);
+                            match left_operand >= 8u8 || destination >= 8u8 {
                                 true -> {
                                     let rex32: u8 = 64u8 | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 4u8,
                                             false -> 0u8
                                         }
@@ -860,43 +893,43 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     );
-                                    let seq: [u8; 3] = [rex32, 137u8, modrm32];
-                                    |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 3] = [rex32, 137u8, modrm32];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                                 },
                                 false -> {
-                                    let seq: [u8; 2] = [137u8, modrm32];
-                                    |text|::append_text_slice(@seq[..], 2u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 2] = [137u8, modrm32];
+                                    |text|::append_text_slice(@instruction_bytes[..], 2u64, cursor.text_len, text_store)
                                 }
                             }
                         },
                         is_ror32 -> {
-                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
+                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false -> {
                                     let modrm: u8 = 200u8 | (destination & 7u8);
                                     match {
-                                        destination >= 8u8 && inst.shift_amount == 1u8 -> {
-                                            let seq: [u8; 3] = [65u8, 209u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                        destination >= 8u8 && instruction.shift_amount == 1u8 -> {
+                                            let instruction_bytes: [u8; 3] = [65u8, 209u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         },
                                         destination >= 8u8 -> {
-                                            let seq: [u8; 4] = [65u8, 193u8, modrm, inst.shift_amount];
-                                            |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 4] = [65u8, 193u8, modrm, instruction.shift_amount];
+                                            |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                         },
-                                        inst.shift_amount == 1u8 -> {
-                                            let seq: [u8; 2] = [209u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 2u64, after_copy, text_store)
+                                        instruction.shift_amount == 1u8 -> {
+                                            let instruction_bytes: [u8; 2] = [209u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 2u64, after_copy, text_store)
                                         },
                                         _ -> {
-                                            let seq: [u8; 3] = [193u8, modrm, inst.shift_amount];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 3] = [193u8, modrm, instruction.shift_amount];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         }
                                     }
                                 }
                             }
                         },
-                        inst.shift_amount == 0u8 -> |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace),
+                        instruction.shift_amount == 0u8 -> |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace),
                         use_lea_double -> {
                             let rex: u8 = 72u8 | (
                                 match destination >= 8u8 {
@@ -904,18 +937,18 @@ machine encode_x86_64_instruction(
                                     false -> 0u8
                                 }
                             ) | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 3u8,
                                     false -> 0u8
                                 }
                             );
                             let modrm: u8 = 4u8 | ((destination & 7u8) << 3u8);
-                            let sib: u8 = ((lhs & 7u8) << 3u8) | (lhs & 7u8);
-                            let seq: [u8; 4] = [rex, 141u8, modrm, sib];
-                            |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                            let sib: u8 = ((left_operand & 7u8) << 3u8) | (left_operand & 7u8);
+                            let instruction_bytes: [u8; 4] = [rex, 141u8, modrm, sib];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
+                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false -> {
@@ -929,21 +962,21 @@ machine encode_x86_64_instruction(
                                         _ -> 200u8 // 0xC8 (/1 ROR)
                                     };
                                     let modrm: u8 = modrm_base | (destination & 7u8);
-                                    match inst.shift_amount == 1u8 {
+                                    match instruction.shift_amount == 1u8 {
                                         true -> {
-                                            let seq: [u8; 3] = [rex, 209u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 3] = [rex, 209u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         },
                                         false -> {
-                                            let seq: [u8; 4] = [rex, 193u8, modrm, inst.shift_amount];
-                                            |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 4] = [rex, 193u8, modrm, instruction.shift_amount];
+                                            |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                         }
                                     }
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -955,7 +988,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -963,7 +996,8 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CSEL -> {
-            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount != |machine_forms|::CSEL_PLAIN {
+            match destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || instruction.auxiliary_kind < 2u8 || instruction.auxiliary_kind > 11u8
+                    || instruction.shift_amount != |machine_forms|::CSEL_PLAIN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -971,52 +1005,52 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let next_len: u64 = match {
-                        lhs == rhs -> |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace),
-                        destination == lhs -> {
+                    let next_length: u64 = match {
+                        left_operand == right_operand -> |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace),
+                        destination == left_operand -> {
                             // `dst` already holds true_val: emit 4-byte `CMOV!cc dst, rhs`.
-                            let inv_cond: u64 = |conditions|::invert_branch_cond_kind(inst.auxiliary_kind as u64);
-                            let cmov_opc: u8 = 64u8 | (|conditions|::x86_jcc_opcode(inv_cond) & 15u8);
+                            let inv_condition: u64 = |conditions|::invert_branch_cond_kind(instruction.auxiliary_kind as u64);
+                            let cmov_opcode: u8 = 64u8 | (|conditions|::x86_jcc_opcode(inv_condition) & 15u8);
                             let rex: u8 = 72u8 | (
                                 match destination >= 8u8 {
                                     true -> 4u8,
                                     false -> 0u8
                                 }
                             ) | (
-                                match rhs >= 8u8 {
+                                match right_operand >= 8u8 {
                                     true -> 1u8,
                                     false -> 0u8
                                 }
                             );
-                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (rhs & 7u8);
-                            let seq: [u8; 4] = [rex, 15u8, cmov_opc, modrm];
-                            |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (right_operand & 7u8);
+                            let instruction_bytes: [u8; 4] = [rex, 15u8, cmov_opcode, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, rhs, cursor.text_len, workspace);
+                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, right_operand, cursor.text_len, workspace);
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false -> {
-                                    let cmov_opc: u8 = 64u8 | (|conditions|::x86_jcc_opcode(inst.auxiliary_kind as u64) & 15u8);
+                                    let cmov_opcode: u8 = 64u8 | (|conditions|::x86_jcc_opcode(instruction.auxiliary_kind as u64) & 15u8);
                                     let rex: u8 = 72u8 | (
                                         match destination >= 8u8 {
                                             true -> 4u8,
                                             false -> 0u8
                                         }
                                     ) | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 1u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (lhs & 7u8);
-                                    let seq: [u8; 4] = [rex, 15u8, cmov_opc, modrm];
-                                    |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                    let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (left_operand & 7u8);
+                                    let instruction_bytes: [u8; 4] = [rex, 15u8, cmov_opcode, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1028,16 +1062,16 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
                 }
             }
         },
-        operation == |machine_forms|::OP_TEST_RR -> |x86_integer|::encode_x86_64_test_rr(text_store, inst, site, cursor, workspace),
+        operation == |machine_forms|::OP_TEST_RR -> |x86_integer|::encode_x86_64_test_rr(text_store, instruction, site, cursor, workspace),
         operation == |machine_forms|::OP_TEST_RI -> {
-            match lhs >= 16u8 {
+            match left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1045,82 +1079,82 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let imm32: u32 = (imm_val & 4294967295u64) as u32;
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let imm32: u32 = (immediate_value & 4294967295u64) as u32;
                     let b0: u8 = (imm32 & 255u32) as u8;
                     let b1: u8 = ((imm32 >> 8u32) & 255u32) as u8;
                     let b2: u8 = ((imm32 >> 16u32) & 255u32) as u8;
                     let b3: u8 = ((imm32 >> 24u32) & 255u32) as u8;
-                    let next_len: u64 = match {
-                        imm_val <= 127u64 && lhs == 0u8 -> {
+                    let next_length: u64 = match {
+                        immediate_value <= 127u64 && left_operand == 0u8 -> {
                             // `TEST AL, imm8` (2 bytes: 0xA8 imm8; ZF/SF=0/CF=0/OF=0 identical to 64-bit TEST).
-                            let seq: [u8; 2] = [168u8, b0];
-                            |text|::append_text_slice(@seq[..], 2u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 2] = [168u8, b0];
+                            |text|::append_text_slice(@instruction_bytes[..], 2u64, cursor.text_len, text_store)
                         },
-                        imm_val <= 127u64 && lhs < 4u8 -> {
+                        immediate_value <= 127u64 && left_operand < 4u8 -> {
                             // `TEST r8, imm8` (3 bytes: 0xF6 /0 imm8 for CL/DL/BL).
-                            let seq: [u8; 3] = [246u8, 192u8 | lhs, b0];
-                            |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 3] = [246u8, 192u8 | left_operand, b0];
+                            |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                         },
-                        imm_val <= 127u64 -> {
+                        immediate_value <= 127u64 -> {
                             // `TEST r8, imm8` (4 bytes: REX 0xF6 /0 imm8 for SPL/BPL/SIL/DIL/R8B..R15B).
-                            let rex: u8 = match lhs >= 8u8 {
+                            let rex: u8 = match left_operand >= 8u8 {
                                 true -> 65u8,
                                 false -> 64u8
                             };
-                            let seq: [u8; 4] = [rex, 246u8, 192u8 | (lhs & 7u8), b0];
-                            |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 4] = [rex, 246u8, 192u8 | (left_operand & 7u8), b0];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                         },
-                        imm_val <= 4294967295u64 && lhs == 0u8 -> {
+                        immediate_value <= 4294967295u64 && left_operand == 0u8 -> {
                             // `TEST EAX, imm32` (5 bytes: 0xA9 imm32)
-                            let seq: [u8; 5] = [169u8, b0, b1, b2, b3];
-                            |text|::append_text_slice(@seq[..], 5u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 5] = [169u8, b0, b1, b2, b3];
+                            |text|::append_text_slice(@instruction_bytes[..], 5u64, cursor.text_len, text_store)
                         },
-                        imm_val <= 4294967295u64 && lhs < 8u8 -> {
+                        immediate_value <= 4294967295u64 && left_operand < 8u8 -> {
                             // `TEST r32, imm32` (6 bytes: 0xF7 /0 imm32)
-                            let seq: [u8; 6] = [247u8, 192u8 | lhs, b0, b1, b2, b3];
-                            |text|::append_text_slice(@seq[..], 6u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 6] = [247u8, 192u8 | left_operand, b0, b1, b2, b3];
+                            |text|::append_text_slice(@instruction_bytes[..], 6u64, cursor.text_len, text_store)
                         },
-                        imm_val <= 4294967295u64 -> {
+                        immediate_value <= 4294967295u64 -> {
                             // `TEST r32d, imm32` (7 bytes: REX.B 0xF7 /0 imm32)
-                            let seq: [u8; 7] = [65u8, 247u8, 192u8 | (lhs & 7u8), b0, b1, b2, b3];
-                            |text|::append_text_slice(@seq[..], 7u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 7] = [65u8, 247u8, 192u8 | (left_operand & 7u8), b0, b1, b2, b3];
+                            |text|::append_text_slice(@instruction_bytes[..], 7u64, cursor.text_len, text_store)
                         },
-                        imm_val >= 18446744071562067968u64 && lhs == 0u8 -> {
+                        immediate_value >= 18446744071562067968u64 && left_operand == 0u8 -> {
                             // Compact 6-byte `TEST RAX, imm32` (REX.W 0xA9 imm32, sign-extended).
-                            let seq: [u8; 6] = [72u8, 169u8, b0, b1, b2, b3];
-                            |text|::append_text_slice(@seq[..], 6u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 6] = [72u8, 169u8, b0, b1, b2, b3];
+                            |text|::append_text_slice(@instruction_bytes[..], 6u64, cursor.text_len, text_store)
                         },
-                        imm_val >= 18446744071562067968u64 -> {
+                        immediate_value >= 18446744071562067968u64 -> {
                             // `TEST r64, imm32` (7 bytes: REX.W 0xF7 /0 imm32, sign-extended)
                             let rex: u8 = 72u8 | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 1u8,
                                     false -> 0u8
                                 }
                             );
-                            let seq: [u8; 7] = [rex, 247u8, 192u8 | (lhs & 7u8), b0, b1, b2, b3];
-                            |text|::append_text_slice(@seq[..], 7u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 7] = [rex, 247u8, 192u8 | (left_operand & 7u8), b0, b1, b2, b3];
+                            |text|::append_text_slice(@instruction_bytes[..], 7u64, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, immediate_value, cursor.text_len, workspace);
                             match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
                                 false -> {
                                     let rex: u8 = 76u8 | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 1u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let modrm: u8 = 192u8 | (3u8 << 3u8) | (lhs & 7u8);
-                                    let seq: [u8; 3] = [rex, 133u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, after_mov, text_store)
+                                    let modrm: u8 = 192u8 | (3u8 << 3u8) | (left_operand & 7u8);
+                                    let instruction_bytes: [u8; 3] = [rex, 133u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, after_mov, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1132,7 +1166,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1141,14 +1175,14 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_CMP_RR -> {
             match {
-                inst.auxiliary_kind != |machine_forms|::CMP_RR_PLAIN || inst.shift_amount != 0u8 ->
+                instruction.auxiliary_kind != |machine_forms|::CMP_RR_PLAIN || instruction.shift_amount != 0u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                         site: site,
                         text_len: 0u64,
                         encoded_count: cursor.encoded_count
                     },
-                lhs >= 16u8 || rhs >= 16u8 ->
+                left_operand >= 16u8 || right_operand >= 16u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1157,20 +1191,20 @@ machine encode_x86_64_instruction(
                     },
                 _ -> {
                     let rex: u8 = 72u8 | (
-                        match rhs >= 8u8 {
+                        match right_operand >= 8u8 {
                             true -> 4u8,
                             false -> 0u8
                         }
                     ) | (
-                        match lhs >= 8u8 {
+                        match left_operand >= 8u8 {
                             true -> 1u8,
                             false -> 0u8
                         }
                     );
-                    let modrm: u8 = 192u8 | ((rhs & 7u8) << 3u8) | (lhs & 7u8);
-                    let seq: [u8; 3] = [rex, 57u8, modrm];
-                    let next_len: u64 = |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let modrm: u8 = 192u8 | ((right_operand & 7u8) << 3u8) | (left_operand & 7u8);
+                    let instruction_bytes: [u8; 3] = [rex, 57u8, modrm];
+                    let next_length: u64 = |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1182,7 +1216,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1190,7 +1224,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_ZERO -> {
-            match lhs >= 16u8 {
+            match left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1199,15 +1233,15 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let rex: u8 = 72u8 | (
-                        match lhs >= 8u8 {
+                        match left_operand >= 8u8 {
                             true -> 5u8,
                             false -> 0u8
                         }
                     );
-                    let modrm: u8 = 192u8 | ((lhs & 7u8) << 3u8) | (lhs & 7u8);
-                    let seq: [u8; 3] = [rex, 133u8, modrm];
-                    let next_len: u64 = |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store);
-                    match next_len > |text|::REL32_SPAN {
+                    let modrm: u8 = 192u8 | ((left_operand & 7u8) << 3u8) | (left_operand & 7u8);
+                    let instruction_bytes: [u8; 3] = [rex, 133u8, modrm];
+                    let next_length: u64 = |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store);
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1219,7 +1253,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1227,7 +1261,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RI -> {
-            match lhs >= 16u8 {
+            match left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1235,38 +1269,38 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
-                    let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                    let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
-                    let next_len: u64 = match {
-                        imm_val == 0u64 -> {
+                    let immediate_value: u64 = instruction.immediate_value;
+                    let fits_imm8: bool8 = immediate_value <= 127u64 || immediate_value >= 18446744073709551488u64;
+                    let fits_imm32: bool8 = immediate_value <= 2147483647u64 || immediate_value >= 18446744071562067968u64;
+                    let next_length: u64 = match {
+                        immediate_value == 0u64 -> {
                             // `TEST lhs, lhs` (3 bytes: REX.W 0x85 /r) sets CF=0, OF=0, SF, ZF, PF identically to `CMP lhs, 0`.
                             let rex: u8 = 72u8 | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 5u8,
                                     false -> 0u8
                                 }
                             );
-                            let low: u8 = lhs & 7u8;
+                            let low: u8 = left_operand & 7u8;
                             let modrm: u8 = 192u8 | (low << 3u8) | low;
-                            let seq: [u8; 3] = [rex, 133u8, modrm];
-                            |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                            let instruction_bytes: [u8; 3] = [rex, 133u8, modrm];
+                            |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                         },
                         fits_imm8 -> {
                             let rex: u8 = 72u8 | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 1u8,
                                     false -> 0u8
                                 }
                             );
-                            let modrm: u8 = 248u8 | (lhs & 7u8);
-                            let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
-                            |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                            let modrm: u8 = 248u8 | (left_operand & 7u8);
+                            let instruction_bytes: [u8; 4] = [rex, 131u8, modrm, (immediate_value & 255u64) as u8];
+                            |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                         },
-                        fits_imm32 && lhs == 0u8 -> {
+                        fits_imm32 && left_operand == 0u8 -> {
                             // Compact 6-byte `CMP RAX, imm32` (`48 3D imm32`) instead of 7-byte `48 81 F8 imm32`.
-                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                            let seq: [u8; 6] = [
+                            let imm32: u32 = (immediate_value & 4294967295u64) as u32;
+                            let instruction_bytes: [u8; 6] = [
                                 72u8,
                                 61u8,
                                 (imm32 & 255u32) as u8,
@@ -1274,18 +1308,18 @@ machine encode_x86_64_instruction(
                                 ((imm32 >> 16u32) & 255u32) as u8,
                                 ((imm32 >> 24u32) & 255u32) as u8
                             ];
-                            |text|::append_text_slice(@seq[..], 6u64, cursor.text_len, text_store)
+                            |text|::append_text_slice(@instruction_bytes[..], 6u64, cursor.text_len, text_store)
                         },
                         fits_imm32 -> {
                             let rex: u8 = 72u8 | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 1u8,
                                     false -> 0u8
                                 }
                             );
-                            let modrm: u8 = 248u8 | (lhs & 7u8);
-                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                            let seq: [u8; 7] = [
+                            let modrm: u8 = 248u8 | (left_operand & 7u8);
+                            let imm32: u32 = (immediate_value & 4294967295u64) as u32;
+                            let instruction_bytes: [u8; 7] = [
                                 rex,
                                 129u8,
                                 modrm,
@@ -1294,27 +1328,27 @@ machine encode_x86_64_instruction(
                                 ((imm32 >> 16u32) & 255u32) as u8,
                                 ((imm32 >> 24u32) & 255u32) as u8
                             ];
-                            |text|::append_text_slice(@seq[..], 7u64, cursor.text_len, text_store)
+                            |text|::append_text_slice(@instruction_bytes[..], 7u64, cursor.text_len, text_store)
                         },
                         _ -> {
-                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, immediate_value, cursor.text_len, workspace);
                             match after_mov > |text|::REL32_SPAN {
                                 true -> after_mov,
                                 false -> {
                                     let rex: u8 = 76u8 | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 1u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let modrm: u8 = 192u8 | (3u8 << 3u8) | (lhs & 7u8);
-                                    let seq: [u8; 3] = [rex, 57u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, after_mov, text_store)
+                                    let modrm: u8 = 192u8 | (3u8 << 3u8) | (left_operand & 7u8);
+                                    let instruction_bytes: [u8; 3] = [rex, 57u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, after_mov, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1326,7 +1360,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1334,7 +1368,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI || operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1342,29 +1376,30 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let imm_val: u64 = inst.immediate_value;
+                    let immediate_value: u64 = instruction.immediate_value;
                     let is_add_sub: bool8 = operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI;
-                    let is_zero_identity: bool8 = imm_val == 0u64 && (is_add_sub || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI);
+                    let is_zero_identity: bool8 = immediate_value == 0u64 && (is_add_sub || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI);
                     let signed_offset: u64 = match operation == |machine_forms|::OP_SUB_RI {
-                        true -> 0u64 -% imm_val,
-                        false -> imm_val
+                        true -> 0u64 -% immediate_value,
+                        false -> immediate_value
                     };
                     let neg_signed_offset: u64 = 0u64 -% signed_offset;
-                    let lea_pos: bool8 = signed_offset <= 2147483647u64;
-                    let lea_neg: bool8 = !lea_pos && neg_signed_offset <= 2147483647u64;
-                    let is_and_mask_op: bool8 = (operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK) && !inst.writes_flags;
-                    let next_len: u64 = match {
-                        is_zero_identity || (is_and_mask_op && imm_val == 18446744073709551615u64) ->
-                            |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace),
-                        is_and_mask_op && imm_val == 0u64 ->
+                    let lea_position: bool8 = signed_offset <= 2147483647u64;
+                    let lea_neg: bool8 = !lea_position && neg_signed_offset <= 2147483647u64;
+                    let is_and_mask_operation: bool8 = (operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK)
+                        && !instruction.writes_flags;
+                    let next_length: u64 = match {
+                        is_zero_identity || (is_and_mask_operation && immediate_value == 18446744073709551615u64) ->
+                            |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace),
+                        is_and_mask_operation && immediate_value == 0u64 ->
                             |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, destination, 0u64, cursor.text_len, workspace),
-                        is_and_mask_op && imm_val == 255u64 -> {
+                        is_and_mask_operation && immediate_value == 255u64 -> {
                             // 3-operand `MOVZX dst32, lhs8` (3B for low regs, 4B with REX for SPL/BPL/SIL/DIL/R8..R15).
-                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (lhs & 7u8);
-                            match destination < 8u8 && lhs < 4u8 {
+                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (left_operand & 7u8);
+                            match destination < 8u8 && left_operand < 4u8 {
                                 true -> {
-                                    let seq: [u8; 3] = [15u8, 182u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 3] = [15u8, 182u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     let rex: u8 = 64u8 | (
@@ -1373,23 +1408,23 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     ) | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 1u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let seq: [u8; 4] = [rex, 15u8, 182u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 4] = [rex, 15u8, 182u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                                 }
                             }
                         },
-                        is_and_mask_op && imm_val == 65535u64 -> {
+                        is_and_mask_operation && immediate_value == 65535u64 -> {
                             // 3-operand `MOVZX dst32, lhs16` (3B for low regs, 4B with REX for R8..R15).
-                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (lhs & 7u8);
-                            match destination < 8u8 && lhs < 8u8 {
+                            let modrm: u8 = 192u8 | ((destination & 7u8) << 3u8) | (left_operand & 7u8);
+                            match destination < 8u8 && left_operand < 8u8 {
                                 true -> {
-                                    let seq: [u8; 3] = [15u8, 183u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 3] = [15u8, 183u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     let rex: u8 = 64u8 | (
@@ -1398,27 +1433,27 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     ) | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 1u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let seq: [u8; 4] = [rex, 15u8, 183u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 4] = [rex, 15u8, 183u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                                 }
                             }
                         },
-                        is_and_mask_op && imm_val == 4294967295u64 -> {
+                        is_and_mask_operation && immediate_value == 4294967295u64 -> {
                             // 3-operand 32-bit `MOV dst32, lhs32` (2B for low regs, 3B with REX; zero-extends to 64 bits).
-                            let modrm: u8 = 192u8 | ((lhs & 7u8) << 3u8) | (destination & 7u8);
-                            match destination < 8u8 && lhs < 8u8 {
+                            let modrm: u8 = 192u8 | ((left_operand & 7u8) << 3u8) | (destination & 7u8);
+                            match destination < 8u8 && left_operand < 8u8 {
                                 true -> {
-                                    let seq: [u8; 2] = [137u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 2u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 2] = [137u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 2u64, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     let rex: u8 = 64u8 | (
-                                        match lhs >= 8u8 {
+                                        match left_operand >= 8u8 {
                                             true -> 4u8,
                                             false -> 0u8
                                         }
@@ -1428,50 +1463,50 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     );
-                                    let seq: [u8; 3] = [rex, 137u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 3] = [rex, 137u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, cursor.text_len, text_store)
                                 }
                             }
                         },
-                        is_and_mask_op && imm_val > 127u64 && imm_val <= 4294967295u64 -> {
+                        is_and_mask_operation && immediate_value > 127u64 && immediate_value <= 4294967295u64 -> {
                             // 32-bit `AND dst32, imm32` (zero-extends to 64 bits; saves REX.W and handles 0x8000_0000..0xFFFF_FFFE directly).
-                            let after_copy_and32: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
+                            let after_copy_and32: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
                             match after_copy_and32 > |text|::REL32_SPAN {
                                 true -> after_copy_and32,
                                 false -> {
-                                    let imm32: u32 = (imm_val & 4294967295u64) as u32;
+                                    let imm32: u32 = (immediate_value & 4294967295u64) as u32;
                                     let b0: u8 = (imm32 & 255u32) as u8;
                                     let b1: u8 = ((imm32 >> 8u32) & 255u32) as u8;
                                     let b2: u8 = ((imm32 >> 16u32) & 255u32) as u8;
                                     let b3: u8 = ((imm32 >> 24u32) & 255u32) as u8;
                                     match {
                                         destination == 0u8 -> {
-                                            let seq: [u8; 5] = [37u8, b0, b1, b2, b3];
-                                            |text|::append_text_slice(@seq[..], 5u64, after_copy_and32, text_store)
+                                            let instruction_bytes: [u8; 5] = [37u8, b0, b1, b2, b3];
+                                            |text|::append_text_slice(@instruction_bytes[..], 5u64, after_copy_and32, text_store)
                                         },
                                         destination < 8u8 -> {
-                                            let seq: [u8; 6] = [129u8, 224u8 | destination, b0, b1, b2, b3];
-                                            |text|::append_text_slice(@seq[..], 6u64, after_copy_and32, text_store)
+                                            let instruction_bytes: [u8; 6] = [129u8, 224u8 | destination, b0, b1, b2, b3];
+                                            |text|::append_text_slice(@instruction_bytes[..], 6u64, after_copy_and32, text_store)
                                         },
                                         _ -> {
-                                            let seq: [u8; 7] = [65u8, 129u8, 224u8 | (destination & 7u8), b0, b1, b2, b3];
-                                            |text|::append_text_slice(@seq[..], 7u64, after_copy_and32, text_store)
+                                            let instruction_bytes: [u8; 7] = [65u8, 129u8, 224u8 | (destination & 7u8), b0, b1, b2, b3];
+                                            |text|::append_text_slice(@instruction_bytes[..], 7u64, after_copy_and32, text_store)
                                         }
                                     }
                                 }
                             }
                         },
-                        destination != lhs && is_add_sub && lea_pos ->
-                            |x86_bytes|::append_x86_lea_disp(text_store, destination, lhs, signed_offset, false, cursor.text_len, workspace),
-                        destination != lhs && is_add_sub && lea_neg ->
-                            |x86_bytes|::append_x86_lea_disp(text_store, destination, lhs, neg_signed_offset, true, cursor.text_len, workspace),
+                        destination != left_operand && is_add_sub && lea_position ->
+                            |x86_bytes|::append_x86_lea_disp(text_store, destination, left_operand, signed_offset, false, cursor.text_len, workspace),
+                        destination != left_operand && is_add_sub && lea_neg ->
+                            |x86_bytes|::append_x86_lea_disp(text_store, destination, left_operand, neg_signed_offset, true, cursor.text_len, workspace),
                         _ -> {
-                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
-                            let is_bitwise_not: bool8 = operation == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
-                            let is_inc: bool8 = is_add_sub && ((operation == |machine_forms|::OP_ADD_RI && imm_val == 1u64) || (operation == |machine_forms|::OP_SUB_RI
-                                && imm_val == 18446744073709551615u64));
-                            let is_dec: bool8 = is_add_sub && ((operation == |machine_forms|::OP_SUB_RI && imm_val == 1u64) || (operation == |machine_forms|::OP_ADD_RI
-                                && imm_val == 18446744073709551615u64));
+                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
+                            let is_bitwise_not: bool8 = operation == |machine_forms|::OP_XOR_RI && immediate_value == 18446744073709551615u64;
+                            let is_inc: bool8 = is_add_sub && ((operation == |machine_forms|::OP_ADD_RI && immediate_value == 1u64) || (operation == |machine_forms|::OP_SUB_RI
+                                && immediate_value == 18446744073709551615u64));
+                            let is_dec: bool8 = is_add_sub && ((operation == |machine_forms|::OP_SUB_RI && immediate_value == 1u64) || (operation == |machine_forms|::OP_ADD_RI
+                                && immediate_value == 18446744073709551615u64));
                             let ext: u8 = match operation {
                                 |machine_forms|::OP_ADD_RI -> 0u8,
                                 |machine_forms|::OP_SUB_RI -> 5u8,
@@ -1480,8 +1515,8 @@ machine encode_x86_64_instruction(
                                 |machine_forms|::OP_OR_RI -> 1u8,
                                 _ -> 6u8
                             };
-                            let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                            let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                            let fits_imm8: bool8 = immediate_value <= 127u64 || immediate_value >= 18446744073709551488u64;
+                            let fits_imm32: bool8 = immediate_value <= 2147483647u64 || immediate_value >= 18446744071562067968u64;
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false ->
@@ -1494,8 +1529,8 @@ machine encode_x86_64_instruction(
                                                 }
                                             );
                                             let modrm: u8 = 192u8 | (destination & 7u8);
-                                            let seq: [u8; 3] = [rex, 255u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 3] = [rex, 255u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         },
                                         is_dec -> {
                                             let rex: u8 = 72u8 | (
@@ -1505,8 +1540,8 @@ machine encode_x86_64_instruction(
                                                 }
                                             );
                                             let modrm: u8 = 200u8 | (destination & 7u8);
-                                            let seq: [u8; 3] = [rex, 255u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 3] = [rex, 255u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         },
                                         is_bitwise_not -> {
                                             let rex: u8 = 72u8 | (
@@ -1516,8 +1551,8 @@ machine encode_x86_64_instruction(
                                                 }
                                             );
                                             let modrm: u8 = 208u8 | (destination & 7u8);
-                                            let seq: [u8; 3] = [rex, 247u8, modrm];
-                                            |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 3] = [rex, 247u8, modrm];
+                                            |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                         },
                                         fits_imm8 -> {
                                             let rex: u8 = 72u8 | (
@@ -1527,12 +1562,12 @@ machine encode_x86_64_instruction(
                                                 }
                                             );
                                             let modrm: u8 = 192u8 | (ext << 3u8) | (destination & 7u8);
-                                            let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
-                                            |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                            let instruction_bytes: [u8; 4] = [rex, 131u8, modrm, (immediate_value & 255u64) as u8];
+                                            |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                         },
                                         fits_imm32 && destination == 0u8 -> {
                                             // Compact 6-byte `OP RAX, imm32` (`48 05/2D/25/0D/35 imm32`) instead of 7-byte `48 81 /ext imm32`.
-                                            let rax_op: u8 = match operation {
+                                            let rax_operation: u8 = match operation {
                                                 |machine_forms|::OP_ADD_RI -> 5u8,
                                                 |machine_forms|::OP_SUB_RI -> 45u8,
                                                 |machine_forms|::OP_AND_RI -> 37u8,
@@ -1540,16 +1575,16 @@ machine encode_x86_64_instruction(
                                                 |machine_forms|::OP_OR_RI -> 13u8,
                                                 _ -> 53u8
                                             };
-                                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                                            let seq: [u8; 6] = [
+                                            let imm32: u32 = (immediate_value & 4294967295u64) as u32;
+                                            let instruction_bytes: [u8; 6] = [
                                                 72u8,
-                                                rax_op,
+                                                rax_operation,
                                                 (imm32 & 255u32) as u8,
                                                 ((imm32 >> 8u32) & 255u32) as u8,
                                                 ((imm32 >> 16u32) & 255u32) as u8,
                                                 ((imm32 >> 24u32) & 255u32) as u8
                                             ];
-                                            |text|::append_text_slice(@seq[..], 6u64, after_copy, text_store)
+                                            |text|::append_text_slice(@instruction_bytes[..], 6u64, after_copy, text_store)
                                         },
                                         fits_imm32 -> {
                                             let rex: u8 = 72u8 | (
@@ -1559,8 +1594,8 @@ machine encode_x86_64_instruction(
                                                 }
                                             );
                                             let modrm: u8 = 192u8 | (ext << 3u8) | (destination & 7u8);
-                                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                                            let seq: [u8; 7] = [
+                                            let imm32: u32 = (immediate_value & 4294967295u64) as u32;
+                                            let instruction_bytes: [u8; 7] = [
                                                 rex,
                                                 129u8,
                                                 modrm,
@@ -1569,14 +1604,21 @@ machine encode_x86_64_instruction(
                                                 ((imm32 >> 16u32) & 255u32) as u8,
                                                 ((imm32 >> 24u32) & 255u32) as u8
                                             ];
-                                            |text|::append_text_slice(@seq[..], 7u64, after_copy, text_store)
+                                            |text|::append_text_slice(@instruction_bytes[..], 7u64, after_copy, text_store)
                                         },
                                         _ -> {
-                                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, 11u8, imm_val, after_copy, workspace);
+                                            let after_mov: u64 = |x86_bytes|::append_x86_mov_imm64(
+                                                text_store,
+                                                flags_dead,
+                                                11u8,
+                                                immediate_value,
+                                                after_copy,
+                                                workspace
+                                            );
                                             match after_mov > |text|::REL32_SPAN {
                                                 true -> after_mov,
                                                 false -> {
-                                                    let rr_opc: u8 = match operation {
+                                                    let rr_opcode: u8 = match operation {
                                                         |machine_forms|::OP_ADD_RI -> 1u8,
                                                         |machine_forms|::OP_SUB_RI -> 41u8,
                                                         |machine_forms|::OP_AND_RI -> 33u8,
@@ -1591,8 +1633,8 @@ machine encode_x86_64_instruction(
                                                         }
                                                     );
                                                     let modrm: u8 = 192u8 | (3u8 << 3u8) | (destination & 7u8);
-                                                    let seq: [u8; 3] = [rex, rr_opc, modrm];
-                                                    |text|::append_text_slice(@seq[..], 3u64, after_mov, text_store)
+                                                    let instruction_bytes: [u8; 3] = [rex, rr_opcode, modrm];
+                                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, after_mov, text_store)
                                                 }
                                             }
                                         }
@@ -1600,7 +1642,7 @@ machine encode_x86_64_instruction(
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1612,7 +1654,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1620,7 +1662,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHR_S_RI -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1628,11 +1670,11 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
-                    let shift_imm: u8 = inst.shift_amount & 63u8;
-                    let next_len: u64 = match {
+                    let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
+                    let shift_immediate: u8 = instruction.shift_amount & 63u8;
+                    let next_length: u64 = match {
                         after_copy > |text|::REL32_SPAN -> after_copy,
-                        shift_imm == 0u8 -> after_copy,
+                        shift_immediate == 0u8 -> after_copy,
                         _ -> {
                             let rex: u8 = 72u8 | (
                                 match destination >= 8u8 {
@@ -1641,19 +1683,19 @@ machine encode_x86_64_instruction(
                                 }
                             );
                             let modrm: u8 = 248u8 | (destination & 7u8);
-                            match shift_imm == 1u8 {
+                            match shift_immediate == 1u8 {
                                 true -> {
-                                    let seq: [u8; 3] = [rex, 209u8, modrm];
-                                    |text|::append_text_slice(@seq[..], 3u64, after_copy, text_store)
+                                    let instruction_bytes: [u8; 3] = [rex, 209u8, modrm];
+                                    |text|::append_text_slice(@instruction_bytes[..], 3u64, after_copy, text_store)
                                 },
                                 false -> {
-                                    let seq: [u8; 4] = [rex, 193u8, modrm, shift_imm];
-                                    |text|::append_text_slice(@seq[..], 4u64, after_copy, text_store)
+                                    let instruction_bytes: [u8; 4] = [rex, 193u8, modrm, shift_immediate];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, after_copy, text_store)
                                 }
                             }
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1665,7 +1707,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1673,7 +1715,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RR || operation == |machine_forms|::OP_SHR_U_RR || operation == |machine_forms|::OP_SHR_S_RR -> {
-            encode_x86_shift_rr(text_store, operation, destination, lhs, rhs, site, cursor, workspace)
+            encode_x86_shift_rr(text_store, operation, destination, left_operand, right_operand, site, cursor, workspace)
         },
         operation == |machine_forms|::OP_MAT_BOOL -> {
             match destination >= 16u8 {
@@ -1684,7 +1726,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let setcc_opc: u8 = match inst.auxiliary_kind {
+                    let setcc_opcode: u8 = match instruction.auxiliary_kind {
                         0u8 -> 148u8, // SETE
                         1u8 -> 156u8, // SETL
                         2u8 -> 146u8, // SETB
@@ -1697,12 +1739,12 @@ machine encode_x86_64_instruction(
                         _ -> 149u8 // SETNE (5)
                     };
                     let dlow: u8 = destination & 7u8;
-                    let next_len: u64 = match destination < 4u8 {
+                    let next_length: u64 = match destination < 4u8 {
                         true -> {
                             // Low byte regs (AL/CL/DL/BL) need no REX for SETcc or 32-bit MOVZX (6 bytes instead of 8).
                             let seq6: [u8; 6] = [
                                 15u8,
-                                setcc_opc,
+                                setcc_opcode,
                                 192u8 | dlow,
                                 15u8,
                                 182u8,
@@ -1726,7 +1768,7 @@ machine encode_x86_64_instruction(
                             let seq8: [u8; 8] = [
                                 rex_set,
                                 15u8,
-                                setcc_opc,
+                                setcc_opcode,
                                 192u8 | dlow,
                                 rex_zx,
                                 15u8,
@@ -1736,7 +1778,7 @@ machine encode_x86_64_instruction(
                             |text|::append_text_slice(@seq8[..], 8u64, cursor.text_len, text_store)
                         }
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1748,7 +1790,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1756,12 +1798,12 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CALL_EXTERNAL -> {
-            let call_seq: [u8; 6] = [255u8, 21u8, 0u8, 0u8, 0u8, 0u8];
+            let call_sequence: [u8; 6] = [255u8, 21u8, 0u8, 0u8, 0u8, 0u8];
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.slot_call_count;
-            let import_idx: u64 = inst.call_target_id;
-            let linux: bool8 = import_idx < imports.count && import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
-            match import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
+            let import_index: u64 = instruction.call_target_id;
+            let linux: bool8 = import_index < imports.count && import_index < imports.entries.length && imports.entries[import_index].is_linux_syscall;
+            match import_index >= imports.count || import_index >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1773,21 +1815,21 @@ machine encode_x86_64_instruction(
                         true ->
                             emit_linux_syscall(
                                 text_store,
-                                imports.entries[import_idx].syscall_number,
-                                imports.entries[import_idx].is_process_exit,
-                                inst.call_arg_count as u64,
+                                imports.entries[import_index].syscall_number,
+                                imports.entries[import_index].is_process_exit,
+                                instruction.call_arg_count as u64,
                                 cursor.text_len,
                                 workspace
                             ),
-                        false -> |text|::append_text_slice(@call_seq[..], 6u64, cursor.text_len, text_store)
+                        false -> |text|::append_text_slice(@call_sequence[..], 6u64, cursor.text_len, text_store)
                     };
-                    let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count as u64, layout.register_count);
+                    let slots: u64 = |calls|::outgoing_slots(instruction.call_arg_count as u64, layout.register_count);
                     let after_call: u64 = match {
                         slots == 0 -> returned,
                         slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
                         _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
                     };
-                    match after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64 || import_idx > 4294967295u64)) {
+                    match after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64 || import_index > 4294967295u64)) {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1796,21 +1838,21 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            match !linux && iat_slot < slot_calls.length && call_site_offset <= 4294967295u64 && import_idx <= 4294967295u64 {
+                            match !linux && iat_slot < slot_calls.length && call_site_offset <= 4294967295u64 && import_index <= 4294967295u64 {
                                 true -> {
-                                    slot_calls[iat_slot] = |thk|::SlotCallSite {
+                                    slot_calls[iat_slot] = |imports_and_thunks|::SlotCallSite {
                                         text_offset: call_site_offset as u32,
-                                        import_index: import_idx as u32
+                                        import_index: import_index as u32
                                     };
                                     workspace.slot_call_count = iat_slot + 1u64;
                                 },
                                 false -> {}
                             };
-                            let next_len: u64 = match destination < 16u8 && destination != 0u8 {
+                            let next_length: u64 = match destination < 16u8 && destination != 0u8 {
                                 true -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 0u8, after_call, workspace),
                                 false -> after_call
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1822,7 +1864,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -1832,10 +1874,10 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CALL_DIRECT -> {
-            let call_seq: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
-            let patch_off: u64 = cursor.text_len +% 1u64;
-            let returned: u64 = |text|::append_text_slice(@call_seq[..], 5u64, cursor.text_len, text_store);
-            let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count as u64, layout.register_count);
+            let call_sequence: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
+            let patch_offset: u64 = cursor.text_len +% 1u64;
+            let returned: u64 = |text|::append_text_slice(@call_sequence[..], 5u64, cursor.text_len, text_store);
+            let slots: u64 = |calls|::outgoing_slots(instruction.call_arg_count as u64, layout.register_count);
             let after_call: u64 = match {
                 slots == 0 -> returned,
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
@@ -1845,8 +1887,8 @@ machine encode_x86_64_instruction(
                 workspace,
                 call_patch_offsets,
                 calls,
-                patch_off,
-                inst.call_target_id,
+                patch_offset,
+                instruction.call_target_id,
                 slots *% 8 +% (layout.shadow_bytes as u64) +% 8
             );
             match !recorded {
@@ -1857,11 +1899,11 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let next_len: u64 = match destination < 16u8 && destination != 0u8 {
+                    let next_length: u64 = match destination < 16u8 && destination != 0u8 {
                         true -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 0u8, after_call, workspace),
                         false -> after_call
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1873,7 +1915,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1881,7 +1923,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_LOAD_MEM -> {
-            match destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1889,9 +1931,9 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let width: u8 = match inst.memory_width_bytes == 0u8 {
+                    let width: u8 = match instruction.memory_width_bytes == 0u8 {
                         true -> 8u8,
-                        false -> inst.memory_width_bytes
+                        false -> instruction.memory_width_bytes
                     };
                     let rex_rb: u8 = 64u8 | (
                         match destination >= 8u8 {
@@ -1899,12 +1941,12 @@ machine encode_x86_64_instruction(
                             false -> 0u8
                         }
                     ) | (
-                        match lhs >= 8u8 {
+                        match left_operand >= 8u8 {
                             true -> 1u8,
                             false -> 0u8
                         }
                     );
-                    let after_opc: u64 = match width {
+                    let after_opcode: u64 = match width {
                         8u8 -> {
                             let pre: [u8; 2] = [rex_rb | 8u8, 139u8];
                             |text|::append_text_slice(@pre[..], 2u64, cursor.text_len, text_store)
@@ -1944,11 +1986,12 @@ machine encode_x86_64_instruction(
                             },
                         _ -> |text|::INVALID_OFFSET
                     };
-                    let next_len: u64 = match after_opc > |text|::REL32_SPAN {
-                        true -> after_opc,
-                        false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, destination, lhs, inst.memory_offset, after_opc, workspace)
+                    let next_length: u64 = match after_opcode > |text|::REL32_SPAN {
+                        true -> after_opcode,
+                        false ->
+                            |x86_bytes|::append_x86_mem_modrm_disp32(text_store, destination, left_operand, instruction.memory_offset, after_opcode, workspace)
                     };
-                    match next_len > |text|::REL32_SPAN {
+                    match next_length > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1960,7 +2003,7 @@ machine encode_x86_64_instruction(
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
-                                text_len: next_len,
+                                text_len: next_length,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }
@@ -1969,7 +2012,7 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_SHIFTED_ALU_RR -> {
             // x86-64 scaled-index `LEA dst, [lhs + rhs * (1 << shift)]` for aux=1 (ADD), shift in 1..=3.
-            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || rhs == 4u8 {
+            match destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || right_operand == 4u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1977,7 +2020,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    match inst.auxiliary_kind != 1u8 || inst.shift_amount < 1u8 || inst.shift_amount > 3u8 {
+                    match instruction.auxiliary_kind != 1u8 || instruction.shift_amount < 1u8 || instruction.shift_amount > 3u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -1992,31 +2035,31 @@ machine encode_x86_64_instruction(
                                     false -> 0u8
                                 }
                             ) | (
-                                match rhs >= 8u8 {
+                                match right_operand >= 8u8 {
                                     true -> 2u8,
                                     false -> 0u8
                                 }
                             ) | (
-                                match lhs >= 8u8 {
+                                match left_operand >= 8u8 {
                                     true -> 1u8,
                                     false -> 0u8
                                 }
                             );
-                            let sib: u8 = (inst.shift_amount << 6u8) | ((rhs & 7u8) << 3u8) | (lhs & 7u8);
-                            let next_len: u64 = match (lhs & 7u8) == 5u8 {
+                            let sib: u8 = (instruction.shift_amount << 6u8) | ((right_operand & 7u8) << 3u8) | (left_operand & 7u8);
+                            let next_length: u64 = match (left_operand & 7u8) == 5u8 {
                                 true -> {
                                     // RBP/R13 base requires mod=01 + disp8=0 with SIB.
                                     let modrm: u8 = 64u8 | ((destination & 7u8) << 3u8) | 4u8;
-                                    let seq: [u8; 5] = [rex, 141u8, modrm, sib, 0u8];
-                                    |text|::append_text_slice(@seq[..], 5u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 5] = [rex, 141u8, modrm, sib, 0u8];
+                                    |text|::append_text_slice(@instruction_bytes[..], 5u64, cursor.text_len, text_store)
                                 },
                                 false -> {
                                     let modrm: u8 = ((destination & 7u8) << 3u8) | 4u8;
-                                    let seq: [u8; 4] = [rex, 141u8, modrm, sib];
-                                    |text|::append_text_slice(@seq[..], 4u64, cursor.text_len, text_store)
+                                    let instruction_bytes: [u8; 4] = [rex, 141u8, modrm, sib];
+                                    |text|::append_text_slice(@instruction_bytes[..], 4u64, cursor.text_len, text_store)
                                 }
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2028,7 +2071,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -2038,9 +2081,9 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_MUL_ADD_SHIFTED -> {
-            let add_shift: u8 = inst.auxiliary_kind;
-            let final_shift: u8 = inst.shift_amount;
-            match destination >= 16u8 || lhs >= 16u8 {
+            let add_shift: u8 = instruction.auxiliary_kind;
+            let final_shift: u8 = instruction.shift_amount;
+            match destination >= 16u8 || left_operand >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -2061,11 +2104,11 @@ machine encode_x86_64_instruction(
                             },
                         false -> {
                             // `rsp` (4) cannot be an x86-64 SIB index; stage into `r11` if needed.
-                            let work_lhs: u8 = match lhs == 4u8 {
+                            let work_left_operand: u8 = match left_operand == 4u8 {
                                 true -> 11u8,
-                                false -> lhs
+                                false -> left_operand
                             };
-                            let after_stage: u64 = match lhs == 4u8 {
+                            let after_stage: u64 = match left_operand == 4u8 {
                                 true -> |x86_bytes|::append_x86_copy_i64(text_store, 11u8, 4u8, cursor.text_len, workspace),
                                 false -> cursor.text_len
                             };
@@ -2078,29 +2121,29 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     ) | (
-                                        match work_lhs >= 8u8 {
+                                        match work_left_operand >= 8u8 {
                                             true -> 3u8,
                                             false -> 0u8
                                         }
                                     );
-                                    let wl_low: u8 = work_lhs & 7u8;
+                                    let wl_low: u8 = work_left_operand & 7u8;
                                     let sib: u8 = (add_shift << 6u8) | (wl_low << 3u8) | wl_low;
                                     match wl_low == 5u8 {
                                         true -> {
                                             // `rbp`/`r13` base requires `mod=01` + `disp8=0`.
                                             let modrm: u8 = 68u8 | ((destination & 7u8) << 3u8);
-                                            let seq: [u8; 5] = [rex, 141u8, modrm, sib, 0u8];
-                                            |text|::append_text_slice(@seq[..], 5u64, after_stage, text_store)
+                                            let instruction_bytes: [u8; 5] = [rex, 141u8, modrm, sib, 0u8];
+                                            |text|::append_text_slice(@instruction_bytes[..], 5u64, after_stage, text_store)
                                         },
                                         false -> {
                                             let modrm: u8 = 4u8 | ((destination & 7u8) << 3u8);
-                                            let seq: [u8; 4] = [rex, 141u8, modrm, sib];
-                                            |text|::append_text_slice(@seq[..], 4u64, after_stage, text_store)
+                                            let instruction_bytes: [u8; 4] = [rex, 141u8, modrm, sib];
+                                            |text|::append_text_slice(@instruction_bytes[..], 4u64, after_stage, text_store)
                                         }
                                     }
                                 }
                             };
-                            let next_len: u64 = match final_shift == 0u8 || after_lea > |text|::REL32_SPAN {
+                            let next_length: u64 = match final_shift == 0u8 || after_lea > |text|::REL32_SPAN {
                                 true -> after_lea,
                                 false -> {
                                     let rex_sh: u8 = 72u8 | (
@@ -2109,11 +2152,11 @@ machine encode_x86_64_instruction(
                                             false -> 0u8
                                         }
                                     );
-                                    let sh_seq: [u8; 4] = [rex_sh, 193u8, 224u8 | (destination & 7u8), final_shift];
-                                    |text|::append_text_slice(@sh_seq[..], 4u64, after_lea, text_store)
+                                    let sh_sequence: [u8; 4] = [rex_sh, 193u8, 224u8 | (destination & 7u8), final_shift];
+                                    |text|::append_text_slice(@sh_sequence[..], 4u64, after_lea, text_store)
                                 }
                             };
-                            match next_len > |text|::REL32_SPAN {
+                            match next_length > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2125,7 +2168,7 @@ machine encode_x86_64_instruction(
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
-                                        text_len: next_len,
+                                        text_len: next_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
                             }
@@ -2144,10 +2187,10 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_const_copy_bytes_x64(
-                        lhs,
-                        rhs,
+                        left_operand,
+                        right_operand,
                         destination,
-                        inst.immediate_value,
+                        instruction.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
                     match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
@@ -2174,8 +2217,8 @@ machine encode_x86_64_instruction(
                 false -> {
                     let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_const_zero_bytes_x64(
                         destination,
-                        lhs,
-                        inst.immediate_value,
+                        left_operand,
+                        instruction.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
                     match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
@@ -2191,7 +2234,8 @@ machine encode_x86_64_instruction(
                 }
             }
         },
-        operation == |machine_forms|::OP_SCALAR_FLOAT -> encode_x86_64_scalar_float(text_store, lhs, rhs, destination, inst.auxiliary_kind, site, cursor),
+        operation == |machine_forms|::OP_SCALAR_FLOAT ->
+            encode_x86_64_scalar_float(text_store, left_operand, right_operand, destination, instruction.auxiliary_kind, site, cursor),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -2204,24 +2248,25 @@ machine encode_x86_64_instruction(
 
 machine encode_x86_64_scalar_float(
     text_store: @mutable [u8],
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
     destination: u8,
-    sub_op: u8,
+    sub_operation: u8,
     site: u64,
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
-    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
-    let regs_valid: bool8 = destination < 16u8 && lhs < 16u8 && ((binary && rhs < 16u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
+    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_operation);
+    let registers_valid: bool8 = destination < 16u8 && left_operand < 16u8 && ((binary && right_operand < 16u8) || (!binary && right_operand == |bound_ir|::PHYS_REG_NONE));
     let outcome: |text|::EncodeCursor = match {
-        sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
+        sub_operation >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                 site: site,
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             },
-        !regs_valid -> |text|::EncodeCursor {
+        !registers_valid ->
+            |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
                 text_len: 0u64,
@@ -2235,43 +2280,43 @@ machine encode_x86_64_scalar_float(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let effective_rhs: u8 = match binary {
-                true -> rhs,
+            let effective_right_operand: u8 = match binary {
+                true -> right_operand,
                 false -> 0u8
             };
             let is_binary32: bool8 = match {
-                sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> false,
-                sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> true,
-                _ -> (sub_op & 1u8) == 0u8
+                sub_operation == |machine_forms|::FLOAT_OP_F32_TO_F64 -> false,
+                sub_operation == |machine_forms|::FLOAT_OP_F64_TO_F32 -> true,
+                _ -> (sub_operation & 1u8) == 0u8
             };
-            let ifa_op: u8 = match {
-                sub_op <= |machine_forms|::FLOAT_OP_ADD_F64 -> |x86_ieee|::IFA_ADD,
-                sub_op <= |machine_forms|::FLOAT_OP_SUB_F64 -> |x86_ieee|::IFA_SUB,
-                sub_op <= |machine_forms|::FLOAT_OP_MUL_F64 -> |x86_ieee|::IFA_MUL,
-                sub_op <= |machine_forms|::FLOAT_OP_DIV_F64 -> |x86_ieee|::IFA_DIV,
-                sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::IFA_CMP,
-                sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IFA_FROM_INT,
-                sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IFA_TRUNC_SAT,
+            let ifa_operation: u8 = match {
+                sub_operation <= |machine_forms|::FLOAT_OP_ADD_F64 -> |x86_ieee|::IFA_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_SUB_F64 -> |x86_ieee|::IFA_SUB,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_F64 -> |x86_ieee|::IFA_MUL,
+                sub_operation <= |machine_forms|::FLOAT_OP_DIV_F64 -> |x86_ieee|::IFA_DIV,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::IFA_CMP,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IFA_FROM_INT,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IFA_TRUNC_SAT,
                 _ -> |x86_ieee|::IFA_CVT_FMT
             };
-            let param_none: u8 = 0u8;
-            let param_invalid: u8 = 255u8;
-            let ifa_param: u8 = match {
-                sub_op <= |machine_forms|::FLOAT_OP_DIV_F64 -> param_none,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |x86_ieee|::CMP_REL_EQ,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |x86_ieee|::CMP_REL_NE,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |x86_ieee|::CMP_REL_LT,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |x86_ieee|::CMP_REL_LE,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |x86_ieee|::CMP_REL_GT,
-                sub_op >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::CMP_REL_GE,
-                sub_op >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |x86_ieee|::IC_I32,
-                sub_op >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IC_I64,
-                sub_op >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |x86_ieee|::IC_I32,
-                sub_op >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IC_I64,
-                sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 || sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> param_none,
-                _ -> param_invalid
+            let parameter_none: u8 = 0u8;
+            let parameter_invalid: u8 = 255u8;
+            let ifa_parameter: u8 = match {
+                sub_operation <= |machine_forms|::FLOAT_OP_DIV_F64 -> parameter_none,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |x86_ieee|::CMP_REL_EQ,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |x86_ieee|::CMP_REL_NE,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |x86_ieee|::CMP_REL_LT,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |x86_ieee|::CMP_REL_LE,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |x86_ieee|::CMP_REL_GT,
+                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::CMP_REL_GE,
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |x86_ieee|::IC_I32,
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IC_I64,
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |x86_ieee|::IC_I32,
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IC_I64,
+                sub_operation == |machine_forms|::FLOAT_OP_F32_TO_F64 || sub_operation == |machine_forms|::FLOAT_OP_F64_TO_F32 -> parameter_none,
+                _ -> parameter_invalid
             };
-            match ifa_param == param_invalid {
+            match ifa_parameter == parameter_invalid {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -2281,10 +2326,10 @@ machine encode_x86_64_scalar_float(
                 false -> {
                     let encoded: |x86_selected|::AppendResult = |x86_ieee|::encode_ieee_float_arithmetic(
                         is_binary32,
-                        ifa_op,
-                        ifa_param,
-                        lhs,
-                        effective_rhs,
+                        ifa_operation,
+                        ifa_parameter,
+                        left_operand,
+                        effective_right_operand,
                         0u8,
                         destination,
                         @mutable text_store[cursor.text_len..]
@@ -2326,22 +2371,22 @@ machine x86_bse_saved_offset(
 
 machine append_x86_load_rsp_disp8(
     text_store: @mutable [u8],
-    dst_reg: u8,
-    disp: u8,
+    destination_register: u8,
+    displacement: u8,
     start: u64
 ) -> u64 {
-    let outcome: u64 = match dst_reg >= 16u8 || start > |text|::REL32_SPAN {
+    let outcome: u64 = match destination_register >= 16u8 || start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let rex: u8 = 72u8 | (
-                match dst_reg >= 8u8 {
+                match destination_register >= 8u8 {
                     true -> 4u8,
                     false -> 0u8
                 }
             );
-            let modrm: u8 = 68u8 | ((dst_reg & 7u8) << 3u8);
-            let seq: [u8; 5] = [rex, 139u8, modrm, 36u8, disp];
-            |text|::append_text_slice(@seq[..], 5u64, start, text_store)
+            let modrm: u8 = 68u8 | ((destination_register & 7u8) << 3u8);
+            let instruction_bytes: [u8; 5] = [rex, 139u8, modrm, 36u8, displacement];
+            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
         }
     };
     outcome
@@ -2349,22 +2394,22 @@ machine append_x86_load_rsp_disp8(
 
 machine append_x86_store_rsp_disp8(
     text_store: @mutable [u8],
-    src_reg: u8,
-    disp: u8,
+    source_register: u8,
+    displacement: u8,
     start: u64
 ) -> u64 {
-    let outcome: u64 = match src_reg >= 16u8 || start > |text|::REL32_SPAN {
+    let outcome: u64 = match source_register >= 16u8 || start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let rex: u8 = 72u8 | (
-                match src_reg >= 8u8 {
+                match source_register >= 8u8 {
                     true -> 4u8,
                     false -> 0u8
                 }
             );
-            let modrm: u8 = 68u8 | ((src_reg & 7u8) << 3u8);
-            let seq: [u8; 5] = [rex, 137u8, modrm, 36u8, disp];
-            |text|::append_text_slice(@seq[..], 5u64, start, text_store)
+            let modrm: u8 = 68u8 | ((source_register & 7u8) << 3u8);
+            let instruction_bytes: [u8; 5] = [rex, 137u8, modrm, 36u8, displacement];
+            |text|::append_text_slice(@instruction_bytes[..], 5u64, start, text_store)
         }
     };
     outcome
@@ -2372,32 +2417,32 @@ machine append_x86_store_rsp_disp8(
 
 machine append_x86_bse_stage(
     text_store: @mutable [u8],
-    arg_spilled: bool8,
-    arg_preg: u8,
-    arg_slot: u16,
-    dst_disp: u8,
+    argument_spilled: bool8,
+    argument_preg: u8,
+    argument_slot: u16,
+    destination_displacement: u8,
     start: u64,
-    ws: @mutable |pipeline|::EmitScratch
+    scratch: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     let outcome: u64 = match start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false ->
-            match arg_spilled {
+            match argument_spilled {
                 true ->
-                    match arg_slot == 0u16 || (arg_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
+                    match argument_slot == 0u16 || (argument_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
-                            let slot_disp: u32 = ((arg_slot - 1u16) as u32) * 8u32 + 96u32;
+                            let slot_displacement: u32 = ((argument_slot - 1u16) as u32) * 8u32 + 96u32;
                             let pre: [u8; 2] = [76u8, 139u8];
                             let after_pre: u64 = |text|::append_text_slice(@pre[..], 2u64, start, text_store);
                             let after_ld: u64 = match after_pre > |text|::REL32_SPAN {
                                 true -> after_pre,
-                                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 14u8, 4u8, slot_disp, after_pre, ws)
+                                false -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 14u8, 4u8, slot_displacement, after_pre, scratch)
                             };
-                            append_x86_store_rsp_disp8(text_store, 14u8, dst_disp, after_ld)
+                            append_x86_store_rsp_disp8(text_store, 14u8, destination_displacement, after_ld)
                         }
                     },
-                false -> append_x86_store_rsp_disp8(text_store, arg_preg, dst_disp, start)
+                false -> append_x86_store_rsp_disp8(text_store, argument_preg, destination_displacement, start)
             }
     };
     outcome
@@ -2410,22 +2455,24 @@ machine append_x86_bse_stage(
 // and restores all saved registers.
 machine encode_x86_64_byte_sequence_equal(
     text_store: @mutable [u8],
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
     destination: u8,
-    left_count_arg: |bound_ir|::CallArgument,
-    right_count_arg: |bound_ir|::CallArgument,
+    left_count_argument: |bound_ir|::CallArgument,
+    right_count_argument: |bound_ir|::CallArgument,
     spill_slot_count: u64,
     site: u64,
     cursor: |text|::EncodeCursor,
-    ws: @mutable |pipeline|::EmitScratch
+    scratch: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let lc_spilled: bool8 = left_count_arg.preg == |bound_ir|::PHYS_REG_NONE && left_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (left_count_arg.spill_slot as u64) <= spill_slot_count;
-    let rc_spilled: bool8 = right_count_arg.preg == |bound_ir|::PHYS_REG_NONE && right_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (right_count_arg.spill_slot as u64) <= spill_slot_count;
-    let lc_ok: bool8 = lc_spilled || left_count_arg.preg < 16u8;
-    let rc_ok: bool8 = rc_spilled || right_count_arg.preg < 16u8;
+    let lc_spilled: bool8 = left_count_argument.preg == |bound_ir|::PHYS_REG_NONE && left_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+        && (left_count_argument.spill_slot as u64) <= spill_slot_count;
+    let rc_spilled: bool8 = right_count_argument.preg == |bound_ir|::PHYS_REG_NONE && right_count_argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE
+        && (right_count_argument.spill_slot as u64) <= spill_slot_count;
+    let lc_ok: bool8 = lc_spilled || left_count_argument.preg < 16u8;
+    let rc_ok: bool8 = rc_spilled || right_count_argument.preg < 16u8;
     let outcome: |text|::EncodeCursor = match {
-        lhs >= 16u8 || rhs >= 16u8 || destination >= 16u8 || !lc_ok || !rc_ok ->
+        left_operand >= 16u8 || right_operand >= 16u8 || destination >= 16u8 || !lc_ok || !rc_ok ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2438,16 +2485,16 @@ machine encode_x86_64_byte_sequence_equal(
                 65u8, 84u8, 65u8, 85u8, 65u8, 86u8, 65u8, 87u8, 65u8, 80u8, 65u8, 81u8, 65u8, 82u8, 65u8, 83u8, 72u8, 131u8, 236u8, 32u8
             ];
             let first_param: u64 = |text|::append_text_slice(@pro[..], 20u64, cursor.text_len, text_store);
-            let s0: u64 = append_x86_bse_stage(text_store, false, lhs, 0u16, 0u8, first_param, ws);
-            let s1: u64 = append_x86_bse_stage(text_store, lc_spilled, left_count_arg.preg, left_count_arg.spill_slot, 8u8, s0, ws);
-            let s2: u64 = append_x86_bse_stage(text_store, false, rhs, 0u16, 16u8, s1, ws);
-            let s3: u64 = append_x86_bse_stage(text_store, rc_spilled, right_count_arg.preg, right_count_arg.spill_slot, 24u8, s2, ws);
+            let s0: u64 = append_x86_bse_stage(text_store, false, left_operand, 0u16, 0u8, first_param, scratch);
+            let s1: u64 = append_x86_bse_stage(text_store, lc_spilled, left_count_argument.preg, left_count_argument.spill_slot, 8u8, s0, scratch);
+            let s2: u64 = append_x86_bse_stage(text_store, false, right_operand, 0u16, 16u8, s1, scratch);
+            let s3: u64 = append_x86_bse_stage(text_store, rc_spilled, right_count_argument.preg, right_count_argument.spill_slot, 24u8, s2, scratch);
             let l0: u64 = append_x86_load_rsp_disp8(text_store, 8u8, 0u8, s3);
             let l1: u64 = append_x86_load_rsp_disp8(text_store, 9u8, 8u8, l0);
             let l2: u64 = append_x86_load_rsp_disp8(text_store, 12u8, 16u8, l1);
             let l3: u64 = append_x86_load_rsp_disp8(text_store, 13u8, 24u8, l2);
-            mutable cmp_buf: [u8; 128];
-            let cmp_res: |x86_selected|::AppendResult = |x86_blf|::encode_compare_byte_sequences(
+            mutable comparison_buffer: [u8; 128];
+            let cmp_result: |x86_selected|::AppendResult = |x86_blf|::encode_compare_byte_sequences(
                 8u8,
                 9u8,
                 12u8,
@@ -2456,28 +2503,28 @@ machine encode_x86_64_byte_sequence_equal(
                 11u8,
                 14u8,
                 15u8,
-                @mutable cmp_buf[..]
+                @mutable comparison_buffer[..]
             );
-            let after_cmp: u64 = match cmp_res.ok && l3 <= |text|::REL32_SPAN && cmp_res.next_len <= cmp_buf.length {
-                true -> |text|::append_text_slice(@cmp_buf[..], cmp_res.next_len, l3, text_store),
+            let after_cmp: u64 = match cmp_result.ok && l3 <= |text|::REL32_SPAN && cmp_result.next_len <= comparison_buffer.length {
+                true -> |text|::append_text_slice(@comparison_buffer[..], cmp_result.next_len, l3, text_store),
                 false -> |text|::INVALID_OFFSET
             };
-            let saved_off: u8 = x86_bse_saved_offset(destination);
-            let after_dst: u64 = match after_cmp > |text|::REL32_SPAN {
+            let saved_offset: u8 = x86_bse_saved_offset(destination);
+            let after_destination: u64 = match after_cmp > |text|::REL32_SPAN {
                 true -> after_cmp,
                 false ->
-                    match saved_off != 255u8 {
-                        true -> append_x86_store_rsp_disp8(text_store, 15u8, saved_off, after_cmp),
-                        false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 15u8, after_cmp, ws)
+                    match saved_offset != 255u8 {
+                        true -> append_x86_store_rsp_disp8(text_store, 15u8, saved_offset, after_cmp),
+                        false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, 15u8, after_cmp, scratch)
                     }
             };
             // add rsp, 32; pop r11..r8, r15..r12
             let ep: [u8; 20] = [
                 72u8, 131u8, 196u8, 32u8, 65u8, 91u8, 65u8, 90u8, 65u8, 89u8, 65u8, 88u8, 65u8, 95u8, 65u8, 94u8, 65u8, 93u8, 65u8, 92u8
             ];
-            let end: u64 = match after_dst > |text|::REL32_SPAN {
-                true -> after_dst,
-                false -> |text|::append_text_slice(@ep[..], 20u64, after_dst, text_store)
+            let end: u64 = match after_destination > |text|::REL32_SPAN {
+                true -> after_destination,
+                false -> |text|::append_text_slice(@ep[..], 20u64, after_destination, text_store)
             };
             match end > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
@@ -2496,23 +2543,23 @@ machine encode_x86_64_byte_sequence_equal(
 machine append_x86_shift_cl_reg(
     text_store: @mutable [u8],
     ext: u8,
-    reg: u8,
-    text_len: u64
+    register_number: u8,
+    text_length: u64
 ) -> u64
-    requires ext <= 7u8 && reg < 16u8
+    requires ext <= 7u8 && register_number < 16u8
 {
-    let outcome: u64 = match text_len > |text|::REL32_SPAN {
-        true -> text_len,
+    let outcome: u64 = match text_length > |text|::REL32_SPAN {
+        true -> text_length,
         false -> {
             let rex: u8 = 72u8 | (
-                match reg >= 8u8 {
+                match register_number >= 8u8 {
                     true -> 1u8,
                     false -> 0u8
                 }
             );
-            let modrm: u8 = 192u8 | (ext << 3u8) | (reg & 7u8);
-            let seq: [u8; 3] = [rex, 211u8, modrm];
-            |text|::append_text_slice(@seq[..], 3u64, text_len, text_store)
+            let modrm: u8 = 192u8 | (ext << 3u8) | (register_number & 7u8);
+            let instruction_bytes: [u8; 3] = [rex, 211u8, modrm];
+            |text|::append_text_slice(@instruction_bytes[..], 3u64, text_length, text_store)
         }
     };
     outcome
@@ -2520,22 +2567,22 @@ machine append_x86_shift_cl_reg(
 
 machine append_x86_push_gpr(
     text_store: @mutable [u8],
-    reg: u8,
-    text_len: u64
+    register_number: u8,
+    text_length: u64
 ) -> u64
-    requires reg < 16u8
+    requires register_number < 16u8
 {
-    let outcome: u64 = match text_len > |text|::REL32_SPAN {
-        true -> text_len,
+    let outcome: u64 = match text_length > |text|::REL32_SPAN {
+        true -> text_length,
         false ->
-            match reg < 8u8 {
+            match register_number < 8u8 {
                 true -> {
-                    let seq1: [u8; 1] = [80u8 + reg];
-                    |text|::append_text_slice(@seq1[..], 1u64, text_len, text_store)
+                    let seq1: [u8; 1] = [80u8 + register_number];
+                    |text|::append_text_slice(@seq1[..], 1u64, text_length, text_store)
                 },
                 false -> {
-                    let seq2: [u8; 2] = [65u8, 80u8 + (reg & 7u8)];
-                    |text|::append_text_slice(@seq2[..], 2u64, text_len, text_store)
+                    let seq2: [u8; 2] = [65u8, 80u8 + (register_number & 7u8)];
+                    |text|::append_text_slice(@seq2[..], 2u64, text_length, text_store)
                 }
             }
     };
@@ -2544,23 +2591,23 @@ machine append_x86_push_gpr(
 
 machine append_x86_load_rsp_top(
     text_store: @mutable [u8],
-    dst: u8,
-    text_len: u64
+    destination: u8,
+    text_length: u64
 ) -> u64
-    requires dst < 16u8
+    requires destination < 16u8
 {
-    let outcome: u64 = match text_len > |text|::REL32_SPAN {
-        true -> text_len,
+    let outcome: u64 = match text_length > |text|::REL32_SPAN {
+        true -> text_length,
         false -> {
             let rex: u8 = 72u8 | (
-                match dst >= 8u8 {
+                match destination >= 8u8 {
                     true -> 4u8,
                     false -> 0u8
                 }
             );
-            let modrm: u8 = ((dst & 7u8) << 3u8) | 4u8;
-            let seq: [u8; 4] = [rex, 139u8, modrm, 36u8];
-            |text|::append_text_slice(@seq[..], 4u64, text_len, text_store)
+            let modrm: u8 = ((destination & 7u8) << 3u8) | 4u8;
+            let instruction_bytes: [u8; 4] = [rex, 139u8, modrm, 36u8];
+            |text|::append_text_slice(@instruction_bytes[..], 4u64, text_length, text_store)
         }
     };
     outcome
@@ -2571,13 +2618,14 @@ machine encode_x86_shift_rr(
     text_store: @mutable [u8],
     operation: u8,
     destination: u8,
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let outcome: |text|::EncodeCursor = match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || destination == 4u8 || lhs == 4u8 || rhs == 4u8 {
+    let outcome: |text|::EncodeCursor = match destination >= 16u8 || left_operand >= 16u8 || right_operand >= 16u8 || destination == 4u8 || left_operand == 4u8
+            || right_operand == 4u8 {
         true -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2592,32 +2640,32 @@ machine encode_x86_shift_rr(
                 _ -> 7u8
             };
             let pop_rcx: [u8; 1] = [89u8];
-            let next_len: u64 = match {
-                destination != 1u8 && rhs == 1u8 -> {
-                    let after_lhs: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, cursor.text_len, workspace);
-                    append_x86_shift_cl_reg(text_store, ext, destination, after_lhs)
+            let next_length: u64 = match {
+                destination != 1u8 && right_operand == 1u8 -> {
+                    let after_left_operand: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, cursor.text_len, workspace);
+                    append_x86_shift_cl_reg(text_store, ext, destination, after_left_operand)
                 },
                 destination != 1u8 -> {
                     let after_save: u64 = append_x86_push_gpr(text_store, 1u8, cursor.text_len);
-                    let after_cnt: u64 = |x86_bytes|::append_x86_copy_i64(text_store, 1u8, rhs, after_save, workspace);
-                    let after_val: u64 = match lhs == 1u8 {
-                        true -> append_x86_load_rsp_top(text_store, destination, after_cnt),
-                        false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, after_cnt, workspace)
+                    let after_count: u64 = |x86_bytes|::append_x86_copy_i64(text_store, 1u8, right_operand, after_save, workspace);
+                    let after_value: u64 = match left_operand == 1u8 {
+                        true -> append_x86_load_rsp_top(text_store, destination, after_count),
+                        false -> |x86_bytes|::append_x86_copy_i64(text_store, destination, left_operand, after_count, workspace)
                     };
-                    let after_shift: u64 = append_x86_shift_cl_reg(text_store, ext, destination, after_val);
+                    let after_shift: u64 = append_x86_shift_cl_reg(text_store, ext, destination, after_value);
                     match after_shift > |text|::REL32_SPAN {
                         true -> after_shift,
                         false -> |text|::append_text_slice(@pop_rcx[..], 1u64, after_shift, text_store)
                     }
                 },
                 _ -> {
-                    let after_push: u64 = append_x86_push_gpr(text_store, lhs, cursor.text_len);
-                    let after_cnt: u64 = |x86_bytes|::append_x86_copy_i64(text_store, 1u8, rhs, after_push, workspace);
-                    let after_shift: u64 = match after_cnt > |text|::REL32_SPAN {
-                        true -> after_cnt,
+                    let after_push: u64 = append_x86_push_gpr(text_store, left_operand, cursor.text_len);
+                    let after_count: u64 = |x86_bytes|::append_x86_copy_i64(text_store, 1u8, right_operand, after_push, workspace);
+                    let after_shift: u64 = match after_count > |text|::REL32_SPAN {
+                        true -> after_count,
                         false -> {
-                            let shift_mem: [u8; 4] = [72u8, 211u8, (ext << 3u8) | 4u8, 36u8];
-                            |text|::append_text_slice(@shift_mem[..], 4u64, after_cnt, text_store)
+                            let shift_memory: [u8; 4] = [72u8, 211u8, (ext << 3u8) | 4u8, 36u8];
+                            |text|::append_text_slice(@shift_memory[..], 4u64, after_count, text_store)
                         }
                     };
                     match after_shift > |text|::REL32_SPAN {
@@ -2626,7 +2674,7 @@ machine encode_x86_shift_rr(
                     }
                 }
             };
-            match next_len > |text|::REL32_SPAN {
+            match next_length > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -2636,7 +2684,7 @@ machine encode_x86_shift_rr(
                 false -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_OK,
                         site: 0u64,
-                        text_len: next_len,
+                        text_len: next_length,
                         encoded_count: cursor.encoded_count +% 1u64
                     }
             }

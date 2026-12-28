@@ -193,10 +193,10 @@ pub(super) fn insert_module_late_vzeroupper(
         Some(vec256_class),
     );
     let mut all_callers_avx_proven = vec![true; function_count_local];
-    for caller_idx in 0..function_count_local {
-        if !entry_avx_proven[caller_idx] {
-            let start = direct_callee_offsets[caller_idx];
-            let end = direct_callee_offsets[caller_idx + 1];
+    for caller_index in 0..function_count_local {
+        if !entry_avx_proven[caller_index] {
+            let start = direct_callee_offsets[caller_index];
+            let end = direct_callee_offsets[caller_index + 1];
             for &callee_idx in &direct_callee_targets[start..end] {
                 all_callers_avx_proven[callee_idx] = false;
             }
@@ -262,17 +262,17 @@ pub(super) fn insert_module_late_vzeroupper(
         let mut changed = true;
         while changed {
             changed = false;
-            for caller_idx in 0..function_count_local {
-                if entry_avx_proven[caller_idx] || callee_requires_clean_entry[caller_idx] {
+            for caller_index in 0..function_count_local {
+                if entry_avx_proven[caller_index] || callee_requires_clean_entry[caller_index] {
                     continue;
                 }
-                let start = direct_callee_offsets[caller_idx];
-                let end = direct_callee_offsets[caller_idx + 1];
+                let start = direct_callee_offsets[caller_index];
+                let end = direct_callee_offsets[caller_index + 1];
                 if direct_callee_targets[start..end]
                     .iter()
                     .any(|&callee_idx| callee_requires_clean_entry[callee_idx])
                 {
-                    callee_requires_clean_entry[caller_idx] = true;
+                    callee_requires_clean_entry[caller_index] = true;
                     changed = true;
                 }
             }
@@ -288,12 +288,12 @@ pub(super) fn insert_module_late_vzeroupper(
         let mut changed = true;
         while changed {
             changed = false;
-            for caller_idx in 0..function_count_local {
-                if !may_dirty_ymm[caller_idx] && !may_enter_dirty[caller_idx] {
+            for caller_index in 0..function_count_local {
+                if !may_dirty_ymm[caller_index] && !may_enter_dirty[caller_index] {
                     continue;
                 }
-                let start = direct_callee_offsets[caller_idx];
-                let end = direct_callee_offsets[caller_idx + 1];
+                let start = direct_callee_offsets[caller_index];
+                let end = direct_callee_offsets[caller_index + 1];
                 for &callee_idx in &direct_callee_targets[start..end] {
                     if entry_avx_proven[callee_idx]
                         && !callee_requires_clean_entry[callee_idx]
@@ -618,7 +618,7 @@ pub(super) fn insert_late_vzeroupper(
         };
         let mut out = Vec::with_capacity(old_len + 2);
         let mut block_inserted = false;
-        for (old_idx, inst) in block.instructions.drain(..).enumerate() {
+        for (old_index, inst) in block.instructions.drain(..).enumerate() {
             if inst.kind == SelectedInstructionKind::VZeroUpper {
                 state = UpperYmmState::Clean;
             } else if call_needs_vzeroupper(&inst.kind) {
@@ -642,7 +642,7 @@ pub(super) fn insert_late_vzeroupper(
                             out.insert(save_index, make_vzeroupper(&mut next_inst_id));
                             if track_settlement {
                                 let threshold = save_index as u32;
-                                for position in &mut pos_map[..old_idx] {
+                                for position in &mut pos_map[..old_index] {
                                     if *position >= threshold {
                                         *position += 1;
                                     }
@@ -669,7 +669,7 @@ pub(super) fn insert_late_vzeroupper(
                 state = UpperYmmState::Dirty;
             }
             if track_settlement {
-                pos_map[old_idx] = out.len() as u32;
+                pos_map[old_index] = out.len() as u32;
             }
             out.push(inst);
         }

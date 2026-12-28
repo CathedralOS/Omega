@@ -98,12 +98,12 @@ pub fn compiler_type_identity(atom: &str) -> String {
 pub fn compiler_type_atom(identity: &str) -> Option<String> {
     use vocabulary::{Label, NameForm, TypeForm};
     let mut visitor = DeclarationIdentitySyntax::default();
-    let mut ty = framing::Reader::new(identity);
-    ty.expect_tag(TypeForm::Named).ok()?;
-    ty.expect(b'(').ok()?;
-    let name = ty.atom(Label::Name, &mut visitor).ok()?;
-    ty.expect(b')').ok()?;
-    ty.finish().ok()?;
+    let mut value_type = framing::Reader::new(identity);
+    value_type.expect_tag(TypeForm::Named).ok()?;
+    value_type.expect(b'(').ok()?;
+    let name = value_type.atom(Label::Name, &mut visitor).ok()?;
+    value_type.expect(b')').ok()?;
+    value_type.finish().ok()?;
     let mut name = framing::Reader::new(&name);
     name.expect_tag(NameForm::CompilerType).ok()?;
     name.expect(b'(').ok()?;
@@ -799,15 +799,15 @@ pub fn erase_schema_regions(declared: &str) -> Option<(String, u32)> {
     if schema.edits.len() > 1 && !schema.edits.is_sorted_by_key(|(start, _, _)| *start) {
         schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
     }
-    let mut out = String::with_capacity(declared.len());
+    let mut output_text = String::with_capacity(declared.len());
     let mut start = 0;
     for (from, to, replacement) in schema.edits {
-        out.push_str(declared.get(start..from)?);
-        out.push_str(replacement);
+        output_text.push_str(declared.get(start..from)?);
+        output_text.push_str(replacement);
         start = to;
     }
-    out.push_str(declared.get(start..)?);
-    Some((out, count))
+    output_text.push_str(declared.get(start..)?);
+    Some((output_text, count))
 }
 
 /// Re-numbers bound borrow regions in `declared` sequentially from `first_region`
@@ -835,16 +835,16 @@ pub fn rebind_schema_regions(declared: &str, first_region: u32) -> Option<(Strin
         region_spans.sort_unstable_by_key(|(start, _)| *start);
     }
     let count = u32::try_from(region_spans.len()).ok()?;
-    let mut out = String::with_capacity(declared.len());
+    let mut output_text = String::with_capacity(declared.len());
     let mut cursor = 0;
     for (index, (from, to)) in region_spans.into_iter().enumerate() {
-        out.push_str(declared.get(cursor..from)?);
+        output_text.push_str(declared.get(cursor..from)?);
         let ordinal = first_region.checked_add(u32::try_from(index).ok()?)?;
-        out.push_str(&schema_region(ordinal as usize));
+        output_text.push_str(&schema_region(ordinal as usize));
         cursor = to;
     }
-    out.push_str(declared.get(cursor..)?);
-    Some((out, count))
+    output_text.push_str(declared.get(cursor..)?);
+    Some((output_text, count))
 }
 
 /// Read a complete borrowed schema type and return its original referent.

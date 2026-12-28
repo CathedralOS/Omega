@@ -66,17 +66,17 @@ pub(super) fn fixed_shape<'a>(
     };
     let semantic = &parameter.semantic;
     let target = &parameter.target;
-    let ty = module.structural_type(semantic.structural_type)?;
-    (contract.structural_type(semantic.structural_type) == Some(ty)
+    let value_type = module.structural_type(semantic.structural_type)?;
+    (contract.structural_type(semantic.structural_type) == Some(value_type)
         && semantic.position == position
         && target.place == place
         && target.structural_type == semantic.structural_type
         && target.access == semantic.access
         && target.multiplicity == semantic.multiplicity
-        && (ty.shape.is_canonical_view_descriptor()
+        && (value_type.shape.is_canonical_view_descriptor()
             || semantic.access == StructuralAccess::SharedBorrow)
-        && terminal_semantics::view_descriptor_parameter(semantic, std::iter::once(ty)))
-    .then_some(&ty.shape)
+        && terminal_semantics::view_descriptor_parameter(semantic, std::iter::once(value_type)))
+    .then_some(&value_type.shape)
 }
 
 /// Verify that `block.instructions[at]` is a `Load64 { byte_offset: 8 }` or a
@@ -460,7 +460,7 @@ mod tests {
         let place = PlaceId::new(1).unwrap();
         let slice_type = StructuralTypeId::new(1).unwrap();
         let elem_type = StructuralTypeId::new(2).unwrap();
-        let view_decl = StructuralTypeDeclaration {
+        let view_declaration = StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
             id: slice_type,
@@ -478,9 +478,9 @@ mod tests {
                 access: None,
             },
         };
-        module.types.structural_types.push(view_decl.clone());
+        module.types.structural_types.push(view_declaration.clone());
 
-        let semantic_param = StructuralParameterDeclaration {
+        let semantic_parameter = StructuralParameterDeclaration {
             place,
             position: 0,
             structural_type: slice_type,
@@ -491,7 +491,7 @@ mod tests {
             additional_input_qualifications: vec![],
         };
         let ptr_shape = ValueShape::integer(8, 8);
-        let target_param = TargetStructuralParameter {
+        let target_parameter = TargetStructuralParameter {
             place,
             structural_type: slice_type,
             access: StructuralAccess::SharedBorrow,
@@ -509,14 +509,14 @@ mod tests {
         };
         let structural_contract = LegalizedStructuralContract {
             result: None,
-            structural_types: vec![view_decl].into(),
+            structural_types: vec![view_declaration].into(),
             structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                 id: place,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
             }]),
             parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
-                semantic: semantic_param,
-                target: target_param,
+                semantic: semantic_parameter,
+                target: target_parameter,
             }]),
             entry_claims: std::sync::Arc::from([]),
             block_entry_claims: std::sync::Arc::from([]),

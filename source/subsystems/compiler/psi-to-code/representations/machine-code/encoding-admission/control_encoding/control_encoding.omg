@@ -186,8 +186,8 @@ public machine expected_field_spec(
                                 aarch64_displacement_offset: 0u64
                             },
                         false -> {
-                            let needs_single_op: bool8 = kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64;
-                            match needs_single_op && machine_operand_count != 1u64 {
+                            let requires_single_operand: bool8 = kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64;
+                            match requires_single_operand && machine_operand_count != 1u64 {
                                 true -> invalid_field_spec(variant),
                                 false ->
                                     match form {

@@ -192,10 +192,10 @@ mod tests {
         }
     }
 
-    fn receipt(claim: u64, arg: u32) -> CompletionReceipt {
+    fn receipt(claim: u64, argument: u32) -> CompletionReceipt {
         CompletionReceipt {
             claim: ClaimId::new(claim).unwrap(),
-            argument_index: arg,
+            argument_index: argument,
             path: Vec::new(),
         }
     }

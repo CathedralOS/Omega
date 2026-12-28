@@ -97,16 +97,19 @@ machine known_bits_from_masked_range(
     high_bits: u64,
     mask: u64
 ) -> KnownBits {
-    let lo: u64 = low_bits & mask;
-    let hi: u64 = high_bits & mask;
-    let diff: u64 = lo ^ hi;
+    let masked_lower_bound: u64 = low_bits & mask;
+    let masked_upper_bound: u64 = high_bits & mask;
+    let diff: u64 = masked_lower_bound ^ masked_upper_bound;
     let var_width: u64 = active_bit_width(diff);
     let variable: u64 = match var_width == 0u64 {
         true -> 0u64,
         false -> bit_width_mask_u64(var_width)
     };
     let fixed: u64 = mask & (~variable);
-    KnownBits { ones: lo & fixed, zeros: (~lo) & fixed }
+    KnownBits {
+        ones: masked_lower_bound & fixed,
+        zeros: (~masked_lower_bound) & fixed
+    }
 }
 
 machine transfer_known_bits(

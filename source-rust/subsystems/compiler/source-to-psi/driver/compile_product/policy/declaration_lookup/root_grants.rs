@@ -416,7 +416,7 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
 
         // Negative twin: private cross-package boundary requirement refused fail-closed.
         let req_hidden = make_req("HiddenClock::now", occ_local);
-        let err = collect_product_root_grants_from_side_tables(
+        let error = collect_product_root_grants_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
@@ -434,7 +434,7 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
         )
         .expect_err("private cross-package root grant must be refused");
         assert!(
-            err[0]
+            error[0]
                 .message
                 .contains("unique visible provider or allowed machine")
         );

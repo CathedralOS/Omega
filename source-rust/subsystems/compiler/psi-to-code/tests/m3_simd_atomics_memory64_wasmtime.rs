@@ -61,22 +61,22 @@ fn wasmtime_invoke_with_flags(
     dir: &Path,
     wasm_bytes: &[u8],
     flags: &[&str],
-    func_name: &str,
-    args: &[&str],
+    function_name: &str,
+    arguments: &[&str],
 ) -> (bool, String, String) {
     let wasmtime_path = wasmtime::require_wasmtime("m3_simd_atomics_memory64_wasmtime");
     let wasm_path = dir.join("test.wasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write test.wasm");
-    let mut cmd = Command::new(&wasmtime_path);
-    cmd.arg("run");
-    for f in flags {
-        cmd.arg(f);
+    let mut command = Command::new(&wasmtime_path);
+    command.arg("run");
+    for flag in flags {
+        command.arg(flag);
     }
-    cmd.arg("--invoke").arg(func_name).arg(&wasm_path);
-    for a in args {
-        cmd.arg(a);
+    command.arg("--invoke").arg(function_name).arg(&wasm_path);
+    for argument in arguments {
+        command.arg(argument);
     }
-    let out = cmd.output().expect("spawn wasmtime run");
+    let out = command.output().expect("spawn wasmtime run");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).trim().to_string(),
@@ -91,9 +91,9 @@ struct TestScratch {
 }
 
 impl TestScratch {
-    fn new(param_count: u32, is_memory64: bool) -> Self {
+    fn new(parameter_count: u32, is_memory64: bool) -> Self {
         Self {
-            next_local: param_count,
+            next_local: parameter_count,
             locals: Vec::new(),
             is_memory64,
         }
@@ -101,10 +101,10 @@ impl TestScratch {
 }
 
 impl SimdScratchAlloc for TestScratch {
-    fn alloc_local(&mut self, ty: ValType) -> u32 {
+    fn alloc_local(&mut self, value_type: ValType) -> u32 {
         let idx = self.next_local;
         self.next_local += 1;
-        self.locals.push(ty);
+        self.locals.push(value_type);
         idx
     }
 
@@ -443,7 +443,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
     let a = sc.alloc_local(ValType::I32);
     let b = sc.alloc_local(ValType::I32);
     let c = sc.alloc_local(ValType::I32);
-    let dst = sc.alloc_local(ValType::I32);
+    let destination = sc.alloc_local(ValType::I32);
     let mut body = vec![
         Instruction::I32Const(0x1000),
         Instruction::LocalSet(a),
@@ -452,7 +452,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         Instruction::I32Const(0x1200),
         Instruction::LocalSet(c),
         Instruction::I32Const(0x1300),
-        Instruction::LocalSet(dst),
+        Instruction::LocalSet(destination),
         // u32x4 add: [10,20,30,40] + [1,2,3,4] -> lane 2 == 33
         Instruction::LocalGet(a),
         Instruction::I32Const(10),
@@ -484,12 +484,12 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         PackedIntegerBinaryOperation::WrappingAddU32x4,
         a,
         b,
-        dst,
+        destination,
         &mut body,
     );
     let lane2_sum = sc.alloc_local(ValType::I32);
     body.extend([
-        Instruction::LocalGet(dst),
+        Instruction::LocalGet(destination),
         Instruction::I32Load(MemArg::new(4, 8)),
         Instruction::LocalSet(lane2_sum),
         // udot_u8x16: lane0 bytes [200, 10, 2, 3] dot [2, 3, 4, 5] = 400+30+8+15 = 453
@@ -505,12 +505,12 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         PackedIntegerBinaryOperation::UdotU8x16ToU32x4,
         a,
         b,
-        dst,
+        destination,
         &mut body,
     );
     let udot0 = sc.alloc_local(ValType::I32);
     body.extend([
-        Instruction::LocalGet(dst),
+        Instruction::LocalGet(destination),
         Instruction::I32Load(MemArg::new(4, 0)),
         Instruction::LocalSet(udot0),
         // f32x4 FMA: lane0 = 2.0 * 3.0 + 4.0 = 10.0 -> truncated i32 == 10
@@ -530,11 +530,11 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         a,
         b,
         c,
-        dst,
+        destination,
         &mut body,
     );
     body.extend([
-        Instruction::LocalGet(dst),
+        Instruction::LocalGet(destination),
         Instruction::F32Load(MemArg::new(4, 0)),
         Instruction::I32TruncF32S,
         Instruction::LocalGet(lane2_sum),
@@ -591,10 +591,10 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
 #[test]
 fn atomics_wait_wake_shared_memory_and_unaligned_trap_execute_in_wasmtime() {
     let mut arena = MemoryArena::new(false, true, Some(4));
-    let str_addr = arena.intern_static(b"ATOMIC_OK", 4);
-    assert_eq!(str_addr, NULL_GUARD_END);
+    let str_address = arena.intern_static(b"ATOMIC_OK", 4);
+    assert_eq!(str_address, NULL_GUARD_END);
     let layout = arena.finalize_layout();
-    let flag_addr = arena.shared_init_flag_addr(&layout);
+    let flag_address = arena.shared_init_flag_addr(&layout);
     let passive_targets = arena.passive_segment_targets();
 
     let init_type = FuncType {
@@ -606,12 +606,12 @@ fn atomics_wait_wake_shared_memory_and_unaligned_trap_execute_in_wasmtime() {
         results: vec![ValType::I32],
     };
 
-    let init_body = build_shared_memory_init_body(flag_addr, &passive_targets, false, 0);
+    let init_body = build_shared_memory_init_body(flag_address, &passive_targets, false, 0);
 
     // Function 1: atomic store + fetch_add + cmpxchg + wait32(not-equal=1, timed-out=2) + notify(0) + passive byte check
     let test_body = vec![
         // Verify passive data initialized byte[0] == 'A' (65)
-        Instruction::I32Const(str_addr as i32),
+        Instruction::I32Const(str_address as i32),
         Instruction::I32Load8U(MemArg::new(1, 0)),
         // Store 100 at 0x2000, fetch_add 23 -> old=100, load == 123
         Instruction::I32Const(0x2000),
@@ -848,7 +848,7 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
     // 2. wasm32 checked u64 -> i32 range narrowing positive & negative twins.
     let arena32 = MemoryArena::new(false, false, None);
     let layout32 = arena32.finalize_layout();
-    let check_ty = FuncType {
+    let check_type = FuncType {
         params: vec![ValType::I64],
         results: vec![ValType::I32],
     };
@@ -857,7 +857,7 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
     narrow_body.push(Instruction::Return);
 
     let mod32 = WasmModule {
-        types: vec![check_ty],
+        types: vec![check_type],
         imports: Vec::new(),
         functions: vec![DefinedFunction {
             type_idx: 0,

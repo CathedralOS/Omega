@@ -55,31 +55,31 @@ fn build_multi_page_syntax_trees() -> (
 
     // Page 1: items, expressions, statements.
     items.push(forest.push_root_item(Item::Use(UseItem::default())));
-    let expr_one = forest
+    let expression_one = forest
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let expr_two = forest.expressions.insert(ExpressionNode::Boolean(true));
-    expressions.push(expr_one);
-    expressions.push(expr_two);
+    let expression_two = forest.expressions.insert(ExpressionNode::Boolean(true));
+    expressions.push(expression_one);
+    expressions.push(expression_two);
     statements.push(
         forest
             .statements
-            .insert(StatementNode::Expression(expr_one)),
+            .insert(StatementNode::Expression(expression_one)),
     );
 
     // Page 3 (with gap at generation 2): all four arenas populated.
     let mut adopted = SyntaxTrees::new_with_generation(SourceId(20), 3);
     items.push(adopted.push_root_item(Item::Use(UseItem::default())));
-    let expr_three = adopted
+    let expression_three = adopted
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-    let expr_four = adopted.expressions.insert(ExpressionNode::Boolean(false));
-    expressions.push(expr_three);
-    expressions.push(expr_four);
+    let expression_four = adopted.expressions.insert(ExpressionNode::Boolean(false));
+    expressions.push(expression_three);
+    expressions.push(expression_four);
     statements.push(
         adopted
             .statements
-            .insert(StatementNode::Expression(expr_three)),
+            .insert(StatementNode::Expression(expression_three)),
     );
     type_references.push(adopted.type_references.insert_unit());
     type_references.push(
@@ -153,11 +153,11 @@ fn dense_symbol_bindings_roundtrip_across_multi_page_handles_and_reject_invalid(
     }
 
     // Invalid and unindexed-generation handles fail closed without mutating storage.
-    let foreign_expr: ExpressionHandle = Handle::from_parts(1, 2);
+    let foreign_expression: ExpressionHandle = Handle::from_parts(1, 2);
     assert!(!program.bind_expression_symbol(ExpressionHandle::invalid(), SymbolId::ROOT));
-    assert!(!program.bind_expression_symbol(foreign_expr, SymbolId::ROOT));
+    assert!(!program.bind_expression_symbol(foreign_expression, SymbolId::ROOT));
     assert_eq!(program.expression_symbol(ExpressionHandle::invalid()), None);
-    assert_eq!(program.expression_symbol(foreign_expr), None);
+    assert_eq!(program.expression_symbol(foreign_expression), None);
     assert!(!program.bind_item_symbol(ItemHandle::invalid(), SymbolId::ROOT));
     assert!(!program.bind_type_symbol(TypeReferenceHandle::invalid(), SymbolId::ROOT));
     assert!(!program.bind_local_symbol(StatementHandle::invalid(), SymbolId::ROOT));
@@ -341,9 +341,9 @@ fn sparse_resolved_indices_rehash_overwrite_and_fallback_on_external_mutation() 
             target_scope: SymbolId::from_zero_based(idx as usize),
             same_instance: idx % 2 == 0,
         });
-        let sym = SymbolId::from_zero_based(idx as usize);
+        let symbol = SymbolId::from_zero_based(idx as usize);
         table.record_machine_overload(MachineOverloadEntry {
-            machine_symbol: sym,
+            machine_symbol: symbol,
             free: true,
             group,
             first_parameter_slot: idx,

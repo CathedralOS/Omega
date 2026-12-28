@@ -591,9 +591,9 @@ fn cyclic_components_from_finished(
         }
         if let Some(mut members) = component {
             while let Some(block_index) = pending.pop() {
-                let preds = &incoming_slots
+                let predecessors = &incoming_slots
                     [incoming_offsets[block_index]..incoming_offsets[block_index + 1]];
-                for &pred_index in preds {
+                for &pred_index in predecessors {
                     if !assigned[pred_index] {
                         assigned[pred_index] = true;
                         members.push(indexed.block_ids[pred_index]);
@@ -889,28 +889,28 @@ mod tests {
     #[test]
     fn machine_block_index_pool_registers_sorts_and_looks_up_per_machine() {
         let mut pool = super::MachineBlockIndexPool::new(3);
-        let b1 = BlockId::new(1).expect("nonzero block");
-        let b5 = BlockId::new(5).expect("nonzero block");
-        let b9 = BlockId::new(9).expect("nonzero block");
-        let b20 = BlockId::new(20).expect("nonzero block");
+        let block_1 = BlockId::new(1).expect("nonzero block");
+        let block_5 = BlockId::new(5).expect("nonzero block");
+        let block_9 = BlockId::new(9).expect("nonzero block");
+        let block_20 = BlockId::new(20).expect("nonzero block");
 
         assert!(!pool.is_registered(0));
-        assert_eq!(pool.lookup(0, b1), None);
+        assert_eq!(pool.lookup(0, block_1), None);
 
         // Unsorted block IDs for machine 0 and sorted IDs for machine 2.
-        pool.register(0, [b9, b1, b5]);
-        pool.register(2, [b5, b20]);
+        pool.register(0, [block_9, block_1, block_5]);
+        pool.register(2, [block_5, block_20]);
 
         assert!(pool.is_registered(0));
         assert!(!pool.is_registered(1));
         assert!(pool.is_registered(2));
 
-        assert_eq!(pool.lookup(0, b9), Some(Some(0)));
-        assert_eq!(pool.lookup(0, b1), Some(Some(1)));
-        assert_eq!(pool.lookup(0, b5), Some(Some(2)));
-        assert_eq!(pool.lookup(0, b20), Some(None));
-        assert_eq!(pool.lookup(1, b1), None);
-        assert_eq!(pool.lookup(2, b5), Some(Some(0)));
-        assert_eq!(pool.lookup(2, b20), Some(Some(1)));
+        assert_eq!(pool.lookup(0, block_9), Some(Some(0)));
+        assert_eq!(pool.lookup(0, block_1), Some(Some(1)));
+        assert_eq!(pool.lookup(0, block_5), Some(Some(2)));
+        assert_eq!(pool.lookup(0, block_20), Some(None));
+        assert_eq!(pool.lookup(1, block_1), None);
+        assert_eq!(pool.lookup(2, block_5), Some(Some(0)));
+        assert_eq!(pool.lookup(2, block_20), Some(Some(1)));
     }
 }

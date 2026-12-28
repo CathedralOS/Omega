@@ -1,7 +1,7 @@
 // Restricted build grant admission across deployments and ungranted request formatting.
 // Mirrors `source-rust/subsystems/package-manager/review/restricted_build_grants.rs` 1:1.
 
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const ORIGIN_MATCH_OK: u8 = 0u8;
 public const ORIGIN_MATCH_NONE: u8 = 1u8;
@@ -9,19 +9,19 @@ public const ORIGIN_MATCH_AMBIGUOUS: u8 = 2u8;
 public const ORIGIN_MATCH_NAME_CONFLICT: u8 = 3u8;
 
 public data RequestPathStep [copy] {
-    alias: |ren|::TextSpan;
+    alias: |rendering|::TextSpan;
     target: [u8; 32];
 }
 
 public data UngrantedRestrictedBuildRequestView [copy] {
     package_digest: [u8; 32];
     purpose: u8;
-    target: |ren|::TextSpan;
+    target: |rendering|::TextSpan;
     has_build_host: bool8;
-    build_host: |ren|::TextSpan;
-    meaning: |ren|::TextSpan;
+    build_host: |rendering|::TextSpan;
+    meaning: |rendering|::TextSpan;
     has_call_path: bool8;
-    call_path: |ren|::TextSpan;
+    call_path: |rendering|::TextSpan;
     has_request_path: bool8;
     path_root: [u8; 32];
     path_steps_start: u64;
@@ -30,7 +30,7 @@ public data UngrantedRestrictedBuildRequestView [copy] {
 
 public data DeploymentOriginCandidate [copy] {
     package_digest: [u8; 32];
-    name: |ren|::TextSpan;
+    name: |rendering|::TextSpan;
     lineage_digest: [u8; 32];
     resolution_digest: [u8; 32];
     navigation_digest: [u8; 32];
@@ -116,15 +116,18 @@ machine bytes_cmp(
 }
 
 machine add_grant_measure(
-    accumulator: |ren|::RenderMeasureResult,
+    accumulator: |rendering|::RenderMeasureResult,
     delta: u64
-) -> |ren|::RenderMeasureResult {
-    let outcome: |ren|::RenderMeasureResult = match accumulator.status != |ren|::RENDER_OK {
+) -> |rendering|::RenderMeasureResult {
+    let outcome: |rendering|::RenderMeasureResult = match accumulator.status != |rendering|::RENDER_OK {
         true -> accumulator,
         false -> {
             match delta <= 18446744073709551615u64 - accumulator.bytes {
-                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
-                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
+                true -> |rendering|::RenderMeasureResult {
+                        status: |rendering|::RENDER_OK,
+                        bytes: accumulator.bytes + delta
+                    },
+                false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
     };
@@ -132,26 +135,26 @@ machine add_grant_measure(
 }
 
 machine measure_span_raw(
-    accumulator: |ren|::RenderMeasureResult,
+    accumulator: |rendering|::RenderMeasureResult,
     pool: @[u8],
-    span: |ren|::TextSpan
-) -> |ren|::RenderMeasureResult {
+    span: |rendering|::TextSpan
+) -> |rendering|::RenderMeasureResult {
     transition span.start <= pool.length && span.len <= pool.length - span.start {
-        false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+        false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 },
         _ -> add_grant_measure(accumulator, span.len)
     }
 }
 
 machine measure_span_quoted(
-    accumulator: |ren|::RenderMeasureResult,
+    accumulator: |rendering|::RenderMeasureResult,
     pool: @[u8],
-    span: |ren|::TextSpan
-) -> |ren|::RenderMeasureResult {
-    let outcome: |ren|::RenderMeasureResult = match span.start <= pool.length && span.len <= pool.length - span.start {
-        false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+    span: |rendering|::TextSpan
+) -> |rendering|::RenderMeasureResult {
+    let outcome: |rendering|::RenderMeasureResult = match span.start <= pool.length && span.len <= pool.length - span.start {
+        false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 },
         _ -> {
-            let quotient: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(@pool[span.start..span.start + span.len]);
-            match quotient.status != |ren|::RENDER_OK {
+            let quotient: |rendering|::RenderMeasureResult = |rendering|::measure_quoted_bytes(@pool[span.start..span.start + span.len]);
+            match quotient.status != |rendering|::RENDER_OK {
                 true -> quotient,
                 _ -> add_grant_measure(accumulator, quotient.bytes)
             }
@@ -161,20 +164,20 @@ machine measure_span_quoted(
 }
 
 machine measure_steps(
-    accumulator: |ren|::RenderMeasureResult,
+    accumulator: |rendering|::RenderMeasureResult,
     pool: @[u8],
     sub: @[RequestPathStep],
     index: u64
-) -> |ren|::RenderMeasureResult
+) -> |rendering|::RenderMeasureResult
     requires index <= sub.length
     terminates by sub.length - index
 {
-    let outcome: |ren|::RenderMeasureResult = match index < sub.length && accumulator.status == |ren|::RENDER_OK {
+    let outcome: |rendering|::RenderMeasureResult = match index < sub.length && accumulator.status == |rendering|::RENDER_OK {
         true -> {
             // " -> " (4) + quoted(alias) + " " (1) + hex(32 bytes = 64)
-            let m0: |ren|::RenderMeasureResult = add_grant_measure(accumulator, 4u64 + 1u64 + 64u64);
-            let m1: |ren|::RenderMeasureResult = measure_span_quoted(m0, pool, sub[index].alias);
-            measure_steps(m1, pool, sub, index + 1u64)
+            let render_measure_result: |rendering|::RenderMeasureResult = add_grant_measure(accumulator, 4u64 + 1u64 + 64u64);
+            let render_measure_result_2: |rendering|::RenderMeasureResult = measure_span_quoted(render_measure_result, pool, sub[index].alias);
+            measure_steps(render_measure_result_2, pool, sub, index + 1u64)
         },
         _ -> accumulator
     };
@@ -183,36 +186,49 @@ machine measure_steps(
 
 machine measure_ungranted_restricted_build_request(
     pool: @[u8],
-    req: @UngrantedRestrictedBuildRequestView,
+    ungranted_restricted_build_request_view: @UngrantedRestrictedBuildRequestView,
     steps: @[RequestPathStep]
-) -> |ren|::RenderMeasureResult {
-    let purp_len: u64 = match req.purpose == |ren|::PURPOSE_PRODUCT {
+) -> |rendering|::RenderMeasureResult {
+    let purp_length: u64 = match ungranted_restricted_build_request_view.purpose == |rendering|::PURPOSE_PRODUCT {
         true -> 8u64,
         _ -> 6u64
     };
     // "package "(8) + 4-byte hex(8) + "… "(4) + purp_len + target + " occurrence requests:\n    "(26) + meaning + "\n"(1)
-    let m0: |ren|::RenderMeasureResult = |ren|::RenderMeasureResult {
-        status: |ren|::RENDER_OK,
-        bytes: 8u64 + 8u64 + 4u64 + purp_len + 26u64 + 1u64
+    let render_measure_result: |rendering|::RenderMeasureResult = |rendering|::RenderMeasureResult {
+        status: |rendering|::RENDER_OK,
+        bytes: 8u64 + 8u64 + 4u64 + purp_length + 26u64 + 1u64
     };
-    let m1: |ren|::RenderMeasureResult = measure_span_raw(m0, pool, req.target);
-    let m2: |ren|::RenderMeasureResult = measure_span_raw(m1, pool, req.meaning);
-    let m3: |ren|::RenderMeasureResult = match req.has_call_path {
-        false -> m2,
-        _ -> measure_span_quoted(add_grant_measure(m2, 15u64 + 1u64), pool, req.call_path)
+    let render_measure_result_2: |rendering|::RenderMeasureResult = measure_span_raw(
+        render_measure_result,
+        pool,
+        ungranted_restricted_build_request_view.target
+    );
+    let render_measure_result_3: |rendering|::RenderMeasureResult = measure_span_raw(
+        render_measure_result_2,
+        pool,
+        ungranted_restricted_build_request_view.meaning
+    );
+    let render_measure_result_4: |rendering|::RenderMeasureResult = match ungranted_restricted_build_request_view.has_call_path {
+        false -> render_measure_result_3,
+        _ -> measure_span_quoted(add_grant_measure(render_measure_result_3, 15u64 + 1u64), pool, ungranted_restricted_build_request_view.call_path)
     };
-    let m4: |ren|::RenderMeasureResult = match req.has_build_host {
-        false -> m3,
-        _ -> measure_span_raw(add_grant_measure(m3, 15u64 + 1u64), pool, req.build_host)
+    let render_measure_result_5: |rendering|::RenderMeasureResult = match ungranted_restricted_build_request_view.has_build_host {
+        false -> render_measure_result_4,
+        _ -> measure_span_raw(add_grant_measure(render_measure_result_4, 15u64 + 1u64), pool, ungranted_restricted_build_request_view.build_host)
     };
-    let outcome: |ren|::RenderMeasureResult = match !req.has_request_path {
-        true -> add_grant_measure(m4, 13u64),
+    let outcome: |rendering|::RenderMeasureResult = match !ungranted_restricted_build_request_view.has_request_path {
+        true -> add_grant_measure(render_measure_result_5, 13u64),
         _ ->
-            match req.path_steps_start <= steps.length && req.path_steps_len <= steps.length - req.path_steps_start {
-                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+            match ungranted_restricted_build_request_view.path_steps_start <= steps.length && ungranted_restricted_build_request_view.path_steps_len <= steps.length - ungranted_restricted_build_request_view.path_steps_start {
+                false -> |rendering|::RenderMeasureResult { status: |rendering|::RENDER_ERR_CAPACITY, bytes: 0u64 },
                 _ -> {
-                    let m5: |ren|::RenderMeasureResult = add_grant_measure(m4, 9u64 + 64u64);
-                    measure_steps(m5, pool, @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len], 0u64)
+                    let render_measure_result_6: |rendering|::RenderMeasureResult = add_grant_measure(render_measure_result_5, 9u64 + 64u64);
+                    measure_steps(
+                        render_measure_result_6,
+                        pool,
+                        @steps[ungranted_restricted_build_request_view.path_steps_start..ungranted_restricted_build_request_view.path_steps_start + ungranted_restricted_build_request_view.path_steps_len],
+                        0u64
+                    )
                 }
             }
     };
@@ -220,31 +236,31 @@ machine measure_ungranted_restricted_build_request(
 }
 
 machine write_span(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
-    span: |ren|::TextSpan
+    span: |rendering|::TextSpan
 ) -> u8 {
     transition span.start <= pool.length && span.len <= pool.length - span.start {
-        false -> |ren|::RENDER_ERR_CAPACITY,
-        _ -> |ren|::writer_push(writer, buffer, @pool[span.start..span.start + span.len])
+        false -> |rendering|::RENDER_ERR_CAPACITY,
+        _ -> |rendering|::writer_push(writer, buffer, @pool[span.start..span.start + span.len])
     }
 }
 
 machine write_span_quoted(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
-    span: |ren|::TextSpan
+    span: |rendering|::TextSpan
 ) -> u8 {
     transition span.start <= pool.length && span.len <= pool.length - span.start {
-        false -> |ren|::RENDER_ERR_CAPACITY,
-        _ -> |ren|::writer_push_quoted(writer, buffer, @pool[span.start..span.start + span.len])
+        false -> |rendering|::RENDER_ERR_CAPACITY,
+        _ -> |rendering|::writer_push_quoted(writer, buffer, @pool[span.start..span.start + span.len])
     }
 }
 
 machine render_request_summary_line(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView
@@ -254,58 +270,58 @@ machine render_request_summary_line(
     let product_label: [u8; 8] = "product ";
     let build_label: [u8; 6] = "build ";
     let occurrence_sep: [u8; 26] = " occurrence requests:\n    ";
-    let status_prefix: u8 = |ren|::writer_push(writer, buffer, @package_prefix[..]);
-    let status_digest: u8 = match status_prefix == |ren|::RENDER_OK {
-        true -> |ren|::writer_push_hex(writer, buffer, @request.package_digest[0u64..4u64]),
+    let status_prefix: u8 = |rendering|::writer_push(writer, buffer, @package_prefix[..]);
+    let status_digest: u8 = match status_prefix == |rendering|::RENDER_OK {
+        true -> |rendering|::writer_push_hex(writer, buffer, @request.package_digest[0u64..4u64]),
         false -> status_prefix
     };
-    let status_ellipsis: u8 = match status_digest == |ren|::RENDER_OK {
-        true -> |ren|::writer_push(writer, buffer, @ellipsis_sep[..]),
+    let status_ellipsis: u8 = match status_digest == |rendering|::RENDER_OK {
+        true -> |rendering|::writer_push(writer, buffer, @ellipsis_sep[..]),
         false -> status_digest
     };
-    let status_purpose: u8 = match status_ellipsis == |ren|::RENDER_OK {
+    let status_purpose: u8 = match status_ellipsis == |rendering|::RENDER_OK {
         true ->
-            match request.purpose == |ren|::PURPOSE_PRODUCT {
-                true -> |ren|::writer_push(writer, buffer, @product_label[..]),
-                false -> |ren|::writer_push(writer, buffer, @build_label[..])
+            match request.purpose == |rendering|::PURPOSE_PRODUCT {
+                true -> |rendering|::writer_push(writer, buffer, @product_label[..]),
+                false -> |rendering|::writer_push(writer, buffer, @build_label[..])
             },
         false -> status_ellipsis
     };
-    let status_target: u8 = match status_purpose == |ren|::RENDER_OK {
+    let status_target: u8 = match status_purpose == |rendering|::RENDER_OK {
         true -> write_span(writer, buffer, pool, request.target),
         false -> status_purpose
     };
-    let status_occurrence: u8 = match status_target == |ren|::RENDER_OK {
-        true -> |ren|::writer_push(writer, buffer, @occurrence_sep[..]),
+    let status_occurrence: u8 = match status_target == |rendering|::RENDER_OK {
+        true -> |rendering|::writer_push(writer, buffer, @occurrence_sep[..]),
         false -> status_target
     };
-    let status_meaning: u8 = match status_occurrence == |ren|::RENDER_OK {
+    let status_meaning: u8 = match status_occurrence == |rendering|::RENDER_OK {
         true -> write_span(writer, buffer, pool, request.meaning),
         false -> status_occurrence
     };
-    transition status_meaning == |ren|::RENDER_OK {
-        true -> |ren|::writer_push_byte(writer, buffer, 10u8),
+    transition status_meaning == |rendering|::RENDER_OK {
+        true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
         false -> status_meaning
     }
 }
 
 machine render_request_call_path(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView
 ) -> u8 {
     let outcome: u8 = match !request.has_call_path {
-        true -> |ren|::RENDER_OK,
+        true -> |rendering|::RENDER_OK,
         false -> {
             let call_path_prefix: [u8; 15] = "    call path: ";
-            let status_prefix: u8 = |ren|::writer_push(writer, buffer, @call_path_prefix[..]);
-            let status_value: u8 = match status_prefix == |ren|::RENDER_OK {
+            let status_prefix: u8 = |rendering|::writer_push(writer, buffer, @call_path_prefix[..]);
+            let status_value: u8 = match status_prefix == |rendering|::RENDER_OK {
                 true -> write_span_quoted(writer, buffer, pool, request.call_path),
                 false -> status_prefix
             };
-            match status_value == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
+            match status_value == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
                 false -> status_value
             }
         }
@@ -314,22 +330,22 @@ machine render_request_call_path(
 }
 
 machine render_request_build_host(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView
 ) -> u8 {
     let outcome: u8 = match !request.has_build_host {
-        true -> |ren|::RENDER_OK,
+        true -> |rendering|::RENDER_OK,
         false -> {
             let build_host_prefix: [u8; 15] = "    build host ";
-            let status_prefix: u8 = |ren|::writer_push(writer, buffer, @build_host_prefix[..]);
-            let status_value: u8 = match status_prefix == |ren|::RENDER_OK {
+            let status_prefix: u8 = |rendering|::writer_push(writer, buffer, @build_host_prefix[..]);
+            let status_value: u8 = match status_prefix == |rendering|::RENDER_OK {
                 true -> write_span(writer, buffer, pool, request.build_host),
                 false -> status_prefix
             };
-            match status_value == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
+            match status_value == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_byte(writer, buffer, 10u8),
                 false -> status_value
             }
         }
@@ -338,7 +354,7 @@ machine render_request_build_host(
 }
 
 machine render_request_path_steps(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     path_steps: @[RequestPathStep],
@@ -348,23 +364,23 @@ machine render_request_path_steps(
     terminates by path_steps.length - step_index
 {
     let outcome: u8 = match step_index < path_steps.length {
-        false -> |ren|::RENDER_OK,
+        false -> |rendering|::RENDER_OK,
         true -> {
             let arrow_sep: [u8; 4] = " -> ";
-            let status_arrow: u8 = |ren|::writer_push(writer, buffer, @arrow_sep[..]);
-            let status_alias: u8 = match status_arrow == |ren|::RENDER_OK {
+            let status_arrow: u8 = |rendering|::writer_push(writer, buffer, @arrow_sep[..]);
+            let status_alias: u8 = match status_arrow == |rendering|::RENDER_OK {
                 true -> write_span_quoted(writer, buffer, pool, path_steps[step_index].alias),
                 false -> status_arrow
             };
-            let status_space: u8 = match status_alias == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(writer, buffer, 32u8),
+            let status_space: u8 = match status_alias == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_byte(writer, buffer, 32u8),
                 false -> status_alias
             };
-            let status_target: u8 = match status_space == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_hex(writer, buffer, @path_steps[step_index].target [..]),
+            let status_target: u8 = match status_space == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_hex(writer, buffer, @path_steps[step_index].target [..]),
                 false -> status_space
             };
-            match status_target == |ren|::RENDER_OK {
+            match status_target == |rendering|::RENDER_OK {
                 true -> render_request_path_steps(writer, buffer, pool, path_steps, step_index + 1u64),
                 false -> status_target
             }
@@ -374,7 +390,7 @@ machine render_request_path_steps(
 }
 
 machine render_request_path_section(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView,
@@ -383,15 +399,15 @@ machine render_request_path_section(
     let path_none_line: [u8; 13] = "    path none";
     let path_prefix: [u8; 9] = "    path ";
     let outcome: u8 = match {
-        !request.has_request_path -> |ren|::writer_push(writer, buffer, @path_none_line[..]),
-        request.path_steps_start > steps.length || request.path_steps_len > steps.length - request.path_steps_start -> |ren|::RENDER_ERR_CAPACITY,
+        !request.has_request_path -> |rendering|::writer_push(writer, buffer, @path_none_line[..]),
+        request.path_steps_start > steps.length || request.path_steps_len > steps.length - request.path_steps_start -> |rendering|::RENDER_ERR_CAPACITY,
         _ -> {
-            let status_prefix: u8 = |ren|::writer_push(writer, buffer, @path_prefix[..]);
-            let status_root: u8 = match status_prefix == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_hex(writer, buffer, @request.path_root[..]),
+            let status_prefix: u8 = |rendering|::writer_push(writer, buffer, @path_prefix[..]);
+            let status_root: u8 = match status_prefix == |rendering|::RENDER_OK {
+                true -> |rendering|::writer_push_hex(writer, buffer, @request.path_root[..]),
                 false -> status_prefix
             };
-            match status_root == |ren|::RENDER_OK {
+            match status_root == |rendering|::RENDER_OK {
                 true -> {
                     let path_steps: @[RequestPathStep] = @steps[request.path_steps_start..request.path_steps_start + request.path_steps_len];
                     render_request_path_steps(writer, buffer, pool, path_steps, 0u64)
@@ -405,26 +421,26 @@ machine render_request_path_section(
 
 // Mirrors `UngrantedRestrictedBuildRequest::fmt` in `restricted_build_grants.rs:50-79` atomically.
 public machine render_ungranted_restricted_build_request(
-    writer: @mutable |ren|::TextWriter,
+    writer: @mutable |rendering|::TextWriter,
     buffer: @mutable [u8],
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView,
     steps: @[RequestPathStep]
 ) -> u8 {
-    let total: |ren|::RenderMeasureResult = measure_ungranted_restricted_build_request(pool, request, steps);
-    let outcome: u8 = match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
-        true -> |ren|::RENDER_ERR_CAPACITY,
+    let total: |rendering|::RenderMeasureResult = measure_ungranted_restricted_build_request(pool, request, steps);
+    let outcome: u8 = match total.status != |rendering|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
+        true -> |rendering|::RENDER_ERR_CAPACITY,
         false -> {
             let status_summary: u8 = render_request_summary_line(writer, buffer, pool, request);
-            let status_call: u8 = match status_summary == |ren|::RENDER_OK {
+            let status_call: u8 = match status_summary == |rendering|::RENDER_OK {
                 true -> render_request_call_path(writer, buffer, pool, request),
                 false -> status_summary
             };
-            let status_host: u8 = match status_call == |ren|::RENDER_OK {
+            let status_host: u8 = match status_call == |rendering|::RENDER_OK {
                 true -> render_request_build_host(writer, buffer, pool, request),
                 false -> status_call
             };
-            match status_host == |ren|::RENDER_OK {
+            match status_host == |rendering|::RENDER_OK {
                 true -> render_request_path_section(writer, buffer, pool, request, steps),
                 false -> status_host
             }
@@ -442,7 +458,7 @@ machine candidate_matches_expected_name(
     transition {
         !has_expected_name -> true,
         candidate.name.start > pool.length || candidate.name.len > pool.length - candidate.name.start -> false,
-        _ -> |ren|::bytes_eq(@pool[candidate.name.start..candidate.name.start + candidate.name.len], expected_name)
+        _ -> |rendering|::bytes_eq(@pool[candidate.name.start..candidate.name.start + candidate.name.len], expected_name)
     }
 }
 
@@ -536,14 +552,14 @@ data SpanCompareResult [copy] {
 }
 
 machine compare_row_span(
-    rows: @[|ren|::TextSpan],
+    rows: @[|rendering|::TextSpan],
     pool: @[u8],
     row_index: u64,
     needle: @[u8]
 ) -> SpanCompareResult
     requires row_index < rows.length
 {
-    let row_span: |ren|::TextSpan = rows[row_index];
+    let row_span: |rendering|::TextSpan = rows[row_index];
     let outcome: SpanCompareResult = match row_span.start <= pool.length && row_span.len <= pool.length - row_span.start {
         false -> SpanCompareResult { valid: false, ordering: 0i8 },
         true -> SpanCompareResult {
@@ -556,7 +572,7 @@ machine compare_row_span(
 
 // Binary search over a sorted slice of canonical accepted-row text spans.
 machine sorted_rows_contains(
-    rows: @[|ren|::TextSpan],
+    rows: @[|rendering|::TextSpan],
     pool: @[u8],
     needle: @[u8]
 ) -> bool8 {
@@ -584,7 +600,7 @@ machine sorted_rows_contains(
     outcome
 
     machine binary_search_rows(
-        rows: @[|ren|::TextSpan],
+        rows: @[|rendering|::TextSpan],
         pool: @[u8],
         needle: @[u8],
         low_index: u64,
@@ -623,7 +639,7 @@ machine sorted_rows_contains(
 public machine admits_across_deployments(
     phase_admits: bool8,
     deployments: @[DeploymentGrantSlice],
-    accepted_rows: @[|ren|::TextSpan],
+    accepted_rows: @[|rendering|::TextSpan],
     pool: @[u8],
     requested_meaning: @[u8]
 ) -> bool8 {
@@ -635,7 +651,7 @@ public machine admits_across_deployments(
 
     machine check_all_deployments(
         deployments: @[DeploymentGrantSlice],
-        accepted_rows: @[|ren|::TextSpan],
+        accepted_rows: @[|rendering|::TextSpan],
         pool: @[u8],
         requested_meaning: @[u8],
         deployment_index: u64
@@ -650,7 +666,7 @@ public machine admits_across_deployments(
                 match deployment.rows_start <= accepted_rows.length && deployment.rows_len <= accepted_rows.length - deployment.rows_start {
                     false -> false,
                     true -> {
-                        let deployment_rows: @[|ren|::TextSpan] = @accepted_rows[deployment.rows_start..deployment.rows_start + deployment.rows_len];
+                        let deployment_rows: @[|rendering|::TextSpan] = @accepted_rows[deployment.rows_start..deployment.rows_start + deployment.rows_len];
                         match sorted_rows_contains(deployment_rows, pool, requested_meaning) {
                             true -> check_all_deployments(deployments, accepted_rows, pool, requested_meaning, deployment_index + 1u64),
                             false -> false

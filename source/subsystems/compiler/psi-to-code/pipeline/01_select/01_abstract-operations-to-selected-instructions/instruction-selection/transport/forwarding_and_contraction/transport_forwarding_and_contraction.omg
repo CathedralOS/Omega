@@ -284,35 +284,43 @@ public data LocalAddrState [copy] {
 }
 
 machine seed_narrow_widths_loop(
-    vreg_index: u64,
-    vreg_count: u64,
+    virtual_register_index: u64,
+    virtual_register_count: u64,
     widths: @[u64],
     copy_offsets: @[u64],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
-    queue_len: u64
+    queue_length: u64
 ) -> u64
-    requires vreg_count <= 4294967295u64
-    requires vreg_count <= widths.length
-    requires vreg_count + 1u64 <= copy_offsets.length
-    requires vreg_count <= in_worklist.length
-    requires vreg_count <= worklist.length
-    requires vreg_index <= vreg_count
-    requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count <= widths.length
+    requires virtual_register_count + 1u64 <= copy_offsets.length
+    requires virtual_register_count <= in_worklist.length
+    requires virtual_register_count <= worklist.length
+    requires virtual_register_index <= virtual_register_count
+    requires queue_length <= virtual_register_index
+    terminates by virtual_register_count - virtual_register_index
 {
-    let outcome: u64 = match vreg_index >= vreg_count {
-        true -> queue_len,
+    let outcome: u64 = match virtual_register_index >= virtual_register_count {
+        true -> queue_length,
         false ->
-            match widths[vreg_index] > 0u64 && widths[vreg_index] < 8u64 && copy_offsets[vreg_index] < copy_offsets[vreg_index + 1u64] {
+            match widths[virtual_register_index] > 0u64 && widths[virtual_register_index] < 8u64 && copy_offsets[virtual_register_index] < copy_offsets[virtual_register_index + 1u64] {
                 true -> {
-                    in_worklist[vreg_index] = true;
-                    worklist[queue_len] = vreg_index;
-                    seed_narrow_widths_loop(vreg_index + 1u64, vreg_count, widths, copy_offsets, in_worklist, worklist, queue_len + 1u64)
+                    in_worklist[virtual_register_index] = true;
+                    worklist[queue_length] = virtual_register_index;
+                    seed_narrow_widths_loop(
+                        virtual_register_index + 1u64,
+                        virtual_register_count,
+                        widths,
+                        copy_offsets,
+                        in_worklist,
+                        worklist,
+                        queue_length + 1u64
+                    )
                 },
                 false -> {
-                    in_worklist[vreg_index] = false;
-                    seed_narrow_widths_loop(vreg_index + 1u64, vreg_count, widths, copy_offsets, in_worklist, worklist, queue_len)
+                    in_worklist[virtual_register_index] = false;
+                    seed_narrow_widths_loop(virtual_register_index + 1u64, virtual_register_count, widths, copy_offsets, in_worklist, worklist, queue_length)
                 }
             }
     };
@@ -320,102 +328,104 @@ machine seed_narrow_widths_loop(
 }
 
 machine relax_width_edges_step(
-    edge_pos: u64,
+    edge_position: u64,
     edge_end: u64,
-    src_width: u64,
-    vreg_count: u64,
+    source_width: u64,
+    virtual_register_count: u64,
     copy_offsets: @[u64],
     copy_targets: @[u64],
     widths: @mutable [u64],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
-    queue_len: u64
+    queue_length: u64
 ) -> u64
-    requires vreg_count <= 4294967295u64
-    requires vreg_count + 1u64 <= copy_offsets.length
-    requires vreg_count <= widths.length
-    requires vreg_count <= in_worklist.length
-    requires vreg_count <= worklist.length
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count + 1u64 <= copy_offsets.length
+    requires virtual_register_count <= widths.length
+    requires virtual_register_count <= in_worklist.length
+    requires virtual_register_count <= worklist.length
     requires edge_end <= copy_targets.length
-    requires edge_pos <= edge_end
+    requires edge_position <= edge_end
     requires queue_head < worklist.length
-    requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
+    requires queue_length <= worklist.length
+    terminates by edge_end - edge_position
 {
-    let outcome: u64 = match edge_pos >= edge_end {
-        true -> queue_len,
+    let outcome: u64 = match edge_position >= edge_end {
+        true -> queue_length,
         false -> {
-            let dst_vreg: u64 = copy_targets[edge_pos];
-            match dst_vreg < vreg_count && dst_vreg < widths.length && dst_vreg < in_worklist.length && dst_vreg < copy_offsets.length && dst_vreg + 1u64 < copy_offsets.length {
+            let destination_virtual_register: u64 = copy_targets[edge_position];
+            match destination_virtual_register < virtual_register_count && destination_virtual_register < widths.length && destination_virtual_register < in_worklist.length
+                    && destination_virtual_register < copy_offsets.length && destination_virtual_register + 1u64 < copy_offsets.length {
                 false ->
                     relax_width_edges_step(
-                        edge_pos + 1u64,
+                        edge_position + 1u64,
                         edge_end,
-                        src_width,
-                        vreg_count,
+                        source_width,
+                        virtual_register_count,
                         copy_offsets,
                         copy_targets,
                         widths,
                         in_worklist,
                         worklist,
                         queue_head,
-                        queue_len
+                        queue_length
                     ),
                 true ->
-                    match src_width > 0u64 && src_width < widths[dst_vreg] {
+                    match source_width > 0u64 && source_width < widths[destination_virtual_register] {
                         false ->
                             relax_width_edges_step(
-                                edge_pos + 1u64,
+                                edge_position + 1u64,
                                 edge_end,
-                                src_width,
-                                vreg_count,
+                                source_width,
+                                virtual_register_count,
                                 copy_offsets,
                                 copy_targets,
                                 widths,
                                 in_worklist,
                                 worklist,
                                 queue_head,
-                                queue_len
+                                queue_length
                             ),
                         true -> {
-                            widths[dst_vreg] = src_width;
-                            match copy_offsets[dst_vreg] < copy_offsets[dst_vreg + 1u64] && !in_worklist[dst_vreg] && queue_len < worklist.length {
+                            widths[destination_virtual_register] = source_width;
+                            match copy_offsets[destination_virtual_register] < copy_offsets[destination_virtual_register + 1u64] && !in_worklist[destination_virtual_register]
+                                    && queue_length < worklist.length {
                                 true -> {
-                                    let remaining: u64 = worklist.length - queue_len;
+                                    let remaining: u64 = worklist.length - queue_length;
                                     let tail_slot: u64 = match queue_head < remaining {
-                                        true -> queue_head + queue_len,
+                                        true -> queue_head + queue_length,
                                         false -> queue_head - remaining
                                     };
-                                    worklist[tail_slot] = dst_vreg;
-                                    in_worklist[dst_vreg] = true;
+                                    worklist[tail_slot] = destination_virtual_register;
+                                    in_worklist[destination_virtual_register] = true;
                                     relax_width_edges_step(
-                                        edge_pos + 1u64,
+                                        edge_position + 1u64,
                                         edge_end,
-                                        src_width,
-                                        vreg_count,
+                                        source_width,
+                                        virtual_register_count,
                                         copy_offsets,
                                         copy_targets,
                                         widths,
                                         in_worklist,
                                         worklist,
                                         queue_head,
-                                        queue_len + 1u64
+                                        queue_length + 1u64
                                     )
                                 },
                                 false ->
                                     relax_width_edges_step(
-                                        edge_pos + 1u64,
+                                        edge_position + 1u64,
                                         edge_end,
-                                        src_width,
-                                        vreg_count,
+                                        source_width,
+                                        virtual_register_count,
                                         copy_offsets,
                                         copy_targets,
                                         widths,
                                         in_worklist,
                                         worklist,
                                         queue_head,
-                                        queue_len
+                                        queue_length
                                     )
                             }
                         }
@@ -427,79 +437,90 @@ machine relax_width_edges_step(
 }
 
 machine drain_width_worklist_loop(
-    vreg_count: u64,
+    virtual_register_count: u64,
     copy_offsets: @[u64],
     copy_targets: @[u64],
     widths: @mutable [u64],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
-    queue_len: u64,
+    queue_length: u64,
     fuel: u64
 )
-    requires vreg_count >= 1u64
-    requires vreg_count <= 4294967295u64
-    requires vreg_count + 1u64 <= copy_offsets.length
-    requires vreg_count <= widths.length
-    requires vreg_count <= in_worklist.length
-    requires vreg_count <= worklist.length
+    requires virtual_register_count >= 1u64
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count + 1u64 <= copy_offsets.length
+    requires virtual_register_count <= widths.length
+    requires virtual_register_count <= in_worklist.length
+    requires virtual_register_count <= worklist.length
     requires queue_head < worklist.length
-    requires queue_len <= worklist.length
+    requires queue_length <= worklist.length
     terminates by fuel
 {
-    match queue_len == 0u64 || fuel == 0u64 {
+    match queue_length == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
-            let src_vreg: u64 = worklist[queue_head];
+            let source_virtual_register: u64 = worklist[queue_head];
             let next_head: u64 = match queue_head + 1u64 < worklist.length {
                 true -> queue_head + 1u64,
                 false -> 0u64
             };
-            let after_pop_len: u64 = queue_len - 1u64;
-            match src_vreg < vreg_count {
-                false -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, next_head, after_pop_len, fuel - 1u64),
+            let after_pop_length: u64 = queue_length - 1u64;
+            match source_virtual_register < virtual_register_count {
+                false ->
+                    drain_width_worklist_loop(
+                        virtual_register_count,
+                        copy_offsets,
+                        copy_targets,
+                        widths,
+                        in_worklist,
+                        worklist,
+                        next_head,
+                        after_pop_length,
+                        fuel - 1u64
+                    ),
                 true -> {
-                    in_worklist[src_vreg] = false;
-                    let edge_start: u64 = copy_offsets[src_vreg];
-                    let edge_end: u64 = copy_offsets[src_vreg + 1u64];
+                    in_worklist[source_virtual_register] = false;
+                    let edge_start: u64 = copy_offsets[source_virtual_register];
+                    let edge_end: u64 = copy_offsets[source_virtual_register + 1u64];
                     match edge_start <= edge_end && edge_end <= copy_targets.length {
                         false ->
                             drain_width_worklist_loop(
-                                vreg_count,
+                                virtual_register_count,
                                 copy_offsets,
                                 copy_targets,
                                 widths,
                                 in_worklist,
                                 worklist,
                                 next_head,
-                                after_pop_len,
+                                after_pop_length,
                                 fuel - 1u64
                             ),
                         true -> {
-                            let next_len: u64 = relax_width_edges_step(
+                            let next_length: u64 = relax_width_edges_step(
                                 edge_start,
                                 edge_end,
-                                widths[src_vreg],
-                                vreg_count,
+                                widths[source_virtual_register],
+                                virtual_register_count,
                                 copy_offsets,
                                 copy_targets,
                                 widths,
                                 in_worklist,
                                 worklist,
                                 next_head,
-                                after_pop_len
+                                after_pop_length
                             );
-                            match next_len <= worklist.length {
+                            match next_length <= worklist.length {
                                 true ->
                                     drain_width_worklist_loop(
-                                        vreg_count,
+                                        virtual_register_count,
                                         copy_offsets,
                                         copy_targets,
                                         widths,
                                         in_worklist,
                                         worklist,
                                         next_head,
-                                        next_len,
+                                        next_length,
                                         fuel - 1u64
                                     ),
                                 false -> {}
@@ -529,90 +550,97 @@ public machine propagate_zero_ext_widths_csr(
     requires vreg_count <= in_worklist.length
     requires vreg_count <= worklist.length
 {
-    let seeded_len: u64 = seed_narrow_widths_loop(0u64, vreg_count, @widths[..], copy_offsets, in_worklist, worklist, 0u64);
-    match seeded_len <= worklist.length {
-        true -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, 0u64, seeded_len, vreg_count * 4u64),
+    let seeded_length: u64 = seed_narrow_widths_loop(0u64, vreg_count, @widths[..], copy_offsets, in_worklist, worklist, 0u64);
+    match seeded_length <= worklist.length {
+        true -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, 0u64, seeded_length, vreg_count * 4u64),
         false -> {}
     };
 }
 
 machine seed_local_addr_roots_loop(
-    vreg_index: u64,
-    vreg_count: u64,
+    virtual_register_index: u64,
+    virtual_register_count: u64,
     local_addrs: @[LocalAddrState],
-    addr_offsets: @[u64],
+    address_offsets: @[u64],
     worklist: @mutable [u64],
-    queue_len: u64
+    queue_length: u64
 ) -> u64
-    requires vreg_count <= 4294967295u64
-    requires vreg_count <= local_addrs.length
-    requires vreg_count + 1u64 <= addr_offsets.length
-    requires vreg_count <= worklist.length
-    requires vreg_index <= vreg_count
-    requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count <= local_addrs.length
+    requires virtual_register_count + 1u64 <= address_offsets.length
+    requires virtual_register_count <= worklist.length
+    requires virtual_register_index <= virtual_register_count
+    requires queue_length <= virtual_register_index
+    terminates by virtual_register_count - virtual_register_index
 {
-    let outcome: u64 = match vreg_index >= vreg_count {
-        true -> queue_len,
+    let outcome: u64 = match virtual_register_index >= virtual_register_count {
+        true -> queue_length,
         false ->
-            match local_addrs[vreg_index].valid && addr_offsets[vreg_index] < addr_offsets[vreg_index + 1u64] {
+            match local_addrs[virtual_register_index].valid && address_offsets[virtual_register_index] < address_offsets[virtual_register_index + 1u64] {
                 true -> {
-                    worklist[queue_len] = vreg_index;
-                    seed_local_addr_roots_loop(vreg_index + 1u64, vreg_count, local_addrs, addr_offsets, worklist, queue_len + 1u64)
+                    worklist[queue_length] = virtual_register_index;
+                    seed_local_addr_roots_loop(
+                        virtual_register_index + 1u64,
+                        virtual_register_count,
+                        local_addrs,
+                        address_offsets,
+                        worklist,
+                        queue_length + 1u64
+                    )
                 },
-                false -> seed_local_addr_roots_loop(vreg_index + 1u64, vreg_count, local_addrs, addr_offsets, worklist, queue_len)
+                false -> seed_local_addr_roots_loop(virtual_register_index + 1u64, virtual_register_count, local_addrs, address_offsets, worklist, queue_length)
             }
     };
     outcome
 }
 
 machine relax_local_addr_edges_step(
-    edge_pos: u64,
+    edge_position: u64,
     edge_end: u64,
-    src_state: LocalAddrState,
-    vreg_count: u64,
+    source_state: LocalAddrState,
+    virtual_register_count: u64,
     slot_count: u64,
     is_ssa_eligible: @[bool8],
-    addr_offsets: @[u64],
-    addr_edges: @[AddrEdge],
+    address_offsets: @[u64],
+    address_edges: @[AddrEdge],
     local_addrs: @mutable [LocalAddrState],
     escaped: @mutable [bool8],
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= 4294967295u64
-    requires vreg_count <= is_ssa_eligible.length
-    requires vreg_count + 1u64 <= addr_offsets.length
-    requires vreg_count <= local_addrs.length
-    requires vreg_count <= worklist.length
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count <= is_ssa_eligible.length
+    requires virtual_register_count + 1u64 <= address_offsets.length
+    requires virtual_register_count <= local_addrs.length
+    requires virtual_register_count <= worklist.length
     requires slot_count <= escaped.length
-    requires edge_end <= addr_edges.length
-    requires edge_pos <= edge_end
+    requires edge_end <= address_edges.length
+    requires edge_position <= edge_end
     requires queue_tail <= worklist.length
-    terminates by edge_end - edge_pos
+    terminates by edge_end - edge_position
 {
-    let outcome: u64 = match edge_pos >= edge_end {
+    let outcome: u64 = match edge_position >= edge_end {
         true -> queue_tail,
         false -> {
-            let edge: AddrEdge = addr_edges[edge_pos];
-            let dst_vreg: u64 = edge.dst_vreg;
-            match dst_vreg >= vreg_count || !is_ssa_eligible[dst_vreg] {
+            let edge: AddrEdge = address_edges[edge_position];
+            let destination_virtual_register: u64 = edge.dst_vreg;
+            match destination_virtual_register >= virtual_register_count || !is_ssa_eligible[destination_virtual_register] {
                 true -> {
-                    match src_state.slot_index < slot_count {
+                    match source_state.slot_index < slot_count {
                         true -> {
-                            escaped[src_state.slot_index] = true;
+                            escaped[source_state.slot_index] = true;
                         },
                         false -> {}
                     };
                     relax_local_addr_edges_step(
-                        edge_pos + 1u64,
+                        edge_position + 1u64,
                         edge_end,
-                        src_state,
-                        vreg_count,
+                        source_state,
+                        virtual_register_count,
                         slot_count,
                         is_ssa_eligible,
-                        addr_offsets,
-                        addr_edges,
+                        address_offsets,
+                        address_edges,
                         local_addrs,
                         escaped,
                         worklist,
@@ -621,23 +649,23 @@ machine relax_local_addr_edges_step(
                 },
                 false -> {
                     let max_u64: u64 = 18446744073709551615u64;
-                    match edge.byte_delta > max_u64 - src_state.byte_offset {
+                    match edge.byte_delta > max_u64 - source_state.byte_offset {
                         true -> {
-                            match src_state.slot_index < slot_count {
+                            match source_state.slot_index < slot_count {
                                 true -> {
-                                    escaped[src_state.slot_index] = true;
+                                    escaped[source_state.slot_index] = true;
                                 },
                                 false -> {}
                             };
                             relax_local_addr_edges_step(
-                                edge_pos + 1u64,
+                                edge_position + 1u64,
                                 edge_end,
-                                src_state,
-                                vreg_count,
+                                source_state,
+                                virtual_register_count,
                                 slot_count,
                                 is_ssa_eligible,
-                                addr_offsets,
-                                addr_edges,
+                                address_offsets,
+                                address_edges,
                                 local_addrs,
                                 escaped,
                                 worklist,
@@ -645,29 +673,29 @@ machine relax_local_addr_edges_step(
                             )
                         },
                         false -> {
-                            let total_off: u64 = src_state.byte_offset + edge.byte_delta;
-                            let current: LocalAddrState = local_addrs[dst_vreg];
+                            let total_offset: u64 = source_state.byte_offset + edge.byte_delta;
+                            let current: LocalAddrState = local_addrs[destination_virtual_register];
                             match !current.valid {
                                 true -> {
-                                    local_addrs[dst_vreg] = LocalAddrState {
+                                    local_addrs[destination_virtual_register] = LocalAddrState {
                                         valid: true,
-                                        slot_index: src_state.slot_index,
-                                        byte_offset: total_off
+                                        slot_index: source_state.slot_index,
+                                        byte_offset: total_offset
                                     };
-                                    match addr_offsets[dst_vreg] < addr_offsets[dst_vreg + 1u64] {
+                                    match address_offsets[destination_virtual_register] < address_offsets[destination_virtual_register + 1u64] {
                                         true ->
                                             match queue_tail < worklist.length {
                                                 true -> {
-                                                    worklist[queue_tail] = dst_vreg;
+                                                    worklist[queue_tail] = destination_virtual_register;
                                                     relax_local_addr_edges_step(
-                                                        edge_pos + 1u64,
+                                                        edge_position + 1u64,
                                                         edge_end,
-                                                        src_state,
-                                                        vreg_count,
+                                                        source_state,
+                                                        virtual_register_count,
                                                         slot_count,
                                                         is_ssa_eligible,
-                                                        addr_offsets,
-                                                        addr_edges,
+                                                        address_offsets,
+                                                        address_edges,
                                                         local_addrs,
                                                         escaped,
                                                         worklist,
@@ -675,21 +703,21 @@ machine relax_local_addr_edges_step(
                                                     )
                                                 },
                                                 false -> {
-                                                    match src_state.slot_index < slot_count {
+                                                    match source_state.slot_index < slot_count {
                                                         true -> {
-                                                            escaped[src_state.slot_index] = true;
+                                                            escaped[source_state.slot_index] = true;
                                                         },
                                                         false -> {}
                                                     };
                                                     relax_local_addr_edges_step(
-                                                        edge_pos + 1u64,
+                                                        edge_position + 1u64,
                                                         edge_end,
-                                                        src_state,
-                                                        vreg_count,
+                                                        source_state,
+                                                        virtual_register_count,
                                                         slot_count,
                                                         is_ssa_eligible,
-                                                        addr_offsets,
-                                                        addr_edges,
+                                                        address_offsets,
+                                                        address_edges,
                                                         local_addrs,
                                                         escaped,
                                                         worklist,
@@ -699,14 +727,14 @@ machine relax_local_addr_edges_step(
                                             },
                                         false ->
                                             relax_local_addr_edges_step(
-                                                edge_pos + 1u64,
+                                                edge_position + 1u64,
                                                 edge_end,
-                                                src_state,
-                                                vreg_count,
+                                                source_state,
+                                                virtual_register_count,
                                                 slot_count,
                                                 is_ssa_eligible,
-                                                addr_offsets,
-                                                addr_edges,
+                                                address_offsets,
+                                                address_edges,
                                                 local_addrs,
                                                 escaped,
                                                 worklist,
@@ -715,11 +743,11 @@ machine relax_local_addr_edges_step(
                                     }
                                 },
                                 false -> {
-                                    match current.slot_index != src_state.slot_index || current.byte_offset != total_off {
+                                    match current.slot_index != source_state.slot_index || current.byte_offset != total_offset {
                                         true -> {
-                                            match src_state.slot_index < slot_count {
+                                            match source_state.slot_index < slot_count {
                                                 true -> {
-                                                    escaped[src_state.slot_index] = true;
+                                                    escaped[source_state.slot_index] = true;
                                                 },
                                                 false -> {}
                                             };
@@ -733,14 +761,14 @@ machine relax_local_addr_edges_step(
                                         false -> {}
                                     };
                                     relax_local_addr_edges_step(
-                                        edge_pos + 1u64,
+                                        edge_position + 1u64,
                                         edge_end,
-                                        src_state,
-                                        vreg_count,
+                                        source_state,
+                                        virtual_register_count,
                                         slot_count,
                                         is_ssa_eligible,
-                                        addr_offsets,
-                                        addr_edges,
+                                        address_offsets,
+                                        address_edges,
                                         local_addrs,
                                         escaped,
                                         worklist,
@@ -758,22 +786,22 @@ machine relax_local_addr_edges_step(
 }
 
 machine drain_local_addr_bfs_loop(
-    vreg_count: u64,
+    virtual_register_count: u64,
     slot_count: u64,
     is_ssa_eligible: @[bool8],
-    addr_offsets: @[u64],
-    addr_edges: @[AddrEdge],
+    address_offsets: @[u64],
+    address_edges: @[AddrEdge],
     local_addrs: @mutable [LocalAddrState],
     escaped: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_tail: u64
 )
-    requires vreg_count <= 4294967295u64
-    requires vreg_count <= is_ssa_eligible.length
-    requires vreg_count + 1u64 <= addr_offsets.length
-    requires vreg_count <= local_addrs.length
-    requires vreg_count <= worklist.length
+    requires virtual_register_count <= 4294967295u64
+    requires virtual_register_count <= is_ssa_eligible.length
+    requires virtual_register_count + 1u64 <= address_offsets.length
+    requires virtual_register_count <= local_addrs.length
+    requires virtual_register_count <= worklist.length
     requires slot_count <= escaped.length
     requires queue_tail <= worklist.length
     requires queue_head <= queue_tail
@@ -782,15 +810,15 @@ machine drain_local_addr_bfs_loop(
     match queue_head >= queue_tail {
         true -> {},
         false -> {
-            let src_vreg: u64 = worklist[queue_head];
-            match src_vreg < vreg_count {
+            let source_virtual_register: u64 = worklist[queue_head];
+            match source_virtual_register < virtual_register_count {
                 false ->
                     drain_local_addr_bfs_loop(
-                        vreg_count,
+                        virtual_register_count,
                         slot_count,
                         is_ssa_eligible,
-                        addr_offsets,
-                        addr_edges,
+                        address_offsets,
+                        address_edges,
                         local_addrs,
                         escaped,
                         worklist,
@@ -798,17 +826,17 @@ machine drain_local_addr_bfs_loop(
                         queue_tail
                     ),
                 true -> {
-                    let src_state: LocalAddrState = local_addrs[src_vreg];
-                    let edge_start: u64 = addr_offsets[src_vreg];
-                    let edge_end: u64 = addr_offsets[src_vreg + 1u64];
-                    match src_state.valid {
+                    let source_state: LocalAddrState = local_addrs[source_virtual_register];
+                    let edge_start: u64 = address_offsets[source_virtual_register];
+                    let edge_end: u64 = address_offsets[source_virtual_register + 1u64];
+                    match source_state.valid {
                         false ->
                             drain_local_addr_bfs_loop(
-                                vreg_count,
+                                virtual_register_count,
                                 slot_count,
                                 is_ssa_eligible,
-                                addr_offsets,
-                                addr_edges,
+                                address_offsets,
+                                address_edges,
                                 local_addrs,
                                 escaped,
                                 worklist,
@@ -816,20 +844,20 @@ machine drain_local_addr_bfs_loop(
                                 queue_tail
                             ),
                         true ->
-                            match edge_start <= edge_end && edge_end <= addr_edges.length {
+                            match edge_start <= edge_end && edge_end <= address_edges.length {
                                 false -> {
-                                    match src_state.slot_index < slot_count {
+                                    match source_state.slot_index < slot_count {
                                         true -> {
-                                            escaped[src_state.slot_index] = true;
+                                            escaped[source_state.slot_index] = true;
                                         },
                                         false -> {}
                                     };
                                     drain_local_addr_bfs_loop(
-                                        vreg_count,
+                                        virtual_register_count,
                                         slot_count,
                                         is_ssa_eligible,
-                                        addr_offsets,
-                                        addr_edges,
+                                        address_offsets,
+                                        address_edges,
                                         local_addrs,
                                         escaped,
                                         worklist,
@@ -841,12 +869,12 @@ machine drain_local_addr_bfs_loop(
                                     let next_tail: u64 = relax_local_addr_edges_step(
                                         edge_start,
                                         edge_end,
-                                        src_state,
-                                        vreg_count,
+                                        source_state,
+                                        virtual_register_count,
                                         slot_count,
                                         is_ssa_eligible,
-                                        addr_offsets,
-                                        addr_edges,
+                                        address_offsets,
+                                        address_edges,
                                         local_addrs,
                                         escaped,
                                         worklist,
@@ -855,11 +883,11 @@ machine drain_local_addr_bfs_loop(
                                     match next_tail >= queue_head + 1u64 && next_tail <= worklist.length {
                                         true ->
                                             drain_local_addr_bfs_loop(
-                                                vreg_count,
+                                                virtual_register_count,
                                                 slot_count,
                                                 is_ssa_eligible,
-                                                addr_offsets,
-                                                addr_edges,
+                                                address_offsets,
+                                                address_edges,
                                                 local_addrs,
                                                 escaped,
                                                 worklist,

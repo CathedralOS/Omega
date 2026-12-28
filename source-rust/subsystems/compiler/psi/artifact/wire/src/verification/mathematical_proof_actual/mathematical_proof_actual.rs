@@ -373,13 +373,13 @@ pub fn verify_module_mathematical_actuals(
     let actual_carriers_by_text = index_carriers_by_text(module);
     let mut pending = Vec::new();
     let mut matched = vec![false; expected_slots.len()];
-    for (idx, actual) in actual_slots.iter().enumerate() {
+    for (actual_slot_index, actual) in actual_slots.iter().enumerate() {
         let ordinal = if expected_slots
-            .get(idx)
+            .get(actual_slot_index)
             .is_some_and(|slot| slot.key == actual.key)
-            && (idx == 0 || expected_slots[idx - 1].key != actual.key)
+            && (actual_slot_index == 0 || expected_slots[actual_slot_index - 1].key != actual.key)
         {
-            idx
+            actual_slot_index
         } else if !expected_slots
             .first()
             .is_some_and(|first| actual.key >= first.key)

@@ -345,7 +345,7 @@ public machine test_nominal_and_trait_requirement_arguments()
         unique_trait_index: 0u32,
         target_requirement_name_hash: 777u64
     };
-    let arg_cap_err: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_trait_machine_requirement_arguments(
+    let argument_capacity_error: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_trait_machine_requirement_arguments(
         @conformances[..],
         0u64,
         @parameters[..],
@@ -357,8 +357,8 @@ public machine test_nominal_and_trait_requirement_arguments()
         @mutable work_stack[..],
         @mutable argument_staged[0u64..1u64]
     );
-    assert_equal_u32(arg_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
-    assert_equal_u32(arg_cap_err.failing_symbol, 13u32);
+    assert_equal_u32(argument_capacity_error.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
+    assert_equal_u32(argument_capacity_error.failing_symbol, 13u32);
     assert_equal_u32(cap_arguments[2u64].symbol, |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT);
 
     // Zero-capacity nominal staging buffer fails closed without mutating the pending parameter.
@@ -768,22 +768,22 @@ public machine test_carrier_binder_scan_and_alias_head_rules()
     crashes? Trap
 {
     let const_only: [bool8; 2] = [false, false];
-    let has_type_param: [bool8; 2] = [false, true];
+    let has_type_parameter: [bool8; 2] = [false, true];
     let scan_const_only: bool8 = |cbdh|::data_needs_carrier_binder_scan(@const_only[..]);
-    let scan_with_type: bool8 = |cbdh|::data_needs_carrier_binder_scan(@has_type_param[..]);
+    let scan_with_type: bool8 = |cbdh|::data_needs_carrier_binder_scan(@has_type_parameter[..]);
     match scan_const_only == false && scan_with_type == true {
         true -> {
-            let type_params: [u64; 2] = [10u64, 20u64];
+            let type_parameters: [u64; 2] = [10u64, 20u64];
             // Single-segment constituent skips cleanly.
-            assert_equal_u32(|cbdh|::classify_alias_constituent_head(1u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(1u64, 10u64, @type_parameters[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
             // Unbound carrier skips cleanly.
-            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 99u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 99u64, @type_parameters[..], 10u64), |cbdh|::ALIAS_HEAD_SKIP);
             // Multi-segment after type parameter refuses.
-            assert_equal_u32(|cbdh|::classify_alias_constituent_head(3u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_ERR_MULTI_SEGMENT);
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(3u64, 10u64, @type_parameters[..], 10u64), |cbdh|::ALIAS_HEAD_ERR_MULTI_SEGMENT);
             // Wrong target carrier refuses.
-            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_params[..], 20u64), |cbdh|::ALIAS_HEAD_ERR_CARRIER_MISMATCH);
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_parameters[..], 20u64), |cbdh|::ALIAS_HEAD_ERR_CARRIER_MISMATCH);
             // Matching T::Leaf records alias head.
-            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_params[..], 10u64), |cbdh|::ALIAS_HEAD_RECORD);
+            assert_equal_u32(|cbdh|::classify_alias_constituent_head(2u64, 10u64, @type_parameters[..], 10u64), |cbdh|::ALIAS_HEAD_RECORD);
         },
         false -> {
             crash Trap;
@@ -796,39 +796,39 @@ public machine test_carrier_binder_hoisted_hidden_stack_shadowing()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap
 {
-    let type_params: [u64; 2] = [10u64, 20u64];
+    let type_parameters: [u64; 2] = [10u64, 20u64];
     mutable hidden_stack: [u64; 4];
     let outer_mark: u64 = 0u64;
 
     // Outer scope: T (10) unshadowed -> matching base records, mismatched base refuses.
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_parameters[..], @hidden_stack[..], outer_mark, 10u64),
         |cbdh|::CONSTRAINED_HEAD_RECORD
     );
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 20u64),
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_parameters[..], @hidden_stack[..], outer_mark, 20u64),
         |cbdh|::CONSTRAINED_HEAD_ERR_BASE_MISMATCH
     );
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(false, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::classify_constrained_domain_head(false, 10u64, @type_parameters[..], @hidden_stack[..], outer_mark, 10u64),
         |cbdh|::CONSTRAINED_HEAD_SKIP
     );
 
     // Inner callable scope shadows T (10) via hoisted push; U (20) stays active.
     let additions: [u64; 1] = [10u64];
-    let inner_len: u64 = |cbdh|::push_hidden_scope(@mutable hidden_stack[..], outer_mark, @additions[..]);
+    let inner_length: u64 = |cbdh|::push_hidden_scope(@mutable hidden_stack[..], outer_mark, @additions[..]);
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], inner_len, 10u64),
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_parameters[..], @hidden_stack[..], inner_length, 10u64),
         |cbdh|::CONSTRAINED_HEAD_SKIP
     );
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(true, 20u64, @type_params[..], @hidden_stack[..], inner_len, 20u64),
+        |cbdh|::classify_constrained_domain_head(true, 20u64, @type_parameters[..], @hidden_stack[..], inner_length, 20u64),
         |cbdh|::CONSTRAINED_HEAD_RECORD
     );
 
     // Truncating back to outer_mark restores T (10) with zero heap allocations.
     assert_equal_u32(
-        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_params[..], @hidden_stack[..], outer_mark, 10u64),
+        |cbdh|::classify_constrained_domain_head(true, 10u64, @type_parameters[..], @hidden_stack[..], outer_mark, 10u64),
         |cbdh|::CONSTRAINED_HEAD_RECORD
     );
 }
@@ -859,13 +859,13 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
     mutable empty_doms: [|domain_establishment|::DomainDefinitionRow; 0] = [];
     let empty_confs: [|domain_establishment|::ConformanceCandidateRow; 0] = [];
     mutable empty_upd: [|domain_establishment|::StagedDomainPolicyUpdate; 0] = [];
-    let de_res: |domain_establishment|::DomainPolicySelectionResult = |dtse|::dts_normalize_domain_establishment_routes(
+    let de_result: |domain_establishment|::DomainPolicySelectionResult = |dtse|::dts_normalize_domain_establishment_routes(
         @mutable empty_doms[..],
         0u64,
         @empty_confs[..],
         @mutable empty_upd[..]
     );
-    assert_equal_u32(de_res.updated_count, 0u32);
+    assert_equal_u32(de_result.updated_count, 0u32);
 
     // 3. machine_parameter_requirements.omg
     mutable empty_tps: [|machine_parameter_requirements|::TypeParameterRequirementRow; 0] = [];
@@ -875,7 +875,7 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
     mutable empty_bm: [u64; 0] = [];
     mutable empty_ws: [u32; 0] = [];
     mutable empty_rep: [|machine_parameter_requirements|::StagedNominalReplacement; 0] = [];
-    let mpr_res: |machine_parameter_requirements|::RequirementNormalizationResult = |dtse|::dts_normalize_nominal_machine_parameter_requirements(
+    let mpr_result: |machine_parameter_requirements|::RequirementNormalizationResult = |dtse|::dts_normalize_nominal_machine_parameter_requirements(
         @mutable empty_tps[..],
         0u64,
         @empty_traits[..],
@@ -885,11 +885,11 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
         @mutable empty_ws[..],
         @mutable empty_rep[..]
     );
-    assert_equal_u32(mpr_res.updated_count, 0u32);
+    assert_equal_u32(mpr_result.updated_count, 0u32);
 
     // 4. machine_token_bindings.omg
     let empty_b: [|machine_token_bindings|::TokenBindingRow; 0] = [];
-    let empty_syms: [u32; 0] = [];
+    let empty_symbols: [u32; 0] = [];
     let empty_ops: [|machine_token_bindings|::EntryOperandRow; 0] = [];
     let empty_nodes: [|machine_token_bindings|::TypeShapeNode; 0] = [];
     let empty_ch: [u32; 0] = [];
@@ -899,9 +899,9 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
     mutable rec_b: [|machine_token_bindings|::RecordedTokenBinding; 0] = [];
     mutable diags: [|machine_token_bindings|::TokenBindingDiagnosticRow; 0] = [];
     mutable pcmp: [|machine_token_bindings|::PendingTokenShapeComparisonRow; 0] = [];
-    let mtb_res: |machine_token_bindings|::TokenBindingAuditResult = |dtse|::dts_reject_duplicate_direct_token_bindings(
+    let mtb_result: |machine_token_bindings|::TokenBindingAuditResult = |dtse|::dts_reject_duplicate_direct_token_bindings(
         @empty_b[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_ops[..],
         @empty_nodes[..],
         @empty_ch[..],
@@ -912,5 +912,5 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
         @mutable diags[..],
         @mutable pcmp[..]
     );
-    assert_equal_u32(mtb_res.diagnostic_count, 0u32);
+    assert_equal_u32(mtb_result.diagnostic_count, 0u32);
 }

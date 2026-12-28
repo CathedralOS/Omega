@@ -146,12 +146,12 @@ machine exposed_slice_shift_right(
 public machine exposed_contains_slice(
     positions: @[u64],
     byte_length: u64,
-    pos_id: u64
+    position_id: u64
 ) -> bool8
     reaches none
 {
     transition byte_length > 0u64 && byte_length <= positions.length {
-        true -> sorted_u64_contains(@positions[0u64..byte_length], pos_id),
+        true -> sorted_u64_contains(@positions[0u64..byte_length], position_id),
         false -> false
     }
 }
@@ -162,7 +162,7 @@ public machine exposed_contains_slice(
 public machine exposed_insert_slice(
     positions: @mutable [u64],
     byte_length: u64,
-    pos_id: u64
+    position_id: u64
 ) -> ExposedInsertSliceResult
     reaches none
 {
@@ -172,9 +172,9 @@ public machine exposed_insert_slice(
             match u64_slice_sorted(@positions[0u64..byte_length]) {
                 false -> unchanged,
                 true -> {
-                    let position: u64 = u64_lower_bound(@positions[0u64..byte_length], 0u64, byte_length, pos_id);
+                    let position: u64 = u64_lower_bound(@positions[0u64..byte_length], 0u64, byte_length, position_id);
                     let hit: bool8 = match position < byte_length {
-                        true -> positions[position] == pos_id,
+                        true -> positions[position] == position_id,
                         false -> false
                     };
                     match hit {
@@ -183,7 +183,7 @@ public machine exposed_insert_slice(
                             match byte_length < positions.length && position <= byte_length {
                                 true -> {
                                     exposed_slice_shift_right(positions, position, byte_length);
-                                    positions[position] = pos_id;
+                                    positions[position] = position_id;
                                     ExposedInsertSliceResult { inserted: true, next_len: byte_length + 1u64 }
                                 },
                                 false -> unchanged
@@ -535,24 +535,24 @@ public machine visit_complete_slice(
 machine filter_helpers_loop(
     helpers: @mutable [u64],
     separately_callable: @[u64],
-    read_idx: u64,
-    write_idx: u64,
+    read_index: u64,
+    write_index: u64,
     byte_length: u64
 ) -> u64
-    requires byte_length <= helpers.length && read_idx <= byte_length && write_idx <= byte_length
+    requires byte_length <= helpers.length && read_index <= byte_length && write_index <= byte_length
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length || write_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length || write_index >= byte_length {
+        true -> write_index,
         false -> {
-            let id: u64 = helpers[read_idx];
+            let id: u64 = helpers[read_index];
             match sorted_u64_contains_validated(separately_callable, id) {
-                true -> filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx, byte_length),
+                true -> filter_helpers_loop(helpers, separately_callable, read_index + 1u64, write_index, byte_length),
                 false -> {
-                    helpers[write_idx] = id;
-                    filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx + 1u64, byte_length)
+                    helpers[write_index] = id;
+                    filter_helpers_loop(helpers, separately_callable, read_index + 1u64, write_index + 1u64, byte_length)
                 }
             }
         }
@@ -563,16 +563,16 @@ machine filter_helpers_loop(
 // Mirrors Rust `operation_permissions.rs` `private_helpers.retain(|id| separately_callable.binary_search(id).is_err())`.
 public machine filter_private_helpers(
     helpers: @mutable [u64],
-    helper_len: u64,
+    helper_length: u64,
     separately_callable: @[u64]
 ) -> u64
-    requires helper_len <= helpers.length
-    ensures result <= helper_len
+    requires helper_length <= helpers.length
+    ensures result <= helper_length
     reaches none
 {
     let outcome: u64 = match u64_slice_sorted(separately_callable) {
         false -> 0u64,
-        true -> filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_len)
+        true -> filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_length)
     };
     outcome
 }

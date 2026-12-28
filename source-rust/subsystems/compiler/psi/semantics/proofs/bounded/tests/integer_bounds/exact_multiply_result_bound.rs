@@ -272,7 +272,9 @@ fn every_sign_combination_gets_the_tight_bound_and_nothing_tighter() {
     for left in shapes {
         for right in shapes {
             let products = (left.0..=left.1)
-                .flat_map(|a| (right.0..=right.1).map(move |b| a * b))
+                .flat_map(|left_factor| {
+                    (right.0..=right.1).map(move |right_factor| left_factor * right_factor)
+                })
                 .collect::<Vec<_>>();
             let least = *products.iter().min().expect("box");
             let greatest = *products.iter().max().expect("box");

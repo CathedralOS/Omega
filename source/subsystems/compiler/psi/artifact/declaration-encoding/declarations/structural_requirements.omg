@@ -4,8 +4,8 @@
 
 use error.omg as err;
 use terms/proposition_reader.omg as tables;
-use wire.omg as w;
-use declarations/structural_fields.omg as sf;
+use wire.omg;
+use declarations/structural_fields.omg;
 use declarations/places.omg;
 use terms/integer_term_leaves.omg as leaf;
 use terms/integer_values.omg as integers;
@@ -20,15 +20,15 @@ public data U64FieldBound [copy] {
 
 // Commit the cursor only after the entire nonempty list fits.
 public machine encode_u64_field_bounds(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
     bounds: @[U64FieldBound]
 ) -> u8 {
-    mutable cursor: |w|::WireWriter = |w|::WireWriter { offset: writer.offset, role: writer.role };
+    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
     let outcome: u8 = match bounds.length == 0 {
         true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         false -> {
-            let count: u8 = |w|::write_len(@mutable cursor, bytes, bounds.length);
+            let count: u8 = |wire|::write_len(@mutable cursor, bytes, bounds.length);
             let status: u8 = match count == |err|::CODEC_OK {
                 true -> write_bounds(@mutable cursor, bytes, bounds, 0),
                 false -> count
@@ -45,7 +45,7 @@ public machine encode_u64_field_bounds(
     outcome
 
     machine write_bounds(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8],
         bounds: @[U64FieldBound],
         index: u64
@@ -57,7 +57,7 @@ public machine encode_u64_field_bounds(
             index == bounds.length -> |err|::CODEC_OK,
             // LessOrEqual has two independent scalar tables. Reverse the
             // operands for a lower bound, as in Rust source lowering.
-            |w|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |w|::write_u8(writer, bytes, 6) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
+            |wire|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, 6) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             _ -> {
                 let status: u8 = match bounds[index] {
                     U64FieldBound::AtLeast { field, limit } -> {
@@ -85,7 +85,7 @@ public machine encode_u64_field_bounds(
     }
 
     machine unsigned_word(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8]
     ) -> u8 {
         |places|::encode_integer_type_wire(
@@ -101,12 +101,12 @@ public machine encode_u64_field_bounds(
     }
 
     machine literal(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8],
         limit: u64
     ) -> u8 {
         let outcome: u8 = match {
-            |w|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |w|::write_u8(writer, bytes, |leaf|::LITERAL) != |err|::CODEC_OK ->
+            |wire|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, |leaf|::LITERAL) != |err|::CODEC_OK ->
                 |err|::CODEC_ERR_UNEXPECTED_END,
             unsigned_word(writer, bytes) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             _ -> |integers|::write_value(writer, bytes, |integers|::IntegerValue { sign_tag: |places|::INT_WIRE_UNSIGNED, low: limit, high: 0 })
@@ -115,18 +115,18 @@ public machine encode_u64_field_bounds(
     }
 
     machine current_field(
-        writer: @mutable |w|::WireWriter,
+        writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8],
         field: u64
     ) -> u8 {
-        mutable path: [|sf|::CanonicalStructuralSegment; 1];
-        path[0] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIELD, value: field };
+        mutable path: [|structural_fields|::CanonicalStructuralSegment; 1];
+        path[0] = |structural_fields|::CanonicalStructuralSegment { tag: |structural_fields|::SEG_FIELD, value: field };
         let outcome: u8 = match {
             field == 0 -> |err|::CODEC_ERR_ZERO_IDENTITY,
-            |w|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |w|::write_u8(writer, bytes, |leaf|::CURRENT_FIELD) != |err|::CODEC_OK ->
+            |wire|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, |leaf|::CURRENT_FIELD) != |err|::CODEC_OK ->
                 |err|::CODEC_ERR_UNEXPECTED_END,
-            |w|::write_id(writer, bytes, 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
-            |sf|::encode_canonical_structural_path(writer, bytes, @path[..], 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
+            |wire|::write_id(writer, bytes, 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
+            |structural_fields|::encode_canonical_structural_path(writer, bytes, @path[..], 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             _ -> unsigned_word(writer, bytes)
         };
         outcome
@@ -141,11 +141,11 @@ public data ReadRequirements [copy] {
 }
 
 public machine decode_structural_requirements(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadRequirements {
     let start: u64 = reader.offset;
-    let count: |w|::ReadU64Result = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses);
+    let count: |wire|::ReadU64Result = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses);
     let status: u8 = match count.status == |err|::CODEC_OK && count.value == 0 {
         true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         false -> count.status

@@ -104,32 +104,32 @@ pub const fn atomic_fence() -> Instruction {
 
 /// Traps via `unreachable` if `addr_local` is not aligned to `align_bytes` (must be power of two).
 pub fn emit_trap_if_unaligned(
-    addr_local: u32,
+    address_local: u32,
     align_bytes: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     let mask = align_bytes.saturating_sub(1);
     if mask == 0 {
         return;
     }
-    out.push(Instruction::LocalGet(addr_local));
+    output_instructions.push(Instruction::LocalGet(address_local));
     if is_memory64 {
-        out.extend([
+        output_instructions.extend([
             Instruction::I64Const(mask as i64),
             Instruction::I64And,
             Instruction::I64Const(0),
             Instruction::I64Ne,
         ]);
     } else {
-        out.extend([
+        output_instructions.extend([
             Instruction::I32Const(mask as i32),
             Instruction::I32And,
             Instruction::I32Const(0),
             Instruction::I32Ne,
         ]);
     }
-    out.extend([
+    output_instructions.extend([
         Instruction::If(BlockType::Empty),
         Instruction::Unreachable,
         Instruction::End,
@@ -137,15 +137,15 @@ pub fn emit_trap_if_unaligned(
 }
 
 pub fn emit_atomic_wait32(
-    addr_local: u32,
+    address_local: u32,
     expected_local: u32,
     timeout_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    emit_trap_if_unaligned(addr_local, 4, is_memory64, out);
-    out.extend([
-        Instruction::LocalGet(addr_local),
+    emit_trap_if_unaligned(address_local, 4, is_memory64, output_instructions);
+    output_instructions.extend([
+        Instruction::LocalGet(address_local),
         Instruction::LocalGet(expected_local),
         Instruction::LocalGet(timeout_local),
         atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, Some(MemArg::new(4, 0))),
@@ -153,15 +153,15 @@ pub fn emit_atomic_wait32(
 }
 
 pub fn emit_atomic_wait64(
-    addr_local: u32,
+    address_local: u32,
     expected_local: u32,
     timeout_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    emit_trap_if_unaligned(addr_local, 8, is_memory64, out);
-    out.extend([
-        Instruction::LocalGet(addr_local),
+    emit_trap_if_unaligned(address_local, 8, is_memory64, output_instructions);
+    output_instructions.extend([
+        Instruction::LocalGet(address_local),
         Instruction::LocalGet(expected_local),
         Instruction::LocalGet(timeout_local),
         atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, Some(MemArg::new(8, 0))),
@@ -169,14 +169,14 @@ pub fn emit_atomic_wait64(
 }
 
 pub fn emit_atomic_notify(
-    addr_local: u32,
+    address_local: u32,
     count_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    emit_trap_if_unaligned(addr_local, 4, is_memory64, out);
-    out.extend([
-        Instruction::LocalGet(addr_local),
+    emit_trap_if_unaligned(address_local, 4, is_memory64, output_instructions);
+    output_instructions.extend([
+        Instruction::LocalGet(address_local),
         Instruction::LocalGet(count_local),
         atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, Some(MemArg::new(4, 0))),
     ]);
@@ -187,16 +187,16 @@ pub fn emit_atomic_notify(
 /// `2` = ready) plus `memory.init` and `data.drop` for each passive data segment,
 /// and sets per-instance `GLOBAL_INIT_ONCE = 1`.
 pub fn build_shared_memory_init_body(
-    flag_addr: u64,
+    flag_address: u64,
     passive_segments: &[(u64, u32)], // (dest_offset, byte_len)
     is_memory64: bool,
     status_local: u32,
 ) -> Vec<Instruction> {
     let push_flag_addr = |out: &mut Vec<Instruction>| {
         if is_memory64 {
-            out.push(Instruction::I64Const(flag_addr as i64));
+            out.push(Instruction::I64Const(flag_address as i64));
         } else {
-            out.push(Instruction::I32Const(flag_addr as i32));
+            out.push(Instruction::I32Const(flag_address as i32));
         }
     };
     let mut out = Vec::new();
@@ -226,7 +226,7 @@ pub fn build_shared_memory_init_body(
     ]);
 
     for (segment_index, &(dest_offset, byte_len)) in passive_segments.iter().enumerate() {
-        let seg_idx = segment_index as u32;
+        let seg_index = segment_index as u32;
         if byte_len > 0 {
             if is_memory64 {
                 out.push(Instruction::I64Const(dest_offset as i64));
@@ -236,10 +236,10 @@ pub fn build_shared_memory_init_body(
             out.extend([
                 Instruction::I32Const(0),
                 Instruction::I32Const(byte_len as i32),
-                memory_init_instruction(seg_idx),
+                memory_init_instruction(seg_index),
             ]);
         }
-        out.push(data_drop_instruction(seg_idx));
+        out.push(data_drop_instruction(seg_index));
     }
     // Release all `memory.init` writes before publishing `flag = 2` so spinning workers
     // cannot observe partially initialized passive data segments.
@@ -273,6 +273,6 @@ pub const fn memory_init_instruction(data_idx: u32) -> Instruction {
     }
 }
 
-pub const fn data_drop_instruction(data_idx: u32) -> Instruction {
-    Instruction::DataDrop(data_idx)
+pub const fn data_drop_instruction(data_index: u32) -> Instruction {
+    Instruction::DataDrop(data_index)
 }

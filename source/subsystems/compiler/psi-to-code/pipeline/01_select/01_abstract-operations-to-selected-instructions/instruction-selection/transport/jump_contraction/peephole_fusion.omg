@@ -164,9 +164,9 @@ machine empty_operand(
 }
 
 machine inst_is_cmp_zero(
-    inst: FusionInstruction
+    instruction: FusionInstruction
 ) -> bool8 {
-    inst.kind == FUSION_KIND_CMP_I64_ZERO || (inst.kind == FUSION_KIND_CMP_I64_IMM && inst.imm_or_mask == 0u64)
+    instruction.kind == FUSION_KIND_CMP_I64_ZERO || (instruction.kind == FUSION_KIND_CMP_I64_IMM && instruction.imm_or_mask == 0u64)
 }
 
 machine inst_is_mul(
@@ -189,10 +189,10 @@ machine inst_is_rotate_combiner(
 
 machine vreg_is_expected_class(
     facts: @[FusionVregFacts],
-    vreg: u32
+    virtual_register: u32
 ) -> bool8 {
-    transition vreg != NO_VREG && (vreg as u64) < facts.length {
-        true -> facts[vreg as u64].expected_class_ok,
+    transition virtual_register != NO_VREG && (virtual_register as u64) < facts.length {
+        true -> facts[virtual_register as u64].expected_class_ok,
         false -> false
     }
 }
@@ -241,43 +241,43 @@ machine any_settled_in_range(
 }
 
 machine inst_writes_vreg(
-    inst: FusionInstruction,
-    target_vreg: u32
+    instruction: FusionInstruction,
+    target_virtual_register: u32
 ) -> bool8 {
-    let w0: bool8 = inst.operand_count >= 1u8 && (inst.op0.access == ACCESS_DEF || inst.op0.access == ACCESS_USE_DEF) && inst.op0.vreg == target_vreg;
-    let w1: bool8 = inst.operand_count >= 2u8 && (inst.op1.access == ACCESS_DEF || inst.op1.access == ACCESS_USE_DEF) && inst.op1.vreg == target_vreg;
-    let w2: bool8 = inst.operand_count >= 3u8 && (inst.op2.access == ACCESS_DEF || inst.op2.access == ACCESS_USE_DEF) && inst.op2.vreg == target_vreg;
-    let w3: bool8 = inst.operand_count >= 4u8 && (inst.op3.access == ACCESS_DEF || inst.op3.access == ACCESS_USE_DEF) && inst.op3.vreg == target_vreg;
+    let w0: bool8 = instruction.operand_count >= 1u8 && (instruction.op0.access == ACCESS_DEF || instruction.op0.access == ACCESS_USE_DEF) && instruction.op0.vreg == target_virtual_register;
+    let w1: bool8 = instruction.operand_count >= 2u8 && (instruction.op1.access == ACCESS_DEF || instruction.op1.access == ACCESS_USE_DEF) && instruction.op1.vreg == target_virtual_register;
+    let w2: bool8 = instruction.operand_count >= 3u8 && (instruction.op2.access == ACCESS_DEF || instruction.op2.access == ACCESS_USE_DEF) && instruction.op2.vreg == target_virtual_register;
+    let w3: bool8 = instruction.operand_count >= 4u8 && (instruction.op3.access == ACCESS_DEF || instruction.op3.access == ACCESS_USE_DEF) && instruction.op3.vreg == target_virtual_register;
     w0 || w1 || w2 || w3
 }
 
 machine inst_mentions_vreg(
-    inst: FusionInstruction,
-    target_vreg: u32
+    instruction: FusionInstruction,
+    target_virtual_register: u32
 ) -> bool8 {
-    let m0: bool8 = inst.operand_count >= 1u8 && inst.op0.vreg == target_vreg;
-    let m1: bool8 = inst.operand_count >= 2u8 && inst.op1.vreg == target_vreg;
-    let m2: bool8 = inst.operand_count >= 3u8 && inst.op2.vreg == target_vreg;
-    let m3: bool8 = inst.operand_count >= 4u8 && inst.op3.vreg == target_vreg;
+    let m0: bool8 = instruction.operand_count >= 1u8 && instruction.op0.vreg == target_virtual_register;
+    let m1: bool8 = instruction.operand_count >= 2u8 && instruction.op1.vreg == target_virtual_register;
+    let m2: bool8 = instruction.operand_count >= 3u8 && instruction.op2.vreg == target_virtual_register;
+    let m3: bool8 = instruction.operand_count >= 4u8 && instruction.op3.vreg == target_virtual_register;
     m0 || m1 || m2 || m3
 }
 
 machine inst_reads_vreg(
-    inst: FusionInstruction,
-    target_vreg: u32
+    instruction: FusionInstruction,
+    target_virtual_register: u32
 ) -> bool8 {
-    let r0: bool8 = inst.operand_count >= 1u8 && (inst.op0.access == ACCESS_USE || inst.op0.access == ACCESS_USE_DEF) && inst.op0.vreg == target_vreg;
-    let r1: bool8 = inst.operand_count >= 2u8 && (inst.op1.access == ACCESS_USE || inst.op1.access == ACCESS_USE_DEF) && inst.op1.vreg == target_vreg;
-    let r2: bool8 = inst.operand_count >= 3u8 && (inst.op2.access == ACCESS_USE || inst.op2.access == ACCESS_USE_DEF) && inst.op2.vreg == target_vreg;
-    let r3: bool8 = inst.operand_count >= 4u8 && (inst.op3.access == ACCESS_USE || inst.op3.access == ACCESS_USE_DEF) && inst.op3.vreg == target_vreg;
+    let r0: bool8 = instruction.operand_count >= 1u8 && (instruction.op0.access == ACCESS_USE || instruction.op0.access == ACCESS_USE_DEF) && instruction.op0.vreg == target_virtual_register;
+    let r1: bool8 = instruction.operand_count >= 2u8 && (instruction.op1.access == ACCESS_USE || instruction.op1.access == ACCESS_USE_DEF) && instruction.op1.vreg == target_virtual_register;
+    let r2: bool8 = instruction.operand_count >= 3u8 && (instruction.op2.access == ACCESS_USE || instruction.op2.access == ACCESS_USE_DEF) && instruction.op2.vreg == target_virtual_register;
+    let r3: bool8 = instruction.operand_count >= 4u8 && (instruction.op3.access == ACCESS_USE || instruction.op3.access == ACCESS_USE_DEF) && instruction.op3.vreg == target_virtual_register;
     r0 || r1 || r2 || r3
 }
 
 machine all_ops_plain(
-    inst: FusionInstruction
+    instruction: FusionInstruction
 ) -> bool8 {
-    (inst.operand_count < 1u8 || inst.op0.is_plain) && (inst.operand_count < 2u8 || inst.op1.is_plain) && (inst.operand_count < 3u8 || inst.op2.is_plain)
-        && (inst.operand_count < 4u8 || inst.op3.is_plain)
+    (instruction.operand_count < 1u8 || instruction.op0.is_plain) && (instruction.operand_count < 2u8 || instruction.op1.is_plain) && (instruction.operand_count < 3u8
+        || instruction.op2.is_plain) && (instruction.operand_count < 4u8 || instruction.op3.is_plain)
 }
 
 // Mirrors `peephole_fusion.rs::build_settlement_prefix_remap`.
@@ -292,14 +292,14 @@ public machine build_settlement_prefix_remap(
 
     machine walk(
         instructions: @[FusionInstruction],
-        prefix_out: @mutable [u32],
+        prefix_output: @mutable [u32],
         index: u64,
         kept: u32
     ) -> u64
-        requires prefix_out.length > instructions.length && index <= instructions.length
+        requires prefix_output.length > instructions.length && index <= instructions.length
         terminates by instructions.length - index
     {
-        prefix_out[index] = kept;
+        prefix_output[index] = kept;
         let outcome: u64 = match index < instructions.length {
             false -> kept as u64,
             true -> {
@@ -307,7 +307,7 @@ public machine build_settlement_prefix_remap(
                     true -> kept + 1u32,
                     false -> kept
                 };
-                walk(instructions, prefix_out, index + 1u64, next_kept)
+                walk(instructions, prefix_output, index + 1u64, next_kept)
             }
         };
         outcome
@@ -444,19 +444,20 @@ public machine fuse_multiply_add_block(
     machine mul_producer_valid(
         mul: FusionInstruction,
         expected_class: u16,
-        vreg_facts: @[FusionVregFacts]
+        virtual_register_facts: @[FusionVregFacts]
     ) -> bool8 {
         let shape_ok: bool8 = !mul.deleted && inst_is_mul(mul.kind) && mul.operand_count == 3u8 && mul.implicit_uses_mask == 0u64 && mul.implicit_defs_mask == 0u64
             && mul.clobbers_mask == 0u64 && !mul.has_edges && !mul.is_memory_access;
-        let ops_ok: bool8 = mul.op0.access == ACCESS_USE && mul.op1.access == ACCESS_USE && mul.op2.access == ACCESS_DEF && all_ops_plain(mul)
+        let operations_ok: bool8 = mul.op0.access == ACCESS_USE && mul.op1.access == ACCESS_USE && mul.op2.access == ACCESS_DEF && all_ops_plain(mul)
             && mul.op0.reg_class == expected_class && mul.op1.reg_class == expected_class && mul.op2.reg_class == expected_class;
         let prod: u32 = mul.op2.vreg;
-        let facts_ok: bool8 = prod != NO_VREG && (prod as u64) < vreg_facts.length && vreg_facts[prod as u64].def_count == 1u32 && vreg_facts[prod as u64].use_count == 1u32
-            && !vreg_facts[prod as u64].pinned_or_tied && !mul.has_other_origin_on_dst && vreg_facts[prod as u64].expected_class_ok && vreg_is_expected_class(
-            vreg_facts,
-            mul.op0.vreg
-        ) && vreg_is_expected_class(vreg_facts, mul.op1.vreg);
-        shape_ok && ops_ok && facts_ok
+        let facts_ok: bool8 = prod != NO_VREG && (prod as u64) < virtual_register_facts.length && virtual_register_facts[prod as u64].def_count == 1u32
+            && virtual_register_facts[prod as u64].use_count == 1u32 && !virtual_register_facts[prod as u64].pinned_or_tied && !mul.has_other_origin_on_dst
+            && virtual_register_facts[prod as u64].expected_class_ok && vreg_is_expected_class(virtual_register_facts, mul.op0.vreg) && vreg_is_expected_class(
+            virtual_register_facts,
+            mul.op1.vreg
+        );
+        shape_ok && operations_ok && facts_ok
     }
 
     machine try_fuse_consumer(
@@ -464,59 +465,63 @@ public machine fuse_multiply_add_block(
         producer_index: u64,
         consumer_index: u64,
         madd_constraint: FusionConstraintRow,
-        vreg_facts: @[FusionVregFacts],
-        rehome_out: @mutable [RehomeRecord],
+        virtual_register_facts: @[FusionVregFacts],
+        rehome_output: @mutable [RehomeRecord],
         rehome_count: u64
     ) -> bool8
         requires producer_index < instructions.length && consumer_index < instructions.length
     {
         let mul: FusionInstruction = instructions[producer_index];
-        let cand: FusionInstruction = instructions[consumer_index];
-        let prod_reg: u32 = mul.op2.vreg;
-        let shape_ok: bool8 = inst_is_add_or_addr(cand.kind) && cand.operand_count == 3u8 && cand.implicit_uses_mask == 0u64 && cand.implicit_defs_mask == 0u64
-            && cand.clobbers_mask == 0u64 && !cand.is_memory_access && cand.op0.access == ACCESS_USE && cand.op1.access == ACCESS_USE && cand.op2.access == ACCESS_DEF
-            && all_ops_plain(cand) && cand.op0.reg_class == madd_constraint.expected_class && cand.op1.reg_class == madd_constraint.expected_class
-            && cand.op2.reg_class == madd_constraint.expected_class && !cand.has_other_origin_on_dst && vreg_is_expected_class(vreg_facts, cand.op2.vreg);
-        let addend_from_1: bool8 = cand.op0.vreg == prod_reg && cand.op1.vreg != prod_reg;
-        let addend_from_0: bool8 = cand.op1.vreg == prod_reg && cand.op0.vreg != prod_reg;
-        let addend_op: FusionOperand = match addend_from_1 {
-            true -> cand.op1,
-            false -> cand.op0
+        let candidate: FusionInstruction = instructions[consumer_index];
+        let prod_register: u32 = mul.op2.vreg;
+        let shape_ok: bool8 = inst_is_add_or_addr(candidate.kind) && candidate.operand_count == 3u8 && candidate.implicit_uses_mask == 0u64 && candidate.implicit_defs_mask == 0u64
+            && candidate.clobbers_mask == 0u64 && !candidate.is_memory_access && candidate.op0.access == ACCESS_USE && candidate.op1.access == ACCESS_USE
+            && candidate.op2.access == ACCESS_DEF && all_ops_plain(candidate) && candidate.op0.reg_class == madd_constraint.expected_class && candidate.op1.reg_class == madd_constraint.expected_class
+            && candidate.op2.reg_class == madd_constraint.expected_class && !candidate.has_other_origin_on_dst && vreg_is_expected_class(
+            virtual_register_facts,
+            candidate.op2.vreg
+        );
+        let addend_from_1: bool8 = candidate.op0.vreg == prod_register && candidate.op1.vreg != prod_register;
+        let addend_from_0: bool8 = candidate.op1.vreg == prod_register && candidate.op0.vreg != prod_register;
+        let addend_operand: FusionOperand = match addend_from_1 {
+            true -> candidate.op1,
+            false -> candidate.op0
         };
-        let claims_ok: bool8 = cand.work_settles_only_claimed && mul.work_settles_only_claimed;
-        let outcome: bool8 = match !shape_ok || (!addend_from_1 && !addend_from_0) || !vreg_is_expected_class(vreg_facts, addend_op.vreg) || !claims_ok {
+        let claims_ok: bool8 = candidate.work_settles_only_claimed && mul.work_settles_only_claimed;
+        let outcome: bool8 = match !shape_ok || (!addend_from_1 && !addend_from_0) || !vreg_is_expected_class(virtual_register_facts, addend_operand.vreg)
+                || !claims_ok {
             true -> false,
             false -> {
                 instructions[consumer_index] = FusionInstruction {
-                    inst_id: cand.inst_id,
+                    inst_id: candidate.inst_id,
                     kind: FUSION_KIND_MULTIPLY_ADD_I64,
                     imm_or_mask: 0u64,
                     shift_or_width: 0u8,
                     operand_count: 4u8,
                     op0: mul.op0,
                     op1: mul.op1,
-                    op2: addend_op,
-                    op3: cand.op2,
+                    op2: addend_operand,
+                    op3: candidate.op2,
                     implicit_uses_mask: madd_constraint.implicit_uses_mask,
                     implicit_defs_mask: madd_constraint.implicit_defs_mask,
                     clobbers_mask: madd_constraint.clobbers_mask,
-                    has_edges: cand.has_edges,
-                    has_work: cand.has_work || mul.has_work,
-                    has_obligations: cand.has_obligations || mul.has_obligations,
+                    has_edges: candidate.has_edges,
+                    has_work: candidate.has_work || mul.has_work,
+                    has_obligations: candidate.has_obligations || mul.has_obligations,
                     work_settles_only_claimed: true,
                     is_memory_access: false,
                     is_call_or_barrier: false,
                     may_trap: false,
-                    has_any_origin: cand.has_any_origin || mul.has_any_origin,
-                    has_other_origin_on_dst: cand.has_other_origin_on_dst,
+                    has_any_origin: candidate.has_any_origin || mul.has_any_origin,
+                    has_other_origin_on_dst: candidate.has_other_origin_on_dst,
                     deleted: false
                 };
                 mark_deleted(instructions, producer_index);
-                match rehome_count < rehome_out.length {
+                match rehome_count < rehome_output.length {
                     true -> {
-                        rehome_out[rehome_count] = RehomeRecord {
-                            inst_id: cand.inst_id,
-                            dst_vreg: cand.op2.vreg,
+                        rehome_output[rehome_count] = RehomeRecord {
+                            inst_id: candidate.inst_id,
+                            dst_vreg: candidate.op2.vreg,
                             new_operand_index: 3u8
                         };
                     },
@@ -533,9 +538,9 @@ public machine fuse_multiply_add_block(
         producer_index: u64,
         consumer_index: u64,
         madd_constraint: FusionConstraintRow,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         settled_flags: @[bool8],
-        rehome_out: @mutable [RehomeRecord],
+        rehome_output: @mutable [RehomeRecord],
         rehome_count: u64
     ) -> bool8
         requires producer_index < instructions.length && consumer_index <= instructions.length
@@ -546,17 +551,17 @@ public machine fuse_multiply_add_block(
             true -> {
                 let mul: FusionInstruction = instructions[producer_index];
                 let mul_work_or_obl: bool8 = mul.has_work || mul.has_obligations;
-                let cand: FusionInstruction = instructions[consumer_index];
-                match cand.deleted {
+                let candidate: FusionInstruction = instructions[consumer_index];
+                match candidate.deleted {
                     true ->
                         search_consumer(
                             instructions,
                             producer_index,
                             consumer_index + 1u64,
                             madd_constraint,
-                            vreg_facts,
+                            virtual_register_facts,
                             settled_flags,
-                            rehome_out,
+                            rehome_output,
                             rehome_count
                         ),
                     false ->
@@ -566,11 +571,11 @@ public machine fuse_multiply_add_block(
                             consumer_index,
                             mul,
                             mul_work_or_obl,
-                            cand,
+                            candidate,
                             madd_constraint,
-                            vreg_facts,
+                            virtual_register_facts,
                             settled_flags,
-                            rehome_out,
+                            rehome_output,
                             rehome_count
                         )
                 }
@@ -585,11 +590,11 @@ public machine fuse_multiply_add_block(
         consumer_index: u64,
         mul: FusionInstruction,
         mul_work_or_obl: bool8,
-        cand: FusionInstruction,
+        candidate: FusionInstruction,
         madd_constraint: FusionConstraintRow,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         settled_flags: @[bool8],
-        rehome_out: @mutable [RehomeRecord],
+        rehome_output: @mutable [RehomeRecord],
         rehome_count: u64
     ) -> bool8
         requires producer_index < instructions.length && consumer_index < instructions.length
@@ -598,12 +603,13 @@ public machine fuse_multiply_add_block(
         let outcome: bool8 = match mul_work_or_obl && is_settled_at(settled_flags, consumer_index) {
             true -> false,
             false -> {
-                match inst_reads_vreg(cand, mul.op2.vreg) {
-                    true -> try_fuse_consumer(instructions, producer_index, consumer_index, madd_constraint, vreg_facts, rehome_out, rehome_count),
+                match inst_reads_vreg(candidate, mul.op2.vreg) {
+                    true ->
+                        try_fuse_consumer(instructions, producer_index, consumer_index, madd_constraint, virtual_register_facts, rehome_output, rehome_count),
                     false -> {
-                        let clobbers_input: bool8 = inst_writes_vreg(cand, mul.op0.vreg) || inst_writes_vreg(cand, mul.op1.vreg);
-                        let is_barrier: bool8 = cand.is_call_or_barrier || cand.may_trap || cand.has_obligations;
-                        let blocks_obl_work: bool8 = mul.has_obligations && cand.has_work;
+                        let clobbers_input: bool8 = inst_writes_vreg(candidate, mul.op0.vreg) || inst_writes_vreg(candidate, mul.op1.vreg);
+                        let is_barrier: bool8 = candidate.is_call_or_barrier || candidate.may_trap || candidate.has_obligations;
+                        let blocks_obl_work: bool8 = mul.has_obligations && candidate.has_work;
                         match clobbers_input || (mul_work_or_obl && is_barrier) || blocks_obl_work {
                             true -> false,
                             false ->
@@ -612,9 +618,9 @@ public machine fuse_multiply_add_block(
                                     producer_index,
                                     consumer_index + 1u64,
                                     madd_constraint,
-                                    vreg_facts,
+                                    virtual_register_facts,
                                     settled_flags,
-                                    rehome_out,
+                                    rehome_output,
                                     rehome_count
                                 )
                         }
@@ -649,9 +655,9 @@ public machine fuse_multiply_add_block(
     machine scan_producers(
         instructions: @mutable [FusionInstruction],
         madd_constraint: FusionConstraintRow,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         settled_flags: @[bool8],
-        rehome_out: @mutable [RehomeRecord],
+        rehome_output: @mutable [RehomeRecord],
         producer_index: u64,
         fused_count: u64,
         rehome_count: u64
@@ -669,7 +675,7 @@ public machine fuse_multiply_add_block(
                 let can_try: bool8 = !is_settled_at(settled_flags, producer_index) && mul_producer_valid(
                     instructions[producer_index],
                     madd_constraint.expected_class,
-                    vreg_facts
+                    virtual_register_facts
                 );
                 let did_fuse: bool8 = match can_try {
                     true ->
@@ -678,9 +684,9 @@ public machine fuse_multiply_add_block(
                             producer_index,
                             producer_index + 1u64,
                             madd_constraint,
-                            vreg_facts,
+                            virtual_register_facts,
                             settled_flags,
-                            rehome_out,
+                            rehome_output,
                             rehome_count
                         ),
                     false -> false
@@ -689,11 +695,20 @@ public machine fuse_multiply_add_block(
                     true -> fused_count + 1u64,
                     false -> fused_count
                 };
-                let next_rehome: u64 = match did_fuse && rehome_count < rehome_out.length {
+                let next_rehome: u64 = match did_fuse && rehome_count < rehome_output.length {
                     true -> rehome_count + 1u64,
                     false -> rehome_count
                 };
-                scan_producers(instructions, madd_constraint, vreg_facts, settled_flags, rehome_out, producer_index + 1u64, next_fused, next_rehome)
+                scan_producers(
+                    instructions,
+                    madd_constraint,
+                    virtual_register_facts,
+                    settled_flags,
+                    rehome_output,
+                    producer_index + 1u64,
+                    next_fused,
+                    next_rehome
+                )
             }
         };
         outcome
@@ -761,16 +776,16 @@ public machine fuse_rotate_right_block(
     }
 
     machine record_def_pos(
-        op: FusionOperand,
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @mutable [u64],
-        inst_pos: u64
+        operand: FusionOperand,
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @mutable [u64],
+        instruction_position: u64
     ) {
-        match op.access == ACCESS_DEF && op.vreg != NO_VREG && (op.vreg as u64) < vreg_facts.length && (op.vreg as u64) < single_def_pos.length {
+        match operand.access == ACCESS_DEF && operand.vreg != NO_VREG && (operand.vreg as u64) < virtual_register_facts.length && (operand.vreg as u64) < single_definition_position.length {
             true -> {
-                match vreg_facts[op.vreg as u64].def_count == 1u32 {
+                match virtual_register_facts[operand.vreg as u64].def_count == 1u32 {
                     true -> {
-                        single_def_pos[op.vreg as u64] = inst_pos;
+                        single_definition_position[operand.vreg as u64] = instruction_position;
                     },
                     false -> {}
                 };
@@ -781,8 +796,8 @@ public machine fuse_rotate_right_block(
 
     machine populate_single_defs(
         instructions: @[FusionInstruction],
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @mutable [u64],
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @mutable [u64],
         index: u64
     )
         requires index <= instructions.length
@@ -796,34 +811,34 @@ public machine fuse_rotate_right_block(
                     true -> {
                         match row.operand_count >= 1u8 {
                             true -> {
-                                record_def_pos(row.op0, vreg_facts, single_def_pos, index);
+                                record_def_pos(row.op0, virtual_register_facts, single_definition_position, index);
                             },
                             false -> {}
                         };
                         match row.operand_count >= 2u8 {
                             true -> {
-                                record_def_pos(row.op1, vreg_facts, single_def_pos, index);
+                                record_def_pos(row.op1, virtual_register_facts, single_definition_position, index);
                             },
                             false -> {}
                         };
                         match row.operand_count >= 3u8 {
                             true -> {
-                                record_def_pos(row.op2, vreg_facts, single_def_pos, index);
+                                record_def_pos(row.op2, virtual_register_facts, single_definition_position, index);
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                populate_single_defs(instructions, vreg_facts, single_def_pos, index + 1u64)
+                populate_single_defs(instructions, virtual_register_facts, single_definition_position, index + 1u64)
             }
         };
     }
 
     machine inspect_shift_inst(
-        inst: FusionInstruction,
+        instruction: FusionInstruction,
         expected_class: u16,
-        vreg_facts: @[FusionVregFacts]
+        virtual_register_facts: @[FusionVregFacts]
     ) -> ShiftInspectResult {
         let invalid: ShiftInspectResult = ShiftInspectResult {
             valid: false,
@@ -833,47 +848,51 @@ public machine fuse_rotate_right_block(
             has_work: false,
             has_obligations: false
         };
-        let is_left: bool8 = inst.kind == FUSION_KIND_SHL_I64_IMM;
-        let is_right: bool8 = inst.kind == FUSION_KIND_SHR_U64_IMM;
-        let shift_ok: bool8 = (is_left || is_right) && inst.shift_or_width >= 1u8 && inst.shift_or_width <= 63u8;
-        let shape_ok: bool8 = !inst.deleted && shift_ok && inst.operand_count == 2u8 && inst.implicit_uses_mask == 0u64 && inst.implicit_defs_mask == 0u64
-            && !inst.has_edges && !inst.is_memory_access && inst.op0.access == ACCESS_USE && inst.op1.access == ACCESS_DEF && all_ops_plain(inst)
-            && inst.op0.reg_class == expected_class && inst.op1.reg_class == expected_class && vreg_is_expected_class(vreg_facts, inst.op0.vreg);
+        let is_left: bool8 = instruction.kind == FUSION_KIND_SHL_I64_IMM;
+        let is_right: bool8 = instruction.kind == FUSION_KIND_SHR_U64_IMM;
+        let shift_ok: bool8 = (is_left || is_right) && instruction.shift_or_width >= 1u8 && instruction.shift_or_width <= 63u8;
+        let shape_ok: bool8 = !instruction.deleted && shift_ok && instruction.operand_count == 2u8 && instruction.implicit_uses_mask == 0u64 && instruction.implicit_defs_mask == 0u64
+            && !instruction.has_edges && !instruction.is_memory_access && instruction.op0.access == ACCESS_USE && instruction.op1.access == ACCESS_DEF
+            && all_ops_plain(instruction) && instruction.op0.reg_class == expected_class && instruction.op1.reg_class == expected_class && vreg_is_expected_class(
+            virtual_register_facts,
+            instruction.op0.vreg
+        );
         transition shape_ok {
             false -> invalid,
             true ->
                 ShiftInspectResult {
                     valid: true,
                     is_left: is_left,
-                    shift: inst.shift_or_width,
-                    src_op: inst.op0,
-                    has_work: inst.has_work,
-                    has_obligations: inst.has_obligations
+                    shift: instruction.shift_or_width,
+                    src_op: instruction.op0,
+                    has_work: instruction.has_work,
+                    has_obligations: instruction.has_obligations
                 }
         }
     }
 
     machine is_const_u32_mask_vreg(
         instructions: @[FusionInstruction],
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @[u64],
-        vreg: u32,
-        before_pos: u64
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @[u64],
+        virtual_register: u32,
+        before_position: u64
     ) -> bool8 {
-        let def_pos: u64 = match vreg != NO_VREG && (vreg as u64) < vreg_facts.length && (vreg as u64) < single_def_pos.length && vreg_facts[vreg as u64].def_count == 1u32 {
-            true -> single_def_pos[vreg as u64],
+        let definition_position: u64 = match virtual_register != NO_VREG && (virtual_register as u64) < virtual_register_facts.length && (virtual_register as u64) < single_definition_position.length
+                && virtual_register_facts[virtual_register as u64].def_count == 1u32 {
+            true -> single_definition_position[virtual_register as u64],
             false ->
-                match before_pos <= instructions.length {
-                    true -> find_prev_writer(instructions, vreg, before_pos),
+                match before_position <= instructions.length {
+                    true -> find_prev_writer(instructions, virtual_register, before_position),
                     false -> NO_POS
                 }
         };
-        let outcome: bool8 = match def_pos < before_pos && def_pos < instructions.length {
+        let outcome: bool8 = match definition_position < before_position && definition_position < instructions.length {
             false -> false,
             true -> {
-                let inst: FusionInstruction = instructions[def_pos];
-                !inst.deleted && inst.kind == FUSION_KIND_MAT_I64 && inst.imm_or_mask == 4294967295u64 && inst.operand_count == 1u8 && inst.op0.access == ACCESS_DEF
-                    && inst.op0.vreg == vreg
+                let instruction: FusionInstruction = instructions[definition_position];
+                !instruction.deleted && instruction.kind == FUSION_KIND_MAT_I64 && instruction.imm_or_mask == 4294967295u64 && instruction.operand_count == 1u8
+                    && instruction.op0.access == ACCESS_DEF && instruction.op0.vreg == virtual_register
             }
         };
         outcome
@@ -881,7 +900,7 @@ public machine fuse_rotate_right_block(
 
     machine find_prev_writer(
         instructions: @[FusionInstruction],
-        vreg: u32,
+        virtual_register: u32,
         remaining: u64
     ) -> u64
         requires remaining <= instructions.length
@@ -890,11 +909,11 @@ public machine fuse_rotate_right_block(
         let outcome: u64 = match remaining == 0u64 {
             true -> NO_POS,
             false -> {
-                let pos: u64 = remaining - 1u64;
-                let row: FusionInstruction = instructions[pos];
-                match !row.deleted && inst_writes_vreg(row, vreg) {
-                    true -> pos,
-                    false -> find_prev_writer(instructions, vreg, pos)
+                let position: u64 = remaining - 1u64;
+                let row: FusionInstruction = instructions[position];
+                match !row.deleted && inst_writes_vreg(row, virtual_register) {
+                    true -> position,
+                    false -> find_prev_writer(instructions, virtual_register, position)
                 }
             }
         };
@@ -903,25 +922,25 @@ public machine fuse_rotate_right_block(
 
     machine is_u32_clean_def(
         instructions: @[FusionInstruction],
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @[u64],
-        def_pos: u64
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @[u64],
+        definition_position: u64
     ) -> bool8 {
-        let outcome: bool8 = match def_pos < instructions.length {
+        let outcome: bool8 = match definition_position < instructions.length {
             false -> false,
             true -> {
-                let inst: FusionInstruction = instructions[def_pos];
-                let simple_clean: bool8 = inst.kind == FUSION_KIND_ZEXT_U32 || inst.kind == FUSION_KIND_ZEXT_U16 || inst.kind == FUSION_KIND_ZEXT_U8
-                    || inst.kind == FUSION_KIND_ROR_I32_IMM || (inst.kind == FUSION_KIND_BIT_AND_I64_MASK && inst.shift_or_width <= 32u8) || (inst.kind == FUSION_KIND_BIT_AND_I64_IMM
-                    && inst.imm_or_mask <= 4294967295u64);
-                let and_mask_clean: bool8 = inst.kind == FUSION_KIND_BIT_AND_I64 && inst.operand_count == 3u8 && (is_const_u32_mask_vreg(
+                let instruction: FusionInstruction = instructions[definition_position];
+                let simple_clean: bool8 = instruction.kind == FUSION_KIND_ZEXT_U32 || instruction.kind == FUSION_KIND_ZEXT_U16 || instruction.kind == FUSION_KIND_ZEXT_U8
+                    || instruction.kind == FUSION_KIND_ROR_I32_IMM || (instruction.kind == FUSION_KIND_BIT_AND_I64_MASK && instruction.shift_or_width <= 32u8)
+                    || (instruction.kind == FUSION_KIND_BIT_AND_I64_IMM && instruction.imm_or_mask <= 4294967295u64);
+                let and_mask_clean: bool8 = instruction.kind == FUSION_KIND_BIT_AND_I64 && instruction.operand_count == 3u8 && (is_const_u32_mask_vreg(
                     instructions,
-                    vreg_facts,
-                    single_def_pos,
-                    inst.op0.vreg,
-                    def_pos
-                ) || is_const_u32_mask_vreg(instructions, vreg_facts, single_def_pos, inst.op1.vreg, def_pos));
-                !inst.deleted && (simple_clean || and_mask_clean)
+                    virtual_register_facts,
+                    single_definition_position,
+                    instruction.op0.vreg,
+                    definition_position
+                ) || is_const_u32_mask_vreg(instructions, virtual_register_facts, single_definition_position, instruction.op1.vreg, definition_position));
+                !instruction.deleted && (simple_clean || and_mask_clean)
             }
         };
         outcome
@@ -929,31 +948,48 @@ public machine fuse_rotate_right_block(
 
     machine inspect_unmasked_source(
         instructions: @[FusionInstruction],
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @[u64],
-        def_pos: u64,
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @[u64],
+        definition_position: u64,
         expected_class: u16
     ) -> UnmaskInspectResult {
-        let none_res: UnmaskInspectResult = UnmaskInspectResult { found: false, def_pos: NO_POS, raw_op: empty_operand() };
-        let outcome: UnmaskInspectResult = match def_pos < instructions.length {
-            false -> none_res,
+        let absent_result: UnmaskInspectResult = UnmaskInspectResult { found: false, def_pos: NO_POS, raw_op: empty_operand() };
+        let outcome: UnmaskInspectResult = match definition_position < instructions.length {
+            false -> absent_result,
             true -> {
-                let inst: FusionInstruction = instructions[def_pos];
-                let unary_mask: bool8 = (inst.kind == FUSION_KIND_ZEXT_U32 || (inst.kind == FUSION_KIND_BIT_AND_I64_MASK && inst.shift_or_width == 32u8)
-                    || (inst.kind == FUSION_KIND_BIT_AND_I64_IMM && inst.imm_or_mask == 4294967295u64)) && inst.operand_count == 2u8 && inst.op0.access == ACCESS_USE;
-                let binary_right_mask: bool8 = inst.kind == FUSION_KIND_BIT_AND_I64 && inst.operand_count == 3u8 && inst.op0.access == ACCESS_USE
-                    && inst.op1.access == ACCESS_USE && is_const_u32_mask_vreg(instructions, vreg_facts, single_def_pos, inst.op1.vreg, def_pos);
-                let binary_left_mask: bool8 = inst.kind == FUSION_KIND_BIT_AND_I64 && inst.operand_count == 3u8 && inst.op0.access == ACCESS_USE
-                    && inst.op1.access == ACCESS_USE && is_const_u32_mask_vreg(instructions, vreg_facts, single_def_pos, inst.op0.vreg, def_pos);
-                let raw_op: FusionOperand = match binary_left_mask && !binary_right_mask {
-                    true -> inst.op1,
-                    false -> inst.op0
+                let instruction: FusionInstruction = instructions[definition_position];
+                let unary_mask: bool8 = (instruction.kind == FUSION_KIND_ZEXT_U32 || (instruction.kind == FUSION_KIND_BIT_AND_I64_MASK && instruction.shift_or_width == 32u8)
+                    || (instruction.kind == FUSION_KIND_BIT_AND_I64_IMM && instruction.imm_or_mask == 4294967295u64)) && instruction.operand_count == 2u8
+                    && instruction.op0.access == ACCESS_USE;
+                let binary_right_mask: bool8 = instruction.kind == FUSION_KIND_BIT_AND_I64 && instruction.operand_count == 3u8 && instruction.op0.access == ACCESS_USE
+                    && instruction.op1.access == ACCESS_USE && is_const_u32_mask_vreg(
+                    instructions,
+                    virtual_register_facts,
+                    single_definition_position,
+                    instruction.op1.vreg,
+                    definition_position
+                );
+                let binary_left_mask: bool8 = instruction.kind == FUSION_KIND_BIT_AND_I64 && instruction.operand_count == 3u8 && instruction.op0.access == ACCESS_USE
+                    && instruction.op1.access == ACCESS_USE && is_const_u32_mask_vreg(
+                    instructions,
+                    virtual_register_facts,
+                    single_definition_position,
+                    instruction.op0.vreg,
+                    definition_position
+                );
+                let raw_operand: FusionOperand = match binary_left_mask && !binary_right_mask {
+                    true -> instruction.op1,
+                    false -> instruction.op0
                 };
-                let matched: bool8 = (unary_mask || binary_right_mask || binary_left_mask) && all_ops_plain(inst) && raw_op.reg_class == expected_class
-                    && vreg_is_expected_class(vreg_facts, raw_op.vreg);
+                let matched: bool8 = (unary_mask || binary_right_mask || binary_left_mask) && all_ops_plain(instruction) && raw_operand.reg_class == expected_class
+                    && vreg_is_expected_class(virtual_register_facts, raw_operand.vreg);
                 match matched {
-                    true -> UnmaskInspectResult { found: true, def_pos: def_pos, raw_op: raw_op },
-                    false -> none_res
+                    true -> UnmaskInspectResult {
+                            found: true,
+                            def_pos: definition_position,
+                            raw_op: raw_operand
+                        },
+                    false -> absent_result
                 }
             }
         };
@@ -962,50 +998,61 @@ public machine fuse_rotate_right_block(
 
     machine find_u32_mask_consumer(
         instructions: @[FusionInstruction],
-        vreg_facts: @[FusionVregFacts],
-        single_def_pos: @[u64],
-        comb_reg: u32,
+        virtual_register_facts: @[FusionVregFacts],
+        single_definition_position: @[u64],
+        comb_register: u32,
         expected_class: u16,
-        pos: u64
+        position: u64
     ) -> MaskConsumerResult
-        requires pos <= instructions.length
-        terminates by instructions.length - pos
+        requires position <= instructions.length
+        terminates by instructions.length - position
     {
-        let none_res: MaskConsumerResult = MaskConsumerResult { found: false, mask_pos: NO_POS, dst_op: empty_operand() };
-        let outcome: MaskConsumerResult = match pos < instructions.length {
-            false -> none_res,
+        let absent_result: MaskConsumerResult = MaskConsumerResult { found: false, mask_pos: NO_POS, dst_op: empty_operand() };
+        let outcome: MaskConsumerResult = match position < instructions.length {
+            false -> absent_result,
             true -> {
-                let cand: FusionInstruction = instructions[pos];
-                match cand.deleted {
-                    true -> find_u32_mask_consumer(instructions, vreg_facts, single_def_pos, comb_reg, expected_class, pos + 1u64),
+                let candidate: FusionInstruction = instructions[position];
+                match candidate.deleted {
+                    true ->
+                        find_u32_mask_consumer(instructions, virtual_register_facts, single_definition_position, comb_register, expected_class, position + 1u64),
                     false -> {
-                        let meta_ok: bool8 = cand.implicit_uses_mask == 0u64 && cand.implicit_defs_mask == 0u64 && !cand.is_memory_access;
-                        let unary_hit: bool8 = meta_ok && (cand.kind == FUSION_KIND_ZEXT_U32 || (cand.kind == FUSION_KIND_BIT_AND_I64_MASK && cand.shift_or_width == 32u8)
-                            || (cand.kind == FUSION_KIND_BIT_AND_I64_IMM && cand.imm_or_mask == 4294967295u64)) && cand.operand_count == 2u8 && cand.op0.access == ACCESS_USE
-                            && cand.op0.vreg == comb_reg && cand.op1.access == ACCESS_DEF;
-                        let binary_hit: bool8 = meta_ok && cand.kind == FUSION_KIND_BIT_AND_I64 && cand.operand_count == 3u8 && cand.op0.access == ACCESS_USE
-                            && cand.op1.access == ACCESS_USE && cand.op2.access == ACCESS_DEF && ((cand.op0.vreg == comb_reg && is_const_u32_mask_vreg(
+                        let metadata_ok: bool8 = candidate.implicit_uses_mask == 0u64 && candidate.implicit_defs_mask == 0u64 && !candidate.is_memory_access;
+                        let unary_hit: bool8 = metadata_ok && (candidate.kind == FUSION_KIND_ZEXT_U32 || (candidate.kind == FUSION_KIND_BIT_AND_I64_MASK
+                            && candidate.shift_or_width == 32u8) || (candidate.kind == FUSION_KIND_BIT_AND_I64_IMM && candidate.imm_or_mask == 4294967295u64))
+                            && candidate.operand_count == 2u8 && candidate.op0.access == ACCESS_USE && candidate.op0.vreg == comb_register && candidate.op1.access == ACCESS_DEF;
+                        let binary_hit: bool8 = metadata_ok && candidate.kind == FUSION_KIND_BIT_AND_I64 && candidate.operand_count == 3u8 && candidate.op0.access == ACCESS_USE
+                            && candidate.op1.access == ACCESS_USE && candidate.op2.access == ACCESS_DEF && ((candidate.op0.vreg == comb_register
+                            && is_const_u32_mask_vreg(instructions, virtual_register_facts, single_definition_position, candidate.op1.vreg, position))
+                            || (candidate.op1.vreg == comb_register && is_const_u32_mask_vreg(
                             instructions,
-                            vreg_facts,
-                            single_def_pos,
-                            cand.op1.vreg,
-                            pos
-                        )) || (cand.op1.vreg == comb_reg && is_const_u32_mask_vreg(instructions, vreg_facts, single_def_pos, cand.op0.vreg, pos)));
+                            virtual_register_facts,
+                            single_definition_position,
+                            candidate.op0.vreg,
+                            position
+                        )));
                         let mdst: FusionOperand = match unary_hit {
-                            true -> cand.op1,
-                            false -> cand.op2
+                            true -> candidate.op1,
+                            false -> candidate.op2
                         };
                         match unary_hit || binary_hit {
                             true -> {
-                                match all_ops_plain(cand) && mdst.reg_class == expected_class && vreg_is_expected_class(vreg_facts, mdst.vreg) {
-                                    true -> MaskConsumerResult { found: true, mask_pos: pos, dst_op: mdst },
-                                    false -> none_res
+                                match all_ops_plain(candidate) && mdst.reg_class == expected_class && vreg_is_expected_class(virtual_register_facts, mdst.vreg) {
+                                    true -> MaskConsumerResult { found: true, mask_pos: position, dst_op: mdst },
+                                    false -> absent_result
                                 }
                             },
                             false ->
-                                match inst_mentions_vreg(cand, comb_reg) {
-                                    true -> none_res,
-                                    false -> find_u32_mask_consumer(instructions, vreg_facts, single_def_pos, comb_reg, expected_class, pos + 1u64)
+                                match inst_mentions_vreg(candidate, comb_register) {
+                                    true -> absent_result,
+                                    false ->
+                                        find_u32_mask_consumer(
+                                            instructions,
+                                            virtual_register_facts,
+                                            single_definition_position,
+                                            comb_register,
+                                            expected_class,
+                                            position + 1u64
+                                        )
                                 }
                         }
                     }
@@ -1019,29 +1066,30 @@ public machine fuse_rotate_right_block(
         instructions: @[FusionInstruction],
         settled_flags: @[bool8],
         sp: u64,
-        target_pos: u64,
-        raw_vreg: u32,
+        target_position: u64,
+        raw_virtual_register: u32,
         work_sp: bool8,
         obl_sp: bool8,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= target_pos && target_pos <= instructions.length
-        terminates by target_pos - pos
+        requires position <= target_position && target_position <= instructions.length
+        terminates by target_position - position
     {
         let work_or_obl: bool8 = work_sp || obl_sp;
-        let outcome: bool8 = match pos >= target_pos {
+        let outcome: bool8 = match position >= target_position {
             true -> false,
             false -> {
-                let mid: FusionInstruction = instructions[pos];
+                let mid: FusionInstruction = instructions[position];
                 match mid.deleted {
-                    true -> raw_unmask_blocked(instructions, settled_flags, sp, target_pos, raw_vreg, work_sp, obl_sp, pos + 1u64),
+                    true -> raw_unmask_blocked(instructions, settled_flags, sp, target_position, raw_virtual_register, work_sp, obl_sp, position + 1u64),
                     false -> {
-                        let writes_raw: bool8 = inst_writes_vreg(mid, raw_vreg);
+                        let writes_raw: bool8 = inst_writes_vreg(mid, raw_virtual_register);
                         let is_barrier: bool8 = mid.is_call_or_barrier || mid.may_trap || mid.has_obligations;
-                        let settled_here: bool8 = work_or_obl && pos > sp && is_settled_at(settled_flags, pos);
+                        let settled_here: bool8 = work_or_obl && position > sp && is_settled_at(settled_flags, position);
                         match writes_raw || settled_here || (is_barrier && work_or_obl) || (obl_sp && mid.has_work) {
                             true -> true,
-                            false -> raw_unmask_blocked(instructions, settled_flags, sp, target_pos, raw_vreg, work_sp, obl_sp, pos + 1u64)
+                            false ->
+                                raw_unmask_blocked(instructions, settled_flags, sp, target_position, raw_virtual_register, work_sp, obl_sp, position + 1u64)
                         }
                     }
                 }
@@ -1055,9 +1103,9 @@ public machine fuse_rotate_right_block(
         settled_flags: @[bool8],
         i0: u64,
         i1: u64,
-        cand_pos: u64,
-        target_pos: u64,
-        src_reg: u32,
+        candidate_position: u64,
+        target_position: u64,
+        source_register: u32,
         del0: bool8,
         del1: bool8,
         is_ror32: bool8,
@@ -1067,15 +1115,15 @@ public machine fuse_rotate_right_block(
         o1: bool8,
         wk: bool8,
         ok: bool8,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= target_pos && target_pos <= instructions.length
-        terminates by target_pos - pos
+        requires position <= target_position && target_position <= instructions.length
+        terminates by target_position - position
     {
-        let outcome: bool8 = match pos >= target_pos {
+        let outcome: bool8 = match position >= target_position {
             true -> false,
             false -> {
-                let mid: FusionInstruction = instructions[pos];
+                let mid: FusionInstruction = instructions[position];
                 match mid.deleted {
                     true ->
                         range_blocked_for_rotate(
@@ -1083,9 +1131,9 @@ public machine fuse_rotate_right_block(
                             settled_flags,
                             i0,
                             i1,
-                            cand_pos,
-                            target_pos,
-                            src_reg,
+                            candidate_position,
+                            target_position,
+                            source_register,
                             del0,
                             del1,
                             is_ror32,
@@ -1095,17 +1143,18 @@ public machine fuse_rotate_right_block(
                             o1,
                             wk,
                             ok,
-                            pos + 1u64
+                            position + 1u64
                         ),
                     false -> {
-                        let writes_src: bool8 = inst_writes_vreg(mid, src_reg);
+                        let writes_source: bool8 = inst_writes_vreg(mid, source_register);
                         let is_barrier: bool8 = mid.is_call_or_barrier || mid.may_trap || mid.has_obligations;
-                        let barrier_hit: bool8 = is_barrier && ((del0 && (w0 || o0) && pos > i0) || (del1 && (w1 || o1) && pos > i1) || (is_ror32
-                            && (wk || ok) && pos > cand_pos));
-                        let obl_work_hit: bool8 = mid.has_work && ((del0 && o0 && pos > i0) || (del1 && o1 && pos > i1) || (is_ror32 && ok && pos > cand_pos));
-                        let settle_hit: bool8 = is_settled_at(settled_flags, pos) && ((del0 && (w0 || o0) && pos > i0) || (del1 && (w1 || o1) && pos > i1)
-                            || (is_ror32 && (wk || ok) && pos > cand_pos));
-                        match writes_src || barrier_hit || obl_work_hit || settle_hit {
+                        let barrier_hit: bool8 = is_barrier && ((del0 && (w0 || o0) && position > i0) || (del1 && (w1 || o1) && position > i1)
+                            || (is_ror32 && (wk || ok) && position > candidate_position));
+                        let obl_work_hit: bool8 = mid.has_work && ((del0 && o0 && position > i0) || (del1 && o1 && position > i1) || (is_ror32
+                            && ok && position > candidate_position));
+                        let settle_hit: bool8 = is_settled_at(settled_flags, position) && ((del0 && (w0 || o0) && position > i0) || (del1 && (w1 || o1)
+                            && position > i1) || (is_ror32 && (wk || ok) && position > candidate_position));
+                        match writes_source || barrier_hit || obl_work_hit || settle_hit {
                             true -> true,
                             false ->
                                 range_blocked_for_rotate(
@@ -1113,9 +1162,9 @@ public machine fuse_rotate_right_block(
                                     settled_flags,
                                     i0,
                                     i1,
-                                    cand_pos,
-                                    target_pos,
-                                    src_reg,
+                                    candidate_position,
+                                    target_position,
+                                    source_register,
                                     del0,
                                     del1,
                                     is_ror32,
@@ -1125,7 +1174,7 @@ public machine fuse_rotate_right_block(
                                     o1,
                                     wk,
                                     ok,
-                                    pos + 1u64
+                                    position + 1u64
                                 )
                         }
                     }
@@ -1137,22 +1186,22 @@ public machine fuse_rotate_right_block(
 
     machine new_clobbers_safe(
         instructions: @[FusionInstruction],
-        target_pos: u64,
+        target_position: u64,
         new_clobbers_mask: u64,
         terminator_kind: u8,
         terminator_implicit_uses_mask: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires target_pos < instructions.length && pos <= instructions.length
-        terminates by instructions.length - pos
+        requires target_position < instructions.length && position <= instructions.length
+        terminates by instructions.length - position
     {
-        let added_clobbers: u64 = new_clobbers_mask & (instructions[target_pos].clobbers_mask ^ 18446744073709551615u64);
+        let added_clobbers: u64 = new_clobbers_mask & (instructions[target_position].clobbers_mask ^ 18446744073709551615u64);
         let outcome: bool8 = match added_clobbers == 0u64 {
             true -> true,
             false -> {
-                match pos >= instructions.length {
+                match position >= instructions.length {
                     true -> terminator_kind == TERM_RETURN && (terminator_implicit_uses_mask & new_clobbers_mask) == 0u64,
-                    false -> step_after_clobbers(instructions, target_pos, new_clobbers_mask, terminator_kind, terminator_implicit_uses_mask, pos)
+                    false -> step_after_clobbers(instructions, target_position, new_clobbers_mask, terminator_kind, terminator_implicit_uses_mask, position)
                 }
             }
         };
@@ -1161,25 +1210,33 @@ public machine fuse_rotate_right_block(
 
     machine step_after_clobbers(
         instructions: @[FusionInstruction],
-        target_pos: u64,
+        target_position: u64,
         new_clobbers_mask: u64,
         terminator_kind: u8,
         terminator_implicit_uses_mask: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires target_pos < instructions.length && pos < instructions.length
-        terminates by instructions.length - pos
+        requires target_position < instructions.length && position < instructions.length
+        terminates by instructions.length - position
     {
-        let after: FusionInstruction = instructions[pos];
+        let after: FusionInstruction = instructions[position];
         let outcome: bool8 = match after.deleted {
-            true -> new_clobbers_safe(instructions, target_pos, new_clobbers_mask, terminator_kind, terminator_implicit_uses_mask, pos + 1u64),
+            true -> new_clobbers_safe(instructions, target_position, new_clobbers_mask, terminator_kind, terminator_implicit_uses_mask, position + 1u64),
             false -> {
                 match (after.implicit_uses_mask & new_clobbers_mask) != 0u64 {
                     true -> false,
                     false ->
                         match ((after.implicit_defs_mask | after.clobbers_mask) & new_clobbers_mask) == new_clobbers_mask {
                             true -> true,
-                            false -> new_clobbers_safe(instructions, target_pos, new_clobbers_mask, terminator_kind, terminator_implicit_uses_mask, pos + 1u64)
+                            false ->
+                                new_clobbers_safe(
+                                    instructions,
+                                    target_position,
+                                    new_clobbers_mask,
+                                    terminator_kind,
+                                    terminator_implicit_uses_mask,
+                                    position + 1u64
+                                )
                         }
                 }
             }
@@ -1190,13 +1247,13 @@ public machine fuse_rotate_right_block(
     machine match_rotate_at(
         instructions: @[FusionInstruction],
         expected_class: u16,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         uses_remaining: @[u32],
-        single_def_pos: @[u64],
+        single_definition_position: @[u64],
         settled_flags: @[bool8],
-        cand_pos: u64
+        candidate_position: u64
     ) -> RotateMatchPlan
-        requires cand_pos < instructions.length
+        requires candidate_position < instructions.length
     {
         let invalid: RotateMatchPlan = RotateMatchPlan {
             valid: false,
@@ -1204,8 +1261,8 @@ public machine fuse_rotate_right_block(
             ror_shift: 0u8,
             i0: 0u64,
             i1: 0u64,
-            candidate_pos: cand_pos,
-            target_pos: cand_pos,
+            candidate_pos: candidate_position,
+            target_pos: candidate_position,
             del0: false,
             del1: false,
             has_del_src: false,
@@ -1216,41 +1273,45 @@ public machine fuse_rotate_right_block(
             r1: NO_VREG,
             comb_reg: NO_VREG
         };
-        let cand: FusionInstruction = instructions[cand_pos];
-        let cand_ok: bool8 = !cand.deleted && inst_is_rotate_combiner(cand.kind) && cand.operand_count == 3u8 && cand.implicit_uses_mask == 0u64
-            && cand.implicit_defs_mask == 0u64 && !cand.is_memory_access && cand.op0.access == ACCESS_USE && cand.op1.access == ACCESS_USE && cand.op2.access == ACCESS_DEF
-            && all_ops_plain(cand) && cand.op0.reg_class == expected_class && cand.op1.reg_class == expected_class && cand.op2.reg_class == expected_class
-            && cand.op0.vreg != cand.op1.vreg && vreg_is_expected_class(vreg_facts, cand.op2.vreg);
-        let outcome: RotateMatchPlan = match !cand_ok {
+        let candidate: FusionInstruction = instructions[candidate_position];
+        let candidate_ok: bool8 = !candidate.deleted && inst_is_rotate_combiner(candidate.kind) && candidate.operand_count == 3u8 && candidate.implicit_uses_mask == 0u64
+            && candidate.implicit_defs_mask == 0u64 && !candidate.is_memory_access && candidate.op0.access == ACCESS_USE && candidate.op1.access == ACCESS_USE
+            && candidate.op2.access == ACCESS_DEF && all_ops_plain(candidate) && candidate.op0.reg_class == expected_class && candidate.op1.reg_class == expected_class
+            && candidate.op2.reg_class == expected_class && candidate.op0.vreg != candidate.op1.vreg && vreg_is_expected_class(
+            virtual_register_facts,
+            candidate.op2.vreg
+        );
+        let outcome: RotateMatchPlan = match !candidate_ok {
             true -> invalid,
             false -> {
-                let r0: u32 = cand.op0.vreg;
-                let r1: u32 = cand.op1.vreg;
-                let pair_ok: bool8 = r0 != NO_VREG && r1 != NO_VREG && (r0 as u64) < vreg_facts.length && (r1 as u64) < vreg_facts.length && (r0 as u64) < uses_remaining.length
-                    && (r1 as u64) < uses_remaining.length && (r0 as u64) < single_def_pos.length && (r1 as u64) < single_def_pos.length && vreg_facts[r0 as u64].def_count == 1u32
-                    && vreg_facts[r1 as u64].def_count == 1u32 && !vreg_facts[r0 as u64].pinned_or_tied && !vreg_facts[r1 as u64].pinned_or_tied
-                    && (uses_remaining[r0 as u64] == 1u32 || uses_remaining[r1 as u64] == 1u32);
+                let r0: u32 = candidate.op0.vreg;
+                let r1: u32 = candidate.op1.vreg;
+                let pair_ok: bool8 = r0 != NO_VREG && r1 != NO_VREG && (r0 as u64) < virtual_register_facts.length && (r1 as u64) < virtual_register_facts.length
+                    && (r0 as u64) < uses_remaining.length && (r1 as u64) < uses_remaining.length && (r0 as u64) < single_definition_position.length
+                    && (r1 as u64) < single_definition_position.length && virtual_register_facts[r0 as u64].def_count == 1u32 && virtual_register_facts[r1 as u64].def_count == 1u32
+                    && !virtual_register_facts[r0 as u64].pinned_or_tied && !virtual_register_facts[r1 as u64].pinned_or_tied && (uses_remaining[r0 as u64] == 1u32
+                    || uses_remaining[r1 as u64] == 1u32);
                 match !pair_ok {
                     true -> invalid,
                     false -> {
-                        let i0: u64 = single_def_pos[r0 as u64];
-                        let i1: u64 = single_def_pos[r1 as u64];
-                        match i0 >= cand_pos || i1 >= cand_pos || instructions[i0].deleted || instructions[i1].deleted {
+                        let i0: u64 = single_definition_position[r0 as u64];
+                        let i1: u64 = single_definition_position[r1 as u64];
+                        match i0 >= candidate_position || i1 >= candidate_position || instructions[i0].deleted || instructions[i1].deleted {
                             true -> invalid,
                             false ->
                                 finish_rotate_match(
                                     instructions,
                                     expected_class,
-                                    vreg_facts,
+                                    virtual_register_facts,
                                     uses_remaining,
-                                    single_def_pos,
+                                    single_definition_position,
                                     settled_flags,
-                                    cand_pos,
+                                    candidate_position,
                                     i0,
                                     i1,
                                     r0,
                                     r1,
-                                    cand,
+                                    candidate,
                                     invalid
                                 )
                         }
@@ -1264,26 +1325,26 @@ public machine fuse_rotate_right_block(
     machine finish_rotate_match(
         instructions: @[FusionInstruction],
         expected_class: u16,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         uses_remaining: @[u32],
-        single_def_pos: @[u64],
+        single_definition_position: @[u64],
         settled_flags: @[bool8],
-        cand_pos: u64,
+        candidate_position: u64,
         i0: u64,
         i1: u64,
         r0: u32,
         r1: u32,
-        cand: FusionInstruction,
+        candidate: FusionInstruction,
         invalid: RotateMatchPlan
     ) -> RotateMatchPlan
-        requires cand_pos < instructions.length
+        requires candidate_position < instructions.length
             && i0 < instructions.length
             && i1 < instructions.length
             && (r0 as u64) < uses_remaining.length
             && (r1 as u64) < uses_remaining.length
     {
-        let s0: ShiftInspectResult = inspect_shift_inst(instructions[i0], expected_class, vreg_facts);
-        let s1: ShiftInspectResult = inspect_shift_inst(instructions[i1], expected_class, vreg_facts);
+        let s0: ShiftInspectResult = inspect_shift_inst(instructions[i0], expected_class, virtual_register_facts);
+        let s1: ShiftInspectResult = inspect_shift_inst(instructions[i1], expected_class, virtual_register_facts);
         let sum_shift: u8 = s0.shift +| s1.shift;
         let del0: bool8 = uses_remaining[r0 as u64] == 1u32 && !instructions[i0].has_other_origin_on_dst && !is_settled_at(settled_flags, i0);
         let del1: bool8 = uses_remaining[r1 as u64] == 1u32 && !instructions[i1].has_other_origin_on_dst && !is_settled_at(settled_flags, i1);
@@ -1303,13 +1364,13 @@ public machine fuse_rotate_right_block(
                             true -> i0,
                             false -> i1
                         };
-                        match earliest > cand_pos || cand_pos > instructions.length || range_blocked_for_rotate(
+                        match earliest > candidate_position || candidate_position > instructions.length || range_blocked_for_rotate(
                                 instructions,
                                 settled_flags,
                                 i0,
                                 i1,
-                                cand_pos,
-                                cand_pos,
+                                candidate_position,
+                                candidate_position,
                                 s0.src_op.vreg,
                                 del0,
                                 del1,
@@ -1318,8 +1379,8 @@ public machine fuse_rotate_right_block(
                                 s0.has_obligations,
                                 s1.has_work,
                                 s1.has_obligations,
-                                cand.has_work,
-                                cand.has_obligations,
+                                candidate.has_work,
+                                candidate.has_obligations,
                                 earliest
                             ) {
                             true -> invalid,
@@ -1330,17 +1391,17 @@ public machine fuse_rotate_right_block(
                                     ror_shift: ror_shift,
                                     i0: i0,
                                     i1: i1,
-                                    candidate_pos: cand_pos,
-                                    target_pos: cand_pos,
+                                    candidate_pos: candidate_position,
+                                    target_pos: candidate_position,
                                     del0: del0,
                                     del1: del1,
                                     has_del_src: false,
                                     del_src_pos: NO_POS,
                                     src_op: s0.src_op,
-                                    dst_op: cand.op2,
+                                    dst_op: candidate.op2,
                                     r0: r0,
                                     r1: r1,
-                                    comb_reg: cand.op2.vreg
+                                    comb_reg: candidate.op2.vreg
                                 }
                         }
                     },
@@ -1348,16 +1409,16 @@ public machine fuse_rotate_right_block(
                         finish_ror32_match(
                             instructions,
                             expected_class,
-                            vreg_facts,
+                            virtual_register_facts,
                             uses_remaining,
-                            single_def_pos,
+                            single_definition_position,
                             settled_flags,
-                            cand_pos,
+                            candidate_position,
                             i0,
                             i1,
                             r0,
                             r1,
-                            cand,
+                            candidate,
                             s0,
                             s1,
                             ror_shift,
@@ -1374,16 +1435,16 @@ public machine fuse_rotate_right_block(
     machine finish_ror32_match(
         instructions: @[FusionInstruction],
         expected_class: u16,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         uses_remaining: @[u32],
-        single_def_pos: @[u64],
+        single_definition_position: @[u64],
         settled_flags: @[bool8],
-        cand_pos: u64,
+        candidate_position: u64,
         i0: u64,
         i1: u64,
         r0: u32,
         r1: u32,
-        cand: FusionInstruction,
+        candidate: FusionInstruction,
         s0: ShiftInspectResult,
         s1: ShiftInspectResult,
         ror_shift: u8,
@@ -1391,34 +1452,40 @@ public machine fuse_rotate_right_block(
         del1: bool8,
         invalid: RotateMatchPlan
     ) -> RotateMatchPlan
-        requires cand_pos < instructions.length
+        requires candidate_position < instructions.length
     {
-        let src_reg: u32 = s0.src_op.vreg;
-        let comb_reg: u32 = cand.op2.vreg;
+        let source_register: u32 = s0.src_op.vreg;
+        let comb_register: u32 = candidate.op2.vreg;
         let earliest: u64 = match i0 < i1 {
             true -> i0,
             false -> i1
         };
-        let header_ok: bool8 = src_reg != NO_VREG && comb_reg != NO_VREG && (src_reg as u64) < vreg_facts.length && (comb_reg as u64) < vreg_facts.length
-            && (comb_reg as u64) < uses_remaining.length && (src_reg as u64) < single_def_pos.length && vreg_facts[src_reg as u64].def_count == 1u32
-            && vreg_facts[comb_reg as u64].def_count == 1u32 && uses_remaining[comb_reg as u64] == 1u32 && !vreg_facts[comb_reg as u64].pinned_or_tied
-            && !cand.has_edges && !cand.has_other_origin_on_dst && !is_settled_at(settled_flags, cand_pos);
+        let header_ok: bool8 = source_register != NO_VREG && comb_register != NO_VREG && (source_register as u64) < virtual_register_facts.length
+            && (comb_register as u64) < virtual_register_facts.length && (comb_register as u64) < uses_remaining.length && (source_register as u64) < single_definition_position.length
+            && virtual_register_facts[source_register as u64].def_count == 1u32 && virtual_register_facts[comb_register as u64].def_count == 1u32
+            && uses_remaining[comb_register as u64] == 1u32 && !virtual_register_facts[comb_register as u64].pinned_or_tied && !candidate.has_edges
+            && !candidate.has_other_origin_on_dst && !is_settled_at(settled_flags, candidate_position);
         let outcome: RotateMatchPlan = match !header_ok {
             true -> invalid,
             false -> {
-                let src_def_pos: u64 = single_def_pos[src_reg as u64];
-                match src_def_pos >= earliest || src_def_pos >= instructions.length || !is_u32_clean_def(instructions, vreg_facts, single_def_pos, src_def_pos) {
+                let source_definition_position: u64 = single_definition_position[source_register as u64];
+                match source_definition_position >= earliest || source_definition_position >= instructions.length || !is_u32_clean_def(
+                        instructions,
+                        virtual_register_facts,
+                        single_definition_position,
+                        source_definition_position
+                    ) {
                     true -> invalid,
                     false -> {
-                        let mask_res: MaskConsumerResult = find_u32_mask_consumer(
+                        let mask_result: MaskConsumerResult = find_u32_mask_consumer(
                             instructions,
-                            vreg_facts,
-                            single_def_pos,
-                            comb_reg,
+                            virtual_register_facts,
+                            single_definition_position,
+                            comb_register,
                             expected_class,
-                            cand_pos + 1u64
+                            candidate_position + 1u64
                         );
-                        match !mask_res.found || mask_res.mask_pos >= instructions.length || earliest > mask_res.mask_pos {
+                        match !mask_result.found || mask_result.mask_pos >= instructions.length || earliest > mask_result.mask_pos {
                             true -> invalid,
                             false -> {
                                 match range_blocked_for_rotate(
@@ -1426,9 +1493,9 @@ public machine fuse_rotate_right_block(
                                         settled_flags,
                                         i0,
                                         i1,
-                                        cand_pos,
-                                        mask_res.mask_pos,
-                                        src_reg,
+                                        candidate_position,
+                                        mask_result.mask_pos,
+                                        source_register,
                                         del0,
                                         del1,
                                         true,
@@ -1436,31 +1503,37 @@ public machine fuse_rotate_right_block(
                                         s0.has_obligations,
                                         s1.has_work,
                                         s1.has_obligations,
-                                        cand.has_work,
-                                        cand.has_obligations,
+                                        candidate.has_work,
+                                        candidate.has_obligations,
                                         earliest
                                     ) {
                                     true -> invalid,
                                     false -> {
-                                        let def_inst: FusionInstruction = instructions[src_def_pos];
-                                        let can_drop_src_def: bool8 = del0 && del1 && (src_reg as u64) < uses_remaining.length && uses_remaining[src_reg as u64] == 2u32
-                                            && !vreg_facts[src_reg as u64].pinned_or_tied && def_inst.implicit_uses_mask == 0u64 && def_inst.implicit_defs_mask == 0u64
-                                            && !def_inst.has_edges && !def_inst.is_memory_access && !def_inst.has_other_origin_on_dst && !is_settled_at(
-                                            settled_flags,
-                                            src_def_pos
-                                        );
-                                        let unmask: UnmaskInspectResult = match can_drop_src_def {
-                                            true -> inspect_unmasked_source(instructions, vreg_facts, single_def_pos, src_def_pos, expected_class),
+                                        let definition_instruction: FusionInstruction = instructions[source_definition_position];
+                                        let can_drop_source_definition: bool8 = del0 && del1 && (source_register as u64) < uses_remaining.length
+                                            && uses_remaining[source_register as u64] == 2u32 && !virtual_register_facts[source_register as u64].pinned_or_tied
+                                            && definition_instruction.implicit_uses_mask == 0u64 && definition_instruction.implicit_defs_mask == 0u64
+                                            && !definition_instruction.has_edges && !definition_instruction.is_memory_access && !definition_instruction.has_other_origin_on_dst
+                                            && !is_settled_at(settled_flags, source_definition_position);
+                                        let unmask: UnmaskInspectResult = match can_drop_source_definition {
+                                            true ->
+                                                inspect_unmasked_source(
+                                                    instructions,
+                                                    virtual_register_facts,
+                                                    single_definition_position,
+                                                    source_definition_position,
+                                                    expected_class
+                                                ),
                                             false -> UnmaskInspectResult { found: false, def_pos: NO_POS, raw_op: empty_operand() }
                                         };
-                                        let use_unmask: bool8 = unmask.found && unmask.def_pos < mask_res.mask_pos && !raw_unmask_blocked(
+                                        let use_unmask: bool8 = unmask.found && unmask.def_pos < mask_result.mask_pos && !raw_unmask_blocked(
                                             instructions,
                                             settled_flags,
                                             unmask.def_pos,
-                                            mask_res.mask_pos,
+                                            mask_result.mask_pos,
                                             unmask.raw_op.vreg,
-                                            def_inst.has_work,
-                                            def_inst.has_obligations,
+                                            definition_instruction.has_work,
+                                            definition_instruction.has_obligations,
                                             unmask.def_pos + 1u64
                                         );
                                         RotateMatchPlan {
@@ -1469,8 +1542,8 @@ public machine fuse_rotate_right_block(
                                             ror_shift: ror_shift,
                                             i0: i0,
                                             i1: i1,
-                                            candidate_pos: cand_pos,
-                                            target_pos: mask_res.mask_pos,
+                                            candidate_pos: candidate_position,
+                                            target_pos: mask_result.mask_pos,
                                             del0: del0,
                                             del1: del1,
                                             has_del_src: use_unmask,
@@ -1482,10 +1555,10 @@ public machine fuse_rotate_right_block(
                                                 true -> unmask.raw_op,
                                                 false -> s0.src_op
                                             },
-                                            dst_op: mask_res.dst_op,
+                                            dst_op: mask_result.dst_op,
                                             r0: r0,
                                             r1: r1,
-                                            comb_reg: comb_reg
+                                            comb_reg: comb_register
                                         }
                                     }
                                 }
@@ -1500,9 +1573,9 @@ public machine fuse_rotate_right_block(
 
     machine dec_use(
         uses_remaining: @mutable [u32],
-        vreg: u32
+        virtual_register: u32
     ) {
-        let idx: u64 = vreg as u64;
+        let idx: u64 = virtual_register as u64;
         match idx < uses_remaining.length {
             false -> {},
             true -> {
@@ -1521,7 +1594,7 @@ public machine fuse_rotate_right_block(
         instructions: @mutable [FusionInstruction],
         ror_constraint: FusionConstraintRow,
         uses_remaining: @mutable [u32],
-        rehome_out: @mutable [RehomeRecord],
+        rehome_output: @mutable [RehomeRecord],
         rehome_count: u64,
         plan: RotateMatchPlan
     ) -> bool8 {
@@ -1529,18 +1602,18 @@ public machine fuse_rotate_right_block(
                 || plan.candidate_pos >= instructions.length {
             true -> false,
             false -> {
-                let target_inst: FusionInstruction = instructions[plan.target_pos];
-                let claims_ok: bool8 = target_inst.work_settles_only_claimed && (!plan.del0 || instructions[plan.i0].work_settles_only_claimed)
+                let target_instruction: FusionInstruction = instructions[plan.target_pos];
+                let claims_ok: bool8 = target_instruction.work_settles_only_claimed && (!plan.del0 || instructions[plan.i0].work_settles_only_claimed)
                     && (!plan.del1 || instructions[plan.i1].work_settles_only_claimed) && (!plan.is_ror32 || instructions[plan.candidate_pos].work_settles_only_claimed);
-                match target_inst.has_other_origin_on_dst || !claims_ok {
+                match target_instruction.has_other_origin_on_dst || !claims_ok {
                     true -> false,
                     false -> {
-                        let merged_work: bool8 = target_inst.has_work || (plan.del0 && instructions[plan.i0].has_work) || (plan.del1 && instructions[plan.i1].has_work)
+                        let merged_work: bool8 = target_instruction.has_work || (plan.del0 && instructions[plan.i0].has_work) || (plan.del1 && instructions[plan.i1].has_work)
                             || (plan.is_ror32 && instructions[plan.candidate_pos].has_work);
-                        let merged_obl: bool8 = target_inst.has_obligations || (plan.del0 && instructions[plan.i0].has_obligations) || (plan.del1
+                        let merged_obl: bool8 = target_instruction.has_obligations || (plan.del0 && instructions[plan.i0].has_obligations) || (plan.del1
                             && instructions[plan.i1].has_obligations) || (plan.is_ror32 && instructions[plan.candidate_pos].has_obligations);
                         instructions[plan.target_pos] = FusionInstruction {
-                            inst_id: target_inst.inst_id,
+                            inst_id: target_instruction.inst_id,
                             kind: match plan.is_ror32 {
                                 true -> FUSION_KIND_ROR_I32_IMM,
                                 false -> FUSION_KIND_ROR_I64_IMM
@@ -1555,21 +1628,21 @@ public machine fuse_rotate_right_block(
                             implicit_uses_mask: ror_constraint.implicit_uses_mask,
                             implicit_defs_mask: ror_constraint.implicit_defs_mask,
                             clobbers_mask: ror_constraint.clobbers_mask,
-                            has_edges: target_inst.has_edges,
+                            has_edges: target_instruction.has_edges,
                             has_work: merged_work,
                             has_obligations: merged_obl,
                             work_settles_only_claimed: true,
                             is_memory_access: false,
                             is_call_or_barrier: false,
                             may_trap: false,
-                            has_any_origin: target_inst.has_any_origin,
+                            has_any_origin: target_instruction.has_any_origin,
                             has_other_origin_on_dst: false,
                             deleted: false
                         };
-                        match rehome_count < rehome_out.length {
+                        match rehome_count < rehome_output.length {
                             true -> {
-                                rehome_out[rehome_count] = RehomeRecord {
-                                    inst_id: target_inst.inst_id,
+                                rehome_output[rehome_count] = RehomeRecord {
+                                    inst_id: target_instruction.inst_id,
                                     dst_vreg: plan.dst_op.vreg,
                                     new_operand_index: 1u8
                                 };
@@ -1637,19 +1710,19 @@ public machine fuse_rotate_right_block(
         terminator_kind: u8,
         terminator_implicit_uses_mask: u64,
         ror_constraint: FusionConstraintRow,
-        vreg_facts: @[FusionVregFacts],
+        virtual_register_facts: @[FusionVregFacts],
         uses_remaining: @mutable [u32],
-        single_def_pos: @[u64],
+        single_definition_position: @[u64],
         settled_flags: @[bool8],
-        rehome_out: @mutable [RehomeRecord],
-        cand_pos: u64,
+        rehome_output: @mutable [RehomeRecord],
+        candidate_position: u64,
         fused_count: u64,
         rehome_count: u64
     ) -> BlockFusionSummary
-        requires cand_pos <= instructions.length
-        terminates by instructions.length - cand_pos
+        requires candidate_position <= instructions.length
+        terminates by instructions.length - candidate_position
     {
-        let outcome: BlockFusionSummary = match cand_pos < instructions.length {
+        let outcome: BlockFusionSummary = match candidate_position < instructions.length {
             false -> BlockFusionSummary {
                     fused_count: fused_count,
                     rehome_count: rehome_count,
@@ -1659,11 +1732,11 @@ public machine fuse_rotate_right_block(
                 let plan: RotateMatchPlan = match_rotate_at(
                     @instructions[..],
                     ror_constraint.expected_class,
-                    vreg_facts,
+                    virtual_register_facts,
                     @uses_remaining[..],
-                    single_def_pos,
+                    single_definition_position,
                     settled_flags,
-                    cand_pos
+                    candidate_position
                 );
                 let clobbers_ok: bool8 = plan.valid && plan.target_pos < instructions.length && new_clobbers_safe(
                     @instructions[..],
@@ -1674,14 +1747,14 @@ public machine fuse_rotate_right_block(
                     plan.target_pos + 1u64
                 );
                 let did_fuse: bool8 = match clobbers_ok {
-                    true -> apply_rotate_plan(instructions, ror_constraint, uses_remaining, rehome_out, rehome_count, plan),
+                    true -> apply_rotate_plan(instructions, ror_constraint, uses_remaining, rehome_output, rehome_count, plan),
                     false -> false
                 };
                 let next_fused: u64 = match did_fuse && fused_count < 18446744073709551615u64 {
                     true -> fused_count + 1u64,
                     false -> fused_count
                 };
-                let next_rehome: u64 = match did_fuse && rehome_count < rehome_out.length {
+                let next_rehome: u64 = match did_fuse && rehome_count < rehome_output.length {
                     true -> rehome_count + 1u64,
                     false -> rehome_count
                 };
@@ -1690,12 +1763,12 @@ public machine fuse_rotate_right_block(
                     terminator_kind,
                     terminator_implicit_uses_mask,
                     ror_constraint,
-                    vreg_facts,
+                    virtual_register_facts,
                     uses_remaining,
-                    single_def_pos,
+                    single_definition_position,
                     settled_flags,
-                    rehome_out,
-                    cand_pos + 1u64,
+                    rehome_output,
+                    candidate_position + 1u64,
                     next_fused,
                     next_rehome
                 )

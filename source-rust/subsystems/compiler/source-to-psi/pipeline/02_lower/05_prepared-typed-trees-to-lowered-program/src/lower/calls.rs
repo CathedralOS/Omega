@@ -231,11 +231,11 @@ pub(crate) fn publish_write_frames(
         // aligned with the machine's updated contract commitment.
         let update_args = |args: &mut [terminal_psi::ClosedReachArgument]| -> bool {
             let mut changed = false;
-            for arg in args {
+            for argument in args {
                 if let terminal_psi::ClosedReachArgument::Machine {
                     identity,
                     contract_commitment,
-                } = arg
+                } = argument
                     && let Some(committed) = lookup(*identity, *contract_commitment)
                 {
                     *contract_commitment = committed;
@@ -305,12 +305,12 @@ pub(crate) fn publish_write_frames(
         let mut callback_spans: Vec<(usize, usize)> =
             Vec::with_capacity(generic_callable_declarations.len());
         let mut flat_callbacks: Vec<(InvocationSite, u32, MachineId)> = Vec::new();
-        for generic_decl in generic_callable_declarations.iter() {
-            let machine = module.machine(generic_decl.machine).ok_or_else(|| {
+        for generic_declaration in generic_callable_declarations.iter() {
+            let machine = module.machine(generic_declaration.machine).ok_or_else(|| {
                 Refusal::at(
                     RefusalReason::ForeignIdentity,
                     terminal_check_tables::RefusalSite::Machine(
-                        generic_decl.machine,
+                        generic_declaration.machine,
                         Construct::Machine,
                     ),
                     "generic declaration has no exact body for write-frame dependency",
@@ -320,7 +320,7 @@ pub(crate) fn publish_write_frames(
             if !static_reach_parameters.is_empty() {
                 flat_callbacks.extend(machine.module_invocations().filter_map(|invocation| {
                     let param = static_reach_parameters.iter().find(|row| {
-                        row.owner == generic_decl.machine
+                        row.owner == generic_declaration.machine
                             && row.requirement == invocation.inputs.callee
                     })?;
                     Some((invocation.site, param.parameter, invocation.inputs.callee))
@@ -332,8 +332,8 @@ pub(crate) fn publish_write_frames(
             .iter()
             .zip(&callback_spans)
             .map(
-                |(generic_decl, &(span_start, span_end))| DirectWriteFrameRequest {
-                    owner: generic_decl.machine,
+                |(generic_declaration, &(span_start, span_end))| DirectWriteFrameRequest {
+                    owner: generic_declaration.machine,
                     static_callbacks: &flat_callbacks[span_start..span_end],
                     forwarded_calls: &[],
                 },
@@ -348,34 +348,34 @@ pub(crate) fn publish_write_frames(
                 error.detail,
             )
         })?;
-        for (generic_decl, direct) in generic_callable_declarations.iter_mut().zip(derived) {
-            let machine = module.machine(generic_decl.machine).ok_or_else(|| {
+        for (generic_declaration, direct) in generic_callable_declarations.iter_mut().zip(derived) {
+            let machine = module.machine(generic_declaration.machine).ok_or_else(|| {
                 Refusal::at(
                     RefusalReason::ForeignIdentity,
                     terminal_check_tables::RefusalSite::Machine(
-                        generic_decl.machine,
+                        generic_declaration.machine,
                         Construct::Machine,
                     ),
                     "generic declaration body disappeared",
                 )
             })?;
-            generic_decl.write_frame = direct.term;
+            generic_declaration.write_frame = direct.term;
             let portable = portable_write_frame_dependency(
                 module,
                 &machine.contract,
-                &generic_decl.write_frame,
+                &generic_declaration.write_frame,
             )
             .map_err(|detail| {
                 Refusal::at(
                     RefusalReason::ForeignIdentity,
                     terminal_check_tables::RefusalSite::Machine(
-                        generic_decl.machine,
+                        generic_declaration.machine,
                         Construct::Machine,
                     ),
                     detail,
                 )
             })?;
-            let projections = generic_decl
+            let projections = generic_declaration
                 .projections
                 .iter()
                 .map(|projection| {
@@ -388,7 +388,7 @@ pub(crate) fn publish_write_frames(
                             Refusal::at(
                                 RefusalReason::ForeignIdentity,
                                 terminal_check_tables::RefusalSite::Machine(
-                                    generic_decl.machine,
+                                    generic_declaration.machine,
                                     Construct::Machine,
                                 ),
                                 "generic reach member has no portable identity",
@@ -396,16 +396,16 @@ pub(crate) fn publish_write_frames(
                         })
                 })
                 .collect::<Checked<Vec<_>>>()?;
-            generic_decl.declaration.contract =
+            generic_declaration.declaration.contract =
                 terminal_semantics::static_reach::template_commitment(
-                    generic_decl.base_contract,
-                    &generic_decl.reach.concrete,
+                    generic_declaration.base_contract,
+                    &generic_declaration.reach.concrete,
                     projections,
-                    &generic_decl.envelope.invocations,
-                    &generic_decl.suspension,
-                    &generic_decl.blocking,
-                    &generic_decl.crashes,
-                    &generic_decl.termination,
+                    &generic_declaration.envelope.invocations,
+                    &generic_declaration.suspension,
+                    &generic_declaration.blocking,
+                    &generic_declaration.crashes,
+                    &generic_declaration.termination,
                     &portable,
                     |service| {
                         let services = &module.interfaces.services;
@@ -426,7 +426,7 @@ pub(crate) fn publish_write_frames(
                     Refusal::at(
                         RefusalReason::ForeignIdentity,
                         terminal_check_tables::RefusalSite::Machine(
-                            generic_decl.machine,
+                            generic_declaration.machine,
                             Construct::Machine,
                         ),
                         detail,
@@ -702,13 +702,13 @@ impl<'a> Lowering<'a> {
                     qualification: crate::body::Qualification::NONE,
                 },
             ) if *length as usize == elements.len() => {
-                let ty = self
+                let value_type = self
                     .records
                     .primitive_value_type(*element)
                     .unwrap_or_else(|| ValueType::record(*element));
                 let elements = elements
                     .iter()
-                    .map(|item| self.aggregate_proof(item, ty))
+                    .map(|item| self.aggregate_proof(item, value_type))
                     .collect::<Checked<_>>()?;
                 Ok(ProofTerm::Array {
                     type_identity,
@@ -1165,11 +1165,11 @@ impl<'a> Lowering<'a> {
         let mut relevant = arguments.actuals.iter();
         let mut erased = arguments.erased.iter();
         let mut bindings = Vec::with_capacity(signature.parameters.len());
-        for (position, ty) in signature.parameters.iter().enumerate() {
+        for (position, value_type) in signature.parameters.iter().enumerate() {
             if signature.is_erased(position) {
                 let width = signature
                     .borrowed(position)
-                    .map_or(usize::from(ty.scalar().is_some()), |formal| {
+                    .map_or(usize::from(value_type.scalar().is_some()), |formal| {
                         formal.proof_fields.len()
                     });
                 for offset in 0..width {
@@ -1196,7 +1196,7 @@ impl<'a> Lowering<'a> {
                 Actual::Value(value) => self.known_scalar(*value),
                 Actual::Place(_) => None,
             };
-            if let ValueType::Scalar(expected, _) = ty
+            if let ValueType::Scalar(expected, _) = value_type
                 && signature.borrowed(position).is_none()
                 && let Some(id) = ids[position]
             {

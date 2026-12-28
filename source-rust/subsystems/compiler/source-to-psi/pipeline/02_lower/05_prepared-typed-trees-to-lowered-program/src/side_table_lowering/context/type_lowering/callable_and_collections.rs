@@ -10,9 +10,9 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         type_id: TypeId,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<CallableContractId> {
-        self.lower_callable_row_with_signature(machine_id, type_id, None, spec_type_args)
+        self.lower_callable_row_with_signature(machine_id, type_id, None, spec_type_arguments)
     }
 
     pub(in crate::side_table_lowering::context) fn lower_callable_row_with_signature(
@@ -25,34 +25,34 @@ impl<'a> SideTableContext<'a> {
         let resolved_signature =
             explicit_signature.or_else(|| self.callable_signature_for_type(type_id));
         let row = self.typed.type_pool.row(type_id).expect("machine type");
-        let raw_params: Vec<u32> = self
+        let raw_parameters: Vec<u32> = self
             .typed
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .to_vec();
-        let sig_param_refs: Vec<TypeReferenceHandle> = if let Some(sig_handle) = resolved_signature
-        {
-            let state_sig = self.syntax.items.state_signature(sig_handle);
-            self.syntax
-                .items
-                .state_parameters(state_sig.parameters)
-                .iter()
-                .map(|&handle| self.syntax.items.state_parameter(handle))
-                .filter(|param| param.relevance != language_core::BindingRelevance::Erased)
-                .map(|param| param.type_reference)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let sig_return_ref = resolved_signature
+        let signature_parameter_refs: Vec<TypeReferenceHandle> =
+            if let Some(sig_handle) = resolved_signature {
+                let state_sig = self.syntax.items.state_signature(sig_handle);
+                self.syntax
+                    .items
+                    .state_parameters(state_sig.parameters)
+                    .iter()
+                    .map(|&handle| self.syntax.items.state_parameter(handle))
+                    .filter(|param| param.relevance != language_core::BindingRelevance::Erased)
+                    .map(|param| param.type_reference)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let signature_return_ref = resolved_signature
             .map(|sig_handle| self.syntax.items.state_signature(sig_handle).return_type)
             .filter(|reference| reference.is_valid());
-        let mut parameters = Vec::with_capacity(raw_params.len());
+        let mut parameters = Vec::with_capacity(raw_parameters.len());
         let mut borrowed = Vec::new();
-        for (raw_index, raw_param_id) in raw_params.into_iter().enumerate() {
+        for (raw_index, raw_param_id) in raw_parameters.into_iter().enumerate() {
             if let Some(param_type_id) = TypeId::new(raw_param_id) {
                 let carrier_type_id = self.parameter_carrier_type(param_type_id);
-                let lowered = if let Some(&param_type_ref) = sig_param_refs.get(raw_index)
+                let lowered = if let Some(&param_type_ref) = signature_parameter_refs.get(raw_index)
                     && param_type_ref.is_valid()
                 {
                     self.lower_type_for_reference(
@@ -94,7 +94,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let result = if let Some(ret_type_id) = TypeId::new(row.data_third) {
-            if let Some(return_type_ref) = sig_return_ref {
+            if let Some(return_type_ref) = signature_return_ref {
                 self.lower_type_for_reference(
                     machine_id,
                     return_type_ref,
@@ -226,19 +226,19 @@ impl<'a> SideTableContext<'a> {
                         continue;
                     }
                     if contract_sig.is_place(runtime_position) {
-                        let mut param_ref = parameter.type_reference;
-                        while param_ref.is_valid() {
+                        let mut parameter_ref = parameter.type_reference;
+                        while parameter_ref.is_valid() {
                             if let syntax_trees::types::TypeReferenceNode::Constrained {
                                 base_type,
                                 ..
-                            } = self.syntax.type_references.type_reference(param_ref)
+                            } = self.syntax.type_references.type_reference(parameter_ref)
                             {
-                                param_ref = *base_type;
+                                parameter_ref = *base_type;
                             } else {
                                 break;
                             }
                         }
-                        match self.syntax.type_references.type_reference(param_ref) {
+                        match self.syntax.type_references.type_reference(parameter_ref) {
                             syntax_trees::types::TypeReferenceNode::Reference {
                                 referee,
                                 lifetime,
@@ -271,7 +271,7 @@ impl<'a> SideTableContext<'a> {
                                 param_lifetimes.clear();
                                 crate::side_table_lowering::declarations::written_lifetimes(
                                     self.syntax,
-                                    param_ref,
+                                    parameter_ref,
                                     &mut param_lifetimes,
                                 );
                                 if param_lifetimes
@@ -354,7 +354,7 @@ impl<'a> SideTableContext<'a> {
         &self,
         machine_id: MachineId,
         symbol: SymbolId,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Option<u64> {
         if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
             return match value {
@@ -364,7 +364,7 @@ impl<'a> SideTableContext<'a> {
             };
         }
         let index = if let Some(signature) = self.boundary_method {
-            self.boundary_extent_index(signature, symbol, spec_type_args.len())?
+            self.boundary_extent_index(signature, symbol, spec_type_arguments.len())?
         } else {
             let parameters = self.active_type_parameters.or_else(|| {
                 let plan = self.machine_plan(machine_id)?;
@@ -381,7 +381,7 @@ impl<'a> SideTableContext<'a> {
                     self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
                 })?
         };
-        spec_type_args
+        spec_type_arguments
             .get(index)
             .and_then(|&argument| {
                 self.resolve_raw_const_arg_u64(argument)
@@ -397,9 +397,9 @@ impl<'a> SideTableContext<'a> {
     pub(in crate::side_table_lowering) fn outer_frame_index_for_param(
         &self,
         machine_id: MachineId,
-        param_symbol: u32,
+        parameter_symbol: u32,
     ) -> Option<usize> {
-        let machine_params = self.active_machine_type_parameters.or_else(|| {
+        let machine_parameters = self.active_machine_type_parameters.or_else(|| {
             self.machine_plan(machine_id).and_then(|plan| {
                 self.machine_decl(plan.source)
                     .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
@@ -412,15 +412,15 @@ impl<'a> SideTableContext<'a> {
                 .get(frame_index)
                 .copied()
                 .flatten()
-                .or(machine_params)
+                .or(machine_parameters)
             else {
                 continue;
             };
-            let params = self.syntax.items.type_parameters(params_span);
-            if params.iter().any(|param| {
+            let parameters = self.syntax.items.type_parameters(params_span);
+            if parameters.iter().any(|param| {
                 self.resolved
                     .parameter_symbol(param.name.source_span())
-                    .is_some_and(|sym| sym.raw() == param_symbol)
+                    .is_some_and(|sym| sym.raw() == parameter_symbol)
             }) {
                 return Some(frame_index);
             }
@@ -431,17 +431,18 @@ impl<'a> SideTableContext<'a> {
     pub(in crate::side_table_lowering) fn resolve_const_arg_in_outer_frames(
         &self,
         machine_id: MachineId,
-        mut raw_arg: u32,
+        mut raw_argument: u32,
     ) -> Option<u64> {
         for _ in 0..32 {
-            let arg_ty = TypeId::new(raw_arg)?;
-            let arg_row = self.typed.type_pool.row(arg_ty)?;
-            if arg_row.kind != TypeKind::GenericParam {
-                return self.resolve_raw_const_arg_u64(raw_arg);
+            let argument_type = TypeId::new(raw_argument)?;
+            let argument_row = self.typed.type_pool.row(argument_type)?;
+            if argument_row.kind != TypeKind::GenericParam {
+                return self.resolve_raw_const_arg_u64(raw_argument);
             }
-            let frame_index = self.outer_frame_index_for_param(machine_id, arg_row.data_first)?;
+            let frame_index =
+                self.outer_frame_index_for_param(machine_id, argument_row.data_first)?;
             let span = *self.outer_spec_type_args.spans.get(frame_index)?;
-            let frame_args = self.outer_spec_type_args.slice(span);
+            let frame_arguments = self.outer_spec_type_args.slice(span);
             let params_span = self
                 .outer_spec_type_args
                 .frame_params
@@ -456,17 +457,18 @@ impl<'a> SideTableContext<'a> {
                         self.machine_decl(plan.source)?,
                     ))
                 })?;
-            let params = self.syntax.items.type_parameters(params_span);
-            let own_pos = params.iter().position(|param| {
+            let parameters = self.syntax.items.type_parameters(params_span);
+            let own_pos = parameters.iter().position(|param| {
                 self.resolved
                     .parameter_symbol(param.name.source_span())
-                    .is_some_and(|sym| sym.raw() == arg_row.data_first)
+                    .is_some_and(|sym| sym.raw() == argument_row.data_first)
             })?;
-            if frame_args.len() < params.len() {
+            if frame_arguments.len() < parameters.len() {
                 return None;
             }
-            raw_arg = *frame_args.get(frame_args.len() - params.len() + own_pos)?;
-            if let Some(value) = self.resolve_raw_const_arg_u64(raw_arg) {
+            raw_argument =
+                *frame_arguments.get(frame_arguments.len() - parameters.len() + own_pos)?;
+            if let Some(value) = self.resolve_raw_const_arg_u64(raw_argument) {
                 return Some(value);
             }
         }
@@ -477,7 +479,7 @@ impl<'a> SideTableContext<'a> {
         &self,
         machine_id: MachineId,
         symbol: SymbolId,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Option<super::services_and_symbols::EvaluatedConstArg> {
         use super::services_and_symbols::EvaluatedConstArg;
         if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
@@ -491,7 +493,7 @@ impl<'a> SideTableContext<'a> {
             };
         }
         let index = if let Some(signature) = self.boundary_method {
-            self.boundary_extent_index(signature, symbol, spec_type_args.len())?
+            self.boundary_extent_index(signature, symbol, spec_type_arguments.len())?
         } else {
             let parameters = self.active_type_parameters.or_else(|| {
                 let plan = self.machine_plan(machine_id)?;
@@ -508,7 +510,7 @@ impl<'a> SideTableContext<'a> {
                     self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
                 })?
         };
-        if let Some(&argument) = spec_type_args.get(index) {
+        if let Some(&argument) = spec_type_arguments.get(index) {
             if let Some(value) = self.resolve_raw_const_arg_u64(argument) {
                 return Some(EvaluatedConstArg::U64(value));
             }
@@ -560,7 +562,7 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
-        let static_args = if call.callee.is_valid()
+        let static_arguments = if call.callee.is_valid()
             && let ExpressionNode::Name {
                 application: Some(application),
                 ..
@@ -570,7 +572,7 @@ impl<'a> SideTableContext<'a> {
         } else {
             call.machine_arguments.clone()
         };
-        let [operand] = &static_args[..] else {
+        let [operand] = &static_arguments[..] else {
             return Ok(None);
         };
         let measurement = match query {
@@ -627,14 +629,14 @@ impl<'a> SideTableContext<'a> {
         type_id: TypeId,
         element_type: u32,
         element_reference: Option<TypeReferenceHandle>,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
         self.lower_fixed_array_with_extent(
             machine_id,
             type_id,
             element_type,
             element_reference,
-            spec_type_args,
+            spec_type_arguments,
             None,
         )
     }
@@ -645,12 +647,12 @@ impl<'a> SideTableContext<'a> {
         type_id: TypeId,
         element_type: u32,
         element_reference: Option<TypeReferenceHandle>,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
         extent_override: Option<terminal_psi::ArrayExtent>,
     ) -> Checked<Option<ValueType>> {
         if element_reference.is_none()
             && extent_override.is_none()
-            && spec_type_args.is_empty()
+            && spec_type_arguments.is_empty()
             && let Some(existing_id) = self.record_for_type(type_id)
         {
             return Ok(Some(ValueType::record(existing_id)));
@@ -668,7 +670,7 @@ impl<'a> SideTableContext<'a> {
                         extent
                     } else {
                         let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
-                            self.extent_for_symbol(machine_id, symbol, spec_type_args)
+                            self.extent_for_symbol(machine_id, symbol, spec_type_arguments)
                         });
                         if let Some(length) = resolved_const {
                             terminal_psi::ArrayExtent::Literal(length)
@@ -690,7 +692,7 @@ impl<'a> SideTableContext<'a> {
                 FixedArrayExtent::Expression {
                     expression_slot, ..
                 } => {
-                    let resolved_expr = self
+                    let resolved_expression = self
                         .prepared
                         .expression_const_value(expression_slot)
                         .and_then(|value| match value {
@@ -707,10 +709,10 @@ impl<'a> SideTableContext<'a> {
                                 handle,
                                 true,
                                 0,
-                                Some((machine_id, spec_type_args)),
+                                Some((machine_id, spec_type_arguments)),
                             )
                         });
-                    if let Some(length) = resolved_expr {
+                    if let Some(length) = resolved_expression {
                         terminal_psi::ArrayExtent::Literal(length)
                     } else if let Some(handle) = self
                         .dense_index
@@ -771,9 +773,9 @@ impl<'a> SideTableContext<'a> {
                 machine_id,
                 reference,
                 element_type_id,
-                spec_type_args,
+                spec_type_arguments,
             )?,
-            None => self.lower_type(machine_id, element_type_id, spec_type_args)?,
+            None => self.lower_type(machine_id, element_type_id, spec_type_arguments)?,
         }
         .ok_or_else(|| Unserved::Type("unit element type in fixed array").at_machine(machine_id))?;
         // Lowering a reference yields its referent. A stored array element
@@ -781,7 +783,7 @@ impl<'a> SideTableContext<'a> {
         let stored_type = crate::side_table_lowering::declarations::substitute_generic_param_type(
             self,
             element_type_id,
-            spec_type_args,
+            spec_type_arguments,
         );
         let element_value = if let Some(reference) = element_reference {
             self.stored_field_type(machine_id, reference, stored_type, element_value)?
@@ -855,7 +857,7 @@ impl<'a> SideTableContext<'a> {
                             carrier,
                             domain,
                             constraint.arguments,
-                            spec_type_args,
+                            spec_type_arguments,
                             crate::qualifications::NominalPredicate::Condition(
                                 std::sync::Arc::new(predicate),
                             ),
@@ -876,7 +878,7 @@ impl<'a> SideTableContext<'a> {
             array_extent,
             array_multiplicity,
         );
-        if element_reference.is_none() && spec_type_args.is_empty() {
+        if element_reference.is_none() && spec_type_arguments.is_empty() {
             self.bind_type_record(type_id, record_id);
         }
         Ok(Some(ValueType::record(record_id)))
@@ -899,9 +901,9 @@ impl<'a> SideTableContext<'a> {
         cache_type_id: TypeId,
         element_raw_id: u32,
         access: Option<StructuralAccess>,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
-        if spec_type_args.is_empty()
+        if spec_type_arguments.is_empty()
             && let Some(existing_id) = self.record_for_type(cache_type_id)
         {
             return Ok(Some(ValueType::record(existing_id)));
@@ -910,7 +912,7 @@ impl<'a> SideTableContext<'a> {
             Unserved::Type("slice type missing element TypeId").at_machine(machine_id)
         })?;
         let element_value = self
-            .lower_type(machine_id, element_type_id, spec_type_args)?
+            .lower_type(machine_id, element_type_id, spec_type_arguments)?
             .ok_or_else(|| Unserved::Type("unit element type in slice").at_machine(machine_id))?;
         let is_plain_u8 = matches!(
             element_value,
@@ -933,7 +935,7 @@ impl<'a> SideTableContext<'a> {
                 self.shared_byte_view_record = Some(id);
                 id
             };
-            if spec_type_args.is_empty() {
+            if spec_type_arguments.is_empty() {
                 self.bind_type_record(cache_type_id, record_id);
             }
             return Ok(Some(ValueType::record(record_id)));
@@ -971,7 +973,7 @@ impl<'a> SideTableContext<'a> {
         let existing_id = DerivedRecordKey::from_shape_and_multiplicity(&shape, multiplicity)
             .and_then(|key| self.derived_records.get(key));
         if let Some(existing_id) = existing_id {
-            if spec_type_args.is_empty() {
+            if spec_type_arguments.is_empty() {
                 self.bind_type_record(cache_type_id, existing_id);
             }
             return Ok(Some(ValueType::record(existing_id)));
@@ -996,7 +998,7 @@ impl<'a> SideTableContext<'a> {
             multiplicity,
             shape,
         ));
-        if spec_type_args.is_empty() {
+        if spec_type_arguments.is_empty() {
             self.bind_type_record(cache_type_id, record_id);
         }
         Ok(Some(ValueType::record(record_id)))
@@ -1008,7 +1010,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine: MachineId,
         arguments: &[u32],
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<StructuralMultiplicity> {
         let unknown =
             || Unserved::Type("layout storage without a concrete value type").at_machine(machine);
@@ -1025,7 +1027,7 @@ impl<'a> SideTableContext<'a> {
                 | language_core::ReferenceAccess::WriteOnly => StructuralMultiplicity::Affine,
             });
         }
-        match self.lower_type(machine, value, spec_type_args)? {
+        match self.lower_type(machine, value, spec_type_arguments)? {
             Some(ValueType::Scalar(..)) => Ok(StructuralMultiplicity::Unrestricted),
             Some(ValueType::Record(record, ..)) => self
                 .records

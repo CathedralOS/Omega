@@ -1,4 +1,4 @@
-use body_footprint.omg as bf;
+use body_footprint.omg;
 
 public data BodyFootprintTestFn = machine() crashes? Trap;
 
@@ -14,11 +14,11 @@ public machine run_body_footprint_test<const Test: BodyFootprintTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,93 +30,114 @@ public machine test_encoded_row_index_fast_path_and_lookup()
     satisfies BodyFootprintTests::run
     crashes? Trap
 {
-    let owners: [|bf|::RowKey; 3] = [
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 10u64 },
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 20u64 },
-        |bf|::RowKey { machine_id: 2u64, instruction_id: 5u64 }
+    let owners: [|body_footprint|::RowKey; 3] = [
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 10u64 },
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 20u64 },
+        |body_footprint|::RowKey { machine_id: 2u64, instruction_id: 5u64 }
     ];
-    let check_ok: |bf|::RowIndexCheck = |bf|::index_encoded_rows_check(@owners[..], @owners[..]);
-    assert_true(check_ok.status == |bf|::STATUS_OK && check_ok.strictly_sorted);
+    let check_ok: |body_footprint|::RowIndexCheck = |body_footprint|::index_encoded_rows_check(@owners[..], @owners[..]);
+    assert_true(check_ok.status == |body_footprint|::STATUS_OK && check_ok.strictly_sorted);
 
-    let hit: |bf|::RowLookupResult = |bf|::lookup_encoded_row(@owners[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 20u64 });
+    let hit: |body_footprint|::RowLookupResult = |body_footprint|::lookup_encoded_row(
+        @owners[..],
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 20u64 }
+    );
     assert_true(hit.found && hit.index == 1u64);
 
-    let miss: |bf|::RowLookupResult = |bf|::lookup_encoded_row(@owners[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 15u64 });
+    let miss: |body_footprint|::RowLookupResult = |body_footprint|::lookup_encoded_row(
+        @owners[..],
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 15u64 }
+    );
     assert_true(!miss.found);
 
     // Unsorted (but matching) owners marks strictly_sorted = false so fallback sort runs
-    let unsorted: [|bf|::RowKey; 2] = [
-        |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
+    let unsorted: [|body_footprint|::RowKey; 2] = [
+        |body_footprint|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
     ];
-    let check_unsorted: |bf|::RowIndexCheck = |bf|::index_encoded_rows_check(@unsorted[..], @unsorted[..]);
-    assert_true(check_unsorted.status == |bf|::STATUS_OK && !check_unsorted.strictly_sorted);
+    let check_unsorted: |body_footprint|::RowIndexCheck = |body_footprint|::index_encoded_rows_check(@unsorted[..], @unsorted[..]);
+    assert_true(check_unsorted.status == |body_footprint|::STATUS_OK && !check_unsorted.strictly_sorted);
 }
 
 public machine test_family_states_transport_and_opaque_preemption()
     satisfies BodyFootprintTests::run
     crashes? Trap
 {
-    assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_X86_CALL_REL32));
-    assert_true(!|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_AARCH64_BL_IMM26));
-    assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_AARCH64, |bf|::FIXUP_AARCH64_B_IMM26));
+    assert_true(|body_footprint|::is_valid_internal_call_transport(|body_footprint|::ARCH_X86_64, |body_footprint|::FIXUP_X86_CALL_REL32));
+    assert_true(!|body_footprint|::is_valid_internal_call_transport(|body_footprint|::ARCH_X86_64, |body_footprint|::FIXUP_AARCH64_BL_IMM26));
+    assert_true(|body_footprint|::is_valid_internal_call_transport(|body_footprint|::ARCH_AARCH64, |body_footprint|::FIXUP_AARCH64_B_IMM26));
 
-    let seg: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_CODE_SEGMENT_RELOAD);
-    assert_true(seg.states_mask == (|bf|::STATE_CONTROL | |bf|::STATE_SEGMENT) && seg.clobbers_mask == |bf|::STATE_SEGMENT);
+    let segment: |body_footprint|::FamilyStateEffect = |body_footprint|::classify_family_machine_states(|body_footprint|::FAM_CODE_SEGMENT_RELOAD);
+    assert_true(segment.states_mask == (|body_footprint|::STATE_CONTROL | |body_footprint|::STATE_SEGMENT) && segment.clobbers_mask == |body_footprint|::STATE_SEGMENT);
 
-    let fx_save: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_FX_STATE_SAVE);
-    assert_true(fx_save.clobbers_mask == 0u64 && (fx_save.states_mask & |bf|::STATE_EXTENDED) != 0u64);
+    let fx_save: |body_footprint|::FamilyStateEffect = |body_footprint|::classify_family_machine_states(|body_footprint|::FAM_FX_STATE_SAVE);
+    assert_true(fx_save.clobbers_mask == 0u64 && (fx_save.states_mask & |body_footprint|::STATE_EXTENDED) != 0u64);
 
-    let gdt_load: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_GDT_LOAD);
-    assert_true(gdt_load.states_mask == |bf|::STATE_CONTROL && gdt_load.clobbers_mask == |bf|::STATE_CONTROL);
+    let gdt_load: |body_footprint|::FamilyStateEffect = |body_footprint|::classify_family_machine_states(|body_footprint|::FAM_GDT_LOAD);
+    assert_true(gdt_load.states_mask == |body_footprint|::STATE_CONTROL && gdt_load.clobbers_mask == |body_footprint|::STATE_CONTROL);
 
-    let opaque_ok: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(
-        |bf|::PREEMPTION_MASKED,
-        |bf|::PREEMPTION_MASKED,
+    let opaque_ok: |body_footprint|::OpaqueCallCheck = |body_footprint|::validate_opaque_provider_call(
+        |body_footprint|::PREEMPTION_MASKED,
+        |body_footprint|::PREEMPTION_MASKED,
         0u64,
-        |bf|::STATE_EXTENDED | |bf|::STATE_FLAGS
+        |body_footprint|::STATE_EXTENDED | |body_footprint|::STATE_FLAGS
     );
-    assert_true(opaque_ok.status == |bf|::STATUS_OK && opaque_ok.opaque_control);
+    assert_true(opaque_ok.status == |body_footprint|::STATUS_OK && opaque_ok.opaque_control);
 
-    let opaque_unmasked: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(
-        |bf|::PREEMPTION_MASKED,
-        |bf|::PREEMPTION_UNMASKED,
+    let opaque_unmasked: |body_footprint|::OpaqueCallCheck = |body_footprint|::validate_opaque_provider_call(
+        |body_footprint|::PREEMPTION_MASKED,
+        |body_footprint|::PREEMPTION_UNMASKED,
         0u64,
-        |bf|::STATE_FLAGS
+        |body_footprint|::STATE_FLAGS
     );
-    assert_true(opaque_unmasked.status == |bf|::ERR_UNSUPPORTED);
+    assert_true(opaque_unmasked.status == |body_footprint|::ERR_UNSUPPORTED);
 }
 
 public machine test_unsorted_lookup_unknown_family_and_opaque_validation_fail_closed()
     satisfies BodyFootprintTests::run
     crashes? Trap
 {
-    let unsorted: [|bf|::RowKey; 2] = [
-        |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
+    let unsorted: [|body_footprint|::RowKey; 2] = [
+        |body_footprint|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
     ];
-    assert_true(!|bf|::lookup_encoded_row(@unsorted[..], |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 }).found);
+    assert_true(!|body_footprint|::lookup_encoded_row(@unsorted[..], |body_footprint|::RowKey { machine_id: 2u64, instruction_id: 1u64 }).found);
 
-    let duplicate: [|bf|::RowKey; 2] = [
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 },
-        |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 }
+    let duplicate: [|body_footprint|::RowKey; 2] = [
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 5u64 },
+        |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 5u64 }
     ];
-    assert_true(!|bf|::lookup_encoded_row(@duplicate[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 }).found);
+    assert_true(!|body_footprint|::lookup_encoded_row(@duplicate[..], |body_footprint|::RowKey { machine_id: 1u64, instruction_id: 5u64 }).found);
 
-    let ordinary: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_ORDINARY);
+    let ordinary: |body_footprint|::FamilyStateEffect = |body_footprint|::classify_family_machine_states(|body_footprint|::FAM_ORDINARY);
     assert_true(ordinary.states_mask == 0u64 && ordinary.clobbers_mask == 0u64);
 
-    let unknown_fam: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(99u64);
+    let unknown_fam: |body_footprint|::FamilyStateEffect = |body_footprint|::classify_family_machine_states(99u64);
     assert_true(unknown_fam.states_mask == 127u64 && unknown_fam.clobbers_mask == 127u64);
 
-    let bad_caller: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(2u64, |bf|::PREEMPTION_UNMASKED, 0u64, |bf|::STATE_FLAGS);
-    assert_true(bad_caller.status == |bf|::ERR_UNSUPPORTED && !bad_caller.opaque_control && bad_caller.added_states == 0u64 && bad_caller.added_clobbers == 0u64);
+    let bad_caller: |body_footprint|::OpaqueCallCheck = |body_footprint|::validate_opaque_provider_call(
+        2u64,
+        |body_footprint|::PREEMPTION_UNMASKED,
+        0u64,
+        |body_footprint|::STATE_FLAGS
+    );
+    assert_true(bad_caller.status == |body_footprint|::ERR_UNSUPPORTED && !bad_caller.opaque_control && bad_caller.added_states == 0u64 && bad_caller.added_clobbers == 0u64);
 
-    let bad_provider: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(|bf|::PREEMPTION_UNMASKED, 2u64, 0u64, |bf|::STATE_FLAGS);
-    assert_true(bad_provider.status == |bf|::ERR_UNSUPPORTED && bad_provider.added_states == 0u64);
+    let bad_provider: |body_footprint|::OpaqueCallCheck = |body_footprint|::validate_opaque_provider_call(
+        |body_footprint|::PREEMPTION_UNMASKED,
+        2u64,
+        0u64,
+        |body_footprint|::STATE_FLAGS
+    );
+    assert_true(bad_provider.status == |body_footprint|::ERR_UNSUPPORTED && bad_provider.added_states == 0u64);
 
-    let bad_mask: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(|bf|::PREEMPTION_UNMASKED, |bf|::PREEMPTION_UNMASKED, 0u64, 128u64);
-    assert_true(bad_mask.status == |bf|::ERR_UNSUPPORTED && !bad_mask.opaque_control && bad_mask.added_states == 0u64 && bad_mask.added_clobbers == 0u64);
+    let bad_mask: |body_footprint|::OpaqueCallCheck = |body_footprint|::validate_opaque_provider_call(
+        |body_footprint|::PREEMPTION_UNMASKED,
+        |body_footprint|::PREEMPTION_UNMASKED,
+        0u64,
+        128u64
+    );
+    assert_true(bad_mask.status == |body_footprint|::ERR_UNSUPPORTED && !bad_mask.opaque_control && bad_mask.added_states == 0u64 && bad_mask.added_clobbers == 0u64);
 }
 
 public machine test_soa_cursor_and_unique_key_lookups()
@@ -125,39 +146,51 @@ public machine test_soa_cursor_and_unique_key_lookups()
 {
     let machines: [u64; 5] = [1u64, 1u64, 2u64, 2u64, 4u64];
     let instructions: [u64; 5] = [10u64, 20u64, 5u64, 15u64, 0u64];
-    assert_true(|bf|::row_keys_strictly_sorted_soa(@machines[..], @instructions[..]));
-    assert_true(|bf|::row_keys_sorted_soa(@machines[..], @instructions[..]));
-    assert_true(|bf|::find_machine_start_soa(@machines[..], 2u64) == 2u64);
-    assert_true(|bf|::find_machine_start_soa(@machines[..], 3u64) == 4u64);
+    assert_true(|body_footprint|::row_keys_strictly_sorted_soa(@machines[..], @instructions[..]));
+    assert_true(|body_footprint|::row_keys_sorted_soa(@machines[..], @instructions[..]));
+    assert_true(|body_footprint|::find_machine_start_soa(@machines[..], 2u64) == 2u64);
+    assert_true(|body_footprint|::find_machine_start_soa(@machines[..], 3u64) == 4u64);
 
-    let hit0: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 2u64, 2u64, 5u64);
+    let hit0: |body_footprint|::CursorLookupResult = |body_footprint|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 2u64, 2u64, 5u64);
     assert_true(hit0.found && hit0.index == 2u64 && hit0.next_cursor == 3u64);
 
-    let hit_skip1: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 0u64, 1u64, 20u64);
+    let hit_skip1: |body_footprint|::CursorLookupResult = |body_footprint|::lookup_encoded_row_with_cursor_soa(
+        @machines[..],
+        @instructions[..],
+        0u64,
+        1u64,
+        20u64
+    );
     assert_true(hit_skip1.found && hit_skip1.index == 1u64 && hit_skip1.next_cursor == 2u64);
 
-    let hit_bs: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 0u64, 4u64, 0u64);
+    let hit_bs: |body_footprint|::CursorLookupResult = |body_footprint|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 0u64, 4u64, 0u64);
     assert_true(hit_bs.found && hit_bs.index == 4u64 && hit_bs.next_cursor == 5u64);
 
-    let miss_cur: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 2u64, 2u64, 9u64);
-    assert_true(!miss_cur.found && miss_cur.next_cursor == 2u64);
+    let miss_current: |body_footprint|::CursorLookupResult = |body_footprint|::lookup_encoded_row_with_cursor_soa(
+        @machines[..],
+        @instructions[..],
+        2u64,
+        2u64,
+        9u64
+    );
+    assert_true(!miss_current.found && miss_current.next_cursor == 2u64);
 
     let dup_machines: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
     let dup_instructions: [u64; 4] = [1u64, 7u64, 7u64, 2u64];
-    assert_true(!|bf|::row_keys_strictly_sorted_soa(@dup_machines[..], @dup_instructions[..]));
-    assert_true(|bf|::row_keys_sorted_soa(@dup_machines[..], @dup_instructions[..]));
+    assert_true(!|body_footprint|::row_keys_strictly_sorted_soa(@dup_machines[..], @dup_instructions[..]));
+    assert_true(|body_footprint|::row_keys_sorted_soa(@dup_machines[..], @dup_instructions[..]));
 
-    let uniq_hit: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 3u64, 2u64);
-    assert_true(uniq_hit.status == |bf|::UNIQUE_KEY_OK && uniq_hit.index == 3u64);
+    let uniq_hit: |body_footprint|::UniqueKeyLookupResult = |body_footprint|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 3u64, 2u64);
+    assert_true(uniq_hit.status == |body_footprint|::UNIQUE_KEY_OK && uniq_hit.index == 3u64);
 
-    let uniq_amb: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 2u64, 7u64);
-    assert_true(uniq_amb.status == |bf|::UNIQUE_KEY_AMBIGUOUS);
+    let uniq_amb: |body_footprint|::UniqueKeyLookupResult = |body_footprint|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 2u64, 7u64);
+    assert_true(uniq_amb.status == |body_footprint|::UNIQUE_KEY_AMBIGUOUS);
 
-    let uniq_miss: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 9u64, 0u64);
-    assert_true(uniq_miss.status == |bf|::UNIQUE_KEY_MISSING);
+    let uniq_miss: |body_footprint|::UniqueKeyLookupResult = |body_footprint|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 9u64, 0u64);
+    assert_true(uniq_miss.status == |body_footprint|::UNIQUE_KEY_MISSING);
 
     let bad_machines: [u64; 2] = [3u64, 1u64];
     let bad_instructions: [u64; 2] = [0u64, 0u64];
-    let uniq_unsorted: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@bad_machines[..], @bad_instructions[..], 1u64, 0u64);
-    assert_true(uniq_unsorted.status == |bf|::UNIQUE_KEY_MISSING);
+    let uniq_unsorted: |body_footprint|::UniqueKeyLookupResult = |body_footprint|::find_unique_row_key_soa(@bad_machines[..], @bad_instructions[..], 1u64, 0u64);
+    assert_true(uniq_unsorted.status == |body_footprint|::UNIQUE_KEY_MISSING);
 }

@@ -371,8 +371,8 @@ fn frame_bytes(
     for state in &frame.states {
         let base = CONTROL_BYTES.checked_add(bytes(&state.resident)?)?;
         peak = peak.max(base);
-        for args in &state.crossing_arguments {
-            peak = peak.max(base.checked_add(bytes(args)?)?);
+        for arguments in &state.crossing_arguments {
+            peak = peak.max(base.checked_add(bytes(arguments)?)?);
         }
     }
     Some(peak)
@@ -479,7 +479,8 @@ impl RetainedBacking {
                     .get(index)
                     .ok_or(malformed())?,
                 RetainedDescriptor::Elements(view) => {
-                    let ty = IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
+                    let integer_type =
+                        IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
                     let TerminalScalarValue::Integer {
                         value: IntegerValue::Unsigned(value),
                         ..
@@ -487,7 +488,7 @@ impl RetainedBacking {
                         view,
                         index,
                         &[],
-                        ScalarType::Integer(ty),
+                        ScalarType::Integer(integer_type),
                     )?
                     else {
                         return Err(malformed());

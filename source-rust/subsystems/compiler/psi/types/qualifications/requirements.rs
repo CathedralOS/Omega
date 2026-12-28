@@ -224,10 +224,10 @@ fn requirements_satisfy<Node: RequirementNode>(
         let mut edge = dep_head[position as usize];
         while edge != u32::MAX {
             let (dependent, next) = dep_nodes[edge as usize];
-            let dep_idx = dependent as usize;
-            answers[dep_idx] &= pos_answer;
-            remaining[dep_idx] -= 1;
-            if remaining[dep_idx] == 0 {
+            let dep_index = dependent as usize;
+            answers[dep_index] &= pos_answer;
+            remaining[dep_index] -= 1;
+            if remaining[dep_index] == 0 {
                 pending.push(dependent);
             }
             edge = next;

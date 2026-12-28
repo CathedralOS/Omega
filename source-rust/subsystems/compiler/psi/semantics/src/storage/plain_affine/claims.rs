@@ -405,52 +405,58 @@ mod claims_plan_table_tests {
         let op3 = InvocationSite::Operation(OperationId::new(3).expect("nonzero op"));
         let missing = InvocationSite::Operation(OperationId::new(9).expect("nonzero op"));
 
-        let c1 = ClaimId::new(10).expect("nonzero claim");
-        let c2 = ClaimId::new(20).expect("nonzero claim");
-        let t1 = ClaimTransfer {
-            claim: c1,
+        let first_claim = ClaimId::new(10).expect("nonzero claim");
+        let second_claim = ClaimId::new(20).expect("nonzero claim");
+        let first_transfer = ClaimTransfer {
+            claim: first_claim,
             argument_index: 0,
             path: Vec::new(),
         };
-        let t2 = ClaimTransfer {
-            claim: c2,
+        let second_transfer = ClaimTransfer {
+            claim: second_claim,
             argument_index: 1,
             path: Vec::new(),
         };
-        plan.record_call_transfers(op1, vec![t1.clone()]);
-        plan.record_call_transfers(op5, vec![t2.clone()]);
-        plan.record_call_transfers(op3, vec![t1.clone(), t2.clone()]);
+        plan.record_call_transfers(op1, vec![first_transfer.clone()]);
+        plan.record_call_transfers(op5, vec![second_transfer.clone()]);
+        plan.record_call_transfers(op3, vec![first_transfer.clone(), second_transfer.clone()]);
         let before_transfer_change = plan.clone();
-        plan.record_call_transfers(op1, vec![t2.clone()]);
+        plan.record_call_transfers(op1, vec![second_transfer.clone()]);
         assert_ne!(plan, before_transfer_change);
 
         assert_eq!(plan.call_transfers.len(), 3);
-        assert_eq!(plan.call_transfers_at(op1), Some(std::slice::from_ref(&t2)));
-        assert_eq!(plan.call_transfers_at(op3), Some(&[t1, t2][..]));
+        assert_eq!(
+            plan.call_transfers_at(op1),
+            Some(std::slice::from_ref(&second_transfer))
+        );
+        assert_eq!(
+            plan.call_transfers_at(op3),
+            Some(&[first_transfer, second_transfer][..])
+        );
         assert_eq!(plan.call_transfers_at(missing), None);
 
-        let r1 = CompletionReceipt {
-            claim: c1,
+        let first_receipt = CompletionReceipt {
+            claim: first_claim,
             argument_index: 0,
             path: Vec::new(),
         };
-        let r2 = CompletionReceipt {
-            claim: c2,
+        let second_receipt = CompletionReceipt {
+            claim: second_claim,
             argument_index: 2,
             path: Vec::new(),
         };
-        plan.record_completion_receipts(op5, vec![r1.clone()]);
-        plan.record_completion_receipts(op1, vec![r2.clone()]);
-        plan.record_completion_receipts(op5, vec![r2.clone()]);
+        plan.record_completion_receipts(op5, vec![first_receipt.clone()]);
+        plan.record_completion_receipts(op1, vec![second_receipt.clone()]);
+        plan.record_completion_receipts(op5, vec![second_receipt.clone()]);
 
         assert_eq!(plan.completion_receipts.len(), 2);
         assert_eq!(
             plan.completion_receipts_at(op1),
-            Some(std::slice::from_ref(&r2))
+            Some(std::slice::from_ref(&second_receipt))
         );
         assert_eq!(
             plan.completion_receipts_at(op5),
-            Some(std::slice::from_ref(&r2))
+            Some(std::slice::from_ref(&second_receipt))
         );
         assert_eq!(plan.completion_receipts_at(missing), None);
     }

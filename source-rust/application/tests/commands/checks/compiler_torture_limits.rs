@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-fn omega_cmd(directory: &Path) -> Command {
+fn omega_command(directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command
         .current_dir(directory)
@@ -37,8 +37,8 @@ fn combined_output(output: &Output) -> String {
 
 fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)], entry: &str) {
     // 1. Psi interpretation
-    let psi_dir = project::stage(&format!("torture-psi-{case_name}"), files);
-    let psi_output = omega_cmd(psi_dir.path())
+    let psi_directory = project::stage(&format!("torture-psi-{case_name}"), files);
+    let psi_output = omega_command(psi_directory.path())
         .args(["run", entry])
         .output()
         .expect("omega run executes");
@@ -55,8 +55,8 @@ fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)]
     );
 
     // 2. Native build with --every-validator + execution
-    let native_dir = project::stage(&format!("torture-native-{case_name}"), files);
-    let mut command = omega_cmd(native_dir.path());
+    let native_directory = project::stage(&format!("torture-native-{case_name}"), files);
+    let mut command = omega_command(native_directory.path());
     command.args(["build", "--every-validator", entry]);
     let built = project::build_and_run_command(&mut command);
     assert!(
@@ -86,11 +86,11 @@ fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)]
 }
 
 fn assert_validated_trap_agreement(case_name: &str, source: &str) {
-    let psi_dir = project::stage(
+    let psi_directory = project::stage(
         &format!("torture-trap-psi-{case_name}"),
         &[("main.omg", source)],
     );
-    let psi_output = omega_cmd(psi_dir.path())
+    let psi_output = omega_command(psi_directory.path())
         .args(["run", "main.omg"])
         .output()
         .expect("omega run executes");
@@ -100,11 +100,11 @@ fn assert_validated_trap_agreement(case_name: &str, source: &str) {
         combined_output(&psi_output)
     );
 
-    let native_dir = project::stage(
+    let native_directory = project::stage(
         &format!("torture-trap-nat-{case_name}"),
         &[("main.omg", source)],
     );
-    let mut command = omega_cmd(native_dir.path());
+    let mut command = omega_command(native_directory.path());
     command.args(["build", "--every-validator", "main.omg"]);
     let built = project::build_and_run_command(&mut command);
     assert!(
@@ -121,31 +121,31 @@ fn assert_validated_trap_agreement(case_name: &str, source: &str) {
 }
 
 fn assert_sound_rejection(case_name: &str, source: &str, expected_diagnostic_fragment: &str) {
-    let dir = project::stage(&format!("torture-neg-{case_name}"), &[("main.omg", source)]);
-    for args in [
+    let directory = project::stage(&format!("torture-neg-{case_name}"), &[("main.omg", source)]);
+    for arguments in [
         vec!["--check", "main.omg"],
         vec!["build", "--every-validator", "main.omg"],
     ] {
-        let output = omega_cmd(dir.path())
-            .args(&args)
+        let output = omega_command(directory.path())
+            .args(&arguments)
             .output()
             .expect("omega runs on negative fixture");
         let combined = combined_output(&output);
         assert!(
             !output.status.success(),
             "[{case_name}] SOUNDNESS BUG: invalid program was ACCEPTED by `omega {}`!\n{combined}",
-            args.join(" ")
+            arguments.join(" ")
         );
         assert_ne!(
             output.status.code(),
             Some(3),
             "[{case_name}] ICE / InternalFailure (exit 3) on `omega {}`:\n{combined}",
-            args.join(" ")
+            arguments.join(" ")
         );
         assert!(
             output.status.code().is_some(),
             "[{case_name}] Compiler crashed with signal on `omega {}`:\n{combined}",
-            args.join(" ")
+            arguments.join(" ")
         );
         let lower = combined.to_ascii_lowercase();
         assert!(
@@ -153,12 +153,12 @@ fn assert_sound_rejection(case_name: &str, source: &str, expected_diagnostic_fra
                 && !lower.contains("internalfailure")
                 && !lower.contains("internal compiler error"),
             "[{case_name}] ICE / panic detected in output of `omega {}`:\n{combined}",
-            args.join(" ")
+            arguments.join(" ")
         );
         assert!(
             lower.contains(&expected_diagnostic_fragment.to_ascii_lowercase()),
             "[{case_name}] rejected, but not for expected semantic reason `{expected_diagnostic_fragment}` on `omega {}`:\n{combined}",
-            args.join(" ")
+            arguments.join(" ")
         );
     }
 }
@@ -184,123 +184,123 @@ fn axis1_unsigned_bitwidth_extremes_all_policies() {
     let mut source = String::new();
     let mut checks = Vec::new();
 
-    for &(width, max_val) in widths {
-        let ty = format!("u{width}");
-        let max_m1 = max_val - 1;
-        let shift_hi = width - 1;
-        let msb: u64 = 1u64 << shift_hi;
+    for &(width, maximum_value) in widths {
+        let integer_type = format!("u{width}");
+        let maximum_minus_one = maximum_value - 1;
+        let largest_shift = width - 1;
+        let msb: u64 = 1u64 << largest_shift;
 
         writeln!(
             source,
             r#"
-machine wrap_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64, sw: u64) -> bool8
-    requires one != 0{ty}
+machine wrap_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64, sw: u64) -> bool8
+    requires one != 0{integer_type}
 {{
-    let a1: {ty} = max_v +% one;
-    let a2: {ty} = zero -% one;
-    let a3: {ty} = max_v *% one;
-    let a4: {ty} = max_m1 +% one;
-    let a5: {ty} = max_v /% one;
-    let a6: {ty} = max_v %% one;
-    let sh0: {ty} = one <<% s0;
-    let sh_hi: {ty} = one <<% sh;
-    let sh_w: {ty} = one <<% sw;
-    let sr_hi: {ty} = sh_hi >>% sh;
-    let sr_w: {ty} = max_v >>% sw;
-    a1 == 0{ty}
-        && a2 == {max_val}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && a5 == {max_val}{ty}
-        && a6 == 0{ty}
-        && sh0 == 1{ty}
-        && sh_hi == {msb}{ty}
-        && sh_w == 1{ty}
-        && sr_hi == 1{ty}
-        && sr_w == {max_val}{ty}
+    let a1: {integer_type} = max_v +% one;
+    let a2: {integer_type} = zero -% one;
+    let a3: {integer_type} = max_v *% one;
+    let a4: {integer_type} = max_m1 +% one;
+    let a5: {integer_type} = max_v /% one;
+    let a6: {integer_type} = max_v %% one;
+    let sh0: {integer_type} = one <<% s0;
+    let sh_hi: {integer_type} = one <<% sh;
+    let sh_w: {integer_type} = one <<% sw;
+    let sr_hi: {integer_type} = sh_hi >>% sh;
+    let sr_w: {integer_type} = max_v >>% sw;
+    a1 == 0{integer_type}
+        && a2 == {maximum_value}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && a5 == {maximum_value}{integer_type}
+        && a6 == 0{integer_type}
+        && sh0 == 1{integer_type}
+        && sh_hi == {msb}{integer_type}
+        && sh_w == 1{integer_type}
+        && sr_hi == 1{integer_type}
+        && sr_w == {maximum_value}{integer_type}
 }}
 
-machine sat_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
+machine sat_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
     requires s0 < {width}u64
     requires sh < {width}u64
 {{
-    let a1: {ty} = max_v +| one;
-    let a2: {ty} = zero -| one;
-    let a3: {ty} = max_v *| max_v;
-    let a4: {ty} = max_m1 +| one;
-    let sh0: {ty} = one <<| s0;
-    let sh_hi: {ty} = one <<| sh;
-    let sr_hi: {ty} = max_v >>| sh;
-    a1 == {max_val}{ty}
-        && a2 == 0{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && sh0 == 1{ty}
-        && sh_hi == {msb}{ty}
-        && sr_hi == 1{ty}
+    let a1: {integer_type} = max_v +| one;
+    let a2: {integer_type} = zero -| one;
+    let a3: {integer_type} = max_v *| max_v;
+    let a4: {integer_type} = max_m1 +| one;
+    let sh0: {integer_type} = one <<| s0;
+    let sh_hi: {integer_type} = one <<| sh;
+    let sr_hi: {integer_type} = max_v >>| sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == 0{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && sh0 == 1{integer_type}
+        && sh_hi == {msb}{integer_type}
+        && sr_hi == 1{integer_type}
 }}
 
-machine exact_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
-    requires max_m1 <= {max_m1}{ty}
-    requires one == 1{ty}
-    requires zero == 0{ty}
-    requires max_v == {max_val}{ty}
+machine exact_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
+    requires max_m1 <= {maximum_minus_one}{integer_type}
+    requires one == 1{integer_type}
+    requires zero == 0{integer_type}
+    requires max_v == {maximum_value}{integer_type}
     requires s0 == 0u64
-    requires sh == {shift_hi}u64
+    requires sh == {largest_shift}u64
 {{
-    let a1: {ty} = max_m1 + one;
-    let a2: {ty} = max_v - one;
-    let a3: {ty} = max_v * one;
-    let a4: {ty} = max_v / one;
-    let a5: {ty} = max_v % one;
-    let sh0: {ty} = one << s0;
-    let sh_hi: {ty} = one << sh;
-    let sr_hi: {ty} = sh_hi >> sh;
-    a1 == {max_val}{ty}
-        && a2 == {max_m1}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && a5 == 0{ty}
-        && sh0 == 1{ty}
-        && sh_hi == {msb}{ty}
-        && sr_hi == 1{ty}
+    let a1: {integer_type} = max_m1 + one;
+    let a2: {integer_type} = max_v - one;
+    let a3: {integer_type} = max_v * one;
+    let a4: {integer_type} = max_v / one;
+    let a5: {integer_type} = max_v % one;
+    let sh0: {integer_type} = one << s0;
+    let sh_hi: {integer_type} = one << sh;
+    let sr_hi: {integer_type} = sh_hi >> sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == {maximum_minus_one}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && a5 == 0{integer_type}
+        && sh0 == 1{integer_type}
+        && sh_hi == {msb}{integer_type}
+        && sr_hi == 1{integer_type}
 }}
 
-machine trap_ok_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u64, sh: u64) -> bool8
+machine trap_ok_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
-    let a1: {ty} = max_m1 +! one;
-    let a2: {ty} = max_v -! one;
-    let a3: {ty} = max_v *! one;
-    let a4: {ty} = max_v /! one;
-    let a5: {ty} = max_v %! one;
-    let sh0: {ty} = one <<! s0;
-    let sh_hi: {ty} = one <<! sh;
-    let sr_hi: {ty} = sh_hi >>! sh;
-    a1 == {max_val}{ty}
-        && a2 == {max_m1}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && a5 == 0{ty}
-        && sh0 == 1{ty}
-        && sh_hi == {msb}{ty}
-        && sr_hi == 1{ty}
+    let a1: {integer_type} = max_m1 +! one;
+    let a2: {integer_type} = max_v -! one;
+    let a3: {integer_type} = max_v *! one;
+    let a4: {integer_type} = max_v /! one;
+    let a5: {integer_type} = max_v %! one;
+    let sh0: {integer_type} = one <<! s0;
+    let sh_hi: {integer_type} = one <<! sh;
+    let sr_hi: {integer_type} = sh_hi >>! sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == {maximum_minus_one}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && a5 == 0{integer_type}
+        && sh0 == 1{integer_type}
+        && sh_hi == {msb}{integer_type}
+        && sr_hi == 1{integer_type}
 }}
 "#
         )
         .unwrap();
 
         checks.push(format!(
-            "wrap_u{width}(0{ty}, 1{ty}, {max_m1}{ty}, {max_val}{ty}, 0u64, {shift_hi}u64, {width}u64)"
+            "wrap_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64, {width}u64)"
         ));
         checks.push(format!(
-            "sat_u{width}(0{ty}, 1{ty}, {max_m1}{ty}, {max_val}{ty}, 0u64, {shift_hi}u64)"
+            "sat_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
         ));
         checks.push(format!(
-            "exact_u{width}(0{ty}, 1{ty}, {max_m1}{ty}, {max_val}{ty}, 0u64, {shift_hi}u64)"
+            "exact_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
         ));
         checks.push(format!(
-            "trap_ok_u{width}(0{ty}, 1{ty}, {max_m1}{ty}, {max_val}{ty}, 0u64, {shift_hi}u64)"
+            "trap_ok_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
         ));
     }
 
@@ -331,117 +331,117 @@ fn axis1_signed_bitwidth_extremes_all_policies() {
     let mut source = String::new();
     let mut checks = Vec::new();
 
-    for &(width, min_val, max_val) in widths {
-        let ty = format!("i{width}");
-        let max_m1 = max_val - 1;
-        let min_p1 = min_val + 1;
-        let shift_hi = width - 1;
+    for &(width, minimum_value, maximum_value) in widths {
+        let integer_type = format!("i{width}");
+        let maximum_minus_one = maximum_value - 1;
+        let minimum_plus_one = minimum_value + 1;
+        let largest_shift = width - 1;
 
         writeln!(
             source,
             r#"
-machine wrap_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64, sw: u64) -> bool8
-    requires neg1 != 0{ty}
+machine wrap_i{width}(zero: {integer_type}, one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64, sw: u64) -> bool8
+    requires neg1 != 0{integer_type}
 {{
-    let a1: {ty} = max_v +% one;
-    let a2: {ty} = min_v -% one;
-    let a3: {ty} = min_v /% neg1;
-    let a4: {ty} = min_v %% neg1;
-    let a5: {ty} = max_m1 +% one;
-    let a6: {ty} = min_p1 -% one;
-    let sh0: {ty} = neg1 <<% s0;
-    let sh_hi: {ty} = one <<% sh;
-    let sh_w: {ty} = one <<% sw;
-    let sr_hi: {ty} = min_v >>% sh;
-    let sr_w: {ty} = min_v >>% sw;
-    a1 == {min_val}{ty}
-        && a2 == {max_val}{ty}
-        && a3 == {min_val}{ty}
-        && a4 == 0{ty}
-        && a5 == {max_val}{ty}
-        && a6 == {min_val}{ty}
-        && sh0 == -1{ty}
-        && sh_hi == {min_val}{ty}
-        && sh_w == 1{ty}
-        && sr_hi == -1{ty}
-        && sr_w == {min_val}{ty}
+    let a1: {integer_type} = max_v +% one;
+    let a2: {integer_type} = min_v -% one;
+    let a3: {integer_type} = min_v /% neg1;
+    let a4: {integer_type} = min_v %% neg1;
+    let a5: {integer_type} = max_m1 +% one;
+    let a6: {integer_type} = min_p1 -% one;
+    let sh0: {integer_type} = neg1 <<% s0;
+    let sh_hi: {integer_type} = one <<% sh;
+    let sh_w: {integer_type} = one <<% sw;
+    let sr_hi: {integer_type} = min_v >>% sh;
+    let sr_w: {integer_type} = min_v >>% sw;
+    a1 == {minimum_value}{integer_type}
+        && a2 == {maximum_value}{integer_type}
+        && a3 == {minimum_value}{integer_type}
+        && a4 == 0{integer_type}
+        && a5 == {maximum_value}{integer_type}
+        && a6 == {minimum_value}{integer_type}
+        && sh0 == -1{integer_type}
+        && sh_hi == {minimum_value}{integer_type}
+        && sh_w == 1{integer_type}
+        && sr_hi == -1{integer_type}
+        && sr_w == {minimum_value}{integer_type}
 }}
 
-machine sat_i{width}(zero: {ty}, one: {ty}, neg1: {ty}, max_v: {ty}, min_v: {ty}, s0: u64, sh: u64) -> bool8
+machine sat_i{width}(zero: {integer_type}, one: {integer_type}, neg1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, s0: u64, sh: u64) -> bool8
     requires s0 < {width}u64
     requires sh < {width}u64
 {{
-    let a1: {ty} = max_v +| one;
-    let a2: {ty} = min_v -| one;
-    let a3: {ty} = min_v *| neg1;
-    let a4: {ty} = max_v *| max_v;
-    let sh0: {ty} = one <<| s0;
-    let sh_hi: {ty} = one <<| sh;
-    let sr_hi: {ty} = min_v >>| sh;
-    a1 == {max_val}{ty}
-        && a2 == {min_val}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && sh0 == 1{ty}
-        && sh_hi == {max_val}{ty}
-        && sr_hi == -1{ty}
+    let a1: {integer_type} = max_v +| one;
+    let a2: {integer_type} = min_v -| one;
+    let a3: {integer_type} = min_v *| neg1;
+    let a4: {integer_type} = max_v *| max_v;
+    let sh0: {integer_type} = one <<| s0;
+    let sh_hi: {integer_type} = one <<| sh;
+    let sr_hi: {integer_type} = min_v >>| sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == {minimum_value}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && sh0 == 1{integer_type}
+        && sh_hi == {maximum_value}{integer_type}
+        && sr_hi == -1{integer_type}
 }}
 
-machine exact_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool8
-    requires one == 1{ty}
-    requires neg1 == -1{ty}
-    requires max_m1 == {max_m1}{ty}
-    requires max_v == {max_val}{ty}
-    requires min_v == {min_val}{ty}
-    requires min_p1 == {min_p1}{ty}
+machine exact_i{width}(one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64) -> bool8
+    requires one == 1{integer_type}
+    requires neg1 == -1{integer_type}
+    requires max_m1 == {maximum_minus_one}{integer_type}
+    requires max_v == {maximum_value}{integer_type}
+    requires min_v == {minimum_value}{integer_type}
+    requires min_p1 == {minimum_plus_one}{integer_type}
     requires s0 == 0u64
-    requires sh == {shift_hi}u64
+    requires sh == {largest_shift}u64
 {{
-    let a1: {ty} = max_m1 + one;
-    let a2: {ty} = min_p1 - one;
-    let a3: {ty} = min_p1 / neg1;
-    let a4: {ty} = max_v * one;
-    let sh0: {ty} = neg1 << s0;
-    let sr_hi: {ty} = min_v >> sh;
-    a1 == {max_val}{ty}
-        && a2 == {min_val}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == {max_val}{ty}
-        && sh0 == -1{ty}
-        && sr_hi == -1{ty}
+    let a1: {integer_type} = max_m1 + one;
+    let a2: {integer_type} = min_p1 - one;
+    let a3: {integer_type} = min_p1 / neg1;
+    let a4: {integer_type} = max_v * one;
+    let sh0: {integer_type} = neg1 << s0;
+    let sr_hi: {integer_type} = min_v >> sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == {minimum_value}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == {maximum_value}{integer_type}
+        && sh0 == -1{integer_type}
+        && sr_hi == -1{integer_type}
 }}
 
-machine trap_ok_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v: {ty}, min_p1: {ty}, s0: u64, sh: u64) -> bool8
+machine trap_ok_i{width}(one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
-    let a1: {ty} = max_m1 +! one;
-    let a2: {ty} = min_p1 -! one;
-    let a3: {ty} = min_p1 /! neg1;
-    let a4: {ty} = min_p1 %! neg1;
-    let sh0: {ty} = neg1 <<! s0;
-    let sr_hi: {ty} = min_v >>! sh;
-    a1 == {max_val}{ty}
-        && a2 == {min_val}{ty}
-        && a3 == {max_val}{ty}
-        && a4 == 0{ty}
-        && sh0 == -1{ty}
-        && sr_hi == -1{ty}
+    let a1: {integer_type} = max_m1 +! one;
+    let a2: {integer_type} = min_p1 -! one;
+    let a3: {integer_type} = min_p1 /! neg1;
+    let a4: {integer_type} = min_p1 %! neg1;
+    let sh0: {integer_type} = neg1 <<! s0;
+    let sr_hi: {integer_type} = min_v >>! sh;
+    a1 == {maximum_value}{integer_type}
+        && a2 == {minimum_value}{integer_type}
+        && a3 == {maximum_value}{integer_type}
+        && a4 == 0{integer_type}
+        && sh0 == -1{integer_type}
+        && sr_hi == -1{integer_type}
 }}
 "#
         )
         .unwrap();
 
         checks.push(format!(
-            "wrap_i{width}(0{ty}, 1{ty}, -1{ty}, {max_m1}{ty}, {max_val}{ty}, {min_val}{ty}, {min_p1}{ty}, 0u64, {shift_hi}u64, {width}u64)"
+            "wrap_i{width}(0{integer_type}, 1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64, {width}u64)"
         ));
         checks.push(format!(
-            "sat_i{width}(0{ty}, 1{ty}, -1{ty}, {max_val}{ty}, {min_val}{ty}, 0u64, {shift_hi}u64)"
+            "sat_i{width}(0{integer_type}, 1{integer_type}, -1{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, 0u64, {largest_shift}u64)"
         ));
         checks.push(format!(
-            "exact_i{width}(1{ty}, -1{ty}, {max_m1}{ty}, {max_val}{ty}, {min_val}{ty}, {min_p1}{ty}, 0u64, {shift_hi}u64)"
+            "exact_i{width}(1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64)"
         ));
         checks.push(format!(
-            "trap_ok_i{width}(1{ty}, -1{ty}, {max_m1}{ty}, {max_val}{ty}, {min_val}{ty}, {min_p1}{ty}, 0u64, {shift_hi}u64)"
+            "trap_ok_i{width}(1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64)"
         ));
     }
 
@@ -523,8 +523,8 @@ machine main() crashes? Trap {
         ),
     ];
 
-    for (name, src) in trap_cases {
-        assert_validated_trap_agreement(name, src);
+    for (name, source) in trap_cases {
+        assert_validated_trap_agreement(name, source);
     }
 }
 
@@ -940,16 +940,21 @@ fn axis3_multi_package_diamond_permutations_audit_and_saved_psi_roundtrip() {
             TemporaryDirectory::create(&format!("torture-diamond-{label}"), false).unwrap();
         let root = workspace.path();
 
-        let shared_dir = root.join("shared");
-        let left_dir = root.join("left");
-        let right_dir = root.join("right");
-        let app_dir = root.join("app");
-        for package_directory in [&shared_dir, &left_dir, &right_dir, &app_dir] {
+        let shared_directory = root.join("shared");
+        let left_directory = root.join("left");
+        let right_directory = root.join("right");
+        let application_directory = root.join("app");
+        for package_directory in [
+            &shared_directory,
+            &left_directory,
+            &right_directory,
+            &application_directory,
+        ] {
             std::fs::create_dir_all(package_directory).unwrap();
         }
 
         std::fs::write(
-            shared_dir.join("build.omg"),
+            shared_directory.join("build.omg"),
             r#"
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "shared" };
@@ -984,10 +989,10 @@ public boundary trait LeftService {
 public data Token { value: u64; tag: u16; }
 "#
         };
-        std::fs::write(shared_dir.join("main.omg"), shared_main).unwrap();
+        std::fs::write(shared_directory.join("main.omg"), shared_main).unwrap();
 
         std::fs::write(
-            left_dir.join("build.omg"),
+            left_directory.join("build.omg"),
             r#"
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
@@ -1001,7 +1006,7 @@ machine build(builder: @mutable BuildPlan) {
         )
         .unwrap();
         std::fs::write(
-            left_dir.join("main.omg"),
+            left_directory.join("main.omg"),
             r#"
 use {shared}/main.omg as shared;
 public LeftCombiner satisfies |shared|::LeftService {
@@ -1018,7 +1023,7 @@ public machine compute_left(seed: u64) -> u64 reaches |shared|::LeftService {
         .unwrap();
 
         std::fs::write(
-            right_dir.join("build.omg"),
+            right_directory.join("build.omg"),
             r#"
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
@@ -1032,7 +1037,7 @@ machine build(builder: @mutable BuildPlan) {
         )
         .unwrap();
         std::fs::write(
-            right_dir.join("main.omg"),
+            right_directory.join("main.omg"),
             r#"
 use {shared}/main.omg as shared;
 public RightCombiner satisfies |shared|::RightService {
@@ -1065,7 +1070,7 @@ public machine compute_right(seed: u64) -> u64 reaches |shared|::RightService {
         } else {
             "linux_x86_64"
         };
-        let app_build = if !reverse_order {
+        let application_build = if !reverse_order {
             format!(
                 r#"
 use main.omg as app;
@@ -1130,9 +1135,9 @@ machine build(builder: @mutable BuildPlan) {{
 "#
             )
         };
-        std::fs::write(app_dir.join("build.omg"), app_build).unwrap();
+        std::fs::write(application_directory.join("build.omg"), application_build).unwrap();
 
-        let app_main = if !reverse_order {
+        let application_main = if !reverse_order {
             r#"
 use {left}/main.omg as left;
 use {right}/main.omg as right;
@@ -1161,14 +1166,14 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
 }
 "#
         };
-        std::fs::write(app_dir.join("main.omg"), app_main).unwrap();
+        std::fs::write(application_directory.join("main.omg"), application_main).unwrap();
 
-        for (pkg_name, pkg_dir) in [
-            ("shared", &shared_dir),
-            ("left", &left_dir),
-            ("right", &right_dir),
+        for (package_name, dependency_directory) in [
+            ("shared", &shared_directory),
+            ("left", &left_directory),
+            ("right", &right_directory),
         ] {
-            let audit = omega_cmd(pkg_dir)
+            let audit = omega_command(dependency_directory)
                 .args([
                     "packages",
                     "audit",
@@ -1181,17 +1186,17 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
                 .expect("omega packages audit runs");
             assert!(
                 matches!(audit.status.code(), Some(0 | 3)),
-                "[{label}/{pkg_name}] packages audit failed:\n{}",
+                "[{label}/{package_name}] packages audit failed:\n{}",
                 combined_output(&audit)
             );
             let stdout = String::from_utf8_lossy(&audit.stdout);
             assert!(
                 stdout.contains("fresh-analysis complete"),
-                "[{label}/{pkg_name}] unexpected audit report:\n{stdout}"
+                "[{label}/{package_name}] unexpected audit report:\n{stdout}"
             );
         }
 
-        let psi_run = omega_cmd(&app_dir)
+        let psi_run = omega_command(&application_directory)
             .args(["run", "build.omg"])
             .output()
             .expect("omega run diamond app");
@@ -1206,9 +1211,9 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             combined_output(&psi_run)
         );
 
-        let mut build_cmd = omega_cmd(&app_dir);
-        build_cmd.args(["build", "--every-validator", "build.omg"]);
-        let built = project::build_and_run_command(&mut build_cmd);
+        let mut build_command = omega_command(&application_directory);
+        build_command.args(["build", "--every-validator", "build.omg"]);
+        let built = project::build_and_run_command(&mut build_command);
         assert!(
             built.compiler.status.success(),
             "[{label}] diamond native build failed:\n{}",
@@ -1219,7 +1224,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             "[{label}] diamond native execution failed"
         );
 
-        let emit = omega_cmd(&app_dir)
+        let emit = omega_command(&application_directory)
             .args([
                 "--emit-psi",
                 "product.psi",
@@ -1241,7 +1246,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             .unwrap_or_else(|| panic!("[{label}] missing Psi manifest line:\n{emit_stdout}"))
             .to_string();
 
-        let inspect = omega_cmd(&app_dir)
+        let inspect = omega_command(&application_directory)
             .args(["psi", "inspect", "--artifact", "product.psi"])
             .output()
             .expect("omega psi inspect --artifact");
@@ -1251,7 +1256,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             combined_output(&inspect)
         );
 
-        let reopen_psi = omega_cmd(&app_dir)
+        let reopen_psi = omega_command(&application_directory)
             .args(["run", "--trusted-artifact", &manifest, "product.psi"])
             .output()
             .expect("omega run --trusted-artifact");
@@ -1266,15 +1271,15 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             combined_output(&reopen_psi)
         );
 
-        let mut reopen_native_cmd = omega_cmd(&app_dir);
-        reopen_native_cmd.args([
+        let mut reopen_native_command = omega_command(&application_directory);
+        reopen_native_command.args([
             "--trusted-artifact",
             &manifest,
             "--target",
             host_target,
             "product.psi",
         ]);
-        let reopen_built = project::build_and_run_command(&mut reopen_native_cmd);
+        let reopen_built = project::build_and_run_command(&mut reopen_native_command);
         assert!(
             reopen_built.compiler.status.success(),
             "[{label}] native --trusted-artifact reopen failed:\n{}",
@@ -1429,7 +1434,7 @@ machine main() crashes? Trap {{
     )
     .unwrap();
 
-    let dir = project::stage("torture-cross-target", &[("main.omg", &source)]);
+    let directory = project::stage("torture-cross-target", &[("main.omg", &source)]);
     for target in [
         "linux_x86_64",
         "linux_arm64",
@@ -1437,16 +1442,16 @@ machine main() crashes? Trap {{
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let out_dir = dir.path().join(format!("out-{target}"));
-        let report_file = dir.path().join(format!("report-{target}.txt"));
-        let output = omega_cmd(dir.path())
+        let output_directory = directory.path().join(format!("out-{target}"));
+        let report_file = directory.path().join(format!("report-{target}.txt"));
+        let output = omega_command(directory.path())
             .args([
                 "build",
                 "--every-validator",
                 "--target",
                 target,
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
                 "--report-file",
                 report_file.to_str().unwrap(),
                 "main.omg",

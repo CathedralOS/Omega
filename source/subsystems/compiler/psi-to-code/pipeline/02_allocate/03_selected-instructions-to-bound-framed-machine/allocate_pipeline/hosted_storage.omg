@@ -9,7 +9,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {home_assignment}/solver/exact_home_solver.omg as exact;
 use {omega_page_slab}/page_slab.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data AllocLoA [linear]
     requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
@@ -79,7 +79,7 @@ public data AllocBuffers [linear]
         || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
 {
     maps_initialized: bool8;
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: AllocRoot;
 }
@@ -90,27 +90,27 @@ public data AllocBuffersOutcome {
 }
 
 machine retire_alloc_lo_a(
-    a: AllocLoA
+    allocation_integer_storage: AllocLoA
 ) -> |page_slab|::Extent
-    ensures result.base == a.base, result.length == a.byte_length
+    ensures result.base == allocation_integer_storage.base, result.length == allocation_integer_storage.byte_length
     reaches none
 {
-    let AllocLoA { base as _, byte_length as _, u64s, u32s } = move a;
-    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split16::<u64>(move u64s);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u32>(move u32s);
-    |page_slab|::merge_extents(move e0, move e1)
+    let AllocLoA { base as _, byte_length as _, u64s, u32s } = move allocation_integer_storage;
+    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split16::<u64>(move u64s);
+    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u32>(move u32s);
+    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
 }
 
 machine retire_alloc_lo_b(
-    b: AllocLoB
+    allocation_edge_storage: AllocLoB
 ) -> |page_slab|::Extent
-    ensures result.base == b.base, result.length == b.byte_length
+    ensures result.base == allocation_edge_storage.base, result.length == allocation_edge_storage.byte_length
     reaches none
 {
-    let AllocLoB { base as _, byte_length as _, bools, edges } = move b;
-    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<|exact|::SolverEdge>(move edges);
-    |page_slab|::merge_extents(move e0, move e1)
+    let AllocLoB { base as _, byte_length as _, bools, edges } = move allocation_edge_storage;
+    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
+    let retired_solver_edge_extent: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<|exact|::SolverEdge>(move edges);
+    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_solver_edge_extent)
 }
 
 machine retire_alloc_lo(
@@ -132,9 +132,9 @@ machine retire_alloc_hi_lo(
     reaches none
 {
     let AllocHiLo { base as _, byte_length as _, preg, u16s } = move lo;
-    let e0: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move preg);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<u16>(move u16s);
-    |page_slab|::merge_extents(move e0, move e1)
+    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move preg);
+    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<u16>(move u16s);
+    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
 }
 
 machine retire_alloc_hi(
@@ -145,8 +145,8 @@ machine retire_alloc_hi(
 {
     let AllocHi { base as _, byte_length as _, lo, hi as hhi } = move hi;
     let e0: |page_slab|::Extent = retire_alloc_hi_lo(move lo);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk2::<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>(move hhi);
-    |page_slab|::merge_extents(move e0, move e1)
+    let retired_recolor_domain_extent: |page_slab|::Extent = |page_slab|::retire_chunk2::<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>(move hhi);
+    |page_slab|::merge_extents(move e0, move retired_recolor_domain_extent)
 }
 
 machine retire_alloc_main_root(
@@ -169,14 +169,14 @@ machine retire_alloc_root(
 {
     let AllocRoot { base as _, byte_length as _, main, extra_u64 } = move root;
     let e0: |page_slab|::Extent = retire_alloc_main_root(move main);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move extra_u64);
-    |page_slab|::merge_extents(move e0, move e1)
+    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move extra_u64);
+    |page_slab|::merge_extents(move e0, move retired_chunk_extent_1)
 }
 
 public machine release_alloc_buffers(
     bufs: AllocBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let AllocBuffers { maps_initialized as _, ticket, tail_slack, root } = move bufs;
     let prefix: |page_slab|::Extent = retire_alloc_root(move root);
@@ -206,8 +206,8 @@ machine plan_alloc_main(
 ) -> AllocMainPlanOutcome
     reaches none
 {
-    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let d: u64 = |allocation|::MAX_DOMAINS;
+    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
     let se: u64 = |allocation|::MAX_SOLVER_EDGES;
     let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
@@ -216,35 +216,36 @@ machine plan_alloc_main(
     let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let dw: u64 = |allocation|::DOMAIN_WORDS;
     let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_tot: u64 = ((d + d + d + v) + (d + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
+    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
     let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
-    let u16_tot: u64 = v + pdom + pdom + 2048u64;
-    let b0: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
-    let b1: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
-    let b2: u64 = |page_slab|::chunk_bytes::<bool8>(bl + v);
-    let b3: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(sc + se);
-    let b4: u64 = |page_slab|::chunk_bytes::<u8>(v);
-    let b5: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
-    let b6: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(pdom);
-    let b7: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(2048u64);
-    let llo: u64 = b0 + b1;
-    let lhi: u64 = b2 + b3;
+    let u16_tot: u64 = virtual_register_capacity + pdom + pdom + 2048u64;
+    let u64_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
+    let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
+    let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(bl + virtual_register_capacity);
+    let solver_edge_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(sc + se);
+    let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>(virtual_register_capacity);
+    let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
+    let recolor_domain_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(pdom);
+    let weighted_affinity_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(2048u64);
+    let llo: u64 = u64_chunk_bytes + u32_chunk_bytes;
+    let lhi: u64 = bool8_chunk_bytes + solver_edge_chunk_bytes;
     let lo: u64 = llo + lhi;
-    let hlo: u64 = b4 + b5;
-    let hhi: u64 = b6 + b7;
+    let hlo: u64 = u8_chunk_bytes + u16_chunk_bytes;
+    let hhi: u64 = recolor_domain_chunk_bytes + weighted_affinity_chunk_bytes;
     let total: u64 = lo + hlo + hhi;
-    transition total > 1073741840u64 || lo >= total || b2 >= lo - llo || hlo >= total - lo || b6 >= total - lo - hlo {
+    transition total > 1073741840u64 || lo >= total || bool8_chunk_bytes >= lo - llo || hlo >= total - lo || recolor_domain_chunk_bytes >= total - lo - hlo {
         true -> AllocMainPlanOutcome::Failed,
-        false -> AllocMainPlanOutcome::Ok {
+        false ->
+            AllocMainPlanOutcome::Ok {
                 plan: AllocMainPlan {
                     total: total,
                     lo: lo,
                     llo: llo,
-                    b0: b0,
-                    b2: b2,
+                    b0: u64_chunk_bytes,
+                    b2: bool8_chunk_bytes,
                     hlo: hlo,
-                    b4: b4,
-                    b6: b6
+                    b4: u8_chunk_bytes,
+                    b6: recolor_domain_chunk_bytes
                 }
             }
     }
@@ -261,8 +262,8 @@ machine build_alloc_main_root(
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length
     reaches none
 {
-    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let d: u64 = |allocation|::MAX_DOMAINS;
+    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
     let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
     let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
@@ -270,7 +271,7 @@ machine build_alloc_main_root(
     let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let dw: u64 = |allocation|::DOMAIN_WORDS;
     let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_lo: u64 = (d + d + d + v) + (d + sm + sm + bl);
+    let u64_lo: u64 = (domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl);
     let u32_lo: u64 = ((bl + 1u64) + bl) + (fe + bl);
     let |page_slab|::Chunk8 {
         base as root_base,
@@ -311,12 +312,12 @@ machine build_alloc_main_root(
     let s_u64: |page_slab|::ChunkSplit16<u64> = |page_slab|::chunk_to_split16::<u64>(
         move c_u64,
         u64_lo,
-        d + d + d + v,
-        d + d,
-        d,
-        d,
-        d + sm,
-        d,
+        domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity,
+        domain_capacity + domain_capacity,
+        domain_capacity,
+        domain_capacity,
+        domain_capacity + sm,
+        domain_capacity,
         sm,
         bl + bl + bl + cm,
         bl + bl,
@@ -338,7 +339,12 @@ machine build_alloc_main_root(
     );
     let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, bl);
     let s_edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edges, sc);
-    let s_u16: |page_slab|::ChunkSplit4<u16> = |page_slab|::chunk_to_split4::<u16>(move c_u16, v + pdom, v, pdom);
+    let s_u16: |page_slab|::ChunkSplit4<u16> = |page_slab|::chunk_to_split4::<u16>(
+        move c_u16,
+        virtual_register_capacity + pdom,
+        virtual_register_capacity,
+        pdom
+    );
     let loa: AllocLoA = AllocLoA {
         base: loa_base,
         byte_length: loa_len,
@@ -380,8 +386,8 @@ machine adopt_alloc_main(
     ensures result.base == storage.base, result.byte_length == storage.length
     reaches none
 {
-    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let d: u64 = |allocation|::MAX_DOMAINS;
+    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
     let se: u64 = |allocation|::MAX_SOLVER_EDGES;
     let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
@@ -390,9 +396,9 @@ machine adopt_alloc_main(
     let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let dw: u64 = |allocation|::DOMAIN_WORDS;
     let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_tot: u64 = ((d + d + d + v) + (d + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
+    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
     let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
-    let u16_tot: u64 = v + pdom + pdom + 2048u64;
+    let u16_tot: u64 = virtual_register_capacity + pdom + pdom + 2048u64;
     let chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity> = |page_slab|::split_chunk8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>(
         move storage,
         plan.lo,
@@ -404,9 +410,9 @@ machine adopt_alloc_main(
         plan.b6,
         u64_tot,
         u32_tot,
-        bl + v,
+        bl + virtual_register_capacity,
         sc + se,
-        v,
+        virtual_register_capacity,
         u16_tot,
         pdom,
         2048u64
@@ -416,7 +422,7 @@ machine adopt_alloc_main(
 
 public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AllocBuffersOutcome = match plan_alloc_main() {
         AllocMainPlanOutcome::Failed -> AllocBuffersOutcome::Failed,
@@ -438,14 +444,14 @@ public machine alloc_buffers_new(
                                 false -> {
                                     let |page_slab|::ZeroedSlab { ticket, tail_slack, storage } = move raw_slab;
                                     let root_base: address = storage.base;
-                                    let root_len: u64 = storage.length;
+                                    let root_length: u64 = storage.length;
                                     let parts: |page_slab|::ZeroedExtentParts = |page_slab|::split_zeroed_pair(move storage, plan.total, extra_bytes);
                                     let { taken as z_main, rest as z_extra } = move parts;
                                     let main: AllocMainRoot = adopt_alloc_main(move z_main, plan);
                                     let extra_u64: |page_slab|::SlabChunk<u64> = |page_slab|::adopt_chunk::<u64>(move z_extra, pdom);
                                     let root: AllocRoot = AllocRoot {
                                         base: root_base,
-                                        byte_length: root_len,
+                                        byte_length: root_length,
                                         main: move main,
                                         extra_u64: move extra_u64
                                     };

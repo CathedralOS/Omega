@@ -149,18 +149,19 @@ pub(crate) fn try_emit_immediate_constant(
     else {
         return Ok(false);
     };
-    let dst_vec = state.register(result.value, result.definition_site, result.scalar_type)?;
-    state.registers[dst_vec.0 as usize].class = reg_keys.vec128_class;
+    let destination_vec =
+        state.register(result.value, result.definition_site, result.scalar_type)?;
+    state.registers[destination_vec.0 as usize].class = reg_keys.vec128_class;
     let provenance = operation_provenance(operation, vec![result.value]);
     state.emit(
         SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits },
         imm_key,
-        &[dst_vec],
+        &[destination_vec],
         provenance,
     )?;
     state.live_float_registers.insert(
         result.value,
-        dst_vec,
+        destination_vec,
         result.definition_site,
         result.scalar_type,
         true,
@@ -225,11 +226,11 @@ pub(crate) fn emit_branch_compare(
     let Some((format, cmp)) = fusable_branch_compare(operation, state.environment.target()) else {
         return Err(SelectedInstructionError::custody());
     };
-    let reg_keys = state
+    let register_keys = state
         .scalar_float_plan
         .keys
         .ok_or(SelectedInstructionError::custody())?;
-    let compare_flags_key = reg_keys
+    let compare_flags_key = register_keys
         .compare_flags_key
         .ok_or(SelectedInstructionError::custody())?;
     let scalar = realization.operation.result_type(format);
@@ -237,8 +238,8 @@ pub(crate) fn emit_branch_compare(
     if result.scalar_type.as_checking() != scalar || values.len() != 2 {
         return Err(SelectedInstructionError::custody());
     }
-    let lhs = ensure_vec_operand(values[0], operand, reg_keys, state)?;
-    let rhs = ensure_vec_operand(values[1], operand, reg_keys, state)?;
+    let left_operand = ensure_vec_operand(values[0], operand, register_keys, state)?;
+    let right_operand = ensure_vec_operand(values[1], operand, register_keys, state)?;
     let swap_operands = match state.environment.target().architecture {
         target::Architecture::X86_64 => matches!(
             cmp,
@@ -256,9 +257,9 @@ pub(crate) fn emit_branch_compare(
         ),
     };
     let operands = if swap_operands {
-        [rhs, lhs]
+        [right_operand, left_operand]
     } else {
-        [lhs, rhs]
+        [left_operand, right_operand]
     };
     let provenance = operation_provenance(
         operation,
@@ -345,15 +346,15 @@ pub(crate) fn emit(
                     SupportedFloatOp::Compare => unreachable!(),
                 };
                 if state.scalar_float_plan.is_vec_only(result.value) {
-                    let dst_vec =
+                    let destination_vec =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
-                    state.registers[dst_vec.0 as usize].class = reg_keys.vec128_class;
-                    vec_operands[vec_operand_len] = dst_vec;
+                    state.registers[destination_vec.0 as usize].class = reg_keys.vec128_class;
+                    vec_operands[vec_operand_len] = destination_vec;
                     vec_operand_len += 1;
                     state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                     state.live_float_registers.insert(
                         result.value,
-                        dst_vec,
+                        destination_vec,
                         result.definition_site,
                         result.scalar_type,
                         true,
@@ -364,19 +365,19 @@ pub(crate) fn emit(
                     let f64_out =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.registers[f64_out.0 as usize].class = reg_keys.float64_class;
-                    let live_reg = if reg_keys.uses_float64() {
+                    let live_register = if reg_keys.uses_float64() {
                         vec_operands[vec_operand_len] = f64_out;
                         vec_operand_len += 1;
                         state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                         f64_out
                     } else {
-                        let dst_vec = alloc_vec_scratch(
+                        let destination_vec = alloc_vec_scratch(
                             state,
                             reg_keys.vec128_class,
                             result.scalar_type,
                             dst_operand_index,
                         )?;
-                        vec_operands[vec_operand_len] = dst_vec;
+                        vec_operands[vec_operand_len] = destination_vec;
                         vec_operand_len += 1;
                         state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                         state.emit(
@@ -384,10 +385,10 @@ pub(crate) fn emit(
                             reg_keys
                                 .vec128_to_float64_key
                                 .expect("non-unified float64 path requires vec128_to_float64_key"),
-                            &[dst_vec, f64_out],
+                            &[destination_vec, f64_out],
                             result_transport(),
                         )?;
-                        dst_vec
+                        destination_vec
                     };
                     state.float64_definitions.push((
                         result.value,
@@ -397,7 +398,7 @@ pub(crate) fn emit(
                     ));
                     state.live_float_registers.insert_with_shadow_cap(
                         result.value,
-                        live_reg,
+                        live_register,
                         result.definition_site,
                         result.scalar_type,
                         false,
@@ -405,22 +406,27 @@ pub(crate) fn emit(
                     );
                     return Ok(None);
                 }
-                let dst_vec = alloc_vec_scratch(
+                let destination_vec = alloc_vec_scratch(
                     state,
                     reg_keys.vec128_class,
                     result.scalar_type,
                     dst_operand_index,
                 )?;
-                vec_operands[vec_operand_len] = dst_vec;
+                vec_operands[vec_operand_len] = destination_vec;
                 vec_operand_len += 1;
                 state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
                 let (to_kind, to_key) = reg_keys.vec_to_gpr_for(result.scalar_type);
-                state.emit(to_kind, to_key, &[dst_vec, output], result_transport())?;
+                state.emit(
+                    to_kind,
+                    to_key,
+                    &[destination_vec, output],
+                    result_transport(),
+                )?;
                 state.live_float_registers.insert_with_shadow_cap(
                     result.value,
-                    dst_vec,
+                    destination_vec,
                     result.definition_site,
                     result.scalar_type,
                     false,

@@ -1081,8 +1081,8 @@ fn packed_forms_obey_declared_effects_size_and_alias_constraints() {
         assert_eq!(scratch.encoding, encoded, "{kind:?}");
 
         for effects in &catalogs {
-            let decl = effects.declaration(constraint_key).unwrap();
-            let alt = &decl.alternatives[0];
+            let declaration = effects.declaration(constraint_key).unwrap();
+            let alt = &declaration.alternatives[0];
             assert_eq!(
                 encoded.footprint().encoded.implicit_unit_clobbers,
                 alt.encoded.implicit_unit_clobbers,

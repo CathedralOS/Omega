@@ -1,5 +1,5 @@
 // Constructors for terms in the initialized prefix of a kernel arena.
-use reduction/terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as term_reduction;
 use core/levels.omg;
 
 public data State [copy] {
@@ -9,21 +9,21 @@ public data State [copy] {
 
 public machine push_term(
     state: @mutable State,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode
+    terms: @mutable [|term_reduction|::TermNode],
+    node: |term_reduction|::TermNode
 ) -> u32 {
     let length: u64 = state.term_count;
     let outcome: u32 = match {
-        state.status != |tw|::KERNEL_OK -> |levels|::U32_MAX,
+        state.status != |term_reduction|::KERNEL_OK -> |levels|::U32_MAX,
         length >= (|levels|::U32_MAX as u64) -> {
-            state.status = |tw|::KERNEL_ERR_ARENA_FULL;
+            state.status = |term_reduction|::KERNEL_ERR_ARENA_FULL;
             |levels|::U32_MAX
         },
         _ -> {
-            let pushed: |tw|::TermOpResult = |tw|::term_push(terms, length as u32, node);
+            let pushed: |term_reduction|::TermOpResult = |term_reduction|::term_push(terms, length as u32, node);
             state.status = pushed.status;
             state.term_count = pushed.next_len as u64;
-            match pushed.status == |tw|::KERNEL_OK {
+            match pushed.status == |term_reduction|::KERNEL_OK {
                 true -> pushed.handle,
                 false -> |levels|::U32_MAX
             }
@@ -34,32 +34,42 @@ public machine push_term(
 
 public machine variable(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     index: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: index,.. })
 }
 
 public machine type_at(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     level: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: |levels|::SORT_TYPE as u32, c0: level,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, payload: |levels|::SORT_TYPE as u32, c0: level,.. })
 }
 
 public machine constant_with_levels(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     decl_index: u32,
-    args: |levels|::Arguments
+    arguments: |levels|::Arguments
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index, c0: args.first, c1: args.count,.. })
+    push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_CONSTANT,
+            payload: decl_index,
+            c0: arguments.first,
+            c1: arguments.count,
+            ..
+        }
+    )
 }
 
 public machine constant(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     decl_index: u32
 ) -> u32 {
     constant_with_levels(arena, terms, decl_index, |levels|::Arguments { .. })
@@ -67,7 +77,7 @@ public machine constant(
 
 public machine constant_at(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     decl_index: u32,
     level_value: u32
 ) -> u32 {
@@ -76,34 +86,34 @@ public machine constant_at(
 
 public machine pi(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain: u32,
     codomain: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_PI, payload: 0u32, c0: domain, c1: codomain,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, payload: 0u32, c0: domain, c1: codomain,.. })
 }
 
 public machine lambda(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain: u32,
     body: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_LAMBDA, payload: 0u32, c0: domain, c1: body,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, payload: 0u32, c0: domain, c1: body,.. })
 }
 
 public machine apply(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     func_term: u32,
     arg_term: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: func_term, c1: arg_term,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, payload: 0u32, c0: func_term, c1: arg_term,.. })
 }
 
 public machine apply_many(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     head: u32,
     arguments: @[u32]
 ) -> u32 {
@@ -111,7 +121,7 @@ public machine apply_many(
 
     machine step(
         arena: @mutable State,
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         current: u32,
         arguments: @[u32],
         cursor: u64
@@ -120,7 +130,7 @@ public machine apply_many(
         terminates by arguments.length - cursor
     {
         let outcome: u32 = match {
-            cursor == arguments.length || arena.status != |tw|::KERNEL_OK -> current,
+            cursor == arguments.length || arena.status != |term_reduction|::KERNEL_OK -> current,
             _ -> {
                 let next: u32 = apply(arena, terms, current, arguments[cursor]);
                 step(arena, terms, next, arguments, cursor + 1)
@@ -132,40 +142,40 @@ public machine apply_many(
 
 public machine two(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO,.. })
 }
 
 public machine two_zero(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO,.. })
 }
 
 public machine two_one(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ONE,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ONE,.. })
 }
 
 public machine identity(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     carrier: u32,
     left_term: u32,
     right_term: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_ID, payload: 0u32, c0: carrier, c1: left_term, c2: right_term,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_ID, payload: 0u32, c0: carrier, c1: left_term, c2: right_term,.. })
 }
 
 public machine reflexivity(
     arena: @mutable State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     carrier: u32,
     value_term: u32
 ) -> u32 {
-    push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_REFL, payload: 0u32, c0: carrier, c1: value_term,.. })
+    push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_REFL, payload: 0u32, c0: carrier, c1: value_term,.. })
 }

@@ -223,10 +223,10 @@ machine decode_external_transfers_step(
     raw_transfers: @[RawTransferInput],
     cursor: u64,
     count: u64,
-    out_transfers: @mutable [TransferRule]
+    output_transfers: @mutable [TransferRule]
 ) -> u8
     requires count <= raw_transfers.length
-    requires count <= out_transfers.length
+    requires count <= output_transfers.length
     requires cursor <= count
     terminates by count - cursor
 {
@@ -237,8 +237,8 @@ machine decode_external_transfers_step(
             match decoded.status != PROFILE_OK {
                 true -> decoded.status,
                 false -> {
-                    out_transfers[cursor] = decoded.rule;
-                    decode_external_transfers_step(raw_transfers, cursor + 1u64, count, out_transfers)
+                    output_transfers[cursor] = decoded.rule;
+                    decode_external_transfers_step(raw_transfers, cursor + 1u64, count, output_transfers)
                 }
             }
         }
@@ -372,10 +372,10 @@ machine decode_atomic_entries_step(
     raw_entries: @[RawAtomicEntryInput],
     cursor: u64,
     count: u64,
-    out_entries: @mutable [AtomicTransferRule]
+    output_entries: @mutable [AtomicTransferRule]
 ) -> u8
     requires count <= raw_entries.length
-    requires count <= out_entries.length
+    requires count <= output_entries.length
     requires cursor <= count
     terminates by count - cursor
 {
@@ -390,11 +390,11 @@ machine decode_atomic_entries_step(
                     match decoded_rule.status != PROFILE_OK {
                         true -> decoded_rule.status,
                         false -> {
-                            out_entries[cursor] = AtomicTransferRule {
+                            output_entries[cursor] = AtomicTransferRule {
                                 transfer: decoded_rule.rule,
                                 operations: raw_entry.operations
                             };
-                            decode_atomic_entries_step(raw_entries, cursor + 1u64, count, out_entries)
+                            decode_atomic_entries_step(raw_entries, cursor + 1u64, count, output_entries)
                         }
                     }
                 }
@@ -489,10 +489,10 @@ machine copy_nonzero_services_loop(
     raw_services: @[u64],
     cursor: u64,
     count: u64,
-    out_services: @mutable [u64]
+    output_services: @mutable [u64]
 ) -> u8
     requires count <= raw_services.length
-    requires count <= out_services.length
+    requires count <= output_services.length
     requires cursor <= count
     terminates by count - cursor
 {
@@ -503,8 +503,8 @@ machine copy_nonzero_services_loop(
             match service_id == 0u64 {
                 true -> PROFILE_ERR_CONTENT_MISMATCH,
                 false -> {
-                    out_services[cursor] = service_id;
-                    copy_nonzero_services_loop(raw_services, cursor + 1u64, count, out_services)
+                    output_services[cursor] = service_id;
+                    copy_nonzero_services_loop(raw_services, cursor + 1u64, count, output_services)
                 }
             }
         }
@@ -514,22 +514,22 @@ machine copy_nonzero_services_loop(
 
 machine sift_down_service_u64(
     services: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
-    requires heap_len <= services.length
-    requires root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= services.length
+    requires root < heap_length
+    terminates by heap_length - root
 {
-    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root;
-            let left: u64 = heap_len - tail_count;
+            let left: u64 = heap_length - tail_count;
             let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (tail_count - 1u64);
+                    let right: u64 = heap_length - (tail_count - 1u64);
                     match services[right] > services[left] {
                         true -> right,
                         false -> left
@@ -537,13 +537,13 @@ machine sift_down_service_u64(
                 },
                 false -> left
             };
-            match services[best] > services[root] && best < heap_len && heap_len - best < heap_len - root {
+            match services[best] > services[root] && best < heap_length && heap_length - best < heap_length - root {
                 false -> {},
                 true -> {
                     let temporary: u64 = services[root];
                     services[root] = services[best];
                     services[best] = temporary;
-                    sift_down_service_u64(services, heap_len, best)
+                    sift_down_service_u64(services, heap_length, best)
                 }
             }
         }
@@ -571,15 +571,15 @@ machine build_service_heap_loop(
 
 machine extract_service_heap_loop(
     services: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= services.length
-    terminates by heap_len
+    requires heap_length <= services.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = services[0u64];
             services[0u64] = services[last];
             services[last] = top;
@@ -591,29 +591,29 @@ machine extract_service_heap_loop(
 
 machine dedup_sorted_services_loop(
     services: @mutable [u64],
-    read_idx: u64,
-    write_idx: u64,
+    read_index: u64,
+    write_index: u64,
     count: u64
 ) -> u64
     requires count <= services.length
-    requires read_idx <= count
-    requires write_idx <= count
+    requires read_index <= count
+    requires write_index <= count
     ensures result <= count
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx == count {
-        true -> write_idx,
+    let outcome: u64 = match read_index == count {
+        true -> write_index,
         false -> {
-            let value: u64 = services[read_idx];
-            let keep: bool8 = match write_idx == 0u64 {
+            let value: u64 = services[read_index];
+            let keep: bool8 = match write_index == 0u64 {
                 true -> true,
-                false -> services[write_idx - 1u64] != value
+                false -> services[write_index - 1u64] != value
             };
-            match keep && write_idx < count {
-                false -> dedup_sorted_services_loop(services, read_idx + 1u64, write_idx, count),
+            match keep && write_index < count {
+                false -> dedup_sorted_services_loop(services, read_index + 1u64, write_index, count),
                 true -> {
-                    services[write_idx] = value;
-                    dedup_sorted_services_loop(services, read_idx + 1u64, write_idx + 1u64, count)
+                    services[write_index] = value;
+                    dedup_sorted_services_loop(services, read_index + 1u64, write_index + 1u64, count)
                 }
             }
         }

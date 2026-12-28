@@ -177,20 +177,20 @@ machine lookup_cached_slot(
             match first_cmp >= 0i8 {
                 true -> 0u64,
                 false -> {
-                    let last_idx: u64 = count - 1u64;
-                    match last_idx == 0u64 {
+                    let last_index: u64 = count - 1u64;
+                    match last_index == 0u64 {
                         true -> 1u64,
                         false -> {
-                            let last_cmp: i8 = compare_source_admit_key(verified_entries[last_idx].key, target_key);
+                            let last_cmp: i8 = compare_source_admit_key(verified_entries[last_index].key, target_key);
                             match last_cmp == 0i8 {
-                                true -> last_idx,
+                                true -> last_index,
                                 false -> {
                                     match last_cmp < 0i8 {
                                         true -> count,
                                         false -> {
-                                            match last_idx == 1u64 {
+                                            match last_index == 1u64 {
                                                 true -> 1u64,
-                                                false -> find_cached_slot(verified_entries, target_key, 1u64, last_idx - 1u64)
+                                                false -> find_cached_slot(verified_entries, target_key, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
@@ -257,9 +257,9 @@ public machine admit_retained_source_indexed(
     key: SourceAdmitKey,
     supplier_digest: u64,
     cache: @mutable [VerifiedEntry],
-    cache_len: u64
+    cache_length: u64
 ) -> AdmitResult {
-    let outcome: AdmitResult = match cache_len > cache.length {
+    let outcome: AdmitResult = match cache_length > cache.length {
         true -> AdmitResult {
                 status: 3u8,
                 admitted_path_id: 0u32,
@@ -267,34 +267,34 @@ public machine admit_retained_source_indexed(
                 new_cache_len: cache.length
             },
         false ->
-            match key.stratum > 2u8 || !verified_entries_strictly_sorted(@cache[0u64..cache_len]) {
+            match key.stratum > 2u8 || !verified_entries_strictly_sorted(@cache[0u64..cache_length]) {
                 true -> AdmitResult {
                         status: 2u8,
                         admitted_path_id: 0u32,
                         admitted_stratum: 0u8,
-                        new_cache_len: cache_len
+                        new_cache_len: cache_length
                     },
                 false -> {
-                    let slot_index: u64 = match cache_len > 0u64 {
+                    let slot_index: u64 = match cache_length > 0u64 {
                         true ->
-                            match compare_source_admit_key(cache[cache_len - 1u64].key, key) < 0i8 {
-                                true -> cache_len,
-                                false -> lookup_cached_slot(@cache[0u64..cache_len], key)
+                            match compare_source_admit_key(cache[cache_length - 1u64].key, key) < 0i8 {
+                                true -> cache_length,
+                                false -> lookup_cached_slot(@cache[0u64..cache_length], key)
                             },
                         false -> 0u64
                     };
-                    let found_existing: bool8 = match slot_index < cache_len {
+                    let found_existing: bool8 = match slot_index < cache_length {
                         true -> compare_source_admit_key(cache[slot_index].key, key) == 0i8,
                         false -> false
                     };
-                    match found_existing && slot_index < cache_len {
+                    match found_existing && slot_index < cache_length {
                         true -> {
                             let existing_entry: VerifiedEntry = cache[slot_index];
                             AdmitResult {
                                 status: 1u8,
                                 admitted_path_id: existing_entry.admitted_path_id,
                                 admitted_stratum: existing_entry.admitted_stratum,
-                                new_cache_len: cache_len
+                                new_cache_len: cache_length
                             }
                         },
                         false ->
@@ -303,25 +303,25 @@ public machine admit_retained_source_indexed(
                                         status: 2u8,
                                         admitted_path_id: 0u32,
                                         admitted_stratum: 0u8,
-                                        new_cache_len: cache_len
+                                        new_cache_len: cache_length
                                     },
                                 false -> {
                                     let next_stratum: u8 = match key.stratum == 0u8 {
                                         true -> 0u8,
                                         false -> 2u8
                                     };
-                                    match cache_len < cache.length {
+                                    match cache_length < cache.length {
                                         false ->
                                             AdmitResult {
                                                 status: 3u8,
                                                 admitted_path_id: key.path_id,
                                                 admitted_stratum: next_stratum,
-                                                new_cache_len: cache_len
+                                                new_cache_len: cache_length
                                             },
                                         true -> {
-                                            match slot_index < cache_len {
+                                            match slot_index < cache_length {
                                                 true -> {
-                                                    shift_verified_entries_right(cache, slot_index, cache_len);
+                                                    shift_verified_entries_right(cache, slot_index, cache_length);
                                                     cache[slot_index] = VerifiedEntry {
                                                         key: key,
                                                         admitted_path_id: key.path_id,
@@ -329,7 +329,7 @@ public machine admit_retained_source_indexed(
                                                     };
                                                 },
                                                 false -> {
-                                                    cache[cache_len] = VerifiedEntry {
+                                                    cache[cache_length] = VerifiedEntry {
                                                         key: key,
                                                         admitted_path_id: key.path_id,
                                                         admitted_stratum: next_stratum
@@ -340,7 +340,7 @@ public machine admit_retained_source_indexed(
                                                 status: 0u8,
                                                 admitted_path_id: key.path_id,
                                                 admitted_stratum: next_stratum,
-                                                new_cache_len: cache_len + 1u64
+                                                new_cache_len: cache_length + 1u64
                                             }
                                         }
                                     }
@@ -398,19 +398,19 @@ machine lookup_u32_slot(
             match values[0u64] >= target {
                 true -> 0u64,
                 false -> {
-                    let last_idx: u64 = count - 1u64;
-                    match last_idx == 0u64 {
+                    let last_index: u64 = count - 1u64;
+                    match last_index == 0u64 {
                         true -> 1u64,
                         false -> {
-                            match values[last_idx] == target {
-                                true -> last_idx,
+                            match values[last_index] == target {
+                                true -> last_index,
                                 false -> {
-                                    match values[last_idx] < target {
+                                    match values[last_index] < target {
                                         true -> count,
                                         false -> {
-                                            match last_idx == 1u64 {
+                                            match last_index == 1u64 {
                                                 true -> 1u64,
-                                                false -> find_u32_slot(values, target, 1u64, last_idx - 1u64)
+                                                false -> find_u32_slot(values, target, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }

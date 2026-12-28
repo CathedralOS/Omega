@@ -23,7 +23,7 @@ use tests/fixtures/entry/program.omg;
 use publication/providers/provider_candidates.omg as candidates;
 use publication/canonical_publish.omg as canon;
 use publication/sections/tables/publication_lists.omg as lists;
-use publication/closed_module.omg as cm;
+use publication/closed_module.omg;
 use envelope.omg as env;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -54,17 +54,17 @@ machine check(
 }
 
 public machine test_static_candidates_retain_source_and_callable_identities(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
-    |fixture|::unit_program(bufs);
-    let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service");
-    let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service::run");
-    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
-    bufs.input.service_count = 1;
-    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+    |fixture|::unit_program(buffers);
+    let owner: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "pkg::Service");
+    let member: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "pkg::Service::run");
+    buffers.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
+    buffers.input.service_count = 1;
+    buffers.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
         id: 1,
         name_start: member.start,
         name_len: member.len,
@@ -78,45 +78,45 @@ public machine test_static_candidates_retain_source_and_callable_identities(
         result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
         ..
     };
-    bufs.input.boundary_machine_count = 1;
+    buffers.input.boundary_machine_count = 1;
     let first: |candidates|::Candidate = |candidates|::Candidate {
         boundary: 1,
         candidate: 1,
         source_requirement: member,
         application: owner,
-        provider: |program|::text(@mutable bufs.input, "Actual"),
-        declaration: |program|::text(@mutable bufs.input, "pkg::Actual"),
-        source_candidate: |program|::text(@mutable bufs.input, "pkg::Actual::run")
+        provider: |program|::text(@mutable buffers.input, "Actual"),
+        declaration: |program|::text(@mutable buffers.input, "pkg::Actual"),
+        source_candidate: |program|::text(@mutable buffers.input, "pkg::Actual::run")
     };
     mutable rows: [|candidates|::Row; 2];
     rows[0].selection = first;
-    bufs.input.candidate_count = 1;
-    let published: |canon|::CanonicalPublishResult = publish_rows(bufs, @mutable rows[..1]);
-    check(published.ok && published.written <= bufs.artifact.length);
-    verify(@bufs.artifact[..published.written]);
-    check_candidate_tail(bufs, rows[0]);
+    buffers.input.candidate_count = 1;
+    let published: |canon|::CanonicalPublishResult = publish_rows(buffers, @mutable rows[..1]);
+    check(published.ok && published.written <= buffers.artifact.length);
+    verify(@buffers.artifact[..published.written]);
+    check_candidate_tail(buffers, rows[0]);
     rows[1].selection = first;
-    bufs.input.candidate_count = 2;
-    check(!publish_rows(bufs, @mutable rows[..2]).ok);
-    rows[1].selection.provider = |program|::text(@mutable bufs.input, "AAA");
-    check(!publish_rows(bufs, @mutable rows[..2]).ok);
-    bufs.input.candidate_count = 1;
+    buffers.input.candidate_count = 2;
+    check(!publish_rows(buffers, @mutable rows[..2]).ok);
+    rows[1].selection.provider = |program|::text(@mutable buffers.input, "AAA");
+    check(!publish_rows(buffers, @mutable rows[..2]).ok);
+    buffers.input.candidate_count = 1;
     rows[0].selection.boundary = 2;
-    check(!publish_rows(bufs, @mutable rows[..1]).ok);
+    check(!publish_rows(buffers, @mutable rows[..1]).ok);
     rows[0].selection = first;
     rows[0].selection.candidate = 0;
-    check(!publish_rows(bufs, @mutable rows[..1]).ok);
+    check(!publish_rows(buffers, @mutable rows[..1]).ok);
     rows[0].selection = first;
     rows[0].selection.source_candidate.len = 0;
-    check(!publish_rows(bufs, @mutable rows[..1]).ok);
-    |fixture|::unit_program(bufs);
-    check(bufs.input.candidate_count == 0 && publish_rows(bufs, @mutable rows[..0]).ok);
+    check(!publish_rows(buffers, @mutable rows[..1]).ok);
+    |fixture|::unit_program(buffers);
+    check(buffers.input.candidate_count == 0 && publish_rows(buffers, @mutable rows[..0]).ok);
 }
 
 // Stage 07 exercises all 513 calls together. Resume the codec at the old
 // limit with the preceding row's actual keys from the complete artifact.
 machine check_candidate_tail(
-    bufs: @mutable |fixture|::PublishTestBufs,
+    buffers: @mutable |fixture|::PublishTestBufs,
     preceding: |candidates|::Row
 )
     crashes? Trap
@@ -126,39 +126,39 @@ machine check_candidate_tail(
     mutable output: [u8; 512];
     rows[511] = preceding;
     rows[512].selection = preceding.selection;
-    rows[512].selection.provider = |program|::text(@mutable bufs.input, "Second");
-    bufs.input.candidate_count = rows.length;
-    check(bufs.input.candidate_count == 513);
-    check(|provider_identities|::intern_candidates(@bufs.input, @mutable bufs.scratch, @mutable rows[..], 512));
+    rows[512].selection.provider = |program|::text(@mutable buffers.input, "Second");
+    buffers.input.candidate_count = rows.length;
+    check(buffers.input.candidate_count == 513);
+    check(|provider_identities|::intern_candidates(@buffers.input, @mutable buffers.scratch, @mutable rows[..], 512));
     check(rows[512].keys.provider != 0 && rows[512].keys.provider != preceding.keys.provider);
     mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
-    check(|service_sections|::write_candidates(@bufs.input, @rows[..], @mutable output[..], @mutable writer, 512));
+    check(|service_sections|::write_candidates(@buffers.input, @rows[..], @mutable output[..], @mutable writer, 512));
     check(writer.offset > 0 && writer.offset <= output.length);
     |publication_provenance|::collect_edges(@rows[..], @mutable edges[..], 511);
     check(edges[512].boundary == preceding.selection.boundary && edges[512].candidate == preceding.selection.candidate);
-    check(bufs.input.machine_count <= |canon|::CANONICAL_MAX_MACHINES);
+    check(buffers.input.machine_count <= |canon|::CANONICAL_MAX_MACHINES);
     check(!|publication_provenance|::publish_provenance(
         @rows[..],
         @mutable edges[..512],
-        @bufs.input,
-        @bufs.scratch.calls,
-        @mutable bufs.scratch.metadata,
-        @mutable bufs.scratch.prov_bfs
+        @buffers.input,
+        @buffers.scratch.calls,
+        @mutable buffers.scratch.metadata,
+        @mutable buffers.scratch.prov_bfs
     ));
 }
 
 machine publish_rows(
-    bufs: @mutable |fixture|::PublishTestBufs,
+    buffers: @mutable |fixture|::PublishTestBufs,
     rows: @mutable [|candidates|::Row]
 ) -> |canon|::CanonicalPublishResult {
     mutable edges: [|provenance|::ProviderCandidateEdge; 2];
-    |canon|::publish_canonical_with_candidates(@bufs.input, @mutable bufs.scratch, rows, @mutable edges[..], @mutable bufs.artifact[..])
+    |canon|::publish_canonical_with_candidates(@buffers.input, @mutable buffers.scratch, rows, @mutable edges[..], @mutable buffers.artifact[..])
 }
 
 machine publish(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 ) -> bool8 {
-    |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok
+    |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok
 }
 
 machine verify(
@@ -166,7 +166,7 @@ machine verify(
 )
     crashes? Trap
 {
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
@@ -190,7 +190,7 @@ machine verify(
 }
 
 public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
     crashes? Trap
@@ -210,12 +210,12 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     let domains: [|calling|::BoundaryDomainReqWire; 1] = [|calling|::BoundaryDomainReqWire { argument_index: 0, domain: 23 }];
     let services: [u64; 2] = [2, 5];
     mutable digest: [u8; 32];
-    check(|encoding|::write_len(@mutable writer, @mutable bufs.artifact[..], 1) == 0);
-    check(|candidates|::write(@mutable writer, @mutable bufs.artifact[..], candidate, keys, @digest, @parameters[..], @domains[..], @services[..]));
+    check(|encoding|::write_len(@mutable writer, @mutable buffers.artifact[..], 1) == 0);
+    check(|candidates|::write(@mutable writer, @mutable buffers.artifact[..], candidate, keys, @digest, @parameters[..], @domains[..], @services[..]));
     let total_count: u64 = writer.offset;
-    check(total_count > 0 && total_count <= bufs.artifact.length);
+    check(total_count > 0 && total_count <= buffers.artifact.length);
     mutable rows: [|selected|::ProviderCandidateRow; 1];
-    let result: |selected|::CatalogResult = |selected|::decode_provider_candidate_catalog(@bufs.artifact[..total_count], 0, @mutable rows[..]);
+    let result: |selected|::CatalogResult = |selected|::decode_provider_candidate_catalog(@buffers.artifact[..total_count], 0, @mutable rows[..]);
     check(result.status == 0 && result.count == 1 && result.next == total_count);
     let row: |selected|::ProviderCandidateRow = rows[0];
     check(row.boundary == candidate.boundary && row.candidate == candidate.candidate && !row.has_source_candidate_package);
@@ -223,7 +223,7 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     writer.offset = 4;
     check(!|candidates|::write(
         @mutable writer,
-        @mutable bufs.artifact[..total_count - 1],
+        @mutable buffers.artifact[..total_count - 1],
         candidate,
         keys,
         @digest,
@@ -236,18 +236,18 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
 // A checked declaration is a proof owner but does not add an executable
 // machine. Optional slots are indexed by boundary ID, including holes.
 public machine test_checked_boundary_owns_declaration_and_envelope(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
-    |fixture|::unit_program(bufs);
-    let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service");
-    let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service::step");
-    let result: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "unit");
-    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
-    bufs.input.service_count = 1;
-    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+    |fixture|::unit_program(buffers);
+    let owner: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Service");
+    let member: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Service::step");
+    let result: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "unit");
+    buffers.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
+    buffers.input.service_count = 1;
+    buffers.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
         id: 2,
         name_start: member.start,
         name_len: member.len,
@@ -270,30 +270,34 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
         ..
     };
-    bufs.input.boundary_machine_count = 1;
+    buffers.input.boundary_machine_count = 1;
     // Repeated requests are two proof applications, even though both
     // select the same boundary. Neither is a direct call to a machine.
-    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
         op_tag: |structural|::OP_BOUNDARY_CALL,
         result_kind: |tags|::CALL_RESULT_UNIT,
         id_a: 2,
         ..
     };
-    bufs.input.struct_op_count = 1;
-    bufs.input.ops[0] = |scalar|::ScalarOperation { id: 1, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
-    bufs.input.ops[1] = |scalar|::ScalarOperation { id: 2, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
-    bufs.input.op_count = 2;
-    bufs.input.blocks.rows[0].op_count = 2;
-    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    check(published.ok && published.written <= bufs.artifact.length);
+    buffers.input.struct_op_count = 1;
+    buffers.input.ops[0] = |scalar|::ScalarOperation { id: 1, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
+    buffers.input.ops[1] = |scalar|::ScalarOperation { id: 2, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
+    buffers.input.op_count = 2;
+    buffers.input.blocks.rows[0].op_count = 2;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(published.ok && published.written <= buffers.artifact.length);
     // Rust provider_declaration for Service::step() -> unit with
     // unconditional termination and no service or invocation effects.
     let digest: [u8; 32] = [
         215, 167, 13, 155, 80, 144, 83, 192, 142, 55, 114, 202, 217, 211, 124, 112, 160, 223, 211, 53, 59, 209, 161, 54, 206, 136, 2, 139, 149, 214, 134, 205
     ];
-    check(|lists|::bytes_equal(@bufs.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
-    let artifact: @[u8] = @bufs.artifact[..published.written];
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    check(|lists|::bytes_equal(@buffers.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
+    let artifact: @[u8] = @buffers.artifact[..published.written];
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
@@ -329,7 +333,7 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph_rows[0].call_count == 2);
     check(graph_sites[0].boundary == 2 && graph_sites[0].callee == 0);
     check(graph_sites[1].boundary == 2 && graph_sites[1].callee == 0);
-    check(slices.machines[0].body.operation_count == 2 && bufs.scratch.direct_call_count[0] == 0);
+    check(slices.machines[0].body.operation_count == 2 && buffers.scratch.direct_call_count[0] == 0);
     check(|scope|::boundary_declarations(@slices.boundary_machines[..1], @slices.boundary_envelopes[..2], total_count));
     check(|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..2]));
     check(!|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..1]));
@@ -338,30 +342,30 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     slices.boundary_envelopes[1].envelope.blocks = false;
     slices.boundary_envelopes[1].owner_id = 1;
     check(!|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..2]));
-    bufs.input.boundary_machines[0].source.path.len = 0;
-    check(!publish(bufs));
-    bufs.input.boundary_machines[0].source.present = false;
-    check(publish(bufs) && bufs.scratch.checked_boundary_count == 0 && !bufs.scratch.boundary_sources[0].present && bufs.scratch.calls.summary_count == 0);
+    buffers.input.boundary_machines[0].source.path.len = 0;
+    check(!publish(buffers));
+    buffers.input.boundary_machines[0].source.present = false;
+    check(publish(buffers) && buffers.scratch.checked_boundary_count == 0 && !buffers.scratch.boundary_sources[0].present && buffers.scratch.calls.summary_count == 0);
     // A direct self-call follows two boundary calls. Only boundaries
     // with proof declarations take up rows in the caller summary.
-    bufs.input.ops[2] = |scalar|::ScalarOperation {
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
         id: 3,
         kind: |scalar|::UNIT_CALL,
         callee: 1,
-        result: bufs.input.machines[0].result,
+        result: buffers.input.machines[0].result,
         ..
     };
-    bufs.input.op_count = 3;
-    bufs.input.blocks.rows[0].op_count = 3;
-    check(|canon|::record_progress(@mutable bufs.input, 1, 1, 0, 1));
-    check(publish(bufs));
-    check_ordinal(bufs, 0);
-    bufs.input.boundary_machines[0].source.path = member;
-    bufs.input.boundary_machines[0].source.present = true;
-    check(publish(bufs));
-    check_ordinal(bufs, 2);
-    bufs.input.recursion.calls[0].ordinal = 1;
-    check(!publish(bufs));
+    buffers.input.op_count = 3;
+    buffers.input.blocks.rows[0].op_count = 3;
+    check(|canon|::record_progress(@mutable buffers.input, 1, 1, 0, 1));
+    check(publish(buffers));
+    check_ordinal(buffers, 0);
+    buffers.input.boundary_machines[0].source.path = member;
+    buffers.input.boundary_machines[0].source.present = true;
+    check(publish(buffers));
+    check_ordinal(buffers, 2);
+    buffers.input.recursion.calls[0].ordinal = 1;
+    check(!publish(buffers));
 
     machine check_ordinal(
         storage: @|fixture|::PublishTestBufs,
@@ -460,7 +464,7 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written <= bufs.artifact.length);
     let artifact: @[u8] = @bufs.artifact[..published.written];
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
@@ -545,7 +549,7 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     let empty: [u64; 0] = [];
     check(|inspect|::inspect_program_with_externals(
         artifact,
-        |cm|::default_load_limits(),
+        |closed_module|::default_load_limits(),
         "alpha_bootstrap",
         @empty[..],
         @mutable machines[..],

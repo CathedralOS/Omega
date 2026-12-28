@@ -1,6 +1,6 @@
-use completed_manifest.omg as cm;
+use completed_manifest.omg;
 use completed_outputs.omg as entrypoints;
-use completed_verification.omg as cv;
+use completed_verification.omg;
 
 public trait CompletedOutputsTests {
     machine run()
@@ -28,7 +28,7 @@ machine require_true(
 }
 
 data PoolWrite [copy] {
-    span: |cm|::ByteSliceRef;
+    span: |completed_manifest|::ByteSliceRef;
     next_offset: u64;
 }
 
@@ -43,13 +43,13 @@ machine push_str(
     let count: u64 = source.length;
     let outcome: PoolWrite = match count <= pool.length - offset {
         false -> PoolWrite {
-                span: |cm|::ByteSliceRef { offset: offset, len: 0u64 },
+                span: |completed_manifest|::ByteSliceRef { offset: offset, len: 0u64 },
                 next_offset: offset
             },
         true -> {
             copy(pool, offset, source, count, 0u64);
             PoolWrite {
-                span: |cm|::ByteSliceRef { offset: offset, len: count },
+                span: |completed_manifest|::ByteSliceRef { offset: offset, len: count },
                 next_offset: offset + count
             }
         }
@@ -129,60 +129,99 @@ public machine test_completed_manifest_framing_and_identity()
     let tree_d: [u8; 32] = make_digest(2u8);
 
     // 1. Empty or directory-only set returns MANIFEST_EMPTY.
-    let dir_only: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: |cm|::ENTRY_DIR, rel_name: w_dir.span, content: w_dir.span, executable: false }];
+    let dir_only: [|completed_manifest|::StagedOutputRow; 1] = [|completed_manifest|::StagedOutputRow { kind: |completed_manifest|::ENTRY_DIR, rel_name: w_dir.span, content: w_dir.span, executable: false }];
     mutable buf1: [u8; 256];
-    let r_empty: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @dir_only[..], 1u64, @mutable buf1[..]);
-    require_true(r_empty.status == |cm|::MANIFEST_EMPTY);
+    let r_empty: |completed_manifest|::ManifestBuildResult = |completed_manifest|::build_completed_outputs_manifest(
+        @obs,
+        @tree_d,
+        @pool[..],
+        @dir_only[..],
+        1u64,
+        @mutable buf1[..]
+    );
+    require_true(r_empty.status == |completed_manifest|::MANIFEST_EMPTY);
 
     // 2. Symlink entry refuses closed.
-    let with_sym: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: |cm|::ENTRY_SYMLINK, rel_name: w_file.span, content: w_body.span, executable: false }];
-    let r_sym: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @with_sym[..], 1u64, @mutable buf1[..]);
-    require_true(r_sym.status == |cm|::MANIFEST_ERR_SYMLINK);
+    let with_symbol: [|completed_manifest|::StagedOutputRow; 1] = [|completed_manifest|::StagedOutputRow { kind: |completed_manifest|::ENTRY_SYMLINK, rel_name: w_file.span, content: w_body.span, executable: false }];
+    let r_symbol: |completed_manifest|::ManifestBuildResult = |completed_manifest|::build_completed_outputs_manifest(
+        @obs,
+        @tree_d,
+        @pool[..],
+        @with_symbol[..],
+        1u64,
+        @mutable buf1[..]
+    );
+    require_true(r_symbol.status == |completed_manifest|::MANIFEST_ERR_SYMLINK);
 
     // 3. Valid set frames exact 33-byte magic + 32B obs + 32B tree + 8B count + (8B name_len + 7B name + 8B content_len + 32B digest) = 160 bytes!
-    let rows1: [|cm|::StagedOutputRow; 2] = [
-        |cm|::StagedOutputRow {
-            kind: |cm|::ENTRY_DIR,
+    let rows1: [|completed_manifest|::StagedOutputRow; 2] = [
+        |completed_manifest|::StagedOutputRow {
+            kind: |completed_manifest|::ENTRY_DIR,
             rel_name: w_dir.span,
             content: w_dir.span,
             executable: false
         },
-        |cm|::StagedOutputRow {
-            kind: |cm|::ENTRY_FILE,
+        |completed_manifest|::StagedOutputRow {
+            kind: |completed_manifest|::ENTRY_FILE,
             rel_name: w_file.span,
             content: w_body.span,
             executable: true
         }
     ];
-    let second_value: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows1[..], 2u64, @mutable buf1[..]);
-    require_true(second_value.status == |cm|::MANIFEST_OK && second_value.file_count == 1u64 && second_value.manifest_len == 160u64);
+    let build_completed_outputs_manifest_result: |completed_manifest|::ManifestBuildResult = |completed_manifest|::build_completed_outputs_manifest(
+        @obs,
+        @tree_d,
+        @pool[..],
+        @rows1[..],
+        2u64,
+        @mutable buf1[..]
+    );
+    require_true(build_completed_outputs_manifest_result.status == |completed_manifest|::MANIFEST_OK && build_completed_outputs_manifest_result.file_count == 1u64
+        && build_completed_outputs_manifest_result.manifest_len == 160u64);
     require_true(buf1[0u64] == 79u8 && buf1[32u64] == 0u8);
 
     // 4. Changing file content changes the BLAKE3 manifest identity.
-    let rows2: [|cm|::StagedOutputRow; 2] = [
+    let rows2: [|completed_manifest|::StagedOutputRow; 2] = [
         rows1[0u64],
-        |cm|::StagedOutputRow {
-            kind: |cm|::ENTRY_FILE,
+        |completed_manifest|::StagedOutputRow {
+            kind: |completed_manifest|::ENTRY_FILE,
             rel_name: w_file.span,
             content: w_body2.span,
             executable: true
         }
     ];
     mutable buf2: [u8; 256];
-    let r2: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows2[..], 2u64, @mutable buf2[..]);
-    require_true(r2.status == |cm|::MANIFEST_OK && !digests_equal(@second_value.identity, @r2.identity));
+    let manifest_build_result: |completed_manifest|::ManifestBuildResult = |completed_manifest|::build_completed_outputs_manifest(
+        @obs,
+        @tree_d,
+        @pool[..],
+        @rows2[..],
+        2u64,
+        @mutable buf2[..]
+    );
+    require_true(manifest_build_result.status == |completed_manifest|::MANIFEST_OK && !digests_equal(
+        @build_completed_outputs_manifest_result.identity,
+        @manifest_build_result.identity
+    ));
 
     // 5. Buffer too small fails cleanly without mutating out_manifest; OOB content span and unknown kind fail closed.
     mutable tiny: [u8; 64];
     tiny[0u64] = 99u8;
-    let r_small: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows1[..], 2u64, @mutable tiny[..]);
-    require_true(r_small.status == |cm|::MANIFEST_ERR_BUFFER_TOO_SMALL && tiny[0u64] == 99u8);
-    let oob_content_row: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: |cm|::ENTRY_FILE, rel_name: w_file.span, content: |cm|::ByteSliceRef { offset: pool.length + 1u64, len: 4u64 }, executable: false }];
-    require_true(|cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @oob_content_row[..], 1u64, @mutable buf2[..]).status == |cm|::MANIFEST_ERR_INVALID_INPUT);
-    let bad_kind_row: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: 99u8, rel_name: w_file.span, content: w_body.span, executable: false }];
-    require_true(|cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @bad_kind_row[..], 1u64, @mutable buf2[..]).status == |cm|::MANIFEST_ERR_INVALID_INPUT);
-    require_true(|cm|::check_publish_once(false) == |cm|::MANIFEST_OK);
-    require_true(|cm|::check_publish_once(true) == |cm|::MANIFEST_ERR_ALREADY_PUBLISHED);
+    let r_small: |completed_manifest|::ManifestBuildResult = |completed_manifest|::build_completed_outputs_manifest(
+        @obs,
+        @tree_d,
+        @pool[..],
+        @rows1[..],
+        2u64,
+        @mutable tiny[..]
+    );
+    require_true(r_small.status == |completed_manifest|::MANIFEST_ERR_BUFFER_TOO_SMALL && tiny[0u64] == 99u8);
+    let oob_content_row: [|completed_manifest|::StagedOutputRow; 1] = [|completed_manifest|::StagedOutputRow { kind: |completed_manifest|::ENTRY_FILE, rel_name: w_file.span, content: |completed_manifest|::ByteSliceRef { offset: pool.length + 1u64, len: 4u64 }, executable: false }];
+    require_true(|completed_manifest|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @oob_content_row[..], 1u64, @mutable buf2[..]).status == |completed_manifest|::MANIFEST_ERR_INVALID_INPUT);
+    let bad_kind_row: [|completed_manifest|::StagedOutputRow; 1] = [|completed_manifest|::StagedOutputRow { kind: 99u8, rel_name: w_file.span, content: w_body.span, executable: false }];
+    require_true(|completed_manifest|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @bad_kind_row[..], 1u64, @mutable buf2[..]).status == |completed_manifest|::MANIFEST_ERR_INVALID_INPUT);
+    require_true(|completed_manifest|::check_publish_once(false) == |completed_manifest|::MANIFEST_OK);
+    require_true(|completed_manifest|::check_publish_once(true) == |completed_manifest|::MANIFEST_ERR_ALREADY_PUBLISHED);
 }
 
 public machine test_expected_entry_table_and_file_verification()
@@ -197,66 +236,81 @@ public machine test_expected_entry_table_and_file_verification()
     let w_extra: PoolWrite = push_str(@mutable pool[..], w_man.next_offset, "files/extra");
 
     // Unsorted with duplicate `files/b.bin` -> last-wins executable=true!
-    let raw_rows: [|cv|::ExpectedEntryRow; 5] = [
-        |cv|::ExpectedEntryRow {
+    let raw_rows: [|completed_verification|::ExpectedEntryRow; 5] = [
+        |completed_verification|::ExpectedEntryRow {
             key: w_man.span,
             present: true,
-            kind: |cm|::ENTRY_FILE,
+            kind: |completed_manifest|::ENTRY_FILE,
             content: w_man.span,
             executable: false
         },
-        |cv|::ExpectedEntryRow {
+        |completed_verification|::ExpectedEntryRow {
             key: w_b.span,
             present: true,
-            kind: |cm|::ENTRY_FILE,
+            kind: |completed_manifest|::ENTRY_FILE,
             content: w_b.span,
             executable: false
         },
-        |cv|::ExpectedEntryRow {
+        |completed_verification|::ExpectedEntryRow {
             key: w_files.span,
             present: true,
-            kind: |cm|::ENTRY_DIR,
+            kind: |completed_manifest|::ENTRY_DIR,
             content: w_files.span,
             executable: false
         },
-        |cv|::ExpectedEntryRow {
+        |completed_verification|::ExpectedEntryRow {
             key: w_a.span,
             present: true,
-            kind: |cm|::ENTRY_FILE,
+            kind: |completed_manifest|::ENTRY_FILE,
             content: w_a.span,
             executable: false
         },
-        |cv|::ExpectedEntryRow {
+        |completed_verification|::ExpectedEntryRow {
             key: w_b.span,
             present: true,
-            kind: |cm|::ENTRY_FILE,
+            kind: |completed_manifest|::ENTRY_FILE,
             content: w_b.span,
             executable: true
         }
     ];
-    mutable table: [|cv|::ExpectedEntryRow; 6];
-    let tb: |cv|::TableBuildResult = |cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[..]);
-    require_true(tb.status == |cv|::VERIFY_OK && tb.len == 4u64);
+    mutable table: [|completed_verification|::ExpectedEntryRow; 6];
+    let tb: |completed_verification|::TableBuildResult = |completed_verification|::build_expected_entry_table(
+        @pool[..],
+        @raw_rows[..],
+        5u64,
+        @mutable table[..]
+    );
+    require_true(tb.status == |completed_verification|::VERIFY_OK && tb.len == 4u64);
 
     // Take `files/b.bin` once -> sees last-wins executable=true; second take -> found=false.
-    let t1: |cv|::EntryTakeResult = |cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_b.span);
-    require_true(t1.found && t1.executable);
-    let t2: |cv|::EntryTakeResult = |cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_b.span);
-    require_true(!t2.found);
-    require_true(!|cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_extra.span).found);
+    let entry_take_result: |completed_verification|::EntryTakeResult = |completed_verification|::take_expected_entry(
+        @pool[..],
+        @mutable table[..],
+        4u64,
+        w_b.span
+    );
+    require_true(entry_take_result.found && entry_take_result.executable);
+    let entry_take_result_2: |completed_verification|::EntryTakeResult = |completed_verification|::take_expected_entry(
+        @pool[..],
+        @mutable table[..],
+        4u64,
+        w_b.span
+    );
+    require_true(!entry_take_result_2.found);
+    require_true(!|completed_verification|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_extra.span).found);
 
     // Lexicographically first missing entry is `files` (index 0).
-    let m1: |cv|::MissingEntryResult = |cv|::first_missing_entry(@table[..], 4u64);
-    require_true(m1.has_missing && m1.index == 0u64);
-    _ = |cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_files.span);
-    let m2: |cv|::MissingEntryResult = |cv|::first_missing_entry(@table[..], 4u64);
-    require_true(m2.has_missing && m2.index == 1u64);
-    _ = |cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_a.span);
-    _ = |cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_man.span);
-    require_true(!|cv|::first_missing_entry(@table[..], 4u64).has_missing);
+    let missing_entry_result: |completed_verification|::MissingEntryResult = |completed_verification|::first_missing_entry(@table[..], 4u64);
+    require_true(missing_entry_result.has_missing && missing_entry_result.index == 0u64);
+    _ = |completed_verification|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_files.span);
+    let missing_entry_result_2: |completed_verification|::MissingEntryResult = |completed_verification|::first_missing_entry(@table[..], 4u64);
+    require_true(missing_entry_result_2.has_missing && missing_entry_result_2.index == 1u64);
+    _ = |completed_verification|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_a.span);
+    _ = |completed_verification|::take_expected_entry(@pool[..], @mutable table[..], 4u64, w_man.span);
+    require_true(!|completed_verification|::first_missing_entry(@table[..], 4u64).has_missing);
 
     // File verification checks: happy path + symlink + hardlink + mode + bytes + truncation + drift.
-    let base: |cv|::CompletedMetadata = |cv|::CompletedMetadata {
+    let base: |completed_verification|::CompletedMetadata = |completed_verification|::CompletedMetadata {
         is_symlink: false,
         is_dir: false,
         is_file: true,
@@ -274,49 +328,54 @@ public machine test_expected_entry_table_and_file_verification()
         volume_serial: 0u32,
         file_index: 0u64
     };
-    require_true(|cv|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABCD") == |cv|::VERIFY_OK);
+    require_true(|completed_verification|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABCD") == |completed_verification|::VERIFY_OK);
 
     // Executable mode mismatch
-    require_true(|cv|::verify_completed_file_entry(base, base, base, base, "ABCD", false, "ABCD") == |cv|::VERIFY_ERR_MODE_OR_LENGTH);
+    require_true(|completed_verification|::verify_completed_file_entry(base, base, base, base, "ABCD", false, "ABCD") == |completed_verification|::VERIFY_ERR_MODE_OR_LENGTH);
 
     // Symlink refused
-    mutable sym: |cv|::CompletedMetadata = base;
-    sym.is_symlink = true;
-    require_true(|cv|::verify_completed_file_entry(sym, base, base, base, "ABCD", true, "ABCD") == |cv|::VERIFY_ERR_SYMLINK);
+    mutable completed_metadata: |completed_verification|::CompletedMetadata = base;
+    completed_metadata.is_symlink = true;
+    require_true(|completed_verification|::verify_completed_file_entry(completed_metadata, base, base, base, "ABCD", true, "ABCD") == |completed_verification|::VERIFY_ERR_SYMLINK);
 
     // Hard-link alias (`nlink == 2`) refused
-    mutable hl: |cv|::CompletedMetadata = base;
+    mutable hl: |completed_verification|::CompletedMetadata = base;
     hl.nlink = 2u64;
-    require_true(|cv|::verify_completed_file_entry(hl, hl, hl, hl, "ABCD", true, "ABCD") == |cv|::VERIFY_ERR_HARDLINK_ALIAS);
+    require_true(|completed_verification|::verify_completed_file_entry(hl, hl, hl, hl, "ABCD", true, "ABCD") == |completed_verification|::VERIFY_ERR_HARDLINK_ALIAS);
 
     // Truncation and byte corruption refused
-    require_true(|cv|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABC") == |cv|::VERIFY_ERR_TRUNCATED);
-    require_true(|cv|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABCE") == |cv|::VERIFY_ERR_BYTES_MISMATCH);
+    require_true(|completed_verification|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABC") == |completed_verification|::VERIFY_ERR_TRUNCATED);
+    require_true(|completed_verification|::verify_completed_file_entry(base, base, base, base, "ABCD", true, "ABCE") == |completed_verification|::VERIFY_ERR_BYTES_MISMATCH);
 
     // Post-read inode drift refused
-    mutable drifted: |cv|::CompletedMetadata = base;
+    mutable drifted: |completed_verification|::CompletedMetadata = base;
     drifted.ino = 43u64;
-    require_true(|cv|::verify_completed_file_entry(base, base, base, drifted, "ABCD", true, "ABCD") == |cv|::VERIFY_ERR_METADATA_CHANGED);
+    require_true(|completed_verification|::verify_completed_file_entry(base, base, base, drifted, "ABCD", true, "ABCD") == |completed_verification|::VERIFY_ERR_METADATA_CHANGED);
 
     // Out-of-bounds spans, invalid kinds, capacity overflow (without mutating out), and unsorted tables fail closed.
-    let oob_ref: |cm|::ByteSliceRef = |cm|::ByteSliceRef { offset: pool.length + 1u64, len: 2u64 };
-    require_true(|cv|::cmp_byte_refs(@pool[..], w_a.span, oob_ref) == 2i8);
-    let tb_fresh: |cv|::TableBuildResult = |cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[..]);
-    require_true(tb_fresh.status == |cv|::VERIFY_OK && tb_fresh.len == 4u64);
-    require_true(!|cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, oob_ref).found);
-    let oob_rows: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: oob_ref, present: true, kind: |cm|::ENTRY_FILE, content: w_a.span, executable: false }];
-    require_true(|cv|::build_expected_entry_table(@pool[..], @oob_rows[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_INVALID_SPAN);
-    let oob_content: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: w_a.span, present: true, kind: |cm|::ENTRY_FILE, content: oob_ref, executable: false }];
-    require_true(|cv|::build_expected_entry_table(@pool[..], @oob_content[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_INVALID_SPAN);
-    let bad_kind: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: w_a.span, present: true, kind: 99u8, content: w_a.span, executable: false }];
-    require_true(|cv|::build_expected_entry_table(@pool[..], @bad_kind[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_WRONG_KIND);
+    let oob_ref: |completed_manifest|::ByteSliceRef = |completed_manifest|::ByteSliceRef { offset: pool.length + 1u64, len: 2u64 };
+    require_true(|completed_verification|::cmp_byte_refs(@pool[..], w_a.span, oob_ref) == 2i8);
+    let tb_fresh: |completed_verification|::TableBuildResult = |completed_verification|::build_expected_entry_table(
+        @pool[..],
+        @raw_rows[..],
+        5u64,
+        @mutable table[..]
+    );
+    require_true(tb_fresh.status == |completed_verification|::VERIFY_OK && tb_fresh.len == 4u64);
+    require_true(!|completed_verification|::take_expected_entry(@pool[..], @mutable table[..], 4u64, oob_ref).found);
+    let oob_rows: [|completed_verification|::ExpectedEntryRow; 1] = [|completed_verification|::ExpectedEntryRow { key: oob_ref, present: true, kind: |completed_manifest|::ENTRY_FILE, content: w_a.span, executable: false }];
+    require_true(|completed_verification|::build_expected_entry_table(@pool[..], @oob_rows[..], 1u64, @mutable table[..]).status == |completed_verification|::VERIFY_ERR_INVALID_SPAN);
+    let oob_content: [|completed_verification|::ExpectedEntryRow; 1] = [|completed_verification|::ExpectedEntryRow { key: w_a.span, present: true, kind: |completed_manifest|::ENTRY_FILE, content: oob_ref, executable: false }];
+    require_true(|completed_verification|::build_expected_entry_table(@pool[..], @oob_content[..], 1u64, @mutable table[..]).status == |completed_verification|::VERIFY_ERR_INVALID_SPAN);
+    let bad_kind: [|completed_verification|::ExpectedEntryRow; 1] = [|completed_verification|::ExpectedEntryRow { key: w_a.span, present: true, kind: 99u8, content: w_a.span, executable: false }];
+    require_true(|completed_verification|::build_expected_entry_table(@pool[..], @bad_kind[..], 1u64, @mutable table[..]).status == |completed_verification|::VERIFY_ERR_WRONG_KIND);
     let saved_key_offset: u64 = table[0u64].key.offset;
-    require_true(|cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[0u64..2u64]).status == |cv|::VERIFY_ERR_CAPACITY);
+    require_true(|completed_verification|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[0u64..2u64]).status == |completed_verification|::VERIFY_ERR_CAPACITY);
     require_true(table[0u64].key.offset == saved_key_offset);
 
     // Unsorted table rejected by take_expected_entry.
-    mutable unsorted_table: [|cv|::ExpectedEntryRow; 2] = [raw_rows[0u64], raw_rows[2u64]];
-    require_true(!|cv|::take_expected_entry(@pool[..], @mutable unsorted_table[..], 2u64, w_man.span).found);
+    mutable unsorted_table: [|completed_verification|::ExpectedEntryRow; 2] = [raw_rows[0u64], raw_rows[2u64]];
+    require_true(!|completed_verification|::take_expected_entry(@pool[..], @mutable unsorted_table[..], 2u64, w_man.span).found);
 }
 
 public machine test_wired_completed_outputs_entrypoints()
@@ -331,8 +390,8 @@ public machine test_wired_completed_outputs_entrypoints()
     require_true(differs);
 
     let pool: [u8; 4] = [97u8, 98u8, 97u8, 99u8];
-    let r_ab: |cm|::ByteSliceRef = |cm|::ByteSliceRef { offset: 0u64, len: 2u64 };
-    let r_ac: |cm|::ByteSliceRef = |cm|::ByteSliceRef { offset: 2u64, len: 2u64 };
+    let r_ab: |completed_manifest|::ByteSliceRef = |completed_manifest|::ByteSliceRef { offset: 0u64, len: 2u64 };
+    let r_ac: |completed_manifest|::ByteSliceRef = |completed_manifest|::ByteSliceRef { offset: 2u64, len: 2u64 };
     require_true(|entrypoints|::cmp_byte_refs(@pool[..], r_ab, r_ab) == 0i8);
     require_true(|entrypoints|::cmp_byte_refs(@pool[..], r_ab, r_ac) < 0i8);
 }

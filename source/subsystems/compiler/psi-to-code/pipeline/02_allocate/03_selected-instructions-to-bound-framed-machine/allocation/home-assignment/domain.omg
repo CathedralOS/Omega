@@ -244,13 +244,13 @@ public machine validate_ties_and_edges(
 }
 
 machine leader_of(
-    leader_by_vreg: @[u32],
-    vreg: u32
+    leader_by_virtual_register: @[u32],
+    virtual_register: u32
 ) -> u32 {
-    let index: u64 = vreg as u64;
-    transition index < leader_by_vreg.length {
-        true -> leader_by_vreg[index],
-        _ -> vreg
+    let index: u64 = virtual_register as u64;
+    transition index < leader_by_virtual_register.length {
+        true -> leader_by_virtual_register[index],
+        _ -> virtual_register
     }
 }
 
@@ -258,7 +258,7 @@ machine leader_of(
 // same-home component leader.
 machine same_component_interference_loop(
     edges: @[InterferenceEdgeDesc],
-    leader_by_vreg: @[u32],
+    leader_by_virtual_register: @[u32],
     index: u64
 ) -> bool8
     requires index <= edges.length
@@ -267,10 +267,13 @@ machine same_component_interference_loop(
     let outcome: bool8 = match index < edges.length {
         true -> {
             let edge: InterferenceEdgeDesc = edges[index];
-            let conflict: bool8 = edge.lower != edge.higher && leader_of(leader_by_vreg, edge.lower) == leader_of(leader_by_vreg, edge.higher);
+            let conflict: bool8 = edge.lower != edge.higher && leader_of(leader_by_virtual_register, edge.lower) == leader_of(
+                leader_by_virtual_register,
+                edge.higher
+            );
             match conflict {
                 true -> true,
-                _ -> same_component_interference_loop(edges, leader_by_vreg, index + 1u64)
+                _ -> same_component_interference_loop(edges, leader_by_virtual_register, index + 1u64)
             }
         },
         _ -> false
@@ -447,7 +450,7 @@ public machine normalize_component_members(
 
 machine member_matches_edge_param_loop(
     members: @[VirtualRegLegalityDesc],
-    param: u32,
+    parameter: u32,
     index: u64
 ) -> bool8
     requires index <= members.length
@@ -455,9 +458,9 @@ machine member_matches_edge_param_loop(
 {
     let outcome: bool8 = match index < members.length {
         true -> {
-            match members[index].virtual_register == param {
+            match members[index].virtual_register == parameter {
                 true -> true,
-                _ -> member_matches_edge_param_loop(members, param, index + 1u64)
+                _ -> member_matches_edge_param_loop(members, parameter, index + 1u64)
             }
         },
         _ -> false

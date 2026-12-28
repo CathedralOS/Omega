@@ -3,8 +3,8 @@
 //
 // 1:1 Omega port of `source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/pointwise.rs`.
 
-use arena.omg as ar;
-use family.omg as fam;
+use arena.omg;
+use family.omg;
 use judgment.omg as judg;
 
 // Diagnostic statement template kinds (`pointwise.rs::statement`).
@@ -98,7 +98,7 @@ machine lookup_type_binding_step(
     terminates by bindings.length - binding_index
 {
     let outcome: u64 = match binding_index < bindings.length {
-        false -> |ar|::NO_TERM,
+        false -> |arena|::NO_TERM,
         true ->
             match bindings[binding_index].term_handle == term_handle {
                 true -> bindings[binding_index].type_handle,
@@ -116,7 +116,7 @@ data ApplyHeadType [copy] {
 // Phase 1 of strictly tail-recursive type inference: unwinds `|ar|::TERM_APPLY` spine
 // until a bound/typed head is found, counting how many arguments were applied.
 machine unwind_apply_for_type_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @[u64],
     context_length: u64,
@@ -132,12 +132,12 @@ machine unwind_apply_for_type_step(
 {
     let outcome: ApplyHeadType = match remaining_depth == 0u64 {
         true -> ApplyHeadType {
-                head_type_handle: |ar|::NO_TERM,
+                head_type_handle: |arena|::NO_TERM,
                 applied_count: applied_count
             },
         false -> {
             let direct_binding: u64 = lookup_type_binding_step(type_bindings, 0u64, current_handle);
-            match direct_binding != |ar|::NO_TERM {
+            match direct_binding != |arena|::NO_TERM {
                 true -> ApplyHeadType {
                         head_type_handle: direct_binding,
                         applied_count: applied_count
@@ -145,16 +145,16 @@ machine unwind_apply_for_type_step(
                 false ->
                     match current_handle < arena_length {
                         false -> ApplyHeadType {
-                                head_type_handle: |ar|::NO_TERM,
+                                head_type_handle: |arena|::NO_TERM,
                                 applied_count: applied_count
                             },
                         true -> {
-                            let current_node: |ar|::LawTermNode = nodes[current_handle];
-                            match current_node.kind == |ar|::TERM_VAR {
+                            let current_node: |arena|::LawTermNode = nodes[current_handle];
+                            match current_node.kind == |arena|::TERM_VAR {
                                 true ->
                                     match current_node.left < context_length {
                                         false -> ApplyHeadType {
-                                                head_type_handle: |ar|::NO_TERM,
+                                                head_type_handle: |arena|::NO_TERM,
                                                 applied_count: applied_count
                                             },
                                         true -> {
@@ -164,7 +164,7 @@ machine unwind_apply_for_type_step(
                                         }
                                     },
                                 false ->
-                                    match current_node.kind == |ar|::TERM_APPLY && applied_count < 64u64 {
+                                    match current_node.kind == |arena|::TERM_APPLY && applied_count < 64u64 {
                                         true ->
                                             unwind_apply_for_type_step(
                                                 nodes,
@@ -177,7 +177,7 @@ machine unwind_apply_for_type_step(
                                                 remaining_depth - 1u64
                                             ),
                                         false -> ApplyHeadType {
-                                                head_type_handle: |ar|::NO_TERM,
+                                                head_type_handle: |arena|::NO_TERM,
                                                 applied_count: applied_count
                                             }
                                     }
@@ -193,9 +193,9 @@ machine unwind_apply_for_type_step(
 // Phase 2 of strictly tail-recursive type inference: peels `remaining_applications`
 // `|ar|::TERM_PI` codomains from the resolved head type.
 machine peel_applied_pi_codomains_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     current_type: u64,
     remaining_applications: u64
 ) -> u64
@@ -205,13 +205,13 @@ machine peel_applied_pi_codomains_step(
     let outcome: u64 = match remaining_applications == 0u64 {
         true -> current_type,
         false -> {
-            let normalized_type: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, current_type, 32u64);
+            let normalized_type: |family|::WhnfResult = |family|::whnf_term(whnf_rules, current_type, 32u64);
             match normalized_type.term_handle < arena_length {
-                false -> |ar|::NO_TERM,
+                false -> |arena|::NO_TERM,
                 true -> {
-                    let type_node: |ar|::LawTermNode = nodes[normalized_type.term_handle];
-                    match type_node.kind == |ar|::TERM_PI {
-                        false -> |ar|::NO_TERM,
+                    let type_node: |arena|::LawTermNode = nodes[normalized_type.term_handle];
+                    match type_node.kind == |arena|::TERM_PI {
+                        false -> |arena|::NO_TERM,
                         true -> peel_applied_pi_codomains_step(nodes, arena_length, whnf_rules, type_node.right, remaining_applications - 1u64)
                     }
                 }
@@ -222,16 +222,16 @@ machine peel_applied_pi_codomains_step(
 }
 
 public machine infer_context_type(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @[u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     term_handle: u64
 ) -> u64 {
     let outcome: u64 = match arena_length <= nodes.length && context_length <= context_domains.length {
-        false -> |ar|::NO_TERM,
+        false -> |arena|::NO_TERM,
         true -> {
             let head_info: ApplyHeadType = unwind_apply_for_type_step(
                 nodes,
@@ -243,8 +243,8 @@ public machine infer_context_type(
                 0u64,
                 64u64
             );
-            match head_info.head_type_handle == |ar|::NO_TERM {
-                true -> |ar|::NO_TERM,
+            match head_info.head_type_handle == |arena|::NO_TERM {
+                true -> |arena|::NO_TERM,
                 false -> peel_applied_pi_codomains_step(nodes, arena_length, whnf_rules, head_info.head_type_handle, head_info.applied_count)
             }
         }
@@ -261,12 +261,12 @@ data StrictHypothesisMatch [copy] {
 }
 
 machine find_first_strict_hypothesis_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @[u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     hypotheses: @[u64],
     hypothesis_count: u64,
     scan_index: u64
@@ -281,15 +281,15 @@ machine find_first_strict_hypothesis_step(
         false ->
             StrictHypothesisMatch {
                 hypothesis_position: 0u64,
-                found_type_handle: |ar|::NO_TERM,
-                inner_type_handle: |ar|::NO_TERM,
+                found_type_handle: |arena|::NO_TERM,
+                inner_type_handle: |arena|::NO_TERM,
                 found_kind: 0u8,
                 found: false
             },
         true -> {
             let hypothesis_handle: u64 = hypotheses[scan_index];
             let inferred_type: u64 = infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, hypothesis_handle);
-            let normalized_type: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, inferred_type, 32u64);
+            let normalized_type: |family|::WhnfResult = |family|::whnf_term(whnf_rules, inferred_type, 32u64);
             match normalized_type.term_handle < arena_length {
                 false ->
                     find_first_strict_hypothesis_step(
@@ -304,8 +304,8 @@ machine find_first_strict_hypothesis_step(
                         scan_index + 1u64
                     ),
                 true -> {
-                    let type_node: |ar|::LawTermNode = nodes[normalized_type.term_handle];
-                    match type_node.kind == |ar|::TERM_SQUASH || type_node.kind == |ar|::TERM_BOX {
+                    let type_node: |arena|::LawTermNode = nodes[normalized_type.term_handle];
+                    match type_node.kind == |arena|::TERM_SQUASH || type_node.kind == |arena|::TERM_BOX {
                         true ->
                             StrictHypothesisMatch {
                                 hypothesis_position: scan_index,
@@ -335,25 +335,25 @@ machine find_first_strict_hypothesis_step(
 }
 
 public machine shift_all_terms_in_place_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     terms: @mutable [u64],
     term_count: u64,
     term_index: u64,
     shift_delta: u64,
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
-) -> |ar|::TermWriteResult
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires term_count <= terms.length
     requires term_index <= term_count
     ensures result.next_length <= nodes.length
     terminates by term_count - term_index
 {
-    let outcome: |ar|::TermWriteResult = match term_index < term_count {
-        false -> |ar|::TermWriteResult { handle: term_count, next_length: arena_length, ok: true },
+    let outcome: |arena|::TermWriteResult = match term_index < term_count {
+        false -> |arena|::TermWriteResult { handle: term_count, next_length: arena_length, ok: true },
         true -> {
-            let shifted: |ar|::TermWriteResult = |ar|::arena_shift(nodes, arena_length, terms[term_index], 0u64, shift_delta, walk_stack, eq_scratch);
+            let shifted: |arena|::TermWriteResult = |arena|::arena_shift(nodes, arena_length, terms[term_index], 0u64, shift_delta, walk_stack, eq_scratch);
             match shifted.ok {
                 false -> shifted,
                 true -> {
@@ -368,16 +368,16 @@ public machine shift_all_terms_in_place_step(
 
 // Removes `skip_position`, shifts every other hypothesis by +1, and appends `Var(0)`.
 machine open_hypothesis_shift_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     hypotheses: @mutable [u64],
     hypothesis_count: u64,
     skip_position: u64,
     read_index: u64,
     write_index: u64,
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
-) -> |ar|::TermWriteResult
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires hypothesis_count <= hypotheses.length
     requires read_index <= hypothesis_count
@@ -385,18 +385,18 @@ machine open_hypothesis_shift_step(
     ensures result.next_length <= nodes.length
     terminates by hypothesis_count - read_index
 {
-    let outcome: |ar|::TermWriteResult = match read_index < hypothesis_count {
+    let outcome: |arena|::TermWriteResult = match read_index < hypothesis_count {
         false -> {
-            let pushed_variable: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(0u64));
+            let pushed_variable: |arena|::TermWriteResult = |arena|::arena_push_node(nodes, arena_length, |arena|::make_variable_node(0u64));
             match pushed_variable.ok && write_index < hypotheses.length {
-                false -> |ar|::TermWriteResult {
-                        handle: |ar|::NO_TERM,
+                false -> |arena|::TermWriteResult {
+                        handle: |arena|::NO_TERM,
                         next_length: pushed_variable.next_length,
                         ok: false
                     },
                 true -> {
                     hypotheses[write_index] = pushed_variable.handle;
-                    |ar|::TermWriteResult {
+                    |arena|::TermWriteResult {
                         handle: write_index + 1u64,
                         next_length: pushed_variable.next_length,
                         ok: true
@@ -419,7 +419,15 @@ machine open_hypothesis_shift_step(
                         eq_scratch
                     ),
                 false -> {
-                    let shifted: |ar|::TermWriteResult = |ar|::arena_shift(nodes, arena_length, hypotheses[read_index], 0u64, 1u64, walk_stack, eq_scratch);
+                    let shifted: |arena|::TermWriteResult = |arena|::arena_shift(
+                        nodes,
+                        arena_length,
+                        hypotheses[read_index],
+                        0u64,
+                        1u64,
+                        walk_stack,
+                        eq_scratch
+                    );
                     match shifted.ok {
                         false -> shifted,
                         true -> {
@@ -444,17 +452,17 @@ machine open_hypothesis_shift_step(
 }
 
 machine find_convertible_hypothesis_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @[u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     hypotheses: @[u64],
     hypothesis_count: u64,
     scan_index: u64,
     expected_domain_whnf: u64,
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> u64
     requires arena_length <= nodes.length
     requires context_length <= context_domains.length
@@ -463,12 +471,12 @@ machine find_convertible_hypothesis_step(
     terminates by hypothesis_count - scan_index
 {
     let outcome: u64 = match scan_index < hypothesis_count {
-        false -> |ar|::NO_TERM,
+        false -> |arena|::NO_TERM,
         true -> {
             let hypothesis_handle: u64 = hypotheses[scan_index];
             let hypothesis_type: u64 = infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, hypothesis_handle);
-            let hypothesis_type_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, hypothesis_type, 32u64);
-            match |ar|::arena_terms_equal(nodes, arena_length, hypothesis_type_whnf.term_handle, expected_domain_whnf, eq_scratch) {
+            let hypothesis_type_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, hypothesis_type, 32u64);
+            match |arena|::arena_terms_equal(nodes, arena_length, hypothesis_type_whnf.term_handle, expected_domain_whnf, eq_scratch) {
                 true -> hypothesis_handle,
                 false ->
                     find_convertible_hypothesis_step(
@@ -491,13 +499,13 @@ machine find_convertible_hypothesis_step(
 }
 
 public machine lookup_premise_search_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     search_entries: @[PremiseSearchEntry],
     entry_index: u64,
     expected_domain_whnf: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    whnf_rules: @[|family|::WhnfRewriteRule],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> PremiseSearchEntry
     requires arena_length <= nodes.length
     requires entry_index <= search_entries.length
@@ -506,16 +514,16 @@ public machine lookup_premise_search_step(
     let outcome: PremiseSearchEntry = match entry_index < search_entries.length {
         false ->
             PremiseSearchEntry {
-                goal_handle: |ar|::NO_TERM,
-                proof_handle: |ar|::NO_TERM,
+                goal_handle: |arena|::NO_TERM,
+                proof_handle: |arena|::NO_TERM,
                 search_error_kind: |judg|::SEARCH_ERR_NO_PROOF,
                 budget_kind: |judg|::BUDGET_NONE,
                 proved: false
             },
         true -> {
             let entry: PremiseSearchEntry = search_entries[entry_index];
-            let entry_goal_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, entry.goal_handle, 32u64);
-            match |ar|::arena_terms_equal(nodes, arena_length, entry_goal_whnf.term_handle, expected_domain_whnf, eq_scratch) {
+            let entry_goal_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, entry.goal_handle, 32u64);
+            match |arena|::arena_terms_equal(nodes, arena_length, entry_goal_whnf.term_handle, expected_domain_whnf, eq_scratch) {
                 true -> entry,
                 false -> lookup_premise_search_step(nodes, arena_length, search_entries, entry_index + 1u64, expected_domain_whnf, whnf_rules, eq_scratch)
             }
@@ -533,7 +541,7 @@ machine make_pointwise_failure(
     budget_kind: u8
 ) -> PointwiseResult {
     PointwiseResult {
-        proof_handle: |ar|::NO_TERM,
+        proof_handle: |arena|::NO_TERM,
         arena_length: arena_length,
         opened_strict_count: opened_strict_count,
         introduced_binder_count: introduced_binder_count,
@@ -550,12 +558,12 @@ machine make_strict_elim_wrapper(
     lifted_goal_handle: u64,
     scrutinee_handle: u64
 ) -> PointwiseWrapper {
-    transition strict_match.found_kind == |ar|::TERM_SQUASH {
+    transition strict_match.found_kind == |arena|::TERM_SQUASH {
         true ->
             PointwiseWrapper {
                 primary_handle: strict_match.inner_type_handle,
                 secondary_handle: goal_whnf_handle,
-                tertiary_handle: |ar|::NO_TERM,
+                tertiary_handle: |arena|::NO_TERM,
                 scrutinee_handle: scrutinee_handle,
                 wrapper_kind: WRAP_SQUASH_ELIM
             },
@@ -571,34 +579,34 @@ machine make_strict_elim_wrapper(
 }
 
 machine apply_pointwise_wrapper_box_elim(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     current_proof: u64,
     wrapper: PointwiseWrapper
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
 {
-    let function_term: |ar|::TermWriteResult = |ar|::arena_push_node(
+    let function_term: |arena|::TermWriteResult = |arena|::arena_push_node(
         nodes,
         arena_length,
-        |ar|::make_binder_node(|ar|::TERM_LAMBDA, wrapper.primary_handle, current_proof)
+        |arena|::make_binder_node(|arena|::TERM_LAMBDA, wrapper.primary_handle, current_proof)
     );
-    let outcome: |ar|::TermWriteResult = match function_term.ok {
+    let outcome: |arena|::TermWriteResult = match function_term.ok {
         false -> function_term,
         true -> {
-            let motive_term: |ar|::TermWriteResult = |ar|::arena_push_node(
+            let motive_term: |arena|::TermWriteResult = |arena|::arena_push_node(
                 nodes,
                 function_term.next_length,
-                |ar|::make_binder_node(|ar|::TERM_LAMBDA, wrapper.secondary_handle, wrapper.tertiary_handle)
+                |arena|::make_binder_node(|arena|::TERM_LAMBDA, wrapper.secondary_handle, wrapper.tertiary_handle)
             );
             match motive_term.ok {
                 false -> motive_term,
                 true ->
-                    |ar|::arena_push_node(
+                    |arena|::arena_push_node(
                         nodes,
                         motive_term.next_length,
-                        |ar|::make_ternary_node(|ar|::TERM_BOX_ELIM, motive_term.handle, function_term.handle, wrapper.scrutinee_handle)
+                        |arena|::make_ternary_node(|arena|::TERM_BOX_ELIM, motive_term.handle, function_term.handle, wrapper.scrutinee_handle)
                     )
             }
         }
@@ -607,31 +615,31 @@ machine apply_pointwise_wrapper_box_elim(
 }
 
 machine apply_pointwise_wrapper(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     current_proof: u64,
     wrapper: PointwiseWrapper
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
 {
-    let outcome: |ar|::TermWriteResult = match wrapper.wrapper_kind {
-        0u8 -> |ar|::arena_push_node(nodes, arena_length, |ar|::make_binder_node(|ar|::TERM_BOX_INTRO, wrapper.primary_handle, current_proof)),
-        1u8 -> |ar|::arena_push_node(nodes, arena_length, |ar|::make_binder_node(|ar|::TERM_SQUASH_INTRO, wrapper.primary_handle, current_proof)),
-        4u8 -> |ar|::arena_push_node(nodes, arena_length, |ar|::make_binder_node(|ar|::TERM_LAMBDA, wrapper.primary_handle, current_proof)),
+    let outcome: |arena|::TermWriteResult = match wrapper.wrapper_kind {
+        0u8 -> |arena|::arena_push_node(nodes, arena_length, |arena|::make_binder_node(|arena|::TERM_BOX_INTRO, wrapper.primary_handle, current_proof)),
+        1u8 -> |arena|::arena_push_node(nodes, arena_length, |arena|::make_binder_node(|arena|::TERM_SQUASH_INTRO, wrapper.primary_handle, current_proof)),
+        4u8 -> |arena|::arena_push_node(nodes, arena_length, |arena|::make_binder_node(|arena|::TERM_LAMBDA, wrapper.primary_handle, current_proof)),
         2u8 -> {
-            let function_term: |ar|::TermWriteResult = |ar|::arena_push_node(
+            let function_term: |arena|::TermWriteResult = |arena|::arena_push_node(
                 nodes,
                 arena_length,
-                |ar|::make_binder_node(|ar|::TERM_LAMBDA, wrapper.primary_handle, current_proof)
+                |arena|::make_binder_node(|arena|::TERM_LAMBDA, wrapper.primary_handle, current_proof)
             );
             match function_term.ok {
                 false -> function_term,
                 true ->
-                    |ar|::arena_push_node(
+                    |arena|::arena_push_node(
                         nodes,
                         function_term.next_length,
-                        |ar|::make_ternary_node(|ar|::TERM_SQUASH_ELIM, wrapper.secondary_handle, function_term.handle, wrapper.scrutinee_handle)
+                        |arena|::make_ternary_node(|arena|::TERM_SQUASH_ELIM, wrapper.secondary_handle, function_term.handle, wrapper.scrutinee_handle)
                     )
             }
         },
@@ -641,22 +649,22 @@ machine apply_pointwise_wrapper(
 }
 
 machine pointwise_unwind_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     current_proof: u64,
     wrappers: @[PointwiseWrapper],
     remaining_wrappers: u64
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires remaining_wrappers <= wrappers.length
     ensures result.next_length <= nodes.length
     terminates by remaining_wrappers
 {
-    let outcome: |ar|::TermWriteResult = match remaining_wrappers == 0u64 {
-        true -> |ar|::TermWriteResult { handle: current_proof, next_length: arena_length, ok: true },
+    let outcome: |arena|::TermWriteResult = match remaining_wrappers == 0u64 {
+        true -> |arena|::TermWriteResult { handle: current_proof, next_length: arena_length, ok: true },
         false -> {
             let wrapper_index: u64 = remaining_wrappers - 1u64;
-            let pushed: |ar|::TermWriteResult = apply_pointwise_wrapper(nodes, arena_length, current_proof, wrappers[wrapper_index]);
+            let pushed: |arena|::TermWriteResult = apply_pointwise_wrapper(nodes, arena_length, current_proof, wrappers[wrapper_index]);
             match pushed.ok {
                 false -> pushed,
                 true -> pointwise_unwind_step(nodes, pushed.next_length, pushed.handle, wrappers, wrapper_index)
@@ -667,12 +675,12 @@ machine pointwise_unwind_step(
 }
 
 machine pointwise_apply_premises_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @[u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     premise_search_entries: @[PremiseSearchEntry],
     hypotheses: @[u64],
     hypothesis_count: u64,
@@ -683,7 +691,7 @@ machine pointwise_apply_premises_step(
     opened_strict_count: u64,
     introduced_binder_count: u64,
     applied_premise_count: u64,
-    eq_scratch: @mutable [|ar|::EqWorkItem],
+    eq_scratch: @mutable [|arena|::EqWorkItem],
     remaining_premises: u64
 ) -> PointwiseResult
     requires arena_length <= nodes.length
@@ -704,15 +712,15 @@ machine pointwise_apply_premises_step(
             ),
         false -> {
             let row_type: u64 = infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, current_row);
-            let row_type_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, row_type, 32u64);
+            let row_type_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, row_type, 32u64);
             let is_pi: bool8 = match row_type_whnf.term_handle < arena_length {
-                true -> nodes[row_type_whnf.term_handle].kind == |ar|::TERM_PI,
+                true -> nodes[row_type_whnf.term_handle].kind == |arena|::TERM_PI,
                 false -> false
             };
             match is_pi && row_type_whnf.term_handle < arena_length {
                 true -> {
                     let domain_handle: u64 = nodes[row_type_whnf.term_handle].left;
-                    let domain_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, domain_handle, 32u64);
+                    let domain_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, domain_handle, 32u64);
                     let matched_hypothesis: u64 = find_convertible_hypothesis_step(
                         nodes,
                         arena_length,
@@ -726,14 +734,14 @@ machine pointwise_apply_premises_step(
                         domain_whnf.term_handle,
                         eq_scratch
                     );
-                    match matched_hypothesis != |ar|::NO_TERM {
+                    match matched_hypothesis != |arena|::NO_TERM {
                         true -> {
-                            let applied: |ar|::TermWriteResult = |ar|::arena_push_node(
+                            let applied: |arena|::TermWriteResult = |arena|::arena_push_node(
                                 nodes,
                                 arena_length,
-                                |ar|::make_apply_node(current_row, matched_hypothesis)
+                                |arena|::make_apply_node(current_row, matched_hypothesis)
                             );
-                            match applied.ok && applied_premise_count < |ar|::MAX_SAFE_COUNT {
+                            match applied.ok && applied_premise_count < |arena|::MAX_SAFE_COUNT {
                                 false ->
                                     make_pointwise_failure(
                                         applied.next_length,
@@ -787,12 +795,12 @@ machine pointwise_apply_premises_step(
                                         searched.budget_kind
                                     ),
                                 true -> {
-                                    let applied: |ar|::TermWriteResult = |ar|::arena_push_node(
+                                    let applied: |arena|::TermWriteResult = |arena|::arena_push_node(
                                         nodes,
                                         arena_length,
-                                        |ar|::make_apply_node(current_row, searched.proof_handle)
+                                        |arena|::make_apply_node(current_row, searched.proof_handle)
                                     );
-                                    match applied.ok && applied_premise_count < |ar|::MAX_SAFE_COUNT {
+                                    match applied.ok && applied_premise_count < |arena|::MAX_SAFE_COUNT {
                                         false ->
                                             make_pointwise_failure(
                                                 applied.next_length,
@@ -831,7 +839,7 @@ machine pointwise_apply_premises_step(
                 },
                 false ->
                     // Final conclusion convertibility check (`pointwise.rs:185-189`).
-                    match |ar|::arena_terms_equal(nodes, arena_length, row_type_whnf.term_handle, goal_whnf, eq_scratch) {
+                    match |arena|::arena_terms_equal(nodes, arena_length, row_type_whnf.term_handle, goal_whnf, eq_scratch) {
                         false ->
                             make_pointwise_failure(
                                 arena_length,
@@ -842,7 +850,7 @@ machine pointwise_apply_premises_step(
                                 |judg|::BUDGET_NONE
                             ),
                         true -> {
-                            let unwound: |ar|::TermWriteResult = pointwise_unwind_step(nodes, arena_length, current_row, wrappers, wrapper_length);
+                            let unwound: |arena|::TermWriteResult = pointwise_unwind_step(nodes, arena_length, current_row, wrappers, wrapper_length);
                             PointwiseResult {
                                 proof_handle: unwound.handle,
                                 arena_length: unwound.next_length,
@@ -873,15 +881,15 @@ data PointwiseOpenResult [copy] {
 }
 
 machine pointwise_open_strict_hypothesis(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     hypotheses: @mutable [u64],
     hypothesis_count: u64,
     strict_position: u64,
     goal_handle: u64,
     current_row: u64,
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> PointwiseOpenResult
     requires arena_length <= nodes.length
     requires hypothesis_count <= hypotheses.length
@@ -889,7 +897,7 @@ machine pointwise_open_strict_hypothesis(
     ensures result.next_length <= nodes.length
     ensures result.next_hyp_count <= hypotheses.length
 {
-    let opened_hypotheses: |ar|::TermWriteResult = open_hypothesis_shift_step(
+    let opened_hypotheses: |arena|::TermWriteResult = open_hypothesis_shift_step(
         nodes,
         arena_length,
         hypotheses,
@@ -905,30 +913,46 @@ machine pointwise_open_strict_hypothesis(
             PointwiseOpenResult {
                 next_length: opened_hypotheses.next_length,
                 next_hyp_count: 0u64,
-                lifted_goal: |ar|::NO_TERM,
-                lifted_row: |ar|::NO_TERM,
+                lifted_goal: |arena|::NO_TERM,
+                lifted_row: |arena|::NO_TERM,
                 ok: false
             },
         true -> {
-            let lifted_goal: |ar|::TermWriteResult = |ar|::arena_shift(nodes, opened_hypotheses.next_length, goal_handle, 0u64, 1u64, walk_stack, eq_scratch);
+            let lifted_goal: |arena|::TermWriteResult = |arena|::arena_shift(
+                nodes,
+                opened_hypotheses.next_length,
+                goal_handle,
+                0u64,
+                1u64,
+                walk_stack,
+                eq_scratch
+            );
             match lifted_goal.ok {
                 false ->
                     PointwiseOpenResult {
                         next_length: lifted_goal.next_length,
                         next_hyp_count: 0u64,
-                        lifted_goal: |ar|::NO_TERM,
-                        lifted_row: |ar|::NO_TERM,
+                        lifted_goal: |arena|::NO_TERM,
+                        lifted_row: |arena|::NO_TERM,
                         ok: false
                     },
                 true -> {
-                    let lifted_row: |ar|::TermWriteResult = |ar|::arena_shift(nodes, lifted_goal.next_length, current_row, 0u64, 1u64, walk_stack, eq_scratch);
+                    let lifted_row: |arena|::TermWriteResult = |arena|::arena_shift(
+                        nodes,
+                        lifted_goal.next_length,
+                        current_row,
+                        0u64,
+                        1u64,
+                        walk_stack,
+                        eq_scratch
+                    );
                     match lifted_row.ok {
                         false ->
                             PointwiseOpenResult {
                                 next_length: lifted_row.next_length,
                                 next_hyp_count: 0u64,
-                                lifted_goal: |ar|::NO_TERM,
-                                lifted_row: |ar|::NO_TERM,
+                                lifted_goal: |arena|::NO_TERM,
+                                lifted_row: |arena|::NO_TERM,
                                 ok: false
                             },
                         true ->
@@ -948,19 +972,19 @@ machine pointwise_open_strict_hypothesis(
 }
 
 machine pointwise_intro_pi_row(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     hypotheses: @mutable [u64],
     hypothesis_count: u64,
     current_row: u64,
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
-) -> |ar|::TermWriteResult
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires hypothesis_count <= hypotheses.length
     ensures result.next_length <= nodes.length
 {
-    let shifted_hypotheses: |ar|::TermWriteResult = shift_all_terms_in_place_step(
+    let shifted_hypotheses: |arena|::TermWriteResult = shift_all_terms_in_place_step(
         nodes,
         arena_length,
         hypotheses,
@@ -970,17 +994,25 @@ machine pointwise_intro_pi_row(
         walk_stack,
         eq_scratch
     );
-    let outcome: |ar|::TermWriteResult = match shifted_hypotheses.ok {
+    let outcome: |arena|::TermWriteResult = match shifted_hypotheses.ok {
         false -> shifted_hypotheses,
         true -> {
-            let lifted_row: |ar|::TermWriteResult = |ar|::arena_shift(nodes, shifted_hypotheses.next_length, current_row, 0u64, 1u64, walk_stack, eq_scratch);
+            let lifted_row: |arena|::TermWriteResult = |arena|::arena_shift(
+                nodes,
+                shifted_hypotheses.next_length,
+                current_row,
+                0u64,
+                1u64,
+                walk_stack,
+                eq_scratch
+            );
             match lifted_row.ok {
                 false -> lifted_row,
                 true -> {
-                    let bound_variable: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, lifted_row.next_length, |ar|::make_variable_node(0u64));
+                    let bound_variable: |arena|::TermWriteResult = |arena|::arena_push_node(nodes, lifted_row.next_length, |arena|::make_variable_node(0u64));
                     match bound_variable.ok {
                         false -> bound_variable,
-                        true -> |ar|::arena_push_node(nodes, bound_variable.next_length, |ar|::make_apply_node(lifted_row.handle, bound_variable.handle))
+                        true -> |arena|::arena_push_node(nodes, bound_variable.next_length, |arena|::make_apply_node(lifted_row.handle, bound_variable.handle))
                     }
                 }
             }
@@ -990,12 +1022,12 @@ machine pointwise_intro_pi_row(
 }
 
 machine pointwise_peel_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @mutable [u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     premise_search_entries: @[PremiseSearchEntry],
     hypotheses: @mutable [u64],
     hypothesis_count: u64,
@@ -1006,8 +1038,8 @@ machine pointwise_peel_step(
     wrapper_length: u64,
     opened_strict_count: u64,
     introduced_binder_count: u64,
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem],
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem],
     remaining_steps: u64
 ) -> PointwiseResult
     requires arena_length <= nodes.length
@@ -1019,7 +1051,7 @@ machine pointwise_peel_step(
     let outcome: PointwiseResult = match remaining_steps == 0u64 {
         true -> make_pointwise_failure(arena_length, opened_strict_count, introduced_binder_count, 0u64, |judg|::SEARCH_ERR_BUDGET, |judg|::BUDGET_SEARCH_STEPS),
         false -> {
-            let goal_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, current_goal, 32u64);
+            let goal_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, current_goal, 32u64);
             match {
                 goal_whnf.budget_exhausted ->
                     make_pointwise_failure(
@@ -1033,9 +1065,9 @@ machine pointwise_peel_step(
                 !(goal_whnf.term_handle < arena_length) ->
                     make_pointwise_failure(arena_length, opened_strict_count, introduced_binder_count, 0u64, |judg|::SEARCH_ERR_NO_PROOF, |judg|::BUDGET_NONE),
                 _ -> {
-                    let goal_node: |ar|::LawTermNode = nodes[goal_whnf.term_handle];
+                    let goal_node: |arena|::LawTermNode = nodes[goal_whnf.term_handle];
                     match {
-                        goal_node.kind == |ar|::TERM_BOX ->
+                        goal_node.kind == |arena|::TERM_BOX ->
                             match wrapper_length < wrappers.length {
                                 false ->
                                     make_pointwise_failure(
@@ -1049,9 +1081,9 @@ machine pointwise_peel_step(
                                 true -> {
                                     wrappers[wrapper_length] = PointwiseWrapper {
                                         primary_handle: goal_node.left,
-                                        secondary_handle: |ar|::NO_TERM,
-                                        tertiary_handle: |ar|::NO_TERM,
-                                        scrutinee_handle: |ar|::NO_TERM,
+                                        secondary_handle: |arena|::NO_TERM,
+                                        tertiary_handle: |arena|::NO_TERM,
+                                        scrutinee_handle: |arena|::NO_TERM,
                                         wrapper_kind: WRAP_BOX_INTRO
                                     };
                                     pointwise_peel_step(
@@ -1077,7 +1109,7 @@ machine pointwise_peel_step(
                                     )
                                 }
                             },
-                        goal_node.kind == |ar|::TERM_SQUASH -> {
+                        goal_node.kind == |arena|::TERM_SQUASH -> {
                             let strict_match: StrictHypothesisMatch = find_first_strict_hypothesis_step(
                                 nodes,
                                 arena_length,
@@ -1093,9 +1125,9 @@ machine pointwise_peel_step(
                                 !strict_match.found && wrapper_length < wrappers.length -> {
                                     wrappers[wrapper_length] = PointwiseWrapper {
                                         primary_handle: goal_node.left,
-                                        secondary_handle: |ar|::NO_TERM,
-                                        tertiary_handle: |ar|::NO_TERM,
-                                        scrutinee_handle: |ar|::NO_TERM,
+                                        secondary_handle: |arena|::NO_TERM,
+                                        tertiary_handle: |arena|::NO_TERM,
+                                        scrutinee_handle: |arena|::NO_TERM,
                                         wrapper_kind: WRAP_SQUASH_INTRO
                                     };
                                     pointwise_peel_step(
@@ -1129,7 +1161,7 @@ machine pointwise_peel_step(
                                         |judg|::SEARCH_ERR_KERNEL,
                                         |judg|::BUDGET_NONE
                                     ),
-                                !(strict_match.hypothesis_position < hypothesis_count && context_length < context_domains.length && wrapper_length < wrappers.length && opened_strict_count < |ar|::MAX_SAFE_COUNT) ->
+                                !(strict_match.hypothesis_position < hypothesis_count && context_length < context_domains.length && wrapper_length < wrappers.length && opened_strict_count < |arena|::MAX_SAFE_COUNT) ->
                                     make_pointwise_failure(
                                         arena_length,
                                         opened_strict_count,
@@ -1195,8 +1227,8 @@ machine pointwise_peel_step(
                                 }
                             }
                         },
-                        goal_node.kind == |ar|::TERM_PI && remaining_binders > 0u64 ->
-                            match context_length < context_domains.length && wrapper_length < wrappers.length && introduced_binder_count < |ar|::MAX_SAFE_COUNT {
+                        goal_node.kind == |arena|::TERM_PI && remaining_binders > 0u64 ->
+                            match context_length < context_domains.length && wrapper_length < wrappers.length && introduced_binder_count < |arena|::MAX_SAFE_COUNT {
                                 false ->
                                     make_pointwise_failure(
                                         arena_length,
@@ -1207,7 +1239,7 @@ machine pointwise_peel_step(
                                         |judg|::BUDGET_NONE
                                     ),
                                 true -> {
-                                    let applied_row: |ar|::TermWriteResult = pointwise_intro_pi_row(
+                                    let applied_row: |arena|::TermWriteResult = pointwise_intro_pi_row(
                                         nodes,
                                         arena_length,
                                         hypotheses,
@@ -1230,9 +1262,9 @@ machine pointwise_peel_step(
                                             context_domains[context_length] = goal_node.left;
                                             wrappers[wrapper_length] = PointwiseWrapper {
                                                 primary_handle: goal_node.left,
-                                                secondary_handle: |ar|::NO_TERM,
-                                                tertiary_handle: |ar|::NO_TERM,
-                                                scrutinee_handle: |ar|::NO_TERM,
+                                                secondary_handle: |arena|::NO_TERM,
+                                                tertiary_handle: |arena|::NO_TERM,
+                                                scrutinee_handle: |arena|::NO_TERM,
                                                 wrapper_kind: WRAP_LAMBDA
                                             };
                                             pointwise_peel_step(
@@ -1300,12 +1332,12 @@ machine pointwise_peel_step(
 
 // Exact 1:1 port of `pointwise.rs:25-191` (`pointwise`).
 public machine pointwise_lift(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     context_domains: @mutable [u64],
     context_length: u64,
     type_bindings: @[TermTypeBinding],
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     premise_search_entries: @[PremiseSearchEntry],
     hypotheses: @mutable [u64],
     hypothesis_count: u64,
@@ -1313,8 +1345,8 @@ public machine pointwise_lift(
     row_handle: u64,
     binder_count: u64,
     wrapper_scratch: @mutable [PointwiseWrapper],
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> PointwiseResult {
     transition arena_length <= nodes.length && context_length <= context_domains.length && hypothesis_count <= hypotheses.length {
         false -> make_pointwise_failure(arena_length, 0u64, 0u64, 0u64, |judg|::SEARCH_ERR_KERNEL, |judg|::BUDGET_NONE),
@@ -1350,15 +1382,15 @@ data ConvertibleStepResult [copy] {
 }
 
 machine terms_convertible_with_budget(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     left_handle: u64,
     right_handle: u64,
     steps_remaining: u64,
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> ConvertibleStepResult {
-    let left_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, left_handle, steps_remaining);
+    let left_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, left_handle, steps_remaining);
     let outcome: ConvertibleStepResult = match left_whnf.budget_exhausted {
         true -> ConvertibleStepResult { steps_remaining: 0u64, equal: false, budget_exhausted: true },
         false -> {
@@ -1366,7 +1398,7 @@ machine terms_convertible_with_budget(
                 true -> steps_remaining - left_whnf.steps_used,
                 false -> 0u64
             };
-            let right_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, right_handle, after_left);
+            let right_whnf: |family|::WhnfResult = |family|::whnf_term(whnf_rules, right_handle, after_left);
             match right_whnf.budget_exhausted {
                 true -> ConvertibleStepResult { steps_remaining: 0u64, equal: false, budget_exhausted: true },
                 false -> {
@@ -1374,7 +1406,7 @@ machine terms_convertible_with_budget(
                         true -> after_left - right_whnf.steps_used,
                         false -> 0u64
                     };
-                    let equal: bool8 = |ar|::arena_terms_equal(nodes, arena_length, left_whnf.term_handle, right_whnf.term_handle, eq_scratch);
+                    let equal: bool8 = |arena|::arena_terms_equal(nodes, arena_length, left_whnf.term_handle, right_whnf.term_handle, eq_scratch);
                     ConvertibleStepResult {
                         steps_remaining: after_right,
                         equal: equal,
@@ -1395,15 +1427,15 @@ data PremiseMatchLookup [copy] {
 }
 
 machine find_matching_unmatched_premise_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     unmatched: @[u64],
     unmatched_length: u64,
     scan_index: u64,
     required_premise: u64,
     steps_remaining: u64,
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> PremiseMatchLookup
     requires unmatched_length <= unmatched.length
     requires scan_index <= unmatched_length
@@ -1462,16 +1494,16 @@ machine find_matching_unmatched_premise_step(
 }
 
 machine match_declared_premises_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     declared_premises: @[u64],
     declared_count: u64,
     declared_index: u64,
     unmatched: @mutable [u64],
     unmatched_length: u64,
     steps_remaining: u64,
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> DeclaredEquivalenceResult
     requires declared_count <= declared_premises.length
     requires declared_index <= declared_count
@@ -1523,9 +1555,9 @@ machine match_declared_premises_step(
 // Exact 1:1 port of `pointwise.rs:417-469`: order-independent premise matching
 // and goal convertibility against a law's declared requirement statement.
 public machine check_declared_statement_equivalence(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
-    whnf_rules: @[|fam|::WhnfRewriteRule],
+    whnf_rules: @[|family|::WhnfRewriteRule],
     law_goal: u64,
     declared_goal: u64,
     law_premises: @[u64],
@@ -1534,7 +1566,7 @@ public machine check_declared_statement_equivalence(
     declared_premise_count: u64,
     step_budget: u64,
     unmatched_scratch: @mutable [u64],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> DeclaredEquivalenceResult {
     let outcome: DeclaredEquivalenceResult = match law_premise_count == declared_premise_count && law_premise_count <= law_premises.length && declared_premise_count <= declared_premises.length
             && law_premise_count <= unmatched_scratch.length {
@@ -1555,7 +1587,7 @@ public machine check_declared_statement_equivalence(
                     match goal_comparison.equal {
                         false -> DeclaredEquivalenceResult { agrees: false, budget_exhausted: false },
                         true -> {
-                            let _copied: bool8 = |fam|::copy_u64_slice_step(law_premises, law_premise_count, 0u64, unmatched_scratch);
+                            let _copied: bool8 = |family|::copy_u64_slice_step(law_premises, law_premise_count, 0u64, unmatched_scratch);
                             match_declared_premises_step(
                                 nodes,
                                 arena_length,
@@ -1615,7 +1647,7 @@ public machine law_retains_theorem(
 
 // Exact 1:1 port of `pointwise.rs:224-237` (`LawProof::UnderPremises` domain peeling).
 machine peel_under_premises_domains_step(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     current_tail: u64,
     telescope_out: @mutable [u64],
@@ -1633,8 +1665,8 @@ machine peel_under_premises_domains_step(
             match current_tail < arena_length {
                 false -> false,
                 true -> {
-                    let tail_node: |ar|::LawTermNode = nodes[current_tail];
-                    match tail_node.kind == |ar|::TERM_PI {
+                    let tail_node: |arena|::LawTermNode = nodes[current_tail];
+                    match tail_node.kind == |arena|::TERM_PI {
                         false -> false,
                         true -> {
                             telescope_out[slot_index] = tail_node.left;
@@ -1648,7 +1680,7 @@ machine peel_under_premises_domains_step(
 }
 
 public machine peel_under_premises_domains(
-    nodes: @[|ar|::LawTermNode],
+    nodes: @[|arena|::LawTermNode],
     arena_length: u64,
     statement_handle: u64,
     telescope_out: @mutable [u64],
@@ -1663,20 +1695,20 @@ public machine peel_under_premises_domains(
 // Exact 1:1 port of `pointwise.rs:392-396`:
 // `[Var(formal_count - 1 - ranked + held), Var(formal_count + held - 1), ..., Var(0)]`.
 machine build_fuel_tail_actuals_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     total_binders: u64,
     binder_index: u64,
     actuals_out: @mutable [u64]
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires total_binders < actuals_out.length
     requires binder_index <= total_binders
     ensures result.next_length <= nodes.length
     terminates by total_binders - binder_index
 {
-    let outcome: |ar|::TermWriteResult = match binder_index < total_binders {
-        false -> |ar|::TermWriteResult {
+    let outcome: |arena|::TermWriteResult = match binder_index < total_binders {
+        false -> |arena|::TermWriteResult {
                 handle: total_binders + 1u64,
                 next_length: arena_length,
                 ok: true
@@ -1684,7 +1716,7 @@ machine build_fuel_tail_actuals_step(
         true -> {
             let last_binder: u64 = total_binders - 1u64;
             let variable_index: u64 = last_binder - binder_index;
-            let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(variable_index));
+            let pushed: |arena|::TermWriteResult = |arena|::arena_push_node(nodes, arena_length, |arena|::make_variable_node(variable_index));
             match pushed.ok {
                 false -> pushed,
                 true -> {
@@ -1698,22 +1730,30 @@ machine build_fuel_tail_actuals_step(
 }
 
 public machine build_fuel_actuals(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     formal_count: u64,
     ranked_formal: u64,
     premise_count: u64,
     actuals_out: @mutable [u64]
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     ensures result.next_length <= nodes.length
 {
-    let outcome: |ar|::TermWriteResult = match arena_length <= nodes.length && ranked_formal < formal_count && formal_count <= |ar|::MAX_SAFE_COUNT
-            && premise_count <= |ar|::MAX_SAFE_COUNT && formal_count + premise_count < actuals_out.length {
-        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: nodes.length, ok: false },
+    let outcome: |arena|::TermWriteResult = match arena_length <= nodes.length && ranked_formal < formal_count && formal_count <= |arena|::MAX_SAFE_COUNT
+            && premise_count <= |arena|::MAX_SAFE_COUNT && formal_count + premise_count < actuals_out.length {
+        false -> |arena|::TermWriteResult {
+                handle: |arena|::NO_TERM,
+                next_length: nodes.length,
+                ok: false
+            },
         true -> {
             let last_formal: u64 = formal_count - 1u64;
             let ranked_offset: u64 = last_formal - ranked_formal;
-            let first_variable: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(ranked_offset + premise_count));
+            let first_variable: |arena|::TermWriteResult = |arena|::arena_push_node(
+                nodes,
+                arena_length,
+                |arena|::make_variable_node(ranked_offset + premise_count)
+            );
             match first_variable.ok {
                 false -> first_variable,
                 true -> {
@@ -1738,7 +1778,7 @@ public machine effective_index_expansion_terms(
 
 // Builds the substituted failure goal for `pointwise.rs:517-555` (`Cases` failure rendering).
 machine build_case_failure_actuals_step(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     formal_count: u64,
     dispatched_formal: u64,
@@ -1746,15 +1786,15 @@ machine build_case_failure_actuals_step(
     constructor_value: u64,
     formal_index: u64,
     actuals_out: @mutable [u64]
-) -> |ar|::TermWriteResult
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires formal_count <= actuals_out.length
     requires formal_index <= formal_count
     ensures result.next_length <= nodes.length
     terminates by formal_count - formal_index
 {
-    let outcome: |ar|::TermWriteResult = match formal_index < formal_count {
-        false -> |ar|::TermWriteResult { handle: formal_count, next_length: arena_length, ok: true },
+    let outcome: |arena|::TermWriteResult = match formal_index < formal_count {
+        false -> |arena|::TermWriteResult { handle: formal_count, next_length: arena_length, ok: true },
         true ->
             match formal_index == dispatched_formal {
                 true -> {
@@ -1771,12 +1811,20 @@ machine build_case_failure_actuals_step(
                     )
                 },
                 false ->
-                    match formal_count <= |ar|::MAX_SAFE_COUNT && case_arity <= |ar|::MAX_SAFE_COUNT {
-                        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                    match formal_count <= |arena|::MAX_SAFE_COUNT && case_arity <= |arena|::MAX_SAFE_COUNT {
+                        false -> |arena|::TermWriteResult {
+                                handle: |arena|::NO_TERM,
+                                next_length: arena_length,
+                                ok: false
+                            },
                         true -> {
                             let last_formal: u64 = formal_count - 1u64;
                             let base_variable: u64 = last_formal - formal_index;
-                            let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(base_variable + case_arity));
+                            let pushed: |arena|::TermWriteResult = |arena|::arena_push_node(
+                                nodes,
+                                arena_length,
+                                |arena|::make_variable_node(base_variable + case_arity)
+                            );
                             match pushed.ok {
                                 false -> pushed,
                                 true -> {
@@ -1801,7 +1849,7 @@ machine build_case_failure_actuals_step(
 }
 
 machine build_case_failure_substituted_goal(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     formal_count: u64,
     dispatched_formal: u64,
@@ -1810,23 +1858,23 @@ machine build_case_failure_substituted_goal(
     law_goal: u64,
     field_scratch: @mutable [u64],
     actuals_scratch: @mutable [u64],
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
-) -> |ar|::TermWriteResult
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
+) -> |arena|::TermWriteResult
     requires arena_length <= nodes.length
     requires case_arity <= field_scratch.length
     requires formal_count <= actuals_scratch.length
     ensures result.next_length <= nodes.length
 {
-    let head: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_constant_node(case_constructor_declaration, 0u64));
-    let outcome: |ar|::TermWriteResult = match head.ok {
+    let head: |arena|::TermWriteResult = |arena|::arena_push_node(nodes, arena_length, |arena|::make_constant_node(case_constructor_declaration, 0u64));
+    let outcome: |arena|::TermWriteResult = match head.ok {
         false -> head,
         true -> {
-            let fields: |ar|::TermWriteResult = |fam|::fill_descending_variables_step(nodes, head.next_length, case_arity, 0u64, 0u64, field_scratch);
+            let fields: |arena|::TermWriteResult = |family|::fill_descending_variables_step(nodes, head.next_length, case_arity, 0u64, 0u64, field_scratch);
             match fields.ok {
                 false -> fields,
                 true -> {
-                    let constructor_value: |ar|::TermWriteResult = |ar|::arena_apply_arguments(
+                    let constructor_value: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
                         nodes,
                         fields.next_length,
                         head.handle,
@@ -1836,7 +1884,7 @@ machine build_case_failure_substituted_goal(
                     match constructor_value.ok {
                         false -> constructor_value,
                         true -> {
-                            let actuals: |ar|::TermWriteResult = build_case_failure_actuals_step(
+                            let actuals: |arena|::TermWriteResult = build_case_failure_actuals_step(
                                 nodes,
                                 constructor_value.next_length,
                                 formal_count,
@@ -1848,7 +1896,7 @@ machine build_case_failure_substituted_goal(
                             );
                             match actuals.ok {
                                 false -> actuals,
-                                true -> |ar|::arena_instantiate(nodes, actuals.next_length, law_goal, actuals_scratch, formal_count, walk_stack, eq_scratch)
+                                true -> |arena|::arena_instantiate(nodes, actuals.next_length, law_goal, actuals_scratch, formal_count, walk_stack, eq_scratch)
                             }
                         }
                     }
@@ -1860,7 +1908,7 @@ machine build_case_failure_substituted_goal(
 }
 
 public machine classify_failure_statement(
-    nodes: @mutable [|ar|::LawTermNode],
+    nodes: @mutable [|arena|::LawTermNode],
     arena_length: u64,
     proof_kind: u8,
     has_law_text: bool8,
@@ -1873,8 +1921,8 @@ public machine classify_failure_statement(
     applied_case_goal: u64,
     field_scratch: @mutable [u64],
     actuals_scratch: @mutable [u64],
-    walk_stack: @mutable [|ar|::TermWalkFrame],
-    eq_scratch: @mutable [|ar|::EqWorkItem]
+    walk_stack: @mutable [|arena|::TermWalkFrame],
+    eq_scratch: @mutable [|arena|::EqWorkItem]
 ) -> StatementKindResult {
     let base_template: u8 = match has_law_text {
         true -> STATEMENT_ENSURES,
@@ -1883,7 +1931,7 @@ public machine classify_failure_statement(
     let outcome: StatementKindResult = match {
         proof_kind == |judg|::LAW_PROOF_INTEGERS ->
             StatementKindResult {
-                constructor_declaration: |ar|::NO_TERM,
+                constructor_declaration: |arena|::NO_TERM,
                 substituted_goal: law_goal,
                 arena_length: arena_length,
                 template_kind: STATEMENT_INTEGERS,
@@ -1891,7 +1939,7 @@ public machine classify_failure_statement(
             },
         proof_kind == |judg|::LAW_PROOF_FAMILY ->
             StatementKindResult {
-                constructor_declaration: |ar|::NO_TERM,
+                constructor_declaration: |arena|::NO_TERM,
                 substituted_goal: law_goal,
                 arena_length: arena_length,
                 template_kind: STATEMENT_FAMILY,
@@ -1899,7 +1947,7 @@ public machine classify_failure_statement(
             },
         has_case && proof_kind == |judg|::LAW_PROOF_APPLIED_CASES ->
             StatementKindResult {
-                constructor_declaration: |ar|::NO_TERM,
+                constructor_declaration: |arena|::NO_TERM,
                 substituted_goal: applied_case_goal,
                 arena_length: arena_length,
                 template_kind: base_template,
@@ -1907,14 +1955,14 @@ public machine classify_failure_statement(
             },
         !(arena_length <= nodes.length && has_case && proof_kind == |judg|::LAW_PROOF_CASES && case_arity <= field_scratch.length && formal_count <= actuals_scratch.length) ->
             StatementKindResult {
-                constructor_declaration: |ar|::NO_TERM,
+                constructor_declaration: |arena|::NO_TERM,
                 substituted_goal: law_goal,
                 arena_length: arena_length,
                 template_kind: base_template,
                 has_case_name: false
             },
         _ -> {
-            let substituted: |ar|::TermWriteResult = build_case_failure_substituted_goal(
+            let substituted: |arena|::TermWriteResult = build_case_failure_substituted_goal(
                 nodes,
                 arena_length,
                 formal_count,

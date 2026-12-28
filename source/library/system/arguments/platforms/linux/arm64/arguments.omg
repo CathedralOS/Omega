@@ -38,7 +38,8 @@ LinuxArm64ArgumentFile satisfies |reader|::ArgumentFile {
     machine open(
         path: @[u8; 20]
     ) -> i32
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         LinuxArm64CommandLineIo::openat(-100, path, 0, 0)
     }
 
@@ -46,33 +47,37 @@ LinuxArm64ArgumentFile satisfies |reader|::ArgumentFile {
         path: @[u8; 20],
         output: @mutable [u8]
     ) -> i64
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         LinuxArm64CommandLineIo::readlinkat(-100, path, output)
     }
 
     machine read(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @mutable [u8]
     ) -> i64
-        reaches |process|::ProcessArguments {
-        LinuxArm64CommandLineIo::read(fd, bytes)
+        reaches |process|::ProcessArguments
+    {
+        LinuxArm64CommandLineIo::read(file_descriptor, bytes)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        LinuxArm64CommandLineIo::close(fd)
+        reaches none
+    {
+        LinuxArm64CommandLineIo::close(file_descriptor)
     }
 }
 
 public LinuxArm64CommandLine satisfies |arguments|::CommandLine {
     machine read_command_line_slice(
-        out_line: @mutable [u8]
+        output_line: @mutable [u8]
     ) -> u64
-        ensures result <= out_line.length
-        reaches |process|::ProcessArguments {
-        |reader|::read_command_line::<LinuxArm64ArgumentFile>(out_line)
+        ensures result <= output_line.length
+        reaches |process|::ProcessArguments
+    {
+        |reader|::read_command_line::<LinuxArm64ArgumentFile>(output_line)
     }
 }
 
@@ -81,7 +86,8 @@ public LinuxArm64ArgumentReader satisfies |arguments|::ProcessArgumentReader {
         index: u64,
         output: @mutable [u8]
     ) -> |arguments|::ArgumentRead
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         |reader|::read_argument::<LinuxArm64ArgumentFile>(index, output)
     }
 }
@@ -91,14 +97,16 @@ public LinuxArm64ProcessEnvironment satisfies |arguments|::ProcessEnvironmentRea
         name: @[u8],
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         |environment|::read_variable::<LinuxArm64ArgumentFile>(name, output)
     }
 
     machine read_executable_path(
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         |environment|::read_executable_path::<LinuxArm64ArgumentFile>(output)
     }
 }

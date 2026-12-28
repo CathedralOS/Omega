@@ -134,12 +134,12 @@ machine header_args_loop(
     let outcome: bool8 = match (index < app.arg_count) && (index < 6u64) {
         false -> true,
         true -> {
-            let arg: ReqArgSource = app.args[index];
-            match arg.kind {
+            let argument_value: ReqArgSource = app.args[index];
+            match argument_value.kind {
                 1u64 -> {
                     out[index] = ClosedReachArg {
                         kind: 1u64,
-                        identity: intern_id(interner, arg.a),
+                        identity: intern_id(interner, argument_value.a),
                         extra: 0u64
                     };
                     header_args_loop(app, interner, out, index + 1u64)
@@ -147,15 +147,15 @@ machine header_args_loop(
                 2u64 -> {
                     out[index] = ClosedReachArg {
                         kind: 2u64,
-                        identity: intern_id(interner, arg.a),
+                        identity: intern_id(interner, argument_value.a),
                         extra: 0u64
                     };
                     header_args_loop(app, interner, out, index + 1u64)
                 },
                 4u64 -> {
-                    let id_tok: u64 = intern_id(interner, arg.a);
-                    let val_tok: u64 = intern_id(interner, arg.b);
-                    out[index] = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
+                    let id_token: u64 = intern_id(interner, argument_value.a);
+                    let value_token: u64 = intern_id(interner, argument_value.b);
+                    out[index] = ClosedReachArg { kind: 4u64, identity: id_token, extra: value_token };
                     header_args_loop(app, interner, out, index + 1u64)
                 },
                 _ -> false
@@ -171,29 +171,29 @@ public machine header_arguments(
     app: @ReqAppSource,
     interner: @mutable InternTable
 ) -> PublishedArgsResult {
-    mutable out: [ClosedReachArg; 6];
+    mutable output_buffer: [ClosedReachArg; 6];
     let outcome: PublishedArgsResult = match (app.arg_count == 0u64) || app_has_machine_arg(app) {
         true -> PublishedArgsResult {
                 ok: true,
                 count: 0u64,
-                args: out,
+                args: output_buffer,
                 prepare_entry_machine: 0u64,
                 error_code: 0u64
             },
         false -> {
-            let ok: bool8 = header_args_loop(app, interner, @mutable out[..], 0u64);
-            match ok {
+            let header_arguments_succeeded: bool8 = header_args_loop(app, interner, @mutable output_buffer[..], 0u64);
+            match header_arguments_succeeded {
                 true -> PublishedArgsResult {
                         ok: true,
                         count: app.arg_count,
-                        args: out,
+                        args: output_buffer,
                         prepare_entry_machine: 0u64,
                         error_code: 0u64
                     },
                 false -> PublishedArgsResult {
                         ok: false,
                         count: 0u64,
-                        args: out,
+                        args: output_buffer,
                         prepare_entry_machine: 0u64,
                         error_code: 1u64
                     }
@@ -356,16 +356,16 @@ public machine callback_bounds_admits(
 ) -> bool8 {
     let forbid_svc: bool8 = (required_mask % 2u64) == 1u64;
     let forbid_susp: bool8 = ((required_mask / 2u64) % 2u64) == 1u64;
-    let forbid_blk: bool8 = ((required_mask / 4u64) % 2u64) == 1u64;
+    let forbid_block: bool8 = ((required_mask / 4u64) % 2u64) == 1u64;
     let forbid_cr: bool8 = ((required_mask / 8u64) % 2u64) == 1u64;
-    let req_term: bool8 = ((required_mask / 16u64) % 2u64) == 1u64;
+    let requirement_term: bool8 = ((required_mask / 16u64) % 2u64) == 1u64;
 
     let svc_bad: bool8 = forbid_svc && ((behavior_bits % 2u64) == 1u64);
     let susp_bad: bool8 = forbid_susp && (((behavior_bits / 2u64) % 2u64) == 1u64);
-    let blk_bad: bool8 = forbid_blk && (((behavior_bits / 4u64) % 2u64) == 1u64);
+    let block_invalid: bool8 = forbid_block && (((behavior_bits / 4u64) % 2u64) == 1u64);
     let cr_bad: bool8 = forbid_cr && (((behavior_bits / 8u64) % 2u64) == 1u64);
-    let term_bad: bool8 = req_term && (((behavior_bits / 16u64) % 2u64) == 0u64);
-    (!svc_bad) && (!susp_bad) && (!blk_bad) && (!cr_bad) && (!term_bad)
+    let term_bad: bool8 = requirement_term && (((behavior_bits / 16u64) % 2u64) == 0u64);
+    (!svc_bad) && (!susp_bad) && (!block_invalid) && (!cr_bad) && (!term_bad)
 }
 
 // Error codes: 0 = ok, 1 = missing/ambiguous contract, 2 = bounds rejected, 3 = duplicate prepare entry, 4 = invalid prepare shape
@@ -396,9 +396,9 @@ machine publish_callback_arg(
             0u64
         },
         4u64 -> {
-            let id_tok: u64 = intern_id(interner, arg.a);
-            let val_tok: u64 = intern_id(interner, arg.b);
-            $out_arg = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
+            let id_token: u64 = intern_id(interner, arg.a);
+            let value_token: u64 = intern_id(interner, arg.b);
+            $out_arg = ClosedReachArg { kind: 4u64, identity: id_token, extra: value_token };
             0u64
         },
         3u64 -> {
@@ -526,7 +526,7 @@ machine complete_boundaries_loop(
                 true ->
                     complete_boundaries_loop(boundaries, boundary_count, contracts, contract_count, interner, caller_entries, caller_entry_count, index + 1u64),
                 false -> {
-                    mutable out: [ClosedReachArg; 6];
+                    mutable output_buffer: [ClosedReachArg; 6];
                     mutable entry_machine: u64 = 0u64;
                     let error: u64 = publish_callback_args_loop(
                         @row.app,
@@ -534,7 +534,7 @@ machine complete_boundaries_loop(
                         contract_count,
                         row.is_prepare,
                         interner,
-                        @mutable out[..],
+                        @mutable output_buffer[..],
                         @mutable entry_machine,
                         0u64
                     );
@@ -544,8 +544,8 @@ machine complete_boundaries_loop(
                             mutable shape_err: u64 = 0u64;
                             match row.is_prepare {
                                 true -> {
-                                    let valid_shape: bool8 = (row.app.arg_count == 4u64) && (out[0u64].kind == 1u64) && (out[1u64].kind == 1u64)
-                                        && (out[2u64].kind == 3u64) && (out[3u64].kind == 2u64) && (entry_machine != 0u64);
+                                    let valid_shape: bool8 = (row.app.arg_count == 4u64) && (output_buffer[0u64].kind == 1u64) && (output_buffer[1u64].kind == 1u64)
+                                        && (output_buffer[2u64].kind == 3u64) && (output_buffer[3u64].kind == 2u64) && (entry_machine != 0u64);
                                     match valid_shape {
                                         false -> {
                                             shape_err = 4u64;
@@ -557,7 +557,7 @@ machine complete_boundaries_loop(
                                                     caller_entries[count] = PreparedActivationEntry {
                                                         preparation_boundary: row.boundary_id,
                                                         entry_machine: entry_machine,
-                                                        storage_plan: out[3u64].identity
+                                                        storage_plan: output_buffer[3u64].identity
                                                     };
                                                     $caller_entry_count = count + 1u64;
                                                 },
@@ -577,7 +577,7 @@ machine complete_boundaries_loop(
                                         has_application: row.has_application,
                                         app: row.app,
                                         completed_arg_count: row.app.arg_count,
-                                        completed_args: out
+                                        completed_args: output_buffer
                                     };
                                     complete_boundaries_loop(
                                         boundaries,

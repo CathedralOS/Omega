@@ -6,11 +6,12 @@
 mod project;
 
 fn run(build: &str, source: &str, expected: &[u8]) {
-    let dir = project::stage(
+    let directory = project::stage(
         "pruned-boundary",
         &[("build.omg", build), ("main.omg", source)],
     );
-    let output = project::build_and_run(dir.path(), &["--target", "linux_x86_64", "build.omg"]);
+    let output =
+        project::build_and_run(directory.path(), &["--target", "linux_x86_64", "build.omg"]);
     assert!(
         output.status.success(),
         "{}",
@@ -108,12 +109,12 @@ machine first() satisfies Tests::run crashes? Trap {
 machine second() satisfies Tests::run {}
 machine main() {}
 "#;
-    let dir = project::stage(
+    let directory = project::stage(
         "test-entry-roots",
         &[("build.omg", build), ("main.omg", source)],
     );
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(dir.path())
+        .current_dir(directory.path())
         .env("OMEGA_TEST_TIMINGS", "1")
         .args([
             "build",

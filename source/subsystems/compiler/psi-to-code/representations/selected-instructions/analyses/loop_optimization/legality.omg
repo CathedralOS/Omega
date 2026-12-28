@@ -3,10 +3,10 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/legality.rs`
 // using flat caller-owned slices and fail-closed checks on unknown tags.
 
-use simd_cost.omg as sc;
-use feature_availability.omg as fa;
-use function_machine_context.omg as fmc;
-use loop_optimization/cost.omg as lc;
+use simd_cost.omg;
+use feature_availability.omg;
+use function_machine_context.omg;
+use loop_optimization/cost.omg;
 
 public const WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 16u32;
 public const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 12u32;
@@ -55,7 +55,7 @@ public data LoopVolatility [copy] {
 public data LoopLegalityTarget [copy] {
     has_zmm_units: bool8;
     zmm_units: u16;
-    zmm_execution: |lc|::ZmmExecution;
+    zmm_execution: |cost|::ZmmExecution;
     architecture: u8;
     is_win64_abi: bool8;
     uses_destructive_two_address_sse: bool8;
@@ -90,7 +90,7 @@ public data Tier2LegalityStatus [copy] {
 }
 
 public data Tier2LegalityVerdict [copy] {
-    shape: |lc|::LoopShape;
+    shape: |cost|::LoopShape;
     status: Tier2LegalityStatus;
     required_gprs: u16;
     available_gprs: u16;
@@ -232,9 +232,9 @@ machine bank_tag(
     reaches none
 {
     transition bank {
-        LoopVectorBank::Baseline -> |fmc|::VECTOR_BANK_BASELINE,
-        LoopVectorBank::ShortEvex -> |fmc|::VECTOR_BANK_SHORT_EVEX,
-        LoopVectorBank::Zmm -> |fmc|::VECTOR_BANK_ZMM
+        LoopVectorBank::Baseline -> |function_machine_context|::VECTOR_BANK_BASELINE,
+        LoopVectorBank::ShortEvex -> |function_machine_context|::VECTOR_BANK_SHORT_EVEX,
+        LoopVectorBank::Zmm -> |function_machine_context|::VECTOR_BANK_ZMM
     }
 }
 
@@ -286,7 +286,7 @@ public machine target_supports_zmm_widening(
 ) -> bool8
     reaches none
 {
-    target.has_zmm_units && target.architecture == |sc|::ARCH_X86_64
+    target.has_zmm_units && target.architecture == |simd_cost|::ARCH_X86_64
 }
 
 public machine abi_vector_volatility(
@@ -296,7 +296,7 @@ public machine abi_vector_volatility(
 ) -> LoopVolatility
     reaches none
 {
-    let outcome: LoopVolatility = match architecture == |sc|::ARCH_X86_64 {
+    let outcome: LoopVolatility = match architecture == |simd_cost|::ARCH_X86_64 {
         true ->
             match is_win64_abi {
                 true -> {
@@ -313,7 +313,7 @@ public machine abi_vector_volatility(
                     }
             },
         false ->
-            match architecture == |sc|::ARCH_AARCH64 {
+            match architecture == |simd_cost|::ARCH_AARCH64 {
                 true ->
                     LoopVolatility {
                         volatile_vector_units: min_u16(allocatable_vectors, 24u16),
@@ -341,10 +341,10 @@ public machine loop_legality_target_from_capacity(
     LoopLegalityTarget {
         has_zmm_units: false,
         zmm_units: 0u16,
-        zmm_execution: |lc|::ZmmExecution::Split256,
+        zmm_execution: |cost|::ZmmExecution::Split256,
         architecture: architecture,
         is_win64_abi: is_win64_abi,
-        uses_destructive_two_address_sse: architecture == |sc|::ARCH_X86_64 && !has_vex_three_operand,
+        uses_destructive_two_address_sse: architecture == |simd_cost|::ARCH_X86_64 && !has_vex_three_operand,
         allocatable_gpr_units: allocatable_gpr_units,
         allocatable_vector_units: allocatable_vector_units,
         volatile_vector_units: volatility.volatile_vector_units,
@@ -353,8 +353,8 @@ public machine loop_legality_target_from_capacity(
 }
 
 public machine loop_legality_target_for_block(
-    machine_context: @|fmc|::FunctionMachineContext,
-    availability: @[|fa|::BlockAvailabilityEntry],
+    machine_context: @|function_machine_context|::FunctionMachineContext,
+    availability: @[|feature_availability|::BlockAvailabilityEntry],
     block_count: u64,
     block_id: u32,
     bank: LoopVectorBank,
@@ -363,11 +363,11 @@ public machine loop_legality_target_for_block(
     requires block_count <= availability.length
     reaches none
 {
-    let x86_bits: u32 = |fa|::x86_features_at_block(availability, block_count, block_id);
-    let has_avx512f: bool8 = (x86_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) != 0u32;
-    let has_avx512bw: bool8 = (x86_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512BW)) != 0u32;
-    let is_win64: bool8 = |fmc|::context_is_external_win64(machine_context);
-    let vec_capacity: u16 = |fmc|::context_vector_bank_capacity(machine_context, availability, block_count, block_id, bank_tag(bank));
+    let x86_bits: u32 = |feature_availability|::x86_features_at_block(availability, block_count, block_id);
+    let has_avx512f: bool8 = (x86_bits & |feature_availability|::x86_feature_bit(|feature_availability|::X86_FEAT_AVX512F)) != 0u32;
+    let has_avx512bw: bool8 = (x86_bits & |feature_availability|::x86_feature_bit(|feature_availability|::X86_FEAT_AVX512BW)) != 0u32;
+    let is_win64: bool8 = |function_machine_context|::context_is_external_win64(machine_context);
+    let vec_capacity: u16 = |function_machine_context|::context_vector_bank_capacity(machine_context, availability, block_count, block_id, bank_tag(bank));
     let base: LoopLegalityTarget = loop_legality_target_from_capacity(
         machine_context.target_arch,
         is_win64,
@@ -378,10 +378,17 @@ public machine loop_legality_target_for_block(
     let outcome: LoopLegalityTarget = match has_avx512f && has_avx512bw {
         false -> base,
         true -> {
-            let zmm_cap: u16 = |fmc|::context_vector_capacity_at_block(machine_context, availability, block_count, block_id, false, true);
+            let zmm_capacity: u16 = |function_machine_context|::context_vector_capacity_at_block(
+                machine_context,
+                availability,
+                block_count,
+                block_id,
+                false,
+                true
+            );
             LoopLegalityTarget {
-                has_zmm_units: zmm_cap > 0u16,
-                zmm_units: zmm_cap,
+                has_zmm_units: zmm_capacity > 0u16,
+                zmm_units: zmm_capacity,
                 zmm_execution: base.zmm_execution,
                 architecture: base.architecture,
                 is_win64_abi: base.is_win64_abi,
@@ -401,7 +408,7 @@ public machine loop_vector_bank_for_zmm(
 ) -> LoopVectorBank
     reaches none
 {
-    let outcome: LoopVectorBank = match (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) != 0u32 {
+    let outcome: LoopVectorBank = match (x86_features & |feature_availability|::x86_feature_bit(|feature_availability|::X86_FEAT_AVX512F)) != 0u32 {
         true -> LoopVectorBank::Zmm,
         false -> LoopVectorBank::Baseline
     };
@@ -416,7 +423,7 @@ public machine loop_vector_bank_for_short_forms(
     requires form_count <= form_evex_ok.length
     reaches none
 {
-    let outcome: LoopVectorBank = match form_count == 0u64 || (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) == 0u32 {
+    let outcome: LoopVectorBank = match form_count == 0u64 || (x86_features & |feature_availability|::x86_feature_bit(|feature_availability|::X86_FEAT_AVX512F)) == 0u32 {
         true -> LoopVectorBank::Baseline,
         false -> check_all(form_evex_ok, form_count, 0u64)
     };
@@ -457,7 +464,7 @@ public machine loop_vector_bank_for_loop(
     requires operand_count <= operands.length && short_class_count <= short_classes.length && eligible_short_count <= eligible_short.length
     reaches none
 {
-    let outcome: LoopVectorBank = match (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) == 0u32 {
+    let outcome: LoopVectorBank = match (x86_features & |feature_availability|::x86_feature_bit(|feature_availability|::X86_FEAT_AVX512F)) == 0u32 {
         true -> LoopVectorBank::Baseline,
         false ->
             scan(
@@ -524,8 +531,8 @@ public machine loop_vector_bank_for_loop(
                 let is_short: bool8 = contains_u32(short_classes, short_class_count, operand.class_id, 0u64);
                 match is_short {
                     true -> {
-                        let vreg_idx: u64 = operand.vreg as u64;
-                        let short_ok: bool8 = vreg_idx < eligible_short_count && eligible_short[vreg_idx] && operand.supports_evex_vl;
+                        let virtual_register_index: u64 = operand.vreg as u64;
+                        let short_ok: bool8 = virtual_register_index < eligible_short_count && eligible_short[virtual_register_index] && operand.supports_evex_vl;
                         match short_ok {
                             false -> LoopVectorBank::Baseline,
                             true ->
@@ -705,13 +712,13 @@ public machine compute_vector_bank_capacities(
                 },
             true -> {
                 let view: RegViewRow = views[index];
-                let skip_vl: bool8 = bank_tag(bank) != |fmc|::VECTOR_BANK_SHORT_EVEX && view.requires_vl;
+                let skip_vl: bool8 = bank_tag(bank) != |function_machine_context|::VECTOR_BANK_SHORT_EVEX && view.requires_vl;
                 let skip: bool8 = !view.allocatable || view.unit_count == 0u8 || view.uses_reserved_unit || skip_vl;
                 match skip {
                     true -> scan(bank, classes, class_count, views, view_count, gpr_units, vector_units, index + 1u64, gpr_count, vector_count),
                     false -> {
                         let is_vec_base: bool8 = view.bits >= 128u16 && view.bits <= 256u16 && class_is_vector(classes, class_count, view.class_id, 0u64);
-                        let is_vec_zmm: bool8 = bank_tag(bank) == |fmc|::VECTOR_BANK_ZMM && view.is_zmm_encoding;
+                        let is_vec_zmm: bool8 = bank_tag(bank) == |function_machine_context|::VECTOR_BANK_ZMM && view.is_zmm_encoding;
                         match is_vec_base || is_vec_zmm {
                             true -> {
                                 let dup: bool8 = slice_contains_u32(@vector_units[..], vector_count, view.primary_unit, 0u64);
@@ -747,9 +754,9 @@ public machine compute_vector_bank_capacities(
 
 public machine validate_loop_shape_tier2(
     target: @LoopLegalityTarget,
-    profile: @|lc|::LoopSimdProfile,
+    profile: @|cost|::LoopSimdProfile,
     constraints: @LoopRegisterConstraints,
-    shape: |lc|::LoopShape
+    shape: |cost|::LoopShape
 ) -> Tier2LegalityVerdict
     reaches none
 {
@@ -760,7 +767,7 @@ public machine validate_loop_shape_tier2(
         }
     );
     let effective_wide: bool8 = shape.iterations_per_vector > 1u32;
-    let is_x86: bool8 = target.architecture == |sc|::ARCH_X86_64;
+    let is_x86: bool8 = target.architecture == |simd_cost|::ARCH_X86_64;
     let required_gprs: u16 = sat_add_u16(
         sat_add_u16(sat_add_u16(constraints.live_through_gprs, constraints.body_peak_gprs), constraints.early_clobber_gprs),
         sat_add_u16(bool_u16(constraints.backedge_transport_copies > 0u16), bool_u16(interleave > 1u16 && !is_x86))
@@ -815,7 +822,7 @@ public machine validate_loop_shape_tier2(
     };
     let extra_callee_save: u16 = sat_sub_u16(active_vectors, volatile_count);
     let callee_save_q4: u32 = sat_mul_u32(extra_callee_save as u32, target.callee_save_vector_cost_quarter_cycles);
-    let loop_budget: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(@profile.base, effective_wide);
+    let loop_budget: |simd_cost|::RegisterBudget = |simd_cost|::simd_profile_loop_registers(@profile.base, effective_wide);
     let spill_q4: u32 = sat_mul_u32(
         sat_add_u32(
             sat_mul_u32(estimated_gpr_spills as u32, loop_budget.gpr_spill_cycles),

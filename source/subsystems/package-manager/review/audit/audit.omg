@@ -9,7 +9,7 @@
 // Mirrors `source-rust/subsystems/package-manager/review/audit/audit.rs` 1:1 with a flat
 // 2D trace buffer and proved termination on every loop.
 
-use snapshot.omg as sn;
+use snapshot.omg;
 
 public const CONTEXT_LINES: u64 = 3u64;
 public const MAX_UNBOUNDED_SIDE_LINES: u64 = 1048576u64;
@@ -178,12 +178,12 @@ public machine bounded_output_push_byte(
     buffer: @mutable [u8],
     byte: u8
 ) -> u8 {
-    let outcome: u8 = match state.len < state.maximum_bytes && state.len < buffer.length {
+    let outcome: u8 = match
+    state.len < state.maximum_bytes && state.len < buffer.length {
         false -> {
             state.required_at_least = sat_add_u64(state.len, 1u64);
             AUDIT_ERR_OUTPUT_EXCEEDED
-        },
-        _ -> {
+        }, _ -> {
             match state.measure_only {
                 true -> {},
                 _ -> {
@@ -193,7 +193,8 @@ public machine bounded_output_push_byte(
             state.len = state.len + 1u64;
             AUDIT_OK
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -204,12 +205,12 @@ public machine bounded_output_push(
 ) -> u8 {
     let current: u64 = state.len;
     let add: u64 = bytes.length;
-    let outcome: u8 = match current <= state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
+    let outcome: u8 = match current <=
+    state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
         false -> {
             state.required_at_least = sat_add_u64(current, add);
             AUDIT_ERR_OUTPUT_EXCEEDED
-        },
-        _ -> {
+        }, _ -> {
             match state.measure_only {
                 true -> {},
                 _ -> {
@@ -219,7 +220,8 @@ public machine bounded_output_push(
             state.len = current + add;
             AUDIT_OK
         }
-    };
+    }
+    ;
     outcome
 
     machine copy_bytes(
@@ -363,24 +365,23 @@ public machine bounded_output_push_escaped(
 ) -> u8 {
     let measured: EscapedMeasure = measure_escaped_bytes(bytes);
     let current: u64 = state.len;
-    let outcome: u8 = match measured.overflow || current > state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length
-            || measured.bytes > buffer.length - current {
+    let outcome: u8 = match measured.overflow || current >
+    state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length || measured.bytes > buffer.length - current {
         true -> {
             state.required_at_least = match measured.overflow {
                 true -> 18446744073709551615u64,
                 _ -> sat_add_u64(current, measured.bytes)
             };
             AUDIT_ERR_OUTPUT_EXCEEDED
-        },
-        _ ->
-            match state.measure_only {
-                true -> {
-                    state.len = current + measured.bytes;
-                    AUDIT_OK
-                },
-                _ -> step(state, buffer, bytes, 0u64)
-            }
-    };
+        }, _ -> match
+        state.measure_only {
+            true -> {
+                state.len = current + measured.bytes;
+                AUDIT_OK
+            }, _ -> step(state, buffer, bytes, 0u64)
+        }
+    }
+    ;
     outcome
 
     machine step(
@@ -448,14 +449,14 @@ public machine is_model_text(
     {
         let outcome: bool8 = match index < bytes.length {
             true -> {
-                let b0: u8 = bytes[index];
-                match b0 == 0u8 {
+                let input_byte_0: u8 = bytes[index];
+                match input_byte_0 == 0u8 {
                     true -> false,
                     _ ->
-                        match b0 < 128u8 {
+                        match input_byte_0 < 128u8 {
                             true -> scan(bytes, index + 1u64),
                             _ ->
-                                match b0 >= 194u8 && b0 <= 223u8 {
+                                match input_byte_0 >= 194u8 && input_byte_0 <= 223u8 {
                                     true ->
                                         match bytes.length >= 2u64 && index <= bytes.length - 2u64 {
                                             true -> {
@@ -468,7 +469,7 @@ public machine is_model_text(
                                             _ -> false
                                         },
                                     _ ->
-                                        match b0 >= 224u8 && b0 <= 239u8 {
+                                        match input_byte_0 >= 224u8 && input_byte_0 <= 239u8 {
                                             true ->
                                                 match bytes.length >= 3u64 && index <= bytes.length - 3u64 {
                                                     true -> {
@@ -476,10 +477,10 @@ public machine is_model_text(
                                                         let i2: u64 = i1 + 1u64;
                                                         let b1: u8 = bytes[i1];
                                                         let b2: u8 = bytes[i2];
-                                                        let ok_b1: bool8 = match b0 == 224u8 {
+                                                        let ok_b1: bool8 = match input_byte_0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
-                                                                match b0 == 237u8 {
+                                                                match input_byte_0 == 237u8 {
                                                                     true -> b1 >= 128u8 && b1 <= 159u8,
                                                                     _ -> is_cont(b1)
                                                                 }
@@ -492,7 +493,7 @@ public machine is_model_text(
                                                     _ -> false
                                                 },
                                             _ ->
-                                                match b0 >= 240u8 && b0 <= 244u8 {
+                                                match input_byte_0 >= 240u8 && input_byte_0 <= 244u8 {
                                                     true ->
                                                         match bytes.length >= 4u64 && index <= bytes.length - 4u64 {
                                                             true -> {
@@ -501,16 +502,16 @@ public machine is_model_text(
                                                                 let i3: u64 = i2 + 1u64;
                                                                 let b1: u8 = bytes[i1];
                                                                 let b2: u8 = bytes[i2];
-                                                                let b3: u8 = bytes[i3];
-                                                                let ok_b1: bool8 = match b0 == 240u8 {
+                                                                let input_byte_3: u8 = bytes[i3];
+                                                                let ok_b1: bool8 = match input_byte_0 == 240u8 {
                                                                     true -> b1 >= 144u8 && b1 <= 191u8,
                                                                     _ ->
-                                                                        match b0 == 244u8 {
+                                                                        match input_byte_0 == 244u8 {
                                                                             true -> b1 >= 128u8 && b1 <= 143u8,
                                                                             _ -> is_cont(b1)
                                                                         }
                                                                 };
-                                                                match ok_b1 && is_cont(b2) && is_cont(b3) {
+                                                                match ok_b1 && is_cont(b2) && is_cont(input_byte_3) {
                                                                     true -> scan(bytes, i3 + 1u64),
                                                                     _ -> false
                                                                 }
@@ -1175,12 +1176,12 @@ public machine myers_diff_into(
             true -> {
                 let prior_d: u64 = depth - 1u64;
                 let prior_row: u64 = prior_d * prior_d;
-                let prior_len: u64 = prior_d * 2u64 + 1u64;
+                let prior_length: u64 = prior_d * 2u64 + 1u64;
                 let prior_frontier_start: u64 = maximum - prior_d;
-                match prior_row <= trace.length && prior_len <= trace.length - prior_row && first_value + maximum >= second_value && (first_value + maximum - second_value) < width {
+                match prior_row <= trace.length && prior_length <= trace.length - prior_row && first_value + maximum >= second_value && (first_value + maximum - second_value) < width {
                     false -> AUDIT_ERR_CAPACITY,
                     _ -> {
-                        let prior_slice: @[u64] = @trace[prior_row..prior_row + prior_len];
+                        let prior_slice: @[u64] = @trace[prior_row..prior_row + prior_length];
                         let index: u64 = first_value + maximum - second_value;
                         let is_down: bool8 = match index + depth == maximum {
                             true -> true,
@@ -1207,26 +1208,26 @@ public machine myers_diff_into(
                                         }
                                 }
                         };
-                        let prior_idx_ok: bool8 = match is_down {
+                        let prior_index_ok: bool8 = match is_down {
                             true -> index + 1u64 < width && index + 1u64 >= prior_frontier_start && (index + 1u64 - prior_frontier_start) < prior_slice.length,
                             _ -> index > 0u64 && index - 1u64 >= prior_frontier_start && (index - 1u64 - prior_frontier_start) < prior_slice.length
                         };
-                        match prior_idx_ok {
+                        match prior_index_ok {
                             false -> AUDIT_ERR_CAPACITY,
                             _ -> {
-                                let prior_idx: u64 = match is_down {
+                                let prior_index: u64 = match is_down {
                                     true -> index + 1u64,
                                     _ -> index - 1u64
                                 };
-                                let px_p1: u64 = prior_slice[prior_idx - prior_frontier_start];
+                                let px_p1: u64 = prior_slice[prior_index - prior_frontier_start];
                                 let prior_x: u64 = match px_p1 > 0u64 {
                                     true -> px_p1 - 1u64,
                                     _ -> 0u64
                                 };
-                                match prior_x <= MAX_UNBOUNDED_SIDE_LINES && prior_x + maximum >= prior_idx && (prior_x + maximum - prior_idx) <= MAX_UNBOUNDED_SIDE_LINES {
+                                match prior_x <= MAX_UNBOUNDED_SIDE_LINES && prior_x + maximum >= prior_index && (prior_x + maximum - prior_index) <= MAX_UNBOUNDED_SIDE_LINES {
                                     false -> AUDIT_ERR_CAPACITY,
                                     _ -> {
-                                        let prior_y: u64 = prior_x + maximum - prior_idx;
+                                        let prior_y: u64 = prior_x + maximum - prior_index;
                                         let sn: SnakeOut = unwind_snake(first_value, second_value, prior_x, prior_y, out_edits, out_edit_count);
                                         match sn.status != AUDIT_OK {
                                             true -> sn.status,
@@ -1278,9 +1279,9 @@ public machine myers_diff_into(
                 match tail.status != AUDIT_OK {
                     true -> tail.status,
                     _ -> {
-                        let s1: u8 = unwind_tail_rem(tail.x, out_edits, out_edit_count);
-                        match s1 != AUDIT_OK {
-                            true -> s1,
+                        let unwind_tail_remaining_status: u8 = unwind_tail_rem(tail.x, out_edits, out_edit_count);
+                        match unwind_tail_remaining_status != AUDIT_OK {
+                            true -> unwind_tail_remaining_status,
                             _ -> unwind_tail_add(tail.y, out_edits, out_edit_count)
                         }
                     }
@@ -1349,22 +1350,26 @@ public machine render_source_line(
     ) -> u8
         requires line.start <= source_bytes.length && line.len <= source_bytes.length - line.start
     {
-        let s0: u8 = bounded_output_push(out_state, out_buf, lane);
-        let outcome: u8 = match s0 != AUDIT_OK {
-            true -> s0,
+        let bounded_output_push_status: u8 = bounded_output_push(out_state, out_buf, lane);
+        let outcome: u8 = match bounded_output_push_status != AUDIT_OK {
+            true -> bounded_output_push_status,
             _ -> {
                 let sep_lf: [u8; 4] = " lf ";
                 let sep_none: [u8; 6] = " none ";
-                let s1: u8 = match line.has_lf {
+                let bounded_output_push_status_2: u8 = match line.has_lf {
                     true -> bounded_output_push(out_state, out_buf, @sep_lf[..]),
                     _ -> bounded_output_push(out_state, out_buf, @sep_none[..])
                 };
-                match s1 != AUDIT_OK {
-                    true -> s1,
+                match bounded_output_push_status_2 != AUDIT_OK {
+                    true -> bounded_output_push_status_2,
                     _ -> {
-                        let s2: u8 = bounded_output_push_escaped(out_state, out_buf, @source_bytes[line.start..line.start + line.len]);
-                        match s2 != AUDIT_OK {
-                            true -> s2,
+                        let bounded_output_push_escaped_status: u8 = bounded_output_push_escaped(
+                            out_state,
+                            out_buf,
+                            @source_bytes[line.start..line.start + line.len]
+                        );
+                        match bounded_output_push_escaped_status != AUDIT_OK {
+                            true -> bounded_output_push_escaped_status,
                             _ -> bounded_output_push_byte(out_state, out_buf, 10u8)
                         }
                     }
@@ -1623,18 +1628,18 @@ public machine render_hunks_streaming(
         let outcome: u8 = match nums.cursor < end {
             true -> {
                 let entry: Edit = edits[nums.cursor];
-                let lbl_ctx: [u8; 7] = "context";
-                let lbl_rem: [u8; 7] = "removed";
+                let context_label: [u8; 7] = "context";
+                let removed_label: [u8; 7] = "removed";
                 let lbl_add: [u8; 5] = "added";
-                let st: u8 = match entry.kind {
+                let render_source_line_status: u8 = match entry.kind {
                     0u8 ->
                         match entry.baseline < base_n {
-                            true -> render_source_line(out_state, out_buf, @lbl_ctx[..], base_bytes, base_lines[entry.baseline]),
+                            true -> render_source_line(out_state, out_buf, @context_label[..], base_bytes, base_lines[entry.baseline]),
                             _ -> AUDIT_ERR_CAPACITY
                         },
                     1u8 ->
                         match entry.baseline < base_n {
-                            true -> render_source_line(out_state, out_buf, @lbl_rem[..], base_bytes, base_lines[entry.baseline]),
+                            true -> render_source_line(out_state, out_buf, @removed_label[..], base_bytes, base_lines[entry.baseline]),
                             _ -> AUDIT_ERR_CAPACITY
                         },
                     _ ->
@@ -1643,8 +1648,8 @@ public machine render_hunks_streaming(
                             _ -> AUDIT_ERR_CAPACITY
                         }
                 };
-                match st != AUDIT_OK {
-                    true -> st,
+                match render_source_line_status != AUDIT_OK {
+                    true -> render_source_line_status,
                     _ -> {
                         advance_one(entry, nums);
                         nums.cursor = nums.cursor + 1u64;
@@ -1686,42 +1691,42 @@ public machine render_hunks_streaming(
                     _ -> {
                         skip_to(edits, edit_n, hunk_start, nums);
                         let counts: HunkLineCounts = count_hunk_lines(edits, scanned.hunk_end, hunk_start, 0u64, 0u64);
-                        let hdr: [u8; 5] = "hunk ";
+                        let header: [u8; 5] = "hunk ";
                         let ftr: [u8; 9] = "end_hunk\n";
-                        let s0: u8 = bounded_output_push(out_state, out_buf, @hdr[..]);
-                        let s1: u8 = match s0 == AUDIT_OK {
+                        let bounded_output_push_status: u8 = bounded_output_push(out_state, out_buf, @header[..]);
+                        let bounded_output_push_u64_status: u8 = match bounded_output_push_status == AUDIT_OK {
                             true -> bounded_output_push_u64(out_state, out_buf, nums.old_line),
-                            _ -> s0
+                            _ -> bounded_output_push_status
                         };
-                        let s2: u8 = match s1 == AUDIT_OK {
+                        let bounded_output_push_byte_status: u8 = match bounded_output_push_u64_status == AUDIT_OK {
                             true -> bounded_output_push_byte(out_state, out_buf, 32u8),
-                            _ -> s1
+                            _ -> bounded_output_push_u64_status
                         };
-                        let s3: u8 = match s2 == AUDIT_OK {
+                        let bounded_output_push_u64_status_2: u8 = match bounded_output_push_byte_status == AUDIT_OK {
                             true -> bounded_output_push_u64(out_state, out_buf, counts.old_count),
-                            _ -> s2
+                            _ -> bounded_output_push_byte_status
                         };
-                        let s4: u8 = match s3 == AUDIT_OK {
+                        let bounded_output_push_byte_status_2: u8 = match bounded_output_push_u64_status_2 == AUDIT_OK {
                             true -> bounded_output_push_byte(out_state, out_buf, 32u8),
-                            _ -> s3
+                            _ -> bounded_output_push_u64_status_2
                         };
-                        let s5: u8 = match s4 == AUDIT_OK {
+                        let bounded_output_push_u64_status_3: u8 = match bounded_output_push_byte_status_2 == AUDIT_OK {
                             true -> bounded_output_push_u64(out_state, out_buf, nums.new_line),
-                            _ -> s4
+                            _ -> bounded_output_push_byte_status_2
                         };
-                        let s6: u8 = match s5 == AUDIT_OK {
+                        let bounded_output_push_byte_status_3: u8 = match bounded_output_push_u64_status_3 == AUDIT_OK {
                             true -> bounded_output_push_byte(out_state, out_buf, 32u8),
-                            _ -> s5
+                            _ -> bounded_output_push_u64_status_3
                         };
-                        let s7: u8 = match s6 == AUDIT_OK {
+                        let bounded_output_push_u64_status_4: u8 = match bounded_output_push_byte_status_3 == AUDIT_OK {
                             true -> bounded_output_push_u64(out_state, out_buf, counts.new_count),
-                            _ -> s6
+                            _ -> bounded_output_push_byte_status_3
                         };
-                        let s8: u8 = match s7 == AUDIT_OK {
+                        let bounded_output_push_byte_status_4: u8 = match bounded_output_push_u64_status_4 == AUDIT_OK {
                             true -> bounded_output_push_byte(out_state, out_buf, 10u8),
-                            _ -> s7
+                            _ -> bounded_output_push_u64_status_4
                         };
-                        let s9: u8 = match s8 == AUDIT_OK {
+                        let emit_hunk_lines_status: u8 = match bounded_output_push_byte_status_4 == AUDIT_OK {
                             true ->
                                 match nums.cursor <= edit_n {
                                     true ->
@@ -1741,13 +1746,13 @@ public machine render_hunks_streaming(
                                         ),
                                     _ -> AUDIT_ERR_CAPACITY
                                 },
-                            _ -> s8
+                            _ -> bounded_output_push_byte_status_4
                         };
-                        let s10: u8 = match s9 == AUDIT_OK {
+                        let bounded_output_push_status_2: u8 = match emit_hunk_lines_status == AUDIT_OK {
                             true -> bounded_output_push(out_state, out_buf, @ftr[..]),
-                            _ -> s9
+                            _ -> emit_hunk_lines_status
                         };
-                        match s10 == AUDIT_OK {
+                        match bounded_output_push_status_2 == AUDIT_OK {
                             true -> {
                                 let next_remaining: u64 = edit_n - scanned.next_search_index;
                                 match next_remaining < remaining_edits {
@@ -1770,7 +1775,7 @@ public machine render_hunks_streaming(
                                     _ -> AUDIT_OK
                                 }
                             },
-                            _ -> s10
+                            _ -> bounded_output_push_status_2
                         }
                     }
                 }
@@ -1790,12 +1795,12 @@ public machine review_audit_is_model_text(
 public machine review_audit_classify_file_content_review(
     base_pool: @[u8],
     has_base: bool8,
-    base_e: |sn|::SnapshotEntry,
+    base_e: |snapshot|::SnapshotEntry,
     cand_pool: @[u8],
     has_cand: bool8,
-    cand_e: |sn|::SnapshotEntry
+    cand_e: |snapshot|::SnapshotEntry
 ) -> u8 {
-    |sn|::classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e)
+    |snapshot|::classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e)
 }
 
 public machine review_audit_split_lines(
@@ -1826,7 +1831,7 @@ public machine review_audit_myers_diff_into(
 
 public machine review_audit_render_hunks_streaming(
     out_state: @mutable BoundedOutputState,
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     base_bytes: @[u8],
     base_lines: @[SourceLine],
     base_n: u64,
@@ -1838,44 +1843,44 @@ public machine review_audit_render_hunks_streaming(
 ) -> u8
     requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
 {
-    render_hunks_streaming(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
+    render_hunks_streaming(out_state, output_buffer, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
 }
 
 public machine review_audit_merge_changed_entries(
     base_pool: @[u8],
-    base_entries: @[|sn|::SnapshotEntry],
+    base_entries: @[|snapshot|::SnapshotEntry],
     base_n: u64,
     cand_pool: @[u8],
-    cand_entries: @[|sn|::SnapshotEntry],
+    cand_entries: @[|snapshot|::SnapshotEntry],
     cand_n: u64,
-    out_changed: @mutable [|sn|::ChangedEntry],
+    out_changed: @mutable [|snapshot|::ChangedEntry],
     out_count: @mutable CountOut
 ) -> u8
     requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64
 {
-    |sn|::merge_changed_entries(base_pool, base_entries, base_n, cand_pool, cand_entries, cand_n, out_changed, out_count)
+    |snapshot|::merge_changed_entries(base_pool, base_entries, base_n, cand_pool, cand_entries, cand_n, out_changed, out_count)
 }
 
 public machine review_audit_render_entry_into(
     out_state: @mutable BoundedOutputState,
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     budget: @mutable DiffBudget,
     path: @[u8],
     base_pool: @[u8],
     has_base: bool8,
-    base_e: |sn|::SnapshotEntry,
+    base_e: |snapshot|::SnapshotEntry,
     cand_pool: @[u8],
     has_cand: bool8,
-    cand_e: |sn|::SnapshotEntry,
+    cand_e: |snapshot|::SnapshotEntry,
     base_lines: @mutable [SourceLine],
     cand_lines: @mutable [SourceLine],
     frontier: @mutable [u64],
     trace: @mutable [u64],
     edits: @mutable [Edit]
 ) -> u8 {
-    |sn|::render_entry_into(
+    |snapshot|::render_entry_into(
         out_state,
-        out_buf,
+        output_buffer,
         budget,
         path,
         base_pool,

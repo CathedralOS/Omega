@@ -259,14 +259,14 @@ machine search_qualification(
     let outcome: bool8 = match low < high {
         false -> false,
         true -> {
-            let mid: u64 = low + (high - low) / 2;
-            match mid >= low && mid < high {
+            let midpoint: u64 = low + (high - low) / 2;
+            match midpoint >= low && midpoint < high {
                 false -> false,
                 true -> {
-                    let order: u8 = compare_qualification_rows(segments, rows[mid], target);
+                    let order: u8 = compare_qualification_rows(segments, rows[midpoint], target);
                     match {
-                        order == CMP_LESS -> search_qualification(segments, rows, target, mid + 1, high),
-                        order == CMP_GREATER -> search_qualification(segments, rows, target, low, mid),
+                        order == CMP_LESS -> search_qualification(segments, rows, target, midpoint + 1, high),
+                        order == CMP_GREATER -> search_qualification(segments, rows, target, low, midpoint),
                         _ -> order == CMP_EQUAL
                     }
                 }
@@ -297,12 +297,12 @@ machine search_domain(
     let outcome: DomainLookupResult = match low < high {
         false -> missing,
         true -> {
-            let mid: u64 = low + (high - low) / 2;
+            let midpoint: u64 = low + (high - low) / 2;
             match {
-                mid < low || mid >= high -> missing,
-                domains[mid].id < identity -> search_domain(domains, identity, mid + 1, high),
-                domains[mid].id > identity -> search_domain(domains, identity, low, mid),
-                _ -> DomainLookupResult { found: true, index: mid }
+                midpoint < low || midpoint >= high -> missing,
+                domains[midpoint].id < identity -> search_domain(domains, identity, midpoint + 1, high),
+                domains[midpoint].id > identity -> search_domain(domains, identity, low, midpoint),
+                _ -> DomainLookupResult { found: true, index: midpoint }
             }
         }
     };
@@ -323,16 +323,16 @@ public machine lookup_structural_domain(
 // Match the Psi domain rules on the runtime record. An absent membership
 // list cannot establish that all required memberships have been checked.
 machine no_required_memberships(
-    decl: StructuralDomainRecord
+    declaration: StructuralDomainRecord
 ) -> bool8 {
-    decl.has_required_memberships && decl.required_membership_count == 0
+    declaration.has_required_memberships && declaration.required_membership_count == 0
 }
 
 machine pure_predicate(
-    decl: StructuralDomainRecord
+    declaration: StructuralDomainRecord
 ) -> bool8 {
-    decl.complete_predicate_theory && no_required_memberships(decl) && !decl.has_establishment_routes && !decl.has_content_projection && !decl.access_policy_has_issuance
-        && !decl.access_policy_has_operation_rules
+    declaration.complete_predicate_theory && no_required_memberships(declaration) && !declaration.has_establishment_routes && !declaration.has_content_projection
+        && !declaration.access_policy_has_issuance && !declaration.access_policy_has_operation_rules
 }
 
 public machine domain_is_observable_for_shared_borrow(

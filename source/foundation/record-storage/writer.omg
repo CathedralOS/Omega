@@ -4,9 +4,9 @@
 // in the self-host Omega subset with zero heap allocations.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use {wire}/hashes/fnv_table.omg as fnv;
-use limits.omg as lim;
+use limits.omg;
 use {omega}/language/core/wire/compact_binary.omg as compact;
 use {omega}/language/core/wire/wire.omg as framing;
 
@@ -18,18 +18,18 @@ public data SharedKeyEntry [copy] {
 }
 
 public data SharedIdentityResult [copy] {
-    status: |lim|::RecordStatus;
+    status: |limits|::RecordStatus;
     identity: u64;
     first: bool8;
 }
 
 public data RenumberResult [copy] {
-    status: |lim|::RecordStatus;
+    status: |limits|::RecordStatus;
     mapped: u64;
 }
 
 public data RecordWriterHeader [copy] {
-    limits: |lim|::RecordLimits;
+    limits: |limits|::RecordLimits;
     pos: u64;
     remaining_elements: u64;
     remaining_depth: u64;
@@ -44,7 +44,7 @@ public data RecordWriterHeader [copy] {
 }
 
 public data RecordWriter {
-    limits: |lim|::RecordLimits;
+    limits: |limits|::RecordLimits;
     pos: u64;
     remaining_elements: u64;
     remaining_depth: u64;
@@ -101,7 +101,7 @@ machine rw_header_write(
 
 public machine rw_init_header(
     handle: @mutable RecordWriterHeader,
-    limits: |lim|::RecordLimits
+    limits: |limits|::RecordLimits
 )
     reaches none
 {
@@ -121,7 +121,7 @@ public machine rw_init_header(
 
 public machine rw_init(
     writer: @mutable RecordWriter,
-    limits: |lim|::RecordLimits
+    limits: |limits|::RecordLimits
 )
     reaches none
 {
@@ -134,14 +134,14 @@ public machine rw_init(
 public machine rw_init_beside_slice(
     handle: @mutable RecordWriterHeader,
     shared_keys: @mutable [SharedKeyEntry],
-    limits: |lim|::RecordLimits,
+    limits: |limits|::RecordLimits,
     external_type_tag: u64,
     external_ptr_id: u64
-) -> |lim|::RecordStatus
+) -> |limits|::RecordStatus
     reaches none
 {
-    let outcome: |lim|::RecordStatus = match shared_keys.length > 0u64 {
-        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64),
+    let outcome: |limits|::RecordStatus = match shared_keys.length > 0u64 {
+        false -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, 0u64),
         true -> {
             rw_init_header(handle, limits);
             shared_keys[0u64] = SharedKeyEntry {
@@ -154,7 +154,7 @@ public machine rw_init_beside_slice(
             handle.has_external = true;
             handle.external_type_tag = external_type_tag;
             handle.external_ptr_id = external_ptr_id;
-            |lim|::status_ok(0u64)
+            |limits|::status_ok(0u64)
         }
     };
     outcome
@@ -166,19 +166,19 @@ public machine rw_install_renumbering_slice(
     type_tag: u64,
     owner: u64,
     numbers: @[u32]
-) -> |lim|::RecordStatus
+) -> |limits|::RecordStatus
     reaches none
 {
-    let outcome: |lim|::RecordStatus = match numbers.length <= renumber_numbers.length {
+    let outcome: |limits|::RecordStatus = match numbers.length <= renumber_numbers.length {
         true -> {
             copy_numbers_slice(renumber_numbers, numbers, 0u64);
             handle.has_renumber = true;
             handle.renumber_type_tag = type_tag;
             handle.renumber_owner = owner;
             handle.renumber_len = numbers.length;
-            |lim|::status_ok(handle.pos)
+            |limits|::status_ok(handle.pos)
         },
-        _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, handle.pos)
+        _ -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, handle.pos)
     };
     outcome
 
@@ -224,15 +224,15 @@ public machine rw_renumbered_slice(
         true ->
             match slot < handle.renumber_len && slot < renumber_numbers.length {
                 true -> RenumberResult {
-                        status: |lim|::status_ok(handle.pos),
+                        status: |limits|::status_ok(handle.pos),
                         mapped: renumber_numbers[slot] as u64
                     },
                 _ -> RenumberResult {
-                        status: |lim|::status_err(|lim|::REC_ERR_RENUMBER_OOB, handle.pos),
+                        status: |limits|::status_err(|limits|::REC_ERR_RENUMBER_OOB, handle.pos),
                         mapped: 0u64
                     }
             },
-        _ -> RenumberResult { status: |lim|::status_ok(handle.pos), mapped: slot }
+        _ -> RenumberResult { status: |limits|::status_ok(handle.pos), mapped: slot }
     };
     outcome
 }
@@ -285,13 +285,13 @@ public machine rw_clear_renumbering_header(
 
 public machine rw_enter_record(
     writer: @mutable RecordWriter
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match writer.remaining_depth > 0 {
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match writer.remaining_depth > 0 {
         true -> {
             writer.remaining_depth = writer.remaining_depth - 1;
-            |lim|::status_ok(writer.pos)
+            |limits|::status_ok(writer.pos)
         },
-        _ -> |lim|::status_err(|lim|::REC_ERR_DEPTH_LIMIT, writer.pos)
+        _ -> |limits|::status_err(|limits|::REC_ERR_DEPTH_LIMIT, writer.pos)
     };
     outcome
 }
@@ -311,13 +311,13 @@ public machine rw_extend(
     wire_writer: @mutable RecordWriter,
     out: @mutable [u8],
     source_value: @[u8]
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match source_value.length == 0u64 {
-        true -> |lim|::status_ok(wire_writer.pos),
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match source_value.length == 0u64 {
+        true -> |limits|::status_ok(wire_writer.pos),
         _ ->
             match wire_writer.pos <= wire_writer.limits.bytes && source_value.length <= wire_writer.limits.bytes - wire_writer.pos {
                 true -> write_checked(wire_writer, out, source_value),
-                _ -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, wire_writer.pos)
+                _ -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, wire_writer.pos)
             }
     };
     outcome
@@ -326,14 +326,14 @@ public machine rw_extend(
         writer: @mutable RecordWriter,
         output: @mutable [u8],
         source: @[u8]
-    ) -> |lim|::RecordStatus {
-        let write_result: |cb|::WriteResult = |cb|::write_bytes(output, writer.pos, source);
-        let outcome: |lim|::RecordStatus = match write_result.ok {
+    ) -> |limits|::RecordStatus {
+        let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, writer.pos, source);
+        let outcome: |limits|::RecordStatus = match write_result.ok {
             true -> {
                 writer.pos = write_result.next_pos;
-                |lim|::status_ok(writer.pos)
+                |limits|::status_ok(writer.pos)
             },
-            _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos)
+            _ -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, writer.pos)
         };
         outcome
     }
@@ -344,8 +344,8 @@ public machine rw_write_var_u64(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match value < 128u64 {
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match value < 128u64 {
         true -> rw_write_u8(writer, out, value as u8),
         _ ->
             match value < 16384u64 {
@@ -358,11 +358,11 @@ public machine rw_write_var_u64(
                                     out[write_position] = ((value & 127u64) as u8) | 128u8;
                                     out[write_position + 1u64] = (value >> 7u64) as u8;
                                     writer.pos = write_position + 2u64;
-                                    |lim|::status_ok(writer.pos)
+                                    |limits|::status_ok(writer.pos)
                                 },
-                                _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, write_position)
+                                _ -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, write_position)
                             },
-                        _ -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, write_position)
+                        _ -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, write_position)
                     }
                 },
                 _ -> {
@@ -372,9 +372,9 @@ public machine rw_write_var_u64(
                         |framing|::EncodeResult::Encoded { next } ->
                             match next <= scratch.length {
                                 true -> rw_extend(writer, out, @scratch[0..next]),
-                                _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, writer.pos)
+                                _ -> |limits|::status_err(|limits|::REC_ERR_OVERFLOW, writer.pos)
                             },
-                        _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, writer.pos)
+                        _ -> |limits|::status_err(|limits|::REC_ERR_OVERFLOW, writer.pos)
                     }
                 }
             }
@@ -386,7 +386,7 @@ public machine rw_sequence(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     length: u64
-) -> |lim|::RecordStatus {
+) -> |limits|::RecordStatus {
     write_sequence_length(writer, out, length, false)
 }
 
@@ -395,7 +395,7 @@ public machine rw_fixed_u64_sequence(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     length: u64
-) -> |lim|::RecordStatus {
+) -> |limits|::RecordStatus {
     write_sequence_length(writer, out, length, true)
 }
 
@@ -415,11 +415,11 @@ public machine rw_var_u64_len(
         reaches none
         terminates by 10u64 - byte_count
     {
-        let next_val: u64 = remaining >> 7u64;
+        let next_value: u64 = remaining >> 7u64;
         transition {
             byte_count >= 10u64 -> 10u64,
-            next_val == 0u64 -> byte_count + 1u64,
-            _ -> count(next_val, byte_count + 1u64)
+            next_value == 0u64 -> byte_count + 1u64,
+            _ -> count(next_value, byte_count + 1u64)
         }
     }
 }
@@ -429,16 +429,16 @@ public machine rw_check_bytes(
     writer: @RecordWriter,
     out_len: u64,
     needed: u64
-) -> |lim|::RecordStatus
+) -> |limits|::RecordStatus
     reaches none
 {
     let base: u64 = writer.pos;
-    let outcome: |lim|::RecordStatus = match base <= writer.limits.bytes && needed <= writer.limits.bytes - base {
-        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, base),
+    let outcome: |limits|::RecordStatus = match base <= writer.limits.bytes && needed <= writer.limits.bytes - base {
+        false -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, base),
         true ->
             match base <= out_len && needed <= out_len - base {
-                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
-                true -> |lim|::status_ok(base)
+                false -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, base),
+                true -> |limits|::status_ok(base)
             }
     };
     outcome
@@ -449,23 +449,23 @@ machine write_sequence_length(
     output: @mutable [u8],
     length: u64,
     fixed: bool8
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match length <= writer.remaining_elements {
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match length <= writer.remaining_elements {
         true -> {
             let next_remaining: u64 = writer.remaining_elements - length;
-            let st: |lim|::RecordStatus = match fixed {
+            let record_status: |limits|::RecordStatus = match fixed {
                 true -> rw_write_u64(writer, output, length),
                 _ -> rw_write_var_u64(writer, output, length)
             };
-            match st.code == |lim|::REC_OK {
+            match record_status.code == |limits|::REC_OK {
                 true -> {
                     writer.remaining_elements = next_remaining;
-                    st
+                    record_status
                 },
-                _ -> st
+                _ -> record_status
             }
         },
-        _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos)
+        _ -> |limits|::status_err(|limits|::REC_ERR_ELEM_LIMIT, writer.pos)
     };
     outcome
 }
@@ -474,19 +474,19 @@ public machine rw_write_u8(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u8
-) -> |lim|::RecordStatus {
+) -> |limits|::RecordStatus {
     let write_position: u64 = writer.pos;
-    let outcome: |lim|::RecordStatus = match write_position < writer.limits.bytes {
+    let outcome: |limits|::RecordStatus = match write_position < writer.limits.bytes {
         true ->
             match write_position < out.length {
                 true -> {
                     out[write_position] = value;
                     writer.pos = write_position + 1u64;
-                    |lim|::status_ok(writer.pos)
+                    |limits|::status_ok(writer.pos)
                 },
-                _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, write_position)
+                _ -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, write_position)
             },
-        _ -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, write_position)
+        _ -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, write_position)
     };
     outcome
 }
@@ -495,8 +495,8 @@ public machine rw_write_u16(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u16
-) -> |lim|::RecordStatus {
-    let encoded: [u8; 2] = |cb|::u16_to_le_bytes(value);
+) -> |limits|::RecordStatus {
+    let encoded: [u8; 2] = |codec_bytes|::u16_to_le_bytes(value);
     rw_extend(writer, out, @encoded[..])
 }
 
@@ -504,8 +504,8 @@ public machine rw_write_u32(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u32
-) -> |lim|::RecordStatus {
-    let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+) -> |limits|::RecordStatus {
+    let encoded: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
     rw_extend(writer, out, @encoded[..])
 }
 
@@ -513,8 +513,8 @@ public machine rw_write_u64(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus {
-    let encoded: [u8; 8] = |cb|::u64_to_le_bytes(value);
+) -> |limits|::RecordStatus {
+    let encoded: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
     rw_extend(writer, out, @encoded[..])
 }
 
@@ -522,8 +522,8 @@ public machine rw_write_i64(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: i64
-) -> |lim|::RecordStatus {
-    let encoded: [u8; 8] = |cb|::i64_to_le_bytes(value);
+) -> |limits|::RecordStatus {
+    let encoded: [u8; 8] = |codec_bytes|::i64_to_le_bytes(value);
     rw_extend(writer, out, @encoded[..])
 }
 
@@ -531,7 +531,7 @@ public machine rw_write_bool(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: bool8
-) -> |lim|::RecordStatus {
+) -> |limits|::RecordStatus {
     let encoded_byte: u8 = match value {
         true -> 1u8,
         _ -> 0u8
@@ -543,20 +543,20 @@ public machine rw_write_str(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     text: @[u8]
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match text.length <= writer.remaining_elements {
-        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos),
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match text.length <= writer.remaining_elements {
+        false -> |limits|::status_err(|limits|::REC_ERR_ELEM_LIMIT, writer.pos),
         true -> {
-            let hdr_len: u64 = rw_var_u64_len(text.length);
-            match hdr_len <= 18446744073709551615u64 - text.length {
-                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, writer.pos),
+            let header_length: u64 = rw_var_u64_len(text.length);
+            match header_length <= 18446744073709551615u64 - text.length {
+                false -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, writer.pos),
                 true -> {
-                    let room: |lim|::RecordStatus = rw_check_bytes(writer, out.length, hdr_len + text.length);
-                    match room.code == |lim|::REC_OK {
+                    let room: |limits|::RecordStatus = rw_check_bytes(writer, out.length, header_length + text.length);
+                    match room.code == |limits|::REC_OK {
                         false -> room,
                         true -> {
-                            let sequence_status: |lim|::RecordStatus = rw_sequence(writer, out, text.length);
-                            match sequence_status.code == |lim|::REC_OK {
+                            let sequence_status: |limits|::RecordStatus = rw_sequence(writer, out, text.length);
+                            match sequence_status.code == |limits|::REC_OK {
                                 true -> rw_extend(writer, out, text),
                                 _ -> sequence_status
                             }
@@ -573,19 +573,19 @@ public machine rw_write_fixed_u64_str(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     text: @[u8]
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match text.length <= writer.remaining_elements {
-        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos),
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match text.length <= writer.remaining_elements {
+        false -> |limits|::status_err(|limits|::REC_ERR_ELEM_LIMIT, writer.pos),
         true ->
             match text.length <= 18446744073709551607u64 {
-                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, writer.pos),
+                false -> |limits|::status_err(|limits|::REC_ERR_BYTE_LIMIT, writer.pos),
                 true -> {
-                    let room: |lim|::RecordStatus = rw_check_bytes(writer, out.length, 8u64 + text.length);
-                    match room.code == |lim|::REC_OK {
+                    let room: |limits|::RecordStatus = rw_check_bytes(writer, out.length, 8u64 + text.length);
+                    match room.code == |limits|::REC_OK {
                         false -> room,
                         true -> {
-                            let sequence_status: |lim|::RecordStatus = rw_fixed_u64_sequence(writer, out, text.length);
-                            match sequence_status.code == |lim|::REC_OK {
+                            let sequence_status: |limits|::RecordStatus = rw_fixed_u64_sequence(writer, out, text.length);
+                            match sequence_status.code == |limits|::REC_OK {
                                 true -> rw_extend(writer, out, text),
                                 _ -> sequence_status
                             }
@@ -602,22 +602,22 @@ public machine rw_write_duration(
     out: @mutable [u8],
     secs: u64,
     nanos: u32
-) -> |lim|::RecordStatus {
-    let outcome: |lim|::RecordStatus = match nanos < 1000000000u32 {
+) -> |limits|::RecordStatus {
+    let outcome: |limits|::RecordStatus = match nanos < 1000000000u32 {
         true -> {
-            let room: |lim|::RecordStatus = rw_check_bytes(writer, out.length, 12u64);
-            match room.code == |lim|::REC_OK {
+            let room: |limits|::RecordStatus = rw_check_bytes(writer, out.length, 12u64);
+            match room.code == |limits|::REC_OK {
                 false -> room,
                 true -> {
-                    let seconds_status: |lim|::RecordStatus = rw_write_u64(writer, out, secs);
-                    match seconds_status.code == |lim|::REC_OK {
+                    let seconds_status: |limits|::RecordStatus = rw_write_u64(writer, out, secs);
+                    match seconds_status.code == |limits|::REC_OK {
                         true -> rw_write_u32(writer, out, nanos),
                         _ -> seconds_status
                     }
                 }
             }
         },
-        _ -> |lim|::status_err(|lim|::REC_ERR_INVALID_DURATION, writer.pos)
+        _ -> |limits|::status_err(|limits|::REC_ERR_INVALID_DURATION, writer.pos)
     };
     outcome
 }
@@ -626,10 +626,10 @@ public machine rw_write_nonzero_u64(
     writer: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus {
+) -> |limits|::RecordStatus {
     transition value > 0 {
         true -> rw_write_u64(writer, out, value),
-        _ -> |lim|::status_err(|lim|::REC_ERR_ZERO_NONZERO, writer.pos)
+        _ -> |limits|::status_err(|limits|::REC_ERR_ZERO_NONZERO, writer.pos)
     }
 }
 
@@ -645,7 +645,7 @@ public machine rw_shared_identity_slice(
 {
     let outcome: SharedIdentityResult = match handle.shared_count <= shared_keys.length {
         false -> SharedIdentityResult {
-                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, handle.pos),
+                status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, handle.pos),
                 identity: 0u64,
                 first: false
             },
@@ -657,7 +657,7 @@ public machine rw_shared_identity_slice(
         header: @mutable RecordWriterHeader,
         keys: @mutable [SharedKeyEntry],
         type_tag: u64,
-        ptr_id: u64,
+        pointer_id: u64,
         byte_length: u64,
         count: u64,
         entry_index: u64
@@ -667,15 +667,15 @@ public machine rw_shared_identity_slice(
         terminates by count - entry_index
     {
         transition entry_index < count {
-            true -> find_existing_slice_advance(header, keys, type_tag, ptr_id, byte_length, count, entry_index),
-            _ -> insert_new_slice(header, keys, type_tag, ptr_id, byte_length, count)
+            true -> find_existing_slice_advance(header, keys, type_tag, pointer_id, byte_length, count, entry_index),
+            _ -> insert_new_slice(header, keys, type_tag, pointer_id, byte_length, count)
         }
 
         machine find_existing_slice_advance(
             header: @mutable RecordWriterHeader,
             keys: @mutable [SharedKeyEntry],
             type_tag: u64,
-            ptr_id: u64,
+            pointer_id: u64,
             byte_length: u64,
             count: u64,
             entry_index: u64
@@ -686,16 +686,16 @@ public machine rw_shared_identity_slice(
             requires entry_index < count
         {
             let entry: SharedKeyEntry = keys[entry_index];
-            transition entry.type_tag == type_tag && entry.ptr_id == ptr_id && entry.len == byte_length {
-                true -> find_existing_slice_step_2(header, keys, type_tag, ptr_id, byte_length, count, entry_index, entry),
-                _ -> find_existing_slice(header, keys, type_tag, ptr_id, byte_length, count, entry_index + 1u64)
+            transition entry.type_tag == type_tag && entry.ptr_id == pointer_id && entry.len == byte_length {
+                true -> find_existing_slice_step_2(header, keys, type_tag, pointer_id, byte_length, count, entry_index, entry),
+                _ -> find_existing_slice(header, keys, type_tag, pointer_id, byte_length, count, entry_index + 1u64)
             }
 
             machine find_existing_slice_step_2(
                 header: @mutable RecordWriterHeader,
                 keys: @mutable [SharedKeyEntry],
                 type_tag: u64,
-                ptr_id: u64,
+                pointer_id: u64,
                 byte_length: u64,
                 count: u64,
                 entry_index: u64,
@@ -705,10 +705,10 @@ public machine rw_shared_identity_slice(
                 reaches none
                 terminates by count - entry_index
                 requires entry_index < count
-                requires entry.type_tag == type_tag && entry.ptr_id == ptr_id && entry.len == byte_length
+                requires entry.type_tag == type_tag && entry.ptr_id == pointer_id && entry.len == byte_length
             {
                 SharedIdentityResult {
-                    status: |lim|::status_ok(header.pos),
+                    status: |limits|::status_ok(header.pos),
                     identity: entry.identity,
                     first: false
                 }
@@ -720,7 +720,7 @@ public machine rw_shared_identity_slice(
         header: @mutable RecordWriterHeader,
         keys: @mutable [SharedKeyEntry],
         type_tag: u64,
-        ptr_id: u64,
+        pointer_id: u64,
         byte_length: u64,
         count: u64
     ) -> SharedIdentityResult
@@ -729,14 +729,14 @@ public machine rw_shared_identity_slice(
     {
         let outcome: SharedIdentityResult = match header.has_external && header.external_type_tag == type_tag {
             true -> SharedIdentityResult {
-                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),
+                    status: |limits|::status_err(|limits|::REC_ERR_EXTERNAL_SECOND, header.pos),
                     identity: 0u64,
                     first: false
                 },
             _ ->
                 match header.remaining_elements == 0u64 {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, header.pos),
+                            status: |limits|::status_err(|limits|::REC_ERR_ELEM_LIMIT, header.pos),
                             identity: 0u64,
                             first: false
                         },
@@ -747,19 +747,19 @@ public machine rw_shared_identity_slice(
                                 let identity: u64 = count + 1u64;
                                 keys[count] = SharedKeyEntry {
                                     type_tag: type_tag,
-                                    ptr_id: ptr_id,
+                                    ptr_id: pointer_id,
                                     len: byte_length,
                                     identity: identity
                                 };
                                 header.shared_count = identity;
                                 SharedIdentityResult {
-                                    status: |lim|::status_ok(header.pos),
+                                    status: |limits|::status_ok(header.pos),
                                     identity: identity,
                                     first: true
                                 }
                             },
                             _ -> SharedIdentityResult {
-                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                                    status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.pos),
                                     identity: 0u64,
                                     first: false
                                 }
@@ -793,22 +793,22 @@ machine shared_key_mix_word(
 
 machine hash_shared_key(
     type_tag: u64,
-    ptr_id: u64,
+    pointer_id: u64,
     length: u64
 ) -> u64
     reaches none
 {
     let h1: u64 = shared_key_mix_word(0u64, type_tag);
-    let h2: u64 = shared_key_mix_word(h1, ptr_id);
+    let h2: u64 = shared_key_mix_word(h1, pointer_id);
     shared_key_mix_word(h2, length)
 }
 
 machine is_pow2_slots(
-    slot_cap: u64
+    slot_capacity: u64
 ) -> bool8
     reaches none
 {
-    slot_cap >= 2u64 && |fnv|::fnv_is_power_of_two(slot_cap)
+    slot_capacity >= 2u64 && |fnv|::fnv_is_power_of_two(slot_capacity)
 }
 
 /// Returns true when inserting one more entry into a table of `slot_cap` slots
@@ -897,49 +897,49 @@ machine insert_rehashed_entry(
     destination: @mutable [SharedKeyEntry],
     mask: u64,
     entry: SharedKeyEntry,
-    slot_idx: u64,
+    slot_index: u64,
     probes: u64
 ) -> bool8
-    requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_idx < destination.length && probes <= destination.length
+    requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_index < destination.length && probes <= destination.length
     reaches none
     terminates by destination.length - probes
 {
     transition probes < destination.length {
         false -> false,
-        true -> insert_rehashed_entry_advance(destination, mask, entry, slot_idx, probes)
+        true -> insert_rehashed_entry_advance(destination, mask, entry, slot_index, probes)
     }
 
     machine insert_rehashed_entry_advance(
         destination: @mutable [SharedKeyEntry],
         mask: u64,
         entry: SharedKeyEntry,
-        slot_idx: u64,
+        slot_index: u64,
         probes: u64
     ) -> bool8
-        requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_idx < destination.length && probes <= destination.length
+        requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_index < destination.length && probes <= destination.length
         reaches none
         terminates by destination.length - probes
         requires probes < destination.length
     {
-        transition destination[slot_idx].identity == 0u64 {
-            true -> insert_rehashed_entry_step_2(destination, mask, entry, slot_idx, probes),
-            false -> insert_rehashed_entry_step_3(destination, mask, entry, slot_idx, probes)
+        transition destination[slot_index].identity == 0u64 {
+            true -> insert_rehashed_entry_step_2(destination, mask, entry, slot_index, probes),
+            false -> insert_rehashed_entry_step_3(destination, mask, entry, slot_index, probes)
         }
 
         machine insert_rehashed_entry_step_2(
             destination: @mutable [SharedKeyEntry],
             mask: u64,
             entry: SharedKeyEntry,
-            slot_idx: u64,
+            slot_index: u64,
             probes: u64
         ) -> bool8
-            requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_idx < destination.length && probes <= destination.length
+            requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_index < destination.length && probes <= destination.length
             reaches none
             terminates by destination.length - probes
             requires probes < destination.length
-            requires destination[slot_idx].identity == 0u64
+            requires destination[slot_index].identity == 0u64
         {
-            destination[slot_idx] = entry;
+            destination[slot_index] = entry;
             true
         }
 
@@ -947,19 +947,19 @@ machine insert_rehashed_entry(
             destination: @mutable [SharedKeyEntry],
             mask: u64,
             entry: SharedKeyEntry,
-            slot_idx: u64,
+            slot_index: u64,
             probes: u64
         ) -> bool8
-            requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_idx < destination.length && probes <= destination.length
+            requires destination.length >= 2u64 && mask == destination.length - 1u64 && slot_index < destination.length && probes <= destination.length
             reaches none
             terminates by destination.length - probes
             requires probes < destination.length
-            requires destination[slot_idx].identity > 0u64
+            requires destination[slot_index].identity > 0u64
         {
-            let next_idx: u64 = (slot_idx + 1u64) & mask;
-            transition next_idx < destination.length {
+            let next_index: u64 = (slot_index + 1u64) & mask;
+            transition next_index < destination.length {
                 false -> false,
-                true -> insert_rehashed_entry(destination, mask, entry, next_idx, probes + 1u64)
+                true -> insert_rehashed_entry(destination, mask, entry, next_index, probes + 1u64)
             }
         }
     }
@@ -979,9 +979,9 @@ public machine rw_shared_table_rehash(
         true -> false,
         false -> {
             let live_count: u64 = count_live(old_slots, 0u64, 0u64);
-            let fits_load_cap: bool8 = live_count < new_slots.length && live_count <= 1844674407370955161u64 && new_slots.length <= 1844674407370955161u64
+            let fits_load_capacity: bool8 = live_count < new_slots.length && live_count <= 1844674407370955161u64 && new_slots.length <= 1844674407370955161u64
                 && live_count * 10u64 <= new_slots.length * 7u64;
-            match fits_load_cap {
+            match fits_load_capacity {
                 false -> false,
                 true -> {
                     zero_new_slots(new_slots, 0u64);
@@ -1097,9 +1097,9 @@ public machine rw_shared_table_rehash(
                 requires index < old_slots.length
                 requires entry.identity > 0u64
             {
-                let start_idx: u64 = hash_shared_key(entry.type_tag, entry.ptr_id, entry.len) & mask;
+                let start_index: u64 = hash_shared_key(entry.type_tag, entry.ptr_id, entry.len) & mask;
                 // The mask is one less than the slot count.
-                let inserted: bool8 = insert_rehashed_entry(new_slots, mask, entry, start_idx, 0u64);
+                let inserted: bool8 = insert_rehashed_entry(new_slots, mask, entry, start_index, 0u64);
                 transition inserted {
                     false -> false,
                     true -> rehash_loop(old_slots, new_slots, mask, index + 1u64)
@@ -1124,20 +1124,20 @@ public machine rw_shared_identity_table(
 {
     let outcome: SharedIdentityResult = match slots.length < 2u64 || !is_pow2_slots(slots.length) {
         true -> SharedIdentityResult {
-                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, handle.pos),
+                status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, handle.pos),
                 identity: 0u64,
                 first: false
             },
         false -> {
             let mask: u64 = slots.length - 1u64;
-            let start_idx: u64 = hash_shared_key(type_tag, ptr_id, byte_length) & mask;
-            match start_idx < slots.length {
+            let start_index: u64 = hash_shared_key(type_tag, ptr_id, byte_length) & mask;
+            match start_index < slots.length {
                 false -> SharedIdentityResult {
-                        status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, handle.pos),
+                        status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, handle.pos),
                         identity: 0u64,
                         first: false
                     },
-                true -> probe_loop(handle, slots, mask, type_tag, ptr_id, byte_length, start_idx, 0u64)
+                true -> probe_loop(handle, slots, mask, type_tag, ptr_id, byte_length, start_index, 0u64)
             }
         }
     };
@@ -1148,34 +1148,34 @@ public machine rw_shared_identity_table(
         slots: @mutable [SharedKeyEntry],
         mask: u64,
         type_tag: u64,
-        ptr_id: u64,
+        pointer_id: u64,
         byte_length: u64,
-        slot_idx: u64,
+        slot_index: u64,
         probes: u64
     ) -> SharedIdentityResult
-        requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+        requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
         reaches none
         terminates by slots.length - probes
     {
         transition probes < slots.length {
-            false -> probe_loop_finish(header, slots, mask, slot_idx, probes),
-            true -> probe_loop_advance(header, slots, mask, type_tag, ptr_id, byte_length, slot_idx, probes)
+            false -> probe_loop_finish(header, slots, mask, slot_index, probes),
+            true -> probe_loop_advance(header, slots, mask, type_tag, pointer_id, byte_length, slot_index, probes)
         }
 
         machine probe_loop_finish(
             header: @mutable RecordWriterHeader,
             slots: @mutable [SharedKeyEntry],
             mask: u64,
-            slot_idx: u64,
+            slot_index: u64,
             probes: u64
         ) -> SharedIdentityResult
-            requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+            requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
             reaches none
             terminates by slots.length - probes
             requires probes >= slots.length
         {
             SharedIdentityResult {
-                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.pos),
                 identity: 0u64,
                 first: false
             }
@@ -1186,20 +1186,20 @@ public machine rw_shared_identity_table(
             slots: @mutable [SharedKeyEntry],
             mask: u64,
             type_tag: u64,
-            ptr_id: u64,
+            pointer_id: u64,
             byte_length: u64,
-            slot_idx: u64,
+            slot_index: u64,
             probes: u64
         ) -> SharedIdentityResult
-            requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+            requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
             reaches none
             terminates by slots.length - probes
             requires probes < slots.length
         {
-            let existing: SharedKeyEntry = slots[slot_idx];
+            let existing: SharedKeyEntry = slots[slot_index];
             transition existing.identity == 0u64 {
-                true -> insert_at_empty_slot(header, slots, slot_idx, type_tag, ptr_id, byte_length),
-                false -> probe_loop_step_2(header, slots, mask, type_tag, ptr_id, byte_length, slot_idx, probes, existing)
+                true -> insert_at_empty_slot(header, slots, slot_index, type_tag, pointer_id, byte_length),
+                false -> probe_loop_step_2(header, slots, mask, type_tag, pointer_id, byte_length, slot_index, probes, existing)
             }
 
             machine probe_loop_step_2(
@@ -1207,21 +1207,21 @@ public machine rw_shared_identity_table(
                 slots: @mutable [SharedKeyEntry],
                 mask: u64,
                 type_tag: u64,
-                ptr_id: u64,
+                pointer_id: u64,
                 byte_length: u64,
-                slot_idx: u64,
+                slot_index: u64,
                 probes: u64,
                 existing: SharedKeyEntry
             ) -> SharedIdentityResult
-                requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+                requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
                 reaches none
                 terminates by slots.length - probes
                 requires probes < slots.length
                 requires existing.identity > 0u64
             {
-                transition existing.type_tag == type_tag && existing.ptr_id == ptr_id && existing.len == byte_length {
-                    true -> probe_loop_step_3(header, slots, mask, type_tag, ptr_id, byte_length, slot_idx, probes, existing),
-                    false -> probe_loop_step_4(header, slots, mask, type_tag, ptr_id, byte_length, slot_idx, probes, existing)
+                transition existing.type_tag == type_tag && existing.ptr_id == pointer_id && existing.len == byte_length {
+                    true -> probe_loop_step_3(header, slots, mask, type_tag, pointer_id, byte_length, slot_index, probes, existing),
+                    false -> probe_loop_step_4(header, slots, mask, type_tag, pointer_id, byte_length, slot_index, probes, existing)
                 }
 
                 machine probe_loop_step_3(
@@ -1229,21 +1229,21 @@ public machine rw_shared_identity_table(
                     slots: @mutable [SharedKeyEntry],
                     mask: u64,
                     type_tag: u64,
-                    ptr_id: u64,
+                    pointer_id: u64,
                     byte_length: u64,
-                    slot_idx: u64,
+                    slot_index: u64,
                     probes: u64,
                     existing: SharedKeyEntry
                 ) -> SharedIdentityResult
-                    requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+                    requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
                     reaches none
                     terminates by slots.length - probes
                     requires probes < slots.length
                     requires existing.identity > 0u64
-                    requires existing.type_tag == type_tag && existing.ptr_id == ptr_id && existing.len == byte_length
+                    requires existing.type_tag == type_tag && existing.ptr_id == pointer_id && existing.len == byte_length
                 {
                     SharedIdentityResult {
-                        status: |lim|::status_ok(header.pos),
+                        status: |limits|::status_ok(header.pos),
                         identity: existing.identity,
                         first: false
                     }
@@ -1254,23 +1254,23 @@ public machine rw_shared_identity_table(
                     slots: @mutable [SharedKeyEntry],
                     mask: u64,
                     type_tag: u64,
-                    ptr_id: u64,
+                    pointer_id: u64,
                     byte_length: u64,
-                    slot_idx: u64,
+                    slot_index: u64,
                     probes: u64,
                     existing: SharedKeyEntry
                 ) -> SharedIdentityResult
-                    requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+                    requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
                     reaches none
                     terminates by slots.length - probes
                     requires probes < slots.length
                     requires existing.identity > 0u64
-                    requires !(existing.type_tag == type_tag && existing.ptr_id == ptr_id && existing.len == byte_length)
+                    requires !(existing.type_tag == type_tag && existing.ptr_id == pointer_id && existing.len == byte_length)
                 {
-                    let next_idx: u64 = (slot_idx + 1u64) & mask;
-                    transition next_idx < slots.length {
-                        false -> probe_loop_step_5(header, slots, mask, type_tag, ptr_id, byte_length, slot_idx, probes, existing, next_idx),
-                        true -> probe_loop(header, slots, mask, type_tag, ptr_id, byte_length, next_idx, probes + 1u64)
+                    let next_index: u64 = (slot_index + 1u64) & mask;
+                    transition next_index < slots.length {
+                        false -> probe_loop_step_5(header, slots, mask, type_tag, pointer_id, byte_length, slot_index, probes, existing, next_index),
+                        true -> probe_loop(header, slots, mask, type_tag, pointer_id, byte_length, next_index, probes + 1u64)
                     }
 
                     machine probe_loop_step_5(
@@ -1278,23 +1278,23 @@ public machine rw_shared_identity_table(
                         slots: @mutable [SharedKeyEntry],
                         mask: u64,
                         type_tag: u64,
-                        ptr_id: u64,
+                        pointer_id: u64,
                         byte_length: u64,
-                        slot_idx: u64,
+                        slot_index: u64,
                         probes: u64,
                         existing: SharedKeyEntry,
-                        next_idx: u64
+                        next_index: u64
                     ) -> SharedIdentityResult
-                        requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+                        requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_index < slots.length && probes <= slots.length
                         reaches none
                         terminates by slots.length - probes
                         requires probes < slots.length
                         requires existing.identity > 0u64
-                        requires !(existing.type_tag == type_tag && existing.ptr_id == ptr_id && existing.len == byte_length)
-                        requires next_idx >= slots.length
+                        requires !(existing.type_tag == type_tag && existing.ptr_id == pointer_id && existing.len == byte_length)
+                        requires next_index >= slots.length
                     {
                         SharedIdentityResult {
-                            status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                            status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.pos),
                             identity: 0u64,
                             first: false
                         }
@@ -1307,47 +1307,48 @@ public machine rw_shared_identity_table(
     machine insert_at_empty_slot(
         header: @mutable RecordWriterHeader,
         slots: @mutable [SharedKeyEntry],
-        slot_idx: u64,
+        slot_index: u64,
         type_tag: u64,
-        ptr_id: u64,
+        pointer_id: u64,
         byte_length: u64
     ) -> SharedIdentityResult
-        requires slot_idx < slots.length
+        requires slot_index < slots.length
         reaches none
     {
         let outcome: SharedIdentityResult = match header.has_external && header.external_type_tag == type_tag {
             true -> SharedIdentityResult {
-                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),
+                    status: |limits|::status_err(|limits|::REC_ERR_EXTERNAL_SECOND, header.pos),
                     identity: 0u64,
                     first: false
                 },
             false ->
                 match header.remaining_elements == 0u64 {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, header.pos),
+                            status: |limits|::status_err(|limits|::REC_ERR_ELEM_LIMIT, header.pos),
                             identity: 0u64,
                             first: false
                         },
                     false -> {
                         let count: u64 = header.shared_count;
                         match rw_shared_table_needs_grow(count, slots.length) || count >= 18446744073709551615u64 {
-                            true -> SharedIdentityResult {
-                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                            true ->
+                                SharedIdentityResult {
+                                    status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.pos),
                                     identity: 0u64,
                                     first: false
                                 },
                             false -> {
                                 header.remaining_elements = header.remaining_elements - 1u64;
                                 let identity: u64 = count + 1u64;
-                                slots[slot_idx] = SharedKeyEntry {
+                                slots[slot_index] = SharedKeyEntry {
                                     type_tag: type_tag,
-                                    ptr_id: ptr_id,
+                                    ptr_id: pointer_id,
                                     len: byte_length,
                                     identity: identity
                                 };
                                 header.shared_count = identity;
                                 SharedIdentityResult {
-                                    status: |lim|::status_ok(header.pos),
+                                    status: |limits|::status_ok(header.pos),
                                     identity: identity,
                                     first: true
                                 }

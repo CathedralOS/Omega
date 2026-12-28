@@ -9,7 +9,7 @@ use terminal_psi::{
 
 fn body(count: u64) -> TerminalMachine {
     let mut body = machine(1, vec![]);
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     for index in 0..count {
         let producer = OperationId::new(2 * index + 1).unwrap();
         let place = PlaceId::new(producer.get()).unwrap();
@@ -19,14 +19,14 @@ fn body(count: u64) -> TerminalMachine {
                 id: place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer,
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                 },
             },
             StructuralPlaceDeclaration {
                 id: literal,
                 kind: StructuralPlaceKind::ByteSequenceLiteral {
                     declaration_ordinal: index as u32,
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                 },
             },
         ]);
@@ -35,7 +35,7 @@ fn body(count: u64) -> TerminalMachine {
                 producer,
                 OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place,
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     qualifications: vec![],
                     projected_qualifications: vec![],

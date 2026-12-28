@@ -994,14 +994,14 @@ mod tests {
     ) -> ProviderPlan {
         let mut ids = ProviderIdentityTable::default();
         let trait_name = ids.intern(root_trait);
-        let arg = ids.intern("u64");
+        let argument = ids.intern("u64");
         let receiver_applications = receivers
             .iter()
             .map(|&(app, tr, pkg, has_arg)| ServiceReceiverApplication {
                 application: ids.intern(app),
                 trait_name: ids.intern(tr),
                 trait_package_identity: pkg,
-                argument_identities: if has_arg { vec![arg] } else { vec![] },
+                argument_identities: if has_arg { vec![argument] } else { vec![] },
                 lifetime_argument_identities: vec![],
                 requirement_identities: vec![],
             })
@@ -1111,16 +1111,20 @@ mod tests {
     #[test]
     fn seen_schema_slots_promotes_past_inline_limit_and_detects_duplicates() {
         let names: Vec<String> = (0..24).map(|step| format!("Schema_{step:02}")).collect();
-        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0x33; 32]).unwrap();
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x33; 32]).unwrap();
         let mut seen = SeenSchemaSlots::with_capacity(names.len());
         for (step, name) in names.iter().enumerate().rev() {
-            let key = (Some(pkg), name.as_str(), (step % 2 == 0).then_some("App"));
+            let key = (
+                Some(package),
+                name.as_str(),
+                (step % 2 == 0).then_some("App"),
+            );
             assert!(seen.insert(key));
             assert!(!seen.insert(key));
         }
         assert!(seen.slots.is_some());
         assert_eq!(seen.entries.len(), 24);
-        assert!(!seen.insert((Some(pkg), names[0].as_str(), Some("App"))));
-        assert!(seen.insert((Some(pkg), names[0].as_str(), None)));
+        assert!(!seen.insert((Some(package), names[0].as_str(), Some("App"))));
+        assert!(seen.insert((Some(package), names[0].as_str(), None)));
     }
 }

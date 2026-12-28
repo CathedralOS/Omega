@@ -161,14 +161,14 @@ impl Forwarding {
         let direct = join_inputs(
             count,
             inputs.map(|input| {
-                let (site, arg) = input?;
-                if let Some(parent) = arg.parameter {
+                let (site, argument) = input?;
+                if let Some(parent) = argument.parameter {
                     entry.pending = entry.pending.checked_add(1)?;
-                    self.edges.push((parent, child, arg.range));
+                    self.edges.push((parent, child, argument.range));
                 } else {
-                    entry.include(arg.range);
+                    entry.include(argument.range);
                 }
-                Some((site, arg.range))
+                Some((site, argument.range))
             }),
         );
         if let Some(range) = direct.and_then(|bound| original.intersect(bound)) {

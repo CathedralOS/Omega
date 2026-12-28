@@ -79,7 +79,7 @@ public machine write_binary_operator(
                         15u8 -> 60u8,
                         _ -> 62u8
                     };
-                    let b1: u8 = match operation {
+                    let second_byte: u8 = match operation {
                         1u8 -> 38u8,
                         14u8 -> 124u8,
                         15u8 -> 60u8,
@@ -87,7 +87,7 @@ public machine write_binary_operator(
                         _ -> 61u8
                     };
                     out[position] = b0;
-                    out[position + 1u64] = b1;
+                    out[position + 1u64] = second_byte;
                     WriteResult { ok: true, written: 2u64 }
                 }
             },

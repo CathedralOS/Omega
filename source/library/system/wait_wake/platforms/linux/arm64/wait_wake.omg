@@ -1,6 +1,6 @@
 use wait_wake/platforms/linux/arm64/wait_wake_io.omg as linux_arm64_wait_io;
 use wait_wake/platforms/linux/wait_wake.omg as linux_wait;
-use wait_wake/wait_wake.omg as sys_wait;
+use wait_wake/wait_wake.omg as system_wait_wake;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Linux ARM64 WaitWake and AtomicWaitWake providers over direct SYS_futex (98).
@@ -63,7 +63,7 @@ public LinuxArm64WaitWake satisfies |core_wait|::WaitWake {
     }
 }
 
-public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+public LinuxArm64AtomicWaitWake satisfies |system_wait_wake|::AtomicWaitWake {
     machine wait(
         word: @AtomicU64,
         expected: u64

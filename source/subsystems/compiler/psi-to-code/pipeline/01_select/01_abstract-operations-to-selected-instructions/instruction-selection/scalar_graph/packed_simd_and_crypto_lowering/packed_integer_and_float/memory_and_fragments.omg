@@ -8,16 +8,16 @@ machine emit_packed_128_memory_route(
     memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
     state: @mutable |pif_core|::EmissionState
 ) -> |pif_core|::LoweringDiagnostic {
-    let pointer_0: u32 = |pif_core|::adjust_input_pointer(instructions, state, request.input_0);
-    let effective_input_1: |pif_core|::PackedInputOperand = match spec.duplicates_unary_input {
+    let first_input_pointer: u32 = |pif_core|::adjust_input_pointer(instructions, state, request.input_0);
+    let second_input: |pif_core|::PackedInputOperand = match spec.duplicates_unary_input {
         true -> request.input_0,
         false -> request.input_1
     };
-    let pointer_1: u32 = match spec.input_count >= 2u8 {
-        true -> |pif_core|::adjust_input_pointer(instructions, state, effective_input_1),
+    let second_input_pointer: u32 = match spec.input_count >= 2u8 {
+        true -> |pif_core|::adjust_input_pointer(instructions, state, second_input),
         false -> 0u32
     };
-    let pointer_2: u32 = match spec.input_count == 3u8 {
+    let third_input_pointer: u32 = match spec.input_count == 3u8 {
         true -> |pif_core|::adjust_input_pointer(instructions, state, request.input_2),
         false -> 0u32
     };
@@ -56,9 +56,9 @@ machine emit_packed_128_memory_route(
                 state,
                 |pif_core|::EmittedMemoryAccess {
                     role: |pif_core|::MemoryFootprintRole::ReadPlace,
-                    place_id: effective_input_1.place_id,
+                    place_id: second_input.place_id,
                     slot_id: 0u32,
-                    byte_offset: effective_input_1.byte_offset,
+                    byte_offset: second_input.byte_offset,
                     byte_size: spec.input_1_bytes,
                     is_scalar_write: false
                 }
@@ -100,8 +100,9 @@ machine emit_packed_128_memory_route(
     let final_instruction: |pif_core|::EmittedInstruction = match spec.input_count == 1u8 {
         true ->
             match has_scratch {
-                true -> |pif_core|::make_instruction_3(memory_tag, spec.sub_opcode, pointer_0, destination, scratch_register, request.immediate_control),
-                false -> |pif_core|::make_instruction_2(memory_tag, spec.sub_opcode, pointer_0, destination, request.immediate_control)
+                true ->
+                    |pif_core|::make_instruction_3(memory_tag, spec.sub_opcode, first_input_pointer, destination, scratch_register, request.immediate_control),
+                false -> |pif_core|::make_instruction_2(memory_tag, spec.sub_opcode, first_input_pointer, destination, request.immediate_control)
             },
         false ->
             match spec.input_count == 2u8 {
@@ -111,15 +112,32 @@ machine emit_packed_128_memory_route(
                             |pif_core|::make_instruction_4(
                                 memory_tag,
                                 spec.sub_opcode,
-                                pointer_0,
-                                pointer_1,
+                                first_input_pointer,
+                                second_input_pointer,
                                 destination,
                                 scratch_register,
                                 request.immediate_control
                             ),
-                        false -> |pif_core|::make_instruction_3(memory_tag, spec.sub_opcode, pointer_0, pointer_1, destination, request.immediate_control)
+                        false ->
+                            |pif_core|::make_instruction_3(
+                                memory_tag,
+                                spec.sub_opcode,
+                                first_input_pointer,
+                                second_input_pointer,
+                                destination,
+                                request.immediate_control
+                            )
                     },
-                false -> |pif_core|::make_instruction_4(memory_tag, spec.sub_opcode, pointer_0, pointer_1, pointer_2, destination, request.immediate_control)
+                false ->
+                    |pif_core|::make_instruction_4(
+                        memory_tag,
+                        spec.sub_opcode,
+                        first_input_pointer,
+                        second_input_pointer,
+                        third_input_pointer,
+                        destination,
+                        request.immediate_control
+                    )
             }
     };
     _ = |pif_core|::emit_instruction(instructions, state, final_instruction);

@@ -93,8 +93,8 @@ machine swap_rows(
 {
     let ra: DecodedRow = row_at(rows, left);
     let rb: DecodedRow = row_at(rows, right);
-    let second_value: DecodedRows = set_row(rows, left, rb);
-    set_row(second_value, right, ra)
+    let set_row_result: DecodedRows = set_row(rows, left, rb);
+    set_row(set_row_result, right, ra)
 }
 
 machine rows_strictly_sorted_loop(
@@ -108,9 +108,9 @@ machine rows_strictly_sorted_loop(
     let outcome: bool8 = match (index + 1u64 >= rows.len) {
         true -> true,
         false -> {
-            let prev: DecodedRow = row_at(rows, index);
+            let previous_decoded_row: DecodedRow = row_at(rows, index);
             let next: DecodedRow = row_at(rows, index + 1u64);
-            match (prev.field_id < next.field_id) {
+            match (previous_decoded_row.field_id < next.field_id) {
                 true -> rows_strictly_sorted_loop(rows, index + 1u64),
                 false -> false
             }
@@ -158,11 +158,11 @@ machine sort_rows_small(
     requires rows.len <= 4u64
     ensures result.len == rows.len
 {
-    let s1: DecodedRows = sort_pair_if_needed(rows, 0u64, 1u64);
-    let s2: DecodedRows = sort_pair_if_needed(s1, 2u64, 3u64);
-    let s3: DecodedRows = sort_pair_if_needed(s2, 0u64, 2u64);
-    let s4: DecodedRows = sort_pair_if_needed(s3, 1u64, 3u64);
-    sort_pair_if_needed(s4, 1u64, 2u64)
+    let decoded_rows: DecodedRows = sort_pair_if_needed(rows, 0u64, 1u64);
+    let decoded_rows_2: DecodedRows = sort_pair_if_needed(decoded_rows, 2u64, 3u64);
+    let decoded_rows_3: DecodedRows = sort_pair_if_needed(decoded_rows_2, 0u64, 2u64);
+    let decoded_rows_4: DecodedRows = sort_pair_if_needed(decoded_rows_3, 1u64, 3u64);
+    sort_pair_if_needed(decoded_rows_4, 1u64, 2u64)
 }
 
 machine has_adjacent_duplicate_loop(
@@ -176,9 +176,9 @@ machine has_adjacent_duplicate_loop(
     let outcome: bool8 = match (index + 1u64 >= rows.len) {
         true -> false,
         false -> {
-            let prev: DecodedRow = row_at(rows, index);
+            let previous_decoded_row: DecodedRow = row_at(rows, index);
             let next: DecodedRow = row_at(rows, index + 1u64);
-            match (prev.field_id == next.field_id) {
+            match (previous_decoded_row.field_id == next.field_id) {
                 true -> true,
                 false -> has_adjacent_duplicate_loop(rows, index + 1u64)
             }
@@ -251,12 +251,12 @@ public machine check_less_than_requirement(
     rows: DecodedRows,
     left_version_is_current: bool8,
     left_root: u64,
-    left_path_len: u64,
+    left_path_length: u64,
     left_field_id: u64,
     left_scalar_type: u64,
     right_version_is_current: bool8,
     right_root: u64,
-    right_path_len: u64,
+    right_path_length: u64,
     right_field_id: u64,
     right_scalar_type: u64
 ) -> DecodedCheckResult
@@ -266,8 +266,8 @@ public machine check_less_than_requirement(
     let outcome: DecodedCheckResult = match (prep.has_duplicate) {
         true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
         false -> {
-            let valid_subjects: bool8 = left_version_is_current && left_root == 1u64 && left_path_len == 1u64 && right_version_is_current && right_root == 1u64
-                && right_path_len == 1u64;
+            let valid_subjects: bool8 = left_version_is_current && left_root == 1u64 && left_path_length == 1u64 && right_version_is_current && right_root == 1u64
+                && right_path_length == 1u64;
             match (!valid_subjects) {
                 true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
                 false -> {

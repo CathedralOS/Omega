@@ -732,15 +732,15 @@ impl FlowAdapter<'_> {
                             })
                         });
                         if let (Some(work_callee), None) = (bodies.next(), bodies.next()) {
-                            let work_args = &structural_arguments[5..];
+                            let work_arguments = &structural_arguments[5..];
                             let work_formals = &declaration.structural_parameters[5..];
                             let valid_signature = work_callee.parameters.is_empty()
-                                && work_callee.structural_parameters.len() == work_args.len()
+                                && work_callee.structural_parameters.len() == work_arguments.len()
                                 && work_callee
                                     .structural_parameters
                                     .iter()
                                     .zip(work_formals)
-                                    .zip(work_args)
+                                    .zip(work_arguments)
                                     .all(|((callee_formal, install_formal), actual)| {
                                         callee_formal.access == install_formal.access
                                             && callee_formal.access == actual.access
@@ -754,7 +754,7 @@ impl FlowAdapter<'_> {
                                     arguments: &[],
                                     erased_arguments: &[],
                                     erased_proof_arguments: &[],
-                                    structural_arguments: work_args,
+                                    structural_arguments: work_arguments,
                                     claim_transfers: &[],
                                     completion_receipts: &[],
                                     requirement_obligations: &[],

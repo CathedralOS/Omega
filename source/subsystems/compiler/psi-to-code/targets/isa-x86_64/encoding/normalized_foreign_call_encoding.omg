@@ -327,15 +327,15 @@ public machine check_x86_64_callback_destinations(
             contract.is_field && contract.is_register_location && destination.kind == CALLBACK_DEST_RECORD_FIELD -> {
                 let exp_start: u64 = contract.placement_start;
                 let exp_count: u64 = contract.placement_count;
-                let dst_start: u64 = destination.placement_start;
-                let dst_count: u64 = destination.placement_count;
-                let valid_slices: bool8 = exp_count == dst_count && exp_start <= expected_placements.length && exp_count <= expected_placements.length - exp_start
-                    && dst_start <= destination_placements.length && dst_count <= destination_placements.length - dst_start;
+                let destination_start: u64 = destination.placement_start;
+                let destination_count: u64 = destination.placement_count;
+                let valid_slices: bool8 = exp_count == destination_count && exp_start <= expected_placements.length && exp_count <= expected_placements.length - exp_start
+                    && destination_start <= destination_placements.length && destination_count <= destination_placements.length - destination_start;
                 match valid_slices && register_eq(contract.register, destination.register) {
                     true ->
                         placements_slice_eq(
                             expected_placements[exp_start..exp_start + exp_count],
-                            destination_placements[dst_start..dst_start + dst_count],
+                            destination_placements[destination_start..destination_start + destination_count],
                             0u64
                         ),
                     false -> false

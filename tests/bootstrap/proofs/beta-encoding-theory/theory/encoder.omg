@@ -2,9 +2,9 @@
 
 use encoding.omg;
 use stepper.omg;
-use {proofs_support}/deep_stack.omg as stack_mod;
-use {proofs_support}/wire.omg as wire_mod;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {proofs_support}/deep_stack.omg;
+use {proofs_support}/wire.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const ENCODER_GROUP_COUNT: u64 = 15;
 public const ENCODER_MUTATION_COUNT: u64 = 7;
@@ -3157,13 +3157,14 @@ public machine build_encoder_case(
     index: u64,
     definitions: @[u8],
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
     match |stepper|::parse_gth1(definitions, @mutable catalog) {
         false -> {
@@ -3171,13 +3172,13 @@ public machine build_encoder_case(
         },
         true -> {
             mutable layout: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(65536u64, 262144u64, 131072u64, 131072u64, 1048576u64, 131072u64);
-            match |stack_mod|::allocate_secondary_byte_arena(layout.total_bytes_needed) {
-                |stack_mod|::SecondaryByteArenaOutcome::Failed -> {
+            match |deep_stack|::allocate_secondary_byte_arena(layout.total_bytes_needed) {
+                |deep_stack|::SecondaryByteArenaOutcome::Failed -> {
                     expected_state.overflow = true;
                 },
-                |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
-                    mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-                    let arena_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
+                |deep_stack|::SecondaryByteArenaOutcome::Ok { arena } -> {
+                    mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
+                    let arena_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable secondary_arena.storage);
                     |stepper|::reset_stepper(arena_buffer, @mutable layout);
                     let group_idx: u64 = match index < ENCODER_GROUP_COUNT {
                         true -> index,
@@ -3186,12 +3187,12 @@ public machine build_encoder_case(
                     let check: EquationCheck = run_encoder_group(group_idx, @catalog, arena_buffer, @mutable layout);
                     match index < ENCODER_CASE_COUNT && check.ok && !layout.overflow {
                         false -> {
-                            |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                            |deep_stack|::release_secondary_byte_arena(move secondary_arena);
                             expected_state.overflow = true;
                         },
                         true -> {
                             emit_case(index, arena_buffer, @mutable layout, definitions, check, request_buffer, request_state, expected_buffer, expected_state);
-                            |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                            |deep_stack|::release_secondary_byte_arena(move secondary_arena);
                         }
                     }
                 }
@@ -3206,9 +3207,9 @@ public machine build_encoder_case(
         definitions: @[u8],
         check: EquationCheck,
         request_buffer: @mutable [u8],
-        request_state: @mutable |wire_mod|::ByteBufferState,
+        request_state: @mutable |wire|::ByteBufferState,
         expected_buffer: @mutable [u8],
-        expected_state: @mutable |wire_mod|::ByteBufferState
+        expected_state: @mutable |wire|::ByteBufferState
     ) {
         match index < ENCODER_GROUP_COUNT {
             true -> {
@@ -3229,7 +3230,7 @@ public machine build_encoder_case(
                     @mutable unused_coord
                 );
                 match ok_emit {
-                    true -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, layout.proof_count, encoder_pinned_work(index)),
+                    true -> |wire|::push_checked_expectation(expected_buffer, expected_state, layout.proof_count, encoder_pinned_work(index)),
                     false -> {
                         expected_state.overflow = true;
                     }
@@ -3357,7 +3358,7 @@ public machine build_encoder_case(
                     false -> 12u64
                 };
                 match ok_mut {
-                    true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coord, 0u64, 0u64),
+                    true -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coord, 0u64, 0u64),
                     false -> {
                         expected_state.overflow = true;
                     }

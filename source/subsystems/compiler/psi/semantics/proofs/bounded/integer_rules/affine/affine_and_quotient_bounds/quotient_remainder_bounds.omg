@@ -26,18 +26,18 @@ public machine unconditional_remainder_bound_holds(
                 true -> -divisor,
                 false -> divisor
             };
-            let max_rem: i64 = abs_d - 1i64;
+            let maximum_remainder: i64 = abs_d - 1i64;
             match term_on_left {
                 true ->
                     match strict {
-                        true -> max_rem < bound,
-                        false -> max_rem <= bound
+                        true -> maximum_remainder < bound,
+                        false -> maximum_remainder <= bound
                     },
                 false -> {
-                    let min_rem: i64 = -max_rem;
+                    let minimum_remainder: i64 = -maximum_remainder;
                     match strict {
-                        true -> bound < min_rem,
-                        false -> bound <= min_rem
+                        true -> bound < minimum_remainder,
+                        false -> bound <= minimum_remainder
                     }
                 }
             }
@@ -153,23 +153,23 @@ public machine quotient_or_remainder_implication_holds(
                                                     let max_mag: i64 = abs_d - 1i64;
                                                     match goal.term_on_left {
                                                         true -> {
-                                                            let rem_max: i64 = match hi_nonpos {
+                                                            let maximum_remainder: i64 = match hi_nonpos {
                                                                 true -> 0i64,
                                                                 false -> max_mag
                                                             };
                                                             match goal.strict {
-                                                                true -> rem_max < goal.bound,
-                                                                false -> rem_max <= goal.bound
+                                                                true -> maximum_remainder < goal.bound,
+                                                                false -> maximum_remainder <= goal.bound
                                                             }
                                                         },
                                                         false -> {
-                                                            let rem_min: i64 = match lo_nonneg {
+                                                            let minimum_remainder: i64 = match lo_nonneg {
                                                                 true -> 0i64,
                                                                 false -> -max_mag
                                                             };
                                                             match goal.strict {
-                                                                true -> goal.bound < rem_min,
-                                                                false -> goal.bound <= rem_min
+                                                                true -> goal.bound < minimum_remainder,
+                                                                false -> goal.bound <= minimum_remainder
                                                             }
                                                         }
                                                     }

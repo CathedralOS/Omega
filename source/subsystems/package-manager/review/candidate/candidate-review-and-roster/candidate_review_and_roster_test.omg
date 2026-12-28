@@ -1,9 +1,9 @@
 // Functional tests for `pm_candidate_review_and_roster`.
 
-use candidate_review_and_roster.omg as cr;
+use candidate_review_and_roster.omg;
 
 public data Bufs {
-    edges: [|cr|::DependencyEdge; 4];
+    edges: [|candidate_review_and_roster|::DependencyEdge; 4];
     masks: [u8; 4];
     worklist: [u64; 16];
     audits: [u64; 4];
@@ -19,7 +19,8 @@ public trait CandidateReviewAndRosterTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -37,114 +39,137 @@ machine require_true(
 }
 
 public machine test_roster_derivation_and_admit(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Single package with zero edges uses fast path and yields 1 Product occurrence.
-    let single: |cr|::RosterResult = |cr|::derive_occurrence_roster(1, 0, @bufs.edges[0..0], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
-    require_true(single.status == |cr|::ROSTER_OK && single.occurrence_count == 1);
-    require_true(bufs.masks[0] == |cr|::PURPOSE_PRODUCT_BIT);
+    let single: |candidate_review_and_roster|::RosterResult = |candidate_review_and_roster|::derive_occurrence_roster(
+        1,
+        0,
+        @buffers.edges[0..0],
+        @mutable buffers.masks[..],
+        @mutable buffers.worklist[..]
+    );
+    require_true(single.status == |candidate_review_and_roster|::ROSTER_OK && single.occurrence_count == 1);
+    require_true(buffers.masks[0] == |candidate_review_and_roster|::PURPOSE_PRODUCT_BIT);
 
     // 2 packages with zero edges -> pkg 1 unreachable.
-    let unreach: |cr|::RosterResult = |cr|::derive_occurrence_roster(2, 0, @bufs.edges[0..0], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
-    require_true(unreach.status == |cr|::ROSTER_ERR_UNREACHABLE);
+    let unreach: |candidate_review_and_roster|::RosterResult = |candidate_review_and_roster|::derive_occurrence_roster(
+        2,
+        0,
+        @buffers.edges[0..0],
+        @mutable buffers.masks[..],
+        @mutable buffers.worklist[..]
+    );
+    require_true(unreach.status == |candidate_review_and_roster|::ROSTER_ERR_UNREACHABLE);
 
     // Graph: 0 -(Product)-> 1, 0 -(Build)-> 2, 1 -(Product)-> 3, 2 -(Product)-> 3
     // Expected masks: 0=Product(1), 1=Product(1), 2=Build(2), 3=Product|Build(3) -> 5 occurrences.
-    bufs.edges[0] = |cr|::DependencyEdge {
+    buffers.edges[0] = |candidate_review_and_roster|::DependencyEdge {
         requester_idx: 0,
         selected_idx: 1,
-        purpose: |cr|::PURPOSE_PRODUCT
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT
     };
-    bufs.edges[1] = |cr|::DependencyEdge {
+    buffers.edges[1] = |candidate_review_and_roster|::DependencyEdge {
         requester_idx: 0,
         selected_idx: 2,
-        purpose: |cr|::PURPOSE_BUILD
+        purpose: |candidate_review_and_roster|::PURPOSE_BUILD
     };
-    bufs.edges[2] = |cr|::DependencyEdge {
+    buffers.edges[2] = |candidate_review_and_roster|::DependencyEdge {
         requester_idx: 1,
         selected_idx: 3,
-        purpose: |cr|::PURPOSE_PRODUCT
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT
     };
-    bufs.edges[3] = |cr|::DependencyEdge {
+    buffers.edges[3] = |candidate_review_and_roster|::DependencyEdge {
         requester_idx: 2,
         selected_idx: 3,
-        purpose: |cr|::PURPOSE_PRODUCT
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT
     };
 
-    let multi: |cr|::RosterResult = |cr|::derive_occurrence_roster(4, 0, @bufs.edges[..], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
-    require_true(multi.status == |cr|::ROSTER_OK && multi.occurrence_count == 5);
-    require_true(bufs.masks[0] == 1 && bufs.masks[1] == 1 && bufs.masks[2] == 2 && bufs.masks[3] == 3);
+    let multi: |candidate_review_and_roster|::RosterResult = |candidate_review_and_roster|::derive_occurrence_roster(
+        4,
+        0,
+        @buffers.edges[..],
+        @mutable buffers.masks[..],
+        @mutable buffers.worklist[..]
+    );
+    require_true(multi.status == |candidate_review_and_roster|::ROSTER_OK && multi.occurrence_count == 5);
+    require_true(buffers.masks[0] == 1 && buffers.masks[1] == 1 && buffers.masks[2] == 2 && buffers.masks[3] == 3);
 
     // Build activation check: fails without execution profile on pkg 2, succeeds with one.
-    let deny: |cr|::AdmitResult = |cr|::check_build_activation_admitted(false, @bufs.masks[..], 4);
-    require_true(deny.status == |cr|::ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION && deny.offending_pkg_idx == 2);
-    let allow: |cr|::AdmitResult = |cr|::check_build_activation_admitted(true, @bufs.masks[..], 4);
-    require_true(allow.status == |cr|::ADMIT_OK);
+    let deny: |candidate_review_and_roster|::AdmitResult = |candidate_review_and_roster|::check_build_activation_admitted(false, @buffers.masks[..], 4);
+    require_true(deny.status == |candidate_review_and_roster|::ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION && deny.offending_pkg_idx == 2);
+    let allow: |candidate_review_and_roster|::AdmitResult = |candidate_review_and_roster|::check_build_activation_admitted(true, @buffers.masks[..], 4);
+    require_true(allow.status == |candidate_review_and_roster|::ADMIT_OK);
 }
 
 public machine test_budget_custody_and_fresh_invariants(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap {
-    let b1: |cr|::BudgetResult = |cr|::reserve_policy_budget(1000, 2000);
-    require_true(b1.ok && b1.total == 3000);
-    let b2: |cr|::BudgetResult = |cr|::reserve_policy_budget(|cr|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES, 1);
-    require_true(!b2.ok);
+    crashes? Trap
+{
+    let budget_result: |candidate_review_and_roster|::BudgetResult = |candidate_review_and_roster|::reserve_policy_budget(1000, 2000);
+    require_true(budget_result.ok && budget_result.total == 3000);
+    let budget_result_2: |candidate_review_and_roster|::BudgetResult = |candidate_review_and_roster|::reserve_policy_budget(
+        |candidate_review_and_roster|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
+        1
+    );
+    require_true(!budget_result_2.ok);
 
     // Product handoff custody requires bundle_source_commit == review_source_commit.
-    let ok_prod: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+    let ok_prod: |candidate_review_and_roster|::HandoffCustodyCheck = |candidate_review_and_roster|::HandoffCustodyCheck {
         resolution_matches: true,
         bundle_package_id: 7,
         expected_package_id: 7,
-        bundle_purpose: |cr|::PURPOSE_PRODUCT,
-        expected_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
+        expected_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         bundle_source_commit: 99,
         review_handoff_commit: 99,
         review_source_commit: 99
     };
-    require_true(|cr|::verify_dependency_handoff_custody(ok_prod));
+    require_true(|candidate_review_and_roster|::verify_dependency_handoff_custody(ok_prod));
 
-    let bad_prod: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+    let bad_prod: |candidate_review_and_roster|::HandoffCustodyCheck = |candidate_review_and_roster|::HandoffCustodyCheck {
         resolution_matches: true,
         bundle_package_id: 7,
         expected_package_id: 7,
-        bundle_purpose: |cr|::PURPOSE_PRODUCT,
-        expected_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
+        expected_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         bundle_source_commit: 99,
         review_handoff_commit: 99,
         review_source_commit: 100
     };
-    require_true(!|cr|::verify_dependency_handoff_custody(bad_prod));
+    require_true(!|candidate_review_and_roster|::verify_dependency_handoff_custody(bad_prod));
 
     // Build handoff allows distinct review_source_commit as long as handoff commit matches.
-    let ok_build: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+    let ok_build: |candidate_review_and_roster|::HandoffCustodyCheck = |candidate_review_and_roster|::HandoffCustodyCheck {
         resolution_matches: true,
         bundle_package_id: 7,
         expected_package_id: 7,
-        bundle_purpose: |cr|::PURPOSE_BUILD,
-        expected_purpose: |cr|::PURPOSE_BUILD,
+        bundle_purpose: |candidate_review_and_roster|::PURPOSE_BUILD,
+        expected_purpose: |candidate_review_and_roster|::PURPOSE_BUILD,
         bundle_source_commit: 99,
         review_handoff_commit: 99,
         review_source_commit: 100
     };
-    require_true(|cr|::verify_dependency_handoff_custody(ok_build));
+    require_true(|candidate_review_and_roster|::verify_dependency_handoff_custody(ok_build));
 
     // Compiled occurrence invariants including selection observation check.
-    let occ_ok: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+    let occ_ok: |candidate_review_and_roster|::CompiledOccurrenceCheck = |candidate_review_and_roster|::CompiledOccurrenceCheck {
         key_id: 42,
         subject_root_id: 42,
         handoff_root_id: 42,
-        purpose: |cr|::PURPOSE_PRODUCT,
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         source_commit: 555,
         handoff_commit: 555,
         bundle_pkg_id: 42,
         bundle_commit: 555,
         bundle_target: 1,
         expected_target: 1,
-        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         bundle_exec_profile_present: true,
         bundle_exec_profile: 1,
         expected_exec_profile_present: true,
@@ -154,20 +179,20 @@ public machine test_budget_custody_and_fresh_invariants(
         has_observation_summary: true,
         observation_summary_digest: 888
     };
-    require_true(|cr|::verify_compiled_occurrence_invariants(occ_ok));
+    require_true(|candidate_review_and_roster|::verify_compiled_occurrence_invariants(occ_ok));
 
-    let occ_bad_obs: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+    let occ_bad_obs: |candidate_review_and_roster|::CompiledOccurrenceCheck = |candidate_review_and_roster|::CompiledOccurrenceCheck {
         key_id: 42,
         subject_root_id: 42,
         handoff_root_id: 42,
-        purpose: |cr|::PURPOSE_PRODUCT,
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         source_commit: 555,
         handoff_commit: 555,
         bundle_pkg_id: 42,
         bundle_commit: 555,
         bundle_target: 1,
         expected_target: 1,
-        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
         bundle_exec_profile_present: true,
         bundle_exec_profile: 1,
         expected_exec_profile_present: true,
@@ -177,24 +202,25 @@ public machine test_budget_custody_and_fresh_invariants(
         has_observation_summary: true,
         observation_summary_digest: 777
     };
-    require_true(!|cr|::verify_compiled_occurrence_invariants(occ_bad_obs));
+    require_true(!|candidate_review_and_roster|::verify_compiled_occurrence_invariants(occ_bad_obs));
 
     // Keep bufs referenced cleanly.
-    bufs.audits[0] = 10;
-    bufs.audits[1] = 10;
-    bufs.audits[2] = 10;
-    bufs.audits[3] = 10;
-    require_true(|cr|::service_audits_already_converged(@bufs.audits[..], 10));
-    bufs.audits[2] = 20;
-    require_true(!|cr|::service_audits_already_converged(@bufs.audits[..], 10));
+    buffers.audits[0] = 10;
+    buffers.audits[1] = 10;
+    buffers.audits[2] = 10;
+    buffers.audits[3] = 10;
+    require_true(|candidate_review_and_roster|::service_audits_already_converged(@buffers.audits[..], 10));
+    buffers.audits[2] = 20;
+    require_true(!|candidate_review_and_roster|::service_audits_already_converged(@buffers.audits[..], 10));
 }
 
 public machine test_prior_reuse_decisions(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap {
-    let carry: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+    crashes? Trap
+{
+    let carry: |candidate_review_and_roster|::PriorMatchFacts = |candidate_review_and_roster|::PriorMatchFacts {
         has_prior: true,
         same_position: true,
         same_purpose: true,
@@ -210,9 +236,9 @@ public machine test_prior_reuse_decisions(
         same_provider_inputs: true,
         has_retained_source: false
     };
-    require_true(|cr|::decide_prior_occurrence_action(carry) == |cr|::PRIOR_ACTION_CARRY_FORWARD);
+    require_true(|candidate_review_and_roster|::decide_prior_occurrence_action(carry) == |candidate_review_and_roster|::PRIOR_ACTION_CARRY_FORWARD);
 
-    let reuse_both: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+    let reuse_both: |candidate_review_and_roster|::PriorMatchFacts = |candidate_review_and_roster|::PriorMatchFacts {
         has_prior: true,
         same_position: true,
         same_purpose: true,
@@ -228,9 +254,9 @@ public machine test_prior_reuse_decisions(
         same_provider_inputs: true,
         has_retained_source: true
     };
-    require_true(|cr|::decide_prior_occurrence_action(reuse_both) == |cr|::PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS);
+    require_true(|candidate_review_and_roster|::decide_prior_occurrence_action(reuse_both) == |candidate_review_and_roster|::PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS);
 
-    let reuse_src: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+    let reuse_source: |candidate_review_and_roster|::PriorMatchFacts = |candidate_review_and_roster|::PriorMatchFacts {
         has_prior: true,
         same_position: true,
         same_purpose: true,
@@ -246,9 +272,9 @@ public machine test_prior_reuse_decisions(
         same_provider_inputs: false,
         has_retained_source: true
     };
-    require_true(|cr|::decide_prior_occurrence_action(reuse_src) == |cr|::PRIOR_ACTION_REUSE_SOURCE_ONLY);
+    require_true(|candidate_review_and_roster|::decide_prior_occurrence_action(reuse_source) == |candidate_review_and_roster|::PRIOR_ACTION_REUSE_SOURCE_ONLY);
 
-    let fresh: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+    let fresh: |candidate_review_and_roster|::PriorMatchFacts = |candidate_review_and_roster|::PriorMatchFacts {
         has_prior: true,
         same_position: true,
         same_purpose: true,
@@ -264,122 +290,147 @@ public machine test_prior_reuse_decisions(
         same_provider_inputs: true,
         has_retained_source: true
     };
-    require_true(|cr|::decide_prior_occurrence_action(fresh) == |cr|::PRIOR_ACTION_COMPILE_FRESH);
+    require_true(|candidate_review_and_roster|::decide_prior_occurrence_action(fresh) == |candidate_review_and_roster|::PRIOR_ACTION_COMPILE_FRESH);
 
-    bufs.masks[0] = 1;
-    require_true(bufs.masks[0] == 1);
+    buffers.masks[0] = 1;
+    require_true(buffers.masks[0] == 1);
 }
 
 public machine test_semantic_binding_role_validation(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap {
-    let sorted_entries: [|cr|::SemanticBindingRoleKey; 4] = [
-        |cr|::SemanticBindingRoleKey {
+    crashes? Trap
+{
+    let sorted_entries: [|candidate_review_and_roster|::SemanticBindingRoleKey; 4] = [
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 20u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_BUILD,
+            purpose: |candidate_review_and_roster|::PURPOSE_BUILD,
             role_identifier: 10u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 2u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         }
     ];
-    let sorted_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@sorted_entries[..], 4u64);
+    let sorted_result: |candidate_review_and_roster|::SemanticBindingValidationResult = |candidate_review_and_roster|::validate_semantic_binding_roles_monotonic(
+        @sorted_entries[..],
+        4u64
+    );
     require_true(sorted_result.is_unique && sorted_result.strictly_ascending && sorted_result.consumer_group_count == 3u64);
 
-    let unsorted_unique: [|cr|::SemanticBindingRoleKey; 3] = [
-        |cr|::SemanticBindingRoleKey {
+    let unsorted_unique: [|candidate_review_and_roster|::SemanticBindingRoleKey; 3] = [
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 2u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 20u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         }
     ];
-    let unsorted_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@unsorted_unique[..], 3u64);
+    let unsorted_result: |candidate_review_and_roster|::SemanticBindingValidationResult = |candidate_review_and_roster|::validate_semantic_binding_roles_monotonic(
+        @unsorted_unique[..],
+        3u64
+    );
     require_true(unsorted_result.is_unique && !unsorted_result.strictly_ascending);
 
-    let distant_duplicate: [|cr|::SemanticBindingRoleKey; 3] = [
-        |cr|::SemanticBindingRoleKey {
+    let distant_duplicate: [|candidate_review_and_roster|::SemanticBindingRoleKey; 3] = [
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 2u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 20u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 2u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 10u64
         }
     ];
-    let duplicate_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@distant_duplicate[..], 3u64);
+    let duplicate_result: |candidate_review_and_roster|::SemanticBindingValidationResult = |candidate_review_and_roster|::validate_semantic_binding_roles_monotonic(
+        @distant_duplicate[..],
+        3u64
+    );
     require_true(!duplicate_result.is_unique);
 
     // Interleaved unsorted groups: (1,0,1), (2,0,1), (1,0,2) has 2 distinct (consumer, purpose) groups, not 3.
-    let interleaved_groups: [|cr|::SemanticBindingRoleKey; 3] = [
-        |cr|::SemanticBindingRoleKey {
+    let interleaved_groups: [|candidate_review_and_roster|::SemanticBindingRoleKey; 3] = [
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 1u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 2u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 1u64
         },
-        |cr|::SemanticBindingRoleKey {
+        |candidate_review_and_roster|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,
-            purpose: |cr|::PURPOSE_PRODUCT,
+            purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT,
             role_identifier: 2u64
         }
     ];
-    let interleaved_res: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@interleaved_groups[..], 3u64);
-    require_true(interleaved_res.is_unique && !interleaved_res.strictly_ascending && interleaved_res.consumer_group_count == 2u64);
+    let interleaved_result: |candidate_review_and_roster|::SemanticBindingValidationResult = |candidate_review_and_roster|::validate_semantic_binding_roles_monotonic(
+        @interleaved_groups[..],
+        3u64
+    );
+    require_true(interleaved_result.is_unique && !interleaved_result.strictly_ascending && interleaved_result.consumer_group_count == 2u64);
 
     // Invalid purpose in semantic binding roles fails closed.
-    let bad_purpose_roles: [|cr|::SemanticBindingRoleKey; 1] = [|cr|::SemanticBindingRoleKey { consumer_identifier: 1u64, purpose: 99u8, role_identifier: 1u64 }];
-    require_true(!|cr|::validate_semantic_binding_roles_monotonic(@bad_purpose_roles[..], 1u64).is_unique);
+    let bad_purpose_roles: [|candidate_review_and_roster|::SemanticBindingRoleKey; 1] = [|candidate_review_and_roster|::SemanticBindingRoleKey { consumer_identifier: 1u64, purpose: 99u8, role_identifier: 1u64 }];
+    require_true(!|candidate_review_and_roster|::validate_semantic_binding_roles_monotonic(@bad_purpose_roles[..], 1u64).is_unique);
 
     // Invalid edge purpose and OOB requester_idx fail closed in derive_occurrence_roster.
-    bufs.edges[0] = |cr|::DependencyEdge { requester_idx: 0, selected_idx: 1, purpose: 99u8 };
-    let bad_edge_purpose: |cr|::RosterResult = |cr|::derive_occurrence_roster(2, 0, @bufs.edges[0..1], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
-    require_true(bad_edge_purpose.status == |cr|::ROSTER_ERR_INVALID_PURPOSE);
+    buffers.edges[0] = |candidate_review_and_roster|::DependencyEdge { requester_idx: 0, selected_idx: 1, purpose: 99u8 };
+    let bad_edge_purpose: |candidate_review_and_roster|::RosterResult = |candidate_review_and_roster|::derive_occurrence_roster(
+        2,
+        0,
+        @buffers.edges[0..1],
+        @mutable buffers.masks[..],
+        @mutable buffers.worklist[..]
+    );
+    require_true(bad_edge_purpose.status == |candidate_review_and_roster|::ROSTER_ERR_INVALID_PURPOSE);
 
-    bufs.edges[0] = |cr|::DependencyEdge {
+    buffers.edges[0] = |candidate_review_and_roster|::DependencyEdge {
         requester_idx: 99,
         selected_idx: 0,
-        purpose: |cr|::PURPOSE_PRODUCT
+        purpose: |candidate_review_and_roster|::PURPOSE_PRODUCT
     };
-    let bad_edge_req: |cr|::RosterResult = |cr|::derive_occurrence_roster(1, 0, @bufs.edges[0..1], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
-    require_true(bad_edge_req.status == |cr|::ROSTER_ERR_UNKNOWN_PACKAGE);
+    let unknown_requester_result: |candidate_review_and_roster|::RosterResult = |candidate_review_and_roster|::derive_occurrence_roster(
+        1,
+        0,
+        @buffers.edges[0..1],
+        @mutable buffers.masks[..],
+        @mutable buffers.worklist[..]
+    );
+    require_true(unknown_requester_result.status == |candidate_review_and_roster|::ROSTER_ERR_UNKNOWN_PACKAGE);
 
     // Unknown purpose in handoff custody and compiled invariants fails closed.
-    let bad_custody: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+    let bad_custody: |candidate_review_and_roster|::HandoffCustodyCheck = |candidate_review_and_roster|::HandoffCustodyCheck {
         resolution_matches: true,
         bundle_package_id: 7,
         expected_package_id: 7,
@@ -389,9 +440,9 @@ public machine test_semantic_binding_role_validation(
         review_handoff_commit: 99,
         review_source_commit: 100
     };
-    require_true(!|cr|::verify_dependency_handoff_custody(bad_custody));
+    require_true(!|candidate_review_and_roster|::verify_dependency_handoff_custody(bad_custody));
 
-    let bad_compiled: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+    let bad_compiled: |candidate_review_and_roster|::CompiledOccurrenceCheck = |candidate_review_and_roster|::CompiledOccurrenceCheck {
         key_id: 42,
         subject_root_id: 42,
         handoff_root_id: 42,
@@ -412,8 +463,8 @@ public machine test_semantic_binding_role_validation(
         has_observation_summary: false,
         observation_summary_digest: 0
     };
-    require_true(!|cr|::verify_compiled_occurrence_invariants(bad_compiled));
+    require_true(!|candidate_review_and_roster|::verify_compiled_occurrence_invariants(bad_compiled));
 
-    bufs.masks[0] = 1;
-    require_true(bufs.masks[0] == 1);
+    buffers.masks[0] = 1;
+    require_true(buffers.masks[0] == 1);
 }

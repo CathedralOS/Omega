@@ -144,10 +144,10 @@ pub struct PhysicalEntryType {
 }
 
 impl PhysicalEntryType {
-    pub fn scalar(name: impl Into<String>, ty: typed_trees::side_table::TypeId) -> Self {
+    pub fn scalar(name: impl Into<String>, type_id: typed_trees::side_table::TypeId) -> Self {
         Self {
             name: name.into(),
-            storage: PhysicalArrivalStorage::Scalar(ty),
+            storage: PhysicalArrivalStorage::Scalar(type_id),
         }
     }
 }

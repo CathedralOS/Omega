@@ -124,7 +124,7 @@ pub(super) struct CfgDominance {
 impl CfgDominance {
     fn rebuild(&mut self, function: &LegalizedScalarFunction) -> Option<()> {
         let block_count = function.blocks.len();
-        let entry_idx = function.block_index(function.entry_block)?;
+        let entry_index = function.block_index(function.entry_block)?;
         // Six dense tables. Reuse successor offsets, counts and ranks for
         // the child CSR once immediate dominators have converged.
         let tables = self.tables.zeroed(block_count * 6 + 2);
@@ -159,8 +159,8 @@ impl CfgDominance {
         let mut visited_count = 0;
         let stack = &mut self.stack;
         stack.reset();
-        stack.push((entry_idx, succ_offsets[entry_idx]));
-        reachable[entry_idx] = true;
+        stack.push((entry_index, succ_offsets[entry_index]));
+        reachable[entry_index] = true;
         while let Some((node, edge_cursor)) = stack.pop() {
             let edge_end = succ_offsets[node + 1];
             if edge_cursor < edge_end {
@@ -191,7 +191,7 @@ impl CfgDominance {
                 total_reachable_edges += 1;
             }
         }
-        let entry_has_predecessors = pred_counts[entry_idx] != 0;
+        let entry_has_predecessors = pred_counts[entry_index] != 0;
         for (position, count) in pred_counts.iter().enumerate() {
             pred_offsets[position + 1] = pred_offsets[position] + count;
         }
@@ -210,7 +210,7 @@ impl CfgDominance {
 
         // Cooper-Harvey-Kennedy immediate dominators in O(B) space.
         idom.fill(usize::MAX);
-        idom[entry_idx] = entry_idx;
+        idom[entry_index] = entry_index;
         let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
             while left != right {
                 while rpo_index[left] > rpo_index[right] {
@@ -251,7 +251,7 @@ impl CfgDominance {
         child_counts.fill(0);
         let mut total_children = 0usize;
         for (block_index, &parent_index) in idom.iter().enumerate() {
-            if block_index != entry_idx && parent_index != usize::MAX {
+            if block_index != entry_index && parent_index != usize::MAX {
                 child_counts[parent_index] += 1;
                 total_children += 1;
             }
@@ -264,7 +264,7 @@ impl CfgDominance {
         child_cursors.copy_from_slice(&child_offsets[..block_count]);
         let child_targets = &mut rpo_index[..total_children];
         for (block_index, &parent_index) in idom.iter().enumerate() {
-            if block_index != entry_idx && parent_index != usize::MAX {
+            if block_index != entry_index && parent_index != usize::MAX {
                 let slot = child_cursors[parent_index];
                 child_targets[slot] = block_index;
                 child_cursors[parent_index] = slot + 1;
@@ -279,9 +279,9 @@ impl CfgDominance {
         tout.resize(block_count, 0);
         let mut timer = 1u32;
         let tour_stack = stack;
-        tin[entry_idx] = timer;
+        tin[entry_index] = timer;
         timer += 1;
-        tour_stack.push((entry_idx, child_offsets[entry_idx]));
+        tour_stack.push((entry_index, child_offsets[entry_index]));
         while let Some((node, child_cursor)) = tour_stack.pop() {
             let child_end = child_offsets[node + 1];
             if child_cursor < child_end {
@@ -296,7 +296,7 @@ impl CfgDominance {
             }
         }
 
-        self.entry_idx = entry_idx;
+        self.entry_idx = entry_index;
         self.entry_has_predecessors = entry_has_predecessors;
         Some(())
     }

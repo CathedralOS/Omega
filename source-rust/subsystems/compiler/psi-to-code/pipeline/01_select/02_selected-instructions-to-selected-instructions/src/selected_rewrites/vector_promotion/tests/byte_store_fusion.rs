@@ -21,7 +21,7 @@ fn big_endian_stores(
         .class;
     let instruction = |id, kind, constraint, registers: [VirtualRegisterId; 2]| {
         let row = environment.constraint(constraint).unwrap();
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             constraint,
@@ -39,7 +39,7 @@ fn big_endian_stores(
         keys.return_unit,
     );
     for (register, bits) in [(base, 64), (word, u16::from(byte_count) * 8)] {
-        function.virtual_registers.push(plain_vreg(
+        function.virtual_registers.push(plain_virtual_register(
             register,
             class,
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap()),
@@ -251,7 +251,7 @@ fn fuses_indexed_first_byte_and_folded_siblings() {
     }
     rows.insert(
         1,
-        row_inst(
+        instruction_from_constraint_row(
             sum_id,
             Kind::WrappingAddI64,
             keys.add_i64,
@@ -380,7 +380,7 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
         registers.push(result);
         (
             result,
-            row_inst(
+            instruction_from_constraint_row(
                 id,
                 kind,
                 constraint,
@@ -486,7 +486,11 @@ fn guards_sparse_vreg_ids_intervening_obligations_and_unclaimed_work() {
         extra.id = colliding_id;
         extra.origin = entry_origin(9, 99);
         sparse.virtual_registers.push(extra);
-        let mut existing_ids: Vec<u32> = sparse.virtual_registers.iter().map(|v| v.id.0).collect();
+        let mut existing_ids: Vec<u32> = sparse
+            .virtual_registers
+            .iter()
+            .map(|register| register.id.0)
+            .collect();
         existing_ids.sort_unstable();
         assert!(fuse(&mut sparse, &environment, &keys));
         let swap = sparse.blocks[0]

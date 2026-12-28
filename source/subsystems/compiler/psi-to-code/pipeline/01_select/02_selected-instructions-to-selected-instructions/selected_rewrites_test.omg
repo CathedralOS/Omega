@@ -1,9 +1,9 @@
 use aegraph/aegraph_ranges.omg as ranges;
-use progress_measure.omg as pm;
-use selected_rewrites/analysis/place_storage.omg as ps;
-use selected_rewrites/analysis/window_hazards.omg as wh;
+use progress_measure.omg;
+use selected_rewrites/analysis/place_storage.omg;
+use selected_rewrites/analysis/window_hazards.omg;
 use {address_mode_fold}/address_mode_fold.omg as address_mode;
-use {address_mode_fold}/common_base.omg as amf_cb;
+use {address_mode_fold}/common_base.omg;
 use {address_mode_fold}/x86_memory_alu_fold.omg as amf_x86;
 use {block_promotion}/block_promotion.omg as promotion;
 use {block_state}/block_state.omg as blocks;
@@ -30,20 +30,20 @@ use {scalar_float_promotion}/block_params_and_dead_pruning.omg as floats;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as immediates;
 use {selected_address_cse}/register_facts.omg as address_cse;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
-use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
-use {selected_aegraph_bridge}/analysis/region_partition.omg as ab_rp;
-use {selected_aegraph_bridge}/analysis/shared_literal_group.omg as ab_slg;
-use {selected_aegraph_bridge}/audit/sealed_invocations_audit.omg as ab_sa;
-use {selected_aegraph_bridge}/schedule/placement.omg as ab_pl;
-use {selected_aegraph_bridge}/schedule/pressure_and_accept.omg as ab_pa;
-use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
-use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
-use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as dpe_bp;
+use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg;
+use {selected_aegraph_bridge}/analysis/region_partition.omg;
+use {selected_aegraph_bridge}/analysis/shared_literal_group.omg;
+use {selected_aegraph_bridge}/audit/sealed_invocations_audit.omg;
+use {selected_aegraph_bridge}/schedule/placement.omg;
+use {selected_aegraph_bridge}/schedule/pressure_and_accept.omg;
+use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg;
+use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg;
+use {selected_aegraph_dp_extract}/bytes/byte_placement.omg;
 use {selected_aegraph_dp_extract}/dp_extract.omg as extraction;
-use {selected_aegraph_dp_extract}/oracles/cost_model.omg as dpe_cm;
-use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as dpe_doc;
+use {selected_aegraph_dp_extract}/oracles/cost_model.omg;
+use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg;
 use {selected_aegraph_dp_extract}/passes/bounded.omg;
-use {selected_aegraph_dp_extract}/solver/dp_solver.omg as dpe_dp;
+use {selected_aegraph_dp_extract}/solver/dp_solver.omg;
 use {selected_aegraph_egraph}/egraph.omg;
 use {selected_aegraph_rewrites}/capabilities.omg;
 use {selected_aegraph_trial}/model/context.omg as trial_context;
@@ -53,16 +53,16 @@ use {selected_aegraph_trial}/passes/screen.omg;
 use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as copies;
 use {selected_literal_fold_rewrites}/rewrite/actions_and_rewrite.omg as literals;
 use {selected_pair_memory}/pair_model.omg as pairs;
-use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
+use {selected_strength_reduce}/analysis/range_and_shift.omg;
 use {selected_strength_reduce}/analysis/shifted_word_and_flags.omg as word_folds;
-use {selected_strength_reduce}/rewrites/conditional_select.omg as sr_cs;
-use {selected_strength_reduce}/rewrites/divisibility.omg as sr_div;
-use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
+use {selected_strength_reduce}/rewrites/conditional_select.omg;
+use {selected_strength_reduce}/rewrites/divisibility.omg;
+use {selected_structural_and_progress}/pre_allocation_driver.omg;
 use {selected_structural_and_progress}/structural_and_progress.omg as structural;
 use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
 use {vector_promotion}/vectors/vec256-promotion/splat_and_block_params.omg as vec256;
-use {vector_promotion}/instruction.omg as vp_vz;
+use {vector_promotion}/instruction.omg;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -78,11 +78,11 @@ public machine run_selected_rewrites_test<const Test: SelectedRewritesTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -113,76 +113,76 @@ public machine test_window_hazards_and_place_storage()
     crashes? Trap
 {
     // Window hazards classification.
-    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+    require_ok(|window_hazards|::unrostered_reach(|window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
-        memory_effect: |wh|::MEM_EFFECT_WRITE
-    }) == |wh|::REACH_PRIVATE);
-    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        memory_effect: |window_hazards|::MEM_EFFECT_WRITE
+    }) == |window_hazards|::REACH_PRIVATE);
+    require_ok(|window_hazards|::unrostered_reach(|window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: false,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
-        memory_effect: |wh|::MEM_EFFECT_WRITE
-    }) == |wh|::REACH_STORE);
-    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        memory_effect: |window_hazards|::MEM_EFFECT_WRITE
+    }) == |window_hazards|::REACH_STORE);
+    require_ok(|window_hazards|::unrostered_reach(|window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: false,
         is_call_or_barrier: true,
         is_control_flow_terminator: false,
-        memory_effect: |wh|::MEM_EFFECT_NONE
-    }) == |wh|::REACH_UNACCOUNTED);
-    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        memory_effect: |window_hazards|::MEM_EFFECT_NONE
+    }) == |window_hazards|::REACH_UNACCOUNTED);
+    require_ok(|window_hazards|::unrostered_reach(|window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: false,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
-        memory_effect: |wh|::MEM_EFFECT_READ
-    }) == |wh|::REACH_PRIVATE);
-    require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
+        memory_effect: |window_hazards|::MEM_EFFECT_READ
+    }) == |window_hazards|::REACH_PRIVATE);
+    require_ok(|window_hazards|::unrostered_reach(|window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: false,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
         memory_effect: 99u8
-    }) == |wh|::REACH_UNACCOUNTED);
+    }) == |window_hazards|::REACH_UNACCOUNTED);
 
     // Place storage dense + fallback lookup and extent reachability.
-    let places: [|ps|::StructuralPlaceDecl; 2] = [
-        |ps|::StructuralPlaceDecl { place_id: 1u64, is_op_result: true, producer_op: 10u64 },
-        |ps|::StructuralPlaceDecl { place_id: 5u64, is_op_result: true, producer_op: 20u64 }
+    let places: [|place_storage|::StructuralPlaceDecl; 2] = [
+        |place_storage|::StructuralPlaceDecl { place_id: 1u64, is_op_result: true, producer_op: 10u64 },
+        |place_storage|::StructuralPlaceDecl { place_id: 5u64, is_op_result: true, producer_op: 20u64 }
     ];
-    let slot_dense: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
-        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+    let slot_dense: |place_storage|::LocalSlotSummary = |place_storage|::LocalSlotSummary {
+        kind: |place_storage|::SLOT_STRUCTURAL_LOCAL,
         place: 1u64,
         operation: 10u64
     };
-    let slot_sparse: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
-        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+    let slot_sparse: |place_storage|::LocalSlotSummary = |place_storage|::LocalSlotSummary {
+        kind: |place_storage|::SLOT_STRUCTURAL_LOCAL,
         place: 5u64,
         operation: 20u64
     };
-    let slot_wrong_op: |ps|::LocalSlotSummary = |ps|::LocalSlotSummary {
-        kind: |ps|::SLOT_STRUCTURAL_LOCAL,
+    let slot_wrong_operation: |place_storage|::LocalSlotSummary = |place_storage|::LocalSlotSummary {
+        kind: |place_storage|::SLOT_STRUCTURAL_LOCAL,
         place: 5u64,
         operation: 99u64
     };
-    require_ok(|ps|::local_slot_is_place_storage(slot_dense, 1u64, @places[..]));
-    require_ok(|ps|::local_slot_is_place_storage(slot_sparse, 5u64, @places[..]));
-    require_ok(!|ps|::local_slot_is_place_storage(slot_wrong_op, 5u64, @places[..]));
+    require_ok(|place_storage|::local_slot_is_place_storage(slot_dense, 1u64, @places[..]));
+    require_ok(|place_storage|::local_slot_is_place_storage(slot_sparse, 5u64, @places[..]));
+    require_ok(!|place_storage|::local_slot_is_place_storage(slot_wrong_operation, 5u64, @places[..]));
 
-    let seq_acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
+    let sequence_acc: |place_storage|::MemoryAccessExtent = |place_storage|::MemoryAccessExtent {
         origin: 1u64,
         place: 1u64,
         byte_offset: 8u32,
         byte_count: 1u32,
-        role_kind: |ps|::ROLE_BYTE_SEQUENCE,
+        role_kind: |place_storage|::ROLE_BYTE_SEQUENCE,
         has_const_index: true,
         const_index: 4u64,
         stride: 1u32
     };
-    let rows: [|ps|::MemoryAccessExtent; 1] = [seq_acc];
-    require_ok(|ps|::extent_intersects(8u32, 4u32, false, seq_acc));
-    require_ok(!|ps|::extent_intersects(10u32, 4u32, false, seq_acc));
-    require_ok(|ps|::extent_reached_by(12u32, 1u32, false, seq_acc, @rows[..]));
-    require_ok(!|ps|::extent_reached_by(13u32, 4u32, false, seq_acc, @rows[..]));
+    let rows: [|place_storage|::MemoryAccessExtent; 1] = [sequence_acc];
+    require_ok(|place_storage|::extent_intersects(8u32, 4u32, false, sequence_acc));
+    require_ok(!|place_storage|::extent_intersects(10u32, 4u32, false, sequence_acc));
+    require_ok(|place_storage|::extent_reached_by(12u32, 1u32, false, sequence_acc, @rows[..]));
+    require_ok(!|place_storage|::extent_reached_by(13u32, 4u32, false, sequence_acc, @rows[..]));
 }
 
 public machine test_rewrite_progress_measure()
@@ -191,11 +191,11 @@ public machine test_rewrite_progress_measure()
     // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
     // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
     // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.
-    let operands: [|pm|::InstOperandRow; 2] = [
-        |pm|::InstOperandRow { vreg: 0u32, is_use: true },
-        |pm|::InstOperandRow { vreg: 0u32, is_use: false }
+    let operands: [|progress_measure|::InstOperandRow; 2] = [
+        |progress_measure|::InstOperandRow { vreg: 0u32, is_use: true },
+        |progress_measure|::InstOperandRow { vreg: 0u32, is_use: false }
     ];
-    let call_inst: |pm|::InstMeasureRow = |pm|::InstMeasureRow {
+    let call_instruction: |progress_measure|::InstMeasureRow = |progress_measure|::InstMeasureRow {
         is_narrow_or_ext: false,
         is_call_consumer: true,
         is_fold_consumer: false,
@@ -205,30 +205,44 @@ public machine test_rewrite_progress_measure()
         operands_len: 2u64,
         implicit_uses_len: 0u64
     };
-    let insts: [|pm|::InstMeasureRow; 5] = [call_inst, call_inst, call_inst, call_inst, call_inst];
-    let blocks: [|pm|::BlockMeasureSpan; 2] = [
-        |pm|::BlockMeasureSpan {
+    let instructions: [|progress_measure|::InstMeasureRow; 5] = [
+        call_instruction,
+        call_instruction,
+        call_instruction,
+        call_instruction,
+        call_instruction
+    ];
+    let blocks: [|progress_measure|::BlockMeasureSpan; 2] = [
+        |progress_measure|::BlockMeasureSpan {
             insts_start: 0u64,
             insts_len: 3u64,
             term_is_branch_reader: false,
             term_implicit_uses_len: 0u64
         },
-        |pm|::BlockMeasureSpan {
+        |progress_measure|::BlockMeasureSpan {
             insts_start: 3u64,
             insts_len: 2u64,
             term_is_branch_reader: false,
             term_implicit_uses_len: 0u64
         }
     ];
-    mutable slots: [|pm|::RankSlot; 4];
-    let mask: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @blocks[..], @insts[..], @operands[..], @mutable slots[..], 0u64);
+    mutable slots: [|progress_measure|::RankSlot; 4];
+    let mask: |progress_measure|::MeasureResult = |progress_measure|::function_contribution(
+        0u64,
+        4u64,
+        @blocks[..],
+        @instructions[..],
+        @operands[..],
+        @mutable slots[..],
+        0u64
+    );
     require_ok(mask.ok && mask.total == 4u64 && mask.next_stamp == 2u64);
 }
 
 machine check_acse_empty_inst(
 ) -> bool8 {
-    let inst: |address_cse|::InstRec = |address_cse|::inst_empty();
-    inst.kind == |address_cse|::INST_OTHER
+    let instruction: |address_cse|::InstRec = |address_cse|::inst_empty();
+    instruction.kind == |address_cse|::INST_OTHER
 }
 
 machine check_ab_zero_s128(
@@ -272,8 +286,8 @@ machine check_ci_empty_lookup(
 
 machine check_cln_empty_gpr(
 ) -> bool8 {
-    let empty_sym_bytes: [|cleanup|::SymByte; 0] = [];
-    !|cleanup|::match_gpr_bytes(@empty_sym_bytes[..], 0u64).matched
+    let empty_symbol_bytes: [|cleanup|::SymByte; 0] = [];
+    !|cleanup|::match_gpr_bytes(@empty_symbol_bytes[..], 0u64).matched
 }
 
 machine check_ifc_empty_origin(
@@ -297,7 +311,7 @@ machine check_po_discovery(
     mutable empty_disc_sites: [|discovery|::ReductionSite; 0] = [];
     mutable uses: [u32; 0];
     mutable prod_block: [u32; 0];
-    mutable prod_pos: [u32; 0];
+    mutable prod_position: [u32; 0];
     mutable chains: [|discovery|::DiscoveryChain; 0];
     let disc: |discovery|::DiscoveryOutcome = |discovery|::scan_function_reductions(
         @empty_disc_blocks[..],
@@ -310,7 +324,7 @@ machine check_po_discovery(
         |discovery|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable empty_disc_sites[..],
         0u64
@@ -424,8 +438,8 @@ public data Stage02RewriteTestFn = machine(bufs: @mutable Stage02RewriteTestBufs
 public machine with_stage02_rewrite_bufs<const Test: Stage02RewriteTestFn>()
     crashes? Trap
 {
-    mutable bufs: Stage02RewriteTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: Stage02RewriteTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait SelectedProgramTests {
@@ -589,20 +603,20 @@ public machine test_aegraph_dp_extract()
     require_ok(|extraction|::dpe_arm64_mov_imm64_bytes(0u64) == 4u32);
     require_ok(|extraction|::dpe_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
 
-    let copy_scalar_only: |dpe_bp|::CopyBytes = |dpe_bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
-    let scalar_price: |dpe_bp|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, false);
-    let missing_vec_price: |dpe_bp|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, true);
+    let copy_scalar_only: |byte_placement|::CopyBytes = |byte_placement|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
+    let scalar_price: |byte_placement|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, false);
+    let missing_vec_price: |byte_placement|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, true);
     require_ok(scalar_price.found && scalar_price.bytes == 3u32);
     // Negative twin: absent vector copy price fails closed with found == false.
     require_ok(!missing_vec_price.found);
 
-    let arm_model: |dpe_cm|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(0u8);
-    let x86_model: |dpe_cm|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(1u8);
+    let arm_model: |cost_model|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(0u8);
+    let x86_model: |cost_model|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(1u8);
     require_ok(arm_model.arch == 0u8 && x86_model.arch == 1u8);
     require_ok(|extraction|::dpe_const_materialize_cost(0u8, 0u64) == 1u32);
 
-    let q_op: |dpe_doc|::QuantizedOpMeasurement = |extraction|::dpe_quantize_op_measurement(
-        |dpe_doc|::RawOpTiming {
+    let q_op: |dag_oracle_and_calibrator|::QuantizedOpMeasurement = |extraction|::dpe_quantize_op_measurement(
+        |dag_oracle_and_calibrator|::RawOpTiming {
             dep_min_ps_per_op: 1000u64,
             dep_avg_ps_per_op: 1000u64,
             tput_min_ps_per_op: 250u64
@@ -612,7 +626,7 @@ public machine test_aegraph_dp_extract()
     );
     require_ok(q_op.quantized.latency == 4u32 && q_op.quantized.recip_throughput_q4 == 4u16);
 
-    let better: |dpe_dp|::ForestScore = |dpe_dp|::ForestScore {
+    let better: |dp_solver|::ForestScore = |dp_solver|::ForestScore {
         bytes: 8u64,
         cycles: 5u64,
         throughput: 4u64,
@@ -620,7 +634,7 @@ public machine test_aegraph_dp_extract()
         spill: 0u32,
         ok: true
     };
-    let worse: |dpe_dp|::ForestScore = |dpe_dp|::ForestScore {
+    let worse: |dp_solver|::ForestScore = |dp_solver|::ForestScore {
         bytes: 12u64,
         cycles: 5u64,
         throughput: 4u64,
@@ -636,64 +650,74 @@ public machine test_aegraph_dp_extract()
 public machine test_aegraph_bridge()
     crashes? Trap
 {
-    require_ok(|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_zero()));
-    require_ok(!|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_bit(3u64)));
-    require_ok(|ab_pa|::is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
-    require_ok(!|ab_pa|::is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+    require_ok(|placement|::slot_mask_is_empty(|placement|::slot_mask_zero()));
+    require_ok(!|placement|::slot_mask_is_empty(|placement|::slot_mask_bit(3u64)));
+    require_ok(|pressure_and_accept|::is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_ok(!|pressure_and_accept|::is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
 
-    let kb_const: |ab_kb|::KnownBits = |ab_kb|::known_bits_constant(0xFFu64);
-    require_ok(|ab_kb|::known_bits_equal(kb_const, |ab_kb|::known_bits_constant(0xFFu64)));
-    require_ok(!|ab_kb|::known_bits_equal(kb_const, |ab_kb|::known_bits_unknown()));
+    let kb_const: |known_bits_and_entry_ranges|::KnownBits = |known_bits_and_entry_ranges|::known_bits_constant(0xFFu64);
+    require_ok(|known_bits_and_entry_ranges|::known_bits_equal(kb_const, |known_bits_and_entry_ranges|::known_bits_constant(0xFFu64)));
+    require_ok(!|known_bits_and_entry_ranges|::known_bits_equal(kb_const, |known_bits_and_entry_ranges|::known_bits_unknown()));
 
-    require_ok(|ab_rp|::row_safe_for_live_units(0x1u64, 0x2u64));
-    require_ok(!|ab_rp|::row_safe_for_live_units(0x2u64, 0x2u64));
-    require_ok(|ab_slg|::target_literal_price(true, 42u64) == 5u32);
+    require_ok(|region_partition|::row_safe_for_live_units(0x1u64, 0x2u64));
+    require_ok(!|region_partition|::row_safe_for_live_units(0x2u64, 0x2u64));
+    require_ok(|shared_literal_group|::target_literal_price(true, 42u64) == 5u32);
     // Negative twin: out-of-range AArch64 literal fails closed with 0 bytes.
-    require_ok(|ab_slg|::target_literal_price(false, 70000u64) == 0u32);
+    require_ok(|shared_literal_group|::target_literal_price(false, 70000u64) == 0u32);
 
-    require_ok(|ab_sa|::decode_ascii_hex_nibble(65u8) == 10u8);
+    require_ok(|sealed_invocations_audit|::decode_ascii_hex_nibble(65u8) == 10u8);
     // Negative twin: non-hex ASCII byte fails closed with 255u8.
-    require_ok(|ab_sa|::decode_ascii_hex_nibble(122u8) == 255u8);
+    require_ok(|sealed_invocations_audit|::decode_ascii_hex_nibble(122u8) == 255u8);
 
-    let u10: |ab_bmr|::Unsigned128 = |ab_bmr|::u128_from_u64(10u64);
-    let u15: |ab_bmr|::Unsigned128 = |ab_bmr|::u128_add_u64(u10, 5u64);
-    require_ok(|ab_bmr|::u128_ge(u15, u10) && !|ab_bmr|::u128_ge(u10, u15));
+    let u10: |byte_matrix_and_report|::Unsigned128 = |byte_matrix_and_report|::u128_from_u64(10u64);
+    let u15: |byte_matrix_and_report|::Unsigned128 = |byte_matrix_and_report|::u128_add_u64(u10, 5u64);
+    require_ok(|byte_matrix_and_report|::u128_ge(u15, u10) && !|byte_matrix_and_report|::u128_ge(u10, u15));
 
-    let arm_pcopy: |ab_pir|::MixedCostResult = |ab_pir|::mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
-    let x86_pcopy: |ab_pir|::MixedCostResult = |ab_pir|::mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    let arm_pcopy: |packed_isolated_replay|::MixedCostResult = |packed_isolated_replay|::mixed_op_cost(
+        |packed_isolated_replay|::MIX_OP_PACKED_COPY,
+        0u64,
+        false,
+        true
+    );
+    let x86_pcopy: |packed_isolated_replay|::MixedCostResult = |packed_isolated_replay|::mixed_op_cost(
+        |packed_isolated_replay|::MIX_OP_PACKED_COPY,
+        0u64,
+        false,
+        false
+    );
     require_ok(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
 }
 
 public machine test_structural_progress_and_call_inlining()
     crashes? Trap
 {
-    require_ok(|structural|::sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
-    require_ok(!|structural|::sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
-    require_ok(|structural|::sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64);
-    require_ok(|structural|::sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_CONSTANT_BRANCH).surface == |sp_pad|::PAD_SURFACE_TERMINATOR);
-    let usage: |sp_pad|::WorkUsage = |sp_pad|::WorkUsage {
+    require_ok(|structural|::sp_policy_contains(|pre_allocation_driver|::PAD_POLICY_ALL, |pre_allocation_driver|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(!|structural|::sp_policy_contains(0u16, |pre_allocation_driver|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(|structural|::sp_rule_catalog_row(|pre_allocation_driver|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |pre_allocation_driver|::PAD_POLICY_SAME_BLOCK_COPY_I64);
+    require_ok(|structural|::sp_rule_catalog_row(|pre_allocation_driver|::PAD_FAMILY_CONSTANT_BRANCH).surface == |pre_allocation_driver|::PAD_SURFACE_TERMINATOR);
+    let usage: |pre_allocation_driver|::WorkUsage = |pre_allocation_driver|::WorkUsage {
         rule_evaluations: 2u64,
         candidates: 1u64,
         validation_steps: 1u64,
         commits: 0u64,
         iterations: 0u64
     };
-    let delta: |sp_pad|::WorkUsage = |sp_pad|::WorkUsage {
+    let delta: |pre_allocation_driver|::WorkUsage = |pre_allocation_driver|::WorkUsage {
         rule_evaluations: 1u64,
         candidates: 1u64,
         validation_steps: 1u64,
         commits: 1u64,
         iterations: 1u64
     };
-    let budget: |sp_pad|::WorkBudget = |sp_pad|::WorkBudget {
+    let budget: |pre_allocation_driver|::WorkBudget = |pre_allocation_driver|::WorkBudget {
         max_rule_evaluations: 10u64,
         max_candidates: 10u64,
         max_validation_steps: 10u64,
         max_commits: 10u64,
         max_iterations: 10u64
     };
-    require_ok(|structural|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_NONE);
-    require_ok(|structural|::sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
+    require_ok(|structural|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |pre_allocation_driver|::PAD_ERR_NONE);
+    require_ok(|structural|::sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |pre_allocation_driver|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
 
     let nexts: [u64; 3] = [1u64, 2u64, 0u64];
     let has_ft: [bool8; 3] = [true, true, false];
@@ -706,59 +730,67 @@ public machine test_range_progress_and_hazards()
 {
     let range_value: |ranges|::AeRange = |ranges|::ae_range_new(1i64, 10i64);
     require_ok(range_value.valid && range_value.min == 1i64 && range_value.max == 10i64);
-    let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
-    let empty_i: [|pm|::InstMeasureRow; 0] = [];
-    let empty_o: [|pm|::InstOperandRow; 0] = [];
-    mutable slots: [|pm|::RankSlot; 2];
-    let meas: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
+    let empty_b: [|progress_measure|::BlockMeasureSpan; 0] = [];
+    let empty_i: [|progress_measure|::InstMeasureRow; 0] = [];
+    let empty_o: [|progress_measure|::InstOperandRow; 0] = [];
+    mutable slots: [|progress_measure|::RankSlot; 2];
+    let meas: |progress_measure|::MeasureResult = |progress_measure|::function_contribution(
+        0u64,
+        0u64,
+        @empty_b[..],
+        @empty_i[..],
+        @empty_o[..],
+        @mutable slots[..],
+        1u64
+    );
     require_ok(meas.ok && meas.total == 0u64);
-    let accumulator: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
+    let accumulator: |place_storage|::MemoryAccessExtent = |place_storage|::MemoryAccessExtent {
         origin: 0u64,
         place: 1u64,
         byte_offset: 8u32,
         byte_count: 8u32,
-        role_kind: |ps|::ROLE_OTHER,
+        role_kind: |place_storage|::ROLE_OTHER,
         has_const_index: false,
         const_index: 0u64,
         stride: 0u32
     };
-    require_ok(|ps|::extent_intersects(12u32, 4u32, false, accumulator));
-    require_ok(!|ps|::extent_intersects(16u32, 4u32, false, accumulator));
-    let hz: |wh|::InstructionHazardSummary = |wh|::InstructionHazardSummary {
+    require_ok(|place_storage|::extent_intersects(12u32, 4u32, false, accumulator));
+    require_ok(!|place_storage|::extent_intersects(16u32, 4u32, false, accumulator));
+    let hz: |window_hazards|::InstructionHazardSummary = |window_hazards|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
-        memory_effect: |wh|::MEM_EFFECT_WRITE
+        memory_effect: |window_hazards|::MEM_EFFECT_WRITE
     };
-    require_ok(|wh|::unrostered_reach(hz) == |wh|::REACH_PRIVATE);
+    require_ok(|window_hazards|::unrostered_reach(hz) == |window_hazards|::REACH_PRIVATE);
 }
 
 public machine test_vector_promotion()
     crashes? Trap
 {
-    let direct: |vp_vz|::BlockInstructionItem = |vp_vz|::BlockInstructionItem {
-        kind_tag: |vp_vz|::INST_CALL_SCALAR,
-        target: |vp_vz|::Target::Direct { index: 0 },
+    let direct: |instruction|::BlockInstructionItem = |instruction|::BlockInstructionItem {
+        kind_tag: |instruction|::INST_CALL_SCALAR,
+        target: |instruction|::Target::Direct { index: 0 },
         ..
     };
-    let indirect: |vp_vz|::BlockInstructionItem = |vp_vz|::BlockInstructionItem {
-        kind_tag: |vp_vz|::INST_TAIL_CALL,
-        target: |vp_vz|::Target::IndirectCallable,
+    let indirect: |instruction|::BlockInstructionItem = |instruction|::BlockInstructionItem {
+        kind_tag: |instruction|::INST_TAIL_CALL,
+        target: |instruction|::Target::IndirectCallable,
         ..
     };
-    require_ok(!|vp_vz|::foreign_boundary(direct) && |vp_vz|::foreign_boundary(indirect));
-    require_ok(|vp_vz|::foreign_boundary(|vp_vz|::BlockInstructionItem { kind_tag: |vp_vz|::INST_NORMALIZED_FOREIGN_CALL,.. }));
-    require_ok(|vp_vz|::foreign_boundary(|vp_vz|::BlockInstructionItem { kind_tag: |vp_vz|::INST_HOSTED_WRITE_BYTE_I32,.. }));
+    require_ok(!|instruction|::foreign_boundary(direct) && |instruction|::foreign_boundary(indirect));
+    require_ok(|instruction|::foreign_boundary(|instruction|::BlockInstructionItem { kind_tag: |instruction|::INST_NORMALIZED_FOREIGN_CALL,.. }));
+    require_ok(|instruction|::foreign_boundary(|instruction|::BlockInstructionItem { kind_tag: |instruction|::INST_HOSTED_WRITE_BYTE_I32,.. }));
 
     // address-mode-fold/{common_base, x86_memory_alu_fold}
-    let cb_rows: [|amf_cb|::Instruction; 0] = [];
-    let cb_facts: [|amf_cb|::RegisterFacts; 0] = [];
-    mutable cb_offsets: [|amf_cb|::IndexOffset; 1];
-    mutable cb_cands: [|amf_cb|::Candidate; 1];
+    let cb_rows: [|common_base|::Instruction; 0] = [];
+    let cb_facts: [|common_base|::RegisterFacts; 0] = [];
+    mutable cb_offsets: [|common_base|::IndexOffset; 1];
+    mutable cb_cands: [|common_base|::Candidate; 1];
     mutable cb_order: [u64; 1];
     mutable cb_uses: [u64; 1];
-    mutable cb_out: [|amf_cb|::Instruction; 1];
-    let cb_res: |amf_cb|::Result = |amf_cb|::fold_aarch64_common_base(
+    mutable cb_out: [|common_base|::Instruction; 1];
+    let cb_res: |common_base|::Result = |common_base|::fold_aarch64_common_base(
         @cb_rows[..],
         @cb_facts[..],
         true,
@@ -809,9 +841,9 @@ public machine test_vector_promotion()
     require_ok(!x86_bad.ok);
 
     // strength-reduce/{conditional_select, divisibility}
-    let t_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+    let t_arm: |conditional_select|::SelectArm = |conditional_select|::SelectArm {
         value: 1u32,
-        kind: |sr_cs|::ARM_PLAIN,
+        kind: |conditional_select|::ARM_PLAIN,
         lhs: 0u32,
         rhs: 0u32,
         lhs_known: false,
@@ -819,9 +851,9 @@ public machine test_vector_promotion()
         lhs_constant: 0u64,
         rhs_constant: 0u64
     };
-    let f_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
+    let f_arm: |conditional_select|::SelectArm = |conditional_select|::SelectArm {
         value: 2u32,
-        kind: |sr_cs|::ARM_NOT,
+        kind: |conditional_select|::ARM_NOT,
         lhs: 4u32,
         rhs: 0u32,
         lhs_known: false,
@@ -829,12 +861,24 @@ public machine test_vector_promotion()
         lhs_constant: 0u64,
         rhs_constant: 0u64
     };
-    let alts: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
-    require_ok(alts.transform_false.transform == |sr_cs|::SELECT_INVERT && alts.transform_false.rhs == 4u32);
-    let alts_no: |sr_cs|::SelectAlternatives = |sr_cs|::select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
-    require_ok(alts_no.transform_false.transform == |sr_cs|::SELECT_PLAIN);
+    let alts: |conditional_select|::SelectAlternatives = |conditional_select|::select_arithmetic_arm_alternatives(
+        true,
+        true,
+        |range_and_shift|::COND_EQ,
+        t_arm,
+        f_arm
+    );
+    require_ok(alts.transform_false.transform == |conditional_select|::SELECT_INVERT && alts.transform_false.rhs == 4u32);
+    let alts_no: |conditional_select|::SelectAlternatives = |conditional_select|::select_arithmetic_arm_alternatives(
+        false,
+        true,
+        |range_and_shift|::COND_EQ,
+        t_arm,
+        f_arm
+    );
+    require_ok(alts_no.transform_false.transform == |conditional_select|::SELECT_PLAIN);
 
-    let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+    let div_in: |divisibility|::DivisibilityInput = |divisibility|::DivisibilityInput {
         is_aarch64: true,
         unsigned_remainder: true,
         divisor_is_constant: true,
@@ -845,21 +889,21 @@ public machine test_vector_promotion()
         effects_match: true,
         flags_dead_after_consumer: true,
         block_has_settlement: false,
-        condition: |sr_rs|::COND_EQ,
+        condition: |range_and_shift|::COND_EQ,
         compare_limit_first: false
     };
-    let plan: |sr_div|::DivisibilityPlan = |sr_div|::plan_divisibility(div_in);
-    require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |sr_rs|::COND_ULE);
-    let registers: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
+    let plan: |divisibility|::DivisibilityPlan = |divisibility|::plan_divisibility(div_in);
+    require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |range_and_shift|::COND_ULE);
+    let registers: |divisibility|::DivisibilityRegisters = |divisibility|::DivisibilityRegisters {
         dividend: 1u32,
         remainder: 2u32,
         inverse: 3u32,
         rotated: 4u32,
         limit: 5u32
     };
-    let rw: |sr_div|::DivisibilityRewrite = |sr_div|::lower_divisibility(div_in, registers);
-    require_ok(rw.length > 0u8 && rw.condition == |sr_rs|::COND_ULE);
-    let div_bad: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
+    let rw: |divisibility|::DivisibilityRewrite = |divisibility|::lower_divisibility(div_in, registers);
+    require_ok(rw.length > 0u8 && rw.condition == |range_and_shift|::COND_ULE);
+    let div_bad: |divisibility|::DivisibilityInput = |divisibility|::DivisibilityInput {
         is_aarch64: true,
         unsigned_remainder: true,
         divisor_is_constant: true,
@@ -870,10 +914,10 @@ public machine test_vector_promotion()
         effects_match: true,
         flags_dead_after_consumer: true,
         block_has_settlement: false,
-        condition: |sr_rs|::COND_EQ,
+        condition: |range_and_shift|::COND_EQ,
         compare_limit_first: false
     };
-    require_ok(!|sr_div|::plan_divisibility(div_bad).folded);
+    require_ok(!|divisibility|::plan_divisibility(div_bad).folded);
 }
 
 // Keep separate inputs for each family of rewrite checks.
@@ -892,13 +936,29 @@ public machine test_selected_rewrites_cases()
     test_range_progress_and_hazards();
     test_vector_promotion();
     require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, |address_mode|::OffsetUse::Vector));
-    let empty_blocks: [|pm|::BlockMeasureSpan; 0] = [];
-    let empty_insts: [|pm|::InstMeasureRow; 0] = [];
-    let empty_ops: [|pm|::InstOperandRow; 0] = [];
-    mutable slots: [|pm|::RankSlot; 1];
-    let pm_ok: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_blocks[..], @empty_insts[..], @empty_ops[..], @mutable slots[..], 1u64);
+    let empty_blocks: [|progress_measure|::BlockMeasureSpan; 0] = [];
+    let empty_instructions: [|progress_measure|::InstMeasureRow; 0] = [];
+    let empty_operands: [|progress_measure|::InstOperandRow; 0] = [];
+    mutable slots: [|progress_measure|::RankSlot; 1];
+    let pm_ok: |progress_measure|::MeasureResult = |progress_measure|::function_contribution(
+        0u64,
+        0u64,
+        @empty_blocks[..],
+        @empty_instructions[..],
+        @empty_operands[..],
+        @mutable slots[..],
+        1u64
+    );
     require_ok(pm_ok.ok && pm_ok.total == 0u64);
-    let pm_oob: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @empty_blocks[..], @empty_insts[..], @empty_ops[..], @mutable slots[..], 1u64);
+    let pm_oob: |progress_measure|::MeasureResult = |progress_measure|::function_contribution(
+        0u64,
+        4u64,
+        @empty_blocks[..],
+        @empty_instructions[..],
+        @empty_operands[..],
+        @mutable slots[..],
+        1u64
+    );
     require_ok(!pm_oob.ok);
 }
 
@@ -995,10 +1055,10 @@ public machine test_dead_chains_and_return_dependencies(
 
     machine chain(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 8 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 8 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 8 - index
     {
         match index < 8 {
@@ -1008,19 +1068,19 @@ public machine test_dead_chains_and_return_dependencies(
                     true -> |selected_ir|::SEL_OP_MOV_IMM64,
                     false -> |selected_ir|::SEL_OP_COPY_I64
                 };
-                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: operation,
                     destination_vreg: (index + 1) as u16,
                     source_left_vreg: (index) as u16,
                     ..
                 };
-                si_instructions[index + 8] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[index + 8] = |selected_ir|::SelectedInstructionEntry {
                     opcode: operation,
                     destination_vreg: (index + 9) as u16,
                     source_left_vreg: (index + 8) as u16,
                     ..
                 };
-                chain(program, si_instructions, index + 1)
+                chain(program, selected_instructions, index + 1)
             }
         };
     }

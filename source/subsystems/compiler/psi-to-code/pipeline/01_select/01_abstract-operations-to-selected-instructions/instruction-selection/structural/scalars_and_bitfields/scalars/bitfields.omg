@@ -72,13 +72,13 @@ public machine classify_low_bit_mask(
                                     match width == 32u64 {
                                         true -> LowBitMaskStrategy::ZeroExtendU32,
                                         false -> {
-                                            let max_imm: u64 = match arch {
+                                            let max_immediate: u64 = match arch {
                                                 TargetArchKind::Aarch64 -> 63u64,
                                                 TargetArchKind::X86_64 -> 31u64,
                                                 TargetArchKind::Wasm32 -> 0u64,
                                                 TargetArchKind::Wasm64 -> 0u64
                                             };
-                                            match width <= max_imm {
+                                            match width <= max_immediate {
                                                 true -> LowBitMaskStrategy::ImmediateMask,
                                                 false -> LowBitMaskStrategy::MaterializeAndMask
                                             }
@@ -98,10 +98,10 @@ public machine validate_bit_fragment(
     width: u64
 ) -> ContainerValidation {
     let width_ok: bool8 = container_width_bits >= 8u64 && container_width_bits <= 64u64 && (container_width_bits % 8u64) == 0u64;
-    let frag_ok: bool8 = width >= 1u64 && width <= 64u64;
-    let dst_ok: bool8 = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
-    let src_ok: bool8 = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
-    transition width_ok && frag_ok && dst_ok && src_ok {
+    let fragment_ok: bool8 = width >= 1u64 && width <= 64u64;
+    let destination_ok: bool8 = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
+    let source_ok: bool8 = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
+    transition width_ok && fragment_ok && destination_ok && source_ok {
         true -> ContainerValidation { valid: true, width_bytes: container_width_bits / 8u64 },
         false -> ContainerValidation { valid: false, width_bytes: 0u64 }
     }

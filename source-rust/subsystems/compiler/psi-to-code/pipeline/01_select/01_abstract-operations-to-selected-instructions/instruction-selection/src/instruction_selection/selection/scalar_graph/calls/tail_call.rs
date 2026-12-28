@@ -104,29 +104,31 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<u32> {
     counts
 }
 
-fn is_pure_identity_copy(inst: &SelectedInstruction) -> bool {
+fn is_pure_identity_copy(instruction: &SelectedInstruction) -> bool {
     matches!(
-        inst.kind,
+        instruction.kind,
         SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::Float64ToVector128
             | SelectedInstructionKind::Vector128ToFloat64
-    ) && inst.operands.len() == 2
-        && inst.operands[0].access == RegisterOperandAccess::Use
-        && inst.operands[1].access == RegisterOperandAccess::Def
-        && inst.implicit_uses.is_empty()
-        && inst.implicit_defs.is_empty()
-        && inst.clobbers.is_empty()
+    ) && instruction.operands.len() == 2
+        && instruction.operands[0].access == RegisterOperandAccess::Use
+        && instruction.operands[1].access == RegisterOperandAccess::Def
+        && instruction.implicit_uses.is_empty()
+        && instruction.implicit_defs.is_empty()
+        && instruction.clobbers.is_empty()
 }
 
-fn can_host_relocated_provenance(prev: &SelectedInstruction) -> bool {
-    prev.kind.call_target().is_none()
-        && !prev.kind.is_call_or_barrier()
-        && !prev.kind.effect().may_trap
-        && !prev.provenance.has_any_obligations()
+fn can_host_relocated_provenance(previous_selected_instruction: &SelectedInstruction) -> bool {
+    previous_selected_instruction.kind.call_target().is_none()
+        && !previous_selected_instruction.kind.is_call_or_barrier()
+        && !previous_selected_instruction.kind.effect().may_trap
+        && !previous_selected_instruction
+            .provenance
+            .has_any_obligations()
         && !matches!(
-            prev.kind,
+            previous_selected_instruction.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
                 | SelectedInstructionKind::SaveFloatingControl { .. }
                 | SelectedInstructionKind::RestoreFloatingControl { .. }
@@ -192,8 +194,8 @@ fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
         let SelectedTerminator::Return { instruction, .. } = &block.terminator else {
             continue;
         };
-        let insts = &block.instructions;
-        if insts.is_empty() {
+        let instructions = &block.instructions;
+        if instructions.is_empty() {
             continue;
         }
         #[allow(
@@ -203,7 +205,7 @@ fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
         match instruction.kind {
             SelectedInstructionKind::ReturnUnit => {
                 if matches!(
-                    insts[insts.len() - 1].kind,
+                    instructions[instructions.len() - 1].kind,
                     SelectedInstructionKind::CallUnit {
                         target: SelectedCallTarget::Machine(_)
                     }
@@ -216,26 +218,26 @@ fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
                     continue;
                 };
                 let mut current_register = ret_op.virtual_register;
-                let mut cursor = insts.len();
+                let mut cursor = instructions.len();
                 while cursor > 0 {
-                    let prev = &insts[cursor - 1];
-                    if is_pure_identity_copy(prev)
-                        && prev.operands[1].virtual_register == current_register
+                    let previous_cursor = &instructions[cursor - 1];
+                    if is_pure_identity_copy(previous_cursor)
+                        && previous_cursor.operands[1].virtual_register == current_register
                     {
-                        current_register = prev.operands[0].virtual_register;
+                        current_register = previous_cursor.operands[0].virtual_register;
                         cursor -= 1;
                     } else {
                         break;
                     }
                 }
                 if cursor > 0 {
-                    let call_inst = &insts[cursor - 1];
+                    let call_instruction = &instructions[cursor - 1];
                     if matches!(
-                        call_inst.kind,
+                        call_instruction.kind,
                         SelectedInstructionKind::CallScalar {
                             target: SelectedCallTarget::Machine(_)
                         }
-                    ) && call_inst.operands.last().is_some_and(|operand| {
+                    ) && call_instruction.operands.last().is_some_and(|operand| {
                         operand.access == RegisterOperandAccess::Def
                             && operand.virtual_register == current_register
                     }) {
@@ -327,7 +329,7 @@ pub(crate) fn promote(
 
     let mut any_changed = false;
     for block_index in 0..function.blocks.len() {
-        let (ret_inst, psi_return_edge) = match &function.blocks[block_index].terminator {
+        let (return_instruction, psi_return_edge) = match &function.blocks[block_index].terminator {
             SelectedTerminator::Return {
                 instruction,
                 psi_return_edge,
@@ -351,7 +353,7 @@ pub(crate) fn promote(
             | SelectedTerminator::TailCall { .. } => continue,
         };
         if has_mem_access
-            .get(ret_inst.id.0 as usize)
+            .get(return_instruction.id.0 as usize)
             .copied()
             .unwrap_or(false)
         {
@@ -359,8 +361,8 @@ pub(crate) fn promote(
         }
 
         let block_id = function.blocks[block_index].id;
-        let insts = &function.blocks[block_index].instructions;
-        if insts.is_empty() {
+        let instructions = &function.blocks[block_index].instructions;
+        if instructions.is_empty() {
             continue;
         }
 
@@ -370,11 +372,11 @@ pub(crate) fn promote(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
         )]
-        let (call_idx, is_scalar) = match ret_inst.kind {
+        let (call_idx, is_scalar) = match return_instruction.kind {
             SelectedInstructionKind::ReturnUnit => {
-                let last_index = insts.len() - 1;
+                let last_index = instructions.len() - 1;
                 if !matches!(
-                    insts[last_index].kind,
+                    instructions[last_index].kind,
                     SelectedInstructionKind::CallUnit {
                         target: SelectedCallTarget::Machine(_)
                     }
@@ -384,7 +386,7 @@ pub(crate) fn promote(
                 (last_index, false)
             }
             SelectedInstructionKind::ReturnScalar => {
-                let [ret_op] = ret_inst.operands.as_slice() else {
+                let [ret_op] = return_instruction.operands.as_slice() else {
                     continue;
                 };
                 let use_counts = use_counts.get_or_insert_with(|| count_vreg_uses(function));
@@ -393,24 +395,29 @@ pub(crate) fn promote(
                         function,
                     )
                 });
-                let mut cur_reg = ret_op.virtual_register;
-                let mut cursor = insts.len();
+                let mut current_register = ret_op.virtual_register;
+                let mut cursor = instructions.len();
                 let mut single_use_ok = true;
                 while cursor > 0 {
-                    let prev = &insts[cursor - 1];
+                    let prev = &instructions[cursor - 1];
                     if is_pure_identity_copy(prev)
-                        && prev.operands[1].virtual_register == cur_reg
-                        && !origin_index.has_other(prev.id, cur_reg)
+                        && prev.operands[1].virtual_register == current_register
+                        && !origin_index.has_other(prev.id, current_register)
                         && !has_mem_access
                             .get(prev.id.0 as usize)
                             .copied()
                             .unwrap_or(false)
                     {
-                        if use_counts.get(cur_reg.0 as usize).copied().unwrap_or(2) != 1 {
+                        if use_counts
+                            .get(current_register.0 as usize)
+                            .copied()
+                            .unwrap_or(2)
+                            != 1
+                        {
                             single_use_ok = false;
                             break;
                         }
-                        cur_reg = prev.operands[0].virtual_register;
+                        current_register = prev.operands[0].virtual_register;
                         cursor -= 1;
                     } else {
                         break;
@@ -420,16 +427,20 @@ pub(crate) fn promote(
                     continue;
                 }
                 let call_idx = cursor - 1;
-                let call_inst = &insts[call_idx];
+                let call_instruction = &instructions[call_idx];
                 if !matches!(
-                    call_inst.kind,
+                    call_instruction.kind,
                     SelectedInstructionKind::CallScalar {
                         target: SelectedCallTarget::Machine(_)
                     }
-                ) || call_inst.operands.last().is_none_or(|operand| {
+                ) || call_instruction.operands.last().is_none_or(|operand| {
                     operand.access != RegisterOperandAccess::Def
-                        || operand.virtual_register != cur_reg
-                }) || use_counts.get(cur_reg.0 as usize).copied().unwrap_or(2) != 1
+                        || operand.virtual_register != current_register
+                }) || use_counts
+                    .get(current_register.0 as usize)
+                    .copied()
+                    .unwrap_or(2)
+                    != 1
                 {
                     continue;
                 }
@@ -445,21 +456,21 @@ pub(crate) fn promote(
             continue;
         }
 
-        let call_inst = &insts[call_idx];
-        let Some(callee) = call_inst.kind.machine_callee() else {
+        let call_instruction = &instructions[call_idx];
+        let Some(callee) = call_instruction.kind.machine_callee() else {
             continue;
         };
         let Some(contract) = function
             .calls
             .iter()
-            .find(|contract| contract.instruction == call_inst.id)
+            .find(|contract| contract.instruction == call_instruction.id)
         else {
             continue;
         };
         let CallSiteOwner::Operation(owner_op) = contract.owner else {
             continue;
         };
-        if call_inst.provenance.operations.as_slice() != [owner_op] {
+        if call_instruction.provenance.operations.as_slice() != [owner_op] {
             continue;
         }
         // Partition dead merged operations and their matching operation work
@@ -468,12 +479,12 @@ pub(crate) fn promote(
         // together onto the immediately preceding safe instruction so every
         // `WorkSettlement` stays attached to the instruction claiming its site.
         let Some(partitioned) = partition_tail_provenance(
-            &call_inst.provenance,
+            &call_instruction.provenance,
             owner_op,
-            insts[call_idx + 1..]
+            instructions[call_idx + 1..]
                 .iter()
                 .map(|copy| &copy.provenance)
-                .chain(std::iter::once(&ret_inst.provenance)),
+                .chain(std::iter::once(&return_instruction.provenance)),
         ) else {
             continue;
         };
@@ -482,7 +493,7 @@ pub(crate) fn promote(
                 if call_idx == 0 {
                     continue;
                 }
-                let prev = &insts[call_idx - 1];
+                let prev = &instructions[call_idx - 1];
                 if !can_host_relocated_provenance(prev) {
                     continue;
                 }
@@ -558,8 +569,8 @@ pub(crate) fn promote(
         };
         let expected_inputs = tail_constraint.operands.len();
         let expected_call_ops = expected_inputs + usize::from(is_scalar);
-        if call_inst.operands.len() != expected_call_ops
-            || !call_inst.operands[..expected_inputs]
+        if call_instruction.operands.len() != expected_call_ops
+            || !call_instruction.operands[..expected_inputs]
                 .iter()
                 .zip(&tail_constraint.operands)
                 .all(|(actual, expected)| {
@@ -578,7 +589,10 @@ pub(crate) fn promote(
         // Sequential writes here could destroy a source in an argument swap.
         if callee == function.machine
             && (call.call_plan.parameters != source.call_plan.parameters
-                || !parallel_inputs(&call_inst.operands[..expected_inputs], physical.model()))
+                || !parallel_inputs(
+                    &call_instruction.operands[..expected_inputs],
+                    physical.model(),
+                ))
         {
             continue;
         }
@@ -587,19 +601,19 @@ pub(crate) fn promote(
         // tail terminator owns the jump and still settles the return edge.
         let block = &mut function.blocks[block_index];
         block.instructions.truncate(call_idx + 1);
-        let mut tail_inst = block
+        let mut tail_instruction = block
             .instructions
             .pop()
             .ok_or_else(SelectedInstructionError::custody)?;
-        tail_inst.kind = SelectedInstructionKind::TailCall {
+        tail_instruction.kind = SelectedInstructionKind::TailCall {
             target: SelectedCallTarget::Machine(callee),
         };
-        tail_inst.constraint = tail_key;
-        tail_inst.operands.truncate(expected_inputs);
-        tail_inst.implicit_uses = (tail_constraint.implicit_uses).into();
-        tail_inst.implicit_defs = (tail_constraint.implicit_defs).into();
-        tail_inst.clobbers = (tail_constraint.clobbers).into();
-        tail_inst.provenance = partitioned.tail;
+        tail_instruction.constraint = tail_key;
+        tail_instruction.operands.truncate(expected_inputs);
+        tail_instruction.implicit_uses = (tail_constraint.implicit_uses).into();
+        tail_instruction.implicit_defs = (tail_constraint.implicit_defs).into();
+        tail_instruction.clobbers = (tail_constraint.clobbers).into();
+        tail_instruction.provenance = partitioned.tail;
 
         if let Some(updated_prev) = relocated_prev_provenance {
             let prev = block
@@ -609,7 +623,7 @@ pub(crate) fn promote(
             prev.provenance = updated_prev;
         }
         block.terminator = SelectedTerminator::TailCall {
-            instruction: tail_inst,
+            instruction: tail_instruction,
             psi_return_edge,
         };
         any_changed = true;

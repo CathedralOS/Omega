@@ -486,10 +486,10 @@ pub(super) fn check_sparse_each_custody(
                 if edges.is_empty() {
                     incoming.push(pred_state.clone());
                 } else {
-                    for edge_args in edges {
+                    for edge_arguments in edges {
                         incoming.push(apply_edge_bindings(
                             pred_state,
-                            edge_args,
+                            edge_arguments,
                             &block.structural_parameters,
                         ));
                     }

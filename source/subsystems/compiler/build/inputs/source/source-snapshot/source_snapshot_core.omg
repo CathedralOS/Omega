@@ -6,7 +6,7 @@
 // required-member verification, non-nested scoped request checks, and
 // wire-compatible BLAKE3 commitment under `OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1\0`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION: u32 = 1u32;
 public const CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT: u64 = 262145u64;
@@ -119,27 +119,27 @@ machine empty_row(
 machine compare_bytes_step(
     pool: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     b_off: u64,
-    b_len: u64,
+    right_length: u64,
     index: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
     requires a_off <= pool.length
-    requires a_len <= pool.length - a_off
+    requires left_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires b_len <= pool.length - b_off
-    requires min_len <= a_len
-    requires min_len <= b_len
-    requires index <= min_len
-    terminates by min_len - index
+    requires right_length <= pool.length - b_off
+    requires minimum_length <= left_length
+    requires minimum_length <= right_length
+    requires index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: i8 = match index == min_len {
+    let outcome: i8 = match index == minimum_length {
         true -> {
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> -1i8,
                 false -> {
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -154,7 +154,7 @@ machine compare_bytes_step(
                 false -> {
                     match ba > bb {
                         true -> 1i8,
-                        false -> compare_bytes_step(pool, a_off, a_len, b_off, b_len, index + 1u64, min_len)
+                        false -> compare_bytes_step(pool, a_off, left_length, b_off, right_length, index + 1u64, minimum_length)
                     }
                 }
             }
@@ -172,11 +172,11 @@ public machine compare_spans(
     let outcome: i8 = match left.offset > pool.length || left.len > pool.length - left.offset || right.offset > pool.length || right.len > pool.length - right.offset {
         true -> 2i8,
         false -> {
-            let min_len: u64 = match left.len < right.len {
+            let minimum_length: u64 = match left.len < right.len {
                 true -> left.len,
                 false -> right.len
             };
-            compare_bytes_step(pool, left.offset, left.len, right.offset, right.len, 0u64, min_len)
+            compare_bytes_step(pool, left.offset, left.len, right.offset, right.len, 0u64, minimum_length)
         }
     };
     outcome
@@ -185,27 +185,27 @@ public machine compare_spans(
 machine span_is_dir_prefix_of_step(
     pool: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     b_off: u64,
-    b_len: u64,
+    right_length: u64,
     index: u64
 ) -> bool8
     requires a_off <= pool.length
-    requires a_len <= pool.length - a_off
+    requires left_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires b_len <= pool.length - b_off
-    requires a_len < b_len
-    requires index <= a_len
-    terminates by a_len - index
+    requires right_length <= pool.length - b_off
+    requires left_length < right_length
+    requires index <= left_length
+    terminates by left_length - index
 {
-    let outcome: bool8 = match index == a_len {
+    let outcome: bool8 = match index == left_length {
         true -> {
-            pool[b_off + a_len] == 47u8
+            pool[b_off + left_length] == 47u8
         },
         false -> {
             match pool[a_off + index] != pool[b_off + index] {
                 true -> false,
-                false -> span_is_dir_prefix_of_step(pool, a_off, a_len, b_off, b_len, index + 1u64)
+                false -> span_is_dir_prefix_of_step(pool, a_off, left_length, b_off, right_length, index + 1u64)
             }
         }
     };
@@ -268,13 +268,13 @@ machine segment_is_invalid(
     let outcome: bool8 = match seg_start == seg_end {
         true -> true,
         false -> {
-            let second_param: u64 = seg_start + 1u64;
-            match second_param == seg_end {
+            let second_parameter: u64 = seg_start + 1u64;
+            match second_parameter == seg_end {
                 true -> {
                     pool[seg_start] == 46u8
                 },
                 false -> {
-                    (second_param + 1u64 == seg_end) && pool[seg_start] == 46u8 && pool[second_param] == 46u8
+                    (second_parameter + 1u64 == seg_end) && pool[seg_start] == 46u8 && pool[second_parameter] == 46u8
                 }
             }
         }
@@ -356,11 +356,11 @@ public machine is_canonical_metadata_name(
 
 public machine charge_capture_name_bytes(
     aggregate: u64,
-    name_len: u64
+    name_length: u64
 ) -> ChargeResult {
-    transition name_len > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT || aggregate > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT - name_len {
+    transition name_length > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT || aggregate > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT - name_length {
         true -> ChargeResult { status: SNAP_ERR_NAME_BYTE_LIMIT, total: aggregate },
-        false -> ChargeResult { status: SNAP_OK, total: aggregate + name_len }
+        false -> ChargeResult { status: SNAP_OK, total: aggregate + name_length }
     }
 }
 
@@ -619,11 +619,11 @@ public machine first_sorted_index_ge(
     let outcome: u64 = match count == 0u64 || target.offset > pool.length || target.len > pool.length - target.offset {
         true -> count,
         false -> {
-            let c0: i8 = compare_spans(pool, rows[0].name, target);
-            match c0 == 2i8 {
+            let compare_spans_result: i8 = compare_spans(pool, rows[0].name, target);
+            match compare_spans_result == 2i8 {
                 true -> count,
                 false -> {
-                    match c0 >= 0i8 {
+                    match compare_spans_result >= 0i8 {
                         true -> 0u64,
                         false -> {
                             let last: u64 = count - 1u64;
@@ -722,27 +722,27 @@ public machine lookup_sorted_row(
 machine compare_to_dir_prefix_step(
     pool: @[u8],
     cand_off: u64,
-    cand_len: u64,
+    candidate_length: u64,
     dir_off: u64,
-    dir_len: u64,
+    directory_length: u64,
     index: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
     requires cand_off <= pool.length
-    requires cand_len <= pool.length - cand_off
+    requires candidate_length <= pool.length - cand_off
     requires dir_off <= pool.length
-    requires dir_len <= pool.length - dir_off
-    requires min_len <= cand_len
-    requires min_len <= dir_len
-    requires index <= min_len
-    terminates by min_len - index
+    requires directory_length <= pool.length - dir_off
+    requires minimum_length <= candidate_length
+    requires minimum_length <= directory_length
+    requires index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: i8 = match index == min_len {
+    let outcome: i8 = match index == minimum_length {
         true -> {
-            match cand_len <= dir_len {
+            match candidate_length <= directory_length {
                 true -> -1i8,
                 false -> {
-                    let sep: u8 = pool[cand_off + dir_len];
+                    let sep: u8 = pool[cand_off + directory_length];
                     match sep < 47u8 {
                         true -> -1i8,
                         false -> {
@@ -763,7 +763,7 @@ machine compare_to_dir_prefix_step(
                 false -> {
                     match bc > bd {
                         true -> 1i8,
-                        false -> compare_to_dir_prefix_step(pool, cand_off, cand_len, dir_off, dir_len, index + 1u64, min_len)
+                        false -> compare_to_dir_prefix_step(pool, cand_off, candidate_length, dir_off, directory_length, index + 1u64, minimum_length)
                     }
                 }
             }
@@ -783,11 +783,11 @@ machine compare_to_dir_prefix(
             match dir_name.len == 0u64 {
                 true -> 0i8,
                 false -> {
-                    let min_len: u64 = match cand.len < dir_name.len {
+                    let minimum_length: u64 = match cand.len < dir_name.len {
                         true -> cand.len,
                         false -> dir_name.len
                     };
-                    compare_to_dir_prefix_step(pool, cand.offset, cand.len, dir_name.offset, dir_name.len, 0u64, min_len)
+                    compare_to_dir_prefix_step(pool, cand.offset, cand.len, dir_name.offset, dir_name.len, 0u64, minimum_length)
                 }
             }
         }
@@ -881,25 +881,25 @@ machine scan_direct_children(
 machine check_child_suffix_has_slash(
     pool: @[u8],
     child: NameSpan,
-    dir_len: u64
+    directory_length: u64
 ) -> bool8 {
     let outcome: bool8 = match child.offset > pool.length || child.len > pool.length - child.offset {
         true -> false,
         false -> {
-            match dir_len == 0u64 {
+            match directory_length == 0u64 {
                 true -> slice_contains_slash(pool, child.offset, child.offset + child.len),
                 false -> {
-                    match dir_len >= child.len {
+                    match directory_length >= child.len {
                         true -> false,
                         false -> {
-                            let remaining: u64 = child.len - dir_len;
+                            let remaining: u64 = child.len - directory_length;
                             match remaining <= 1u64 {
                                 true -> false,
                                 false -> {
-                                    let suffix_len: u64 = remaining - 1u64;
-                                    let end_pos: u64 = child.offset + child.len;
-                                    match suffix_len <= end_pos {
-                                        true -> slice_contains_slash(pool, end_pos - suffix_len, end_pos),
+                                    let suffix_length: u64 = remaining - 1u64;
+                                    let end_position: u64 = child.offset + child.len;
+                                    match suffix_length <= end_position {
+                                        true -> slice_contains_slash(pool, end_position - suffix_length, end_position),
                                         false -> false
                                     }
                                 }
@@ -1094,14 +1094,14 @@ public machine admit_physical_row(
 }
 
 machine feed_span_bytes(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     span: NameSpan
 ) -> bool8 {
     let outcome: bool8 = match span.offset > pool.length || span.len > pool.length - span.offset {
         true -> false,
         false -> {
-            |dde|::dde_bytes(enc, @pool[span.offset..span.offset + span.len]);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, @pool[span.offset..span.offset + span.len]);
             true
         }
     };
@@ -1109,7 +1109,7 @@ machine feed_span_bytes(
 }
 
 machine encode_commitment_rows(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     rows: @[CapturedMetadataRow],
     index: u64,
@@ -1123,13 +1123,13 @@ machine encode_commitment_rows(
         true -> SNAP_OK,
         false -> {
             let row: CapturedMetadataRow = rows[index];
-            match !feed_span_bytes(enc, pool, row.name) {
+            match !feed_span_bytes(domain_digest_encoder, pool, row.name) {
                 true -> SNAP_ERR_NON_CANONICAL_NAME,
                 false -> {
                     match row.kind == ROW_KIND_DIRECTORY {
                         true -> {
-                            |dde|::dde_byte(enc, 0u8);
-                            encode_commitment_rows(enc, pool, rows, index + 1u64, count)
+                            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+                            encode_commitment_rows(domain_digest_encoder, pool, rows, index + 1u64, count)
                         },
                         false -> {
                             match row.kind == ROW_KIND_FILE {
@@ -1137,16 +1137,16 @@ machine encode_commitment_rows(
                                     match !row.has_digest {
                                         true -> SNAP_ERR_MISSING_CONTENT_DIGEST,
                                         false -> {
-                                            |dde|::dde_byte(enc, 1u8);
+                                            |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
                                             let exec_byte: u8 = match row.executable {
                                                 true -> 1u8,
                                                 false -> 0u8
                                             };
-                                            |dde|::dde_byte(enc, exec_byte);
-                                            |dde|::dde_u64(enc, row.logical_byte_length);
+                                            |digest_encoder|::dde_byte(domain_digest_encoder, exec_byte);
+                                            |digest_encoder|::dde_u64(domain_digest_encoder, row.logical_byte_length);
                                             let depth: [u8; 32] = row.content_digest;
-                                            |dde|::dde_raw(enc, @depth[..]);
-                                            encode_commitment_rows(enc, pool, rows, index + 1u64, count)
+                                            |digest_encoder|::dde_raw(domain_digest_encoder, @depth[..]);
+                                            encode_commitment_rows(domain_digest_encoder, pool, rows, index + 1u64, count)
                                         }
                                     }
                                 },
@@ -1156,11 +1156,11 @@ machine encode_commitment_rows(
                                             match !row.has_digest {
                                                 true -> SNAP_ERR_MISSING_CONTENT_DIGEST,
                                                 false -> {
-                                                    |dde|::dde_byte(enc, 2u8);
-                                                    |dde|::dde_u64(enc, row.logical_byte_length);
+                                                    |digest_encoder|::dde_byte(domain_digest_encoder, 2u8);
+                                                    |digest_encoder|::dde_u64(domain_digest_encoder, row.logical_byte_length);
                                                     let delta: [u8; 32] = row.content_digest;
-                                                    |dde|::dde_raw(enc, @delta[..]);
-                                                    encode_commitment_rows(enc, pool, rows, index + 1u64, count)
+                                                    |digest_encoder|::dde_raw(domain_digest_encoder, @delta[..]);
+                                                    encode_commitment_rows(domain_digest_encoder, pool, rows, index + 1u64, count)
                                                 }
                                             }
                                         },
@@ -1178,21 +1178,24 @@ machine encode_commitment_rows(
 }
 
 public machine canonical_build_source_content_commitment(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     rows: @[CapturedMetadataRow],
     count: u64
 ) -> CommitmentResult
     requires count <= rows.length
 {
-    |dde|::dde_init(enc, "OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1");
-    |dde|::dde_byte(enc, 0u8);
-    |dde|::dde_u32(enc, CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION);
-    |dde|::dde_u64(enc, count);
-    let st: u8 = encode_commitment_rows(enc, pool, rows, 0u64, count);
-    let outcome: CommitmentResult = match st != SNAP_OK {
-        true -> CommitmentResult { status: st, digest: zero_digest() },
-        false -> CommitmentResult { status: SNAP_OK, digest: |dde|::dde_finish(enc) }
+    |digest_encoder|::dde_init(domain_digest_encoder, "OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1");
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+    |digest_encoder|::dde_u32(domain_digest_encoder, CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION);
+    |digest_encoder|::dde_u64(domain_digest_encoder, count);
+    let count_write_status: u8 = encode_commitment_rows(domain_digest_encoder, pool, rows, 0u64, count);
+    let outcome: CommitmentResult = match count_write_status != SNAP_OK {
+        true -> CommitmentResult { status: count_write_status, digest: zero_digest() },
+        false -> CommitmentResult {
+                status: SNAP_OK,
+                digest: |digest_encoder|::dde_finish(domain_digest_encoder)
+            }
     };
     outcome
 }
@@ -1308,7 +1311,7 @@ machine ingest_retained_entries_step(
 }
 
 public machine build_retained_entries_input(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     input_rows: @[CapturedMetadataRow],
     input_count: u64,
@@ -1353,7 +1356,12 @@ public machine build_retained_entries_input(
                                         commitment: zero_digest()
                                     },
                                 false -> {
-                                    let commit: CommitmentResult = canonical_build_source_content_commitment(enc, pool, out_rows, ingested.row_count);
+                                    let commit: CommitmentResult = canonical_build_source_content_commitment(
+                                        domain_digest_encoder,
+                                        pool,
+                                        out_rows,
+                                        ingested.row_count
+                                    );
                                     RetainedInputResult {
                                         status: commit.status,
                                         row_count: ingested.row_count,

@@ -188,10 +188,10 @@ data OptimizationMatch [copy] {
 
 machine optimization_matches(
     bytes: @[u8],
-    enc: @mutable |digest|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     module: |loading|::TerminalPsiIdentity
 ) -> OptimizationMatch {
-    let opt: |loading|::OptExecRecordResult = |loading|::opt_exec_record_decode(enc, bytes);
+    let opt: |loading|::OptExecRecordResult = |loading|::opt_exec_record_decode(domain_digest_encoder, bytes);
     let outcome: OptimizationMatch = match {
         opt.status != |loading|::OPT_EXEC_OK -> OptimizationMatch { ok: false, identity: opt.record.identity },
         |loading|::opt_exec_record_validate_output(opt.record, module) != |loading|::OPT_EXEC_OK ->

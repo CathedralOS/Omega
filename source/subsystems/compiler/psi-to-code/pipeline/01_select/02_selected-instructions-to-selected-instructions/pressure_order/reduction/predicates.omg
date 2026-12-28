@@ -71,15 +71,15 @@ machine lazy_slices_equal(
     left: @[u32],
     right: @[u32],
     count: u64,
-    elem_index: u64
+    element_index: u64
 ) -> bool8
-    requires count <= left.length && count <= right.length && elem_index <= count
-    terminates by count - elem_index
+    requires count <= left.length && count <= right.length && element_index <= count
+    terminates by count - element_index
 {
-    let outcome: bool8 = match elem_index < count {
+    let outcome: bool8 = match element_index < count {
         true ->
-            match left[elem_index] == right[elem_index] {
-                true -> lazy_slices_equal(left, right, count, elem_index + 1u64),
+            match left[element_index] == right[element_index] {
+                true -> lazy_slices_equal(left, right, count, element_index + 1u64),
                 _ -> false
             },
         false -> true
@@ -110,16 +110,16 @@ machine lazy_prefix_contains(
 machine lazy_has_duplicate(
     lazy: @[u32],
     lazy_count: u64,
-    elem_index: u64
+    element_index: u64
 ) -> bool8
-    requires lazy_count <= lazy.length && elem_index <= lazy_count
-    terminates by lazy_count - elem_index
+    requires lazy_count <= lazy.length && element_index <= lazy_count
+    terminates by lazy_count - element_index
 {
-    let outcome: bool8 = match elem_index < lazy_count {
+    let outcome: bool8 = match element_index < lazy_count {
         true ->
-            match lazy_prefix_contains(lazy, lazy[elem_index], elem_index, 0u64) {
+            match lazy_prefix_contains(lazy, lazy[element_index], element_index, 0u64) {
                 true -> true,
-                _ -> lazy_has_duplicate(lazy, lazy_count, elem_index + 1u64)
+                _ -> lazy_has_duplicate(lazy, lazy_count, element_index + 1u64)
             },
         _ -> false
     };
@@ -191,15 +191,15 @@ machine register_test_slots_loop(
     let outcome: bool8 = match test_index < test_count {
         true -> {
             let pred_test: PredicateTest = tests[test_index];
-            let event_pos: u64 = pred_test.event_pos;
-            match event_pos < event_count {
+            let event_position: u64 = pred_test.event_pos;
+            match event_position < event_count {
                 true -> {
-                    let event_kind: u8 = events[event_pos];
+                    let event_kind: u8 = events[event_position];
                     let kind_matches: bool8 = (event_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (event_kind == EVENT_WORD && pred_test.has_equals);
-                    match event_test_slots[event_pos] != 0u64 || !kind_matches {
+                    match event_test_slots[event_position] != 0u64 || !kind_matches {
                         true -> false,
                         _ -> {
-                            event_test_slots[event_pos] = test_index + 1u64;
+                            event_test_slots[event_position] = test_index + 1u64;
                             register_test_slots_loop(events, event_count, tests, test_count, event_test_slots, test_index + 1u64)
                         }
                     }
@@ -245,7 +245,7 @@ machine replay_plan_steps_loop(
     next_event: u64,
     consumed: u64,
     available_count: u64,
-    ready_prefix_len: u64,
+    ready_prefix_length: u64,
     before_cost: u64,
     after_cost: u64,
     minimum_cost: u64
@@ -253,7 +253,7 @@ machine replay_plan_steps_loop(
     requires event_count <= events.length && event_count <= event_test_slots.length
     requires test_count <= tests.length && test_count <= test_ready.length
     requires step_count <= steps.length && step_index <= step_count
-    requires available_count <= test_count && ready_prefix_len <= test_count
+    requires available_count <= test_count && ready_prefix_length <= test_count
     terminates by step_count - step_index
 {
     let invalid: PredicateCheckResult = PredicateCheckResult {
@@ -274,7 +274,7 @@ machine replay_plan_steps_loop(
                             match event_kind == EVENT_CALL {
                                 true -> {
                                     let retired: u64 = sat_sub_1_u64(consumed);
-                                    let max_prefix_retired: u64 = sat_sub_1_u64(ready_prefix_len);
+                                    let max_prefix_retired: u64 = sat_sub_1_u64(ready_prefix_length);
                                     match retired > available_count || max_prefix_retired > available_count {
                                         true -> invalid,
                                         _ -> {
@@ -293,7 +293,7 @@ machine replay_plan_steps_loop(
                                                 next_event + 1u64,
                                                 consumed,
                                                 available_count,
-                                                ready_prefix_len,
+                                                ready_prefix_length,
                                                 sat_add_u64(before_cost, available_count),
                                                 sat_add_u64(after_cost, live_count),
                                                 sat_add_u64(minimum_cost, min_live_count)
@@ -313,7 +313,11 @@ machine replay_plan_steps_loop(
                                                         false -> invalid,
                                                         true -> {
                                                             test_ready[test_slot] = true;
-                                                            let next_prefix_len: u64 = advance_ready_prefix_loop(@test_ready[..], test_count, ready_prefix_len);
+                                                            let next_prefix_length: u64 = advance_ready_prefix_loop(
+                                                                @test_ready[..],
+                                                                test_count,
+                                                                ready_prefix_length
+                                                            );
                                                             replay_plan_steps_loop(
                                                                 events,
                                                                 event_count,
@@ -327,7 +331,7 @@ machine replay_plan_steps_loop(
                                                                 next_event + 1u64,
                                                                 consumed,
                                                                 available_count + 1u64,
-                                                                next_prefix_len,
+                                                                next_prefix_length,
                                                                 before_cost,
                                                                 after_cost,
                                                                 minimum_cost
@@ -354,7 +358,7 @@ machine replay_plan_steps_loop(
                                                         next_event + 1u64,
                                                         consumed,
                                                         available_count,
-                                                        ready_prefix_len,
+                                                        ready_prefix_length,
                                                         before_cost,
                                                         after_cost,
                                                         minimum_cost
@@ -393,7 +397,7 @@ machine replay_plan_steps_loop(
                                                 next_event,
                                                 consumed + 1u64,
                                                 available_count,
-                                                ready_prefix_len,
+                                                ready_prefix_length,
                                                 before_cost,
                                                 after_cost,
                                                 minimum_cost

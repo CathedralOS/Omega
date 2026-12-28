@@ -65,12 +65,12 @@ pub(super) fn assign(
             work.candidates(1)?;
             work.validation_steps(1)?;
             work.iterations(1)?;
-            let neighbor_idx = neighbor.0 as usize;
+            let neighbor_index = neighbor.0 as usize;
             let Some(keeps) = viables
-                .get_mut(neighbor_idx)
+                .get_mut(neighbor_index)
                 .filter(|_| {
                     domains
-                        .get(neighbor_idx)
+                        .get(neighbor_index)
                         .is_some_and(|domain| domain.id == neighbor)
                 })
                 .and_then(Option::as_mut)

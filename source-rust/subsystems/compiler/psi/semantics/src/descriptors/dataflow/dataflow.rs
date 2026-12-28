@@ -494,16 +494,16 @@ fn may_contain_descriptor<'a>(
     kind: DescriptorSlotKind,
     scope: DescriptorStorageScope,
     types: impl crate::StructuralDeclarations<'a>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    let Some(declaration) = types.unique(ty) else {
+    let Some(declaration) = types.unique(type_id) else {
         return true;
     };
-    if kind.is_slot_declaration(declaration) || active.contains(&ty) {
+    if kind.is_slot_declaration(declaration) || active.contains(&type_id) {
         return true;
     }
-    active.push(ty);
+    active.push(type_id);
     let contains = match &declaration.shape {
         StructuralTypeShape::Reference { referent, .. } => {
             scope != DescriptorStorageScope::Owned
@@ -569,10 +569,10 @@ impl DescriptorSlotKind {
         }
     }
 
-    pub fn is_slot(self, types: &[StructuralTypeDeclaration], ty: StructuralTypeId) -> bool {
+    pub fn is_slot(self, types: &[StructuralTypeDeclaration], type_id: StructuralTypeId) -> bool {
         match self {
-            Self::Views => is_descriptor(types.iter(), ty),
-            _ => find_structural_type(types, ty)
+            Self::Views => is_descriptor(types.iter(), type_id),
+            _ => find_structural_type(types, type_id)
                 .is_some_and(|declaration| self.is_slot_declaration(declaration)),
         }
     }
@@ -824,13 +824,14 @@ impl DescriptorSlotKind {
                     ) {
                         return Some(false);
                     }
-                    let ty = crate::descriptors::descriptor_lifetimes::descriptor_location_type(
-                        types,
-                        structural_type,
-                        &path[..index],
-                    )?;
+                    let value_type =
+                        crate::descriptors::descriptor_lifetimes::descriptor_location_type(
+                            types,
+                            structural_type,
+                            &path[..index],
+                        )?;
                     let StructuralTypeShape::Reference { access, .. } =
-                        find_structural_type(types, ty)?.shape
+                        find_structural_type(types, value_type)?.shape
                     else {
                         return None;
                     };
@@ -1262,11 +1263,11 @@ impl DescriptorSlotKind {
     pub fn is_slot_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> bool {
         let declaration = match self {
-            Self::Views => types.unique(ty),
-            Self::AccessOrigins | Self::References | Self::BorrowedStorage => types.find(ty),
+            Self::Views => types.unique(type_id),
+            Self::AccessOrigins | Self::References | Self::BorrowedStorage => types.find(type_id),
         };
         declaration.is_some_and(|declaration| self.is_slot_declaration(declaration))
     }
@@ -1274,17 +1275,17 @@ impl DescriptorSlotKind {
     pub(crate) fn parameter_is_incoming_slot_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> bool {
         match self {
             Self::BorrowedStorage => {
-                Self::References.is_slot_indexed(types, ty)
+                Self::References.is_slot_indexed(types, type_id)
                     || types
-                        .find(ty)
+                        .find(type_id)
                         .is_some_and(|declaration| declaration.has_erased_lifetimes)
             }
             Self::Views => false,
-            Self::References | Self::AccessOrigins => self.is_slot_indexed(types, ty),
+            Self::References | Self::AccessOrigins => self.is_slot_indexed(types, type_id),
         }
     }
 
@@ -1731,8 +1732,10 @@ impl DescriptorSlotKind {
                     ) {
                         return Some(false);
                     }
-                    let ty = types.descriptor_location_type(structural_type, &path[..index])?;
-                    let StructuralTypeShape::Reference { access, .. } = types.find(ty)?.shape
+                    let value_type =
+                        types.descriptor_location_type(structural_type, &path[..index])?;
+                    let StructuralTypeShape::Reference { access, .. } =
+                        types.find(value_type)?.shape
                     else {
                         return None;
                     };

@@ -286,23 +286,26 @@ impl<'a> SideTableContext<'a> {
                     _ => None,
                 }
             }) {
-                let trait_params = self.syntax.items.type_parameters(trait_def.type_parameters);
-                if let Some(param_index) = lookup_in(trait_params) {
+                let trait_parameters = self.syntax.items.type_parameters(trait_def.type_parameters);
+                if let Some(param_index) = lookup_in(trait_parameters) {
                     found = Some(param_index);
                 }
-                offset = trait_params.len();
+                offset = trait_parameters.len();
             }
             if found.is_none() {
-                let state_sig = self.syntax.items.state_signature(sig_handle);
-                let method_params = self.syntax.items.type_parameters(state_sig.type_parameters);
-                if let Some(param_index) = lookup_in(method_params) {
+                let state_signature = self.syntax.items.state_signature(sig_handle);
+                let method_parameters = self
+                    .syntax
+                    .items
+                    .type_parameters(state_signature.type_parameters);
+                if let Some(param_index) = lookup_in(method_parameters) {
                     found = Some(offset + param_index);
                 }
             }
             found?
         };
-        let arg_ref = *self.active_spec_type_arg_refs.get(tp_index)?;
-        (arg_ref.is_valid() && arg_ref != handle).then_some((tp_index, arg_ref))
+        let argument_ref = *self.active_spec_type_arg_refs.get(tp_index)?;
+        (argument_ref.is_valid() && argument_ref != handle).then_some((tp_index, argument_ref))
     }
 
     pub(in crate::side_table_lowering) fn type_contains_generic_param(
@@ -344,17 +347,18 @@ impl<'a> SideTableContext<'a> {
             ),
             syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
             | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => {
-                let mut arg_refs = Vec::new();
+                let mut argument_refs = Vec::new();
                 if let Some(app) = &selection.application {
-                    arg_refs.extend(app.arguments.iter().map(|arg| arg.type_reference));
+                    argument_refs.extend(app.arguments.iter().map(|arg| arg.type_reference));
                     if app.member.is_valid()
                         && let Some(member) = self.syntax.expressions.static_member(app.member)
                         && let Some(member_app) = &member.application
                     {
-                        arg_refs.extend(member_app.arguments.iter().map(|arg| arg.type_reference));
+                        argument_refs
+                            .extend(member_app.arguments.iter().map(|arg| arg.type_reference));
                     }
                 }
-                (!arg_refs.is_empty()).then_some(arg_refs)
+                (!argument_refs.is_empty()).then_some(argument_refs)
             }
             _ => None,
         }
@@ -425,7 +429,7 @@ impl<'a> SideTableContext<'a> {
         if !handle.is_valid() || machine_tparams.is_empty() {
             return false;
         }
-        let matches_param = |symbol: SymbolId| {
+        let matches_parameter = |symbol: SymbolId| {
             machine_tparams.iter().any(|parameter| {
                 self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
             })
@@ -434,11 +438,11 @@ impl<'a> SideTableContext<'a> {
             syntax_trees::types::TypeReferenceNode::Named(_) => self
                 .resolved
                 .type_symbol(self.dense_index, handle)
-                .is_some_and(matches_param),
+                .is_some_and(matches_parameter),
             syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => self
                 .resolved
                 .expression_symbol(self.dense_index, *expr)
-                .is_some_and(matches_param),
+                .is_some_and(matches_parameter),
             syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
                 .syntax
                 .type_references
@@ -469,9 +473,9 @@ impl<'a> SideTableContext<'a> {
 
     pub(in crate::side_table_lowering::context) fn value_type_qualification_key(
         &self,
-        ty: ValueType,
+        value_type: ValueType,
     ) -> String {
-        match ty {
+        match value_type {
             ValueType::Record(record_id, qualification, _) => {
                 let mut key = format!("r{record_id:?}");
                 if !qualification.domains.is_empty() {
@@ -1239,12 +1243,12 @@ impl<'a> SideTableContext<'a> {
     ) {
         let (generic_candidates, data_field_candidates, mutable_candidates) =
             self.collect_resident_generic_scalar_candidates(0, 0, 0);
-        for (scalar, arg_ref) in generic_candidates
+        for (scalar, argument_ref) in generic_candidates
             .into_iter()
             .chain(data_field_candidates)
             .chain(mutable_candidates)
         {
-            let _ = self.resident_qualification(machine_id, scalar, arg_ref, &[]);
+            let _ = self.resident_qualification(machine_id, scalar, argument_ref, &[]);
         }
     }
 
@@ -1394,9 +1398,9 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        let expr_dense = &self.dense_index.expressions;
-        for index in start_expression..expr_dense.len() {
-            let Some(handle) = expr_dense.handle_at(index) else {
+        let expression_dense = &self.dense_index.expressions;
+        for index in start_expression..expression_dense.len() {
+            let Some(handle) = expression_dense.handle_at(index) else {
                 continue;
             };
             if let syntax_trees::expression::ExpressionNode::Block(block) =
@@ -1476,7 +1480,7 @@ impl<'a> SideTableContext<'a> {
         machine: MachineId,
         scalar: ScalarType,
         resident: TypeReferenceHandle,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Qualification> {
         let mut qualification = Qualification::NONE;
         if !resident.is_valid() {
@@ -1597,7 +1601,7 @@ impl<'a> SideTableContext<'a> {
                 let clauses = crate::side_table_lowering::contracts::lower_domain_entry_clauses(
                     self,
                     machine,
-                    spec_type_args,
+                    spec_type_arguments,
                     definition,
                     scalar,
                     bindings,

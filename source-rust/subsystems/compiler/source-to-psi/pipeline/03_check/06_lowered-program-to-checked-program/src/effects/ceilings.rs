@@ -2477,7 +2477,11 @@ machine apply(cb: Higher) -> u32 reaches none invokes cb {
                     .iter_mut()
                     .flatten()
                 {
-                    let Some(machine) = form.module.machines.iter().find(|m| m.id == row.machine)
+                    let Some(machine) = form
+                        .module
+                        .machines
+                        .iter()
+                        .find(|candidate| candidate.id == row.machine)
                     else {
                         continue;
                     };

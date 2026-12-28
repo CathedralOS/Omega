@@ -127,7 +127,7 @@ machine collect_successor_targets_step(
     range_start: u64,
     successor_index: u64,
     successor_count: u64,
-    only_runtime_args: bool8,
+    only_runtime_arguments: bool8,
     output_ids: @mutable [u32],
     output_count: u64
 ) -> u64
@@ -142,7 +142,7 @@ machine collect_successor_targets_step(
         true -> output_count,
         false -> {
             let edge_row: EdgeRow = successors[range_start + successor_index];
-            let keep_target: bool8 = !only_runtime_args || (!edge_row.dispatch && (edge_row.scalar_arg_len > 0u64 || edge_row.struct_arg_len > 0u64));
+            let keep_target: bool8 = !only_runtime_arguments || (!edge_row.dispatch && (edge_row.scalar_arg_len > 0u64 || edge_row.struct_arg_len > 0u64));
             match keep_target {
                 true -> {
                     output_ids[output_count] = edge_row.target;
@@ -151,7 +151,7 @@ machine collect_successor_targets_step(
                         range_start,
                         successor_index + 1u64,
                         successor_count,
-                        only_runtime_args,
+                        only_runtime_arguments,
                         output_ids,
                         output_count + 1u64
                     )
@@ -162,7 +162,7 @@ machine collect_successor_targets_step(
                         range_start,
                         successor_index + 1u64,
                         successor_count,
-                        only_runtime_args,
+                        only_runtime_arguments,
                         output_ids,
                         output_count
                     )
@@ -175,13 +175,13 @@ machine collect_successor_targets_step(
 public machine terminator_collect_successor_targets(
     terminator: TerminatorData,
     successors: @[EdgeRow],
-    only_runtime_args: bool8,
+    only_runtime_arguments: bool8,
     output_ids: @mutable [u32]
 ) -> u64 {
     let outcome: u64 = match terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
             match terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
-                true -> collect_successor_targets_step(successors, terminator.succ_start, 0u64, terminator.succ_len, only_runtime_args, output_ids, 0u64),
+                true -> collect_successor_targets_step(successors, terminator.succ_start, 0u64, terminator.succ_len, only_runtime_arguments, output_ids, 0u64),
                 false -> 0u64
             }
         },

@@ -318,9 +318,9 @@ public machine normalize_windows_guest_path(
                                 false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                             },
                         false -> {
-                            let precheck_err: u32 = validate_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer.length, false);
-                            match precheck_err != WIN32_ERROR_NONE {
-                                true -> WindowsPathNormResult { error_code: precheck_err, output_length: 0u64 },
+                            let precheck_error: u32 = validate_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer.length, false);
+                            match precheck_error != WIN32_ERROR_NONE {
+                                true -> WindowsPathNormResult { error_code: precheck_error, output_length: 0u64 },
                                 false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
                             }
                         }
@@ -599,20 +599,20 @@ public machine build_windows_create_file_nt_params(
 
 machine find_free_win_handle_loop(
     slots: @[WindowsHandleSlot],
-    active_len: u64,
+    active_length: u64,
     index: u64
 ) -> u64
-    requires active_len <= slots.length
-    requires index <= active_len
-    ensures result <= active_len
-    terminates by active_len - index
+    requires active_length <= slots.length
+    requires index <= active_length
+    ensures result <= active_length
+    terminates by active_length - index
 {
-    let outcome: u64 = match index >= active_len {
-        true -> active_len,
+    let outcome: u64 = match index >= active_length {
+        true -> active_length,
         false ->
             match slots[index].state == WIN_HANDLE_STATE_FREE {
                 true -> index,
-                false -> find_free_win_handle_loop(slots, active_len, index + 1u64)
+                false -> find_free_win_handle_loop(slots, active_length, index + 1u64)
             }
     };
     outcome
@@ -630,27 +630,27 @@ public machine issue_windows_guest_handle(
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
 {
-    let free_idx: u64 = find_free_win_handle_loop(@slots[..], table_state.active_length, table_state.first_free_slot);
-    let outcome: WindowsHandleIssueResult = match free_idx < table_state.active_length {
+    let free_index: u64 = find_free_win_handle_loop(@slots[..], table_state.active_length, table_state.first_free_slot);
+    let outcome: WindowsHandleIssueResult = match free_index < table_state.active_length {
         true ->
-            match free_idx > 9223372036854775804u64 {
+            match free_index > 9223372036854775804u64 {
                 true -> WindowsHandleIssueResult {
                         error_code: WIN32_ERROR_GEN_FAILURE,
                         guest_handle: -1i64,
                         table_state: table_state
                     },
                 false -> {
-                    slots[free_idx] = WindowsHandleSlot {
+                    slots[free_index] = WindowsHandleSlot {
                         state: WIN_HANDLE_STATE_OPEN,
                         is_read_write: is_read_write,
                         is_mount_root: is_mount_root
                     };
                     WindowsHandleIssueResult {
                         error_code: WIN32_ERROR_NONE,
-                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (free_idx as i64),
+                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (free_index as i64),
                         table_state: WindowsHandleTableState {
                             active_length: table_state.active_length,
-                            first_free_slot: free_idx + 1u64
+                            first_free_slot: free_index + 1u64
                         }
                     }
                 }
@@ -663,17 +663,17 @@ public machine issue_windows_guest_handle(
                         table_state: table_state
                     },
                 false -> {
-                    let slot_idx: u64 = table_state.active_length;
-                    slots[slot_idx] = WindowsHandleSlot {
+                    let slot_index: u64 = table_state.active_length;
+                    slots[slot_index] = WindowsHandleSlot {
                         state: WIN_HANDLE_STATE_OPEN,
                         is_read_write: is_read_write,
                         is_mount_root: is_mount_root
                     };
-                    let next_len: u64 = slot_idx + 1u64;
+                    let next_length: u64 = slot_index + 1u64;
                     WindowsHandleIssueResult {
                         error_code: WIN32_ERROR_NONE,
-                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (slot_idx as i64),
-                        table_state: WindowsHandleTableState { active_length: next_len, first_free_slot: next_len }
+                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (slot_index as i64),
+                        table_state: WindowsHandleTableState { active_length: next_length, first_free_slot: next_length }
                     }
                 }
             }
@@ -698,8 +698,8 @@ public machine lookup_windows_guest_handle(
                 is_mount_root: false
             },
         false -> {
-            let slot_idx: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
-            match slot_idx >= active_length {
+            let slot_index: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
+            match slot_index >= active_length {
                 true -> WindowsHandleLookupResult {
                         error_code: WIN32_ERROR_INVALID_HANDLE,
                         slot_index: 0u64,
@@ -707,7 +707,7 @@ public machine lookup_windows_guest_handle(
                         is_mount_root: false
                     },
                 false -> {
-                    let entry: WindowsHandleSlot = slots[slot_idx];
+                    let entry: WindowsHandleSlot = slots[slot_index];
                     match entry.state != WIN_HANDLE_STATE_OPEN {
                         true ->
                             WindowsHandleLookupResult {
@@ -721,14 +721,14 @@ public machine lookup_windows_guest_handle(
                                 true ->
                                     WindowsHandleLookupResult {
                                         error_code: WIN32_ERROR_ACCESS_DENIED,
-                                        slot_index: slot_idx,
+                                        slot_index: slot_index,
                                         is_read_write: false,
                                         is_mount_root: entry.is_mount_root
                                     },
                                 false ->
                                     WindowsHandleLookupResult {
                                         error_code: WIN32_ERROR_NONE,
-                                        slot_index: slot_idx,
+                                        slot_index: slot_index,
                                         is_read_write: entry.is_read_write,
                                         is_mount_root: entry.is_mount_root
                                     }
@@ -760,15 +760,15 @@ public machine close_windows_guest_handle(
                 table_state: table_state
             },
         false -> {
-            let slot_idx: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
-            match slot_idx >= table_state.active_length {
+            let slot_index: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
+            match slot_index >= table_state.active_length {
                 true -> WindowsHandleCloseResult {
                         ok: false,
                         error_code: WIN32_ERROR_INVALID_HANDLE,
                         table_state: table_state
                     },
                 false ->
-                    match slots[slot_idx].state != WIN_HANDLE_STATE_OPEN {
+                    match slots[slot_index].state != WIN_HANDLE_STATE_OPEN {
                         true -> WindowsHandleCloseResult {
                                 ok: false,
                                 error_code: WIN32_ERROR_INVALID_HANDLE,
@@ -777,7 +777,7 @@ public machine close_windows_guest_handle(
                         false ->
                             match os_close_succeeded {
                                 false -> {
-                                    slots[slot_idx] = WindowsHandleSlot {
+                                    slots[slot_index] = WindowsHandleSlot {
                                         state: WIN_HANDLE_STATE_UNCERTAIN,
                                         is_read_write: false,
                                         is_mount_root: false
@@ -789,13 +789,13 @@ public machine close_windows_guest_handle(
                                     }
                                 },
                                 true -> {
-                                    slots[slot_idx] = WindowsHandleSlot {
+                                    slots[slot_index] = WindowsHandleSlot {
                                         state: WIN_HANDLE_STATE_FREE,
                                         is_read_write: false,
                                         is_mount_root: false
                                     };
-                                    let next_free: u64 = match slot_idx < table_state.first_free_slot {
-                                        true -> slot_idx,
+                                    let next_free: u64 = match slot_index < table_state.first_free_slot {
+                                        true -> slot_index,
                                         false -> table_state.first_free_slot
                                     };
                                     WindowsHandleCloseResult {

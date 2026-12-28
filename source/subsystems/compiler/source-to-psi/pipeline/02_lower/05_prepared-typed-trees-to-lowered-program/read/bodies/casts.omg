@@ -4,12 +4,12 @@
 use read/proofs/numeric_policy.omg as policies;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public machine emit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     block: u32,
     carrier: u32,
     instance: u32,
@@ -28,11 +28,11 @@ public machine emit(
     let kind: u8 = |types|::type_kind(@typed.pool, carrier);
     let outcome: u32 = match {
         indexed && (predicate.facts.count != 0 || predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
-            |ir|::VALUE_NONE
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
+            |lowered_program|::VALUE_NONE
         },
         kind == |types|::TY_KIND_REFERENCE || (kind == |types|::TY_KIND_ARRAY && predicate.byte_mask != 0 && byte_literal(typed, program, carrier, input)) ->
-            |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, 0, index),
+            |lowered_program|::append_inst(program, block, |lowered_program|::OP_CAST, carrier, input, 0, index),
         _ -> {
             let policy: bool8 = domain != 0 && !indexed && |policies|::establishes_entry(resolved, typed, domain, instance);
             let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && (kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_BOOL
@@ -40,7 +40,7 @@ public machine emit(
                 true -> domain,
                 false -> 0
             };
-            |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, obligation, 0)
+            |lowered_program|::append_inst(program, block, |lowered_program|::OP_CAST, carrier, input, obligation, 0)
         }
     };
     outcome
@@ -51,32 +51,33 @@ public machine emit(
 // constants. A load or a computed element keeps its ordinary obligation.
 machine byte_literal(
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     carrier: u32,
     input: u32
 ) -> bool8 {
-    let id: u64 = input as u64;
+    let input_id: u64 = input as u64;
     let outcome: bool8 = match {
-        id == 0 || id > program.insts.length -> false,
+        input_id == 0 || input_id > program.insts.length -> false,
         _ -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, input_id - 1);
             let first: u64 = row.arg_a as u64;
             let count: u64 = row.arg_b as u64;
             let start: u64 = program.literal_count;
             match {
                 row.type_id != carrier -> false,
-                row.op == |ir|::OP_CONST_BYTES -> true,
+                row.op == |lowered_program|::OP_CONST_BYTES -> true,
                 // Keep each addition on the same carrier as a separate byte obligation.
-                row.op == |ir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 -> true,
-                row.op != |ir|::OP_ARRAY_INIT || input != program.inst_count || !|types|::accepts_byte_literal(@typed.pool, carrier, count) -> false,
+                row.op == |lowered_program|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 -> true,
+                row.op != |lowered_program|::OP_ARRAY_INIT || input != program.inst_count || !|types|::accepts_byte_literal(@typed.pool, carrier, count) ->
+                    false,
                 first + count != (program.arg_count as u64) || first + count > program.args.length -> false,
-                start > 4294967294u64 || count > 4294967294u64 - start || !|ir|::ensure_literal_bytes_len(program, start + count) -> false,
-                !collect(program, id, first, start, count, 0) -> false,
+                start > 4294967294u64 || count > 4294967294u64 - start || !|lowered_program|::ensure_literal_bytes_len(program, start + count) -> false,
+                !collect(program, input_id, first, start, count, 0) -> false,
                 _ -> {
-                    let insts_mut: @mutable [|ir|::LoweredInst] = |ir|::insts_mut_slice(program);
-                    insts_mut[id - 1].op = |ir|::OP_CONST_BYTES;
-                    insts_mut[id - 1].arg_a = start as u32;
-                    insts_mut[id - 1].imm_u64 = 0;
+                    let mutable_instructions: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
+                    mutable_instructions[input_id - 1].op = |lowered_program|::OP_CONST_BYTES;
+                    mutable_instructions[input_id - 1].arg_a = start as u32;
+                    mutable_instructions[input_id - 1].imm_u64 = 0;
                     program.literal_count = start + count;
                     program.arg_count = row.arg_a;
                     true
@@ -88,7 +89,7 @@ machine byte_literal(
 
     // Only the successful constructor commits the new literal span.
     machine collect(
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         id: u64,
         first: u64,
         start: u64,
@@ -98,23 +99,23 @@ machine byte_literal(
         requires offset <= count
         terminates by count - offset
     {
-        let arg: u64 = first +| offset;
-        let at: u64 = start +| offset;
+        let argument_value: u64 = first +| offset;
+        let entry_index: u64 = start +| offset;
         let outcome: bool8 = match {
             offset == count -> true,
-            arg >= program.args.length || at >= program.literal_bytes.length -> false,
+            argument_value >= program.args.length || entry_index >= program.literal_bytes.length -> false,
             _ -> {
-                let value: u64 = |ir|::args_at(program, arg) as u64;
+                let value: u64 = |lowered_program|::args_at(program, argument_value) as u64;
                 match {
                     value == 0 || value >= id || value > program.insts.length -> false,
                     _ -> {
-                        let element: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
+                        let element: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value - 1);
                         let byte: u64 = element.imm_u64;
-                        match byte <= 255 && element.op == |ir|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
+                        match byte <= 255 && element.op == |lowered_program|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
                             false -> false,
                             true -> {
-                                let mut_slice_1: @mutable [u8] = |ir|::literal_bytes_mut_slice(program);
-                                mut_slice_1[at] = byte as u8;
+                                let mutable_slice_1: @mutable [u8] = |lowered_program|::literal_bytes_mut_slice(program);
+                                mutable_slice_1[entry_index] = byte as u8;
                                 collect(program, id, first, start, count, offset + 1)
                             }
                         }

@@ -73,9 +73,9 @@ fn check_prints_each_activations_log_once_in_order() {
 
 #[test]
 fn build_files_retain_their_paths_aliases_and_checked_scope() {
-    let temp = TemporaryDirectory::create("installed-build-files", false).unwrap();
-    let project = temp.path().join("app");
-    let library = temp.path().join("library");
+    let temporary_directory = TemporaryDirectory::create("installed-build-files", false).unwrap();
+    let project = temporary_directory.path().join("app");
+    let library = temporary_directory.path().join("library");
     copy_directory(&support::repository_root().join("source/library"), &library);
     fs::create_dir(&project).unwrap();
     project::write(
@@ -105,10 +105,10 @@ machine different_score(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "different" };
     BuildLog::write_line(@mutable builder.log, "different score");
 }"#;
-    let main = "public machine answer() -> u32 { 42 }";
-    let check = |build: &str, main: &str| {
+    let main_source = "public machine answer() -> u32 { 42 }";
+    let check = |build: &str, main_source: &str| {
         fs::write(project.join("build.omg"), build).unwrap();
-        fs::write(project.join("main.omg"), main).unwrap();
+        fs::write(project.join("main.omg"), main_source).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_omega"))
             .current_dir(&project)
             .env("OMEGA_LIBRARY_ROOT", &library)
@@ -120,39 +120,52 @@ machine different_score(builder: @mutable BuildPlan) {
             String::from_utf8_lossy(&result.stderr).into_owned(),
         )
     };
-    let (ok, reason) = check(build, main);
-    assert!(ok, "{reason}");
+    let (command_succeeded, reason) = check(build, main_source);
+    assert!(command_succeeded, "{reason}");
     assert_eq!(
         reason.lines().filter(|line| *line == "read both").count(),
         1,
         "{reason}"
     );
-    let (ok, reason) = check(&build.replace("== 18u32", "== 17u32"), main);
-    assert!(ok, "{reason}");
+    let (command_succeeded, reason) = check(&build.replace("== 18u32", "== 17u32"), main_source);
+    assert!(command_succeeded, "{reason}");
     assert!(
         reason.lines().any(|line| line == "different score"),
         "{reason}"
     );
     assert!(!reason.lines().any(|line| line == "read both"), "{reason}");
-    let (ok, reason) = check(&build.replace("|right|::score()", "inner_value()"), main);
+    let (command_succeeded, reason) = check(
+        &build.replace("|right|::score()", "inner_value()"),
+        main_source,
+    );
     assert!(
-        !ok && reason.contains("no visible declaration in its source scope"),
+        !command_succeeded && reason.contains("no visible declaration in its source scope"),
         "{reason}"
     );
-    let (ok, reason) = check(&build.replace("left/score.omg", "missing/score.omg"), main);
-    assert!(!ok && reason.contains("missing/score.omg"), "{reason}");
-    let (ok, reason) = check(
+    let (command_succeeded, reason) = check(
+        &build.replace("left/score.omg", "missing/score.omg"),
+        main_source,
+    );
+    assert!(
+        !command_succeeded && reason.contains("missing/score.omg"),
+        "{reason}"
+    );
+    let (command_succeeded, reason) = check(
         build,
         "use {omega}/build/inner.omg; public machine value() -> u32 { |inner|::inner_value() }",
     );
-    assert!(!ok && reason.contains("Build scope"), "{reason}");
+    assert!(
+        !command_succeeded && reason.contains("Build scope"),
+        "{reason}"
+    );
 }
 
 #[test]
 fn bundled_registration_selects_the_declared_name_and_preserves_the_edge_ceiling() {
-    let temp = TemporaryDirectory::create("installed-bundled-package", false).unwrap();
-    let project = temp.path().join("client");
-    let library = temp.path().join("relocated-installation");
+    let temporary_directory =
+        TemporaryDirectory::create("installed-bundled-package", false).unwrap();
+    let project = temporary_directory.path().join("client");
+    let library = temporary_directory.path().join("relocated-installation");
     copy_directory(&support::repository_root().join("source/library"), &library);
     fs::create_dir(&project).unwrap();
     let package = library.join("physical_dir_17");
@@ -195,17 +208,20 @@ machine build(plan: @mutable BuildPlan) {
         )
     };
     write_entry("free");
-    let (ok, output) = check();
-    assert!(ok, "{output}");
+    let (command_succeeded, output) = check();
+    assert!(command_succeeded, "{output}");
     write_entry("charged");
-    let (ok, output) = check();
-    assert!(!ok && output.contains("AuditEffect"), "{output}");
+    let (command_succeeded, output) = check();
+    assert!(
+        !command_succeeded && output.contains("AuditEffect"),
+        "{output}"
+    );
 
     write_entry("free");
     fs::write(package.join("build.omg"), declaration("counterfeit")).unwrap();
-    let (ok, output) = check();
+    let (command_succeeded, output) = check();
     assert!(
-        !ok && output.contains("counterfeit") && output.contains("answers"),
+        !command_succeeded && output.contains("counterfeit") && output.contains("answers"),
         "{output}"
     );
 
@@ -214,9 +230,9 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(decoy.join("build.omg"), declaration("answers")).unwrap();
     fs::copy(package.join("answer.omg"), decoy.join("answer.omg")).unwrap();
     fs::write(library.join("packages.tsv"), "").unwrap();
-    let (ok, output) = check();
+    let (command_succeeded, output) = check();
     assert!(
-        !ok && output.contains("does not supply bundled package named answers"),
+        !command_succeeded && output.contains("does not supply bundled package named answers"),
         "{output}"
     );
 
@@ -234,9 +250,10 @@ machine build(plan: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    let (ok, output) = check();
+    let (command_succeeded, output) = check();
     assert!(
-        !ok && output.contains("does not supply bundled package named physical_dir_17"),
+        !command_succeeded
+            && output.contains("does not supply bundled package named physical_dir_17"),
         "{output}"
     );
 }
@@ -267,27 +284,28 @@ fn run_with_stdin(command: &mut Command, stdin_bytes: &[u8]) -> Output {
 
 #[test]
 fn relocated_installation_builds_standalone_popcount_and_bundled_libraries_offline() {
-    let temp = TemporaryDirectory::create("relocated-bundled-install", false).unwrap();
-    let installation = temp.path().join("installation");
-    let bin_dir = installation.join("bin");
+    let temporary_directory =
+        TemporaryDirectory::create("relocated-bundled-install", false).unwrap();
+    let installation = temporary_directory.path().join("installation");
+    let binary_directory = installation.join("bin");
     let library = installation.join("lib").join("omega").join("library");
-    fs::create_dir_all(&bin_dir).unwrap();
+    fs::create_dir_all(&binary_directory).unwrap();
     let compiled_omega = Path::new(env!("CARGO_BIN_EXE_omega"));
-    let relocated_omega = bin_dir.join(compiled_omega.file_name().unwrap());
+    let relocated_omega = binary_directory.join(compiled_omega.file_name().unwrap());
     fs::copy(compiled_omega, &relocated_omega).unwrap();
     copy_directory(&support::repository_root().join("source/library"), &library);
 
     // Add a distribution-local bundled package that does not exist in the repository checkout.
     // Succeeding without OMEGA_LIBRARY_ROOT proves the relocated binary reads its own bundle.
-    let probe_pkg = library.join("physical-relocated-probe");
-    fs::create_dir(&probe_pkg).unwrap();
+    let probe_package = library.join("physical-relocated-probe");
+    fs::create_dir(&probe_package).unwrap();
     fs::write(
-        probe_pkg.join("build.omg"),
+        probe_package.join("build.omg"),
         r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "relocated_probe" }; }"#,
     )
     .unwrap();
     fs::write(
-        probe_pkg.join("value.omg"),
+        probe_package.join("value.omg"),
         "public machine answer() -> u32 { 24 }",
     )
     .unwrap();
@@ -307,7 +325,7 @@ fn relocated_installation_builds_standalone_popcount_and_bundled_libraries_offli
     };
 
     // 1. Select the relocated probe and open the bundled allocation strategy offline.
-    let bundled_client = temp.path().join("bundled-client");
+    let bundled_client = temporary_directory.path().join("bundled-client");
     fs::create_dir(&bundled_client).unwrap();
     project::write(
         &bundled_client,
@@ -349,19 +367,19 @@ requires |memory_region|::no_wrap(whole.base, whole.length) {
 
     // 2. Standalone copy of `popcount` outside the checkout builds natively and runs under Psi offline.
     let popcount_source = support::repository_root().join("samples/programs/arithmetic/popcount");
-    let popcount = temp.path().join("popcount");
+    let popcount = temporary_directory.path().join("popcount");
     fs::create_dir(&popcount).unwrap();
     for file in ["build.omg", "main.omg"] {
         fs::copy(popcount_source.join(file), popcount.join(file)).unwrap();
     }
-    let build_dir = temp.path().join("popcount-out");
-    let report_path = temp.path().join("popcount-report.txt");
+    let build_directory = temporary_directory.path().join("popcount-out");
+    let report_path = temporary_directory.path().join("popcount-report.txt");
     let build_output = omega_in(&popcount)
         .args([
             "build",
             "--offline",
             "--build-dir",
-            build_dir.to_str().unwrap(),
+            build_directory.to_str().unwrap(),
             "--report-file",
             report_path.to_str().unwrap(),
             "build.omg",

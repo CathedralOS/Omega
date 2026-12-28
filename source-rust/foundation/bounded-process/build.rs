@@ -22,14 +22,15 @@ fn main() {
 
     let rustc = env::var_os("RUSTC").expect("Cargo must provide RUSTC");
     let target = env::var("TARGET").expect("Cargo must provide TARGET");
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
-    let output = out_dir.join("bounded-process-trampoline");
+    let output_directory =
+        PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
+    let output = output_directory.join("bounded-process-trampoline");
 
-    let linker_env = format!(
+    let linker_environment = format!(
         "CARGO_TARGET_{}_LINKER",
         target.to_ascii_uppercase().replace('-', "_")
     );
-    println!("cargo:rerun-if-env-changed={linker_env}");
+    println!("cargo:rerun-if-env-changed={linker_environment}");
 
     // Optimize for minimum binary size with no unwind tables or debuginfo so
     // the embedded ELF adds minimal weight to the parent and keeps the
@@ -52,10 +53,10 @@ fn main() {
         .arg(&output)
         .arg("src/linux_trampoline/main.rs");
 
-    if let Some(linker) = env::var_os(&linker_env) {
-        let mut arg = std::ffi::OsString::from("linker=");
-        arg.push(linker);
-        command.arg("-C").arg(arg);
+    if let Some(linker) = env::var_os(&linker_environment) {
+        let mut linker_argument = std::ffi::OsString::from("linker=");
+        linker_argument.push(linker);
+        command.arg("-C").arg(linker_argument);
     }
 
     let status = command

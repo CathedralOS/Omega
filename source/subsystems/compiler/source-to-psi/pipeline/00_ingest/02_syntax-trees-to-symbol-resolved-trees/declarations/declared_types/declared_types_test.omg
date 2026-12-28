@@ -453,8 +453,8 @@ public machine test_wired_all_declared_types_entrypoints()
     assert_true(|bound_names|::bound_stack_contains(@stack[..], 2u64, 20u32));
     assert_true(!|bound_names|::bound_stack_contains(@stack[..], 2u64, 30u32));
 
-    let vals: [u64; 2] = [5u64, 9u64];
-    assert_true(|declared_types|::contains_u64(@vals[..], 9u64));
+    let values: [u64; 2] = [5u64, 9u64];
+    assert_true(|declared_types|::contains_u64(@values[..], 9u64));
     assert_true(|static_operands|::predicate_alias_needs_expansion(true, 1u64, false, true));
 }
 
@@ -578,27 +578,27 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
     mutable marked: [bool8; 128] = zero_value::<[bool8; 128]>();
     dirty_bools_true_loop(@mutable marked[..], 0u64);
 
-    let full_res: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
+    let full_result: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         63u64,
         @mutable pending[..],
         @mutable seen[..],
         @mutable marked[..]
     );
-    assert_true(full_res.ok && full_res.visited_count == 128u64);
+    assert_true(full_result.ok && full_result.visited_count == 128u64);
     assert_true(verify_sorted_0_to_n(@seen[..], @marked[..], 0u64, 128u64, 128u64));
 
     // 2. Disconnected 64-of-128 component clears unreachable dirty `marked[64..128]` to `false`.
     build_half_component_dag_128(@mutable nodes[..], 0u64);
     dirty_bools_true_loop(@mutable marked[..], 0u64);
-    let half_res: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
+    let half_result: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         31u64,
         @mutable pending[..],
         @mutable seen[..],
         @mutable marked[..]
     );
-    assert_true(half_res.ok && half_res.visited_count == 64u64);
+    assert_true(half_result.ok && half_result.visited_count == 64u64);
     assert_true(verify_sorted_0_to_n(@seen[..], @marked[..], 0u64, 64u64, 128u64));
 
     // 3. Fail-closed negative twins: undersized `marked`, undersized `seen`, undersized `pending`.
@@ -743,12 +743,12 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
 
     // 2. `plan_trait_const_param_rewrites` beyond old 4,096 cap with 4,200 sorted bounds (O(log B) fast path).
     mutable sorted_bounds: [u32; 4200];
-    mutable params: [|bound_names|::TraitParamRewriteRow; 4200];
+    mutable parameters: [|bound_names|::TraitParamRewriteRow; 4200];
     mutable actions: [u8; 4200];
     init_sorted_bounds_4200(@mutable sorted_bounds[..], 0u64);
-    init_trait_params_4200(@mutable params[..], 0u64);
+    init_trait_params_4200(@mutable parameters[..], 0u64);
     let summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
-        @params[..],
+        @parameters[..],
         @sorted_bounds[..],
         4200u64,
         @mutable actions[..]
@@ -766,7 +766,7 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     // 3. Unsorted bound stack (> 16 entries) falls back to exact linear scan without missing tail shadows.
     mutable unsorted_bounds: [u32; 24];
     init_descending_bounds_24(@mutable unsorted_bounds[..], 0u64);
-    let small_params: [|bound_names|::TraitParamRewriteRow; 2] = [
+    let small_parameters: [|bound_names|::TraitParamRewriteRow; 2] = [
         |bound_names|::TraitParamRewriteRow {
             param_kind: |bound_names|::PARAM_KIND_CONST,
             type_node_kind: |bound_names|::TY_NODE_NAMED,
@@ -782,7 +782,7 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     ];
     mutable small_actions: [u8; 2];
     let unsorted_summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
-        @small_params[..],
+        @small_parameters[..],
         @unsorted_bounds[..],
         24u64,
         @mutable small_actions[..]
@@ -802,13 +802,13 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     assert_true(!no_const_summary.had_const_param && no_const_summary.promoted_named_count == 0u64 && no_const_summary.promoted_generic_count == 0u64);
 
     // 5. Verify direct sibling entrypoints (`push_bound_scope`, static operand helpers).
-    mutable scope_buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable scope_buffer: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let added: [u32; 2] = [11u32, 22u32];
-    let new_len: u64 = |bound_names|::push_bound_scope(@mutable scope_buf[..], 0u64, @added[..]);
-    assert_true(new_len == 2u64 && |bound_names|::bound_stack_contains(@scope_buf[..], new_len, 22u32));
+    let new_length: u64 = |bound_names|::push_bound_scope(@mutable scope_buffer[..], 0u64, @added[..]);
+    assert_true(new_length == 2u64 && |bound_names|::bound_stack_contains(@scope_buffer[..], new_length, 22u32));
 
-    let empty_args: [|values|::StaticMachineArgument; 0] = [];
-    assert_true(!|static_operands|::call_needs_static_rewrite(@empty_args[..]));
+    let empty_arguments: [|values|::StaticMachineArgument; 0] = [];
+    assert_true(!|static_operands|::call_needs_static_rewrite(@empty_arguments[..]));
     let empty_match: [|values|::MatchPattern; 0] = [];
     assert_true(|static_operands|::next_applied_match_pattern(@empty_match[..], 0u64).next == 0u64);
     let empty_trans: [|control_flow|::TransitionPattern; 0] = [];

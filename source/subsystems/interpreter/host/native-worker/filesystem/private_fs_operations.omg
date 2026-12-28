@@ -100,39 +100,37 @@ public machine allocate_slot_from_free_list(
     free_stack: @[u64],
     maximum_slots: u64
 ) -> SlotAllocationResult {
-    let outcome: SlotAllocationResult = match state.free_count > free_stack.length {
-        true -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
-        false ->
-            match state.free_count > 0u64 {
-                true -> {
-                    let next_free_count: u64 = state.free_count - 1u64;
-                    let recycled_slot: u64 = free_stack[next_free_count];
-                    match recycled_slot < state.allocated_slot_count && recycled_slot < maximum_slots {
-                        false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
-                        true ->
-                            SlotAllocationResult {
-                                slot_index: recycled_slot,
-                                state: FreeListState {
-                                    allocated_slot_count: state.allocated_slot_count,
-                                    free_count: next_free_count
-                                }
+    let outcome: SlotAllocationResult = match
+    state.free_count > free_stack.length {
+        true -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state }, false -> match
+        state.free_count > 0u64 {
+            true -> {
+                let next_free_count: u64 = state.free_count - 1u64;
+                let recycled_slot: u64 = free_stack[next_free_count];
+                match recycled_slot < state.allocated_slot_count && recycled_slot < maximum_slots {
+                    false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
+                    true ->
+                        SlotAllocationResult {
+                            slot_index: recycled_slot,
+                            state: FreeListState {
+                                allocated_slot_count: state.allocated_slot_count,
+                                free_count: next_free_count
                             }
+                        }
+                }
+            }, false -> match
+            state.allocated_slot_count < maximum_slots {
+                false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state }, true -> SlotAllocationResult {
+                    slot_index: state.allocated_slot_count,
+                    state: FreeListState {
+                        allocated_slot_count: state.allocated_slot_count + 1u64,
+                        free_count: 0u64
                     }
-                },
-                false ->
-                    match state.allocated_slot_count < maximum_slots {
-                        false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
-                        true ->
-                            SlotAllocationResult {
-                                slot_index: state.allocated_slot_count,
-                                state: FreeListState {
-                                    allocated_slot_count: state.allocated_slot_count + 1u64,
-                                    free_count: 0u64
-                                }
-                            }
-                    }
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -141,23 +139,23 @@ public machine recycle_slot_to_free_list(
     free_stack: @mutable [u64],
     freed_slot_index: u64
 ) -> SlotRecycleResult {
-    let outcome: SlotRecycleResult = match state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
-        false -> SlotRecycleResult { ok: false, state: state },
-        true ->
-            match free_list_contains_loop(@free_stack[..], state.free_count, 0u64, freed_slot_index) {
-                true -> SlotRecycleResult { ok: false, state: state },
-                false -> {
-                    free_stack[state.free_count] = freed_slot_index;
-                    SlotRecycleResult {
-                        ok: true,
-                        state: FreeListState {
-                            allocated_slot_count: state.allocated_slot_count,
-                            free_count: state.free_count + 1u64
-                        }
+    let outcome: SlotRecycleResult = match
+    state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
+        false -> SlotRecycleResult { ok: false, state: state }, true -> match free_list_contains_loop(@free_stack[..], state.free_count, 0u64, freed_slot_index) {
+            true -> SlotRecycleResult { ok: false, state: state },
+            false -> {
+                free_stack[state.free_count] = freed_slot_index;
+                SlotRecycleResult {
+                    ok: true,
+                    state: FreeListState {
+                        allocated_slot_count: state.allocated_slot_count,
+                        free_count: state.free_count + 1u64
                     }
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -204,19 +202,19 @@ public machine compute_lseek_offset(
                         false -> file_byte_length
                     }
             };
-            let max_i64: i64 = 9223372036854775807i64;
+            let maximum_i64: i64 = 9223372036854775807i64;
             match base < 0i64 {
                 true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
                 false ->
                     match delta_offset >= 0i64 {
                         true ->
-                            match delta_offset >(max_i64 - base) {
+                            match delta_offset >(maximum_i64 - base) {
                                 true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
                                 false -> SeekResult { errno: FS_OK, next_offset: base + delta_offset }
                             },
                         false -> {
-                            let min_i64: i64 = -9223372036854775807i64 - 1i64;
-                            match delta_offset == min_i64 {
+                            let minimum_i64: i64 = -9223372036854775807i64 - 1i64;
+                            match delta_offset == minimum_i64 {
                                 true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
                                 false -> {
                                     let magnitude: i64 = 0i64 - delta_offset;
@@ -240,8 +238,8 @@ public machine evaluate_flock_request(
     operation: i64
 ) -> FlockDecision {
     let nonblocking: bool8 = (operation & LOCK_OP_NB) != 0i64;
-    let base_op: i64 = operation & (0i64 - 1i64 - LOCK_OP_NB);
-    let outcome: FlockDecision = match base_op == LOCK_OP_UN {
+    let base_operation: i64 = operation & (0i64 - 1i64 - LOCK_OP_NB);
+    let outcome: FlockDecision = match base_operation == LOCK_OP_UN {
         true ->
             FlockDecision {
                 errno: FS_OK,
@@ -251,8 +249,8 @@ public machine evaluate_flock_request(
                 }
             },
         false -> {
-            let is_shared: bool8 = base_op == LOCK_OP_SH;
-            let is_exclusive: bool8 = base_op == LOCK_OP_EX;
+            let is_shared: bool8 = base_operation == LOCK_OP_SH;
+            let is_exclusive: bool8 = base_operation == LOCK_OP_EX;
             match is_shared || is_exclusive {
                 false -> FlockDecision { errno: FS_EINVAL, next_lock_kind: current_lock_kind },
                 true -> {
@@ -492,9 +490,9 @@ public machine validate_private_chown_ids(
     uid: i64,
     gid: i64
 ) -> i64 {
-    let keeps_uid: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
-    let keeps_gid: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
-    transition keeps_uid && keeps_gid {
+    let keeps_user_id: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
+    let keeps_group_id: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
+    transition keeps_user_id && keeps_group_id {
         true -> FS_OK,
         false -> FS_EPERM
     }
@@ -560,17 +558,17 @@ public machine allocate_private_guest_fd(
     requires active_length <= guests.length
     ensures result.next_active_length <= guests.length
 {
-    let free_idx: u64 = find_free_private_guest_loop(@guests[..], active_length, 0u64);
-    let outcome: PrivateGuestAllocResult = match free_idx < active_length {
+    let free_index: u64 = find_free_private_guest_loop(@guests[..], active_length, 0u64);
+    let outcome: PrivateGuestAllocResult = match free_index < active_length {
         true -> {
-            guests[free_idx] = PrivateGuestSlot {
+            guests[free_index] = PrivateGuestSlot {
                 state: GUEST_STATE_OPEN,
                 description_index: description_index
             };
             PrivateGuestAllocResult {
                 errno: FS_OK,
-                guest_fd: match free_idx <= 9223372036854775807u64 {
-                    true -> free_idx as i64,
+                guest_fd: match free_index <= 9223372036854775807u64 {
+                    true -> free_index as i64,
                     false -> 0i64
                 },
                 next_active_length: active_length
@@ -711,7 +709,7 @@ public machine decode_private_openat_flags(
     flags: i64,
     mode: i64
 ) -> PrivateOpenatFlagsResult {
-    let dir_flag: i64 = match abi == PRIVATE_ABI_LINUX_ARM64 {
+    let directory_flag: i64 = match abi == PRIVATE_ABI_LINUX_ARM64 {
         true -> 16384i64,
         false -> 65536i64
     };
@@ -747,7 +745,7 @@ public machine decode_private_openat_flags(
                 follow: follow,
                 truncate: (flags & PRIVATE_O_TRUNC) != 0i64,
                 append: (flags & PRIVATE_O_APPEND) != 0i64,
-                require_directory: (flags & dir_flag) != 0i64,
+                require_directory: (flags & directory_flag) != 0i64,
                 created_permissions: apply_umask_permissions(mode)
             }
         }
@@ -927,7 +925,7 @@ public machine plan_private_transfer_out(
                                                         next_offset: offset
                                                     },
                                                 false -> {
-                                                    let next_off: u64 = match is_positioned {
+                                                    let next_offset: u64 = match is_positioned {
                                                         true -> offset,
                                                         false -> end
                                                     };
@@ -937,13 +935,13 @@ public machine plan_private_transfer_out(
                                                         end_offset: end,
                                                         needs_resize: true,
                                                         next_stored_bytes: resized.next_stored_bytes,
-                                                        next_offset: next_off
+                                                        next_offset: next_offset
                                                     }
                                                 }
                                             }
                                         },
                                         false -> {
-                                            let next_off: u64 = match is_positioned {
+                                            let next_offset: u64 = match is_positioned {
                                                 true -> offset,
                                                 false -> end
                                             };
@@ -953,7 +951,7 @@ public machine plan_private_transfer_out(
                                                 end_offset: end,
                                                 needs_resize: false,
                                                 next_stored_bytes: total_stored,
-                                                next_offset: next_off
+                                                next_offset: next_offset
                                             }
                                         }
                                     }
@@ -994,7 +992,7 @@ public machine validate_private_unlinkat_request(
     let outcome: i64 = match !target_exists {
         true -> FS_ENOENT,
         false -> {
-            let remove_dir: bool8 = (flags & PRIVATE_AT_REMOVEDIR) != 0i64;
+            let remove_directory: bool8 = (flags & PRIVATE_AT_REMOVEDIR) != 0i64;
             match name_is_empty {
                 true ->
                     match is_root {
@@ -1004,7 +1002,7 @@ public machine validate_private_unlinkat_request(
                 false ->
                     match node_kind == NODE_KIND_DIRECTORY {
                         true ->
-                            match !remove_dir {
+                            match !remove_directory {
                                 true -> FS_EISDIR,
                                 false ->
                                     match dir_entry_count != 0u64 {
@@ -1013,7 +1011,7 @@ public machine validate_private_unlinkat_request(
                                     }
                             },
                         false ->
-                            match remove_dir || trailing_slash {
+                            match remove_directory || trailing_slash {
                                 true -> FS_ENOTDIR,
                                 false -> validate_private_creatable_lookup(false, true, parent_permissions)
                             }
@@ -1195,26 +1193,26 @@ public machine compute_private_node_stat_metrics(
         false ->
             match node_kind == NODE_KIND_SYMLINK {
                 true -> {
-                    let safe_len: i64 = match file_or_target_len <= 9223372036854775807u64 {
+                    let safe_length: i64 = match file_or_target_len <= 9223372036854775807u64 {
                         true -> file_or_target_len as i64,
                         false -> 9223372036854775807i64
                     };
                     PrivateStatMetrics {
                         mode_kind: 40960u32,
-                        size: safe_len,
+                        size: safe_length,
                         links: node_links,
                         blocks: 0i64
                     }
                 },
                 false -> {
-                    let clamped_len: u64 = match file_or_target_len <= TMPFS_CAPACITY_BYTES {
+                    let clamped_length: u64 = match file_or_target_len <= TMPFS_CAPACITY_BYTES {
                         true -> file_or_target_len,
                         false -> TMPFS_CAPACITY_BYTES
                     };
-                    let pages: u64 = (clamped_len + 4095u64) / PRIVATE_PAGE_SIZE;
+                    let pages: u64 = (clamped_length + 4095u64) / PRIVATE_PAGE_SIZE;
                     PrivateStatMetrics {
                         mode_kind: 32768u32,
-                        size: clamped_len as i64,
+                        size: clamped_length as i64,
                         links: node_links,
                         blocks: (pages * 8u64) as i64
                     }
@@ -1227,14 +1225,14 @@ public machine compute_private_node_stat_metrics(
 machine compare_bytes_loop(
     left_slice: @[u8],
     bytes: @[u8],
-    min_len: u64,
+    minimum_length: u64,
     index: u64
 ) -> i32
-    requires min_len <= left_slice.length && min_len <= bytes.length
-    requires index <= min_len
-    terminates by min_len - index
+    requires minimum_length <= left_slice.length && minimum_length <= bytes.length
+    requires index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: i32 = match index >= min_len {
+    let outcome: i32 = match index >= minimum_length {
         true ->
             match left_slice.length < bytes.length {
                 true -> -1i32,
@@ -1250,7 +1248,7 @@ machine compare_bytes_loop(
                 false ->
                     match left_slice[index] > bytes[index] {
                         true -> 1i32,
-                        false -> compare_bytes_loop(left_slice, bytes, min_len, index + 1u64)
+                        false -> compare_bytes_loop(left_slice, bytes, minimum_length, index + 1u64)
                     }
             }
     };
@@ -1262,9 +1260,9 @@ public machine compare_directory_entry_names(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i32 {
-    let min_len: u64 = match left_slice.length < bytes.length {
+    let minimum_length: u64 = match left_slice.length < bytes.length {
         true -> left_slice.length,
         false -> bytes.length
     };
-    compare_bytes_loop(left_slice, bytes, min_len, 0u64)
+    compare_bytes_loop(left_slice, bytes, minimum_length, 0u64)
 }

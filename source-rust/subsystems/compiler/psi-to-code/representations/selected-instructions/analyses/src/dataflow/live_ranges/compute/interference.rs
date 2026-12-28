@@ -37,7 +37,7 @@ fn append_overlaps(
     frag_start: u32,
     frag_end: u32,
     lower_row: usize,
-    lower_reg: selected_instructions::VirtualRegisterId,
+    lower_register: selected_instructions::VirtualRegisterId,
     rows: &[VirtualLiveRange],
     seen: &mut [u32],
     stack: &mut [(u32, u32); 32],
@@ -69,7 +69,7 @@ fn append_overlaps(
             {
                 seen[higher_row] = lower_row_u32;
                 pairs.push(VirtualInterference {
-                    lower: lower_reg,
+                    lower: lower_register,
                     higher: rows[higher_row].virtual_register,
                 });
             }
@@ -589,7 +589,7 @@ impl InterferenceScratch {
             }
             for (row, range) in rows.iter().enumerate() {
                 let first_pair = pairs.len();
-                let lower_reg = range.virtual_register;
+                let lower_register = range.virtual_register;
                 for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start < fragment.end {
                         let slot = blocks[fragment.block.0 as usize];
@@ -600,7 +600,7 @@ impl InterferenceScratch {
                             fragment.start.0,
                             fragment.end.0,
                             row,
-                            lower_reg,
+                            lower_register,
                             rows,
                             seen,
                             &mut stack,
@@ -648,7 +648,7 @@ impl InterferenceScratch {
             }
             for (row, range) in rows.iter().enumerate() {
                 let first_pair = pairs.len();
-                let lower_reg = range.virtual_register;
+                let lower_register = range.virtual_register;
                 for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start < fragment.end {
                         let range_position = block_ranges
@@ -662,7 +662,7 @@ impl InterferenceScratch {
                             fragment.start.0,
                             fragment.end.0,
                             row,
-                            lower_reg,
+                            lower_register,
                             rows,
                             seen,
                             &mut stack,
@@ -755,13 +755,13 @@ impl InterferenceScratch {
                 }
             }
         }
-        let reg_to_row = &scratch.row_scratch;
+        let register_to_row = &scratch.row_scratch;
         let lookup_row = |register: VirtualRegisterId| -> Option<usize> {
             let reg_id = register.0 as usize;
             if rows_identity {
                 (reg_id < row_count).then_some(reg_id)
             } else {
-                reg_to_row
+                register_to_row
                     .get(reg_id)
                     .copied()
                     .filter(|&row| row != NO_ROW)
@@ -902,7 +902,7 @@ impl InterferenceScratch {
         }
 
         scratch.param_write_pairs.clear();
-        let param_write_pairs = &mut scratch.param_write_pairs;
+        let parameter_write_pairs = &mut scratch.param_write_pairs;
         let mut record_param_write =
             |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
                 if let Some(param_row) = lookup_row(parameter) {
@@ -913,7 +913,7 @@ impl InterferenceScratch {
                     if copy_rows[param_row].is_copy_source
                         && let Some(start_point) = block_start_of(target_block)
                     {
-                        param_write_pairs.push((param_row as u32, start_point));
+                        parameter_write_pairs.push((param_row as u32, start_point));
                     }
                 }
             };
@@ -942,11 +942,11 @@ impl InterferenceScratch {
             return interference;
         }
 
-        if param_write_pairs.len() > 1 {
-            param_write_pairs.sort_unstable();
-            param_write_pairs.dedup();
+        if parameter_write_pairs.len() > 1 {
+            parameter_write_pairs.sort_unstable();
+            parameter_write_pairs.dedup();
         }
-        for (pair_index, &(row_id, _)) in param_write_pairs.iter().enumerate() {
+        for (pair_index, &(row_id, _)) in parameter_write_pairs.iter().enumerate() {
             let slot = &mut copy_rows[row_id as usize];
             let pos = pair_index as u32;
             if slot.param_start == slot.param_end {
@@ -971,10 +971,10 @@ impl InterferenceScratch {
                     return true;
                 }
             }
-            let src = copy_rows[source_row];
-            let start = src.param_start as usize;
-            let end = src.param_end as usize;
-            for &(_, entry_point) in &param_write_pairs[start..end] {
+            let source = copy_rows[source_row];
+            let start = source.param_start as usize;
+            let end = source.param_end as usize;
+            for &(_, entry_point) in &parameter_write_pairs[start..end] {
                 if register_live_at(dest_fragments, entry_point) {
                     return true;
                 }

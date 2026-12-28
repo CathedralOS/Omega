@@ -1,8 +1,8 @@
 // Unit tests for zero-allocation in-place binary image verifier (`obj_verify.omg`).
 // Mirrors `image/src/obj_verify.rs::tests`.
 
-use verification/obj_verify.omg as ov;
-use {backend_target}/target_profile.omg as tp;
+use verification/obj_verify.omg;
+use {backend_target}/target_profile.omg;
 
 public data ObjVerifyTestBufs {
     elf_buf: [u8; 131072];
@@ -22,8 +22,8 @@ public data ObjVerifyTestFn = machine(bufs: @mutable ObjVerifyTestBufs) crashes?
 public machine with_obj_verify_bufs<const Test: ObjVerifyTestFn>()
     crashes? Trap
 {
-    mutable bufs: ObjVerifyTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: ObjVerifyTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -229,47 +229,47 @@ public machine test_verify_elf64_valid_and_tampered_twins(
     crashes? Trap
 {
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
-    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.elf_buf[..]);
-    require_true(summary.error == |ov|::VERIFY_OK);
-    require_true(summary.format == |ov|::VERIFIED_FORMAT_ELF64);
-    require_true(summary.architecture == |tp|::ARCH_X86_64);
+    let summary: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_binary_image(@bufs.elf_buf[..]);
+    require_true(summary.error == |obj_verify|::VERIFY_OK);
+    require_true(summary.format == |obj_verify|::VERIFIED_FORMAT_ELF64);
+    require_true(summary.architecture == |target_profile|::ARCH_X86_64);
     require_true(summary.region_count == 2u64);
     require_true(summary.entry_point == 4259840u64);
     require_true(summary.image_byte_count == 131072u64);
 
     // BA1-02: p_align != 64 KiB and non-64 KiB offset/vaddr are rejected.
     write_u64_le(@mutable bufs.elf_buf[..], 112u64, 4096u64);
-    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ALIGNMENT);
+    require_true(|obj_verify|::verify_elf64_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_ALIGNMENT);
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
     write_u64_le(@mutable bufs.elf_buf[..], 72u64, 4096u64);
     write_u64_le(@mutable bufs.elf_buf[..], 80u64, 4198400u64);
     write_u64_le(@mutable bufs.elf_buf[..], 88u64, 4198400u64);
     write_u64_le(@mutable bufs.elf_buf[..], 24u64, 4198400u64);
-    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ALIGNMENT);
+    require_true(|obj_verify|::verify_elf64_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_ALIGNMENT);
 
     // W^X violation (PF_R | PF_W | PF_X = 7) is rejected.
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
     write_u32_le(@mutable bufs.elf_buf[..], 68u64, 7u32);
-    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
+    require_true(|obj_verify|::verify_elf64_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
 
     // Entry point in uninitialized zero-fill tail (p_filesz < offset < p_memsz) is rejected.
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
     write_u64_le(@mutable bufs.elf_buf[..], 96u64, 256u64); // p_filesz = 0x100
     write_u64_le(@mutable bufs.elf_buf[..], 24u64, 4260352u64); // e_entry = 0x410200
-    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ENTRY_POINT);
+    require_true(|obj_verify|::verify_elf64_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_ENTRY_POINT);
 
     // RISC-V 64 (EM_RISCV = 243) verifies cleanly; unknown machine fails closed.
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
     write_u16_le(@mutable bufs.elf_buf[..], 18u64, 243u16);
-    let rv_summary: |ov|::VerifiedImageResult = |ov|::verify_elf64_image(@bufs.elf_buf[..]);
-    require_true(rv_summary.error == |ov|::VERIFY_OK && rv_summary.architecture == |tp|::ARCH_RISCV64);
+    let rv_summary: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_elf64_image(@bufs.elf_buf[..]);
+    require_true(rv_summary.error == |obj_verify|::VERIFY_OK && rv_summary.architecture == |target_profile|::ARCH_RISCV64);
     write_u16_le(@mutable bufs.elf_buf[..], 18u64, 999u16);
-    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_UNSUPPORTED_MACHINE);
+    require_true(|obj_verify|::verify_elf64_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_UNSUPPORTED_MACHINE);
 
     // Truncated and bad-magic headers fail closed.
-    require_true(|ov|::verify_binary_image(@bufs.elf_buf[0u64..3u64]).error == |ov|::VERIFY_ERR_TRUNCATED_HEADER);
+    require_true(|obj_verify|::verify_binary_image(@bufs.elf_buf[0u64..3u64]).error == |obj_verify|::VERIFY_ERR_TRUNCATED_HEADER);
     bufs.elf_buf[0u64] = 0u8;
-    require_true(|ov|::verify_binary_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_MAGIC);
+    require_true(|obj_verify|::verify_binary_image(@bufs.elf_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_MAGIC);
 }
 
 public machine test_verify_pe64_valid_and_tampered_twins(
@@ -279,28 +279,28 @@ public machine test_verify_pe64_valid_and_tampered_twins(
     crashes? Trap
 {
     fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
-    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.pe_buf[..]);
-    require_true(summary.error == |ov|::VERIFY_OK);
-    require_true(summary.format == |ov|::VERIFIED_FORMAT_PE64);
-    require_true(summary.architecture == |tp|::ARCH_X86_64);
+    let summary: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_binary_image(@bufs.pe_buf[..]);
+    require_true(summary.error == |obj_verify|::VERIFY_OK);
+    require_true(summary.format == |obj_verify|::VERIFIED_FORMAT_PE64);
+    require_true(summary.architecture == |target_profile|::ARCH_X86_64);
     require_true(summary.region_count == 2u64);
     require_true(summary.entry_point == 4096u64);
 
     // Overlapping section RVA is rejected.
     write_u32_le(@mutable bufs.pe_buf[..], 444u64, 4096u32);
-    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_OVERLAPPING_REGIONS);
+    require_true(|obj_verify|::verify_pe64_image(@bufs.pe_buf[..]).error == |obj_verify|::VERIFY_ERR_OVERLAPPING_REGIONS);
 
     // Non-DLL PE with entry_rva == 0 is rejected; DLL (IMAGE_FILE_DLL) with entry_rva == 0 passes.
     fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
     write_u32_le(@mutable bufs.pe_buf[..], 168u64, 0u32);
-    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ENTRY_POINT);
+    require_true(|obj_verify|::verify_pe64_image(@bufs.pe_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_ENTRY_POINT);
     write_u16_le(@mutable bufs.pe_buf[..], 150u64, 8192u16); // IMAGE_FILE_DLL = 0x2000
-    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_OK);
+    require_true(|obj_verify|::verify_pe64_image(@bufs.pe_buf[..]).error == |obj_verify|::VERIFY_OK);
 
     // PE section mapped inside header virtual range (RVA 0 < SizeOfHeaders) is rejected.
     fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
     write_u32_le(@mutable bufs.pe_buf[..], 404u64, 0u32);
-    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_OUT_OF_BOUNDS_REGION);
+    require_true(|obj_verify|::verify_pe64_image(@bufs.pe_buf[..]).error == |obj_verify|::VERIFY_ERR_OUT_OF_BOUNDS_REGION);
 }
 
 public machine test_verify_macho64_valid_and_tampered_twins(
@@ -310,35 +310,35 @@ public machine test_verify_macho64_valid_and_tampered_twins(
     crashes? Trap
 {
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
-    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.macho_buf[..]);
-    require_true(summary.error == |ov|::VERIFY_OK);
-    require_true(summary.format == |ov|::VERIFIED_FORMAT_MACHO64);
-    require_true(summary.architecture == |tp|::ARCH_AARCH64);
+    let summary: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_binary_image(@bufs.macho_buf[..]);
+    require_true(summary.error == |obj_verify|::VERIFY_OK);
+    require_true(summary.format == |obj_verify|::VERIFIED_FORMAT_MACHO64);
+    require_true(summary.architecture == |target_profile|::ARCH_AARCH64);
     require_true(summary.region_count == 1u64);
     require_true(summary.entry_point == 512u64);
 
     // Bad embedded signature SuperBlob magic is rejected.
     write_u32_be(@mutable bufs.macho_buf[..], 16384u64, 3735928559u32); // 0xdead_beef
-    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+    require_true(|obj_verify|::verify_macho64_image(@bufs.macho_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
 
     // Mach-O maxprot W^X violation is rejected even when initprot is RX.
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
     write_u32_le(@mutable bufs.macho_buf[..], 88u64, 7u32);
-    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
+    require_true(|obj_verify|::verify_macho64_image(@bufs.macho_buf[..]).error == |obj_verify|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
 
     // Trailing unread bytes inside sizeofcmds are rejected.
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
     write_u32_le(@mutable bufs.macho_buf[..], 20u64, 120u32);
-    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_HEADER_LAYOUT);
+    require_true(|obj_verify|::verify_macho64_image(@bufs.macho_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_HEADER_LAYOUT);
 
     // Mach-O ARM64 without LC_CODE_SIGNATURE is rejected.
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
     write_u32_le(@mutable bufs.macho_buf[..], 16u64, 2u32);
     write_u32_le(@mutable bufs.macho_buf[..], 20u64, 96u32);
-    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+    require_true(|obj_verify|::verify_macho64_image(@bufs.macho_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
 
     // SuperBlob length exceeding LC_CODE_SIGNATURE datasize is rejected.
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
     write_u32_be(@mutable bufs.macho_buf[..], 16388u64, 512u32); // 0x200 > 0x100
-    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+    require_true(|obj_verify|::verify_macho64_image(@bufs.macho_buf[..]).error == |obj_verify|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
 }

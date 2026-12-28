@@ -159,9 +159,9 @@ public machine predict_joint_text(
         placement: i64,
         slack: u64,
         count: u64,
-        out_predictions: @mutable [i64]
+        output_predictions: @mutable [i64]
     ) -> u64
-        requires out_predictions.length >= 16u64
+        requires output_predictions.length >= 16u64
             && model.ordinary.placed >= -268435456i64
             && model.ordinary.placed <= 268435456i64
             && model.ordinary.text >= -268435456i64
@@ -188,15 +188,15 @@ public machine predict_joint_text(
                 let s1_ok: bool8 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single1.placed) == model.single1.text;
                 let s2_ok: bool8 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single2.placed) == model.single2.text;
                 match s0_ok && s1_ok && s2_ok {
-                    false -> walk_slacks(model, placement, slack + 1u64, count, out_predictions),
+                    false -> walk_slacks(model, placement, slack + 1u64, count, output_predictions),
                     true -> {
                         let pred: i64 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, placement);
-                        match count < 16u64 && !contains_i64(out_predictions, count, pred, 0u64) {
+                        match count < 16u64 && !contains_i64(output_predictions, count, pred, 0u64) {
                             true -> {
-                                out_predictions[count] = pred;
-                                walk_slacks(model, placement, slack + 1u64, count + 1u64, out_predictions)
+                                output_predictions[count] = pred;
+                                walk_slacks(model, placement, slack + 1u64, count + 1u64, output_predictions)
                             },
-                            false -> walk_slacks(model, placement, slack + 1u64, count, out_predictions)
+                            false -> walk_slacks(model, placement, slack + 1u64, count, output_predictions)
                         }
                     }
                 }

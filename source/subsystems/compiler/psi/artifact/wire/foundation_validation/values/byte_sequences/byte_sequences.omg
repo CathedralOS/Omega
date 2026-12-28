@@ -161,7 +161,7 @@ public machine validate_structural_byte_sequence_field_store(
     let outcome: u32 = match !spec.is_unit_result {
         true -> ERR_SEQ_STORE_UNIT,
         false -> {
-            let dest_res: u32 = match spec.has_reference_or_owned_carrier {
+            let destination_result: u32 = match spec.has_reference_or_owned_carrier {
                 true -> ERR_OK,
                 false ->
                     match !spec.has_arrival_param {
@@ -174,8 +174,8 @@ public machine validate_structural_byte_sequence_field_store(
                             }
                     }
             };
-            match dest_res != ERR_OK {
-                true -> dest_res,
+            match destination_result != ERR_OK {
+                true -> destination_result,
                 false ->
                     match !spec.is_static_store_path || spec.dest_has_entry_claims || spec.source_has_entry_claims {
                         true -> ERR_SEQ_STORE_DEST_CUSTODY,
@@ -321,14 +321,14 @@ public machine validate_byte_sequence_read(
 
 public machine validate_byte_sequence_write(
     is_unit_result: bool8,
-    dest_access: u32,
+    destination_access: u32,
     has_root: bool8,
     selected_carrier_kind: u32
 ) -> u32 {
     let outcome: u32 = match !is_unit_result {
         true -> ERR_WRITE_UNIT,
         false ->
-            match dest_access != ACCESS_MUTABLE_BORROW && dest_access != ACCESS_OWNED {
+            match destination_access != ACCESS_MUTABLE_BORROW && destination_access != ACCESS_OWNED {
                 true -> ERR_WRITE_MUTABLE,
                 false ->
                     match !has_root {

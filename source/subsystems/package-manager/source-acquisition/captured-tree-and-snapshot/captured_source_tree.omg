@@ -25,17 +25,17 @@ public const MAX_SYMLINK_HOPS: u64 = 64u64;
 machine validate_entry_slice_loop(
     source: @[u8],
     index: u64,
-    seg_len: u64,
+    segment_length: u64,
     seg_dots: u64
 ) -> bool8
     requires index <= source.length
-    requires seg_len <= index
-    requires seg_dots <= seg_len
+    requires segment_length <= index
+    requires seg_dots <= segment_length
     terminates by source.length - index
 {
     let outcome: bool8 = match (index >= source.length) {
         true -> {
-            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
+            segment_length > 0u64 && !(segment_length == seg_dots && segment_length <= 2u64)
         },
         false -> {
             let byte: u8 = source[index];
@@ -44,15 +44,15 @@ machine validate_entry_slice_loop(
                 false -> {
                     match (byte == 47u8) {
                         true -> {
-                            match (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                            match (segment_length == 0u64 || (segment_length == seg_dots && segment_length <= 2u64)) {
                                 true -> false,
                                 false -> validate_entry_slice_loop(source, index + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
                             match (byte == 46u8) {
-                                true -> validate_entry_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots + 1u64),
-                                false -> validate_entry_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots)
+                                true -> validate_entry_slice_loop(source, index + 1u64, segment_length + 1u64, seg_dots + 1u64),
+                                false -> validate_entry_slice_loop(source, index + 1u64, segment_length + 1u64, seg_dots)
                             }
                         }
                     }
@@ -184,28 +184,28 @@ public machine bytes_are_valid_utf8(
             false -> true,
             true -> {
                 let tail: @[u8] = @buffer[index..buffer.length];
-                let b0: u8 = tail[0u64];
-                match b0 <= 127u8 {
+                let tail_byte_0: u8 = tail[0u64];
+                match tail_byte_0 <= 127u8 {
                     true -> scan(buffer, index + 1u64),
                     false ->
-                        match b0 >= 194u8 && b0 <= 223u8 {
+                        match tail_byte_0 >= 194u8 && tail_byte_0 <= 223u8 {
                             true ->
                                 match tail.length >= 2u64 && is_utf8_cont(tail[1u64]) {
                                     true -> scan(buffer, index + 2u64),
                                     false -> false
                                 },
                             false ->
-                                match b0 >= 224u8 && b0 <= 239u8 {
+                                match tail_byte_0 >= 224u8 && tail_byte_0 <= 239u8 {
                                     true ->
                                         match tail.length >= 3u64 {
                                             false -> false,
                                             true -> {
                                                 let b1: u8 = tail[1u64];
                                                 let b2: u8 = tail[2u64];
-                                                let b1_ok: bool8 = match b0 == 224u8 {
+                                                let b1_ok: bool8 = match tail_byte_0 == 224u8 {
                                                     true -> b1 >= 160u8 && b1 <= 191u8,
                                                     false ->
-                                                        match b0 == 237u8 {
+                                                        match tail_byte_0 == 237u8 {
                                                             true -> b1 >= 128u8 && b1 <= 159u8,
                                                             false -> is_utf8_cont(b1)
                                                         }
@@ -217,23 +217,23 @@ public machine bytes_are_valid_utf8(
                                             }
                                         },
                                     false ->
-                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                        match tail_byte_0 >= 240u8 && tail_byte_0 <= 244u8 {
                                             true ->
                                                 match tail.length >= 4u64 {
                                                     false -> false,
                                                     true -> {
                                                         let b1: u8 = tail[1u64];
                                                         let b2: u8 = tail[2u64];
-                                                        let b3: u8 = tail[3u64];
-                                                        let b1_ok: bool8 = match b0 == 240u8 {
+                                                        let tail_byte_3: u8 = tail[3u64];
+                                                        let b1_ok: bool8 = match tail_byte_0 == 240u8 {
                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                             false ->
-                                                                match b0 == 244u8 {
+                                                                match tail_byte_0 == 244u8 {
                                                                     true -> b1 >= 128u8 && b1 <= 143u8,
                                                                     false -> is_utf8_cont(b1)
                                                                 }
                                                         };
-                                                        match b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                        match b1_ok && is_utf8_cont(b2) && is_utf8_cont(tail_byte_3) {
                                                             true -> scan(buffer, index + 4u64),
                                                             false -> false
                                                         }
@@ -443,22 +443,22 @@ public machine tree_find_slice_trusted(
     let outcome: u64 = match byte_length == 0u64 || path.length == 0u64 {
         true -> NONE_SLICE_SLOT,
         false -> {
-            let first_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[0u64], path);
-            match first_ord == 1u64 {
+            let first_comparison: u64 = cmp_span_entry_to_slice(path_pool, entries[0u64], path);
+            match first_comparison == 1u64 {
                 true -> 0u64,
                 false ->
-                    match first_ord == 2u64 {
+                    match first_comparison == 2u64 {
                         true -> NONE_SLICE_SLOT,
                         false -> {
                             let last_index: u64 = byte_length - 1u64;
                             match last_index == 0u64 {
                                 true -> NONE_SLICE_SLOT,
                                 false -> {
-                                    let last_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[last_index], path);
-                                    match last_ord == 1u64 {
+                                    let last_comparison: u64 = cmp_span_entry_to_slice(path_pool, entries[last_index], path);
+                                    match last_comparison == 1u64 {
                                         true -> last_index,
                                         false ->
-                                            match last_ord == 0u64 || last_index <= 1u64 {
+                                            match last_comparison == 0u64 || last_index <= 1u64 {
                                                 true -> NONE_SLICE_SLOT,
                                                 false -> {
                                                     let slot: u64 = bsearch_span_slot_loop(path_pool, entries, 1u64, last_index, path);
@@ -559,39 +559,39 @@ public machine tree_insert_slice(
                             header.err = ERR_INVALID_INPUT;
                         },
                         false -> {
-                            let cur_len: u64 = header.len;
-                            match (cur_len >= entries.length) {
+                            let current_length: u64 = header.len;
+                            match (current_length >= entries.length) {
                                 true -> {
                                     header.err = ERR_INVALID_INPUT;
                                 },
                                 false -> {
-                                    match (cur_len == 0u64) {
+                                    match (current_length == 0u64) {
                                         true -> {
                                             entries[0u64] = entry;
                                             header.len = 1u64;
                                             bump_header_fast_pushes(header);
                                         },
                                         false -> {
-                                            let last_ord: u64 = cmp_span_entry_to_slice(path_pool, entries[cur_len - 1u64], entry_path);
-                                            match (last_ord == 0u64) {
+                                            let last_comparison: u64 = cmp_span_entry_to_slice(path_pool, entries[current_length - 1u64], entry_path);
+                                            match (last_comparison == 0u64) {
                                                 true -> {
-                                                    entries[cur_len] = entry;
-                                                    header.len = cur_len + 1u64;
+                                                    entries[current_length] = entry;
+                                                    header.len = current_length + 1u64;
                                                     bump_header_fast_pushes(header);
                                                 },
                                                 false -> {
                                                     bump_header_binary_searches(header);
-                                                    let slot: u64 = bsearch_span_slot_loop(path_pool, @entries[..], 0u64, cur_len, entry_path);
-                                                    match (slot < cur_len && cmp_span_entry_to_slice(path_pool, entries[slot], entry_path) == 1u64) {
+                                                    let slot: u64 = bsearch_span_slot_loop(path_pool, @entries[..], 0u64, current_length, entry_path);
+                                                    match (slot < current_length && cmp_span_entry_to_slice(path_pool, entries[slot], entry_path) == 1u64) {
                                                         true -> {
                                                             header.err = ERR_ALREADY_EXISTS;
                                                         },
                                                         false -> {
-                                                            match (slot <= cur_len) {
+                                                            match (slot <= current_length) {
                                                                 true -> {
-                                                                    shift_right_span_loop(entries, cur_len, slot);
+                                                                    shift_right_span_loop(entries, current_length, slot);
                                                                     entries[slot] = entry;
-                                                                    header.len = cur_len + 1u64;
+                                                                    header.len = current_length + 1u64;
                                                                 },
                                                                 false -> {
                                                                     header.err = ERR_INVALID_INPUT;

@@ -5,7 +5,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/read_observations.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/goal_observations.rs (local log lookup)
 
-use selectors_and_extents.omg as sel;
+use selectors_and_extents.omg;
 
 public const READ_SRC_NONE: u64 = 0u64;
 public const READ_SRC_PLACE: u64 = 1u64;
@@ -78,14 +78,14 @@ machine lower_bound_block_writes(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match log[mid].block_id < target_block {
+                    match log[midpoint].block_id < target_block {
                         true -> lower_bound_block_writes(log, min_bound, next_lo, hi, max_bound, target_block),
-                        false -> lower_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
+                        false -> lower_bound_block_writes(log, min_bound, lo, midpoint, max_bound, target_block)
                     }
             }
         }
@@ -112,14 +112,14 @@ machine upper_bound_block_writes(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match log[mid].block_id <= target_block {
+                    match log[midpoint].block_id <= target_block {
                         true -> upper_bound_block_writes(log, min_bound, next_lo, hi, max_bound, target_block),
-                        false -> upper_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
+                        false -> upper_bound_block_writes(log, min_bound, lo, midpoint, max_bound, target_block)
                     }
             }
         }
@@ -146,12 +146,12 @@ machine scan_writes_rev_overlap_step(
     terminates by cursor - begin
 {
     let outcome: u64 = match cursor > begin {
-        false -> |sel|::NO_ID,
+        false -> |selectors_and_extents|::NO_ID,
         true -> {
             let index: u64 = cursor - 1u64;
             let row: WriteLogEntry = log[index];
             match has_start_exclusive && row.position <= start_exclusive {
-                true -> |sel|::NO_ID,
+                true -> |selectors_and_extents|::NO_ID,
                 false ->
                     match row.position <= end_inclusive && (row.payload_overlap_mask & watched_payload_mask) != 0u64 {
                         true -> row.operation_id,
@@ -174,7 +174,7 @@ public machine find_local_overlapping_write_rev(
     let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     transition begin <= end {
-        false -> |sel|::NO_ID,
+        false -> |selectors_and_extents|::NO_ID,
         true -> scan_writes_rev_overlap_step(log, begin, end, false, 0u64, up_to, watched_payload_mask)
     }
 }
@@ -217,18 +217,21 @@ machine push_predecessors_step(
     let outcome: PushPredsResult = match position < end {
         false -> PushPredsResult { ok: true, len: pending_len },
         true -> {
-            let pred: u64 = preds[position];
-            match pred < block_count && pred < visited.length {
+            let predecessor: u64 = preds[position];
+            match predecessor < block_count && predecessor < visited.length {
                 false -> PushPredsResult { ok: false, len: pending_len },
                 true ->
-                    match visited[pred] {
+                    match visited[predecessor] {
                         true -> push_predecessors_step(preds, position + 1u64, end, block_count, visited, pending, pending_len),
                         false ->
                             match pending_len < pending.length {
                                 false -> PushPredsResult { ok: false, len: pending_len },
                                 true -> {
-                                    visited[pred] = true;
-                                    pending[pending_len] = PendingVisit { block_id: pred, end_pos: |sel|::NO_ID };
+                                    visited[predecessor] = true;
+                                    pending[pending_len] = PendingVisit {
+                                        block_id: predecessor,
+                                        end_pos: |selectors_and_extents|::NO_ID
+                                    };
                                     push_predecessors_step(preds, position + 1u64, end, block_count, visited, pending, pending_len + 1u64)
                                 }
                             }
@@ -264,8 +267,8 @@ machine payloads_unchanged_walk_step(
             match steps_left == 0u64 {
                 true -> false,
                 false -> {
-                    let pop_idx: u64 = pending_len - 1u64;
-                    let current: PendingVisit = pending[pop_idx];
+                    let pop_index: u64 = pending_len - 1u64;
+                    let current: PendingVisit = pending[pop_index];
                     let stops_at_producer: bool8 = has_producer && current.block_id == producer_block && current.end_pos >= producer_pos;
                     let start_exclusive: u64 = match stops_at_producer {
                         true -> producer_pos,
@@ -273,11 +276,11 @@ machine payloads_unchanged_walk_step(
                     };
                     let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, current.block_id);
                     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, current.block_id);
-                    let conflict_op: u64 = match begin <= end {
+                    let conflict_operation: u64 = match begin <= end {
                         true -> scan_writes_rev_overlap_step(log, begin, end, stops_at_producer, start_exclusive, current.end_pos, watched_payload_mask),
-                        false -> |sel|::NO_ID
+                        false -> |selectors_and_extents|::NO_ID
                     };
-                    match conflict_op != |sel|::NO_ID {
+                    match conflict_operation != |selectors_and_extents|::NO_ID {
                         true -> false,
                         false ->
                             match stops_at_producer {
@@ -293,7 +296,7 @@ machine payloads_unchanged_walk_step(
                                         watched_payload_mask,
                                         visited,
                                         pending,
-                                        pop_idx,
+                                        pop_index,
                                         steps_left - 1u64
                                     ),
                                 false ->
@@ -312,7 +315,7 @@ machine payloads_unchanged_walk_step(
                                                         block_count,
                                                         visited,
                                                         pending,
-                                                        pop_idx
+                                                        pop_index
                                                     );
                                                     match pushed.ok {
                                                         false -> false,

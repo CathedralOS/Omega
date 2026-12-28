@@ -12,9 +12,9 @@ plus `decode_callable_invocations_canonical` byte-for-byte canonical checking.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use error.omg as err;
-use wire.omg as w;
+use wire.omg;
 use tags.omg;
-use declarations/places.omg as pl;
+use declarations/places.omg;
 
 public const INV_MAX_PATH: u64 = 4u64;
 public const INV_MAX_IDS: u64 = 4u64;
@@ -84,7 +84,7 @@ public data ResolvedPathSegWire [copy] {
     u64_a: u64;
     u64_b: u64;
     has_scalar: bool8;
-    stored_scalar: |pl|::ScalarTypeWire;
+    stored_scalar: |places|::ScalarTypeWire;
 }
 
 public data ReadResolvedSegResult [copy] {
@@ -189,7 +189,7 @@ public data ReachableSummaryWire {
 }
 
 public machine encode_invocation_site(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     site: InvocationSiteWire
 ) -> u8 {
@@ -199,16 +199,16 @@ public machine encode_invocation_site(
             match site.identity == 0u64 {
                 true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false -> {
-                    let s1: u8 = |w|::write_u8(writer, buffer, site.tag);
-                    match s1 != |err|::CODEC_OK {
-                        true -> s1,
+                    let site_tag_write_status: u8 = |wire|::write_u8(writer, buffer, site.tag);
+                    match site_tag_write_status != |err|::CODEC_OK {
+                        true -> site_tag_write_status,
                         false -> {
-                            let s2: u8 = |w|::write_u64(writer, buffer, site.identity);
-                            match s2 != |err|::CODEC_OK {
-                                true -> s2,
+                            let identity_write_status: u8 = |wire|::write_u64(writer, buffer, site.identity);
+                            match identity_write_status != |err|::CODEC_OK {
+                                true -> identity_write_status,
                                 false ->
                                     match site.tag == 3u8 {
-                                        true -> |w|::write_u32(writer, buffer, site.action_ordinal),
+                                        true -> |wire|::write_u32(writer, buffer, site.action_ordinal),
                                         false -> |err|::CODEC_OK
                                     }
                             }
@@ -221,15 +221,15 @@ public machine encode_invocation_site(
 }
 
 public machine decode_invocation_site(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadInvocationSiteResult {
     let zero: InvocationSiteWire = InvocationSiteWire { tag: 0u8, identity: 0u64, action_ordinal: 0u32 };
-    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadInvocationSiteResult = match rtag.status != |err|::CODEC_OK {
         true -> ReadInvocationSiteResult { status: rtag.status, value: zero },
         false -> {
-            let rid: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+            let rid: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
             match rid.status != |err|::CODEC_OK {
                 true -> ReadInvocationSiteResult { status: rid.status, value: zero },
                 false ->
@@ -238,7 +238,7 @@ public machine decode_invocation_site(
                             match rid.value == 0u64 {
                                 true -> ReadInvocationSiteResult { status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL, value: zero },
                                 false -> {
-                                    let rord: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                                    let rord: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                                     match rord.status != |err|::CODEC_OK {
                                         true -> ReadInvocationSiteResult { status: rord.status, value: zero },
                                         false ->
@@ -266,27 +266,27 @@ public machine decode_invocation_site(
 }
 
 public machine encode_callable_site(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     site: CallableSiteWire
 ) -> u8 {
     let outcome: u8 = match site.tag {
         0u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 0u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 0u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> encode_invocation_site(writer, buffer, site.invocation)
             }
         },
         1u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 1u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 1u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buffer, site.edge);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
-                        false -> |w|::write_u32(writer, buffer, site.action_ordinal)
+                    let edge_write_status: u8 = |wire|::write_id(writer, buffer, site.edge);
+                    match edge_write_status != |err|::CODEC_OK {
+                        true -> edge_write_status,
+                        false -> |wire|::write_u32(writer, buffer, site.action_ordinal)
                     }
                 }
             }
@@ -297,12 +297,12 @@ public machine encode_callable_site(
 }
 
 public machine decode_callable_site(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadCallableSiteResult {
     let zinv: InvocationSiteWire = InvocationSiteWire { tag: 0u8, identity: 0u64, action_ordinal: 0u32 };
     let zero: CallableSiteWire = CallableSiteWire { tag: 0u8, invocation: zinv, edge: 0u64, action_ordinal: 0u32 };
-    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadCallableSiteResult = match rtag.status != |err|::CODEC_OK {
         true -> ReadCallableSiteResult { status: rtag.status, value: zero },
         false ->
@@ -324,11 +324,11 @@ public machine decode_callable_site(
                     }
                 },
                 1u8 -> {
-                    let redge: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    let redge: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match redge.status != |err|::CODEC_OK {
                         true -> ReadCallableSiteResult { status: redge.status, value: zero },
                         false -> {
-                            let rord: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                            let rord: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                             match rord.status != |err|::CODEC_OK {
                                 true -> ReadCallableSiteResult { status: rord.status, value: zero },
                                 false ->
@@ -352,55 +352,55 @@ public machine decode_callable_site(
 }
 
 public machine encode_resolved_path_segment(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    seg: ResolvedPathSegWire
+    resolved_path_segment_wire: ResolvedPathSegWire
 ) -> u8 {
-    let outcome: u8 = match seg.tag {
+    let outcome: u8 = match resolved_path_segment_wire.tag {
         0u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 0u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 0u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buffer, seg.u64_a)
+                false -> |wire|::write_id(writer, buffer, resolved_path_segment_wire.u64_a)
             }
         },
         1u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 1u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 1u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buffer, seg.u64_a)
+                false -> |wire|::write_id(writer, buffer, resolved_path_segment_wire.u64_a)
             }
         },
         2u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 2u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 2u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_u64(writer, buffer, seg.u64_a)
+                false -> |wire|::write_u64(writer, buffer, resolved_path_segment_wire.u64_a)
             }
         },
         3u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 3u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 3u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buffer, seg.u64_a)
+                false -> |wire|::write_id(writer, buffer, resolved_path_segment_wire.u64_a)
             }
         },
-        4u8 -> |w|::write_u8(writer, buffer, 4u8),
+        4u8 -> |wire|::write_u8(writer, buffer, 4u8),
         5u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 5u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 5u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buffer, seg.u64_a);
+                    let s2: u8 = |wire|::write_id(writer, buffer, resolved_path_segment_wire.u64_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
                         false -> {
-                            let s3: u8 = |w|::write_bool(writer, buffer, seg.has_scalar);
-                            match s3 != |err|::CODEC_OK {
-                                true -> s3,
+                            let has_scalar_write_status: u8 = |wire|::write_bool(writer, buffer, resolved_path_segment_wire.has_scalar);
+                            match has_scalar_write_status != |err|::CODEC_OK {
+                                true -> has_scalar_write_status,
                                 false ->
-                                    match seg.has_scalar {
-                                        true -> |pl|::encode_scalar_type_wire(writer, buffer, seg.stored_scalar),
+                                    match resolved_path_segment_wire.has_scalar {
+                                        true -> |places|::encode_scalar_type_wire(writer, buffer, resolved_path_segment_wire.stored_scalar),
                                         false -> |err|::CODEC_OK
                                     }
                             }
@@ -409,17 +409,17 @@ public machine encode_resolved_path_segment(
                 }
             }
         },
-        6u8 -> |w|::write_u8(writer, buffer, 6u8),
-        7u8 -> |w|::write_u8(writer, buffer, 7u8),
+        6u8 -> |wire|::write_u8(writer, buffer, 6u8),
+        7u8 -> |wire|::write_u8(writer, buffer, 7u8),
         9u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 9u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 9u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_u64(writer, buffer, seg.u64_a);
+                    let s2: u8 = |wire|::write_u64(writer, buffer, resolved_path_segment_wire.u64_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_u64(writer, buffer, seg.u64_b)
+                        false -> |wire|::write_u64(writer, buffer, resolved_path_segment_wire.u64_b)
                     }
                 }
             }
@@ -433,7 +433,7 @@ public machine encode_resolved_path_segment(
 machine resolved_seg_err(
     status: u8
 ) -> ReadResolvedSegResult {
-    let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let zs: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     ReadResolvedSegResult {
         status: status,
         value: ResolvedPathSegWire {
@@ -451,7 +451,7 @@ machine resolved_seg_ok(
     u64_a: u64,
     u64_b: u64
 ) -> ReadResolvedSegResult {
-    let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let zs: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     ReadResolvedSegResult {
         status: |err|::CODEC_OK,
         value: ResolvedPathSegWire {
@@ -465,11 +465,11 @@ machine resolved_seg_ok(
 }
 
 machine decode_resolved_seg_id(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     tag: u8
 ) -> ReadResolvedSegResult {
-    let rid: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+    let rid: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     transition rid.status != |err|::CODEC_OK {
         true -> resolved_seg_err(rid.status),
         false -> resolved_seg_ok(tag, rid.value, 0u64)
@@ -477,11 +477,11 @@ machine decode_resolved_seg_id(
 }
 
 machine decode_resolved_seg_u64(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     tag: u8
 ) -> ReadResolvedSegResult {
-    let rv: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+    let rv: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     transition rv.status != |err|::CODEC_OK {
         true -> resolved_seg_err(rv.status),
         false -> resolved_seg_ok(tag, rv.value, 0u64)
@@ -489,21 +489,21 @@ machine decode_resolved_seg_u64(
 }
 
 machine decode_resolved_seg_tag5(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadResolvedSegResult {
-    let rty: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+    let rty: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let outcome: ReadResolvedSegResult = match rty.status != |err|::CODEC_OK {
         true -> resolved_seg_err(rty.status),
         false -> {
-            let rb: |w|::ReadBoolResult = |w|::read_bool(reader, bytes);
+            let rb: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             match rb.status != |err|::CODEC_OK {
                 true -> resolved_seg_err(rb.status),
                 false -> {
                     match rb.value {
                         false -> resolved_seg_ok(5u8, rty.value, 0u64),
                         true -> {
-                            let rsc: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(reader, bytes);
+                            let rsc: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
                             match rsc.status != |err|::CODEC_OK {
                                 true -> resolved_seg_err(rsc.status),
                                 false ->
@@ -528,14 +528,14 @@ machine decode_resolved_seg_tag5(
 }
 
 machine decode_resolved_seg_tag9(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadResolvedSegResult {
-    let rs: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+    let rs: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let outcome: ReadResolvedSegResult = match rs.status != |err|::CODEC_OK {
         true -> resolved_seg_err(rs.status),
         false -> {
-            let re: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+            let re: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
             match re.status != |err|::CODEC_OK {
                 true -> resolved_seg_err(re.status),
                 false -> resolved_seg_ok(9u8, rs.value, re.value)
@@ -546,10 +546,10 @@ machine decode_resolved_seg_tag9(
 }
 
 public machine decode_resolved_path_segment(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadResolvedSegResult {
-    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadResolvedSegResult = match rtag.status != |err|::CODEC_OK {
         true -> resolved_seg_err(rtag.status),
         false ->
@@ -570,7 +570,7 @@ public machine decode_resolved_path_segment(
 }
 
 machine inv_encode_path_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     path: @ResolvedPathList,
     index: u64,
@@ -581,9 +581,9 @@ machine inv_encode_path_loop(
 {
     let outcome: u8 = match index < length {
         true -> {
-            let st: u8 = encode_resolved_path_segment(writer, buffer, path.items[index]);
-            match st != |err|::CODEC_OK {
-                true -> st,
+            let items_write_status: u8 = encode_resolved_path_segment(writer, buffer, path.items[index]);
+            match items_write_status != |err|::CODEC_OK {
+                true -> items_write_status,
                 false -> inv_encode_path_loop(writer, buffer, path, index + 1u64, length)
             }
         },
@@ -593,11 +593,11 @@ machine inv_encode_path_loop(
 }
 
 machine inv_decode_path_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable ResolvedPathList
+    output: @mutable ResolvedPathList
 ) -> u8
     requires index <= count && count <= INV_MAX_PATH
     terminates by count - index
@@ -608,8 +608,8 @@ machine inv_decode_path_loop(
             match rseg.status != |err|::CODEC_OK {
                 true -> rseg.status,
                 false -> {
-                    out.items[index] = rseg.value;
-                    inv_decode_path_loop(reader, bytes, index + 1u64, count, out)
+                    output.items[index] = rseg.value;
+                    inv_decode_path_loop(reader, bytes, index + 1u64, count, output)
                 }
             }
         },
@@ -619,7 +619,7 @@ machine inv_decode_path_loop(
 }
 
 machine inv_encode_resolved_path(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     path: @ResolvedPathList
 ) -> u8 {
@@ -627,9 +627,9 @@ machine inv_encode_resolved_path(
     let outcome: u8 = match length <= INV_MAX_PATH {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = |w|::write_len(writer, buffer, length);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let length_write_status: u8 = |wire|::write_len(writer, buffer, length);
+            match length_write_status != |err|::CODEC_OK {
+                true -> length_write_status,
                 false -> inv_encode_path_loop(writer, buffer, path, 0u64, length)
             }
         }
@@ -638,23 +638,23 @@ machine inv_encode_resolved_path(
 }
 
 machine inv_decode_resolved_path(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable ResolvedPathList
+    output: @mutable ResolvedPathList
 ) -> u8 {
-    out.len = 0u64;
-    let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
+    output.len = 0u64;
+    let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     let outcome: u8 = match rcnt.status != |err|::CODEC_OK {
         true -> rcnt.status,
         false ->
             match rcnt.value <= INV_MAX_PATH {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
-                    let st: u8 = inv_decode_path_loop(reader, bytes, 0u64, rcnt.value, out);
-                    match st != |err|::CODEC_OK {
-                        true -> st,
+                    let decode_invocation_path_loop_status: u8 = inv_decode_path_loop(reader, bytes, 0u64, rcnt.value, output);
+                    match decode_invocation_path_loop_status != |err|::CODEC_OK {
+                        true -> decode_invocation_path_loop_status,
                         false -> {
-                            out.len = rcnt.value;
+                            output.len = rcnt.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -665,7 +665,7 @@ machine inv_decode_resolved_path(
 }
 
 machine inv_encode_id_list_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     ids: @[u64],
     index: u64,
@@ -676,9 +676,9 @@ machine inv_encode_id_list_loop(
 {
     let outcome: u8 = match index < byte_length {
         true -> {
-            let st: u8 = |w|::write_id(writer, buffer, ids[index]);
-            match st != |err|::CODEC_OK {
-                true -> st,
+            let ids_write_status: u8 = |wire|::write_id(writer, buffer, ids[index]);
+            match ids_write_status != |err|::CODEC_OK {
+                true -> ids_write_status,
                 false -> inv_encode_id_list_loop(writer, buffer, ids, index + 1u64, byte_length)
             }
         },
@@ -688,7 +688,7 @@ machine inv_encode_id_list_loop(
 }
 
 machine inv_encode_id_list(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     ids: @[u64],
     byte_length: u64
@@ -696,9 +696,9 @@ machine inv_encode_id_list(
     let outcome: u8 = match byte_length <= ids.length {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = |w|::write_len(writer, buffer, byte_length);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let byte_length_write_status: u8 = |wire|::write_len(writer, buffer, byte_length);
+            match byte_length_write_status != |err|::CODEC_OK {
+                true -> byte_length_write_status,
                 false -> inv_encode_id_list_loop(writer, buffer, ids, 0u64, byte_length)
             }
         }
@@ -707,23 +707,23 @@ machine inv_encode_id_list(
 }
 
 machine inv_decode_id_list_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            let rid: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            let rid: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match rid.status != |err|::CODEC_OK {
                 true -> rid.status,
                 false -> {
-                    out[index] = rid.value;
-                    inv_decode_id_list_loop(reader, bytes, index + 1u64, count, out)
+                    output[index] = rid.value;
+                    inv_decode_id_list_loop(reader, bytes, index + 1u64, count, output)
                 }
             }
         },
@@ -733,19 +733,22 @@ machine inv_decode_id_list_loop(
 }
 
 machine inv_decode_id_list(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable [u64]
-) -> |w|::ReadIdsResult {
-    let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 8u64);
-    let outcome: |w|::ReadIdsResult = match rcnt.status != |err|::CODEC_OK {
-        true -> |w|::ReadIdsResult { status: rcnt.status, count: 0u64 },
+    output: @mutable [u64]
+) -> |wire|::ReadIdsResult {
+    let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    let outcome: |wire|::ReadIdsResult = match rcnt.status != |err|::CODEC_OK {
+        true -> |wire|::ReadIdsResult { status: rcnt.status, count: 0u64 },
         false ->
-            match rcnt.value <= out.length {
-                false -> |w|::ReadIdsResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, count: 0u64 },
+            match rcnt.value <= output.length {
+                false -> |wire|::ReadIdsResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, count: 0u64 },
                 true -> {
-                    let st: u8 = inv_decode_id_list_loop(reader, bytes, 0u64, rcnt.value, out);
-                    |w|::ReadIdsResult { status: st, count: rcnt.value }
+                    let decode_invocation_id_list_loop_status: u8 = inv_decode_id_list_loop(reader, bytes, 0u64, rcnt.value, output);
+                    |wire|::ReadIdsResult {
+                        status: decode_invocation_id_list_loop_status,
+                        count: rcnt.value
+                    }
                 }
             }
     };
@@ -753,30 +756,30 @@ machine inv_decode_id_list(
 }
 
 machine inv_encode_formal_input(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     input: @FormalInputWire
 ) -> u8 {
-    let s1: u8 = |w|::write_id(writer, buffer, input.machine_id);
-    let outcome: u8 = match s1 != |err|::CODEC_OK {
-        true -> s1,
+    let machine_id_write_status: u8 = |wire|::write_id(writer, buffer, input.machine_id);
+    let outcome: u8 = match machine_id_write_status != |err|::CODEC_OK {
+        true -> machine_id_write_status,
         false -> {
-            let s2: u8 = match input.parameter.tag {
+            let byte_0_write_status: u8 = match input.parameter.tag {
                 0u8 -> {
-                    let second_param: u8 = |w|::write_u8(writer, buffer, 0u8);
+                    let second_param: u8 = |wire|::write_u8(writer, buffer, 0u8);
                     match second_param != |err|::CODEC_OK {
                         true -> second_param,
-                        false -> |w|::write_u32(writer, buffer, input.parameter.position)
+                        false -> |wire|::write_u32(writer, buffer, input.parameter.position)
                     }
                 },
                 1u8 -> {
-                    let second_point: u8 = |w|::write_u8(writer, buffer, 1u8);
+                    let second_point: u8 = |wire|::write_u8(writer, buffer, 1u8);
                     match second_point != |err|::CODEC_OK {
                         true -> second_point,
                         false -> {
-                            let p2: u8 = |w|::write_u32(writer, buffer, input.parameter.position);
-                            match p2 != |err|::CODEC_OK {
-                                true -> p2,
+                            let parameter_position_write_status: u8 = |wire|::write_u32(writer, buffer, input.parameter.position);
+                            match parameter_position_write_status != |err|::CODEC_OK {
+                                true -> parameter_position_write_status,
                                 false -> inv_encode_resolved_path(writer, buffer, @input.parameter.path)
                             }
                         }
@@ -784,9 +787,9 @@ machine inv_encode_formal_input(
                 },
                 _ -> |err|::CODEC_ERR_INVALID_TAG
             };
-            match s2 != |err|::CODEC_OK {
-                true -> s2,
-                false -> |w|::write_id(writer, buffer, input.contract)
+            match byte_0_write_status != |err|::CODEC_OK {
+                true -> byte_0_write_status,
+                false -> |wire|::write_id(writer, buffer, input.contract)
             }
         }
     };
@@ -794,39 +797,39 @@ machine inv_encode_formal_input(
 }
 
 machine inv_decode_formal_input(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable FormalInputWire
+    output: @mutable FormalInputWire
 ) -> u8 {
-    let rm: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+    let rm: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let outcome: u8 = match rm.status != |err|::CODEC_OK {
         true -> rm.status,
         false -> {
-            let rpt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            let rpt: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             match rpt.status != |err|::CODEC_OK {
                 true -> rpt.status,
                 false -> {
                     let pst: u8 = match rpt.value {
                         0u8 -> {
-                            let rp: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                            let rp: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                             match rp.status != |err|::CODEC_OK {
                                 true -> rp.status,
                                 false -> {
-                                    out.parameter.tag = 0u8;
-                                    out.parameter.position = rp.value;
-                                    out.parameter.path.len = 0u64;
+                                    output.parameter.tag = 0u8;
+                                    output.parameter.position = rp.value;
+                                    output.parameter.path.len = 0u64;
                                     |err|::CODEC_OK
                                 }
                             }
                         },
                         1u8 -> {
-                            let rp: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                            let rp: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                             match rp.status != |err|::CODEC_OK {
                                 true -> rp.status,
                                 false -> {
-                                    out.parameter.tag = 1u8;
-                                    out.parameter.position = rp.value;
-                                    inv_decode_resolved_path(reader, bytes, @mutable out.parameter.path)
+                                    output.parameter.tag = 1u8;
+                                    output.parameter.position = rp.value;
+                                    inv_decode_resolved_path(reader, bytes, @mutable output.parameter.path)
                                 }
                             }
                         },
@@ -835,12 +838,12 @@ machine inv_decode_formal_input(
                     match pst != |err|::CODEC_OK {
                         true -> pst,
                         false -> {
-                            let rc: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-                            match rc.status != |err|::CODEC_OK {
-                                true -> rc.status,
+                            let contract_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            match contract_read.status != |err|::CODEC_OK {
+                                true -> contract_read.status,
                                 false -> {
-                                    out.machine_id = rm.value;
-                                    out.contract = rc.value;
+                                    output.machine_id = rm.value;
+                                    output.contract = contract_read.value;
                                     |err|::CODEC_OK
                                 }
                             }
@@ -854,7 +857,7 @@ machine inv_decode_formal_input(
 }
 
 machine inv_encode_formal_list_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     items: @[FormalInputWire],
     index: u64,
@@ -866,9 +869,9 @@ machine inv_encode_formal_list_loop(
     let outcome: u8 = match index < byte_length {
         true -> {
             let item: FormalInputWire = items[index];
-            let st: u8 = inv_encode_formal_input(writer, buffer, @item);
-            match st != |err|::CODEC_OK {
-                true -> st,
+            let encode_invocation_formal_input_status: u8 = inv_encode_formal_input(writer, buffer, @item);
+            match encode_invocation_formal_input_status != |err|::CODEC_OK {
+                true -> encode_invocation_formal_input_status,
                 false -> inv_encode_formal_list_loop(writer, buffer, items, index + 1u64, byte_length)
             }
         },
@@ -878,24 +881,24 @@ machine inv_encode_formal_list_loop(
 }
 
 machine inv_decode_formal_list_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [FormalInputWire]
+    output: @mutable [FormalInputWire]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            mutable item: FormalInputWire = out[index];
-            let st: u8 = inv_decode_formal_input(reader, bytes, @mutable item);
-            match st != |err|::CODEC_OK {
-                true -> st,
+            mutable item: FormalInputWire = output[index];
+            let decode_invocation_formal_input_status: u8 = inv_decode_formal_input(reader, bytes, @mutable item);
+            match decode_invocation_formal_input_status != |err|::CODEC_OK {
+                true -> decode_invocation_formal_input_status,
                 false -> {
-                    out[index] = item;
-                    inv_decode_formal_list_loop(reader, bytes, index + 1u64, count, out)
+                    output[index] = item;
+                    inv_decode_formal_list_loop(reader, bytes, index + 1u64, count, output)
                 }
             }
         },
@@ -905,7 +908,7 @@ machine inv_decode_formal_list_loop(
 }
 
 machine inv_encode_possibilities(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     poss: @PossibilitiesWire
 ) -> u8 {
@@ -913,17 +916,17 @@ machine inv_encode_possibilities(
     let outcome: u8 = match ilen <= INV_MAX_ITEMS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = inv_encode_id_list(writer, buffer, @poss.descriptors[..], poss.descriptors_len);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let encode_invocation_id_list_status: u8 = inv_encode_id_list(writer, buffer, @poss.descriptors[..], poss.descriptors_len);
+            match encode_invocation_id_list_status != |err|::CODEC_OK {
+                true -> encode_invocation_id_list_status,
                 false -> {
-                    let s2: u8 = |w|::write_len(writer, buffer, ilen);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let ilen_write_status: u8 = |wire|::write_len(writer, buffer, ilen);
+                    match ilen_write_status != |err|::CODEC_OK {
+                        true -> ilen_write_status,
                         false -> {
-                            let s3: u8 = inv_encode_formal_list_loop(writer, buffer, @poss.inputs[..], 0u64, ilen);
-                            match s3 != |err|::CODEC_OK {
-                                true -> s3,
+                            let encode_invocation_formal_list_loop_status: u8 = inv_encode_formal_list_loop(writer, buffer, @poss.inputs[..], 0u64, ilen);
+                            match encode_invocation_formal_list_loop_status != |err|::CODEC_OK {
+                                true -> encode_invocation_formal_list_loop_status,
                                 false -> inv_encode_id_list(writer, buffer, @poss.unresolved_ceilings[..], poss.unresolved_ceilings_len)
                             }
                         }
@@ -936,32 +939,32 @@ machine inv_encode_possibilities(
 }
 
 machine inv_decode_possibilities(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable PossibilitiesWire
+    output: @mutable PossibilitiesWire
 ) -> u8 {
-    let rd: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable out.descriptors[..]);
+    let rd: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable output.descriptors[..]);
     let outcome: u8 = match rd.status != |err|::CODEC_OK {
         true -> rd.status,
         false -> {
-            out.descriptors_len = rd.count;
-            let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 21u64);
+            output.descriptors_len = rd.count;
+            let rcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 21u64);
             match rcnt.status != |err|::CODEC_OK {
                 true -> rcnt.status,
                 false ->
                     match rcnt.value <= INV_MAX_ITEMS {
                         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                         true -> {
-                            let si: u8 = inv_decode_formal_list_loop(reader, bytes, 0u64, rcnt.value, @mutable out.inputs[..]);
+                            let si: u8 = inv_decode_formal_list_loop(reader, bytes, 0u64, rcnt.value, @mutable output.inputs[..]);
                             match si != |err|::CODEC_OK {
                                 true -> si,
                                 false -> {
-                                    out.inputs_len = rcnt.value;
-                                    let rc: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable out.unresolved_ceilings[..]);
-                                    match rc.status != |err|::CODEC_OK {
-                                        true -> rc.status,
+                                    output.inputs_len = rcnt.value;
+                                    let read_ids_result: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable output.unresolved_ceilings[..]);
+                                    match read_ids_result.status != |err|::CODEC_OK {
+                                        true -> read_ids_result.status,
                                         false -> {
-                                            out.unresolved_ceilings_len = rc.count;
+                                            output.unresolved_ceilings_len = read_ids_result.count;
                                             |err|::CODEC_OK
                                         }
                                     }
@@ -976,49 +979,49 @@ machine inv_decode_possibilities(
 }
 
 machine inv_encode_invocation_target(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     target: InvocationTargetWire
 ) -> u8 {
     let outcome: u8 = match target.tag {
         0u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 0u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 0u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buffer, target.id_a)
+                false -> |wire|::write_id(writer, buffer, target.id_a)
             }
         },
         1u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buffer, 1u8);
+            let s1: u8 = |wire|::write_u8(writer, buffer, 1u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buffer, target.id_a);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
-                        false -> |w|::write_id(writer, buffer, target.id_b)
+                    let id_a_write_status: u8 = |wire|::write_id(writer, buffer, target.id_a);
+                    match id_a_write_status != |err|::CODEC_OK {
+                        true -> id_a_write_status,
+                        false -> |wire|::write_id(writer, buffer, target.id_b)
                     }
                 }
             }
         },
-        2u8 -> |w|::write_u8(writer, buffer, 2u8),
+        2u8 -> |wire|::write_u8(writer, buffer, 2u8),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     };
     outcome
 }
 
 machine inv_decode_invocation_target(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadInvocationTargetResult {
     let zero: InvocationTargetWire = InvocationTargetWire { tag: 0u8, id_a: 0u64, id_b: 0u64 };
-    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let rtag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: ReadInvocationTargetResult = match rtag.status != |err|::CODEC_OK {
         true -> ReadInvocationTargetResult { status: rtag.status, value: zero },
         false ->
             match rtag.value {
                 0u8 -> {
-                    let rm: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    let rm: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match rm.status != |err|::CODEC_OK {
                         true -> ReadInvocationTargetResult { status: rm.status, value: zero },
                         false -> ReadInvocationTargetResult {
@@ -1028,17 +1031,17 @@ machine inv_decode_invocation_target(
                     }
                 },
                 1u8 -> {
-                    let rv: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    let rv: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match rv.status != |err|::CODEC_OK {
                         true -> ReadInvocationTargetResult { status: rv.status, value: zero },
                         false -> {
-                            let rc: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-                            match rc.status != |err|::CODEC_OK {
-                                true -> ReadInvocationTargetResult { status: rc.status, value: zero },
+                            let id_b_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            match id_b_read.status != |err|::CODEC_OK {
+                                true -> ReadInvocationTargetResult { status: id_b_read.status, value: zero },
                                 false ->
                                     ReadInvocationTargetResult {
                                         status: |err|::CODEC_OK,
-                                        value: InvocationTargetWire { tag: 1u8, id_a: rv.value, id_b: rc.value }
+                                        value: InvocationTargetWire { tag: 1u8, id_a: rv.value, id_b: id_b_read.value }
                                     }
                             }
                         }
@@ -1055,7 +1058,7 @@ machine inv_decode_invocation_target(
 }
 
 machine inv_encode_locations_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     items: @[DescriptorLocationWire],
     index: u64,
@@ -1067,13 +1070,13 @@ machine inv_encode_locations_loop(
     let outcome: u8 = match index < byte_length {
         true -> {
             let item: DescriptorLocationWire = items[index];
-            let s1: u8 = |w|::write_id(writer, buffer, item.root);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let root_write_status: u8 = |wire|::write_id(writer, buffer, item.root);
+            match root_write_status != |err|::CODEC_OK {
+                true -> root_write_status,
                 false -> {
-                    let s2: u8 = inv_encode_resolved_path(writer, buffer, @item.path);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let encode_invocation_resolved_path_status: u8 = inv_encode_resolved_path(writer, buffer, @item.path);
+                    match encode_invocation_resolved_path_status != |err|::CODEC_OK {
+                        true -> encode_invocation_resolved_path_status,
                         false -> inv_encode_locations_loop(writer, buffer, items, index + 1u64, byte_length)
                     }
                 }
@@ -1085,29 +1088,29 @@ machine inv_encode_locations_loop(
 }
 
 machine inv_decode_locations_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [DescriptorLocationWire]
+    output: @mutable [DescriptorLocationWire]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            let rroot: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            let rroot: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match rroot.status != |err|::CODEC_OK {
                 true -> rroot.status,
                 false -> {
-                    mutable item: DescriptorLocationWire = out[index];
+                    mutable item: DescriptorLocationWire = output[index];
                     item.root = rroot.value;
                     let sp: u8 = inv_decode_resolved_path(reader, bytes, @mutable item.path);
                     match sp != |err|::CODEC_OK {
                         true -> sp,
                         false -> {
-                            out[index] = item;
-                            inv_decode_locations_loop(reader, bytes, index + 1u64, count, out)
+                            output[index] = item;
+                            inv_decode_locations_loop(reader, bytes, index + 1u64, count, output)
                         }
                     }
                 }
@@ -1119,7 +1122,7 @@ machine inv_decode_locations_loop(
 }
 
 machine inv_encode_actuals_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     items: @[ActualTypePair],
     index: u64,
@@ -1131,17 +1134,17 @@ machine inv_encode_actuals_loop(
     let outcome: u8 = match index < byte_length {
         true -> {
             let item: ActualTypePair = items[index];
-            let achk: |w|::ReadU8Result = |tags|::decode_structural_access_tag(item.access);
+            let achk: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(item.access);
             match achk.status != |err|::CODEC_OK {
                 true -> achk.status,
                 false -> {
-                    let s1: u8 = |w|::write_id(writer, buffer, item.structural_type);
-                    match s1 != |err|::CODEC_OK {
-                        true -> s1,
+                    let structural_type_write_status: u8 = |wire|::write_id(writer, buffer, item.structural_type);
+                    match structural_type_write_status != |err|::CODEC_OK {
+                        true -> structural_type_write_status,
                         false -> {
-                            let s2: u8 = |w|::write_u8(writer, buffer, item.access);
-                            match s2 != |err|::CODEC_OK {
-                                true -> s2,
+                            let access_write_status: u8 = |wire|::write_u8(writer, buffer, item.access);
+                            match access_write_status != |err|::CODEC_OK {
+                                true -> access_write_status,
                                 false -> inv_encode_actuals_loop(writer, buffer, items, index + 1u64, byte_length)
                             }
                         }
@@ -1155,31 +1158,31 @@ machine inv_encode_actuals_loop(
 }
 
 machine inv_decode_actuals_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [ActualTypePair]
+    output: @mutable [ActualTypePair]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            let rty: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            let rty: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match rty.status != |err|::CODEC_OK {
                 true -> rty.status,
                 false -> {
-                    let ra: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+                    let ra: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     match ra.status != |err|::CODEC_OK {
                         true -> ra.status,
                         false -> {
-                            let chk: |w|::ReadU8Result = |tags|::decode_structural_access_tag(ra.value);
+                            let chk: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(ra.value);
                             match chk.status != |err|::CODEC_OK {
                                 true -> chk.status,
                                 false -> {
-                                    out[index] = ActualTypePair { structural_type: rty.value, access: chk.value };
-                                    inv_decode_actuals_loop(reader, bytes, index + 1u64, count, out)
+                                    output[index] = ActualTypePair { structural_type: rty.value, access: chk.value };
+                                    inv_decode_actuals_loop(reader, bytes, index + 1u64, count, output)
                                 }
                             }
                         }
@@ -1193,26 +1196,26 @@ machine inv_decode_actuals_loop(
 }
 
 machine inv_encode_invocation_header(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     inv: @CallableInvocationWire
 ) -> u8 {
-    let s1: u8 = encode_callable_site(writer, buffer, inv.site);
-    let outcome: u8 = match s1 != |err|::CODEC_OK {
-        true -> s1,
+    let site_write_status: u8 = encode_callable_site(writer, buffer, inv.site);
+    let outcome: u8 = match site_write_status != |err|::CODEC_OK {
+        true -> site_write_status,
         false -> {
-            let s2: u8 = |w|::write_optional_id(writer, buffer, inv.has_operation, inv.operation);
-            match s2 != |err|::CODEC_OK {
-                true -> s2,
+            let operation_write_status: u8 = |wire|::write_optional_id(writer, buffer, inv.has_operation, inv.operation);
+            match operation_write_status != |err|::CODEC_OK {
+                true -> operation_write_status,
                 false -> {
-                    let s3: u8 = |w|::write_optional_id(writer, buffer, inv.has_boundary, inv.boundary);
-                    match s3 != |err|::CODEC_OK {
-                        true -> s3,
+                    let boundary_write_status: u8 = |wire|::write_optional_id(writer, buffer, inv.has_boundary, inv.boundary);
+                    match boundary_write_status != |err|::CODEC_OK {
+                        true -> boundary_write_status,
                         false -> {
-                            let s4: u8 = |w|::write_id(writer, buffer, inv.position_block);
-                            match s4 != |err|::CODEC_OK {
-                                true -> s4,
-                                false -> |w|::write_u32(writer, buffer, inv.position_index)
+                            let position_block_write_status: u8 = |wire|::write_id(writer, buffer, inv.position_block);
+                            match position_block_write_status != |err|::CODEC_OK {
+                                true -> position_block_write_status,
+                                false -> |wire|::write_u32(writer, buffer, inv.position_index)
                             }
                         }
                     }
@@ -1224,24 +1227,24 @@ machine inv_encode_invocation_header(
 }
 
 machine inv_encode_invocation_target_and_scalars(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     inv: @CallableInvocationWire
 ) -> u8 {
-    let s6: u8 = |w|::write_bool(writer, buffer, inv.has_successor);
-    let outcome: u8 = match s6 != |err|::CODEC_OK {
-        true -> s6,
+    let has_successor_write_status: u8 = |wire|::write_bool(writer, buffer, inv.has_successor);
+    let outcome: u8 = match has_successor_write_status != |err|::CODEC_OK {
+        true -> has_successor_write_status,
         false -> {
-            let s7: u8 = match inv.has_successor {
-                true -> |w|::write_u32(writer, buffer, inv.successor),
+            let successor_write_status: u8 = match inv.has_successor {
+                true -> |wire|::write_u32(writer, buffer, inv.successor),
                 false -> |err|::CODEC_OK
             };
-            match s7 != |err|::CODEC_OK {
-                true -> s7,
+            match successor_write_status != |err|::CODEC_OK {
+                true -> successor_write_status,
                 false -> {
-                    let s8: u8 = inv_encode_invocation_target(writer, buffer, inv.target);
-                    match s8 != |err|::CODEC_OK {
-                        true -> s8,
+                    let encode_invocation_target_status: u8 = inv_encode_invocation_target(writer, buffer, inv.target);
+                    match encode_invocation_target_status != |err|::CODEC_OK {
+                        true -> encode_invocation_target_status,
                         false -> inv_encode_id_list(writer, buffer, @inv.scalar_arguments[..], inv.scalar_arguments_len)
                     }
                 }
@@ -1252,7 +1255,7 @@ machine inv_encode_invocation_target_and_scalars(
 }
 
 machine inv_encode_invocation_structural(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     inv: @CallableInvocationWire,
     slen: u64,
@@ -1261,17 +1264,17 @@ machine inv_encode_invocation_structural(
     requires slen <= INV_MAX_ITEMS
     requires alen <= INV_MAX_ITEMS
 {
-    let s10: u8 = |w|::write_len(writer, buffer, slen);
-    let outcome: u8 = match s10 != |err|::CODEC_OK {
-        true -> s10,
+    let slen_write_status: u8 = |wire|::write_len(writer, buffer, slen);
+    let outcome: u8 = match slen_write_status != |err|::CODEC_OK {
+        true -> slen_write_status,
         false -> {
-            let s11: u8 = inv_encode_locations_loop(writer, buffer, @inv.structural_arguments[..], 0u64, slen);
-            match s11 != |err|::CODEC_OK {
-                true -> s11,
+            let encode_invocation_locations_loop_status: u8 = inv_encode_locations_loop(writer, buffer, @inv.structural_arguments[..], 0u64, slen);
+            match encode_invocation_locations_loop_status != |err|::CODEC_OK {
+                true -> encode_invocation_locations_loop_status,
                 false -> {
-                    let s12: u8 = |w|::write_len(writer, buffer, alen);
-                    match s12 != |err|::CODEC_OK {
-                        true -> s12,
+                    let structural_argument_count_status: u8 = |wire|::write_len(writer, buffer, alen);
+                    match structural_argument_count_status != |err|::CODEC_OK {
+                        true -> structural_argument_count_status,
                         false -> inv_encode_actuals_loop(writer, buffer, @inv.structural_actual_types[..], 0u64, alen)
                     }
                 }
@@ -1282,7 +1285,7 @@ machine inv_encode_invocation_structural(
 }
 
 machine inv_encode_invocation(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     inv: @CallableInvocationWire
 ) -> u8 {
@@ -1295,9 +1298,9 @@ machine inv_encode_invocation(
             match sh != |err|::CODEC_OK {
                 true -> sh,
                 false -> {
-                    let st: u8 = inv_encode_invocation_target_and_scalars(writer, buffer, inv);
-                    match st != |err|::CODEC_OK {
-                        true -> st,
+                    let encode_invocation_target_and_scalars_status: u8 = inv_encode_invocation_target_and_scalars(writer, buffer, inv);
+                    match encode_invocation_target_and_scalars_status != |err|::CODEC_OK {
+                        true -> encode_invocation_target_and_scalars_status,
                         false -> inv_encode_invocation_structural(writer, buffer, inv, slen, alen)
                     }
                 }
@@ -1308,37 +1311,37 @@ machine inv_encode_invocation(
 }
 
 machine inv_decode_invocation_header(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
     let rs: ReadCallableSiteResult = decode_callable_site(reader, bytes);
     let outcome: u8 = match rs.status != |err|::CODEC_OK {
         true -> rs.status,
         false -> {
-            out.site = rs.value;
-            let rop: |w|::ReadOptIdResult = |w|::read_optional_id(reader, bytes);
+            output.site = rs.value;
+            let rop: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
             match rop.status != |err|::CODEC_OK {
                 true -> rop.status,
                 false -> {
-                    out.has_operation = rop.present;
-                    out.operation = rop.value;
-                    let rbd: |w|::ReadOptIdResult = |w|::read_optional_id(reader, bytes);
+                    output.has_operation = rop.present;
+                    output.operation = rop.value;
+                    let rbd: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match rbd.status != |err|::CODEC_OK {
                         true -> rbd.status,
                         false -> {
-                            out.has_boundary = rbd.present;
-                            out.boundary = rbd.value;
-                            let rblk: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            output.has_boundary = rbd.present;
+                            output.boundary = rbd.value;
+                            let rblk: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                             match rblk.status != |err|::CODEC_OK {
                                 true -> rblk.status,
                                 false -> {
-                                    out.position_block = rblk.value;
-                                    let ridx: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                                    output.position_block = rblk.value;
+                                    let ridx: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                                     match ridx.status != |err|::CODEC_OK {
                                         true -> ridx.status,
                                         false -> {
-                                            out.position_index = ridx.value;
+                                            output.position_index = ridx.value;
                                             |err|::CODEC_OK
                                         }
                                     }
@@ -1354,26 +1357,26 @@ machine inv_decode_invocation_header(
 }
 
 machine inv_decode_optional_successor(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
-    let rhs: |w|::ReadBoolResult = |w|::read_bool(reader, bytes);
-    let outcome: u8 = match rhs.status != |err|::CODEC_OK {
-        true -> rhs.status,
+    let has_successor_read: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    let outcome: u8 = match has_successor_read.status != |err|::CODEC_OK {
+        true -> has_successor_read.status,
         false -> {
-            out.has_successor = rhs.value;
-            match rhs.value {
+            output.has_successor = has_successor_read.value;
+            match has_successor_read.value {
                 false -> {
-                    out.successor = 0u32;
+                    output.successor = 0u32;
                     |err|::CODEC_OK
                 },
                 true -> {
-                    let rsuc: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                    let rsuc: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                     match rsuc.status != |err|::CODEC_OK {
                         true -> rsuc.status,
                         false -> {
-                            out.successor = rsuc.value;
+                            output.successor = rsuc.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -1385,11 +1388,11 @@ machine inv_decode_optional_successor(
 }
 
 machine inv_decode_invocation_target_and_scalars(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
-    let ss: u8 = inv_decode_optional_successor(reader, bytes, out);
+    let ss: u8 = inv_decode_optional_successor(reader, bytes, output);
     let outcome: u8 = match ss != |err|::CODEC_OK {
         true -> ss,
         false -> {
@@ -1397,12 +1400,12 @@ machine inv_decode_invocation_target_and_scalars(
             match rtgt.status != |err|::CODEC_OK {
                 true -> rtgt.status,
                 false -> {
-                    out.target = rtgt.value;
-                    let rsc: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable out.scalar_arguments[..]);
+                    output.target = rtgt.value;
+                    let rsc: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable output.scalar_arguments[..]);
                     match rsc.status != |err|::CODEC_OK {
                         true -> rsc.status,
                         false -> {
-                            out.scalar_arguments_len = rsc.count;
+                            output.scalar_arguments_len = rsc.count;
                             |err|::CODEC_OK
                         }
                     }
@@ -1414,22 +1417,22 @@ machine inv_decode_invocation_target_and_scalars(
 }
 
 machine inv_decode_invocation_actuals(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
-    let rac: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 9u64);
+    let rac: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     let outcome: u8 = match rac.status != |err|::CODEC_OK {
         true -> rac.status,
         false -> {
             match rac.value <= INV_MAX_ITEMS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
-                    let sa: u8 = inv_decode_actuals_loop(reader, bytes, 0u64, rac.value, @mutable out.structural_actual_types[..]);
+                    let sa: u8 = inv_decode_actuals_loop(reader, bytes, 0u64, rac.value, @mutable output.structural_actual_types[..]);
                     match sa != |err|::CODEC_OK {
                         true -> sa,
                         false -> {
-                            out.structural_actual_types_len = rac.value;
+                            output.structural_actual_types_len = rac.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -1441,23 +1444,23 @@ machine inv_decode_invocation_actuals(
 }
 
 machine inv_decode_invocation_structural(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
-    let rlc: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 12u64);
+    let rlc: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
     let outcome: u8 = match rlc.status != |err|::CODEC_OK {
         true -> rlc.status,
         false -> {
             match rlc.value <= INV_MAX_ITEMS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
-                    let sl: u8 = inv_decode_locations_loop(reader, bytes, 0u64, rlc.value, @mutable out.structural_arguments[..]);
+                    let sl: u8 = inv_decode_locations_loop(reader, bytes, 0u64, rlc.value, @mutable output.structural_arguments[..]);
                     match sl != |err|::CODEC_OK {
                         true -> sl,
                         false -> {
-                            out.structural_arguments_len = rlc.value;
-                            inv_decode_invocation_actuals(reader, bytes, out)
+                            output.structural_arguments_len = rlc.value;
+                            inv_decode_invocation_actuals(reader, bytes, output)
                         }
                     }
                 }
@@ -1468,18 +1471,18 @@ machine inv_decode_invocation_structural(
 }
 
 machine inv_decode_invocation(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable CallableInvocationWire
+    output: @mutable CallableInvocationWire
 ) -> u8 {
-    let sh: u8 = inv_decode_invocation_header(reader, bytes, out);
+    let sh: u8 = inv_decode_invocation_header(reader, bytes, output);
     let outcome: u8 = match sh != |err|::CODEC_OK {
         true -> sh,
         false -> {
-            let st: u8 = inv_decode_invocation_target_and_scalars(reader, bytes, out);
-            match st != |err|::CODEC_OK {
-                true -> st,
-                false -> inv_decode_invocation_structural(reader, bytes, out)
+            let decode_invocation_target_and_scalars_status: u8 = inv_decode_invocation_target_and_scalars(reader, bytes, output);
+            match decode_invocation_target_and_scalars_status != |err|::CODEC_OK {
+                true -> decode_invocation_target_and_scalars_status,
+                false -> inv_decode_invocation_structural(reader, bytes, output)
             }
         }
     };
@@ -1487,7 +1490,7 @@ machine inv_decode_invocation(
 }
 
 machine inv_encode_reached_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     items: @[ReachedInvocationWire],
     index: u64,
@@ -1499,38 +1502,43 @@ machine inv_encode_reached_loop(
     let outcome: u8 = match index < byte_length {
         true -> {
             let item: ReachedInvocationWire = items[index];
-            let s1: u8 = |w|::write_id(writer, buffer, item.caller);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let caller_write_status: u8 = |wire|::write_id(writer, buffer, item.caller);
+            match caller_write_status != |err|::CODEC_OK {
+                true -> caller_write_status,
                 false -> {
-                    let s2: u8 = inv_encode_invocation(writer, buffer, @item.invocation);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let encode_invocation_status: u8 = inv_encode_invocation(writer, buffer, @item.invocation);
+                    match encode_invocation_status != |err|::CODEC_OK {
+                        true -> encode_invocation_status,
                         false -> {
-                            let s3: u8 = match item.target.tag {
+                            let byte_0_write_status: u8 = match item.target.tag {
                                 0u8 -> {
-                                    let t1: u8 = |w|::write_u8(writer, buffer, 0u8);
+                                    let t1: u8 = |wire|::write_u8(writer, buffer, 0u8);
                                     match t1 != |err|::CODEC_OK {
                                         true -> t1,
-                                        false -> |w|::write_id(writer, buffer, item.target.declaration_id)
+                                        false -> |wire|::write_id(writer, buffer, item.target.declaration_id)
                                     }
                                 },
                                 1u8 -> {
-                                    let t1: u8 = |w|::write_u8(writer, buffer, 1u8);
+                                    let t1: u8 = |wire|::write_u8(writer, buffer, 1u8);
                                     match t1 != |err|::CODEC_OK {
                                         true -> t1,
                                         false -> inv_encode_possibilities(writer, buffer, @item.target.callable)
                                     }
                                 },
-                                2u8 -> |w|::write_u8(writer, buffer, 2u8),
+                                2u8 -> |wire|::write_u8(writer, buffer, 2u8),
                                 _ -> |err|::CODEC_ERR_INVALID_TAG
                             };
-                            match s3 != |err|::CODEC_OK {
-                                true -> s3,
+                            match byte_0_write_status != |err|::CODEC_OK {
+                                true -> byte_0_write_status,
                                 false -> {
-                                    let s4: u8 = inv_encode_id_list(writer, buffer, @item.selected_machines[..], item.selected_machines_len);
-                                    match s4 != |err|::CODEC_OK {
-                                        true -> s4,
+                                    let encode_invocation_id_list_status: u8 = inv_encode_id_list(
+                                        writer,
+                                        buffer,
+                                        @item.selected_machines[..],
+                                        item.selected_machines_len
+                                    );
+                                    match encode_invocation_id_list_status != |err|::CODEC_OK {
+                                        true -> encode_invocation_id_list_status,
                                         false -> inv_encode_reached_loop(writer, buffer, items, index + 1u64, byte_length)
                                     }
                                 }
@@ -1546,17 +1554,17 @@ machine inv_encode_reached_loop(
 }
 
 machine inv_decode_reached_target(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out_target: @mutable ReachedTargetWire
 ) -> u8 {
-    let rt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    let rt: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match rt.status != |err|::CODEC_OK {
         true -> rt.status,
         false -> {
             match rt.value {
                 0u8 -> {
-                    let rd: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    let rd: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match rd.status != |err|::CODEC_OK {
                         true -> rd.status,
                         false -> {
@@ -1584,24 +1592,24 @@ machine inv_decode_reached_target(
 }
 
 machine inv_decode_one_reached(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     item: @mutable ReachedInvocationWire
 ) -> u8 {
-    let rc: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-    let outcome: u8 = match rc.status != |err|::CODEC_OK {
-        true -> rc.status,
+    let caller_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let outcome: u8 = match caller_read.status != |err|::CODEC_OK {
+        true -> caller_read.status,
         false -> {
-            item.caller = rc.value;
+            item.caller = caller_read.value;
             let si: u8 = inv_decode_invocation(reader, bytes, @mutable item.invocation);
             match si != |err|::CODEC_OK {
                 true -> si,
                 false -> {
-                    let st: u8 = inv_decode_reached_target(reader, bytes, @mutable item.target);
-                    match st != |err|::CODEC_OK {
-                        true -> st,
+                    let decode_invocation_reached_target_status: u8 = inv_decode_reached_target(reader, bytes, @mutable item.target);
+                    match decode_invocation_reached_target_status != |err|::CODEC_OK {
+                        true -> decode_invocation_reached_target_status,
                         false -> {
-                            let rsm: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable item.selected_machines[..]);
+                            let rsm: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable item.selected_machines[..]);
                             match rsm.status != |err|::CODEC_OK {
                                 true -> rsm.status,
                                 false -> {
@@ -1619,25 +1627,25 @@ machine inv_decode_one_reached(
 }
 
 machine inv_decode_reached_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [ReachedInvocationWire]
+    output: @mutable [ReachedInvocationWire]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         false -> |err|::CODEC_OK,
         true -> {
-            mutable item: ReachedInvocationWire = out[index];
-            let st: u8 = inv_decode_one_reached(reader, bytes, @mutable item);
-            match st != |err|::CODEC_OK {
-                true -> st,
+            mutable item: ReachedInvocationWire = output[index];
+            let decode_invocation_one_reached_status: u8 = inv_decode_one_reached(reader, bytes, @mutable item);
+            match decode_invocation_one_reached_status != |err|::CODEC_OK {
+                true -> decode_invocation_one_reached_status,
                 false -> {
-                    out[index] = item;
-                    inv_decode_reached_loop(reader, bytes, index + 1u64, count, out)
+                    output[index] = item;
+                    inv_decode_reached_loop(reader, bytes, index + 1u64, count, output)
                 }
             }
         }
@@ -1646,7 +1654,7 @@ machine inv_decode_reached_loop(
 }
 
 machine inv_encode_input_pairs_loop(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     items: @[InputPossibilitiesPair],
     index: u64,
@@ -1658,13 +1666,13 @@ machine inv_encode_input_pairs_loop(
     let outcome: u8 = match index < byte_length {
         true -> {
             let item: InputPossibilitiesPair = items[index];
-            let s1: u8 = inv_encode_formal_input(writer, buffer, @item.input);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let encode_invocation_formal_input_status: u8 = inv_encode_formal_input(writer, buffer, @item.input);
+            match encode_invocation_formal_input_status != |err|::CODEC_OK {
+                true -> encode_invocation_formal_input_status,
                 false -> {
-                    let s2: u8 = inv_encode_possibilities(writer, buffer, @item.possibilities);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let encode_invocation_possibilities_status: u8 = inv_encode_possibilities(writer, buffer, @item.possibilities);
+                    match encode_invocation_possibilities_status != |err|::CODEC_OK {
+                        true -> encode_invocation_possibilities_status,
                         false -> inv_encode_input_pairs_loop(writer, buffer, items, index + 1u64, byte_length)
                     }
                 }
@@ -1676,28 +1684,28 @@ machine inv_encode_input_pairs_loop(
 }
 
 machine inv_decode_input_pairs_loop(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
     count: u64,
-    out: @mutable [InputPossibilitiesPair]
+    output: @mutable [InputPossibilitiesPair]
 ) -> u8
-    requires index <= count && count <= out.length
+    requires index <= count && count <= output.length
     terminates by count - index
 {
     let outcome: u8 = match index < count {
         true -> {
-            mutable item: InputPossibilitiesPair = out[index];
-            let s1: u8 = inv_decode_formal_input(reader, bytes, @mutable item.input);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            mutable item: InputPossibilitiesPair = output[index];
+            let decode_invocation_formal_input_status: u8 = inv_decode_formal_input(reader, bytes, @mutable item.input);
+            match decode_invocation_formal_input_status != |err|::CODEC_OK {
+                true -> decode_invocation_formal_input_status,
                 false -> {
-                    let s2: u8 = inv_decode_possibilities(reader, bytes, @mutable item.possibilities);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let decode_invocation_possibilities_status: u8 = inv_decode_possibilities(reader, bytes, @mutable item.possibilities);
+                    match decode_invocation_possibilities_status != |err|::CODEC_OK {
+                        true -> decode_invocation_possibilities_status,
                         false -> {
-                            out[index] = item;
-                            inv_decode_input_pairs_loop(reader, bytes, index + 1u64, count, out)
+                            output[index] = item;
+                            inv_decode_input_pairs_loop(reader, bytes, index + 1u64, count, output)
                         }
                     }
                 }
@@ -1709,34 +1717,40 @@ machine inv_decode_input_pairs_loop(
 }
 
 public machine encode_callable_invocations(
-    writer: @mutable |w|::WireWriter,
+    writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     summary: @ReachableSummaryWire
 ) -> u8 {
-    let inv_len: u64 = summary.invocations_len;
+    let invocation_length: u64 = summary.invocations_len;
     let in_len: u64 = summary.inputs_len;
-    let outcome: u8 = match inv_len <= INV_MAX_ITEMS && in_len <= INV_MAX_ITEMS {
+    let outcome: u8 = match invocation_length <= INV_MAX_ITEMS && in_len <= INV_MAX_ITEMS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = inv_encode_id_list(writer, buffer, @summary.roots[..], summary.roots_len);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
+            let encode_invocation_id_list_status: u8 = inv_encode_id_list(writer, buffer, @summary.roots[..], summary.roots_len);
+            match encode_invocation_id_list_status != |err|::CODEC_OK {
+                true -> encode_invocation_id_list_status,
                 false -> {
-                    let s2: u8 = inv_encode_id_list(writer, buffer, @summary.reached_machines[..], summary.reached_machines_len);
-                    match s2 != |err|::CODEC_OK {
-                        true -> s2,
+                    let encode_invocation_id_list_status_2: u8 = inv_encode_id_list(writer, buffer, @summary.reached_machines[..], summary.reached_machines_len);
+                    match encode_invocation_id_list_status_2 != |err|::CODEC_OK {
+                        true -> encode_invocation_id_list_status_2,
                         false -> {
-                            let s3: u8 = |w|::write_len(writer, buffer, inv_len);
-                            match s3 != |err|::CODEC_OK {
-                                true -> s3,
+                            let invocation_length_write_status: u8 = |wire|::write_len(writer, buffer, invocation_length);
+                            match invocation_length_write_status != |err|::CODEC_OK {
+                                true -> invocation_length_write_status,
                                 false -> {
-                                    let s4: u8 = inv_encode_reached_loop(writer, buffer, @summary.invocations[..], 0u64, inv_len);
-                                    match s4 != |err|::CODEC_OK {
-                                        true -> s4,
+                                    let encode_invocation_reached_loop_status: u8 = inv_encode_reached_loop(
+                                        writer,
+                                        buffer,
+                                        @summary.invocations[..],
+                                        0u64,
+                                        invocation_length
+                                    );
+                                    match encode_invocation_reached_loop_status != |err|::CODEC_OK {
+                                        true -> encode_invocation_reached_loop_status,
                                         false -> {
-                                            let s5: u8 = |w|::write_len(writer, buffer, in_len);
-                                            match s5 != |err|::CODEC_OK {
-                                                true -> s5,
+                                            let in_length_write_status: u8 = |wire|::write_len(writer, buffer, in_len);
+                                            match in_length_write_status != |err|::CODEC_OK {
+                                                true -> in_length_write_status,
                                                 false -> inv_encode_input_pairs_loop(writer, buffer, @summary.inputs[..], 0u64, in_len)
                                             }
                                         }
@@ -1753,22 +1767,22 @@ public machine encode_callable_invocations(
 }
 
 machine inv_decode_reached_section(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable ReachableSummaryWire
+    output: @mutable ReachableSummaryWire
 ) -> u8 {
-    let rinv: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 51u64);
+    let rinv: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 51u64);
     let outcome: u8 = match rinv.status != |err|::CODEC_OK {
         true -> rinv.status,
         false -> {
             match rinv.value <= INV_MAX_ITEMS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
-                    let si: u8 = inv_decode_reached_loop(reader, bytes, 0u64, rinv.value, @mutable out.invocations[..]);
+                    let si: u8 = inv_decode_reached_loop(reader, bytes, 0u64, rinv.value, @mutable output.invocations[..]);
                     match si != |err|::CODEC_OK {
                         true -> si,
                         false -> {
-                            out.invocations_len = rinv.value;
+                            output.invocations_len = rinv.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -1780,22 +1794,22 @@ machine inv_decode_reached_section(
 }
 
 machine inv_decode_input_pairs_section(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable ReachableSummaryWire
+    output: @mutable ReachableSummaryWire
 ) -> u8 {
-    let rin: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 33u64);
+    let rin: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 33u64);
     let outcome: u8 = match rin.status != |err|::CODEC_OK {
         true -> rin.status,
         false -> {
             match rin.value <= INV_MAX_ITEMS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true -> {
-                    let sp: u8 = inv_decode_input_pairs_loop(reader, bytes, 0u64, rin.value, @mutable out.inputs[..]);
+                    let sp: u8 = inv_decode_input_pairs_loop(reader, bytes, 0u64, rin.value, @mutable output.inputs[..]);
                     match sp != |err|::CODEC_OK {
                         true -> sp,
                         false -> {
-                            out.inputs_len = rin.value;
+                            output.inputs_len = rin.value;
                             |err|::CODEC_OK
                         }
                     }
@@ -1807,24 +1821,24 @@ machine inv_decode_input_pairs_section(
 }
 
 public machine decode_callable_invocations(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    out: @mutable ReachableSummaryWire
+    output: @mutable ReachableSummaryWire
 ) -> u8 {
-    let rr: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable out.roots[..]);
+    let rr: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable output.roots[..]);
     let outcome: u8 = match rr.status != |err|::CODEC_OK {
         true -> rr.status,
         false -> {
-            out.roots_len = rr.count;
-            let rm: |w|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable out.reached_machines[..]);
+            output.roots_len = rr.count;
+            let rm: |wire|::ReadIdsResult = inv_decode_id_list(reader, bytes, @mutable output.reached_machines[..]);
             match rm.status != |err|::CODEC_OK {
                 true -> rm.status,
                 false -> {
-                    out.reached_machines_len = rm.count;
-                    let si: u8 = inv_decode_reached_section(reader, bytes, out);
+                    output.reached_machines_len = rm.count;
+                    let si: u8 = inv_decode_reached_section(reader, bytes, output);
                     match si != |err|::CODEC_OK {
                         true -> si,
-                        false -> inv_decode_input_pairs_section(reader, bytes, out)
+                        false -> inv_decode_input_pairs_section(reader, bytes, output)
                     }
                 }
             }
@@ -1875,26 +1889,26 @@ machine inv_bytes_equal_loop(
 
 public machine decode_callable_invocations_canonical(
     bytes: @[u8],
-    reencode_buf: @mutable [u8],
-    out: @mutable ReachableSummaryWire
+    reencode_buffer: @mutable [u8],
+    output: @mutable ReachableSummaryWire
 ) -> u8 {
-    mutable reader: |w|::WireReader = |w|::reader_new();
-    let st: u8 = decode_callable_invocations(@mutable reader, bytes, out);
-    let outcome: u8 = match st != |err|::CODEC_OK {
-        true -> st,
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    let decode_callable_invocations_status: u8 = decode_callable_invocations(@mutable reader, bytes, output);
+    let outcome: u8 = match decode_callable_invocations_status != |err|::CODEC_OK {
+        true -> decode_callable_invocations_status,
         false ->
-            match |w|::reader_remaining(@reader, bytes) != 0u64 {
+            match |wire|::reader_remaining(@reader, bytes) != 0u64 {
                 true -> |err|::CODEC_ERR_TRAILING_BYTES,
                 false -> {
-                    mutable rewriter: |w|::WireWriter = |w|::writer_new();
-                    let rst: u8 = encode_callable_invocations(@mutable rewriter, reencode_buf, out);
+                    mutable rewriter: |wire|::WireWriter = |wire|::writer_new();
+                    let rst: u8 = encode_callable_invocations(@mutable rewriter, reencode_buffer, output);
                     match rst != |err|::CODEC_OK {
                         true -> rst,
                         false ->
-                            match rewriter.offset == bytes.length && rewriter.offset <= reencode_buf.length {
+                            match rewriter.offset == bytes.length && rewriter.offset <= reencode_buffer.length {
                                 false -> |err|::CODEC_ERR_NON_CANONICAL_ENCODING,
                                 true ->
-                                    match inv_bytes_equal_loop(bytes, reencode_buf, 0u64, rewriter.offset) {
+                                    match inv_bytes_equal_loop(bytes, reencode_buffer, 0u64, rewriter.offset) {
                                         true -> |err|::CODEC_OK,
                                         false -> |err|::CODEC_ERR_NON_CANONICAL_ENCODING
                                     }

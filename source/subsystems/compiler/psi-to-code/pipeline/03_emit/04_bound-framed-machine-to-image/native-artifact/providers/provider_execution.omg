@@ -9,7 +9,7 @@
 // selected plan commitments, and confirms that the artifact's reported
 // `NativeProviderExecution` roster matches the required set in canonical order.
 
-use publication/publication_and_identities.omg as pi;
+use publication/publication_and_identities.omg;
 
 // ---------------------------------------------------------------------------
 // Replay status codes (1:1 with `ProviderExecutionReplayError`)
@@ -316,14 +316,14 @@ machine cmp_spans_loop(
     b_len: u64,
     bytes: @[u8],
     index: u64,
-    min_len: u64
+    min_length: u64
 ) -> u8
     requires a_start <= bytes.length && a_len <= bytes.length - a_start
     requires b_start <= bytes.length && b_len <= bytes.length - b_start
-    requires min_len <= a_len && min_len <= b_len && index <= min_len
-    terminates by min_len - index
+    requires min_length <= a_len && min_length <= b_len && index <= min_length
+    terminates by min_length - index
 {
-    let outcome: u8 = match index < min_len {
+    let outcome: u8 = match index < min_length {
         false ->
             match a_len < b_len {
                 true -> CMP_LT,
@@ -341,7 +341,7 @@ machine cmp_spans_loop(
                 false ->
                     match ab > bb {
                         true -> CMP_GT,
-                        false -> cmp_spans_loop(a_start, a_len, b_start, b_len, bytes, index + 1u64, min_len)
+                        false -> cmp_spans_loop(a_start, a_len, b_start, b_len, bytes, index + 1u64, min_length)
                     }
             }
         }
@@ -357,11 +357,11 @@ public machine cmp_req_spans(
     let outcome: u8 = match left.start <= bytes.length && left.len <= bytes.length - left.start && right.start <= bytes.length && right.len <= bytes.length - right.start {
         false -> CMP_GT,
         true -> {
-            let min_len: u64 = match left.len <= right.len {
+            let min_length: u64 = match left.len <= right.len {
                 true -> left.len,
                 false -> right.len
             };
-            cmp_spans_loop(left.start, left.len, right.start, right.len, bytes, 0u64, min_len)
+            cmp_spans_loop(left.start, left.len, right.start, right.len, bytes, 0u64, min_length)
         }
     };
     outcome
@@ -393,13 +393,13 @@ machine plans_strictly_sorted_loop(
     let outcome: bool8 = match index < plans.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < plans.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < plans.length {
                 false -> true,
                 true ->
-                    match plans[index].report_identity < plans[next_idx].report_identity {
+                    match plans[index].report_identity < plans[next_index].report_identity {
                         false -> false,
-                        true -> plans_strictly_sorted_loop(plans, next_idx)
+                        true -> plans_strictly_sorted_loop(plans, next_index)
                     }
             }
         }
@@ -410,27 +410,27 @@ machine plans_strictly_sorted_loop(
 machine bsearch_plan_by_report_id(
     plans: @[SelectedProviderPlanRecord],
     target: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> PlanLookupResult
-    requires lo <= hi && hi <= plans.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= plans.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: PlanLookupResult = match lo < hi {
+    let outcome: PlanLookupResult = match lower_bound < upper_bound {
         false -> PlanLookupResult { found: false, plan_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> PlanLookupResult { found: false, plan_index: 0u64 },
                 true -> {
-                    let mid_id: u64 = plans[mid].report_identity;
+                    let mid_id: u64 = plans[midpoint].report_identity;
                     match mid_id == target {
-                        true -> PlanLookupResult { found: true, plan_index: mid },
+                        true -> PlanLookupResult { found: true, plan_index: midpoint },
                         false ->
                             match mid_id < target {
-                                true -> bsearch_plan_by_report_id(plans, target, mid + 1u64, hi),
-                                false -> bsearch_plan_by_report_id(plans, target, lo, mid)
+                                true -> bsearch_plan_by_report_id(plans, target, midpoint + 1u64, upper_bound),
+                                false -> bsearch_plan_by_report_id(plans, target, lower_bound, midpoint)
                             }
                     }
                 }
@@ -568,7 +568,7 @@ machine find_unique_plan_by_req_loop(
     requirement: ReqSpan,
     index: u64,
     has_match: bool8,
-    matched_idx: u64
+    matched_index: u64
 ) -> RequirementMatchResult
     requires index <= plans.length
     terminates by plans.length - index
@@ -576,13 +576,13 @@ machine find_unique_plan_by_req_loop(
     let outcome: RequirementMatchResult = match index < plans.length {
         false ->
             match has_match {
-                true -> RequirementMatchResult { kind: PLAN_MATCH_UNIQUE, plan_index: matched_idx },
+                true -> RequirementMatchResult { kind: PLAN_MATCH_UNIQUE, plan_index: matched_index },
                 false -> RequirementMatchResult { kind: PLAN_MATCH_ABSENT, plan_index: 0u64 }
             },
         true -> {
             let matches_here: bool8 = plan_contains_raw_requirement(@plans[index], plan_reqs, req_bytes, requirement);
             match matches_here {
-                false -> find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, index + 1u64, has_match, matched_idx),
+                false -> find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, index + 1u64, has_match, matched_index),
                 true ->
                     match has_match {
                         true -> RequirementMatchResult { kind: PLAN_MATCH_AMBIGUOUS, plan_index: 0u64 },
@@ -620,7 +620,7 @@ machine any_plan_matches_kernel_loop(
         false -> false,
         true -> {
             let position: @SelectedProviderPlanRecord = @plans[index];
-            let ok: bool8 = position.report_identity == report_identity && kernel_report_id == position.report_identity && |pi|::bytes32_eq(
+            let ok: bool8 = position.report_identity == report_identity && kernel_report_id == position.report_identity && |publication_and_identities|::bytes32_eq(
                 kernel_commitment,
                 position.plan_digest
             ) && plan_contains_raw_requirement(position, plan_reqs, req_bytes, requirement);
@@ -648,13 +648,13 @@ machine retained_rows_strictly_sorted_loop(
     let outcome: bool8 = match index < rows.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < rows.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < rows.length {
                 false -> true,
                 true ->
-                    match rows[index].boundary_id < rows[next_idx].boundary_id {
+                    match rows[index].boundary_id < rows[next_index].boundary_id {
                         false -> false,
-                        true -> retained_rows_strictly_sorted_loop(rows, next_idx)
+                        true -> retained_rows_strictly_sorted_loop(rows, next_index)
                     }
             }
         }
@@ -665,27 +665,27 @@ machine retained_rows_strictly_sorted_loop(
 machine bsearch_retained_row(
     rows: @[RetainedNativeBindingRecord],
     target: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> UniqueRowResult
-    requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: UniqueRowResult = match lo < hi {
+    let outcome: UniqueRowResult = match lower_bound < upper_bound {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
                 true -> {
-                    let mid_id: u64 = rows[mid].boundary_id;
+                    let mid_id: u64 = rows[midpoint].boundary_id;
                     match mid_id == target {
-                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: midpoint },
                         false ->
                             match mid_id < target {
-                                true -> bsearch_retained_row(rows, target, mid + 1u64, hi),
-                                false -> bsearch_retained_row(rows, target, lo, mid)
+                                true -> bsearch_retained_row(rows, target, midpoint + 1u64, upper_bound),
+                                false -> bsearch_retained_row(rows, target, lower_bound, midpoint)
                             }
                     }
                 }
@@ -700,7 +700,7 @@ machine linear_unique_retained_row(
     target: u64,
     index: u64,
     has_match: bool8,
-    matched_idx: u64
+    matched_index: u64
 ) -> UniqueRowResult
     requires index <= rows.length
     terminates by rows.length - index
@@ -708,12 +708,12 @@ machine linear_unique_retained_row(
     let outcome: UniqueRowResult = match index < rows.length {
         false ->
             match has_match {
-                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_index },
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
             },
         true ->
             match rows[index].boundary_id == target {
-                false -> linear_unique_retained_row(rows, target, index + 1u64, has_match, matched_idx),
+                false -> linear_unique_retained_row(rows, target, index + 1u64, has_match, matched_index),
                 true ->
                     match has_match {
                         true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
@@ -749,13 +749,13 @@ machine calling_apps_strictly_sorted_loop(
     let outcome: bool8 = match index < apps.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < apps.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < apps.length {
                 false -> true,
                 true ->
-                    match apps[index].abi_identity < apps[next_idx].abi_identity {
+                    match apps[index].abi_identity < apps[next_index].abi_identity {
                         false -> false,
-                        true -> calling_apps_strictly_sorted_loop(apps, next_idx)
+                        true -> calling_apps_strictly_sorted_loop(apps, next_index)
                     }
             }
         }
@@ -766,27 +766,27 @@ machine calling_apps_strictly_sorted_loop(
 machine bsearch_calling_app(
     apps: @[CallingApplicationRecord],
     target: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> UniqueRowResult
-    requires lo <= hi && hi <= apps.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= apps.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: UniqueRowResult = match lo < hi {
+    let outcome: UniqueRowResult = match lower_bound < upper_bound {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
                 true -> {
-                    let mid_id: u64 = apps[mid].abi_identity;
+                    let mid_id: u64 = apps[midpoint].abi_identity;
                     match mid_id == target {
-                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: midpoint },
                         false ->
                             match mid_id < target {
-                                true -> bsearch_calling_app(apps, target, mid + 1u64, hi),
-                                false -> bsearch_calling_app(apps, target, lo, mid)
+                                true -> bsearch_calling_app(apps, target, midpoint + 1u64, upper_bound),
+                                false -> bsearch_calling_app(apps, target, lower_bound, midpoint)
                             }
                     }
                 }
@@ -801,7 +801,7 @@ machine linear_unique_calling_app(
     target: u64,
     index: u64,
     has_match: bool8,
-    matched_idx: u64
+    matched_index: u64
 ) -> UniqueRowResult
     requires index <= apps.length
     terminates by apps.length - index
@@ -809,12 +809,12 @@ machine linear_unique_calling_app(
     let outcome: UniqueRowResult = match index < apps.length {
         false ->
             match has_match {
-                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_index },
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
             },
         true ->
             match apps[index].abi_identity == target {
-                false -> linear_unique_calling_app(apps, target, index + 1u64, has_match, matched_idx),
+                false -> linear_unique_calling_app(apps, target, index + 1u64, has_match, matched_index),
                 true ->
                     match has_match {
                         true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
@@ -960,7 +960,10 @@ public machine rejoin_compiler_import(
     let outcome: u64 = match !decl.has_requirement_text {
         true -> REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
         false -> {
-            let plan_digest_ok: bool8 = input.mechanism_is_compiler_import && |pi|::bytes32_eq(input.mechanism_selected_plan, selected_plan.plan_digest);
+            let plan_digest_ok: bool8 = input.mechanism_is_compiler_import && |publication_and_identities|::bytes32_eq(
+                input.mechanism_selected_plan,
+                selected_plan.plan_digest
+            );
             let req_in_plan: bool8 = plan_contains_raw_requirement(selected_plan, plan_reqs, req_bytes, decl.requirement);
             let binding_req_ok: bool8 = input.has_binding_requirement && req_spans_eq(input.binding_requirement, decl.requirement, req_bytes);
             let all_ok: bool8 = plan_digest_ok && req_in_plan && input.matches_execution && binding_req_ok && owner_kind == CALL_SITE_OWNER_EXTERNAL_COMPLETION
@@ -1033,7 +1036,7 @@ public machine validate_foreign_stack_contribution(
                     match !req_spans_eq(contrib_requirement, expected_req, req_bytes) {
                         true -> REPLAY_ERR_STACK_CONTRIB_REQUIREMENT,
                         false ->
-                            match !|pi|::bytes32_eq(contrib_plan_commitment, plan.plan_digest) {
+                            match !|publication_and_identities|::bytes32_eq(contrib_plan_commitment, plan.plan_digest) {
                                 true -> REPLAY_ERR_STACK_CONTRIB_COMMITMENT,
                                 false -> REPLAY_OK
                             }
@@ -1082,7 +1085,7 @@ machine validate_foreign_provider_binding_with_flag(
                                                     match !req_spans_eq(input.contrib_requirement, selected_req, req_bytes) {
                                                         true -> REPLAY_ERR_STACK_CONTRIB_REQUIREMENT,
                                                         false ->
-                                                            match !|pi|::bytes32_eq(input.contrib_plan_commitment, plan.plan_digest) {
+                                                            match !|publication_and_identities|::bytes32_eq(input.contrib_plan_commitment, plan.plan_digest) {
                                                                 true -> REPLAY_ERR_STACK_CONTRIB_COMMITMENT,
                                                                 false -> REPLAY_OK
                                                             }
@@ -1095,12 +1098,8 @@ machine validate_foreign_provider_binding_with_flag(
                                                     let kernel_matches: bool8 = match plans_sorted {
                                                         true ->
                                                             input.kernel_is_provider_plan && input.kernel_plan_report_identity == plan.report_identity
-                                                                && |pi|::bytes32_eq(input.kernel_plan_commitment, plan.plan_digest) && plan_contains_raw_requirement(
-                                                                plan,
-                                                                plan_reqs,
-                                                                req_bytes,
-                                                                requirement
-                                                            ),
+                                                                && |publication_and_identities|::bytes32_eq(input.kernel_plan_commitment, plan.plan_digest)
+                                                                && plan_contains_raw_requirement(plan, plan_reqs, req_bytes, requirement),
                                                         false ->
                                                             input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
                                                                 selected_plans,
@@ -1303,13 +1302,13 @@ machine validate_plan_reqs_strict_loop(
     let outcome: bool8 = match index < end {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < end {
+            let next_index: u64 = index + 1u64;
+            match next_index < end {
                 false -> true,
                 true ->
-                    match cmp_req_spans(plan_reqs[index].requirement, plan_reqs[next_idx].requirement, req_bytes) == CMP_LT {
+                    match cmp_req_spans(plan_reqs[index].requirement, plan_reqs[next_index].requirement, req_bytes) == CMP_LT {
                         false -> false,
-                        true -> validate_plan_reqs_strict_loop(plan_reqs, req_bytes, next_idx, end)
+                        true -> validate_plan_reqs_strict_loop(plan_reqs, req_bytes, next_index, end)
                     }
             }
         }
@@ -1391,22 +1390,22 @@ machine validate_reported_execs_loop(
         false -> REPLAY_OK,
         true -> {
             let current: @ProviderExecutionReportKey = @reported[index];
-            let order_err: u64 = match index > 0u64 {
+            let order_error: u64 = match index > 0u64 {
                 false -> REPLAY_OK,
                 true -> {
-                    let prev: @ProviderExecutionReportKey = @reported[index - 1u64];
-                    match cmp_exec_roster_triple(prev, current, req_bytes) != CMP_LT {
+                    let previous: @ProviderExecutionReportKey = @reported[index - 1u64];
+                    match cmp_exec_roster_triple(previous, current, req_bytes) != CMP_LT {
                         true -> REPLAY_ERR_EXECUTIONS_NOT_CANONICAL,
                         false ->
-                            match req_spans_eq(prev.requirement, current.requirement, req_bytes) {
+                            match req_spans_eq(previous.requirement, current.requirement, req_bytes) {
                                 true -> REPLAY_ERR_EXECUTIONS_DUPLICATE_REQUIREMENT,
                                 false -> REPLAY_OK
                             }
                     }
                 }
             };
-            match order_err != REPLAY_OK {
-                true -> order_err,
+            match order_error != REPLAY_OK {
+                true -> order_error,
                 false -> {
                     let found: PlanLookupResult = bsearch_plan_by_report_id(plans, current.ids.provider_plan_report_identity, 0u64, plans.length);
                     match found.found && found.plan_index < plans.length {
@@ -1492,9 +1491,9 @@ machine report_keys_is_sorted_loop(
     let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            let prev: ProviderExecutionReportKey = buffer[index - 1u64];
+            let previous: ProviderExecutionReportKey = buffer[index - 1u64];
             let current: ProviderExecutionReportKey = buffer[index];
-            match cmp_report_keys(@prev, @current, req_bytes) == CMP_GT {
+            match cmp_report_keys(@previous, @current, req_bytes) == CMP_GT {
                 true -> false,
                 false -> report_keys_is_sorted_loop(buffer, req_bytes, count, index + 1u64)
             }
@@ -1506,22 +1505,22 @@ machine report_keys_is_sorted_loop(
 machine report_keys_sift_down(
     buffer: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= buffer.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let left_key: ProviderExecutionReportKey = buffer[left_child];
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     let right_key: ProviderExecutionReportKey = buffer[right_child];
                     match cmp_report_keys(@left_key, @right_key, req_bytes) == CMP_LT {
                         true -> right_child,
@@ -1532,11 +1531,11 @@ machine report_keys_sift_down(
             };
             let root_key: ProviderExecutionReportKey = buffer[root_index];
             let best_key: ProviderExecutionReportKey = buffer[best_child];
-            match heap_len - best_child < heap_len - root_index && cmp_report_keys(@root_key, @best_key, req_bytes) == CMP_LT {
+            match heap_length - best_child < heap_length - root_index && cmp_report_keys(@root_key, @best_key, req_bytes) == CMP_LT {
                 true -> {
                     buffer[root_index] = best_key;
                     buffer[best_child] = root_key;
-                    report_keys_sift_down(buffer, req_bytes, heap_len, best_child)
+                    report_keys_sift_down(buffer, req_bytes, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -1547,18 +1546,18 @@ machine report_keys_sift_down(
 machine report_keys_heapify_loop(
     buffer: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= buffer.length && next_root <= heap_len
+    requires heap_length <= buffer.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            report_keys_sift_down(buffer, req_bytes, heap_len, root);
-            report_keys_heapify_loop(buffer, req_bytes, heap_len, root)
+            report_keys_sift_down(buffer, req_bytes, heap_length, root);
+            report_keys_heapify_loop(buffer, req_bytes, heap_length, root)
         }
     };
 }
@@ -1566,15 +1565,15 @@ machine report_keys_heapify_loop(
 machine report_keys_extract_loop(
     buffer: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length
-    terminates by heap_len
+    requires heap_length <= buffer.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: ProviderExecutionReportKey = buffer[0u64];
             buffer[0u64] = buffer[last];
             buffer[last] = top;
@@ -1608,29 +1607,29 @@ machine sort_report_keys_loop(
 machine dedup_report_keys_loop(
     buffer: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
-    read_idx: u64,
-    write_idx: u64,
+    read_index: u64,
+    write_index: u64,
     count: u64
 ) -> u64
-    requires write_idx <= read_idx && read_idx <= count && count <= buffer.length
-    terminates by count - read_idx
+    requires write_index <= read_index && read_index <= count && count <= buffer.length
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
-        false -> write_idx,
+    let outcome: u64 = match read_index < count {
+        false -> write_index,
         true -> {
-            let current: ProviderExecutionReportKey = buffer[read_idx];
-            let is_dup: bool8 = match write_idx > 0u64 {
+            let current: ProviderExecutionReportKey = buffer[read_index];
+            let is_dup: bool8 = match write_index > 0u64 {
                 false -> false,
                 true -> {
-                    let prev: ProviderExecutionReportKey = buffer[write_idx - 1u64];
-                    cmp_report_keys(@prev, @current, req_bytes) == CMP_EQ
+                    let previous: ProviderExecutionReportKey = buffer[write_index - 1u64];
+                    cmp_report_keys(@previous, @current, req_bytes) == CMP_EQ
                 }
             };
             match is_dup {
-                true -> dedup_report_keys_loop(buffer, req_bytes, read_idx + 1u64, write_idx, count),
+                true -> dedup_report_keys_loop(buffer, req_bytes, read_index + 1u64, write_index, count),
                 false -> {
-                    buffer[write_idx] = current;
-                    dedup_report_keys_loop(buffer, req_bytes, read_idx + 1u64, write_idx + 1u64, count)
+                    buffer[write_index] = current;
+                    dedup_report_keys_loop(buffer, req_bytes, read_index + 1u64, write_index + 1u64, count)
                 }
             }
         }
@@ -1678,13 +1677,13 @@ machine boundaries_strictly_sorted_loop(
     let outcome: bool8 = match index < boundaries.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < boundaries.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < boundaries.length {
                 false -> true,
                 true ->
-                    match boundaries[index].boundary_id < boundaries[next_idx].boundary_id {
+                    match boundaries[index].boundary_id < boundaries[next_index].boundary_id {
                         false -> false,
-                        true -> boundaries_strictly_sorted_loop(boundaries, next_idx)
+                        true -> boundaries_strictly_sorted_loop(boundaries, next_index)
                     }
             }
         }
@@ -1695,27 +1694,27 @@ machine boundaries_strictly_sorted_loop(
 machine bsearch_boundary_decl(
     boundaries: @[BoundaryDeclRecord],
     target: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> UniqueRowResult
-    requires lo <= hi && hi <= boundaries.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= boundaries.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: UniqueRowResult = match lo < hi {
+    let outcome: UniqueRowResult = match lower_bound < upper_bound {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
                 true -> {
-                    let mid_id: u64 = boundaries[mid].boundary_id;
+                    let mid_id: u64 = boundaries[midpoint].boundary_id;
                     match mid_id == target {
-                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: midpoint },
                         false ->
                             match mid_id < target {
-                                true -> bsearch_boundary_decl(boundaries, target, mid + 1u64, hi),
-                                false -> bsearch_boundary_decl(boundaries, target, lo, mid)
+                                true -> bsearch_boundary_decl(boundaries, target, midpoint + 1u64, upper_bound),
+                                false -> bsearch_boundary_decl(boundaries, target, lower_bound, midpoint)
                             }
                     }
                 }
@@ -1778,18 +1777,18 @@ machine operations_strictly_sorted_loop(
     let outcome: bool8 = match index < operations.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < operations.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < operations.length {
                 false -> true,
                 true ->
                     match cmp_u64_pair(
                             operations[index].machine_id,
                             operations[index].operation_id,
-                            operations[next_idx].machine_id,
-                            operations[next_idx].operation_id
+                            operations[next_index].machine_id,
+                            operations[next_index].operation_id
                         ) == CMP_LT {
                         false -> false,
-                        true -> operations_strictly_sorted_loop(operations, next_idx)
+                        true -> operations_strictly_sorted_loop(operations, next_index)
                     }
             }
         }
@@ -1801,27 +1800,27 @@ machine bsearch_sole_operation(
     operations: @[TerminalOperationRecord],
     machine_id: u64,
     operation_id: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> UniqueRowResult
-    requires lo <= hi && hi <= operations.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= operations.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: UniqueRowResult = match lo < hi {
+    let outcome: UniqueRowResult = match lower_bound < upper_bound {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
                 true -> {
-                    let cmp: u8 = cmp_u64_pair(operations[mid].machine_id, operations[mid].operation_id, machine_id, operation_id);
+                    let cmp: u8 = cmp_u64_pair(operations[midpoint].machine_id, operations[midpoint].operation_id, machine_id, operation_id);
                     match cmp == CMP_EQ {
-                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: midpoint },
                         false ->
                             match cmp == CMP_LT {
-                                true -> bsearch_sole_operation(operations, machine_id, operation_id, mid + 1u64, hi),
-                                false -> bsearch_sole_operation(operations, machine_id, operation_id, lo, mid)
+                                true -> bsearch_sole_operation(operations, machine_id, operation_id, midpoint + 1u64, upper_bound),
+                                false -> bsearch_sole_operation(operations, machine_id, operation_id, lower_bound, midpoint)
                             }
                     }
                 }
@@ -1837,7 +1836,7 @@ machine find_sole_operation_loop(
     operation_id: u64,
     index: u64,
     has_match: bool8,
-    matched_idx: u64
+    matched_index: u64
 ) -> UniqueRowResult
     requires index <= operations.length
     terminates by operations.length - index
@@ -1845,12 +1844,12 @@ machine find_sole_operation_loop(
     let outcome: UniqueRowResult = match index < operations.length {
         false ->
             match has_match {
-                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_index },
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
             },
         true ->
             match operations[index].machine_id == machine_id && operations[index].operation_id == operation_id {
-                false -> find_sole_operation_loop(operations, machine_id, operation_id, index + 1u64, has_match, matched_idx),
+                false -> find_sole_operation_loop(operations, machine_id, operation_id, index + 1u64, has_match, matched_index),
                 true ->
                     match has_match {
                         true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
@@ -1883,18 +1882,18 @@ machine completions_strictly_sorted_loop(
     let outcome: bool8 = match index < completions.length {
         false -> true,
         true -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx < completions.length {
+            let next_index: u64 = index + 1u64;
+            match next_index < completions.length {
                 false -> true,
                 true ->
                     match cmp_u64_pair(
                             completions[index].machine_id,
                             completions[index].edge_id,
-                            completions[next_idx].machine_id,
-                            completions[next_idx].edge_id
+                            completions[next_index].machine_id,
+                            completions[next_index].edge_id
                         ) == CMP_LT {
                         false -> false,
-                        true -> completions_strictly_sorted_loop(completions, next_idx)
+                        true -> completions_strictly_sorted_loop(completions, next_index)
                     }
             }
         }
@@ -1906,27 +1905,27 @@ machine bsearch_sole_external_completion(
     completions: @[ExternalCompletionRecord],
     machine_id: u64,
     edge_id: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> UniqueRowResult
-    requires lo <= hi && hi <= completions.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= completions.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: UniqueRowResult = match lo < hi {
+    let outcome: UniqueRowResult = match lower_bound < upper_bound {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+            let span: u64 = upper_bound - lower_bound;
+            let midpoint: u64 = lower_bound + (span / 2u64);
+            match midpoint >= lower_bound && midpoint < upper_bound && (upper_bound - (midpoint + 1u64)) < span && (midpoint - lower_bound) < span {
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
                 true -> {
-                    let cmp: u8 = cmp_u64_pair(completions[mid].machine_id, completions[mid].edge_id, machine_id, edge_id);
+                    let cmp: u8 = cmp_u64_pair(completions[midpoint].machine_id, completions[midpoint].edge_id, machine_id, edge_id);
                     match cmp == CMP_EQ {
-                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: midpoint },
                         false ->
                             match cmp == CMP_LT {
-                                true -> bsearch_sole_external_completion(completions, machine_id, edge_id, mid + 1u64, hi),
-                                false -> bsearch_sole_external_completion(completions, machine_id, edge_id, lo, mid)
+                                true -> bsearch_sole_external_completion(completions, machine_id, edge_id, midpoint + 1u64, upper_bound),
+                                false -> bsearch_sole_external_completion(completions, machine_id, edge_id, lower_bound, midpoint)
                             }
                     }
                 }
@@ -1942,7 +1941,7 @@ machine find_sole_external_completion_loop(
     edge_id: u64,
     index: u64,
     has_match: bool8,
-    matched_idx: u64
+    matched_index: u64
 ) -> UniqueRowResult
     requires index <= completions.length
     terminates by completions.length - index
@@ -1950,12 +1949,12 @@ machine find_sole_external_completion_loop(
     let outcome: UniqueRowResult = match index < completions.length {
         false ->
             match has_match {
-                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_index },
                 false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
             },
         true ->
             match completions[index].machine_id == machine_id && completions[index].edge_id == edge_id {
-                false -> find_sole_external_completion_loop(completions, machine_id, edge_id, index + 1u64, has_match, matched_idx),
+                false -> find_sole_external_completion_loop(completions, machine_id, edge_id, index + 1u64, has_match, matched_index),
                 true ->
                     match has_match {
                         true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
@@ -2057,7 +2056,7 @@ machine build_required_report_key(
     plans_sorted: bool8,
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
-    out_key: @mutable ProviderExecutionReportKey
+    output_key: @mutable ProviderExecutionReportKey
 ) -> u64 {
     let found: PlanLookupResult = find_plan_by_report_id_with_flag(selected_plans, plans_sorted, exec_ids.provider_plan_report_identity);
     let outcome: u64 = match found.found && found.plan_index < selected_plans.length {
@@ -2065,8 +2064,8 @@ machine build_required_report_key(
         true -> {
             let plan: @SelectedProviderPlanRecord = @selected_plans[found.plan_index];
             let selected_req: ReqSpan = selected_requirement_identity(plan, plan_reqs, req_bytes, requirement);
-            out_key.requirement = selected_req;
-            out_key.ids = exec_ids;
+            output_key.requirement = selected_req;
+            output_key.ids = exec_ids;
             REPLAY_OK
         }
     };
@@ -2192,8 +2191,8 @@ machine resolve_foreign_call_owner(
 ) -> ResolvedForeignOwner {
     let outcome: ResolvedForeignOwner = match foreign.owner_kind {
         0u8 -> {
-            let op_match: UniqueRowResult = find_sole_operation(operations, flags.operations_sorted, foreign.machine_id, foreign.owner_id);
-            match op_match.kind == ROW_MATCH_UNIQUE && op_match.row_index < operations.length {
+            let operation_match: UniqueRowResult = find_sole_operation(operations, flags.operations_sorted, foreign.machine_id, foreign.owner_id);
+            match operation_match.kind == ROW_MATCH_UNIQUE && operation_match.row_index < operations.length {
                 false ->
                     ResolvedForeignOwner {
                         status: REPLAY_ERR_NON_UNIQUE_FOREIGN_OPERATION,
@@ -2202,7 +2201,7 @@ machine resolve_foreign_call_owner(
                         external_completion_subkind: 0u8
                     },
                 true -> {
-                    let operation: @TerminalOperationRecord = @operations[op_match.row_index];
+                    let operation: @TerminalOperationRecord = @operations[operation_match.row_index];
                     match !operation.is_boundary_call {
                         true ->
                             ResolvedForeignOwner {

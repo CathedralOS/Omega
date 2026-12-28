@@ -326,37 +326,40 @@ machine reduce(
         },
         tag == |proposition|::LESS_OR_EQUAL && edge.source != 0 && edge.source <= locals.slots.length && edge.payload_len_place != 0 && edge.payload_slot != 0 -> {
             let home: |homes|::Place = locals.slots[edge.source - 1];
-            let lhs_end: u64 = operands.right;
-            let rhs_end: u64 = end;
-            match operands.left < lhs_end && lhs_end < rhs_end && rhs_end <= bytes.length {
+            let left_hand_side_end: u64 = operands.right;
+            let right_hand_side_end: u64 = end;
+            match operands.left < left_hand_side_end && left_hand_side_end < right_hand_side_end && right_hand_side_end <= bytes.length {
                 false -> false,
                 true -> {
-                    mutable lhs_r: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
-                    let lhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable lhs_r, bytes);
-                    let lhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable lhs_r, bytes);
-                    let lhs_root: |wire|::ReadU64Result = |wire|::read_id(@mutable lhs_r, bytes);
+                    mutable left_operand_reader: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
+                    let left_hand_side_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable left_operand_reader, bytes);
+                    let left_hand_side_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable left_operand_reader, bytes);
+                    let left_hand_side_root: |wire|::ReadU64Result = |wire|::read_id(@mutable left_operand_reader, bytes);
                     mutable lhs_path: |homes|::FieldPath;
-                    let lhs_ps: u8 = |homes|::read_field_path(@mutable lhs_r, bytes, false, @mutable lhs_path);
-                    let lhs_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable lhs_r, bytes);
-                    mutable rhs_r: |wire|::WireReader = |wire|::WireReader { offset: operands.right };
-                    let rhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable rhs_r, bytes);
-                    let rhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable rhs_r, bytes);
-                    let rhs_root: |wire|::ReadU64Result = |wire|::read_id(@mutable rhs_r, bytes);
+                    let left_hand_side_ps: u8 = |homes|::read_field_path(@mutable left_operand_reader, bytes, false, @mutable lhs_path);
+                    let left_hand_side_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable left_operand_reader, bytes);
+                    mutable right_operand_reader: |wire|::WireReader = |wire|::WireReader { offset: operands.right };
+                    let right_hand_side_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable right_operand_reader, bytes);
+                    let right_hand_side_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable right_operand_reader, bytes);
+                    let right_hand_side_root: |wire|::ReadU64Result = |wire|::read_id(@mutable right_operand_reader, bytes);
                     mutable rhs_path: |homes|::FieldPath;
-                    let rhs_ps: u8 = |homes|::read_field_path(@mutable rhs_r, bytes, false, @mutable rhs_path);
-                    let rhs_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable rhs_r, bytes);
-                    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+                    let right_hand_side_ps: u8 = |homes|::read_field_path(@mutable right_operand_reader, bytes, false, @mutable rhs_path);
+                    let right_hand_side_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable right_operand_reader, bytes);
+                    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
                     match {
-                        lhs_cnt.status != |err|::CODEC_OK || lhs_cnt.value != 1u32 || lhs_tag.status != |err|::CODEC_OK || lhs_tag.value != 35u8 -> false,
-                        lhs_root.status != |err|::CODEC_OK || |homes|::local_id(locals, lhs_root.value) != locals.result_place -> false,
-                        lhs_ps != |err|::CODEC_OK || lhs_path.len != 2u64 || lhs_path.segments[0].tag != |paths|::SEG_CASE || lhs_path.segments[1].tag != |paths|::SEG_FIELD ->
+                        left_hand_side_count.status != |err|::CODEC_OK || left_hand_side_count.value != 1u32 || left_hand_side_tag.status != |err|::CODEC_OK || left_hand_side_tag.value != 35u8 ->
                             false,
-                        lhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(lhs_ty.value), u64_ty) || lhs_r.offset != lhs_end ->
+                        left_hand_side_root.status != |err|::CODEC_OK || |homes|::local_id(locals, left_hand_side_root.value) != locals.result_place -> false,
+                        left_hand_side_ps != |err|::CODEC_OK || lhs_path.len != 2u64 || lhs_path.segments[0].tag != |paths|::SEG_CASE || lhs_path.segments[1].tag != |paths|::SEG_FIELD ->
                             false,
-                        rhs_cnt.status != |err|::CODEC_OK || rhs_cnt.value != 1u32 || rhs_tag.status != |err|::CODEC_OK || rhs_tag.value != 36u8 -> false,
-                        rhs_root.status != |err|::CODEC_OK || |homes|::local_id(locals, rhs_root.value) != edge.payload_len_place -> false,
-                        rhs_ps != |err|::CODEC_OK || rhs_path.len != 0u64 -> false,
-                        rhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(rhs_ty.value), u64_ty) || rhs_r.offset != rhs_end ->
+                        left_hand_side_type.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(left_hand_side_type.value), u64_type) || left_operand_reader.offset != left_hand_side_end ->
+                            false,
+                        right_hand_side_count.status != |err|::CODEC_OK || right_hand_side_count.value != 1u32 || right_hand_side_tag.status != |err|::CODEC_OK || right_hand_side_tag.value != 36u8 ->
+                            false,
+                        right_hand_side_root.status != |err|::CODEC_OK || |homes|::local_id(locals, right_hand_side_root.value) != edge.payload_len_place ->
+                            false,
+                        right_hand_side_ps != |err|::CODEC_OK || rhs_path.len != 0u64 -> false,
+                        right_hand_side_type.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(right_hand_side_type.value), u64_type) || right_operand_reader.offset != right_hand_side_end ->
                             false,
                         _ -> {
                             let case_key: u64 = lhs_path.segments[0].value;
@@ -461,25 +464,25 @@ machine bound_implies(
 public machine interval_implies(
     iv: |ranges|::ScalarInterval,
     goal_relation: u8,
-    param_on_left: bool8,
+    parameter_on_left: bool8,
     goal_constant: |conditions|::Term,
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> bool8 {
     let outcome: bool8 = match goal_constant {
         |conditions|::Term::Constant { bits } -> {
-            match !iv.valid || iv.lo > iv.hi || ty.width == 0 || ty.width > 64 {
+            match !iv.valid || iv.lo > iv.hi || scalar_type.width == 0 || scalar_type.width > 64 {
                 true -> false,
                 false -> {
-                    let bound_value: i128 = integer_value(bits, ty.signed);
+                    let bound_value: i128 = integer_value(bits, scalar_type.signed);
                     match {
                         goal_relation == |proposition|::EQUAL -> iv.lo == bound_value && iv.hi == bound_value,
                         goal_relation == |proposition|::LESS ->
-                            match param_on_left {
+                            match parameter_on_left {
                                 true -> iv.hi < bound_value,
                                 false -> bound_value < iv.lo
                             },
                         goal_relation == |proposition|::LESS_OR_EQUAL ->
-                            match param_on_left {
+                            match parameter_on_left {
                                 true -> iv.hi <= bound_value,
                                 false -> bound_value <= iv.lo
                             },
@@ -553,14 +556,16 @@ public machine forwarded_clauses_match(
                 let expected_id: u64 = (total -| remaining) +| 1;
                 let cid: |wire|::ReadU64Result = |wire|::read_id(cr, bytes);
                 let kid: |wire|::ReadU64Result = |wire|::read_id(kr, bytes);
-                let cb: |terms|::TermTableBeginResult = |terms|::term_table_begin(cr, bytes, 1);
+                let term_table_begin_result: |terms|::TermTableBeginResult = |terms|::term_table_begin(cr, bytes, 1);
                 let kb: |terms|::TermTableBeginResult = |terms|::term_table_begin(kr, bytes, 1);
-                mutable cs: |terms|::TermTableStack = cb.stack;
+                mutable cs: |terms|::TermTableStack = term_table_begin_result.stack;
                 mutable ks: |terms|::TermTableStack = kb.stack;
                 match {
                     cid.status != |err|::CODEC_OK || kid.status != |err|::CODEC_OK || cid.value != expected_id || kid.value != expected_id -> false,
-                    cb.status != |err|::CODEC_OK || kb.status != |err|::CODEC_OK || cb.stack.row_count == 0 || cb.stack.row_count != kb.stack.row_count -> false,
-                    !match_rows(bytes, cr, kr, @mutable cs, @mutable ks, cb.stack.row_count, caller_res, callee_res, caller_param, callee_param) -> false,
+                    term_table_begin_result.status != |err|::CODEC_OK || kb.status != |err|::CODEC_OK || term_table_begin_result.stack.row_count == 0 || term_table_begin_result.stack.row_count != kb.stack.row_count ->
+                        false,
+                    !match_rows(bytes, cr, kr, @mutable cs, @mutable ks, term_table_begin_result.stack.row_count, caller_res, callee_res, caller_param, callee_param) ->
+                        false,
                     _ -> match_clause_list(bytes, cr, kr, total, remaining - 1, caller_res, callee_res, caller_param, callee_param)
                 }
             }

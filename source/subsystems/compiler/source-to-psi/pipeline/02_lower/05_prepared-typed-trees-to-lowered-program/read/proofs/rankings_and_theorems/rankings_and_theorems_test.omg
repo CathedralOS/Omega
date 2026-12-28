@@ -1,6 +1,6 @@
-use rankings.omg as rk;
-use rankings_and_theorems.omg as ep;
-use theorems.omg as thm;
+use rankings.omg;
+use rankings_and_theorems.omg;
+use theorems.omg;
 
 public trait Stage05RankingsAndTheoremsTests {
     machine run()
@@ -26,21 +26,21 @@ public machine test_ranking_substitution_and_lexicographic()
     crashes? Trap
 {
     // Distance operand evaluation order & context selection.
-    let plan1: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, false);
-    assert_true(plan1.eval_upper_first && plan1.lower_context == |rk|::CTX_FROM_UPPER && plan1.upper_context == |rk|::CTX_NONE);
+    let first_distance_order_plan: |rankings|::DistanceOrderPlan = |rankings|::plan_distance_operands(true, false);
+    assert_true(first_distance_order_plan.eval_upper_first && first_distance_order_plan.lower_context == |rankings|::CTX_FROM_UPPER && first_distance_order_plan.upper_context == |rankings|::CTX_NONE);
 
-    let plan2: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(false, true);
-    assert_true(!plan2.eval_upper_first && plan2.lower_context == |rk|::CTX_NONE && plan2.upper_context == |rk|::CTX_FROM_LOWER);
+    let second_distance_order_plan: |rankings|::DistanceOrderPlan = |rankings|::plan_distance_operands(false, true);
+    assert_true(!second_distance_order_plan.eval_upper_first && second_distance_order_plan.lower_context == |rankings|::CTX_NONE && second_distance_order_plan.upper_context == |rankings|::CTX_FROM_LOWER);
 
-    let plan3: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, true);
-    assert_true(!plan3.eval_upper_first && plan3.lower_context == |rk|::CTX_CATALOG_U64 && plan3.upper_context == |rk|::CTX_FROM_LOWER);
+    let third_distance_order_plan: |rankings|::DistanceOrderPlan = |rankings|::plan_distance_operands(true, true);
+    assert_true(!third_distance_order_plan.eval_upper_first && third_distance_order_plan.lower_context == |rankings|::CTX_CATALOG_U64 && third_distance_order_plan.upper_context == |rankings|::CTX_FROM_LOWER);
 
     // Match the owner of a lexicographic measure.
     let measure_path: [u64; 3] = [10u64, 20u64, 30u64];
     let owner_ok: [u64; 2] = [10u64, 20u64];
     let owner_bad: [u64; 2] = [10u64, 99u64];
-    assert_true(|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_ok[..]));
-    assert_true(!|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_bad[..]));
+    assert_true(|rankings|::measure_owner_prefix_matches(@measure_path[..], @owner_ok[..]));
+    assert_true(!|rankings|::measure_owner_prefix_matches(@measure_path[..], @owner_bad[..]));
 
     // O(N) iterative measure slot substitution:
     // Node 0: Slot(0)
@@ -49,71 +49,92 @@ public machine test_ranking_substitution_and_lexicographic()
     // Node 3: Strict(left=1, right=2)
     // Node 4: Bool(true) -> unsupported
     // Node 5: Slot(1) -> outside subject
-    let source: [|rk|::RankExprNode; 6] = [
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_SLOT,
+    let source: [|rankings|::RankExprNode; 6] = [
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_SLOT,
             value: 0u64,
             child0: 0u64,
             child1: 0u64,
             call_is_plain_machine: false
         },
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_INT,
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_INT,
             value: 10u64,
             child0: 0u64,
             child1: 0u64,
             call_is_plain_machine: false
         },
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_FIELD,
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_FIELD,
             value: 3u64,
             child0: 0u64,
             child1: 0u64,
             call_is_plain_machine: false
         },
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_STRICT,
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_STRICT,
             value: 1u64,
             child0: 1u64,
             child1: 2u64,
             call_is_plain_machine: false
         },
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_BOOL,
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_BOOL,
             value: 1u64,
             child0: 0u64,
             child1: 0u64,
             call_is_plain_machine: false
         },
-        |rk|::RankExprNode {
-            kind: |rk|::EXPR_SLOT,
+        |rankings|::RankExprNode {
+            kind: |rankings|::EXPR_SLOT,
             value: 1u64,
             child0: 0u64,
             child1: 0u64,
             call_is_plain_machine: false
         }
     ];
-    mutable out: [|rk|::RankExprNode; 16];
-    mutable frames: [|rk|::RankingFrame; 16];
-    mutable vals: [u64; 16];
+    mutable output_buffer: [|rankings|::RankExprNode; 16];
+    mutable frames: [|rankings|::RankingFrame; 16];
+    mutable values: [u64; 16];
 
-    let ok_res: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 3u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
-    assert_true(ok_res.ok && ok_res.node_count == 3u64 && ok_res.root_id < 16u64);
-    assert_true(out[ok_res.root_id].kind == |rk|::EXPR_STRICT);
-    let field_id: u64 = out[ok_res.root_id].child1;
+    let valid_result: |rankings|::SubstResult = |rankings|::substitute_measure_slot(
+        @source[..],
+        3u64,
+        777u64,
+        @mutable output_buffer[..],
+        @mutable frames[..],
+        @mutable values[..]
+    );
+    assert_true(valid_result.ok && valid_result.node_count == 3u64 && valid_result.root_id < 16u64);
+    assert_true(output_buffer[valid_result.root_id].kind == |rankings|::EXPR_STRICT);
+    let field_id: u64 = output_buffer[valid_result.root_id].child1;
     match field_id < 16u64 {
         true -> {
-            assert_true(out[field_id].kind == |rk|::EXPR_FIELD && out[field_id].child0 == 777u64);
+            assert_true(output_buffer[field_id].kind == |rankings|::EXPR_FIELD && output_buffer[field_id].child0 == 777u64);
         },
         false -> {
             crash Trap;
         }
     };
 
-    let bad_bool: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 4u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
+    let bad_bool: |rankings|::SubstResult = |rankings|::substitute_measure_slot(
+        @source[..],
+        4u64,
+        777u64,
+        @mutable output_buffer[..],
+        @mutable frames[..],
+        @mutable values[..]
+    );
     assert_true(!bad_bool.ok);
 
-    let bad_slot: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 5u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
+    let bad_slot: |rankings|::SubstResult = |rankings|::substitute_measure_slot(
+        @source[..],
+        5u64,
+        777u64,
+        @mutable output_buffer[..],
+        @mutable frames[..],
+        @mutable values[..]
+    );
     assert_true(!bad_slot.ok);
 }
 
@@ -121,7 +142,7 @@ public machine test_theorem_contracts_and_citations()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
 {
-    let clean_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let clean_hdr: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -134,9 +155,9 @@ public machine test_theorem_contracts_and_citations()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    assert_true(|thm|::validate_theorem_contract_header(clean_hdr) == |thm|::THM_OK);
+    assert_true(|theorems|::validate_theorem_contract_header(clean_hdr) == |theorems|::THM_OK);
 
-    let mut_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let mutable_header: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -149,9 +170,9 @@ public machine test_theorem_contracts_and_citations()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    assert_true(|thm|::validate_theorem_contract_header(mut_hdr) == |thm|::THM_REJECT);
+    assert_true(|theorems|::validate_theorem_contract_header(mutable_header) == |theorems|::THM_REJECT);
 
-    let default_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let default_hdr: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -164,9 +185,9 @@ public machine test_theorem_contracts_and_citations()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    assert_true(|thm|::validate_theorem_contract_header(default_hdr) == |thm|::THM_REJECT);
+    assert_true(|theorems|::validate_theorem_contract_header(default_hdr) == |theorems|::THM_REJECT);
 
-    let lifetime_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let lifetime_hdr: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -179,12 +200,12 @@ public machine test_theorem_contracts_and_citations()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    assert_true(|thm|::validate_theorem_contract_header(lifetime_hdr) == |thm|::THM_UNSERVED);
+    assert_true(|theorems|::validate_theorem_contract_header(lifetime_hdr) == |theorems|::THM_UNSERVED);
 
-    let formals: [|thm|::FormalParamRow; 1] = [|thm|::FormalParamRow { machine_id: 1u64, binder: 42u64, proof_position: 0u64 }];
+    let formals: [|theorems|::FormalParamRow; 1] = [|theorems|::FormalParamRow { machine_id: 1u64, binder: 42u64, proof_position: 0u64 }];
 
     // Formal proof parameter forwarding succeeds.
-    let formal_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+    let formal_argument: |theorems|::TheoremCitationInput = |theorems|::TheoremCitationInput {
         has_authored_app: false,
         has_app: false,
         has_evidence_projection: false,
@@ -199,11 +220,11 @@ public machine test_theorem_contracts_and_citations()
         is_entered_machine: false,
         target_has_only_proof_params: true
     };
-    let formal_res: |thm|::TheoremSourceResult = |thm|::classify_theorem_source(1u64, formal_arg, @formals[..]);
-    assert_true(formal_res.status == |thm|::THM_OK && formal_res.source_kind == |thm|::SRC_FORMAL && formal_res.id_or_position == 0u64);
+    let formal_result: |theorems|::TheoremSourceResult = |theorems|::classify_theorem_source(1u64, formal_argument, @formals[..]);
+    assert_true(formal_result.status == |theorems|::THM_OK && formal_result.source_kind == |theorems|::SRC_FORMAL && formal_result.id_or_position == 0u64);
 
     // Const literal -> Reject; half-application -> ForeignIdentity; nested app -> Unserved.
-    let lit_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+    let literal_argument: |theorems|::TheoremCitationInput = |theorems|::TheoremCitationInput {
         has_authored_app: false,
         has_app: false,
         has_evidence_projection: false,
@@ -218,9 +239,9 @@ public machine test_theorem_contracts_and_citations()
         is_entered_machine: true,
         target_has_only_proof_params: true
     };
-    assert_true(|thm|::classify_theorem_source(1u64, lit_arg, @formals[..]).status == |thm|::THM_REJECT);
+    assert_true(|theorems|::classify_theorem_source(1u64, literal_argument, @formals[..]).status == |theorems|::THM_REJECT);
 
-    let half_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+    let half_argument: |theorems|::TheoremCitationInput = |theorems|::TheoremCitationInput {
         has_authored_app: true,
         has_app: false,
         has_evidence_projection: false,
@@ -235,9 +256,9 @@ public machine test_theorem_contracts_and_citations()
         is_entered_machine: true,
         target_has_only_proof_params: true
     };
-    assert_true(|thm|::classify_theorem_source(1u64, half_arg, @formals[..]).status == |thm|::THM_FOREIGN);
+    assert_true(|theorems|::classify_theorem_source(1u64, half_argument, @formals[..]).status == |theorems|::THM_FOREIGN);
 
-    let nested_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+    let nested_argument: |theorems|::TheoremCitationInput = |theorems|::TheoremCitationInput {
         has_authored_app: true,
         has_app: true,
         has_evidence_projection: false,
@@ -252,7 +273,7 @@ public machine test_theorem_contracts_and_citations()
         is_entered_machine: true,
         target_has_only_proof_params: true
     };
-    assert_true(|thm|::classify_theorem_source(1u64, nested_arg, @formals[..]).status == |thm|::THM_UNSERVED);
+    assert_true(|theorems|::classify_theorem_source(1u64, nested_argument, @formals[..]).status == |theorems|::THM_UNSERVED);
 }
 
 public machine test_stored_theorems_record_flattening_and_evidence_arrows()
@@ -261,33 +282,33 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
 {
     // Stored theorem: `inner_local.step` where `inner_local = OUTER.inner`,
     // `OUTER = { inner: { step: step_thm } }`, plus `cycle_local = cycle_local`.
-    let bindings: [|thm|::StoredBinding; 3] = [
-        |thm|::StoredBinding {
+    let bindings: [|theorems|::StoredBinding; 3] = [
+        |theorems|::StoredBinding {
             symbol: 100u64,
             is_const_with_value: true,
             is_immutable_local: false,
             init_expr: 2u64
         },
-        |thm|::StoredBinding {
+        |theorems|::StoredBinding {
             symbol: 200u64,
             is_const_with_value: false,
             is_immutable_local: true,
             init_expr: 4u64
         },
-        |thm|::StoredBinding {
+        |theorems|::StoredBinding {
             symbol: 300u64,
             is_const_with_value: false,
             is_immutable_local: true,
             init_expr: 5u64
         }
     ];
-    let fields: [|thm|::StoredField; 2] = [
-        |thm|::StoredField { name_atom: 2u64, value_expr: 0u64 },
-        |thm|::StoredField { name_atom: 1u64, value_expr: 1u64 }
+    let fields: [|theorems|::StoredField; 2] = [
+        |theorems|::StoredField { name_atom: 2u64, value_expr: 0u64 },
+        |theorems|::StoredField { name_atom: 1u64, value_expr: 1u64 }
     ];
-    let exprs: [|thm|::StoredExpr; 6] = [
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_MACHINE_VAL,
+    let expressions: [|theorems|::StoredExpr; 6] = [
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_MACHINE_VAL,
             is_case_literal: false,
             target_symbol: 999u64,
             receiver_expr: 0u64,
@@ -297,8 +318,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             machine_val_plain: true,
             target_has_params: false
         },
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_STRUCT_LIT,
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_STRUCT_LIT,
             is_case_literal: false,
             target_symbol: 0u64,
             receiver_expr: 0u64,
@@ -308,8 +329,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             machine_val_plain: false,
             target_has_params: false
         },
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_STRUCT_LIT,
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_STRUCT_LIT,
             is_case_literal: false,
             target_symbol: 0u64,
             receiver_expr: 0u64,
@@ -319,8 +340,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             machine_val_plain: false,
             target_has_params: false
         },
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_NAME,
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_NAME,
             is_case_literal: false,
             target_symbol: 100u64,
             receiver_expr: 0u64,
@@ -330,8 +351,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             machine_val_plain: false,
             target_has_params: false
         },
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_MEMBER,
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_MEMBER,
             is_case_literal: false,
             target_symbol: 0u64,
             receiver_expr: 3u64,
@@ -341,8 +362,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             machine_val_plain: false,
             target_has_params: false
         },
-        |thm|::StoredExpr {
-            kind: |thm|::EXPR_NAME,
+        |theorems|::StoredExpr {
+            kind: |theorems|::EXPR_NAME,
             is_case_literal: false,
             target_symbol: 300u64,
             receiver_expr: 0u64,
@@ -355,76 +376,80 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     ];
     mutable visited: [u64; 8];
     mutable mstack: [u64; 8];
-    mutable seen_exprs: [bool8; 16];
+    mutable seen_expressions: [bool8; 16];
 
-    let ok_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
+    let ok_stored: |theorems|::TheoremSourceResult = |theorems|::resolve_stored_theorem_into(
         @bindings[..],
-        @exprs[..],
+        @expressions[..],
         @fields[..],
         200u64,
         2u64,
         @mutable visited[..],
         @mutable mstack[..],
-        @mutable seen_exprs[..]
+        @mutable seen_expressions[..]
     );
-    assert_true(ok_stored.status == |thm|::THM_OK && ok_stored.source_kind == |thm|::SRC_NAMED && ok_stored.id_or_position == 999u64);
+    assert_true(ok_stored.status == |theorems|::THM_OK && ok_stored.source_kind == |theorems|::SRC_NAMED && ok_stored.id_or_position == 999u64);
 
-    let cyc_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
+    let cyc_stored: |theorems|::TheoremSourceResult = |theorems|::resolve_stored_theorem_into(
         @bindings[..],
-        @exprs[..],
+        @expressions[..],
         @fields[..],
         300u64,
         2u64,
         @mutable visited[..],
         @mutable mstack[..],
-        @mutable seen_exprs[..]
+        @mutable seen_expressions[..]
     );
-    assert_true(cyc_stored.status == |thm|::THM_FOREIGN);
+    assert_true(cyc_stored.status == |theorems|::THM_FOREIGN);
 
-    let missing_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
+    let missing_stored: |theorems|::TheoremSourceResult = |theorems|::resolve_stored_theorem_into(
         @bindings[..],
-        @exprs[..],
+        @expressions[..],
         @fields[..],
         404u64,
         2u64,
         @mutable visited[..],
         @mutable mstack[..],
-        @mutable seen_exprs[..]
+        @mutable seen_expressions[..]
     );
-    assert_true(missing_stored.status == |thm|::THM_REJECT);
+    assert_true(missing_stored.status == |theorems|::THM_REJECT);
 
     // O(N) theorem input numbering across scalar, record, sum.
-    let shapes: [u64; 3] = [|thm|::SHAPE_SCALAR, |thm|::SHAPE_RECORD, |thm|::SHAPE_SUM];
+    let shapes: [u64; 3] = [
+        |theorems|::SHAPE_SCALAR,
+        |theorems|::SHAPE_RECORD,
+        |theorems|::SHAPE_SUM
+    ];
     let types: [u64; 3] = [32u64, 10u64, 20u64];
-    mutable subjects: [|thm|::InputSubjectRow; 3];
-    let fl_in: |thm|::FlattenInputsResult = |thm|::flatten_theorem_inputs(@shapes[..], @types[..], @mutable subjects[..]);
-    assert_true(fl_in.status == |thm|::THM_OK && fl_in.subject_count == 3u64 && fl_in.structural_count == 2u64);
+    mutable subjects: [|theorems|::InputSubjectRow; 3];
+    let fl_in: |theorems|::FlattenInputsResult = |theorems|::flatten_theorem_inputs(@shapes[..], @types[..], @mutable subjects[..]);
+    assert_true(fl_in.status == |theorems|::THM_OK && fl_in.subject_count == 3u64 && fl_in.structural_count == 2u64);
     assert_true(subjects[0u64].value_or_place_id == 1u64 && subjects[1u64].value_or_place_id == 1u64 && subjects[2u64].value_or_place_id == 2u64);
 
     // Iterative nested record flattening: Outer { inner: Inner { x: u32, y: u32 }, z: u64 }
     // with invariant 500 on Outer and invariant 600 on Inner.
-    let recs: [|thm|::FlatRecordDesc; 3] = [
-        |thm|::FlatRecordDesc {
+    let recs: [|theorems|::FlatRecordDesc; 3] = [
+        |theorems|::FlatRecordDesc {
             type_id: 1u64,
-            shape: |thm|::SHAPE_RECORD,
+            shape: |theorems|::SHAPE_RECORD,
             fields_start: 0u64,
             fields_len: 2u64,
             invariants_start: 0u64,
             invariants_len: 1u64,
             has_erased_payload: false
         },
-        |thm|::FlatRecordDesc {
+        |theorems|::FlatRecordDesc {
             type_id: 2u64,
-            shape: |thm|::SHAPE_RECORD,
+            shape: |theorems|::SHAPE_RECORD,
             fields_start: 2u64,
             fields_len: 2u64,
             invariants_start: 1u64,
             invariants_len: 1u64,
             has_erased_payload: false
         },
-        |thm|::FlatRecordDesc {
+        |theorems|::FlatRecordDesc {
             type_id: 3u64,
-            shape: |thm|::SHAPE_SUM,
+            shape: |theorems|::SHAPE_SUM,
             fields_start: 4u64,
             fields_len: 2u64,
             invariants_start: 0u64,
@@ -432,35 +457,35 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
             has_erased_payload: false
         }
     ];
-    let rec_fields: [|thm|::FlatFieldDesc; 6] = [
-        |thm|::FlatFieldDesc {
+    let rec_fields: [|theorems|::FlatFieldDesc; 6] = [
+        |theorems|::FlatFieldDesc {
             field_id: 10u64,
-            kind: |thm|::SHAPE_RECORD,
+            kind: |theorems|::SHAPE_RECORD,
             scalar_or_type_id: 1u64
         },
-        |thm|::FlatFieldDesc {
+        |theorems|::FlatFieldDesc {
             field_id: 11u64,
-            kind: |thm|::SHAPE_SCALAR,
+            kind: |theorems|::SHAPE_SCALAR,
             scalar_or_type_id: 64u64
         },
-        |thm|::FlatFieldDesc {
+        |theorems|::FlatFieldDesc {
             field_id: 20u64,
-            kind: |thm|::SHAPE_SCALAR,
+            kind: |theorems|::SHAPE_SCALAR,
             scalar_or_type_id: 32u64
         },
-        |thm|::FlatFieldDesc {
+        |theorems|::FlatFieldDesc {
             field_id: 21u64,
-            kind: |thm|::SHAPE_SCALAR,
+            kind: |theorems|::SHAPE_SCALAR,
             scalar_or_type_id: 32u64
         },
-        |thm|::FlatFieldDesc {
+        |theorems|::FlatFieldDesc {
             field_id: 30u64,
-            kind: |thm|::SHAPE_SCALAR,
+            kind: |theorems|::SHAPE_SCALAR,
             scalar_or_type_id: 32u64
         },
-        |thm|::FlatFieldDesc {
+        |theorems|::FlatFieldDesc {
             field_id: 31u64,
-            kind: |thm|::SHAPE_SUM,
+            kind: |theorems|::SHAPE_SUM,
             scalar_or_type_id: 3u64
         }
     ];
@@ -470,15 +495,15 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     mutable fr_done: [bool8; 8];
     mutable pref: [u64; 8];
     mutable parena: [u64; 32];
-    mutable out_leaves: [|thm|::FlattenedLeaf; 8];
-    mutable out_invs: [|thm|::FlattenedInvariant; 8];
+    mutable out_leaves: [|theorems|::FlattenedLeaf; 8];
+    mutable out_invs: [|theorems|::FlattenedInvariant; 8];
     mutable w_rec: [u64; 8];
     mutable w_off: [u64; 8];
     mutable w_acc: [u64; 8];
     mutable work: [u64; 8];
     mutable state: [u64; 8];
 
-    let fl_rec: |thm|::FlattenRecordResult = |thm|::flatten_record_subject_into(
+    let fl_rec: |theorems|::FlattenRecordResult = |theorems|::flatten_record_subject_into(
         @recs[..],
         @rec_fields[..],
         @invs[..],
@@ -494,59 +519,59 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state[..]
+        @mutable state [..]
     );
-    assert_true(fl_rec.status == |thm|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
+    assert_true(fl_rec.status == |theorems|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
     // Leaf 0: [10, 20], Leaf 1: [10, 21], Leaf 2: [11]
     assert_true(out_leaves[0u64].path_len == 2u64 && out_leaves[1u64].path_len == 2u64 && out_leaves[2u64].path_len == 1u64);
     assert_true(out_invs[0u64].clause_id == 500u64 && out_invs[0u64].path_len == 0u64);
     assert_true(out_invs[1u64].clause_id == 600u64 && out_invs[1u64].path_len == 1u64);
-    assert_true(|thm|::validate_sum_shape(@recs[..], @rec_fields[..], 2u64) == |thm|::THM_OK);
+    assert_true(|theorems|::validate_sum_shape(@recs[..], @rec_fields[..], 2u64) == |theorems|::THM_OK);
 
     // Evidence arrow peeling: `(p: Pair) -> same(p.x, p.y) -> same(p.y, p.x)` vs higher-order arrow.
-    let math_nodes: [|thm|::MathTypeNode; 6] = [
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_ORDINARY,
+    let math_nodes: [|theorems|::MathTypeNode; 6] = [
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_ORDINARY,
             binder_valid: false,
             domain_node: 0u64,
             codomain_node: 0u64,
-            ordinary_shape: |thm|::SHAPE_RECORD,
+            ordinary_shape: |theorems|::SHAPE_RECORD,
             ordinary_type_id: 1u64
         },
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_APPLICATION,
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_APPLICATION,
             binder_valid: false,
             domain_node: 0u64,
             codomain_node: 0u64,
             ordinary_shape: 0u64,
             ordinary_type_id: 0u64
         },
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_APPLICATION,
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_APPLICATION,
             binder_valid: false,
             domain_node: 0u64,
             codomain_node: 0u64,
             ordinary_shape: 0u64,
             ordinary_type_id: 0u64
         },
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_ARROW,
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_ARROW,
             binder_valid: false,
             domain_node: 1u64,
             codomain_node: 2u64,
             ordinary_shape: 0u64,
             ordinary_type_id: 0u64
         },
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_ARROW,
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_ARROW,
             binder_valid: true,
             domain_node: 0u64,
             codomain_node: 3u64,
             ordinary_shape: 0u64,
             ordinary_type_id: 0u64
         },
-        |thm|::MathTypeNode {
-            kind: |thm|::MATH_ARROW,
+        |theorems|::MathTypeNode {
+            kind: |theorems|::MATH_ARROW,
             binder_valid: false,
             domain_node: 3u64,
             codomain_node: 2u64,
@@ -555,17 +580,17 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
         }
     ];
     mutable out_prems: [u64; 4];
-    let peel_ok: |thm|::EvidencePeelResult = |thm|::peel_evidence_field_arrows(@math_nodes[..], 4u64, @mutable out_prems[..]);
-    assert_true(peel_ok.status == |thm|::THM_OK && peel_ok.structural_count == 1u64 && peel_ok.premise_count == 1u64 && peel_ok.codomain_node == 2u64);
+    let peel_ok: |theorems|::EvidencePeelResult = |theorems|::peel_evidence_field_arrows(@math_nodes[..], 4u64, @mutable out_prems[..]);
+    assert_true(peel_ok.status == |theorems|::THM_OK && peel_ok.structural_count == 1u64 && peel_ok.premise_count == 1u64 && peel_ok.codomain_node == 2u64);
 
-    let peel_ho: |thm|::EvidencePeelResult = |thm|::peel_evidence_field_arrows(@math_nodes[..], 5u64, @mutable out_prems[..]);
-    assert_true(peel_ho.status == |thm|::THM_UNSERVED);
+    let peel_ho: |theorems|::EvidencePeelResult = |theorems|::peel_evidence_field_arrows(@math_nodes[..], 5u64, @mutable out_prems[..]);
+    assert_true(peel_ho.status == |theorems|::THM_UNSERVED);
 
     // Reused-buffer hex carrier key encoding: [0x0a, 0xfe] -> "0afe".
     let key_bytes: [u8; 2] = [10u8, 254u8];
-    mutable hex_buf: [u8; 8];
-    let end_pos: u64 = |thm|::encode_carrier_key_hex(@key_bytes[..], @mutable hex_buf[..], 0u64);
-    assert_true(end_pos == 4u64 && hex_buf[0u64] == 48u8 && hex_buf[1u64] == 97u8 && hex_buf[2u64] == 102u8 && hex_buf[3u64] == 101u8);
+    mutable hex_buffer: [u8; 8];
+    let end_position: u64 = |theorems|::encode_carrier_key_hex(@key_bytes[..], @mutable hex_buffer[..], 0u64);
+    assert_true(end_position == 4u64 && hex_buffer[0u64] == 48u8 && hex_buffer[1u64] == 97u8 && hex_buffer[2u64] == 102u8 && hex_buffer[3u64] == 101u8);
 }
 
 public machine test_wired_all_rankings_and_theorems_entrypoints()
@@ -573,11 +598,11 @@ public machine test_wired_all_rankings_and_theorems_entrypoints()
     crashes? Trap
 {
     // rankings.omg through facade
-    assert_true(|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 64u64));
-    assert_true(!|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 0u64));
+    assert_true(|rankings_and_theorems|::is_supported_rank_integer(|rankings|::WIDTH_BITS, 64u64));
+    assert_true(!|rankings_and_theorems|::is_supported_rank_integer(|rankings|::WIDTH_BITS, 0u64));
 
     // theorems.omg through facade
-    let ok_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let ok_hdr: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -590,7 +615,7 @@ public machine test_wired_all_rankings_and_theorems_entrypoints()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    let bad_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+    let bad_hdr: |theorems|::ContractHeaderCheck = |theorems|::ContractHeaderCheck {
         has_return_type: true,
         has_operational_flags: false,
         termination_is_no_guarantee: false,
@@ -603,8 +628,8 @@ public machine test_wired_all_rankings_and_theorems_entrypoints()
         has_exclusive_borrow: false,
         has_unserved_signature_items: false
     };
-    assert_true(|ep|::validate_theorem_contract_header(ok_hdr) == |thm|::THM_OK);
-    assert_true(|ep|::validate_theorem_contract_header(bad_hdr) == |thm|::THM_REJECT);
+    assert_true(|rankings_and_theorems|::validate_theorem_contract_header(ok_hdr) == |theorems|::THM_OK);
+    assert_true(|rankings_and_theorems|::validate_theorem_contract_header(bad_hdr) == |theorems|::THM_REJECT);
 }
 
 public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
@@ -612,7 +637,7 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
     crashes? Trap
 {
     // Positive twin: theorem-typed Value parameter (`Lemma: DoubleNonnegative`) preserves requires order and assigns erased formal index.
-    let thm_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+    let theorem_parameter: |theorems|::TheoremValueParamResult = |theorems|::classify_theorem_value_parameter(|theorems|::TheoremValueParamInput {
         is_value_type_param: true,
         annotation_resolves_to_theorem: true,
         authored_requires_count: 2u64,
@@ -620,11 +645,11 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
         existing_erased_proof_formals: 1u64,
         mathematical_carrier_count: 1u64
     });
-    assert_true(thm_param.status == |thm|::THM_OK && thm_param.param_kind == |thm|::PARAM_KIND_THEOREM_VALUE && thm_param.erased_proof_formal_index == 1u64
-        && thm_param.preserved_requires_count == 2u64);
+    assert_true(theorem_parameter.status == |theorems|::THM_OK && theorem_parameter.param_kind == |theorems|::PARAM_KIND_THEOREM_VALUE && theorem_parameter.erased_proof_formal_index == 1u64
+        && theorem_parameter.preserved_requires_count == 2u64);
 
     // Ordinary runtime value generic parameter stays PARAM_KIND_RUNTIME_VALUE.
-    let runtime_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+    let runtime_parameter: |theorems|::TheoremValueParamResult = |theorems|::classify_theorem_value_parameter(|theorems|::TheoremValueParamInput {
         is_value_type_param: true,
         annotation_resolves_to_theorem: false,
         authored_requires_count: 0u64,
@@ -632,10 +657,10 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
         existing_erased_proof_formals: 0u64,
         mathematical_carrier_count: 0u64
     });
-    assert_true(runtime_param.status == |thm|::THM_OK && runtime_param.param_kind == |thm|::PARAM_KIND_RUNTIME_VALUE);
+    assert_true(runtime_parameter.status == |theorems|::THM_OK && runtime_parameter.param_kind == |theorems|::PARAM_KIND_RUNTIME_VALUE);
 
     // Negative twin: theorem parameter with zero ensures clauses fails closed.
-    let bad_thm_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+    let invalid_theorem_parameter: |theorems|::TheoremValueParamResult = |theorems|::classify_theorem_value_parameter(|theorems|::TheoremValueParamInput {
         is_value_type_param: true,
         annotation_resolves_to_theorem: true,
         authored_requires_count: 1u64,
@@ -643,51 +668,51 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
         existing_erased_proof_formals: 0u64,
         mathematical_carrier_count: 1u64
     });
-    assert_true(bad_thm_param.status == |thm|::THM_REJECT);
+    assert_true(invalid_theorem_parameter.status == |theorems|::THM_REJECT);
 
     // ProofSupply binding positive/negative twins.
-    let supply_ok: |thm|::TheoremProofSupplyResult = |thm|::bind_theorem_proof_supply_argument(|thm|::TheoremProofSupplyInput {
+    let supply_ok: |theorems|::TheoremProofSupplyResult = |theorems|::bind_theorem_proof_supply_argument(|theorems|::TheoremProofSupplyInput {
         expected_theorem_param_count: 1u64,
         supplied_proof_arg_count: 1u64,
-        supply_source_kind: |thm|::SRC_NAMED,
+        supply_source_kind: |theorems|::SRC_NAMED,
         supply_contract_matches: true,
         formal_index: 0u64,
         caller_erased_formal_count: 0u64
     });
-    assert_true(supply_ok.status == |thm|::THM_OK && supply_ok.bound_source_kind == |thm|::SRC_NAMED);
+    assert_true(supply_ok.status == |theorems|::THM_OK && supply_ok.bound_source_kind == |theorems|::SRC_NAMED);
 
-    let supply_bad: |thm|::TheoremProofSupplyResult = |thm|::bind_theorem_proof_supply_argument(|thm|::TheoremProofSupplyInput {
+    let supply_bad: |theorems|::TheoremProofSupplyResult = |theorems|::bind_theorem_proof_supply_argument(|theorems|::TheoremProofSupplyInput {
         expected_theorem_param_count: 1u64,
         supplied_proof_arg_count: 1u64,
-        supply_source_kind: |thm|::SRC_FORMAL,
+        supply_source_kind: |theorems|::SRC_FORMAL,
         supply_contract_matches: true,
         formal_index: 2u64,
         caller_erased_formal_count: 1u64
     });
-    assert_true(supply_bad.status == |thm|::THM_REJECT);
+    assert_true(supply_bad.status == |theorems|::THM_REJECT);
 
     // TheoremApplication lowering positive/negative twins.
-    let call_ok: |thm|::TheoremFormalCallResult = |thm|::lower_theorem_formal_application(|thm|::TheoremFormalCallInput {
+    let call_ok: |theorems|::TheoremFormalCallResult = |theorems|::lower_theorem_formal_application(|theorems|::TheoremFormalCallInput {
         formal_index: 0u64,
         erased_proof_formal_count: 1u64,
         expected_arg_count: 1u64,
         actual_arg_count: 1u64,
         is_proof_only_math_lemma: true
     });
-    assert_true(call_ok.status == |thm|::THM_OK && call_ok.emits_theorem_application && call_ok.skips_scalar_contract_lowering);
+    assert_true(call_ok.status == |theorems|::THM_OK && call_ok.emits_theorem_application && call_ok.skips_scalar_contract_lowering);
 
-    let call_bad: |thm|::TheoremFormalCallResult = |thm|::lower_theorem_formal_application(|thm|::TheoremFormalCallInput {
+    let call_bad: |theorems|::TheoremFormalCallResult = |theorems|::lower_theorem_formal_application(|theorems|::TheoremFormalCallInput {
         formal_index: 1u64,
         erased_proof_formal_count: 1u64,
         expected_arg_count: 1u64,
         actual_arg_count: 1u64,
         is_proof_only_math_lemma: false
     });
-    assert_true(call_bad.status == |thm|::THM_REJECT && !call_bad.emits_theorem_application);
+    assert_true(call_bad.status == |theorems|::THM_REJECT && !call_bad.emits_theorem_application);
 }
 
 machine init_140_stored_exprs_loop(
-    exprs: @mutable [|thm|::StoredExpr],
+    exprs: @mutable [|theorems|::StoredExpr],
     index: u64
 )
     requires exprs.length == 140u64 && index <= 140u64
@@ -696,8 +721,8 @@ machine init_140_stored_exprs_loop(
     match index < 140u64 {
         false -> {},
         true -> {
-            exprs[index] = |thm|::StoredExpr {
-                kind: |thm|::EXPR_OTHER,
+            exprs[index] = |theorems|::StoredExpr {
+                kind: |theorems|::EXPR_OTHER,
                 is_case_literal: false,
                 target_symbol: 0u64,
                 receiver_expr: 0u64,
@@ -713,8 +738,8 @@ machine init_140_stored_exprs_loop(
 }
 
 machine init_80_record_chain_loop(
-    records: @mutable [|thm|::FlatRecordDesc],
-    fields: @mutable [|thm|::FlatFieldDesc],
+    records: @mutable [|theorems|::FlatRecordDesc],
+    fields: @mutable [|theorems|::FlatFieldDesc],
     index: u64
 )
     requires records.length == 80u64 && fields.length == 80u64 && index <= 80u64
@@ -723,9 +748,9 @@ machine init_80_record_chain_loop(
     match index < 80u64 {
         false -> {},
         true -> {
-            records[index] = |thm|::FlatRecordDesc {
+            records[index] = |theorems|::FlatRecordDesc {
                 type_id: index,
-                shape: |thm|::SHAPE_RECORD,
+                shape: |theorems|::SHAPE_RECORD,
                 fields_start: index,
                 fields_len: 1u64,
                 invariants_start: 0u64,
@@ -733,14 +758,14 @@ machine init_80_record_chain_loop(
                 has_erased_payload: false
             };
             fields[index] = match index < 79u64 {
-                true -> |thm|::FlatFieldDesc {
+                true -> |theorems|::FlatFieldDesc {
                         field_id: index,
-                        kind: |thm|::SHAPE_RECORD,
+                        kind: |theorems|::SHAPE_RECORD,
                         scalar_or_type_id: index + 1u64
                     },
-                false -> |thm|::FlatFieldDesc {
+                false -> |theorems|::FlatFieldDesc {
                         field_id: index,
-                        kind: |thm|::SHAPE_SCALAR,
+                        kind: |theorems|::SHAPE_SCALAR,
                         scalar_or_type_id: 42u64
                     }
             };
@@ -750,7 +775,7 @@ machine init_80_record_chain_loop(
 }
 
 machine init_70_arrow_chain_loop(
-    nodes: @mutable [|thm|::MathTypeNode],
+    nodes: @mutable [|theorems|::MathTypeNode],
     index: u64
 )
     requires nodes.length == 72u64 && index <= 70u64
@@ -758,30 +783,30 @@ machine init_70_arrow_chain_loop(
 {
     match index < 70u64 {
         false -> {
-            nodes[70u64] = |thm|::MathTypeNode {
-                kind: |thm|::MATH_ORDINARY,
+            nodes[70u64] = |theorems|::MathTypeNode {
+                kind: |theorems|::MATH_ORDINARY,
                 binder_valid: false,
                 domain_node: 0u64,
                 codomain_node: 0u64,
-                ordinary_shape: |thm|::SHAPE_SCALAR,
+                ordinary_shape: |theorems|::SHAPE_SCALAR,
                 ordinary_type_id: 1u64
             };
-            nodes[71u64] = |thm|::MathTypeNode {
-                kind: |thm|::MATH_APPLICATION,
+            nodes[71u64] = |theorems|::MathTypeNode {
+                kind: |theorems|::MATH_APPLICATION,
                 binder_valid: false,
                 domain_node: 0u64,
                 codomain_node: 0u64,
-                ordinary_shape: |thm|::SHAPE_OTHER,
+                ordinary_shape: |theorems|::SHAPE_OTHER,
                 ordinary_type_id: 0u64
             };
         },
         true -> {
-            nodes[index] = |thm|::MathTypeNode {
-                kind: |thm|::MATH_ARROW,
+            nodes[index] = |theorems|::MathTypeNode {
+                kind: |theorems|::MATH_ARROW,
                 binder_valid: false,
                 domain_node: 71u64,
                 codomain_node: index + 1u64,
-                ordinary_shape: |thm|::SHAPE_OTHER,
+                ordinary_shape: |theorems|::SHAPE_OTHER,
                 ordinary_type_id: 0u64
             };
             init_70_arrow_chain_loop(nodes, index + 1u64)
@@ -794,12 +819,12 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     crashes? Trap
 {
     // 1. resolve_stored_theorem_into across 140 expressions (> legacy 128 cap).
-    let bindings: [|thm|::StoredBinding; 1] = [|thm|::StoredBinding { symbol: 10u64, is_const_with_value: true, is_immutable_local: false, init_expr: 138u64 }];
-    let stored_fields: [|thm|::StoredField; 1] = [|thm|::StoredField { name_atom: 7u64, value_expr: 139u64 }];
-    mutable exprs: [|thm|::StoredExpr; 140];
-    init_140_stored_exprs_loop(@mutable exprs[..], 0u64);
-    exprs[138u64] = |thm|::StoredExpr {
-        kind: |thm|::EXPR_STRUCT_LIT,
+    let bindings: [|theorems|::StoredBinding; 1] = [|theorems|::StoredBinding { symbol: 10u64, is_const_with_value: true, is_immutable_local: false, init_expr: 138u64 }];
+    let stored_fields: [|theorems|::StoredField; 1] = [|theorems|::StoredField { name_atom: 7u64, value_expr: 139u64 }];
+    mutable expressions: [|theorems|::StoredExpr; 140];
+    init_140_stored_exprs_loop(@mutable expressions[..], 0u64);
+    expressions[138u64] = |theorems|::StoredExpr {
+        kind: |theorems|::EXPR_STRUCT_LIT,
         is_case_literal: false,
         target_symbol: 0u64,
         receiver_expr: 0u64,
@@ -809,8 +834,8 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         machine_val_plain: false,
         target_has_params: false
     };
-    exprs[139u64] = |thm|::StoredExpr {
-        kind: |thm|::EXPR_MACHINE_VAL,
+    expressions[139u64] = |theorems|::StoredExpr {
+        kind: |theorems|::EXPR_MACHINE_VAL,
         is_case_literal: false,
         target_symbol: 999u64,
         receiver_expr: 0u64,
@@ -822,36 +847,36 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     };
     mutable visited: [u64; 8];
     mutable member_stack: [u64; 8];
-    mutable seen_exprs: [bool8; 140];
+    mutable seen_expressions: [bool8; 140];
 
-    let res_ok: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem_into(
+    let result_valid: |theorems|::TheoremSourceResult = |rankings_and_theorems|::resolve_stored_theorem_into(
         @bindings[..],
-        @exprs[..],
+        @expressions[..],
         @stored_fields[..],
         10u64,
         7u64,
         @mutable visited[..],
         @mutable member_stack[..],
-        @mutable seen_exprs[..]
+        @mutable seen_expressions[..]
     );
-    assert_true(res_ok.status == |thm|::THM_OK && res_ok.source_kind == |thm|::SRC_NAMED && res_ok.id_or_position == 999u64);
+    assert_true(result_valid.status == |theorems|::THM_OK && result_valid.source_kind == |theorems|::SRC_NAMED && result_valid.id_or_position == 999u64);
 
     // Negative twins: undersized seen_exprs slice and legacy 128-slot wrapper fail closed.
-    let res_short: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem_into(
+    let result_short: |theorems|::TheoremSourceResult = |rankings_and_theorems|::resolve_stored_theorem_into(
         @bindings[..],
-        @exprs[..],
+        @expressions[..],
         @stored_fields[..],
         10u64,
         7u64,
         @mutable visited[..],
         @mutable member_stack[..],
-        @mutable seen_exprs[0u64..128u64]
+        @mutable seen_expressions[0u64..128u64]
     );
-    assert_true(res_short.status == |thm|::THM_FOREIGN);
+    assert_true(result_short.status == |theorems|::THM_FOREIGN);
 
     // 2. flatten_record_subject_into across an 80-deep nested record chain (> legacy 64 cap).
-    mutable records: [|thm|::FlatRecordDesc; 80];
-    mutable rec_fields: [|thm|::FlatFieldDesc; 80];
+    mutable records: [|theorems|::FlatRecordDesc; 80];
+    mutable rec_fields: [|theorems|::FlatFieldDesc; 80];
     init_80_record_chain_loop(@mutable records[..], @mutable rec_fields[..], 0u64);
     let empty_invs: [u64; 0] = [];
     mutable frame_rec: [u64; 80];
@@ -859,15 +884,15 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     mutable frame_inv_done: [bool8; 80];
     mutable prefix: [u64; 80];
     mutable path_arena: [u64; 80];
-    mutable out_leaves: [|thm|::FlattenedLeaf; 4];
-    mutable out_invs: [|thm|::FlattenedInvariant; 4];
+    mutable out_leaves: [|theorems|::FlattenedLeaf; 4];
+    mutable out_invs: [|theorems|::FlattenedInvariant; 4];
     mutable w_rec: [u64; 80];
     mutable w_off: [u64; 80];
     mutable w_acc: [u64; 80];
     mutable work: [u64; 80];
     mutable state: [u64; 80];
 
-    let flat_ok: |thm|::FlattenRecordResult = |ep|::flatten_record_subject_into(
+    let flat_ok: |theorems|::FlattenRecordResult = |rankings_and_theorems|::flatten_record_subject_into(
         @records[..],
         @rec_fields[..],
         @empty_invs[..],
@@ -883,12 +908,12 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state[..]
+        @mutable state [..]
     );
-    assert_true(flat_ok.status == |thm|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
+    assert_true(flat_ok.status == |theorems|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
 
     // Negative twin: undersized work scratch fails closed.
-    let flat_short: |thm|::FlattenRecordResult = |ep|::flatten_record_subject_into(
+    let flat_short: |theorems|::FlattenRecordResult = |rankings_and_theorems|::flatten_record_subject_into(
         @records[..],
         @rec_fields[..],
         @empty_invs[..],
@@ -904,47 +929,47 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[0u64..64u64],
-        @mutable state[..]
+        @mutable state [..]
     );
-    assert_true(flat_short.status == |thm|::THM_FOREIGN);
+    assert_true(flat_short.status == |theorems|::THM_FOREIGN);
 
     // 3. peel_evidence_field_arrows across 70 chained dependent arrows (> legacy 64 step cap).
-    mutable nodes: [|thm|::MathTypeNode; 72];
+    mutable nodes: [|theorems|::MathTypeNode; 72];
     init_70_arrow_chain_loop(@mutable nodes[..], 0u64);
     mutable out_premises: [u64; 70];
-    let peel_ok: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[..]);
-    assert_true(peel_ok.status == |thm|::THM_OK && peel_ok.premise_count == 70u64 && peel_ok.codomain_node == 70u64);
+    let peel_ok: |theorems|::EvidencePeelResult = |rankings_and_theorems|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[..]);
+    assert_true(peel_ok.status == |theorems|::THM_OK && peel_ok.premise_count == 70u64 && peel_ok.codomain_node == 70u64);
 
     // Negative twin: undersized out_premises (64 < 70) fails closed with THM_FOREIGN.
-    let peel_short: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[0u64..64u64]);
-    assert_true(peel_short.status == |thm|::THM_FOREIGN);
+    let peel_short: |theorems|::EvidencePeelResult = |rankings_and_theorems|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[0u64..64u64]);
+    assert_true(peel_short.status == |theorems|::THM_FOREIGN);
 
     // Negative twin: out-of-bounds root and cyclic arrow chain fail closed with THM_FOREIGN.
-    let peel_oob: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 72u64, @mutable out_premises[..]);
-    assert_true(peel_oob.status == |thm|::THM_FOREIGN);
-    mutable cycle_nodes: [|thm|::MathTypeNode; 2];
-    cycle_nodes[0u64] = |thm|::MathTypeNode {
-        kind: |thm|::MATH_ARROW,
+    let peel_oob: |theorems|::EvidencePeelResult = |rankings_and_theorems|::peel_evidence_field_arrows(@nodes[..], 72u64, @mutable out_premises[..]);
+    assert_true(peel_oob.status == |theorems|::THM_FOREIGN);
+    mutable cycle_nodes: [|theorems|::MathTypeNode; 2];
+    cycle_nodes[0u64] = |theorems|::MathTypeNode {
+        kind: |theorems|::MATH_ARROW,
         binder_valid: false,
         domain_node: 1u64,
         codomain_node: 0u64,
         ordinary_shape: 0u64,
         ordinary_type_id: 0u64
     };
-    cycle_nodes[1u64] = |thm|::MathTypeNode {
-        kind: |thm|::MATH_ORDINARY,
+    cycle_nodes[1u64] = |theorems|::MathTypeNode {
+        kind: |theorems|::MATH_ORDINARY,
         binder_valid: false,
         domain_node: 0u64,
         codomain_node: 0u64,
-        ordinary_shape: |thm|::SHAPE_SCALAR,
+        ordinary_shape: |theorems|::SHAPE_SCALAR,
         ordinary_type_id: 1u64
     };
-    let peel_cycle: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@cycle_nodes[..], 0u64, @mutable out_premises[..]);
-    assert_true(peel_cycle.status == |thm|::THM_FOREIGN);
+    let peel_cycle: |theorems|::EvidencePeelResult = |rankings_and_theorems|::peel_evidence_field_arrows(@cycle_nodes[..], 0u64, @mutable out_premises[..]);
+    assert_true(peel_cycle.status == |theorems|::THM_FOREIGN);
 }
 
 machine init_300_deep_rank_expr_tree(
-    source: @mutable [|rk|::RankExprNode],
+    source: @mutable [|rankings|::RankExprNode],
     index: u64
 )
     requires source.length == 302u64 && index <= 300u64
@@ -955,8 +980,8 @@ machine init_300_deep_rank_expr_tree(
         true -> {
             // 300 nested EXPR_INDEX nodes: child0 = idx + 1, child1 = 301 (EXPR_INT 7).
             // Node 300 is EXPR_SLOT(0) -> replaced with subject_id (requires stack depth 301 > 256).
-            source[index] = |rk|::RankExprNode {
-                kind: |rk|::EXPR_INDEX,
+            source[index] = |rankings|::RankExprNode {
+                kind: |rankings|::EXPR_INDEX,
                 value: index,
                 child0: index + 1u64,
                 child1: 301u64,
@@ -971,17 +996,17 @@ public machine test_substitute_measure_slot_above_256_frames()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
 {
-    mutable source: [|rk|::RankExprNode; 302];
+    mutable source: [|rankings|::RankExprNode; 302];
     init_300_deep_rank_expr_tree(@mutable source[..], 0u64);
-    source[300u64] = |rk|::RankExprNode {
-        kind: |rk|::EXPR_SLOT,
+    source[300u64] = |rankings|::RankExprNode {
+        kind: |rankings|::EXPR_SLOT,
         value: 0u64,
         child0: 0u64,
         child1: 0u64,
         call_is_plain_machine: false
     };
-    source[301u64] = |rk|::RankExprNode {
-        kind: |rk|::EXPR_INT,
+    source[301u64] = |rankings|::RankExprNode {
+        kind: |rankings|::EXPR_INT,
         value: 7u64,
         child0: 0u64,
         child1: 0u64,
@@ -989,35 +1014,42 @@ public machine test_substitute_measure_slot_above_256_frames()
     };
 
     // Each of the 300 binary nodes emits 1 EXPR_INT (child1) + 1 EXPR_INDEX = 600 output nodes.
-    mutable out_600: [|rk|::RankExprNode; 600];
-    mutable frames: [|rk|::RankingFrame; 320];
-    mutable val_stack: [u64; 320];
+    mutable output_600: [|rankings|::RankExprNode; 600];
+    mutable frames: [|rankings|::RankingFrame; 320];
+    mutable value_stack: [u64; 320];
 
-    let ok_res: |rk|::SubstResult = |ep|::substitute_measure_slot(@source[..], 0u64, 4242u64, @mutable out_600[..], @mutable frames[..], @mutable val_stack[..]);
-    assert_true(ok_res.ok && ok_res.node_count == 600u64 && ok_res.root_id == 599u64);
-    // Deepest substituted node (out[1]) has child0 = subject_id (4242) and child1 = out[0] (EXPR_INT 7).
-    assert_true(out_600[0u64].kind == |rk|::EXPR_INT && out_600[0u64].value == 7u64);
-    assert_true(out_600[1u64].kind == |rk|::EXPR_INDEX && out_600[1u64].child0 == 4242u64 && out_600[1u64].child1 == 0u64);
-
-    // Negative twin 1: 256-frame stack overflows on 300-deep tree and fails closed.
-    let short_frames: |rk|::SubstResult = |ep|::substitute_measure_slot(
+    let valid_result: |rankings|::SubstResult = |rankings_and_theorems|::substitute_measure_slot(
         @source[..],
         0u64,
         4242u64,
-        @mutable out_600[..],
+        @mutable output_600[..],
+        @mutable frames[..],
+        @mutable value_stack[..]
+    );
+    assert_true(valid_result.ok && valid_result.node_count == 600u64 && valid_result.root_id == 599u64);
+    // Deepest substituted node (out[1]) has child0 = subject_id (4242) and child1 = out[0] (EXPR_INT 7).
+    assert_true(output_600[0u64].kind == |rankings|::EXPR_INT && output_600[0u64].value == 7u64);
+    assert_true(output_600[1u64].kind == |rankings|::EXPR_INDEX && output_600[1u64].child0 == 4242u64 && output_600[1u64].child1 == 0u64);
+
+    // Negative twin 1: 256-frame stack overflows on 300-deep tree and fails closed.
+    let short_frames: |rankings|::SubstResult = |rankings_and_theorems|::substitute_measure_slot(
+        @source[..],
+        0u64,
+        4242u64,
+        @mutable output_600[..],
         @mutable frames[0u64..256u64],
-        @mutable val_stack[..]
+        @mutable value_stack[..]
     );
     assert_true(!short_frames.ok);
 
     // Negative twin 2: undersized out buffer (599 < 600) fails closed.
-    let short_out: |rk|::SubstResult = |ep|::substitute_measure_slot(
+    let short_out: |rankings|::SubstResult = |rankings_and_theorems|::substitute_measure_slot(
         @source[..],
         0u64,
         4242u64,
-        @mutable out_600[0u64..599u64],
+        @mutable output_600[0u64..599u64],
         @mutable frames[..],
-        @mutable val_stack[..]
+        @mutable value_stack[..]
     );
     assert_true(!short_out.ok);
 }

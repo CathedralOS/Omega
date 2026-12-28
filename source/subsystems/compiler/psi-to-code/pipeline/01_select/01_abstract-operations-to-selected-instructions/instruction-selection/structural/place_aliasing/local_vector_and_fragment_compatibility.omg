@@ -2,7 +2,7 @@
 // 5-hop packed-result-in-GPRs forwarding chain, and `packed_result_is_local_vector_only`
 // ascending single-predecessor straight-line vector-consumer analysis.
 
-use place_aliasing.omg as pa;
+use place_aliasing.omg;
 
 public const FRAG_LOC_OTHER: u8 = 0u8;
 public const FRAG_LOC_REGISTER: u8 = 1u8;
@@ -132,10 +132,10 @@ public machine fragment_compatible_call_argument(
                                 match (offset / 8u64) == ((end_offset - 1u64) / 8u64) {
                                     false -> false,
                                     true -> {
-                                        let loc_mask: u64 = byte_range_mask(offset, end_offset, 0u64);
-                                        match (covered_mask & loc_mask) != 0u64 {
+                                        let location_mask: u64 = byte_range_mask(offset, end_offset, 0u64);
+                                        match (covered_mask & location_mask) != 0u64 {
                                             true -> false,
-                                            false -> check_locations(total_size, locations, location_index + 1u64, covered_mask | loc_mask)
+                                            false -> check_locations(total_size, locations, location_index + 1u64, covered_mask | location_mask)
                                         }
                                     }
                                 }
@@ -215,12 +215,12 @@ public machine build_ascending_straight_line_chain(
     machine step(
         blocks: @[LocalVectorBlock],
         current_block_index: u32,
-        chain_out: @mutable [u32],
+        chain_output: @mutable [u32],
         chain_length: u64,
         max_chain_length: u64,
         remaining: u64
     ) -> u64
-        requires max_chain_length == chain_out.length
+        requires max_chain_length == chain_output.length
         requires chain_length >= 1u64 && chain_length <= max_chain_length
         ensures result >= 1u64 && result <= max_chain_length
         terminates by remaining
@@ -235,14 +235,14 @@ public machine build_ascending_straight_line_chain(
                         let block: LocalVectorBlock = blocks[current_slot];
                         let next_block_index: u32 = block.jump_target_block;
                         let next_slot: u64 = next_block_index as u64;
-                        let can_follow: bool8 = block.has_plain_jump && next_block_index != |pa|::NONE_BLOCK && next_block_index > current_block_index
+                        let can_follow: bool8 = block.has_plain_jump && next_block_index != |place_aliasing|::NONE_BLOCK && next_block_index > current_block_index
                             && next_slot < blocks.length && blocks[next_slot].pred_count == 1u32 && !blocks[next_slot].is_entry_block && !blocks[next_slot].has_structural_params
                             && chain_length < max_chain_length;
                         match can_follow {
                             false -> chain_length,
                             true -> {
-                                chain_out[chain_length] = next_block_index;
-                                step(blocks, next_block_index, chain_out, chain_length + 1u64, max_chain_length, remaining - 1u64)
+                                chain_output[chain_length] = next_block_index;
+                                step(blocks, next_block_index, chain_output, chain_length + 1u64, max_chain_length, remaining - 1u64)
                             }
                         }
                     }
@@ -288,11 +288,11 @@ public machine check_packed_result_local_vector_only(
     // so membership queries run in O(log C) instead of O(C).
     machine chain_contains_bsearch(
         chain: @[u32],
-        lo: u64,
+        lower_bound: u64,
         span: u64,
         block_index: u32
     ) -> bool8
-        requires lo <= chain.length && span <= chain.length - lo
+        requires lower_bound <= chain.length && span <= chain.length - lower_bound
         terminates by span
     {
         let outcome: bool8 = match span == 0u64 {
@@ -300,17 +300,17 @@ public machine check_packed_result_local_vector_only(
             false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < chain.length - lo {
+                match half <= span_m1 && half < chain.length - lower_bound {
                     false -> false,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let mid_val: u32 = chain[mid];
-                        match mid_val == block_index {
+                        let midpoint: u64 = lower_bound + half;
+                        let mid_value: u32 = chain[midpoint];
+                        match mid_value == block_index {
                             true -> true,
                             false ->
-                                match mid_val < block_index {
-                                    true -> chain_contains_bsearch(chain, mid + 1u64, span_m1 - half, block_index),
-                                    false -> chain_contains_bsearch(chain, lo, half, block_index)
+                                match mid_value < block_index {
+                                    true -> chain_contains_bsearch(chain, midpoint + 1u64, span_m1 - half, block_index),
+                                    false -> chain_contains_bsearch(chain, lower_bound, half, block_index)
                                 }
                         }
                     }
@@ -322,26 +322,27 @@ public machine check_packed_result_local_vector_only(
 
     machine block_has_non_establish_mention(
         instructions: @[LocalVectorInst],
-        inst_start: u64,
-        inst_count: u64,
+        instruction_start: u64,
+        instruction_count: u64,
         target_place: u32,
-        inst_offset: u64
+        instruction_offset: u64
     ) -> bool8
-        requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
-        requires inst_offset <= inst_count
-        terminates by inst_count - inst_offset
+        requires instruction_start <= 4294967295u64 && instruction_count <= 4294967295u64
+        requires instruction_offset <= instruction_count
+        terminates by instruction_count - instruction_offset
     {
-        let outcome: bool8 = match (inst_offset < inst_count) {
+        let outcome: bool8 = match (instruction_offset < instruction_count) {
             false -> false,
             true -> {
-                let instruction_index: u64 = inst_start + inst_offset;
+                let instruction_index: u64 = instruction_start + instruction_offset;
                 match instruction_index < instructions.length {
                     false -> true,
                     true -> {
                         let row: LocalVectorInst = instructions[instruction_index];
                         match !row.is_deferred_establish && row.mentions_any && row.mentions_place_id == target_place {
                             true -> true,
-                            false -> block_has_non_establish_mention(instructions, inst_start, inst_count, target_place, inst_offset + 1u64)
+                            false ->
+                                block_has_non_establish_mention(instructions, instruction_start, instruction_count, target_place, instruction_offset + 1u64)
                         }
                     }
                 }
@@ -395,22 +396,22 @@ public machine check_packed_result_local_vector_only(
     machine scan_block_in_chain(
         instructions: @[LocalVectorInst],
         block_index: u32,
-        inst_start: u64,
-        inst_count: u64,
+        instruction_start: u64,
+        instruction_count: u64,
         current_block_index: u32,
         current_instruction_offset: u32,
         target_place: u32,
-        inst_offset: u64,
+        instruction_offset: u64,
         state: ChainHopScanResult
     ) -> ChainHopScanResult
-        requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
-        requires inst_offset <= inst_count
-        terminates by inst_count - inst_offset
+        requires instruction_start <= 4294967295u64 && instruction_count <= 4294967295u64
+        requires instruction_offset <= instruction_count
+        terminates by instruction_count - instruction_offset
     {
-        let outcome: ChainHopScanResult = match (state.failed || inst_offset >= inst_count) {
+        let outcome: ChainHopScanResult = match (state.failed || instruction_offset >= instruction_count) {
             true -> state,
             false -> {
-                let instruction_index: u64 = inst_start + inst_offset;
+                let instruction_index: u64 = instruction_start + instruction_offset;
                 match instruction_index < instructions.length {
                     false ->
                         ChainHopScanResult {
@@ -423,23 +424,23 @@ public machine check_packed_result_local_vector_only(
                         },
                     true -> {
                         let row: LocalVectorInst = instructions[instruction_index];
-                        let is_self: bool8 = block_index == current_block_index && (inst_offset as u32) == current_instruction_offset;
+                        let is_self: bool8 = block_index == current_block_index && (instruction_offset as u32) == current_instruction_offset;
                         let skip: bool8 = is_self || row.is_deferred_establish || !(row.mentions_any && row.mentions_place_id == target_place);
                         match skip {
                             true ->
                                 scan_block_in_chain(
                                     instructions,
                                     block_index,
-                                    inst_start,
-                                    inst_count,
+                                    instruction_start,
+                                    instruction_count,
                                     current_block_index,
                                     current_instruction_offset,
                                     target_place,
-                                    inst_offset + 1u64,
+                                    instruction_offset + 1u64,
                                     state
                                 ),
                             false -> {
-                                let before_current: bool8 = block_index < current_block_index || (block_index == current_block_index && (inst_offset as u32) < current_instruction_offset);
+                                let before_current: bool8 = block_index < current_block_index || (block_index == current_block_index && (instruction_offset as u32) < current_instruction_offset);
                                 match before_current {
                                     true ->
                                         ChainHopScanResult {
@@ -468,19 +469,19 @@ public machine check_packed_result_local_vector_only(
                                                             failed: false,
                                                             has_next_hop: true,
                                                             hop_block: block_index,
-                                                            hop_inst_offset: inst_offset as u32,
+                                                            hop_inst_offset: instruction_offset as u32,
                                                             hop_place: row.deferred_dest_place,
                                                             packed_consumers: 0u64
                                                         };
                                                         scan_block_in_chain(
                                                             instructions,
                                                             block_index,
-                                                            inst_start,
-                                                            inst_count,
+                                                            instruction_start,
+                                                            instruction_count,
                                                             current_block_index,
                                                             current_instruction_offset,
                                                             target_place,
-                                                            inst_offset + 1u64,
+                                                            instruction_offset + 1u64,
                                                             next_state
                                                         )
                                                     }
@@ -488,10 +489,11 @@ public machine check_packed_result_local_vector_only(
                                             false ->
                                                 match !state.has_next_hop && row.consumer_admitted {
                                                     true -> {
-                                                        let next_count: u64 = match state.packed_consumers < 18446744073709551615u64 {
-                                                            true -> state.packed_consumers + 1u64,
-                                                            false -> state.packed_consumers
-                                                        };
+                                                        let next_count: u64 = match
+                                                        state.packed_consumers < 18446744073709551615u64 {
+                                                            true -> state.packed_consumers + 1u64, false -> state.packed_consumers
+                                                        }
+                                                        ;
                                                         let next_state: ChainHopScanResult = ChainHopScanResult {
                                                             failed: false,
                                                             has_next_hop: false,
@@ -503,12 +505,12 @@ public machine check_packed_result_local_vector_only(
                                                         scan_block_in_chain(
                                                             instructions,
                                                             block_index,
-                                                            inst_start,
-                                                            inst_count,
+                                                            instruction_start,
+                                                            instruction_count,
                                                             current_block_index,
                                                             current_instruction_offset,
                                                             target_place,
-                                                            inst_offset + 1u64,
+                                                            instruction_offset + 1u64,
                                                             next_state
                                                         )
                                                     },
@@ -538,19 +540,19 @@ public machine check_packed_result_local_vector_only(
         insts: @[LocalVectorInst],
         chain: @[u32],
         chain_len: u64,
-        chain_pos: u64,
-        cur_block: u32,
+        chain_position: u64,
+        current_block: u32,
         cur_inst_off: u32,
         target_place: u32,
         state: ChainHopScanResult
     ) -> ChainHopScanResult
-        requires chain_len <= chain.length && chain_pos <= chain_len
-        terminates by chain_len - chain_pos
+        requires chain_len <= chain.length && chain_position <= chain_len
+        terminates by chain_len - chain_position
     {
-        let outcome: ChainHopScanResult = match (state.failed || chain_pos >= chain_len) {
+        let outcome: ChainHopScanResult = match (state.failed || chain_position >= chain_len) {
             true -> state,
             false -> {
-                let b_idx: u32 = chain[chain_pos];
+                let b_idx: u32 = chain[chain_position];
                 let b_slot: u64 = b_idx as u64;
                 match b_slot < blocks.length {
                     false ->
@@ -569,13 +571,13 @@ public machine check_packed_result_local_vector_only(
                             b_idx,
                             block.inst_start as u64,
                             block.inst_count as u64,
-                            cur_block,
+                            current_block,
                             cur_inst_off,
                             target_place,
                             0u64,
                             state
                         );
-                        scan_chain_blocks(blocks, insts, chain, chain_len, chain_pos + 1u64, cur_block, cur_inst_off, target_place, next_state)
+                        scan_chain_blocks(blocks, insts, chain, chain_len, chain_position + 1u64, current_block, cur_inst_off, target_place, next_state)
                     }
                 }
             }
@@ -588,9 +590,9 @@ public machine check_packed_result_local_vector_only(
         insts: @[LocalVectorInst],
         chain: @[u32],
         chain_len: u64,
-        cur_block: u32,
+        current_block: u32,
         cur_inst_off: u32,
-        cur_place: u32,
+        current_place: u32,
         hops_left: u64
     ) -> bool8
         requires
@@ -601,7 +603,7 @@ public machine check_packed_result_local_vector_only(
         let outcome: bool8 = match (hops_left == 0u64) {
             true -> false,
             false -> {
-                let outside_ok: bool8 = check_outside_and_terminators(blocks, insts, chain, chain_len, cur_place, 0u64);
+                let outside_ok: bool8 = check_outside_and_terminators(blocks, insts, chain, chain_len, current_place, 0u64);
                 match outside_ok {
                     false -> false,
                     true -> {
@@ -613,7 +615,17 @@ public machine check_packed_result_local_vector_only(
                             hop_place: 0u32,
                             packed_consumers: 0u64
                         };
-                        let scan: ChainHopScanResult = scan_chain_blocks(blocks, insts, chain, chain_len, 0u64, cur_block, cur_inst_off, cur_place, init_state);
+                        let scan: ChainHopScanResult = scan_chain_blocks(
+                            blocks,
+                            insts,
+                            chain,
+                            chain_len,
+                            0u64,
+                            current_block,
+                            cur_inst_off,
+                            current_place,
+                            init_state
+                        );
                         match scan.failed {
                             true -> false,
                             false ->

@@ -162,7 +162,7 @@ public machine cleanup_actions_test()
 {
     let discard_root: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardRoot { place: 11u64 };
     let retire_home: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::RetireHome { place: 22u64 };
-    let discard_res: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardResidual {
+    let discard_result: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardResidual {
         discard: |cleanup|::StructuralAffineDiscard {
             place: 33u64,
             path: |borrows|::Span { start: 2u64, len: 3u64 },
@@ -184,7 +184,7 @@ public machine cleanup_actions_test()
 
     let root_path: |borrows|::Span = |cleanup|::cleanup_action_path(discard_root);
     let retire_path: |borrows|::Span = |cleanup|::cleanup_action_path(retire_home);
-    let res_path: |borrows|::Span = |cleanup|::cleanup_action_path(discard_res);
+    let result_path: |borrows|::Span = |cleanup|::cleanup_action_path(discard_result);
     let inv_path: |borrows|::Span = |cleanup|::cleanup_action_path(invoke_act);
 
     let inv_machine_ok: bool8 = match |cleanup|::cleanup_action_invoked_machine(invoke_act) {
@@ -196,9 +196,9 @@ public machine cleanup_actions_test()
         |cleanup|::OptionalMachineId::Some { machine_id as _ } -> false
     };
 
-    require_true(|cleanup|::cleanup_action_place(discard_root) == 11u64 && |cleanup|::cleanup_action_place(retire_home) == 22u64 && |cleanup|::cleanup_action_place(discard_res) == 33u64
-        && |cleanup|::cleanup_action_place(invoke_act) == 44u64 && root_path.len == 0u64 && retire_path.len == 0u64 && res_path.start == 2u64
-        && res_path.len == 3u64 && inv_path.start == 5u64 && inv_path.len == 2u64 && inv_machine_ok && root_machine_none && summary.callee == 777u64
+    require_true(|cleanup|::cleanup_action_place(discard_root) == 11u64 && |cleanup|::cleanup_action_place(retire_home) == 22u64 && |cleanup|::cleanup_action_place(discard_result) == 33u64
+        && |cleanup|::cleanup_action_place(invoke_act) == 44u64 && root_path.len == 0u64 && retire_path.len == 0u64 && result_path.start == 2u64
+        && result_path.len == 3u64 && inv_path.start == 5u64 && inv_path.len == 2u64 && inv_machine_ok && root_machine_none && summary.callee == 777u64
         && !summary.has_required_contract && summary.structural_argument_count == 1u64 && summary.subject.place == 44u64 && summary.claim_transfers.len == 2u64
         && summary.requirement_obligations.len == 1u64);
 }
@@ -207,7 +207,7 @@ public machine borrows_and_claims_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
 {
-    let b_stmt: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
+    let statement_boundary: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
     let b_call: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Call {
         statement_index: 4u64,
         call_ordinal: 1u64,
@@ -266,8 +266,8 @@ public machine borrows_and_claims_test()
         path: |borrows|::Span { start: 0u64, len: 0u64 }
     };
 
-    require_true(!|borrows|::boundary_is_call(b_stmt) && |borrows|::boundary_is_call(b_call) && |borrows|::boundary_statement_index(b_stmt) == 4u64
-        && |borrows|::boundary_statement_index(b_call) == 4u64 && !|borrows|::boundary_source_eq(b_stmt, b_call) && |borrows|::boundary_source_eq(
+    require_true(!|borrows|::boundary_is_call(statement_boundary) && |borrows|::boundary_is_call(b_call) && |borrows|::boundary_statement_index(statement_boundary) == 4u64
+        && |borrows|::boundary_statement_index(b_call) == 4u64 && !|borrows|::boundary_source_eq(statement_boundary, b_call) && |borrows|::boundary_source_eq(
         b_call,
         b_call
     ) && |borrows|::restoration_class_is_exclusive(|borrows|::TerminalReborrowRestorationClass::ExclusiveReactivation) && !|borrows|::restoration_class_is_exclusive(|borrows|::TerminalReborrowRestorationClass::SharedFreezeRestoration)
@@ -295,8 +295,8 @@ public machine test_wired_capabilities_entrypoints()
         call_ordinal: 1u64,
         target_identity: 9u32
     };
-    let b_stmt: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
-    require_true(|borrows|::boundary_is_call(b_call) && !|borrows|::boundary_is_call(b_stmt));
+    let statement_boundary: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
+    require_true(|borrows|::boundary_is_call(b_call) && !|borrows|::boundary_is_call(statement_boundary));
     let empty_tr: [|claims|::ClaimTransfer; 0] = [];
     require_true(|claims|::find_claim_transfer(@empty_tr[..], 0u64, 1u64) == 0u64);
     let cln_inv: |cleanup|::OwnedCleanupInvocation = zero_value::<|cleanup|::OwnedCleanupInvocation>();

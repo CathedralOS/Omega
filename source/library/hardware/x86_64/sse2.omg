@@ -1,5 +1,5 @@
 use {omega}/language/core/float/float.omg;
-use x86_64/x86_64.omg as reg;
+use x86_64/x86_64.omg;
 
 // Layer 1 x86-64 SSE2 baseline vector instructions (128-bit integer, bitwise,
 // shifts, unpack/pack/shuffle, and IEEE-754 binary32/binary64 arithmetic).
@@ -8,286 +8,286 @@ use x86_64/x86_64.omg as reg;
 // --- 8-bit integer arithmetic, min/max, average, comparisons ---
 
 public machine mm_add_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpaddb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpaddb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpaddb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_sub_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpsubb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpsubb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpsubb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_adds_epu8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpaddusb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpaddusb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpaddusb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_subs_epu8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpsubusb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpsubusb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpsubusb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_adds_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpaddsb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpaddsb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpaddsb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_subs_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpsubsb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpsubsb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpsubsb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_min_epu8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpminub(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpminub(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpminub $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_max_epu8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpmaxub(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpmaxub(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpmaxub $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_avg_epu8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpavgb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpavgb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpavgb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_cmpeq_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpcmpeqb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpcmpeqb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpcmpeqb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_cmpgt_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpcmpgtb(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpcmpgtb(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpcmpgtb $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_cmplt_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mm_cmpgt_epi8(right, left)
 }
 
 // --- Bitwise, movemask, and flag-to-Boolean wrappers ---
 
 public machine mm_and_si128(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpand_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpand_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpand_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_or_si128(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpor(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpor(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpor $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_xor_si128(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpxor(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpxor(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpxor $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_andnot_si128(
-    mask: @|reg|::M128i,
-    value: @|reg|::M128i
-) -> |reg|::M128i {
+    mask: @|x86_64|::M128i,
+    value: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpandn_u8x16(@write output, mask, value);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpandn_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpandn_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_movemask_epi8(
-    source: @|reg|::M128i
+    source: @|x86_64|::M128i
 ) -> u32 {
     mutable mask: [u32; 1];
     vpmovmskb(@write mask, source);
@@ -296,17 +296,17 @@ public machine mm_movemask_epi8(
 
 asm machine vpmovmskb(
     destination: @write [u32; 1],
-    source: @|reg|::M128i
+    source: @|x86_64|::M128i
 ) {
     vpmovmskb $destination, source.bytes;
     ret;
 }
 
 public machine mm_movemask_ps(
-    source: @|reg|::M128
+    source: @|x86_64|::M128
 ) -> u32 {
-    let raw: |reg|::M128i = |reg|::mm_castps_si128(source);
-    let lanes: [u32; 4] = |reg|::m128i_to_u32x4(@raw);
+    let raw: |x86_64|::M128i = |x86_64|::mm_castps_si128(source);
+    let lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(@raw);
     mutable mask: [u32; 1];
     vmovmskps(@write mask, @lanes);
     mask[0]
@@ -321,10 +321,10 @@ asm machine vmovmskps(
 }
 
 public machine mm_movemask_pd(
-    source: @|reg|::M128d
+    source: @|x86_64|::M128d
 ) -> u32 {
-    let raw: |reg|::M128i = |reg|::mm_castpd_si128(source);
-    let lanes: [u64; 2] = |reg|::m128i_to_u64x2(@raw);
+    let raw: |x86_64|::M128i = |x86_64|::mm_castpd_si128(source);
+    let lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(@raw);
     mutable mask: [u32; 1];
     vmovmskpd(@write mask, @lanes);
     mask[0]
@@ -340,26 +340,26 @@ asm machine vmovmskpd(
 
 // Flag-to-Boolean ergonomic wrapper: returns true iff `(left & right) == 0` across all 128 bits.
 public machine mm_testz_si128(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) -> bool8 {
-    let product: |reg|::M128i = mm_and_si128(left, right);
-    let zero: |reg|::M128i = |reg|::mm_setzero_si128();
-    let equal_mask: |reg|::M128i = mm_cmpeq_epi8(@product, @zero);
+    let product: |x86_64|::M128i = mm_and_si128(left, right);
+    let zero: |x86_64|::M128i = |x86_64|::mm_setzero_si128();
+    let equal_mask: |x86_64|::M128i = mm_cmpeq_epi8(@product, @zero);
     mm_movemask_epi8(@equal_mask) == 65535u32
 }
 
 // --- 16-bit integer arithmetic, min/max, comparisons, shifts ---
 
 public machine mm_add_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpaddw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpaddw(
@@ -372,14 +372,14 @@ asm machine vpaddw(
 }
 
 public machine mm_sub_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpsubw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsubw(
@@ -392,14 +392,14 @@ asm machine vpsubw(
 }
 
 public machine mm_adds_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpaddsw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpaddsw(
@@ -412,14 +412,14 @@ asm machine vpaddsw(
 }
 
 public machine mm_subs_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpsubsw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsubsw(
@@ -432,14 +432,14 @@ asm machine vpsubsw(
 }
 
 public machine mm_adds_epu16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpaddusw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpaddusw(
@@ -452,14 +452,14 @@ asm machine vpaddusw(
 }
 
 public machine mm_subs_epu16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpsubusw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsubusw(
@@ -472,14 +472,14 @@ asm machine vpsubusw(
 }
 
 public machine mm_mullo_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpmullw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpmullw(
@@ -492,14 +492,14 @@ asm machine vpmullw(
 }
 
 public machine mm_mulhi_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpmulhw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpmulhw(
@@ -512,14 +512,14 @@ asm machine vpmulhw(
 }
 
 public machine mm_mulhi_epu16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpmulhuw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpmulhuw(
@@ -532,14 +532,14 @@ asm machine vpmulhuw(
 }
 
 public machine mm_madd_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i32; 4];
     vpmaddwd(@write output, @left_lanes, @right_lanes);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vpmaddwd(
@@ -552,14 +552,14 @@ asm machine vpmaddwd(
 }
 
 public machine mm_avg_epu16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpavgw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpavgw(
@@ -572,14 +572,14 @@ asm machine vpavgw(
 }
 
 public machine mm_min_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpminsw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpminsw(
@@ -592,14 +592,14 @@ asm machine vpminsw(
 }
 
 public machine mm_max_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpmaxsw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpmaxsw(
@@ -612,14 +612,14 @@ asm machine vpmaxsw(
 }
 
 public machine mm_cmpeq_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpcmpeqw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpcmpeqw(
@@ -632,14 +632,14 @@ asm machine vpcmpeqw(
 }
 
 public machine mm_cmpgt_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
     vpcmpgtw(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpcmpgtw(
@@ -652,65 +652,71 @@ asm machine vpcmpgtw(
 }
 
 public machine mm_cmplt_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mm_cmpgt_epi16(right, left)
 }
 
 public machine mm_slli_epi16<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 16u64 {
-    let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 16u64
+{
+    let lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsllw::<Count>(@write output, @lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsllw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsllw $destination, left, Count;
     ret;
 }
 
 public machine mm_srli_epi16<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 16u64 {
-    let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 16u64
+{
+    let lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsrlw::<Count>(@write output, @lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsrlw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsrlw $destination, left, Count;
     ret;
 }
 
 public machine mm_srai_epi16<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 16u64 {
-    let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 16u64
+{
+    let lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsraw::<Count>(@write output, @lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpsraw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsraw $destination, left, Count;
     ret;
 }
@@ -718,14 +724,14 @@ asm machine vpsraw<const Count: u64>(
 // --- 32-bit and 64-bit integer arithmetic, comparisons, shifts ---
 
 public machine mm_add_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
-    let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(left);
+    let right_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
     vpaddd_i32(@write output, @left_lanes, @right_lanes);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vpaddd_i32(
@@ -738,14 +744,14 @@ asm machine vpaddd_i32(
 }
 
 public machine mm_sub_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
-    let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(left);
+    let right_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
     vpsubd_i32(@write output, @left_lanes, @right_lanes);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vpsubd_i32(
@@ -758,14 +764,14 @@ asm machine vpsubd_i32(
 }
 
 public machine mm_cmpeq_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [u32; 4] = |reg|::m128i_to_u32x4(left);
-    let right_lanes: [u32; 4] = |reg|::m128i_to_u32x4(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(left);
+    let right_lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(right);
     mutable output: [u32; 4];
     vpcmpeqd(@write output, @left_lanes, @right_lanes);
-    |reg|::u32x4_to_m128i(@output)
+    |x86_64|::u32x4_to_m128i(@output)
 }
 
 asm machine vpcmpeqd(
@@ -778,14 +784,14 @@ asm machine vpcmpeqd(
 }
 
 public machine mm_cmpgt_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
-    let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(left);
+    let right_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
     vpcmpgtd(@write output, @left_lanes, @right_lanes);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vpcmpgtd(
@@ -798,78 +804,84 @@ asm machine vpcmpgtd(
 }
 
 public machine mm_cmplt_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mm_cmpgt_epi32(right, left)
 }
 
 public machine mm_slli_epi32<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 32u64 {
-    let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 32u64
+{
+    let lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpslld::<Count>(@write output, @lanes);
-    |reg|::u32x4_to_m128i(@output)
+    |x86_64|::u32x4_to_m128i(@output)
 }
 
 asm machine vpslld<const Count: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Count < 32u64 {
+    requires Count < 32u64
+{
     vpslld $destination, left, Count;
     ret;
 }
 
 public machine mm_srli_epi32<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 32u64 {
-    let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 32u64
+{
+    let lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpsrld::<Count>(@write output, @lanes);
-    |reg|::u32x4_to_m128i(@output)
+    |x86_64|::u32x4_to_m128i(@output)
 }
 
 asm machine vpsrld<const Count: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Count < 32u64 {
+    requires Count < 32u64
+{
     vpsrld $destination, left, Count;
     ret;
 }
 
 public machine mm_srai_epi32<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 32u64 {
-    let lanes: [i32; 4] = |reg|::m128i_to_i32x4(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 32u64
+{
+    let lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(source);
     mutable output: [i32; 4];
     vpsrad::<Count>(@write output, @lanes);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vpsrad<const Count: u64>(
     destination: @write [i32; 4],
     left: @[i32; 4]
 )
-    requires Count < 32u64 {
+    requires Count < 32u64
+{
     vpsrad $destination, left, Count;
     ret;
 }
 
 public machine mm_add_epi64(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [u64; 2] = |reg|::m128i_to_u64x2(left);
-    let right_lanes: [u64; 2] = |reg|::m128i_to_u64x2(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(left);
+    let right_lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(right);
     mutable output: [u64; 2];
     vpaddq(@write output, @left_lanes, @right_lanes);
-    |reg|::u64x2_to_m128i(@output)
+    |x86_64|::u64x2_to_m128i(@output)
 }
 
 asm machine vpaddq(
@@ -882,14 +894,14 @@ asm machine vpaddq(
 }
 
 public machine mm_sub_epi64(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [u64; 2] = |reg|::m128i_to_u64x2(left);
-    let right_lanes: [u64; 2] = |reg|::m128i_to_u64x2(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(left);
+    let right_lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(right);
     mutable output: [u64; 2];
     vpsubq(@write output, @left_lanes, @right_lanes);
-    |reg|::u64x2_to_m128i(@output)
+    |x86_64|::u64x2_to_m128i(@output)
 }
 
 asm machine vpsubq(
@@ -902,75 +914,83 @@ asm machine vpsubq(
 }
 
 public machine mm_slli_epi64<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 64u64 {
-    let lanes: [u64; 2] = |reg|::m128i_to_u64x2(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 64u64
+{
+    let lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(source);
     mutable output: [u64; 2];
     vpsllq::<Count>(@write output, @lanes);
-    |reg|::u64x2_to_m128i(@output)
+    |x86_64|::u64x2_to_m128i(@output)
 }
 
 asm machine vpsllq<const Count: u64>(
     destination: @write [u64; 2],
     left: @[u64; 2]
 )
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     vpsllq $destination, left, Count;
     ret;
 }
 
 public machine mm_srli_epi64<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 64u64 {
-    let lanes: [u64; 2] = |reg|::m128i_to_u64x2(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 64u64
+{
+    let lanes: [u64; 2] = |x86_64|::m128i_to_u64x2(source);
     mutable output: [u64; 2];
     vpsrlq::<Count>(@write output, @lanes);
-    |reg|::u64x2_to_m128i(@output)
+    |x86_64|::u64x2_to_m128i(@output)
 }
 
 asm machine vpsrlq<const Count: u64>(
     destination: @write [u64; 2],
     left: @[u64; 2]
 )
-    requires Count < 64u64 {
+    requires Count < 64u64
+{
     vpsrlq $destination, left, Count;
     ret;
 }
 
 public machine mm_bslli_si128<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 16u64 {
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 16u64
+{
     mutable output: [u8; 16];
     vpslldq::<Count>(@write output, source);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpslldq<const Count: u64>(
     destination: @write [u8; 16],
-    left: @|reg|::M128i
+    left: @|x86_64|::M128i
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpslldq $destination, left.bytes, Count;
     ret;
 }
 
 public machine mm_bsrli_si128<const Count: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Count < 16u64 {
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Count < 16u64
+{
     mutable output: [u8; 16];
     vpsrldq::<Count>(@write output, source);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpsrldq<const Count: u64>(
     destination: @write [u8; 16],
-    left: @|reg|::M128i
+    left: @|x86_64|::M128i
 )
-    requires Count < 16u64 {
+    requires Count < 16u64
+{
     vpsrldq $destination, left.bytes, Count;
     ret;
 }
@@ -978,158 +998,158 @@ asm machine vpsrldq<const Count: u64>(
 // --- Unpack, pack, and lane shuffles ---
 
 public machine mm_unpacklo_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpcklbw_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpcklbw_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpcklbw_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpackhi_epi8(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpckhbw_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpckhbw_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpckhbw_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpacklo_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpcklwd_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpcklwd_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpcklwd_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpackhi_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpckhwd_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpckhwd_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpckhwd_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpacklo_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpckldq_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpckldq_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpckldq_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpackhi_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpckhdq_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpckhdq_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpckhdq_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpacklo_epi64(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpcklqdq_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpcklqdq_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpcklqdq_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_unpackhi_epi64(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
     mutable output: [u8; 16];
     vpunpckhqdq_u8x16(@write output, left, right);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpunpckhqdq_u8x16(
     destination: @write [u8; 16],
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
 ) {
     vpunpckhqdq_u8x16 $destination, left.bytes, right.bytes;
     ret;
 }
 
 public machine mm_packs_epi32(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
-    let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(left);
+    let right_lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(right);
     mutable output: [i16; 8];
     vpackssdw_i16x8(@write output, @left_lanes, @right_lanes);
-    |reg|::i16x8_to_m128i(@output)
+    |x86_64|::i16x8_to_m128i(@output)
 }
 
 asm machine vpackssdw_i16x8(
@@ -1142,14 +1162,14 @@ asm machine vpackssdw_i16x8(
 }
 
 public machine mm_packus_epi16(
-    left: @|reg|::M128i,
-    right: @|reg|::M128i
-) -> |reg|::M128i {
-    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
-    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    left: @|x86_64|::M128i,
+    right: @|x86_64|::M128i
+) -> |x86_64|::M128i {
+    let left_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |x86_64|::m128i_to_i16x8(right);
     mutable output: [u8; 16];
     vpackuswb_u8x16(@write output, @left_lanes, @right_lanes);
-    |reg|::M128i { bytes: output }
+    |x86_64|::M128i { bytes: output }
 }
 
 asm machine vpackuswb_u8x16(
@@ -1162,38 +1182,42 @@ asm machine vpackuswb_u8x16(
 }
 
 public machine mm_shuffle_epi32<const Control: u64>(
-    source: @|reg|::M128i
-) -> |reg|::M128i
-    requires Control < 256u64 {
-    let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128i
+    requires Control < 256u64
+{
+    let lanes: [u32; 4] = |x86_64|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpshufd::<Control>(@write output, @lanes);
-    |reg|::u32x4_to_m128i(@output)
+    |x86_64|::u32x4_to_m128i(@output)
 }
 
 asm machine vpshufd<const Control: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Control < 256u64 {
+    requires Control < 256u64
+{
     vpshufd $destination, left, Control;
     ret;
 }
 
 public machine mm_permute_ps<const Control: u64>(
-    source: @|reg|::M128
-) -> |reg|::M128
-    requires Control < 256u64 {
+    source: @|x86_64|::M128
+) -> |x86_64|::M128
+    requires Control < 256u64
+{
     mutable output: [f32; 4];
     vpshufd_f32x4::<Control>(@write output, source);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vpshufd_f32x4<const Control: u64>(
     destination: @write [f32; 4],
-    left: @|reg|::M128
+    left: @|x86_64|::M128
 )
-    requires Control < 256u64 {
+    requires Control < 256u64
+{
     vpshufd_f32x4 $destination, left.lanes, Control;
     ret;
 }
@@ -1201,207 +1225,207 @@ asm machine vpshufd_f32x4<const Control: u64>(
 // --- 128-bit IEEE-754 binary32 & binary64 arithmetic, comparisons, conversions ---
 
 public machine mm_add_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vaddps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vaddps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vaddps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_sub_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vsubps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vsubps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vsubps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_mul_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vmulps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vmulps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vmulps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_div_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vdivps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vdivps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vdivps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_sqrt_ps(
-    source: @|reg|::M128
-) -> |reg|::M128 {
+    source: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vsqrtps(@write output, source);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vsqrtps(
     destination: @write [f32; 4],
-    source: @|reg|::M128
+    source: @|x86_64|::M128
 ) {
     vsqrtps $destination, source.lanes;
     ret;
 }
 
 public machine mm_min_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vminps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vminps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vminps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_max_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vmaxps(@write output, left, right);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vmaxps(
     destination: @write [f32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vmaxps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmpeq_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable bits: [u32; 4];
     vcmpeqps(@write bits, left, right);
-    |reg|::mm_f32x4_from_u32_bits(@bits)
+    |x86_64|::mm_f32x4_from_u32_bits(@bits)
 }
 
 asm machine vcmpeqps(
     destination: @write [u32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vcmpeqps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmplt_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable bits: [u32; 4];
     vcmpltps(@write bits, left, right);
-    |reg|::mm_f32x4_from_u32_bits(@bits)
+    |x86_64|::mm_f32x4_from_u32_bits(@bits)
 }
 
 asm machine vcmpltps(
     destination: @write [u32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vcmpltps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmple_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable bits: [u32; 4];
     vcmpleps(@write bits, left, right);
-    |reg|::mm_f32x4_from_u32_bits(@bits)
+    |x86_64|::mm_f32x4_from_u32_bits(@bits)
 }
 
 asm machine vcmpleps(
     destination: @write [u32; 4],
-    left: @|reg|::M128,
-    right: @|reg|::M128
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
 ) {
     vcmpleps $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmpgt_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mm_cmplt_ps(right, left)
 }
 
 public machine mm_cmpge_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mm_cmple_ps(right, left)
 }
 
 public machine mm_cmpneq_ps(
-    left: @|reg|::M128,
-    right: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128,
+    right: @|x86_64|::M128
+) -> |x86_64|::M128 {
     let all_ones: [u32; 4] = [4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32];
     mutable equal_bits: [u32; 4];
     vcmpeqps(@write equal_bits, left, right);
     mutable bits: [u32; 4];
     vpxor_u32x4(@write bits, @equal_bits, @all_ones);
-    |reg|::mm_f32x4_from_u32_bits(@bits)
+    |x86_64|::mm_f32x4_from_u32_bits(@bits)
 }
 
 asm machine vpxor_u32x4(
@@ -1414,204 +1438,204 @@ asm machine vpxor_u32x4(
 }
 
 public machine mm_add_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vaddpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vaddpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vaddpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_sub_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vsubpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vsubpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vsubpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_mul_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vmulpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vmulpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vmulpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_div_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vdivpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vdivpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vdivpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_sqrt_pd(
-    source: @|reg|::M128d
-) -> |reg|::M128d {
+    source: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vsqrtpd(@write output, source);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vsqrtpd(
     destination: @write [f64; 2],
-    source: @|reg|::M128d
+    source: @|x86_64|::M128d
 ) {
     vsqrtpd $destination, source.lanes;
     ret;
 }
 
 public machine mm_min_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vminpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vminpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vminpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_max_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable output: [f64; 2];
     vmaxpd(@write output, left, right);
-    |reg|::M128d { lanes: output }
+    |x86_64|::M128d { lanes: output }
 }
 
 asm machine vmaxpd(
     destination: @write [f64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vmaxpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmpeq_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable bits: [u64; 2];
     vcmpeqpd(@write bits, left, right);
-    |reg|::mm_f64x2_from_u64_bits(@bits)
+    |x86_64|::mm_f64x2_from_u64_bits(@bits)
 }
 
 asm machine vcmpeqpd(
     destination: @write [u64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vcmpeqpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmplt_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable bits: [u64; 2];
     vcmpltpd(@write bits, left, right);
-    |reg|::mm_f64x2_from_u64_bits(@bits)
+    |x86_64|::mm_f64x2_from_u64_bits(@bits)
 }
 
 asm machine vcmpltpd(
     destination: @write [u64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vcmpltpd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmple_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable bits: [u64; 2];
     vcmplepd(@write bits, left, right);
-    |reg|::mm_f64x2_from_u64_bits(@bits)
+    |x86_64|::mm_f64x2_from_u64_bits(@bits)
 }
 
 asm machine vcmplepd(
     destination: @write [u64; 2],
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
 ) {
     vcmplepd $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine mm_cmpgt_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mm_cmplt_pd(right, left)
 }
 
 public machine mm_cmpge_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mm_cmple_pd(right, left)
 }
 
 public machine mm_cmpneq_pd(
-    left: @|reg|::M128d,
-    right: @|reg|::M128d
-) -> |reg|::M128d {
+    left: @|x86_64|::M128d,
+    right: @|x86_64|::M128d
+) -> |x86_64|::M128d {
     mutable equal_bits: [u64; 2];
     vcmpeqpd(@write equal_bits, left, right);
-    |reg|::M128d {
+    |x86_64|::M128d {
         lanes: [
             |float|::from_bits(equal_bits[0] ^ 18446744073709551615u64),
             |float|::from_bits(equal_bits[1] ^ 18446744073709551615u64)
@@ -1620,12 +1644,12 @@ public machine mm_cmpneq_pd(
 }
 
 public machine mm_cvtepi32_ps(
-    source: @|reg|::M128i
-) -> |reg|::M128 {
-    let lanes: [i32; 4] = |reg|::m128i_to_i32x4(source);
+    source: @|x86_64|::M128i
+) -> |x86_64|::M128 {
+    let lanes: [i32; 4] = |x86_64|::m128i_to_i32x4(source);
     mutable output: [f32; 4];
     vcvtdq2ps(@write output, @lanes);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vcvtdq2ps(
@@ -1637,42 +1661,42 @@ asm machine vcvtdq2ps(
 }
 
 public machine mm_cvttps_epi32(
-    source: @|reg|::M128
-) -> |reg|::M128i {
+    source: @|x86_64|::M128
+) -> |x86_64|::M128i {
     mutable output: [i32; 4];
     vcvttps2dq(@write output, source);
-    |reg|::i32x4_to_m128i(@output)
+    |x86_64|::i32x4_to_m128i(@output)
 }
 
 asm machine vcvttps2dq(
     destination: @write [i32; 4],
-    source: @|reg|::M128
+    source: @|x86_64|::M128
 ) {
     vcvttps2dq $destination, source.lanes;
     ret;
 }
 
 public machine mm_neg_ps(
-    left: @|reg|::M128
-) -> |reg|::M128 {
+    left: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vnegps(@write output, left);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 public machine mm_bitselect_ps(
     mask: @[u32; 4],
-    when_true: @|reg|::M128,
-    when_false: @|reg|::M128
-) -> |reg|::M128 {
+    when_true: @|x86_64|::M128,
+    when_false: @|x86_64|::M128
+) -> |x86_64|::M128 {
     mutable output: [f32; 4];
     vbslps(@write output, mask, when_true, when_false);
-    |reg|::M128 { lanes: output }
+    |x86_64|::M128 { lanes: output }
 }
 
 asm machine vnegps(
     destination: @write [f32; 4],
-    source: @|reg|::M128
+    source: @|x86_64|::M128
 ) {
     vnegps $destination, source.lanes;
     ret;
@@ -1681,8 +1705,8 @@ asm machine vnegps(
 asm machine vbslps(
     destination: @write [f32; 4],
     left: @[u32; 4],
-    right: @|reg|::M128,
-    third: @|reg|::M128
+    right: @|x86_64|::M128,
+    third: @|x86_64|::M128
 ) {
     vbslps $destination, left, right.lanes, third.lanes;
     ret;

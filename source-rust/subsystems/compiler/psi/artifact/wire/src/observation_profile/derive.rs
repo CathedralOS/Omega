@@ -383,8 +383,10 @@ pub(super) fn external_completion_status_type(kind: ExternalCompletionKind) -> S
     }
 }
 
-pub(super) fn require_fixed_integer(ty: IntegerType) -> Result<(), ObservationProfileError> {
-    if ty.is_address() || ty.bits().is_none() {
+pub(super) fn require_fixed_integer(
+    value_type: IntegerType,
+) -> Result<(), ObservationProfileError> {
+    if value_type.is_address() || value_type.bits().is_none() {
         return Err(ObservationProfileError::InvalidScalarSchema(
             "integer observations require a closed fixed-width carrier",
         ));
@@ -392,8 +394,8 @@ pub(super) fn require_fixed_integer(ty: IntegerType) -> Result<(), ObservationPr
     Ok(())
 }
 
-pub(super) fn validate_scalar_type(ty: ScalarType) -> Result<(), ObservationProfileError> {
-    match ty {
+pub(super) fn validate_scalar_type(value_type: ScalarType) -> Result<(), ObservationProfileError> {
+    match value_type {
         ScalarType::Integer(integer) => require_fixed_integer(integer),
         ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => Ok(()),
         ScalarType::Callable(_) => Err(ObservationProfileError::InvalidScalarSchema(

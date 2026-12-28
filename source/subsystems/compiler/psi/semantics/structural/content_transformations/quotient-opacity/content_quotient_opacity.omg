@@ -178,11 +178,11 @@ public machine quotient_projection_segment_allowed(
                     match segment_kind == SEG_REPRESENTATION_VIEW {
                         false -> false,
                         true -> {
-                            let src_has_q: bool8 = match has_source {
+                            let source_has_quotient_storage: bool8 = match has_source {
                                 true -> contains_quotient_storage(nodes, edges, source_id, visited, work),
                                 false -> false
                             };
-                            match src_has_q {
+                            match source_has_quotient_storage {
                                 true -> false,
                                 false -> !contains_quotient_storage(nodes, edges, view_target_id, visited, work)
                             }

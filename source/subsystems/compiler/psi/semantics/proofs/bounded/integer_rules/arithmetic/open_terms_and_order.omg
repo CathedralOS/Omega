@@ -1070,10 +1070,10 @@ public machine nf_product_into(
         match position > stop {
             false -> {},
             true -> {
-                let prev: u64 = position - 1u64;
-                out_terms[position] = out_terms[prev];
-                out_coeffs[position] = out_coeffs[prev];
-                shift_right_out(out_terms, out_coeffs, prev, stop)
+                let previous_index: u64 = position - 1u64;
+                out_terms[position] = out_terms[previous_index];
+                out_coeffs[position] = out_coeffs[previous_index];
+                shift_right_out(out_terms, out_coeffs, previous_index, stop)
             }
         };
     }
@@ -1375,10 +1375,17 @@ public machine nf_eq_slice(
         let outcome: bool8 = match index < a_terms.length {
             false -> true,
             true -> {
-                let sa: MonomialSpan = a_terms[index];
+                let monomial_span: MonomialSpan = a_terms[index];
                 let sb: MonomialSpan = b_terms[index];
-                match sa.start <= a_vars.length && sa.len <= a_vars.length - sa.start && sb.start <= b_vars.length && sb.len <= b_vars.length - sb.start
-                        && a_coeffs[index] == b_coeffs[index] && monomial_span_cmp(a_vars, a_exps, sa, b_vars, b_exps, sb) == 0i8 {
+                match monomial_span.start <= a_vars.length && monomial_span.len <= a_vars.length - monomial_span.start && sb.start <= b_vars.length
+                        && sb.len <= b_vars.length - sb.start && a_coeffs[index] == b_coeffs[index] && monomial_span_cmp(
+                        a_vars,
+                        a_exps,
+                        monomial_span,
+                        b_vars,
+                        b_exps,
+                        sb
+                    ) == 0i8 {
                     true -> check_i(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps, index + 1u64),
                     false -> false
                 }
@@ -1505,9 +1512,13 @@ public machine nf_subject_offset_slice(
                 },
                 2u64 -> {
                     let s0: MonomialSpan = terms[0u64];
-                    let s1: MonomialSpan = terms[1u64];
-                    match s0.len == 0u64 && coeffs[1u64] == 1i64 && s1.len == 1u64 && s1.start < vars.length && exps[s1.start] == 1u32 {
-                        true -> SubjectOffsetResult { found: true, var_id: vars[s1.start], offset: coeffs[0u64] },
+                    let monomial_span: MonomialSpan = terms[1u64];
+                    match s0.len == 0u64 && coeffs[1u64] == 1i64 && monomial_span.len == 1u64 && monomial_span.start < vars.length && exps[monomial_span.start] == 1u32 {
+                        true -> SubjectOffsetResult {
+                                found: true,
+                                var_id: vars[monomial_span.start],
+                                offset: coeffs[0u64]
+                            },
                         false -> none
                     }
                 },

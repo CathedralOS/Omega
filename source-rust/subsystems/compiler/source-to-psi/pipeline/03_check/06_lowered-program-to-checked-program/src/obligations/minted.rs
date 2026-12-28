@@ -1689,7 +1689,7 @@ pub(crate) fn follow_the_lowered_form(
         // invariant require an arrival check at the edge, where incoming values are visible.
         let is_dispatch = matches!(block.terminator, Terminator::StructuralCase { .. });
         for (edge, target) in block.terminator.successor_edges() {
-            let has_runtime_args = block
+            let has_runtime_arguments = block
                 .terminator
                 .successors_with_runtime_arguments()
                 .any(|(arg_edge, _)| arg_edge == edge);
@@ -1699,7 +1699,7 @@ pub(crate) fn follow_the_lowered_form(
                     .scalar_block_invariants
                     .iter()
                     .any(|invariant| invariant.machine == lowered.id && invariant.header == target);
-            if !has_runtime_args && !has_invariant {
+            if !has_runtime_arguments && !has_invariant {
                 continue;
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
@@ -2060,11 +2060,11 @@ mod opaque_extent_tests {
                 requires: Vec::new(),
             }
         };
-        let t1 = StructuralTypeId::new(1).unwrap();
-        let t2 = StructuralTypeId::new(2).unwrap();
-        let t3 = StructuralTypeId::new(3).unwrap();
-        let t4 = StructuralTypeId::new(4).unwrap();
-        let t5 = StructuralTypeId::new(5).unwrap();
+        let structural_type_1 = StructuralTypeId::new(1).unwrap();
+        let structural_type_2 = StructuralTypeId::new(2).unwrap();
+        let structural_type_3 = StructuralTypeId::new(3).unwrap();
+        let structural_type_4 = StructuralTypeId::new(4).unwrap();
+        let structural_type_5 = StructuralTypeId::new(5).unwrap();
         let opaque = StructuralTypeId::new(6).unwrap();
         module
             .types
@@ -2080,7 +2080,7 @@ mod opaque_extent_tests {
         // t5 -> t1 + literal array of t3 -> true (must not be poisoned by clean t1).
         module.types.structural_types.push(make_decl(
             1,
-            Some(t2),
+            Some(structural_type_2),
             terminal_psi::StructuralTypeShape::FixedArray {
                 element: opaque,
                 length: terminal_psi::ArrayExtent::Literal(4),
@@ -2088,7 +2088,7 @@ mod opaque_extent_tests {
         ));
         module.types.structural_types.push(make_decl(
             2,
-            Some(t1),
+            Some(structural_type_1),
             terminal_psi::StructuralTypeShape::FixedArray {
                 element: opaque,
                 length: terminal_psi::ArrayExtent::Literal(8),
@@ -2098,7 +2098,7 @@ mod opaque_extent_tests {
             3,
             None,
             terminal_psi::StructuralTypeShape::FixedArray {
-                element: t4,
+                element: structural_type_4,
                 length: terminal_psi::ArrayExtent::Literal(2),
             },
         ));
@@ -2115,20 +2115,20 @@ mod opaque_extent_tests {
         ));
         module.types.structural_types.push(make_decl(
             5,
-            Some(t1),
+            Some(structural_type_1),
             terminal_psi::StructuralTypeShape::FixedArray {
-                element: t3,
+                element: structural_type_3,
                 length: terminal_psi::ArrayExtent::Literal(3),
             },
         ));
 
         let mut classifier = ParameterExtentClassifier::new(&module);
         for _ in 0..3 {
-            assert!(!classifier.contains(t1));
-            assert!(!classifier.contains(t2));
-            assert!(classifier.contains(t3));
-            assert!(classifier.contains(t4));
-            assert!(classifier.contains(t5));
+            assert!(!classifier.contains(structural_type_1));
+            assert!(!classifier.contains(structural_type_2));
+            assert!(classifier.contains(structural_type_3));
+            assert!(classifier.contains(structural_type_4));
+            assert!(classifier.contains(structural_type_5));
             assert!(!classifier.contains(opaque));
         }
     }

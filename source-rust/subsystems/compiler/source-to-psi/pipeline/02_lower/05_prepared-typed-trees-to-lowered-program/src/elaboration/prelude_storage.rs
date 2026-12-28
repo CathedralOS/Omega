@@ -344,17 +344,17 @@ fn check_prefix_id(
 }
 
 fn boundary_prefix_identities_match(
-    decl: &BoundaryMachineDeclaration,
+    declaration: &BoundaryMachineDeclaration,
     stored_len: u32,
     stored: &TerminalIdentityTable,
     live: &TerminalIdentityTable,
 ) -> bool {
-    if !check_prefix_id(decl.identity, stored_len, stored, live)
-        || !check_prefix_id(decl.owner.identity(), stored_len, stored, live)
+    if !check_prefix_id(declaration.identity, stored_len, stored, live)
+        || !check_prefix_id(declaration.owner.identity(), stored_len, stored, live)
     {
         return false;
     }
-    if let Some(checked) = &decl.declaration {
+    if let Some(checked) = &declaration.declaration {
         let source_ref = &checked.source;
         if !check_prefix_id(source_ref.machine.identity(), stored_len, stored, live)
             || !check_prefix_id(source_ref.state.identity(), stored_len, stored, live)
@@ -684,15 +684,15 @@ mod tests {
         let callee_member = syntax
             .expressions
             .append_identifier_path_member(ident("helper", user_sid, 25));
-        let callee_expr = syntax.expressions.insert(ExpressionNode::Name {
+        let callee_expression = syntax.expressions.insert(ExpressionNode::Name {
             members: HandleSpan::from_parts(callee_member, 1),
             application: None,
         });
-        let call_expr = syntax
+        let call_expression = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(
                 TableCallExpression {
-                    callee: callee_expr,
+                    callee: callee_expression,
                     receiver: ExpressionHandle::invalid(),
                     target: ident("helper", user_sid, 25),
                     target_is_static: false,
@@ -706,7 +706,7 @@ mod tests {
             )));
         let build_target = syntax
             .statements
-            .insert_transition_target(TransitionTargetNode::Value(call_expr));
+            .insert_transition_target(TransitionTargetNode::Value(call_expression));
         let build_transition = syntax.statements.insert_transition(TableTransition {
             target: build_target,
             guard: TransitionGuardNode::Always,
@@ -742,8 +742,8 @@ mod tests {
         let build_sym = SymbolId::new(2).unwrap();
         resolved.bind_item_symbol(&dense, helper_item, helper_sym);
         resolved.bind_item_symbol(&dense, build_item, build_sym);
-        resolved.bind_expression_symbol(&dense, callee_expr, helper_sym);
-        resolved.bind_expression_symbol(&dense, call_expr, helper_sym);
+        resolved.bind_expression_symbol(&dense, callee_expression, helper_sym);
+        resolved.bind_expression_symbol(&dense, call_expression, helper_sym);
 
         let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
             item_count: counts.item_count,
@@ -759,7 +759,7 @@ mod tests {
             TypeId::U64,
         );
         typed.bind_expression_type(dense.expression_slot(helper_lit).unwrap(), TypeId::U64);
-        typed.bind_expression_type(dense.expression_slot(call_expr).unwrap(), TypeId::U64);
+        typed.bind_expression_type(dense.expression_slot(call_expression).unwrap(), TypeId::U64);
 
         let mut prepared = PreparedSideTable::new();
         prepared.register_monomorphic_specialization(

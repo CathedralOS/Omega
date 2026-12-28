@@ -2,11 +2,11 @@
 // validation, canonical fragment/callback ordering, and contract identities.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plans.rs` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use vocabulary.omg as voc;
-use plans/plan_identity.omg as pi;
-use plans/callback_materializations.omg as cm;
-use plans/call_plan_evaluation.omg as cpe;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use vocabulary.omg;
+use plans/plan_identity.omg;
+use plans/callback_materializations.omg;
+use plans/call_plan_evaluation.omg;
 
 // StateEffectsEvidence validation results.
 public const EFFECTS_OK: u8 = 0u8;
@@ -42,10 +42,10 @@ public const BSTATE_ERR_UNSAVED_PERMITTED_STATE: u8 = 4u8;
 public const BSTATE_ERR_CLOBBERS_EXCEED_CEILING: u8 = 5u8;
 
 public data StateEffectsSummary [copy] {
-    reads_range: |pi|::SliceRange;
-    writes_range: |pi|::SliceRange;
-    machine_state: |voc|::MachineStateSet;
-    clobbered_state: |voc|::MachineStateSet;
+    reads_range: |plan_identity|::SliceRange;
+    writes_range: |plan_identity|::SliceRange;
+    machine_state: |vocabulary|::MachineStateSet;
+    clobbered_state: |vocabulary|::MachineStateSet;
 }
 
 public data GeneratedEntryInstruction [copy] {
@@ -61,8 +61,8 @@ public data GeneratedEntryInstruction [copy] {
 public data GeneratedEntryResult [copy] {
     reads_count: u64;
     writes_count: u64;
-    machine_state: |voc|::MachineStateSet;
-    clobbered_state: |voc|::MachineStateSet;
+    machine_state: |vocabulary|::MachineStateSet;
+    clobbered_state: |vocabulary|::MachineStateSet;
     error: u8;
 }
 
@@ -71,30 +71,30 @@ public data BoundaryEntryResult [copy] {
     call_error: u8;
     callback_error: u8;
     state_error: u8;
-    call: |cpe|::CallPlanSummary;
-    state: |voc|::StatePlan;
+    call: |call_plan_evaluation|::CallPlanSummary;
+    state: |vocabulary|::StatePlan;
 }
 
 public machine machine_state_for_registers(
-    registers: @[|na|::MachineRegister]
-) -> |voc|::MachineStateSet {
-    walk(registers, 0u64, |voc|::mstate_set_empty())
+    registers: @[|native_architecture|::MachineRegister]
+) -> |vocabulary|::MachineStateSet {
+    walk(registers, 0u64, |vocabulary|::mstate_set_empty())
 
     machine walk(
-        registers: @[|na|::MachineRegister],
+        registers: @[|native_architecture|::MachineRegister],
         register_index: u64,
-        accumulator: |voc|::MachineStateSet
-    ) -> |voc|::MachineStateSet
+        accumulator: |vocabulary|::MachineStateSet
+    ) -> |vocabulary|::MachineStateSet
         requires register_index <=
         registers.length
         terminates by
         registers.length - register_index
     {
-        let outcome: |voc|::MachineStateSet = match register_index < registers.length {
+        let outcome: |vocabulary|::MachineStateSet = match register_index < registers.length {
             true -> {
-                let st: u8 = |voc|::machine_state_for_register(registers[register_index]);
-                let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(st) };
-                walk(registers, register_index + 1u64, |voc|::mstate_set_union(accumulator, bit))
+                let st: u8 = |vocabulary|::machine_state_for_register(registers[register_index]);
+                let bit: |vocabulary|::MachineStateSet = |vocabulary|::MachineStateSet { bits: |vocabulary|::mstate_bit(st) };
+                walk(registers, register_index + 1u64, |vocabulary|::mstate_set_union(accumulator, bit))
             },
             false -> accumulator
         };
@@ -103,27 +103,27 @@ public machine machine_state_for_registers(
 }
 
 public machine state_footprint_report_fingerprint(
-    hasher: @mutable |pi|::PlanHasher,
-    registers: @[|na|::MachineRegister],
-    machine_state: |voc|::MachineStateSet
+    hasher: @mutable |plan_identity|::PlanHasher,
+    registers: @[|native_architecture|::MachineRegister],
+    machine_state: |vocabulary|::MachineStateSet
 ) -> u64 {
-    |pi|::ph_init(hasher);
-    |pi|::ph_u8(hasher, 225u8);
-    |pi|::ph_register_set(hasher, registers);
-    |pi|::ph_u16(hasher, machine_state.bits);
-    |pi|::ph_finish_compact(hasher)
+    |plan_identity|::ph_init(hasher);
+    |plan_identity|::ph_u8(hasher, 225u8);
+    |plan_identity|::ph_register_set(hasher, registers);
+    |plan_identity|::ph_u16(hasher, machine_state.bits);
+    |plan_identity|::ph_finish_compact(hasher)
 }
 
 public machine validate_state_effects(
-    machine_state: |voc|::MachineStateSet,
-    clobbered_state: |voc|::MachineStateSet,
-    plan: |voc|::StatePlan
+    machine_state: |vocabulary|::MachineStateSet,
+    clobbered_state: |vocabulary|::MachineStateSet,
+    plan: |vocabulary|::StatePlan
 ) -> u8 {
-    let outcome: u8 = match !|voc|::mstate_set_contains_all(plan.permitted_transitive_use, machine_state) {
+    let outcome: u8 = match !|vocabulary|::mstate_set_contains_all(plan.permitted_transitive_use, machine_state) {
         true -> EFFECTS_ERR_OUTSIDE_CEILING,
         false -> {
-            let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(clobbered_state, plan.interrupted_state);
-            match !|voc|::mstate_set_contains_all(plan.saved_state, endangered) {
+            let endangered: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_intersection(clobbered_state, plan.interrupted_state);
+            match !|vocabulary|::mstate_set_contains_all(plan.saved_state, endangered) {
                 true -> EFFECTS_ERR_UNSAVED_CLOBBER,
                 false -> EFFECTS_OK
             }
@@ -138,8 +138,8 @@ data GenWalkState [copy] {
     reads_len: u64;
     writes_len: u64;
     first_call: u32;
-    use_state: |voc|::MachineStateSet;
-    clob_state: |voc|::MachineStateSet;
+    use_state: |vocabulary|::MachineStateSet;
+    clob_state: |vocabulary|::MachineStateSet;
     error: u8;
 }
 
@@ -151,11 +151,11 @@ data CopyRegsRes [copy] {
 public machine validate_generated_entry_evidence(
     byte_count: u64,
     instructions: @[GeneratedEntryInstruction],
-    reg_pool: @[|na|::MachineRegister],
+    reg_pool: @[|native_architecture|::MachineRegister],
     has_body_call: bool8,
     body_call_field: u32,
-    reads_out: @mutable [|na|::MachineRegister],
-    writes_out: @mutable [|na|::MachineRegister]
+    reads_out: @mutable [|native_architecture|::MachineRegister],
+    writes_out: @mutable [|native_architecture|::MachineRegister]
 ) -> GeneratedEntryResult {
     let init: GenWalkState = GenWalkState {
         error: GEN_OK,
@@ -164,8 +164,8 @@ public machine validate_generated_entry_evidence(
         first_call: 0u32,
         reads_len: 0u64,
         writes_len: 0u64,
-        use_state: |voc|::mstate_set_empty(),
-        clob_state: |voc|::mstate_set_empty()
+        use_state: |vocabulary|::mstate_set_empty(),
+        clob_state: |vocabulary|::mstate_set_empty()
     };
     let st: GenWalkState = walk_insts(byte_count, instructions, reg_pool, has_body_call, reads_out, writes_out, 0u64, init);
     let outcome: GeneratedEntryResult = match st.error != GEN_OK {
@@ -200,24 +200,24 @@ public machine validate_generated_entry_evidence(
             error: failure,
             reads_count: 0u64,
             writes_count: 0u64,
-            machine_state: |voc|::mstate_set_empty(),
-            clobbered_state: |voc|::mstate_set_empty()
+            machine_state: |vocabulary|::mstate_set_empty(),
+            clobbered_state: |vocabulary|::mstate_set_empty()
         }
     }
 
     machine finish_gen(
-        st: GenWalkState,
-        reads_out: @mutable [|na|::MachineRegister],
-        writes_out: @mutable [|na|::MachineRegister]
+        gen_walk_state: GenWalkState,
+        reads_output: @mutable [|native_architecture|::MachineRegister],
+        writes_output: @mutable [|native_architecture|::MachineRegister]
     ) -> GeneratedEntryResult {
-        let outcome: GeneratedEntryResult = match st.reads_len <= reads_out.length && st.writes_len <= writes_out.length {
+        let outcome: GeneratedEntryResult = match gen_walk_state.reads_len <= reads_output.length && gen_walk_state.writes_len <= writes_output.length {
             true -> {
-                let rc: u64 = |voc|::canonicalize_register_set(reads_out, st.reads_len);
-                let wc: u64 = |voc|::canonicalize_register_set(writes_out, st.writes_len);
-                let r_st: |voc|::MachineStateSet = machine_state_for_registers(reads_out[0u64..rc]);
-                let w_st: |voc|::MachineStateSet = machine_state_for_registers(writes_out[0u64..wc]);
-                let clob: |voc|::MachineStateSet = |voc|::mstate_set_union(w_st, st.clob_state);
-                let used: |voc|::MachineStateSet = |voc|::mstate_set_union(|voc|::mstate_set_union(st.use_state, clob), r_st);
+                let rc: u64 = |vocabulary|::canonicalize_register_set(reads_output, gen_walk_state.reads_len);
+                let wc: u64 = |vocabulary|::canonicalize_register_set(writes_output, gen_walk_state.writes_len);
+                let r_st: |vocabulary|::MachineStateSet = machine_state_for_registers(reads_output[0u64..rc]);
+                let w_st: |vocabulary|::MachineStateSet = machine_state_for_registers(writes_output[0u64..wc]);
+                let clob: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_union(w_st, gen_walk_state.clob_state);
+                let used: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_union(|vocabulary|::mstate_set_union(gen_walk_state.use_state, clob), r_st);
                 GeneratedEntryResult {
                     error: GEN_OK,
                     reads_count: rc,
@@ -232,56 +232,58 @@ public machine validate_generated_entry_evidence(
     }
 
     machine copy_regs(
-        source: @[|na|::MachineRegister],
-        destination: @mutable [|na|::MachineRegister],
-        dst_len: u64,
+        source: @[|native_architecture|::MachineRegister],
+        destination: @mutable [|native_architecture|::MachineRegister],
+        destination_length: u64,
         source_index: u64
     ) -> CopyRegsRes
-        requires dst_len <= destination.length && source_index <= source.length
+        requires destination_length <= destination.length && source_index <= source.length
         terminates by source.length - source_index
     {
         let outcome: CopyRegsRes = match source_index < source.length {
             true -> {
-                match dst_len >= destination.length {
-                    true -> CopyRegsRes { ok: false, next_len: dst_len },
+                match destination_length >= destination.length {
+                    true -> CopyRegsRes { ok: false, next_len: destination_length },
                     false -> {
-                        destination[dst_len] = source[source_index];
-                        copy_regs(source, destination, dst_len + 1u64, source_index + 1u64)
+                        destination[destination_length] = source[source_index];
+                        copy_regs(source, destination, destination_length + 1u64, source_index + 1u64)
                     }
                 }
             },
-            false -> CopyRegsRes { ok: true, next_len: dst_len }
+            false -> CopyRegsRes { ok: true, next_len: destination_length }
         };
         outcome
     }
 
     machine copy_range(
-        pool: @[|na|::MachineRegister],
-        range_value: |pi|::SliceRange,
-        destination: @mutable [|na|::MachineRegister],
-        dst_len: u64
+        pool: @[|native_architecture|::MachineRegister],
+        range_value: |plan_identity|::SliceRange,
+        destination: @mutable [|native_architecture|::MachineRegister],
+        destination_length: u64
     ) -> CopyRegsRes
-        requires dst_len <= destination.length
+        requires destination_length <= destination.length
     {
         let start_index: u64 = range_value.start;
         let end_index: u64 = range_value.end;
         transition start_index <= end_index && end_index <= pool.length {
-            true -> copy_regs(pool[start_index..end_index], destination, dst_len, 0u64),
-            false -> CopyRegsRes { ok: false, next_len: dst_len }
+            true -> copy_regs(pool[start_index..end_index], destination, destination_length, 0u64),
+            false -> CopyRegsRes { ok: false, next_len: destination_length }
         }
     }
 
     machine walk_insts(
         byte_count: u64,
         instructions: @[GeneratedEntryInstruction],
-        reg_pool: @[|na|::MachineRegister],
+        register_pool: @[|native_architecture|::MachineRegister],
         has_body_call: bool8,
-        reads_out: @mutable [|na|::MachineRegister],
-        writes_out: @mutable [|na|::MachineRegister],
+        reads_output: @mutable [|native_architecture|::MachineRegister],
+        writes_output: @mutable [|native_architecture|::MachineRegister],
         instruction_index: u64,
-        st: GenWalkState
+        gen_walk_state: GenWalkState
     ) -> GenWalkState
-        requires instruction_index <= instructions.length && st.reads_len <= reads_out.length && st.writes_len <= writes_out.length
+        requires instruction_index <= instructions.length
+            && gen_walk_state.reads_len <= reads_output.length
+            && gen_walk_state.writes_len <= writes_output.length
         terminates by instructions.length - instruction_index
     {
         let outcome: GenWalkState = match instruction_index < instructions.length {
@@ -291,80 +293,85 @@ public machine validate_generated_entry_evidence(
                     true ->
                         GenWalkState {
                             error: GEN_ERR_UNACCOUNTED_LOCAL_CALL,
-                            cursor: st.cursor,
-                            call_count: st.call_count,
-                            first_call: st.first_call,
-                            reads_len: st.reads_len,
-                            writes_len: st.writes_len,
-                            use_state: st.use_state,
-                            clob_state: st.clob_state
+                            cursor: gen_walk_state.cursor,
+                            call_count: gen_walk_state.call_count,
+                            first_call: gen_walk_state.first_call,
+                            reads_len: gen_walk_state.reads_len,
+                            writes_len: gen_walk_state.writes_len,
+                            use_state: gen_walk_state.use_state,
+                            clob_state: gen_walk_state.clob_state
                         },
                     false -> {
-                        match row.byte_count == 0u32 || (row.byte_offset as u64) != st.cursor {
+                        match row.byte_count == 0u32 || (row.byte_offset as u64) != gen_walk_state.cursor {
                             true ->
                                 GenWalkState {
                                     error: GEN_ERR_COVERAGE_GAP_OR_EMPTY,
-                                    cursor: st.cursor,
-                                    call_count: st.call_count,
-                                    first_call: st.first_call,
-                                    reads_len: st.reads_len,
-                                    writes_len: st.writes_len,
-                                    use_state: st.use_state,
-                                    clob_state: st.clob_state
+                                    cursor: gen_walk_state.cursor,
+                                    call_count: gen_walk_state.call_count,
+                                    first_call: gen_walk_state.first_call,
+                                    reads_len: gen_walk_state.reads_len,
+                                    writes_len: gen_walk_state.writes_len,
+                                    use_state: gen_walk_state.use_state,
+                                    clob_state: gen_walk_state.clob_state
                                 },
                             false -> {
-                                let next_cursor: u64 = st.cursor + (row.byte_count as u64);
+                                let next_cursor: u64 = gen_walk_state.cursor + (row.byte_count as u64);
                                 match next_cursor > byte_count {
                                     true ->
                                         GenWalkState {
                                             error: GEN_ERR_EXCEEDS_IMAGE,
                                             cursor: next_cursor,
-                                            call_count: st.call_count,
-                                            first_call: st.first_call,
-                                            reads_len: st.reads_len,
-                                            writes_len: st.writes_len,
-                                            use_state: st.use_state,
-                                            clob_state: st.clob_state
+                                            call_count: gen_walk_state.call_count,
+                                            first_call: gen_walk_state.first_call,
+                                            reads_len: gen_walk_state.reads_len,
+                                            writes_len: gen_walk_state.writes_len,
+                                            use_state: gen_walk_state.use_state,
+                                            clob_state: gen_walk_state.clob_state
                                         },
                                     false -> {
-                                        let rres: CopyRegsRes = copy_range(reg_pool, row.effects.reads_range, reads_out, st.reads_len);
-                                        match !rres.ok || rres.next_len > reads_out.length {
+                                        let rres: CopyRegsRes = copy_range(register_pool, row.effects.reads_range, reads_output, gen_walk_state.reads_len);
+                                        match !rres.ok || rres.next_len > reads_output.length {
                                             true ->
                                                 GenWalkState {
                                                     error: GEN_ERR_BUFFER_OVERFLOW,
                                                     cursor: next_cursor,
-                                                    call_count: st.call_count,
-                                                    first_call: st.first_call,
-                                                    reads_len: st.reads_len,
-                                                    writes_len: st.writes_len,
-                                                    use_state: st.use_state,
-                                                    clob_state: st.clob_state
+                                                    call_count: gen_walk_state.call_count,
+                                                    first_call: gen_walk_state.first_call,
+                                                    reads_len: gen_walk_state.reads_len,
+                                                    writes_len: gen_walk_state.writes_len,
+                                                    use_state: gen_walk_state.use_state,
+                                                    clob_state: gen_walk_state.clob_state
                                                 },
                                             false -> {
-                                                let wres: CopyRegsRes = copy_range(reg_pool, row.effects.writes_range, writes_out, st.writes_len);
-                                                match !wres.ok || wres.next_len > writes_out.length {
+                                                let wres: CopyRegsRes = copy_range(
+                                                    register_pool,
+                                                    row.effects.writes_range,
+                                                    writes_output,
+                                                    gen_walk_state.writes_len
+                                                );
+                                                match !wres.ok || wres.next_len > writes_output.length {
                                                     true ->
                                                         GenWalkState {
                                                             error: GEN_ERR_BUFFER_OVERFLOW,
                                                             cursor: next_cursor,
-                                                            call_count: st.call_count,
-                                                            first_call: st.first_call,
+                                                            call_count: gen_walk_state.call_count,
+                                                            first_call: gen_walk_state.first_call,
                                                             reads_len: rres.next_len,
-                                                            writes_len: st.writes_len,
-                                                            use_state: st.use_state,
-                                                            clob_state: st.clob_state
+                                                            writes_len: gen_walk_state.writes_len,
+                                                            use_state: gen_walk_state.use_state,
+                                                            clob_state: gen_walk_state.clob_state
                                                         },
                                                     false -> {
                                                         let is_call: bool8 = row.control_kind == GEN_CTRL_CALL;
-                                                        let ncc: u64 = match is_call && st.call_count < 18446744073709551615u64 {
+                                                        let ncc: u64 = match is_call && gen_walk_state.call_count < 18446744073709551615u64 {
                                                             true -> {
-                                                                st.call_count + 1u64
+                                                                gen_walk_state.call_count + 1u64
                                                             },
-                                                            false -> st.call_count
+                                                            false -> gen_walk_state.call_count
                                                         };
-                                                        let nfc: u32 = match is_call && st.call_count == 0u64 {
+                                                        let nfc: u32 = match is_call && gen_walk_state.call_count == 0u64 {
                                                             true -> row.field_byte_offset,
-                                                            false -> st.first_call
+                                                            false -> gen_walk_state.first_call
                                                         };
                                                         let nst: GenWalkState = GenWalkState {
                                                             error: GEN_OK,
@@ -373,16 +380,16 @@ public machine validate_generated_entry_evidence(
                                                             first_call: nfc,
                                                             reads_len: rres.next_len,
                                                             writes_len: wres.next_len,
-                                                            use_state: |voc|::mstate_set_union(st.use_state, row.effects.machine_state),
-                                                            clob_state: |voc|::mstate_set_union(st.clob_state, row.effects.clobbered_state)
+                                                            use_state: |vocabulary|::mstate_set_union(gen_walk_state.use_state, row.effects.machine_state),
+                                                            clob_state: |vocabulary|::mstate_set_union(gen_walk_state.clob_state, row.effects.clobbered_state)
                                                         };
                                                         walk_insts(
                                                             byte_count,
                                                             instructions,
-                                                            reg_pool,
+                                                            register_pool,
                                                             has_body_call,
-                                                            reads_out,
-                                                            writes_out,
+                                                            reads_output,
+                                                            writes_output,
                                                             instruction_index + 1u64,
                                                             nst
                                                         )
@@ -397,7 +404,7 @@ public machine validate_generated_entry_evidence(
                     }
                 }
             },
-            false -> st
+            false -> gen_walk_state
         };
         outcome
     }
@@ -471,16 +478,16 @@ public machine validate_generated_entry_evidence(
 // --- BoundaryEntryPlan canonicalization, validation, and identity ----------
 
 machine loc_sort_key(
-    loc: |voc|::ValueLocation
+    location: |vocabulary|::ValueLocation
 ) -> u32 {
-    transition loc.kind == |voc|::LOC_INDIRECT {
+    transition location.kind == |vocabulary|::LOC_INDIRECT {
         true -> 0u32,
-        false -> loc.value_byte_offset
+        false -> location.value_byte_offset
     }
 }
 
 public machine canonicalize_locations_slice(
-    locs: @mutable [|voc|::ValueLocation]
+    locs: @mutable [|vocabulary|::ValueLocation]
 ) {
     let count: u64 = locs.length;
     match count > 1u64 && !is_locs_sorted(@locs[..], 1u64) {
@@ -492,16 +499,16 @@ public machine canonicalize_locations_slice(
     };
 
     machine is_locs_sorted(
-        locs: @[|voc|::ValueLocation],
+        locations: @[|vocabulary|::ValueLocation],
         location_index: u64
     ) -> bool8
-        requires location_index >= 1u64 && location_index <= locs.length
-        terminates by locs.length - location_index
+        requires location_index >= 1u64 && location_index <= locations.length
+        terminates by locations.length - location_index
     {
-        let outcome: bool8 = match location_index < locs.length {
+        let outcome: bool8 = match location_index < locations.length {
             true ->
-                match loc_sort_key(locs[location_index - 1u64]) <= loc_sort_key(locs[location_index]) {
-                    true -> is_locs_sorted(locs, location_index + 1u64),
+                match loc_sort_key(locations[location_index - 1u64]) <= loc_sort_key(locations[location_index]) {
+                    true -> is_locs_sorted(locations, location_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -510,34 +517,34 @@ public machine canonicalize_locations_slice(
     }
 
     machine sift_down_locs(
-        locs: @mutable [|voc|::ValueLocation],
+        locations: @mutable [|vocabulary|::ValueLocation],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= locs.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= locations.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match loc_sort_key(locs[right]) > loc_sort_key(locs[left]) {
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
+                        match loc_sort_key(locations[right]) > loc_sort_key(locations[left]) {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match largest > root && heap_len - largest < heap_len - root && loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
+                match largest > root && heap_length - largest < heap_length - root && loc_sort_key(locations[largest]) > loc_sort_key(locations[root]) {
                     true -> {
-                        let temporary: |voc|::ValueLocation = locs[root];
-                        locs[root] = locs[largest];
-                        locs[largest] = temporary;
-                        sift_down_locs(locs, largest, heap_len)
+                        let temporary: |vocabulary|::ValueLocation = locations[root];
+                        locations[root] = locations[largest];
+                        locations[largest] = temporary;
+                        sift_down_locs(locations, largest, heap_length)
                     },
                     false -> {}
                 }
@@ -547,46 +554,46 @@ public machine canonicalize_locations_slice(
     }
 
     machine heapify_locs(
-        locs: @mutable [|voc|::ValueLocation],
+        locations: @mutable [|vocabulary|::ValueLocation],
         byte_length: u64,
         remaining: u64
     )
-        requires byte_length <= locs.length && remaining <= byte_length
+        requires byte_length <= locations.length && remaining <= byte_length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_locs(locs, root, byte_length);
-                heapify_locs(locs, byte_length, root)
+                sift_down_locs(locations, root, byte_length);
+                heapify_locs(locations, byte_length, root)
             }
         };
     }
 
     machine drain_heap_locs(
-        locs: @mutable [|voc|::ValueLocation],
-        heap_len: u64
+        locations: @mutable [|vocabulary|::ValueLocation],
+        heap_length: u64
     )
-        requires heap_len <= locs.length
-        terminates by heap_len
+        requires heap_length <= locations.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: |voc|::ValueLocation = locs[0u64];
-                locs[0u64] = locs[last];
-                locs[last] = max_elem;
-                sift_down_locs(locs, 0u64, last);
-                drain_heap_locs(locs, last)
+                let last: u64 = heap_length - 1u64;
+                let max_element: |vocabulary|::ValueLocation = locations[0u64];
+                locations[0u64] = locations[last];
+                locations[last] = max_element;
+                sift_down_locs(locations, 0u64, last);
+                drain_heap_locs(locations, last)
             }
         };
     }
 }
 
 public machine canonicalize_callback_rows(
-    rows: @mutable [|pi|::CallbackMatRef]
+    rows: @mutable [|plan_identity|::CallbackMatRef]
 ) {
     let count: u64 = rows.length;
     match count > 1u64 && !is_rows_sorted(@rows[..], 1u64) {
@@ -598,7 +605,7 @@ public machine canonicalize_callback_rows(
     };
 
     machine is_rows_sorted(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         row_index: u64
     ) -> bool8
         requires row_index >= 1u64 && row_index <= rows.length
@@ -616,21 +623,21 @@ public machine canonicalize_callback_rows(
     }
 
     machine sift_down_rows(
-        rows: @mutable [|pi|::CallbackMatRef],
+        rows: @mutable [|plan_identity|::CallbackMatRef],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= rows.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= rows.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
                         match rows[right].binder > rows[left].binder {
                             true -> right,
                             false -> left
@@ -638,12 +645,12 @@ public machine canonicalize_callback_rows(
                     },
                     false -> left
                 };
-                match largest > root && heap_len - largest < heap_len - root && rows[largest].binder > rows[root].binder {
+                match largest > root && heap_length - largest < heap_length - root && rows[largest].binder > rows[root].binder {
                     true -> {
-                        let temporary: |pi|::CallbackMatRef = rows[root];
+                        let temporary: |plan_identity|::CallbackMatRef = rows[root];
                         rows[root] = rows[largest];
                         rows[largest] = temporary;
-                        sift_down_rows(rows, largest, heap_len)
+                        sift_down_rows(rows, largest, heap_length)
                     },
                     false -> {}
                 }
@@ -653,7 +660,7 @@ public machine canonicalize_callback_rows(
     }
 
     machine heapify_rows(
-        rows: @mutable [|pi|::CallbackMatRef],
+        rows: @mutable [|plan_identity|::CallbackMatRef],
         byte_length: u64,
         remaining: u64
     )
@@ -671,19 +678,19 @@ public machine canonicalize_callback_rows(
     }
 
     machine drain_heap_rows(
-        rows: @mutable [|pi|::CallbackMatRef],
-        heap_len: u64
+        rows: @mutable [|plan_identity|::CallbackMatRef],
+        heap_length: u64
     )
-        requires heap_len <= rows.length
-        terminates by heap_len
+        requires heap_length <= rows.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: |pi|::CallbackMatRef = rows[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: |plan_identity|::CallbackMatRef = rows[0u64];
                 rows[0u64] = rows[last];
-                rows[last] = max_elem;
+                rows[last] = max_element;
                 sift_down_rows(rows, 0u64, last);
                 drain_heap_rows(rows, last)
             }
@@ -693,25 +700,28 @@ public machine canonicalize_callback_rows(
 
 public machine validate_boundary_state_plan(
     policy: u8,
-    ordinary_clobbers: @[|na|::MachineRegister],
-    state: |voc|::StatePlan
+    ordinary_clobbers: @[|native_architecture|::MachineRegister],
+    state: |vocabulary|::StatePlan
 ) -> u8 {
-    let p_arch: u8 = |voc|::policy_architecture(policy);
-    let outcome: u8 = match p_arch == |voc|::ARCH_INVALID || p_arch != |voc|::regime_architecture(state.initial_regime) {
+    let p_arch: u8 = |vocabulary|::policy_architecture(policy);
+    let outcome: u8 = match p_arch == |vocabulary|::ARCH_INVALID || p_arch != |vocabulary|::regime_architecture(state.initial_regime) {
         true -> BSTATE_ERR_ARCH_MISMATCH,
         false -> {
-            match !|voc|::mstate_set_contains_all(state.interrupted_state, state.saved_state) {
+            match !|vocabulary|::mstate_set_contains_all(state.interrupted_state, state.saved_state) {
                 true -> BSTATE_ERR_SAVED_NOT_INTERRUPTED,
                 false -> {
                     match state.saved_state.bits != state.restored_state.bits {
                         true -> BSTATE_ERR_SAVED_NE_RESTORED,
                         false -> {
-                            let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(state.permitted_transitive_use, state.interrupted_state);
-                            match !|voc|::mstate_set_contains_all(state.saved_state, endangered) {
+                            let endangered: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_intersection(
+                                state.permitted_transitive_use,
+                                state.interrupted_state
+                            );
+                            match !|vocabulary|::mstate_set_contains_all(state.saved_state, endangered) {
                                 true -> BSTATE_ERR_UNSAVED_PERMITTED_STATE,
                                 false -> {
-                                    let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
-                                    match !|voc|::mstate_set_contains_all(state.permitted_transitive_use, clob_st) {
+                                    let clob_st: |vocabulary|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
+                                    match !|vocabulary|::mstate_set_contains_all(state.permitted_transitive_use, clob_st) {
                                         true -> BSTATE_ERR_CLOBBERS_EXCEED_CEILING,
                                         false -> BSTATE_OK
                                     }
@@ -728,46 +738,58 @@ public machine validate_boundary_state_plan(
 
 public machine ordinary_boundary_state_plan(
     policy: u8,
-    ordinary_clobbers: @[|na|::MachineRegister]
-) -> |voc|::StatePlan {
-    let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
-    let base_bits: u16 = |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
-    let perm: |voc|::MachineStateSet = |voc|::mstate_set_union(clob_st, |voc|::MachineStateSet { bits: base_bits });
-    let arch: u8 = |voc|::policy_architecture(policy);
-    let regime: |voc|::MachineRegime = match arch {
-        0u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 },
-        1u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
-        2u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM32_LINEAR, exception_level: 0u8 },
-        3u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 },
-        4u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_ALPHA, exception_level: 0u8 },
-        5u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_RISCV64, exception_level: 0u8 },
-        _ -> |voc|::MachineRegime { kind: 255u8, exception_level: 0u8 }
+    ordinary_clobbers: @[|native_architecture|::MachineRegister]
+) -> |vocabulary|::StatePlan {
+    let clob_st: |vocabulary|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
+    let base_bits: u16 = |vocabulary|::mstate_bit(|vocabulary|::MSTATE_FLAGS) | |vocabulary|::mstate_bit(|vocabulary|::MSTATE_INSTRUCTION_POINTER) | |vocabulary|::mstate_bit(|vocabulary|::MSTATE_STACK_POINTER) | |vocabulary|::mstate_bit(|vocabulary|::MSTATE_CONTROL_STATE);
+    let perm: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_union(clob_st, |vocabulary|::MachineStateSet { bits: base_bits });
+    let arch: u8 = |vocabulary|::policy_architecture(policy);
+    let regime: |vocabulary|::MachineRegime = match arch {
+        0u8 -> |vocabulary|::MachineRegime { kind: |vocabulary|::REGIME_AARCH64_A64, exception_level: 0u8 },
+        1u8 -> |vocabulary|::MachineRegime { kind: |vocabulary|::REGIME_X86_LONG64, exception_level: 0u8 },
+        2u8 -> |vocabulary|::MachineRegime {
+                kind: |vocabulary|::REGIME_WASM32_LINEAR,
+                exception_level: 0u8
+            },
+        3u8 -> |vocabulary|::MachineRegime {
+                kind: |vocabulary|::REGIME_WASM64_LINEAR,
+                exception_level: 0u8
+            },
+        4u8 -> |vocabulary|::MachineRegime { kind: |vocabulary|::REGIME_ALPHA, exception_level: 0u8 },
+        5u8 -> |vocabulary|::MachineRegime { kind: |vocabulary|::REGIME_RISCV64, exception_level: 0u8 },
+        _ -> |vocabulary|::MachineRegime { kind: 255u8, exception_level: 0u8 }
     };
-    |voc|::StatePlan {
+    |vocabulary|::StatePlan {
         initial_regime: regime,
-        interrupted_state: |voc|::mstate_set_empty(),
-        saved_state: |voc|::mstate_set_empty(),
-        restored_state: |voc|::mstate_set_empty(),
+        interrupted_state: |vocabulary|::mstate_set_empty(),
+        saved_state: |vocabulary|::mstate_set_empty(),
+        restored_state: |vocabulary|::mstate_set_empty(),
         permitted_transitive_use: perm,
-        stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
-        preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+        stack: |vocabulary|::EntryStack {
+            kind: |vocabulary|::ESTACK_PROVIDER_SELECTED,
+            dedicated_class: 0u16
+        },
+        preemption: |vocabulary|::Preemption {
+            kind: |vocabulary|::PREEMPT_NOT_APPLICABLE,
+            maximum_depth: 0u16
+        }
     }
 }
 
 public machine evaluate_ordinary_boundary_entry_plan(
     policy: u8,
-    sig_params: @[|voc|::ValueShape],
+    sig_params: @[|vocabulary|::ValueShape],
     has_sig_result: bool8,
-    sig_result: |voc|::ValueShape,
-    params_out: @mutable [|pi|::PlacementRef],
-    locs_out: @mutable [|voc|::ValueLocation],
-    clobbers_out: @mutable [|na|::MachineRegister],
-    scratch_ranges: @mutable [|cpe|::ByteInterval],
-    scratch_stack: @mutable [|cpe|::ByteInterval]
+    sig_result: |vocabulary|::ValueShape,
+    params_out: @mutable [|plan_identity|::PlacementRef],
+    locs_out: @mutable [|vocabulary|::ValueLocation],
+    clobbers_out: @mutable [|native_architecture|::MachineRegister],
+    scratch_ranges: @mutable [|call_plan_evaluation|::ByteInterval],
+    scratch_stack: @mutable [|call_plan_evaluation|::ByteInterval]
 ) -> BoundaryEntryResult
     requires clobbers_out.length >= 42u64
 {
-    let call: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+    let call: |call_plan_evaluation|::CallPlanSummary = |call_plan_evaluation|::evaluate_call_plan(
         policy,
         sig_params,
         has_sig_result,
@@ -778,12 +800,12 @@ public machine evaluate_ordinary_boundary_entry_plan(
         scratch_ranges,
         scratch_stack
     );
-    let outcome: BoundaryEntryResult = match call.error != |cpe|::PLAN_OK {
+    let outcome: BoundaryEntryResult = match call.error != |call_plan_evaluation|::PLAN_OK {
         true ->
             BoundaryEntryResult {
                 error: 1u8,
                 call_error: call.error,
-                callback_error: |cm|::CB_OK,
+                callback_error: |callback_materializations|::CB_OK,
                 state_error: BSTATE_OK,
                 call: call,
                 state: empty_state_plan()
@@ -791,8 +813,8 @@ public machine evaluate_ordinary_boundary_entry_plan(
         false -> {
             match call.clobber_count <= clobbers_out.length {
                 true -> {
-                    let clobs: @[|na|::MachineRegister] = clobbers_out[0u64..call.clobber_count];
-                    let state: |voc|::StatePlan = ordinary_boundary_state_plan(call.policy, clobs);
+                    let clobs: @[|native_architecture|::MachineRegister] = clobbers_out[0u64..call.clobber_count];
+                    let state: |vocabulary|::StatePlan = ordinary_boundary_state_plan(call.policy, clobs);
                     let serr: u8 = validate_boundary_state_plan(call.policy, clobs, state);
                     let failure: u8 = match serr == BSTATE_OK {
                         true -> 0u8,
@@ -800,8 +822,8 @@ public machine evaluate_ordinary_boundary_entry_plan(
                     };
                     BoundaryEntryResult {
                         error: failure,
-                        call_error: |cpe|::PLAN_OK,
-                        callback_error: |cm|::CB_OK,
+                        call_error: |call_plan_evaluation|::PLAN_OK,
+                        callback_error: |callback_materializations|::CB_OK,
                         state_error: serr,
                         call: call,
                         state: state
@@ -810,8 +832,8 @@ public machine evaluate_ordinary_boundary_entry_plan(
                 false ->
                     BoundaryEntryResult {
                         error: 1u8,
-                        call_error: |cpe|::PLAN_ERR_BUFFER_OVERFLOW,
-                        callback_error: |cm|::CB_OK,
+                        call_error: |call_plan_evaluation|::PLAN_ERR_BUFFER_OVERFLOW,
+                        callback_error: |callback_materializations|::CB_OK,
                         state_error: BSTATE_OK,
                         call: call,
                         state: empty_state_plan()
@@ -822,31 +844,37 @@ public machine evaluate_ordinary_boundary_entry_plan(
     outcome
 
     machine empty_state_plan(
-    ) -> |voc|::StatePlan {
-        |voc|::StatePlan {
-            initial_regime: |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
-            interrupted_state: |voc|::mstate_set_empty(),
-            saved_state: |voc|::mstate_set_empty(),
-            restored_state: |voc|::mstate_set_empty(),
-            permitted_transitive_use: |voc|::mstate_set_empty(),
-            stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
-            preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+    ) -> |vocabulary|::StatePlan {
+        |vocabulary|::StatePlan {
+            initial_regime: |vocabulary|::MachineRegime { kind: |vocabulary|::REGIME_X86_LONG64, exception_level: 0u8 },
+            interrupted_state: |vocabulary|::mstate_set_empty(),
+            saved_state: |vocabulary|::mstate_set_empty(),
+            restored_state: |vocabulary|::mstate_set_empty(),
+            permitted_transitive_use: |vocabulary|::mstate_set_empty(),
+            stack: |vocabulary|::EntryStack {
+                kind: |vocabulary|::ESTACK_PROVIDER_SELECTED,
+                dedicated_class: 0u16
+            },
+            preemption: |vocabulary|::Preemption {
+                kind: |vocabulary|::PREEMPT_NOT_APPLICABLE,
+                maximum_depth: 0u16
+            }
         }
     }
 }
 
 public machine boundary_contract_report_fingerprint(
-    hasher: @mutable |pi|::PlanHasher,
-    call: |cpe|::CallPlanSummary,
-    state: |voc|::StatePlan,
-    params: @[|pi|::PlacementRef],
-    loc_pool: @[|voc|::ValueLocation],
-    ordinary_clobbers: @[|na|::MachineRegister],
-    callbacks: @[|pi|::CallbackMatRef],
+    hasher: @mutable |plan_identity|::PlanHasher,
+    call: |call_plan_evaluation|::CallPlanSummary,
+    state: |vocabulary|::StatePlan,
+    params: @[|plan_identity|::PlacementRef],
+    loc_pool: @[|vocabulary|::ValueLocation],
+    ordinary_clobbers: @[|native_architecture|::MachineRegister],
+    callbacks: @[|plan_identity|::CallbackMatRef],
     slot_pool: @[u64]
 ) -> u64 {
-    |pi|::ph_init(hasher);
-    |pi|::ph_call_plan(
+    |plan_identity|::ph_init(hasher);
+    |plan_identity|::ph_call_plan(
         hasher,
         call.stack_alignment,
         call.shadow_bytes,
@@ -859,23 +887,23 @@ public machine boundary_contract_report_fingerprint(
         callbacks,
         slot_pool
     );
-    |pi|::ph_state_plan(hasher, state);
-    |pi|::ph_finish_compact(hasher)
+    |plan_identity|::ph_state_plan(hasher, state);
+    |plan_identity|::ph_finish_compact(hasher)
 }
 
 public machine boundary_contract_commitment_digest(
-    hasher: @mutable |pi|::PlanHasher,
-    call: |cpe|::CallPlanSummary,
-    state: |voc|::StatePlan,
-    params: @[|pi|::PlacementRef],
-    loc_pool: @[|voc|::ValueLocation],
-    ordinary_clobbers: @[|na|::MachineRegister],
-    callbacks: @[|pi|::CallbackMatRef],
+    hasher: @mutable |plan_identity|::PlanHasher,
+    call: |call_plan_evaluation|::CallPlanSummary,
+    state: |vocabulary|::StatePlan,
+    params: @[|plan_identity|::PlacementRef],
+    loc_pool: @[|vocabulary|::ValueLocation],
+    ordinary_clobbers: @[|native_architecture|::MachineRegister],
+    callbacks: @[|plan_identity|::CallbackMatRef],
     slot_pool: @[u64]
 ) -> [u8; 32] {
     let dom: [u8; 30] = "omega.boundary-calling-plan.v3";
-    |pi|::ph_init_strong(hasher, @dom[..]);
-    |pi|::ph_call_plan(
+    |plan_identity|::ph_init_strong(hasher, @dom[..]);
+    |plan_identity|::ph_call_plan(
         hasher,
         call.stack_alignment,
         call.shadow_bytes,
@@ -888,6 +916,6 @@ public machine boundary_contract_commitment_digest(
         callbacks,
         slot_pool
     );
-    |pi|::ph_state_plan(hasher, state);
-    |pi|::ph_finish_strong(hasher)
+    |plan_identity|::ph_state_plan(hasher, state);
+    |plan_identity|::ph_finish_strong(hasher)
 }

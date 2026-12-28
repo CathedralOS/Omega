@@ -2,7 +2,7 @@
 
 use literal_rows.omg;
 use ordering_proofs.omg;
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const ORDERING_BYTES_CASE_COUNT: u64 = 22;
 
@@ -100,9 +100,9 @@ public machine build_ordering_bytes_case(
     index: u64,
     definitions: @[u8],
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
     match index < ORDERING_BYTES_CASE_COUNT {
         false -> {
@@ -116,11 +116,12 @@ public machine build_ordering_bytes_case(
         index: u64,
         definitions: @[u8],
         request_buffer: @mutable [u8],
-        request_state: @mutable |wire_mod|::ByteBufferState,
+        request_state: @mutable |wire|::ByteBufferState,
         expected_buffer: @mutable [u8],
-        expected_state: @mutable |wire_mod|::ByteBufferState
+        expected_state: @mutable |wire|::ByteBufferState
     )
-        requires index < ORDERING_BYTES_CASE_COUNT {
+        requires index < ORDERING_BYTES_CASE_COUNT
+    {
         let base_idx: u64 = match index {
             0 -> 0,
             1 -> 1,
@@ -306,14 +307,14 @@ public machine build_ordering_bytes_case(
         right_root: u32,
         final_1based: u64,
         request_buffer: @mutable [u8],
-        request_state: @mutable |wire_mod|::ByteBufferState,
+        request_state: @mutable |wire|::ByteBufferState,
         expected_buffer: @mutable [u8],
-        expected_state: @mutable |wire_mod|::ByteBufferState
+        expected_state: @mutable |wire|::ByteBufferState
     ) {
         let prefix_bytes: u64 = sum_prefix_before(rows, final_1based, 0, 0);
-        let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+        let envelope_start: u64 = |wire|::begin_envelope(request_buffer, request_state);
         let theory_start: u64 = request_state.length;
-        |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+        |wire|::push_bytes(request_buffer, request_state, definitions);
         let theory_bytes: u64 = match request_state.length >= theory_start {
             true -> request_state.length - theory_start,
             false -> {
@@ -358,14 +359,14 @@ public machine build_ordering_bytes_case(
             false -> 0
         };
         let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + 12;
-        |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+        |wire|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
         match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
             },
-            true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
+            true -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
         };
 
         machine sum_prefix_before(
@@ -375,21 +376,28 @@ public machine build_ordering_bytes_case(
             accum: u64
         ) -> u64
             requires position <= |literal_rows|::LIT_MAX_PROOFS
-            terminates by |literal_rows|::LIT_MAX_PROOFS - position {
+            terminates by |literal_rows|::LIT_MAX_PROOFS - position
+        {
             transition final_1based >= 1 && position < final_1based - 1 && position < rows.proof_count && position < |literal_rows|::LIT_MAX_PROOFS {
                 false -> accum,
                 true -> sum_prefix_before_advance(rows, final_1based, position, accum)
             }
 
-            machine sum_prefix_before_advance(rows: @|literal_rows|::LiteralRows, final_1based: u64, position: u64, accum: u64) -> u64
-            requires position <= |literal_rows|::LIT_MAX_PROOFS
-            terminates by |literal_rows|::LIT_MAX_PROOFS - position {
-                    let words: u64 = rows.proof_lengths[position] as u64;
-                    transition words <= 4096 && accum <= 16777216 {
-                        false -> 0xFFFFFFFFFFFFFFFFu64,
-                        true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
-                    }
+            machine sum_prefix_before_advance(
+                rows: @|literal_rows|::LiteralRows,
+                final_1based: u64,
+                position: u64,
+                accum: u64
+            ) -> u64
+                requires position <= |literal_rows|::LIT_MAX_PROOFS
+                terminates by |literal_rows|::LIT_MAX_PROOFS - position
+            {
+                let words: u64 = rows.proof_lengths[position] as u64;
+                transition words <= 4096 && accum <= 16777216 {
+                    false -> 0xFFFFFFFFFFFFFFFFu64,
+                    true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
                 }
+            }
         }
     }
 }

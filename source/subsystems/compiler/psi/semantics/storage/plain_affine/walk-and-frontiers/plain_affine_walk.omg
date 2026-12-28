@@ -37,13 +37,13 @@ public machine classify_root_tracking(
     observe_copyable: bool8,
     has_descriptor_release: bool8,
     has_explicit_retirement: bool8,
-    is_block_param_borrowed_descriptor: bool8
+    is_block_parameter_borrowed_descriptor: bool8
 ) -> RootTracking {
     let tracked: bool8 = !is_copyable || has_nominal_cleanup || contains_reference || has_restricted_required_multiplicity;
     let copyable_owned: bool8 = owned && !tracked && is_copyable && no_code_affine_cleanup && descriptor_cleanup;
     let descriptor_region: bool8 = owned && has_descriptor_release;
     let retirement_region: bool8 = copyable_owned && has_explicit_retirement;
-    let borrowed_descriptor_header: bool8 = !owned && is_block_param_borrowed_descriptor;
+    let borrowed_descriptor_header: bool8 = !owned && is_block_parameter_borrowed_descriptor;
     let needs_region: bool8 = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header;
     RootTracking {
         tracked: tracked,
@@ -102,21 +102,21 @@ public machine structural_access_covers(
 // 1:1 with `validate_successor` access narrowing rules.
 public machine validate_successor_access(
     arity_matches: bool8,
-    arg_access: u64,
-    param_access: u64,
+    argument_access: u64,
+    parameter_access: u64,
     source_access: u64,
     projection_accessible: bool8
 ) -> u64 {
     let outcome: u64 = match !arity_matches {
         true -> SUCC_ERR_ARITY,
         false -> {
-            match !structural_access_covers(arg_access, param_access) || source_access > ACCESS_WRITE_ONLY {
+            match !structural_access_covers(argument_access, parameter_access) || source_access > ACCESS_WRITE_ONLY {
                 true -> SUCC_ERR_ACCESS_COVER,
                 false -> {
-                    match param_access == ACCESS_OWNED {
+                    match parameter_access == ACCESS_OWNED {
                         true -> SUCC_OK,
                         false -> {
-                            match arg_access == ACCESS_OWNED && source_access != ACCESS_OWNED {
+                            match argument_access == ACCESS_OWNED && source_access != ACCESS_OWNED {
                                 true -> SUCC_ERR_BORROW_CLAIMS_OWNED,
                                 false -> {
                                     match projection_accessible {
@@ -173,11 +173,11 @@ machine check_straight_line_slice_loop(
 /// Fails closed (`false`) if `is_jump_to_next` and `has_no_succs` are empty or differ in length.
 public machine is_straight_line_cfg_slice(
     entry_is_first: bool8,
-    has_block_params: bool8,
+    has_block_parameters: bool8,
     is_jump_to_next: @[bool8],
     has_no_succs: @[bool8]
 ) -> bool8 {
-    transition entry_is_first && !has_block_params && is_jump_to_next.length > 0u64 && is_jump_to_next.length == has_no_succs.length {
+    transition entry_is_first && !has_block_parameters && is_jump_to_next.length > 0u64 && is_jump_to_next.length == has_no_succs.length {
         false -> false,
         true -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, 0u64)
     }
@@ -317,28 +317,28 @@ machine seed_reach_entries_loop(
 machine push_reach_succs_loop(
     block_count: u64,
     succ_targets: @[u64],
-    edge_idx: u64,
+    edge_index: u64,
     edge_end: u64,
     out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64
 ) -> u64
     requires block_count <= out_must_out.length && block_count <= worklist.length
-    requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
+    requires edge_end <= succ_targets.length && edge_index <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx
+    terminates by edge_end - edge_index
 {
-    let outcome: u64 = match edge_idx >= edge_end {
+    let outcome: u64 = match edge_index >= edge_end {
         true -> sp,
         false -> {
-            let value: u64 = succ_targets[edge_idx];
+            let value: u64 = succ_targets[edge_index];
             match value < block_count && !out_must_out[value] && sp < worklist.length {
                 true -> {
                     out_must_out[value] = true;
                     worklist[sp] = value;
-                    push_reach_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, out_must_out, worklist, sp + 1u64)
+                    push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp + 1u64)
                 },
-                false -> push_reach_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, out_must_out, worklist, sp)
+                false -> push_reach_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, out_must_out, worklist, sp)
             }
         }
     };
@@ -352,28 +352,28 @@ machine reach_dfs_loop(
     out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64,
-    rem_pops: u64
+    remaining_pops: u64
 )
     requires block_count < succ_offsets.length
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops
+    terminates by remaining_pops
 {
-    match sp == 0u64 || rem_pops == 0u64 {
+    match sp == 0u64 || remaining_pops == 0u64 {
         true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             let unit_value: u64 = worklist[next_sp];
             match unit_value < block_count {
-                false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, rem_pops - 1u64),
+                false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, remaining_pops - 1u64),
                 true -> {
                     let start: u64 = succ_offsets[unit_value];
                     let end: u64 = succ_offsets[unit_value + 1u64];
                     match start <= end && end <= succ_targets.length {
-                        false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, rem_pops - 1u64),
+                        false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, remaining_pops - 1u64),
                         true -> {
                             let pushed_sp: u64 = push_reach_succs_loop(block_count, succ_targets, start, end, out_must_out, worklist, next_sp);
-                            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, pushed_sp, rem_pops - 1u64)
+                            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, pushed_sp, remaining_pops - 1u64)
                         }
                     }
                 }
@@ -416,7 +416,7 @@ machine seed_effect_free_entries_loop(
 machine push_effect_free_succs_loop(
     block_count: u64,
     succ_targets: @[u64],
-    edge_idx: u64,
+    edge_index: u64,
     edge_end: u64,
     has_effect: @[bool8],
     out_must_out: @mutable [bool8],
@@ -424,21 +424,21 @@ machine push_effect_free_succs_loop(
     sp: u64
 ) -> u64
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
-    requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
+    requires edge_end <= succ_targets.length && edge_index <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx
+    terminates by edge_end - edge_index
 {
-    let outcome: u64 = match edge_idx >= edge_end {
+    let outcome: u64 = match edge_index >= edge_end {
         true -> sp,
         false -> {
-            let value: u64 = succ_targets[edge_idx];
+            let value: u64 = succ_targets[edge_index];
             match value < block_count && out_must_out[value] && !has_effect[value] && sp < worklist.length {
                 true -> {
                     out_must_out[value] = false;
                     worklist[sp] = value;
-                    push_effect_free_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, has_effect, out_must_out, worklist, sp + 1u64)
+                    push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp + 1u64)
                 },
-                false -> push_effect_free_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, has_effect, out_must_out, worklist, sp)
+                false -> push_effect_free_succs_loop(block_count, succ_targets, edge_index + 1u64, edge_end, has_effect, out_must_out, worklist, sp)
             }
         }
     };
@@ -453,29 +453,47 @@ machine clear_effect_free_dfs_loop(
     out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64,
-    rem_pops: u64
+    remaining_pops: u64
 )
     requires block_count < succ_offsets.length
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops
+    terminates by remaining_pops
 {
-    match sp == 0u64 || rem_pops == 0u64 {
+    match sp == 0u64 || remaining_pops == 0u64 {
         true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             let unit_value: u64 = worklist[next_sp];
             match unit_value < block_count {
-                false -> clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, rem_pops - 1u64),
+                false -> clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, remaining_pops - 1u64),
                 true -> {
                     let start: u64 = succ_offsets[unit_value];
                     let end: u64 = succ_offsets[unit_value + 1u64];
                     match start <= end && end <= succ_targets.length {
                         false ->
-                            clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, rem_pops - 1u64),
+                            clear_effect_free_dfs_loop(
+                                block_count,
+                                succ_offsets,
+                                succ_targets,
+                                has_effect,
+                                out_must_out,
+                                worklist,
+                                next_sp,
+                                remaining_pops - 1u64
+                            ),
                         true -> {
                             let pushed_sp: u64 = push_effect_free_succs_loop(block_count, succ_targets, start, end, has_effect, out_must_out, worklist, next_sp);
-                            clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, pushed_sp, rem_pops - 1u64)
+                            clear_effect_free_dfs_loop(
+                                block_count,
+                                succ_offsets,
+                                succ_targets,
+                                has_effect,
+                                out_must_out,
+                                worklist,
+                                pushed_sp,
+                                remaining_pops - 1u64
+                            )
                         }
                     }
                 }
@@ -507,10 +525,27 @@ machine run_must_execute_effect_dfs(
     let outcome: u64 = match !any_effect_loop(has_effect, block_count, 0u64) || entry_blocks.length == 0u64 {
         true -> WALK_OK,
         false -> {
-            let sp1: u64 = seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, 0u64, 0u64);
-            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, sp1, block_count);
-            let sp2: u64 = seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, 0u64, 0u64);
-            clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, sp2, block_count);
+            let seed_reach_entries_loop_result: u64 = seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, 0u64, 0u64);
+            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, seed_reach_entries_loop_result, block_count);
+            let seed_effect_free_entries_loop_result: u64 = seed_effect_free_entries_loop(
+                entry_blocks,
+                block_count,
+                has_effect,
+                out_must_out,
+                worklist,
+                0u64,
+                0u64
+            );
+            clear_effect_free_dfs_loop(
+                block_count,
+                succ_offsets,
+                succ_targets,
+                has_effect,
+                out_must_out,
+                worklist,
+                seed_effect_free_entries_loop_result,
+                block_count
+            );
             WALK_OK
         }
     };

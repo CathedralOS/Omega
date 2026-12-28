@@ -459,14 +459,14 @@ impl Emitter<'_> {
         input_is_broadcast: bool,
         multiplier: Option<VirtualRegisterId>,
         pairs: Option<PackedDifferenceOp>,
-        out: &mut Vec<SelectedInstruction>,
+        output_instructions: &mut Vec<SelectedInstruction>,
     ) -> Result<(), VectorizationError> {
         let keys = self.constraints;
         if memory.x86 {
             let term = if let Some(factor) = multiplier {
                 if memory.wide() {
                     let product = self.scratch(input, 2)?;
-                    out.push(
+                    output_instructions.push(
                         self.instruction(
                             SelectedInstructionKind::PackedMulI32x8Reg,
                             keys.packed_add_f32x8_reg
@@ -476,9 +476,9 @@ impl Emitter<'_> {
                     );
                     product
                 } else {
-                    let lhs = if input_is_broadcast {
+                    let left_operand = if input_is_broadcast {
                         let scratch = self.scratch(input, 1)?;
-                        out.push(
+                        output_instructions.push(
                             self.instruction(
                                 SelectedInstructionKind::PackedCopy128Reg,
                                 keys.packed_copy_128_reg
@@ -490,15 +490,15 @@ impl Emitter<'_> {
                     } else {
                         input
                     };
-                    let product = self.scratch(lhs, 2)?;
-                    out.push(self.instruction(
+                    let product = self.scratch(left_operand, 2)?;
+                    output_instructions.push(self.instruction(
                         SelectedInstructionKind::PackedSseBinary128Reg {
                             operation:
                                 selected_instructions::instructions::SseIntegerOp::MulLowDoublewords,
                         },
                         keys.packed_binary_128_tied_left_reg
                             .ok_or(VectorizationError::MalformedLoop)?,
-                        &[lhs, factor, product],
+                        &[left_operand, factor, product],
                     )?);
                     product
                 }
@@ -506,7 +506,7 @@ impl Emitter<'_> {
                 input
             };
             if memory.wide() {
-                out.push(
+                output_instructions.push(
                     self.instruction(
                         SelectedInstructionKind::PackedAddI32x8Reg,
                         keys.packed_add_f32x8_reg
@@ -516,7 +516,7 @@ impl Emitter<'_> {
                 );
             } else {
                 let next_acc = self.scratch(accumulator, 2)?;
-                out.push(
+                output_instructions.push(
                     self.instruction(
                         SelectedInstructionKind::PackedSseBinary128Reg {
                             operation:
@@ -527,7 +527,7 @@ impl Emitter<'_> {
                         &[accumulator, term, next_acc],
                     )?,
                 );
-                out.push(
+                output_instructions.push(
                     self.instruction(
                         SelectedInstructionKind::PackedCopy128Reg,
                         keys.packed_copy_128_reg
@@ -562,7 +562,7 @@ impl Emitter<'_> {
                 &[input, accumulator, accumulator],
             )?
         };
-        out.push(instruction);
+        output_instructions.push(instruction);
         Ok(())
     }
 
@@ -925,8 +925,8 @@ impl GroupLoop<'_> {
             .block_mut(self.tail)
             .ok_or(VectorizationError::MalformedLoop)?
             .instructions;
-        for (offset, inst) in tail_updates.into_iter().enumerate() {
-            tail_insts.insert(self.tail_update + offset, inst);
+        for (offset, instruction) in tail_updates.into_iter().enumerate() {
+            tail_insts.insert(self.tail_update + offset, instruction);
         }
 
         // The byte batch bound applies across all accumulators together.
@@ -1230,7 +1230,7 @@ impl GroupLoop<'_> {
                         for (copy, value) in values[..width].iter_mut().enumerate() {
                             let vlhs = results[lhs][copy];
                             let vrhs = results[rhs][copy];
-                            let max_val = if self.memory.wide() {
+                            let maximum_value = if self.memory.wide() {
                                 let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     max_kind,
@@ -1239,25 +1239,25 @@ impl GroupLoop<'_> {
                                 )?);
                                 result
                             } else {
-                                let copy_reg = emit.scratch(vlhs, 1)?;
+                                let copy_register = emit.scratch(vlhs, 1)?;
                                 body.push(
                                     emit.instruction(
                                         SelectedInstructionKind::PackedCopy128Reg,
                                         emit.constraints
                                             .packed_copy_128_reg
                                             .ok_or(VectorizationError::MalformedLoop)?,
-                                        &[vlhs, copy_reg],
+                                        &[vlhs, copy_register],
                                     )?,
                                 );
                                 let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     max_kind,
                                     max_key,
-                                    &[copy_reg, vrhs, result],
+                                    &[copy_register, vrhs, result],
                                 )?);
                                 result
                             };
-                            let min_val = if self.memory.wide() {
+                            let minimum_value = if self.memory.wide() {
                                 let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     min_kind,
@@ -1266,21 +1266,21 @@ impl GroupLoop<'_> {
                                 )?);
                                 result
                             } else {
-                                let copy_reg = emit.scratch(vlhs, 1)?;
+                                let copy_register = emit.scratch(vlhs, 1)?;
                                 body.push(
                                     emit.instruction(
                                         SelectedInstructionKind::PackedCopy128Reg,
                                         emit.constraints
                                             .packed_copy_128_reg
                                             .ok_or(VectorizationError::MalformedLoop)?,
-                                        &[vlhs, copy_reg],
+                                        &[vlhs, copy_register],
                                     )?,
                                 );
                                 let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     min_kind,
                                     min_key,
-                                    &[copy_reg, vrhs, result],
+                                    &[copy_register, vrhs, result],
                                 )?);
                                 result
                             };
@@ -1288,7 +1288,7 @@ impl GroupLoop<'_> {
                             body.push(emit.instruction(
                                 sub_kind,
                                 sub_key,
-                                &[max_val, min_val, *value],
+                                &[maximum_value, minimum_value, *value],
                             )?);
                         }
                         results.push(values);
@@ -1661,7 +1661,7 @@ mod score_tests {
             }
         }
         let snapshot = sparse.clone();
-        let err = vectorize_scalar_loops(
+        let error = vectorize_scalar_loops(
             &mut sparse,
             Some(&structural),
             LoopPass::Selection {
@@ -1672,7 +1672,7 @@ mod score_tests {
             &constraints,
             &catalog,
         );
-        assert!(matches!(err, Err(VectorizationError::MalformedLoop)));
+        assert!(matches!(error, Err(VectorizationError::MalformedLoop)));
         assert_eq!(sparse, snapshot);
 
         // 2. Canonical dense F32Add loop exercises `transform_loop` + `GroupLoop` + `finish_map`

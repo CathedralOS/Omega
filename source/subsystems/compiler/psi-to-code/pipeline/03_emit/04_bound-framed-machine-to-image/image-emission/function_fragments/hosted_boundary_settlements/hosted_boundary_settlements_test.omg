@@ -1,4 +1,4 @@
-use hosted_boundary_settlements.omg as hbs;
+use hosted_boundary_settlements.omg;
 
 public data HostedBoundarySettlementsTestFn = machine() crashes? Trap;
 
@@ -14,11 +14,11 @@ public machine run_hosted_boundary_settlements_test<const Test: HostedBoundarySe
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +30,7 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
     satisfies HostedBoundarySettlementsTests::run
     crashes? Trap
 {
-    let write_ok: |hbs|::HostedWriteByteCheck = |hbs|::HostedWriteByteCheck {
+    let write_ok: |hosted_boundary_settlements|::HostedWriteByteCheck = |hosted_boundary_settlements|::HostedWriteByteCheck {
         expected_machine_id: 2u32,
         proposed_machine_id: 2u32,
         expected_operation_id: 20u32,
@@ -39,9 +39,9 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         proposed_boundary_id: 4u32,
         expected_ordinal: 5u32,
         proposed_ordinal: 5u32,
-        expected_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
-        proposed_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
-        proposed_realization_kind: |hbs|::REAL_HOSTED_WRITE_BYTE_I32,
+        expected_execution_kind: |hosted_boundary_settlements|::EXEC_ADMITTED_PROVIDER,
+        proposed_execution_kind: |hosted_boundary_settlements|::EXEC_ADMITTED_PROVIDER,
+        proposed_realization_kind: |hosted_boundary_settlements|::REAL_HOSTED_WRITE_BYTE_I32,
         expected_source_value: 7u32,
         proposed_source_value: 7u32,
         expected_anchor_instruction: 99u32,
@@ -62,7 +62,7 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         proposed_scratch_byte_offset: 15u64,
         runtime_arg_count: 1u32
     };
-    let write_oob_scratch: |hbs|::HostedWriteByteCheck = |hbs|::HostedWriteByteCheck {
+    let write_oob_scratch: |hosted_boundary_settlements|::HostedWriteByteCheck = |hosted_boundary_settlements|::HostedWriteByteCheck {
         expected_machine_id: 2u32,
         proposed_machine_id: 2u32,
         expected_operation_id: 20u32,
@@ -71,9 +71,9 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         proposed_boundary_id: 4u32,
         expected_ordinal: 5u32,
         proposed_ordinal: 5u32,
-        expected_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
-        proposed_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
-        proposed_realization_kind: |hbs|::REAL_HOSTED_WRITE_BYTE_I32,
+        expected_execution_kind: |hosted_boundary_settlements|::EXEC_ADMITTED_PROVIDER,
+        proposed_execution_kind: |hosted_boundary_settlements|::EXEC_ADMITTED_PROVIDER,
+        proposed_realization_kind: |hosted_boundary_settlements|::REAL_HOSTED_WRITE_BYTE_I32,
         expected_source_value: 7u32,
         proposed_source_value: 7u32,
         expected_anchor_instruction: 99u32,
@@ -94,16 +94,16 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         proposed_scratch_byte_offset: 16u64,
         runtime_arg_count: 1u32
     };
-    let exit_ok: |hbs|::HostedExitProcessCheck = |hbs|::HostedExitProcessCheck {
+    let exit_ok: |hosted_boundary_settlements|::HostedExitProcessCheck = |hosted_boundary_settlements|::HostedExitProcessCheck {
         expected_machine_id: 3u32,
         proposed_machine_id: 3u32,
         expected_edge_id: 14u32,
         span_control_is_hosted_exit: true,
         span_completion_edge_id: 14u32,
         proposed_invocation_edge_id: 14u32,
-        expected_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
-        proposed_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
-        proposed_realization_kind: |hbs|::REAL_HOSTED_EXIT_PROCESS_I32,
+        expected_execution_kind: |hosted_boundary_settlements|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_execution_kind: |hosted_boundary_settlements|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_realization_kind: |hosted_boundary_settlements|::REAL_HOSTED_EXIT_PROCESS_I32,
         expected_boundary_id: 9u32,
         proposed_boundary_id: 9u32,
         expected_ordinal: 6u32,
@@ -121,16 +121,16 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         runtime_arg_count: 1u32,
         bytes_are_exact: true
     };
-    let exit_bad_bytes: |hbs|::HostedExitProcessCheck = |hbs|::HostedExitProcessCheck {
+    let exit_bad_bytes: |hosted_boundary_settlements|::HostedExitProcessCheck = |hosted_boundary_settlements|::HostedExitProcessCheck {
         expected_machine_id: 3u32,
         proposed_machine_id: 3u32,
         expected_edge_id: 14u32,
         span_control_is_hosted_exit: true,
         span_completion_edge_id: 14u32,
         proposed_invocation_edge_id: 14u32,
-        expected_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
-        proposed_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
-        proposed_realization_kind: |hbs|::REAL_HOSTED_EXIT_PROCESS_I32,
+        expected_execution_kind: |hosted_boundary_settlements|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_execution_kind: |hosted_boundary_settlements|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_realization_kind: |hosted_boundary_settlements|::REAL_HOSTED_EXIT_PROCESS_I32,
         expected_boundary_id: 9u32,
         proposed_boundary_id: 9u32,
         expected_ordinal: 6u32,
@@ -148,8 +148,8 @@ public machine test_hosted_write_byte_and_exit_process_settlements()
         runtime_arg_count: 1u32,
         bytes_are_exact: false
     };
-    assert_true(|hbs|::validate_hosted_write_byte_settlement(write_ok) == |hbs|::STATUS_OK);
-    assert_true(|hbs|::validate_hosted_write_byte_settlement(write_oob_scratch) == |hbs|::STATUS_WRITE_BYTE_CUSTODY_MISMATCH);
-    assert_true(|hbs|::validate_hosted_exit_process_settlement(exit_ok) == |hbs|::STATUS_OK);
-    assert_true(|hbs|::validate_hosted_exit_process_settlement(exit_bad_bytes) == |hbs|::STATUS_EXIT_PROCESS_CUSTODY_MISMATCH);
+    assert_true(|hosted_boundary_settlements|::validate_hosted_write_byte_settlement(write_ok) == |hosted_boundary_settlements|::STATUS_OK);
+    assert_true(|hosted_boundary_settlements|::validate_hosted_write_byte_settlement(write_oob_scratch) == |hosted_boundary_settlements|::STATUS_WRITE_BYTE_CUSTODY_MISMATCH);
+    assert_true(|hosted_boundary_settlements|::validate_hosted_exit_process_settlement(exit_ok) == |hosted_boundary_settlements|::STATUS_OK);
+    assert_true(|hosted_boundary_settlements|::validate_hosted_exit_process_settlement(exit_bad_bytes) == |hosted_boundary_settlements|::STATUS_EXIT_PROCESS_CUSTODY_MISMATCH);
 }

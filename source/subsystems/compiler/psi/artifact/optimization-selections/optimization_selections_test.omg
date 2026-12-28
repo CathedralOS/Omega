@@ -2,11 +2,11 @@
 // Ports every unit test from `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs`
 // plus cross-checks the 32-byte BLAKE3 identity digest and all 7 decode error paths.
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use optimization_selections.omg as osel;
 
 public data PsiOptSelTestBufs {
-    enc: |de|::DomainDigestEncoder;
+    enc: |digest_encoder|::DomainDigestEncoder;
     scratch: [u8; 32];
 }
 
@@ -73,7 +73,7 @@ machine digest_eq(
 }
 
 public machine test_vocabulary_and_round_trip(
-    bufs: @mutable PsiOptSelTestBufs
+    buffers: @mutable PsiOptSelTestBufs
 )
     satisfies PsiOptSelTests::run
     crashes? Trap
@@ -95,8 +95,8 @@ public machine test_vocabulary_and_round_trip(
     let dec_empty: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@enc_empty.bytes[0u64..16u64]);
     require_true(dec_empty.status == |osel|::PSI_OPT_DEC_OK);
     require_true(|osel|::psi_opt_sel_eq(dec_empty.selections, empty));
-    let id_empty_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, empty);
-    let id_empty_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, dec_empty.selections);
+    let id_empty_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable buffers.enc, empty);
+    let id_empty_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable buffers.enc, dec_empty.selections);
     require_true(digest_eq(@id_empty_a, @id_empty_b));
 
     // Unsorted construction canonicalizes to ascending tags [1, 6].
@@ -117,14 +117,14 @@ public machine test_vocabulary_and_round_trip(
     let dec_pair: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@enc_pair.bytes[0u64..18u64]);
     require_true(dec_pair.status == |osel|::PSI_OPT_DEC_OK);
     require_true(|osel|::psi_opt_sel_eq(dec_pair.selections, built.selections));
-    let id_pair_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, built.selections);
-    let id_pair_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, dec_pair.selections);
+    let id_pair_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable buffers.enc, built.selections);
+    let id_pair_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable buffers.enc, dec_pair.selections);
     require_true(digest_eq(@id_pair_a, @id_pair_b));
     require_true(!digest_eq(@id_empty_a, @id_pair_a));
 }
 
 public machine test_refusals_and_error_cases(
-    bufs: @mutable PsiOptSelTestBufs
+    buffers: @mutable PsiOptSelTestBufs
 )
     satisfies PsiOptSelTests::run
     crashes? Trap
@@ -134,8 +134,8 @@ public machine test_refusals_and_error_cases(
         |osel|::PSI_OPT_COPY_PROPAGATION,
         |osel|::PSI_OPT_COPY_PROPAGATION
     ];
-    let dup_res: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@dup_in[..]);
-    require_true(!dup_res.ok && dup_res.duplicate_tag == |osel|::PSI_OPT_COPY_PROPAGATION);
+    let duplicate_result: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@dup_in[..]);
+    require_true(!duplicate_result.ok && duplicate_result.duplicate_tag == |osel|::PSI_OPT_COPY_PROPAGATION);
 
     // Non-canonical order (descending tags [3, 1]).
     let pair_in: [u8; 2] = [
@@ -183,5 +183,5 @@ public machine test_refusals_and_error_cases(
     let dec_mag: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..16u64]);
     require_true(dec_mag.status == |osel|::PSI_OPT_DEC_WRONG_MAGIC);
 
-    bufs.scratch[0] = 0u8;
+    buffers.scratch[0] = 0u8;
 }

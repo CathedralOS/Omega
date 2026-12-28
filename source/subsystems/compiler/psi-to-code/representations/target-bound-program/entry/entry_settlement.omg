@@ -1,4 +1,4 @@
-use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
+use {target_bound_program_native_execution_scope}/provider_identity.omg;
 // Native ProgramEntry settlement, calling-plan pairing, physical entry admission,
 // and semantic entry call binding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/entry_settlement/` 1:1.
@@ -110,7 +110,7 @@ machine find_method_iter(
     name_id: u32,
     entry_index: u64,
     count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> MethodSelectOutcome
     requires entry_index <= methods.length
     terminates by methods.length - entry_index
@@ -118,7 +118,7 @@ machine find_method_iter(
     let outcome: MethodSelectOutcome = match (entry_index >= methods.length) {
         true -> {
             match (count == 1u64) {
-                true -> MethodSelectOutcome { status: SETTLE_OK, index: first_idx },
+                true -> MethodSelectOutcome { status: SETTLE_OK, index: first_index },
                 false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
             }
         },
@@ -126,7 +126,7 @@ machine find_method_iter(
             let mask: ServiceMethodRecord = methods[entry_index];
             let hit: bool8 = mask.owner_id == owner_id && mask.name_id == name_id;
             match (!hit) {
-                true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, count, first_idx),
+                true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, count, first_index),
                 false -> {
                     match (count == 0u64) {
                         true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, 1u64, entry_index),
@@ -205,7 +205,7 @@ public machine validate_native_program_entry_settlement(
                         validated: empty_validated_settlement()
                     },
                 false -> {
-                    match (|pi|::compare(@inp.checked_source_sig_digest, @inp.source_sig_digest) != 0) {
+                    match (|provider_identity|::compare(@inp.checked_source_sig_digest, @inp.source_sig_digest) != 0) {
                         true -> ValidateSettlementOutcome {
                                 status: SETTLE_ERR_SIGNATURE_SUBSTITUTION,
                                 validated: empty_validated_settlement()

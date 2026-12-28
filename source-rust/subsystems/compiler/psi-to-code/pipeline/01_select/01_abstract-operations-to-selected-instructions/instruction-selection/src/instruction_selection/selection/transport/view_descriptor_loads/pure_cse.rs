@@ -59,8 +59,8 @@ impl PureExpr {
 }
 
 #[inline]
-fn hash_pure_expr(expr: PureExpr) -> usize {
-    let (tag, word_a, word_b): (u64, u64, u64) = match expr {
+fn hash_pure_expr(expression: PureExpr) -> usize {
+    let (tag, word_a, word_b): (u64, u64, u64) = match expression {
         PureExpr::AddI64(lhs, rhs) => (1, u64::from(lhs.0), u64::from(rhs.0)),
         PureExpr::AddShiftedLeftI64(base, index, shift) => (
             2,
@@ -175,7 +175,7 @@ impl ScopedPureExprMap {
         }
     }
 
-    pub(super) fn find(&mut self, expr: PureExpr) -> Option<VirtualRegisterId> {
+    pub(super) fn find(&mut self, expression: PureExpr) -> Option<VirtualRegisterId> {
         let active_len = self.entries.len() - self.active_start;
         if active_len == 0 {
             return None;
@@ -184,16 +184,16 @@ impl ScopedPureExprMap {
             if active_len <= Self::INLINE_LIMIT {
                 return self.entries[self.active_start..]
                     .iter()
-                    .find(|&&(key, _)| key == expr)
+                    .find(|&&(key, _)| key == expression)
                     .map(|&(_, reg)| reg);
             }
             self.rebuild_slots();
         }
         let mask = self.slots.len() - 1;
-        let mut pos = hash_pure_expr(expr) & mask;
+        let mut pos = hash_pure_expr(expression) & mask;
         while self.slots[pos] != u32::MAX {
             let entry_index = self.slots[pos] as usize;
-            if self.entries[entry_index].0 == expr {
+            if self.entries[entry_index].0 == expression {
                 return Some(self.entries[entry_index].1);
             }
             pos = (pos + 1) & mask;
@@ -201,9 +201,9 @@ impl ScopedPureExprMap {
         None
     }
 
-    pub(super) fn push(&mut self, expr: PureExpr, reg: VirtualRegisterId) {
+    pub(super) fn push(&mut self, expression: PureExpr, virtual_register_id: VirtualRegisterId) {
         let entry_index = self.entries.len();
-        self.entries.push((expr, reg));
+        self.entries.push((expression, virtual_register_id));
         if self.slots.is_empty() {
             if self.entries.len() - self.active_start > Self::INLINE_LIMIT {
                 self.rebuild_slots();
@@ -215,7 +215,7 @@ impl ScopedPureExprMap {
             return;
         }
         let mask = self.slots.len() - 1;
-        let mut pos = hash_pure_expr(expr) & mask;
+        let mut pos = hash_pure_expr(expression) & mask;
         loop {
             let existing = self.slots[pos];
             if existing == u32::MAX {
@@ -223,16 +223,16 @@ impl ScopedPureExprMap {
                 self.active_unique_count += 1;
                 return;
             }
-            if self.entries[existing as usize].0 == expr {
+            if self.entries[existing as usize].0 == expression {
                 return;
             }
             pos = (pos + 1) & mask;
         }
     }
 
-    fn remove_slot_if_matching(&mut self, expr: PureExpr, target_index: u32) {
+    fn remove_slot_if_matching(&mut self, expression: PureExpr, target_index: u32) {
         let mask = self.slots.len() - 1;
-        let mut pos = hash_pure_expr(expr) & mask;
+        let mut pos = hash_pure_expr(expression) & mask;
         while self.slots[pos] != u32::MAX {
             if self.slots[pos] == target_index {
                 self.active_unique_count -= 1;
@@ -255,7 +255,7 @@ impl ScopedPureExprMap {
                 self.slots[hole] = u32::MAX;
                 return;
             }
-            if self.entries[self.slots[pos] as usize].0 == expr {
+            if self.entries[self.slots[pos] as usize].0 == expression {
                 return;
             }
             pos = (pos + 1) & mask;
@@ -270,8 +270,8 @@ impl ScopedPureExprMap {
             } else {
                 while self.entries.len() > saved_len {
                     let popped_index = (self.entries.len() - 1) as u32;
-                    let (expr, _) = self.entries.pop().expect("active entry");
-                    self.remove_slot_if_matching(expr, popped_index);
+                    let (expression, _) = self.entries.pop().expect("active entry");
+                    self.remove_slot_if_matching(expression, popped_index);
                 }
             }
         } else {
@@ -291,11 +291,11 @@ pub(super) fn integer_value_u64_bits(value: semantic_vocabulary::IntegerValue) -
 }
 
 fn pure_expr_of(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     usage: &RegisterUsage,
-    vregs: &[PureCseVregSlot],
+    virtual_registers: &[PureCseVregSlot],
 ) -> Option<(PureExpr, VirtualRegisterId)> {
-    if !inst.implicit_defs.is_empty() || !inst.implicit_uses.is_empty() {
+    if !instruction.implicit_defs.is_empty() || !instruction.implicit_uses.is_empty() {
         return None;
     }
     let ordered =
@@ -308,7 +308,7 @@ fn pure_expr_of(
             && op.tied_to.is_none()
             && !op.early_clobber
         {
-            let reg = resolve_vreg_substitution(op.virtual_register, vregs);
+            let reg = resolve_vreg_substitution(op.virtual_register, virtual_registers);
             if usage.is_ssa_value(reg) || usage.is_edge_only_parameter(reg) {
                 Some(reg)
             } else {
@@ -334,307 +334,313 @@ fn pure_expr_of(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
     )]
-    match inst.kind {
+    match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
-            if inst.operands.len() != 1 {
+            if instruction.operands.len() != 1 {
                 return None;
             }
-            let dst = def(&inst.operands[0])?;
+            let destination = def(&instruction.operands[0])?;
             let bits = integer_value_u64_bits(value)?;
-            Some((PureExpr::MaterializeI64(bits), dst))
+            Some((PureExpr::MaterializeI64(bits), destination))
         }
         SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits } => {
-            if inst.operands.len() != 1 {
+            if instruction.operands.len() != 1 {
                 return None;
             }
-            let dst = def(&inst.operands[0])?;
+            let destination = def(&instruction.operands[0])?;
             let fmt_tag = match format {
                 semantic_vocabulary::IeeeFloatFormat::Binary32 => 0,
                 semantic_vocabulary::IeeeFloatFormat::Binary64 => 1,
             };
-            Some((PureExpr::MaterializeScalarFloatImm(fmt_tag, bits), dst))
+            Some((
+                PureExpr::MaterializeScalarFloatImm(fmt_tag, bits),
+                destination,
+            ))
         }
         SelectedInstructionKind::PackedFromGpr64ZeroExtend => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::PackedFromGpr64ZeroExtend(src), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::PackedFromGpr64ZeroExtend(source), destination))
         }
         SelectedInstructionKind::BitsToFloat64 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitsToFloat64(src), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitsToFloat64(source), destination))
         }
         SelectedInstructionKind::BitsToFloat32 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitsToFloat32(src), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitsToFloat32(source), destination))
         }
         SelectedInstructionKind::ExactAddI64 { .. }
         | SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::ByteViewAddress => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             let (lo, hi) = ordered(a, b);
-            Some((PureExpr::AddI64(lo, hi), dst))
+            Some((PureExpr::AddI64(lo, hi), destination))
         }
         SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
             let bits = integer_value_u64_bits(immediate)?;
-            Some((PureExpr::AddI64Imm(src, bits), dst))
+            Some((PureExpr::AddI64Imm(source, bits), destination))
         }
         SelectedInstructionKind::AddressOffset { byte_offset } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::AddI64Imm(src, u64::from(byte_offset)), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((
+                PureExpr::AddI64Imm(source, u64::from(byte_offset)),
+                destination,
+            ))
         }
         SelectedInstructionKind::ExactSubtractI64 { .. }
         | SelectedInstructionKind::WrappingSubtractI64 => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
-            Some((PureExpr::SubI64(a, b), dst))
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
+            Some((PureExpr::SubI64(a, b), destination))
         }
         SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
         | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
             let bits = integer_value_u64_bits(immediate)?;
-            Some((PureExpr::SubI64Imm(src, bits), dst))
+            Some((PureExpr::SubI64Imm(source, bits), destination))
         }
         SelectedInstructionKind::ExactMultiplyI64 { .. }
         | SelectedInstructionKind::WrappingMultiplyI64 => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             let (lo, hi) = ordered(a, b);
-            Some((PureExpr::MulI64(lo, hi), dst))
+            Some((PureExpr::MulI64(lo, hi), destination))
         }
         SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::ShlImm(src, shift), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::ShlImm(source, shift), destination))
         }
         SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let base = resolve(&inst.operands[0])?;
-            let index = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
-            Some((PureExpr::AddShiftedLeftI64(base, index, shift), dst))
+            let base = resolve(&instruction.operands[0])?;
+            let index = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
+            Some((PureExpr::AddShiftedLeftI64(base, index, shift), destination))
         }
         SelectedInstructionKind::ShiftedAluI64 {
             op,
             shift_kind,
             shift,
         } => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let lhs = resolve(&inst.operands[0])?;
-            let rhs = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let left_operand = resolve(&instruction.operands[0])?;
+            let right_operand = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             Some((
-                PureExpr::ShiftedAluI64(op, shift_kind, lhs, rhs, shift),
-                dst,
+                PureExpr::ShiftedAluI64(op, shift_kind, left_operand, right_operand, shift),
+                destination,
             ))
         }
         SelectedInstructionKind::MultiplyAddI64 => {
-            if inst.operands.len() != 4 {
+            if instruction.operands.len() != 4 {
                 return None;
             }
-            let lhs = resolve(&inst.operands[0])?;
-            let rhs = resolve(&inst.operands[1])?;
-            let addend = resolve(&inst.operands[2])?;
-            let dst = def(&inst.operands[3])?;
-            let (lo, hi) = ordered(lhs, rhs);
-            Some((PureExpr::MultiplyAddI64(lo, hi, addend), dst))
+            let left_operand = resolve(&instruction.operands[0])?;
+            let right_operand = resolve(&instruction.operands[1])?;
+            let addend = resolve(&instruction.operands[2])?;
+            let destination = def(&instruction.operands[3])?;
+            let (lo, hi) = ordered(left_operand, right_operand);
+            Some((PureExpr::MultiplyAddI64(lo, hi, addend), destination))
         }
         SelectedInstructionKind::ShiftRightU64Immediate { shift } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::ShrUImm(src, shift), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::ShrUImm(source, shift), destination))
         }
         SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::ShrIImm(src, shift), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::ShrIImm(source, shift), destination))
         }
         SelectedInstructionKind::RotateRightI64Immediate { shift } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::RorImm(src, shift), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::RorImm(source, shift), destination))
         }
         SelectedInstructionKind::BitwiseAndI64 => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             let (lo, hi) = ordered(a, b);
-            Some((PureExpr::BitAnd(lo, hi), dst))
+            Some((PureExpr::BitAnd(lo, hi), destination))
         }
         SelectedInstructionKind::BitwiseOrI64 => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             let (lo, hi) = ordered(a, b);
-            Some((PureExpr::BitOr(lo, hi), dst))
+            Some((PureExpr::BitOr(lo, hi), destination))
         }
         SelectedInstructionKind::BitwiseXorI64 => {
-            if inst.operands.len() != 3 {
+            if instruction.operands.len() != 3 {
                 return None;
             }
-            let a = resolve(&inst.operands[0])?;
-            let b = resolve(&inst.operands[1])?;
-            let dst = def(&inst.operands[2])?;
+            let a = resolve(&instruction.operands[0])?;
+            let b = resolve(&instruction.operands[1])?;
+            let destination = def(&instruction.operands[2])?;
             let (lo, hi) = ordered(a, b);
-            Some((PureExpr::BitXor(lo, hi), dst))
+            Some((PureExpr::BitXor(lo, hi), destination))
         }
         SelectedInstructionKind::BitwiseAndI64Mask { width } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitAndMask(src, width), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitAndMask(source, width), destination))
         }
         SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitAndImm(src, mask), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitAndImm(source, mask), destination))
         }
         SelectedInstructionKind::BitwiseOrI64Immediate { mask } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitOrImm(src, mask), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitOrImm(source, mask), destination))
         }
         SelectedInstructionKind::BitwiseXorI64Immediate { mask } => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
-            let src = resolve(&inst.operands[0])?;
-            let dst = def(&inst.operands[1])?;
-            Some((PureExpr::BitXorImm(src, mask), dst))
+            let source = resolve(&instruction.operands[0])?;
+            let destination = def(&instruction.operands[1])?;
+            Some((PureExpr::BitXorImm(source, mask), destination))
         }
         SelectedInstructionKind::ZeroExtendU8 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::ZeroExtendU8(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::ZeroExtendU8(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         SelectedInstructionKind::ZeroExtendU16 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::ZeroExtendU16(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::ZeroExtendU16(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         SelectedInstructionKind::ZeroExtendU32 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::ZeroExtendU32(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::ZeroExtendU32(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         SelectedInstructionKind::SignExtendI8 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::SignExtendI8(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::SignExtendI8(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         SelectedInstructionKind::SignExtendI16 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::SignExtendI16(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::SignExtendI16(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         SelectedInstructionKind::SignExtendI32 => {
-            if inst.operands.len() != 2 {
+            if instruction.operands.len() != 2 {
                 return None;
             }
             Some((
-                PureExpr::SignExtendI32(resolve(&inst.operands[0])?),
-                def(&inst.operands[1])?,
+                PureExpr::SignExtendI32(resolve(&instruction.operands[0])?),
+                def(&instruction.operands[1])?,
             ))
         }
         _ => None,
     }
 }
 
-pub(super) fn is_cse_call_barrier(inst: &SelectedInstruction) -> bool {
-    inst.kind.call_target().is_some()
+pub(super) fn is_cse_call_barrier(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.call_target().is_some()
         || matches!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
                 | SelectedInstructionKind::HostedWriteByteI32 { .. }
                 | SelectedInstructionKind::HostedExitProcessI32
         )
-        || inst.clobbers.len() > 2
+        || instruction.clobbers.len() > 2
 }
 
 fn is_pure_expr_candidate_kind(kind: SelectedInstructionKind) -> bool {
@@ -1125,33 +1131,40 @@ impl PureCseScratch {
 }
 
 fn resolve_vreg_substitution(
-    mut reg: VirtualRegisterId,
-    vregs: &[PureCseVregSlot],
+    mut virtual_register_id: VirtualRegisterId,
+    virtual_registers: &[PureCseVregSlot],
 ) -> VirtualRegisterId {
     let mut hops = 0usize;
-    while let Some(next) = vregs.get(reg.0 as usize).and_then(|slot| slot.substitution) {
-        if next == reg || hops >= vregs.len() {
+    while let Some(next) = virtual_registers
+        .get(virtual_register_id.0 as usize)
+        .and_then(|slot| slot.substitution)
+    {
+        if next == virtual_register_id || hops >= virtual_registers.len() {
             break;
         }
-        reg = next;
+        virtual_register_id = next;
         hops += 1;
     }
-    reg
+    virtual_register_id
 }
 
 pub(super) fn resolve_substitution(
-    mut reg: VirtualRegisterId,
+    mut virtual_register_id: VirtualRegisterId,
     substitutions: &[Option<VirtualRegisterId>],
 ) -> VirtualRegisterId {
     let mut hops = 0usize;
-    while let Some(next) = substitutions.get(reg.0 as usize).copied().flatten() {
-        if next == reg || hops >= substitutions.len() {
+    while let Some(next) = substitutions
+        .get(virtual_register_id.0 as usize)
+        .copied()
+        .flatten()
+    {
+        if next == virtual_register_id || hops >= substitutions.len() {
             break;
         }
-        reg = next;
+        virtual_register_id = next;
         hops += 1;
     }
-    reg
+    virtual_register_id
 }
 
 pub(super) fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {

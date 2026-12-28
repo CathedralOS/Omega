@@ -55,36 +55,36 @@ machine Main::main(@mutable self) {
     self.unit(1, 0, 11);
     self.unit(2, 1, 16);
     assert self.compiler.parser.sources.valid(source) == 1;
-    let a: OmegaRelativeSpan = self.compiler.parser.sources.units[2].path;
-    let d: OmegaRelativeSpan = self.compiler.parser.sources.units[1].path;
-    let c: OmegaRelativeSpan = a;
-    c.start = 21;
-    c.end = 26;
-    assert self.compiler.package_file(source, 0, a) == 0;
+    let shared_path: OmegaRelativeSpan = self.compiler.parser.sources.units[2].path;
+    let colliding_path: OmegaRelativeSpan = self.compiler.parser.sources.units[1].path;
+    let missing_path: OmegaRelativeSpan = shared_path;
+    missing_path.start = 21;
+    missing_path.end = 26;
+    assert self.compiler.package_file(source, 0, shared_path) == 0;
 
     // a.omg and d.omg collide modulo three. Neither is demanded yet.
     self.compiler.reset_demand(source);
-    assert self.compiler.package_file(source, 0, a) == 0;
-    assert self.compiler.package_file(source, 0, d) == 1;
-    assert self.compiler.package_file(source, 1, a) == 2;
-    assert self.compiler.package_file(source, 0, c) == -1;
+    assert self.compiler.package_file(source, 0, shared_path) == 0;
+    assert self.compiler.package_file(source, 0, colliding_path) == 1;
+    assert self.compiler.package_file(source, 1, shared_path) == 2;
+    assert self.compiler.package_file(source, 0, missing_path) == -1;
     assert self.compiler.parser.sources.unit_included(1) == 0;
 
     self.check_core(source);
 
     // Temporarily hiding the final row must also hide its binding.
     self.compiler.parser.sources.unit_count = 2;
-    assert self.compiler.package_file(source, 1, a) == -1;
+    assert self.compiler.package_file(source, 1, shared_path) == -1;
     self.compiler.parser.sources.unit_count = 3;
     self.compiler.parser.sources.demand_active = 0;
     self.unit(2, 0, 16);
     self.compiler.reset_demand(source);
-    assert self.compiler.package_file(source, 0, a) == -2;
-    assert self.compiler.package_file(source, 1, a) == -1;
+    assert self.compiler.package_file(source, 0, shared_path) == -2;
+    assert self.compiler.package_file(source, 1, shared_path) == -1;
 
     self.compiler.parser.sources.single(0);
     self.compiler.reset_demand(source);
     assert self.compiler.package_file(source, 0, self.compiler.parser.sources.units[0].path) == 0;
-    assert self.compiler.package_file(source, 0, a) == -1;
+    assert self.compiler.package_file(source, 0, shared_path) == -1;
     self.console.exit_process(42);
 }

@@ -175,22 +175,22 @@ machine binary_search_u64(
     let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = array[mid];
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = array[midpoint];
             match value == target {
                 true -> true,
                 false ->
                     match value < target {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
+                            let next_lo: u64 = midpoint + 1u64;
                             match hi - next_lo < hi - lo {
                                 true -> binary_search_u64(array, target, next_lo, hi, limit),
                                 false -> false
                             }
                         },
                         false ->
-                            match mid - lo < hi - lo {
-                                true -> binary_search_u64(array, target, lo, mid, limit),
+                            match midpoint - lo < hi - lo {
+                                true -> binary_search_u64(array, target, lo, midpoint, limit),
                                 false -> false
                             }
                     }
@@ -214,22 +214,22 @@ machine binary_search_transfer(
     let outcome: TransferLookup = match lo < hi {
         false -> TransferLookup { found: false, index: 0u64 },
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let key: u64 = transfers[mid].operand;
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let key: u64 = transfers[midpoint].operand;
             match key == operand {
-                true -> TransferLookup { found: true, index: mid },
+                true -> TransferLookup { found: true, index: midpoint },
                 false ->
                     match key < operand {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
+                            let next_lo: u64 = midpoint + 1u64;
                             match hi - next_lo < hi - lo {
                                 true -> binary_search_transfer(transfers, operand, next_lo, hi, limit),
                                 false -> TransferLookup { found: false, index: 0u64 }
                             }
                         },
                         false ->
-                            match mid - lo < hi - lo {
-                                true -> binary_search_transfer(transfers, operand, lo, mid, limit),
+                            match midpoint - lo < hi - lo {
+                                true -> binary_search_transfer(transfers, operand, lo, midpoint, limit),
                                 false -> TransferLookup { found: false, index: 0u64 }
                             }
                     }
@@ -325,8 +325,8 @@ machine validate_sites_are_ctors(
     let outcome: bool8 = match index < sites.length {
         false -> true,
         true -> {
-            let op_id: u64 = sites[index];
-            match op_id < ops.length && is_mutable_omission_ctor(ops[op_id].kind) {
+            let operation_id: u64 = sites[index];
+            match operation_id < ops.length && is_mutable_omission_ctor(ops[operation_id].kind) {
                 false -> false,
                 true -> validate_sites_are_ctors(ops, sites, index + 1u64)
             }
@@ -386,12 +386,13 @@ machine process_store_links(
                         seg_count: 0u64
                     },
                 true -> {
-                    let ctor_op: OpInfo = ops[link.constructor];
-                    let store_op: OpInfo = ops[link.store];
+                    let constructor_operation: OpInfo = ops[link.constructor];
+                    let store_operation: OpInfo = ops[link.store];
                     let in_sites: bool8 = binary_search_u64(sites, link.constructor, 0u64, sites.length, sites.length);
-                    let adjacent: bool8 = ctor_op.block_id == store_op.block_id && ctor_op.pos_in_block < 18446744073709551615u64 && ctor_op.pos_in_block + 1u64 == store_op.pos_in_block;
-                    let valid_store: bool8 = store_op.kind == OP_STORE_STRUCTURAL_FIELD && store_op.store_dest_root != store_op.store_val_place
-                        && store_op.store_val_owned && store_op.store_val_path_empty && ctor_op.has_result_place && ctor_op.result_place == store_op.store_val_place;
+                    let adjacent: bool8 = constructor_operation.block_id == store_operation.block_id && constructor_operation.pos_in_block < 18446744073709551615u64
+                        && constructor_operation.pos_in_block + 1u64 == store_operation.pos_in_block;
+                    let valid_store: bool8 = store_operation.kind == OP_STORE_STRUCTURAL_FIELD && store_operation.store_dest_root != store_operation.store_val_place
+                        && store_operation.store_val_owned && store_operation.store_val_path_empty && constructor_operation.has_result_place && constructor_operation.result_place == store_operation.store_val_place;
                     match !in_sites || !adjacent || !valid_store {
                         true -> OmissionBuildResult {
                                 status: STATUS_FOREIGN_IDENTITY,
@@ -399,14 +400,14 @@ machine process_store_links(
                                 seg_count: 0u64
                             },
                         false ->
-                            match store_op.store_dest_seg_start <= store_op.store_dest_seg_end && store_op.store_dest_seg_end <= op_dest_segs.length {
+                            match store_operation.store_dest_seg_start <= store_operation.store_dest_seg_end && store_operation.store_dest_seg_end <= op_dest_segs.length {
                                 false -> OmissionBuildResult {
                                         status: STATUS_FOREIGN_IDENTITY,
                                         transfer_count: 0u64,
                                         seg_count: 0u64
                                     },
                                 true -> {
-                                    let needed: u64 = store_op.store_dest_seg_end - store_op.store_dest_seg_start;
+                                    let needed: u64 = store_operation.store_dest_seg_end - store_operation.store_dest_seg_start;
                                     match t_len < transfers.length && needed <= out_segs.length - s_len {
                                         false -> OmissionBuildResult {
                                                 status: STATUS_BUFFER_TOO_SMALL,
@@ -416,15 +417,15 @@ machine process_store_links(
                                         true -> {
                                             let next_s: u64 = copy_segs(
                                                 op_dest_segs,
-                                                store_op.store_dest_seg_start,
-                                                store_op.store_dest_seg_end,
+                                                store_operation.store_dest_seg_start,
+                                                store_operation.store_dest_seg_end,
                                                 out_segs,
                                                 s_len
                                             );
                                             transfers[t_len] = TransferRow {
                                                 operand: link.constructor,
                                                 consumer: link.store,
-                                                dest_root: store_op.store_dest_root,
+                                                dest_root: store_operation.store_dest_root,
                                                 seg_start: s_len,
                                                 seg_end: next_s
                                             };
@@ -464,8 +465,8 @@ machine check_assigned_once_step(
                     match matches_seen > 0u64 {
                         true -> false,
                         false -> {
-                            let ok: bool8 = entry.field_id == expected_field && entry.path_empty && entry.is_owned;
-                            check_assigned_once_step(entries, at + 1u64, end, child_root, expected_field, 1u64, ok)
+                            let check_passed: bool8 = entry.field_id == expected_field && entry.path_empty && entry.is_owned;
+                            check_assigned_once_step(entries, at + 1u64, end, child_root, expected_field, 1u64, check_passed)
                         }
                     }
             }
@@ -502,10 +503,10 @@ machine process_omitted_field_inits(
                         seg_count: 0u64
                     },
                 true -> {
-                    let child_op: OpInfo = ops[item.child];
-                    let parent_op: OpInfo = ops[item.parent];
-                    let kinds_ok: bool8 = (parent_op.kind == OP_ESTABLISH_RECORD || parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE) && parent_op.has_result_place
-                        && item.child < item.parent && is_omitted_child_ctor(child_op.kind) && child_op.has_result_place;
+                    let child_operation: OpInfo = ops[item.child];
+                    let parent_operation: OpInfo = ops[item.parent];
+                    let kinds_ok: bool8 = (parent_operation.kind == OP_ESTABLISH_RECORD || parent_operation.kind == OP_ESTABLISH_STRUCTURAL_CASE)
+                        && parent_operation.has_result_place && item.child < item.parent && is_omitted_child_ctor(child_operation.kind) && child_operation.has_result_place;
                     match !kinds_ok {
                         true -> OmissionBuildResult {
                                 status: STATUS_FOREIGN_IDENTITY,
@@ -513,7 +514,7 @@ machine process_omitted_field_inits(
                                 seg_count: 0u64
                             },
                         false ->
-                            match parent_op.field_start <= parent_op.field_end && parent_op.field_end <= field_entries.length {
+                            match parent_operation.field_start <= parent_operation.field_end && parent_operation.field_end <= field_entries.length {
                                 false -> OmissionBuildResult {
                                         status: STATUS_FOREIGN_IDENTITY,
                                         transfer_count: 0u64,
@@ -522,9 +523,9 @@ machine process_omitted_field_inits(
                                 true -> {
                                     let assigned_once: bool8 = check_assigned_once_step(
                                         field_entries,
-                                        parent_op.field_start,
-                                        parent_op.field_end,
-                                        child_op.result_place,
+                                        parent_operation.field_start,
+                                        parent_operation.field_end,
+                                        child_operation.result_place,
                                         item.field_id,
                                         0u64,
                                         false
@@ -543,7 +544,7 @@ machine process_omitted_field_inits(
                                                         seg_count: 0u64
                                                     },
                                                 true -> {
-                                                    let has_case: bool8 = parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE && parent_op.has_case;
+                                                    let has_case: bool8 = parent_operation.kind == OP_ESTABLISH_STRUCTURAL_CASE && parent_operation.has_case;
                                                     match has_case {
                                                         true ->
                                                             match s_len < out_segs.length {
@@ -562,12 +563,12 @@ machine process_omitted_field_inits(
                                                                                 seg_count: 0u64
                                                                             },
                                                                         true -> {
-                                                                            out_segs[s_len] = seg_case(parent_op.result_case);
+                                                                            out_segs[s_len] = seg_case(parent_operation.result_case);
                                                                             out_segs[s_len + 1u64] = seg_field(item.field_id);
                                                                             transfers[t_len] = TransferRow {
                                                                                 operand: item.child,
                                                                                 consumer: item.parent,
-                                                                                dest_root: parent_op.result_place,
+                                                                                dest_root: parent_operation.result_place,
                                                                                 seg_start: s_len,
                                                                                 seg_end: s_len + 2u64
                                                                             };
@@ -597,7 +598,7 @@ machine process_omitted_field_inits(
                                                                     transfers[t_len] = TransferRow {
                                                                         operand: item.child,
                                                                         consumer: item.parent,
-                                                                        dest_root: parent_op.result_place,
+                                                                        dest_root: parent_operation.result_place,
                                                                         seg_start: s_len,
                                                                         seg_end: s_len + 1u64
                                                                     };
@@ -932,8 +933,8 @@ machine collect_init_debts_step(
                         seg_count: 0u64
                     },
                 true -> {
-                    let lu: TransferLookup = transfer_from(transfers, t_count, opened_by);
-                    match lu.found && lu.index < t_count {
+                    let transfer_lookup: TransferLookup = transfer_from(transfers, t_count, opened_by);
+                    match transfer_lookup.found && transfer_lookup.index < t_count {
                         false -> {
                             debts[d_len] = InitializationDebt {
                                 opened_by: opened_by,
@@ -951,40 +952,40 @@ machine collect_init_debts_step(
                             }
                         },
                         true -> {
-                            let tr: TransferRow = transfers[lu.index];
+                            let transfer_row: TransferRow = transfers[transfer_lookup.index];
                             debts[d_len] = InitializationDebt {
                                 opened_by: opened_by,
                                 has_transferred_to: true,
-                                transferred_to: tr.consumer,
+                                transferred_to: transfer_row.consumer,
                                 root: cur_root,
                                 seg_start: cur_seg_start,
                                 seg_end: cur_seg_end,
                                 is_open: is_open
                             };
-                            match tr.seg_start <= tr.seg_end && tr.seg_end <= t_segs.length {
+                            match transfer_row.seg_start <= transfer_row.seg_end && transfer_row.seg_end <= t_segs.length {
                                 false -> DebtBuildResult {
                                         status: STATUS_FOREIGN_IDENTITY,
                                         debt_count: 0u64,
                                         seg_count: 0u64
                                     },
                                 true -> {
-                                    let pref_len: u64 = tr.seg_end - tr.seg_start;
-                                    let suf_len: u64 = cur_seg_end - cur_seg_start;
-                                    match pref_len <= debt_segs.length - s_len && suf_len <= debt_segs.length - s_len - pref_len {
+                                    let pref_length: u64 = transfer_row.seg_end - transfer_row.seg_start;
+                                    let suf_length: u64 = cur_seg_end - cur_seg_start;
+                                    match pref_length <= debt_segs.length - s_len && suf_length <= debt_segs.length - s_len - pref_length {
                                         false -> DebtBuildResult {
                                                 status: STATUS_BUFFER_TOO_SMALL,
                                                 debt_count: 0u64,
                                                 seg_count: 0u64
                                             },
                                         true -> {
-                                            let mid_s: u64 = copy_segs(t_segs, tr.seg_start, tr.seg_end, debt_segs, s_len);
+                                            let mid_s: u64 = copy_segs(t_segs, transfer_row.seg_start, transfer_row.seg_end, debt_segs, s_len);
                                             let next_s: u64 = copy_segs_within(debt_segs, cur_seg_start, cur_seg_end, mid_s);
                                             collect_init_debts_step(
                                                 transfers,
                                                 t_count,
                                                 t_segs,
-                                                tr.consumer,
-                                                tr.dest_root,
+                                                transfer_row.consumer,
+                                                transfer_row.dest_root,
                                                 s_len,
                                                 next_s,
                                                 is_open,
@@ -1111,7 +1112,7 @@ machine any_used_overlaps_hole(
         false -> false,
         true -> {
             let unit_value: UsedPlace = used[index];
-            let hit: bool8 = match unit_value.root == hole_root {
+            let match_found: bool8 = match unit_value.root == hole_root {
                 false -> false,
                 true ->
                     match unit_value.seg_start <= unit_value.seg_end && unit_value.seg_end <= used_segs.length {
@@ -1119,7 +1120,7 @@ machine any_used_overlaps_hole(
                         true -> paths_may_overlap(used_segs, unit_value.seg_start, unit_value.seg_end, debt_segs, hs, he)
                     }
             };
-            match hit {
+            match match_found {
                 true -> true,
                 false -> any_used_overlaps_hole(used, used_segs, index + 1u64, hole_root, debt_segs, hs, he)
             }

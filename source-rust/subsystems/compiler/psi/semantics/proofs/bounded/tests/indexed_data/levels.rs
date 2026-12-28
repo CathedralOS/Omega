@@ -17,16 +17,16 @@ fn level_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let mut declarations = nat_succ_declarations(arena);
     let u = Level::Parameter(0);
     let type_u = sort_level(arena, u.clone());
-    let nat_ty = nat(arena);
+    let natural_number_type = nat(arena);
 
     // `Vec[u] : Π(E : Type u). Π(n : Nat). Type u` (1 uniform parameter `E`, 1 index `n`).
-    let vec_ty = {
-        let over_n = pi(arena, nat_ty, type_u);
+    let vec_type = {
+        let over_n = pi(arena, natural_number_type, type_u);
         pi(arena, type_u, over_n)
     };
 
     // `nil[u] : Π(E : Type u). Vec[u] E zeroN`
-    let nil_ty = {
+    let nil_type = {
         let head = constant(arena, VEC, vec![u.clone()]);
         let e = variable(arena, 0);
         let zero = nat_zero(arena);
@@ -35,10 +35,10 @@ fn level_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     };
 
     // `cons[u] : Π(E : Type u). Π(e : E). Π(n : Nat). Π(t : Vec[u] E n). Vec[u] E (succN n)`
-    let cons_ty = {
+    let cons_type = {
         let head = constant(arena, VEC, vec![u]);
         let e_ty = variable(arena, 0);
-        let tail_ty = {
+        let tail_type = {
             let e_param = variable(arena, 2);
             let n = variable(arena, 0);
             apps(arena, head, &[e_param, n])
@@ -49,8 +49,8 @@ fn level_declarations(arena: &mut TermArena) -> Vec<Declaration> {
             let succ_n = nat_succ(arena, n);
             apps(arena, head, &[e_param, succ_n])
         };
-        let over_tail = pi(arena, tail_ty, ret);
-        let over_n = pi(arena, nat_ty, over_tail);
+        let over_tail = pi(arena, tail_type, ret);
+        let over_n = pi(arena, natural_number_type, over_tail);
         let over_e = pi(arena, e_ty, over_n);
         pi(arena, type_u, over_e)
     };
@@ -60,8 +60,8 @@ fn level_declarations(arena: &mut TermArena) -> Vec<Declaration> {
         VEC,
         1,
         1,
-        vec_ty,
-        &[nil_ty, cons_ty],
+        vec_type,
+        &[nil_type, cons_type],
     ));
     declarations
 }
@@ -71,8 +71,13 @@ fn level_signature(arena: &mut TermArena) -> Signature {
     check_signature(arena, &declarations, &mut budget()).unwrap()
 }
 
-fn vec_at(arena: &mut TermArena, u: Level, element: TermHandle, length: TermHandle) -> TermHandle {
-    let family = constant(arena, VEC, vec![u]);
+fn vec_at(
+    arena: &mut TermArena,
+    level: Level,
+    element: TermHandle,
+    length: TermHandle,
+) -> TermHandle {
+    let family = constant(arena, VEC, vec![level]);
     apps(arena, family, &[element, length])
 }
 

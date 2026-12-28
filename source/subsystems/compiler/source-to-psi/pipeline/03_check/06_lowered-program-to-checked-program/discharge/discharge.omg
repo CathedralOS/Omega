@@ -7,53 +7,55 @@
 //   interval-domain and per-position loan custody checker.
 // - `knowledge_index_test.omg`, `each_custody_test.omg`: Psi + native verification suites.
 
-use knowledge_index.omg as ki;
-use each_custody.omg as ec;
+use knowledge_index.omg;
+use each_custody.omg;
 
 public machine discharge_interval_dominates(
-    outer: |ki|::DominanceInterval,
-    inner: |ki|::DominanceInterval
+    outer: |knowledge_index|::DominanceInterval,
+    inner: |knowledge_index|::DominanceInterval
 ) -> bool8 {
-    |ki|::interval_dominates(outer, inner)
+    |knowledge_index|::interval_dominates(outer, inner)
 }
 
 public machine discharge_core_each_is_valid(
     operation_tag: u8
 ) -> bool8 {
-    |ec|::core_each_is_valid(operation_tag)
+    |each_custody|::core_each_is_valid(operation_tag)
 }
 
 public machine discharge_core_each_is_sparse(
     operation_tag: u8
 ) -> bool8 {
-    |ec|::core_each_is_sparse(operation_tag)
+    |each_custody|::core_each_is_sparse(operation_tag)
 }
 
 public machine discharge_check_core_each_operation(
-    input: |ec|::CoreEachOpInput,
-    domains: @mutable [|ec|::SparseDomainEntry],
-    intervals: @mutable [|ec|::SparseInterval],
-    loans: @mutable [|ec|::ActiveLoanEntry],
-    scratch: @mutable [|ec|::SparseInterval],
-    counts: |ec|::CustodyStateCounts,
-    facts: @[|ec|::TermRelationFact]
-) -> |ec|::CustodyCheckOutcome
+    input: |each_custody|::CoreEachOpInput,
+    domains: @mutable [|each_custody|::SparseDomainEntry],
+    intervals: @mutable [|each_custody|::SparseInterval],
+    loans: @mutable [|each_custody|::ActiveLoanEntry],
+    scratch: @mutable [|each_custody|::SparseInterval],
+    counts: |each_custody|::CustodyStateCounts,
+    facts: @[|each_custody|::TermRelationFact]
+) -> |each_custody|::CustodyCheckOutcome
     requires counts.domain_count <= domains.length
     requires counts.interval_count <= intervals.length
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count <= loans.length {
-    |ec|::check_core_each_operation(input, domains, intervals, loans, scratch, counts, facts)
+    ensures result.counts.loan_count <= loans.length
+{
+    |each_custody|::check_core_each_operation(input, domains, intervals, loans, scratch, counts, facts)
 }
 
 public machine discharge_merge_custody_use_verdict(
-    uses: @mutable [|ec|::StorageUseRow],
+    uses: @mutable [|each_custody|::StorageUseRow],
     use_count: u64,
     operation_id: u64,
     custody_status: u8
-) -> |ec|::UseMergeResult
+) -> |each_custody|::UseMergeResult
     requires use_count <= uses.length
-    ensures result.use_count <= uses.length {
-    |ec|::merge_custody_use_verdict(uses, use_count, operation_id, custody_status)
+    ensures result.use_count <= uses.length
+{
+    |each_custody|::merge_custody_use_verdict(uses, use_count, operation_id, custody_status)
 }

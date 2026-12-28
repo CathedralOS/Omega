@@ -1,7 +1,7 @@
 // 1:1 Omega port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/verdict.rs`.
 // Shared synchronization scopes, verdicts, and readiness call-stack frames.
 
-use {sync_model}/token_wait.omg as tw;
+use {sync_model}/token_wait.omg;
 
 public const SCOPE_OPEN_INTERFACE: u8 = 0u8;
 public const SCOPE_EXECUTABLE: u8 = 1u8;
@@ -73,16 +73,16 @@ public machine map_token_wait_status(
     missing_import: bool8
 ) -> u8 {
     let outcome: u8 = match status {
-        |tw|::PROVED -> FAIL_NONE,
-        |tw|::RECOVERABLE_CRASH -> FAIL_TOKEN_CRASH,
-        |tw|::UNRANKED_BACK_EDGE -> FAIL_TOKEN_BACK_EDGE,
-        |tw|::TOKEN_ESCAPE -> FAIL_TOKEN_ESCAPE,
-        |tw|::TOKEN_SUSPEND -> FAIL_TOKEN_SUSPEND,
-        |tw|::MASKED_BLOCKING -> FAIL_MASKED_WAIT,
-        |tw|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
-        |tw|::CIRCULAR_COMPLETION -> FAIL_CIRCULAR_COMPLETION,
-        |tw|::CAPACITY_EXHAUSTED -> FAIL_CAPACITY_EXHAUSTED,
-        |tw|::UNCHECKED_WAIT_WAKE -> FAIL_UNPROVED_EXTERNAL,
+        |token_wait|::PROVED -> FAIL_NONE,
+        |token_wait|::RECOVERABLE_CRASH -> FAIL_TOKEN_CRASH,
+        |token_wait|::UNRANKED_BACK_EDGE -> FAIL_TOKEN_BACK_EDGE,
+        |token_wait|::TOKEN_ESCAPE -> FAIL_TOKEN_ESCAPE,
+        |token_wait|::TOKEN_SUSPEND -> FAIL_TOKEN_SUSPEND,
+        |token_wait|::MASKED_BLOCKING -> FAIL_MASKED_WAIT,
+        |token_wait|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
+        |token_wait|::CIRCULAR_COMPLETION -> FAIL_CIRCULAR_COMPLETION,
+        |token_wait|::CAPACITY_EXHAUSTED -> FAIL_CAPACITY_EXHAUSTED,
+        |token_wait|::UNCHECKED_WAIT_WAKE -> FAIL_UNPROVED_EXTERNAL,
         _ ->
             match missing_import {
                 true -> FAIL_UNPROVED_IMPORT,

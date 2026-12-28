@@ -102,20 +102,20 @@ public data ResolvedRoot [copy] {
 }
 
 machine find_param_slice_loop(
-    params: @[ParamDecl],
+    parameters: @[ParamDecl],
     place: u64,
     index: u64
 ) -> u64
-    requires index <= params.length
-    ensures result <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    ensures result <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: u64 = match index < params.length {
-        false -> params.length,
+    let outcome: u64 = match index < parameters.length {
+        false -> parameters.length,
         true ->
-            match params[index].place == place {
+            match parameters[index].place == place {
                 true -> index,
-                _ -> find_param_slice_loop(params, place, index + 1u64)
+                _ -> find_param_slice_loop(parameters, place, index + 1u64)
             }
     };
     outcome
@@ -142,20 +142,20 @@ machine find_home_slice_loop(
 }
 
 machine find_block_param_slice_loop(
-    block_params: @[BlockParamEntry],
+    block_parameters: @[BlockParamEntry],
     place: u64,
     index: u64
 ) -> u64
-    requires index <= block_params.length
-    ensures result <= block_params.length
-    terminates by block_params.length - index
+    requires index <= block_parameters.length
+    ensures result <= block_parameters.length
+    terminates by block_parameters.length - index
 {
-    let outcome: u64 = match index < block_params.length {
-        false -> block_params.length,
+    let outcome: u64 = match index < block_parameters.length {
+        false -> block_parameters.length,
         true ->
-            match block_params[index].place == place {
+            match block_parameters[index].place == place {
                 true -> index,
-                _ -> find_block_param_slice_loop(block_params, place, index + 1u64)
+                _ -> find_block_param_slice_loop(block_parameters, place, index + 1u64)
             }
     };
     outcome
@@ -341,24 +341,24 @@ public data CallResultRow [copy] {
 }
 
 machine fold_fragments_range_loop(
-    locs: @[PlacementLocation],
+    locations: @[PlacementLocation],
     start: u64,
     count: u64,
     index: u64,
     cursor: u64,
     target_size: u64
 ) -> bool8
-    requires start <= locs.length && count <= locs.length - start && index <= count && cursor <= target_size && target_size <= U32_MAX
+    requires start <= locations.length && count <= locations.length - start && index <= count && cursor <= target_size && target_size <= U32_MAX
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> cursor == target_size,
         true -> {
-            let loc: PlacementLocation = locs[start + index];
-            let byte_size: u64 = loc.byte_size;
-            match loc.is_register && loc.value_byte_offset == cursor && byte_size >= 1u64 && byte_size <= 8u64 && byte_size <= target_size - cursor {
+            let location: PlacementLocation = locations[start + index];
+            let byte_size: u64 = location.byte_size;
+            match location.is_register && location.value_byte_offset == cursor && byte_size >= 1u64 && byte_size <= 8u64 && byte_size <= target_size - cursor {
                 false -> false,
-                true -> fold_fragments_range_loop(locs, start, count, index + 1u64, cursor + byte_size, target_size)
+                true -> fold_fragments_range_loop(locations, start, count, index + 1u64, cursor + byte_size, target_size)
             }
         }
     };
@@ -405,17 +405,17 @@ machine unique_projected_loop(
     locations: @[PlacementLocation],
     place: u64,
     index: u64,
-    matched_idx: u64,
+    matched_index: u64,
     match_count: u64
 ) -> u64
-    requires index <= rows.length && matched_idx <= rows.length && match_count <= index
+    requires index <= rows.length && matched_index <= rows.length && match_count <= index
     ensures result <= rows.length
     terminates by rows.length - index
 {
     let outcome: u64 = match index < rows.length {
         false ->
             match match_count == 1u64 {
-                true -> matched_idx,
+                true -> matched_index,
                 _ -> rows.length
             },
         true -> {
@@ -429,7 +429,7 @@ machine unique_projected_loop(
                                 true -> unique_projected_loop(rows, locations, place, index + 1u64, index, 1u64),
                                 _ -> rows.length
                             },
-                        _ -> unique_projected_loop(rows, locations, place, index + 1u64, matched_idx, match_count)
+                        _ -> unique_projected_loop(rows, locations, place, index + 1u64, matched_index, match_count)
                     }
             }
         }
@@ -706,9 +706,9 @@ public machine validate_scalar_field_store(
                                 field_byte_offset: 0u64
                             },
                         _ -> {
-                            let field_off: u64 = req.carrier_byte_offset + req.scalar_byte_offset;
-                            let end_off: u64 = field_off + req.field_byte_size;
-                            match !req.dest_is_view && end_off > req.dest_shape_size {
+                            let field_offset: u64 = req.carrier_byte_offset + req.scalar_byte_offset;
+                            let end_offset: u64 = field_offset + req.field_byte_size;
+                            match !req.dest_is_view && end_offset > req.dest_shape_size {
                                 true ->
                                     FieldStoreResult {
                                         error: ERR_PATH_OVERFLOW_OR_OOB,
@@ -723,7 +723,7 @@ public machine validate_scalar_field_store(
                                         dest_storage_kind: storage.source_kind,
                                         dest_storage_id: storage.source_id,
                                         dest_storage_block: storage.source_block,
-                                        field_byte_offset: field_off
+                                        field_byte_offset: field_offset
                                     }
                             }
                         }
@@ -979,9 +979,9 @@ machine prepare_slots_loop(
     raw: @[RawPointerSlot],
     index: u64,
     cursor: u64,
-    out: @mutable [PreparedPointerSlot]
+    output: @mutable [PreparedPointerSlot]
 ) -> u8
-    requires raw.length <= out.length
+    requires raw.length <= output.length
     requires index <= raw.length
     requires cursor <= U32_MAX
     terminates by raw.length - index
@@ -997,13 +997,13 @@ machine prepare_slots_loop(
                         true -> ERR_PATH_OVERFLOW_OR_OOB,
                         _ -> {
                             let next_end: u64 = cursor + slot.index_count;
-                            out[index] = PreparedPointerSlot {
+                            output[index] = PreparedPointerSlot {
                                 byte_offset: slot.byte_offset,
                                 index_start: cursor,
                                 index_end: next_end,
                                 scalar_descriptor: false
                             };
-                            prepare_slots_loop(raw, index + 1u64, next_end, out)
+                            prepare_slots_loop(raw, index + 1u64, next_end, output)
                         }
                     }
             }
@@ -1086,7 +1086,7 @@ machine is_reading_borrow_access(
 }
 
 machine resolve_structural_case_parameter_root_from(
-    params: @[ParamDecl],
+    parameters: @[ParamDecl],
     place: u64,
     declared_access: u8,
     declared_multiplicity: u8,
@@ -1094,11 +1094,11 @@ machine resolve_structural_case_parameter_root_from(
     parameter_is_borrowed_reference_class: bool8,
     layout_shape_matches_parameter: bool8
 ) -> CaseSourceResolution {
-    let parameter_index: u64 = find_param_slice_loop(params, place, 0u64);
-    let outcome: CaseSourceResolution = match parameter_index < params.length {
+    let parameter_index: u64 = find_param_slice_loop(parameters, place, 0u64);
+    let outcome: CaseSourceResolution = match parameter_index < parameters.length {
         true -> {
-            let parameter_decl: ParamDecl = params[parameter_index];
-            match parameter_decl.access == ACCESS_WRITE_ONLY_BORROW {
+            let parameter_declaration: ParamDecl = parameters[parameter_index];
+            match parameter_declaration.access == ACCESS_WRITE_ONLY_BORROW {
                 true -> CaseSourceResolution {
                         error: ERR_ACCESS_MISMATCH,
                         source_kind: CASE_SOURCE_NONE,
@@ -1107,8 +1107,8 @@ machine resolve_structural_case_parameter_root_from(
                     },
                 _ -> {
                     let borrowed: bool8 = is_reading_borrow_access(declared_access);
-                    let declarations_match: bool8 = (borrowed || declared_access == ACCESS_OWNED) && parameter_decl.access == declared_access
-                        && parameter_decl.multiplicity == declared_multiplicity && parameter_decl.structural_type == declared_structural_type;
+                    let declarations_match: bool8 = (borrowed || declared_access == ACCESS_OWNED) && parameter_declaration.access == declared_access
+                        && parameter_declaration.multiplicity == declared_multiplicity && parameter_declaration.structural_type == declared_structural_type;
                     match !declarations_match {
                         true -> CaseSourceResolution {
                                 error: ERR_ACCESS_MISMATCH,
@@ -1124,8 +1124,8 @@ machine resolve_structural_case_parameter_root_from(
                                             CaseSourceResolution {
                                                 error: ERR_OK,
                                                 source_kind: CASE_SOURCE_BORROWED_PARAMETER,
-                                                structural_type: parameter_decl.structural_type,
-                                                backing_size: parameter_decl.backing_size
+                                                structural_type: parameter_declaration.structural_type,
+                                                backing_size: parameter_declaration.backing_size
                                             },
                                         _ ->
                                             CaseSourceResolution {
@@ -1141,8 +1141,8 @@ machine resolve_structural_case_parameter_root_from(
                                             CaseSourceResolution {
                                                 error: ERR_OK,
                                                 source_kind: CASE_SOURCE_OWNED_PARAMETER,
-                                                structural_type: parameter_decl.structural_type,
-                                                backing_size: parameter_decl.backing_size
+                                                structural_type: parameter_declaration.structural_type,
+                                                backing_size: parameter_declaration.backing_size
                                             },
                                         _ ->
                                             CaseSourceResolution {
@@ -1303,8 +1303,8 @@ machine find_non_erased_field_range_loop(
 
 machine validate_payloads_range_loop(
     declared_fields: @[DeclaredCaseField],
-    decl_start: u64,
-    decl_count: u64,
+    declaration_start: u64,
+    declaration_count: u64,
     layout_fields: @[LayoutCaseField],
     layout_start: u64,
     layout_count: u64,
@@ -1315,8 +1315,8 @@ machine validate_payloads_range_loop(
     index: u64,
     checksum: u64
 ) -> CaseLoweringSummary
-    requires decl_start <= declared_fields.length
-        && decl_count <= declared_fields.length - decl_start
+    requires declaration_start <= declared_fields.length
+        && declaration_count <= declared_fields.length - declaration_start
         && layout_start <= layout_fields.length
         && layout_count <= layout_fields.length - layout_start
         && payload_start <= payloads.length
@@ -1336,7 +1336,7 @@ machine validate_payloads_range_loop(
             },
         true -> {
             let position: CasePayloadBinding = payloads[payload_start + index];
-            let found: FieldLookup = find_non_erased_field_range_loop(declared_fields, decl_start, decl_count, position.field_id, 0u64, 0u64);
+            let found: FieldLookup = find_non_erased_field_range_loop(declared_fields, declaration_start, declaration_count, position.field_id, 0u64, 0u64);
             match !found.found || found.non_erased_ordinal >= layout_count {
                 true ->
                     CaseLoweringSummary {
@@ -1371,11 +1371,11 @@ machine validate_payloads_range_loop(
                                         payload_offset_checksum: 0u64
                                     },
                                 true -> {
-                                    let field_off: u64 = base_offset + byte_offset;
+                                    let field_offset: u64 = base_offset + byte_offset;
                                     validate_payloads_range_loop(
                                         declared_fields,
-                                        decl_start,
-                                        decl_count,
+                                        declaration_start,
+                                        declaration_count,
                                         layout_fields,
                                         layout_start,
                                         layout_count,
@@ -1384,7 +1384,7 @@ machine validate_payloads_range_loop(
                                         payload_count,
                                         base_offset,
                                         index + 1u64,
-                                        checksum ^ field_off
+                                        checksum ^ field_offset
                                     )
                                 }
                             }
@@ -1759,45 +1759,66 @@ data AppendOriginsOutcome [copy] {
 
 machine append_unique_origins_range(
     destination: @mutable [BorrowedOrigin],
-    dst_start: u64,
-    dst_end_cap: u64,
-    dst_end: u64,
+    destination_start: u64,
+    destination_end_capacity: u64,
+    destination_end: u64,
     incoming: @[BorrowedOrigin],
     inc_start: u64,
     inc_count: u64,
     index: u64,
     added: bool8
 ) -> AppendOriginsOutcome
-    requires dst_start <= dst_end
-        && dst_end <= dst_end_cap
-        && dst_end_cap <= destination.length
+    requires destination_start <= destination_end
+        && destination_end <= destination_end_capacity
+        && destination_end_capacity <= destination.length
         && inc_start <= incoming.length
         && inc_count <= incoming.length - inc_start
         && index <= inc_count
-    ensures result.end >= dst_start && result.end <= dst_end_cap
+    ensures result.end >= destination_start && result.end <= destination_end_capacity
     terminates by inc_count - index
 {
     let outcome: AppendOriginsOutcome = match index < inc_count {
         false -> {
-            match added && dst_end - dst_start > 1u64 && !is_sorted_origins_range_loop(@destination[..], dst_start, dst_end) {
+            match added && destination_end - destination_start > 1u64 && !is_sorted_origins_range_loop(@destination[..], destination_start, destination_end) {
                 true -> {
-                    sort_origins_range(destination, dst_start, dst_end);
+                    sort_origins_range(destination, destination_start, destination_end);
                 },
                 false -> {}
             };
-            AppendOriginsOutcome { end: dst_end, ok: true }
+            AppendOriginsOutcome { end: destination_end, ok: true }
         },
         true -> {
-            let cand: BorrowedOrigin = incoming[inc_start + index];
-            match contains_origin_range_loop(@destination[..], dst_start, dst_end, cand) {
-                true -> append_unique_origins_range(destination, dst_start, dst_end_cap, dst_end, incoming, inc_start, inc_count, index + 1u64, added),
+            let candidate: BorrowedOrigin = incoming[inc_start + index];
+            match contains_origin_range_loop(@destination[..], destination_start, destination_end, candidate) {
+                true ->
+                    append_unique_origins_range(
+                        destination,
+                        destination_start,
+                        destination_end_capacity,
+                        destination_end,
+                        incoming,
+                        inc_start,
+                        inc_count,
+                        index + 1u64,
+                        added
+                    ),
                 _ -> {
-                    match dst_end < dst_end_cap {
+                    match destination_end < destination_end_capacity {
                         true -> {
-                            destination[dst_end] = cand;
-                            append_unique_origins_range(destination, dst_start, dst_end_cap, dst_end + 1u64, incoming, inc_start, inc_count, index + 1u64, true)
+                            destination[destination_end] = candidate;
+                            append_unique_origins_range(
+                                destination,
+                                destination_start,
+                                destination_end_capacity,
+                                destination_end + 1u64,
+                                incoming,
+                                inc_start,
+                                inc_count,
+                                index + 1u64,
+                                true
+                            )
                         },
-                        false -> AppendOriginsOutcome { end: dst_end, ok: false }
+                        false -> AppendOriginsOutcome { end: destination_end, ok: false }
                     }
                 }
             }
@@ -1831,79 +1852,79 @@ machine merge_arrivals_loop(
     left_sources: @[BorrowedOrigin],
     right_slots: @[BorrowedArrivalSlot],
     right_sources: @[BorrowedOrigin],
-    out_slots: @mutable [BorrowedArrivalSlot],
-    out_sources: @mutable [BorrowedOrigin],
+    output_slots: @mutable [BorrowedArrivalSlot],
+    output_sources: @mutable [BorrowedOrigin],
     index: u64,
-    out_cursor: u64
+    output_cursor: u64
 ) -> ArrivalMergeResult
-    requires left_slots.length <= out_slots.length && index <= left_slots.length && out_cursor <= out_sources.length
+    requires left_slots.length <= output_slots.length && index <= left_slots.length && output_cursor <= output_sources.length
     terminates by left_slots.length - index
 {
     let outcome: ArrivalMergeResult = match index < left_slots.length {
-        false -> ArrivalMergeResult { merged_source_count: out_cursor, merged: true, ok: true },
+        false -> ArrivalMergeResult { merged_source_count: output_cursor, merged: true, ok: true },
         true -> {
             let lslot: BorrowedArrivalSlot = left_slots[index];
             let ridx: u64 = find_arrival_slot(right_slots, lslot.place, 0u64);
             match ridx < right_slots.length {
                 false -> {
-                    out_slots[index] = BorrowedArrivalSlot {
+                    output_slots[index] = BorrowedArrivalSlot {
                         place: lslot.place,
-                        source_start: out_cursor,
+                        source_start: output_cursor,
                         source_count: 0u64,
                         has_sources: false
                     };
-                    merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, index + 1u64, out_cursor)
+                    merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, output_slots, output_sources, index + 1u64, output_cursor)
                 },
                 true -> {
                     let rslot: BorrowedArrivalSlot = right_slots[ridx];
                     match !lslot.has_sources || !rslot.has_sources {
                         true -> {
-                            out_slots[index] = BorrowedArrivalSlot {
+                            output_slots[index] = BorrowedArrivalSlot {
                                 place: lslot.place,
-                                source_start: out_cursor,
+                                source_start: output_cursor,
                                 source_count: 0u64,
                                 has_sources: false
                             };
-                            merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, index + 1u64, out_cursor)
+                            merge_arrivals_loop(left_slots, left_sources, right_slots, right_sources, output_slots, output_sources, index + 1u64, output_cursor)
                         },
                         false ->
                             match lslot.source_start <= left_sources.length && lslot.source_count <= left_sources.length - lslot.source_start
                                     && rslot.source_start <= right_sources.length && rslot.source_count <= right_sources.length - rslot.source_start {
-                                false -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                false -> ArrivalMergeResult { merged_source_count: output_cursor, merged: false, ok: false },
                                 true -> {
-                                    let out_cap: u64 = out_sources.length;
-                                    let left_res: AppendOriginsOutcome = append_unique_origins_range(
-                                        out_sources,
-                                        out_cursor,
-                                        out_cap,
-                                        out_cursor,
+                                    let output_capacity: u64 = output_sources.length;
+                                    let left_result: AppendOriginsOutcome = append_unique_origins_range(
+                                        output_sources,
+                                        output_cursor,
+                                        output_capacity,
+                                        output_cursor,
                                         left_sources,
                                         lslot.source_start,
                                         lslot.source_count,
                                         0u64,
                                         false
                                     );
-                                    match !left_res.ok {
-                                        true -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                    match !left_result.ok {
+                                        true -> ArrivalMergeResult { merged_source_count: output_cursor, merged: false, ok: false },
                                         false -> {
-                                            let merged_res: AppendOriginsOutcome = append_unique_origins_range(
-                                                out_sources,
-                                                out_cursor,
-                                                out_cap,
-                                                left_res.end,
+                                            let merged_result: AppendOriginsOutcome = append_unique_origins_range(
+                                                output_sources,
+                                                output_cursor,
+                                                output_capacity,
+                                                left_result.end,
                                                 right_sources,
                                                 rslot.source_start,
                                                 rslot.source_count,
                                                 0u64,
                                                 false
                                             );
-                                            match !merged_res.ok {
-                                                true -> ArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                            match !merged_result.ok {
+                                                true -> ArrivalMergeResult { merged_source_count: output_cursor, merged: false, ok: false },
                                                 false -> {
-                                                    out_slots[index] = BorrowedArrivalSlot {
+                                                    output_slots[index] = BorrowedArrivalSlot {
                                                         place: lslot.place,
-                                                        source_start: out_cursor,
-                                                        source_count: merged_res.end - out_cursor,
+                                                        source_start: output_cursor,
+                                                        source_count: merged_result.end - output_cursor,
                                                         has_sources: true
                                                     };
                                                     merge_arrivals_loop(
@@ -1911,10 +1932,10 @@ machine merge_arrivals_loop(
                                                         left_sources,
                                                         right_slots,
                                                         right_sources,
-                                                        out_slots,
-                                                        out_sources,
+                                                        output_slots,
+                                                        output_sources,
                                                         index + 1u64,
-                                                        merged_res.end
+                                                        merged_result.end
                                                     )
                                                 }
                                             }

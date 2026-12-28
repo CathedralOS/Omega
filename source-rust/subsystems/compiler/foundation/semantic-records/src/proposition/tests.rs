@@ -2136,10 +2136,10 @@ fn quantified_record_inputs_are_scoped_to_their_body() {
 fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() {
     use crate::{ProofFormalScope, ProofTerm, ProofTermField, ValueId};
 
-    let v1 = ValueId::new(1).unwrap();
-    let v2 = ValueId::new(2).unwrap();
+    let value_1 = ValueId::new(1).unwrap();
+    let value_2 = ValueId::new(2).unwrap();
     let leaf_scalar = ProofTerm::Scalar(ScalarTerm::Value {
-        id: v1,
+        id: value_1,
         scalar_type: ScalarType::Boolean,
     });
     assert_eq!(leaf_scalar.validate(), Ok(()));
@@ -2150,7 +2150,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
         visited.push(id);
         true
     }));
-    assert_eq!(visited, vec![v1]);
+    assert_eq!(visited, vec![value_1]);
 
     let empty_arr = ProofTerm::Array {
         type_identity: "A".into(),
@@ -2161,7 +2161,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
 
     // Build a deep nested construction + array tree to exercise iterative drop/clone/eq/cmp/validate.
     let mut deep = ProofTerm::Scalar(ScalarTerm::Value {
-        id: v2,
+        id: value_2,
         scalar_type: ScalarType::Boolean,
     });
     for depth in 0..64u32 {
@@ -2190,7 +2190,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
         nested_ids.push(id);
         true
     }));
-    assert_eq!(nested_ids.last().copied(), Some(v2));
+    assert_eq!(nested_ids.last().copied(), Some(value_2));
 
     let math_app = ProofTerm::MathematicalApplication {
         type_identity: "Proof".into(),
@@ -2206,24 +2206,24 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
 fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     use crate::{PlaceId, StructuralPlaceKind};
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let v1 = ValueId::new(1).unwrap();
-    let v2 = ValueId::new(2).unwrap();
-    let v3 = ValueId::new(3).unwrap();
-    let p1 = PlaceId::new(1).unwrap();
-    let p2 = PlaceId::new(2).unwrap();
+    let value_1 = ValueId::new(1).unwrap();
+    let value_2 = ValueId::new(2).unwrap();
+    let value_3 = ValueId::new(3).unwrap();
+    let place_1 = PlaceId::new(1).unwrap();
+    let place_2 = PlaceId::new(2).unwrap();
 
     // Unsorted inputs with exact duplicates deduplicate cleanly.
-    let ctx = PropositionContext::from_value_types_and_places(
+    let context = PropositionContext::from_value_types_and_places(
         [
-            (v3, ScalarType::Integer(u32_ty)),
-            (v1, ScalarType::Boolean),
-            (v2, ScalarType::Integer(u32_ty)),
-            (v1, ScalarType::Boolean),
+            (value_3, ScalarType::Integer(u32_ty)),
+            (value_1, ScalarType::Boolean),
+            (value_2, ScalarType::Integer(u32_ty)),
+            (value_1, ScalarType::Boolean),
         ],
         [
-            (p2, StructuralPlaceKind::Parameter { position: 1 }),
-            (p1, StructuralPlaceKind::Parameter { position: 0 }),
-            (p2, StructuralPlaceKind::Parameter { position: 1 }),
+            (place_2, StructuralPlaceKind::Parameter { position: 1 }),
+            (place_1, StructuralPlaceKind::Parameter { position: 0 }),
+            (place_2, StructuralPlaceKind::Parameter { position: 1 }),
         ],
     )
     .expect("unsorted duplicate-consistent context builds cleanly");
@@ -2231,12 +2231,12 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     // Conflicting value types preserve first/second order.
     assert_eq!(
         PropositionContext::from_value_types([
-            (v2, ScalarType::Integer(u32_ty)),
-            (v1, ScalarType::Boolean),
-            (v2, ScalarType::Boolean),
+            (value_2, ScalarType::Integer(u32_ty)),
+            (value_1, ScalarType::Boolean),
+            (value_2, ScalarType::Boolean),
         ]),
         Err(PropositionError::ConflictingValueType {
-            id: v2,
+            id: value_2,
             first: ScalarType::Integer(u32_ty),
             second: ScalarType::Boolean,
         })
@@ -2247,12 +2247,12 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
         PropositionContext::from_value_types_and_places(
             [],
             [
-                (p1, StructuralPlaceKind::Parameter { position: 0 }),
-                (p1, StructuralPlaceKind::Result),
+                (place_1, StructuralPlaceKind::Parameter { position: 0 }),
+                (place_1, StructuralPlaceKind::Result),
             ]
         ),
         Err(PropositionError::ConflictingStructuralPlaceKind {
-            id: p1,
+            id: place_1,
             first: StructuralPlaceKind::Parameter { position: 0 },
             second: StructuralPlaceKind::Result,
         })
@@ -2260,7 +2260,7 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
 
     // Deep scalar and integer-math expressions (> INLINE_PROP_VALIDATE_DEPTH = 32) validate cleanly.
     let mut deep_scalar = ScalarTerm::Value {
-        id: v2,
+        id: value_2,
         scalar_type: ScalarType::Integer(u32_ty),
     };
     for _ in 0..48 {
@@ -2276,15 +2276,15 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     let eq_prop = Proposition::Equal(
         deep_scalar,
         ScalarTerm::Value {
-            id: v3,
+            id: value_3,
             scalar_type: ScalarType::Integer(u32_ty),
         },
     );
-    assert_eq!(ctx.validate(&eq_prop), Ok(()));
+    assert_eq!(context.validate(&eq_prop), Ok(()));
 
     let mut deep_math = IntegerMathTerm::MathValue {
         source_type: u32_ty,
-        value: v2,
+        value: value_2,
     };
     for _ in 0..48 {
         deep_math = IntegerMathTerm::Add(
@@ -2296,22 +2296,22 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
         deep_math,
         IntegerMathTerm::MathValue {
             source_type: u32_ty,
-            value: v3,
+            value: value_3,
         },
     );
-    assert_eq!(ctx.validate(&math_prop), Ok(()));
+    assert_eq!(context.validate(&math_prop), Ok(()));
 }
 
 #[test]
 fn scalar_term_value_queries_shallow_and_deep_short_circuit() {
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let v1 = ValueId::new(1).unwrap();
+    let value_1 = ValueId::new(1).unwrap();
 
     // Non-constant left operand short-circuits without evaluating constant right operand.
     let non_const_int = ScalarTerm::ExactIntegerAdd {
         scalar_type: u32_ty,
         left: Box::new(ScalarTerm::Value {
-            id: v1,
+            id: value_1,
             scalar_type: ScalarType::Integer(u32_ty),
         }),
         right: Box::new(ScalarTerm::Integer {
@@ -2369,16 +2369,16 @@ fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_s
     };
 
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let v1 = ValueId::new(1).unwrap();
+    let value_1 = ValueId::new(1).unwrap();
     let binder = PlaceId::new(9).unwrap();
     let carrier = StructuralTypeId::new(3).unwrap();
 
     let leaf_a = Proposition::Equal(
-        ScalarTerm::value(v1, ScalarType::Integer(u32_ty)),
+        ScalarTerm::value(value_1, ScalarType::Integer(u32_ty)),
         ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap(),
     );
     let leaf_b = Proposition::Equal(
-        ScalarTerm::value(v1, ScalarType::Integer(u32_ty)),
+        ScalarTerm::value(value_1, ScalarType::Integer(u32_ty)),
         ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(2)).unwrap(),
     );
 
@@ -2426,8 +2426,9 @@ fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_s
     assert_eq!(deep_a.cmp(&deep_b), std::cmp::Ordering::Less);
     assert_eq!(deep_b.cmp(&deep_a), std::cmp::Ordering::Greater);
 
-    let ctx = PropositionContext::from_value_types([(v1, ScalarType::Integer(u32_ty))]).unwrap();
-    assert_eq!(ctx.validate(&deep_a), Ok(()));
+    let context =
+        PropositionContext::from_value_types([(value_1, ScalarType::Integer(u32_ty))]).unwrap();
+    assert_eq!(context.validate(&deep_a), Ok(()));
 
     // Universal binder must not leak to sibling after exiting scope.
     let binder_read = ScalarTerm::BooleanField {
@@ -2447,7 +2448,7 @@ fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_s
         Proposition::Equal(binder_read, ScalarTerm::Boolean(true)),
     ]);
     assert_eq!(
-        ctx.validate(&scoped),
+        context.validate(&scoped),
         Err(PropositionError::UnknownStructuralPlace(binder))
     );
 
@@ -2565,10 +2566,10 @@ fn scalar_term_ord_and_integer_math_validate_handle_deep_trees_and_big_fast_path
 
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let v1 = ValueId::new(1).unwrap();
+    let value_1 = ValueId::new(1).unwrap();
     let root = PlaceId::new(2).unwrap();
 
-    let mut deep_left = ScalarTerm::value(v1, ScalarType::Integer(u32_ty));
+    let mut deep_left = ScalarTerm::value(value_1, ScalarType::Integer(u32_ty));
     let mut deep_right = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap();
     for depth_index in 0..48u64 {
         if depth_index % 3 == 0 {
@@ -2603,7 +2604,7 @@ fn scalar_term_ord_and_integer_math_validate_handle_deep_trees_and_big_fast_path
 
     let mut deep_math = IntegerMathTerm::MathValue {
         source_type: u32_ty,
-        value: v1,
+        value: value_1,
     };
     for _ in 0..48 {
         deep_math = IntegerMathTerm::Add(

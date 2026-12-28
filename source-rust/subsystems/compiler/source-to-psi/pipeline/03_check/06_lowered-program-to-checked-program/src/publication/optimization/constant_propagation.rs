@@ -155,10 +155,10 @@ impl<'a> Propagation<'a> {
             | Op::IntegerEqual { left, right }
             | Op::IntegerLessThan { left, right }
             | Op::IntegerLessOrEqual { left, right } => {
-                let lhs_fact = self.read(block, left);
-                let rhs_fact = self.read(block, right);
+                let left_fact = self.read(block, left);
+                let right_fact = self.read(block, right);
                 if left == right {
-                    if matches!(lhs_fact, Fact::Unseen) {
+                    if matches!(left_fact, Fact::Unseen) {
                         return Fact::Unseen;
                     }
                     return Fact::Boolean(match operation {
@@ -286,7 +286,7 @@ impl<'a> Propagation<'a> {
                         | Op::AtomicFence { .. } => unreachable!(),
                     });
                 }
-                let ordering = match (lhs_fact, rhs_fact) {
+                let ordering = match (left_fact, right_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => return Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => return Fact::Unseen,
                     (Fact::Boolean(left), Fact::Boolean(right)) => left.cmp(&right),
@@ -488,8 +488,8 @@ impl<'a> Propagation<'a> {
                 if self.integer_type(left) != Some(ty) || self.integer_type(right) != Some(ty) {
                     return Fact::Varying;
                 }
-                let lhs_fact = self.read(block, left);
-                let rhs_fact = self.read(block, right);
+                let left_fact = self.read(block, left);
+                let right_fact = self.read(block, right);
                 let zero = match ty.sign() {
                     IntegerSign::Signed => IntegerValue::Signed(0),
                     IntegerSign::Unsigned => IntegerValue::Unsigned(0),
@@ -502,7 +502,7 @@ impl<'a> Propagation<'a> {
                             | Op::SaturatingIntegerSubtract { .. }
                     )
                 {
-                    return if matches!(lhs_fact, Fact::Unseen) {
+                    return if matches!(left_fact, Fact::Unseen) {
                         Fact::Unseen
                     } else {
                         Fact::Integer(zero)
@@ -512,15 +512,15 @@ impl<'a> Propagation<'a> {
                     Op::IntegerBitwiseAnd { .. }
                     | Op::WrappingIntegerMultiply { .. }
                     | Op::SaturatingIntegerMultiply { .. }
-                        if matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v))
-                            || matches!(rhs_fact, Fact::Integer(v) if is_int_zero(v)) =>
+                        if matches!(left_fact, Fact::Integer(v) if is_int_zero(v))
+                            || matches!(right_fact, Fact::Integer(v) if is_int_zero(v)) =>
                     {
                         return Fact::Integer(zero);
                     }
                     Op::IntegerBitwiseOr { .. }
-                        if matches!(lhs_fact, Fact::Integer(v) if is_int_all_ones(result_type, v))
+                        if matches!(left_fact, Fact::Integer(v) if is_int_all_ones(result_type, v))
                             || matches!(
-                                rhs_fact,
+                                right_fact,
                                 Fact::Integer(v) if is_int_all_ones(result_type, v)
                             ) =>
                     {
@@ -529,10 +529,10 @@ impl<'a> Propagation<'a> {
                     Op::SaturatingIntegerAdd { .. }
                         if ty.sign() == IntegerSign::Unsigned
                             && (matches!(
-                                lhs_fact,
+                                left_fact,
                                 Fact::Integer(v) if is_int_all_ones(result_type, v)
                             ) || matches!(
-                                rhs_fact,
+                                right_fact,
                                 Fact::Integer(v) if is_int_all_ones(result_type, v)
                             )) =>
                     {
@@ -540,7 +540,7 @@ impl<'a> Propagation<'a> {
                     }
                     Op::SaturatingIntegerSubtract { .. }
                         if ty.sign() == IntegerSign::Unsigned
-                            && matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v)) =>
+                            && matches!(left_fact, Fact::Integer(v) if is_int_zero(v)) =>
                     {
                         return Fact::Integer(zero);
                     }
@@ -667,7 +667,7 @@ impl<'a> Propagation<'a> {
                     | Op::AtomicAccess { .. }
                     | Op::AtomicFence { .. } => {}
                 }
-                match (lhs_fact, rhs_fact) {
+                match (left_fact, right_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
                     (Fact::Integer(lhs), Fact::Integer(rhs)) => {
@@ -811,15 +811,15 @@ impl<'a> Propagation<'a> {
                 if self.integer_type(value) != Some(ty) {
                     return Fact::Varying;
                 }
-                let lhs_fact = self.read(block, value);
-                let rhs_fact = self.read(block, count);
-                if matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v)) {
+                let left_fact = self.read(block, value);
+                let right_fact = self.read(block, count);
+                if matches!(left_fact, Fact::Integer(v) if is_int_zero(v)) {
                     return Fact::Integer(match ty.sign() {
                         IntegerSign::Signed => IntegerValue::Signed(0),
                         IntegerSign::Unsigned => IntegerValue::Unsigned(0),
                     });
                 }
-                match (lhs_fact, rhs_fact) {
+                match (left_fact, right_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
                     (Fact::Integer(lhs), Fact::Integer(rhs)) => {

@@ -20,8 +20,8 @@ fn a_proved_successor_runs_at_two_widths() {
 #[test]
 fn an_unbounded_successor_still_requires_an_overflow_proof() {
     let unchecked = SUCCESSOR.replace(" && value < limit", "");
-    let (out, report) = program::invoke(&unchecked, &["--check"]);
-    assert!(!out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(&unchecked, &["--check"]);
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("may overflow"), "{report}");
     assert!(
         !report.contains("remains unresolved as CheckedOperator"),

@@ -380,7 +380,9 @@ fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
             assert_eq!(table.applied_field_type(receiver_a, 242), Some(TypeId::STR));
         } else {
             assert_eq!(
-                table.coercion_for_expression(slot).map(|c| c.target_type),
+                table
+                    .coercion_for_expression(slot)
+                    .map(|coercion| coercion.target_type),
                 Some(if step % 2 == 0 {
                     TypeId::U32
                 } else {

@@ -49,8 +49,8 @@ public machine select_unique_domain_occurrence(
     {
         let outcome: SingleDomainOccurrenceResult = match index < occurrences.length {
             true -> {
-                let occ: u32 = occurrences[index];
-                let oidx: u64 = occ as u64;
+                let occurrence: u32 = occurrences[index];
+                let oidx: u64 = occurrence as u64;
                 let matches: bool8 = match oidx < selections.length {
                     true -> selections[oidx].kind == SEL_KIND_DOMAIN_MEMBERSHIP,
                     _ -> false
@@ -59,7 +59,7 @@ public machine select_unique_domain_occurrence(
                     true ->
                         match found_count >= 1u8 {
                             true -> SingleDomainOccurrenceResult { status: CUSTODY_ERR_MULTI_MATCHES, occurrence: 0u32 },
-                            _ -> walk(occurrences, selections, index + 1u64, 1u8, occ)
+                            _ -> walk(occurrences, selections, index + 1u64, 1u8, occurrence)
                         },
                     _ -> walk(occurrences, selections, index + 1u64, found_count, first_occ)
                 }
@@ -147,11 +147,11 @@ public machine finalize_domain_selections_in_place(
                                             verified_existing_count: existing
                                         },
                                     row.state == SEL_STATE_RESOLVED -> {
-                                        let ne: u64 = match existing < 4294967295u64 {
+                                        let not_equal: u64 = match existing < 4294967295u64 {
                                             true -> existing + 1u64,
                                             _ -> existing
                                         };
-                                        walk(updates, selections, index + 1u64, fin, ne)
+                                        walk(updates, selections, index + 1u64, fin, not_equal)
                                     },
                                     row.state == SEL_STATE_LATE_BOUND_DOMAIN -> {
                                         selections[oidx] = SelectionRow {

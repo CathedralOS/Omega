@@ -135,10 +135,10 @@ mod conventional_materializations {
         );
 
         for mutate in [
-            (|r: &mut ConventionalSumLayoutReport| r.cases[0].ordinal = 1)
+            (|layout_report: &mut ConventionalSumLayoutReport| layout_report.cases[0].ordinal = 1)
                 as fn(&mut ConventionalSumLayoutReport),
-            |r| r.cases[0].payload_fields[0].field = "payload".into(),
-            |r| r.cases[0].payload_fields[0].offset = 8,
+            |layout_report| layout_report.cases[0].payload_fields[0].field = "payload".into(),
+            |layout_report| layout_report.cases[0].payload_fields[0].offset = 8,
         ] {
             let mut variant = baseline.clone();
             mutate(&mut variant);
@@ -160,9 +160,10 @@ mod conventional_materializations {
         ));
 
         for mutate in [
-            (|r: &mut ConventionalSumLayoutReport| r.cases[0].payload_fields[0].offset = 8)
-                as fn(&mut ConventionalSumLayoutReport),
-            |r| r.cases[0].ordinal = 1,
+            (|layout_report: &mut ConventionalSumLayoutReport| {
+                layout_report.cases[0].payload_fields[0].offset = 8
+            }) as fn(&mut ConventionalSumLayoutReport),
+            |layout_report| layout_report.cases[0].ordinal = 1,
         ] {
             let mut drifted = renamed.clone();
             mutate(&mut drifted);

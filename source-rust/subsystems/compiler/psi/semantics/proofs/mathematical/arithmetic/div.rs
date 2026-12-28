@@ -253,10 +253,10 @@ fn int_neg_le_antitone(
         let sub_x = (call core.int_sub, int_zero_term, left_term);
         let ny = (call core.int_neg, right_term);
         let nx = (call core.int_neg, left_term);
-        let s1 = (call order_laws.int_le_subst_left, (call core.int_sub, int_zero_term, right_term), ny, sub_x,
+        let multi_argument_application_1 = (call order_laws.int_le_subst_left, (call core.int_sub, int_zero_term, right_term), ny, sub_x,
             (call order_laws.int_add_zero_left, ny),
             (call order_laws.int_sub_le_antitone, int_zero_term, left_term, right_term, order_proof));
-        (call order_laws.int_le_subst_right, ny, sub_x, nx, (call order_laws.int_add_zero_left, nx), s1)
+        (call order_laws.int_le_subst_right, ny, sub_x, nx, (call order_laws.int_add_zero_left, nx), multi_argument_application_1)
     })
 }
 
@@ -271,12 +271,12 @@ fn int_mul_neg_left(
     kernel_term!(builder, {
         let int_type = (decl core.int);
         let nx = (call core.int_neg, left_term);
-        let e3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_mul, right_term, left_term),
+        let congruence_proof_3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_mul, right_term, left_term),
             (call core.int_mul, left_term, right_term), (call mul_laws.int_mul_comm, right_term, left_term));
         (trans_chain int_type, (call core.int_mul, nx, right_term),
             [(call core.int_mul, right_term, nx), (call mul_laws.int_mul_comm, nx, right_term)],
             [(call core.int_neg, (call core.int_mul, right_term, left_term)), (call mul_laws.int_mul_neg_right, right_term, left_term)],
-            [(call core.int_neg, (call core.int_mul, left_term, right_term)), e3])
+            [(call core.int_neg, (call core.int_mul, left_term, right_term)), congruence_proof_3])
     })
 }
 
@@ -299,13 +299,13 @@ fn nonneg_div_rem_int(
         let mul_i = (call core.int_mul, (call core.int_nonneg, quotient), (call core.int_nonneg, nb));
         let mul_n = (call core.nat_mul, quotient, nb);
         let nmul = (call core.int_nonneg, mul_n);
-        let e1 = (cong int_type, int_type, (lam [_x: int_type] (call core.int_add, (var _x), (shift nr, 0, 1))), mul_i, nmul,
+        let congruence_proof_1 = (cong int_type, int_type, (lam [_x: int_type] (call core.int_add, (var _x), (shift nr, 0, 1))), mul_i, nmul,
             (call mul_laws.int_mul_nonneg_nat, quotient, nb));
-        let e3 = (cong (decl core.nat), int_type, (decl core.int_nonneg), (call core.nat_add, mul_n, remainder_term), na,
+        let congruence_proof_3 = (cong (decl core.nat), int_type, (decl core.int_nonneg), (call core.nat_add, mul_n, remainder_term), na,
             (call nat_div_rem_spec, na, nb));
-        (trans_chain int_type, (call core.int_add, mul_i, nr), [(call core.int_add, nmul, nr), e1],
+        (trans_chain int_type, (call core.int_add, mul_i, nr), [(call core.int_add, nmul, nr), congruence_proof_1],
             [(call core.int_nonneg, (call core.nat_add, mul_n, remainder_term)), (call order_laws.int_add_nonneg_add, mul_n, remainder_term)],
-            [(call core.int_nonneg, na), e3])
+            [(call core.int_nonneg, na), congruence_proof_3])
     })
 }
 
@@ -348,28 +348,28 @@ pub(super) fn int_le_or_lt_elim(
             let neg_y = (call core.int_neg, y2);
             let neg_x = (call core.int_neg, x2);
             let neg_neg_x = (call core.int_neg, neg_x);
-            let s5 = (call core.int_add, y2, (call core.int_add, neg_y, x2));
-            let s6 = (call core.int_add, (call core.int_add, y2, neg_y), x2);
+            let integer_sum_5 = (call core.int_add, y2, (call core.int_add, neg_y, x2));
+            let integer_sum_6 = (call core.int_add, (call core.int_add, y2, neg_y), x2);
             let add_y = (lam [_z: int_type] (call core.int_add, (shift y2, 0, 1), (var _z)));
             let e2 = (cong int_type, int_type, add_y, (call core.int_add, one, (call core.int_nonneg, (var _k))), nsk,
                 (call order_laws.int_add_nonneg_add, (call core.nat_succ, (decl core.nat_zero)), (var _k)));
             let e3 = (cong int_type, int_type, add_y, nsk, neg_diff,
                 (cong int_type, int_type, (decl core.int_neg), nk, diff2, (sym int_type, diff2, nk, (var _heq))));
-            let e4 = (cong int_type, int_type, add_y, neg_diff, (call core.int_add, neg_y, neg_neg_x),
+            let congruence_proof_4 = (cong int_type, int_type, add_y, neg_diff, (call core.int_add, neg_y, neg_neg_x),
                 (call order_laws.int_neg_add, y2, neg_x));
-            let e5 = (cong int_type, int_type, add_y, (call core.int_add, neg_y, neg_neg_x), (call core.int_add, neg_y, x2),
+            let congruence_proof_5 = (cong int_type, int_type, add_y, (call core.int_add, neg_y, neg_neg_x), (call core.int_add, neg_y, x2),
                 (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (shift neg_y, 0, 1), (var _z))), neg_neg_x, x2,
                     (call order_laws.int_neg_neg, x2)));
-            let e7 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift x2, 0, 1))),
+            let congruence_proof_7 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift x2, 0, 1))),
                 (call core.int_add, y2, neg_y), (decl core.int_zero), (call order_laws.int_add_neg_right, y2));
             let h_lt = (ascribe (call core.int_lt, y2, x2),
                 (pair (var _k),
                     (trans_chain int_type, (call core.int_add, (call core.int_add, y2, one), (call core.int_nonneg, (var _k))),
                         [(call core.int_add, y2, (call core.int_add, one, (call core.int_nonneg, (var _k)))), (call order_laws.int_add_assoc, y2, one, (call core.int_nonneg, (var _k)))],
                         [(call core.int_add, y2, nsk), e2], [(call core.int_add, y2, neg_diff), e3],
-                        [(call core.int_add, y2, (call core.int_add, neg_y, neg_neg_x)), e4], [s5, e5],
-                        [s6, (sym int_type, s6, s5, (call order_laws.int_add_assoc, y2, neg_y, x2))],
-                        [(call core.int_add, (decl core.int_zero), x2), e7],
+                        [(call core.int_add, y2, (call core.int_add, neg_y, neg_neg_x)), congruence_proof_4], [integer_sum_5, congruence_proof_5],
+                        [integer_sum_6, (sym int_type, integer_sum_6, integer_sum_5, (call order_laws.int_add_assoc, y2, neg_y, x2))],
+                        [(call core.int_add, (decl core.int_zero), x2), congruence_proof_7],
                         [x2, (call order_laws.int_add_zero_left, x2)])));
             (expr on_lt(builder, h_lt))
         });

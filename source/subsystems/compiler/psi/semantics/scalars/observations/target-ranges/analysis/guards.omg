@@ -57,21 +57,21 @@ public data StepRow [copy] {
 // Counts incoming edges targeting `target_block` across all conditional blocks.
 machine count_incoming_loop(
     edges: @[u64],
-    edge_len: u64,
+    edge_length: u64,
     index: u64,
     target_block: u64,
     accumulator: u64
 ) -> u64
-    requires edge_len <= edges.length
-    requires index <= edge_len
-    terminates by edge_len - index
+    requires edge_length <= edges.length
+    requires index <= edge_length
+    terminates by edge_length - index
 {
-    let outcome: u64 = match (index >= edge_len) {
+    let outcome: u64 = match (index >= edge_length) {
         true -> accumulator,
         false -> {
             match (edges[index] == target_block && accumulator < 18446744073709551615u64) {
-                true -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator + 1u64),
-                false -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator)
+                true -> count_incoming_loop(edges, edge_length, index + 1u64, target_block, accumulator + 1u64),
+                false -> count_incoming_loop(edges, edge_length, index + 1u64, target_block, accumulator)
             }
         }
     };
@@ -80,32 +80,32 @@ machine count_incoming_loop(
 
 machine maybe_push_branch(
     all_targets: @[u64],
-    target_len: u64,
+    target_length: u64,
     entry_block: u64,
     source_block: u64,
     condition_id: u64,
     entered: u64,
     when_true: bool8,
-    out: @mutable [BranchRow],
-    out_len: u64
+    output: @mutable [BranchRow],
+    output_length: u64
 ) -> u64
-    requires target_len <= all_targets.length && out_len <= out.length
-    ensures result <= out.length
+    requires target_length <= all_targets.length && output_length <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match (entered == entry_block || out_len >= out.length) {
-        true -> out_len,
+    let outcome: u64 = match (entered == entry_block || output_length >= output.length) {
+        true -> output_length,
         false -> {
-            let incoming: u64 = count_incoming_loop(all_targets, target_len, 0u64, entered, 0u64);
+            let incoming: u64 = count_incoming_loop(all_targets, target_length, 0u64, entered, 0u64);
             match (incoming != 1u64) {
-                true -> out_len,
+                true -> output_length,
                 false -> {
-                    out[out_len] = BranchRow {
+                    output[output_length] = BranchRow {
                         entered_block: entered,
                         condition_id: condition_id,
                         source_block: source_block,
                         when_true: when_true
                     };
-                    out_len + 1u64
+                    output_length + 1u64
                 }
             }
         }
@@ -117,37 +117,47 @@ machine maybe_push_branch(
 // `entry_block` and has a unique incoming edge.
 machine extract_branches_loop(
     blocks: @[ConditionalBlockRow],
-    block_len: u64,
+    block_length: u64,
     all_targets: @[u64],
-    target_len: u64,
+    target_length: u64,
     entry_block: u64,
     index: u64,
-    out: @mutable [BranchRow],
-    out_len: u64
+    output: @mutable [BranchRow],
+    output_length: u64
 ) -> u64
-    requires block_len <=
-    blocks.length && target_len <= all_targets.length && out_len <= out.length
-    ensures result <= out.length
-    requires index <= block_len
-    terminates by block_len - index
+    requires block_length <=
+    blocks.length && target_length <= all_targets.length && output_length <= output.length
+    ensures result <= output.length
+    requires index <= block_length
+    terminates by block_length - index
 {
-    let outcome: u64 = match (index >= block_len) {
-        true -> out_len,
+    let outcome: u64 = match (index >= block_length) {
+        true -> output_length,
         false -> {
             let block: ConditionalBlockRow = blocks[index];
-            let l1: u64 = maybe_push_branch(
+            let maybe_push_branch_result: u64 = maybe_push_branch(
                 all_targets,
-                target_len,
+                target_length,
                 entry_block,
                 block.block_id,
                 block.condition_id,
                 block.when_true_target,
                 true,
-                out,
-                out_len
+                output,
+                output_length
             );
-            let l2: u64 = maybe_push_branch(all_targets, target_len, entry_block, block.block_id, block.condition_id, block.when_false_target, false, out, l1);
-            extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, index + 1u64, out, l2)
+            let maybe_push_branch_result_2: u64 = maybe_push_branch(
+                all_targets,
+                target_length,
+                entry_block,
+                block.block_id,
+                block.condition_id,
+                block.when_false_target,
+                false,
+                output,
+                maybe_push_branch_result
+            );
+            extract_branches_loop(blocks, block_length, all_targets, target_length, entry_block, index + 1u64, output, maybe_push_branch_result_2)
         }
     };
     outcome
@@ -155,17 +165,17 @@ machine extract_branches_loop(
 
 public machine extract_unique_target_branches(
     blocks: @[ConditionalBlockRow],
-    block_len: u64,
+    block_length: u64,
     all_targets: @[u64],
-    target_len: u64,
+    target_length: u64,
     entry_block: u64,
-    out: @mutable [BranchRow]
+    output: @mutable [BranchRow]
 ) -> u64
-    requires block_len <=
-    blocks.length && target_len <= all_targets.length
-    ensures result <= out.length
+    requires block_length <=
+    blocks.length && target_length <= all_targets.length
+    ensures result <= output.length
 {
-    extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, 0u64, out, 0u64)
+    extract_branches_loop(blocks, block_length, all_targets, target_length, entry_block, 0u64, output, 0u64)
 }
 
 // Mirrors `GroundRange::guard` canonicalization of comparisons and Boolean constants.
@@ -173,12 +183,12 @@ public machine canonicalize_guard_op(
     op_kind: u8,
     left_id: u64,
     right_id: u64,
-    const_val: bool8,
+    const_value: bool8,
     positive: bool8
 ) -> CanonicalGuard {
     let outcome: CanonicalGuard = match (op_kind == OP_BOOL_CONST) {
         true -> {
-            match (const_val == positive) {
+            match (const_value == positive) {
                 true -> CanonicalGuard {
                         kind: GUARD_CONST_TRUE,
                         left_id: 0u64,
@@ -245,44 +255,44 @@ public machine canonicalize_guard_op(
 // - `zero_admitted == false`: `x * g + (1 - g)` (for positive-range `[1, max]`)
 public machine emit_indicator_combinator(
     indicator_steps: @[StepRow],
-    ind_len: u64,
+    ind_length: u64,
     zero_admitted: bool8,
-    out: @mutable [StepRow],
-    out_len: u64
+    output: @mutable [StepRow],
+    output_length: u64
 ) -> u64
-    requires ind_len <= indicator_steps.length && out_len <= out.length
-    ensures result <= out.length
+    requires ind_length <= indicator_steps.length && output_length <= output.length
+    ensures result <= output.length
 {
     let outcome: u64 = match (zero_admitted) {
         true -> {
-            let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
-            push_step(out, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 })
+            let l1: u64 = append_steps_loop(indicator_steps, ind_length, 0u64, output, output_length);
+            push_step(output, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 })
         },
         false -> {
-            let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
-            let l2: u64 = push_step(out, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 });
-            let l3: u64 = push_step(out, l2, StepRow { kind: STEP_LITERAL, value: 1u64 });
-            let l4: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, l3);
-            let l5: u64 = push_step(out, l4, StepRow { kind: STEP_SUBTRACT, value: 0u64 });
-            push_step(out, l5, StepRow { kind: STEP_ADD, value: 0u64 })
+            let l1: u64 = append_steps_loop(indicator_steps, ind_length, 0u64, output, output_length);
+            let push_step_result: u64 = push_step(output, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 });
+            let push_step_result_2: u64 = push_step(output, push_step_result, StepRow { kind: STEP_LITERAL, value: 1u64 });
+            let append_steps_loop_result: u64 = append_steps_loop(indicator_steps, ind_length, 0u64, output, push_step_result_2);
+            let push_step_result_3: u64 = push_step(output, append_steps_loop_result, StepRow { kind: STEP_SUBTRACT, value: 0u64 });
+            push_step(output, push_step_result_3, StepRow { kind: STEP_ADD, value: 0u64 })
         }
     };
     outcome
 }
 
 machine push_step(
-    out: @mutable [StepRow],
-    out_len: u64,
+    output: @mutable [StepRow],
+    output_length: u64,
     step: StepRow
 ) -> u64
-    requires out_len <= out.length
-    ensures result <= out.length
+    requires output_length <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match (out_len >= out.length) {
-        true -> out_len,
+    let outcome: u64 = match (output_length >= output.length) {
+        true -> output_length,
         false -> {
-            out[out_len] = step;
-            out_len + 1u64
+            output[output_length] = step;
+            output_length + 1u64
         }
     };
     outcome
@@ -290,21 +300,21 @@ machine push_step(
 
 machine append_steps_loop(
     source: @[StepRow],
-    src_len: u64,
+    source_length: u64,
     index: u64,
-    out: @mutable [StepRow],
-    out_len: u64
+    output: @mutable [StepRow],
+    output_length: u64
 ) -> u64
-    requires src_len <= source.length && out_len <= out.length
-    ensures result <= out.length
-    requires index <= src_len
-    terminates by src_len - index
+    requires source_length <= source.length && output_length <= output.length
+    ensures result <= output.length
+    requires index <= source_length
+    terminates by source_length - index
 {
-    let outcome: u64 = match (index >= src_len || out_len >= out.length) {
-        true -> out_len,
+    let outcome: u64 = match (index >= source_length || output_length >= output.length) {
+        true -> output_length,
         false -> {
-            out[out_len] = source[index];
-            append_steps_loop(source, src_len, index + 1u64, out, out_len + 1u64)
+            output[output_length] = source[index];
+            append_steps_loop(source, source_length, index + 1u64, output, output_length + 1u64)
         }
     };
     outcome

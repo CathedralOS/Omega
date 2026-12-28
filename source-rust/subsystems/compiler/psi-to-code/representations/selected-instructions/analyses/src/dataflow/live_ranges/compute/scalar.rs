@@ -281,7 +281,7 @@ mod tests {
             .ranges
             .fragments(&out.ranges.virtual_registers[0])
             .iter()
-            .map(|f| f.block.0)
+            .map(|fragment| fragment.block.0)
             .collect();
         assert_eq!(v1_blocks, vec![0, 1, 2, 3]);
         // v2 is only in block 0 [2, 4).

@@ -812,7 +812,7 @@ fn sum_reachability_follows_shared_rows_and_cycles_across_words() {
 
 #[test]
 fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
-    let elem = structural_decl(
+    let element = structural_decl(
         1,
         terminal_psi::StructuralTypeShape::PrimitiveScalar(
             semantic_vocabulary::ScalarType::Boolean,
@@ -821,7 +821,7 @@ fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
     let array = structural_decl(
         2,
         terminal_psi::StructuralTypeShape::FixedArray {
-            element: elem.id,
+            element: element.id,
             length: terminal_psi::ArrayExtent::Literal(2),
         },
     );
@@ -831,7 +831,7 @@ fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
             terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity: 2 },
         ),
     );
-    let types = [elem, array.clone(), bounded.clone()];
+    let types = [element, array.clone(), bounded.clone()];
     let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
     let index_value = ValueId::new(3).unwrap();
     let selector = Projection::new(&[StructuralPathSegment::RuntimeIndex {
@@ -866,7 +866,7 @@ fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
 
 #[test]
 fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds() {
-    let elem = structural_decl(
+    let element = structural_decl(
         1,
         terminal_psi::StructuralTypeShape::PrimitiveScalar(
             semantic_vocabulary::ScalarType::Boolean,
@@ -875,11 +875,11 @@ fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds(
     let array = structural_decl(
         2,
         terminal_psi::StructuralTypeShape::FixedArray {
-            element: elem.id,
+            element: element.id,
             length: terminal_psi::ArrayExtent::Literal(8),
         },
     );
-    let types = [elem, array.clone()];
+    let types = [element, array.clone()];
     let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
     let start = ValueId::new(1).unwrap();
     let end = ValueId::new(2).unwrap();

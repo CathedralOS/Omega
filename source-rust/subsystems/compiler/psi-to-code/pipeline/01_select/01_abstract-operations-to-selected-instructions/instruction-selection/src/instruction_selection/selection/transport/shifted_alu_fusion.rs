@@ -118,11 +118,11 @@ fn block_has_shift_before_alu(instructions: &[selected_instructions::SelectedIns
         return false;
     }
     let mut seen_shift = false;
-    for inst in instructions {
-        if seen_shift && alu_kind(inst.kind).is_some() {
+    for instruction in instructions {
+        if seen_shift && alu_kind(instruction.kind).is_some() {
             return true;
         }
-        if shift_kind(inst.kind).is_some() {
+        if shift_kind(instruction.kind).is_some() {
             seen_shift = true;
         }
     }
@@ -368,31 +368,31 @@ pub(crate) fn fuse_shifted_alu(
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                     if (1..64).contains(&shift) && inst.operands.len() == 2 =>
                 {
-                    let src_idx = inst.operands[0].virtual_register.0 as usize;
-                    if src_idx < vreg_count {
-                        if shl_masks[src_idx] == 0 && shr_masks[src_idx] == 0 {
-                            touched_shift_sources.push(src_idx);
+                    let source_index = inst.operands[0].virtual_register.0 as usize;
+                    if source_index < vreg_count {
+                        if shl_masks[source_index] == 0 && shr_masks[source_index] == 0 {
+                            touched_shift_sources.push(source_index);
                         }
-                        shl_masks[src_idx] |= 1u64 << shift;
+                        shl_masks[source_index] |= 1u64 << shift;
                     }
                 }
                 SelectedInstructionKind::ShiftRightU64Immediate { shift }
                     if (1..64).contains(&shift) && inst.operands.len() == 2 =>
                 {
-                    let src_idx = inst.operands[0].virtual_register.0 as usize;
-                    if src_idx < vreg_count {
-                        if shl_masks[src_idx] == 0 && shr_masks[src_idx] == 0 {
-                            touched_shift_sources.push(src_idx);
+                    let source_index = inst.operands[0].virtual_register.0 as usize;
+                    if source_index < vreg_count {
+                        if shl_masks[source_index] == 0 && shr_masks[source_index] == 0 {
+                            touched_shift_sources.push(source_index);
                         }
-                        shr_masks[src_idx] |= 1u64 << shift;
+                        shr_masks[source_index] |= 1u64 << shift;
                     }
                 }
                 _ => {}
             }
         }
-        for &src_idx in &touched_shift_sources {
-            let shl = shl_masks[src_idx];
-            let shr = shr_masks[src_idx];
+        for &source_index in &touched_shift_sources {
+            let shl = shl_masks[source_index];
+            let shr = shr_masks[source_index];
             if !block_has_complementary_shifts && shl != 0 && shr != 0 {
                 for right_shift in 1u32..64 {
                     if ((shr >> right_shift) & 1) != 0
@@ -404,13 +404,13 @@ pub(crate) fn fuse_shifted_alu(
                     }
                 }
             }
-            shl_masks[src_idx] = 0;
-            shr_masks[src_idx] = 0;
+            shl_masks[source_index] = 0;
+            shr_masks[source_index] = 0;
         }
         touched_shift_sources.clear();
-        let len = block.instructions.len();
+        let instruction_count = block.instructions.len();
         deleted.clear();
-        deleted.resize(len, false);
+        deleted.resize(instruction_count, false);
         block_settlement_indices.clear();
         if has_settlements {
             for settlement in &contracts_ref.boundary_settlements {
@@ -423,7 +423,7 @@ pub(crate) fn fuse_shifted_alu(
         let mut last_barrier_pos: Option<usize> = None;
         let mut last_work_pos: Option<usize> = None;
 
-        for cand_index in 0..len {
+        for cand_index in 0..instruction_count {
             if !deleted[cand_index] && cand_index > 0 {
                 let alu_candidate = {
                     let cand = &block.instructions[cand_index];
@@ -517,10 +517,10 @@ pub(crate) fn fuse_shifted_alu(
                             continue;
                         }
 
-                        let src_idx = src_op.virtual_register.0 as usize;
-                        let src_clobbered = if src_idx < vreg_count {
-                            last_write_pos[src_idx] != NO_POS
-                                && (last_write_pos[src_idx] as usize) > sh_pos
+                        let source_index = src_op.virtual_register.0 as usize;
+                        let source_clobbered = if source_index < vreg_count {
+                            last_write_pos[source_index] != NO_POS
+                                && (last_write_pos[source_index] as usize) > sh_pos
                         } else {
                             true
                         };
@@ -536,7 +536,7 @@ pub(crate) fn fuse_shifted_alu(
                                         && settle_index > sh_pos
                                         && settle_index <= cand_index)
                             });
-                        if src_clobbered || barrier_blocked || settlement_blocked {
+                        if source_clobbered || barrier_blocked || settlement_blocked {
                             continue;
                         }
 
@@ -545,29 +545,29 @@ pub(crate) fn fuse_shifted_alu(
                         if !merged_prov.work_settles_only_claimed_sites() {
                             continue;
                         }
-                        let dst_inst = &mut block.instructions[cand_index];
-                        dst_inst.kind = SelectedInstructionKind::ShiftedAluI64 {
+                        let destination_instruction = &mut block.instructions[cand_index];
+                        destination_instruction.kind = SelectedInstructionKind::ShiftedAluI64 {
                             op: alu_operation,
                             shift_kind: dir,
                             shift,
                         };
-                        dst_inst.constraint = add_key;
-                        dst_inst.operands[0] = SelectedOperand {
+                        destination_instruction.constraint = add_key;
+                        destination_instruction.operands[0] = SelectedOperand {
                             operand: 0,
                             ..other_op
                         };
-                        dst_inst.operands[1] = SelectedOperand {
+                        destination_instruction.operands[1] = SelectedOperand {
                             operand: 1,
                             ..src_op
                         };
-                        dst_inst.operands[2] = SelectedOperand {
+                        destination_instruction.operands[2] = SelectedOperand {
                             operand: 2,
                             ..dst_op
                         };
-                        dst_inst.implicit_uses = (implicit_uses.clone()).into();
-                        dst_inst.implicit_defs = (implicit_defs.clone()).into();
-                        dst_inst.clobbers = (clobbers.clone()).into();
-                        dst_inst.provenance = merged_prov;
+                        destination_instruction.implicit_uses = (implicit_uses.clone()).into();
+                        destination_instruction.implicit_defs = (implicit_defs.clone()).into();
+                        destination_instruction.clobbers = (clobbers.clone()).into();
+                        destination_instruction.provenance = merged_prov;
                         deleted[sh_pos] = true;
                         uses[sh_idx] = 0;
                         eligible_shift_pos[sh_idx] = NO_POS;
@@ -601,12 +601,12 @@ pub(crate) fn fuse_shifted_alu(
                     .unwrap_or(false)
                 && mem_inst_ids.binary_search(&inst.id).is_err()
             {
-                let def_idx = inst.operands[1].virtual_register.0 as usize;
-                if def_idx < vreg_count {
-                    if eligible_shift_pos[def_idx] == NO_POS {
-                        touched_shifts.push(def_idx);
+                let def_index = inst.operands[1].virtual_register.0 as usize;
+                if def_index < vreg_count {
+                    if eligible_shift_pos[def_index] == NO_POS {
+                        touched_shifts.push(def_index);
                     }
-                    eligible_shift_pos[def_idx] = cand_index as u32;
+                    eligible_shift_pos[def_index] = cand_index as u32;
                 }
             }
             for operand in &inst.operands {
@@ -643,7 +643,7 @@ pub(crate) fn fuse_shifted_alu(
 
         if block_changed {
             if has_settlements {
-                let mut prefix = Vec::with_capacity(len + 1);
+                let mut prefix = Vec::with_capacity(instruction_count + 1);
                 let mut kept = 0u32;
                 for &is_del in &deleted {
                     prefix.push(kept);
@@ -805,7 +805,7 @@ mod tests {
                 },
             ),
         ];
-        let ret_reg = if extra_use {
+        let return_register = if extra_use {
             let i2 = crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::WrappingAddI64,
@@ -831,16 +831,16 @@ mod tests {
         } else {
             VirtualRegisterId(3)
         };
-        let return_inst = crate::instruction_selection::selection::constraints::instruction(
+        let return_instruction = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(instructions.len() as u32),
             SelectedInstructionKind::ReturnScalar,
             keys.return_i64,
-            &[ret_reg],
+            &[return_register],
             SelectedInstructionProvenance::default(),
             &catalog,
         )
         .unwrap();
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -861,13 +861,13 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
                 instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: return_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(10).unwrap(),
                 },
             }]
             .into(),
         };
-        (func, constraints, catalog)
+        (function, constraints, catalog)
     }
 
     #[test]
@@ -882,17 +882,23 @@ mod tests {
         );
         fuse_shifted_alu(&mut func, &constraints, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
-        let inst = &func.blocks[0].instructions[0];
+        let instruction = &func.blocks[0].instructions[0];
         assert_eq!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::ShiftedAluI64 {
                 op: ShiftedAluOp::BitwiseXor,
                 shift_kind: ShiftDirection::RightUnsigned,
                 shift: 29,
             }
         );
-        assert_eq!(inst.operands[0].virtual_register, VirtualRegisterId(0));
-        assert_eq!(inst.operands[1].virtual_register, VirtualRegisterId(1));
+        assert_eq!(
+            instruction.operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+        assert_eq!(
+            instruction.operands[1].virtual_register,
+            VirtualRegisterId(1)
+        );
 
         // Positive 2: AArch64 RHS shift (asr #7) + sub -> ShiftedAluI64(Subtract, RightSigned, 7).
         let (mut sub_rhs, constraints, cat) = build_fn(

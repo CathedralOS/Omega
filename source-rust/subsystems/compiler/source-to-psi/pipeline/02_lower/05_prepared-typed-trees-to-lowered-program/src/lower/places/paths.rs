@@ -1120,7 +1120,7 @@ impl<'a> Lowering<'a> {
         for (_, term) in &expected_terms {
             collect_scalar_value_ids(term, &mut scalar_args);
         }
-        let mut arg_ids = Vec::with_capacity(scalar_args.len());
+        let mut argument_ids = Vec::with_capacity(scalar_args.len());
         let mut remap = Vec::with_capacity(scalar_args.len());
         for (position, (original, scalar_type)) in scalar_args.into_iter().enumerate() {
             let param = self.value(
@@ -1131,7 +1131,7 @@ impl<'a> Lowering<'a> {
                 },
             );
             self.parameter(check, param, scalar_type)?;
-            arg_ids.push(original);
+            argument_ids.push(original);
             remap.push((original, param));
         }
         for (_, term) in &mut expected_terms {
@@ -1214,7 +1214,7 @@ impl<'a> Lowering<'a> {
             });
         self.jump_with_structural(
             check,
-            arg_ids,
+            argument_ids,
             vec![StructuralArgument::whole(value, StructuralAccess::Owned)],
             source,
         )?;

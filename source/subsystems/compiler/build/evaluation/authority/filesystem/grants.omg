@@ -90,12 +90,12 @@ machine is_valid_utf8(
     {
         let outcome: bool8 = match byte_index < slice.length {
             true -> {
-                let b0: u8 = slice[byte_index];
+                let slice_byte_0: u8 = slice[byte_index];
                 let index1: u64 = byte_index + 1;
-                match b0 < 128u8 {
+                match slice_byte_0 < 128u8 {
                     true -> scan(slice, index1),
                     false ->
-                        match b0 >= 194u8 && b0 <= 223u8 {
+                        match slice_byte_0 >= 194u8 && slice_byte_0 <= 223u8 {
                             true ->
                                 match index1 < slice.length {
                                     true ->
@@ -106,7 +106,7 @@ machine is_valid_utf8(
                                     false -> false
                                 },
                             false ->
-                                match b0 >= 224u8 && b0 <= 239u8 {
+                                match slice_byte_0 >= 224u8 && slice_byte_0 <= 239u8 {
                                     true ->
                                         match index1 < slice.length {
                                             true -> {
@@ -115,10 +115,10 @@ machine is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = slice[index1];
                                                         let b2: u8 = slice[index2];
-                                                        let b1_ok: bool8 = match b0 == 224u8 {
+                                                        let b1_ok: bool8 = match slice_byte_0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             false ->
-                                                                match b0 == 237u8 {
+                                                                match slice_byte_0 == 237u8 {
                                                                     true -> b1 >= 128u8 && b1 <= 159u8,
                                                                     false -> (b1 & 192u8) == 128u8
                                                                 }
@@ -134,7 +134,7 @@ machine is_valid_utf8(
                                             false -> false
                                         },
                                     false ->
-                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                        match slice_byte_0 >= 240u8 && slice_byte_0 <= 244u8 {
                                             true ->
                                                 match index1 < slice.length {
                                                     true -> {
@@ -146,16 +146,16 @@ machine is_valid_utf8(
                                                                     true -> {
                                                                         let b1: u8 = slice[index1];
                                                                         let b2: u8 = slice[index2];
-                                                                        let b3: u8 = slice[index3];
-                                                                        let b1_ok: bool8 = match b0 == 240u8 {
+                                                                        let slice_byte_3: u8 = slice[index3];
+                                                                        let b1_ok: bool8 = match slice_byte_0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             false ->
-                                                                                match b0 == 244u8 {
+                                                                                match slice_byte_0 == 244u8 {
                                                                                     true -> b1 >= 128u8 && b1 <= 143u8,
                                                                                     false -> (b1 & 192u8) == 128u8
                                                                                 }
                                                                         };
-                                                                        match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
+                                                                        match b1_ok && (b2 & 192u8) == 128u8 && (slice_byte_3 & 192u8) == 128u8 {
                                                                             true -> scan(slice, index3 + 1),
                                                                             false -> false
                                                                         }

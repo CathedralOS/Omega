@@ -1,4 +1,4 @@
-use cache_custody_and_snapshot_address.omg as cc;
+use cache_custody_and_snapshot_address.omg;
 
 public trait CacheCustodyAndSnapshotAddressTests {
     machine run()
@@ -8,7 +8,8 @@ public trait CacheCustodyAndSnapshotAddressTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -90,10 +91,14 @@ machine make_id64(
 
 public machine test_local_snapshot_address_names_and_single_alloc()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id: [u8; 64] = make_id64(97u8);
     mutable pub_buf: [u8; 80];
-    let pub_name: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[..], @mutable pub_buf[..]);
+    let pub_name: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        @id[..],
+        @mutable pub_buf[..]
+    );
     assert_true(pub_name.ok);
     assert_true(pub_name.len == 74u64);
     assert_true(pub_name.heap_allocs == 1u64);
@@ -103,7 +108,10 @@ public machine test_local_snapshot_address_names_and_single_alloc()
     assert_true(pub_buf[73u64] == 97u8);
 
     mutable lock_buf: [u8; 80];
-    let lock_name: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[..], @mutable lock_buf[..]);
+    let lock_name: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_lock_name_into(
+        @id[..],
+        @mutable lock_buf[..]
+    );
     assert_true(lock_name.ok);
     assert_true(lock_name.len == 79u64);
     assert_true(lock_name.heap_allocs == 1u64);
@@ -114,107 +122,168 @@ public machine test_local_snapshot_address_names_and_single_alloc()
 
 public machine test_cache_custody_limits_capacity_and_unix_ancestry()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Git custody byte limit: 3 * 10 MiB + 64 MiB = 94 MiB
-    assert_true(|cc|::git_cache_custody_byte_limit(10485760u64) == 98566144u64);
+    assert_true(|cache_custody_and_snapshot_address|::git_cache_custody_byte_limit(10485760u64) == 98566144u64);
     // Clamped at 1024 MiB
-    assert_true(|cc|::git_cache_custody_byte_limit(536870912u64) == |cc|::GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
+    assert_true(|cache_custody_and_snapshot_address|::git_cache_custody_byte_limit(536870912u64) == |cache_custody_and_snapshot_address|::GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
 
     // Local custody byte limit: 10 MiB + 64 MiB = 74 MiB, clamped at 512 MiB
-    assert_true(|cc|::local_cache_custody_byte_limit(10485760u64) == 77594624u64);
-    assert_true(|cc|::local_cache_custody_byte_limit(536870912u64) == |cc|::LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
+    assert_true(|cache_custody_and_snapshot_address|::local_cache_custody_byte_limit(10485760u64) == 77594624u64);
+    assert_true(|cache_custody_and_snapshot_address|::local_cache_custody_byte_limit(536870912u64) == |cache_custody_and_snapshot_address|::LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
 
     // Capacity checks
-    assert_true(|cc|::cache_custody_has_capacity(65535u64, 0u64));
-    assert_true(!|cc|::cache_custody_has_capacity(65535u64, 1u64));
-    assert_true(!|cc|::cache_custody_has_capacity(65536u64, 0u64));
+    assert_true(|cache_custody_and_snapshot_address|::cache_custody_has_capacity(65535u64, 0u64));
+    assert_true(!|cache_custody_and_snapshot_address|::cache_custody_has_capacity(65535u64, 1u64));
+    assert_true(!|cache_custody_and_snapshot_address|::cache_custody_has_capacity(65536u64, 0u64));
 
     // Unix ancestry: root-owned sticky /tmp (0o1777 = 1023) allowed; non-sticky 0o777 (511) rejected
-    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 1023u64) == |cc|::ANCESTOR_OK);
-    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 511u64) == |cc|::ANCESTOR_WRITABLE_NO_STICKY);
-    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 999u64, 501u64, 493u64) == |cc|::ANCESTOR_UNRELATED_OWNER);
-    assert_true(|cc|::verify_unix_ancestor_custody(true, true, 501u64, 501u64, 448u64) == |cc|::ANCESTOR_NOT_DIR);
+    assert_true(|cache_custody_and_snapshot_address|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 1023u64) == |cache_custody_and_snapshot_address|::ANCESTOR_OK);
+    assert_true(|cache_custody_and_snapshot_address|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 511u64) == |cache_custody_and_snapshot_address|::ANCESTOR_WRITABLE_NO_STICKY);
+    assert_true(|cache_custody_and_snapshot_address|::verify_unix_ancestor_custody(false, true, 999u64, 501u64, 493u64) == |cache_custody_and_snapshot_address|::ANCESTOR_UNRELATED_OWNER);
+    assert_true(|cache_custody_and_snapshot_address|::verify_unix_ancestor_custody(true, true, 501u64, 501u64, 448u64) == |cache_custody_and_snapshot_address|::ANCESTOR_NOT_DIR);
 }
 
 public machine test_retain_private_cache_directory_mode_fast_path_and_direct_child()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Already mode 0o700 (448) -> skips set_permissions + symlink_metadata + dir_metadata!
-    let fast: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 448u64, true, 448u64);
-    assert_true(fast.err == |cc|::RETAIN_OK);
+    let fast: |cache_custody_and_snapshot_address|::RetainPrivateDirResult = |cache_custody_and_snapshot_address|::retain_private_cache_directory_plan(
+        true,
+        true,
+        448u64,
+        true,
+        448u64
+    );
+    assert_true(fast.err == |cache_custody_and_snapshot_address|::RETAIN_OK);
     assert_true(fast.skipped_chmod_and_recheck);
     assert_true(fast.extra_syscalls == 0u64);
 
     // Mode 0o755 (493) -> runs chmod + recheck + refresh -> succeeds if mode becomes 0o700
-    let slow_ok: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 493u64, true, 448u64);
-    assert_true(slow_ok.err == |cc|::RETAIN_OK);
+    let slow_ok: |cache_custody_and_snapshot_address|::RetainPrivateDirResult = |cache_custody_and_snapshot_address|::retain_private_cache_directory_plan(
+        true,
+        true,
+        493u64,
+        true,
+        448u64
+    );
+    assert_true(slow_ok.err == |cache_custody_and_snapshot_address|::RETAIN_OK);
     assert_true(!slow_ok.skipped_chmod_and_recheck);
     assert_true(slow_ok.extra_syscalls == 3u64);
 
     // Replaced during chmod -> RETAIN_CHANGED
-    let replaced: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 493u64, false, 448u64);
-    assert_true(replaced.err == |cc|::RETAIN_CHANGED);
+    let replaced: |cache_custody_and_snapshot_address|::RetainPrivateDirResult = |cache_custody_and_snapshot_address|::retain_private_cache_directory_plan(
+        true,
+        true,
+        493u64,
+        false,
+        448u64
+    );
+    assert_true(replaced.err == |cache_custody_and_snapshot_address|::RETAIN_CHANGED);
 
     // Direct child validation
     mutable child: [u8; 64] = make_id64(97u8);
-    assert_true(|cc|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
+    assert_true(|cache_custody_and_snapshot_address|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
     child[4u64] = 47u8;
-    assert_true(!|cc|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
+    assert_true(!|cache_custody_and_snapshot_address|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
     child[0u64] = 46u8;
     child[1u64] = 46u8;
-    assert_true(!|cc|::is_direct_cache_child_name_slice(@child[0u64..2u64]));
+    assert_true(!|cache_custody_and_snapshot_address|::is_direct_cache_child_name_slice(@child[0u64..2u64]));
 }
 
 public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty custody_id and path-separator / NUL bytes must fail closed with len=0, heap_allocs=0.
     mutable id: [u8; 64] = make_id64(97u8);
     mutable out_buf: [u8; 80];
-    let empty_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..0u64], @mutable out_buf[..]);
+    let empty_pub: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        @id[0u64..0u64],
+        @mutable out_buf[..]
+    );
     assert_true(!empty_pub.ok && empty_pub.len == 0u64 && empty_pub.heap_allocs == 0u64);
-    let empty_lock: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[0u64..0u64], @mutable out_buf[..]);
+    let empty_lock: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_lock_name_into(
+        @id[0u64..0u64],
+        @mutable out_buf[..]
+    );
     assert_true(!empty_lock.ok && empty_lock.len == 0u64 && empty_lock.heap_allocs == 0u64);
 
     id[2u64] = 47u8; // '/'
-    let slash_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    let slash_pub: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        @id[0u64..8u64],
+        @mutable out_buf[..]
+    );
     assert_true(!slash_pub.ok && slash_pub.len == 0u64 && slash_pub.heap_allocs == 0u64);
-    let slash_lock: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    let slash_lock: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_lock_name_into(
+        @id[0u64..8u64],
+        @mutable out_buf[..]
+    );
     assert_true(!slash_lock.ok && slash_lock.len == 0u64 && slash_lock.heap_allocs == 0u64);
 
     id[2u64] = 0u8; // NUL
-    let nul_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    let nul_pub: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        @id[0u64..8u64],
+        @mutable out_buf[..]
+    );
     assert_true(!nul_pub.ok && nul_pub.len == 0u64 && nul_pub.heap_allocs == 0u64);
 
     // Special mode bits (0o2700 = 1472 setgid, 0o4700 = 2496 setuid) must not pass 0o700 fast path or post-chmod check.
-    let sgid_still_set: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 1472u64);
-    assert_true(sgid_still_set.err == |cc|::RETAIN_BAD_MODE && !sgid_still_set.skipped_chmod_and_recheck);
+    let sgid_still_set: |cache_custody_and_snapshot_address|::RetainPrivateDirResult = |cache_custody_and_snapshot_address|::retain_private_cache_directory_plan(
+        true,
+        true,
+        1472u64,
+        true,
+        1472u64
+    );
+    assert_true(sgid_still_set.err == |cache_custody_and_snapshot_address|::RETAIN_BAD_MODE && !sgid_still_set.skipped_chmod_and_recheck);
 
-    let sgid_cleared: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 448u64);
-    assert_true(sgid_cleared.err == |cc|::RETAIN_OK && !sgid_cleared.skipped_chmod_and_recheck && sgid_cleared.extra_syscalls == 3u64);
+    let sgid_cleared: |cache_custody_and_snapshot_address|::RetainPrivateDirResult = |cache_custody_and_snapshot_address|::retain_private_cache_directory_plan(
+        true,
+        true,
+        1472u64,
+        true,
+        448u64
+    );
+    assert_true(sgid_cleared.err == |cache_custody_and_snapshot_address|::RETAIN_OK && !sgid_cleared.skipped_chmod_and_recheck && sgid_cleared.extra_syscalls == 3u64);
 }
 
 public machine test_unbounded_slice_snapshot_names_and_direct_child_80()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72-byte custody ID (> legacy 64-byte cap)
     let id72: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree";
-    assert_true(|cc|::is_direct_cache_child_name_slice(id72));
-    assert_true(!|cc|::is_direct_cache_child_name_slice("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/escape"));
+    assert_true(|cache_custody_and_snapshot_address|::is_direct_cache_child_name_slice(id72));
+    assert_true(!|cache_custody_and_snapshot_address|::is_direct_cache_child_name_slice("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/escape"));
 
     mutable pub_buf: [u8; 96];
-    let pub_res: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(id72, @mutable pub_buf[..]);
-    assert_true(pub_res.ok && pub_res.len == 82u64 && pub_res.heap_allocs == 1u64);
+    let publication_result: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        id72,
+        @mutable pub_buf[..]
+    );
+    assert_true(publication_result.ok && publication_result.len == 82u64 && publication_result.heap_allocs == 1u64);
     assert_true(pub_buf[0u64] == 115u8 && pub_buf[9u64] == 45u8 && pub_buf[10u64] == 48u8 && pub_buf[81u64] == 101u8);
 
     // Undersized output fails closed
-    let pub_small: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(id72, @mutable pub_buf[0u64..81u64]);
+    let pub_small: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_publication_name_into(
+        id72,
+        @mutable pub_buf[0u64..81u64]
+    );
     assert_true(!pub_small.ok && pub_small.len == 0u64);
 
-    let lock_res: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(id72, @mutable pub_buf[..]);
-    assert_true(lock_res.ok && lock_res.len == 87u64 && lock_res.heap_allocs == 1u64);
+    let lock_result: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_lock_name_into(
+        id72,
+        @mutable pub_buf[..]
+    );
+    assert_true(lock_result.ok && lock_result.len == 87u64 && lock_result.heap_allocs == 1u64);
     assert_true(pub_buf[82u64] == 46u8 && pub_buf[86u64] == 107u8);
 
-    let lock_small: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(id72, @mutable pub_buf[0u64..86u64]);
+    let lock_small: |cache_custody_and_snapshot_address|::SnapshotNameSliceResult = |cache_custody_and_snapshot_address|::snapshot_lock_name_into(
+        id72,
+        @mutable pub_buf[0u64..86u64]
+    );
     assert_true(!lock_small.ok && lock_small.len == 0u64);
 }

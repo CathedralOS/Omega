@@ -61,10 +61,10 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
     bindings: &mut B,
     root: PlaceId,
     path: &[ScalarReadProjection],
-    ty: ScalarType,
+    value_type: ScalarType,
 ) -> Result<ScalarTerm, B::Error> {
     if path.is_empty() {
-        return bindings.field(ContentPlaceVersion::Current, root, &[], ty);
+        return bindings.field(ContentPlaceVersion::Current, root, &[], value_type);
     }
     let mut fixed = Vec::with_capacity(path.len());
     for step in path {
@@ -96,7 +96,7 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
         };
         fixed.push(segment);
     }
-    bindings.field(ContentPlaceVersion::Current, root, &fixed, ty)
+    bindings.field(ContentPlaceVersion::Current, root, &fixed, value_type)
 }
 
 /// What each name of a clause stands for where the clause is used. A clause
@@ -166,9 +166,9 @@ pub trait ClauseBindings {
         &mut self,
         root: PlaceId,
         path: &[ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        bind_fixed_read(self, root, path, ty)
+        bind_fixed_read(self, root, path, value_type)
     }
 
     /// A conservative set of values this same scalar cell may hold. Goal
@@ -192,9 +192,9 @@ pub trait ClauseBindings {
         &mut self,
         root: PlaceId,
         path: &[ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, Self::Error> {
-        self.structural_read(root, path, ty)
+        self.structural_read(root, path, value_type)
             .map(|value| vec![value])
     }
 

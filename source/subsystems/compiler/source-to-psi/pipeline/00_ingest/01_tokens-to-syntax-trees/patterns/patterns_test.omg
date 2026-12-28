@@ -1,18 +1,18 @@
 // Unit & parity tests for `positional.omg` and `properties.omg`.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
-use positional.omg as pos;
+use positional.omg;
 use properties.omg as prop;
 use patterns.omg as pe;
 
 public data PatternsTestBufs {
-    stream: |cm|::CompactTokenStream;
+    stream: |compact|::CompactTokenStream;
     rows: [|values|::TableMatchField; 17];
 }
 
@@ -28,15 +28,15 @@ public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? T
 public machine with_patterns_bufs<const Test: PatternsTestFn>()
     crashes? Trap
 {
-    match |cm|::compact_token_stream_create() {
-        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+    match |compact|::compact_token_stream_create() {
+        |compact|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+        |compact|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable empty_rows: [|values|::TableMatchField; 17];
-            mutable bufs: PatternsTestBufs = PatternsTestBufs { stream: move stream_init, rows: empty_rows };
-            Test(@mutable bufs);
-            |cm|::compact_token_stream_release(move bufs.stream);
+            mutable buffers: PatternsTestBufs = PatternsTestBufs { stream: move stream_init, rows: empty_rows };
+            Test(@mutable buffers);
+            |compact|::compact_token_stream_release(move buffers.stream);
         }
     };
 }
@@ -62,13 +62,13 @@ machine require_true(
 }
 
 machine push(
-    stream: @mutable |cm|::CompactTokenStream,
+    stream: @mutable |compact|::CompactTokenStream,
     kind: u8,
     start: u32
 )
     crashes? Trap
 {
-    require_true(|cm|::stream_push_raw(stream, kind, start));
+    require_true(|compact|::stream_push_raw(stream, kind, start));
 }
 
 machine check_pattern(
@@ -77,17 +77,25 @@ machine check_pattern(
     end: u64,
     status: u8,
     next: u64
-) -> |pos|::PositionalPatternResult
+) -> |positional|::PositionalPatternResult
     crashes? Trap
 {
-    let outcome: |pos|::PositionalPatternResult = match bufs.stream.finished && end <= bufs.stream.token_len && bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    let outcome: |positional|::PositionalPatternResult = match bufs.stream.finished && end <= bufs.stream.token_len && bufs.stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
         false -> {
             crash Trap;
         },
         true -> {
-            let parsed: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(@bufs.stream, source, 0u64, end, 7u32, 9u32, @mutable bufs.rows[..]);
+            let parsed: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
+                @bufs.stream,
+                source,
+                0u64,
+                end,
+                7u32,
+                9u32,
+                @mutable bufs.rows[..]
+            );
             require_true(parsed.status == status && parsed.next_pos == next);
-            require_true(status == |pos|::POS_OK || parsed.row_len == 0u64);
+            require_true(status == |positional|::POS_OK || parsed.row_len == 0u64);
             parsed
         }
     };
@@ -100,39 +108,39 @@ public machine test_positional_refusal_sites_and_resume_after_trivia(
     satisfies PatternsTests::run
     crashes? Trap
 {
-    |cm|::stream_init(@mutable bufs.stream, 12u32);
+    |compact|::stream_init(@mutable bufs.stream, 12u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 2u32);
-    push(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 3u32);
+    push(@mutable bufs.stream, |compact|::KIND_COMMENT_BLOCK, 3u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 8u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 9u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 10u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 9u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 10u32);
+    |compact|::stream_finish(@mutable bufs.stream);
     let source: @[u8] = "(a,/*x*/) ->";
-    _ = check_pattern(bufs, source, 1u64, |pos|::POS_ERR_EXPECTED_CLOSE, 1u64);
-    _ = check_pattern(bufs, source, 4u64, |pos|::POS_ERR_EXPECTED_CLOSE, 4u64);
-    let single: |pos|::PositionalPatternResult = check_pattern(bufs, source, 7u64, |pos|::POS_OK, 6u64);
+    _ = check_pattern(bufs, source, 1u64, |positional|::POS_ERR_EXPECTED_CLOSE, 1u64);
+    _ = check_pattern(bufs, source, 4u64, |positional|::POS_ERR_EXPECTED_CLOSE, 4u64);
+    let single: |positional|::PositionalPatternResult = check_pattern(bufs, source, 7u64, |positional|::POS_OK, 6u64);
     require_true(single.row_len == 1u64 && bufs.rows[0u64].action in |values|::MatchFieldAction::Bind);
 
-    |cm|::stream_init(@mutable bufs.stream, 5u32);
+    |compact|::stream_init(@mutable bufs.stream, 5u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 2u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 3u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 4u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    _ = check_pattern(bufs, "(a b)", 5u64, |pos|::POS_ERR_INVALID_COMPONENT, 1u64);
-    _ = check_pattern(bufs, "(_ b)", 5u64, |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE, 3u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    _ = check_pattern(bufs, "(a b)", 5u64, |positional|::POS_ERR_INVALID_COMPONENT, 1u64);
+    _ = check_pattern(bufs, "(_ b)", 5u64, |positional|::POS_ERR_EXPECTED_COMMA_OR_CLOSE, 3u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 7u32);
+    |compact|::stream_init(@mutable bufs.stream, 7u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 1u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_DOT_DOT, 1u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 3u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 4u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 5u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    let rest: |pos|::PositionalPatternResult = check_pattern(bufs, "(..) ->", 5u64, |pos|::POS_OK, 4u64);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 4u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 5u32);
+    |compact|::stream_finish(@mutable bufs.stream);
+    let rest: |positional|::PositionalPatternResult = check_pattern(bufs, "(..) ->", 5u64, |positional|::POS_OK, 4u64);
     require_true(rest.row_len == 1u64 && rest.has_rest);
     require_true(bufs.rows[0u64].member.source_span.span.start == 1u64 && bufs.rows[0u64].member.source_span.span.end == 3u64);
 }
@@ -145,112 +153,112 @@ public machine test_starts_positional_arm_disambiguation(
 {
     let pair: [u8; 6] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
-        |pos|::PUNCT_ARROW
+        |positional|::PUNCT_ARROW
     ];
-    require_true(|pos|::starts_positional_arm(@pair[..]));
+    require_true(|positional|::starts_positional_arm(@pair[..]));
     let rest: [u8; 3] = [
         |delimiters|::LEFT_PAREN,
-        |pos|::PUNCT_DOT_DOT,
+        |positional|::PUNCT_DOT_DOT,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(|pos|::starts_positional_arm(@rest[..]));
+    require_true(|positional|::starts_positional_arm(@rest[..]));
     let guard: [u8; 9] = [
-        |cm|::KIND_WHITESPACE,
-        |cm|::KIND_COMMENT_BLOCK,
-        |cm|::KIND_WHITESPACE,
+        |compact|::KIND_WHITESPACE,
+        |compact|::KIND_COMMENT_BLOCK,
+        |compact|::KIND_WHITESPACE,
         |delimiters|::LEFT_PAREN,
         |delimiters|::RIGHT_PAREN,
-        |cm|::KIND_WHITESPACE,
-        |cm|::KIND_COMMENT_BLOCK,
-        |cm|::KIND_WHITESPACE,
-        |pos|::KW_IF
+        |compact|::KIND_WHITESPACE,
+        |compact|::KIND_COMMENT_BLOCK,
+        |compact|::KIND_WHITESPACE,
+        |positional|::KW_IF
     ];
-    require_true(|pos|::starts_positional_arm(@guard[..]));
+    require_true(|positional|::starts_positional_arm(@guard[..]));
     let grouped: [u8; 4] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
-        |pos|::PUNCT_ARROW
+        |positional|::PUNCT_ARROW
     ];
-    require_true(!|pos|::starts_positional_arm(@grouped[..]));
+    require_true(!|positional|::starts_positional_arm(@grouped[..]));
     let range: [u8; 6] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
-        |pos|::PUNCT_DOT_DOT,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
+        |positional|::PUNCT_DOT_DOT,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
-        |pos|::PUNCT_ARROW
+        |positional|::PUNCT_ARROW
     ];
-    require_true(!|pos|::starts_positional_arm(@range[..]));
+    require_true(!|positional|::starts_positional_arm(@range[..]));
     let addition: [u8; 7] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_PAREN,
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_PLUS,
-        |cm|::KIND_IDENTIFIER
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_PLUS,
+        |compact|::KIND_IDENTIFIER
     ];
-    require_true(!|pos|::starts_positional_arm(@addition[..]));
+    require_true(!|positional|::starts_positional_arm(@addition[..]));
     let nested: [u8; 8] = [
         |delimiters|::LEFT_PAREN,
         |delimiters|::LEFT_BRACKET,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_BRACKET,
         |delimiters|::RIGHT_PAREN,
-        |pos|::PUNCT_ARROW
+        |positional|::PUNCT_ARROW
     ];
-    require_true(!|pos|::starts_positional_arm(@nested[..]));
+    require_true(!|positional|::starts_positional_arm(@nested[..]));
     let tuple: [u8; 10] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
         |delimiters|::LEFT_BRACKET,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::RIGHT_BRACKET,
         |delimiters|::RIGHT_PAREN,
         |delimiters|::COMMA
     ];
-    require_true(|pos|::starts_positional_arm(@tuple[..]));
+    require_true(|positional|::starts_positional_arm(@tuple[..]));
     let rest_in_tuple: [u8; 9] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_WHITESPACE,
-        |cm|::KIND_COMMENT_BLOCK,
-        |cm|::KIND_WHITESPACE,
-        |pos|::PUNCT_DOT_DOT,
-        |cm|::KIND_WHITESPACE,
+        |compact|::KIND_WHITESPACE,
+        |compact|::KIND_COMMENT_BLOCK,
+        |compact|::KIND_WHITESPACE,
+        |positional|::PUNCT_DOT_DOT,
+        |compact|::KIND_WHITESPACE,
         |delimiters|::RIGHT_PAREN,
-        |cm|::KIND_WHITESPACE,
+        |compact|::KIND_WHITESPACE,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(|pos|::starts_positional_arm(@rest_in_tuple[..]));
+    require_true(|positional|::starts_positional_arm(@rest_in_tuple[..]));
     let two_markers: [u8; 5] = [
         |delimiters|::LEFT_PAREN,
-        |pos|::PUNCT_DOT_DOT,
-        |cm|::KIND_WHITESPACE,
-        |pos|::PUNCT_DOT_DOT,
+        |positional|::PUNCT_DOT_DOT,
+        |compact|::KIND_WHITESPACE,
+        |positional|::PUNCT_DOT_DOT,
         |delimiters|::RIGHT_PAREN
     ];
-    require_true(!|pos|::starts_positional_arm(@two_markers[..]));
+    require_true(!|positional|::starts_positional_arm(@two_markers[..]));
     let truncated_pair: [u8; 3] = [
         |delimiters|::LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
+        |compact|::KIND_IDENTIFIER,
         |delimiters|::COMMA
     ];
-    require_true(|pos|::starts_positional_arm(@truncated_pair[..]));
-    let truncated_group: [u8; 2] = [|delimiters|::LEFT_PAREN, |cm|::KIND_IDENTIFIER];
-    require_true(!|pos|::starts_positional_arm(@truncated_group[..]));
+    require_true(|positional|::starts_positional_arm(@truncated_pair[..]));
+    let truncated_group: [u8; 2] = [|delimiters|::LEFT_PAREN, |compact|::KIND_IDENTIFIER];
+    require_true(!|positional|::starts_positional_arm(@truncated_group[..]));
     // The slice ends before the operator, just as a parser input can end at an arm boundary.
-    require_true(|pos|::starts_positional_arm(@addition[..5u64]));
-    require_true(!|pos|::starts_positional_arm(@addition[..0u64]));
+    require_true(|positional|::starts_positional_arm(@addition[..5u64]));
+    require_true(!|positional|::starts_positional_arm(@addition[..0u64]));
 }
 
 public machine test_starts_positional_arm_and_parse(
@@ -259,19 +267,19 @@ public machine test_starts_positional_arm_and_parse(
     satisfies PatternsTests::run
     crashes? Trap
 {
-    |cm|::stream_init(@mutable bufs.stream, 14u32);
+    |compact|::stream_init(@mutable bufs.stream, 14u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 6u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 7u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 8u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_DOT_DOT, 8u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 10u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 11u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 12u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    require_true(|pos|::starts_positional_arm(|cm|::stream_kinds_range(@bufs.stream, 0u64, 9u64)));
-    let parsed: |pos|::PositionalPatternResult = check_pattern(bufs, "(item,_,..) ->", 9u64, |pos|::POS_OK, 8u64);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 11u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 12u32);
+    |compact|::stream_finish(@mutable bufs.stream);
+    require_true(|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 9u64)));
+    let parsed: |positional|::PositionalPatternResult = check_pattern(bufs, "(item,_,..) ->", 9u64, |positional|::POS_OK, 8u64);
     require_true(parsed.has_rest && parsed.row_len == 3u64);
     require_true(bufs.rows[0u64].selector.tag == |semantics|::PATTERN_SELECTOR_POSITION);
     require_true(bufs.rows[1u64].selector.tag == |semantics|::PATTERN_SELECTOR_POSITION);
@@ -279,7 +287,7 @@ public machine test_starts_positional_arm_and_parse(
     require_true(bufs.rows[1u64].action in |values|::MatchFieldAction::Waive && bufs.rows[1u64].selector.position == 1u32);
     require_true(bufs.rows[1u64].member.source_span.span.start == 6u64 && bufs.rows[1u64].member.source_span.span.end == 7u64);
     require_true(bufs.rows[2u64].selector.tag == |semantics|::PATTERN_SELECTOR_REST);
-    require_true(bufs.rows[0].member.kind == |ids|::IDENT_KIND_OWNED && bufs.rows[0].member.owned_len == 0);
+    require_true(bufs.rows[0].member.kind == |identifiers|::IDENT_KIND_OWNED && bufs.rows[0].member.owned_len == 0);
     require_true(bufs.rows[0].member.source_span.source_id == 7 && bufs.rows[2].member.source_gen == 9);
     let action: |values|::MatchFieldAction = bufs.rows[0].action;
     match action {
@@ -287,18 +295,18 @@ public machine test_starts_positional_arm_and_parse(
         _ -> require_true(false)
     };
 
-    |cm|::stream_init(@mutable bufs.stream, 9u32);
+    |compact|::stream_init(@mutable bufs.stream, 9u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 6u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 7u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    require_true(!|pos|::starts_positional_arm(|cm|::stream_kinds_range(@bufs.stream, 0u64, 5u64)));
-    _ = check_pattern(bufs, "(item) ->", 5u64, |pos|::POS_ERR_SINGLE_NAME_NO_COMMA, 0u64);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 6u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_ARROW, 7u32);
+    |compact|::stream_finish(@mutable bufs.stream);
+    require_true(!|positional|::starts_positional_arm(|compact|::stream_kinds_range(@bufs.stream, 0u64, 5u64)));
+    _ = check_pattern(bufs, "(item) ->", 5u64, |positional|::POS_ERR_SINGLE_NAME_NO_COMMA, 0u64);
     match bufs.stream.finished && bufs.stream.token_len == 5u64 {
         true -> {
-            let grouped: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+            let grouped: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
                 @bufs.stream,
                 "(item) ->",
                 0u64,
@@ -307,42 +315,42 @@ public machine test_starts_positional_arm_and_parse(
                 9u32,
                 @mutable bufs.rows[..0u64]
             );
-            require_true(grouped.status == |pos|::POS_ERR_SINGLE_NAME_NO_COMMA && grouped.row_len == 0u64);
+            require_true(grouped.status == |positional|::POS_ERR_SINGLE_NAME_NO_COMMA && grouped.row_len == 0u64);
         },
         false -> {
             crash Trap;
         }
     };
 
-    |cm|::stream_init(@mutable bufs.stream, 11u32);
+    |compact|::stream_init(@mutable bufs.stream, 11u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 6u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 10u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    _ = check_pattern(bufs, "(item,item)", 5u64, |pos|::POS_ERR_DUPLICATE_BINDING, 3u64);
-    _ = check_pattern(bufs, "(item,code)", 5u64, |pos|::POS_OK, 5u64);
-    _ = check_pattern(bufs, "(item,", 5u64, |pos|::POS_ERR_INVALID_COMPONENT, 3u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    _ = check_pattern(bufs, "(item,item)", 5u64, |positional|::POS_ERR_DUPLICATE_BINDING, 3u64);
+    _ = check_pattern(bufs, "(item,code)", 5u64, |positional|::POS_OK, 5u64);
+    _ = check_pattern(bufs, "(item,", 5u64, |positional|::POS_ERR_INVALID_COMPONENT, 3u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 11u32);
+    |compact|::stream_init(@mutable bufs.stream, 11u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 6u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 10u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    _ = check_pattern(bufs, "(true,item)", 5u64, |pos|::POS_ERR_INVALID_COMPONENT, 1u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    _ = check_pattern(bufs, "(true,item)", 5u64, |positional|::POS_ERR_INVALID_COMPONENT, 1u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 10u32);
+    |compact|::stream_init(@mutable bufs.stream, 10u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 1u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_DOT_DOT, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 3u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 4u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 5u32);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 4u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 5u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 9u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    _ = check_pattern(bufs, "(.., item)", 6u64, |pos|::POS_ERR_REST_NOT_LAST, 2u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    _ = check_pattern(bufs, "(.., item)", 6u64, |positional|::POS_ERR_REST_NOT_LAST, 2u64);
 }
 
 public machine test_positional_rows_reuse_only_the_refused_span(
@@ -352,24 +360,24 @@ public machine test_positional_rows_reuse_only_the_refused_span(
     crashes? Trap
 {
     let source: @[u8] = "(item,)(item,item)(item,)";
-    |cm|::stream_init(@mutable bufs.stream, 25u32);
+    |compact|::stream_init(@mutable bufs.stream, 25u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 6u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 7u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 8u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 8u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 12u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 13u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 13u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 17u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 18u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 19u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 19u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 23u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 24u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_finish(@mutable bufs.stream);
     match bufs.stream.finished && bufs.stream.token_len == 13u64 {
         true -> {
-            let first: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+            let first: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
                 @bufs.stream,
                 source,
                 0u64,
@@ -378,8 +386,8 @@ public machine test_positional_rows_reuse_only_the_refused_span(
                 9u32,
                 @mutable bufs.rows[..1u64]
             );
-            require_true(first.status == |pos|::POS_OK && first.row_len == 1u64 && first.next_pos == 4u64);
-            let duplicate: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+            require_true(first.status == |positional|::POS_OK && first.row_len == 1u64 && first.next_pos == 4u64);
+            let duplicate: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
                 @bufs.stream,
                 source,
                 4u64,
@@ -388,8 +396,8 @@ public machine test_positional_rows_reuse_only_the_refused_span(
                 9u32,
                 @mutable bufs.rows[1u64..2u64]
             );
-            require_true(duplicate.status == |pos|::POS_ERR_DUPLICATE_BINDING && duplicate.row_len == 0u64 && duplicate.next_pos == 7u64);
-            let last: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+            require_true(duplicate.status == |positional|::POS_ERR_DUPLICATE_BINDING && duplicate.row_len == 0u64 && duplicate.next_pos == 7u64);
+            let last: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
                 @bufs.stream,
                 source,
                 9u64,
@@ -398,7 +406,7 @@ public machine test_positional_rows_reuse_only_the_refused_span(
                 9u32,
                 @mutable bufs.rows[1u64..2u64]
             );
-            require_true(last.status == |pos|::POS_OK && last.row_len == 1u64 && last.next_pos == 13u64);
+            require_true(last.status == |positional|::POS_OK && last.row_len == 1u64 && last.next_pos == 13u64);
             require_true(bufs.rows[0u64].member.source_span.span.start == 1u64 && bufs.rows[1u64].member.source_span.span.start == 19u64);
         },
         false -> {
@@ -420,19 +428,19 @@ public machine test_positional_rows_keep_long_source_offsets(
     source[553u64] = 46u8;
     source[554u64] = 46u8;
     source[555u64] = 41u8;
-    |cm|::stream_init(@mutable bufs.stream, 556u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32);
+    |compact|::stream_init(@mutable bufs.stream, 556u32);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 520u32);
     fill(@mutable bufs.stream, @mutable source[..], 521u64);
-    push(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 553u32);
+    push(@mutable bufs.stream, |positional|::PUNCT_DOT_DOT, 553u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 555u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    let parsed: |pos|::PositionalPatternResult = check_pattern(bufs, @source[..], 36u64, |pos|::POS_OK, 36u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    let parsed: |positional|::PositionalPatternResult = check_pattern(bufs, @source[..], 36u64, |positional|::POS_OK, 36u64);
     require_true(parsed.row_len == 17u64 && parsed.has_rest && bufs.rows[16u64].member.source_span.span.start == 553u64);
     require_true(bufs.rows[15u64].action in |values|::MatchFieldAction::Waive);
     match bufs.stream.finished && bufs.stream.token_len == 36u64 {
         true -> {
-            let short: |pos|::PositionalPatternResult = |pos|::parse_positional_pattern(
+            let short: |positional|::PositionalPatternResult = |positional|::parse_positional_pattern(
                 @bufs.stream,
                 @source[..],
                 0u64,
@@ -441,7 +449,7 @@ public machine test_positional_rows_keep_long_source_offsets(
                 9u32,
                 @mutable bufs.rows[..16u64]
             );
-            require_true(short.status == |pos|::POS_ERR_TOO_MANY_COMPONENTS && short.row_len == 0u64 && short.next_pos == 34u64);
+            require_true(short.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS && short.row_len == 0u64 && short.next_pos == 34u64);
         },
         false -> {
             crash Trap;
@@ -465,7 +473,7 @@ public machine test_positional_rows_keep_long_source_offsets(
     }
 
     machine fill(
-        stream: @mutable |cm|::CompactTokenStream,
+        stream: @mutable |compact|::CompactTokenStream,
         source: @mutable [u8],
         offset: u64
     )
@@ -478,7 +486,7 @@ public machine test_positional_rows_keep_long_source_offsets(
             true -> {
                 source[offset] = 95u8;
                 source[offset + 1u64] = 44u8;
-                push(stream, |cm|::KIND_IDENTIFIER, offset as u32);
+                push(stream, |compact|::KIND_IDENTIFIER, offset as u32);
                 push(stream, |delimiters|::COMMA, (offset + 1u64) as u32);
                 fill(stream, source, offset + 2u64)
             },
@@ -488,7 +496,7 @@ public machine test_positional_rows_keep_long_source_offsets(
 }
 
 machine check_properties(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source: @[u8],
     end: u64,
     status: u8,
@@ -497,7 +505,7 @@ machine check_properties(
 )
     crashes? Trap
 {
-    match stream.finished && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    match stream.finished && end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
         true -> {
             let parsed: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(stream, source, 0u64, end);
             require_true(parsed.status == status && parsed.multiplicity == multiplicity && parsed.next_pos == next);
@@ -514,59 +522,59 @@ public machine test_type_properties(
     satisfies PatternsTests::run
     crashes? Trap
 {
-    |cm|::stream_init(@mutable bufs.stream, 4u32);
+    |compact|::stream_init(@mutable bufs.stream, 4u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_BRACKET, 0u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_BRACKET, 1u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 2u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 3u32);
+    |compact|::stream_finish(@mutable bufs.stream);
     check_properties(@bufs.stream, "[] x", 4u64, |prop|::PROP_OK, |prop|::MULT_AFFINE, 3u64);
     check_properties(@bufs.stream, "[] x", 1u64, |prop|::PROP_ERR_EXPECTED_IDENT, |prop|::MULT_AFFINE, 1u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 15u32);
+    |compact|::stream_init(@mutable bufs.stream, 15u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_BRACKET, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_BRACKET, 6u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 7u32);
-    push(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 8u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 13u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 14u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 7u32);
+    push(@mutable bufs.stream, |compact|::KIND_COMMENT_BLOCK, 8u32);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 13u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 14u32);
+    |compact|::stream_finish(@mutable bufs.stream);
     check_properties(@bufs.stream, "[copy,] /*t*/ x", 8u64, |prop|::PROP_OK, |prop|::MULT_UNRESTRICTED, 7u64);
     check_properties(@bufs.stream, "[copy,] /*t*/ x", 2u64, |prop|::PROP_ERR_EXPECTED_CLOSE, |prop|::MULT_UNRESTRICTED, 2u64);
     check_properties(@bufs.stream, "[copy,] /*t*/ x", 0u64, |prop|::PROP_OK, |prop|::MULT_AFFINE, 0u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 13u32);
+    |compact|::stream_init(@mutable bufs.stream, 13u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_BRACKET, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 6u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_BRACKET, 12u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_finish(@mutable bufs.stream);
     check_properties(@bufs.stream, "[copy,linear]", 5u64, |prop|::PROP_ERR_MUTUALLY_EXCLUSIVE, |prop|::MULT_UNRESTRICTED, 4u64);
 
-    |cm|::stream_init(@mutable bufs.stream, 17u32);
+    |compact|::stream_init(@mutable bufs.stream, 17u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_BRACKET, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
     push(@mutable bufs.stream, |delimiters|::COMMA, 5u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 6u32);
-    push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 10u32);
-    push(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 11u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 6u32);
+    push(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 10u32);
+    push(@mutable bufs.stream, |compact|::KIND_COMMENT_BLOCK, 11u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_BRACKET, 16u32);
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_finish(@mutable bufs.stream);
     check_properties(@bufs.stream, "[copy,copy /*x*/]", 7u64, |prop|::PROP_ERR_DUPLICATE, |prop|::MULT_UNRESTRICTED, 6u64);
 
-    check_one(@mutable bufs.stream, "[copy]", |cm|::KIND_IDENTIFIER, |prop|::PROP_OK, |prop|::MULT_UNRESTRICTED, 3u64);
-    check_one(@mutable bufs.stream, "[linear]", |cm|::KIND_IDENTIFIER, |prop|::PROP_OK, |prop|::MULT_LINEAR, 3u64);
-    check_one(@mutable bufs.stream, "[send]", |cm|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_SEND, |prop|::MULT_AFFINE, 2u64);
-    check_one(@mutable bufs.stream, "[zero_init]", |cm|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_ZERO_INIT, |prop|::MULT_AFFINE, 2u64);
-    check_one(@mutable bufs.stream, "[carry]", |cm|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_CARRY, |prop|::MULT_AFFINE, 1u64);
-    check_one(@mutable bufs.stream, "[sized]", |cm|::KIND_IDENTIFIER, |prop|::PROP_ERR_COMPUTED_SIZED, |prop|::MULT_AFFINE, 2u64);
-    check_one(@mutable bufs.stream, "[if]", |pos|::KW_IF, |prop|::PROP_ERR_UNKNOWN, |prop|::MULT_AFFINE, 2u64);
+    check_one(@mutable bufs.stream, "[copy]", |compact|::KIND_IDENTIFIER, |prop|::PROP_OK, |prop|::MULT_UNRESTRICTED, 3u64);
+    check_one(@mutable bufs.stream, "[linear]", |compact|::KIND_IDENTIFIER, |prop|::PROP_OK, |prop|::MULT_LINEAR, 3u64);
+    check_one(@mutable bufs.stream, "[send]", |compact|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_SEND, |prop|::MULT_AFFINE, 2u64);
+    check_one(@mutable bufs.stream, "[zero_init]", |compact|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_ZERO_INIT, |prop|::MULT_AFFINE, 2u64);
+    check_one(@mutable bufs.stream, "[carry]", |compact|::KIND_IDENTIFIER, |prop|::PROP_ERR_RETIRED_CARRY, |prop|::MULT_AFFINE, 1u64);
+    check_one(@mutable bufs.stream, "[sized]", |compact|::KIND_IDENTIFIER, |prop|::PROP_ERR_COMPUTED_SIZED, |prop|::MULT_AFFINE, 2u64);
+    check_one(@mutable bufs.stream, "[if]", |positional|::KW_IF, |prop|::PROP_ERR_UNKNOWN, |prop|::MULT_AFFINE, 2u64);
 
     machine check_one(
-        stream: @mutable |cm|::CompactTokenStream,
+        stream: @mutable |compact|::CompactTokenStream,
         source: @[u8],
         kind: u8,
         status: u8,
@@ -576,11 +584,11 @@ public machine test_type_properties(
         requires source.length >= 3u64 && source.length <= 4294967295u64
         crashes? Trap
     {
-        |cm|::stream_init(stream, source.length as u32);
+        |compact|::stream_init(stream, source.length as u32);
         push(stream, |delimiters|::LEFT_BRACKET, 0u32);
         push(stream, kind, 1u32);
         push(stream, |delimiters|::RIGHT_BRACKET, (source.length - 1u64) as u32);
-        |cm|::stream_finish(stream);
+        |compact|::stream_finish(stream);
         check_properties(stream, source, 3u64, status, multiplicity, next);
     }
 }
@@ -591,18 +599,18 @@ public machine test_wired_stage01_patterns_subpackages(
     satisfies PatternsTests::run
     crashes? Trap
 {
-    |cm|::stream_init(@mutable bufs.stream, 0u32);
+    |compact|::stream_init(@mutable bufs.stream, 0u32);
 
     // 1. destructuring_and_local_data
     let proof_kinds: [u8; 3] = [
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |compact|::KIND_IDENTIFIER,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON
     ];
     let plain_kinds: [u8; 3] = [
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |compact|::KIND_IDENTIFIER,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_COMMA
     ];
     require_true(|pe|::pat_opens_proof_output_binding(@proof_kinds[..], 0u64));
     require_true(!|pe|::pat_opens_proof_output_binding(@plain_kinds[..], 0u64));
@@ -625,48 +633,48 @@ public machine test_wired_all_patterns_entrypoints(
     crashes? Trap
 {
     // fields: location preserves source_id and span bounds
-    let loc: |spans|::SyntaxSourceSpan = |pe|::pat_field_location(9u32, |cm|::TokenSpan { start: 3u32, end: 8u32 });
-    require_true(loc.source_id == 9u64 && loc.span.start == 3u64 && loc.span.end == 8u64);
+    let local_slot: |spans|::SyntaxSourceSpan = |pe|::pat_field_location(9u32, |compact|::TokenSpan { start: 3u32, end: 8u32 });
+    require_true(local_slot.source_id == 9u64 && local_slot.span.start == 3u64 && local_slot.span.end == 8u64);
 
     // positional: starts_positional_arm positive vs non-positional
-    let pos_arm: [u8; 6] = [
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
-        |cm|::KIND_IDENTIFIER,
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA,
-        |cm|::KIND_IDENTIFIER,
-        |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN,
-        |pos|::PUNCT_ARROW
+    let positional_arm: [u8; 6] = [
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |compact|::KIND_IDENTIFIER,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_COMMA,
+        |compact|::KIND_IDENTIFIER,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN,
+        |positional|::PUNCT_ARROW
     ];
-    let not_pos: [u8; 2] = [|cm|::KIND_IDENTIFIER, |pos|::PUNCT_ARROW];
-    require_true(|pe|::pat_starts_positional_arm(@pos_arm[..]));
-    require_true(!|pe|::pat_starts_positional_arm(@not_pos[..]));
+    let not_position: [u8; 2] = [|compact|::KIND_IDENTIFIER, |positional|::PUNCT_ARROW];
+    require_true(|pe|::pat_starts_positional_arm(@positional_arm[..]));
+    require_true(!|pe|::pat_starts_positional_arm(@not_position[..]));
 
     // positional + properties through parse_positional_pattern and parse_property_brackets
-    let prop_src: @[u8] = "[copy]";
-    |cm|::stream_init(@mutable bufs.stream, 6u32);
-    push(@mutable bufs.stream, |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET, 0u32);
-    push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
-    push(@mutable bufs.stream, |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET, 5u32);
-    |cm|::stream_finish(@mutable bufs.stream);
-    match bufs.stream.finished && 3u64 <= bufs.stream.token_len && bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    let property_source: @[u8] = "[copy]";
+    |compact|::stream_init(@mutable bufs.stream, 6u32);
+    push(@mutable bufs.stream, |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET, 0u32);
+    push(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32);
+    push(@mutable bufs.stream, |compact|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET, 5u32);
+    |compact|::stream_finish(@mutable bufs.stream);
+    match bufs.stream.finished && 3u64 <= bufs.stream.token_len && bufs.stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
         false -> {
             crash Trap;
         },
         true -> {
-            let pres: |prop|::DataPropertiesResult = |pe|::pat_parse_property_brackets(@bufs.stream, prop_src, 0u64, 3u64);
+            let pres: |prop|::DataPropertiesResult = |pe|::pat_parse_property_brackets(@bufs.stream, property_source, 0u64, 3u64);
             require_true(pres.status == |prop|::PROP_OK && pres.multiplicity == |prop|::MULT_UNRESTRICTED);
 
             // Fail-closed: non-paren start for positional pattern returns POS_ERR_EXPECTED_OPEN
-            let pos_fail: |pos|::PositionalPatternResult = |pe|::pat_parse_positional_pattern(
+            let positional_failure: |positional|::PositionalPatternResult = |pe|::pat_parse_positional_pattern(
                 @bufs.stream,
-                prop_src,
+                property_source,
                 0u64,
                 3u64,
                 1u32,
                 1u32,
                 @mutable bufs.rows[..]
             );
-            require_true(pos_fail.status == |pos|::POS_ERR_EXPECTED_OPEN);
+            require_true(positional_failure.status == |positional|::POS_ERR_EXPECTED_OPEN);
         }
     };
 }

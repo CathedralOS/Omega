@@ -1,8 +1,8 @@
 // Canonical object symbol spellings and fail-closed symbol/import lookups.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/object-file/src/names.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use target_matrix.omg as tm;
+use {wire}/codec_bytes.omg;
+use target_matrix.omg;
 
 const HEX_DIGITS: [u8; 16] = "0123456789abcdef";
 
@@ -35,16 +35,16 @@ public data FunctionSymbolRow [copy] {
 
 machine write_u64_decimal(
     value: u64,
-    out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+    output_bytes: @mutable [u8]
+) -> |target_matrix|::WriteNameResult {
     mutable temporary: [u8; 20];
     let digits: u64 = fill_rev(value, @mutable temporary[..], 0u64);
-    let outcome: |tm|::WriteNameResult = match digits <= out.length && digits <= 20u64 {
+    let outcome: |target_matrix|::WriteNameResult = match digits <= output_bytes.length && digits <= 20u64 {
         true -> {
-            reverse_copy(out, @temporary[0u64..digits], 0u64);
-            |tm|::WriteNameResult { ok: true, len: digits }
+            reverse_copy(output_bytes, @temporary[0u64..digits], 0u64);
+            |target_matrix|::WriteNameResult { ok: true, len: digits }
         },
-        false -> |tm|::WriteNameResult { ok: false, len: 0u64 }
+        false -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 }
     };
     outcome
 
@@ -110,12 +110,12 @@ machine write_u64_decimal(
 
 machine write_hex32(
     digest: @[u8; 32],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> bool8 {
-    let outcome: bool8 = match out.length < 64u64 {
+    let outcome: bool8 = match output_bytes.length < 64u64 {
         true -> false,
         false -> {
-            hex_loop(digest, out, 0u64);
+            hex_loop(digest, output_bytes, 0u64);
             true
         }
     };
@@ -154,20 +154,20 @@ public machine write_private_callback_symbol_name(
     fingerprint: [u8; 32],
     placement: u64,
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 18] = "__omega_callback_v";
-    let outcome: |tm|::WriteNameResult = match capacity < 86u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match capacity < 86u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..18u64]);
-            let w1: |tm|::WriteNameResult = write_u64_decimal(vocabulary_marker as u64, @mutable out[18u64..capacity]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..18u64]);
+            let w1: |target_matrix|::WriteNameResult = write_u64_decimal(vocabulary_marker as u64, @mutable out[18u64..capacity]);
             match !w1.ok || w1.len > 20u64 || w1.len > capacity - 18u64 {
-                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
                     let p2: u64 = 18u64 + w1.len;
                     match p2 + 67u64 <= capacity {
-                        false -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                        false -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
                         true -> {
                             out[p2] = 95u8; // '_'
                             let p3: u64 = p2 + 1u64;
@@ -176,10 +176,10 @@ public machine write_private_callback_symbol_name(
                             out[p4] = 95u8; // '_'
                             out[p4 + 1u64] = 112u8; // 'p'
                             let p5: u64 = p4 + 2u64;
-                            let w2: |tm|::WriteNameResult = write_u64_decimal(placement, @mutable out[p5..capacity]);
+                            let w2: |target_matrix|::WriteNameResult = write_u64_decimal(placement, @mutable out[p5..capacity]);
                             match !w2.ok || w2.len > 20u64 || w2.len > capacity - p5 {
-                                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
-                                false -> |tm|::WriteNameResult { ok: true, len: p5 + w2.len }
+                                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
+                                false -> |target_matrix|::WriteNameResult { ok: true, len: p5 + w2.len }
                             }
                         }
                     }
@@ -194,14 +194,14 @@ public machine write_private_callback_symbol_name(
 public machine write_foreign_import_symbol_name(
     digest: [u8; 32],
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let prefix: [u8; 23] = "__omega_foreign_import_";
-    let outcome: |tm|::WriteNameResult = match out.length < 87u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match out.length < 87u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..23u64]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..23u64]);
             _ = write_hex32(@digest, @mutable out[23u64..87u64]);
-            |tm|::WriteNameResult { ok: true, len: 87u64 }
+            |target_matrix|::WriteNameResult { ok: true, len: 87u64 }
         }
     };
     outcome
@@ -211,14 +211,14 @@ public machine write_foreign_import_symbol_name(
 public machine write_component_import_symbol_name(
     digest: [u8; 32],
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let prefix: [u8; 25] = "__omega_component_import_";
-    let outcome: |tm|::WriteNameResult = match out.length < 89u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match out.length < 89u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
             _ = write_hex32(@digest, @mutable out[25u64..89u64]);
-            |tm|::WriteNameResult { ok: true, len: 89u64 }
+            |target_matrix|::WriteNameResult { ok: true, len: 89u64 }
         }
     };
     outcome
@@ -228,17 +228,17 @@ public machine write_component_import_symbol_name(
 public machine write_canonical_private_machine_symbol_name(
     machine_id: u64,
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 25] = "__omega_terminal_machine_";
-    let outcome: |tm|::WriteNameResult = match capacity < 26u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match capacity < 26u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
-            let width: |tm|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[25u64..capacity]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
+            let width: |target_matrix|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[25u64..capacity]);
             match !width.ok || width.len > 20u64 || width.len > capacity - 25u64 {
-                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
-                false -> |tm|::WriteNameResult { ok: true, len: 25u64 + width.len }
+                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
+                false -> |target_matrix|::WriteNameResult { ok: true, len: 25u64 + width.len }
             }
         }
     };
@@ -254,9 +254,9 @@ public machine matches_canonical_private_machine_symbol_name(
         true -> false,
         false -> {
             mutable expected: [u8; 48];
-            let width: |tm|::WriteNameResult = write_canonical_private_machine_symbol_name(machine_id, @mutable expected[..]);
+            let width: |target_matrix|::WriteNameResult = write_canonical_private_machine_symbol_name(machine_id, @mutable expected[..]);
             match width.ok && width.len <= 48u64 {
-                true -> |tm|::bytes_eq(name, @expected[0u64..width.len]),
+                true -> |target_matrix|::bytes_eq(name, @expected[0u64..width.len]),
                 false -> false
             }
         }
@@ -269,27 +269,27 @@ public machine write_canonical_foreign_import_symbol_name(
     boundary_id: u64,
     ordinal: u32,
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 43] = "__omega_terminal_normalized_foreign_import_";
-    let outcome: |tm|::WriteNameResult = match capacity < 46u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match capacity < 46u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..43u64]);
-            let w1: |tm|::WriteNameResult = write_u64_decimal(boundary_id, @mutable out[43u64..capacity]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..43u64]);
+            let w1: |target_matrix|::WriteNameResult = write_u64_decimal(boundary_id, @mutable out[43u64..capacity]);
             match !w1.ok || w1.len > 20u64 || w1.len > capacity - 43u64 {
-                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
                     let p2: u64 = 43u64 + w1.len;
                     match p2 >= capacity {
-                        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
                         false -> {
                             out[p2] = 95u8; // '_'
                             let p3: u64 = p2 + 1u64;
-                            let w2: |tm|::WriteNameResult = write_u64_decimal(ordinal as u64, @mutable out[p3..capacity]);
+                            let w2: |target_matrix|::WriteNameResult = write_u64_decimal(ordinal as u64, @mutable out[p3..capacity]);
                             match !w2.ok || w2.len > 20u64 || w2.len > capacity - p3 {
-                                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
-                                false -> |tm|::WriteNameResult { ok: true, len: p3 + w2.len }
+                                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
+                                false -> |target_matrix|::WriteNameResult { ok: true, len: p3 + w2.len }
                             }
                         }
                     }
@@ -310,9 +310,9 @@ public machine matches_canonical_foreign_import_symbol_name(
         true -> false,
         false -> {
             mutable expected: [u8; 80];
-            let width: |tm|::WriteNameResult = write_canonical_foreign_import_symbol_name(boundary_id, ordinal, @mutable expected[..]);
+            let width: |target_matrix|::WriteNameResult = write_canonical_foreign_import_symbol_name(boundary_id, ordinal, @mutable expected[..]);
             match width.ok && width.len <= 80u64 {
-                true -> |tm|::bytes_eq(name, @expected[0u64..width.len]),
+                true -> |target_matrix|::bytes_eq(name, @expected[0u64..width.len]),
                 false -> false
             }
         }
@@ -351,7 +351,7 @@ public machine find_unique_import_symbol(
     imports: @[NormalizedImportRow],
     symbols: @[SymbolPlanView],
     locator_digest: [u8; 32]
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     scan(imports, symbols, @locator_digest, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -360,29 +360,29 @@ public machine find_unique_import_symbol(
         digest: @[u8; 32],
         index: u64,
         matches: u64,
-        sym_idx: u64
-    ) -> |cb|::OptU64
+        symbol_index: u64
+    ) -> |codec_bytes|::OptU64
         requires index <= rows.length
         terminates by rows.length - index
     {
-        let outcome: |cb|::OptU64 = match index < rows.length {
+        let outcome: |codec_bytes|::OptU64 = match index < rows.length {
             true ->
                 match digest_eq(@rows[index].locator_digest, digest) {
                     true ->
                         match matches > 0u64 {
-                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                             false -> scan(rows, syms, digest, index + 1u64, 1u64, rows[index].symbol_index)
                         },
-                    false -> scan(rows, syms, digest, index + 1u64, matches, sym_idx)
+                    false -> scan(rows, syms, digest, index + 1u64, matches, symbol_index)
                 },
             false ->
-                match matches == 1u64 && sym_idx < syms.length {
-                    false -> |cb|::OptU64 { some: false, value: 0u64 },
+                match matches == 1u64 && symbol_index < syms.length {
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                     true -> {
-                        let state: SymbolPlanView = syms[sym_idx];
+                        let state: SymbolPlanView = syms[symbol_index];
                         match state.kind == SYM_KIND_IMPORT && state.section == SYM_SECT_NONE && state.offset == 0u64 && state.size == 0u64 {
-                            true -> |cb|::OptU64 { some: true, value: sym_idx },
-                            false -> |cb|::OptU64 { some: false, value: 0u64 }
+                            true -> |codec_bytes|::OptU64 { some: true, value: symbol_index },
+                            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                         }
                     }
                 }
@@ -397,9 +397,9 @@ public machine find_unique_function_symbol(
     symbols: @[SymbolPlanView],
     identity_valid: bool8,
     identity_hash: u64
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition !identity_valid {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
         false -> scan(fn_symbols, symbols, identity_hash, 0u64, 0u64, 0u64)
     }
 
@@ -409,29 +409,29 @@ public machine find_unique_function_symbol(
         hash: u64,
         index: u64,
         matches: u64,
-        sym_idx: u64
-    ) -> |cb|::OptU64
+        symbol_index: u64
+    ) -> |codec_bytes|::OptU64
         requires index <= rows.length
         terminates by rows.length - index
     {
-        let outcome: |cb|::OptU64 = match index < rows.length {
+        let outcome: |codec_bytes|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].identity_valid && rows[index].identity_hash == hash {
                     true ->
                         match matches > 0u64 {
-                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                             false -> scan(rows, syms, hash, index + 1u64, 1u64, rows[index].symbol_index)
                         },
-                    false -> scan(rows, syms, hash, index + 1u64, matches, sym_idx)
+                    false -> scan(rows, syms, hash, index + 1u64, matches, symbol_index)
                 },
             false ->
-                match matches == 1u64 && sym_idx < syms.length {
-                    false -> |cb|::OptU64 { some: false, value: 0u64 },
+                match matches == 1u64 && symbol_index < syms.length {
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                     true -> {
-                        let state: SymbolPlanView = syms[sym_idx];
+                        let state: SymbolPlanView = syms[symbol_index];
                         match state.kind == SYM_KIND_FUNCTION && state.section == SYM_SECT_TEXT && state.size > 0u64 {
-                            true -> |cb|::OptU64 { some: true, value: sym_idx },
-                            false -> |cb|::OptU64 { some: false, value: 0u64 }
+                            true -> |codec_bytes|::OptU64 { some: true, value: symbol_index },
+                            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                         }
                     }
                 }
@@ -455,37 +455,37 @@ public machine write_readable_machine_symbol_name(
     machine_id: u64,
     raw_name: @[u8],
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
+) -> |target_matrix|::WriteNameResult {
     let prefix: [u8; 8] = "_omega_m";
     let capacity: u64 = out.length;
-    let outcome: |tm|::WriteNameResult = match capacity < 9u64 {
-        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+    let outcome: |target_matrix|::WriteNameResult = match capacity < 9u64 {
+        true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..8u64]);
-            let digits: |tm|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[8u64..capacity]);
+            _ = |target_matrix|::write_literal(@prefix[..], @mutable out[0u64..8u64]);
+            let digits: |target_matrix|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[8u64..capacity]);
             match !digits.ok || digits.len == 0u64 || digits.len > 20u64 || digits.len > capacity - 8u64 {
-                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                true -> |target_matrix|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
-                    let base_len: u64 = 8u64 + digits.len;
-                    match raw_name.length == 0u64 || base_len >= capacity {
-                        true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                    let base_length: u64 = 8u64 + digits.len;
+                    match raw_name.length == 0u64 || base_length >= capacity {
+                        true -> |target_matrix|::WriteNameResult { ok: true, len: base_length },
                         false -> {
                             // Need room for optional `_` separator + sanitized suffix.
-                            let dst_base: u64 = base_len + 1u64;
-                            match dst_base >= capacity {
-                                true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                            let destination_base: u64 = base_length + 1u64;
+                            match destination_base >= capacity {
+                                true -> |target_matrix|::WriteNameResult { ok: true, len: base_length },
                                 false -> {
-                                    let avail: u64 = capacity - dst_base;
+                                    let avail: u64 = capacity - destination_base;
                                     let max_suf: u64 = match avail < READABLE_SYMBOL_MAX_SUFFIX_LEN {
                                         true -> avail,
                                         false -> READABLE_SYMBOL_MAX_SUFFIX_LEN
                                     };
-                                    let suf_len: u64 = sanitize_loop(raw_name, out, dst_base, 0u64, 0u64, false, max_suf);
-                                    match suf_len == 0u64 {
-                                        true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                                    let suf_length: u64 = sanitize_loop(raw_name, out, destination_base, 0u64, 0u64, false, max_suf);
+                                    match suf_length == 0u64 {
+                                        true -> |target_matrix|::WriteNameResult { ok: true, len: base_length },
                                         false -> {
-                                            out[base_len] = 95u8;
-                                            |tm|::WriteNameResult { ok: true, len: dst_base + suf_len }
+                                            out[base_length] = 95u8;
+                                            |target_matrix|::WriteNameResult { ok: true, len: destination_base + suf_length }
                                         }
                                     }
                                 }
@@ -501,47 +501,50 @@ public machine write_readable_machine_symbol_name(
     machine sanitize_loop(
         source: @[u8],
         destination: @mutable [u8],
-        dst_base: u64,
-        src_idx: u64,
+        destination_base: u64,
+        source_index: u64,
         written: u64,
         pending_sep: bool8,
-        max_len: u64
+        max_length: u64
     ) -> u64
-        requires src_idx <= source.length && written <= max_len && dst_base <= destination.length && max_len <= destination.length - dst_base
-        ensures result <= max_len
-        terminates by source.length - src_idx
+        requires source_index <= source.length
+            && written <= max_length
+            && destination_base <= destination.length
+            && max_length <= destination.length - destination_base
+        ensures result <= max_length
+        terminates by source.length - source_index
     {
-        let outcome: u64 = match src_idx >= source.length || written >= max_len {
+        let outcome: u64 = match source_index >= source.length || written >= max_length {
             true -> written,
             false -> {
-                let ch: u8 = source[src_idx];
+                let ch: u8 = source[source_index];
                 match is_ident_byte(ch) && ch != 95u8 {
                     true -> {
                         match pending_sep && written > 0u64 {
                             true -> {
-                                match max_len - written < 2u64 {
+                                match max_length - written < 2u64 {
                                     true -> written,
                                     false -> {
-                                        let pos_sep: u64 = dst_base + written;
-                                        let pos_ch: u64 = pos_sep + 1u64;
-                                        match pos_ch >= destination.length {
+                                        let position_sep: u64 = destination_base + written;
+                                        let position_ch: u64 = position_sep + 1u64;
+                                        match position_ch >= destination.length {
                                             true -> written,
                                             false -> {
-                                                destination[pos_sep] = 95u8;
-                                                destination[pos_ch] = ch;
-                                                sanitize_loop(source, destination, dst_base, src_idx + 1u64, written + 2u64, false, max_len)
+                                                destination[position_sep] = 95u8;
+                                                destination[position_ch] = ch;
+                                                sanitize_loop(source, destination, destination_base, source_index + 1u64, written + 2u64, false, max_length)
                                             }
                                         }
                                     }
                                 }
                             },
                             false -> {
-                                destination[dst_base + written] = ch;
-                                sanitize_loop(source, destination, dst_base, src_idx + 1u64, written + 1u64, false, max_len)
+                                destination[destination_base + written] = ch;
+                                sanitize_loop(source, destination, destination_base, source_index + 1u64, written + 1u64, false, max_length)
                             }
                         }
                     },
-                    false -> sanitize_loop(source, destination, dst_base, src_idx + 1u64, written, written > 0u64, max_len)
+                    false -> sanitize_loop(source, destination, destination_base, source_index + 1u64, written, written > 0u64, max_length)
                 }
             }
         };

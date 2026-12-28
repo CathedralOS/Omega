@@ -11,7 +11,7 @@
 //   `numeric-intrinsics/`, `published-objects/`, `runtime-publication/`, `stage-validators/`, `target-providers/` — domain verifier packages
 // - `psi_to_native_verification_test.omg` — package tests
 
-use psi_to_native_verification.omg as ver;
+use psi_to_native_verification.omg;
 use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
@@ -71,24 +71,24 @@ public machine verify_published_objects_keyed_homes_roster(
     homes: @[u32],
     expected_count: u64
 ) -> u8 {
-    |ver|::verify_published_objects_keyed_homes_roster(homes, expected_count)
+    |psi_to_native_verification|::verify_published_objects_keyed_homes_roster(homes, expected_count)
 }
 
 public machine verify_published_objects_exact_commutative(
     op_kind: u8
 ) -> bool8 {
-    |ver|::verify_published_objects_exact_commutative(op_kind)
+    |psi_to_native_verification|::verify_published_objects_exact_commutative(op_kind)
 }
 
 public machine verify_provider_correspondence_direct_source(
     execution_kind: u8
 ) -> u8 {
-    |ver|::verify_provider_correspondence_direct_source(execution_kind)
+    |psi_to_native_verification|::verify_provider_correspondence_direct_source(execution_kind)
 }
 
 public machine verify_provider_correspondence_nominees(
     nominees: @[u64],
     matches: @[bool8]
 ) -> u8 {
-    |ver|::verify_provider_correspondence_nominees(nominees, matches)
+    |psi_to_native_verification|::verify_provider_correspondence_nominees(nominees, matches)
 }

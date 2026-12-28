@@ -171,9 +171,9 @@ public machine skip_line_comment(
     ensures result >= byte_index, result <= source.length
     reaches none
 {
-    let newline_pos: u64 = skip_line_comment_before_newline(source, byte_index);
-    transition newline_pos < source.length {
-        true -> newline_pos + 1u64,
+    let newline_position: u64 = skip_line_comment_before_newline(source, byte_index);
+    transition newline_position < source.length {
+        true -> newline_position + 1u64,
         false -> source.length
     }
 }

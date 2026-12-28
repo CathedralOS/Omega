@@ -137,9 +137,9 @@ impl ReleaseKind {
     }
 }
 
-fn is_integer(ty: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]) -> bool {
+fn is_integer(value_type: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]) -> bool {
     matches!(
-        ty,
+        value_type,
         ScalarType::Integer(integer)
             if !integer.is_address()
                 && sign.is_none_or(|expected| integer.sign() == expected)
@@ -932,8 +932,8 @@ impl BlockState {
     }
 }
 
-fn scalar_bit_width(ty: ScalarType) -> Option<u16> {
-    match ty {
+fn scalar_bit_width(value_type: ScalarType) -> Option<u16> {
+    match value_type {
         ScalarType::Integer(integer_type) => (!integer_type.is_address())
             .then(|| integer_type.bits())
             .flatten(),
@@ -960,8 +960,8 @@ fn is_zero_constant(value: IntegerValue) -> bool {
     matches!(value, IntegerValue::Signed(0) | IntegerValue::Unsigned(0))
 }
 
-fn is_minus_one_constant(ty: ScalarType, value: IntegerValue) -> bool {
-    match (ty, value) {
+fn is_minus_one_constant(value_type: ScalarType, value: IntegerValue) -> bool {
+    match (value_type, value) {
         (_, IntegerValue::Signed(-1)) => true,
         (ScalarType::Integer(integer_type), IntegerValue::Unsigned(unsigned_value)) => {
             match integer_type.bits() {
@@ -1099,8 +1099,8 @@ impl<'m> MachineIndex<'m> {
     fn new(machine: &'m TerminalMachine) -> Self {
         let mut defs = Vec::new();
         let mut types = Vec::new();
-        for param in machine.scalar_values() {
-            dense_set(&mut types, param.id.get(), param.scalar_type);
+        for parameter in machine.scalar_values() {
+            dense_set(&mut types, parameter.id.get(), parameter.scalar_type);
         }
         for block in &machine.blocks {
             for operation in &block.operations {
@@ -1547,14 +1547,14 @@ fn classify_thin_acquire_wrapper(
                 if aliases.contains(*value) {
                     continue;
                 }
-                let (ty, constant_value) = index.const_val(*value)?;
+                let (value_type, constant_value) = index.const_val(*value)?;
                 let valid_sentinel = match info.kind {
                     HandleKind::Posix => {
                         matches!(constant_value, IntegerValue::Signed(signed_value) if signed_value < 0)
                     }
                     HandleKind::WindowsRaw => {
                         is_zero_constant(constant_value)
-                            || is_minus_one_constant(ty, constant_value)
+                            || is_minus_one_constant(value_type, constant_value)
                     }
                 };
                 if !valid_sentinel {
@@ -1594,7 +1594,7 @@ fn match_thin_release_wrapper(
         return None;
     }
     let index = MachineIndex::new(machine);
-    for (param_idx, param) in machine.parameters.iter().enumerate() {
+    for (parameter_index, parameter) in machine.parameters.iter().enumerate() {
         let synthetic_site = AcqSite {
             block: machine.entry,
             operation: OperationId::new(1).expect("nonzero op id"),
@@ -1603,7 +1603,7 @@ fn match_thin_release_wrapper(
         entry_state.set_handle(
             synthetic_site,
             HandleState::Live {
-                aliases: ValueSet::singleton(param.id),
+                aliases: ValueSet::singleton(parameter.id),
             },
         );
         let acq_kinds = [(synthetic_site, HandleKind::Posix)];
@@ -1772,7 +1772,7 @@ fn match_thin_release_wrapper(
             for record in local_evidence {
                 insert_sorted_set(evidence, record);
             }
-            return Some(param_idx);
+            return Some(parameter_index);
         }
     }
     None
@@ -1785,7 +1785,7 @@ fn push_edge_state(
     entry_states: &mut Vec<Option<BlockState>>,
     worklist: &mut VecDeque<BlockId>,
     target_id: BlockId,
-    args: &[ValueId],
+    arguments: &[ValueId],
     mut edge_state: BlockState,
     depth: usize,
 ) {
@@ -1807,7 +1807,7 @@ fn push_edge_state(
             .parameters
             .iter()
             .position(|param| param.id == *condition)
-        && let Some(&cond_arg) = args.get(param_pos)
+        && let Some(&cond_arg) = arguments.get(param_pos)
     {
         let remap = |branch_args: &[ValueId]| -> Vec<ValueId> {
             branch_args
@@ -1817,7 +1817,7 @@ fn push_edge_state(
                         .parameters
                         .iter()
                         .position(|parameter| parameter.id == *argument)
-                        .and_then(|parameter_position| args.get(parameter_position).copied())
+                        .and_then(|parameter_position| arguments.get(parameter_position).copied())
                         .unwrap_or(*argument)
                 })
                 .collect()
@@ -1861,7 +1861,7 @@ fn push_edge_state(
         return;
     }
 
-    for (arg, param) in args.iter().zip(&target_block.parameters) {
+    for (arg, param) in arguments.iter().zip(&target_block.parameters) {
         for (_, handle_state) in &mut edge_state.handles {
             if handle_state.contains(*arg) {
                 match handle_state {
@@ -2371,8 +2371,8 @@ fn verify_wrapper_callers(
         return false;
     }
     let mut found_caller = false;
-    for func in &plan.functions {
-        let Some(caller_machine) = module.machine(func.machine) else {
+    for function in &plan.functions {
+        let Some(caller_machine) = module.machine(function.machine) else {
             return false;
         };
         let mut call_sites = Vec::new();
@@ -2434,10 +2434,10 @@ fn verify_release_boundary(
     let mut evidence = Vec::new();
     let mut found_any = false;
 
-    for func in &plan.functions {
-        let machine = module.machine(func.machine)?;
+    for function in &plan.functions {
+        let machine = module.machine(function.machine)?;
         let mut machine_sites = Vec::new();
-        for block in &func.blocks {
+        for block in &function.blocks {
             let mut original = machine
                 .block(&block.block)
                 .into_iter()
@@ -2476,7 +2476,7 @@ fn verify_release_boundary(
         ) {
             continue;
         }
-        let param_idx = match_thin_release_wrapper(
+        let parameter_index = match_thin_release_wrapper(
             machine,
             boundary,
             &machine_sites,
@@ -2499,7 +2499,7 @@ fn verify_release_boundary(
             module,
             plan,
             machine.id,
-            param_idx,
+            parameter_index,
             target_mechs,
             &raw_bytes,
             selected_machines,
@@ -2774,9 +2774,9 @@ mod tests {
     #[test]
     fn handle_state_lattice_intersects_live_aliases_unions_released_and_rejects_mismatches() {
         let v1 = ValueId::FIRST;
-        let v2 = ValueId::new(2).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
         let mut s12 = ValueSet::singleton(v1);
-        s12.insert(v2);
+        s12.insert(value_2);
         let live_12 = HandleState::Live {
             aliases: s12.clone(),
         };
@@ -2789,7 +2789,7 @@ mod tests {
             aliases: ValueSet::singleton(v1),
         };
         let rel_2 = HandleState::Released {
-            aliases: ValueSet::singleton(v2),
+            aliases: ValueSet::singleton(value_2),
         };
         assert_eq!(rel_1.join(&rel_2), HandleState::Released { aliases: s12 });
 
@@ -2854,19 +2854,26 @@ mod tests {
 
     #[test]
     fn alias_worklist_propagates_chains_fanout_and_cycles_without_unrelated_values() {
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let v4 = ValueId::new(4).unwrap();
-        let v5 = ValueId::new(5).unwrap();
-        let v6 = ValueId::new(6).unwrap();
-        let mut edges = vec![(v3, v4), (v1, v2), (v4, v1), (v2, v3), (v5, v6), (v1, v4)];
-        let aliases = collect_handle_aliases_worklist(v1, &mut edges);
-        assert!(aliases.contains(v1));
-        assert!(aliases.contains(v2));
-        assert!(aliases.contains(v3));
-        assert!(aliases.contains(v4));
-        assert!(!aliases.contains(v5));
-        assert!(!aliases.contains(v6));
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let value_4 = ValueId::new(4).unwrap();
+        let value_5 = ValueId::new(5).unwrap();
+        let value_6 = ValueId::new(6).unwrap();
+        let mut edges = vec![
+            (value_3, value_4),
+            (value_1, value_2),
+            (value_4, value_1),
+            (value_2, value_3),
+            (value_5, value_6),
+            (value_1, value_4),
+        ];
+        let aliases = collect_handle_aliases_worklist(value_1, &mut edges);
+        assert!(aliases.contains(value_1));
+        assert!(aliases.contains(value_2));
+        assert!(aliases.contains(value_3));
+        assert!(aliases.contains(value_4));
+        assert!(!aliases.contains(value_5));
+        assert!(!aliases.contains(value_6));
     }
 }

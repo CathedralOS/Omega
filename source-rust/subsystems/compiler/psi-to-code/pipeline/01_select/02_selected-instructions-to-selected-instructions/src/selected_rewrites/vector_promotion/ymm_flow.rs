@@ -133,14 +133,14 @@ pub(super) fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
 }
 
 pub(super) fn instruction_dirties_upper_ymm(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     vec256_vregs: &[bool],
     direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
 ) -> bool {
-    if wide_vector_operation(inst.kind) {
+    if wide_vector_operation(instruction.kind) {
         return true;
     }
-    if inst.operands.iter().any(|operand| {
+    if instruction.operands.iter().any(|operand| {
         vec256_vregs
             .get(operand.virtual_register.0 as usize)
             .copied()
@@ -148,7 +148,7 @@ pub(super) fn instruction_dirties_upper_ymm(
     }) {
         return true;
     }
-    if let Some(target_machine) = direct_call_target(&inst.kind) {
+    if let Some(target_machine) = direct_call_target(&instruction.kind) {
         return direct_callee_dirty(target_machine);
     }
     false
@@ -194,15 +194,19 @@ pub(super) fn compute_upper_ymm_states(
             let Some(mut state) = in_state[block_index] else {
                 continue;
             };
-            for inst in &block.instructions {
-                if inst.kind == SelectedInstructionKind::VZeroUpper {
+            for instruction in &block.instructions {
+                if instruction.kind == SelectedInstructionKind::VZeroUpper {
                     state = UpperYmmState::Clean;
-                } else if instruction_dirties_upper_ymm(inst, vec256_vregs, direct_callee_dirty) {
+                } else if instruction_dirties_upper_ymm(
+                    instruction,
+                    vec256_vregs,
+                    direct_callee_dirty,
+                ) {
                     state = UpperYmmState::Dirty;
                 }
             }
-            let term_inst = terminator_instruction(&block.terminator);
-            if instruction_dirties_upper_ymm(term_inst, vec256_vregs, direct_callee_dirty) {
+            let term_instruction = terminator_instruction(&block.terminator);
+            if instruction_dirties_upper_ymm(term_instruction, vec256_vregs, direct_callee_dirty) {
                 state = UpperYmmState::Dirty;
             }
             if out_state[block_index] != Some(state) {
@@ -277,16 +281,20 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
             else {
                 continue;
             };
-            for inst in &block.instructions {
-                if inst.kind == SelectedInstructionKind::VZeroUpper {
+            for instruction in &block.instructions {
+                if instruction.kind == SelectedInstructionKind::VZeroUpper {
                     dirty = false;
-                } else if instruction_dirties_upper_ymm(inst, &vec256_vregs, direct_callee_dirty) {
+                } else if instruction_dirties_upper_ymm(
+                    instruction,
+                    &vec256_vregs,
+                    direct_callee_dirty,
+                ) {
                     avx_proven = true;
                     dirty = true;
                 }
             }
-            let term_inst = terminator_instruction(&block.terminator);
-            if instruction_dirties_upper_ymm(term_inst, &vec256_vregs, direct_callee_dirty) {
+            let term_instruction = terminator_instruction(&block.terminator);
+            if instruction_dirties_upper_ymm(term_instruction, &vec256_vregs, direct_callee_dirty) {
                 avx_proven = true;
                 dirty = true;
             }
@@ -327,24 +335,25 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
         else {
             continue;
         };
-        for inst in &block.instructions {
-            if inst.kind == SelectedInstructionKind::VZeroUpper {
+        for instruction in &block.instructions {
+            if instruction.kind == SelectedInstructionKind::VZeroUpper {
                 if !avx_proven {
                     return Err(VZeroUpperVerificationError::VZeroUpperOnNonAvxPath {
                         block: block.id,
-                        instruction: inst.id,
+                        instruction: instruction.id,
                         avx_proven,
                     });
                 }
                 dirty = false;
-            } else if call_needs_vzeroupper(&inst.kind) {
+            } else if call_needs_vzeroupper(&instruction.kind) {
                 if dirty {
                     return Err(VZeroUpperVerificationError::DirtyUpperYmmAtCallBoundary {
                         block: block.id,
-                        instruction: inst.id,
+                        instruction: instruction.id,
                     });
                 }
-            } else if instruction_dirties_upper_ymm(inst, &vec256_vregs, direct_callee_dirty) {
+            } else if instruction_dirties_upper_ymm(instruction, &vec256_vregs, direct_callee_dirty)
+            {
                 avx_proven = true;
                 dirty = true;
             }

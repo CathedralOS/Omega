@@ -17,7 +17,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_ty = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::Boolean;
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -42,7 +42,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
             operation: OperationId::new(1).unwrap(),
             result: Some(LegalizedValueDefinition {
                 value: v_cond,
-                scalar_type: bool_ty,
+                scalar_type: bool_type,
                 definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
                     block: BlockId::new(1).unwrap(),
                     node: 0,
@@ -130,7 +130,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
             operation: OperationId::new(2).unwrap(),
             result: Some(LegalizedValueDefinition {
                 value: ValueId::new(5).unwrap(),
-                scalar_type: bool_ty,
+                scalar_type: bool_type,
                 definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
                     block: BlockId::new(2).unwrap(),
                     node: 0,
@@ -145,7 +145,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
             edge: EdgeId::new(3).unwrap(),
             value: LegalizedScalarReturnValue::Value {
                 value: ValueId::new(5).unwrap(),
-                scalar_type: bool_ty,
+                scalar_type: bool_type,
             },
             work: vec![].into(),
             effect,
@@ -166,7 +166,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_ty = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::Boolean;
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -192,7 +192,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 operation: OperationId::new(1).unwrap(),
                 result: Some(LegalizedValueDefinition {
                     value: v_cond,
-                    scalar_type: bool_ty,
+                    scalar_type: bool_type,
                     definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
                         block: BlockId::new(1).unwrap(),
                         node: 0,
@@ -255,7 +255,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 operation: OperationId::new(2).unwrap(),
                 result: Some(LegalizedValueDefinition {
                     value: v_not,
-                    scalar_type: bool_ty,
+                    scalar_type: bool_type,
                     definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
                         block: BlockId::new(3).unwrap(),
                         node: 0,
@@ -271,7 +271,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                 value: if return_not {
                     LegalizedScalarReturnValue::Value {
                         value: v_not,
-                        scalar_type: bool_ty,
+                        scalar_type: bool_type,
                     }
                 } else {
                     LegalizedScalarReturnValue::Value {
@@ -341,13 +341,13 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u64_closed =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let elem_ty = StructuralTypeId::new(1).unwrap();
-    let regs_ty = StructuralTypeId::new(2).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
+    let registers_type = StructuralTypeId::new(2).unwrap();
     let types = vec![
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             requires: Vec::new(),
-            id: elem_ty,
+            id: element_type,
             identity: TerminalIdentityIndex(1),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -362,7 +362,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             requires: Vec::new(),
-            id: regs_ty,
+            id: registers_type,
             identity: TerminalIdentityIndex(2),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -373,7 +373,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::FixedArray {
-                element: elem_ty,
+                element: element_type,
                 length: ArrayExtent::Literal(15),
             },
         },
@@ -417,10 +417,10 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             },
         )
         .unwrap();
-        let semantic_param = StructuralParameterDeclaration {
+        let semantic_parameter = StructuralParameterDeclaration {
             place: regs_place,
             position: 0,
-            structural_type: regs_ty,
+            structural_type: registers_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
@@ -428,9 +428,9 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             additional_input_qualifications: Vec::new(),
         };
         let shape = ValueShape::integer(8, 8);
-        let target_param = TargetStructuralParameter {
+        let target_parameter = TargetStructuralParameter {
             place: regs_place,
-            structural_type: regs_ty,
+            structural_type: registers_type,
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
             projected_qualifications: vec![].into(),
@@ -451,8 +451,8 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 result: None,
                 structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
                 parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
-                    semantic: semantic_param,
-                    target: target_param,
+                    semantic: semantic_parameter,
+                    target: target_parameter,
                 }]),
                 structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                     id: regs_place,
@@ -486,20 +486,25 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             for raw_id in 1..=kind.input_count() as u64 {
                 let value_id = ValueId::new(raw_id).unwrap();
                 let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
-                let reg = builder.register(value_id, site, u64_closed).unwrap();
-                builder.definitions.push((value_id, reg, site, u64_closed));
-                expected_regs.push(reg);
+                let register = builder.register(value_id, site, u64_closed).unwrap();
+                builder
+                    .definitions
+                    .push((value_id, register, site, u64_closed));
+                expected_regs.push(register);
             }
             let ptr_val = ValueId::new(99).unwrap();
-            let ptr_reg = builder
+            let pointer_register = builder
                 .register(
                     ptr_val,
                     ValueDefinitionSite::FunctionParameter(0),
                     u64_closed,
                 )
                 .unwrap();
-            builder.transport.pointers.push((regs_place, ptr_reg));
-            expected_regs.push(ptr_reg);
+            builder
+                .transport
+                .pointers
+                .push((regs_place, pointer_register));
+            expected_regs.push(pointer_register);
 
             let selected = super::build(
                 &super::BranchPlan::default(),
@@ -536,13 +541,13 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 &actual_regs[..kind.input_count()],
                 &expected_regs[..kind.input_count()]
             );
-            let regs_ptr_reg = *actual_regs.last().unwrap();
+            let registers_pointer_register = *actual_regs.last().unwrap();
             assert!(
-                regs_ptr_reg == ptr_reg
+                registers_pointer_register == pointer_register
                     || builder.instructions.iter().any(|inst| {
                         inst.kind == selected_instructions::SelectedInstructionKind::CopyI64
-                            && inst.operands[0].virtual_register == ptr_reg
-                            && inst.operands[1].virtual_register == regs_ptr_reg
+                            && inst.operands[0].virtual_register == pointer_register
+                            && inst.operands[1].virtual_register == registers_pointer_register
                     })
             );
             assert_eq!(builder.transport.memory.len(), 1);
@@ -561,17 +566,22 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             for raw_id in 1..=kind.input_count() as u64 {
                 let value_id = ValueId::new(raw_id).unwrap();
                 let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
-                let reg = builder.register(value_id, site, u64_closed).unwrap();
-                builder.definitions.push((value_id, reg, site, u64_closed));
+                let register = builder.register(value_id, site, u64_closed).unwrap();
+                builder
+                    .definitions
+                    .push((value_id, register, site, u64_closed));
             }
-            let ptr_reg = builder
+            let pointer_register = builder
                 .register(
                     ValueId::new(99).unwrap(),
                     ValueDefinitionSite::FunctionParameter(0),
                     u64_closed,
                 )
                 .unwrap();
-            builder.transport.pointers.push((regs_place, ptr_reg));
+            builder
+                .transport
+                .pointers
+                .push((regs_place, pointer_register));
             assert!(
                 super::build(
                     &super::BranchPlan::default(),
@@ -596,8 +606,10 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
         for raw_id in 1..=3u64 {
             let value_id = ValueId::new(raw_id).unwrap();
             let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
-            let reg = builder.register(value_id, site, u64_closed).unwrap();
-            builder.definitions.push((value_id, reg, site, u64_closed));
+            let register = builder.register(value_id, site, u64_closed).unwrap();
+            builder
+                .definitions
+                .push((value_id, register, site, u64_closed));
         }
         assert!(
             super::build(
@@ -640,15 +652,15 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
     };
 
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
     let frame5_ty = StructuralTypeId::new(2).unwrap();
     let frame6_ty = StructuralTypeId::new(3).unwrap();
-    let ack_ty = StructuralTypeId::new(4).unwrap();
+    let ack_type = StructuralTypeId::new(4).unwrap();
     let types = vec![
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             requires: Vec::new(),
-            id: elem_ty,
+            id: element_type,
             identity: TerminalIdentityIndex(1),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -674,7 +686,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::FixedArray {
-                element: elem_ty,
+                element: element_type,
                 length: ArrayExtent::Literal(5),
             },
         },
@@ -692,14 +704,14 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::FixedArray {
-                element: elem_ty,
+                element: element_type,
                 length: ArrayExtent::Literal(6),
             },
         },
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             requires: Vec::new(),
-            id: ack_ty,
+            id: ack_type,
             identity: TerminalIdentityIndex(4),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -752,7 +764,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
         )
         .unwrap();
         let frame_shape = ValueShape::borrowed_reference(frame_bytes, 8);
-        let mut params = vec![LegalizedCallUnitParameter {
+        let mut parameters = vec![LegalizedCallUnitParameter {
             semantic: StructuralParameterDeclaration {
                 place: frame_place,
                 position: 0,
@@ -782,11 +794,11 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
         }];
         if with_ack {
             let ack_shape = ValueShape::integer(0, 1);
-            params.push(LegalizedCallUnitParameter {
+            parameters.push(LegalizedCallUnitParameter {
                 semantic: StructuralParameterDeclaration {
                     place: ack_place,
                     position: 1,
-                    structural_type: ack_ty,
+                    structural_type: ack_type,
                     multiplicity: StructuralMultiplicity::Linear,
                     access: StructuralAccess::Owned,
                     qualifications: vec![],
@@ -795,7 +807,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                 },
                 target: TargetStructuralParameter {
                     place: ack_place,
-                    structural_type: ack_ty,
+                    structural_type: ack_type,
                     access: StructuralAccess::Owned,
                     multiplicity: StructuralMultiplicity::Linear,
                     projected_qualifications: vec![].into(),
@@ -821,7 +833,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
-                parameters: params.into(),
+                parameters: parameters.into(),
                 structural_places: places.into(),
                 entry_claims: std::sync::Arc::from([]),
                 block_entry_claims: std::sync::Arc::from([]),
@@ -923,11 +935,11 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
         input: 0,
         output: 0,
     };
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
-    let b3 = BlockId::new(3).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
+    let block_3 = BlockId::new(3).unwrap();
     let make_block = |cmp: Rel| LegalizedScalarBlock {
-        id: b1,
+        id: block_1,
         parameters: vec![],
         structural_parameters: Default::default(),
         instructions: vec![LegalizedScalarInstruction {
@@ -935,7 +947,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
             result: Some(LegalizedValueDefinition {
                 value: v_cond,
                 definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
-                    block: b1,
+                    block: block_1,
                     node: 0,
                 },
                 scalar_type: ClosedScalarType::Boolean,
@@ -957,7 +969,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
             condition: v_cond,
             when_true: LegalizedScalarSuccessor {
                 edge: EdgeId::new(1).unwrap(),
-                target: b2,
+                target: block_2,
                 bindings: vec![],
                 work: vec![].into(),
                 structural_bindings: vec![],
@@ -965,7 +977,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
             },
             when_false: LegalizedScalarSuccessor {
                 edge: EdgeId::new(2).unwrap(),
-                target: b3,
+                target: block_3,
                 bindings: vec![],
                 work: vec![].into(),
                 structural_bindings: vec![],
@@ -992,7 +1004,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
             provenance: Default::default(),
             call_plan: call_plan.clone(),
             parameters: vec![],
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![block],
         };
@@ -1039,9 +1051,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
 
     let u64_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
-    let b3 = BlockId::new(3).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
+    let block_3 = BlockId::new(3).unwrap();
     let v_x = ValueId::new(1).unwrap();
     let v_one = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -1050,7 +1062,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         output: 0,
     };
     let make_block = |predicate: LegalizedScalarComparison| LegalizedScalarBlock {
-        id: b1,
+        id: block_1,
         parameters: vec![],
         structural_parameters: Default::default(),
         instructions: vec![
@@ -1059,7 +1071,10 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
                 result: Some(LegalizedValueDefinition {
                     value: v_one,
-                    definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
+                    definition_site: ValueDefinitionSite::Node {
+                        block: block_1,
+                        node: 0,
+                    },
                     scalar_type: u64_ty,
                 }),
                 work: vec![].into(),
@@ -1077,7 +1092,10 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 },
                 result: Some(LegalizedValueDefinition {
                     value: v_cond,
-                    definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
+                    definition_site: ValueDefinitionSite::Node {
+                        block: block_1,
+                        node: 1,
+                    },
                     scalar_type: ClosedScalarType::Boolean,
                 }),
                 work: vec![].into(),
@@ -1089,7 +1107,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             condition: v_cond,
             when_true: LegalizedScalarSuccessor {
                 edge: EdgeId::new(1).unwrap(),
-                target: b2,
+                target: block_2,
                 bindings: vec![],
                 work: vec![].into(),
                 structural_bindings: vec![],
@@ -1097,7 +1115,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             },
             when_false: LegalizedScalarSuccessor {
                 edge: EdgeId::new(2).unwrap(),
-                target: b3,
+                target: block_3,
                 bindings: vec![],
                 work: vec![].into(),
                 structural_bindings: vec![],
@@ -1137,9 +1155,13 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         provenance: Default::default(),
         call_plan: dummy_call_plan.clone(),
         parameters: vec![],
-        entry_block: b1,
+        entry_block: block_1,
         structural: None,
-        blocks: vec![entry_block, empty_return(b2, 3), empty_return(b3, 4)],
+        blocks: vec![
+            entry_block,
+            empty_return(block_2, 3),
+            empty_return(block_3, 4),
+        ],
     };
     let shared = |mut function: LegalizedScalarFunction| {
         let LegalizedScalarTerminator::Return(returned) = &mut function.blocks[1].terminator else {
@@ -1186,12 +1208,12 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 scalar_type: u64_ty,
                 placement: call_plan.parameters[0].clone(),
             }],
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![
                 make_block(LegalizedScalarComparison::LessOrEqual),
-                empty_return(b2, 3),
-                empty_return(b3, 4),
+                empty_return(block_2, 3),
+                empty_return(block_3, 4),
             ],
         };
         let function = shared(function);
@@ -1227,7 +1249,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 None,
             );
             let compare_row = &function.blocks[0].instructions[1];
-            let cond_reg = boolean_value::emit(
+            let cond_register = boolean_value::emit(
                 compare_row,
                 &immediate_constants,
                 builder,
@@ -1236,8 +1258,11 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             .unwrap();
             builder.definitions.push((
                 v_cond,
-                cond_reg,
-                ValueDefinitionSite::Node { block: b1, node: 1 },
+                cond_register,
+                ValueDefinitionSite::Node {
+                    block: block_1,
+                    node: 1,
+                },
                 ClosedScalarType::Boolean,
             ));
             let terminator = build(
@@ -1293,13 +1318,13 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
     use semantic_vocabulary::IntegerValue;
     use target::NativeTarget;
 
-    let bool_ty = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::Boolean;
     let v_b = ValueId::new(1).unwrap();
     let v_const = ValueId::new(2).unwrap();
     let v_eq = ValueId::new(3).unwrap();
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
-    let b3 = BlockId::new(3).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
+    let block_3 = BlockId::new(3).unwrap();
     let effect = EffectLink {
         input: 0,
         output: 0,
@@ -1322,7 +1347,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
         for (const_val, negate) in [(true, false), (false, false), (true, true), (false, true)] {
             let expect_branch_zero = !const_val ^ negate;
             let mut block = LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
                 instructions: vec![
@@ -1333,8 +1358,11 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                         )),
                         result: Some(LegalizedValueDefinition {
                             value: v_const,
-                            definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
-                            scalar_type: bool_ty,
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_1,
+                                node: 0,
+                            },
+                            scalar_type: bool_type,
                         }),
                         work: vec![].into(),
                         effect,
@@ -1344,15 +1372,18 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                         operation: OperationId::new(2).unwrap(),
                         kind: LegalizedScalarInstructionKind::Compare {
                             predicate: LegalizedScalarComparison::Equal,
-                            operand_type: bool_ty,
-                            right_operand_type: bool_ty,
+                            operand_type: bool_type,
+                            right_operand_type: bool_type,
                             left: v_b,
                             right: v_const,
                         },
                         result: Some(LegalizedValueDefinition {
                             value: v_eq,
-                            definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
-                            scalar_type: bool_ty,
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_1,
+                                node: 1,
+                            },
+                            scalar_type: bool_type,
                         }),
                         work: vec![].into(),
                         effect,
@@ -1363,7 +1394,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                     condition: v_eq,
                     when_true: LegalizedScalarSuccessor {
                         edge: EdgeId::new(1).unwrap(),
-                        target: b2,
+                        target: block_2,
                         bindings: Vec::new(),
                         work: Vec::new().into(),
                         structural_bindings: Vec::new(),
@@ -1371,7 +1402,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                     },
                     when_false: LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
-                        target: b3,
+                        target: block_3,
                         bindings: Vec::new(),
                         work: Vec::new().into(),
                         structural_bindings: Vec::new(),
@@ -1388,8 +1419,11 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                     kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_eq },
                     result: Some(LegalizedValueDefinition {
                         value: negated,
-                        definition_site: ValueDefinitionSite::Node { block: b1, node: 2 },
-                        scalar_type: bool_ty,
+                        definition_site: ValueDefinitionSite::Node {
+                            block: block_1,
+                            node: 2,
+                        },
+                        scalar_type: bool_type,
                     }),
                     work: vec![].into(),
                     effect,
@@ -1418,12 +1452,12 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 parameters: vec![legalized_operations::LegalizedScalarParameter {
                     value: v_b,
                     definition_site: ValueDefinitionSite::FunctionParameter(0),
-                    scalar_type: bool_ty,
+                    scalar_type: bool_type,
                     placement: call_plan.parameters[0].clone(),
                 }],
-                entry_block: b1,
+                entry_block: block_1,
                 structural: None,
-                blocks: vec![block, empty_return(b2, 3), empty_return(b3, 4)],
+                blocks: vec![block, empty_return(block_2, 3), empty_return(block_3, 4)],
             };
             let geometry = NativeGeometry::new(&[], target).unwrap();
             let source = NativeFunction::new(&function, &geometry);
@@ -1456,7 +1490,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                     edge: EdgeId::new(3).unwrap(),
                     value: LegalizedScalarReturnValue::Value {
                         value: v_const,
-                        scalar_type: bool_ty,
+                        scalar_type: bool_type,
                     },
                     work: vec![].into(),
                     effect,
@@ -1478,8 +1512,8 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
 
             with_builder(target, |builder, _| {
                 let b_site = ValueDefinitionSite::FunctionParameter(0);
-                let b_reg = builder.register(v_b, b_site, bool_ty).unwrap();
-                builder.definitions.push((v_b, b_reg, b_site, bool_ty));
+                let b_reg = builder.register(v_b, b_site, bool_type).unwrap();
+                builder.definitions.push((v_b, b_reg, b_site, bool_type));
                 builder.required_values =
                     crate::instruction_selection::selection::transport::value_transport::required_values(&function, &[], Default::default());
                 let terminator = build(
@@ -1552,12 +1586,12 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_ty = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::Boolean;
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
     let call_plan = evaluate_call_plan(
         CallingPolicy::native_for_target(HOST()),
         &CallSignature {
@@ -1600,20 +1634,20 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
         call_plan: call_plan.clone(),
         structural: None,
         parameters: Vec::new(),
-        entry_block: b1,
+        entry_block: block_1,
         blocks: vec![
             LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
                 instructions: vec![LegalizedScalarInstruction {
                     operation: OperationId::new(1).unwrap(),
                     result: Some(LegalizedValueDefinition {
                         value: v_cond,
-                        scalar_type: bool_ty,
+                        scalar_type: bool_type,
                         definition_site:
                             operation_evidence::provenance::ValueDefinitionSite::Node {
-                                block: b1,
+                                block: block_1,
                                 node: 0,
                             },
                     }),
@@ -1635,7 +1669,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                     condition: v_cond,
                     when_true: LegalizedScalarSuccessor {
                         edge: EdgeId::new(1).unwrap(),
-                        target: b2,
+                        target: block_2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         work: Vec::new().into(),
@@ -1643,7 +1677,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                     },
                     when_false: LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
-                        target: b2,
+                        target: block_2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
                         work: Vec::new().into(),
@@ -1657,7 +1691,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                 },
             },
             LegalizedScalarBlock {
-                id: b2,
+                id: block_2,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
                 instructions: Vec::new(),

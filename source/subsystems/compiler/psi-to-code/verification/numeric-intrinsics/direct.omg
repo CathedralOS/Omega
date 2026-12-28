@@ -2,7 +2,7 @@
 // deployment verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/direct.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use catalog.omg as cat;
 
 // TargetProfile tags matching `target_profile.omg`.
@@ -48,7 +48,7 @@ public machine deployed_fma(
         has_avx: false,
         has_fma3: false
     };
-    let valid_fmt: bool8 = format == |sc|::IEEE_FMT_BINARY32 || format == |sc|::IEEE_FMT_BINARY64;
+    let valid_fmt: bool8 = format == |scalars|::IEEE_FMT_BINARY32 || format == |scalars|::IEEE_FMT_BINARY64;
     let outcome: DeployedFmaResult = match !profile_is_x86_64(profile) || !valid_fmt {
         true -> DeployedFmaResult { error: FMA_ERR_NOT_X86_PROFILE, provider: empty },
         _ ->

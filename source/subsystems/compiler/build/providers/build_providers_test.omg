@@ -3,18 +3,18 @@
 // `acceptance/service_roles.rs`, `acceptance.rs`, `plans/evaluated_bindings.rs`,
 // and `plans/service_schemas.rs`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
-use {build_provider_closure_recovery}/closure_recovery.omg as cr;
-use {build_providers_settled_roster}/settled_roster.omg as ros;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/image/foreign_locator.omg as fl;
-use validation/acceptance.omg as acc;
-use model/evaluated_bindings.omg as eb;
-use model/plans.omg as pl;
-use model/service_schemas.omg as ss;
-use validation/selections.omg as sel;
-use validation/review_index.omg as ri;
+use {wire}/hashes/digest_encoder.omg;
+use {build_provider_schema_method_validation}/schema_method_validation.omg;
+use {build_provider_closure_recovery}/closure_recovery.omg;
+use {build_providers_settled_roster}/settled_roster.omg;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/foreign_locator.omg;
+use validation/acceptance.omg;
+use model/evaluated_bindings.omg;
+use model/plans.omg;
+use model/service_schemas.omg;
+use validation/selections.omg;
+use validation/review_index.omg;
 
 const DECL_CONSOLE: [u8; 7] = "Console";
 const DECL_FS: [u8; 10] = "Filesystem";
@@ -23,9 +23,9 @@ const PRODUCER_BUILD_OP: [u8; 16] = "pkg::build::bind";
 const TARGET_X64_NAME: [u8; 12] = "linux_x86_64";
 
 public data BuildProvidersTestBufs {
-    receipt_a: |eb|::EvaluatedBindingReceipt;
-    receipt_b: |eb|::EvaluatedBindingReceipt;
-    enc: |dde|::DomainDigestEncoder;
+    receipt_a: |evaluated_bindings|::EvaluatedBindingReceipt;
+    receipt_b: |evaluated_bindings|::EvaluatedBindingReceipt;
+    enc: |digest_encoder|::DomainDigestEncoder;
 }
 
 public trait BuildProvidersTests {
@@ -46,11 +46,11 @@ public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
 
 machine short_text(
     text: @[u8]
-) -> |pl|::ShortText
+) -> |plans|::ShortText
     crashes? Trap
 {
-    mutable out: |pl|::ShortText;
-    require_true(|pl|::try_make_short_text(text, @mutable out));
+    mutable out: |plans|::ShortText;
+    require_true(|plans|::try_make_short_text(text, @mutable out));
     out
 }
 
@@ -118,16 +118,16 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
             true -> {
                 let target: u8 = tag as u8;
                 let expected: u8 = match target {
-                    1u8 -> |acc|::ROLE_PROCESS_EXIT,
-                    2u8 -> |acc|::ROLE_FILESYSTEM_HOST,
-                    3u8 -> |acc|::ROLE_TIME_HOST,
-                    10u8 -> |acc|::ROLE_CONSOLE_IO,
-                    _ -> |acc|::ROLE_INVALID
+                    1u8 -> |acceptance|::ROLE_PROCESS_EXIT,
+                    2u8 -> |acceptance|::ROLE_FILESYSTEM_HOST,
+                    3u8 -> |acceptance|::ROLE_TIME_HOST,
+                    10u8 -> |acceptance|::ROLE_CONSOLE_IO,
+                    _ -> |acceptance|::ROLE_INVALID
                 };
-                let got: u8 = |acc|::role_from_canonical_tag(target);
+                let got: u8 = |acceptance|::role_from_canonical_tag(target);
                 require_true(got == expected);
-                match got != |acc|::ROLE_INVALID {
-                    true -> require_true(|acc|::role_canonical_tag(got) == target),
+                match got != |acceptance|::ROLE_INVALID {
+                    true -> require_true(|acceptance|::role_canonical_tag(got) == target),
                     _ -> {}
                 };
                 sweep(tag + 1u64)
@@ -148,107 +148,107 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     let plan: [u8; 32] = fill32(5u8);
 
     // ConsoleIo accepts ProcessInput/ProcessOutput, refuses ProcessTermination.
-    mutable scratch: [|acc|::ServiceTerminalAuthorityPermission; 2];
-    mutable rows: [|acc|::ServiceTerminalAuthorityPermission; 2];
+    mutable scratch: [|acceptance|::ServiceTerminalAuthorityPermission; 2];
+    mutable rows: [|acceptance|::ServiceTerminalAuthorityPermission; 2];
     mutable bytes: [u8; 1024];
-    mutable ids: [|acc|::TextSpan; 3];
+    mutable ids: [|acceptance|::TextSpan; 3];
     let source_text: [u8; 31] = "Console::operationConsole::read";
-    let source_spans: [|acc|::TextSpan; 2] = [
-        |acc|::TextSpan { start: 0, len: 18 },
-        |acc|::TextSpan { start: 18, len: 13 }
+    let source_spans: [|acceptance|::TextSpan; 2] = [
+        |acceptance|::TextSpan { start: 0, len: 18 },
+        |acceptance|::TextSpan { start: 18, len: 13 }
     ];
     let op_id: u32 = 0u32;
     let read_id: u32 = 1u32;
-    mutable perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
-    perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
+    mutable perms: [|acceptance|::ServiceTerminalAuthorityPermission; 2];
+    perms[0u64] = |acceptance|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
         requirement_identity: op_id,
-        permitted_mask: |acc|::AUTH_PROCESS_INPUT
+        permitted_mask: |acceptance|::AUTH_PROCESS_INPUT
     };
-    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_OK);
 
-    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_OUTPUT;
-    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    perms[0u64].permitted_mask = |acceptance|::AUTH_PROCESS_OUTPUT;
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_OK);
 
-    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_TERMINATION;
-    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+    perms[0u64].permitted_mask = |acceptance|::AUTH_PROCESS_TERMINATION;
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
 
     // Schema digest mismatch is refused.
-    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_INPUT;
+    perms[0u64].permitted_mask = |acceptance|::AUTH_PROCESS_INPUT;
     perms[0u64].service_schema = other_schema;
-    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_ERR_SCHEMA_MISMATCH);
 
     // Duplicate requirement identity is refused; distinct requirements succeed and sort.
     perms[0u64].service_schema = schema;
     perms[1u64] = perms[0u64];
-    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_ERR_DUPLICATE_REQ);
 
     perms[0u64].requirement_identity = read_id;
     perms[1u64].requirement_identity = op_id;
-    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_OK);
     require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
-    require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 1u32, 2u32) < 0i8);
-    require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 99u32, 0u32) == |acc|::CMP_ERR_OOB);
-    mutable bad_spans: [|acc|::TextSpan; 2];
-    bad_spans[0] = |acc|::TextSpan { start: 4090u32, len: 20u32 };
-    bad_spans[1] = |acc|::TextSpan { start: 0u32, len: 1u32 };
-    require_true(|acc|::id_slice_cmp(@bytes[..], @bad_spans[..], 2, 0u32, 1u32) == |acc|::CMP_ERR_OOB);
+    require_true(|acceptance|::id_slice_cmp(@bytes[..], @ids[..], 3, 1u32, 2u32) < 0i8);
+    require_true(|acceptance|::id_slice_cmp(@bytes[..], @ids[..], 3, 99u32, 0u32) == |acceptance|::CMP_ERR_OOB);
+    mutable bad_spans: [|acceptance|::TextSpan; 2];
+    bad_spans[0] = |acceptance|::TextSpan { start: 4090u32, len: 20u32 };
+    bad_spans[1] = |acceptance|::TextSpan { start: 0u32, len: 1u32 };
+    require_true(|acceptance|::id_slice_cmp(@bytes[..], @bad_spans[..], 2, 0u32, 1u32) == |acceptance|::CMP_ERR_OOB);
 
     // The two overlapping names need more than the available output storage.
     mutable ovf_text: [u8; 601];
-    mutable ovf_spans: [|acc|::TextSpan; 2];
+    mutable ovf_spans: [|acceptance|::TextSpan; 2];
     ovf_text[0u64] = 97u8;
     ovf_text[1u64] = 98u8;
-    ovf_spans[0u64] = |acc|::TextSpan { start: 0u32, len: 600u32 };
-    ovf_spans[1u64] = |acc|::TextSpan { start: 1u32, len: 600u32 };
-    mutable ovf_perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
-    ovf_perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
+    ovf_spans[0u64] = |acceptance|::TextSpan { start: 0u32, len: 600u32 };
+    ovf_spans[1u64] = |acceptance|::TextSpan { start: 1u32, len: 600u32 };
+    mutable ovf_perms: [|acceptance|::ServiceTerminalAuthorityPermission; 2];
+    ovf_perms[0u64] = |acceptance|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
         requirement_identity: 0u32,
-        permitted_mask: |acc|::AUTH_PROCESS_INPUT
+        permitted_mask: |acceptance|::AUTH_PROCESS_INPUT
     };
-    ovf_perms[1u64] = |acc|::ServiceTerminalAuthorityPermission {
+    ovf_perms[1u64] = |acceptance|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
         requirement_identity: 1u32,
-        permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
+        permitted_mask: |acceptance|::AUTH_PROCESS_OUTPUT
     };
     // Fill remaining 600 bytes with printable ASCII 'x' so validation accepts the spans.
     fill_ascii(@mutable ovf_text[2..601], 0u64);
-    require_true(accept(@ovf_perms[..2], @ovf_text[..], @ovf_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CAPACITY);
+    require_true(accept(@ovf_perms[..2], @ovf_text[..], @ovf_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acceptance|::ACC_BIND_ERR_CAPACITY);
     require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
     require_true(ids[0].len == 0 && ids[1].len == REQ_CONSOLE_OP.length && bytes[0] == REQ_CONSOLE_OP[0]);
 
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
-    require_true(check_binding(|acc|::ROLE_FILESYSTEM_HOST, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_OK);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
+    require_true(check_binding(|acceptance|::ROLE_FILESYSTEM_HOST, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_OK);
     let c1_control: [u8; 2] = [194u8, 159u8];
     let malformed: [u8; 2] = [194u8, 32u8];
     let non_ascii: [u8; 2] = [195u8, 159u8];
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @c1_control[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_DECL_PATH);
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @malformed[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_DECL_PATH);
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @non_ascii[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @c1_control[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_ERR_INVALID_DECL_PATH);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @malformed[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_ERR_INVALID_DECL_PATH);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @non_ascii[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_OK);
     mutable long_path: [u8; 96];
     fill_ascii(@mutable long_path[..], 0);
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..1]) == |acc|::ACC_BIND_OK);
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..0]) == |acc|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
-    let original: |acc|::TextSpan = ids[2];
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..1]) == |acceptance|::ACC_BIND_OK);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..0]) == |acceptance|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
+    let original: |acceptance|::TextSpan = ids[2];
     ids[2] = ids[1];
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_ERR_DUPLICATE_REQ);
     ids[2] = original;
     rows[1].requirement_identity = 1u32;
-    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
+    require_true(check_binding(|acceptance|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acceptance|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
 
     machine check_binding(
         role: u8,
         path: @[u8],
         selected: bool8,
         digest: [u8; 32],
-        permissions: @[|acc|::ServiceTerminalAuthorityPermission],
+        permissions: @[|acceptance|::ServiceTerminalAuthorityPermission],
         names: @[u8],
-        spans: @[|acc|::TextSpan]
+        spans: @[|acceptance|::TextSpan]
     ) -> u8 {
-        |acc|::validate_accepted_binding(
-            |acc|::AcceptedSemanticBinding {
+        |acceptance|::validate_accepted_binding(
+            |acceptance|::AcceptedSemanticBinding {
                 role: role,
                 package_digest: fill32(7u8),
                 normalized_schema_digest: fill32(3u8),
@@ -263,17 +263,17 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     }
 
     machine accept(
-        permissions: @[|acc|::ServiceTerminalAuthorityPermission],
+        permissions: @[|acceptance|::ServiceTerminalAuthorityPermission],
         input: @[u8],
-        input_spans: @[|acc|::TextSpan],
-        work: @mutable [|acc|::ServiceTerminalAuthorityPermission],
-        destination: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+        input_spans: @[|acceptance|::TextSpan],
+        work: @mutable [|acceptance|::ServiceTerminalAuthorityPermission],
+        destination: @mutable [|acceptance|::ServiceTerminalAuthorityPermission],
         names: @mutable [u8],
-        spans: @mutable [|acc|::TextSpan]
+        spans: @mutable [|acceptance|::TextSpan]
     ) -> u8 {
         let expected: [u8; 32] = fill32(3u8);
-        |acc|::accepted_binding_validate_and_reintern_permissions_into(
-            |acc|::ROLE_CONSOLE_IO,
+        |acceptance|::accepted_binding_validate_and_reintern_permissions_into(
+            |acceptance|::ROLE_CONSOLE_IO,
             @expected,
             permissions,
             input,
@@ -304,43 +304,47 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
 }
 
 public machine test_evaluated_binding_receipt_identity_and_build_origin(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    mutable table: |acc|::IdentityCursor = |acc|::IdentityCursor { text_len: 0, entries_len: 1 };
+    mutable table: |acceptance|::IdentityCursor = |acceptance|::IdentityCursor { text_len: 0, entries_len: 1 };
     mutable bytes: [u8; 128];
-    mutable identities: [|acc|::TextSpan; 3];
-    let syscall: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    mutable identities: [|acceptance|::TextSpan; 3];
+    let syscall: |foreign_locator|::Digest32Result = |foreign_locator|::evaluated_syscall_identity_digest(
+        @mutable buffers.enc,
+        |target_profile|::PROFILE_LINUX_X64,
+        60u32
+    );
     require_true(syscall.ok);
-    mutable inputs: |eb|::EvaluatedBindingInputs = receipt_inputs();
+    mutable inputs: |evaluated_bindings|::EvaluatedBindingInputs = receipt_inputs();
     inputs.locator_identity_digest = syscall.digest;
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         inputs,
         @PRODUCER_BUILD_OP[..],
         @mutable table,
         @mutable bytes[..],
         @mutable identities[..],
-        @mutable bufs.enc,
-        @mutable bufs.receipt_a
-    ) == |eb|::EVAL_BIND_OK);
-    let base_id: [u8; 32] = bufs.receipt_a.identity;
-    require_true(!|acc|::digest32_is_zero(@base_id[..]) && bufs.receipt_a.producer_callable_identity == 1u32);
+        @mutable buffers.enc,
+        @mutable buffers.receipt_a
+    ) == |evaluated_bindings|::EVAL_BIND_OK);
+    let base_id: [u8; 32] = buffers.receipt_a.identity;
+    require_true(!|acceptance|::digest32_is_zero(@base_id[..]) && buffers.receipt_a.producer_callable_identity == 1u32);
     inputs.locator_identity_digest = fill32(6u8);
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         inputs,
         @PRODUCER_BUILD_OP[..],
         @mutable table,
         @mutable bytes[..],
         @mutable identities[..],
-        @mutable bufs.enc,
-        @mutable bufs.receipt_b
-    ) == |eb|::EVAL_BIND_OK);
-    require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_b.identity[..]));
-    require_true(bufs.receipt_b.producer_callable_identity == 1u32 && table.entries_len == 2 && table.text_len == PRODUCER_BUILD_OP.length);
+        @mutable buffers.enc,
+        @mutable buffers.receipt_b
+    ) == |evaluated_bindings|::EVAL_BIND_OK);
+    require_true(!|acceptance|::digest32_eq(@base_id[..], @buffers.receipt_b.identity[..]));
+    require_true(buffers.receipt_b.producer_callable_identity == 1u32 && table.entries_len == 2 && table.text_len == PRODUCER_BUILD_OP.length);
 
-    mutable origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
+    mutable origin: |evaluated_bindings|::BuildNativeBindingOrigin = |evaluated_bindings|::BuildNativeBindingOrigin {
         requirement_identity: 0u32,
         source_occurrence_digest: fill32(10u8),
         vocabulary_marker: 1u32,
@@ -349,43 +353,83 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
         storage_schedule: 1u32,
         observation_digest: fill32(12u8)
     };
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_with_build_origin(
+        @mutable buffers.receipt_a,
+        origin,
+        table,
+        @bytes[..],
+        @identities[..],
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_INVALID_ORIGIN);
     origin.requirement_identity = 2u32;
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
-    let req: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_with_build_origin(
+        @mutable buffers.receipt_a,
+        origin,
+        table,
+        @bytes[..],
+        @identities[..],
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    let identity_slice_intern_result: |acceptance|::IdentitySliceInternResult = |acceptance|::id_slice_intern(
         @mutable bytes[..],
         table.text_len,
         @mutable identities[..],
         table.entries_len,
         @REQ_CONSOLE_OP[..]
     );
-    require_true(req.ok && req.id == 2u32);
-    table.text_len = req.new_byte_len;
-    table.entries_len = req.new_count;
+    require_true(identity_slice_intern_result.ok && identity_slice_intern_result.id == 2u32);
+    table.text_len = identity_slice_intern_result.new_byte_len;
+    table.entries_len = identity_slice_intern_result.new_count;
     origin.vocabulary_marker = 0u32;
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_with_build_origin(
+        @mutable buffers.receipt_a,
+        origin,
+        table,
+        @bytes[..],
+        @identities[..],
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_INVALID_ORIGIN);
     origin.vocabulary_marker = 1u32;
-    require_true(|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
-    require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
+    require_true(|acceptance|::digest32_eq(@base_id[..], @buffers.receipt_a.identity[..]));
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_with_build_origin(
+        @mutable buffers.receipt_a,
+        origin,
+        table,
+        @bytes[..],
+        @identities[..],
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_OK);
+    require_true(!|acceptance|::digest32_eq(@base_id[..], @buffers.receipt_a.identity[..]));
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_with_build_origin(
+        @mutable buffers.receipt_a,
+        origin,
+        table,
+        @bytes[..],
+        @identities[..],
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
 
-    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_MACOS_ARM64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 5000000000u64, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 61, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_RISCV64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
-    require_true(|eb|::validate_evaluated_foreign_import(inputs.locator_identity_digest, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_syscall(|target_profile|::PROFILE_MACOS_ARM64, 60, @buffers.receipt_a, @mutable buffers.enc) == |evaluated_bindings|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_syscall(
+        |target_profile|::PROFILE_LINUX_X64,
+        5000000000u64,
+        @buffers.receipt_a,
+        @mutable buffers.enc
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_syscall(|target_profile|::PROFILE_LINUX_X64, 60, @buffers.receipt_a, @mutable buffers.enc) == |evaluated_bindings|::EVAL_BIND_OK);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_syscall(|target_profile|::PROFILE_LINUX_X64, 61, @buffers.receipt_a, @mutable buffers.enc) == |evaluated_bindings|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_syscall(|target_profile|::PROFILE_LINUX_RISCV64, 60, @buffers.receipt_a, @mutable buffers.enc) == |evaluated_bindings|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+    require_true(|evaluated_bindings|::validate_evaluated_foreign_import(inputs.locator_identity_digest, @buffers.receipt_a) == |evaluated_bindings|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
 }
 
 machine receipt_inputs(
-) -> |eb|::EvaluatedBindingInputs {
-    |eb|::EvaluatedBindingInputs {
+) -> |evaluated_bindings|::EvaluatedBindingInputs {
+    |evaluated_bindings|::EvaluatedBindingInputs {
         has_producer_package: true,
         producer_package: fill32(1u8),
         producer_closure_digest: fill32(2u8),
         evaluator_semantics_marker: 1u32,
-        evaluation_usage: |eb|::EvaluatedBindingUsage {
+        evaluation_usage: |evaluated_bindings|::EvaluatedBindingUsage {
             usage_schema_version: 1u32,
             step_schedule_marker: 2u32,
             work_units: 10u64,
@@ -405,78 +449,86 @@ machine receipt_inputs(
 }
 
 public machine test_service_schema_calling_applications_and_binding_digests(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
     // Empty schemas agree immediately via empty fast-path.
     let methods: [u32; 1] = [10u32];
-    let empty_apps: [|ss|::ServiceCallingApplication; 0] = [];
-    require_true(|ss|::schema_calling_matches_slice(@empty_apps[..], 10u32, @empty_apps[..], 10u32, |ss|::AGREE_EXACT_APPLICATION));
+    let empty_apps: [|service_schemas|::ServiceCallingApplication; 0] = [];
+    require_true(|service_schemas|::schema_calling_matches_slice(@empty_apps[..], 10u32, @empty_apps[..], 10u32, |service_schemas|::AGREE_EXACT_APPLICATION));
 
     // Populate calling applications with same promise but different owner commitment.
-    let plan_a: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan {
+    let plan_a: |service_schemas|::ServiceCallingPlan = |service_schemas|::ServiceCallingPlan {
         report_fingerprint: 100u64,
         commitment: fill32(1u8),
         promise: fill32(9u8)
     };
-    let plan_b: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan {
+    let plan_b: |service_schemas|::ServiceCallingPlan = |service_schemas|::ServiceCallingPlan {
         report_fingerprint: 200u64,
         commitment: fill32(2u8),
         promise: fill32(9u8)
     };
-    let apps_a: [|ss|::ServiceCallingApplication; 1] = [|ss|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_a }];
-    mutable apps_b: [|ss|::ServiceCallingApplication; 1] = [|ss|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_b }];
-    require_true(|ss|::schema_validate_calling_applications_slice(@methods[..], @apps_a[..]) == |ss|::SCHEMA_OK);
-    require_true(!|ss|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |ss|::AGREE_EXACT_APPLICATION));
-    require_true(|ss|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |ss|::AGREE_PLAN_PROMISE));
+    let apps_a: [|service_schemas|::ServiceCallingApplication; 1] = [|service_schemas|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_a }];
+    mutable apps_b: [|service_schemas|::ServiceCallingApplication; 1] = [|service_schemas|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_b }];
+    require_true(|service_schemas|::schema_validate_calling_applications_slice(@methods[..], @apps_a[..]) == |service_schemas|::SCHEMA_OK);
+    require_true(!|service_schemas|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |service_schemas|::AGREE_EXACT_APPLICATION));
+    require_true(|service_schemas|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |service_schemas|::AGREE_PLAN_PROMISE));
     let specialized: [u8; 7] = "read#12";
     let malformed: [u8; 7] = "read#1x";
-    require_true(|ss|::native_requirement_base_length(@specialized[..]) == 4u64);
-    require_true(|ss|::native_requirement_base_length(@specialized[..5u64]) == 5u64);
-    require_true(|ss|::native_requirement_base_length(@malformed[..]) == 7u64);
-    require_true(|ss|::native_requirement_matches_method(@specialized[..], "read"));
-    require_true(|ss|::native_requirement_matches_method(@specialized[..], "read#12"));
-    require_true(!|ss|::native_requirement_matches_method(@specialized[..], "read#11"));
-    require_true(!|ss|::native_requirement_matches_method(@malformed[..], "read"));
-    require_true(!|ss|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
+    require_true(|service_schemas|::native_requirement_base_length(@specialized[..]) == 4u64);
+    require_true(|service_schemas|::native_requirement_base_length(@specialized[..5u64]) == 5u64);
+    require_true(|service_schemas|::native_requirement_base_length(@malformed[..]) == 7u64);
+    require_true(|service_schemas|::native_requirement_matches_method(@specialized[..], "read"));
+    require_true(|service_schemas|::native_requirement_matches_method(@specialized[..], "read#12"));
+    require_true(!|service_schemas|::native_requirement_matches_method(@specialized[..], "read#11"));
+    require_true(!|service_schemas|::native_requirement_matches_method(@malformed[..], "read"));
+    require_true(!|service_schemas|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
 
     // Zero promise is rejected by schema validation.
     apps_b[0u64].plan.promise = fill32(0u8);
-    require_true(|ss|::schema_validate_calling_applications_slice(@methods[..], @apps_b[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+    require_true(|service_schemas|::schema_validate_calling_applications_slice(@methods[..], @apps_b[..]) == |service_schemas|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
 
     // Function field identity and provider binding encoding produce distinct nonzero digests.
-    let ff_d: [u8; 32] = |eb|::evaluated_function_field_identity(@TARGET_X64_NAME[..], fill32(5u8), @mutable bufs.enc);
-    require_true(!|acc|::digest32_is_zero(@ff_d[..]));
+    let ff_d: [u8; 32] = |evaluated_bindings|::evaluated_function_field_identity(@TARGET_X64_NAME[..], fill32(5u8), @mutable buffers.enc);
+    require_true(!|acceptance|::digest32_is_zero(@ff_d[..]));
 
-    mutable b1: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord { kind: |ss|::BIND_SYSCALL, number_or_slot: 60i64, .. };
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "", @b1));
-    let d_sys60: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    mutable provider_binding_record: |plans|::ProviderBindingRecord = |plans|::ProviderBindingRecord {
+        kind: |service_schemas|::BIND_SYSCALL,
+        number_or_slot: 60i64,
+        ..
+    };
+    |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", @provider_binding_record));
+    let d_sys60: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
 
-    b1.number_or_slot = 61i64;
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "", @b1));
-    let d_sys61: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(!|acc|::digest32_eq(@d_sys60[..], @d_sys61[..]));
+    provider_binding_record.number_or_slot = 61i64;
+    |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", @provider_binding_record));
+    let d_sys61: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    require_true(!|acceptance|::digest32_eq(@d_sys60[..], @d_sys61[..]));
 
     // Intrinsic identity includes only the tag and machine name.
-    mutable intr: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord { kind: |ss|::BIND_INTRINSIC, receipt_digest: fill32(1u8), .. };
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
-    let d_intr_a: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    mutable intr: |plans|::ProviderBindingRecord = |plans|::ProviderBindingRecord {
+        kind: |service_schemas|::BIND_INTRINSIC,
+        receipt_digest: fill32(1u8),
+        ..
+    };
+    |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    let d_intr_a: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
 
     intr.receipt_digest = fill32(9u8);
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
-    let d_intr_b: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(|acc|::digest32_eq(@d_intr_a[..], @d_intr_b[..]));
+    |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    let d_intr_b: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    require_true(|acceptance|::digest32_eq(@d_intr_a[..], @d_intr_b[..]));
 
     intr.kind = 99u8;
-    require_true(!|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
-    let after_refusal: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(|acc|::digest32_eq(@d_intr_b[..], @after_refusal[..]));
+    require_true(!|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    let after_refusal: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    require_true(|acceptance|::digest32_eq(@d_intr_b[..], @after_refusal[..]));
 }
 
 public machine test_provider_plan_schema_and_selection_validation(
@@ -486,54 +538,54 @@ public machine test_provider_plan_schema_and_selection_validation(
     crashes? Trap
 {
     // Valid plan: 2 concrete methods + 1 template method, 2 covering rows (Import + CheckedAdapter).
-    let methods: [|sel|::SchemaMethodSummary; 3] = [
-        |sel|::SchemaMethodSummary {
+    let methods: [|selections|::SchemaMethodSummary; 3] = [
+        |selections|::SchemaMethodSummary {
             requirement_id: 100u64,
             is_template: false,
             has_calling_commitment: true
         },
-        |sel|::SchemaMethodSummary {
+        |selections|::SchemaMethodSummary {
             requirement_id: 200u64,
             is_template: false,
             has_calling_commitment: true
         },
-        |sel|::SchemaMethodSummary {
+        |selections|::SchemaMethodSummary {
             requirement_id: 300u64,
             is_template: true,
             has_calling_commitment: true
         }
     ];
-    let rows: [|sel|::PlanRowSummary; 2] = [
-        |sel|::PlanRowSummary {
+    let rows: [|selections|::PlanRowSummary; 2] = [
+        |selections|::PlanRowSummary {
             requirement_id: 100u64,
             declared_requirement_id: 100u64,
-            binding_kind: |sel|::BINDING_IMPORT,
+            binding_kind: |selections|::BINDING_IMPORT,
             has_calling_signature: true,
             numeric_arg: 0i64,
             machine_id: 0u64,
             machine_pkg_id: 0u64
         },
-        |sel|::PlanRowSummary {
+        |selections|::PlanRowSummary {
             requirement_id: 200u64,
             declared_requirement_id: 200u64,
-            binding_kind: |sel|::BINDING_CHECKED_ADAPTER,
+            binding_kind: |selections|::BINDING_CHECKED_ADAPTER,
             has_calling_signature: false,
             numeric_arg: 0i64,
             machine_id: 99u64,
             machine_pkg_id: 7u64
         }
     ];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[..]) == |sel|::PLAN_OK);
+    require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[..]) == |selections|::PLAN_OK);
 
     // Checked adapter from another package is refused.
-    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 8u64, true, @methods[..], @rows[..]) == |sel|::PLAN_ERR_ADAPTER_PKG_MISMATCH);
+    require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 8u64, true, @methods[..], @rows[..]) == |selections|::PLAN_ERR_ADAPTER_PKG_MISMATCH);
 
     // Negative syscall number is refused.
-    let bad_sys_rows: [|sel|::PlanRowSummary; 2] = [
-        |sel|::PlanRowSummary {
+    let bad_sys_rows: [|selections|::PlanRowSummary; 2] = [
+        |selections|::PlanRowSummary {
             requirement_id: 100u64,
             declared_requirement_id: 100u64,
-            binding_kind: |sel|::BINDING_SYSCALL,
+            binding_kind: |selections|::BINDING_SYSCALL,
             has_calling_signature: true,
             numeric_arg: -1i64,
             machine_id: 0u64,
@@ -541,14 +593,14 @@ public machine test_provider_plan_schema_and_selection_validation(
         },
         rows[1]
     ];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @bad_sys_rows[..]) == |sel|::PLAN_ERR_INVALID_BINDING);
+    require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @bad_sys_rows[..]) == |selections|::PLAN_ERR_INVALID_BINDING);
 
     // Missing non-template method row is refused (`PLAN_ERR_UNBOUND_METHOD`).
-    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[0..1]) == |sel|::PLAN_ERR_UNBOUND_METHOD);
+    require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @rows[0..1]) == |selections|::PLAN_ERR_UNBOUND_METHOD);
 
     // Selected provider closure uniqueness & competing inherited receiver checks.
-    let ok_plans: [|sel|::SelectedPlanSummary; 2] = [
-        |sel|::SelectedPlanSummary {
+    let ok_plans: [|selections|::SelectedPlanSummary; 2] = [
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(11u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -558,7 +610,7 @@ public machine test_provider_plan_schema_and_selection_validation(
             receiver_mask: 1u64,
             origin_pkg_id: 7u64
         },
-        |sel|::SelectedPlanSummary {
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(22u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -569,11 +621,11 @@ public machine test_provider_plan_schema_and_selection_validation(
             origin_pkg_id: 8u64
         }
     ];
-    require_true(|sel|::validate_selected_provider_plans(@ok_plans[..]) == |sel|::SEL_OK);
+    require_true(|selections|::validate_selected_provider_plans(@ok_plans[..]) == |selections|::SEL_OK);
 
-    let competing_plans: [|sel|::SelectedPlanSummary; 2] = [
+    let competing_plans: [|selections|::SelectedPlanSummary; 2] = [
         ok_plans[0],
-        |sel|::SelectedPlanSummary {
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(22u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -584,11 +636,11 @@ public machine test_provider_plan_schema_and_selection_validation(
             origin_pkg_id: 8u64
         }
     ];
-    require_true(|sel|::validate_selected_provider_plans(@competing_plans[..]) == |sel|::SEL_ERR_COMPETING_RECEIVER);
+    require_true(|selections|::validate_selected_provider_plans(@competing_plans[..]) == |selections|::SEL_ERR_COMPETING_RECEIVER);
 
-    let dup_slot_plans: [|sel|::SelectedPlanSummary; 2] = [
+    let dup_slot_plans: [|selections|::SelectedPlanSummary; 2] = [
         ok_plans[0],
-        |sel|::SelectedPlanSummary {
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(22u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -599,7 +651,7 @@ public machine test_provider_plan_schema_and_selection_validation(
             origin_pkg_id: 8u64
         }
     ];
-    require_true(|sel|::validate_selected_provider_plans(@dup_slot_plans[..]) == |sel|::SEL_ERR_DUPLICATE_SLOT);
+    require_true(|selections|::validate_selected_provider_plans(@dup_slot_plans[..]) == |selections|::SEL_ERR_DUPLICATE_SLOT);
 }
 
 public machine test_installation_reach_and_requirement_resolution(
@@ -608,8 +660,8 @@ public machine test_installation_reach_and_requirement_resolution(
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    let plans: [|sel|::SelectedPlanSummary; 2] = [
-        |sel|::SelectedPlanSummary {
+    let plans: [|selections|::SelectedPlanSummary; 2] = [
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(11u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -619,7 +671,7 @@ public machine test_installation_reach_and_requirement_resolution(
             receiver_mask: 1u64,
             origin_pkg_id: 7u64
         },
-        |sel|::SelectedPlanSummary {
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(22u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -633,8 +685,8 @@ public machine test_installation_reach_and_requirement_resolution(
 
     // Sorted service pool: upper=[10, 20, 30] at [0..3], resolved=[10, 30] at [3..5], bad_resolved=[10, 99] at [5..7].
     let pool: [u64; 7] = [10u64, 20u64, 30u64, 10u64, 30u64, 10u64, 99u64];
-    let reaches: [|sel|::ReachResolutionRow; 3] = [
-        |sel|::ReachResolutionRow {
+    let reaches: [|selections|::ReachResolutionRow; 3] = [
+        |selections|::ReachResolutionRow {
             requirement_id: 100u64,
             plan_fingerprint: 11u64,
             upper_start: 0u64,
@@ -642,7 +694,7 @@ public machine test_installation_reach_and_requirement_resolution(
             resolved_start: 3u64,
             resolved_end: 5u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 200u64,
             plan_fingerprint: 11u64,
             upper_start: 0u64,
@@ -650,7 +702,7 @@ public machine test_installation_reach_and_requirement_resolution(
             resolved_start: 3u64,
             resolved_end: 5u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 200u64,
             plan_fingerprint: 22u64,
             upper_start: 0u64,
@@ -659,42 +711,54 @@ public machine test_installation_reach_and_requirement_resolution(
             resolved_end: 5u64
         }
     ];
-    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @reaches [..], @pool[..]) == |sel|::SEL_OK);
+    require_true(|selections|::validate_installation_reach_resolutions(@plans[..], @reaches [..], @pool[..]) == |selections|::SEL_OK);
 
     // Exceeding upper bound (`99` not in `[10, 20, 30]`) is refused.
-    let bad_reaches: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 100u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 3u64, resolved_start: 5u64, resolved_end: 7u64 }];
-    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @bad_reaches[..], @pool[..]) == |sel|::SEL_ERR_REACH_EXCEEDS_BOUND);
+    let bad_reaches: [|selections|::ReachResolutionRow; 1] = [|selections|::ReachResolutionRow { requirement_id: 100u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 3u64, resolved_start: 5u64, resolved_end: 7u64 }];
+    require_true(|selections|::validate_installation_reach_resolutions(@plans[..], @bad_reaches[..], @pool[..]) == |selections|::SEL_ERR_REACH_EXCEEDS_BOUND);
 
     // Specialized + external requirement validation and O(log N) resolution.
-    let specs: [|sel|::SpecializedRequirementRow; 1] = [|sel|::SpecializedRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, machine_id: 99u64 }];
-    let exts: [|sel|::ExternalRequirementRow; 1] = [|sel|::ExternalRequirementRow { requirement_id: 600u64, selected_requirement_id: 200u64, plan_fingerprint: 22u64, selected_is_import: true }];
-    require_true(|sel|::validate_external_requirement_applications(@plans[..], @specs[..], @exts[..]) == |sel|::SEL_OK);
+    let specs: [|selections|::SpecializedRequirementRow; 1] = [|selections|::SpecializedRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, machine_id: 99u64 }];
+    let exts: [|selections|::ExternalRequirementRow; 1] = [|selections|::ExternalRequirementRow { requirement_id: 600u64, selected_requirement_id: 200u64, plan_fingerprint: 22u64, selected_is_import: true }];
+    require_true(|selections|::validate_external_requirement_applications(@plans[..], @specs[..], @exts[..]) == |selections|::SEL_OK);
 
     // External shadowing a specialization (req 500) is refused.
-    let shadow_exts: [|sel|::ExternalRequirementRow; 1] = [|sel|::ExternalRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, selected_is_import: true }];
-    require_true(|sel|::validate_external_requirement_applications(@plans[..], @specs[..], @shadow_exts[..]) == |sel|::SEL_ERR_SHADOW_CONFLICT);
+    let shadow_exts: [|selections|::ExternalRequirementRow; 1] = [|selections|::ExternalRequirementRow { requirement_id: 500u64, selected_requirement_id: 100u64, plan_fingerprint: 11u64, selected_is_import: true }];
+    require_true(|selections|::validate_external_requirement_applications(@plans[..], @specs[..], @shadow_exts[..]) == |selections|::SEL_ERR_SHADOW_CONFLICT);
 
     // Specialized req 500 -> selected req 100 -> unique fallback resolves row 0 even with different plan hint.
-    let r500: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 500u64, 999u64);
-    require_true(r500.status == |sel|::REACH_RESOLVED && r500.row_index == 0u64);
+    let reach_lookup_result: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(
+        @reaches [..],
+        @specs[..],
+        @exts[..],
+        500u64,
+        999u64
+    );
+    require_true(reach_lookup_result.status == |selections|::REACH_RESOLVED && reach_lookup_result.row_index == 0u64);
 
     // External req 600 -> selected req 200 (provided by plans 11 & 22): exact plan 22 resolves row 2; unknown plan 999 is ambiguous.
-    let r600_ok: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 22u64);
-    require_true(r600_ok.status == |sel|::REACH_RESOLVED && r600_ok.row_index == 2u64);
+    let r600_ok: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 22u64);
+    require_true(r600_ok.status == |selections|::REACH_RESOLVED && r600_ok.row_index == 2u64);
 
-    let r600_amb: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 999u64);
-    require_true(r600_amb.status == |sel|::REACH_ERR_AMBIGUOUS);
+    let r600_amb: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 600u64, 999u64);
+    require_true(r600_amb.status == |selections|::REACH_ERR_AMBIGUOUS);
 
     // Unknown req 777 is unresolved.
-    let r777: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reaches [..], @specs[..], @exts[..], 777u64, 11u64);
-    require_true(r777.status == |sel|::REACH_ERR_UNRESOLVED);
+    let reach_lookup_result_2: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(
+        @reaches [..],
+        @specs[..],
+        @exts[..],
+        777u64,
+        11u64
+    );
+    require_true(reach_lookup_result_2.status == |selections|::REACH_ERR_UNRESOLVED);
 }
 
 // The service tables below are bytes 133..547 of checked-provider.v8,
 // verified against the Rust writer in plans/retained_inputs_tests.rs.
 // Encode the header and the checked-adapter row independently here.
 public machine test_retained_provider_identity(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
@@ -703,7 +767,7 @@ public machine test_retained_provider_identity(
     let expected: [u8; 32] = [
         125, 119, 84, 222, 215, 12, 199, 111, 200, 225, 21, 151, 134, 109, 11, 118, 155, 183, 117, 165, 233, 28, 129, 229, 216, 225, 31, 165, 155, 228, 132, 104
     ];
-    mutable header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
+    mutable header: |plans|::ProviderPlanHeader = |plans|::ProviderPlanHeader {
         name: short_text("selected-provider"),
         provider_type: short_text("Provider"),
         provider_application: short_text("Provider<opaque>"),
@@ -714,19 +778,19 @@ public machine test_retained_provider_identity(
         ],
         ..
     };
-    let requirement: |pl|::ShortText = short_text("Boundary::consume(opaque)");
-    let rows: [|pl|::ProviderPlanRowRecord; 1] = [|pl|::ProviderPlanRowRecord { method: short_text("consume"), requirement_identity: requirement, declared_requirement_identity: requirement, binding_target: short_text("Provider::consume(opaque)"), binding: |pl|::ProviderBindingRecord { kind: |ss|::BIND_CHECKED_ADAPTER,.. },.. }];
+    let requirement: |plans|::ShortText = short_text("Boundary::consume(opaque)");
+    let rows: [|plans|::ProviderPlanRowRecord; 1] = [|plans|::ProviderPlanRowRecord { method: short_text("consume"), requirement_identity: requirement, declared_requirement_identity: requirement, binding_target: short_text("Provider::consume(opaque)"), binding: |plans|::ProviderBindingRecord { kind: |service_schemas|::BIND_CHECKED_ADAPTER,.. },.. }];
     mutable order: [u64; 1];
     mutable digest: [u8; 32];
-    require_true(|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
-    require_true(|acc|::digest32_eq(@digest[..], @expected[..]));
-    require_true(|pl|::report_key(@digest) == 8054420579863000957u64);
+    require_true(|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    require_true(|acceptance|::digest32_eq(@digest[..], @expected[..]));
+    require_true(|plans|::report_key(@digest) == 8054420579863000957u64);
     header.provider_application = short_text("Provider<other>");
-    require_true(|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
-    require_true(|pl|::report_key(@digest) != 8054420579863000957u64);
+    require_true(|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    require_true(|plans|::report_key(@digest) != 8054420579863000957u64);
     header.schema_digest[0] = 0;
-    require_true(!|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
-    require_true(|acc|::digest32_is_zero(@digest[..]));
+    require_true(!|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    require_true(|acceptance|::digest32_is_zero(@digest[..]));
 }
 
 // No receivers or methods. These encoder tests vary row payloads separately
@@ -735,17 +799,17 @@ const EMPTY_TABLES: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 machine empty_schema(
     name: @[u8],
-    enc: @mutable |dde|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> [u8; 32] {
-    |ss|::service_schema_encoder_init(enc);
-    |dde|::dde_bytes(enc, name);
-    |dde|::dde_byte(enc, 0u8);
-    |dde|::dde_raw(enc, @EMPTY_TABLES[..]);
-    |dde|::dde_finish(enc)
+    |service_schemas|::service_schema_encoder_init(domain_digest_encoder);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, name);
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @EMPTY_TABLES[..]);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 public machine test_provider_plan_digests_report_fingerprint_and_selection_order(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
@@ -758,87 +822,87 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     let trait_fs: [u8; 2] = "Fs";
     let m_open: [u8; 4] = "open";
     let m_close: [u8; 5] = "close";
-    let req_open: [u8; 10] = "Fs::open()";
-    let req_close: [u8; 11] = "Fs::close()";
+    let open_requirement: [u8; 10] = "Fs::open()";
+    let close_requirement: [u8; 11] = "Fs::close()";
     let adapter_name: [u8; 22] = "PosixFs::close_adapter";
-    let pkg_d: [u8; 32] = fill32(26u8);
-    let schema_d: [u8; 32] = empty_schema(@trait_fs[..], @mutable bufs.enc);
+    let package_d: [u8; 32] = fill32(26u8);
+    let schema_d: [u8; 32] = empty_schema(@trait_fs[..], @mutable buffers.enc);
 
-    mutable row_open: |pl|::ProviderPlanRowRecord;
+    mutable row_open: |plans|::ProviderPlanRowRecord;
     row_open.method = short_text(@m_open[..]);
-    row_open.requirement_identity = short_text(@req_open[..]);
-    row_open.declared_requirement_identity = short_text(@req_open[..]);
+    row_open.requirement_identity = short_text(@open_requirement[..]);
+    row_open.declared_requirement_identity = short_text(@open_requirement[..]);
     row_open.has_calling_signature = false;
     row_open.calling_signature = 0u64;
     row_open.lifetime_partition[0u64] = 0u32;
     row_open.lifetime_partition[1u64] = 1u32;
     row_open.lifetime_partition_len = 2u64;
     row_open.admitted_same_stack_bytes = 4096u64;
-    row_open.binding.kind = |ss|::BIND_SYSCALL;
+    row_open.binding.kind = |service_schemas|::BIND_SYSCALL;
     row_open.binding.number_or_slot = 5i64;
 
-    mutable row_close: |pl|::ProviderPlanRowRecord;
+    mutable row_close: |plans|::ProviderPlanRowRecord;
     row_close.method = short_text(@m_close[..]);
-    row_close.requirement_identity = short_text(@req_close[..]);
-    row_close.declared_requirement_identity = short_text(@req_close[..]);
+    row_close.requirement_identity = short_text(@close_requirement[..]);
+    row_close.declared_requirement_identity = short_text(@close_requirement[..]);
     row_close.has_calling_signature = false;
     row_close.calling_signature = 0u64;
     row_close.lifetime_partition_len = 0u64;
     row_close.admitted_same_stack_bytes = 0u64;
-    row_close.binding.kind = |ss|::BIND_CHECKED_ADAPTER;
+    row_close.binding.kind = |service_schemas|::BIND_CHECKED_ADAPTER;
     row_close.binding_target = short_text(@adapter_name[..]);
-    row_close.binding.package_identity = |pl|::some_digest32(pkg_d);
+    row_close.binding.package_identity = |plans|::some_digest32(package_d);
 
-    mutable header: |pl|::ProviderPlanHeader;
+    mutable header: |plans|::ProviderPlanHeader;
     header.name = short_text(@name_posix[..]);
     header.provider_type = short_text(@ptype[..]);
     header.provider_application = short_text(@papp[..]);
-    header.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    header.provider_type_package_identity = |plans|::some_digest32(package_d);
     header.has_provider_declaration = false;
     header.target = short_text(@target_arm[..]);
     header.trait_name = short_text(@trait_fs[..]);
-    header.trait_package_identity = |pl|::none_digest32();
+    header.trait_package_identity = |plans|::none_digest32();
     header.schema_digest = schema_d;
-    header.origin_package_identity = |pl|::some_digest32(pkg_d);
-    mutable other: |pl|::ProviderPlanHeader = header;
-    let forward: [|pl|::ProviderPlanRowRecord; 2] = [row_open, row_close];
-    let reverse: [|pl|::ProviderPlanRowRecord; 2] = [row_close, row_open];
+    header.origin_package_identity = |plans|::some_digest32(package_d);
+    mutable other: |plans|::ProviderPlanHeader = header;
+    let forward: [|plans|::ProviderPlanRowRecord; 2] = [row_open, row_close];
+    let reverse: [|plans|::ProviderPlanRowRecord; 2] = [row_close, row_open];
     mutable order: [u64; 2];
     mutable d_fwd: [u8; 32];
     mutable d_rev: [u8; 32];
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @forward[..], @mutable order[..], @mutable bufs.enc, @mutable d_fwd));
-    require_true(|pl|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable bufs.enc, @mutable d_rev));
-    require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]) && !|acc|::digest32_is_zero(@d_fwd[..]));
-    let fp_fwd: u64 = |pl|::report_key(@d_fwd);
-    require_true(fp_fwd == |pl|::report_key(@d_rev) && fp_fwd != 0u64);
-    require_true(|pl|::same_selected_provider(@header, @other));
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @forward[..], @mutable order[..], @mutable buffers.enc, @mutable d_fwd));
+    require_true(|plans|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]) && !|acceptance|::digest32_is_zero(@d_fwd[..]));
+    let fp_fwd: u64 = |plans|::report_key(@d_fwd);
+    require_true(fp_fwd == |plans|::report_key(@d_rev) && fp_fwd != 0u64);
+    require_true(|plans|::same_selected_provider(@header, @other));
 
     other.name = short_text(@name_beta[..]);
     mutable d_mut: [u8; 32];
-    require_true(|pl|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable bufs.enc, @mutable d_mut));
-    let fp_mut: u64 = |pl|::report_key(@d_mut);
-    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_fwd != fp_mut);
-    require_true(|pl|::selection_order_with_fingerprints(@other, fp_mut, @header, fp_fwd) == |pl|::CMP_LESS);
-    require_true(|pl|::selection_order_with_fingerprints(@header, fp_fwd, @other, fp_mut) == |pl|::CMP_GREATER);
+    require_true(|plans|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable buffers.enc, @mutable d_mut));
+    let fp_mut: u64 = |plans|::report_key(@d_mut);
+    require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_fwd != fp_mut);
+    require_true(|plans|::selection_order_with_fingerprints(@other, fp_mut, @header, fp_fwd) == |plans|::CMP_LESS);
+    require_true(|plans|::selection_order_with_fingerprints(@header, fp_fwd, @other, fp_mut) == |plans|::CMP_GREATER);
 
     // 3. Full Import locator variant distinction (PE by name vs ELF versioned).
-    mutable imp_a: |pl|::ProviderBindingRecord;
-    imp_a.kind = |ss|::BIND_IMPORT;
-    imp_a.locator_kind = |pl|::LOCATOR_PE_BY_NAME;
+    mutable imp_a: |plans|::ProviderBindingRecord;
+    imp_a.kind = |service_schemas|::BIND_IMPORT;
+    imp_a.locator_kind = |plans|::LOCATOR_PE_BY_NAME;
     imp_a.locator_first = short_text(@m_open[..]);
     imp_a.locator_second = short_text(@m_close[..]);
     imp_a.receipt_digest = fill32(7u8);
 
-    mutable imp_b: |pl|::ProviderBindingRecord = imp_a;
-    imp_b.locator_kind = |pl|::LOCATOR_ELF_VERSIONED;
+    mutable imp_b: |plans|::ProviderBindingRecord = imp_a;
+    imp_b.locator_kind = |plans|::LOCATOR_ELF_VERSIONED;
 
-    mutable imports: [|pl|::ProviderPlanRowRecord; 1] = [row_open];
+    mutable imports: [|plans|::ProviderPlanRowRecord; 1] = [row_open];
     imports[0].binding_target = short_text(@TARGET_X64_NAME[..]);
     imports[0].binding = imp_a;
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable bufs.enc, @mutable d_fwd));
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable buffers.enc, @mutable d_fwd));
     imports[0].binding = imp_b;
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable bufs.enc, @mutable d_rev));
-    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_rev[..]));
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]));
 }
 
 public machine test_provider_review_indexed_lookups(
@@ -848,67 +912,67 @@ public machine test_provider_review_indexed_lookups(
     crashes? Trap
 {
     // 1. Omitted generic method admission mirrors `preparation.rs`.
-    require_true(|ri|::may_omit_unreached_generic_method(true, true, false, false));
-    require_true(!|ri|::may_omit_unreached_generic_method(false, true, false, false));
-    require_true(!|ri|::may_omit_unreached_generic_method(true, false, false, false));
-    require_true(!|ri|::may_omit_unreached_generic_method(true, true, true, false));
-    require_true(!|ri|::may_omit_unreached_generic_method(true, true, false, true));
+    require_true(|review_index|::may_omit_unreached_generic_method(true, true, false, false));
+    require_true(!|review_index|::may_omit_unreached_generic_method(false, true, false, false));
+    require_true(!|review_index|::may_omit_unreached_generic_method(true, false, false, false));
+    require_true(!|review_index|::may_omit_unreached_generic_method(true, true, true, false));
+    require_true(!|review_index|::may_omit_unreached_generic_method(true, true, false, true));
 
     // 2. Sorted PendingFieldDomain binary search and single-use consumption.
-    let pending: [|ri|::PendingFieldDomain; 3] = [
-        |ri|::PendingFieldDomain {
+    let pending: [|review_index|::PendingFieldDomain; 3] = [
+        |review_index|::PendingFieldDomain {
             path_tag: 10u64,
-            coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
+            coordinate: |review_index|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
         },
-        |ri|::PendingFieldDomain {
+        |review_index|::PendingFieldDomain {
             path_tag: 10u64,
-            coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 5u32 }
+            coordinate: |review_index|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 5u32 }
         },
-        |ri|::PendingFieldDomain {
+        |review_index|::PendingFieldDomain {
             path_tag: 20u64,
-            coordinate: |ri|::DomainCoordinate { arena_index: 3u32, generation: 1u32, semantic_id: 1u32 }
+            coordinate: |review_index|::DomainCoordinate { arena_index: 3u32, generation: 1u32, semantic_id: 1u32 }
         }
     ];
     mutable consumed: [bool8; 3] = [false, false, false];
-    let target_mid: |ri|::PendingFieldDomain = pending[1u64];
-    let target_miss: |ri|::PendingFieldDomain = |ri|::PendingFieldDomain {
+    let target_mid: |review_index|::PendingFieldDomain = pending[1u64];
+    let target_miss: |review_index|::PendingFieldDomain = |review_index|::PendingFieldDomain {
         path_tag: 15u64,
-        coordinate: |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
+        coordinate: |review_index|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 2u32 }
     };
     // First consumption succeeds; second consumption of the same entry is refused; missing entry is refused.
-    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
+    require_true(|review_index|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
     require_true(consumed[1u64] && !consumed[0u64] && !consumed[2u64]);
-    require_true(!|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
-    require_true(!|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_miss));
-    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[0u64]));
-    require_true(|ri|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[2u64]));
+    require_true(!|review_index|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_mid));
+    require_true(!|review_index|::consume_pending_field_domain(@pending[..], @mutable consumed[..], target_miss));
+    require_true(|review_index|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[0u64]));
+    require_true(|review_index|::consume_pending_field_domain(@pending[..], @mutable consumed[..], pending[2u64]));
     require_true(consumed[0u64] && consumed[1u64] && consumed[2u64]);
 
     // 3. Sorted callback binder lookup mirrors `calling.rs`.
-    let binders: [|ri|::CallbackBinderEntry; 3] = [
-        |ri|::CallbackBinderEntry { binder_id: 7u32, binder_index: 2u32 },
-        |ri|::CallbackBinderEntry { binder_id: 14u32, binder_index: 0u32 },
-        |ri|::CallbackBinderEntry { binder_id: 21u32, binder_index: 1u32 }
+    let binders: [|review_index|::CallbackBinderEntry; 3] = [
+        |review_index|::CallbackBinderEntry { binder_id: 7u32, binder_index: 2u32 },
+        |review_index|::CallbackBinderEntry { binder_id: 14u32, binder_index: 0u32 },
+        |review_index|::CallbackBinderEntry { binder_id: 21u32, binder_index: 1u32 }
     ];
-    let b_hit: |ri|::OptU32 = |ri|::lookup_callback_binder(@binders[..], 14u32);
+    let b_hit: |review_index|::OptU32 = |review_index|::lookup_callback_binder(@binders[..], 14u32);
     require_true(b_hit.found && b_hit.value == 0u32);
-    let b_miss: |ri|::OptU32 = |ri|::lookup_callback_binder(@binders[..], 15u32);
+    let b_miss: |review_index|::OptU32 = |review_index|::lookup_callback_binder(@binders[..], 15u32);
     require_true(!b_miss.found);
 
     // 4. Unique service application lookup collapses ambiguous duplicates (mirrors `providers.rs`).
-    let apps: [|ri|::ServiceApplicationEntry; 4] = [
-        |ri|::ServiceApplicationEntry { identity_tag: 100u64, service_id: 1u32 },
-        |ri|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 2u32 },
-        |ri|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 3u32 },
-        |ri|::ServiceApplicationEntry { identity_tag: 300u64, service_id: 4u32 }
+    let apps: [|review_index|::ServiceApplicationEntry; 4] = [
+        |review_index|::ServiceApplicationEntry { identity_tag: 100u64, service_id: 1u32 },
+        |review_index|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 2u32 },
+        |review_index|::ServiceApplicationEntry { identity_tag: 200u64, service_id: 3u32 },
+        |review_index|::ServiceApplicationEntry { identity_tag: 300u64, service_id: 4u32 }
     ];
-    let s_unique: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 100u64);
+    let s_unique: |review_index|::OptU32 = |review_index|::lookup_unique_service_application(@apps[..], 100u64);
     require_true(s_unique.found && s_unique.value == 1u32);
-    let s_ambig: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 200u64);
+    let s_ambig: |review_index|::OptU32 = |review_index|::lookup_unique_service_application(@apps[..], 200u64);
     require_true(!s_ambig.found);
-    let s_last: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 300u64);
+    let s_last: |review_index|::OptU32 = |review_index|::lookup_unique_service_application(@apps[..], 300u64);
     require_true(s_last.found && s_last.value == 4u32);
-    let s_none: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 250u64);
+    let s_none: |review_index|::OptU32 = |review_index|::lookup_unique_service_application(@apps[..], 250u64);
     require_true(!s_none.found);
 }
 
@@ -925,17 +989,17 @@ public machine test_sorted_subset_and_installation_reach_lookup(
     let sub_miss_lo: [u64; 2] = [5u64, 20u64];
     let sub_too_long: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
 
-    require_true(|sel|::is_sorted_subset_u64(@empty_slice[..], @empty_slice[..]));
-    require_true(|sel|::is_sorted_subset_u64(@empty_slice[..], @haystack[..]));
-    require_true(!|sel|::is_sorted_subset_u64(@sub_ok[..], @empty_slice[..]));
-    require_true(|sel|::is_sorted_subset_u64(@sub_ok[..], @haystack[..]));
-    require_true(|sel|::is_sorted_subset_u64(@haystack[..], @haystack[..]));
-    require_true(!|sel|::is_sorted_subset_u64(@sub_miss_hi[..], @haystack[..]));
-    require_true(!|sel|::is_sorted_subset_u64(@sub_miss_lo[..], @haystack[..]));
-    require_true(!|sel|::is_sorted_subset_u64(@sub_too_long[..], @haystack[..]));
+    require_true(|selections|::is_sorted_subset_u64(@empty_slice[..], @empty_slice[..]));
+    require_true(|selections|::is_sorted_subset_u64(@empty_slice[..], @haystack[..]));
+    require_true(!|selections|::is_sorted_subset_u64(@sub_ok[..], @empty_slice[..]));
+    require_true(|selections|::is_sorted_subset_u64(@sub_ok[..], @haystack[..]));
+    require_true(|selections|::is_sorted_subset_u64(@haystack[..], @haystack[..]));
+    require_true(!|selections|::is_sorted_subset_u64(@sub_miss_hi[..], @haystack[..]));
+    require_true(!|selections|::is_sorted_subset_u64(@sub_miss_lo[..], @haystack[..]));
+    require_true(!|selections|::is_sorted_subset_u64(@sub_too_long[..], @haystack[..]));
 
-    let plans: [|sel|::SelectedPlanSummary; 2] = [
-        |sel|::SelectedPlanSummary {
+    let plans: [|selections|::SelectedPlanSummary; 2] = [
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(11u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -945,7 +1009,7 @@ public machine test_sorted_subset_and_installation_reach_lookup(
             receiver_mask: 0u64,
             origin_pkg_id: 1u64
         },
-        |sel|::SelectedPlanSummary {
+        |selections|::SelectedPlanSummary {
             plan_digest: test_digest(22u8),
             schema_digest: fill32(42u8),
             toolchain_settled: false,
@@ -957,8 +1021,8 @@ public machine test_sorted_subset_and_installation_reach_lookup(
         }
     ];
     let pool: [u64; 5] = [1u64, 2u64, 3u64, 1u64, 3u64];
-    let reach_rows: [|sel|::ReachResolutionRow; 3] = [
-        |sel|::ReachResolutionRow {
+    let reach_rows: [|selections|::ReachResolutionRow; 3] = [
+        |selections|::ReachResolutionRow {
             requirement_id: 100u64,
             plan_fingerprint: 11u64,
             upper_start: 0u64,
@@ -966,7 +1030,7 @@ public machine test_sorted_subset_and_installation_reach_lookup(
             resolved_start: 3u64,
             resolved_end: 5u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 100u64,
             plan_fingerprint: 22u64,
             upper_start: 0u64,
@@ -974,7 +1038,7 @@ public machine test_sorted_subset_and_installation_reach_lookup(
             resolved_start: 3u64,
             resolved_end: 4u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 200u64,
             plan_fingerprint: 22u64,
             upper_start: 0u64,
@@ -983,116 +1047,128 @@ public machine test_sorted_subset_and_installation_reach_lookup(
             resolved_end: 5u64
         }
     ];
-    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @reach_rows[..], @pool[..]) == |sel|::SEL_OK);
+    require_true(|selections|::validate_installation_reach_resolutions(@plans[..], @reach_rows[..], @pool[..]) == |selections|::SEL_OK);
 
-    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
-    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
-    let hit_exact: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 22u64);
-    require_true(hit_exact.status == |sel|::REACH_RESOLVED && hit_exact.row_index == 1u64);
-    let hit_ambig: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 99u64);
-    require_true(hit_ambig.status == |sel|::REACH_ERR_AMBIGUOUS);
-    let hit_unique_fallback: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 200u64, 99u64);
-    require_true(hit_unique_fallback.status == |sel|::REACH_RESOLVED && hit_unique_fallback.row_index == 2u64);
-    let hit_missing: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 300u64, 11u64);
-    require_true(hit_missing.status == |sel|::REACH_ERR_UNRESOLVED);
+    let no_specs: [|selections|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|selections|::ExternalRequirementRow; 0] = [];
+    let hit_exact: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 22u64);
+    require_true(hit_exact.status == |selections|::REACH_RESOLVED && hit_exact.row_index == 1u64);
+    let hit_ambig: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 99u64);
+    require_true(hit_ambig.status == |selections|::REACH_ERR_AMBIGUOUS);
+    let hit_unique_fallback: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(
+        @reach_rows[..],
+        @no_specs[..],
+        @no_exts[..],
+        200u64,
+        99u64
+    );
+    require_true(hit_unique_fallback.status == |selections|::REACH_RESOLVED && hit_unique_fallback.row_index == 2u64);
+    let hit_missing: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(
+        @reach_rows[..],
+        @no_specs[..],
+        @no_exts[..],
+        300u64,
+        11u64
+    );
+    require_true(hit_missing.status == |selections|::REACH_ERR_UNRESOLVED);
 
     // Strictly-ascending fast paths and endpoint/range guards in plan validation & lookups.
-    let asc_methods: [|sel|::SchemaMethodSummary; 3] = [
-        |sel|::SchemaMethodSummary {
+    let asc_methods: [|selections|::SchemaMethodSummary; 3] = [
+        |selections|::SchemaMethodSummary {
             requirement_id: 10u64,
             is_template: false,
             has_calling_commitment: true
         },
-        |sel|::SchemaMethodSummary {
+        |selections|::SchemaMethodSummary {
             requirement_id: 20u64,
             is_template: false,
             has_calling_commitment: true
         },
-        |sel|::SchemaMethodSummary {
+        |selections|::SchemaMethodSummary {
             requirement_id: 30u64,
             is_template: true,
             has_calling_commitment: true
         }
     ];
-    let asc_rows: [|sel|::PlanRowSummary; 2] = [
-        |sel|::PlanRowSummary {
+    let asc_rows: [|selections|::PlanRowSummary; 2] = [
+        |selections|::PlanRowSummary {
             requirement_id: 10u64,
             declared_requirement_id: 10u64,
-            binding_kind: |sel|::BINDING_IMPORT,
+            binding_kind: |selections|::BINDING_IMPORT,
             has_calling_signature: true,
             numeric_arg: 0i64,
             machine_id: 0u64,
             machine_pkg_id: 1u64
         },
-        |sel|::PlanRowSummary {
+        |selections|::PlanRowSummary {
             requirement_id: 20u64,
             declared_requirement_id: 20u64,
-            binding_kind: |sel|::BINDING_IMPORT,
+            binding_kind: |selections|::BINDING_IMPORT,
             has_calling_signature: true,
             numeric_arg: 0i64,
             machine_id: 0u64,
             machine_pkg_id: 1u64
         }
     ];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @asc_rows[..]) == |sel|::PLAN_OK);
-    let dup_rows: [|sel|::PlanRowSummary; 2] = [asc_rows[0u64], asc_rows[0u64]];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @dup_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_ROW_REQ);
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @asc_rows[..]) == |selections|::PLAN_OK);
+    let dup_rows: [|selections|::PlanRowSummary; 2] = [asc_rows[0u64], asc_rows[0u64]];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @dup_rows[..]) == |selections|::PLAN_ERR_DUPLICATE_ROW_REQ);
 
-    let unsorted_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[2u64], asc_methods[1u64], asc_methods[0u64]];
-    let unsorted_rows: [|sel|::PlanRowSummary; 2] = [asc_rows[1u64], asc_rows[0u64]];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_methods[..], @unsorted_rows[..]) == |sel|::PLAN_OK);
-    let sorted_dup_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[0u64], asc_methods[1u64], asc_methods[1u64]];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @sorted_dup_methods[..], @asc_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_METHOD_REQ);
-    let unsorted_dup_methods: [|sel|::SchemaMethodSummary; 3] = [asc_methods[1u64], asc_methods[0u64], asc_methods[1u64]];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_dup_methods[..], @asc_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_METHOD_REQ);
-    let unsorted_dup_rows: [|sel|::PlanRowSummary; 3] = [asc_rows[1u64], asc_rows[0u64], asc_rows[1u64]];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @unsorted_dup_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_ROW_REQ);
+    let unsorted_methods: [|selections|::SchemaMethodSummary; 3] = [asc_methods[2u64], asc_methods[1u64], asc_methods[0u64]];
+    let unsorted_rows: [|selections|::PlanRowSummary; 2] = [asc_rows[1u64], asc_rows[0u64]];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_methods[..], @unsorted_rows[..]) == |selections|::PLAN_OK);
+    let sorted_dup_methods: [|selections|::SchemaMethodSummary; 3] = [asc_methods[0u64], asc_methods[1u64], asc_methods[1u64]];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @sorted_dup_methods[..], @asc_rows[..]) == |selections|::PLAN_ERR_DUPLICATE_METHOD_REQ);
+    let unsorted_dup_methods: [|selections|::SchemaMethodSummary; 3] = [asc_methods[1u64], asc_methods[0u64], asc_methods[1u64]];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @unsorted_dup_methods[..], @asc_rows[..]) == |selections|::PLAN_ERR_DUPLICATE_METHOD_REQ);
+    let unsorted_dup_rows: [|selections|::PlanRowSummary; 3] = [asc_rows[1u64], asc_rows[0u64], asc_rows[1u64]];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @unsorted_dup_rows[..]) == |selections|::PLAN_ERR_DUPLICATE_ROW_REQ);
 
-    let specs: [|sel|::SpecializedRequirementRow; 3] = [
-        |sel|::SpecializedRequirementRow {
+    let specs: [|selections|::SpecializedRequirementRow; 3] = [
+        |selections|::SpecializedRequirementRow {
             requirement_id: 10u64,
             selected_requirement_id: 10u64,
             plan_fingerprint: 11u64,
             machine_id: 1u64
         },
-        |sel|::SpecializedRequirementRow {
+        |selections|::SpecializedRequirementRow {
             requirement_id: 20u64,
             selected_requirement_id: 20u64,
             plan_fingerprint: 11u64,
             machine_id: 2u64
         },
-        |sel|::SpecializedRequirementRow {
+        |selections|::SpecializedRequirementRow {
             requirement_id: 30u64,
             selected_requirement_id: 30u64,
             plan_fingerprint: 11u64,
             machine_id: 3u64
         }
     ];
-    require_true(|sel|::lookup_specialized_requirement(@specs[..], 5u64) == 3u64);
-    require_true(|sel|::lookup_specialized_requirement(@specs[..], 10u64) == 0u64);
-    require_true(|sel|::lookup_specialized_requirement(@specs[..], 20u64) == 1u64);
-    require_true(|sel|::lookup_specialized_requirement(@specs[..], 30u64) == 2u64);
-    require_true(|sel|::lookup_specialized_requirement(@specs[..], 35u64) == 3u64);
+    require_true(|selections|::lookup_specialized_requirement(@specs[..], 5u64) == 3u64);
+    require_true(|selections|::lookup_specialized_requirement(@specs[..], 10u64) == 0u64);
+    require_true(|selections|::lookup_specialized_requirement(@specs[..], 20u64) == 1u64);
+    require_true(|selections|::lookup_specialized_requirement(@specs[..], 30u64) == 2u64);
+    require_true(|selections|::lookup_specialized_requirement(@specs[..], 35u64) == 3u64);
 
-    let exts: [|sel|::ExternalRequirementRow; 2] = [
-        |sel|::ExternalRequirementRow {
+    let exts: [|selections|::ExternalRequirementRow; 2] = [
+        |selections|::ExternalRequirementRow {
             requirement_id: 100u64,
             selected_requirement_id: 10u64,
             plan_fingerprint: 11u64,
             selected_is_import: true
         },
-        |sel|::ExternalRequirementRow {
+        |selections|::ExternalRequirementRow {
             requirement_id: 200u64,
             selected_requirement_id: 20u64,
             plan_fingerprint: 11u64,
             selected_is_import: true
         }
     ];
-    require_true(|sel|::lookup_external_requirement(@exts[..], 50u64) == 2u64);
-    require_true(|sel|::lookup_external_requirement(@exts[..], 100u64) == 0u64);
-    require_true(|sel|::lookup_external_requirement(@exts[..], 150u64) == 2u64);
-    require_true(|sel|::lookup_external_requirement(@exts[..], 200u64) == 1u64);
-    require_true(|sel|::lookup_external_requirement(@exts[..], 250u64) == 2u64);
+    require_true(|selections|::lookup_external_requirement(@exts[..], 50u64) == 2u64);
+    require_true(|selections|::lookup_external_requirement(@exts[..], 100u64) == 0u64);
+    require_true(|selections|::lookup_external_requirement(@exts[..], 150u64) == 2u64);
+    require_true(|selections|::lookup_external_requirement(@exts[..], 200u64) == 1u64);
+    require_true(|selections|::lookup_external_requirement(@exts[..], 250u64) == 2u64);
 }
 
 public machine test_root_service_reach_and_earliest_duplicate(
@@ -1103,104 +1179,104 @@ public machine test_root_service_reach_and_earliest_duplicate(
 {
     // 1. earliest_duplicate_key_index returns smallest repeated index or length when unique.
     let unique_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    require_true(|sel|::earliest_duplicate_key_index(@unique_keys[..]) == 4u64);
+    require_true(|selections|::earliest_duplicate_key_index(@unique_keys[..]) == 4u64);
     let sorted_dup_keys: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
-    require_true(|sel|::earliest_duplicate_key_index(@sorted_dup_keys[..]) == 2u64);
+    require_true(|selections|::earliest_duplicate_key_index(@sorted_dup_keys[..]) == 2u64);
     let unsorted_unique_keys: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
-    require_true(|sel|::earliest_duplicate_key_index(@unsorted_unique_keys[..]) == 4u64);
+    require_true(|selections|::earliest_duplicate_key_index(@unsorted_unique_keys[..]) == 4u64);
     let dup_keys: [u64; 5] = [5u64, 9u64, 7u64, 9u64, 5u64];
-    require_true(|sel|::earliest_duplicate_key_index(@dup_keys[..]) == 3u64);
+    require_true(|selections|::earliest_duplicate_key_index(@dup_keys[..]) == 3u64);
 
     // 2. O(1) dense probe (service_id 1, 2) + binary-search fallback (sparse service_id 5).
-    let services: [|sel|::ServiceCatalogEntry; 3] = [
-        |sel|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
-        |sel|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 102u64 },
-        |sel|::ServiceCatalogEntry { service_id: 5u64, identity_tag: 105u64 }
+    let services: [|selections|::ServiceCatalogEntry; 3] = [
+        |selections|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
+        |selections|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 102u64 },
+        |selections|::ServiceCatalogEntry { service_id: 5u64, identity_tag: 105u64 }
     ];
-    require_true(|sel|::lookup_service_by_id(@services[..], 1u64) == 0u64);
-    require_true(|sel|::lookup_service_by_id(@services[..], 2u64) == 1u64);
-    require_true(|sel|::lookup_service_by_id(@services[..], 5u64) == 2u64);
-    require_true(|sel|::lookup_service_by_id(@services[..], 4u64) == 3u64);
+    require_true(|selections|::lookup_service_by_id(@services[..], 1u64) == 0u64);
+    require_true(|selections|::lookup_service_by_id(@services[..], 2u64) == 1u64);
+    require_true(|selections|::lookup_service_by_id(@services[..], 5u64) == 2u64);
+    require_true(|selections|::lookup_service_by_id(@services[..], 4u64) == 3u64);
 
     // 3. resolve_root_service_reach merges concrete + resolved dependencies, deduplicated & sorted.
     let concrete: [u64; 1] = [5u64];
-    let deps: [|sel|::RootInstallationDependency; 1] = [|sel|::RootInstallationDependency { requirement_id: 77u64, upper_start: 0u64, upper_end: 2u64 }];
+    let deps: [|selections|::RootInstallationDependency; 1] = [|selections|::RootInstallationDependency { requirement_id: 77u64, upper_start: 0u64, upper_end: 2u64 }];
     let dep_upper_ids: [u64; 2] = [5u64, 1u64];
-    let res_pool: [u64; 4] = [101u64, 105u64, 101u64, 105u64];
-    let res_rows: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 77u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 2u64, resolved_start: 2u64, resolved_end: 4u64 }];
-    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
-    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
+    let reach_resolution_pool: [u64; 4] = [101u64, 105u64, 101u64, 105u64];
+    let reach_resolution_rows: [|selections|::ReachResolutionRow; 1] = [|selections|::ReachResolutionRow { requirement_id: 77u64, plan_fingerprint: 11u64, upper_start: 0u64, upper_end: 2u64, resolved_start: 2u64, resolved_end: 4u64 }];
+    let no_specs: [|selections|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|selections|::ExternalRequirementRow; 0] = [];
     mutable out: [u64; 6];
-    let ok: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+    let ok: |selections|::RootServiceReachResult = |selections|::resolve_root_service_reach(
         @services[..],
         @concrete[..],
         @deps[..],
         @dep_upper_ids[..],
-        @res_rows[..],
-        @res_pool[..],
+        @reach_resolution_rows[..],
+        @reach_resolution_pool[..],
         @no_specs[..],
         @no_exts[..],
         @mutable out[..]
     );
-    require_true(ok.status == |sel|::ROOT_REACH_OK);
+    require_true(ok.status == |selections|::ROOT_REACH_OK);
     require_true(ok.count == 2u64);
     require_true(out[0u64] == 1u64 && out[1u64] == 5u64);
 
     // 4. Mismatched upper bound rejects cleanly.
     let bad_upper_ids: [u64; 2] = [2u64, 1u64];
-    let bad_bound: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+    let bad_bound: |selections|::RootServiceReachResult = |selections|::resolve_root_service_reach(
         @services[..],
         @concrete[..],
         @deps[..],
         @bad_upper_ids[..],
-        @res_rows[..],
-        @res_pool[..],
+        @reach_resolution_rows[..],
+        @reach_resolution_pool[..],
         @no_specs[..],
         @no_exts[..],
         @mutable out[..]
     );
-    require_true(bad_bound.status == |sel|::ROOT_REACH_ERR_BOUND_MISMATCH);
+    require_true(bad_bound.status == |selections|::ROOT_REACH_ERR_BOUND_MISMATCH);
 
     // 5. Competing service identities reject cleanly.
-    let dup_services: [|sel|::ServiceCatalogEntry; 2] = [
-        |sel|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
-        |sel|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 101u64 }
+    let dup_services: [|selections|::ServiceCatalogEntry; 2] = [
+        |selections|::ServiceCatalogEntry { service_id: 1u64, identity_tag: 101u64 },
+        |selections|::ServiceCatalogEntry { service_id: 2u64, identity_tag: 101u64 }
     ];
-    let competing: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+    let competing: |selections|::RootServiceReachResult = |selections|::resolve_root_service_reach(
         @dup_services[..],
         @concrete[..],
         @deps[..],
         @dep_upper_ids[..],
-        @res_rows[..],
-        @res_pool[..],
+        @reach_resolution_rows[..],
+        @reach_resolution_pool[..],
         @no_specs[..],
         @no_exts[..],
         @mutable out[..]
     );
-    require_true(competing.status == |sel|::ROOT_REACH_ERR_COMPETING_SERVICE);
+    require_true(competing.status == |selections|::ROOT_REACH_ERR_COMPETING_SERVICE);
 
     // 6. Sparse/empty/1-elem/2-elem/interior endpoint fast paths for service, spec, ext, and reach lookups.
-    let empty_services: [|sel|::ServiceCatalogEntry; 0] = [];
-    require_true(|sel|::lookup_service_by_id(@empty_services[..], 1u64) == 0u64);
-    let single_service: [|sel|::ServiceCatalogEntry; 1] = [|sel|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 }];
-    require_true(|sel|::lookup_service_by_id(@single_service[..], 10u64) == 0u64);
-    require_true(|sel|::lookup_service_by_id(@single_service[..], 5u64) == 1u64);
-    require_true(|sel|::lookup_service_by_id(@single_service[..], 15u64) == 1u64);
-    let sparse_services: [|sel|::ServiceCatalogEntry; 4] = [
-        |sel|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 },
-        |sel|::ServiceCatalogEntry { service_id: 20u64, identity_tag: 2u64 },
-        |sel|::ServiceCatalogEntry { service_id: 30u64, identity_tag: 3u64 },
-        |sel|::ServiceCatalogEntry { service_id: 40u64, identity_tag: 4u64 }
+    let empty_services: [|selections|::ServiceCatalogEntry; 0] = [];
+    require_true(|selections|::lookup_service_by_id(@empty_services[..], 1u64) == 0u64);
+    let single_service: [|selections|::ServiceCatalogEntry; 1] = [|selections|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 }];
+    require_true(|selections|::lookup_service_by_id(@single_service[..], 10u64) == 0u64);
+    require_true(|selections|::lookup_service_by_id(@single_service[..], 5u64) == 1u64);
+    require_true(|selections|::lookup_service_by_id(@single_service[..], 15u64) == 1u64);
+    let sparse_services: [|selections|::ServiceCatalogEntry; 4] = [
+        |selections|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 },
+        |selections|::ServiceCatalogEntry { service_id: 20u64, identity_tag: 2u64 },
+        |selections|::ServiceCatalogEntry { service_id: 30u64, identity_tag: 3u64 },
+        |selections|::ServiceCatalogEntry { service_id: 40u64, identity_tag: 4u64 }
     ];
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 10u64) == 0u64);
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 20u64) == 1u64);
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 30u64) == 2u64);
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 40u64) == 3u64);
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 25u64) == 4u64);
-    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 50u64) == 4u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 10u64) == 0u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 20u64) == 1u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 30u64) == 2u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 40u64) == 3u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 25u64) == 4u64);
+    require_true(|selections|::lookup_service_by_id(@sparse_services[..], 50u64) == 4u64);
 
-    let wide_reach: [|sel|::ReachResolutionRow; 4] = [
-        |sel|::ReachResolutionRow {
+    let wide_reach: [|selections|::ReachResolutionRow; 4] = [
+        |selections|::ReachResolutionRow {
             requirement_id: 10u64,
             plan_fingerprint: 1u64,
             upper_start: 0u64,
@@ -1208,7 +1284,7 @@ public machine test_root_service_reach_and_earliest_duplicate(
             resolved_start: 0u64,
             resolved_end: 0u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 20u64,
             plan_fingerprint: 1u64,
             upper_start: 0u64,
@@ -1216,7 +1292,7 @@ public machine test_root_service_reach_and_earliest_duplicate(
             resolved_start: 0u64,
             resolved_end: 0u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 20u64,
             plan_fingerprint: 2u64,
             upper_start: 0u64,
@@ -1224,7 +1300,7 @@ public machine test_root_service_reach_and_earliest_duplicate(
             resolved_start: 0u64,
             resolved_end: 0u64
         },
-        |sel|::ReachResolutionRow {
+        |selections|::ReachResolutionRow {
             requirement_id: 40u64,
             plan_fingerprint: 3u64,
             upper_start: 0u64,
@@ -1233,31 +1309,31 @@ public machine test_root_service_reach_and_earliest_duplicate(
             resolved_end: 0u64
         }
     ];
-    let r_head: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 10u64, 1u64);
-    require_true(r_head.status == |sel|::REACH_RESOLVED && r_head.row_index == 0u64);
-    let r_mid: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 20u64, 2u64);
-    require_true(r_mid.status == |sel|::REACH_RESOLVED && r_mid.row_index == 2u64);
-    let r_tail: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 40u64, 3u64);
-    require_true(r_tail.status == |sel|::REACH_RESOLVED && r_tail.row_index == 3u64);
-    let r_gap: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 30u64, 1u64);
-    require_true(r_gap.status == |sel|::REACH_ERR_UNRESOLVED);
-    let r_lo: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 5u64, 1u64);
-    require_true(r_lo.status == |sel|::REACH_ERR_UNRESOLVED);
-    let r_hi: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 50u64, 1u64);
-    require_true(r_hi.status == |sel|::REACH_ERR_UNRESOLVED);
+    let r_head: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 10u64, 1u64);
+    require_true(r_head.status == |selections|::REACH_RESOLVED && r_head.row_index == 0u64);
+    let r_mid: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 20u64, 2u64);
+    require_true(r_mid.status == |selections|::REACH_RESOLVED && r_mid.row_index == 2u64);
+    let r_tail: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 40u64, 3u64);
+    require_true(r_tail.status == |selections|::REACH_RESOLVED && r_tail.row_index == 3u64);
+    let r_gap: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 30u64, 1u64);
+    require_true(r_gap.status == |selections|::REACH_ERR_UNRESOLVED);
+    let r_lo: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 5u64, 1u64);
+    require_true(r_lo.status == |selections|::REACH_ERR_UNRESOLVED);
+    let r_hi: |selections|::ReachLookupResult = |selections|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 50u64, 1u64);
+    require_true(r_hi.status == |selections|::REACH_ERR_UNRESOLVED);
 }
 
 public machine test_provider_plan_soundness_rejections_and_function_field_fingerprint(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
     // 1. `validate_provider_plan_rows` accepts valid FunctionField/Import bindings
     // and rejects unknown binding_kind discriminants fail-closed.
-    let methods: [|sel|::SchemaMethodSummary; 1] = [|sel|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
-    let valid_ff_row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: |sel|::BINDING_FUNCTION_FIELD, has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
-    require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @valid_ff_row[..]) == |sel|::PLAN_OK);
+    let methods: [|selections|::SchemaMethodSummary; 1] = [|selections|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
+    let valid_ff_row: [|selections|::PlanRowSummary; 1] = [|selections|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: |selections|::BINDING_FUNCTION_FIELD, has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+    require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, @methods[..], @valid_ff_row[..]) == |selections|::PLAN_OK);
 
     let bad_kinds: [u8; 5] = [4u8, 5u8, 7u8, 8u8, 99u8];
     check_bad_kinds(@methods[..], @bad_kinds[..], 0u64);
@@ -1269,114 +1345,114 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     let papp: [u8; 9] = "FfHost::h";
     let trait_n: [u8; 3] = "Api";
     let m_call: [u8; 4] = "call";
-    let req_call: [u8; 9] = "Api::call";
-    let pkg_d: [u8; 32] = fill32(11u8);
-    let schema_d: [u8; 32] = empty_schema(@trait_n[..], @mutable bufs.enc);
+    let call_requirement: [u8; 9] = "Api::call";
+    let package_d: [u8; 32] = fill32(11u8);
+    let schema_d: [u8; 32] = empty_schema(@trait_n[..], @mutable buffers.enc);
 
-    mutable ff_row: |pl|::ProviderPlanRowRecord;
+    mutable ff_row: |plans|::ProviderPlanRowRecord;
     ff_row.method = short_text(@m_call[..]);
-    ff_row.requirement_identity = short_text(@req_call[..]);
-    ff_row.declared_requirement_identity = short_text(@req_call[..]);
+    ff_row.requirement_identity = short_text(@call_requirement[..]);
+    ff_row.declared_requirement_identity = short_text(@call_requirement[..]);
     ff_row.has_calling_signature = false;
     ff_row.calling_signature = 0u64;
     ff_row.lifetime_partition_len = 0u64;
     ff_row.admitted_same_stack_bytes = 0u64;
-    ff_row.binding.kind = |ss|::BIND_FUNCTION_FIELD;
+    ff_row.binding.kind = |service_schemas|::BIND_FUNCTION_FIELD;
     ff_row.binding_target = short_text(@TARGET_X64_NAME[..]);
     ff_row.binding.selector_digest = fill32(31u8);
     ff_row.binding.receipt_digest = fill32(41u8);
 
-    mutable header: |pl|::ProviderPlanHeader;
+    mutable header: |plans|::ProviderPlanHeader;
     header.name = short_text(@name_ff[..]);
     header.provider_type = short_text(@ptype[..]);
     header.provider_application = short_text(@papp[..]);
-    header.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    header.provider_type_package_identity = |plans|::some_digest32(package_d);
     header.has_provider_declaration = false;
     header.target = short_text(@TARGET_X64_NAME[..]);
     header.trait_name = short_text(@trait_n[..]);
-    header.trait_package_identity = |pl|::none_digest32();
+    header.trait_package_identity = |plans|::none_digest32();
     header.schema_digest = schema_d;
-    header.origin_package_identity = |pl|::some_digest32(pkg_d);
-    mutable rows: [|pl|::ProviderPlanRowRecord; 1] = [ff_row];
+    header.origin_package_identity = |plans|::some_digest32(package_d);
+    mutable rows: [|plans|::ProviderPlanRowRecord; 1] = [ff_row];
     mutable order: [u64; 1];
     mutable digest_out: [u8; 32];
 
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    let fp_base: u64 = |pl|::report_key(@digest_out);
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    let fp_base: u64 = |plans|::report_key(@digest_out);
     rows[0u64].binding.selector_digest = fill32(32u8);
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    let fp_sel_mut: u64 = |pl|::report_key(@digest_out);
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    let fp_sel_mut: u64 = |plans|::report_key(@digest_out);
     require_true(fp_base != fp_sel_mut);
 
     rows[0u64].binding.selector_digest = fill32(31u8);
     rows[0u64].binding.receipt_digest = fill32(42u8);
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    let fp_rcpt_mut: u64 = |pl|::report_key(@digest_out);
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    let fp_rcpt_mut: u64 = |plans|::report_key(@digest_out);
     require_true(fp_base != fp_rcpt_mut);
 
     // 3. A changed or truncated contract must fail before producing a key.
     mutable changed: [u8; 16] = EMPTY_TABLES;
     changed[0] = 1;
-    require_true(!|pl|::provider_plan_identity(@header, @changed[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_is_zero(@digest_out[..]));
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..15], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
+    require_true(!|plans|::provider_plan_identity(@header, @changed[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..15], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
 
     // Oversized ShortText length.
-    let saved_name_len: u64 = header.name.len;
-    header.name.len = |pl|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_is_zero(@digest_out[..]));
-    header.name.len = saved_name_len;
+    let saved_name_length: u64 = header.name.len;
+    header.name.len = |plans|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
+    header.name.len = saved_name_length;
 
     // Oversized lifetime_partition_len.
-    rows[0u64].lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    rows[0u64].lifetime_partition_len = |plans|::MAX_LIFETIME_PARTS + 1u64;
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
     rows[0u64].lifetime_partition_len = 0u64;
 
     // Unknown binding kind discriminant.
     rows[0u64].binding.kind = 99u8;
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
 
     // Import with unknown locator kind discriminant.
-    rows[0u64].binding.kind = |ss|::BIND_IMPORT;
-    rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_is_zero(@digest_out[..]));
+    rows[0u64].binding.kind = |service_schemas|::BIND_IMPORT;
+    rows[0u64].binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
 
     // Valid Import locator succeeds for both checked identity digest and checked report fingerprint.
-    rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
-    require_true(!|acc|::digest32_is_zero(@digest_out[..]));
+    rows[0u64].binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT;
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(!|acceptance|::digest32_is_zero(@digest_out[..]));
 
-    require_true(|pl|::report_key(@digest_out) != 0u64);
+    require_true(|plans|::report_key(@digest_out) != 0u64);
 
     // 4. `try_make_short_text` rejects >64-byte inputs atomically; `cmp_short_text`,
     // `same_selected_provider`, and `cmp_plan_row_canonical` fail closed on oversized lengths.
     mutable ok_src: [u8; 64];
     mutable over_src: [u8; 65];
-    mutable st_out: |pl|::ShortText = short_text(@name_ff[..]);
-    require_true(!|pl|::try_make_short_text(@over_src[..], @mutable st_out));
+    mutable st_out: |plans|::ShortText = short_text(@name_ff[..]);
+    require_true(!|plans|::try_make_short_text(@over_src[..], @mutable st_out));
     require_true(st_out.len == 7u64);
-    require_true(|pl|::try_make_short_text(@ok_src[..], @mutable st_out));
+    require_true(|plans|::try_make_short_text(@ok_src[..], @mutable st_out));
     require_true(st_out.len == 64u64);
 
-    mutable bad_st: |pl|::ShortText = st_out;
-    bad_st.len = |pl|::MAX_SHORT_TEXT + 1u64;
-    require_true(|pl|::cmp_short_text(@bad_st, @bad_st) == |pl|::CMP_INVALID);
-    require_true(|pl|::cmp_short_text(@bad_st, @st_out) == |pl|::CMP_INVALID);
-    require_true(|pl|::same_selected_provider(@header, @header));
-    header.provider_type.len = |pl|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|pl|::same_selected_provider(@header, @header));
+    mutable bad_st: |plans|::ShortText = st_out;
+    bad_st.len = |plans|::MAX_SHORT_TEXT + 1u64;
+    require_true(|plans|::cmp_short_text(@bad_st, @bad_st) == |plans|::CMP_INVALID);
+    require_true(|plans|::cmp_short_text(@bad_st, @st_out) == |plans|::CMP_INVALID);
+    require_true(|plans|::same_selected_provider(@header, @header));
+    header.provider_type.len = |plans|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|plans|::same_selected_provider(@header, @header));
     header.provider_type.len = 6u64;
 
-    mutable bad_row: |pl|::ProviderPlanRowRecord = ff_row;
-    bad_row.lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
-    require_true(|pl|::cmp_plan_row_canonical(@bad_row, @bad_row) == |pl|::CMP_INVALID);
+    mutable bad_row: |plans|::ProviderPlanRowRecord = ff_row;
+    bad_row.lifetime_partition_len = |plans|::MAX_LIFETIME_PARTS + 1u64;
+    require_true(|plans|::cmp_plan_row_canonical(@bad_row, @bad_row) == |plans|::CMP_INVALID);
 
     machine check_bad_kinds(
-        methods: @[|sel|::SchemaMethodSummary],
+        methods: @[|selections|::SchemaMethodSummary],
         kinds: @[u8],
         index: u64
     )
@@ -1386,8 +1462,8 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     {
         match index < kinds.length {
             true -> {
-                let row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[index], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
-                require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, methods, @row[..]) == |sel|::PLAN_ERR_INVALID_BINDING);
+                let row: [|selections|::PlanRowSummary; 1] = [|selections|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[index], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+                require_true(|selections|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, methods, @row[..]) == |selections|::PLAN_ERR_INVALID_BINDING);
                 check_bad_kinds(methods, kinds, index + 1u64)
             },
             _ -> {}
@@ -1402,7 +1478,7 @@ public machine test_provider_header_and_sorted_roster(
     crashes? Trap
 {
     // 1. acceptance-and-validation: plan header validation (positive + fail-closed).
-    mutable hdr: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
+    mutable plan_header_check: |schema_method_validation|::PlanHeaderCheck = |schema_method_validation|::PlanHeaderCheck {
         numeric_realization_count: 2u64,
         row_count: 2u64,
         has_provider_declaration: true,
@@ -1411,18 +1487,18 @@ public machine test_provider_header_and_sorted_roster(
         selection_name_empty: false,
         trait_name_empty: false
     };
-    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_OK);
-    hdr.numeric_realization_count = 1u64;
-    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
-    hdr.numeric_realization_count = 2u64;
-    hdr.trait_name_empty = true;
-    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_EMPTY_BOUNDARY_SLOT);
+    require_true(|schema_method_validation|::validate_plan_header(plan_header_check) == |schema_method_validation|::PLAN_HEADER_OK);
+    plan_header_check.numeric_realization_count = 1u64;
+    require_true(|schema_method_validation|::validate_plan_header(plan_header_check) == |schema_method_validation|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
+    plan_header_check.numeric_realization_count = 2u64;
+    plan_header_check.trait_name_empty = true;
+    require_true(|schema_method_validation|::validate_plan_header(plan_header_check) == |schema_method_validation|::PLAN_HEADER_EMPTY_BOUNDARY_SLOT);
 
     let sorted_ids: [u64; 3] = [10u64, 25u64, 90u64];
     let unsorted_ids: [u64; 3] = [25u64, 10u64, 90u64];
-    require_true(|ros|::contains_u64(@sorted_ids[..], 3u64, 25u64));
-    require_true(!|ros|::contains_u64(@sorted_ids[..], 3u64, 26u64));
-    require_true(!|ros|::contains_u64(@unsorted_ids[..], 3u64, 25u64));
+    require_true(|settled_roster|::contains_u64(@sorted_ids[..], 3u64, 25u64));
+    require_true(!|settled_roster|::contains_u64(@sorted_ids[..], 3u64, 26u64));
+    require_true(!|settled_roster|::contains_u64(@unsorted_ids[..], 3u64, 25u64));
 }
 
 public machine test_provider_validation_and_schema_agreement(
@@ -1431,8 +1507,8 @@ public machine test_provider_validation_and_schema_agreement(
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    require_true(|acc|::role_canonical_tag(|acc|::ROLE_CONSOLE_IO) != |acc|::ROLE_INVALID);
-    let good_usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
+    require_true(|acceptance|::role_canonical_tag(|acceptance|::ROLE_CONSOLE_IO) != |acceptance|::ROLE_INVALID);
+    let good_usage: |evaluated_bindings|::EvaluatedBindingUsage = |evaluated_bindings|::EvaluatedBindingUsage {
         usage_schema_version: 1u32,
         step_schedule_marker: 1u32,
         work_units: 5u64,
@@ -1444,24 +1520,24 @@ public machine test_provider_validation_and_schema_agreement(
         result_cells: 0u64,
         result_text_bytes: 0u64
     };
-    require_true(|eb|::evaluated_binding_usage_validate(@good_usage) == |eb|::EVAL_BIND_OK);
-    let c1: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 1u32 };
-    let c2: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 2u32, generation: 0u32, semantic_id: 1u32 };
-    require_true(|ri|::domain_coord_cmp(c1, c1) == 0i8);
-    require_true(|ri|::domain_coord_cmp(c1, c2) < 0i8);
-    let empty_meths: [|sel|::SchemaMethodSummary; 0] = [];
-    let empty_rows: [|sel|::PlanRowSummary; 0] = [];
-    require_true(|sel|::validate_provider_plan_rows(0u64, 1u64, 1u64, true, @empty_meths[..], @empty_rows[..]) == |sel|::PLAN_ERR_EMPTY_IDENTITY);
+    require_true(|evaluated_bindings|::evaluated_binding_usage_validate(@good_usage) == |evaluated_bindings|::EVAL_BIND_OK);
+    let domain_coordinate: |review_index|::DomainCoordinate = |review_index|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 1u32 };
+    let domain_coordinate_2: |review_index|::DomainCoordinate = |review_index|::DomainCoordinate { arena_index: 2u32, generation: 0u32, semantic_id: 1u32 };
+    require_true(|review_index|::domain_coord_cmp(domain_coordinate, domain_coordinate) == 0i8);
+    require_true(|review_index|::domain_coord_cmp(domain_coordinate, domain_coordinate_2) < 0i8);
+    let empty_meths: [|selections|::SchemaMethodSummary; 0] = [];
+    let empty_rows: [|selections|::PlanRowSummary; 0] = [];
+    require_true(|selections|::validate_provider_plan_rows(0u64, 1u64, 1u64, true, @empty_meths[..], @empty_rows[..]) == |selections|::PLAN_ERR_EMPTY_IDENTITY);
     mutable d1: [u8; 32];
     d1[0u64] = 5u8;
-    let cp: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan { report_fingerprint: 7u64, commitment: d1, promise: d1 };
-    require_true(|ss|::calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
+    let cp: |service_schemas|::ServiceCallingPlan = |service_schemas|::ServiceCallingPlan { report_fingerprint: 7u64, commitment: d1, promise: d1 };
+    require_true(|service_schemas|::calling_plan_agrees(@cp, @cp, |service_schemas|::AGREE_EXACT_APPLICATION));
 }
 
 machine fill_unbounded_calling_apps(
     methods: @mutable [u32],
-    apps_fwd: @mutable [|ss|::ServiceCallingApplication],
-    apps_rev: @mutable [|ss|::ServiceCallingApplication],
+    apps_fwd: @mutable [|service_schemas|::ServiceCallingApplication],
+    apps_rev: @mutable [|service_schemas|::ServiceCallingApplication],
     index: u64
 )
     requires methods.length == 48u64 && apps_fwd.length == 48u64 && apps_rev.length == 48u64 && index <= 48u64
@@ -1475,11 +1551,11 @@ machine fill_unbounded_calling_apps(
             mutable prom: [u8; 32];
             commit[0u64] = (index + 1u64) as u8;
             prom[0u64] = (index + 101u64) as u8;
-            let app: |ss|::ServiceCallingApplication = |ss|::ServiceCallingApplication {
+            let app: |service_schemas|::ServiceCallingApplication = |service_schemas|::ServiceCallingApplication {
                 requirement: req,
                 abi_requirement: req,
                 abi_key_hash: 5000u64 + index,
-                plan: |ss|::ServiceCallingPlan {
+                plan: |service_schemas|::ServiceCallingPlan {
                     report_fingerprint: 900u64 + index,
                     commitment: commit,
                     promise: prom
@@ -1494,8 +1570,8 @@ machine fill_unbounded_calling_apps(
 }
 
 machine fill_unbounded_plan_rows(
-    rows_fwd: @mutable [|pl|::ProviderPlanRowRecord],
-    rows_rev: @mutable [|pl|::ProviderPlanRowRecord],
+    rows_fwd: @mutable [|plans|::ProviderPlanRowRecord],
+    rows_rev: @mutable [|plans|::ProviderPlanRowRecord],
     index: u64
 )
     requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && index <= 24u64
@@ -1503,30 +1579,30 @@ machine fill_unbounded_plan_rows(
 {
     match index < 24u64 {
         true -> {
-            mutable method_st: |pl|::ShortText = |pl|::empty_short_text();
+            mutable method_st: |plans|::ShortText = |plans|::empty_short_text();
             method_st.bytes[0u64] = 109u8; // 'm'
             method_st.bytes[1u64] = (65u64 + index) as u8;
             method_st.len = 2u64;
-            mutable req_st: |pl|::ShortText = |pl|::empty_short_text();
-            req_st.bytes[0u64] = 114u8; // 'r'
-            req_st.bytes[1u64] = (65u64 + index) as u8;
-            req_st.len = 2u64;
-            let binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
-                kind: |ss|::BIND_SYSCALL,
+            mutable requirement_text: |plans|::ShortText = |plans|::empty_short_text();
+            requirement_text.bytes[0u64] = 114u8; // 'r'
+            requirement_text.bytes[1u64] = (65u64 + index) as u8;
+            requirement_text.len = 2u64;
+            let binding: |plans|::ProviderBindingRecord = |plans|::ProviderBindingRecord {
+                kind: |service_schemas|::BIND_SYSCALL,
                 number_or_slot: (1000u64 + index) as i64,
                 ..
             };
             mutable lp: [u32; 8];
-            let row: |pl|::ProviderPlanRowRecord = |pl|::ProviderPlanRowRecord {
+            let row: |plans|::ProviderPlanRowRecord = |plans|::ProviderPlanRowRecord {
                 method: method_st,
-                requirement_identity: req_st,
-                declared_requirement_identity: req_st,
+                requirement_identity: requirement_text,
+                declared_requirement_identity: requirement_text,
                 has_calling_signature: false,
                 calling_signature: 0u64,
                 lifetime_partition: lp,
                 lifetime_partition_len: 0u64,
                 admitted_same_stack_bytes: 0u64,
-                binding_target: |pl|::empty_short_text(),
+                binding_target: |plans|::empty_short_text(),
                 binding: binding
             };
             rows_fwd[index] = row;
@@ -1538,89 +1614,89 @@ machine fill_unbounded_plan_rows(
 }
 
 public machine test_unbounded_service_schemas_and_provider_plan_slices(
-    bufs: @mutable BuildProvidersTestBufs
+    buffers: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
     // 1. Service schemas: 48 methods & 48 calling apps (> MAX_METHODS = 32 / MAX_CALLING_APPS = 32).
     mutable methods48: [u32; 48];
-    mutable apps_fwd: [|ss|::ServiceCallingApplication; 48];
-    mutable apps_rev: [|ss|::ServiceCallingApplication; 48];
+    mutable apps_fwd: [|service_schemas|::ServiceCallingApplication; 48];
+    mutable apps_rev: [|service_schemas|::ServiceCallingApplication; 48];
     fill_unbounded_calling_apps(@mutable methods48[..], @mutable apps_fwd[..], @mutable apps_rev[..], 0u64);
 
-    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_OK);
-    require_true(|ss|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(|service_schemas|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |service_schemas|::SCHEMA_OK);
+    require_true(|service_schemas|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |service_schemas|::AGREE_EXACT_APPLICATION));
 
     // Negative twins on index 47 (past fixed-32 cap): duplicate abi_key_hash, ABI mismatch, mismatched calling plan.
-    let saved_app47: |ss|::ServiceCallingApplication = apps_fwd[47u64];
+    let saved_app47: |service_schemas|::ServiceCallingApplication = apps_fwd[47u64];
     apps_fwd[47u64].abi_key_hash = apps_fwd[0u64].abi_key_hash;
-    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|service_schemas|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |service_schemas|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_fwd[47u64] = saved_app47;
     apps_fwd[47u64].abi_requirement = 999u32;
-    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    require_true(|service_schemas|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |service_schemas|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
     apps_fwd[47u64] = saved_app47;
     apps_rev[0u64].plan.report_fingerprint = 777777u64;
-    require_true(!|ss|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(!|service_schemas|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |service_schemas|::AGREE_EXACT_APPLICATION));
 
     // 2. All 24 rows contribute to the digest in canonical order.
-    let schema_digest: [u8; 32] = empty_schema("Sys", @mutable bufs.enc);
-    let header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
+    let schema_digest: [u8; 32] = empty_schema("Sys", @mutable buffers.enc);
+    let header: |plans|::ProviderPlanHeader = |plans|::ProviderPlanHeader {
         name: short_text("plan24"),
         provider_type: short_text("SysProv"),
         provider_application: short_text("SysProv"),
-        provider_type_package_identity: |pl|::none_digest32(),
+        provider_type_package_identity: |plans|::none_digest32(),
         has_provider_declaration: false,
-        provider_declaration: |pl|::empty_short_text(),
+        provider_declaration: |plans|::empty_short_text(),
         target: short_text("linux_x86_64"),
         trait_name: short_text("Sys"),
-        trait_package_identity: |pl|::none_digest32(),
+        trait_package_identity: |plans|::none_digest32(),
         schema_digest: schema_digest,
-        origin_package_identity: |pl|::none_digest32()
+        origin_package_identity: |plans|::none_digest32()
     };
-    mutable rows_fwd: [|pl|::ProviderPlanRowRecord; 24];
-    mutable rows_rev: [|pl|::ProviderPlanRowRecord; 24];
+    mutable rows_fwd: [|plans|::ProviderPlanRowRecord; 24];
+    mutable rows_rev: [|plans|::ProviderPlanRowRecord; 24];
     fill_unbounded_plan_rows(@mutable rows_fwd[..], @mutable rows_rev[..], 0u64);
 
     mutable scratch24: [u64; 24];
     mutable d_fwd: [u8; 32];
     mutable d_rev: [u8; 32];
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_fwd));
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_rev[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_rev));
-    require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]));
-    let fp_fwd: u64 = |pl|::report_key(@d_fwd);
-    require_true(fp_fwd == |pl|::report_key(@d_rev) && fp_fwd != 0u64);
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_fwd));
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_rev[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]));
+    let fp_fwd: u64 = |plans|::report_key(@d_fwd);
+    require_true(fp_fwd == |plans|::report_key(@d_rev) && fp_fwd != 0u64);
     // The final row contributes to both identities.
     rows_fwd[23u64].binding.number_or_slot = 9999i64;
     mutable d_mut: [u8; 32];
-    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
-    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && |pl|::report_key(@d_mut) != fp_fwd);
+    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_mut[..]) && |plans|::report_key(@d_mut) != fp_fwd);
 
     // Negative twin 1: undersized order_scratch (16 < 24) fails closed and zeroes outputs.
     mutable short_scratch: [u64; 16];
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable short_scratch[..], @mutable bufs.enc, @mutable d_mut));
-    require_true(|acc|::digest32_is_zero(@d_mut[..]));
-    require_true(|pl|::report_key(@d_mut) == 0u64);
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable short_scratch[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(|acceptance|::digest32_is_zero(@d_mut[..]));
+    require_true(|plans|::report_key(@d_mut) == 0u64);
 
     // Negative twin 2: unknown binding discriminant on row 23 fails closed.
     rows_fwd[23u64].binding.kind = 99u8;
-    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_mut));
 }
 
 machine fill_unbounded_acceptance_inputs(
     schema_digest: [u8; 32],
-    perms: @mutable [|acc|::ServiceTerminalAuthorityPermission],
-    src_bytes: @mutable [u8],
-    src_spans: @mutable [|acc|::TextSpan],
+    perms: @mutable [|acceptance|::ServiceTerminalAuthorityPermission],
+    source_bytes: @mutable [u8],
+    source_spans: @mutable [|acceptance|::TextSpan],
     index: u64,
-    byte_len: u64,
+    byte_length: u64,
     span_count: u64
-) -> |acc|::IdentitySliceInternResult
-    requires perms.length == 48u64 && src_bytes.length == 1152u64 && src_spans.length == 48u64 && index <= 48u64
-    requires byte_len <= 1152u64 && span_count <= 48u64
+) -> |acceptance|::IdentitySliceInternResult
+    requires perms.length == 48u64 && source_bytes.length == 1152u64 && source_spans.length == 48u64 && index <= 48u64
+    requires byte_length <= 1152u64 && span_count <= 48u64
     terminates by 48u64 - index
 {
-    let outcome: |acc|::IdentitySliceInternResult = match index < 48u64 {
+    let outcome: |acceptance|::IdentitySliceInternResult = match index < 48u64 {
         true -> {
             // 24-byte requirement identity in descending order ("req_id_padding_00000_047" down to "..._000")
             // so the full set occupies 1152 bytes.
@@ -1653,23 +1729,23 @@ machine fill_unbounded_acceptance_inputs(
                 tens,
                 ones
             ];
-            let ins: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(src_bytes, byte_len, src_spans, span_count, @name[..]);
+            let ins: |acceptance|::IdentitySliceInternResult = |acceptance|::id_slice_intern(source_bytes, byte_length, source_spans, span_count, @name[..]);
             match ins.ok {
                 false -> ins,
                 true -> {
-                    perms[index] = |acc|::ServiceTerminalAuthorityPermission {
+                    perms[index] = |acceptance|::ServiceTerminalAuthorityPermission {
                         service_schema: schema_digest,
                         requirement_identity: ins.id,
-                        permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
+                        permitted_mask: |acceptance|::AUTH_PROCESS_OUTPUT
                     };
-                    fill_unbounded_acceptance_inputs(schema_digest, perms, src_bytes, src_spans, index + 1u64, ins.new_byte_len, ins.new_count)
+                    fill_unbounded_acceptance_inputs(schema_digest, perms, source_bytes, source_spans, index + 1u64, ins.new_byte_len, ins.new_count)
                 }
             }
         },
-        false -> |acc|::IdentitySliceInternResult {
+        false -> |acceptance|::IdentitySliceInternResult {
                 ok: true,
                 id: 0u32,
-                new_byte_len: byte_len,
+                new_byte_len: byte_length,
                 new_count: span_count
             }
     };
@@ -1677,9 +1753,9 @@ machine fill_unbounded_acceptance_inputs(
 }
 
 machine verify_sorted_reinterned_perms(
-    out_perms: @[|acc|::ServiceTerminalAuthorityPermission],
+    out_perms: @[|acceptance|::ServiceTerminalAuthorityPermission],
     out_bytes: @[u8],
-    out_spans: @[|acc|::TextSpan],
+    out_spans: @[|acceptance|::TextSpan],
     ident_count: u64,
     index: u64
 ) -> bool8
@@ -1688,15 +1764,21 @@ machine verify_sorted_reinterned_perms(
 {
     let outcome: bool8 = match index < out_perms.length {
         true -> {
-            let id_ok: bool8 = (out_perms[index].requirement_identity as u64) == index + 1 && |acc|::id_slice_text_valid(
+            let id_ok: bool8 = (out_perms[index].requirement_identity as u64) == index + 1 && |acceptance|::id_slice_text_valid(
                 out_bytes,
                 out_spans,
                 ident_count,
                 out_perms[index].requirement_identity
-            ) && !|acc|::id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
+            ) && !|acceptance|::id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
             let order_ok: bool8 = match index > 0u64 {
                 true ->
-                    |acc|::id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[index - 1u64].requirement_identity, out_perms[index].requirement_identity) == -1i8,
+                    |acceptance|::id_slice_cmp(
+                        out_bytes,
+                        out_spans,
+                        ident_count,
+                        out_perms[index - 1u64].requirement_identity,
+                        out_perms[index].requirement_identity
+                    ) == -1i8,
                 false -> true
             };
             match id_ok && order_ok {
@@ -1728,8 +1810,8 @@ machine fill_u64_stride_prov(
 }
 
 machine fill_unbounded_closure_rows(
-    ext_apps: @mutable [|cr|::ExternalApplicationCheck],
-    specs: @mutable [|cr|::SpecializationFilterRow],
+    ext_apps: @mutable [|closure_recovery|::ExternalApplicationCheck],
+    specs: @mutable [|closure_recovery|::SpecializationFilterRow],
     index: u64
 )
     requires ext_apps.length == 24u64 && specs.length == 24u64 && index <= 24u64
@@ -1737,7 +1819,7 @@ machine fill_unbounded_closure_rows(
 {
     match index < 24u64 {
         true -> {
-            ext_apps[index] = |cr|::ExternalApplicationCheck {
+            ext_apps[index] = |closure_recovery|::ExternalApplicationCheck {
                 requirement_identity: 100u64 + index,
                 selected_requirement_identity: 500u64 + index,
                 provider_plan_fingerprint: 7777u64,
@@ -1745,10 +1827,10 @@ machine fill_unbounded_closure_rows(
                 actual_plan_digest: 8888u64,
                 plan_is_selected: true,
                 matching_row_count: 1u64,
-                matched_binding_kind: |cr|::BINDING_KIND_IMPORT,
+                matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
                 conflicts_with_specialization_or_plan_row: false
             };
-            specs[index] = |cr|::SpecializationFilterRow {
+            specs[index] = |closure_recovery|::SpecializationFilterRow {
                 requirement_identity: 1u64 + index,
                 is_checked_adapter_binding: (index % 4u64) == 0u64
             };
@@ -1768,10 +1850,10 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     mutable schema_digest: [u8; 32];
     schema_digest[0u64] = 91u8;
     schema_digest[31u64] = 19u8;
-    mutable perms48: [|acc|::ServiceTerminalAuthorityPermission; 48];
+    mutable perms48: [|acceptance|::ServiceTerminalAuthorityPermission; 48];
     mutable src_bytes: [u8; 1152];
-    mutable src_spans: [|acc|::TextSpan; 48];
-    let fill_res: |acc|::IdentitySliceInternResult = fill_unbounded_acceptance_inputs(
+    mutable src_spans: [|acceptance|::TextSpan; 48];
+    let fill_result: |acceptance|::IdentitySliceInternResult = fill_unbounded_acceptance_inputs(
         schema_digest,
         @mutable perms48[..],
         @mutable src_bytes[..],
@@ -1780,92 +1862,93 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
         0u64,
         0u64
     );
-    require_true(fill_res.ok && fill_res.new_count == 48u64 && fill_res.new_byte_len == 1152u64);
+    require_true(fill_result.ok && fill_result.new_count == 48u64 && fill_result.new_byte_len == 1152u64);
 
-    mutable scratch48: [|acc|::ServiceTerminalAuthorityPermission; 48];
-    mutable out_perms48: [|acc|::ServiceTerminalAuthorityPermission; 48];
+    mutable scratch48: [|acceptance|::ServiceTerminalAuthorityPermission; 48];
+    mutable out_perms48: [|acceptance|::ServiceTerminalAuthorityPermission; 48];
     mutable out_bytes: [u8; 1152];
-    mutable out_spans: [|acc|::TextSpan; 49];
-    let ok_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
-        |acc|::ROLE_CONSOLE_IO,
+    mutable out_spans: [|acceptance|::TextSpan; 49];
+    let success_accepted_permissions_slice_result: |acceptance|::AcceptedPermissionsSliceResult = |acceptance|::accepted_binding_validate_and_reintern_permissions_into(
+        |acceptance|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
         @src_bytes[..],
         @src_spans[..],
-        fill_res.new_count,
+        fill_result.new_count,
         @mutable scratch48[..],
         @mutable out_perms48[..],
         @mutable out_bytes[..],
         @mutable out_spans[..]
     );
-    require_true(ok_res.status == |acc|::ACC_BIND_OK);
-    require_true(ok_res.permission_count == 48u64 && ok_res.ident_count == 49u64 && ok_res.ident_byte_len == 1152u64);
-    require_true(verify_sorted_reinterned_perms(@out_perms48[..], @out_bytes[..], @out_spans[..], ok_res.ident_count, 0u64));
+    require_true(success_accepted_permissions_slice_result.status == |acceptance|::ACC_BIND_OK);
+    require_true(success_accepted_permissions_slice_result.permission_count == 48u64 && success_accepted_permissions_slice_result.ident_count == 49u64
+        && success_accepted_permissions_slice_result.ident_byte_len == 1152u64);
+    require_true(verify_sorted_reinterned_perms(@out_perms48[..], @out_bytes[..], @out_spans[..], success_accepted_permissions_slice_result.ident_count, 0u64));
 
     // Negative twin 1: undersized out_bytes (1151 < 1152) fails closed with capacity error.
-    let short_bytes_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
-        |acc|::ROLE_CONSOLE_IO,
+    let short_bytes_result: |acceptance|::AcceptedPermissionsSliceResult = |acceptance|::accepted_binding_validate_and_reintern_permissions_into(
+        |acceptance|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
         @src_bytes[..],
         @src_spans[..],
-        fill_res.new_count,
+        fill_result.new_count,
         @mutable scratch48[..],
         @mutable out_perms48[..],
         @mutable out_bytes[0u64..1151u64],
         @mutable out_spans[..]
     );
-    require_true(short_bytes_res.status == |acc|::ACC_BIND_ERR_CAPACITY);
+    require_true(short_bytes_result.status == |acceptance|::ACC_BIND_ERR_CAPACITY);
 
     // Negative twin 2: duplicate requirement identity at index 47 (past fixed-32 cap).
     let saved_req47: u32 = perms48[47u64].requirement_identity;
     perms48[47u64].requirement_identity = perms48[0u64].requirement_identity;
-    let dup_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
-        |acc|::ROLE_CONSOLE_IO,
+    let duplicate_result: |acceptance|::AcceptedPermissionsSliceResult = |acceptance|::accepted_binding_validate_and_reintern_permissions_into(
+        |acceptance|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
         @src_bytes[..],
         @src_spans[..],
-        fill_res.new_count,
+        fill_result.new_count,
         @mutable scratch48[..],
         @mutable out_perms48[..],
         @mutable out_bytes[..],
         @mutable out_spans[..]
     );
-    require_true(dup_res.status == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    require_true(duplicate_result.status == |acceptance|::ACC_BIND_ERR_DUPLICATE_REQ);
     perms48[47u64].requirement_identity = saved_req47;
 
     // Negative twin 3: disallowed console authority mask at index 47.
-    perms48[47u64].permitted_mask = |acc|::AUTH_FILESYSTEM;
-    let auth_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
-        |acc|::ROLE_CONSOLE_IO,
+    perms48[47u64].permitted_mask = |acceptance|::AUTH_FILESYSTEM;
+    let auth_result: |acceptance|::AcceptedPermissionsSliceResult = |acceptance|::accepted_binding_validate_and_reintern_permissions_into(
+        |acceptance|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
         @src_bytes[..],
         @src_spans[..],
-        fill_res.new_count,
+        fill_result.new_count,
         @mutable scratch48[..],
         @mutable out_perms48[..],
         @mutable out_bytes[..],
         @mutable out_spans[..]
     );
-    require_true(auth_res.status == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+    require_true(auth_result.status == |acceptance|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
 
     // 2. Closure recovery verification: 24 external apps, 24 upper-bound services, 16 resolved, 24 specs (> fixed-8 cap).
-    mutable ext_apps24: [|cr|::ExternalApplicationCheck; 24];
+    mutable ext_apps24: [|closure_recovery|::ExternalApplicationCheck; 24];
     mutable upper24: [u64; 24];
     mutable resolved16: [u64; 16];
-    mutable specs24: [|cr|::SpecializationFilterRow; 24];
+    mutable specs24: [|closure_recovery|::SpecializationFilterRow; 24];
     fill_u64_stride_prov(@mutable upper24[..], 10u64, 2u64, 0u64);
     fill_u64_stride_prov(@mutable resolved16[..], 10u64, 2u64, 0u64);
     fill_unbounded_closure_rows(@mutable ext_apps24[..], @mutable specs24[..], 0u64);
-    require_true(|cr|::validate_external_requirement_applications(@ext_apps24[..]) == |cr|::EXTERNAL_APP_OK);
-    require_true(|cr|::retained_specializations_without_checked_adapters(@specs24[..]) == 18u64);
-    require_true(|cr|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
+    require_true(|closure_recovery|::validate_external_requirement_applications(@ext_apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);
+    require_true(|closure_recovery|::retained_specializations_without_checked_adapters(@specs24[..]) == 18u64);
+    require_true(|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
     ext_apps24[23].requirement_identity = ext_apps24[0].requirement_identity;
-    require_true(|cr|::validate_external_requirement_applications(@ext_apps24[..]) == |cr|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    require_true(|closure_recovery|::validate_external_requirement_applications(@ext_apps24[..]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
     resolved16[15] = 999u64;
-    require_true(!|cr|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
+    require_true(!|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
 }
 
 public machine test_receipts_reuse_producer_names_and_fail_without_partial_writes(
@@ -1874,13 +1957,13 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    mutable table: |acc|::IdentityCursor = |acc|::IdentityCursor { text_len: 0, entries_len: 1 };
+    mutable table: |acceptance|::IdentityCursor = |acceptance|::IdentityCursor { text_len: 0, entries_len: 1 };
     mutable bytes: [u8; 1400];
-    mutable identities: [|acc|::TextSpan; 72];
+    mutable identities: [|acceptance|::TextSpan; 72];
     fill_receipts(@mutable table, @mutable bytes[..], @mutable identities[..], bufs, 0);
     require_true(table.entries_len == 71 && table.text_len == 1400);
     let saved: [u8; 32] = bufs.receipt_a.identity;
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         receipt_inputs(),
         "new",
         @mutable table,
@@ -1888,8 +1971,8 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
         @mutable identities[..71],
         @mutable bufs.enc,
         @mutable bufs.receipt_a
-    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_CAPACITY);
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         receipt_inputs(),
         "new",
         @mutable table,
@@ -1897,8 +1980,8 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
         @mutable identities[..],
         @mutable bufs.enc,
         @mutable bufs.receipt_a
-    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_CAPACITY);
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         receipt_inputs(),
         "",
         @mutable table,
@@ -1906,9 +1989,9 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
         @mutable identities[..],
         @mutable bufs.enc,
         @mutable bufs.receipt_a
-    ) == |eb|::EVAL_BIND_ERR_INVALID_PRODUCER);
-    require_true(table.entries_len == 71 && table.text_len == 1400 && |acc|::digest32_eq(@saved[..], @bufs.receipt_a.identity[..]));
-    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+    ) == |evaluated_bindings|::EVAL_BIND_ERR_INVALID_PRODUCER);
+    require_true(table.entries_len == 71 && table.text_len == 1400 && |acceptance|::digest32_eq(@saved[..], @bufs.receipt_a.identity[..]));
+    require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
         receipt_inputs(),
         "provider::bind_fn_69",
         @mutable table,
@@ -1916,13 +1999,13 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
         @mutable identities[..71],
         @mutable bufs.enc,
         @mutable bufs.receipt_b
-    ) == |eb|::EVAL_BIND_OK);
-    require_true(bufs.receipt_b.producer_callable_identity == 70 && |acc|::digest32_eq(@saved[..], @bufs.receipt_b.identity[..]));
+    ) == |evaluated_bindings|::EVAL_BIND_OK);
+    require_true(bufs.receipt_b.producer_callable_identity == 70 && |acceptance|::digest32_eq(@saved[..], @bufs.receipt_b.identity[..]));
 
     machine fill_receipts(
-        table: @mutable |acc|::IdentityCursor,
+        table: @mutable |acceptance|::IdentityCursor,
         bytes: @mutable [u8],
-        identities: @mutable [|acc|::TextSpan],
+        identities: @mutable [|acceptance|::TextSpan],
         bufs: @mutable BuildProvidersTestBufs,
         index: u64
     )
@@ -1936,7 +2019,7 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
                 mutable name: [u8; 20] = "provider::bind_fn_00";
                 name[18] = (48u64 + (index / 10u64)) as u8;
                 name[19] = (48u64 + (index % 10u64)) as u8;
-                require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+                require_true(|evaluated_bindings|::evaluated_binding_receipt_from_evaluation(
                     receipt_inputs(),
                     @name[..],
                     table,
@@ -1944,7 +2027,7 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
                     identities,
                     @mutable bufs.enc,
                     @mutable bufs.receipt_a
-                ) == |eb|::EVAL_BIND_OK);
+                ) == |evaluated_bindings|::EVAL_BIND_OK);
                 require_true((bufs.receipt_a.producer_callable_identity as u64) == index + 1);
                 fill_receipts(table, bytes, identities, bufs, index + 1)
             }
@@ -1953,16 +2036,16 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
 }
 
 machine fill_large_reach_services(
-    services: @mutable [|sel|::ServiceCatalogEntry],
+    services: @mutable [|selections|::ServiceCatalogEntry],
     dep_upper_ids: @mutable [u64],
-    res_pool: @mutable [u64],
+    reach_resolution_pool: @mutable [u64],
     count: u64,
     index: u64
 )
     requires count <= 128u64
     requires count <= services.length
     requires count <= dep_upper_ids.length
-    requires count + count <= res_pool.length
+    requires count + count <= reach_resolution_pool.length
     requires index <= count
     terminates by count - index
 {
@@ -1970,11 +2053,11 @@ machine fill_large_reach_services(
         false -> {},
         true -> {
             let reverse_index: u64 = (count - 1u64) - index;
-            services[index] = |sel|::ServiceCatalogEntry { service_id: 1u64 + index, identity_tag: 1000u64 + index };
+            services[index] = |selections|::ServiceCatalogEntry { service_id: 1u64 + index, identity_tag: 1000u64 + index };
             dep_upper_ids[index] = 1u64 + reverse_index;
-            res_pool[index] = 1000u64 + index;
-            res_pool[count + index] = 1000u64 + reverse_index;
-            fill_large_reach_services(services, dep_upper_ids, res_pool, count, index + 1u64)
+            reach_resolution_pool[index] = 1000u64 + index;
+            reach_resolution_pool[count + index] = 1000u64 + reverse_index;
+            fill_large_reach_services(services, dep_upper_ids, reach_resolution_pool, count, index + 1u64)
         }
     };
 }
@@ -1999,12 +2082,12 @@ machine fill_reverse_concrete_services(
 }
 
 machine verify_sorted_service_ids(
-    out: @[u64],
+    output: @[u64],
     count: u64,
     index: u64
 )
     requires count <= 128u64
-    requires count <= out.length
+    requires count <= output.length
     requires index <= count
     terminates by count - index
     crashes? Trap
@@ -2012,8 +2095,8 @@ machine verify_sorted_service_ids(
     match index < count {
         false -> {},
         true -> {
-            require_true(out[index] == 1u64 + index);
-            verify_sorted_service_ids(out, count, index + 1u64)
+            require_true(output[index] == 1u64 + index);
+            verify_sorted_service_ids(output, count, index + 1u64)
         }
     };
 }
@@ -2024,7 +2107,7 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    mutable services: [|sel|::ServiceCatalogEntry; 64];
+    mutable services: [|selections|::ServiceCatalogEntry; 64];
     mutable dep_upper_ids: [u64; 64];
     mutable res_pool: [u64; 128];
     fill_large_reach_services(@mutable services[..], @mutable dep_upper_ids[..], @mutable res_pool[..], 64u64, 0u64);
@@ -2032,41 +2115,41 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
     mutable concrete: [u64; 32];
     fill_reverse_concrete_services(@mutable concrete[..], 32u64, 0u64);
 
-    let deps: [|sel|::RootInstallationDependency; 1] = [|sel|::RootInstallationDependency { requirement_id: 901u64, upper_start: 0u64, upper_end: 64u64 }];
-    let res_rows: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 901u64, plan_fingerprint: 77u64, upper_start: 0u64, upper_end: 64u64, resolved_start: 64u64, resolved_end: 128u64 }];
-    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
-    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
+    let deps: [|selections|::RootInstallationDependency; 1] = [|selections|::RootInstallationDependency { requirement_id: 901u64, upper_start: 0u64, upper_end: 64u64 }];
+    let reach_resolution_rows: [|selections|::ReachResolutionRow; 1] = [|selections|::ReachResolutionRow { requirement_id: 901u64, plan_fingerprint: 77u64, upper_start: 0u64, upper_end: 64u64, resolved_start: 64u64, resolved_end: 128u64 }];
+    let no_specs: [|selections|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|selections|::ExternalRequirementRow; 0] = [];
     mutable out: [u64; 96];
 
-    let ok_res: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+    let success_root_service_reach_result: |selections|::RootServiceReachResult = |selections|::resolve_root_service_reach(
         @services[..],
         @concrete[..],
         @deps[..],
         @dep_upper_ids[..],
-        @res_rows[..],
+        @reach_resolution_rows[..],
         @res_pool[..],
         @no_specs[..],
         @no_exts[..],
         @mutable out[..]
     );
-    require_true(ok_res.status == |sel|::ROOT_REACH_OK);
-    require_true(ok_res.count == 64u64);
+    require_true(success_root_service_reach_result.status == |selections|::ROOT_REACH_OK);
+    require_true(success_root_service_reach_result.count == 64u64);
     verify_sorted_service_ids(@out[..], 64u64, 0u64);
 
     // Negative twin: undersized output buffer fails closed.
     mutable small_out: [u64; 64];
-    let cap_res: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+    let capacity_result: |selections|::RootServiceReachResult = |selections|::resolve_root_service_reach(
         @services[..],
         @concrete[..],
         @deps[..],
         @dep_upper_ids[..],
-        @res_rows[..],
+        @reach_resolution_rows[..],
         @res_pool[..],
         @no_specs[..],
         @no_exts[..],
         @mutable small_out[..]
     );
-    require_true(cap_res.status == |sel|::ROOT_REACH_ERR_CAPACITY);
+    require_true(capacity_result.status == |selections|::ROOT_REACH_ERR_CAPACITY);
 }
 
 machine poison_u64_bp(
@@ -2103,11 +2186,11 @@ machine fill_methods_96(
 }
 
 machine fill_calling_apps_96(
-    apps: @mutable [|ss|::ServiceCallingApplication],
+    apps: @mutable [|service_schemas|::ServiceCallingApplication],
     index: u64,
     reverse_order: bool8,
-    single_req: bool8,
-    req_override: u32
+    single_requirement: bool8,
+    requirement_override: u32
 )
     requires index <= 96u64 && apps.length >= 96u64
     terminates by 96u64 - index
@@ -2119,25 +2202,25 @@ machine fill_calling_apps_96(
                 true -> 95u64 - index,
                 false -> index
             };
-            let req: u32 = match single_req {
-                true -> req_override,
+            let req: u32 = match single_requirement {
+                true -> requirement_override,
                 false -> (500u64 + key) as u32
             };
             mutable commit: [u8; 32];
             mutable prom: [u8; 32];
             commit[0u64] = ((key % 250u64) + 1u64) as u8;
             prom[0u64] = ((key % 250u64) + 2u64) as u8;
-            apps[index] = |ss|::ServiceCallingApplication {
+            apps[index] = |service_schemas|::ServiceCallingApplication {
                 requirement: req,
                 abi_requirement: req,
                 abi_key_hash: 100000u64 + key * 131u64,
-                plan: |ss|::ServiceCallingPlan {
+                plan: |service_schemas|::ServiceCallingPlan {
                     report_fingerprint: 1u64 + key,
                     commitment: commit,
                     promise: prom
                 }
             };
-            fill_calling_apps_96(apps, index + 1u64, reverse_order, single_req, req_override)
+            fill_calling_apps_96(apps, index + 1u64, reverse_order, single_requirement, requirement_override)
         }
     };
 }
@@ -2167,7 +2250,7 @@ public machine test_service_schemas_indexed_and_binding_targets(
     // 1. Validate 96 methods & 96 calling applications (> legacy MAX_METHODS=32 / MAX_CALLING_APPS=32)
     //    on poisoned prime (127) and exact 100%-load (96) open-addressed tables.
     mutable methods_96: [u32; 96];
-    mutable apps_96: [|ss|::ServiceCallingApplication; 96];
+    mutable apps_96: [|service_schemas|::ServiceCallingApplication; 96];
     fill_methods_96(@mutable methods_96[..], 0u64);
     fill_calling_apps_96(@mutable apps_96[..], 0u64, false, false, 0u32);
 
@@ -2175,106 +2258,171 @@ public machine test_service_schemas_indexed_and_binding_targets(
     mutable a_slots_prime: [u64; 127];
     poison_u64_bp(@mutable m_slots_prime[..], 555u64, 0u64);
     poison_u64_bp(@mutable a_slots_prime[..], 555u64, 0u64);
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_OK);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_prime[..],
+        @mutable a_slots_prime[..]
+    ) == |service_schemas|::SCHEMA_OK);
 
     mutable m_slots_exact: [u64; 96];
     mutable a_slots_exact: [u64; 96];
     poison_u64_bp(@mutable m_slots_exact[..], 999u64, 0u64);
     poison_u64_bp(@mutable a_slots_exact[..], 999u64, 0u64);
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_exact[..], @mutable a_slots_exact[..]) == |ss|::SCHEMA_OK);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_exact[..],
+        @mutable a_slots_exact[..]
+    ) == |service_schemas|::SCHEMA_OK);
 
     // 1b. Fail-closed negative twins for schema_validate_calling_applications_indexed.
     // Undersized method_slots / abi_slots -> SCHEMA_ERR_CAPACITY.
-    require_true(|ss|::schema_validate_calling_applications_indexed(
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
         @methods_96[..],
         @apps_96[..],
         @mutable m_slots_exact[0u64..40u64],
         @mutable a_slots_exact[..]
-    ) == |ss|::SCHEMA_ERR_CAPACITY);
-    require_true(|ss|::schema_validate_calling_applications_indexed(
+    ) == |service_schemas|::SCHEMA_ERR_CAPACITY);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
         @methods_96[..],
         @apps_96[..],
         @mutable m_slots_exact[..],
         @mutable a_slots_exact[0u64..40u64]
-    ) == |ss|::SCHEMA_ERR_CAPACITY);
+    ) == |service_schemas|::SCHEMA_ERR_CAPACITY);
 
     // Foreign requirement -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ.
-    let saved_app: |ss|::ServiceCallingApplication = apps_96[95u64];
+    let saved_app: |service_schemas|::ServiceCallingApplication = apps_96[95u64];
     apps_96[95u64].requirement = 9999u32;
     apps_96[95u64].abi_requirement = 9999u32;
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_prime[..],
+        @mutable a_slots_prime[..]
+    ) == |service_schemas|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_96[95u64] = saved_app;
 
     // Duplicate abi_key_hash -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ.
     apps_96[95u64].abi_key_hash = apps_96[0u64].abi_key_hash;
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_prime[..],
+        @mutable a_slots_prime[..]
+    ) == |service_schemas|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_96[95u64] = saved_app;
 
     // ABI requirement mismatch -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH.
     apps_96[95u64].abi_requirement = 500u32;
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_prime[..],
+        @mutable a_slots_prime[..]
+    ) == |service_schemas|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
     apps_96[95u64] = saved_app;
 
     // Empty plan evidence -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE.
     apps_96[95u64].plan.report_fingerprint = 0u64;
-    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+    require_true(|service_schemas|::schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_prime[..],
+        @mutable a_slots_prime[..]
+    ) == |service_schemas|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
     apps_96[95u64] = saved_app;
 
     // 2. Indexed O(L + R) schema_calling_matches_indexed on 96 left vs 96 reversed right apps
     //    on poisoned prime (127) and exact 100%-load (96) tables, plus duplicate abi_key_hash multi-map parity.
-    mutable left_96: [|ss|::ServiceCallingApplication; 96];
-    mutable right_96: [|ss|::ServiceCallingApplication; 96];
+    mutable left_96: [|service_schemas|::ServiceCallingApplication; 96];
+    mutable right_96: [|service_schemas|::ServiceCallingApplication; 96];
     fill_calling_apps_96(@mutable left_96[..], 0u64, false, true, 700u32);
     fill_calling_apps_96(@mutable right_96[..], 0u64, true, true, 800u32);
     poison_u64_bp(@mutable a_slots_prime[..], 123u64, 0u64);
-    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
+    require_true(|service_schemas|::schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |service_schemas|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
     poison_u64_bp(@mutable a_slots_exact[..], 321u64, 0u64);
-    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_exact[..]));
+    require_true(|service_schemas|::schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |service_schemas|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_exact[..]
+    ));
 
     // Duplicate abi_key_hash with distinct plans: second entry in right agrees (multi-map probe parity).
-    let saved_l1: |ss|::ServiceCallingApplication = left_96[1u64];
-    let saved_r94: |ss|::ServiceCallingApplication = right_96[94u64];
+    let saved_l1: |service_schemas|::ServiceCallingApplication = left_96[1u64];
+    let saved_r94: |service_schemas|::ServiceCallingApplication = right_96[94u64];
     left_96[1u64].abi_key_hash = left_96[0u64].abi_key_hash;
     right_96[94u64].abi_key_hash = right_96[95u64].abi_key_hash;
-    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
+    require_true(|service_schemas|::schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |service_schemas|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
     left_96[1u64] = saved_l1;
     right_96[94u64] = saved_r94;
 
     // Agreement mode differentiation (AGREE_PLAN_PROMISE vs AGREE_EXACT_APPLICATION).
     right_96[0u64].plan.report_fingerprint = right_96[0u64].plan.report_fingerprint ^ 1u64;
-    require_true(!|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
-    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_PLAN_PROMISE, @mutable a_slots_prime[..]));
-
-    // Undersized right_slots fails closed with false.
-    require_true(!|ss|::schema_calling_matches_indexed(
+    require_true(!|service_schemas|::schema_calling_matches_indexed(
         @left_96[..],
         700u32,
         @right_96[..],
         800u32,
-        |ss|::AGREE_PLAN_PROMISE,
+        |service_schemas|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
+    require_true(|service_schemas|::schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |service_schemas|::AGREE_PLAN_PROMISE,
+        @mutable a_slots_prime[..]
+    ));
+
+    // Undersized right_slots fails closed with false.
+    require_true(!|service_schemas|::schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |service_schemas|::AGREE_PLAN_PROMISE,
         @mutable a_slots_exact[0u64..40u64]
     ));
 
     // The same binding writer handles machine names beyond the short-text limit.
     mutable long_text: [u8; 96];
     fill_long_text_96(@mutable long_text[..], 0u64);
-    mutable binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
-        kind: |ss|::BIND_CHECKED_ADAPTER,
-        package_identity: |pl|::some_digest32(fill32(11u8)),
+    mutable binding: |plans|::ProviderBindingRecord = |plans|::ProviderBindingRecord {
+        kind: |service_schemas|::BIND_CHECKED_ADAPTER,
+        package_identity: |plans|::some_digest32(fill32(11u8)),
         ..
     };
-    mutable enc: |dde|::DomainDigestEncoder;
-    |ss|::provider_plan_encoder_init(@mutable enc);
-    require_true(|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
-    let full: [u8; 32] = |dde|::dde_finish(@enc);
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    |service_schemas|::provider_plan_encoder_init(@mutable enc);
+    require_true(|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    let full: [u8; 32] = |digest_encoder|::dde_finish(@enc);
     long_text[95] = 0u8;
-    |ss|::provider_plan_encoder_init(@mutable enc);
-    require_true(|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
-    let changed: [u8; 32] = |dde|::dde_finish(@enc);
-    require_true(!|acc|::digest32_eq(@full[..], @changed[..]));
-    binding.kind = |ss|::BIND_IMPORT;
-    binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    |service_schemas|::provider_plan_encoder_init(@mutable enc);
+    require_true(|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    let changed: [u8; 32] = |digest_encoder|::dde_finish(@enc);
+    require_true(!|acceptance|::digest32_eq(@full[..], @changed[..]));
+    binding.kind = |service_schemas|::BIND_IMPORT;
+    binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
 }
 
 public machine test_selection_matches_schema_with_trait_key(
@@ -2284,15 +2432,15 @@ public machine test_selection_matches_schema_with_trait_key(
     crashes? Trap
 {
     // Mirrors `#24467` `providers.rs::selection_matches_schema`.
-    require_true(|sel|::selection_matches_schema_with_trait_key(true, false, false, false, false, false, false));
-    require_true(|sel|::selection_matches_schema_with_trait_key(false, true, false, false, false, false, false));
-    require_true(|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, true));
+    require_true(|selections|::selection_matches_schema_with_trait_key(true, false, false, false, false, false, false));
+    require_true(|selections|::selection_matches_schema_with_trait_key(false, true, false, false, false, false, false));
+    require_true(|selections|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, true));
     // Fail-closed negative twins: missing uniqueness, selection, key, or match rejects.
-    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, false, true, true, true, true));
-    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, false, true, true, true));
-    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, false, true, true));
-    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, false, true));
-    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, false));
+    require_true(!|selections|::selection_matches_schema_with_trait_key(false, false, false, true, true, true, true));
+    require_true(!|selections|::selection_matches_schema_with_trait_key(false, false, true, false, true, true, true));
+    require_true(!|selections|::selection_matches_schema_with_trait_key(false, false, true, true, false, true, true));
+    require_true(!|selections|::selection_matches_schema_with_trait_key(false, false, true, true, true, false, true));
+    require_true(!|selections|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, false));
 }
 
 machine test_digest(
@@ -2309,31 +2457,31 @@ public machine test_accept_await_and_export_provider(
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
-    let ok_grant: |sel|::BoundaryTrustGrant = |sel|::BoundaryTrustGrant {
+    let ok_grant: |selections|::BoundaryTrustGrant = |selections|::BoundaryTrustGrant {
         activation_id: 3u64,
         subject_id: 42u64,
         is_root_activation: true,
         is_selected_provider_or_machine: true,
         policy_allows: true
     };
-    require_true(|sel|::validate_accept_boundary_grant(ok_grant, 3u64) == |sel|::BOUNDARY_OP_OK);
-    mutable bad_grant: |sel|::BoundaryTrustGrant = ok_grant;
+    require_true(|selections|::validate_accept_boundary_grant(ok_grant, 3u64) == |selections|::BOUNDARY_OP_OK);
+    mutable bad_grant: |selections|::BoundaryTrustGrant = ok_grant;
     bad_grant.is_root_activation = false;
-    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_NOT_ROOT);
-    require_true(|sel|::validate_accept_boundary_grant(ok_grant, 4u64) == |sel|::BOUNDARY_OP_ERR_INVALID_ACTIVATION);
+    require_true(|selections|::validate_accept_boundary_grant(bad_grant, 3u64) == |selections|::BOUNDARY_OP_ERR_NOT_ROOT);
+    require_true(|selections|::validate_accept_boundary_grant(ok_grant, 4u64) == |selections|::BOUNDARY_OP_ERR_INVALID_ACTIVATION);
     bad_grant = ok_grant;
     bad_grant.is_selected_provider_or_machine = false;
-    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_UNSELECTED_SUBJECT);
+    require_true(|selections|::validate_accept_boundary_grant(bad_grant, 3u64) == |selections|::BOUNDARY_OP_ERR_UNSELECTED_SUBJECT);
     bad_grant = ok_grant;
     bad_grant.policy_allows = false;
-    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_POLICY_DENIED);
+    require_true(|selections|::validate_accept_boundary_grant(bad_grant, 3u64) == |selections|::BOUNDARY_OP_ERR_POLICY_DENIED);
 
-    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 20u64) == |sel|::BOUNDARY_OP_OK);
-    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, false, 20u64) == |sel|::BOUNDARY_OP_ERR_AWAIT_MISSING_PROVIDER);
-    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 21u64) == |sel|::BOUNDARY_OP_ERR_AWAIT_IMPL_MISMATCH);
+    require_true(|selections|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 20u64) == |selections|::BOUNDARY_OP_OK);
+    require_true(|selections|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, false, 20u64) == |selections|::BOUNDARY_OP_ERR_AWAIT_MISSING_PROVIDER);
+    require_true(|selections|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 21u64) == |selections|::BOUNDARY_OP_ERR_AWAIT_IMPL_MISMATCH);
 
-    let ok_exports: [|sel|::ExportedProviderSpec; 2] = [
-        |sel|::ExportedProviderSpec {
+    let ok_exports: [|selections|::ExportedProviderSpec; 2] = [
+        |selections|::ExportedProviderSpec {
             slot_requirement_id: 1u64,
             provider_id: 10u64,
             target_profile: 3u8,
@@ -2341,7 +2489,7 @@ public machine test_accept_await_and_export_provider(
             is_closed_satisfaction: true,
             has_mutable_or_linear_leak: false
         },
-        |sel|::ExportedProviderSpec {
+        |selections|::ExportedProviderSpec {
             slot_requirement_id: 2u64,
             provider_id: 11u64,
             target_profile: 3u8,
@@ -2350,14 +2498,14 @@ public machine test_accept_await_and_export_provider(
             has_mutable_or_linear_leak: false
         }
     ];
-    require_true(|sel|::validate_export_provider_specs(@ok_exports[..], 3u8).status == |sel|::BOUNDARY_OP_OK);
-    mutable bad_exports: [|sel|::ExportedProviderSpec; 2] = ok_exports;
+    require_true(|selections|::validate_export_provider_specs(@ok_exports[..], 3u8).status == |selections|::BOUNDARY_OP_OK);
+    mutable bad_exports: [|selections|::ExportedProviderSpec; 2] = ok_exports;
     bad_exports[1u64].slot_requirement_id = 1u64;
-    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_DUPLICATE_SLOT);
+    require_true(|selections|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |selections|::BOUNDARY_OP_ERR_EXPORT_DUPLICATE_SLOT);
     bad_exports = ok_exports;
     bad_exports[0u64].has_mutable_or_linear_leak = true;
-    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_CUSTODY_LEAK);
+    require_true(|selections|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |selections|::BOUNDARY_OP_ERR_EXPORT_CUSTODY_LEAK);
     bad_exports = ok_exports;
     bad_exports[0u64].is_closed_satisfaction = false;
-    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_NOT_CLOSED);
+    require_true(|selections|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |selections|::BOUNDARY_OP_ERR_EXPORT_NOT_CLOSED);
 }

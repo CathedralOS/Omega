@@ -134,21 +134,21 @@ fn with_semantic(
 }
 
 fn assert_ok(
-    arch: Architecture,
+    architecture: Architecture,
     constraint: &RegisterInstructionConstraint,
-    decl: &MachineEffectDeclaration,
+    declaration: &MachineEffectDeclaration,
 ) {
-    validate_declaration(arch, constraint, decl).unwrap();
+    validate_declaration(architecture, constraint, declaration).unwrap();
 }
 
 fn assert_err(
-    arch: Architecture,
+    architecture: Architecture,
     constraint: &RegisterInstructionConstraint,
-    decl: &MachineEffectDeclaration,
+    declaration: &MachineEffectDeclaration,
     label: impl std::fmt::Display,
 ) {
     assert!(
-        validate_declaration(arch, constraint, decl).is_err(),
+        validate_declaration(architecture, constraint, declaration).is_err(),
         "{label}"
     );
 }
@@ -1429,12 +1429,14 @@ fn normalized_foreign_call_declarations_bind_external_call_effects() {
         validate_declaration(Architecture::X86_64, &doubled, &source),
         Err(invalid)
     );
-    let doubled_decl = declaration(doubled.key, encoded(&doubled));
-    assert_ok(Architecture::X86_64, &doubled, &doubled_decl);
+    let doubled_declaration = declaration(doubled.key, encoded(&doubled));
+    assert_ok(Architecture::X86_64, &doubled, &doubled_declaration);
     assert_err(
         Architecture::X86_64,
         &doubled,
-        &with_encoded(&doubled_decl, |enc| enc.external_operand_writes.reverse()),
+        &with_encoded(&doubled_declaration, |enc| {
+            enc.external_operand_writes.reverse()
+        }),
         "reordered",
     );
     assert_eq!(

@@ -242,11 +242,11 @@ mod tests {
     use semantic_vocabulary::dependency_reach::DependencyReach;
     use target::TargetProfile;
 
-    fn append_section(out: &mut String, name: &str, body: &str) {
-        out.push_str(&format!("{name} {}\n", body.len()));
-        out.push_str(body);
+    fn append_section(output_text: &mut String, name: &str, body: &str) {
+        output_text.push_str(&format!("{name} {}\n", body.len()));
+        output_text.push_str(body);
         if !body.ends_with('\n') {
-            out.push('\n');
+            output_text.push('\n');
         }
     }
 

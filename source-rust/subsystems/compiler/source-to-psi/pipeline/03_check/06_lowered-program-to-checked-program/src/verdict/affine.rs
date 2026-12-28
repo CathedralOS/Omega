@@ -463,12 +463,12 @@ mod refusal_tests {
 
     #[test]
     fn duplicate_machine_analyses_and_reference_end_reasons_separate_ir_defects() {
-        let m1 = MachineId::new(1).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
         let elaboration = minimal_elaboration();
         let defect = no_shared_analyses(
             &elaboration,
             terminal_semantics::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(
-                m1,
+                machine_1,
             ),
         )
         .expect_err("duplicate machine IDs must refuse as an IR defect");

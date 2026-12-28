@@ -129,20 +129,20 @@ fn ret_void_term(
 
 fn addr_binding(
     parameter: PlaceId,
-    arg_place: PlaceId,
-    ptr: VirtualRegisterId,
+    argument_place: PlaceId,
+    pointer: VirtualRegisterId,
     destination: LocalStorageSlotId,
 ) -> SelectedStructuralBinding {
     SelectedStructuralBinding {
         semantic: operation_operands::values::AbstractStructuralBinding {
             parameter,
             argument: terminal_psi::StructuralArgument::whole(
-                arg_place,
+                argument_place,
                 StructuralAccess::MutableBorrow,
             ),
         },
         transport: SelectedStructuralTransport::Address {
-            base: SelectedAddressBase::Register(ptr),
+            base: SelectedAddressBase::Register(pointer),
             byte_offset: 0,
             byte_count: 1024,
             destination,
@@ -153,7 +153,7 @@ fn addr_binding(
 
 fn whole_binding(
     parameter: PlaceId,
-    arg_place: PlaceId,
+    argument_place: PlaceId,
     argument: VirtualRegisterId,
     destination: LocalStorageSlotId,
     access: StructuralAccess,
@@ -162,7 +162,7 @@ fn whole_binding(
     SelectedStructuralBinding {
         semantic: operation_operands::values::AbstractStructuralBinding {
             parameter,
-            argument: terminal_psi::StructuralArgument::whole(arg_place, access),
+            argument: terminal_psi::StructuralArgument::whole(argument_place, access),
         },
         transport: SelectedStructuralTransport::WholeValue {
             argument,
@@ -217,7 +217,7 @@ fn build_cyclic_address_function(
     // 6: r_addr2 (FrameAddress s2)
     // 7: r_ref2  (Load64 s2)
     // 8: r_use2  (Load64(0, r_ref2))
-    let vregs = vec![
+    let virtual_registers = vec![
         VirtualRegister {
             id: VirtualRegisterId(0),
             scalar_type: ptr_scalar(),
@@ -552,7 +552,7 @@ fn build_cyclic_address_function(
                 },
             ],
             boundary_settlements: Vec::new(),
-            virtual_registers: vregs,
+            virtual_registers,
         }),
         entry_block: SelectedBlockId(0),
         blocks: vec![block0, block1, block2, block3].into(),
@@ -574,9 +574,9 @@ fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
     assert_eq!(function.blocks[0].instructions.len(), 1);
     let entry_copy = &function.blocks[0].instructions[0];
     assert!(matches!(entry_copy.kind, SelectedInstructionKind::CopyI64));
-    let promoted_reg = entry_copy.operands[1].virtual_register;
+    let promoted_register = entry_copy.operands[1].virtual_register;
     assert!(
-        function.virtual_registers[promoted_reg.0 as usize]
+        function.virtual_registers[promoted_register.0 as usize]
             .entry_fixed_view
             .is_none()
     );
@@ -585,12 +585,12 @@ fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
     assert_eq!(function.blocks[1].instructions.len(), 1);
     assert_eq!(
         function.blocks[1].instructions[0].operands[0].virtual_register,
-        promoted_reg
+        promoted_register
     );
     assert_eq!(function.blocks[2].instructions.len(), 1);
     assert_eq!(
         function.blocks[2].instructions[0].operands[0].virtual_register,
-        promoted_reg
+        promoted_register
     );
 
     // All incoming structural Address bindings must be cleared to Unused.
@@ -655,7 +655,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
         place: p2,
     };
 
-    let vregs = vec![
+    let virtual_registers = vec![
         VirtualRegister {
             id: VirtualRegisterId(0),
             scalar_type: ptr_scalar(),
@@ -771,7 +771,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
                 },
             ],
             boundary_settlements: Vec::new(),
-            virtual_registers: vregs,
+            virtual_registers,
         }),
         entry_block: SelectedBlockId(0),
         blocks: vec![

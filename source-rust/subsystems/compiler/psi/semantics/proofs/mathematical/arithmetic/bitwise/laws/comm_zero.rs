@@ -56,29 +56,29 @@ pub(super) fn emit_comm_zero_laws(
         [op: (arrow two, two, two)]
         => {
             let operation = (var op);
-            let hcomm_ty = (pi [x: two, y: two] {
+            let hcomm_type = (pi [x: two, y: two] {
                 let op2 = (shift operation, 0, 2);
                 (id two, (apply op2, (var x), (var y)), (apply op2, (var y), (var x)))
             });
-            (pi [_hc: hcomm_ty, f: nat_type, a: nat_type, y: nat_type]
+            (pi [_hc: hcomm_type, f: nat_type, a: nat_type, y: nat_type]
                 (id nat_type, (call bitwise_ops.nat_bit_op, (var op), (var f), (var a), (var y)),
                     (call bitwise_ops.nat_bit_op, (var op), (var f), (var y), (var a))))
         }
         := {
             let operation = (var op);
-            let hcomm_ty = (pi [x: two, y: two] {
+            let hcomm_type = (pi [x: two, y: two] {
                 let op2 = (shift operation, 0, 2);
                 (id two, (apply op2, (var x), (var y)), (apply op2, (var y), (var x)))
             });
-            (lam [hc: hcomm_ty] {
+            (lam [hc: hcomm_type] {
                 let operation = (var op);
                 let hc = (var hc);
                 let motive = (lam [f: nat_type] {
                     let op1 = (shift operation, 0, 1);
                     (pi [a: nat_type, y: nat_type] {
-                        let op3 = (shift op1, 0, 2);
-                        (id nat_type, (call bitwise_ops.nat_bit_op, op3, (var f), (var a), (var y)),
-                            (call bitwise_ops.nat_bit_op, op3, (var f), (var y), (var a)))
+                        let shifted_term_3 = (shift op1, 0, 2);
+                        (id nat_type, (call bitwise_ops.nat_bit_op, shifted_term_3, (var f), (var a), (var y)),
+                            (call bitwise_ops.nat_bit_op, shifted_term_3, (var f), (var y), (var a)))
                     })
                 });
                 let zero_case = (lam [_a: nat_type, _y: nat_type] (refl nat_type, (decl core.nat_zero)));
@@ -88,16 +88,16 @@ pub(super) fn emit_comm_zero_laws(
                     let ly = (call bitwise_ops.nat_lsb, (var y));
                     let ha = (call bitwise_ops.nat_half, (var a));
                     let hy = (call bitwise_ops.nat_half, (var y));
-                    let bit1 = (apply op4, la, ly);
-                    let bit2 = (apply op4, ly, la);
-                    let hi1 = (call bitwise_ops.nat_bit_op, op4, (var f), ha, hy);
-                    let hi2 = (call bitwise_ops.nat_bit_op, op4, (var f), hy, ha);
-                    let e1 = (cong two, nat_type, (lam [t: two] (call bitwise_ops.nat_bit_cons, (var t), (shift hi1, 0, 1))), bit1, bit2,
+                    let low_bit_result = (apply op4, la, ly);
+                    let swapped_low_bit_result = (apply op4, ly, la);
+                    let upper_bits_result = (call bitwise_ops.nat_bit_op, op4, (var f), ha, hy);
+                    let swapped_upper_bits_result = (call bitwise_ops.nat_bit_op, op4, (var f), hy, ha);
+                    let e1 = (cong two, nat_type, (lam [t: two] (call bitwise_ops.nat_bit_cons, (var t), (shift upper_bits_result, 0, 1))), low_bit_result, swapped_low_bit_result,
                         (apply (shift hc, 0, 4), la, ly));
-                    let e2 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift bit2, 0, 1), (var t))), hi1,
-                        hi2, (apply (var ih), ha, hy));
-                    (trans nat_type, (call bitwise_ops.nat_bit_cons, bit1, hi1), (call bitwise_ops.nat_bit_cons, bit2, hi1),
-                        (call bitwise_ops.nat_bit_cons, bit2, hi2), e1, e2)
+                    let e2 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift swapped_low_bit_result, 0, 1), (var t))), upper_bits_result,
+                        swapped_upper_bits_result, (apply (var ih), ha, hy));
+                    (trans nat_type, (call bitwise_ops.nat_bit_cons, low_bit_result, upper_bits_result), (call bitwise_ops.nat_bit_cons, swapped_low_bit_result, upper_bits_result),
+                        (call bitwise_ops.nat_bit_cons, swapped_low_bit_result, swapped_upper_bits_result), e1, e2)
                 });
                 (lam [f: nat_type]
                     (apply nrec, (shift motive, 0, 1), (shift zero_case, 0, 1), (shift succ_case, 0, 1), (var f)))
@@ -593,12 +593,12 @@ pub(super) fn emit_comm_zero_laws(
         := {
             let pk = (call pow2_laws.nat_pow2, (var k));
             let dpk = (call core.int_double, pk);
-            let p3 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, pk, (var a)),
+            let congruence_proof_3 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, pk, (var a)),
                 (call core.int_mul, (var a), pk), (call mul_laws.int_mul_comm, pk, (var a)));
             (trans_chain int_type, (call core.int_mul, (var a), dpk),
                 [(call core.int_mul, dpk, (var a)), (call mul_laws.int_mul_comm, (var a), dpk)],
                 [(call core.int_double, (call core.int_mul, pk, (var a))), (call mul_laws.int_double_mul, pk, (var a))],
-                [(call core.int_double, (call core.int_mul, (var a), pk)), p3],
+                [(call core.int_double, (call core.int_mul, (var a), pk)), congruence_proof_3],
                 [(call core.int_double, (var cur)), (cong int_type, int_type, (decl core.int_double), (call core.int_mul, (var a), pk), (var cur), (var e1))],
                 [(var next), (var e2)])
         }

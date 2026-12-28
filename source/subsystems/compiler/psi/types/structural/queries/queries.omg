@@ -7,14 +7,14 @@
 // - `atomic_outcomes.omg` — atomic once-result and custody predicates
 // - `queries_test.omg` — package tests
 
-use fields.omg as f;
+use fields.omg;
 
 public const NOT_FOUND: u64 = 18446744073709551615u64;
 
 // Zero is an absent StructuralTypeId. Only inspect the active prefix,
 // including on a fallback scan of declarations still under construction.
 machine scan_type(
-    types: @[|f|::StructuralTypeDecl],
+    types: @[|fields|::StructuralTypeDecl],
     cursor: u64,
     id: u64
 ) -> u64
@@ -31,7 +31,7 @@ machine scan_type(
 // Mirrors queries.rs::structural_type_position. Dense IDs usually select
 // their own slot. Sparse, ordered declarations use a lower bound.
 public machine find_structural_type(
-    types: @[|f|::StructuralTypeDecl],
+    types: @[|fields|::StructuralTypeDecl],
     type_count: u64,
     id: u64
 ) -> u64
@@ -52,7 +52,7 @@ public machine find_structural_type(
     outcome
 
     machine lower_bound(
-        types: @[|f|::StructuralTypeDecl],
+        types: @[|fields|::StructuralTypeDecl],
         id: u64,
         start: u64,
         end: u64
@@ -76,7 +76,7 @@ public machine find_structural_type(
 }
 
 machine field_by_identity_step(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     field_index: u64,
     end: u64,
     identity: u32,
@@ -89,8 +89,8 @@ machine field_by_identity_step(
     let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let ok: bool8 = field_decl.identity == identity && (!require_live || !field_decl.erased);
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            let ok: bool8 = field_declaration.identity == identity && (!require_live || !field_declaration.erased);
             match ok {
                 true -> field_index,
                 false -> field_by_identity_step(fields, field_index + 1u64, end, identity, require_live)
@@ -101,7 +101,7 @@ machine field_by_identity_step(
 }
 
 public machine field_by_identity(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     byte_length: u64,
     identity: u32
@@ -113,7 +113,7 @@ public machine field_by_identity(
 }
 
 public machine live_field_by_identity(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     byte_length: u64,
     identity: u32
@@ -125,7 +125,7 @@ public machine live_field_by_identity(
 }
 
 machine count_field_id_capped_step(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     field_index: u64,
     end: u64,
     target_id: u64,
@@ -139,8 +139,8 @@ machine count_field_id_capped_step(
     let outcome: u64 = match field_index == end || seen == 2u64 {
         true -> seen,
         false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let next_seen: u64 = match field_decl.id == target_id {
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            let next_seen: u64 = match field_declaration.id == target_id {
                 true -> seen + 1u64,
                 false -> seen
             };
@@ -151,7 +151,7 @@ machine count_field_id_capped_step(
 }
 
 machine live_field_in_range(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     end: u64,
     identity: u32
@@ -163,12 +163,12 @@ machine live_field_in_range(
     let outcome: u64 = match first < end {
         false -> NOT_FOUND,
         true -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[first];
+            let field_declaration: |fields|::StructuralFieldDecl = fields[first];
             let second: u64 = field_by_identity_step(fields, first + 1u64, end, identity, false);
-            match second < end || field_decl.erased {
+            match second < end || field_declaration.erased {
                 true -> NOT_FOUND,
                 false -> {
-                    let id_count: u64 = count_field_id_capped_step(fields, start, end, field_decl.id, 0u64);
+                    let id_count: u64 = count_field_id_capped_step(fields, start, end, field_declaration.id, 0u64);
                     match id_count == 1u64 {
                         true -> first,
                         false -> NOT_FOUND
@@ -182,7 +182,7 @@ machine live_field_in_range(
 
 // Mirrors `queries.rs::live_field`: unique identity, non-erased, and unique field id (short-circuited at 2).
 public machine live_field(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     byte_length: u64,
     identity: u32
@@ -216,20 +216,20 @@ machine contains_u64_step(
 }
 
 public machine unique_structural_declaration(
-    types: @[|f|::StructuralTypeDecl],
+    types: @[|fields|::StructuralTypeDecl],
     type_count: u64,
     id: u64,
     visiting: @[u64],
-    visiting_len: u64
+    visiting_length: u64
 ) -> u64
     requires type_count <= types.length
-    requires visiting_len <= visiting.length
+    requires visiting_length <= visiting.length
 {
     // Uniqueness needs the first occurrence even in an unordered table.
-    let outcome: u64 = match id == 0 || contains_u64_step(visiting, 0, visiting_len, id) {
+    let outcome: u64 = match id == 0 || contains_u64_step(visiting, 0, visiting_length, id) {
         true -> NOT_FOUND,
         false -> {
-            let active: @[|f|::StructuralTypeDecl] = @types[..type_count];
+            let active: @[|fields|::StructuralTypeDecl] = @types[..type_count];
             let first: u64 = scan_type(active, 0, id);
             match {
                 first >= active.length -> NOT_FOUND,
@@ -242,7 +242,7 @@ public machine unique_structural_declaration(
 }
 
 machine find_case_step(
-    cases: @[|f|::StructuralCaseDecl],
+    cases: @[|fields|::StructuralCaseDecl],
     case_index: u64,
     end: u64,
     id: u64
@@ -254,8 +254,8 @@ machine find_case_step(
     let outcome: u64 = match case_index == end {
         true -> NOT_FOUND,
         false -> {
-            let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-            match case_decl.id == id {
+            let case_declaration: |fields|::StructuralCaseDecl = cases[case_index];
+            match case_declaration.id == id {
                 true -> case_index,
                 false -> find_case_step(cases, case_index + 1u64, end, id)
             }
@@ -265,7 +265,7 @@ machine find_case_step(
 }
 
 public machine find_structural_case(
-    cases: @[|f|::StructuralCaseDecl],
+    cases: @[|fields|::StructuralCaseDecl],
     start: u64,
     byte_length: u64,
     id: u64
@@ -298,8 +298,8 @@ public machine find_structural_case(
                                                     match slot > 0u64 {
                                                         false -> find_case_step(cases, start, end, id),
                                                         true -> {
-                                                            let prev: |f|::StructuralCaseDecl = cases[slot - 1u64];
-                                                            match prev.id < id {
+                                                            let previous_structural_case_declaration: |fields|::StructuralCaseDecl = cases[slot - 1u64];
+                                                            match previous_structural_case_declaration.id < id {
                                                                 true -> slot,
                                                                 false -> find_case_step(cases, start, end, id)
                                                             }
@@ -321,7 +321,7 @@ public machine find_structural_case(
 }
 
 machine live_field_by_id_step(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     field_index: u64,
     end: u64,
     id: u64
@@ -333,8 +333,8 @@ machine live_field_by_id_step(
     let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            match field_decl.id == id && !field_decl.erased {
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            match field_declaration.id == id && !field_declaration.erased {
                 true -> field_index,
                 false -> live_field_by_id_step(fields, field_index + 1u64, end, id)
             }
@@ -345,7 +345,7 @@ machine live_field_by_id_step(
 
 // Mirrors `queries.rs::live_field_by_id`: O(1) base-offset probe with linear fallback.
 public machine live_field_by_id(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     byte_length: u64,
     id: u64
@@ -369,7 +369,7 @@ public machine live_field_by_id(
                             match slot < fields.length {
                                 false -> live_field_by_id_step(fields, start, end, id),
                                 true -> {
-                                    let candidate: |f|::StructuralFieldDecl = fields[slot];
+                                    let candidate: |fields|::StructuralFieldDecl = fields[slot];
                                     match candidate.id == id && !candidate.erased {
                                         false -> live_field_by_id_step(fields, start, end, id),
                                         true -> {
@@ -379,8 +379,8 @@ public machine live_field_by_id(
                                                     match slot > 0u64 {
                                                         false -> live_field_by_id_step(fields, start, end, id),
                                                         true -> {
-                                                            let prev: |f|::StructuralFieldDecl = fields[slot - 1u64];
-                                                            match prev.id < id {
+                                                            let previous_structural_field_declaration: |fields|::StructuralFieldDecl = fields[slot - 1u64];
+                                                            match previous_structural_field_declaration.id < id {
                                                                 true -> slot,
                                                                 false -> live_field_by_id_step(fields, start, end, id)
                                                             }
@@ -417,9 +417,9 @@ data Walk [copy] {
 // Pass the active declarations and reusable scratch. Incomplete scratch
 // and invalid spans conservatively prevent proving the absence of a borrow.
 public machine type_contains(
-    types: @[|f|::StructuralTypeDecl],
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     root: u64,
     query: Query,
     pending: @mutable [u64],
@@ -440,7 +440,7 @@ public machine type_contains(
 }
 
 machine enqueue(
-    types: @[|f|::StructuralTypeDecl],
+    types: @[|fields|::StructuralTypeDecl],
     id: u64,
     pending: @mutable [u64],
     visited: @mutable [bool8],
@@ -465,9 +465,9 @@ machine enqueue(
 }
 
 machine visit(
-    types: @[|f|::StructuralTypeDecl],
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     pending: @mutable [u64],
     visited: @mutable [bool8],
     walk: @mutable Walk,
@@ -494,43 +494,44 @@ machine visit(
 }
 
 machine inspect(
-    types: @[|f|::StructuralTypeDecl],
-    decl: |f|::StructuralTypeDecl,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    declaration: |fields|::StructuralTypeDecl,
+    cases: @[|fields|::StructuralCaseDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     pending: @mutable [u64],
     visited: @mutable [bool8],
     walk: @mutable Walk
 ) -> bool8
     requires types.length <= visited.length
 {
-    let shape: u8 = decl.shape_kind;
+    let shape: u8 = declaration.shape_kind;
     let borrowed: bool8 = match walk.query {
-        Query::BorrowedStorage -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
+        Query::BorrowedStorage -> |fields|::shape_is_borrowed_descriptor(declaration) || declaration.has_erased_lifetimes,
         _ -> false
     };
     let concrete: bool8 = match walk.query {
         Query::ConcreteReference -> true,
         _ -> false
     };
-    let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
+    let mixed: bool8 = shape == |fields|::SHAPE_MIXED || shape == |fields|::SHAPE_TARGET_SUM;
     let outcome: bool8 = match {
-        borrowed || shape == |f|::SHAPE_REFERENCE -> true,
-        shape == |f|::SHAPE_TYPE_PARAMETER || shape == |f|::SHAPE_BORROWING_OPAQUE -> !concrete,
-        (shape == |f|::SHAPE_FIXED_ARRAY && !decl.fixed_array_is_zero) || (shape == |f|::SHAPE_ELEMENT_VIEW && !concrete) ->
-            !enqueue(types, decl.referent_or_element, pending, visited, walk),
-        (mixed || shape == |f|::SHAPE_RECORD) && scan_fields(types, fields, decl.fields_start, decl.fields_len, pending, visited, walk) -> true,
-        !mixed && shape != |f|::SHAPE_SUM -> false,
-        decl.cases_start > cases.length || decl.cases_len > cases.length - decl.cases_start -> true,
-        _ -> scan_cases(types, cases, fields, decl.cases_start, decl.cases_start + decl.cases_len, pending, visited, walk)
+        borrowed || shape == |fields|::SHAPE_REFERENCE -> true,
+        shape == |fields|::SHAPE_TYPE_PARAMETER || shape == |fields|::SHAPE_BORROWING_OPAQUE -> !concrete,
+        (shape == |fields|::SHAPE_FIXED_ARRAY && !declaration.fixed_array_is_zero) || (shape == |fields|::SHAPE_ELEMENT_VIEW && !concrete) ->
+            !enqueue(types, declaration.referent_or_element, pending, visited, walk),
+        (mixed || shape == |fields|::SHAPE_RECORD) && scan_fields(types, fields, declaration.fields_start, declaration.fields_len, pending, visited, walk) ->
+            true,
+        !mixed && shape != |fields|::SHAPE_SUM -> false,
+        declaration.cases_start > cases.length || declaration.cases_len > cases.length - declaration.cases_start -> true,
+        _ -> scan_cases(types, cases, fields, declaration.cases_start, declaration.cases_start + declaration.cases_len, pending, visited, walk)
     };
     outcome
 }
 
 machine scan_cases(
-    types: @[|f|::StructuralTypeDecl],
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    cases: @[|fields|::StructuralCaseDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     index: u64,
     end: u64,
     pending: @mutable [u64],
@@ -549,8 +550,8 @@ machine scan_cases(
 }
 
 machine scan_fields(
-    types: @[|f|::StructuralTypeDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     index: u64,
     remaining: u64,
     pending: @mutable [u64],
@@ -564,14 +565,14 @@ machine scan_fields(
         index >= fields.length -> index != fields.length || remaining != 0,
         remaining == 0 -> false,
         _ -> {
-            let field: |f|::StructuralFieldDecl = fields[index];
+            let field: |fields|::StructuralFieldDecl = fields[index];
             let borrowed: bool8 = match walk.query {
-                Query::BorrowedStorage -> !field.erased && |f|::field_has_borrowed_byte_view(field.field_type),
+                Query::BorrowedStorage -> !field.erased && |fields|::field_has_borrowed_byte_view(field.field_type),
                 _ -> false
             };
             match {
                 borrowed -> true,
-                field.field_type.kind == |f|::FIELD_STRUCTURAL && !enqueue(types, field.field_type.structural_id, pending, visited, walk) -> true,
+                field.field_type.kind == |fields|::FIELD_STRUCTURAL && !enqueue(types, field.field_type.structural_id, pending, visited, walk) -> true,
                 _ -> scan_fields(types, fields, index + 1, remaining - 1, pending, visited, walk)
             }
         }
@@ -610,7 +611,7 @@ public data InitializerTarget [copy] {
 }
 
 machine find_nth_live_field_step(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     field_index: u64,
     end: u64,
     remaining: u64
@@ -622,8 +623,8 @@ machine find_nth_live_field_step(
     let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            match field_decl.erased {
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            match field_declaration.erased {
                 true -> find_nth_live_field_step(fields, field_index + 1u64, end, remaining),
                 false -> {
                     match remaining == 0u64 {
@@ -638,7 +639,7 @@ machine find_nth_live_field_step(
 }
 
 machine count_live_fields_step(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     field_index: u64,
     end: u64,
     live_count: u64
@@ -651,8 +652,8 @@ machine count_live_fields_step(
     let outcome: u64 = match field_index == end {
         true -> live_count,
         false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            match field_decl.erased {
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            match field_declaration.erased {
                 true -> count_live_fields_step(fields, field_index + 1u64, end, live_count),
                 false -> count_live_fields_step(fields, field_index + 1u64, end, live_count + 1u64)
             }
@@ -662,7 +663,7 @@ machine count_live_fields_step(
 }
 
 machine field_target_in_range(
-    fields: @[|f|::StructuralFieldDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     start: u64,
     end: u64,
     ordinal: u64,
@@ -683,14 +684,14 @@ machine field_target_in_range(
     let outcome: InitializerTarget = match field_index < end {
         false -> invalid,
         true -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            match field_decl.id == expected_field_id {
+            let field_declaration: |fields|::StructuralFieldDecl = fields[field_index];
+            match field_declaration.id == expected_field_id {
                 false -> invalid,
                 true -> InitializerTarget {
                         valid: true,
                         has_case: has_case,
                         case_id: case_id,
-                        field_identity: field_decl.identity
+                        field_identity: field_declaration.identity
                     }
             }
         }
@@ -702,9 +703,9 @@ machine field_target_in_range(
 // Record requires no selected case; Sum/Mixed/TargetSum require an existing selected case
 // before even direct fields can be targeted.
 public machine structural_initializer_target(
-    decl: |f|::StructuralTypeDecl,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    declaration: |fields|::StructuralTypeDecl,
+    cases: @[|fields|::StructuralCaseDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     has_selected_case: bool8,
     selected_case: u64,
     ordinal: u64,
@@ -716,15 +717,15 @@ public machine structural_initializer_target(
         case_id: 0u64,
         field_identity: 0u32
     };
-    let is_record: bool8 = decl.shape_kind == |f|::SHAPE_RECORD;
-    let is_sum_like: bool8 = decl.shape_kind == |f|::SHAPE_SUM || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
-    let has_direct: bool8 = is_record || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let is_record: bool8 = declaration.shape_kind == |fields|::SHAPE_RECORD;
+    let is_sum_like: bool8 = declaration.shape_kind == |fields|::SHAPE_SUM || declaration.shape_kind == |fields|::SHAPE_MIXED || declaration.shape_kind == |fields|::SHAPE_TARGET_SUM;
+    let has_direct: bool8 = is_record || declaration.shape_kind == |fields|::SHAPE_MIXED || declaration.shape_kind == |fields|::SHAPE_TARGET_SUM;
     let d_start: u64 = match has_direct {
-        true -> decl.fields_start,
+        true -> declaration.fields_start,
         false -> 0u64
     };
     let d_len: u64 = match has_direct {
-        true -> decl.fields_len,
+        true -> declaration.fields_len,
         false -> 0u64
     };
 
@@ -748,8 +749,8 @@ public machine structural_initializer_target(
                     match !is_sum_like {
                         true -> invalid,
                         false -> {
-                            let c_start: u64 = decl.cases_start;
-                            let c_len: u64 = decl.cases_len;
+                            let c_start: u64 = declaration.cases_start;
+                            let c_len: u64 = declaration.cases_len;
                             match c_start <= cases.length && c_len <= cases.length - c_start {
                                 false -> invalid,
                                 true -> {
@@ -761,9 +762,9 @@ public machine structural_initializer_target(
                                             match ordinal < direct_live {
                                                 true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
                                                 false -> {
-                                                    let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-                                                    let p_start: u64 = case_decl.fields_start;
-                                                    let p_len: u64 = case_decl.fields_len;
+                                                    let case_declaration: |fields|::StructuralCaseDecl = cases[case_index];
+                                                    let p_start: u64 = case_declaration.fields_start;
+                                                    let p_len: u64 = case_declaration.fields_len;
                                                     match p_start <= fields.length && p_len <= fields.length - p_start {
                                                         false -> invalid,
                                                         true ->
@@ -795,16 +796,16 @@ public machine structural_initializer_target(
 // Published writes use structural field IDs. Each step must resolve one
 // live field in a record or the common part of a mixed declaration.
 public machine write_targets_sum(
-    types: @[|f|::StructuralTypeDecl],
-    fields: @[|f|::StructuralFieldDecl],
+    types: @[|fields|::StructuralTypeDecl],
+    fields: @[|fields|::StructuralFieldDecl],
     root: u64,
     path: @[u64]
 ) -> bool8 {
     follow(types, fields, root, path, 0)
 
     machine follow(
-        types: @[|f|::StructuralTypeDecl],
-        fields: @[|f|::StructuralFieldDecl],
+        types: @[|fields|::StructuralTypeDecl],
+        fields: @[|fields|::StructuralFieldDecl],
         root: u64,
         path: @[u64],
         index: u64
@@ -816,21 +817,21 @@ public machine write_targets_sum(
         let outcome: bool8 = match row < types.length {
             false -> false,
             true -> {
-                let decl: |f|::StructuralTypeDecl = types[row];
-                let shape: u8 = decl.shape_kind;
-                let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
-                let start: u64 = decl.fields_start;
-                let count: u64 = decl.fields_len;
+                let structural_type_declaration: |fields|::StructuralTypeDecl = types[row];
+                let shape: u8 = structural_type_declaration.shape_kind;
+                let mixed: bool8 = shape == |fields|::SHAPE_MIXED || shape == |fields|::SHAPE_TARGET_SUM;
+                let start: u64 = structural_type_declaration.fields_start;
+                let count: u64 = structural_type_declaration.fields_len;
                 match {
-                    index == path.length -> shape == |f|::SHAPE_SUM || mixed,
-                    shape != |f|::SHAPE_RECORD && !mixed -> false,
+                    index == path.length -> shape == |fields|::SHAPE_SUM || mixed,
+                    shape != |fields|::SHAPE_RECORD && !mixed -> false,
                     start > fields.length || count > fields.length - start || path[index] == 0 -> false,
                     count_field_id_capped_step(fields, start, start + count, path[index], 0) != 1 -> false,
                     _ -> {
                         let position: u64 = live_field_by_id(fields, start, count, path[index]);
                         match {
                             position >= fields.length -> false,
-                            fields[position].field_type.kind != |f|::FIELD_STRUCTURAL -> false,
+                            fields[position].field_type.kind != |fields|::FIELD_STRUCTURAL -> false,
                             _ -> follow(types, fields, fields[position].field_type.structural_id, path, index + 1)
                         }
                     }

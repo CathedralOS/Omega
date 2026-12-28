@@ -306,15 +306,15 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
     let mut names = TerminalIdentityTableBuilder::default();
     let u64_closed = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let pair_ty = ty(1);
-    let f1 = StructuralFieldId::new(1).unwrap();
-    let f2 = StructuralFieldId::new(2).unwrap();
+    let pair_type = ty(1);
+    let structural_field_1 = StructuralFieldId::new(1).unwrap();
+    let structural_field_2 = StructuralFieldId::new(2).unwrap();
     let lo_ident = names.intern("lo");
     let hi_ident = names.intern("hi");
     let types = vec![StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         quotient_carrier: None,
-        id: pair_ty,
+        id: pair_type,
         identity: names.intern("Pair"),
         owns_linear_claim: false,
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -327,7 +327,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
                 StructuralFieldDeclaration {
                     declaration_identity: Default::default(),
                     inline_carrier: None,
-                    id: f1,
+                    id: structural_field_1,
                     identity: lo_ident,
                     field_type: StructuralFieldType::Scalar(u64_scalar),
                     relevance: BindingRelevance::Relevant,
@@ -336,7 +336,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
                 StructuralFieldDeclaration {
                     declaration_identity: Default::default(),
                     inline_carrier: None,
-                    id: f2,
+                    id: structural_field_2,
                     identity: hi_ident,
                     field_type: StructuralFieldType::Scalar(u64_scalar),
                     relevance: BindingRelevance::Relevant,
@@ -357,7 +357,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         },
     )
     .unwrap();
-    let reg_placement = call_plan.parameters[0].clone();
+    let register_placement = call_plan.parameters[0].clone();
     let indirect_placement = ValuePlacement {
         shape,
         locations: vec![ValueLocation::Indirect {
@@ -371,12 +371,12 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         }],
     };
     let make_param = |pos: u32, id: u64, placement: ValuePlacement| {
-        let mut semantic = parameter_at(id, pair_ty);
+        let mut semantic = parameter_at(id, pair_type);
         semantic.access = StructuralAccess::Owned;
         semantic.position = pos;
         let target = TargetStructuralParameter {
             place: semantic.place,
-            structural_type: pair_ty,
+            structural_type: pair_type,
             access: StructuralAccess::Owned,
             multiplicity: semantic.multiplicity,
             projected_qualifications: vec![].into(),
@@ -386,9 +386,9 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         LegalizedCallUnitParameter { semantic, target }
     };
     let parameters = vec![
-        make_param(0, 10, reg_placement.clone()), // register-passed, direct field read -> no home
-        make_param(1, 11, reg_placement),         // register-passed, address observed -> needs home
-        make_param(2, 12, indirect_placement),    // indirect-pointer, direct read -> no home
+        make_param(0, 10, register_placement.clone()), // register-passed, direct field read -> no home
+        make_param(1, 11, register_placement), // register-passed, address observed -> needs home
+        make_param(2, 12, indirect_placement), // indirect-pointer, direct read -> no home
     ];
     let effect = EffectLink {
         input: 0,

@@ -931,35 +931,42 @@ mod tests {
             .unwrap();
         let first_type = StructuralTypeId::new(1).expect("non-zero");
         let second_type = StructuralTypeId::new(2).expect("non-zero");
-        let id_0 = crate::build_execution::host::descending_host_marker_identity(0).unwrap();
-        let id_1 = crate::build_execution::host::descending_host_marker_identity(1).unwrap();
-        let id_2 = crate::build_execution::host::descending_host_marker_identity(2).unwrap();
-        let val_0 = TerminalStructuralValue::minted(id_0, first_type, Vec::new());
-        let val_1 = TerminalStructuralValue::minted(id_1, second_type, Vec::new());
-        let val_2 = TerminalStructuralValue::minted(id_2, first_type, Vec::new());
+        let first_marker_id =
+            crate::build_execution::host::descending_host_marker_identity(0).unwrap();
+        let second_marker_id =
+            crate::build_execution::host::descending_host_marker_identity(1).unwrap();
+        let third_marker_id =
+            crate::build_execution::host::descending_host_marker_identity(2).unwrap();
+        let first_marker_value =
+            TerminalStructuralValue::minted(first_marker_id, first_type, Vec::new());
+        let second_marker_value =
+            TerminalStructuralValue::minted(second_marker_id, second_type, Vec::new());
+        let third_marker_value =
+            TerminalStructuralValue::minted(third_marker_id, first_type, Vec::new());
         let markers = vec![
             Marker {
-                value: val_0.clone(),
+                value: first_marker_value.clone(),
                 kind: MarkerKind::Receipt,
                 _storage: account.reserve_site(0, 1, 0).unwrap(),
             },
             Marker {
-                value: val_1.clone(),
+                value: second_marker_value.clone(),
                 kind: MarkerKind::Receipt,
                 _storage: account.reserve_site(0, 1, 0).unwrap(),
             },
             Marker {
-                value: val_2.clone(),
+                value: third_marker_value.clone(),
                 kind: MarkerKind::Receipt,
                 _storage: account.reserve_site(0, 1, 0).unwrap(),
             },
         ];
-        assert_eq!(marker_index(&markers, &val_0), Some(0));
-        assert_eq!(marker_index(&markers, &val_1), Some(1));
-        assert_eq!(marker_index(&markers, &val_2), Some(2));
-        let wrong_type = TerminalStructuralValue::minted(id_1, first_type, Vec::new());
+        assert_eq!(marker_index(&markers, &first_marker_value), Some(0));
+        assert_eq!(marker_index(&markers, &second_marker_value), Some(1));
+        assert_eq!(marker_index(&markers, &third_marker_value), Some(2));
+        let wrong_type = TerminalStructuralValue::minted(second_marker_id, first_type, Vec::new());
         assert_eq!(marker_index(&markers, &wrong_type), None);
-        let fabricated = TerminalStructuralValue::minted(id_2 - 1, first_type, Vec::new());
+        let fabricated =
+            TerminalStructuralValue::minted(third_marker_id - 1, first_type, Vec::new());
         assert_eq!(marker_index(&markers, &fabricated), None);
     }
 
@@ -980,10 +987,13 @@ mod tests {
         let facets = FilesystemFacets {
             directories: original_directories.clone(),
         };
-        let id_0 = crate::build_execution::host::descending_host_marker_identity(0).unwrap();
-        let id_1 = crate::build_execution::host::descending_host_marker_identity(1).unwrap();
-        let issued_dir = TerminalStructuralValue::minted(id_0, dir_type, Vec::new());
-        let issued_receipt = TerminalStructuralValue::minted(id_1, other_type, Vec::new());
+        let first_marker_id =
+            crate::build_execution::host::descending_host_marker_identity(0).unwrap();
+        let second_marker_id =
+            crate::build_execution::host::descending_host_marker_identity(1).unwrap();
+        let issued_dir = TerminalStructuralValue::minted(first_marker_id, dir_type, Vec::new());
+        let issued_receipt =
+            TerminalStructuralValue::minted(second_marker_id, other_type, Vec::new());
         let markers = vec![
             Marker {
                 value: issued_dir.clone(),

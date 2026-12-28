@@ -66,9 +66,9 @@ impl<'input> SideTableTyper<'input> {
             if row.kind != TypeKind::Machine || row.data_second != 2 {
                 continue;
             }
-            let params = pool.arguments_slice(row.data_first, 2);
-            if TypeId::new(params[0]) != Some(left_type)
-                || TypeId::new(params[1]) != Some(right_type)
+            let parameters = pool.arguments_slice(row.data_first, 2);
+            if TypeId::new(parameters[0]) != Some(left_type)
+                || TypeId::new(parameters[1]) != Some(right_type)
             {
                 continue;
             }
@@ -183,23 +183,33 @@ impl<'input> SideTableTyper<'input> {
         if [&left_domains, &right_domains].into_iter().any(|domains| {
             domains
                 .as_ref()
-                .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)))
+                .is_some_and(|domains| domains.iter().any(|&domain| !self.is_policy_domain(domain)))
         }) {
             return true;
         }
         let left_policy = left_domains
             .as_ref()
-            .and_then(|domains| domains.iter().copied().find(|&d| self.is_policy_domain(d)))
+            .and_then(|domains| {
+                domains
+                    .iter()
+                    .copied()
+                    .find(|&domain| self.is_policy_domain(domain))
+            })
             .or_else(|| {
                 self.supplied_domain(left)
-                    .filter(|&d| self.is_policy_domain(d))
+                    .filter(|&domain| self.is_policy_domain(domain))
             });
         let right_policy = right_domains
             .as_ref()
-            .and_then(|domains| domains.iter().copied().find(|&d| self.is_policy_domain(d)))
+            .and_then(|domains| {
+                domains
+                    .iter()
+                    .copied()
+                    .find(|&domain| self.is_policy_domain(domain))
+            })
             .or_else(|| {
                 self.supplied_domain(right)
-                    .filter(|&d| self.is_policy_domain(d))
+                    .filter(|&domain| self.is_policy_domain(domain))
             });
         !matches!(
             operator,

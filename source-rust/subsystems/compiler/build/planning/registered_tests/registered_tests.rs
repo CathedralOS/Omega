@@ -345,13 +345,13 @@ fn group_argument(
     if app.member.is_valid() || !app.lifetimes.is_empty() {
         return None;
     }
-    let args = graph
+    let arguments = graph
         .static_arguments
         .span_or_empty(app.arguments)
         .iter()
         .map(|&id| group_argument(graph, graph.operands.get(id), depth + 1))
         .collect::<Option<Vec<_>>>()?;
-    Some(format!("{leaf}<{}>", args.join(", ")))
+    Some(format!("{leaf}<{}>", arguments.join(", ")))
 }
 
 fn split_test_group_path<'a>(
@@ -384,25 +384,30 @@ fn split_test_group_path<'a>(
         if member.application.is_valid() || method.text.is_empty() {
             return None;
         }
-        let args = graph
+        let arguments = graph
             .static_arguments
             .span_or_empty(app.arguments)
             .iter()
             .map(|&id| group_argument(graph, graph.operands.get(id), 0))
             .collect::<Option<Vec<_>>>()?;
-        return Some((qualifier, rest.rsplit("::").next()?, args, &method.text));
+        return Some((
+            qualifier,
+            rest.rsplit("::").next()?,
+            arguments,
+            &method.text,
+        ));
     }
     let (trait_part, method_name) = rest.rsplit_once("::")?;
-    let (trait_head, inline_args) = if let Some((head, tail)) = trait_part.split_once('<')
+    let (trait_head, inline_arguments) = if let Some((head, tail)) = trait_part.split_once('<')
         && let Some(inner) = tail.strip_suffix('>')
     {
-        let args = inner
+        let arguments = inner
             .split(',')
             .map(str::trim)
             .filter(|part| !part.is_empty())
             .map(|part| part.rsplit("::").next().unwrap_or(part).to_owned())
             .collect();
-        (head, args)
+        (head, arguments)
     } else {
         (trait_part, Vec::new())
     };
@@ -410,7 +415,7 @@ fn split_test_group_path<'a>(
     (!trait_name.is_empty() && !method_name.is_empty()).then_some((
         qualifier,
         trait_name,
-        inline_args,
+        inline_arguments,
         method_name,
     ))
 }

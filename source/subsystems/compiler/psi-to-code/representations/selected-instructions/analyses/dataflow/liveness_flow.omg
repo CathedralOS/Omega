@@ -1,7 +1,7 @@
 // compute_liveness_flow solves backward liveness for virtual registers
 // and architectural units. reject_unsupported_constraints validates
 // operand ties using the same selected-instruction identities.
-use dataflow/tied_registers.omg as tr;
+use dataflow/tied_registers.omg;
 
 public const LIVE_OK: u32 = 0u32;
 public const LIVE_ERR_UNSUPPORTED_USE_DEF: u32 = 1u32;
@@ -56,41 +56,41 @@ public machine has_edge_use(
 
 machine find_operand_by_ordinal_loop(
     operands: @[ConstraintOperand],
-    op_count: u64,
-    inst_id: u32,
+    operand_count: u64,
+    instruction_id: u32,
     ordinal: u16,
     index: u64
 ) -> u64
-    requires op_count <= operands.length && index <= op_count
-    ensures result <= op_count
+    requires operand_count <= operands.length && index <= operand_count
+    ensures result <= operand_count
 {
-    scan(operands, op_count, inst_id, ordinal, index, false, op_count)
+    scan(operands, operand_count, instruction_id, ordinal, index, false, operand_count)
 
     machine scan(
         rows: @[ConstraintOperand],
         count: u64,
-        target_inst: u32,
+        target_instruction: u32,
         target_ord: u16,
         index: u64,
         found: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> u64
-        requires count <= rows.length && index <= count && found_idx <= count
+        requires count <= rows.length && index <= count && found_index <= count
         ensures result <= count
         terminates by count - index
     {
         let outcome: u64 = match (index >= count) {
-            true -> found_idx,
+            true -> found_index,
             false -> {
                 let offset: ConstraintOperand = rows[index];
-                match (offset.instruction_id == target_inst && offset.operand_ordinal == target_ord) {
+                match (offset.instruction_id == target_instruction && offset.operand_ordinal == target_ord) {
                     true -> {
                         match (found) {
                             true -> count,
-                            false -> scan(rows, count, target_inst, target_ord, index + 1u64, true, index)
+                            false -> scan(rows, count, target_instruction, target_ord, index + 1u64, true, index)
                         }
                     },
-                    false -> scan(rows, count, target_inst, target_ord, index + 1u64, found, found_idx)
+                    false -> scan(rows, count, target_instruction, target_ord, index + 1u64, found, found_index)
                 }
             }
         };
@@ -104,19 +104,19 @@ machine validate_operand_constraints_loop(
     index: u64,
     edge_len: u64,
     early_len: u64,
-    out_edges: @mutable [|tr|::TiedEdge],
+    out_edges: @mutable [|tied_registers|::TiedEdge],
     out_early_defs: @mutable [u32],
     regs_scratch: @mutable [u32],
-    comps_scratch: @mutable [|tr|::TiedComponent]
+    comps_scratch: @mutable [|tied_registers|::TiedComponent]
 ) -> u32
     requires op_count <= operands.length && index <= op_count && edge_len <= out_edges.length && early_len <= out_early_defs.length
     terminates by op_count - index
 {
     let outcome: u32 = match (index >= op_count) {
         true -> {
-            match |tr|::build_tied_registers(out_edges, edge_len, out_early_defs, early_len, regs_scratch, comps_scratch) {
-                |tr|::TiedTable::ShortScratch -> LIVE_ERR_SHORT_SCRATCH,
-                |tr|::TiedTable::Complete { edge_len as ties, reg_len as registers } ->
+            match |tied_registers|::build_tied_registers(out_edges, edge_len, out_early_defs, early_len, regs_scratch, comps_scratch) {
+                |tied_registers|::TiedTable::ShortScratch -> LIVE_ERR_SHORT_SCRATCH,
+                |tied_registers|::TiedTable::Complete { edge_len as ties, reg_len as registers } ->
                     match ties <= out_edges.length && registers <= regs_scratch.length && registers <= comps_scratch.length {
                         true -> check_early_clobber_ties_loop(operands, op_count, out_edges, ties, @regs_scratch[..], @comps_scratch[..], registers, 0),
                         false -> LIVE_ERR_SHORT_SCRATCH
@@ -151,7 +151,7 @@ machine validate_operand_constraints_loop(
                                 bad_tie -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
                                 edge_len >= out_edges.length || (operation.early_clobber && early_len >= out_early_defs.length) -> LIVE_ERR_SHORT_SCRATCH,
                                 _ -> {
-                                    out_edges[edge_len] = |tr|::TiedEdge {
+                                    out_edges[edge_len] = |tied_registers|::TiedEdge {
                                         source: unit_value.virtual_register,
                                         definition: operation.virtual_register
                                     };
@@ -187,10 +187,10 @@ machine validate_operand_constraints_loop(
 machine check_early_clobber_ties_loop(
     operands: @[ConstraintOperand],
     op_count: u64,
-    edges: @[|tr|::TiedEdge],
+    edges: @[|tied_registers|::TiedEdge],
     edge_len: u64,
     registers: @[u32],
-    comps: @[|tr|::TiedComponent],
+    comps: @[|tied_registers|::TiedComponent],
     reg_len: u64,
     index: u64
 ) -> u32
@@ -206,7 +206,7 @@ machine check_early_clobber_ties_loop(
                 !operation.early_clobber -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, registers, comps, reg_len, index + 1u64),
                 operation.access != OP_ACCESS_DEF -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
                 !operation.has_tied_to -> {
-                    match (|tr|::tied_contains_sorted(registers, reg_len, operation.virtual_register)) {
+                    match (|tied_registers|::tied_contains_sorted(registers, reg_len, operation.virtual_register)) {
                         true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
                         false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, registers, comps, reg_len, index + 1u64)
                     }
@@ -216,7 +216,7 @@ machine check_early_clobber_ties_loop(
                     match (use_idx >= op_count) {
                         true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
                         false -> {
-                            let ok: bool8 = |tr|::is_only_early_definition_sorted(
+                            let ok: bool8 = |tied_registers|::is_only_early_definition_sorted(
                                 edges,
                                 edge_len,
                                 registers,
@@ -242,10 +242,10 @@ machine check_early_clobber_ties_loop(
 public machine reject_unsupported_constraints(
     operands: @[ConstraintOperand],
     op_count: u64,
-    tied_edges_scratch: @mutable [|tr|::TiedEdge],
+    tied_edges_scratch: @mutable [|tied_registers|::TiedEdge],
     early_defs_scratch: @mutable [u32],
     regs_scratch: @mutable [u32],
-    comps_scratch: @mutable [|tr|::TiedComponent]
+    comps_scratch: @mutable [|tied_registers|::TiedComponent]
 ) -> u32
     requires op_count <= operands.length
 {
@@ -699,9 +699,9 @@ public machine compute_liveness_flow(
         word_count: u64,
         cursor: u64,
         end_cursor: u64,
-        param_words: @mutable [u64]
+        parameter_words: @mutable [u64]
     )
-        requires word_count <= MAX_WORDS && word_count <= param_words.length
+        requires word_count <= MAX_WORDS && word_count <= parameter_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor
     {
@@ -713,11 +713,11 @@ public machine compute_liveness_flow(
                 let right: u64 = position & 63u64;
                 match width < word_count {
                     true -> {
-                        param_words[width] = param_words[width] | (1u64 << right);
+                        parameter_words[width] = parameter_words[width] | (1u64 << right);
                     },
                     false -> {}
                 };
-                set_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, param_words)
+                set_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, parameter_words)
             }
         };
     }
@@ -727,9 +727,9 @@ public machine compute_liveness_flow(
         word_count: u64,
         cursor: u64,
         end_cursor: u64,
-        param_words: @mutable [u64]
+        parameter_words: @mutable [u64]
     )
-        requires word_count <= MAX_WORDS && word_count <= param_words.length
+        requires word_count <= MAX_WORDS && word_count <= parameter_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor
     {
@@ -739,11 +739,11 @@ public machine compute_liveness_flow(
                 let width: u64 = (subs[cursor].parameter as u64) >> 6u64;
                 match width < word_count {
                     true -> {
-                        param_words[width] = 0u64;
+                        parameter_words[width] = 0u64;
                     },
                     false -> {}
                 };
-                clear_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, param_words)
+                clear_param_bits_loop(subs, word_count, cursor + 1u64, end_cursor, parameter_words)
             }
         };
     }
@@ -773,11 +773,11 @@ public machine compute_liveness_flow(
         entry_words: @[u64],
         target_base: u64,
         word_count: u64,
-        param_words: @[u64],
+        parameter_words: @[u64],
         exit_words: @mutable [u64],
         width: u64
     )
-        requires word_count <= MAX_WORDS && word_count <= param_words.length && word_count <= exit_words.length
+        requires word_count <= MAX_WORDS && word_count <= parameter_words.length && word_count <= exit_words.length
         requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
         requires width <= word_count
         terminates by word_count - width
@@ -785,8 +785,8 @@ public machine compute_liveness_flow(
         match width < word_count {
             false -> {},
             true -> {
-                exit_words[width] = exit_words[width] | (entry_words[target_base + width] & (~param_words[width]));
-                or_target_masked_loop(entry_words, target_base, word_count, param_words, exit_words, width + 1u64)
+                exit_words[width] = exit_words[width] | (entry_words[target_base + width] & (~parameter_words[width]));
+                or_target_masked_loop(entry_words, target_base, word_count, parameter_words, exit_words, width + 1u64)
             }
         };
     }
@@ -840,12 +840,12 @@ public machine compute_liveness_flow(
         cursor: u64,
         end_cursor: u64,
         exit_words: @mutable [u64],
-        param_words: @mutable [u64]
+        parameter_words: @mutable [u64]
     )
         requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
         requires block_count * word_count <= entry_words.length
         requires cursor <= end_cursor && end_cursor <= POSITION_LIMIT && end_cursor <= edge_targets.length && end_cursor + 1u64 <= edge_sub_offsets.length
-        requires word_count <= exit_words.length && word_count <= param_words.length
+        requires word_count <= exit_words.length && word_count <= parameter_words.length
         terminates by end_cursor - cursor
     {
         match cursor < end_cursor {
@@ -866,9 +866,9 @@ public machine compute_liveness_flow(
                                     false -> {
                                         match s_start < s_end && s_end <= edge_subs.length {
                                             true -> {
-                                                set_param_bits_loop(edge_subs, word_count, s_start, s_end, param_words);
-                                                or_target_masked_loop(entry_words, t_base, word_count, param_words, exit_words, 0u64);
-                                                clear_param_bits_loop(edge_subs, word_count, s_start, s_end, param_words);
+                                                set_param_bits_loop(edge_subs, word_count, s_start, s_end, parameter_words);
+                                                or_target_masked_loop(entry_words, t_base, word_count, parameter_words, exit_words, 0u64);
+                                                clear_param_bits_loop(edge_subs, word_count, s_start, s_end, parameter_words);
                                                 apply_sub_args_loop(edge_subs, entry_words, t_base, word_count, s_start, s_end, exit_words);
                                             },
                                             false -> {}
@@ -891,7 +891,7 @@ public machine compute_liveness_flow(
                     cursor + 1u64,
                     end_cursor,
                     exit_words,
-                    param_words
+                    parameter_words
                 )
             }
         };
@@ -903,7 +903,7 @@ public machine compute_liveness_flow(
         use_words: @[u64],
         kill_words: @[u64],
         exit_words: @[u64],
-        entry_words_out: @mutable [u64],
+        entry_words_output: @mutable [u64],
         width: u64,
         diff: u64
     ) -> u64
@@ -911,7 +911,7 @@ public machine compute_liveness_flow(
         requires b_base <= MAX_BASE
         requires b_base + word_count <= use_words.length
         requires b_base + word_count <= kill_words.length
-        requires b_base + word_count <= entry_words_out.length
+        requires b_base + word_count <= entry_words_output.length
         requires width <= word_count
         terminates by word_count - width
     {
@@ -922,9 +922,9 @@ public machine compute_liveness_flow(
                 let ex: u64 = exit_words[width];
 
                 let next_w: u64 = (ex & (~kill_words[index])) | use_words[index];
-                let old_w: u64 = entry_words_out[index];
-                entry_words_out[index] = next_w;
-                apply_block_transfer_words(b_base, word_count, use_words, kill_words, exit_words, entry_words_out, width + 1u64, diff | (old_w ^ next_w))
+                let old_w: u64 = entry_words_output[index];
+                entry_words_output[index] = next_w;
+                apply_block_transfer_words(b_base, word_count, use_words, kill_words, exit_words, entry_words_output, width + 1u64, diff | (old_w ^ next_w))
             }
         };
         outcome
@@ -937,26 +937,26 @@ public machine compute_liveness_flow(
         end_cursor: u64,
         pending: @mutable [bool8],
         work_stack: @mutable [u32],
-        stack_len: u64
+        stack_length: u64
     ) -> u64
         requires block_count <= POSITION_LIMIT
         requires cursor <= end_cursor && end_cursor <= pred_entries.length
         requires block_count <= pending.length && block_count <= work_stack.length
-        requires stack_len <= block_count
+        requires stack_length <= block_count
         ensures result <= block_count
         terminates by end_cursor - cursor
     {
         let outcome: u64 = match cursor < end_cursor {
-            false -> stack_len,
+            false -> stack_length,
             true -> {
                 let pred: u64 = pred_entries[cursor] as u64;
-                match pred < block_count && !pending[pred] && stack_len < block_count {
+                match pred < block_count && !pending[pred] && stack_length < block_count {
                     true -> {
                         pending[pred] = true;
-                        work_stack[stack_len] = pred as u32;
-                        schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_len + 1u64)
+                        work_stack[stack_length] = pred as u32;
+                        schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_length + 1u64)
                     },
-                    false -> schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_len)
+                    false -> schedule_preds_loop(pred_entries, block_count, cursor + 1u64, end_cursor, pending, work_stack, stack_length)
                 }
             }
         };
@@ -977,10 +977,10 @@ public machine compute_liveness_flow(
         pred_entries: @[u32],
         pending: @mutable [bool8],
         work_stack: @mutable [u32],
-        stack_len: u64,
-        exit_words_out: @mutable [u64],
-        scratch_param_words: @mutable [u64],
-        entry_words_out: @mutable [u64],
+        stack_length: u64,
+        exit_words_output: @mutable [u64],
+        scratch_parameter_words: @mutable [u64],
+        entry_words_output: @mutable [u64],
         steps: u64
     ) -> bool8
         requires block_count <= POSITION_LIMIT
@@ -988,7 +988,7 @@ public machine compute_liveness_flow(
         requires edge_count <= POSITION_LIMIT
         requires block_count * word_count <= use_words.length
         requires block_count * word_count <= kill_words.length
-        requires block_count * word_count <= entry_words_out.length
+        requires block_count * word_count <= entry_words_output.length
         requires block_count + 1u64 <= edge_offsets.length
         requires edge_count <= edge_targets.length
         requires edge_count + 1u64 <= edge_sub_offsets.length
@@ -996,16 +996,16 @@ public machine compute_liveness_flow(
         requires edge_count <= pred_entries.length
         requires block_count <= pending.length
         requires block_count <= work_stack.length
-        requires stack_len <= block_count
-        requires block_count * word_count <= exit_words_out.length
-        requires word_count <= scratch_param_words.length
+        requires stack_length <= block_count
+        requires block_count * word_count <= exit_words_output.length
+        requires word_count <= scratch_parameter_words.length
         terminates by steps
     {
-        let outcome: bool8 = match stack_len == 0u64 || steps == 0u64 {
-            true -> stack_len == 0u64,
+        let outcome: bool8 = match stack_length == 0u64 || steps == 0u64 {
+            true -> stack_length == 0u64,
             false -> {
-                let popped_len: u64 = stack_len - 1u64;
-                let block: u64 = work_stack[popped_len] as u64;
+                let popped_length: u64 = stack_length - 1u64;
+                let block: u64 = work_stack[popped_length] as u64;
                 match block < block_count {
                     false -> false,
                     true -> {
@@ -1018,7 +1018,7 @@ public machine compute_liveness_flow(
                         match {
                             p_start > p_end || p_end > edge_count -> false,
                             e_start > e_end || e_end > edge_count || e_end >= edge_sub_offsets.length || e_end > edge_targets.length -> false,
-                            b_base > MAX_BASE || b_base + word_count > exit_words_out.length || b_base + word_count > use_words.length || b_base + word_count > kill_words.length || b_base + word_count > entry_words_out.length ->
+                            b_base > MAX_BASE || b_base + word_count > exit_words_output.length || b_base + word_count > use_words.length || b_base + word_count > kill_words.length || b_base + word_count > entry_words_output.length ->
                                 false,
                             _ -> {
                                 // Transfers only gain bits. Revisit the retained exit
@@ -1029,25 +1029,25 @@ public machine compute_liveness_flow(
                                     edge_targets,
                                     edge_sub_offsets,
                                     edge_subs,
-                                    entry_words_out,
+                                    entry_words_output,
                                     e_start,
                                     e_end,
-                                    @mutable exit_words_out[b_base..b_base + word_count],
-                                    scratch_param_words
+                                    @mutable exit_words_output[b_base..b_base + word_count],
+                                    scratch_parameter_words
                                 );
                                 let diff: u64 = apply_block_transfer_words(
                                     b_base,
                                     word_count,
                                     use_words,
                                     kill_words,
-                                    @exit_words_out[b_base..b_base + word_count],
-                                    entry_words_out,
+                                    @exit_words_output[b_base..b_base + word_count],
+                                    entry_words_output,
                                     0,
                                     0
                                 );
-                                let next_len: u64 = match diff != 0 {
-                                    true -> schedule_preds_loop(pred_entries, block_count, p_start, p_end, pending, work_stack, popped_len),
-                                    false -> popped_len
+                                let next_length: u64 = match diff != 0 {
+                                    true -> schedule_preds_loop(pred_entries, block_count, p_start, p_end, pending, work_stack, popped_length),
+                                    false -> popped_length
                                 };
                                 worklist_drain_loop(
                                     block_count,
@@ -1063,10 +1063,10 @@ public machine compute_liveness_flow(
                                     pred_entries,
                                     pending,
                                     work_stack,
-                                    next_len,
-                                    exit_words_out,
-                                    scratch_param_words,
-                                    entry_words_out,
+                                    next_length,
+                                    exit_words_output,
+                                    scratch_parameter_words,
+                                    entry_words_output,
                                     steps - 1u64
                                 )
                             }

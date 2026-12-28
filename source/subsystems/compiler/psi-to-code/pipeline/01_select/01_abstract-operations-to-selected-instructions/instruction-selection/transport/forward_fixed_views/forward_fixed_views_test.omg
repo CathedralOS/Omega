@@ -1,4 +1,4 @@
-use forward_fixed_views.omg as ffv;
+use forward_fixed_views.omg;
 
 public trait ForwardFixedViewsTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_forward_fixed_views_test<const Test: ForwardFixedViewsTestFn>
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -27,21 +27,21 @@ machine assert_true(
 }
 
 machine empty_vreg(
-) -> |ffv|::VregInfo {
-    |ffv|::VregInfo {
+) -> |forward_fixed_views|::VregInfo {
+    |forward_fixed_views|::VregInfo {
         class_id: 1u64,
         scalar_type: 1u64,
         is_entry_defined: false,
-        entry_fixed_view: |ffv|::NO_VIEW,
+        entry_fixed_view: |forward_fixed_views|::NO_VIEW,
         entry_view_mask: 0u64,
         total_defs: 0u64,
         total_uses: 0u64,
         single_block: true,
         used_in_term: false,
         use_ambiguous: true,
-        single_use_idx: |ffv|::NO_IDX,
-        single_use_view: |ffv|::NO_VIEW,
-        max_non_term_use_idx: |ffv|::NO_IDX,
+        single_use_idx: |forward_fixed_views|::NO_IDX,
+        single_use_view: |forward_fixed_views|::NO_VIEW,
+        max_non_term_use_idx: |forward_fixed_views|::NO_IDX,
         fixed_view_mask: 0u64
     }
 }
@@ -49,16 +49,16 @@ machine empty_vreg(
 machine make_copy(
     source: u64,
     destination: u64
-) -> |ffv|::InstEntry {
-    |ffv|::InstEntry {
-        kind: |ffv|::INST_COPY_I64,
+) -> |forward_fixed_views|::InstEntry {
+    |forward_fixed_views|::InstEntry {
+        kind: |forward_fixed_views|::INST_COPY_I64,
         src_reg: source,
         dst_reg: destination,
         has_src: true,
         has_dst: true,
-        src_fixed_view: |ffv|::NO_VIEW,
+        src_fixed_view: |forward_fixed_views|::NO_VIEW,
         src_view_mask: 0u64,
-        dst_fixed_view: |ffv|::NO_VIEW,
+        dst_fixed_view: |forward_fixed_views|::NO_VIEW,
         dst_view_mask: 0u64,
         clobber_mask: 0u64,
         has_tied_or_early: false,
@@ -67,25 +67,25 @@ machine make_copy(
 }
 
 machine make_call_using(
-    arg: u64,
-    arg_view: u64,
-    arg_mask: u64,
+    argument: u64,
+    argument_view: u64,
+    argument_mask: u64,
     ret: u64,
     ret_view: u64,
     ret_mask: u64,
     normalized: bool8
-) -> |ffv|::InstEntry {
-    |ffv|::InstEntry {
+) -> |forward_fixed_views|::InstEntry {
+    |forward_fixed_views|::InstEntry {
         kind: match normalized {
-            true -> |ffv|::INST_NORMALIZED_FOREIGN_CALL,
-            false -> |ffv|::INST_CALL
+            true -> |forward_fixed_views|::INST_NORMALIZED_FOREIGN_CALL,
+            false -> |forward_fixed_views|::INST_CALL
         },
-        src_reg: arg,
+        src_reg: argument,
         dst_reg: ret,
         has_src: true,
         has_dst: true,
-        src_fixed_view: arg_view,
-        src_view_mask: arg_mask,
+        src_fixed_view: argument_view,
+        src_view_mask: argument_mask,
         dst_fixed_view: ret_view,
         dst_view_mask: ret_mask,
         clobber_mask: 0u64,
@@ -95,22 +95,22 @@ machine make_call_using(
 }
 
 machine empty_src(
-) -> |ffv|::FixedSourceEntry {
-    |ffv|::FixedSourceEntry {
+) -> |forward_fixed_views|::FixedSourceEntry {
+    |forward_fixed_views|::FixedSourceEntry {
         active: false,
         reg: 0u64,
-        fixed_view: |ffv|::NO_VIEW,
+        fixed_view: |forward_fixed_views|::NO_VIEW,
         view_mask: 0u64
     }
 }
 
 machine empty_alias(
-) -> |ffv|::FixedAliasEntry {
-    |ffv|::FixedAliasEntry {
+) -> |forward_fixed_views|::FixedAliasEntry {
+    |forward_fixed_views|::FixedAliasEntry {
         active: false,
         copy_reg: 0u64,
         source_reg: 0u64,
-        fixed_view: |ffv|::NO_VIEW,
+        fixed_view: |forward_fixed_views|::NO_VIEW,
         view_mask: 0u64,
         copy_inst_idx: 0u64
     }
@@ -124,8 +124,8 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
     // inst0: v1 = copy v0 (saved copy, 1 use -> becomes dead after forward!)
     // inst1: v2 = copy v1 (reload for call arg in x0, used at inst2 with fixed view=10)
     // inst2: call(v2 in x0) -> v3 in x0
-    mutable vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
@@ -136,32 +136,32 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 0u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -175,21 +175,21 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
         },
         empty_vreg()
     ];
-    mutable insts: [|ffv|::InstEntry; 3] = [
+    mutable instructions: [|forward_fixed_views|::InstEntry; 3] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
-    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable sources: [|forward_fixed_views|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let summary: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let summary: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable insts[..],
+        @mutable instructions[..],
         3u64,
-        @mutable vregs[..],
+        @mutable virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -197,7 +197,7 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
     );
     assert_true(summary.rewritten == 1u64 && summary.removed_copies == 1u64 && summary.new_len == 2u64);
     // Compacted inst0 is the forwarded reload copy reading v0 directly!
-    assert_true(insts[0u64].src_reg == 0u64 && insts[0u64].dst_reg == 2u64);
+    assert_true(instructions[0u64].src_reg == 0u64 && instructions[0u64].dst_reg == 2u64);
     assert_true(prefix[0u64] == 0u64 && prefix[1u64] == 0u64 && prefix[2u64] == 1u64 && prefix[3u64] == 2u64);
 }
 
@@ -206,8 +206,8 @@ public machine test_clobber_and_normalized_foreign_call_guards()
     crashes? Trap
 {
     // Intervening clobber of x0 between reload copy (inst1) and call (inst3) must block forwarding.
-    mutable vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
@@ -218,32 +218,32 @@ public machine test_clobber_and_normalized_foreign_call_guards()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 0u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -257,36 +257,36 @@ public machine test_clobber_and_normalized_foreign_call_guards()
         },
         empty_vreg()
     ];
-    let clobber_x0: |ffv|::InstEntry = |ffv|::InstEntry {
-        kind: |ffv|::INST_OTHER,
+    let clobber_x0: |forward_fixed_views|::InstEntry = |forward_fixed_views|::InstEntry {
+        kind: |forward_fixed_views|::INST_OTHER,
         src_reg: 0u64,
         dst_reg: 0u64,
         has_src: false,
         has_dst: false,
-        src_fixed_view: |ffv|::NO_VIEW,
+        src_fixed_view: |forward_fixed_views|::NO_VIEW,
         src_view_mask: 0u64,
-        dst_fixed_view: |ffv|::NO_VIEW,
+        dst_fixed_view: |forward_fixed_views|::NO_VIEW,
         dst_view_mask: 0u64,
         clobber_mask: 1u64,
         has_tied_or_early: false,
         has_work_obl_edge_mem: false
     };
-    mutable insts: [|ffv|::InstEntry; 4] = [
+    mutable instructions: [|forward_fixed_views|::InstEntry; 4] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         clobber_x0,
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
-    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable sources: [|forward_fixed_views|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let blocked: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let blocked: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable insts[..],
+        @mutable instructions[..],
         4u64,
-        @mutable vregs[..],
+        @mutable virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -295,44 +295,44 @@ public machine test_clobber_and_normalized_foreign_call_guards()
     assert_true(blocked.rewritten == 0u64 && blocked.removed_copies == 0u64 && blocked.new_len == 4u64);
 
     // NormalizedForeignCall return value (v0 in x0) must NOT seed a fixed source.
-    mutable nfc_vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable nfc_virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 2u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -346,17 +346,17 @@ public machine test_clobber_and_normalized_foreign_call_guards()
         },
         empty_vreg()
     ];
-    mutable nfc_insts: [|ffv|::InstEntry; 4] = [
-        make_call_using(3u64, |ffv|::NO_VIEW, 0u64, 0u64, 10u64, 1u64, true),
+    mutable nfc_instructions: [|forward_fixed_views|::InstEntry; 4] = [
+        make_call_using(3u64, |forward_fixed_views|::NO_VIEW, 0u64, 0u64, 10u64, 1u64, true),
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    let nfc_res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let nfc_res: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         false,
-        @mutable nfc_insts[..],
+        @mutable nfc_instructions[..],
         4u64,
-        @mutable nfc_vregs[..],
+        @mutable nfc_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -370,9 +370,9 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
     crashes? Trap
 {
     // NO_VIEW must not conflict with NO_VIEW when both masks are zero.
-    assert_true(!|ffv|::views_conflict(|ffv|::NO_VIEW, 0u64, |ffv|::NO_VIEW, 0u64));
-    assert_true(|ffv|::views_conflict(10u64, 0u64, 10u64, 0u64));
-    assert_true(|ffv|::views_conflict(|ffv|::NO_VIEW, 2u64, |ffv|::NO_VIEW, 2u64));
+    assert_true(!|forward_fixed_views|::views_conflict(|forward_fixed_views|::NO_VIEW, 0u64, |forward_fixed_views|::NO_VIEW, 0u64));
+    assert_true(|forward_fixed_views|::views_conflict(10u64, 0u64, 10u64, 0u64));
+    assert_true(|forward_fixed_views|::views_conflict(|forward_fixed_views|::NO_VIEW, 2u64, |forward_fixed_views|::NO_VIEW, 2u64));
 
     // v0: entry param in x0 (view=10, mask=1).
     // v1: entry param in x1 (view=11, mask=2).
@@ -381,8 +381,8 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
     // inst2: v4 = copy v2 (forwarded to x0, AND v4 also carries fixed_view_mask = 1 | 2 -> must invalidate x1 alias!)
     // inst3: v5 = copy v3 (would forward x1 if x1 alias survived inst2, MUST NOT forward!)
     // inst4: call(v4 in x0) -> v6
-    mutable vregs: [|ffv|::VregInfo; 7] = [
-        |ffv|::VregInfo {
+    mutable virtual_registers: [|forward_fixed_views|::VregInfo; 7] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
@@ -393,12 +393,12 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 0u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
@@ -409,48 +409,48 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 2u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 2u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 3u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -462,11 +462,11 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
             max_non_term_use_idx: 4u64,
             fixed_view_mask: 3u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -480,23 +480,23 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
         },
         empty_vreg()
     ];
-    mutable insts: [|ffv|::InstEntry; 5] = [
+    mutable instructions: [|forward_fixed_views|::InstEntry; 5] = [
         make_copy(0u64, 2u64),
         make_copy(1u64, 3u64),
         make_copy(2u64, 4u64),
         make_copy(3u64, 5u64),
         make_call_using(4u64, 10u64, 1u64, 6u64, 10u64, 1u64, false)
     ];
-    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
-    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable sources: [|forward_fixed_views|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool8; 5] = [false, false, false, false, false];
     mutable prefix: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let outcome: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let outcome: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable insts[..],
+        @mutable instructions[..],
         5u64,
-        @mutable vregs[..],
+        @mutable virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -504,7 +504,7 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
     );
     // Only inst2 (x0) forwards; inst3 (x1) must NOT forward because inst2's dst touched mask bit 2.
     assert_true(outcome.rewritten == 1u64 && outcome.removed_copies == 1u64 && outcome.new_len == 4u64);
-    assert_true(insts[2u64].src_reg == 3u64 && insts[2u64].dst_reg == 5u64);
+    assert_true(instructions[2u64].src_reg == 3u64 && instructions[2u64].dst_reg == 5u64);
 }
 
 public machine test_fail_closed_oob_and_zero_mask_guards()
@@ -512,8 +512,8 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
     crashes? Trap
 {
     // 1. Zero-mask entry fixed view must NOT seed a source (would evade clobber checks).
-    mutable zero_vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable zero_virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
@@ -524,32 +524,32 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 0u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -563,21 +563,21 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
         },
         empty_vreg()
     ];
-    mutable zero_insts: [|ffv|::InstEntry; 3] = [
+    mutable zero_instructions: [|forward_fixed_views|::InstEntry; 3] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
-    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable sources: [|forward_fixed_views|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let zero_res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let zero_res: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable zero_insts[..],
+        @mutable zero_instructions[..],
         3u64,
-        @mutable zero_vregs[..],
+        @mutable zero_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -586,33 +586,33 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
     assert_true(zero_res.rewritten == 0u64 && zero_res.new_len == 3u64);
 
     // 2. Intervening instruction with out-of-bounds dst_reg in the forwarding window blocks forwarding.
-    zero_vregs[0u64].entry_view_mask = 1u64;
-    zero_vregs[2u64].single_use_idx = 3u64;
-    let oob_def_inst: |ffv|::InstEntry = |ffv|::InstEntry {
-        kind: |ffv|::INST_OTHER,
+    zero_virtual_registers[0u64].entry_view_mask = 1u64;
+    zero_virtual_registers[2u64].single_use_idx = 3u64;
+    let oob_definition_instruction: |forward_fixed_views|::InstEntry = |forward_fixed_views|::InstEntry {
+        kind: |forward_fixed_views|::INST_OTHER,
         src_reg: 0u64,
         dst_reg: 99u64,
         has_src: false,
         has_dst: true,
-        src_fixed_view: |ffv|::NO_VIEW,
+        src_fixed_view: |forward_fixed_views|::NO_VIEW,
         src_view_mask: 0u64,
-        dst_fixed_view: |ffv|::NO_VIEW,
+        dst_fixed_view: |forward_fixed_views|::NO_VIEW,
         dst_view_mask: 0u64,
         clobber_mask: 0u64,
         has_tied_or_early: false,
         has_work_obl_edge_mem: false
     };
-    mutable oob_insts: [|ffv|::InstEntry; 4] = [
+    mutable oob_instructions: [|forward_fixed_views|::InstEntry; 4] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
-        oob_def_inst,
+        oob_definition_instruction,
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    let oob_res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let oob_res: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable oob_insts[..],
+        @mutable oob_instructions[..],
         4u64,
-        @mutable zero_vregs[..],
+        @mutable zero_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -621,17 +621,17 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
     assert_true(oob_res.rewritten == 0u64 && oob_res.new_len == 4u64);
 
     // 3. Out-of-bounds single_use_idx (>= len) blocks forwarding.
-    zero_vregs[2u64].single_use_idx = 10u64;
-    mutable oob_use_insts: [|ffv|::InstEntry; 3] = [
+    zero_virtual_registers[2u64].single_use_idx = 10u64;
+    mutable oob_use_instructions: [|forward_fixed_views|::InstEntry; 3] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    let oob_use_res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let oob_use_res: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable oob_use_insts[..],
+        @mutable oob_use_instructions[..],
         3u64,
-        @mutable zero_vregs[..],
+        @mutable zero_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -644,14 +644,14 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
     satisfies ForwardFixedViewsTests::run
     crashes? Trap
 {
-    mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
-    mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
+    mutable sources: [|forward_fixed_views|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Entry-defined copy destination v1 is NOT deleted as a dead copy even after v2 forwards to v0.
-    mutable entry_copy_vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable entry_copy_virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: true,
@@ -662,32 +662,32 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 0u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: true,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -701,16 +701,16 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
         },
         empty_vreg()
     ];
-    mutable entry_copy_insts: [|ffv|::InstEntry; 3] = [
+    mutable entry_copy_instructions: [|forward_fixed_views|::InstEntry; 3] = [
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    let r_copy: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let r_copy: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         true,
-        @mutable entry_copy_insts[..],
+        @mutable entry_copy_instructions[..],
         3u64,
-        @mutable entry_copy_vregs[..],
+        @mutable entry_copy_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],
@@ -719,44 +719,44 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
     assert_true(r_copy.rewritten == 1u64 && r_copy.removed_copies == 0u64 && r_copy.new_len == 3u64);
 
     // 2. Entry-defined fixed-view Def v0 (total_defs == 1) is NOT seeded as a fresh fixed-view source.
-    mutable entry_def_vregs: [|ffv|::VregInfo; 4] = [
-        |ffv|::VregInfo {
+    mutable entry_definition_virtual_registers: [|forward_fixed_views|::VregInfo; 4] = [
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: true,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 1u64,
             fixed_view_mask: 1u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
             single_block: true,
             used_in_term: false,
             use_ambiguous: true,
-            single_use_idx: |ffv|::NO_IDX,
-            single_use_view: |ffv|::NO_VIEW,
+            single_use_idx: |forward_fixed_views|::NO_IDX,
+            single_use_view: |forward_fixed_views|::NO_VIEW,
             max_non_term_use_idx: 2u64,
             fixed_view_mask: 0u64
         },
-        |ffv|::VregInfo {
+        |forward_fixed_views|::VregInfo {
             class_id: 1u64,
             scalar_type: 1u64,
             is_entry_defined: false,
-            entry_fixed_view: |ffv|::NO_VIEW,
+            entry_fixed_view: |forward_fixed_views|::NO_VIEW,
             entry_view_mask: 0u64,
             total_defs: 1u64,
             total_uses: 1u64,
@@ -770,13 +770,13 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
         },
         empty_vreg()
     ];
-    let def_v0: |ffv|::InstEntry = |ffv|::InstEntry {
-        kind: |ffv|::INST_OTHER,
+    let definition_v0: |forward_fixed_views|::InstEntry = |forward_fixed_views|::InstEntry {
+        kind: |forward_fixed_views|::INST_OTHER,
         src_reg: 0u64,
         dst_reg: 0u64,
         has_src: false,
         has_dst: true,
-        src_fixed_view: |ffv|::NO_VIEW,
+        src_fixed_view: |forward_fixed_views|::NO_VIEW,
         src_view_mask: 0u64,
         dst_fixed_view: 10u64,
         dst_view_mask: 1u64,
@@ -784,17 +784,17 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
         has_tied_or_early: false,
         has_work_obl_edge_mem: false
     };
-    mutable entry_def_insts: [|ffv|::InstEntry; 4] = [
-        def_v0,
+    mutable entry_definition_instructions: [|forward_fixed_views|::InstEntry; 4] = [
+        definition_v0,
         make_copy(0u64, 1u64),
         make_copy(1u64, 2u64),
         make_call_using(2u64, 10u64, 1u64, 3u64, 10u64, 1u64, false)
     ];
-    let r_def: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let r_def: |forward_fixed_views|::ForwardSummary = |forward_fixed_views|::forward_fixed_views_block(
         false,
-        @mutable entry_def_insts[..],
+        @mutable entry_definition_instructions[..],
         4u64,
-        @mutable entry_def_vregs[..],
+        @mutable entry_definition_virtual_registers[..],
         @mutable sources[..],
         @mutable aliases[..],
         @mutable dead_copies[..],

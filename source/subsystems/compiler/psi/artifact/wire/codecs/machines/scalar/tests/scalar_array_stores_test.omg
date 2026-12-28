@@ -1385,17 +1385,17 @@ public machine test_replace_record_array_element_and_affine_copy_member()
     locals.member_count = 1;
     locals.first_member[8] = 0;
 
-    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    let structural_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
 
     // Negative twin 1: out-of-range element index (3 >= extent 3) must fail closed.
-    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 3, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 3, @structural_argument));
     // Negative twin 2: mismatched source storage (99 != 20) must fail closed.
     locals.slots[1].storage = 99;
-    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 2, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 2, @structural_argument));
     locals.slots[1].storage = 20;
 
     // Positive: replacing element 2 of [Item; 3] with matching Item succeeds and retires source.
-    |fixtures|::require_true(|homes|::replace_record_element(@mutable locals, 1, 2, @arg));
+    |fixtures|::require_true(|homes|::replace_record_element(@mutable locals, 1, 2, @structural_argument));
     |fixtures|::require_true(|sets|::contains (locals.retire, 2));
 
     // A mutable borrow can update a fixed array after a branch. Only
@@ -1406,11 +1406,11 @@ public machine test_replace_record_array_element_and_affine_copy_member()
     locals.readable_parameters = |sets|::single(1);
     locals.roots = |sets|::set(locals.roots, 2, true);
     locals.plain = |sets|::single(2);
-    |fixtures|::require_true(!|homes|::replace_record_element_runtime(@mutable locals, 1, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_element_runtime(@mutable locals, 1, @structural_argument));
     locals.writable_parameters = |sets|::single(1);
-    |fixtures|::require_true(|homes|::replace_record_element_runtime(@mutable locals, 1, @arg));
+    |fixtures|::require_true(|homes|::replace_record_element_runtime(@mutable locals, 1, @structural_argument));
     |fixtures|::require_true(locals.written_parameters == 63 && !|sets|::contains (locals.roots, 2));
-    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 0, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 0, @structural_argument));
     locals.closed = false;
 
     // Positive: entry-block live owned affine root resolves embedded array member via copy_member.
@@ -1788,16 +1788,16 @@ public machine test_replace_record_field_element_runtime_twins()
     path.segments[1].tag = |places|::SEG_RUNTIME_INDEX;
     path.segments[1].u64_a = 5;
     path.segments[1].u64_b = 9;
-    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    let structural_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
 
     // Negative twin: mismatched element_storage fails closed.
     locals.slots[1].storage = 99;
-    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @structural_argument));
 
     // Negative twin: wrong element width fails closed.
     locals.slots[1].storage = 10;
     locals.slots[1].count = 1;
-    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @structural_argument));
 
     // The target is a mutable parameter, so it has no owned copy at the join.
     locals.closed = true;
@@ -1806,7 +1806,7 @@ public machine test_replace_record_field_element_runtime_twins()
     locals.copies = |sets|::single(2);
     // Positive twin: matching element_storage and width succeeds.
     locals.slots[1].count = 2;
-    |fixtures|::require_true(|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @structural_argument));
 }
 
 public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
@@ -1895,7 +1895,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     replace_wire[43] = 2u8;
     replace_wire[51] = |tags|::ACCESS_OWNED;
     // Positive 1: OP_STORE_STRUCTURAL_FIELD_REPLACE with [Field, RuntimeIndex] sets constant=elem_width(2), constant_high=0, rt_idx.field=first+1(3).
-    mutable cursor_pos: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
     mutable replace_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 30u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
@@ -1903,7 +1903,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     };
     |fixtures|::require_true(|body|::read_operands(
         @replace_wire[..],
-        @mutable cursor_pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rt_pool_rows[..],
@@ -1920,7 +1920,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
         true
     ));
     let replace_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], replace_op.runtime_index_slot);
-    |fixtures|::require_true(cursor_pos.offset == replace_wire.length && replace_op.left == 1u64 && replace_op.right == 2u64);
+    |fixtures|::require_true(cursor_position.offset == replace_wire.length && replace_op.left == 1u64 && replace_op.right == 2u64);
     |fixtures|::require_true(replace_op.constant == 2u64 && replace_op.constant_high == 0u64);
     |fixtures|::require_true(replace_rt.field == 3u64 && replace_rt.extent == 2u64 && replace_rt.value == 5u64 && replace_rt.obligation == 9u64);
 
@@ -1928,7 +1928,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     locals.slots[1].live = true;
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
     locals.members[0].element_storage = 99u64;
-    cursor_pos.offset = 1u64;
+    cursor_position.offset = 1u64;
     mutable bad_replace: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 31u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
@@ -1936,7 +1936,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     };
     |fixtures|::require_true(!|body|::read_operands(
         @replace_wire[..],
-        @mutable cursor_pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rt_pool_rows[..],
@@ -1974,11 +1974,11 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
         ..
     };
     // Positive 2: OP_STRUCTURAL_LEAF_COPY with [Field, RuntimeIndex] sets constant=2, constant_high=0, rt_idx.field=first+1(3).
-    cursor_pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     mutable copy_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 32u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(|body|::read_operands(
         @copy_wire[..],
-        @mutable cursor_pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rt_pool_rows[..],
@@ -1995,7 +1995,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
         true
     ));
     let copy_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], copy_op.runtime_index_slot);
-    |fixtures|::require_true(cursor_pos.offset == copy_wire.length && copy_op.left == 3u64 && copy_op.right == 1u64);
+    |fixtures|::require_true(cursor_position.offset == copy_wire.length && copy_op.left == 3u64 && copy_op.right == 1u64);
     |fixtures|::require_true(copy_op.constant == 2u64 && copy_op.constant_high == 0u64);
     |fixtures|::require_true(copy_rt.field == 3u64 && copy_rt.extent == 2u64 && copy_rt.value == 5u64 && copy_rt.obligation == 9u64);
 
@@ -2013,11 +2013,11 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
         },
         ..
     };
-    cursor_pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     mutable bad_copy: |body|::ScalarOperation = |body|::ScalarOperation { id: 33u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(!|body|::read_operands(
         @copy_wire[..],
-        @mutable cursor_pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rt_pool_rows[..],

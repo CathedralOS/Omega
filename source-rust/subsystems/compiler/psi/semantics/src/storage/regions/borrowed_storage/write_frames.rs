@@ -1138,7 +1138,7 @@ mod tests {
         };
 
         let formal = ValueId::new(1).unwrap();
-        let param = ValueDeclaration {
+        let parameter = ValueDeclaration {
             id: formal,
             scalar_type: ScalarType::Boolean,
             qualifications: ScalarQualificationSetId::ZERO,
@@ -1166,10 +1166,10 @@ mod tests {
             .into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
-        machine.contract.parameters.push(param);
+        machine.contract.parameters.push(parameter);
         assert_eq!(translate_native_formal(&machine, formal), Ok(0));
 
-        machine.contract.parameters.push(param);
+        machine.contract.parameters.push(parameter);
         assert_eq!(
             translate_native_formal(&machine, formal),
             Err("native write frame has an ambiguous scalar formal")
@@ -1356,7 +1356,7 @@ mod tests {
                 surface: surface.into(),
             });
 
-        let structural_param = StructuralParameterDeclaration {
+        let structural_parameter = StructuralParameterDeclaration {
             place: place_id,
             position: 0,
             structural_type: struct_type_id,
@@ -1402,7 +1402,7 @@ mod tests {
                 parameter_order: vec![BoundaryParameterKind::Structural],
                 scalar_parameters: Vec::new(),
                 crash_routes: Vec::new(),
-                structural_parameters: vec![structural_param.clone()],
+                structural_parameters: vec![structural_parameter.clone()],
                 result: BoundaryMachineResult::Unit,
                 result_reference_regions: Vec::new(),
                 result_lifetimes: None,
@@ -1424,7 +1424,7 @@ mod tests {
             });
 
         let mut provider_contract = MachineContract::empty(ContractId::new(1).unwrap());
-        provider_contract.structural_parameters = vec![structural_param.clone()];
+        provider_contract.structural_parameters = vec![structural_parameter.clone()];
         provider_contract.parameter_order = vec![BoundaryParameterKind::Structural];
         provider_contract.declaration = Some(checked_source);
         module.machines.push(TerminalMachine {
@@ -1456,7 +1456,7 @@ mod tests {
         });
 
         let mut caller_contract = MachineContract::empty(ContractId::new(2).unwrap());
-        caller_contract.structural_parameters = vec![structural_param];
+        caller_contract.structural_parameters = vec![structural_parameter];
         caller_contract.parameter_order = vec![BoundaryParameterKind::Structural];
         let mut caller_block = Block::plain(
             block_id,

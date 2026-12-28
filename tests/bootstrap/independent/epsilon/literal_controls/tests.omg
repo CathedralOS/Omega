@@ -1,7 +1,7 @@
 // Pure unit tests for `epsilon_literal_controls` (`omega run --tests`).
 
-use encoder_controls.omg as encoder_mod;
-use literal_controls.omg as literals_mod;
+use encoder_controls.omg;
+use literal_controls.omg;
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
 
 public trait LiteralControlsTests {
@@ -14,7 +14,8 @@ public trait LiteralControlsTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -27,20 +28,21 @@ public machine test_character_values_and_invalid_table()
     satisfies LiteralControlsTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    let expected: [u8; 98] = |literals_mod|::character_expected_values();
+    crashes? Trap
+{
+    let expected: [u8; 98] = |literal_controls|::character_expected_values();
     require_true(expected[0] == 32u8 && expected[94] == 126u8 && expected[95] == 9u8 && expected[96] == 10u8 && expected[97] == 13u8);
 
-    require_true(|literals_mod|::positive_expression_count() == 6u64);
-    require_true(|literals_mod|::malformed_literal_count() == 10u64);
-    require_true(|literals_mod|::invalid_character_count() == 16u64);
-    let last_src: @[u8] = |literals_mod|::invalid_character_source(15u64);
+    require_true(|literal_controls|::positive_expression_count() == 6u64);
+    require_true(|literal_controls|::malformed_literal_count() == 10u64);
+    require_true(|literal_controls|::invalid_character_count() == 16u64);
+    let last_src: @[u8] = |literal_controls|::invalid_character_source(15u64);
     require_true(|byte_buffer|::bytes_ends_with(last_src, "\xff"));
-    require_true(|literals_mod|::invalid_character_code(15u64) == 3u32);
-    require_true(|literals_mod|::invalid_character_offset(15u64) == 46u64);
+    require_true(|literal_controls|::invalid_character_code(15u64) == 3u32);
+    require_true(|literal_controls|::invalid_character_offset(15u64) == 46u64);
 
-    let malformed_first: @[u8] = |encoder_mod|::malformed_literal_expression(0u64);
-    let malformed_last: @[u8] = |encoder_mod|::malformed_literal_expression(9u64);
+    let malformed_first: @[u8] = |encoder_controls|::malformed_literal_expression(0u64);
+    let malformed_last: @[u8] = |encoder_controls|::malformed_literal_expression(9u64);
     require_true(|byte_buffer|::bytes_equal(malformed_first, "\""));
     require_true(|byte_buffer|::bytes_equal(malformed_last, "\"closed\"tail"));
 }

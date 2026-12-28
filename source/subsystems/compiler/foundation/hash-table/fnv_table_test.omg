@@ -1,9 +1,9 @@
-use fnv_table.omg as ht;
+use fnv_table.omg;
 
 public data FnvTableTestBufs {
-    small_buckets: [|ht|::FnvBucketEntry; 8];
+    small_buckets: [|fnv_table|::FnvBucketEntry; 8];
     small_dirty: [u32; 8];
-    grown_buckets: [|ht|::FnvBucketEntry; 32];
+    grown_buckets: [|fnv_table|::FnvBucketEntry; 32];
     grown_dirty: [u32; 32];
 }
 
@@ -37,185 +37,231 @@ machine require_ok(
 }
 
 public machine test_fnv_table_insert_lookup_dedup_and_dirty_reset(
-    bufs: @mutable FnvTableTestBufs
+    buffers: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
     crashes? Trap
 {
     let pool: @[u8] = "alpha_beta_gamma_alpha_delta_epsilon_zeta_eta";
-    mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
+    mutable state: |fnv_table|::FnvTableState = |fnv_table|::fnv_table_init();
 
     // Insert ("alpha", parent=1) -> 10, ("alpha", parent=2) -> 20, ("beta", parent=1) -> 30.
-    let ins1: |ht|::FnvInsertResult = |ht|::fnv_table_insert(
+    let fnv_insert_result: |fnv_table|::FnvInsertResult = |fnv_table|::fnv_table_insert(
         @mutable state,
-        @mutable bufs.small_buckets[..],
-        @mutable bufs.small_dirty[..],
+        @mutable buffers.small_buckets[..],
+        @mutable buffers.small_dirty[..],
         pool,
         0u64,
         5u64,
         1u32,
         10u32
     );
-    require_ok(ins1.status == |ht|::FNV_STATUS_INSERTED && ins1.value_id == 10u32);
+    require_ok(fnv_insert_result.status == |fnv_table|::FNV_STATUS_INSERTED && fnv_insert_result.value_id == 10u32);
 
     // Same text at a different span offset (17..22 == "alpha") with same parent deduplicates!
-    let dup1: |ht|::FnvInsertResult = |ht|::fnv_table_insert(
+    let fnv_insert_result_2: |fnv_table|::FnvInsertResult = |fnv_table|::fnv_table_insert(
         @mutable state,
-        @mutable bufs.small_buckets[..],
-        @mutable bufs.small_dirty[..],
+        @mutable buffers.small_buckets[..],
+        @mutable buffers.small_dirty[..],
         pool,
         17u64,
         5u64,
         1u32,
         99u32
     );
-    require_ok(dup1.status == |ht|::FNV_STATUS_EXISTING && dup1.value_id == 10u32 && state.entry_count == 1u64);
+    require_ok(fnv_insert_result_2.status == |fnv_table|::FNV_STATUS_EXISTING && fnv_insert_result_2.value_id == 10u32 && state.entry_count == 1u64);
 
     // Same text with a different parent_decl (2 vs 1) inserts distinctly!
-    let ins2: |ht|::FnvInsertResult = |ht|::fnv_table_insert(
+    let fnv_insert_result_3: |fnv_table|::FnvInsertResult = |fnv_table|::fnv_table_insert(
         @mutable state,
-        @mutable bufs.small_buckets[..],
-        @mutable bufs.small_dirty[..],
+        @mutable buffers.small_buckets[..],
+        @mutable buffers.small_dirty[..],
         pool,
         17u64,
         5u64,
         2u32,
         20u32
     );
-    require_ok(ins2.status == |ht|::FNV_STATUS_INSERTED && ins2.value_id == 20u32);
+    require_ok(fnv_insert_result_3.status == |fnv_table|::FNV_STATUS_INSERTED && fnv_insert_result_3.value_id == 20u32);
 
-    let ins3: |ht|::FnvInsertResult = |ht|::fnv_table_insert(
+    let fnv_insert_result_4: |fnv_table|::FnvInsertResult = |fnv_table|::fnv_table_insert(
         @mutable state,
-        @mutable bufs.small_buckets[..],
-        @mutable bufs.small_dirty[..],
+        @mutable buffers.small_buckets[..],
+        @mutable buffers.small_dirty[..],
         pool,
         6u64,
         4u64,
         1u32,
         30u32
     );
-    require_ok(ins3.status == |ht|::FNV_STATUS_INSERTED && state.entry_count == 3u64 && state.dirty_count == 3u64);
+    require_ok(fnv_insert_result_4.status == |fnv_table|::FNV_STATUS_INSERTED && state.entry_count == 3u64 && state.dirty_count == 3u64);
 
     // Lookups resolve exact `(span, parent_decl)` pairs and miss unknown parents/names.
-    let lk1: |ht|::FnvLookupResult = |ht|::fnv_table_lookup(@bufs.small_buckets[..], pool, 17u64, 5u64, 1u32);
-    let lk2: |ht|::FnvLookupResult = |ht|::fnv_table_lookup(@bufs.small_buckets[..], pool, 0u64, 5u64, 2u32);
-    let lk_miss: |ht|::FnvLookupResult = |ht|::fnv_table_lookup(@bufs.small_buckets[..], pool, 0u64, 5u64, 3u32);
-    require_ok(lk1.found && lk1.value_id == 10u32 && lk2.found && lk2.value_id == 20u32 && !lk_miss.found);
+    let fnv_lookup_result: |fnv_table|::FnvLookupResult = |fnv_table|::fnv_table_lookup(@buffers.small_buckets[..], pool, 17u64, 5u64, 1u32);
+    let fnv_lookup_result_2: |fnv_table|::FnvLookupResult = |fnv_table|::fnv_table_lookup(@buffers.small_buckets[..], pool, 0u64, 5u64, 2u32);
+    let lk_miss: |fnv_table|::FnvLookupResult = |fnv_table|::fnv_table_lookup(@buffers.small_buckets[..], pool, 0u64, 5u64, 3u32);
+    require_ok(fnv_lookup_result.found && fnv_lookup_result.value_id == 10u32 && fnv_lookup_result_2.found && fnv_lookup_result_2.value_id == 20u32
+        && !lk_miss.found);
 
     // O(dirty) reset clears strictly the 3 dirty buckets and restores empty lookup.
-    let cleared: u64 = |ht|::fnv_table_reset(@mutable state, @mutable bufs.small_buckets[..], @bufs.small_dirty[..]);
+    let cleared: u64 = |fnv_table|::fnv_table_reset(@mutable state, @mutable buffers.small_buckets[..], @buffers.small_dirty[..]);
     require_ok(cleared == 3u64 && state.entry_count == 0u64 && state.dirty_count == 0u64);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.small_buckets[..], pool, 0u64, 5u64, 1u32).found);
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.small_buckets[..], pool, 0u64, 5u64, 1u32).found);
 }
 
 public machine test_fnv_table_grow_rehash_and_fail_closed(
-    bufs: @mutable FnvTableTestBufs
+    buffers: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
     crashes? Trap
 {
     let pool: @[u8] = "k0k1k2k3k4k5k6k7";
-    mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
+    mutable state: |fnv_table|::FnvTableState = |fnv_table|::fnv_table_init();
 
     // Capacity 8 -> 70% load threshold allows 5 entries (5*10=50 <= 56); 6th triggers FNV_STATUS_NEED_GROW (6*10=60 > 56).
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 0u64, 2u64, 0u32, 1u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 2u64, 2u64, 0u32, 2u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 4u64, 2u64, 0u32, 3u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 6u64, 2u64, 0u32, 4u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 8u64, 2u64, 0u32, 5u32).status == |ht|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 0u64, 2u64, 0u32, 1u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 2u64, 2u64, 0u32, 2u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 4u64, 2u64, 0u32, 3u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 6u64, 2u64, 0u32, 4u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 8u64, 2u64, 0u32, 5u32).status == |fnv_table|::FNV_STATUS_INSERTED);
 
-    let need_grow: |ht|::FnvInsertResult = |ht|::fnv_table_insert(
+    let need_grow: |fnv_table|::FnvInsertResult = |fnv_table|::fnv_table_insert(
         @mutable state,
-        @mutable bufs.small_buckets[..],
-        @mutable bufs.small_dirty[..],
+        @mutable buffers.small_buckets[..],
+        @mutable buffers.small_dirty[..],
         pool,
         10u64,
         2u64,
         0u32,
         6u32
     );
-    require_ok(need_grow.status == |ht|::FNV_STATUS_NEED_GROW);
+    require_ok(need_grow.status == |fnv_table|::FNV_STATUS_NEED_GROW);
 
     // Rehash into 32-bucket grown slice in O(dirty) and continue inserting beyond original capacity!
-    let rehashed: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+    let rehashed: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
         state,
-        @bufs.small_buckets[..],
-        @bufs.small_dirty[..],
+        @buffers.small_buckets[..],
+        @buffers.small_dirty[..],
         pool,
-        @mutable bufs.grown_buckets[..],
-        @mutable bufs.grown_dirty[..]
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..]
     );
     require_ok(rehashed.ok && rehashed.state.entry_count == 5u64 && rehashed.state.dirty_count == 5u64);
-    mutable grown_state: |ht|::FnvTableState = rehashed.state;
-    require_ok(|ht|::fnv_table_insert(@mutable grown_state, @mutable bufs.grown_buckets[..], @mutable bufs.grown_dirty[..], pool, 10u64, 2u64, 0u32, 6u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable grown_state, @mutable bufs.grown_buckets[..], @mutable bufs.grown_dirty[..], pool, 12u64, 2u64, 0u32, 7u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).value_id == 1u32);
-    require_ok(|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 12u64, 2u64, 0u32).value_id == 7u32);
+    mutable grown_state: |fnv_table|::FnvTableState = rehashed.state;
+    require_ok(|fnv_table|::fnv_table_insert(
+        @mutable grown_state,
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..],
+        pool,
+        10u64,
+        2u64,
+        0u32,
+        6u32
+    ).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(
+        @mutable grown_state,
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..],
+        pool,
+        12u64,
+        2u64,
+        0u32,
+        7u32
+    ).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 0u64, 2u64, 0u32).value_id == 1u32);
+    require_ok(|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 12u64, 2u64, 0u32).value_id == 7u32);
 
     // Negative twins: value_id == 0, OOB span, and non-power-of-two capacity all fail closed.
-    require_ok(|ht|::fnv_table_insert(@mutable grown_state, @mutable bufs.grown_buckets[..], @mutable bufs.grown_dirty[..], pool, 14u64, 2u64, 0u32, 0u32).status == |ht|::FNV_STATUS_INVALID);
-    require_ok(|ht|::fnv_table_insert(@mutable grown_state, @mutable bufs.grown_buckets[..], @mutable bufs.grown_dirty[..], pool, 15u64, 4u64, 0u32, 8u32).status == |ht|::FNV_STATUS_INVALID);
-    require_ok(|ht|::fnv_table_insert(@mutable grown_state, @mutable bufs.grown_buckets[0..6], @mutable bufs.grown_dirty[..], pool, 14u64, 2u64, 0u32, 8u32).status == |ht|::FNV_STATUS_INVALID);
+    require_ok(|fnv_table|::fnv_table_insert(
+        @mutable grown_state,
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..],
+        pool,
+        14u64,
+        2u64,
+        0u32,
+        0u32
+    ).status == |fnv_table|::FNV_STATUS_INVALID);
+    require_ok(|fnv_table|::fnv_table_insert(
+        @mutable grown_state,
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..],
+        pool,
+        15u64,
+        4u64,
+        0u32,
+        8u32
+    ).status == |fnv_table|::FNV_STATUS_INVALID);
+    require_ok(|fnv_table|::fnv_table_insert(
+        @mutable grown_state,
+        @mutable buffers.grown_buckets[0..6],
+        @mutable buffers.grown_dirty[..],
+        pool,
+        14u64,
+        2u64,
+        0u32,
+        8u32
+    ).status == |fnv_table|::FNV_STATUS_INVALID);
 
-    let _c1: u64 = |ht|::fnv_table_reset(@mutable state, @mutable bufs.small_buckets[..], @bufs.small_dirty[..]);
-    let _c2: u64 = |ht|::fnv_table_reset(@mutable grown_state, @mutable bufs.grown_buckets[..], @bufs.grown_dirty[..]);
+    let _c1: u64 = |fnv_table|::fnv_table_reset(@mutable state, @mutable buffers.small_buckets[..], @buffers.small_dirty[..]);
+    let _c2: u64 = |fnv_table|::fnv_table_reset(@mutable grown_state, @mutable buffers.grown_buckets[..], @buffers.grown_dirty[..]);
 }
 
 public machine test_fnv_table_rehash_rollback_and_conflict_rejection(
-    bufs: @mutable FnvTableTestBufs
+    buffers: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
     crashes? Trap
 {
     let pool: @[u8] = "k0k1k2k3k4";
-    mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
+    mutable state: |fnv_table|::FnvTableState = |fnv_table|::fnv_table_init();
 
     // Populate 4 entries in small_buckets (capacity 8).
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 0u64, 2u64, 0u32, 1u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 2u64, 2u64, 0u32, 2u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 4u64, 2u64, 0u32, 3u32).status == |ht|::FNV_STATUS_INSERTED);
-    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 6u64, 2u64, 0u32, 4u32).status == |ht|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 0u64, 2u64, 0u32, 1u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 2u64, 2u64, 0u32, 2u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 4u64, 2u64, 0u32, 3u32).status == |fnv_table|::FNV_STATUS_INSERTED);
+    require_ok(|fnv_table|::fnv_table_insert(@mutable state, @mutable buffers.small_buckets[..], @mutable buffers.small_dirty[..], pool, 6u64, 2u64, 0u32, 4u32).status == |fnv_table|::FNV_STATUS_INSERTED);
 
     // 1. Undersized new_buckets (capacity 4 -> max 2 entries at 70% load) rolls back partial writes cleanly.
-    let small_cap_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+    let small_cap_fail: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
         state,
-        @bufs.small_buckets[..],
-        @bufs.small_dirty[..],
+        @buffers.small_buckets[..],
+        @buffers.small_dirty[..],
         pool,
-        @mutable bufs.grown_buckets[0u64..4u64],
-        @mutable bufs.grown_dirty[..]
+        @mutable buffers.grown_buckets[0u64..4u64],
+        @mutable buffers.grown_dirty[..]
     );
     require_ok(!small_cap_fail.ok && small_cap_fail.state.entry_count == 0u64 && small_cap_fail.state.dirty_count == 0u64);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[0u64..4u64], pool, 0u64, 2u64, 0u32).found);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[0u64..4u64], pool, 2u64, 2u64, 0u32).found);
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[0u64..4u64], pool, 0u64, 2u64, 0u32).found);
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[0u64..4u64], pool, 2u64, 2u64, 0u32).found);
 
     // 2. Undersized new_dirty_buckets (len 2 < 4 entries) fails atomically and leaves grown_buckets clean.
-    let small_dirty_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+    let small_dirty_fail: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
         state,
-        @bufs.small_buckets[..],
-        @bufs.small_dirty[..],
+        @buffers.small_buckets[..],
+        @buffers.small_dirty[..],
         pool,
-        @mutable bufs.grown_buckets[..],
-        @mutable bufs.grown_dirty[0u64..2u64]
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[0u64..2u64]
     );
     require_ok(!small_dirty_fail.ok && small_dirty_fail.state.entry_count == 0u64 && small_dirty_fail.state.dirty_count == 0u64);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 2u64, 2u64, 0u32).found);
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 2u64, 2u64, 0u32).found);
 
     // 3. Out-of-bounds dirty bucket index after 2 valid entries rolls back partial writes cleanly.
-    let saved_dirty3: u32 = bufs.small_dirty[3u64];
-    bufs.small_dirty[3u64] = 99u32;
-    let oob_dirty_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+    let saved_dirty3: u32 = buffers.small_dirty[3u64];
+    buffers.small_dirty[3u64] = 99u32;
+    let oob_dirty_fail: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
         state,
-        @bufs.small_buckets[..],
-        @bufs.small_dirty[..],
+        @buffers.small_buckets[..],
+        @buffers.small_dirty[..],
         pool,
-        @mutable bufs.grown_buckets[..],
-        @mutable bufs.grown_dirty[..]
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..]
     );
     require_ok(!oob_dirty_fail.ok && oob_dirty_fail.state.entry_count == 0u64 && oob_dirty_fail.state.dirty_count == 0u64);
-    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
-    bufs.small_dirty[3u64] = saved_dirty3;
+    require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+    buffers.small_dirty[3u64] = saved_dirty3;
 
     // 4. Corrupt duplicate key with conflicting value_id fails closed and rolls back partial writes.
     let conflict_slot: u64 = saved_dirty3 as u64;
@@ -224,39 +270,39 @@ public machine test_fnv_table_rehash_rollback_and_conflict_rejection(
             crash Trap;
         },
         true -> {
-            let saved_entry: |ht|::FnvBucketEntry = bufs.small_buckets[conflict_slot];
-            bufs.small_buckets[conflict_slot] = |ht|::FnvBucketEntry {
+            let saved_entry: |fnv_table|::FnvBucketEntry = buffers.small_buckets[conflict_slot];
+            buffers.small_buckets[conflict_slot] = |fnv_table|::FnvBucketEntry {
                 span_start: 0u64,
                 span_len: 2u64,
                 parent_decl: 0u32,
                 value_id: 99u32
             };
-            let conflict_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+            let conflict_fail: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
                 state,
-                @bufs.small_buckets[..],
-                @bufs.small_dirty[..],
+                @buffers.small_buckets[..],
+                @buffers.small_dirty[..],
                 pool,
-                @mutable bufs.grown_buckets[..],
-                @mutable bufs.grown_dirty[..]
+                @mutable buffers.grown_buckets[..],
+                @mutable buffers.grown_dirty[..]
             );
             require_ok(!conflict_fail.ok && conflict_fail.state.entry_count == 0u64 && conflict_fail.state.dirty_count == 0u64);
-            require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
-            bufs.small_buckets[conflict_slot] = saved_entry;
+            require_ok(!|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+            buffers.small_buckets[conflict_slot] = saved_entry;
         }
     };
 
     // 5. Restored valid table still rehashes cleanly into grown_buckets.
-    let ok_rehash: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+    let ok_rehash: |fnv_table|::FnvRehashResult = |fnv_table|::fnv_table_rehash_into(
         state,
-        @bufs.small_buckets[..],
-        @bufs.small_dirty[..],
+        @buffers.small_buckets[..],
+        @buffers.small_dirty[..],
         pool,
-        @mutable bufs.grown_buckets[..],
-        @mutable bufs.grown_dirty[..]
+        @mutable buffers.grown_buckets[..],
+        @mutable buffers.grown_dirty[..]
     );
     require_ok(ok_rehash.ok && ok_rehash.state.entry_count == 4u64 && ok_rehash.state.dirty_count == 4u64);
-    require_ok(|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 6u64, 2u64, 0u32).value_id == 4u32);
-    mutable grown_state: |ht|::FnvTableState = ok_rehash.state;
-    let _c1: u64 = |ht|::fnv_table_reset(@mutable state, @mutable bufs.small_buckets[..], @bufs.small_dirty[..]);
-    let _c2: u64 = |ht|::fnv_table_reset(@mutable grown_state, @mutable bufs.grown_buckets[..], @bufs.grown_dirty[..]);
+    require_ok(|fnv_table|::fnv_table_lookup(@buffers.grown_buckets[..], pool, 6u64, 2u64, 0u32).value_id == 4u32);
+    mutable grown_state: |fnv_table|::FnvTableState = ok_rehash.state;
+    let _c1: u64 = |fnv_table|::fnv_table_reset(@mutable state, @mutable buffers.small_buckets[..], @buffers.small_dirty[..]);
+    let _c2: u64 = |fnv_table|::fnv_table_reset(@mutable grown_state, @mutable buffers.grown_buckets[..], @buffers.grown_dirty[..]);
 }

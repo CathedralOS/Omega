@@ -302,13 +302,13 @@ public machine si_status_is_ok(
 }
 
 machine alloc_reg(
-    st: @mutable SiState
+    lowering_state: @mutable SiState
 ) -> SiRegResult {
-    let outcome: SiRegResult = match st.next_reg_id == 4294967295u32 {
+    let outcome: SiRegResult = match lowering_state.next_reg_id == 4294967295u32 {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
-            let id: u32 = st.next_reg_id;
-            st.next_reg_id = id + 1u32;
+            let id: u32 = lowering_state.next_reg_id;
+            lowering_state.next_reg_id = id + 1u32;
             SiRegResult { status: SiStatus::Ok, has_reg: true, reg: id }
         }
     };
@@ -316,13 +316,13 @@ machine alloc_reg(
 }
 
 machine alloc_block(
-    st: @mutable SiState
+    lowering_state: @mutable SiState
 ) -> SiRegResult {
-    let outcome: SiRegResult = match st.next_block_id == 4294967295u32 {
+    let outcome: SiRegResult = match lowering_state.next_block_id == 4294967295u32 {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
-            let id: u32 = st.next_block_id;
-            st.next_block_id = id + 1u32;
+            let id: u32 = lowering_state.next_block_id;
+            lowering_state.next_block_id = id + 1u32;
             SiRegResult { status: SiStatus::Ok, has_reg: true, reg: id }
         }
     };
@@ -330,15 +330,15 @@ machine alloc_block(
 }
 
 machine push_inst(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
-    inst: SiInst
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
+    instruction: SiInst
 ) -> SiStatus {
-    let outcome: SiStatus = match st.inst_len >= insts.length {
+    let outcome: SiStatus = match lowering_state.inst_len >= instructions.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
-            insts[st.inst_len] = inst;
-            st.inst_len = st.inst_len + 1u64;
+            instructions[lowering_state.inst_len] = instruction;
+            lowering_state.inst_len = lowering_state.inst_len + 1u64;
             SiStatus::Ok
         }
     };
@@ -346,27 +346,27 @@ machine push_inst(
 }
 
 machine seal_block(
-    st: @mutable SiState,
+    lowering_state: @mutable SiState,
     blocks: @mutable [SiBlock],
     terminator: SiTerminatorKind,
     when_nonzero: u32,
     when_zero: u32,
     next_open: u32
 ) -> SiStatus {
-    let outcome: SiStatus = match st.block_len >= blocks.length {
+    let outcome: SiStatus = match lowering_state.block_len >= blocks.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
-            blocks[st.block_len] = SiBlock {
-                id: st.open_block_id,
-                inst_start: st.open_block_start,
-                inst_end: st.inst_len,
+            blocks[lowering_state.block_len] = SiBlock {
+                id: lowering_state.open_block_id,
+                inst_start: lowering_state.open_block_start,
+                inst_end: lowering_state.inst_len,
                 terminator: terminator,
                 when_nonzero_block: when_nonzero,
                 when_zero_block: when_zero
             };
-            st.block_len = st.block_len + 1u64;
-            st.open_block_id = next_open;
-            st.open_block_start = st.inst_len;
+            lowering_state.block_len = lowering_state.block_len + 1u64;
+            lowering_state.open_block_id = next_open;
+            lowering_state.open_block_start = lowering_state.inst_len;
             SiStatus::Ok
         }
     };
@@ -374,7 +374,7 @@ machine seal_block(
 }
 
 machine push_footprint(
-    st: @mutable SiState,
+    lowering_state: @mutable SiState,
     footprints: @mutable [SiFootprint],
     operation: u32,
     place: u32,
@@ -382,17 +382,17 @@ machine push_footprint(
     byte_size: u32,
     role: SiMemoryRole
 ) -> SiStatus {
-    let outcome: SiStatus = match st.footprint_len >= footprints.length {
+    let outcome: SiStatus = match lowering_state.footprint_len >= footprints.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
-            footprints[st.footprint_len] = SiFootprint {
+            footprints[lowering_state.footprint_len] = SiFootprint {
                 operation: operation,
                 place: place,
                 byte_offset: byte_offset,
                 byte_size: byte_size,
                 role: role
             };
-            st.footprint_len = st.footprint_len + 1u64;
+            lowering_state.footprint_len = lowering_state.footprint_len + 1u64;
             SiStatus::Ok
         }
     };
@@ -400,16 +400,16 @@ machine push_footprint(
 }
 
 machine push_pointer(
-    st: @mutable SiState,
+    lowering_state: @mutable SiState,
     pointers: @mutable [SiPlacePointer],
     place: u32,
-    pointer_reg: u32
+    pointer_register: u32
 ) -> SiStatus {
-    let outcome: SiStatus = match st.pointer_len >= pointers.length {
+    let outcome: SiStatus = match lowering_state.pointer_len >= pointers.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
-            pointers[st.pointer_len] = SiPlacePointer { place: place, pointer_reg: pointer_reg };
-            st.pointer_len = st.pointer_len + 1u64;
+            pointers[lowering_state.pointer_len] = SiPlacePointer { place: place, pointer_reg: pointer_register };
+            lowering_state.pointer_len = lowering_state.pointer_len + 1u64;
             SiStatus::Ok
         }
     };
@@ -462,8 +462,8 @@ machine bit_flag_u64(
 
 machine scan_single_fragment_bit(
     container: u64,
-    dst_lsb: u64,
-    src_lsb: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
     bit: u64,
     covered: u64,
     has_gate: bool8,
@@ -479,17 +479,18 @@ machine scan_single_fragment_bit(
         has_envelope: false,
         min_container: 0u64
     };
-    let outcome: GateScanState = match src_lsb > 63u64 || bit > 63u64 - src_lsb || dst_lsb > 63u64 || bit > 63u64 - dst_lsb || container >(MAX_U64 / 8u64) {
+    let outcome: GateScanState = match source_lsb > 63u64 || bit > 63u64 - source_lsb || destination_lsb > 63u64 || bit > 63u64 - destination_lsb
+            || container >(MAX_U64 / 8u64) {
         true -> bad,
         false -> {
-            let source_bit: u64 = src_lsb + bit;
+            let source_bit: u64 = source_lsb + bit;
             let flag: u64 = bit_flag_u64(source_bit);
             let hw_bit: u64 = match source_bit <= 15u64 {
                 true -> source_bit,
                 false -> source_bit + 32u64
             };
             let base_bits: u64 = container * 8u64;
-            let local_bit: u64 = dst_lsb + bit;
+            let local_bit: u64 = destination_lsb + bit;
             match (covered & flag) != 0u64 || base_bits > MAX_U64 - local_bit {
                 true -> bad,
                 false -> {
@@ -521,8 +522,8 @@ machine scan_single_fragment_bit(
 
 machine scan_fragment_bits_loop(
     container: u64,
-    dst_lsb: u64,
-    src_lsb: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
     width: u64,
     bit: u64,
     covered: u64,
@@ -546,14 +547,24 @@ machine scan_fragment_bits_loop(
                 min_container: min_container
             },
         false -> {
-            let step: GateScanState = scan_single_fragment_bit(container, dst_lsb, src_lsb, bit, covered, has_gate, gate_bit_base, has_env, min_container);
+            let step: GateScanState = scan_single_fragment_bit(
+                container,
+                destination_lsb,
+                source_lsb,
+                bit,
+                covered,
+                has_gate,
+                gate_bit_base,
+                has_env,
+                min_container
+            );
             match step.ok {
                 false -> step,
                 true ->
                     scan_fragment_bits_loop(
                         container,
-                        dst_lsb,
-                        src_lsb,
+                        destination_lsb,
+                        source_lsb,
                         width,
                         bit + 1u64,
                         step.covered,
@@ -662,12 +673,13 @@ public machine prepare_interrupt_gate_address(
                     match gate_byte_u64 > MAX_U32_U64 || outcome.min_container > MAX_U32_U64 {
                         true -> bad,
                         false -> {
-                            let gate_off: u32 = gate_byte_u64 as u32;
-                            match gate_off > 4294967279u32 || gate_off + 16u32 > table_bytes {
+                            let gate_offset: u32 = gate_byte_u64 as u32;
+                            match gate_offset > 4294967279u32 || gate_offset + 16u32 > table_bytes {
                                 true -> bad,
-                                false -> GateAddressResult {
+                                false ->
+                                    GateAddressResult {
                                         status: SiStatus::Ok,
-                                        gate_byte_offset: gate_off,
+                                        gate_byte_offset: gate_offset,
                                         envelope_offset: outcome.min_container as u32
                                     }
                             }
@@ -685,19 +697,19 @@ public machine prepare_interrupt_gate_address(
 // ============================================================================
 
 machine emit_si_constant(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     operation: u32,
     value: u64
 ) -> SiRegResult {
-    let register: SiRegResult = alloc_reg(st);
+    let register: SiRegResult = alloc_reg(lowering_state);
     let outcome: SiRegResult = match si_status_is_ok(register.status) {
         false -> register,
         true -> {
-            let keys: SiConstraintKeys = st.keys;
+            let keys: SiConstraintKeys = lowering_state.keys;
             let ps: SiStatus = push_inst(
-                st,
-                insts,
+                lowering_state,
+                instructions,
                 SiInst {
                     kind: SiInstKind::MaterializeI64,
                     constraint_key: keys.materialize_i64,
@@ -722,8 +734,8 @@ machine emit_si_constant(
 }
 
 machine emit_si_load64(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     operation: u32,
     place: u32,
@@ -732,21 +744,21 @@ machine emit_si_load64(
     footprint_base: u32,
     role: SiMemoryRole
 ) -> SiRegResult {
-    let keys: SiConstraintKeys = st.keys;
+    let keys: SiConstraintKeys = lowering_state.keys;
     let outcome: SiRegResult = match !keys.has_load64 || footprint_base > 4294967295u32 - offset {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
-            let register: SiRegResult = alloc_reg(st);
+            let register: SiRegResult = alloc_reg(lowering_state);
             match si_status_is_ok(register.status) {
                 false -> register,
                 true -> {
-                    let fs: SiStatus = push_footprint(st, footprints, operation, place, footprint_base + offset, 8u32, role);
+                    let fs: SiStatus = push_footprint(lowering_state, footprints, operation, place, footprint_base + offset, 8u32, role);
                     match si_status_is_ok(fs) {
                         false -> SiRegResult { status: fs, has_reg: false, reg: 0u32 },
                         true -> {
                             let ps: SiStatus = push_inst(
-                                st,
-                                insts,
+                                lowering_state,
+                                instructions,
                                 SiInst {
                                     kind: SiInstKind::Load64,
                                     constraint_key: keys.load64,
@@ -775,29 +787,29 @@ machine emit_si_load64(
 }
 
 machine emit_si_store64(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     operation: u32,
     place: u32,
     pointer: u32,
     offset: u32,
     role: SiMemoryRole,
-    value_reg: u32
+    value_register: u32
 ) -> SiStatus {
-    let fs: SiStatus = push_footprint(st, footprints, operation, place, offset, 8u32, role);
+    let fs: SiStatus = push_footprint(lowering_state, footprints, operation, place, offset, 8u32, role);
     let outcome: SiStatus = match si_status_is_ok(fs) {
         false -> fs,
         true -> {
-            let keys: SiConstraintKeys = st.keys;
+            let keys: SiConstraintKeys = lowering_state.keys;
             push_inst(
-                st,
-                insts,
+                lowering_state,
+                instructions,
                 SiInst {
                     kind: SiInstKind::Store,
                     constraint_key: keys.store,
                     op0: pointer,
-                    op1: value_reg,
+                    op1: value_register,
                     op2: 0u32,
                     op_count: 2u8,
                     byte_offset: offset,
@@ -816,21 +828,21 @@ machine emit_si_store64(
 }
 
 machine emit_require_nonzero_target(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     operation: u32,
-    value_reg: u32,
+    value_register: u32,
     when_zero_block: u32
 ) -> SiStatus {
-    let keys: SiConstraintKeys = st.keys;
+    let keys: SiConstraintKeys = lowering_state.keys;
     let cz: SiStatus = push_inst(
-        st,
-        insts,
+        lowering_state,
+        instructions,
         SiInst {
             kind: SiInstKind::CompareI64Zero,
             constraint_key: keys.compare_i64_zero,
-            op0: value_reg,
+            op0: value_register,
             op1: 0u32,
             op2: 0u32,
             op_count: 1u8,
@@ -847,10 +859,10 @@ machine emit_require_nonzero_target(
     let outcome: SiStatus = match si_status_is_ok(cz) {
         false -> cz,
         true -> {
-            let cont: SiRegResult = alloc_block(st);
+            let cont: SiRegResult = alloc_block(lowering_state);
             match si_status_is_ok(cont.status) {
                 false -> cont.status,
-                true -> seal_block(st, blocks, SiTerminatorKind::ConditionalBranch, cont.reg, when_zero_block, cont.reg)
+                true -> seal_block(lowering_state, blocks, SiTerminatorKind::ConditionalBranch, cont.reg, when_zero_block, cont.reg)
             }
         }
     };
@@ -858,23 +870,23 @@ machine emit_require_nonzero_target(
 }
 
 machine emit_require_equal(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     operation: u32,
-    left_reg: u32,
-    right_reg: u32
+    left_register: u32,
+    right_register: u32
 ) -> SiStatus {
-    let keys: SiConstraintKeys = st.keys;
-    let trap_blk: u32 = st.trap_block_id;
+    let keys: SiConstraintKeys = lowering_state.keys;
+    let trap_block: u32 = lowering_state.trap_block_id;
     let cs: SiStatus = push_inst(
-        st,
-        insts,
+        lowering_state,
+        instructions,
         SiInst {
             kind: SiInstKind::CompareI64,
             constraint_key: keys.compare_i64,
-            op0: left_reg,
-            op1: right_reg,
+            op0: left_register,
+            op1: right_register,
             op2: 0u32,
             op_count: 2u8,
             byte_offset: 0u32,
@@ -890,13 +902,13 @@ machine emit_require_equal(
     let outcome: SiStatus = match si_status_is_ok(cs) {
         false -> cs,
         true -> {
-            let pred_r: SiRegResult = alloc_reg(st);
+            let pred_r: SiRegResult = alloc_reg(lowering_state);
             match si_status_is_ok(pred_r.status) {
                 false -> pred_r.status,
                 true -> {
                     let ms: SiStatus = push_inst(
-                        st,
-                        insts,
+                        lowering_state,
+                        instructions,
                         SiInst {
                             kind: SiInstKind::MaterializeBooleanEqual,
                             constraint_key: keys.materialize_boolean,
@@ -916,7 +928,7 @@ machine emit_require_equal(
                     );
                     match si_status_is_ok(ms) {
                         false -> ms,
-                        true -> emit_require_nonzero_target(st, insts, blocks, operation, pred_r.reg, trap_blk)
+                        true -> emit_require_nonzero_target(lowering_state, instructions, blocks, operation, pred_r.reg, trap_block)
                     }
                 }
             }
@@ -926,19 +938,19 @@ machine emit_require_equal(
 }
 
 machine emit_require_token_matches_root_field(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     spec: StaticInterruptSpec,
-    inst_reg: u32,
+    instruction_register: u32,
     token_field_offset: u32,
     root_field_offset: u32,
     require_nonzero: bool8
 ) -> SiRegResult {
-    let token_val: SiRegResult = emit_si_load64(
-        st,
-        insts,
+    let token_value: SiRegResult = emit_si_load64(
+        lowering_state,
+        instructions,
         footprints,
         spec.operation_id,
         spec.token_place,
@@ -947,35 +959,42 @@ machine emit_require_token_matches_root_field(
         spec.token_offset,
         SiMemoryRole::ReadPlace
     );
-    let outcome: SiRegResult = match si_status_is_ok(token_val.status) {
-        false -> token_val,
+    let outcome: SiRegResult = match si_status_is_ok(token_value.status) {
+        false -> token_value,
         true -> {
             let nz_status: SiStatus = match require_nonzero {
-                true -> emit_require_nonzero_target(st, insts, blocks, spec.operation_id, token_val.reg, st.trap_block_id),
+                true -> emit_require_nonzero_target(lowering_state, instructions, blocks, spec.operation_id, token_value.reg, lowering_state.trap_block_id),
                 false -> SiStatus::Ok
             };
             match si_status_is_ok(nz_status) {
                 false -> SiRegResult { status: nz_status, has_reg: false, reg: 0u32 },
                 true -> {
-                    let root_val: SiRegResult = emit_si_load64(
-                        st,
-                        insts,
+                    let root_value: SiRegResult = emit_si_load64(
+                        lowering_state,
+                        instructions,
                         footprints,
                         spec.operation_id,
                         spec.token_place,
-                        inst_reg,
+                        instruction_register,
                         root_field_offset,
                         0u32,
                         SiMemoryRole::ReadBacking
                     );
-                    match si_status_is_ok(root_val.status) {
-                        false -> root_val,
+                    match si_status_is_ok(root_value.status) {
+                        false -> root_value,
                         true -> {
-                            let eq_status: SiStatus = emit_require_equal(st, insts, blocks, spec.operation_id, token_val.reg, root_val.reg);
+                            let eq_status: SiStatus = emit_require_equal(
+                                lowering_state,
+                                instructions,
+                                blocks,
+                                spec.operation_id,
+                                token_value.reg,
+                                root_value.reg
+                            );
                             SiRegResult {
                                 status: eq_status,
                                 has_reg: si_status_is_ok(eq_status),
-                                reg: token_val.reg
+                                reg: token_value.reg
                             }
                         }
                     }
@@ -987,15 +1006,15 @@ machine emit_require_token_matches_root_field(
 }
 
 machine emit_verify_active_root(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     spec: StaticInterruptSpec
 ) -> SiRegResult {
-    let inst_r: SiRegResult = emit_si_load64(
-        st,
-        insts,
+    let instruction_r: SiRegResult = emit_si_load64(
+        lowering_state,
+        instructions,
         footprints,
         spec.operation_id,
         spec.token_place,
@@ -1004,20 +1023,27 @@ machine emit_verify_active_root(
         spec.token_offset,
         SiMemoryRole::ReadPlace
     );
-    let outcome: SiRegResult = match si_status_is_ok(inst_r.status) {
-        false -> inst_r,
+    let outcome: SiRegResult = match si_status_is_ok(instruction_r.status) {
+        false -> instruction_r,
         true -> {
-            let nz_s: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, inst_r.reg, st.trap_block_id);
+            let nz_s: SiStatus = emit_require_nonzero_target(
+                lowering_state,
+                instructions,
+                blocks,
+                spec.operation_id,
+                instruction_r.reg,
+                lowering_state.trap_block_id
+            );
             match si_status_is_ok(nz_s) {
                 false -> SiRegResult { status: nz_s, has_reg: false, reg: 0u32 },
                 true -> {
                     let act_r: SiRegResult = emit_si_load64(
-                        st,
-                        insts,
+                        lowering_state,
+                        instructions,
                         footprints,
                         spec.operation_id,
                         spec.token_place,
-                        inst_r.reg,
+                        instruction_r.reg,
                         ROOT_STATE,
                         0u32,
                         SiMemoryRole::ReadBacking
@@ -1025,15 +1051,15 @@ machine emit_verify_active_root(
                     match si_status_is_ok(act_r.status) {
                         false -> act_r,
                         true -> {
-                            let exp_act: SiRegResult = emit_si_constant(st, insts, spec.operation_id, ROOT_ACTIVE);
+                            let exp_act: SiRegResult = emit_si_constant(lowering_state, instructions, spec.operation_id, ROOT_ACTIVE);
                             match si_status_is_ok(exp_act.status) {
                                 false -> exp_act,
                                 true -> {
-                                    let eq_s: SiStatus = emit_require_equal(st, insts, blocks, spec.operation_id, act_r.reg, exp_act.reg);
+                                    let eq_s: SiStatus = emit_require_equal(lowering_state, instructions, blocks, spec.operation_id, act_r.reg, exp_act.reg);
                                     SiRegResult {
                                         status: eq_s,
                                         has_reg: si_status_is_ok(eq_s),
-                                        reg: inst_r.reg
+                                        reg: instruction_r.reg
                                     }
                                 }
                             }
@@ -1047,23 +1073,23 @@ machine emit_verify_active_root(
 }
 
 machine emit_clear_debt_and_arrival_frame(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     spec: StaticInterruptSpec,
-    inst_reg: u32
+    instruction_register: u32
 ) -> SiStatus {
-    let zr: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
+    let zr: SiRegResult = emit_si_constant(lowering_state, instructions, spec.operation_id, 0u64);
     let outcome: SiStatus = match si_status_is_ok(zr.status) {
         false -> zr.status,
         true -> {
             let w1: SiStatus = emit_si_store64(
-                st,
-                insts,
+                lowering_state,
+                instructions,
                 footprints,
                 spec.operation_id,
                 spec.token_place,
-                inst_reg,
+                instruction_register,
                 ROOT_DEBT,
                 SiMemoryRole::WriteBacking,
                 zr.reg
@@ -1072,12 +1098,12 @@ machine emit_clear_debt_and_arrival_frame(
                 false -> w1,
                 true ->
                     emit_si_store64(
-                        st,
-                        insts,
+                        lowering_state,
+                        instructions,
                         footprints,
                         spec.operation_id,
                         spec.token_place,
-                        inst_reg,
+                        instruction_register,
                         ROOT_ARRIVAL_FRAME,
                         SiMemoryRole::WriteBacking,
                         zr.reg
@@ -1089,22 +1115,22 @@ machine emit_clear_debt_and_arrival_frame(
 }
 
 machine emit_load_nonzero_backing_to_result(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     spec: StaticInterruptSpec,
-    inst_reg: u32,
+    instruction_register: u32,
     root_field_offset: u32,
-    result_ptr_reg: u32
+    result_pointer_register: u32
 ) -> SiStatus {
     let loaded: SiRegResult = emit_si_load64(
-        st,
-        insts,
+        lowering_state,
+        instructions,
         footprints,
         spec.operation_id,
         spec.token_place,
-        inst_reg,
+        instruction_register,
         root_field_offset,
         0u32,
         SiMemoryRole::ReadBacking
@@ -1112,10 +1138,21 @@ machine emit_load_nonzero_backing_to_result(
     let outcome: SiStatus = match si_status_is_ok(loaded.status) {
         false -> loaded.status,
         true -> {
-            let nz: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, loaded.reg, st.trap_block_id);
+            let nz: SiStatus = emit_require_nonzero_target(lowering_state, instructions, blocks, spec.operation_id, loaded.reg, lowering_state.trap_block_id);
             match si_status_is_ok(nz) {
                 false -> nz,
-                true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, 0u32, SiMemoryRole::WritePlace, loaded.reg)
+                true ->
+                    emit_si_store64(
+                        lowering_state,
+                        instructions,
+                        footprints,
+                        spec.operation_id,
+                        spec.result_place,
+                        result_pointer_register,
+                        0u32,
+                        SiMemoryRole::WritePlace,
+                        loaded.reg
+                    )
             }
         }
     };
@@ -1123,68 +1160,111 @@ machine emit_load_nonzero_backing_to_result(
 }
 
 machine emit_store_completion_permit_result(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     spec: StaticInterruptSpec,
-    result_ptr_reg: u32,
-    inst_reg: u32,
-    inv_reg: u32,
-    debt_reg: u32
+    result_pointer_register: u32,
+    instruction_register: u32,
+    inv_register: u32,
+    debt_register: u32
 ) -> SiStatus {
     let second_param: SiStatus = emit_si_store64(
-        st,
-        insts,
+        lowering_state,
+        instructions,
         footprints,
         spec.operation_id,
         spec.result_place,
-        result_ptr_reg,
+        result_pointer_register,
         PERMIT_ROOT,
         SiMemoryRole::WritePlace,
-        inst_reg
+        instruction_register
     );
     let p2: SiStatus = match si_status_is_ok(second_param) {
         true ->
-            emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_INVOCATION, SiMemoryRole::WritePlace, inv_reg),
+            emit_si_store64(
+                lowering_state,
+                instructions,
+                footprints,
+                spec.operation_id,
+                spec.result_place,
+                result_pointer_register,
+                PERMIT_INVOCATION,
+                SiMemoryRole::WritePlace,
+                inv_register
+            ),
         false -> second_param
     };
     let outcome: SiStatus = match si_status_is_ok(p2) {
-        true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_DEBT, SiMemoryRole::WritePlace, debt_reg),
+        true ->
+            emit_si_store64(
+                lowering_state,
+                instructions,
+                footprints,
+                spec.operation_id,
+                spec.result_place,
+                result_pointer_register,
+                PERMIT_DEBT,
+                SiMemoryRole::WritePlace,
+                debt_register
+            ),
         false -> p2
     };
     outcome
 }
 
 machine emit_static_interrupt_ack_result(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     slots: @mutable [SiLocalSlot],
     pointers: @mutable [SiPlacePointer],
     spec: StaticInterruptSpec,
-    inst_reg: u32,
-    inv_reg: u32,
-    debt_reg: u32
+    instruction_register: u32,
+    inv_register: u32,
+    debt_register: u32
 ) -> SiStatus {
-    let prov_r: SiRegResult = emit_require_token_matches_root_field(st, insts, blocks, footprints, spec, inst_reg, ACK_PROVIDER, ROOT_PROVIDER, false);
+    let prov_r: SiRegResult = emit_require_token_matches_root_field(
+        lowering_state,
+        instructions,
+        blocks,
+        footprints,
+        spec,
+        instruction_register,
+        ACK_PROVIDER,
+        ROOT_PROVIDER,
+        false
+    );
     let outcome: SiStatus = match si_status_is_ok(prov_r.status) {
         false -> prov_r.status,
         true -> {
             let comp_r: SiRegResult = emit_require_token_matches_root_field(
-                st,
-                insts,
+                lowering_state,
+                instructions,
                 blocks,
                 footprints,
                 spec,
-                inst_reg,
+                instruction_register,
                 ACK_COMPLETION,
                 ROOT_COMPLETION,
                 false
             );
             match si_status_is_ok(comp_r.status) {
                 false -> comp_r.status,
-                true -> emit_static_interrupt_result_slot(st, insts, blocks, footprints, slots, pointers, spec, inst_reg, inv_reg, debt_reg)
+                true ->
+                    emit_static_interrupt_result_slot(
+                        lowering_state,
+                        instructions,
+                        blocks,
+                        footprints,
+                        slots,
+                        pointers,
+                        spec,
+                        instruction_register,
+                        inv_register,
+                        debt_register
+                    )
             }
         }
     };
@@ -1192,16 +1272,16 @@ machine emit_static_interrupt_ack_result(
 }
 
 machine emit_static_interrupt_result_slot(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     slots: @mutable [SiLocalSlot],
     pointers: @mutable [SiPlacePointer],
     spec: StaticInterruptSpec,
-    inst_reg: u32,
-    inv_reg: u32,
-    debt_reg: u32
+    instruction_register: u32,
+    inv_register: u32,
+    debt_register: u32
 ) -> SiStatus {
     let shape_ok: bool8 = match spec.op_kind {
         |sifa|::StaticInterruptOpKind::Context -> spec.result_is_shared_borrow_ref,
@@ -1215,30 +1295,30 @@ machine emit_static_interrupt_result_slot(
         |sifa|::StaticInterruptOpKind::BeginCompletion -> true,
         _ -> false
     };
-    let slot_idx: u64 = st.slot_len;
-    let outcome: SiStatus = match !shape_ok || slot_idx >= slots.length || spec.result_bytes > MAX_U32_U64 || spec.result_alignment > MAX_U32_U64 {
+    let slot_index: u64 = lowering_state.slot_len;
+    let outcome: SiStatus = match !shape_ok || slot_index >= slots.length || spec.result_bytes > MAX_U32_U64 || spec.result_alignment > MAX_U32_U64 {
         true -> SiStatus::Custody,
         false -> {
-            slots[slot_idx] = SiLocalSlot {
+            slots[slot_index] = SiLocalSlot {
                 is_boundary: false,
                 operation: spec.operation_id,
                 place: spec.result_place,
                 byte_size: spec.result_bytes as u32,
                 alignment: spec.result_alignment as u32
             };
-            st.slot_len = slot_idx + 1u64;
-            let ptr_r: SiRegResult = alloc_reg(st);
-            match si_status_is_ok(ptr_r.status) {
-                false -> ptr_r.status,
+            lowering_state.slot_len = slot_index + 1u64;
+            let pointer_r: SiRegResult = alloc_reg(lowering_state);
+            match si_status_is_ok(pointer_r.status) {
+                false -> pointer_r.status,
                 true -> {
-                    let keys: SiConstraintKeys = st.keys;
+                    let keys: SiConstraintKeys = lowering_state.keys;
                     let fa_s: SiStatus = push_inst(
-                        st,
-                        insts,
+                        lowering_state,
+                        instructions,
                         SiInst {
                             kind: SiInstKind::FrameAddress,
                             constraint_key: keys.frame_address,
-                            op0: ptr_r.reg,
+                            op0: pointer_r.reg,
                             op1: 0u32,
                             op2: 0u32,
                             op_count: 1u8,
@@ -1257,14 +1337,42 @@ machine emit_static_interrupt_result_slot(
                         true -> {
                             let write_s: SiStatus = match spec.op_kind {
                                 |sifa|::StaticInterruptOpKind::Context ->
-                                    emit_load_nonzero_backing_to_result(st, insts, blocks, footprints, spec, inst_reg, ROOT_CONTEXT, ptr_r.reg),
+                                    emit_load_nonzero_backing_to_result(
+                                        lowering_state,
+                                        instructions,
+                                        blocks,
+                                        footprints,
+                                        spec,
+                                        instruction_register,
+                                        ROOT_CONTEXT,
+                                        pointer_r.reg
+                                    ),
                                 |sifa|::StaticInterruptOpKind::ArrivalFrame ->
-                                    emit_load_nonzero_backing_to_result(st, insts, blocks, footprints, spec, inst_reg, ROOT_ARRIVAL_FRAME, ptr_r.reg),
-                                _ -> emit_store_completion_permit_result(st, insts, footprints, spec, ptr_r.reg, inst_reg, inv_reg, debt_reg)
+                                    emit_load_nonzero_backing_to_result(
+                                        lowering_state,
+                                        instructions,
+                                        blocks,
+                                        footprints,
+                                        spec,
+                                        instruction_register,
+                                        ROOT_ARRIVAL_FRAME,
+                                        pointer_r.reg
+                                    ),
+                                _ ->
+                                    emit_store_completion_permit_result(
+                                        lowering_state,
+                                        instructions,
+                                        footprints,
+                                        spec,
+                                        pointer_r.reg,
+                                        instruction_register,
+                                        inv_register,
+                                        debt_register
+                                    )
                             };
                             match si_status_is_ok(write_s) {
                                 false -> write_s,
-                                true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                                true -> push_pointer(lowering_state, pointers, spec.result_place, pointer_r.reg)
                             }
                         }
                     }
@@ -1298,11 +1406,11 @@ public machine emit_static_interrupt(
     let outcome: SiStatus = match !plan.valid || !spec.installation_admitted {
         true -> SiStatus::Custody,
         false -> {
-            let inst_r: SiRegResult = emit_verify_active_root(st, insts, blocks, footprints, spec);
-            match si_status_is_ok(inst_r.status) {
-                false -> inst_r.status,
+            let instruction_r: SiRegResult = emit_verify_active_root(st, insts, blocks, footprints, spec);
+            match si_status_is_ok(instruction_r.status) {
+                false -> instruction_r.status,
                 true -> {
-                    let inv_off: u32 = match plan.clears_debt_and_frame {
+                    let inv_offset: u32 = match plan.clears_debt_and_frame {
                         true -> PERMIT_INVOCATION,
                         false -> ACK_INVOCATION
                     };
@@ -1312,15 +1420,15 @@ public machine emit_static_interrupt(
                         blocks,
                         footprints,
                         spec,
-                        inst_r.reg,
-                        inv_off,
+                        instruction_r.reg,
+                        inv_offset,
                         ROOT_INVOCATION,
                         false
                     );
                     match si_status_is_ok(inv_r.status) {
                         false -> inv_r.status,
                         true -> {
-                            let debt_off: u32 = match plan.clears_debt_and_frame {
+                            let debt_offset: u32 = match plan.clears_debt_and_frame {
                                 true -> PERMIT_DEBT,
                                 false -> ACK_DEBT
                             };
@@ -1330,8 +1438,8 @@ public machine emit_static_interrupt(
                                 blocks,
                                 footprints,
                                 spec,
-                                inst_r.reg,
-                                debt_off,
+                                instruction_r.reg,
+                                debt_offset,
                                 ROOT_DEBT,
                                 true
                             );
@@ -1339,7 +1447,7 @@ public machine emit_static_interrupt(
                                 false -> debt_r.status,
                                 true ->
                                     match plan.clears_debt_and_frame {
-                                        true -> emit_clear_debt_and_arrival_frame(st, insts, footprints, spec, inst_r.reg),
+                                        true -> emit_clear_debt_and_arrival_frame(st, insts, footprints, spec, instruction_r.reg),
                                         false ->
                                             emit_static_interrupt_ack_result(
                                                 st,
@@ -1349,7 +1457,7 @@ public machine emit_static_interrupt(
                                                 slots,
                                                 pointers,
                                                 spec,
-                                                inst_r.reg,
+                                                instruction_r.reg,
                                                 inv_r.reg,
                                                 debt_r.reg
                                             )
@@ -1501,13 +1609,13 @@ machine has_duplicate_admitted_entry_loop(
 }
 
 machine emit_gate_fragment_writes_loop(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     operation: u32,
     table_place: u32,
-    table_reg: u32,
-    addr_reg: u32,
+    table_register: u32,
+    address_register: u32,
     fragments: @[GateBitFragment],
     end: u64,
     index: u64
@@ -1524,24 +1632,24 @@ machine emit_gate_fragment_writes_loop(
                     || field_value.source_lsb > 64u64 || field_value.width_bits > 64u64 {
                 true -> SiStatus::Custody,
                 false -> {
-                    let cont_off: u32 = field_value.container_byte_offset as u32;
+                    let cont_offset: u32 = field_value.container_byte_offset as u32;
                     let cont_bytes: u32 = (field_value.container_width_bits / 8u64) as u32;
-                    let fs: SiStatus = push_footprint(st, footprints, operation, table_place, cont_off, cont_bytes, SiMemoryRole::WritePlace);
+                    let fs: SiStatus = push_footprint(lowering_state, footprints, operation, table_place, cont_offset, cont_bytes, SiMemoryRole::WritePlace);
                     match si_status_is_ok(fs) {
                         false -> fs,
                         true -> {
-                            let keys: SiConstraintKeys = st.keys;
+                            let keys: SiConstraintKeys = lowering_state.keys;
                             let ps: SiStatus = push_inst(
-                                st,
-                                insts,
+                                lowering_state,
+                                instructions,
                                 SiInst {
                                     kind: SiInstKind::WriteGateFragment,
                                     constraint_key: keys.store,
-                                    op0: table_reg,
-                                    op1: addr_reg,
+                                    op0: table_register,
+                                    op1: address_register,
                                     op2: 0u32,
                                     op_count: 2u8,
-                                    byte_offset: cont_off,
+                                    byte_offset: cont_offset,
                                     width_bytes: cont_bytes as u8,
                                     imm_u64: 0u64,
                                     target_id: 0u32,
@@ -1555,13 +1663,13 @@ machine emit_gate_fragment_writes_loop(
                                 false -> ps,
                                 true ->
                                     emit_gate_fragment_writes_loop(
-                                        st,
-                                        insts,
+                                        lowering_state,
+                                        instructions,
                                         footprints,
                                         operation,
                                         table_place,
-                                        table_reg,
-                                        addr_reg,
+                                        table_register,
+                                        address_register,
                                         fragments,
                                         end,
                                         index + 1u64
@@ -1584,45 +1692,45 @@ data EntriesLoopResult [copy] {
 }
 
 machine emit_single_install_entry(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     spec: InstallPreludeSpec,
     entry: InstallEntrySpec,
     fragments: @[GateBitFragment],
     admitted: @mutable [AdmittedGuardEntry],
-    admitted_len: u64
+    admitted_length: u64
 ) -> SiRegResult
-    requires admitted_len < admitted.length
+    requires admitted_length < admitted.length
 {
-    let custody_err: SiRegResult = SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 };
+    let custody_error: SiRegResult = SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 };
     let outcome: SiRegResult = match entry.req_psi != spec.installations_psi || !entry.has_table_placements || !entry.entry_plan_matches_expected
             || (entry.application == spec.anchor_application && !entry.anchor_matches_if_anchor) || entry.frag_start > fragments.length || entry.frag_len > fragments.length - entry.frag_start {
-        true -> custody_err,
+        true -> custody_error,
         false -> {
             let ga: GateAddressResult = prepare_interrupt_gate_address(fragments, entry.frag_start, entry.frag_len, spec.table_byte_size);
-            let keys: SiConstraintKeys = st.keys;
+            let keys: SiConstraintKeys = lowering_state.keys;
             match !si_status_is_ok(ga.status) || !keys.has_byte_literal_image_address || has_duplicate_admitted_entry_loop(
                     @admitted[..],
-                    admitted_len,
+                    admitted_length,
                     0u64,
                     entry.application,
                     entry.placement_index,
                     ga.gate_byte_offset
                 ) {
-                true -> custody_err,
+                true -> custody_error,
                 false -> {
-                    let ptr_r: SiRegResult = alloc_reg(st);
-                    match !si_status_is_ok(ptr_r.status) {
-                        true -> ptr_r,
+                    let pointer_r: SiRegResult = alloc_reg(lowering_state);
+                    match !si_status_is_ok(pointer_r.status) {
+                        true -> pointer_r,
                         false -> {
                             let ia_s: SiStatus = push_inst(
-                                st,
-                                insts,
+                                lowering_state,
+                                instructions,
                                 SiInst {
                                     kind: SiInstKind::ImageAddressPrivateFunction,
                                     constraint_key: keys.byte_literal_image_address,
-                                    op0: ptr_r.reg,
+                                    op0: pointer_r.reg,
                                     op1: 0u32,
                                     op2: 0u32,
                                     op_count: 1u8,
@@ -1640,13 +1748,13 @@ machine emit_single_install_entry(
                                 true -> SiRegResult { status: ia_s, has_reg: false, reg: 0u32 },
                                 false -> {
                                     let fw_s: SiStatus = emit_gate_fragment_writes_loop(
-                                        st,
-                                        insts,
+                                        lowering_state,
+                                        instructions,
                                         footprints,
                                         spec.operation_id,
                                         spec.table_place,
                                         spec.table_reg,
-                                        ptr_r.reg,
+                                        pointer_r.reg,
                                         fragments,
                                         entry.frag_start + entry.frag_len,
                                         entry.frag_start
@@ -1654,14 +1762,14 @@ machine emit_single_install_entry(
                                     match !si_status_is_ok(fw_s) {
                                         true -> SiRegResult { status: fw_s, has_reg: false, reg: 0u32 },
                                         false -> {
-                                            admitted[admitted_len] = AdmittedGuardEntry {
+                                            admitted[admitted_length] = AdmittedGuardEntry {
                                                 application: entry.application,
                                                 placement_index: entry.placement_index,
                                                 gate_byte_offset: ga.gate_byte_offset,
                                                 envelope_offset: ga.envelope_offset,
-                                                address_reg: ptr_r.reg
+                                                address_reg: pointer_r.reg
                                             };
-                                            SiRegResult { status: SiStatus::Ok, has_reg: true, reg: ptr_r.reg }
+                                            SiRegResult { status: SiStatus::Ok, has_reg: true, reg: pointer_r.reg }
                                         }
                                     }
                                 }
@@ -1676,8 +1784,8 @@ machine emit_single_install_entry(
 }
 
 machine emit_install_entries_loop(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     spec: InstallPreludeSpec,
     entries: @[InstallEntrySpec],
@@ -1685,24 +1793,24 @@ machine emit_install_entries_loop(
     index: u64,
     fragments: @[GateBitFragment],
     admitted: @mutable [AdmittedGuardEntry],
-    admitted_len: u64,
+    admitted_length: u64,
     has_ack: bool8,
-    ack_addr_reg: u32
+    ack_address_register: u32
 ) -> EntriesLoopResult
     requires count <= entries.length
     requires index <= count
-    requires admitted_len <= admitted.length
+    requires admitted_length <= admitted.length
     terminates by count - index
 {
     let outcome: EntriesLoopResult = match index >= count {
         true -> EntriesLoopResult {
                 status: SiStatus::Ok,
-                admitted_count: admitted_len,
+                admitted_count: admitted_length,
                 has_ack: has_ack,
-                ack_addr_reg: ack_addr_reg
+                ack_addr_reg: ack_address_register
             },
         false ->
-            match admitted_len >= admitted.length {
+            match admitted_length >= admitted.length {
                 true -> EntriesLoopResult {
                         status: SiStatus::CapacityExceeded,
                         admitted_count: 0u64,
@@ -1711,7 +1819,16 @@ machine emit_install_entries_loop(
                     },
                 false -> {
                     let entry: InstallEntrySpec = entries[index];
-                    let step_r: SiRegResult = emit_single_install_entry(st, insts, footprints, spec, entry, fragments, admitted, admitted_len);
+                    let step_r: SiRegResult = emit_single_install_entry(
+                        lowering_state,
+                        instructions,
+                        footprints,
+                        spec,
+                        entry,
+                        fragments,
+                        admitted,
+                        admitted_length
+                    );
                     match !si_status_is_ok(step_r.status) {
                         true -> EntriesLoopResult {
                                 status: step_r.status,
@@ -1722,13 +1839,13 @@ machine emit_install_entries_loop(
                         false -> {
                             let is_anchor: bool8 = entry.application == spec.anchor_application;
                             let next_has_ack: bool8 = has_ack || is_anchor;
-                            let next_ack_reg: u32 = match is_anchor {
+                            let next_ack_register: u32 = match is_anchor {
                                 true -> step_r.reg,
-                                false -> ack_addr_reg
+                                false -> ack_address_register
                             };
                             emit_install_entries_loop(
-                                st,
-                                insts,
+                                lowering_state,
+                                instructions,
                                 footprints,
                                 spec,
                                 entries,
@@ -1736,9 +1853,9 @@ machine emit_install_entries_loop(
                                 index + 1u64,
                                 fragments,
                                 admitted,
-                                admitted_len + 1u64,
+                                admitted_length + 1u64,
                                 next_has_ack,
-                                next_ack_reg
+                                next_ack_register
                             )
                         }
                     }
@@ -1749,38 +1866,38 @@ machine emit_install_entries_loop(
 }
 
 machine alloc_installation_control_home(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     slots: @mutable [SiLocalSlot],
     spec: InstallPreludeSpec
 ) -> SiRegResult {
-    let cur_slots: u64 = st.slot_len;
-    let outcome: SiRegResult = match cur_slots >= slots.length {
+    let current_slots: u64 = lowering_state.slot_len;
+    let outcome: SiRegResult = match current_slots >= slots.length {
         true -> SiRegResult {
                 status: SiStatus::CapacityExceeded,
                 has_reg: false,
                 reg: 0u32
             },
         false ->
-            match has_duplicate_boundary_slot_loop(@slots[..], cur_slots, 0u64, spec.operation_id) {
+            match has_duplicate_boundary_slot_loop(@slots[..], current_slots, 0u64, spec.operation_id) {
                 true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
                 false -> {
-                    slots[cur_slots] = SiLocalSlot {
+                    slots[current_slots] = SiLocalSlot {
                         is_boundary: true,
                         operation: spec.operation_id,
                         place: spec.table_place,
                         byte_size: CONTROL_BYTES,
                         alignment: CONTROL_ALIGNMENT
                     };
-                    st.slot_len = cur_slots + 1u64;
-                    let home_r: SiRegResult = alloc_reg(st);
+                    lowering_state.slot_len = current_slots + 1u64;
+                    let home_r: SiRegResult = alloc_reg(lowering_state);
                     match !si_status_is_ok(home_r.status) {
                         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
                         false -> {
-                            let keys: SiConstraintKeys = st.keys;
+                            let keys: SiConstraintKeys = lowering_state.keys;
                             let fa_s: SiStatus = push_inst(
-                                st,
-                                insts,
+                                lowering_state,
+                                instructions,
                                 SiInst {
                                     kind: SiInstKind::FrameAddress,
                                     constraint_key: keys.frame_address,
@@ -1812,17 +1929,17 @@ machine alloc_installation_control_home(
 }
 
 machine finish_installation_prelude(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     blocks: @mutable [SiBlock],
     footprints: @mutable [SiFootprint],
     spec: InstallPreludeSpec,
     entries: @[InstallEntrySpec],
     entry_count: u64,
     fragments: @[GateBitFragment],
-    admitted_out: @mutable [AdmittedGuardEntry],
-    output_reg: u32,
-    control_home_reg: u32
+    admitted_output: @mutable [AdmittedGuardEntry],
+    output_register: u32,
+    control_home_register: u32
 ) -> InstallPreludeResult
     requires entry_count <= entries.length
 {
@@ -1834,20 +1951,20 @@ machine finish_installation_prelude(
         ack_address_reg: 0u32,
         admitted_count: 0u64
     };
-    let ref_b: SiRegResult = alloc_block(st);
-    let outcome: InstallPreludeResult = match !si_status_is_ok(ref_b.status) {
+    let reference_b: SiRegResult = alloc_block(lowering_state);
+    let outcome: InstallPreludeResult = match !si_status_is_ok(reference_b.status) {
         true -> bad,
         false -> {
             let element: EntriesLoopResult = emit_install_entries_loop(
-                st,
-                insts,
+                lowering_state,
+                instructions,
                 footprints,
                 spec,
                 entries,
                 entry_count,
                 0u64,
                 fragments,
-                admitted_out,
+                admitted_output,
                 0u64,
                 false,
                 0u32
@@ -1866,16 +1983,23 @@ machine finish_installation_prelude(
                         admitted_count: 0u64
                     },
                 false -> {
-                    let val_r: SiRegResult = emit_installation_call(st, insts, blocks, spec.validate_call);
-                    match !si_status_is_ok(val_r.status) || !val_r.has_reg {
+                    let value_r: SiRegResult = emit_installation_call(lowering_state, instructions, blocks, spec.validate_call);
+                    match !si_status_is_ok(value_r.status) || !value_r.has_reg {
                         true -> bad,
                         false -> {
-                            let ref_s: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, val_r.reg, ref_b.reg);
+                            let reference_s: SiStatus = emit_require_nonzero_target(
+                                lowering_state,
+                                instructions,
+                                blocks,
+                                spec.operation_id,
+                                value_r.reg,
+                                reference_b.reg
+                            );
                             InstallPreludeResult {
-                                status: ref_s,
-                                output_reg: output_reg,
-                                control_home_reg: control_home_reg,
-                                refusal_block_id: ref_b.reg,
+                                status: reference_s,
+                                output_reg: output_register,
+                                control_home_reg: control_home_register,
+                                refusal_block_id: reference_b.reg,
                                 ack_address_reg: element.ack_addr_reg,
                                 admitted_count: element.admitted_count
                             }
@@ -1915,11 +2039,11 @@ public machine emit_interrupt_installation_prelude(
             || !spec.has_result || !spec.result_is_boolean || spec.anchor_table_bytes != spec.table_byte_size {
         true -> bad,
         false -> {
-            let out_r: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
-            match !si_status_is_ok(out_r.status) {
+            let output_register: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
+            match !si_status_is_ok(output_register.status) {
                 true ->
                     InstallPreludeResult {
-                        status: out_r.status,
+                        status: output_register.status,
                         output_reg: 0u32,
                         control_home_reg: 0u32,
                         refusal_block_id: 0u32,
@@ -1949,7 +2073,7 @@ public machine emit_interrupt_installation_prelude(
                                 entry_count,
                                 fragments,
                                 admitted_out,
-                                out_r.reg,
+                                output_register.reg,
                                 home_r.reg
                             )
                     }
@@ -1961,19 +2085,19 @@ public machine emit_interrupt_installation_prelude(
 }
 
 machine store_local_const(
-    st: @mutable SiState,
-    insts: @mutable [SiInst],
+    lowering_state: @mutable SiState,
+    instructions: @mutable [SiInst],
     footprints: @mutable [SiFootprint],
     operation: u32,
     anchor_place: u32,
-    home_reg: u32,
+    home_register: u32,
     offset: u32,
     value: u64
 ) -> SiStatus {
-    let vr: SiRegResult = emit_si_constant(st, insts, operation, value);
+    let vr: SiRegResult = emit_si_constant(lowering_state, instructions, operation, value);
     let outcome: SiStatus = match si_status_is_ok(vr.status) {
         false -> vr.status,
-        true -> emit_si_store64(st, insts, footprints, operation, anchor_place, home_reg, offset, SiMemoryRole::WriteLocal, vr.reg)
+        true -> emit_si_store64(lowering_state, instructions, footprints, operation, anchor_place, home_register, offset, SiMemoryRole::WriteLocal, vr.reg)
     };
     outcome
 }

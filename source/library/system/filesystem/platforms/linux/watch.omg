@@ -2,19 +2,19 @@ use filesystem/platforms/linux/watch_io.omg as linux_watch_io;
 use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use filesystem/platforms/posix/filesystem_host.omg as raw;
+use filesystem/platforms/posix/filesystem_host.omg as raw_filesystem;
 
 // IN_ONLYDIR | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF.
 
 X86Events satisfies |linux_watch_io|::Events {
     machine drain(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        blocks? |linux_watch_io|::X86Io::drain(fd, buffer)
+        blocks? |linux_watch_io|::X86Io::drain(file_descriptor, buffer)
     }
 
     machine create(
@@ -26,13 +26,13 @@ X86Events satisfies |linux_watch_io|::Events {
     }
 
     machine arm(
-        fd: i32,
+        file_descriptor: i32,
         path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        blocks? |linux_watch_io|::X86Io::arm(fd, path, 16781248u32)
+        blocks? |linux_watch_io|::X86Io::arm(file_descriptor, path, 16781248u32)
     }
 
     machine wait(
@@ -48,13 +48,13 @@ X86Events satisfies |linux_watch_io|::Events {
 
 Arm64Events satisfies |linux_watch_io|::Events {
     machine drain(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        blocks? |linux_watch_io|::Arm64Io::drain(fd, buffer)
+        blocks? |linux_watch_io|::Arm64Io::drain(file_descriptor, buffer)
     }
 
     machine create(
@@ -66,13 +66,13 @@ Arm64Events satisfies |linux_watch_io|::Events {
     }
 
     machine arm(
-        fd: i32,
+        file_descriptor: i32,
         path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        blocks? |linux_watch_io|::Arm64Io::arm(fd, path, 16781248u32)
+        blocks? |linux_watch_io|::Arm64Io::arm(file_descriptor, path, 16781248u32)
     }
 
     machine wait(
@@ -94,21 +94,21 @@ public Notifications satisfies |watch|::DirectoryChanges {
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
         mutable bytes: [u8; 4096];
-        let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
+        let encoded: bool8 = |raw_filesystem|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
         let native_path: [u8; 4096] in |linux_watch_io|::Terminated = bytes as + |linux_watch_io|::Terminated;
         // IN_CLOEXEC | IN_NONBLOCK. Readability stays latched until close.
-        let fd: i32 = match encoded && path.length != 0 {
+        let file_descriptor: i32 = match encoded && path.length != 0 {
             true -> blocks? |linux_watch_io|::Events::create(),
             false -> -1
         };
-        let armed: bool8 = match fd >= 0 {
+        let armed: bool8 = match file_descriptor >= 0 {
             true -> {
-                let registered: i32 = blocks? |linux_watch_io|::Events::arm(fd, @native_path);
+                let registered: i32 = blocks? |linux_watch_io|::Events::arm(file_descriptor, @native_path);
                 match registered >= 0 {
                     true -> true,
                     false -> {
-                        _ = |raw|::PosixFilesystemHost::close(fd);
+                        _ = |raw_filesystem|::PosixFilesystemHost::close(file_descriptor);
                         false
                     }
                 }
@@ -122,7 +122,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                         subscription: |watch|::Subscription {
                             request: 0,
                             handle: 0,
-                            notification: fd,
+                            notification: file_descriptor,
                             directory: -1,
                             signalled: false
                         } as + |watch|::Subscription::Open
@@ -198,6 +198,6 @@ public Notifications satisfies |watch|::DirectoryChanges {
     {
         let descriptor: i32 = watch.subscription.notification;
         let |watch|::Watch { subscription } = move watch;
-        |raw|::PosixFilesystemHost::close(descriptor) == 0
+        |raw_filesystem|::PosixFilesystemHost::close(descriptor) == 0
     }
 }

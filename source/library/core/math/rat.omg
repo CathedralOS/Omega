@@ -783,18 +783,30 @@ machine rat_mul_gap_bound(
 )
     ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(rat_gap(rat_mul(p, q), rat_mul(p2, q2)), |nat|::add(|nat|::mul(|nat|::mul(|nat_metric|::nat_gap(p.num.pos, p.num.neg), p2.den), rat_gap(q, q2)), |nat|::mul(|nat|::mul(|nat_metric|::nat_gap(q2.num.pos, q2.num.neg), q.den), rat_gap(p, p2)))), |nat|::Nat::Zero)
 {
-    let u_pos: |nat|::Nat = |nat|::mul(p.num.pos, p2.den);
-    let u_neg: |nat|::Nat = |nat|::mul(p.num.neg, p2.den);
-    let w_pos: |nat|::Nat = |nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den));
-    let w_neg: |nat|::Nat = |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den));
-    let v_pos: |nat|::Nat = |nat|::mul(q2.num.pos, q.den);
-    let v_neg: |nat|::Nat = |nat|::mul(q2.num.neg, q.den);
-    let z_pos: |nat|::Nat = |nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den));
-    let z_neg: |nat|::Nat = |nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den));
-    let a_pos: |nat|::Nat = |nat|::add(|nat|::mul(u_pos, w_pos), |nat|::mul(u_neg, w_neg));
-    let a_neg: |nat|::Nat = |nat|::add(|nat|::mul(u_pos, w_neg), |nat|::mul(u_neg, w_pos));
-    let b_pos: |nat|::Nat = |nat|::add(|nat|::mul(v_pos, z_pos), |nat|::mul(v_neg, z_neg));
-    let b_neg: |nat|::Nat = |nat|::add(|nat|::mul(v_pos, z_neg), |nat|::mul(v_neg, z_pos));
+    let scaled_left_positive: |nat|::Nat = |nat|::mul(p.num.pos, p2.den);
+    let scaled_left_negative: |nat|::Nat = |nat|::mul(p.num.neg, p2.den);
+    let right_difference_positive: |nat|::Nat = |nat|::add(|nat|::mul(q.num.pos, q2.den), |nat|::mul(q2.num.neg, q.den));
+    let right_difference_negative: |nat|::Nat = |nat|::add(|nat|::mul(q.num.neg, q2.den), |nat|::mul(q2.num.pos, q.den));
+    let scaled_second_right_positive: |nat|::Nat = |nat|::mul(q2.num.pos, q.den);
+    let scaled_second_right_negative: |nat|::Nat = |nat|::mul(q2.num.neg, q.den);
+    let left_difference_positive: |nat|::Nat = |nat|::add(|nat|::mul(p.num.pos, p2.den), |nat|::mul(p2.num.neg, p.den));
+    let left_difference_negative: |nat|::Nat = |nat|::add(|nat|::mul(p.num.neg, p2.den), |nat|::mul(p2.num.pos, p.den));
+    let left_times_right_difference_positive: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_left_positive, right_difference_positive),
+        |nat|::mul(scaled_left_negative, right_difference_negative)
+    );
+    let left_times_right_difference_negative: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_left_positive, right_difference_negative),
+        |nat|::mul(scaled_left_negative, right_difference_positive)
+    );
+    let right_times_left_difference_positive: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_second_right_positive, left_difference_positive),
+        |nat|::mul(scaled_second_right_negative, left_difference_negative)
+    );
+    let right_times_left_difference_negative: |nat|::Nat = |nat|::add(
+        |nat|::mul(scaled_second_right_positive, left_difference_negative),
+        |nat|::mul(scaled_second_right_negative, left_difference_positive)
+    );
     let positive: |nat|::Nat = |nat|::add(
         |nat|::mul((rat_mul(p, q)).num.pos, (rat_mul(p2, q2)).den),
         |nat|::mul((rat_mul(p2, q2)).num.neg, (rat_mul(p, q)).den)
@@ -804,10 +816,20 @@ machine rat_mul_gap_bound(
         |nat|::mul((rat_mul(p2, q2)).num.pos, (rat_mul(p, q)).den)
     );
     rat_mul_gap_regroup(p, p2, q, q2);
-    |nat_metric|::nat_gap_of_equal_difference(positive, negative, |nat|::add(a_pos, b_pos), |nat|::add(a_neg, b_neg));
-    |nat_metric|::nat_gap_add_add(a_pos, a_neg, b_pos, b_neg);
-    _ = |nat_metric|::nat_gap_cross_mul(u_pos, u_neg, w_pos, w_neg);
-    _ = |nat_metric|::nat_gap_cross_mul(v_pos, v_neg, z_pos, z_neg);
+    |nat_metric|::nat_gap_of_equal_difference(
+        positive,
+        negative,
+        |nat|::add(left_times_right_difference_positive, right_times_left_difference_positive),
+        |nat|::add(left_times_right_difference_negative, right_times_left_difference_negative)
+    );
+    |nat_metric|::nat_gap_add_add(
+        left_times_right_difference_positive,
+        left_times_right_difference_negative,
+        right_times_left_difference_positive,
+        right_times_left_difference_negative
+    );
+    _ = |nat_metric|::nat_gap_cross_mul(scaled_left_positive, scaled_left_negative, right_difference_positive, right_difference_negative);
+    _ = |nat_metric|::nat_gap_cross_mul(scaled_second_right_positive, scaled_second_right_negative, left_difference_positive, left_difference_negative);
     _ = |nat_metric|::nat_gap_mul_right(p.num.pos, p.num.neg, p2.den);
     _ = |nat_metric|::nat_gap_mul_right(q2.num.pos, q2.num.neg, q.den);
 }

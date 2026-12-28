@@ -3,7 +3,7 @@ use membership_domain_selections.omg;
 use runtime_callable_inventory.omg;
 use runtime_callables.omg;
 use signatures_and_lifetimes.omg;
-use contracts_and_signatures.omg as cs_ep;
+use contracts_and_signatures.omg;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()
@@ -677,20 +677,20 @@ public machine test_inline_scope_list_and_call_use_binding()
     crashes? Trap
 {
     mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let second_value: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+    let second_scope_insert_result: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
         |runtime_callable_inventory|::SCOPE_ABSENT,
         @mutable extra[..],
         0u64,
         10u32
     );
-    assert_equal_bool(second_value.inserted, true);
-    assert_equal_bool(second_value.used_inline_slot, true);
-    assert_equal_u32(second_value.new_first, 10u32);
-    assert_equal_bool(second_value.new_extra_len == 0u64, true);
+    assert_equal_bool(second_scope_insert_result.inserted, true);
+    assert_equal_bool(second_scope_insert_result.used_inline_slot, true);
+    assert_equal_u32(second_scope_insert_result.new_first, 10u32);
+    assert_equal_bool(second_scope_insert_result.new_extra_len == 0u64, true);
 
     // Duplicate against inline slot returns inserted=false.
     let r_dup: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        second_value.new_first,
+        second_scope_insert_result.new_first,
         @mutable extra[..],
         0u64,
         10u32
@@ -698,29 +698,29 @@ public machine test_inline_scope_list_and_call_use_binding()
     assert_equal_bool(r_dup.inserted, false);
 
     // Overflowing inline slot inserts 20, then O(1) append 30, then sorted insert 15.
-    let r2: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        second_value.new_first,
+    let third_scope_insert_result: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        second_scope_insert_result.new_first,
         @mutable extra[..],
         0u64,
         20u32
     );
-    assert_equal_bool(r2.inserted && r2.new_extra_len == 1u64, true);
+    assert_equal_bool(third_scope_insert_result.inserted && third_scope_insert_result.new_extra_len == 1u64, true);
 
-    let r3: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        r2.new_first,
+    let fourth_scope_insert_result: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        third_scope_insert_result.new_first,
         @mutable extra[..],
         1u64,
         30u32
     );
-    assert_equal_bool(r3.inserted && r3.new_extra_len == 2u64, true);
+    assert_equal_bool(fourth_scope_insert_result.inserted && fourth_scope_insert_result.new_extra_len == 2u64, true);
 
-    let r4: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        r3.new_first,
+    let fifth_scope_insert_result: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+        fourth_scope_insert_result.new_first,
         @mutable extra[..],
         2u64,
         15u32
     );
-    assert_equal_bool(r4.inserted && r4.new_extra_len == 3u64, true);
+    assert_equal_bool(fifth_scope_insert_result.inserted && fifth_scope_insert_result.new_extra_len == 3u64, true);
     assert_equal_u32(extra[0u64], 15u32);
     assert_equal_u32(extra[1u64], 20u32);
     assert_equal_u32(extra[2u64], 30u32);
@@ -863,40 +863,46 @@ public machine test_wired_all_contracts_and_signatures_entrypoints()
     crashes? Trap
 {
     // 1. invocations_and_parameter_domains
-    assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path("Foo::bar"), true);
-    assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path(""), false);
+    assert_equal_bool(|contracts_and_signatures|::cs_is_plain_qualified_identifier_path("Foo::bar"), true);
+    assert_equal_bool(|contracts_and_signatures|::cs_is_plain_qualified_identifier_path(""), false);
 
     // 2. membership_domain_selections
     let empty_holders: [|membership_domain_selections|::HolderCarrierRow; 0] = [];
-    assert_equal_u32(|cs_ep|::cs_validate_holder_carrier_identities(@empty_holders[..]), |membership_domain_selections|::CARRIER_CHECK_MISSING_CARRIER);
+    assert_equal_u32(
+        |contracts_and_signatures|::cs_validate_holder_carrier_identities(@empty_holders[..]),
+        |membership_domain_selections|::CARRIER_CHECK_MISSING_CARRIER
+    );
 
     // 3. runtime_callable_inventory
     mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let ins: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(
+    let insertion_result: |runtime_callable_inventory|::ScopeInsertResult = |contracts_and_signatures|::cs_insert_scope_sorted_inline(
         |runtime_callable_inventory|::SCOPE_ABSENT,
         @mutable extra[..],
         0u64,
         7u32
     );
-    assert_equal_bool(ins.inserted && ins.used_inline_slot && ins.new_first == 7u32, true);
+    assert_equal_bool(insertion_result.inserted && insertion_result.used_inline_slot && insertion_result.new_first == 7u32, true);
 
     // 4. runtime_callables
     let empty_kinds: [u32; 0] = [];
-    assert_equal_u32(|cs_ep|::cs_classify_named_requirement_contract_eligibility(true, false, @empty_kinds[..]), |runtime_callables|::REQ_CONTRACT_OK);
     assert_equal_u32(
-        |cs_ep|::cs_classify_named_requirement_contract_eligibility(false, false, @empty_kinds[..]),
+        |contracts_and_signatures|::cs_classify_named_requirement_contract_eligibility(true, false, @empty_kinds[..]),
+        |runtime_callables|::REQ_CONTRACT_OK
+    );
+    assert_equal_u32(
+        |contracts_and_signatures|::cs_classify_named_requirement_contract_eligibility(false, false, @empty_kinds[..]),
         |runtime_callables|::REQ_CONTRACT_OWNER_MISMATCH
     );
 
     // 5. signatures_and_lifetimes
     let empty_u32: [u32; 0] = [];
-    let empty_ret: [|signatures_and_lifetimes|::LifetimeIdentityRow; 0] = [];
+    let empty_return: [|signatures_and_lifetimes|::LifetimeIdentityRow; 0] = [];
     mutable empty_reg: [|signatures_and_lifetimes|::LifetimeIdentityRow; 0] = [];
-    let bind: |signatures_and_lifetimes|::LifetimeBindResult = |cs_ep|::cs_bind_invocation_lifetime_slots(
+    let bind: |signatures_and_lifetimes|::LifetimeBindResult = |contracts_and_signatures|::cs_bind_invocation_lifetime_slots(
         1u32,
         @empty_u32[..],
         @empty_u32[..],
-        @empty_ret[..],
+        @empty_return[..],
         @mutable empty_reg[..]
     );
     assert_equal_bool(!bind.changed && bind.written_count == 0u64, true);
@@ -954,12 +960,22 @@ public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedu
     extra[4199u64] = 0u32;
 
     // Duplicate in middle (4210 == extra[2100]) rejected in O(log N) without shifting.
-    let dup_res: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(5u32, @mutable extra[..], 4199u64, 4210u32);
-    assert_equal_bool(!dup_res.inserted && dup_res.new_extra_len == 4199u64 && dup_res.new_first == 5u32, true);
+    let duplicate_result: |runtime_callable_inventory|::ScopeInsertResult = |contracts_and_signatures|::cs_insert_scope_sorted_inline(
+        5u32,
+        @mutable extra[..],
+        4199u64,
+        4210u32
+    );
+    assert_equal_bool(!duplicate_result.inserted && duplicate_result.new_extra_len == 4199u64 && duplicate_result.new_first == 5u32, true);
 
     // Mid-insert (4211 between 4210 and 4212) inserts at index 2101 and shifts suffix right.
-    let ins_res: |runtime_callable_inventory|::ScopeInsertResult = |cs_ep|::cs_insert_scope_sorted_inline(5u32, @mutable extra[..], 4199u64, 4211u32);
-    assert_equal_bool(ins_res.inserted && ins_res.new_extra_len == 4200u64 && !ins_res.used_inline_slot, true);
+    let scope_insertion_result: |runtime_callable_inventory|::ScopeInsertResult = |contracts_and_signatures|::cs_insert_scope_sorted_inline(
+        5u32,
+        @mutable extra[..],
+        4199u64,
+        4211u32
+    );
+    assert_equal_bool(scope_insertion_result.inserted && scope_insertion_result.new_extra_len == 4200u64 && !scope_insertion_result.used_inline_slot, true);
     assert_equal_u32(extra[2100u64], 4210u32);
     assert_equal_u32(extra[2101u64], 4211u32);
     assert_equal_u32(extra[2102u64], 4212u32);
@@ -970,13 +986,18 @@ public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedu
     mutable members: [u32; 4200];
     init_namespace_chain_4200(@mutable nodes[..], @mutable members[..], 0u64);
 
-    let ok_path: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(@nodes[..], @members[..], 1u32, 4199u32);
+    let ok_path: |runtime_callable_inventory|::ImplPathOutcome = |contracts_and_signatures|::cs_verify_named_implementation_namespace_path(
+        @nodes[..],
+        @members[..],
+        1u32,
+        4199u32
+    );
     assert_equal_u32(ok_path.status as u32, |runtime_callable_inventory|::IMPL_PATH_CONFORMANCE as u32);
     assert_equal_u32(ok_path.conformance_symbol, 4198u32);
 
     // Negative twin 1: stray valid symbol in prefix before head_symbol rejects with ERR_NAMESPACE_CHAIN.
     members[0u64] = 1u32;
-    let bad_prefix: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(
+    let bad_prefix: |runtime_callable_inventory|::ImplPathOutcome = |contracts_and_signatures|::cs_verify_named_implementation_namespace_path(
         @nodes[..],
         @members[..],
         1u32,
@@ -986,7 +1007,7 @@ public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedu
 
     // Negative twin 2: mismatched final path_symbol rejects with ERR_STALE_OR_MISMATCH.
     members[0u64] = 0u32;
-    let bad_tail: |runtime_callable_inventory|::ImplPathOutcome = |cs_ep|::cs_verify_named_implementation_namespace_path(
+    let bad_tail: |runtime_callable_inventory|::ImplPathOutcome = |contracts_and_signatures|::cs_verify_named_implementation_namespace_path(
         @nodes[..],
         @members[..],
         1u32,
@@ -995,10 +1016,10 @@ public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedu
     assert_equal_u32(bad_tail.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_STALE_OR_MISMATCH as u32);
 
     // 3. Verify `cs_assign_call_use_contract` facade wiring.
-    let bound: |runtime_callable_inventory|::BindUseOutcome = |cs_ep|::cs_assign_call_use_contract(true, false, false, 0u32, 42u32);
+    let bound: |runtime_callable_inventory|::BindUseOutcome = |contracts_and_signatures|::cs_assign_call_use_contract(true, false, false, 0u32, 42u32);
     assert_equal_u32(bound.status as u32, |runtime_callable_inventory|::BIND_USE_ASSIGNED as u32);
     assert_equal_u32(bound.assigned_contract, 42u32);
-    let conflict: |runtime_callable_inventory|::BindUseOutcome = |cs_ep|::cs_assign_call_use_contract(true, true, true, 42u32, 99u32);
+    let conflict: |runtime_callable_inventory|::BindUseOutcome = |contracts_and_signatures|::cs_assign_call_use_contract(true, true, true, 42u32, 99u32);
     assert_equal_u32(conflict.status as u32, |runtime_callable_inventory|::BIND_USE_CONFLICT as u32);
 }
 

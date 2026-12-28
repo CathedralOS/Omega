@@ -3,7 +3,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/restricted_requests.rs`.
 
-use execution_and_snapshot.omg as es;
+use execution_and_snapshot.omg;
 
 public const BUILD_SOURCE_ROOT_ID: u64 = 1u64;
 public const BUILD_OUTPUT_ROOT_ID: u64 = 2u64;
@@ -91,22 +91,22 @@ public machine classify_grant_root(
 
 machine map_grants(
     source: @[FilesystemGrantRootRow],
-    src_len: u64,
+    source_length: u64,
     has_scope_captured: bool8,
     scope_captured_id: u64,
-    out: @mutable [RestrictedGrantRow],
+    output: @mutable [RestrictedGrantRow],
     index: u64
 ) -> u8
-    requires src_len <= source.length
-    requires src_len <= out.length
-    requires index <= src_len
-    terminates by src_len - index
+    requires source_length <= source.length
+    requires source_length <= output.length
+    requires index <= source_length
+    terminates by source_length - index
 {
-    let outcome: u8 = match index == src_len {
+    let outcome: u8 = match index == source_length {
         true -> REQ_OK,
         _ -> {
-            out[index] = classify_grant_root(source[index], has_scope_captured, scope_captured_id);
-            map_grants(source, src_len, has_scope_captured, scope_captured_id, out, index + 1u64)
+            output[index] = classify_grant_root(source[index], has_scope_captured, scope_captured_id);
+            map_grants(source, source_length, has_scope_captured, scope_captured_id, output, index + 1u64)
         }
     };
     outcome
@@ -125,20 +125,20 @@ public machine project_restricted_build_request(
     scope_captured_id: u64,
     captured_source_inventory_id: u64,
     read_roots: @[FilesystemGrantRootRow],
-    read_len: u64,
+    read_length: u64,
     write_roots: @[FilesystemGrantRootRow],
-    write_len: u64,
+    write_length: u64,
     out_reads: @mutable [RestrictedGrantRow],
     out_writes: @mutable [RestrictedGrantRow]
 ) -> RestrictedRequestOutcome
-    requires read_len <= read_roots.length
-    requires write_len <= write_roots.length
+    requires read_length <= read_roots.length
+    requires write_length <= write_roots.length
 {
     mutable outcome: RestrictedRequestOutcome;
     outcome.profile_id = profile_id;
     outcome.artifact_only = artifact_only;
     outcome.has_eval_sponsor = has_eval_sponsor;
-    let selected_outcome: RestrictedRequestOutcome = match execution_mode != |es|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
+    let selected_outcome: RestrictedRequestOutcome = match execution_mode != |execution_and_snapshot|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
         true -> {
             outcome.status = REQ_OK;
             outcome.has_request = false;
@@ -168,21 +168,21 @@ public machine project_restricted_build_request(
                         _ -> {
                             let needs_extra_read: bool8 = fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
                             let total_reads_ok: bool8 = match needs_extra_read {
-                                true -> read_len < out_reads.length,
-                                _ -> read_len <= out_reads.length
+                                true -> read_length < out_reads.length,
+                                _ -> read_length <= out_reads.length
                             };
-                            match !total_reads_ok || write_len > out_writes.length {
+                            match !total_reads_ok || write_length > out_writes.length {
                                 true -> {
                                     outcome.status = REQ_ERR_CAPACITY;
                                     outcome
                                 },
                                 _ -> {
-                                    _ = map_grants(read_roots, read_len, has_scope_captured, scope_captured_id, out_reads, 0u64);
-                                    _ = map_grants(write_roots, write_len, has_scope_captured, scope_captured_id, out_writes, 0u64);
+                                    _ = map_grants(read_roots, read_length, has_scope_captured, scope_captured_id, out_reads, 0u64);
+                                    _ = map_grants(write_roots, write_length, has_scope_captured, scope_captured_id, out_writes, 0u64);
                                     outcome.status = REQ_OK;
                                     outcome.has_request = true;
                                     outcome.operation = RESTRICTED_OP_SCOPED_FS;
-                                    outcome.write_grant_count = write_len;
+                                    outcome.write_grant_count = write_length;
                                     outcome.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED {
                                         true -> true,
                                         _ ->
@@ -191,20 +191,20 @@ public machine project_restricted_build_request(
                                                 _ -> false
                                             }
                                     };
-                                    match needs_extra_read && read_len < out_reads.length {
+                                    match needs_extra_read && read_length < out_reads.length {
                                         true -> {
-                                            out_reads[read_len] = RestrictedGrantRow {
+                                            out_reads[read_length] = RestrictedGrantRow {
                                                 root_kind: GRANT_ROOT_SOURCE_INVENTORY,
                                                 other_identity: 0u64,
                                                 has_canonical_metadata: true,
                                                 has_captured_inventory: true,
                                                 captured_inventory_id: captured_source_inventory_id
                                             };
-                                            outcome.read_grant_count = read_len + 1u64;
+                                            outcome.read_grant_count = read_length + 1u64;
                                             outcome
                                         },
                                         _ -> {
-                                            outcome.read_grant_count = read_len;
+                                            outcome.read_grant_count = read_length;
                                             outcome
                                         }
                                     }

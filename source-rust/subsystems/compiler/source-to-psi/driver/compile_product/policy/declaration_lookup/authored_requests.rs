@@ -243,13 +243,13 @@ machine configure(builder: @mutable BuildPlan) {
     #[test]
     fn side_table_authored_requests_resolves_build_author_and_fails_closed() {
         let mut files = crate::source_inputs::SourceMap::default();
-        let pkg = PackageKeyIdentity::from_digest([0xa1; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([0xa1; 32]).unwrap();
         let build_id = files
             .add_checked_instance(
                 Path::new("pkg/build.omg").to_path_buf(),
                 "public machine build_entry() -> u32 { 0u32 }",
                 "pkg".into(),
-                Some(pkg),
+                Some(package),
                 source_admission::SourceOrigin::User,
                 source_admission::SourceResolutionStratum::Base,
                 source_provenance::DependencyScope::Build,
@@ -260,7 +260,7 @@ machine configure(builder: @mutable BuildPlan) {
                 Path::new("pkg/main.omg").to_path_buf(),
                 "public machine app_entry() -> u32 { 0u32 }",
                 "pkg".into(),
-                Some(pkg),
+                Some(package),
                 source_admission::SourceOrigin::User,
                 source_admission::SourceResolutionStratum::Base,
                 source_provenance::DependencyScope::Product,

@@ -4,7 +4,7 @@ use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {bundled_declarations}/hardware.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {source_admission}/custody.omg;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 // The module owns the authenticated file identity. A call-site alias or a
 // user declaration with the same name supplies no intrinsic operation.
@@ -155,7 +155,7 @@ machine recognize(
         source: @[u8],
         expected: u8
     ) -> |core_files|::BundledFileResult {
-        mutable enc: |dde|::DomainDigestEncoder;
+        mutable enc: |digest_encoder|::DomainDigestEncoder;
         let outcome: |core_files|::BundledFileResult = match expected {
             |core_files|::BF_CORE_LAYOUT -> {
                 // source_content_digest of source/library/core/memory/layout.omg.
@@ -203,10 +203,10 @@ machine recognize(
             |core_files|::BF_CORE_NAT -> {
                 // source_content_digest of source/library/core/math/nat.omg.
                 let digest: [u8; 32] = [
-                    242u8, 240u8, 85u8, 65u8, 184u8, 2u8, 224u8, 185u8, 41u8, 116u8, 52u8, 101u8, 141u8, 174u8, 196u8, 172u8, 64u8, 167u8, 169u8, 178u8, 18u8,
-                    26u8, 225u8, 114u8, 179u8, 62u8, 126u8, 220u8, 85u8, 8u8, 132u8, 233u8
+                    45u8, 46u8, 98u8, 201u8, 253u8, 165u8, 2u8, 181u8, 28u8, 43u8, 89u8, 232u8, 179u8, 70u8, 91u8, 240u8, 216u8, 178u8, 203u8, 101u8, 163u8,
+                    146u8, 71u8, 164u8, 64u8, 225u8, 4u8, 94u8, 144u8, 157u8, 194u8, 142u8
                 ];
-                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 49899, digest)
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 50183, digest)
             },
             |core_files|::BF_CORE_BYTE_OBSERVATION -> {
                 // source_content_digest of source/library/core/collections/byte_observation.omg.

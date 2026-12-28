@@ -106,7 +106,7 @@ public machine unsigned_bits_of_u64(
                 _ -> v8
             };
             let hi4: u64 = v4 >> 4u64;
-            let b4: u8 = match hi4 != 0u64 {
+            let count_after_4_bit_check: u8 = match hi4 != 0u64 {
                 true -> 4u8,
                 false -> 0u8
             };
@@ -115,7 +115,7 @@ public machine unsigned_bits_of_u64(
                 _ -> v4
             };
             let hi2: u64 = third_value >> 2u64;
-            let b2: u8 = match hi2 != 0u64 {
+            let count_after_2_bit_check: u8 = match hi2 != 0u64 {
                 true -> 2u8,
                 false -> 0u8
             };
@@ -127,7 +127,7 @@ public machine unsigned_bits_of_u64(
                 true -> 1u8,
                 false -> 0u8
             };
-            b32 + b16 + b8 + b4 + b2 + b1 + 1u8
+            b32 + b16 + b8 + count_after_4_bit_check + count_after_2_bit_check + b1 + 1u8
         }
     };
     outcome
@@ -140,8 +140,8 @@ public machine signed_bits_of_i64_bits(
     let outcome: u8 = match bits == 0u64 {
         true -> 1u8,
         _ -> {
-            let is_neg: bool8 = (bits & SIGN_BIT_U64) != 0u64;
-            let mag: u64 = match is_neg {
+            let is_negative: bool8 = (bits & SIGN_BIT_U64) != 0u64;
+            let mag: u64 = match is_negative {
                 true -> bits ^ ALL_BITS_U64,
                 _ -> bits
             };
@@ -263,23 +263,23 @@ public machine known_widths_binary_arith(
 ) -> KnownWidths {
     let sb_valid: bool8 = lhs.has_sb && rhs.has_sb && lhs.sb >= 1u8 && lhs.sb <= 64u8 && rhs.sb >= 1u8 && rhs.sb <= 64u8;
     let sb_max: u8 = max_u8(lhs.sb, rhs.sb);
-    let out_has_sb: bool8 = sb_valid && sb_max < 63u8;
-    let out_sb: u8 = match out_has_sb {
+    let output_has_sb: bool8 = sb_valid && sb_max < 63u8;
+    let output_sb: u8 = match output_has_sb {
         true -> sb_max + 1u8,
         false -> 0u8
     };
     let cb_valid: bool8 = is_add && lhs.has_cb && rhs.has_cb && lhs.cb <= 64u8 && rhs.cb <= 64u8;
     let cb_max: u8 = max_u8(lhs.cb, rhs.cb);
-    let out_has_cb: bool8 = cb_valid && cb_max < 63u8;
-    let out_cb: u8 = match out_has_cb {
+    let output_has_cb: bool8 = cb_valid && cb_max < 63u8;
+    let output_cb: u8 = match output_has_cb {
         true -> cb_max + 1u8,
         false -> 0u8
     };
     KnownWidths {
-        has_cb: out_has_cb,
-        cb: out_cb,
-        has_sb: out_has_sb,
-        sb: out_sb
+        has_cb: output_has_cb,
+        cb: output_cb,
+        has_sb: output_has_sb,
+        sb: output_sb
     }
 }
 
@@ -290,26 +290,26 @@ public machine known_widths_add_imm(
     source: KnownWidths,
     imm_bits: u64
 ) -> KnownWidths {
-    let imm_nonneg: bool8 = (imm_bits & SIGN_BIT_U64) == 0u64;
-    let off_cb: u8 = leading_bit_width_u64(imm_bits);
-    let cb_max: u8 = max_u8(source.cb, off_cb);
-    let out_has_cb: bool8 = imm_nonneg && source.has_cb && source.cb <= 64u8 && cb_max < 64u8;
-    let out_cb: u8 = match out_has_cb {
+    let immediate_nonneg: bool8 = (imm_bits & SIGN_BIT_U64) == 0u64;
+    let offset_cb: u8 = leading_bit_width_u64(imm_bits);
+    let cb_max: u8 = max_u8(source.cb, offset_cb);
+    let output_has_cb: bool8 = immediate_nonneg && source.has_cb && source.cb <= 64u8 && cb_max < 64u8;
+    let output_cb: u8 = match output_has_cb {
         true -> cb_max + 1u8,
         false -> 0u8
     };
-    let off_sb: u8 = signed_bits_of_i64_bits(imm_bits);
-    let sb_max: u8 = max_u8(source.sb, off_sb);
-    let out_has_sb: bool8 = source.has_sb && source.sb >= 1u8 && source.sb <= 64u8 && sb_max < 63u8;
-    let out_sb: u8 = match out_has_sb {
+    let offset_sb: u8 = signed_bits_of_i64_bits(imm_bits);
+    let sb_max: u8 = max_u8(source.sb, offset_sb);
+    let output_has_sb: bool8 = source.has_sb && source.sb >= 1u8 && source.sb <= 64u8 && sb_max < 63u8;
+    let output_sb: u8 = match output_has_sb {
         true -> sb_max + 1u8,
         false -> 0u8
     };
     KnownWidths {
-        has_cb: out_has_cb,
-        cb: out_cb,
-        has_sb: out_has_sb,
-        sb: out_sb
+        has_cb: output_has_cb,
+        cb: output_cb,
+        has_sb: output_has_sb,
+        sb: output_sb
     }
 }
 
@@ -329,8 +329,8 @@ public machine known_widths_sub_imm(
                 true -> inv + 1u64,
                 false -> 0u64
             };
-            let off_sb: u8 = signed_bits_of_i64_bits(neg_bits);
-            let sb_max: u8 = max_u8(source.sb, off_sb);
+            let offset_sb: u8 = signed_bits_of_i64_bits(neg_bits);
+            let sb_max: u8 = max_u8(source.sb, offset_sb);
             match sb_max < 63u8 {
                 true -> KnownWidths { has_cb: false, cb: 0u8, has_sb: true, sb: sb_max + 1u8 },
                 false -> known_widths_none()
@@ -382,7 +382,7 @@ public machine all_protected_reachable_after_fold(
     machine step_all(
         succ_masks: @[u64],
         count: u64,
-        folded_idx: u64,
+        folded_index: u64,
         live_mask: u64,
         valid_mask: u64,
         current: u64,
@@ -397,13 +397,13 @@ public machine all_protected_reachable_after_fold(
                 let is_reached: bool8 = (current & bit_u64(right)) != 0u64;
                 let added: u64 = match is_reached {
                     true ->
-                        match right == folded_idx {
+                        match right == folded_index {
                             true -> next | live_mask,
                             _ -> next | (succ_masks[right] & valid_mask)
                         },
                     _ -> next
                 };
-                step_all(succ_masks, count, folded_idx, live_mask, valid_mask, current, right + 1u64, added)
+                step_all(succ_masks, count, folded_index, live_mask, valid_mask, current, right + 1u64, added)
             },
             _ -> next
         };
@@ -413,7 +413,7 @@ public machine all_protected_reachable_after_fold(
     machine expand(
         succ_masks: @[u64],
         count: u64,
-        folded_idx: u64,
+        folded_index: u64,
         live_mask: u64,
         valid_mask: u64,
         current: u64,
@@ -424,10 +424,10 @@ public machine all_protected_reachable_after_fold(
     {
         let outcome: u64 = match remaining > 0u64 {
             true -> {
-                let next: u64 = step_all(succ_masks, count, folded_idx, live_mask, valid_mask, current, 0u64, current);
+                let next: u64 = step_all(succ_masks, count, folded_index, live_mask, valid_mask, current, 0u64, current);
                 match next == current {
                     true -> current,
-                    _ -> expand(succ_masks, count, folded_idx, live_mask, valid_mask, next, remaining - 1u64)
+                    _ -> expand(succ_masks, count, folded_index, live_mask, valid_mask, next, remaining - 1u64)
                 }
             },
             _ -> current
@@ -763,30 +763,30 @@ public machine is_zero_high64_vec_producer(
     is_multi_def: bool8,
     is_aarch64: bool8
 ) -> bool8 {
-    let one_op_zero: bool8 = kind_tag == VEC_ZERO_HIGH_KIND_MAT_ZERO && operand_count == 1u8;
-    let two_op_zext: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_FROM_GPR64_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT)
+    let single_operand_zero: bool8 = kind_tag == VEC_ZERO_HIGH_KIND_MAT_ZERO && operand_count == 1u8;
+    let two_operand_zero_extension: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_FROM_GPR64_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT)
         && operand_count == 2u8;
-    let three_op_zext: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT_IDX || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_SCALED_IDX || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT_IDX)
-        && operand_count == 3u8;
+    let three_operand_zero_extension: bool8 = (kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_ZEXT_IDX || kind_tag == VEC_ZERO_HIGH_KIND_LOAD32_SCALED_IDX
+        || kind_tag == VEC_ZERO_HIGH_KIND_LOAD64_ZEXT_IDX) && operand_count == 3u8;
     let half_dup: bool8 = kind_tag == VEC_ZERO_HIGH_KIND_BROADCAST_HALF && is_aarch64 && operand_count == 2u8;
-    !is_multi_def && (one_op_zero || two_op_zext || three_op_zext || half_dup)
+    !is_multi_def && (single_operand_zero || two_operand_zero_extension || three_operand_zero_extension || half_dup)
 }
 
 machine vreg_is_zero_high64(
-    zero_high_vregs: @[u32],
+    zero_high_virtual_registers: @[u32],
     zero_high_count: u64,
     needle: u32,
     offset: u64
 ) -> bool8
-    requires zero_high_count <= zero_high_vregs.length && offset <= zero_high_count
+    requires zero_high_count <= zero_high_virtual_registers.length && offset <= zero_high_count
     terminates by zero_high_count - offset
 {
     let outcome: bool8 = match offset < zero_high_count {
         false -> false,
         true ->
-            match zero_high_vregs[offset] == needle {
+            match zero_high_virtual_registers[offset] == needle {
                 true -> true,
-                false -> vreg_is_zero_high64(zero_high_vregs, zero_high_count, needle, offset + 1u64)
+                false -> vreg_is_zero_high64(zero_high_virtual_registers, zero_high_count, needle, offset + 1u64)
             }
     };
     outcome

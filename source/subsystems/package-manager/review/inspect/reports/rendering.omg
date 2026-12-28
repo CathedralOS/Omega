@@ -188,11 +188,11 @@ machine combine_measure(
 }
 
 machine has_remaining_capacity(
-    written_len: u64,
-    buffer_len: u64,
+    written_length: u64,
+    buffer_length: u64,
     needed_bytes: u64
 ) -> bool8 {
-    written_len <= buffer_len && needed_bytes <= buffer_len - written_len
+    written_length <= buffer_length && needed_bytes <= buffer_length - written_length
 }
 
 public machine measure_u64_bytes(
@@ -350,14 +350,14 @@ public machine writer_push_hex(
         let outcome: u8 = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
-                let s0: u8 = writer_push_byte(writer, buffer, HEX_DIGITS[((byte >> 4u8) & 15u8) as u64]);
-                let s1: u8 = match s0 == RENDER_OK {
+                let writer_push_byte_status: u8 = writer_push_byte(writer, buffer, HEX_DIGITS[((byte >> 4u8) & 15u8) as u64]);
+                let writer_push_byte_status_2: u8 = match writer_push_byte_status == RENDER_OK {
                     true -> writer_push_byte(writer, buffer, HEX_DIGITS[(byte & 15u8) as u64]),
-                    _ -> s0
+                    _ -> writer_push_byte_status
                 };
-                match s1 == RENDER_OK {
+                match writer_push_byte_status_2 == RENDER_OK {
                     true -> step(writer, buffer, bytes, index + 1u64),
-                    _ -> s1
+                    _ -> writer_push_byte_status_2
                 }
             },
             _ -> RENDER_OK
@@ -376,14 +376,14 @@ public machine writer_push_quoted(
     let outcome: u8 = match measured.status != RENDER_OK || !has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
         true -> RENDER_ERR_CAPACITY,
         _ -> {
-            let s0: u8 = writer_push_byte(writer, buffer, 34u8);
-            let s1: u8 = match s0 == RENDER_OK {
+            let byte_34_write_status: u8 = writer_push_byte(writer, buffer, 34u8);
+            let step_status: u8 = match byte_34_write_status == RENDER_OK {
                 true -> step(writer, buffer, bytes, 0u64),
-                _ -> s0
+                _ -> byte_34_write_status
             };
-            match s1 == RENDER_OK {
+            match step_status == RENDER_OK {
                 true -> writer_push_byte(writer, buffer, 34u8),
-                _ -> s1
+                _ -> step_status
             }
         }
     };
@@ -396,10 +396,10 @@ public machine writer_push_quoted(
     ) -> u8 {
         let outcome: u8 = match byte == 34u8 || byte == 92u8 {
             true -> {
-                let first_byte: u8 = writer_push_byte(writer, buffer, 92u8);
-                match first_byte == RENDER_OK {
+                let byte_92_write_status: u8 = writer_push_byte(writer, buffer, 92u8);
+                match byte_92_write_status == RENDER_OK {
                     true -> writer_push_byte(writer, buffer, byte),
-                    _ -> first_byte
+                    _ -> byte_92_write_status
                 }
             },
             _ ->
@@ -467,10 +467,10 @@ public machine writer_push_quoted(
     {
         let outcome: u8 = match index < bytes.length {
             true -> {
-                let st: u8 = emit_escaped_byte(writer, buffer, bytes[index]);
-                match st == RENDER_OK {
+                let escaped_byte_write_status: u8 = emit_escaped_byte(writer, buffer, bytes[index]);
+                match escaped_byte_write_status == RENDER_OK {
                     true -> step(writer, buffer, bytes, index + 1u64),
-                    _ -> st
+                    _ -> escaped_byte_write_status
                 }
             },
             _ -> RENDER_OK
@@ -482,14 +482,14 @@ public machine writer_push_quoted(
 machine measure_opt_quoted(
     present: bool8,
     pool: @[u8],
-    sp: TextSpan
+    text_span: TextSpan
 ) -> RenderMeasureResult {
     let outcome: RenderMeasureResult = match present {
         false -> RenderMeasureResult { status: RENDER_OK, bytes: 4u64 },
         _ ->
-            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+            match text_span.start <= pool.length && text_span.len <= pool.length - text_span.start {
                 false -> RenderMeasureResult { status: RENDER_ERR_CAPACITY, bytes: 0u64 },
-                _ -> add_measure(measure_quoted_bytes(@pool[sp.start..sp.start + sp.len]), 6u64)
+                _ -> add_measure(measure_quoted_bytes(@pool[text_span.start..text_span.start + text_span.len]), 6u64)
             }
     };
     outcome
@@ -513,24 +513,24 @@ machine push_opt_quoted(
     buffer: @mutable [u8],
     present: bool8,
     pool: @[u8],
-    sp: TextSpan
+    text_span: TextSpan
 ) -> u8 {
     let p_none: [u8; 4] = "None";
     let p_some: [u8; 5] = "Some(";
     let outcome: u8 = match present {
         false -> writer_push(writer, buffer, @p_none[..]),
         _ ->
-            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+            match text_span.start <= pool.length && text_span.len <= pool.length - text_span.start {
                 false -> RENDER_ERR_CAPACITY,
                 _ -> {
-                    let s0: u8 = writer_push(writer, buffer, @p_some[..]);
-                    let s1: u8 = match s0 == RENDER_OK {
-                        true -> writer_push_quoted(writer, buffer, @pool[sp.start..sp.start + sp.len]),
-                        _ -> s0
+                    let p_some_write_status: u8 = writer_push(writer, buffer, @p_some[..]);
+                    let pool_write_status: u8 = match p_some_write_status == RENDER_OK {
+                        true -> writer_push_quoted(writer, buffer, @pool[text_span.start..text_span.start + text_span.len]),
+                        _ -> p_some_write_status
                     };
-                    match s1 == RENDER_OK {
+                    match pool_write_status == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 41u8),
-                        _ -> s1
+                        _ -> pool_write_status
                     }
                 }
             }
@@ -549,14 +549,14 @@ machine push_opt_u16(
     let outcome: u8 = match present {
         false -> writer_push(writer, buffer, @p_none[..]),
         _ -> {
-            let s0: u8 = writer_push(writer, buffer, @p_some[..]);
-            let s1: u8 = match s0 == RENDER_OK {
+            let p_some_write_status: u8 = writer_push(writer, buffer, @p_some[..]);
+            let u64_write_status: u8 = match p_some_write_status == RENDER_OK {
                 true -> writer_push_u64(writer, buffer, value as u64),
-                _ -> s0
+                _ -> p_some_write_status
             };
-            match s1 == RENDER_OK {
+            match u64_write_status == RENDER_OK {
                 true -> writer_push_byte(writer, buffer, 41u8),
-                _ -> s1
+                _ -> u64_write_status
             }
         }
     };
@@ -573,20 +573,20 @@ public machine measure_checked_context(
     let outcome: RenderMeasureResult = match purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD {
         true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
         _ -> {
-            let purp_len: u64 = match purpose == PURPOSE_BUILD {
+            let purp_length: u64 = match purpose == PURPOSE_BUILD {
                 true -> 5u64,
                 _ -> 7u64
             };
-            let exec_len: u64 = match has_exec {
+            let execution_length: u64 = match has_exec {
                 true -> exec_name.length,
                 _ -> 4u64
             };
-            let m0: RenderMeasureResult = RenderMeasureResult { status: RENDER_OK, bytes: prefix.length };
-            let m1: RenderMeasureResult = add_measure(m0, 12u64 + purp_len + 8u64);
-            let m2: RenderMeasureResult = add_measure(m1, target_name.length);
-            let m3: RenderMeasureResult = add_measure(m2, 11u64);
-            let m4: RenderMeasureResult = add_measure(m3, exec_len);
-            add_measure(m4, 1u64)
+            let render_measure_result: RenderMeasureResult = RenderMeasureResult { status: RENDER_OK, bytes: prefix.length };
+            let render_measure_result_2: RenderMeasureResult = add_measure(render_measure_result, 12u64 + purp_length + 8u64);
+            let render_measure_result_3: RenderMeasureResult = add_measure(render_measure_result_2, target_name.length);
+            let render_measure_result_4: RenderMeasureResult = add_measure(render_measure_result_3, 11u64);
+            let render_measure_result_5: RenderMeasureResult = add_measure(render_measure_result_4, execution_length);
+            add_measure(render_measure_result_5, 1u64)
         }
     };
     outcome
@@ -615,42 +615,42 @@ public machine render_checked_context(
                     let l_tgt: [u8; 8] = " target ";
                     let l_exe: [u8; 11] = " execution ";
                     let l_none: [u8; 4] = "none";
-                    let s0: u8 = writer_push(writer, buffer, prefix);
-                    let s1: u8 = match s0 == RENDER_OK {
+                    let prefix_write_status: u8 = writer_push(writer, buffer, prefix);
+                    let occurrence_label_write_status: u8 = match prefix_write_status == RENDER_OK {
                         true -> writer_push(writer, buffer, @l_occ[..]),
-                        _ -> s0
+                        _ -> prefix_write_status
                     };
-                    let s2: u8 = match s1 == RENDER_OK {
+                    let purpose_label_write_status: u8 = match occurrence_label_write_status == RENDER_OK {
                         true ->
                             match purpose == PURPOSE_BUILD {
                                 true -> writer_push(writer, buffer, @l_bld[..]),
                                 _ -> writer_push(writer, buffer, @l_prod[..])
                             },
-                        _ -> s1
+                        _ -> occurrence_label_write_status
                     };
-                    let s3: u8 = match s2 == RENDER_OK {
+                    let target_label_write_status: u8 = match purpose_label_write_status == RENDER_OK {
                         true -> writer_push(writer, buffer, @l_tgt[..]),
-                        _ -> s2
+                        _ -> purpose_label_write_status
                     };
-                    let s4: u8 = match s3 == RENDER_OK {
+                    let target_name_write_status: u8 = match target_label_write_status == RENDER_OK {
                         true -> writer_push(writer, buffer, target_name),
-                        _ -> s3
+                        _ -> target_label_write_status
                     };
-                    let s5: u8 = match s4 == RENDER_OK {
+                    let execution_label_write_status: u8 = match target_name_write_status == RENDER_OK {
                         true -> writer_push(writer, buffer, @l_exe[..]),
-                        _ -> s4
+                        _ -> target_name_write_status
                     };
-                    let s6: u8 = match s5 == RENDER_OK {
+                    let exec_name_write_status: u8 = match execution_label_write_status == RENDER_OK {
                         true ->
                             match has_exec {
                                 true -> writer_push(writer, buffer, exec_name),
                                 _ -> writer_push(writer, buffer, @l_none[..])
                             },
-                        _ -> s5
+                        _ -> execution_label_write_status
                     };
-                    match s6 == RENDER_OK {
+                    match exec_name_write_status == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 10u8),
-                        _ -> s6
+                        _ -> exec_name_write_status
                     }
                 }
             }
@@ -691,17 +691,17 @@ public machine measure_source_lineage(
                     match lineage.b.start <= pool.length && lineage.b.len <= pool.length - lineage.b.start && lineage.c.start <= pool.length && lineage.c.len <= pool.length - lineage.c.start {
                         false -> RenderMeasureResult { status: RENDER_ERR_CAPACITY, bytes: 0u64 },
                         _ -> {
-                            let transport_len: u64 = match lineage.git_transport == GIT_TRANSPORT_HTTPS {
+                            let transport_length: u64 = match lineage.git_transport == GIT_TRANSPORT_HTTPS {
                                 true -> 5u64,
                                 _ -> 3u64
                             };
-                            let labels_len: u64 = match git_fields == GIT_FIELDS_LABELLED {
+                            let labels_length: u64 = match git_fields == GIT_FIELDS_LABELLED {
                                 true -> 20u64,
                                 _ -> 0u64
                             };
                             // "git " (4) + transport (3|5) + 4 spaces (4) + optional 4x5 labels (0|20) + opt_u16
-                            let base_len: u64 = 4u64 + transport_len + 4u64 + labels_len + measure_opt_u16(lineage.has_port, lineage.port);
-                            let m0: RenderMeasureResult = RenderMeasureResult { status: RENDER_OK, bytes: base_len };
+                            let base_length: u64 = 4u64 + transport_length + 4u64 + labels_length + measure_opt_u16(lineage.has_port, lineage.port);
+                            let m0: RenderMeasureResult = RenderMeasureResult { status: RENDER_OK, bytes: base_length };
                             let m1: RenderMeasureResult = combine_measure(m0, measure_opt_quoted(lineage.has_a, pool, lineage.a));
                             let m2: RenderMeasureResult = combine_measure(m1, measure_quoted_bytes(@pool[lineage.b.start..lineage.b.start + lineage.b.len]));
                             combine_measure(m2, measure_quoted_bytes(@pool[lineage.c.start..lineage.c.start + lineage.c.len]))
@@ -763,18 +763,18 @@ public machine render_source_lineage(
                                     && lineage.b.len <= pool.length - lineage.b.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let first_arg: u8 = writer_push(writer, buffer, @position[..]);
-                                    let second_arg: u8 = match first_arg == RENDER_OK {
+                                    let field_write_status: u8 = writer_push(writer, buffer, @position[..]);
+                                    let pool_write_status: u8 = match field_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.a.start..lineage.a.start + lineage.a.len]),
-                                        _ -> first_arg
+                                        _ -> field_write_status
                                     };
-                                    let a2: u8 = match second_arg == RENDER_OK {
+                                    let byte_32_write_status: u8 = match pool_write_status == RENDER_OK {
                                         true -> writer_push_byte(writer, buffer, 32u8),
-                                        _ -> second_arg
+                                        _ -> pool_write_status
                                     };
-                                    match a2 == RENDER_OK {
+                                    match byte_32_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.b.start..lineage.b.start + lineage.b.len]),
-                                        _ -> a2
+                                        _ -> byte_32_write_status
                                     }
                                 }
                             }
@@ -784,10 +784,10 @@ public machine render_source_lineage(
                             match lineage.a.start <= pool.length && lineage.a.len <= pool.length - lineage.a.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let left_arg: u8 = writer_push(writer, buffer, @pointer[..]);
-                                    match left_arg == RENDER_OK {
+                                    let left_argument: u8 = writer_push(writer, buffer, @pointer[..]);
+                                    match left_argument == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.a.start..lineage.a.start + lineage.a.len]),
-                                        _ -> left_arg
+                                        _ -> left_argument
                                     }
                                 }
                             }
@@ -806,63 +806,63 @@ public machine render_source_lineage(
                                     && lineage.c.len <= pool.length - lineage.c.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let g0: u8 = writer_push(writer, buffer, @p_git[..]);
-                                    let g1: u8 = match g0 == RENDER_OK {
+                                    let git_prefix_write_status: u8 = writer_push(writer, buffer, @p_git[..]);
+                                    let transport_write_status: u8 = match git_prefix_write_status == RENDER_OK {
                                         true ->
                                             match lineage.git_transport {
                                                 0u8 -> writer_push(writer, buffer, @t_https[..]),
                                                 1u8 -> writer_push(writer, buffer, @t_ssh[..]),
                                                 _ -> writer_push(writer, buffer, @t_scp[..])
                                             },
-                                        _ -> g0
+                                        _ -> git_prefix_write_status
                                     };
-                                    let g2: u8 = match g1 == RENDER_OK {
+                                    let byte_32_write_status_2: u8 = match transport_write_status == RENDER_OK {
                                         true -> writer_push_byte(writer, buffer, 32u8),
-                                        _ -> g1
+                                        _ -> transport_write_status
                                     };
-                                    let g3: u8 = match g2 == RENDER_OK && labelled {
+                                    let label_user_write_status: u8 = match byte_32_write_status_2 == RENDER_OK && labelled {
                                         true -> writer_push(writer, buffer, @lbl_user[..]),
-                                        _ -> g2
+                                        _ -> byte_32_write_status_2
                                     };
-                                    let g4: u8 = match g3 == RENDER_OK {
+                                    let quoted_user_write_status: u8 = match label_user_write_status == RENDER_OK {
                                         true -> push_opt_quoted(writer, buffer, lineage.has_a, pool, lineage.a),
-                                        _ -> g3
+                                        _ -> label_user_write_status
                                     };
-                                    let g5: u8 = match g4 == RENDER_OK {
+                                    let byte_32_write_status_3: u8 = match quoted_user_write_status == RENDER_OK {
                                         true -> writer_push_byte(writer, buffer, 32u8),
-                                        _ -> g4
+                                        _ -> quoted_user_write_status
                                     };
-                                    let g6: u8 = match g5 == RENDER_OK && labelled {
+                                    let label_host_write_status: u8 = match byte_32_write_status_3 == RENDER_OK && labelled {
                                         true -> writer_push(writer, buffer, @lbl_host[..]),
-                                        _ -> g5
+                                        _ -> byte_32_write_status_3
                                     };
-                                    let g7: u8 = match g6 == RENDER_OK {
+                                    let pool_write_status_2: u8 = match label_host_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.b.start..lineage.b.start + lineage.b.len]),
-                                        _ -> g6
+                                        _ -> label_host_write_status
                                     };
-                                    let g8: u8 = match g7 == RENDER_OK {
+                                    let byte_32_write_status_4: u8 = match pool_write_status_2 == RENDER_OK {
                                         true -> writer_push_byte(writer, buffer, 32u8),
-                                        _ -> g7
+                                        _ -> pool_write_status_2
                                     };
-                                    let g9: u8 = match g8 == RENDER_OK && labelled {
+                                    let label_port_write_status: u8 = match byte_32_write_status_4 == RENDER_OK && labelled {
                                         true -> writer_push(writer, buffer, @lbl_port[..]),
-                                        _ -> g8
+                                        _ -> byte_32_write_status_4
                                     };
-                                    let g10: u8 = match g9 == RENDER_OK {
+                                    let port_write_status: u8 = match label_port_write_status == RENDER_OK {
                                         true -> push_opt_u16(writer, buffer, lineage.has_port, lineage.port),
-                                        _ -> g9
+                                        _ -> label_port_write_status
                                     };
-                                    let g11: u8 = match g10 == RENDER_OK {
+                                    let byte_32_write_status_5: u8 = match port_write_status == RENDER_OK {
                                         true -> writer_push_byte(writer, buffer, 32u8),
-                                        _ -> g10
+                                        _ -> port_write_status
                                     };
-                                    let g12: u8 = match g11 == RENDER_OK && labelled {
+                                    let label_path_write_status: u8 = match byte_32_write_status_5 == RENDER_OK && labelled {
                                         true -> writer_push(writer, buffer, @lbl_path[..]),
-                                        _ -> g11
+                                        _ -> byte_32_write_status_5
                                     };
-                                    match g12 == RENDER_OK {
+                                    match label_path_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.c.start..lineage.c.start + lineage.c.len]),
-                                        _ -> g12
+                                        _ -> label_path_write_status
                                     }
                                 }
                             }
@@ -873,18 +873,18 @@ public machine render_source_lineage(
                             match lineage.a.start <= pool.length && lineage.a.len <= pool.length - lineage.a.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let b0: u8 = writer_push(writer, buffer, @p_b[..]);
-                                    let b1: u8 = match b0 == RENDER_OK {
+                                    let bundled_prefix_write_status: u8 = writer_push(writer, buffer, @p_b[..]);
+                                    let pool_write_status_3: u8 = match bundled_prefix_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.a.start..lineage.a.start + lineage.a.len]),
-                                        _ -> b0
+                                        _ -> bundled_prefix_write_status
                                     };
-                                    let b2: u8 = match b1 == RENDER_OK {
+                                    let library_label_write_status: u8 = match pool_write_status_3 == RENDER_OK {
                                         true -> writer_push(writer, buffer, @p_lib[..]),
-                                        _ -> b1
+                                        _ -> pool_write_status_3
                                     };
-                                    match b2 == RENDER_OK {
+                                    match library_label_write_status == RENDER_OK {
                                         true -> writer_push_hex(writer, buffer, @lineage.digest[..]),
-                                        _ -> b2
+                                        _ -> library_label_write_status
                                     }
                                 }
                             }
@@ -894,10 +894,10 @@ public machine render_source_lineage(
                             match lineage.a.start <= pool.length && lineage.a.len <= pool.length - lineage.a.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let first_value: u8 = writer_push(writer, buffer, @place[..]);
-                                    match first_value == RENDER_OK {
+                                    let place_write_status: u8 = writer_push(writer, buffer, @place[..]);
+                                    match place_write_status == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.a.start..lineage.a.start + lineage.a.len]),
-                                        _ -> first_value
+                                        _ -> place_write_status
                                     }
                                 }
                             }
@@ -907,10 +907,10 @@ public machine render_source_lineage(
                             match lineage.a.start <= pool.length && lineage.a.len <= pool.length - lineage.a.start {
                                 false -> RENDER_ERR_CAPACITY,
                                 _ -> {
-                                    let first_arg_2: u8 = writer_push(writer, buffer, @prefix[..]);
-                                    match first_arg_2 == RENDER_OK {
+                                    let first_argument_2: u8 = writer_push(writer, buffer, @prefix[..]);
+                                    match first_argument_2 == RENDER_OK {
                                         true -> writer_push_quoted(writer, buffer, @pool[lineage.a.start..lineage.a.start + lineage.a.len]),
-                                        _ -> first_arg_2
+                                        _ -> first_argument_2
                                     }
                                 }
                             }
@@ -935,9 +935,9 @@ public machine measure_package_key(
     git_fields: u8
 ) -> RenderMeasureResult {
     let lineage_m: RenderMeasureResult = measure_source_lineage(pool, lineage, git_fields);
-    let m0: RenderMeasureResult = add_measure(lineage_m, prefix.length);
-    let m1: RenderMeasureResult = add_measure(m0, 67u64); // 3 spaces + 64 hex chars
-    combine_measure(m1, measure_quoted_bytes(name))
+    let render_measure_result: RenderMeasureResult = add_measure(lineage_m, prefix.length);
+    let render_measure_result_2: RenderMeasureResult = add_measure(render_measure_result, 67u64); // 3 spaces + 64 hex chars
+    combine_measure(render_measure_result_2, measure_quoted_bytes(name))
 }
 
 // Mirrors `rendering.rs::package_key`.
@@ -958,30 +958,30 @@ public machine render_package_key(
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
                 false -> RENDER_ERR_CAPACITY,
                 _ -> {
-                    let s0: u8 = writer_push(writer, buffer, prefix);
-                    let s1: u8 = match s0 == RENDER_OK {
+                    let prefix_write_status: u8 = writer_push(writer, buffer, prefix);
+                    let byte_32_write_status: u8 = match prefix_write_status == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 32u8),
-                        _ -> s0
+                        _ -> prefix_write_status
                     };
-                    let s2: u8 = match s1 == RENDER_OK {
+                    let name_write_status: u8 = match byte_32_write_status == RENDER_OK {
                         true -> writer_push_quoted(writer, buffer, name),
-                        _ -> s1
+                        _ -> byte_32_write_status
                     };
-                    let s3: u8 = match s2 == RENDER_OK {
+                    let byte_32_write_status_2: u8 = match name_write_status == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 32u8),
-                        _ -> s2
+                        _ -> name_write_status
                     };
-                    let s4: u8 = match s3 == RENDER_OK {
+                    let key_digest_write_status: u8 = match byte_32_write_status_2 == RENDER_OK {
                         true -> writer_push_hex(writer, buffer, @key_digest[..]),
-                        _ -> s3
+                        _ -> byte_32_write_status_2
                     };
-                    let s5: u8 = match s4 == RENDER_OK {
+                    let byte_32_write_status_3: u8 = match key_digest_write_status == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 32u8),
-                        _ -> s4
+                        _ -> key_digest_write_status
                     };
-                    match s5 == RENDER_OK {
+                    match byte_32_write_status_3 == RENDER_OK {
                         true -> render_source_lineage(writer, buffer, pool, lineage, git_fields),
-                        _ -> s5
+                        _ -> byte_32_write_status_3
                     }
                 }
             }
@@ -997,13 +997,13 @@ public machine measure_resolution(
     let selected_outcome: RenderMeasureResult = match !valid {
         true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
         _ -> {
-            let suffix_len: u64 = match outcome.kind {
+            let suffix_length: u64 = match outcome.kind {
                 0u8 -> 12u64 + (outcome.commit_len * 2u64) + 6u64 + (outcome.tree_len * 2u64) + 9u64 + 64u64 + 1u64,
                 1u8 -> 17u64 + 64u64 + 1u64,
                 2u8 -> 19u64 + 64u64 + 1u64,
                 _ -> 15u64 + 64u64 + 1u64
             };
-            add_measure(RenderMeasureResult { status: RENDER_OK, bytes: prefix.length }, suffix_len)
+            add_measure(RenderMeasureResult { status: RENDER_OK, bytes: prefix.length }, suffix_length)
         }
     };
     selected_outcome
@@ -1023,8 +1023,8 @@ public machine render_resolution(
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
                 false -> RENDER_ERR_CAPACITY,
                 _ -> {
-                    let s0: u8 = writer_push(writer, buffer, prefix);
-                    let s1: u8 = match s0 == RENDER_OK {
+                    let prefix_write_status: u8 = writer_push(writer, buffer, prefix);
+                    let s1: u8 = match prefix_write_status == RENDER_OK {
                         true ->
                             match outcome.kind {
                                 0u8 -> {
@@ -1034,26 +1034,26 @@ public machine render_resolution(
                                             let p_c: [u8; 12] = " git commit ";
                                             let p_t: [u8; 6] = " tree ";
                                             let p_ct: [u8; 9] = " content ";
-                                            let g0: u8 = writer_push(writer, buffer, @p_c[..]);
-                                            let g1: u8 = match g0 == RENDER_OK {
+                                            let commit_label_write_status: u8 = writer_push(writer, buffer, @p_c[..]);
+                                            let commit_write_status: u8 = match commit_label_write_status == RENDER_OK {
                                                 true -> writer_push_hex(writer, buffer, @outcome.commit[0u64..outcome.commit_len]),
-                                                _ -> g0
+                                                _ -> commit_label_write_status
                                             };
-                                            let g2: u8 = match g1 == RENDER_OK {
+                                            let tree_label_write_status: u8 = match commit_write_status == RENDER_OK {
                                                 true -> writer_push(writer, buffer, @p_t[..]),
-                                                _ -> g1
+                                                _ -> commit_write_status
                                             };
-                                            let g3: u8 = match g2 == RENDER_OK {
+                                            let tree_write_status: u8 = match tree_label_write_status == RENDER_OK {
                                                 true -> writer_push_hex(writer, buffer, @outcome.tree[0u64..outcome.tree_len]),
-                                                _ -> g2
+                                                _ -> tree_label_write_status
                                             };
-                                            let g4: u8 = match g3 == RENDER_OK {
+                                            let content_label_write_status: u8 = match tree_write_status == RENDER_OK {
                                                 true -> writer_push(writer, buffer, @p_ct[..]),
-                                                _ -> g3
+                                                _ -> tree_write_status
                                             };
-                                            match g4 == RENDER_OK {
+                                            match content_label_write_status == RENDER_OK {
                                                 true -> writer_push_hex(writer, buffer, @outcome.content[..]),
-                                                _ -> g4
+                                                _ -> content_label_write_status
                                             }
                                         }
                                     }
@@ -1083,7 +1083,7 @@ public machine render_resolution(
                                     }
                                 }
                             },
-                        _ -> s0
+                        _ -> prefix_write_status
                     };
                     match s1 == RENDER_OK {
                         true -> writer_push_byte(writer, buffer, 10u8),

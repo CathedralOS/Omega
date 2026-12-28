@@ -321,9 +321,9 @@ impl Selector<'_> {
     // binary exponentiation steps, consuming `count_reg` and clobbering `tmp_reg`.
     pub(super) fn emit_pow2_scale(
         &mut self,
-        value_reg: Register,
-        count_reg: Register,
-        tmp_reg: Register,
+        value_register: Register,
+        count_register: Register,
+        temporary_register: Register,
         max_shift: u32,
     ) {
         for shift in [32u32, 16, 8, 4, 2, 1] {
@@ -332,11 +332,11 @@ impl Selector<'_> {
             }
             let skip = self.label();
             self.code.extend([
-                Instruction::Imm(tmp_reg, u64::from(shift)),
-                Instruction::JumpLess(count_reg, tmp_reg, skip),
-                Instruction::Sub(count_reg, tmp_reg),
-                Instruction::Imm(tmp_reg, 1u64 << shift),
-                Instruction::Mul(value_reg, tmp_reg),
+                Instruction::Imm(temporary_register, u64::from(shift)),
+                Instruction::JumpLess(count_register, temporary_register, skip),
+                Instruction::Sub(count_register, temporary_register),
+                Instruction::Imm(temporary_register, 1u64 << shift),
+                Instruction::Mul(value_register, temporary_register),
                 Instruction::Label(skip),
             ]);
         }
@@ -348,11 +348,11 @@ impl Selector<'_> {
     // stops once `exp_reg == floor`. Clobbers `tmp_reg`.
     pub(super) fn emit_normalize_up(
         &mut self,
-        sig_reg: Register,
-        exp_reg: Register,
+        signature_register: Register,
+        exp_register: Register,
         target: u64,
         min_exp: Option<u64>,
-        tmp_reg: Register,
+        temporary_register: Register,
     ) {
         let target_bits = target.trailing_zeros();
         for shift in [32u32, 16, 8, 4, 2, 1] {
@@ -362,20 +362,20 @@ impl Selector<'_> {
             let threshold = (target >> (shift - 1)) - 1;
             let skip = self.label();
             self.code.extend([
-                Instruction::Imm(tmp_reg, threshold),
-                Instruction::JumpLess(tmp_reg, sig_reg, skip),
+                Instruction::Imm(temporary_register, threshold),
+                Instruction::JumpLess(temporary_register, signature_register, skip),
             ]);
             if let Some(floor) = min_exp {
                 self.code.extend([
-                    Instruction::Imm(tmp_reg, floor + u64::from(shift)),
-                    Instruction::JumpLess(exp_reg, tmp_reg, skip),
+                    Instruction::Imm(temporary_register, floor + u64::from(shift)),
+                    Instruction::JumpLess(exp_register, temporary_register, skip),
                 ]);
             }
             self.code.extend([
-                Instruction::Imm(tmp_reg, 1u64 << shift),
-                Instruction::Mul(sig_reg, tmp_reg),
-                Instruction::Imm(tmp_reg, u64::from(shift)),
-                Instruction::Sub(exp_reg, tmp_reg),
+                Instruction::Imm(temporary_register, 1u64 << shift),
+                Instruction::Mul(signature_register, temporary_register),
+                Instruction::Imm(temporary_register, u64::from(shift)),
+                Instruction::Sub(exp_register, temporary_register),
                 Instruction::Label(skip),
             ]);
         }
@@ -386,11 +386,11 @@ impl Selector<'_> {
     // (initialized to `1`) and adding `s` to `exp_reg`. Clobbers `tmp_reg`.
     pub(super) fn emit_normalize_down_with_div(
         &mut self,
-        val_reg: Register,
-        exp_reg: Register,
-        div_reg: Register,
+        value_register: Register,
+        exp_register: Register,
+        div_register: Register,
         prec: u32,
-        tmp_reg: Register,
+        temporary_register: Register,
     ) {
         for shift in [32u32, 16, 8, 4, 2, 1] {
             if prec + shift > 62 {
@@ -400,13 +400,13 @@ impl Selector<'_> {
             let factor = 1u64 << shift;
             let skip = self.label();
             self.code.extend([
-                Instruction::Imm(tmp_reg, threshold),
-                Instruction::JumpLess(val_reg, tmp_reg, skip),
-                Instruction::Imm(tmp_reg, factor),
-                Instruction::Div(val_reg, tmp_reg),
-                Instruction::Mul(div_reg, tmp_reg),
-                Instruction::Imm(tmp_reg, u64::from(shift)),
-                Instruction::Add(exp_reg, tmp_reg),
+                Instruction::Imm(temporary_register, threshold),
+                Instruction::JumpLess(value_register, temporary_register, skip),
+                Instruction::Imm(temporary_register, factor),
+                Instruction::Div(value_register, temporary_register),
+                Instruction::Mul(div_register, temporary_register),
+                Instruction::Imm(temporary_register, u64::from(shift)),
+                Instruction::Add(exp_register, temporary_register),
                 Instruction::Label(skip),
             ]);
         }
@@ -445,12 +445,12 @@ impl Selector<'_> {
         let signed = target.is_signed();
         let bits = target.bits();
         let saturating = domain == IeeeFloatToIntegerDomain::Saturating;
-        let min_val: u64 = if signed {
+        let minimum_value: u64 = if signed {
             (-1i64 << (bits - 1)) as u64
         } else {
             0
         };
-        let max_val: u64 = if signed {
+        let maximum_value: u64 = if signed {
             (1u64 << (bits - 1)) - 1
         } else if bits == 64 {
             u64::MAX
@@ -522,7 +522,7 @@ impl Selector<'_> {
             }
             self.code.extend([
                 Instruction::Label(exact_min),
-                Instruction::Imm(FLOAT_OUT, min_val),
+                Instruction::Imm(FLOAT_OUT, minimum_value),
                 Instruction::Jump(done),
             ]);
         }
@@ -579,10 +579,10 @@ impl Selector<'_> {
                 Instruction::Label(is_inf),
                 Instruction::JumpZero(TEMP1, overflow),
                 Instruction::Label(underflow),
-                Instruction::Imm(FLOAT_OUT, min_val),
+                Instruction::Imm(FLOAT_OUT, minimum_value),
                 Instruction::Jump(done),
                 Instruction::Label(overflow),
-                Instruction::Imm(FLOAT_OUT, max_val),
+                Instruction::Imm(FLOAT_OUT, maximum_value),
                 Instruction::Jump(done),
             ]);
         } else {

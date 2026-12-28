@@ -67,11 +67,11 @@ pub(super) fn emit_nat_isqrt_ops(
             let e2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_succ, (var s)))),
                 (call core.int_mul, (var s), ss), (call core.int_add, s2, (var s)),
                 (call mul_laws.int_mul_succ_right, (var s), (var s)));
-            let e4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
+            let congruence_proof_4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
                 (call core.int_add, (call core.int_add, s2, (var s)), (var s)),
                 (call core.int_add, s2, (call core.int_add, (var s), (var s))),
                 (call order_laws.int_add_assoc, s2, (var s), (var s)));
-            let e5 = (cong int_type, int_type,
+            let congruence_proof_5 = (cong int_type, int_type,
                 (lam [_w: int_type]
                     (call core.int_succ, (call core.int_add, (call core.int_mul, (var s), (var s)), (var _w)))),
                 (call core.int_add, (var s), (var s)), ds,
@@ -80,8 +80,8 @@ pub(super) fn emit_nat_isqrt_ops(
                 [(call core.int_add, (call core.int_mul, (var s), ss), ss), (call mul_laws.int_mul_succ_left, (var s), ss)],
                 [(call core.int_add, (call core.int_add, s2, (var s)), ss), e2],
                 [(call core.int_succ, (call core.int_add, (call core.int_add, s2, (var s)), (var s))), (call order_laws.int_add_succ_right, (call core.int_add, s2, (var s)), (var s))],
-                [(call core.int_succ, (call core.int_add, s2, (call core.int_add, (var s), (var s)))), e4],
-                [(call core.int_succ, (call core.int_add, s2, ds)), e5])
+                [(call core.int_succ, (call core.int_add, s2, (call core.int_add, (var s), (var s)))), congruence_proof_4],
+                [(call core.int_succ, (call core.int_add, s2, ds)), congruence_proof_5])
         }
     }?;
 
@@ -98,10 +98,10 @@ pub(super) fn emit_nat_isqrt_ops(
                 builder.lam("_", nat_pair_type, |builder| builder.type_n(0)),
                 builder.lam("s", nat_type, |builder| {
                     builder.lam("r", nat_type, |builder| {
-                        let a2 = builder.shift(left_term, 0, 2);
+                        let shifted_term_2 = builder.shift(left_term, 0, 2);
                         let ns = builder.app1(core.int_nonneg, builder.var("s"));
                         let nr = builder.app1(core.int_nonneg, builder.var("r"));
-                        let na = builder.app1(core.int_nonneg, a2);
+                        let na = builder.app1(core.int_nonneg, shifted_term_2);
                         builder.sigma(
                             "_1",
                             builder.id(
@@ -163,7 +163,7 @@ pub(super) fn emit_nat_isqrt_ops(
                                 (arrow (id two, (shift eq_b, 0, 1), (var fl)),
                                     (expr isqrt_spec_ty(builder, kernel_term!(builder, (call core.nat_succ, (var "a'"))), next_pair)))
                             });
-                            let br0 = (lam [hf: (id two, eq_b, (two_zero))] {
+                            let lambda_term_0 = (lam [hf: (id two, eq_b, (two_zero))] {
                                 let ns = (call core.int_nonneg, (var s));
                                 let nr = (call core.int_nonneg, (var r));
                                 let s2 = (call core.int_mul, ns, ns);
@@ -176,7 +176,7 @@ pub(super) fn emit_nat_isqrt_ops(
                                         (call order_laws.int_add_succ_right, s2, nr), e2),
                                     (call nat_le_neq_to_lt, (var r), (call core.nat_double, (var s)), (snd (var hsr)), (var hf)))
                             });
-                            let br1 = (lam [ht: (id two, eq_b, (two_one))] {
+                            let lambda_term_1 = (lam [ht: (id two, eq_b, (two_one))] {
                                 let ns = (call core.int_nonneg, (var s));
                                 let nss = (call core.int_nonneg, (call core.nat_succ, (var s)));
                                 let nr = (call core.int_nonneg, (var r));
@@ -189,17 +189,17 @@ pub(super) fn emit_nat_isqrt_ops(
                                     (lam [_w: int_type]
                                         (call core.int_succ, (call core.int_add, (shift s2, 0, 1), (var _w)))),
                                     ds, nr, (sym int_type, nr, ds, nr_eq_ds));
-                                let e4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_add, s2, nr),
+                                let congruence_proof_4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_add, s2, nr),
                                     (call core.int_nonneg, (var "a'")), (fst (var hsr)));
                                 (pair
                                     (trans_chain int_type, (call core.int_add, (call core.int_mul, nss, nss), (decl core.int_zero)),
                                         [(call core.int_mul, nss, nss), (call order_laws.int_add_zero_right, (call core.int_mul, nss, nss))],
                                         [(call core.int_succ, (call core.int_add, s2, ds)), (call int_succ_sq, ns)],
                                         [(call core.int_succ, (call core.int_add, s2, nr)), e3],
-                                        [(call core.int_nonneg, (call core.nat_succ, (var "a'"))), e4]),
+                                        [(call core.int_nonneg, (call core.nat_succ, (var "a'"))), congruence_proof_4]),
                                     (call nat_nonneg, (call core.nat_double, (call core.nat_succ, (var s)))))
                             });
-                            (apply (case_two mt, br0, br1, eq_b), (refl two, eq_b))
+                            (apply (case_two mt, lambda_term_0, lambda_term_1, eq_b), (refl two, eq_b))
                         })
                     });
                     (apply nprec, mnp, br, (call nat_isqrt_rem, (var "a'")), (var ih))
@@ -241,29 +241,29 @@ pub(super) fn emit_nat_isqrt_ops(
                 let ns2 = (call core.int_nonneg, (var s2));
                 let nr2 = (call core.int_nonneg, (var r2));
                 let s1p1 = (call core.int_add, ns1, (decl core.int_one));
-                let s1_sq = (call core.int_mul, ns1, ns1);
+                let integer_product_1 = (call core.int_mul, ns1, ns1);
                 let s2_sq = (call core.int_mul, ns2, ns2);
-                let ds1 = (call core.int_double, ns1);
-                let lhs = (call core.int_add, s1_sq, nr1);
-                let mid = (call core.int_add, s1_sq, ds1);
-                let rhs = (call core.int_add, s2_sq, nr2);
+                let doubled_integer_1 = (call core.int_double, ns1);
+                let lhs = (call core.int_add, integer_product_1, nr1);
+                let mid = (call core.int_add, integer_product_1, doubled_integer_1);
+                let right_term = (call core.int_add, s2_sq, nr2);
                 let p2 = (call order_laws.int_eq_to_le, (call core.int_add, mid, (decl core.int_one)), (call core.int_mul, s1p1, s1p1),
                     (sym int_type, (call core.int_mul, s1p1, s1p1), (call core.int_succ, mid), (call int_succ_sq, ns1)));
-                let p12 = (call order_laws.int_le_lt_trans, lhs, mid, (call core.int_mul, s1p1, s1p1),
-                    (call order_laws.int_add_monotone_both, s1_sq, s1_sq, nr1, ds1, (call order_laws.int_le_refl, s1_sq), (var hr1)),
+                let multi_argument_application_12 = (call order_laws.int_le_lt_trans, lhs, mid, (call core.int_mul, s1p1, s1p1),
+                    (call order_laws.int_add_monotone_both, integer_product_1, integer_product_1, nr1, doubled_integer_1, (call order_laws.int_le_refl, integer_product_1), (var hr1)),
                     p2);
-                let p3 = (call order_laws.int_le_trans, (call core.int_mul, s1p1, s1p1), (call core.int_mul, s1p1, ns2), s2_sq,
+                let multi_argument_application_3 = (call order_laws.int_le_trans, (call core.int_mul, s1p1, s1p1), (call core.int_mul, s1p1, ns2), s2_sq,
                     (call mul_laws.int_mul_le_mono_left, s1p1, s1p1, ns2, (call nat_nonneg, (call core.nat_succ, (var s1))),
                         (var hss)),
                     (call mul_laws.int_mul_le_mono_right, s1p1, ns2, ns2, (call nat_nonneg, (var s2)), (var hss)));
                 let p4_raw = (call order_laws.int_add_monotone_both, s2_sq, s2_sq, (decl core.int_zero), nr2,
                     (call order_laws.int_le_refl, s2_sq), (call nat_nonneg, (var r2)));
-                let p4 = (call order_laws.int_le_subst_left, (call core.int_add, s2_sq, (decl core.int_zero)), s2_sq, rhs,
+                let p4 = (call order_laws.int_le_subst_left, (call core.int_add, s2_sq, (decl core.int_zero)), s2_sq, right_term,
                     (call order_laws.int_add_zero_right, s2_sq), p4_raw);
-                let lt_rhs = (call order_laws.int_lt_le_trans, lhs, (call core.int_mul, s1p1, s1p1), rhs, p12,
-                    (call order_laws.int_le_trans, (call core.int_mul, s1p1, s1p1), s2_sq, rhs, p3, p4));
+                let lt_rhs = (call order_laws.int_lt_le_trans, lhs, (call core.int_mul, s1p1, s1p1), right_term, multi_argument_application_12,
+                    (call order_laws.int_le_trans, (call core.int_mul, s1p1, s1p1), s2_sq, right_term, multi_argument_application_3, p4));
                 (call order_laws.int_lt_irrefl, lhs,
-                    (call order_laws.int_lt_subst_right, lhs, rhs, lhs, (sym int_type, lhs, rhs, (var heq)), lt_rhs))
+                    (call order_laws.int_lt_subst_right, lhs, right_term, lhs, (sym int_type, lhs, right_term, (var heq)), lt_rhs))
             })
         }
     }?;
@@ -303,10 +303,10 @@ pub(super) fn emit_nat_isqrt_ops(
                         let nr = (call core.int_nonneg, (var r));
                         let sum0 = (call core.int_add, (call core.int_mul, ns0, ns0), nr0);
                         let sum1 = (call core.int_add, (call core.int_mul, ns, ns), nr);
-                        let eq_01 = (trans int_type, sum0, na, sum1, (fst (var h0)), (sym int_type, sum1, na, (var heq)));
+                        let transitivity_proof_01 = (trans int_type, sum0, na, sum1, (fst (var h0)), (sym int_type, sum1, na, (var heq)));
                         let eq_s = (call nat_eq_from_not_lt, (var s0), (var s),
-                            (call isqrt_no_lt, (var s0), (var r0), (var s), (var r), eq_01, (snd (var h0))),
-                            (call isqrt_no_lt, (var s), (var r), (var s0), (var r0), (sym int_type, sum0, sum1, eq_01), (var hr)));
+                            (call isqrt_no_lt, (var s0), (var r0), (var s), (var r), transitivity_proof_01, (snd (var h0))),
+                            (call isqrt_no_lt, (var s), (var r), (var s0), (var r0), (sym int_type, sum0, sum1, transitivity_proof_01), (var hr)));
                         let sq_eq = (cong nat_type, int_type,
                             (lam [_w: nat_type] { let nw = (call core.int_nonneg, (var _w)); (call core.int_mul, nw, nw) }),
                             (var s0), (var s), eq_s);
@@ -316,7 +316,7 @@ pub(super) fn emit_nat_isqrt_ops(
                                     (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift nr0, 0, 1))),
                                         (call core.int_mul, ns, ns), (call core.int_mul, ns0, ns0),
                                         (sym int_type, (call core.int_mul, ns0, ns0), (call core.int_mul, ns, ns), sq_eq)),
-                                    eq_01)));
+                                    transitivity_proof_01)));
                         (trans nat_pair_type, (call np_mk, (var s0), (var r0)), (call np_mk, (var s), (var r0)),
                             (call np_mk, (var s), (var r)),
                             (cong nat_type, nat_pair_type, (lam [_w: nat_type] (call np_mk, (var _w), (var r0))), (var s0), (var s), eq_s),

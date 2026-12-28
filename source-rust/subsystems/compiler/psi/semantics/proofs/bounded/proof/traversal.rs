@@ -175,7 +175,7 @@ pub(super) fn check_node(
     root_validated: bool,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
-    let root_ptr = proof as *const ProofNode as usize;
+    let root_pointer = proof as *const ProofNode as usize;
     // Leaf proofs have no children and never open a local scope, so we check
     // them directly without allocating the traversal stack or memoization set.
     if is_leaf_rule(&proof.rule) {
@@ -229,7 +229,7 @@ pub(super) fn check_node(
                     ambient: ambient_assumptions,
                     local: &local_assumptions,
                 };
-                if !(root_validated && node_address == root_ptr)
+                if !(root_validated && node_address == root_pointer)
                     && !assumptions.cites_validated_premise(proof, semantic_axioms)
                 {
                     context

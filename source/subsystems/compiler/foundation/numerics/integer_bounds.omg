@@ -143,27 +143,27 @@ machine eval_integer_bound_binary(
             }
         },
         5u8 -> {
-            let c0: CheckedI64 = checked_mul_i64(ll, rl);
-            let c1: CheckedI64 = checked_mul_i64(ll, rh);
-            let c2: CheckedI64 = checked_mul_i64(lh, rl);
-            let c3: CheckedI64 = checked_mul_i64(lh, rh);
-            match c0.ok && c1.ok && c2.ok && c3.ok {
+            let checked_i64: CheckedI64 = checked_mul_i64(ll, rl);
+            let checked_i64_step_2: CheckedI64 = checked_mul_i64(ll, rh);
+            let checked_i64_step_3: CheckedI64 = checked_mul_i64(lh, rl);
+            let checked_i64_step_4: CheckedI64 = checked_mul_i64(lh, rh);
+            match checked_i64.ok && checked_i64_step_2.ok && checked_i64_step_3.ok && checked_i64_step_4.ok {
                 true -> {
-                    let min_a: i64 = match c0.value <= c1.value {
-                        true -> c0.value,
-                        false -> c1.value
+                    let min_a: i64 = match checked_i64.value <= checked_i64_step_2.value {
+                        true -> checked_i64.value,
+                        false -> checked_i64_step_2.value
                     };
-                    let max_a: i64 = match c0.value <= c1.value {
-                        true -> c1.value,
-                        false -> c0.value
+                    let max_a: i64 = match checked_i64.value <= checked_i64_step_2.value {
+                        true -> checked_i64_step_2.value,
+                        false -> checked_i64.value
                     };
-                    let min_b: i64 = match c2.value <= c3.value {
-                        true -> c2.value,
-                        false -> c3.value
+                    let min_b: i64 = match checked_i64_step_3.value <= checked_i64_step_4.value {
+                        true -> checked_i64_step_3.value,
+                        false -> checked_i64_step_4.value
                     };
-                    let max_b: i64 = match c2.value <= c3.value {
-                        true -> c3.value,
-                        false -> c2.value
+                    let max_b: i64 = match checked_i64_step_3.value <= checked_i64_step_4.value {
+                        true -> checked_i64_step_4.value,
+                        false -> checked_i64_step_3.value
                     };
                     BoundsEvalResult {
                         status: BOUNDS_OK,
@@ -334,14 +334,17 @@ public machine evaluate_integer_bounds(
     ) -> BoundsEvalResult
         requires obs_present.length == obs_values.length
     {
-        let outcome: BoundsEvalResult = match state.kind {
-            0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
-            1u8 ->
-                match state.low > state.high {
-                    true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 },
-                    false -> BoundsEvalResult { status: BOUNDS_OK, low: state.low, high: state.high }
-                },
-            2u8 -> {
+        let outcome: BoundsEvalResult = match
+        state.kind {
+            0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 }, 1u8 -> match
+            state.low > state.high {
+                true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 }, false -> BoundsEvalResult {
+                    status: BOUNDS_OK,
+                    low: state.low,
+                    high: state.high
+                }
+            }
+            , 2u8 -> {
                 let oi: u64 = state.obs_index as u64;
                 match oi < obs_present.length && obs_present[oi] {
                     true -> {
@@ -354,9 +357,9 @@ public machine evaluate_integer_bounds(
                             high: 0i64
                         }
                 }
-            },
-            _ -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 }
-        };
+            }, _ -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 }
+        }
+        ;
         outcome
     }
 
@@ -477,27 +480,27 @@ public machine evaluate_integer_bounds(
                 }
             },
             5u8 -> {
-                let c0: CheckedI64 = checked_mul_i64(ll, rl);
-                let c1: CheckedI64 = checked_mul_i64(ll, rh);
-                let c2: CheckedI64 = checked_mul_i64(lh, rl);
-                let c3: CheckedI64 = checked_mul_i64(lh, rh);
-                match c0.ok && c1.ok && c2.ok && c3.ok {
+                let checked_i64: CheckedI64 = checked_mul_i64(ll, rl);
+                let checked_i64_step_2: CheckedI64 = checked_mul_i64(ll, rh);
+                let checked_i64_step_3: CheckedI64 = checked_mul_i64(lh, rl);
+                let checked_i64_step_4: CheckedI64 = checked_mul_i64(lh, rh);
+                match checked_i64.ok && checked_i64_step_2.ok && checked_i64_step_3.ok && checked_i64_step_4.ok {
                     true -> {
-                        let min_a: i64 = match c0.value <= c1.value {
-                            true -> c0.value,
-                            false -> c1.value
+                        let min_a: i64 = match checked_i64.value <= checked_i64_step_2.value {
+                            true -> checked_i64.value,
+                            false -> checked_i64_step_2.value
                         };
-                        let max_a: i64 = match c0.value <= c1.value {
-                            true -> c1.value,
-                            false -> c0.value
+                        let max_a: i64 = match checked_i64.value <= checked_i64_step_2.value {
+                            true -> checked_i64_step_2.value,
+                            false -> checked_i64.value
                         };
-                        let min_b: i64 = match c2.value <= c3.value {
-                            true -> c2.value,
-                            false -> c3.value
+                        let min_b: i64 = match checked_i64_step_3.value <= checked_i64_step_4.value {
+                            true -> checked_i64_step_3.value,
+                            false -> checked_i64_step_4.value
                         };
-                        let max_b: i64 = match c2.value <= c3.value {
-                            true -> c3.value,
-                            false -> c2.value
+                        let max_b: i64 = match checked_i64_step_3.value <= checked_i64_step_4.value {
+                            true -> checked_i64_step_4.value,
+                            false -> checked_i64_step_3.value
                         };
                         BoundsEvalResult {
                             status: BOUNDS_OK,

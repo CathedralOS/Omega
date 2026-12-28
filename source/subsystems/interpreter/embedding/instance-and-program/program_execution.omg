@@ -400,30 +400,31 @@ machine layout_arg_insert_if_new(
     seen_slots: @mutable [u16],
     entry_index: u64,
     identity: u64,
-    slot_pos: u64,
+    slot_position: u64,
     step: u64
 ) -> bool8
     requires entry_index < arguments.length
         && entry_index < LAYOUT_ARG_HASH_LIMIT
         && seen_slots.length >= LAYOUT_ARG_HASH_SLOTS
-        && slot_pos < LAYOUT_ARG_HASH_SLOTS
+        && slot_position < LAYOUT_ARG_HASH_SLOTS
         && step <= LAYOUT_ARG_HASH_SLOTS
     terminates by LAYOUT_ARG_HASH_SLOTS - step
 {
     let outcome: bool8 = match step == LAYOUT_ARG_HASH_SLOTS {
         true -> false,
         false -> {
-            let encoded: u64 = seen_slots[slot_pos] as u64;
+            let encoded: u64 = seen_slots[slot_position] as u64;
             match encoded == 0u64 {
                 true -> {
-                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                    seen_slots[slot_position] = (entry_index + 1u64) as u16;
                     false
                 },
                 false -> {
                     let stored: u64 = encoded - 1u64;
                     match stored < entry_index && arguments[stored].argument_identity == identity {
                         true -> true,
-                        false -> layout_arg_insert_if_new(arguments, seen_slots, entry_index, identity, (slot_pos + 1u64) & LAYOUT_ARG_HASH_MASK, step + 1u64)
+                        false ->
+                            layout_arg_insert_if_new(arguments, seen_slots, entry_index, identity, (slot_position + 1u64) & LAYOUT_ARG_HASH_MASK, step + 1u64)
                     }
                 }
             }

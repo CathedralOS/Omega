@@ -1,12 +1,12 @@
 // Port of `source-rust/subsystems/compiler/psi/types/qualifications/requirements.rs`.
 
 use {compiler_foundation}/numerics/slice_ordering.omg;
-use qualifications.omg as q;
+use qualifications.omg;
 
 public const NOT_FOUND: u64 = 18446744073709551615u64;
 
 machine find_domain_step(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_index: u64,
     domain_count: u64,
     semantic_domain: u64,
@@ -19,7 +19,7 @@ machine find_domain_step(
     let outcome: u64 = match domain_index == domain_count {
         true -> NOT_FOUND,
         false -> {
-            let row: |q|::StructuralDomainDecl = rows[domain_index];
+            let row: |qualifications|::StructuralDomainDecl = rows[domain_index];
             match row.semantic_domain == semantic_domain && row.carrier == carrier {
                 true -> domain_index,
                 false -> find_domain_step(rows, domain_index + 1u64, domain_count, semantic_domain, carrier)
@@ -31,7 +31,7 @@ machine find_domain_step(
 
 // Unique lookup by `(semantic_domain, carrier)`.
 public machine resolve_domain(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_count: u64,
     semantic_domain: u64,
     carrier: u64
@@ -214,7 +214,7 @@ machine complete_walk_domain(
 }
 
 machine enqueue_required_memberships(
-    row: |q|::StructuralDomainDecl,
+    row: |qualifications|::StructuralDomainDecl,
     required_pool: @[u64],
     pending_dom: @mutable [u64],
     pending_done: @mutable [bool8],
@@ -245,8 +245,8 @@ machine enqueue_required_memberships(
 }
 
 machine enter_walk_domain(
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
+    rows: @[|qualifications|::StructuralDomainDecl],
+    rows_length: u64,
     required_pool: @[u64],
     carrier: u64,
     domain: u64,
@@ -258,18 +258,18 @@ machine enter_walk_domain(
     node_cap: u64,
     counters: @mutable WalkCounters
 ) -> bool8
-    requires rows_len <= rows.length
+    requires rows_length <= rows.length
     requires pending_cap <= pending_dom.length
     requires pending_cap <= pending_done.length
     requires node_cap <= active.length
     requires node_cap <= node_domains.length
     reaches none
 {
-    let found_index: u64 = resolve_domain(rows, rows_len, domain, carrier);
-    let outcome: bool8 = match found_index < rows_len {
+    let found_index: u64 = resolve_domain(rows, rows_length, domain, carrier);
+    let outcome: bool8 = match found_index < rows_length {
         false -> false,
         true -> {
-            let row: |q|::StructuralDomainDecl = rows[found_index];
+            let row: |qualifications|::StructuralDomainDecl = rows[found_index];
             let node_length: u64 = counters.nodes_len;
             let active_length: u64 = counters.active_len;
             let current_pending: u64 = counters.pending_len;
@@ -296,12 +296,12 @@ const WALK_STEP_SKIP: u8 = 1u8;
 const WALK_STEP_ENTERED: u8 = 2u8;
 
 machine step_open_walk_domain(
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
+    rows: @[|qualifications|::StructuralDomainDecl],
+    rows_length: u64,
     required_pool: @[u64],
     carrier: u64,
     pruned: @[u64],
-    pruned_len: u64,
+    pruned_length: u64,
     domain: u64,
     pending_dom: @mutable [u64],
     pending_done: @mutable [bool8],
@@ -311,10 +311,10 @@ machine step_open_walk_domain(
     node_domains: @mutable [u64],
     node_cap: u64,
     counters: @mutable WalkCounters,
-    rem_nodes: u64
+    remaining_nodes: u64
 ) -> u8
-    requires rows_len <= rows.length
-    requires pruned_len <= pruned.length
+    requires rows_length <= rows.length
+    requires pruned_length <= pruned.length
     requires pending_cap <= pending_dom.length
     requires pending_cap <= pending_done.length
     requires node_cap <= active.length
@@ -322,7 +322,7 @@ machine step_open_walk_domain(
     requires node_cap <= node_domains.length
     reaches none
 {
-    let outcome: u8 = match contains_u64_step(pruned, 0u64, pruned_len, domain) {
+    let outcome: u8 = match contains_u64_step(pruned, 0u64, pruned_length, domain) {
         true -> WALK_STEP_SKIP,
         false -> {
             let active_length: u64 = counters.active_len;
@@ -334,9 +334,9 @@ machine step_open_walk_domain(
                     match contains_u64_step(visited, 0u64, visited_length, domain) {
                         true -> WALK_STEP_SKIP,
                         false ->
-                            match rem_nodes > 0u64 && enter_walk_domain(
+                            match remaining_nodes > 0u64 && enter_walk_domain(
                                     rows,
-                                    rows_len,
+                                    rows_length,
                                     required_pool,
                                     carrier,
                                     domain,
@@ -359,12 +359,12 @@ machine step_open_walk_domain(
 }
 
 machine walk_step(
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
+    rows: @[|qualifications|::StructuralDomainDecl],
+    rows_length: u64,
     required_pool: @[u64],
     carrier: u64,
     pruned: @[u64],
-    pruned_len: u64,
+    pruned_length: u64,
     pending_dom: @mutable [u64],
     pending_done: @mutable [bool8],
     pending_cap: u64,
@@ -374,11 +374,11 @@ machine walk_step(
     node_domains: @mutable [u64],
     node_cap: u64,
     counters: @mutable WalkCounters,
-    rem_nodes: u64,
+    remaining_nodes: u64,
     sp: u64
 ) -> bool8
-    requires rows_len <= rows.length
-    requires pruned_len <= pruned.length
+    requires rows_length <= rows.length
+    requires pruned_length <= pruned.length
     requires pending_cap <= MAX_CLOSURE_PENDING
     requires pending_cap <= pending_dom.length
     requires pending_cap <= pending_done.length
@@ -387,10 +387,10 @@ machine walk_step(
     requires node_cap <= active.length
     requires node_cap <= visited.length
     requires node_cap <= node_domains.length
-    requires rem_nodes <= node_cap
+    requires remaining_nodes <= node_cap
     requires sp <= pending_cap
     reaches none
-    terminates by pending_stride * rem_nodes + sp
+    terminates by pending_stride * remaining_nodes + sp
 {
     let selected_outcome: bool8 = match sp == 0u64 {
         true -> true,
@@ -408,11 +408,11 @@ machine walk_step(
                 false ->
                     step_open_walk_domain(
                         rows,
-                        rows_len,
+                        rows_length,
                         required_pool,
                         carrier,
                         pruned,
-                        pruned_len,
+                        pruned_length,
                         domain,
                         pending_dom,
                         pending_done,
@@ -422,18 +422,18 @@ machine walk_step(
                         node_domains,
                         node_cap,
                         counters,
-                        rem_nodes
+                        remaining_nodes
                     )
             };
             match outcome == WALK_STEP_SKIP {
                 true ->
                     walk_step(
                         rows,
-                        rows_len,
+                        rows_length,
                         required_pool,
                         carrier,
                         pruned,
-                        pruned_len,
+                        pruned_length,
                         pending_dom,
                         pending_done,
                         pending_cap,
@@ -443,22 +443,22 @@ machine walk_step(
                         node_domains,
                         node_cap,
                         counters,
-                        rem_nodes,
+                        remaining_nodes,
                         top
                     ),
                 false -> {
                     let next_sp: u64 = counters.pending_len;
-                    let can_continue: bool8 = outcome == WALK_STEP_ENTERED && rem_nodes > 0u64 && next_sp <= pending_cap && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp;
+                    let can_continue: bool8 = outcome == WALK_STEP_ENTERED && remaining_nodes > 0u64 && next_sp <= pending_cap && pending_stride * (remaining_nodes - 1u64) + next_sp < pending_stride * remaining_nodes + sp;
                     match can_continue {
                         false -> false,
                         true ->
                             walk_step(
                                 rows,
-                                rows_len,
+                                rows_length,
                                 required_pool,
                                 carrier,
                                 pruned,
-                                pruned_len,
+                                pruned_length,
                                 pending_dom,
                                 pending_done,
                                 pending_cap,
@@ -468,7 +468,7 @@ machine walk_step(
                                 node_domains,
                                 node_cap,
                                 counters,
-                                rem_nodes - 1u64,
+                                remaining_nodes - 1u64,
                                 next_sp
                             )
                     }
@@ -480,20 +480,20 @@ machine walk_step(
 }
 
 public machine domain_closure(
-    root: |q|::StructuralDomainDecl,
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
+    root: |qualifications|::StructuralDomainDecl,
+    rows: @[|qualifications|::StructuralDomainDecl],
+    rows_length: u64,
     required_pool: @[u64],
     pruned: @[u64],
-    pruned_len: u64,
+    pruned_length: u64,
     pending_dom: @mutable [u64],
     pending_done: @mutable [bool8],
     active: @mutable [u64],
     visited: @mutable [u64],
     node_domains_out: @mutable [u64]
 ) -> ClosureResult
-    requires rows_len <= rows.length
-    requires pruned_len <= pruned.length
+    requires rows_length <= rows.length
+    requires pruned_length <= pruned.length
     reaches none
 {
     let pending_cap: u64 = match pending_dom.length <= pending_done.length {
@@ -522,11 +522,11 @@ public machine domain_closure(
             pending_done[0u64] = false;
             let ok: bool8 = walk_step(
                 rows,
-                rows_len,
+                rows_length,
                 required_pool,
                 root.carrier,
                 pruned,
-                pruned_len,
+                pruned_length,
                 pending_dom,
                 pending_done,
                 pending_cap,
@@ -550,7 +550,7 @@ public machine domain_closure(
 }
 
 machine domain_is_locally_content_independent(
-    row: |q|::StructuralDomainDecl
+    row: |qualifications|::StructuralDomainDecl
 ) -> bool8 {
     row.complete_predicate_theory && row.has_truth_predicate && !row.has_byte_predicate && !row.has_content_projection
 }
@@ -566,7 +566,7 @@ machine sort_u64_slice_if_unsorted(
 }
 
 machine rows_ids_strictly_ascending(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     index: u64,
     domain_count: u64
 ) -> bool8
@@ -654,11 +654,11 @@ machine sort_key_index(
         let tail_count: u64 = heap_len - root;
         match tail_count > root + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
-                let largest: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - remaining_after_left;
+                let largest: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_len - (remaining_after_left - 1u64);
                         match key_index_less(array[left], array[right]) {
                             true -> right,
                             false -> left
@@ -732,9 +732,9 @@ machine find_unique_key(
     let outcome: u64 = match position < count {
         false -> count,
         true -> {
-            let dup_prev: bool8 = position > 0u64 && key_pair_eq(entries[position - 1u64], carrier, semantic_domain);
+            let duplicate_previous: bool8 = position > 0u64 && key_pair_eq(entries[position - 1u64], carrier, semantic_domain);
             let dup_next: bool8 = position + 1u64 < count && key_pair_eq(entries[position + 1u64], carrier, semantic_domain);
-            match dup_prev || dup_next {
+            match duplicate_previous || dup_next {
                 true -> count,
                 false -> position
             }
@@ -783,7 +783,7 @@ machine find_unique_key(
 // Propagate unsatisfied dependencies through the reverse edges. Caller-owned
 // storage bounds the graph. Report undersized buffers as a capacity error.
 public machine requirements_satisfy_u32(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     row_count: u64,
     required_pool: @[u64],
     local_ok: @[bool8],
@@ -829,7 +829,7 @@ public machine requirements_satisfy_u32(
                                 edge_count: edge_count
                             },
                         true -> {
-                            let seed_len: u64 = seed_pending_loop(@remaining[..], row_count, pending, 0u64, 0u64);
+                            let seed_length: u64 = seed_pending_loop(@remaining[..], row_count, pending, 0u64, 0u64);
                             match edge_count <= dep_nodes.length {
                                 false -> RequirementsSatisfyResult {
                                         status: REQ_SOLVE_ERR_CAPACITY,
@@ -837,7 +837,7 @@ public machine requirements_satisfy_u32(
                                         edge_count: edge_count
                                     },
                                 true -> {
-                                    kahn_pop_loop(row_count, @dep_head[..], @dep_nodes[..], edge_count, remaining, pending, answers, seed_len, row_count);
+                                    kahn_pop_loop(row_count, @dep_head[..], @dep_nodes[..], edge_count, remaining, pending, answers, seed_length, row_count);
                                     finalize_answers_loop(@remaining[..], row_count, answers, 0u64);
                                     RequirementsSatisfyResult {
                                         status: REQ_SOLVE_OK,
@@ -855,7 +855,7 @@ public machine requirements_satisfy_u32(
     outcome
 
     machine init_rows_loop(
-        decls: @[|q|::StructuralDomainDecl],
+        decls: @[|qualifications|::StructuralDomainDecl],
         count: u64,
         loc: @[bool8],
         keys: @mutable [DomainKeyIndex],
@@ -877,7 +877,7 @@ public machine requirements_satisfy_u32(
         match index < count {
             false -> {},
             true -> {
-                let row: |q|::StructuralDomainDecl = decls[index];
+                let row: |qualifications|::StructuralDomainDecl = decls[index];
                 keys[index] = DomainKeyIndex {
                     carrier: row.carrier,
                     semantic_domain: row.semantic_domain,
@@ -903,21 +903,21 @@ public machine requirements_satisfy_u32(
         match index < count {
             false -> {},
             true -> {
-                let prev: DomainKeyIndex = keys[index - 1u64];
+                let previous_domain_key_index: DomainKeyIndex = keys[index - 1u64];
                 let current: DomainKeyIndex = keys[index];
-                match prev.carrier == current.carrier && prev.semantic_domain == current.semantic_domain {
+                match previous_domain_key_index.carrier == current.carrier && previous_domain_key_index.semantic_domain == current.semantic_domain {
                     true -> {
-                        let first_param: u64 = prev.position as u64;
-                        let second_param: u64 = current.position as u64;
-                        match first_param < count {
+                        let first_parameter: u64 = previous_domain_key_index.position as u64;
+                        let second_parameter: u64 = current.position as u64;
+                        match first_parameter < count {
                             true -> {
-                                ans[first_param] = false;
+                                ans[first_parameter] = false;
                             },
                             false -> {}
                         };
-                        match second_param < count {
+                        match second_parameter < count {
                             true -> {
-                                ans[second_param] = false;
+                                ans[second_parameter] = false;
                             },
                             false -> {}
                         };
@@ -956,8 +956,8 @@ public machine requirements_satisfy_u32(
         let outcome: bool8 = match r_cur < r_end {
             false -> true,
             true -> {
-                let req_dom: u64 = req_pool[r_cur];
-                let found: u64 = find_unique_key(keys, count, carrier, req_dom);
+                let required_domain: u64 = req_pool[r_cur];
+                let found: u64 = find_unique_key(keys, count, carrier, required_domain);
                 match found < count {
                     false -> {
                         ans[cursor_position] = false;
@@ -965,15 +965,15 @@ public machine requirements_satisfy_u32(
                     },
                     true -> {
                         let dep_idx: u64 = keys[found].position as u64;
-                        let cur_rem: u32 = remaining[cursor_position];
-                        match dep_idx < count && $e_count < nodes.length && $e_count < 4294967295u64 && cur_rem < 4294967295u32 {
+                        let current_remaining: u32 = remaining[cursor_position];
+                        match dep_idx < count && $e_count < nodes.length && $e_count < 4294967295u64 && current_remaining < 4294967295u32 {
                             false -> false,
                             true -> {
                                 let edge_id: u64 = $e_count;
                                 nodes[edge_id] = DependentEdgeNode { dependent: cursor_position as u32, next_node: heads[dep_idx] };
                                 heads[dep_idx] = edge_id as u32;
                                 $e_count = edge_id + 1u64;
-                                remaining[cursor_position] = cur_rem + 1u32;
+                                remaining[cursor_position] = current_remaining + 1u32;
                                 add_row_deps_loop(count, req_pool, keys, carrier, cursor_position, r_cur + 1u64, r_end, remaining, heads, nodes, ans, e_count)
                             }
                         }
@@ -985,7 +985,7 @@ public machine requirements_satisfy_u32(
     }
 
     machine build_dep_graph_loop(
-        decls: @[|q|::StructuralDomainDecl],
+        decls: @[|qualifications|::StructuralDomainDecl],
         count: u64,
         req_pool: @[u64],
         keys: @[DomainKeyIndex],
@@ -1008,15 +1008,12 @@ public machine requirements_satisfy_u32(
         let outcome: bool8 = match position < count {
             false -> true,
             true -> {
-                let row: |q|::StructuralDomainDecl = decls[position];
+                let row: |qualifications|::StructuralDomainDecl = decls[position];
                 let r_start: u64 = row.required_start;
                 let r_len: u64 = row.required_len;
-                let valid_req: bool8 = row.has_required_memberships && r_start <= req_pool.length && r_len <= req_pool.length - r_start && required_is_strictly_ascending(
-                    req_pool,
-                    r_start,
-                    r_len
-                );
-                match valid_req {
+                let valid_requirements: bool8 = row.has_required_memberships && r_start <= req_pool.length && r_len <= req_pool.length - r_start
+                    && required_is_strictly_ascending(req_pool, r_start, r_len);
+                match valid_requirements {
                     false -> {
                         ans[position] = false;
                         build_dep_graph_loop(decls, count, req_pool, keys, remaining, heads, nodes, ans, e_count, position + 1u64)
@@ -1096,12 +1093,12 @@ public machine requirements_satisfy_u32(
                 let next_p_len: u64 = match dep_idx < count {
                     true -> {
                         ans[dep_idx] = ans[dep_idx] && pos_answer;
-                        let cur_r: u32 = remaining[dep_idx];
-                        match cur_r > 0u32 {
+                        let current_r: u32 = remaining[dep_idx];
+                        match current_r > 0u32 {
                             true -> {
-                                let next_rem: u32 = cur_r - 1u32;
-                                remaining[dep_idx] = next_rem;
-                                match next_rem == 0u32 && p_len < count {
+                                let next_remaining: u32 = current_r - 1u32;
+                                remaining[dep_idx] = next_remaining;
+                                match next_remaining == 0u32 && p_len < count {
                                     true -> {
                                         pend[p_len] = node.dependent;
                                         p_len + 1u64
@@ -1168,7 +1165,7 @@ public machine requirements_satisfy_u32(
 }
 
 machine fill_local_content_independent_loop(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_count: u64,
     local_ok: @mutable [bool8],
     index: u64
@@ -1187,29 +1184,29 @@ machine fill_local_content_independent_loop(
 }
 
 machine collect_true_domain_ids_loop(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     answers: @[bool8],
     domain_count: u64,
     output_ids: @mutable [u64],
     index: u64,
-    out_len: u64
+    output_length: u64
 ) -> ContentIndependentResult
-    requires domain_count <= rows.length && domain_count <= answers.length && index <= domain_count && out_len <= output_ids.length
+    requires domain_count <= rows.length && domain_count <= answers.length && index <= domain_count && output_length <= output_ids.length
     ensures result.count <= output_ids.length
     reaches none
     terminates by domain_count - index
 {
     let outcome: ContentIndependentResult = match index < domain_count {
-        false -> ContentIndependentResult { status: REQ_SOLVE_OK, count: out_len },
+        false -> ContentIndependentResult { status: REQ_SOLVE_OK, count: output_length },
         true ->
             match answers[index] {
-                false -> collect_true_domain_ids_loop(rows, answers, domain_count, output_ids, index + 1u64, out_len),
+                false -> collect_true_domain_ids_loop(rows, answers, domain_count, output_ids, index + 1u64, output_length),
                 true ->
-                    match out_len < output_ids.length {
-                        false -> ContentIndependentResult { status: REQ_SOLVE_ERR_CAPACITY, count: out_len },
+                    match output_length < output_ids.length {
+                        false -> ContentIndependentResult { status: REQ_SOLVE_ERR_CAPACITY, count: output_length },
                         true -> {
-                            output_ids[out_len] = rows[index].id;
-                            collect_true_domain_ids_loop(rows, answers, domain_count, output_ids, index + 1u64, out_len + 1u64)
+                            output_ids[output_length] = rows[index].id;
+                            collect_true_domain_ids_loop(rows, answers, domain_count, output_ids, index + 1u64, output_length + 1u64)
                         }
                     }
             }
@@ -1218,7 +1215,7 @@ machine collect_true_domain_ids_loop(
 }
 
 machine fill_domain_id_keys_loop(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_count: u64,
     key_index: @mutable [DomainKeyIndex],
     index: u64
@@ -1265,7 +1262,7 @@ machine sorted_key_index_has_dup_carrier(
 }
 
 machine rows_have_duplicate_id_using_scratch(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_count: u64,
     key_index: @mutable [DomainKeyIndex]
 ) -> bool8
@@ -1287,7 +1284,7 @@ machine rows_have_duplicate_id_using_scratch(
 
 // Resolve all domains together and return the qualifying IDs in canonical order.
 public machine content_independent_memberships(
-    rows: @[|q|::StructuralDomainDecl],
+    rows: @[|qualifications|::StructuralDomainDecl],
     domain_count: u64,
     required_pool: @[u64],
     local_ok: @mutable [bool8],

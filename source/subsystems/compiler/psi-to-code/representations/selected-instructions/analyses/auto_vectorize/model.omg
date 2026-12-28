@@ -222,20 +222,20 @@ public machine narrow_store_is_byte(
 
 machine repeat_stores_scan(
     dag: @[VecDagNodeSpec],
-    dag_len: u64,
+    dag_length: u64,
     store_place: u32,
     index: u64
 ) -> bool8
-    requires dag_len <= dag.length && index <= dag_len
-    terminates by dag_len - index
+    requires dag_length <= dag.length && index <= dag_length
+    terminates by dag_length - index
 {
-    let outcome: bool8 = match index >= dag_len {
+    let outcome: bool8 = match index >= dag_length {
         true -> true,
         false -> {
             let node: VecDagNodeSpec = dag[index];
             match node.kind == DAG_NODE_LOAD && node.place_id == store_place {
                 true -> false,
-                false -> repeat_stores_scan(dag, dag_len, store_place, index + 1u64)
+                false -> repeat_stores_scan(dag, dag_length, store_place, index + 1u64)
             }
         }
     };
@@ -256,33 +256,33 @@ public machine vectorizable_loop_can_repeat_stores(
 }
 
 machine zero_last_uses_loop(
-    out: @mutable [u64],
-    dag_len: u64,
+    output: @mutable [u64],
+    dag_length: u64,
     index: u64
 )
-    requires dag_len <= out.length && index <= dag_len
-    terminates by dag_len - index
+    requires dag_length <= output.length && index <= dag_length
+    terminates by dag_length - index
 {
-    match index >= dag_len {
+    match index >= dag_length {
         true -> {},
         false -> {
-            out[index] = 0u64;
-            zero_last_uses_loop(out, dag_len, index + 1u64)
+            output[index] = 0u64;
+            zero_last_uses_loop(output, dag_length, index + 1u64)
         }
     };
 }
 
 machine record_use_if_in_bounds(
-    out: @mutable [u64],
-    dag_len: u64,
+    output: @mutable [u64],
+    dag_length: u64,
     slot: u64,
     position: u64
 )
-    requires dag_len <= out.length
+    requires dag_length <= output.length
 {
-    match slot < dag_len {
+    match slot < dag_length {
         true -> {
-            out[slot] = position;
+            output[slot] = position;
         },
         false -> {}
     };
@@ -291,28 +291,28 @@ machine record_use_if_in_bounds(
 machine last_uses_node_operands(
     node: VecDagNodeSpec,
     position: u64,
-    dag_len: u64,
-    out: @mutable [u64]
+    dag_length: u64,
+    output: @mutable [u64]
 )
-    requires dag_len <= out.length
+    requires dag_length <= output.length
 {
     match node.kind == DAG_NODE_BINARY {
         true -> {
-            record_use_if_in_bounds(out, dag_len, node.lhs, position);
-            record_use_if_in_bounds(out, dag_len, node.rhs, position);
+            record_use_if_in_bounds(output, dag_length, node.lhs, position);
+            record_use_if_in_bounds(output, dag_length, node.rhs, position);
         },
         false ->
             match node.kind == DAG_NODE_WIDENING {
                 true -> {
-                    record_use_if_in_bounds(out, dag_len, node.lhs, position);
+                    record_use_if_in_bounds(output, dag_length, node.lhs, position);
                     match node.operand_count >= 2u8 {
-                        true -> record_use_if_in_bounds(out, dag_len, node.rhs, position),
+                        true -> record_use_if_in_bounds(output, dag_length, node.rhs, position),
                         false -> {}
                     }
                 },
                 false ->
                     match node.kind == DAG_NODE_SIGN_EXTEND {
-                        true -> record_use_if_in_bounds(out, dag_len, node.lhs, position),
+                        true -> record_use_if_in_bounds(output, dag_length, node.lhs, position),
                         false -> {}
                     }
             }
@@ -321,18 +321,18 @@ machine last_uses_node_operands(
 
 machine last_uses_scan_loop(
     dag: @[VecDagNodeSpec],
-    dag_len: u64,
+    dag_length: u64,
     index: u64,
-    out: @mutable [u64]
+    output: @mutable [u64]
 )
-    requires dag_len <= dag.length && dag_len <= out.length && index <= dag_len
-    terminates by dag_len - index
+    requires dag_length <= dag.length && dag_length <= output.length && index <= dag_length
+    terminates by dag_length - index
 {
-    match index >= dag_len {
+    match index >= dag_length {
         true -> {},
         false -> {
-            last_uses_node_operands(dag[index], index, dag_len, out);
-            last_uses_scan_loop(dag, dag_len, index + 1u64, out)
+            last_uses_node_operands(dag[index], index, dag_length, output);
+            last_uses_scan_loop(dag, dag_length, index + 1u64, output)
         }
     };
 }

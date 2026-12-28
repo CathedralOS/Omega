@@ -5,7 +5,7 @@
 // - Synthetic dispatch machine parameter layout, symbol-remap pairs, lifetime
 //   parameter deduplication, and single-row vs multi-row match-arm emission
 
-use finite_families.omg as ff;
+use finite_families.omg;
 
 public const REWRITE_STATIC_ROW: u8 = 0u8;
 public const REWRITE_RUNTIME_DISPATCH: u8 = 1u8;
@@ -79,7 +79,7 @@ machine copy_u32_slice(
 }
 
 machine write_runtime_arguments(
-    plans: @[|ff|::RuntimeArgPlan],
+    plans: @[|finite_families|::RuntimeArgPlan],
     arguments: @mutable [u64],
     position: u64
 )
@@ -128,16 +128,16 @@ machine field_symbol_at(
 // The caller supplies the ordinary argument slice from the call's own table.
 // Static projection preserves it. Runtime dispatch prefixes the callee and indices.
 public machine plan_call_rewrite(
-    type_references: @[|ff|::TypeRefEntry],
-    parameters: @[|ff|::FamilyParamSpec],
+    type_references: @[|finite_families|::TypeRefEntry],
+    parameters: @[|finite_families|::FamilyParamSpec],
     roster: @[u64],
     first_field_symbol: u32,
     row_contracts: @[u32],
-    call_arguments: @[|ff|::FamilyCallArg],
-    enclosing_parameters: @[|ff|::EnclosingParameter],
+    call_arguments: @[|finite_families|::FamilyCallArg],
+    enclosing_parameters: @[|finite_families|::EnclosingParameter],
     callee: u32,
     ordinary_arguments: @[u32],
-    runtime_plans: @mutable [|ff|::RuntimeArgPlan],
+    runtime_plans: @mutable [|finite_families|::RuntimeArgPlan],
     dispatch_arguments: @mutable [u64]
 ) -> CallRewritePlan
     requires row_contracts.length <= 4294967295u64
@@ -145,7 +145,7 @@ public machine plan_call_rewrite(
     requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
     ensures result.new_argument_count <= dispatch_arguments.length
 {
-    let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+    let classified: |finite_families|::DispatchClassification = |finite_families|::classify_call_arguments(
         type_references,
         parameters,
         roster,
@@ -155,7 +155,7 @@ public machine plan_call_rewrite(
         runtime_plans
     );
     let outcome: CallRewritePlan = match {
-        classified.kind == |ff|::DISPATCH_STATIC_ROW -> {
+        classified.kind == |finite_families|::DISPATCH_STATIC_ROW -> {
             let row_index: u64 = classified.row_index;
             match row_index < row_contracts.length {
                 true ->
@@ -168,17 +168,17 @@ public machine plan_call_rewrite(
                     },
                 false -> CallRewritePlan {
                         kind: REWRITE_ERROR,
-                        error_code: |ff|::DISPATCH_ERR_NOT_IN_ROSTER,
+                        error_code: |finite_families|::DISPATCH_ERR_NOT_IN_ROSTER,
                         ..
                     }
             }
         },
-        classified.kind == |ff|::DISPATCH_RUNTIME_VALUES -> {
+        classified.kind == |finite_families|::DISPATCH_RUNTIME_VALUES -> {
             let index_count: u64 = classified.runtime_arg_count;
             match index_count <= runtime_plans.length && index_count < dispatch_arguments.length {
                 false -> CallRewritePlan {
                         kind: REWRITE_ERROR,
-                        error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                        error_code: |finite_families|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
                         ..
                     },
                 true -> {
@@ -187,7 +187,7 @@ public machine plan_call_rewrite(
                     match ordinary_arguments.length <= available {
                         false -> CallRewritePlan {
                                 kind: REWRITE_ERROR,
-                                error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                error_code: |finite_families|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
                                 ..
                             },
                         true -> {
@@ -553,7 +553,7 @@ machine clear_identity_slots(
 // output already holds its record index, including when that index is zero.
 machine probe_identity_slot(
     pool: @[u8],
-    identities: @[|ff|::IdentityKey],
+    identities: @[|finite_families|::IdentityKey],
     slots: @[u32],
     key: @[u8],
     slot: u64,
@@ -572,7 +572,7 @@ machine probe_identity_slot(
         remaining == 0u64 -> slots.length,
         handle == 0u64 -> slot,
         first_position < identities.length -> {
-            match |ff|::identity_matches(pool, identities[first_position], key) {
+            match |finite_families|::identity_matches(pool, identities[first_position], key) {
                 true -> slot,
                 false -> {
                     let next_slot: u64 = match slot + 1u64 < slots.length {
@@ -590,9 +590,9 @@ machine probe_identity_slot(
 
 machine lookup_identity_slot(
     pool: @[u8],
-    identities: @[|ff|::IdentityKey],
+    identities: @[|finite_families|::IdentityKey],
     slots: @[u32],
-    identity: |ff|::IdentityKey
+    identity: |finite_families|::IdentityKey
 ) -> u64
     ensures result <= slots.length
 {
@@ -606,7 +606,7 @@ machine lookup_identity_slot(
                 false -> slots.length,
                 true -> {
                     let key: @[u8] = @pool[offset..end];
-                    let slot: u64 = |ff|::identity_key_hash(key) % slots.length;
+                    let slot: u64 = |finite_families|::identity_key_hash(key) % slots.length;
                     probe_identity_slot(pool, identities, slots, key, slot, slots.length)
                 }
             }
@@ -619,8 +619,8 @@ machine lookup_identity_slot(
 // reserves its own record without occupying a slot. Zero signals failure.
 machine identity_entry_handle(
     pool: @[u8],
-    previous: @[|ff|::IdentityKey],
-    identity: |ff|::IdentityKey,
+    previous: @[|finite_families|::IdentityKey],
+    identity: |finite_families|::IdentityKey,
     slots: @mutable [u32]
 ) -> u64
     requires previous.length < 4294967295u64
@@ -652,7 +652,7 @@ machine identity_entry_handle(
 
 machine assign_identity_records(
     pool: @[u8],
-    identities: @[|ff|::IdentityKey],
+    identities: @[|finite_families|::IdentityKey],
     slots: @mutable [u32],
     record_indices: @mutable [u32],
     position: u64,
@@ -696,7 +696,7 @@ machine assign_identity_records(
 // storage. Only the one-based probe handles need separate scratch space.
 public machine dedup_identity_record_pool(
     pool: @[u8],
-    identities: @[|ff|::IdentityKey],
+    identities: @[|finite_families|::IdentityKey],
     slots: @mutable [u32],
     record_indices: @mutable [u32]
 ) -> IdentityPoolSummary

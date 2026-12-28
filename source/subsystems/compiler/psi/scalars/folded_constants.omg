@@ -183,12 +183,12 @@ machine count_matching_candidates_loop(
 }
 
 machine is_req_non_empty(
-    req_non_empty: @[u8],
-    req_id: u64
+    requirement_non_empty: @[u8],
+    requirement_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match req_id < req_non_empty.length {
+    let outcome: bool8 = match requirement_id < requirement_non_empty.length {
         true -> {
-            req_non_empty[req_id] != 0u8
+            requirement_non_empty[requirement_id] != 0u8
         },
         false -> false
     };
@@ -199,7 +199,7 @@ machine validate_deps_loop(
     deps: @[FoldedDep],
     index: u64,
     dep_count: u64,
-    req_non_empty: @[u8],
+    requirement_non_empty: @[u8],
     cands: @[ProviderCandidate],
     cand_count: u64,
     cands_sorted: bool8
@@ -218,7 +218,7 @@ machine validate_deps_loop(
                 true -> FC_ERR_ORDER_OR_DUP,
                 false -> {
                     let incomplete: bool8 = dep.target_id == 0u64 || (dep.plan_lo == 0u64 && dep.plan_hi == 0u64) || !is_req_non_empty(
-                        req_non_empty,
+                        requirement_non_empty,
                         dep.requirement_id
                     );
                     match incomplete {
@@ -235,10 +235,10 @@ machine validate_deps_loop(
                                     };
                                     match matches != 1u64 {
                                         true -> FC_ERR_BAD_CANDIDATE,
-                                        false -> validate_deps_loop(deps, index + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                                        false -> validate_deps_loop(deps, index + 1u64, dep_count, requirement_non_empty, cands, cand_count, cands_sorted)
                                     }
                                 },
-                                false -> validate_deps_loop(deps, index + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                                false -> validate_deps_loop(deps, index + 1u64, dep_count, requirement_non_empty, cands, cand_count, cands_sorted)
                             }
                         }
                     }
@@ -254,7 +254,7 @@ public machine validate_folded_constant_closure(
     target_id: u64,
     deps: @[FoldedDep],
     dep_count: u64,
-    req_non_empty: @[u8],
+    requirement_non_empty: @[u8],
     cands: @[ProviderCandidate],
     cand_count: u64
 ) -> u8
@@ -273,7 +273,7 @@ public machine validate_folded_constant_closure(
                 true -> FC_ERR_DEPS_NO_TARGET,
                 false -> {
                     let cands_sorted: bool8 = cand_count <= 1u64 || candidates_sorted_by_boundary(cands, 1u64, cand_count);
-                    validate_deps_loop(deps, 0u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                    validate_deps_loop(deps, 0u64, dep_count, requirement_non_empty, cands, cand_count, cands_sorted)
                 }
             }
         }
@@ -330,10 +330,10 @@ machine collect_expected_digests_loop(
         true -> CollectExpectedResult { ok: true, count: exp_count },
         false -> {
             let depth: FoldedDep = deps[index];
-            let dup: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, depth.plan_lo, depth.plan_hi);
+            let duplicate: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, depth.plan_lo, depth.plan_hi);
             let elen: u64 = exp_lo.length;
             let hlen: u64 = exp_hi.length;
-            match depth.target_id == target_id && !dup {
+            match depth.target_id == target_id && !duplicate {
                 false -> collect_expected_digests_loop(deps, index + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count),
                 true -> {
                     match exp_count < elen && exp_count < hlen {

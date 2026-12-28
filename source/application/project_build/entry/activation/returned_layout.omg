@@ -51,7 +51,7 @@ machine child(
 }
 
 machine scalar(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     parent: Home,
     field: |catalog|::NamedField,
     payload: bool8,
@@ -77,7 +77,7 @@ machine scalar(
                         false -> |storage|::SEG_KIND_FIELD
                     };
                     let path: |storage|::PathKey = |storage|::path_append(parent.path, tag, value.header.identity as u64);
-                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, parent.root, path);
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, parent.root, path);
                     match {
                         // Ordinary zeroed record fields are implicit. The interpreter
                         // always materializes a selected case's scalar payloads.
@@ -99,11 +99,11 @@ machine placement(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     home: Home,
     destination: @mutable |layout|::FieldEntry
 ) -> bool8 {
-    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root, home.path);
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
     let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
     let outcome: bool8 = match selected {
         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
@@ -111,14 +111,14 @@ machine placement(
             match {
                 !active.found || active.case_id == 0 -> false,
                 field_count == 1 && |views|::view_bytes_equal(semantic, label, "At") -> {
-                    let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
+                    let offset: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
                     destination.representation = |layout|::FieldPlan::At { offset: offset.bits };
                     offset.present
                 },
                 field_count == 3 && |views|::view_bytes_equal(semantic, label, "CaseTag") -> {
-                    let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
-                    let width: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
-                    let value: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "value"), true, false);
+                    let offset: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
+                    let width: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
+                    let value: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "value"), true, false);
                     match offset.present && width.present && value.present {
                         false -> false,
                         true -> {
@@ -128,16 +128,22 @@ machine placement(
                     }
                 },
                 field_count == 1 && |views|::view_bytes_equal(semantic, label, "Overlay") -> {
-                    let group: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "group"), true, false);
+                    let group: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "group"), true, false);
                     destination.representation = |layout|::FieldPlan::Overlay { group: group.bits };
                     group.present
                 },
                 field_count == 5 && |views|::view_bytes_equal(semantic, label, "Bits") -> {
-                    let container: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "container"), true, false);
-                    let width: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "container_width"), true, false);
-                    let destination_lsb: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "destination_lsb"), true, false);
-                    let source_lsb: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "source_lsb"), true, false);
-                    let fragment: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
+                    let container: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "container"), true, false);
+                    let width: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "container_width"), true, false);
+                    let destination_lsb: Scalar = scalar(
+                        interpreter,
+                        home,
+                        |catalog|::find_case_field(semantic, identities, selected, "destination_lsb"),
+                        true,
+                        false
+                    );
+                    let source_lsb: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "source_lsb"), true, false);
+                    let fragment: Scalar = scalar(interpreter, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
                     destination.representation = |layout|::FieldPlan::Bits {
                         container: container.bits,
                         container_width: width.bits,
@@ -159,7 +165,7 @@ machine entries(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     array: Home,
     element: u64,
     output: @mutable [|layout|::FieldEntry],
@@ -176,13 +182,13 @@ machine entries(
                 type_id: element,
                 path: |storage|::path_append(array.path, |storage|::SEG_KIND_INDEX, index)
             };
-            let key: Scalar = scalar(vm, item, |catalog|::find_field(semantic, identities, records, element, "key"), false, false);
+            let key: Scalar = scalar(interpreter, item, |catalog|::find_field(semantic, identities, records, element, "key"), false, false);
             let plan: Home = child(item, |catalog|::find_field(semantic, identities, records, element, "representation"));
             match {
-                !key.present || plan.type_id == 0 || !placement(semantic, identities, records, vm, plan, @mutable output[index]) -> false,
+                !key.present || plan.type_id == 0 || !placement(semantic, identities, records, interpreter, plan, @mutable output[index]) -> false,
                 _ -> {
                     output[index].key = key.bits;
-                    entries(semantic, identities, records, vm, array, element, output, index + 1)
+                    entries(semantic, identities, records, interpreter, array, element, output, index + 1)
                 }
             }
         }

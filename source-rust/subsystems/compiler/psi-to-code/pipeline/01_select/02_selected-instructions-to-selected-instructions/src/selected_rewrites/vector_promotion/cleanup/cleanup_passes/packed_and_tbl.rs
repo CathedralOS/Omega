@@ -957,12 +957,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     if !rehomed_origins.is_empty() {
         let vregs = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
         for (destination, inst_id, new_operand) in rehomed_origins {
-            let vreg_idx = vregs
+            let virtual_register_index = vregs
                 .get(destination.0 as usize)
                 .is_some_and(|register| register.id == destination)
                 .then_some(destination.0 as usize)
                 .or_else(|| vregs.iter().position(|register| register.id == destination));
-            if let Some(register_index) = vreg_idx
+            if let Some(register_index) = virtual_register_index
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
@@ -1690,9 +1690,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
                     if inst.operands.len() == 3 =>
                 {
-                    let lhs = inst.operands[0].virtual_register;
-                    let rhs = inst.operands[1].virtual_register;
-                    if no_i16_min_vregs.contains(lhs.0) || no_i16_min_vregs.contains(rhs.0) {
+                    let left_register = inst.operands[0].virtual_register;
+                    let right_register = inst.operands[1].virtual_register;
+                    if no_i16_min_vregs.contains(left_register.0)
+                        || no_i16_min_vregs.contains(right_register.0)
+                    {
                         raw_128.map(|(key, row)| {
                             (
                                 SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg,
@@ -1707,9 +1709,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
                     if inst.operands.len() == 3 =>
                 {
-                    let lhs = inst.operands[0].virtual_register;
-                    let rhs = inst.operands[1].virtual_register;
-                    if no_i16_min_vregs.contains(lhs.0) || no_i16_min_vregs.contains(rhs.0) {
+                    let left_register = inst.operands[0].virtual_register;
+                    let right_register = inst.operands[1].virtual_register;
+                    if no_i16_min_vregs.contains(left_register.0)
+                        || no_i16_min_vregs.contains(right_register.0)
+                    {
                         raw_256.map(|(key, row)| {
                             (
                                 SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg,
@@ -1728,12 +1732,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 && new_row.implicit_uses.is_empty()
                 && new_row.implicit_defs.is_empty()
             {
-                let lhs = inst.operands[0].virtual_register;
-                let rhs = inst.operands[1].virtual_register;
+                let left_register = inst.operands[0].virtual_register;
+                let right_register = inst.operands[1].virtual_register;
                 let destination = inst.operands[2].virtual_register;
                 inst.kind = new_kind;
                 inst.constraint = new_key;
-                inst.operands = make_operands(new_row, &[lhs, rhs, destination]).into();
+                inst.operands =
+                    make_operands(new_row, &[left_register, right_register, destination]).into();
                 inst.implicit_uses = (new_row.implicit_uses.as_slice()).into();
                 inst.implicit_defs = (new_row.implicit_defs.as_slice()).into();
                 inst.clobbers = (new_row.clobbers.as_slice()).into();
@@ -1799,14 +1804,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         }
     }
     let mut spill_address_refs: StampSet = StampSet::new();
-    let mut scratch_origin_inst: StampMap<SelectedInstructionId> = StampMap::new();
+    let mut scratch_origin_instruction: StampMap<SelectedInstructionId> = StampMap::new();
     for reg in &function.virtual_registers {
         match reg.origin {
             VirtualRegisterOrigin::SpillAddress { register, .. } => {
                 spill_address_refs.insert(register.0);
             }
             VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
-                scratch_origin_inst.insert(reg.id.0, instruction);
+                scratch_origin_instruction.insert(reg.id.0, instruction);
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::EntryParameter { .. }
@@ -1823,7 +1828,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
             !use_counts.contains_key(scratch.0)
                 && !spill_address_refs.contains(scratch.0)
                 && (def_counts.get(scratch.0).copied() == Some(1)
-                    || scratch_origin_inst.get(scratch.0).copied() != Some(removed_id))
+                    || scratch_origin_instruction.get(scratch.0).copied() != Some(removed_id))
         };
 
     let touches_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
@@ -2098,10 +2103,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         }
 
         if block_changed {
-            let mut inst_index = 0usize;
+            let mut instruction_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !removed[inst_index];
-                inst_index += 1;
+                let keep = !removed[instruction_index];
+                instruction_index += 1;
                 keep
             });
             any_changed = true;

@@ -678,8 +678,8 @@ impl Prover<'_> {
         let ScalarTerm::Value { id, scalar_type } = term else {
             return None;
         };
-        let ty = scalar_type.as_integer()?;
-        let subject = Subject::Value(*id, ty);
+        let value_type = scalar_type.as_integer()?;
+        let subject = Subject::Value(*id, value_type);
         let graph = self.order_graph();
         let (distance, selected) = match direction {
             Direction::Upper => match forward_search(graph, subject, None, false, true) {
@@ -698,7 +698,7 @@ impl Prover<'_> {
             Direction::Lower => distance.to_big(),
             Direction::Upper => distance.to_big().negate(),
         };
-        let literal = ScalarTerm::integer_literal(ty, endpoint.clone()).ok()?;
+        let literal = ScalarTerm::integer_literal(value_type, endpoint.clone()).ok()?;
         let goal = match direction {
             Direction::Lower => Proposition::LessOrEqual(literal, term.clone()),
             Direction::Upper => Proposition::LessOrEqual(term.clone(), literal),
@@ -1522,23 +1522,23 @@ mod csr_tests {
     fn dir_edge_csr_preserves_insertion_order_and_handles_empty_and_overflow() {
         let props = [named_bool(1), named_bool(3)];
         let family = ValueFamily::of(&RangeValues(1, 10), &props);
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let v5 = ValueId::new(5).unwrap();
-        let v6 = ValueId::new(6).unwrap();
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let value_5 = ValueId::new(5).unwrap();
+        let value_6 = ValueId::new(6).unwrap();
 
         let empty = DirEdgeCsr::from_member_edges(family.len(), Vec::new(), Vec::new());
         assert!(empty.offsets.is_empty() && empty.edges.is_empty());
         assert!(empty.overflow_keys.is_empty() && empty.overflow_offsets.is_empty());
-        assert!(empty.get(&family, v1).is_empty());
+        assert!(empty.get(&family, value_1).is_empty());
 
         // Interleaved overflow edges across multiple keys preserve exact per-key insertion order.
         let overflow = vec![
-            (v5, dir_edge(11, 1)),
-            (v2, dir_edge(9, -3)),
-            (v5, dir_edge(12, 2)),
-            (v2, dir_edge(14, 5)),
+            (value_5, dir_edge(11, 1)),
+            (value_2, dir_edge(9, -3)),
+            (value_5, dir_edge(12, 2)),
+            (value_2, dir_edge(14, 5)),
         ];
 
         let csr = DirEdgeCsr::from_member_edges(
@@ -1550,15 +1550,31 @@ mod csr_tests {
             ],
             overflow,
         );
-        let v1_facts: Vec<usize> = csr.get(&family, v1).iter().map(|e| e.fact_index).collect();
-        let v2_facts: Vec<usize> = csr.get(&family, v2).iter().map(|e| e.fact_index).collect();
-        let v3_facts: Vec<usize> = csr.get(&family, v3).iter().map(|e| e.fact_index).collect();
-        let v5_facts: Vec<usize> = csr.get(&family, v5).iter().map(|e| e.fact_index).collect();
+        let v1_facts: Vec<usize> = csr
+            .get(&family, value_1)
+            .iter()
+            .map(|e| e.fact_index)
+            .collect();
+        let v2_facts: Vec<usize> = csr
+            .get(&family, value_2)
+            .iter()
+            .map(|e| e.fact_index)
+            .collect();
+        let v3_facts: Vec<usize> = csr
+            .get(&family, value_3)
+            .iter()
+            .map(|e| e.fact_index)
+            .collect();
+        let v5_facts: Vec<usize> = csr
+            .get(&family, value_5)
+            .iter()
+            .map(|e| e.fact_index)
+            .collect();
         assert_eq!(v1_facts, vec![1, 5]);
         assert_eq!(v2_facts, vec![9, 14]);
         assert_eq!(v3_facts, vec![2]);
         assert_eq!(v5_facts, vec![11, 12]);
-        assert!(csr.get(&family, v6).is_empty());
+        assert!(csr.get(&family, value_6).is_empty());
     }
 
     #[test]

@@ -132,9 +132,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
     );
     let demands = &execution.task_activation_demands;
     check_order!(
-        demands
-            .iter()
-            .map(|d| (d.report_fingerprint, d.machine_callable_identity, d.entry)),
+        demands.iter().map(|demand| (
+            demand.report_fingerprint,
+            demand.machine_callable_identity,
+            demand.entry
+        )),
         "task activation demands by report fingerprint, machine, and entry"
     );
     for demand in demands {
@@ -154,7 +156,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         interfaces
             .boundary_application_demands
             .iter()
-            .map(|d| d.terminal_operation()),
+            .map(|demand| demand.terminal_operation()),
         "boundary application demands by operation"
     );
     for candidate in &interfaces.boundary_application_candidates {
@@ -364,7 +366,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         )),
         "structural qualification changes by machine, edge and argument"
     );
-    check_order!(all types.structural_qualification_changes, |change| change.establishments.iter().map(|e| e.domain), "structural qualification change establishments by StructuralDomainId");
+    check_order!(all types.structural_qualification_changes, |change| change.establishments.iter().map(|establishment| establishment.domain), "structural qualification change establishments by StructuralDomainId");
     check_order!(
         interfaces.services.iter().map(|service| service.id),
         "services by ServiceId"
@@ -411,12 +413,12 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "provider exports by exact schema"
     );
     check_order!(
-        interfaces.provider_candidates.iter().map(|c| (
-            c.boundary,
-            id_text(c.provider_identity),
-            id_text(c.provider_declaration.identity()),
-            id_text(c.candidate_identity),
-            c.candidate,
+        interfaces.provider_candidates.iter().map(|candidate| (
+            candidate.boundary,
+            id_text(candidate.provider_identity),
+            id_text(candidate.provider_declaration.identity()),
+            id_text(candidate.candidate_identity),
+            candidate.candidate,
         )),
         "provider candidates by exact conformance identity"
     );
@@ -459,12 +461,12 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         scalars
             .scalar_predicate_definitions
             .iter()
-            .map(|d| d.declaration),
+            .map(|declaration| declaration.declaration),
         "scalar predicate definitions by declaration identity"
     );
     for definition in &scalars.scalar_predicate_definitions {
         check_order!(
-            definition.parameters.iter().map(|p| p.id),
+            definition.parameters.iter().map(|parameter| parameter.id),
             "scalar predicate inputs by ValueId"
         );
         if let Some(body) = definition
@@ -475,29 +477,35 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         }
     }
     check_order!(
-        proofs.proposition_declarations.iter().map(|d| (
-            &d.name,
-            &d.binders,
-            &d.parameter_types,
-            &d.evidence
+        proofs.proposition_declarations.iter().map(|declaration| (
+            &declaration.name,
+            &declaration.binders,
+            &declaration.parameter_types,
+            &declaration.evidence
         )),
         "proposition declarations by semantic identity"
     );
     check_order!(
-        proofs.proposition_declarations.iter().map(|d| d.id),
+        proofs
+            .proposition_declarations
+            .iter()
+            .map(|declaration| declaration.id),
         "proposition declarations by PropositionId"
     );
     check_order!(
-        proofs.proposition_applications.iter().map(|a| (
-            a.declaration,
-            &a.binder_arguments,
-            &a.arguments,
-            &a.evidence_interface
+        proofs.proposition_applications.iter().map(|application| (
+            application.declaration,
+            &application.binder_arguments,
+            &application.arguments,
+            &application.evidence_interface
         )),
         "proposition applications by semantic identity"
     );
     check_order!(
-        proofs.proposition_applications.iter().map(|a| a.id),
+        proofs
+            .proposition_applications
+            .iter()
+            .map(|application| application.id),
         "proposition applications by PropositionId"
     );
     check_order!(

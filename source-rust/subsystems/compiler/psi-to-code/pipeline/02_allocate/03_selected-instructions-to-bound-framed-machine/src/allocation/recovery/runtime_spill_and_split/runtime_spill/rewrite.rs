@@ -309,12 +309,12 @@ pub(crate) fn apply_runtime_spills_batch(
                 span_close_events.clear();
                 for &(_, s_idx) in active_spills {
                     let admitted = &batch[s_idx].1;
-                    for (def_idx, definition) in admitted.definitions.iter().enumerate() {
+                    for (def_index, definition) in admitted.definitions.iter().enumerate() {
                         if definition.block_index != block_index {
                             continue;
                         }
                         if matches!(definition.position, super::StoragePosition::BlockStart) {
-                            let store_slot = admitted.assignment.store_slot(def_idx);
+                            let store_slot = admitted.assignment.store_slot(def_index);
                             let store = admission::store(
                                 admitted,
                                 store_slot,
@@ -334,7 +334,7 @@ pub(crate) fn apply_runtime_spills_batch(
                         } else if let Some(anchor_idx) =
                             super::derivation::decode_definition_anchor(definition.anchor)
                         {
-                            after_defs.push((anchor_idx, s_idx, def_idx));
+                            after_defs.push((anchor_idx, s_idx, def_index));
                         }
                     }
                     for &close_idx in admitted.span_closes.block_slice(block_index) {
@@ -433,10 +433,10 @@ pub(crate) fn apply_runtime_spills_batch(
                     while after_cursor < after_defs.len()
                         && after_defs[after_cursor].0 == instruction_index
                     {
-                        let (_, s_idx, def_idx) = after_defs[after_cursor];
+                        let (_, s_idx, def_index) = after_defs[after_cursor];
                         after_cursor += 1;
                         let admitted = &batch[s_idx].1;
-                        let definition = &admitted.definitions[def_idx];
+                        let definition = &admitted.definitions[def_index];
                         let stored = match definition.position {
                             super::StoragePosition::AfterUseDef { operand, .. } => instructions
                                 [emitted_pos]
@@ -446,7 +446,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             super::StoragePosition::AfterInstruction(_)
                             | super::StoragePosition::BlockStart => definition.register,
                         };
-                        let store_slot = admitted.assignment.store_slot(def_idx);
+                        let store_slot = admitted.assignment.store_slot(def_index);
                         if is_redundant_immediate_spill_store(
                             admitted,
                             store_slot,
@@ -1827,8 +1827,8 @@ mod rewrite_lookup_tests {
         let mut lookup = UseReloadLookup::new();
         for raw in 0u32..36 {
             let inst_id = SelectedInstructionId(raw * 5 + 2);
-            let reg = VirtualRegisterId(raw + 10);
-            lookup.record_if_new(inst_id, reg);
+            let register = VirtualRegisterId(raw + 10);
+            lookup.record_if_new(inst_id, register);
             lookup.record_if_new(inst_id, VirtualRegisterId(raw + 999));
         }
         assert!(!lookup.buckets.is_empty());

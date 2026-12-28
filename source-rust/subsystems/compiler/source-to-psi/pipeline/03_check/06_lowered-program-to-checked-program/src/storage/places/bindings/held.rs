@@ -340,7 +340,7 @@ impl Held<'_, '_> {
         &mut self,
         actual: &Lineage,
         location: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let at = match self.point {
             Some(point) => point,
@@ -379,17 +379,22 @@ impl Held<'_, '_> {
                         root_type,
                         &steps,
                     )
-                    && let Some(known) = self.storage.known_alignment_term(backed.root, &path, ty)
+                    && let Some(known) =
+                        self.storage
+                            .known_alignment_term(backed.root, &path, value_type)
                 {
                     return Ok(known);
                 }
-                if let Ok(term) = self.storage.bind_alignment(self.tables, backed, &[], ty) {
+                if let Ok(term) = self
+                    .storage
+                    .bind_alignment(self.tables, backed, &[], value_type)
+                {
                     return Ok(term);
                 }
             }
         }
         self.storage
-            .bind_alignment(self.tables, actual, location, ty)
+            .bind_alignment(self.tables, actual, location, value_type)
     }
 
     pub(in crate::storage::places) fn extent_of(
@@ -541,13 +546,13 @@ impl crate::Bindings for Held<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
         {
-            return self.alignment_of(&actual, location, ty);
+            return self.alignment_of(&actual, location, value_type);
         }
         let at = match self.point {
             Some(point) => point,
@@ -557,7 +562,7 @@ impl crate::Bindings for Held<'_, '_> {
                 .map_err(crate::Unbound::Refused)?,
         };
         let leaf = indexed_place(self.storage, self.references, self.tables, actual, path, at)?;
-        self.observation(&leaf, ty)
+        self.observation(&leaf, value_type)
     }
 
     fn field_alternatives(
@@ -580,14 +585,14 @@ impl crate::Bindings for Held<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
         let actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
         {
             return self
-                .alignment_of(&actual, location, ty)
+                .alignment_of(&actual, location, value_type)
                 .map(|term| vec![term]);
         }
         let at = match self.point {
@@ -598,7 +603,7 @@ impl crate::Bindings for Held<'_, '_> {
                 .map_err(crate::Unbound::Refused)?,
         };
         let leaf = indexed_place(self.storage, self.references, self.tables, actual, path, at)?;
-        self.observation_alternatives(&leaf, ty)
+        self.observation_alternatives(&leaf, value_type)
     }
 
     fn extent(
@@ -721,7 +726,7 @@ impl crate::Bindings for Named<'_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         let mut prefix = Vec::with_capacity(path.len());
         for step in path {
@@ -741,7 +746,7 @@ impl crate::Bindings for Named<'_> {
         Ok(ScalarTerm::StructuralRead {
             root,
             path: path.to_vec(),
-            scalar_type: ty,
+            scalar_type: value_type,
         })
     }
 
@@ -861,7 +866,7 @@ impl crate::Bindings for Observed<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         self.held.beneath(root, &[])?;
         let Some(fixed) = super::fixed_read_segments(path) else {
@@ -874,7 +879,7 @@ impl crate::Bindings for Observed<'_, '_> {
             semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             &fixed,
-            ty,
+            value_type,
         )
     }
 
@@ -941,7 +946,7 @@ mod tests {
             "fresh u64 local should satisfy align_of >= 4 on construction: {local_verdict:?}"
         );
 
-        let construct_param = r#"
+        let construct_parameter = r#"
             public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
                 cell: @'s u64;
             }
@@ -950,14 +955,15 @@ mod tests {
                 Aligned { cell: other }
             }
         "#;
-        let param_ok = judge(&construct_param.replace("REQ", "requires align_of(other) >= 4u64"));
+        let param_ok =
+            judge(&construct_parameter.replace("REQ", "requires align_of(other) >= 4u64"));
         assert!(
             param_ok
                 .iter()
                 .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
             "parameter with matching alignment requirement should construct Aligned: {param_ok:?}"
         );
-        let param_bad = judge(&construct_param.replace("REQ", ""));
+        let param_bad = judge(&construct_parameter.replace("REQ", ""));
         assert!(
             param_bad.iter().any(|verdict| matches!(
                 verdict,

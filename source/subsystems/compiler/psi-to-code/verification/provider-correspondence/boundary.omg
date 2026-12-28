@@ -1,8 +1,8 @@
 // Boundary application selection and selected declaration-policy admission.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/boundary.rs` 1:1.
 
-use selection/external_providers.omg as ep;
-use bodies.omg as bd;
+use selection/external_providers.omg;
+use bodies.omg;
 
 public const BND_OK: u32 = 0u32;
 public const BND_ERR_MISALIGNED_PROVENANCE: u32 = 1u32;
@@ -28,7 +28,7 @@ public data PlanProvenanceEntry [copy] {
 
 public data FlatSelectedRow [copy] {
     plan_index: u64;
-    row: |ep|::PlanRowSummary;
+    row: |external_providers|::PlanRowSummary;
     has_retained_execution: bool8;
     retained_execution_id: u32;
     has_external_realization: bool8;
@@ -104,7 +104,7 @@ machine verify_span_plan_index_iter(
 }
 
 machine verify_provenance_iter(
-    plans: @[|ep|::PlanSummary],
+    plans: @[|external_providers|::PlanSummary],
     provenance: @[PlanProvenanceEntry],
     flat_rows: @[FlatSelectedRow],
     index: u64,
@@ -121,7 +121,7 @@ machine verify_provenance_iter(
             }
         },
         false -> {
-            let position: |ep|::PlanSummary = plans[index];
+            let position: |external_providers|::PlanSummary = plans[index];
             let prov: PlanProvenanceEntry = provenance[index];
             let span_bad: bool8 = prov.rows_start > flat_rows.length || prov.rows_len > flat_rows.length - prov.rows_start || prov.rows_len > flat_rows.length - covered_rows;
             let invalid: bool8 = position.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
@@ -142,7 +142,7 @@ machine verify_provenance_iter(
 }
 
 machine verify_flat_rows_plan_indices_iter(
-    plans_len: u64,
+    plans_length: u64,
     flat_rows: @[FlatSelectedRow],
     index: u64
 ) -> u32
@@ -152,9 +152,9 @@ machine verify_flat_rows_plan_indices_iter(
     let outcome: u32 = match (index >= flat_rows.length) {
         true -> BND_OK,
         false -> {
-            match (flat_rows[index].plan_index >= plans_len) {
+            match (flat_rows[index].plan_index >= plans_length) {
                 true -> BND_ERR_MISALIGNED_PROVENANCE,
-                false -> verify_flat_rows_plan_indices_iter(plans_len, flat_rows, index + 1u64)
+                false -> verify_flat_rows_plan_indices_iter(plans_length, flat_rows, index + 1u64)
             }
         }
     };
@@ -167,25 +167,25 @@ data MatchRowOutcome [copy] {
 }
 
 machine find_matching_selected_row_iter(
-    plans: @[|ep|::PlanSummary],
+    plans: @[|external_providers|::PlanSummary],
     flat_rows: @[FlatSelectedRow],
     demand: BoundaryApplicationDemand,
     index: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> MatchRowOutcome
     requires index <= flat_rows.length
     terminates by flat_rows.length - index
 {
     let outcome: MatchRowOutcome = match (index >= flat_rows.length) {
-        true -> MatchRowOutcome { found_count: found_count, first_idx: first_idx },
+        true -> MatchRowOutcome { found_count: found_count, first_idx: first_index },
         false -> {
             let fr: FlatSelectedRow = flat_rows[index];
             let p_idx: u64 = fr.plan_index;
             match (p_idx >= plans.length) {
-                true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_idx),
+                true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_index),
                 false -> {
-                    let plan: |ep|::PlanSummary = plans[p_idx];
+                    let plan: |external_providers|::PlanSummary = plans[p_idx];
                     let matched: bool8 = plan.trait_name_id == demand.requirement_overload_id && opt_u32_eq(
                         plan.has_trait_package,
                         plan.trait_package_id,
@@ -193,11 +193,11 @@ machine find_matching_selected_row_iter(
                         demand.requirement_package_id
                     ) && fr.row.requirement_identity_id == demand.requirement_overload_id;
                     match (!matched) {
-                        true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_idx),
+                        true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_index),
                         false -> {
                             match (found_count == 0u64) {
                                 true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, 1u64, index),
-                                false -> MatchRowOutcome { found_count: 2u64, first_idx: first_idx }
+                                false -> MatchRowOutcome { found_count: 2u64, first_idx: first_index }
                             }
                         }
                     }
@@ -209,15 +209,15 @@ machine find_matching_selected_row_iter(
 }
 
 machine select_demands_iter(
-    plans: @[|ep|::PlanSummary],
+    plans: @[|external_providers|::PlanSummary],
     flat_rows: @[FlatSelectedRow],
-    external_providers: @[|ep|::ExternalProviderRecord],
-    body_candidates: @[|bd|::BoundaryApplicationCandidate],
+    external_providers: @[|external_providers|::ExternalProviderRecord],
+    body_candidates: @[|bodies|::BoundaryApplicationCandidate],
     demands: @[BoundaryApplicationDemand],
     index: u64,
-    out_realizations: @mutable [BoundaryApplicationRealization]
+    output_realizations: @mutable [BoundaryApplicationRealization]
 ) -> SelectBoundaryOutcome
-    requires index <= demands.length && demands.length <= out_realizations.length
+    requires index <= demands.length && demands.length <= output_realizations.length
     terminates by demands.length - index
 {
     let outcome: SelectBoundaryOutcome = match (index >= demands.length) {
@@ -233,10 +233,10 @@ machine select_demands_iter(
                     match (p_idx >= plans.length) {
                         true -> SelectBoundaryOutcome { status: BND_ERR_MISALIGNED_PROVENANCE, written: index },
                         false -> {
-                            let plan: |ep|::PlanSummary = plans[p_idx];
-                            match (fr.row.binding_kind == |ep|::BINDING_COMPILER_INTRINSIC) {
+                            let plan: |external_providers|::PlanSummary = plans[p_idx];
+                            match (fr.row.binding_kind == |external_providers|::BINDING_COMPILER_INTRINSIC) {
                                 true -> {
-                                    let exec_out: |ep|::ExecutionOutcome = |bd|::selected_external_execution(
+                                    let exec_output: |external_providers|::ExecutionOutcome = |bodies|::selected_external_execution(
                                         external_providers,
                                         demand.requirement_decl_id,
                                         plan,
@@ -246,17 +246,17 @@ machine select_demands_iter(
                                         fr.has_external_realization,
                                         fr.external_realization_id
                                     );
-                                    match (exec_out.status != |ep|::EXT_OK) {
+                                    match (exec_output.status != |external_providers|::EXT_OK) {
                                         true -> SelectBoundaryOutcome { status: BND_ERR_EXTERNAL_FAILED, written: index },
                                         false -> {
-                                            match (!exec_out.has_execution || exec_out.execution_id == |ep|::EXEC_NONE) {
+                                            match (!exec_output.has_execution || exec_output.execution_id == |external_providers|::EXEC_NONE) {
                                                 true -> SelectBoundaryOutcome { status: BND_ERR_MISSING_EXECUTION_IDENTITY, written: index },
                                                 false -> {
-                                                    out_realizations[index] = BoundaryApplicationRealization {
+                                                    output_realizations[index] = BoundaryApplicationRealization {
                                                         terminal_operation_id: demand.terminal_operation_id,
                                                         plan_digest: plan.plan_digest,
                                                         kind: REALIZATION_EXACT_INTRINSIC,
-                                                        execution_id: exec_out.execution_id,
+                                                        execution_id: exec_output.execution_id,
                                                         body_machine_id: 0u32,
                                                         body_state_id: 0u32,
                                                         specialization_template_id: 0u32,
@@ -270,7 +270,7 @@ machine select_demands_iter(
                                                         body_candidates,
                                                         demands,
                                                         index + 1u64,
-                                                        out_realizations
+                                                        output_realizations
                                                     )
                                                 }
                                             }
@@ -278,34 +278,34 @@ machine select_demands_iter(
                                     }
                                 },
                                 false -> {
-                                    match (fr.row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
+                                    match (fr.row.binding_kind == |external_providers|::BINDING_CHECKED_ADAPTER) {
                                         false -> SelectBoundaryOutcome { status: BND_ERR_UNSUPPORTED_BINDING, written: index },
                                         true -> {
-                                            let body_out: |bd|::CheckedBodySelectionOutcome = |bd|::select_terminal_checked_body(
+                                            let body_output: |bodies|::CheckedBodySelectionOutcome = |bodies|::select_terminal_checked_body(
                                                 body_candidates,
                                                 demand.requirement_overload_id,
                                                 demand.application_id,
                                                 plan,
                                                 fr.row
                                             );
-                                            match (body_out.status != |bd|::BODY_OK || body_out.candidate_index >= body_candidates.length) {
+                                            match (body_output.status != |bodies|::BODY_OK || body_output.candidate_index >= body_candidates.length) {
                                                 true -> SelectBoundaryOutcome { status: BND_ERR_CHECKED_BODY_FAILED, written: index },
                                                 false -> {
-                                                    let cand: |bd|::BoundaryApplicationCandidate = body_candidates[body_out.candidate_index];
-                                                    let kind: u8 = match cand.has_specialization {
+                                                    let candidate: |bodies|::BoundaryApplicationCandidate = body_candidates[body_output.candidate_index];
+                                                    let kind: u8 = match candidate.has_specialization {
                                                         true -> REALIZATION_SPECIALIZED_BODY,
                                                         false -> REALIZATION_NONGENERIC_BODY
                                                     };
-                                                    out_realizations[index] = BoundaryApplicationRealization {
+                                                    output_realizations[index] = BoundaryApplicationRealization {
                                                         terminal_operation_id: demand.terminal_operation_id,
                                                         plan_digest: plan.plan_digest,
                                                         kind: kind,
                                                         execution_id: 0u32,
-                                                        body_machine_id: cand.body_machine_id,
-                                                        body_state_id: cand.body_state_id,
-                                                        specialization_template_id: cand.specialization_template_id,
-                                                        specialization_commitment: cand.specialization_commitment,
-                                                        contract_commitment: cand.body_contract_digest
+                                                        body_machine_id: candidate.body_machine_id,
+                                                        body_state_id: candidate.body_state_id,
+                                                        specialization_template_id: candidate.specialization_template_id,
+                                                        specialization_commitment: candidate.specialization_commitment,
+                                                        contract_commitment: candidate.body_contract_digest
                                                     };
                                                     select_demands_iter(
                                                         plans,
@@ -314,7 +314,7 @@ machine select_demands_iter(
                                                         body_candidates,
                                                         demands,
                                                         index + 1u64,
-                                                        out_realizations
+                                                        output_realizations
                                                     )
                                                 }
                                             }
@@ -332,11 +332,11 @@ machine select_demands_iter(
 }
 
 public machine select_boundary_applications(
-    plans: @[|ep|::PlanSummary],
+    plans: @[|external_providers|::PlanSummary],
     provenance: @[PlanProvenanceEntry],
     flat_rows: @[FlatSelectedRow],
-    external_providers: @[|ep|::ExternalProviderRecord],
-    body_candidates: @[|bd|::BoundaryApplicationCandidate],
+    external_providers: @[|external_providers|::ExternalProviderRecord],
+    body_candidates: @[|bodies|::BoundaryApplicationCandidate],
     demands: @[BoundaryApplicationDemand],
     out_realizations: @mutable [BoundaryApplicationRealization]
 ) -> SelectBoundaryOutcome {

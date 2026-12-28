@@ -24,8 +24,8 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {wire}/record_views.omg as views;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const ROOT_TYPE_ARG_SENTINEL: u64 = 18446744073709551615u64;
 
@@ -82,11 +82,11 @@ public data ChildNative [copy] {
 }
 
 public data Retained [linear] {
-    providers: |db|::DynamicBuffer<ChildProvider>;
-    natives: |db|::DynamicBuffer<ChildNative>;
-    type_args: |db|::DynamicBuffer<TypeArg>;
-    packages: |db|::DynamicBuffer<|provenance|::PackageKeyIdentity>;
-    text: |db|::DynamicBuffer<u8>;
+    providers: |dynamic_buffer|::DynamicBuffer<ChildProvider>;
+    natives: |dynamic_buffer|::DynamicBuffer<ChildNative>;
+    type_args: |dynamic_buffer|::DynamicBuffer<TypeArg>;
+    packages: |dynamic_buffer|::DynamicBuffer<|provenance|::PackageKeyIdentity>;
+    text: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data RetainedOutcome {
@@ -96,41 +96,41 @@ public data RetainedOutcome {
 
 public machine retained_create(
 ) -> RetainedOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: RetainedOutcome = match |db|::allocate::<ChildProvider>(0u64) {
-        |db|::CreateOutcome::<ChildProvider>::Failed -> RetainedOutcome::Failed,
-        |db|::CreateOutcome::<ChildProvider>::Ok { buffer as providers } ->
-            match |db|::allocate::<ChildNative>(0u64) {
-                |db|::CreateOutcome::<ChildNative>::Failed -> {
-                    |db|::release::<ChildProvider>(move providers);
+    let outcome: RetainedOutcome = match |dynamic_buffer|::allocate::<ChildProvider>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<ChildProvider>::Failed -> RetainedOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<ChildProvider>::Ok { buffer as providers } ->
+            match |dynamic_buffer|::allocate::<ChildNative>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<ChildNative>::Failed -> {
+                    |dynamic_buffer|::release::<ChildProvider>(move providers);
                     RetainedOutcome::Failed
                 },
-                |db|::CreateOutcome::<ChildNative>::Ok { buffer as natives } ->
-                    match |db|::allocate::<TypeArg>(0u64) {
-                        |db|::CreateOutcome::<TypeArg>::Failed -> {
-                            |db|::release::<ChildNative>(move natives);
-                            |db|::release::<ChildProvider>(move providers);
+                |dynamic_buffer|::CreateOutcome::<ChildNative>::Ok { buffer as natives } ->
+                    match |dynamic_buffer|::allocate::<TypeArg>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<TypeArg>::Failed -> {
+                            |dynamic_buffer|::release::<ChildNative>(move natives);
+                            |dynamic_buffer|::release::<ChildProvider>(move providers);
                             RetainedOutcome::Failed
                         },
-                        |db|::CreateOutcome::<TypeArg>::Ok { buffer as type_args } ->
-                            match |db|::allocate::<|provenance|::PackageKeyIdentity>(0u64) {
-                                |db|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Failed -> {
-                                    |db|::release::<TypeArg>(move type_args);
-                                    |db|::release::<ChildNative>(move natives);
-                                    |db|::release::<ChildProvider>(move providers);
+                        |dynamic_buffer|::CreateOutcome::<TypeArg>::Ok { buffer as type_args } ->
+                            match |dynamic_buffer|::allocate::<|provenance|::PackageKeyIdentity>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Failed -> {
+                                    |dynamic_buffer|::release::<TypeArg>(move type_args);
+                                    |dynamic_buffer|::release::<ChildNative>(move natives);
+                                    |dynamic_buffer|::release::<ChildProvider>(move providers);
                                     RetainedOutcome::Failed
                                 },
-                                |db|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Ok { buffer as packages } ->
-                                    match |db|::allocate::<u8>(0u64) {
-                                        |db|::CreateOutcome::<u8>::Failed -> {
-                                            |db|::release::<|provenance|::PackageKeyIdentity>(move packages);
-                                            |db|::release::<TypeArg>(move type_args);
-                                            |db|::release::<ChildNative>(move natives);
-                                            |db|::release::<ChildProvider>(move providers);
+                                |dynamic_buffer|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Ok { buffer as packages } ->
+                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                            |dynamic_buffer|::release::<|provenance|::PackageKeyIdentity>(move packages);
+                                            |dynamic_buffer|::release::<TypeArg>(move type_args);
+                                            |dynamic_buffer|::release::<ChildNative>(move natives);
+                                            |dynamic_buffer|::release::<ChildProvider>(move providers);
                                             RetainedOutcome::Failed
                                         },
-                                        |db|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as text } ->
                                             RetainedOutcome::Ok {
                                                 retained: Retained {
                                                     providers: move providers,
@@ -151,24 +151,24 @@ public machine retained_create(
 public machine retained_release(
     retained: Retained
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { providers, natives, type_args, packages, text } = move retained;
-    |db|::release::<u8>(move text);
-    |db|::release::<|provenance|::PackageKeyIdentity>(move packages);
-    |db|::release::<TypeArg>(move type_args);
-    |db|::release::<ChildNative>(move natives);
-    |db|::release::<ChildProvider>(move providers);
+    |dynamic_buffer|::release::<u8>(move text);
+    |dynamic_buffer|::release::<|provenance|::PackageKeyIdentity>(move packages);
+    |dynamic_buffer|::release::<TypeArg>(move type_args);
+    |dynamic_buffer|::release::<ChildNative>(move natives);
+    |dynamic_buffer|::release::<ChildProvider>(move providers);
 }
 
 public machine reset(
     retained: @mutable Retained
 ) {
-    |db|::clear::<ChildProvider>(@mutable retained.providers);
-    |db|::clear::<ChildNative>(@mutable retained.natives);
-    |db|::clear::<TypeArg>(@mutable retained.type_args);
-    |db|::clear::<|provenance|::PackageKeyIdentity>(@mutable retained.packages);
-    |db|::clear::<u8>(@mutable retained.text);
+    |dynamic_buffer|::clear::<ChildProvider>(@mutable retained.providers);
+    |dynamic_buffer|::clear::<ChildNative>(@mutable retained.natives);
+    |dynamic_buffer|::clear::<TypeArg>(@mutable retained.type_args);
+    |dynamic_buffer|::clear::<|provenance|::PackageKeyIdentity>(@mutable retained.packages);
+    |dynamic_buffer|::clear::<u8>(@mutable retained.text);
 }
 
 public machine truncate_natives(
@@ -176,20 +176,20 @@ public machine truncate_natives(
     native_len: u64,
     text_len: u64
 ) {
-    |db|::truncate::<ChildNative>(@mutable retained.natives, native_len);
-    |db|::truncate::<u8>(@mutable retained.text, text_len);
+    |dynamic_buffer|::truncate::<ChildNative>(@mutable retained.natives, native_len);
+    |dynamic_buffer|::truncate::<u8>(@mutable retained.text, text_len);
 }
 
 machine store_text(
     retained: @mutable Retained,
     slice: @[u8]
 ) -> |views|::FieldSpan
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = retained.text.length;
     let outcome: |views|::FieldSpan = match {
         slice.length == 0u64 -> |views|::FieldSpan { offset: start, length: 0u64 },
-        |db|::extend_bytes_in_place(@mutable retained.text, slice) -> |views|::FieldSpan { offset: start, length: slice.length },
+        |dynamic_buffer|::extend_bytes_in_place(@mutable retained.text, slice) -> |views|::FieldSpan { offset: start, length: slice.length },
         _ -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 }
     };
     outcome
@@ -208,7 +208,7 @@ machine span_bytes<'view>(
 ) -> @'view [u8]
     reaches none
 {
-    let bytes: @'view [u8] = |db|::as_slice::<u8>(@retained.text);
+    let bytes: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@retained.text);
     let end: u64 = span.offset +| span.length;
     transition span.offset <= end && end <= bytes.length {
         true -> @bytes[span.offset..end],
@@ -230,7 +230,7 @@ machine resolve_operand_path_with_additional(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
@@ -251,7 +251,7 @@ machine resolve_operand_in_roots(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
@@ -372,7 +372,7 @@ machine retain_file(
     retained: @mutable Retained,
     output: @mutable File
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match selected_header.package_count == 1 {
         true -> {
@@ -421,12 +421,12 @@ machine retain_operand(
     selected_packages: @[|authored|::PendingPackage],
     member: @[u8],
     arguments: @[u8],
-    first_arg: u32,
-    arg_count: u32,
+    first_argument: u32,
+    argument_count: u32,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let saved: |views|::FieldSpan = store_text(retained, member);
     let application: |views|::FieldSpan = store_text(retained, arguments);
@@ -439,8 +439,8 @@ machine retain_operand(
                 file: file,
                 member: saved,
                 arguments: application,
-                first_arg: first_arg,
-                arg_count: arg_count
+                first_arg: first_argument,
+                arg_count: argument_count
             };
             true
         }
@@ -549,10 +549,10 @@ machine write_type_arg_at(
     slot: u64,
     value: TypeArg
 ) -> bool8 {
-    let type_args_mut: @mutable [TypeArg] = |db|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
-    let outcome: bool8 = match slot < type_args_mut.length {
+    let mutable_type_arguments: @mutable [TypeArg] = |dynamic_buffer|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
+    let outcome: bool8 = match slot < mutable_type_arguments.length {
         true -> {
-            type_args_mut[slot] = value;
+            mutable_type_arguments[slot] = value;
             true
         },
         false -> false
@@ -571,7 +571,7 @@ machine capture_type_argument_list(
     first_out: @mutable u32,
     count_out: @mutable u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable q_slot: [u64; 32];
     mutable q_start: [u64; 32];
@@ -605,36 +605,36 @@ machine capture_type_argument_list(
         members: @[|ids|::Identifier],
         text: @[u8],
         retained: @mutable Retained,
-        first_out: @mutable u32,
-        count_out: @mutable u32,
+        first_output: @mutable u32,
+        count_output: @mutable u32,
         q_slot: @mutable [u64],
         q_start: @mutable [u64],
         q_end: @mutable [u64],
-        head_idx: u64,
-        tail_idx: u64,
+        head_index: u64,
+        tail_index: u64,
         remaining: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match {
-            head_idx == tail_idx -> true,
-            remaining == 0u64 || head_idx >= q_slot.length || head_idx >= q_start.length || head_idx >= q_end.length -> false,
+            head_index == tail_index -> true,
+            remaining == 0u64 || head_index >= q_slot.length || head_index >= q_start.length || head_index >= q_end.length -> false,
             _ -> {
-                let target_slot: u64 = q_slot[head_idx];
-                let raw_start: u64 = q_start[head_idx];
-                let raw_end: u64 = q_end[head_idx];
+                let target_slot: u64 = q_slot[head_index];
+                let raw_start: u64 = q_start[head_index];
+                let raw_end: u64 = q_end[head_index];
                 match raw_start >= raw_end || raw_end > text.length {
                     true -> false,
                     false -> {
                         let slice: @[u8] = @text[raw_start..raw_end];
                         let trimmed_start: u64 = trim_start(slice, 0u64);
                         let trimmed_end: u64 = trim_end(slice, slice.length);
-                        let last_idx: u64 = trimmed_end -| 1u64;
+                        let last_index: u64 = trimmed_end -| 1u64;
                         match {
-                            trimmed_start >= slice.length || trimmed_end == 0u64 || trimmed_end > slice.length || last_idx >= slice.length || trimmed_start >= trimmed_end || trimmed_end - trimmed_start < 3u64 ->
+                            trimmed_start >= slice.length || trimmed_end == 0u64 || trimmed_end > slice.length || last_index >= slice.length || trimmed_start >= trimmed_end || trimmed_end - trimmed_start < 3u64 ->
                                 false,
-                            slice[trimmed_start] != 60u8 || slice[last_idx] != 62u8 -> false,
+                            slice[trimmed_start] != 60u8 || slice[last_index] != 62u8 -> false,
                             _ -> {
                                 let inner_base: u64 = raw_start +| trimmed_start +| 1u64;
                                 let inner_end: u64 = (raw_start +| trimmed_end) -| 1u64;
@@ -645,20 +645,20 @@ machine capture_type_argument_list(
                                         let count: u64 = count_type_arguments(inner, 0u64, 0u64, 1u64);
                                         let base: u64 = retained.type_args.length;
                                         match {
-                                            count == 0u64 || base > 4294967295u64 || count > 4294967295u64 || !|db|::resize_zeroed_in_place::<TypeArg>(@mutable retained.type_args, base +| count) ->
+                                            count == 0u64 || base > 4294967295u64 || count > 4294967295u64 || !|dynamic_buffer|::resize_zeroed_in_place::<TypeArg>(@mutable retained.type_args, base +| count) ->
                                                 false,
                                             _ -> {
                                                 match target_slot == ROOT_TYPE_ARG_SENTINEL {
                                                     true -> {
-                                                        $first_out = base as u32;
-                                                        $count_out = count as u32;
+                                                        $first_output = base as u32;
+                                                        $count_output = count as u32;
                                                     },
                                                     false -> {
-                                                        let type_args_mut: @mutable [TypeArg] = |db|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
-                                                        match target_slot < type_args_mut.length {
+                                                        let mutable_type_arguments: @mutable [TypeArg] = |dynamic_buffer|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
+                                                        match target_slot < mutable_type_arguments.length {
                                                             true -> {
-                                                                type_args_mut[target_slot].first_arg = base as u32;
-                                                                type_args_mut[target_slot].arg_count = count as u32;
+                                                                mutable_type_arguments[target_slot].first_arg = base as u32;
+                                                                mutable_type_arguments[target_slot].arg_count = count as u32;
                                                             },
                                                             false -> {}
                                                         }
@@ -680,7 +680,7 @@ machine capture_type_argument_list(
                                                     q_slot,
                                                     q_start,
                                                     q_end,
-                                                    tail_idx
+                                                    tail_index
                                                 );
                                                 match next_tail > q_slot.length {
                                                     true -> false,
@@ -693,12 +693,12 @@ machine capture_type_argument_list(
                                                             members,
                                                             text,
                                                             retained,
-                                                            first_out,
-                                                            count_out,
+                                                            first_output,
+                                                            count_output,
                                                             q_slot,
                                                             q_start,
                                                             q_end,
-                                                            head_idx + 1u64,
+                                                            head_index + 1u64,
                                                             next_tail,
                                                             remaining - 1u64
                                                         )
@@ -732,14 +732,14 @@ machine capture_type_argument_list(
         q_slot: @mutable [u64],
         q_start: @mutable [u64],
         q_end: @mutable [u64],
-        tail_idx: u64
+        tail_index: u64
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let fail_tail: u64 = q_slot.length +| 1u64;
         let outcome: u64 = match {
-            remaining == 0u64 -> tail_idx,
+            remaining == 0u64 -> tail_index,
             cursor > inner.length || slot >= retained.type_args.length -> fail_tail,
             _ -> {
                 let comma: u64 = find_next_comma(inner, cursor, 0u64);
@@ -767,7 +767,7 @@ machine capture_type_argument_list(
                                                     true -> fail_tail,
                                                     false -> {
                                                         match write_type_arg_at(retained, slot, TypeArg { is_primitive: true, member: saved_name,.. }) {
-                                                            true -> tail_idx,
+                                                            true -> tail_index,
                                                             false -> fail_tail
                                                         }
                                                     }
@@ -826,7 +826,7 @@ machine capture_type_argument_list(
                                                                     ) {
                                                                     true -> fail_tail,
                                                                     false -> {
-                                                                        let wrote_arg: bool8 = write_type_arg_at(
+                                                                        let wrote_argument: bool8 = write_type_arg_at(
                                                                             retained,
                                                                             slot,
                                                                             TypeArg {
@@ -837,7 +837,7 @@ machine capture_type_argument_list(
                                                                                 arg_count: 0u32
                                                                             }
                                                                         );
-                                                                        match !wrote_arg {
+                                                                        match !wrote_argument {
                                                                             true -> fail_tail,
                                                                             false ->
                                                                                 enqueue_nested_type_args(
@@ -849,7 +849,7 @@ machine capture_type_argument_list(
                                                                                     q_slot,
                                                                                     q_start,
                                                                                     q_end,
-                                                                                    tail_idx,
+                                                                                    tail_index,
                                                                                     fail_tail
                                                                                 )
                                                                         }
@@ -903,24 +903,24 @@ machine capture_type_argument_list(
 machine enqueue_nested_type_args(
     has_nested: bool8,
     slot: u64,
-    nested_abs_start: u64,
-    nested_abs_end: u64,
+    nested_absolute_start: u64,
+    nested_absolute_end: u64,
     text_length: u64,
     q_slot: @mutable [u64],
     q_start: @mutable [u64],
     q_end: @mutable [u64],
-    tail_idx: u64,
+    tail_index: u64,
     fail_tail: u64
 ) -> u64 {
     let outcome: u64 = match {
-        !has_nested -> tail_idx,
-        tail_idx >= q_slot.length || tail_idx >= q_start.length || tail_idx >= q_end.length || nested_abs_start >= nested_abs_end || nested_abs_end > text_length ->
+        !has_nested -> tail_index,
+        tail_index >= q_slot.length || tail_index >= q_start.length || tail_index >= q_end.length || nested_absolute_start >= nested_absolute_end || nested_absolute_end > text_length ->
             fail_tail,
         _ -> {
-            q_slot[tail_idx] = slot;
-            q_start[tail_idx] = nested_abs_start;
-            q_end[tail_idx] = nested_abs_end;
-            tail_idx + 1u64
+            q_slot[tail_index] = slot;
+            q_start[tail_index] = nested_absolute_start;
+            q_end[tail_index] = nested_absolute_end;
+            tail_index + 1u64
         }
     };
     outcome
@@ -956,7 +956,7 @@ public machine capture(
     executed_native_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     let provider_rows: @[|providers|::Selection] = |providers|::rows_slice(executed_provider_bufs);
@@ -965,12 +965,12 @@ public machine capture(
         catalog_target >= |catalog|::TARGET_COUNT -> false,
         !|provenance|::package_key_is_valid(package_key) -> false,
         executed_providers.count > provider_rows.length || executed_natives.count > native_rows.length -> false,
-        has_captured_package(|db|::as_slice::<|provenance|::PackageKeyIdentity>(@retained.packages), package_key, 0u64) -> true,
+        has_captured_package(|dynamic_buffer|::as_slice::<|provenance|::PackageKeyIdentity>(@retained.packages), package_key, 0u64) -> true,
         !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, executed_provider_names, provider_rows, retained, 0u64) ->
             false,
         !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, executed_native_names, native_rows, |native|::pool_bytes_slice(executed_native_bufs), retained, 0u64) ->
             false,
-        _ -> |db|::push_in_place::<|provenance|::PackageKeyIdentity>(@mutable retained.packages, package_key)
+        _ -> |dynamic_buffer|::push_in_place::<|provenance|::PackageKeyIdentity>(@mutable retained.packages, package_key)
     };
     outcome
 
@@ -1005,7 +1005,7 @@ machine capture_providers(
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires row_index <= executed.count
     terminates by executed.count - row_index
 {
@@ -1062,7 +1062,7 @@ machine capture_providers(
                                 ) {
                                 false -> false,
                                 true -> {
-                                    match |db|::push_in_place::<ChildProvider>(
+                                    match |dynamic_buffer|::push_in_place::<ChildProvider>(
                                             @mutable retained.providers,
                                             ChildProvider {
                                                 package_key: package_key,
@@ -1113,7 +1113,7 @@ public machine capture_root_natives(
     executed_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     let native_rows: @[|native|::Binding] = |native|::rows_slice(executed_bufs);
@@ -1155,7 +1155,7 @@ machine capture_natives(
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires row_index <= executed.count
     terminates by executed.count - row_index
 {
@@ -1204,17 +1204,17 @@ machine capture_natives(
                                         true -> false,
                                         false -> {
                                             let qualified_span: |views|::FieldSpan = declaration.member;
-                                            let qualified_len: u64 = span_bytes(retained, qualified_span).length;
+                                            let qualified_length: u64 = span_bytes(retained, qualified_span).length;
                                             let sep: u64 = find_double_colon(span_bytes(retained, qualified_span), 0u64);
-                                            match sep == 0u64 || qualified_len < 3u64 || qualified_len > retained.text.length || sep >= qualified_len - 2u64
-                                                    || qualified_span.offset > retained.text.length - qualified_len {
+                                            match sep == 0u64 || qualified_length < 3u64 || qualified_length > retained.text.length || sep >= qualified_length - 2u64
+                                                    || qualified_span.offset > retained.text.length - qualified_length {
                                                 true -> false,
                                                 false -> {
                                                     let tail_offset: u64 = sep + 2u64;
                                                     let trait_span: |views|::FieldSpan = |views|::FieldSpan { offset: qualified_span.offset, length: sep };
                                                     let member_span: |views|::FieldSpan = |views|::FieldSpan {
                                                         offset: qualified_span.offset +| tail_offset,
-                                                        length: qualified_len -| tail_offset
+                                                        length: qualified_length -| tail_offset
                                                     };
                                                     let kind: u8 = match value.binding_kind {
                                                         |native_requests|::LOCATOR_BINDING_SYSCALL -> |ir|::NATIVE_BINDING_SYSCALL,
@@ -1245,7 +1245,7 @@ machine capture_natives(
                                                         !span_ok(retained, object_span) || !span_ok(retained, symbol_span) || !span_ok(retained, version_span) ->
                                                             false,
                                                         _ -> {
-                                                            match |db|::push_in_place::<ChildNative>(
+                                                            match |dynamic_buffer|::push_in_place::<ChildNative>(
                                                                     @mutable retained.natives,
                                                                     ChildNative {
                                                                         package_key: package_key,
@@ -1320,7 +1320,7 @@ machine copy_locator_part(
     length: u64,
     retained: @mutable Retained
 ) -> |views|::FieldSpan
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition {
         length == 0u64 -> |views|::FieldSpan { offset: retained.text.length, length: 0u64 },
@@ -1348,7 +1348,7 @@ machine total_pages(
 // packages can import distinct declarations under the same alias and path.
 machine operand_package(
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
     file: File
@@ -1356,8 +1356,8 @@ machine operand_package(
     let outcome: |provenance|::PackageKeyIdentity = match file.owner {
         Owner::Dependency { alias } -> {
             let closure: @|packages|::Closure = @pages.workspace.packages;
-            let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
-            let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
+            let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(package_buffers);
+            let aliases_slice: @[u8] = |packages|::aliases_slice(package_buffers);
             let requester: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: issuer.digest };
             match {
                 !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> |provenance|::PackageKeyIdentity { .. },
@@ -1379,14 +1379,14 @@ machine operand_package(
 
 machine operand_page(
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
     file: File
 ) -> u64 {
-    let owner: |provenance|::PackageKeyIdentity = operand_package(pages, packages_bufs, retained, issuer, file);
+    let owner: |provenance|::PackageKeyIdentity = operand_package(pages, package_buffers, retained, issuer, file);
     let installed: bool8 = file.owner in Owner::Toolchain;
     let outcome: u64 = match !installed && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
@@ -1514,9 +1514,9 @@ public machine collect_missing_providers(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
+    let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
     let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     transition {
         provider_rows.length == 0u64 -> true,
@@ -1529,31 +1529,31 @@ public machine collect_missing_providers(
         retained: @Retained,
         provider_rows: @[ChildProvider],
         pages: |sources|::ProductView,
-        packages_bufs: @|packages|::ClosureBuffers,
+        package_buffers: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         extras: @mutable |sources|::ExtraMembers,
         row_index: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires row_index <= provider_rows.length
         terminates by provider_rows.length - row_index
     {
-        let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
+        let package_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(package_buffers);
         let outcome: bool8 = match {
             row_index == provider_rows.length -> true,
-            pages.workspace.packages.count > pkg_slice.length -> false,
+            pages.workspace.packages.count > package_slice.length -> false,
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = provider_rows[row_index];
-                let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
                 let subject_name: @[u8] = span_bytes(retained, row.subject.member);
                 let provider_bytes: @[u8] = span_bytes(retained, row.provider.file.path);
-                let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 match {
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
-                        collect_missing(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
+                        collect_missing(retained, provider_rows, pages, package_buffers, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                     _ -> {
                         let subject: u32 = lookup_root_symbol(pages, additional_bindings, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
                         match {
@@ -1562,7 +1562,7 @@ public machine collect_missing_providers(
                                     retained,
                                     provider_rows,
                                     pages,
-                                    packages_bufs,
+                                    package_buffers,
                                     additional_bindings,
                                     product_pool,
                                     resolved,
@@ -1571,13 +1571,19 @@ public machine collect_missing_providers(
                                 ),
                             _ -> {
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
-                                let key: |provenance|::PackageKeyIdentity = operand_package(pages, packages_bufs, retained, row.package_key, row.provider.file);
+                                let key: |provenance|::PackageKeyIdentity = operand_package(
+                                    pages,
+                                    package_buffers,
+                                    retained,
+                                    row.package_key,
+                                    row.provider.file
+                                );
                                 let digest: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key.digest };
                                 let count: u64 = pages.workspace.packages.count;
                                 match {
-                                    count > pkg_slice.length || !|provenance|::package_key_is_valid(key) -> false,
+                                    count > package_slice.length || !|provenance|::package_key_is_valid(key) -> false,
                                     _ -> {
-                                        let owner: u64 = 1 +| |graph|::binary_search_package(@pkg_slice[..count], @digest);
+                                        let owner: u64 = 1 +| |graph|::binary_search_package(@package_slice[..count], @digest);
                                         match {
                                             owner > count -> false,
                                             !|sources|::extra_members_has(extras, owner, stem) && !|sources|::extra_members_push(extras, owner, stem) -> false,
@@ -1586,7 +1592,7 @@ public machine collect_missing_providers(
                                                     retained,
                                                     provider_rows,
                                                     pages,
-                                                    packages_bufs,
+                                                    package_buffers,
                                                     additional_bindings,
                                                     product_pool,
                                                     resolved,
@@ -1621,7 +1627,7 @@ public machine request_providers(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
-    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
+    let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
     let outcome: bool8 = match {
         provider_rows.length == 0u64 -> true,
         pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> false,
@@ -1634,7 +1640,7 @@ public machine request_providers(
         retained: @Retained,
         provider_rows: @[ChildProvider],
         pages: |sources|::ProductView,
-        packages_bufs: @|packages|::ClosureBuffers,
+        package_buffers: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -1648,8 +1654,8 @@ public machine request_providers(
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = provider_rows[row_index];
-                let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
-                let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 match subject_page < limit && provider_page < limit {
                     true -> {
                         let provider: u32 = lookup_root_symbol(
@@ -1668,7 +1674,7 @@ public machine request_providers(
                     },
                     false -> {}
                 };
-                visit(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, row_index + 1u64)
+                visit(retained, provider_rows, pages, package_buffers, additional_bindings, product_pool, resolved, row_index + 1u64)
             }
         };
         outcome
@@ -1722,8 +1728,8 @@ public machine bind_status(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> u8 {
-    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
-    let native_rows: @[ChildNative] = |db|::as_slice::<ChildNative>(@retained.natives);
+    let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
+    let native_rows: @[ChildNative] = |dynamic_buffer|::as_slice::<ChildNative>(@retained.natives);
     let outcome: u8 = match {
         provider_rows.length == 0u64 && native_rows.length == 0u64 -> BIND_OK,
         pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> BIND_ERR_PRECONDITION,
@@ -1756,7 +1762,7 @@ machine bind_providers(
     retained: @Retained,
     provider_rows: @[ChildProvider],
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1772,11 +1778,22 @@ machine bind_providers(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildProvider = provider_rows[row_index];
-            let subject_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.subject.file);
-            let provider_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+            let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+            let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
             match subject_page >= limit || provider_page >= limit {
                 true ->
-                    bind_providers(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
+                    bind_providers(
+                        retained,
+                        provider_rows,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        typed,
+                        program,
+                        row_index + 1u64
+                    ),
                 false -> {
                     let subject: u32 = lookup_root_symbol(
                         pages,
@@ -1812,7 +1829,7 @@ machine bind_providers(
                                     ) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count && matches_captured_args(
                                         retained,
                                         pages,
-                                        packages_bufs,
+                                        package_buffers,
                                         additional_bindings,
                                         product_pool,
                                         limit,
@@ -1834,7 +1851,7 @@ machine bind_providers(
                                                         retained,
                                                         provider_rows,
                                                         pages,
-                                                        packages_bufs,
+                                                        package_buffers,
                                                         additional_bindings,
                                                         product_pool,
                                                         resolved,
@@ -1857,7 +1874,7 @@ machine bind_providers(
                                         retained,
                                         provider_rows,
                                         pages,
-                                        packages_bufs,
+                                        package_buffers,
                                         additional_bindings,
                                         product_pool,
                                         resolved,
@@ -1880,7 +1897,7 @@ machine bind_natives(
     retained: @Retained,
     native_rows: @[ChildNative],
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1895,9 +1912,9 @@ machine bind_natives(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildNative = native_rows[row_index];
-            let file_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, row.package_key, row.file);
+            let file_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.file);
             match file_page >= limit {
-                true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, program, row_index + 1u64),
+                true -> bind_natives(retained, native_rows, pages, package_buffers, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                 false -> {
                     let trait_symbol: u32 = lookup_root_symbol(
                         pages,
@@ -1931,7 +1948,7 @@ machine bind_natives(
                                         retained,
                                         native_rows,
                                         pages,
-                                        packages_bufs,
+                                        package_buffers,
                                         additional_bindings,
                                         product_pool,
                                         resolved,
@@ -1980,13 +1997,13 @@ machine lookup_type_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     name: @[u8]
 ) -> u32 {
-    let data_sym: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DATA);
-    let outcome: u32 = match data_sym != 0u32 {
-        true -> data_sym,
+    let data_symbol: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DATA);
+    let outcome: u32 = match data_symbol != 0u32 {
+        true -> data_symbol,
         false -> {
-            let domain_sym: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DOMAIN);
-            match domain_sym != 0u32 {
-                true -> domain_sym,
+            let domain_symbol: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DOMAIN);
+            match domain_symbol != 0u32 {
+                true -> domain_symbol,
                 false -> lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_TYPE_ALIAS)
             }
         }
@@ -1996,23 +2013,23 @@ machine lookup_type_symbol(
 
 machine push_captured_pairs(
     pool: @|types|::TypePool,
-    cap_stack: @mutable [u64],
+    capacity_stack: @mutable [u64],
     act_stack: @mutable [u32],
     top: u64,
-    captured_pos: u64,
-    actual_pos: u64,
+    captured_position: u64,
+    actual_position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining
 {
     let outcome: u64 = match {
         remaining == 0u64 -> top,
-        top >= cap_stack.length || top >= act_stack.length -> cap_stack.length +| 1u64,
-        actual_pos >= (pool.args_count as u64) || actual_pos >= pool.args.length -> cap_stack.length +| 1u64,
+        top >= capacity_stack.length || top >= act_stack.length -> capacity_stack.length +| 1u64,
+        actual_position >= (pool.args_count as u64) || actual_position >= pool.args.length -> capacity_stack.length +| 1u64,
         _ -> {
-            cap_stack[top] = captured_pos;
-            act_stack[top] = |types|::pool_args_get(pool, actual_pos);
-            push_captured_pairs(pool, cap_stack, act_stack, top + 1u64, captured_pos +| 1u64, actual_pos +| 1u64, remaining - 1u64)
+            capacity_stack[top] = captured_position;
+            act_stack[top] = |types|::pool_args_get(pool, actual_position);
+            push_captured_pairs(pool, capacity_stack, act_stack, top + 1u64, captured_position +| 1u64, actual_position +| 1u64, remaining - 1u64)
         }
     };
     outcome
@@ -2028,14 +2045,14 @@ machine matches_captured_args(
     issuer: |provenance|::PackageKeyIdentity,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    captured_pos: u64,
-    actual_pos: u64,
+    captured_position: u64,
+    actual_position: u64,
     count: u64,
     steps: u64
 ) -> bool8 {
     mutable cap_stack: [u64; 64];
     mutable act_stack: [u32; 64];
-    let top: u64 = push_captured_pairs(@typed.pool, @mutable cap_stack[..], @mutable act_stack[..], 0u64, captured_pos, actual_pos, count);
+    let top: u64 = push_captured_pairs(@typed.pool, @mutable cap_stack[..], @mutable act_stack[..], 0u64, captured_position, actual_position, count);
     drain_captured(
         retained,
         pages,
@@ -2055,14 +2072,14 @@ machine matches_captured_args(
     machine drain_captured(
         retained: @Retained,
         pages: |sources|::ProductView,
-        packages_bufs: @|packages|::ClosureBuffers,
+        package_buffers: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         limit: u64,
         issuer: |provenance|::PackageKeyIdentity,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        cap_stack: @mutable [u64],
+        capacity_stack: @mutable [u64],
         act_stack: @mutable [u32],
         top: u64,
         remaining: u64
@@ -2071,32 +2088,32 @@ machine matches_captured_args(
     {
         let outcome: bool8 = match {
             top == 0u64 -> true,
-            remaining == 0u64 || top > cap_stack.length || top > act_stack.length -> false,
+            remaining == 0u64 || top > capacity_stack.length || top > act_stack.length -> false,
             _ -> {
-                let arg_slot: u64 = cap_stack[top - 1u64];
-                let actual_ty: u32 = act_stack[top - 1u64];
+                let argument_slot: u64 = capacity_stack[top - 1u64];
+                let actual_type: u32 = act_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
-                let type_args_slice: @[TypeArg] = |db|::as_slice::<TypeArg>(@retained.type_args);
-                match arg_slot >= type_args_slice.length || actual_ty == |types|::TYPE_NONE {
+                let type_arguments_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+                match argument_slot >= type_arguments_slice.length || actual_type == |types|::TYPE_NONE {
                     true -> false,
                     false -> {
-                        let arg: TypeArg = type_args_slice[arg_slot];
-                        match arg.is_primitive {
+                        let argument: TypeArg = type_arguments_slice[argument_slot];
+                        match argument.is_primitive {
                             true -> {
-                                let expected_ty: u32 = primitive_type_id(span_bytes(retained, arg.member));
-                                match expected_ty != |types|::TYPE_NONE && expected_ty == actual_ty {
+                                let expected_type: u32 = primitive_type_id(span_bytes(retained, argument.member));
+                                match expected_type != |types|::TYPE_NONE && expected_type == actual_type {
                                     true ->
                                         drain_captured(
                                             retained,
                                             pages,
-                                            packages_bufs,
+                                            package_buffers,
                                             additional_bindings,
                                             product_pool,
                                             limit,
                                             issuer,
                                             resolved,
                                             typed,
-                                            cap_stack,
+                                            capacity_stack,
                                             act_stack,
                                             popped,
                                             remaining - 1u64
@@ -2105,42 +2122,43 @@ machine matches_captured_args(
                                 }
                             },
                             false -> {
-                                let arg_page: u64 = operand_page(pages, packages_bufs, @product_pool[..], limit, retained, issuer, arg.file);
-                                match arg_page >= limit {
+                                let argument_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, argument.file);
+                                match argument_page >= limit {
                                     true -> false,
                                     false -> {
-                                        let sym: u32 = lookup_type_symbol(
+                                        let symbol: u32 = lookup_type_symbol(
                                             pages,
                                             additional_bindings,
                                             limit,
-                                            arg_page,
+                                            argument_page,
                                             resolved,
-                                            span_bytes(retained, arg.member)
+                                            span_bytes(retained, argument.member)
                                         );
-                                        let sym_slot: u64 = (sym as u64) -| 1u64;
-                                        match sym == 0u32 || sym_slot >= resolved.symbol_kind.length {
+                                        let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                                        match symbol == 0u32 || symbol_slot >= resolved.symbol_kind.length {
                                             true -> false,
                                             false -> {
-                                                let kind: u8 = |types|::type_kind(@typed.pool, actual_ty);
-                                                match arg.arg_count == 0u32 {
+                                                let kind: u8 = |types|::type_kind(@typed.pool, actual_type);
+                                                match argument.arg_count == 0u32 {
                                                     true -> {
-                                                        let leaf_ok: bool8 = match |symbols|::symbol_kind_get(resolved, sym_slot) == |symbols|::KIND_DATA {
-                                                            true -> kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, actual_ty) == sym,
-                                                            false -> sym_slot < typed.sym_types.length && |types|::sym_types_get(typed, sym_slot) == actual_ty
+                                                        let leaf_ok: bool8 = match |symbols|::symbol_kind_get(resolved, symbol_slot) == |symbols|::KIND_DATA {
+                                                            true -> kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, actual_type) == symbol,
+                                                            false ->
+                                                                symbol_slot < typed.sym_types.length && |types|::sym_types_get(typed, symbol_slot) == actual_type
                                                         };
                                                         match leaf_ok {
                                                             true ->
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
-                                                                    packages_bufs,
+                                                                    package_buffers,
                                                                     additional_bindings,
                                                                     product_pool,
                                                                     limit,
                                                                     issuer,
                                                                     resolved,
                                                                     typed,
-                                                                    cap_stack,
+                                                                    capacity_stack,
                                                                     act_stack,
                                                                     popped,
                                                                     remaining - 1u64
@@ -2149,30 +2167,30 @@ machine matches_captured_args(
                                                         }
                                                     },
                                                     false -> {
-                                                        match kind == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, actual_ty) == sym
-                                                                && |types|::type_data_c(@typed.pool, actual_ty) == arg.arg_count {
+                                                        match kind == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, actual_type) == symbol
+                                                                && |types|::type_data_c(@typed.pool, actual_type) == argument.arg_count {
                                                             false -> false,
                                                             true -> {
                                                                 let next_top: u64 = push_captured_pairs(
                                                                     @typed.pool,
-                                                                    cap_stack,
+                                                                    capacity_stack,
                                                                     act_stack,
                                                                     popped,
-                                                                    arg.first_arg as u64,
-                                                                    |types|::type_data_b(@typed.pool, actual_ty) as u64,
-                                                                    arg.arg_count as u64
+                                                                    argument.first_arg as u64,
+                                                                    |types|::type_data_b(@typed.pool, actual_type) as u64,
+                                                                    argument.arg_count as u64
                                                                 );
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
-                                                                    packages_bufs,
+                                                                    package_buffers,
                                                                     additional_bindings,
                                                                     product_pool,
                                                                     limit,
                                                                     issuer,
                                                                     resolved,
                                                                     typed,
-                                                                    cap_stack,
+                                                                    capacity_stack,
                                                                     act_stack,
                                                                     next_top,
                                                                     remaining - 1u64

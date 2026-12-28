@@ -228,7 +228,7 @@ mod tests {
         Transfers::inspect(
             &words
                 .iter()
-                .flat_map(|w| w.to_le_bytes())
+                .flat_map(|word| word.to_le_bytes())
                 .collect::<Vec<_>>(),
         )
         .unwrap()
@@ -252,9 +252,9 @@ mod tests {
 
     #[test]
     fn distinct_ranges_require_one_stable_base_and_backedges_are_local() {
-        let t = count(&[0xa93f_7c1f, 0xa900_7c1f, 0xa900_7c1f, 0x54ff_ffa1]);
-        assert_eq!(t.distinct_bytes, Some(32));
-        assert_eq!(t.zero_backedges, 1);
+        let inspection = count(&[0xa93f_7c1f, 0xa900_7c1f, 0xa900_7c1f, 0x54ff_ffa1]);
+        assert_eq!(inspection.distinct_bytes, Some(32));
+        assert_eq!(inspection.zero_backedges, 1);
         assert_eq!(count(&[0xb900_0020, 0xb900_0040]).distinct_bytes, None);
         assert_eq!(
             count(&[0xb900_0020, 0x9100_1021, 0xb900_0020]).distinct_bytes,
@@ -293,7 +293,9 @@ mod tests {
     #[test]
     fn inline_and_spilled_store_bursts_compute_exact_distinct_bytes() {
         // 16 ascending 8-byte stores (`str x0, [x1, #(i*8)]`): inline fast path + already-sorted.
-        let ascending: Vec<u32> = (0u32..16).map(|i| 0xf900_0020 | (i << 10)).collect();
+        let ascending: Vec<u32> = (0u32..16)
+            .map(|store_index| 0xf900_0020 | (store_index << 10))
+            .collect();
         let asc = count(&ascending);
         assert_eq!(asc.stores, [0, 0, 0, 16, 0, 0]);
         assert_eq!(asc.distinct_bytes, Some(128));
@@ -301,8 +303,8 @@ mod tests {
         // 48 descending 8-byte stores with duplicates (24 unique slots -> 192 distinct bytes):
         // spills past INLINE_RANGE_CAPACITY and exercises unsorted sort_unstable + dedup union.
         let mut descending = Vec::with_capacity(48);
-        for i in (0u32..24).rev() {
-            let word = 0xf900_0020 | (i << 10);
+        for store_index in (0u32..24).rev() {
+            let word = 0xf900_0020 | (store_index << 10);
             descending.push(word);
             descending.push(word);
         }

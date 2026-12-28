@@ -81,10 +81,10 @@ pub(crate) fn physical_definition(
         .iter()
         .enumerate()
         .filter_map(|(owner, block)| {
-            let (start_idx, end_idx) = function
+            let (start_index, end_index) = function
                 .blocks
                 .block_register_instruction_span(owner, argument)?;
-            Some((owner, &block.instructions[start_idx..=end_idx]))
+            Some((owner, &block.instructions[start_index..=end_index]))
         })
         .flat_map(|(owner, instructions)| {
             instructions.iter().flat_map(move |candidate| {
@@ -108,27 +108,27 @@ pub(crate) fn physical_definition(
 }
 
 pub(super) fn is_pure_copy_instruction(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     effect_bits: &[InstEffectWord],
 ) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
     if !matches!(
-        inst.kind,
+        instruction.kind,
         SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::PackedCopy256Reg
             | SelectedInstructionKind::PackedCopy512Reg
-    ) || !inst.implicit_uses.is_empty()
-        || !inst.implicit_defs.is_empty()
-        || !inst.clobbers.is_empty()
-        || !inst.provenance.work.is_empty()
-        || inst.provenance.has_any_obligations()
-        || !inst.provenance.edges.is_empty()
-        || inst_has_mem_or_call(effect_bits, inst.id)
+    ) || !instruction.implicit_uses.is_empty()
+        || !instruction.implicit_defs.is_empty()
+        || !instruction.clobbers.is_empty()
+        || !instruction.provenance.work.is_empty()
+        || instruction.provenance.has_any_obligations()
+        || !instruction.provenance.edges.is_empty()
+        || inst_has_mem_or_call(effect_bits, instruction.id)
     {
         return None;
     }
-    let [src_op, dst_op] = inst.operands.as_slice() else {
+    let [src_op, dst_op] = instruction.operands.as_slice() else {
         return None;
     };
     if src_op.access != RegisterOperandAccess::Use
@@ -148,13 +148,13 @@ pub(super) fn is_pure_copy_instruction(
 }
 
 pub(crate) fn is_compiler_spill_store64(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
 ) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
-    if !inst.provenance.operations.is_empty()
-        || !inst.provenance.edges.is_empty()
-        || !inst.provenance.work.is_empty()
-        || inst.provenance.has_any_obligations()
-        || !inst.implicit_defs.is_empty()
+    if !instruction.provenance.operations.is_empty()
+        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.work.is_empty()
+        || instruction.provenance.has_any_obligations()
+        || !instruction.implicit_defs.is_empty()
     {
         return None;
     }
@@ -167,13 +167,13 @@ pub(crate) fn is_compiler_spill_store64(
         slot:
             selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
         byte_offset: 0,
-    }) = inst.kind
+    }) = instruction.kind
     else {
         return None;
     };
-    let first = inst.operands.first()?;
+    let first = instruction.operands.first()?;
     if first.access != RegisterOperandAccess::Use
-        || !inst.operands[1..].iter().all(|op| {
+        || !instruction.operands[1..].iter().all(|op| {
             op.access == RegisterOperandAccess::Def && op.virtual_register != first.virtual_register
         })
     {
@@ -183,13 +183,13 @@ pub(crate) fn is_compiler_spill_store64(
 }
 
 pub(super) fn is_compiler_spill_load64(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
 ) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
-    if !inst.provenance.operations.is_empty()
-        || !inst.provenance.edges.is_empty()
-        || !inst.provenance.work.is_empty()
-        || inst.provenance.has_any_obligations()
-        || !inst.implicit_defs.is_empty()
+    if !instruction.provenance.operations.is_empty()
+        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.work.is_empty()
+        || instruction.provenance.has_any_obligations()
+        || !instruction.implicit_defs.is_empty()
     {
         return None;
     }
@@ -202,13 +202,13 @@ pub(super) fn is_compiler_spill_load64(
         slot:
             selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
         byte_offset: 0,
-    }) = inst.kind
+    }) = instruction.kind
     else {
         return None;
     };
-    let first = inst.operands.first()?;
+    let first = instruction.operands.first()?;
     if first.access != RegisterOperandAccess::Def
-        || !inst.operands[1..]
+        || !instruction.operands[1..]
             .iter()
             .all(|op| op.access == RegisterOperandAccess::Def)
     {
@@ -217,8 +217,10 @@ pub(super) fn is_compiler_spill_load64(
     Some((first.virtual_register, source))
 }
 
-pub(super) fn register_source_value(reg: &VirtualRegister) -> Option<semantic_vocabulary::ValueId> {
-    match reg.origin {
+pub(super) fn register_source_value(
+    virtual_register: &VirtualRegister,
+) -> Option<semantic_vocabulary::ValueId> {
+    match virtual_register.origin {
         selected_instructions::VirtualRegisterOrigin::EntryParameter { source_value, .. }
         | selected_instructions::VirtualRegisterOrigin::BlockParameter { source_value, .. }
         | selected_instructions::VirtualRegisterOrigin::InstructionResult {
@@ -254,8 +256,8 @@ pub(super) fn register_is_dead_parameter(
         {
             continue;
         }
-        for inst in &block.instructions {
-            if inst.operands.iter().any(|op| {
+        for instruction in &block.instructions {
+            if instruction.operands.iter().any(|op| {
                 op.virtual_register == parameter && op.access != RegisterOperandAccess::Def
             }) {
                 return false;
@@ -330,13 +332,13 @@ pub(super) fn register_is_dead_parameter(
 
 pub(super) fn terminator_non_binding_references(
     terminator: &selected_instructions::SelectedTerminator,
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
 ) -> bool {
     let (terminal, successors) = super::super::control(terminator);
     if terminal
         .operands
         .iter()
-        .any(|op| op.virtual_register == reg)
+        .any(|op| op.virtual_register == virtual_register_id)
     {
         return true;
     }
@@ -345,7 +347,7 @@ pub(super) fn terminator_non_binding_references(
             let uses_reg = match binding.transport {
                 selected_instructions::SelectedStructuralTransport::WholeValue {
                     argument, ..
-                } => argument == reg,
+                } => argument == virtual_register_id,
                 selected_instructions::SelectedStructuralTransport::Address {
                     base: selected_instructions::SelectedAddressBase::Register(r),
                     ..
@@ -353,7 +355,7 @@ pub(super) fn terminator_non_binding_references(
                 | selected_instructions::SelectedStructuralTransport::ScalarReference {
                     base: selected_instructions::SelectedAddressBase::Register(r),
                     ..
-                } => r == reg,
+                } => r == virtual_register_id,
                 selected_instructions::SelectedStructuralTransport::Unused
                 | selected_instructions::SelectedStructuralTransport::ScalarReference { .. }
                 | selected_instructions::SelectedStructuralTransport::Address { .. } => false,
@@ -366,7 +368,7 @@ pub(super) fn terminator_non_binding_references(
             if matches!(
                 case.source,
                 selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
-                    if pointer == reg
+                    if pointer == virtual_register_id
             ) {
                 return true;
             }
@@ -376,12 +378,12 @@ pub(super) fn terminator_non_binding_references(
                     selected_instructions::SelectedCasePayloadTransport::Registers {
                         argument,
                         parameter,
-                    } if argument == reg || parameter == reg
+                    } if argument == virtual_register_id || parameter == virtual_register_id
                 ) || matches!(
                     payload.transport,
                     selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
                         parameter
-                    } if parameter == reg
+                    } if parameter == virtual_register_id
                 ) {
                     return true;
                 }
@@ -399,16 +401,16 @@ pub(super) fn find_forward_spill_store_chain(
     effect_bits: &[InstEffectWord],
 ) -> Option<ForwardStoreChain> {
     let block = &function.blocks[block_index];
-    let first_inst = block.instructions.get(use_pos)?;
-    if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_inst)
+    let first_instruction = block.instructions.get(use_pos)?;
+    if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_instruction)
         && val_reg == victim
-        && !inst_has_mem(effect_bits, first_inst.id)
+        && !inst_has_mem(effect_bits, first_instruction.id)
     {
         return Some(ForwardStoreChain {
             target_slot,
             store_pos: use_pos,
             chain_ids: [
-                first_inst.id,
+                first_instruction.id,
                 SelectedInstructionId(0),
                 SelectedInstructionId(0),
             ],
@@ -418,29 +420,31 @@ pub(super) fn find_forward_spill_store_chain(
             binding_rewrite: None,
         });
     }
-    let victim_reg = function.virtual_register(victim)?;
-    let victim_source_value = register_source_value(victim_reg);
+    let victim_register = function.virtual_register(victim)?;
+    let victim_source_value = register_source_value(victim_register);
     let mut curr_pos = use_pos;
-    let mut curr_reg = victim;
+    let mut current_register = victim;
     let mut chain_ids = [SelectedInstructionId(0); 3];
     let mut dead_regs = [VirtualRegisterId(0); 2];
     for step in 0..2u8 {
         let inst = block.instructions.get(curr_pos)?;
-        let (src, dst) = is_pure_copy_instruction(inst, effect_bits)?;
-        if src != curr_reg || dst == victim {
+        let (source, destination) = is_pure_copy_instruction(inst, effect_bits)?;
+        if source != current_register || destination == victim {
             return None;
         }
         chain_ids[step as usize] = inst.id;
-        dead_regs[step as usize] = dst;
+        dead_regs[step as usize] = destination;
         let dead_len = step + 1;
         for other_block in 0..function.blocks.len() {
             if other_block != block_index
-                && function.blocks.block_references_register(other_block, dst)
+                && function
+                    .blocks
+                    .block_references_register(other_block, destination)
             {
                 return None;
             }
         }
-        if terminator_non_binding_references(&block.terminator, dst) {
+        if terminator_non_binding_references(&block.terminator, destination) {
             return None;
         }
         let mut binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId)> = None;
@@ -457,53 +461,53 @@ pub(super) fn find_forward_spill_store_chain(
                 else {
                     continue;
                 };
-                if parameter == dst {
+                if parameter == destination {
                     return None;
                 }
-                if argument != dst {
+                if argument != destination {
                     continue;
                 }
                 if binding_rewrite.is_some() || !register_is_dead_parameter(function, parameter) {
                     return None;
                 }
-                let param_reg = function.virtual_register(parameter)?;
+                let parameter_register = function.virtual_register(parameter)?;
                 if victim_source_value != Some(binding.semantic.argument)
-                    || victim_reg.scalar_type != binding.semantic.scalar_type
-                    || victim_reg.class != param_reg.class
+                    || victim_register.scalar_type != binding.semantic.scalar_type
+                    || victim_register.class != parameter_register.class
                 {
                     return None;
                 }
-                binding_rewrite = Some((dst, parameter));
+                binding_rewrite = Some((destination, parameter));
             }
         }
         let mut next_use: Option<usize> = None;
-        for (idx, candidate) in block.instructions.iter().enumerate() {
-            if idx == curr_pos {
+        for (instruction_index, candidate) in block.instructions.iter().enumerate() {
+            if instruction_index == curr_pos {
                 continue;
             }
             let mut mentions_dst = false;
-            for op in &candidate.operands {
-                if op.virtual_register == dst {
-                    if op.access != RegisterOperandAccess::Use {
+            for operand in &candidate.operands {
+                if operand.virtual_register == destination {
+                    if operand.access != RegisterOperandAccess::Use {
                         return None;
                     }
                     mentions_dst = true;
                 }
             }
             if mentions_dst {
-                if idx <= curr_pos || next_use.is_some() {
+                if instruction_index <= curr_pos || next_use.is_some() {
                     return None;
                 }
-                next_use = Some(idx);
+                next_use = Some(instruction_index);
             }
         }
         let next_pos = next_use?;
-        let next_inst = &block.instructions[next_pos];
-        if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_inst)
-            && val_reg == dst
-            && !inst_has_mem(effect_bits, next_inst.id)
+        let next_instruction = &block.instructions[next_pos];
+        if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_instruction)
+            && val_reg == destination
+            && !inst_has_mem(effect_bits, next_instruction.id)
         {
-            chain_ids[dead_len as usize] = next_inst.id;
+            chain_ids[dead_len as usize] = next_instruction.id;
             return Some(ForwardStoreChain {
                 target_slot,
                 store_pos: next_pos,
@@ -518,7 +522,7 @@ pub(super) fn find_forward_spill_store_chain(
             return None;
         }
         curr_pos = next_pos;
-        curr_reg = dst;
+        current_register = destination;
     }
     None
 }
@@ -549,11 +553,14 @@ pub(super) fn find_surviving_binding_replacement(
         excluded_insts,
         already_elided,
     } = *query;
-    for reg in &function.virtual_registers {
-        if excluded_regs.contains(&reg.id) || reg.scalar_type != scalar_type || reg.class != class {
+    for register in &function.virtual_registers {
+        if excluded_regs.contains(&register.id)
+            || register.scalar_type != scalar_type
+            || register.class != class
+        {
             continue;
         }
-        match reg.origin {
+        match register.origin {
             selected_instructions::VirtualRegisterOrigin::EntryParameter {
                 source_value, ..
             } if source_value == semantic_argument
@@ -561,7 +568,7 @@ pub(super) fn find_surviving_binding_replacement(
                     .block_index(function.entry_block)
                     .is_some_and(|entry| dominance.dominates(entry, target_block_index)) =>
             {
-                return Some(reg.id);
+                return Some(register.id);
             }
             selected_instructions::VirtualRegisterOrigin::BlockParameter {
                 block,
@@ -572,7 +579,7 @@ pub(super) fn find_surviving_binding_replacement(
                     dominance.dominates(def_block, target_block_index)
                 }) =>
             {
-                return Some(reg.id);
+                return Some(register.id);
             }
             selected_instructions::VirtualRegisterOrigin::InstructionResult {
                 instruction,
@@ -589,7 +596,7 @@ pub(super) fn find_surviving_binding_replacement(
                                 != instruction)
                 }) =>
             {
-                return Some(reg.id);
+                return Some(register.id);
             }
             selected_instructions::VirtualRegisterOrigin::ActivationOwner
             | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
@@ -646,17 +653,17 @@ pub(super) fn find_backward_spill_load_chain(
     let mut step_regs = [VirtualRegisterId(0); 3];
     let mut step_len = 0usize;
     let mut curr_pos = def_pos;
-    let mut curr_reg = def_reg;
+    let mut current_register = def_reg;
     let mut source_slot = None;
     let mut load_pos = 0usize;
     for _step in 0..3 {
-        let inst = block.instructions.get(curr_pos)?;
-        if let Some((dst, src)) = is_compiler_spill_load64(inst)
-            && dst == curr_reg
-            && !inst_has_mem(effect_bits, inst.id)
+        let instruction = block.instructions.get(curr_pos)?;
+        if let Some((dst, src)) = is_compiler_spill_load64(instruction)
+            && dst == current_register
+            && !inst_has_mem(effect_bits, instruction.id)
         {
-            step_insts[step_len] = inst.id;
-            step_regs[step_len] = curr_reg;
+            step_insts[step_len] = instruction.id;
+            step_regs[step_len] = current_register;
             step_len += 1;
             source_slot = Some(src);
             load_pos = curr_pos;
@@ -665,25 +672,25 @@ pub(super) fn find_backward_spill_load_chain(
         if step_len == 2 {
             return None;
         }
-        let (prev_reg, dst) = is_pure_copy_instruction(inst, effect_bits)?;
-        if dst != curr_reg {
+        let (previous_register, dst) = is_pure_copy_instruction(instruction, effect_bits)?;
+        if dst != current_register {
             return None;
         }
-        step_insts[step_len] = inst.id;
-        step_regs[step_len] = curr_reg;
+        step_insts[step_len] = instruction.id;
+        step_regs[step_len] = current_register;
         step_len += 1;
-        let (owner, prev_inst) = physical_definition(function, prev_reg).ok()?;
+        let (owner, previous_definition) = physical_definition(function, previous_register).ok()?;
         if owner != block_index {
             return None;
         }
         let prev_pos = function
             .blocks
-            .instruction_index_in_block(block_index, prev_inst.id)?;
+            .instruction_index_in_block(block_index, previous_definition.id)?;
         if prev_pos >= curr_pos {
             return None;
         }
         curr_pos = prev_pos;
-        curr_reg = prev_reg;
+        current_register = previous_register;
     }
     let source_slot = source_slot?;
     let mut dead_ids = [SelectedInstructionId(0); 3];
@@ -692,10 +699,10 @@ pub(super) fn find_backward_spill_load_chain(
     let mut binding_rewrite = None;
     let step_regs_slice = &step_regs[..step_len];
     let step_insts_slice = &step_insts[..step_len];
-    for k in 0..step_len {
-        let inst_id = step_insts[k];
-        let reg = step_regs[k];
-        if reg == victim || protected_registers.contains(&reg) {
+    for step_instruction_index in 0..step_len {
+        let inst_id = step_insts[step_instruction_index];
+        let register = step_regs[step_instruction_index];
+        if register == victim || protected_registers.contains(&register) {
             break;
         }
         let shared_anchor = definitions.iter().enumerate().any(|(other_idx, other)| {
@@ -715,19 +722,22 @@ pub(super) fn find_backward_spill_load_chain(
         }
         let used_elsewhere = (0..function.blocks.len()).any(|other_block| {
             other_block != block_index
-                && function.blocks.block_references_register(other_block, reg)
+                && function
+                    .blocks
+                    .block_references_register(other_block, register)
         });
-        if used_elsewhere || terminator_non_binding_references(&block.terminator, reg) {
+        if used_elsewhere || terminator_non_binding_references(&block.terminator, register) {
             break;
         }
-        let allowed_consumer = (k > 0).then(|| step_insts[k - 1]);
+        let allowed_consumer =
+            (step_instruction_index > 0).then(|| step_insts[step_instruction_index - 1]);
         let extra_inst_use = block.instructions.iter().any(|candidate| {
             candidate.id != inst_id
                 && Some(candidate.id) != allowed_consumer
                 && candidate
                     .operands
                     .iter()
-                    .any(|op| op.virtual_register == reg)
+                    .any(|op| op.virtual_register == register)
         });
         if extra_inst_use {
             break;
@@ -747,15 +757,15 @@ pub(super) fn find_backward_spill_load_chain(
                 else {
                     continue;
                 };
-                if parameter == reg {
+                if parameter == register {
                     step_binding_ok = false;
                     break;
                 }
-                if argument != reg {
+                if argument != register {
                     continue;
                 }
                 if !victim_dead_after_spill
-                    || k != 0
+                    || step_instruction_index != 0
                     || parameter != victim
                     || step_rewrite.is_some()
                 {
@@ -782,7 +792,7 @@ pub(super) fn find_backward_spill_load_chain(
                     step_binding_ok = false;
                     break;
                 };
-                step_rewrite = Some((reg, replacement, victim));
+                step_rewrite = Some((register, replacement, victim));
             }
             if !step_binding_ok {
                 break;
@@ -795,7 +805,7 @@ pub(super) fn find_backward_spill_load_chain(
             binding_rewrite = Some(rewrite);
         }
         dead_ids[dead_len as usize] = inst_id;
-        dead_regs[dead_len as usize] = reg;
+        dead_regs[dead_len as usize] = register;
         dead_len += 1;
     }
     Some(BackwardLoadChain {
@@ -867,12 +877,12 @@ pub(super) fn chain_has_protected_origin(
     function: &SelectedFunction,
     block_index: usize,
     origin_index: &selected_instructions::compaction::OriginInstructionIndex,
-    inst_ids: &[SelectedInstructionId],
+    instruction_ids: &[SelectedInstructionId],
     dead_regs: &[VirtualRegisterId],
     victim: VirtualRegisterId,
     victim_rebound_at_block_start: bool,
 ) -> bool {
-    inst_ids.iter().any(|&inst_id| {
+    instruction_ids.iter().any(|&inst_id| {
         origin_index.has_matching(inst_id, |reg_id| {
             if dead_regs.contains(&reg_id) {
                 return false;

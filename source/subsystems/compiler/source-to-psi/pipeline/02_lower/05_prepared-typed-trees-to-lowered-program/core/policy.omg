@@ -403,32 +403,32 @@ public machine eval_saturating_shift_left_dag(
         let outcome: u64 = match index < limit {
             true -> {
                 let node: ShiftDagNode = nodes[index];
-                let lhs_idx: u64 = (node.left as u64) & 15u64;
-                let rhs_idx: u64 = (node.right as u64) & 15u64;
-                let lhs: u64 = slots[lhs_idx];
-                let rhs: u64 = slots[rhs_idx];
+                let left_operand_index: u64 = (node.left as u64) & 15u64;
+                let right_operand_index: u64 = (node.right as u64) & 15u64;
+                let left_operand: u64 = slots[left_operand_index];
+                let right_operand: u64 = slots[right_operand_index];
                 let out: u64 = match node.op {
                     1u8 -> 0u64,
                     2u8 -> highest,
                     3u8 -> maximum,
                     4u8 ->
-                        match rhs < bits {
-                            true -> (lhs <<% rhs) & mask,
+                        match right_operand < bits {
+                            true -> (left_operand <<% right_operand) & mask,
                             false -> 0u64
                         },
                     5u8 ->
-                        match rhs < bits {
+                        match right_operand < bits {
                             true ->
                                 match is_signed {
-                                    true -> arithmetic_shr_width(lhs, rhs, bits),
-                                    false -> (lhs & mask) >> rhs
+                                    true -> arithmetic_shr_width(left_operand, right_operand, bits),
+                                    false -> (left_operand & mask) >> right_operand
                                 },
                             false -> 0u64
                         },
-                    6u8 -> (lhs ^ rhs) & mask,
-                    7u8 -> (lhs -% rhs) & mask,
-                    8u8 -> (lhs | rhs) & mask,
-                    9u8 -> (lhs & rhs) & mask,
+                    6u8 -> (left_operand ^ right_operand) & mask,
+                    7u8 -> (left_operand -% right_operand) & mask,
+                    8u8 -> (left_operand | right_operand) & mask,
+                    9u8 -> (left_operand & right_operand) & mask,
                     _ -> 0u64
                 };
                 slots[index + 2u64] = out;

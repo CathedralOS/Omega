@@ -19,10 +19,19 @@ fn phys() -> &'static ValidatedPhysicalRegisterModel {
     crate::validated_x86_64_physical_register_model()
 }
 
-fn views(p: &ValidatedPhysicalRegisterModel, names: &[&str]) -> Vec<RegisterViewId> {
+fn views(
+    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
+    names: &[&str],
+) -> Vec<RegisterViewId> {
     names
         .iter()
-        .map(|n| p.model().view_named(n).unwrap().id)
+        .map(|n| {
+            validated_physical_register_model
+                .model()
+                .view_named(n)
+                .unwrap()
+                .id
+        })
         .collect()
 }
 
@@ -31,33 +40,56 @@ const fn k(family: Family) -> Key {
 }
 
 fn enc_ok(
-    p: &ValidatedPhysicalRegisterModel,
+    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     family: Family,
     names: &[&str],
 ) -> ValidatedX86_64SelectedFormEncoding {
     let key = k(family);
-    let ops = views(p, names);
-    let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+    let ops = views(validated_physical_register_model, names);
+    let enc =
+        encode_x86_64_selected_form(validated_physical_register_model, kind, key, &ops).unwrap();
     assert_eq!(
-        validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+        validate_x86_64_selected_form_encoding(
+            validated_physical_register_model,
+            kind,
+            key,
+            &ops,
+            enc.bytes()
+        )
+        .unwrap(),
         enc
     );
     enc
 }
 
 fn enc_mem_ok(
-    p: &ValidatedPhysicalRegisterModel,
+    validated_physical_register_model: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     family: Family,
     names: &[&str],
     disp: i64,
 ) -> ValidatedX86_64SelectedFormEncoding {
     let key = k(family);
-    let ops = views(p, names);
-    let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+    let ops = views(validated_physical_register_model, names);
+    let enc = encode_x86_64_selected_memory_form(
+        validated_physical_register_model,
+        kind,
+        key,
+        &ops,
+        disp,
+    )
+    .unwrap();
     assert_eq!(
-        validate_x86_64_selected_memory_form(p, kind, key, &ops, disp, enc.bytes()).unwrap(),
+        validate_x86_64_selected_memory_form(
+            validated_physical_register_model,
+            kind,
+            key,
+            &ops,
+            disp,
+            enc.bytes()
+        )
+        .unwrap(),
         enc
     );
     enc
@@ -748,13 +780,15 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
 #[test]
 fn branches_memory_installed_and_hosted_forms_round_trip() {
     let p = phys();
-    let op = OperationId::new(1).unwrap();
+    let operation_id = OperationId::new(1).unwrap();
     let place = PlaceId::new(2).unwrap();
     let local = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
-        operation: op,
+        operation: operation_id,
         place,
     });
-    let boundary = LocalStorageSlotId::Boundary { operation: op };
+    let boundary = LocalStorageSlotId::Boundary {
+        operation: operation_id,
+    };
 
     let jmp = encode_x86_64_selected_jump_form(p, k(Family::Jump), -5).unwrap();
     assert_eq!(jmp.bytes(), &[0xe9, 0xfb, 0xff, 0xff, 0xff]);
@@ -4075,7 +4109,7 @@ fn run_baseline_bit_count(
                 let scan = bytes[position];
                 let modrm = bytes[position + 1];
                 position += 2;
-                let reg = usize::from((modrm >> 3) & 7) | usize::from((rex >> 2) & 1) << 3;
+                let register = usize::from((modrm >> 3) & 7) | usize::from((rex >> 2) & 1) << 3;
                 let rm = usize::from(modrm & 7) | usize::from(rex & 1) << 3;
                 let value = if wide {
                     registers[rm]
@@ -4090,7 +4124,7 @@ fn run_baseline_bit_count(
                         assert_eq!(scan, 0xbd);
                         63 - value.leading_zeros()
                     };
-                    registers[reg] = u64::from(index);
+                    registers[register] = u64::from(index);
                 }
             }
             0x75 => {
@@ -4101,19 +4135,19 @@ fn run_baseline_bit_count(
                 }
             }
             0xb8..=0xbf => {
-                let reg = usize::from(opcode & 7) | usize::from(rex & 1) << 3;
+                let register = usize::from(opcode & 7) | usize::from(rex & 1) << 3;
                 let immediate =
                     u32::from_le_bytes(bytes[position..position + 4].try_into().unwrap());
                 position += 4;
-                registers[reg] = u64::from(immediate);
+                registers[register] = u64::from(immediate);
             }
             0x83 => {
                 let modrm = bytes[position];
                 assert_eq!((modrm >> 3) & 7, 6, "XOR /6");
-                let reg = usize::from(modrm & 7) | usize::from(rex & 1) << 3;
+                let register = usize::from(modrm & 7) | usize::from(rex & 1) << 3;
                 let immediate = u32::from(bytes[position + 1]);
                 position += 2;
-                registers[reg] = u64::from((registers[reg] as u32) ^ immediate);
+                registers[register] = u64::from((registers[register] as u32) ^ immediate);
             }
             other => panic!("unexpected opcode {other:#x}"),
         }

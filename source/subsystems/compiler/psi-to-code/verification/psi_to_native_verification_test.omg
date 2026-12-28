@@ -1,16 +1,16 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {backend_target}/target_profile.omg as native_target;
-use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
+use {psi_interfaces_boundary_machines}/boundary_machines.omg;
 // Positive and negative-twin tests for the canonical native trust-boundary and
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
-use {provider_admission_callback_entries}/callback_entries.omg as ce;
+use {provider_admission_callback_entries}/callback_entries.omg;
 use {provider_admission_callback_entries}/index.omg as entry_index;
-use {provider_admission_static_interrupts}/static_interrupts.omg as si;
+use {provider_admission_static_interrupts}/static_interrupts.omg;
 use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {native_image}/verification/obj_verify.omg;
-use verification.omg as ver_ep;
+use verification.omg;
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
 use checks/stage_and_policy_verifier.omg as policy_verifier;
@@ -28,7 +28,7 @@ use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
-use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg;
 use {provider_admission_source_imports}/source_imports.omg as imports;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
@@ -61,22 +61,22 @@ public data VerificationTestBufs {
     derived_component: |comp_records|::ComponentDescription;
 }
 
-public data VerificationTestFn = machine(bufs: @mutable VerificationTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data VerificationTestFn = machine(bufs: @mutable VerificationTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public trait PsiToNativeVerificationTests {
     machine run(
         bufs: @mutable VerificationTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine with_verification_bufs<const Test: VerificationTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: VerificationTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: VerificationTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -427,36 +427,36 @@ machine init_valid_component_descriptions(
     let entry_name: [u8; 5] = "entry";
     let export_name: [u8; 6] = "export";
     let req_name: [u8; 4] = "reqA";
-    mutable described_text_len: u64 = described.text_len;
+    mutable described_text_length: u64 = described.text_len;
     let described_entry_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
         @mutable described.text_pool[..],
-        @mutable described_text_len,
+        @mutable described_text_length,
         @entry_name[..]
     ).span;
     let described_export_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
         @mutable described.text_pool[..],
-        @mutable described_text_len,
+        @mutable described_text_length,
         @export_name[..]
     ).span;
     let described_req_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
         @mutable described.text_pool[..],
-        @mutable described_text_len,
+        @mutable described_text_length,
         @req_name[..]
     ).span;
-    described.text_len = described_text_len;
+    described.text_len = described_text_length;
 
-    mutable derived_text_len: u64 = derived.text_len;
+    mutable derived_text_length: u64 = derived.text_len;
     let derived_entry_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
         @mutable derived.text_pool[..],
-        @mutable derived_text_len,
+        @mutable derived_text_length,
         @entry_name[..]
     ).span;
     let derived_export_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
         @mutable derived.text_pool[..],
-        @mutable derived_text_len,
+        @mutable derived_text_length,
         @export_name[..]
     ).span;
-    derived.text_len = derived_text_len;
+    derived.text_len = derived_text_length;
 
     described.entries[0u64] = |comp_records|::ComponentEntry {
         kind: |comp_records|::ENTRY_CANONICAL,
@@ -523,7 +523,7 @@ public machine test_published_container_object_and_runtime_custody(
 {
     // Positive twins: valid ELF64 (x86_64 and AArch64), PE32+ (x86_64), and Mach-O 64-bit (ARM64).
     let elf_x64: [u8; 64] = build_valid_elf64_header(62u8, 0u8);
-    let elf_x64_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let elf_x64_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_ELF64,
         target_profile: |isa_conformance|::TARGET_PROFILE_LINUX_X86_64,
         section_alignment: 4096u32,
@@ -531,10 +531,10 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 4096u64,
         section_size: 256u64
     };
-    require_true(|published_verifier|::verify_published_artifact_container(elf_x64_desc, @elf_x64[..]).passed);
+    require_true(|published_verifier|::verify_published_artifact_container(elf_x64_descriptor, @elf_x64[..]).passed);
 
     let elf_arm64: [u8; 64] = build_valid_elf64_header(183u8, 0u8);
-    let elf_arm64_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let elf_arm64_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_ELF64,
         target_profile: |isa_conformance|::TARGET_PROFILE_LINUX_ARM64,
         section_alignment: 4096u32,
@@ -542,10 +542,10 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 8192u64,
         section_size: 128u64
     };
-    require_true(|published_verifier|::verify_published_artifact_container(elf_arm64_desc, @elf_arm64[..]).passed);
+    require_true(|published_verifier|::verify_published_artifact_container(elf_arm64_descriptor, @elf_arm64[..]).passed);
 
     let pe_x64: [u8; 128] = build_valid_pe32_plus_header(100u8, 134u8); // 0x8664 LE
-    let pe_x64_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let pe_x64_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_PE32_PLUS,
         target_profile: |isa_conformance|::TARGET_PROFILE_WINDOWS_X86_64,
         section_alignment: 4096u32,
@@ -553,10 +553,10 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 1024u64,
         section_size: 512u64
     };
-    require_true(|published_verifier|::verify_published_artifact_container(pe_x64_desc, @pe_x64[..]).passed);
+    require_true(|published_verifier|::verify_published_artifact_container(pe_x64_descriptor, @pe_x64[..]).passed);
 
     let macho_arm64: [u8; 32] = build_valid_macho64_header(12u8); // CPU_TYPE_ARM64
-    let macho_arm64_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let macho_arm64_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_MACHO64,
         target_profile: |isa_conformance|::TARGET_PROFILE_MACOS_ARM64,
         section_alignment: 16384u32,
@@ -564,18 +564,24 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 16384u64,
         section_size: 256u64
     };
-    require_true(|published_verifier|::verify_published_artifact_container(macho_arm64_desc, @macho_arm64[..]).passed);
+    require_true(|published_verifier|::verify_published_artifact_container(macho_arm64_descriptor, @macho_arm64[..]).passed);
 
     // Negative twins for containers: corrupt magic, arch mismatch, non-power-of-two alignment, misaligned PE section.
     mutable corrupt_elf: [u8; 64] = build_valid_elf64_header(62u8, 0u8);
     corrupt_elf[0u64] = 0u8;
-    let corrupt_elf_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(elf_x64_desc, @corrupt_elf[..]);
-    require_true(!corrupt_elf_res.passed && corrupt_elf_res.status_code == |published_verifier|::CONTAINER_ERR_INVALID_MAGIC);
+    let corrupt_elf_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        elf_x64_descriptor,
+        @corrupt_elf[..]
+    );
+    require_true(!corrupt_elf_result.passed && corrupt_elf_result.status_code == |published_verifier|::CONTAINER_ERR_INVALID_MAGIC);
 
-    let arch_mismatch_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(elf_arm64_desc, @elf_x64[..]);
-    require_true(!arch_mismatch_res.passed && arch_mismatch_res.status_code == |published_verifier|::CONTAINER_ERR_MACHINE_ARCH_MISMATCH);
+    let arch_mismatch_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        elf_arm64_descriptor,
+        @elf_x64[..]
+    );
+    require_true(!arch_mismatch_result.passed && arch_mismatch_result.status_code == |published_verifier|::CONTAINER_ERR_MACHINE_ARCH_MISMATCH);
 
-    let bad_align_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let bad_align_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_ELF64,
         target_profile: |isa_conformance|::TARGET_PROFILE_LINUX_X86_64,
         section_alignment: 3000u32,
@@ -583,10 +589,13 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 4096u64,
         section_size: 256u64
     };
-    let bad_align_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(bad_align_desc, @elf_x64[..]);
-    require_true(!bad_align_res.passed && bad_align_res.status_code == |published_verifier|::CONTAINER_ERR_INVALID_ALIGNMENT);
+    let bad_align_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        bad_align_descriptor,
+        @elf_x64[..]
+    );
+    require_true(!bad_align_result.passed && bad_align_result.status_code == |published_verifier|::CONTAINER_ERR_INVALID_ALIGNMENT);
 
-    let misaligned_pe_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let misaligned_pe_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_PE32_PLUS,
         target_profile: |isa_conformance|::TARGET_PROFILE_WINDOWS_X86_64,
         section_alignment: 4096u32,
@@ -594,10 +603,13 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 700u64,
         section_size: 512u64
     };
-    let misaligned_pe_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(misaligned_pe_desc, @pe_x64[..]);
-    require_true(!misaligned_pe_res.passed && misaligned_pe_res.status_code == |published_verifier|::CONTAINER_ERR_MISALIGNED_SECTION);
+    let misaligned_pe_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        misaligned_pe_descriptor,
+        @pe_x64[..]
+    );
+    require_true(!misaligned_pe_result.passed && misaligned_pe_result.status_code == |published_verifier|::CONTAINER_ERR_MISALIGNED_SECTION);
 
-    let bad_macho_page_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
+    let bad_macho_page_descriptor: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
         container_format: |published_verifier|::CONTAINER_FORMAT_MACHO64,
         target_profile: |isa_conformance|::TARGET_PROFILE_MACOS_ARM64,
         section_alignment: 4096u32,
@@ -605,11 +617,11 @@ public machine test_published_container_object_and_runtime_custody(
         section_offset: 4096u64,
         section_size: 256u64
     };
-    let bad_macho_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
-        bad_macho_page_desc,
+    let bad_macho_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        bad_macho_page_descriptor,
         @macho_arm64[..]
     );
-    require_true(!bad_macho_res.passed && bad_macho_res.status_code == |published_verifier|::CONTAINER_ERR_INVALID_ALIGNMENT);
+    require_true(!bad_macho_result.passed && bad_macho_result.status_code == |published_verifier|::CONTAINER_ERR_INVALID_ALIGNMENT);
 
     // Full Boundary 1 positive twin (ELF64 + published-objects + isa-conformance + runtime-publication).
     init_valid_effect_declarations(@mutable bufs.effect_declarations[..], |isa_conformance|::ARCH_X86_64);
@@ -671,7 +683,7 @@ public machine test_published_container_object_and_runtime_custody(
     let host_requirements: [|runtime_provisions|::HostRequirementRow; 1] = [|runtime_provisions|::HostRequirementRow { boundary_id: 10u64, boundary_identity_hash: 1001u64, selected_requirement_hash: 2002u64, source_contract: make_digest32(41u8), binding_hash: 3003u64, has_calling_app: true, has_native_adapter: true }];
 
     let boundary1_ok: |driver|::NativeVerificationVerdict = |driver|::verify_published_object_and_runtime_boundary(
-        elf_x64_desc,
+        elf_x64_descriptor,
         @elf_x64[..],
         make_valid_object_input(),
         @emitted_abis[..],
@@ -705,7 +717,7 @@ public machine test_published_container_object_and_runtime_custody(
     // Negative twin: missing downstream exact token in strict fact-transport audit fails closed.
     let empty_downstream: [|fact_transport|::ExactOperationTokenRecord; 0] = [];
     let missing_token_verdict: |driver|::NativeVerificationVerdict = |driver|::verify_published_object_and_runtime_boundary(
-        elf_x64_desc,
+        elf_x64_descriptor,
         @elf_x64[..],
         make_valid_object_input(),
         @emitted_abis[..],
@@ -740,7 +752,7 @@ public machine test_published_container_object_and_runtime_custody(
     mutable tampered_runtime: |published_verifier|::RuntimePublicationCustodyInput = make_valid_runtime_input();
     tampered_runtime.actual_manifest = make_digest32(99u8);
     let reload_fail_verdict: |driver|::NativeVerificationVerdict = |driver|::verify_published_object_and_runtime_boundary(
-        elf_x64_desc,
+        elf_x64_descriptor,
         @elf_x64[..],
         make_valid_object_input(),
         @emitted_abis[..],
@@ -790,41 +802,41 @@ public machine test_isa_conformance_positive_and_negative(
     // Negative twin 1: bit-flipped narrow_load instruction stream refused.
     mutable bad_narrow_x64: |published_verifier|::IsaConformanceInput = valid_x64;
     bad_narrow_x64.narrow_load_stream = |isa_conformance|::byte_stream_flip_bit(valid_x64.narrow_load_stream, 0u64, 0u8);
-    let bad_narrow_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
+    let bad_narrow_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         bad_narrow_x64,
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
-    require_true(!bad_narrow_res.passed && bad_narrow_res.status_code == |published_verifier|::ISA_ERR_NARROW_LOAD_INVALID);
+    require_true(!bad_narrow_result.passed && bad_narrow_result.status_code == |published_verifier|::ISA_ERR_NARROW_LOAD_INVALID);
 
     // Negative twin 2: bit-flipped float policy stream refused.
     mutable bad_float_x64: |published_verifier|::IsaConformanceInput = valid_x64;
     bad_float_x64.float_stream = |isa_conformance|::byte_stream_flip_bit(valid_x64.float_stream, 1u64, 3u8);
-    let bad_float_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
+    let bad_float_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         bad_float_x64,
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
-    require_true(!bad_float_res.passed && bad_float_res.status_code == |published_verifier|::ISA_ERR_FLOAT_POLICY_STREAM);
+    require_true(!bad_float_result.passed && bad_float_result.status_code == |published_verifier|::ISA_ERR_FLOAT_POLICY_STREAM);
 
     // Negative twin 3: Linux syscall rejected on Windows target profile.
     mutable wrong_os_syscall: |published_verifier|::IsaConformanceInput = valid_x64;
     wrong_os_syscall.target_profile = |isa_conformance|::TARGET_PROFILE_WINDOWS_X86_64;
-    let wrong_os_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
+    let wrong_os_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         wrong_os_syscall,
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
-    require_true(!wrong_os_res.passed && wrong_os_res.status_code == |published_verifier|::ISA_ERR_SYSCALL_INVALID);
+    require_true(!wrong_os_result.passed && wrong_os_result.status_code == |published_verifier|::ISA_ERR_SYSCALL_INVALID);
 
     // Negative twin 4: corrupted machine effect catalog refused.
     bufs.effect_declarations[0u64].encoded.control = |isa_conformance|::CONTROL_EFFECT_FALLTHROUGH_V1;
-    let bad_catalog_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
+    let bad_catalog_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         valid_x64,
         @syscall_accesses[..],
         @bufs.effect_declarations[..]
     );
-    require_true(!bad_catalog_res.passed && bad_catalog_res.status_code == |published_verifier|::ISA_ERR_EFFECT_CATALOG_INVALID);
+    require_true(!bad_catalog_result.passed && bad_catalog_result.status_code == |published_verifier|::ISA_ERR_EFFECT_CATALOG_INVALID);
 }
 
 // Test 3: Installation admission, provider admission, provider correspondence,
@@ -833,7 +845,7 @@ public machine test_installation_provider_and_binding_admission(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let install_input: |admission_verifier|::InstallationAdmissionInput = |admission_verifier|::InstallationAdmissionInput {
@@ -877,11 +889,11 @@ public machine test_installation_provider_and_binding_admission(
 
     mutable guard_entries: [|inst_guards|::PlacementKey; 1] = [|inst_guards|::PlacementKey { machine_id: 2u32, operation_id: 10u32, placement_index: 0u64 }];
     mutable guard_reqs: [|inst_guards|::InstalledStackRequirement; 1] = [|inst_guards|::InstalledStackRequirement { installation_machine: 2u32, operation_id: 10u32, placement_index: 0u64, psi: 500u64, target: 1u32, entry_machine: 2u32, body_bytes: 128u64, bridge_bytes: 32u64, call_stack_bias: 8u64, alignment: 16u32, has_fault_exclusion: false, has_arrival: false, arrival_root_reserve: 0u64, arrival_domain_bytes: 0u64 }];
-    let active_ops: [|inst_guards|::OperationKey; 1] = [|inst_guards|::OperationKey { machine_id: 2u32, operation_id: 10u32 }];
+    let active_operations: [|inst_guards|::OperationKey; 1] = [|inst_guards|::OperationKey { machine_id: 2u32, operation_id: 10u32 }];
     let ram_bodies: [|inst_ram|::SourceFunctionRamRecord; 1] = [|inst_ram|::SourceFunctionRamRecord { machine_id: 2u32, obligations_start: 0u64, obligations_len: 1u64 }];
     let ram_obligations: [|inst_ram|::RamObligationRecord; 1] = [|inst_ram|::RamObligationRecord { source_kind: |inst_ram|::RAM_SOURCE_BOUNDARY, source_id: 77u32 }];
     let ram_helpers: [|inst_ram|::CheckedHelperRecord; 1] = [|inst_ram|::CheckedHelperRecord { installation_machine: 2u32, installation_op: 10u32, callback_application: 0u32, machine_id: 2u32, operation_id: 77u32, helper_kind: |inst_ram|::HELPER_KIND_CONTEXT }];
-    let ram_selected_fns: [|inst_ram|::SelectedFunctionCallsRecord; 1] = [|inst_ram|::SelectedFunctionCallsRecord { machine_id: 2u32, calls_start: 0u64, calls_len: 0u64 }];
+    let ram_selected_functions: [|inst_ram|::SelectedFunctionCallsRecord; 1] = [|inst_ram|::SelectedFunctionCallsRecord { machine_id: 2u32, calls_start: 0u64, calls_len: 0u64 }];
     let ram_calls: [|inst_ram|::PhysicalCallRecord; 0] = [];
     let ram_machines: [u32; 1] = [2u32];
     let arrival_entries: [|inst_arrival|::ArrivalEntryInput; 0] = [];
@@ -907,59 +919,59 @@ public machine test_installation_provider_and_binding_admission(
     let mech_boundaries: [u32; 1] = [1u32];
     let native_bind_boundaries: [u32; 1] = [1u32];
     // One reached installation and its checked private callback.
-    let interrupt_reached: [|si|::OperationSite; 1] = [|si|::OperationSite { machine_id: 2, operation_id: 10 }];
-    let interrupt_boundaries: [|si|::BoundaryDecl; 1] = [|si|::BoundaryDecl { boundary_id: 1, execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall, policy_allowed: true, in_catalog: true }];
-    let interrupt_operations: [|si|::ModuleOperation; 1] = [|si|::ModuleOperation { machine_id: 2, operation_id: 10, kind: |si|::OP_KIND_BOUNDARY_CALL, boundary_id: 1 }];
-    let interrupt_registrations: [|si|::CheckedRegistration; 1] = [|si|::CheckedRegistration { machine_id: 2, operation_id: 10, installer_boundary: 1, registrar_boundary: 300, registrar_app_id: 500 }];
-    let interrupt_callbacks: [|si|::CheckedCallback; 1] = [|si|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 0 }];
-    let interrupt_helpers: [|si|::AdmittedHelperRow; 0] = [];
-    let interrupt_proposals: [|si|::InstalledInterruptProposal; 1] = [|si|::InstalledInterruptProposal { machine_id: 2, operation_id: 10, placement_index: 0, callback_caller_psi: 500, callback_thunk_placement: 0, callback_thunk_identity: 1001, application_index: 0, static_machine_ordinal: 11, canonical_requirement_overload: 81, contract_commitment: 901, boundary_entry_plan: 2001, entry_param_start: 0, entry_param_count: 1, materialization: |si|::Materialization { present: true, registrar_app_id: 500, registrar_commitment: 600, registrar_plan_id: 700, binder_id: 41, requirement_id: 51, registrar_invokes_callback: false, destination_geometry_hash: 8888 } }];
-    mutable entry_bodies: [|ce|::CanonicalBody; 1] = [|ce|::CanonicalBody { machine_id: 99, has_declaration: true, declaration_id: 44, formal_start: 0, formal_count: 1 }];
+    let interrupt_reached: [|static_interrupts|::OperationSite; 1] = [|static_interrupts|::OperationSite { machine_id: 2, operation_id: 10 }];
+    let interrupt_boundaries: [|static_interrupts|::BoundaryDecl; 1] = [|static_interrupts|::BoundaryDecl { boundary_id: 1, execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptInstall, policy_allowed: true, in_catalog: true }];
+    let interrupt_operations: [|static_interrupts|::ModuleOperation; 1] = [|static_interrupts|::ModuleOperation { machine_id: 2, operation_id: 10, kind: |static_interrupts|::OP_KIND_BOUNDARY_CALL, boundary_id: 1 }];
+    let interrupt_registrations: [|static_interrupts|::CheckedRegistration; 1] = [|static_interrupts|::CheckedRegistration { machine_id: 2, operation_id: 10, installer_boundary: 1, registrar_boundary: 300, registrar_app_id: 500 }];
+    let interrupt_callbacks: [|static_interrupts|::CheckedCallback; 1] = [|static_interrupts|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 0 }];
+    let interrupt_helpers: [|static_interrupts|::AdmittedHelperRow; 0] = [];
+    let interrupt_proposals: [|static_interrupts|::InstalledInterruptProposal; 1] = [|static_interrupts|::InstalledInterruptProposal { machine_id: 2, operation_id: 10, placement_index: 0, callback_caller_psi: 500, callback_thunk_placement: 0, callback_thunk_identity: 1001, application_index: 0, static_machine_ordinal: 11, canonical_requirement_overload: 81, contract_commitment: 901, boundary_entry_plan: 2001, entry_param_start: 0, entry_param_count: 1, materialization: |static_interrupts|::Materialization { present: true, registrar_app_id: 500, registrar_commitment: 600, registrar_plan_id: 700, binder_id: 41, requirement_id: 51, registrar_invokes_callback: false, destination_geometry_hash: 8888 } }];
+    mutable entry_bodies: [|callback_entries|::CanonicalBody; 1] = [|callback_entries|::CanonicalBody { machine_id: 99, has_declaration: true, declaration_id: 44, formal_start: 0, formal_count: 1 }];
     let entry_formals: [u64; 1] = [17];
-    let entry_applications: [|ce|::CallbackApplication; 1] = [|ce|::CallbackApplication { application_index: 0, entry_admitted: true, registrar_machine: 2, registrar_operation: 10, body_declaration_id: 44, static_machine_ordinal: 11, requirement: 81, body_contract: 901, has_boundary: true, boundary_id: 21, calling_owner_id: 22 }];
-    let entry_occurrences: [|ce|::CallbackOccurrence; 1] = [|ce|::CallbackOccurrence { placement_index: 0, application_index: 0, terminal_operation: 10, callback_thunk_id: 1001, thunk_caller_psi: 500, has_thunk_placement_index: true, thunk_placement_index: 0, thunk_artifact_psi: 500, thunk_entry_machine: 99, boundary_entry_plan_id: 2001, thunk_formal_start: 0, thunk_formal_count: 1, entry_param_start: 0, entry_param_count: 1 }];
+    let entry_applications: [|callback_entries|::CallbackApplication; 1] = [|callback_entries|::CallbackApplication { application_index: 0, entry_admitted: true, registrar_machine: 2, registrar_operation: 10, body_declaration_id: 44, static_machine_ordinal: 11, requirement: 81, body_contract: 901, has_boundary: true, boundary_id: 21, calling_owner_id: 22 }];
+    let entry_occurrences: [|callback_entries|::CallbackOccurrence; 1] = [|callback_entries|::CallbackOccurrence { placement_index: 0, application_index: 0, terminal_operation: 10, callback_thunk_id: 1001, thunk_caller_psi: 500, has_thunk_placement_index: true, thunk_placement_index: 0, thunk_artifact_psi: 500, thunk_entry_machine: 99, boundary_entry_plan_id: 2001, thunk_formal_start: 0, thunk_formal_count: 1, entry_param_start: 0, entry_param_count: 1 }];
     let entry_thunk_formals: [u64; 1] = [17];
-    let entry_parameters: [|ce|::EntryParameterSpec; 1] = [|ce|::EntryParameterSpec { is_semantic_formal: true, formal_ordinal: 17, parameter_identity: 3001, native_ordinal: 18, placement_id: 19, shape_id: 20 }];
-    let entry_calling: [|ce|::InstalledCalling; 1] = [|ce|::InstalledCalling { abi_id: 25, has_owner: true, owner_id: 22, target_id: 1, commitment: 1234, recomputed_commitment: 1234, plan_id: 2001, param_start: 0, param_count: 1, has_dispatch_only_formal: false }];
-    let entry_expected: [|ce|::EntryParameterSpec; 1] = [entry_parameters[0]];
-    let entry_abis: [|ce|::BoundaryAbiBinding; 1] = [|ce|::BoundaryAbiBinding { boundary_id: 21, abi_id: 25 }];
-    mutable entry_requests: [|ce|::EntryRequest; 1];
+    let entry_parameters: [|callback_entries|::EntryParameterSpec; 1] = [|callback_entries|::EntryParameterSpec { is_semantic_formal: true, formal_ordinal: 17, parameter_identity: 3001, native_ordinal: 18, placement_id: 19, shape_id: 20 }];
+    let entry_calling: [|callback_entries|::InstalledCalling; 1] = [|callback_entries|::InstalledCalling { abi_id: 25, has_owner: true, owner_id: 22, target_id: 1, commitment: 1234, recomputed_commitment: 1234, plan_id: 2001, param_start: 0, param_count: 1, has_dispatch_only_formal: false }];
+    let entry_expected: [|callback_entries|::EntryParameterSpec; 1] = [entry_parameters[0]];
+    let entry_abis: [|callback_entries|::BoundaryAbiBinding; 1] = [|callback_entries|::BoundaryAbiBinding { boundary_id: 21, abi_id: 25 }];
+    mutable entry_requests: [|callback_entries|::EntryRequest; 1];
     mutable entry_body_index: [|entry_index|::Row; 1];
     mutable entry_placement_index: [|entry_index|::Row; 1];
     mutable entry_bindings: [|entry_index|::Row; 1];
     mutable entry_plans: [|entry_index|::Row; 1];
     mutable entry_scratch: [|entry_index|::Row; 1];
-    mutable entry_admitted: [|ce|::AdmittedEntry; 1];
+    mutable entry_admitted: [|callback_entries|::AdmittedEntry; 1];
     mutable entry_ordinals: [u64; 1];
-    let interrupt_registrars: [|si|::SelectedRegistrar; 1] = [|si|::SelectedRegistrar { present: true, boundary_id: 300, application_id: 500, commitment: 600, plan_id: 700, expected_geometry_hash: 8888 }];
-    let interrupt_binders: [|si|::RegistrarBinder; 1] = [|si|::RegistrarBinder { registrar_boundary: 300, registrar_app_id: 500, static_machine_ordinal: 11, requirement_identity: 81, binder_id: 41, requirement_id: 51, invokes_synchronously: false }];
-    mutable scratch_boundary_index: [|si|::SiKeyIndex; 1];
-    mutable scratch_reached: [|si|::OperationSite; 1];
-    mutable scratch_covered: [|si|::OperationSite; 1];
-    mutable scratch_operation_index: [|si|::SiSiteIndex; 1];
-    mutable scratch_registration_index: [|si|::SiSiteIndex; 1];
-    mutable scratch_callback_index: [|si|::SiCallbackIndex; 1];
-    mutable scratch_admitted_applications: [|si|::SiKeyIndex; 1];
-    mutable scratch_admitted_placements: [|si|::SiKeyIndex; 1];
-    let prov_cands: [|catalog|::CandidateRow; 1] = [|catalog|::CandidateRow { boundary_id: 1, requirement_id: 10, provider_declaration: 20, provider_identity: 30, candidate_identity: 40, candidate_machine: 41 }];
+    let interrupt_registrars: [|static_interrupts|::SelectedRegistrar; 1] = [|static_interrupts|::SelectedRegistrar { present: true, boundary_id: 300, application_id: 500, commitment: 600, plan_id: 700, expected_geometry_hash: 8888 }];
+    let interrupt_binders: [|static_interrupts|::RegistrarBinder; 1] = [|static_interrupts|::RegistrarBinder { registrar_boundary: 300, registrar_app_id: 500, static_machine_ordinal: 11, requirement_identity: 81, binder_id: 41, requirement_id: 51, invokes_synchronously: false }];
+    mutable scratch_boundary_index: [|static_interrupts|::SiKeyIndex; 1];
+    mutable scratch_reached: [|static_interrupts|::OperationSite; 1];
+    mutable scratch_covered: [|static_interrupts|::OperationSite; 1];
+    mutable scratch_operation_index: [|static_interrupts|::SiSiteIndex; 1];
+    mutable scratch_registration_index: [|static_interrupts|::SiSiteIndex; 1];
+    mutable scratch_callback_index: [|static_interrupts|::SiCallbackIndex; 1];
+    mutable scratch_admitted_applications: [|static_interrupts|::SiKeyIndex; 1];
+    mutable scratch_admitted_placements: [|static_interrupts|::SiKeyIndex; 1];
+    let prov_candidates: [|catalog|::CandidateRow; 1] = [|catalog|::CandidateRow { boundary_id: 1, requirement_id: 10, provider_declaration: 20, provider_identity: 30, candidate_identity: 40, candidate_machine: 41 }];
     let sel_adapters: [|catalog|::SelectedAdapterRow; 1] = [|catalog|::SelectedAdapterRow { requirement_id: 10, provider_declaration: 20, provider_identity: 30, machine_identity: 40 }];
     mutable candidate_scratch: [|catalog|::CandidateRow; 0];
     mutable adapter_scratch: [|catalog|::SelectedAdapterRow; 0];
     mutable selected_providers: [|catalog|::CandidateRow; 1];
-    let source_names: [|seb|::Name; 2] = [
-        |seb|::Name { start: 0, end: 0 },
-        |seb|::Name { start: 0, end: 7 }
+    let source_names: [|source_evaluated_bindings|::Name; 2] = [
+        |source_evaluated_bindings|::Name { start: 0, end: 0 },
+        |source_evaluated_bindings|::Name { start: 0, end: 7 }
     ];
     mutable source_digest: [u8; 32];
     source_digest[0] = 31u8;
     mutable source_locator: [u8; 32];
     source_locator[0] = 20u8;
-    let selected: [|seb|::PlanRow; 1] = [|seb|::PlanRow { requirement: 1u32, commitment: source_digest, binding: |seb|::Binding::Import { locator_digest: source_locator, stack_bytes: 4096 } }];
+    let selected: [|source_evaluated_bindings|::PlanRow; 1] = [|source_evaluated_bindings|::PlanRow { requirement: 1u32, commitment: source_digest, binding: |source_evaluated_bindings|::Binding::Import { locator_digest: source_locator, stack_bytes: 4096 } }];
     let source_demands: [u32; 1] = [1u32];
-    mutable source_slots: [|seb|::Demand; 2];
-    mutable source_settlements: [|seb|::Settlement; 1];
-    mutable source_prepared: [|seb|::Settlement; 1];
-    match |seb|::prepare_source_evaluated_bindings(
+    mutable source_slots: [|source_evaluated_bindings|::Demand; 2];
+    mutable source_settlements: [|source_evaluated_bindings|::Settlement; 1];
+    mutable source_prepared: [|source_evaluated_bindings|::Settlement; 1];
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
             "io::log",
             @source_names[..],
             @selected[..],
@@ -967,7 +979,7 @@ public machine test_installation_provider_and_binding_admission(
             @mutable source_slots[..],
             @mutable source_settlements[..]
         ) {
-        |seb|::Result::Prepared { count } -> require_true(count == 1),
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 1),
         _ -> require_true(false)
     };
 
@@ -1004,7 +1016,7 @@ public machine test_installation_provider_and_binding_admission(
     mutable key_scratch: [|imports|::ExpectedReqKey; 1];
     mutable derived_mechanisms: [|imports|::AdmittedMechanismRow; 1];
     mutable derived_clocks: [u64; 1];
-    mutable selected_rows: [|seb|::PlanRow; 1];
+    mutable selected_rows: [|source_evaluated_bindings|::PlanRow; 1];
     mutable demand_keys: [u32; 1];
 
     let caller_id: u64 = 900u64;
@@ -1031,9 +1043,9 @@ public machine test_installation_provider_and_binding_admission(
             ops_len: 0u64
         }
     ];
-    let cb_ops: [|prov_callbacks|::CallbackOperationRecord; 1] = [|prov_callbacks|::CallbackOperationRecord { operation_id: 4u32, is_boundary_call: true }];
+    let cb_operations: [|prov_callbacks|::CallbackOperationRecord; 1] = [|prov_callbacks|::CallbackOperationRecord { operation_id: 4u32, is_boundary_call: true }];
     let cb_occs: [|prov_callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|prov_callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 4u32, callback_thunk_identity: |prov_callbacks|::expected_callback_thunk_identity(caller_id, 0u64), thunk_artifact: |prov_callbacks|::TerminalCallbackThunkArtifact { artifact_identity: caller_id, entry_machine_id: 2u32 } }];
-    let ext_decl: |prov_external|::ExternalProviderRecord = |prov_external|::ExternalProviderRecord {
+    let ext_declaration: |prov_external|::ExternalProviderRecord = |prov_external|::ExternalProviderRecord {
         requirement_decl_id: 1u32,
         requirement_identity_id: 2u32,
         has_requirement_package: false,
@@ -1061,7 +1073,7 @@ public machine test_installation_provider_and_binding_admission(
     };
     let corr_input: |admission_verifier|::ProviderCorrespondenceInput = |admission_verifier|::ProviderCorrespondenceInput {
         caller_identity: caller_id,
-        external_declaration: ext_decl,
+        external_declaration: ext_declaration,
         external_target_id: 1u32,
         external_target_kind: |prov_external|::TARGET_KIND_HOSTED
     };
@@ -1069,9 +1081,9 @@ public machine test_installation_provider_and_binding_admission(
     let corr_prov: [|prov_boundary|::PlanProvenanceEntry; 0] = [];
     let flat_rows: [|prov_boundary|::FlatSelectedRow; 0] = [];
     let ext_provs: [|prov_external|::ExternalProviderRecord; 0] = [];
-    let body_cands: [|prov_bodies|::BoundaryApplicationCandidate; 0] = [];
+    let body_candidates: [|prov_bodies|::BoundaryApplicationCandidate; 0] = [];
     let bnd_demands: [|prov_boundary|::BoundaryApplicationDemand; 0] = [];
-    mutable out_reals: [|prov_boundary|::BoundaryApplicationRealization; 0] = [];
+    mutable output_reals: [|prov_boundary|::BoundaryApplicationRealization; 0] = [];
 
     let bindings: [|native_bindings|::RetainedNativeBinding; 1] = [|native_bindings|::RetainedNativeBinding { boundary_id: 10u64, receipt_digest: make_digest32(3u8), schema_digest: make_digest32(4u8), requirement_id: 100, abi_id: 200, contract: make_digest32(5), contract_check: |native_bindings|::BindingContractCheck { target_matches: true, schema_commitment_nonzero: true, schema_commitment_matches: true, is_specialized: false, has_capture: false, template_matches_entry: true, method_arg_count: 0u64, completion_matches: true, boundary_unconditional_termination: true, method_terminates_guarantee: true, method_termination_premises_empty: true, may_suspend_matches: true, may_block_matches: true, method_param_count: 2u64, declared_param_count: 2u64, method_has_result: true, result_is_unit: false, method_result_type_valid: true, signature_nonzero: true, signature_matches: true }, caller_stack_bytes: 0, calling_start: 0, calling_count: 1, binding: |native_bindings|::EvaluatedNativeBinding::Import { locator: 1 } }];
     let suppliers: [|native_bindings|::EntryTableSupplier; 1] = [|native_bindings|::EntryTableSupplier { kind: |native_bindings|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 2u64, boundary_id: 10u64 }];
@@ -1092,7 +1104,7 @@ public machine test_installation_provider_and_binding_admission(
         promise: make_digest32(50)
     };
     let retained_apps: [|native_bindings|::RetainedCallingAppEntry; 1] = [installed];
-    let binding_params: [|binding_cc|::ValueShape; 0] = [];
+    let binding_parameters: [|binding_cc|::ValueShape; 0] = [];
     mutable binding_slots: [|binding_pi|::PlacementRef; 0];
     mutable plan: |physical_binding|::InstalledCalling;
     plan.application = |native_bindings|::CallingApplication {
@@ -1114,7 +1126,7 @@ public machine test_installation_provider_and_binding_admission(
             binding_input.profile,
             plan,
             @retained_apps[..],
-            @binding_params[..],
+            @binding_parameters[..],
             @mutable binding_slots[..]
         ) {
         |physical_binding|::Outcome::Admitted { value } -> value,
@@ -1152,9 +1164,9 @@ public machine test_installation_provider_and_binding_admission(
     let empty_tp_invocs: [|sync_invocations|::ServiceSynchronousInvocation; 0] = [];
     let empty_tp_sels: [|provider_composition|::ModuleProviderSelectionSpec; 0] = [];
     let empty_tp_schemas: [|provider_composition|::ServiceSchemaEntry; 0] = [];
-    let empty_tp_cands: [|provider_selections|::ProviderCandidateConformance; 0] = [];
+    let empty_tp_candidates: [|provider_selections|::ProviderCandidateConformance; 0] = [];
     let empty_tp_groups: [|provider_selections|::ProviderInstanceRequirementGroup; 0] = [];
-    let empty_tp_req_inst: [|provider_selections|::RequiredProviderInstance; 0] = [];
+    let empty_tp_req_instruction: [|provider_selections|::RequiredProviderInstance; 0] = [];
     let empty_tp_machines: [|provider_composition|::MachineCallNode; 0] = [];
     let empty_tp_bnds: [|provider_composition|::BoundaryDeclSpec; 0] = [];
     let empty_tp_svcs: [|provider_composition|::ServiceDeclSpec; 0] = [];
@@ -1168,11 +1180,11 @@ public machine test_installation_provider_and_binding_admission(
         1u64,
         @mutable guard_reqs[..],
         1u64,
-        @active_ops[..],
+        @active_operations[..],
         @ram_bodies[..],
         @ram_obligations[..],
         @ram_helpers[..],
-        @ram_selected_fns[..],
+        @ram_selected_functions[..],
         @ram_calls[..],
         @ram_machines[..],
         @arrival_entries[..],
@@ -1184,7 +1196,7 @@ public machine test_installation_provider_and_binding_admission(
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
-        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        |static_interrupts|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
         @interrupt_reached[..],
         @interrupt_boundaries[..],
         @interrupt_operations[..],
@@ -1221,7 +1233,7 @@ public machine test_installation_provider_and_binding_admission(
         @mutable scratch_admitted_placements[..],
         make_digest32(9u8),
         make_digest32(9u8),
-        @prov_cands[..],
+        @prov_candidates[..],
         @sel_adapters[..],
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
@@ -1253,17 +1265,17 @@ public machine test_installation_provider_and_binding_admission(
         @corr_prov[..],
         @flat_rows[..],
         @ext_provs[..],
-        @body_cands[..],
+        @body_candidates[..],
         @bnd_demands[..],
-        @mutable out_reals[..],
+        @mutable output_reals[..],
         @cb_apps[..],
         @cb_machines[..],
-        @cb_ops[..],
+        @cb_operations[..],
         @cb_occs[..],
         binding_input,
         @bindings[..],
         @evidence[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
@@ -1281,9 +1293,9 @@ public machine test_installation_provider_and_binding_admission(
         @empty_tp_invocs[..],
         @empty_tp_sels[..],
         @empty_tp_schemas[..],
-        @empty_tp_cands[..],
+        @empty_tp_candidates[..],
         @empty_tp_groups[..],
-        @empty_tp_req_inst[..],
+        @empty_tp_req_instruction[..],
         @empty_tp_machines[..],
         @empty_tp_bnds[..],
         @empty_tp_svcs[..],
@@ -1305,7 +1317,7 @@ public machine test_installation_provider_and_binding_admission(
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
-        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        |static_interrupts|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
         @interrupt_reached[..],
         @interrupt_boundaries[..],
         @interrupt_operations[..],
@@ -1342,7 +1354,7 @@ public machine test_installation_provider_and_binding_admission(
         @mutable scratch_admitted_placements[..],
         make_digest32(9u8),
         make_digest32(9u8),
-        @prov_cands[..],
+        @prov_candidates[..],
         @sel_adapters[..],
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
@@ -1380,7 +1392,7 @@ public machine test_installation_provider_and_binding_admission(
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
-        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        |static_interrupts|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
         @interrupt_reached[..],
         @interrupt_boundaries[..],
         @interrupt_operations[..],
@@ -1417,7 +1429,7 @@ public machine test_installation_provider_and_binding_admission(
         @mutable scratch_admitted_placements[..],
         make_digest32(9u8),
         make_digest32(9u8),
-        @prov_cands[..],
+        @prov_candidates[..],
         @sel_adapters[..],
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
@@ -1445,7 +1457,7 @@ public machine test_installation_provider_and_binding_admission(
         @mutable source_slots[..],
         @mutable source_prepared[..]
     );
-    require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH);
+    require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |static_interrupts|::SI_ERR_PROGRAM_MISMATCH);
 
     // Every proposal field still matches. Only the independent canonical body changed.
     entry_bodies[0].declaration_id = 45;
@@ -1454,7 +1466,7 @@ public machine test_installation_provider_and_binding_admission(
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
-        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        |static_interrupts|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
         @interrupt_reached[..],
         @interrupt_boundaries[..],
         @interrupt_operations[..],
@@ -1491,7 +1503,7 @@ public machine test_installation_provider_and_binding_admission(
         @mutable scratch_admitted_placements[..],
         make_digest32(9u8),
         make_digest32(9u8),
-        @prov_cands[..],
+        @prov_candidates[..],
         @sel_adapters[..],
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
@@ -1519,22 +1531,22 @@ public machine test_installation_provider_and_binding_admission(
         @mutable source_slots[..],
         @mutable source_prepared[..]
     );
-    require_true(!wrong_body.passed && wrong_body.status_code == |admission_verifier|::PROV_ADM_ERR_CALLBACK_ENTRY && wrong_body.detail_code == |ce|::STATUS_BODY_FORMALS_DRIFT as u32);
+    require_true(!wrong_body.passed && wrong_body.status_code == |admission_verifier|::PROV_ADM_ERR_CALLBACK_ENTRY && wrong_body.detail_code == |callback_entries|::STATUS_BODY_FORMALS_DRIFT as u32);
 
     // Negative twin 1: masked preemption attempting interrupt enable fails closed.
     mutable bad_preempt_install: |admission_verifier|::InstallationAdmissionInput = install_input;
     bad_preempt_install.register_operation = |inst_cpu|::REG_OP_INTERRUPT_ENABLE;
-    let bad_preempt_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
+    let bad_preempt_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
         bad_preempt_install,
         @mutable guard_entries[..],
         1u64,
         @mutable guard_reqs[..],
         1u64,
-        @active_ops[..],
+        @active_operations[..],
         @ram_bodies[..],
         @ram_obligations[..],
         @ram_helpers[..],
-        @ram_selected_fns[..],
+        @ram_selected_functions[..],
         @ram_calls[..],
         @ram_machines[..],
         @arrival_entries[..],
@@ -1544,33 +1556,33 @@ public machine test_installation_provider_and_binding_admission(
         @written_units[..],
         @read_units[..]
     );
-    require_true(!bad_preempt_res.passed && bad_preempt_res.status_code == |admission_verifier|::INSTALL_ERR_CPU_PREEMPTION_MASK);
+    require_true(!bad_preempt_result.passed && bad_preempt_result.status_code == |admission_verifier|::INSTALL_ERR_CPU_PREEMPTION_MASK);
 
     // Negative twin 2: drifted callback thunk identity fails closed in provider correspondence.
     let drifted_cb_occs: [|prov_callbacks|::TerminalCallbackOccurrenceProposal; 1] = [|prov_callbacks|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 4u32, callback_thunk_identity: 123u64, thunk_artifact: |prov_callbacks|::TerminalCallbackThunkArtifact { artifact_identity: caller_id, entry_machine_id: 2u32 } }];
-    let drifted_cb_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_correspondence_gates(
+    let drifted_cb_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_correspondence_gates(
         corr_input,
         @corr_plans[..],
         @corr_prov[..],
         @flat_rows[..],
         @ext_provs[..],
-        @body_cands[..],
+        @body_candidates[..],
         @bnd_demands[..],
-        @mutable out_reals[..],
+        @mutable output_reals[..],
         @cb_apps[..],
         @cb_machines[..],
-        @cb_ops[..],
+        @cb_operations[..],
         @drifted_cb_occs[..]
     );
-    require_true(!drifted_cb_res.passed && drifted_cb_res.status_code == |admission_verifier|::PROV_CORR_ERR_CALLBACK_THUNKS);
+    require_true(!drifted_cb_result.passed && drifted_cb_result.status_code == |admission_verifier|::PROV_CORR_ERR_CALLBACK_THUNKS);
 
     // Negative twin 3: unknown EntryTableSupplier kind tag fails closed in native-binding digest.
     let bad_suppliers: [|native_bindings|::EntryTableSupplier; 1] = [|native_bindings|::EntryTableSupplier { kind: 99u8, machine_id: 2u64, boundary_id: 10u64 }];
-    let bad_digest_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
+    let bad_digest_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
         binding_input,
         @bindings[..],
         @evidence[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @bad_suppliers[..],
         @mutable boundary_scratch[..],
@@ -1580,7 +1592,7 @@ public machine test_installation_provider_and_binding_admission(
         @expected_opaque[..],
         @expected_opaque[..]
     );
-    require_true(!bad_digest_res.passed && bad_digest_res.status_code == |admission_verifier|::BINDING_ERR_IDENTITY_DIGEST);
+    require_true(!bad_digest_result.passed && bad_digest_result.status_code == |admission_verifier|::BINDING_ERR_IDENTITY_DIGEST);
 
     mutable drift: [|native_bindings|::RetainedNativeBinding; 1] = bindings;
     drift[0].receipt_digest[31] = 91;
@@ -1588,7 +1600,7 @@ public machine test_installation_provider_and_binding_admission(
         binding_input,
         @drift[..],
         @evidence[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
@@ -1608,7 +1620,7 @@ public machine test_installation_provider_and_binding_admission(
         duplicate,
         @repeated[..],
         @evidence[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
@@ -1630,7 +1642,7 @@ public machine test_installation_provider_and_binding_admission(
         duplicate,
         @distinct[..],
         @pair[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
@@ -1647,7 +1659,7 @@ public machine test_installation_provider_and_binding_admission(
         binding_input,
         @bindings[..],
         @tampered[..],
-        @binding_params[..],
+        @binding_parameters[..],
         @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
@@ -1661,7 +1673,7 @@ public machine test_installation_provider_and_binding_admission(
 
     // Negative twin 4a: plan without matching service schema fails closed with TP_ERR_SCHEMA_INVALID.
     let wrong_target_plan: [|sync_invocations|::ProviderPlanSpec; 1] = [|sync_invocations|::ProviderPlanSpec { name_id: 1u64, target_id: 999u64, provider_type_id: 203u64, has_provider_declaration: true, provider_declaration_id: 206u64, has_provider_type_package: false, provider_type_package_key: |sync_invocations|::digest_zero(), has_application_identity: false, application_identity: 0u64, has_origin_package: false, origin_package_key: |sync_invocations|::digest_zero(), plan_digest: |sync_invocations|::digest_from_u64(1u64), report_fingerprint: |sync_invocations|::digest_from_u64(2u64), plan_identity_preimage: |sync_invocations|::digest_from_u64(3u64), schema_trait_name_id: 3u64, has_schema_trait_package: false, schema_trait_package_key: |sync_invocations|::digest_zero(), schema_slot_digest: |sync_invocations|::digest_from_u64(4u64), schema_surface_digest: |sync_invocations|::digest_from_u64(5u64), receivers_start: 0u64, receivers_len: 0u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 0u64 }];
-    let missing_schema_tp_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
+    let missing_schema_tp_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
         11u64,
         @wrong_target_plan[..],
         @empty_tp_rows[..],
@@ -1671,9 +1683,9 @@ public machine test_installation_provider_and_binding_admission(
         @empty_tp_invocs[..],
         @empty_tp_sels[..],
         @empty_tp_schemas[..],
-        @empty_tp_cands[..],
+        @empty_tp_candidates[..],
         @empty_tp_groups[..],
-        @empty_tp_req_inst[..],
+        @empty_tp_req_instruction[..],
         @empty_tp_machines[..],
         @empty_tp_bnds[..],
         @empty_tp_svcs[..],
@@ -1685,12 +1697,13 @@ public machine test_installation_provider_and_binding_admission(
         @empty_tp_folded[..],
         @empty_tp_supplied[..]
     );
-    require_true(!missing_schema_tp_res.passed && missing_schema_tp_res.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION && missing_schema_tp_res.detail_code == (|target_providers|::TP_ERR_SCHEMA_INVALID as u32));
+    require_true(!missing_schema_tp_result.passed && missing_schema_tp_result.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION
+        && missing_schema_tp_result.detail_code == (|target_providers|::TP_ERR_SCHEMA_INVALID as u32));
 
     // Negative twin 4b: schema-matched plan targeting wrong target_id (999 vs 11) fails closed with TP_ERR_WRONG_TARGET.
     let matching_tp_sels: [|provider_composition|::ModuleProviderSelectionSpec; 1] = [|provider_composition|::ModuleProviderSelectionSpec { target_id: 999u64, has_provider_package: false, provider_package_key: |sync_invocations|::digest_zero(), provider_declaration_id: 206u64, provider_identity: 203u64, has_provider_application: false, provider_application_id: 0u64, provider_application_unresolved: false, schema_declaration_id: 1u64, schema_application_id: 2u64 }];
     let matching_tp_schemas: [|provider_composition|::ServiceSchemaEntry; 1] = [|provider_composition|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 2u64, application_id: 3u64, trait_name_id: 3u64, has_trait_package: false, trait_package_key: |sync_invocations|::digest_zero(), surface_digest: |sync_invocations|::digest_from_u64(5u64), receivers_start: 0u64, receivers_len: 0u64 }];
-    let wrong_tp_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
+    let wrong_tp_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
         11u64,
         @wrong_target_plan[..],
         @empty_tp_rows[..],
@@ -1700,9 +1713,9 @@ public machine test_installation_provider_and_binding_admission(
         @empty_tp_invocs[..],
         @matching_tp_sels[..],
         @matching_tp_schemas[..],
-        @empty_tp_cands[..],
+        @empty_tp_candidates[..],
         @empty_tp_groups[..],
-        @empty_tp_req_inst[..],
+        @empty_tp_req_instruction[..],
         @empty_tp_machines[..],
         @empty_tp_bnds[..],
         @empty_tp_svcs[..],
@@ -1714,7 +1727,7 @@ public machine test_installation_provider_and_binding_admission(
         @empty_tp_folded[..],
         @empty_tp_supplied[..]
     );
-    require_true(!wrong_tp_res.passed && wrong_tp_res.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION && wrong_tp_res.detail_code == (|target_providers|::TP_ERR_WRONG_TARGET as u32));
+    require_true(!wrong_tp_result.passed && wrong_tp_result.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION && wrong_tp_result.detail_code == (|target_providers|::TP_ERR_WRONG_TARGET as u32));
 }
 
 // Test 4: Stage validators, numeric intrinsics, component descriptions, and
@@ -1728,7 +1741,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
     let name_pool: [u8; 23] = "FactTransportAccounting";
     let name_spans: [|stage_validators|::NameSpan; 1] = [|stage_validators|::NameSpan { offset: 0u64, len: 23u64 }];
     let stage_components: [|stage_validators|::ComponentProductCheck; 1] = [|stage_validators|::ComponentProductCheck { has_retained_originals: true, target_op_ok: true, fixed_frame_ok: true, fact_transport_ok: true }];
-    mutable out_stage_rows: [|stage_validators|::StageValidationRow; 3];
+    mutable output_stage_rows: [|stage_validators|::StageValidationRow; 3];
     let stage_input: |policy_verifier|::StageValidatorHandoffInput = |policy_verifier|::StageValidatorHandoffInput {
         name_count: 1u64,
         enumerate_every: true,
@@ -1768,7 +1781,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
         boundary_unconditional_termination: true,
         requirement_id: 100u64
     };
-    mutable admitted_ops: [|numeric_admission|::AdmittedOperation; 4];
+    mutable admitted_operations: [|numeric_admission|::AdmittedOperation; 4];
     mutable admitted_count: u64 = 0u64;
     mutable admitted_sorted: bool8 = true;
     let owner_plans: [|numeric_selection|::PlanOwnerView; 1] = [|numeric_selection|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 7u64, provider_declaration_id: 55u64 }];
@@ -1801,7 +1814,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
     let empty_bsvcs: [|behavior_closure|::ServiceParentsNode; 0] = [];
     let empty_u64: [u64; 0] = [];
     let entries: [u64; 1] = [1u64];
-    let svc_decls: [|behavior_exclusions|::ServiceDeclRow; 1] = [|behavior_exclusions|::ServiceDeclRow { id: 12u64, identity_token: 808u64 }];
+    let svc_declarations: [|behavior_exclusions|::ServiceDeclRow; 1] = [|behavior_exclusions|::ServiceDeclRow { id: 12u64, identity_token: 808u64 }];
     let empty_text: [u8; 0] = [];
 
     // Positive twin: all 4 policy & stage-validator subpackages admit cleanly.
@@ -1810,9 +1823,9 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
         @name_pool[..],
         @name_spans[..],
         @stage_components[..],
-        @mutable out_stage_rows[..],
+        @mutable output_stage_rows[..],
         numeric_input,
-        @mutable admitted_ops[..],
+        @mutable admitted_operations[..],
         @mutable admitted_count,
         @mutable admitted_sorted,
         @owner_plans[..],
@@ -1832,7 +1845,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
         @empty_u64[..],
         @empty_u64[..],
         @entries[..],
-        @svc_decls[..],
+        @svc_declarations[..],
         @empty_text[..],
         @empty_text[..]
     );
@@ -1840,14 +1853,14 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
 
     // Negative twin 1: stage validator component missing retained originals fails closed.
     let missing_replay_components: [|stage_validators|::ComponentProductCheck; 1] = [|stage_validators|::ComponentProductCheck { has_retained_originals: false, target_op_ok: true, fixed_frame_ok: true, fact_transport_ok: true }];
-    let bad_stage_res: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_stage_validator_handoff(
+    let bad_stage_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_stage_validator_handoff(
         stage_input,
         @name_pool[..],
         @name_spans[..],
         @missing_replay_components[..],
-        @mutable out_stage_rows[..]
+        @mutable output_stage_rows[..]
     );
-    require_true(!bad_stage_res.passed && bad_stage_res.status_code == |policy_verifier|::STAGE_VAL_ERR_EXECUTION_FAILED);
+    require_true(!bad_stage_result.passed && bad_stage_result.status_code == |policy_verifier|::STAGE_VAL_ERR_EXECUTION_FAILED);
 
     // Negative twin 2: numeric intrinsic with wrong artifact identity fails closed.
     mutable bad_numeric: |policy_verifier|::NumericIntrinsicInput = numeric_input;
@@ -1857,9 +1870,9 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
     };
     mutable fresh_count: u64 = 0u64;
     mutable fresh_sorted: bool8 = true;
-    let bad_num_res: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_numeric_intrinsic_admission(
+    let bad_num_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_numeric_intrinsic_admission(
         bad_numeric,
-        @mutable admitted_ops[..],
+        @mutable admitted_operations[..],
         @mutable fresh_count,
         @mutable fresh_sorted,
         @owner_plans[..],
@@ -1869,35 +1882,35 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
         @plan_rows[..],
         @schema_methods[..]
     );
-    require_true(!bad_num_res.passed && bad_num_res.status_code == |policy_verifier|::NUMERIC_ERR_ARTIFACT_MISMATCH);
+    require_true(!bad_num_result.passed && bad_num_result.status_code == |policy_verifier|::NUMERIC_ERR_ARTIFACT_MISMATCH);
 
     // Negative twin 3: component description with missing import binding obligation fails closed.
     bufs.described_component.obligation_count = 0u64;
-    let bad_comp_res: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_component_description_contracts(
+    let bad_comp_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_component_description_contracts(
         @bufs.described_component,
         @bufs.derived_component
     );
-    require_true(!bad_comp_res.passed && bad_comp_res.status_code == |policy_verifier|::COMP_DESC_ERR_OBLIGATIONS && bad_comp_res.detail_code == (|comp_verify|::VER_MISSING_OBLIGATION as u32));
+    require_true(!bad_comp_result.passed && bad_comp_result.status_code == |policy_verifier|::COMP_DESC_ERR_OBLIGATIONS && bad_comp_result.detail_code == (|comp_verify|::VER_MISSING_OBLIGATION as u32));
     bufs.described_component.obligation_count = 1u64;
 
     // Negative twin 4: prohibited Trap crash op reached in behavior exclusion closure fails closed.
     let trapping_machines: [|behavior_closure|::MachineBehaviorNode; 1] = [|behavior_closure|::MachineBehaviorNode { machine_id: 1u64, has_unoptimized_behavior: true, ops_start: 0u64, ops_len: 1u64 }];
-    let trapping_ops: [|behavior_closure|::BehaviorOpNode; 1] = [|behavior_closure|::BehaviorOpNode { kind: |behavior_closure|::BOP_CRASH, target_id: 0u64 }];
-    let bad_excl_res: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_behavior_exclusion_policy(
+    let trapping_operations: [|behavior_closure|::BehaviorOpNode; 1] = [|behavior_closure|::BehaviorOpNode { kind: |behavior_closure|::BOP_CRASH, target_id: 0u64 }];
+    let bad_excl_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_behavior_exclusion_policy(
         exclusion_input,
         @trapping_machines[..],
-        @trapping_ops[..],
+        @trapping_operations[..],
         @empty_bbnds[..],
         @empty_bsvcs[..],
         @empty_u64[..],
         @empty_u64[..],
         @empty_u64[..],
         @entries[..],
-        @svc_decls[..],
+        @svc_declarations[..],
         @empty_text[..],
         @empty_text[..]
     );
-    require_true(!bad_excl_res.passed && bad_excl_res.status_code == |policy_verifier|::EXCLUSION_ERR_PROHIBITED_BEHAVIOR);
+    require_true(!bad_excl_result.passed && bad_excl_result.status_code == |policy_verifier|::EXCLUSION_ERR_PROHIBITED_BEHAVIOR);
 }
 
 // Test 5: End-to-end 12-subpackage verdict composition (positive + negative twins).
@@ -1964,9 +1977,9 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     require_true(|driver|::verify_published_objects_originals_gate(false, 42u64, 42u64, true) != 0u8);
 
     // Provider-correspondence + direct-boundaries facade: positive and fail-closed negative twins.
-    let src_prov: u8 = |driver|::verify_provider_correspondence_direct_source(0u8);
-    let src_bad: u8 = |driver|::verify_provider_correspondence_direct_source(255u8);
-    require_true(src_prov != src_bad);
+    let source_prov: u8 = |driver|::verify_provider_correspondence_direct_source(0u8);
+    let source_bad: u8 = |driver|::verify_provider_correspondence_direct_source(255u8);
+    require_true(source_prov != source_bad);
     let one_nom: [u64; 1] = [0u64];
     let ok_m: [bool8; 1] = [true];
     let bad_m: [bool8; 1] = [false];
@@ -1975,10 +1988,10 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     require_true(!|driver|::verify_provider_correspondence_numeric_execution(0u32));
 
     // Entrypoints facade wiring checks.
-    require_true(|ver_ep|::verify_published_objects_keyed_homes_roster(@homes[..], 2u64) == 0u8);
-    require_true(|ver_ep|::verify_published_objects_exact_commutative(0u8));
-    require_true(|ver_ep|::verify_provider_correspondence_direct_source(0u8) != |ver_ep|::verify_provider_correspondence_direct_source(255u8));
-    require_true(|ver_ep|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
+    require_true(|verification|::verify_published_objects_keyed_homes_roster(@homes[..], 2u64) == 0u8);
+    require_true(|verification|::verify_published_objects_exact_commutative(0u8));
+    require_true(|verification|::verify_provider_correspondence_direct_source(0u8) != |verification|::verify_provider_correspondence_direct_source(255u8));
+    require_true(|verification|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
 
     bufs.effect_declarations[0u64].constraint_variant = 0u16;
 }
@@ -2022,8 +2035,8 @@ public machine test_installed_interrupt_identity(
     };
     let entries: [|cohorts|::AdmittedInstalledInterruptEntryView; 1] = [entry];
     let scopes: [|cohorts|::AdmittedInstalledInterruptScopeView; 1] = [scope];
-    require_true(|ver_ep|::verify_installed_interrupt(identity, scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_OK);
-    require_true(|ver_ep|::verify_installed_interrupt(make_digest32(18), scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
+    require_true(|verification|::verify_installed_interrupt(identity, scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_OK);
+    require_true(|verification|::verify_installed_interrupt(make_digest32(18), scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
 }
 
 public machine test_interrupt_settlement_reaches_builtin_admission(
@@ -2032,58 +2045,58 @@ public machine test_interrupt_settlement_reaches_builtin_admission(
     satisfies PsiToNativeVerificationTests::run
     crashes? Trap
 {
-    let boundaries: [|si|::BoundaryDecl; 6] = [
-        |si|::BoundaryDecl {
+    let boundaries: [|static_interrupts|::BoundaryDecl; 6] = [
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 1,
-            execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
+            execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptInstall,
             policy_allowed: true,
             in_catalog: true
         },
-        |si|::BoundaryDecl {
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 2,
-            execution: |bm|::CheckedBoundaryExecution::StaticInterruptContext,
+            execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptContext,
             policy_allowed: true,
             in_catalog: true
         },
-        |si|::BoundaryDecl {
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 3,
-            execution: |bm|::CheckedBoundaryExecution::StaticInterruptBeginCompletion,
+            execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptBeginCompletion,
             policy_allowed: true,
             in_catalog: true
         },
-        |si|::BoundaryDecl {
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 4,
-            execution: |bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion,
+            execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptFinishCompletion,
             policy_allowed: true,
             in_catalog: true
         },
-        |si|::BoundaryDecl {
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 5,
-            execution: |bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame,
+            execution: |boundary_machines|::CheckedBoundaryExecution::StaticInterruptArrivalFrame,
             policy_allowed: true,
             in_catalog: true
         },
-        |si|::BoundaryDecl {
+        |static_interrupts|::BoundaryDecl {
             boundary_id: 6,
-            execution: |bm|::CheckedBoundaryExecution::Provider,
+            execution: |boundary_machines|::CheckedBoundaryExecution::Provider,
             policy_allowed: true,
             in_catalog: true
         }
     ];
-    let scopes: [|si|::AdmittedScopeRow; 1] = [|si|::AdmittedScopeRow { machine_id: 1, operation_id: 1, boundary_id: 1 }];
-    let helpers: [|si|::AdmittedHelperRow; 4] = [
-        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 2, kind: 1u8 },
-        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 3, kind: 2u8 },
-        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 4, kind: 3u8 },
-        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 5, kind: 4u8 }
+    let scopes: [|static_interrupts|::AdmittedScopeRow; 1] = [|static_interrupts|::AdmittedScopeRow { machine_id: 1, operation_id: 1, boundary_id: 1 }];
+    let helpers: [|static_interrupts|::AdmittedHelperRow; 4] = [
+        |static_interrupts|::AdmittedHelperRow { machine_id: 1, operation_id: 2, kind: 1u8 },
+        |static_interrupts|::AdmittedHelperRow { machine_id: 1, operation_id: 3, kind: 2u8 },
+        |static_interrupts|::AdmittedHelperRow { machine_id: 1, operation_id: 4, kind: 3u8 },
+        |static_interrupts|::AdmittedHelperRow { machine_id: 1, operation_id: 5, kind: 4u8 }
     ];
-    mutable plan: [|si|::PlanOperation; 6];
+    mutable plan: [|static_interrupts|::PlanOperation; 6];
     fill(@mutable plan[..], 0);
-    mutable scope_index: [|si|::SiSiteIndex; 0];
-    mutable helper_index: [|si|::AdmittedHelperRow; 0];
-    mutable boundary_index: [|si|::SiKeyIndex; 0];
-    mutable rows: [|si|::ExecutionPair; 5];
-    let result: |si|::SettleSummary = |si|::settle_static_interrupts(
+    mutable scope_index: [|static_interrupts|::SiSiteIndex; 0];
+    mutable helper_index: [|static_interrupts|::AdmittedHelperRow; 0];
+    mutable boundary_index: [|static_interrupts|::SiKeyIndex; 0];
+    mutable rows: [|static_interrupts|::ExecutionPair; 5];
+    let result: |static_interrupts|::SettleSummary = |static_interrupts|::settle_static_interrupts(
         101,
         101,
         @scopes[..],
@@ -2095,7 +2108,7 @@ public machine test_interrupt_settlement_reaches_builtin_admission(
         @mutable boundary_index[..],
         @mutable rows[..]
     );
-    require_true(result.status == |si|::SI_OK && result.settlement_count == 5);
+    require_true(result.status == |static_interrupts|::SI_OK && result.settlement_count == 5);
     require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 1, 0u8));
     require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 2, 1u8));
     require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 3, 2u8));
@@ -2105,23 +2118,23 @@ public machine test_interrupt_settlement_reaches_builtin_admission(
     require_true(!|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 6, 0u8));
 
     machine fill(
-        ops: @mutable [|si|::PlanOperation],
+        operations: @mutable [|static_interrupts|::PlanOperation],
         index: u64
     )
-        requires ops.length == 6 && index <= ops.length
-        terminates by ops.length - index
+        requires operations.length == 6 && index <= operations.length
+        terminates by operations.length - index
     {
-        match index < ops.length {
+        match index < operations.length {
             false -> {},
             true -> {
-                let key: u64 = ops.length - index;
-                ops[index] = |si|::PlanOperation {
+                let key: u64 = operations.length - index;
+                operations[index] = |static_interrupts|::PlanOperation {
                     machine_id: 1,
                     psi_operation: key,
-                    kind: |si|::OP_KIND_BOUNDARY_CALL,
+                    kind: |static_interrupts|::OP_KIND_BOUNDARY_CALL,
                     boundary_id: key
                 };
-                fill(ops, index + 1)
+                fill(operations, index + 1)
             }
         };
     }

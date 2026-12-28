@@ -291,16 +291,17 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn insert_with<Arg, Out>(
         &mut self,
         key: Key,
-        arg: Arg,
+        argument: Arg,
         on_occupied: impl FnOnce(&mut Value, Arg) -> Result<Out, TerminalInterpretError>,
         on_vacant: impl FnOnce(Arg) -> Result<(Value, Out), TerminalInterpretError>,
     ) -> Result<Out, TerminalInterpretError> {
         self.changing(&key);
         let lease = &mut self.lease;
         let account = self.account.as_ref();
-        self.rows.insert_with(key, arg, on_occupied, on_vacant, || {
-            reserve_row(lease, account)
-        })
+        self.rows
+            .insert_with(key, argument, on_occupied, on_vacant, || {
+                reserve_row(lease, account)
+            })
     }
 
     /// Bulk-insert a batch of entries, reserving storage cells once and using

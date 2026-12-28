@@ -88,24 +88,31 @@ mod tests {
 
     #[test]
     fn execution_reach_sorts_identities_for_binary_search() {
-        let m = |id| MachineId::new(id).unwrap();
-        let b = |id| BoundaryMachineId::new(id).unwrap();
+        let machine_id = |id| MachineId::new(id).unwrap();
+        let boundary_id = |id| BoundaryMachineId::new(id).unwrap();
         let cb = ReachedCallback {
             application_index: 1,
             terminal_operation: OperationId::new(100).unwrap(),
         };
-        let reach = ExecutionReach::new(vec![m(30), m(10), m(20)], vec![b(9), b(3)], vec![cb]);
-        assert_eq!(reach.machines(), &[m(10), m(20), m(30)]);
-        assert!(reach.contains_machine(m(20)));
-        assert!(!reach.contains_machine(m(25)));
-        assert_eq!(reach.boundaries(), &[b(3), b(9)]);
-        assert!(reach.contains_boundary(b(9)));
-        assert!(!reach.contains_boundary(b(6)));
+        let reach = ExecutionReach::new(
+            vec![machine_id(30), machine_id(10), machine_id(20)],
+            vec![boundary_id(9), boundary_id(3)],
+            vec![cb],
+        );
+        assert_eq!(
+            reach.machines(),
+            &[machine_id(10), machine_id(20), machine_id(30)]
+        );
+        assert!(reach.contains_machine(machine_id(20)));
+        assert!(!reach.contains_machine(machine_id(25)));
+        assert_eq!(reach.boundaries(), &[boundary_id(3), boundary_id(9)]);
+        assert!(reach.contains_boundary(boundary_id(9)));
+        assert!(!reach.contains_boundary(boundary_id(6)));
         assert_eq!(reach.callbacks(), &[cb]);
 
         let empty = ExecutionReach::new(Vec::new(), Vec::new(), Vec::new());
-        assert!(!empty.contains_machine(m(10)));
-        assert!(!empty.contains_boundary(b(3)));
+        assert!(!empty.contains_machine(machine_id(10)));
+        assert!(!empty.contains_boundary(boundary_id(3)));
     }
 
     #[test]

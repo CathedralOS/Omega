@@ -1,15 +1,15 @@
 // Report checkpointing, UTC timestamp formatting, and predecessor JSON
 // verification for `native_successor_test` (`successor_test.py` parity).
 
-use options.omg as options_mod;
-use {compiled_bootstrap}/process.omg as process_lib;
-use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
-use {epsilon_bootstrap_common}/json_helpers.omg as json_mod;
-use {epsilon_bootstrap_common}/rusage.omg as rusage_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use options.omg;
+use {compiled_bootstrap}/process.omg;
+use {epsilon_bootstrap_common}/bytes.omg;
+use {epsilon_bootstrap_common}/json_helpers.omg;
+use {epsilon_bootstrap_common}/rusage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data IdentitySlot [copy] {
     present: bool8;
@@ -58,14 +58,14 @@ public data ReportScalars [copy] {
 
 public data SuccessorReport [linear] {
     scalars: ReportScalars;
-    state_buffer: |bytes_mod|::ByteBuffer;
-    stage_buffer: |bytes_mod|::ByteBuffer;
-    target_buffer: |bytes_mod|::ByteBuffer;
-    started_at_buffer: |bytes_mod|::ByteBuffer;
-    passed_stages_json: |bytes_mod|::ByteBuffer;
-    literal_controls_json: |bytes_mod|::ByteBuffer;
-    compiled_epsilon_json: |bytes_mod|::ByteBuffer;
-    compiled_omega_json: |bytes_mod|::ByteBuffer;
+    state_buffer: |bytes|::ByteBuffer;
+    stage_buffer: |bytes|::ByteBuffer;
+    target_buffer: |bytes|::ByteBuffer;
+    started_at_buffer: |bytes|::ByteBuffer;
+    passed_stages_json: |bytes|::ByteBuffer;
+    literal_controls_json: |bytes|::ByteBuffer;
+    compiled_epsilon_json: |bytes|::ByteBuffer;
+    compiled_omega_json: |bytes|::ByteBuffer;
 }
 
 public data ReportStepOutcome [linear] {
@@ -75,7 +75,8 @@ public data ReportStepOutcome [linear] {
 
 public machine empty_identity_slot(
 ) -> IdentitySlot
-    reaches none {
+    reaches none
+{
     mutable blank_hex: [u8; 64];
     fill_zeros(@mutable blank_hex[..], 0u64);
     IdentitySlot { present: false, byte_count: 0u64, sha256_hex: blank_hex }
@@ -86,29 +87,35 @@ public machine empty_identity_slot(
     )
         requires byte_index <= target.length
         terminates by target.length - byte_index
-        reaches none {
+        reaches none
+    {
         transition byte_index >= target.length {
             true -> {},
             false -> fill_zeros_advance(target, byte_index)
         }
 
-        machine fill_zeros_advance(target: @mutable [u8], byte_index: u64)
-        requires byte_index <= target.length
-        terminates by target.length - byte_index
-        reaches none
-            requires byte_index < target.length {
-                target [byte_index] = 0u8;
-                fill_zeros(target, byte_index + 1u64)
-            }
+        machine fill_zeros_advance(
+            target: @mutable [u8],
+            byte_index: u64
+        )
+            requires byte_index <= target.length
+            terminates by target.length - byte_index
+            reaches none
+            requires byte_index < target.length
+        {
+            target [byte_index] = 0u8;
+            fill_zeros(target, byte_index + 1u64)
+        }
     }
 }
 
 public machine identity_slot_from_bytes(
     data_bytes: @[u8]
 ) -> IdentitySlot
-    reaches none {
+    reaches none
+{
     mutable hex_storage: [u8; 64];
-    let ok: bool8 = |bytes_mod|::compute_sha256_hex(data_bytes, @mutable hex_storage);
+    let ok: bool8 = |bytes|::compute_sha256_hex(data_bytes, @mutable hex_storage);
     IdentitySlot {
         present: ok,
         byte_count: data_bytes.length,
@@ -118,13 +125,14 @@ public machine identity_slot_from_bytes(
 
 machine open_report_buffer(
     initial_capacity: u64
-) -> |bytes_mod|::ByteBuffer
-    reaches |vm|::OsPageMemory
+) -> |bytes|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |bytes_mod|::ByteBuffer = match |bytes_mod|::buffer_open(initial_capacity) {
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer } -> move buffer,
-        |bytes_mod|::BufferOpenOutcome::Failed -> {
+    crashes? Abort
+{
+    let outcome: |bytes|::ByteBuffer = match |bytes|::buffer_open(initial_capacity) {
+        |bytes|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |bytes|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
     };
@@ -132,14 +140,15 @@ machine open_report_buffer(
 }
 
 public machine open_successor_report(
-    options: @|options_mod|::SuccessorOptions,
+    options: @|options|::SuccessorOptions,
     target_name: @[u8],
     pid: u32,
     started_at: @[u8]
 ) -> SuccessorReport
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let blank: IdentitySlot = empty_identity_slot();
     let blank_control_tapes: [IdentitySlot; 17] = [
         blank,
@@ -162,10 +171,10 @@ public machine open_successor_report(
     ];
     let blank_utf8_requests: [IdentitySlot; 4] = [blank, blank, blank, blank];
     let blank_utf8_observations: [IdentitySlot; 4] = [blank, blank, blank, blank];
-    let state_buffer_init: |bytes_mod|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), "running");
-    let stage_buffer_init: |bytes_mod|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), "preflight");
-    let target_buffer_init: |bytes_mod|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), target_name);
-    let started_buffer_init: |bytes_mod|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), started_at);
+    let state_buffer_init: |bytes|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), "running");
+    let stage_buffer_init: |bytes|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), "preflight");
+    let target_buffer_init: |bytes|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), target_name);
+    let started_buffer_init: |bytes|::ByteBuffer = push_text_or_trap(open_report_buffer(64u64), started_at);
     let scalars: ReportScalars = ReportScalars {
         passed_stage_count: 0u64,
         pid: pid,
@@ -217,16 +226,17 @@ public machine open_successor_report(
     }
 
     machine push_text_or_trap(
-        buffer: |bytes_mod|::ByteBuffer,
+        buffer: |bytes|::ByteBuffer,
         text: @[u8]
-    ) -> |bytes_mod|::ByteBuffer
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |bytes_mod|::ByteBuffer = match |bytes_mod|::buffer_push_slice(move buffer, text) {
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> move ready,
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |bytes_mod|::buffer_close(move kept);
+        crashes? Abort
+    {
+        let outcome: |bytes|::ByteBuffer = match |bytes|::buffer_push_slice(move buffer, text) {
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> move ready,
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |bytes|::buffer_close(move kept);
                 crash Trap;
             }
         };
@@ -237,9 +247,10 @@ public machine open_successor_report(
 public machine close_successor_report(
     report: SuccessorReport
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars as _,
         state_buffer,
@@ -251,35 +262,37 @@ public machine close_successor_report(
         compiled_epsilon_json,
         compiled_omega_json
     } = move report;
-    |bytes_mod|::buffer_close(move state_buffer);
-    |bytes_mod|::buffer_close(move stage_buffer);
-    |bytes_mod|::buffer_close(move target_buffer);
-    |bytes_mod|::buffer_close(move started_at_buffer);
-    |bytes_mod|::buffer_close(move passed_stages_json);
-    |bytes_mod|::buffer_close(move literal_controls_json);
-    |bytes_mod|::buffer_close(move compiled_epsilon_json);
-    |bytes_mod|::buffer_close(move compiled_omega_json);
+    |bytes|::buffer_close(move state_buffer);
+    |bytes|::buffer_close(move stage_buffer);
+    |bytes|::buffer_close(move target_buffer);
+    |bytes|::buffer_close(move started_at_buffer);
+    |bytes|::buffer_close(move passed_stages_json);
+    |bytes|::buffer_close(move literal_controls_json);
+    |bytes|::buffer_close(move compiled_epsilon_json);
+    |bytes|::buffer_close(move compiled_omega_json);
 }
 
 machine replace_buffer_with_slice(
-    owned: |bytes_mod|::ByteBuffer,
+    owned: |bytes|::ByteBuffer,
     text: @[u8]
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    mutable active: |bytes_mod|::ByteBuffer = move owned;
-    |bytes_mod|::buffer_clear(@mutable active);
-    |bytes_mod|::buffer_push_slice(move active, text)
+    crashes? Abort
+{
+    mutable active: |bytes|::ByteBuffer = move owned;
+    |bytes|::buffer_clear(@mutable active);
+    |bytes|::buffer_push_slice(move active, text)
 }
 
 public machine report_set_state(
     report: SuccessorReport,
     new_state: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -292,7 +305,7 @@ public machine report_set_state(
         compiled_omega_json
     } = move report;
     let outcome: ReportStepOutcome = match replace_buffer_with_slice(move state_buffer, new_state) {
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
+        |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
             ReportStepOutcome {
                 ok: true,
                 report: SuccessorReport {
@@ -307,7 +320,7 @@ public machine report_set_state(
                     compiled_omega_json: move compiled_omega_json
                 }
             },
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
             ReportStepOutcome {
                 ok: false,
                 report: SuccessorReport {
@@ -330,9 +343,10 @@ public machine report_set_stage(
     report: SuccessorReport,
     new_stage: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -345,7 +359,7 @@ public machine report_set_stage(
         compiled_omega_json
     } = move report;
     let outcome: ReportStepOutcome = match replace_buffer_with_slice(move stage_buffer, new_stage) {
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
+        |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
             ReportStepOutcome {
                 ok: true,
                 report: SuccessorReport {
@@ -360,7 +374,7 @@ public machine report_set_stage(
                     compiled_omega_json: move compiled_omega_json
                 }
             },
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
             ReportStepOutcome {
                 ok: false,
                 report: SuccessorReport {
@@ -383,9 +397,10 @@ public machine report_append_passed_stage(
     report: SuccessorReport,
     stage_name: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -412,8 +427,8 @@ public machine report_append_passed_stage(
                 stage_name
             ),
         false ->
-            match |bytes_mod|::buffer_push_slice(move passed_stages_json, ", ") {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+            match |bytes|::buffer_push_slice(move passed_stages_json, ", ") {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                     ReportStepOutcome {
                         ok: false,
                         report: SuccessorReport {
@@ -428,7 +443,7 @@ public machine report_append_passed_stage(
                             compiled_omega_json: move compiled_omega_json
                         }
                     },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as prefixed } ->
+                |bytes|::BufferGrowOutcome::Ok { buffer as prefixed } ->
                     append_encoded_stage(
                         scalars,
                         move state_buffer,
@@ -447,21 +462,22 @@ public machine report_append_passed_stage(
 
     machine append_encoded_stage(
         scalars: ReportScalars,
-        state_buffer: |bytes_mod|::ByteBuffer,
-        stage_buffer: |bytes_mod|::ByteBuffer,
-        target_buffer: |bytes_mod|::ByteBuffer,
-        started_at_buffer: |bytes_mod|::ByteBuffer,
-        passed_stages_json: |bytes_mod|::ByteBuffer,
-        literal_controls_json: |bytes_mod|::ByteBuffer,
-        compiled_epsilon_json: |bytes_mod|::ByteBuffer,
-        compiled_omega_json: |bytes_mod|::ByteBuffer,
+        state_buffer: |bytes|::ByteBuffer,
+        stage_buffer: |bytes|::ByteBuffer,
+        target_buffer: |bytes|::ByteBuffer,
+        started_at_buffer: |bytes|::ByteBuffer,
+        passed_stages_json: |bytes|::ByteBuffer,
+        literal_controls_json: |bytes|::ByteBuffer,
+        compiled_epsilon_json: |bytes|::ByteBuffer,
+        compiled_omega_json: |bytes|::ByteBuffer,
         stage_name: @[u8]
     ) -> ReportStepOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: ReportStepOutcome = match |json_mod|::append_json_string(move passed_stages_json, stage_name) {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        crashes? Abort
+    {
+        let outcome: ReportStepOutcome = match |json_helpers|::append_json_string(move passed_stages_json, stage_name) {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
                 ReportStepOutcome {
                     ok: false,
                     report: SuccessorReport {
@@ -476,7 +492,7 @@ public machine report_append_passed_stage(
                         compiled_omega_json: move compiled_omega_json
                     }
                 },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> {
                 mutable next_scalars: ReportScalars = scalars;
                 next_scalars.passed_stage_count = scalars.passed_stage_count +| 1u64;
                 ReportStepOutcome {
@@ -503,9 +519,10 @@ public machine report_set_literal_controls(
     report: SuccessorReport,
     json_bytes: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -518,7 +535,7 @@ public machine report_set_literal_controls(
         compiled_omega_json
     } = move report;
     let outcome: ReportStepOutcome = match replace_buffer_with_slice(move literal_controls_json, json_bytes) {
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
+        |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> {
             mutable next_scalars: ReportScalars = scalars;
             next_scalars.has_literal_controls = true;
             ReportStepOutcome {
@@ -536,7 +553,7 @@ public machine report_set_literal_controls(
                 }
             }
         },
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
             ReportStepOutcome {
                 ok: false,
                 report: SuccessorReport {
@@ -559,9 +576,10 @@ public machine report_set_compiled_epsilon(
     report: SuccessorReport,
     json_bytes: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -574,7 +592,7 @@ public machine report_set_compiled_epsilon(
         compiled_omega_json
     } = move report;
     let outcome: ReportStepOutcome = match replace_buffer_with_slice(move compiled_epsilon_json, json_bytes) {
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
+        |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> {
             mutable next_scalars: ReportScalars = scalars;
             next_scalars.has_compiled_epsilon = true;
             ReportStepOutcome {
@@ -592,7 +610,7 @@ public machine report_set_compiled_epsilon(
                 }
             }
         },
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
             ReportStepOutcome {
                 ok: false,
                 report: SuccessorReport {
@@ -615,9 +633,10 @@ public machine report_set_compiled_omega(
     report: SuccessorReport,
     json_bytes: @[u8]
 ) -> ReportStepOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         scalars,
         state_buffer,
@@ -630,7 +649,7 @@ public machine report_set_compiled_omega(
         compiled_omega_json
     } = move report;
     let outcome: ReportStepOutcome = match replace_buffer_with_slice(move compiled_omega_json, json_bytes) {
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
+        |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> {
             mutable next_scalars: ReportScalars = scalars;
             next_scalars.has_compiled_omega = true;
             ReportStepOutcome {
@@ -648,7 +667,7 @@ public machine report_set_compiled_omega(
                 }
             }
         },
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
             ReportStepOutcome {
                 ok: false,
                 report: SuccessorReport {
@@ -671,7 +690,8 @@ public machine format_utc_iso_bytes(
     unix_seconds: u64,
     microseconds: u64
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     let seconds_of_day: u64 = unix_seconds % 86400u64;
     let total_days: u64 = unix_seconds / 86400u64;
     let bounded_days: u64 = match total_days <= 365242500u64 {
@@ -759,7 +779,8 @@ public machine format_utc_iso_bytes(
     machine digit_byte(
         digit_value: u64
     ) -> u8
-        reaches none {
+        reaches none
+    {
         (48u64 +| (digit_value % 10u64)) as u8
     }
 }
@@ -767,23 +788,25 @@ public machine format_utc_iso_bytes(
 public machine format_utc_iso_timestamp(
     unix_seconds: u64,
     microseconds: u64,
-    output: |bytes_mod|::ByteBuffer
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    output: |bytes|::ByteBuffer
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let formatted: [u8; 32] = format_utc_iso_bytes(unix_seconds, microseconds);
-    mutable active: |bytes_mod|::ByteBuffer = move output;
-    |bytes_mod|::buffer_clear(@mutable active);
-    |bytes_mod|::buffer_push_slice(move active, @formatted[..])
+    mutable active: |bytes|::ByteBuffer = move output;
+    |bytes|::buffer_clear(@mutable active);
+    |bytes|::buffer_push_slice(move active, @formatted[..])
 }
 
 public machine current_utc_timestamp(
-    output: |bytes_mod|::ByteBuffer
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory + |time_host|::TimeHost
+    output: |bytes|::ByteBuffer
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let clock_ticks: u64 = |time_host|::TimeHost::wall_clock_raw();
     let units: u64 = |time_host|::TimeHost::wall_clock_units_per_second();
     let epoch_offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
@@ -802,31 +825,31 @@ public machine current_utc_timestamp(
 }
 
 machine append_slot_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     key: @[u8],
     slot: IdentitySlot,
     trailing_comma: bool8
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, 1u64, key) {
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as prefixed } ->
-            match |bytes_mod|::buffer_push_slice(move prefixed, "{\n") {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as opened } ->
-                    match |json_mod|::append_json_u64_field(move opened, 2u64, "bytes", slot.byte_count, true) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_bytes } ->
-                            match |json_mod|::append_json_string_field(move with_bytes, 2u64, "sha256", @slot.sha256_hex[..], false) {
-                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_hex } ->
-                                    match |bytes_mod|::buffer_push_slice(move with_hex, "  }") {
-                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as closed } ->
-                                            |json_mod|::append_json_field_end(move closed, trailing_comma)
+    crashes? Abort
+{
+    let outcome: |bytes|::BufferGrowOutcome = match |json_helpers|::append_json_key_prefix(move buffer, 1u64, key) {
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+        |bytes|::BufferGrowOutcome::Ok { buffer as prefixed } ->
+            match |bytes|::buffer_push_slice(move prefixed, "{\n") {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as opened } ->
+                    match |json_helpers|::append_json_u64_field(move opened, 2u64, "bytes", slot.byte_count, true) {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |bytes|::BufferGrowOutcome::Ok { buffer as with_bytes } ->
+                            match |json_helpers|::append_json_string_field(move with_bytes, 2u64, "sha256", @slot.sha256_hex[..], false) {
+                                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |bytes|::BufferGrowOutcome::Ok { buffer as with_hex } ->
+                                    match |bytes|::buffer_push_slice(move with_hex, "  }") {
+                                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |bytes|::BufferGrowOutcome::Ok { buffer as closed } ->
+                                            |json_helpers|::append_json_field_end(move closed, trailing_comma)
                                     }
                             }
                     }
@@ -836,38 +859,40 @@ machine append_slot_field(
 }
 
 machine append_optional_slot_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     key: @[u8],
     slot: IdentitySlot,
     trailing_comma: bool8
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition slot.present {
         true -> append_slot_field(move buffer, key, slot, trailing_comma),
-        false -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move buffer }
+        false -> |bytes|::BufferGrowOutcome::Ok { buffer: move buffer }
     }
 }
 
 machine append_nullable_slot_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     key: @[u8],
     slot: IdentitySlot,
     trailing_comma: bool8
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |bytes_mod|::BufferGrowOutcome = match slot.present {
+    crashes? Abort
+{
+    let outcome: |bytes|::BufferGrowOutcome = match slot.present {
         true -> append_slot_field(move buffer, key, slot, trailing_comma),
         false ->
-            match |json_mod|::append_json_key_prefix(move buffer, 1u64, key) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as prefixed } ->
-                    match |bytes_mod|::buffer_push_slice(move prefixed, "null") {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_null } -> |json_mod|::append_json_field_end(move with_null, trailing_comma)
+            match |json_helpers|::append_json_key_prefix(move buffer, 1u64, key) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as prefixed } ->
+                    match |bytes|::buffer_push_slice(move prefixed, "null") {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |bytes|::BufferGrowOutcome::Ok { buffer as with_null } -> |json_helpers|::append_json_field_end(move with_null, trailing_comma)
                     }
             }
     };
@@ -875,21 +900,22 @@ machine append_nullable_slot_field(
 }
 
 machine append_embedded_json_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     key: @[u8],
     embedded_json: @[u8],
     trailing_comma: bool8
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let trimmed: @[u8] = trim_trailing_newlines(embedded_json);
-    let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, 1u64, key) {
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as prefixed } ->
-            match |bytes_mod|::buffer_push_slice(move prefixed, trimmed) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_embedded } -> |json_mod|::append_json_field_end(move with_embedded, trailing_comma)
+    let outcome: |bytes|::BufferGrowOutcome = match |json_helpers|::append_json_key_prefix(move buffer, 1u64, key) {
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+        |bytes|::BufferGrowOutcome::Ok { buffer as prefixed } ->
+            match |bytes|::buffer_push_slice(move prefixed, trimmed) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as with_embedded } -> |json_helpers|::append_json_field_end(move with_embedded, trailing_comma)
             }
     };
     outcome
@@ -897,7 +923,8 @@ machine append_embedded_json_field(
     machine trim_trailing_newlines<'text>(
         slice: @'text [u8]
     ) -> @'text [u8]
-        reaches none {
+        reaches none
+    {
         let end_offset: u64 = scan_end(slice, slice.length);
         @slice[0..end_offset]
     }
@@ -909,65 +936,71 @@ machine append_embedded_json_field(
         requires end_offset <= slice.length
         ensures result <= slice.length
         terminates by end_offset
-        reaches none {
+        reaches none
+    {
         transition end_offset == 0u64 {
             true -> 0u64,
             false -> scan_end_advance(slice, end_offset)
         }
 
-        machine scan_end_advance(slice: @[u8], end_offset: u64) -> u64
-        requires end_offset <= slice.length
-        ensures result <= slice.length
-        terminates by end_offset
-        reaches none
-            requires end_offset > 0u64 {
-                let tail: u8 = slice[end_offset - 1u64];
-                transition tail == 10u8 || tail == 13u8 || tail == 32u8 || tail == 9u8 {
-                    true -> scan_end(slice, end_offset - 1u64),
-                    false -> end_offset
-                }
+        machine scan_end_advance(
+            slice: @[u8],
+            end_offset: u64
+        ) -> u64
+            requires end_offset <= slice.length
+            ensures result <= slice.length
+            terminates by end_offset
+            reaches none
+            requires end_offset > 0u64
+        {
+            let tail: u8 = slice[end_offset - 1u64];
+            transition tail == 10u8 || tail == 13u8 || tail == 32u8 || tail == 9u8 {
+                true -> scan_end(slice, end_offset - 1u64),
+                false -> end_offset
             }
+        }
     }
 }
 
 machine append_indexed_slot_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     prefix: @[u8],
     item_index: u64,
     suffix: @[u8],
     slot: IdentitySlot
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |bytes_mod|::BufferGrowOutcome = match slot.present {
-        false -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move buffer },
+    crashes? Abort
+{
+    let outcome: |bytes|::BufferGrowOutcome = match slot.present {
+        false -> |bytes|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
-            match |bytes_mod|::buffer_open(prefix.length +| suffix.length +| 32u64) {
-                |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer },
-                |bytes_mod|::BufferOpenOutcome::Ok { buffer as key_init } ->
-                    match |bytes_mod|::buffer_push_slice(move key_init, prefix) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer }
+            match |bytes|::buffer_open(prefix.length +| suffix.length +| 32u64) {
+                |bytes|::BufferOpenOutcome::Failed -> |bytes|::BufferGrowOutcome::Failed { buffer: move buffer },
+                |bytes|::BufferOpenOutcome::Ok { buffer as key_init } ->
+                    match |bytes|::buffer_push_slice(move key_init, prefix) {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes|::buffer_close(move kept);
+                            |bytes|::BufferGrowOutcome::Failed { buffer: move buffer }
                         },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as k1 } ->
-                            match |bytes_mod|::buffer_push_u64_decimal(move k1, item_index) {
-                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                    |bytes_mod|::buffer_close(move kept);
-                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer }
+                        |bytes|::BufferGrowOutcome::Ok { buffer as k1 } ->
+                            match |bytes|::buffer_push_u64_decimal(move k1, item_index) {
+                                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |bytes|::buffer_close(move kept);
+                                    |bytes|::BufferGrowOutcome::Failed { buffer: move buffer }
                                 },
-                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as k2 } ->
-                                    match |bytes_mod|::buffer_push_slice(move k2, suffix) {
-                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                            |bytes_mod|::buffer_close(move kept);
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer }
+                                |bytes|::BufferGrowOutcome::Ok { buffer as k2 } ->
+                                    match |bytes|::buffer_push_slice(move k2, suffix) {
+                                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |bytes|::buffer_close(move kept);
+                                            |bytes|::BufferGrowOutcome::Failed { buffer: move buffer }
                                         },
-                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as key_buffer } -> {
+                                        |bytes|::BufferGrowOutcome::Ok { buffer as key_buffer } -> {
                                             let key_bytes: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
-                                            let key_len: u64 = |bytes_mod|::min_u64(key_buffer.length, key_bytes.length);
-                                            let appended: |bytes_mod|::BufferGrowOutcome = append_slot_field(move buffer, @key_bytes[0..key_len], slot, true);
-                                            |bytes_mod|::buffer_close(move key_buffer);
+                                            let key_len: u64 = |bytes|::min_u64(key_buffer.length, key_bytes.length);
+                                            let appended: |bytes|::BufferGrowOutcome = append_slot_field(move buffer, @key_bytes[0..key_len], slot, true);
+                                            |bytes|::buffer_close(move key_buffer);
                                             appended
                                         }
                                     }
@@ -980,115 +1013,120 @@ machine append_indexed_slot_field(
 
 public machine build_report_json(
     report: @SuccessorReport,
-    output: |bytes_mod|::ByteBuffer
-) -> |bytes_mod|::BufferGrowOutcome
+    output: |bytes|::ByteBuffer
+) -> |bytes|::BufferGrowOutcome
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let state_bytes: @[u8] = |pages|::as_slice::<u8>(@report.state_buffer.run);
-    let state_slice: @[u8] = @state_bytes[0..|bytes_mod|::min_u64(report.state_buffer.length, state_bytes.length)];
+    let state_slice: @[u8] = @state_bytes[0..|bytes|::min_u64(report.state_buffer.length, state_bytes.length)];
     let stage_bytes: @[u8] = |pages|::as_slice::<u8>(@report.stage_buffer.run);
-    let stage_slice: @[u8] = @stage_bytes[0..|bytes_mod|::min_u64(report.stage_buffer.length, stage_bytes.length)];
+    let stage_slice: @[u8] = @stage_bytes[0..|bytes|::min_u64(report.stage_buffer.length, stage_bytes.length)];
     let target_bytes: @[u8] = |pages|::as_slice::<u8>(@report.target_buffer.run);
-    let target_slice: @[u8] = @target_bytes[0..|bytes_mod|::min_u64(report.target_buffer.length, target_bytes.length)];
+    let target_slice: @[u8] = @target_bytes[0..|bytes|::min_u64(report.target_buffer.length, target_bytes.length)];
     let started_bytes: @[u8] = |pages|::as_slice::<u8>(@report.started_at_buffer.run);
-    let started_slice: @[u8] = @started_bytes[0..|bytes_mod|::min_u64(report.started_at_buffer.length, started_bytes.length)];
+    let started_slice: @[u8] = @started_bytes[0..|bytes|::min_u64(report.started_at_buffer.length, started_bytes.length)];
     let stages_bytes: @[u8] = |pages|::as_slice::<u8>(@report.passed_stages_json.run);
-    let stages_slice: @[u8] = @stages_bytes[0..|bytes_mod|::min_u64(report.passed_stages_json.length, stages_bytes.length)];
+    let stages_slice: @[u8] = @stages_bytes[0..|bytes|::min_u64(report.passed_stages_json.length, stages_bytes.length)];
     let literal_bytes: @[u8] = |pages|::as_slice::<u8>(@report.literal_controls_json.run);
-    let literal_slice: @[u8] = @literal_bytes[0..|bytes_mod|::min_u64(report.literal_controls_json.length, literal_bytes.length)];
+    let literal_slice: @[u8] = @literal_bytes[0..|bytes|::min_u64(report.literal_controls_json.length, literal_bytes.length)];
     let compiled_epsilon_bytes: @[u8] = |pages|::as_slice::<u8>(@report.compiled_epsilon_json.run);
-    let compiled_epsilon_slice: @[u8] = @compiled_epsilon_bytes[0..|bytes_mod|::min_u64(report.compiled_epsilon_json.length, compiled_epsilon_bytes.length)];
+    let compiled_epsilon_slice: @[u8] = @compiled_epsilon_bytes[0..|bytes|::min_u64(report.compiled_epsilon_json.length, compiled_epsilon_bytes.length)];
     let compiled_omega_bytes: @[u8] = |pages|::as_slice::<u8>(@report.compiled_omega_json.run);
-    let compiled_omega_slice: @[u8] = @compiled_omega_bytes[0..|bytes_mod|::min_u64(report.compiled_omega_json.length, compiled_omega_bytes.length)];
+    let compiled_omega_slice: @[u8] = @compiled_omega_bytes[0..|bytes|::min_u64(report.compiled_omega_json.length, compiled_omega_bytes.length)];
 
-    mutable active: |bytes_mod|::ByteBuffer = move output;
-    |bytes_mod|::buffer_clear(@mutable active);
-    let step_0: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move active, "{\n");
-    let step_1: |bytes_mod|::BufferGrowOutcome = push_string_step(move step_0, "state", state_slice);
-    let step_2: |bytes_mod|::BufferGrowOutcome = push_string_step(move step_1, "stage", stage_slice);
-    let step_3: |bytes_mod|::BufferGrowOutcome = push_stages_array(move step_2, stages_slice);
-    let step_4: |bytes_mod|::BufferGrowOutcome = push_string_step(move step_3, "target", target_slice);
-    let step_5: |bytes_mod|::BufferGrowOutcome = push_u64_step(move step_4, "pid", report.scalars.pid as u64);
-    let step_6: |bytes_mod|::BufferGrowOutcome = push_string_step(move step_5, "started_at", started_slice);
-    let step_7: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_6, "reused_constructed_predecessor", report.scalars.reuse_constructed);
-    let step_8: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_7, "omega_fixture", report.scalars.omega_fixture);
-    let step_9: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_8, "omega_utf8", report.scalars.omega_utf8);
-    let step_10: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_9, "omega_control", report.scalars.omega_control);
-    let step_11: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_10, "byte_literals", report.scalars.byte_literals);
-    let step_12: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_11, "compile_epsilon", report.scalars.compile_epsilon);
-    let step_13: |bytes_mod|::BufferGrowOutcome = push_bool_step(move step_12, "compile_omega", report.scalars.compile_omega);
-    let step_14: |bytes_mod|::BufferGrowOutcome = append_optional_sections(
+    mutable active: |bytes|::ByteBuffer = move output;
+    |bytes|::buffer_clear(@mutable active);
+    let opened_report: |bytes|::BufferGrowOutcome = |bytes|::buffer_push_slice(move active, "{\n");
+    let after_state: |bytes|::BufferGrowOutcome = push_string_step(move opened_report, "state", state_slice);
+    let after_stage: |bytes|::BufferGrowOutcome = push_string_step(move after_state, "stage", stage_slice);
+    let after_stages: |bytes|::BufferGrowOutcome = push_stages_array(move after_stage, stages_slice);
+    let after_target: |bytes|::BufferGrowOutcome = push_string_step(move after_stages, "target", target_slice);
+    let after_process_id: |bytes|::BufferGrowOutcome = push_u64_step(move after_target, "pid", report.scalars.pid as u64);
+    let after_start_time: |bytes|::BufferGrowOutcome = push_string_step(move after_process_id, "started_at", started_slice);
+    let after_reuse_flag: |bytes|::BufferGrowOutcome = push_bool_step(move after_start_time, "reused_constructed_predecessor", report.scalars.reuse_constructed);
+    let after_fixture: |bytes|::BufferGrowOutcome = push_bool_step(move after_reuse_flag, "omega_fixture", report.scalars.omega_fixture);
+    let after_utf8: |bytes|::BufferGrowOutcome = push_bool_step(move after_fixture, "omega_utf8", report.scalars.omega_utf8);
+    let after_controls: |bytes|::BufferGrowOutcome = push_bool_step(move after_utf8, "omega_control", report.scalars.omega_control);
+    let after_literals: |bytes|::BufferGrowOutcome = push_bool_step(move after_controls, "byte_literals", report.scalars.byte_literals);
+    let after_epsilon_compiler: |bytes|::BufferGrowOutcome = push_bool_step(move after_literals, "compile_epsilon", report.scalars.compile_epsilon);
+    let step_13: |bytes|::BufferGrowOutcome = push_bool_step(move after_epsilon_compiler, "compile_omega", report.scalars.compile_omega);
+    let after_optional_sections: |bytes|::BufferGrowOutcome = append_optional_sections(
         @report.scalars,
         literal_slice,
         compiled_epsilon_slice,
         compiled_omega_slice,
         move step_13
     );
-    append_maxrss_tail(@report.scalars, move step_14)
+    append_maxrss_tail(@report.scalars, move after_optional_sections)
 
     machine push_string_step(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         key: @[u8],
         text: @[u8]
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> |json_mod|::append_json_string_field(move ready, 1u64, key, text, true)
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> |json_helpers|::append_json_string_field(move ready, 1u64, key, text, true)
         }
     }
 
     machine push_u64_step(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         key: @[u8],
         number_value: u64
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> |json_mod|::append_json_u64_field(move ready, 1u64, key, number_value, true)
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> |json_helpers|::append_json_u64_field(move ready, 1u64, key, number_value, true)
         }
     }
 
     machine push_bool_step(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         key: @[u8],
         flag_value: bool8
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> |json_mod|::append_json_bool_field(move ready, 1u64, key, flag_value, true)
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> |json_helpers|::append_json_bool_field(move ready, 1u64, key, flag_value, true)
         }
     }
 
     machine push_stages_array(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         stages_slice: @[u8]
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let selected_outcome: |bytes_mod|::BufferGrowOutcome = match outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
-                match |json_mod|::append_json_key_prefix(move ready, 1u64, "passed_stages") {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as k1 } ->
-                        match |bytes_mod|::buffer_push_byte(move k1, 91u8) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as k2 } ->
-                                match |bytes_mod|::buffer_push_slice(move k2, stages_slice) {
-                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as k3 } -> |bytes_mod|::buffer_push_slice(move k3, "],\n")
+        crashes? Abort
+    {
+        let selected_outcome: |bytes|::BufferGrowOutcome = match outcome {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
+                match |json_helpers|::append_json_key_prefix(move ready, 1u64, "passed_stages") {
+                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes|::BufferGrowOutcome::Ok { buffer as k1 } ->
+                        match |bytes|::buffer_push_byte(move k1, 91u8) {
+                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes|::BufferGrowOutcome::Ok { buffer as k2 } ->
+                                match |bytes|::buffer_push_slice(move k2, stages_slice) {
+                                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |bytes|::BufferGrowOutcome::Ok { buffer as k3 } -> |bytes|::buffer_push_slice(move k3, "],\n")
                                 }
                         }
                 }
@@ -1097,33 +1135,35 @@ public machine build_report_json(
     }
 
     machine push_opt_slot(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         key: @[u8],
         slot: IdentitySlot
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> append_optional_slot_field(move ready, key, slot, true)
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> append_optional_slot_field(move ready, key, slot, true)
         }
     }
 
     machine push_nullable_slot_if(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         enabled: bool8,
         key: @[u8],
         slot: IdentitySlot
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let selected_outcome: |bytes_mod|::BufferGrowOutcome = match outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
+        crashes? Abort
+    {
+        let selected_outcome: |bytes|::BufferGrowOutcome = match outcome {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
                 match enabled {
-                    false -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move ready },
+                    false -> |bytes|::BufferGrowOutcome::Ok { buffer: move ready },
                     true -> append_nullable_slot_field(move ready, key, slot, true)
                 }
         };
@@ -1131,19 +1171,20 @@ public machine build_report_json(
     }
 
     machine push_embedded_json_if(
-        outcome: |bytes_mod|::BufferGrowOutcome,
+        outcome: |bytes|::BufferGrowOutcome,
         enabled: bool8,
         key: @[u8],
         embedded_slice: @[u8]
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let selected_outcome: |bytes_mod|::BufferGrowOutcome = match outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
+        crashes? Abort
+    {
+        let selected_outcome: |bytes|::BufferGrowOutcome = match outcome {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
                 match enabled {
-                    false -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move ready },
+                    false -> |bytes|::BufferGrowOutcome::Ok { buffer: move ready },
                     true -> append_embedded_json_field(move ready, key, embedded_slice, true)
                 }
         };
@@ -1155,204 +1196,264 @@ public machine build_report_json(
         literal_slice: @[u8],
         compiled_epsilon_slice: @[u8],
         compiled_omega_slice: @[u8],
-        outcome: |bytes_mod|::BufferGrowOutcome
-    ) -> |bytes_mod|::BufferGrowOutcome
+        outcome: |bytes|::BufferGrowOutcome
+    ) -> |bytes|::BufferGrowOutcome
         terminates?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let slot_01: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move outcome, "native_compiler_source", scalars.native_compiler_source);
-        let slot_02: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_01, "native_compiler_elf", scalars.native_compiler_elf);
-        let slot_03: |bytes_mod|::BufferGrowOutcome = push_nullable_slot_if(
-            move slot_02,
+        crashes? Abort
+    {
+        let after_native_source: |bytes|::BufferGrowOutcome = push_opt_slot(move outcome, "native_compiler_source", scalars.native_compiler_source);
+        let after_native_image: |bytes|::BufferGrowOutcome = push_opt_slot(move after_native_source, "native_compiler_elf", scalars.native_compiler_elf);
+        let after_gamma_image: |bytes|::BufferGrowOutcome = push_nullable_slot_if(
+            move after_native_image,
             scalars.native_compiler_source.present,
             "gamma_evaluator_image",
             scalars.gamma_evaluator_image
         );
-        let slot_04: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_03, "delta_source", scalars.delta_source);
-        let slot_05: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_04, "delta_elf", scalars.delta_elf);
-        let slot_06: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_05, "delta_receipt", scalars.delta_receipt);
-        let slot_07: |bytes_mod|::BufferGrowOutcome = push_embedded_json_if(move slot_06, scalars.has_literal_controls, "literal_controls", literal_slice);
-        let slot_08: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_07, "epsilon_request", scalars.epsilon_request);
-        let slot_09: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_08, "epsilon_gamma_receipt", scalars.epsilon_gamma_receipt);
-        let slot_10: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_09, "epsilon_elf", scalars.epsilon_elf);
-        let slot_11: |bytes_mod|::BufferGrowOutcome = push_embedded_json_if(
-            move slot_10,
+        let after_delta_source: |bytes|::BufferGrowOutcome = push_opt_slot(move after_gamma_image, "delta_source", scalars.delta_source);
+        let after_delta_image: |bytes|::BufferGrowOutcome = push_opt_slot(move after_delta_source, "delta_elf", scalars.delta_elf);
+        let after_delta_receipt: |bytes|::BufferGrowOutcome = push_opt_slot(move after_delta_image, "delta_receipt", scalars.delta_receipt);
+        let after_literal_controls: |bytes|::BufferGrowOutcome = push_embedded_json_if(
+            move after_delta_receipt,
+            scalars.has_literal_controls,
+            "literal_controls",
+            literal_slice
+        );
+        let after_epsilon_request: |bytes|::BufferGrowOutcome = push_opt_slot(move after_literal_controls, "epsilon_request", scalars.epsilon_request);
+        let after_epsilon_receipt: |bytes|::BufferGrowOutcome = push_opt_slot(
+            move after_epsilon_request,
+            "epsilon_gamma_receipt",
+            scalars.epsilon_gamma_receipt
+        );
+        let after_epsilon_image: |bytes|::BufferGrowOutcome = push_opt_slot(move after_epsilon_receipt, "epsilon_elf", scalars.epsilon_elf);
+        let after_compiled_epsilon: |bytes|::BufferGrowOutcome = push_embedded_json_if(
+            move after_epsilon_image,
             scalars.has_compiled_epsilon,
             "compiled_epsilon",
             compiled_epsilon_slice
         );
-        let slot_12: |bytes_mod|::BufferGrowOutcome = push_embedded_json_if(move slot_11, scalars.has_compiled_omega, "compiled_omega", compiled_omega_slice);
-        let slot_13: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_12, "omega_request", scalars.omega_request);
-        let slot_14: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_13, "omega_observation", scalars.omega_observation);
-        let slot_15: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_14, "omega_tape", scalars.omega_tape);
-        let slot_16: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_15, "omega_bootstrap_compiler", scalars.omega_bootstrap_compiler);
-        let slot_17: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_16, "omega_control_source", scalars.omega_control_source);
-        let slot_18: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_17, "omega_control_program", scalars.omega_control_program);
-        let slot_19: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_18, "omega_control_request", scalars.omega_control_request);
-        let slot_20: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_19, "omega_control_observation", scalars.omega_control_observation);
-        let slot_21: |bytes_mod|::BufferGrowOutcome = append_control_tape_slots(scalars, 0u64, move slot_20);
-        let slot_22: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_21, "omega_utf8_source", scalars.omega_utf8_source);
-        let slot_23: |bytes_mod|::BufferGrowOutcome = push_opt_slot(move slot_22, "omega_utf8_program", scalars.omega_utf8_program);
-        let slot_24: |bytes_mod|::BufferGrowOutcome = append_utf8_request_slots(scalars, 0u64, move slot_23);
-        append_utf8_observation_slots(scalars, 0u64, move slot_24)
+        let after_compiled_omega: |bytes|::BufferGrowOutcome = push_embedded_json_if(
+            move after_compiled_epsilon,
+            scalars.has_compiled_omega,
+            "compiled_omega",
+            compiled_omega_slice
+        );
+        let after_omega_request: |bytes|::BufferGrowOutcome = push_opt_slot(move after_compiled_omega, "omega_request", scalars.omega_request);
+        let after_omega_observation: |bytes|::BufferGrowOutcome = push_opt_slot(move after_omega_request, "omega_observation", scalars.omega_observation);
+        let after_omega_tape: |bytes|::BufferGrowOutcome = push_opt_slot(move after_omega_observation, "omega_tape", scalars.omega_tape);
+        let slot_16: |bytes|::BufferGrowOutcome = push_opt_slot(move after_omega_tape, "omega_bootstrap_compiler", scalars.omega_bootstrap_compiler);
+        let after_control_source: |bytes|::BufferGrowOutcome = push_opt_slot(move slot_16, "omega_control_source", scalars.omega_control_source);
+        let after_control_program: |bytes|::BufferGrowOutcome = push_opt_slot(move after_control_source, "omega_control_program", scalars.omega_control_program);
+        let after_control_request: |bytes|::BufferGrowOutcome = push_opt_slot(
+            move after_control_program,
+            "omega_control_request",
+            scalars.omega_control_request
+        );
+        let after_control_observation: |bytes|::BufferGrowOutcome = push_opt_slot(
+            move after_control_request,
+            "omega_control_observation",
+            scalars.omega_control_observation
+        );
+        let after_control_tape: |bytes|::BufferGrowOutcome = append_control_tape_slots(scalars, 0u64, move after_control_observation);
+        let after_utf8_source: |bytes|::BufferGrowOutcome = push_opt_slot(move after_control_tape, "omega_utf8_source", scalars.omega_utf8_source);
+        let after_utf8_program: |bytes|::BufferGrowOutcome = push_opt_slot(move after_utf8_source, "omega_utf8_program", scalars.omega_utf8_program);
+        let after_utf8_requests: |bytes|::BufferGrowOutcome = append_utf8_request_slots(scalars, 0u64, move after_utf8_program);
+        append_utf8_observation_slots(scalars, 0u64, move after_utf8_requests)
     }
 
     machine append_control_tape_slots(
         scalars: @ReportScalars,
         tape_index: u64,
-        outcome: |bytes_mod|::BufferGrowOutcome
-    ) -> |bytes_mod|::BufferGrowOutcome
+        outcome: |bytes|::BufferGrowOutcome
+    ) -> |bytes|::BufferGrowOutcome
         requires tape_index <= 17u64
         terminates by 17u64 - tape_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition tape_index >= 17u64 {
             true -> outcome,
-            false ->
-                append_control_tape_slots_advance(scalars, tape_index, move outcome)
+            false -> append_control_tape_slots_advance(scalars, tape_index, move outcome)
         }
 
-        machine append_control_tape_slots_advance(scalars: @ReportScalars, tape_index: u64, outcome: |bytes_mod|::BufferGrowOutcome) -> |bytes_mod|::BufferGrowOutcome
-        requires tape_index <= 17u64
-        terminates by 17u64 - tape_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires tape_index < 17u64 { transition move outcome {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> append_control_tape_slots_step_2(scalars, tape_index, move ready)
-                }
+        machine append_control_tape_slots_advance(
+            scalars: @ReportScalars,
+            tape_index: u64,
+            outcome: |bytes|::BufferGrowOutcome
+        ) -> |bytes|::BufferGrowOutcome
+            requires tape_index <= 17u64
+            terminates by 17u64 - tape_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires tape_index < 17u64
+        {
+            transition move outcome {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> append_control_tape_slots_step_2(scalars, tape_index, move ready)
+            }
 
-            machine append_control_tape_slots_step_2(scalars: @ReportScalars, tape_index: u64, ready: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
-        requires tape_index <= 17u64
-        terminates by 17u64 - tape_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires tape_index < 17u64 {
-                        let next_outcome: |bytes_mod|::BufferGrowOutcome = append_indexed_slot_field(
-                            move ready,
-                            "omega_control_tape_",
-                            tape_index,
-                            "",
-                            scalars.omega_control_tapes[tape_index]
-                        );
-                        append_control_tape_slots(scalars, tape_index + 1u64, move next_outcome)
-                    } }
+            machine append_control_tape_slots_step_2(
+                scalars: @ReportScalars,
+                tape_index: u64,
+                ready: |bytes|::ByteBuffer
+            ) -> |bytes|::BufferGrowOutcome
+                requires tape_index <= 17u64
+                terminates by 17u64 - tape_index
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires tape_index < 17u64
+            {
+                let next_outcome: |bytes|::BufferGrowOutcome = append_indexed_slot_field(
+                    move ready,
+                    "omega_control_tape_",
+                    tape_index,
+                    "",
+                    scalars.omega_control_tapes[tape_index]
+                );
+                append_control_tape_slots(scalars, tape_index + 1u64, move next_outcome)
+            }
+        }
     }
 
     machine append_utf8_request_slots(
         scalars: @ReportScalars,
         batch_index: u64,
-        outcome: |bytes_mod|::BufferGrowOutcome
-    ) -> |bytes_mod|::BufferGrowOutcome
+        outcome: |bytes|::BufferGrowOutcome
+    ) -> |bytes|::BufferGrowOutcome
         requires batch_index <= 4u64
         terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition batch_index >= 4u64 {
             true -> outcome,
-            false ->
-                append_utf8_request_slots_advance(scalars, batch_index, move outcome)
+            false -> append_utf8_request_slots_advance(scalars, batch_index, move outcome)
         }
 
-        machine append_utf8_request_slots_advance(scalars: @ReportScalars, batch_index: u64, outcome: |bytes_mod|::BufferGrowOutcome) -> |bytes_mod|::BufferGrowOutcome
-        requires batch_index <= 4u64
-        terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires batch_index < 4u64 { transition move outcome {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> append_utf8_request_slots_step_2(scalars, batch_index, move ready)
-                }
+        machine append_utf8_request_slots_advance(
+            scalars: @ReportScalars,
+            batch_index: u64,
+            outcome: |bytes|::BufferGrowOutcome
+        ) -> |bytes|::BufferGrowOutcome
+            requires batch_index <= 4u64
+            terminates by 4u64 - batch_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires batch_index < 4u64
+        {
+            transition move outcome {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> append_utf8_request_slots_step_2(scalars, batch_index, move ready)
+            }
 
-            machine append_utf8_request_slots_step_2(scalars: @ReportScalars, batch_index: u64, ready: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
-        requires batch_index <= 4u64
-        terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires batch_index < 4u64 {
-                        let next_outcome: |bytes_mod|::BufferGrowOutcome = append_indexed_slot_field(
-                            move ready,
-                            "omega_utf8_request_",
-                            batch_index,
-                            "",
-                            scalars.omega_utf8_requests[batch_index]
-                        );
-                        append_utf8_request_slots(scalars, batch_index + 1u64, move next_outcome)
-                    } }
+            machine append_utf8_request_slots_step_2(
+                scalars: @ReportScalars,
+                batch_index: u64,
+                ready: |bytes|::ByteBuffer
+            ) -> |bytes|::BufferGrowOutcome
+                requires batch_index <= 4u64
+                terminates by 4u64 - batch_index
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires batch_index < 4u64
+            {
+                let next_outcome: |bytes|::BufferGrowOutcome = append_indexed_slot_field(
+                    move ready,
+                    "omega_utf8_request_",
+                    batch_index,
+                    "",
+                    scalars.omega_utf8_requests[batch_index]
+                );
+                append_utf8_request_slots(scalars, batch_index + 1u64, move next_outcome)
+            }
+        }
     }
 
     machine append_utf8_observation_slots(
         scalars: @ReportScalars,
         batch_index: u64,
-        outcome: |bytes_mod|::BufferGrowOutcome
-    ) -> |bytes_mod|::BufferGrowOutcome
+        outcome: |bytes|::BufferGrowOutcome
+    ) -> |bytes|::BufferGrowOutcome
         requires batch_index <= 4u64
         terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition batch_index >= 4u64 {
             true -> outcome,
-            false ->
-                append_utf8_observation_slots_advance(scalars, batch_index, move outcome)
+            false -> append_utf8_observation_slots_advance(scalars, batch_index, move outcome)
         }
 
-        machine append_utf8_observation_slots_advance(scalars: @ReportScalars, batch_index: u64, outcome: |bytes_mod|::BufferGrowOutcome) -> |bytes_mod|::BufferGrowOutcome
-        requires batch_index <= 4u64
-        terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires batch_index < 4u64 { transition move outcome {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> append_utf8_observation_slots_step_2(scalars, batch_index, move ready)
-                }
+        machine append_utf8_observation_slots_advance(
+            scalars: @ReportScalars,
+            batch_index: u64,
+            outcome: |bytes|::BufferGrowOutcome
+        ) -> |bytes|::BufferGrowOutcome
+            requires batch_index <= 4u64
+            terminates by 4u64 - batch_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires batch_index < 4u64
+        {
+            transition move outcome {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> append_utf8_observation_slots_step_2(scalars, batch_index, move ready)
+            }
 
-            machine append_utf8_observation_slots_step_2(scalars: @ReportScalars, batch_index: u64, ready: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
-        requires batch_index <= 4u64
-        terminates by 4u64 - batch_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires batch_index < 4u64 {
-                        let next_outcome: |bytes_mod|::BufferGrowOutcome = append_indexed_slot_field(
-                            move ready,
-                            "omega_utf8_observation_",
-                            batch_index,
-                            "",
-                            scalars.omega_utf8_observations[batch_index]
-                        );
-                        append_utf8_observation_slots(scalars, batch_index + 1u64, move next_outcome)
-                    } }
+            machine append_utf8_observation_slots_step_2(
+                scalars: @ReportScalars,
+                batch_index: u64,
+                ready: |bytes|::ByteBuffer
+            ) -> |bytes|::BufferGrowOutcome
+                requires batch_index <= 4u64
+                terminates by 4u64 - batch_index
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires batch_index < 4u64
+            {
+                let next_outcome: |bytes|::BufferGrowOutcome = append_indexed_slot_field(
+                    move ready,
+                    "omega_utf8_observation_",
+                    batch_index,
+                    "",
+                    scalars.omega_utf8_observations[batch_index]
+                );
+                append_utf8_observation_slots(scalars, batch_index + 1u64, move next_outcome)
+            }
+        }
     }
 
     machine append_maxrss_tail(
         scalars: @ReportScalars,
-        outcome: |bytes_mod|::BufferGrowOutcome
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        outcome: |bytes|::BufferGrowOutcome
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let selected_outcome: |bytes_mod|::BufferGrowOutcome = match outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } ->
+        crashes? Abort
+    {
+        let selected_outcome: |bytes|::BufferGrowOutcome = match outcome {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as ready } ->
                 match scalars.has_maxrss {
                     true ->
-                        match |json_mod|::append_json_u64_field(move ready, 1u64, "children_maxrss_kib", scalars.children_maxrss_kib, false) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as done_rss } -> |bytes_mod|::buffer_push_slice(move done_rss, "}\n")
+                        match |json_helpers|::append_json_u64_field(move ready, 1u64, "children_maxrss_kib", scalars.children_maxrss_kib, false) {
+                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes|::BufferGrowOutcome::Ok { buffer as done_rss } -> |bytes|::buffer_push_slice(move done_rss, "}\n")
                         },
                     false ->
-                        match |json_mod|::append_json_key_prefix(move ready, 1u64, "children_maxrss_kib") {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as null_prefix } -> |bytes_mod|::buffer_push_slice(move null_prefix, "null\n}\n")
+                        match |json_helpers|::append_json_key_prefix(move ready, 1u64, "children_maxrss_kib") {
+                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes|::BufferGrowOutcome::Ok { buffer as null_prefix } -> |bytes|::buffer_push_slice(move null_prefix, "null\n}\n")
                         }
                 }
         };
@@ -1367,15 +1468,16 @@ public machine write_report_checkpoint(
 ) -> ReportStepOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |rusage_mod|::ChildResourceUsage + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |rusage|::ChildResourceUsage + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let stage_step: ReportStepOutcome = report_set_stage(move report, new_stage);
     let { ok as stage_ok, report as staged_report } = move stage_step;
     let outcome: ReportStepOutcome = match stage_ok {
         false -> ReportStepOutcome { ok: false, report: move staged_report },
         true -> {
-            let usage: |rusage_mod|::ChildRusage = |rusage_mod|::ChildResourceUsage::sample_children();
+            let usage: |rusage|::ChildRusage = |rusage|::ChildResourceUsage::sample_children();
             let {
                 scalars,
                 state_buffer,
@@ -1401,17 +1503,17 @@ public machine write_report_checkpoint(
                 compiled_epsilon_json: move compiled_epsilon_json,
                 compiled_omega_json: move compiled_omega_json
             };
-            let wrote_ok: bool8 = match |bytes_mod|::buffer_open(4096u64) {
-                |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                |bytes_mod|::BufferOpenOutcome::Ok { buffer as json_init } ->
+            let wrote_ok: bool8 = match |bytes|::buffer_open(4096u64) {
+                |bytes|::BufferOpenOutcome::Failed -> false,
+                |bytes|::BufferOpenOutcome::Ok { buffer as json_init } ->
                     match build_report_json(@next_report, move json_init) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes|::buffer_close(move kept);
                             false
                         },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
+                        |bytes|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
                             let ok: bool8 = blocks? write_report_path(work_dir, @json_buffer);
-                            |bytes_mod|::buffer_close(move json_buffer);
+                            |bytes|::buffer_close(move json_buffer);
                             ok
                         }
                     }
@@ -1423,28 +1525,29 @@ public machine write_report_checkpoint(
 
     machine write_report_path(
         work_dir: @[u8],
-        json_buffer: @|bytes_mod|::ByteBuffer
+        json_buffer: @|bytes|::ByteBuffer
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let json_bytes: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
-        let json_slice: @[u8] = @json_bytes[0..|bytes_mod|::min_u64(json_buffer.length, json_bytes.length)];
-        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
-            |bytes_mod|::BufferOpenOutcome::Failed -> false,
-            |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                match |bytes_mod|::join_path(work_dir, "report.json", move path_init) {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |bytes_mod|::buffer_close(move kept);
+        let json_slice: @[u8] = @json_bytes[0..|bytes|::min_u64(json_buffer.length, json_bytes.length)];
+        let outcome: bool8 = match |bytes|::buffer_open(4096u64) {
+            |bytes|::BufferOpenOutcome::Failed -> false,
+            |bytes|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                match |bytes|::join_path(work_dir, "report.json", move path_init) {
+                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes|::buffer_close(move kept);
                         false
                     },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                    |bytes|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
                         let report_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-                        let report_path_slice: @[u8] = @report_path_bytes[0..|bytes_mod|::min_u64(path_buffer.length, report_path_bytes.length)];
-                        let replaced: bool8 = blocks? |process_lib|::replace_file_atomic(report_path_slice, json_slice);
-                        |bytes_mod|::buffer_close(move path_buffer);
+                        let report_path_slice: @[u8] = @report_path_bytes[0..|bytes|::min_u64(path_buffer.length, report_path_bytes.length)];
+                        let replaced: bool8 = blocks? |process|::replace_file_atomic(report_path_slice, json_slice);
+                        |bytes|::buffer_close(move path_buffer);
                         replaced
                     }
                 }
@@ -1463,7 +1566,8 @@ public machine verify_json_string_property(
     expected_second: @[u8]
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let start_offset: u64 = find_top_level_key_value_offset(json_bytes, target_key);
     let outcome: bool8 = match start_offset < json_bytes.length && json_bytes[start_offset] == 34u8 {
         false -> false,
@@ -1473,7 +1577,7 @@ public machine verify_json_string_property(
                 false -> false,
                 true -> {
                     let json_string_value: @[u8] = @json_bytes[start_offset + 1u64..string_end];
-                    |bytes_mod|::bytes_equal(json_string_value, expected_first) || (allow_second && |bytes_mod|::bytes_equal(json_string_value, expected_second))
+                    |bytes|::bytes_equal(json_string_value, expected_first) || (allow_second && |bytes|::bytes_equal(json_string_value, expected_second))
                 }
             }
         }
@@ -1487,7 +1591,8 @@ public machine verify_json_identity_property(
     subject_bytes: @[u8]
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let start_offset: u64 = find_top_level_key_value_offset(json_bytes, target_key);
     let outcome: bool8 = match start_offset < json_bytes.length && json_bytes[start_offset] == 123u8 {
         false -> false,
@@ -1511,13 +1616,13 @@ public machine verify_json_identity_property(
                                     match bytes_end > bytes_offset && sha_end < obj_slice.length && obj_slice[sha_end] == 34u8 {
                                         false -> false,
                                         true ->
-                                            match |bytes_mod|::parse_u64_decimal(@obj_slice[bytes_offset..bytes_end]) {
-                                                |bytes_mod|::ParseU64Outcome::Invalid -> false,
-                                                |bytes_mod|::ParseU64Outcome::Ok { value as parsed_bytes } -> {
+                                            match |bytes|::parse_u64_decimal(@obj_slice[bytes_offset..bytes_end]) {
+                                                |bytes|::ParseU64Outcome::Invalid -> false,
+                                                |bytes|::ParseU64Outcome::Ok { value as parsed_bytes } -> {
                                                     mutable expected_hex: [u8; 64];
-                                                    let hashed: bool8 = |bytes_mod|::compute_sha256_hex(subject_bytes, @mutable expected_hex);
+                                                    let hashed: bool8 = |bytes|::compute_sha256_hex(subject_bytes, @mutable expected_hex);
                                                     let sha_slice: @[u8] = @obj_slice[sha_start..sha_end];
-                                                    let hex_equal: bool8 = |bytes_mod|::bytes_equal(sha_slice, @expected_hex[..]);
+                                                    let hex_equal: bool8 = |bytes|::bytes_equal(sha_slice, @expected_hex[..]);
                                                     hashed && parsed_bytes == subject_bytes.length && hex_equal
                                                 }
                                             }
@@ -1540,24 +1645,29 @@ machine skip_json_ws(
     requires offset <= json_bytes.length
     ensures result <= json_bytes.length
     terminates by json_bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset >= json_bytes.length {
         true -> json_bytes.length,
         false -> skip_json_ws_advance(json_bytes, offset)
     }
 
-    machine skip_json_ws_advance(json_bytes: @[u8], offset: u64) -> u64
-    requires offset <= json_bytes.length
-    ensures result <= json_bytes.length
-    terminates by json_bytes.length - offset
-    reaches none
-        requires offset < json_bytes.length {
-            let byte_value: u8 = json_bytes[offset];
-            transition byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 {
-                true -> skip_json_ws(json_bytes, offset + 1u64),
-                false -> offset
-            }
+    machine skip_json_ws_advance(
+        json_bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= json_bytes.length
+        ensures result <= json_bytes.length
+        terminates by json_bytes.length - offset
+        reaches none
+        requires offset < json_bytes.length
+    {
+        let byte_value: u8 = json_bytes[offset];
+        transition byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 {
+            true -> skip_json_ws(json_bytes, offset + 1u64),
+            false -> offset
         }
+    }
 }
 
 machine scan_json_string_end(
@@ -1567,36 +1677,47 @@ machine scan_json_string_end(
     requires offset <= json_bytes.length
     ensures result >= offset && result <= json_bytes.length
     terminates by json_bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset >= json_bytes.length {
         true -> json_bytes.length,
         false -> scan_json_string_end_advance(json_bytes, offset)
     }
 
-    machine scan_json_string_end_advance(json_bytes: @[u8], offset: u64) -> u64
-    requires offset <= json_bytes.length
-    ensures result >= offset && result <= json_bytes.length
-    terminates by json_bytes.length - offset
-    reaches none
-        requires offset < json_bytes.length {
-            let byte_value: u8 = json_bytes[offset];
-            transition byte_value == 34u8 {
-                true -> offset,
-                false ->
-                    scan_json_string_end_step_2(json_bytes, offset, byte_value)
-            }
-
-            machine scan_json_string_end_step_2(json_bytes: @[u8], offset: u64, byte_value: u8) -> u64
-    requires offset <= json_bytes.length
-    ensures result >= offset && result <= json_bytes.length
-    terminates by json_bytes.length - offset
-    reaches none
+    machine scan_json_string_end_advance(
+        json_bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= json_bytes.length
+        ensures result >= offset && result <= json_bytes.length
+        terminates by json_bytes.length - offset
+        reaches none
         requires offset < json_bytes.length
-                requires byte_value != 34u8 { transition byte_value == 92u8 && offset + 1u64 < json_bytes.length {
-                        true -> scan_json_string_end(json_bytes, offset + 2u64),
-                        false -> scan_json_string_end(json_bytes, offset + 1u64)
-                    } }
+    {
+        let byte_value: u8 = json_bytes[offset];
+        transition byte_value == 34u8 {
+            true -> offset,
+            false -> scan_json_string_end_step_2(json_bytes, offset, byte_value)
         }
+
+        machine scan_json_string_end_step_2(
+            json_bytes: @[u8],
+            offset: u64,
+            byte_value: u8
+        ) -> u64
+            requires offset <= json_bytes.length
+            ensures result >= offset && result <= json_bytes.length
+            terminates by json_bytes.length - offset
+            reaches none
+            requires offset < json_bytes.length
+            requires byte_value != 34u8
+        {
+            transition byte_value == 92u8 && offset + 1u64 < json_bytes.length {
+                true -> scan_json_string_end(json_bytes, offset + 2u64),
+                false -> scan_json_string_end(json_bytes, offset + 1u64)
+            }
+        }
+    }
 }
 
 machine scan_json_uint_end(
@@ -1606,24 +1727,29 @@ machine scan_json_uint_end(
     requires offset <= json_bytes.length
     ensures result <= json_bytes.length
     terminates by json_bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset >= json_bytes.length {
         true -> json_bytes.length,
         false -> scan_json_uint_end_advance(json_bytes, offset)
     }
 
-    machine scan_json_uint_end_advance(json_bytes: @[u8], offset: u64) -> u64
-    requires offset <= json_bytes.length
-    ensures result <= json_bytes.length
-    terminates by json_bytes.length - offset
-    reaches none
-        requires offset < json_bytes.length {
-            let byte_value: u8 = json_bytes[offset];
-            transition byte_value >= 48u8 && byte_value <= 57u8 {
-                true -> scan_json_uint_end(json_bytes, offset + 1u64),
-                false -> offset
-            }
+    machine scan_json_uint_end_advance(
+        json_bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= json_bytes.length
+        ensures result <= json_bytes.length
+        terminates by json_bytes.length - offset
+        reaches none
+        requires offset < json_bytes.length
+    {
+        let byte_value: u8 = json_bytes[offset];
+        transition byte_value >= 48u8 && byte_value <= 57u8 {
+            true -> scan_json_uint_end(json_bytes, offset + 1u64),
+            false -> offset
         }
+    }
 }
 
 machine scan_json_composite_end(
@@ -1633,7 +1759,8 @@ machine scan_json_composite_end(
     requires start_offset <= json_bytes.length
     ensures result <= json_bytes.length
     terminates?
-    reaches none {
+    reaches none
+{
     step(json_bytes, start_offset, 0u64)
 
     machine step(
@@ -1644,74 +1771,107 @@ machine scan_json_composite_end(
         requires offset <= json_bytes.length
         ensures result <= json_bytes.length
         terminates by json_bytes.length - offset
-        reaches none {
+        reaches none
+    {
         transition offset >= json_bytes.length {
             true -> json_bytes.length,
             false -> step_advance(json_bytes, offset, depth)
         }
 
-        machine step_advance(json_bytes: @[u8], offset: u64, depth: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length {
-                let byte_value: u8 = json_bytes[offset];
-                transition byte_value == 34u8 {
-                    true -> step_step_2(json_bytes, offset, depth, byte_value),
-                    false ->
-                        step_step_3(json_bytes, offset, depth, byte_value)
+        machine step_advance(
+            json_bytes: @[u8],
+            offset: u64,
+            depth: u64
+        ) -> u64
+            requires offset <= json_bytes.length
+            ensures result <= json_bytes.length
+            terminates by json_bytes.length - offset
+            reaches none
+            requires offset < json_bytes.length
+        {
+            let byte_value: u8 = json_bytes[offset];
+            transition byte_value == 34u8 {
+                true -> step_step_2(json_bytes, offset, depth, byte_value),
+                false -> step_step_3(json_bytes, offset, depth, byte_value)
+            }
+
+            machine step_step_2(
+                json_bytes: @[u8],
+                offset: u64,
+                depth: u64,
+                byte_value: u8
+            ) -> u64
+                requires offset <= json_bytes.length
+                ensures result <= json_bytes.length
+                terminates by json_bytes.length - offset
+                reaches none
+                requires offset < json_bytes.length
+                requires byte_value == 34u8
+            {
+                let str_end: u64 = scan_json_string_end(json_bytes, offset + 1u64);
+                transition str_end < json_bytes.length {
+                    true -> step(json_bytes, str_end + 1u64, depth),
+                    false -> json_bytes.length
+                }
+            }
+
+            machine step_step_3(
+                json_bytes: @[u8],
+                offset: u64,
+                depth: u64,
+                byte_value: u8
+            ) -> u64
+                requires offset <= json_bytes.length
+                ensures result <= json_bytes.length
+                terminates by json_bytes.length - offset
+                reaches none
+                requires offset < json_bytes.length
+                requires byte_value != 34u8
+            {
+                transition byte_value == 123u8 || byte_value == 91u8 {
+                    true -> step(json_bytes, offset + 1u64, depth +| 1u64),
+                    false -> step_step_4(json_bytes, offset, depth, byte_value)
                 }
 
-                machine step_step_2(json_bytes: @[u8], offset: u64, depth: u64, byte_value: u8) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length
-                    requires byte_value == 34u8 {
-                        let str_end: u64 = scan_json_string_end(json_bytes, offset + 1u64);
-                        transition str_end < json_bytes.length {
-                            true -> step(json_bytes, str_end + 1u64, depth),
-                            false -> json_bytes.length
-                        }
+                machine step_step_4(
+                    json_bytes: @[u8],
+                    offset: u64,
+                    depth: u64,
+                    byte_value: u8
+                ) -> u64
+                    requires offset <= json_bytes.length
+                    ensures result <= json_bytes.length
+                    terminates by json_bytes.length - offset
+                    reaches none
+                    requires offset < json_bytes.length
+                    requires byte_value != 34u8
+                {
+                    transition byte_value == 125u8 || byte_value == 93u8 {
+                        true -> step_step_5(json_bytes, offset, depth, byte_value),
+                        false -> step(json_bytes, offset + 1u64, depth)
                     }
 
-                machine step_step_3(json_bytes: @[u8], offset: u64, depth: u64, byte_value: u8) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length
-                    requires byte_value != 34u8 { transition byte_value == 123u8 || byte_value == 91u8 {
-                            true -> step(json_bytes, offset + 1u64, depth +| 1u64),
-                            false ->
-                                step_step_4(json_bytes, offset, depth, byte_value)
+                    machine step_step_5(
+                        json_bytes: @[u8],
+                        offset: u64,
+                        depth: u64,
+                        byte_value: u8
+                    ) -> u64
+                        requires offset <= json_bytes.length
+                        ensures result <= json_bytes.length
+                        terminates by json_bytes.length - offset
+                        reaches none
+                        requires offset < json_bytes.length
+                        requires byte_value != 34u8
+                    {
+                        transition depth <= 1u64 {
+                            true -> offset + 1u64,
+                            false -> step(json_bytes, offset + 1u64, depth - 1u64)
                         }
-
-                    machine step_step_4(json_bytes: @[u8], offset: u64, depth: u64, byte_value: u8) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length
-                    requires byte_value != 34u8 { transition byte_value == 125u8 || byte_value == 93u8 {
-                                    true ->
-                                        step_step_5(json_bytes, offset, depth, byte_value),
-                                    false -> step(json_bytes, offset + 1u64, depth)
-                                }
-
-                    machine step_step_5(json_bytes: @[u8], offset: u64, depth: u64, byte_value: u8) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length
-                    requires byte_value != 34u8 { transition depth <= 1u64 {
-                                            true -> offset + 1u64,
-                                            false -> step(json_bytes, offset + 1u64, depth - 1u64)
-                                        } } } }
+                    }
+                }
             }
+        }
     }
 }
 
@@ -1722,7 +1882,8 @@ machine skip_json_value(
     requires offset <= json_bytes.length
     ensures result <= json_bytes.length
     terminates?
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match offset >= json_bytes.length {
         true -> json_bytes.length,
         false -> {
@@ -1752,25 +1913,30 @@ machine skip_json_value(
         requires offset <= json_bytes.length
         ensures result <= json_bytes.length
         terminates by json_bytes.length - offset
-        reaches none {
+        reaches none
+    {
         transition offset >= json_bytes.length {
             true -> json_bytes.length,
             false -> scan_primitive_end_advance(json_bytes, offset)
         }
 
-        machine scan_primitive_end_advance(json_bytes: @[u8], offset: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates by json_bytes.length - offset
-        reaches none
-            requires offset < json_bytes.length {
-                let byte_value: u8 = json_bytes[offset];
-                transition byte_value == 44u8 || byte_value == 125u8 || byte_value == 93u8 || byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8
-                        || byte_value == 13u8 {
-                    true -> offset,
-                    false -> scan_primitive_end(json_bytes, offset + 1u64)
-                }
+        machine scan_primitive_end_advance(
+            json_bytes: @[u8],
+            offset: u64
+        ) -> u64
+            requires offset <= json_bytes.length
+            ensures result <= json_bytes.length
+            terminates by json_bytes.length - offset
+            reaches none
+            requires offset < json_bytes.length
+        {
+            let byte_value: u8 = json_bytes[offset];
+            transition byte_value == 44u8 || byte_value == 125u8 || byte_value == 93u8 || byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8
+                    || byte_value == 13u8 {
+                true -> offset,
+                false -> scan_primitive_end(json_bytes, offset + 1u64)
             }
+        }
     }
 }
 
@@ -1780,7 +1946,8 @@ machine find_top_level_key_value_offset(
 ) -> u64
     ensures result <= json_bytes.length
     terminates?
-    reaches none {
+    reaches none
+{
     let start: u64 = skip_json_ws(json_bytes, 0u64);
     transition start < json_bytes.length && json_bytes[start] == 123u8 {
         false -> json_bytes.length,
@@ -1795,107 +1962,157 @@ machine find_top_level_key_value_offset(
         requires offset <= json_bytes.length
         ensures result <= json_bytes.length
         terminates?
-        reaches none {
+        reaches none
+    {
         let key_pos: u64 = skip_json_ws(json_bytes, offset);
         transition key_pos < json_bytes.length {
             false -> json_bytes.length,
-            true ->
-                scan_pair_advance(json_bytes, target_key, offset, key_pos)
+            true -> scan_pair_advance(json_bytes, target_key, offset, key_pos)
         }
 
-        machine scan_pair_advance(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length { transition json_bytes[key_pos] == 125u8 {
-                    true -> json_bytes.length,
-                    false -> scan_pair_step_2(json_bytes, target_key, offset, key_pos)
+        machine scan_pair_advance(
+            json_bytes: @[u8],
+            target_key: @[u8],
+            offset: u64,
+            key_pos: u64
+        ) -> u64
+            requires offset <= json_bytes.length
+            ensures result <= json_bytes.length
+            terminates?
+            reaches none
+            requires key_pos < json_bytes.length
+        {
+            transition json_bytes[key_pos] == 125u8 {
+                true -> json_bytes.length,
+                false -> scan_pair_step_2(json_bytes, target_key, offset, key_pos)
+            }
+
+            machine scan_pair_step_2(
+                json_bytes: @[u8],
+                target_key: @[u8],
+                offset: u64,
+                key_pos: u64
+            ) -> u64
+                requires offset <= json_bytes.length
+                ensures result <= json_bytes.length
+                terminates?
+                reaches none
+                requires key_pos < json_bytes.length
+                requires json_bytes[key_pos] != 125u8
+            {
+                let sep_skip: u64 = match json_bytes[key_pos] == 44u8 {
+                    true -> skip_json_ws(json_bytes, key_pos + 1u64),
+                    false -> key_pos
+                };
+                transition sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8 {
+                    false -> json_bytes.length,
+                    true -> scan_pair_step_3(json_bytes, target_key, offset, key_pos, sep_skip)
                 }
 
-            machine scan_pair_step_2(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length
-                requires json_bytes[key_pos] != 125u8 {
-                        let sep_skip: u64 = match json_bytes[key_pos] == 44u8 {
-                            true -> skip_json_ws(json_bytes, key_pos + 1u64),
-                            false -> key_pos
-                        };
-                        transition sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8 {
+                machine scan_pair_step_3(
+                    json_bytes: @[u8],
+                    target_key: @[u8],
+                    offset: u64,
+                    key_pos: u64,
+                    sep_skip: u64
+                ) -> u64
+                    requires offset <= json_bytes.length
+                    ensures result <= json_bytes.length
+                    terminates?
+                    reaches none
+                    requires key_pos < json_bytes.length
+                    requires json_bytes[key_pos] != 125u8
+                    requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
+                {
+                    let key_end: u64 = scan_json_string_end(json_bytes, sep_skip + 1u64);
+                    transition key_end < json_bytes.length && json_bytes[key_end] == 34u8 {
+                        false -> json_bytes.length,
+                        true -> scan_pair_step_4(json_bytes, target_key, offset, key_pos, sep_skip, key_end)
+                    }
+
+                    machine scan_pair_step_4(
+                        json_bytes: @[u8],
+                        target_key: @[u8],
+                        offset: u64,
+                        key_pos: u64,
+                        sep_skip: u64,
+                        key_end: u64
+                    ) -> u64
+                        requires offset <= json_bytes.length
+                        ensures result <= json_bytes.length
+                        terminates?
+                        reaches none
+                        requires key_pos < json_bytes.length
+                        requires json_bytes[key_pos] != 125u8
+                        requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
+                        requires key_end < json_bytes.length && json_bytes[key_end] == 34u8
+                    {
+                        let key_slice: @[u8] = @json_bytes[sep_skip + 1u64..key_end];
+                        let colon_pos: u64 = skip_json_ws(json_bytes, key_end + 1u64);
+                        transition colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8 {
                             false -> json_bytes.length,
-                            true -> scan_pair_step_3(json_bytes, target_key, offset, key_pos, sep_skip)
+                            true -> scan_pair_step_5(json_bytes, target_key, offset, key_pos, sep_skip, key_end, colon_pos, key_slice)
                         }
 
-                        machine scan_pair_step_3(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64, sep_skip: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length
-                requires json_bytes[key_pos] != 125u8
-                            requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8 {
-                                let key_end: u64 = scan_json_string_end(json_bytes, sep_skip + 1u64);
-                                transition key_end < json_bytes.length && json_bytes[key_end] == 34u8 {
-                                    false -> json_bytes.length,
-                                    true -> scan_pair_step_4(json_bytes, target_key, offset, key_pos, sep_skip, key_end)
-                                }
-
-                                machine scan_pair_step_4(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64, sep_skip: u64, key_end: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length
-                requires json_bytes[key_pos] != 125u8
+                        machine scan_pair_step_5(
+                            json_bytes: @[u8],
+                            target_key: @[u8],
+                            offset: u64,
+                            key_pos: u64,
+                            sep_skip: u64,
+                            key_end: u64,
+                            colon_pos: u64,
+                            key_slice: @[u8]
+                        ) -> u64
+                            requires offset <= json_bytes.length
+                            ensures result <= json_bytes.length
+                            terminates?
+                            reaches none
+                            requires key_pos < json_bytes.length
+                            requires json_bytes[key_pos] != 125u8
                             requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
-                                    requires key_end < json_bytes.length && json_bytes[key_end] == 34u8 {
-                                        let key_slice: @[u8] = @json_bytes[sep_skip + 1u64..key_end];
-                                        let colon_pos: u64 = skip_json_ws(json_bytes, key_end + 1u64);
-                                        transition colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8 {
-                                            false -> json_bytes.length,
-                                            true -> scan_pair_step_5(json_bytes, target_key, offset, key_pos, sep_skip, key_end, colon_pos, key_slice)
-                                        }
-
-                                        machine scan_pair_step_5(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64, sep_skip: u64, key_end: u64, colon_pos: u64, key_slice: @[u8]) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length
-                requires json_bytes[key_pos] != 125u8
-                            requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
-                                    requires key_end < json_bytes.length && json_bytes[key_end] == 34u8
-                                            requires colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8 {
-                                                let value_pos: u64 = skip_json_ws(json_bytes, colon_pos + 1u64);
-                                                let selected_branch: bool8 = |bytes_mod|::bytes_equal(key_slice, target_key);
-                                                transition selected_branch {
-                                                    true -> value_pos,
-                                                    false -> scan_pair_step_6(json_bytes, target_key, offset, key_pos, sep_skip, key_end, colon_pos, selected_branch, value_pos)
-                                                }
-
-                                                machine scan_pair_step_6(json_bytes: @[u8], target_key: @[u8], offset: u64, key_pos: u64, sep_skip: u64, key_end: u64, colon_pos: u64, selected_branch: bool8, value_pos: u64) -> u64
-        requires offset <= json_bytes.length
-        ensures result <= json_bytes.length
-        terminates?
-        reaches none
-            requires key_pos < json_bytes.length
-                requires json_bytes[key_pos] != 125u8
-                            requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
-                                    requires key_end < json_bytes.length && json_bytes[key_end] == 34u8
-                                            requires colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8
-                                                    requires !(selected_branch) {
-                                                        let after_val: u64 = skip_json_value(json_bytes, value_pos);
-                                                        transition after_val > offset && after_val <= json_bytes.length {
-                                                            true -> scan_pair(json_bytes, target_key, after_val),
-                                                            false -> json_bytes.length
-                                                        }
-                                                    }
-                                            }
-                                    }
+                            requires key_end < json_bytes.length && json_bytes[key_end] == 34u8
+                            requires colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8
+                        {
+                            let value_pos: u64 = skip_json_ws(json_bytes, colon_pos + 1u64);
+                            let selected_branch: bool8 = |bytes|::bytes_equal(key_slice, target_key);
+                            transition selected_branch {
+                                true -> value_pos,
+                                false -> scan_pair_step_6(json_bytes, target_key, offset, key_pos, sep_skip, key_end, colon_pos, selected_branch, value_pos)
                             }
-                    } }
+
+                            machine scan_pair_step_6(
+                                json_bytes: @[u8],
+                                target_key: @[u8],
+                                offset: u64,
+                                key_pos: u64,
+                                sep_skip: u64,
+                                key_end: u64,
+                                colon_pos: u64,
+                                selected_branch: bool8,
+                                value_pos: u64
+                            ) -> u64
+                                requires offset <= json_bytes.length
+                                ensures result <= json_bytes.length
+                                terminates?
+                                reaches none
+                                requires key_pos < json_bytes.length
+                                requires json_bytes[key_pos] != 125u8
+                                requires sep_skip < json_bytes.length && json_bytes[sep_skip] == 34u8
+                                requires key_end < json_bytes.length && json_bytes[key_end] == 34u8
+                                requires colon_pos < json_bytes.length && json_bytes[colon_pos] == 58u8
+                                requires !(selected_branch)
+                            {
+                                let after_val: u64 = skip_json_value(json_bytes, value_pos);
+                                transition after_val > offset && after_val <= json_bytes.length {
+                                    true -> scan_pair(json_bytes, target_key, after_val),
+                                    false -> json_bytes.length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

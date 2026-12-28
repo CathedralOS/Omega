@@ -9,8 +9,8 @@
 // - `execution_state_and_loop.omg`: execution state and resume-loop decisions.
 // - `startup_and_transformations.omg`: startup and host-payload transformations.
 
-use execution_state_and_loop.omg as esl;
-use startup_and_transformations.omg as sat;
+use execution_state_and_loop.omg;
+use startup_and_transformations.omg;
 
 public const CAP_OK: u32 = 0u32;
 public const CAP_ERR_MALFORMED: u32 = 1u32;
@@ -160,21 +160,21 @@ machine find_import_entry_lower_bound(
 machine collect_reversed_call_path(
     machines: @[ImportPathMachineNode],
     current_ordinal: u64,
-    out_path: @mutable [u64],
+    output_path: @mutable [u64],
     written_count: u64,
     remaining_steps: u64
 ) -> u64
     terminates by remaining_steps
 {
-    let outcome: u64 = match remaining_steps == 0u64 || current_ordinal >= machines.length || written_count >= out_path.length {
+    let outcome: u64 = match remaining_steps == 0u64 || current_ordinal >= machines.length || written_count >= output_path.length {
         true -> written_count,
         false -> {
             let node: ImportPathMachineNode = machines[current_ordinal];
-            out_path[written_count] = node.machine_id;
+            output_path[written_count] = node.machine_id;
             let next_count: u64 = written_count + 1u64;
             match node.has_parent {
                 false -> next_count,
-                true -> collect_reversed_call_path(machines, node.parent_ordinal, out_path, next_count, remaining_steps - 1u64)
+                true -> collect_reversed_call_path(machines, node.parent_ordinal, output_path, next_count, remaining_steps - 1u64)
             }
         }
     };
@@ -706,7 +706,7 @@ public machine live_claim_path_multiplicity(
     path_length: u64,
     declared_multiplicity: u32
 ) -> u32 {
-    |esl|::live_claim_path_multiplicity(path_length, declared_multiplicity)
+    |execution_state_and_loop|::live_claim_path_multiplicity(path_length, declared_multiplicity)
 }
 
 public machine classify_resume_entry_action(
@@ -716,7 +716,7 @@ public machine classify_resume_entry_action(
     has_crash: bool8,
     unbound_external_demand_count: u64
 ) -> u32 {
-    |esl|::classify_resume_entry_action(has_sticky_failure, has_external_completion, has_result, has_crash, unbound_external_demand_count)
+    |execution_state_and_loop|::classify_resume_entry_action(has_sticky_failure, has_external_completion, has_result, has_crash, unbound_external_demand_count)
 }
 
 public machine classify_retained_host_structural_payload(
@@ -725,7 +725,12 @@ public machine classify_retained_host_structural_payload(
     requires_materialized_custody: bool8,
     has_materialized_input_for_argument: bool8
 ) -> u32 {
-    |sat|::classify_retained_host_structural_payload(access_is_owned, is_zero_initialized, requires_materialized_custody, has_materialized_input_for_argument)
+    |startup_and_transformations|::classify_retained_host_structural_payload(
+        access_is_owned,
+        is_zero_initialized,
+        requires_materialized_custody,
+        has_materialized_input_for_argument
+    )
 }
 
 public machine validate_callable_scalar_read(
@@ -735,5 +740,5 @@ public machine validate_callable_scalar_read(
     descriptor_exists: bool8,
     descriptor_contract_matches: bool8
 ) -> u32 {
-    |sat|::validate_callable_scalar_read(value_present, is_callable, contract_exists, descriptor_exists, descriptor_contract_matches)
+    |startup_and_transformations|::validate_callable_scalar_read(value_present, is_callable, contract_exists, descriptor_exists, descriptor_contract_matches)
 }

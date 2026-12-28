@@ -531,8 +531,8 @@ public machine memory_write_file(
                                         true -> 0u64,
                                         false -> 1u64
                                     };
-                                    let dirs_rem: u64 = dirs.length - dir_count;
-                                    let dirs_fit: bool8 = parent_dirs_fit(pool, dirs, dir_count, name, 0u64, dirs_rem);
+                                    let directories_remaining: u64 = dirs.length - dir_count;
+                                    let dirs_fit: bool8 = parent_dirs_fit(pool, dirs, dir_count, name, 0u64, directories_remaining);
                                     match need_file_slot > files.length - file_count || !dirs_fit {
                                         true -> MemoryTreeCounts {
                                                 status: FS_ERR_CAPACITY,
@@ -540,14 +540,15 @@ public machine memory_write_file(
                                                 dir_count: dir_count
                                             },
                                         false -> {
-                                            let dir_res: MemoryTreeCounts = insert_parent_dirs(pool, dirs, dir_count, name, 0u64);
-                                            match dir_res.status != FS_OK {
-                                                true -> MemoryTreeCounts {
-                                                        status: dir_res.status,
+                                            let directory_result: MemoryTreeCounts = insert_parent_dirs(pool, dirs, dir_count, name, 0u64);
+                                            match directory_result.status != FS_OK {
+                                                true ->
+                                                    MemoryTreeCounts {
+                                                        status: directory_result.status,
                                                         file_count: file_count,
-                                                        dir_count: dir_res.dir_count
+                                                        dir_count: directory_result.dir_count
                                                     },
-                                                false -> insert_or_replace_file(pool, files, file_count, dir_res.dir_count, name, content)
+                                                false -> insert_or_replace_file(pool, files, file_count, directory_result.dir_count, name, content)
                                             }
                                         }
                                     }
@@ -809,59 +810,59 @@ public machine map_snapshot_error(
 // Mirrors `BuildDirectory::subtree` / `open_read` prefix joining in `runtime_directory.rs`.
 public machine join_directory_prefix(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     prefix: |core|::TextSpan,
     relative: |core|::TextSpan
 ) -> JoinPrefixOutcome
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     ensures result.next_pool_len <= pool.length
 {
     let empty: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
-    let outcome: JoinPrefixOutcome = match prefix.offset <= pool_len && relative.offset <= pool_len {
+    let outcome: JoinPrefixOutcome = match prefix.offset <= pool_length && relative.offset <= pool_length {
         false -> JoinPrefixOutcome {
                 status: FS_ERR_INVALID_INPUT,
                 span: empty,
-                next_pool_len: pool_len
+                next_pool_len: pool_length
             },
         true -> {
-            match prefix.len <= pool_len - prefix.offset && relative.len <= pool_len - relative.offset && prefix.len <= pool.length - prefix.offset
+            match prefix.len <= pool_length - prefix.offset && relative.len <= pool_length - relative.offset && prefix.len <= pool.length - prefix.offset
                     && relative.len <= pool.length - relative.offset {
                 false -> JoinPrefixOutcome {
                         status: FS_ERR_INVALID_INPUT,
                         span: empty,
-                        next_pool_len: pool_len
+                        next_pool_len: pool_length
                     },
                 true -> {
                     match relative.len == 0u64 {
-                        true -> JoinPrefixOutcome { status: FS_OK, span: prefix, next_pool_len: pool_len },
+                        true -> JoinPrefixOutcome { status: FS_OK, span: prefix, next_pool_len: pool_length },
                         false -> {
                             match prefix.len == 0u64 {
-                                true -> JoinPrefixOutcome { status: FS_OK, span: relative, next_pool_len: pool_len },
+                                true -> JoinPrefixOutcome { status: FS_OK, span: relative, next_pool_len: pool_length },
                                 false -> {
-                                    let avail: u64 = pool.length - pool_len;
+                                    let avail: u64 = pool.length - pool_length;
                                     match prefix.len < avail {
                                         false -> JoinPrefixOutcome {
                                                 status: FS_ERR_CAPACITY,
                                                 span: empty,
-                                                next_pool_len: pool_len
+                                                next_pool_len: pool_length
                                             },
                                         true -> {
-                                            let after_prefix: u64 = pool_len + prefix.len;
+                                            let after_prefix: u64 = pool_length + prefix.len;
                                             let after_sep: u64 = after_prefix + 1u64;
                                             match after_sep <= pool.length {
                                                 false -> JoinPrefixOutcome {
                                                         status: FS_ERR_CAPACITY,
                                                         span: empty,
-                                                        next_pool_len: pool_len
+                                                        next_pool_len: pool_length
                                                     },
                                                 true -> {
                                                     match relative.len <= pool.length - after_sep {
                                                         false -> JoinPrefixOutcome {
                                                                 status: FS_ERR_CAPACITY,
                                                                 span: empty,
-                                                                next_pool_len: pool_len
+                                                                next_pool_len: pool_length
                                                             },
-                                                        true -> finish_join(pool, pool_len, prefix, relative, after_prefix, after_sep)
+                                                        true -> finish_join(pool, pool_length, prefix, relative, after_prefix, after_sep)
                                                     }
                                                 }
                                             }
@@ -880,32 +881,32 @@ public machine join_directory_prefix(
 
 machine finish_join(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     prefix: |core|::TextSpan,
     relative: |core|::TextSpan,
     after_prefix: u64,
     after_sep: u64
 ) -> JoinPrefixOutcome
-    requires pool_len <= after_sep
+    requires pool_length <= after_sep
     requires after_prefix < pool.length
     requires after_sep <= pool.length
     requires prefix.offset <= pool.length
     requires prefix.len <= pool.length - prefix.offset
-    requires prefix.len <= pool.length - pool_len
+    requires prefix.len <= pool.length - pool_length
     requires relative.offset <= pool.length
     requires relative.len <= pool.length - relative.offset
     requires relative.len <= pool.length - after_sep
     ensures result.next_pool_len <= pool.length
 {
-    let end_pos: u64 = after_sep + relative.len;
-    let total_len: u64 = end_pos - pool_len;
-    copy_bytes(pool, prefix.offset, pool_len, prefix.len, 0u64);
+    let end_position: u64 = after_sep + relative.len;
+    let total_length: u64 = end_position - pool_length;
+    copy_bytes(pool, prefix.offset, pool_length, prefix.len, 0u64);
     pool[after_prefix] = 47u8;
     copy_bytes(pool, relative.offset, after_sep, relative.len, 0u64);
     JoinPrefixOutcome {
         status: FS_OK,
-        span: |core|::TextSpan { offset: pool_len, len: total_len },
-        next_pool_len: end_pos
+        span: |core|::TextSpan { offset: pool_length, len: total_length },
+        next_pool_len: end_position
     }
 }
 
@@ -1035,20 +1036,20 @@ machine filter_successor_children(
                     match row.name.len <= avail && relative.len < row.name.len {
                         false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, index + 1u64, written),
                         true -> {
-                            let rem_after_prefix: u64 = row.name.len - relative.len;
-                            match rem_after_prefix > 1u64 && |core|::span_starts_with(pool, row.name, relative) {
+                            let remaining_after_prefix: u64 = row.name.len - relative.len;
+                            match remaining_after_prefix > 1u64 && |core|::span_starts_with(pool, row.name, relative) {
                                 false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, index + 1u64, written),
                                 true -> {
-                                    let sep_pos: u64 = row.name.offset + relative.len;
-                                    match pool[sep_pos] == 47u8 {
+                                    let separator_position: u64 = row.name.offset + relative.len;
+                                    match pool[separator_position] == 47u8 {
                                         false -> filter_successor_children(pool, entries, entry_count, relative, out_entries, index + 1u64, written),
                                         true -> {
                                             match written == out_entries.length {
                                                 true -> SuccessorFreezeOutcome { status: FS_ERR_CAPACITY, selected_count: written },
                                                 false -> {
-                                                    let end_pos: u64 = row.name.offset + row.name.len;
-                                                    let child_len: u64 = rem_after_prefix - 1u64;
-                                                    let stripped: |core|::TextSpan = |core|::TextSpan { offset: end_pos - child_len, len: child_len };
+                                                    let end_position: u64 = row.name.offset + row.name.len;
+                                                    let child_length: u64 = remaining_after_prefix - 1u64;
+                                                    let stripped: |core|::TextSpan = |core|::TextSpan { offset: end_position - child_length, len: child_length };
                                                     out_entries[written] = SuccessorSourceEntry {
                                                         name: stripped,
                                                         entry_kind: row.entry_kind,

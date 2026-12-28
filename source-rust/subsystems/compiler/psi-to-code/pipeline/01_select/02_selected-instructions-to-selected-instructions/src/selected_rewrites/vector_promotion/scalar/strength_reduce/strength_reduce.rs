@@ -252,24 +252,24 @@ const fn integer_value_to_i64(value: IntegerValue) -> Option<i64> {
 }
 
 fn alloc_ids(function: &SelectedFunction) -> (u32, u32) {
-    let mut max_inst = 0u32;
+    let mut max_instruction = 0u32;
     for block in &function.blocks {
         for inst in &block.instructions {
-            max_inst = max_inst.max(inst.id.0);
+            max_instruction = max_instruction.max(inst.id.0);
         }
-        max_inst = max_inst.max(terminator_instruction(&block.terminator).id.0);
+        max_instruction = max_instruction.max(terminator_instruction(&block.terminator).id.0);
     }
     let mut max_vreg = 0u32;
     for vr in &function.virtual_registers {
         max_vreg = max_vreg.max(vr.id.0);
     }
-    (max_inst + 1, max_vreg + 1)
+    (max_instruction + 1, max_vreg + 1)
 }
 
 fn alloc_scratch_vreg(
     function: &mut SelectedFunction,
     next_vreg: &mut u32,
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     operand: u16,
     gpr64_class: RegisterClassId,
 ) -> VirtualRegisterId {
@@ -282,7 +282,7 @@ fn alloc_scratch_vreg(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
         ),
         origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: inst_id,
+            instruction: instruction_id,
             operand,
         },
         definition_site: None,
@@ -291,9 +291,9 @@ fn alloc_scratch_vreg(
     id
 }
 
-fn next_instruction_id(next_inst: &mut u32) -> SelectedInstructionId {
-    let id = SelectedInstructionId(*next_inst);
-    *next_inst += 1;
+fn next_instruction_id(next_instruction: &mut u32) -> SelectedInstructionId {
+    let id = SelectedInstructionId(*next_instruction);
+    *next_instruction += 1;
     id
 }
 
@@ -573,17 +573,22 @@ fn collect_vreg_gpr_and_uses(
     (is_gpr64, defs, uses, pinned_or_tied)
 }
 
-fn inst_reads_flags(inst: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_uses
+fn inst_reads_flags(instruction: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
+    instruction
+        .implicit_uses
         .iter()
         .any(|unit| flag_units.contains(unit))
 }
 
-fn inst_writes_flags(inst: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_defs
+fn inst_writes_flags(instruction: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
+    instruction
+        .implicit_defs
         .iter()
         .any(|unit| flag_units.contains(unit))
-        || inst.clobbers.iter().any(|unit| flag_units.contains(unit))
+        || instruction
+            .clobbers
+            .iter()
+            .any(|unit| flag_units.contains(unit))
 }
 
 /// Returns a per-block table where `live_in[b]` is `true` if any path from the
@@ -631,17 +636,17 @@ impl FlagLivenessScratch {
         for (block_index, block) in blocks.iter().enumerate() {
             let mut reads_before_write = false;
             let mut block_passes = true;
-            for inst in block
+            for instruction in block
                 .instructions
                 .iter()
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
-                if inst_reads_flags(inst, flag_units) {
+                if inst_reads_flags(instruction, flag_units) {
                     reads_before_write = true;
                     block_passes = false;
                     break;
                 }
-                if inst_writes_flags(inst, flag_units) {
+                if inst_writes_flags(instruction, flag_units) {
                     block_passes = false;
                     break;
                 }
@@ -672,9 +677,9 @@ impl FlagLivenessScratch {
                 for succ in terminator_successors(&block.terminator) {
                     let target = succ.block.0 as usize;
                     if target < block_count {
-                        let node_idx = pred_nodes.len() as u32;
+                        let node_index = pred_nodes.len() as u32;
                         pred_nodes.push((block_index as u32, pred_head[target]));
-                        pred_head[target] = node_idx;
+                        pred_head[target] = node_index;
                     }
                 }
             }
@@ -711,19 +716,19 @@ fn flags_dead_after(
     flag_units: &[RegisterUnitId],
     flags_live_on_entry: &[bool],
 ) -> bool {
-    for inst in &instructions[instruction_index + 1..] {
-        if inst_reads_flags(inst, flag_units) {
+    for instruction in &instructions[instruction_index + 1..] {
+        if inst_reads_flags(instruction, flag_units) {
             return false;
         }
-        if inst_writes_flags(inst, flag_units) {
+        if inst_writes_flags(instruction, flag_units) {
             return true;
         }
     }
-    let term_inst = terminator_instruction(terminator);
-    if inst_reads_flags(term_inst, flag_units) {
+    let term_instruction = terminator_instruction(terminator);
+    if inst_reads_flags(term_instruction, flag_units) {
         return false;
     }
-    if inst_writes_flags(term_inst, flag_units) {
+    if inst_writes_flags(term_instruction, flag_units) {
         return true;
     }
     flags_dead_into_successors(terminator, flags_live_on_entry)

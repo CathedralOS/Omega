@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn rejects_invalid_coordinates_and_noncanonical_toolchain_paths() {
         assert!(PackageKeyIdentity::from_digest([0; 32]).is_none());
-        let pkg = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
         assert!(
             ConsumedSourceUnit::from_retained(
                 ConsumedSourceUnitKind::PackageAuthored,
@@ -412,7 +412,7 @@ mod tests {
         assert!(
             ConsumedSourceUnit::from_retained(
                 ConsumedSourceUnitKind::ToolchainOwned,
-                Some(pkg),
+                Some(package),
                 Some("ns".into()),
                 vec!["a.omg".into()],
                 0,
@@ -426,11 +426,11 @@ mod tests {
 
     #[test]
     fn streaming_hash_canonical_consumed_unit_matches_materialized_bytes() {
-        let pkg = PackageKeyIdentity::from_digest([9; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([9; 32]).unwrap();
         let cases = [
             ConsumedSourceUnit::from_retained(
                 ConsumedSourceUnitKind::PackageAuthored,
-                Some(pkg),
+                Some(package),
                 None,
                 vec!["src".into(), "main.omg".into()],
                 42,
@@ -439,7 +439,7 @@ mod tests {
             .unwrap(),
             ConsumedSourceUnit::from_retained(
                 ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product),
-                Some(pkg),
+                Some(package),
                 None,
                 vec![".omega".into(), "generated".into(), "gen.omg".into()],
                 10,
@@ -448,7 +448,7 @@ mod tests {
             .unwrap(),
             ConsumedSourceUnit::from_retained(
                 ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Build),
-                Some(pkg),
+                Some(package),
                 None,
                 vec![".omega".into(), "generated".into(), "build.omg".into()],
                 11,

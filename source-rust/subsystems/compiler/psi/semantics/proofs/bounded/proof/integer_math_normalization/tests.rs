@@ -18,9 +18,9 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
     let address = IntegerType::supported_address_representation();
     let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let wide = IntegerType::new(IntegerSign::Signed, 128).unwrap();
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(address));
-    let n = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(count));
-    let w = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(wide));
+    let address_value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(address));
+    let count_value = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(count));
+    let wide_value = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(wide));
     let context = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Integer(address)),
         (ValueId::new(2).unwrap(), ScalarType::Integer(count)),
@@ -31,27 +31,27 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
     let round_trip = ScalarTerm::integer_exact_cast(
         address,
         count,
-        ScalarTerm::integer_exact_cast(count, address, n.clone()).unwrap(),
+        ScalarTerm::integer_exact_cast(count, address, count_value.clone()).unwrap(),
     )
     .unwrap();
     let cases = [
         (
-            ScalarTerm::integer_exact_cast(count, address, n.clone()).unwrap(),
-            math(&n),
+            ScalarTerm::integer_exact_cast(count, address, count_value.clone()).unwrap(),
+            math(&count_value),
         ),
         (
-            ScalarTerm::integer_exact_cast(address, count, a.clone()).unwrap(),
-            math(&a),
+            ScalarTerm::integer_exact_cast(address, count, address_value.clone()).unwrap(),
+            math(&address_value),
         ),
         (
-            ScalarTerm::integer_exact_cast(wide, address, w.clone()).unwrap(),
-            math(&w),
+            ScalarTerm::integer_exact_cast(wide, address, wide_value.clone()).unwrap(),
+            math(&wide_value),
         ),
         (
-            ScalarTerm::integer_exact_cast(address, wide, a.clone()).unwrap(),
-            math(&a),
+            ScalarTerm::integer_exact_cast(address, wide, address_value.clone()).unwrap(),
+            math(&address_value),
         ),
-        (round_trip, math(&n)),
+        (round_trip, math(&count_value)),
     ];
     for (cast, expected) in cases {
         assert_eq!(lift_exact_integer_term(&cast), Some(expected.clone()));
@@ -89,7 +89,7 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
         lift_exact_integer_term(&ScalarTerm::IntegerExactCast {
             source_type: address,
             target_type: unbounded,
-            operand: Box::new(a),
+            operand: Box::new(address_value),
         })
         .is_none()
     );
@@ -99,9 +99,10 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
 fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
     let address = IntegerType::supported_address_representation();
     let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(address));
-    let b = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(address));
-    let n = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(count));
+    let address_value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(address));
+    let other_address_value =
+        ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(address));
+    let count_value = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(count));
     let context = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Integer(address)),
         (ValueId::new(2).unwrap(), ScalarType::Integer(address)),
@@ -111,20 +112,31 @@ fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
     let math = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone()).unwrap();
     let cases = [
         (
-            ScalarTerm::exact_integer_add(address, a.clone(), n.clone()).unwrap(),
-            IntegerMathTerm::Add(Box::new(math(&a)), Box::new(math(&n))),
+            ScalarTerm::exact_integer_add(address, address_value.clone(), count_value.clone())
+                .unwrap(),
+            IntegerMathTerm::Add(Box::new(math(&address_value)), Box::new(math(&count_value))),
         ),
         (
-            ScalarTerm::exact_integer_add(address, n.clone(), a.clone()).unwrap(),
-            IntegerMathTerm::Add(Box::new(math(&n)), Box::new(math(&a))),
+            ScalarTerm::exact_integer_add(address, count_value.clone(), address_value.clone())
+                .unwrap(),
+            IntegerMathTerm::Add(Box::new(math(&count_value)), Box::new(math(&address_value))),
         ),
         (
-            ScalarTerm::exact_integer_subtract(address, a.clone(), n.clone()).unwrap(),
-            IntegerMathTerm::Subtract(Box::new(math(&a)), Box::new(math(&n))),
+            ScalarTerm::exact_integer_subtract(address, address_value.clone(), count_value.clone())
+                .unwrap(),
+            IntegerMathTerm::Subtract(Box::new(math(&address_value)), Box::new(math(&count_value))),
         ),
         (
-            ScalarTerm::exact_integer_subtract(count, a.clone(), b.clone()).unwrap(),
-            IntegerMathTerm::Subtract(Box::new(math(&a)), Box::new(math(&b))),
+            ScalarTerm::exact_integer_subtract(
+                count,
+                address_value.clone(),
+                other_address_value.clone(),
+            )
+            .unwrap(),
+            IntegerMathTerm::Subtract(
+                Box::new(math(&address_value)),
+                Box::new(math(&other_address_value)),
+            ),
         ),
     ];
     for (operation, expected) in cases {
@@ -178,18 +190,18 @@ fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
     for invalid in [
         ScalarTerm::ExactIntegerAdd {
             scalar_type: address,
-            left: Box::new(a.clone()),
-            right: Box::new(b),
+            left: Box::new(address_value.clone()),
+            right: Box::new(other_address_value),
         },
         ScalarTerm::ExactIntegerMultiply {
             scalar_type: address,
-            left: Box::new(a.clone()),
-            right: Box::new(n.clone()),
+            left: Box::new(address_value.clone()),
+            right: Box::new(count_value.clone()),
         },
         ScalarTerm::WrappingIntegerAdd {
             scalar_type: address,
-            left: Box::new(a),
-            right: Box::new(n),
+            left: Box::new(address_value),
+            right: Box::new(count_value),
         },
     ] {
         assert!(lift_exact_integer_term(&invalid).is_none());

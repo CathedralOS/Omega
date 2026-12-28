@@ -94,13 +94,13 @@ impl Psi {
         // requires increasing boundary IDs. Reuse that order for each demand.
         // :DenseIdProbe
         let missing = "boundary has no unique Terminal calling declaration";
-        let sigs = &self.interfaces.calling_signatures;
-        let first = sigs.first().ok_or_else(|| missing.to_owned())?;
+        let signatures = &self.interfaces.calling_signatures;
+        let first = signatures.first().ok_or_else(|| missing.to_owned())?;
         if boundary < first.boundary {
             return Err(missing.into());
         }
-        let last_index = sigs.len() - 1;
-        let last = &sigs[last_index];
+        let last_index = signatures.len() - 1;
+        let last = &signatures[last_index];
         if boundary > last.boundary {
             return Err(missing.into());
         }
@@ -114,24 +114,26 @@ impl Psi {
             .get()
             .checked_sub(1)
             .and_then(|slot| usize::try_from(slot).ok())
-            && sigs.get(slot).is_some_and(|row| row.boundary == boundary)
+            && signatures
+                .get(slot)
+                .is_some_and(|row| row.boundary == boundary)
         {
             slot
         } else {
-            1 + sigs[1..last_index]
+            1 + signatures[1..last_index]
                 .binary_search_by_key(&boundary, |row| row.boundary)
                 .map_err(|_| missing.to_owned())?
         };
         // Even in a sorted roster, duplicate boundary entries could sit adjacent to
         // the matched slot; reject them so every boundary maps to one ABI.
-        if (position != 0 && sigs[position - 1].boundary == boundary)
-            || sigs
+        if (position != 0 && signatures[position - 1].boundary == boundary)
+            || signatures
                 .get(position + 1)
                 .is_some_and(|row| row.boundary == boundary)
         {
             return Err(missing.into());
         }
-        let declaration = &sigs[position];
+        let declaration = &signatures[position];
         self.calling_abi_signature(
             *declaration
                 .application

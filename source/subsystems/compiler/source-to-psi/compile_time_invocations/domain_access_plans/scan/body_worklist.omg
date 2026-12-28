@@ -40,10 +40,10 @@ machine push_work_slice_reverse_loop(
         false -> {},
         true -> {
             let index: u64 = remaining_items - 1u64;
-            let element_pos: u64 = range_start + index;
-            match element_pos < handles.length {
+            let element_position: u64 = range_start + index;
+            match element_position < handles.length {
                 true -> {
-                    push_work_item(worklist, work_count, kind, handles[element_pos]);
+                    push_work_item(worklist, work_count, kind, handles[element_position]);
                 },
                 false -> {}
             };

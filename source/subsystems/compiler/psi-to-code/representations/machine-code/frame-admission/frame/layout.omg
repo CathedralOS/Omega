@@ -3,7 +3,7 @@
 // disjoint callee-save regions, red-zone eligibility, stack probes, zero-alloc unwind
 // restore verification, and callee-save storage work usage accounting.
 
-use frame/protocol.omg as fp;
+use frame/protocol.omg;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 public const MAX_FRAME_BYTES: u64 = 2147483647u64; // i32::MAX
@@ -115,7 +115,7 @@ public data FrameGeometryValidationResult [copy] {
 }
 
 public data FrameGeometrySpec [copy] {
-    target: |fp|::NativeTargetSpec;
+    target: |protocol|::NativeTargetSpec;
     contains_call: bool8;
     writes_link_register: bool8;
     canonical_saved_ret_policy: bool8;
@@ -156,27 +156,27 @@ public machine continuation_admits(
 }
 
 public machine frame_unwind_policy(
-    target: |fp|::NativeTargetSpec
+    target: |protocol|::NativeTargetSpec
 ) -> FrameUnwindPolicyResult
     reaches none
 {
     let empty: FrameUnwindPolicy = FrameUnwindPolicy {
-        abi: |fp|::ABI_NONE,
+        abi: |protocol|::ABI_NONE,
         stack_pointer_view: 0u8,
         continuation_kind: 0u8,
         link_register_view: 0u8,
         return_address_size_bytes: 0u16,
         preservation: PRESERVATION_ABOVE_LOCALS
     };
-    let abi: u8 = |fp|::frame_abi_preservation_convention(target);
-    let outcome: FrameUnwindPolicyResult = match abi == |fp|::ABI_NONE {
+    let abi: u8 = |protocol|::frame_abi_preservation_convention(target);
+    let outcome: FrameUnwindPolicyResult = match abi == |protocol|::ABI_NONE {
         true -> FrameUnwindPolicyResult { supported: false, policy: empty },
         _ -> {
-            let preservation: u8 = match abi == |fp|::ABI_DARWIN_AAPCS64 && target.object_format == |fp|::FMT_COFF {
+            let preservation: u8 = match abi == |protocol|::ABI_DARWIN_AAPCS64 && target.object_format == |protocol|::FMT_COFF {
                 true -> PRESERVATION_BELOW_LOCALS,
                 false -> PRESERVATION_ABOVE_LOCALS
             };
-            match abi == |fp|::ABI_SYSTEM_V_AMD64 || abi == |fp|::ABI_MICROSOFT_X64 {
+            match abi == |protocol|::ABI_SYSTEM_V_AMD64 || abi == |protocol|::ABI_MICROSOFT_X64 {
                 true ->
                     FrameUnwindPolicyResult {
                         supported: true,
@@ -208,15 +208,15 @@ public machine frame_unwind_policy(
 }
 
 public machine call_site_stack_contract(
-    target: |fp|::NativeTargetSpec,
+    target: |protocol|::NativeTargetSpec,
     abi: u8
 ) -> CallSiteStackContractResult
     reaches none
 {
     let empty: CallSiteStackContract = CallSiteStackContract { stack_alignment_bytes: 0u16, entry_residue_bytes: 0u64 };
-    let target_abi: u8 = |fp|::frame_abi_preservation_convention(target);
-    let pair_ok: bool8 = target_abi != |fp|::ABI_NONE && ((target.arch == |fp|::ARCH_X86_64 && (abi == |fp|::ABI_SYSTEM_V_AMD64 || abi == |fp|::ABI_MICROSOFT_X64))
-        || (target.arch == |fp|::ARCH_AARCH64 && (abi == |fp|::ABI_AAPCS64 || abi == |fp|::ABI_DARWIN_AAPCS64)));
+    let target_abi: u8 = |protocol|::frame_abi_preservation_convention(target);
+    let pair_ok: bool8 = target_abi != |protocol|::ABI_NONE && ((target.arch == |protocol|::ARCH_X86_64 && (abi == |protocol|::ABI_SYSTEM_V_AMD64
+        || abi == |protocol|::ABI_MICROSOFT_X64)) || (target.arch == |protocol|::ARCH_AARCH64 && (abi == |protocol|::ABI_AAPCS64 || abi == |protocol|::ABI_DARWIN_AAPCS64)));
     let outcome: CallSiteStackContractResult = match pair_ok {
         false -> CallSiteStackContractResult { supported: false, contract: empty },
         true ->
@@ -224,7 +224,7 @@ public machine call_site_stack_contract(
                 supported: true,
                 contract: CallSiteStackContract {
                     stack_alignment_bytes: 16u16,
-                    entry_residue_bytes: |fp|::call_entry_stack_residue_bytes(target)
+                    entry_residue_bytes: |protocol|::call_entry_stack_residue_bytes(target)
                 }
             }
     };
@@ -347,8 +347,8 @@ public machine validate_stack_probe_plan(
                         true -> false,
                         _ -> {
                             let cov: CheckedMulU64 = checked_mul_u64(touches_u64, expected_interval);
-                            let prev_cov: CheckedMulU64 = checked_mul_u64(touches_u64 - 1u64, expected_interval);
-                            cov.ok && prev_cov.ok && cov.value >= committed && prev_cov.value < committed
+                            let previous_cov: CheckedMulU64 = checked_mul_u64(touches_u64 - 1u64, expected_interval);
+                            cov.ok && previous_cov.ok && cov.value >= committed && previous_cov.value < committed
                         }
                     }
                 }
@@ -370,7 +370,7 @@ public machine validate_red_zone(
 {
     transition red_zone_resident_bytes == 0u64 {
         true -> true,
-        _ -> (abi == |fp|::ABI_SYSTEM_V_AMD64 && !contains_call && callee_save_count == 0u64 && frame_size_bytes <= red_zone_capacity_bytes)
+        _ -> (abi == |protocol|::ABI_SYSTEM_V_AMD64 && !contains_call && callee_save_count == 0u64 && frame_size_bytes <= red_zone_capacity_bytes)
     }
 }
 
@@ -414,8 +414,8 @@ public machine unwind_restores_match(
         let outcome: bool8 = match index < slots.length {
             false -> true,
             true -> {
-                let rev_idx: u64 = (slots.length - 1u64) - index;
-                let slot: CalleeSaveSlotSpec = slots[rev_idx];
+                let rev_index: u64 = (slots.length - 1u64) - index;
+                let slot: CalleeSaveSlotSpec = slots[rev_index];
                 let entry: UnwindRestoreSpec = expected[base + index];
                 let matches: bool8 = entry.view == slot.storage_view && entry.frame_offset_bytes == slot.frame_offset_bytes && entry.size_bytes == slot.size_bytes;
                 match matches {
@@ -651,17 +651,17 @@ public machine validate_function_frame_geometry(
 ) -> u8
     reaches none
 {
-    let unwind_res: FrameUnwindPolicyResult = frame_unwind_policy(spec.target);
-    let outcome: u8 = match unwind_res.supported {
+    let unwind_result: FrameUnwindPolicyResult = frame_unwind_policy(spec.target);
+    let outcome: u8 = match unwind_result.supported {
         false -> FRAME_ERR_UNSUPPORTED_TARGET,
         true -> {
-            let unwind: FrameUnwindPolicy = unwind_res.policy;
-            let contract_res: CallSiteStackContractResult = call_site_stack_contract(spec.target, unwind.abi);
-            match contract_res.supported {
+            let unwind: FrameUnwindPolicy = unwind_result.policy;
+            let contract_result: CallSiteStackContractResult = call_site_stack_contract(spec.target, unwind.abi);
+            match contract_result.supported {
                 false -> FRAME_ERR_UNSUPPORTED_TARGET,
                 true -> {
-                    let contract: CallSiteStackContract = contract_res.contract;
-                    let shadow: u64 = match spec.contains_call && unwind.abi == |fp|::ABI_MICROSOFT_X64 {
+                    let contract: CallSiteStackContract = contract_result.contract;
+                    let shadow: u64 = match spec.contains_call && unwind.abi == |protocol|::ABI_MICROSOFT_X64 {
                         true -> 32u64,
                         false -> 0u64
                     };
@@ -729,7 +729,7 @@ machine validate_geometry_body(
                 spec.red_zone_resident_bytes,
                 spec.red_zone_capacity_bytes
             );
-            let granule: u64 = |fp|::stack_commit_granule_bytes(spec.target);
+            let granule: u64 = |protocol|::stack_commit_granule_bytes(spec.target);
             let probe_ok: bool8 = comm.valid && validate_stack_probe_plan(comm.committed_bytes, granule, spec.probe_interval_bytes, spec.probe_touches);
             let cont_ok: bool8 = continuation_admits(unwind.continuation_kind, spec.return_address.kind);
             let restores_ok: bool8 = unwind_restores_match(spec.return_address, callee_save_slots, expected_restores);
@@ -755,14 +755,14 @@ machine check_layout_regions(
     let outcome: u8 = match unwind.preservation == PRESERVATION_BELOW_LOCALS {
         true -> {
             // Windows ARM64: outgoing -> aligned preservation area -> saved link -> locals.
-            let pres_off_res: CheckedMulU64 = match spec.callee_save_count == 0u64 {
+            let preservation_offset_result: CheckedMulU64 = match spec.callee_save_count == 0u64 {
                 true -> CheckedMulU64 { ok: true, value: spec.outgoing_bytes },
                 false -> align_up_checked(spec.outgoing_bytes, spec.callee_save_alignment)
             };
-            match pres_off_res.ok && spec.callee_save_area_bytes <= U64_MAX - pres_off_res.value {
+            match preservation_offset_result.ok && spec.callee_save_area_bytes <= U64_MAX - preservation_offset_result.value {
                 false -> FRAME_ERR_GEOMETRY_OVERFLOW,
                 true -> {
-                    let area_end: u64 = pres_off_res.value + spec.callee_save_area_bytes;
+                    let area_end: u64 = preservation_offset_result.value + spec.callee_save_area_bytes;
                     let locals_start_res: CheckedMulU64 = match saves_link {
                         false -> CheckedMulU64 { ok: true, value: area_end },
                         true -> {
@@ -790,14 +790,14 @@ machine check_layout_regions(
                 false -> FRAME_ERR_GEOMETRY_OVERFLOW,
                 true -> {
                     let local_extent: u64 = spec.outgoing_bytes + spec.local_area_bytes;
-                    let pres_off_res: CheckedMulU64 = match spec.local_area_bytes == 0u64 && spec.callee_save_count == 0u64 {
+                    let preservation_offset_result: CheckedMulU64 = match spec.local_area_bytes == 0u64 && spec.callee_save_count == 0u64 {
                         true -> CheckedMulU64 { ok: true, value: spec.outgoing_bytes },
                         false -> align_up_checked(local_extent, spec.callee_save_alignment)
                     };
-                    match pres_off_res.ok && spec.callee_save_area_bytes <= U64_MAX - pres_off_res.value {
+                    match preservation_offset_result.ok && spec.callee_save_area_bytes <= U64_MAX - preservation_offset_result.value {
                         false -> FRAME_ERR_GEOMETRY_OVERFLOW,
                         true -> {
-                            let area_end: u64 = pres_off_res.value + spec.callee_save_area_bytes;
+                            let area_end: u64 = preservation_offset_result.value + spec.callee_save_area_bytes;
                             check_link_or_stack_custody(spec, unwind, contract, area_end, area_end, committed, saves_link)
                         }
                     }
@@ -822,7 +822,7 @@ machine check_link_or_stack_custody(
     let stack_align: u64 = contract.stack_alignment_bytes as u64;
     let outcome: u8 = match unwind.continuation_kind == CUSTODY_CALLER_ACTIVATION_STACK {
         true -> {
-            let needs_full: bool8 = spec.contains_call || spec.locals_need_aligned_activation || (unwind.abi == |fp|::ABI_MICROSOFT_X64 && area != 0u64);
+            let needs_full: bool8 = spec.contains_call || spec.locals_need_aligned_activation || (unwind.abi == |protocol|::ABI_MICROSOFT_X64 && area != 0u64);
             let align: u64 = match needs_full {
                 true -> stack_align,
                 false -> 8u64
@@ -921,21 +921,21 @@ machine outgoing_span_lt(
 
 machine sift_down_outgoing_by_id(
     entries: @mutable [OutgoingArgumentSpan],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
+    requires heap_length <= entries.length && root_index < heap_length
     reaches none
-    terminates by heap_len - root_index
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match outgoing_slot_id_lt(entries[left_child], entries[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -943,7 +943,7 @@ machine sift_down_outgoing_by_id(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && outgoing_slot_id_lt(
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && outgoing_slot_id_lt(
                     entries[root_index],
                     entries[largest_child]
                 ) {
@@ -951,7 +951,7 @@ machine sift_down_outgoing_by_id(
                     let temporary: OutgoingArgumentSpan = entries[root_index];
                     entries[root_index] = entries[largest_child];
                     entries[largest_child] = temporary;
-                    sift_down_outgoing_by_id(entries, heap_len, largest_child)
+                    sift_down_outgoing_by_id(entries, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -981,15 +981,15 @@ machine build_outgoing_by_id_heap(
 
 machine extract_outgoing_by_id_heap(
     entries: @mutable [OutgoingArgumentSpan],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= entries.length
+    requires heap_length <= entries.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match (heap_len > 1u64) {
+    match (heap_length > 1u64) {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_entry: OutgoingArgumentSpan = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
@@ -1039,21 +1039,21 @@ machine has_duplicate_outgoing_id_loop(
 
 machine sift_down_outgoing_by_span(
     entries: @mutable [OutgoingArgumentSpan],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
+    requires heap_length <= entries.length && root_index < heap_length
     reaches none
-    terminates by heap_len - root_index
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match outgoing_span_lt(entries[left_child], entries[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -1061,7 +1061,7 @@ machine sift_down_outgoing_by_span(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && outgoing_span_lt(
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && outgoing_span_lt(
                     entries[root_index],
                     entries[largest_child]
                 ) {
@@ -1069,7 +1069,7 @@ machine sift_down_outgoing_by_span(
                     let temporary: OutgoingArgumentSpan = entries[root_index];
                     entries[root_index] = entries[largest_child];
                     entries[largest_child] = temporary;
-                    sift_down_outgoing_by_span(entries, heap_len, largest_child)
+                    sift_down_outgoing_by_span(entries, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -1099,15 +1099,15 @@ machine build_outgoing_by_span_heap(
 
 machine extract_outgoing_by_span_heap(
     entries: @mutable [OutgoingArgumentSpan],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= entries.length
+    requires heap_length <= entries.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match (heap_len > 1u64) {
+    match (heap_length > 1u64) {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_entry: OutgoingArgumentSpan = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
@@ -1146,9 +1146,9 @@ machine has_overlapping_outgoing_span_loop(
     let outcome: bool8 = match (cursor_index >= entry_count) {
         true -> false,
         false -> {
-            let prev_entry: OutgoingArgumentSpan = entries[cursor_index - 1u64];
-            let cur_entry: OutgoingArgumentSpan = entries[cursor_index];
-            match prev_entry.invocation_site == cur_entry.invocation_site && cur_entry.start_byte < prev_entry.end_byte {
+            let previous_entry: OutgoingArgumentSpan = entries[cursor_index - 1u64];
+            let current_entry: OutgoingArgumentSpan = entries[cursor_index];
+            match previous_entry.invocation_site == current_entry.invocation_site && current_entry.start_byte < previous_entry.end_byte {
                 true -> true,
                 false -> has_overlapping_outgoing_span_loop(entries, entry_count, cursor_index + 1u64)
             }

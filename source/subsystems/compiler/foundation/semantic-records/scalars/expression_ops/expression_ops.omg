@@ -291,24 +291,24 @@ public machine cmp_integer_type(
     left_type: |integer_types|::IntegerType,
     right_type: |integer_types|::IntegerType
 ) -> u8 {
-    let carrier_ord: u8 = cmp_u64(left_type.carrier as u64, right_type.carrier as u64);
-    let outcome: u8 = match carrier_ord != EXPR_CMP_EQ {
-        true -> carrier_ord,
+    let carrier_comparison: u8 = cmp_u64(left_type.carrier as u64, right_type.carrier as u64);
+    let outcome: u8 = match carrier_comparison != EXPR_CMP_EQ {
+        true -> carrier_comparison,
         false -> {
-            let sign_ord: u8 = cmp_u64(left_type.sign as u64, right_type.sign as u64);
-            match sign_ord != EXPR_CMP_EQ {
-                true -> sign_ord,
+            let signedness_comparison: u8 = cmp_u64(left_type.sign as u64, right_type.sign as u64);
+            match signedness_comparison != EXPR_CMP_EQ {
+                true -> signedness_comparison,
                 false -> {
-                    let param_ord: u8 = cmp_bool(left_type.width.is_param, right_type.width.is_param);
-                    match param_ord != EXPR_CMP_EQ {
-                        true -> param_ord,
+                    let parameter_comparison: u8 = cmp_bool(left_type.width.is_param, right_type.width.is_param);
+                    match parameter_comparison != EXPR_CMP_EQ {
+                        true -> parameter_comparison,
                         false ->
                             match left_type.width.is_param {
                                 false -> cmp_u64(left_type.width.bits as u64, right_type.width.bits as u64),
                                 true -> {
-                                    let owner_ord: u8 = cmp_u64(left_type.width.param.owner, right_type.width.param.owner);
-                                    match owner_ord != EXPR_CMP_EQ {
-                                        true -> owner_ord,
+                                    let owner_comparison: u8 = cmp_u64(left_type.width.param.owner, right_type.width.param.owner);
+                                    match owner_comparison != EXPR_CMP_EQ {
+                                        true -> owner_comparison,
                                         false -> cmp_u64(left_type.width.param.value, right_type.width.param.value)
                                     }
                                 }
@@ -335,16 +335,16 @@ public machine hash_integer_type(
 }
 
 public machine cmp_integer_val(
-    left_val: |integer_types|::IntegerVal,
-    right_val: |integer_types|::IntegerVal
+    left_value: |integer_types|::IntegerVal,
+    right_value: |integer_types|::IntegerVal
 ) -> u8 {
-    let sign_ord: u8 = cmp_bool(left_val.is_signed, right_val.is_signed);
-    let outcome: u8 = match sign_ord != EXPR_CMP_EQ {
-        true -> sign_ord,
+    let signedness_comparison: u8 = cmp_bool(left_value.is_signed, right_value.is_signed);
+    let outcome: u8 = match signedness_comparison != EXPR_CMP_EQ {
+        true -> signedness_comparison,
         false ->
-            match left_val.is_signed {
-                true -> cmp_i64(left_val.signed_val, right_val.signed_val),
-                false -> cmp_u64(left_val.unsigned_val, right_val.unsigned_val)
+            match left_value.is_signed {
+                true -> cmp_i64(left_value.signed_val, right_value.signed_val),
+                false -> cmp_u64(left_value.unsigned_val, right_value.unsigned_val)
             }
     };
     outcome
@@ -365,20 +365,20 @@ public machine cmp_scalar_type(
     left_type: |scalars|::ScalarTypeDesc,
     right_type: |scalars|::ScalarTypeDesc
 ) -> u8 {
-    let kind_ord: u8 = cmp_u64(left_type.kind as u64, right_type.kind as u64);
-    let outcome: u8 = match kind_ord != EXPR_CMP_EQ {
-        true -> kind_ord,
+    let kind_comparison: u8 = cmp_u64(left_type.kind as u64, right_type.kind as u64);
+    let outcome: u8 = match kind_comparison != EXPR_CMP_EQ {
+        true -> kind_comparison,
         false ->
             match left_type.kind {
                 1u8 -> EXPR_CMP_EQ,
                 2u8 -> {
-                    let carrier_ord: u8 = cmp_u64(left_type.int_carrier as u64, right_type.int_carrier as u64);
-                    match carrier_ord != EXPR_CMP_EQ {
-                        true -> carrier_ord,
+                    let carrier_comparison: u8 = cmp_u64(left_type.int_carrier as u64, right_type.int_carrier as u64);
+                    match carrier_comparison != EXPR_CMP_EQ {
+                        true -> carrier_comparison,
                         false -> {
-                            let sign_ord: u8 = cmp_u64(left_type.int_sign as u64, right_type.int_sign as u64);
-                            match sign_ord != EXPR_CMP_EQ {
-                                true -> sign_ord,
+                            let signedness_comparison: u8 = cmp_u64(left_type.int_sign as u64, right_type.int_sign as u64);
+                            match signedness_comparison != EXPR_CMP_EQ {
+                                true -> signedness_comparison,
                                 false -> cmp_u64(left_type.int_bits as u64, right_type.int_bits as u64)
                             }
                         }
@@ -411,9 +411,9 @@ public machine cmp_canonical_segment(
     left_seg: |scalar_terms|::CanonicalPathSegment,
     right_seg: |scalar_terms|::CanonicalPathSegment
 ) -> u8 {
-    let kind_ord: u8 = cmp_u64(left_seg.kind as u64, right_seg.kind as u64);
-    let outcome: u8 = match kind_ord != EXPR_CMP_EQ {
-        true -> kind_ord,
+    let kind_comparison: u8 = cmp_u64(left_seg.kind as u64, right_seg.kind as u64);
+    let outcome: u8 = match kind_comparison != EXPR_CMP_EQ {
+        true -> kind_comparison,
         false ->
             match left_seg.kind == |scalar_terms|::PATH_SEG_REFERENT {
                 true -> EXPR_CMP_EQ,
@@ -439,9 +439,9 @@ public machine cmp_non_index_projection(
     left_proj: |scalar_terms|::ScalarReadProjectionEntry,
     right_proj: |scalar_terms|::ScalarReadProjectionEntry
 ) -> u8 {
-    let rank_ord: u8 = cmp_u64(scalar_read_projection_rank(left_proj.kind) as u64, scalar_read_projection_rank(right_proj.kind) as u64);
-    let outcome: u8 = match rank_ord != EXPR_CMP_EQ {
-        true -> rank_ord,
+    let rank_comparison: u8 = cmp_u64(scalar_read_projection_rank(left_proj.kind) as u64, scalar_read_projection_rank(right_proj.kind) as u64);
+    let outcome: u8 = match rank_comparison != EXPR_CMP_EQ {
+        true -> rank_comparison,
         false ->
             match left_proj.kind == |scalar_terms|::PROJ_STATIC {
                 true -> cmp_canonical_segment(left_proj.static_segment, right_proj.static_segment),
@@ -454,14 +454,15 @@ public machine cmp_non_index_projection(
 public machine cmp_path_slice_ranges_slice(
     left_segments: @[|scalar_terms|::CanonicalPathSegment],
     left_start: u64,
-    left_len: u64,
+    left_length: u64,
     right_segments: @[|scalar_terms|::CanonicalPathSegment],
     right_start: u64,
-    right_len: u64
+    right_length: u64
 ) -> u8 {
-    transition left_start <= left_segments.length && left_len <= left_segments.length - left_start && right_start <= right_segments.length && right_len <= right_segments.length - right_start {
-        false -> cmp_u64(left_len, right_len),
-        true -> scan_segments(@left_segments[left_start..left_start + left_len], @right_segments[right_start..right_start + right_len], 0u64)
+    transition left_start <= left_segments.length && left_length <= left_segments.length - left_start && right_start <= right_segments.length
+            && right_length <= right_segments.length - right_start {
+        false -> cmp_u64(left_length, right_length),
+        true -> scan_segments(@left_segments[left_start..left_start + left_length], @right_segments[right_start..right_start + right_length], 0u64)
     }
 
     machine scan_segments(
@@ -501,10 +502,10 @@ public machine hash_path_slice_range_slice(
     start: u64,
     count: u64
 ) -> u64 {
-    let after_len: u64 = hash_mix_u64(state, count);
+    let after_length: u64 = hash_mix_u64(state, count);
     transition start <= segments.length && count <= segments.length - start {
-        false -> after_len,
-        true -> scan(after_len, segments, start, start + count)
+        false -> after_length,
+        true -> scan(after_length, segments, start, start + count)
     }
 
     machine scan(
@@ -543,15 +544,15 @@ public machine hash_path_slice_range_slice(
 public machine push_step_slice(
     steps: @mutable [ExprPairStep],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     step: ExprPairStep
 ) -> u64
     ensures result <= steps.length
 {
-    let outcome: u64 = match stack_len < steps.length {
+    let outcome: u64 = match stack_length < steps.length {
         true -> {
-            steps[stack_len] = step;
-            stack_len + 1u64
+            steps[stack_length] = step;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;
@@ -569,15 +570,15 @@ public machine push_step_slice(
 public machine push_hash_node_slice(
     hash_stack: @mutable [u16],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     node_index: u16
 ) -> u64
     ensures result <= hash_stack.length
 {
-    let outcome: u64 = match stack_len < hash_stack.length {
+    let outcome: u64 = match stack_length < hash_stack.length {
         true -> {
-            hash_stack[stack_len] = node_index;
-            stack_len + 1u64
+            hash_stack[stack_length] = node_index;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;

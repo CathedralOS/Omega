@@ -3,7 +3,7 @@
 // O(1) origin-attachment dead pure producer cleanup from
 // `instruction-selection/src/instruction_selection/selection/transport/local_slot_forwarding.rs`.
 
-use local_slot_forwarding.omg as lsf;
+use local_slot_forwarding.omg;
 
 public const NO_U64: u64 = 18446744073709551615u64;
 public const NO_U32: u32 = 4294967295u32;
@@ -134,15 +134,15 @@ public machine propagate_dse_local_addrs(
 
     machine sweep(
         edges: @[AddrDerivationEdge],
-        is_ssa_vreg: @[bool8],
-        is_entry_fixed_vreg: @[bool8],
-        local_addr: @mutable [LocalAddrOrigin],
+        is_ssa_virtual_register: @[bool8],
+        is_entry_fixed_virtual_register: @[bool8],
+        local_address: @mutable [LocalAddrOrigin],
         escaped: @mutable [bool8],
-        addr_clean: @mutable [bool8],
+        address_clean: @mutable [bool8],
         edge_index: u64,
         changed: bool8
     ) -> bool8
-        requires escaped.length == addr_clean.length
+        requires escaped.length == address_clean.length
         requires edge_index <= edges.length
         terminates by edges.length - edge_index
     {
@@ -150,44 +150,94 @@ public machine propagate_dse_local_addrs(
             false -> changed,
             true -> {
                 let edge: AddrDerivationEdge = edges[edge_index];
-                let src_idx: u64 = edge.source_vreg as u64;
-                let dst_idx: u64 = edge.dest_vreg as u64;
-                let has_src: bool8 = match src_idx < local_addr.length {
-                    true -> local_addr[src_idx].is_some,
+                let source_index: u64 = edge.source_vreg as u64;
+                let destination_index: u64 = edge.dest_vreg as u64;
+                let has_source: bool8 = match source_index < local_address.length {
+                    true -> local_address[source_index].is_some,
                     false -> false
                 };
-                match has_src {
-                    false -> sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, changed),
+                match has_source {
+                    false ->
+                        sweep(
+                            edges,
+                            is_ssa_virtual_register,
+                            is_entry_fixed_virtual_register,
+                            local_address,
+                            escaped,
+                            address_clean,
+                            edge_index + 1u64,
+                            changed
+                        ),
                     true -> {
-                        let src_origin: LocalAddrOrigin = local_addr[src_idx];
-                        let s_idx: u64 = src_origin.slot_index as u64;
-                        let dst_bad: bool8 = !flag_at(is_ssa_vreg, dst_idx) || flag_at_conservative(is_entry_fixed_vreg, dst_idx) || dst_idx >= local_addr.length;
-                        let fits_offset: bool8 = src_origin.byte_offset <= NO_U32 - edge.byte_delta;
-                        match dst_bad || !fits_offset {
+                        let source_origin: LocalAddrOrigin = local_address[source_index];
+                        let s_idx: u64 = source_origin.slot_index as u64;
+                        let destination_bad: bool8 = !flag_at(is_ssa_virtual_register, destination_index) || flag_at_conservative(
+                            is_entry_fixed_virtual_register,
+                            destination_index
+                        ) || destination_index >= local_address.length;
+                        let fits_offset: bool8 = source_origin.byte_offset <= NO_U32 - edge.byte_delta;
+                        match destination_bad || !fits_offset {
                             true -> {
-                                mark_slot_unclean(escaped, addr_clean, s_idx);
-                                sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, changed)
+                                mark_slot_unclean(escaped, address_clean, s_idx);
+                                sweep(
+                                    edges,
+                                    is_ssa_virtual_register,
+                                    is_entry_fixed_virtual_register,
+                                    local_address,
+                                    escaped,
+                                    address_clean,
+                                    edge_index + 1u64,
+                                    changed
+                                )
                             },
                             false -> {
-                                let total_off: u32 = src_origin.byte_offset + edge.byte_delta;
-                                let existing: LocalAddrOrigin = local_addr[dst_idx];
+                                let total_offset: u32 = source_origin.byte_offset + edge.byte_delta;
+                                let existing: LocalAddrOrigin = local_address[destination_index];
                                 match !existing.is_some {
                                     true -> {
-                                        local_addr[dst_idx] = LocalAddrOrigin {
+                                        local_address[destination_index] = LocalAddrOrigin {
                                             is_some: true,
-                                            slot_index: src_origin.slot_index,
-                                            byte_offset: total_off
+                                            slot_index: source_origin.slot_index,
+                                            byte_offset: total_offset
                                         };
-                                        sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, true)
+                                        sweep(
+                                            edges,
+                                            is_ssa_virtual_register,
+                                            is_entry_fixed_virtual_register,
+                                            local_address,
+                                            escaped,
+                                            address_clean,
+                                            edge_index + 1u64,
+                                            true
+                                        )
                                     },
                                     false -> {
-                                        let matches_existing: bool8 = existing.slot_index == src_origin.slot_index && existing.byte_offset == total_off;
+                                        let matches_existing: bool8 = existing.slot_index == source_origin.slot_index && existing.byte_offset == total_offset;
                                         match matches_existing {
-                                            true -> sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, changed),
+                                            true ->
+                                                sweep(
+                                                    edges,
+                                                    is_ssa_virtual_register,
+                                                    is_entry_fixed_virtual_register,
+                                                    local_address,
+                                                    escaped,
+                                                    address_clean,
+                                                    edge_index + 1u64,
+                                                    changed
+                                                ),
                                             false -> {
-                                                mark_slot_unclean(escaped, addr_clean, s_idx);
-                                                mark_slot_unclean(escaped, addr_clean, existing.slot_index as u64);
-                                                sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, changed)
+                                                mark_slot_unclean(escaped, address_clean, s_idx);
+                                                mark_slot_unclean(escaped, address_clean, existing.slot_index as u64);
+                                                sweep(
+                                                    edges,
+                                                    is_ssa_virtual_register,
+                                                    is_entry_fixed_virtual_register,
+                                                    local_address,
+                                                    escaped,
+                                                    address_clean,
+                                                    edge_index + 1u64,
+                                                    changed
+                                                )
                                             }
                                         }
                                     }
@@ -203,15 +253,15 @@ public machine propagate_dse_local_addrs(
 
     machine mark_slot_unclean(
         escaped: @mutable [bool8],
-        addr_clean: @mutable [bool8],
-        slot_idx: u64
+        address_clean: @mutable [bool8],
+        slot_index: u64
     )
-        requires escaped.length == addr_clean.length
+        requires escaped.length == address_clean.length
     {
-        match slot_idx < escaped.length {
+        match slot_index < escaped.length {
             true -> {
-                escaped[slot_idx] = true;
-                addr_clean[slot_idx] = false;
+                escaped[slot_index] = true;
+                address_clean[slot_index] = false;
             },
             false -> {}
         };
@@ -219,25 +269,35 @@ public machine propagate_dse_local_addrs(
 
     machine run_round(
         edges: @[AddrDerivationEdge],
-        is_ssa_vreg: @[bool8],
-        is_entry_fixed_vreg: @[bool8],
-        local_addr: @mutable [LocalAddrOrigin],
+        is_ssa_virtual_register: @[bool8],
+        is_entry_fixed_virtual_register: @[bool8],
+        local_address: @mutable [LocalAddrOrigin],
         escaped: @mutable [bool8],
-        addr_clean: @mutable [bool8],
+        address_clean: @mutable [bool8],
         rounds_done: u64,
         remaining: u64
     ) -> u64
-        requires escaped.length == addr_clean.length
+        requires escaped.length == address_clean.length
         requires rounds_done <= 1048576u64
         terminates by remaining
     {
         let outcome: u64 = match (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
             false -> rounds_done,
             true -> {
-                let changed: bool8 = sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, 0u64, false);
+                let changed: bool8 = sweep(edges, is_ssa_virtual_register, is_entry_fixed_virtual_register, local_address, escaped, address_clean, 0u64, false);
                 match changed {
                     false -> rounds_done + 1u64,
-                    true -> run_round(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, rounds_done + 1u64, remaining - 1u64)
+                    true ->
+                        run_round(
+                            edges,
+                            is_ssa_virtual_register,
+                            is_entry_fixed_virtual_register,
+                            local_address,
+                            escaped,
+                            address_clean,
+                            rounds_done + 1u64,
+                            remaining - 1u64
+                        )
                 }
             }
         };
@@ -247,14 +307,14 @@ public machine propagate_dse_local_addrs(
 
 // 1:1 port of `compute_ssa_const_u64` copy-edge propagation.
 public machine propagate_ssa_const_u64(
-    edges: @[|lsf|::CopyEdge],
+    edges: @[|local_slot_forwarding|::CopyEdge],
     const_u64: @mutable [OptionalConstU64],
     max_rounds: u64
 ) -> u64 {
     run_round(edges, const_u64, 0u64, max_rounds)
 
     machine sweep(
-        edges: @[|lsf|::CopyEdge],
+        edges: @[|local_slot_forwarding|::CopyEdge],
         const_u64: @mutable [OptionalConstU64],
         edge_index: u64,
         changed: bool8
@@ -265,13 +325,14 @@ public machine propagate_ssa_const_u64(
         let outcome: bool8 = match (edge_index < edges.length) {
             false -> changed,
             true -> {
-                let edge: |lsf|::CopyEdge = edges[edge_index];
-                let src_idx: u64 = edge.source_register as u64;
-                let dst_idx: u64 = edge.destination_register as u64;
-                let can_copy: bool8 = src_idx < const_u64.length && dst_idx < const_u64.length && const_u64[src_idx].is_some && !const_u64[dst_idx].is_some;
+                let edge: |local_slot_forwarding|::CopyEdge = edges[edge_index];
+                let source_index: u64 = edge.source_register as u64;
+                let destination_index: u64 = edge.destination_register as u64;
+                let can_copy: bool8 = source_index < const_u64.length && destination_index < const_u64.length && const_u64[source_index].is_some
+                    && !const_u64[destination_index].is_some;
                 match can_copy {
                     true -> {
-                        const_u64[dst_idx] = const_u64[src_idx];
+                        const_u64[destination_index] = const_u64[source_index];
                         sweep(edges, const_u64, edge_index + 1u64, true)
                     },
                     false -> sweep(edges, const_u64, edge_index + 1u64, changed)
@@ -282,7 +343,7 @@ public machine propagate_ssa_const_u64(
     }
 
     machine run_round(
-        edges: @[|lsf|::CopyEdge],
+        edges: @[|local_slot_forwarding|::CopyEdge],
         const_u64: @mutable [OptionalConstU64],
         rounds_done: u64,
         remaining: u64
@@ -313,24 +374,24 @@ public machine compute_entry_pre_escape_indices(
 )
     requires inst_count <= insts.length
 {
-    let out_len: u64 = first_escape_out.length;
-    init_loop(first_escape_out, out_len, inst_count, 0u64);
+    let output_length: u64 = first_escape_out.length;
+    init_loop(first_escape_out, output_length, inst_count, 0u64);
     scan_loop(insts, inst_count, local_addr, first_escape_out, 0u64);
 
     machine init_loop(
-        out: @mutable [u64],
+        output: @mutable [u64],
         byte_length: u64,
-        default_val: u64,
+        default_value: u64,
         index: u64
     )
-        requires byte_length <= out.length && index <= byte_length
+        requires byte_length <= output.length && index <= byte_length
         terminates by byte_length - index
     {
         match (index < byte_length) {
             false -> done(),
             true -> {
-                out[index] = default_val;
-                init_loop(out, byte_length, default_val, index + 1u64)
+                output[index] = default_value;
+                init_loop(output, byte_length, default_value, index + 1u64)
             }
         };
 
@@ -339,52 +400,52 @@ public machine compute_entry_pre_escape_indices(
     }
 
     machine record_escape(
-        out: @mutable [u64],
-        slot_idx: u64,
+        output: @mutable [u64],
+        slot_index: u64,
         i_pos: u64
     ) {
-        match slot_idx < out.length && i_pos < out[slot_idx] {
+        match slot_index < output.length && i_pos < output[slot_index] {
             true -> {
-                out[slot_idx] = i_pos;
+                output[slot_index] = i_pos;
             },
             false -> {}
         };
     }
 
     machine scan_loop(
-        insts: @[DseInstruction],
-        inst_count: u64,
-        local_addr: @[LocalAddrOrigin],
-        out: @mutable [u64],
+        instructions: @[DseInstruction],
+        instruction_count: u64,
+        local_address: @[LocalAddrOrigin],
+        output: @mutable [u64],
         i_pos: u64
     )
-        requires inst_count <= insts.length && i_pos <= inst_count
-        terminates by inst_count - i_pos
+        requires instruction_count <= instructions.length && i_pos <= instruction_count
+        terminates by instruction_count - i_pos
     {
-        match (i_pos < inst_count) {
+        match (i_pos < instruction_count) {
             false -> done(),
             true -> {
-                let inst: DseInstruction = insts[i_pos];
-                match inst.kind == DSE_INST_DIRECT_OTHER_LOCAL_SLOT && inst.has_slot {
-                    true -> record_escape(out, inst.slot_index as u64, i_pos),
+                let instruction: DseInstruction = instructions[i_pos];
+                match instruction.kind == DSE_INST_DIRECT_OTHER_LOCAL_SLOT && instruction.has_slot {
+                    true -> record_escape(output, instruction.slot_index as u64, i_pos),
                     false -> {}
                 };
-                let is_safe_addr_inst: bool8 = inst.kind == DSE_INST_COPY_OR_OFFSET || inst.kind == DSE_INST_ZERO_BYTES || inst.kind == DSE_INST_COPY_BYTES
-                    || inst.kind == DSE_INST_LOCAL_LOAD || inst.kind == DSE_INST_LOCAL_STORE;
+                let is_safe_address_instruction: bool8 = instruction.kind == DSE_INST_COPY_OR_OFFSET || instruction.kind == DSE_INST_ZERO_BYTES
+                    || instruction.kind == DSE_INST_COPY_BYTES || instruction.kind == DSE_INST_LOCAL_LOAD || instruction.kind == DSE_INST_LOCAL_STORE;
                 // Operand 0: safe if `is_safe_addr_inst`.
-                let op0_idx: u64 = inst.op0_vreg as u64;
-                match inst.op0_is_use && !is_safe_addr_inst && op0_idx < local_addr.length && local_addr[op0_idx].is_some {
-                    true -> record_escape(out, local_addr[op0_idx].slot_index as u64, i_pos),
+                let op0_index: u64 = instruction.op0_vreg as u64;
+                match instruction.op0_is_use && !is_safe_address_instruction && op0_index < local_address.length && local_address[op0_index].is_some {
+                    true -> record_escape(output, local_address[op0_index].slot_index as u64, i_pos),
                     false -> {}
                 };
                 // Operand 1: safe only for `CopyBytes` dst operand.
-                let op1_idx: u64 = inst.op1_vreg as u64;
-                let op1_safe: bool8 = inst.kind == DSE_INST_COPY_BYTES;
-                match inst.op1_is_use && !op1_safe && op1_idx < local_addr.length && local_addr[op1_idx].is_some {
-                    true -> record_escape(out, local_addr[op1_idx].slot_index as u64, i_pos),
+                let op1_index: u64 = instruction.op1_vreg as u64;
+                let op1_safe: bool8 = instruction.kind == DSE_INST_COPY_BYTES;
+                match instruction.op1_is_use && !op1_safe && op1_index < local_address.length && local_address[op1_index].is_some {
+                    true -> record_escape(output, local_address[op1_index].slot_index as u64, i_pos),
                     false -> {}
                 };
-                scan_loop(insts, inst_count, local_addr, out, i_pos + 1u64)
+                scan_loop(instructions, instruction_count, local_address, output, i_pos + 1u64)
             }
         };
 
@@ -396,8 +457,8 @@ public machine compute_entry_pre_escape_indices(
 machine slot_has_overlapping_read(
     slot_reads: @[ReadByteRange],
     slot_index: u32,
-    start_off: u32,
-    end_off: u32,
+    start_offset: u32,
+    end_offset: u32,
     scan_index: u64
 ) -> bool8
     requires scan_index <= slot_reads.length
@@ -407,10 +468,10 @@ machine slot_has_overlapping_read(
         false -> false,
         true -> {
             let range_value: ReadByteRange = slot_reads[scan_index];
-            match range_value.slot_index == slot_index && range_value.start_offset < range_value.end_offset && start_off < end_off && range_value.start_offset < end_off
-                    && start_off < range_value.end_offset {
+            match range_value.slot_index == slot_index && range_value.start_offset < range_value.end_offset && start_offset < end_offset && range_value.start_offset < end_offset
+                    && start_offset < range_value.end_offset {
                 true -> true,
-                false -> slot_has_overlapping_read(slot_reads, slot_index, start_off, end_off, scan_index + 1u64)
+                false -> slot_has_overlapping_read(slot_reads, slot_index, start_offset, end_offset, scan_index + 1u64)
             }
         }
     };
@@ -418,26 +479,26 @@ machine slot_has_overlapping_read(
 }
 
 machine retain_written_not_slot(
-    written: @mutable [|lsf|::WrittenByteRange],
+    written: @mutable [|local_slot_forwarding|::WrittenByteRange],
     count: u64,
     drop_slot: u32,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
     requires count <= written.length
-    requires write_idx <= read_idx && read_idx <= count
+    requires write_index <= read_index && read_index <= count
     ensures result <= written.length
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    let outcome: u64 = match (read_idx < count) {
-        false -> write_idx,
+    let outcome: u64 = match (read_index < count) {
+        false -> write_index,
         true -> {
-            let entry: |lsf|::WrittenByteRange = written[read_idx];
+            let entry: |local_slot_forwarding|::WrittenByteRange = written[read_index];
             match entry.slot_id == drop_slot {
-                true -> retain_written_not_slot(written, count, drop_slot, read_idx + 1u64, write_idx),
+                true -> retain_written_not_slot(written, count, drop_slot, read_index + 1u64, write_index),
                 false -> {
-                    written[write_idx] = entry;
-                    retain_written_not_slot(written, count, drop_slot, read_idx + 1u64, write_idx + 1u64)
+                    written[write_index] = entry;
+                    retain_written_not_slot(written, count, drop_slot, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -446,30 +507,30 @@ machine retain_written_not_slot(
 }
 
 machine retain_written_non_overlapping(
-    written: @mutable [|lsf|::WrittenByteRange],
+    written: @mutable [|local_slot_forwarding|::WrittenByteRange],
     count: u64,
     slot_id: u32,
     r_start: u32,
     r_end: u32,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
     requires count <= written.length
-    requires write_idx <= read_idx && read_idx <= count
+    requires write_index <= read_index && read_index <= count
     ensures result <= written.length
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    let outcome: u64 = match (read_idx < count) {
-        false -> write_idx,
+    let outcome: u64 = match (read_index < count) {
+        false -> write_index,
         true -> {
-            let entry: |lsf|::WrittenByteRange = written[read_idx];
+            let entry: |local_slot_forwarding|::WrittenByteRange = written[read_index];
             let drop_entry: bool8 = entry.start_offset >= entry.end_offset || (entry.slot_id == slot_id && r_start < r_end && entry.start_offset < r_end
                 && r_start < entry.end_offset);
             match drop_entry {
-                true -> retain_written_non_overlapping(written, count, slot_id, r_start, r_end, read_idx + 1u64, write_idx),
+                true -> retain_written_non_overlapping(written, count, slot_id, r_start, r_end, read_index + 1u64, write_index),
                 false -> {
-                    written[write_idx] = entry;
-                    retain_written_non_overlapping(written, count, slot_id, r_start, r_end, read_idx + 1u64, write_idx + 1u64)
+                    written[write_index] = entry;
+                    retain_written_non_overlapping(written, count, slot_id, r_start, r_end, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -478,16 +539,16 @@ machine retain_written_non_overlapping(
 }
 
 machine retain_written_if_src(
-    written: @mutable [|lsf|::WrittenByteRange],
+    written: @mutable [|local_slot_forwarding|::WrittenByteRange],
     count: u64,
-    has_src_slot: bool8,
-    src_slot_index: u32
+    has_source_slot: bool8,
+    source_slot_index: u32
 ) -> u64
     requires count <= written.length
     ensures result <= written.length
 {
-    transition has_src_slot {
-        true -> retain_written_not_slot(written, count, src_slot_index, 0u64, 0u64),
+    transition has_source_slot {
+        true -> retain_written_not_slot(written, count, source_slot_index, 0u64, 0u64),
         false -> count
     }
 }
@@ -506,8 +567,8 @@ public machine eliminate_dead_stores_in_block_into(
     addr_clean: @[bool8],
     slot_reads: @[ReadByteRange],
     has_protected_origin: @[bool8],
-    written_scratch: @mutable [|lsf|::WrittenByteRange],
-    clipped_scratch: @mutable [|lsf|::ClippedInterval],
+    written_scratch: @mutable [|local_slot_forwarding|::WrittenByteRange],
+    clipped_scratch: @mutable [|local_slot_forwarding|::ClippedInterval],
     deleted_out: @mutable [bool8]
 ) -> DseBlockResult
     requires inst_count <= insts.length
@@ -537,22 +598,22 @@ public machine eliminate_dead_stores_in_block_into(
     )
 
     machine maybe_push_written(
-        written: @mutable [|lsf|::WrittenByteRange],
+        written: @mutable [|local_slot_forwarding|::WrittenByteRange],
         count: u64,
         do_push: bool8,
         slot_id: u32,
-        start_off: u32,
-        end_off: u32
+        start_offset: u32,
+        end_offset: u32
     ) -> u64
         requires count <= written.length
         ensures result <= written.length
     {
         let outcome: u64 = match do_push && count < written.length {
             true -> {
-                written[count] = |lsf|::WrittenByteRange {
+                written[count] = |local_slot_forwarding|::WrittenByteRange {
                     slot_id: slot_id,
-                    start_offset: start_off,
-                    end_offset: end_off
+                    start_offset: start_offset,
+                    end_offset: end_offset
                 };
                 count + 1u64
             },
@@ -562,21 +623,21 @@ public machine eliminate_dead_stores_in_block_into(
     }
 
     machine push_written(
-        written: @mutable [|lsf|::WrittenByteRange],
+        written: @mutable [|local_slot_forwarding|::WrittenByteRange],
         count: u64,
         slot_id: u32,
-        start_off: u32,
-        end_off: u32
+        start_offset: u32,
+        end_offset: u32
     ) -> u64
         requires count <= written.length
         ensures result <= written.length
     {
         let outcome: u64 = match count < written.length {
             true -> {
-                written[count] = |lsf|::WrittenByteRange {
+                written[count] = |local_slot_forwarding|::WrittenByteRange {
                     slot_id: slot_id,
-                    start_offset: start_off,
-                    end_offset: end_off
+                    start_offset: start_offset,
+                    end_offset: end_offset
                 };
                 count + 1u64
             },
@@ -586,29 +647,29 @@ public machine eliminate_dead_stores_in_block_into(
     }
 
     machine step(
-        insts: @[DseInstruction],
-        inst_count: u64,
+        instructions: @[DseInstruction],
+        instruction_count: u64,
         term_accepts_prov: bool8,
-        has_host_inst: bool8,
+        has_host_instruction: bool8,
         can_merge_prov: bool8,
         is_entry_pre_escape_block: bool8,
         entry_first_escape: @[u64],
         escaped: @[bool8],
         never_elide: @[bool8],
-        addr_clean: @[bool8],
+        address_clean: @[bool8],
         slot_reads: @[ReadByteRange],
         has_protected_origin: @[bool8],
-        written: @mutable [|lsf|::WrittenByteRange],
-        clipped: @mutable [|lsf|::ClippedInterval],
-        deleted_out: @mutable [bool8],
+        written: @mutable [|local_slot_forwarding|::WrittenByteRange],
+        clipped: @mutable [|local_slot_forwarding|::ClippedInterval],
+        deleted_output: @mutable [bool8],
         remaining: u64,
         written_count: u64,
         deleted_stores: u64,
         merged_term: u64,
         merged_host: u64
     ) -> DseBlockResult
-        requires inst_count <= insts.length
-        requires remaining <= inst_count
+        requires instruction_count <= instructions.length
+        requires remaining <= instruction_count
         requires written_count <= written.length
         terminates by remaining
     {
@@ -620,25 +681,25 @@ public machine eliminate_dead_stores_in_block_into(
                 },
             false -> {
                 let i_pos: u64 = remaining - 1u64;
-                let inst: DseInstruction = insts[i_pos];
-                match (inst.kind == DSE_INST_CALL_OR_BARRIER) {
+                let instruction: DseInstruction = instructions[i_pos];
+                match (instruction.kind == DSE_INST_CALL_OR_BARRIER) {
                     true ->
                         step(
-                            insts,
-                            inst_count,
+                            instructions,
+                            instruction_count,
                             term_accepts_prov,
-                            has_host_inst,
+                            has_host_instruction,
                             can_merge_prov,
                             is_entry_pre_escape_block,
                             entry_first_escape,
                             escaped,
                             never_elide,
-                            addr_clean,
+                            address_clean,
                             slot_reads,
                             has_protected_origin,
                             written,
                             clipped,
-                            deleted_out,
+                            deleted_output,
                             i_pos,
                             0u64,
                             deleted_stores,
@@ -646,39 +707,40 @@ public machine eliminate_dead_stores_in_block_into(
                             merged_host
                         ),
                     false -> {
-                        match (inst.kind == DSE_INST_COPY_BYTES) {
+                        match (instruction.kind == DSE_INST_COPY_BYTES) {
                             true -> {
-                                let after_kill: u64 = retain_written_if_src(written, written_count, inst.has_src_slot, inst.src_slot_index);
-                                let dst_s: u64 = inst.slot_index as u64;
-                                let dst_pre_escape: bool8 = is_entry_pre_escape_block && dst_s < entry_first_escape.length && i_pos < entry_first_escape[dst_s];
-                                let can_push_copy: bool8 = inst.has_slot && !(inst.has_src_slot && inst.src_slot_index == inst.slot_index) && !flag_at_conservative(
-                                    never_elide,
-                                    dst_s
-                                ) && flag_at(addr_clean, dst_s) && (!flag_at_conservative(escaped, dst_s) || dst_pre_escape) && inst.start_offset < inst.end_offset;
+                                let after_kill: u64 = retain_written_if_src(written, written_count, instruction.has_src_slot, instruction.src_slot_index);
+                                let destination_s: u64 = instruction.slot_index as u64;
+                                let destination_pre_escape: bool8 = is_entry_pre_escape_block && destination_s < entry_first_escape.length && i_pos < entry_first_escape[destination_s];
+                                let can_push_copy: bool8 = instruction.has_slot && !(instruction.has_src_slot && instruction.src_slot_index == instruction.slot_index)
+                                    && !flag_at_conservative(never_elide, destination_s) && flag_at(address_clean, destination_s) && (!flag_at_conservative(
+                                    escaped,
+                                    destination_s
+                                ) || destination_pre_escape) && instruction.start_offset < instruction.end_offset;
                                 let next_written: u64 = maybe_push_written(
                                     written,
                                     after_kill,
                                     can_push_copy,
-                                    inst.slot_index,
-                                    inst.start_offset,
-                                    inst.end_offset
+                                    instruction.slot_index,
+                                    instruction.start_offset,
+                                    instruction.end_offset
                                 );
                                 step(
-                                    insts,
-                                    inst_count,
+                                    instructions,
+                                    instruction_count,
                                     term_accepts_prov,
-                                    has_host_inst,
+                                    has_host_instruction,
                                     can_merge_prov,
                                     is_entry_pre_escape_block,
                                     entry_first_escape,
                                     escaped,
                                     never_elide,
-                                    addr_clean,
+                                    address_clean,
                                     slot_reads,
                                     has_protected_origin,
                                     written,
                                     clipped,
-                                    deleted_out,
+                                    deleted_output,
                                     i_pos,
                                     next_written,
                                     deleted_stores,
@@ -687,33 +749,33 @@ public machine eliminate_dead_stores_in_block_into(
                                 )
                             },
                             false -> {
-                                match (inst.kind == DSE_INST_LOCAL_LOAD && inst.has_slot) {
+                                match (instruction.kind == DSE_INST_LOCAL_LOAD && instruction.has_slot) {
                                     true -> {
                                         let next_written: u64 = retain_written_non_overlapping(
                                             written,
                                             written_count,
-                                            inst.slot_index,
-                                            inst.start_offset,
-                                            inst.end_offset,
+                                            instruction.slot_index,
+                                            instruction.start_offset,
+                                            instruction.end_offset,
                                             0u64,
                                             0u64
                                         );
                                         step(
-                                            insts,
-                                            inst_count,
+                                            instructions,
+                                            instruction_count,
                                             term_accepts_prov,
-                                            has_host_inst,
+                                            has_host_instruction,
                                             can_merge_prov,
                                             is_entry_pre_escape_block,
                                             entry_first_escape,
                                             escaped,
                                             never_elide,
-                                            addr_clean,
+                                            address_clean,
                                             slot_reads,
                                             has_protected_origin,
                                             written,
                                             clipped,
-                                            deleted_out,
+                                            deleted_output,
                                             i_pos,
                                             next_written,
                                             deleted_stores,
@@ -722,26 +784,26 @@ public machine eliminate_dead_stores_in_block_into(
                                         )
                                     },
                                     false -> {
-                                        let is_store: bool8 = (inst.kind == DSE_INST_LOCAL_STORE || inst.kind == DSE_INST_ZERO_BYTES) && inst.has_slot
-                                            && inst.start_offset < inst.end_offset;
+                                        let is_store: bool8 = (instruction.kind == DSE_INST_LOCAL_STORE || instruction.kind == DSE_INST_ZERO_BYTES)
+                                            && instruction.has_slot && instruction.start_offset < instruction.end_offset;
                                         match is_store {
                                             false ->
                                                 step(
-                                                    insts,
-                                                    inst_count,
+                                                    instructions,
+                                                    instruction_count,
                                                     term_accepts_prov,
-                                                    has_host_inst,
+                                                    has_host_instruction,
                                                     can_merge_prov,
                                                     is_entry_pre_escape_block,
                                                     entry_first_escape,
                                                     escaped,
                                                     never_elide,
-                                                    addr_clean,
+                                                    address_clean,
                                                     slot_reads,
                                                     has_protected_origin,
                                                     written,
                                                     clipped,
-                                                    deleted_out,
+                                                    deleted_output,
                                                     i_pos,
                                                     written_count,
                                                     deleted_stores,
@@ -749,28 +811,28 @@ public machine eliminate_dead_stores_in_block_into(
                                                     merged_host
                                                 ),
                                             true -> {
-                                                let s_idx: u64 = inst.slot_index as u64;
+                                                let s_idx: u64 = instruction.slot_index as u64;
                                                 let non_escaping: bool8 = !flag_at_conservative(escaped, s_idx);
-                                                let entry_pre: bool8 = !flag_at_conservative(never_elide, s_idx) && flag_at(addr_clean, s_idx)
+                                                let entry_pre: bool8 = !flag_at_conservative(never_elide, s_idx) && flag_at(address_clean, s_idx)
                                                     && is_entry_pre_escape_block && s_idx < entry_first_escape.length && i_pos < entry_first_escape[s_idx];
                                                 match (non_escaping || entry_pre) {
                                                     false ->
                                                         step(
-                                                            insts,
-                                                            inst_count,
+                                                            instructions,
+                                                            instruction_count,
                                                             term_accepts_prov,
-                                                            has_host_inst,
+                                                            has_host_instruction,
                                                             can_merge_prov,
                                                             is_entry_pre_escape_block,
                                                             entry_first_escape,
                                                             escaped,
                                                             never_elide,
-                                                            addr_clean,
+                                                            address_clean,
                                                             slot_reads,
                                                             has_protected_origin,
                                                             written,
                                                             clipped,
-                                                            deleted_out,
+                                                            deleted_output,
                                                             i_pos,
                                                             written_count,
                                                             deleted_stores,
@@ -780,27 +842,28 @@ public machine eliminate_dead_stores_in_block_into(
                                                     true -> {
                                                         let dead_unread: bool8 = non_escaping && !slot_has_overlapping_read(
                                                             slot_reads,
-                                                            inst.slot_index,
-                                                            inst.start_offset,
-                                                            inst.end_offset,
+                                                            instruction.slot_index,
+                                                            instruction.start_offset,
+                                                            instruction.end_offset,
                                                             0u64
                                                         );
-                                                        let dead_overwritten: bool8 = |lsf|::is_range_covered_into(
+                                                        let dead_overwritten: bool8 = |local_slot_forwarding|::is_range_covered_into(
                                                             @written[..written_count],
-                                                            inst.slot_index,
-                                                            inst.start_offset,
-                                                            inst.end_offset,
+                                                            instruction.slot_index,
+                                                            instruction.start_offset,
+                                                            instruction.end_offset,
                                                             clipped
                                                         );
-                                                        let is_zero_bytes: bool8 = inst.kind == DSE_INST_ZERO_BYTES;
-                                                        let clobbers_ok: bool8 = !inst.has_clobbers || is_zero_bytes;
-                                                        let id_slot: u64 = inst.inst_id as u64;
-                                                        let can_delete: bool8 = id_slot < deleted_out.length && (dead_unread || dead_overwritten)
-                                                            && clobbers_ok && !inst.has_implicits && !flag_at_conservative(has_protected_origin, id_slot)
-                                                            && !inst.is_foreign_call_op && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance);
+                                                        let is_zero_bytes: bool8 = instruction.kind == DSE_INST_ZERO_BYTES;
+                                                        let clobbers_ok: bool8 = !instruction.has_clobbers || is_zero_bytes;
+                                                        let id_slot: u64 = instruction.inst_id as u64;
+                                                        let can_delete: bool8 = id_slot < deleted_output.length && (dead_unread || dead_overwritten)
+                                                            && clobbers_ok && !instruction.has_implicits && !flag_at_conservative(has_protected_origin, id_slot)
+                                                            && !instruction.is_foreign_call_op && !instruction.has_provenance_edges && (can_merge_prov
+                                                            || !instruction.has_nonempty_provenance);
                                                         match can_delete {
                                                             true -> {
-                                                                deleted_out[id_slot] = true;
+                                                                deleted_output[id_slot] = true;
                                                                 let next_del: u64 = match deleted_stores < NO_U64 {
                                                                     true -> deleted_stores + 1u64,
                                                                     false -> deleted_stores
@@ -809,26 +872,26 @@ public machine eliminate_dead_stores_in_block_into(
                                                                     true -> merged_term + 1u64,
                                                                     false -> merged_term
                                                                 };
-                                                                let next_host: u64 = match !term_accepts_prov && has_host_inst && merged_host < NO_U64 {
+                                                                let next_host: u64 = match !term_accepts_prov && has_host_instruction && merged_host < NO_U64 {
                                                                     true -> merged_host + 1u64,
                                                                     false -> merged_host
                                                                 };
                                                                 step(
-                                                                    insts,
-                                                                    inst_count,
+                                                                    instructions,
+                                                                    instruction_count,
                                                                     term_accepts_prov,
-                                                                    has_host_inst,
+                                                                    has_host_instruction,
                                                                     can_merge_prov,
                                                                     is_entry_pre_escape_block,
                                                                     entry_first_escape,
                                                                     escaped,
                                                                     never_elide,
-                                                                    addr_clean,
+                                                                    address_clean,
                                                                     slot_reads,
                                                                     has_protected_origin,
                                                                     written,
                                                                     clipped,
-                                                                    deleted_out,
+                                                                    deleted_output,
                                                                     i_pos,
                                                                     written_count,
                                                                     next_del,
@@ -840,26 +903,26 @@ public machine eliminate_dead_stores_in_block_into(
                                                                 let next_written: u64 = push_written(
                                                                     written,
                                                                     written_count,
-                                                                    inst.slot_index,
-                                                                    inst.start_offset,
-                                                                    inst.end_offset
+                                                                    instruction.slot_index,
+                                                                    instruction.start_offset,
+                                                                    instruction.end_offset
                                                                 );
                                                                 step(
-                                                                    insts,
-                                                                    inst_count,
+                                                                    instructions,
+                                                                    instruction_count,
                                                                     term_accepts_prov,
-                                                                    has_host_inst,
+                                                                    has_host_instruction,
                                                                     can_merge_prov,
                                                                     is_entry_pre_escape_block,
                                                                     entry_first_escape,
                                                                     escaped,
                                                                     never_elide,
-                                                                    addr_clean,
+                                                                    address_clean,
                                                                     slot_reads,
                                                                     has_protected_origin,
                                                                     written,
                                                                     clipped,
-                                                                    deleted_out,
+                                                                    deleted_output,
                                                                     i_pos,
                                                                     next_written,
                                                                     deleted_stores,
@@ -956,9 +1019,9 @@ public machine cleanup_dead_pure_producers_in_block(
 
     machine decrement_use(
         live_uses: @mutable [u32],
-        vreg: u32
+        virtual_register: u32
     ) {
-        let slot: u64 = vreg as u64;
+        let slot: u64 = virtual_register as u64;
         match slot < live_uses.length && live_uses[slot] > 0u32 {
             true -> {
                 live_uses[slot] = live_uses[slot] - 1u32;
@@ -968,11 +1031,11 @@ public machine cleanup_dead_pure_producers_in_block(
     }
 
     machine step(
-        insts: @[DseInstruction],
-        inst_count: u64,
+        instructions: @[DseInstruction],
+        instruction_count: u64,
         can_merge_prov: bool8,
-        is_ssa_vreg: @[bool8],
-        is_entry_fixed_vreg: @[bool8],
+        is_ssa_virtual_register: @[bool8],
+        is_entry_fixed_virtual_register: @[bool8],
         edge_transported: @[bool8],
         origin_attachments: @[OriginAttachment],
         live_uses: @mutable [u32],
@@ -980,33 +1043,36 @@ public machine cleanup_dead_pure_producers_in_block(
         remaining: u64,
         cleaned_count: u64
     ) -> u64
-        requires inst_count <= insts.length && remaining <= inst_count
+        requires instruction_count <= instructions.length && remaining <= instruction_count
         terminates by remaining
     {
         let outcome: u64 = match (remaining == 0u64) {
             true -> cleaned_count,
             false -> {
                 let i_pos: u64 = remaining - 1u64;
-                let inst: DseInstruction = insts[i_pos];
-                let id_slot: u64 = inst.inst_id as u64;
+                let instruction: DseInstruction = instructions[i_pos];
+                let id_slot: u64 = instruction.inst_id as u64;
                 let already_deleted: bool8 = flag_at(deleted, id_slot);
-                let is_pure_producer: bool8 = inst.kind == DSE_INST_PURE_PRODUCER_1OP || inst.kind == DSE_INST_PURE_PRODUCER_2OP;
-                let def_slot: u64 = inst.def_vreg as u64;
-                let zero_uses: bool8 = def_slot < live_uses.length && live_uses[def_slot] == 0u32;
-                let eligible: bool8 = id_slot < deleted.length && !already_deleted && !inst.is_foreign_call_op && is_pure_producer && zero_uses
-                    && flag_at(is_ssa_vreg, def_slot) && !flag_at_conservative(is_entry_fixed_vreg, def_slot) && !flag_at_conservative(
-                    edge_transported,
-                    def_slot
-                ) && !inst.has_clobbers && !inst.has_implicits && !inst.has_mem_accesses && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance)
-                    && !has_other_live_origin_fast(origin_attachments, inst.inst_id, inst.def_vreg, @live_uses[..]);
+                let is_pure_producer: bool8 = instruction.kind == DSE_INST_PURE_PRODUCER_1OP || instruction.kind == DSE_INST_PURE_PRODUCER_2OP;
+                let definition_slot: u64 = instruction.def_vreg as u64;
+                let zero_uses: bool8 = definition_slot < live_uses.length && live_uses[definition_slot] == 0u32;
+                let eligible: bool8 = id_slot < deleted.length && !already_deleted && !instruction.is_foreign_call_op && is_pure_producer && zero_uses
+                    && flag_at(is_ssa_virtual_register, definition_slot) && !flag_at_conservative(is_entry_fixed_virtual_register, definition_slot)
+                    && !flag_at_conservative(edge_transported, definition_slot) && !instruction.has_clobbers && !instruction.has_implicits && !instruction.has_mem_accesses
+                    && !instruction.has_provenance_edges && (can_merge_prov || !instruction.has_nonempty_provenance) && !has_other_live_origin_fast(
+                    origin_attachments,
+                    instruction.inst_id,
+                    instruction.def_vreg,
+                    @live_uses[..]
+                );
                 match eligible {
                     false ->
                         step(
-                            insts,
-                            inst_count,
+                            instructions,
+                            instruction_count,
                             can_merge_prov,
-                            is_ssa_vreg,
-                            is_entry_fixed_vreg,
+                            is_ssa_virtual_register,
+                            is_entry_fixed_virtual_register,
                             edge_transported,
                             origin_attachments,
                             live_uses,
@@ -1016,8 +1082,8 @@ public machine cleanup_dead_pure_producers_in_block(
                         ),
                     true -> {
                         deleted[id_slot] = true;
-                        match inst.kind == DSE_INST_PURE_PRODUCER_2OP && inst.op0_is_use {
-                            true -> decrement_use(live_uses, inst.op0_vreg),
+                        match instruction.kind == DSE_INST_PURE_PRODUCER_2OP && instruction.op0_is_use {
+                            true -> decrement_use(live_uses, instruction.op0_vreg),
                             false -> {}
                         };
                         let next_cleaned: u64 = match cleaned_count < NO_U64 {
@@ -1025,11 +1091,11 @@ public machine cleanup_dead_pure_producers_in_block(
                             false -> cleaned_count
                         };
                         step(
-                            insts,
-                            inst_count,
+                            instructions,
+                            instruction_count,
                             can_merge_prov,
-                            is_ssa_vreg,
-                            is_entry_fixed_vreg,
+                            is_ssa_virtual_register,
+                            is_entry_fixed_virtual_register,
                             edge_transported,
                             origin_attachments,
                             live_uses,

@@ -1,6 +1,6 @@
 use selection_reconciliation_and_groups.omg;
-use statement_selections.omg as ss;
-use authored_selection_ledger.omg as ep;
+use statement_selections.omg;
+use authored_selection_ledger.omg;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()
@@ -350,23 +350,23 @@ public machine test_statement_call_and_cohort_gating()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
 {
-    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(5u32, 5u32, true, false), true);
-    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, true), true);
-    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, false), false);
-    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, false, false), true);
+    assert_equal_bool(|statement_selections|::machine_ordinal_in_selection_cohort(5u32, 5u32, true, false), true);
+    assert_equal_bool(|statement_selections|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, true), true);
+    assert_equal_bool(|statement_selections|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, false), false);
+    assert_equal_bool(|statement_selections|::machine_ordinal_in_selection_cohort(2u32, 5u32, false, false), true);
 
-    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, false, 10u32, 20u32), true);
-    assert_equal_bool(|ss|::call_statement_needs_authored_selection(false, false, false, 10u32, 20u32), false);
-    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, true, false, 10u32, 20u32), false);
-    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, true, 10u32, 20u32), false);
-    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, false, 10u32, 10u32), false);
+    assert_equal_bool(|statement_selections|::call_statement_needs_authored_selection(true, false, false, 10u32, 20u32), true);
+    assert_equal_bool(|statement_selections|::call_statement_needs_authored_selection(false, false, false, 10u32, 20u32), false);
+    assert_equal_bool(|statement_selections|::call_statement_needs_authored_selection(true, true, false, 10u32, 20u32), false);
+    assert_equal_bool(|statement_selections|::call_statement_needs_authored_selection(true, false, true, 10u32, 20u32), false);
+    assert_equal_bool(|statement_selections|::call_statement_needs_authored_selection(true, false, false, 10u32, 10u32), false);
 
-    assert_equal_bool(|ss|::transition_target_needs_authored_selection(true, false, 4u32, 9u32), true);
-    assert_equal_bool(|ss|::transition_target_needs_authored_selection(false, false, 4u32, 9u32), false);
-    assert_equal_bool(|ss|::call_needs_static_site_collection(0u32, 0u32), false);
-    assert_equal_bool(|ss|::call_needs_static_site_collection(1u32, 0u32), true);
-    assert_equal_bool(|ss|::validate_conformance_reference_selection(true, true), true);
-    assert_equal_bool(|ss|::validate_conformance_reference_selection(true, false), false);
+    assert_equal_bool(|statement_selections|::transition_target_needs_authored_selection(true, false, 4u32, 9u32), true);
+    assert_equal_bool(|statement_selections|::transition_target_needs_authored_selection(false, false, 4u32, 9u32), false);
+    assert_equal_bool(|statement_selections|::call_needs_static_site_collection(0u32, 0u32), false);
+    assert_equal_bool(|statement_selections|::call_needs_static_site_collection(1u32, 0u32), true);
+    assert_equal_bool(|statement_selections|::validate_conformance_reference_selection(true, true), true);
+    assert_equal_bool(|statement_selections|::validate_conformance_reference_selection(true, false), false);
 }
 
 // 6. Existing occurrence lookup handles active-cohort call reclassification, intrinsic conflicts, and duplicates.
@@ -374,47 +374,47 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
 {
-    mutable entries: [|ss|::ExistingSelectionEntry; 3];
+    mutable entries: [|statement_selections|::ExistingSelectionEntry; 3];
     // Entry 0: old unselected cohort call symbol 10 at span 100.
-    entries[0u64] = |ss|::ExistingSelectionEntry {
+    entries[0u64] = |statement_selections|::ExistingSelectionEntry {
         occurrence_id: 50u32,
         source_span_key: 100u64,
-        kind: |ss|::KIND_CALL,
+        kind: |statement_selections|::KIND_CALL,
         exposure: 0u8,
         compiler_partition: 0u32,
-        target_kind: |ss|::SEL_TARGET_RESOLVED,
+        target_kind: |statement_selections|::SEL_TARGET_RESOLVED,
         target_symbol: 10u32,
         source_is_selected: false
     };
     // Entry 1: intrinsic selection at span 200.
-    entries[1u64] = |ss|::ExistingSelectionEntry {
+    entries[1u64] = |statement_selections|::ExistingSelectionEntry {
         occurrence_id: 51u32,
         source_span_key: 200u64,
-        kind: |ss|::KIND_CALL,
+        kind: |statement_selections|::KIND_CALL,
         exposure: 0u8,
         compiler_partition: 0u32,
-        target_kind: |ss|::SEL_TARGET_INTRINSIC,
+        target_kind: |statement_selections|::SEL_TARGET_INTRINSIC,
         target_symbol: 0u32,
         source_is_selected: true
     };
     // Entry 2: active selected call symbol 20 at span 100.
-    entries[2u64] = |ss|::ExistingSelectionEntry {
+    entries[2u64] = |statement_selections|::ExistingSelectionEntry {
         occurrence_id: 52u32,
         source_span_key: 100u64,
-        kind: |ss|::KIND_CALL,
+        kind: |statement_selections|::KIND_CALL,
         exposure: 0u8,
         compiler_partition: 0u32,
-        target_kind: |ss|::SEL_TARGET_RESOLVED,
+        target_kind: |statement_selections|::SEL_TARGET_RESOLVED,
         target_symbol: 20u32,
         source_is_selected: true
     };
 
     // Active selected machine symbol 20 skips unselected entry 0 and finds entry 2 (occurrence 52).
-    let reclass: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+    let reclass: |statement_selections|::ExistingLookupResult = |statement_selections|::lookup_existing_statement_occurrence(
         @entries[..],
-        |ss|::ExistingLookupQuery {
+        |statement_selections|::ExistingLookupQuery {
             source_span_key: 100u64,
-            kind: |ss|::KIND_CALL,
+            kind: |statement_selections|::KIND_CALL,
             has_exposure_filter: true,
             exposure: 0u8,
             compiler_partition: 0u32,
@@ -424,15 +424,15 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
             candidate_source_is_selected: true
         }
     );
-    assert_equal_u8(reclass.status, |ss|::EXISTING_STATUS_FOUND);
+    assert_equal_u8(reclass.status, |statement_selections|::EXISTING_STATUS_FOUND);
     assert_equal_u32(reclass.occurrence_id, 52u32);
 
     // Intrinsic conflict at span 200 must refuse.
-    let intrinsic_err: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+    let intrinsic_err: |statement_selections|::ExistingLookupResult = |statement_selections|::lookup_existing_statement_occurrence(
         @entries[..],
-        |ss|::ExistingLookupQuery {
+        |statement_selections|::ExistingLookupQuery {
             source_span_key: 200u64,
-            kind: |ss|::KIND_CALL,
+            kind: |statement_selections|::KIND_CALL,
             has_exposure_filter: true,
             exposure: 0u8,
             compiler_partition: 0u32,
@@ -442,14 +442,14 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
             candidate_source_is_selected: true
         }
     );
-    assert_equal_u8(intrinsic_err.status, |ss|::EXISTING_ERR_INTRINSIC_CONFLICT);
+    assert_equal_u8(intrinsic_err.status, |statement_selections|::EXISTING_ERR_INTRINSIC_CONFLICT);
 
     // Non-machine candidate at span 100 sees both entry 0 and entry 2 -> duplicate error!
-    let dup_err: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+    let dup_err: |statement_selections|::ExistingLookupResult = |statement_selections|::lookup_existing_statement_occurrence(
         @entries[..],
-        |ss|::ExistingLookupQuery {
+        |statement_selections|::ExistingLookupQuery {
             source_span_key: 100u64,
-            kind: |ss|::KIND_CALL,
+            kind: |statement_selections|::KIND_CALL,
             has_exposure_filter: true,
             exposure: 0u8,
             compiler_partition: 0u32,
@@ -459,7 +459,7 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
             candidate_source_is_selected: true
         }
     );
-    assert_equal_u8(dup_err.status, |ss|::EXISTING_ERR_DUPLICATE);
+    assert_equal_u8(dup_err.status, |statement_selections|::EXISTING_ERR_DUPLICATE);
 }
 
 // 7. Unique occurrence appending deduplicates attached static-argument occurrence IDs.
@@ -473,10 +473,10 @@ public machine test_unique_occurrence_append()
     buffer[2u64] = 0u32;
     buffer[3u64] = 0u32;
 
-    let l1: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], 0u32, 7u32);
-    let l2: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l1, 12u32);
-    let l3: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l2, 7u32);
-    let l4: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l3, 19u32);
+    let l1: u32 = |statement_selections|::append_unique_occurrence(@mutable buffer[..], 0u32, 7u32);
+    let l2: u32 = |statement_selections|::append_unique_occurrence(@mutable buffer[..], l1, 12u32);
+    let l3: u32 = |statement_selections|::append_unique_occurrence(@mutable buffer[..], l2, 7u32);
+    let l4: u32 = |statement_selections|::append_unique_occurrence(@mutable buffer[..], l3, 19u32);
     assert_equal_u32(l4, 3u32);
     assert_equal_u32(buffer[0u64], 7u32);
     assert_equal_u32(buffer[1u64], 12u32);
@@ -536,29 +536,29 @@ public machine test_call_candidate_short_circuit_and_static_argument_scan_gate()
     };
     assert_equal_bool(|selection_reconciliation_and_groups|::should_record_authored_call_candidate(layout_query), false);
 
-    let no_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+    let no_arguments: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
         0u64,
         false,
         true
     );
-    assert_equal_bool(no_args.should_scan_static_arguments, false);
-    assert_equal_bool(no_args.defer_call_arguments, false);
+    assert_equal_bool(no_arguments.should_scan_static_arguments, false);
+    assert_equal_bool(no_arguments.defer_call_arguments, false);
 
-    let deferred_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+    let deferred_arguments: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
         2u64,
         false,
         true
     );
-    assert_equal_bool(deferred_args.should_scan_static_arguments, true);
-    assert_equal_bool(deferred_args.defer_call_arguments, true);
+    assert_equal_bool(deferred_arguments.should_scan_static_arguments, true);
+    assert_equal_bool(deferred_arguments.defer_call_arguments, true);
 
-    let resolved_args: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
+    let resolved_arguments: |selection_reconciliation_and_groups|::StaticArgScanDecision = |selection_reconciliation_and_groups|::plan_static_argument_candidate_scan(
         2u64,
         true,
         true
     );
-    assert_equal_bool(resolved_args.should_scan_static_arguments, true);
-    assert_equal_bool(resolved_args.defer_call_arguments, false);
+    assert_equal_bool(resolved_arguments.should_scan_static_arguments, true);
+    assert_equal_bool(resolved_arguments.defer_call_arguments, false);
 }
 
 public machine test_rejects_group_and_trait_closure_capacity_truncation()
@@ -632,10 +632,10 @@ public machine test_wired_authored_selection_ledger_entrypoints()
     crashes? Trap
 {
     mutable filt: |selection_reconciliation_and_groups|::CallCandidateFilterInput;
-    assert_equal_bool(|ep|::authored_selection_should_record_call_candidate(filt), false);
-    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, true), true);
-    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, false), false);
-    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(false, false), true);
+    assert_equal_bool(|authored_selection_ledger|::authored_selection_should_record_call_candidate(filt), false);
+    assert_equal_bool(|authored_selection_ledger|::authored_selection_validate_conformance_reference(true, true), true);
+    assert_equal_bool(|authored_selection_ledger|::authored_selection_validate_conformance_reference(true, false), false);
+    assert_equal_bool(|authored_selection_ledger|::authored_selection_validate_conformance_reference(false, false), true);
 }
 
 // 9. Indexed O(N) candidate grouping and O(M + O) static-operand finalization parity, prime/100% load, dirty scratch, and fail-closed twins.
@@ -650,35 +650,35 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     fill_candidates(@mutable candidates[..], 0u64);
 
     // Reference linear grouping
-    mutable ref_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
-    let ref_res: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates(
+    mutable reference_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
+    let reference_result: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates(
         @custody[..],
         @candidates[..],
-        @mutable ref_groups[..]
+        @mutable reference_groups[..]
     );
-    assert_equal_u32(ref_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
-    assert_equal_u32(ref_res.group_count, 61u32);
+    assert_equal_u32(reference_result.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
+    assert_equal_u32(reference_result.group_count, 61u32);
 
     // Indexed grouping at EXACT 100% load with prime 61-slot table and dirty scratch!
-    mutable idx_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
+    mutable index_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
     mutable dirty_slots: [u32; 61];
     dirty_fill_u32(@mutable dirty_slots[..], 0u64);
-    let idx_res: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+    let index_result: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable idx_groups[..],
+        @mutable index_groups[..],
         @mutable dirty_slots[..]
     );
-    assert_equal_u32(idx_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
-    assert_equal_u32(idx_res.group_count, 61u32);
-    verify_groups_match(@ref_groups[..], @idx_groups[..], 0u64);
+    assert_equal_u32(index_result.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
+    assert_equal_u32(index_result.group_count, 61u32);
+    verify_groups_match(@reference_groups[..], @index_groups[..], 0u64);
 
     // Negative twin: undersized 60-slot hash table fails closed on 61st unique group.
     mutable short_slots: [u32; 60];
-    let short_g: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+    let short_g: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable idx_groups[..],
+        @mutable index_groups[..],
         @mutable short_slots[..]
     );
     assert_equal_u32(short_g.status, |selection_reconciliation_and_groups|::GROUP_STATUS_CAPACITY_EXCEEDED);
@@ -686,46 +686,46 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
 
     // Negative twin: position conflict detected identically by indexed path.
     candidates[61u64].top_level_static_position = 9u32;
-    let pos_err: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+    let position_conflict: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable idx_groups[..],
+        @mutable index_groups[..],
         @mutable dirty_slots[..]
     );
-    assert_equal_u32(pos_err.status, |selection_reconciliation_and_groups|::GROUP_STATUS_POSITION_CONFLICT);
-    assert_equal_u32(pos_err.failing_expression_id, 1000u32);
+    assert_equal_u32(position_conflict.status, |selection_reconciliation_and_groups|::GROUP_STATUS_POSITION_CONFLICT);
+    assert_equal_u32(position_conflict.failing_expression_id, 1000u32);
 
     // O(M + O) static-operand finalization: 72 occurrences (64 static + 8 non-static distractors),
     // prime 29-bucket head table + dirty scratch, verifying exact parity with linear finalization.
-    mutable ref_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
-    mutable idx_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
+    mutable reference_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
+    mutable index_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
     mutable operands: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 64];
-    fill_static_occurrences(@mutable ref_occs[..], @mutable idx_occs[..], @mutable operands[..], 0u64);
+    fill_static_occurrences(@mutable reference_occs[..], @mutable index_occs[..], @mutable operands[..], 0u64);
 
-    let ref_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands(
-        @mutable ref_occs[..],
+    let reference_finalization: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands(
+        @mutable reference_occs[..],
         @operands[..]
     );
-    assert_equal_u32(ref_fin.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
-    assert_equal_u32(ref_fin.finalized_count, 64u32);
+    assert_equal_u32(reference_finalization.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
+    assert_equal_u32(reference_finalization.finalized_count, 64u32);
 
     mutable bucket_heads: [u32; 29];
     mutable next_links: [u32; 72];
     dirty_fill_u32(@mutable bucket_heads[..], 0u64);
     dirty_fill_u32(@mutable next_links[..], 0u64);
-    let idx_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
-        @mutable idx_occs[..],
+    let indexed_finalization: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands_indexed(
+        @mutable index_occs[..],
         @operands[..],
         @mutable bucket_heads[..],
         @mutable next_links[..]
     );
-    assert_equal_u32(idx_fin.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
-    assert_equal_u32(idx_fin.finalized_count, 64u32);
-    verify_occurrences_match(@ref_occs[..], @idx_occs[..], 0u64);
+    assert_equal_u32(indexed_finalization.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
+    assert_equal_u32(indexed_finalization.finalized_count, 64u32);
+    verify_occurrences_match(@reference_occs[..], @index_occs[..], 0u64);
 
     // Negative twin: undersized next_links (71 < 72) fails closed with CAPACITY_EXCEEDED.
-    let cap_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
-        @mutable idx_occs[..],
+    let cap_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands_indexed(
+        @mutable index_occs[..],
         @operands[..],
         @mutable bucket_heads[..],
         @mutable next_links[0u64..71u64]
@@ -754,14 +754,14 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     let amb_ops: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 1] = [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow { source_span_key: 555u64, exposure: 1u32, has_exposure: false, compiler_partition: 0u32, resolved_entry_symbol: 777u32 }];
     mutable one_head: [u32; 1];
     mutable two_links: [u32; 2];
-    let amb_res: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
+    let amb_result: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands_indexed(
         @mutable amb_occs[..],
         @amb_ops[..],
         @mutable one_head[..],
         @mutable two_links[..]
     );
-    assert_equal_u32(amb_res.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_AMBIGUOUS_OCCURRENCE);
-    assert_equal_u32(amb_res.failing_operand_index, 0u32);
+    assert_equal_u32(amb_result.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_AMBIGUOUS_OCCURRENCE);
+    assert_equal_u32(amb_result.failing_operand_index, 0u32);
 
     machine dirty_fill_u32(
         buffer: @mutable [u32],
@@ -881,7 +881,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                         let id_u32: u32 = index as u32;
                         let span_key: u64 = 5000u64 + (index / 2u64) * 31u64;
                         let part: u32 = id_u32 % 2u32;
-                        let occ: |selection_reconciliation_and_groups|::RecordedSelectionOccurrence = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+                        let occurrence: |selection_reconciliation_and_groups|::RecordedSelectionOccurrence = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
                             source_span_key: span_key,
                             exposure: (id_u32 % 4u32),
                             selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_STATIC_ARGUMENT,
@@ -891,8 +891,8 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                                 symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_STATIC_ARGUMENT
                             }
                         };
-                        r_occs[index] = occ;
-                        i_occs[index] = occ;
+                        r_occs[index] = occurrence;
+                        i_occs[index] = occurrence;
                         // Store operands in reverse order to stress bucket chaining.
                         ops[63u64 - index] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
                             source_span_key: span_key,

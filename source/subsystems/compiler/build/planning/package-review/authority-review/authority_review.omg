@@ -9,8 +9,8 @@
 // - `package_review.rs` (`reviewed_build_requests`)
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_build_providers}/validation/acceptance.omg as acc;
+use {compiler_foundation}/language-core/core_vocabulary.omg;
+use {compiler_build_providers}/validation/acceptance.omg;
 
 // PackageReviewDangerousAuthorityClass tags (mirroring `authority.rs`).
 public const DANGEROUS_CLASS_NONE: u8 = 0u8;
@@ -80,26 +80,26 @@ public machine bytes_eq(
 // Normalized reach includes Network for every child operation. Keep each
 // operation in the callable report and highlight its shared parent once.
 public machine critical_class(
-    vocabulary: |cv|::CoreVocabulary
+    vocabulary: |core_vocabulary|::CoreVocabulary
 ) -> u8 {
     let outcome: u8 = match vocabulary.tag {
-        |cv|::CV_NETWORK_SERVICE ->
-            match vocabulary.sub == |cv|::NET_SVC_NETWORK {
+        |core_vocabulary|::CV_NETWORK_SERVICE ->
+            match vocabulary.sub == |core_vocabulary|::NET_SVC_NETWORK {
                 true -> DANGEROUS_CLASS_NETWORK,
                 false -> DANGEROUS_CLASS_NONE
             },
-        |cv|::CV_FILESYSTEM_SERVICE -> DANGEROUS_CLASS_FILESYSTEM,
-        |cv|::CV_STANDARD_INPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
-        |cv|::CV_STANDARD_OUTPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
-        |cv|::CV_PROCESS_EXIT_SERVICE -> DANGEROUS_CLASS_PROCESS,
-        |cv|::CV_MACHINE_CONTROL_SERVICE -> DANGEROUS_CLASS_MACHINE_CONTROL,
-        |cv|::CV_PORT_IO_SERVICE -> DANGEROUS_CLASS_PORT_IO,
-        |cv|::CV_INTERRUPT_CONTROL_SERVICE -> DANGEROUS_CLASS_INTERRUPT_CONTROL,
-        |cv|::CV_INTERRUPT_ENTRY_SERVICE -> DANGEROUS_CLASS_INTERRUPT_ENTRY,
-        |cv|::CV_ROOT_MEMORY_ACCESS_SERVICE -> DANGEROUS_CLASS_ROOT_MEMORY,
-        |cv|::CV_NATIVE_IMAGE_LOAD_SERVICE -> DANGEROUS_CLASS_NATIVE_IMAGE_LOAD,
-        |cv|::CV_UNSAFE_ATOM ->
-            match vocabulary.sub == |cv|::UNSAFE_FOREIGN_CODE_EXECUTION {
+        |core_vocabulary|::CV_FILESYSTEM_SERVICE -> DANGEROUS_CLASS_FILESYSTEM,
+        |core_vocabulary|::CV_STANDARD_INPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |core_vocabulary|::CV_STANDARD_OUTPUT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |core_vocabulary|::CV_PROCESS_EXIT_SERVICE -> DANGEROUS_CLASS_PROCESS,
+        |core_vocabulary|::CV_MACHINE_CONTROL_SERVICE -> DANGEROUS_CLASS_MACHINE_CONTROL,
+        |core_vocabulary|::CV_PORT_IO_SERVICE -> DANGEROUS_CLASS_PORT_IO,
+        |core_vocabulary|::CV_INTERRUPT_CONTROL_SERVICE -> DANGEROUS_CLASS_INTERRUPT_CONTROL,
+        |core_vocabulary|::CV_INTERRUPT_ENTRY_SERVICE -> DANGEROUS_CLASS_INTERRUPT_ENTRY,
+        |core_vocabulary|::CV_ROOT_MEMORY_ACCESS_SERVICE -> DANGEROUS_CLASS_ROOT_MEMORY,
+        |core_vocabulary|::CV_NATIVE_IMAGE_LOAD_SERVICE -> DANGEROUS_CLASS_NATIVE_IMAGE_LOAD,
+        |core_vocabulary|::CV_UNSAFE_ATOM ->
+            match vocabulary.sub == |core_vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION {
                 true -> DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION,
                 false -> DANGEROUS_CLASS_NONE
             },
@@ -113,8 +113,8 @@ public machine semantic_binding_critical_class(
     role: u8
 ) -> u8 {
     transition role {
-        |acc|::ROLE_PROCESS_EXIT -> DANGEROUS_CLASS_PROCESS,
-        |acc|::ROLE_FILESYSTEM_HOST -> DANGEROUS_CLASS_FILESYSTEM,
+        |acceptance|::ROLE_PROCESS_EXIT -> DANGEROUS_CLASS_PROCESS,
+        |acceptance|::ROLE_FILESYSTEM_HOST -> DANGEROUS_CLASS_FILESYSTEM,
         _ -> DANGEROUS_CLASS_NONE
     }
 }
@@ -159,10 +159,10 @@ public machine hosted_supplier(
     plan: @HostedSupplierPlan,
     trait_name: @[u8]
 ) -> HostedSupplierResult {
-    let none_res: HostedSupplierResult = HostedSupplierResult {
+    let none_result: HostedSupplierResult = HostedSupplierResult {
         matched: false,
         supplier: zero_digest(),
-        role: |acc|::ROLE_INVALID
+        role: |acceptance|::ROLE_INVALID
     };
     let outcome: HostedSupplierResult = match plan.has_provider_pkg && plan.has_origin_pkg {
         true ->
@@ -174,22 +174,22 @@ public machine hosted_supplier(
                         true -> HostedSupplierResult {
                                 matched: true,
                                 supplier: plan.provider_pkg,
-                                role: |acc|::ROLE_PROCESS_EXIT
+                                role: |acceptance|::ROLE_PROCESS_EXIT
                             },
                         false ->
                             match plan.has_trait_pkg && bytes_eq(@plan.trait_pkg[..], @plan.provider_pkg[..]) && bytes_eq(trait_name, @con[..]) {
                                 true -> HostedSupplierResult {
                                         matched: true,
                                         supplier: plan.provider_pkg,
-                                        role: |acc|::ROLE_CONSOLE_IO
+                                        role: |acceptance|::ROLE_CONSOLE_IO
                                     },
-                                false -> none_res
+                                false -> none_result
                             }
                     }
                 },
-                false -> none_res
+                false -> none_result
             },
-        false -> none_res
+        false -> none_result
     };
     outcome
 }
@@ -213,16 +213,17 @@ public machine hosted_method_expectation(
                     HostedMethodExpectation {
                         matched: true,
                         intrinsic_tag: INTRINSIC_HOSTED_EXIT_PROCESS_I32,
-                        authority_bit: |acc|::AUTH_PROCESS_TERMINATION
+                        authority_bit: |acceptance|::AUTH_PROCESS_TERMINATION
                     },
                 false -> none_exp
             },
         10u8 ->
             match bytes_eq(method_name, @m_write[..]) {
-                true -> HostedMethodExpectation {
+                true ->
+                    HostedMethodExpectation {
                         matched: true,
                         intrinsic_tag: INTRINSIC_HOSTED_WRITE_BYTE_I32,
-                        authority_bit: |acc|::AUTH_PROCESS_OUTPUT
+                        authority_bit: |acceptance|::AUTH_PROCESS_OUTPUT
                     },
                 false -> none_exp
             },
@@ -817,18 +818,18 @@ public data TargetScopeResult [copy] {
 // rejects a request already bound to a different deployment target; otherwise
 // pins it to `target` while preserving `build_execution_profile`.
 public machine review_build_request_for_target(
-    req: ScopedBuildRequest,
+    scoped_build_request: ScopedBuildRequest,
     target: u8
 ) -> TargetScopeResult {
-    transition req.has_selected_target && req.selected_target != target {
-        true -> TargetScopeResult { ok: false, scoped: req },
+    transition scoped_build_request.has_selected_target && scoped_build_request.selected_target != target {
+        true -> TargetScopeResult { ok: false, scoped: scoped_build_request },
         false ->
             TargetScopeResult {
                 ok: true,
                 scoped: ScopedBuildRequest {
                     has_selected_target: true,
                     selected_target: target,
-                    build_execution_profile: req.build_execution_profile
+                    build_execution_profile: scoped_build_request.build_execution_profile
                 }
             }
     }

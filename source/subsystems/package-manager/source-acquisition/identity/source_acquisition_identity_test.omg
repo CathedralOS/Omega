@@ -1,7 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as digest;
-use git_locator_and_lineage.omg as gl;
-use immutable_resolution.omg as ir;
-use identity.omg as ep;
+use git_locator_and_lineage.omg;
+use immutable_resolution.omg;
+use identity.omg;
 
 public trait SourceAcquisitionIdentityTests {
     machine run()
@@ -11,7 +11,8 @@ public trait SourceAcquisitionIdentityTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -22,51 +23,53 @@ machine assert_true(
 
 public machine test_github_and_gitlab_normalization_and_zero_rescan()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let gh_https_url: @[u8] = "HTTPS://GitHub.COM/CathedralOS/Omega.git";
     let gh_scp_url: @[u8] = "git@github.com:cathedralos/omega";
     let gl_clean_url: @[u8] = "https://gitlab.com/org/sub/repo";
 
-    let p_https: |gl|::ParsedGitLocatorSpan = |gl|::parse_git_locator_slice(gh_https_url);
-    assert_true(p_https.err == |gl|::ID_OK);
+    let p_https: |git_locator_and_lineage|::ParsedGitLocatorSpan = |git_locator_and_lineage|::parse_git_locator_slice(gh_https_url);
+    assert_true(p_https.err == |git_locator_and_lineage|::ID_OK);
     assert_true(p_https.scheme_allocs == 0u64);
-    assert_true(p_https.transport == |gl|::TRANSPORT_HTTPS);
+    assert_true(p_https.transport == |git_locator_and_lineage|::TRANSPORT_HTTPS);
 
-    let gh_https: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_https_url);
-    let gh_scp: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_scp_url);
-    assert_true(gh_https.err == |gl|::ID_OK);
-    assert_true(gh_scp.err == |gl|::ID_OK);
-    assert_true(gh_https.kind == |gl|::LINEAGE_GITHUB);
-    assert_true(gh_scp.kind == |gl|::LINEAGE_GITHUB);
-    assert_true(|gl|::span_eq_ascii_lower(gh_https_url, gh_https.field_a, "cathedralos"));
-    assert_true(|gl|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_a, "cathedralos"));
-    assert_true(|gl|::span_eq_ascii_lower(gh_https_url, gh_https.field_b, "omega"));
-    assert_true(|gl|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_b, "omega"));
+    let gh_https: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gh_https_url);
+    let gh_scp: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gh_scp_url);
+    assert_true(gh_https.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gh_scp.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gh_https.kind == |git_locator_and_lineage|::LINEAGE_GITHUB);
+    assert_true(gh_scp.kind == |git_locator_and_lineage|::LINEAGE_GITHUB);
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_https_url, gh_https.field_a, "cathedralos"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_a, "cathedralos"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_https_url, gh_https.field_b, "omega"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_b, "omega"));
 
-    let gl_clean: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gl_clean_url);
-    assert_true(gl_clean.err == |gl|::ID_OK);
-    assert_true(gl_clean.kind == |gl|::LINEAGE_GITLAB);
+    let gl_clean: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gl_clean_url);
+    assert_true(gl_clean.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gl_clean.kind == |git_locator_and_lineage|::LINEAGE_GITLAB);
     assert_true(gl_clean.gitlab_rescans == 0u64);
     assert_true(gl_clean.field_a.len == 12u64);
 }
 
 public machine test_generic_git_port_and_rejection_rules()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
-    let gen: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("ssh://git@git.dev:2222/team/k.git");
-    assert_true(gen.err == |gl|::ID_OK);
-    assert_true(gen.kind == |gl|::LINEAGE_GIT);
-    assert_true(gen.transport == |gl|::TRANSPORT_SSH_URL);
+    crashes? Trap
+{
+    let gen: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice("ssh://git@git.dev:2222/team/k.git");
+    assert_true(gen.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gen.kind == |git_locator_and_lineage|::LINEAGE_GIT);
+    assert_true(gen.transport == |git_locator_and_lineage|::TRANSPORT_SSH_URL);
     assert_true(gen.has_user);
     assert_true(gen.has_port);
     assert_true(gen.port_num == 2222u64);
     assert_true(gen.host.len == 7u64);
 
-    let bad_path: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("https://git.dev/team/../secret");
-    assert_true(bad_path.err == |gl|::ERR_MALFORMED_REPO_PATH);
+    let bad_path: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice("https://git.dev/team/../secret");
+    assert_true(bad_path.err == |git_locator_and_lineage|::ERR_MALFORMED_REPO_PATH);
 
-    let q_res: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("HTTPS://GitHub.COM/CathedralOS/Omega.git?");
-    assert_true(q_res.err == |gl|::ERR_QUERY_OR_FRAGMENT);
+    let normalized_git_lineage_span: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice("HTTPS://GitHub.COM/CathedralOS/Omega.git?");
+    assert_true(normalized_git_lineage_span.err == |git_locator_and_lineage|::ERR_QUERY_OR_FRAGMENT);
 }
 
 machine matches_hex(
@@ -83,7 +86,8 @@ machine matches_hex(
         index: u64
     ) -> bool8
         requires index <= bytes.length
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition {
             index == bytes.length -> index == expected.length,
             index >= expected.length || bytes[index] != expected[index] -> false,
@@ -93,14 +97,16 @@ machine matches_hex(
 }
 
 machine check_identity(
-    resolution: |ir|::ImmutableResolution,
+    resolution: |immutable_resolution|::ImmutableResolution,
     expected_content: @[u8],
     expected_resolution: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(
-        match |ir|::identity(resolution) {
-            |ir|::ResolutionIdentity::Resolved { content, identity } -> matches_hex(content, expected_content) && matches_hex(identity, expected_resolution),
+        match |immutable_resolution|::identity(resolution) {
+            |immutable_resolution|::ResolutionIdentity::Resolved { content, identity } ->
+                matches_hex(content, expected_content) && matches_hex(identity, expected_resolution),
             _ -> false
         }
     );
@@ -110,52 +116,54 @@ machine check_identity(
 // records. Reusing the same tree preserves content across different commits.
 public machine test_git_object_and_resolution_identity()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
-    let one: |ir|::GitObjectId = |ir|::parse_git_object_id("0123456789abcdef0123456789ABCDEF01234567");
-    let two: |ir|::GitObjectId = |ir|::parse_git_object_id("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-    let next: |ir|::GitObjectId = |ir|::parse_git_object_id("ffffffffffffffffffffffffffffffffffffffff");
-    assert_true(one in |ir|::GitObjectId::Sha1 && two in |ir|::GitObjectId::Sha256);
+    crashes? Trap
+{
+    let one: |immutable_resolution|::GitObjectId = |immutable_resolution|::parse_git_object_id("0123456789abcdef0123456789ABCDEF01234567");
+    let two: |immutable_resolution|::GitObjectId = |immutable_resolution|::parse_git_object_id("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    let next: |immutable_resolution|::GitObjectId = |immutable_resolution|::parse_git_object_id("ffffffffffffffffffffffffffffffffffffffff");
+    assert_true(one in |immutable_resolution|::GitObjectId::Sha1 && two in |immutable_resolution|::GitObjectId::Sha256);
     check_identity(
-        |ir|::ImmutableResolution::Git { commit: one, tree: one },
+        |immutable_resolution|::ImmutableResolution::Git { commit: one, tree: one },
         "d1ef701a4afbfcb746a2b8a58c105cd31d221eed587d46e5b71036dffeec3f92",
         "400e16cf30edbaf0c278a6d5f94eecfd24858ba12a78c4a6364de00470a291d9"
     );
     check_identity(
-        |ir|::ImmutableResolution::Git { commit: two, tree: two },
+        |immutable_resolution|::ImmutableResolution::Git { commit: two, tree: two },
         "81dd47f45c09e635ed175d70c77d42577f4ccdf49f2ed14aa971c5b68b016da7",
         "de08a1ad4c810de365bef31769020f231168cbe0bac645da7a068918d728674f"
     );
     check_identity(
-        |ir|::ImmutableResolution::Git { commit: next, tree: one },
+        |immutable_resolution|::ImmutableResolution::Git { commit: next, tree: one },
         "d1ef701a4afbfcb746a2b8a58c105cd31d221eed587d46e5b71036dffeec3f92",
         "07cf5fb7af31db70fba8731b50393db8ac04de61d2b1bbdc0420bbed977fc9aa"
     );
-    let bad: |ir|::GitObjectId = |ir|::parse_git_object_id("0123456789abcdef0123456789ABCDEF0123456x");
-    assert_true(bad in |ir|::GitObjectId::Invalid);
-    assert_true(|ir|::parse_git_object_id("0123456789") in |ir|::GitObjectId::Invalid);
-    assert_true(|ir|::identity(|ir|::ImmutableResolution::Git { commit: one, tree: two }) in |ir|::ResolutionIdentity::FormatMismatch);
-    assert_true(|ir|::identity(|ir|::ImmutableResolution::Git { commit: bad, tree: one }) in |ir|::ResolutionIdentity::InvalidObject);
-    assert_true(|ir|::identity(|ir|::ImmutableResolution::Git { commit: two, tree: bad }) in |ir|::ResolutionIdentity::InvalidObject);
+    let bad: |immutable_resolution|::GitObjectId = |immutable_resolution|::parse_git_object_id("0123456789abcdef0123456789ABCDEF0123456x");
+    assert_true(bad in |immutable_resolution|::GitObjectId::Invalid);
+    assert_true(|immutable_resolution|::parse_git_object_id("0123456789") in |immutable_resolution|::GitObjectId::Invalid);
+    assert_true(|immutable_resolution|::identity(|immutable_resolution|::ImmutableResolution::Git { commit: one, tree: two }) in |immutable_resolution|::ResolutionIdentity::FormatMismatch);
+    assert_true(|immutable_resolution|::identity(|immutable_resolution|::ImmutableResolution::Git { commit: bad, tree: one }) in |immutable_resolution|::ResolutionIdentity::InvalidObject);
+    assert_true(|immutable_resolution|::identity(|immutable_resolution|::ImmutableResolution::Git { commit: two, tree: bad }) in |immutable_resolution|::ResolutionIdentity::InvalidObject);
 }
 
 public machine test_local_resolution_families()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: [u8; 32] = [
         7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7
     ];
     check_identity(
-        |ir|::ImmutableResolution::Workspace { content: source },
+        |immutable_resolution|::ImmutableResolution::Workspace { content: source },
         "0707070707070707070707070707070707070707070707070707070707070707",
         "3f7541cb0851d82bb21af6461d0157dccfb07899b5e7bde797b4fffee03fa9ca"
     );
     check_identity(
-        |ir|::ImmutableResolution::ExternalLocal { content: source },
+        |immutable_resolution|::ImmutableResolution::ExternalLocal { content: source },
         "0707070707070707070707070707070707070707070707070707070707070707",
         "c049683ca8b82c93ca21d4880899345d73386337bacfe04b817d1b25d6b8a323"
     );
     check_identity(
-        |ir|::ImmutableResolution::Bundled { content: source },
+        |immutable_resolution|::ImmutableResolution::Bundled { content: source },
         "0707070707070707070707070707070707070707070707070707070707070707",
         "7331b575140936253fda347a98c0b9f532cba917695c5770776914c3c8067db3"
     );
@@ -163,57 +171,59 @@ public machine test_local_resolution_families()
 
 public machine test_wired_source_acquisition_identity_entrypoints()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
-    let parsed_bad: |gl|::ParsedGitLocatorSpan = |ep|::identity_parse_git_locator_slice("");
-    assert_true(parsed_bad.err != |gl|::ID_OK);
+    crashes? Trap
+{
+    let parsed_bad: |git_locator_and_lineage|::ParsedGitLocatorSpan = |identity|::identity_parse_git_locator_slice("");
+    assert_true(parsed_bad.err != |git_locator_and_lineage|::ID_OK);
 }
 
 public machine test_unbounded_slice_git_locators_and_lineage()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 84-byte GitHub HTTPS URL (> legacy 64-byte Str64 cap)
     let gh_long: @[u8] = "HTTPS://GitHub.COM/CathedralOS-Systems-Org/omega-package-manager-source-registry.git";
-    let gh_norm: |gl|::NormalizedGitLineageSpan = |ep|::identity_normalize_git_lineage_slice(gh_long);
-    assert_true(gh_norm.err == |gl|::ID_OK);
-    assert_true(gh_norm.kind == |gl|::LINEAGE_GITHUB);
-    assert_true(gh_norm.transport == |gl|::TRANSPORT_HTTPS);
-    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.host, "github.com"));
-    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.field_a, "cathedralos-systems-org"));
-    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.field_b, "omega-package-manager-source-registry"));
+    let gh_norm: |git_locator_and_lineage|::NormalizedGitLineageSpan = |identity|::identity_normalize_git_lineage_slice(gh_long);
+    assert_true(gh_norm.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gh_norm.kind == |git_locator_and_lineage|::LINEAGE_GITHUB);
+    assert_true(gh_norm.transport == |git_locator_and_lineage|::TRANSPORT_HTTPS);
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_long, gh_norm.host, "github.com"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_long, gh_norm.field_a, "cathedralos-systems-org"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(gh_long, gh_norm.field_b, "omega-package-manager-source-registry"));
 
     // 92-byte GitLab nested group URL without .git -> 0 rescans
     let gl_long: @[u8] = "https://gitlab.com/cathedral-systems/compiler/subsystems/package-manager/source-acquisition";
-    let gl_norm: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gl_long);
-    assert_true(gl_norm.err == |gl|::ID_OK);
-    assert_true(gl_norm.kind == |gl|::LINEAGE_GITLAB);
+    let gl_norm: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gl_long);
+    assert_true(gl_norm.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(gl_norm.kind == |git_locator_and_lineage|::LINEAGE_GITLAB);
     assert_true(gl_norm.gitlab_rescans == 0u64);
-    assert_true(|gl|::span_eq_bytes(gl_long, gl_norm.field_a, "cathedral-systems/compiler/subsystems/package-manager/source-acquisition"));
+    assert_true(|git_locator_and_lineage|::span_eq_bytes(gl_long, gl_norm.field_a, "cathedral-systems/compiler/subsystems/package-manager/source-acquisition"));
 
     // 88-byte generic SSH URL with explicit port (> 64 bytes)
     let ssh_long: @[u8] = "ssh://builder_ci@git.internal.cathedral.example:2222/platform/packages/omega-runtime.git";
-    let ssh_parsed: |gl|::ParsedGitLocatorSpan = |ep|::identity_parse_git_locator_slice(ssh_long);
-    assert_true(ssh_parsed.err == |gl|::ID_OK);
-    assert_true(ssh_parsed.transport == |gl|::TRANSPORT_SSH_URL);
-    assert_true(ssh_parsed.has_user && |gl|::span_eq_bytes(ssh_long, ssh_parsed.user, "builder_ci"));
-    assert_true(|gl|::span_eq_ascii_lower(ssh_long, ssh_parsed.host, "git.internal.cathedral.example"));
+    let ssh_parsed: |git_locator_and_lineage|::ParsedGitLocatorSpan = |identity|::identity_parse_git_locator_slice(ssh_long);
+    assert_true(ssh_parsed.err == |git_locator_and_lineage|::ID_OK);
+    assert_true(ssh_parsed.transport == |git_locator_and_lineage|::TRANSPORT_SSH_URL);
+    assert_true(ssh_parsed.has_user && |git_locator_and_lineage|::span_eq_bytes(ssh_long, ssh_parsed.user, "builder_ci"));
+    assert_true(|git_locator_and_lineage|::span_eq_ascii_lower(ssh_long, ssh_parsed.host, "git.internal.cathedral.example"));
     assert_true(ssh_parsed.has_port && ssh_parsed.port_num == 2222u64);
-    assert_true(|gl|::span_eq_bytes(ssh_long, ssh_parsed.repo_path, "platform/packages/omega-runtime.git"));
+    assert_true(|git_locator_and_lineage|::span_eq_bytes(ssh_long, ssh_parsed.repo_path, "platform/packages/omega-runtime.git"));
 
     // Reject query string past byte 64
     let bad_query: @[u8] = "https://github.com/cathedralos/very-long-repository-name-exceeding-sixty-four?ref=main";
-    assert_true(|gl|::parse_git_locator_slice(bad_query).err == |gl|::ERR_QUERY_OR_FRAGMENT);
+    assert_true(|git_locator_and_lineage|::parse_git_locator_slice(bad_query).err == |git_locator_and_lineage|::ERR_QUERY_OR_FRAGMENT);
 
     // GitHub 100-byte repository name ceiling: 100 bytes passes (with or without .git), 101 bytes fails closed.
     let gh_repo_100: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.git";
-    let gh_repo_100_norm: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_repo_100);
-    assert_true(gh_repo_100_norm.err == |gl|::ID_OK && gh_repo_100_norm.field_b.len == 100u64);
+    let gh_repo_100_norm: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gh_repo_100);
+    assert_true(gh_repo_100_norm.err == |git_locator_and_lineage|::ID_OK && gh_repo_100_norm.field_b.len == 100u64);
 
     let gh_repo_101: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    assert_true(|gl|::normalize_git_lineage_slice(gh_repo_101).err == |gl|::ERR_MALFORMED_REPO_PATH);
+    assert_true(|git_locator_and_lineage|::normalize_git_lineage_slice(gh_repo_101).err == |git_locator_and_lineage|::ERR_MALFORMED_REPO_PATH);
 
     let gh_repo_101_git: @[u8] = "https://github.com/org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.git";
-    assert_true(|gl|::normalize_git_lineage_slice(gh_repo_101_git).err == |gl|::ERR_MALFORMED_REPO_PATH);
+    assert_true(|git_locator_and_lineage|::normalize_git_lineage_slice(gh_repo_101_git).err == |git_locator_and_lineage|::ERR_MALFORMED_REPO_PATH);
 
     // GitHub ".git"-only repository name fails closed after suffix stripping.
-    assert_true(|gl|::normalize_git_lineage_slice("https://github.com/org/.git").err == |gl|::ERR_MALFORMED_REPO_PATH);
+    assert_true(|git_locator_and_lineage|::normalize_git_lineage_slice("https://github.com/org/.git").err == |git_locator_and_lineage|::ERR_MALFORMED_REPO_PATH);
 }

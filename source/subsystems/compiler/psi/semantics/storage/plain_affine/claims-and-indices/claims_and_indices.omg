@@ -2,67 +2,73 @@
 // Wires all 3 sibling modules (claims_plan_tables, claims_state_and_bindings,
 // index_relations_and_transfers).
 
-use claims_plan_tables.omg as cpt;
-use claims_state_and_bindings.omg as csb;
-use index_relations_and_transfers.omg as irt;
+use claims_plan_tables.omg;
+use claims_state_and_bindings.omg;
+use index_relations_and_transfers.omg;
 
 public machine claims_and_indices_site_cmp(
-    left: |cpt|::InvocationSiteKey,
-    right: |cpt|::InvocationSiteKey
+    left: |claims_plan_tables|::InvocationSiteKey,
+    right: |claims_plan_tables|::InvocationSiteKey
 ) -> i8
-    reaches none {
-    |cpt|::site_cmp(left, right)
+    reaches none
+{
+    |claims_plan_tables|::site_cmp(left, right)
 }
 
 public machine claims_and_indices_plan_record_frontier_slice(
-    state: @mutable |cpt|::PlanTableSliceState,
-    frontiers: @mutable [|cpt|::FrontierRow],
+    state: @mutable |claims_plan_tables|::PlanTableSliceState,
+    frontiers: @mutable [|claims_plan_tables|::FrontierRow],
     slots: @mutable [u64],
-    site: |cpt|::InvocationSiteKey,
+    site: |claims_plan_tables|::InvocationSiteKey,
     claim_count: u64,
     first_claim_id: u64
 ) -> bool8
-    reaches none {
-    |cpt|::plan_record_frontier_slice(state, frontiers, slots, site, claim_count, first_claim_id)
+    reaches none
+{
+    |claims_plan_tables|::plan_record_frontier_slice(state, frontiers, slots, site, claim_count, first_claim_id)
 }
 
 public machine claims_and_indices_plan_call_frontier_slice(
-    state: |cpt|::PlanTableSliceState,
-    frontiers: @[|cpt|::FrontierRow],
+    state: |claims_plan_tables|::PlanTableSliceState,
+    frontiers: @[|claims_plan_tables|::FrontierRow],
     slots: @[u64],
-    site: |cpt|::InvocationSiteKey
-) -> |cpt|::FrontierHit
-    reaches none {
-    |cpt|::plan_call_frontier_slice(state, frontiers, slots, site)
+    site: |claims_plan_tables|::InvocationSiteKey
+) -> |claims_plan_tables|::FrontierHit
+    reaches none
+{
+    |claims_plan_tables|::plan_call_frontier_slice(state, frontiers, slots, site)
 }
 
 public machine claims_and_indices_plan_call_is_unreachable_slice(
-    state: |cpt|::PlanTableSliceState,
-    unreachable: @[|cpt|::InvocationSiteKey],
+    state: |claims_plan_tables|::PlanTableSliceState,
+    unreachable: @[|claims_plan_tables|::InvocationSiteKey],
     slots: @[u64],
-    site: |cpt|::InvocationSiteKey
+    site: |claims_plan_tables|::InvocationSiteKey
 ) -> bool8
-    reaches none {
-    |cpt|::plan_call_is_unreachable_slice(state, unreachable, slots, site)
+    reaches none
+{
+    |claims_plan_tables|::plan_call_is_unreachable_slice(state, unreachable, slots, site)
 }
 
 public machine claims_and_indices_plan_mark_unreachable_slice(
-    state: @mutable |cpt|::PlanTableSliceState,
-    unreachable: @mutable [|cpt|::InvocationSiteKey],
+    state: @mutable |claims_plan_tables|::PlanTableSliceState,
+    unreachable: @mutable [|claims_plan_tables|::InvocationSiteKey],
     slots: @mutable [u64],
-    site: |cpt|::InvocationSiteKey
+    site: |claims_plan_tables|::InvocationSiteKey
 ) -> bool8
-    reaches none {
-    |cpt|::plan_mark_unreachable_slice(state, unreachable, slots, site)
+    reaches none
+{
+    |claims_plan_tables|::plan_mark_unreachable_slice(state, unreachable, slots, site)
 }
 
 public machine claims_and_indices_roster_reset_slice(
-    state: @mutable |cpt|::AssignedClaimRosterSliceState,
+    state: @mutable |claims_plan_tables|::AssignedClaimRosterSliceState,
     dense_words: @mutable [u64],
     sparse_slots: @mutable [u64]
 )
-    reaches none {
-    |cpt|::roster_reset_slice(state, dense_words, sparse_slots)
+    reaches none
+{
+    |claims_plan_tables|::roster_reset_slice(state, dense_words, sparse_slots)
 }
 
 public machine claims_and_indices_roster_contains_slice(
@@ -70,129 +76,135 @@ public machine claims_and_indices_roster_contains_slice(
     sparse_slots: @[u64],
     id: u64
 ) -> bool8
-    reaches none {
-    |cpt|::roster_contains_slice(dense_words, sparse_slots, id)
+    reaches none
+{
+    |claims_plan_tables|::roster_contains_slice(dense_words, sparse_slots, id)
 }
 
 public machine claims_and_indices_roster_check_and_insert_slice(
-    state: @mutable |cpt|::AssignedClaimRosterSliceState,
+    state: @mutable |claims_plan_tables|::AssignedClaimRosterSliceState,
     dense_words: @mutable [u64],
     sparse_slots: @mutable [u64],
     max_sparse: u64,
     id: u64
 ) -> u8
-    reaches none {
-    |cpt|::roster_check_and_insert_slice(state, dense_words, sparse_slots, max_sparse, id)
+    reaches none
+{
+    |claims_plan_tables|::roster_check_and_insert_slice(state, dense_words, sparse_slots, max_sparse, id)
 }
 
 public machine claims_and_indices_site_rows_record_slice(
-    state: @mutable |cpt|::PlanTableSliceState,
-    rows: @mutable [|cpt|::SiteRowsSummary],
+    state: @mutable |claims_plan_tables|::PlanTableSliceState,
+    rows: @mutable [|claims_plan_tables|::SiteRowsSummary],
     slots: @mutable [u64],
-    site: |cpt|::InvocationSiteKey,
+    site: |claims_plan_tables|::InvocationSiteKey,
     row_count: u64,
     first_claim_id: u64,
-    first_arg_index: u32
+    first_argument_index: u32
 ) -> bool8
-    reaches none {
-    |cpt|::site_rows_record_slice(state, rows, slots, site, row_count, first_claim_id, first_arg_index)
+    reaches none
+{
+    |claims_plan_tables|::site_rows_record_slice(state, rows, slots, site, row_count, first_claim_id, first_argument_index)
 }
 
 public machine claims_and_indices_site_rows_at_slice(
-    state: |cpt|::PlanTableSliceState,
-    rows: @[|cpt|::SiteRowsSummary],
+    state: |claims_plan_tables|::PlanTableSliceState,
+    rows: @[|claims_plan_tables|::SiteRowsSummary],
     slots: @[u64],
-    site: |cpt|::InvocationSiteKey
-) -> |cpt|::SiteRowsHit
-    reaches none {
-    |cpt|::site_rows_at_slice(state, rows, slots, site)
+    site: |claims_plan_tables|::InvocationSiteKey
+) -> |claims_plan_tables|::SiteRowsHit
+    reaches none
+{
+    |claims_plan_tables|::site_rows_at_slice(state, rows, slots, site)
 }
 
 public machine claims_and_indices_released_claim_record_slice(
-    state: @mutable |cpt|::PlanTableSliceState,
-    rows: @mutable [|cpt|::SiteRowsSummary],
+    state: @mutable |claims_plan_tables|::PlanTableSliceState,
+    rows: @mutable [|claims_plan_tables|::SiteRowsSummary],
     slots: @mutable [u64],
     operation_id: u64,
     claim_id: u64
 ) -> bool8
-    reaches none {
-    |cpt|::released_claim_record_slice(state, rows, slots, operation_id, claim_id)
+    reaches none
+{
+    |claims_plan_tables|::released_claim_record_slice(state, rows, slots, operation_id, claim_id)
 }
 
 public machine claims_and_indices_released_claim_at_slice(
-    state: |cpt|::PlanTableSliceState,
-    rows: @[|cpt|::SiteRowsSummary],
+    state: |claims_plan_tables|::PlanTableSliceState,
+    rows: @[|claims_plan_tables|::SiteRowsSummary],
     slots: @[u64],
     operation_id: u64
-) -> |cpt|::ReleasedClaimHit
-    reaches none {
-    |cpt|::released_claim_at_slice(state, rows, slots, operation_id)
+) -> |claims_plan_tables|::ReleasedClaimHit
+    reaches none
+{
+    |claims_plan_tables|::released_claim_at_slice(state, rows, slots, operation_id)
 }
 
 public machine claims_and_indices_paths_equal(
-    left: |csb|::InlinePath,
-    right: |csb|::InlinePath
+    left: |claims_state_and_bindings|::InlinePath,
+    right: |claims_state_and_bindings|::InlinePath
 ) -> bool8 {
-    |csb|::paths_equal(left, right)
+    |claims_state_and_bindings|::paths_equal(left, right)
 }
 
 public machine claims_and_indices_atom_eq(
-    left: |irt|::Atom,
-    right: |irt|::Atom
+    left: |index_relations_and_transfers|::Atom,
+    right: |index_relations_and_transfers|::Atom
 ) -> bool8 {
-    |irt|::atom_eq(left, right)
+    |index_relations_and_transfers|::atom_eq(left, right)
 }
 
 public machine claims_and_indices_add_equal_into(
-    eqs: @mutable [|irt|::AtomPair],
-    counts: @mutable |irt|::BoundsCounts,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+    counts: @mutable |index_relations_and_transfers|::BoundsCounts,
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> bool8 {
-    |irt|::add_equal_into(eqs, counts, first_value, second_value)
+    |index_relations_and_transfers|::add_equal_into(eqs, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_add_weak_into(
-    eqs: @mutable [|irt|::AtomPair],
-    weak: @mutable [|irt|::AtomPair],
-    counts: @mutable |irt|::BoundsCounts,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+    weak: @mutable [|index_relations_and_transfers|::AtomPair],
+    counts: @mutable |index_relations_and_transfers|::BoundsCounts,
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> bool8 {
-    |irt|::add_weak_into(eqs, weak, counts, first_value, second_value)
+    |index_relations_and_transfers|::add_weak_into(eqs, weak, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_add_strict_into(
-    eqs: @mutable [|irt|::AtomPair],
-    weak: @mutable [|irt|::AtomPair],
-    strict: @mutable [|irt|::AtomPair],
-    ne: @mutable [|irt|::AtomPair],
-    counts: @mutable |irt|::BoundsCounts,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+    weak: @mutable [|index_relations_and_transfers|::AtomPair],
+    strict: @mutable [|index_relations_and_transfers|::AtomPair],
+    ne: @mutable [|index_relations_and_transfers|::AtomPair],
+    counts: @mutable |index_relations_and_transfers|::BoundsCounts,
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> bool8 {
-    |irt|::add_strict_into(eqs, weak, strict, ne, counts, first_value, second_value)
+    |index_relations_and_transfers|::add_strict_into(eqs, weak, strict, ne, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_close_bounds_into(
-    eqs: @mutable [|irt|::AtomPair],
-    weak: @mutable [|irt|::AtomPair],
-    strict: @mutable [|irt|::AtomPair],
-    ne: @mutable [|irt|::AtomPair],
-    counts: @mutable |irt|::BoundsCounts,
-    unique_atoms: @mutable [|irt|::Atom],
-    weak_pairs: @mutable [|irt|::TermPair],
-    strict_pairs: @mutable [|irt|::TermPair],
+    eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+    weak: @mutable [|index_relations_and_transfers|::AtomPair],
+    strict: @mutable [|index_relations_and_transfers|::AtomPair],
+    ne: @mutable [|index_relations_and_transfers|::AtomPair],
+    counts: @mutable |index_relations_and_transfers|::BoundsCounts,
+    unique_atoms: @mutable [|index_relations_and_transfers|::Atom],
+    weak_pairs: @mutable [|index_relations_and_transfers|::TermPair],
+    strict_pairs: @mutable [|index_relations_and_transfers|::TermPair],
     weak_out_offsets: @mutable [u64],
     weak_in_offsets: @mutable [u64],
     weak_in_sources: @mutable [u32],
     weak_in_cursor: @mutable [u64],
     strict_out_offsets: @mutable [u64],
-    pending_weak: @mutable [|irt|::TermPair],
-    pending_strict: @mutable [|irt|::TermPair],
+    pending_weak: @mutable [|index_relations_and_transfers|::TermPair],
+    pending_strict: @mutable [|index_relations_and_transfers|::TermPair],
     max_rounds: u64
 ) -> bool8 {
-    |irt|::close_bounds_into(
+    |index_relations_and_transfers|::close_bounds_into(
         eqs,
         weak,
         strict,
@@ -213,40 +225,41 @@ public machine claims_and_indices_close_bounds_into(
 }
 
 public machine claims_and_indices_compare_atoms_slice(
-    eqs: @[|irt|::AtomPair],
-    ne: @[|irt|::AtomPair],
-    counts: |irt|::BoundsCounts,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    eqs: @[|index_relations_and_transfers|::AtomPair],
+    ne: @[|index_relations_and_transfers|::AtomPair],
+    counts: |index_relations_and_transfers|::BoundsCounts,
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> u64 {
-    |irt|::compare_atoms_slice(eqs, ne, counts, first_value, second_value)
+    |index_relations_and_transfers|::compare_atoms_slice(eqs, ne, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_bounds_has_pair_slice(
-    pairs: @[|irt|::AtomPair],
+    pairs: @[|index_relations_and_transfers|::AtomPair],
     length: u64,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> bool8 {
-    |irt|::bounds_has_pair_slice(pairs, length, first_value, second_value)
+    |index_relations_and_transfers|::bounds_has_pair_slice(pairs, length, first_value, second_value)
 }
 
 public machine claims_and_indices_representative_slice(
-    eqs: @[|irt|::AtomPair],
+    eqs: @[|index_relations_and_transfers|::AtomPair],
     eq_len: u64,
-    left: |irt|::Atom
-) -> |irt|::Atom {
-    |irt|::representative_slice(eqs, eq_len, left)
+    left: |index_relations_and_transfers|::Atom
+) -> |index_relations_and_transfers|::Atom {
+    |index_relations_and_transfers|::representative_slice(eqs, eq_len, left)
 }
 
 public machine claims_and_indices_bucket_block_edge_facts_csr(
     block_count: u64,
-    raw_facts: @[|irt|::RawBlockEdgeFact],
+    raw_facts: @[|index_relations_and_transfers|::RawBlockEdgeFact],
     cursors: @mutable [u64],
     offsets_out: @mutable [u64],
-    bucketed_out: @mutable [|irt|::RawBlockEdgeFact]
+    bucketed_out: @mutable [|index_relations_and_transfers|::RawBlockEdgeFact]
 ) -> u64
     requires block_count <= cursors.length && block_count < offsets_out.length && raw_facts.length <= bucketed_out.length
-    ensures result <= raw_facts.length {
-    |irt|::bucket_block_edge_facts_csr(block_count, raw_facts, cursors, offsets_out, bucketed_out)
+    ensures result <= raw_facts.length
+{
+    |index_relations_and_transfers|::bucket_block_edge_facts_csr(block_count, raw_facts, cursors, offsets_out, bucketed_out)
 }

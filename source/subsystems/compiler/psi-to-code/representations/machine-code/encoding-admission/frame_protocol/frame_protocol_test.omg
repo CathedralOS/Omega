@@ -1,4 +1,4 @@
-use frame_protocol.omg as fp;
+use frame_protocol.omg;
 
 public trait FrameProtocolTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_frame_protocol_test<const Test: FrameProtocolTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -33,61 +33,61 @@ public machine test_span_replay_rejects_padding_aliases_truncation_and_substitut
     let arena: [u8; 3] = [1u8, 2u8, 3u8];
     let expected: [u8; 2] = [2u8, 3u8];
     let swapped: [u8; 2] = [3u8, 2u8];
-    let span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 1u64, length: 2u64 };
+    let span: |frame_protocol|::ByteSpan = |frame_protocol|::ByteSpan { offset: 1u64, length: 2u64 };
 
-    let ok_adv: |fp|::SpanAdvance = |fp|::validate_byte_span(@arena[..], 1u64, span, @expected[..], 0u64, 2u64);
-    assert_true(ok_adv.status == |fp|::STATUS_OK && ok_adv.next_cursor == 3u64);
+    let ok_adv: |frame_protocol|::SpanAdvance = |frame_protocol|::validate_byte_span(@arena[..], 1u64, span, @expected[..], 0u64, 2u64);
+    assert_true(ok_adv.status == |frame_protocol|::STATUS_OK && ok_adv.next_cursor == 3u64);
 
     // Padding gap before span
-    let gap: |fp|::SpanAdvance = |fp|::validate_byte_span(@arena[..], 0u64, span, @expected[..], 0u64, 2u64);
-    assert_true(gap.status == |fp|::ERR_NON_CANONICAL_ENCODING);
+    let gap: |frame_protocol|::SpanAdvance = |frame_protocol|::validate_byte_span(@arena[..], 0u64, span, @expected[..], 0u64, 2u64);
+    assert_true(gap.status == |frame_protocol|::ERR_NON_CANONICAL_ENCODING);
 
     // Aliasing earlier offset
-    let alias_span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 0u64, length: 2u64 };
-    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, alias_span, @expected[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+    let alias_span: |frame_protocol|::ByteSpan = |frame_protocol|::ByteSpan { offset: 0u64, length: 2u64 };
+    assert_true(|frame_protocol|::validate_byte_span(@arena[..], 1u64, alias_span, @expected[..], 0u64, 2u64).status == |frame_protocol|::ERR_NON_CANONICAL_ENCODING);
 
     // Truncated span length
-    let trunc_span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 1u64, length: 1u64 };
-    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, trunc_span, @expected[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+    let trunc_span: |frame_protocol|::ByteSpan = |frame_protocol|::ByteSpan { offset: 1u64, length: 1u64 };
+    assert_true(|frame_protocol|::validate_byte_span(@arena[..], 1u64, trunc_span, @expected[..], 0u64, 2u64).status == |frame_protocol|::ERR_NON_CANONICAL_ENCODING);
 
     // Substituted bytes
-    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, span, @swapped[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+    assert_true(|frame_protocol|::validate_byte_span(@arena[..], 1u64, span, @swapped[..], 0u64, 2u64).status == |frame_protocol|::ERR_NON_CANONICAL_ENCODING);
 
     // Codec & continuation matrix
-    assert_true(|fp|::frame_protocol_codec_for_target(|fp|::ARCH_X86_64, |fp|::OBJ_ELF) == |fp|::CODEC_X86_64);
-    assert_true(|fp|::frame_protocol_codec_for_target(|fp|::ARCH_AARCH64, |fp|::OBJ_COFF) == |fp|::CODEC_AARCH64);
-    assert_true(|fp|::expected_continuation_custody(|fp|::CODEC_X86_64) == |fp|::CUSTODY_CALLER_ACTIVATION_STACK);
-    assert_true(|fp|::expected_continuation_custody(|fp|::CODEC_AARCH64) == |fp|::CUSTODY_LINK_REGISTER);
+    assert_true(|frame_protocol|::frame_protocol_codec_for_target(|frame_protocol|::ARCH_X86_64, |frame_protocol|::OBJ_ELF) == |frame_protocol|::CODEC_X86_64);
+    assert_true(|frame_protocol|::frame_protocol_codec_for_target(|frame_protocol|::ARCH_AARCH64, |frame_protocol|::OBJ_COFF) == |frame_protocol|::CODEC_AARCH64);
+    assert_true(|frame_protocol|::expected_continuation_custody(|frame_protocol|::CODEC_X86_64) == |frame_protocol|::CUSTODY_CALLER_ACTIVATION_STACK);
+    assert_true(|frame_protocol|::expected_continuation_custody(|frame_protocol|::CODEC_AARCH64) == |frame_protocol|::CUSTODY_LINK_REGISTER);
 }
 
 public machine test_full_protocol_arena_validation()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let roots: |fp|::ProtocolRoots = |fp|::ProtocolRoots {
+    let roots: |frame_protocol|::ProtocolRoots = |frame_protocol|::ProtocolRoots {
         frame_plan_matches: true,
         candidate_env: 10u64,
         expected_env: 10u64,
         candidate_phys: 20u64,
         expected_phys: 20u64,
-        candidate_target_arch: |fp|::ARCH_AARCH64,
-        candidate_target_obj: |fp|::OBJ_MACHO,
-        expected_target_arch: |fp|::ARCH_AARCH64,
-        expected_target_obj: |fp|::OBJ_MACHO,
-        frame_target_arch: |fp|::ARCH_AARCH64,
-        frame_target_obj: |fp|::OBJ_MACHO,
+        candidate_target_arch: |frame_protocol|::ARCH_AARCH64,
+        candidate_target_obj: |frame_protocol|::OBJ_MACHO,
+        expected_target_arch: |frame_protocol|::ARCH_AARCH64,
+        expected_target_obj: |frame_protocol|::OBJ_MACHO,
+        frame_target_arch: |frame_protocol|::ARCH_AARCH64,
+        frame_target_obj: |frame_protocol|::OBJ_MACHO,
         frame_env: 10u64,
         frame_phys: 20u64,
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1
     };
     let bytes: [u8; 8] = [0x10u8, 0x20u8, 0x30u8, 0x40u8, 0x50u8, 0x60u8, 0x70u8, 0x80u8];
     let steps: [u64; 2] = [101u64, 202u64];
-    let rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_LINK_REGISTER, prologue: |fp|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |fp|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
-    assert_true(|fp|::validate_target_frame_protocol_encoding(roots, 1u64, @rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |fp|::STATUS_OK);
+    let rows: [|frame_protocol|::FunctionProtocolRow; 1] = [|frame_protocol|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |frame_protocol|::CUSTODY_LINK_REGISTER, prologue: |frame_protocol|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |frame_protocol|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |frame_protocol|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |frame_protocol|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
+    assert_true(|frame_protocol|::validate_target_frame_protocol_encoding(roots, 1u64, @rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |frame_protocol|::STATUS_OK);
 
     // Wrong return address custody for AArch64 must fail closed
-    let bad_rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_CALLER_ACTIVATION_STACK, prologue: |fp|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |fp|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
-    assert_true(|fp|::validate_target_frame_protocol_encoding(roots, 1u64, @bad_rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |fp|::ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY);
+    let bad_rows: [|frame_protocol|::FunctionProtocolRow; 1] = [|frame_protocol|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |frame_protocol|::CUSTODY_CALLER_ACTIVATION_STACK, prologue: |frame_protocol|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |frame_protocol|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |frame_protocol|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |frame_protocol|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
+    assert_true(|frame_protocol|::validate_target_frame_protocol_encoding(roots, 1u64, @bad_rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |frame_protocol|::ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY);
 }
 
 public machine test_sorted_unique_protocol_lookup()
@@ -95,19 +95,34 @@ public machine test_sorted_unique_protocol_lookup()
     crashes? Trap
 {
     let sorted_machines: [u64; 5] = [2u64, 5u64, 5u64, 9u64, 20u64];
-    assert_true(|fp|::protocol_machines_sorted(@sorted_machines[..]));
+    assert_true(|frame_protocol|::protocol_machines_sorted(@sorted_machines[..]));
 
-    let r2: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 2u64);
-    let r5: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 5u64);
-    let r7: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 7u64);
-    let r9: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 9u64);
-    let r20: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 20u64);
-    assert_true(r2.status == |fp|::PROTOCOL_LOOKUP_OK && r2.row_index == 0u64);
-    assert_true(r5.status == |fp|::PROTOCOL_LOOKUP_AMBIGUOUS);
-    assert_true(r7.status == |fp|::PROTOCOL_LOOKUP_MISSING);
-    assert_true(r9.status == |fp|::PROTOCOL_LOOKUP_OK && r9.row_index == 3u64);
-    assert_true(r20.status == |fp|::PROTOCOL_LOOKUP_OK && r20.row_index == 4u64);
+    let unique_protocol_machine_sorted_result_2: |frame_protocol|::ProtocolLookupResult = |frame_protocol|::lookup_unique_protocol_machine_sorted(
+        @sorted_machines[..],
+        2u64
+    );
+    let unique_protocol_machine_sorted_result_5: |frame_protocol|::ProtocolLookupResult = |frame_protocol|::lookup_unique_protocol_machine_sorted(
+        @sorted_machines[..],
+        5u64
+    );
+    let unique_protocol_machine_sorted_result_7: |frame_protocol|::ProtocolLookupResult = |frame_protocol|::lookup_unique_protocol_machine_sorted(
+        @sorted_machines[..],
+        7u64
+    );
+    let unique_protocol_machine_sorted_result_9: |frame_protocol|::ProtocolLookupResult = |frame_protocol|::lookup_unique_protocol_machine_sorted(
+        @sorted_machines[..],
+        9u64
+    );
+    let unique_protocol_machine_sorted_result_20: |frame_protocol|::ProtocolLookupResult = |frame_protocol|::lookup_unique_protocol_machine_sorted(
+        @sorted_machines[..],
+        20u64
+    );
+    assert_true(unique_protocol_machine_sorted_result_2.status == |frame_protocol|::PROTOCOL_LOOKUP_OK && unique_protocol_machine_sorted_result_2.row_index == 0u64);
+    assert_true(unique_protocol_machine_sorted_result_5.status == |frame_protocol|::PROTOCOL_LOOKUP_AMBIGUOUS);
+    assert_true(unique_protocol_machine_sorted_result_7.status == |frame_protocol|::PROTOCOL_LOOKUP_MISSING);
+    assert_true(unique_protocol_machine_sorted_result_9.status == |frame_protocol|::PROTOCOL_LOOKUP_OK && unique_protocol_machine_sorted_result_9.row_index == 3u64);
+    assert_true(unique_protocol_machine_sorted_result_20.status == |frame_protocol|::PROTOCOL_LOOKUP_OK && unique_protocol_machine_sorted_result_20.row_index == 4u64);
 
     let unsorted_machines: [u64; 3] = [9u64, 2u64, 5u64];
-    assert_true(!|fp|::protocol_machines_sorted(@unsorted_machines[..]));
+    assert_true(!|frame_protocol|::protocol_machines_sorted(@unsorted_machines[..]));
 }

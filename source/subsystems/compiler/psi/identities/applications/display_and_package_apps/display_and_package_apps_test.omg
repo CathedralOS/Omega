@@ -1,7 +1,7 @@
 use callable_display.omg as display;
-use callable_display_parser.omg as cdp;
-use package_application_matcher.omg as pam;
-use display_and_package_apps.omg as ep;
+use callable_display_parser.omg;
+use package_application_matcher.omg;
+use display_and_package_apps.omg;
 
 public trait DisplayAndPackageAppsTests {
     machine run()
@@ -30,7 +30,7 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
     let call_ok: [u8; 11] = [
         114u8, 101u8, 102u8, 40u8, 97u8, 40u8, 98u8, 41u8, 44u8, 99u8, 41u8
     ];
-    let r_ok: |cdp|::CallBoundsResult = |cdp|::parse_call_bounds(@call_ok[..]);
+    let r_ok: |callable_display_parser|::CallBoundsResult = |callable_display_parser|::parse_call_bounds(@call_ok[..]);
     require_true(r_ok.ok);
     require_true(r_ok.tag_len == 3u64);
     require_true(r_ok.inner_start == 4u64);
@@ -38,38 +38,50 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
 
     // Unbalanced "a(b)c(d)" must be rejected (outer `(` closes early)
     let call_split: [u8; 8] = [97u8, 40u8, 98u8, 41u8, 99u8, 40u8, 100u8, 41u8];
-    require_true(!|cdp|::parse_call_bounds(@call_split[..]).ok);
+    require_true(!|callable_display_parser|::parse_call_bounds(@call_split[..]).ok);
 
     // 2. Streaming top-level comma splitter: "a(1,2),b\,c,d" -> 3 parts: [0..6], [7..11], [12..13]
     let list_bytes: [u8; 13] = [
         97u8, 40u8, 49u8, 44u8, 50u8, 41u8, 44u8, 98u8, 92u8, 44u8, 99u8, 44u8, 100u8
     ];
-    let second_param: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], 0u64, false);
-    require_true(second_param.has_part);
-    require_true(second_param.part_start == 0u64);
-    require_true(second_param.part_end == 6u64);
-    require_true(!second_param.next_done);
+    let next_top_level_part_result: |callable_display_parser|::TopLevelPartResult = |callable_display_parser|::next_top_level_part(@list_bytes[..], 0u64, false);
+    require_true(next_top_level_part_result.has_part);
+    require_true(next_top_level_part_result.part_start == 0u64);
+    require_true(next_top_level_part_result.part_end == 6u64);
+    require_true(!next_top_level_part_result.next_done);
 
-    let p2: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], second_param.next_offset, second_param.next_done);
-    require_true(p2.has_part);
-    require_true(p2.part_start == 7u64);
-    require_true(p2.part_end == 11u64);
-    require_true(!p2.next_done);
+    let top_level_part_result: |callable_display_parser|::TopLevelPartResult = |callable_display_parser|::next_top_level_part(
+        @list_bytes[..],
+        next_top_level_part_result.next_offset,
+        next_top_level_part_result.next_done
+    );
+    require_true(top_level_part_result.has_part);
+    require_true(top_level_part_result.part_start == 7u64);
+    require_true(top_level_part_result.part_end == 11u64);
+    require_true(!top_level_part_result.next_done);
 
-    let p3: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], p2.next_offset, p2.next_done);
-    require_true(p3.has_part);
-    require_true(p3.part_start == 12u64);
-    require_true(p3.part_end == 13u64);
-    require_true(p3.next_done);
+    let top_level_part_result_2: |callable_display_parser|::TopLevelPartResult = |callable_display_parser|::next_top_level_part(
+        @list_bytes[..],
+        top_level_part_result.next_offset,
+        top_level_part_result.next_done
+    );
+    require_true(top_level_part_result_2.has_part);
+    require_true(top_level_part_result_2.part_start == 12u64);
+    require_true(top_level_part_result_2.part_end == 13u64);
+    require_true(top_level_part_result_2.next_done);
 
-    let p4: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], p3.next_offset, p3.next_done);
-    require_true(!p4.has_part);
+    let top_level_part_result_3: |callable_display_parser|::TopLevelPartResult = |callable_display_parser|::next_top_level_part(
+        @list_bytes[..],
+        top_level_part_result_2.next_offset,
+        top_level_part_result_2.next_done
+    );
+    require_true(!top_level_part_result_3.has_part);
 
     // 3. scan_atom_payload with saw_escape fast-path flag
     let plain_atom: [u8; 4] = [102u8, 111u8, 111u8, 41u8];
     let esc_atom: [u8; 6] = [102u8, 92u8, 41u8, 111u8, 111u8, 41u8];
-    let s_plain: |cdp|::AtomPayloadScan = |cdp|::scan_atom_payload(@plain_atom[..]);
-    let s_esc: |cdp|::AtomPayloadScan = |cdp|::scan_atom_payload(@esc_atom[..]);
+    let s_plain: |callable_display_parser|::AtomPayloadScan = |callable_display_parser|::scan_atom_payload(@plain_atom[..]);
+    let s_esc: |callable_display_parser|::AtomPayloadScan = |callable_display_parser|::scan_atom_payload(@esc_atom[..]);
     require_true(s_plain.ok && !s_plain.saw_escape && s_plain.payload_len == 3u64 && s_plain.consumed == 4u64);
     require_true(s_esc.ok && s_esc.saw_escape && s_esc.payload_len == 5u64 && s_esc.consumed == 6u64);
 }
@@ -87,57 +99,78 @@ public machine test_package_application_witness_substitution_and_uses()
     // 5: Generic(decl=10, args=[1])       -- Vec<u64>
     // 6: Generic(decl=20, args=[5, 2])    -- Pair<Vec<u64>, bool> (actual_root)
     // 7: Generic(decl=20, args=[5, 1])    -- Pair<Vec<u64>, u64>  (mismatch)
-    let nodes: [|pam|::TypeAppNode; 8] = [
-        |pam|::TypeAppNode { kind: 0u8, id: 100u32, first_arg: 0u64, arg_count: 0u64 },
-        |pam|::TypeAppNode { kind: 0u8, id: 200u32, first_arg: 0u64, arg_count: 0u64 },
-        |pam|::TypeAppNode { kind: 0u8, id: 300u32, first_arg: 0u64, arg_count: 0u64 },
-        |pam|::TypeAppNode { kind: 1u8, id: 10u32, first_arg: 0u64, arg_count: 1u64 },
-        |pam|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 1u64, arg_count: 2u64 },
-        |pam|::TypeAppNode { kind: 1u8, id: 10u32, first_arg: 3u64, arg_count: 1u64 },
-        |pam|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 4u64, arg_count: 2u64 },
-        |pam|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 6u64, arg_count: 2u64 }
+    let nodes: [|package_application_matcher|::TypeAppNode; 8] = [
+        |package_application_matcher|::TypeAppNode { kind: 0u8, id: 100u32, first_arg: 0u64, arg_count: 0u64 },
+        |package_application_matcher|::TypeAppNode { kind: 0u8, id: 200u32, first_arg: 0u64, arg_count: 0u64 },
+        |package_application_matcher|::TypeAppNode { kind: 0u8, id: 300u32, first_arg: 0u64, arg_count: 0u64 },
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 10u32, first_arg: 0u64, arg_count: 1u64 },
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 1u64, arg_count: 2u64 },
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 10u32, first_arg: 3u64, arg_count: 1u64 },
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 4u64, arg_count: 2u64 },
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 20u32, first_arg: 6u64, arg_count: 2u64 }
     ];
-    let arg_indices: [u64; 8] = [0u64, 3u64, 2u64, 1u64, 5u64, 2u64, 5u64, 1u64];
+    let argument_indices: [u64; 8] = [0u64, 3u64, 2u64, 1u64, 5u64, 2u64, 5u64, 1u64];
 
-    let witnesses_ok: [|pam|::WitnessMapping; 1] = [|pam|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 1u64 }];
-    let witnesses_dup: [|pam|::WitnessMapping; 2] = [
-        |pam|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 1u64 },
-        |pam|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 2u64 }
+    let witnesses_ok: [|package_application_matcher|::WitnessMapping; 1] = [|package_application_matcher|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 1u64 }];
+    let witnesses_dup: [|package_application_matcher|::WitnessMapping; 2] = [
+        |package_application_matcher|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 1u64 },
+        |package_application_matcher|::WitnessMapping { formal_atom_id: 100u32, actual_node_idx: 2u64 }
     ];
-    let zf: |pam|::ComparePairFrame = |pam|::ComparePairFrame { pub_idx: 0u64, act_idx: 0u64 };
-    mutable frames: [|pam|::ComparePairFrame; 8] = [zf, zf, zf, zf, zf, zf, zf, zf];
+    let zf: |package_application_matcher|::ComparePairFrame = |package_application_matcher|::ComparePairFrame { pub_idx: 0u64, act_idx: 0u64 };
+    mutable frames: [|package_application_matcher|::ComparePairFrame; 8] = [zf, zf, zf, zf, zf, zf, zf, zf];
 
     // Nested generic substitution Pair<Vec<T>, bool>[T := u64] == Pair<Vec<u64>, bool>
-    require_true(|pam|::check_witness_substitution(@nodes[..], @arg_indices[..], 4u64, 6u64, @witnesses_ok[..], @mutable frames[..]));
+    require_true(|package_application_matcher|::check_witness_substitution(
+        @nodes[..],
+        @argument_indices[..],
+        4u64,
+        6u64,
+        @witnesses_ok[..],
+        @mutable frames[..]
+    ));
     // Mismatched concrete second arg rejected
-    require_true(!|pam|::check_witness_substitution(@nodes[..], @arg_indices[..], 4u64, 7u64, @witnesses_ok[..], @mutable frames[..]));
+    require_true(!|package_application_matcher|::check_witness_substitution(
+        @nodes[..],
+        @argument_indices[..],
+        4u64,
+        7u64,
+        @witnesses_ok[..],
+        @mutable frames[..]
+    ));
     // Duplicate witness formal rejected
-    require_true(!|pam|::check_witness_substitution(@nodes[..], @arg_indices[..], 4u64, 6u64, @witnesses_dup[..], @mutable frames[..]));
+    require_true(!|package_application_matcher|::check_witness_substitution(
+        @nodes[..],
+        @argument_indices[..],
+        4u64,
+        6u64,
+        @witnesses_dup[..],
+        @mutable frames[..]
+    ));
 
     // Witness usage check (finds witness 100 nested inside Vec<T> inside Pair<Vec<T>, bool>)
     mutable dfs_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 4u64, 100u32, @mutable dfs_stack[..]));
-    require_true(!|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 6u64, 100u32, @mutable dfs_stack[..]));
-    require_true(|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 6u64, 200u32, @mutable dfs_stack[..]));
+    require_true(|package_application_matcher|::application_uses_witness(@nodes[..], @argument_indices[..], 4u64, 100u32, @mutable dfs_stack[..]));
+    require_true(!|package_application_matcher|::application_uses_witness(@nodes[..], @argument_indices[..], 6u64, 100u32, @mutable dfs_stack[..]));
+    require_true(|package_application_matcher|::application_uses_witness(@nodes[..], @argument_indices[..], 6u64, 200u32, @mutable dfs_stack[..]));
 }
 
 public machine test_wired_display_and_package_apps_entrypoints()
     satisfies DisplayAndPackageAppsTests::run
     crashes? Trap
 {
-    let ok_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("foo(x)");
-    let bad_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("no_parens");
+    let ok_call: |callable_display_parser|::CallBoundsResult = |display_and_package_apps|::display_and_package_apps_parse_call_bounds("foo(x)");
+    let bad_call: |callable_display_parser|::CallBoundsResult = |display_and_package_apps|::display_and_package_apps_parse_call_bounds("no_parens");
     require_true(ok_call.ok && ok_call.tag_len == 3u64);
     require_true(!bad_call.ok);
 
-    let nodes: [|pam|::TypeAppNode; 2] = [
-        |pam|::TypeAppNode { kind: 1u8, id: 1u32, first_arg: 0u64, arg_count: 1u64 },
-        |pam|::TypeAppNode { kind: 0u8, id: 100u32, first_arg: 0u64, arg_count: 0u64 }
+    let nodes: [|package_application_matcher|::TypeAppNode; 2] = [
+        |package_application_matcher|::TypeAppNode { kind: 1u8, id: 1u32, first_arg: 0u64, arg_count: 1u64 },
+        |package_application_matcher|::TypeAppNode { kind: 0u8, id: 100u32, first_arg: 0u64, arg_count: 0u64 }
     ];
-    let args: [u64; 1] = [1u64];
+    let arguments: [u64; 1] = [1u64];
     mutable stack: [u64; 4];
-    require_true(|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 100u32, @mutable stack[..]));
-    require_true(!|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 200u32, @mutable stack[..]));
+    require_true(|display_and_package_apps|::display_and_package_apps_application_uses_witness(@nodes[..], @arguments[..], 0u64, 100u32, @mutable stack[..]));
+    require_true(!|display_and_package_apps|::display_and_package_apps_application_uses_witness(@nodes[..], @arguments[..], 0u64, 200u32, @mutable stack[..]));
 }
 
 machine bytes_equal(

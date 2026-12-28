@@ -100,8 +100,8 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
     )
         ensures |proof|::Identity::<|nat|::Nat>(distance(value, value, positive_index(i)), |nat|::Nat::Zero)
     {
-        let n: |nat|::Nat = positive_index(i);
-        |rat|::rat_within_reflexive(|cauchy|::sample(value.samples, n), |nat|::four(), n);
+        let sample_index: |nat|::Nat = positive_index(i);
+        |rat|::rat_within_reflexive(|cauchy|::sample(value.samples, sample_index), |nat|::four(), sample_index);
     }
 
     machine symmetric(
@@ -112,9 +112,9 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         requires Pointwise(left, right)
         ensures |proof|::Identity::<|nat|::Nat>(distance(right, left, positive_index(i)), |nat|::Nat::Zero)
     {
-        let n: |nat|::Nat = positive_index(i);
+        let sample_index: |nat|::Nat = positive_index(i);
         related_at(left, right, i);
-        |rat|::rat_within_symmetric(|cauchy|::sample(left.samples, n), |cauchy|::sample(right.samples, n), |nat|::four(), n);
+        |rat|::rat_within_symmetric(|cauchy|::sample(left.samples, sample_index), |cauchy|::sample(right.samples, sample_index), |nat|::four(), sample_index);
     }
 
     machine transitive(
@@ -126,24 +126,24 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         requires Pointwise(left, middle), Pointwise(middle, right), Positive(left.samples), Positive(middle.samples), Positive(right.samples), Regularity(left.samples), Regularity(right.samples)
         ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero)
     {
-        let n: |nat|::Nat = positive_index(i);
-        let m: |nat|::Nat = |nat|::mul(|nat|::five(), n);
-        let j: |nat|::Nat = |nat|::add(i, |nat|::mul(|nat|::four(), n));
-        related_at(left, middle, j);
-        related_at(middle, right, j);
-        regular_at(left.samples, i, j);
-        regular_at(right.samples, j, i);
-        positive_at(left.samples, m);
-        positive_at(middle.samples, m);
-        positive_at(right.samples, m);
+        let sample_index: |nat|::Nat = positive_index(i);
+        let refined_sample_index: |nat|::Nat = |nat|::mul(|nat|::five(), sample_index);
+        let refined_predecessor: |nat|::Nat = |nat|::add(i, |nat|::mul(|nat|::four(), sample_index));
+        related_at(left, middle, refined_predecessor);
+        related_at(middle, right, refined_predecessor);
+        regular_at(left.samples, i, refined_predecessor);
+        regular_at(right.samples, refined_predecessor, i);
+        positive_at(left.samples, refined_sample_index);
+        positive_at(middle.samples, refined_sample_index);
+        positive_at(right.samples, refined_sample_index);
         _ = |nat|::le_one_succ(i);
         |rat|::regular_transitive_at(
-            |cauchy|::sample(left.samples, n),
-            |cauchy|::sample(left.samples, m),
-            |cauchy|::sample(middle.samples, m),
-            |cauchy|::sample(right.samples, m),
-            |cauchy|::sample(right.samples, n),
-            n
+            |cauchy|::sample(left.samples, sample_index),
+            |cauchy|::sample(left.samples, refined_sample_index),
+            |cauchy|::sample(middle.samples, refined_sample_index),
+            |cauchy|::sample(right.samples, refined_sample_index),
+            |cauchy|::sample(right.samples, sample_index),
+            sample_index
         );
     }
 

@@ -145,7 +145,7 @@ pub(super) fn fold_aarch64_common_base(
     let has_settlements = cleanup::collect_settled_blocks_into(function, settled_blocks);
     let use_counts = &mut scratch.use_counts;
     cleanup::collect_vreg_use_counts_into(function, use_counts);
-    let mut next_inst = function
+    let mut next_instruction = function
         .blocks
         .iter()
         .flat_map(block_instructions)
@@ -231,8 +231,8 @@ pub(super) fn fold_aarch64_common_base(
 
             // At the first access both inputs are available, and because they
             // are single-def values the sum still holds at every later access.
-            let id = SelectedInstructionId(next_inst);
-            next_inst += 1;
+            let id = SelectedInstructionId(next_instruction);
+            next_instruction += 1;
             let shared = alloc_scratch(id, 2);
             let kind = if scale == 1 {
                 SelectedInstructionKind::WrappingAddI64

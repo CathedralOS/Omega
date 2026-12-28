@@ -218,25 +218,25 @@ public machine nzcv_live_after(
 }
 
 machine nzcv_live_loop(
-    insts: @[InstRec],
-    inst_count: u64,
-    inst_index: u64,
+    instructions: @[InstRec],
+    instruction_count: u64,
+    instruction_index: u64,
     exit_reads_nzcv: bool8
 ) -> bool8
-    requires inst_count <= insts.length
-    requires inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires instruction_count <= instructions.length
+    requires instruction_index <= instruction_count
+    terminates by instruction_count - instruction_index
 {
-    let outcome: bool8 = match inst_index >= inst_count {
+    let outcome: bool8 = match instruction_index >= instruction_count {
         true -> exit_reads_nzcv,
         false -> {
-            let ins: InstRec = insts[inst_index];
-            match ins.reads_nzcv {
+            let instruction: InstRec = instructions[instruction_index];
+            match instruction.reads_nzcv {
                 true -> true,
                 false -> {
-                    match ins.writes_nzcv {
+                    match instruction.writes_nzcv {
                         true -> false,
-                        false -> nzcv_live_loop(insts, inst_count, inst_index + 1u64, exit_reads_nzcv)
+                        false -> nzcv_live_loop(instructions, instruction_count, instruction_index + 1u64, exit_reads_nzcv)
                     }
                 }
             }

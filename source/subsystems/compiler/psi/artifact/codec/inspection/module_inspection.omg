@@ -52,8 +52,8 @@ public data ModuleSummary [copy] {
 public machine derive_manifest(
     bytes: @[u8],
     summary: @ModuleSummary,
-    enc: @mutable |digest_encoder|::DomainDigestEncoder,
-    out: @mutable |loading|::TerminalArtifactManifest
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    output: @mutable |loading|::TerminalArtifactManifest
 ) -> bool8 {
     let at: |envelope|::EnvelopeSlices = summary.sections;
     let start: u64 = at.publication_start;
@@ -63,7 +63,7 @@ public machine derive_manifest(
         at.has_publication && (start > bytes.length || size > bytes.length - start) -> false,
         _ -> {
             let base: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_build(
-                enc,
+                domain_digest_encoder,
                 summary.identity,
                 summary.optimization_identity,
                 false,
@@ -71,8 +71,8 @@ public machine derive_manifest(
                 false,
                 ""
             );
-            $out = match at.has_publication {
-                true -> |loading|::artifact_manifest_with_publication(enc, base, @bytes[start..start + size]),
+            $output = match at.has_publication {
+                true -> |loading|::artifact_manifest_with_publication(domain_digest_encoder, base, @bytes[start..start + size]),
                 false -> base
             };
             true
@@ -2495,11 +2495,11 @@ public machine validate_attached_publication_with_scratch(
             let tail_count: u64 = heap_size - root_index;
             match tail_count > root_index + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                    let left_child: u64 = heap_size - rem_after_left;
-                    let largest_child: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left_child: u64 = heap_size - remaining_after_left;
+                    let largest_child: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                            let right_child: u64 = heap_size - (remaining_after_left - 1u64);
                             match heap[left_child] < heap[right_child] {
                                 true -> right_child,
                                 false -> left_child

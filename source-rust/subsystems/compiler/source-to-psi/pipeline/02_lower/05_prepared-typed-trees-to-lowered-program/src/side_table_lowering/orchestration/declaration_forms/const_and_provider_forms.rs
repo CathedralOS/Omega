@@ -50,12 +50,12 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             if !has_ensures {
                 continue;
             }
-            let type_params = input
+            let type_parameters = input
                 .syntax
                 .items
                 .type_parameters(machine_def.type_parameters);
-            if type_params.is_empty()
-                || !type_params
+            if type_parameters.is_empty()
+                || !type_parameters
                     .iter()
                     .all(|tp| matches!(tp.kind, TypeParameterKind::Const { .. }))
             {
@@ -75,9 +75,9 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     context.bind_symbol_item(sym.raw(), root_h);
                 }
             }
-            let mut enum_const_params: Vec<(Option<u32>, String, ValueType)> = Vec::new();
+            let mut enum_const_parameters: Vec<(Option<u32>, String, ValueType)> = Vec::new();
             let mut all_finite_enums = true;
-            for tp in type_params {
+            for tp in type_parameters {
                 let TypeParameterKind::Const { type_reference } = tp.kind else {
                     all_finite_enums = false;
                     break;
@@ -122,37 +122,36 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     .resolved
                     .parameter_symbol(tp.name.source_span())
                     .map(SymbolId::raw);
-                enum_const_params.push((sym, tp.name.as_str(input.syntax).to_owned(), val_ty));
+                enum_const_parameters.push((sym, tp.name.as_str(input.syntax).to_owned(), val_ty));
             }
-            if !all_finite_enums || enum_const_params.is_empty() {
+            if !all_finite_enums || enum_const_parameters.is_empty() {
                 continue;
             }
             let mut parameters = Vec::new();
             let mut formal_names = Vec::new();
             let mut params_ok = true;
             for &param_handle in input.syntax.items.state_parameters(entry_state.parameters) {
-                let param = input.syntax.items.state_parameter(param_handle);
-                let Some(param_ty) =
-                    context
-                        .type_reference_type(param.type_reference)
-                        .and_then(|ty| {
-                            context
-                                .lower_type_for_reference(entry_id, param.type_reference, ty, &[])
-                                .ok()
-                                .flatten()
-                        })
+                let parameter = input.syntax.items.state_parameter(param_handle);
+                let Some(param_ty) = context
+                    .type_reference_type(parameter.type_reference)
+                    .and_then(|ty| {
+                        context
+                            .lower_type_for_reference(entry_id, parameter.type_reference, ty, &[])
+                            .ok()
+                            .flatten()
+                    })
                 else {
                     params_ok = false;
                     break;
                 };
                 parameters.push(param_ty);
-                formal_names.push(param.name.as_str(input.syntax).to_owned());
+                formal_names.push(parameter.name.as_str(input.syntax).to_owned());
             }
             if !params_ok {
                 continue;
             }
-            let mut extra_formals = Vec::with_capacity(enum_const_params.len());
-            for (sym, name, val_ty) in enum_const_params {
+            let mut extra_formals = Vec::with_capacity(enum_const_parameters.len());
+            for (sym, name, val_ty) in enum_const_parameters {
                 parameters.push(val_ty);
                 formal_names.push(name.clone());
                 extra_formals.push((sym, name));
@@ -187,7 +186,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 &mut signature,
             );
             // Only emit when at least one contract clause lowered onto `signature`.
-            let dummy_spec = vec![typed_trees::TypeId::U32.raw(); type_params.len()];
+            let dummy_spec = vec![typed_trees::TypeId::U32.raw(); type_parameters.len()];
             if signature.ensures.is_empty() {
                 let _ = contracts::lower_machine_contracts(
                     &mut context,
@@ -269,12 +268,12 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 ..Default::default()
             });
             elaboration.names = names;
-            let symbol_idx = input
+            let symbol_index = input
                 .resolved
                 .item_symbol(input.dense_index, handle)
                 .map_or(idx as u32 + 1, |s| s.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
-                template: symbols::SymbolHandle::from_arena_index(symbol_idx),
+                template: symbols::SymbolHandle::from_arena_index(symbol_index),
                 name: Box::from(machine_def.name.as_str(input.syntax)),
                 forms: Ok(vec![elaboration]),
                 applies: Some(Vec::new()),
@@ -338,11 +337,11 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 }) else {
                     continue;
                 };
-                let trait_sig = input.syntax.items.state_signature(trait_sig_handle);
+                let trait_signature = input.syntax.items.state_signature(trait_sig_handle);
                 let trait_tparams = input
                     .syntax
                     .items
-                    .type_parameters(trait_sig.type_parameters);
+                    .type_parameters(trait_signature.type_parameters);
                 let member_tparams = input
                     .syntax
                     .items
@@ -369,7 +368,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         context.bind_symbol_item(sym.raw(), root_h);
                     }
                 }
-                let spec_args: Vec<u32> = member_tparams
+                let spec_arguments: Vec<u32> = member_tparams
                     .iter()
                     .map(|tp| match tp.kind {
                         TypeParameterKind::Type => typed_trees::TypeId::U32.raw(),
@@ -431,7 +430,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                     entry_id,
                                     trait_cb_ref,
                                     cb_ty_id,
-                                    &spec_args,
+                                    &spec_arguments,
                                 )
                                 .ok()
                                 .flatten()
@@ -444,7 +443,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                 .is_some_and(|contract| !contract.signature.requires.is_empty()),
                             _ => false,
                         });
-                    let cb_val_ty = if let Some(val_ty) = lowered_from_ref {
+                    let callback_value_type = if let Some(val_ty) = lowered_from_ref {
                         val_ty
                     } else {
                         let state_sig = input.syntax.items.state_signature(sig_handle);
@@ -453,26 +452,30 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         for &param_handle in
                             input.syntax.items.state_parameters(state_sig.parameters)
                         {
-                            let param = input.syntax.items.state_parameter(param_handle);
-                            if param.relevance == language_core::BindingRelevance::Erased {
+                            let parameter = input.syntax.items.state_parameter(param_handle);
+                            if parameter.relevance == language_core::BindingRelevance::Erased {
                                 continue;
                             }
                             let param_ty = context
-                                .type_reference_type(param.type_reference)
+                                .type_reference_type(parameter.type_reference)
                                 .and_then(|ty| {
                                     context
                                         .lower_type_for_reference(
                                             entry_id,
-                                            param.type_reference,
+                                            parameter.type_reference,
                                             ty,
-                                            &spec_args,
+                                            &spec_arguments,
                                         )
                                         .ok()
                                         .flatten()
                                 })
                                 .or_else(|| {
                                     context
-                                        .lower_type(entry_id, typed_trees::TypeId::U32, &spec_args)
+                                        .lower_type(
+                                            entry_id,
+                                            typed_trees::TypeId::U32,
+                                            &spec_arguments,
+                                        )
                                         .ok()
                                         .flatten()
                                 });
@@ -495,14 +498,18 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                             entry_id,
                                             state_sig.return_type,
                                             ty,
-                                            &spec_args,
+                                            &spec_arguments,
                                         )
                                         .ok()
                                         .flatten()
                                 })
                                 .or_else(|| {
                                     context
-                                        .lower_type(entry_id, typed_trees::TypeId::U32, &spec_args)
+                                        .lower_type(
+                                            entry_id,
+                                            typed_trees::TypeId::U32,
+                                            &spec_arguments,
+                                        )
                                         .ok()
                                         .flatten()
                                 })
@@ -524,7 +531,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                 signatures: None,
                                 type_param_names: &[],
                                 machine_id: entry_id,
-                                spec_type_args: &spec_args,
+                                spec_type_args: &spec_arguments,
                                 state_sig_handle: sig_handle,
                             },
                             &mut contract_sig,
@@ -553,7 +560,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     callback_formals.push((
                         member_sym,
                         member_tp.name.as_str(input.syntax).to_owned(),
-                        cb_val_ty,
+                        callback_value_type,
                     ));
                 }
                 if callback_formals.is_empty() {
@@ -563,16 +570,16 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 let mut formal_names = Vec::new();
                 let mut params_ok = true;
                 for &param_handle in input.syntax.items.state_parameters(entry_state.parameters) {
-                    let param = input.syntax.items.state_parameter(param_handle);
+                    let parameter = input.syntax.items.state_parameter(param_handle);
                     let Some(param_ty) = context
-                        .type_reference_type(param.type_reference)
+                        .type_reference_type(parameter.type_reference)
                         .and_then(|ty| {
                             context
                                 .lower_type_for_reference(
                                     entry_id,
-                                    param.type_reference,
+                                    parameter.type_reference,
                                     ty,
-                                    &spec_args,
+                                    &spec_arguments,
                                 )
                                 .ok()
                                 .flatten()
@@ -582,7 +589,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         break;
                     };
                     parameters.push(param_ty);
-                    formal_names.push(param.name.as_str(input.syntax).to_owned());
+                    formal_names.push(parameter.name.as_str(input.syntax).to_owned());
                 }
                 if !params_ok {
                     continue;
@@ -608,7 +615,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                                 entry_id,
                                 entry_state.return_type,
                                 ty,
-                                &spec_args,
+                                &spec_arguments,
                             )
                         })
                         .transpose()
@@ -628,13 +635,13 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 signature.reaches = crate::body::Ceiling::Authored(Vec::new());
                 signature.invokes = crate::body::Ceiling::Inferred;
                 signature.termination = crate::body::Termination::Promised;
-                let mut contract_spec_args = Vec::with_capacity(
+                let mut contract_spec_arguments = Vec::with_capacity(
                     input
                         .syntax
                         .items
                         .type_parameters(conformance.type_parameters)
                         .len()
-                        + spec_args.len(),
+                        + spec_arguments.len(),
                 );
                 for conf_tp in input
                     .syntax
@@ -642,16 +649,16 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     .type_parameters(conformance.type_parameters)
                 {
                     let _ = conf_tp;
-                    contract_spec_args.push(typed_trees::TypeId::U32.raw());
+                    contract_spec_arguments.push(typed_trees::TypeId::U32.raw());
                 }
-                contract_spec_args.extend_from_slice(&spec_args);
+                contract_spec_arguments.extend_from_slice(&spec_arguments);
                 if contracts::lower_machine_contracts(
                     &mut context,
                     None,
                     contracts::MachineContractTarget {
                         machine_id: entry_id,
                         conformance: Some(conf_handle),
-                        spec_type_args: &contract_spec_args,
+                        spec_type_args: &contract_spec_arguments,
                         machine_decl: member_machine,
                         state: Some(&entry_state),
                     },
@@ -673,7 +680,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                             member_index,
                         },
                         state: &entry_state,
-                        spec_type_args: &spec_args,
+                        spec_type_args: &spec_arguments,
                     },
                     &extra_formals,
                     Vec::new(),

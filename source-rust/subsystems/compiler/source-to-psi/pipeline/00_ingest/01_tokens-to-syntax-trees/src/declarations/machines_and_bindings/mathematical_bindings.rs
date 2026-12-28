@@ -141,11 +141,11 @@ fn try_parse_dependent_arrow_binder<'tokens, 'source>(
 
     let checkpoint = syntax_trees.append_checkpoint();
     let parsed = (|| {
-        let (ty, after_ty) = parse_mathematical_type(syntax_trees, after_colon).ok()?;
-        if !after_ty.at_punctuation(PunctuationKind::RightParen) {
+        let (ty, after_type) = parse_mathematical_type(syntax_trees, after_colon).ok()?;
+        if !after_type.at_punctuation(PunctuationKind::RightParen) {
             return None;
         }
-        let after_rparen = after_ty
+        let after_rparen = after_type
             .take_punctuation(PunctuationKind::RightParen, ")")
             .ok()?;
         if !after_rparen.at_punctuation(PunctuationKind::Arrow) {

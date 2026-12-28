@@ -1,8 +1,8 @@
 use {build_entry}/activation/decode_storage.omg as decode;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {omega}/language/core/collections/byte_observation.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_facade}/publication/build_publication.omg;
 // Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
 use {omega_interpreter}/memory/storage.omg;
@@ -29,7 +29,7 @@ use {build_inputs_build_execution_inputs}/local_sources.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg as members;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -38,7 +38,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {symbol_table}/source_selection.omg;
-use {omega_source}/source_encoding.omg as src;
+use {omega_source}/source_encoding.omg;
 use {wire}/record_views.omg as views;
 
 // Use page-backed command storage. The Build's own bindings and syntax
@@ -91,7 +91,7 @@ public machine stop(
     session_buffers: @mutable |installed|::SessionBuffers,
     why: |receiver|::Invocation
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     vm.waiting.call.available = false;
     |installed|::clear(@mutable execution.dependencies, session_buffers);
@@ -137,7 +137,7 @@ public machine answer_captured(
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8]
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -153,10 +153,10 @@ public machine answer_captured(
                     stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
                 },
                 |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
-                    mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
+                    mutable dependency_package_buffers: |packages|::ClosureBuffers = move owned_dep_pkgs;
                     match |frontend|::stage03_workspace_create() {
                         |frontend|::Stage03WorkspaceCreateOutcome::Failed -> {
-                            |packages|::release_closure_buffers(move dep_packages_bufs);
+                            |packages|::release_closure_buffers(move dependency_package_buffers);
                             |tracked|::release_trace_buffers(move trace_buffers);
                             stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
                         },
@@ -181,7 +181,7 @@ public machine answer_captured(
                                     session_buffers,
                                     @mutable trace_buffers,
                                     @mutable work,
-                                    @dep_packages_bufs,
+                                    @dependency_package_buffers,
                                     work_additional,
                                     work_additional_bindings,
                                     work_typed_pages,
@@ -193,7 +193,7 @@ public machine answer_captured(
                                 Progress::Grow { .. } -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
                             };
                             |frontend|::stage03_workspace_release(move product);
-                            |packages|::release_closure_buffers(move dep_packages_bufs);
+                            |packages|::release_closure_buffers(move dependency_package_buffers);
                             |tracked|::release_trace_buffers(move trace_buffers);
                             inner
                         }
@@ -232,7 +232,7 @@ public machine drive(
     work_product_pool: @mutable [u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> Progress
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -321,7 +321,7 @@ public machine drive(
                                 result: stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
                         _ -> {
-                            let all_decls_attempt: Attempt = check_once(
+                            let all_declarations_attempt: Attempt = check_once(
                                 directory,
                                 directory_bytes,
                                 directory_files,
@@ -337,7 +337,7 @@ public machine drive(
                                 work_product_pool,
                                 product
                             );
-                            let checked_attempt: Attempt = match all_decls_attempt {
+                            let checked_attempt: Attempt = match all_declarations_attempt {
                                 Attempt::Complete -> {
                                     record_retained_query(directory, directory_bytes, directory_files, query, work, @work_product_pool[..]);
                                     Attempt::Complete
@@ -438,22 +438,22 @@ data Selection [copy] {
 }
 
 machine copy_retained_path(
-    dst: @mutable [u8],
-    src_bytes: @[u8],
+    destination: @mutable [u8],
+    source_bytes: @[u8],
     index: u64
 )
-    requires dst.length >= src_bytes.length && index <= src_bytes.length
-    terminates by src_bytes.length - index
+    requires destination.length >= source_bytes.length && index <= source_bytes.length
+    terminates by source_bytes.length - index
 {
     match {
-        src_bytes.length >= 8u64 && index <= src_bytes.length - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, index, |byte_obs|::load_u64_le(src_bytes, index));
-            copy_retained_path(dst, src_bytes, index + 8u64)
+        source_bytes.length >= 8u64 && index <= source_bytes.length - 8u64 -> {
+            |byte_observation|::store_u64_le(destination, index, |byte_observation|::load_u64_le(source_bytes, index));
+            copy_retained_path(destination, source_bytes, index + 8u64)
         },
-        index == src_bytes.length -> {},
+        index == source_bytes.length -> {},
         _ -> {
-            dst[index] = src_bytes[index];
-            copy_retained_path(dst, src_bytes, index + 1u64)
+            destination[index] = source_bytes[index];
+            copy_retained_path(destination, source_bytes, index + 1u64)
         }
     };
 }
@@ -702,8 +702,8 @@ machine rebind_retained_build(
                         !|views|::view_bytes_equal(directory_bytes, |views|::FieldSpan { offset: file.body, length: file.limit - file.body }, original) ->
                             ReboundBuild::Unavailable,
                         _ -> {
-                            let body_end: u64 = |src|::append_bytes(work_product_pool, base, original);
-                            let full_end: u64 = |src|::append_bytes(work_product_pool, body_end, issuer);
+                            let body_end: u64 = |source_encoding|::append_bytes(work_product_pool, base, original);
+                            let full_end: u64 = |source_encoding|::append_bytes(work_product_pool, body_end, issuer);
                             let expected_body_end: u64 = base +| text.len;
                             let expected_full_end: u64 = expected_body_end +| path.len;
                             match body_end != expected_body_end || full_end != expected_full_end {
@@ -883,12 +883,12 @@ machine select_query(
     directory_files: @[|members|::Entry],
     execution: @|activation|::InterpreterWorkspace,
     session_buffers: @|installed|::SessionBuffers,
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     work: @mutable Workspace,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8]
 ) -> Selection
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let invalid: Selection = Selection::Failed {
         reason: |receiver|::Invocation::InvalidPublication { reason: 46u8 }
@@ -904,7 +904,7 @@ machine select_query(
                     service_names,
                     execution,
                     session_buffers,
-                    vm,
+                    interpreter,
                     roots,
                     inputs,
                     input_additional,
@@ -963,7 +963,7 @@ machine reply_checked(
     input_additional: @|packed|::Block,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable Workspace,
@@ -974,7 +974,7 @@ machine reply_checked(
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let id: u64 = query.id;
@@ -990,7 +990,7 @@ machine reply_checked(
                 |installed|::published_service_names(@($session_buffers)),
                 execution,
                 @($session_buffers),
-                vm,
+                interpreter,
                 @mutable work.trace,
                 trace_buffers
             );
@@ -1010,7 +1010,7 @@ machine reply_checked(
                         used,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         work_typed_pages,
@@ -1029,7 +1029,7 @@ machine reply_checked(
                         file_index,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         work_additional,
@@ -1055,7 +1055,7 @@ machine reply_checked(
                 used,
                 decoded,
                 execution,
-                vm,
+                interpreter,
                 session_buffers,
                 work,
                 work_additional,
@@ -1072,9 +1072,9 @@ machine reply_checked(
                 |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } ->
                     match issued == prior && serial > consumed {
                         true -> next,
-                        false -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
+                        false -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
                     },
-                _ -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
+                _ -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
             },
         _ -> next
     };
@@ -1094,7 +1094,7 @@ machine reply_from_additional(
     used: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
@@ -1104,7 +1104,7 @@ machine reply_from_additional(
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
@@ -1118,7 +1118,7 @@ machine reply_from_additional(
         false -> {}
     };
     let outcome: |receiver|::Invocation = match !author_ready {
-        true -> stop(execution, vm, session_buffers, invalid),
+        true -> stop(execution, interpreter, session_buffers, invalid),
         false ->
             match file_index == 0u64 {
                 true ->
@@ -1132,7 +1132,7 @@ machine reply_from_additional(
                         used,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         @work_product_pool[..],
@@ -1150,7 +1150,7 @@ machine reply_from_additional(
                         file_index,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         work_additional,
@@ -1172,7 +1172,7 @@ machine unpack_discovered_member(
     work_typed_pages: @|typing|::TypedBatch,
     member_parsed: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let rel_index: u64 = file_index -| 1u64;
     let page: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
@@ -1195,7 +1195,7 @@ machine reply_discovered(
     file_index: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
@@ -1205,16 +1205,16 @@ machine reply_discovered(
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     let outcome: |receiver|::Invocation = match {
-        file_index == 0u64 -> stop(execution, vm, session_buffers, invalid),
-        file_index - 1u64 >= work_additional_bindings.length -> stop(execution, vm, session_buffers, invalid),
+        file_index == 0u64 -> stop(execution, interpreter, session_buffers, invalid),
+        file_index - 1u64 >= work_additional_bindings.length -> stop(execution, interpreter, session_buffers, invalid),
         _ -> {
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+                |syntax|::ParsedTextCreateOutcome::Failed -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::Capacity),
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_member } -> {
                     mutable member_parsed: |syntax|::ParsedText = move owned_member;
                     let answer: |receiver|::Invocation = reply_discovered_with_member_parsed(
@@ -1228,7 +1228,7 @@ machine reply_discovered(
                         file_index,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         work_additional,
@@ -1259,7 +1259,7 @@ machine reply_discovered_with_member_parsed(
     file_index: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
@@ -1271,14 +1271,14 @@ machine reply_discovered_with_member_parsed(
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     requires file_index > 0u64 && file_index - 1u64 < work_additional_bindings.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     let unpacked: bool8 = unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed);
     let membership: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
     transition !unpacked || !membership.valid {
-        true -> stop(execution, vm, session_buffers, invalid),
+        true -> stop(execution, interpreter, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
                 entry,
@@ -1293,7 +1293,7 @@ machine reply_discovered_with_member_parsed(
                 @membership,
                 decoded,
                 execution,
-                vm,
+                interpreter,
                 session_buffers,
                 work,
                 @work_product_pool[..],
@@ -1312,7 +1312,7 @@ machine reply_discovered_with_author_in_scratch0(
     file_index: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
@@ -1322,16 +1322,16 @@ machine reply_discovered_with_author_in_scratch0(
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     let outcome: |receiver|::Invocation = match {
-        file_index == 0u64 -> stop(execution, vm, session_buffers, invalid),
-        file_index - 1u64 >= work_additional_bindings.length -> stop(execution, vm, session_buffers, invalid),
+        file_index == 0u64 -> stop(execution, interpreter, session_buffers, invalid),
+        file_index - 1u64 >= work_additional_bindings.length -> stop(execution, interpreter, session_buffers, invalid),
         _ -> {
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+                |syntax|::ParsedTextCreateOutcome::Failed -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::Capacity),
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_member } -> {
                     mutable member_parsed: |syntax|::ParsedText = move owned_member;
                     let answer: |receiver|::Invocation = reply_discovered_with_author_and_member(
@@ -1344,7 +1344,7 @@ machine reply_discovered_with_author_in_scratch0(
                         file_index,
                         decoded,
                         execution,
-                        vm,
+                        interpreter,
                         session_buffers,
                         work,
                         work_additional,
@@ -1374,7 +1374,7 @@ machine reply_discovered_with_author_and_member(
     file_index: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
@@ -1386,14 +1386,14 @@ machine reply_discovered_with_author_and_member(
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     requires file_index > 0u64 && file_index - 1u64 < work_additional_bindings.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     let unpacked: bool8 = unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed);
     let membership: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
     transition !unpacked || !membership.valid {
-        true -> stop(execution, vm, session_buffers, invalid),
+        true -> stop(execution, interpreter, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
                 entry,
@@ -1408,7 +1408,7 @@ machine reply_discovered_with_author_and_member(
                 @membership,
                 decoded,
                 execution,
-                vm,
+                interpreter,
                 session_buffers,
                 work,
                 @work_product_pool[..],
@@ -1430,21 +1430,21 @@ machine reply_with_discovered_page(
     typed_page: @|typing|::TypedPage,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let selected_outcome: |receiver|::Invocation = match used <= work_pool.length {
-        false -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+        false -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
             source.activation = execution.dependencies.last_activation;
-            source.root = vm.waiting.call.receiver_root;
+            source.root = interpreter.waiting.call.receiver_root;
             source.variant = execution.dependencies.query_variant;
             source.owner = member.package_identity;
             source.length = execution.dependencies.query_length;
@@ -1468,12 +1468,12 @@ machine reply_with_discovered_page(
                 decoded,
                 execution,
                 session_buffers,
-                vm
+                interpreter
             );
             match outcome.reason != 0u8 {
                 true -> {
                     work.loaded_page_valid = false;
-                    stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
+                    stop(execution, interpreter, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
                 },
                 false -> {
                     work.loaded_page_valid = true;
@@ -1489,7 +1489,7 @@ machine reply_with_discovered_page(
                         outcome.step,
                         |decode|::identities(decoded),
                         @execution.tables,
-                        vm,
+                        interpreter,
                         @mutable execution.product_text[..]
                     )
                 }
@@ -1510,7 +1510,7 @@ machine retain_pages(
     work_product_pool: @[u8],
     product: @|frontend|::Stage03Workspace
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = work.inputs.prepared.file_count;
     let extent: u64 = work.inputs.prepared.byte_count;
@@ -1598,7 +1598,7 @@ public machine check_once(
     work.retained_discovered_valid = false;
     // Keep any bundled dependency closure prepared by `bundled_query`.
     // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
-    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
+    let use_dependencies: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
     let outcome: Attempt = match {
         start != 0 || used > work_product_pool.length || size > used -> Attempt::Refused,
         path.start > used || path.len > used - path.start -> Attempt::Refused,
@@ -1613,7 +1613,7 @@ public machine check_once(
                 !(|syntax|::parse_scalar_page(@work_product_pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
                     Attempt::Refused,
                 _ -> {
-                    let entry_imports_ok: bool8 = match use_deps {
+                    let entry_imports_ok: bool8 = match use_dependencies {
                         true ->
                             scan_query_imports(
                                 @work_product_pool[start..start + size],
@@ -1644,10 +1644,10 @@ public machine check_once(
                                     directory_bytes,
                                     directory_files,
                                     directory.owner,
-                                    use_deps,
+                                    use_dependencies,
                                     @work.dep_packages,
                                     dep_packages_bufs,
-                                    |db|::as_slice::<|members|::Entry>(@dep_packages_bufs.members),
+                                    |dynamic_buffer|::as_slice::<|members|::Entry>(@dep_packages_bufs.members),
                                     work.dep_used,
                                     0u64,
                                     @mutable work.inputs,
@@ -1723,11 +1723,11 @@ machine check_batch_loaded(
     target_members: @[|members|::Entry],
     target_count: u64,
     entry_path: @[u8],
-    body_len: u64,
-    path_len: u64,
-    use_deps: bool8,
+    body_length: u64,
+    path_length: u64,
+    use_dependencies: bool8,
     work: @mutable Workspace,
-    dep_packages_bufs: @|packages|::ClosureBuffers,
+    dependency_package_buffers: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
@@ -1737,22 +1737,22 @@ machine check_batch_loaded(
 ) -> Attempt
     requires target_count >= 1u64
         && target_count <= target_members.length
-        && body_len <= work_product_pool.length
-        && path_len <= work_product_pool.length - body_len
+        && body_length <= work_product_pool.length
+        && path_length <= work_product_pool.length - body_length
     crashes? Trap
 {
-    let total_used: u64 = body_len +| path_len;
+    let total_used: u64 = body_length +| path_length;
     let entry_file: |custody|::SourceFile = |custody|::SourceFile {
         origin: |custody|::SOURCE_ORIGIN_USER,
         dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
         resolution_stratum: |custody|::STRATUM_BASE,
         has_package_identity: true,
         package_identity: directory.owner,
-        path: |custody|::TextSpan { start: body_len, len: path_len },
-        source: |custody|::TextSpan { start: 0u64, len: body_len },
+        path: |custody|::TextSpan { start: body_length, len: path_length },
+        source: |custody|::TextSpan { start: 0u64, len: body_length },
         ..
     };
-    work.inputs.source_length = body_len;
+    work.inputs.source_length = body_length;
     work.inputs.files[0] = entry_file;
     work.inputs.captured.used = total_used;
     work.inputs.captured.product = true;
@@ -1761,24 +1761,25 @@ machine check_batch_loaded(
     let outcome: Attempt = match {
         !|local_sources|::begin(entry_path, @mutable work.inputs.requests) -> Attempt::Refused,
         !queue_private_targets(directory_bytes, target_members, 1u64, target_count, @mutable work.inputs.requests) -> Attempt::Refused,
-        !(|syntax|::parse_scalar_page(@work_product_pool[0u64..body_len], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> Attempt::Refused,
+        !(|syntax|::parse_scalar_page(@work_product_pool[0u64..body_length], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
+            Attempt::Refused,
         _ -> {
-            let entry_imports_ok: bool8 = match use_deps {
+            let entry_imports_ok: bool8 = match use_dependencies {
                 true ->
                     scan_query_imports(
-                        @work_product_pool[0u64..body_len],
+                        @work_product_pool[0u64..body_length],
                         @product.parsed,
                         0,
                         1,
                         directory.owner,
                         @work.dep_packages,
-                        dep_packages_bufs,
+                        dependency_package_buffers,
                         @mutable work.inputs.requests,
                         0
                     ),
                 false ->
                     |sources|::page_imports_unbound(
-                        @work_product_pool[0u64..body_len],
+                        @work_product_pool[0u64..body_length],
                         @product.parsed,
                         0,
                         1,
@@ -1794,10 +1795,10 @@ machine check_batch_loaded(
                             directory_bytes,
                             directory_files,
                             directory.owner,
-                            use_deps,
+                            use_dependencies,
                             @work.dep_packages,
-                            dep_packages_bufs,
-                            |db|::as_slice::<|members|::Entry>(@dep_packages_bufs.members),
+                            dependency_package_buffers,
+                            |dynamic_buffer|::as_slice::<|members|::Entry>(@dependency_package_buffers.members),
                             work.dep_used,
                             private_count,
                             @mutable work.inputs,
@@ -1871,7 +1872,7 @@ public machine check_batch(
     crashes? Trap
 {
     clear_retained_state(work);
-    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
+    let use_dependencies: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages, dep_packages_bufs);
     let outcome: Attempt = match {
         target_count == 0 || target_count > target_members.length || target_count > work.inputs.files.length -> Attempt::Refused,
         target_count - 1u64 > work.inputs.requests.local_paths.length || target_count - 1u64 > work.inputs.requests.owners.length -> Attempt::Capacity,
@@ -1886,15 +1887,15 @@ public machine check_batch(
                 _ -> {
                     let entry_path: @[u8] = @directory_bytes[path_start..path_end];
                     let entry_body: @[u8] = @directory_bytes[body_start..body_end];
-                    let body_len: u64 = entry_body.length;
-                    let path_len: u64 = entry_path.length;
+                    let body_length: u64 = entry_body.length;
+                    let path_length: u64 = entry_path.length;
                     match {
-                        |src|::validate_source_encoding(entry_body) in |src|::SourceEncoding::Invalid -> Attempt::Refused,
-                        body_len > work_product_pool.length || path_len > work_product_pool.length - body_len -> Attempt::Capacity,
+                        |source_encoding|::validate_source_encoding(entry_body) in |source_encoding|::SourceEncoding::Invalid -> Attempt::Refused,
+                        body_length > work_product_pool.length || path_length > work_product_pool.length - body_length -> Attempt::Capacity,
                         _ -> {
-                            let body_written: u64 = |src|::append_bytes(@mutable work_product_pool[..], 0u64, entry_body);
-                            let total_used: u64 = |src|::append_bytes(@mutable work_product_pool[..], body_written, entry_path);
-                            match body_written != body_len || total_used != (body_len +| path_len) {
+                            let body_written: u64 = |source_encoding|::append_bytes(@mutable work_product_pool[..], 0u64, entry_body);
+                            let total_used: u64 = |source_encoding|::append_bytes(@mutable work_product_pool[..], body_written, entry_path);
+                            match body_written != body_length || total_used != (body_length +| path_length) {
                                 true -> Attempt::Capacity,
                                 false ->
                                     check_batch_loaded(
@@ -1904,9 +1905,9 @@ public machine check_batch(
                                         target_members,
                                         target_count,
                                         entry_path,
-                                        body_len,
-                                        path_len,
-                                        use_deps,
+                                        body_length,
+                                        path_length,
+                                        use_dependencies,
                                         work,
                                         dep_packages_bufs,
                                         work_additional,
@@ -1948,12 +1949,12 @@ machine queue_private_targets(
                 slot >= requests.local_paths.length || slot >= requests.owners.length -> false,
                 used > requests.paths.length || (path_end - path_start) > requests.paths.length - used -> false,
                 _ -> {
-                    let path_len: u64 = path_end - path_start;
-                    let next_used: u64 = |src|::append_bytes(@mutable requests.paths[..], used, @library_bytes[path_start..path_end]);
-                    match next_used != used + path_len {
+                    let path_length: u64 = path_end - path_start;
+                    let next_used: u64 = |source_encoding|::append_bytes(@mutable requests.paths[..], used, @library_bytes[path_start..path_end]);
+                    match next_used != used + path_length {
                         true -> false,
                         false -> {
-                            requests.local_paths[slot] = |custody|::TextSpan { start: used, len: path_len };
+                            requests.local_paths[slot] = |custody|::TextSpan { start: used, len: path_length };
                             requests.owners[slot] = 0u64;
                             requests.used = next_used;
                             requests.local_count = slot + 1u64;
@@ -1979,7 +1980,7 @@ machine resolve_member(
     product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |resolver|::ModuleResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let additional: |packed|::View = |packed|::view(page_additional);
     let length: u64 = inputs.source_length;
@@ -2027,7 +2028,7 @@ machine scan_query_imports(
     generation: u32,
     owner: |provenance|::PackageKeyIdentity,
     graph: @|packages|::Closure,
-    graph_bufs: @|packages|::ClosureBuffers,
+    graph_buffers: @|packages|::ClosureBuffers,
     imports: @mutable |authored|::EntryImports,
     index: u64
 ) -> bool8
@@ -2035,22 +2036,22 @@ machine scan_query_imports(
     terminates by |authored|::IMPORT_CAPACITY - index
 {
     let roots: @|parser|::ParsedRootItems = @page.roots;
-    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(graph_bufs);
-    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(graph_bufs);
-    let aliases_slice: @[u8] = |packages|::aliases_slice(graph_bufs);
+    let package_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(graph_buffers);
+    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(graph_buffers);
+    let aliases_slice: @[u8] = |packages|::aliases_slice(graph_buffers);
     let outcome: bool8 = match |source_declarations|::page_import(page, source_id, generation, index, true, imports.capture_only) {
         |source_declarations|::Import::End -> true,
         |source_declarations|::Import::Invalid -> false,
         |source_declarations|::Import::Skip -> {
             match index < |authored|::IMPORT_CAPACITY {
                 false -> false,
-                true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_bufs, imports, index + 1)
+                true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_buffers, imports, index + 1)
             }
         },
         |source_declarations|::Import::Request { begin, end } -> {
             match {
                 index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
-                !|packages|::readable(graph, graph_bufs) || graph.count > pkg_slice.length || graph.length > edges_slice.length || graph.used > aliases_slice.length ->
+                !|packages|::readable(graph, graph_buffers) || graph.count > package_slice.length || graph.length > edges_slice.length || graph.used > aliases_slice.length ->
                     false,
                 _ -> {
                     let selected: bool8 = |authored|::select_import(
@@ -2062,13 +2063,13 @@ machine scan_query_imports(
                         index,
                         imports,
                         |authored|::Scope::Product { root: |graph|::PackageKeyDigest { bytes: owner.digest } },
-                        @pkg_slice[..graph.count],
+                        @package_slice[..graph.count],
                         @edges_slice[..graph.length],
                         @aliases_slice[..graph.used]
                     );
                     match selected {
                         false -> false,
-                        true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_bufs, imports, index + 1)
+                        true -> scan_query_imports(source, page, source_id, generation, owner, graph, graph_buffers, imports, index + 1)
                     }
                 }
             }
@@ -2084,8 +2085,8 @@ machine discover(
     use_deps: bool8,
     dep_packages: @|packages|::Closure,
     dep_packages_bufs: @|packages|::ClosureBuffers,
-    dep_members: @[|members|::Entry],
-    dep_used: u64,
+    dependency_members: @[|members|::Entry],
+    dependency_used: u64,
     private_count: u64,
     inputs: @mutable |sources|::Workspace,
     additional: @mutable |packed|::Block,
@@ -2099,16 +2100,16 @@ machine discover(
 {
     let count: u64 = inputs.requests.local_count;
     let index: u64 = cursor + 1;
-    let dep_pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(dep_packages_bufs);
-    let dep_loc_slice: @[|packages|::Location] = |packages|::locations_slice(dep_packages_bufs);
+    let dependency_package_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(dep_packages_bufs);
+    let dependency_locations: @[|packages|::Location] = |packages|::locations_slice(dep_packages_bufs);
     let outcome: |batch|::BatchResult = match {
         cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
-            let assembled: bool8 = match use_deps && dep_packages.count <= dep_pkg_slice.length {
+            let assembled: bool8 = match use_deps && dep_packages.count <= dependency_package_slice.length {
                 true ->
                     |local_sources|::assemble_product(
                         key,
-                        @dep_pkg_slice[..dep_packages.count],
+                        @dependency_package_slice[..dep_packages.count],
                         private_count,
                         @inputs.requests,
                         @mutable inputs.files[..],
@@ -2149,22 +2150,22 @@ machine discover(
             let used: u64 = inputs.requests.used;
             match {
                 used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
-                owner_id != 0 && (!use_deps || owner_id > dep_packages.count || owner_id > dep_pkg_slice.length || owner_id > dep_loc_slice.length || dep_used > dep_members.length) ->
+                owner_id != 0 && (!use_deps || owner_id > dep_packages.count || owner_id > dependency_package_slice.length || owner_id > dependency_locations.length || dependency_used > dependency_members.length) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
                     let owner_key: |provenance|::PackageKeyIdentity = match owner_id == 0 {
                         true -> key,
-                        false -> |provenance|::PackageKeyIdentity { digest: dep_pkg_slice[owner_id - 1].bytes }
+                        false -> |provenance|::PackageKeyIdentity { digest: dependency_package_slice[owner_id - 1].bytes }
                     };
                     let lookup: |members|::FileLookup = match owner_id == 0 {
                         true -> |members|::file(bytes, files, name),
                         false -> {
-                            let owner_root: |packages|::Root = dep_loc_slice[owner_id - 1].root;
+                            let owner_root: |packages|::Root = dependency_locations[owner_id - 1].root;
                             match owner_root {
                                 |packages|::Root::Snapshot { first, end } ->
-                                    match first <= end && end <= dep_used && end <= dep_members.length {
-                                        true -> |members|::file(bytes, @dep_members[first..end], name),
+                                    match first <= end && end <= dependency_used && end <= dependency_members.length {
+                                        true -> |members|::file(bytes, @dependency_members[first..end], name),
                                         false -> |members|::FileLookup::Invalid
                                     },
                                 _ -> |members|::FileLookup::Invalid
@@ -2207,8 +2208,8 @@ machine discover(
                                                 use_deps,
                                                 dep_packages,
                                                 dep_packages_bufs,
-                                                dep_members,
-                                                dep_used,
+                                                dependency_members,
+                                                dependency_used,
                                                 private_count,
                                                 inputs,
                                                 additional,
@@ -2229,9 +2230,9 @@ machine discover(
     outcome
 
     machine scan_discovered(
-        use_deps: bool8,
-        dep_packages: @|packages|::Closure,
-        dep_packages_bufs: @|packages|::ClosureBuffers,
+        use_dependencies: bool8,
+        dependency_packages: @|packages|::Closure,
+        dependency_package_buffers: @|packages|::ClosureBuffers,
         owner_key: |provenance|::PackageKeyIdentity,
         inputs: @mutable |sources|::Workspace,
         additional: @|packed|::Block,
@@ -2242,7 +2243,7 @@ machine discover(
         let outcome: bool8 = match index == 0 || index >= inputs.files.length {
             true -> false,
             false ->
-                match use_deps {
+                match use_dependencies {
                     false -> |sources|::scan_pages(|sources|::Origin::Product, inputs, additional, scratch, product_pool, index, index + 1),
                     true -> {
                         let body: |custody|::TextSpan = inputs.files[index].source;
@@ -2257,8 +2258,8 @@ machine discover(
                                     index,
                                     (index + 1) as u32,
                                     owner_key,
-                                    dep_packages,
-                                    dep_packages_bufs,
+                                    dependency_packages,
+                                    dependency_package_buffers,
                                     @mutable inputs.requests,
                                     0
                                 )
@@ -2280,14 +2281,14 @@ machine reply(
     used: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_typed_pages: @|typing|::TypedBatch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let typed_pages: @|typing|::TypedBatch = @$work_typed_pages;
@@ -2301,7 +2302,7 @@ machine reply(
         used,
         decoded,
         execution,
-        vm,
+        interpreter,
         session_buffers,
         work,
         @work_product_pool[..],
@@ -2320,23 +2321,23 @@ machine reply_with_typed_pages(
     used: u64,
     decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_pool: @[u8],
     typed_pages: @|typing|::TypedBatch,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
     let selected_outcome: |receiver|::Invocation = match used <= work_pool.length && entry_types.valid {
-        false -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+        false -> stop(execution, interpreter, session_buffers, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
             source.activation = execution.dependencies.last_activation;
-            source.root = vm.waiting.call.receiver_root;
+            source.root = interpreter.waiting.call.receiver_root;
             source.variant = execution.dependencies.query_variant;
             source.owner = member.package_identity;
             source.length = execution.dependencies.query_length;
@@ -2361,12 +2362,12 @@ machine reply_with_typed_pages(
                 decoded,
                 execution,
                 session_buffers,
-                vm
+                interpreter
             );
             match outcome.reason != 0u8 {
                 true -> {
                     work.loaded_page_valid = false;
-                    stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
+                    stop(execution, interpreter, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
                 },
                 false -> {
                     work.loaded_page_valid = true;
@@ -2382,7 +2383,7 @@ machine reply_with_typed_pages(
                         outcome.step,
                         |decode|::identities(decoded),
                         @execution.tables,
-                        vm,
+                        interpreter,
                         @mutable execution.product_text[..]
                     )
                 }

@@ -1,10 +1,10 @@
-use host_imports_test.omg as hi_test;
-use host_imports_extra_test.omg as hi_extra_test;
+use host_imports_test.omg;
+use host_imports_extra_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_host_imports" };
-    _ = builder.tests.group::<|hi_test|::InterpreterHostImportsTests::run>();
-    _ = builder.tests.group::<|hi_extra_test|::InterpreterHostImportsExtraTests::run>();
+    _ = builder.tests.group::<|host_imports_test|::InterpreterHostImportsTests::run>();
+    _ = builder.tests.group::<|host_imports_extra_test|::InterpreterHostImportsExtraTests::run>();
 }

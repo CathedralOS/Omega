@@ -670,11 +670,11 @@ pub(crate) fn decode_ranked_scc(
                     || component
                         .ranks
                         .iter()
-                        .any(|r| component.rank_values(r.values).is_none())
+                        .any(|rank_row| component.rank_values(rank_row.values).is_none())
                     || component
                         .edges
                         .iter()
-                        .any(|e| component.rank_values(e.successor_ranks).is_none())
+                        .any(|edge| component.rank_values(edge.successor_ranks).is_none())
                 {
                     return Err(CodecError::MalformedRanking(
                         "incomplete or differently typed rank tuple",

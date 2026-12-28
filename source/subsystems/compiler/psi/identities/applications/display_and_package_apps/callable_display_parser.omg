@@ -90,10 +90,10 @@ public machine parse_call_bounds(
                 let byte: u8 = bytes[current];
                 match byte == 92u8 {
                     true -> {
-                        let next_cur: u64 = current + 1u64;
-                        match next_cur >= end {
+                        let next_current: u64 = current + 1u64;
+                        match next_current >= end {
                             true -> false,
-                            false -> check_balanced(bytes, next_cur + 1u64, end, depth)
+                            false -> check_balanced(bytes, next_current + 1u64, end, depth)
                         }
                     },
                     false ->
@@ -166,8 +166,8 @@ public machine next_top_level_part(
                 let byte: u8 = bytes[current];
                 match byte == 92u8 {
                     true -> {
-                        let next_cur: u64 = current + 1u64;
-                        match next_cur >= bytes.length {
+                        let next_current: u64 = current + 1u64;
+                        match next_current >= bytes.length {
                             true -> TopLevelPartResult {
                                     has_part: true,
                                     part_start: start,
@@ -175,7 +175,7 @@ public machine next_top_level_part(
                                     next_offset: bytes.length,
                                     next_done: true
                                 },
-                            false -> scan(bytes, start, next_cur + 1u64, depth)
+                            false -> scan(bytes, start, next_current + 1u64, depth)
                         }
                     },
                     false ->
@@ -250,15 +250,15 @@ public machine scan_atom_payload(
                 let byte: u8 = bytes[current];
                 match byte == 92u8 {
                     true -> {
-                        let next_cur: u64 = current + 1u64;
-                        match next_cur >= bytes.length {
+                        let next_current: u64 = current + 1u64;
+                        match next_current >= bytes.length {
                             true -> AtomPayloadScan {
                                     ok: false,
                                     payload_len: 0u64,
                                     consumed: 0u64,
                                     saw_escape: false
                                 },
-                            false -> walk(bytes, next_cur + 1u64, true)
+                            false -> walk(bytes, next_current + 1u64, true)
                         }
                     },
                     false ->

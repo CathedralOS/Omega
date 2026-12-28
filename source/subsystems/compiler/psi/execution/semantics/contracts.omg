@@ -104,15 +104,15 @@ public machine find_declaration_contract(
                     match target_id == first_id {
                         true -> 0u64,
                         false -> {
-                            let last_pos: u64 = byte_length - 1u64;
-                            let last_id: u64 = contracts[last_pos].id;
+                            let last_position: u64 = byte_length - 1u64;
+                            let last_id: u64 = contracts[last_position].id;
                             match target_id > last_id {
                                 true -> byte_length,
                                 false ->
                                     match target_id == last_id {
-                                        true -> last_pos,
+                                        true -> last_position,
                                         false ->
-                                            match last_pos <= 1u64 {
+                                            match last_position <= 1u64 {
                                                 true -> byte_length,
                                                 false -> {
                                                     let probe: u64 = target_id - 1u64;
@@ -120,9 +120,10 @@ public machine find_declaration_contract(
                                                         true ->
                                                             match contracts[probe].id == target_id {
                                                                 true -> probe,
-                                                                false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, byte_length)
+                                                                false ->
+                                                                    bsearch_decl_contract_step(contracts, 1u64, last_position - 1u64, target_id, byte_length)
                                                             },
-                                                        false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, byte_length)
+                                                        false -> bsearch_decl_contract_step(contracts, 1u64, last_position - 1u64, target_id, byte_length)
                                                     }
                                                 }
                                             }
@@ -281,18 +282,18 @@ public data MachineContractLookup [copy] {
 // Mirrors `Psi::invocation_machine_contract`.
 public machine invocation_machine_contract(
     machines: @[MachineContractSummary],
-    machines_len: u64,
-    decl_contracts: @[DeclarationContractRow],
-    decl_len: u64,
+    machines_length: u64,
+    declaration_contracts: @[DeclarationContractRow],
+    declaration_length: u64,
     callee: u64,
     has_required: bool8,
     required_id: u64
 ) -> MachineContractLookup
-    requires machines_len <= machines.length
-    requires decl_len <= decl_contracts.length
+    requires machines_length <= machines.length
+    requires declaration_length <= declaration_contracts.length
 {
-    let machine_index: u64 = find_machine_summary(machines, machines_len, callee);
-    let outcome: MachineContractLookup = match machine_index < machines_len {
+    let machine_index: u64 = find_machine_summary(machines, machines_length, callee);
+    let outcome: MachineContractLookup = match machine_index < machines_length {
         false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
         true -> {
             match has_required {
@@ -302,11 +303,11 @@ public machine invocation_machine_contract(
                         index: machine_index
                     },
                 true -> {
-                    let contract_index: u64 = find_declaration_contract(decl_contracts, decl_len, required_id);
-                    match contract_index < decl_len {
+                    let contract_index: u64 = find_declaration_contract(declaration_contracts, declaration_length, required_id);
+                    match contract_index < declaration_length {
                         false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
                         true -> {
-                            let row: DeclarationContractRow = decl_contracts[contract_index];
+                            let row: DeclarationContractRow = declaration_contracts[contract_index];
                             match row.has_selected_application && row.selected_realization == callee {
                                 true -> MachineContractLookup {
                                         found: true,
@@ -327,27 +328,27 @@ public machine invocation_machine_contract(
 // Mirrors `Psi::invocation_requires`.
 public machine invocation_requires_span(
     machines: @[MachineContractSummary],
-    machines_len: u64,
+    machines_length: u64,
     boundaries: @[BoundaryContractSummary],
-    boundaries_len: u64,
-    decl_contracts: @[DeclarationContractRow],
-    decl_len: u64,
+    boundaries_length: u64,
+    declaration_contracts: @[DeclarationContractRow],
+    declaration_length: u64,
     target_kind: u8,
     target_id: u64,
     has_required: bool8,
     required_id: u64
 ) -> SpanLookup
-    requires machines_len <= machines.length
-    requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length
+    requires machines_length <= machines.length
+    requires boundaries_length <= boundaries.length
+    requires declaration_length <= declaration_contracts.length
 {
     let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(
                 machines,
-                machines_len,
-                decl_contracts,
-                decl_len,
+                machines_length,
+                declaration_contracts,
+                declaration_length,
                 target_id,
                 has_required,
                 required_id
@@ -358,10 +359,10 @@ public machine invocation_requires_span(
                     match lookup.is_declaration_contract {
                         true -> {
                             let contract_index: u64 = lookup.index;
-                            match contract_index < decl_len {
+                            match contract_index < declaration_length {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
-                                    let row: DeclarationContractRow = decl_contracts[contract_index];
+                                    let row: DeclarationContractRow = declaration_contracts[contract_index];
                                     SpanLookup {
                                         found: true,
                                         start: row.requires_start,
@@ -372,7 +373,7 @@ public machine invocation_requires_span(
                         },
                         false -> {
                             let machine_index: u64 = lookup.index;
-                            match machine_index < machines_len {
+                            match machine_index < machines_length {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -395,8 +396,8 @@ public machine invocation_requires_span(
                     match has_required {
                         true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                         false -> {
-                            let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_len, target_id);
-                            match boundary_index < boundaries_len {
+                            let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_length, target_id);
+                            match boundary_index < boundaries_length {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
@@ -419,19 +420,19 @@ public machine invocation_requires_span(
 // Mirrors `Psi::callable_structural_parameters`.
 public machine callable_structural_params_span(
     machines: @[MachineContractSummary],
-    machines_len: u64,
+    machines_length: u64,
     boundaries: @[BoundaryContractSummary],
-    boundaries_len: u64,
+    boundaries_length: u64,
     target_kind: u8,
     target_id: u64
 ) -> SpanLookup
-    requires machines_len <= machines.length
-    requires boundaries_len <= boundaries.length
+    requires machines_length <= machines.length
+    requires boundaries_length <= boundaries.length
 {
     let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
-            let machine_index: u64 = find_machine_summary(machines, machines_len, target_id);
-            match machine_index < machines_len {
+            let machine_index: u64 = find_machine_summary(machines, machines_length, target_id);
+            match machine_index < machines_length {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -447,8 +448,8 @@ public machine callable_structural_params_span(
             match target_kind == TARGET_BOUNDARY {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_len, target_id);
-                    match boundary_index < boundaries_len {
+                    let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_length, target_id);
+                    match boundary_index < boundaries_length {
                         false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                         true -> {
                             let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
@@ -469,27 +470,27 @@ public machine callable_structural_params_span(
 // Mirrors `Psi::invocation_structural_parameters`.
 public machine invocation_structural_params_span(
     machines: @[MachineContractSummary],
-    machines_len: u64,
+    machines_length: u64,
     boundaries: @[BoundaryContractSummary],
-    boundaries_len: u64,
-    decl_contracts: @[DeclarationContractRow],
-    decl_len: u64,
+    boundaries_length: u64,
+    declaration_contracts: @[DeclarationContractRow],
+    declaration_length: u64,
     target_kind: u8,
     target_id: u64,
     has_required: bool8,
     required_id: u64
 ) -> SpanLookup
-    requires machines_len <= machines.length
-    requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length
+    requires machines_length <= machines.length
+    requires boundaries_length <= boundaries.length
+    requires declaration_length <= declaration_contracts.length
 {
     let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(
                 machines,
-                machines_len,
-                decl_contracts,
-                decl_len,
+                machines_length,
+                declaration_contracts,
+                declaration_length,
                 target_id,
                 has_required,
                 required_id
@@ -500,10 +501,10 @@ public machine invocation_structural_params_span(
                     match lookup.is_declaration_contract {
                         true -> {
                             let contract_index: u64 = lookup.index;
-                            match contract_index < decl_len {
+                            match contract_index < declaration_length {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
-                                    let row: DeclarationContractRow = decl_contracts[contract_index];
+                                    let row: DeclarationContractRow = declaration_contracts[contract_index];
                                     SpanLookup {
                                         found: true,
                                         start: row.structural_params_start,
@@ -514,7 +515,7 @@ public machine invocation_structural_params_span(
                         },
                         false -> {
                             let machine_index: u64 = lookup.index;
-                            match machine_index < machines_len {
+                            match machine_index < machines_length {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -533,7 +534,7 @@ public machine invocation_structural_params_span(
         false -> {
             match target_kind == TARGET_BOUNDARY && !has_required {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
-                true -> callable_structural_params_span(machines, machines_len, boundaries, boundaries_len, target_kind, target_id)
+                true -> callable_structural_params_span(machines, machines_length, boundaries, boundaries_length, target_kind, target_id)
             }
         }
     };

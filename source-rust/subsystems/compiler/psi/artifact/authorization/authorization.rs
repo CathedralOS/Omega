@@ -808,10 +808,10 @@ mod tests {
         );
 
         // Revision-1 domain tag rejects.
-        let mut v1 = profile_bytes.clone();
-        v1[terminal_codec::OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
+        let mut revision_one_profile = profile_bytes.clone();
+        revision_one_profile[terminal_codec::OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
         assert_eq!(
-            authorized.verify_observation_profile(&v1, Some(commitment)),
+            authorized.verify_observation_profile(&revision_one_profile, Some(commitment)),
             Err(ObservationProfileError::InvalidDomainTag)
         );
 

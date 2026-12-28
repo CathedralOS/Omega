@@ -3,8 +3,8 @@
 // `selection/integer.rs` (`carrier_bounds`, `normalize`) and `selection/float.rs`
 // (`float_copy`, `float_constant`, `float_compare`).
 
-use encoding.omg as enc;
-use binding.omg as bnd;
+use encoding.omg;
+use binding.omg;
 
 // Selection operation tags extending `binding.omg` without collision.
 public const OP_SHIFT_LEFT: u8 = 17u8;
@@ -74,25 +74,25 @@ machine sat_add_u64(
 
 machine fixed_int_reg(
     register: u8
-) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec {
+) -> |binding|::RvRegSpec {
+    |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: register
     }
 }
 
 machine push_selected(
-    out: @mutable [|bnd|::RvSelectedInst],
+    output: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    inst: |bnd|::RvSelectedInst
+    instruction: |binding|::RvSelectedInst
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match count < out.length {
+    let outcome: u64 = match count < output.length {
         true -> {
-            out[count] = inst;
+            output[count] = instruction;
             count + 1u64
         },
         _ -> count
@@ -107,7 +107,7 @@ machine optimize_blocks_rev_loop(
     machine_id: i64,
     remaining: u64,
     blocks: @mutable [RvBlockSpan],
-    code: @[|bnd|::RvSelectedInst],
+    code: @[|binding|::RvSelectedInst],
     has_next: bool8,
     next_block_id: u64,
     acc_count: u64,
@@ -124,14 +124,14 @@ machine optimize_blocks_rev_loop(
             let block: RvBlockSpan = blocks[index];
             match has_next && block.len > 0u64 && block.start < code.length {
                 true -> {
-                    let dec_len: u64 = block.len - 1u64;
-                    let last_idx: u64 = sat_add_u64(block.start, dec_len);
-                    match dec_len < code.length - block.start && last_idx < code.length {
+                    let dec_length: u64 = block.len - 1u64;
+                    let last_index: u64 = sat_add_u64(block.start, dec_length);
+                    match dec_length < code.length - block.start && last_index < code.length {
                         true -> {
-                            let last: |bnd|::RvSelectedInst = code[last_idx];
+                            let last: |binding|::RvSelectedInst = code[last_index];
                             match last.op == OP_JUMP && last.aux0 == LABEL_BLOCK && last.slot_index == next_block_id && last.imm == machine_id {
                                 true -> {
-                                    blocks[index].len = dec_len;
+                                    blocks[index].len = dec_length;
                                     optimize_blocks_rev_loop(
                                         machine_id,
                                         index,
@@ -139,7 +139,7 @@ machine optimize_blocks_rev_loop(
                                         code,
                                         true,
                                         block.block_id,
-                                        sat_add_u64(acc_count, dec_len),
+                                        sat_add_u64(acc_count, dec_length),
                                         sat_add_u64(elided, 1u64)
                                     )
                                 },
@@ -162,7 +162,7 @@ public machine rv_optimize_fallthrough_jumps(
     prologue_len: u64,
     blocks: @mutable [RvBlockSpan],
     block_count: u64,
-    code: @[|bnd|::RvSelectedInst]
+    code: @[|binding|::RvSelectedInst]
 ) -> RvProgramOptimizeResult
     requires block_count <=
     blocks.length
@@ -243,18 +243,18 @@ public machine rv_carrier_bounds(
 
 // 1:1 port of `selection/integer.rs::Selector::normalize`.
 public machine rv_select_normalize_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
-    source: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
+    source: |binding|::RvRegSpec,
     bits: u8,
     is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     let outcome: u64 = match bits > 0u8 && bits < 64u8 {
         true -> {
             let shift: u8 = 64u8 - bits;
@@ -262,16 +262,16 @@ public machine rv_select_normalize_into(
                 true -> 1u8,
                 false -> 0u8
             };
-            let c1: u64 = push_selected(
+            let count_after_shift_left: u64 = push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: source,
-                    right: zero_reg,
-                    third: zero_reg,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_SHIFT_LEFT,
                     aux0: shift,
                     aux1: 0u8,
@@ -280,14 +280,14 @@ public machine rv_select_normalize_into(
             );
             push_selected(
                 out,
-                c1,
-                |bnd|::RvSelectedInst {
+                count_after_shift_left,
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_SHIFT_RIGHT,
                     aux0: shift,
                     aux1: sgn_flag,
@@ -299,14 +299,14 @@ public machine rv_select_normalize_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: source,
-                    right: zero_reg,
-                    third: zero_reg,
-                    op: |bnd|::OP_ADD_IMM,
+                    right: zero_register,
+                    third: zero_register,
+                    op: |binding|::OP_ADD_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
                     aux2: 0u8
@@ -318,61 +318,61 @@ public machine rv_select_normalize_into(
 
 // 1:1 port of `selection/float.rs::Selector::float_copy` (`fsgnj.d dest, src, src`).
 public machine rv_select_float_copy_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
-    source: |bnd|::RvRegSpec
+    dest: |binding|::RvRegSpec,
+    source: |binding|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
     push_selected(
         out,
         count,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
             dest: dest,
             left: source,
             right: source,
-            third: zero_reg,
-            op: |bnd|::OP_FLOAT_BINARY,
-            aux0: |enc|::FP_DOUBLE,
-            aux1: |enc|::FP_BIN_SGNJ,
-            aux2: |enc|::RM_NEAREST_EVEN
+            third: zero_register,
+            op: |binding|::OP_FLOAT_BINARY,
+            aux0: |encoding|::FP_DOUBLE,
+            aux1: |encoding|::FP_BIN_SGNJ,
+            aux2: |encoding|::RM_NEAREST_EVEN
         }
     )
 }
 
 // 1:1 port of `selection/float.rs::Selector::float_constant`.
 public machine rv_select_float_constant_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
     precision: u8,
     bits: i64
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
-    let move_op: u8 = match precision == |enc|::FP_SINGLE {
-        true -> |enc|::FP_MV_W_X,
-        false -> |enc|::FP_MV_D_X
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
+    let move_operation: u8 = match precision == |encoding|::FP_SINGLE {
+        true -> |encoding|::FP_MV_W_X,
+        false -> |encoding|::FP_MV_D_X
     };
-    let c1: u64 = push_selected(
+    let count_after_constant: u64 = push_selected(
         out,
         count,
-        |bnd|::RvSelectedInst {
+        |binding|::RvSelectedInst {
             imm: bits,
             slot_index: 0u64,
-            dest: temp_reg,
-            left: zero_reg,
-            right: zero_reg,
-            third: zero_reg,
-            op: |bnd|::OP_CONSTANT,
+            dest: temporary_register,
+            left: zero_register,
+            right: zero_register,
+            third: zero_register,
+            op: |binding|::OP_CONSTANT,
             aux0: 0u8,
             aux1: 0u8,
             aux2: 0u8
@@ -380,16 +380,16 @@ public machine rv_select_float_constant_into(
     );
     push_selected(
         out,
-        c1,
-        |bnd|::RvSelectedInst {
+        count_after_constant,
+        |binding|::RvSelectedInst {
             imm: 0i64,
             slot_index: 0u64,
             dest: dest,
-            left: temp_reg,
-            right: zero_reg,
-            third: zero_reg,
+            left: temporary_register,
+            right: zero_register,
+            third: zero_register,
             op: OP_FLOAT_MOVE,
-            aux0: move_op,
+            aux0: move_operation,
             aux1: 0u8,
             aux2: 0u8
         }
@@ -398,64 +398,64 @@ public machine rv_select_float_constant_into(
 
 // 1:1 port of `selection/float.rs::Selector::float_compare`.
 public machine rv_select_float_compare_into(
-    out: @mutable [|bnd|::RvSelectedInst],
+    out: @mutable [|binding|::RvSelectedInst],
     count: u64,
-    dest: |bnd|::RvRegSpec,
+    dest: |binding|::RvRegSpec,
     precision: u8,
     cmp_op: u8,
-    left: |bnd|::RvRegSpec,
-    right: |bnd|::RvRegSpec
+    left: |binding|::RvRegSpec,
+    right: |binding|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
+    let zero_register: |binding|::RvRegSpec = fixed_int_reg(|encoding|::RV_ZERO);
+    let temporary_register: |binding|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     let outcome: u64 = match cmp_op {
         0u8 ->
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: left,
                     right: right,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_EQ,
+                    aux1: |encoding|::FP_CMP_EQ,
                     aux2: 0u8
                 }
             ),
         1u8 -> {
-            let c1: u64 = push_selected(
+            let count_after_float_compare: u64 = push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
-                    dest: temp_reg,
+                    dest: temporary_register,
                     left: left,
                     right: right,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_EQ,
+                    aux1: |encoding|::FP_CMP_EQ,
                     aux2: 0u8
                 }
             );
             push_selected(
                 out,
-                c1,
-                |bnd|::RvSelectedInst {
+                count_after_float_compare,
+                |binding|::RvSelectedInst {
                     imm: 1i64,
                     slot_index: 0u64,
                     dest: dest,
-                    left: temp_reg,
-                    right: zero_reg,
-                    third: zero_reg,
+                    left: temporary_register,
+                    right: zero_register,
+                    third: zero_register,
                     op: OP_XOR_IMM,
                     aux0: 0u8,
                     aux1: 0u8,
@@ -467,16 +467,16 @@ public machine rv_select_float_compare_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: left,
                     right: right,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_LT,
+                    aux1: |encoding|::FP_CMP_LT,
                     aux2: 0u8
                 }
             ),
@@ -484,16 +484,16 @@ public machine rv_select_float_compare_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: left,
                     right: right,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_LE,
+                    aux1: |encoding|::FP_CMP_LE,
                     aux2: 0u8
                 }
             ),
@@ -501,16 +501,16 @@ public machine rv_select_float_compare_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: right,
                     right: left,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_LT,
+                    aux1: |encoding|::FP_CMP_LT,
                     aux2: 0u8
                 }
             ),
@@ -518,16 +518,16 @@ public machine rv_select_float_compare_into(
             push_selected(
                 out,
                 count,
-                |bnd|::RvSelectedInst {
+                |binding|::RvSelectedInst {
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
                     left: right,
                     right: left,
-                    third: zero_reg,
+                    third: zero_register,
                     op: OP_FLOAT_COMPARE,
                     aux0: precision,
-                    aux1: |enc|::FP_CMP_LE,
+                    aux1: |encoding|::FP_CMP_LE,
                     aux2: 0u8
                 }
             ),

@@ -335,11 +335,11 @@ machine find_duplicate_subject(
             match index == 0u64 {
                 true -> find_duplicate_subject(array, count, 1u64, dup_out),
                 false -> {
-                    let prev: PackagePolicyDecisionSubject = array[index - 1u64].subject;
+                    let previous_package_policy_decision_subject: PackagePolicyDecisionSubject = array[index - 1u64].subject;
                     let current: PackagePolicyDecisionSubject = array[index].subject;
-                    match subject_eq(prev, current) {
+                    match subject_eq(previous_package_policy_decision_subject, current) {
                         true -> {
-                            dup_out.value = prev;
+                            dup_out.value = previous_package_policy_decision_subject;
                             true
                         },
                         false -> find_duplicate_subject(array, count, index + 1u64, dup_out)
@@ -355,18 +355,18 @@ machine find_duplicate_subject(
 machine collect_subjects(
     specs: @[PackagePolicyChangeSubjectSpec],
     index: u64,
-    req_count: u64,
+    required_decision_count: u64,
     is_asc: bool8,
-    out: @mutable [PackagePolicyChangeSubjectSpec],
+    output: @mutable [PackagePolicyChangeSubjectSpec],
     err_out: @mutable SubjectOut
 ) -> CollectSubjectsResult
-    requires specs.length <= out.length && index <= specs.length && req_count <= index
+    requires specs.length <= output.length && index <= specs.length && required_decision_count <= index
     reaches none
     terminates by specs.length - index
 {
     let outcome: CollectSubjectsResult = match index < specs.length {
         false -> CollectSubjectsResult {
-                required_count: req_count,
+                required_count: required_decision_count,
                 is_strictly_asc: is_asc,
                 error: DECISION_OK
             },
@@ -382,16 +382,16 @@ machine collect_subjects(
                     }
                 },
                 false -> {
-                    let next_req: u64 = match item.requires_decision {
-                        true -> req_count + 1u64,
-                        false -> req_count
+                    let next_required_decision_count: u64 = match item.requires_decision {
+                        true -> required_decision_count + 1u64,
+                        false -> required_decision_count
                     };
                     let next_asc: bool8 = match is_asc && index > 0u64 {
-                        true -> subject_cmp(out[index - 1u64].subject, item.subject) < 0i8,
+                        true -> subject_cmp(output[index - 1u64].subject, item.subject) < 0i8,
                         false -> is_asc
                     };
-                    out[index] = item;
-                    collect_subjects(specs, index + 1u64, next_req, next_asc, out, err_out)
+                    output[index] = item;
+                    collect_subjects(specs, index + 1u64, next_required_decision_count, next_asc, output, err_out)
                 }
             }
         }
@@ -662,9 +662,9 @@ machine copy_decisions_into(
     decisions: @[PackagePolicyDecision],
     index: u64,
     is_asc: bool8,
-    out: @mutable [PackagePolicyDecision]
+    output: @mutable [PackagePolicyDecision]
 ) -> bool8
-    requires decisions.length <= out.length && index <= decisions.length
+    requires decisions.length <= output.length && index <= decisions.length
     reaches none
     terminates by decisions.length - index
 {
@@ -673,11 +673,11 @@ machine copy_decisions_into(
         true -> {
             let depth: PackagePolicyDecision = decisions[index];
             let next_asc: bool8 = match is_asc && index > 0u64 {
-                true -> subject_cmp(out[index - 1u64].subject, depth.subject) < 0i8,
+                true -> subject_cmp(output[index - 1u64].subject, depth.subject) < 0i8,
                 false -> is_asc
             };
-            out[index] = depth;
-            copy_decisions_into(decisions, index + 1u64, next_asc, out)
+            output[index] = depth;
+            copy_decisions_into(decisions, index + 1u64, next_asc, output)
         }
     };
     outcome
@@ -716,17 +716,17 @@ public machine resolve_package_policy_decisions_into(
                         error_subject: err_subj.value
                     },
                 true -> {
-                    let s_res: CollectSubjectsResult = collect_subjects(subjects_in, 0u64, 0u64, true, sorted_subjects, @mutable err_subj);
-                    match s_res.error != DECISION_OK {
+                    let collect_subjects_result: CollectSubjectsResult = collect_subjects(subjects_in, 0u64, 0u64, true, sorted_subjects, @mutable err_subj);
+                    match collect_subjects_result.error != DECISION_OK {
                         true ->
                             PackagePolicySliceResolution {
                                 comparison: changes_fingerprint,
                                 decisions_len: 0u64,
-                                error: s_res.error,
+                                error: collect_subjects_result.error,
                                 error_subject: err_subj.value
                             },
                         false -> {
-                            let has_subj_dup: bool8 = match s_res.is_strictly_asc {
+                            let has_subj_dup: bool8 = match collect_subjects_result.is_strictly_asc {
                                 true -> false,
                                 false -> {
                                     heapsort_subjects(sorted_subjects, subjects_in.length);
@@ -742,7 +742,7 @@ public machine resolve_package_policy_decisions_into(
                                         error_subject: err_subj.value
                                     },
                                 false -> {
-                                    match decisions_in.length > s_res.required_count {
+                                    match decisions_in.length > collect_subjects_result.required_count {
                                         true ->
                                             PackagePolicySliceResolution {
                                                 comparison: changes_fingerprint,
@@ -849,13 +849,13 @@ public machine resolve_package_policy_decisions_into(
 public machine all_decisions_accepted(
     error: u8,
     decisions: @[PackagePolicyDecision],
-    decisions_len: u64
+    decisions_length: u64
 ) -> bool8
     reaches none
 {
-    transition error != DECISION_OK || decisions_len > decisions.length {
+    transition error != DECISION_OK || decisions_length > decisions.length {
         true -> false,
-        _ -> check(decisions, 0u64, decisions_len)
+        _ -> check(decisions, 0u64, decisions_length)
     }
 
     machine check(

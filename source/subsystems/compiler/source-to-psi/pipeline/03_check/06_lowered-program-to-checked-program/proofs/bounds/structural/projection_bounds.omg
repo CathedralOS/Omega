@@ -2,11 +2,11 @@
 // constrains a read only when both reads follow the same path through
 // unchanged storage. Only predecessors can contribute intervening effects.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // A completed join owns exactly its incoming CFG edge range. Check order
 // decreases along every traversable history edge, including nested joins.
@@ -21,9 +21,9 @@ public data History [linear] {
     inst_base: u64;
     inst_count: u64;
     block_count: u64;
-    previous: |dyn|::DynamicBuffer<u32>;
-    joins: |dyn|::DynamicBuffer<JoinRange>;
-    join_preds: |dyn|::DynamicBuffer<u32>;
+    previous: |dynamic_buffer|::DynamicBuffer<u32>;
+    joins: |dynamic_buffer|::DynamicBuffer<JoinRange>;
+    join_preds: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 public data HistoryCreateOutcome {
@@ -33,24 +33,24 @@ public data HistoryCreateOutcome {
 
 public machine history_create(
 ) -> HistoryCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: HistoryCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> HistoryCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as previous } -> {
-            match |dyn|::allocate::<JoinRange>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move previous);
+    let outcome: HistoryCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> HistoryCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as previous } -> {
+            match |dynamic_buffer|::allocate::<JoinRange>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move previous);
                     HistoryCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as joins } -> {
-                    match |dyn|::allocate::<u32>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<JoinRange>(move joins);
-                            |dyn|::release::<u32>(move previous);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as joins } -> {
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<JoinRange>(move joins);
+                            |dynamic_buffer|::release::<u32>(move previous);
                             HistoryCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as join_preds } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as join_preds } ->
                             HistoryCreateOutcome::Ok {
                                 history: History {
                                     latest: 0u32,
@@ -73,7 +73,7 @@ public machine history_create(
 public machine history_release(
     history: History
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         latest as _,
@@ -84,9 +84,9 @@ public machine history_release(
         joins,
         join_preds
     } = move history;
-    |dyn|::release::<u32>(move join_preds);
-    |dyn|::release::<JoinRange>(move joins);
-    |dyn|::release::<u32>(move previous);
+    |dynamic_buffer|::release::<u32>(move join_preds);
+    |dynamic_buffer|::release::<JoinRange>(move joins);
+    |dynamic_buffer|::release::<u32>(move previous);
 }
 
 public machine history_prepare(
@@ -94,14 +94,14 @@ public machine history_prepare(
     inst_count: u64,
     block_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     history.inst_count = inst_count;
     history.block_count = block_count;
-    let effects_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.previous, inst_count);
-    let joins_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<JoinRange>(@mutable history.joins, block_count);
+    let effects_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable history.previous, inst_count);
+    let joins_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<JoinRange>(@mutable history.joins, block_count);
     // A block terminates with at most two outgoing CFG edges.
-    let edges_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.join_preds, block_count *| 2u64);
+    let edges_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable history.join_preds, block_count *| 2u64);
     effects_ready && joins_ready && edges_ready
 }
 
@@ -110,7 +110,7 @@ public machine history_set_join(
     slot: u64,
     range: JoinRange
 ) {
-    let rows: @mutable [JoinRange] = |dyn|::as_mut_slice::<JoinRange>(@mutable history.joins);
+    let rows: @mutable [JoinRange] = |dynamic_buffer|::as_mut_slice::<JoinRange>(@mutable history.joins);
     match slot < rows.length {
         true -> {
             rows[slot] = range;
@@ -123,7 +123,7 @@ machine history_join(
     history: @History,
     slot: u64
 ) -> JoinRange {
-    let rows: @[JoinRange] = |dyn|::as_slice::<JoinRange>(@history.joins);
+    let rows: @[JoinRange] = |dynamic_buffer|::as_slice::<JoinRange>(@history.joins);
     transition slot < history.block_count && slot < rows.length {
         true -> rows[slot],
         false -> JoinRange { .. }
@@ -138,11 +138,11 @@ public machine join(
     right: u32,
     destination: u64
 ) -> u32
-    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS
+    requires destination > 0 && destination <= |lowered_program|::MAX_LOWERED_BLOCKS
 {
     transition left == right {
         true -> left,
-        false -> (|ir|::MAX_LOWERED_INSTS + destination) as u32
+        false -> (|lowered_program|::MAX_LOWERED_INSTS + destination) as u32
     }
 }
 
@@ -156,7 +156,7 @@ public machine previous_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = (one_based_id - 1u64) - history.inst_base;
-            let prevs: @[u32] = |dyn|::as_slice::<u32>(@history.previous);
+            let prevs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@history.previous);
             match local_slot < history.inst_count && local_slot < prevs.length {
                 true -> prevs[local_slot],
                 false -> 0u32
@@ -171,16 +171,16 @@ public machine record(
     slot: u64,
     op: u8
 )
-    requires slot < |ir|::MAX_LOWERED_INSTS
+    requires slot < |lowered_program|::MAX_LOWERED_INSTS
 {
     match slot >= history.inst_base {
         true -> {
             let local_slot: u64 = slot - history.inst_base;
-            let latest_val: u32 = history.latest;
-            let prevs: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable history.previous);
+            let latest_value: u32 = history.latest;
+            let prevs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable history.previous);
             match local_slot < history.inst_count && local_slot < prevs.length {
                 true -> {
-                    prevs[local_slot] = latest_val;
+                    prevs[local_slot] = latest_value;
                 },
                 false -> {}
             };
@@ -188,14 +188,14 @@ public machine record(
         false -> {}
     };
     match {
-        op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
-        op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_CONST_BYTES -> {},
-        op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_CPU_PAUSE || op == |ir|::OP_MACHINE_VALUE -> {},
-        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_STORAGE_ALIGNMENT || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE -> {},
-        op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
-        op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT || op == |ir|::OP_LOG_AND || op == |ir|::OP_LOG_OR -> {},
-        op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV || op == |ir|::OP_MOD -> {},
-        op == |ir|::OP_BIT_AND || op == |ir|::OP_BIT_OR || op == |ir|::OP_BIT_XOR || op == |ir|::OP_BIT_NOT || op == |ir|::OP_SHL || op == |ir|::OP_SHR || op == |ir|::OP_SCALAR_BIT || op == |ir|::OP_FLOAT_OPERATION -> {},
+        op == |lowered_program|::OP_LOAD_LOCAL || op == |lowered_program|::OP_PARAM || op == |lowered_program|::OP_BLOCK_PARAM -> {},
+        op == |lowered_program|::OP_CONST_UINT || op == |lowered_program|::OP_CONST_INT || op == |lowered_program|::OP_CONST_INTEGER128 || op == |lowered_program|::OP_CONST_BOOL || op == |lowered_program|::OP_CONST_FLOAT || op == |lowered_program|::OP_CONST_BYTES -> {},
+        op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_CPU_SUPPORTS || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_MACHINE_VALUE -> {},
+        op == |lowered_program|::OP_COLLECTION_LENGTH || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS || op == |lowered_program|::OP_BYTE_PREDICATE -> {},
+        op == |lowered_program|::OP_FIELD_READ || op == |lowered_program|::OP_INDEX_READ || op == |lowered_program|::OP_BYTE_WORD_READ || op == |lowered_program|::OP_CASE_TEST || op == |lowered_program|::OP_DEREF -> {},
+        op == |lowered_program|::OP_EQ || op == |lowered_program|::OP_NE || op == |lowered_program|::OP_LT || op == |lowered_program|::OP_LE || op == |lowered_program|::OP_GT || op == |lowered_program|::OP_GE || op == |lowered_program|::OP_LOG_NOT || op == |lowered_program|::OP_LOG_AND || op == |lowered_program|::OP_LOG_OR -> {},
+        op == |lowered_program|::OP_ADD || op == |lowered_program|::OP_SUB || op == |lowered_program|::OP_MUL || op == |lowered_program|::OP_DIV || op == |lowered_program|::OP_MOD -> {},
+        op == |lowered_program|::OP_BIT_AND || op == |lowered_program|::OP_BIT_OR || op == |lowered_program|::OP_BIT_XOR || op == |lowered_program|::OP_BIT_NOT || op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR || op == |lowered_program|::OP_SCALAR_BIT || op == |lowered_program|::OP_FLOAT_OPERATION -> {},
         _ -> {
             history.latest = (slot + 1) as u32;
         }
@@ -208,14 +208,14 @@ public machine unmodified(
     history: @History,
     subject: u32
 ) -> bool8 {
-    let id: u64 = subject as u64;
-    previous_at(history, id) == history.latest && id > history.inst_base && (id - 1u64 - history.inst_base) < history.inst_count
+    let subject_id: u64 = subject as u64;
+    previous_at(history, subject_id) == history.latest && subject_id > history.inst_base && (subject_id - 1u64 - history.inst_base) < history.inst_count
 }
 
 public machine call_only_non_exclusive_params(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    call: |ir|::LoweredInst
+    call: |lowered_program|::LoweredInst
 ) -> bool8 {
     call_preserves_parameter(program, facts, call, 0)
 }
@@ -224,35 +224,35 @@ public machine call_only_non_exclusive_params(
 // Otherwise a disjoint root or a disjoint non-reference sibling field of the
 // protected root proves separation.
 public machine call_preserves_parameter(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    call: |ir|::LoweredInst,
+    call: |lowered_program|::LoweredInst,
     protected_local: u32
 ) -> bool8 {
     call_preserves_field(program, facts, call, protected_local, 0u64)
 }
 
 public machine call_preserves_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    call: |ir|::LoweredInst,
+    call: |lowered_program|::LoweredInst,
     protected_local: u32,
     protected_field: u64
 ) -> bool8 {
-    let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+    let callee: u64 = |lowered_program|::find_machine_by_spec(program, call.arg_a) as u64;
     let outcome: bool8 = match {
-        call.op == |ir|::OP_BOUNDARY_CALL -> {
-            let arg_start: u64 = call.arg_b as u64;
-            let arg_count: u64 = call.imm_u64;
-            let live_args: u64 = program.arg_count as u64;
-            match arg_start <= program.args.length && arg_count <= program.args.length - arg_start && live_args <= program.args.length && arg_start <= live_args
-                    && arg_count <= live_args - arg_start {
+        call.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+            let argument_start: u64 = call.arg_b as u64;
+            let argument_count: u64 = call.imm_u64;
+            let live_arguments: u64 = program.arg_count as u64;
+            match argument_start <= program.args.length && argument_count <= program.args.length - argument_start && live_arguments <= program.args.length
+                    && argument_start <= live_arguments && argument_count <= live_arguments - argument_start {
                 false -> false,
-                true -> check_boundary_args(program, facts, call, protected_local, protected_field, 0u64, arg_count)
+                true -> check_boundary_args(program, facts, call, protected_local, protected_field, 0u64, argument_count)
             }
         },
-        call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length -> {
-            let target: |ir|::LoweredMachine = |ir|::machines_at(program, callee - 1u64);
+        call.op == |lowered_program|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length -> {
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee - 1u64);
             let start: u64 = target.param_start as u64;
             let count: u64 = target.param_count as u64;
             let live: u64 = program.local_count as u64;
@@ -267,9 +267,9 @@ public machine call_preserves_field(
     outcome
 
     machine check_boundary_args(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
-        call: |ir|::LoweredInst,
+        call: |lowered_program|::LoweredInst,
         protected_local: u32,
         protected_field: u64,
         offset: u64,
@@ -285,15 +285,15 @@ public machine call_preserves_field(
                 match index >= program.args.length || index >= (program.arg_count as u64) {
                     true -> false,
                     false -> {
-                        let arg_val: u32 = |ir|::args_at(program, index);
-                        let aid: u64 = arg_val as u64;
-                        match aid == 0u64 || aid >(program.inst_count as u64) || aid > program.insts.length {
+                        let argument_value: u32 = |lowered_program|::args_at(program, index);
+                        let argument_value_id: u64 = argument_value as u64;
+                        match argument_value_id == 0u64 || argument_value_id >(program.inst_count as u64) || argument_value_id > program.insts.length {
                             true -> false,
                             false -> {
-                                let arg_ty: u32 = |ir|::insts_at(program, aid - 1u64).type_id as u32;
-                                let kind: u8 = |types|::type_kind(@facts.pool, arg_ty);
+                                let argument_type: u32 = |lowered_program|::insts_at(program, argument_value_id - 1u64).type_id as u32;
+                                let kind: u8 = |types|::type_kind(@facts.pool, argument_type);
                                 let shared_or_value: bool8 = match {
-                                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, arg_ty) == |types|::REF_ACCESS_SHARED,
+                                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, argument_type) == |types|::REF_ACCESS_SHARED,
                                     kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR ->
                                         true,
                                     kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
@@ -304,8 +304,16 @@ public machine call_preserves_field(
                                 };
                                 let separate: bool8 = !shared_or_value && protected_local != 0u32 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                                     @facts.pool,
-                                    arg_ty
-                                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, arg_ty, protected_local, protected_field);
+                                    argument_type
+                                ) == |types|::REF_ACCESS_MUTABLE && separate_input(
+                                    program,
+                                    facts,
+                                    call,
+                                    offset,
+                                    argument_type,
+                                    protected_local,
+                                    protected_field
+                                );
                                 match shared_or_value || separate {
                                     false -> false,
                                     true -> check_boundary_args(program, facts, call, protected_local, protected_field, offset + 1u64, count)
@@ -320,10 +328,10 @@ public machine call_preserves_field(
     }
 
     machine check_params(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         callee_slot: u64,
-        call: |ir|::LoweredInst,
+        call: |lowered_program|::LoweredInst,
         protected_local: u32,
         protected_field: u64,
         start: u64,
@@ -336,7 +344,7 @@ public machine call_preserves_field(
         let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
-                let parameter: |ir|::LoweredLocal = |ir|::locals_at(program, start + offset);
+                let parameter: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, start + offset);
                 let kind: u8 = |types|::type_kind(@facts.pool, parameter.type_id as u32);
                 // An unresolved type is not evidence that a call preserves the observed field.
                 let shared_or_value: bool8 = match {
@@ -348,11 +356,11 @@ public machine call_preserves_field(
                         true,
                     _ -> false
                 };
-                let is_mut_ref_param: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                let is_mutable_reference_parameter: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                     @facts.pool,
                     parameter.type_id as u32
                 ) == |types|::REF_ACCESS_MUTABLE;
-                let separate: bool8 = is_mut_ref_param && separate_input(
+                let separate: bool8 = is_mutable_reference_parameter && separate_input(
                     program,
                     facts,
                     call,
@@ -361,9 +369,9 @@ public machine call_preserves_field(
                     protected_local,
                     protected_field
                 );
-                let param_id_u64: u64 = (start +| offset) +| 1u64;
-                let callee_preserves: bool8 = !separate && is_mut_ref_param && protected_field > 0u64 && callee_slot < program.machines.length
-                    && param_id_u64 <= 4294967295u64 && callee_preserves_direct_field(program, facts, callee_slot, param_id_u64 as u32, protected_field);
+                let parameter_id_u64: u64 = (start +| offset) +| 1u64;
+                let callee_preserves: bool8 = !separate && is_mutable_reference_parameter && protected_field > 0u64 && callee_slot < program.machines.length
+                    && parameter_id_u64 <= 4294967295u64 && callee_preserves_direct_field(program, facts, callee_slot, parameter_id_u64 as u32, protected_field);
                 match !parameter.is_param || !(shared_or_value || separate || callee_preserves) {
                     true -> false,
                     false -> check_params(program, facts, callee_slot, call, protected_local, protected_field, start, offset + 1u64, count)
@@ -374,9 +382,9 @@ public machine call_preserves_field(
     }
 
     machine separate_input(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
-        call: |ir|::LoweredInst,
+        call: |lowered_program|::LoweredInst,
         offset: u64,
         formal_type: u32,
         protected_local: u32,
@@ -386,16 +394,24 @@ public machine call_preserves_field(
         let outcome: bool8 = match {
             index >= program.args.length || index >= program.arg_count as u64 -> false,
             _ -> {
-                let arg_val: u32 = |ir|::args_at(program, index);
-                let root: u64 = |bounds|::loaded_local(program, arg_val) as u64;
-                let direct_disjoint: bool8 = root > 0 && root <= program.locals.length && |ir|::locals_at(program, root - 1).is_param && |ir|::locals_at(
+                let argument_value: u32 = |lowered_program|::args_at(program, index);
+                let root: u64 = |bounds|::loaded_local(program, argument_value) as u64;
+                let direct_disjoint: bool8 = root > 0 && root <= program.locals.length && |lowered_program|::locals_at(program, root - 1).is_param
+                    && |lowered_program|::locals_at(program, root - 1).type_id == formal_type && is_disjoint_write_root(
                     program,
-                    root - 1
-                ).type_id == formal_type && is_disjoint_write_root(program, facts, root as u32, protected_local);
-                let target_root: u32 = write_target_local(program, arg_val);
+                    facts,
+                    root as u32,
+                    protected_local
+                );
+                let target_root: u32 = write_target_local(program, argument_value);
                 let nested_disjoint: bool8 = is_disjoint_write_root(program, facts, target_root, protected_local);
-                let sibling_disjoint: bool8 = protected_field != 0u64 && (write_target_sibling_field(program, facts, arg_val, protected_local, protected_field)
-                    || write_target_through_slice_field(program, facts, arg_val, protected_local, protected_field));
+                let sibling_disjoint: bool8 = protected_field != 0u64 && (write_target_sibling_field(
+                    program,
+                    facts,
+                    argument_value,
+                    protected_local,
+                    protected_field
+                ) || write_target_through_slice_field(program, facts, argument_value, protected_local, protected_field));
                 direct_disjoint || nested_disjoint || sibling_disjoint
             }
         };
@@ -404,7 +420,7 @@ public machine call_preserves_field(
 }
 
 machine is_immutable_value_local(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     local: u32
 ) -> bool8 {
@@ -412,7 +428,7 @@ machine is_immutable_value_local(
     let outcome: bool8 = match local_id == 0u64 || local_id >(program.local_count as u64) || local_id > program.locals.length {
         true -> false,
         false -> {
-            let row: |ir|::LoweredLocal = |ir|::locals_at(program, local_id - 1u64);
+            let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_id - 1u64);
             !row.is_mutable && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE
         }
     };
@@ -420,7 +436,7 @@ machine is_immutable_value_local(
 }
 
 public machine is_disjoint_write_root(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     target_local: u32,
     subject_local: u32
@@ -431,8 +447,8 @@ public machine is_disjoint_write_root(
             || s_id >(program.local_count as u64) || s_id > program.locals.length {
         true -> false,
         false -> {
-            let t_row: |ir|::LoweredLocal = |ir|::locals_at(program, t_id - 1u64);
-            let s_row: |ir|::LoweredLocal = |ir|::locals_at(program, s_id - 1u64);
+            let t_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, t_id - 1u64);
+            let s_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, s_id - 1u64);
             // A non-reference stack local cannot alias another local or parameter.
             // An immutable non-reference local or parameter can never be mutably
             // borrowed, so no distinct write root (including a local @mutable slice)
@@ -448,13 +464,13 @@ public machine is_disjoint_write_root(
 }
 
 public machine write_target_local(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     target_val: u32
 ) -> u32 {
     unwrap(program, target_val, program.inst_count as u64)
 
     machine unwrap(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         val_id: u32,
         depth: u64
     ) -> u32
@@ -465,13 +481,13 @@ public machine write_target_local(
             direct != 0u32 -> direct,
             depth == 0u64 -> 0u32,
             _ -> {
-                let id: u64 = val_id as u64;
-                match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+                let value_id: u64 = val_id as u64;
+                match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length {
                     false -> 0u32,
                     true -> {
-                        let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-                        match (row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_BORROW
-                                || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_COLLECTION_WINDOW {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                        match (row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |lowered_program|::OP_INDEX_READ
+                                || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_COLLECTION_WINDOW {
                             true -> unwrap(program, row.arg_a, depth - 1u64),
                             false -> 0u32
                         }
@@ -486,7 +502,7 @@ public machine write_target_local(
 // True when `target_val` projects into a non-reference sibling field of
 // `protected_local` distinct from 1-based `protected_field`.
 public machine write_target_sibling_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     target_val: u32,
     protected_local: u32,
@@ -498,7 +514,7 @@ public machine write_target_sibling_field(
     }
 
     machine unwrap_sibling(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         val_id: u32,
         protected_local: u32,
@@ -507,16 +523,19 @@ public machine write_target_sibling_field(
     ) -> bool8
         terminates by depth
     {
-        let id: u64 = val_id as u64;
-        let outcome: bool8 = match depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let value_id: u64 = val_id as u64;
+        let outcome: bool8 = match depth == 0u64 || value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-                let non_ref_field: bool8 = row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                let non_ref_field: bool8 = row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && |types|::type_kind(
+                    @facts.pool,
+                    row.type_id as u32
+                ) != |types|::TY_KIND_REFERENCE;
                 match {
                     non_ref_field && local_subject(program, row.arg_a) == protected_local -> (row.arg_b as u64) != protected_offset,
                     non_ref_field -> unwrap_sibling(program, facts, row.arg_a, protected_local, protected_offset, depth - 1u64),
-                    row.op == |ir|::OP_COLLECTION_WINDOW || row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_INDEX_READ ->
+                    row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_INDEX_READ ->
                         unwrap_sibling(program, facts, row.arg_a, protected_local, protected_offset, depth - 1u64),
                     _ -> false
                 }
@@ -531,7 +550,7 @@ public machine write_target_sibling_field(
 // element or sub-window updates the slice's backing buffer, never the slice
 // header (pointer/length) stored in the owning record field.
 machine write_target_through_slice_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     target_val: u32,
     protected_local: u32,
@@ -543,18 +562,18 @@ machine write_target_through_slice_field(
     }
 
     machine is_slice_ref(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         val_id: u32
     ) -> bool8 {
-        let id: u64 = val_id as u64;
-        let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let value_id: u64 = val_id as u64;
+        let outcome: bool8 = match value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
             true -> false,
             false -> {
-                let ty: u32 = |ir|::insts_at(program, id - 1u64).type_id as u32;
-                |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
+                let type_id: u32 = |lowered_program|::insts_at(program, value_id - 1u64).type_id as u32;
+                |types|::type_kind(@facts.pool, type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
                     @facts.pool,
-                    |types|::reference_carrier(@facts.pool, ty)
+                    |types|::reference_carrier(@facts.pool, type_id)
                 ) == |types|::TY_KIND_SLICE
             }
         };
@@ -562,7 +581,7 @@ machine write_target_through_slice_field(
     }
 
     machine unwrap_slice_elem(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         val_id: u32,
         protected_local: u32,
@@ -572,15 +591,15 @@ machine write_target_through_slice_field(
     ) -> bool8
         terminates by depth
     {
-        let id: u64 = val_id as u64;
-        let outcome: bool8 = match depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let value_id: u64 = val_id as u64;
+        let outcome: bool8 = match depth == 0u64 || value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
                 match {
-                    crossed_slice && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == protected_offset && local_subject(program, row.arg_a) == protected_local && is_slice_ref(program, facts, val_id) ->
+                    crossed_slice && row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == protected_offset && local_subject(program, row.arg_a) == protected_local && is_slice_ref(program, facts, val_id) ->
                         true,
-                    row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_COLLECTION_WINDOW ->
+                    row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_COLLECTION_WINDOW ->
                         unwrap_slice_elem(
                             program,
                             facts,
@@ -590,7 +609,7 @@ machine write_target_through_slice_field(
                             crossed_slice || is_slice_ref(program, facts, row.arg_a),
                             depth - 1u64
                         ),
-                    row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || (row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64) ->
+                    row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || (row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64) ->
                         unwrap_slice_elem(program, facts, row.arg_a, protected_local, protected_offset, crossed_slice, depth - 1u64),
                     _ -> false
                 }
@@ -601,14 +620,14 @@ machine write_target_through_slice_field(
 }
 
 machine effect_preserves_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    write: |ir|::LoweredInst,
+    write: |lowered_program|::LoweredInst,
     local: u32,
     field: u64
 ) -> bool8 {
     let target_local: u32 = write_target_local(program, write.arg_a);
-    let shared_window: bool8 = write.op == |ir|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id as u32) == |types|::TY_KIND_REFERENCE
+    let shared_window: bool8 = write.op == |lowered_program|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id as u32) == |types|::TY_KIND_REFERENCE
         && |types|::type_data_b(@facts.pool, write.type_id as u32) == |types|::REF_ACCESS_SHARED;
     let sibling_target: bool8 = field != 0u64 && (write_target_sibling_field(program, facts, write.arg_a, local, field) || write_target_through_slice_field(
         program,
@@ -620,16 +639,16 @@ machine effect_preserves_field(
     let immutable_subject: bool8 = is_immutable_value_local(program, facts, local);
     let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target || (immutable_subject && target_local != local);
     let outcome: bool8 = match {
-        write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+        write.op == |lowered_program|::OP_STRUCT_INIT || write.op == |lowered_program|::OP_CAST || write.op == |lowered_program|::OP_CASE_INIT || write.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             true,
-        write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
-        write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) -> true,
-        (write.op == |ir|::OP_CALL || write.op == |ir|::OP_BOUNDARY_CALL) && (immutable_subject || call_preserves_field(program, facts, write, local, field)) ->
+        write.op == |lowered_program|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
+        write.op == |lowered_program|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) -> true,
+        (write.op == |lowered_program|::OP_CALL || write.op == |lowered_program|::OP_BOUNDARY_CALL) && (immutable_subject || call_preserves_field(program, facts, write, local, field)) ->
             true,
-        write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && |ir|::locals_at(program, (write.arg_a as u64) -| 1u64).type_id == write.type_id ->
+        write.op == |lowered_program|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && |lowered_program|::locals_at(program, (write.arg_a as u64) -| 1u64).type_id == write.type_id ->
             true,
-        (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
-        field != 0u64 && write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && local_subject(program, write.arg_a) == local -> true,
+        (write.op == |lowered_program|::OP_FIELD_WRITE || write.op == |lowered_program|::OP_INDEX_WRITE) && disjoint_target -> true,
+        field != 0u64 && write.op == |lowered_program|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && local_subject(program, write.arg_a) == local -> true,
         _ -> false
     };
     outcome
@@ -651,7 +670,7 @@ data JoinQueue {
 }
 
 machine follow_effects(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     effect: u32,
@@ -665,12 +684,12 @@ machine follow_effects(
 ) -> JoinQueue
     terminates by remaining
 {
-    let id: u64 = effect as u64;
+    let effect_id: u64 = effect as u64;
     let outcome: JoinQueue = match {
         effect == prior -> JoinQueue::Ready { count: count },
-        remaining == 0u64 || id == 0u64 -> JoinQueue::Failed,
-        id > |ir|::MAX_LOWERED_INSTS -> {
-            let slot: u64 = id - |ir|::MAX_LOWERED_INSTS - 1u64;
+        remaining == 0u64 || effect_id == 0u64 -> JoinQueue::Failed,
+        effect_id > |lowered_program|::MAX_LOWERED_INSTS -> {
+            let slot: u64 = effect_id - |lowered_program|::MAX_LOWERED_INSTS - 1u64;
             let range: JoinRange = history_join(history, slot);
             match {
                 slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
@@ -683,16 +702,16 @@ machine follow_effects(
                 }
             }
         },
-        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 ->
+        effect_id <= history.inst_base || effect_id - 1u64 - history.inst_base >= history.inst_count || effect_id > program.insts.length || effect_id > program.inst_count as u64 ->
             JoinQueue::Failed,
-        !effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> JoinQueue::Failed,
-        _ -> follow_effects(program, facts, history, previous_at(history, id), prior, local, field, before, queue, count, remaining - 1u64)
+        !effect_preserves_field(program, facts, |lowered_program|::insts_at(program, effect_id - 1u64), local, field) -> JoinQueue::Failed,
+        _ -> follow_effects(program, facts, history, previous_at(history, effect_id), prior, local, field, before, queue, count, remaining - 1u64)
     };
     outcome
 }
 
 machine unchanged_across_joins(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     effect: u32,
@@ -701,26 +720,26 @@ machine unchanged_across_joins(
     field: u64,
     remaining: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
-        |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable visits: |dyn|::DynamicBuffer<JoinVisit> = move buffer;
-            let queue: @mutable [JoinVisit] = |dyn|::as_mut_slice::<JoinVisit>(@mutable visits);
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<JoinVisit>(history.block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dynamic_buffer|::DynamicBuffer<JoinVisit> = move buffer;
+            let queue: @mutable [JoinVisit] = |dynamic_buffer|::as_mut_slice::<JoinVisit>(@mutable visits);
             let initial: JoinQueue = follow_effects(program, facts, history, effect, prior, local, field, history.block_count +| 1u64, queue, 0u64, remaining);
             let unchanged: bool8 = match initial {
                 JoinQueue::Failed -> false,
                 JoinQueue::Ready { count } -> walk(program, facts, history, prior, local, field, queue, 0u64, count, remaining)
             };
-            |dyn|::release::<JoinVisit>(move visits);
+            |dynamic_buffer|::release::<JoinVisit>(move visits);
             unchanged
         }
     };
     outcome
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         prior: u32,
@@ -754,7 +773,7 @@ machine unchanged_across_joins(
     }
 
     machine all_edges(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         prior: u32,
@@ -770,7 +789,7 @@ machine unchanged_across_joins(
         requires edge <= end
         terminates by end - edge
     {
-        let effects: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
+        let effects: @[u32] = |dynamic_buffer|::as_slice::<u32>(@history.join_preds);
         let outcome: JoinQueue = match {
             edge == end -> JoinQueue::Ready { count: count },
             edge >= effects.length -> JoinQueue::Failed,
@@ -787,7 +806,7 @@ machine unchanged_across_joins(
 }
 
 public machine unchanged_with_types(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     effect: u32,
@@ -798,16 +817,17 @@ public machine unchanged_with_types(
 ) -> bool8
     terminates by remaining
 {
-    let id: u64 = effect as u64;
+    let effect_id: u64 = effect as u64;
     let outcome: bool8 = match {
         effect == prior -> true,
-        remaining == 0 || id == 0 -> false,
-        id > |ir|::MAX_LOWERED_INSTS -> {
+        remaining == 0 || effect_id == 0 -> false,
+        effect_id > |lowered_program|::MAX_LOWERED_INSTS -> {
             unchanged_across_joins(program, facts, history, effect, prior, local, field, remaining)
         },
-        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 -> false,
-        effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1), local, field) ->
-            unchanged_with_types(program, facts, history, previous_at(history, id), prior, local, field, remaining - 1),
+        effect_id <= history.inst_base || effect_id - 1u64 - history.inst_base >= history.inst_count || effect_id > program.insts.length || effect_id > program.inst_count as u64 ->
+            false,
+        effect_preserves_field(program, facts, |lowered_program|::insts_at(program, effect_id - 1), local, field) ->
+            unchanged_with_types(program, facts, history, previous_at(history, effect_id), prior, local, field, remaining - 1),
         _ -> false
     };
     outcome
@@ -818,7 +838,7 @@ public machine unchanged_with_types(
 // subsequent effect preserves `(local, field)`. Returns `0` on joins or any
 // non-preserving effect (fail-closed).
 public machine latest_field_write_value(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     local: u32,
@@ -828,7 +848,7 @@ public machine latest_field_write_value(
 }
 
 public machine latest_field_write_value_from(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     start_effect: u32,
@@ -837,11 +857,11 @@ public machine latest_field_write_value_from(
 ) -> u32 {
     transition local == 0u32 || field == 0u64 {
         true -> 0u32,
-        false -> walk(program, facts, history, start_effect, local, field, |ir|::MAX_LOWERED_INSTS)
+        false -> walk(program, facts, history, start_effect, local, field, |lowered_program|::MAX_LOWERED_INSTS)
     }
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         effect: u32,
@@ -853,13 +873,13 @@ public machine latest_field_write_value_from(
         terminates by remaining
     {
         let id: u64 = effect as u64;
-        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |ir|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |lowered_program|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
             true -> 0u32,
             false -> {
-                let write: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                let write: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
                 let canon_target: u32 = |bounds|::canonical_local(program, local_subject(program, write.arg_a));
                 let canon_local: u32 = |bounds|::canonical_local(program, local);
-                match write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 == field - 1u64 && canon_target != 0u32 && canon_target == canon_local {
+                match write.op == |lowered_program|::OP_FIELD_WRITE && write.imm_u64 == field - 1u64 && canon_target != 0u32 && canon_target == canon_local {
                     true -> write.arg_b,
                     false ->
                         match effect_preserves_field(program, facts, write, local, field) {
@@ -878,7 +898,7 @@ public machine latest_field_write_value_from(
 // provided every later effect preserved `(local, field)`. Returns `0` on joins
 // or if the latest non-preserving effect is not an `OP_CALL` (fail-closed).
 public machine latest_mutating_call_for_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     local: u32,
@@ -888,7 +908,7 @@ public machine latest_mutating_call_for_field(
 }
 
 public machine latest_mutating_call_for_field_from(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     start_effect: u32,
@@ -897,11 +917,11 @@ public machine latest_mutating_call_for_field_from(
 ) -> u32 {
     transition local == 0u32 || field == 0u64 {
         true -> 0u32,
-        false -> walk(program, facts, history, start_effect, local, field, |ir|::MAX_LOWERED_INSTS)
+        false -> walk(program, facts, history, start_effect, local, field, |lowered_program|::MAX_LOWERED_INSTS)
     }
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         effect: u32,
@@ -913,14 +933,14 @@ public machine latest_mutating_call_for_field_from(
         terminates by remaining
     {
         let id: u64 = effect as u64;
-        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |ir|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |lowered_program|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
             true -> 0u32,
             false -> {
-                let eff: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                let eff: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
                 match effect_preserves_field(program, facts, eff, local, field) {
                     true -> walk(program, facts, history, previous_at(history, id), local, field, remaining - 1u64),
                     false ->
-                        match eff.op == |ir|::OP_CALL {
+                        match eff.op == |lowered_program|::OP_CALL {
                             true -> effect,
                             false -> 0u32
                         }
@@ -932,7 +952,7 @@ public machine latest_mutating_call_for_field_from(
 }
 
 public machine unchanged(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     effect: u32,
     prior: u32,
@@ -947,7 +967,7 @@ public machine unchanged(
 // A join with different histories has no predecessor in this table. A borrow
 // creates a capability, but only its uses can change the array contents.
 public machine reaching_initializer(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     value: u32
 ) -> u32 {
@@ -955,11 +975,11 @@ public machine reaching_initializer(
     let outcome: u32 = match {
         load == 0 || load > program.insts.length || !unmodified(history, value) -> 0,
         _ -> {
-            let source: |ir|::LoweredInst = |ir|::insts_at(program, load - 1);
+            let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, load - 1);
             let local: u64 = source.arg_a as u64;
             match {
-                source.op != |ir|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
-                |ir|::locals_at(program, local - 1).type_id != source.type_id || |ir|::locals_at(program, local - 1).is_param -> 0,
+                source.op != |lowered_program|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
+                |lowered_program|::locals_at(program, local - 1).type_id != source.type_id || |lowered_program|::locals_at(program, local - 1).is_param -> 0,
                 _ -> follow(program, history, source, history.latest as u64, load)
             }
         }
@@ -967,29 +987,29 @@ public machine reaching_initializer(
     outcome
 
     machine follow(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         history: @History,
-        source: |ir|::LoweredInst,
+        source: |lowered_program|::LoweredInst,
         effect: u64,
         limit: u64
     ) -> u32
         terminates by limit
     {
         let outcome: u32 = match {
-            effect == 0 || effect >= limit || effect > program.insts.length || effect > |ir|::MAX_LOWERED_INSTS -> 0,
+            effect == 0 || effect >= limit || effect > program.insts.length || effect > |lowered_program|::MAX_LOWERED_INSTS -> 0,
             _ -> {
-                let step: |ir|::LoweredInst = |ir|::insts_at(program, effect - 1);
+                let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect - 1);
                 let local: u64 = step.arg_a as u64;
                 let stored: u64 = step.arg_b as u64;
                 match {
-                    step.op == |ir|::OP_STORE_LOCAL && (local == 0 || local > program.locals.length || |ir|::locals_at(program, local - 1).type_id != step.type_id) ->
+                    step.op == |lowered_program|::OP_STORE_LOCAL && (local == 0 || local > program.locals.length || |lowered_program|::locals_at(program, local - 1).type_id != step.type_id) ->
                         0,
-                    step.op == |ir|::OP_STORE_LOCAL && step.arg_a == source.arg_a ->
-                        match stored > 0 && stored < effect && |ir|::insts_at(program, stored - 1).type_id == source.type_id {
+                    step.op == |lowered_program|::OP_STORE_LOCAL && step.arg_a == source.arg_a ->
+                        match stored > 0 && stored < effect && |lowered_program|::insts_at(program, stored - 1).type_id == source.type_id {
                             true -> step.arg_b,
                             false -> 0
                         },
-                    step.op == |ir|::OP_STORE_LOCAL || step.op == |ir|::OP_BORROW || (step.op == |ir|::OP_CALL && reads_only(program, step.arg_a)) ->
+                    step.op == |lowered_program|::OP_STORE_LOCAL || step.op == |lowered_program|::OP_BORROW || (step.op == |lowered_program|::OP_CALL && reads_only(program, step.arg_a)) ->
                         follow(program, history, source, previous_at(history, effect) as u64, effect),
                     _ -> 0
                 }
@@ -1003,22 +1023,26 @@ public machine reaching_initializer(
 // the observation across an exclusive call. Unknown targets, other exits,
 // stores and further calls all end the proof.
 machine reads_only(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     specialization: u32
 ) -> bool8 {
-    let target: u64 = |ir|::find_machine_by_spec(program, specialization) as u64;
+    let target: u64 = |lowered_program|::find_machine_by_spec(program, specialization) as u64;
     let outcome: bool8 = match {
         target == 0 || target > program.machines.length || target > program.machine_count -> false,
         _ -> {
-            let callee: |ir|::LoweredMachine = |ir|::machines_at(program, target -1);
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, target -1);
             let start: u64 = callee.block_start as u64;
             match {
                 callee.block_count != 1 || start >= program.blocks.length || start >= program.block_count || callee.entry_block as u64 != start + 1 -> false,
                 _ -> {
-                    let body: |ir|::LoweredBlock = |ir|::blocks_at(program, start);
+                    let body: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, start);
                     let first: u64 = body.inst_start as u64;
                     let count: u64 = body.inst_count as u64;
-                    body.terminator_kind == |ir|::TERM_RETURN && count > 0 && first + count <= program.inst_count && only_reads(program, first, count)
+                    body.terminator_kind == |lowered_program|::TERM_RETURN && count > 0 && first + count <= program.inst_count && only_reads(
+                        program,
+                        first,
+                        count
+                    )
                 }
             }
         }
@@ -1026,7 +1050,7 @@ machine reads_only(
     outcome
 
     machine only_reads(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         first: u64,
         remaining: u64
     ) -> bool8
@@ -1036,9 +1060,9 @@ machine reads_only(
             remaining == 0 -> true,
             first >= program.insts.length -> false,
             _ -> {
-                let operation: u8 = |ir|::insts_at(program, first).op;
-                match operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_DEREF || operation == |ir|::OP_FIELD_READ
-                        || operation == |ir|::OP_INDEX_READ {
+                let operation: u8 = |lowered_program|::insts_at(program, first).op;
+                match operation == |lowered_program|::OP_PARAM || operation == |lowered_program|::OP_LOAD_LOCAL || operation == |lowered_program|::OP_DEREF
+                        || operation == |lowered_program|::OP_FIELD_READ || operation == |lowered_program|::OP_INDEX_READ {
                     true -> only_reads(program, first + 1, remaining - 1),
                     false -> false
                 }
@@ -1049,20 +1073,21 @@ machine reads_only(
 }
 
 machine same_index(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     left: u32,
     right: u32
 ) -> bool8 {
-    let a: u64 = left as u64;
-    let b: u64 = right as u64;
+    let left_index: u64 = left as u64;
+    let right_index: u64 = right as u64;
     let outcome: bool8 = match {
-        a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
-        a == b -> true,
+        left_index == 0 || right_index == 0 || left_index > program.insts.length || right_index > program.insts.length -> false,
+        left_index == right_index -> true,
         _ -> {
-            let x: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
-            let y: |ir|::LoweredInst = |ir|::insts_at(program, b - 1);
+            let first_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_index - 1);
+            let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_index - 1);
             let local: u32 = |bounds|::stable_local(program, left);
-            x.type_id == y.type_id && (|bounds|::fixed_field(program, x, y) || (x.op == |ir|::OP_CONST_UINT && y.op == x.op && x.imm_u64 == y.imm_u64)
+            first_instruction.type_id == second_instruction.type_id && (|bounds|::fixed_field(program, first_instruction, second_instruction)
+                || (first_instruction.op == |lowered_program|::OP_CONST_UINT && second_instruction.op == first_instruction.op && first_instruction.imm_u64 == second_instruction.imm_u64)
                 || (local != 0 && local == |bounds|::stable_local(program, right)))
         }
     };
@@ -1072,11 +1097,11 @@ machine same_index(
 // A shared borrow inherits a dominating equality only for the exact
 // selected element, with both reads still on the same storage version.
 public machine selected_element(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     argument: u32,
     selector: u32,
-    bound: |ir|::FieldBound,
+    bound: |lowered_program|::FieldBound,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     remaining: u64
@@ -1088,18 +1113,16 @@ public machine selected_element(
         false -> false,
         true -> {
             let edge: |bounds|::Branch = branches[remaining - 1];
-            let borrow: |ir|::LoweredInst = |ir|::insts_at(program, input - 1);
+            let borrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, input - 1);
             let read: u64 = edge.left_value as u64;
             let endpoint: |checks|::Interval = edge.right.range;
-            match borrow.op == |ir|::OP_BORROW && borrow.arg_b == |types|::REF_ACCESS_SHARED && edge.op == |ir|::OP_EQ && |bounds|::has_block(
-                    positive,
-                    remaining - 1
-                ) && read > 0 && read <= program.insts.length && |ir|::insts_at(program, read - 1).op == |ir|::OP_INDEX_READ && same_index(
+            match borrow.op == |lowered_program|::OP_BORROW && borrow.arg_b == |types|::REF_ACCESS_SHARED && edge.op == |lowered_program|::OP_EQ
+                    && |bounds|::has_block(positive, remaining - 1) && read > 0 && read <= program.insts.length && |lowered_program|::insts_at(
                     program,
-                    |ir|::insts_at(program, read - 1).arg_b,
-                    selector
-                ) && same_path(program, history, |ir|::insts_at(program, read - 1).arg_a, borrow.arg_a, 0, |ir|::MAX_LOWERED_INSTS) && endpoint.known
-                    && endpoint.minimum <= endpoint.maximum && |ir|::field_range_holds(bound, endpoint.minimum, endpoint.maximum) {
+                    read - 1
+                ).op == |lowered_program|::OP_INDEX_READ && same_index(program, |lowered_program|::insts_at(program, read - 1).arg_b, selector)
+                    && same_path(program, history, |lowered_program|::insts_at(program, read - 1).arg_a, borrow.arg_a, 0, |lowered_program|::MAX_LOWERED_INSTS)
+                    && endpoint.known && endpoint.minimum <= endpoint.maximum && |lowered_program|::field_range_holds(bound, endpoint.minimum, endpoint.maximum) {
                 true -> true,
                 false -> selected_element(program, history, argument, selector, bound, branches, positive, remaining - 1)
             }
@@ -1111,7 +1134,7 @@ public machine selected_element(
 // Compare the entire path, including the owning case and each selector.
 // field is the outermost ordinary field ordinal plus one, or zero.
 machine same_path(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     left: u32,
     right: u32,
@@ -1122,7 +1145,7 @@ machine same_path(
 }
 
 machine same_index_path(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     left: u32,
@@ -1132,16 +1155,16 @@ machine same_index_path(
 ) -> bool8
     terminates by remaining
 {
-    let a: u64 = left as u64;
-    let b: u64 = right as u64;
+    let left_index: u64 = left as u64;
+    let right_index: u64 = right as u64;
     let outcome: bool8 = match {
-        remaining == 0u64 || a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
-        a == b -> true,
+        remaining == 0u64 || left_index == 0u64 || right_index == 0u64 || left_index > program.insts.length || right_index > program.insts.length -> false,
+        left_index == right_index -> true,
         _ -> {
-            let x: |ir|::LoweredInst = |ir|::insts_at(program, a - 1u64);
-            let y: |ir|::LoweredInst = |ir|::insts_at(program, b - 1u64);
+            let first_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_index - 1u64);
+            let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_index - 1u64);
             match {
-                (x.op == |ir|::OP_LOAD_LOCAL || x.op == |ir|::OP_PARAM) && (y.op == |ir|::OP_LOAD_LOCAL || y.op == |ir|::OP_PARAM) && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 -> {
+                (first_instruction.op == |lowered_program|::OP_LOAD_LOCAL || first_instruction.op == |lowered_program|::OP_PARAM) && (second_instruction.op == |lowered_program|::OP_LOAD_LOCAL || second_instruction.op == |lowered_program|::OP_PARAM) && first_instruction.type_id == second_instruction.type_id && first_instruction.imm_u64 == second_instruction.imm_u64 -> {
                     let raw_left: u32 = local_subject(program, left);
                     let raw_right: u32 = local_subject(program, right);
                     let canon_left: u32 = |bounds|::canonical_local(program, raw_left);
@@ -1151,31 +1174,41 @@ machine same_index_path(
                         facts,
                         history,
                         history.latest,
-                        previous_at(history, a),
+                        previous_at(history, left_index),
                         raw_left,
                         field,
-                        |ir|::MAX_LOWERED_INSTS
-                    ) && unchanged_with_types(program, facts, history, history.latest, previous_at(history, b), raw_right, field, |ir|::MAX_LOWERED_INSTS)
+                        |lowered_program|::MAX_LOWERED_INSTS
+                    ) && unchanged_with_types(
+                        program,
+                        facts,
+                        history,
+                        history.latest,
+                        previous_at(history, right_index),
+                        raw_right,
+                        field,
+                        |lowered_program|::MAX_LOWERED_INSTS
+                    )
                 },
-                x.op != y.op || x.type_id != y.type_id || x.imm_u64 != y.imm_u64 -> false,
-                x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b -> {
-                    let ordinal: u64 = match x.imm_u64 == 0u64 {
-                        true -> (x.arg_b as u64) + 1u64,
+                first_instruction.op != second_instruction.op || first_instruction.type_id != second_instruction.type_id || first_instruction.imm_u64 != second_instruction.imm_u64 ->
+                    false,
+                first_instruction.op == |lowered_program|::OP_FIELD_READ && first_instruction.arg_b == second_instruction.arg_b -> {
+                    let ordinal: u64 = match first_instruction.imm_u64 == 0u64 {
+                        true -> (first_instruction.arg_b as u64) + 1u64,
                         false -> 0u64
                     };
-                    match |bounds|::fixed_field(program, x, y) {
+                    match |bounds|::fixed_field(program, first_instruction, second_instruction) {
                         true -> true,
-                        false -> same_index_path(program, facts, history, x.arg_a, y.arg_a, ordinal, remaining - 1u64)
+                        false -> same_index_path(program, facts, history, first_instruction.arg_a, second_instruction.arg_a, ordinal, remaining - 1u64)
                     }
                 },
-                x.op == |ir|::OP_DEREF ->
+                first_instruction.op == |lowered_program|::OP_DEREF ->
                     same_index_path(
                         program,
                         facts,
                         history,
-                        x.arg_a,
-                        y.arg_a,
-                        match local_subject(program, x.arg_a) != 0u32 {
+                        first_instruction.arg_a,
+                        second_instruction.arg_a,
+                        match local_subject(program, first_instruction.arg_a) != 0u32 {
                             true -> field,
                             false -> 0u64
                         },
@@ -1189,7 +1222,7 @@ machine same_index_path(
 }
 
 public machine same_path_with_types(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     left: u32,
@@ -1199,15 +1232,15 @@ public machine same_path_with_types(
 ) -> bool8
     terminates by remaining
 {
-    let a: u64 = left as u64;
-    let b: u64 = right as u64;
+    let left_index: u64 = left as u64;
+    let right_index: u64 = right as u64;
     let outcome: bool8 = match {
-        remaining == 0 || a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
+        remaining == 0 || left_index == 0 || right_index == 0 || left_index > program.insts.length || right_index > program.insts.length -> false,
         _ -> {
-            let x: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
-            let y: |ir|::LoweredInst = |ir|::insts_at(program, b - 1);
+            let first_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_index - 1);
+            let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_index - 1);
             match {
-                (x.op == |ir|::OP_LOAD_LOCAL || x.op == |ir|::OP_PARAM) && (y.op == |ir|::OP_LOAD_LOCAL || y.op == |ir|::OP_PARAM) && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 -> {
+                (first_instruction.op == |lowered_program|::OP_LOAD_LOCAL || first_instruction.op == |lowered_program|::OP_PARAM) && (second_instruction.op == |lowered_program|::OP_LOAD_LOCAL || second_instruction.op == |lowered_program|::OP_PARAM) && first_instruction.type_id == second_instruction.type_id && first_instruction.imm_u64 == second_instruction.imm_u64 -> {
                     // A mutable reference parameter is marked writable. Its
                     // identity alone cannot preserve a length across effects.
                     let raw_left: u32 = local_subject(program, left);
@@ -1219,33 +1252,43 @@ public machine same_path_with_types(
                         facts,
                         history,
                         history.latest,
-                        previous_at(history, a),
+                        previous_at(history, left_index),
                         raw_left,
                         field,
-                        |ir|::MAX_LOWERED_INSTS
-                    ) && unchanged_with_types(program, facts, history, history.latest, previous_at(history, b), raw_right, field, |ir|::MAX_LOWERED_INSTS)
+                        |lowered_program|::MAX_LOWERED_INSTS
+                    ) && unchanged_with_types(
+                        program,
+                        facts,
+                        history,
+                        history.latest,
+                        previous_at(history, right_index),
+                        raw_right,
+                        field,
+                        |lowered_program|::MAX_LOWERED_INSTS
+                    )
                 },
-                x.op != y.op || x.type_id != y.type_id || x.imm_u64 != y.imm_u64 -> false,
-                x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b -> {
-                    let ordinal: u64 = match x.imm_u64 == 0 {
-                        true -> (x.arg_b as u64) + 1,
+                first_instruction.op != second_instruction.op || first_instruction.type_id != second_instruction.type_id || first_instruction.imm_u64 != second_instruction.imm_u64 ->
+                    false,
+                first_instruction.op == |lowered_program|::OP_FIELD_READ && first_instruction.arg_b == second_instruction.arg_b -> {
+                    let ordinal: u64 = match first_instruction.imm_u64 == 0 {
+                        true -> (first_instruction.arg_b as u64) + 1,
                         false -> 0
                     };
-                    match |bounds|::fixed_field(program, x, y) {
+                    match |bounds|::fixed_field(program, first_instruction, second_instruction) {
                         true -> true,
-                        false -> same_path_with_types(program, facts, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
+                        false -> same_path_with_types(program, facts, history, first_instruction.arg_a, second_instruction.arg_a, ordinal, remaining - 1)
                     }
                 },
-                x.op == |ir|::OP_INDEX_READ && (same_index(program, x.arg_b, y.arg_b) || same_index_path(program, facts, history, x.arg_b, y.arg_b, 0u64, 8u64)) ->
-                    same_path_with_types(program, facts, history, x.arg_a, y.arg_a, 0, remaining - 1),
-                x.op == |ir|::OP_DEREF ->
+                first_instruction.op == |lowered_program|::OP_INDEX_READ && (same_index(program, first_instruction.arg_b, second_instruction.arg_b) || same_index_path(program, facts, history, first_instruction.arg_b, second_instruction.arg_b, 0u64, 8u64)) ->
+                    same_path_with_types(program, facts, history, first_instruction.arg_a, second_instruction.arg_a, 0, remaining - 1),
+                first_instruction.op == |lowered_program|::OP_DEREF ->
                     same_path_with_types(
                         program,
                         facts,
                         history,
-                        x.arg_a,
-                        y.arg_a,
-                        match local_subject(program, x.arg_a) != 0u32 {
+                        first_instruction.arg_a,
+                        second_instruction.arg_a,
+                        match local_subject(program, first_instruction.arg_a) != 0u32 {
                             true -> field,
                             false -> 0u64
                         },
@@ -1268,7 +1311,7 @@ public data Observation [copy] {
 // Element writes through a slice do not change the length of the
 // binding. Other projections still need an unchanged access path.
 machine same_collection(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     left: u32,
     right: u32
@@ -1277,7 +1320,7 @@ machine same_collection(
 }
 
 machine same_collection_with_types(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     left: u32,
@@ -1296,7 +1339,7 @@ machine same_collection_with_types(
 }
 
 public machine interval(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1307,19 +1350,19 @@ public machine interval(
     negative: @|bounds|::BlockSet,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let id: u64 = value as u64;
+    let value_id: u64 = value as u64;
     let outcome: |checks|::Interval = match {
-        id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
+        value_id == 0 || value_id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
         observation in Observation::Length && |bounds|::stable_collection_local(program, facts, value) != 0 ->
             refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior),
-        |ir|::insts_at(program, id - 1).op != |ir|::OP_FIELD_READ && |ir|::insts_at(program, id - 1).op != |ir|::OP_INDEX_READ && |ir|::insts_at(program, id - 1).op != |ir|::OP_DEREF && |ir|::insts_at(program, id - 1).op != |ir|::OP_LOAD_LOCAL ->
+        |lowered_program|::insts_at(program, value_id - 1).op != |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, value_id - 1).op != |lowered_program|::OP_INDEX_READ && |lowered_program|::insts_at(program, value_id - 1).op != |lowered_program|::OP_DEREF && |lowered_program|::insts_at(program, value_id - 1).op != |lowered_program|::OP_LOAD_LOCAL ->
             prior,
         _ -> refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior)
     };
     outcome
 
     machine refine(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -1337,11 +1380,11 @@ public machine interval(
         let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
-                let yes: bool8 = |bounds|::has_block(positive, slot);
-                let no: bool8 = |bounds|::has_block(negative, slot);
-                let next: |checks|::Interval = match yes != no {
+                let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
+                let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
+                let next: |checks|::Interval = match positive_dominates != negative_dominates {
                     false -> prior,
-                    true -> narrow_projection_branch(program, facts, history, verdict, value, observation, branches[slot], yes, prior)
+                    true -> narrow_projection_branch(program, facts, history, verdict, value, observation, branches[slot], positive_dominates, prior)
                 };
                 refine(program, facts, history, verdict, value, observation, branches, positive, negative, slot + 1, next)
             }
@@ -1351,7 +1394,7 @@ public machine interval(
 }
 
 machine narrow_projection_single(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     value: u32,
@@ -1386,7 +1429,7 @@ machine narrow_projection_single(
 }
 
 machine narrow_projection_branch(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1398,33 +1441,33 @@ machine narrow_projection_branch(
 ) -> |checks|::Interval {
     let direct: |checks|::Interval = narrow_projection_single(program, facts, history, value, observation, branch, yes, prior);
     let outcome: |checks|::Interval = match {
-        branch.op == |ir|::OP_LOG_AND && yes -> {
-            mutable ids: [u32; 16];
+        branch.op == |lowered_program|::OP_LOG_AND && yes -> {
+            mutable value_ids: [u32; 16];
             mutable dirs: [bool8; 16];
-            ids[0] = branch.left_value;
+            value_ids[0] = branch.left_value;
             dirs[0] = true;
-            ids[1] = branch.right_value;
+            value_ids[1] = branch.right_value;
             dirs[1] = true;
-            narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable value_ids, @mutable dirs, 2u64, direct, 32u64)
         },
-        branch.op == |ir|::OP_LOG_OR && !yes -> {
-            mutable ids: [u32; 16];
+        branch.op == |lowered_program|::OP_LOG_OR && !yes -> {
+            mutable value_ids: [u32; 16];
             mutable dirs: [bool8; 16];
-            ids[0] = branch.left_value;
+            value_ids[0] = branch.left_value;
             dirs[0] = false;
-            ids[1] = branch.right_value;
+            value_ids[1] = branch.right_value;
             dirs[1] = false;
-            narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable value_ids, @mutable dirs, 2u64, direct, 32u64)
         },
         |bounds|::is_boolean_truth_branch(branch) -> {
-            let init: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
-            match init != 0u32 && init != branch.left_value {
+            let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
+            match immutable_initializer != 0u32 && immutable_initializer != branch.left_value {
                 true -> {
-                    mutable ids: [u32; 16];
+                    mutable value_ids: [u32; 16];
                     mutable dirs: [bool8; 16];
-                    ids[0] = init;
+                    value_ids[0] = immutable_initializer;
                     dirs[0] = yes;
-                    narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable ids, @mutable dirs, 1u64, direct, 32u64)
+                    narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable value_ids, @mutable dirs, 1u64, direct, 32u64)
                 },
                 false -> direct
             }
@@ -1464,7 +1507,7 @@ machine push_proj_pair(
 }
 
 machine step_projection_condition(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1479,37 +1522,37 @@ machine step_projection_condition(
     ensures result.next_count <= 16u64
 {
     let top: u64 = count - 1u64;
-    let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+    let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
-    let idx: u64 = init as u64;
-    let outcome: ProjectionConditionStep = match idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+    let entry_index: u64 = immutable_initializer as u64;
+    let outcome: ProjectionConditionStep = match entry_index == 0u64 || entry_index >(program.inst_count as u64) || entry_index > program.insts.length {
         true -> ProjectionConditionStep { next_count: top, interval: prior },
         false -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, idx - 1u64);
-            let sub: |bounds|::Branch = |bounds|::condition_branch(program, facts, verdict, idx);
-            let eff_pos: bool8 = match sub.positive == 1u64 {
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_index - 1u64);
+            let branch: |bounds|::Branch = |bounds|::condition_branch(program, facts, verdict, entry_index);
+            let effective_position: bool8 = match branch.positive == 1u64 {
                 true -> positive,
                 false -> !positive
             };
             match {
-                inst.op == |ir|::OP_LOG_OR && !positive ->
+                instruction.op == |lowered_program|::OP_LOG_OR && !positive ->
                     ProjectionConditionStep {
-                        next_count: push_proj_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
+                        next_count: push_proj_pair(ids, dirs, count, instruction.arg_a, instruction.arg_b, false),
                         interval: prior
                     },
-                sub.positive == 0u64 -> ProjectionConditionStep { next_count: top, interval: prior },
-                sub.op == |ir|::OP_LOG_AND && eff_pos ->
+                branch.positive == 0u64 -> ProjectionConditionStep { next_count: top, interval: prior },
+                branch.op == |lowered_program|::OP_LOG_AND && effective_position ->
                     ProjectionConditionStep {
-                        next_count: push_proj_pair(ids, dirs, count, sub.left_value, sub.right_value, true),
+                        next_count: push_proj_pair(ids, dirs, count, branch.left_value, branch.right_value, true),
                         interval: prior
                     },
-                sub.op == |ir|::OP_LOG_AND -> ProjectionConditionStep { next_count: top, interval: prior },
-                |bounds|::is_boolean_truth_branch(sub) -> {
-                    let inner: u32 = |bounds|::unique_immutable_init(program, sub.left_value);
-                    match inner != 0u32 && inner != sub.left_value {
+                branch.op == |lowered_program|::OP_LOG_AND -> ProjectionConditionStep { next_count: top, interval: prior },
+                |bounds|::is_boolean_truth_branch(branch) -> {
+                    let inner: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
+                    match inner != 0u32 && inner != branch.left_value {
                         true -> {
                             ids[top] = inner;
-                            dirs[top] = eff_pos;
+                            dirs[top] = effective_position;
                             ProjectionConditionStep { next_count: count, interval: prior }
                         },
                         false -> ProjectionConditionStep { next_count: top, interval: prior }
@@ -1518,7 +1561,7 @@ machine step_projection_condition(
                 _ ->
                     ProjectionConditionStep {
                         next_count: top,
-                        interval: narrow_projection_single(program, facts, history, value, observation, sub, eff_pos, prior)
+                        interval: narrow_projection_single(program, facts, history, value, observation, branch, effective_position, prior)
                     }
             }
         }
@@ -1527,7 +1570,7 @@ machine step_projection_condition(
 }
 
 machine narrow_projection_worklist(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1555,20 +1598,20 @@ machine narrow_projection_worklist(
 // Check the whole chain from the load to the selected field. A later
 // projection cannot revive a root observation invalidated by an effect.
 public machine unchanged_subject(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     history: @History,
     subject: u32
 ) -> bool8
     terminates by subject
 {
-    let id: u64 = subject as u64;
+    let subject_id: u64 = subject as u64;
     let outcome: bool8 = match {
-        id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
+        subject_id == 0 || subject_id > program.insts.length || subject_id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
         _ -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject_id - 1);
             match {
-                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
-                _ -> row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM
+                row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
+                _ -> row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM
             }
         }
     };
@@ -1576,20 +1619,20 @@ public machine unchanged_subject(
 }
 
 machine local_subject(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     id: u32
 ) -> u32 {
     let index: u64 = id as u64;
     let outcome: u32 = match index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
         false -> 0u32,
         true -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
-            let local: u64 = inst.arg_a as u64;
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1u64);
+            let local: u64 = instruction.arg_a as u64;
             match {
-                (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && local > 0u64 && local <= (program.local_count as u64) && local <= program.locals.length && |ir|::locals_at(program, local - 1u64).type_id == inst.type_id ->
-                    inst.arg_a,
-                (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.insts.length ->
-                    |bounds|::loaded_local(program, inst.arg_a),
+                (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_PARAM) && local > 0u64 && local <= (program.local_count as u64) && local <= program.locals.length && |lowered_program|::locals_at(program, local - 1u64).type_id == instruction.type_id ->
+                    instruction.arg_a,
+                (instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_DEREF) && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.insts.length ->
+                    |bounds|::loaded_local(program, instruction.arg_a),
                 _ -> 0u32
             }
         }
@@ -1601,7 +1644,7 @@ machine local_subject(
 // dominating branches whose compared operand read that exact field and has not
 // been overwritten since.
 public machine narrow_local_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     root_local: u32,
@@ -1618,28 +1661,28 @@ public machine narrow_local_field(
     }
 
     machine matches_field_read(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         root_local: u32,
         field_offset: u32,
         value: u32
     ) -> bool8 {
-        let id: u64 = value as u64;
-        let outcome: bool8 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
+        let value_id: u64 = value as u64;
+        let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= |lowered_program|::MAX_LOWERED_INSTS {
             false -> false,
             true -> {
-                let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && local_subject(program, row.arg_a) == root_local
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && local_subject(program, row.arg_a) == root_local
                     && (|bounds|::fixed_field(program, row, row) || unchanged_with_types(
                     program,
                     facts,
                     history,
                     history.latest,
-                    previous_at(history, id),
+                    previous_at(history, value_id),
                     root_local,
                     (field_offset as u64) + 1u64,
-                    |ir|::MAX_LOWERED_INSTS
+                    |lowered_program|::MAX_LOWERED_INSTS
                 ))
             }
         };
@@ -1647,7 +1690,7 @@ public machine narrow_local_field(
     }
 
     machine shifted_local_field(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         root_local: u32,
@@ -1655,20 +1698,20 @@ public machine narrow_local_field(
         value: u32
     ) -> ShiftedMatch {
         let direct: bool8 = matches_field_read(program, facts, history, root_local, field_offset, value);
-        let id: u64 = value as u64;
+        let value_id: u64 = value as u64;
         let outcome: ShiftedMatch = match {
             direct -> ShiftedMatch { matched: true, delta: 0i128 },
-            id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+            value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length -> ShiftedMatch { .. },
             _ -> {
-                let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
                 let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
                 let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
                 match {
-                    row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
+                    row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
                         ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
-                    row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
+                    row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
                         ShiftedMatch { matched: true, delta: rhs_c.value },
-                    row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_b) ->
+                    row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_b) ->
                         ShiftedMatch { matched: true, delta: lhs_c.value },
                     _ -> ShiftedMatch { .. }
                 }
@@ -1678,7 +1721,7 @@ public machine narrow_local_field(
     }
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         root_local: u32,
@@ -1696,9 +1739,9 @@ public machine narrow_local_field(
         let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
-                let yes: bool8 = |bounds|::has_block(positive, slot);
-                let no: bool8 = |bounds|::has_block(negative, slot);
-                let next: |checks|::Interval = match yes != no {
+                let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
+                let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
+                let next: |checks|::Interval = match positive_dominates != negative_dominates {
                     false -> current,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
@@ -1718,7 +1761,7 @@ public machine narrow_local_field(
                                 },
                             false -> shifted_local_field(program, facts, history, root_local, field_offset, branch.right_value)
                         };
-                        narrow_shifted_branch(branch, yes, left_s, right_s, current)
+                        narrow_shifted_branch(branch, positive_dominates, left_s, right_s, current)
                     }
                 };
                 walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
@@ -1729,15 +1772,15 @@ public machine narrow_local_field(
 }
 
 machine peel_field_borrow(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value: u32
 ) -> u32 {
-    let id: u64 = value as u64;
-    let outcome: u32 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+    let value_id: u64 = value as u64;
+    let outcome: u32 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length {
         false -> value,
         true -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-            match row.op == |ir|::OP_BORROW && row.arg_a != 0u32 {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+            match row.op == |lowered_program|::OP_BORROW && row.arg_a != 0u32 {
                 true -> row.arg_a,
                 false -> value
             }
@@ -1747,33 +1790,33 @@ machine peel_field_borrow(
 }
 
 machine matches_projected_field_read(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     receiver_val: u32,
     field_offset: u32,
     value: u32
 ) -> bool8 {
-    let id: u64 = value as u64;
-    let outcome: bool8 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
+    let value_id: u64 = value as u64;
+    let outcome: bool8 = match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length && value_id <= |lowered_program|::MAX_LOWERED_INSTS {
         false -> false,
         true -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-            let left_recv: u32 = peel_field_borrow(program, row.arg_a);
-            let right_recv: u32 = peel_field_borrow(program, receiver_val);
-            let field_ty_kind: u8 = |types|::type_kind(@facts.pool, row.type_id as u32);
-            let immutable_scalar_field: bool8 = (field_ty_kind == |types|::TY_KIND_INT || field_ty_kind == |types|::TY_KIND_BOOL) && |bounds|::same_immutable_record_with_types(
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+            let left_receiver: u32 = peel_field_borrow(program, row.arg_a);
+            let right_receiver: u32 = peel_field_borrow(program, receiver_val);
+            let field_type_kind: u8 = |types|::type_kind(@facts.pool, row.type_id as u32);
+            let immutable_scalar_field: bool8 = (field_type_kind == |types|::TY_KIND_INT || field_type_kind == |types|::TY_KIND_BOOL) && |bounds|::same_immutable_record_with_types(
                 program,
                 facts,
-                left_recv,
-                right_recv
+                left_receiver,
+                right_receiver
             );
-            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && (immutable_scalar_field || same_path_with_types(
+            row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && (immutable_scalar_field || same_path_with_types(
                 program,
                 facts,
                 history,
-                left_recv,
-                right_recv,
+                left_receiver,
+                right_receiver,
                 0u64,
                 16u64
             ))
@@ -1783,7 +1826,7 @@ machine matches_projected_field_read(
 }
 
 machine shifted_projected_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     receiver_val: u32,
@@ -1791,20 +1834,20 @@ machine shifted_projected_field(
     value: u32
 ) -> ShiftedMatch {
     let direct: bool8 = matches_projected_field_read(program, facts, history, receiver_val, field_offset, value);
-    let id: u64 = value as u64;
+    let value_id: u64 = value as u64;
     let outcome: ShiftedMatch = match {
         direct -> ShiftedMatch { matched: true, delta: 0i128 },
-        id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+        value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length -> ShiftedMatch { .. },
         _ -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
             let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
             let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
             match {
-                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
+                row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
                     ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
+                row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
                     ShiftedMatch { matched: true, delta: rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_b) ->
+                row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_b) ->
                     ShiftedMatch { matched: true, delta: lhs_c.value },
                 _ -> ShiftedMatch { .. }
             }
@@ -1814,7 +1857,7 @@ machine shifted_projected_field(
 }
 
 machine narrow_projected_single(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     receiver_val: u32,
@@ -1844,7 +1887,7 @@ machine narrow_projected_single(
 }
 
 machine step_projected_field_cond(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1860,37 +1903,37 @@ machine step_projected_field_cond(
     ensures result.next_count <= 16u64
 {
     let top: u64 = count - 1u64;
-    let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+    let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
-    let idx: u64 = init as u64;
-    let outcome: ProjectionConditionStep = match idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+    let entry_index: u64 = immutable_initializer as u64;
+    let outcome: ProjectionConditionStep = match entry_index == 0u64 || entry_index >(program.inst_count as u64) || entry_index > program.insts.length {
         true -> ProjectionConditionStep { next_count: top, interval: prior },
         false -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, idx - 1u64);
-            let sub: |bounds|::Branch = |bounds|::condition_branch(program, facts, verdict, idx);
-            let eff_pos: bool8 = match sub.positive == 1u64 {
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_index - 1u64);
+            let branch: |bounds|::Branch = |bounds|::condition_branch(program, facts, verdict, entry_index);
+            let effective_position: bool8 = match branch.positive == 1u64 {
                 true -> positive,
                 false -> !positive
             };
             match {
-                inst.op == |ir|::OP_LOG_OR && !positive ->
+                instruction.op == |lowered_program|::OP_LOG_OR && !positive ->
                     ProjectionConditionStep {
-                        next_count: push_proj_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
+                        next_count: push_proj_pair(ids, dirs, count, instruction.arg_a, instruction.arg_b, false),
                         interval: prior
                     },
-                sub.positive == 0u64 -> ProjectionConditionStep { next_count: top, interval: prior },
-                sub.op == |ir|::OP_LOG_AND && eff_pos ->
+                branch.positive == 0u64 -> ProjectionConditionStep { next_count: top, interval: prior },
+                branch.op == |lowered_program|::OP_LOG_AND && effective_position ->
                     ProjectionConditionStep {
-                        next_count: push_proj_pair(ids, dirs, count, sub.left_value, sub.right_value, true),
+                        next_count: push_proj_pair(ids, dirs, count, branch.left_value, branch.right_value, true),
                         interval: prior
                     },
-                sub.op == |ir|::OP_LOG_AND -> ProjectionConditionStep { next_count: top, interval: prior },
-                |bounds|::is_boolean_truth_branch(sub) -> {
-                    let inner: u32 = |bounds|::unique_immutable_init(program, sub.left_value);
-                    match inner != 0u32 && inner != sub.left_value {
+                branch.op == |lowered_program|::OP_LOG_AND -> ProjectionConditionStep { next_count: top, interval: prior },
+                |bounds|::is_boolean_truth_branch(branch) -> {
+                    let inner: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
+                    match inner != 0u32 && inner != branch.left_value {
                         true -> {
                             ids[top] = inner;
-                            dirs[top] = eff_pos;
+                            dirs[top] = effective_position;
                             ProjectionConditionStep { next_count: count, interval: prior }
                         },
                         false -> ProjectionConditionStep { next_count: top, interval: prior }
@@ -1899,7 +1942,7 @@ machine step_projected_field_cond(
                 _ ->
                     ProjectionConditionStep {
                         next_count: top,
-                        interval: narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, sub, eff_pos, prior)
+                        interval: narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, branch, effective_position, prior)
                     }
             }
         }
@@ -1908,7 +1951,7 @@ machine step_projected_field_cond(
 }
 
 machine narrow_projected_worklist(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1960,7 +2003,7 @@ machine narrow_projected_worklist(
 }
 
 machine narrow_projected_branch(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1973,31 +2016,57 @@ machine narrow_projected_branch(
 ) -> |checks|::Interval {
     let direct: |checks|::Interval = narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, branch, yes, prior);
     let outcome: |checks|::Interval = match {
-        branch.op == |ir|::OP_LOG_AND && yes -> {
-            mutable ids: [u32; 16];
+        branch.op == |lowered_program|::OP_LOG_AND && yes -> {
+            mutable value_ids: [u32; 16];
             mutable dirs: [bool8; 16];
-            ids[0] = branch.left_value;
+            value_ids[0] = branch.left_value;
             dirs[0] = true;
-            ids[1] = branch.right_value;
+            value_ids[1] = branch.right_value;
             dirs[1] = true;
-            narrow_projected_worklist(program, facts, history, verdict, receiver_val, field_offset, is_length, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_projected_worklist(
+                program,
+                facts,
+                history,
+                verdict,
+                receiver_val,
+                field_offset,
+                is_length,
+                @mutable value_ids,
+                @mutable dirs,
+                2u64,
+                direct,
+                32u64
+            )
         },
-        branch.op == |ir|::OP_LOG_OR && !yes -> {
-            mutable ids: [u32; 16];
+        branch.op == |lowered_program|::OP_LOG_OR && !yes -> {
+            mutable value_ids: [u32; 16];
             mutable dirs: [bool8; 16];
-            ids[0] = branch.left_value;
+            value_ids[0] = branch.left_value;
             dirs[0] = false;
-            ids[1] = branch.right_value;
+            value_ids[1] = branch.right_value;
             dirs[1] = false;
-            narrow_projected_worklist(program, facts, history, verdict, receiver_val, field_offset, is_length, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_projected_worklist(
+                program,
+                facts,
+                history,
+                verdict,
+                receiver_val,
+                field_offset,
+                is_length,
+                @mutable value_ids,
+                @mutable dirs,
+                2u64,
+                direct,
+                32u64
+            )
         },
         |bounds|::is_boolean_truth_branch(branch) -> {
-            let init: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
-            match init != 0u32 && init != branch.left_value {
+            let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
+            match immutable_initializer != 0u32 && immutable_initializer != branch.left_value {
                 true -> {
-                    mutable ids: [u32; 16];
+                    mutable value_ids: [u32; 16];
                     mutable dirs: [bool8; 16];
-                    ids[0] = init;
+                    value_ids[0] = immutable_initializer;
                     dirs[0] = yes;
                     narrow_projected_worklist(
                         program,
@@ -2007,7 +2076,7 @@ machine narrow_projected_branch(
                         receiver_val,
                         field_offset,
                         is_length,
-                        @mutable ids,
+                        @mutable value_ids,
                         @mutable dirs,
                         1u64,
                         direct,
@@ -2026,7 +2095,7 @@ machine narrow_projected_branch(
 // receiver (such as `layouts.records`) across all dominating branches whose
 // compared operand reads the same unchanged path.
 public machine narrow_projected_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -2044,7 +2113,7 @@ public machine narrow_projected_field(
     }
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -2063,11 +2132,23 @@ public machine narrow_projected_field(
         let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
-                let yes: bool8 = |bounds|::has_block(positive, slot);
-                let no: bool8 = |bounds|::has_block(negative, slot);
-                let next: |checks|::Interval = match yes != no {
+                let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
+                let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
+                let next: |checks|::Interval = match positive_dominates != negative_dominates {
                     false -> current,
-                    true -> narrow_projected_branch(program, facts, history, verdict, receiver_val, field_offset, is_length, branches[slot], yes, current)
+                    true ->
+                        narrow_projected_branch(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            receiver_val,
+                            field_offset,
+                            is_length,
+                            branches[slot],
+                            positive_dominates,
+                            current
+                        )
                 };
                 walk(program, facts, history, verdict, receiver_val, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
             }
@@ -2084,7 +2165,7 @@ public data LengthUse [copy] {
 }
 
 public machine guarded_field_length(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -2097,29 +2178,29 @@ public machine guarded_field_length(
 ) -> bool8 {
     // For an exact unsigned difference, field - k is a strict index
     // whenever k is positive and the same live field is a valid endpoint.
-    let id: u64 = field_value as u64;
-    let upper: u32 = match id > 0 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |checks|::exact_arithmetic_proved_len(verdict)
-            && |checks|::exact_arithmetic_proved_at(verdict, id - 1) {
+    let field_value_id: u64 = field_value as u64;
+    let upper: u32 = match field_value_id > 0 && field_value_id <= (program.inst_count as u64) && field_value_id <= program.insts.length && field_value_id <= |checks|::exact_arithmetic_proved_len(verdict)
+            && |checks|::exact_arithmetic_proved_at(verdict, field_value_id - 1) {
         false -> 0u32,
         true -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
-            let amount: u64 = inst.arg_b as u64;
-            match inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && amount > 0 && amount < id && amount <= |checks|::MAX_CHECKED_VALUES
-                    && |checks|::range_known_at(verdict, amount - 1) && |checks|::value_range_at(verdict, amount - 1).minimum > 0i128 {
-                true -> |bounds|::unique_immutable_init(program, inst.arg_a),
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, field_value_id - 1);
+            let amount: u64 = instruction.arg_b as u64;
+            match instruction.op == |lowered_program|::OP_SUB && instruction.type_id == |types|::TYPE_U64 && amount > 0 && amount < field_value_id
+                    && amount <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, amount - 1) && |checks|::value_range_at(verdict, amount - 1).minimum > 0i128 {
+                true -> |bounds|::unique_immutable_init(program, instruction.arg_a),
                 false -> 0u32
             }
         }
     };
     let allow_equal: bool8 = upper != 0 || purpose in LengthUse::Endpoint;
     let field_slot: u64 = match upper == 0 {
-        true -> id,
+        true -> field_value_id,
         false -> upper as u64
     };
     let outcome: bool8 = match {
-        receiver_local == 0 || field_slot == 0 || field_slot > program.inst_count || field_slot > program.insts.length || field_slot > |ir|::MAX_LOWERED_INSTS ->
+        receiver_local == 0 || field_slot == 0 || field_slot > program.inst_count || field_slot > program.insts.length || field_slot > |lowered_program|::MAX_LOWERED_INSTS ->
             false,
-        !candidate(|ir|::insts_at(program, field_slot - 1).op) -> false,
+        !candidate(|lowered_program|::insts_at(program, field_slot - 1).op) -> false,
         _ -> walk(program, facts, history, field_slot as u32, receiver_local, allow_equal, branches, positive, negative, 0)
     };
     outcome
@@ -2127,8 +2208,8 @@ public machine guarded_field_length(
     machine candidate(
         op: u8
     ) -> bool8 {
-        op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CAST || op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL
-            || op == |ir|::OP_DIV || op == |ir|::OP_MOD
+        op == |lowered_program|::OP_FIELD_READ || op == |lowered_program|::OP_INDEX_READ || op == |lowered_program|::OP_CAST || op == |lowered_program|::OP_ADD
+            || op == |lowered_program|::OP_SUB || op == |lowered_program|::OP_MUL || op == |lowered_program|::OP_DIV || op == |lowered_program|::OP_MOD
     }
 
     // Each operand of a repeated calculation must denote the same
@@ -2136,7 +2217,7 @@ public machine guarded_field_length(
     // identical, a stable local or an equal literal. Check the operator
     // and arithmetic policy at every step, including nested expressions.
     machine same_calculation(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         left_value: u32,
@@ -2152,32 +2233,31 @@ public machine guarded_field_length(
         let right: u32 = |bounds|::unique_immutable_init(program, right_value);
         let outcome: bool8 = match {
             remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count -> false,
-            left > program.insts.length || right > program.insts.length || left > |ir|::MAX_LOWERED_INSTS || right > |ir|::MAX_LOWERED_INSTS -> false,
+            left > program.insts.length || right > program.insts.length || left > |lowered_program|::MAX_LOWERED_INSTS || right > |lowered_program|::MAX_LOWERED_INSTS ->
+                false,
             _ -> {
-                let a: |ir|::LoweredInst = |ir|::insts_at(program, (left - 1) as u64);
-                let b: |ir|::LoweredInst = |ir|::insts_at(program, (right - 1) as u64);
+                let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (left - 1) as u64);
+                let third_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (right - 1) as u64);
                 match {
-                    a.op != b.op || a.type_id != b.type_id || a.imm_u64 != b.imm_u64 -> false,
-                    a.op == |ir|::OP_INDEX_READ -> same_path_with_types(program, facts, history, left, right, 0u64, remaining),
-                    a.op == |ir|::OP_FIELD_READ -> {
-                        let local: u32 = local_subject(program, a.arg_a);
-                        a.arg_b == b.arg_b && (left == right || |bounds|::fixed_field(program, a, b) || same_path_with_types(
+                    second_instruction.op != third_instruction.op || second_instruction.type_id != third_instruction.type_id || second_instruction.imm_u64 != third_instruction.imm_u64 ->
+                        false,
+                    second_instruction.op == |lowered_program|::OP_INDEX_READ -> same_path_with_types(program, facts, history, left, right, 0u64, remaining),
+                    second_instruction.op == |lowered_program|::OP_FIELD_READ -> {
+                        let local: u32 = local_subject(program, second_instruction.arg_a);
+                        second_instruction.arg_b == third_instruction.arg_b && (left == right || |bounds|::fixed_field(
                             program,
-                            facts,
-                            history,
-                            left,
-                            right,
-                            0u64,
-                            remaining
-                        ) || (a.imm_u64 == 0 && local != 0 && local_subject(program, b.arg_a) == local && unchanged_with_types(
+                            second_instruction,
+                            third_instruction
+                        ) || same_path_with_types(program, facts, history, left, right, 0u64, remaining) || (second_instruction.imm_u64 == 0 && local != 0
+                            && local_subject(program, third_instruction.arg_a) == local && unchanged_with_types(
                             program,
                             facts,
                             history,
                             history.latest,
                             previous_at(history, left as u64),
                             local,
-                            (a.arg_b as u64) + 1,
-                            |ir|::MAX_LOWERED_INSTS
+                            (second_instruction.arg_b as u64) + 1,
+                            |lowered_program|::MAX_LOWERED_INSTS
                         ) && unchanged_with_types(
                             program,
                             facts,
@@ -2185,15 +2265,17 @@ public machine guarded_field_length(
                             history.latest,
                             previous_at(history, right as u64),
                             local,
-                            (b.arg_b as u64) + 1,
-                            |ir|::MAX_LOWERED_INSTS
+                            (third_instruction.arg_b as u64) + 1,
+                            |lowered_program|::MAX_LOWERED_INSTS
                         )))
                     },
-                    a.op == |ir|::OP_CAST && a.imm_u64 == 0u64 && a.arg_b == 0u32 && b.arg_b == 0u32 && a.selection == b.selection ->
-                        same_calculation(program, facts, history, a.arg_a, b.arg_a, remaining - 1u64),
-                    a.type_id != |types|::TYPE_U64 || !candidate(a.op) -> false,
-                    same_index(program, a.arg_b, b.arg_b) -> same_calculation(program, facts, history, a.arg_a, b.arg_a, remaining - 1),
-                    same_index(program, a.arg_a, b.arg_a) -> same_calculation(program, facts, history, a.arg_b, b.arg_b, remaining - 1),
+                    second_instruction.op == |lowered_program|::OP_CAST && second_instruction.imm_u64 == 0u64 && second_instruction.arg_b == 0u32 && third_instruction.arg_b == 0u32 && second_instruction.selection == third_instruction.selection ->
+                        same_calculation(program, facts, history, second_instruction.arg_a, third_instruction.arg_a, remaining - 1u64),
+                    second_instruction.type_id != |types|::TYPE_U64 || !candidate(second_instruction.op) -> false,
+                    same_index(program, second_instruction.arg_b, third_instruction.arg_b) ->
+                        same_calculation(program, facts, history, second_instruction.arg_a, third_instruction.arg_a, remaining - 1),
+                    same_index(program, second_instruction.arg_a, third_instruction.arg_a) ->
+                        same_calculation(program, facts, history, second_instruction.arg_b, third_instruction.arg_b, remaining - 1),
                     _ -> false
                 }
             }
@@ -2202,7 +2284,7 @@ public machine guarded_field_length(
     }
 
     machine walk(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
         target: u32,
@@ -2219,13 +2301,13 @@ public machine guarded_field_length(
         let outcome: bool8 = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
-                let yes: bool8 = |bounds|::has_block(positive, slot);
-                let no: bool8 = |bounds|::has_block(negative, slot);
-                let proved: bool8 = match yes != no {
+                let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
+                let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
+                let proved: bool8 = match positive_dominates != negative_dominates {
                     false -> false,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let edge: |bounds|::Order = |bounds|::order(branch.op, yes, true);
+                        let edge: |bounds|::Order = |bounds|::order(branch.op, positive_dominates, true);
                         let usable: bool8 = (edge.less || edge.equal || edge.greater) && (allow_equal || !edge.equal);
                         let left_bound: bool8 = usable && !edge.greater;
                         let right_bound: bool8 = usable && !edge.less;
@@ -2263,17 +2345,17 @@ data ConstDelta [copy] {
 const SHIFT_BOUND_LIMIT: i128 = 1000000000000000000000000i128;
 
 machine const_int_delta(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value: u32
 ) -> ConstDelta {
-    let id: u64 = value as u64;
-    let outcome: ConstDelta = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let value_id: u64 = value as u64;
+    let outcome: ConstDelta = match value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
         true -> ConstDelta { .. },
         false -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
             match {
-                row.op == |ir|::OP_CONST_UINT -> ConstDelta { known: true, value: row.imm_u64 as i128 },
-                row.op == |ir|::OP_CONST_INT && row.imm_u64 <= 9223372036854775807u64 -> ConstDelta { known: true, value: row.imm_u64 as i128 },
+                row.op == |lowered_program|::OP_CONST_UINT -> ConstDelta { known: true, value: row.imm_u64 as i128 },
+                row.op == |lowered_program|::OP_CONST_INT && row.imm_u64 <= 9223372036854775807u64 -> ConstDelta { known: true, value: row.imm_u64 as i128 },
                 _ -> ConstDelta { .. }
             }
         }
@@ -2282,27 +2364,27 @@ machine const_int_delta(
 }
 
 machine shifted_same_path(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
     candidate: u32,
     target: u32
 ) -> ShiftedMatch {
     let direct: bool8 = same_path_with_types(program, facts, history, candidate, target, 0, program.insts.length);
-    let id: u64 = candidate as u64;
+    let candidate_id: u64 = candidate as u64;
     let outcome: ShiftedMatch = match {
         direct -> ShiftedMatch { matched: true, delta: 0i128 },
-        id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+        candidate_id == 0u64 || candidate_id >(program.inst_count as u64) || candidate_id > program.insts.length -> ShiftedMatch { .. },
         _ -> {
-            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, candidate_id - 1u64);
             let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
             let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
             match {
-                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
+                row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
+                row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && same_path_with_types(program, facts, history, row.arg_b, target, 0, program.insts.length) ->
+                row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && same_path_with_types(program, facts, history, row.arg_b, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: lhs_c.value },
                 _ -> ShiftedMatch { .. }
             }
@@ -2362,7 +2444,7 @@ data FieldWorkResult [copy] {
 // Uses an append-only 16-entry BFS queue `(head, tail)` so `pending[0..tail]` is both
 // the pending queue and the visited set â€” discharging both self- and mutual-recursion cycles.
 machine callee_preserves_direct_field(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     callee_slot: u64,
     param_local: u32,
@@ -2400,7 +2482,7 @@ machine callee_preserves_direct_field(
     }
 
     machine drain_worklist(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         protected_field: u64,
         pending_slots: @mutable [u64; 16],
@@ -2419,27 +2501,27 @@ machine callee_preserves_direct_field(
                 match owner_slot >= program.machines.length || owner_slot >= (program.machine_count as u64) {
                     true -> false,
                     false -> {
-                        let m_row: |ir|::LoweredMachine = |ir|::machines_at(program, owner_slot);
-                        let b_start: u64 = m_row.block_start as u64;
-                        let b_count: u64 = m_row.block_count as u64;
-                        match b_count == 0u64 || b_count > 32u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start {
+                        let first_lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
+                        let block_start: u64 = first_lowered_machine.block_start as u64;
+                        let block_count: u64 = first_lowered_machine.block_count as u64;
+                        match block_count == 0u64 || block_count > 32u64 || block_start > program.blocks.length || block_count > program.blocks.length - block_start {
                             true -> false,
                             false -> {
-                                let res: FieldWorkResult = scan_blocks(
+                                let field_work_result: FieldWorkResult = scan_blocks(
                                     program,
                                     facts,
                                     owner_slot,
                                     p_local,
                                     protected_field,
-                                    b_start,
+                                    block_start,
                                     0u64,
-                                    b_count,
+                                    block_count,
                                     pending_slots,
                                     pending_locals,
                                     tail
                                 );
-                                match res.ok && res.count >= tail && res.count <= 16u64 {
-                                    true -> drain_worklist(program, facts, protected_field, pending_slots, pending_locals, head + 1u64, res.count),
+                                match field_work_result.ok && field_work_result.count >= tail && field_work_result.count <= 16u64 {
+                                    true -> drain_worklist(program, facts, protected_field, pending_slots, pending_locals, head + 1u64, field_work_result.count),
                                     false -> false
                                 }
                             }
@@ -2452,7 +2534,7 @@ machine callee_preserves_direct_field(
     }
 
     machine scan_blocks(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner_slot: u64,
         param_local: u32,
@@ -2472,10 +2554,10 @@ machine callee_preserves_direct_field(
         let outcome: FieldWorkResult = match offset == b_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
-                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start + offset);
-                let i_start: u64 = blk.inst_start as u64;
-                let i_count: u64 = blk.inst_count as u64;
-                match i_count > 256u64 || i_start > program.insts.length || i_count > program.insts.length - i_start {
+                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start + offset);
+                let instruction_start: u64 = block_row.inst_start as u64;
+                let i_count: u64 = block_row.inst_count as u64;
+                match i_count > 256u64 || instruction_start > program.insts.length || i_count > program.insts.length - instruction_start {
                     true -> FieldWorkResult { .. },
                     false -> {
                         let step: FieldWorkResult = scan_insts(
@@ -2484,7 +2566,7 @@ machine callee_preserves_direct_field(
                             owner_slot,
                             param_local,
                             protected_field,
-                            i_start,
+                            instruction_start,
                             0u64,
                             i_count,
                             pending_slots,
@@ -2516,7 +2598,7 @@ machine callee_preserves_direct_field(
     }
 
     machine scan_insts(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner_slot: u64,
         param_local: u32,
@@ -2534,14 +2616,14 @@ machine callee_preserves_direct_field(
         let outcome: FieldWorkResult = match offset == i_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, i_start + offset);
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, i_start + offset);
                 let step: FieldWorkResult = inst_preserves_direct_field(
                     program,
                     facts,
                     owner_slot,
                     param_local,
                     protected_field,
-                    inst,
+                    instruction,
                     pending_slots,
                     pending_locals,
                     tail
@@ -2569,24 +2651,24 @@ machine callee_preserves_direct_field(
     }
 
     machine inst_preserves_direct_field(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner_slot: u64,
         param_local: u32,
         protected_field: u64,
-        inst: |ir|::LoweredInst,
+        inst: |lowered_program|::LoweredInst,
         pending_slots: @mutable [u64; 16],
         pending_locals: @mutable [u32; 16],
         tail: u64
     ) -> FieldWorkResult
         requires tail <= 16u64 && protected_field > 0u64
     {
-        let op: u8 = inst.op;
-        let want_off: u64 = protected_field - 1u64;
+        let operation_code: u8 = inst.op;
+        let want_offset: u64 = protected_field - 1u64;
         let outcome: FieldWorkResult = match {
-            op == |ir|::OP_FIELD_WRITE -> {
+            operation_code == |lowered_program|::OP_FIELD_WRITE -> {
                 let root: u32 = write_target_local(program, inst.arg_a);
-                let direct_diff: bool8 = |bounds|::loaded_local(program, inst.arg_a) == param_local && inst.imm_u64 != want_off;
+                let direct_diff: bool8 = |bounds|::loaded_local(program, inst.arg_a) == param_local && inst.imm_u64 != want_offset;
                 FieldWorkResult {
                     ok: is_disjoint_write_root(program, facts, root, param_local) || direct_diff || write_target_sibling_field(
                         program,
@@ -2598,7 +2680,7 @@ machine callee_preserves_direct_field(
                     count: tail
                 }
             },
-            op == |ir|::OP_INDEX_WRITE -> {
+            operation_code == |lowered_program|::OP_INDEX_WRITE -> {
                 let root: u32 = write_target_local(program, inst.arg_a);
                 FieldWorkResult {
                     ok: is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
@@ -2611,7 +2693,7 @@ machine callee_preserves_direct_field(
                     count: tail
                 }
             },
-            op == |ir|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED -> {
+            operation_code == |lowered_program|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED -> {
                 let root: u32 = write_target_local(program, inst.arg_a);
                 FieldWorkResult {
                     ok: is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
@@ -2624,10 +2706,10 @@ machine callee_preserves_direct_field(
                     count: tail
                 }
             },
-            op == |ir|::OP_STORE_LOCAL -> FieldWorkResult { ok: inst.arg_a != param_local, count: tail },
-            op == |ir|::OP_CALL ->
+            operation_code == |lowered_program|::OP_STORE_LOCAL -> FieldWorkResult { ok: inst.arg_a != param_local, count: tail },
+            operation_code == |lowered_program|::OP_CALL ->
                 call_preserves_direct_field(program, facts, owner_slot, param_local, protected_field, inst, pending_slots, pending_locals, tail),
-            op == |ir|::OP_BOUNDARY_CALL || op == |ir|::OP_INDIRECT_CALL || op == |ir|::OP_AUTHORED_ASSEMBLY || op == |ir|::OP_ATOMIC_OP || op == |ir|::OP_BYTE_WORD_WRITE ->
+            operation_code == |lowered_program|::OP_BOUNDARY_CALL || operation_code == |lowered_program|::OP_INDIRECT_CALL || operation_code == |lowered_program|::OP_AUTHORED_ASSEMBLY || operation_code == |lowered_program|::OP_ATOMIC_OP || operation_code == |lowered_program|::OP_BYTE_WORD_WRITE ->
                 FieldWorkResult { .. },
             _ -> FieldWorkResult { ok: true, count: tail }
         };
@@ -2635,27 +2717,27 @@ machine callee_preserves_direct_field(
     }
 
     machine call_preserves_direct_field(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner_slot: u64,
         param_local: u32,
         protected_field: u64,
-        call: |ir|::LoweredInst,
+        call: |lowered_program|::LoweredInst,
         pending_slots: @mutable [u64; 16],
         pending_locals: @mutable [u32; 16],
         tail: u64
     ) -> FieldWorkResult
         requires tail <= 16u64
     {
-        let sub_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+        let sub_id: u64 = |lowered_program|::find_machine_by_spec(program, call.arg_a) as u64;
         let outcome: FieldWorkResult = match sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
             true -> FieldWorkResult { .. },
             false -> {
                 let sub_slot: u64 = sub_id - 1u64;
-                let sub_m: |ir|::LoweredMachine = |ir|::machines_at(program, sub_slot);
-                let p_start: u64 = sub_m.param_start as u64;
-                let p_count: u64 = sub_m.param_count as u64;
-                match call.imm_u64 != p_count || p_start > program.locals.length || p_count > program.locals.length - p_start {
+                let second_lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, sub_slot);
+                let parameter_start: u64 = second_lowered_machine.param_start as u64;
+                let parameter_count: u64 = second_lowered_machine.param_count as u64;
+                match call.imm_u64 != parameter_count || parameter_start > program.locals.length || parameter_count > program.locals.length - parameter_start {
                     true -> FieldWorkResult { .. },
                     false ->
                         check_sub_args(
@@ -2666,9 +2748,9 @@ machine callee_preserves_direct_field(
                             param_local,
                             protected_field,
                             call,
-                            p_start,
+                            parameter_start,
                             0u64,
-                            p_count,
+                            parameter_count,
                             pending_slots,
                             pending_locals,
                             tail
@@ -2680,13 +2762,13 @@ machine callee_preserves_direct_field(
     }
 
     machine check_sub_args(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner_slot: u64,
         sub_slot: u64,
         param_local: u32,
         protected_field: u64,
-        call: |ir|::LoweredInst,
+        call: |lowered_program|::LoweredInst,
         p_start: u64,
         offset: u64,
         p_count: u64,
@@ -2700,12 +2782,12 @@ machine callee_preserves_direct_field(
         let outcome: FieldWorkResult = match offset == p_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
-                let formal: |ir|::LoweredLocal = |ir|::locals_at(program, p_start + offset);
+                let formal: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, p_start + offset);
                 let kind: u8 = |types|::type_kind(@facts.pool, formal.type_id as u32);
-                let is_mut_ref: bool8 = kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, formal.type_id as u32) != |types|::REF_ACCESS_SHARED;
-                let arg_pos: u64 = (call.arg_b as u64) +| offset;
+                let is_mutable_reference: bool8 = kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, formal.type_id as u32) != |types|::REF_ACCESS_SHARED;
+                let argument_position: u64 = (call.arg_b as u64) +| offset;
                 match {
-                    !is_mut_ref ->
+                    !is_mutable_reference ->
                         check_sub_args(
                             program,
                             facts,
@@ -2721,24 +2803,24 @@ machine callee_preserves_direct_field(
                             pending_locals,
                             tail
                         ),
-                    arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length -> FieldWorkResult { .. },
+                    argument_position >= (program.arg_count as u64) || argument_position >= program.args.length -> FieldWorkResult { .. },
                     _ -> {
-                        let arg_val: u32 = |ir|::args_at(program, arg_pos);
-                        let root: u32 = write_target_local(program, arg_val);
+                        let argument_value: u32 = |lowered_program|::args_at(program, argument_position);
+                        let root: u32 = write_target_local(program, argument_value);
                         let disjoint: bool8 = is_disjoint_write_root(program, facts, root, param_local) || write_target_sibling_field(
                             program,
                             facts,
-                            arg_val,
+                            argument_value,
                             param_local,
                             protected_field
                         );
-                        let sub_param_u64: u64 = (p_start +| offset) +| 1u64;
-                        let sub_param: u32 = match sub_param_u64 <= 4294967295u64 {
-                            true -> sub_param_u64 as u32,
+                        let subtraction_parameter_u64: u64 = (p_start +| offset) +| 1u64;
+                        let subtraction_parameter: u32 = match subtraction_parameter_u64 <= 4294967295u64 {
+                            true -> subtraction_parameter_u64 as u32,
                             false -> 0u32
                         };
-                        let same_param: bool8 = sub_param != 0u32 && |bounds|::loaded_local(program, arg_val) == param_local;
-                        let seen: bool8 = same_param && already_seen(pending_slots, pending_locals, tail, 0u64, sub_slot, sub_param);
+                        let same_parameter: bool8 = subtraction_parameter != 0u32 && |bounds|::loaded_local(program, argument_value) == param_local;
+                        let seen: bool8 = same_parameter && already_seen(pending_slots, pending_locals, tail, 0u64, sub_slot, subtraction_parameter);
                         match {
                             disjoint || seen ->
                                 check_sub_args(
@@ -2756,9 +2838,9 @@ machine callee_preserves_direct_field(
                                     pending_locals,
                                     tail
                                 ),
-                            same_param && tail < 16u64 -> {
+                            same_parameter && tail < 16u64 -> {
                                 pending_slots[tail] = sub_slot;
-                                pending_locals[tail] = sub_param;
+                                pending_locals[tail] = subtraction_parameter;
                                 check_sub_args(
                                     program,
                                     facts,

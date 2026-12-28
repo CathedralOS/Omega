@@ -104,10 +104,14 @@ machine node_own_text_bytes(
                             match node.byte_len1 <= U64_MAX - node.byte_len0 {
                                 false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                                 true -> {
-                                    let s01: u64 = node.byte_len0 + node.byte_len1;
-                                    match node.byte_len2 <= U64_MAX - s01 {
+                                    let first_two_text_lengths_sum: u64 = node.byte_len0 + node.byte_len1;
+                                    match node.byte_len2 <= U64_MAX - first_two_text_lengths_sum {
                                         false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
-                                        true -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: s01 + node.byte_len2 }
+                                        true -> RetainedCountsResult {
+                                                ok: true,
+                                                cells: 1u64,
+                                                text_bytes: first_two_text_lengths_sum + node.byte_len2
+                                            }
                                     }
                                 }
                             },

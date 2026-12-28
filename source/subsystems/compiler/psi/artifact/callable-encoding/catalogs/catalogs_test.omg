@@ -1,4 +1,4 @@
-use catalogs.omg as cat;
+use catalogs.omg;
 
 public trait CallableCatalogTests {
     machine run()
@@ -25,45 +25,48 @@ public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal(
     // Exact payload size mirrors catalogs::tests::declaration_envelopes_keep_parameter_invocations_and_exact_contract_ids:
     // 5 counts (20) + contract_id (4) + service_reach (4+4) + invocations (4+1+4) + suspends (1) + blocks (1) + termination (1) = 44 bytes.
     mutable buffer: [u8; 44];
-    let row: |cat|::DeclarationEnvelopeRow = |cat|::DeclarationEnvelopeRow {
+    let row: |catalogs|::DeclarationEnvelopeRow = |catalogs|::DeclarationEnvelopeRow {
         contract_id: 7u32,
-        envelope: |cat|::EnvelopeRow {
+        envelope: |catalogs|::EnvelopeRow {
             has_service_reach: true,
             service_reach_id: 1u32,
             has_invocation: true,
-            invocation: |cat|::InvocationRow {
-                tag: |cat|::INVOCATION_PARAMETER,
+            invocation: |catalogs|::InvocationRow {
+                tag: |catalogs|::INVOCATION_PARAMETER,
                 target: 2u32,
                 segment_count: 0u32
             },
             suspends: false,
             blocks: true,
-            termination: |cat|::TerminationRow { tag: |cat|::TERMINATION_NOT_GUARANTEED, premise_count: 0u32 }
+            termination: |catalogs|::TerminationRow {
+                tag: |catalogs|::TERMINATION_NOT_GUARANTEED,
+                premise_count: 0u32
+            }
         }
     };
-    let enc: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable buffer[..], row);
-    assert_true(enc.code == |cat|::OK);
-    assert_true(enc.offset == 44u64);
+    let after_row: |catalogs|::WireCursor = |catalogs|::encode_single_declaration_envelope_catalog(@mutable buffer[..], row);
+    assert_true(after_row.code == |catalogs|::OK);
+    assert_true(after_row.offset == 44u64);
 
-    let dec: |cat|::DecodedDeclarationEnvelope = |cat|::decode_single_declaration_envelope_catalog(@buffer[..]);
-    assert_true(dec.code == |cat|::OK);
-    assert_true(dec.offset == 44u64);
-    assert_true(dec.row.contract_id == 7u32);
-    assert_true(dec.row.envelope.has_service_reach);
-    assert_true(dec.row.envelope.service_reach_id == 1u32);
-    assert_true(dec.row.envelope.has_invocation);
-    assert_true(dec.row.envelope.invocation.tag == |cat|::INVOCATION_PARAMETER);
-    assert_true(dec.row.envelope.invocation.target == 2u32);
-    assert_true(!dec.row.envelope.suspends);
-    assert_true(dec.row.envelope.blocks);
-    assert_true(dec.row.envelope.termination.tag == |cat|::TERMINATION_NOT_GUARANTEED);
+    let single_declaration_envelope_catalog_decoding: |catalogs|::DecodedDeclarationEnvelope = |catalogs|::decode_single_declaration_envelope_catalog(@buffer[..]);
+    assert_true(single_declaration_envelope_catalog_decoding.code == |catalogs|::OK);
+    assert_true(single_declaration_envelope_catalog_decoding.offset == 44u64);
+    assert_true(single_declaration_envelope_catalog_decoding.row.contract_id == 7u32);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.has_service_reach);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.service_reach_id == 1u32);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.has_invocation);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.invocation.tag == |catalogs|::INVOCATION_PARAMETER);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.invocation.target == 2u32);
+    assert_true(!single_declaration_envelope_catalog_decoding.row.envelope.suspends);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.blocks);
+    assert_true(single_declaration_envelope_catalog_decoding.row.envelope.termination.tag == |catalogs|::TERMINATION_NOT_GUARANTEED);
 
     // Trailing byte must be refused.
     mutable with_trailing: [u8; 45];
-    let enc2: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable with_trailing[..], row);
-    assert_true(enc2.code == |cat|::OK);
-    let dec2: |cat|::DecodedDeclarationEnvelope = |cat|::decode_single_declaration_envelope_catalog(@with_trailing[..]);
-    assert_true(dec2.code == |cat|::ERR_TRAILING_BYTES);
+    let after_row_2: |catalogs|::WireCursor = |catalogs|::encode_single_declaration_envelope_catalog(@mutable with_trailing[..], row);
+    assert_true(after_row_2.code == |catalogs|::OK);
+    let single_declaration_envelope_catalog_decoding_2: |catalogs|::DecodedDeclarationEnvelope = |catalogs|::decode_single_declaration_envelope_catalog(@with_trailing[..]);
+    assert_true(single_declaration_envelope_catalog_decoding_2.code == |catalogs|::ERR_TRAILING_BYTES);
 }
 
 public machine test_origin_and_tight_element_bounds()
@@ -72,41 +75,41 @@ public machine test_origin_and_tight_element_bounds()
 {
     mutable buffer: [u8; 32];
 
-    let orig: |cat|::DescriptorOriginRow = |cat|::DescriptorOriginRow {
+    let orig: |catalogs|::DescriptorOriginRow = |catalogs|::DescriptorOriginRow {
         application: 15u32,
         has_conformance: true,
         conformance: 33u32,
         has_requirement: false,
         requirement: 0u32
     };
-    let c0: |cat|::WireCursor = |cat|::encode_descriptor_origin(@mutable buffer[..], 0u64, orig);
-    assert_true(c0.code == |cat|::OK);
-    assert_true(c0.offset == 10u64);
+    let after_origin: |catalogs|::WireCursor = |catalogs|::encode_descriptor_origin(@mutable buffer[..], 0u64, orig);
+    assert_true(after_origin.code == |catalogs|::OK);
+    assert_true(after_origin.offset == 10u64);
 
-    let d0: |cat|::DecodedDescriptorOrigin = |cat|::decode_descriptor_origin(@buffer[..], 0u64);
-    assert_true(d0.code == |cat|::OK);
-    assert_true(d0.offset == 10u64);
-    assert_true(d0.row.application == 15u32);
-    assert_true(d0.row.has_conformance);
-    assert_true(d0.row.conformance == 33u32);
-    assert_true(!d0.row.has_requirement);
+    let descriptor_origin_decoding: |catalogs|::DecodedDescriptorOrigin = |catalogs|::decode_descriptor_origin(@buffer[..], 0u64);
+    assert_true(descriptor_origin_decoding.code == |catalogs|::OK);
+    assert_true(descriptor_origin_decoding.offset == 10u64);
+    assert_true(descriptor_origin_decoding.row.application == 15u32);
+    assert_true(descriptor_origin_decoding.row.has_conformance);
+    assert_true(descriptor_origin_decoding.row.conformance == 33u32);
+    assert_true(!descriptor_origin_decoding.row.has_requirement);
 
     // Tight EvidenceLane bound (63 bytes/elem): count=1 in 32-byte buffer must be refused.
     buffer[0] = 1u8;
     buffer[1] = 0u8;
     buffer[2] = 0u8;
     buffer[3] = 0u8;
-    let r_lane: |cat|::ReadU32 = |cat|::read_bounded_count(@buffer[..], 0u64, |cat|::MIN_EVIDENCE_LANE_BYTES);
-    assert_true(r_lane.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING);
+    let r_lane: |catalogs|::ReadU32 = |catalogs|::read_bounded_count(@buffer[..], 0u64, |catalogs|::MIN_EVIDENCE_LANE_BYTES);
+    assert_true(r_lane.code == |catalogs|::ERR_COUNT_EXCEEDS_REMAINING);
 
     // Terminates with 2 premises (min 16 bytes each = 32 bytes) in a 32-byte buffer (only 27 remaining) refused.
-    buffer[0] = |cat|::TERMINATION_TERMINATES;
+    buffer[0] = |catalogs|::TERMINATION_TERMINATES;
     buffer[1] = 2u8;
     buffer[2] = 0u8;
     buffer[3] = 0u8;
     buffer[4] = 0u8;
-    let d_term: |cat|::DecodedTermination = |cat|::decode_termination(@buffer[..], 0u64);
-    assert_true(d_term.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING);
+    let d_term: |catalogs|::DecodedTermination = |catalogs|::decode_termination(@buffer[..], 0u64);
+    assert_true(d_term.code == |catalogs|::ERR_COUNT_EXCEEDS_REMAINING);
 }
 
 public machine test_catalogs_zero_mutation_and_bounded_count_fail_closed()
@@ -116,37 +119,37 @@ public machine test_catalogs_zero_mutation_and_bounded_count_fail_closed()
     // min_elem_bytes == 0 must fail closed even for count == 1.
     mutable cbuf: [u8; 8];
     cbuf[0] = 1u8;
-    let r_zero_min: |cat|::ReadU32 = |cat|::read_bounded_count(@cbuf[..], 0u64, 0u64);
-    assert_true(r_zero_min.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING && r_zero_min.offset == 0u64);
+    let r_zero_min: |catalogs|::ReadU32 = |catalogs|::read_bounded_count(@cbuf[..], 0u64, 0u64);
+    assert_true(r_zero_min.code == |catalogs|::ERR_COUNT_EXCEEDS_REMAINING && r_zero_min.offset == 0u64);
 
     // Undersized buffer leaves output untouched and preserves original offset on encode_invocation / encode_envelope / encode_single_declaration_envelope_catalog.
     mutable guard: [u8; 8] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8, 0x11u8, 0x22u8];
-    let inv_ovf: |cat|::WireCursor = |cat|::encode_invocation(
+    let inv_ovf: |catalogs|::WireCursor = |catalogs|::encode_invocation(
         @mutable guard[..],
         5u64,
-        |cat|::InvocationRow {
-            tag: |cat|::INVOCATION_PARAMETER,
+        |catalogs|::InvocationRow {
+            tag: |catalogs|::INVOCATION_PARAMETER,
             target: 9u32,
             segment_count: 0u32
         }
     );
-    assert_true(inv_ovf.code == |cat|::ERR_BUFFER_TOO_SMALL && inv_ovf.offset == 5u64 && guard[5u64] == 0xFFu8);
+    assert_true(inv_ovf.code == |catalogs|::ERR_BUFFER_TOO_SMALL && inv_ovf.offset == 5u64 && guard[5u64] == 0xFFu8);
 
     // Invalid nested termination tag fails before writing any catalog header bytes.
     mutable cat_buf: [u8; 64];
     cat_buf[0u64] = 0x5Au8;
-    let bad_row: |cat|::DeclarationEnvelopeRow = |cat|::DeclarationEnvelopeRow {
+    let bad_row: |catalogs|::DeclarationEnvelopeRow = |catalogs|::DeclarationEnvelopeRow {
         contract_id: 7u32,
-        envelope: |cat|::EnvelopeRow {
+        envelope: |catalogs|::EnvelopeRow {
             has_service_reach: false,
             service_reach_id: 0u32,
             has_invocation: false,
-            invocation: |cat|::empty_invocation(),
+            invocation: |catalogs|::empty_invocation(),
             suspends: false,
             blocks: false,
-            termination: |cat|::TerminationRow { tag: 99u8, premise_count: 0u32 }
+            termination: |catalogs|::TerminationRow { tag: 99u8, premise_count: 0u32 }
         }
     };
-    let bad_enc: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable cat_buf[..], bad_row);
-    assert_true(bad_enc.code == |cat|::ERR_INVALID_TAG && bad_enc.offset == 0u64 && cat_buf[0u64] == 0x5Au8);
+    let bad_enc: |catalogs|::WireCursor = |catalogs|::encode_single_declaration_envelope_catalog(@mutable cat_buf[..], bad_row);
+    assert_true(bad_enc.code == |catalogs|::ERR_INVALID_TAG && bad_enc.offset == 0u64 && cat_buf[0u64] == 0x5Au8);
 }

@@ -8,35 +8,39 @@
 // - `instruction_contracts.omg`: inline assembly instruction contract resolution.
 // - `clobbers_test.omg`: Psi + native verification suite.
 
-use clobbers.omg as cs;
-use control_flow_and_exits.omg as cf;
-use flags_and_scratch.omg as fs;
-use instruction_contracts.omg as ic;
+use clobbers.omg;
+use control_flow_and_exits.omg;
+use flags_and_scratch.omg;
+use instruction_contracts.omg;
 
 // 1. clobbers.omg
 public machine asm_clobber_insert_slice(
-    registers: @mutable [|cs|::RegSlice],
+    registers: @mutable [|clobbers|::RegSlice],
     byte_length: u64,
     pool: @[u8],
-    register: |cs|::RegSlice
-) -> |cs|::ClobberInsertResult
+    register: |clobbers|::RegSlice
+) -> |
+    clobbers|::ClobberInsertResult
     requires byte_length <=
     registers.length
     ensures result.new_len <=
-    registers.length {
-    |cs|::clobber_insert_slice(registers, byte_length, pool, register)
+    registers.length
+{
+    |clobbers|::clobber_insert_slice(registers, byte_length, pool, register)
 }
 
 public machine asm_clobber_union_slices(
-    out: @mutable [|cs|::RegSlice],
-    lhs: @[|cs|::RegSlice],
+    out: @mutable [|clobbers|::RegSlice],
+    lhs: @[|clobbers|::RegSlice],
     lhs_len: u64,
-    rhs: @[|cs|::RegSlice],
+    rhs: @[|clobbers|::RegSlice],
     rhs_len: u64,
     pool: @[u8]
-) -> |cs|::ClobberUnionResult
-    ensures result.len <= out.length {
-    |cs|::clobber_union_slices(out, lhs, lhs_len, rhs, rhs_len, pool)
+) -> |
+    clobbers|::ClobberUnionResult
+    ensures result.len <= out.length
+{
+    |clobbers|::clobber_union_slices(out, lhs, lhs_len, rhs, rhs_len, pool)
 }
 
 // 2. control_flow_and_exits.omg
@@ -46,15 +50,15 @@ public machine asm_validate_flags_and_scratch_policy(
     uses_scratch: bool8,
     flags_restores: bool8
 ) -> u8 {
-    |cf|::validate_asm_flags_and_scratch_policy(target_is_aarch64, flags_observes, uses_scratch, flags_restores)
+    |control_flow_and_exits|::validate_asm_flags_and_scratch_policy(target_is_aarch64, flags_observes, uses_scratch, flags_restores)
 }
 
 public machine asm_validate_block_labels_and_jumps_indexed(
-    blocks: @[|cf|::AsmBlockSummary],
+    blocks: @[|control_flow_and_exits|::AsmBlockSummary],
     label_slots: @mutable [u64],
     pair_slots: @mutable [u64]
-) -> |cf|::AsmBlockValidationIndexedResult {
-    |cf|::validate_asm_block_labels_and_jumps_indexed(blocks, label_slots, pair_slots)
+) -> |control_flow_and_exits|::AsmBlockValidationIndexedResult {
+    |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(blocks, label_slots, pair_slots)
 }
 
 // 3. flags_and_scratch.omg
@@ -62,7 +66,7 @@ public machine asm_classify_scratch_slot_type(
     slot_index: u32,
     zero_flag_slot: u32
 ) -> u8 {
-    |fs|::classify_scratch_slot_type(slot_index, zero_flag_slot)
+    |flags_and_scratch|::classify_scratch_slot_type(slot_index, zero_flag_slot)
 }
 
 // 4. instruction_contracts.omg
@@ -70,12 +74,12 @@ public machine asm_classify_register_move_operands(
     dst_reg: u8,
     src_reg: u8
 ) -> u8 {
-    |ic|::classify_register_move_operands(dst_reg, src_reg)
+    |instruction_contracts|::classify_register_move_operands(dst_reg, src_reg)
 }
 
 public machine asm_intersect_target(
     lhs: u8,
     rhs: u8
 ) -> u8 {
-    |ic|::intersect_asm_target(lhs, rhs)
+    |instruction_contracts|::intersect_asm_target(lhs, rhs)
 }

@@ -2,23 +2,24 @@
 // compiler-signature customers (including Alpha cross-check) for `epsilon_compile_test`.
 
 use compile_helpers.omg as helpers;
-use signature_extract.omg as sig_mod;
+use signature_extract.omg;
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/composition.omg as composition_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {epsilon_bootstrap_common}/composition.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine push_u32_pair_le(
     first: u32,
     second: u32,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move output, first) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_first } -> |byte_buffer|::buffer_push_u32_le(move after_first, second)
@@ -32,9 +33,10 @@ machine find_owner_span(
     start_out: @mutable u64,
     end_out: @mutable u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     $start_out = 0u64;
     $end_out = 0u64;
     let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
@@ -94,9 +96,10 @@ machine find_case_span(
     start_out: @mutable u64,
     end_out: @mutable u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     $start_out = 0u64;
     $end_out = 0u64;
     mutable owner_start: u64 = 0u64;
@@ -127,9 +130,10 @@ machine find_case_span(
         end_out: @mutable u64
     ) -> bool8
         requires block_start <= prefix_slice.length
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
@@ -188,41 +192,48 @@ machine lowercase_into(
 ) -> |byte_buffer|::BufferGrowOutcome
     requires cursor <= source_bytes.length
     terminates by source_bytes.length - cursor
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition cursor >= source_bytes.length {
         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
         false -> lowercase_into_advance(source_bytes, cursor, move output)
     }
 
-    machine lowercase_into_advance(source_bytes: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-    requires cursor <= source_bytes.length
-    terminates by source_bytes.length - cursor
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-        requires cursor < source_bytes.length {
-            let byte_value: u8 = source_bytes[cursor];
-            let lower_byte: u8 = match byte_value >= 65u8 && byte_value <= 90u8 {
-                true -> byte_value + 32u8,
-                false -> byte_value
-            };
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, lower_byte);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> lowercase_into(source_bytes, cursor + 1u64, move pushed)
-            }
+    machine lowercase_into_advance(
+        source_bytes: @[u8],
+        cursor: u64,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires cursor <= source_bytes.length
+        terminates by source_bytes.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        requires cursor < source_bytes.length
+    {
+        let byte_value: u8 = source_bytes[cursor];
+        let lower_byte: u8 = match byte_value >= 65u8 && byte_value <= 90u8 {
+            true -> byte_value + 32u8,
+            false -> byte_value
+        };
+        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, lower_byte);
+        transition selected_branch {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> lowercase_into(source_bytes, cursor + 1u64, move pushed)
         }
+    }
 }
 
 machine keyword_spelling_for_case(
     case_name: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active_output: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_output);
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_equal(case_name, "CallingConvention") {
@@ -258,9 +269,10 @@ machine verify_lexer_diagnostic(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
@@ -305,9 +317,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let scan_raw: @[u8] = |pages|::as_slice::<u8>(@scan_buf.run);
         let scan_limit: u64 = |byte_buffer|::min_u64(scan_buf.length, scan_raw.length);
         let scan_slice: @[u8] = @scan_raw[0..scan_limit];
@@ -356,9 +369,10 @@ machine verify_lexer_diagnostic(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
@@ -389,9 +403,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_limit: u64 = |byte_buffer|::min_u64(src_buf.length, src_raw.length);
         let diag_source: @[u8] = @src_raw[0..src_limit];
@@ -437,9 +452,10 @@ machine verify_lexer_diagnostic(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_case_driver.delta", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as d1 } ->
@@ -470,9 +486,10 @@ machine verify_lexer_diagnostic(
         second: u64,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u64_decimal(move output, first) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_first } ->
@@ -499,9 +516,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let e_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buf.run);
         let e_limit: u64 = |byte_buffer|::min_u64(entry_buf.length, e_raw.length);
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
@@ -546,9 +564,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ex_raw: @[u8] = |pages|::as_slice::<u8>(@exe_buf.run);
         let ex_limit: u64 = |byte_buffer|::min_u64(exe_buf.length, ex_raw.length);
         let diag_exe: @[u8] = @ex_raw[0..ex_limit];
@@ -606,9 +625,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let bounds_in: [u8; 1] = [255u8];
         let bounds_exp: [u8; 2] = [1u8, 6u8];
         let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
@@ -700,9 +720,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::bytes_find_from(diag_source, "data OmegaKeywordKind {", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as block_start } ->
@@ -745,111 +766,229 @@ machine verify_lexer_diagnostic(
         requires cursor <= block_prefix.length
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(block_prefix, "case ", cursor);
         transition selected_branch {
             |byte_buffer|::FindOutcome::Missing -> true,
-            |byte_buffer|::FindOutcome::Found { offset as case_start } -> blocks? scan_keyword_decls_advance(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start)
+            |byte_buffer|::FindOutcome::Found { offset as case_start } ->
+                blocks? scan_keyword_decls_advance(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start)
         }
 
-        machine scan_keyword_decls_advance(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64) -> bool8
-        requires cursor <= block_prefix.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-                let name_start: u64 = case_start +| 5u64;
-                transition name_start < block_prefix.length {
-                    false -> false,
-                    true ->
-                        blocks? scan_keyword_decls_step_2(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start)
+        machine scan_keyword_decls_advance(
+            work_dir: @[u8],
+            diag_exe: @[u8],
+            evaluator_exe: @[u8],
+            closure: @[u8],
+            diag_source: @[u8],
+            block_prefix: @[u8],
+            cursor: u64,
+            kw_bytes: @[u8],
+            case_start: u64
+        ) -> bool8
+            requires cursor <= block_prefix.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let name_start: u64 = case_start +| 5u64;
+            transition name_start < block_prefix.length {
+                false -> false,
+                true ->
+                    blocks? scan_keyword_decls_step_2(
+                        work_dir,
+                        diag_exe,
+                        evaluator_exe,
+                        closure,
+                        diag_source,
+                        block_prefix,
+                        cursor,
+                        kw_bytes,
+                        case_start,
+                        name_start
+                    )
+            }
+
+            machine scan_keyword_decls_step_2(
+                work_dir: @[u8],
+                diag_exe: @[u8],
+                evaluator_exe: @[u8],
+                closure: @[u8],
+                diag_source: @[u8],
+                block_prefix: @[u8],
+                cursor: u64,
+                kw_bytes: @[u8],
+                case_start: u64,
+                name_start: u64
+            ) -> bool8
+                requires cursor <= block_prefix.length
+                blocks?
+                terminates?
+                reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+                requires name_start < block_prefix.length
+            {
+                let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(block_prefix, ";", name_start);
+                transition selected_branch {
+                    |byte_buffer|::FindOutcome::Missing -> false,
+                    |byte_buffer|::FindOutcome::Found { offset as semi_offset } ->
+                        blocks? scan_keyword_decls_step_3(
+                            work_dir,
+                            diag_exe,
+                            evaluator_exe,
+                            closure,
+                            diag_source,
+                            block_prefix,
+                            cursor,
+                            kw_bytes,
+                            case_start,
+                            name_start,
+                            semi_offset
+                        )
                 }
 
-                machine scan_keyword_decls_step_2(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64) -> bool8
-        requires cursor <= block_prefix.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires name_start < block_prefix.length { let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(block_prefix, ";", name_start);
-                    transition selected_branch {
-                            |byte_buffer|::FindOutcome::Missing -> false,
-                            |byte_buffer|::FindOutcome::Found { offset as semi_offset } ->
-                                blocks? scan_keyword_decls_step_3(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset)
+                machine scan_keyword_decls_step_3(
+                    work_dir: @[u8],
+                    diag_exe: @[u8],
+                    evaluator_exe: @[u8],
+                    closure: @[u8],
+                    diag_source: @[u8],
+                    block_prefix: @[u8],
+                    cursor: u64,
+                    kw_bytes: @[u8],
+                    case_start: u64,
+                    name_start: u64,
+                    semi_offset: u64
+                ) -> bool8
+                    requires cursor <= block_prefix.length
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                    crashes? Trap
+                    crashes? Abort
+                    requires name_start < block_prefix.length
+                {
+                    transition block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64 && semi_offset <= 4294967294u64
+                            && name_start < semi_offset {
+                        false -> false,
+                        true ->
+                            blocks? scan_keyword_decls_step_4(
+                                work_dir,
+                                diag_exe,
+                                evaluator_exe,
+                                closure,
+                                diag_source,
+                                block_prefix,
+                                cursor,
+                                kw_bytes,
+                                case_start,
+                                name_start,
+                                semi_offset
+                            )
+                    }
+
+                    machine scan_keyword_decls_step_4(
+                        work_dir: @[u8],
+                        diag_exe: @[u8],
+                        evaluator_exe: @[u8],
+                        closure: @[u8],
+                        diag_source: @[u8],
+                        block_prefix: @[u8],
+                        cursor: u64,
+                        kw_bytes: @[u8],
+                        case_start: u64,
+                        name_start: u64,
+                        semi_offset: u64
+                    ) -> bool8
+                        requires cursor <= block_prefix.length
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                        crashes? Trap
+                        crashes? Abort
+                        requires name_start < block_prefix.length
+                        requires block_prefix.length >= 1u64
+                            && semi_offset <= block_prefix.length - 1u64
+                            && case_start <= 4294967294u64
+                            && semi_offset <= 4294967294u64
+                            && name_start < semi_offset
+                    {
+                        let case_end: u64 = semi_offset + 1u64;
+                        let case_name: @[u8] = @block_prefix[name_start..semi_offset];
+                        let checked: bool8 = blocks? run_one_keyword_case(
+                            work_dir,
+                            diag_exe,
+                            evaluator_exe,
+                            closure,
+                            diag_source,
+                            case_name,
+                            case_start as u32,
+                            case_end as u32,
+                            kw_bytes
+                        );
+                        transition checked {
+                            false -> false,
+                            true ->
+                                blocks? scan_keyword_decls_step_5(
+                                    work_dir,
+                                    diag_exe,
+                                    evaluator_exe,
+                                    closure,
+                                    diag_source,
+                                    block_prefix,
+                                    cursor,
+                                    kw_bytes,
+                                    case_start,
+                                    name_start,
+                                    semi_offset,
+                                    checked,
+                                    case_end
+                                )
                         }
 
-                    machine scan_keyword_decls_step_3(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64) -> bool8
-        requires cursor <= block_prefix.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires name_start < block_prefix.length { transition block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
-                                        && semi_offset <= 4294967294u64 && name_start < semi_offset {
-                                    false -> false,
-                                    true -> blocks? scan_keyword_decls_step_4(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset)
-                                }
-
-                    machine scan_keyword_decls_step_4(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64) -> bool8
-        requires cursor <= block_prefix.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires name_start < block_prefix.length
-                        requires block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
-                                        && semi_offset <= 4294967294u64 && name_start < semi_offset {
-                                        let case_end: u64 = semi_offset + 1u64;
-                                        let case_name: @[u8] = @block_prefix[name_start..semi_offset];
-                                        let checked: bool8 = blocks? run_one_keyword_case(
-                                            work_dir,
-                                            diag_exe,
-                                            evaluator_exe,
-                                            closure,
-                                            diag_source,
-                                            case_name,
-                                            case_start as u32,
-                                            case_end as u32,
-                                            kw_bytes
-                                        );
-                                        transition checked {
-                                            false -> false,
-                                            true ->
-                                                blocks? scan_keyword_decls_step_5(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset, checked, case_end)
-                                        }
-
-                                        machine scan_keyword_decls_step_5(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64, checked: bool8, case_end: u64) -> bool8
-        requires cursor <= block_prefix.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires name_start < block_prefix.length
-                        requires block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
-                                        && semi_offset <= 4294967294u64 && name_start < semi_offset
-                                            requires checked { transition case_end > cursor && case_end <= block_prefix.length {
-                                                    false -> false,
-                                                    true ->
-                                                        blocks? scan_keyword_decls(
-                                                            work_dir,
-                                                            diag_exe,
-                                                            evaluator_exe,
-                                                            closure,
-                                                            diag_source,
-                                                            block_prefix,
-                                                            case_end,
-                                                            kw_bytes
-                                                        )
-                                                } }
-                                    } } }
+                        machine scan_keyword_decls_step_5(
+                            work_dir: @[u8],
+                            diag_exe: @[u8],
+                            evaluator_exe: @[u8],
+                            closure: @[u8],
+                            diag_source: @[u8],
+                            block_prefix: @[u8],
+                            cursor: u64,
+                            kw_bytes: @[u8],
+                            case_start: u64,
+                            name_start: u64,
+                            semi_offset: u64,
+                            checked: bool8,
+                            case_end: u64
+                        ) -> bool8
+                            requires cursor <= block_prefix.length
+                            blocks?
+                            terminates?
+                            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                            crashes? Trap
+                            crashes? Abort
+                            requires name_start < block_prefix.length
+                            requires block_prefix.length >= 1u64
+                                && semi_offset <= block_prefix.length - 1u64
+                                && case_start <= 4294967294u64
+                                && semi_offset <= 4294967294u64
+                                && name_start < semi_offset
+                            requires checked
+                        {
+                            transition case_end > cursor && case_end <= block_prefix.length {
+                                false -> false,
+                                true -> blocks? scan_keyword_decls(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, case_end, kw_bytes)
+                            }
+                        }
+                    }
+                }
             }
+        }
     }
 
     machine run_one_keyword_case(
@@ -865,9 +1004,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let case_span: [u8; 8] = [
             (case_start & 255u32) as u8,
             ((case_start >> 8u32) & 255u32) as u8,
@@ -917,9 +1057,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let w_raw: @[u8] = |pages|::as_slice::<u8>(@word_buf.run);
         let w_limit: u64 = |byte_buffer|::min_u64(word_buf.length, w_raw.length);
         let word_slice: @[u8] = @w_raw[0..w_limit];
@@ -1002,9 +1143,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ref_ok: bool8 = blocks? |helpers|::check_reference_equal(work_dir, evaluator_exe, closure, diag_source, word, reference_name, expected_head);
         let outcome: bool8 = match ref_ok {
             false -> false,
@@ -1034,9 +1176,10 @@ machine verify_lexer_diagnostic(
         kw_bytes: @[u8],
         observed_cases: @[u8]
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let o_raw: @[u8] = |pages|::as_slice::<u8>(@out_buf.run);
         let o_limit: u64 = |byte_buffer|::min_u64(out_buf.length, o_raw.length);
         let output: @[u8] = @o_raw[0..o_limit];
@@ -1094,9 +1237,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ok0: bool8 = blocks? check_diag_replace_rejection(
             work_dir,
             compiler_exe,
@@ -1157,9 +1301,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::bytes_find_from(diag_source, needle, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as needle_offset } ->
@@ -1248,9 +1393,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::bytes_equal(site_in_orig, "\\x0g") {
             true ->
                 blocks? check_offset_with_slice(
@@ -1293,9 +1439,10 @@ machine verify_lexer_diagnostic(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::bytes_find_from(search_slice, site_target, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as expected_offset } ->
@@ -1328,9 +1475,10 @@ machine verify_digit_scanner(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
@@ -1375,9 +1523,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@scan_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(scan_buf.length, s_raw.length);
         let lexer: @[u8] = @s_raw[0..s_limit];
@@ -1459,9 +1608,10 @@ machine verify_digit_scanner(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
@@ -1507,9 +1657,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let d_raw: @[u8] = |pages|::as_slice::<u8>(@digits_src_buf.run);
         let d_limit: u64 = |byte_buffer|::min_u64(digits_src_buf.length, d_raw.length);
         let digits_source: @[u8] = @d_raw[0..d_limit];
@@ -1557,10 +1708,15 @@ machine verify_digit_scanner(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_digits_driver.delta", move output) {
+        crashes? Abort
+    {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_epsilon_fixture(
+                repo_root,
+                "lexing/lexer_digits_driver.delta",
+                move output
+            ) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as d1 } ->
                 match |byte_buffer|::buffer_push_slice(move d1, "(def main ((input Bytes)) Bytes (test_digits_entry (EpsilonNamedType 0 0 (EpsilonNameSpan ") {
@@ -1600,9 +1756,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let e_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buf.run);
         let e_limit: u64 = |byte_buffer|::min_u64(entry_buf.length, e_raw.length);
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
@@ -1647,9 +1804,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let raw: @[u8] = |pages|::as_slice::<u8>(@exe_buf.run);
         let limit: u64 = |byte_buffer|::min_u64(exe_buf.length, raw.length);
         let target_exe: @[u8] = @raw[0..limit];
@@ -1683,9 +1841,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let needle: @[u8] = "omega_digit_in_base(49, copy[0])";
         let replacement: @[u8] = "omega_digit_in_base(49, self.other)";
         let outcome: bool8 = match |byte_buffer|::bytes_find_from(digits_source, needle, 0u64) {
@@ -1748,9 +1907,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable num_start: u64 = 0u64;
         mutable num_end: u64 = 0u64;
         mutable other_start: u64 = 0u64;
@@ -1895,9 +2055,10 @@ machine verify_digit_scanner(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let packet: [u8; 9] = [
             kind,
             (span_start & 255u64) as u8,
@@ -1927,9 +2088,10 @@ machine verify_literal_bytes_and_runs(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as fix_init } ->
@@ -1974,9 +2136,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let f_raw: @[u8] = |pages|::as_slice::<u8>(@fix_buf.run);
         let f_limit: u64 = |byte_buffer|::min_u64(fix_buf.length, f_raw.length);
         let fixture: @[u8] = @f_raw[0..f_limit];
@@ -2028,33 +2191,38 @@ machine verify_literal_bytes_and_runs(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires byte_index <= 256u64
         terminates by 256u64 - byte_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition byte_index >= 256u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             false -> push_hex_octet_escapes_advance(byte_index, move output)
         }
 
-        machine push_hex_octet_escapes_advance(byte_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires byte_index <= 256u64
-        terminates by 256u64 - byte_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires byte_index < 256u64 {
-                let escape_four: [u8; 4] = [
-                    92u8,
-                    120u8,
-                    |byte_buffer|::lower_hex_digit(((byte_index >> 4u64) & 15u64) as u8),
-                    |byte_buffer|::lower_hex_digit((byte_index & 15u64) as u8)
-                ];
-                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @escape_four[..]);
-                transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_octet_escapes(byte_index + 1u64, move pushed)
-                }
+        machine push_hex_octet_escapes_advance(
+            byte_index: u64,
+            output: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires byte_index <= 256u64
+            terminates by 256u64 - byte_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires byte_index < 256u64
+        {
+            let escape_four: [u8; 4] = [
+                92u8,
+                120u8,
+                |byte_buffer|::lower_hex_digit(((byte_index >> 4u64) & 15u64) as u8),
+                |byte_buffer|::lower_hex_digit((byte_index & 15u64) as u8)
+            ];
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @escape_four[..]);
+            transition selected_branch {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_octet_escapes(byte_index + 1u64, move pushed)
             }
+        }
     }
 
     machine push_raw_octets(
@@ -2063,26 +2231,32 @@ machine verify_literal_bytes_and_runs(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires byte_index <= 256u64
         terminates by 256u64 - byte_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition byte_index >= 256u64 {
-            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false ->
-                push_raw_octets_advance(byte_index, move output)
-        }
-
-        machine push_raw_octets_advance(byte_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires byte_index <= 256u64
-        terminates by 256u64 - byte_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-            requires byte_index < 256u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, byte_index as u8);
+    {
+        transition byte_index >= 256u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            false -> push_raw_octets_advance(byte_index, move output)
+        }
+
+        machine push_raw_octets_advance(
+            byte_index: u64,
+            output: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires byte_index <= 256u64
+            terminates by 256u64 - byte_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires byte_index < 256u64
+        {
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, byte_index as u8);
             transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_raw_octets(byte_index + 1u64, move pushed)
-                } }
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_raw_octets(byte_index + 1u64, move pushed)
+            }
+        }
     }
 
     machine build_console_fixture_replaced(
@@ -2092,9 +2266,10 @@ machine verify_literal_bytes_and_runs(
         replacement: @[u8],
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, console_boundary) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
@@ -2138,9 +2313,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(2048u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as enc_init } ->
@@ -2202,9 +2378,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let q_raw: @[u8] = |pages|::as_slice::<u8>(@quoted_buf.run);
         let q_limit: u64 = |byte_buffer|::min_u64(quoted_buf.length, q_raw.length);
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
@@ -2250,9 +2427,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
         let outcome: bool8 = match |byte_buffer|::buffer_open(512u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -2308,46 +2486,14 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let spelling: @[u8] = "\"prefix\\x00\\x22\\x5c\\n\\x7fabc\\x00z\\x09\\x0d\\x0a\\xff\\\\x00suffix\"";
         let mixed_expected: [u8; 35] = [
-            0u8,
-            42u8,
-            0u8,
-            0u8,
-            0u8,
-            112u8,
-            114u8,
-            101u8,
-            102u8,
-            105u8,
-            120u8,
-            0u8,
-            34u8,
-            92u8,
-            10u8,
-            127u8,
-            97u8,
-            98u8,
-            99u8,
-            0u8,
-            122u8,
-            9u8,
-            13u8,
-            10u8,
-            255u8,
-            92u8,
-            120u8,
-            48u8,
-            48u8,
-            115u8,
-            117u8,
-            102u8,
-            102u8,
-            105u8,
-            120u8
+            0u8, 42u8, 0u8, 0u8, 0u8, 112u8, 114u8, 101u8, 102u8, 105u8, 120u8, 0u8, 34u8, 92u8, 10u8, 127u8, 97u8, 98u8, 99u8, 0u8, 122u8, 9u8, 13u8, 10u8,
+            255u8, 92u8, 120u8, 48u8, 48u8, 115u8, 117u8, 102u8, 102u8, 105u8, 120u8
         ];
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -2398,9 +2544,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let e_raw: @[u8] = |pages|::as_slice::<u8>(@exp_buf.run);
         let e_limit: u64 = |byte_buffer|::min_u64(exp_buf.length, e_raw.length);
         blocks? compile_and_compare_storage_slice(
@@ -2437,9 +2584,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
         let source_slice: @[u8] = @s_raw[0..s_limit];
@@ -2492,26 +2640,32 @@ machine verify_literal_bytes_and_runs(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires repeat_index <= 16384u64
         terminates by 16384u64 - repeat_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition repeat_index >= 16384u64 {
-            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false ->
-                push_hex_run_repeats_advance(repeat_index, move output)
-        }
-
-        machine push_hex_run_repeats_advance(repeat_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires repeat_index <= 16384u64
-        terminates by 16384u64 - repeat_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-            requires repeat_index < 16384u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "0123456789abcdef");
+    {
+        transition repeat_index >= 16384u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            false -> push_hex_run_repeats_advance(repeat_index, move output)
+        }
+
+        machine push_hex_run_repeats_advance(
+            repeat_index: u64,
+            output: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires repeat_index <= 16384u64
+            terminates by 16384u64 - repeat_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires repeat_index < 16384u64
+        {
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "0123456789abcdef");
             transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_run_repeats(repeat_index + 1u64, move pushed)
-                } }
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_run_repeats(repeat_index + 1u64, move pushed)
+            }
+        }
     }
 
     machine verify_256k_indexed_runs(
@@ -2521,9 +2675,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(262144u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as run_init } ->
@@ -2550,9 +2705,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_buf.run);
         let r_limit: u64 = |byte_buffer|::min_u64(run_buf.length, r_raw.length);
         let run_slice: @[u8] = @r_raw[0..r_limit];
@@ -2615,9 +2771,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(spelling.length +| 4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
@@ -2643,9 +2800,10 @@ machine verify_literal_bytes_and_runs(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
         let outcome: bool8 = match |byte_buffer|::buffer_open(524288u64) {
@@ -2670,15 +2828,16 @@ machine verify_literal_bytes_and_runs(
         obs_buf: @|byte_buffer|::ByteBuffer,
         expected_run: @[u8]
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let o_limit: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
         let obs_slice: @[u8] = @o_raw[0..o_limit];
-        let outcome: bool8 = match |composition_mod|::decode_module(obs_slice) {
-            |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } ->
-                match runtime == |composition_mod|::RUNTIME_STORAGE && module_start <= obs_slice.length {
+        let outcome: bool8 = match |composition|::decode_module(obs_slice) {
+            |composition|::DecodeModuleOutcome::Ok { module_start, runtime } ->
+                match runtime == |composition|::RUNTIME_STORAGE && module_start <= obs_slice.length {
                     false -> false,
                     true ->
                         match |byte_buffer|::buffer_open(expected_run.length +| 4u64) {
@@ -2716,8 +2875,8 @@ machine verify_literal_bytes_and_runs(
                                 }
                         }
                 },
-            |composition_mod|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
-            |composition_mod|::DecodeModuleOutcome::Invalid -> false
+            |composition|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
+            |composition|::DecodeModuleOutcome::Invalid -> false
         };
         outcome
     }
@@ -2737,13 +2896,14 @@ machine verify_compiler_signature(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lib_init } ->
-            match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", false, "", move lib_init) {
+            match blocks? |composition|::pack_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", false, "", move lib_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     false
@@ -2784,9 +2944,10 @@ machine verify_compiler_signature(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let l_raw: @[u8] = |pages|::as_slice::<u8>(@lib_buf.run);
         let l_limit: u64 = |byte_buffer|::min_u64(lib_buf.length, l_raw.length);
         let wrote_lib: bool8 = blocks? |helpers|::write_suffixed_file(work_dir, "omega-compiler", ".epsilon", @l_raw[0..l_limit]);
@@ -2796,7 +2957,7 @@ machine verify_compiler_signature(
                 match |byte_buffer|::buffer_open(65536u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as sig_init } ->
-                        match blocks? |sig_mod|::build_signature_source(repo_root, @l_raw[0..l_limit], move sig_init) {
+                        match blocks? |signature_extract|::build_signature_source(repo_root, @l_raw[0..l_limit], move sig_init) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
@@ -2839,9 +3000,10 @@ machine verify_compiler_signature(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@sig_src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(sig_src_buf.length, s_raw.length);
         let sig_source: @[u8] = @s_raw[0..s_limit];
@@ -2917,9 +3079,10 @@ public machine verify_lexing_and_signature_customers(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let diag_ok: bool8 = blocks? verify_lexer_diagnostic(
         repo_root,
         work_dir,

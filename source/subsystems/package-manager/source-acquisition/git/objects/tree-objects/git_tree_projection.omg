@@ -2,7 +2,7 @@
 // prefix break on sorted repository tree entries, ported 1:1 from
 // source-rust/subsystems/package-manager/source-acquisition/git/objects/projection.rs.
 
-use git_tree_parser_and_paths.omg as gp;
+use git_tree_parser_and_paths.omg;
 
 public data ProjectionResult [copy] {
     err: u64;
@@ -54,21 +54,21 @@ machine pick_first_depth(
 
 machine cmp_span_row_to_slice(
     path_pool: @[u8],
-    row: |gp|::GitEntrySpanRow,
+    row: |git_tree_parser_and_paths|::GitEntrySpanRow,
     target: @[u8]
 ) -> u64 {
     let ro: u64 = row.path_offset;
     let rl: u64 = row.path_len;
     transition (ro <= path_pool.length && rl <= path_pool.length - ro && ro <= 18446744073709551615u64 - rl) {
-        true -> |gp|::cmp_git_path_slice(@path_pool[ro..ro + rl], target),
+        true -> |git_tree_parser_and_paths|::cmp_git_path_slice(@path_pool[ro..ro + rl], target),
         false -> 2u64
     }
 }
 
 machine cmp_two_span_rows(
     path_pool: @[u8],
-    left: |gp|::GitEntrySpanRow,
-    right: |gp|::GitEntrySpanRow
+    left: |git_tree_parser_and_paths|::GitEntrySpanRow,
+    right: |git_tree_parser_and_paths|::GitEntrySpanRow
 ) -> u64 {
     let ao: u64 = left.path_offset;
     let al: u64 = left.path_len;
@@ -76,14 +76,14 @@ machine cmp_two_span_rows(
     let bl: u64 = right.path_len;
     transition (ao <= path_pool.length && al <= path_pool.length - ao && ao <= 18446744073709551615u64 - al && bo <= path_pool.length && bl <= path_pool.length - bo
             && bo <= 18446744073709551615u64 - bl) {
-        true -> |gp|::cmp_git_path_slice(@path_pool[ao..ao + al], @path_pool[bo..bo + bl]),
+        true -> |git_tree_parser_and_paths|::cmp_git_path_slice(@path_pool[ao..ao + al], @path_pool[bo..bo + bl]),
         false -> 2u64
     }
 }
 
 machine span_entries_strictly_sorted_step(
     path_pool: @[u8],
-    entries: @[|gp|::GitEntrySpanRow],
+    entries: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= entries.length
@@ -92,11 +92,11 @@ machine span_entries_strictly_sorted_step(
     let outcome: bool8 = match index >= entries.length {
         true -> true,
         false -> {
-            let current: |gp|::GitEntrySpanRow = entries[index];
+            let current: |git_tree_parser_and_paths|::GitEntrySpanRow = entries[index];
             let co: u64 = current.path_offset;
             let cl: u64 = current.path_len;
-            let valid_cur: bool8 = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
-            match (valid_cur && cmp_two_span_rows(path_pool, entries[index - 1u64], current) == 0u64) {
+            let valid_current: bool8 = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
+            match (valid_current && cmp_two_span_rows(path_pool, entries[index - 1u64], current) == 0u64) {
                 false -> false,
                 true -> span_entries_strictly_sorted_step(path_pool, entries, index + 1u64)
             }
@@ -107,12 +107,12 @@ machine span_entries_strictly_sorted_step(
 
 machine span_entries_strictly_sorted(
     path_pool: @[u8],
-    entries: @[|gp|::GitEntrySpanRow]
+    entries: @[|git_tree_parser_and_paths|::GitEntrySpanRow]
 ) -> bool8 {
     let outcome: bool8 = match entries.length == 0u64 {
         true -> true,
         false -> {
-            let first: |gp|::GitEntrySpanRow = entries[0u64];
+            let first: |git_tree_parser_and_paths|::GitEntrySpanRow = entries[0u64];
             let fo: u64 = first.path_offset;
             let fl: u64 = first.path_len;
             let valid_first: bool8 = fo <= path_pool.length && fl <= path_pool.length - fo && fo <= 18446744073709551615u64 - fl;
@@ -127,7 +127,7 @@ machine span_entries_strictly_sorted(
 
 machine partition_point_span_loop(
     path_pool: @[u8],
-    entries: @[|gp|::GitEntrySpanRow],
+    entries: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
     lo: u64,
     hi: u64,
     prefix: @[u8]
@@ -162,7 +162,7 @@ machine partition_point_span_loop(
 
 machine project_span_slice_loop(
     path_pool: @[u8],
-    entries: @[|gp|::GitEntrySpanRow],
+    entries: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
     index: u64,
     prefix: @[u8],
     max_entries: u64,
@@ -176,20 +176,21 @@ machine project_span_slice_loop(
     terminates by entries.length - index
 {
     let outcome: ProjectionResult = match (index >= entries.length) {
-        true -> ProjectionResult {
-                err: |gp|::GIT_OK,
+        true ->
+            ProjectionResult {
+                err: |git_tree_parser_and_paths|::GIT_OK,
                 projected_count: projected,
                 entries_scanned: scanned,
                 first_projected_depth: first_depth
             },
         false -> {
-            let entry: |gp|::GitEntrySpanRow = entries[index];
+            let entry: |git_tree_parser_and_paths|::GitEntrySpanRow = entries[index];
             let eo: u64 = entry.path_offset;
             let element: u64 = entry.path_len;
             match (eo <= path_pool.length && element <= path_pool.length - eo && eo <= 18446744073709551615u64 - element) {
                 false ->
                     ProjectionResult {
-                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                        err: |git_tree_parser_and_paths|::ERR_TRAVERSAL_COMPONENT,
                         projected_count: projected,
                         entries_scanned: scanned + 1u64,
                         first_projected_depth: first_depth
@@ -199,25 +200,25 @@ machine project_span_slice_loop(
                     match (prefix.length > 0u64 && !path_starts_with_slice(entry_path, prefix)) {
                         true ->
                             ProjectionResult {
-                                err: |gp|::GIT_OK,
+                                err: |git_tree_parser_and_paths|::GIT_OK,
                                 projected_count: projected,
                                 entries_scanned: scanned + 1u64,
                                 first_projected_depth: first_depth
                             },
                         false -> {
-                            match (entry.kind < |gp|::KIND_TREE || entry.kind > |gp|::KIND_GITLINK) {
+                            match (entry.kind < |git_tree_parser_and_paths|::KIND_TREE || entry.kind > |git_tree_parser_and_paths|::KIND_GITLINK) {
                                 true ->
                                     ProjectionResult {
-                                        err: |gp|::ERR_UNSUPPORTED_ENTRY,
+                                        err: |git_tree_parser_and_paths|::ERR_UNSUPPORTED_ENTRY,
                                         projected_count: projected,
                                         entries_scanned: scanned + 1u64,
                                         first_projected_depth: first_depth
                                     },
                                 false -> {
-                                    match (entry.kind == |gp|::KIND_GITLINK || |gp|::has_dot_gitmodules_component_slice(entry_path)) {
+                                    match (entry.kind == |git_tree_parser_and_paths|::KIND_GITLINK || |git_tree_parser_and_paths|::has_dot_gitmodules_component_slice(entry_path)) {
                                         true ->
                                             ProjectionResult {
-                                                err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
+                                                err: |git_tree_parser_and_paths|::ERR_SUBMODULE_UNSUPPORTED,
                                                 projected_count: projected,
                                                 entries_scanned: scanned + 1u64,
                                                 first_projected_depth: first_depth
@@ -225,11 +226,11 @@ machine project_span_slice_loop(
                                         false -> {
                                             match (prefix.length <= entry_path.length) {
                                                 true -> {
-                                                    let depth: u64 = |gp|::count_slashes_slice(@entry_path[prefix.length..entry_path.length]);
+                                                    let depth: u64 = |git_tree_parser_and_paths|::count_slashes_slice(@entry_path[prefix.length..entry_path.length]);
                                                     match (depth > max_depth) {
                                                         true ->
                                                             ProjectionResult {
-                                                                err: |gp|::ERR_TOO_DEEP,
+                                                                err: |git_tree_parser_and_paths|::ERR_TOO_DEEP,
                                                                 projected_count: projected,
                                                                 entries_scanned: scanned + 1u64,
                                                                 first_projected_depth: first_depth
@@ -238,7 +239,7 @@ machine project_span_slice_loop(
                                                             match (projected + 1u64 > max_entries) {
                                                                 true ->
                                                                     ProjectionResult {
-                                                                        err: |gp|::ERR_TOO_MANY_FILES,
+                                                                        err: |git_tree_parser_and_paths|::ERR_TOO_MANY_FILES,
                                                                         projected_count: projected,
                                                                         entries_scanned: scanned + 1u64,
                                                                         first_projected_depth: first_depth
@@ -263,7 +264,7 @@ machine project_span_slice_loop(
                                                 },
                                                 false ->
                                                     ProjectionResult {
-                                                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                                                        err: |git_tree_parser_and_paths|::ERR_TRAVERSAL_COMPONENT,
                                                         projected_count: projected,
                                                         entries_scanned: scanned + 1u64,
                                                         first_projected_depth: first_depth
@@ -286,14 +287,15 @@ machine project_span_slice_loop(
 // and prefix break over arbitrary sorted repository slices.
 public machine project_member_subtree_slice(
     path_pool: @[u8],
-    entries: @[|gp|::GitEntrySpanRow],
+    entries: @[|git_tree_parser_and_paths|::GitEntrySpanRow],
     member_prefix: @[u8],
     max_entries: u64,
     max_depth: u64
 ) -> ProjectionResult {
     let outcome: ProjectionResult = match !span_entries_strictly_sorted(path_pool, entries) {
-        true -> ProjectionResult {
-                err: |gp|::ERR_DUPLICATE_PATH,
+        true ->
+            ProjectionResult {
+                err: |git_tree_parser_and_paths|::ERR_DUPLICATE_PATH,
                 projected_count: 0u64,
                 entries_scanned: 0u64,
                 first_projected_depth: 0u64
@@ -301,7 +303,7 @@ public machine project_member_subtree_slice(
         false -> {
             match entries.length == 0u64 {
                 true -> ProjectionResult {
-                        err: |gp|::GIT_OK,
+                        err: |git_tree_parser_and_paths|::GIT_OK,
                         projected_count: 0u64,
                         entries_scanned: 0u64,
                         first_projected_depth: 0u64

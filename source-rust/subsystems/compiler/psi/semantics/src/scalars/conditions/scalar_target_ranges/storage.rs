@@ -158,7 +158,7 @@ impl<'rows> StorageQueries<'rows> {
         machine: &TerminalMachine,
         at: DescriptorPosition,
         value: ValueId,
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Option<Vec<(DescriptorPosition, ScalarTerm)>> {
         let storage = self
             .values
@@ -169,7 +169,7 @@ impl<'rows> StorageQueries<'rows> {
             .scalar_payload_reads
             .get(&at)?
             .iter()
-            .filter(|(_, term)| *term == ScalarTerm::value(value, ty));
+            .filter(|(_, term)| *term == ScalarTerm::value(value, value_type));
         let (location, _) = reads.next()?;
         if reads.next().is_some() {
             return None;

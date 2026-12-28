@@ -131,9 +131,9 @@ public machine validate_match_value_arms(
                 match !arm.is_value_pattern {
                     true -> walk(arms, operands, symbols, index + 1u64, checked_mask, subj_checks, pat_checks),
                     _ -> {
-                        let col: u64 = arm.column as u64;
-                        let already_checked: bool8 = match col < 64u64 {
-                            true -> ((checked_mask >> col) & 1u64) != 0u64,
+                        let column: u64 = arm.column as u64;
+                        let already_checked: bool8 = match column < 64u64 {
+                            true -> ((checked_mask >> column) & 1u64) != 0u64,
                             _ -> false
                         };
                         let subj_status: u8 = match already_checked {
@@ -154,7 +154,7 @@ public machine validate_match_value_arms(
                                 },
                             _ -> {
                                 let next_mask: u64 = match !already_checked {
-                                    true -> checked_mask | bit_u64(col),
+                                    true -> checked_mask | bit_u64(column),
                                     _ -> checked_mask
                                 };
                                 let next_subj: u32 = match !already_checked && subj_checks < 4294967295u32 {

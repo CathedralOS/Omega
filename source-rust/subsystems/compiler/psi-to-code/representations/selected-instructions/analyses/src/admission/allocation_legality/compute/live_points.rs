@@ -243,7 +243,7 @@ pub(super) fn compute(
             continue;
         }
         let fragment_offset = spans_buf.len();
-        let mut last_candidates_ptr: Option<(*const RegisterViewId, usize)> = None;
+        let mut last_candidates_pointer: Option<(*const RegisterViewId, usize)> = None;
         let mut point = fragment.start;
         let arch_boundaries = views.boundaries();
         // Consecutive fragments usually advance only a few boundaries forward,
@@ -254,9 +254,9 @@ pub(super) fn compute(
             arch_boundaries.partition_point(|boundary| *boundary <= point)
         } else {
             let mut index = arch_cursor;
-            let len = arch_boundaries.len();
+            let architecture_boundary_count = arch_boundaries.len();
             let mut steps = 0usize;
-            while index < len && arch_boundaries[index] <= point {
+            while index < architecture_boundary_count && arch_boundaries[index] <= point {
                 index += 1;
                 steps += 1;
                 if steps == 4 {
@@ -354,7 +354,7 @@ pub(super) fn compute(
             let cand_key = (candidates.as_ptr(), candidates.len());
             if !candidates.is_empty()
                 && spans_buf.len() > fragment_offset
-                && (last_candidates_ptr == Some(cand_key)
+                && (last_candidates_pointer == Some(cand_key)
                     || spans_buf.last().is_some_and(|span| {
                         let existing = &candidate_sets[span.candidates_id as usize];
                         Arc::ptr_eq(existing, candidates)
@@ -375,7 +375,7 @@ pub(super) fn compute(
                     candidates_id,
                 });
             }
-            last_candidates_ptr = Some(cand_key);
+            last_candidates_pointer = Some(cand_key);
             point = end;
         }
         arch_cursor = architectural_index;

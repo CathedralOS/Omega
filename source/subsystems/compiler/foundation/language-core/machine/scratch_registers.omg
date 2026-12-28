@@ -142,7 +142,7 @@ public machine asm_scratch_clobber_name(
 machine parse_small_reg_num(
     bytes: @[u8],
     start: u64,
-    max_val: u64
+    maximum_value: u64
 ) -> u64
     requires start <= bytes.length
     reaches none
@@ -157,7 +157,7 @@ machine parse_small_reg_num(
                     match d0 >= 48u8 && d0 <= 57u8 {
                         true -> {
                             let value: u64 = (d0 - 48u8) as u64;
-                            match value <= max_val {
+                            match value <= maximum_value {
                                 true -> value,
                                 false -> 999u64
                             }
@@ -174,7 +174,7 @@ machine parse_small_reg_num(
                             match d0 >= 48u8 && d0 <= 57u8 && d1 >= 48u8 && d1 <= 57u8 {
                                 true -> {
                                     let entry_value: u64 = ((d0 - 48u8) as u64) * 10u64 + ((d1 - 48u8) as u64);
-                                    match entry_value <= max_val {
+                                    match entry_value <= maximum_value {
                                         true -> entry_value,
                                         false -> 999u64
                                     }
@@ -314,24 +314,24 @@ public machine is_unmodeled_x86_scratch_view(
         3u64 -> {
             let b0: u8 = name[0];
             let b1: u8 = name[1];
-            let b2: u8 = name[2];
+            let name_byte_2: u8 = name[2];
             match b0 {
                 114u8 ->
                     match b1 {
-                        97u8 -> b2 == 120u8, // rax
-                        98u8 -> b2 == 120u8 || b2 == 112u8, // rbx, rbp
-                        99u8 -> b2 == 120u8, // rcx
-                        100u8 -> b2 == 120u8 || b2 == 105u8, // rdx, rdi
-                        115u8 -> b2 == 105u8 || b2 == 112u8, // rsi, rsp
-                        49u8 -> b2 >= 48u8 && b2 <= 53u8, // r10..r15
-                        56u8 -> b2 == 119u8 || b2 == 98u8, // r8w, r8b
-                        57u8 -> b2 == 119u8 || b2 == 98u8, // r9w, r9b
+                        97u8 -> name_byte_2 == 120u8, // rax
+                        98u8 -> name_byte_2 == 120u8 || name_byte_2 == 112u8, // rbx, rbp
+                        99u8 -> name_byte_2 == 120u8, // rcx
+                        100u8 -> name_byte_2 == 120u8 || name_byte_2 == 105u8, // rdx, rdi
+                        115u8 -> name_byte_2 == 105u8 || name_byte_2 == 112u8, // rsi, rsp
+                        49u8 -> name_byte_2 >= 48u8 && name_byte_2 <= 53u8, // r10..r15
+                        56u8 -> name_byte_2 == 119u8 || name_byte_2 == 98u8, // r8w, r8b
+                        57u8 -> name_byte_2 == 119u8 || name_byte_2 == 98u8, // r9w, r9b
                         _ -> false
                     },
-                101u8 -> b2 == 112u8 && (b1 == 115u8 || b1 == 98u8), // esp, ebp
-                115u8 -> b2 == 108u8 && (b1 == 105u8 || b1 == 112u8), // sil, spl
-                100u8 -> b1 == 105u8 && b2 == 108u8, // dil
-                98u8 -> b1 == 112u8 && b2 == 108u8, // bpl
+                101u8 -> name_byte_2 == 112u8 && (b1 == 115u8 || b1 == 98u8), // esp, ebp
+                115u8 -> name_byte_2 == 108u8 && (b1 == 105u8 || b1 == 112u8), // sil, spl
+                100u8 -> b1 == 105u8 && name_byte_2 == 108u8, // dil
+                98u8 -> b1 == 112u8 && name_byte_2 == 108u8, // bpl
                 _ -> false
             }
         },

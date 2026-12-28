@@ -119,10 +119,10 @@ machine slot_present_loop(
 machine parse_forwarded_pairs_loop(
     pairs: @[ForwardedHeaderPair],
     index: u64,
-    out_slots: @mutable [ForwardedBaseSlot],
+    output_slots: @mutable [ForwardedBaseSlot],
     count: u64
 ) -> ForwardedParseResult
-    requires pairs.length <= 1073741824u64 && index <= pairs.length && count <= out_slots.length && count <= index
+    requires pairs.length <= 1073741824u64 && index <= pairs.length && count <= output_slots.length && count <= index
     terminates by pairs.length - index
 {
     let outcome: ForwardedParseResult = match index < pairs.length {
@@ -140,18 +140,18 @@ machine parse_forwarded_pairs_loop(
                     },
                 false -> {
                     let valid_pair: bool8 = pairs[index].is_load64_zero && pairs[index].addr_def_vreg == pairs[index].load_src_vreg && !pairs[index].has_obligations_or_unclaimed_work
-                        && !slot_present_loop(@out_slots[..], count, pairs[index].slot_id, 0u64);
+                        && !slot_present_loop(@output_slots[..], count, pairs[index].slot_id, 0u64);
                     match !valid_pair {
                         true -> ForwardedParseResult { ok: false, slot_count: 0u64, instruction_count: 0u64 },
                         false -> {
-                            match count < out_slots.length {
+                            match count < output_slots.length {
                                 false -> ForwardedParseResult { ok: false, slot_count: 0u64, instruction_count: 0u64 },
                                 true -> {
-                                    out_slots[count] = ForwardedBaseSlot {
+                                    output_slots[count] = ForwardedBaseSlot {
                                         slot_id: pairs[index].slot_id,
                                         result_vreg: pairs[index].load_dst_vreg
                                     };
-                                    parse_forwarded_pairs_loop(pairs, index + 1u64, out_slots, count + 1u64)
+                                    parse_forwarded_pairs_loop(pairs, index + 1u64, output_slots, count + 1u64)
                                 }
                             }
                         }
@@ -175,7 +175,7 @@ machine forwarded_slot_matches_loop(
     slots: @[ForwardedBaseSlot],
     byte_length: u64,
     slot_id: u32,
-    source_vreg: u32,
+    source_virtual_register: u32,
     index: u64
 ) -> bool8
     requires byte_length <= slots.length && index <= byte_length
@@ -185,8 +185,8 @@ machine forwarded_slot_matches_loop(
         false -> false,
         true ->
             match slots[index].slot_id == slot_id {
-                true -> slots[index].result_vreg == source_vreg,
-                false -> forwarded_slot_matches_loop(slots, byte_length, slot_id, source_vreg, index + 1u64)
+                true -> slots[index].result_vreg == source_virtual_register,
+                false -> forwarded_slot_matches_loop(slots, byte_length, slot_id, source_virtual_register, index + 1u64)
             }
     };
     outcome
@@ -291,7 +291,7 @@ public machine forwarded_bases_preserves_invariant(
 
 machine has_candidate_binding_loop(
     bindings: @[EdgeRegBinding],
-    index_vreg: u32,
+    index_virtual_register: u32,
     index: u64
 ) -> bool8
     requires index <= bindings.length
@@ -300,10 +300,10 @@ machine has_candidate_binding_loop(
     let outcome: bool8 = match index < bindings.length {
         false -> false,
         true -> {
-            let flag: bool8 = bindings[index].is_register_transport && bindings[index].parameter != index_vreg && bindings[index].parameter != bindings[index].argument;
+            let flag: bool8 = bindings[index].is_register_transport && bindings[index].parameter != index_virtual_register && bindings[index].parameter != bindings[index].argument;
             match flag {
                 true -> true,
-                false -> has_candidate_binding_loop(bindings, index_vreg, index + 1u64)
+                false -> has_candidate_binding_loop(bindings, index_virtual_register, index + 1u64)
             }
         }
     };
@@ -312,70 +312,70 @@ machine has_candidate_binding_loop(
 
 machine init_originals_identity_loop(
     originals: @mutable [u32],
-    vreg_count: u64,
+    virtual_register_count: u64,
     index: u64
 )
-    requires vreg_count <= originals.length && vreg_count <= 4294967295u64 && index <= vreg_count
-    terminates by vreg_count - index
+    requires virtual_register_count <= originals.length && virtual_register_count <= 4294967295u64 && index <= virtual_register_count
+    terminates by virtual_register_count - index
 {
-    match index < vreg_count {
+    match index < virtual_register_count {
         false -> {},
         true -> {
             originals[index] = index as u32;
-            init_originals_identity_loop(originals, vreg_count, index + 1u64)
+            init_originals_identity_loop(originals, virtual_register_count, index + 1u64)
         }
     };
 }
 
 machine lookup_original(
     originals: @[u32],
-    vreg_count: u64,
-    vreg: u32
+    virtual_register_count: u64,
+    virtual_register: u32
 ) -> u32
-    requires vreg_count <= originals.length
+    requires virtual_register_count <= originals.length
 {
-    let index: u64 = vreg as u64;
-    transition index < vreg_count {
+    let index: u64 = virtual_register as u64;
+    transition index < virtual_register_count {
         true -> originals[index],
-        false -> vreg
+        false -> virtual_register
     }
 }
 
 machine record_copy_original(
     originals: @mutable [u32],
-    vreg_count: u64,
-    src_vreg: u32,
-    dst_vreg: u32
+    virtual_register_count: u64,
+    source_virtual_register: u32,
+    destination_virtual_register: u32
 )
-    requires vreg_count <= originals.length
+    requires virtual_register_count <= originals.length
 {
-    let dst_idx: u64 = dst_vreg as u64;
-    match dst_idx < vreg_count {
+    let destination_index: u64 = destination_virtual_register as u64;
+    match destination_index < virtual_register_count {
         false -> {},
         true -> {
-            let orig: u32 = lookup_original(@originals[..], vreg_count, src_vreg);
-            originals[dst_idx] = orig;
+            let orig: u32 = lookup_original(@originals[..], virtual_register_count, source_virtual_register);
+            originals[destination_index] = orig;
         }
     };
 }
 
 machine collect_copy_originals_loop(
     body: @[ReductionBodyInst],
-    vreg_count: u64,
+    virtual_register_count: u64,
     originals: @mutable [u32],
     index: u64
 )
-    requires vreg_count <= originals.length && index <= body.length
+    requires virtual_register_count <= originals.length && index <= body.length
     terminates by body.length - index
 {
     match index < body.length {
         false -> {},
         true -> {
             match body[index].kind == RED_INST_COPY_I64 && body[index].has_def {
-                true -> record_copy_original(originals, vreg_count, body[index].in0_vreg, body[index].def_vreg),
+                true -> record_copy_original(originals, virtual_register_count, body[index].in0_vreg, body[index].def_vreg),
                 false -> {}
             };
-            collect_copy_originals_loop(body, vreg_count, originals, index + 1u64)
+            collect_copy_originals_loop(body, virtual_register_count, originals, index + 1u64)
         }
     };
 }
@@ -388,29 +388,43 @@ data SingleCarriedResult {
 
 machine find_single_carried_loop(
     bindings: @[EdgeRegBinding],
-    index_vreg: u32,
+    index_virtual_register: u32,
     originals: @[u32],
-    vreg_count: u64,
+    virtual_register_count: u64,
     index: u64,
     found: bool8,
     accumulated: u32,
     outcome: u32
 ) -> SingleCarriedResult
-    requires vreg_count <= originals.length && index <= bindings.length
+    requires virtual_register_count <= originals.length && index <= bindings.length
     terminates by bindings.length - index
 {
     let selected_outcome: SingleCarriedResult = match index < bindings.length {
         false -> SingleCarriedResult { ok: found, accumulator: accumulated, result_vreg: outcome },
         true -> {
-            let param: u32 = bindings[index].parameter;
-            let arg: u32 = bindings[index].argument;
-            let is_carried: bool8 = bindings[index].is_register_transport && param != index_vreg && param != arg && lookup_original(originals, vreg_count, arg) != param;
+            let parameter: u32 = bindings[index].parameter;
+            let argument: u32 = bindings[index].argument;
+            let is_carried: bool8 = bindings[index].is_register_transport && parameter != index_virtual_register && parameter != argument && lookup_original(
+                originals,
+                virtual_register_count,
+                argument
+            ) != parameter;
             match !is_carried {
-                true -> find_single_carried_loop(bindings, index_vreg, originals, vreg_count, index + 1u64, found, accumulated, outcome),
+                true -> find_single_carried_loop(bindings, index_virtual_register, originals, virtual_register_count, index + 1u64, found, accumulated, outcome),
                 false ->
                     match found {
                         true -> SingleCarriedResult { ok: false, accumulator: 0u32, result_vreg: 0u32 },
-                        false -> find_single_carried_loop(bindings, index_vreg, originals, vreg_count, index + 1u64, true, param, arg)
+                        false ->
+                            find_single_carried_loop(
+                                bindings,
+                                index_virtual_register,
+                                originals,
+                                virtual_register_count,
+                                index + 1u64,
+                                true,
+                                parameter,
+                                argument
+                            )
                     }
             }
         }
@@ -430,23 +444,23 @@ machine recurrence_fail(
 }
 
 machine inst_uses_vreg(
-    inst: @ReductionBodyInst,
-    vreg: u32
+    instruction: @ReductionBodyInst,
+    virtual_register: u32
 ) -> bool8 {
-    inst.in0_vreg == vreg || (inst.has_in1 && inst.in1_vreg == vreg)
+    instruction.in0_vreg == virtual_register || (instruction.has_in1 && instruction.in1_vreg == virtual_register)
 }
 
 machine scan_recurrence_rev_loop(
     body: @[ReductionBodyInst],
     remaining: u64,
     accumulator: u32,
-    normalize_inst_kind: u8,
+    normalize_instruction_kind: u8,
     normalize_tag: u8,
-    result_vreg: u32,
+    result_virtual_register: u32,
     normalized: bool8,
     found: bool8,
     update_id: u32,
-    term_vreg: u32
+    term_virtual_register: u32
 ) -> RecurrenceResult
     requires remaining <= body.length
     terminates by remaining
@@ -459,18 +473,18 @@ machine scan_recurrence_rev_loop(
                         found: true,
                         accumulator: accumulator,
                         update_inst_id: update_id,
-                        term_vreg: term_vreg,
+                        term_vreg: term_virtual_register,
                         normalize_kind: normalize_tag
                     },
                 false -> recurrence_fail()
             },
         false -> {
             let index: u64 = remaining - 1u64;
-            let bad_work_or_acc_def: bool8 = !body[index].work_only_claimed || (body[index].has_def && body[index].def_vreg == accumulator);
-            match bad_work_or_acc_def {
+            let bad_work_or_acc_definition: bool8 = !body[index].work_only_claimed || (body[index].has_def && body[index].def_vreg == accumulator);
+            match bad_work_or_acc_definition {
                 true -> recurrence_fail(),
                 false -> {
-                    let defines_result: bool8 = !found && body[index].has_def && body[index].def_vreg == result_vreg;
+                    let defines_result: bool8 = !found && body[index].has_def && body[index].def_vreg == result_virtual_register;
                     match defines_result {
                         true -> {
                             match {
@@ -480,7 +494,7 @@ machine scan_recurrence_rev_loop(
                                         body,
                                         index,
                                         accumulator,
-                                        normalize_inst_kind,
+                                        normalize_instruction_kind,
                                         normalize_tag,
                                         body[index].in0_vreg,
                                         normalized,
@@ -488,13 +502,13 @@ machine scan_recurrence_rev_loop(
                                         0u32,
                                         0u32
                                     ),
-                                body[index].kind == normalize_inst_kind && !normalized && inst_uses_vreg(@body[index], accumulator) -> recurrence_fail(),
-                                body[index].kind == normalize_inst_kind && !normalized ->
+                                body[index].kind == normalize_instruction_kind && !normalized && inst_uses_vreg(@body[index], accumulator) -> recurrence_fail(),
+                                body[index].kind == normalize_instruction_kind && !normalized ->
                                     scan_recurrence_rev_loop(
                                         body,
                                         index,
                                         accumulator,
-                                        normalize_inst_kind,
+                                        normalize_instruction_kind,
                                         normalize_tag,
                                         body[index].in0_vreg,
                                         true,
@@ -516,9 +530,9 @@ machine scan_recurrence_rev_loop(
                                                 body,
                                                 index,
                                                 accumulator,
-                                                normalize_inst_kind,
+                                                normalize_instruction_kind,
                                                 normalize_tag,
-                                                result_vreg,
+                                                result_virtual_register,
                                                 true,
                                                 true,
                                                 body[index].inst_id,
@@ -538,13 +552,13 @@ machine scan_recurrence_rev_loop(
                                         body,
                                         index,
                                         accumulator,
-                                        normalize_inst_kind,
+                                        normalize_instruction_kind,
                                         normalize_tag,
-                                        result_vreg,
+                                        result_virtual_register,
                                         normalized,
                                         found,
                                         update_id,
-                                        term_vreg
+                                        term_virtual_register
                                     )
                             }
                     }
@@ -579,7 +593,7 @@ public machine recognize_reduction_recurrence_with_scratch(
             match !acc_ok {
                 true -> recurrence_fail(),
                 false -> {
-                    let norm_inst: u8 = match acc_is_signed {
+                    let norm_instruction: u8 = match acc_is_signed {
                         true -> RED_INST_SIGN_EXTEND_I32,
                         false -> RED_INST_ZERO_EXTEND_U32
                     };
@@ -587,7 +601,7 @@ public machine recognize_reduction_recurrence_with_scratch(
                         true -> NORM_SIGN_EXTEND_I32,
                         false -> NORM_ZERO_EXTEND_U32
                     };
-                    scan_recurrence_rev_loop(body, body.length, carried.accumulator, norm_inst, norm_tag, carried.result_vreg, false, false, 0u32, 0u32)
+                    scan_recurrence_rev_loop(body, body.length, carried.accumulator, norm_instruction, norm_tag, carried.result_vreg, false, false, 0u32, 0u32)
                 }
             }
         }
@@ -597,21 +611,21 @@ public machine recognize_reduction_recurrence_with_scratch(
 
 machine leaves_valid_loop(
     dag: @[ReductionDagNodeSpec],
-    leaf_len: u64,
+    leaf_length: u64,
     index: u64,
     seen_load: bool8
 ) -> bool8
-    requires leaf_len <= dag.length && index <= leaf_len
-    terminates by leaf_len - index
+    requires leaf_length <= dag.length && index <= leaf_length
+    terminates by leaf_length - index
 {
-    let outcome: bool8 = match index < leaf_len {
+    let outcome: bool8 = match index < leaf_length {
         false -> seen_load,
         true ->
             match dag[index].kind == RED_NODE_LOAD {
-                true -> leaves_valid_loop(dag, leaf_len, index + 1u64, true),
+                true -> leaves_valid_loop(dag, leaf_length, index + 1u64, true),
                 false ->
                     match dag[index].kind == RED_NODE_BROADCAST {
-                        true -> leaves_valid_loop(dag, leaf_len, index + 1u64, seen_load),
+                        true -> leaves_valid_loop(dag, leaf_length, index + 1u64, seen_load),
                         false -> false
                     }
             }
@@ -621,43 +635,43 @@ machine leaves_valid_loop(
 
 machine leaves_use_base_loop(
     dag: @[ReductionDagNodeSpec],
-    leaf_len: u64,
-    defined_vreg: u32,
+    leaf_length: u64,
+    defined_virtual_register: u32,
     index: u64
 ) -> bool8
-    requires leaf_len <= dag.length && index <= leaf_len
-    terminates by leaf_len - index
+    requires leaf_length <= dag.length && index <= leaf_length
+    terminates by leaf_length - index
 {
-    let outcome: bool8 = match index < leaf_len {
+    let outcome: bool8 = match index < leaf_length {
         false -> false,
         true ->
-            match dag[index].kind == RED_NODE_LOAD && dag[index].base_root_vreg == defined_vreg {
+            match dag[index].kind == RED_NODE_LOAD && dag[index].base_root_vreg == defined_virtual_register {
                 true -> true,
-                false -> leaves_use_base_loop(dag, leaf_len, defined_vreg, index + 1u64)
+                false -> leaves_use_base_loop(dag, leaf_length, defined_virtual_register, index + 1u64)
             }
     };
     outcome
 }
 
 machine header_conflicts_loop(
-    header_defs: @[HeaderDefSpec],
+    header_definitions: @[HeaderDefSpec],
     dag: @[ReductionDagNodeSpec],
-    leaf_len: u64,
+    leaf_length: u64,
     accumulator: u32,
     reloads: u64,
     index: u64
 ) -> bool8
-    requires leaf_len <= dag.length && index <= header_defs.length
-    terminates by header_defs.length - index
+    requires leaf_length <= dag.length && index <= header_definitions.length
+    terminates by header_definitions.length - index
 {
-    let outcome: bool8 = match index < header_defs.length {
+    let outcome: bool8 = match index < header_definitions.length {
         false -> false,
         true -> {
-            let depth: u32 = header_defs[index].def_vreg;
-            let conflict: bool8 = depth == accumulator || (header_defs[index].position >= reloads && leaves_use_base_loop(dag, leaf_len, depth, 0u64));
+            let depth: u32 = header_definitions[index].def_vreg;
+            let conflict: bool8 = depth == accumulator || (header_definitions[index].position >= reloads && leaves_use_base_loop(dag, leaf_length, depth, 0u64));
             match conflict {
                 true -> true,
-                false -> header_conflicts_loop(header_defs, dag, leaf_len, accumulator, reloads, index + 1u64)
+                false -> header_conflicts_loop(header_definitions, dag, leaf_length, accumulator, reloads, index + 1u64)
             }
         }
     };
@@ -665,14 +679,14 @@ machine header_conflicts_loop(
 }
 
 machine finish_fail(
-    dag_len: u64
+    dag_length: u64
 ) -> ReductionFinishResult {
     ReductionFinishResult {
         ok: false,
         input_idx: 0u64,
         has_multiplier: false,
         multiplier_idx: 0u64,
-        new_dag_len: dag_len
+        new_dag_len: dag_length
     }
 }
 
@@ -712,11 +726,11 @@ public machine finish_reduction_into(
                     match !mul_shape_ok {
                         true -> finish_fail(dag_len),
                         false -> {
-                            let leaf_len: u64 = root;
-                            match leaves_valid_loop(dag, leaf_len, 0u64, false) && !header_conflicts_loop(
+                            let leaf_length: u64 = root;
+                            match leaves_valid_loop(dag, leaf_length, 0u64, false) && !header_conflicts_loop(
                                     header_defs,
                                     dag,
-                                    leaf_len,
+                                    leaf_length,
                                     accumulator,
                                     reloads,
                                     0u64
@@ -727,7 +741,7 @@ public machine finish_reduction_into(
                                         input_idx: dag[root].lhs,
                                         has_multiplier: true,
                                         multiplier_idx: dag[root].rhs,
-                                        new_dag_len: leaf_len
+                                        new_dag_len: leaf_length
                                     },
                                 false -> finish_fail(dag_len)
                             }

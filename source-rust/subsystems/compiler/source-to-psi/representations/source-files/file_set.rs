@@ -256,11 +256,11 @@ impl FileSet {
 
     #[inline]
     fn active_spill_len(&self) -> usize {
-        let mut len = self.spill_words.len();
-        while len > 0 && self.spill_words[len - 1] == 0 {
-            len -= 1;
+        let mut spill_word_count = self.spill_words.len();
+        while spill_word_count > 0 && self.spill_words[spill_word_count - 1] == 0 {
+            spill_word_count -= 1;
         }
-        len
+        spill_word_count
     }
 
     #[inline]
@@ -288,9 +288,10 @@ impl PartialEq for FileSet {
         if self.inline_words != other.inline_words {
             return false;
         }
-        let lhs_len = self.active_spill_len();
-        let rhs_len = other.active_spill_len();
-        lhs_len == rhs_len && self.spill_words[..lhs_len] == other.spill_words[..rhs_len]
+        let left_length = self.active_spill_len();
+        let right_length = other.active_spill_len();
+        left_length == right_length
+            && self.spill_words[..left_length] == other.spill_words[..right_length]
     }
 }
 

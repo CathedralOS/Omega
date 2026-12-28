@@ -23,8 +23,8 @@ public data ProvenanceTestFn = machine(bufs: @mutable ProvenanceTestBufs) crashe
 public machine with_provenance_bufs<const Test: ProvenanceTestFn>()
     crashes? Trap
 {
-    mutable bufs: ProvenanceTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: ProvenanceTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -152,33 +152,33 @@ public machine test_inlined_provenance_tracks_origin_and_transitive_obligations(
     // Leaf instruction in machine 3 carries obligation 41; middle carries obligation 22.
     let leaf_obs: [u32; 1] = [41u32];
     let empty_nested: [|prov|::InlinedObligation; 0] = [];
-    let mid_res: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
+    let mid_result: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
         @mutable bufs.middle_inlined[..],
         0u64,
         @leaf_obs[..],
         @empty_nested[..],
         3u64
     );
-    require_true(mid_res.ok && mid_res.count == 1u64);
+    require_true(mid_result.ok && mid_result.count == 1u64);
     require_true(bufs.middle_inlined[0u64].machine_id == 3u64 && bufs.middle_inlined[0u64].obligation_id == 41u32);
 
     // Inline middle (machine 2, own obligation 22 + nested (3, 41)) into root:
     // both (2, 22) and (3, 41) survive.
     let mid_obs: [u32; 1] = [22u32];
-    let root_res: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
+    let root_result: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
         @mutable bufs.inlined[..],
         0u64,
         @mid_obs[..],
         @bufs.middle_inlined[0u64..1u64],
         2u64
     );
-    require_true(root_res.ok && root_res.count == 2u64);
+    require_true(root_result.ok && root_result.count == 2u64);
     require_true(bufs.inlined[0u64].machine_id == 2u64 && bufs.inlined[0u64].obligation_id == 22u32);
     require_true(bufs.inlined[1u64].machine_id == 3u64 && bufs.inlined[1u64].obligation_id == 41u32);
 
     // Deduplication: pushing an already-recorded inlined obligation is a no-op.
-    let dup_res: |prov|::AttachInlinedResult = |prov|::prov_push_inlined_obligation_slice(@mutable bufs.inlined[..], 2u64, 3u64, 41u32);
-    require_true(dup_res.ok && dup_res.count == 2u64);
+    let dup_result: |prov|::AttachInlinedResult = |prov|::prov_push_inlined_obligation_slice(@mutable bufs.inlined[..], 2u64, 3u64, 41u32);
+    require_true(dup_result.ok && dup_result.count == 2u64);
 }
 
 public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
@@ -202,9 +202,9 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     ops[71u64] = 100u32;
     edges[0u64] = 271u32;
     edges[71u64] = 200u32;
-    let tmp_w: |prov|::WorkSettlement = work[0u64];
+    let temporary_w: |prov|::WorkSettlement = work[0u64];
     work[0u64] = work[71u64];
-    work[71u64] = tmp_w;
+    work[71u64] = temporary_w;
     require_true(|prog_ep|::prog_provenance_work_settles_slices(@ops[..], 72u64, @edges[..], 72u64, @work[..], 72u64));
 
     // Restore sorted order for focused negative twins.
@@ -275,14 +275,15 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
         match index < 72u64 {
             false -> {},
             true -> {
-                let op_id: u32 = (100u64 + index) as u32;
+                let operation_id: u32 = (100u64 + index) as u32;
                 let edge_id: u32 = (200u64 + index) as u32;
-                ops[index] = op_id;
+                ops[index] = operation_id;
                 edges[index] = edge_id;
                 // First 36 settle operations, next 36 settle edges -> strictly ascending `(kind, id)`.
                 work[index] = match index < 36u64 {
-                    true -> |prov|::WorkSettlement {
-                            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: op_id },
+                    true ->
+                        |prov|::WorkSettlement {
+                            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: operation_id },
                             units: index + 1u64
                         },
                     false -> |prov|::WorkSettlement {

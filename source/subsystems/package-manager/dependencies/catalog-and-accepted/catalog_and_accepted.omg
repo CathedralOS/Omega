@@ -4,24 +4,24 @@
 // - `accepted_source_admission.omg` — accepted locked source admission rules
 // - `catalog_validation.omg`        — dependency catalog validation
 
-use accepted_source_admission.omg as asa;
-use catalog_validation.omg as cv;
+use accepted_source_admission.omg;
+use catalog_validation.omg;
 
 public machine catalog_and_accepted_admit_locked_build_activation_in_slice(
-    pkgs: @[|asa|::LockedPackageRow],
-    pkg_len: u64,
+    pkgs: @[|accepted_source_admission|::LockedPackageRow],
+    package_length: u64,
     origin_lineage: u64,
     origin_nav: u64,
     origin_resolution: u64
 ) -> u64 {
-    |asa|::admit_locked_build_activation_in_slice(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution)
+    |accepted_source_admission|::admit_locked_build_activation_in_slice(pkgs, package_length, origin_lineage, origin_nav, origin_resolution)
 }
 
 public machine catalog_and_accepted_admit_locked_source_request_in_slice(
-    pkgs: @[|asa|::LockedPackageRow],
-    pkg_len: u64,
-    edges: @[|asa|::LockedEdgeRow],
-    edge_len: u64,
+    pkgs: @[|accepted_source_admission|::LockedPackageRow],
+    package_length: u64,
+    edges: @[|accepted_source_admission|::LockedEdgeRow],
+    edge_length: u64,
     root_key: u64,
     is_main_graph: bool8,
     actual_key: u64,
@@ -32,11 +32,11 @@ public machine catalog_and_accepted_admit_locked_source_request_in_slice(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    |asa|::admit_locked_source_request_in_slice(
+    |accepted_source_admission|::admit_locked_source_request_in_slice(
         pkgs,
-        pkg_len,
+        package_length,
         edges,
-        edge_len,
+        edge_length,
         root_key,
         is_main_graph,
         actual_key,
@@ -50,12 +50,12 @@ public machine catalog_and_accepted_admit_locked_source_request_in_slice(
 }
 
 public machine catalog_and_accepted_admit_locked_issued_source_request_in_slice(
-    pkgs: @[|asa|::LockedPackageRow],
-    pkg_len: u64,
-    edges: @[|asa|::LockedEdgeRow],
-    edge_len: u64,
-    cats: @[|asa|::LockedCatalogRow],
-    cat_len: u64,
+    pkgs: @[|accepted_source_admission|::LockedPackageRow],
+    package_length: u64,
+    edges: @[|accepted_source_admission|::LockedEdgeRow],
+    edge_length: u64,
+    cats: @[|accepted_source_admission|::LockedCatalogRow],
+    cat_length: u64,
     root_key: u64,
     allows_mutable_root: bool8,
     origin_lineage: u64,
@@ -65,13 +65,13 @@ public machine catalog_and_accepted_admit_locked_issued_source_request_in_slice(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    |asa|::admit_locked_issued_source_request_in_slice(
+    |accepted_source_admission|::admit_locked_issued_source_request_in_slice(
         pkgs,
-        pkg_len,
+        package_length,
         edges,
-        edge_len,
+        edge_length,
         cats,
-        cat_len,
+        cat_length,
         root_key,
         allows_mutable_root,
         origin_lineage,
@@ -84,22 +84,22 @@ public machine catalog_and_accepted_admit_locked_issued_source_request_in_slice(
 }
 
 public machine catalog_and_accepted_validate_catalog_dependencies_with_scratch(
-    deps: @[|cv|::CatalogDepRow],
-    dep_len: u64,
-    sources: @[|cv|::SourceCustodyEntry],
-    src_len: u64,
+    deps: @[|catalog_validation|::CatalogDepRow],
+    dep_length: u64,
+    sources: @[|catalog_validation|::SourceCustodyEntry],
+    source_length: u64,
     subject_target: u64,
     subject_pkgs: u64,
     subject_reqs: u64,
     max_pkgs: u64,
     max_reqs: u64,
-    sorted_sources_scratch: @mutable [|cv|::SourceCustodyEntry]
+    sorted_sources_scratch: @mutable [|catalog_validation|::SourceCustodyEntry]
 ) -> u64 {
-    |cv|::validate_catalog_dependencies_with_scratch(
+    |catalog_validation|::validate_catalog_dependencies_with_scratch(
         deps,
-        dep_len,
+        dep_length,
         sources,
-        src_len,
+        source_length,
         subject_target,
         subject_pkgs,
         subject_reqs,
@@ -110,11 +110,11 @@ public machine catalog_and_accepted_validate_catalog_dependencies_with_scratch(
 }
 
 public machine catalog_and_accepted_project_catalog_dependencies_with_scratch(
-    observations: @[|cv|::ProjectedCatalogDependency],
+    observations: @[|catalog_validation|::ProjectedCatalogDependency],
     observation_count: u64,
     maximum_dependency_requests: u64,
-    staging_scratch: @mutable [|cv|::ProjectedCatalogDependency],
-    projected: @mutable [|cv|::ProjectedCatalogDependency]
-) -> |cv|::CatalogProjectionSummary {
-    |cv|::project_catalog_dependencies_with_scratch(observations, observation_count, maximum_dependency_requests, staging_scratch, projected)
+    staging_scratch: @mutable [|catalog_validation|::ProjectedCatalogDependency],
+    projected: @mutable [|catalog_validation|::ProjectedCatalogDependency]
+) -> |catalog_validation|::CatalogProjectionSummary {
+    |catalog_validation|::project_catalog_dependencies_with_scratch(observations, observation_count, maximum_dependency_requests, staging_scratch, projected)
 }

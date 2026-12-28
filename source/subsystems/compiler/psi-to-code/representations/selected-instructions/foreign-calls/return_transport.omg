@@ -231,8 +231,8 @@ public machine transport_header_has_restore(
 
 machine invalid_return_transport_header(
 ) -> ReturnTransportHeader {
-    mutable out: ReturnTransportHeader;
-    out
+    mutable output: ReturnTransportHeader;
+    output
 }
 
 machine slot_eq(
@@ -472,13 +472,13 @@ machine find_unique_instruction_by_id_slice(
         instruction_id: u32,
         index: u64,
         found: bool8,
-        found_pos: u64
+        found_position: u64
     ) -> LookupU64
         requires index <= instructions.length
         terminates by instructions.length - index
     {
         let outcome: LookupU64 = match index < instructions.length {
-            false -> LookupU64 { found: found, value: found_pos },
+            false -> LookupU64 { found: found, value: found_position },
             true ->
                 match instructions[index].id == instruction_id {
                     true ->
@@ -486,7 +486,7 @@ machine find_unique_instruction_by_id_slice(
                             true -> LookupU64 { found: false, value: 0u64 },
                             false -> loop (instructions, instruction_id, index + 1u64, true, index)
                         },
-                    false -> loop (instructions, instruction_id, index + 1u64, found, found_pos)
+                    false -> loop (instructions, instruction_id, index + 1u64, found, found_position)
                 }
         };
         outcome
@@ -526,8 +526,8 @@ machine operands_clean_for_copy(
         let outcome: bool8 = match index < instruction.operand_count {
             false -> true,
             true -> {
-                let operation: RegisterOperand = instruction.operands[index];
-                match operation.has_fixed_view || operation.has_tied_to || operation.early_clobber {
+                let operand: RegisterOperand = instruction.operands[index];
+                match operand.has_fixed_view || operand.has_tied_to || operand.early_clobber {
                     true -> false,
                     false -> loop (instruction, index + 1u64)
                 }
@@ -624,18 +624,18 @@ machine float_transfer_slice(
         ) {
         false -> false,
         true -> {
-            let data_op: RegisterOperand = instruction.operands[0u64];
-            let scratch_op: RegisterOperand = instruction.operands[1u64];
-            let data_idx: u64 = data_op.virtual_register as u64;
-            let scratch_idx: u64 = scratch_op.virtual_register as u64;
-            match data_idx < virtual_registers.length && scratch_idx < virtual_registers.length {
+            let data_operand: RegisterOperand = instruction.operands[0u64];
+            let scratch_operand: RegisterOperand = instruction.operands[1u64];
+            let data_index: u64 = data_operand.virtual_register as u64;
+            let scratch_index: u64 = scratch_operand.virtual_register as u64;
+            match data_index < virtual_registers.length && scratch_index < virtual_registers.length {
                 false -> false,
                 true -> {
-                    let data_val: VirtualRegister = virtual_registers[data_idx];
-                    let temp_val: VirtualRegister = virtual_registers[scratch_idx];
-                    data_val.class == data_op.class && temp_val.class == scratch_op.class && data_val.scalar_type == SCALAR_TYPE_IEEE_FLOAT && data_val.id != temp_val.id
-                        && temp_val.origin.kind == ORIGIN_INSTRUCTION_SCRATCH && temp_val.origin.instruction == instruction.id && temp_val.origin.operand == 1u32
-                        && !has_memory_access_slice(memory_access_instructions, instruction.id)
+                    let data_value: VirtualRegister = virtual_registers[data_index];
+                    let temporary_value: VirtualRegister = virtual_registers[scratch_index];
+                    data_value.class == data_operand.class && temporary_value.class == scratch_operand.class && data_value.scalar_type == SCALAR_TYPE_IEEE_FLOAT
+                        && data_value.id != temporary_value.id && temporary_value.origin.kind == ORIGIN_INSTRUCTION_SCRATCH && temporary_value.origin.instruction == instruction.id
+                        && temporary_value.origin.operand == 1u32 && !has_memory_access_slice(memory_access_instructions, instruction.id)
                 }
             }
         }
@@ -655,8 +655,8 @@ machine find_last_slot_write_slice(
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
             let index: u64 = before - 1u64;
-            let inst: @SelectedInstruction = @instructions[index];
-            match slot_eq(writes_frame_slot(inst), slot) {
+            let instruction: @SelectedInstruction = @instructions[index];
+            match slot_eq(writes_frame_slot(instruction), slot) {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_last_slot_write_slice(instructions, index, slot)
             }
@@ -744,39 +744,40 @@ machine private_transport_slice(
                             match valid_shape {
                                 false -> false,
                                 true -> {
-                                    let reg_id: u32 = instruction.slot.register;
-                                    let reg_idx: u64 = reg_id as u64;
-                                    let out_op: RegisterOperand = instruction.operands[0u64];
-                                    let out_idx: u64 = out_op.virtual_register as u64;
-                                    match reg_idx < virtual_registers.length && out_idx < virtual_registers.length {
+                                    let register_id: u32 = instruction.slot.register;
+                                    let register_index: u64 = register_id as u64;
+                                    let output_operand: RegisterOperand = instruction.operands[0u64];
+                                    let output_index: u64 = output_operand.virtual_register as u64;
+                                    match register_index < virtual_registers.length && output_index < virtual_registers.length {
                                         false -> false,
                                         true -> {
                                             let last_write: LookupU64 = find_last_slot_write_slice(instructions, position, instruction.slot);
                                             let victim_lookup: LookupU32 = match last_write.found {
-                                                false -> LookupU32 { found: true, value: reg_id },
+                                                false -> LookupU32 { found: true, value: register_id },
                                                 true -> {
-                                                    let store_pos: u64 = last_write.value;
-                                                    match store_pos < position {
+                                                    let store_position: u64 = last_write.value;
+                                                    match store_position < position {
                                                         false -> LookupU32 { found: false, value: 0u32 },
                                                         true -> {
-                                                            let store_inst: @SelectedInstruction = @instructions[store_pos];
+                                                            let store_instruction: @SelectedInstruction = @instructions[store_position];
                                                             let kind_ok: bool8 = match is_float {
-                                                                true -> store_inst.kind == KIND_STORE_FLOAT64_FRAME,
-                                                                false -> store_inst.kind == KIND_STORE64
+                                                                true -> store_instruction.kind == KIND_STORE_FLOAT64_FRAME,
+                                                                false -> store_instruction.kind == KIND_STORE64
                                                             };
                                                             match kind_ok && private_transport_leaf_slice(
                                                                     virtual_registers,
                                                                     local_storage_slots,
                                                                     memory_access_instructions,
-                                                                    store_inst,
+                                                                    store_instruction,
                                                                     rows
-                                                                ) && !has_memory_access_slice(memory_access_instructions, store_inst.id) && store_inst.operand_count >= 1u64 {
+                                                                ) && !has_memory_access_slice(memory_access_instructions, store_instruction.id)
+                                                                    && store_instruction.operand_count >= 1u64 {
                                                                 false -> LookupU32 { found: false, value: 0u32 },
                                                                 true -> {
-                                                                    let in_op: RegisterOperand = store_inst.operands[0u64];
-                                                                    let src_idx: u64 = in_op.virtual_register as u64;
-                                                                    match src_idx < virtual_registers.length && in_op.class == virtual_registers[src_idx].class {
-                                                                        true -> LookupU32 { found: true, value: in_op.virtual_register },
+                                                                    let in_operand: RegisterOperand = store_instruction.operands[0u64];
+                                                                    let source_index: u64 = in_operand.virtual_register as u64;
+                                                                    match source_index < virtual_registers.length && in_operand.class == virtual_registers[source_index].class {
+                                                                        true -> LookupU32 { found: true, value: in_operand.virtual_register },
                                                                         false -> LookupU32 { found: false, value: 0u32 }
                                                                     }
                                                                 }
@@ -788,16 +789,17 @@ machine private_transport_slice(
                                             match victim_lookup.found {
                                                 false -> false,
                                                 true -> {
-                                                    let victim_idx: u64 = victim_lookup.value as u64;
-                                                    match victim_idx < virtual_registers.length {
+                                                    let victim_index: u64 = victim_lookup.value as u64;
+                                                    match victim_index < virtual_registers.length {
                                                         false -> false,
                                                         true -> {
-                                                            let victim: VirtualRegister = virtual_registers[victim_idx];
-                                                            let reloaded: VirtualRegister = virtual_registers[out_idx];
-                                                            let orig_inst: LookupU32 = origin_instruction(reloaded.origin);
-                                                            instruction.provenance.value_count == 0u64 && out_op.class == reloaded.class && reg_id != reloaded.id
-                                                                && victim.id != reloaded.id && victim.class == reloaded.class && victim.scalar_type == reloaded.scalar_type
-                                                                && victim.definition_site == reloaded.definition_site && orig_inst.found && orig_inst.value == instruction.id
+                                                            let victim: VirtualRegister = virtual_registers[victim_index];
+                                                            let reloaded: VirtualRegister = virtual_registers[output_index];
+                                                            let original_instruction: LookupU32 = origin_instruction(reloaded.origin);
+                                                            instruction.provenance.value_count == 0u64 && output_operand.class == reloaded.class
+                                                                && register_id != reloaded.id && victim.id != reloaded.id && victim.class == reloaded.class
+                                                                && victim.scalar_type == reloaded.scalar_type && victim.definition_site == reloaded.definition_site
+                                                                && original_instruction.found && original_instruction.value == instruction.id
                                                                 && restates_spill(victim.origin, reloaded.origin) && !has_memory_access_slice(
                                                                 memory_access_instructions,
                                                                 instruction.id
@@ -820,27 +822,30 @@ machine private_transport_slice(
                                             && instruction.clobber_count == 0u64 {
                                         false -> false,
                                         true -> {
-                                            let addr_reg: u32 = instruction.operands[0u64].virtual_register;
-                                            let addr_idx: u64 = addr_reg as u64;
-                                            match addr_idx < virtual_registers.length {
+                                            let address_register: u32 = instruction.operands[0u64].virtual_register;
+                                            let address_index: u64 = address_register as u64;
+                                            match address_index < virtual_registers.length {
                                                 false -> false,
                                                 true -> {
-                                                    let addr_val: VirtualRegister = virtual_registers[addr_idx];
-                                                    match addr_val.origin.kind == ORIGIN_SPILL_ADDRESS {
+                                                    let address_value: VirtualRegister = virtual_registers[address_index];
+                                                    match address_value.origin.kind == ORIGIN_SPILL_ADDRESS {
                                                         false -> false,
                                                         true -> {
-                                                            let pos_lookup: LookupU64 = instruction_index_slice(instructions, addr_val.origin.instruction);
-                                                            match pos_lookup.found && pos_lookup.value < position {
+                                                            let position_lookup: LookupU64 = instruction_index_slice(
+                                                                instructions,
+                                                                address_value.origin.instruction
+                                                            );
+                                                            match position_lookup.found && position_lookup.value < position {
                                                                 false -> false,
                                                                 true -> {
-                                                                    let addr_pos: u64 = pos_lookup.value;
-                                                                    let addr_inst: @SelectedInstruction = @instructions[addr_pos];
-                                                                    addr_inst.operand_count >= 1u64 && addr_inst.operands[0u64].virtual_register == addr_reg
+                                                                    let address_position: u64 = position_lookup.value;
+                                                                    let address_instruction: @SelectedInstruction = @instructions[address_position];
+                                                                    address_instruction.operand_count >= 1u64 && address_instruction.operands[0u64].virtual_register == address_register
                                                                         && private_transport_leaf_slice(
                                                                         virtual_registers,
                                                                         local_storage_slots,
                                                                         memory_access_instructions,
-                                                                        addr_inst,
+                                                                        address_instruction,
                                                                         rows
                                                                     )
                                                                 }
@@ -865,18 +870,18 @@ machine check_private_copy_slice(
     let outcome: bool8 = match instruction.operand_count == 2u64 {
         false -> false,
         true -> {
-            let in_op: RegisterOperand = instruction.operands[0u64];
-            let out_op: RegisterOperand = instruction.operands[1u64];
-            let in_idx: u64 = in_op.virtual_register as u64;
-            let out_idx: u64 = out_op.virtual_register as u64;
-            match in_idx < virtual_registers.length && out_idx < virtual_registers.length {
+            let in_operand: RegisterOperand = instruction.operands[0u64];
+            let output_operand: RegisterOperand = instruction.operands[1u64];
+            let in_index: u64 = in_operand.virtual_register as u64;
+            let output_index: u64 = output_operand.virtual_register as u64;
+            match in_index < virtual_registers.length && output_index < virtual_registers.length {
                 false -> false,
                 true -> {
-                    let in_val: VirtualRegister = virtual_registers[in_idx];
-                    let out_val: VirtualRegister = virtual_registers[out_idx];
-                    in_op.access == ACCESS_USE && out_op.access == ACCESS_DEF && in_val.scalar_type == out_val.scalar_type && in_val.class == out_val.class
-                        && instruction.implicit_use_count == 0u64 && instruction.implicit_def_count == 0u64 && instruction.clobber_count == 0u64
-                        && operands_clean_for_copy(instruction)
+                    let in_value: VirtualRegister = virtual_registers[in_index];
+                    let output_value: VirtualRegister = virtual_registers[output_index];
+                    in_operand.access == ACCESS_USE && output_operand.access == ACCESS_DEF && in_value.scalar_type == output_value.scalar_type
+                        && in_value.class == output_value.class && instruction.implicit_use_count == 0u64 && instruction.implicit_def_count == 0u64
+                        && instruction.clobber_count == 0u64 && operands_clean_for_copy(instruction)
                 }
             }
         }
@@ -892,11 +897,11 @@ machine check_private_frame_address_slice(
     let outcome: bool8 = match instruction.operand_count == 1u64 && instruction.provenance.value_count == 0u64 && instruction.operands[0u64].access == ACCESS_DEF {
         false -> false,
         true -> {
-            let out_idx: u64 = instruction.operands[0u64].virtual_register as u64;
-            match out_idx < virtual_registers.length {
+            let output_index: u64 = instruction.operands[0u64].virtual_register as u64;
+            match output_index < virtual_registers.length {
                 false -> false,
                 true -> {
-                    let value: VirtualRegister = virtual_registers[out_idx];
+                    let value: VirtualRegister = virtual_registers[output_index];
                     value.origin.kind == ORIGIN_SPILL_ADDRESS && value.origin.instruction == instruction.id && word_spill_slice(
                         local_storage_slots,
                         instruction.slot
@@ -957,8 +962,8 @@ machine instruction_defines_register(
         let outcome: bool8 = match index < instruction.operand_count {
             false -> false,
             true -> {
-                let operation: RegisterOperand = instruction.operands[index];
-                match operation.virtual_register == register && operation.access == ACCESS_DEF {
+                let operand: RegisterOperand = instruction.operands[index];
+                match operand.virtual_register == register && operand.access == ACCESS_DEF {
                     true -> true,
                     false -> loop (instruction, register, index + 1u64)
                 }
@@ -1000,13 +1005,13 @@ machine find_unique_boundary_result_slot_slice(
         operation: u32,
         index: u64,
         found: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> LookupU64
         requires index <= local_storage_slots.length
         terminates by local_storage_slots.length - index
     {
         let outcome: LookupU64 = match index < local_storage_slots.length {
-            false -> LookupU64 { found: found, value: found_idx },
+            false -> LookupU64 { found: found, value: found_index },
             true -> {
                 let slot: LocalStorageSlot = local_storage_slots[index];
                 match slot.local_kind == LOCAL_SLOT_BOUNDARY_RESULT && slot.operation == operation {
@@ -1015,7 +1020,7 @@ machine find_unique_boundary_result_slot_slice(
                             true -> LookupU64 { found: false, value: 0u64 },
                             false -> loop (local_storage_slots, operation, index + 1u64, true, index)
                         },
-                    false -> loop (local_storage_slots, operation, index + 1u64, found, found_idx)
+                    false -> loop (local_storage_slots, operation, index + 1u64, found, found_index)
                 }
             }
         };
@@ -1027,7 +1032,7 @@ machine validate_indirect_destination_op_slice(
     virtual_registers: @[VirtualRegister],
     local_storage_slots: @[LocalStorageSlot],
     instructions: @[SelectedInstruction],
-    last_op: RegisterOperand,
+    last_operand: RegisterOperand,
     record: @SelectedNormalizedForeignCall,
     call_position: u64
 ) -> bool8 {
@@ -1042,9 +1047,10 @@ machine validate_indirect_destination_op_slice(
                 false -> false,
                 true -> {
                     let slot: LocalStorageSlot = local_storage_slots[slot_lookup.value];
-                    match slot.byte_size == record.scalar_byte_size && slot.alignment == record.scalar_alignment && last_op.access == ACCESS_USE {
+                    match slot.byte_size == record.scalar_byte_size && slot.alignment == record.scalar_alignment && last_operand.access == ACCESS_USE {
                         false -> false,
-                        true -> trace_pointer(virtual_registers, instructions, operation, record.scalar_source_value, last_op.virtual_register, call_position)
+                        true ->
+                            trace_pointer(virtual_registers, instructions, operation, record.scalar_source_value, last_operand.virtual_register, call_position)
                     }
                 }
             }
@@ -1063,29 +1069,29 @@ machine validate_indirect_destination_op_slice(
         requires before <= instructions.length
         terminates by before
     {
-        let def_lookup: LookupU64 = find_last_def_slice(instructions, before, pointer);
-        let outcome: bool8 = match def_lookup.found && def_lookup.value < before {
+        let definition_lookup: LookupU64 = find_last_def_slice(instructions, before, pointer);
+        let outcome: bool8 = match definition_lookup.found && definition_lookup.value < before {
             false -> false,
             true -> {
-                let position: u64 = def_lookup.value;
+                let position: u64 = definition_lookup.value;
                 let definition: @SelectedInstruction = @instructions[position];
-                let addr: LookupU32 = result_buffer_address_slice(virtual_registers, definition, operation, source_value);
-                match addr.found && addr.value == pointer {
+                let address: LookupU32 = result_buffer_address_slice(virtual_registers, definition, operation, source_value);
+                match address.found && address.value == pointer {
                     true -> true,
                     false ->
                         match definition.operand_count == 2u64 && definition.kind == KIND_COPY_I64 && definition.operands[0u64].access == ACCESS_USE
                                 && definition.operands[1u64].virtual_register == pointer {
                             false -> false,
                             true -> {
-                                let in_reg: u32 = definition.operands[0u64].virtual_register;
-                                let in_idx: u64 = in_reg as u64;
-                                let ptr_idx: u64 = pointer as u64;
-                                match in_idx < virtual_registers.length && ptr_idx < virtual_registers.length {
+                                let in_register: u32 = definition.operands[0u64].virtual_register;
+                                let in_index: u64 = in_register as u64;
+                                let pointer_index: u64 = pointer as u64;
+                                match in_index < virtual_registers.length && pointer_index < virtual_registers.length {
                                     false -> false,
                                     true ->
-                                        match virtual_registers[in_idx].scalar_type == virtual_registers[ptr_idx].scalar_type {
+                                        match virtual_registers[in_index].scalar_type == virtual_registers[pointer_index].scalar_type {
                                             false -> false,
-                                            true -> trace_pointer(virtual_registers, instructions, operation, source_value, in_reg, position)
+                                            true -> trace_pointer(virtual_registers, instructions, operation, source_value, in_register, position)
                                         }
                                 }
                             }
@@ -1108,28 +1114,29 @@ machine copy_result_slice(
             && instruction.provenance.obligation_count == 0u64 && instruction.provenance.work_count == 0u64 && operands_clean_for_copy(instruction) {
         false -> LookupU32 { found: false, value: 0u32 },
         true -> {
-            let in_idx: u64 = instruction.operands[0u64].virtual_register as u64;
-            let out_reg: u32 = instruction.operands[1u64].virtual_register;
-            let out_idx: u64 = out_reg as u64;
-            match in_idx < virtual_registers.length && out_idx < virtual_registers.length {
+            let in_index: u64 = instruction.operands[0u64].virtual_register as u64;
+            let output_register: u32 = instruction.operands[1u64].virtual_register;
+            let output_index: u64 = output_register as u64;
+            match in_index < virtual_registers.length && output_index < virtual_registers.length {
                 false -> LookupU32 { found: false, value: 0u32 },
                 true -> {
-                    let in_val: VirtualRegister = virtual_registers[in_idx];
-                    let out_val: VirtualRegister = virtual_registers[out_idx];
-                    let origin_ok: bool8 = match in_val.origin.kind == ORIGIN_INSTRUCTION_RESULT {
+                    let in_value: VirtualRegister = virtual_registers[in_index];
+                    let output_value: VirtualRegister = virtual_registers[output_index];
+                    let origin_ok: bool8 = match in_value.origin.kind == ORIGIN_INSTRUCTION_RESULT {
                         true ->
-                            instruction.provenance.value_count == 1u64 && instruction.provenance.values[0u64] == in_val.origin.source_value && out_val.origin.kind == ORIGIN_INSTRUCTION_RESULT
-                                && out_val.origin.instruction == instruction.id && out_val.origin.source_value == in_val.origin.source_value,
+                            instruction.provenance.value_count == 1u64 && instruction.provenance.values[0u64] == in_value.origin.source_value
+                                && output_value.origin.kind == ORIGIN_INSTRUCTION_RESULT && output_value.origin.instruction == instruction.id
+                                && output_value.origin.source_value == in_value.origin.source_value,
                         false ->
-                            match in_val.origin.kind == ORIGIN_ABI_TRANSPORT {
+                            match in_value.origin.kind == ORIGIN_ABI_TRANSPORT {
                                 true ->
-                                    instruction.provenance.value_count == 0u64 && out_val.origin.kind == ORIGIN_ABI_TRANSPORT && out_val.origin.instruction == instruction.id
-                                        && out_val.origin.place == in_val.origin.place && out_val.origin.byte_offset == in_val.origin.byte_offset,
+                                    instruction.provenance.value_count == 0u64 && output_value.origin.kind == ORIGIN_ABI_TRANSPORT && output_value.origin.instruction == instruction.id
+                                        && output_value.origin.place == in_value.origin.place && output_value.origin.byte_offset == in_value.origin.byte_offset,
                                 false -> false
                             }
                     };
-                    match origin_ok && in_val.scalar_type == out_val.scalar_type && in_val.class == out_val.class && in_val.definition_site == out_val.definition_site {
-                        true -> LookupU32 { found: true, value: out_reg },
+                    match origin_ok && in_value.scalar_type == output_value.scalar_type && in_value.class == output_value.class && in_value.definition_site == output_value.definition_site {
+                        true -> LookupU32 { found: true, value: output_register },
                         false -> LookupU32 { found: false, value: 0u32 }
                     }
                 }
@@ -1162,33 +1169,36 @@ machine follow_copies_into_slice(
         virtual_registers: @[VirtualRegister],
         instructions: @[SelectedInstruction],
         cursor: u64,
-        result_registers_out: @mutable [u32],
+        result_registers_output: @mutable [u32],
         result_register_count: u64
     ) -> LookupU64
         requires cursor <= instructions.length
-        requires result_register_count <= result_registers_out.length
+        requires result_register_count <= result_registers_output.length
         terminates by instructions.length - cursor
     {
         let outcome: LookupU64 = match cursor < instructions.length {
             false -> LookupU64 { found: true, value: cursor },
             true -> {
-                let inst: @SelectedInstruction = @instructions[cursor];
-                match inst.operand_count >= 1u64 {
+                let instruction: @SelectedInstruction = @instructions[cursor];
+                match instruction.operand_count >= 1u64 {
                     false -> LookupU64 { found: true, value: cursor },
                     true -> {
-                        let frag: LookupU64 = find_u32_slice(@result_registers_out[0u64..result_register_count], inst.operands[0u64].virtual_register);
-                        match frag.found && frag.value < result_register_count {
+                        let fragment: LookupU64 = find_u32_slice(
+                            @result_registers_output[0u64..result_register_count],
+                            instruction.operands[0u64].virtual_register
+                        );
+                        match fragment.found && fragment.value < result_register_count {
                             false -> LookupU64 { found: true, value: cursor },
                             true -> {
-                                let next: LookupU32 = copy_result_slice(virtual_registers, inst, result_registers_out[frag.value]);
+                                let next: LookupU32 = copy_result_slice(virtual_registers, instruction, result_registers_output[fragment.value]);
                                 match next.found {
                                     false -> LookupU64 { found: true, value: cursor },
                                     true ->
-                                        match contains_u32_slice(@result_registers_out[0u64..result_register_count], next.value) {
+                                        match contains_u32_slice(@result_registers_output[0u64..result_register_count], next.value) {
                                             true -> LookupU64 { found: false, value: 0u64 },
                                             false -> {
-                                                result_registers_out[frag.value] = next.value;
-                                                step(virtual_registers, instructions, cursor + 1u64, result_registers_out, result_register_count)
+                                                result_registers_output[fragment.value] = next.value;
+                                                step(virtual_registers, instructions, cursor + 1u64, result_registers_output, result_register_count)
                                             }
                                         }
                                 }
@@ -1227,35 +1237,35 @@ machine collect_structural_registers_into_slice(
         placement_locations: @[ValueLocation],
         structural_place: u32,
         base: u64,
-        loc_count: u64,
+        location_count: u64,
         index: u64,
-        result_registers_out: @mutable [u32]
+        result_registers_output: @mutable [u32]
     ) -> bool8
-        requires loc_count <= placement_locations.length
-        requires loc_count <= result_registers_out.length
+        requires location_count <= placement_locations.length
+        requires location_count <= result_registers_output.length
         requires base <= call_operands.length
-        requires loc_count <= call_operands.length - base
-        requires index <= loc_count
-        terminates by loc_count - index
+        requires location_count <= call_operands.length - base
+        requires index <= location_count
+        terminates by location_count - index
     {
-        let outcome: bool8 = match index < loc_count {
+        let outcome: bool8 = match index < location_count {
             false -> true,
             true -> {
-                let loc: ValueLocation = placement_locations[index];
-                let out_op: RegisterOperand = call_operands[base + index];
-                let vreg_idx: u64 = out_op.virtual_register as u64;
-                match loc.kind == LOCATION_REGISTER && vreg_idx < virtual_registers.length {
+                let location: ValueLocation = placement_locations[index];
+                let output_operand: RegisterOperand = call_operands[base + index];
+                let virtual_register_index: u64 = output_operand.virtual_register as u64;
+                match location.kind == LOCATION_REGISTER && virtual_register_index < virtual_registers.length {
                     false -> false,
                     true -> {
-                        let value: VirtualRegister = virtual_registers[vreg_idx];
-                        match out_op.access == ACCESS_DEF && value.origin.kind == ORIGIN_ABI_TRANSPORT && value.origin.instruction == call_id
-                                && value.origin.place == structural_place && value.origin.byte_offset == loc.value_byte_offset && !contains_u32_slice(
-                                @result_registers_out[0u64..index],
-                                out_op.virtual_register
+                        let value: VirtualRegister = virtual_registers[virtual_register_index];
+                        match output_operand.access == ACCESS_DEF && value.origin.kind == ORIGIN_ABI_TRANSPORT && value.origin.instruction == call_id
+                                && value.origin.place == structural_place && value.origin.byte_offset == location.value_byte_offset && !contains_u32_slice(
+                                @result_registers_output[0u64..index],
+                                output_operand.virtual_register
                             ) {
                             false -> false,
                             true -> {
-                                result_registers_out[index] = out_op.virtual_register;
+                                result_registers_output[index] = output_operand.virtual_register;
                                 loop (
                                     virtual_registers,
                                     call_id,
@@ -1263,9 +1273,9 @@ machine collect_structural_registers_into_slice(
                                     placement_locations,
                                     structural_place,
                                     base,
-                                    loc_count,
+                                    location_count,
                                     index + 1u64,
-                                    result_registers_out
+                                    result_registers_output
                                 )
                             }
                         }
@@ -1344,7 +1354,7 @@ machine resolve_operation_call_into_slice(
     call_operands: @[RegisterOperand],
     call_position: u64,
     call_id: u32,
-    result_registers_out: @mutable [u32]
+    result_registers_output: @mutable [u32]
 ) -> ReturnTransportHeader
     requires call_position < instructions.length
 {
@@ -1370,20 +1380,20 @@ machine resolve_operation_call_into_slice(
         false ->
             match record.result_kind == RESULT_KIND_SCALAR {
                 true ->
-                    match call_operands.length >= 1u64 && result_registers_out.length >= 1u64 {
+                    match call_operands.length >= 1u64 && result_registers_output.length >= 1u64 {
                         false -> false,
                         true -> {
                             let output: RegisterOperand = call_operands[call_operands.length - 1u64];
-                            let vreg_idx: u64 = output.virtual_register as u64;
-                            match vreg_idx < virtual_registers.length {
+                            let virtual_register_index: u64 = output.virtual_register as u64;
+                            match virtual_register_index < virtual_registers.length {
                                 false -> false,
                                 true -> {
-                                    let item_value: VirtualRegister = virtual_registers[vreg_idx];
+                                    let item_value: VirtualRegister = virtual_registers[virtual_register_index];
                                     match output.access == ACCESS_DEF && item_value.scalar_type == record.scalar_type && item_value.origin.kind == ORIGIN_INSTRUCTION_RESULT
                                             && item_value.origin.instruction == call_id && item_value.origin.source_value == record.scalar_source_value {
                                         false -> false,
                                         true -> {
-                                            result_registers_out[0u64] = output.virtual_register;
+                                            result_registers_output[0u64] = output.virtual_register;
                                             result_count = 1u64;
                                             true
                                         }
@@ -1407,7 +1417,7 @@ machine resolve_operation_call_into_slice(
                                                     call_operands,
                                                     placement_locations,
                                                     record.structural_place,
-                                                    result_registers_out
+                                                    result_registers_output
                                                 ) {
                                                 false -> false,
                                                 true -> {
@@ -1422,16 +1432,16 @@ machine resolve_operation_call_into_slice(
             }
     };
 
-    let outcome: ReturnTransportHeader = match init_ok && result_count <= result_registers_out.length {
+    let outcome: ReturnTransportHeader = match init_ok && result_count <= result_registers_output.length {
         false -> invalid_return_transport_header(),
         true -> {
-            let after_init: LookupU64 = follow_copies_into_slice(virtual_registers, instructions, call_position + 1u64, result_registers_out, result_count);
+            let after_init: LookupU64 = follow_copies_into_slice(virtual_registers, instructions, call_position + 1u64, result_registers_output, result_count);
             match after_init.found {
                 false -> invalid_return_transport_header(),
                 true -> {
                     mutable cursor: u64 = after_init.value;
                     mutable header_flags: u64 = TRANSPORT_FLAG_VALID;
-                    mutable restore_pos: u64 = 0u64;
+                    mutable restore_position: u64 = 0u64;
                     let restore_ok: bool8 = match record.requires_floating_control_preservation {
                         false -> true,
                         true ->
@@ -1444,12 +1454,12 @@ machine resolve_operation_call_into_slice(
                                         false -> false,
                                         true -> {
                                             header_flags = TRANSPORT_FLAG_VALID | TRANSPORT_FLAG_HAS_RESTORE;
-                                            restore_pos = cursor;
+                                            restore_position = cursor;
                                             let after_restore: LookupU64 = follow_copies_into_slice(
                                                 virtual_registers,
                                                 instructions,
                                                 cursor + 1u64,
-                                                result_registers_out,
+                                                result_registers_output,
                                                 result_count
                                             );
                                             match after_restore.found {
@@ -1473,10 +1483,10 @@ machine resolve_operation_call_into_slice(
                                     match cursor < instructions.length {
                                         false -> false,
                                         true -> {
-                                            let addr_inst: @SelectedInstruction = @instructions[cursor];
+                                            let address_instruction: @SelectedInstruction = @instructions[cursor];
                                             let pointer: LookupU32 = result_buffer_address_slice(
                                                 virtual_registers,
-                                                addr_inst,
+                                                address_instruction,
                                                 operation,
                                                 record.scalar_source_value
                                             );
@@ -1484,7 +1494,7 @@ machine resolve_operation_call_into_slice(
                                             match pointer.found && cursor < instructions.length {
                                                 false -> false,
                                                 true -> {
-                                                    let load_inst: @SelectedInstruction = @instructions[cursor];
+                                                    let load_instruction: @SelectedInstruction = @instructions[cursor];
                                                     let expected_kind: u8 = match record.scalar_byte_size == 1u64 {
                                                         true -> KIND_LOAD8,
                                                         false ->
@@ -1501,32 +1511,32 @@ machine resolve_operation_call_into_slice(
                                                                     }
                                                             }
                                                     };
-                                                    match expected_kind != KIND_OTHER && load_inst.kind == expected_kind && load_inst.byte_offset == 0u32
-                                                            && load_inst.operand_count == 2u64 && result_count < result_registers_out.length {
+                                                    match expected_kind != KIND_OTHER && load_instruction.kind == expected_kind && load_instruction.byte_offset == 0u32
+                                                            && load_instruction.operand_count == 2u64 && result_count < result_registers_output.length {
                                                         false -> false,
                                                         true -> {
-                                                            let in_op: RegisterOperand = load_inst.operands[0u64];
-                                                            let out_op: RegisterOperand = load_inst.operands[1u64];
-                                                            let out_idx: u64 = out_op.virtual_register as u64;
-                                                            match out_idx < virtual_registers.length {
+                                                            let in_operand: RegisterOperand = load_instruction.operands[0u64];
+                                                            let output_operand: RegisterOperand = load_instruction.operands[1u64];
+                                                            let output_index: u64 = output_operand.virtual_register as u64;
+                                                            match output_index < virtual_registers.length {
                                                                 false -> false,
                                                                 true -> {
-                                                                    let scalar_value: VirtualRegister = virtual_registers[out_idx];
-                                                                    match in_op.virtual_register == pointer.value && in_op.access == ACCESS_USE
-                                                                            && out_op.access == ACCESS_DEF && load_inst.provenance.operation_count == 1u64
-                                                                            && load_inst.provenance.operations[0u64] == operation && load_inst.provenance.value_count == 1u64
-                                                                            && load_inst.provenance.values[0u64] == record.scalar_source_value
+                                                                    let scalar_value: VirtualRegister = virtual_registers[output_index];
+                                                                    match in_operand.virtual_register == pointer.value && in_operand.access == ACCESS_USE
+                                                                            && output_operand.access == ACCESS_DEF && load_instruction.provenance.operation_count == 1u64
+                                                                            && load_instruction.provenance.operations[0u64] == operation && load_instruction.provenance.value_count == 1u64
+                                                                            && load_instruction.provenance.values[0u64] == record.scalar_source_value
                                                                             && scalar_value.scalar_type == record.scalar_type && scalar_value.origin.kind == ORIGIN_INSTRUCTION_RESULT
-                                                                            && scalar_value.origin.instruction == load_inst.id && scalar_value.origin.source_value == record.scalar_source_value {
+                                                                            && scalar_value.origin.instruction == load_instruction.id && scalar_value.origin.source_value == record.scalar_source_value {
                                                                         false -> false,
                                                                         true -> {
-                                                                            result_registers_out[result_count] = out_op.virtual_register;
+                                                                            result_registers_output[result_count] = output_operand.virtual_register;
                                                                             result_count = result_count + 1u64;
                                                                             let after_load: LookupU64 = follow_copies_into_slice(
                                                                                 virtual_registers,
                                                                                 instructions,
                                                                                 cursor + 1u64,
-                                                                                result_registers_out,
+                                                                                result_registers_output,
                                                                                 result_count
                                                                             );
                                                                             match after_load.found {
@@ -1552,7 +1562,7 @@ machine resolve_operation_call_into_slice(
                                 true ->
                                     ReturnTransportHeader {
                                         call_position: call_position,
-                                        restore_position: restore_pos,
+                                        restore_position: restore_position,
                                         normalization_position: cursor,
                                         result_register_count: result_count,
                                         flags: header_flags
@@ -1585,9 +1595,9 @@ public machine save_position_slice(
                 false -> LookupU64 { found: false, value: 0u64 },
                 true -> {
                     let position: u64 = save_lookup.value;
-                    let save_inst: @SelectedInstruction = @instructions[position];
-                    match save_inst.provenance.operation_count == 1u64 && save_inst.provenance.operations[0u64] == operation && save_inst.provenance.edge_count == 0u64
-                            && save_inst.provenance.value_count == 0u64 && save_inst.provenance.obligation_count == 0u64 && save_inst.provenance.work_count == 0u64 {
+                    let save_instruction: @SelectedInstruction = @instructions[position];
+                    match save_instruction.provenance.operation_count == 1u64 && save_instruction.provenance.operations[0u64] == operation && save_instruction.provenance.edge_count == 0u64
+                            && save_instruction.provenance.value_count == 0u64 && save_instruction.provenance.obligation_count == 0u64 && save_instruction.provenance.work_count == 0u64 {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true ->
                             match check_intervening_slice(
@@ -1625,23 +1635,24 @@ public machine save_position_slice(
             limit: u64,
             index: u64,
             found: bool8,
-            found_pos: u64
+            found_position: u64
         ) -> LookupU64
             requires limit <= instructions.length
             requires index <= limit
             terminates by limit - index
         {
             let outcome: LookupU64 = match index < limit {
-                false -> LookupU64 { found: found, value: found_pos },
+                false -> LookupU64 { found: found, value: found_position },
                 true -> {
-                    let inst: @SelectedInstruction = @instructions[index];
-                    match inst.kind == KIND_SAVE_FLOATING_CONTROL && inst.slot.is_local && inst.slot.local_kind == LOCAL_SLOT_BOUNDARY && inst.slot.operation == operation {
+                    let instruction: @SelectedInstruction = @instructions[index];
+                    match instruction.kind == KIND_SAVE_FLOATING_CONTROL && instruction.slot.is_local && instruction.slot.local_kind == LOCAL_SLOT_BOUNDARY
+                            && instruction.slot.operation == operation {
                         true ->
                             match found {
                                 true -> LookupU64 { found: false, value: 0u64 },
                                 false -> loop (instructions, operation, limit, index + 1u64, true, index)
                             },
-                        false -> loop (instructions, operation, limit, index + 1u64, found, found_pos)
+                        false -> loop (instructions, operation, limit, index + 1u64, found, found_position)
                     }
                 }
             };
@@ -1669,8 +1680,9 @@ public machine save_position_slice(
             let outcome: bool8 = match index < instructions.length {
                 false -> false,
                 true -> {
-                    let inst: @SelectedInstruction = @instructions[index];
-                    match inst.kind == KIND_SAVE_FLOATING_CONTROL && inst.slot.is_local && inst.slot.local_kind == LOCAL_SLOT_BOUNDARY && inst.slot.operation == operation {
+                    let instruction: @SelectedInstruction = @instructions[index];
+                    match instruction.kind == KIND_SAVE_FLOATING_CONTROL && instruction.slot.is_local && instruction.slot.local_kind == LOCAL_SLOT_BOUNDARY
+                            && instruction.slot.operation == operation {
                         true -> true,
                         false -> loop (instructions, operation, index + 1u64)
                     }
@@ -1697,8 +1709,8 @@ public machine save_position_slice(
         let outcome: bool8 = match index < call_position {
             false -> true,
             true -> {
-                let inst: @SelectedInstruction = @instructions[index];
-                match contains_u32_4(@inst.provenance.operations, inst.provenance.operation_count, operation) || private_transport_slice(
+                let instruction: @SelectedInstruction = @instructions[index];
+                match contains_u32_4(@instruction.provenance.operations, instruction.provenance.operation_count, operation) || private_transport_slice(
                         virtual_registers,
                         local_storage_slots,
                         memory_access_instructions,
@@ -1738,8 +1750,8 @@ public machine reloads_argument_slice(
     let outcome: bool8 = match position < instructions.length {
         false -> false,
         true -> {
-            let inst: @SelectedInstruction = @instructions[position];
-            match inst.kind == KIND_LOAD64_FRAME && inst.operand_count >= 1u64 && private_transport_slice(
+            let instruction: @SelectedInstruction = @instructions[position];
+            match instruction.kind == KIND_LOAD64_FRAME && instruction.operand_count >= 1u64 && private_transport_slice(
                     virtual_registers,
                     local_storage_slots,
                     memory_access_instructions,
@@ -1749,13 +1761,13 @@ public machine reloads_argument_slice(
                 ) {
                 false -> false,
                 true -> {
-                    let vreg_idx: u64 = inst.operands[0u64].virtual_register as u64;
-                    match vreg_idx < virtual_registers.length {
+                    let virtual_register_index: u64 = instruction.operands[0u64].virtual_register as u64;
+                    match virtual_register_index < virtual_registers.length {
                         false -> false,
                         true -> {
-                            let value: VirtualRegister = virtual_registers[vreg_idx];
+                            let value: VirtualRegister = virtual_registers[virtual_register_index];
                             !value.has_entry_fixed_view && value.scalar_type == scalar_type && value.origin.kind == ORIGIN_INSTRUCTION_RESULT
-                                && value.origin.instruction == inst.id && value.origin.source_value == source
+                                && value.origin.instruction == instruction.id && value.origin.source_value == source
                         }
                     }
                 }

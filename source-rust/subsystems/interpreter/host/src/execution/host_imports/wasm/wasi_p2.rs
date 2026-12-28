@@ -138,18 +138,18 @@ impl WasiP2Op {
         self,
         state: &mut WasmHostState<'_>,
         guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
-        args: &[TerminalScalarValue],
+        arguments: &[TerminalScalarValue],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         match self {
             Self::CabiReadU32 => {
-                let addr = scalar_u32(args, 0)?;
-                let value = state.read_u32(guest_memory, u64::from(addr))?;
+                let address = scalar_u32(arguments, 0)?;
+                let value = state.read_u32(guest_memory, u64::from(address))?;
                 u32_result(value)
             }
             Self::CabiCopyBytes => {
-                let destination = scalar_u32(args, 0)?;
-                let source = scalar_u32(args, 1)?;
-                let len = scalar_u32(args, 2)? as usize;
+                let destination = scalar_u32(arguments, 0)?;
+                let source = scalar_u32(arguments, 1)?;
+                let len = scalar_u32(arguments, 2)? as usize;
                 if len > MAXIMUM_WASI_TRANSFER_BYTES {
                     return Err(TerminalEffectRejection::new(
                         "wasm cabi copy exceeds transfer limit",
@@ -165,7 +165,7 @@ impl WasiP2Op {
             Self::CliGetStderr => u32_result(2),
             Self::CliGetStdin => u32_result(0),
             Self::CliGetArguments => {
-                let retptr = scalar_u32(args, 0)?;
+                let retptr = scalar_u32(arguments, 0)?;
                 let guest_arguments = std::mem::take(&mut state.guest_arguments);
                 let result: Result<(), TerminalEffectRejection> = (|| {
                     let argument_count = guest_arguments.len().checked_add(1).ok_or_else(|| {
@@ -190,9 +190,9 @@ impl WasiP2Op {
                         pairs.extend_from_slice(&sptr.to_le_bytes());
                         pairs.extend_from_slice(&arg_len.to_le_bytes());
                     }
-                    let list_ptr = state.cabi_alloc(pairs, 4)?;
+                    let list_pointer = state.cabi_alloc(pairs, 4)?;
                     let mut return_bytes = [0u8; 8];
-                    return_bytes[0..4].copy_from_slice(&list_ptr.to_le_bytes());
+                    return_bytes[0..4].copy_from_slice(&list_pointer.to_le_bytes());
                     return_bytes[4..8].copy_from_slice(&argument_count_u32.to_le_bytes());
                     state.write_guest(guest_memory, u64::from(retptr), &return_bytes)
                 })();
@@ -201,10 +201,10 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::StreamBlockingWriteAndFlush => {
-                let stream = scalar_u32(args, 0)?;
-                let buffer_ptr = scalar_u32(args, 1)?;
-                let len = scalar_u32(args, 2)? as usize;
-                let retptr = scalar_u32(args, 3)?;
+                let stream = scalar_u32(arguments, 0)?;
+                let buffer_ptr = scalar_u32(arguments, 1)?;
+                let len = scalar_u32(arguments, 2)? as usize;
+                let retptr = scalar_u32(arguments, 3)?;
                 if len > MAXIMUM_WASI_TRANSFER_BYTES {
                     return Err(TerminalEffectRejection::new(
                         "wasm stream write exceeds transfer limit",
@@ -227,11 +227,11 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::StreamBlockingRead => {
-                let stream = scalar_u32(args, 0)?;
-                let len = usize::try_from(scalar_u64(args, 1)?)
+                let stream = scalar_u32(arguments, 0)?;
+                let len = usize::try_from(scalar_u64(arguments, 1)?)
                     .unwrap_or(usize::MAX)
                     .min(MAXIMUM_WASI_TRANSFER_BYTES);
-                let retptr = scalar_u32(args, 2)?;
+                let retptr = scalar_u32(arguments, 2)?;
                 let mut return_bytes = [0u8; 12];
                 if stream == 0 {
                     let bytes = state.read_stdin_bytes(len)?;
@@ -261,12 +261,12 @@ impl WasiP2Op {
                 u64_result(mono)
             }
             Self::MonotonicSubscribeDuration => {
-                let duration = scalar_u64(args, 0)?;
+                let duration = scalar_u64(arguments, 0)?;
                 let id = state.alloc_pollable(duration)?;
                 u32_result(id)
             }
             Self::WallNow => {
-                let retptr = scalar_u32(args, 0)?;
+                let retptr = scalar_u32(arguments, 0)?;
                 let (_, wall) = wasi_clock_now(state.clock.as_ref(), 0)?;
                 let mut datetime_bytes = [0u8; 16];
                 datetime_bytes[0..8].copy_from_slice(&(wall / 1_000_000_000).to_le_bytes());
@@ -275,27 +275,27 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::PollableBlock => {
-                let id = scalar_u32(args, 0)?;
+                let id = scalar_u32(arguments, 0)?;
                 if let Some(ns) = state.pollable(id) {
                     wasi_sleep_ns(state.clock.as_ref(), ns)?;
                 }
                 Ok(TerminalEffectResult::Unit)
             }
             Self::PollableDrop => {
-                let id = scalar_u32(args, 0)?;
+                let id = scalar_u32(arguments, 0)?;
                 state.drop_pollable(id);
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsGetDirectories => {
-                let retptr = scalar_u32(args, 0)?;
+                let retptr = scalar_u32(arguments, 0)?;
                 if state.has_fd(3) {
-                    let dot_ptr = state.cabi_alloc(b".".to_vec(), 1)?;
+                    let dot_pointer = state.cabi_alloc(b".".to_vec(), 1)?;
                     let mut entry = Vec::with_capacity(12);
                     entry.extend_from_slice(&3u32.to_le_bytes());
-                    entry.extend_from_slice(&dot_ptr.to_le_bytes());
+                    entry.extend_from_slice(&dot_pointer.to_le_bytes());
                     entry.extend_from_slice(&1u32.to_le_bytes());
-                    let list_ptr = state.cabi_alloc(entry, 4)?;
-                    state.write_u32(guest_memory, u64::from(retptr), list_ptr)?;
+                    let list_pointer = state.cabi_alloc(entry, 4)?;
+                    state.write_u32(guest_memory, u64::from(retptr), list_pointer)?;
                     state.write_u32(guest_memory, u64::from(retptr) + 4, 1)?;
                 } else {
                     state.write_u32(guest_memory, u64::from(retptr), 0)?;
@@ -304,23 +304,23 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsDropDescriptor => {
-                let fd = scalar_u32(args, 0)?;
+                let fd = scalar_u32(arguments, 0)?;
                 let _ = fs::fd_close(state, fd);
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsDropDirStream => {
-                let stream = scalar_u32(args, 0)?;
+                let stream = scalar_u32(arguments, 0)?;
                 state.drop_dir_stream(stream);
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsOpenAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_flags = scalar_i32(args, 1)?;
-                let path_ptr = scalar_u32(args, 2)?;
-                let path_len = scalar_u32(args, 3)?;
-                let raw_open_flags = scalar_i32(args, 4)?;
-                let desc_flags = scalar_i32(args, 5)?;
-                let retptr = scalar_u32(args, 6)?;
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_flags = scalar_i32(arguments, 1)?;
+                let path_pointer = scalar_u32(arguments, 2)?;
+                let path_len = scalar_u32(arguments, 3)?;
+                let raw_open_flags = scalar_i32(arguments, 4)?;
+                let desc_flags = scalar_i32(arguments, 5)?;
+                let retptr = scalar_u32(arguments, 6)?;
                 let open_flags = match u16::try_from(raw_open_flags) {
                     Ok(flags) if flags & !0x0F == 0 => flags,
                     _ => {
@@ -337,20 +337,22 @@ impl WasiP2Op {
                 let write = (desc_flags & 2) != 0;
                 let follow_symlinks = (path_flags & 1) != 0;
                 // P2 open-flags: 1=create, 2=directory, 4=exclusive, 8=truncate
-                match read_guest_utf8(state, guest_memory, path_ptr, path_len).and_then(|path| {
-                    fs::path_open(
-                        state,
-                        dir_desc,
-                        &path,
-                        fs::PathOpenOptions {
-                            oflags: open_flags,
-                            read,
-                            write,
-                            append: false,
-                            follow_symlinks,
-                        },
-                    )
-                }) {
+                match read_guest_utf8(state, guest_memory, path_pointer, path_len).and_then(
+                    |path| {
+                        fs::path_open(
+                            state,
+                            dir_desc,
+                            &path,
+                            fs::PathOpenOptions {
+                                oflags: open_flags,
+                                read,
+                                write,
+                                append: false,
+                                follow_symlinks,
+                            },
+                        )
+                    },
+                ) {
                     Ok(fd) => {
                         state.write_u32(guest_memory, u64::from(retptr), 0)?;
                         state.write_u32(guest_memory, u64::from(retptr) + 4, fd)?;
@@ -367,19 +369,19 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsRead => {
-                let desc = scalar_u32(args, 0)?;
-                let len = usize::try_from(scalar_u64(args, 1)?)
+                let desc = scalar_u32(arguments, 0)?;
+                let len = usize::try_from(scalar_u64(arguments, 1)?)
                     .unwrap_or(usize::MAX)
                     .min(MAXIMUM_WASI_TRANSFER_BYTES);
-                let offset = scalar_u64(args, 2)?;
-                let retptr = scalar_u32(args, 3)?;
+                let offset = scalar_u64(arguments, 2)?;
+                let retptr = scalar_u32(arguments, 3)?;
                 let mut buffer = vec![0u8; len];
                 match fs::fd_read(state, desc, &mut buffer, Some(offset)) {
                     Ok(bytes_read) => {
                         buffer.truncate(bytes_read);
-                        let source_ptr = state.cabi_alloc(buffer, 1)?;
+                        let source_pointer = state.cabi_alloc(buffer, 1)?;
                         state.write_u32(guest_memory, u64::from(retptr), 0)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, source_ptr)?;
+                        state.write_u32(guest_memory, u64::from(retptr) + 4, source_pointer)?;
                         state.write_u32(guest_memory, u64::from(retptr) + 8, bytes_read as u32)?;
                         state.write_u32(
                             guest_memory,
@@ -399,12 +401,13 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsWrite => {
-                let desc = scalar_u32(args, 0)?;
-                let buf_ptr = scalar_u32(args, 1)?;
-                let buf_len = (scalar_u32(args, 2)? as usize).min(MAXIMUM_WASI_TRANSFER_BYTES);
-                let offset = scalar_u64(args, 3)?;
-                let retptr = scalar_u32(args, 4)?;
-                let data = state.read_guest(guest_memory, u64::from(buf_ptr), buf_len)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let buf_ptr = scalar_u32(arguments, 1)?;
+                let buffer_length =
+                    (scalar_u32(arguments, 2)? as usize).min(MAXIMUM_WASI_TRANSFER_BYTES);
+                let offset = scalar_u64(arguments, 3)?;
+                let retptr = scalar_u32(arguments, 4)?;
+                let data = state.read_guest(guest_memory, u64::from(buf_ptr), buffer_length)?;
                 match fs::fd_write(state, desc, &data, Some(offset)) {
                     Ok(bytes_read) => {
                         state.write_u64(guest_memory, u64::from(retptr), 0)?;
@@ -422,23 +425,23 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsSync | Self::FsSyncData => {
-                let desc = scalar_u32(args, 0)?;
-                let retptr = scalar_u32(args, 1)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let retptr = scalar_u32(arguments, 1)?;
                 let operation_result = fs::fd_sync(state, desc, matches!(self, Self::FsSyncData));
                 write_p2_unit_result(state, guest_memory, retptr, operation_result)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsSetSize => {
-                let desc = scalar_u32(args, 0)?;
-                let size = scalar_u64(args, 1)?;
-                let retptr = scalar_u32(args, 2)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let size = scalar_u64(arguments, 1)?;
+                let retptr = scalar_u32(arguments, 2)?;
                 let operation_result = fs::fd_set_size(state, desc, size);
                 write_p2_unit_result(state, guest_memory, retptr, operation_result)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsStat => {
-                let desc = scalar_u32(args, 0)?;
-                let retptr = scalar_u32(args, 1)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let retptr = scalar_u32(arguments, 1)?;
                 match fs::fd_stat(state, desc) {
                     Ok(st) => write_p2_stat(state, guest_memory, retptr, st)?,
                     Err(errno) => {
@@ -453,12 +456,12 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsStatAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_flags = scalar_i32(args, 1)?;
-                let path_ptr = scalar_u32(args, 2)?;
-                let path_len = scalar_u32(args, 3)?;
-                let retptr = scalar_u32(args, 4)?;
-                match read_guest_utf8(state, guest_memory, path_ptr, path_len)
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_flags = scalar_i32(arguments, 1)?;
+                let path_pointer = scalar_u32(arguments, 2)?;
+                let path_len = scalar_u32(arguments, 3)?;
+                let retptr = scalar_u32(arguments, 4)?;
+                match read_guest_utf8(state, guest_memory, path_pointer, path_len)
                     .and_then(|path| fs::path_stat(state, dir_desc, &path, (path_flags & 1) != 0))
                 {
                     Ok(st) => write_p2_stat(state, guest_memory, retptr, st)?,
@@ -474,46 +477,46 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsCreateDirectoryAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_ptr = scalar_u32(args, 1)?;
-                let path_len = scalar_u32(args, 2)?;
-                let retptr = scalar_u32(args, 3)?;
-                let operation_result = read_guest_utf8(state, guest_memory, path_ptr, path_len)
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_pointer = scalar_u32(arguments, 1)?;
+                let path_len = scalar_u32(arguments, 2)?;
+                let retptr = scalar_u32(arguments, 3)?;
+                let operation_result = read_guest_utf8(state, guest_memory, path_pointer, path_len)
                     .and_then(|path| fs::path_create_directory(state, dir_desc, &path));
                 write_p2_unit_result(state, guest_memory, retptr, operation_result)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsUnlinkFileAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_ptr = scalar_u32(args, 1)?;
-                let path_len = scalar_u32(args, 2)?;
-                let retptr = scalar_u32(args, 3)?;
-                let operation_result = read_guest_utf8(state, guest_memory, path_ptr, path_len)
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_pointer = scalar_u32(arguments, 1)?;
+                let path_len = scalar_u32(arguments, 2)?;
+                let retptr = scalar_u32(arguments, 3)?;
+                let operation_result = read_guest_utf8(state, guest_memory, path_pointer, path_len)
                     .and_then(|path| fs::path_unlink_file(state, dir_desc, &path));
                 write_p2_unit_result(state, guest_memory, retptr, operation_result)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsRemoveDirectoryAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_ptr = scalar_u32(args, 1)?;
-                let path_len = scalar_u32(args, 2)?;
-                let retptr = scalar_u32(args, 3)?;
-                let operation_result = read_guest_utf8(state, guest_memory, path_ptr, path_len)
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_pointer = scalar_u32(arguments, 1)?;
+                let path_len = scalar_u32(arguments, 2)?;
+                let retptr = scalar_u32(arguments, 3)?;
+                let operation_result = read_guest_utf8(state, guest_memory, path_pointer, path_len)
                     .and_then(|path| fs::path_remove_directory(state, dir_desc, &path));
                 write_p2_unit_result(state, guest_memory, retptr, operation_result)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsRenameAt => {
-                let old_dir = scalar_u32(args, 0)?;
-                let old_ptr = scalar_u32(args, 1)?;
-                let old_len = scalar_u32(args, 2)?;
-                let new_dir = scalar_u32(args, 3)?;
-                let new_ptr = scalar_u32(args, 4)?;
-                let new_len = scalar_u32(args, 5)?;
-                let retptr = scalar_u32(args, 6)?;
-                let operation_result = read_guest_utf8(state, guest_memory, old_ptr, old_len)
+                let old_dir = scalar_u32(arguments, 0)?;
+                let old_pointer = scalar_u32(arguments, 1)?;
+                let old_len = scalar_u32(arguments, 2)?;
+                let new_dir = scalar_u32(arguments, 3)?;
+                let new_pointer = scalar_u32(arguments, 4)?;
+                let new_len = scalar_u32(arguments, 5)?;
+                let retptr = scalar_u32(arguments, 6)?;
+                let operation_result = read_guest_utf8(state, guest_memory, old_pointer, old_len)
                     .and_then(|old_path| {
-                        read_guest_utf8(state, guest_memory, new_ptr, new_len).and_then(
+                        read_guest_utf8(state, guest_memory, new_pointer, new_len).and_then(
                             |new_path| {
                                 fs::path_rename(state, old_dir, &old_path, new_dir, &new_path)
                             },
@@ -523,15 +526,15 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsSymlinkAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let old_ptr = scalar_u32(args, 1)?;
-                let old_len = scalar_u32(args, 2)?;
-                let new_ptr = scalar_u32(args, 3)?;
-                let new_len = scalar_u32(args, 4)?;
-                let retptr = scalar_u32(args, 5)?;
-                let operation_result = read_guest_utf8(state, guest_memory, old_ptr, old_len)
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let old_pointer = scalar_u32(arguments, 1)?;
+                let old_len = scalar_u32(arguments, 2)?;
+                let new_pointer = scalar_u32(arguments, 3)?;
+                let new_len = scalar_u32(arguments, 4)?;
+                let retptr = scalar_u32(arguments, 5)?;
+                let operation_result = read_guest_utf8(state, guest_memory, old_pointer, old_len)
                     .and_then(|old_path| {
-                        read_guest_utf8(state, guest_memory, new_ptr, new_len).and_then(
+                        read_guest_utf8(state, guest_memory, new_pointer, new_len).and_then(
                             |new_path| fs::path_symlink(state, &old_path, dir_desc, &new_path),
                         )
                     });
@@ -539,18 +542,18 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsLinkAt => {
-                let old_dir = scalar_u32(args, 0)?;
-                let old_flags = scalar_i32(args, 1)?;
-                let old_ptr = scalar_u32(args, 2)?;
-                let old_len = scalar_u32(args, 3)?;
-                let new_dir = scalar_u32(args, 4)?;
-                let new_ptr = scalar_u32(args, 5)?;
-                let new_len = scalar_u32(args, 6)?;
-                let retptr = scalar_u32(args, 7)?;
+                let old_dir = scalar_u32(arguments, 0)?;
+                let old_flags = scalar_i32(arguments, 1)?;
+                let old_pointer = scalar_u32(arguments, 2)?;
+                let old_len = scalar_u32(arguments, 3)?;
+                let new_dir = scalar_u32(arguments, 4)?;
+                let new_pointer = scalar_u32(arguments, 5)?;
+                let new_len = scalar_u32(arguments, 6)?;
+                let retptr = scalar_u32(arguments, 7)?;
                 let follow_symlinks = (old_flags & 1) != 0;
-                let operation_result = read_guest_utf8(state, guest_memory, old_ptr, old_len)
+                let operation_result = read_guest_utf8(state, guest_memory, old_pointer, old_len)
                     .and_then(|old_path| {
-                        read_guest_utf8(state, guest_memory, new_ptr, new_len).and_then(
+                        read_guest_utf8(state, guest_memory, new_pointer, new_len).and_then(
                             |new_path| {
                                 fs::path_link(
                                     state,
@@ -567,14 +570,14 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsReadlinkAt => {
-                let dir_desc = scalar_u32(args, 0)?;
-                let path_ptr = scalar_u32(args, 1)?;
-                let path_len = scalar_u32(args, 2)?;
-                let retptr = scalar_u32(args, 3)?;
+                let dir_desc = scalar_u32(arguments, 0)?;
+                let path_pointer = scalar_u32(arguments, 1)?;
+                let path_len = scalar_u32(arguments, 2)?;
+                let retptr = scalar_u32(arguments, 3)?;
                 let mut readlink_buffer = [0u8; 4096];
-                match read_guest_utf8(state, guest_memory, path_ptr, path_len).and_then(|path| {
-                    fs::path_readlink(state, dir_desc, &path, &mut readlink_buffer)
-                }) {
+                match read_guest_utf8(state, guest_memory, path_pointer, path_len).and_then(
+                    |path| fs::path_readlink(state, dir_desc, &path, &mut readlink_buffer),
+                ) {
                     Ok(bytes_read) => {
                         let buffer_ptr =
                             state.cabi_alloc(readlink_buffer[..bytes_read].to_vec(), 1)?;
@@ -593,14 +596,14 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsSetTimes => {
-                let desc = scalar_u32(args, 0)?;
-                let acc_tag = scalar_i32(args, 1)?;
-                let acc_sec = scalar_u64(args, 2)?;
-                let acc_nsec = scalar_i32(args, 3)?;
-                let mod_tag = scalar_i32(args, 4)?;
-                let mod_sec = scalar_u64(args, 5)?;
-                let mod_nsec = scalar_i32(args, 6)?;
-                let retptr = scalar_u32(args, 7)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let acc_tag = scalar_i32(arguments, 1)?;
+                let acc_sec = scalar_u64(arguments, 2)?;
+                let acc_nsec = scalar_i32(arguments, 3)?;
+                let mod_tag = scalar_i32(arguments, 4)?;
+                let mod_sec = scalar_u64(arguments, 5)?;
+                let mod_nsec = scalar_i32(arguments, 6)?;
+                let retptr = scalar_u32(arguments, 7)?;
                 let mut fst_flags = 0u16;
                 let mut valid = true;
                 match acc_tag {
@@ -630,8 +633,8 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsReadDirectory => {
-                let desc = scalar_u32(args, 0)?;
-                let retptr = scalar_u32(args, 1)?;
+                let desc = scalar_u32(arguments, 0)?;
+                let retptr = scalar_u32(arguments, 1)?;
                 match fs::open_dir_stream(state, desc) {
                     Ok(stream_id) => {
                         state.write_u32(guest_memory, u64::from(retptr), 0)?;
@@ -649,8 +652,8 @@ impl WasiP2Op {
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsReadDirectoryEntry => {
-                let stream = scalar_u32(args, 0)?;
-                let retptr = scalar_u32(args, 1)?;
+                let stream = scalar_u32(arguments, 0)?;
+                let retptr = scalar_u32(arguments, 1)?;
                 match fs::read_dir_stream(state, stream) {
                     Ok(None) => {
                         state.write_u32(guest_memory, u64::from(retptr), 0)?;
@@ -668,11 +671,11 @@ impl WasiP2Op {
                                 "WASI Preview 2 directory entry name exceeds u32",
                             )
                         })?;
-                        let name_ptr = state.cabi_alloc(name.into_bytes(), 1)?;
+                        let name_pointer = state.cabi_alloc(name.into_bytes(), 1)?;
                         let mut return_bytes = [0u8; 20];
                         return_bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
                         return_bytes[8..12].copy_from_slice(&p2_dtype.to_le_bytes());
-                        return_bytes[12..16].copy_from_slice(&name_ptr.to_le_bytes());
+                        return_bytes[12..16].copy_from_slice(&name_pointer.to_le_bytes());
                         return_bytes[16..20].copy_from_slice(&name_len.to_le_bytes());
                         state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                     }

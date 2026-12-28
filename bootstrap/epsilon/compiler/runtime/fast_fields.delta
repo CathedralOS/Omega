@@ -31,11 +31,11 @@
 
 (def epsilon_runtime_field_node ((key Int) (value EpsilonRuntimeValue)
   (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (let l Int (epsilon_runtime_field_height left)
-    (let r Int (epsilon_runtime_field_height right)
-      (if (if (eq l 0) (eq r 0) 0)
+  (let left_height Int (epsilon_runtime_field_height left)
+    (let right_height Int (epsilon_runtime_field_height right)
+      (if (if (eq left_height 0) (eq right_height 0) 0)
         (EpsilonRuntimeFieldLeaf key value)
-        (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right)))))
+        (EpsilonRuntimeFieldNode (+ 1 (if (lt left_height right_height) right_height left_height)) key value left right)))))
 
 (def epsilon_runtime_rotate_field_right ((key Int) (value EpsilonRuntimeValue)
   (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
@@ -62,9 +62,9 @@
 
 (def epsilon_runtime_balance_fields ((key Int) (value EpsilonRuntimeValue)
   (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (let l Int (epsilon_runtime_field_height left)
-    (let r Int (epsilon_runtime_field_height right)
-      (if (lt (+ r 1) l)
+  (let left_height Int (epsilon_runtime_field_height left)
+    (let right_height Int (epsilon_runtime_field_height right)
+      (if (lt (+ right_height 1) left_height)
         (match left
           ((EpsilonRuntimeFieldNode height pivot middle outer inner)
             (epsilon_runtime_rotate_field_right key value
@@ -74,7 +74,7 @@
           ((EpsilonRuntimeFieldLeaf pivot middle)
             (epsilon_runtime_field_node key value left right))
           (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
-        (if (lt (+ l 1) r)
+        (if (lt (+ left_height 1) right_height)
           (match right
             ((EpsilonRuntimeFieldNode height pivot middle inner outer)
               (epsilon_runtime_rotate_field_left key value left
@@ -83,7 +83,7 @@
             ((EpsilonRuntimeFieldLeaf pivot middle)
               (epsilon_runtime_field_node key value left right))
             (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
-          (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right))))))
+          (EpsilonRuntimeFieldNode (+ 1 (if (lt left_height right_height) right_height left_height)) key value left right))))))
 
 (def epsilon_runtime_put_field_key ((key Int) (value EpsilonRuntimeValue)
   (tree EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren

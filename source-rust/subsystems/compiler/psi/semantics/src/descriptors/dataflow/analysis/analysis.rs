@@ -791,12 +791,12 @@ mod prepared_flow_table_tests {
         }
         let target = MachineId::new(7).unwrap();
         let replacement = std::sync::Arc::new(PreparedFlow::default());
-        let replacement_ptr = std::sync::Arc::as_ptr(&replacement);
+        let replacement_pointer = std::sync::Arc::as_ptr(&replacement);
         table.install(target, replacement);
         assert_eq!(table.len(), 32);
         assert_eq!(
             table.get(target).map(std::sync::Arc::as_ptr),
-            Some(replacement_ptr)
+            Some(replacement_pointer)
         );
         assert!(table.get(MachineId::new(99).unwrap()).is_none());
         table.clear();

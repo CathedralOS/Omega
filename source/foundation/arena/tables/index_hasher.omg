@@ -2,7 +2,7 @@
 // Mirrors `source-rust/foundation/arena/src/index_map.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 const INDEX_HASH_SEED: u64 = 5871781006564002453u64; // 0x517cc1b727220a95
 
@@ -91,7 +91,7 @@ public machine index_hasher_write_bytes(
         requires byte_position <= bytes.length
         terminates by bytes.length - byte_position
     {
-        let word_option: |cb|::OptU64 = |cb|::u64_at(bytes, byte_position);
+        let word_option: |codec_bytes|::OptU64 = |codec_bytes|::u64_at(bytes, byte_position);
         transition word_option.some && bytes.length - byte_position >= 8u64 {
             true -> chunk_loop_advance(hasher, bytes, byte_position, word_option),
             _ -> chunk_loop_finish(hasher, bytes, byte_position)
@@ -101,7 +101,7 @@ public machine index_hasher_write_bytes(
             hasher: IndexHasher,
             bytes: @[u8],
             byte_position: u64,
-            word_option: |cb|::OptU64
+            word_option: |codec_bytes|::OptU64
         ) -> IndexHasher
             requires byte_position <= bytes.length
             terminates by bytes.length - byte_position
@@ -121,7 +121,16 @@ public machine index_hasher_write_bytes(
                 true -> {
                     mutable tail: [u8; 8];
                     copy_tail(bytes, byte_position, @mutable tail, 0u64);
-                    let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
+                    let word: u64 = |codec_bytes|::u64_from_le_bytes(
+                        tail[0u64],
+                        tail[1u64],
+                        tail[2u64],
+                        tail[3u64],
+                        tail[4u64],
+                        tail[5u64],
+                        tail[6u64],
+                        tail[7u64]
+                    );
                     index_hasher_add(hasher, word)
                 },
                 _ -> hasher

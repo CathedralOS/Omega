@@ -1,4 +1,4 @@
-use rewrite_analysis.omg as rw;
+use rewrite_analysis.omg;
 
 public trait CompilerDriverRewriteAnalysisTests {
     machine run()
@@ -22,21 +22,30 @@ public machine test_remap_span_and_overlap_refusal()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap
 {
-    let edits: [|rw|::EditDelta; 2] = [
-        |rw|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
-        |rw|::EditDelta { old_start: 10u64, old_end: 12u64, new_len: 6u64 }
+    let edits: [|rewrite_analysis|::EditDelta; 2] = [
+        |rewrite_analysis|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
+        |rewrite_analysis|::EditDelta { old_start: 10u64, old_end: 12u64, new_len: 6u64 }
     ];
 
     // Span strictly between edit 0 (-2) and edit 1 (+4): shifts by -2
-    let second_value: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 6u64, end: 9u64 }, edits[0u64..2u64]);
+    let second_value: |rewrite_analysis|::RemapResult = |rewrite_analysis|::remap_span_with_edits(
+        |rewrite_analysis|::ByteSpan { start: 6u64, end: 9u64 },
+        edits[0u64..2u64]
+    );
     assert_true(second_value.ok && second_value.span.start == 4u64 && second_value.span.end == 7u64);
 
     // Span strictly after both edits: shifts by -2 + 4 = +2
-    let r2: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 15u64, end: 20u64 }, edits[0u64..2u64]);
+    let r2: |rewrite_analysis|::RemapResult = |rewrite_analysis|::remap_span_with_edits(
+        |rewrite_analysis|::ByteSpan { start: 15u64, end: 20u64 },
+        edits[0u64..2u64]
+    );
     assert_true(r2.ok && r2.span.start == 17u64 && r2.span.end == 22u64);
 
     // Negative twin: overlapping edit refuses remapping
-    let r_bad: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 4u64, end: 8u64 }, edits[0u64..2u64]);
+    let r_bad: |rewrite_analysis|::RemapResult = |rewrite_analysis|::remap_span_with_edits(
+        |rewrite_analysis|::ByteSpan { start: 4u64, end: 8u64 },
+        edits[0u64..2u64]
+    );
     assert_true(!r_bad.ok);
 }
 
@@ -45,7 +54,7 @@ public machine test_call_marker_strip_and_stripped_effects()
     crashes? Trap
 {
     // Negative twin: generic template without universal generic check form fails closed
-    let unchecked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
+    let unchecked_gen: |rewrite_analysis|::CallSiteAccum = |rewrite_analysis|::CallSiteAccum {
         has_suspend: true,
         has_block: true,
         needs_suspend: false,
@@ -53,11 +62,11 @@ public machine test_call_marker_strip_and_stripped_effects()
         in_generic_template: true,
         checked_in_generic_form: false
     };
-    let d0: |rw|::CallMarkerStripDecision = |rw|::decide_call_marker_strip(unchecked_gen);
-    assert_true(!d0.emit);
+    let first_call_marker_strip_decision: |rewrite_analysis|::CallMarkerStripDecision = |rewrite_analysis|::decide_call_marker_strip(unchecked_gen);
+    assert_true(!first_call_marker_strip_decision.emit);
 
     // Checked generic form needing blocks but not suspends strips only suspends
-    let checked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
+    let checked_gen: |rewrite_analysis|::CallSiteAccum = |rewrite_analysis|::CallSiteAccum {
         has_suspend: true,
         has_block: true,
         needs_suspend: false,
@@ -65,35 +74,47 @@ public machine test_call_marker_strip_and_stripped_effects()
         in_generic_template: true,
         checked_in_generic_form: true
     };
-    let d1: |rw|::CallMarkerStripDecision = |rw|::decide_call_marker_strip(checked_gen);
-    assert_true(d1.emit && d1.strip_suspend && (!d1.strip_block));
+    let second_call_marker_strip_decision: |rewrite_analysis|::CallMarkerStripDecision = |rewrite_analysis|::decide_call_marker_strip(checked_gen);
+    assert_true(second_call_marker_strip_decision.emit && second_call_marker_strip_decision.strip_suspend && (!second_call_marker_strip_decision.strip_block));
 
     // Sorted SymbolKey slice insert, dedup, positive/negative lookup
-    mutable stripped_items: [|rw|::SymbolKey; 16];
-    let k1: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 1u64 };
-    let k2: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 2u64, generation: 3u64 };
-    let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 2u64 };
-    let r_ins1: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], 0u64, k1);
+    mutable stripped_items: [|rewrite_analysis|::SymbolKey; 16];
+    let first_symbol_key: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey { arena_index: 4u64, generation: 1u64 };
+    let second_symbol_key: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey { arena_index: 2u64, generation: 3u64 };
+    let k_miss: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey { arena_index: 4u64, generation: 2u64 };
+    let r_ins1: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(
+        @mutable stripped_items[..],
+        0u64,
+        first_symbol_key
+    );
     assert_true(r_ins1.ok);
-    let r_ins2: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], r_ins1.new_len, k2);
+    let r_ins2: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(
+        @mutable stripped_items[..],
+        r_ins1.new_len,
+        second_symbol_key
+    );
     assert_true(r_ins2.ok);
-    let r_ins3: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], r_ins2.new_len, k1);
+    let r_ins3: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(
+        @mutable stripped_items[..],
+        r_ins2.new_len,
+        first_symbol_key
+    );
     assert_true(r_ins3.ok && r_ins3.new_len == 2u64);
     assert_true(stripped_items[0u64].arena_index == 2u64 && stripped_items[1u64].arena_index == 4u64);
-    assert_true(|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k1));
-    assert_true(|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k2));
-    assert_true(!|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k_miss));
+    assert_true(|rewrite_analysis|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, first_symbol_key));
+    assert_true(|rewrite_analysis|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, second_symbol_key));
+    assert_true(!|rewrite_analysis|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k_miss));
 }
 
 public machine test_effect_fixpoint_chain_and_fail_closed()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap
 {
-    mutable nodes: [|rw|::MachineEffectNode; 8];
+    mutable nodes: [|rewrite_analysis|::MachineEffectNode; 8];
     // Node 0 -> Node 1 -> Node 2 (non-rewritable boundary suspending + crash bit 2 + service bit 4)
     // Node 3 has an unresolved call edge (must fail closed to all effects)
     // Node 4 is private pure and calls nothing (remains clean)
-    nodes[0u64] = |rw|::MachineEffectNode {
+    nodes[0u64] = |rewrite_analysis|::MachineEffectNode {
         rewritable: true,
         may_diverge: false,
         may_suspend: false,
@@ -103,7 +124,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         all_invokes: false,
         service_mask: 0u64
     };
-    nodes[1u64] = |rw|::MachineEffectNode {
+    nodes[1u64] = |rewrite_analysis|::MachineEffectNode {
         rewritable: true,
         may_diverge: false,
         may_suspend: false,
@@ -113,7 +134,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         all_invokes: false,
         service_mask: 0u64
     };
-    nodes[2u64] = |rw|::MachineEffectNode {
+    nodes[2u64] = |rewrite_analysis|::MachineEffectNode {
         rewritable: false,
         may_diverge: false,
         may_suspend: true,
@@ -123,7 +144,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         all_invokes: false,
         service_mask: 4u64
     };
-    nodes[3u64] = |rw|::MachineEffectNode {
+    nodes[3u64] = |rewrite_analysis|::MachineEffectNode {
         rewritable: true,
         may_diverge: false,
         may_suspend: false,
@@ -133,7 +154,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         all_invokes: false,
         service_mask: 0u64
     };
-    nodes[4u64] = |rw|::MachineEffectNode {
+    nodes[4u64] = |rewrite_analysis|::MachineEffectNode {
         rewritable: true,
         may_diverge: false,
         may_suspend: false,
@@ -144,17 +165,17 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         service_mask: 0u64
     };
 
-    let edges: [|rw|::CallEdge; 4] = [
-        |rw|::CallEdge { caller: 0u64, callee: 1u64, unresolved: false },
-        |rw|::CallEdge { caller: 1u64, callee: 2u64, unresolved: false },
-        |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false },
-        |rw|::CallEdge { caller: 3u64, callee: 99u64, unresolved: true }
+    let edges: [|rewrite_analysis|::CallEdge; 4] = [
+        |rewrite_analysis|::CallEdge { caller: 0u64, callee: 1u64, unresolved: false },
+        |rewrite_analysis|::CallEdge { caller: 1u64, callee: 2u64, unresolved: false },
+        |rewrite_analysis|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false },
+        |rewrite_analysis|::CallEdge { caller: 3u64, callee: 99u64, unresolved: true }
     ];
     mutable rev_offsets: [u64; 9] = zero_value::<[u64; 9]>();
     mutable rev_callers: [u64; 4] = zero_value::<[u64; 4]>();
     mutable worklist: [u64; 8] = zero_value::<[u64; 8]>();
     mutable in_queue: [bool8; 8] = zero_value::<[bool8; 8]>();
-    let fx: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let effect_fixpoint_worklist_result: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes[..],
         @edges[..],
         @mutable rev_offsets[..],
@@ -162,7 +183,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         @mutable worklist[..],
         @mutable in_queue[..]
     );
-    assert_true(fx.ok && fx.converged);
+    assert_true(effect_fixpoint_worklist_result.ok && effect_fixpoint_worklist_result.converged);
 
     // Node 0 inherits suspend, crash bit 2 (mask 3), service bit 4 transitively via Node 1 -> Node 2
     assert_true((!nodes[0u64].may_diverge) && nodes[0u64].may_suspend && (!nodes[0u64].may_block));
@@ -176,7 +197,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
 }
 
 machine insert_sym_keys_64_reverse(
-    items: @mutable [|rw|::SymbolKey],
+    items: @mutable [|rewrite_analysis|::SymbolKey],
     byte_length: u64,
     remaining: u64
 ) -> u64
@@ -189,11 +210,11 @@ machine insert_sym_keys_64_reverse(
         true -> byte_length,
         false -> {
             let index: u64 = remaining - 1u64;
-            let key: |rw|::SymbolKey = |rw|::SymbolKey {
+            let key: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey {
                 arena_index: index * 2u64 + 1u64,
                 generation: (index % 3u64) + 1u64
             };
-            let outcome: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(items, byte_length, key);
+            let outcome: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(items, byte_length, key);
             assert_true(outcome.ok);
             insert_sym_keys_64_reverse(items, outcome.new_len, index)
         }
@@ -202,7 +223,7 @@ machine insert_sym_keys_64_reverse(
 }
 
 machine verify_sym_keys_64(
-    items: @[|rw|::SymbolKey],
+    items: @[|rewrite_analysis|::SymbolKey],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -212,12 +233,16 @@ machine verify_sym_keys_64(
     let outcome: bool8 = match index == 64u64 {
         true -> true,
         false -> {
-            let k_hit: |rw|::SymbolKey = |rw|::SymbolKey {
+            let k_hit: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey {
                 arena_index: index * 2u64 + 1u64,
                 generation: (index % 3u64) + 1u64
             };
-            let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: index * 2u64 + 2u64, generation: 1u64 };
-            match |rw|::symbol_key_set_contains_slice(items, byte_length, k_hit) && !|rw|::symbol_key_set_contains_slice(items, byte_length, k_miss) {
+            let k_miss: |rewrite_analysis|::SymbolKey = |rewrite_analysis|::SymbolKey { arena_index: index * 2u64 + 2u64, generation: 1u64 };
+            match |rewrite_analysis|::symbol_key_set_contains_slice(items, byte_length, k_hit) && !|rewrite_analysis|::symbol_key_set_contains_slice(
+                    items,
+                    byte_length,
+                    k_miss
+                ) {
                 true -> verify_sym_keys_64(items, byte_length, index + 1u64),
                 false -> false
             }
@@ -227,8 +252,8 @@ machine verify_sym_keys_64(
 }
 
 machine build_64_deep_effect_graph(
-    nodes: @mutable [|rw|::MachineEffectNode],
-    edges: @mutable [|rw|::CallEdge],
+    nodes: @mutable [|rewrite_analysis|::MachineEffectNode],
+    edges: @mutable [|rewrite_analysis|::CallEdge],
     index: u64
 )
     requires nodes.length == 64u64 && edges.length == 65u64 && index <= 64u64
@@ -242,7 +267,7 @@ machine build_64_deep_effect_graph(
             // node 60 has an unresolved call edge, node 61 -> 60 inherits fail-closed,
             // nodes 62..63 are isolated pure machines.
             let is_sink: bool8 = index == 59u64;
-            nodes[index] = |rw|::MachineEffectNode {
+            nodes[index] = |rewrite_analysis|::MachineEffectNode {
                 rewritable: !is_sink,
                 may_diverge: false,
                 may_suspend: is_sink,
@@ -264,7 +289,7 @@ machine build_64_deep_effect_graph(
             };
             match index < 59u64 {
                 true -> {
-                    edges[index] = |rw|::CallEdge { caller: index, callee: index + 1u64, unresolved: false };
+                    edges[index] = |rewrite_analysis|::CallEdge { caller: index, callee: index + 1u64, unresolved: false };
                 },
                 false -> {}
             };
@@ -311,33 +336,33 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
 {
     // 1. Unbounded SymbolKey slice set: 64 reverse inserts,
     // duplicate-on-full ok, and fail-closed 65th distinct key.
-    mutable keys: [|rw|::SymbolKey; 64] = zero_value::<[|rw|::SymbolKey; 64]>();
+    mutable keys: [|rewrite_analysis|::SymbolKey; 64] = zero_value::<[|rewrite_analysis|::SymbolKey; 64]>();
     let klen: u64 = insert_sym_keys_64_reverse(@mutable keys[..], 0u64, 64u64);
     assert_true(klen == 64u64 && verify_sym_keys_64(@keys[..], klen, 0u64));
 
-    let dup_res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(
+    let duplicate_result: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(
         @mutable keys[..],
         klen,
-        |rw|::SymbolKey { arena_index: 1u64, generation: 1u64 }
+        |rewrite_analysis|::SymbolKey { arena_index: 1u64, generation: 1u64 }
     );
-    let ovf_res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(
+    let overflow_result: |rewrite_analysis|::SymbolKeySetInsertResult = |rewrite_analysis|::symbol_key_set_insert_slice(
         @mutable keys[..],
         klen,
-        |rw|::SymbolKey { arena_index: 999u64, generation: 1u64 }
+        |rewrite_analysis|::SymbolKey { arena_index: 999u64, generation: 1u64 }
     );
-    assert_true(dup_res.ok && dup_res.new_len == 64u64 && !ovf_res.ok && ovf_res.new_len == 64u64);
+    assert_true(duplicate_result.ok && duplicate_result.new_len == 64u64 && !overflow_result.ok && overflow_result.new_len == 64u64);
 
     // 2. 60-deep cyclic call chain with O(V + E) reverse-CSR worklist and dirty scratch.
-    mutable nodes_wl: [|rw|::MachineEffectNode; 64] = zero_value::<[|rw|::MachineEffectNode; 64]>();
-    mutable edges: [|rw|::CallEdge; 65] = zero_value::<[|rw|::CallEdge; 65]>();
+    mutable nodes_wl: [|rewrite_analysis|::MachineEffectNode; 64] = zero_value::<[|rewrite_analysis|::MachineEffectNode; 64]>();
+    mutable edges: [|rewrite_analysis|::CallEdge; 65] = zero_value::<[|rewrite_analysis|::CallEdge; 65]>();
     build_64_deep_effect_graph(@mutable nodes_wl[..], @mutable edges[..], 0u64);
     // Back-edge 30 -> 20, diamond skip 5 -> 55, self-edge 0 -> 0, unresolved 60 -> 999, 61 -> 60, pure 62 -> 63.
-    edges[59u64] = |rw|::CallEdge { caller: 30u64, callee: 20u64, unresolved: false };
-    edges[60u64] = |rw|::CallEdge { caller: 5u64, callee: 55u64, unresolved: false };
-    edges[61u64] = |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false };
-    edges[62u64] = |rw|::CallEdge { caller: 60u64, callee: 999u64, unresolved: true };
-    edges[63u64] = |rw|::CallEdge { caller: 61u64, callee: 60u64, unresolved: false };
-    edges[64u64] = |rw|::CallEdge { caller: 62u64, callee: 63u64, unresolved: false };
+    edges[59u64] = |rewrite_analysis|::CallEdge { caller: 30u64, callee: 20u64, unresolved: false };
+    edges[60u64] = |rewrite_analysis|::CallEdge { caller: 5u64, callee: 55u64, unresolved: false };
+    edges[61u64] = |rewrite_analysis|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false };
+    edges[62u64] = |rewrite_analysis|::CallEdge { caller: 60u64, callee: 999u64, unresolved: true };
+    edges[63u64] = |rewrite_analysis|::CallEdge { caller: 61u64, callee: 60u64, unresolved: false };
+    edges[64u64] = |rewrite_analysis|::CallEdge { caller: 62u64, callee: 63u64, unresolved: false };
 
     mutable rev_offsets: [u64; 65] = zero_value::<[u64; 65]>();
     mutable rev_callers: [u64; 65] = zero_value::<[u64; 65]>();
@@ -348,7 +373,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     dirty_u64_loop(@mutable worklist[..], 0u64);
     dirty_bool_loop(@mutable in_queue[..], 0u64);
 
-    let wl_res: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let wl_result: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes_wl[..],
         @edges[..],
         @mutable rev_offsets[..],
@@ -357,7 +382,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable in_queue[..]
     );
 
-    assert_true(wl_res.ok && wl_res.converged);
+    assert_true(wl_result.ok && wl_result.converged);
     // Node 0 propagated all 59 hops from sink 59 AND bit 4 from node 10.
     assert_true(nodes_wl[0u64].may_suspend && !nodes_wl[0u64].may_diverge && nodes_wl[0u64].crash_mask == 12u64 && nodes_wl[0u64].service_mask == 16u64);
     // Nodes 10 and 30 both inherit sink 59's suspend/crash/service effects; only 0..10 inherit bit 4 from node 10.
@@ -368,7 +393,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     assert_true(!nodes_wl[62u64].may_diverge && !nodes_wl[62u64].may_suspend && nodes_wl[62u64].crash_mask == 0u64);
 
     // 3. Fail-closed negative twins: undersized rev_offsets, rev_callers, worklist, in_queue.
-    let bad_off: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let invalid_offset: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes_wl[..],
         @edges[..],
         @mutable rev_offsets[0u64..64u64],
@@ -376,7 +401,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable worklist[..],
         @mutable in_queue[..]
     );
-    let bad_cal: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let bad_cal: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes_wl[..],
         @edges[..],
         @mutable rev_offsets[..],
@@ -384,7 +409,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable worklist[..],
         @mutable in_queue[..]
     );
-    let bad_wl: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let bad_wl: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes_wl[..],
         @edges[..],
         @mutable rev_offsets[..],
@@ -392,7 +417,7 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable worklist[0u64..63u64],
         @mutable in_queue[..]
     );
-    let bad_iq: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+    let bad_iq: |rewrite_analysis|::EffectFixpointWorklistResult = |rewrite_analysis|::run_effect_fixpoint_worklist(
         @mutable nodes_wl[..],
         @edges[..],
         @mutable rev_offsets[..],
@@ -400,5 +425,5 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable worklist[..],
         @mutable in_queue[0u64..63u64]
     );
-    assert_true(!bad_off.ok && !bad_cal.ok && !bad_wl.ok && !bad_iq.ok);
+    assert_true(!invalid_offset.ok && !bad_cal.ok && !bad_wl.ok && !bad_iq.ok);
 }

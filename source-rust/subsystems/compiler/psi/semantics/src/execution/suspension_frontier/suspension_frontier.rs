@@ -608,9 +608,9 @@ impl BlockLiveness {
 
 pub(super) fn contains_borrows(
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
 ) -> bool {
-    types.has_borrowed_storage(ty)
+    types.has_borrowed_storage(type_id)
 }
 
 fn loans_of(
@@ -661,9 +661,9 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
     fn scalar_declarations(&self) -> &[(ValueId, ScalarType, TerminalSuspensionStorage)] {
         self.scalar_declarations.get_or_init(|| {
             let machine = self.machine;
-            let mut decls = Vec::new();
+            let mut declarations = Vec::new();
             for declared in &machine.parameters {
-                decls.push((
+                declarations.push((
                     declared.id,
                     declared.scalar_type,
                     TerminalSuspensionStorage::Parameter,
@@ -671,7 +671,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             }
             for block in &machine.blocks {
                 for declared in &block.parameters {
-                    decls.push((
+                    declarations.push((
                         declared.id,
                         declared.scalar_type,
                         TerminalSuspensionStorage::Parameter,
@@ -680,20 +680,21 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             }
             for candidate in machine.operations() {
                 if let Some(result) = candidate.result.scalar_ref() {
-                    decls.push((
+                    declarations.push((
                         result.id,
                         result.scalar_type,
                         TerminalSuspensionStorage::Local,
                     ));
                 }
             }
-            if decls.len() > 1 && !decls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-                if !decls.is_sorted_by_key(|(id, _, _)| *id) {
-                    decls.sort_by_key(|(id, _, _)| *id);
+            if declarations.len() > 1 && !declarations.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            {
+                if !declarations.is_sorted_by_key(|(id, _, _)| *id) {
+                    declarations.sort_by_key(|(id, _, _)| *id);
                 }
-                decls.dedup_by_key(|(id, _, _)| *id);
+                declarations.dedup_by_key(|(id, _, _)| *id);
             }
-            decls
+            declarations
         })
     }
 

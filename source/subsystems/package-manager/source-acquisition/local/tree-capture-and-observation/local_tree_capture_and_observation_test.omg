@@ -103,12 +103,12 @@ public machine test_captured_entries_accounting_and_sort_detection()
             executable: true
         }
     ];
-    let s1: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@sorted_entries[..]);
-    assert_eq_bool(s1.valid, true);
-    assert_eq_bool(s1.already_sorted, true);
-    assert_eq_u64(s1.entry_count, 4u64);
-    assert_eq_u64(s1.file_count, 3u64);
-    assert_eq_u64(s1.byte_count, 200u64);
+    let capture_summary: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@sorted_entries[..]);
+    assert_eq_bool(capture_summary.valid, true);
+    assert_eq_bool(capture_summary.already_sorted, true);
+    assert_eq_u64(capture_summary.entry_count, 4u64);
+    assert_eq_u64(capture_summary.file_count, 3u64);
+    assert_eq_u64(capture_summary.byte_count, 200u64);
 
     let unsorted_entries: [|ltco|::CapturedEntry; 2] = [
         |ltco|::CapturedEntry {
@@ -124,11 +124,11 @@ public machine test_captured_entries_accounting_and_sort_detection()
             executable: false
         }
     ];
-    let s2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@unsorted_entries[..]);
-    assert_eq_bool(s2.valid, true);
-    assert_eq_bool(s2.already_sorted, false);
-    assert_eq_u64(s2.file_count, 2u64);
-    assert_eq_u64(s2.byte_count, 75u64);
+    let capture_summary_2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@unsorted_entries[..]);
+    assert_eq_bool(capture_summary_2.valid, true);
+    assert_eq_bool(capture_summary_2.already_sorted, false);
+    assert_eq_u64(capture_summary_2.file_count, 2u64);
+    assert_eq_u64(capture_summary_2.byte_count, 75u64);
 }
 
 public machine test_local_observation_envelope_framing()

@@ -5,7 +5,7 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
 // 05_prepared-typed-trees-to-lowered-program/src/components/constant_inputs.rs` 1:1.
 
-use graph.omg as gr;
+use graph.omg;
 
 public const UNSELECTED_SLOT: u32 = 4294967295u32;
 
@@ -53,7 +53,7 @@ public machine verify_cycle_invariant_const_csr(
     members: @[u32],
     machine_components: @[u32],
     caller_offsets: @[u32],
-    callers: @[|gr|::ReverseCallSite],
+    callers: @[|graph|::ReverseCallSite],
     site_arg_offsets: @[u32],
     site_args: @[CallSiteArg],
     static_slot_offsets: @[u32],
@@ -61,9 +61,9 @@ public machine verify_cycle_invariant_const_csr(
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
 ) -> bool8
-    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
+    requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot != UNSELECTED_SLOT
-    requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
+    requires member_start <= |graph|::MAX_COMPONENT_NODES && member_len <= |graph|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
@@ -75,7 +75,7 @@ public machine verify_cycle_invariant_const_csr(
     clear_members_csr(members, selected, count, member_start, member_start + member_len);
     selected[first_member] = candidate_slot;
     worklist[0u64] = PendingSlot { callee: first_member as u32, slot: candidate_slot };
-    let ok: bool8 = drain_csr(
+    let drain_csr_succeeded: bool8 = drain_csr(
         count,
         edge_count,
         target_comp,
@@ -91,7 +91,7 @@ public machine verify_cycle_invariant_const_csr(
         1u64,
         count + 1u64
     );
-    transition ok {
+    transition drain_csr_succeeded {
         false -> false,
         true -> all_selected_csr(members, selected, count, member_start, member_start + member_len)
     }
@@ -185,14 +185,14 @@ public machine verify_cycle_invariant_const_csr(
         caller: u64,
         slot: u32
     ) -> bool8
-        requires caller <= |gr|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
+        requires caller <= |graph|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
         requires static_slot_pool.length <= 1000000u64
     {
         let start: u64 = static_slot_offsets[caller] as u64;
-        let end_pos: u64 = static_slot_offsets[caller + 1u64] as u64;
-        transition start <= end_pos && end_pos <= static_slot_pool.length {
+        let end_position: u64 = static_slot_offsets[caller + 1u64] as u64;
+        transition start <= end_position && end_position <= static_slot_pool.length {
             false -> false,
-            true -> contains_sorted_u32(static_slot_pool, end_pos, start, end_pos - start, slot)
+            true -> contains_sorted_u32(static_slot_pool, end_position, start, end_position - start, slot)
         }
     }
 
@@ -202,7 +202,7 @@ public machine verify_cycle_invariant_const_csr(
         target_comp: u32,
         callee_slot: u64,
         machine_components: @[u32],
-        callers: @[|gr|::ReverseCallSite],
+        callers: @[|graph|::ReverseCallSite],
         site_arg_offsets: @[u32],
         site_args: @[CallSiteArg],
         static_slot_offsets: @[u32],
@@ -213,7 +213,7 @@ public machine verify_cycle_invariant_const_csr(
         end_edge: u64,
         stack_len: u64
     ) -> u64
-        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES && callee_slot <= 4294967295u64
+        requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES && callee_slot <= 4294967295u64
         requires machine_components.length >= count && callers.length >= edge_count
         requires site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64
@@ -225,9 +225,9 @@ public machine verify_cycle_invariant_const_csr(
         let outcome: u64 = match edge < end_edge {
             false -> stack_len,
             true -> {
-                let rev: |gr|::ReverseCallSite = callers[edge];
-                let caller: u64 = rev.caller as u64;
-                let site_idx: u64 = rev.site_index as u64;
+                let reverse: |graph|::ReverseCallSite = callers[edge];
+                let caller: u64 = reverse.caller as u64;
+                let site_index: u64 = reverse.site_index as u64;
                 match caller < count && machine_components[caller] == target_comp {
                     false ->
                         inspect_callers_csr(
@@ -248,36 +248,35 @@ public machine verify_cycle_invariant_const_csr(
                             stack_len
                         ),
                     true -> {
-                        match site_idx < edge_count {
+                        match site_index < edge_count {
                             false -> count + 1u64,
                             true -> {
-                                let arg_start: u64 = site_arg_offsets[site_idx] as u64;
-                                let arg_end: u64 = site_arg_offsets[site_idx + 1u64] as u64;
-                                match arg_start <= arg_end && arg_end <= site_args.length && callee_slot < arg_end - arg_start {
+                                let argument_start: u64 = site_arg_offsets[site_index] as u64;
+                                let argument_end: u64 = site_arg_offsets[site_index + 1u64] as u64;
+                                match argument_start <= argument_end && argument_end <= site_args.length && callee_slot < argument_end - argument_start {
                                     false -> count + 1u64,
                                     true -> {
-                                        let arg_pos: u64 = arg_start + callee_slot;
-                                        match arg_pos < site_args.length {
+                                        let argument_position: u64 = argument_start + callee_slot;
+                                        match argument_position < site_args.length {
                                             false -> count + 1u64,
                                             true -> {
-                                                let arg: CallSiteArg = site_args[arg_pos];
-                                                let is_static: bool8 = arg.is_slot && arg.type_matches && arg.source_slot != UNSELECTED_SLOT && caller_has_static_slot(
-                                                    static_slot_offsets,
-                                                    static_slot_pool,
-                                                    caller,
-                                                    arg.source_slot
-                                                );
+                                                let argument_value: CallSiteArg = site_args[argument_position];
+                                                let is_static: bool8 = argument_value.is_slot && argument_value.type_matches && argument_value.source_slot != UNSELECTED_SLOT
+                                                    && caller_has_static_slot(static_slot_offsets, static_slot_pool, caller, argument_value.source_slot);
                                                 match is_static {
                                                     false -> count + 1u64,
                                                     true -> {
-                                                        let prev: u32 = selected[caller];
-                                                        match prev == UNSELECTED_SLOT {
+                                                        let previous: u32 = selected[caller];
+                                                        match previous == UNSELECTED_SLOT {
                                                             true -> {
                                                                 match stack_len < count {
                                                                     false -> count + 1u64,
                                                                     true -> {
-                                                                        selected[caller] = arg.source_slot;
-                                                                        worklist[stack_len] = PendingSlot { callee: caller as u32, slot: arg.source_slot };
+                                                                        selected[caller] = argument_value.source_slot;
+                                                                        worklist[stack_len] = PendingSlot {
+                                                                            callee: caller as u32,
+                                                                            slot: argument_value.source_slot
+                                                                        };
                                                                         inspect_callers_csr(
                                                                             count,
                                                                             edge_count,
@@ -299,7 +298,7 @@ public machine verify_cycle_invariant_const_csr(
                                                                 }
                                                             },
                                                             false -> {
-                                                                match prev == arg.source_slot {
+                                                                match previous == argument_value.source_slot {
                                                                     false -> count + 1u64,
                                                                     true ->
                                                                         inspect_callers_csr(
@@ -343,7 +342,7 @@ public machine verify_cycle_invariant_const_csr(
         target_comp: u32,
         machine_components: @[u32],
         caller_offsets: @[u32],
-        callers: @[|gr|::ReverseCallSite],
+        callers: @[|graph|::ReverseCallSite],
         site_arg_offsets: @[u32],
         site_args: @[CallSiteArg],
         static_slot_offsets: @[u32],
@@ -353,7 +352,7 @@ public machine verify_cycle_invariant_const_csr(
         stack_len: u64,
         budget: u64
     ) -> bool8
-        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
+        requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64
@@ -365,8 +364,8 @@ public machine verify_cycle_invariant_const_csr(
         let outcome: bool8 = match stack_len == 0u64 || budget == 0u64 {
             true -> stack_len == 0u64,
             false -> {
-                let next_len: u64 = stack_len - 1u64;
-                let item: PendingSlot = worklist[next_len];
+                let next_length: u64 = stack_len - 1u64;
+                let item: PendingSlot = worklist[next_length];
                 let callee: u64 = item.callee as u64;
                 let callee_slot: u64 = item.slot as u64;
                 match callee < count {
@@ -377,7 +376,7 @@ public machine verify_cycle_invariant_const_csr(
                         match start <= end_edge && end_edge <= edge_count {
                             false -> false,
                             true -> {
-                                let res_len: u64 = inspect_callers_csr(
+                                let result_length: u64 = inspect_callers_csr(
                                     count,
                                     edge_count,
                                     target_comp,
@@ -392,9 +391,9 @@ public machine verify_cycle_invariant_const_csr(
                                     worklist,
                                     start,
                                     end_edge,
-                                    next_len
+                                    next_length
                                 );
-                                match res_len <= count {
+                                match result_length <= count {
                                     false -> false,
                                     true ->
                                         drain_csr(
@@ -410,7 +409,7 @@ public machine verify_cycle_invariant_const_csr(
                                             static_slot_pool,
                                             selected,
                                             worklist,
-                                            res_len,
+                                            result_length,
                                             budget - 1u64
                                         )
                                 }

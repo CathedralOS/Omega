@@ -1,8 +1,8 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 
 machine build(
@@ -10,12 +10,12 @@ machine build(
 ) {
     builder.product = BuildProduct::Application { name: "word_prefix" };
     let allowed: [BoundaryServiceReference; 7] = [
-        Build::service::<|proc_auth|::ProcessArguments>(builder),
-        Build::service::<|proc_auth|::StandardOutput>(builder),
-        Build::service::<|proc_auth|::StandardInput>(builder),
-        Build::service::<|proc_auth|::StandardError>(builder),
-        Build::service::<|proc_exit|::ProcessExit>(builder),
-        Build::service::<|launch_auth|::ProgramLaunch>(builder),
+        Build::service::<|process_authority|::ProcessArguments>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardError>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|program_launch|::ProgramLaunch>(builder),
         Build::service::<|time_host|::TimeHost>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

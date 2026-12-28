@@ -1,4 +1,4 @@
-use type_truth.omg as tt;
+use type_truth.omg;
 
 public data Trap {}
 
@@ -24,39 +24,39 @@ public machine test_closed_scalar_equality_and_static_truth_bindings()
     satisfies Stage05TypingTypesTests::run
     crashes? Trap
 {
-    let u32_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+    let u32_t: |type_truth|::ScalarTypeDesc = |type_truth|::ScalarTypeDesc {
         id: 1u64,
         is_integer: true,
         is_unsigned: true,
         carrier_id: 10u64,
         is_parametric_width: false
     };
-    let u64_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+    let u64_t: |type_truth|::ScalarTypeDesc = |type_truth|::ScalarTypeDesc {
         id: 2u64,
         is_integer: true,
         is_unsigned: true,
         carrier_id: 10u64,
         is_parametric_width: false
     };
-    let u_n: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+    let u_n: |type_truth|::ScalarTypeDesc = |type_truth|::ScalarTypeDesc {
         id: 3u64,
         is_integer: true,
         is_unsigned: true,
         carrier_id: 10u64,
         is_parametric_width: true
     };
-    expect_true(|tt|::compare_closed_scalars(u32_t, u32_t) == |tt|::TRUTH_KNOWN_TRUE);
-    expect_true(|tt|::compare_closed_scalars(u32_t, u64_t) == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(|type_truth|::compare_closed_scalars(u32_t, u32_t) == |type_truth|::TRUTH_KNOWN_TRUE);
+    expect_true(|type_truth|::compare_closed_scalars(u32_t, u64_t) == |type_truth|::TRUTH_KNOWN_FALSE);
     // Distinct parametric width stays open (TRUTH_NONE).
-    expect_true(|tt|::compare_closed_scalars(u32_t, u_n) == |tt|::TRUTH_NONE);
+    expect_true(|type_truth|::compare_closed_scalars(u32_t, u_n) == |type_truth|::TRUTH_NONE);
 
     // Innermost binding shadows outer binding for same symbol_id.
-    let bindings: [|tt|::StaticTruthBinding; 2] = [
-        |tt|::StaticTruthBinding { symbol_id: 7u64, truth: false },
-        |tt|::StaticTruthBinding { symbol_id: 7u64, truth: true }
+    let bindings: [|type_truth|::StaticTruthBinding; 2] = [
+        |type_truth|::StaticTruthBinding { symbol_id: 7u64, truth: false },
+        |type_truth|::StaticTruthBinding { symbol_id: 7u64, truth: true }
     ];
-    expect_true(|tt|::lookup_static_truth(@bindings[..], 2u64, 7u64) == |tt|::TRUTH_KNOWN_TRUE);
-    expect_true(|tt|::lookup_static_truth(@bindings[..], 0u64, 7u64) == |tt|::TRUTH_NONE);
+    expect_true(|type_truth|::lookup_static_truth(@bindings[..], 2u64, 7u64) == |type_truth|::TRUTH_KNOWN_TRUE);
+    expect_true(|type_truth|::lookup_static_truth(@bindings[..], 0u64, 7u64) == |type_truth|::TRUTH_NONE);
 }
 
 public machine test_type_truth_dag_kleene_logic_and_guarded_false()
@@ -73,65 +73,65 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
     // 5: Eq(3, 4) -> Open == false -> TRUTH_OPEN
     // 6: Not(0) -> TRUTH_KNOWN_TRUE
     // 7: Or(6, 3) -> true || Open -> TRUTH_KNOWN_TRUE
-    let nodes: [|tt|::TypeTruthNode; 8] = [
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_TYPE_EQ,
+    let nodes: [|type_truth|::TypeTruthNode; 8] = [
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_TYPE_EQ,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 0u64,
-            eq_truth: |tt|::TRUTH_KNOWN_FALSE
+            eq_truth: |type_truth|::TRUTH_KNOWN_FALSE
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_OTHER,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_OTHER,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 0u64,
             eq_truth: 0u8
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_AND,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_AND,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 1u64,
             eq_truth: 0u8
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_TYPE_EQ,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_TYPE_EQ,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 0u64,
-            eq_truth: |tt|::TRUTH_OPEN
+            eq_truth: |type_truth|::TRUTH_OPEN
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_BOOL,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_BOOL,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 0u64,
             eq_truth: 0u8
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_EQ,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_EQ,
             bool_val: false,
             symbol_id: 0u64,
             left: 3u64,
             right: 4u64,
             eq_truth: 0u8
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_NOT,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_NOT,
             bool_val: false,
             symbol_id: 0u64,
             left: 0u64,
             right: 0u64,
             eq_truth: 0u8
         },
-        |tt|::TypeTruthNode {
-            kind: |tt|::TT_EXPR_OR,
+        |type_truth|::TypeTruthNode {
+            kind: |type_truth|::TT_EXPR_OR,
             bool_val: false,
             symbol_id: 0u64,
             left: 6u64,
@@ -139,18 +139,18 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
             eq_truth: 0u8
         }
     ];
-    let empty_bindings: [|tt|::StaticTruthBinding; 1] = [|tt|::StaticTruthBinding { symbol_id: 0u64, truth: false }];
+    let empty_bindings: [|type_truth|::StaticTruthBinding; 1] = [|type_truth|::StaticTruthBinding { symbol_id: 0u64, truth: false }];
     mutable results: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    |tt|::eval_type_truth_dag(@nodes[..], 8u64, |tt|::READING_CLAUSE, @empty_bindings[..], 0u64, @mutable results[..]);
-    expect_true(results[0u64] == |tt|::TRUTH_KNOWN_FALSE);
-    expect_true(results[1u64] == |tt|::TRUTH_NONE);
-    expect_true(results[2u64] == |tt|::TRUTH_NONE);
-    expect_true(results[5u64] == |tt|::TRUTH_OPEN);
-    expect_true(results[6u64] == |tt|::TRUTH_KNOWN_TRUE);
-    expect_true(results[7u64] == |tt|::TRUTH_KNOWN_TRUE);
+    |type_truth|::eval_type_truth_dag(@nodes[..], 8u64, |type_truth|::READING_CLAUSE, @empty_bindings[..], 0u64, @mutable results[..]);
+    expect_true(results[0u64] == |type_truth|::TRUTH_KNOWN_FALSE);
+    expect_true(results[1u64] == |type_truth|::TRUTH_NONE);
+    expect_true(results[2u64] == |type_truth|::TRUTH_NONE);
+    expect_true(results[5u64] == |type_truth|::TRUTH_OPEN);
+    expect_true(results[6u64] == |type_truth|::TRUTH_KNOWN_TRUE);
+    expect_true(results[7u64] == |type_truth|::TRUTH_KNOWN_TRUE);
 
     mutable guarded: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    |tt|::compute_guarded_false_dag(@nodes[..], @results[..], 8u64, @mutable guarded[..]);
+    |type_truth|::compute_guarded_false_dag(@nodes[..], @results[..], 8u64, @mutable guarded[..]);
     expect_true(guarded[0u64] == 1u8);
     expect_true(guarded[1u64] == 0u8);
     expect_true(guarded[2u64] == 1u8);
@@ -161,8 +161,8 @@ public machine test_truth_combinators()
     satisfies Stage05TypingTypesTests::run
     crashes? Trap
 {
-    expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_TRUE) == |tt|::TRUTH_KNOWN_FALSE);
-    expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
-    expect_true(|tt|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);
-    expect_true(|tt|::truth_or(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(|type_truth|::truth_not(|type_truth|::TRUTH_KNOWN_TRUE) == |type_truth|::TRUTH_KNOWN_FALSE);
+    expect_true(|type_truth|::truth_not(|type_truth|::TRUTH_KNOWN_FALSE) == |type_truth|::TRUTH_KNOWN_TRUE);
+    expect_true(|type_truth|::truth_and(|type_truth|::TRUTH_KNOWN_TRUE, |type_truth|::TRUTH_KNOWN_FALSE) == |type_truth|::TRUTH_KNOWN_FALSE);
+    expect_true(|type_truth|::truth_or(|type_truth|::TRUTH_KNOWN_TRUE, |type_truth|::TRUTH_KNOWN_FALSE) == |type_truth|::TRUTH_KNOWN_TRUE);
 }

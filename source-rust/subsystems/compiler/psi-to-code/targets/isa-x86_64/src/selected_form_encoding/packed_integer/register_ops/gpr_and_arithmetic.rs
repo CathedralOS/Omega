@@ -37,7 +37,7 @@ pub(super) fn try_spec(
                 let base = resolve_gpr(physical, base_id)?;
                 let xmm = resolve_xmm(physical, vec_id)?;
                 let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-                let insn = match (is_load, byte_count) {
+                let instruction = match (is_load, byte_count) {
                     (true, 8) => Insn::VmovqLoad {
                         destination_xmm: xmm,
                         base,
@@ -60,7 +60,7 @@ pub(super) fn try_spec(
                     },
                 };
                 Ok(PackedSpec {
-                    instructions: vec![insn],
+                    instructions: vec![instruction],
                     reads: if is_load {
                         vec![base_id]
                     } else {

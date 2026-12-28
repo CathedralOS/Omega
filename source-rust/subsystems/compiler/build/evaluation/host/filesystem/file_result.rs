@@ -250,13 +250,13 @@ impl FileResult {
         values: &[TerminalStructuralValue],
         buffers: &[TerminalBoundaryStorageBuffer],
     ) -> Result<u64, String> {
-        let (ty, field) = self.operand.ok_or("filesystem call has no File operand")?;
+        let (value_type, field) = self.operand.ok_or("filesystem call has no File operand")?;
         let [TerminalBoundaryStorageBuffer::Structural(buffer)] = buffers else {
             return Err("missing File storage operand".into());
         };
-        if values.first().map(|value| value.structural_type) != Some(ty)
+        if values.first().map(|value| value.structural_type) != Some(value_type)
             || buffer.argument_index() != 0
-            || buffer.structural_type() != ty
+            || buffer.structural_type() != value_type
             || buffer.access() != terminal_psi::StructuralAccess::Owned
         {
             return Err("filesystem operand differs from its checked File".into());
@@ -427,10 +427,10 @@ mod tests {
         assert_eq!(aggregate.fields.len(), 1);
         assert_eq!(aggregate.fields[0].path.len(), 2);
 
-        let err = file_result
+        let error = file_result
             .finish(Err(BuildFileError::Io(ErrorKind::PermissionDenied)))
             .expect("valid error payload");
-        let TerminalEffectResult::Aggregate(err_aggregate) = err else {
+        let TerminalEffectResult::Aggregate(err_aggregate) = error else {
             panic!("expected aggregate error");
         };
         assert_eq!(err_aggregate.result_case, Some(case_id(5)));

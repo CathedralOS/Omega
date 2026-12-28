@@ -6,13 +6,13 @@ use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/types/float_spelling.omg as floats;
 use token_input.omg as input;
 
 public data IntegerResult [copy] {
-    case Taken(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, rest: |input|::ParserCursor);
+    case Taken(value: |numbers|::IntegerLiteral, digits: |relocation|::SyntaxSpan, rest: |input|::ParserCursor);
     case Invalid;
     case UnknownSuffix;
 }
@@ -196,7 +196,7 @@ public machine parse_integer_literal(
                         true ->
                             IntegerResult::Taken {
                                 value: literal,
-                                digits: |rel|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
+                                digits: |relocation|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
                                 rest: rest
                             }
                     }
@@ -230,7 +230,7 @@ public machine parse_integer_literal(
                                 true ->
                                     IntegerResult::Taken {
                                         value: literal,
-                                        digits: |rel|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
+                                        digits: |relocation|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
                                         rest: rest
                                     }
                             }
@@ -295,7 +295,7 @@ machine parse_integer_literal_general(
                             };
                             IntegerResult::Taken {
                                 value: value,
-                                digits: |rel|::SyntaxSpan { start: digit_start as u32, end: digit_end as u32 },
+                                digits: |relocation|::SyntaxSpan { start: digit_start as u32, end: digit_end as u32 },
                                 rest: rest
                             }
                         }

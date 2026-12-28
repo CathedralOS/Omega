@@ -607,16 +607,19 @@ mod tests {
 
     #[test]
     fn provenance_wire_decode_preserves_layout_and_rejects_malformed_tables() {
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m3 = MachineId::new(3).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_3 = MachineId::new(3).unwrap();
 
         let mut valid = TerminalMachineProvenance::default();
-        valid.name(m2, "helper", None);
-        valid.name(m1, "entry", None);
+        valid.name(machine_2, "helper", None);
+        valid.name(machine_1, "entry", None);
         let valid_bytes = record_storage::encode(&valid, Default::default()).unwrap();
         let raw_valid = RawTerminalMachineProvenance {
-            machines: vec![(m1, ("entry".into(), None)), (m2, ("helper".into(), None))],
+            machines: vec![
+                (machine_1, ("entry".into(), None)),
+                (machine_2, ("helper".into(), None)),
+            ],
             callers: Vec::new(),
         };
         assert_eq!(
@@ -627,14 +630,17 @@ mod tests {
         let decoded: TerminalMachineProvenance =
             record_storage::decode(&valid_bytes, Default::default()).unwrap();
         assert_eq!(decoded, valid);
-        assert_eq!(decoded.exact_name(m1), Some("entry"));
-        assert_eq!(decoded.exact_name(m2), Some("helper"));
+        assert_eq!(decoded.exact_name(machine_1), Some("entry"));
+        assert_eq!(decoded.exact_name(machine_2), Some("helper"));
 
         let forged_cases: &[(&str, RawTerminalMachineProvenance)] = &[
             (
                 "unsorted machine names",
                 RawTerminalMachineProvenance {
-                    machines: vec![(m2, ("helper".into(), None)), (m1, ("entry".into(), None))],
+                    machines: vec![
+                        (machine_2, ("helper".into(), None)),
+                        (machine_1, ("entry".into(), None)),
+                    ],
                     callers: Vec::new(),
                 },
             ),
@@ -642,8 +648,8 @@ mod tests {
                 "duplicate machine ID",
                 RawTerminalMachineProvenance {
                     machines: vec![
-                        (m1, ("entry".into(), None)),
-                        (m1, ("duplicate".into(), None)),
+                        (machine_1, ("entry".into(), None)),
+                        (machine_1, ("duplicate".into(), None)),
                     ],
                     callers: Vec::new(),
                 },
@@ -651,22 +657,22 @@ mod tests {
             (
                 "unsorted callers",
                 RawTerminalMachineProvenance {
-                    machines: vec![(m1, ("entry".into(), None))],
-                    callers: vec![(m3, m2), (m2, m1)],
+                    machines: vec![(machine_1, ("entry".into(), None))],
+                    callers: vec![(machine_3, machine_2), (machine_2, machine_1)],
                 },
             ),
             (
                 "duplicate caller callee ID",
                 RawTerminalMachineProvenance {
-                    machines: vec![(m1, ("entry".into(), None))],
-                    callers: vec![(m2, m1), (m2, m3)],
+                    machines: vec![(machine_1, ("entry".into(), None))],
+                    callers: vec![(machine_2, machine_1), (machine_2, machine_3)],
                 },
             ),
             (
                 "self-referential caller edge",
                 RawTerminalMachineProvenance {
-                    machines: vec![(m1, ("entry".into(), None))],
-                    callers: vec![(m2, m2)],
+                    machines: vec![(machine_1, ("entry".into(), None))],
+                    callers: vec![(machine_2, machine_2)],
                 },
             ),
         ];

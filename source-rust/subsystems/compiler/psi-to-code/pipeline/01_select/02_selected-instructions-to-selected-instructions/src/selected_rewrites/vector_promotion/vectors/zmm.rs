@@ -489,8 +489,12 @@ fn coalesce_adjacent_256_stores(
 ) -> Result<bool, StructuralRewriteError> {
     let store_512_row = constraint_row(builder.environment, store_512_key)?;
     let compatible_accesses = |lo_id: SelectedInstructionId, hi_id: SelectedInstructionId| {
-        let mut lo_acc = memory_accesses.iter().filter(|a| a.instruction == lo_id);
-        let mut hi_acc = memory_accesses.iter().filter(|a| a.instruction == hi_id);
+        let mut lo_acc = memory_accesses
+            .iter()
+            .filter(|memory_access| memory_access.instruction == lo_id);
+        let mut hi_acc = memory_accesses
+            .iter()
+            .filter(|memory_access| memory_access.instruction == hi_id);
         match (lo_acc.next(), hi_acc.next(), lo_acc.next(), hi_acc.next()) {
             (None, None, None, None) => true,
             (Some(lo), Some(hi), None, None) => {

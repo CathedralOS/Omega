@@ -217,7 +217,7 @@ fn preserve_live_units_inner(
                     .blocks
                     .instruction_index_in_block(definition.block_index, def_inst)
             {
-                let func_insts = &function.blocks[definition.block_index].instructions;
+                let function_insts = &function.blocks[definition.block_index].instructions;
                 // Stop scanning as soon as any intervening instruction is a call
                 // or barrier, reads or redefines the stored register or spilled
                 // victim, or anchors another spill definition in this block:
@@ -226,7 +226,7 @@ fn preserve_live_units_inner(
                 // stale, and deferring past a redef or another store would
                 // overwrite the newer value. Never anchor a deferred store to an
                 // instruction removed by `self_pass_edges`.
-                for (inst_index, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
+                for (inst_index, inst) in function_insts.iter().enumerate().skip(def_idx + 1) {
                     if inst.kind.is_call_or_barrier()
                         || inst.operands.iter().any(|operand| {
                             operand.virtual_register == definition.register

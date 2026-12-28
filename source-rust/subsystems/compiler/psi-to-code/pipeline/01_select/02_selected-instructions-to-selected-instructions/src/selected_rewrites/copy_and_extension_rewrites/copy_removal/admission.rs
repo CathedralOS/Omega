@@ -847,12 +847,12 @@ mod tests {
         // Borrowed { pointer: v6 } on the jump successor.
         // Without Borrowed-pointer tracking, removing inst 4 would succeed
         // because v6 has an in-block use at inst 5.
-        for (inst_id, out_id) in [(4u32, 6u32), (5u32, 7u32)] {
+        for (instruction_id, out_id) in [(4u32, 6u32), (5u32, 7u32)] {
             let mut register = function.virtual_registers[0].clone();
             register.id = VirtualRegisterId(out_id);
             register.entry_fixed_view = None;
             register.origin = VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst_id),
+                instruction: SelectedInstructionId(instruction_id),
                 source_value: value(u64::from(out_id) + 20),
             };
             function.virtual_registers.push(register);
@@ -974,12 +974,12 @@ mod tests {
         };
 
         // Positive twin: clean copy (including operation-only work) removes cleanly.
-        let op = OperationId::new(1).unwrap();
+        let operation_id = OperationId::new(1).unwrap();
         let with_op_work =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![op],
+                operations: vec![operation_id],
                 work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(op),
+                    site: PsiProvenance::Operation(operation_id),
                     units: 1,
                 }],
                 ..Default::default()

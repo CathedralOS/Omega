@@ -1593,8 +1593,9 @@ mod tests {
     #[test]
     fn validates_syscall_plan_and_refuses_unavailable_target_host_before_execution() {
         let i32_scalar = ScalarType::Integer(i32_type());
-        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
-        let getpgid_decl = declaration(
+        let getpid_declaration =
+            declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let getpgid_declaration = declaration(
             vec![i32_scalar],
             BoundaryMachineResult::Scalar(i32_scalar.into()),
         );
@@ -1613,21 +1614,21 @@ mod tests {
                 155,
             ),
         ] {
-            let getpid_sig = CallSignature {
+            let getpid_signature = CallSignature {
                 parameters: Vec::new(),
                 result: Some(ValueShape::integer(4, 4)),
             };
-            let getpgid_sig = CallSignature {
+            let getpgid_signature = CallSignature {
                 parameters: vec![ValueShape::integer(4, 4)],
                 result: Some(ValueShape::integer(4, 4)),
             };
-            let getpid_binding = syscall_binding(target, getpid_nr, policy, &getpid_sig);
-            let getpgid_binding = syscall_binding(target, getpgid_nr, policy, &getpgid_sig);
+            let getpid_binding = syscall_binding(target, getpid_nr, policy, &getpid_signature);
+            let getpgid_binding = syscall_binding(target, getpgid_nr, policy, &getpgid_signature);
 
             let matches_host = Some(target) == TargetProfile::host_if_supported();
             for (decl, binding) in [
-                (&getpid_decl, &getpid_binding),
-                (&getpgid_decl, &getpgid_binding),
+                (&getpid_declaration, &getpid_binding),
+                (&getpgid_declaration, &getpgid_binding),
             ] {
                 let admitted = LinuxProcessIdentityImport::admit(decl, binding);
                 if matches_host {
@@ -1658,7 +1659,8 @@ mod tests {
         let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
         // Wrong calling policy (ordinary C ABI instead of Linux syscall ABI) must fail plan validation.
-        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let getpid_declaration =
+            declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
         let wrong_policy_binding = syscall_binding(
             TargetProfile::LinuxX64,
             39,
@@ -1669,14 +1671,14 @@ mod tests {
             },
         );
         assert!(matches!(
-            LinuxProcessIdentityImport::admit(&getpid_decl, &wrong_policy_binding),
+            LinuxProcessIdentityImport::admit(&getpid_declaration, &wrong_policy_binding),
             Err(TerminalRuntimeError::InvalidProvision(
                 "foreign call binding has no valid entry mechanism"
             ))
         ));
 
         // Wrong parameter width on getpgid must fail declaration validation.
-        let wrong_param_decl = declaration(
+        let wrong_parameter_declaration = declaration(
             vec![i64_scalar],
             BoundaryMachineResult::Scalar(i32_scalar.into()),
         );
@@ -1690,7 +1692,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            LinuxProcessIdentityImport::admit(&wrong_param_decl, &getpgid_binding),
+            LinuxProcessIdentityImport::admit(&wrong_parameter_declaration, &getpgid_binding),
             Err(TerminalRuntimeError::InvalidProvision(
                 "Linux process identity syscall differs from its exact declaration/ABI"
             ))
@@ -1707,7 +1709,7 @@ mod tests {
             },
         );
         assert!(
-            LinuxProcessIdentityImport::admit(&getpid_decl, &unknown_binding)
+            LinuxProcessIdentityImport::admit(&getpid_declaration, &unknown_binding)
                 .unwrap()
                 .is_none()
         );
@@ -1737,8 +1739,9 @@ mod tests {
     #[test]
     fn validates_hosted_getpid_plan_and_refuses_unavailable_target_host_before_execution() {
         let i32_scalar = ScalarType::Integer(i32_type());
-        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
-        let getpid_sig = CallSignature {
+        let getpid_declaration =
+            declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let getpid_signature = CallSignature {
             parameters: Vec::new(),
             result: Some(ValueShape::integer(4, 4)),
         };
@@ -1777,8 +1780,8 @@ mod tests {
                 },
             ),
         ] {
-            let binding = hosted_getpid_binding(target, locator, policy, &getpid_sig);
-            let admitted = HostedProcessIdentityImport::admit(&getpid_decl, &binding);
+            let binding = hosted_getpid_binding(target, locator, policy, &getpid_signature);
+            let admitted = HostedProcessIdentityImport::admit(&getpid_declaration, &binding);
             if Some(target) == TargetProfile::host_if_supported() {
                 let adapter = admitted
                     .unwrap()
@@ -1811,46 +1814,47 @@ mod tests {
             library: b"msvcrt.dll".to_vec(),
             export: b"_getpid".to_vec(),
         };
-        let getpid_sig = CallSignature {
+        let getpid_signature = CallSignature {
             parameters: Vec::new(),
             result: Some(ValueShape::integer(4, 4)),
         };
 
-        let wrong_result_decl =
+        let wrong_result_declaration =
             declaration(Vec::new(), BoundaryMachineResult::Scalar(i64_scalar.into()));
         let valid_binding = hosted_getpid_binding(
             TargetProfile::WindowsX64,
             getpid_locator.clone(),
             CallingPolicy::MicrosoftX64,
-            &getpid_sig,
+            &getpid_signature,
         );
         assert!(matches!(
-            HostedProcessIdentityImport::admit(&wrong_result_decl, &valid_binding),
+            HostedProcessIdentityImport::admit(&wrong_result_declaration, &valid_binding),
             Err(TerminalRuntimeError::InvalidProvision(
                 "hosted process identity import differs from its exact declaration/ABI"
             ))
         ));
 
-        let wrong_param_decl = declaration(
+        let wrong_parameter_declaration = declaration(
             vec![i32_scalar],
             BoundaryMachineResult::Scalar(i32_scalar.into()),
         );
         assert!(matches!(
-            HostedProcessIdentityImport::admit(&wrong_param_decl, &valid_binding),
+            HostedProcessIdentityImport::admit(&wrong_parameter_declaration, &valid_binding),
             Err(TerminalRuntimeError::InvalidProvision(
                 "hosted process identity import differs from its exact declaration/ABI"
             ))
         ));
 
-        let getpid_decl = declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
+        let getpid_declaration =
+            declaration(Vec::new(), BoundaryMachineResult::Scalar(i32_scalar.into()));
         let wrong_policy_binding = hosted_getpid_binding(
             TargetProfile::WindowsX64,
             getpid_locator,
             CallingPolicy::LinuxSyscallX86_64,
-            &getpid_sig,
+            &getpid_signature,
         );
         assert!(matches!(
-            HostedProcessIdentityImport::admit(&getpid_decl, &wrong_policy_binding),
+            HostedProcessIdentityImport::admit(&getpid_declaration, &wrong_policy_binding),
             Err(TerminalRuntimeError::InvalidProvision(
                 "foreign call binding has no valid entry mechanism"
             ))
@@ -1863,10 +1867,10 @@ mod tests {
                 export: b"_getppid".to_vec(),
             },
             CallingPolicy::MicrosoftX64,
-            &getpid_sig,
+            &getpid_signature,
         );
         assert!(
-            HostedProcessIdentityImport::admit(&getpid_decl, &unknown_binding)
+            HostedProcessIdentityImport::admit(&getpid_declaration, &unknown_binding)
                 .unwrap()
                 .is_none()
         );

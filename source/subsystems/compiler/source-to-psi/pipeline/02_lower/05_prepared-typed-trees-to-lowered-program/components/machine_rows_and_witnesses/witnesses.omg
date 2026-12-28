@@ -3,7 +3,7 @@
 // Mirrors `read/bodies/machine/witnesses.rs` with zero-alloc lifetime fast
 // paths and direct binder-arity checks.
 
-use rows.omg as rw;
+use rows.omg;
 
 public const WITNESS_DECLARED: u64 = 0u64;
 public const WITNESS_SELECTED: u64 = 1u64;
@@ -73,7 +73,7 @@ public data RequirementHeaderRow [copy] {
 public machine select_witness_header(
     input: WitnessSelectionInput
 ) -> WitnessSelectionResult {
-    let req: u64 = match input.has_refined {
+    let requirement: u64 = match input.has_refined {
         true -> input.refined_template,
         false -> input.requirement_symbol
     };
@@ -81,19 +81,19 @@ public machine select_witness_header(
         true -> input.refined_header,
         false -> input.declared_header
     };
-    let bad_expected: bool8 = input.has_expected && input.expected_header != req && input.expected_template != req;
+    let bad_expected: bool8 = input.has_expected && input.expected_header != requirement && input.expected_template != requirement;
     let outcome: WitnessSelectionResult = match input.has_conformer {
         true ->
             match input.conformer_owner != input.declaring_trait || !input.conformer_applies_req {
                 true -> WitnessSelectionResult {
-                        status: |rw|::STATUS_VIOLATION,
+                        status: |rows|::STATUS_VIOLATION,
                         selected_header: 0u64,
                         source_kind: WITNESS_DECLARED
                     },
                 false ->
                     match bad_expected {
                         true -> WitnessSelectionResult {
-                                status: |rw|::STATUS_FOREIGN,
+                                status: |rows|::STATUS_FOREIGN,
                                 selected_header: 0u64,
                                 source_kind: WITNESS_DECLARED
                             },
@@ -103,7 +103,7 @@ public machine select_witness_header(
                                 false -> input.conformer_applied_header
                             };
                             WitnessSelectionResult {
-                                status: |rw|::STATUS_OK,
+                                status: |rows|::STATUS_OK,
                                 selected_header: chosen,
                                 source_kind: WITNESS_DECLARED
                             }
@@ -114,14 +114,14 @@ public machine select_witness_header(
             let needs_closed_expected: bool8 = !input.has_refined && (input.owner_has_type_or_lt_params || (!input.rigid && input.declared_has_type_params));
             match needs_closed_expected {
                 true ->
-                    match !input.has_expected || input.expected_template != req {
+                    match !input.has_expected || input.expected_template != requirement {
                         true -> WitnessSelectionResult {
-                                status: |rw|::STATUS_FOREIGN,
+                                status: |rows|::STATUS_FOREIGN,
                                 selected_header: 0u64,
                                 source_kind: WITNESS_SELECTED
                             },
                         false -> WitnessSelectionResult {
-                                status: |rw|::STATUS_OK,
+                                status: |rows|::STATUS_OK,
                                 selected_header: input.expected_header,
                                 source_kind: WITNESS_SELECTED
                             }
@@ -129,12 +129,12 @@ public machine select_witness_header(
                 false ->
                     match bad_expected {
                         true -> WitnessSelectionResult {
-                                status: |rw|::STATUS_FOREIGN,
+                                status: |rows|::STATUS_FOREIGN,
                                 selected_header: 0u64,
                                 source_kind: WITNESS_DECLARED
                             },
                         false -> WitnessSelectionResult {
-                                status: |rw|::STATUS_OK,
+                                status: |rows|::STATUS_OK,
                                 selected_header: initial_declared,
                                 source_kind: WITNESS_DECLARED
                             }
@@ -154,12 +154,12 @@ public machine compare_witness_signatures(
     equal_after_renaming: bool8
 ) -> SignatureCompareResult {
     let outcome: SignatureCompareResult = match signatures_equal {
-        true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: false },
+        true -> SignatureCompareResult { status: |rows|::STATUS_OK, checked_lifetime_renaming: false },
         false ->
             match same_forward_with_free && same_backward_with_free && equal_after_renaming {
-                true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: true },
+                true -> SignatureCompareResult { status: |rows|::STATUS_OK, checked_lifetime_renaming: true },
                 false -> SignatureCompareResult {
-                        status: |rw|::STATUS_VIOLATION,
+                        status: |rows|::STATUS_VIOLATION,
                         checked_lifetime_renaming: true
                     }
             }
@@ -173,23 +173,23 @@ public machine validate_applied_service_call(
     input: AppliedServiceInput
 ) -> u64 {
     let outcome: u64 = match !input.is_trait_method || !input.owner_is_boundary || !input.declared_matches_target {
-        true -> |rw|::STATUS_FOREIGN,
+        true -> |rows|::STATUS_FOREIGN,
         false ->
             match input.has_lifetime_params || !input.all_params_are_type {
-                true -> |rw|::STATUS_UNSERVED,
+                true -> |rows|::STATUS_UNSERVED,
                 false ->
                     match input.method_param_count != input.arg_type_count {
-                        true -> |rw|::STATUS_FOREIGN,
+                        true -> |rows|::STATUS_FOREIGN,
                         false ->
                             match !input.completion_is_normal_return {
-                                true -> |rw|::STATUS_UNSERVED,
+                                true -> |rows|::STATUS_UNSERVED,
                                 false ->
                                     match !input.has_declaring_scope || !input.has_receiver_key || !input.has_applied_header {
-                                        true -> |rw|::STATUS_FOREIGN,
+                                        true -> |rows|::STATUS_FOREIGN,
                                         false ->
                                             match input.header_binder_count != input.arg_type_count {
-                                                true -> |rw|::STATUS_FOREIGN,
-                                                false -> |rw|::STATUS_OK
+                                                true -> |rows|::STATUS_FOREIGN,
+                                                false -> |rows|::STATUS_OK
                                             }
                                     }
                             }

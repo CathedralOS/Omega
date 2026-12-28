@@ -141,33 +141,33 @@ public machine receiver_polarity(
 machine permission_admits(
     observation: u8,
     perms: u64,
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    let outcome: bool8 = match (op_kind == OP_READ) {
+    let outcome: bool8 = match (operation_kind == OP_READ) {
         true -> {
             (perms & PERM_READ) != 0u64
         },
         false -> {
-            match (op_kind == OP_TAKE) {
+            match (operation_kind == OP_TAKE) {
                 true -> {
                     (perms & PERM_TAKE) != 0u64
                 },
                 false -> {
-                    match (op_kind == OP_WRITE) {
+                    match (operation_kind == OP_WRITE) {
                         true -> {
                             (perms & PERM_WRITE) != 0u64
                         },
                         false -> {
-                            match (op_kind == OP_SWAP) {
+                            match (operation_kind == OP_SWAP) {
                                 true -> {
                                     observation == OBS_STABLE && (perms & PERM_SWAP) != 0u64
                                 },
                                 false -> {
-                                    match (op_kind == OP_COMPOUND_MUTATION) {
+                                    match (operation_kind == OP_COMPOUND_MUTATION) {
                                         true -> {
                                             observation == OBS_STABLE && (perms & PERM_READ) != 0u64 && (perms & PERM_WRITE) != 0u64
                                         },
-                                        false -> permission_admits_atomic(perms, op_kind)
+                                        false -> permission_admits_atomic(perms, operation_kind)
                                     }
                                 }
                             }
@@ -182,59 +182,59 @@ machine permission_admits(
 
 machine permission_admits_atomic(
     perms: u64,
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    let outcome: bool8 = match (op_kind == OP_ATOMIC_LOAD) {
+    let outcome: bool8 = match (operation_kind == OP_ATOMIC_LOAD) {
         true -> {
             (perms & PERM_ATOMIC_LOAD) != 0u64
         },
         false -> {
-            match (op_kind == OP_ATOMIC_STORE) {
+            match (operation_kind == OP_ATOMIC_STORE) {
                 true -> {
                     (perms & PERM_ATOMIC_STORE) != 0u64
                 },
                 false -> {
-                    match (op_kind == OP_ATOMIC_FETCH_ADD) {
+                    match (operation_kind == OP_ATOMIC_FETCH_ADD) {
                         true -> {
                             (perms & PERM_ATOMIC_FETCH_ADD) != 0u64
                         },
                         false -> {
-                            match (op_kind == OP_ATOMIC_FETCH_SUB) {
+                            match (operation_kind == OP_ATOMIC_FETCH_SUB) {
                                 true -> {
                                     (perms & PERM_ATOMIC_FETCH_SUB) != 0u64
                                 },
                                 false -> {
-                                    match (op_kind == OP_ATOMIC_FETCH_XOR) {
+                                    match (operation_kind == OP_ATOMIC_FETCH_XOR) {
                                         true -> {
                                             (perms & PERM_ATOMIC_FETCH_XOR) != 0u64
                                         },
                                         false -> {
-                                            match (op_kind == OP_ATOMIC_FETCH_OR) {
+                                            match (operation_kind == OP_ATOMIC_FETCH_OR) {
                                                 true -> {
                                                     (perms & PERM_ATOMIC_FETCH_OR) != 0u64
                                                 },
                                                 false -> {
-                                                    match (op_kind == OP_ATOMIC_FETCH_AND) {
+                                                    match (operation_kind == OP_ATOMIC_FETCH_AND) {
                                                         true -> {
                                                             (perms & PERM_ATOMIC_FETCH_AND) != 0u64
                                                         },
                                                         false -> {
-                                                            match (op_kind == OP_ATOMIC_SWAP) {
+                                                            match (operation_kind == OP_ATOMIC_SWAP) {
                                                                 true -> {
                                                                     (perms & PERM_ATOMIC_SWAP) != 0u64
                                                                 },
                                                                 false -> {
-                                                                    match (op_kind == OP_ATOMIC_CAS) {
+                                                                    match (operation_kind == OP_ATOMIC_CAS) {
                                                                         true -> {
                                                                             (perms & PERM_ATOMIC_CAS) != 0u64
                                                                         },
                                                                         false -> {
-                                                                            match (op_kind == OP_ATOMIC_CAS_ONCE) {
+                                                                            match (operation_kind == OP_ATOMIC_CAS_ONCE) {
                                                                                 true -> {
                                                                                     (perms & PERM_ATOMIC_CAS_ONCE) != 0u64
                                                                                 },
                                                                                 false -> {
-                                                                                    match (op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
+                                                                                    match (operation_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
                                                                                         true -> {
                                                                                             (perms & PERM_ATOMIC_TRY_EXCHANGE_ONCE) != 0u64
                                                                                         },

@@ -1,4 +1,4 @@
-use callable_solver.omg as cs;
+use callable_solver.omg;
 
 public trait CallableSolverTests {
     machine run()
@@ -26,8 +26,11 @@ machine require_true(
 }
 
 machine empty_slot(
-) -> |cs|::QuerySlot {
-    |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() }
+) -> |callable_solver|::QuerySlot {
+    |callable_solver|::QuerySlot {
+        def_idx: 0u64,
+        value: |callable_solver|::empty_possibilities()
+    }
 }
 
 public machine test_solver_fixed_point_prefix_and_reached()
@@ -37,10 +40,10 @@ public machine test_solver_fixed_point_prefix_and_reached()
     // Seg pool:
     // 0..1: [Field(1)]
     // 1..3: [Field(1), Field(2)] (strict extension of 0..1 -> widens to ceiling!)
-    let segs: [|cs|::PathSeg; 3] = [
-        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 1u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 1u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 2u64 }
+    let segs: [|callable_solver|::PathSeg; 3] = [
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIELD, id: 1u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIELD, id: 1u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIELD, id: 2u64 }
     ];
     // QueryDefs:
     // 0: Scalar(m=1, v=1, c=3) -> sources 0..2: [SRC_VALUE(1), SRC_CONSTRUCTED(bit=2, c=3)]
@@ -48,10 +51,10 @@ public machine test_solver_fixed_point_prefix_and_reached()
     // 2: Self-cycle Scalar(m=1, v=3, c=4) -> sources 3..4: [SRC_VALUE(2)] (bottom -> ceiling(4))
     // 3: Storage(m=2, p=0, root=1, path=0..1, c=5) -> sources 4..5: [SRC_VALUE(4)]
     // 4: Storage(m=2, p=0, root=1, path=1..3, c=5) (strict extension of def 3 -> ceiling(5))
-    let defs: [|cs|::QueryDef; 5] = [
-        |cs|::QueryDef {
-            key: |cs|::QueryKey {
-                kind: |cs|::QUERY_SCALAR,
+    let defs: [|callable_solver|::QueryDef; 5] = [
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
                 machine: 1u64,
                 node_id: 1u64,
                 root: 0u64,
@@ -62,9 +65,9 @@ public machine test_solver_fixed_point_prefix_and_reached()
             sources_start: 0u64,
             sources_len: 2u64
         },
-        |cs|::QueryDef {
-            key: |cs|::QueryKey {
-                kind: |cs|::QUERY_SCALAR,
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
                 machine: 1u64,
                 node_id: 2u64,
                 root: 0u64,
@@ -75,9 +78,9 @@ public machine test_solver_fixed_point_prefix_and_reached()
             sources_start: 2u64,
             sources_len: 1u64
         },
-        |cs|::QueryDef {
-            key: |cs|::QueryKey {
-                kind: |cs|::QUERY_SCALAR,
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
                 machine: 1u64,
                 node_id: 3u64,
                 root: 0u64,
@@ -88,9 +91,9 @@ public machine test_solver_fixed_point_prefix_and_reached()
             sources_start: 3u64,
             sources_len: 1u64
         },
-        |cs|::QueryDef {
-            key: |cs|::QueryKey {
-                kind: |cs|::QUERY_STORAGE,
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_STORAGE,
                 machine: 2u64,
                 node_id: 0u64,
                 root: 1u64,
@@ -101,9 +104,9 @@ public machine test_solver_fixed_point_prefix_and_reached()
             sources_start: 4u64,
             sources_len: 1u64
         },
-        |cs|::QueryDef {
-            key: |cs|::QueryKey {
-                kind: |cs|::QUERY_STORAGE,
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_STORAGE,
                 machine: 2u64,
                 node_id: 0u64,
                 root: 1u64,
@@ -115,37 +118,37 @@ public machine test_solver_fixed_point_prefix_and_reached()
             sources_len: 0u64
         }
     ];
-    let sources: [|cs|::SourceRow; 5] = [
-        |cs|::SourceRow {
-            kind: |cs|::SRC_VALUE,
+    let sources: [|callable_solver|::SourceRow; 5] = [
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
             target_query_idx: 1u64,
             descriptor_bit: 0u64,
             descriptor_contract: 0u64,
             input_bit: 0u64
         },
-        |cs|::SourceRow {
-            kind: |cs|::SRC_CONSTRUCTED,
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_CONSTRUCTED,
             target_query_idx: 0u64,
             descriptor_bit: 2u64,
             descriptor_contract: 3u64,
             input_bit: 0u64
         },
-        |cs|::SourceRow {
-            kind: |cs|::SRC_INPUT,
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_INPUT,
             target_query_idx: 0u64,
             descriptor_bit: 0u64,
             descriptor_contract: 0u64,
             input_bit: 1u64
         },
-        |cs|::SourceRow {
-            kind: |cs|::SRC_VALUE,
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
             target_query_idx: 2u64,
             descriptor_bit: 0u64,
             descriptor_contract: 0u64,
             input_bit: 0u64
         },
-        |cs|::SourceRow {
-            kind: |cs|::SRC_VALUE,
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
             target_query_idx: 4u64,
             descriptor_bit: 0u64,
             descriptor_contract: 0u64,
@@ -153,7 +156,7 @@ public machine test_solver_fixed_point_prefix_and_reached()
         }
     ];
 
-    mutable slots: [|cs|::QuerySlot; 8] = [
+    mutable slots: [|callable_solver|::QuerySlot; 8] = [
         empty_slot(),
         empty_slot(),
         empty_slot(),
@@ -166,33 +169,62 @@ public machine test_solver_fixed_point_prefix_and_reached()
     mutable lookup: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Open mode: def 0 gathers descriptor bit 2 + formal input bit 1
-    let first_value: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(first_value.status == |cs|::SOLVE_OK);
-    require_true(first_value.value.descriptors_mask == 4u64);
-    require_true(first_value.value.inputs_mask == 2u64);
-    require_true(first_value.value.ceilings_mask == 0u64);
+    let resolve_callable_value_result: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
+        @defs[..],
+        @sources[..],
+        @segs[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(resolve_callable_value_result.status == |callable_solver|::SOLVE_OK);
+    require_true(resolve_callable_value_result.value.descriptors_mask == 4u64);
+    require_true(resolve_callable_value_result.value.inputs_mask == 2u64);
+    require_true(resolve_callable_value_result.value.ceilings_mask == 0u64);
 
     // Self-cycle bottom escalates to ceiling(4)
-    let r2: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 2u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(r2.status == |cs|::SOLVE_OK);
-    require_true(r2.value.ceilings_mask == 16u64);
+    let solve_result: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
+        @defs[..],
+        @sources[..],
+        @segs[..],
+        2u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(solve_result.status == |callable_solver|::SOLVE_OK);
+    require_true(solve_result.value.ceilings_mask == 16u64);
 
     // Strict storage path prefix widens to ceiling(5)
-    let r3: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 3u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(r3.status == |cs|::SOLVE_OK);
-    require_true(r3.value.ceilings_mask == 32u64);
+    let solve_result_2: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
+        @defs[..],
+        @sources[..],
+        @segs[..],
+        3u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(solve_result_2.status == |callable_solver|::SOLVE_OK);
+    require_true(solve_result_2.value.ceilings_mask == 32u64);
 
     // Reached-inputs mode: input bit 1 supplies descriptor bit 5
-    let reached: [|cs|::Possibilities; 2] = [
-        |cs|::empty_possibilities(),
-        |cs|::Possibilities {
+    let reached: [|callable_solver|::Possibilities; 2] = [
+        |callable_solver|::empty_possibilities(),
+        |callable_solver|::Possibilities {
             descriptors_mask: 32u64,
             inputs_mask: 0u64,
             ceilings_mask: 0u64
         }
     ];
-    let rr: |cs|::SolveResult = |cs|::resolve_reached_value(@defs[..], @sources[..], @segs[..], @reached[..], 0u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(rr.status == |cs|::SOLVE_OK);
+    let rr: |callable_solver|::SolveResult = |callable_solver|::resolve_reached_value(
+        @defs[..],
+        @sources[..],
+        @segs[..],
+        @reached[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(rr.status == |callable_solver|::SOLVE_OK);
     require_true(rr.value.descriptors_mask == 36u64);
     require_true(rr.value.inputs_mask == 0u64);
     require_true(rr.requested_inputs_mask == 2u64);
@@ -207,10 +239,10 @@ public machine test_callable_storage_contract_walk()
     // 2: FixedArray(elem=3, len=4)
     // 3: Reference(referent=4)
     // 4: PrimitiveScalar(Callable(77))
-    let types: [|cs|::ContractTypeRow; 4] = [
-        |cs|::ContractTypeRow {
+    let types: [|callable_solver|::ContractTypeRow; 4] = [
+        |callable_solver|::ContractTypeRow {
             id: 1u64,
-            shape_kind: |cs|::SHAPE_SUM,
+            shape_kind: |callable_solver|::SHAPE_SUM,
             callable_contract: 0u64,
             elem_or_ref_type: 0u64,
             array_len: 0u64,
@@ -218,9 +250,9 @@ public machine test_callable_storage_contract_walk()
             items_start: 0u64,
             items_len: 1u64
         },
-        |cs|::ContractTypeRow {
+        |callable_solver|::ContractTypeRow {
             id: 2u64,
-            shape_kind: |cs|::SHAPE_FIXED_ARRAY,
+            shape_kind: |callable_solver|::SHAPE_FIXED_ARRAY,
             callable_contract: 0u64,
             elem_or_ref_type: 3u64,
             array_len: 4u64,
@@ -228,9 +260,9 @@ public machine test_callable_storage_contract_walk()
             items_start: 0u64,
             items_len: 0u64
         },
-        |cs|::ContractTypeRow {
+        |callable_solver|::ContractTypeRow {
             id: 3u64,
-            shape_kind: |cs|::SHAPE_REFERENCE,
+            shape_kind: |callable_solver|::SHAPE_REFERENCE,
             callable_contract: 0u64,
             elem_or_ref_type: 4u64,
             array_len: 0u64,
@@ -238,9 +270,9 @@ public machine test_callable_storage_contract_walk()
             items_start: 0u64,
             items_len: 0u64
         },
-        |cs|::ContractTypeRow {
+        |callable_solver|::ContractTypeRow {
             id: 4u64,
-            shape_kind: |cs|::SHAPE_PRIMITIVE_CALLABLE,
+            shape_kind: |callable_solver|::SHAPE_PRIMITIVE_CALLABLE,
             callable_contract: 77u64,
             elem_or_ref_type: 0u64,
             array_len: 0u64,
@@ -249,27 +281,35 @@ public machine test_callable_storage_contract_walk()
             items_len: 0u64
         }
     ];
-    let cases: [|cs|::ContractCaseRow; 1] = [|cs|::ContractCaseRow { id: 10u64, fields_start: 0u64, fields_len: 1u64 }];
-    let fields: [|cs|::ContractFieldRow; 1] = [|cs|::ContractFieldRow { id: 11u64, is_erased: false, kind: |cs|::FIELD_STRUCTURAL, payload_id: 2u64 }];
-    let path: [|cs|::PathSeg; 5] = [
-        |cs|::PathSeg { kind: |cs|::SEG_CASE, id: 10u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 11u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_FIXED_INDEX, id: 3u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_REFERENT, id: 0u64 },
-        |cs|::PathSeg { kind: |cs|::SEG_FIXED_INDEX, id: 4u64 }
+    let cases: [|callable_solver|::ContractCaseRow; 1] = [|callable_solver|::ContractCaseRow { id: 10u64, fields_start: 0u64, fields_len: 1u64 }];
+    let fields: [|callable_solver|::ContractFieldRow; 1] = [|callable_solver|::ContractFieldRow { id: 11u64, is_erased: false, kind: |callable_solver|::FIELD_STRUCTURAL, payload_id: 2u64 }];
+    let path: [|callable_solver|::PathSeg; 5] = [
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_CASE, id: 10u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIELD, id: 11u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIXED_INDEX, id: 3u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_REFERENT, id: 0u64 },
+        |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIXED_INDEX, id: 4u64 }
     ];
 
     // Valid path: Case(10) -> Field(11) -> FixedIndex(3) -> Referent => contract 77
-    let ok: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 1u64, @path[..], 0u64, 4u64);
+    let ok: |callable_solver|::ContractLookup = |callable_solver|::callable_storage_contract(@types[..], @fields[..], @cases[..], 1u64, @path[..], 0u64, 4u64);
     require_true(ok.found);
     require_true(ok.contract == 77u64);
 
     // Dangling Case without Field rejected
-    let dangling: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 1u64, @path[..], 0u64, 1u64);
+    let dangling: |callable_solver|::ContractLookup = |callable_solver|::callable_storage_contract(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @path[..],
+        0u64,
+        1u64
+    );
     require_true(!dangling.found);
 
     // Out-of-bounds FixedIndex(4) on len=4 rejected
-    let oob: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 2u64, @path[..], 4u64, 1u64);
+    let oob: |callable_solver|::ContractLookup = |callable_solver|::callable_storage_contract(@types[..], @fields[..], @cases[..], 2u64, @path[..], 4u64, 1u64);
     require_true(!oob.found);
 }
 
@@ -277,45 +317,67 @@ public machine test_open_addressed_ordinal_table_probing()
     satisfies CallableSolverTests::run
     crashes? Trap
 {
-    mutable slots: [|cs|::QuerySlot; 4] = [
-        |cs|::QuerySlot { def_idx: 10u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 20u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 30u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 40u64, value: |cs|::empty_possibilities() }
+    mutable slots: [|callable_solver|::QuerySlot; 4] = [
+        |callable_solver|::QuerySlot {
+            def_idx: 10u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 20u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 30u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 40u64,
+            value: |callable_solver|::empty_possibilities()
+        }
     ];
     mutable lookup: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    |cs|::ordinal_table_clear(@mutable lookup[..]);
+    |callable_solver|::ordinal_table_clear(@mutable lookup[..]);
 
     // Insert three colliding entries starting at bucket 3 (wraps 3 -> 0 -> 1).
-    let first_param: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
-    require_true(!first_param.found && first_param.pos == 3u64);
+    let ordinal_table_probe_with_hash_result: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(
+        @slots[..],
+        @lookup[..],
+        10u64,
+        3u64
+    );
+    require_true(!ordinal_table_probe_with_hash_result.found && ordinal_table_probe_with_hash_result.pos == 3u64);
     lookup[3u64] = 0u64;
 
-    let second_param: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
-    require_true(!second_param.found && second_param.pos == 0u64);
+    let ordinal_table_probe_with_hash_result_2: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(
+        @slots[..],
+        @lookup[..],
+        20u64,
+        3u64
+    );
+    require_true(!ordinal_table_probe_with_hash_result_2.found && ordinal_table_probe_with_hash_result_2.pos == 0u64);
     lookup[0u64] = 1u64;
 
-    let p2: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
-    require_true(!p2.found && p2.pos == 1u64);
+    let lookup_position: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
+    require_true(!lookup_position.found && lookup_position.pos == 1u64);
     lookup[1u64] = 2u64;
 
     // Positive hits along the wrapped probe chain.
-    let h0: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
-    let h1: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
-    let h2: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
-    require_true(h0.found && h0.pos == 0u64);
-    require_true(h1.found && h1.pos == 1u64);
-    require_true(h2.found && h2.pos == 2u64);
+    let lookup_position_2: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
+    let lookup_position_3: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
+    let lookup_position_4: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
+    require_true(lookup_position_2.found && lookup_position_2.pos == 0u64);
+    require_true(lookup_position_3.found && lookup_position_3.pos == 1u64);
+    require_true(lookup_position_4.found && lookup_position_4.pos == 2u64);
 
     // Negative miss stops at the remaining empty bucket (2).
-    let miss: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
+    let miss: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
     require_true(!miss.found && miss.pos == 2u64);
 
     // Fill the final bucket and verify full-table miss returns lookup.length (4).
     lookup[2u64] = 3u64;
-    let h3: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
-    require_true(h3.found && h3.pos == 3u64);
-    let full_miss: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 99u64, 3u64);
+    let lookup_position_5: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 40u64, 3u64);
+    require_true(lookup_position_5.found && lookup_position_5.pos == 3u64);
+    let full_miss: |callable_solver|::LookupPos = |callable_solver|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 99u64, 3u64);
     require_true(!full_miss.found && full_miss.pos == 4u64);
 }
 
@@ -332,21 +394,21 @@ public machine test_reverse_dependent_query_worklist_and_bottom_escalation()
     let contracts: [u64; 5] = [1u64, 1u64, 1u64, 5u64, 6u64];
     let dep_offsets: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
     let dep_callers: [u32; 5] = [1u32, 2u32, 1u32, 4u32, 3u32];
-    mutable values: [|cs|::Possibilities; 5] = [
-        |cs|::Possibilities {
+    mutable values: [|callable_solver|::Possibilities; 5] = [
+        |callable_solver|::Possibilities {
             descriptors_mask: 4u64,
             inputs_mask: 0u64,
             ceilings_mask: 0u64
         },
-        |cs|::empty_possibilities(),
-        |cs|::empty_possibilities(),
-        |cs|::empty_possibilities(),
-        |cs|::empty_possibilities()
+        |callable_solver|::empty_possibilities(),
+        |callable_solver|::empty_possibilities(),
+        |callable_solver|::empty_possibilities(),
+        |callable_solver|::empty_possibilities()
     ];
     mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let leftover: u64 = |cs|::solve_query_dependents_worklist(
+    let leftover: u64 = |callable_solver|::solve_query_dependents_worklist(
         5u64,
         true,
         @contracts[..],
@@ -369,32 +431,44 @@ public machine test_callable_solver_fail_closed_invalid_inputs()
     satisfies CallableSolverTests::run
     crashes? Trap
 {
-    let segs: [|cs|::PathSeg; 0] = [];
-    let reached: [|cs|::Possibilities; 1] = [|cs|::empty_possibilities()];
-    mutable slots: [|cs|::QuerySlot; 4] = [
-        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
-        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() }
+    let segs: [|callable_solver|::PathSeg; 0] = [];
+    let reached: [|callable_solver|::Possibilities; 1] = [|callable_solver|::empty_possibilities()];
+    mutable slots: [|callable_solver|::QuerySlot; 4] = [
+        |callable_solver|::QuerySlot {
+            def_idx: 0u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 0u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 0u64,
+            value: |callable_solver|::empty_possibilities()
+        },
+        |callable_solver|::QuerySlot {
+            def_idx: 0u64,
+            value: |callable_solver|::empty_possibilities()
+        }
     ];
     mutable lookup: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // 1. Unknown src.kind (99u8) fails closed with SOLVE_CAPACITY_OR_INVALID instead of forging SRC_CEILING.
-    let def_basic: [|cs|::QueryDef; 1] = [|cs|::QueryDef { key: |cs|::QueryKey { kind: |cs|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 0u64, sources_len: 1u64 }];
-    let bad_kind_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: 99u8, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
-    let r_bad_kind: |cs|::SolveResult = |cs|::resolve_callable_value(
+    let def_basic: [|callable_solver|::QueryDef; 1] = [|callable_solver|::QueryDef { key: |callable_solver|::QueryKey { kind: |callable_solver|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 0u64, sources_len: 1u64 }];
+    let bad_kind_source: [|callable_solver|::SourceRow; 1] = [|callable_solver|::SourceRow { kind: 99u8, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
+    let r_bad_kind: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
         @def_basic[..],
-        @bad_kind_src[..],
+        @bad_kind_source[..],
         @segs[..],
         0u64,
         @mutable slots[..],
         @mutable lookup[..]
     );
-    require_true(r_bad_kind.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    require_true(r_bad_kind.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 
     // 2. descriptor_bit >= 64 fails closed instead of silently vanishing into 0u64.
-    let bad_desc_bit: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_CONSTRUCTED, target_query_idx: 0u64, descriptor_contract: 1u64, descriptor_bit: 64u64, input_bit: 0u64 }];
-    let r_bad_desc: |cs|::SolveResult = |cs|::resolve_callable_value(
+    let bad_desc_bit: [|callable_solver|::SourceRow; 1] = [|callable_solver|::SourceRow { kind: |callable_solver|::SRC_CONSTRUCTED, target_query_idx: 0u64, descriptor_contract: 1u64, descriptor_bit: 64u64, input_bit: 0u64 }];
+    let r_bad_desc: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
         @def_basic[..],
         @bad_desc_bit[..],
         @segs[..],
@@ -402,47 +476,61 @@ public machine test_callable_solver_fail_closed_invalid_inputs()
         @mutable slots[..],
         @mutable lookup[..]
     );
-    require_true(r_bad_desc.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    require_true(r_bad_desc.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 
     // 3. OOB input_bit with use_reached_inputs == true fails closed instead of substituting empty_possibilities().
-    let oob_inp_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_INPUT, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 5u64 }];
-    let r_oob_inp: |cs|::SolveResult = |cs|::resolve_reached_value(
+    let out_of_bounds_input_source: [|callable_solver|::SourceRow; 1] = [|callable_solver|::SourceRow { kind: |callable_solver|::SRC_INPUT, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 5u64 }];
+    let r_oob_inp: |callable_solver|::SolveResult = |callable_solver|::resolve_reached_value(
         @def_basic[..],
-        @oob_inp_src[..],
+        @out_of_bounds_input_source[..],
         @segs[..],
         @reached[..],
         0u64,
         @mutable slots[..],
         @mutable lookup[..]
     );
-    require_true(r_oob_inp.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    require_true(r_oob_inp.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 
     // 4. Wrapping sources_start near u64::MAX fails closed instead of wrapping to index 0.
-    let def_wrap: [|cs|::QueryDef; 1] = [|cs|::QueryDef { key: |cs|::QueryKey { kind: |cs|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 18446744073709551615u64, sources_len: 2u64 }];
-    let ok_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_CEILING, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
-    let r_wrap: |cs|::SolveResult = |cs|::resolve_callable_value(@def_wrap[..], @ok_src[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(r_wrap.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    let def_wrap: [|callable_solver|::QueryDef; 1] = [|callable_solver|::QueryDef { key: |callable_solver|::QueryKey { kind: |callable_solver|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 18446744073709551615u64, sources_len: 2u64 }];
+    let ok_source: [|callable_solver|::SourceRow; 1] = [|callable_solver|::SourceRow { kind: |callable_solver|::SRC_CEILING, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
+    let r_wrap: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
+        @def_wrap[..],
+        @ok_source[..],
+        @segs[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(r_wrap.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 }
 
 machine build_chain_intrusive_loop(
     index: u64,
     query_count: u64,
     dep_heads: @mutable [u32],
-    dep_nodes: @mutable [|cs|::DependentNode],
+    dep_nodes: @mutable [|callable_solver|::DependentNode],
     node_count: u64
-) -> |cs|::DependentRecordResult
+) -> |callable_solver|::DependentRecordResult
     requires query_count <= dep_heads.length && query_count > 0u64 && index <= query_count - 1u64
     terminates by query_count - index
 {
-    let outcome: |cs|::DependentRecordResult = match index < query_count - 1u64 {
-        false -> |cs|::DependentRecordResult {
-                status: |cs|::SOLVE_OK,
+    let outcome: |callable_solver|::DependentRecordResult = match index < query_count - 1u64 {
+        false -> |callable_solver|::DependentRecordResult {
+                status: |callable_solver|::SOLVE_OK,
                 node_count: node_count,
                 inserted: false
             },
         true -> {
-            let record: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(index, index + 1u64, query_count, dep_heads, dep_nodes, node_count);
-            match record.status == |cs|::SOLVE_OK && record.inserted {
+            let record: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
+                index,
+                index + 1u64,
+                query_count,
+                dep_heads,
+                dep_nodes,
+                node_count
+            );
+            match record.status == |callable_solver|::SOLVE_OK && record.inserted {
                 false -> record,
                 true -> build_chain_intrusive_loop(index + 1u64, query_count, dep_heads, dep_nodes, record.node_count)
             }
@@ -482,10 +570,10 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
     // 1. Dynamic intrusive dependent recording with deduplication, cycle, and bottom escalation.
     let contracts: [u64; 5] = [1u64, 1u64, 1u64, 5u64, 6u64];
     mutable dep_heads: [u32; 5];
-    |cs|::init_dependent_heads(5u64, @mutable dep_heads[..]);
-    mutable dep_nodes: [|cs|::DependentNode; 6];
+    |callable_solver|::init_dependent_heads(5u64, @mutable dep_heads[..]);
+    mutable dep_nodes: [|callable_solver|::DependentNode; 6];
 
-    let first_value: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let query_dependent_intrusive_write_result: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         0u64,
         1u64,
         5u64,
@@ -493,18 +581,19 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable dep_nodes[..],
         0u64
     );
-    require_true(first_value.status == |cs|::SOLVE_OK && first_value.inserted && first_value.node_count == 1u64);
+    require_true(query_dependent_intrusive_write_result.status == |callable_solver|::SOLVE_OK && query_dependent_intrusive_write_result.inserted
+        && query_dependent_intrusive_write_result.node_count == 1u64);
     // Duplicate recording of (0 <- 1) is a no-op and does not consume a node.
-    let r0_dup: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let r0_dup: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         0u64,
         1u64,
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        first_value.node_count
+        query_dependent_intrusive_write_result.node_count
     );
-    require_true(r0_dup.status == |cs|::SOLVE_OK && !r0_dup.inserted && r0_dup.node_count == 1u64);
-    let second_value: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    require_true(r0_dup.status == |callable_solver|::SOLVE_OK && !r0_dup.inserted && r0_dup.node_count == 1u64);
+    let node_count_write_result: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         1u64,
         2u64,
         5u64,
@@ -512,34 +601,34 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable dep_nodes[..],
         r0_dup.node_count
     );
-    let r2: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let node_count_write_result_2: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         2u64,
         1u64,
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        second_value.node_count
+        node_count_write_result.node_count
     );
-    let r3: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let node_count_write_result_3: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         3u64,
         4u64,
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        r2.node_count
+        node_count_write_result_2.node_count
     );
-    let r4: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let node_count_write_result_4: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         4u64,
         3u64,
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        r3.node_count
+        node_count_write_result_3.node_count
     );
-    require_true(r4.status == |cs|::SOLVE_OK && r4.node_count == 5u64);
+    require_true(node_count_write_result_4.status == |callable_solver|::SOLVE_OK && node_count_write_result_4.node_count == 5u64);
 
-    mutable values: [|cs|::Possibilities; 5];
-    values[0u64] = |cs|::Possibilities {
+    mutable values: [|callable_solver|::Possibilities; 5];
+    values[0u64] = |callable_solver|::Possibilities {
         descriptors_mask: 8u64,
         inputs_mask: 0u64,
         ceilings_mask: 0u64
@@ -547,7 +636,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
     mutable in_worklist: [bool8; 5];
     mutable worklist: [u32; 5];
 
-    let solved: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+    let solved: |callable_solver|::IntrusiveWorklistResult = |callable_solver|::solve_query_dependents_intrusive(
         5u64,
         true,
         @contracts[..],
@@ -558,20 +647,20 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable in_worklist[..],
         @mutable worklist[..]
     );
-    require_true(solved.status == |cs|::SOLVE_OK && solved.remaining_worklist == 0u64);
+    require_true(solved.status == |callable_solver|::SOLVE_OK && solved.remaining_worklist == 0u64);
     require_true(values[0u64].descriptors_mask == 8u64 && values[1u64].descriptors_mask == 8u64 && values[2u64].descriptors_mask == 8u64);
     require_true(values[3u64].ceilings_mask == 96u64 && values[4u64].ceilings_mask == 96u64);
 
     // 2. Unbounded scale (>256 queries: 300-query chain) on BOTH intrusive arena and CSR worklist.
     mutable big_contracts: [u64; 300];
     mutable big_heads: [u32; 300];
-    |cs|::init_dependent_heads(300u64, @mutable big_heads[..]);
-    mutable big_nodes: [|cs|::DependentNode; 300];
-    let chain: |cs|::DependentRecordResult = build_chain_intrusive_loop(0u64, 300u64, @mutable big_heads[..], @mutable big_nodes[..], 0u64);
-    require_true(chain.status == |cs|::SOLVE_OK && chain.node_count == 299u64);
+    |callable_solver|::init_dependent_heads(300u64, @mutable big_heads[..]);
+    mutable big_nodes: [|callable_solver|::DependentNode; 300];
+    let chain: |callable_solver|::DependentRecordResult = build_chain_intrusive_loop(0u64, 300u64, @mutable big_heads[..], @mutable big_nodes[..], 0u64);
+    require_true(chain.status == |callable_solver|::SOLVE_OK && chain.node_count == 299u64);
 
-    mutable big_values: [|cs|::Possibilities; 300];
-    big_values[0u64] = |cs|::Possibilities {
+    mutable big_values: [|callable_solver|::Possibilities; 300];
+    big_values[0u64] = |callable_solver|::Possibilities {
         descriptors_mask: 16u64,
         inputs_mask: 0u64,
         ceilings_mask: 0u64
@@ -579,7 +668,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
     mutable big_in_wl: [bool8; 300];
     mutable big_wl: [u32; 300];
 
-    let big_intrusive: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+    let big_intrusive: |callable_solver|::IntrusiveWorklistResult = |callable_solver|::solve_query_dependents_intrusive(
         300u64,
         true,
         @big_contracts[..],
@@ -590,21 +679,21 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable big_in_wl[..],
         @mutable big_wl[..]
     );
-    require_true(big_intrusive.status == |cs|::SOLVE_OK && big_intrusive.remaining_worklist == 0u64);
+    require_true(big_intrusive.status == |callable_solver|::SOLVE_OK && big_intrusive.remaining_worklist == 0u64);
     require_true(big_values[299u64].descriptors_mask == 16u64 && big_values[299u64].ceilings_mask == 0u64);
 
     mutable big_offsets: [u32; 301];
     mutable big_callers: [u32; 299];
     build_chain_csr_loop(0u64, 300u64, @mutable big_offsets[..], @mutable big_callers[..]);
-    mutable big_csr_values: [|cs|::Possibilities; 300];
-    big_csr_values[0u64] = |cs|::Possibilities {
+    mutable big_csr_values: [|callable_solver|::Possibilities; 300];
+    big_csr_values[0u64] = |callable_solver|::Possibilities {
         descriptors_mask: 32u64,
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
     mutable big_csr_in_wl: [bool8; 300];
     mutable big_csr_wl: [u32; 300];
-    let big_csr_leftover: u64 = |cs|::solve_query_dependents_worklist(
+    let big_csr_leftover: u64 = |callable_solver|::solve_query_dependents_worklist(
         300u64,
         true,
         @big_contracts[..],
@@ -617,16 +706,37 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
     require_true(big_csr_leftover == 0u64 && big_csr_values[299u64].descriptors_mask == 32u64);
 
     // 3. Fail-closed negative twins: OOB target, pool exhaustion, and corrupt cyclic next_node.
-    let bad_target: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(5u64, 0u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 5u64);
-    require_true(bad_target.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
-    let r5: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 2u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 5u64);
-    require_true(r5.status == |cs|::SOLVE_OK && r5.node_count == 6u64);
-    let pool_full: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 3u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 6u64);
-    require_true(pool_full.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    let bad_target: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
+        5u64,
+        0u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        5u64
+    );
+    require_true(bad_target.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
+    let query_dependent_intrusive_write_result_2: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
+        0u64,
+        2u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        5u64
+    );
+    require_true(query_dependent_intrusive_write_result_2.status == |callable_solver|::SOLVE_OK && query_dependent_intrusive_write_result_2.node_count == 6u64);
+    let pool_full: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
+        0u64,
+        3u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        6u64
+    );
+    require_true(pool_full.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 
-    mutable corrupt_heads: [u32; 2] = [0u32, |cs|::NO_DEPENDENT_NODE];
-    mutable corrupt_nodes: [|cs|::DependentNode; 1] = [|cs|::DependentNode { caller_index: 1u32, next_node: 0u32 }];
-    let corrupt_rec: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    mutable corrupt_heads: [u32; 2] = [0u32, |callable_solver|::NO_DEPENDENT_NODE];
+    mutable corrupt_nodes: [|callable_solver|::DependentNode; 1] = [|callable_solver|::DependentNode { caller_index: 1u32, next_node: 0u32 }];
+    let corrupt_rec: |callable_solver|::DependentRecordResult = |callable_solver|::record_query_dependent_intrusive(
         0u64,
         0u64,
         2u64,
@@ -634,18 +744,18 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable corrupt_nodes[..],
         1u64
     );
-    require_true(corrupt_rec.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    require_true(corrupt_rec.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 
     let small_contracts: [u64; 2] = [1u64, 1u64];
-    mutable corrupt_vals: [|cs|::Possibilities; 2];
-    corrupt_vals[0u64] = |cs|::Possibilities {
+    mutable corrupt_vals: [|callable_solver|::Possibilities; 2];
+    corrupt_vals[0u64] = |callable_solver|::Possibilities {
         descriptors_mask: 1u64,
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
     mutable corrupt_in_wl: [bool8; 2];
     mutable corrupt_wl: [u32; 2];
-    let corrupt_solve: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+    let corrupt_solve: |callable_solver|::IntrusiveWorklistResult = |callable_solver|::solve_query_dependents_intrusive(
         2u64,
         false,
         @small_contracts[..],
@@ -656,7 +766,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         @mutable corrupt_in_wl[..],
         @mutable corrupt_wl[..]
     );
-    require_true(corrupt_solve.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    require_true(corrupt_solve.status == |callable_solver|::SOLVE_CAPACITY_OR_INVALID);
 }
 
 machine verify_callable_popcount_loop(
@@ -669,8 +779,8 @@ machine verify_callable_popcount_loop(
     match bit < 64u64 {
         false -> {},
         true -> {
-            require_true(|cs|::popcount_mask_u64(1u64 << bit) == 1u64);
-            require_true(|cs|::popcount_mask_u64(18446744073709551615u64 <<% bit) == 64u64 - bit);
+            require_true(|callable_solver|::popcount_mask_u64(1u64 << bit) == 1u64);
+            require_true(|callable_solver|::popcount_mask_u64(18446744073709551615u64 <<% bit) == 64u64 - bit);
             verify_callable_popcount_loop(bit + 1u64)
         }
     };
@@ -680,9 +790,9 @@ public machine test_callable_solver_swar_popcount_all_64_bits()
     satisfies CallableSolverTests::run
     crashes? Trap
 {
-    require_true(|cs|::popcount_mask_u64(0u64) == 0u64);
-    require_true(|cs|::popcount_mask_u64(18446744073709551615u64) == 64u64);
-    require_true(|cs|::popcount_mask_u64(0x5555555555555555u64) == 32u64);
-    require_true(|cs|::popcount_mask_u64(0x8000000000000001u64) == 2u64);
+    require_true(|callable_solver|::popcount_mask_u64(0u64) == 0u64);
+    require_true(|callable_solver|::popcount_mask_u64(18446744073709551615u64) == 64u64);
+    require_true(|callable_solver|::popcount_mask_u64(0x5555555555555555u64) == 32u64);
+    require_true(|callable_solver|::popcount_mask_u64(0x8000000000000001u64) == 2u64);
     verify_callable_popcount_loop(0u64);
 }

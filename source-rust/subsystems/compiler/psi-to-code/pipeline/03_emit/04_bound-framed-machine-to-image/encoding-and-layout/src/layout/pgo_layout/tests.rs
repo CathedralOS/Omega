@@ -452,12 +452,12 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
     let (replayed, replay_controls) =
         replay_reordered_source(&source, Architecture::Aarch64, &controls, &profile).unwrap();
     assert_eq!(replay_controls, resolved_controls);
-    for (src_blk, cand_blk) in replayed.blocks.iter().zip(&fragment.blocks) {
-        for (src_row, cand_row) in src_blk.instructions.iter().zip(&cand_blk.instructions) {
-            if let Some(src_branch) = src_row.branch.as_deref() {
+    for (source_block, cand_blk) in replayed.blocks.iter().zip(&fragment.blocks) {
+        for (source_row, cand_row) in source_block.instructions.iter().zip(&cand_blk.instructions) {
+            if let Some(src_branch) = source_row.branch.as_deref() {
                 validate_branch_row(
                     src_branch,
-                    src_row.bytes.is_empty(),
+                    source_row.bytes.is_empty(),
                     cand_row,
                     &cand_row.bytes,
                     Architecture::Aarch64,

@@ -96,10 +96,10 @@ public machine is_packed_or_descriptor_op_tag(
 
 machine has_capacity(
     offset: u64,
-    buffer_len: u64,
+    buffer_length: u64,
     needed: u64
 ) -> bool8 {
-    offset <= buffer_len && needed <= buffer_len - offset
+    offset <= buffer_length && needed <= buffer_length - offset
 }
 
 machine add_checked(
@@ -167,13 +167,13 @@ machine path_wire_size(
 }
 
 machine structural_arg_wire_size(
-    arg: @|spwire|::StructuralArgument
+    structural_argument: @|spwire|::StructuralArgument
 ) -> u64 {
-    let access_ok: bool8 = |decl_tags|::decode_structural_access_tag(arg.access).status == |decl_err|::CODEC_OK;
-    let outcome: u64 = match arg.place != 0u64 && access_ok {
+    let access_ok: bool8 = |decl_tags|::decode_structural_access_tag(structural_argument.access).status == |decl_err|::CODEC_OK;
+    let outcome: u64 = match structural_argument.place != 0u64 && access_ok {
         false -> 0u64,
         true -> {
-            let psize: u64 = path_wire_size(@arg.path);
+            let psize: u64 = path_wire_size(@structural_argument.path);
             match psize == 0u64 {
                 true -> 0u64,
                 false -> add_checked(9u64, psize)
@@ -186,17 +186,17 @@ machine structural_arg_wire_size(
 machine byte_operand_wire_size(
     operand: @ByteSequenceOperandWire
 ) -> u64 {
-    let arg_size: u64 = structural_arg_wire_size(@operand.source);
+    let argument_size: u64 = structural_arg_wire_size(@operand.source);
     let is_field: bool8 = operand.tag == BYTE_OPERAND_FIELD && operand.field_id != 0u64 && operand.length_id != 0u64;
     let is_whole: bool8 = operand.tag == BYTE_OPERAND_WHOLE && operand.field_id == 0u64 && operand.length_id != 0u64;
-    let outcome: u64 = match arg_size == 0u64 {
+    let outcome: u64 = match argument_size == 0u64 {
         true -> 0u64,
         false ->
             match is_field {
-                true -> add_checked(17u64, arg_size),
+                true -> add_checked(17u64, argument_size),
                 false ->
                     match is_whole {
-                        true -> add_checked(9u64, arg_size),
+                        true -> add_checked(9u64, argument_size),
                         false -> 0u64
                     }
             }
@@ -206,21 +206,21 @@ machine byte_operand_wire_size(
 
 machine write_byte_operand(
     cursor: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     operand: @ByteSequenceOperandWire
 ) -> u8 {
-    let st0: u8 = |decl_wire|::write_u8(cursor, out, operand.tag);
-    let st1: u8 = match st0 == |decl_err|::CODEC_OK {
-        true -> |spwire|::encode_structural_argument(cursor, out, @operand.source),
-        false -> st0
+    let operand_tag_write_status: u8 = |decl_wire|::write_u8(cursor, output_bytes, operand.tag);
+    let source_write_status: u8 = match operand_tag_write_status == |decl_err|::CODEC_OK {
+        true -> |spwire|::encode_structural_argument(cursor, output_bytes, @operand.source),
+        false -> operand_tag_write_status
     };
-    let st2: u8 = match st1 == |decl_err|::CODEC_OK && operand.tag == BYTE_OPERAND_FIELD {
-        true -> |decl_wire|::write_id(cursor, out, operand.field_id),
-        false -> st1
+    let field_id_write_status: u8 = match source_write_status == |decl_err|::CODEC_OK && operand.tag == BYTE_OPERAND_FIELD {
+        true -> |decl_wire|::write_id(cursor, output_bytes, operand.field_id),
+        false -> source_write_status
     };
-    transition st2 == |decl_err|::CODEC_OK {
-        true -> |decl_wire|::write_id(cursor, out, operand.length_id),
-        false -> st2
+    transition field_id_write_status == |decl_err|::CODEC_OK {
+        true -> |decl_wire|::write_id(cursor, output_bytes, operand.length_id),
+        false -> field_id_write_status
     }
 }
 
@@ -407,7 +407,7 @@ machine packed_immediate_value_valid(
 
 public machine encode_byte_sequence_concatenation(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     left: @ByteSequenceOperandWire,
     right: @ByteSequenceOperandWire,
     capacity_obligation: u64
@@ -423,28 +423,28 @@ public machine encode_byte_sequence_concatenation(
                 true -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
-        total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> write_byte_operand(@mutable cursor, out, left),
-                false -> s0
+            let u8_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION);
+            let byte_operand_write_status: u8 = match u8_write_status == |decl_err|::CODEC_OK {
+                true -> write_byte_operand(@mutable cursor, output_bytes, left),
+                false -> u8_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> write_byte_operand(@mutable cursor, out, right),
-                false -> s1
+            let byte_operand_write_status_2: u8 = match byte_operand_write_status == |decl_err|::CODEC_OK {
+                true -> write_byte_operand(@mutable cursor, output_bytes, right),
+                false -> byte_operand_write_status
             };
-            let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, capacity_obligation),
-                false -> s2
+            let capacity_obligation_write_status: u8 = match byte_operand_write_status_2 == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, capacity_obligation),
+                false -> byte_operand_write_status_2
             };
-            match s3 == |decl_err|::CODEC_OK {
+            match capacity_obligation_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s3
+                false -> capacity_obligation_write_status
             }
         }
     };
@@ -453,39 +453,39 @@ public machine encode_byte_sequence_concatenation(
 
 public machine encode_global_descriptor_table(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     service_id: u64,
     operation: u8,
     source: @|spwire|::StructuralArgument
 ) -> u8 {
-    let arg_size: u64 = structural_arg_wire_size(source);
-    let total_size: u64 = add_checked(10u64, arg_size);
+    let argument_size: u64 = structural_arg_wire_size(source);
+    let total_size: u64 = add_checked(10u64, argument_size);
     let outcome: u8 = match {
         service_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
         operation != GDT_OP_STORE && operation != GDT_OP_LOAD -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        arg_size == 0u64 || !read_or_write_access_ok(operation == GDT_OP_STORE, source.access) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        argument_size == 0u64 || !read_or_write_access_ok(operation == GDT_OP_STORE, source.access) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_GLOBAL_DESCRIPTOR_TABLE);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, service_id),
-                false -> s0
+            let operation_global_descriptor_table_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_GLOBAL_DESCRIPTOR_TABLE);
+            let service_id_write_status: u8 = match operation_global_descriptor_table_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, service_id),
+                false -> operation_global_descriptor_table_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable cursor, out, operation),
-                false -> s1
+            let operation_write_status: u8 = match service_id_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, operation),
+                false -> service_id_write_status
             };
-            let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, source),
-                false -> s2
+            let source_write_status: u8 = match operation_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, source),
+                false -> operation_write_status
             };
-            match s3 == |decl_err|::CODEC_OK {
+            match source_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s3
+                false -> source_write_status
             }
         }
     };
@@ -494,7 +494,7 @@ public machine encode_global_descriptor_table(
 
 public machine encode_activate_task_register(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     service_id: u64,
     entries: u64,
     gdt: @|spwire|::StructuralArgument,
@@ -505,8 +505,8 @@ public machine encode_activate_task_register(
     let gdt_size: u64 = structural_arg_wire_size(gdt);
     let ts_size: u64 = structural_arg_wire_size(task_state);
     let scratch_size: u64 = structural_arg_wire_size(scratch);
-    let args_size: u64 = add_checked(add_checked(gdt_size, ts_size), scratch_size);
-    let total_size: u64 = add_checked(19u64, args_size);
+    let arguments_size: u64 = add_checked(add_checked(gdt_size, ts_size), scratch_size);
+    let total_size: u64 = add_checked(19u64, arguments_size);
     let access_ok: bool8 = gdt.access == |decl_tags|::ACCESS_MUTABLE_BORROW && scratch.access == |decl_tags|::ACCESS_MUTABLE_BORROW && read_or_write_access_ok(
         false,
         task_state.access
@@ -515,40 +515,40 @@ public machine encode_activate_task_register(
         service_id == 0u64 || selector_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
         entries < MIN_TASK_GDT_ENTRIES || entries > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         gdt_size == 0u64 || ts_size == 0u64 || scratch_size == 0u64 || !access_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_ACTIVATE_TASK_REGISTER);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, service_id),
-                false -> s0
+            let operation_activate_task_register_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_ACTIVATE_TASK_REGISTER);
+            let service_id_write_status: u8 = match operation_activate_task_register_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, service_id),
+                false -> operation_activate_task_register_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u16(@mutable cursor, out, entries as u16),
-                false -> s1
+            let entries_write_status: u8 = match service_id_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u16(@mutable cursor, output_bytes, entries as u16),
+                false -> service_id_write_status
             };
-            let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, gdt),
-                false -> s2
+            let gdt_write_status: u8 = match entries_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, gdt),
+                false -> entries_write_status
             };
-            let s4: u8 = match s3 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, task_state),
-                false -> s3
+            let task_state_write_status: u8 = match gdt_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, task_state),
+                false -> gdt_write_status
             };
-            let s5: u8 = match s4 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, selector_id),
-                false -> s4
+            let selector_id_write_status: u8 = match task_state_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, selector_id),
+                false -> task_state_write_status
             };
-            let s6: u8 = match s5 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, scratch),
-                false -> s5
+            let scratch_write_status: u8 = match selector_id_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, scratch),
+                false -> selector_id_write_status
             };
-            match s6 == |decl_err|::CODEC_OK {
+            match scratch_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s6
+                false -> scratch_write_status
             }
         }
     };
@@ -557,25 +557,25 @@ public machine encode_activate_task_register(
 
 public machine encode_read_task_register(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     service_id: u64
 ) -> u8 {
     let outcome: u8 = match {
         service_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
-        !has_capacity(writer.offset, out.length, 9u64) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        !has_capacity(writer.offset, output_bytes.length, 9u64) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_READ_TASK_REGISTER);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, service_id),
-                false -> s0
+            let operation_read_task_register_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_READ_TASK_REGISTER);
+            let service_id_write_status: u8 = match operation_read_task_register_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, service_id),
+                false -> operation_read_task_register_write_status
             };
-            match s1 == |decl_err|::CODEC_OK {
+            match service_id_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s1
+                false -> service_id_write_status
             }
         }
     };
@@ -584,7 +584,7 @@ public machine encode_read_task_register(
 
 public machine encode_reload_segment_descriptors(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     service_id: u64,
     entries: u64,
     reload_kind: u8,
@@ -601,40 +601,40 @@ public machine encode_reload_segment_descriptors(
         reload_kind != SEGMENT_RELOAD_CODE && reload_kind != SEGMENT_RELOAD_DATA -> |decl_err|::CODEC_ERR_INVALID_TAG,
         entries < MIN_RELOAD_GDT_ENTRIES || entries > MAX_GDT_ENTRIES -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         gdt_size == 0u64 || scratch_size == 0u64 || !access_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_RELOAD_SEGMENT_DESCRIPTORS);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, service_id),
-                false -> s0
+            let operation_reload_segment_descriptors_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_RELOAD_SEGMENT_DESCRIPTORS);
+            let service_id_write_status: u8 = match operation_reload_segment_descriptors_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, service_id),
+                false -> operation_reload_segment_descriptors_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u16(@mutable cursor, out, entries as u16),
-                false -> s1
+            let entries_write_status: u8 = match service_id_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u16(@mutable cursor, output_bytes, entries as u16),
+                false -> service_id_write_status
             };
-            let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable cursor, out, reload_kind),
-                false -> s2
+            let reload_kind_write_status: u8 = match entries_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, reload_kind),
+                false -> entries_write_status
             };
-            let s4: u8 = match s3 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, gdt),
-                false -> s3
+            let gdt_write_status: u8 = match reload_kind_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, gdt),
+                false -> reload_kind_write_status
             };
-            let s5: u8 = match s4 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, selector_id),
-                false -> s4
+            let selector_id_write_status: u8 = match gdt_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, selector_id),
+                false -> gdt_write_status
             };
-            let s6: u8 = match s5 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, scratch),
-                false -> s5
+            let scratch_write_status: u8 = match selector_id_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, scratch),
+                false -> selector_id_write_status
             };
-            match s6 == |decl_err|::CODEC_OK {
+            match scratch_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s6
+                false -> scratch_write_status
             }
         }
     };
@@ -643,31 +643,31 @@ public machine encode_reload_segment_descriptors(
 
 public machine encode_read_segment_selector(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     service_id: u64,
     segment_register: u8
 ) -> u8 {
     let outcome: u8 = match {
         service_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
         segment_register > SEGMENT_REG_GS -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        !has_capacity(writer.offset, out.length, 10u64) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        !has_capacity(writer.offset, output_bytes.length, 10u64) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_READ_SEGMENT_SELECTOR);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, service_id),
-                false -> s0
+            let operation_read_segment_selector_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_READ_SEGMENT_SELECTOR);
+            let service_id_write_status: u8 = match operation_read_segment_selector_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, service_id),
+                false -> operation_read_segment_selector_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable cursor, out, segment_register),
-                false -> s1
+            let segment_register_write_status: u8 = match service_id_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, segment_register),
+                false -> service_id_write_status
             };
-            match s2 == |decl_err|::CODEC_OK {
+            match segment_register_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s2
+                false -> segment_register_write_status
             }
         }
     };
@@ -676,33 +676,33 @@ public machine encode_read_segment_selector(
 
 public machine encode_fx_state(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     operation: u8,
     source: @|spwire|::StructuralArgument
 ) -> u8 {
-    let arg_size: u64 = structural_arg_wire_size(source);
-    let total_size: u64 = add_checked(2u64, arg_size);
+    let argument_size: u64 = structural_arg_wire_size(source);
+    let total_size: u64 = add_checked(2u64, argument_size);
     let outcome: u8 = match {
         operation != FX_STATE_SAVE && operation != FX_STATE_RESTORE -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        arg_size == 0u64 || !read_or_write_access_ok(operation == FX_STATE_SAVE, source.access) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        argument_size == 0u64 || !read_or_write_access_ok(operation == FX_STATE_SAVE, source.access) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, OP_FX_STATE);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable cursor, out, operation),
-                false -> s0
+            let operation_fx_state_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, OP_FX_STATE);
+            let operation_write_status: u8 = match operation_fx_state_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, operation),
+                false -> operation_fx_state_write_status
             };
-            let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                true -> |spwire|::encode_structural_argument(@mutable cursor, out, source),
-                false -> s1
+            let source_write_status: u8 = match operation_write_status == |decl_err|::CODEC_OK {
+                true -> |spwire|::encode_structural_argument(@mutable cursor, output_bytes, source),
+                false -> operation_write_status
             };
-            match s2 == |decl_err|::CODEC_OK {
+            match source_write_status == |decl_err|::CODEC_OK {
                 true -> {
                     writer.offset = cursor.offset;
                     |decl_err|::CODEC_OK
                 },
-                false -> s2
+                false -> source_write_status
             }
         }
     };
@@ -710,23 +710,23 @@ public machine encode_fx_state(
 }
 
 machine sum_arg_sizes(
-    args: @[|spwire|::StructuralArgument],
+    arguments: @[|spwire|::StructuralArgument],
     index: u64,
     total: u64
 ) -> u64
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: u64 = match index == args.length {
+    let outcome: u64 = match index == arguments.length {
         true -> total,
         false -> {
-            let arg_size: u64 = structural_arg_wire_size(@args[index]);
-            match arg_size == 0u64 {
+            let argument_size: u64 = structural_arg_wire_size(@arguments[index]);
+            match argument_size == 0u64 {
                 true -> 0u64,
                 false -> {
-                    match arg_size <= 18446744073709551615u64 - total {
+                    match argument_size <= 18446744073709551615u64 - total {
                         false -> 0u64,
-                        true -> sum_arg_sizes(args, index + 1u64, total + arg_size)
+                        true -> sum_arg_sizes(arguments, index + 1u64, total + argument_size)
                     }
                 }
             }
@@ -737,20 +737,20 @@ machine sum_arg_sizes(
 
 machine write_structural_args(
     cursor: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
-    args: @[|spwire|::StructuralArgument],
+    output_bytes: @mutable [u8],
+    arguments: @[|spwire|::StructuralArgument],
     index: u64
 ) -> u8
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: u8 = match index == args.length {
+    let outcome: u8 = match index == arguments.length {
         true -> |decl_err|::CODEC_OK,
         false -> {
-            let st: u8 = |spwire|::encode_structural_argument(cursor, out, @args[index]);
-            match st == |decl_err|::CODEC_OK {
-                true -> write_structural_args(cursor, out, args, index + 1u64),
-                false -> st
+            let arguments_write_status: u8 = |spwire|::encode_structural_argument(cursor, output_bytes, @arguments[index]);
+            match arguments_write_status == |decl_err|::CODEC_OK {
+                true -> write_structural_args(cursor, output_bytes, arguments, index + 1u64),
+                false -> arguments_write_status
             }
         }
     };
@@ -759,53 +759,53 @@ machine write_structural_args(
 
 public machine encode_packed_operation(
     writer: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     op_tag: u8,
     selector: u8,
     immediate: u64,
-    args: @[|spwire|::StructuralArgument]
+    arguments: @[|spwire|::StructuralArgument]
 ) -> u8 {
-    let expected_args: u64 = packed_operand_count(op_tag);
+    let expected_arguments: u64 = packed_operand_count(op_tag);
     let imm_kind: u8 = packed_immediate_kind(op_tag, selector);
     let outcome: u8 = match {
-        expected_args == 0u64 || imm_kind == IMM_INVALID -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        args.length != expected_args || !packed_immediate_value_valid(imm_kind, immediate) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        expected_arguments == 0u64 || imm_kind == IMM_INVALID -> |decl_err|::CODEC_ERR_INVALID_TAG,
+        arguments.length != expected_arguments || !packed_immediate_value_valid(imm_kind, immediate) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let args_size: u64 = sum_arg_sizes(args, 0u64, 0u64);
+            let arguments_size: u64 = sum_arg_sizes(arguments, 0u64, 0u64);
             let header_size: u64 = 2u64 + packed_immediate_wire_size(imm_kind);
-            let total_size: u64 = add_checked(header_size, args_size);
+            let total_size: u64 = add_checked(header_size, arguments_size);
             match {
-                args_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                total_size == 0u64 || !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                arguments_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                total_size == 0u64 || !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
-                    let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                        true -> |decl_wire|::write_u8(@mutable cursor, out, selector),
-                        false -> s0
+                    let operation_tag_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
+                    let selector_write_status: u8 = match operation_tag_write_status == |decl_err|::CODEC_OK {
+                        true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, selector),
+                        false -> operation_tag_write_status
                     };
-                    let s2: u8 = match s1 == |decl_err|::CODEC_OK && imm_kind != IMM_NONE {
+                    let immediate_write_status: u8 = match selector_write_status == |decl_err|::CODEC_OK && imm_kind != IMM_NONE {
                         true ->
                             match imm_kind == IMM_SHUFFLE_8_BYTES {
-                                true -> |decl_wire|::write_u64(@mutable cursor, out, immediate),
+                                true -> |decl_wire|::write_u64(@mutable cursor, output_bytes, immediate),
                                 false ->
                                     match immediate <= 255u64 {
-                                        true -> |decl_wire|::write_u8(@mutable cursor, out, immediate as u8),
+                                        true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, immediate as u8),
                                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                                     }
                             },
-                        false -> s1
+                        false -> selector_write_status
                     };
-                    let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                        true -> write_structural_args(@mutable cursor, out, args, 0u64),
-                        false -> s2
+                    let structural_arguments_write_status: u8 = match immediate_write_status == |decl_err|::CODEC_OK {
+                        true -> write_structural_args(@mutable cursor, output_bytes, arguments, 0u64),
+                        false -> immediate_write_status
                     };
-                    match s3 == |decl_err|::CODEC_OK {
+                    match structural_arguments_write_status == |decl_err|::CODEC_OK {
                         true -> {
                             writer.offset = cursor.offset;
                             |decl_err|::CODEC_OK
                         },
-                        false -> s3
+                        false -> structural_arguments_write_status
                     }
                 }
             }
@@ -856,24 +856,24 @@ machine decode_concat_operands(
         _ -> {
             mutable left_arg: |spwire|::StructuralArgument;
             mutable right_arg: |spwire|::StructuralArgument;
-            let args_ok: bool8 = fa <= input.struct_arg_count && 2u64 <= input.struct_arg_count - fa && |operand_paths|::materialize_struct_arg(
+            let arguments_ok: bool8 = fa <= input.struct_arg_count && 2u64 <= input.struct_arg_count - fa && |operand_paths|::materialize_struct_arg(
                 input,
                 fa,
                 @mutable left_arg
             ) && |operand_paths|::materialize_struct_arg(input, fa + 1u64, @mutable right_arg);
-            match !args_ok {
+            match !arguments_ok {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false -> {
                     let left_field: u64 = match left_is_field && fb < input.struct_ids.length {
                         true -> input.struct_ids[fb],
                         false -> 0u64
                     };
-                    let right_idx: u64 = match left_is_field {
+                    let right_index: u64 = match left_is_field {
                         true -> fb + 1u64,
                         false -> fb
                     };
-                    let right_field: u64 = match right_is_field && right_idx < input.struct_ids.length {
-                        true -> input.struct_ids[right_idx],
+                    let right_field: u64 = match right_is_field && right_index < input.struct_ids.length {
+                        true -> input.struct_ids[right_index],
                         false -> 0u64
                     };
                     match (left_is_field && left_field == 0u64) || (right_is_field && right_field == 0u64) {
@@ -899,29 +899,29 @@ machine decode_concat_operands(
 
 machine validate_and_encode_packed_struct_op(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp,
     do_write: bool8
 ) -> u8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
 {
-    let expected_args: u64 = packed_operand_count(sop.op_tag);
+    let expected_arguments: u64 = packed_operand_count(sop.op_tag);
     let imm_kind: u8 = packed_immediate_kind(sop.op_tag, sop.sub_tag);
     let result_ok: bool8 = sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT || sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR || sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL;
     let unused_ok: bool8 = !sop.flag && result_ok && sop.id_b == 0u64 && sop.id_c == 0u64 && sop.id_d == 0u64 && sop.first_b == 0u32 && sop.count_b == 0u32;
     let fa: u64 = sop.first_a as u64;
     let ca: u64 = sop.count_a as u64;
     let outcome: u8 = match {
-        expected_args == 0u64 || imm_kind == IMM_INVALID -> |decl_err|::CODEC_ERR_INVALID_TAG,
-        !unused_ok || ca != expected_args || ca > 3u64 || !packed_immediate_value_valid(imm_kind, sop.id_a) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        expected_arguments == 0u64 || imm_kind == IMM_INVALID -> |decl_err|::CODEC_ERR_INVALID_TAG,
+        !unused_ok || ca != expected_arguments || ca > 3u64 || !packed_immediate_value_valid(imm_kind, sop.id_a) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             mutable args: [|spwire|::StructuralArgument; 3];
             match |operand_paths|::materialize_struct_args(input, fa, ca, @mutable args[0u64..ca]) {
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 true ->
                     match do_write {
-                        true -> encode_packed_operation(writer, out, sop.op_tag, sop.sub_tag, sop.id_a, @args[0u64..ca]),
+                        true -> encode_packed_operation(writer, output_bytes, sop.op_tag, sop.sub_tag, sop.id_a, @args[0u64..ca]),
                         false ->
                             match sum_arg_sizes(@args[0u64..ca], 0u64, 0u64) > 0u64 {
                                 true -> |decl_err|::CODEC_OK,
@@ -936,7 +936,7 @@ machine validate_and_encode_packed_struct_op(
 
 machine dispatch_descriptor_or_fxstate_struct_op(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp,
     do_write: bool8
@@ -960,7 +960,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                         true -> |decl_err|::CODEC_OK,
                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                     },
-                _ -> encode_global_descriptor_table(writer, out, sop.id_a, sop.sub_tag, @source)
+                _ -> encode_global_descriptor_table(writer, output_bytes, sop.id_a, sop.sub_tag, @source)
             }
         },
         op_tag == OP_ACTIVATE_TASK_REGISTER -> {
@@ -977,7 +977,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                         true -> |decl_err|::CODEC_OK,
                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                     },
-                _ -> encode_activate_task_register(writer, out, sop.id_a, sop.id_b, @args[0], @args[1], sop.id_c, @args[2])
+                _ -> encode_activate_task_register(writer, output_bytes, sop.id_a, sop.id_b, @args[0], @args[1], sop.id_c, @args[2])
             }
         },
         op_tag == OP_READ_TASK_REGISTER -> {
@@ -986,7 +986,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                     |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 sop.id_a == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
                 !do_write -> |decl_err|::CODEC_OK,
-                _ -> encode_read_task_register(writer, out, sop.id_a)
+                _ -> encode_read_task_register(writer, output_bytes, sop.id_a)
             }
         },
         op_tag == OP_RELOAD_SEGMENT_DESCRIPTORS -> {
@@ -1003,7 +1003,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                         true -> |decl_err|::CODEC_OK,
                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                     },
-                _ -> encode_reload_segment_descriptors(writer, out, sop.id_a, sop.id_b, sop.sub_tag, @args[0], sop.id_c, @args[1])
+                _ -> encode_reload_segment_descriptors(writer, output_bytes, sop.id_a, sop.id_b, sop.sub_tag, @args[0], sop.id_c, @args[1])
             }
         },
         op_tag == OP_READ_SEGMENT_SELECTOR -> {
@@ -1013,7 +1013,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                 sop.id_a == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
                 sop.sub_tag > SEGMENT_REG_GS -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 !do_write -> |decl_err|::CODEC_OK,
-                _ -> encode_read_segment_selector(writer, out, sop.id_a, sop.sub_tag)
+                _ -> encode_read_segment_selector(writer, output_bytes, sop.id_a, sop.sub_tag)
             }
         },
         op_tag == OP_FX_STATE -> {
@@ -1028,7 +1028,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
                         true -> |decl_err|::CODEC_OK,
                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                     },
-                _ -> encode_fx_state(writer, out, sop.sub_tag, @source)
+                _ -> encode_fx_state(writer, output_bytes, sop.sub_tag, @source)
             }
         },
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
@@ -1072,7 +1072,7 @@ public machine validate_packed_or_descriptor_struct_op(
 
 public machine encode_packed_or_descriptor_struct_op(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
@@ -1085,12 +1085,12 @@ public machine encode_packed_or_descriptor_struct_op(
             mutable right: ByteSequenceOperandWire;
             let decoded: u8 = decode_concat_operands(input, sop, @mutable left, @mutable right);
             match decoded == |decl_err|::CODEC_OK {
-                true -> encode_byte_sequence_concatenation(writer, out, @left, @right, sop.id_a),
+                true -> encode_byte_sequence_concatenation(writer, output_bytes, @left, @right, sop.id_a),
                 false -> decoded
             }
         },
-        is_descriptor_or_fxstate_op_tag(sop.op_tag) -> dispatch_descriptor_or_fxstate_struct_op(input, out, writer, sop, true),
-        is_packed_op_tag(sop.op_tag) -> validate_and_encode_packed_struct_op(input, out, writer, sop, true),
+        is_descriptor_or_fxstate_op_tag(sop.op_tag) -> dispatch_descriptor_or_fxstate_struct_op(input, output_bytes, writer, sop, true),
+        is_packed_op_tag(sop.op_tag) -> validate_and_encode_packed_struct_op(input, output_bytes, writer, sop, true),
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
     };
     outcome

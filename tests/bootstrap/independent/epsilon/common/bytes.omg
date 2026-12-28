@@ -4,13 +4,13 @@
 
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
 use {bootstrap_host_process}/host_process.omg as shared_process;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data ByteBuffer [linear] {
     run: |pages|::PageBuffer<u8>;
@@ -118,7 +118,7 @@ public machine max_u64(
 public machine buffer_open(
     initial_capacity: u64
 ) -> BufferOpenOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -132,7 +132,7 @@ public machine buffer_open(
 public machine buffer_close(
     buffer: ByteBuffer
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -171,7 +171,7 @@ public machine buffer_ensure_capacity(
     buffer: ByteBuffer,
     additional: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -182,7 +182,7 @@ public machine buffer_reserve_total(
     buffer: ByteBuffer,
     total_capacity: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -193,7 +193,7 @@ public machine buffer_push_slice(
     buffer: ByteBuffer,
     bytes: @[u8]
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -204,7 +204,7 @@ public machine buffer_push_byte(
     buffer: ByteBuffer,
     byte_value: u8
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -216,7 +216,7 @@ public machine buffer_push_repeat(
     byte_value: u8,
     repeat_count: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -227,7 +227,7 @@ public machine buffer_push_u32_le(
     buffer: ByteBuffer,
     value: u32
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -238,7 +238,7 @@ public machine buffer_push_u16_le(
     buffer: ByteBuffer,
     value: u16
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -249,7 +249,7 @@ public machine buffer_push_u64_le(
     buffer: ByteBuffer,
     value: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -271,7 +271,7 @@ public machine buffer_push_u64_decimal(
     buffer: ByteBuffer,
     value: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -282,7 +282,7 @@ public machine buffer_push_u64_commas(
     buffer: ByteBuffer,
     value: u64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -293,7 +293,7 @@ public machine buffer_push_i64_decimal(
     buffer: ByteBuffer,
     value: i64
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -357,7 +357,7 @@ public machine buffer_replace_single(
     replacement: @[u8],
     output: ByteBuffer
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -370,7 +370,7 @@ public machine buffer_replace_all(
     replacement: @[u8],
     output: ByteBuffer
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -489,7 +489,7 @@ public machine read_file_exact(
 ) -> BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -506,7 +506,7 @@ public machine write_file_exact(
 ) -> bool8
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     blocks? |shared_process|::write_host_file_exact(path, contents)
 }
@@ -516,7 +516,7 @@ public machine read_stdin_exact(
 ) -> BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
     crashes? Trap
     crashes? Abort
 {
@@ -539,7 +539,7 @@ public machine read_stdin_exact(
     ) -> BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
         crashes? Trap
         crashes? Abort
     {
@@ -557,30 +557,30 @@ public machine read_stdin_exact(
         requires scratch_slice.length > 0u64
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
         crashes? Trap
         crashes? Abort
     {
-        let read_result: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(scratch_slice);
+        let read_result: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(scratch_slice);
         transition read_result {
-            |fs|::IoResult::Error { kind } -> blocks? handle_stdin_error(scratch_slice, move output_buffer, kind),
-            |fs|::IoResult::Ok { count } -> blocks? handle_stdin_count(scratch_slice, move output_buffer, count)
+            |filesystem|::IoResult::Error { kind } -> blocks? handle_stdin_error(scratch_slice, move output_buffer, kind),
+            |filesystem|::IoResult::Ok { count } -> blocks? handle_stdin_count(scratch_slice, move output_buffer, count)
         }
 
         machine handle_stdin_error(
             scratch_slice: @mutable [u8],
             output_buffer: ByteBuffer,
-            error_kind: |fs|::ErrorKind
+            error_kind: |filesystem|::ErrorKind
         ) -> BufferGrowOutcome
             requires scratch_slice.length > 0u64
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
             crashes? Trap
             crashes? Abort
         {
             transition error_kind {
-                |fs|::ErrorKind::Interrupted -> blocks? read_stdin_loop(scratch_slice, move output_buffer),
+                |filesystem|::ErrorKind::Interrupted -> blocks? read_stdin_loop(scratch_slice, move output_buffer),
                 _ -> BufferGrowOutcome::Failed { buffer: move output_buffer }
             }
         }
@@ -593,7 +593,7 @@ public machine read_stdin_exact(
             requires scratch_slice.length > 0u64
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
             crashes? Trap
             crashes? Abort
         {
@@ -610,7 +610,7 @@ public machine read_stdin_exact(
                 requires scratch_slice.length > 0u64 && byte_count > 0u64
                 blocks?
                 terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+                reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
                 crashes? Trap
                 crashes? Abort
             {
@@ -627,7 +627,7 @@ public machine read_stdin_exact(
                     requires scratch_slice.length > 0u64 && byte_count > 0u64 && byte_count <= scratch_slice.length
                     blocks?
                     terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::StandardInput
+                    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
                     crashes? Trap
                     crashes? Abort
                 {
@@ -646,7 +646,7 @@ public machine write_stdout_exact(
     bytes: @[u8]
 ) -> bool8
     terminates?
-    reaches |proc_auth|::StandardOutput
+    reaches |process_authority|::StandardOutput
 {
     write_step(bytes, 0u64)
 
@@ -656,7 +656,7 @@ public machine write_stdout_exact(
     ) -> bool8
         requires offset <= bytes.length
         terminates?
-        reaches |proc_auth|::StandardOutput
+        reaches |process_authority|::StandardOutput
     {
         transition offset >= bytes.length {
             true -> true,
@@ -669,15 +669,15 @@ public machine write_stdout_exact(
         ) -> bool8
             requires offset <= bytes.length
             terminates?
-            reaches |proc_auth|::StandardOutput
+            reaches |process_authority|::StandardOutput
             requires offset < bytes.length
         {
             let remaining: u64 = bytes.length - offset;
             let chunk: u64 = min_u64(remaining, 65536u64);
-            let result: |fs|::IoResult = |console|::Console::write_stdout_bytes(@bytes[offset..offset + chunk]);
+            let result: |filesystem|::IoResult = |console|::Console::write_stdout_bytes(@bytes[offset..offset + chunk]);
             transition result {
-                |fs|::IoResult::Ok { count } -> write_step_2(bytes, offset, count),
-                |fs|::IoResult::Error { kind } -> write_step_3(bytes, offset, kind)
+                |filesystem|::IoResult::Ok { count } -> write_step_2(bytes, offset, count),
+                |filesystem|::IoResult::Error { kind } -> write_step_3(bytes, offset, kind)
             }
 
             machine write_step_2(
@@ -687,7 +687,7 @@ public machine write_stdout_exact(
             ) -> bool8
                 requires offset <= bytes.length
                 terminates?
-                reaches |proc_auth|::StandardOutput
+                reaches |process_authority|::StandardOutput
                 requires offset < bytes.length
             {
                 transition offset <= bytes.length && count > 0u64 && count <= bytes.length - offset {
@@ -699,15 +699,15 @@ public machine write_stdout_exact(
             machine write_step_3(
                 bytes: @[u8],
                 offset: u64,
-                kind: |fs|::ErrorKind
+                kind: |filesystem|::ErrorKind
             ) -> bool8
                 requires offset <= bytes.length
                 terminates?
-                reaches |proc_auth|::StandardOutput
+                reaches |process_authority|::StandardOutput
                 requires offset < bytes.length
             {
                 transition kind {
-                    |fs|::ErrorKind::Interrupted -> write_step(bytes, offset),
+                    |filesystem|::ErrorKind::Interrupted -> write_step(bytes, offset),
                     _ -> false
                 }
             }
@@ -718,7 +718,7 @@ public machine write_stdout_exact(
 public machine write_stderr_line(
     bytes: @[u8]
 )
-    reaches |proc_auth|::StandardError
+    reaches |process_authority|::StandardError
 {
     _ = |stderr|::ErrorConsole::write_stderr_bytes(bytes);
     _ = |stderr|::ErrorConsole::write_stderr_bytes("\n");
@@ -732,7 +732,7 @@ public machine read_argument_to_buffer(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
     let outcome: ArgReadOutcome = match |shared_process|::read_argument_dynamic(arg_index, to_shared_buffer(move buffer)) {
         |shared_process|::DynamicArgumentOutcome::End { buffer as kept_buffer } -> ArgReadOutcome::End { buffer: from_shared_buffer(move kept_buffer) },
@@ -749,7 +749,7 @@ public machine read_env_to_buffer(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
     let outcome: EnvReadOutcome = match |shared_process|::read_environment_dynamic(name, to_shared_buffer(move buffer)) {
         |shared_process|::DynamicEnvironmentOutcome::Missing { buffer as kept_buffer } ->
@@ -767,7 +767,7 @@ public machine arg_list_collect(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
     let outcome: ArgListOutcome = match buffer_open(4096u64) {
         BufferOpenOutcome::Failed -> ArgListOutcome::Failed,
@@ -800,7 +800,7 @@ public machine arg_list_collect(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
     {
         let selected_branch: ArgReadOutcome = read_argument_to_buffer(arg_index, move scratch);
         transition selected_branch {
@@ -817,7 +817,7 @@ public machine arg_list_collect(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
         {
             buffer_close(move kept_scratch);
             buffer_close(move spans);
@@ -834,7 +834,7 @@ public machine arg_list_collect(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
         {
             buffer_close(move kept_scratch);
             ArgListOutcome::Ok {
@@ -852,7 +852,7 @@ public machine arg_list_collect(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
         {
             let start: u64 = arena.length;
             let arg_raw: @[u8] = |pages|::as_slice::<u8>(@ready_scratch.run);
@@ -872,7 +872,7 @@ public machine arg_list_collect(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+                reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
             {
                 buffer_close(move ready_scratch);
                 buffer_close(move spans);
@@ -892,7 +892,7 @@ public machine arg_list_collect(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+                reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
             {
                 let selected_branch: BufferGrowOutcome = buffer_push_u64_le(move spans, start);
                 transition selected_branch {
@@ -909,7 +909,7 @@ public machine arg_list_collect(
                     terminates?
                     crashes? Trap
                     crashes? Abort
-                    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+                    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
                 {
                     buffer_close(move ready_scratch);
                     buffer_close(move kept_spans);
@@ -928,7 +928,7 @@ public machine arg_list_collect(
                     terminates?
                     crashes? Trap
                     crashes? Abort
-                    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+                    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
                 {
                     let selected_branch: BufferGrowOutcome = buffer_push_u64_le(move spans_with_start, arg_len);
                     transition selected_branch {
@@ -945,7 +945,7 @@ public machine arg_list_collect(
                         terminates?
                         crashes? Trap
                         crashes? Abort
-                        reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+                        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
                     {
                         buffer_close(move ready_scratch);
                         buffer_close(move kept_spans);
@@ -961,7 +961,7 @@ public machine arg_list_collect(
 public machine arg_list_close(
     list: ArgList
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -1027,7 +1027,7 @@ public machine join_path(
     child: @[u8],
     output: ByteBuffer
 ) -> BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -1039,7 +1039,7 @@ public machine find_repo_root(
 ) -> BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {

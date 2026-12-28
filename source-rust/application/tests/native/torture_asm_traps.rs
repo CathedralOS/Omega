@@ -371,26 +371,26 @@ public machine main() crashes? Trap {
 }
 "#;
     let scratch = stage_source(source);
-    let out_dir = scratch.path().join("out");
-    let build_out = project::omega(
+    let output_directory = scratch.path().join("out");
+    let build_output = project::omega(
         scratch.path(),
         &[
             "build",
             "--target",
             "linux_x86_64",
             "--build-dir",
-            out_dir.to_str().unwrap(),
+            output_directory.to_str().unwrap(),
             "main.omg",
         ],
     );
     assert!(
-        build_out.status.success(),
+        build_output.status.success(),
         "native build for pushfq/fences failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build_out.stdout),
-        String::from_utf8_lossy(&build_out.stderr),
+        String::from_utf8_lossy(&build_output.stdout),
+        String::from_utf8_lossy(&build_output.stderr),
     );
-    let exe = out_dir.join("omega-program");
-    let run = Command::new(&exe).output().unwrap();
+    let executable_path = output_directory.join("omega-program");
+    let run = Command::new(&executable_path).output().unwrap();
     assert!(
         run.status.success(),
         "native pushfq/fences binary failed: status={:?} stderr={}",

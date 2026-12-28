@@ -3,8 +3,8 @@
 // self-host Omega subset without macros or heap allocation.
 
 use codec_bytes.omg as codec;
-use cursor.omg as cur;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use cursor.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public const ACCESSOR_COPIED: u8 = 0u8;
 public const ACCESSOR_SHARED: u8 = 1u8;
@@ -309,7 +309,7 @@ machine span_matches_bytes(
             terminates by target_bytes.length - byte_index
             requires target_bytes.length - byte_index >= 8u64
         {
-            let selected_branch: bool8 = |byte_obs|::load_u64_le(source_bytes, byte_index) == |byte_obs|::load_u64_le(target_bytes, byte_index);
+            let selected_branch: bool8 = |byte_observation|::load_u64_le(source_bytes, byte_index) == |byte_observation|::load_u64_le(target_bytes, byte_index);
             transition selected_branch {
                 true -> compare_loop(source_bytes, target_bytes, byte_index + 8u64),
                 _ -> false
@@ -325,7 +325,7 @@ machine span_matches_bytes(
             terminates by target_bytes.length - byte_index
             requires target_bytes.length - byte_index >= 4u64
         {
-            let selected_branch: bool8 = |byte_obs|::load_u32_le(source_bytes, byte_index) == |byte_obs|::load_u32_le(target_bytes, byte_index);
+            let selected_branch: bool8 = |byte_observation|::load_u32_le(source_bytes, byte_index) == |byte_observation|::load_u32_le(target_bytes, byte_index);
             transition selected_branch {
                 true -> compare_loop(source_bytes, target_bytes, byte_index + 4u64),
                 _ -> false
@@ -409,10 +409,10 @@ public machine record_view_find_field(
 public machine view_read_u8(
     record_bytes: @[u8],
     byte_offset: u64
-) -> |cur|::ReadU8Result {
+) -> |cursor|::ReadU8Result {
     transition byte_offset < record_bytes.length {
-        true -> |cur|::ReadU8Result { ok: true, value: record_bytes[byte_offset] },
-        _ -> |cur|::ReadU8Result { ok: false, value: 0u8 }
+        true -> |cursor|::ReadU8Result { ok: true, value: record_bytes[byte_offset] },
+        _ -> |cursor|::ReadU8Result { ok: false, value: 0u8 }
     }
 }
 
@@ -440,16 +440,16 @@ public machine view_read_bool(
 public machine view_read_u16(
     record_bytes: @[u8],
     byte_offset: u64
-) -> |cur|::ReadU16Result {
-    let outcome: |cur|::ReadU16Result = match record_bytes.length >= 2u64 && byte_offset <= record_bytes.length - 2u64 {
+) -> |cursor|::ReadU16Result {
+    let outcome: |cursor|::ReadU16Result = match record_bytes.length >= 2u64 && byte_offset <= record_bytes.length - 2u64 {
         true -> {
             let window: @[u8] = @record_bytes[byte_offset..byte_offset + 2u64];
-            |cur|::ReadU16Result {
+            |cursor|::ReadU16Result {
                 ok: true,
                 value: |codec|::u16_from_le_bytes(window[0u64], window[1u64])
             }
         },
-        _ -> |cur|::ReadU16Result { ok: false, value: 0u16 }
+        _ -> |cursor|::ReadU16Result { ok: false, value: 0u16 }
     };
     outcome
 }
@@ -457,13 +457,13 @@ public machine view_read_u16(
 public machine view_read_u32(
     record_bytes: @[u8],
     byte_offset: u64
-) -> |cur|::ReadU32Result {
-    let outcome: |cur|::ReadU32Result = match record_bytes.length >= 4u64 && byte_offset <= record_bytes.length - 4u64 {
-        true -> |cur|::ReadU32Result {
+) -> |cursor|::ReadU32Result {
+    let outcome: |cursor|::ReadU32Result = match record_bytes.length >= 4u64 && byte_offset <= record_bytes.length - 4u64 {
+        true -> |cursor|::ReadU32Result {
                 ok: true,
-                value: |byte_obs|::load_u32_le(record_bytes, byte_offset)
+                value: |byte_observation|::load_u32_le(record_bytes, byte_offset)
             },
-        _ -> |cur|::ReadU32Result { ok: false, value: 0u32 }
+        _ -> |cursor|::ReadU32Result { ok: false, value: 0u32 }
     };
     outcome
 }
@@ -471,13 +471,13 @@ public machine view_read_u32(
 public machine view_read_u64(
     record_bytes: @[u8],
     byte_offset: u64
-) -> |cur|::ReadU64Result {
-    let outcome: |cur|::ReadU64Result = match record_bytes.length >= 8u64 && byte_offset <= record_bytes.length - 8u64 {
-        true -> |cur|::ReadU64Result {
+) -> |cursor|::ReadU64Result {
+    let outcome: |cursor|::ReadU64Result = match record_bytes.length >= 8u64 && byte_offset <= record_bytes.length - 8u64 {
+        true -> |cursor|::ReadU64Result {
                 ok: true,
-                value: |byte_obs|::load_u64_le(record_bytes, byte_offset)
+                value: |byte_observation|::load_u64_le(record_bytes, byte_offset)
             },
-        _ -> |cur|::ReadU64Result { ok: false, value: 0u64 }
+        _ -> |cursor|::ReadU64Result { ok: false, value: 0u64 }
     };
     outcome
 }
@@ -520,7 +520,7 @@ public machine view_copy_slice(
             terminates by source_bytes.length - byte_index
             requires source_bytes.length - byte_index >= 8u64
         {
-            |byte_obs|::store_u64_le(target_bytes, byte_index, |byte_obs|::load_u64_le(source_bytes, byte_index));
+            |byte_observation|::store_u64_le(target_bytes, byte_index, |byte_observation|::load_u64_le(source_bytes, byte_index));
             copy_loop(source_bytes, target_bytes, byte_index + 8u64)
         }
 
@@ -533,7 +533,7 @@ public machine view_copy_slice(
             terminates by source_bytes.length - byte_index
             requires source_bytes.length - byte_index >= 4u64
         {
-            |byte_obs|::store_u32_le(target_bytes, byte_index, |byte_obs|::load_u32_le(source_bytes, byte_index));
+            |byte_observation|::store_u32_le(target_bytes, byte_index, |byte_observation|::load_u32_le(source_bytes, byte_index));
             copy_loop(source_bytes, target_bytes, byte_index + 4u64)
         }
 

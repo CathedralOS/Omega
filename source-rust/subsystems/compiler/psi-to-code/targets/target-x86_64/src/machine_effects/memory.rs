@@ -256,41 +256,41 @@ pub(super) fn declaration(
         c_pointer_operand: 2,
         destination_pointer_operand: 3,
     };
-    let unary_mem = |effect: fn(u16, u16) -> MachineEncodedMemoryEffect| effect(0, 1);
-    let u16_16 = || {
-        unary_mem(|source_pointer_operand, destination_pointer_operand| {
+    let unary_memory_effect = |effect: fn(u16, u16) -> MachineEncodedMemoryEffect| effect(0, 1);
+    let unary_16_to_16_bytes = || {
+        unary_memory_effect(|source_pointer_operand, destination_pointer_operand| {
             MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
                 source_pointer_operand,
                 destination_pointer_operand,
             }
         })
     };
-    let u8_16 = || {
-        unary_mem(|source_pointer_operand, destination_pointer_operand| {
+    let unary_8_to_16_bytes = || {
+        unary_memory_effect(|source_pointer_operand, destination_pointer_operand| {
             MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
                 source_pointer_operand,
                 destination_pointer_operand,
             }
         })
     };
-    let u16_8 = || {
-        unary_mem(|source_pointer_operand, destination_pointer_operand| {
+    let unary_16_to_8_bytes = || {
+        unary_memory_effect(|source_pointer_operand, destination_pointer_operand| {
             MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
                 source_pointer_operand,
                 destination_pointer_operand,
             }
         })
     };
-    let u4_16 = || {
-        unary_mem(|source_pointer_operand, destination_pointer_operand| {
+    let unary_4_to_16_bytes = || {
+        unary_memory_effect(|source_pointer_operand, destination_pointer_operand| {
             MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
                 source_pointer_operand,
                 destination_pointer_operand,
             }
         })
     };
-    let u16_4 = || {
-        unary_mem(|source_pointer_operand, destination_pointer_operand| {
+    let unary_16_to_4_bytes = || {
+        unary_memory_effect(|source_pointer_operand, destination_pointer_operand| {
             MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
                 source_pointer_operand,
                 destination_pointer_operand,
@@ -532,7 +532,7 @@ pub(super) fn declaration(
         | Semantic::PackedInterleave4U8x8 => (
             vec![0, 1],
             vec![],
-            u16_16(),
+            unary_16_to_16_bytes(),
             #[allow(clippy::wildcard_enum_match_arm)]
             match semantic {
                 Semantic::PackedSqrtF32x4
@@ -550,21 +550,57 @@ pub(super) fn declaration(
                 _ => range(13, Some(17)),
             },
         ),
-        Semantic::PackedWidenU8x8ToI16x8 => (vec![0, 1], vec![], u8_16(), range(16, Some(20))),
-        Semantic::PackedWidenI16x4ToI32x4 => (vec![0, 1], vec![], u8_16(), range(13, Some(17))),
-        Semantic::PackedLoadI16x4ZeroExtend => (vec![0, 1], vec![], u8_16(), range(8, Some(12))),
+        Semantic::PackedWidenU8x8ToI16x8 => (
+            vec![0, 1],
+            vec![],
+            unary_8_to_16_bytes(),
+            range(16, Some(20)),
+        ),
+        Semantic::PackedWidenI16x4ToI32x4 => (
+            vec![0, 1],
+            vec![],
+            unary_8_to_16_bytes(),
+            range(13, Some(17)),
+        ),
+        Semantic::PackedLoadI16x4ZeroExtend => (
+            vec![0, 1],
+            vec![],
+            unary_8_to_16_bytes(),
+            range(8, Some(12)),
+        ),
         Semantic::PackedNarrowI16x8ToU8x8Saturating
-        | Semantic::PackedNarrowI32x4ToI16x4Saturating => {
-            (vec![0, 1], vec![], u16_8(), range(12, Some(16)))
-        }
-        Semantic::PackedWidenU8x4ToI16x8 => (vec![0, 1], vec![], u4_16(), range(16, Some(20))),
-        Semantic::PackedWidenDupU8x4ToI16x8 => (vec![0, 1], vec![], u4_16(), range(17, Some(21))),
-        Semantic::PackedNarrowI16x8ToU8x4Saturating => {
-            (vec![0, 1], vec![], u16_4(), range(12, Some(16)))
-        }
+        | Semantic::PackedNarrowI32x4ToI16x4Saturating => (
+            vec![0, 1],
+            vec![],
+            unary_16_to_8_bytes(),
+            range(12, Some(16)),
+        ),
+        Semantic::PackedWidenU8x4ToI16x8 => (
+            vec![0, 1],
+            vec![],
+            unary_4_to_16_bytes(),
+            range(16, Some(20)),
+        ),
+        Semantic::PackedWidenDupU8x4ToI16x8 => (
+            vec![0, 1],
+            vec![],
+            unary_4_to_16_bytes(),
+            range(17, Some(21)),
+        ),
+        Semantic::PackedNarrowI16x8ToU8x4Saturating => (
+            vec![0, 1],
+            vec![],
+            unary_16_to_4_bytes(),
+            range(12, Some(16)),
+        ),
         Semantic::PackedMovemaskU8x16
         | Semantic::PackedMovemaskU32x4
-        | Semantic::PackedMovemaskU64x2 => (vec![0, 1], vec![2], u16_4(), range(10, Some(15))),
+        | Semantic::PackedMovemaskU64x2 => (
+            vec![0, 1],
+            vec![2],
+            unary_16_to_4_bytes(),
+            range(10, Some(15)),
+        ),
         Semantic::PackedLoad128 => (vec![0], vec![1], vec_load(16), range(4, Some(11))),
         Semantic::PackedStore128 => (vec![0, 1], vec![], vec_store(16), range(4, Some(11))),
         Semantic::PackedLoad512 => (vec![0], vec![1], vec_load(64), range(6, Some(11))),

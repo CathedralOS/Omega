@@ -28,11 +28,11 @@ use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine s07_make_types(
 ) -> |facts|::LoweredTypes
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |facts|::LoweredTypes = match |facts|::lowered_types_create() {
@@ -40,11 +40,11 @@ machine s07_make_types(
             crash Trap;
         },
         |facts|::LoweredTypesCreateOutcome::Ok { types as owned } -> {
-            mutable t: |facts|::LoweredTypes = move owned;
-            _ = |declarations|::ensure_publication_symbol_capacity(@mutable t.publication, 64u64);
-            _ = |facts|::ensure_type_pool_capacity(@mutable t.pool, 64u64);
-            _ = |facts|::ensure_type_args_capacity(@mutable t.pool, 64u64);
-            move t
+            mutable lowered_types: |facts|::LoweredTypes = move owned;
+            _ = |declarations|::ensure_publication_symbol_capacity(@mutable lowered_types.publication, 64u64);
+            _ = |facts|::ensure_type_pool_capacity(@mutable lowered_types.pool, 64u64);
+            _ = |facts|::ensure_type_args_capacity(@mutable lowered_types.pool, 64u64);
+            move lowered_types
         }
     };
     outcome
@@ -52,7 +52,7 @@ machine s07_make_types(
 
 machine s07_make_publication(
 ) -> |declarations|::Publication
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |declarations|::Publication = match |declarations|::publication_create() {
@@ -73,10 +73,10 @@ machine s07_set_pub_kind(
     slot: u64,
     v: u8
 ) {
-    let s: @mutable [u8] = |declarations|::symbol_kind_mut_slice(pub_t);
-    match slot < s.length {
+    let symbol_kind_slice: @mutable [u8] = |declarations|::symbol_kind_mut_slice(pub_t);
+    match slot < symbol_kind_slice.length {
         true -> {
-            s[slot] = v;
+            symbol_kind_slice[slot] = v;
         },
         false -> {}
     };
@@ -87,10 +87,10 @@ machine s07_set_pub_parent(
     slot: u64,
     v: u32
 ) {
-    let s: @mutable [u32] = |declarations|::symbol_parent_mut_slice(pub_t);
-    match slot < s.length {
+    let symbol_parent_slice: @mutable [u32] = |declarations|::symbol_parent_mut_slice(pub_t);
+    match slot < symbol_parent_slice.length {
         true -> {
-            s[slot] = v;
+            symbol_parent_slice[slot] = v;
         },
         false -> {}
     };
@@ -101,10 +101,10 @@ machine s07_set_pub_param_count(
     slot: u64,
     v: u32
 ) {
-    let s: @mutable [u32] = |declarations|::parameter_count_mut_slice(pub_t);
-    match slot < s.length {
+    let parameter_count_slice: @mutable [u32] = |declarations|::parameter_count_mut_slice(pub_t);
+    match slot < parameter_count_slice.length {
         true -> {
-            s[slot] = v;
+            parameter_count_slice[slot] = v;
         },
         false -> {}
     };
@@ -115,10 +115,10 @@ machine s07_set_pub_decl_index(
     slot: u64,
     v: u32
 ) {
-    let s: @mutable [u32] = |declarations|::symbol_decl_index_mut_slice(pub_t);
-    match slot < s.length {
+    let symbol_declaration_index_slice: @mutable [u32] = |declarations|::symbol_decl_index_mut_slice(pub_t);
+    match slot < symbol_declaration_index_slice.length {
         true -> {
-            s[slot] = v;
+            symbol_declaration_index_slice[slot] = v;
         },
         false -> {}
     };
@@ -129,10 +129,10 @@ machine s07_set_pool_kind(
     slot: u64,
     v: u8
 ) {
-    let s: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
-    match slot < s.length {
+    let pool_kind_slice: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+    match slot < pool_kind_slice.length {
         true -> {
-            s[slot] = v;
+            pool_kind_slice[slot] = v;
         },
         false -> {}
     };
@@ -185,10 +185,10 @@ machine s07_set_pool_arg(
     slot: u64,
     v: u32
 ) {
-    let s: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
-    match slot < s.length {
+    let pool_arguments_slice: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
+    match slot < pool_arguments_slice.length {
         true -> {
-            s[slot] = v;
+            pool_arguments_slice[slot] = v;
         },
         false -> {}
     };
@@ -196,7 +196,7 @@ machine s07_set_pool_arg(
 
 public trait CheckedProgramToPsiTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -217,7 +217,7 @@ machine require_ok(
 // that exceeds the publication tables.
 public machine test_stage07_separates_capacity_from_invalid_programs()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let limit: u64 = |codec|::CANONICAL_MAX_MACHINES;
@@ -237,7 +237,7 @@ machine define_provider_symbol(
     label: @[u8],
     parent: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let slot: u64 = (symbol as u64) -| 1;
@@ -279,7 +279,7 @@ machine prepare_called_providers(
     index: u64
 )
     requires index <= 513
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by 513 - index
 {
@@ -335,7 +335,7 @@ machine prepare_called_providers(
 
 public machine test_publish_513_called_providers()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |lowered|::lowered_program_create() {
@@ -398,7 +398,7 @@ public machine test_publish_513_called_providers()
 // cannot supply the declaration spelling that the provider schema commits.
 public machine test_byte_view_access_survives_the_call_boundary()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable typed: |facts|::LoweredTypes = s07_make_types();
@@ -436,7 +436,7 @@ public machine test_byte_view_access_survives_the_call_boundary()
 
 public machine test_console_provider_needs_the_declared_slice_spelling()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |lowered|::lowered_program_create() {
@@ -538,7 +538,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         index: u64
     )
         requires index <= 512
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by 512 - index
     {
@@ -664,7 +664,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
 
 public machine test_provider_scope_matches_the_published_target()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
@@ -683,7 +683,7 @@ public machine test_provider_scope_matches_the_published_target()
 
 public machine test_selection_custody_checks_the_whole_portable_identity()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable semantic: |closed_module|::TerminalPsiIdentity;
@@ -714,7 +714,7 @@ public machine test_selection_custody_checks_the_whole_portable_identity()
 // An otherwise identical declaration without the installed role must fail.
 public machine test_extend_reach_requires_installed_declaration_roles()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable types: |facts|::LoweredTypes = s07_make_types();
@@ -750,7 +750,7 @@ public machine test_extend_reach_requires_installed_declaration_roles()
         slot: u64,
         role: u8
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires slot <= 3
     {
         s07_set_pub_kind(@mutable types.publication, slot, |declarations|::KIND_DATA);
@@ -764,7 +764,7 @@ public machine test_extend_reach_requires_installed_declaration_roles()
 
 public machine test_aud5_build_request_and_filesystem_classifications()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable types: |facts|::LoweredTypes = s07_make_types();
@@ -895,7 +895,7 @@ public machine test_aud5_build_request_and_filesystem_classifications()
         slot: u64,
         role: u8
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires slot <= 8
     {
         s07_set_pub_kind(@mutable types.publication, slot, |declarations|::KIND_DATA);
@@ -909,7 +909,7 @@ public machine test_aud5_build_request_and_filesystem_classifications()
 
 public machine test_multi_arg_generic_and_address_storage_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive & negative twins for fixed_storage_scalar with `address`.
@@ -1025,7 +1025,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
 
 public machine test_erased_field_and_independent_structural_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -1135,13 +1135,13 @@ machine check_resident(
         op: operation
     };
     bindings.sealed_primitives.count = 1u64;
-    let hit: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(bindings, symbol);
-    require_ok(hit.found && hit.tag == |boundary_exec|::CORE_RESIDENT && hit.operation == operation);
+    let core_execution_binding: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(bindings, symbol);
+    require_ok(core_execution_binding.found && core_execution_binding.tag == |boundary_exec|::CORE_RESIDENT && core_execution_binding.operation == operation);
 }
 
 public machine test_stage07_core_resident_primitives_and_discharge()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable bindings: |declarations|::Primitives;
@@ -1236,10 +1236,10 @@ public machine test_stage07_core_resident_primitives_and_discharge()
     require_ok(|boundary_calls|::is_core_resident_primitive(ok_init));
 
     // Negative twins: invalid opcode (16), owning service, non-zero id, or provider tag refuse discharge.
-    mutable bad_op: |codec|::PublishedBoundaryMachineSpec = ok_spec;
-    bad_op.source.execution.operation = 16u8;
-    require_ok(!|boundary_calls|::is_core_resident_primitive(bad_op));
-    require_ok(!|boundary_calls|::is_core_memory_primitive(bad_op));
+    mutable invalid_operation: |codec|::PublishedBoundaryMachineSpec = ok_spec;
+    invalid_operation.source.execution.operation = 16u8;
+    require_ok(!|boundary_calls|::is_core_resident_primitive(invalid_operation));
+    require_ok(!|boundary_calls|::is_core_memory_primitive(invalid_operation));
 
     mutable bad_owner: |codec|::PublishedBoundaryMachineSpec = ok_spec;
     bad_owner.has_owning_service = true;
@@ -1287,7 +1287,7 @@ public machine test_stage07_core_resident_primitives_and_discharge()
 
 public machine test_stage07_linear_record_call_arguments()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let linear_row: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
@@ -1321,7 +1321,7 @@ public machine test_stage07_linear_record_call_arguments()
 
 public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Unrestricted parent inherits linear or affine multiplicity from child fields.
@@ -1347,29 +1347,29 @@ public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
 
 public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable typed: |facts|::LoweredTypes = s07_make_types();
-    let tok_sym: u32 = 41u32;
-    let plain_sym: u32 = 42u32;
+    let token_symbol: u32 = 41u32;
+    let plain_symbol: u32 = 42u32;
     s07_set_pool_kind(@mutable typed.pool, 0, |facts|::TY_KIND_DATA);
-    s07_set_pool_a(@mutable typed.pool, 0, tok_sym);
+    s07_set_pool_a(@mutable typed.pool, 0, token_symbol);
     s07_set_pool_kind(@mutable typed.pool, 1, |facts|::TY_KIND_DATA);
-    s07_set_pool_a(@mutable typed.pool, 1, plain_sym);
+    s07_set_pool_a(@mutable typed.pool, 1, plain_symbol);
     s07_set_pool_kind(@mutable typed.pool, 2, |facts|::TY_KIND_GENERIC_INSTANCE);
-    s07_set_pool_a(@mutable typed.pool, 2, tok_sym);
+    s07_set_pool_a(@mutable typed.pool, 2, token_symbol);
     s07_set_pool_kind(@mutable typed.pool, 3, |facts|::TY_KIND_MATHEMATICAL_INTEGER);
     typed.pool.count = 4u32;
-    _ = |facts|::push_erased_data(@mutable typed, tok_sym);
+    _ = |facts|::push_erased_data(@mutable typed, token_symbol);
 
     // Positive twins: erased nominal data, generic instance of erased data, and math integer.
-    require_ok(|facts|::is_erased_data_symbol(@typed, tok_sym));
+    require_ok(|facts|::is_erased_data_symbol(@typed, token_symbol));
     require_ok(|facts|::is_erased_data_type(@typed, 1u32));
     require_ok(|facts|::is_erased_data_type(@typed, 3u32));
     require_ok(|facts|::is_erased_data_type(@typed, 4u32));
     // Negative twins: non-erased nominal data and zero symbol/type fail closed.
-    require_ok(!|facts|::is_erased_data_symbol(@typed, plain_sym));
+    require_ok(!|facts|::is_erased_data_symbol(@typed, plain_symbol));
     require_ok(!|facts|::is_erased_data_symbol(@typed, 0u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 2u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 0u32));
@@ -1378,7 +1378,7 @@ public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
 
 public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Two canonical machines inside one flat wire buffer:
@@ -1425,12 +1425,12 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
         vocabulary_marker: |wire_loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: fp
     };
-    mutable enc: |digest_enc|::DomainDigestEncoder;
+    mutable domain_digest_encoder: |digest_enc|::DomainDigestEncoder;
     mutable rows_a: [|sec6|::MachineSummary; 2];
     mutable digests_a: [[u8; 32]; 2];
     mutable slab_a: [u8; 256];
     let emitted_a: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         semantic,
         @inputs[..],
         @wire_bytes[..],
@@ -1445,7 +1445,7 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
     mutable account: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: |wire_loading|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
     mutable decoded_rows: [|sec6|::MachineSummary; 2];
     let verified: |sec6|::AlignedMachineSummaryDecodeResult = |summary_v2|::verify_machine_summaries_v2_slab(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         @slab_a[..],
         @mutable account,
         @mutable decoded_rows[..]
@@ -1461,7 +1461,7 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
     mutable digests_b: [[u8; 32]; 2];
     mutable slab_b: [u8; 256];
     let emitted_b: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         semantic,
         @inputs[..],
         @wire_bytes[..],
@@ -1486,7 +1486,7 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
     mutable digests_c: [[u8; 32]; 2];
     mutable slab_c: [u8; 256];
     let emitted_c: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         semantic,
         @inputs[..],
         @wire_bytes[..],
@@ -1502,12 +1502,24 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
     // Negative twins: zero decl_id, non-canonical order, and truncated slab all fail closed.
     mutable zero_inputs: [|summary_v2|::MachineSummaryV2Input; 2] = inputs;
     zero_inputs[0].decl_id = 0u64;
-    require_ok(|summary_v2|::build_machine_summary_v2_rows(@mutable enc, @zero_inputs[..], @wire_bytes[..], @mutable rows_c[..], @mutable digests_c[..]).status == |sec6|::SUMMARY_ERR_ZERO_IDENTITY);
+    require_ok(|summary_v2|::build_machine_summary_v2_rows(
+        @mutable domain_digest_encoder,
+        @zero_inputs[..],
+        @wire_bytes[..],
+        @mutable rows_c[..],
+        @mutable digests_c[..]
+    ).status == |sec6|::SUMMARY_ERR_ZERO_IDENTITY);
     mutable unordered_inputs: [|summary_v2|::MachineSummaryV2Input; 2] = inputs;
     unordered_inputs[1].decl_id = 1u64;
-    require_ok(|summary_v2|::build_machine_summary_v2_rows(@mutable enc, @unordered_inputs[..], @wire_bytes[..], @mutable rows_c[..], @mutable digests_c[..]).status == |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER);
+    require_ok(|summary_v2|::build_machine_summary_v2_rows(
+        @mutable domain_digest_encoder,
+        @unordered_inputs[..],
+        @wire_bytes[..],
+        @mutable rows_c[..],
+        @mutable digests_c[..]
+    ).status == |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER);
     let truncated: |sec6|::AlignedMachineSummaryDecodeResult = |summary_v2|::verify_machine_summaries_v2_slab(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         @slab_a[..200u64],
         @mutable account,
         @mutable decoded_rows[..]
@@ -1517,7 +1529,7 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
 
 public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless_states()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable resolved: |declarations|::Publication = s07_make_publication();
@@ -1554,19 +1566,19 @@ public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless
 
 public machine test_service_audit_and_exclusion_requests_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable typed: |facts|::LoweredTypes = s07_make_types();
     typed.selection_count = 1u64;
     let pkg_name: u32 = |declarations|::intern_name(@mutable typed.selection_names, "pkg");
-    mutable sel0: |facts|::BuildSelection = |facts|::BuildSelection { .. };
-    sel0.operands.source_span.span.start = 1u64;
-    sel0.operands.source_span.span.end = 4u64;
-    sel0.operands.subject.written.start = 5u64;
-    sel0.operands.subject.written.end = 10u64;
-    sel0.operands.subject.name = pkg_name;
-    _ = |facts|::set_selection_at(@mutable typed, 0u64, sel0);
+    mutable build_selection: |facts|::BuildSelection = |facts|::BuildSelection { .. };
+    build_selection.operands.source_span.span.start = 1u64;
+    build_selection.operands.source_span.span.end = 4u64;
+    build_selection.operands.subject.written.start = 5u64;
+    build_selection.operands.subject.written.end = 10u64;
+    build_selection.operands.subject.name = pkg_name;
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
 
     match |roots|::companion_names_create() {
         |roots|::CompanionNamesOutcome::Failed -> {
@@ -1586,8 +1598,8 @@ public machine test_service_audit_and_exclusion_requests_twins()
             require_ok(|requests|::service_exclusion(@typed, 0u32, false, @mutable names) in |requests|::Request::Unsupported);
 
             // Negative twin 2: unexpected provider operand fails closed.
-            sel0.operands.provider.name = pkg_name;
-            _ = |facts|::set_selection_at(@mutable typed, 0u64, sel0);
+            build_selection.operands.provider.name = pkg_name;
+            _ = |facts|::set_selection_at(@mutable typed, 0u64, build_selection);
             require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::Unsupported);
             require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
             |roots|::companion_names_release(move names);
@@ -1598,7 +1610,7 @@ public machine test_service_audit_and_exclusion_requests_twins()
 
 public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive twin 1: CompanionNames grows dynamically past legacy 512-name cap and deduplicates.
@@ -1647,7 +1659,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
         limit: u64
     )
         requires index <= limit && limit <= 10000u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -1660,8 +1672,8 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
                 label[2] = (48u64 + ((index / 100u64) % 10u64)) as u8;
                 label[3] = (48u64 + ((index / 10u64) % 10u64)) as u8;
                 label[4] = (48u64 + (index % 10u64)) as u8;
-                let id: u32 = |roots|::intern_name(pool, @label[..]);
-                require_ok(id == (index + 1u64) as u32);
+                let interned_id: u32 = |roots|::intern_name(pool, @label[..]);
+                require_ok(interned_id == (index + 1u64) as u32);
                 seed_names(pool, index + 1u64, limit)
             }
         };
@@ -1673,7 +1685,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
         limit: u64
     )
         requires index <= limit && limit <= 10000u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -1681,8 +1693,8 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
             false -> {},
             true -> {
                 let slot: u64 = index * 4u64;
-                let at: u64 = index * 2u64;
-                require_ok(|roots|::remember(slot, at, pending));
+                let entry_position: u64 = index * 2u64;
+                require_ok(|roots|::remember(slot, entry_position, pending));
                 require_ok(|roots|::consume(slot + 1u64, pending));
                 cycle_pending(pending, index + 1u64, limit)
             }
@@ -1692,7 +1704,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
 
 public machine test_pending_compaction_and_companion_name_scale_twins()
     satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |roots|::pending_create() {
@@ -1759,11 +1771,11 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
             let id514: u32 = |roots|::intern_name(@mutable names, "system_bind_native_514");
             let ok513: bool8 = id513 == 513u32 && id514 == 514u32 && names.byte_len > 65536u32;
             let ok_dup: bool8 = |roots|::intern_name(@mutable names, "system_bind_native_513") == 513u32;
-            let ok_m1: bool8 = |roots|::matches_text(@names, 513u32, "system_bind_native_513");
-            let ok_m2: bool8 = |roots|::matches_text(@names, 514u32, "system_bind_native_514");
+            let valid_m1: bool8 = |roots|::matches_text(@names, 513u32, "system_bind_native_513");
+            let valid_m2: bool8 = |roots|::matches_text(@names, 514u32, "system_bind_native_514");
             let ok_lu: bool8 = |roots|::lookup_name_id(@names, "system_bind_native_514") == 514u32;
             |roots|::companion_names_release(move names);
-            require_ok(ok513 && ok_dup && ok_m1 && ok_m2 && ok_lu);
+            require_ok(ok513 && ok_dup && valid_m1 && valid_m2 && ok_lu);
         }
     };
 
@@ -1774,7 +1786,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         prepare: bool8
     )
         requires index <= limit && limit <= 1600u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - index
         crashes? Trap
     {
@@ -1802,7 +1814,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         limit: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - index
         crashes? Trap
     {
@@ -1826,18 +1838,18 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         limit: u64
     )
         requires index <= limit && limit <= 512u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - index
     {
         match index < limit {
             false -> {},
             true -> {
-                mutable buf: [u8; 130];
-                buf[0] = 112u8;
-                buf[1] = (48u64 + ((index / 100u64) % 10u64)) as u8;
-                buf[2] = (48u64 + ((index / 10u64) % 10u64)) as u8;
-                buf[3] = (48u64 + (index % 10u64)) as u8;
-                _ = |roots|::intern_name(names, @buf[..]);
+                mutable buffer: [u8; 130];
+                buffer[0] = 112u8;
+                buffer[1] = (48u64 + ((index / 100u64) % 10u64)) as u8;
+                buffer[2] = (48u64 + ((index / 10u64) % 10u64)) as u8;
+                buffer[3] = (48u64 + (index % 10u64)) as u8;
+                _ = |roots|::intern_name(names, @buffer[..]);
                 seed_long_names(names, index + 1u64, limit)
             }
         };

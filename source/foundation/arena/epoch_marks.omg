@@ -44,11 +44,11 @@ public machine epoch_marks_clear(
     let next_epoch: u32 = current_epoch +% 1u32;
     match next_epoch == 0u32 {
         true -> {
-            let clear_len: u64 = match header.active_len <= marks.length {
+            let clear_length: u64 = match header.active_len <= marks.length {
                 true -> header.active_len,
                 false -> marks.length
             };
-            zero_marks(marks, clear_len, 0u64);
+            zero_marks(marks, clear_length, 0u64);
             header.epoch = 1u32;
         },
         false -> {
@@ -67,11 +67,11 @@ public machine epoch_marks_clear_and_resize(
     let outcome: bool8 = match new_len > marks.length {
         true -> false,
         false -> {
-            let previous_len: u64 = header.active_len;
+            let previous_length: u64 = header.active_len;
             epoch_marks_clear(header, marks);
-            match new_len > previous_len {
+            match new_len > previous_length {
                 true -> {
-                    zero_marks(marks, new_len, previous_len);
+                    zero_marks(marks, new_len, previous_length);
                 },
                 false -> {}
             };

@@ -103,11 +103,11 @@ public machine compute_field_value(
     let outcome: FieldValueResult = match (field > FIELD_AARCH64_BRANCH26) {
         true -> FieldValueResult { status: PATCH_ERR_INVALID_FIELD, value: 0i64 },
         false -> {
-            let ref_i64: i64 = reference_offset as i64;
+            let reference_i64: i64 = reference_offset as i64;
             match (displacement < -4294967296i64 || displacement > 8589934592i64) {
                 true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
                 false -> {
-                    let delta: i64 = displacement - ref_i64;
+                    let delta: i64 = displacement - reference_i64;
                     let geom: FieldGeometry = field_geometry(field);
                     match (geom.scale == 4i64) {
                         true -> {
@@ -167,11 +167,11 @@ machine read_le_u64_width(
         false -> {
             match (width == 4u64 && buffer.length >= 4u64 && start <= buffer.length - 4u64) {
                 true -> {
-                    let b0: u64 = buffer[start] as u64;
-                    let b1: u64 = (buffer[start + 1u64] as u64) << 8u64;
-                    let b2: u64 = (buffer[start + 2u64] as u64) << 16u64;
-                    let b3: u64 = (buffer[start + 3u64] as u64) << 24u64;
-                    b0 | b1 | b2 | b3
+                    let input_byte_0: u64 = buffer[start] as u64;
+                    let shifted_byte_1: u64 = (buffer[start + 1u64] as u64) << 8u64;
+                    let shifted_byte_2: u64 = (buffer[start + 2u64] as u64) << 16u64;
+                    let shifted_byte_3: u64 = (buffer[start + 3u64] as u64) << 24u64;
+                    input_byte_0 | shifted_byte_1 | shifted_byte_2 | shifted_byte_3
                 },
                 false -> 0u64
             }
@@ -234,23 +234,23 @@ machine signed_to_low_bits(
             match (value < -4294967296i64) {
                 true -> 0u64,
                 false -> {
-                    let abs_val: u64 = (0i64 - value) as u64;
+                    let abs_value: u64 = (0i64 - value) as u64;
                     match (bits == 8u64) {
                         true -> {
-                            256u64 - (abs_val & 255u64)
+                            256u64 - (abs_value & 255u64)
                         },
                         false -> {
                             match (bits == 19u64) {
                                 true -> {
-                                    524288u64 - (abs_val & 524287u64)
+                                    524288u64 - (abs_value & 524287u64)
                                 },
                                 false -> {
                                     match (bits == 26u64) {
                                         true -> {
-                                            67108864u64 - (abs_val & 67108863u64)
+                                            67108864u64 - (abs_value & 67108863u64)
                                         },
                                         false -> {
-                                            4294967296u64 - (abs_val & 4294967295u64)
+                                            4294967296u64 - (abs_value & 4294967295u64)
                                         }
                                     }
                                 }
@@ -316,18 +316,18 @@ public machine patch_branch_bytes(
 machine bytes_equal_range(
     left_slice: @[u8],
     bytes: @[u8],
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> bool8
-    requires lo <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: bool8 = match (lo >= hi) {
+    let outcome: bool8 = match (lower_bound >= upper_bound) {
         true -> true,
         false -> {
-            match (lo >= left_slice.length || lo >= bytes.length || left_slice[lo] != bytes[lo]) {
+            match (lower_bound >= left_slice.length || lower_bound >= bytes.length || left_slice[lower_bound] != bytes[lower_bound]) {
                 true -> false,
-                false -> bytes_equal_range(left_slice, bytes, lo + 1u64, hi)
+                false -> bytes_equal_range(left_slice, bytes, lower_bound + 1u64, upper_bound)
             }
         }
     };
@@ -453,12 +453,12 @@ public machine read_branch_target(
                         true -> ReadTargetResult { ok: false, target: 0u64 },
                         false -> {
                             let shifted: u64 = transition_unshift(act_word & geom.mask, geom.shift);
-                            let signed_imm: i64 = sign_extend_bits(shifted, geom.bits);
-                            let disp: i64 = scale_displacement(signed_imm, geom.scale);
-                            let ref_u64: u64 = reference_offset as u64;
-                            match (ref_u64 > 18446744073709551615u64 - instruction_offset) {
+                            let signed_immediate: i64 = sign_extend_bits(shifted, geom.bits);
+                            let displacement: i64 = scale_displacement(signed_immediate, geom.scale);
+                            let reference_u64: u64 = reference_offset as u64;
+                            match (reference_u64 > 18446744073709551615u64 - instruction_offset) {
                                 true -> ReadTargetResult { ok: false, target: 0u64 },
-                                false -> checked_add_signed_u64(instruction_offset + ref_u64, disp)
+                                false -> checked_add_signed_u64(instruction_offset + reference_u64, displacement)
                             }
                         }
                     }
@@ -483,19 +483,19 @@ machine transition_unshift(
 }
 
 machine scale_displacement(
-    imm: i64,
+    immediate_value: i64,
     scale: i64
 ) -> i64 {
     let outcome: i64 = match (scale == 4i64) {
         true -> {
-            match (imm < -1000000000i64 || imm > 1000000000i64) {
+            match (immediate_value < -1000000000i64 || immediate_value > 1000000000i64) {
                 true -> 0i64,
                 false -> {
-                    imm * 4i64
+                    immediate_value * 4i64
                 }
             }
         },
-        false -> imm
+        false -> immediate_value
     };
     outcome
 }

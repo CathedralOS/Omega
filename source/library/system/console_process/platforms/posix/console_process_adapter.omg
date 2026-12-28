@@ -3,35 +3,35 @@
 // descriptors as `(descriptor as u64) + 1`, decodes POSIX `wait4` statuses
 // into `ExitStatus`, and reaps terminated process groups cleanly.
 
-use console_process/console_process.omg as cp;
-use console_process/platforms/posix/console_process_host.omg as raw_cp;
+use console_process/console_process.omg;
+use console_process/platforms/posix/console_process_host.omg as raw_console_process;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 machine fd_to_reader(
     descriptor: i32
-) -> |cp|::PipeReader
+) -> |console_process|::PipeReader
     reaches none
 {
     transition descriptor >= 0 {
-        true -> |cp|::PipeReader { handle: (descriptor as u64) + 1 },
-        false -> |cp|::PipeReader { handle: 0 }
+        true -> |console_process|::PipeReader { handle: (descriptor as u64) + 1 },
+        false -> |console_process|::PipeReader { handle: 0 }
     }
 }
 
 // Adopt a live descriptor received by ownership transfer, never a borrowed one.
 public machine fd_to_writer(
     fd: i32
-) -> |cp|::PipeWriter
+) -> |console_process|::PipeWriter
     reaches none
 {
     transition fd >= 0 {
-        true -> |cp|::PipeWriter { handle: (fd as u64) + 1 },
-        false -> |cp|::PipeWriter { handle: 0 }
+        true -> |console_process|::PipeWriter { handle: (fd as u64) + 1 },
+        false -> |console_process|::PipeWriter { handle: 0 }
     }
 }
 
 machine decode_pid(
-    child: @|cp|::ChildProcess
+    child: @|console_process|::ChildProcess
 ) -> i32
     reaches none
 {
@@ -43,7 +43,7 @@ machine decode_pid(
 
 // Borrow the POSIX descriptor for SCM_RIGHTS. The caller still owns the writer.
 public machine writer_descriptor(
-    writer: @|cp|::PipeWriter
+    writer: @|console_process|::PipeWriter
 ) -> i32
     reaches none
 {
@@ -63,24 +63,24 @@ machine decode_pipe_fd(
 
 machine errno_from_i64(
     count: i64
-) -> |cp|::ProcessErrorKind
+) -> |console_process|::ProcessErrorKind
     reaches none
 {
     transition count >= -4095 && count < 0 {
-        true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(count as i32),
-        false -> |cp|::ProcessErrorKind::Other
+        true -> |raw_console_process|::PosixConsoleProcessTarget::error_kind(count as i32),
+        false -> |console_process|::ProcessErrorKind::Other
     }
 }
 
 machine decode_wait_status(
     wait_status: i32
-) -> |cp|::ExitStatus
+) -> |console_process|::ExitStatus
     reaches none
 {
     let signal_code: i32 = wait_status & 127;
-    let outcome: |cp|::ExitStatus = match signal_code == 0 {
-        true -> |cp|::ExitStatus::Exited { code: ((wait_status >> 8) & 255) as u32 },
-        false -> |cp|::ExitStatus::Signaled { signal: signal_code as u32 }
+    let outcome: |console_process|::ExitStatus = match signal_code == 0 {
+        true -> |console_process|::ExitStatus::Exited { code: ((wait_status >> 8) & 255) as u32 },
+        false -> |console_process|::ExitStatus::Signaled { signal: signal_code as u32 }
     };
     outcome
 }
@@ -90,42 +90,43 @@ machine spawn_checked(
     arguments: @[@[u8]],
     working_directory: @[u8],
     environment: @[@[u8]],
-    stdio: |cp|::StdioConfig,
+    stdio: |console_process|::StdioConfig,
     cpu_seconds: u32
-) -> |cp|::SpawnOutcome
+) -> |console_process|::SpawnOutcome
     blocks?
     reaches |authority|::ProgramLaunch
 {
-    let valid: bool8 = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
-        && environment.length <= |cp|::CONSOLE_MAX_ENV && |cp|::all_slices_no_nul(arguments) && |cp|::all_slices_no_nul(environment);
-    let outcome: |cp|::SpawnOutcome = match valid {
-        false -> |cp|::SpawnOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput },
+    let valid: bool8 = executable.length > 0 && |console_process|::has_no_nul(executable) && |console_process|::has_no_nul(working_directory)
+        && arguments.length <= |console_process|::CONSOLE_MAX_ARGS && environment.length <= |console_process|::CONSOLE_MAX_ENV && |console_process|::all_slices_no_nul(arguments)
+        && |console_process|::all_slices_no_nul(environment);
+    let outcome: |console_process|::SpawnOutcome = match valid {
+        false -> |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::InvalidInput },
         true -> {
-            let raw: |raw_cp|::PosixSpawnRaw = blocks? |raw_cp|::PosixConsoleProcessHost::spawn_raw(
+            let raw: |raw_console_process|::PosixSpawnRaw = blocks? |raw_console_process|::PosixConsoleProcessHost::spawn_raw(
                 executable,
                 arguments,
                 working_directory,
                 environment,
-                |cp|::stream_mode_code(stdio.stdin),
-                |cp|::stream_mode_code(stdio.stdout),
-                |cp|::stream_mode_code(stdio.stderr),
+                |console_process|::stream_mode_code(stdio.stdin),
+                |console_process|::stream_mode_code(stdio.stdout),
+                |console_process|::stream_mode_code(stdio.stderr),
                 cpu_seconds
             );
             match raw.pid > 0 {
                 true ->
-                    |cp|::SpawnOutcome::Ok {
-                        child: |cp|::SpawnedChild {
-                            process: |cp|::ChildProcess { handle: raw.pid as u64, job_handle: 0 },
+                    |console_process|::SpawnOutcome::Ok {
+                        child: |console_process|::SpawnedChild {
+                            process: |console_process|::ChildProcess { handle: raw.pid as u64, job_handle: 0 },
                             stdin: fd_to_writer(raw.stdin_fd),
                             stdout: fd_to_reader(raw.stdout_fd),
                             stderr: fd_to_reader(raw.stderr_fd)
                         }
                     },
                 false ->
-                    |cp|::SpawnOutcome::Error {
+                    |console_process|::SpawnOutcome::Error {
                         kind: match raw.pid < 0 {
-                            true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(raw.pid),
-                            false -> |cp|::ProcessErrorKind::StartFailed
+                            true -> |raw_console_process|::PosixConsoleProcessTarget::error_kind(raw.pid),
+                            false -> |console_process|::ProcessErrorKind::StartFailed
                         }
                     }
             }
@@ -136,32 +137,32 @@ machine spawn_checked(
 
 machine wait_and_decode(
     pid: i32
-) -> |cp|::WaitOutcome
+) -> |console_process|::WaitOutcome
     blocks?
     reaches none
 {
-    let wait_result: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
-    let outcome: |cp|::WaitOutcome = match wait_result.rc > 0 {
-        true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(wait_result.wstatus) },
-        false -> |cp|::WaitOutcome::Error {
-                kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(wait_result.rc)
+    let wait_result: |raw_console_process|::PosixWaitRaw = blocks? |raw_console_process|::PosixConsoleProcessHost::wait_blocking_raw(pid);
+    let outcome: |console_process|::WaitOutcome = match wait_result.rc > 0 {
+        true -> |console_process|::WaitOutcome::Ok { status: decode_wait_status(wait_result.wstatus) },
+        false -> |console_process|::WaitOutcome::Error {
+                kind: |raw_console_process|::PosixConsoleProcessTarget::error_kind(wait_result.rc)
             }
     };
     outcome
 }
 
-public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
+public ConsoleProcessPosixProvider satisfies |console_process|::ConsoleProcessService {
     machine create_pipe(
-    ) -> |cp|::PipePairOutcome
+    ) -> |console_process|::PipePairOutcome
         blocks?
         reaches none
     {
         mutable pair: [i32; 2] = [-1, -1];
-        let status: i32 = |raw_cp|::PosixConsoleProcessHost::create_pipe_raw(@mutable pair);
-        let outcome: |cp|::PipePairOutcome = match status == 0 {
-            true -> |cp|::PipePairOutcome::Ok { reader: fd_to_reader(pair[0]), writer: fd_to_writer(pair[1]) },
-            false -> |cp|::PipePairOutcome::Error {
-                    kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(status)
+        let status: i32 = |raw_console_process|::PosixConsoleProcessHost::create_pipe_raw(@mutable pair);
+        let outcome: |console_process|::PipePairOutcome = match status == 0 {
+            true -> |console_process|::PipePairOutcome::Ok { reader: fd_to_reader(pair[0]), writer: fd_to_writer(pair[1]) },
+            false -> |console_process|::PipePairOutcome::Error {
+                    kind: |raw_console_process|::PosixConsoleProcessTarget::error_kind(status)
                 }
         };
         outcome
@@ -170,8 +171,8 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
     machine spawn_empty(
         executable: @[u8],
         working_directory: @[u8],
-        stdio: |cp|::StdioConfig
-    ) -> |cp|::SpawnOutcome
+        stdio: |console_process|::StdioConfig
+    ) -> |console_process|::SpawnOutcome
         blocks?
         reaches |authority|::ProgramLaunch
     {
@@ -184,8 +185,8 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
-        stdio: |cp|::StdioConfig
-    ) -> |cp|::SpawnOutcome
+        stdio: |console_process|::StdioConfig
+    ) -> |console_process|::SpawnOutcome
         blocks?
         reaches |authority|::ProgramLaunch
     {
@@ -197,9 +198,9 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
-        stdio: |cp|::StdioConfig,
+        stdio: |console_process|::StdioConfig,
         cpu_seconds: u32
-    ) -> |cp|::SpawnOutcome
+    ) -> |console_process|::SpawnOutcome
         blocks?
         reaches |authority|::ProgramLaunch
     {
@@ -207,149 +208,153 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
     }
 
     machine try_wait(
-        child: |cp|::ChildProcess
-    ) -> |cp|::WaitPollOutcome
+        child: |console_process|::ChildProcess
+    ) -> |console_process|::WaitPollOutcome
         reaches none
     {
         try_wait_checked(child)
     }
 
     machine try_wait_launched(
-        child: |cp|::ChildProcess
-    ) -> |cp|::WaitPollOutcome
+        child: |console_process|::ChildProcess
+    ) -> |console_process|::WaitPollOutcome
         reaches |authority|::ProgramLaunch
     {
         try_wait_checked(child)
     }
 
     machine wait(
-        child: |cp|::ChildProcess
-    ) -> |cp|::WaitOutcome
+        child: |console_process|::ChildProcess
+    ) -> |console_process|::WaitOutcome
         blocks?
         reaches none
     {
         let pid: i32 = decode_pid(@child);
         transition pid > 0 {
             true -> blocks? wait_and_decode(pid),
-            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::WaitOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         }
     }
 
     machine terminate(
-        child: |cp|::ChildProcess
-    ) -> |cp|::WaitOutcome
+        child: |console_process|::ChildProcess
+    ) -> |console_process|::WaitOutcome
         blocks?
         reaches none
     {
         let pid: i32 = decode_pid(@child);
-        let outcome: |cp|::WaitOutcome = match pid > 0 {
+        let outcome: |console_process|::WaitOutcome = match pid > 0 {
             true -> {
                 // Send SIGKILL (9) to the child's process group, then reap to avoid zombies.
-                _ = |raw_cp|::PosixConsoleProcessHost::kill_group_raw(pid, 9);
+                _ = |raw_console_process|::PosixConsoleProcessHost::kill_group_raw(pid, 9);
                 blocks? wait_and_decode(pid)
             },
-            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::WaitOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         };
         outcome
     }
 
     machine write_pipe(
-        pipe: @|cp|::PipeWriter,
+        pipe: @|console_process|::PipeWriter,
         bytes: @[u8]
-    ) -> |cp|::PipeTransferOutcome
+    ) -> |console_process|::PipeTransferOutcome
         blocks?
         reaches none
     {
         let descriptor: i32 = decode_pipe_fd(pipe.handle);
-        let outcome: |cp|::PipeTransferOutcome = match descriptor >= 0 {
+        let outcome: |console_process|::PipeTransferOutcome = match descriptor >= 0 {
             true -> {
-                let sent_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_raw(descriptor, bytes);
+                let sent_count: i64 = blocks? |raw_console_process|::PosixConsoleProcessHost::pipe_write_raw(descriptor, bytes);
                 match sent_count >= 0 {
-                    true -> |cp|::PipeTransferOutcome::Ok { count: sent_count as u64 },
-                    false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(sent_count) }
+                    true -> |console_process|::PipeTransferOutcome::Ok { count: sent_count as u64 },
+                    false -> |console_process|::PipeTransferOutcome::Error { kind: errno_from_i64(sent_count) }
                 }
             },
-            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         };
         outcome
     }
 
     machine set_writer_nonblocking(
-        pipe: @|cp|::PipeWriter
-    ) -> |cp|::ProcessUnitOutcome
+        pipe: @|console_process|::PipeWriter
+    ) -> |console_process|::ProcessUnitOutcome
         reaches none
     {
         let descriptor: i32 = decode_pipe_fd(pipe.handle);
-        let outcome: |cp|::ProcessUnitOutcome = match descriptor >= 0 {
+        let outcome: |console_process|::ProcessUnitOutcome = match descriptor >= 0 {
             true -> {
-                let status: i32 = |raw_cp|::PosixConsoleProcessHost::pipe_set_nonblocking_raw(descriptor);
+                let status: i32 = |raw_console_process|::PosixConsoleProcessHost::pipe_set_nonblocking_raw(descriptor);
                 match status == 0 {
-                    true -> |cp|::ProcessUnitOutcome::Ok,
-                    false -> |cp|::ProcessUnitOutcome::Error {
-                            kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(status)
+                    true -> |console_process|::ProcessUnitOutcome::Ok,
+                    false -> |console_process|::ProcessUnitOutcome::Error {
+                            kind: |raw_console_process|::PosixConsoleProcessTarget::error_kind(status)
                         }
                 }
             },
-            false -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::ProcessUnitOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         };
         outcome
     }
 
     machine write_pipe_nonblocking(
-        pipe: @|cp|::PipeWriter,
+        pipe: @|console_process|::PipeWriter,
         bytes: @[u8]
-    ) -> |cp|::PipeTransferOutcome
+    ) -> |console_process|::PipeTransferOutcome
         blocks?
         reaches |authority|::ProgramLaunch
     {
         let descriptor: i32 = decode_pipe_fd(pipe.handle);
-        let outcome: |cp|::PipeTransferOutcome = match descriptor >= 0 {
+        let outcome: |console_process|::PipeTransferOutcome = match descriptor >= 0 {
             true -> {
-                let sent_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(descriptor, bytes);
+                let sent_count: i64 = blocks? |raw_console_process|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(descriptor, bytes);
                 match sent_count >= 0 {
-                    true -> |cp|::PipeTransferOutcome::Ok { count: sent_count as u64 },
-                    false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(sent_count) }
+                    true -> |console_process|::PipeTransferOutcome::Ok { count: sent_count as u64 },
+                    false -> |console_process|::PipeTransferOutcome::Error { kind: errno_from_i64(sent_count) }
                 }
             },
-            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         };
         outcome
     }
 
     machine read_pipe(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         count: u64
-    ) -> |cp|::PipeTransferOutcome
+    ) -> |console_process|::PipeTransferOutcome
         blocks?
         reaches none
     {
         let descriptor: i32 = decode_pipe_fd(pipe.handle);
-        let outcome: |cp|::PipeTransferOutcome = match descriptor >= 0 {
+        let outcome: |console_process|::PipeTransferOutcome = match descriptor >= 0 {
             true -> {
-                let requested: u64 = |cp|::clamp_u64(count, buffer.length);
-                let received_count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_read_raw(descriptor, @mutable buffer[0..requested], requested);
+                let requested: u64 = |console_process|::clamp_u64(count, buffer.length);
+                let received_count: i64 = blocks? |raw_console_process|::PosixConsoleProcessHost::pipe_read_raw(
+                    descriptor,
+                    @mutable buffer[0..requested],
+                    requested
+                );
                 match received_count >= 0 {
-                    true -> |cp|::PipeTransferOutcome::Ok { count: received_count as u64 },
-                    false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(received_count) }
+                    true -> |console_process|::PipeTransferOutcome::Ok { count: received_count as u64 },
+                    false -> |console_process|::PipeTransferOutcome::Error { kind: errno_from_i64(received_count) }
                 }
             },
-            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+            false -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
         };
         outcome
     }
 
     machine close_writer(
-        pipe: |cp|::PipeWriter
-    ) -> |cp|::ProcessUnitOutcome
+        pipe: |console_process|::PipeWriter
+    ) -> |console_process|::ProcessUnitOutcome
         reaches none
     {
         close_pipe_handle(pipe.handle)
     }
 
     machine close_reader(
-        pipe: |cp|::PipeReader
-    ) -> |cp|::ProcessUnitOutcome
+        pipe: |console_process|::PipeReader
+    ) -> |console_process|::ProcessUnitOutcome
         reaches none
     {
         close_pipe_handle(pipe.handle)
@@ -358,31 +363,31 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
 
 machine close_pipe_handle(
     raw_handle: u64
-) -> |cp|::ProcessUnitOutcome
+) -> |console_process|::ProcessUnitOutcome
     reaches none
 {
     let descriptor: i32 = decode_pipe_fd(raw_handle);
-    let outcome: |cp|::ProcessUnitOutcome = match {
-        raw_handle == 0 -> |cp|::ProcessUnitOutcome::Ok,
+    let outcome: |console_process|::ProcessUnitOutcome = match {
+        raw_handle == 0 -> |console_process|::ProcessUnitOutcome::Ok,
         descriptor >= 0 -> {
-            let status: i32 = |raw_cp|::PosixConsoleProcessHost::pipe_close_raw(descriptor);
+            let status: i32 = |raw_console_process|::PosixConsoleProcessHost::pipe_close_raw(descriptor);
             match status == 0 {
-                true -> |cp|::ProcessUnitOutcome::Ok,
-                false -> |cp|::ProcessUnitOutcome::Error {
-                        kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(status)
+                true -> |console_process|::ProcessUnitOutcome::Ok,
+                false -> |console_process|::ProcessUnitOutcome::Error {
+                        kind: |raw_console_process|::PosixConsoleProcessTarget::error_kind(status)
                     }
             }
         },
-        _ -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        _ -> |console_process|::ProcessUnitOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed }
     };
     outcome
 }
 
-public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
+public ConsolePipeProbePosixProvider satisfies |console_process|::PipeProbe {
     machine wait_activity(
-        child: @|cp|::ChildProcess,
-        first: @|cp|::PipeReader,
-        second: @|cp|::PipeReader,
+        child: @|console_process|::ChildProcess,
+        first: @|console_process|::PipeReader,
+        second: @|console_process|::PipeReader,
         timeout_ms: u32
     )
         blocks?
@@ -392,9 +397,9 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
     }
 
     machine wait_or_write(
-        child: @|cp|::ChildProcess,
-        reader: @|cp|::PipeReader,
-        writer: @|cp|::PipeWriter,
+        child: @|console_process|::ChildProcess,
+        reader: @|console_process|::PipeReader,
+        writer: @|console_process|::PipeWriter,
         byte: u8,
         timeout_ms: u32
     ) -> bool8
@@ -406,7 +411,7 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
         let descriptor: i32 = decode_pipe_fd(writer.handle);
         let outcome: bool8 = match descriptor >= 0 {
             true -> {
-                let count: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(descriptor, @payload[..]);
+                let count: i64 = blocks? |raw_console_process|::PosixConsoleProcessHost::pipe_write_nonblocking_raw(descriptor, @payload[..]);
                 count == 1
             },
             false -> false
@@ -415,19 +420,19 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
     }
 
     machine available(
-        pipe: @|cp|::PipeReader
-    ) -> |cp|::PipeTransferOutcome
+        pipe: @|console_process|::PipeReader
+    ) -> |console_process|::PipeTransferOutcome
         blocks?
         reaches none
     {
         let descriptor: i32 = decode_pipe_fd(pipe.handle);
-        let outcome: |cp|::PipeTransferOutcome = match descriptor < 0 {
-            true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
+        let outcome: |console_process|::PipeTransferOutcome = match descriptor < 0 {
+            true -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed },
             false -> {
-                let size: i64 = blocks? |raw_cp|::PosixPipeProbe::available(descriptor);
+                let size: i64 = blocks? |raw_console_process|::PosixPipeProbe::available(descriptor);
                 match size < 0 {
-                    true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Other },
-                    false -> |cp|::PipeTransferOutcome::Ok { count: size as u64 }
+                    true -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Other },
+                    false -> |console_process|::PipeTransferOutcome::Ok { count: size as u64 }
                 }
             }
         };
@@ -436,20 +441,20 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
 }
 
 machine try_wait_checked(
-    child: |cp|::ChildProcess
-) -> |cp|::WaitPollOutcome
+    child: |console_process|::ChildProcess
+) -> |console_process|::WaitPollOutcome
     reaches none
 {
     let pid: i32 = decode_pid(@child);
-    let outcome: |cp|::WaitPollOutcome = match pid > 0 {
-        false -> |cp|::WaitPollOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
+    let outcome: |console_process|::WaitPollOutcome = match pid > 0 {
+        false -> |console_process|::WaitPollOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed },
         true -> {
-            let wait_result: |raw_cp|::PosixWaitRaw = |raw_cp|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
+            let wait_result: |raw_console_process|::PosixWaitRaw = |raw_console_process|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
             match {
-                wait_result.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
-                wait_result.rc > 0 -> |cp|::WaitPollOutcome::Exited { status: decode_wait_status(wait_result.wstatus) },
-                _ -> |cp|::WaitPollOutcome::Error {
-                        kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(wait_result.rc)
+                wait_result.rc == 0 -> |console_process|::WaitPollOutcome::Running { child: child },
+                wait_result.rc > 0 -> |console_process|::WaitPollOutcome::Exited { status: decode_wait_status(wait_result.wstatus) },
+                _ -> |console_process|::WaitPollOutcome::Error {
+                        kind: |raw_console_process|::PosixConsoleProcessTarget::error_kind(wait_result.rc)
                     }
             }
         }
@@ -458,7 +463,7 @@ machine try_wait_checked(
 }
 
 machine poll_pipes(
-    first: @|cp|::PipeReader,
+    first: @|console_process|::PipeReader,
     second: u64,
     writer: u64,
     timeout_ms: u32
@@ -466,18 +471,18 @@ machine poll_pipes(
     blocks?
     reaches none
 {
-    mutable descriptors: [|raw_cp|::PollDescriptor; 3] = [
-        |raw_cp|::PollDescriptor {
+    mutable descriptors: [|raw_console_process|::PollDescriptor; 3] = [
+        |raw_console_process|::PollDescriptor {
             descriptor: decode_pipe_fd(first.handle),
             events: 1,
             returned: 0
         },
-        |raw_cp|::PollDescriptor { descriptor: decode_pipe_fd(second), events: 1, returned: 0 },
-        |raw_cp|::PollDescriptor { descriptor: decode_pipe_fd(writer), events: 4, returned: 0 }
+        |raw_console_process|::PollDescriptor { descriptor: decode_pipe_fd(second), events: 1, returned: 0 },
+        |raw_console_process|::PollDescriptor { descriptor: decode_pipe_fd(writer), events: 4, returned: 0 }
     ];
     // A hangup persists after all bytes have been drained. Exclude
     // already closed readers, but never suppress POLLIN with POLLHUP.
-    let ready: i64 = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, 0);
+    let ready: i64 = blocks? |raw_console_process|::PosixPipeProbe::wait_activity(@mutable descriptors, 0);
     match ready >= 0 {
         true -> {
             match descriptors[0].returned == 16 {
@@ -498,7 +503,7 @@ machine poll_pipes(
                 true -> 2,
                 false -> timeout_ms
             };
-            _ = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, interval);
+            _ = blocks? |raw_console_process|::PosixPipeProbe::wait_activity(@mutable descriptors, interval);
         },
         false -> {}
     };

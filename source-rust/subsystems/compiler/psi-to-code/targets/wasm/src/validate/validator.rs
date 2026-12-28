@@ -44,9 +44,9 @@ impl ValidationError {
 }
 
 impl fmt::Display for ValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
-            f,
+            formatter,
             "wasm validation error at byte {}: {}",
             self.offset, self.message
         )
@@ -56,10 +56,10 @@ impl fmt::Display for ValidationError {
 impl std::error::Error for ValidationError {}
 
 impl From<CodecError> for ValidationError {
-    fn from(err: CodecError) -> Self {
+    fn from(error: CodecError) -> Self {
         Self {
             offset: 0,
-            message: err.to_string().into(),
+            message: error.to_string().into(),
         }
     }
 }
@@ -88,22 +88,23 @@ pub fn validate_wasm_binary(
     let mut seen_non_custom = [false; 16];
 
     while pos < bytes.len() {
-        let sec_offset = pos;
+        let section_offset = pos;
         let sec_id = bytes[pos];
         pos += 1;
-        let sec_len = decode_u32(bytes, &mut pos).map_err(|e| with_off(sec_offset, e))? as usize;
+        let sec_len =
+            decode_u32(bytes, &mut pos).map_err(|e| with_off(section_offset, e))? as usize;
         let sec_end = pos
             .checked_add(sec_len)
-            .ok_or_else(|| ValidationError::new(sec_offset, "section length overflow"))?;
-        let sec_bytes = bytes
+            .ok_or_else(|| ValidationError::new(section_offset, "section length overflow"))?;
+        let section_bytes = bytes
             .get(pos..sec_end)
-            .ok_or_else(|| ValidationError::new(sec_offset, "section extends past EOF"))?;
+            .ok_or_else(|| ValidationError::new(section_offset, "section extends past EOF"))?;
         pos = sec_end;
 
         if sec_id == 0 {
             let mut spos = 0usize;
             let _custom_name =
-                decode_name(sec_bytes, &mut spos).map_err(|e| with_off(sec_offset, e))?;
+                decode_name(section_bytes, &mut spos).map_err(|e| with_off(section_offset, e))?;
             continue;
         }
 
@@ -114,21 +115,21 @@ pub fn validate_wasm_binary(
             11 => 12, // Data
             other => {
                 return Err(ValidationError::new(
-                    sec_offset,
+                    section_offset,
                     format!("unknown wasm section id {other}"),
                 ));
             }
         };
         if seen_non_custom[sec_id as usize] {
             return Err(ValidationError::new(
-                sec_offset,
+                section_offset,
                 format!("duplicate section id {sec_id}"),
             ));
         }
         seen_non_custom[sec_id as usize] = true;
         if order <= last_non_custom_order {
             return Err(ValidationError::new(
-                sec_offset,
+                section_offset,
                 format!("out-of-order section id {sec_id}"),
             ));
         }
@@ -136,50 +137,51 @@ pub fn validate_wasm_binary(
 
         let mut spos = 0usize;
         match sec_id {
-            1 => decode_type_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            2 => decode_import_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            3 => decode_function_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            4 => decode_table_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            5 => decode_memory_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            6 => decode_global_section(sec_bytes, &mut spos, &mut module, sec_offset)?,
-            7 => decode_export_section(sec_bytes, &mut spos, &module, sec_offset)?,
-            8 => decode_start_section(sec_bytes, &mut spos, &module, sec_offset)?,
-            9 => decode_element_section(sec_bytes, &mut spos, &module, sec_offset)?,
+            1 => decode_type_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            2 => decode_import_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            3 => decode_function_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            4 => decode_table_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            5 => decode_memory_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            6 => decode_global_section(section_bytes, &mut spos, &mut module, section_offset)?,
+            7 => decode_export_section(section_bytes, &mut spos, &module, section_offset)?,
+            8 => decode_start_section(section_bytes, &mut spos, &module, section_offset)?,
+            9 => decode_element_section(section_bytes, &mut spos, &module, section_offset)?,
             12 => {
-                let cnt = decode_u32(sec_bytes, &mut spos).map_err(|e| with_off(sec_offset, e))?;
-                module.data_count = Some(cnt);
+                let data_count = decode_u32(section_bytes, &mut spos)
+                    .map_err(|e| with_off(section_offset, e))?;
+                module.data_count = Some(data_count);
             }
             10 => {
                 module.code_bodies_seen = decode_and_validate_code_section(
-                    sec_bytes,
+                    section_bytes,
                     &mut spos,
                     &module,
                     contract.expect_memory64,
-                    sec_offset,
+                    section_offset,
                 )?;
             }
             11 => {
                 decode_data_section(
-                    sec_bytes,
+                    section_bytes,
                     &mut spos,
                     &mut module,
                     contract.expect_memory64,
-                    sec_offset,
+                    section_offset,
                 )?;
             }
             other => {
                 return Err(ValidationError::new(
-                    sec_offset,
+                    section_offset,
                     format!("unknown wasm section id {other}"),
                 ));
             }
         }
-        if spos != sec_bytes.len() {
+        if spos != section_bytes.len() {
             return Err(ValidationError::new(
-                sec_offset + spos,
+                section_offset + spos,
                 format!(
                     "trailing {} bytes in section {sec_id}",
-                    sec_bytes.len() - spos
+                    section_bytes.len() - spos
                 ),
             ));
         }
@@ -216,13 +218,13 @@ pub fn validate_wasm_binary(
     }
 
     // Enforce memory64 vs wasm32 address width consistency on every memory.
-    for (idx, mem) in module.memories.iter().enumerate() {
-        if mem.limits.is_memory64 != contract.expect_memory64 {
+    for (idx, memory) in module.memories.iter().enumerate() {
+        if memory.limits.is_memory64 != contract.expect_memory64 {
             return Err(ValidationError::new(
                 0,
                 format!(
                     "memory {idx} memory64={} disagrees with target contract expect_memory64={}",
-                    mem.limits.is_memory64, contract.expect_memory64
+                    memory.limits.is_memory64, contract.expect_memory64
                 ),
             ));
         }
@@ -258,24 +260,24 @@ impl DecodedModule {
         self.imported_funcs.len() + self.defined_func_types.len()
     }
 
-    fn func_type_index(&self, func_idx: u32) -> Option<u32> {
-        let i = func_idx as usize;
-        if i < self.imported_funcs.len() {
-            Some(self.imported_funcs[i].0)
+    fn func_type_index(&self, function_index: u32) -> Option<u32> {
+        let imported_function_index = function_index as usize;
+        if imported_function_index < self.imported_funcs.len() {
+            Some(self.imported_funcs[imported_function_index].0)
         } else {
             self.defined_func_types
-                .get(i - self.imported_funcs.len())
+                .get(imported_function_index - self.imported_funcs.len())
                 .copied()
         }
     }
 
-    fn func_type(&self, func_idx: u32) -> Option<&FuncType> {
-        let tidx = self.func_type_index(func_idx)?;
+    fn func_type(&self, function_index: u32) -> Option<&FuncType> {
+        let tidx = self.func_type_index(function_index)?;
         self.types.get(tidx as usize)
     }
 
-    fn addr_val_type(&self, mem_idx: u32) -> Option<ValType> {
-        let m = self.memories.get(mem_idx as usize)?;
+    fn addr_val_type(&self, memory_index: u32) -> Option<ValType> {
+        let m = self.memories.get(memory_index as usize)?;
         Some(if m.limits.is_memory64 {
             ValType::I64
         } else {
@@ -284,27 +286,31 @@ impl DecodedModule {
     }
 }
 
-fn with_off(off: usize, err: CodecError) -> ValidationError {
-    ValidationError::new(off, err.to_string())
+fn with_off(off: usize, error: CodecError) -> ValidationError {
+    ValidationError::new(off, error.to_string())
 }
 
-fn read_u8(bytes: &[u8], pos: &mut usize, base_off: usize) -> Result<u8, ValidationError> {
+fn read_u8(
+    bytes: &[u8],
+    byte_position: &mut usize,
+    base_off: usize,
+) -> Result<u8, ValidationError> {
     let b = *bytes
-        .get(*pos)
-        .ok_or_else(|| ValidationError::new(base_off + *pos, "unexpected EOF"))?;
-    *pos += 1;
+        .get(*byte_position)
+        .ok_or_else(|| ValidationError::new(base_off + *byte_position, "unexpected EOF"))?;
+    *byte_position += 1;
     Ok(b)
 }
 
 fn read_val_type(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     base_off: usize,
 ) -> Result<ValType, ValidationError> {
-    let b = read_u8(bytes, pos, base_off)?;
+    let b = read_u8(bytes, byte_position, base_off)?;
     ValType::from_byte(b).ok_or_else(|| {
         ValidationError::new(
-            base_off + *pos - 1,
+            base_off + *byte_position - 1,
             format!("invalid valtype byte 0x{b:02X}"),
         )
     })
@@ -312,15 +318,15 @@ fn read_val_type(
 
 fn read_limits(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     base_off: usize,
     allow_shared_or_mem64: bool,
 ) -> Result<Limits, ValidationError> {
-    let flags = read_u8(bytes, pos, base_off)?;
+    let flags = read_u8(bytes, byte_position, base_off)?;
     let max_allowed_mask = if allow_shared_or_mem64 { 0x07 } else { 0x01 };
     if (flags & !max_allowed_mask) != 0 {
         return Err(ValidationError::new(
-            base_off + *pos - 1,
+            base_off + *byte_position - 1,
             format!("invalid limits flags 0x{flags:02X}"),
         ));
     }
@@ -329,23 +335,23 @@ fn read_limits(
     let is_memory64 = (flags & 0x04) != 0;
     if is_shared && !has_max {
         return Err(ValidationError::new(
-            base_off + *pos - 1,
+            base_off + *byte_position - 1,
             "shared memory requires a maximum page limit",
         ));
     }
     let (min, max) = if is_memory64 {
-        let min = decode_u64(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let min = decode_u64(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         let max = if has_max {
-            Some(decode_u64(bytes, pos).map_err(|e| with_off(base_off, e))?)
+            Some(decode_u64(bytes, byte_position).map_err(|e| with_off(base_off, e))?)
         } else {
             None
         };
         (min, max)
     } else {
-        let min = u64::from(decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?);
+        let min = u64::from(decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?);
         let max = if has_max {
             Some(u64::from(
-                decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?,
+                decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?,
             ))
         } else {
             None
@@ -356,7 +362,7 @@ fn read_limits(
         && max_val < min
     {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             format!("limits min ({min}) exceeds max ({max_val})"),
         ));
     }
@@ -370,33 +376,33 @@ fn read_limits(
 
 fn read_table_type(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     base_off: usize,
 ) -> Result<TableType, ValidationError> {
-    let rt_byte = read_u8(bytes, pos, base_off)?;
+    let rt_byte = read_u8(bytes, byte_position, base_off)?;
     let elem_type = RefType::from_byte(rt_byte).ok_or_else(|| {
         ValidationError::new(
-            base_off + *pos - 1,
+            base_off + *byte_position - 1,
             format!("invalid table reftype 0x{rt_byte:02X}"),
         )
     })?;
-    let limits = read_limits(bytes, pos, base_off, false)?;
+    let limits = read_limits(bytes, byte_position, base_off, false)?;
     Ok(TableType { elem_type, limits })
 }
 
 fn read_global_type(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     base_off: usize,
 ) -> Result<GlobalType, ValidationError> {
-    let val_type = read_val_type(bytes, pos, base_off)?;
-    let mut_byte = read_u8(bytes, pos, base_off)?;
+    let val_type = read_val_type(bytes, byte_position, base_off)?;
+    let mut_byte = read_u8(bytes, byte_position, base_off)?;
     let mutable = match mut_byte {
         0x00 => false,
         0x01 => true,
         _ => {
             return Err(ValidationError::new(
-                base_off + *pos - 1,
+                base_off + *byte_position - 1,
                 format!("invalid global mutability 0x{mut_byte:02X}"),
             ));
         }
@@ -406,49 +412,49 @@ fn read_global_type(
 
 fn decode_type_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     // Each functype encodes at least 3 bytes (`0x60`, param_count, result_count).
-    let remaining_types = bytes.len().saturating_sub(*pos) / 3;
+    let remaining_types = bytes.len().saturating_sub(*byte_position) / 3;
     if (count as usize) > remaining_types {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             format!("type section count {count} exceeds remaining bytes"),
         ));
     }
     module.types.reserve(count as usize);
     for _ in 0..count {
-        let tag = read_u8(bytes, pos, base_off)?;
+        let tag = read_u8(bytes, byte_position, base_off)?;
         if tag != 0x60 {
             return Err(ValidationError::new(
-                base_off + *pos - 1,
+                base_off + *byte_position - 1,
                 format!("invalid functype tag 0x{tag:02X}"),
             ));
         }
-        let p_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-        if p_cnt > bytes.len().saturating_sub(*pos) {
+        let p_cnt = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))? as usize;
+        if p_cnt > bytes.len().saturating_sub(*byte_position) {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("functype parameter count {p_cnt} exceeds remaining bytes"),
             ));
         }
         let mut params = Vec::with_capacity(p_cnt);
         for _ in 0..p_cnt {
-            params.push(read_val_type(bytes, pos, base_off)?);
+            params.push(read_val_type(bytes, byte_position, base_off)?);
         }
-        let r_cnt = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-        if r_cnt > bytes.len().saturating_sub(*pos) {
+        let r_cnt = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))? as usize;
+        if r_cnt > bytes.len().saturating_sub(*byte_position) {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("functype result count {r_cnt} exceeds remaining bytes"),
             ));
         }
         let mut results = Vec::with_capacity(r_cnt);
         for _ in 0..r_cnt {
-            results.push(read_val_type(bytes, pos, base_off)?);
+            results.push(read_val_type(bytes, byte_position, base_off)?);
         }
         module.types.push(FuncType { params, results });
     }
@@ -457,25 +463,26 @@ fn decode_type_section(
 
 fn decode_import_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     for _ in 0..count {
-        let mod_name = decode_name(bytes, pos)
+        let mod_name = decode_name(bytes, byte_position)
             .map_err(|e| with_off(base_off, e))?
             .to_string();
-        let field_name = decode_name(bytes, pos)
+        let field_name = decode_name(bytes, byte_position)
             .map_err(|e| with_off(base_off, e))?
             .to_string();
-        let kind = read_u8(bytes, pos, base_off)?;
+        let kind = read_u8(bytes, byte_position, base_off)?;
         match kind {
             0x00 => {
-                let type_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+                let type_idx =
+                    decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
                 let ft = module.types.get(type_idx as usize).ok_or_else(|| {
                     ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         format!("import function type index {type_idx} out of bounds"),
                     )
                 })?;
@@ -490,21 +497,21 @@ fn decode_import_section(
                 ));
             }
             0x01 => {
-                let table = read_table_type(bytes, pos, base_off)?;
+                let table = read_table_type(bytes, byte_position, base_off)?;
                 module.tables.push(table);
             }
             0x02 => {
-                let limits = read_limits(bytes, pos, base_off, true)?;
+                let limits = read_limits(bytes, byte_position, base_off, true)?;
                 module.memories.push(LimitsHolder { limits });
             }
             0x03 => {
-                let global = read_global_type(bytes, pos, base_off)?;
+                let global = read_global_type(bytes, byte_position, base_off)?;
                 module.globals.push(global);
                 module.imported_global_count += 1;
             }
             _ => {
                 return Err(ValidationError::new(
-                    base_off + *pos - 1,
+                    base_off + *byte_position - 1,
                     format!("invalid import kind 0x{kind:02X}"),
                 ));
             }
@@ -515,23 +522,23 @@ fn decode_import_section(
 
 fn decode_function_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-    if count > bytes.len().saturating_sub(*pos) {
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))? as usize;
+    if count > bytes.len().saturating_sub(*byte_position) {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             format!("function section count {count} exceeds remaining bytes"),
         ));
     }
     module.defined_func_types.reserve(count);
     for _ in 0..count {
-        let type_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let type_idx = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         if (type_idx as usize) >= module.types.len() {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("function type index {type_idx} out of bounds"),
             ));
         }
@@ -542,13 +549,13 @@ fn decode_function_section(
 
 fn decode_table_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     for _ in 0..count {
-        let table = read_table_type(bytes, pos, base_off)?;
+        let table = read_table_type(bytes, byte_position, base_off)?;
         module.tables.push(table);
     }
     Ok(())
@@ -556,13 +563,13 @@ fn decode_table_section(
 
 fn decode_memory_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     for _ in 0..count {
-        let limits = read_limits(bytes, pos, base_off, true)?;
+        let limits = read_limits(bytes, byte_position, base_off, true)?;
         module.memories.push(LimitsHolder { limits });
     }
     if module.memories.len() > 1 {
@@ -576,7 +583,7 @@ fn decode_memory_section(
 
 fn validate_const_expr(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &DecodedModule,
     expected_type: ValType,
     global_bound: usize,
@@ -584,58 +591,67 @@ fn validate_const_expr(
 ) -> Result<(), ValidationError> {
     let mut produced: Option<ValType> = None;
     loop {
-        let op = read_u8(bytes, pos, base_off)?;
+        let op = read_u8(bytes, byte_position, base_off)?;
         if op == 0x0B {
             break;
         }
-        let next_ty = match op {
+        let next_type = match op {
             0x41 => {
-                let _ = decode_i32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+                let _ = decode_i32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
                 ValType::I32
             }
             0x42 => {
-                let _ = decode_i64(bytes, pos).map_err(|e| with_off(base_off, e))?;
+                let _ = decode_i64(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
                 ValType::I64
             }
             0x43 => {
-                if bytes.get(*pos..*pos + 4).is_none() {
-                    return Err(ValidationError::new(base_off + *pos, "EOF in f32.const"));
+                if bytes.get(*byte_position..*byte_position + 4).is_none() {
+                    return Err(ValidationError::new(
+                        base_off + *byte_position,
+                        "EOF in f32.const",
+                    ));
                 }
-                *pos += 4;
+                *byte_position += 4;
                 ValType::F32
             }
             0x44 => {
-                if bytes.get(*pos..*pos + 8).is_none() {
-                    return Err(ValidationError::new(base_off + *pos, "EOF in f64.const"));
+                if bytes.get(*byte_position..*byte_position + 8).is_none() {
+                    return Err(ValidationError::new(
+                        base_off + *byte_position,
+                        "EOF in f64.const",
+                    ));
                 }
-                *pos += 8;
+                *byte_position += 8;
                 ValType::F64
             }
             0x23 => {
-                let gidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+                let gidx = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
                 let g = module.globals.get(gidx as usize).ok_or_else(|| {
-                    ValidationError::new(base_off + *pos, "global.get index out of bounds")
+                    ValidationError::new(
+                        base_off + *byte_position,
+                        "global.get index out of bounds",
+                    )
                 })?;
                 if (gidx as usize) >= global_bound || g.mutable {
                     return Err(ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         "const expr global.get must reference earlier immutable global",
                     ));
                 }
                 g.val_type
             }
             0xD0 => {
-                let rt = read_u8(bytes, pos, base_off)?;
+                let rt = read_u8(bytes, byte_position, base_off)?;
                 let refty = RefType::from_byte(rt).ok_or_else(|| {
-                    ValidationError::new(base_off + *pos - 1, "invalid ref.null type")
+                    ValidationError::new(base_off + *byte_position - 1, "invalid ref.null type")
                 })?;
                 refty.as_val_type()
             }
             0xD2 => {
-                let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+                let fidx = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
                 if (fidx as usize) >= module.total_funcs() {
                     return Err(ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         "ref.func index out of bounds",
                     ));
                 }
@@ -643,22 +659,22 @@ fn validate_const_expr(
             }
             other => {
                 return Err(ValidationError::new(
-                    base_off + *pos - 1,
+                    base_off + *byte_position - 1,
                     format!("non-constant opcode 0x{other:02X} in const expr"),
                 ));
             }
         };
         if produced.is_some() {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 "constant expression pushes extra value",
             ));
         }
-        produced = Some(next_ty);
+        produced = Some(next_type);
     }
     if produced != Some(expected_type) {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             format!("const expr type mismatch: expected {expected_type:?}, got {produced:?}"),
         ));
     }
@@ -667,22 +683,22 @@ fn validate_const_expr(
 
 fn decode_global_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     for _ in 0..count {
-        let ty = read_global_type(bytes, pos, base_off)?;
+        let value_type = read_global_type(bytes, byte_position, base_off)?;
         validate_const_expr(
             bytes,
-            pos,
+            byte_position,
             module,
-            ty.val_type,
+            value_type.val_type,
             module.imported_global_count,
             base_off,
         )?;
-        module.globals.push(ty);
+        module.globals.push(value_type);
     }
     Ok(())
 }
@@ -802,22 +818,22 @@ impl<'a> SeenExportNames<'a> {
 
 fn decode_export_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     let mut seen_names = SeenExportNames::with_expected_count(count as usize);
     for _ in 0..count {
-        let name = decode_name(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let name = decode_name(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         if !seen_names.insert_unique(name) {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("duplicate export name `{name}`"),
             ));
         }
-        let kind_b = read_u8(bytes, pos, base_off)?;
-        let idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let kind_b = read_u8(bytes, byte_position, base_off)?;
+        let idx = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         let in_bounds = match kind_b {
             x if x == ExportKind::Func as u8 => (idx as usize) < module.total_funcs(),
             x if x == ExportKind::Table as u8 => (idx as usize) < module.tables.len(),
@@ -825,14 +841,14 @@ fn decode_export_section(
             x if x == ExportKind::Global as u8 => (idx as usize) < module.globals.len(),
             _ => {
                 return Err(ValidationError::new(
-                    base_off + *pos - 1,
+                    base_off + *byte_position - 1,
                     format!("invalid export kind 0x{kind_b:02X}"),
                 ));
             }
         };
         if !in_bounds {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("export `{name}` index {idx} out of bounds"),
             ));
         }
@@ -842,17 +858,20 @@ fn decode_export_section(
 
 fn decode_start_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let start_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-    let ft = module.func_type(start_idx).ok_or_else(|| {
-        ValidationError::new(base_off + *pos, "start function index out of bounds")
+    let start_index = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
+    let ft = module.func_type(start_index).ok_or_else(|| {
+        ValidationError::new(
+            base_off + *byte_position,
+            "start function index out of bounds",
+        )
     })?;
     if !ft.params.is_empty() || !ft.results.is_empty() {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             "start function must have signature () -> ()",
         ));
     }
@@ -861,22 +880,22 @@ fn decode_start_section(
 
 fn validate_elem_func_indices(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     total_funcs: usize,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let n = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-    if n > bytes.len().saturating_sub(*pos) {
+    let n = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))? as usize;
+    if n > bytes.len().saturating_sub(*byte_position) {
         return Err(ValidationError::new(
-            base_off + *pos,
+            base_off + *byte_position,
             format!("element func count {n} exceeds remaining bytes"),
         ));
     }
     for _ in 0..n {
-        let fidx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let fidx = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         if (fidx as usize) >= total_funcs {
             return Err(ValidationError::new(
-                base_off + *pos,
+                base_off + *byte_position,
                 format!("element func index {fidx} out of bounds"),
             ));
         }
@@ -886,60 +905,61 @@ fn validate_elem_func_indices(
 
 fn decode_element_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &DecodedModule,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     let total_funcs = module.total_funcs();
     for _ in 0..count {
-        let flags = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let flags = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         match flags {
             0x00 => {
                 if module.tables.is_empty() {
                     return Err(ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         "element segment references missing table 0",
                     ));
                 }
                 validate_const_expr(
                     bytes,
-                    pos,
+                    byte_position,
                     module,
                     ValType::I32,
                     module.globals.len(),
                     base_off,
                 )?;
-                validate_elem_func_indices(bytes, pos, total_funcs, base_off)?;
+                validate_elem_func_indices(bytes, byte_position, total_funcs, base_off)?;
             }
             0x02 => {
-                let table_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                if (table_idx as usize) >= module.tables.len() {
+                let table_index =
+                    decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
+                if (table_index as usize) >= module.tables.len() {
                     return Err(ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         "element table index out of bounds",
                     ));
                 }
                 validate_const_expr(
                     bytes,
-                    pos,
+                    byte_position,
                     module,
                     ValType::I32,
                     module.globals.len(),
                     base_off,
                 )?;
-                let elemkind = read_u8(bytes, pos, base_off)?;
+                let elemkind = read_u8(bytes, byte_position, base_off)?;
                 if elemkind != 0x00 {
                     return Err(ValidationError::new(
-                        base_off + *pos - 1,
+                        base_off + *byte_position - 1,
                         "unsupported elemkind",
                     ));
                 }
-                validate_elem_func_indices(bytes, pos, total_funcs, base_off)?;
+                validate_elem_func_indices(bytes, byte_position, total_funcs, base_off)?;
             }
             _ => {
                 return Err(ValidationError::new(
-                    base_off + *pos,
+                    base_off + *byte_position,
                     format!("unsupported element segment flags {flags}"),
                 ));
             }
@@ -950,67 +970,98 @@ fn decode_element_section(
 
 fn skip_data_payload(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     base_off: usize,
     truncated_msg: &'static str,
 ) -> Result<(), ValidationError> {
-    let len = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))? as usize;
-    let end = pos
+    let len = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))? as usize;
+    let end = byte_position
         .checked_add(len)
-        .ok_or_else(|| ValidationError::new(base_off + *pos, "data length overflow"))?;
+        .ok_or_else(|| ValidationError::new(base_off + *byte_position, "data length overflow"))?;
     if end > bytes.len() {
-        return Err(ValidationError::new(base_off + *pos, truncated_msg));
+        return Err(ValidationError::new(
+            base_off + *byte_position,
+            truncated_msg,
+        ));
     }
-    *pos = end;
+    *byte_position = end;
     Ok(())
 }
 
 fn decode_data_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &mut DecodedModule,
     expect_memory64: bool,
     base_off: usize,
 ) -> Result<(), ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
     module.data_segments_seen = count;
-    let addr_ty = if expect_memory64 {
+    let address_type = if expect_memory64 {
         ValType::I64
     } else {
         ValType::I32
     };
     for _ in 0..count {
-        let mode = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
+        let mode = decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
         match mode {
             0x00 => {
                 if module.memories.is_empty() {
                     return Err(ValidationError::new(
-                        base_off + *pos,
+                        base_off + *byte_position,
                         "active data segment without memory 0",
                     ));
                 }
-                validate_const_expr(bytes, pos, module, addr_ty, module.globals.len(), base_off)?;
-                skip_data_payload(bytes, pos, base_off, "data segment extends past section")?;
+                validate_const_expr(
+                    bytes,
+                    byte_position,
+                    module,
+                    address_type,
+                    module.globals.len(),
+                    base_off,
+                )?;
+                skip_data_payload(
+                    bytes,
+                    byte_position,
+                    base_off,
+                    "data segment extends past section",
+                )?;
             }
             0x01 => {
                 skip_data_payload(
                     bytes,
-                    pos,
+                    byte_position,
                     base_off,
                     "passive data segment extends past section",
                 )?;
             }
             0x02 => {
-                let mem_idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-                let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
-                    ValidationError::new(base_off + *pos, "data segment memory index out of bounds")
+                let memory_index =
+                    decode_u32(bytes, byte_position).map_err(|e| with_off(base_off, e))?;
+                let memory_address = module.addr_val_type(memory_index).ok_or_else(|| {
+                    ValidationError::new(
+                        base_off + *byte_position,
+                        "data segment memory index out of bounds",
+                    )
                 })?;
-                validate_const_expr(bytes, pos, module, mem_addr, module.globals.len(), base_off)?;
-                skip_data_payload(bytes, pos, base_off, "data segment extends past section")?;
+                validate_const_expr(
+                    bytes,
+                    byte_position,
+                    module,
+                    memory_address,
+                    module.globals.len(),
+                    base_off,
+                )?;
+                skip_data_payload(
+                    bytes,
+                    byte_position,
+                    base_off,
+                    "data segment extends past section",
+                )?;
             }
             other => {
                 return Err(ValidationError::new(
-                    base_off + *pos,
+                    base_off + *byte_position,
                     format!("invalid data segment mode {other}"),
                 ));
             }
@@ -1221,14 +1272,14 @@ impl<'a> TypeChecker<'a, '_> {
     fn check_load(
         &mut self,
         body: &[u8],
-        pos: &mut usize,
+        byte_position: &mut usize,
         max_align: u32,
-        addr: ValType,
+        address: ValType,
         result: ValType,
         off: usize,
     ) -> Result<(), ValidationError> {
-        let _ = self.read_memarg(body, pos, max_align)?;
-        self.pop_expect(addr, off)?;
+        let _ = self.read_memarg(body, byte_position, max_align)?;
+        self.pop_expect(address, off)?;
         self.push_val(result);
         Ok(())
     }
@@ -1236,22 +1287,22 @@ impl<'a> TypeChecker<'a, '_> {
     fn check_store(
         &mut self,
         body: &[u8],
-        pos: &mut usize,
+        byte_position: &mut usize,
         max_align: u32,
-        addr: ValType,
+        address: ValType,
         value: ValType,
         off: usize,
     ) -> Result<(), ValidationError> {
-        let _ = self.read_memarg(body, pos, max_align)?;
+        let _ = self.read_memarg(body, byte_position, max_align)?;
         self.pop_expect(value, off)?;
-        self.pop_expect(addr, off)?;
+        self.pop_expect(address, off)?;
         Ok(())
     }
 
     fn check_indirect_call(
         &mut self,
         body: &[u8],
-        pos: &mut usize,
+        byte_position: &mut usize,
         caller_results: &[ValType],
         is_return: bool,
         off: usize,
@@ -1261,18 +1312,23 @@ impl<'a> TypeChecker<'a, '_> {
         } else {
             "call_indirect"
         };
-        let type_idx = decode_u32(body, pos).map_err(|e| with_off(self.base_off, e))?;
-        let table_idx = decode_u32(body, pos).map_err(|e| with_off(self.base_off, e))?;
-        let table = self.module.tables.get(table_idx as usize).ok_or_else(|| {
-            ValidationError::new(off, format!("{label} table index out of bounds"))
-        })?;
+        let type_index = decode_u32(body, byte_position).map_err(|e| with_off(self.base_off, e))?;
+        let table_index =
+            decode_u32(body, byte_position).map_err(|e| with_off(self.base_off, e))?;
+        let table = self
+            .module
+            .tables
+            .get(table_index as usize)
+            .ok_or_else(|| {
+                ValidationError::new(off, format!("{label} table index out of bounds"))
+            })?;
         if table.elem_type != RefType::FuncRef {
             return Err(ValidationError::new(
                 off,
                 format!("{label} table must have funcref element type"),
             ));
         }
-        let ft = self.module.types.get(type_idx as usize).ok_or_else(|| {
+        let ft = self.module.types.get(type_index as usize).ok_or_else(|| {
             ValidationError::new(off, format!("{label} type index out of bounds"))
         })?;
         if is_return && ft.results != caller_results {
@@ -1314,16 +1370,21 @@ impl<'a> TypeChecker<'a, '_> {
         Ok(frame)
     }
 
-    fn push_frame(&mut self, kind: ControlKind, params: FrameTypes<'a>, results: FrameTypes<'a>) {
+    fn push_frame(
+        &mut self,
+        kind: ControlKind,
+        parameters: FrameTypes<'a>,
+        results: FrameTypes<'a>,
+    ) {
         let height = self.scratch.val_stack.len();
         self.scratch.ctrl_stack.push(ControlFrame {
             kind,
-            start_types: params,
+            start_types: parameters,
             end_types: results,
             height,
             unreachable: false,
         });
-        self.push_vals(params.as_slice());
+        self.push_vals(parameters.as_slice());
     }
 
     fn unreachable(&mut self, off: usize) -> Result<(), ValidationError> {
@@ -1368,47 +1429,52 @@ impl<'a> TypeChecker<'a, '_> {
         }
     }
 
-    fn read_block_type(&self, bytes: &[u8], pos: &mut usize) -> Result<BlockType, ValidationError> {
-        let b = *bytes
-            .get(*pos)
-            .ok_or_else(|| ValidationError::new(self.base_off + *pos, "EOF in blocktype"))?;
+    fn read_block_type(
+        &self,
+        bytes: &[u8],
+        byte_position: &mut usize,
+    ) -> Result<BlockType, ValidationError> {
+        let b = *bytes.get(*byte_position).ok_or_else(|| {
+            ValidationError::new(self.base_off + *byte_position, "EOF in blocktype")
+        })?;
         if b == 0x40 {
-            *pos += 1;
+            *byte_position += 1;
             return Ok(BlockType::Empty);
         }
         if let Some(vt) = ValType::from_byte(b) {
-            *pos += 1;
+            *byte_position += 1;
             return Ok(BlockType::Val(vt));
         }
-        let s33 = decode_i33(bytes, pos).map_err(|e| with_off(self.base_off, e))?;
-        let idx = u32::try_from(s33)
-            .map_err(|_| ValidationError::new(self.base_off + *pos, "negative block type index"))?;
+        let s33 = decode_i33(bytes, byte_position).map_err(|e| with_off(self.base_off, e))?;
+        let idx = u32::try_from(s33).map_err(|_| {
+            ValidationError::new(self.base_off + *byte_position, "negative block type index")
+        })?;
         Ok(BlockType::TypeIdx(idx))
     }
 
     fn read_memarg(
         &self,
         bytes: &[u8],
-        pos: &mut usize,
+        byte_position: &mut usize,
         natural_max_align_pow2: u32,
     ) -> Result<MemArg, ValidationError> {
         if self.module.memories.is_empty() {
             return Err(ValidationError::new(
-                self.base_off + *pos,
+                self.base_off + *byte_position,
                 "memory instruction without linear memory 0",
             ));
         }
-        let align = decode_u32(bytes, pos).map_err(|e| with_off(self.base_off, e))?;
+        let align = decode_u32(bytes, byte_position).map_err(|e| with_off(self.base_off, e))?;
         if align > natural_max_align_pow2 {
             return Err(ValidationError::new(
-                self.base_off + *pos,
+                self.base_off + *byte_position,
                 format!("alignment {align} exceeds natural alignment {natural_max_align_pow2}"),
             ));
         }
-        let offset = decode_u64(bytes, pos).map_err(|e| with_off(self.base_off, e))?;
+        let offset = decode_u64(bytes, byte_position).map_err(|e| with_off(self.base_off, e))?;
         if self.addr_type == ValType::I32 && offset > u64::from(u32::MAX) {
             return Err(ValidationError::new(
-                self.base_off + *pos,
+                self.base_off + *byte_position,
                 "wasm32 memarg offset exceeds u32::MAX",
             ));
         }
@@ -1418,13 +1484,13 @@ impl<'a> TypeChecker<'a, '_> {
     fn read_atomic_memarg(
         &self,
         bytes: &[u8],
-        pos: &mut usize,
+        byte_position: &mut usize,
         exact_align_pow2: u32,
     ) -> Result<MemArg, ValidationError> {
-        let memarg = self.read_memarg(bytes, pos, exact_align_pow2)?;
+        let memarg = self.read_memarg(bytes, byte_position, exact_align_pow2)?;
         if memarg.align != exact_align_pow2 {
             return Err(ValidationError::new(
-                self.base_off + *pos,
+                self.base_off + *byte_position,
                 format!(
                     "atomic instruction alignment {} must equal natural alignment {exact_align_pow2}",
                     memarg.align
@@ -1437,12 +1503,12 @@ impl<'a> TypeChecker<'a, '_> {
 
 fn decode_and_validate_code_section(
     bytes: &[u8],
-    pos: &mut usize,
+    byte_position: &mut usize,
     module: &DecodedModule,
     expect_memory64: bool,
     sec_off: usize,
 ) -> Result<usize, ValidationError> {
-    let count = decode_u32(bytes, pos).map_err(|e| with_off(sec_off, e))? as usize;
+    let count = decode_u32(bytes, byte_position).map_err(|e| with_off(sec_off, e))? as usize;
     if count != module.defined_func_types.len() {
         return Err(ValidationError::new(
             sec_off,
@@ -1453,7 +1519,7 @@ fn decode_and_validate_code_section(
         ));
     }
 
-    let addr_type = if expect_memory64 {
+    let address_type = if expect_memory64 {
         ValType::I64
     } else {
         ValType::I32
@@ -1463,21 +1529,21 @@ fn decode_and_validate_code_section(
     for func_idx in 0..count {
         let type_idx = module.defined_func_types[func_idx];
         let ft = &module.types[type_idx as usize];
-        let body_len = decode_u32(bytes, pos).map_err(|e| with_off(sec_off, e))? as usize;
-        let body_start = *pos;
+        let body_len = decode_u32(bytes, byte_position).map_err(|e| with_off(sec_off, e))? as usize;
+        let body_start = *byte_position;
         let body_end = body_start
             .checked_add(body_len)
             .ok_or_else(|| ValidationError::new(sec_off + body_start, "code body overflow"))?;
         let body = bytes
             .get(body_start..body_end)
             .ok_or_else(|| ValidationError::new(sec_off + body_start, "code body past section"))?;
-        *pos = body_end;
+        *byte_position = body_end;
 
         validate_function_body(
             body,
             ft,
             module,
-            addr_type,
+            address_type,
             sec_off + body_start,
             &mut scratch,
         )
@@ -1495,7 +1561,7 @@ fn decode_and_validate_code_section(
 // Note: wrap helper so DecodedModule can record code_bodies_seen cleanly.
 fn validate_function_body<'a>(
     body: &[u8],
-    sig: &'a FuncType,
+    signature: &'a FuncType,
     module: &'a DecodedModule,
     addr_type: ValType,
     base_off: usize,
@@ -1503,7 +1569,7 @@ fn validate_function_body<'a>(
 ) -> Result<(), ValidationError> {
     let mut pos = 0usize;
     scratch.locals.clear();
-    scratch.locals.extend_from_slice(&sig.params);
+    scratch.locals.extend_from_slice(&signature.params);
     let local_groups = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
     for _ in 0..local_groups {
         let n = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
@@ -1522,7 +1588,7 @@ fn validate_function_body<'a>(
     scratch.ctrl_stack.push(ControlFrame {
         kind: ControlKind::Function,
         start_types: FrameTypes::Empty,
-        end_types: FrameTypes::from_slice(&sig.results),
+        end_types: FrameTypes::from_slice(&signature.results),
         height: 0,
         unreachable: false,
     });
@@ -1616,8 +1682,8 @@ fn validate_function_body<'a>(
                 tc.pop_expect(ValType::I32, op_off)?;
                 let default_lbl = tc.label_frame(default, op_off)?.label_types();
                 let arity = default_lbl.as_slice().len();
-                for label_idx in 0..tc.scratch.br_table_labels.len() {
-                    let lbl = tc.scratch.br_table_labels[label_idx];
+                for label_index in 0..tc.scratch.br_table_labels.len() {
+                    let lbl = tc.scratch.br_table_labels[label_index];
                     let target = tc.label_frame(lbl, op_off)?.label_types();
                     if target.as_slice().len() != arity {
                         return Err(ValidationError::new(
@@ -1632,7 +1698,7 @@ fn validate_function_body<'a>(
                 tc.unreachable(op_off)?;
             }
             0x0F => {
-                tc.pop_expect_slice(&sig.results, op_off)?;
+                tc.pop_expect_slice(&signature.results, op_off)?;
                 tc.unreachable(op_off)?;
             }
             0x10 => {
@@ -1648,13 +1714,13 @@ fn validate_function_body<'a>(
                 })?;
                 tc.push_vals(&ft.results);
             }
-            0x11 => tc.check_indirect_call(body, &mut pos, &sig.results, false, op_off)?,
+            0x11 => tc.check_indirect_call(body, &mut pos, &signature.results, false, op_off)?,
             0x12 => {
                 let fidx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 let ft = module.func_type(fidx).ok_or_else(|| {
                     ValidationError::new(op_off, "return_call func index out of bounds")
                 })?;
-                if ft.results != sig.results {
+                if ft.results != signature.results {
                     return Err(ValidationError::new(
                         op_off,
                         "return_call callee results do not match caller results",
@@ -1663,7 +1729,7 @@ fn validate_function_body<'a>(
                 tc.pop_expect_slice(&ft.params, op_off)?;
                 tc.unreachable(op_off)?;
             }
-            0x13 => tc.check_indirect_call(body, &mut pos, &sig.results, true, op_off)?,
+            0x13 => tc.check_indirect_call(body, &mut pos, &signature.results, true, op_off)?,
             0x1A => {
                 let _ = tc.pop_val(op_off)?;
             }
@@ -1763,19 +1829,19 @@ fn validate_function_body<'a>(
             0x3D => tc.check_store(body, &mut pos, 1, addr_type, ValType::I64, op_off)?,
             0x3E => tc.check_store(body, &mut pos, 2, addr_type, ValType::I64, op_off)?,
             0x3F => {
-                let mem_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
+                let memory_index = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
+                let memory_address = module.addr_val_type(memory_index).ok_or_else(|| {
                     ValidationError::new(op_off, "memory.size index out of bounds")
                 })?;
-                tc.push_val(mem_addr);
+                tc.push_val(memory_address);
             }
             0x40 => {
-                let mem_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
+                let memory_index = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
+                let memory_address = module.addr_val_type(memory_index).ok_or_else(|| {
                     ValidationError::new(op_off, "memory.grow index out of bounds")
                 })?;
-                tc.pop_expect(mem_addr, op_off)?;
-                tc.push_val(mem_addr);
+                tc.pop_expect(memory_address, op_off)?;
+                tc.push_val(memory_address);
             }
             0x41 => {
                 let _ = decode_i32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
@@ -1834,33 +1900,37 @@ fn validate_function_body<'a>(
                     4 | 5 => tc.check_unop(ValType::F32, ValType::I64, op_off)?,
                     6 | 7 => tc.check_unop(ValType::F64, ValType::I64, op_off)?,
                     8 => {
-                        let data_idx =
+                        let data_index =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                        let mem_idx =
+                        let memory_index =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                         let expected_dc = module.data_count.ok_or_else(|| {
                             ValidationError::new(op_off, "memory.init requires DataCount section")
                         })?;
-                        if data_idx >= expected_dc {
+                        if data_index >= expected_dc {
                             return Err(ValidationError::new(
                                 op_off,
                                 "memory.init data index out of bounds",
                             ));
                         }
-                        let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
-                            ValidationError::new(op_off, "memory.init memory index out of bounds")
-                        })?;
+                        let memory_address =
+                            module.addr_val_type(memory_index).ok_or_else(|| {
+                                ValidationError::new(
+                                    op_off,
+                                    "memory.init memory index out of bounds",
+                                )
+                            })?;
                         tc.pop_expect(ValType::I32, op_off)?;
                         tc.pop_expect(ValType::I32, op_off)?;
-                        tc.pop_expect(mem_addr, op_off)?;
+                        tc.pop_expect(memory_address, op_off)?;
                     }
                     9 => {
-                        let data_idx =
+                        let data_index =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                         let expected_dc = module.data_count.ok_or_else(|| {
                             ValidationError::new(op_off, "data.drop requires DataCount section")
                         })?;
-                        if data_idx >= expected_dc {
+                        if data_index >= expected_dc {
                             return Err(ValidationError::new(
                                 op_off,
                                 "data.drop data index out of bounds",
@@ -1868,34 +1938,39 @@ fn validate_function_body<'a>(
                         }
                     }
                     10 => {
-                        let dst_mem =
+                        let destination_memory =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                        let src_mem =
+                        let source_memory =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                        let dst_addr = module.addr_val_type(dst_mem).ok_or_else(|| {
-                            ValidationError::new(op_off, "memory.copy dst memory out of bounds")
-                        })?;
-                        let src_addr = module.addr_val_type(src_mem).ok_or_else(|| {
-                            ValidationError::new(op_off, "memory.copy src memory out of bounds")
-                        })?;
-                        let len_addr = if dst_addr == ValType::I64 && src_addr == ValType::I64 {
+                        let destination_address =
+                            module.addr_val_type(destination_memory).ok_or_else(|| {
+                                ValidationError::new(op_off, "memory.copy dst memory out of bounds")
+                            })?;
+                        let source_address =
+                            module.addr_val_type(source_memory).ok_or_else(|| {
+                                ValidationError::new(op_off, "memory.copy src memory out of bounds")
+                            })?;
+                        let length_address = if destination_address == ValType::I64
+                            && source_address == ValType::I64
+                        {
                             ValType::I64
                         } else {
                             ValType::I32
                         };
-                        tc.pop_expect(len_addr, op_off)?;
-                        tc.pop_expect(src_addr, op_off)?;
-                        tc.pop_expect(dst_addr, op_off)?;
+                        tc.pop_expect(length_address, op_off)?;
+                        tc.pop_expect(source_address, op_off)?;
+                        tc.pop_expect(destination_address, op_off)?;
                     }
                     11 => {
-                        let mem_idx =
+                        let memory_index =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                        let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
-                            ValidationError::new(op_off, "memory.fill memory out of bounds")
-                        })?;
-                        tc.pop_expect(mem_addr, op_off)?;
+                        let memory_address =
+                            module.addr_val_type(memory_index).ok_or_else(|| {
+                                ValidationError::new(op_off, "memory.fill memory out of bounds")
+                            })?;
+                        tc.pop_expect(memory_address, op_off)?;
                         tc.pop_expect(ValType::I32, op_off)?;
-                        tc.pop_expect(mem_addr, op_off)?;
+                        tc.pop_expect(memory_address, op_off)?;
                     }
                     other => {
                         return Err(ValidationError::new(
@@ -2126,34 +2201,34 @@ fn validate_function_body<'a>(
                     }
                     // Atomic loads
                     0x10..=0x16 => {
-                        let (max_align, ty) = atomic_mem_info(sub - 0x10);
+                        let (max_align, value_type) = atomic_mem_info(sub - 0x10);
                         let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ty);
+                        tc.push_val(value_type);
                     }
                     // Atomic stores
                     0x17..=0x1D => {
-                        let (max_align, ty) = atomic_mem_info(sub - 0x17);
+                        let (max_align, value_type) = atomic_mem_info(sub - 0x17);
                         let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
-                        tc.pop_expect(ty, op_off)?;
+                        tc.pop_expect(value_type, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                     }
                     // Atomic RMW (add, sub, and, or, xor, xchg)
                     0x1E..=0x47 => {
-                        let (max_align, ty) = atomic_mem_info((sub - 0x1E) % 7);
+                        let (max_align, value_type) = atomic_mem_info((sub - 0x1E) % 7);
                         let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
-                        tc.pop_expect(ty, op_off)?;
+                        tc.pop_expect(value_type, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ty);
+                        tc.push_val(value_type);
                     }
                     // Atomic cmpxchg
                     0x48..=0x4E => {
-                        let (max_align, ty) = atomic_mem_info(sub - 0x48);
+                        let (max_align, value_type) = atomic_mem_info(sub - 0x48);
                         let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
-                        tc.pop_expect(ty, op_off)?;
-                        tc.pop_expect(ty, op_off)?;
+                        tc.pop_expect(value_type, op_off)?;
+                        tc.pop_expect(value_type, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ty);
+                        tc.push_val(value_type);
                     }
                     other => {
                         return Err(ValidationError::new(
@@ -2213,7 +2288,7 @@ mod tests {
             results: vec![ValType::I32],
         });
         // Multi-value block type: (i32) -> (i32).
-        let block_sig = sig_i32_to_i32;
+        let block_signature = sig_i32_to_i32;
 
         // Function 0: block(TypeIdx), loop(TypeIdx), if/else, br_if, br_table.
         module.functions.push(DefinedFunction {
@@ -2222,8 +2297,8 @@ mod tests {
             locals: vec![ValType::I32],
             body: vec![
                 Instruction::LocalGet(0),
-                Instruction::Block(BlockType::TypeIdx(block_sig)),
-                Instruction::Loop(BlockType::TypeIdx(block_sig)),
+                Instruction::Block(BlockType::TypeIdx(block_signature)),
+                Instruction::Loop(BlockType::TypeIdx(block_signature)),
                 Instruction::LocalSet(1),
                 Instruction::LocalGet(1),
                 Instruction::If(BlockType::Val(ValType::I32)),
@@ -2272,12 +2347,12 @@ mod tests {
 
         // Case 1: `if (result i32)` without `else` must be rejected.
         let mut bad_if = WasmModule::default();
-        let sig = bad_if.intern_type(FuncType {
+        let signature = bad_if.intern_type(FuncType {
             params: vec![ValType::I32],
             results: vec![ValType::I32],
         });
         bad_if.functions.push(DefinedFunction {
-            type_idx: sig,
+            type_idx: signature,
             name: None,
             locals: Vec::new(),
             body: vec![
@@ -2287,9 +2362,9 @@ mod tests {
                 Instruction::End,
             ],
         });
-        let err = validate_wasm_binary(&bad_if.encode(), &contract)
+        let error = validate_wasm_binary(&bad_if.encode(), &contract)
             .expect_err("if without else producing i32 must fail");
-        assert!(err.message.contains("`if` without `else`"));
+        assert!(error.message.contains("`if` without `else`"));
 
         // Case 2: `br_table` targeting blocks of mismatched result arity must fail.
         let mut bad_br_table = WasmModule::default();
@@ -2326,12 +2401,12 @@ mod tests {
             expected_imports: Vec::new(),
         };
         let mut module = WasmModule::default();
-        let sig = module.intern_type(FuncType {
+        let signature = module.intern_type(FuncType {
             params: Vec::new(),
             results: Vec::new(),
         });
         module.functions.push(DefinedFunction {
-            type_idx: sig,
+            type_idx: signature,
             name: None,
             locals: Vec::new(),
             body: Vec::new(),
@@ -2351,9 +2426,9 @@ mod tests {
             kind: ExportKind::Func,
             index: 0,
         });
-        let err = validate_wasm_binary(&module.encode(), &contract)
+        let error = validate_wasm_binary(&module.encode(), &contract)
             .expect_err("duplicate export name past inline limit must fail");
-        assert!(err.message.contains("duplicate export name `export_07`"));
+        assert!(error.message.contains("duplicate export name `export_07`"));
     }
 
     #[test]
@@ -2375,9 +2450,9 @@ mod tests {
             0x43, 0x00, 0x00, 0x00, 0x00, // f32.const 0.0 (extra value!)
             0x0B, // end
         ];
-        let err = validate_wasm_binary(&bad_global_const, &contract)
+        let error = validate_wasm_binary(&bad_global_const, &contract)
             .expect_err("multi-value const expr pushing f32 after i32 must fail");
-        assert!(err.message.contains("extra value"));
+        assert!(error.message.contains("extra value"));
 
         // Case 2: Type section claiming `p_cnt = 0xFFFF_FFFF` must fail cleanly without OOM.
         let bad_type_param_count: Vec<u8> = vec![
@@ -2424,9 +2499,9 @@ mod tests {
                 Instruction::I32Const(0),
             ],
         });
-        let err = validate_wasm_binary(&mismatch_br_table.encode(), &contract)
+        let error = validate_wasm_binary(&mismatch_br_table.encode(), &contract)
             .expect_err("br_table with same arity but mismatched label types must fail");
-        assert!(err.message.contains("type mismatch"));
+        assert!(error.message.contains("type mismatch"));
 
         // Case 2: Malformed `br_table` claiming u32::MAX labels must fail cleanly without OOM.
         let huge_br_table: Vec<u8> = vec![
@@ -2473,7 +2548,7 @@ mod tests {
                 Instruction::I32Const(0)
             };
             let mut module = WasmModule::default();
-            let func_type = module.intern_type(FuncType {
+            let function_type = module.intern_type(FuncType {
                 params: Vec::new(),
                 results: Vec::new(),
             });
@@ -2486,7 +2561,7 @@ mod tests {
                 },
             });
             module.functions.push(DefinedFunction {
-                type_idx: func_type,
+                type_idx: function_type,
                 name: None,
                 locals: Vec::new(),
                 body: vec![
@@ -2565,7 +2640,7 @@ mod tests {
             ),
         ] {
             let mut invalid_module = WasmModule::default();
-            let func_type = invalid_module.intern_type(FuncType {
+            let function_type = invalid_module.intern_type(FuncType {
                 params: Vec::new(),
                 results: Vec::new(),
             });
@@ -2578,7 +2653,7 @@ mod tests {
                 },
             });
             invalid_module.functions.push(DefinedFunction {
-                type_idx: func_type,
+                type_idx: function_type,
                 name: None,
                 locals: Vec::new(),
                 body,

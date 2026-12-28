@@ -1,7 +1,7 @@
 // Staging sponsor limits and growth admission accounting.
 // An explicit sponsor can restrict entry count independently of storage.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES: u64 = 268435456;
 public const COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT: u64 = 268435456;
@@ -174,7 +174,8 @@ public machine admit_growth(
     add_bytes: u64,
     extent: u64
 ) -> u8 {
-    let outcome: u8 = match state.entries <= U64_MAX - add_entries {
+    let outcome: u8 = match
+    state.entries <= U64_MAX - add_entries {
         true -> {
             let next_entries: u64 = state.entries + add_entries;
             match next_entries > state.limits.maximum_entries {
@@ -195,9 +196,9 @@ public machine admit_growth(
                         false -> STAGING_ARITHMETIC_OVERFLOW
                     }
             }
-        },
-        false -> STAGING_ARITHMETIC_OVERFLOW
-    };
+        }, false -> STAGING_ARITHMETIC_OVERFLOW
+    }
+    ;
     outcome
 }
 
@@ -220,11 +221,11 @@ machine check_no_root_escape(
         let outcome: u64 = match seg_start >= seg_end {
             true -> depth,
             false -> {
-                let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && source[seg_start] == 46u8 {
+                let segment_length: u64 = seg_end - seg_start;
+                match segment_length == 1 && source[seg_start] == 46u8 {
                     true -> depth,
                     false ->
-                        match seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
+                        match segment_length == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
                             true ->
                                 match depth == 0 {
                                     true -> 1000000001u64,
@@ -273,9 +274,9 @@ machine check_no_root_escape(
 // failing closed if `..` attempts to escape `/`), mirroring `normalize_absolute` in `staging.rs`.
 public machine normalize_absolute_posix(
     path: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> PathNormalizeResult
-    ensures result.len <= out.length
+    ensures result.len <= output_bytes.length
 {
     let outcome: PathNormalizeResult = match path.length == 0 {
         true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
@@ -286,11 +287,11 @@ public machine normalize_absolute_posix(
                     match check_no_root_escape(path) {
                         false -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
                         true ->
-                            match out.length == 0 {
+                            match output_bytes.length == 0 {
                                 true -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 },
                                 false -> {
-                                    out[0] = 47u8;
-                                    walk(path, 1, 1, out, 1)
+                                    output_bytes[0] = 47u8;
+                                    walk(path, 1, 1, output_bytes, 1)
                                 }
                             }
                     }
@@ -309,10 +310,10 @@ public machine normalize_absolute_posix(
         let outcome: u64 = match cur_len <= 1 {
             true -> 1,
             false -> {
-                let prev: u64 = cur_len - 1;
-                match buffer[prev] == 47u8 {
-                    true -> prev,
-                    false -> pop_last_segment(buffer, prev)
+                let previous_index: u64 = cur_len - 1;
+                match buffer[previous_index] == 47u8 {
+                    true -> previous_index,
+                    false -> pop_last_segment(buffer, previous_index)
                 }
             }
         };
@@ -353,11 +354,11 @@ public machine normalize_absolute_posix(
         let outcome: PathNormalizeResult = match seg_start >= seg_end {
             true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
             false -> {
-                let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && source[seg_start] == 46u8 {
+                let segment_length: u64 = seg_end - seg_start;
+                match segment_length == 1 && source[seg_start] == 46u8 {
                     true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
                     false ->
-                        match seg_start + 1 < seg_end && seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
+                        match seg_start + 1 < seg_end && segment_length == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
                             true ->
                                 match out_len == 1 {
                                     true -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
@@ -369,7 +370,7 @@ public machine normalize_absolute_posix(
                             false ->
                                 match out_len > 1 {
                                     true ->
-                                        match seg_len <= destination.length && 1 <= destination.length - seg_len && out_len <= destination.length - seg_len - 1 {
+                                        match segment_length <= destination.length && 1 <= destination.length - segment_length && out_len <= destination.length - segment_length - 1 {
                                             true -> {
                                                 destination[out_len] = 47u8;
                                                 let next_len: u64 = copy_seg(source, seg_start, seg_end, destination, out_len + 1);
@@ -378,7 +379,7 @@ public machine normalize_absolute_posix(
                                             false -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
                                         },
                                     false ->
-                                        match seg_len <= destination.length && out_len <= destination.length - seg_len {
+                                        match segment_length <= destination.length && out_len <= destination.length - segment_length {
                                             true -> {
                                                 let next_len: u64 = copy_seg(source, seg_start, seg_end, destination, out_len);
                                                 PathNormalizeResult { status: STAGING_OK, len: next_len }
@@ -449,10 +450,10 @@ machine is_canonical_normalized_posix(
         let outcome: bool8 = match seg_start >= seg_end {
             true -> false,
             false -> {
-                let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && source[seg_start] == 46u8 {
+                let segment_length: u64 = seg_end - seg_start;
+                match segment_length == 1 && source[seg_start] == 46u8 {
                     true -> false,
-                    false -> !(seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8)
+                    false -> !(segment_length == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8)
                 }
             }
         };
@@ -672,9 +673,9 @@ public machine prepare_create_object_open(
     path_account_id: u64,
     entry_exists: bool8,
     initial_extent: u64,
-    writers: @mutable |dyn|::DynamicBuffer<StagingWriterSlot>
+    writers: @mutable |dynamic_buffer|::DynamicBuffer<StagingWriterSlot>
 ) -> StagingPrepareResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = account.writer_count;
     let outcome: StagingPrepareResult = match {
@@ -688,7 +689,7 @@ public machine prepare_create_object_open(
             match prepared.status == STAGING_OK {
                 false -> prepared,
                 true ->
-                    match |dyn|::ensure_len_zeroed_in_place::<StagingWriterSlot>(writers, count + 1u64) {
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<StagingWriterSlot>(writers, count + 1u64) {
                         false -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
                         true -> {
                             $account = next;

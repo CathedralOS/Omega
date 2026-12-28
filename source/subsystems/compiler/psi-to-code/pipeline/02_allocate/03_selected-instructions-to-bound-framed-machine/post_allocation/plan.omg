@@ -1,5 +1,5 @@
 use {post_allocation_machine}/addressing.omg as memory;
-use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg;
 
 // Baseline `PostAllocationMachinePlan` construction: root-digest validation,
 // sorted virtual-register home indexing (`PreparedHomes`), physical operand
@@ -202,20 +202,20 @@ public machine is_homes_sorted(
 
 machine home_order_lt(
     copy_scratch: @[VirtualRegisterHome],
-    left_orig: u64,
-    right_orig: u64
+    left_original: u64,
+    right_original: u64
 ) -> bool8 {
-    let outcome: bool8 = match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+    let outcome: bool8 = match left_original < copy_scratch.length && right_original < copy_scratch.length {
         false -> false,
         true -> {
-            let left_reg: u32 = copy_scratch[left_orig].virtual_register;
-            let right_reg: u32 = copy_scratch[right_orig].virtual_register;
-            match left_reg < right_reg {
+            let left_register: u32 = copy_scratch[left_original].virtual_register;
+            let right_register: u32 = copy_scratch[right_original].virtual_register;
+            match left_register < right_register {
                 true -> true,
                 false ->
-                    match left_reg > right_reg {
+                    match left_register > right_register {
                         true -> false,
-                        false -> left_orig < right_orig
+                        false -> left_original < right_original
                     }
             }
         }
@@ -246,21 +246,21 @@ machine init_home_scratch_loop(
 machine sift_down_home_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[VirtualRegisterHome],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= order_scratch.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match home_order_lt(copy_scratch, order_scratch[left_child], order_scratch[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -268,12 +268,12 @@ machine sift_down_home_order(
                 },
                 false -> left_child
             };
-            match heap_len - best_child < heap_len - root_index && home_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_length - best_child < heap_length - root_index && home_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
                     order_scratch[best_child] = saved;
-                    sift_down_home_order(order_scratch, copy_scratch, heap_len, best_child)
+                    sift_down_home_order(order_scratch, copy_scratch, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -284,18 +284,18 @@ machine sift_down_home_order(
 machine build_home_order_heap(
     order_scratch: @mutable [u64],
     copy_scratch: @[VirtualRegisterHome],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= order_scratch.length && next_root <= heap_len
+    requires heap_length <= order_scratch.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_home_order(order_scratch, copy_scratch, heap_len, root);
-            build_home_order_heap(order_scratch, copy_scratch, heap_len, root)
+            sift_down_home_order(order_scratch, copy_scratch, heap_length, root);
+            build_home_order_heap(order_scratch, copy_scratch, heap_length, root)
         }
     };
 }
@@ -303,15 +303,15 @@ machine build_home_order_heap(
 machine extract_home_order_heap(
     order_scratch: @mutable [u64],
     copy_scratch: @[VirtualRegisterHome],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= order_scratch.length
-    terminates by heap_len
+    requires heap_length <= order_scratch.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
@@ -386,13 +386,13 @@ machine homes_partition_point(
             let half: u64 = span / 2u64;
             match half < span && half <= homes.length - lo {
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lo + half;
                     let remaining: u64 = span - half;
                     match remaining >= 1u64 {
                         true -> {
                             let right_span: u64 = remaining - 1u64;
-                            match homes[mid].virtual_register < target {
-                                true -> homes_partition_point(homes, target, mid + 1u64, right_span),
+                            match homes[midpoint].virtual_register < target {
+                                true -> homes_partition_point(homes, target, midpoint + 1u64, right_span),
                                 false -> homes_partition_point(homes, target, lo, half)
                             }
                         },
@@ -422,9 +422,9 @@ public machine lookup_home_sorted(
             match dense_first {
                 true -> HomeLookupResult { found: true, home: homes[dense] },
                 false -> {
-                    let prev_first: bool8 = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
+                    let previous_first: bool8 = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
                         || homes[dense - 2u64].virtual_register < vreg);
-                    match prev_first {
+                    match previous_first {
                         true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
                         false -> {
                             let index: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
@@ -1046,33 +1046,33 @@ data ResolveOperandsAcc [copy] {
 }
 
 machine resolve_operands_loop(
-    selected_ops: @[SelectedOperandDesc],
+    selected_operands: @[SelectedOperandDesc],
     sorted_homes: @[VirtualRegisterHome],
     views: @[PhysicalViewDesc],
     index: u64,
     read_acc: u64,
     write_acc: u64,
-    out_footprints: @mutable [PhysicalOperandFootprint]
+    output_footprints: @mutable [PhysicalOperandFootprint]
 ) -> ResolveOperandsAcc
-    requires index <= selected_ops.length && selected_ops.length <= out_footprints.length
-    terminates by selected_ops.length - index
+    requires index <= selected_operands.length && selected_operands.length <= output_footprints.length
+    terminates by selected_operands.length - index
 {
-    let selected_outcome: ResolveOperandsAcc = match index < selected_ops.length {
+    let selected_outcome: ResolveOperandsAcc = match index < selected_operands.length {
         true -> {
-            let outcome: OperandResolutionResult = resolve_operand_footprint(selected_ops[index], sorted_homes, views);
+            let outcome: OperandResolutionResult = resolve_operand_footprint(selected_operands[index], sorted_homes, views);
             match outcome.status.error_code != PLAN_OK {
                 true -> ResolveOperandsAcc { status: outcome.status, read_mask: 0u64, write_mask: 0u64 },
                 false -> {
                     let fp: PhysicalOperandFootprint = outcome.footprint;
-                    out_footprints[index] = fp;
+                    output_footprints[index] = fp;
                     resolve_operands_loop(
-                        selected_ops,
+                        selected_operands,
                         sorted_homes,
                         views,
                         index + 1u64,
                         read_acc | fp.read_units_mask,
                         write_acc | fp.write_units_mask,
-                        out_footprints
+                        output_footprints
                     )
                 }
             }
@@ -1103,7 +1103,7 @@ machine empty_built_plan(
 
 public machine build_instruction_plan(
     instruction_id: u32,
-    selected: |ii|::SelectedInstructionKindDesc,
+    selected: |instruction_introspection|::SelectedInstructionKindDesc,
     selected_ops: @[SelectedOperandDesc],
     effect_hdr: InstructionEffectHeader,
     alternatives: @[AlternativeDesc],
@@ -1119,9 +1119,9 @@ public machine build_instruction_plan(
             match |memory|::resolve(selected) {
                 |memory|::Resolution::Invalid -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
                 |memory|::Resolution::Valid { address } -> {
-                    let ops_acc: ResolveOperandsAcc = resolve_operands_loop(selected_ops, sorted_homes, views, 0u64, 0u64, 0u64, out_footprints);
-                    match ops_acc.status.error_code != PLAN_OK {
-                        true -> empty_built_plan(ops_acc.status),
+                    let operands_acc: ResolveOperandsAcc = resolve_operands_loop(selected_ops, sorted_homes, views, 0u64, 0u64, 0u64, out_footprints);
+                    match operands_acc.status.error_code != PLAN_OK {
+                        true -> empty_built_plan(operands_acc.status),
                         false -> {
                             let fp_slice: @[PhysicalOperandFootprint] = @out_footprints[0u64..selected_ops.length];
                             let choice: AlternativeChoiceResult = choose_alternative(instruction_id, fp_slice, alternatives, views);
@@ -1133,8 +1133,8 @@ public machine build_instruction_plan(
                                         chosen_index: choice.chosen_index,
                                         chosen_family: choice.chosen_family,
                                         chosen_variant: choice.chosen_variant,
-                                        unit_uses_mask: effect_hdr.implicit_unit_uses_mask | ops_acc.read_mask,
-                                        unit_defs_mask: effect_hdr.implicit_unit_defs_mask | ops_acc.write_mask,
+                                        unit_uses_mask: effect_hdr.implicit_unit_uses_mask | operands_acc.read_mask,
+                                        unit_defs_mask: effect_hdr.implicit_unit_defs_mask | operands_acc.write_mask,
                                         unit_clobbers_mask: effect_hdr.implicit_unit_clobbers_mask,
                                         address: address
                                     }

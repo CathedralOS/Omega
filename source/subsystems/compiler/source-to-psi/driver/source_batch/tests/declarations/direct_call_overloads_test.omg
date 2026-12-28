@@ -1364,9 +1364,9 @@ public machine test_boundary_receiver_in_a_closed_caller()
         let target: |prepared|::CallTarget = |prepared|::closed_calls_get(@workspace.prepared, 0).target;
         match target {
             |prepared|::CallTarget::Boundary { application } -> {
-                let id: u64 = application as u64;
-                let receiver: u32 = match id > 0 && id <= |types|::MAX_TYPES {
-                    true -> |types|::boundary_applications_get(@workspace.typed, id - 1).receiver,
+                let application_id: u64 = application as u64;
+                let receiver: u32 = match application_id > 0 && application_id <= |types|::MAX_TYPES {
+                    true -> |types|::boundary_applications_get(@workspace.typed, application_id - 1).receiver,
                     false -> {
                         crash Trap;
                     }

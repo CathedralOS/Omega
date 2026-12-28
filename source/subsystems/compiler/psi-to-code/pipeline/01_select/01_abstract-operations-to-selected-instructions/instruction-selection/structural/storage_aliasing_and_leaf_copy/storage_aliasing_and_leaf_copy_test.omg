@@ -1,4 +1,4 @@
-use leaf_copy_lowering.omg as lcl;
+use leaf_copy_lowering.omg;
 use storage_aliasing_and_leaf_copy.omg as aliasing;
 
 public trait StorageAliasingAndLeafCopyTests {
@@ -7,11 +7,11 @@ public trait StorageAliasingAndLeafCopyTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -25,7 +25,7 @@ public machine test_aliasing_facts_and_sole_store()
 {
     let stored: [u64; 4] = [2u64, 5u64, 5u64, 9u64];
     let mutated: [u64; 3] = [1u64, 5u64, 9u64];
-    let mem_home: [u64; 2] = [1u64, 3u64];
+    let memory_home: [u64; 2] = [1u64, 3u64];
     let deferred: [|aliasing|::DeferredLocalEntry; 2] = [
         |aliasing|::DeferredLocalEntry {
             dest_id: 5u64,
@@ -50,9 +50,9 @@ public machine test_aliasing_facts_and_sole_store()
     assert_true(|aliasing|::is_immutable_source(@mutated[..], @deferred[..], 5u64));
     assert_true(!|aliasing|::is_immutable_source(@mutated[..], @deferred[..], 1u64));
 
-    assert_true(|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 4u64));
-    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 3u64));
-    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 5u64));
+    assert_true(|aliasing|::is_fragment_eligible(@mutated[..], @memory_home[..], 4u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @memory_home[..], 3u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @memory_home[..], 5u64));
 
     assert_true(|aliasing|::is_deferred_establish(@deferred[..], 10u64, 5u64));
     assert_true(!|aliasing|::is_deferred_establish(@deferred[..], 11u64, 5u64));
@@ -84,26 +84,26 @@ public machine test_fragment_layouts_and_leaf_copy_strategies()
             byte_size: 8u64
         }
     ];
-    let locs_cross: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 6u64, byte_size: 4u64 }];
+    let locations_cross: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 6u64, byte_size: 4u64 }];
     assert_true(|aliasing|::is_fragment_compatible_call_argument(16u64, false, @locs16[..]));
-    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @locs_cross[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @locations_cross[..]));
     assert_true(|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @locs16[..]));
     assert_true(|aliasing|::is_packed_gpr_return_layout(16u64, @locs16[..]));
 
-    let ptrs: [|aliasing|::PointerBinding; 3] = [
+    let pointers: [|aliasing|::PointerBinding; 3] = [
         |aliasing|::PointerBinding { slot_id: 10u64, register_id: 42u64 },
         |aliasing|::PointerBinding { slot_id: 20u64, register_id: 7u64 },
         |aliasing|::PointerBinding { slot_id: 20u64, register_id: 8u64 }
     ];
-    let p10: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@ptrs[..], 10u64);
+    let p10: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@pointers[..], 10u64);
     assert_true(p10.found && p10.value == 42u64);
-    let p20: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@ptrs[..], 20u64);
+    let p20: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@pointers[..], 20u64);
     assert_true(!p20.found);
 
     assert_true(|aliasing|::can_alias_immutable_copy(false, 8u64, 8u64, 8u64, 24u64, 8u64, true, false, false));
     assert_true(!|aliasing|::can_alias_immutable_copy(false, 4u64, 8u64, 8u64, 24u64, 8u64, true, false, false));
 
-    let frags: [|aliasing|::TransportFragmentEntry; 3] = [
+    let fragments: [|aliasing|::TransportFragmentEntry; 3] = [
         |aliasing|::TransportFragmentEntry {
             slot_id: 7u64,
             byte_offset: 0u64,
@@ -126,8 +126,8 @@ public machine test_fragment_layouts_and_leaf_copy_strategies()
             class_matches: true
         }
     ];
-    assert_true(|aliasing|::validate_contiguous_fragment_coverage(@frags[..], 7u64, 0u64, 12u64));
-    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@frags[..], 7u64, 0u64, 16u64));
+    assert_true(|aliasing|::validate_contiguous_fragment_coverage(@fragments[..], 7u64, 0u64, 12u64));
+    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@fragments[..], 7u64, 0u64, 16u64));
 
     let strat: |aliasing|::LeafCopyStrategy = |aliasing|::select_leaf_copy_strategy(false, false, true, true);
     match strat {
@@ -340,18 +340,18 @@ public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
     assert_true(!|aliasing|::is_deferred_store(@unsorted_deferred[..], 11u64, 5u64, 2u64));
 
     // Empty, partial, and duplicate call-arg / return fragment layouts fail closed.
-    let empty_locs: [|aliasing|::FragmentLocation; 0] = [];
-    let partial_locs: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 0u64, byte_size: 8u64 }];
-    let dup_locs: [|aliasing|::FragmentLocation; 2] = [partial_locs[0u64], partial_locs[0u64]];
-    assert_true(!|aliasing|::is_fragment_compatible_call_argument(8u64, false, @empty_locs[..]));
-    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @partial_locs[..]));
-    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @dup_locs[..]));
-    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 8u64, @empty_locs[..]));
-    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @partial_locs[..]));
-    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @dup_locs[..]));
+    let empty_locations: [|aliasing|::FragmentLocation; 0] = [];
+    let partial_locations: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 0u64, byte_size: 8u64 }];
+    let dup_locations: [|aliasing|::FragmentLocation; 2] = [partial_locations[0u64], partial_locations[0u64]];
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(8u64, false, @empty_locations[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @partial_locations[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @dup_locations[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 8u64, @empty_locations[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @partial_locations[..]));
+    assert_true(!|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @dup_locations[..]));
 
     // Duplicate transport fragments fail closed.
-    let dup_frags: [|aliasing|::TransportFragmentEntry; 2] = [
+    let dup_fragments: [|aliasing|::TransportFragmentEntry; 2] = [
         |aliasing|::TransportFragmentEntry {
             slot_id: 7u64,
             byte_offset: 0u64,
@@ -367,7 +367,7 @@ public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
             class_matches: true
         }
     ];
-    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@dup_frags[..], 7u64, 0u64, 8u64));
+    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@dup_fragments[..], 7u64, 0u64, 8u64));
 
     // Projected same-block leaf copy exceeding source_byte_size fails closed.
     let empty_strides: [u64; 0] = [];
@@ -390,8 +390,8 @@ public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
 }
 
 machine make_base_leaf_copy_input(
-) -> |lcl|::LcLeafCopyInput {
-    |lcl|::LcLeafCopyInput {
+) -> |leaf_copy_lowering|::LcLeafCopyInput {
+    |leaf_copy_lowering|::LcLeafCopyInput {
         operation_id: 100u64,
         work_count: 1u32,
         result_place_id: 20u64,
@@ -412,7 +412,7 @@ machine make_base_leaf_copy_input(
         has_descriptor_value_access: false,
         descriptor_value_access: |aliasing|::StorageAccessKind::Owned,
         has_structural: true,
-        path_kind: |lcl|::LcPathKind::OrdinaryEmpty,
+        path_kind: |leaf_copy_lowering|::LcPathKind::OrdinaryEmpty,
         byte_offset: 0u32,
         shape_byte_size: 16u32,
         shape_alignment: 8u16,
@@ -438,28 +438,28 @@ machine make_base_leaf_copy_input(
 }
 
 machine lc_status_is_ok(
-    slice: |lcl|::LcStatus
+    slice: |leaf_copy_lowering|::LcStatus
 ) -> bool8 {
     transition slice {
-        |lcl|::LcStatus::Ok -> true,
+        |leaf_copy_lowering|::LcStatus::Ok -> true,
         _ -> false
     }
 }
 
 machine lc_status_is_invalid(
-    slice: |lcl|::LcStatus
+    slice: |leaf_copy_lowering|::LcStatus
 ) -> bool8 {
     transition slice {
-        |lcl|::LcStatus::InvalidError -> true,
+        |leaf_copy_lowering|::LcStatus::InvalidError -> true,
         _ -> false
     }
 }
 
 machine lc_status_is_custody(
-    slice: |lcl|::LcStatus
+    slice: |leaf_copy_lowering|::LcStatus
 ) -> bool8 {
     transition slice {
-        |lcl|::LcStatus::CustodyError -> true,
+        |leaf_copy_lowering|::LcStatus::CustodyError -> true,
         _ -> false
     }
 }
@@ -468,92 +468,92 @@ public machine test_leaf_copy_all_five_paths_and_owned_copy()
     satisfies StorageAliasingAndLeafCopyTests::run
     crashes? Trap
 {
-    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+    let empty_index: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
 
     // Path 1: shared_parameter_alias -> 0 insts, 0 local slots, reuses unique pointer 42.
-    mutable insts: [|lcl|::LcEmittedInst; 6];
-    mutable local_slots: [|lcl|::LcLocalSlot; 1];
+    mutable instructions: [|leaf_copy_lowering|::LcEmittedInst; 6];
+    mutable local_slots: [|leaf_copy_lowering|::LcLocalSlot; 1];
     mutable pointers: [|aliasing|::PointerBinding; 4];
     mutable fragments: [|aliasing|::TransportFragmentEntry; 4];
-    mutable owned_copies: [|lcl|::LcOwnedCopy; 1];
-    mutable pending_ops: [|lcl|::LcPendingOperation; 3];
+    mutable owned_copies: [|leaf_copy_lowering|::LcOwnedCopy; 1];
+    mutable pending_operations: [|leaf_copy_lowering|::LcPendingOperation; 3];
     mutable scratch: [|aliasing|::TransportFragmentEntry; 4];
-    mutable st1: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable lc_builder_state_1: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 42u64 };
-    st1.pointer_len = 1u64;
-    mutable in1: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    lc_builder_state_1.pointer_len = 1u64;
+    mutable in1: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     in1.source_is_arrival_param = true;
     in1.source_param_access = |aliasing|::StorageAccessKind::SharedBorrow;
     in1.has_descriptor_value_access = true;
     in1.descriptor_value_access = |aliasing|::StorageAccessKind::SharedBorrow;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in1,
-        @empty_idx[..],
-        @mutable st1,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable lc_builder_state_1,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st1.local_slot_len == 0u64 && st1.inst_len == 0u64 && st1.pointer_len == 2u64 && pointers[1u64].register_id == 42u64);
+    assert_true(lc_builder_state_1.local_slot_len == 0u64 && lc_builder_state_1.inst_len == 0u64 && lc_builder_state_1.pointer_len == 2u64 && pointers[1u64].register_id == 42u64);
 
     // Path 2a: immutable_copy_alias (zero offset) -> 0 insts, records pending_ops, reuses pointer.
-    mutable st2: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable lc_builder_state_2: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 55u64 };
-    st2.pointer_len = 1u64;
-    mutable in2a: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    lc_builder_state_2.pointer_len = 1u64;
+    mutable in2a: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     in2a.is_immutable_result = true;
     in2a.is_immutable_source = true;
     in2a.work_count = 3u32;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in2a,
-        @empty_idx[..],
-        @mutable st2,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable lc_builder_state_2,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st2.local_slot_len == 0u64 && st2.inst_len == 0u64 && st2.pending_op_len == 1u64 && pending_ops[0].operation_id == in2a.operation_id
-        && pending_ops[0].work_count == 3u32);
-    assert_true(st2.pointer_len == 2u64 && pointers[1u64].register_id == 55u64);
+    assert_true(lc_builder_state_2.local_slot_len == 0u64 && lc_builder_state_2.inst_len == 0u64 && lc_builder_state_2.pending_op_len == 1u64
+        && pending_operations[0].operation_id == in2a.operation_id && pending_operations[0].work_count == 3u32);
+    assert_true(lc_builder_state_2.pointer_len == 2u64 && pointers[1u64].register_id == 55u64);
 
     // Path 2b: immutable_copy_alias (non-zero offset 8) -> emits BackingAddress(55, 8).
-    mutable in2b: |lcl|::LcLeafCopyInput = in2a;
+    mutable in2b: |leaf_copy_lowering|::LcLeafCopyInput = in2a;
     in2b.result_place_id = 21u64;
-    in2b.path_kind = |lcl|::LcPathKind::OrdinaryNonEmpty;
+    in2b.path_kind = |leaf_copy_lowering|::LcPathKind::OrdinaryNonEmpty;
     in2b.byte_offset = 8u32;
     in2b.shape_byte_size = 8u32;
     in2b.has_geometry = true;
     in2b.geometry_byte_offset = 8u32;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in2b,
-        @empty_idx[..],
-        @mutable st2,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable lc_builder_state_2,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st2.local_slot_len == 0u64 && st2.inst_len == 1u64 && st2.pointer_len == 3u64);
+    assert_true(lc_builder_state_2.local_slot_len == 0u64 && lc_builder_state_2.inst_len == 1u64 && lc_builder_state_2.pointer_len == 3u64);
     assert_true(
-        match insts[0u64].kind {
-            |lcl|::LcEmittedKind::BackingAddress -> insts[0u64].src_reg == 55u32 && insts[0u64].src_byte_offset == 8u32,
+        match instructions[0u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::BackingAddress -> instructions[0u64].src_reg == 55u32 && instructions[0u64].src_byte_offset == 8u32,
             _ -> false
         }
     );
 
     // Path 3: fragment_copy_alias (unsorted fragments on source -> sorted, validated, cloned to result, 0 slots).
-    mutable st3: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable lc_builder_state_3: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     fragments[0u64] = |aliasing|::TransportFragmentEntry {
         slot_id: 10u64,
         byte_offset: 8u64,
@@ -568,35 +568,35 @@ public machine test_leaf_copy_all_five_paths_and_owned_copy()
         register_id: 60u64,
         class_matches: true
     };
-    st3.fragment_len = 2u64;
-    mutable in3: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    lc_builder_state_3.fragment_len = 2u64;
+    mutable in3: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     in3.is_fragment_eligible = true;
     in3.is_immutable_source = true;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in3,
-        @empty_idx[..],
-        @mutable st3,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable lc_builder_state_3,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st3.local_slot_len == 0u64 && st3.inst_len == 0u64 && st3.pointer_len == 0u64);
-    assert_true(st3.fragment_len == 4u64 && fragments[2u64].slot_id == 20u64 && fragments[2u64].byte_offset == 0u64);
-    assert_true(fragments[3u64].slot_id == 20u64 && fragments[3u64].byte_offset == 8u64 && st3.pending_op_len == 1u64);
+    assert_true(lc_builder_state_3.local_slot_len == 0u64 && lc_builder_state_3.inst_len == 0u64 && lc_builder_state_3.pointer_len == 0u64);
+    assert_true(lc_builder_state_3.fragment_len == 4u64 && fragments[2u64].slot_id == 20u64 && fragments[2u64].byte_offset == 0u64);
+    assert_true(fragments[3u64].slot_id == 20u64 && fragments[3u64].byte_offset == 8u64 && lc_builder_state_3.pending_op_len == 1u64);
 
     // Path 4: same_block_leaf_copy_alias with runtime index -> CrossReference + ScaleIndex + BackingAddress, 0 slots.
-    mutable st4: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    let idx2: [|lcl|::LcRuntimeIndex; 2] = [
-        |lcl|::LcRuntimeIndex { value_id: 70u32, obligation_id: 80u32, stride: 16u32 },
-        |lcl|::LcRuntimeIndex { value_id: 71u32, obligation_id: 81u32, stride: 8u32 }
+    mutable lc_builder_state_4: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    let idx2: [|leaf_copy_lowering|::LcRuntimeIndex; 2] = [
+        |leaf_copy_lowering|::LcRuntimeIndex { value_id: 70u32, obligation_id: 80u32, stride: 16u32 },
+        |leaf_copy_lowering|::LcRuntimeIndex { value_id: 71u32, obligation_id: 81u32, stride: 8u32 }
     ];
-    mutable in4: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    mutable in4: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     in4.is_same_block_unmutated = true;
-    in4.path_kind = |lcl|::LcPathKind::OrdinaryNonEmpty;
+    in4.path_kind = |leaf_copy_lowering|::LcPathKind::OrdinaryNonEmpty;
     in4.byte_offset = 8u32;
     in4.shape_byte_size = 8u32;
     in4.has_geometry = true;
@@ -604,69 +604,69 @@ public machine test_leaf_copy_all_five_paths_and_owned_copy()
     in4.projection_origin_has_pointer = true;
     in4.projection_origin_reg = 90u32;
     in4.cross_ref_consumed_indices = 1u64;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in4,
         @idx2[..],
-        @mutable st4,
-        @mutable insts[..],
+        @mutable lc_builder_state_4,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st4.local_slot_len == 0u64 && st4.inst_len == 3u64 && st4.pointer_len == 1u64);
+    assert_true(lc_builder_state_4.local_slot_len == 0u64 && lc_builder_state_4.inst_len == 3u64 && lc_builder_state_4.pointer_len == 1u64);
     assert_true(
-        match insts[0u64].kind {
-            |lcl|::LcEmittedKind::CrossReference { index } -> index.value_id == 70u32 && index.obligation_id == 80u32 && index.stride == 16u32,
+        match instructions[0u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::CrossReference { index } -> index.value_id == 70u32 && index.obligation_id == 80u32 && index.stride == 16u32,
             _ -> false
         }
     );
     assert_true(
-        match insts[1u64].kind {
-            |lcl|::LcEmittedKind::ScaleIndex { index } -> index.value_id == 71u32 && index.obligation_id == 81u32 && index.stride == 8u32,
+        match instructions[1u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::ScaleIndex { index } -> index.value_id == 71u32 && index.obligation_id == 81u32 && index.stride == 8u32,
             _ -> false
         }
     );
     assert_true(
-        match insts[2u64].kind {
-            |lcl|::LcEmittedKind::BackingAddress -> insts[2u64].src_byte_offset == 8u32,
+        match instructions[2u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::BackingAddress -> instructions[2u64].src_byte_offset == 8u32,
             _ -> false
         }
     );
 
     // Path 5: local-slot fallback on owned arrival parameter -> FrameAddress + CopyBytes + OwnedCopy recorded.
-    mutable st5: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable lc_builder_state_5: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 77u64 };
-    st5.pointer_len = 1u64;
-    mutable in5: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    lc_builder_state_5.pointer_len = 1u64;
+    mutable in5: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     in5.source_is_arrival_param = true;
     in5.source_param_access = |aliasing|::StorageAccessKind::Owned;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
         in5,
-        @empty_idx[..],
-        @mutable st5,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable lc_builder_state_5,
+        @mutable instructions[..],
         @mutable local_slots[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable owned_copies[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st5.local_slot_len == 1u64 && st5.inst_len == 2u64 && st5.owned_copy_len == 1u64);
+    assert_true(lc_builder_state_5.local_slot_len == 1u64 && lc_builder_state_5.inst_len == 2u64 && lc_builder_state_5.owned_copy_len == 1u64);
     assert_true(owned_copies[0u64].inst_start == 1u32 && owned_copies[0u64].inst_end == 2u32 && owned_copies[0u64].source_reg == 77u32);
 }
 
 machine make_base_reseat_input(
-) -> |lcl|::LcReseatInput {
-    |lcl|::LcReseatInput {
+) -> |leaf_copy_lowering|::LcReseatInput {
+    |leaf_copy_lowering|::LcReseatInput {
         operation_id: 200u64,
         work_count: 2u32,
         row_has_result: false,
         streaming: false,
-        dest_root_kind: |lcl|::LcWindowRootKind::OwnedResult,
+        dest_root_kind: |leaf_copy_lowering|::LcWindowRootKind::OwnedResult,
         dest_place_id: 30u64,
         dest_param_access: |aliasing|::StorageAccessKind::MutableBorrow,
         dest_param_declared: true,
@@ -690,100 +690,100 @@ public machine test_reseat_deferred_and_transfer_modes()
     satisfies StorageAliasingAndLeafCopyTests::run
     crashes? Trap
 {
-    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+    let empty_index: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
 
     // Negative twin: SharedBorrow parameter destination fails closed.
-    mutable insts: [|lcl|::LcEmittedInst; 6];
+    mutable instructions: [|leaf_copy_lowering|::LcEmittedInst; 6];
     mutable pointers: [|aliasing|::PointerBinding; 4];
     mutable fragments: [|aliasing|::TransportFragmentEntry; 4];
-    mutable packed_vectors: [|lcl|::LcPackedVectorBinding; 2];
-    mutable pending_ops: [|lcl|::LcPendingOperation; 3];
+    mutable packed_vectors: [|leaf_copy_lowering|::LcPackedVectorBinding; 2];
+    mutable pending_operations: [|leaf_copy_lowering|::LcPendingOperation; 3];
     mutable scratch: [|aliasing|::TransportFragmentEntry; 4];
-    mutable st_err: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    mutable in_bad: |lcl|::LcReseatInput = make_base_reseat_input();
-    in_bad.dest_root_kind = |lcl|::LcWindowRootKind::Parameter;
+    mutable st_error: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable in_bad: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
+    in_bad.dest_root_kind = |leaf_copy_lowering|::LcWindowRootKind::Parameter;
     in_bad.dest_param_access = |aliasing|::StorageAccessKind::SharedBorrow;
-    assert_true(lc_status_is_invalid(|lcl|::emit_reseat(
+    assert_true(lc_status_is_invalid(|leaf_copy_lowering|::emit_reseat(
         in_bad,
-        @empty_idx[..],
-        @mutable st_err,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable st_error,
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
 
     // Zero-size reseat elides with pending_ops.
-    mutable in_zero: |lcl|::LcReseatInput = make_base_reseat_input();
+    mutable in_zero: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
     in_zero.shape_byte_size = 0u32;
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
         in_zero,
-        @empty_idx[..],
-        @mutable st_err,
-        @mutable insts[..],
+        @empty_index[..],
+        @mutable st_error,
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st_err.inst_len == 0u64 && st_err.pending_op_len == 1u64);
+    assert_true(st_error.inst_len == 0u64 && st_error.pending_op_len == 1u64);
 
     // Deferred store: pointer forward, duplicate-pointer fail-closed, fragment forward, packed-vector forward.
-    mutable st_def: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable st_definition: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 40u64 };
-    st_def.pointer_len = 1u64;
-    mutable in_def: |lcl|::LcReseatInput = make_base_reseat_input();
-    in_def.is_deferred_store = true;
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
-        in_def,
-        @empty_idx[..],
-        @mutable st_def,
-        @mutable insts[..],
+    st_definition.pointer_len = 1u64;
+    mutable in_definition: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
+    in_definition.is_deferred_store = true;
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
+        in_definition,
+        @empty_index[..],
+        @mutable st_definition,
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
-    assert_true(st_def.pointer_len == 2u64 && pointers[1u64].slot_id == 30u64 && pointers[1u64].register_id == 40u64);
+    assert_true(st_definition.pointer_len == 2u64 && pointers[1u64].slot_id == 30u64 && pointers[1u64].register_id == 40u64);
 
     // Duplicate pointer on value_place_id fails closed on deferred store.
     pointers[2u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 41u64 };
-    st_def.pointer_len = 3u64;
-    assert_true(lc_status_is_invalid(|lcl|::emit_reseat(
-        in_def,
-        @empty_idx[..],
-        @mutable st_def,
-        @mutable insts[..],
+    st_definition.pointer_len = 3u64;
+    assert_true(lc_status_is_invalid(|leaf_copy_lowering|::emit_reseat(
+        in_definition,
+        @empty_index[..],
+        @mutable st_definition,
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
 
     // Deferred store: packed_vector forward when no pointer/fragments match.
-    mutable st_pv: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    packed_vectors[0u64] = |lcl|::LcPackedVectorBinding { place_id: 10u64, vreg: 91u32, byte_size: 16u32 };
+    mutable st_pv: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    packed_vectors[0u64] = |leaf_copy_lowering|::LcPackedVectorBinding { place_id: 10u64, vreg: 91u32, byte_size: 16u32 };
     st_pv.packed_vector_len = 1u64;
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
-        in_def,
-        @empty_idx[..],
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
+        in_definition,
+        @empty_index[..],
         @mutable st_pv,
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
     assert_true(st_pv.packed_vector_len == 2u64 && packed_vectors[1u64].place_id == 30u64 && packed_vectors[1u64].vreg == 91u32);
 
     // Non-deferred streaming bulk copy vs regular CopyBytes vs FragmentCopy.
-    mutable st_tx: |lcl|::LcBuilderState = |lcl|::LcBuilderState {
+    mutable st_tx: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState {
         has_streaming_copy_key: true,
         next_reg: 200u32,
         next_slot: 1u32,
@@ -791,28 +791,28 @@ public machine test_reseat_deferred_and_transfer_modes()
     };
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 10u64, register_id: 50u64 };
     st_tx.pointer_len = 1u64;
-    mutable in_stream: |lcl|::LcReseatInput = make_base_reseat_input();
+    mutable in_stream: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
     in_stream.streaming = true;
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
         in_stream,
-        @empty_idx[..],
+        @empty_index[..],
         @mutable st_tx,
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
     assert_true(
-        st_tx.inst_len == 1u64 && match insts[0u64].kind {
-            |lcl|::LcEmittedKind::StreamingBulkCopy -> insts[0u64].src_reg == 50u32 && insts[0u64].dst_reg == 88u32,
+        st_tx.inst_len == 1u64 && match instructions[0u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::StreamingBulkCopy -> instructions[0u64].src_reg == 50u32 && instructions[0u64].dst_reg == 88u32,
             _ -> false
         }
     );
 
     // FragmentCopy mode when value_place_id has no home pointer (only fragments).
-    mutable st_fc: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable st_fc: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     fragments[0u64] = |aliasing|::TransportFragmentEntry {
         slot_id: 10u64,
         byte_offset: 8u64,
@@ -828,29 +828,29 @@ public machine test_reseat_deferred_and_transfer_modes()
         class_matches: true
     };
     st_fc.fragment_len = 2u64;
-    let in_fc: |lcl|::LcReseatInput = make_base_reseat_input();
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
+    let in_fc: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
         in_fc,
-        @empty_idx[..],
+        @empty_index[..],
         @mutable st_fc,
-        @mutable insts[..],
+        @mutable instructions[..],
         @mutable pointers[..],
         @mutable fragments[..],
         @mutable packed_vectors[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
     // 2 fragments -> 2 x (WriteFootprint + AggregateStore) = 4 instructions, sorted by offset 0 then 8.
     assert_true(st_fc.inst_len == 4u64 && st_fc.pending_op_len == 2u64);
     assert_true(
-        match insts[1u64].kind {
-            |lcl|::LcEmittedKind::AggregateStore -> insts[1u64].src_reg == 61u32 && insts[1u64].dst_byte_offset == 0u32,
+        match instructions[1u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::AggregateStore -> instructions[1u64].src_reg == 61u32 && instructions[1u64].dst_byte_offset == 0u32,
             _ -> false
         }
     );
     assert_true(
-        match insts[3u64].kind {
-            |lcl|::LcEmittedKind::AggregateStore -> insts[3u64].src_reg == 62u32 && insts[3u64].dst_byte_offset == 8u32,
+        match instructions[3u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::AggregateStore -> instructions[3u64].src_reg == 62u32 && instructions[3u64].dst_byte_offset == 8u32,
             _ -> false
         }
     );
@@ -860,15 +860,15 @@ public machine test_project_and_copy_operand_and_fragments_fail_closed()
     satisfies StorageAliasingAndLeafCopyTests::run
     crashes? Trap
 {
-    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
-    let dst_end: |lcl|::LcCopyEnd = |lcl|::LcCopyEnd {
+    let empty_index: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
+    let destination_end: |leaf_copy_lowering|::LcCopyEnd = |leaf_copy_lowering|::LcCopyEnd {
         place_id: 40u64,
         pointer_reg: 99u32,
         byte_offset: 16u32,
         index_start: 0u64,
         index_count: 0u64
     };
-    mutable op_in: |lcl|::LcOperandInput = |lcl|::LcOperandInput {
+    mutable operand_in: |leaf_copy_lowering|::LcOperandInput = |leaf_copy_lowering|::LcOperandInput {
         operation_id: 300u64,
         work_count: 1u32,
         argument_place_id: 12u64,
@@ -889,49 +889,50 @@ public machine test_project_and_copy_operand_and_fragments_fail_closed()
     };
 
     // Negative twin: non-owned argument fails closed with CustodyError.
-    mutable insts: [|lcl|::LcEmittedInst; 6];
+    mutable instructions: [|leaf_copy_lowering|::LcEmittedInst; 6];
     mutable pointers: [|aliasing|::PointerBinding; 4];
     mutable fragments: [|aliasing|::TransportFragmentEntry; 4];
-    mutable pending_ops: [|lcl|::LcPendingOperation; 3];
+    mutable pending_operations: [|leaf_copy_lowering|::LcPendingOperation; 3];
     mutable scratch: [|aliasing|::TransportFragmentEntry; 4];
-    mutable st: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    op_in.argument_access = |aliasing|::StorageAccessKind::SharedBorrow;
-    assert_true(lc_status_is_custody(|lcl|::emit_copy_operand(
-        op_in,
-        @empty_idx[..],
-        dst_end,
-        @mutable st,
-        @mutable insts[..],
+    mutable builder_state: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    operand_in.argument_access = |aliasing|::StorageAccessKind::SharedBorrow;
+    assert_true(lc_status_is_custody(|leaf_copy_lowering|::emit_copy_operand(
+        operand_in,
+        @empty_index[..],
+        destination_end,
+        @mutable builder_state,
+        @mutable instructions[..],
         @pointers[..],
         @fragments[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
 
     // Positive: owned pointer-backed operand emits CopyBytes.
-    op_in.argument_access = |aliasing|::StorageAccessKind::Owned;
+    operand_in.argument_access = |aliasing|::StorageAccessKind::Owned;
     pointers[0u64] = |aliasing|::PointerBinding { slot_id: 12u64, register_id: 75u64 };
-    st.pointer_len = 1u64;
-    assert_true(lc_status_is_ok(|lcl|::emit_copy_operand(
-        op_in,
-        @empty_idx[..],
-        dst_end,
-        @mutable st,
-        @mutable insts[..],
+    builder_state.pointer_len = 1u64;
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_copy_operand(
+        operand_in,
+        @empty_index[..],
+        destination_end,
+        @mutable builder_state,
+        @mutable instructions[..],
         @pointers[..],
         @fragments[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
     assert_true(
-        st.inst_len == 1u64 && match insts[0u64].kind {
-            |lcl|::LcEmittedKind::CopyBytes -> insts[0u64].src_reg == 75u32 && insts[0u64].dst_reg == 99u32 && insts[0u64].dst_byte_offset == 16u32,
+        builder_state.inst_len == 1u64 && match instructions[0u64].kind {
+            |leaf_copy_lowering|::LcEmittedKind::CopyBytes ->
+                instructions[0u64].src_reg == 75u32 && instructions[0u64].dst_reg == 99u32 && instructions[0u64].dst_byte_offset == 16u32,
             _ -> false
         }
     );
 
     // Negative twin: fragment gap fails closed with InvalidError.
-    mutable st_gap: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable st_gap: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
     fragments[0u64] = |aliasing|::TransportFragmentEntry {
         slot_id: 12u64,
         byte_offset: 0u64,
@@ -940,15 +941,15 @@ public machine test_project_and_copy_operand_and_fragments_fail_closed()
         class_matches: true
     };
     st_gap.fragment_len = 1u64;
-    assert_true(lc_status_is_invalid(|lcl|::emit_copy_operand(
-        op_in,
-        @empty_idx[..],
-        dst_end,
+    assert_true(lc_status_is_invalid(|leaf_copy_lowering|::emit_copy_operand(
+        operand_in,
+        @empty_index[..],
+        destination_end,
         @mutable st_gap,
-        @mutable insts[..],
+        @mutable instructions[..],
         @pointers[..],
         @fragments[..],
-        @mutable pending_ops[..],
+        @mutable pending_operations[..],
         @mutable scratch[..]
     )));
 }
@@ -963,20 +964,20 @@ public machine test_sorted_membership()
 }
 
 machine lc_status_is_capacity(
-    slice: |lcl|::LcStatus
+    slice: |leaf_copy_lowering|::LcStatus
 ) -> bool8 {
     transition slice {
-        |lcl|::LcStatus::CapacityError -> true,
+        |leaf_copy_lowering|::LcStatus::CapacityError -> true,
         _ -> false
     }
 }
 
 machine fill_reverse_fragments_40(
-    frags: @mutable [|aliasing|::TransportFragmentEntry],
+    fragments: @mutable [|aliasing|::TransportFragmentEntry],
     place_id: u64,
     index: u64
 )
-    requires frags.length >= 40u64 && index <= 40u64
+    requires fragments.length >= 40u64 && index <= 40u64
     terminates by 40u64 - index
 {
     match index < 40u64 {
@@ -984,20 +985,20 @@ machine fill_reverse_fragments_40(
         true -> {
             // Insert in reverse byte_offset order (39*8 down to 0) to stress heapsort + 40-fragment contiguous coverage (> former 32 cap).
             let rev: u64 = 39u64 - index;
-            frags[index] = |aliasing|::TransportFragmentEntry {
+            fragments[index] = |aliasing|::TransportFragmentEntry {
                 slot_id: place_id,
                 byte_offset: rev * 8u64,
                 byte_size: 8u64,
                 register_id: 500u64 + rev,
                 class_matches: true
             };
-            fill_reverse_fragments_40(frags, place_id, index + 1u64)
+            fill_reverse_fragments_40(fragments, place_id, index + 1u64)
         }
     };
 }
 
 machine fill_runtime_indices_40(
-    indices: @mutable [|lcl|::LcRuntimeIndex],
+    indices: @mutable [|leaf_copy_lowering|::LcRuntimeIndex],
     index: u64
 )
     requires indices.length == 40u64 && index <= 40u64
@@ -1006,7 +1007,7 @@ machine fill_runtime_indices_40(
     match index < 40u64 {
         false -> {},
         true -> {
-            indices[index] = |lcl|::LcRuntimeIndex {
+            indices[index] = |leaf_copy_lowering|::LcRuntimeIndex {
                 value_id: 100u32 + (index as u32),
                 obligation_id: 200u32 + (index as u32),
                 stride: 8u32
@@ -1017,15 +1018,15 @@ machine fill_runtime_indices_40(
 }
 
 machine emit_local_slot_copies_20(
-    base_input: |lcl|::LcLeafCopyInput,
-    empty_idx: @[|lcl|::LcRuntimeIndex],
-    hdr: @mutable |lcl|::LcBuilderState,
-    insts: @mutable [|lcl|::LcEmittedInst],
-    local_slots: @mutable [|lcl|::LcLocalSlot],
+    base_input: |leaf_copy_lowering|::LcLeafCopyInput,
+    empty_index: @[|leaf_copy_lowering|::LcRuntimeIndex],
+    hdr: @mutable |leaf_copy_lowering|::LcBuilderState,
+    instructions: @mutable [|leaf_copy_lowering|::LcEmittedInst],
+    local_slots: @mutable [|leaf_copy_lowering|::LcLocalSlot],
     pointers: @mutable [|aliasing|::PointerBinding],
     fragments: @mutable [|aliasing|::TransportFragmentEntry],
-    owned_copies: @mutable [|lcl|::LcOwnedCopy],
-    pending_ops: @mutable [|lcl|::LcPendingOperation],
+    owned_copies: @mutable [|leaf_copy_lowering|::LcOwnedCopy],
+    pending_operations: @mutable [|leaf_copy_lowering|::LcPendingOperation],
     scratch: @mutable [|aliasing|::TransportFragmentEntry],
     index: u64
 ) -> bool8
@@ -1035,7 +1036,7 @@ machine emit_local_slot_copies_20(
     let outcome: bool8 = match index < 20u64 {
         false -> true,
         true -> {
-            mutable in_row: |lcl|::LcLeafCopyInput = base_input;
+            mutable in_row: |leaf_copy_lowering|::LcLeafCopyInput = base_input;
             in_row.operation_id = 7000u64 + index;
             in_row.result_place_id = 8000u64 + index;
             in_row.is_immutable_result = false;
@@ -1045,20 +1046,31 @@ machine emit_local_slot_copies_20(
             in_row.source_is_arrival_param = true;
             in_row.source_param_access = |aliasing|::StorageAccessKind::Owned;
             in_row.source_param_type_id = in_row.result_type_id;
-            let st: |lcl|::LcStatus = |lcl|::emit_leaf_copy(in_row, empty_idx, hdr, insts, local_slots, pointers, fragments, owned_copies, pending_ops, scratch);
-            match lc_status_is_ok(st) {
+            let status: |leaf_copy_lowering|::LcStatus = |leaf_copy_lowering|::emit_leaf_copy(
+                in_row,
+                empty_index,
+                hdr,
+                instructions,
+                local_slots,
+                pointers,
+                fragments,
+                owned_copies,
+                pending_operations,
+                scratch
+            );
+            match lc_status_is_ok(status) {
                 false -> false,
                 true ->
                     emit_local_slot_copies_20(
                         base_input,
-                        empty_idx,
+                        empty_index,
                         hdr,
-                        insts,
+                        instructions,
                         local_slots,
                         pointers,
                         fragments,
                         owned_copies,
-                        pending_ops,
+                        pending_operations,
                         scratch,
                         index + 1u64
                     )
@@ -1072,158 +1084,158 @@ public machine test_unbounded_leaf_copy_lowering_and_capacity_fail_closed()
     satisfies StorageAliasingAndLeafCopyTests::run
     crashes? Trap
 {
-    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+    let empty_index: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
     mutable scratch: [|aliasing|::TransportFragmentEntry; 64];
 
     // 1. emit_copy_from_fragments with 40 reverse-ordered fragments (> former 32 cap),
     //    emitting 80 instructions (> former 64 insts cap) and 40 pending_ops (> former 32 cap).
-    mutable hdr_cf: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    mutable insts_cf: [|lcl|::LcEmittedInst; 128];
-    mutable frags_cf: [|aliasing|::TransportFragmentEntry; 128];
-    mutable pending_ops_cf: [|lcl|::LcPendingOperation; 64];
-    fill_reverse_fragments_40(@mutable frags_cf[..], 10u64, 0u64);
-    hdr_cf.fragment_len = 40u64;
+    mutable header_cf: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable instructions_cf: [|leaf_copy_lowering|::LcEmittedInst; 128];
+    mutable fragments_cf: [|aliasing|::TransportFragmentEntry; 128];
+    mutable pending_operations_cf: [|leaf_copy_lowering|::LcPendingOperation; 64];
+    fill_reverse_fragments_40(@mutable fragments_cf[..], 10u64, 0u64);
+    header_cf.fragment_len = 40u64;
 
-    let dst_end: |lcl|::LcCopyEnd = |lcl|::LcCopyEnd {
+    let destination_end: |leaf_copy_lowering|::LcCopyEnd = |leaf_copy_lowering|::LcCopyEnd {
         place_id: 99u64,
         pointer_reg: 77u32,
         byte_offset: 0u32,
         index_start: 0u64,
         index_count: 0u64
     };
-    assert_true(lc_status_is_ok(|lcl|::emit_copy_from_fragments(
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_copy_from_fragments(
         500u64,
         10u64,
-        dst_end,
+        destination_end,
         0u32,
         320u32,
         0u64,
-        @mutable hdr_cf,
-        @mutable insts_cf[..],
-        @frags_cf[..],
-        @mutable pending_ops_cf[..],
+        @mutable header_cf,
+        @mutable instructions_cf[..],
+        @fragments_cf[..],
+        @mutable pending_operations_cf[..],
         @mutable scratch[..]
     )));
-    assert_true(hdr_cf.inst_len == 80u64 && hdr_cf.pending_op_len == 40u64);
-    assert_true(insts_cf[1u64].src_reg == 500u32 && insts_cf[1u64].dst_byte_offset == 0u32);
-    assert_true(insts_cf[79u64].src_reg == 539u32 && insts_cf[79u64].dst_byte_offset == 312u32);
+    assert_true(header_cf.inst_len == 80u64 && header_cf.pending_op_len == 40u64);
+    assert_true(instructions_cf[1u64].src_reg == 500u32 && instructions_cf[1u64].dst_byte_offset == 0u32);
+    assert_true(instructions_cf[79u64].src_reg == 539u32 && instructions_cf[79u64].dst_byte_offset == 312u32);
 
     // Negative twin 1: undersized collected_scratch (8 slots) fails closed with CapacityError.
     mutable tiny_scratch: [|aliasing|::TransportFragmentEntry; 8];
-    mutable hdr_cf_ovf: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    hdr_cf_ovf.fragment_len = 40u64;
-    assert_true(lc_status_is_capacity(|lcl|::emit_copy_from_fragments(
+    mutable header_cf_ovf: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    header_cf_ovf.fragment_len = 40u64;
+    assert_true(lc_status_is_capacity(|leaf_copy_lowering|::emit_copy_from_fragments(
         500u64,
         10u64,
-        dst_end,
+        destination_end,
         0u32,
         320u32,
         0u64,
-        @mutable hdr_cf_ovf,
-        @mutable insts_cf[..],
-        @frags_cf[..],
-        @mutable pending_ops_cf[..],
+        @mutable header_cf_ovf,
+        @mutable instructions_cf[..],
+        @fragments_cf[..],
+        @mutable pending_operations_cf[..],
         @mutable tiny_scratch[..]
     )));
 
     // 2. emit_leaf_copy: fragment_copy_alias clones 40 fragments -> 80 fragments (> former 32 cap),
     //    then 20 local-slot owned copies (> former 16 local_slots & owned_copies cap).
-    mutable hdr_lc: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    mutable insts_lc: [|lcl|::LcEmittedInst; 128];
-    mutable slots_lc: [|lcl|::LcLocalSlot; 32];
-    mutable ptrs_lc: [|aliasing|::PointerBinding; 64];
-    mutable frags_lc: [|aliasing|::TransportFragmentEntry; 128];
-    mutable owned_lc: [|lcl|::LcOwnedCopy; 32];
-    mutable p_ops_lc: [|lcl|::LcPendingOperation; 64];
+    mutable header_lc: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable instructions_lc: [|leaf_copy_lowering|::LcEmittedInst; 128];
+    mutable slots_lc: [|leaf_copy_lowering|::LcLocalSlot; 32];
+    mutable pointers_lc: [|aliasing|::PointerBinding; 64];
+    mutable fragments_lc: [|aliasing|::TransportFragmentEntry; 128];
+    mutable owned_lc: [|leaf_copy_lowering|::LcOwnedCopy; 32];
+    mutable p_operations_lc: [|leaf_copy_lowering|::LcPendingOperation; 64];
 
-    fill_reverse_fragments_40(@mutable frags_lc[..], 10u64, 0u64);
-    hdr_lc.fragment_len = 40u64;
+    fill_reverse_fragments_40(@mutable fragments_lc[..], 10u64, 0u64);
+    header_lc.fragment_len = 40u64;
 
-    mutable frag_copy_in: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
-    frag_copy_in.source_place_id = 10u64;
-    frag_copy_in.result_place_id = 20u64;
-    frag_copy_in.shape_byte_size = 320u32;
-    frag_copy_in.is_immutable_result = false;
-    frag_copy_in.is_immutable_source = true;
-    frag_copy_in.is_fragment_eligible = true;
-    assert_true(lc_status_is_ok(|lcl|::emit_leaf_copy(
-        frag_copy_in,
-        @empty_idx[..],
-        @mutable hdr_lc,
-        @mutable insts_lc[..],
+    mutable fragment_copy_in: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
+    fragment_copy_in.source_place_id = 10u64;
+    fragment_copy_in.result_place_id = 20u64;
+    fragment_copy_in.shape_byte_size = 320u32;
+    fragment_copy_in.is_immutable_result = false;
+    fragment_copy_in.is_immutable_source = true;
+    fragment_copy_in.is_fragment_eligible = true;
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_leaf_copy(
+        fragment_copy_in,
+        @empty_index[..],
+        @mutable header_lc,
+        @mutable instructions_lc[..],
         @mutable slots_lc[..],
-        @mutable ptrs_lc[..],
-        @mutable frags_lc[..],
+        @mutable pointers_lc[..],
+        @mutable fragments_lc[..],
         @mutable owned_lc[..],
-        @mutable p_ops_lc[..],
+        @mutable p_operations_lc[..],
         @mutable scratch[..]
     )));
-    assert_true(hdr_lc.fragment_len == 80u64 && hdr_lc.pending_op_len == 1u64);
-    assert_true(frags_lc[79u64].slot_id == 20u64 && frags_lc[79u64].byte_offset == 312u64);
+    assert_true(header_lc.fragment_len == 80u64 && header_lc.pending_op_len == 1u64);
+    assert_true(fragments_lc[79u64].slot_id == 20u64 && fragments_lc[79u64].byte_offset == 312u64);
 
     // Negative twin 2: fragment_copy_alias with undersized scratch fails closed with CapacityError.
-    assert_true(lc_status_is_capacity(|lcl|::emit_leaf_copy(
-        frag_copy_in,
-        @empty_idx[..],
-        @mutable hdr_lc,
-        @mutable insts_lc[..],
+    assert_true(lc_status_is_capacity(|leaf_copy_lowering|::emit_leaf_copy(
+        fragment_copy_in,
+        @empty_index[..],
+        @mutable header_lc,
+        @mutable instructions_lc[..],
         @mutable slots_lc[..],
-        @mutable ptrs_lc[..],
-        @mutable frags_lc[..],
+        @mutable pointers_lc[..],
+        @mutable fragments_lc[..],
         @mutable owned_lc[..],
-        @mutable p_ops_lc[..],
+        @mutable p_operations_lc[..],
         @mutable tiny_scratch[..]
     )));
 
     // 20 local-slot owned copies (> former 16 local_slots & owned_copies cap).
-    ptrs_lc[0u64] = |aliasing|::PointerBinding { slot_id: 50u64, register_id: 88u64 };
-    hdr_lc.pointer_len = 1u64;
-    mutable local_base: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    pointers_lc[0u64] = |aliasing|::PointerBinding { slot_id: 50u64, register_id: 88u64 };
+    header_lc.pointer_len = 1u64;
+    mutable local_base: |leaf_copy_lowering|::LcLeafCopyInput = make_base_leaf_copy_input();
     local_base.source_place_id = 50u64;
     assert_true(emit_local_slot_copies_20(
         local_base,
-        @empty_idx[..],
-        @mutable hdr_lc,
-        @mutable insts_lc[..],
+        @empty_index[..],
+        @mutable header_lc,
+        @mutable instructions_lc[..],
         @mutable slots_lc[..],
-        @mutable ptrs_lc[..],
-        @mutable frags_lc[..],
+        @mutable pointers_lc[..],
+        @mutable fragments_lc[..],
         @mutable owned_lc[..],
-        @mutable p_ops_lc[..],
+        @mutable p_operations_lc[..],
         @mutable scratch[..],
         0u64
     ));
-    assert_true(hdr_lc.local_slot_len == 20u64 && hdr_lc.owned_copy_len == 20u64 && hdr_lc.pointer_len == 21u64);
+    assert_true(header_lc.local_slot_len == 20u64 && header_lc.owned_copy_len == 20u64 && header_lc.pointer_len == 21u64);
 
     // 3. emit_reseat: deferred fragment forwarding of 40 fragments -> 120 fragments (> former 32 cap).
-    mutable reseat_in: |lcl|::LcReseatInput = make_base_reseat_input();
+    mutable reseat_in: |leaf_copy_lowering|::LcReseatInput = make_base_reseat_input();
     reseat_in.is_deferred_store = true;
     reseat_in.value_place_id = 20u64;
     reseat_in.dest_place_id = 30u64;
-    mutable packed_vecs: [|lcl|::LcPackedVectorBinding; 32];
-    assert_true(lc_status_is_ok(|lcl|::emit_reseat(
+    mutable packed_vecs: [|leaf_copy_lowering|::LcPackedVectorBinding; 32];
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_reseat(
         reseat_in,
-        @empty_idx[..],
-        @mutable hdr_lc,
-        @mutable insts_lc[..],
-        @mutable ptrs_lc[..],
-        @mutable frags_lc[..],
+        @empty_index[..],
+        @mutable header_lc,
+        @mutable instructions_lc[..],
+        @mutable pointers_lc[..],
+        @mutable fragments_lc[..],
         @mutable packed_vecs[..],
-        @mutable p_ops_lc[..],
+        @mutable p_operations_lc[..],
         @mutable scratch[..]
     )));
-    assert_true(hdr_lc.fragment_len == 120u64);
-    assert_true(frags_lc[119u64].slot_id == 30u64 && frags_lc[119u64].byte_offset == 312u64);
+    assert_true(header_lc.fragment_len == 120u64);
+    assert_true(fragments_lc[119u64].slot_id == 30u64 && fragments_lc[119u64].byte_offset == 312u64);
 
     // 4. emit_project_operand & emit_copy_operand with 40 runtime indices (> former 32/64 caps).
-    mutable indices40: [|lcl|::LcRuntimeIndex; 40];
+    mutable indices40: [|leaf_copy_lowering|::LcRuntimeIndex; 40];
     fill_runtime_indices_40(@mutable indices40[..], 0u64);
-    mutable hdr_op: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
-    mutable insts_op: [|lcl|::LcEmittedInst; 128];
-    mutable ptrs_op: [|aliasing|::PointerBinding; 8];
-    ptrs_op[0u64] = |aliasing|::PointerBinding { slot_id: 12u64, register_id: 75u64 };
-    hdr_op.pointer_len = 1u64;
-    let op_in: |lcl|::LcOperandInput = |lcl|::LcOperandInput {
+    mutable header_operation: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+    mutable instructions_operation: [|leaf_copy_lowering|::LcEmittedInst; 128];
+    mutable pointers_operation: [|aliasing|::PointerBinding; 8];
+    pointers_operation[0u64] = |aliasing|::PointerBinding { slot_id: 12u64, register_id: 75u64 };
+    header_operation.pointer_len = 1u64;
+    let operand_in: |leaf_copy_lowering|::LcOperandInput = |leaf_copy_lowering|::LcOperandInput {
         operation_id: 900u64,
         work_count: 1u32,
         argument_place_id: 12u64,
@@ -1242,26 +1254,44 @@ public machine test_unbounded_leaf_copy_lowering_and_capacity_fail_closed()
         projection_origin_emits: false,
         cross_ref_consumed_indices: 10u64
     };
-    mutable full: |lcl|::LcBuilderState = |lcl|::LcBuilderState { next_reg: 4294967295u32, pointer_len: 1u64, .. };
-    let exhausted: |lcl|::LcProjectedOperand = |lcl|::emit_project_operand(op_in, @indices40[..], @mutable full, @mutable insts_op[..], @ptrs_op[..]);
-    assert_true(lc_status_is_capacity(exhausted.status) && full.inst_len == 0 && full.next_reg == 4294967295u32);
-    let short: |lcl|::LcProjectedOperand = |lcl|::emit_project_operand(op_in, @indices40[..], @mutable hdr_op, @mutable insts_op[..0], @ptrs_op[..]);
-    assert_true(lc_status_is_capacity(short.status) && hdr_op.inst_len == 0 && hdr_op.next_reg == 200u32);
-    let proj: |lcl|::LcProjectedOperand = |lcl|::emit_project_operand(op_in, @indices40[..], @mutable hdr_op, @mutable insts_op[..], @ptrs_op[..]);
-    assert_true(lc_status_is_ok(proj.status) && proj.has_pointer && hdr_op.inst_len == 40u64);
-    assert_true(lc_status_is_ok(|lcl|::emit_copy_operand(
-        op_in,
+    mutable full: |leaf_copy_lowering|::LcBuilderState = |leaf_copy_lowering|::LcBuilderState { next_reg: 4294967295u32, pointer_len: 1u64, .. };
+    let exhausted: |leaf_copy_lowering|::LcProjectedOperand = |leaf_copy_lowering|::emit_project_operand(
+        operand_in,
         @indices40[..],
-        dst_end,
-        @mutable hdr_op,
-        @mutable insts_op[..],
-        @ptrs_op[..],
-        @frags_cf[..],
-        @mutable pending_ops_cf[..],
+        @mutable full,
+        @mutable instructions_operation[..],
+        @pointers_operation[..]
+    );
+    assert_true(lc_status_is_capacity(exhausted.status) && full.inst_len == 0 && full.next_reg == 4294967295u32);
+    let short: |leaf_copy_lowering|::LcProjectedOperand = |leaf_copy_lowering|::emit_project_operand(
+        operand_in,
+        @indices40[..],
+        @mutable header_operation,
+        @mutable instructions_operation[..0],
+        @pointers_operation[..]
+    );
+    assert_true(lc_status_is_capacity(short.status) && header_operation.inst_len == 0 && header_operation.next_reg == 200u32);
+    let proj: |leaf_copy_lowering|::LcProjectedOperand = |leaf_copy_lowering|::emit_project_operand(
+        operand_in,
+        @indices40[..],
+        @mutable header_operation,
+        @mutable instructions_operation[..],
+        @pointers_operation[..]
+    );
+    assert_true(lc_status_is_ok(proj.status) && proj.has_pointer && header_operation.inst_len == 40u64);
+    assert_true(lc_status_is_ok(|leaf_copy_lowering|::emit_copy_operand(
+        operand_in,
+        @indices40[..],
+        destination_end,
+        @mutable header_operation,
+        @mutable instructions_operation[..],
+        @pointers_operation[..],
+        @fragments_cf[..],
+        @mutable pending_operations_cf[..],
         @mutable scratch[..]
     )));
     // 40 from first project + 40 from copy's project + 1 CopyBytes = 81 instructions (> former 64 cap).
-    assert_true(hdr_op.inst_len == 81u64);
+    assert_true(header_operation.inst_len == 81u64);
 }
 
 public machine test_core_resident_and_alpha_console_aliasing()

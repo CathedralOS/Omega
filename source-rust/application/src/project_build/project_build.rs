@@ -985,7 +985,7 @@ fn compile_target(
     let mut wrote_output = false;
     let mut executable_path = None;
     let mut macos_package_path = None;
-    let mut completed_outputs_dir = None;
+    let mut completed_outputs_directory = None;
     let mut psi_manifest = None;
     let report_requested = observer.wants_optimization_report()
         || configuration.optimization_report_request == OptimizationReportRequest::EmitHumanText;
@@ -1334,7 +1334,7 @@ fn compile_target(
                     .unwrap();
                 }
             }
-            completed_outputs_dir = publish_outputs(completed.take(), directory)?;
+            completed_outputs_directory = publish_outputs(completed.take(), directory)?;
             wrote_output = true;
         }
     }
@@ -1342,7 +1342,7 @@ fn compile_target(
     if let Some(outputs) = completed
         && matches!(request.mode, ProjectBuildMode::Build)
     {
-        completed_outputs_dir = publish_outputs(Some(outputs), directory)?;
+        completed_outputs_directory = publish_outputs(Some(outputs), directory)?;
         wrote_output = true;
     }
 
@@ -1385,7 +1385,7 @@ fn compile_target(
             output_directory: directory.to_path_buf(),
             executable_path,
             macos_package_path,
-            completed_outputs_dir,
+            completed_outputs_dir: completed_outputs_directory,
             psi_manifest,
             psi_output_path: None,
             file_count,

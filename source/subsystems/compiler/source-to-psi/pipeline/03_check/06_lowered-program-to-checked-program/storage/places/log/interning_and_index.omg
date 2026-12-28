@@ -158,11 +158,11 @@ machine verify_children_step(
             match child_id < places.length && child_id < indexed.length {
                 false -> INTERN_BAD_CHILD_PARENT,
                 true -> {
-                    let crow: PlaceRow = places[child_id];
-                    match crow.origin_kind == ORIGIN_PROJECTION && crow.origin_root_or_parent == place_id {
+                    let place_row: PlaceRow = places[child_id];
+                    match place_row.origin_kind == ORIGIN_PROJECTION && place_row.origin_root_or_parent == place_id {
                         false -> INTERN_BAD_CHILD_PARENT,
                         true -> {
-                            let ordered: bool8 = !has_prev || seg_pair_less_than(prev_kind, prev_payload, crow.seg_kind, crow.seg_payload);
+                            let ordered: bool8 = !has_prev || seg_pair_less_than(prev_kind, prev_payload, place_row.seg_kind, place_row.seg_payload);
                             match ordered {
                                 false -> INTERN_UNSORTED_CHILDREN,
                                 true -> {
@@ -176,8 +176,8 @@ machine verify_children_step(
                                         child_len,
                                         offset + 1u64,
                                         true,
-                                        crow.seg_kind,
-                                        crow.seg_payload
+                                        place_row.seg_kind,
+                                        place_row.seg_payload
                                     )
                                 }
                             }
@@ -280,22 +280,22 @@ machine sorted_contains_step(
     let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = sorted[mid];
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = sorted[midpoint];
             match value == needle {
                 true -> true,
                 false ->
                     match value < needle {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
+                            let next_lo: u64 = midpoint + 1u64;
                             match hi - next_lo < hi - lo {
                                 true -> sorted_contains_step(sorted, needle, next_lo, hi),
                                 false -> false
                             }
                         },
                         false ->
-                            match mid - lo < hi - lo {
-                                true -> sorted_contains_step(sorted, needle, lo, mid),
+                            match midpoint - lo < hi - lo {
+                                true -> sorted_contains_step(sorted, needle, lo, midpoint),
                                 false -> false
                             }
                     }
@@ -421,18 +421,18 @@ machine partition_log_range_step(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match log[mid].position <= up_to {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match log[midpoint].position <= up_to {
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> partition_log_range_step(log, next_lo, hi, up_to),
                         false -> lo
                     }
                 },
                 false ->
-                    match mid - lo < hi - lo {
-                        true -> partition_log_range_step(log, lo, mid, up_to),
+                    match midpoint - lo < hi - lo {
+                        true -> partition_log_range_step(log, lo, midpoint, up_to),
                         false -> lo
                     }
             }
@@ -467,19 +467,19 @@ machine partition_bucket_step(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let log_idx: u64 = bucket_indices[mid];
-            match log_idx < log.length && log[log_idx].position <= up_to {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let log_index: u64 = bucket_indices[midpoint];
+            match log_index < log.length && log[log_index].position <= up_to {
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> partition_bucket_step(log, bucket_indices, next_lo, hi, up_to),
                         false -> lo
                     }
                 },
                 false ->
-                    match mid - lo < hi - lo {
-                        true -> partition_bucket_step(log, bucket_indices, lo, mid, up_to),
+                    match midpoint - lo < hi - lo {
+                        true -> partition_bucket_step(log, bucket_indices, lo, midpoint, up_to),
                         false -> lo
                     }
             }
@@ -530,22 +530,22 @@ machine find_root_bucket_binary(
     let outcome: u64 = match lo < hi {
         false -> NOT_FOUND,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let current: u64 = buckets[mid].root_id;
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let current: u64 = buckets[midpoint].root_id;
             match current == root_id {
-                true -> mid,
+                true -> midpoint,
                 false ->
                     match current < root_id {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
+                            let next_lo: u64 = midpoint + 1u64;
                             match hi - next_lo < hi - lo {
                                 true -> find_root_bucket_binary(buckets, root_id, next_lo, hi),
                                 false -> NOT_FOUND
                             }
                         },
                         false ->
-                            match mid - lo < hi - lo {
-                                true -> find_root_bucket_binary(buckets, root_id, lo, mid),
+                            match midpoint - lo < hi - lo {
+                                true -> find_root_bucket_binary(buckets, root_id, lo, midpoint),
                                 false -> NOT_FOUND
                             }
                     }
@@ -646,11 +646,11 @@ machine mark_written_roots_step(
                         true -> mark_written_roots_step(written_root_ids, position + 1u64, true, root, words),
                         false -> {
                             let slot: u64 = root - 1u64;
-                            let word_idx: u64 = slot / 64u64;
-                            let bit_idx: u64 = slot % 64u64;
-                            match word_idx < words.length {
+                            let word_index: u64 = slot / 64u64;
+                            let bit_index: u64 = slot % 64u64;
+                            match word_index < words.length {
                                 true -> {
-                                    words[word_idx] = words[word_idx] | (1u64 << bit_idx);
+                                    words[word_index] = words[word_index] | (1u64 << bit_index);
                                     mark_written_roots_step(written_root_ids, position + 1u64, true, root, words)
                                 },
                                 false -> 1u64
@@ -684,11 +684,11 @@ public machine written_roots_contains(
         true -> false,
         false -> {
             let slot: u64 = root_id - 1u64;
-            let word_idx: u64 = slot / 64u64;
-            let bit_idx: u64 = slot % 64u64;
-            match word_idx < words.length {
+            let word_index: u64 = slot / 64u64;
+            let bit_index: u64 = slot % 64u64;
+            match word_index < words.length {
                 false -> false,
-                true -> ((words[word_idx] >> bit_idx) & 1u64) != 0u64
+                true -> ((words[word_index] >> bit_index) & 1u64) != 0u64
             }
         }
     };
